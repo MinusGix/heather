@@ -583,7 +583,7 @@ namespace PutsOperand {
             cond(parityEven) => Feed::none_ne(e),
             cond(parityOdd) => Feed::none_ne(e),
             _ =>
-                by ground(-Feed::some_inj(e), GeneralField::sourceCode, Field::condCode, Field::condOf, List::lookup, then = (by ground(GeneralField::sourceCode, Field::condCode, Field::condOf, List::lookup), Refl())),
+                by ground(-Option::some_inj(_, _, e), GeneralField::sourceCode, Field::condCode, Field::condOf, List::lookup, then = (by ground(GeneralField::sourceCode, Field::condCode, Field::condOf, List::lookup), Refl())),
         }
     }
 }

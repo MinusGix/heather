@@ -186,7 +186,7 @@ namespace Address {
     ): Sigma(λ (a: List<Byte>) => (f(a) = x.fst) × (a.length() = k) × (bs.length() = (k + x.snd.length()))) {
         let pair :=
             Feed::of_bind(Parser::bytes(k).feed(bs), λ z => Some((f(z.fst), z.snd)), by ground(Parser::feed_bind(Parser::bytes(k), λ a => Parser::ret(f(a)), bs), e, Parser::feed, List::length));
-        (pair.fst.fst, (by ground(Feed::some_inj(pair.snd.snd), Parser::feed, List::length), (Parser::feed_bytes_length(k, bs, pair.fst, pair.snd.fst), by ground(Parser::feed_bytes_eq(k, bs, pair.fst, pair.snd.fst), Feed::some_inj(pair.snd.snd), Parser::feed, List::length))))
+        (pair.fst.fst, (by ground(Option::some_inj(_, _, pair.snd.snd), Parser::feed, List::length), (Parser::feed_bytes_length(k, bs, pair.fst, pair.snd.fst), by ground(Parser::feed_bytes_eq(k, bs, pair.fst, pair.snd.fst), Option::some_inj(_, _, pair.snd.snd), Parser::feed, List::length))))
     }
 
     // By hand.
@@ -214,7 +214,7 @@ namespace Address {
         Basics::by_cases(
             beq(Bits::zext(n, Bits::sext(64, low)), v),
             λ c => {
-                let q: low.toBytes() = xs := Feed::some_inj(Path::carry(part, c, e));
+                let q: low.toBytes() = xs := Option::some_inj(_, _, Path::carry(part, c, e));
                 (Bits::sext(64, low), (Path::carry(λ z => Parser::signed(bits).feed(z ++ bs) = Some((Bits::sext(64, low), bs)), q, read), Basics::eq_of_beq(_, v, c)))
             },
             λ c => Feed::none_ne(Path::carry(part, c, e)),
@@ -452,7 +452,7 @@ namespace Address {
         p: (xs: List<Byte>) → ((bs: List<Byte>) → Parser::signed(k).feed(xs ++ bs) = Some((disp, bs))) → P(f(xs)),
     ): P(rb) {
         Basics::by_option(Address::signedBytes(k, disp), λ q => Feed::none_ne(Path::carry(λ o => Option::map(f, o) = Some(rb), q, e)), λ xs q => {
-            let here: f(xs) = rb := Feed::some_inj(Path::carry(λ o => Option::map(f, o) = Some(rb), q, e));
+            let here: f(xs) = rb := Option::some_inj(_, _, Path::carry(λ o => Option::map(f, o) = Some(rb), q, e));
             Path::carry(P, here, p(xs, λ bs => {
                 let pair := signed_sound(bs, 64, k, disp, xs, w, q);
                 let same: pair.fst = disp := Path::then(Path::back(zext_self(64, pair.fst)), pair.snd.snd);
@@ -478,7 +478,7 @@ namespace Address {
             λ a => {
                 let zero: form = 0 := nat_sound(form, 0, Basics::and_left(_, _, a));
                 let none: disp = bv(0, 64) := Basics::eq_of_beq(disp, _, Basics::and_right(beq(form, 0), _, a));
-                Path::carry(P, Feed::some_inj(Path::carry(λ a => choice(a, blt(form, 2) && beq(back, disp)), a, e)),
+                Path::carry(P, Option::some_inj(_, _, Path::carry(λ a => choice(a, blt(form, 2) && beq(back, disp)), a, e)),
                     (λ n _ => n(zero), (Refl(), (by ground(), ([], (Path::back(Native::append_nil(sib)), λ s m bs hm f _ => {
                         let start := run_displacement(s, bs, m, hm, false, bits);
                         let pick: run(DecodeM::displacement(false, bits), s, bs) = Option::map(λ x => ((x.fst, s), x.snd), Parser::signed(0).feed(bs)) :=
@@ -490,7 +490,7 @@ namespace Address {
                 blt(form, 2) && beq(back, disp),
                 λ b => {
                     let same: back = disp := Basics::eq_of_beq(back, disp, Basics::and_right(blt(form, 2), _, b));
-                    Path::carry(P, Feed::some_inj(Path::carry(λ b => choice(false, b), b, Path::carry(λ a => choice(a, blt(form, 2) && beq(back, disp)), a, e))),
+                    Path::carry(P, Option::some_inj(_, _, Path::carry(λ b => choice(false, b), b, Path::carry(λ a => choice(a, blt(form, 2) && beq(back, disp)), a, e))),
                         (λ _ => by ground(), (Refl(), (by ground(), ([short], (Refl(), λ s m bs hm f u => {
                             let start := run_displacement(s, [short, ..bs], m, hm, false, bits);
                             let pick: run(DecodeM::displacement(false, bits), s, [short, ..bs]) = Option::map(λ x => ((x.fst * Bits::ofNat(64, DecodeM::dispScale(s.head, s.tuple)), s), x.snd), Parser::signed(8).feed([short, ..bs])) :=
@@ -1153,7 +1153,7 @@ namespace Address {
     ): Sigma(λ (x: α) => (o = Some(x)) × (f(x) = y)) {
         match o {
             None => Feed::none_ne(h),
-            Some(x) => (x, (Refl(), Feed::some_inj(h))),
+            Some(x) => (x, (Refl(), Option::some_inj(_, _, h))),
         }
     }
 
@@ -1166,7 +1166,7 @@ namespace Address {
         match o {
             None => Feed::none_ne(h),
             Some(y) =>
-                Path::back(Path::along(λ (z: (Bits(64) × DecodeState) × List<Byte>) => z.fst.snd, Feed::some_inj(h))),
+                Path::back(Path::along(λ (z: (Bits(64) × DecodeState) × List<Byte>) => z.fst.snd, Option::some_inj(_, _, h))),
         }
     }
 
@@ -1258,7 +1258,7 @@ namespace Address {
         match o {
             None => Feed::none_ne(h),
             Some(y) => match y {
-                (a, r) => Path::along(λ (z: Displacement) => Some((z.fst.fst, z.snd)), Feed::some_inj(h)),
+                (a, r) => Path::along(λ (z: Displacement) => Some((z.fst.fst, z.snd)), Option::some_inj(_, _, h)),
             },
         }
     }
@@ -1338,7 +1338,7 @@ namespace Address {
         let pair :=
             Feed::of_bind(run(p, s, bs), λ x => Some(((parts(rip, base, index, scale, x.fst.fst), x.fst.snd), x.snd)), by ground(run_bind(s, bs, p, λ d => DecodeM::pure(parts(rip, base, index, scale, d))), e, run, Parser::feed, DecodeM::pure, Parser::bind, Parser::byte, DecodeM::state, DecodeM::change, DecodeM::parse, DecodeM::invalid, DecodeM::mayReject, DecodeM::require, DecodeM::head, DecodeM::dialect, DecodeM::in64BitMode, DecodeM::changeHead, parts));
         {
-            let k := Feed::some_inj(pair.snd.snd);
+            let k := Option::some_inj(_, _, pair.snd.snd);
             {
                 let same: A = parts(rip, base, index, scale, pair.fst.fst.fst) :=
                     by ground(k, run, Parser::feed, DecodeM::pure, Parser::bind, Parser::byte, DecodeM::state, DecodeM::change, DecodeM::parse, DecodeM::invalid, DecodeM::mayReject, DecodeM::require, DecodeM::head, DecodeM::dialect, DecodeM::in64BitMode, DecodeM::changeHead, parts);
@@ -1520,7 +1520,7 @@ namespace Address {
         let low := Bits::zext(k, v);
         let part := λ (c: Bool) => (if c { Some(low.toBytes()) } else { None }) == Some(xs);
         Basics::by_cases(beq(Bits::zext(64, Bits::sext(64, low)), v),
-            λ c => Path::then(Path::along(λ (z: List<Byte>) => z.length(), Path::back(Feed::some_inj(Path::carry(part, c, e)))), length_toBytes(k, low)),
+            λ c => Path::then(Path::along(λ (z: List<Byte>) => z.length(), Path::back(Option::some_inj(_, _, Path::carry(part, c, e)))), length_toBytes(k, low)),
             λ c => Feed::none_ne(Path::carry(part, c, e)))
     }
 
@@ -1538,7 +1538,7 @@ namespace Address {
             [] => Feed::none_ne(e),
             [b, ..bs] => {
                 let q:
-                    (((Bits::sext(64, b) * Bits::ofNat(64, c), s), bs): Displacement) = ((disp, s'), rest) := Feed::some_inj(Path::carry(λ (o: Option<Bits(64) × List<Byte>>) => Option::map(B = Displacement, λ x => ((x.fst * Bits::ofNat(64, c), s), x.snd), o) = Some(((disp, s'), rest)), signed8(bs, b), e));
+                    (((Bits::sext(64, b) * Bits::ofNat(64, c), s), bs): Displacement) = ((disp, s'), rest) := Option::some_inj(_, _, Path::carry(λ (o: Option<Bits(64) × List<Byte>>) => Option::map(B = Displacement, λ x => ((x.fst * Bits::ofNat(64, c), s), x.snd), o) = Some(((disp, s'), rest)), signed8(bs, b), e));
                 (short_read_less(_, _, Path::along(λ (z: Displacement) => z.snd.length(), q)),
                     Path::carry(λ (z: Bits(64)) => (Bits::sext(64, Prefixes::byte(z.toNat() / c)) * Bits::ofNat(64, c)) = z, Path::along(λ (z: Displacement) => z.fst.fst, q), Path::along(λ (z: Byte) => Bits::sext(64, z) * Bits::ofNat(64, c), short_fits(c, sc, b))))
             },
@@ -1609,7 +1609,7 @@ namespace Address {
         match displaced_complete_three(f, lt, r) {
             inl(h) => {
                 let q:
-                    (((bv(0, 64), s), bs): Displacement) = ((disp, s'), rest) := Feed::some_inj(Path::carry(at, h, e'));
+                    (((bv(0, 64), s), bs): Displacement) = ((disp, s'), rest) := Option::some_inj(_, _, Path::carry(at, h, e'));
                 let c: (beq(form, 0) && beq(disp, bv(0, 64))) = true :=
                     displaced_complete_both(_, _, Path::carry(λ (z: ℕ) => beq(z, 0), Path::back(displaced_complete_zero(form, f, le, h)), Refl()), Path::carry(λ (z: Bits(64)) => beq(z, bv(0, 64)), Path::along(λ (z: Displacement) => z.fst.fst, q), Basics::beq_self(bv(0, 64))));
                 go(displaced_complete_same(_, _, Path::along(λ (z: Displacement) => z.snd.length(), q)), λ n => false_elim(Ground::differ(Path::then(Path::back(n), c))), λ n _ => false_elim(Ground::differ(Path::then(Path::back(n), c))))

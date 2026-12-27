@@ -202,7 +202,7 @@ namespace Parsed {
         let long: Bool := d.is64Bit() && (! d.allSegments);
         (λ no => segment_pick(long, plain, with_s, λ j => Next(d, h, p, j),
             λ b => new(d, h, p, p.seg, (p.ds, p.prefix3E), room(h.prefix3E, h.seg)),
-            λ b => new(d, h, p, λ l => inl(segment_short(_, _, b, l)), (λ q => false_elim(no(Feed::some_inj(q))), λ _ _ => Refl()), room(h.prefix3E, Some(s)))),
+            λ b => new(d, h, p, λ l => inl(segment_short(_, _, b, l)), (λ q => false_elim(no(Option::some_inj(_, _, q))), λ _ _ => Refl()), room(h.prefix3E, Some(s)))),
             segment_pick(long, plain, with_s, λ j => Next(d, h, p, j with { prefix3E = true }),
                 λ b => new(d, h, p, p.seg, (λ _ => Refl(), λ q _ => false_elim(Ground::differ(Path::then(Path::back(segment_long(_, _, b)), q)))), room(true, h.seg)),
                 λ b => new(d, h, p, λ l => inl(segment_short(_, _, b, l)), (λ _ => Refl(), λ _ _ => Refl()), room(true, Some(s)))))
@@ -288,7 +288,7 @@ namespace Parsed {
         e: Parser::pure(j).feed(bs) = Some((h', rest)),
         x: Parsed(d, j) × Le(headLength(j) + Prefixes::flag(j.modrm.isSome()), prefixCount(h) + Prefixes::flag(h.rex) + n),
     ): Ends(d, h, h', n, bs, rest) {
-        by ground(Feed::some_inj(e), x.fst, x.snd, Parser::feed, Parser::pure, Option::isSome, List::length)
+        by ground(Option::some_inj(_, _, e), x.fst, x.snd, Parser::feed, Parser::pure, Option::isSome, List::length)
     }
 }
 
@@ -721,7 +721,7 @@ namespace Parsed {
                 let pair := not_rejected(h.rex || h.prefix66 || h.lock || bne(h.rep, Rep::none), d.cpu, c, x, _, _, e₂);
                 feed_if(beq(c, bv(0xC5, 8)), _, _, _, pair.snd, λ _ => Prefixed::vex2(d, h, h', r, rest, x, p, vector_ends_v(d, x, ok), vector_ends_n(h, pair.fst)), λ _ e₄ => feed_if(beq(c, bv(0xC4, 8)), _, _, _, e₄, λ _ => Prefixed::vex3(d, h, h', r, rest, x, p, vector_ends_v(d, x, ok), vector_ends_n(h, pair.fst)), λ _ => Prefixed::evex(d, h, h', r, rest, x, p, vector_ends_v(d, x, ok), vector_ends_n(h, pair.fst))))
             },
-            λ _ e₂ => feed_if(beq(x.field(6, 2), 3), _, _, _, e₂, λ _ => Feed::none_ne, λ _ e₃ => Prefixed::legacy(d, h, h', r, rest, p, h.map, c, Some(x), 2, by ground(map_zero(d, h, h', rest, p), Head::vector, Head::vexOrEvex, Parser::feed, Parser::bind, Parser::pure, Head::modOf, Option::isSome, List::length), by ground(map_zero(d, h, h', rest, p), flag_true, Head::vector, Head::vexOrEvex, Parser::feed, Parser::bind, Parser::pure, Head::modOf, Option::isSome, List::length), Feed::some_inj(e₃))),
+            λ _ e₂ => feed_if(beq(x.field(6, 2), 3), _, _, _, e₂, λ _ => Feed::none_ne, λ _ e₃ => Prefixed::legacy(d, h, h', r, rest, p, h.map, c, Some(x), 2, by ground(map_zero(d, h, h', rest, p), Head::vector, Head::vexOrEvex, Parser::feed, Parser::bind, Parser::pure, Head::modOf, Option::isSome, List::length), by ground(map_zero(d, h, h', rest, p), flag_true, Head::vector, Head::vexOrEvex, Parser::feed, Parser::bind, Parser::pure, Head::modOf, Option::isSome, List::length), Option::some_inj(_, _, e₃))),
         ))
     }
 
@@ -732,7 +732,7 @@ namespace Parsed {
         lt: Lt(k, 4) × Lt(min(k, 2), n),
         e: Parser::pure(h with { map = k, opcode = c }).feed(bs) = Some((h', rest)),
     ): Ends(d, h, h', n, bs, rest) {
-        Prefixed::legacy(d, h, h', bs, rest, p, k, c, h.modrm, n, lt.fst, by ground(lt.snd, no_modrm(d, h, h', rest, p), Parser::feed, Parser::pure, Option::isSome, List::length), Feed::some_inj(e))
+        Prefixed::legacy(d, h, h', bs, rest, p, k, c, h.modrm, n, lt.fst, by ground(lt.snd, no_modrm(d, h, h', rest, p), Parser::feed, Parser::pure, Option::isSome, List::length), Option::some_inj(_, _, e))
     }
 
     theorem escape_ends(

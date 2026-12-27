@@ -23,8 +23,6 @@ import x86::Std::Nat;
 import x86::Std::Option;
 
 namespace Feed {
-    theorem some_inj<α>({ a, b: α }, h: Some(a) = Some(b)): a = b { by ground() }
-
     theorem none_ne<α, A>({ a: α }, h: None = Some(a)): A { by ground() }
 
     theorem length_append<α>(xs, ys: List<α>): (xs ++ ys).length() = (xs.length() + ys.length()) {
@@ -65,9 +63,9 @@ namespace Parser {
         match (p, bs) {
             (next(k), [b, ..bs]) => run_iff(k(b), bs, a),
             (ret(x), []) =>
-                (λ h => by ground(Feed::some_inj(h), feed, Parser::run), λ h => by ground(Feed::some_inj(h), feed, Parser::run)),
+                (λ h => by ground(Option::some_inj(_, _, h), feed, Parser::run), λ h => by ground(Option::some_inj(_, _, h), feed, Parser::run)),
             (ret(x), [b, ..bs]) => (Feed::none_ne, λ h => {
-                let e: [b, ..bs] = [] := by ground(Feed::some_inj(h), feed, Parser::run);
+                let e: [b, ..bs] = [] := by ground(Option::some_inj(_, _, h), feed, Parser::run);
                 by ground(feed, Parser::run)
             }),
             (_, _) => (Feed::none_ne, Feed::none_ne),
@@ -221,7 +219,7 @@ namespace Parser {
         match (n, bs) {
             (0, _) => {
                 let e: bs.length() = x.snd.length() :=
-                    by ground(Feed::some_inj(h), feed, Parser::bytes, Parser::byte, Parser::bind, Parser::pure, List::length);
+                    by ground(Option::some_inj(_, _, h), feed, Parser::bytes, Parser::byte, Parser::bind, Parser::pure, List::length);
                 by ground(feed, Parser::bytes, Parser::byte, Parser::bind, Parser::pure, List::length)
             },
             (n + 1, []) => Feed::none_ne(h),
@@ -230,7 +228,7 @@ namespace Parser {
                     Feed::of_bind(Parser::bytes(n).feed(bs), λ z => Some(([b, ..z.fst], z.snd)), by ground(feed_bind(Parser::bytes(n), λ r => Parser::ret([b, ..r]), bs), h, feed, Parser::bytes, Parser::byte, Parser::bind, Parser::pure, List::length));
                 {
                     let e: pair.fst.snd.length() = x.snd.length() :=
-                        by ground(Feed::some_inj(pair.snd.snd), feed, Parser::bytes, Parser::byte, Parser::bind, Parser::pure, List::length);
+                        by ground(Option::some_inj(_, _, pair.snd.snd), feed, Parser::bytes, Parser::byte, Parser::bind, Parser::pure, List::length);
                     by ground(feed_bytes_eq(n, bs, pair.fst, pair.snd.fst), feed, Parser::bytes, Parser::byte, Parser::bind, Parser::pure, List::length)
                 }
             },
@@ -243,12 +241,12 @@ namespace Parser {
     ): x.fst.length() = n {
         match (n, bs) {
             (0, _) =>
-                by ground(Feed::some_inj(h), feed, Parser::bytes, Parser::byte, Parser::bind, Parser::pure, List::length),
+                by ground(Option::some_inj(_, _, h), feed, Parser::bytes, Parser::byte, Parser::bind, Parser::pure, List::length),
             (n + 1, []) => Feed::none_ne(h),
             (n + 1, [b, ..bs]) => {
                 let pair :=
                     Feed::of_bind(Parser::bytes(n).feed(bs), λ z => Some(([b, ..z.fst], z.snd)), by ground(feed_bind(Parser::bytes(n), λ r => Parser::ret([b, ..r]), bs), h, feed, Parser::bytes, Parser::byte, Parser::bind, Parser::pure, List::length));
-                by ground(Feed::some_inj(pair.snd.snd), feed_bytes_length(n, bs, pair.fst, pair.snd.fst), feed, Parser::bytes, Parser::byte, Parser::bind, Parser::pure, List::length)
+                by ground(Option::some_inj(_, _, pair.snd.snd), feed_bytes_length(n, bs, pair.fst, pair.snd.fst), feed, Parser::bytes, Parser::byte, Parser::bind, Parser::pure, List::length)
             },
         }
     }

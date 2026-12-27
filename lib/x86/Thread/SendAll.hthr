@@ -1,6 +1,5 @@
 // What `File::send_all` asks of Linux, as one step for each answer. Linux may take only a part of a text, or be
 // interrupted, and then the rest is written. This file is ours.
-import std::core::loop::{ chain, flip };
 import std::core::source;
 import std::data::bitvec::facts;
 import std::data::bitvec::ring;
@@ -28,8 +27,8 @@ namespace SendAll {
     fn rest(answer: Answer<Bits(64)>, t: List<Byte>) → List<Byte> {
         match answer {
             Answer::interrupted => t,
-            Answer::failed(_) => Nil,
-            Answer::did(n) => if 0 < n { if n.toNat() <= t.len() { t.drop(n.toNat()) } else { Nil } } else { Nil },
+            Answer::failed(_) => [],
+            Answer::did(n) => if 0 < n { if n.toNat() <= t.len() { t.drop(n.toNat()) } else { [] } } else { [] },
         }
     }
 
@@ -38,21 +37,21 @@ namespace SendAll {
     // The calls that it makes to the file `number` with these answers.
     fn calls(number: Bits(64), answers: List<Linux::Reply>, t: List<Byte>) → List<Linux::Request> {
         match answers generalizing (t) {
-            Nil => match t {
-                Nil => Nil,
-                Cons(_, _) => [Linux::Request::write(number, t)],
+            [] => match t {
+                [] => [],
+                [_, .._] => [Linux::Request::write(number, t)],
             },
-            Cons(a, _) with (later) => match t {
-                Nil => Nil,
-                Cons(_, _) => Cons(Linux::Request::write(number, t), later(left(a.word, t))),
+            [a, .._] with (later) => match t {
+                [] => [],
+                [_, .._] => [Linux::Request::write(number, t), ..later(left(a.word, t))],
             },
         }
     }
 
-    theorem no_calls(number: Bits(64), answers: List<Linux::Reply>): calls(number, answers, Nil) = Nil {
+    theorem no_calls(number: Bits(64), answers: List<Linux::Reply>): calls(number, answers, []) = [] {
         match answers {
-            Nil => Refl(),
-            Cons(_, _) => Refl(),
+            [] => Refl(),
+            [_, .._] => Refl(),
         }
     }
 
@@ -83,17 +82,17 @@ namespace SendAll {
     }
 
     theorem all_once<F: Send>(out: F, b: Byte, t: List<Byte>):
-        File::send_all(out, Cons(b, t)) = goes_on(Cons(b, t), File::send_some(out, Cons(b, t)))
+        File::send_all(out, [b, ..t]) = goes_on([b, ..t], File::send_some(out, [b, ..t]))
     {
         rw(File::send_all);
-        match File::send_some(out, Cons(b, t)) {
-            (Ok(n), after) => in_turn(_, leb(n.toNat(), Cons(b, t).len()), _, _),
+        match File::send_some(out, [b, ..t]) {
+            (Ok(n), after) => in_turn(_, leb(n.toNat(), [b, ..t].len()), _, _),
             (Err(_), _) => Refl(),
         }
     }
 
     // An empty text asks for nothing.
-    theorem nothing(out: Out): File::send_all(out, Nil).snd.thing.asked = out.thing.asked ++ Nil {
+    theorem nothing(out: Out): File::send_all(out, []).snd.thing.asked = out.thing.asked ++ [] {
         rw(File::send_all);
         append_nil(out.thing.asked)
     }
@@ -103,25 +102,24 @@ namespace SendAll {
         File::send_all(Out { number: number, thing: Thing { answers: answers, asked: asked } }, t).snd.thing.asked = asked ++ calls(number, answers, t)
     {
         match answers generalizing (t, asked) {
-            Nil => match t {
-                Nil => nothing(_),
-                Cons(b, t) => { rw(all_once, some_once); Refl() },
+            [] => match t {
+                [] => nothing(_),
+                [b, ..t] => { rw(all_once, some_once); Refl() },
             },
-            Cons(a, rest) with (later) => match t {
-                Nil => nothing(_),
-                Cons(b, t) => {
-                    let write := Linux::Request::write(number, Cons(b, t));
+            [a, ..rest] with (later) => match t {
+                [] => nothing(_),
+                [b, ..t] => {
+                    let write := Linux::Request::write(number, [b, ..t]);
                     let after := Out { number: number, thing: Thing { answers: rest, asked: asked ++ [write] } };
-                    have stops: (asked ++ [write]) = asked ++ Cons(write, calls(number, rest, Nil)) :=
+                    have stops: (asked ++ [write]) = asked ++ [write, ..calls(number, rest, [])] :=
                         by rw(no_calls(number, rest));
-                    have goes: (t': List<Byte>) → File::send_all(after, t').snd.thing.asked = asked ++ Cons(write, calls(number, rest, t')) :=
+                    have goes: (t': List<Byte>) → File::send_all(after, t').snd.thing.asked = asked ++ [write, ..calls(number, rest, t')] :=
                         λ t' => later(t', asked ++ [write]).trans(append_assoc(asked, [write], calls(number, rest, t')));
-                    have each: (answer: Answer<Bits(64)>) → goes_on(Cons(b, t), settled((answer, after), λ after => File::send_some(after, Cons(b, t)))).snd.thing.asked = asked ++ Cons(write, calls(number, rest, SendAll::rest(answer, Cons(b, t)))) := λ answer => match answer {
-                        Answer::interrupted =>
-                            map_eq(λ (r: Result<Unit, Error> × Out) => r.snd.thing.asked, _, _, all_once(after, b, t).symm).trans(goes(Cons(b, t))),
+                    have each: (answer: Answer<Bits(64)>) → goes_on([b, ..t], settled((answer, after), λ after => File::send_some(after, [b, ..t]))).snd.thing.asked = asked ++ [write, ..calls(number, rest, SendAll::rest(answer, [b, ..t]))] := λ answer => match answer {
+                        Answer::interrupted => { rw(-all_once(after, b, t)); goes([b, ..t]) },
                         Answer::failed(_) => stops,
                         Answer::did(n) =>
-                            if 0 < n { if n.toNat() <= Cons(b, t).len() { goes(Cons(b, t).drop(n.toNat())) } else { stops } } else { stops },
+                            if 0 < n { if n.toNat() <= [b, ..t].len() { goes([b, ..t].drop(n.toNat())) } else { stops } } else { stops },
                     };
                     rw(all_once, some_once);
                     each(Answer::of(a.word))
@@ -134,8 +132,8 @@ namespace SendAll {
 
     theorem len_is(t: List<Byte>): t.len() = t.length() {
         match t {
-            Nil => Refl(),
-            Cons(_, t) with (same) => map_eq(λ (n: Nat) => Succ(n), _, _, same),
+            [] => Refl(),
+            [_, ..t] with (same) => { have h: Succ(t.len()) = Succ(t.length()) := by rw(same); h },
         }
     }
 
@@ -149,11 +147,10 @@ namespace SendAll {
         h: Linux::Text(own, mem, start, t),
     ): Linux::Text(own, mem, start + bv(n, 64), t.drop(n)) {
         match t generalizing (start, n, h) {
-            Nil => (),
-            Cons(b, t) with (later) => match n {
-                Zero => eq_subst_l(λ (a: Linear) => Linux::Text(own, mem, a, Cons(b, t)), Linear::plus_zero(start), h),
-                Succ(n) =>
-                    eq_subst_r(λ (a: Linear) => Linux::Text(own, mem, a, t.drop(n)), Linear::plus_plus(start, 1, n), later(start + bv(1, 64), n, h.snd)),
+            [] => (),
+            [b, ..t] with (later) => match n {
+                0 => { rw(Linear::plus_zero(start)); h },
+                n + 1 => { rw(-Linear::plus_plus(start, 1, n)); later(start + bv(1, 64), n, h.snd) },
             },
         }
     }
@@ -197,12 +194,12 @@ namespace SendAll {
         Refl()
     }
 
-    theorem drop_all(t: List<Byte>, n: Nat, h: t.len() <= n): t.drop(n) = Nil {
+    theorem drop_all(t: List<Byte>, n: Nat, h: t.len() <= n): t.drop(n) = [] {
         match t generalizing (n, h) {
-            Nil => Refl(),
-            Cons(_, _) with (later) => match n generalizing (h) {
-                Zero => false_elim(by omega),
-                Succ(n) => later(n, by omega),
+            [] => Refl(),
+            [_, .._] with (later) => match n generalizing (h) {
+                0 => false_elim(by omega),
+                n + 1 => later(n, by omega),
             },
         }
     }
@@ -218,7 +215,7 @@ namespace SendAll {
     theorem fits_not(
         n: Bits(64), t: List<Byte>,
         h: (n.toNat() = 0) ∨ (t.len() <= n.toNat()),
-    ): rest(Answer::did(n), t) = Nil {
+    ): rest(Answer::did(n), t) = [] {
         if a: 0 < n {
             if b: n.toNat() <= t.len() {
                 drop_all(t, n.toNat(), match h {
@@ -245,7 +242,7 @@ namespace SendAll {
     }
 
     theorem is_four(x: Bits(64), four: x.neg() = bv(4, 64)): x = bv(4, 64).neg() {
-        Eq::trans(BitVec::neg_neg(x), map_eq(λ (y: Bits(64)) => y.neg(), _, _, four))
+        by rw(-BitVec::neg_neg(x), four)
     }
 
     // After an answer that is as large as the text, or is 0, there is nothing left to do.
@@ -253,9 +250,9 @@ namespace SendAll {
         x: Bits(64), t: List<Byte>,
         real: ¬(x = bv(4, 64).neg()),
         h: (x.toNat() = 0) ∨ (t.len() <= x.toNat()),
-    ): left(x, t) = Nil {
+    ): left(x, t) = [] {
         let k := x.neg();
-        have each: (error: Bool) → rest(if error { if k = 4 { Answer::interrupted } else { Answer::failed(Error { number: k }) } } else { Answer::did(x) }, t) = Nil := λ error => match error {
+        have each: (error: Bool) → rest(if error { if k = 4 { Answer::interrupted } else { Answer::failed(Error { number: k }) } } else { Answer::did(x) }, t) = [] := λ error => match error {
             true => if four: k = 4 {
                 false_elim(real(is_four(x, four)))
             } else {

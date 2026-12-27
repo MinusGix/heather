@@ -230,7 +230,7 @@ namespace Complete {
             [] => Feed::none_ne(e),
             [y, ..ys] with (ih) => match find_mem_pick(p(y), Some(y), List::find_opt(p, ys), Some(x), e) {
                 inl(a) =>
-                    Path::carry(λ (z: α) => Member<_>(z, [y, ..ys]) × p(z), Feed::some_inj(a.snd), (Member::head(_), a.fst)),
+                    Path::carry(λ (z: α) => Member<_>(z, [y, ..ys]) × p(z), Option::some_inj(_, _, a.snd), (Member::head(_), a.fst)),
                 inr(a) => {
                     let r := ih(a.snd);
                     (Member::tail(_, _, r.fst), r.snd)
@@ -2240,7 +2240,7 @@ namespace Complete {
     ): p(b) = false {
         match l {
             [] => Feed::none_ne(e),
-            [a, ..l] => Basics::by_cases(beq(g(a), g(x)), λ q => by ground(q, m, List::find_opt, List::takeWhile), λ q => Basics::by_cases(p(g(a)), λ r => by ground(Native::ne_of_beq_false(_, _, q, by ground(Feed::some_inj(by ground(r, e, List::find_opt, List::takeWhile)), List::find_opt, List::takeWhile)), List::find_opt, List::takeWhile), λ r => match mem_cons(by ground(q, m, List::find_opt, List::takeWhile)) {
+            [a, ..l] => Basics::by_cases(beq(g(a), g(x)), λ q => by ground(q, m, List::find_opt, List::takeWhile), λ q => Basics::by_cases(p(g(a)), λ r => by ground(Native::ne_of_beq_false(_, _, q, by ground(Option::some_inj(_, _, by ground(r, e, List::find_opt, List::takeWhile)), List::find_opt, List::takeWhile)), List::find_opt, List::takeWhile), λ r => match mem_cons(by ground(q, m, List::find_opt, List::takeWhile)) {
                 inl(is) => by ground(is, r, List::find_opt, List::takeWhile),
                 inr(later) => not_before(p, g, l, by ground(r, e, List::find_opt, List::takeWhile), later),
             })),
@@ -2391,7 +2391,7 @@ namespace Complete {
         {
             let pair' :=
                 Feed::of_bind(Address::run(q(pair.fst.fst.fst), pair.fst.fst.snd, pair.fst.snd), _, Path::then(Path::back(Address::run_bind(pair.fst.fst.snd, pair.fst.snd, q(pair.fst.fst.fst), _)), pair.snd.snd));
-            (pair.fst.fst.snd, (pair.fst.snd, Path::then(pair.snd.fst, by ground(Feed::some_inj(pair'.snd.snd), Address::run, Parser::feed, DecodeM::pure, Parser::bind, Parser::byte, DecodeM::state, DecodeM::change, DecodeM::parse, DecodeM::invalid, DecodeM::mayReject, DecodeM::require, DecodeM::head, DecodeM::dialect, DecodeM::in64BitMode, DecodeM::changeHead))))
+            (pair.fst.fst.snd, (pair.fst.snd, Path::then(pair.snd.fst, by ground(Option::some_inj(_, _, pair'.snd.snd), Address::run, Parser::feed, DecodeM::pure, Parser::bind, Parser::byte, DecodeM::state, DecodeM::change, DecodeM::parse, DecodeM::invalid, DecodeM::mayReject, DecodeM::require, DecodeM::head, DecodeM::dialect, DecodeM::in64BitMode, DecodeM::changeHead))))
         }
     }
 
@@ -2455,7 +2455,7 @@ namespace Complete {
     {
         match cs generalizing (s, bs, x, e) {
             [] => {
-                let is: ((true, s), bs) = ((b, s'), bs') := Feed::some_inj(e);
+                let is: ((true, s), bs) = ((b, s'), bs') := Option::some_inj(_, _, e);
                 Path::carry(λ (y: (Bool × DecodeState) × List<Byte>) => y.fst.fst × At(d, h, m, t, starting(false), y.fst.snd, y.snd) × (y.fst.fst → Sum::<s.head.modrm = Some(m), (false = true)> → y.fst.snd.head.modrm = Some(m)),
                     is, (Refl(), (x, λ _ u => match u {
                         inl(a) => a,
@@ -2486,7 +2486,7 @@ namespace Complete {
                         let last: Some(((false, y.fst.snd), y.snd)) = Some(((b, s'), bs')) :=
                             Path::then(Path::back(Path::along(λ (v: Bool) => Address::run(allHold_at_rest(cs, v), y.fst.snd, y.snd), q)), pair.snd.snd);
                         Path::carry(λ (y: (Bool × DecodeState) × List<Byte>) => (y.fst.fst = [c, ..cs].all(Select::test(d, h, m))) × At(d, h, m, t, starting(false), y.fst.snd, y.snd) × (y.fst.fst → Sum::<s.head.modrm = Some(m), [c, ..cs].any(Select::readsModrm(false)) > → y.fst.snd.head.modrm = Some(m)),
-                            Feed::some_inj(last), (allHold_at_not(_, _, _, z.fst, q), (z.snd.fst, λ k _ => false_elim(Ground::differ(k)))))
+                            Option::some_inj(_, _, last), (allHold_at_not(_, _, _, z.fst, q), (z.snd.fst, λ k _ => false_elim(Ground::differ(k)))))
                     },
                 )
             },
@@ -2844,7 +2844,7 @@ namespace Complete {
             Feed::of_bind(whole.feed(bs), λ x => last(x.fst).feed(x.snd), Path::then(Path::back(Parser::feed_bind(whole, last, bs)), start));
         let y :=
             strict(s, bs, Path::then(Path::back(Parser::feed_unlessOmitted(h.mayBeOmitted(d.cpu), Decoder::decodeLenient(s), bs)), pair.snd.fst));
-        let is: (pair.fst.fst.fst, pair.fst.snd) = (i, bs') := Feed::some_inj(pair.snd.snd);
+        let is: (pair.fst.fst.fst, pair.fst.snd) = (i, bs') := Option::some_inj(_, _, pair.snd.snd);
         (y.fst, (y.snd.fst, (y.snd.snd.fst, Path::then(y.snd.snd.snd, Path::along(λ (z: Instr × List<Byte>) => Some(((z.fst, y.snd.fst), y.snd.snd.fst)), is)))))
     }
 

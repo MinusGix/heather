@@ -139,7 +139,7 @@ namespace Yields {
         r: (s: DecodeState, bs: List<Byte>) → Address::run(m, s, bs) = Some((f(s), bs)),
         k: (s: DecodeState, bs: List<Byte>) → At(w.d, w.h, w.m, w.v.tuple, p, s, bs) → At(w.d, w.h, w.m, w.v.tuple, p, f(s).snd, bs) × Q(f(s).fst, p),
     ): Yields<_>(w, m, p, Q) {
-        Yields(out = λ s bs a s' bs' t e => (p, Path::carry(λ x => At(w.d, w.h, w.m, w.v.tuple, p, x.fst.snd, x.snd) × Q(x.fst.fst, p), Feed::some_inj(Path::then(Path::back(r(s, bs)), e)), k(s, bs, t))))
+        Yields(out = λ s bs a s' bs' t e => (p, Path::carry(λ x => At(w.d, w.h, w.m, w.v.tuple, p, x.fst.snd, x.snd) × Q(x.fst.fst, p), Option::some_inj(_, _, Path::then(Path::back(r(s, bs)), e)), k(s, bs, t))))
     }
 
     theorem none<α>(
@@ -226,7 +226,7 @@ namespace At {
             inl(k) => {
                 let at: At(d, h, m, t, p.sawModrm(), s, bs) :=
                     At(dialect = x.dialect, head = x.head, tuple = x.tuple, fresh = fresh, modrm = Sum::inl(k), room = x.room);
-                Path::carry(P, Feed::some_inj(Path::then(Path::back(Address::run_modrm(s, bs, m, k)), e)), (Refl(), at))
+                Path::carry(P, Option::some_inj(_, _, Path::then(Path::back(Address::run_modrm(s, bs, m, k)), e)), (Refl(), at))
             },
             inr(k) => Basics::by_option(
                 bs.head_opt(),
@@ -251,7 +251,7 @@ namespace At {
                     let seen: after.head.modrm = Some(m) := Path::along(λ (z: Byte) => Some(z), q);
                     let at: At(d, h, m, t, p.sawModrm(), after, List::drop(1, bs)) :=
                         read_after(x, b, head, seen, fresh, room);
-                    Path::carry(P, Feed::some_inj(Path::then(Path::back(ran), e)), (q, at))
+                    Path::carry(P, Option::some_inj(_, _, Path::then(Path::back(ran), e)), (q, at))
                 },
             ),
         }
@@ -1395,7 +1395,7 @@ namespace Gets {
         c: w.h.encoding = e,
         k: Slots::widens(Some(e), T, U),
     ): Gets<_>(w, U, m, R) {
-        widenIn(T = Slots::seq([], T), e = Some(e), add(Gives::need(Need::encoding(e), c, Refl()), mono(h, λ _ _ x => (x, λ t => by ground(Feed::some_inj(t), Field::encoding, Field::needing, Slots::seq, Slots::follows, Slots::fieldSlots, Operands::merge, Operands::blank, Slots::marked, Slots::lows, Need::legacy, Need::steady, List::contains, List::any, List::range, List::range', Option::any, Option::all, Option::isNone, Option::isSome, List::all, Option::or, List::filter))), Refl()), λ _ l => by ground(c, Feed::some_inj(l), Field::encoding, Field::needing, Slots::seq, Slots::follows, Slots::fieldSlots, Operands::merge, Operands::blank, Slots::marked, Slots::lows, Need::legacy, Need::steady, List::contains, List::any, List::range, List::range', Option::any, Option::all, Option::isNone, Option::isSome, List::all, Option::or, List::filter), k)
+        widenIn(T = Slots::seq([], T), e = Some(e), add(Gives::need(Need::encoding(e), c, Refl()), mono(h, λ _ _ x => (x, λ t => by ground(Option::some_inj(_, _, t), Field::encoding, Field::needing, Slots::seq, Slots::follows, Slots::fieldSlots, Operands::merge, Operands::blank, Slots::marked, Slots::lows, Need::legacy, Need::steady, List::contains, List::any, List::range, List::range', Option::any, Option::all, Option::isNone, Option::isSome, List::all, Option::or, List::filter))), Refl()), λ _ l => by ground(c, Option::some_inj(_, _, l), Field::encoding, Field::needing, Slots::seq, Slots::follows, Slots::fieldSlots, Operands::merge, Operands::blank, Slots::marked, Slots::lows, Need::legacy, Need::steady, List::contains, List::any, List::range, List::range', Option::any, Option::all, Option::isNone, Option::isSome, List::all, Option::or, List::filter), k)
     }
 
     // By hand.

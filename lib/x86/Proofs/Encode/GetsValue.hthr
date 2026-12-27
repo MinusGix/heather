@@ -392,7 +392,7 @@ namespace GetsValue {
     ): Yields<_>(w, DecodeM::parse(m), p, Q) {
         Yields(out = λ s bs a s' bs' t e => Basics::by_option(m.feed(bs), λ c => Feed::none_ne(Path::then(Path::back(by ground(c, Address::run_parse(s, bs, m), List::length)), e)), λ x c => {
             let pair := k(bs, x, c);
-            (_, Path::carry(λ z => At(w.d, w.h, w.m, w.v.tuple, p.sawImm(pair.fst), z.fst.snd, z.snd) × Q(z.fst.fst, p.sawImm(pair.fst)), Feed::some_inj(Path::then(Path::back(by ground(c, Address::run_parse(s, bs, m), List::length)), e)), (Yields::At_take(pair.fst, t, pair.snd.fst), pair.snd.snd)))
+            (_, Path::carry(λ z => At(w.d, w.h, w.m, w.v.tuple, p.sawImm(pair.fst), z.fst.snd, z.snd) × Q(z.fst.fst, p.sawImm(pair.fst)), Option::some_inj(_, _, Path::then(Path::back(by ground(c, Address::run_parse(s, bs, m), List::length)), e)), (Yields::At_take(pair.fst, t, pair.snd.fst), pair.snd.snd)))
         }))
     }
 }
@@ -712,7 +712,7 @@ namespace Yields {
         Yields(out = λ s bs a s' bs' t e => {
             let q: Spot := Spot(stage = Stage::address, spent = n);
             let f: DecodeState → DecodeState := λ d => d with { address = Some(A) };
-            let same := Feed::some_inj(Path::then(Path::back(Address::run_change(s, bs, f)), e));
+            let same := Option::some_inj(_, _, Path::then(Path::back(Address::run_change(s, bs, f)), e));
             let own: At(w.d, w.h, w.m, w.v.tuple, q, f(s), bs) := At(
                 dialect = t.dialect,
                 head = t.head,
