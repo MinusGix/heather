@@ -7,6 +7,7 @@ import std::core::loop::{ flip };
 import std::data::bitvec::core;
 import std::data::bitvec::resize;
 import std::data::list::list;
+import std::data::list::mem;
 import std::num::operators;
 import std::tactic::bv_decide;
 import self::value;
@@ -237,7 +238,7 @@ namespace Native::Form {
         }
     }
 
-    theorem one_of_them(xs: List<Bool>): xs.foldr(Bool::or, false) = list_any_bit(xs, λ b => b) {
+    theorem one_of_them(xs: List<Bool>): xs.foldr(Bool::or, false) = xs.any(λ b => b) {
         match xs {
             [] => Refl(),
             [b, .._] with (ih) => match b {
@@ -247,7 +248,7 @@ namespace Native::Form {
         }
     }
 
-    theorem all_of_them(xs: List<Bool>): xs.foldr(Bool::and, true) = ! list_any_bit(xs.map(Bool::not), λ b => b) {
+    theorem all_of_them(xs: List<Bool>): xs.foldr(Bool::and, true) = ! xs.map(Bool::not).any(λ b => b) {
         match xs {
             [] => Refl(),
             [b, .._] with (ih) => match b {

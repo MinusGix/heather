@@ -3,6 +3,7 @@ import std::core::loop::{ chain, flip };
 import std::num::eq_unique;
 import std::number::division;
 import std::word;
+import super::list::mem;
 import super::list::total;
 import super::list::written;
 
@@ -41,7 +42,7 @@ namespace Lanes {
 
     fn together<A>({ n: ℕ }, op: A → A → A, unit: A, x: Lanes<A, n>) → A { x.items.foldr(op, unit) }
 
-    fn any({ n: ℕ }, x: Lanes<Bool, n>) → Bool { list_any_bit(x.items, λ b => b) }
+    fn any({ n: ℕ }, x: Lanes<Bool, n>) → Bool { x.items.any(λ b => b) }
 }
 
 theorem Lanes::nth_load<A>(

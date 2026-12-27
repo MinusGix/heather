@@ -60,7 +60,7 @@ theorem List::take_nth<A>(xs: List<A>, n, k: ℕ): k < n → xs.take(n).get(k) =
             0 => λ (h: k < 0) => false_elim(nat_succ_not_le_zero(k, h)),
             j + 1 => match k {
                 0 => λ (h: 0 < Succ(j)) => Refl(),
-                i + 1 => λ (h: Succ(i) < Succ(j)) => ih(j, i, list_le_pred(Succ(i), j, h)),
+                i + 1 => λ (h: Succ(i) < Succ(j)) => ih(j, i, by omega),
             },
         },
     }
@@ -125,7 +125,7 @@ theorem run_offset(k, lo: ℕ): lo <= k → lo + index_sub(k, lo) = k {
         },
         j + 1 with (ih) => match lo {
             0 => λ (h: 0 <= Succ(j)) => Refl(),
-            l + 1 => λ (h: Succ(l) <= Succ(j)) => next_eq(ih(l, list_le_pred(l, j, h))),
+            l + 1 => λ (h: Succ(l) <= Succ(j)) => next_eq(ih(l, by omega)),
         },
     }
 }

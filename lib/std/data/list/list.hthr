@@ -244,11 +244,11 @@ theorem found<A>(xs: List<A>, p: A → Bool): OneOf(xs, xs.find(p)) {
     }
 }
 
-theorem list_find_sound<A>(xs: List<A>, p: A → Bool, a: A, e: xs.find(p) == Some(a)): Mem(a, xs) × (p(a) == true) {
+theorem List::find_sound<A>(xs: List<A>, p: A → Bool, a: A, e: xs.find(p) == Some(a)): Mem(a, xs) × (p(a) == true) {
     (J(λ (o: Option<A>, h: xs.find(p) == o) => OneOf(xs, o), found(xs, p), e), J(λ (o: Option<A>, h: xs.find(p) == o) => Search(xs, p, o), searched(xs, p), e))
 }
 
-theorem list_find_none<A>(xs: List<A>, p: A → Bool, e: xs.find(p) == None<A>): (x: A) → Mem(x, xs) → p(x) == false {
+theorem List::find_none<A>(xs: List<A>, p: A → Bool, e: xs.find(p) == None<A>): (x: A) → Mem(x, xs) → p(x) == false {
     J(λ (o: Option<A>, h: xs.find(p) == o) => Search(xs, p, o), searched(xs, p), e)
 }
 
@@ -279,7 +279,7 @@ theorem collision_step<A, B>(
     match o {
         None => λ (e: t.find(image_eq(d, f, x)) == None<A>) => rest,
         Some(y) =>
-            λ (e: t.find(image_eq(d, f, x)) == Some(y), h: Some((x, y)) == Some(q)) => J(λ (z: A × A, eq: (x, y) == z) => Collision(f, z), (λ (a: x == y) => fresh_x(J(λ (v: A, b: y == v) => Mem(v, t), list_find_sound(t, image_eq(d, f, x), y, e).fst, a.symm)), d.yes(f(x), f(y), list_find_sound(t, image_eq(d, f, x), y, e).snd)), lookup_some_injective((x, y), q, h)),
+            λ (e: t.find(image_eq(d, f, x)) == Some(y), h: Some((x, y)) == Some(q)) => J(λ (z: A × A, eq: (x, y) == z) => Collision(f, z), (λ (a: x == y) => fresh_x(J(λ (v: A, b: y == v) => Mem(v, t), List::find_sound(t, image_eq(d, f, x), y, e).fst, a.symm)), d.yes(f(x), f(y), List::find_sound(t, image_eq(d, f, x), y, e).snd)), lookup_some_injective((x, y), q, h)),
     }
 }
 
@@ -298,17 +298,17 @@ struct ListElim<A>(p: List<A> → Sort) {
     step: (x: A) → (t: List<A>) → p(t) → p(Cons(x, t)),
 }
 
-fn list_elim<A>(p: List<A> → Sort, alg: ListElim<A>(p), xs: List<A>) → p(xs) {
+fn List::elim<A>(p: List<A> → Sort, alg: ListElim<A>(p), xs: List<A>) → p(xs) {
     match xs {
         Nil => alg.empty_case,
         Cons(x, t) with (ih) => alg.step(x, t, ih),
     }
 }
 
-theorem list_elim_nil<A>(p: List<A> → Sort, alg: ListElim<A>(p)): list_elim(p, alg, Nil) == alg.empty_case { Refl() }
+theorem List::elim_nil<A>(p: List<A> → Sort, alg: ListElim<A>(p)): List::elim(p, alg, Nil) == alg.empty_case { Refl() }
 
-theorem list_elim_cons<A>(p: List<A> → Sort, alg: ListElim<A>(p), x: A, t: List<A>):
-    list_elim(p, alg, Cons(x, t)) == alg.step(x, t, list_elim(p, alg, t))
+theorem List::elim_cons<A>(p: List<A> → Sort, alg: ListElim<A>(p), x: A, t: List<A>):
+    List::elim(p, alg, Cons(x, t)) == alg.step(x, t, List::elim(p, alg, t))
 {
     Refl()
 }
@@ -492,10 +492,6 @@ theorem dup_map<A, B>(xs: List<A>, f: A → B): NoDup(xs) → Dup(xs.map(f)) →
 }
 
 // Explicit carrier operations specialize bind to just the types used by each loop.
-fn list_foldr<A, B>(xs: List<A>, f: A → B → B, z: B) → B { xs.foldr(f, z) }
-
-fn list_foldl<A, B>(xs: List<A>, f: B → A → B, z: B) → B { xs.foldl(f, z) }
-
 inductive ForStep<S, R> {
     Next(s: S),
     Break(s: S),
@@ -555,38 +551,40 @@ struct ListAlg<A, B> {
     cons: A → B → B,
 }
 
-fn list_fold<A, B>(alg: ListAlg<A, B>, xs: List<A>) → B { xs.foldr(alg.cons, alg.nil) }
+fn List::fold<A, B>(alg: ListAlg<A, B>, xs: List<A>) → B { xs.foldr(alg.cons, alg.nil) }
 
-theorem list_fold_nil<A, B>(alg: ListAlg<A, B>): list_fold(alg, Nil) == alg.nil { Refl() }
+theorem List::fold_nil<A, B>(alg: ListAlg<A, B>): List::fold(alg, Nil) == alg.nil { Refl() }
 
-theorem list_fold_cons<A, B>(alg: ListAlg<A, B>, x: A, t: List<A>):
-    list_fold(alg, Cons(x, t)) == alg.cons(x, list_fold(alg, t))
+theorem List::fold_cons<A, B>(alg: ListAlg<A, B>, x: A, t: List<A>):
+    List::fold(alg, Cons(x, t)) == alg.cons(x, List::fold(alg, t))
 {
     Refl()
 }
 
-theorem list_fold_unique<A, B>(
+theorem List::fold_unique<A, B>(
     alg: ListAlg<A, B>, g: List<A> → B,
     base: g(Nil) == alg.nil,
     step: (x: A) → (t: List<A>) → g(Cons(x, t)) == alg.cons(x, g(t)),
     xs: List<A>,
-): g(xs) == list_fold(alg, xs) {
+): g(xs) == List::fold(alg, xs) {
     match xs {
         Nil => base,
-        Cons(x, t) with (ih) => step(x, t).trans(cong(alg.cons(x), g(t), list_fold(alg, t), ih)),
+        Cons(x, t) with (ih) => step(x, t).trans(cong(alg.cons(x), g(t), List::fold(alg, t), ih)),
     }
 }
 
-theorem list_fold_fusion<A, B, C>(
+theorem List::fold_fusion<A, B, C>(
     a: ListAlg<A, B>, b: ListAlg<A, C>, hom: B → C,
     base: hom(a.nil) == b.nil,
     step: (x: A) → (y: B) → hom(a.cons(x, y)) == b.cons(x, hom(y)),
     xs: List<A>,
-): hom(list_fold(a, xs)) == list_fold(b, xs) {
-    list_fold_unique(b, λ (t: List<A>) => hom(list_fold(a, t)), base, λ (x: A, t: List<A>) => step(x, list_fold(a, t)), xs)
+): hom(List::fold(a, xs)) == List::fold(b, xs) {
+    List::fold_unique(b, λ (t: List<A>) => hom(List::fold(a, t)), base, λ (x: A, t: List<A>) => step(x, List::fold(a, t)), xs)
 }
 
-theorem list_fold_is_foldr<A, B>(f: A → B → B, z: B, xs: List<A>): list_fold(ListAlg::mk(z, f), xs) == xs.foldr(f, z) {
+theorem List::fold_is_foldr<A, B>(f: A → B → B, z: B, xs: List<A>):
+    List::fold(ListAlg::mk(z, f), xs) == xs.foldr(f, z)
+{
     Refl()
 }
 
@@ -638,20 +636,12 @@ theorem foldl_invariant<A, B>(
     foldl_induct(xs, f, p, step, Nil, z, h)
 }
 
-theorem list_bad_zero(n: Nat, e: Succ(n) <= 0): Empty { by omega }
-
-theorem list_le_pred(a, b: Nat, h: Succ(a) <= Succ(b)): a <= b { by omega }
-
-theorem list_lt_succ(a, b: Nat, h: a < b): Succ(a) < Succ(b) { by omega }
-
-theorem list_zero_lt(n: Nat): 0 < Succ(n) { by omega }
-
 theorem nth_past_end<A>(xs: List<A>, i: Nat): xs.len() <= i → xs.get(i) == None<A> {
     match xs generalizing (i) {
         Nil => λ (h: 0 <= i) => Refl(),
         Cons(x, t) with (ih) => match i {
-            Zero => λ (h: Succ(t.len()) <= 0) => false_elim(list_bad_zero(t.len(), h)),
-            Succ(k) => λ (h: Succ(t.len()) <= Succ(k)) => ih(k, list_le_pred(t.len(), k, h)),
+            Zero => λ (h: Succ(t.len()) <= 0) => false_elim(by omega),
+            Succ(k) => λ (h: Succ(t.len()) <= Succ(k)) => ih(k, by omega),
         },
     }
 }
@@ -671,8 +661,11 @@ theorem mem_to_nth<A>(xs: List<A>, a: A): Mem(a, xs) → ∃ i: Nat, (i < xs.len
     match xs {
         Nil => λ (m: Empty) => false_elim(m),
         Cons(x, t) with (ih) => λ (m: Mem(a, Cons(x, t))) => match m {
-            Inl(e) => ⟨0, (list_zero_lt(t.len()), cong(Some<A>, x, a, e))⟩,
-            Inr(p) => ⟨Succ(ih(p).witness), (list_lt_succ(ih(p).witness, t.len(), ih(p).proof.fst), ih(p).proof.snd)⟩,
+            Inl(e) => ⟨0, (by omega, cong(Some<A>, x, a, e))⟩,
+            Inr(p) => {
+                have h := ih(p).proof.fst;
+                ⟨Succ(ih(p).witness), (by omega, ih(p).proof.snd)⟩
+            },
         },
     }
 }
@@ -681,8 +674,8 @@ theorem nth_some_below<A>(xs: List<A>, i: Nat, a: A): xs.get(i) == Some(a) → i
     match xs generalizing (i) {
         Nil => λ (h: None<A> == Some(a)) => false_elim(lookup_none_ne_some(a, h)),
         Cons(x, t) with (ih) => match i {
-            Zero => λ (e: Some(x) == Some(a)) => list_zero_lt(t.len()),
-            Succ(k) => λ (e: t.get(k) == Some(a)) => list_lt_succ(k, t.len(), ih(k, e)),
+            Zero => λ (e: Some(x) == Some(a)) => by omega,
+            Succ(k) => λ (e: t.get(k) == Some(a)) => { have h := ih(k, e); by omega },
         },
     }
 }
@@ -690,8 +683,6 @@ theorem nth_some_below<A>(xs: List<A>, i: Nat, a: A): xs.get(i) == Some(a) → i
 theorem nth_present<A>(xs: List<A>, i: Nat, h: ∥i < xs.len()∥): ∃ a: A, xs.get(i) == Some(a) {
     ⟨at(xs, i, h), read_index(xs, i, h).found⟩
 }
-
-fn list_update<A>(xs: List<A>, i: Nat, f: A → A) → List<A> { xs.update(i, f) }
 
 theorem len_update<A>(xs: List<A>, i: Nat, f: A → A): xs.update(i, f).len() == xs.len() {
     match xs generalizing (i) {
@@ -757,8 +748,8 @@ theorem update_past<A>(xs: List<A>, i: Nat, f: A → A): xs.len() <= i → xs.up
     match xs generalizing (i) {
         Nil => λ (h: 0 <= i) => Refl(),
         Cons(x, t) with (ih) => match i {
-            Zero => λ (h: Succ(t.len()) <= 0) => false_elim(list_bad_zero(t.len(), h)),
-            Succ(k) => λ (h: Succ(t.len()) <= Succ(k)) => cong_fn(Cons<A>(x), ih(k, list_le_pred(t.len(), k, h))),
+            Zero => λ (h: Succ(t.len()) <= 0) => false_elim(by omega),
+            Succ(k) => λ (h: Succ(t.len()) <= Succ(k)) => cong_fn(Cons<A>(x), ih(k, by omega)),
         },
     }
 }
@@ -791,17 +782,11 @@ theorem at_nth<A>(xs: List<A>, i: Nat, h: ∥i < xs.len()∥): xs.get(i) == Some
     read_index(xs, i, h).found
 }
 
-theorem list_nth_past_none<A>(xs: List<A>, i: Nat, h: xs.len() <= i): xs.get(i) == None<A> { nth_past_end(xs, i, h) }
-
 theorem at_of_nth_eq<A>(
     xs, ys: List<A>, i, k: Nat, h: ∥i < xs.len()∥, g: ∥k < ys.len()∥,
     e: xs.get(i) == ys.get(k),
 ): at(xs, i, h) == at(ys, k, g) {
     at_of_nth(xs, i, h, at(ys, k, g), e.trans(at_nth(ys, k, g)))
-}
-
-theorem list_at_of_nth<A>(xs: List<A>, i: Nat, a: A, h: ∥i < xs.len()∥, e: xs.get(i) == Some(a)): at(xs, i, h) == a {
-    at_of_nth(xs, i, h, a, e)
 }
 
 theorem at_update_same<A>(
@@ -816,8 +801,6 @@ theorem at_update_other<A>(
 ): at(xs.update(i, f), k, u) == at(xs, k, h) {
     at_of_nth_eq(xs.update(i, f), xs, k, k, u, h, nth_update_other(xs, i, f, k, ne))
 }
-
-fn DataIff<P, Q> → Sort { P ↔ Q }
 
 theorem mem_append<A>(xs, ys: List<A>, a: A): Mem(a, xs ++ ys) → Mem(a, xs) ∨ Mem(a, ys) {
     match xs {
@@ -1008,14 +991,16 @@ theorem pairwise_map<A, B>(
     }
 }
 
-theorem list_nth_snoc_here<A>(xs: List<A>, x: A): (xs ++ [x]).get(xs.len()) == Some(x) {
+theorem List::nth_snoc_here<A>(xs: List<A>, x: A): (xs ++ [x]).get(xs.len()) == Some(x) {
     match xs {
         Nil => Refl(),
         Cons(y, t) with (ih) => ih,
     }
 }
 
-theorem list_nth_snoc_other<A>(xs: List<A>, x: A, i: Nat): ((i == xs.len()) → Empty) → (xs ++ [x]).get(i) == xs.get(i) {
+theorem List::nth_snoc_other<A>(xs: List<A>, x: A, i: Nat):
+    ((i == xs.len()) → Empty) → (xs ++ [x]).get(i) == xs.get(i)
+{
     match xs generalizing (i) {
         Nil => match i {
             Zero => λ (ne: (0 == 0) → Empty) => false_elim(ne(Refl())),
@@ -1104,11 +1089,11 @@ theorem len_take<A>(xs: List<A>, n: Nat): n <= xs.len() → xs.take(n).len() == 
     match xs generalizing (n) {
         Nil => match n {
             Zero => λ (p: 0 <= 0) => Refl(),
-            Succ(i) => λ (p: Succ(i) <= 0) => false_elim(list_bad_zero(i, p)),
+            Succ(i) => λ (p: Succ(i) <= 0) => false_elim(by omega),
         },
         Cons(x, t) with (ih) => match n {
             Zero => λ (p: 0 <= Succ(t.len())) => Refl(),
-            Succ(i) => λ (p: Succ(i) <= Succ(t.len())) => next_eq(ih(i, list_le_pred(i, t.len(), p))),
+            Succ(i) => λ (p: Succ(i) <= Succ(t.len())) => next_eq(ih(i, by omega)),
         },
     }
 }
@@ -1152,11 +1137,11 @@ theorem take_take<A>(xs: List<A>, n, m: Nat): m <= n → xs.take(n).take(m) == x
         Cons(x, t) with (ih) => match n {
             Zero => match m {
                 Zero => λ (p: 0 <= 0) => Refl(),
-                Succ(j) => λ (p: Succ(j) <= 0) => false_elim(list_bad_zero(j, p)),
+                Succ(j) => λ (p: Succ(j) <= 0) => false_elim(by omega),
             },
             Succ(i) => match m {
                 Zero => λ (p: 0 <= Succ(i)) => Refl(),
-                Succ(j) => λ (p: Succ(j) <= Succ(i)) => cong_fn(Cons<A>(x), ih(i, j, list_le_pred(j, i, p))),
+                Succ(j) => λ (p: Succ(j) <= Succ(i)) => cong_fn(Cons<A>(x), ih(i, j, by omega)),
             },
         },
     }
@@ -1186,7 +1171,7 @@ theorem mem_drop<A>(xs: List<A>, a: A, n: Nat, m: Mem(a, xs.drop(n))): Mem(a, xs
     mem_append_iff(xs.take(n), xs.drop(n), a).mpr(Inr(m))
 }
 
-fn list_tail<A>(xs: List<A>) → List<A> {
+fn List::tail<A>(xs: List<A>) → List<A> {
     match xs {
         Nil => Nil,
         Cons(x, t) => t,
@@ -1238,8 +1223,8 @@ theorem nth_append_ge<A>(xs, ys: List<A>, i: Nat): xs.len() <= i → (xs ++ ys).
     match xs generalizing (i) {
         Nil => λ (p: 0 <= i) => cong_fn(List::get(ys), index_sub_zero(i)),
         Cons(x, t) with (ih) => match i {
-            Zero => λ (p: Succ(t.len()) <= 0) => false_elim(list_bad_zero(t.len(), p)),
-            Succ(j) => λ (p: Succ(t.len()) <= Succ(j)) => ih(j, list_le_pred(t.len(), j, p)),
+            Zero => λ (p: Succ(t.len()) <= 0) => false_elim(by omega),
+            Succ(j) => λ (p: Succ(t.len()) <= Succ(j)) => ih(j, by omega),
         },
     }
 }
@@ -1254,49 +1239,10 @@ theorem nth_drop<A>(xs: List<A>, n: Nat): xs.get(n) == xs.drop(n).get(0) {
     }
 }
 
-fn onto_first<A>(x: A, pieces: List<List<A>>) → List<List<A>> {
-    match pieces {
-        Nil => [[x]],
-        Cons(y, t) => Cons(Cons(x, y), t),
-    }
-}
-
-fn list_split_onto<A>(cut: Bool, x: A, pieces: List<List<A>>) → List<List<A>> {
-    choose(cut, Cons(Nil, pieces), onto_first(x, pieces))
-}
-
-fn list_split_by<A>(xs: List<A>, sep: A → Bool) → List<List<A>> {
-    match xs {
-        Nil => [Nil],
-        Cons(x, t) with (ih) => list_split_onto(sep(x), x, ih),
-    }
-}
-
 fn non_empty<A>(xs: List<A>) → Bool {
     match xs {
         Nil => false,
         Cons(x, t) => true,
-    }
-}
-
-fn list_is_nil<A>(xs: List<A>) → Sort {
-    match xs {
-        Nil => Unit,
-        Cons(x, t) => Empty,
-    }
-}
-
-fn nonempty<A>(xs: List<A>) → Sort {
-    match xs {
-        Nil => Empty,
-        Cons(x, t) => Unit,
-    }
-}
-
-fn list_all<A>(xs: List<A>, p: A → Bool) → Sort {
-    match xs {
-        Nil => Unit,
-        Cons(x, t) with (ih) => (p(x) == true) × ih,
     }
 }
 
@@ -1369,16 +1315,6 @@ theorem len_count_from(a, n: Nat): count_from(a, n).len() == n {
     }
 }
 
-fn list_min(a, b: Nat) → Nat {
-    match a generalizing (b) {
-        Zero => 0,
-        Succ(i) with (ih) => match b {
-            Zero => 0,
-            Succ(j) => Succ(ih(j)),
-        },
-    }
-}
-
 fn List::zip<A, B>(xs: List<A>, ys: List<B>) → List<A × B> {
     match xs generalizing (ys) {
         Nil => Nil,
@@ -1389,12 +1325,22 @@ fn List::zip<A, B>(xs: List<A>, ys: List<B>) → List<A × B> {
     }
 }
 
-theorem len_zip<A, B>(xs: List<A>, ys: List<B>): xs.zip(ys).len() == list_min(xs.len(), ys.len()) {
+theorem len_zip<A, B>(xs: List<A>, ys: List<B>): xs.zip(ys).len() == min(xs.len(), ys.len()) {
     match xs generalizing (ys) {
         Nil => Refl(),
         Cons(x, t) with (ih) => match ys {
             Nil => Refl(),
-            Cons(y, u) => next_eq(ih(u)),
+            Cons(y, u) => {
+                have step: Succ(min(t.len(), u.len())) = min(Succ(t.len()), Succ(u.len())) := {
+                    have same_bit: leb(Succ(t.len()), Succ(u.len())) = leb(t.len(), u.len()) := Refl();
+                    rw(min, same_bit);
+                    match leb(t.len(), u.len()) {
+                        true => Refl(),
+                        false => Refl(),
+                    }
+                };
+                next_eq(ih(u)).trans(step)
+            },
         },
     }
 }
@@ -1442,7 +1388,7 @@ theorem cong_head<A>(xs, ys: List<A>, d: A, e: xs == ys): xs.head_or(d) == ys.he
     cong_fn(λ (t: List<A>) => t.head_or(d), e)
 }
 
-theorem cong_tail<A>(xs, ys: List<A>, e: xs == ys): list_tail(xs) == list_tail(ys) { cong_fn(list_tail<A>, e) }
+theorem cong_tail<A>(xs, ys: List<A>, e: xs == ys): xs.tail() == ys.tail() { cong_fn(List::tail<A>, e) }
 
 theorem cons_eq<A>(xs, ys: List<A>, x, y: A, h: x == y, p: xs == ys): Cons(x, xs) == Cons(y, ys) {
     cong_cons(x, y, xs, ys, h, p)
@@ -1452,35 +1398,29 @@ theorem cons_inj<A>(x, y: A, xs, ys: List<A>, e: Cons(x, xs) == Cons(y, ys)): (x
     (cong_head(Cons(x, xs), Cons(y, ys), x, e), cong_tail(Cons(x, xs), Cons(y, ys), e))
 }
 
-theorem list_succ_inj(a, b: Nat, p: Succ(a) == Succ(b)): a == b { by omega }
-
-theorem list_succ_bad(n: Nat, e: Succ(n) == 0): Empty { by omega }
-
 theorem ext_nth<A>(xs, ys: List<A>):
     xs.len() == ys.len() → Pi(λ (i: Nat) => i < xs.len() → xs.get(i) == ys.get(i)) → xs == ys
 {
     match xs generalizing (ys) {
         Nil => match ys {
             Nil => λ (p: 0 == 0, h: Pi(λ (i: Nat) => i < 0 → None<A> == None<A>)) => Refl(),
-            Cons(y, u) => λ (p: 0 == Succ(u.len())) => false_elim(list_succ_bad(u.len(), p)),
+            Cons(y, u) => λ (p: 0 == Succ(u.len())) => false_elim(by omega),
         },
         Cons(x, t) with (ih) => match ys {
-            Nil => λ (p: Succ(t.len()) == 0) => false_elim(list_succ_bad(t.len(), p)),
+            Nil => λ (p: Succ(t.len()) == 0) => false_elim(by omega),
             Cons(y, u) =>
-                λ (p: Succ(t.len()) == Succ(u.len()), h: Pi(λ (i: Nat) => i < Succ(t.len()) → Cons(x, t).get(i) == Cons(y, u).get(i))) => cong_cons(x, y, t, u, lookup_some_injective(x, y, h(0, list_zero_lt(t.len()))), ih(u, list_succ_inj(t.len(), u.len(), p), λ (i: Nat, q: i < t.len()) => h(Succ(i), list_lt_succ(i, t.len(), q)))),
+                λ (p: Succ(t.len()) == Succ(u.len()), h: Pi(λ (i: Nat) => i < Succ(t.len()) → Cons(x, t).get(i) == Cons(y, u).get(i))) => cong_cons(x, y, t, u, lookup_some_injective(x, y, h(0, by omega)), ih(u, by omega, λ (i: Nat, q: i < t.len()) => h(Succ(i), by omega))),
         },
     }
 }
-
-theorem list_widen(a, b: Nat, p: a <= b): a <= Succ(b) { by omega }
 
 theorem filter_len_step<A>(
     x: A, xs: List<A>, b: Bool, n: Nat,
     p: xs.len() <= n,
 ): choose(b, Cons(x, xs), xs).len() <= Succ(n) {
     match b {
-        true => le_step(xs.len(), n, p),
-        false => list_widen(xs.len(), n, p),
+        true => by omega,
+        false => by omega,
     }
 }
 
@@ -1632,46 +1572,6 @@ theorem count_append<A>(xs, ys: List<A>, p: A → Bool): (xs ++ ys).count_if(p) 
     }
 }
 
-// Boolean search exposes both a witness on success and the pointwise
-// failure proof on a miss. Universal search looks for a counterexample.
-fn list_find<A>(xs: List<A>, p: A → Bool) → Option<A> { xs.find(p) }
-
-fn list_any_bit<A>(xs: List<A>, p: A → Bool) → Bool { present(list_find(xs, p)) }
-
-fn list_all_bit<A>(xs: List<A>, p: A → Bool) → Bool { neg(list_any_bit(xs, data_complement(p))) }
-
-fn Evidence<A>(xs: List<A>, p: A → Bool, b: Bool) → Sort { ∃ a: A, Mem(a, xs) × (p(a) == b) }
-
-fn Everywhere<A>(xs: List<A>, p: A → Bool, b: Bool) → Sort { Pi(λ (a: A) => Mem(a, xs) → p(a) == b) }
-
-theorem some_search<A>(
-    xs: List<A>, p: A → Bool, o: Option<A>,
-    e: xs.find(p) == o,
-    h: present(o) == true,
-): Evidence(xs, p, true) {
-    match o generalizing (e, h) {
-        None => impossible(h),
-        Some(x) => ⟨x, list_find_sound(xs, p, x, e)⟩,
-    }
-}
-
-theorem any_bit_sound<A>(xs: List<A>, p: A → Bool, h: list_any_bit(xs, p) == true): Evidence(xs, p, true) {
-    some_search(xs, p, xs.find(p), Refl(), h)
-}
-
-theorem any_bit_refute<A>(xs: List<A>, p: A → Bool, h: list_any_bit(xs, p) == false): Everywhere(xs, p, false) {
-    list_find_none(xs, p, absent(xs.find(p), h))
-}
-
-theorem all_bit_sound<A>(xs: List<A>, p: A → Bool, h: list_all_bit(xs, p) == true): Everywhere(xs, p, true) {
-    λ (a: A, m: Mem(a, xs)) => data_flip_no(p(a), any_bit_refute(xs, data_complement(p), data_flip_yes(list_any_bit(xs, data_complement(p)), h), a, m))
-}
-
-theorem all_bit_refute<A>(xs: List<A>, p: A → Bool, h: list_all_bit(xs, p) == false): Evidence(xs, p, false) {
-    let w = any_bit_sound(xs, data_complement(p), data_flip_no(list_any_bit(xs, data_complement(p)), h));
-    ⟨w.witness, (w.proof.fst, data_flip_yes(p(w.witness), w.proof.snd))⟩
-}
-
 struct DataReflects<P>(b: Bool) {
     yes: b == true → P,
     no: b == false → P → Empty,
@@ -1692,110 +1592,9 @@ theorem data_reflected_false<P>(b: Bool, r: DataReflects<P>(b)): b == false ↔ 
     ⟨r.no, λ (q: P → Empty) => force_false(b, λ (e: b == true) => q(r.yes(e)))⟩
 }
 
-theorem all_bit_true_by<A>(
-    xs: List<A>, q: A → Sort, p: A → Bool,
-    r: Pi(λ (a: A) => DataReflects<q(a)>(p(a))),
-    h: list_all_bit(xs, p) == true,
-    a: A,
-    m: Mem(a, xs),
-): q(a) {
-    r(a).yes(all_bit_sound(xs, p, h, a, m))
-}
-
-theorem any_bit_false_by<A>(
-    xs: List<A>, q: A → Sort, p: A → Bool,
-    r: Pi(λ (a: A) => DataReflects<q(a)>(p(a))),
-    h: list_any_bit(xs, p) == false,
-    a: A,
-    m: Mem(a, xs),
-): q(a) → Empty {
-    r(a).no(any_bit_refute(xs, p, h, a, m))
-}
-
-theorem all_bit_reflects<A>(
-    xs: List<A>, q: A → Sort, p: A → Bool,
-    r: Pi(λ (a: A) => DataReflects<q(a)>(p(a))),
-): DataReflects<Pi(λ (a: A) => Mem(a, xs) → q(a))>(list_all_bit(xs, p)) {
-    DataReflects::mk(all_bit_true_by(xs, q, p, r), λ (h: list_all_bit(xs, p) == false, u: Pi(λ (a: A) => Mem(a, xs) → q(a))) => {
-        let w = all_bit_refute(xs, p, h);
-        r(w.witness).no(w.proof.snd, u(w.witness, w.proof.fst))
-    })
-}
-
-theorem any_bit_reflects<A>(
-    xs: List<A>, q: A → Sort, p: A → Bool,
-    r: Pi(λ (a: A) => DataReflects<q(a)>(p(a))),
-): DataReflects<∃ a: A, Mem(a, xs) × q(a)>(list_any_bit(xs, p)) {
-    DataReflects::mk(
-        λ (h: list_any_bit(xs, p) == true) => {
-            let w = any_bit_sound(xs, p, h);
-            ⟨w.witness, (w.proof.fst, r(w.witness).yes(w.proof.snd))⟩
-        },
-        λ (h: list_any_bit(xs, p) == false, w: ∃ a: A, Mem(a, xs) × q(a)) => any_bit_false_by(xs, q, p, r, h, w.witness, w.proof.fst, w.proof.snd),
-    )
-}
-
 theorem bool_clash(b: Bool, f: b == false, t: b == true): Empty { impossible(Eq::trans(f, t)) }
 
-theorem all_bit_true_iff<A>(xs: List<A>, p: A → Bool): list_all_bit(xs, p) == true ↔ Everywhere(xs, p, true) {
-    ⟨all_bit_sound(xs, p), λ (u: Everywhere(xs, p, true)) => force_true(list_all_bit(xs, p), λ (e: list_all_bit(xs, p) == false) => {
-        let w = all_bit_refute(xs, p, e);
-        bool_clash(p(w.witness), w.proof.snd, u(w.witness, w.proof.fst))
-    })⟩
-}
-
-theorem all_bit_false_iff<A>(xs: List<A>, p: A → Bool): list_all_bit(xs, p) == false ↔ Evidence(xs, p, false) {
-    ⟨all_bit_refute(xs, p), λ (w: Evidence(xs, p, false)) => force_false(list_all_bit(xs, p), λ (e: list_all_bit(xs, p) == true) => bool_clash(p(w.witness), w.proof.snd, all_bit_sound(xs, p, e, w.witness, w.proof.fst)))⟩
-}
-
-theorem any_bit_true_iff<A>(xs: List<A>, p: A → Bool): list_any_bit(xs, p) == true ↔ Evidence(xs, p, true) {
-    ⟨any_bit_sound(xs, p), λ (w: Evidence(xs, p, true)) => force_true(list_any_bit(xs, p), λ (e: list_any_bit(xs, p) == false) => bool_clash(p(w.witness), any_bit_refute(xs, p, e, w.witness, w.proof.fst), w.proof.snd))⟩
-}
-
-theorem any_bit_false_iff<A>(xs: List<A>, p: A → Bool): list_any_bit(xs, p) == false ↔ Everywhere(xs, p, false) {
-    ⟨any_bit_refute(xs, p), λ (u: Everywhere(xs, p, false)) => force_false(list_any_bit(xs, p), λ (e: list_any_bit(xs, p) == true) => {
-        let w = any_bit_sound(xs, p, e);
-        bool_clash(p(w.witness), u(w.witness, w.proof.fst), w.proof.snd)
-    })⟩
-}
-
-theorem any_bit_true_split<A>(xs: List<A>, p: A → Bool, h: list_any_bit(xs, p) == true): Evidence(xs, p, true) {
-    any_bit_true_iff(xs, p).mp(h)
-}
-
-theorem any_bit_false_split<A>(xs: List<A>, p: A → Bool, h: list_any_bit(xs, p) == false): Everywhere(xs, p, false) {
-    any_bit_false_iff(xs, p).mp(h)
-}
-
-theorem all_bit_true_split<A>(xs: List<A>, p: A → Bool, h: list_all_bit(xs, p) == true): Everywhere(xs, p, true) {
-    all_bit_true_iff(xs, p).mp(h)
-}
-
-theorem all_bit_false_split<A>(xs: List<A>, p: A → Bool, h: list_all_bit(xs, p) == false): Evidence(xs, p, false) {
-    all_bit_false_iff(xs, p).mp(h)
-}
-
-fn list_member<A>(xs: List<A>, a: A, d: DataDecEq<A>) → Bool { list_any_bit(xs, d.eq_bit(a)) }
-
-theorem member_reflects<A>(xs: List<A>, a: A, d: DataDecEq<A>): DataReflects<Mem(a, xs)>(list_member(xs, a, d)) {
-    DataReflects::mk(
-        λ (e: list_member(xs, a, d) == true) => {
-            let w = any_bit_sound(xs, d.eq_bit(a), e);
-            mem_move(w.witness, a, xs, d.yes(a, w.witness, w.proof.snd), w.proof.fst)
-        },
-        λ (e: list_member(xs, a, d) == false, m: Mem(a, xs)) => d.no(a, a, any_bit_refute(xs, d.eq_bit(a), e, a, m), Refl()),
-    )
-}
-
-theorem member_true_iff<A>(xs: List<A>, a: A, d: DataDecEq<A>): list_member(xs, a, d) == true ↔ Mem(a, xs) {
-    data_reflected_true(list_member(xs, a, d), member_reflects(xs, a, d))
-}
-
-theorem member_false_iff<A>(xs: List<A>, a: A, d: DataDecEq<A>): list_member(xs, a, d) == false ↔ (Mem(a, xs) → Empty) {
-    data_reflected_false(list_member(xs, a, d), member_reflects(xs, a, d))
-}
-
-fn list_eq_bit<A>(d: DataDecEq<A>, xs, ys: List<A>) → Bool {
+fn List::eq_bit_by<A>(d: DataDecEq<A>, xs, ys: List<A>) → Bool {
     match xs generalizing (ys) {
         Nil => ys.is_nil(),
         Cons(x, t) with (ih) => match ys {
@@ -1818,7 +1617,9 @@ theorem reflect_cons<A>(
     }
 }
 
-theorem list_eq_bit_reflects<A>(d: DataDecEq<A>, xs, ys: List<A>): DataReflects<xs == ys>(list_eq_bit(d, xs, ys)) {
+theorem List::eq_bit_by_reflects<A>(d: DataDecEq<A>, xs, ys: List<A>):
+    DataReflects<xs == ys>(List::eq_bit_by(d, xs, ys))
+{
     match xs generalizing (ys) {
         Nil => match ys {
             Nil =>
@@ -1829,56 +1630,54 @@ theorem list_eq_bit_reflects<A>(d: DataDecEq<A>, xs, ys: List<A>): DataReflects<
         Cons(x, t) with (ih) => match ys {
             Nil => DataReflects::mk(impossible<Cons(x, t) == Nil<A>>, λ (e: false == false) => cons_ne_nil(x, t)),
             Cons(y, u) =>
-                reflect_cons(x, y, t, u, d.eq_bit(x, y), list_eq_bit(d, t, u), DataReflects::mk(d.yes(x, y), d.no(x, y)), ih(u)),
+                reflect_cons(x, y, t, u, d.eq_bit(x, y), List::eq_bit_by(d, t, u), DataReflects::mk(d.yes(x, y), d.no(x, y)), ih(u)),
         },
     }
 }
 
-fn list_eq_dec<A>(d: DataDecEq<A>, xs, ys: List<A>) → xs == ys ∨ ((xs == ys) → Empty) {
-    let r = list_eq_bit_reflects(d, xs, ys);
-    data_decide_bit(list_eq_bit(d, xs, ys), r.yes, r.no)
+fn List::eq_dec_by<A>(d: DataDecEq<A>, xs, ys: List<A>) → xs == ys ∨ ((xs == ys) → Empty) {
+    let r = List::eq_bit_by_reflects(d, xs, ys);
+    data_decide_bit(List::eq_bit_by(d, xs, ys), r.yes, r.no)
 }
 
 // Public list operations share the representations used by the lower-level
 // modules. The fold formulations below also give direct computational laws.
-fn list_len<A>(xs: List<A>) → Nat { xs.foldr(λ (x: A, n: Nat) => Succ(n), 0) }
+fn List::fold_len<A>(xs: List<A>) → Nat { xs.foldr(λ (x: A, n: Nat) => Succ(n), 0) }
 
-fn list_map<A, B>(xs: List<A>, f: A → B) → List<B> { xs.foldr(λ (x: A, t: List<B>) => Cons(f(x), t), Nil<B>) }
+fn List::fold_map<A, B>(xs: List<A>, f: A → B) → List<B> { xs.foldr(λ (x: A, t: List<B>) => Cons(f(x), t), Nil<B>) }
 
-fn list_filter<A>(xs: List<A>, p: A → Bool) → List<A> {
+fn List::fold_filter<A>(xs: List<A>, p: A → Bool) → List<A> {
     xs.foldr(λ (x: A, t: List<A>) => choose(p(x), Cons(x, t), t), Nil<A>)
 }
 
-fn list_count<A>(xs: List<A>, p: A → Bool) → Nat { xs.foldr(λ (x: A, n: Nat) => choose(p(x), Succ(n), n), 0) }
+fn List::fold_count<A>(xs: List<A>, p: A → Bool) → Nat { xs.foldr(λ (x: A, n: Nat) => choose(p(x), Succ(n), n), 0) }
 
-fn list_Mem<A>(a: A, xs: List<A>) → Sort { ∃ i: Nat, xs.get(i) == Some(a) }
+fn List::MemAt<A>(a: A, xs: List<A>) → Sort { ∃ i: Nat, xs.get(i) == Some(a) }
 
-fn list_NoDup<A>(xs: List<A>) → Sort { Pairwise(xs, λ (x, y: A) => (x == y) → Empty) }
+fn List::Distinct<A>(xs: List<A>) → Sort { Pairwise(xs, λ (x, y: A) => (x == y) → Empty) }
 
-fn list_nth<A>(xs: List<A>, i: Nat) → Option<A> { xs.drop(i).get(0) }
-
-theorem list_len_eq<A>(xs: List<A>): list_len(xs) == xs.len() {
+theorem List::fold_len_eq<A>(xs: List<A>): xs.fold_len() == xs.len() {
     match xs {
         Nil => Refl(),
         Cons(x, t) with (ih) => next_eq(ih),
     }
 }
 
-theorem list_map_eq<A, B>(xs: List<A>, f: A → B): list_map(xs, f) == xs.map(f) {
+theorem List::fold_map_eq<A, B>(xs: List<A>, f: A → B): xs.fold_map(f) == xs.map(f) {
     match xs {
         Nil => Refl(),
         Cons(x, t) with (ih) => cong_fn(Cons<B>(f(x)), ih),
     }
 }
 
-theorem list_filter_eq<A>(xs: List<A>, p: A → Bool): list_filter(xs, p) == xs.filter(p) {
+theorem List::fold_filter_eq<A>(xs: List<A>, p: A → Bool): xs.fold_filter(p) == xs.filter(p) {
     match xs {
         Nil => Refl(),
         Cons(x, t) with (ih) => cong_fn(λ (u: List<A>) => choose(p(x), Cons(x, u), u), ih),
     }
 }
 
-theorem list_count_eq<A>(xs: List<A>, p: A → Bool): list_count(xs, p) == xs.count_if(p) {
+theorem List::fold_count_eq<A>(xs: List<A>, p: A → Bool): xs.fold_count(p) == xs.count_if(p) {
     match xs {
         Nil => Refl(),
         Cons(x, t) with (ih) => cong_fn(λ (n: Nat) => choose(p(x), Succ(n), n), ih),
@@ -1891,13 +1690,6 @@ struct ListIndex(n: Nat) {
 }
 
 fn at_fin<A>(xs: List<A>, i: ListIndex(xs.len())) → A { at(xs, i.index, i.valid) }
-
-fn list_times(n, c: Nat) → Nat {
-    match n {
-        Zero => 0,
-        Succ(i) with (ih) => c + ih,
-    }
-}
 
 theorem nodup_append<A>(xs, ys: List<A>):
     Pi(λ (a: A) => Mem(a, xs) → Mem(a, ys) → Empty) → NoDup(xs) → NoDup(ys) → NoDup(xs ++ ys)
@@ -1957,21 +1749,21 @@ theorem nodup_product<A, B>(xs: List<A>, ys: List<B>, d: NoDup(ys)): NoDup(xs) �
     }
 }
 
-theorem len_product<A, B>(xs: List<A>, ys: List<B>): xs.product(ys).len() == list_times(xs.len(), ys.len()) {
+theorem len_product<A, B>(xs: List<A>, ys: List<B>): xs.product(ys).len() == xs.len() * ys.len() {
     match xs {
         Nil => Refl(),
         Cons(x, t) with (ih) => {
             let row = ys.map(pair_with<A, B>(x));
-            len_append(row, t.product(ys)).trans(binary(λ (a, b: Nat) => a + b, row.len(), ys.len(), t.product(ys).len(), list_times(t.len(), ys.len()), len_map(ys, pair_with<A, B>(x)), ih))
+            len_append(row, t.product(ys)).trans(binary(λ (a, b: Nat) => a + b, row.len(), ys.len(), t.product(ys).len(), t.len() * ys.len(), len_map(ys, pair_with<A, B>(x)), ih))
         },
     }
 }
 
-theorem list_mem_iff<A>(a: A, xs: List<A>): list_Mem(a, xs) ↔ Mem(a, xs) {
-    ⟨λ (w: list_Mem(a, xs)) => nth_mem(xs, w.witness, a, w.proof), λ (m: Mem(a, xs)) => ⟨mem_to_nth(xs, a, m).witness, mem_to_nth(xs, a, m).proof.snd⟩⟩
+theorem List::mem_at_iff<A>(a: A, xs: List<A>): List::MemAt(a, xs) ↔ Mem(a, xs) {
+    ⟨λ (w: List::MemAt(a, xs)) => nth_mem(xs, w.witness, a, w.proof), λ (m: Mem(a, xs)) => ⟨mem_to_nth(xs, a, m).witness, mem_to_nth(xs, a, m).proof.snd⟩⟩
 }
 
-theorem list_distinct<A>(xs: List<A>): NoDup(xs) → list_NoDup(xs) {
+theorem List::distinct_of_nodup<A>(xs: List<A>): NoDup(xs) → List::Distinct(xs) {
     match xs {
         Nil => λ (u: Unit) => Triv,
         Cons(x, t) with (ih) =>
@@ -1979,6 +1771,6 @@ theorem list_distinct<A>(xs: List<A>): NoDup(xs) → list_NoDup(xs) {
     }
 }
 
-theorem list_nodup_iff<A>(xs: List<A>): list_NoDup(xs) ↔ NoDup(xs) {
-    ⟨pairwise_nodup(xs, λ (x, y: A) => (x == y) → Empty, λ (x: A, ne: (x == x) → Empty) => ne(Refl())), list_distinct(xs)⟩
+theorem List::distinct_iff_nodup<A>(xs: List<A>): List::Distinct(xs) ↔ NoDup(xs) {
+    ⟨pairwise_nodup(xs, λ (x, y: A) => (x == y) → Empty, λ (x: A, ne: (x == x) → Empty) => ne(Refl())), List::distinct_of_nodup(xs)⟩
 }

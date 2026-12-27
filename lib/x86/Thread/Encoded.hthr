@@ -23,6 +23,7 @@ import x86::Thread::Fetch;
 import x86::Thread::Path;
 import x86::Thread::Placed;
 import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::any };
 
 theorem List::member_of<A>(
     inst d: DecidableEq<A>, inst l: LawfulEq<A>,

@@ -1,6 +1,7 @@
 // Preview a rewrite from a closed graph. Check the original guards again
 // after closure so indirect conflicts also roll back the whole branch.
 import self::extract;
+import std::data::list::mem;
 import std::data::uf::backtrack;
 
 inductive ERight<Op> {
@@ -17,7 +18,7 @@ struct ERewrite<Op, R> {
 fn ERight::live<Op>(r: ERight<Op>, size: ℕ) → Bool {
     match r {
         EReuse(i) => leb(Succ(i), size),
-        EMakeNode(op, ids) => list_all_bit(ids, λ (i: ℕ) => leb(Succ(i), size)),
+        EMakeNode(op, ids) => ids.all(λ (i: ℕ) => leb(Succ(i), size)),
     }
 }
 
@@ -43,7 +44,7 @@ theorem EGraph::violated_sound<Op, R, D>(
     g: EGraph<Op, R>, guards: List<UfEdge<D>>, h: UfEdge<D>,
     p: g.violated(guards) = Some(h),
 ): Mem(h, guards) × g.same_class(h.a, h.b) {
-    list_find_sound(guards, g.clash<Op, R, D>(), h, p)
+    List::find_sound(guards, g.clash<Op, R, D>(), h, p)
 }
 
 inductive EStop {
@@ -156,7 +157,7 @@ theorem EGraph::clear_guards<Op, R, D>(
     b: EGraph<Op, R>, guards: List<UfEdge<D>>,
     p: b.violated(guards) = None<UfEdge<D>>,
 ): b.guards_hold(guards) {
-    list_find_none(guards, b.clash<Op, R, D>(), p)
+    List::find_none(guards, b.clash<Op, R, D>(), p)
 }
 
 // Only improvements may commit. An actual guard from the input witnesses

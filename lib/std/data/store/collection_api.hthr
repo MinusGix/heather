@@ -81,7 +81,7 @@ fn collection_list_len<A>() → CollectionLen<List<A>> { CollectionLen::mk(List:
 fn collection_list_read<A>() → SeqRead<List<A>, A>(collection_list_len<A>()) { SeqRead::mk(λ xs i h => at(xs, i, h)) }
 
 fn collection_list_push<A>() → SeqPush<List<A>, A>(collection_list_len<A>(), collection_list_read<A>()) {
-    SeqPush::mk(λ (xs: List<A>, v: A) => xs ++ [v], λ (xs: List<A>, v: A) => len_append(xs, [v]), λ (xs: List<A>, v: A, h: xs.len() < (xs ++ [v]).len()) => at_of_nth(xs ++ [v], xs.len(), h, v, list_nth_snoc_here(xs, v)), λ (xs: List<A>, v: A, i: ℕ, p: i < (xs ++ [v]).len(), q: i < xs.len()) => at_of_nth_eq(xs ++ [v], xs, i, i, p, q, nth_append_lt(xs, [v], i, q)))
+    SeqPush::mk(λ (xs: List<A>, v: A) => xs ++ [v], λ (xs: List<A>, v: A) => len_append(xs, [v]), λ (xs: List<A>, v: A, h: xs.len() < (xs ++ [v]).len()) => at_of_nth(xs ++ [v], xs.len(), h, v, List::nth_snoc_here(xs, v)), λ (xs: List<A>, v: A, i: ℕ, p: i < (xs ++ [v]).len(), q: i < xs.len()) => at_of_nth_eq(xs ++ [v], xs, i, i, p, q, nth_append_lt(xs, [v], i, q)))
 }
 
 fn collection_list_put<A>() → SeqPut<List<A>, A>(collection_list_len<A>(), collection_list_read<A>()) {

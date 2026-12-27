@@ -110,9 +110,7 @@ namespace Held {
 
     fn access(f: Held) → Access { f }
 
-    theorem singleton(s: Span, k: ℕ, h: s.has(k)): SpanSet::of(s).has(k) {
-        cong(λ (b: Bool) => present(choose(b, Some(s), None<Span>)), s.has(k), true, h)
-    }
+    theorem singleton(s: Span, k: ℕ, h: s.has(k)): SpanSet::of(s).has(k) { Span::of_has(s, k).trans(h) }
 
     theorem at_positive(
         t: Span, q: Share,

@@ -307,7 +307,7 @@ namespace Constraints<R, D> {
         in_b: b < s.size(),
         clear: clash(s.classes().add(a, b, reason), s.rows.items(a)) = None,
     ) → Constraints<R, D> {
-        Constraints { rows: s.rows.join_items(a, b, reason), pairs: s.pairs, right: squash_map(s.right, λ w => Watched::joined(w, reason, in_a, in_b, list_find_none(_, _, clear))) }
+        Constraints { rows: s.rows.join_items(a, b, reason), pairs: s.pairs, right: squash_map(s.right, λ w => Watched::joined(w, reason, in_a, in_b, List::find_none(_, _, clear))) }
     }
 
     // From now on `a` equals `b`, which is a conflict if that joins a pair.
@@ -416,7 +416,7 @@ namespace Constraints<R, D> {
                     None => λ no => match Result::ok_ne_err(no) {},
                     Some(d) => λ h => {
                         rw(-(Result::err_inj(h)));
-                        let ⟨listed, one⟩ := list_find_sound(_, _, d, found);
+                        let ⟨listed, one⟩ := List::find_sound(_, _, d, found);
                         let ⟨walk, given⟩ := why_right(new, one);
                         rw(s.classes().add_adds(reason, in_a, in_b).left) in given;
                         ⟨walk, squash_bind(s.right, λ w => squash_map(given, λ links => ⟨w.known(a, d, listed), links⟩))⟩

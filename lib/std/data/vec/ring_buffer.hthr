@@ -126,9 +126,9 @@ fn data_difference(n, c: ℕ) → Difference(n, c) {
     match c generalizing (n) {
         0 => Inr(⟨n, diff_base(n)⟩),
         k + 1 with (ih) => match n {
-            0 => Inl(list_zero_lt(k)),
+            0 => Inl(by omega),
             j + 1 => match ih(j) {
-                Inl(h) => Inl(list_lt_succ(j, k, h)),
+                Inl(h) => Inl(by omega),
                 Inr(w) => Inr(⟨w.witness, diff_up(j, k, w.witness, w.proof)⟩),
             },
         },

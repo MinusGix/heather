@@ -130,7 +130,7 @@ fn list_prefix_zip() → Bool { same(numbers().take(3).zip(numbers().drop(6)).le
 
 fn list_equal_roundtrip() → Bool {
     let xs := [1, 2, 3];
-    list_eq_bit(DataDecEq::mk(same, same_sound, true_equal), xs, xs.take(1) ++ xs.drop(1))
+    List::eq_bit_by(DataDecEq::mk(same, same_sound, true_equal), xs, xs.take(1) ++ xs.drop(1))
 }
 
 fn packed_boundary() → Bool { same(position(64).block, 1) }

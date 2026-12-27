@@ -59,7 +59,7 @@ struct SpanSet {
     spans: List<Span>,
 }
 
-fn SpanSet::has(a: SpanSet, x: ℕ) → Bool { list_any_bit(a.spans, λ (s: Span) => s.has(x)) }
+fn SpanSet::has(a: SpanSet, x: ℕ) → Bool { a.spans.any(λ (s: Span) => s.has(x)) }
 
 fn SpanSet::empty → SpanSet { SpanSet::mk([]) }
 
@@ -92,7 +92,7 @@ fn Span::minus_spans(ss, ts: List<Span>) → List<Span> {
 
 fn SpanSet::minus(a, b: SpanSet) → SpanSet { SpanSet::mk(Span::minus_spans(a.spans, b.spans)) }
 
-fn SpanSet::is_empty(a: SpanSet) → Bool { list_all_bit(a.spans, λ (s: Span) => leb(s.len, 0)) }
+fn SpanSet::is_empty(a: SpanSet) → Bool { a.spans.all(λ (s: Span) => leb(s.len, 0)) }
 
 fn SpanSet::within(a, b: SpanSet) → Bool { a.minus(b).is_empty() }
 
@@ -332,17 +332,10 @@ theorem Span::meet_has(s, t: Span, x: ℕ): s.meet(t).has(x) = both(s.has(x), t.
 
 // List search commutes with constructing intersections and cuts. These
 // equations do not require sorted, disjoint, or nonempty input spans.
-fn Span::any(ss: List<Span>, x: ℕ) → Bool { list_any_bit(ss, λ (s: Span) => s.has(x)) }
-
-theorem Span::any_head(s: Span, v: Option<Span>, b: Bool): present(choose(b, Some(s), v)) = either(b, present(v)) {
-    match b {
-        true => Refl(),
-        false => Refl(),
-    }
-}
+fn Span::any(ss: List<Span>, x: ℕ) → Bool { ss.any(λ (s: Span) => s.has(x)) }
 
 theorem Span::any_cons(s: Span, ss: List<Span>, x: ℕ): Span::any([s, ..ss], x) = either(s.has(x), Span::any(ss, x)) {
-    s.any_head(ss.find(λ (t: Span) => t.has(x)), s.has(x))
+    Refl()
 }
 
 theorem Span::or_zero(a: Bool): either(a, false) = a {
@@ -557,15 +550,14 @@ fn SpanSetVoid(a: SpanSet) → Sort { (x: ℕ) → a.has(x) → Empty }
 
 theorem SpanSet::void_sound(a: SpanSet, e: a.is_empty()): SpanSetVoid(a) {
     λ (x: ℕ, h: a.has(x)) => {
-        let w := any_bit_sound(a.spans, λ (s: Span) => s.has(x), h);
-        w.witness.void(all_bit_sound(a.spans, λ (s: Span) => leb(s.len, 0), e, w.witness, w.proof.fst), x, w.proof.snd)
+        let ⟨s, m, hit⟩ := List::any_iff.mp(h);
+        s.void(List::all_iff.mp(e)(s, m), x, hit)
     }
 }
 
 theorem SpanSet::void_complete(a: SpanSet, v: SpanSetVoid(a)): a.is_empty() {
-    all_bit_true_iff(a.spans, λ (s: Span) => leb(s.len, 0)).mpr(λ (s: Span, m: Mem(s, a.spans)) => match lt_or_ge(0, s.len) {
-        Inl(p) =>
-            false_elim(v(s.base, any_bit_true_iff(a.spans, λ (t: Span) => t.has(s.base)).mpr(⟨s, (m, s.first(p))⟩))),
+    List::all_iff.mpr(λ (s: Span, m: Mem(s, a.spans)) => match lt_or_ge(0, s.len) {
+        Inl(p) => false_elim(v(s.base, List::any_iff.mpr(⟨s, m, s.first(p)⟩))),
         Inr(e) => leb_true(s.len, 0, e),
     })
 }
@@ -751,7 +743,7 @@ theorem Span::total_take_apart(sizes: List<ℕ>, i, m, j: ℕ):
                 0 =>
                     λ (h: Some(n) = Some(m), p: 0 < Succ(l)) => Span::first_fits(n, m, Span::total(r.take(l)), lookup_some_injective(n, m, h)),
                 k + 1 =>
-                    λ (h: r.get(k) = Some(m), p: Succ(k) < Succ(l)) => Span::next_fits(n, Span::total(r.take(k)), m, Span::total(r.take(l)), ih(k, l, h, list_le_pred(Succ(k), l, p))),
+                    λ (h: r.get(k) = Some(m), p: Succ(k) < Succ(l)) => Span::next_fits(n, Span::total(r.take(k)), m, Span::total(r.take(l)), ih(k, l, h, by omega)),
             },
         },
     }

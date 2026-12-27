@@ -35,28 +35,28 @@ theorem fin_to_nat_lt(n: ℕ, i: DataFin(n)): fin_to_nat(n, i) < n {
     match n {
         0 => false_elim(i),
         k + 1 with (ih) => match i {
-            None => list_zero_lt(k),
-            Some(j) => list_lt_succ(fin_to_nat(k, j), k, ih(j)),
+            None => by omega,
+            Some(j) => { have h := ih(j); by omega },
         },
     }
 }
 
 fn fin_of_nat(n, k: ℕ, h: k < n) → DataFin(n) {
     match n generalizing (k, h) {
-        0 => list_bad_zero(k, h),
+        0 => nat_succ_not_le_zero(k, h),
         m + 1 with (ih) => match k generalizing (h) {
             0 => None,
-            j + 1 => Some(ih(j, list_le_pred(Succ(j), m, h))),
+            j + 1 => Some(ih(j, nat_lower_le(Succ(j), m, h))),
         },
     }
 }
 
 theorem fin_to_nat_of_nat(n, k: ℕ, h: k < n): fin_to_nat(n, fin_of_nat(n, k, h)) = k {
     match n generalizing (k, h) {
-        0 => false_elim(list_bad_zero(k, h)),
+        0 => false_elim(by omega),
         m + 1 with (ih) => match k {
             0 => Refl(),
-            j + 1 => next_eq(ih(j, list_le_pred(Succ(j), m, h))),
+            j + 1 => next_eq(ih(j, nat_lower_le(Succ(j), m, h))),
         },
     }
 }
@@ -72,7 +72,7 @@ theorem fin_to_nat_inj(n: ℕ, a, b: DataFin(n)): fin_to_nat(n, a) = fin_to_nat(
             Some(i) => match b {
                 None => λ (p: Succ(fin_to_nat(k, i)) = 0) => false_elim(impossible_size(fin_to_nat(k, i), p)),
                 Some(j) =>
-                    λ (p: Succ(fin_to_nat(k, i)) = Succ(fin_to_nat(k, j))) => cong(fin_succ(k), i, j, ih(i, j, list_succ_inj(fin_to_nat(k, i), fin_to_nat(k, j), p))),
+                    λ (p: Succ(fin_to_nat(k, i)) = Succ(fin_to_nat(k, j))) => cong(fin_succ(k), i, j, ih(i, j, by omega)),
             },
         },
     }

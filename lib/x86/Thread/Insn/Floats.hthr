@@ -49,7 +49,7 @@ import x86::Thread::VecRegs;
 import x86::Thread::Vecs;
 import x86::Thread::View;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::filter, List::zip };
+import x86::Std::List::{ List::all, List::any, List::filter, List::zip };
 
 // ## Exceptions
 

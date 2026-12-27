@@ -27,12 +27,7 @@ theorem found_one(b, found, rest: Bool): ((if b { true } else { found }) || rest
     }
 }
 
-theorem any_next<A>(x: A, rest: List<A>, f: A → Bool): list_any_bit([x, ..rest], f) = (f(x) || list_any_bit(rest, f)) {
-    match is: f(x) {
-        true => by ground(is),
-        false => by ground(is),
-    }
-}
+theorem any_next<A>(x: A, rest: List<A>, f: A → Bool): [x, ..rest].any(f) = (f(x) || rest.any(f)) { Refl() }
 
 theorem or_none(b: Bool): (b || false) = b {
     match b {
@@ -43,7 +38,7 @@ theorem or_none(b: Bool): (b || false) = b {
 
 theorem divided_same(ps: List<u64>, n: u64): divided_in(ps, n) = divided(Vec::mk(ps), n) {
     let f: u64 → Bool := λ (p: u64) => n % p == 0;
-    or_none(_).symm.trans(Loop::each_same(divided_in::loop(n), Refl(), λ rest found => found || list_any_bit(rest, f), λ p rest found => Eq::trans(found_one(f(p), found, list_any_bit(rest, f)), cong(λ (b: Bool) => found || b, _, _, any_next(p, rest, f))), ps, false))
+    or_none(_).symm.trans(Loop::each_same(divided_in::loop(n), Refl(), λ rest found => found || rest.any(f), λ p rest found => Eq::trans(found_one(f(p), found, rest.any(f)), cong(λ (b: Bool) => found || b, _, _, any_next(p, rest, f))), ps, false))
 }
 
 // # What is printed

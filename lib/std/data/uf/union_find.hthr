@@ -536,7 +536,7 @@ theorem UnionFind::snoc_old(xs: List<ℕ>, x, n, i: ℕ, e: xs.len() = n, u: i <
 
 theorem UnionFind::snoc_new(xs: List<ℕ>, x, n: ℕ, e: xs.len() = n): UnionFind::read(xs ++ [x], n) = x {
     rw(-e);
-    by rw(list_nth_snoc_here(xs, x))
+    by rw(List::nth_snoc_here(xs, x))
 }
 
 theorem UnionFind::snoc_inc(m, n: ℕ, e: m = n): m + 1 = 1 + n { by omega }

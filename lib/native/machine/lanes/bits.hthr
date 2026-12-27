@@ -265,7 +265,7 @@ namespace Native::Spread {
     theorem no_bit({ n: ℕ }, x: Lanes<Bool, n>, i: ℕ, none: x.any() = false): bit_in(x, i) = false {
         match o: x.items.get(i) {
             Some(b) =>
-                bit_of_nth(x, i, o).trans(any_bit_refute(x.items, λ b => b, none)(b, nth_mem(x.items, i, b)(o))),
+                bit_of_nth(x, i, o).trans(List::any_false_iff.mp(none)(b, nth_mem(x.items, i, b)(o))),
             None => cong_fn(
                 λ (o: Option<Bool>) => match o {
                     Some(b) => b,
@@ -350,11 +350,11 @@ namespace Native::Spread {
                 cong_fn(λ (y: Bits(64)) => y.eq_bit(bv(0, 64)), none_full(w, all, full, λ j _ => on_top_empty(F, j, λ q => none(mul(q, p) + j), more)(1, F(0), none(mul(0, p) + j))))
             },
             true => {
-                let one := any_bit_sound(x.items, λ b => b, e);
-                let place := mem_to_nth(x.items, one.witness, one.proof.fst);
+                let ⟨b, m, bh⟩ := List::any_iff.mp(e);
+                let place := mem_to_nth(x.items, b, m);
                 let i := place.witness;
                 have there: i < n := eq_subst_r(λ (n: ℕ) => i < n, x.full, place.proof.fst);
-                have set: bit_in(x, i) := bit_of_nth(x, i, place.proof.snd).trans(one.proof.snd);
+                have set: bit_in(x, i) := bit_of_nth(x, i, place.proof.snd).trans(bh);
                 have some: 0 < p := has_lanes(bytes_of(w), p, full);
                 let q := std::num::nat::div(i, p);
                 let j := std::num::nat::mod(i, p);

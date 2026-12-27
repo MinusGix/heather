@@ -1,13 +1,14 @@
 // Compute parent and class rows on demand. Filtering node ids visits
 // each parent once even when several children share a class.
 import self::core;
+import std::data::list::mem;
 
 fn EGraph::members<Op, R>(g: EGraph<Op, R>, c: ℕ) → List<ℕ> { g.node_ids().filter(g.same_class(c)) }
 
 fn EGraph::uses<Op, R>(g: EGraph<Op, R>, classes: List<ℕ>, i: ℕ) → Bool {
     match g.node(i) {
         None => false,
-        Some(n) => list_any_bit(g.finds(n.kids), member(classes)),
+        Some(n) => g.finds(n.kids).any(member(classes)),
     }
 }
 

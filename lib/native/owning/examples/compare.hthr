@@ -108,13 +108,13 @@ namespace Places::Short {
     }
 
     fn agree(k: ℕ, os: List<Op>) → Bool {
-        let two := both_tables(k, list_len(os), os);
+        let two := both_tables(k, os.len(), os);
         agree_tables(k, two.fst, two.snd)
     }
 
     // They know the same of which owners may hold one place.
     fn agree_owners(k: ℕ, os: List<Op>) → Bool {
-        let two := both_tables(k, list_len(os), os);
+        let two := both_tables(k, os.len(), os);
         let g := facts(k, two.fst);
         let f := read(k, two.snd);
         every(k, λ i => every(k, λ j => le_bit(g.split(i, j), f.split(i, j)) && le_bit(f.split(i, j), g.split(i, j))))
@@ -196,9 +196,9 @@ namespace Places::Short {
         body, more: List<Op>,
     ) → Bool {
         let m := count(c);
-        let width := list_len(os) + list_len(more) + c.back.len();
+        let width := os.len() + more.len() + c.back.len();
         let inside_ :=
-            both_after(m, start.size + list_len(body), body)(start, make(m, start.size + list_len(body), facts(m, start), Turn::mk(λ x => from_arg(number(m, x), false, λ i => is_mine(row_at(start, i))), λ _ _ => true, λ j => takes_turn(how(j)))));
+            both_after(m, start.size + body.len(), body)(start, make(m, start.size + body.len(), facts(m, start), Turn::mk(λ x => from_arg(number(m, x), false, λ i => is_mine(row_at(start, i))), λ _ _ => true, λ j => takes_turn(how(j)))));
         let two := both_tables(k, width, os);
         let f := read(k, two.snd);
         let g := read(m, inside_.snd);
@@ -342,7 +342,7 @@ namespace Places::Short {
     // if c { yes } else { no }
     // Both ways make the same number of names, and each goes on as the same one in both.
     fn agree_ways(k: ℕ, os, yes, no: List<Op>) → Bool {
-        let width := list_len(os) + list_len(yes);
+        let width := os.len() + yes.len();
         let two := both_tables(k, width, os);
         let a := both_after(k, width, yes)(two.fst, two.snd);
         let b := both_after(k, width, no)(two.fst, two.snd);

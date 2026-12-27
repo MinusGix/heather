@@ -75,7 +75,7 @@ theorem square_same(n, k: u64): square_in_room(n, k) = square_of(n, k) {
         } else {
             have past: v.len.toNat() <= k.toNat() := not_below(low);
             have past: v.items().len() <= k.toNat() := by omega;
-            list_nth_past_none(v.items(), k.toNat(), past).symm
+            nth_past_end(v.items(), k.toNat(), past).symm
         }
     };
     answer.trans(cong(λ (xs: List<u64>) => xs.get(k.toNat()), _, _, items))

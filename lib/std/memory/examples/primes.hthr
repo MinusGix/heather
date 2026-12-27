@@ -26,7 +26,7 @@ fn Output::number(self: &mut Output, n: u64) {
     let _ := self.call(b"\n");
 }
 
-fn divided(primes: Vec<u64>, n: u64) → Bool { list_any_bit(primes.items, λ p => n % p == 0) }
+fn divided(primes: Vec<u64>, n: u64) → Bool { primes.items.any(λ p => n % p == 0) }
 
 // Each prime below `limit`, found by dividing by those before it.
 fn print_primes(out: &mut Output, limit: u64) {

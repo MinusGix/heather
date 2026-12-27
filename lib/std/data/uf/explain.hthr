@@ -477,7 +477,7 @@ namespace UfImage<R> {
         calc {
             buf_proof(v.push(), n) = (v.trees ++ [UfLeaf(v.forest.n)]).get(n).unwrap_or(UfLeaf(n)) := cong(λ k => (v.trees ++ [UfLeaf(v.forest.n)]).get(k).unwrap_or(UfLeaf(n)), _, _, UnionFind::push_alone(right.made)),
             _ = (v.trees ++ [UfLeaf(v.forest.n)]).get(v.trees.len()).unwrap_or(UfLeaf(n)) := by rw(right.trees),
-            _ = UfLeaf(v.forest.n) := by rw(list_nth_snoc_here(v.trees, UfLeaf<R>(v.forest.n))),
+            _ = UfLeaf(v.forest.n) := by rw(List::nth_snoc_here(v.trees, UfLeaf<R>(v.forest.n))),
             _ = UfLeaf(n) := by rw(size),
         }
     }

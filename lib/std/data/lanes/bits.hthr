@@ -63,15 +63,15 @@ namespace Lanes {
 
         theorem none(j: ℕ, no: x.any() = false): x.passes(j) = false {
             match lt_or_ge(j, n) {
-                Inl(less) => any_bit_refute(x.items, λ b => b, no)(_, nth_mem(x.items, j, _)(nth_is(x, j, less))),
+                Inl(less) => List::any_false_iff.mp(no)(_, nth_mem(x.items, j, _)(nth_is(x, j, less))),
                 Inr(over) => past(x, j, over),
             }
         }
 
         theorem some(yes: x.any()): ∃ j: ℕ, x.passes(j) {
-            let one := any_bit_sound(x.items, λ b => b, yes);
-            let place := mem_to_nth(x.items, one.witness, one.proof.fst);
-            ⟨place.witness, of_nth(x, place.witness, place.proof.snd).trans(one.proof.snd)⟩
+            let ⟨b, m, h⟩ := List::any_iff.mp(yes);
+            let place := mem_to_nth(x.items, b, m);
+            ⟨place.witness, of_nth(x, place.witness, place.proof.snd).trans(h)⟩
         }
     }
 

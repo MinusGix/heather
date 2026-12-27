@@ -198,7 +198,7 @@ theorem line_start_is(
                     have longer: before.len() = b.len() + 1 := cong_fn(λ x => x.len(), ends).trans(len_append(b, [10]));
                     have at_: (i - 1).toNat() = from.toNat() + b.len() := by omega;
                     have there := same(b.len(), by omega);
-                    rw(at_.symm, nth_append_lt(before, line, b.len(), by omega), ends, list_nth_snoc_here(b, 10), at_nth(xs, (i - 1).toNat(), by omega)) in there;
+                    rw(at_.symm, nth_append_lt(before, line, b.len(), by omega), ends, List::nth_snoc_here(b, 10), at_nth(xs, (i - 1).toNat(), by omega)) in there;
                     false_elim(other(Option::some_inj(_, _, there)))
                 },
             }
@@ -299,7 +299,7 @@ theorem line_stop_is(
                         cong_fn(λ x => x.len(), newline).trans(len_append(l, [10]));
                     have here := same(l.len(), by omega);
                     have place: from.toNat() + before.len() + l.len() = j.toNat() := by omega;
-                    rw(place, at_nth(xs, j.toNat(), by omega), newline, list_nth_snoc_here(l, 10)) in here;
+                    rw(place, at_nth(xs, j.toNat(), by omega), newline, List::nth_snoc_here(l, 10)) in here;
                     false_elim(other(Option::some_inj(_, _, here)))
                 },
             }
@@ -397,7 +397,7 @@ theorem line_around(
                 by omega;
             have here := there(before.len() + l.len(), by omega);
             have letter: (before ++ line).get(before.len() + l.len()) = Some(Text::newline()) :=
-                nth_append_r(before, line, l.len()).trans(cong_fn(λ t => t.get(l.len()), newline).trans(list_nth_snoc_here(l, 10)));
+                nth_append_r(before, line, l.len()).trans(cong_fn(λ t => t.get(l.len()), newline).trans(List::nth_snoc_here(l, 10)));
             rw(place) in here;
             Inr(here.trans(letter))
         },

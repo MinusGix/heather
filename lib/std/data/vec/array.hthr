@@ -19,13 +19,6 @@ fn Array<A, n: ℕ> → Sort { Restricted<List<A>>(has_length<A>(n)) }
 
 // # Facts about lists
 
-fn List::tail<A>(xs: List<A>) → List<A> {
-    match xs {
-        [] => [],
-        [x, ..t] => t,
-    }
-}
-
 theorem List::nth_tail<A>(xs: List<A>, j: ℕ): xs.tail().get(j) = xs.get(Succ(j)) {
     match xs {
         [] => Refl(),
@@ -240,9 +233,9 @@ namespace Array<A> {
         match n generalizing (xs) {
             0 => λ h => Refl(),
             j + 1 with (ih) => match xs {
-                [] => λ h => false_elim(list_bad_zero(j, h)),
+                [] => λ h => false_elim(by omega),
                 [x, ..t] =>
-                    λ h => cong(λ v => cons(x, v), padded(t ++ ys, j, pad), padded(t, j, pad), ih(t, list_le_pred(j, t.len(), h))),
+                    λ h => cong(λ v => cons(x, v), padded(t ++ ys, j, pad), padded(t, j, pad), ih(t, by omega)),
             },
         }
     }
@@ -267,7 +260,7 @@ namespace Array<A> {
             j + 1 with (ih) => match xs {
                 [] => λ e => false_elim(succ_ne_zero(j, e)),
                 [x, ..t] =>
-                    λ e => cong(λ u => [x, ..u], padded(t, j, pad).value, t, ih(t, list_succ_inj(t.len(), j, e))),
+                    λ e => cong(λ u => [x, ..u], padded(t, j, pad).value, t, ih(t, by omega)),
             },
         }
     }
@@ -287,11 +280,11 @@ theorem Array::get_or_padded<A>(xs: List<A>, pad: A, n, i: ℕ):
     i < n → Array::padded(xs, n, pad).get_or(i, pad) = or_pad(xs.get(i), pad)
 {
     match n generalizing (xs, i) {
-        0 => λ h => false_elim(list_bad_zero(i, h)),
+        0 => λ h => false_elim(by omega),
         m + 1 with (ih) => match i {
             0 => λ h => Refl(),
             j + 1 =>
-                λ h => ih(xs.tail(), j, list_le_pred(Succ(j), m, h)).trans(cong(λ o => or_pad(o, pad), xs.tail().get(j), xs.get(Succ(j)), List::nth_tail(xs, j))),
+                λ h => ih(xs.tail(), j, by omega).trans(cong(λ o => or_pad(o, pad), xs.tail().get(j), xs.get(Succ(j)), List::nth_tail(xs, j))),
         },
     }
 }

@@ -427,7 +427,7 @@ theorem count_cons_cancel<A>(x: A, xs, ys: List<A>, b: Bool):
     choose(b, [x, ..xs], xs).len() = choose(b, [x, ..ys], ys).len() → xs.len() = ys.len()
 {
     match b {
-        true => list_succ_inj(xs.len(), ys.len()),
+        true => λ _ => by omega,
         false => λ e => e,
     }
 }

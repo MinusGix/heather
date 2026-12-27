@@ -157,6 +157,13 @@ namespace List {
         }
     }
 
+    theorem any_append<A>(xs, ys: List<A>, p: A → Bool): (xs ++ ys).any(p) = (xs.any(p) || ys.any(p)) {
+        match xs {
+            [] => Refl(),
+            [_, ..rest] => by ground(any_append(rest, ys, p), List::any),
+        }
+    }
+
     theorem all_iff<A>({ xs: List<A> }, { p: A → Bool }): xs.all(p) ↔ ∀ x ∈ xs, p(x) {
         match xs {
             [] => ⟨λ _ => List::each_nil, λ _ => Refl()⟩,
@@ -181,5 +188,56 @@ namespace List {
                 },
             ⟩,
         }
+    }
+
+    theorem any_false_iff<A>({ xs: List<A> }, { p: A → Bool }): xs.any(p) = false ↔ ∀ x ∈ xs, p(x) = false {
+        ⟨
+            λ no x m => match h: p(x) {
+                false => Refl(),
+                true => false_elim(impossible_ft(no.symm.trans(any_iff.mpr(⟨x, m, h⟩)))),
+            },
+            λ all => force_false(xs.any(p), λ yes => {
+                let ⟨x, m, h⟩ := any_iff.mp(yes);
+                impossible_ft(all(x, m).symm.trans(h))
+            }),
+        ⟩
+    }
+
+    theorem all_false_iff<A>({ xs: List<A> }, { p: A → Bool }): xs.all(p) = false ↔ ∃ x ∈ xs, p(x) = false {
+        match xs {
+            [] => ⟨λ h => false_elim(impossible_tf(h)), λ ⟨_, m, _⟩ => false_elim(m)⟩,
+            [x, ..rest] with (ih) => ⟨
+                λ h => match px: p(x) {
+                    false => ⟨x, Inl(Refl()), px⟩,
+                    true => {
+                        rw(List::all, px) in h;
+                        let ⟨y, m, py⟩ := ih.mp(h);
+                        ⟨y, Inr(m), py⟩
+                    },
+                },
+                λ ⟨y, m, py⟩ => match m {
+                    Inl(same) => { rw(List::all, -same, py); Refl() },
+                    Inr(later) => {
+                        have tail := ih.mpr(⟨y, later, py⟩);
+                        match px: p(x) {
+                            false => Refl(),
+                            true => tail,
+                        }
+                    },
+                },
+            ⟩,
+        }
+    }
+
+    fn member<A>(xs: List<A>, a: A, d: DataDecEq<A>) → Bool { xs.any(d.eq_bit(a)) }
+
+    theorem member_reflects<A>(xs: List<A>, a: A, d: DataDecEq<A>): DataReflects<Mem(a, xs)>(xs.member(a, d)) {
+        DataReflects::mk(
+            λ e => {
+                let ⟨x, m, eq⟩ := any_iff.mp(e);
+                mem_move(x, a, xs, d.yes(a, x, eq).symm, m)
+            },
+            λ e m => d.no(a, a, any_false_iff.mp(e)(a, m), Refl()),
+        )
     }
 }

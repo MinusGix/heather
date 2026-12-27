@@ -145,7 +145,7 @@ namespace ClassValues<R, V> {
 
     theorem get_push_new(s: ClassValues<R, V>, v: V): s.push(v).get(s.size()) = Some(v) {
         rw(s.push(v).get_inside(le_refl(Succ(s.size()))), s.classes.push_alone, -(s.sized));
-        list_nth_snoc_here(s.values, v)
+        List::nth_snoc_here(s.values, v)
     }
 
     // After `join(a, b, reason, v)`, the numbers that were equal to `a` or to `b` have the

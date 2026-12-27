@@ -81,7 +81,7 @@ namespace LetterPairs {
                 have lowest := Lanes::first_lane(block, le_refl(64), some, m := 64);
                 if over: i.toNat() + BitVec::trailing_zeros((Lanes::bits(block): u64)) <= k { over } else { impossible_ft(Option::some_inj(_, _, lowest.before(k - i.toNat(), by omega).symm.trans(yes))) }
             } else {
-                impossible_tf(any_bit_refute(_, _, force_false(_, some), true, nth_mem(_, _, true, yes)))
+                impossible_tf(List::any_false_iff.mp(force_false(_, some))(true, nth_mem(_, _, true, yes)))
             }
         } else {
             by omega
@@ -120,7 +120,7 @@ namespace LetterPairs {
                 have place: k = i.toNat() + (k - i.toNat()) := by omega;
                 rw(place) in shows;
                 have yes := yes_there(by omega, by omega, k - i.toNat(), by omega, shows);
-                impossible_tf(any_bit_refute(_, _, data_flip_yes(_, Condition::also_right(_, _, more)), true, nth_mem(_, _, true, yes)))
+                impossible_tf(List::any_false_iff.mp(data_flip_yes(_, Condition::also_right(_, _, more)))(true, nth_mem(_, _, true, yes)))
             }
         };
     }

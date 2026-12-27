@@ -1564,7 +1564,7 @@ struct ByteDecode(bytes: List<BitVec(8)>) {
 fn byte_list_eq_dec(left, right: List<BitVec(8)>) → left = right ∨ ((left = right) → Empty) {
     let d: DataDecEq<BitVec(8)> :=
         DataDecEq::mk(λ (x, y: BitVec(8)) => x.eq_bit(y), BitVec::eq_of_eq_bit(8), BitVec::ne_of_eq_bit(8));
-    list_eq_dec(d, left, right)
+    List::eq_dec_by(d, left, right)
 }
 
 fn certify_alternate(bytes: List<BitVec(8)>, instruction: Instruction) → Option<ByteDecode(bytes)> {

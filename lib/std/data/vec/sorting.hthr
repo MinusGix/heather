@@ -57,7 +57,7 @@ theorem sorted_nth<A>(r: A → A → Sort, d: Relation::Preorder<A>(r), xs: List
 theorem adjacent_nth<A>(r: A → A → Sort, x: A, t: List<A>): SortedNth(r, [x, ..t]) → LeHead(r, x, t) {
     match t {
         [] => λ h => Triv,
-        [y, ..u] => λ h => h(0, 1, x, y, list_zero_lt(0), Refl(), Refl()),
+        [y, ..u] => λ h => h(0, 1, x, y, by omega, Refl(), Refl()),
     }
 }
 
@@ -65,7 +65,7 @@ theorem sorted_of_nth<A>(r: A → A → Sort, xs: List<A>): SortedNth(r, xs) →
     match xs {
         [] => λ h => Triv,
         [x, ..t] with (ih) =>
-            λ h => (adjacent_nth(r, x, t, h), ih(λ i j a b p => h(Succ(i), Succ(j), a, b, list_lt_succ(i, j, p)))),
+            λ h => (adjacent_nth(r, x, t, h), ih(λ i j a b p => h(Succ(i), Succ(j), a, b, by omega))),
     }
 }
 

@@ -407,7 +407,7 @@ theorem last_is_newline(
                     rw(append_nil(b ++ [10]), len_append(b, [10]));
                     by omega
                 };
-                rw(ends, none, place, append_nil(b ++ [10]), list_nth_snoc_here(b, 10)) in last;
+                rw(ends, none, place, append_nil(b ++ [10]), List::nth_snoc_here(b, 10)) in last;
                 ⟨λ _ => by omega, λ _ => Option::some_inj(_, _, last).symm⟩
             },
         }

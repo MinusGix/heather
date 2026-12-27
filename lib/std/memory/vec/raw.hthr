@@ -277,7 +277,7 @@ namespace RawVec<A> {
             v.view_at(i, low).symm
         } else {
             have ⟨long, _⟩ := v.all_there;
-            list_nth_past_none(v.view().items, i, by omega).symm
+            nth_past_end(v.view().items, i, by omega).symm
         }
     }
 

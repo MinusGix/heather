@@ -47,7 +47,7 @@ theorem inc_missed_all(
     let f := u.forest.current.forest;
     let no :=
         inc_map_miss(g.neqs.find(inc_violated(f)), λ (d: HGNeq) => UfConflict::mk(UfEdge::mk(d.lhs, d.rhs, d), uf_path(buf_proof(u.forest.current, d.lhs), d.lhs, d.rhs, [])), miss);
-    λ (d: HGNeq, m: Mem(d, g.neqs), eq: f.find(d.lhs) = f.find(d.rhs)) => impossible(Eq::trans(list_find_none(g.neqs, inc_violated(f), no, d, m), inc_connected(f, d.lhs, d.rhs, q.live(d, m), eq)))
+    λ (d: HGNeq, m: Mem(d, g.neqs), eq: f.find(d.lhs) = f.find(d.rhs)) => impossible(Eq::trans(List::find_none(g.neqs, inc_violated(f), no, d, m), inc_connected(f, d.lhs, d.rhs, q.live(d, m), eq)))
 }
 
 theorem incremental_model(

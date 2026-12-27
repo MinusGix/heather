@@ -198,7 +198,7 @@ struct Reading {
 generate decidable_eq(Reading);
 
 fn Reading::of(left: List<Pattern>, before: Side) → Reading {
-    Reading::mk(left, if list_any_bit(left, Pattern::looks) { before } else { Nothing })
+    Reading::mk(left, if left.any(Pattern::looks) { before } else { Nothing })
 }
 
 // Says of a line whether the pattern is in it.
@@ -206,14 +206,14 @@ fn Pattern::line(p: Pattern) → Dfa<Reading> {
     Dfa {
         start: Reading::of([p.anywhere()], Nothing),
         step: λ s c => Reading::of(once(s.left.flat_map(λ q => q.deriv(s.before, c).choices())), Side::of(c)),
-        accept: λ s => list_any_bit(s.left, λ q => q.nullable(s.before, Nothing)),
+        accept: λ s => s.left.any(λ q => q.nullable(s.before, Nothing)),
     }
 }
 
 // Goes through a whole text, and stops at `None` when it has found a line with the pattern in it.
 fn Pattern::text(p: Pattern) → Dfa<Option<Reading>> {
     let line := p.line();
-    let sure: Reading → Bool := λ s => list_any_bit(s.left, λ q => q == anything);
+    let sure: Reading → Bool := λ s => s.left.any(λ q => q == anything);
     Dfa {
         start: Some(line.start),
         step: λ s c => match s {
@@ -287,7 +287,7 @@ fn Dfa::reach<S>(d: Dfa<S>, same: S → S → Bool, letters: List<ℕ>, fuel: �
 }
 
 fn Table::of<S>(d: Dfa<S>, same: S → S → Bool, stop: S, cuts: List<ℕ>, fuel: ℕ) → Table {
-    let starts := 256.range().filter(λ c => list_any_bit(cuts, λ cut => cut == c));
+    let starts := 256.range().filter(λ c => cuts.any(λ cut => cut == c));
     let letters := [0, ..starts];
     let width := letters.len();
     let rows := d.reach(same, letters, fuel, [stop, d.start], 0);
@@ -300,7 +300,7 @@ fn Table::of<S>(d: Dfa<S>, same: S → S → Bool, stop: S, cuts: List<ℕ>, fue
 
 // No row leads out of the table, and its places fit in 16 bits. A pattern can have too many states.
 fn Table::closed(t: Table) → Bool {
-    list_all_bit(t.next, λ row => row.toNat() + t.width <= t.next.len()) && t.next.len() <= 2 ^ 16
+    t.next.all(λ row => row.toNat() + t.width <= t.next.len()) && t.next.len() <= 2 ^ 16
 }
 
 fn Pattern::table(p: Pattern) → Table { Table::of(p.text(), λ a b => a = b, None, [10, 11] ++ p.cuts(), 100) }

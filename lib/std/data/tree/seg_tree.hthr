@@ -189,7 +189,7 @@ theorem SegTree::build_to_list<A>(op: A → A → A, z: A, xs: List<A>, fuel: �
     match fuel generalizing (xs) {
         0 => match xs {
             [] => λ (p: 0 <= 0) => Refl(),
-            [x, ..t] => λ (p: Succ(t.len()) <= 0) => false_elim(list_bad_zero(t.len(), p)),
+            [x, ..t] => λ (p: Succ(t.len()) <= 0) => false_elim(by omega),
         },
         k + 1 with (ih) => match xs {
             [] => λ (p: 0 <= Succ(k)) => Refl(),
@@ -466,8 +466,8 @@ theorem SegTree::slice_empty<A>(xs: List<A>, lo, hi: ℕ): hi <= lo → SegTree:
         [x, ..t] with (ih) => match hi {
             0 => λ (p: 0 <= lo) => Refl(),
             j + 1 => match lo {
-                0 => λ (p: Succ(j) <= 0) => false_elim(list_bad_zero(j, p)),
-                i + 1 => λ (p: Succ(j) <= Succ(i)) => ih(i, j, list_le_pred(j, i, p)),
+                0 => λ (p: Succ(j) <= 0) => false_elim(by omega),
+                i + 1 => λ (p: Succ(j) <= Succ(i)) => ih(i, j, by omega),
             },
         },
     }
@@ -477,10 +477,10 @@ theorem SegTree::slice_past<A>(xs: List<A>, lo, hi: ℕ): xs.len() <= lo → Seg
     match xs generalizing (lo, hi) {
         [] => λ (p: 0 <= lo) => Refl(),
         [x, ..t] with (ih) => match lo {
-            0 => λ (p: Succ(t.len()) <= 0) => false_elim(list_bad_zero(t.len(), p)),
+            0 => λ (p: Succ(t.len()) <= 0) => false_elim(by omega),
             i + 1 => match hi {
                 0 => λ (p: Succ(t.len()) <= Succ(i)) => Refl(),
-                j + 1 => λ (p: Succ(t.len()) <= Succ(i)) => ih(i, j, list_le_pred(t.len(), i, p)),
+                j + 1 => λ (p: Succ(t.len()) <= Succ(i)) => ih(i, j, by omega),
             },
         },
     }
@@ -490,8 +490,8 @@ theorem SegTree::take_all<A>(xs: List<A>, hi: ℕ): xs.len() <= hi → xs.take(h
     match xs generalizing (hi) {
         [] => λ (p: 0 <= hi) => Refl(),
         [x, ..t] with (ih) => match hi {
-            0 => λ (p: Succ(t.len()) <= 0) => false_elim(list_bad_zero(t.len(), p)),
-            j + 1 => λ (p: Succ(t.len()) <= Succ(j)) => cong_fn(Cons<A>(x), ih(j, list_le_pred(t.len(), j, p))),
+            0 => λ (p: Succ(t.len()) <= 0) => false_elim(by omega),
+            j + 1 => λ (p: Succ(t.len()) <= Succ(j)) => cong_fn(Cons<A>(x), ih(j, by omega)),
         },
     }
 }

@@ -111,7 +111,7 @@ theorem EGraph::same_class_self<Op, R>(g: EGraph<Op, R>, i: ℕ): g.same_class(i
 theorem EGraph::fresh_node<Op, R>(g: EGraph<Op, R>, op: Op, kids: List<ℕ>):
     g.fresh(op, kids).g.node(g.size()) = Some(ENode::mk(op, kids))
 {
-    list_nth_snoc_here(g.nodes, ENode::mk(op, kids))
+    List::nth_snoc_here(g.nodes, ENode::mk(op, kids))
 }
 
 theorem EGraph::merge_self<Op, R>(g: EGraph<Op, R>, i: ℕ, w: EWhy<R>): g.merge(i, i, w) = g {
@@ -276,7 +276,7 @@ theorem EGraph::pending_agrees<Op, R, A>(
     h: g.pending(eq) = Some(p),
 ): den(p.fst) = den(p.snd) {
     let hit :=
-        list_find_sound(g.node_ids().product(g.node_ids()), λ (q: ℕ × ℕ) => both(neg(g.same_class(q.fst, q.snd)), g.congruent(eq, q.fst, q.snd)), p, h);
+        List::find_sound(g.node_ids().product(g.node_ids()), λ (q: ℕ × ℕ) => both(neg(g.same_class(q.fst, q.snd)), g.congruent(eq, q.fst, q.snd)), p, h);
     g.congruent_opt_agrees<Op, R, A>(eq, den, valid, p.fst, p.snd, g.node(p.fst), g.node(p.snd), nodes(p.fst, p.snd), EGraph::both_parts(neg(g.same_class(p.fst, p.snd)), g.congruent(eq, p.fst, p.snd), hit.snd).snd)
 }
 

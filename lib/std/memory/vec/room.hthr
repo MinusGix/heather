@@ -376,8 +376,8 @@ theorem set_there<A>(v: RoomVec<A>, i: u64, x: A, low: i < v.len, j: ℕ):
     } else {
         have not: ¬(j = i.toNat()) := λ same => by omega;
         have none: RoomVec::set(v, i, x, low).items().get(j) = None :=
-            list_nth_past_none(_, _, eq_subst_l(λ (n: ℕ) => n <= j, long.symm, not_below(inside)));
-        have none_before: v.items().get(j) = None := list_nth_past_none(_, _, by omega);
+            nth_past_end(_, _, eq_subst_l(λ (n: ℕ) => n <= j, long.symm, not_below(inside)));
+        have none_before: v.items().get(j) = None := nth_past_end(_, _, by omega);
         none.trans(Condition::skipped(not).trans(none_before).symm)
     }⟩
 }
