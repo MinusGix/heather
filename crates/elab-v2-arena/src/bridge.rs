@@ -118,7 +118,7 @@ fn repeated_rejections_keep_inputs_flat_and_slots_dense() {
     let nodes = m.arena().nodes().to_vec();
     let nat = m.arena().decl_type(0).unwrap();
     for i in 1..=500 {
-        let bad = format!("theorem v{i}(A: Sort({})): 0 == {i} = Refl();", i + 2);
+        let bad = format!("theorem v{i}(A: Sort({})): 0 == {i} {{ Refl() }}", i + 2);
         let result = m.extend_with(&parse_file(&bad), |_| panic!());
         assert_eq!(result.unwrap_err().message, "K1 rejected declaration");
         assert!(m.arena().decl_type(i).is_err());

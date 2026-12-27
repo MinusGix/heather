@@ -157,7 +157,7 @@ fn producer_errors_point_to_the_failing_argument_or_goal() {
             "theorem bad(a: Bool, b: Bool, eq: a == b, d: Nat,
             r: Nat -> Nat, s: Nat -> Nat, t: Nat -> Nat,
             p: Below(d, r, s), gap: Below(Succ(Succ(d)), s, t),
-            wrong: Below(Succ(d), r, t)): {goal} = {block};"
+            wrong: Below(Succ(d), r, t)): {goal} {{ {block} }}"
         );
         let e = m.extend(&parse_file(&src)).unwrap_err();
         let expected = if blame.is_empty() { &block } else { blame };
@@ -188,7 +188,7 @@ fn calculations_and_sparse_congruence() {
         ("f(x, 0, y) == f(y, 0, z)", "congr_args(f, p, q, x)", "x", "expected 2"),
     ] {
         let src = format!("theorem bad(x: Nat, y: Nat, z: Nat, p: x == y, q: y == z):
-            {goal} = by {{ {call} }};");
+            {goal} {{ by {{ {call} }} }}");
         let e = m.extend(&parse_file(&src)).unwrap_err();
         assert_eq!(e.span.start as usize, src.rfind(blame).unwrap(), "{e:?}");
         assert_eq!(&src.as_str()[e.span], blame);
@@ -207,7 +207,7 @@ fn failed_rewrites_show_residual_endpoints() {
     ").unwrap();
     for (lhs,call) in [("f(x)", "simp(rule)"), ("wrap(x)", "expose(wrap, rule)")] {
         let block = format!("by {{ {call} }}");
-        let src = format!("theorem bad(x: Nat): {lhs} == h(x) = {block};");
+        let src = format!("theorem bad(x: Nat): {lhs} == h(x) {{ {block} }}");
         let e = m.extend(&parse_file(&src)).unwrap_err();
         assert_eq!(&src.as_str()[e.span], block);
         assert!(e.message.contains("g(x) == h(x)"), "{e:?}");
@@ -311,7 +311,7 @@ fn omega_failures_are_atomic_and_located() {
         ("1 == 2", "counterexample"),
         ("18446744073709551615 * 18446744073709551615 == 0", "It can't work out 18446744073709551615 * 18446744073709551615"),
     ] {
-        let src = format!("theorem bad(x: Nat): {goal} = by {{ omega }};");
+        let src = format!("theorem bad(x: Nat): {goal} {{ by {{ omega }} }}");
         let e = m.extend_with(&parse_file(&src), |_| panic!("published failed proof")).unwrap_err();
         assert_eq!(&src.as_str()[e.span], "by { omega }", "{e:?}");
         assert!(e.message.contains(reason), "{e:?}");
@@ -697,7 +697,7 @@ fn a_refused_step_is_named_and_shown_where_it_is() {
             "calc step 3 goes up and the steps before it go down\n step 1: c < b\n step 3: c <= d"),
         // Two relations that give nothing.
         ("a ≠ b := s, ≠ c := t", "a ≠ c", "≠ c", "calc can't join these steps\n step 1: a != b\n step 2: b != c\n\
-            there is no instance of Trans<Nat>(|n, m| n != m, |n, m| n != m, _)"),
+            there is no instance of Trans<Nat>(λ n m => n != m, λ n m => n != m, _)"),
         // A weaker goal is not filled in silently.
         ("a <= b := p, < d + 1 := by omega", "a <= d + 1", "calc { a <= b := p, < d + 1 := by omega }",
             "the steps of this calc don't prove the goal\n  goal: a <= d + 1\nproved: a < d + 1"),
@@ -951,12 +951,11 @@ fn local_rules_preservation_and_enumerations() {
 #[test]
 fn kernel_rejects_wrong_endpoints_and_unused_proofs_before_publication() {
     let mut m = elaborate("theorem same(n: Nat): n == n { Refl() }").unwrap();
-    for body in [
-        "same(n)",
-        "{ let bound: n + 0 == n := by omega; let bad: n == Succ(n) := Refl(); same(n) }",
+    for (rhs, body) in [
+        ("Succ(n)", "same(n)"),
+        ("n", "let bound: n + 0 == n := by omega; let bad: n == Succ(n) := Refl(); same(n)"),
     ] {
-        let rhs = if body.starts_with('{') { "n" } else { "Succ(n)" };
-        let src = format!("theorem rejected(n: Nat): n == {rhs} = {body};");
+        let src = format!("theorem rejected(n: Nat): n == {rhs} {{ {body} }}");
         let ast = parse_file(&src);
         assert!(ast.errors.is_empty(), "{:?}", ast.errors);
         let e = m.extend_with(&ast, |_| panic!("published invalid proof")).unwrap_err();

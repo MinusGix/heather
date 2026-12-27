@@ -57,8 +57,8 @@ fn nat_list_eq(xs, ys: List<Nat>) -> Bool {
      }",
 ]);
 const CONFLICT: &str =
-    "(v: Nat -> Bool): all_true(clauses,v) == false = by live_cdcl(clauses,1,3,v);";
-const CERT: &str = "(): check_proof(database,cert(1)) == true = by live_cut(database,cert(1));";
+    "(v: Nat -> Bool): all_true(clauses,v) == false { by live_cdcl(clauses,1,3,v) }";
+const CERT: &str = "(): check_proof(database,cert(1)) == true { by live_cut(database,cert(1)) }";
 
 #[test]
 fn cdcl() {
@@ -132,13 +132,13 @@ const SEARCH: Fixture = (Some("std/tactic/core/proof_context.hthr"), &[
 const RING: Fixture = (None, &[include_str!("../src/ring.hthr")]);
 
 const DIST: &str =
-    "(a,b,c: Bool): both(a,either(b,c)) == either(both(a,b),both(a,c)) = by bool_taut(a,b,c);";
+    "(a,b,c: Bool): both(a,either(b,c)) == either(both(a,b),both(a,c)) { by bool_taut(a,b,c) }";
 const XOR: &str =
-    "(a,b,c,d: Bool): xor(xor(xor(a,b),c),d) == xor(a,xor(b,xor(c,d))) = by bool_taut(a,b,c,d);";
-const UNSAT: &str = "(v: Nat -> Bool): all_true(clauses,v) == false = by lrat(clauses,trace,v);";
-const POLY: &str = "(x,y,z: Nat): mul(x,add(y,z)) == add(mul(x,z),mul(x,y)) = by live_ring;";
+    "(a,b,c,d: Bool): xor(xor(xor(a,b),c),d) == xor(a,xor(b,xor(c,d))) { by bool_taut(a,b,c,d) }";
+const UNSAT: &str = "(v: Nat -> Bool): all_true(clauses,v) == false { by lrat(clauses,trace,v) }";
+const POLY: &str = "(x,y,z: Nat): mul(x,add(y,z)) == add(mul(x,z),mul(x,y)) { by live_ring }";
 const BACKTRACK: &str =
-    "(x,y: Nat, wrong: x == x, right: x == y): x == y = by search(wrong,right);";
+    "(x,y: Nat, wrong: x == x, right: x == y): x == y { by search(wrong,right) }";
 
 fn install(m: &mut Module, steps: usize, fuel: u64) {
     for (name, procedure) in [
@@ -423,7 +423,7 @@ fn script(
 ) {
     let mut body = format!("Pure<Expr>({result})");
     for (req, param) in asks.iter().rev() {
-        body = format!("Ask<Expr>({req}, |{param}| {body})");
+        body = format!("Ask<Expr>({req}, λ ({param}) => {body})");
     }
     extend(m, batch, &format!("fn {name} -> Tac<Expr> {{ {body} }}"));
     m.register_producer(TacRunner {
@@ -437,7 +437,7 @@ fn script(
 #[test]
 fn scoped_protocol() {
     let (mut m, mut batch) = setup(V2);
-    let goal = "(x: Nat, p: x == x): x == x = by script(p,ident(x),sealed);";
+    let goal = "(x: Nat, p: x == x): x == x { by script(p,ident(x),sealed) }";
     script(
         &mut m,
         &mut batch,

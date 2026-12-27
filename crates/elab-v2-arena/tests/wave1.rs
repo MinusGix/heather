@@ -92,7 +92,7 @@ fn scale_chain() {
     ps.extend((0..39).map(|i| format!("z{i}: Nat")));
     ps.extend((0..20).map(|i| format!("x{}: Nat,h{i}: x{i} == x{}", i+1, i+1)));
     let rules = (0..20).map(|i| format!("h{i}")).collect::<Vec<_>>();
-    check(&format!("theorem big({}): x0 == x20 = {{ let z0: Nat = x0; by rw({}) }};",
+    check(&format!("theorem big({}): x0 == x20 {{ let z0: Nat = x0; by rw({}) }}",
         ps.join(","), rules.join(",")));
 }
 
