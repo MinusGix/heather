@@ -788,17 +788,26 @@ namespace Slot {
 }
 
 namespace CtrlWord {
+    priv theorem step_le(
+        a, b, c, d, n: ℕ,
+        h1: a + b <= 8,
+        h2: c + d <= Slot::eight_times(n),
+    ): (a + c) + (b + d) <= Slot::eight_times(1 + n) {
+        rw(Slot::eight_times) in h2;
+        rw(Slot::eight_times);
+        by omega
+    }
+
     theorem total_full_add_empty_le(c: List<CtrlWord>): total_full(c) + total_empty(c) <= Slot::eight_times(c.len()) {
         match c {
             [] => by omega,
-            [w, ..t] with (ih) => {
-                have head_le := w.count_full_add_empty_le;
-                rw(Slot::eight_times) in ih;
-                rw(Slot::eight_times);
-                by omega
-            },
+            [w, ..t] with (ih) => step_le(_, _, _, _, t.len(), w.count_full_add_empty_le, ih),
         }
     }
+
+    priv theorem pos_of_ne_zero(a: ℕ, h: ¬(a = 0)): 0 < a { by omega }
+
+    priv theorem pos_right(a, b: ℕ, h: 0 < a + b, z: a = 0): 0 < b { by omega }
 
     theorem total_empty_pos_exists(c: List<CtrlWord>):
         0 < total_empty(c) → ∃ g: ℕ, (g < c.len()) × GroupHasEmpty(c, g)
@@ -806,15 +815,15 @@ namespace CtrlWord {
         match c {
             [] => λ h => match (by omega: False) {},
             [w, ..t] with (ih) => λ h => if z: w.count_empty() = 0 {
-                have pos_t: 0 < total_empty(t) := by omega;
-                let rest := ih(pos_t);
-                have rl := rest.proof.fst;
-                ⟨1 + rest.witness, (by omega, rest.proof.snd)⟩
+                let rest := ih(pos_right(_, _, h, z));
+                ⟨1 + rest.witness, (small_next(_, _, rest.proof.fst), rest.proof.snd)⟩
             } else {
-                ⟨0, (by omega, count_empty_below_pos(w, 8, by omega))⟩
+                ⟨0, (small_zero(t.len()), count_empty_below_pos(w, 8, pos_of_ne_zero(_, z)))⟩
             },
         }
     }
+
+    priv theorem combine_delta(a, b, c, d, x, y: ℕ, h: a + b = c + d, p: d + x = b + y): a + x = c + y { by omega }
 
     theorem count_delta(
         c: List<CtrlWord>, g, l, b: ℕ,
@@ -823,11 +832,10 @@ namespace CtrlWord {
     ): CounterChange(c, put_byte(c, g, l, b), g, l, b) {
         let w := at(c, g);
         let u := w.set_byte(l, b);
-        have f1 := total_full_put(c, g, u, h);
-        have f2 := count_full_set(w, b, l, q);
-        have e1 := total_empty_put(c, g, u, h);
-        have e2 := count_empty_set(w, b, l, q);
-        (by omega, by omega)
+        (
+            combine_delta(_, _, _, _, _, _, total_full_put(c, g, u, h), count_full_set(w, b, l, q)),
+            combine_delta(_, _, _, _, _, _, total_empty_put(c, g, u, h), count_empty_set(w, b, l, q)),
+        )
     }
 
     theorem write(
@@ -864,21 +872,25 @@ namespace CtrlWord {
         }
     }
 
+    priv theorem zero_step_eq(a, b: ℕ, ha: a = 0, hb: b = 0): a + b = 0 { rw(ha, hb); Refl() }
+
+    priv theorem empty_step_eq(a, b, n: ℕ, ha: a = 8, hb: b = Slot::eight_times(n)): a + b = Slot::eight_times(1 + n) {
+        rw(Slot::eight_times) in hb;
+        rw(Slot::eight_times);
+        by omega
+    }
+
     theorem all_empty_counts(c: List<CtrlWord>):
         AllEmptyCtrl(c) → (total_full(c) = 0) × (total_empty(c) = Slot::eight_times(c.len()))
     {
         match c {
             [] => λ _ => (Refl(), Refl()),
             [w, ..t] with (ih) => λ u => {
-                have e: w = empty() := u(0, by omega);
-                let z := ih(λ g h => u(1 + g, by omega));
+                have e: w = empty() := u(0, small_zero(t.len()));
+                let z := ih(λ g h => u(1 + g, small_next(_, _, h)));
                 have f: w.count_full() = 0 := { rw(e); empty_tally(8).fst };
                 have a: w.count_empty() = 8 := { rw(e); empty_tally(8).snd };
-                have zf := z.fst;
-                have ze := z.snd;
-                rw(Slot::eight_times) in ze;
-                rw(Slot::eight_times);
-                (by omega, by omega)
+                (zero_step_eq(_, _, f, z.fst), empty_step_eq(_, _, t.len(), a, z.snd))
             },
         }
     }
@@ -2765,12 +2777,18 @@ namespace Remove {
             if 0 < CtrlWord::at(c, g).count_empty() { 2 } else { 1 },
         )
     {
+        have e1 := CtrlByte::is_empty_of_eq(128, Refl());
+        have ne254: ¬(254 = 128) := by omega;
+        have e0 := CtrlByte::is_empty_of_ne(254, ne254);
+        have le128: 128 <= 128 := by omega;
+        have le254: 128 <= 254 := by omega;
+        have add1: 1 + e = e + CtrlByte::is_empty(128) := by omega;
+        have add0: e = e + CtrlByte::is_empty(254) := by omega;
+        have pos1: 0 < 1 + e := by omega;
         if h: 0 < CtrlWord::at(c, g).count_empty() {
-            have e1 := CtrlByte::is_empty_of_eq(128, Refl());
-            SwissRemoval::mk(CtrlByte::valid_empty, by omega, λ _ => CtrlWord::count_empty_below_pos(CtrlWord::at(c, g), 8, h), Refl(), by omega, by omega)
+            SwissRemoval::mk(CtrlByte::valid_empty, le128, λ _ => CtrlWord::count_empty_below_pos(CtrlWord::at(c, g), 8, h), Refl(), add1, pos1)
         } else {
-            have e0 := CtrlByte::is_empty_of_ne(254, by omega);
-            SwissRemoval::mk(CtrlByte::valid_deleted, by omega, λ _ => match (by omega: False) {}, Refl(), by omega, pos)
+            SwissRemoval::mk(CtrlByte::valid_deleted, le254, λ eq => match ne254(eq) {}, Refl(), add0, pos)
         }
     }
 
