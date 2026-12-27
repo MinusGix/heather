@@ -16,11 +16,55 @@ import self::choose;
 import self::plan;
 import self::planner;
 import self::walk;
+import self::pass;
 
 namespace Native::Optimize {
+    // ## Named routine passes
+
+    fn thin_pass(keep: Bool) → RoutinePass {
+        RoutinePass::of_scope(thinned(keep), thinned_goes(keep))
+    }
+
+    fn delay_pass → RoutinePass {
+        RoutinePass::of_scope(delayed, delayed_goes)
+    }
+
+    fn choose_pass → RoutinePass {
+        RoutinePass::of_scope(with_choices, chosen_goes)
+    }
+
+    fn egraph_pass(p: Property, t: Tools(p)) → RoutinePass {
+        RoutinePass {
+            run: λ outs vs c => optimized(p, t, outs, vs, c, planned(outs, vs, c)),
+            sound: λ D outs vs c v x was => {
+                let r := optimized_ends(p, t, D, outs, vs, c, planned(outs, vs, c), v, x, was);
+                carry(Goes(D, outs, _, optimized(p, t, outs, vs, c, planned(outs, vs, c)))(start(vs, v)), r.witness, x, r.proof.snd, r.proof.fst)
+            },
+        }
+    }
+
+    // What the walk begins with: thinning (keeping facts), delaying, and select-conversion.
+    fn prepared_pass → RoutinePass {
+        RoutinePass::sequence(RoutinePasses::cons(thin_pass(true), RoutinePasses::cons(delay_pass, RoutinePasses::cons(choose_pass, RoutinePasses::nil))))
+    }
+
+    fn one_round_pass(p: Property, t: Tools(p)) → RoutinePass {
+        prepared_pass.then(egraph_pass(p, t))
+    }
+
+    fn rounds_done_pass(p: Property, t: Tools(p), rounds: ℕ) → RoutinePass {
+        RoutinePass::repeat(rounds, one_round_pass(p, t))
+    }
+
+    fn improved_pass(p: Property, t: Tools(p), rounds: ℕ) → RoutinePass {
+        rounds_done_pass(p, t, rounds).then(thin_pass(false))
+    }
+
+    // ## Public entry points (projections of the composed passes)
+
     // What the walk begins with.
     fn prepared(outs: Ways, vs: List<Ty>, c: Code(outs, Table::of_list(vs))) → Code(outs, Table::of_list(vs)) {
-        with_choices(outs, _, delayed(outs, _, thinned(true, outs, _, c)))
+        prepared_pass.run(outs, vs, c)
     }
 
     fn one_round(
@@ -30,8 +74,7 @@ namespace Native::Optimize {
         vs: List<Ty>,
         c: Code(outs, Table::of_list(vs)),
     ) → Code(outs, Table::of_list(vs)) {
-        let c := prepared(outs, vs, c);
-        optimized(p, t, outs, vs, c, planned(outs, vs, c))
+        one_round_pass(p, t).run(outs, vs, c)
     }
 
     theorem one_round_goes(
@@ -39,10 +82,7 @@ namespace Native::Optimize {
         x: Left(outs),
         was: Goes(D, outs, _, c)(start(vs, v), x),
     ): Goes(D, outs, _, one_round(p, t, outs, vs, c))(start(vs, v), x) {
-        let c2 := prepared(outs, vs, c);
-        let r :=
-            optimized_ends(p, t, D, outs, vs, c2, planned(outs, vs, c2), v, x, chosen_goes(D, outs, _, _, start(vs, v), x, delayed_goes(D, outs, _, _, start(vs, v), x, thinned_goes(true, D, outs, _, c, start(vs, v), x, was))));
-        carry(Goes(D, outs, _, one_round(p, t, outs, vs, c))(start(vs, v)), r.witness, x, r.proof.snd, r.proof.fst)
+        one_round_pass(p, t).sound(D, outs, vs, c, v, x, was)
     }
 
     // The facts are still in it.
@@ -53,10 +93,7 @@ namespace Native::Optimize {
         outs: Ways,
         vs: List<Ty>,
     ) → Code(outs, Table::of_list(vs)) → Code(outs, Table::of_list(vs)) {
-        match rounds {
-            0 => λ c => c,
-            _ + 1 with (ih) => λ c => ih(one_round(p, t, outs, vs, c)),
-        }
+        rounds_done_pass(p, t, rounds).run(outs, vs)
     }
 
     theorem rounds_done_goes(
@@ -66,10 +103,7 @@ namespace Native::Optimize {
             → Goes(D, outs, _, c)(start(vs, v), x)
             → Goes(D, outs, _, rounds_done(p, t, rounds, outs, vs)(c))(start(vs, v), x)
     {
-        match rounds {
-            0 => λ _ was => was,
-            _ + 1 with (ih) => λ c was => ih(_, one_round_goes(p, t, D, outs, vs, c, v, x, was)),
-        }
+        λ c was => rounds_done_pass(p, t, rounds).sound(D, outs, vs, c, v, x, was)
     }
 
     fn improved(
@@ -79,7 +113,7 @@ namespace Native::Optimize {
         outs: Ways,
         vs: List<Ty>,
     ) → Code(outs, Table::of_list(vs)) → Code(outs, Table::of_list(vs)) {
-        λ c => thinned(false, outs, _, rounds_done(p, t, rounds, outs, vs)(c))
+        improved_pass(p, t, rounds).run(outs, vs)
     }
 
     // If a routine goes out some way with these values, it still does.
@@ -90,6 +124,6 @@ namespace Native::Optimize {
             → Goes(D, outs, _, c)(start(vs, v), x)
             → Goes(D, outs, _, improved(p, t, rounds, outs, vs)(c))(start(vs, v), x)
     {
-        λ c was => thinned_goes(false, D, outs, _, _, _, x, rounds_done_goes(p, t, D, rounds, outs, vs, v, x)(c, was))
+        λ c was => improved_pass(p, t, rounds).sound(D, outs, vs, c, v, x, was)
     }
 }

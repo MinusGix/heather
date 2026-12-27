@@ -1,0 +1,275 @@
+// Composable optimizer passes: routine-level (`RoutinePass`) and program-level
+// (`ProgramPass`, `GuardedPass`) transforms paired with their soundness proofs.
+// Stays purely at the IR / `Program` layer with no `native::machine` or `x86` imports.
+import std::core;
+import std::num::nat;
+import native::table;
+import native::value;
+import native::scope;
+import native::code;
+import native::code::{ Native::Does };
+import native::program;
+import native::program::{ Native::Within };
+import self::again::{ Native::Optimize::then_some };
+
+namespace Native::Optimize {
+    // ## Routine-level passes
+
+    // A transformation on one routine's code, paired with the proof that every
+    // execution outcome under any routine semantics `D` is preserved.
+    record RoutinePass: Sort(1) {
+        run: (outs: Ways) → (vs: List<Ty>) → Code(outs, Table::of_list(vs)) → Code(outs, Table::of_list(vs)),
+        sound: (D: Does) → (outs: Ways) → (vs: List<Ty>) → (c: Code(outs, Table::of_list(vs))) → (v: Vals(vs)) → (x: Left(outs)) → Goes(D, outs, Table::of_list(vs), c)(start(vs, v), x) → Goes(D, outs, Table::of_list(vs), run(outs, vs, c))(start(vs, v), x),
+    }
+
+    // A list of routine passes (`List` is `Sort(0)`-valued while `RoutinePass : Sort(1)`).
+    inductive RoutinePasses: Sort(1) {
+        nil: RoutinePasses,
+        cons(head: RoutinePass, tail: RoutinePasses): RoutinePasses,
+    }
+
+    namespace RoutinePass {
+        fn id → RoutinePass {
+            RoutinePass {
+                run: λ _ _ c => c,
+                sound: λ _ _ _ _ _ _ was => was,
+            }
+        }
+
+        // Lift a scope-polymorphic pass (such as thinning, delaying, or select-conversion).
+        fn of_scope(
+            run: (outs: Ways) → (us: Scope) → Code(outs, us) → Code(outs, us),
+            sound: (D: Does) → (outs: Ways) → (us: Scope) → (c: Code(outs, us)) → (d: Env(us)) → (x: Left(outs)) → Goes(D, outs, us, c)(d, x) → Goes(D, outs, us, run(outs, us, c))(d, x),
+        ) → RoutinePass {
+            RoutinePass {
+                run: λ outs vs c => run(outs, Table::of_list(vs), c),
+                sound: λ D outs vs c v x was => sound(D, outs, Table::of_list(vs), c, start(vs, v), x, was),
+            }
+        }
+
+        // Run `a`, then `b`.
+        fn then(a, b: RoutinePass) → RoutinePass {
+            RoutinePass {
+                run: λ outs vs c => b.run(outs, vs, a.run(outs, vs, c)),
+                sound: λ D outs vs c v x was => b.sound(D, outs, vs, a.run(outs, vs, c), v, x, a.sound(D, outs, vs, c, v, x, was)),
+            }
+        }
+
+        // Run a list of routine passes in order.
+        fn sequence(ps: RoutinePasses) → RoutinePass {
+            match ps {
+                nil => id,
+                cons(p, _) with (rest) => p.then(rest),
+            }
+        }
+
+        // Run `p` `n` times in succession.
+        fn repeat(n: ℕ, p: RoutinePass) → RoutinePass {
+            match n {
+                0 => id,
+                _ + 1 with (ih) => p.then(ih),
+            }
+        }
+    }
+
+    // ## Mapping transforms across programs
+
+    fn map_program(
+        g: (f: Routine) → Code(f.ways, Table::of_list(f.params)) → Code(f.ways, Table::of_list(f.params)),
+        p: Program,
+    ) → Program {
+        λ f => then_some(g(f), p(f))
+    }
+
+    theorem then_some_id<A>(x: Option<A>): x = then_some(λ (a: A) => a, x) {
+        match x {
+            None => Refl(),
+            Some(_) => Refl(),
+        }
+    }
+
+    theorem then_some_comp<A, B, C>(f: A → B, g: B → C, x: Option<A>):
+        then_some(g, then_some(f, x)) = then_some(λ a => g(f(a)), x)
+    {
+        match x {
+            None => Refl(),
+            Some(_) => Refl(),
+        }
+    }
+
+    // ## Depth-bounded semantics helpers
+
+    theorem within_trans(D, E, F: Does, a: Native::Within(D, E), b: Native::Within(E, F)): Native::Within(D, F) {
+        λ f v x h => b(f, v, x, a(f, v, x, h))
+    }
+
+    theorem runs_ext(
+        p, q: Program,
+        eq: (f: Routine) → p(f) = q(f),
+        depth: ℕ,
+    ): Native::Within(RunsTo(p, depth), RunsTo(q, depth)) {
+        match depth {
+            0 => λ _ _ _ h => h,
+            depth + 1 with (ih) => λ f v x h =>
+                carry(
+                    λ (body: Option<Code(f.ways, Table::of_list(f.params))>) => RunsOnce(RunsTo(q, depth), f, body, v, x),
+                    p(f),
+                    q(f),
+                    eq(f),
+                    once_within(RunsTo(p, depth), RunsTo(q, depth), ih, f, p(f), v, x, h),
+                ),
+        }
+    }
+
+    theorem runs_then(
+        g1, g2: (f: Routine) → Code(f.ways, Table::of_list(f.params)) → Code(f.ways, Table::of_list(f.params)),
+        p: Program, depth: ℕ,
+        h1: Native::Within(RunsTo(p, depth), RunsTo(map_program(g1, p), depth)),
+        h2: Native::Within(RunsTo(map_program(g1, p), depth), RunsTo(map_program(g2, map_program(g1, p)), depth)),
+    ): Native::Within(RunsTo(p, depth), RunsTo(map_program(λ f c => g2(f)(g1(f)(c)), p), depth)) {
+        within_trans(
+            RunsTo(p, depth),
+            RunsTo(map_program(g2, map_program(g1, p)), depth),
+            RunsTo(map_program(λ f c => g2(f)(g1(f)(c)), p), depth),
+            within_trans(
+                RunsTo(p, depth),
+                RunsTo(map_program(g1, p), depth),
+                RunsTo(map_program(g2, map_program(g1, p)), depth),
+                h1,
+                h2,
+            ),
+            runs_ext(
+                map_program(g2, map_program(g1, p)),
+                map_program(λ f c => g2(f)(g1(f)(c)), p),
+                λ f => then_some_comp(g1(f), g2(f), p(f)),
+                depth,
+            ),
+        )
+    }
+
+    theorem returns_of_runs(
+        p, q: Program,
+        h: (depth: ℕ) → Native::Within(RunsTo(p, depth), RunsTo(q, depth)),
+    ): Native::Within(Returns(p), Returns(q)) {
+        λ f v x r => ⟨r.witness, h(r.witness)(f, v, x, r.proof)⟩
+    }
+
+    // ## Program-level passes
+
+    // A whole-program pass that transforms each routine while preserving depth-bounded
+    // execution semantics for every program.
+    record ProgramPass {
+        run: (f: Routine) → Code(f.ways, Table::of_list(f.params)) → Code(f.ways, Table::of_list(f.params)),
+        sound: (p: Program) → (depth: ℕ) → Native::Within(RunsTo(p, depth), RunsTo(map_program(run, p), depth)),
+    }
+
+    namespace ProgramPass {
+        fn id → ProgramPass {
+            ProgramPass {
+                run: λ _ c => c,
+                sound: λ p depth => runs_ext(p, map_program(λ _ c => c, p), λ f => then_some_id(p(f)), depth),
+            }
+        }
+
+        // Run `a`, then `b`.
+        fn then(a, b: ProgramPass) → ProgramPass {
+            ProgramPass {
+                run: λ f c => b.run(f, a.run(f, c)),
+                sound: λ p depth => runs_then(a.run, b.run, p, depth, a.sound(p, depth), b.sound(map_program(a.run, p), depth)),
+            }
+        }
+
+        // Run a list of program passes in order.
+        fn sequence(ps: List<ProgramPass>) → ProgramPass {
+            match ps {
+                [] => id,
+                [p, .._] with (rest) => p.then(rest),
+            }
+        }
+
+        // Run `p` `n` times in succession.
+        fn repeat(n: ℕ, p: ProgramPass) → ProgramPass {
+            match n {
+                0 => id,
+                _ + 1 with (ih) => p.then(ih),
+            }
+        }
+
+        theorem local_runs(pass: RoutinePass, p: Program, depth: ℕ):
+            Native::Within(RunsTo(p, depth), RunsTo(map_program(λ f c => pass.run(f.ways, f.params, c), p), depth))
+        {
+            let q := map_program(λ f c => pass.run(f.ways, f.params, c), p);
+            match depth {
+                0 => λ _ _ _ h => h,
+                depth + 1 with (ih) => λ f v x => {
+                    let D := RunsTo(p, depth);
+                    let E := RunsTo(q, depth);
+                    rw(RunsTo, map_program);
+                    match p(f) {
+                        None => once_within(D, E, ih, f, None, v, x),
+                        Some(c) =>
+                            λ h => pass.sound(E, f.ways, f.params, c, v, x, goes_within(D, E, ih, f.ways, Table::of_list(f.params), c)(start(f.params, v), x, h)),
+                    }
+                },
+            }
+        }
+
+        // Lift any routine-level pass into a program-level pass.
+        fn local(pass: RoutinePass) → ProgramPass {
+            ProgramPass {
+                run: λ f c => pass.run(f.ways, f.params, c),
+                sound: λ p depth => local_runs(pass, p, depth),
+            }
+        }
+
+        theorem returns(pass: ProgramPass, p: Program): Native::Within(Returns(p), Returns(map_program(pass.run, p))) {
+            returns_of_runs(p, map_program(pass.run, p), pass.sound(p))
+        }
+    }
+
+    // ## Guarded program-level passes
+
+    // A whole-program pass whose soundness relies on a precondition `Valid` on the input
+    // program (such as `Ours(bodies)` for inlining routine bodies from `bodies`).
+    record GuardedPass(Valid: Program → Sort) {
+        run: (f: Routine) → Code(f.ways, Table::of_list(f.params)) → Code(f.ways, Table::of_list(f.params)),
+        sound: (p: Program) → Valid(p) → (depth: ℕ) → Native::Within(RunsTo(p, depth), RunsTo(map_program(run, p), depth)),
+    }
+
+    namespace GuardedPass {
+        fn of_pass(pass: ProgramPass) → GuardedPass(λ _ => Unit) {
+            GuardedPass {
+                run: pass.run,
+                sound: λ p _ depth => pass.sound(p, depth),
+            }
+        }
+
+        // Follow a guarded pass with any unconditional program pass.
+        fn then({ Valid: Program → Sort }, a: GuardedPass(Valid), b: ProgramPass) → GuardedPass(Valid) {
+            GuardedPass {
+                run: λ f c => b.run(f, a.run(f, c)),
+                sound: λ p ok depth => runs_then(a.run, b.run, p, depth, a.sound(p, ok, depth), b.sound(map_program(a.run, p), depth)),
+            }
+        }
+
+        // Follow one guarded pass with another whose precondition is established by the first.
+        fn then_guarded(
+            { V1, V2: Program → Sort },
+            a: GuardedPass(V1),
+            b: GuardedPass(V2),
+            keeps: (p: Program) → V1(p) → V2(map_program(a.run, p)),
+        ) → GuardedPass(V1) {
+            GuardedPass {
+                run: λ f c => b.run(f, a.run(f, c)),
+                sound: λ p ok depth => runs_then(a.run, b.run, p, depth, a.sound(p, ok, depth), b.sound(map_program(a.run, p), keeps(p, ok), depth)),
+            }
+        }
+
+        theorem returns(
+            { Valid: Program → Sort }, pass: GuardedPass(Valid), p: Program,
+            ok: Valid(p),
+        ): Native::Within(Returns(p), Returns(map_program(pass.run, p))) {
+            returns_of_runs(p, map_program(pass.run, p), pass.sound(p, ok))
+        }
+    }
+}
