@@ -77,15 +77,15 @@ fn prod_one_add(ds: List<Rat>) → Rat {
 fn AllAbsLe(ds: List<Rat>, u: Rat) → Sort {
     match ds {
         [] => Unit,
-        [d, ..t] with (ih) => rLe(d.abs(), u) ∧ ih,
+        [d, ..t] with (ih) => Rat::Le(d.abs(), u) ∧ ih,
     }
 }
 
-theorem slopes_nonneg_abs(d: Rat, h: rLe(d.abs(), rone())): NonNeg(radd(rone(), d)) {
+theorem slopes_nonneg_abs(d: Rat, h: Rat::Le(d.abs(), rone())): NonNeg(radd(rone(), d)) {
     le_of_same_of_le(rzero(), radd(rone(), rneg(rone())), radd(rone(), d), same_sym(radd(rone(), rneg(rone())), rzero(), radd_neg(rone())), radd_le_mono_l(rneg(rone()), d, rone(), rle_trans(rneg(rone()), rneg(d.abs()), d, neg_le(d.abs(), rone(), h), neg_abs_le(d))))
 }
 
-theorem prod_one_add_nonneg(ds: List<Rat>, u: Rat, h: rLe(u, rone())): AllAbsLe(ds, u) → NonNeg(prod_one_add(ds)) {
+theorem prod_one_add_nonneg(ds: List<Rat>, u: Rat, h: Rat::Le(u, rone())): AllAbsLe(ds, u) → NonNeg(prod_one_add(ds)) {
     match ds {
         [] => λ (p: Unit) => ofNat_nonneg(1),
         [d, ..t] with (ih) =>

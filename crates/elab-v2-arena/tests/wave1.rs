@@ -61,10 +61,10 @@ fn arithmetic_dispatch() {
         inductive Int { OfNat(n: Nat), NegSucc(n: Nat) }
         fn pos(a: Int) -> Nat { match a { OfNat(n) => n, NegSucc(_) => 0 } }
         fn neg(a: Int) -> Nat { match a { OfNat(_) => 0, NegSucc(n) => Succ(n) } }
-        fn iLe(a,b: Int) -> Sort { pos(a) + neg(b) <= pos(b) + neg(a) }
+        fn Int::Le(a,b: Int) -> Sort { pos(a) + neg(b) <= pos(b) + neg(a) }
         theorem int_ring(a,b: Nat): OfNat(a*b) == OfNat(b*a) { by ring() }
-        theorem trans(a,b,c: Int, p: iLe(a,b), q: iLe(b,c)): iLe(a,c) { by omega() }
-        theorem refl(a: Int): iLe(a,a) { by linarith() }
+        theorem trans(a,b,c: Int, p: Int::Le(a,b), q: Int::Le(b,c)): Int::Le(a,c) { by omega() }
+        theorem refl(a: Int): Int::Le(a,a) { by linarith() }
     ");
 }
 
@@ -72,17 +72,17 @@ fn arithmetic_dispatch() {
 fn rat_dispatch() {
     check("
         inductive Int { OfNat(n: Nat), NegSucc(n: Nat) }
-        fn negOfNat(n: Nat) -> Int { match n { Zero => OfNat(0), Succ(k) => NegSucc(k) } }
+        fn Int::neg_of_nat(n: Nat) -> Int { match n { Zero => OfNat(0), Succ(k) => NegSucc(k) } }
         struct Rat { num: Int, denominator_index: Nat }
         theorem init(x: Nat): x * x == x * x { by ring() }
         fn cross(x,y: Rat) -> Int {
             match x.num {
                 OfNat(n) => OfNat(n * Succ(y.denominator_index)),
-                NegSucc(k) => negOfNat(Succ(k) * Succ(y.denominator_index)),
+                NegSucc(k) => Int::neg_of_nat(Succ(k) * Succ(y.denominator_index)),
             }
         }
-        fn rSame(x,y: Rat) -> Sort { cross(x,y) == cross(y,x) }
-        theorem fraction(x: Nat): rSame(Rat::mk(OfNat(x),0), Rat::mk(OfNat(x + x),1)) { by ring() }
+        fn Rat::Same(x,y: Rat) -> Sort { cross(x,y) == cross(y,x) }
+        theorem fraction(x: Nat): Rat::Same(Rat::mk(OfNat(x),0), Rat::mk(OfNat(x + x),1)) { by ring() }
     ");
 }
 

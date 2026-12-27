@@ -127,11 +127,13 @@ namespace BitVec {
     }
 
     theorem toInt_eq_of_sign_false(n: ℕ, x: BitVec(n), h: x.sign_bit() = false): x.toInt() = OfNat(x.toNat()) {
-        map_eq(λ (b: Bool) => select(b, subNatNat(x.toNat(), bv_limit(n)), OfNat(x.toNat())), x.sign_bit(), false, h)
+        map_eq(λ (b: Bool) => select(b, Int::sub_nat_nat(x.toNat(), bv_limit(n)), OfNat(x.toNat())), x.sign_bit(), false, h)
     }
 
-    theorem toInt_eq_of_sign_true(n: ℕ, x: BitVec(n), h: x.sign_bit()): x.toInt() = subNatNat(x.toNat(), bv_limit(n)) {
-        map_eq(λ (b: Bool) => select(b, subNatNat(x.toNat(), bv_limit(n)), OfNat(x.toNat())), x.sign_bit(), true, h)
+    theorem toInt_eq_of_sign_true(n: ℕ, x: BitVec(n), h: x.sign_bit()):
+        x.toInt() = Int::sub_nat_nat(x.toNat(), bv_limit(n))
+    {
+        map_eq(λ (b: Bool) => select(b, Int::sub_nat_nat(x.toNat(), bv_limit(n)), OfNat(x.toNat())), x.sign_bit(), true, h)
     }
 
     theorem reflects_signed_lt({ n: ℕ }, x, y: BitVec(n)): NatReflects::<x.signed_lt(y)>(x.signed_lt_bit(y)) {
@@ -140,7 +142,7 @@ namespace BitVec {
 }
 
 // For a set sign bit the magnitude is p - x, strictly between 0 and p.
-theorem bv_sub_negative(x, p: ℕ): x < p → subNatNat(x, p) = negOfNat(sub(p, x)) {
+theorem bv_sub_negative(x, p: ℕ): x < p → Int::sub_nat_nat(x, p) = Int::neg_of_nat(sub(p, x)) {
     match p {
         0 => λ (h: x < 0) => false_elim(nat_succ_not_le_zero(x, h)),
         k + 1 => λ (h: x < Succ(k)) => ofNat_sub_of_le(x, Succ(k), le_of_lt(x, Succ(k), h)),
@@ -164,7 +166,7 @@ theorem bv_negate_formula(z, x, d, p: ℕ, h: z = 0, e: d = sub(p, x), hi: x < p
 fn bv_magnitude(x, p: ℕ) → ℕ { sub(p, x) }
 
 namespace BitVec {
-    theorem ofInt_negative(n, d: ℕ): 0 < d → ofInt(negOfNat(d), n := n) = ofNat(d, n := n).neg() {
+    theorem ofInt_negative(n, d: ℕ): 0 < d → ofInt(Int::neg_of_nat(d), n := n) = ofNat(d, n := n).neg() {
         match d {
             0 => λ (h: 0 < 0) => false_elim(nat_succ_not_le_zero(0, h)),
             j + 1 => λ (h: 0 < Succ(j)) => Refl(),
@@ -172,7 +174,7 @@ namespace BitVec {
     }
 
     theorem ofInt_negative_word(n: ℕ, x: BitVec(n), lo: 0 < x.toNat()):
-        ofInt(subNatNat(x.toNat(), bv_limit(n)), n := n) = x
+        ofInt(Int::sub_nat_nat(x.toNat(), bv_limit(n)), n := n) = x
     {
         let a := x.toNat();
         let p := bv_limit(n);
@@ -180,18 +182,18 @@ namespace BitVec {
         let hi := toNat_lt_pow(x);
         let z := zero(n := n);
         let b := ofNat(d, n := n);
-        let u := ofInt(subNatNat(a, p), n := n);
-        let v := ofInt(negOfNat(d), n := n);
+        let u := ofInt(Int::sub_nat_nat(a, p), n := n);
+        let v := ofInt(Int::neg_of_nat(d), n := n);
         let e := toNat_ofNat(n, d, bv_difference_limit(a, p, lo, hi));
         let r := nchain(toNat_sub_mod(z, b), bv_negate_formula(z.toNat(), a, b.toNat(), p, toNat_zero(n), e, hi));
-        map_eq(λ (i: Int) => ofInt(i, n := n), subNatNat(a, p), negOfNat(d), bv_sub_negative(a, p, hi)).trans(ofInt_negative(n, d, bv_difference_pos(a, p, hi)).trans(toNat_inj(b.neg(), x, r)))
+        map_eq(λ (i: Int) => ofInt(i, n := n), Int::sub_nat_nat(a, p), Int::neg_of_nat(d), bv_sub_negative(a, p, hi)).trans(ofInt_negative(n, d, bv_difference_pos(a, p, hi)).trans(toNat_inj(b.neg(), x, r)))
     }
 
     theorem ofInt_toInt(k: ℕ, x: BitVec(Succ(k))): ofInt(x.toInt(), n := Succ(k)) = x {
         let p := bv_limit(Succ(k));
         let u := ofInt(x.toInt(), n := Succ(k));
         let f := λ (i: Int) => ofInt(i, n := Succ(k));
-        Bool::branch::<(u = x)>(x.sign_bit(), λ (h: x.sign_bit()) => map_eq(f, x.toInt(), subNatNat(x.toNat(), p), toInt_eq_of_sign_true(Succ(k), x, h)).trans(ofInt_negative_word(Succ(k), x, le_trans(1, bv_limit(k), x.toNat(), pow_two_pos(k), half_le_toNat_of_sign_true(k, x, h)))), λ (h: x.sign_bit() = false) => map_eq(f, x.toInt(), OfNat(x.toNat()), toInt_eq_of_sign_false(Succ(k), x, h)).trans(ofNat_toNat(x)), x.sign_bit(), Refl())
+        Bool::branch::<(u = x)>(x.sign_bit(), λ (h: x.sign_bit()) => map_eq(f, x.toInt(), Int::sub_nat_nat(x.toNat(), p), toInt_eq_of_sign_true(Succ(k), x, h)).trans(ofInt_negative_word(Succ(k), x, le_trans(1, bv_limit(k), x.toNat(), pow_two_pos(k), half_le_toNat_of_sign_true(k, x, h)))), λ (h: x.sign_bit() = false) => map_eq(f, x.toInt(), OfNat(x.toNat()), toInt_eq_of_sign_false(Succ(k), x, h)).trans(ofNat_toNat(x)), x.sign_bit(), Refl())
     }
 
     theorem toInt_inj(n: ℕ, { a, b: BitVec(n) }): a.toInt() = b.toInt() → a = b {
@@ -206,11 +208,12 @@ namespace BitVec {
 }
 
 // Reversing the strict comparison gives a decision procedure for <=.
-theorem word_not_lt(a, b: Int, t: Bool): NatReflects::<iLt(b, a)>(t) → NatReflects::<iLe(a, b)>(! t) {
+theorem word_not_lt(a, b: Int, t: Bool): NatReflects::<Int::Lt(b, a)>(t) → NatReflects::<Int::Le(a, b)>(! t) {
     match t {
         true =>
-            λ (r: NatReflects::<iLt(b, a)>(true)) => negative::<iLe(a, b)>(λ (p: iLe(a, b)) => not_lt_of_ge(a, b, p, r.yes(Refl()))),
-        false => λ (r: NatReflects::<iLt(b, a)>(false)) => positive::<iLe(a, b)>(ile_of_not_lt(b, a, r.no(Refl()))),
+            λ (r: NatReflects::<Int::Lt(b, a)>(true)) => negative::<Int::Le(a, b)>(λ (p: Int::Le(a, b)) => not_lt_of_ge(a, b, p, r.yes(Refl()))),
+        false =>
+            λ (r: NatReflects::<Int::Lt(b, a)>(false)) => positive::<Int::Le(a, b)>(ile_of_not_lt(b, a, r.no(Refl()))),
     }
 }
 

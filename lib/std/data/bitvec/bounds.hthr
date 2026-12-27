@@ -4,14 +4,14 @@ import self::sint;
 // successors would make otherwise generic proofs prohibitively expensive.
 fn fits(x, w: ℕ) → Sort { x < bv_limit(w) }
 
-fn fits_signed(x: Int, k: ℕ) → Sort { iLe(int_neg(OfNat(bv_limit(k))), x) ∧ iLt(x, OfNat(bv_limit(k))) }
+fn fits_signed(x: Int, k: ℕ) → Sort { Int::Le(int_neg(OfNat(bv_limit(k))), x) ∧ Int::Lt(x, OfNat(bv_limit(k))) }
 
 theorem fits_signed_zero(k: ℕ): fits_signed(OfNat(0), k) { ⟨neg_ofNat_le_zero(bv_limit(k)), pow_two_pos(k)⟩ }
 
 theorem fits_signed_between(
     k: ℕ, a, x, b: Int,
-    ax: iLe(a, x),
-    xb: iLe(x, b),
+    ax: Int::Le(a, x),
+    xb: Int::Le(x, b),
     fa: fits_signed(a, k),
     fb: fits_signed(b, k),
 ): fits_signed(x, k) {
@@ -222,7 +222,7 @@ theorem word_half_fits(p, m: ℕ, h: 0 < p, t: m = p + p): p < m { by omega }
 
 theorem word_half_diff(d, p, m: ℕ, e: d + p = m, t: m = p + p): d = p { by omega }
 
-theorem word_upper(z: Int, k: ℕ, h: iLt(z, OfNat(bv_limit(k)))): iLe(z, OfNat(ones(k))) {
+theorem word_upper(z: Int, k: ℕ, h: Int::Lt(z, OfNat(bv_limit(k)))): Int::Le(z, OfNat(ones(k))) {
     match z {
         OfNat(x) => word_max_le(x, ones(k), bv_limit(k), h, word_max_power(k)),
         NegSucc(x) => Triv,
@@ -240,30 +240,32 @@ namespace BitVec {
                 let e := word_negative_size(d, a, p, m, h, word_diff_eq(a, m, toNat_lt_pow(x)), bv_limit_step(k));
                 let q :=
                     toInt_eq_of_sign_true(Succ(k), x, sign_bit_large(k, x, h)).trans(bv_sub_negative(a, m, toNat_lt_pow(x)));
-                eq_subst_l(λ (z: Int) => fits_signed(z, k), q, ⟨le_neg(OfNat(d), OfNat(p), e), lt_of_le_of_lt(negOfNat(d), OfNat(0), OfNat(p), neg_ofNat_le_zero(d), pow_two_pos(k))⟩)
+                eq_subst_l(λ (z: Int) => fits_signed(z, k), q, ⟨le_neg(OfNat(d), OfNat(p), e), lt_of_le_of_lt(Int::neg_of_nat(d), OfNat(0), OfNat(p), neg_ofNat_le_zero(d), pow_two_pos(k))⟩)
             },
             Inr(no) => {
                 let h := lt_of_not_le(a, p, no);
                 let q := toInt_eq_of_sign_false(Succ(k), x, sign_bit_small(k, x, h));
-                eq_subst_l(λ (z: Int) => fits_signed(z, k), q, ⟨ile_trans(negOfNat(p), OfNat(0), OfNat(a), neg_ofNat_le_zero(p), nonneg(a)), h⟩)
+                eq_subst_l(λ (z: Int) => fits_signed(z, k), q, ⟨ile_trans(Int::neg_of_nat(p), OfNat(0), OfNat(a), neg_ofNat_le_zero(p), nonneg(a)), h⟩)
             },
         }
     }
 
-    theorem toInt_ge(k: ℕ, x: BitVec(Succ(k))): iLe(int_neg(OfNat(bv_limit(k))), x.toInt()) { toInt_fits(k, x).left }
+    theorem toInt_ge(k: ℕ, x: BitVec(Succ(k))): Int::Le(int_neg(OfNat(bv_limit(k))), x.toInt()) {
+        toInt_fits(k, x).left
+    }
 
-    theorem toInt_lt(k: ℕ, x: BitVec(Succ(k))): iLt(x.toInt(), OfNat(bv_limit(k))) { toInt_fits(k, x).right }
+    theorem toInt_lt(k: ℕ, x: BitVec(Succ(k))): Int::Lt(x.toInt(), OfNat(bv_limit(k))) { toInt_fits(k, x).right }
 }
 
 namespace SInt {
-    theorem toInt_ge(k: ℕ, x: SInt(Succ(k))): iLe(int_neg(OfNat(bv_limit(k))), x.toInt()) {
+    theorem toInt_ge(k: ℕ, x: SInt(Succ(k))): Int::Le(int_neg(OfNat(bv_limit(k))), x.toInt()) {
         BitVec::toInt_ge(k, x.bits)
     }
 
-    theorem toInt_lt(k: ℕ, x: SInt(Succ(k))): iLt(x.toInt(), OfNat(bv_limit(k))) { BitVec::toInt_lt(k, x.bits) }
+    theorem toInt_lt(k: ℕ, x: SInt(Succ(k))): Int::Lt(x.toInt(), OfNat(bv_limit(k))) { BitVec::toInt_lt(k, x.bits) }
 
     fn WithinBounds(k: ℕ, x: SInt(Succ(k))) → Sort {
-        iLe(int_neg(OfNat(bv_limit(k))), x.toInt()) ∧ iLe(x.toInt(), OfNat(ones(k)))
+        Int::Le(int_neg(OfNat(bv_limit(k))), x.toInt()) ∧ Int::Le(x.toInt(), OfNat(ones(k)))
     }
 
     theorem toInt_bounds(k: ℕ, x: SInt(Succ(k))): WithinBounds(k, x) {
@@ -279,7 +281,7 @@ namespace SInt {
         let s := BitVec::sign_bit_large(k, x, le_cast(p, p, p, x.toNat(), Refl(), nflip(e), le_refl(p)));
         let d := bv_magnitude(p, m);
         let r := word_half_diff(d, p, m, word_diff_eq(p, m, h), bv_limit_step(k));
-        BitVec::toInt_eq_of_sign_true(Succ(k), x, s).trans(map_eq(λ (v: ℕ) => subNatNat(v, m), x.toNat(), p, e).trans(bv_sub_negative(p, m, h).trans(map_eq(negOfNat, d, p, r))))
+        BitVec::toInt_eq_of_sign_true(Succ(k), x, s).trans(map_eq(λ (v: ℕ) => Int::sub_nat_nat(v, m), x.toNat(), p, e).trans(bv_sub_negative(p, m, h).trans(map_eq(Int::neg_of_nat, d, p, r))))
     }
 
     theorem max_value_toInt(k: ℕ): max_value(n := Succ(k)).toInt() = OfNat(ones(k)) {

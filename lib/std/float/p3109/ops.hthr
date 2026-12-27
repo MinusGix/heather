@@ -383,7 +383,7 @@ theorem P3109::fma_finite(
 fn DatumOf(F: Format, s: Signedness, a: Float(F)) → Sort {
     match s {
         Signed => Unit,
-        Unsigned => float_NonNeg(F, a),
+        Unsigned => Float::NonNeg(F, a),
     }
 }
 
@@ -393,7 +393,7 @@ theorem max_finite_nonneg(F: Format): NonNeg(fval(F, max_finite(F))) {
 
 theorem sat_inf_pick_unsigned(
     F: Format, d: Truth(has_inf(F.specials)) ∨ (Truth(has_inf(F.specials)) → Empty),
-): float_NonNeg(F, sat_inf_pick(F, d)) {
+): Float::NonNeg(F, sat_inf_pick(F, d)) {
     match d {
         Inl(_) => Refl(),
         Inr(_) => max_finite_nonneg(F),
@@ -403,7 +403,7 @@ theorem sat_inf_pick_unsigned(
 theorem sat_none_unsigned(
     F: Format, di: Truth(has_inf(F.specials)) ∨ (Truth(has_inf(F.specials)) → Empty),
     dn: Truth(has_nan(F.specials)) ∨ (Truth(has_nan(F.specials)) → Empty),
-): float_NonNeg(F, sat_none_at(F, di, dn)) {
+): Float::NonNeg(F, sat_none_at(F, di, dn)) {
     match di {
         Inl(_) => Refl(),
         Inr(_) => match dn {
@@ -413,7 +413,7 @@ theorem sat_none_unsigned(
     }
 }
 
-theorem sat_inf_up_unsigned(F: Format, sat: Saturation): float_NonNeg(F, sat_inf_up(F, sat)) {
+theorem sat_inf_up_unsigned(F: Format, sat: Saturation): Float::NonNeg(F, sat_inf_up(F, sat)) {
     match sat {
         SatNone => sat_none_unsigned(F, ftruth_dec(has_inf(F.specials)), ftruth_dec(has_nan(F.specials))),
         SatFinite => max_finite_nonneg(F),
@@ -447,7 +447,7 @@ theorem project_x_datum(
 
 // Relate the order predicate used by projection to the sign predicate
 // used by the interchange format. A negative sign is allowed only on zero.
-theorem P3109Code::unsigned_mant(neg: Bool, m: ℕ): iLe(OfNat(0), of_sign(neg, m)) → neg = false ∨ m = 0 {
+theorem P3109Code::unsigned_mant(neg: Bool, m: ℕ): Int::Le(OfNat(0), of_sign(neg, m)) → neg = false ∨ m = 0 {
     match neg {
         false => λ (h: 0 <= m) => Inl(P3109Code::sign_refl(false)),
         true => match m {
@@ -457,7 +457,7 @@ theorem P3109Code::unsigned_mant(neg: Bool, m: ℕ): iLe(OfNat(0), of_sign(neg, 
     }
 }
 
-theorem P3109Code::unsigned_of_nonneg(F: Format, r: Float(F)): float_NonNeg(F, r) → float_unsigned(F, r) {
+theorem P3109Code::unsigned_of_nonneg(F: Format, r: Float(F)): Float::NonNeg(F, r) → float_unsigned(F, r) {
     match r {
         FFin(f) => λ (h: NonNeg(fval(F, f))) => {
             let e := fq(F, f);
@@ -529,14 +529,14 @@ theorem P3109::fma_datum(
 // short division. In the latter case a nonzero remainder requires at least
 // one extra bit in the quotient. Either choice meets the same round_at
 // precision condition.
-theorem Quot::pos_zero(a: Int): iLe(a, OfNat(0)) → a.pos_part() = 0 {
+theorem Quot::pos_zero(a: Int): Int::Le(a, OfNat(0)) → a.pos_part() = 0 {
     match a {
         OfNat(k) => λ (h: k <= 0) => le_antisym(k, 0, h, nonneg(k)),
         NegSucc(k) => λ (h: Unit) => Refl(),
     }
 }
 
-theorem Quot::fine_of_le(a, b: Int, p: iLe(a, b)): isub(a, b).pos_part() = 0 {
+theorem Quot::fine_of_le(a, b: Int, p: Int::Le(a, b)): isub(a, b).pos_part() = 0 {
     Quot::pos_zero(isub(a, b), le_respects(isub(a, b), isub(a, b), isub(b, b), OfNat(0), Refl(), isub_self(b), iadd_le_mono_r(a, b, int_neg(b), p)))
 }
 
@@ -544,7 +544,7 @@ theorem Quot::grid_fine(c: Int, b: ℕ): isub(c, iadd(c, OfNat(b))).pos_part() =
     Quot::fine_of_le(c, iadd(c, OfNat(b)), le_respects(iadd(c, OfNat(0)), c, iadd(c, OfNat(b)), iadd(c, OfNat(b)), add_zero(c), Refl(), iadd_le_mono_l(OfNat(0), OfNat(b), c, nonneg(b))))
 }
 
-theorem Quot::pos_bound(a: Int): iLe(a, OfNat(a.pos_part())) {
+theorem Quot::pos_bound(a: Int): Int::Le(a, OfNat(a.pos_part())) {
     match a {
         OfNat(k) => le_refl(k),
         NegSucc(k) => Triv,
@@ -552,7 +552,7 @@ theorem Quot::pos_bound(a: Int): iLe(a, OfNat(a.pos_part())) {
 }
 
 theorem Quot::binade_le(e, g: Int, p, w: ℕ, wide: Succ(p) <= w):
-    iLe(e, iadd(isub(g, OfNat(1)), OfNat(isub(isub(iadd(e, OfNat(w)), OfNat(p)), g).pos_part())))
+    Int::Le(e, iadd(isub(g, OfNat(1)), OfNat(isub(isub(iadd(e, OfNat(w)), OfNat(p)), g).pos_part())))
 {
     let a := iadd(e, OfNat(1));
     let b := iadd(e, OfNat(w));
@@ -885,7 +885,7 @@ theorem XReal::div_neg(x, y: Rat, b: Bool): (b = true → Empty) → (match sele
     }
 }
 
-theorem XReal::div_nonzero(x, y: Rat, nz: Nonzero(y), b: Bool): (b = true → rLe(y, rzero())) → (match (match b {
+theorem XReal::div_nonzero(x, y: Rat, nz: Nonzero(y), b: Bool): (b = true → Rat::Le(y, rzero())) → (match (match b {
     true => select(le_bool(rzero(), y), Zero3, Neg3),
     false => Pos3,
 }) {
@@ -894,9 +894,9 @@ theorem XReal::div_nonzero(x, y: Rat, nz: Nonzero(y), b: Bool): (b = true → rL
     Neg3 => XFin(rmul(x, y.recip())),
 }) = XFin(rmul(x, y.recip())) {
     match b {
-        false => λ (h: false = true → rLe(y, rzero())) => Refl(),
+        false => λ (h: false = true → Rat::Le(y, rzero())) => Refl(),
         true =>
-            λ (h: true = true → rLe(y, rzero())) => XReal::div_neg(x, y, le_bool(rzero(), y), λ (p: le_bool(rzero(), y)) => nz(le_antisymm(y, rzero(), h(Refl()), le_of_bool(rzero(), y, p)))),
+            λ (h: true = true → Rat::Le(y, rzero())) => XReal::div_neg(x, y, le_bool(rzero(), y), λ (p: le_bool(rzero(), y)) => nz(le_antisymm(y, rzero(), h(Refl()), le_of_bool(rzero(), y, p)))),
     }
 }
 

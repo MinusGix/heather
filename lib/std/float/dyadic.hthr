@@ -12,17 +12,17 @@ fn dscale(m: Int, n: ℕ) → Int { imul(m, OfNat(pow(2, n))) }
 
 fn drat as ↑(d: Dyadic) → Rat { Rat::mk(dscale(d.mant, d.exp.pos_part()), pow(2, d.exp.neg_part()).pred()) }
 
-fn dSame(a, b: Dyadic) → Sort { rSame(drat(a), drat(b)) }
+fn Dyadic::Same(a, b: Dyadic) → Sort { Rat::Same(drat(a), drat(b)) }
 
-fn dLe(a, b: Dyadic) → Sort { rLe(drat(a), drat(b)) }
+fn Dyadic::Le(a, b: Dyadic) → Sort { Rat::Le(drat(a), drat(b)) }
 
-fn dLt(a, b: Dyadic) → Sort { rLt(drat(a), drat(b)) }
+fn Dyadic::Lt(a, b: Dyadic) → Sort { Rat::Lt(drat(a), drat(b)) }
 
-fn dofInt as ↑(n: Int) → Dyadic { Dyadic::mk(n, OfNat(0)) }
+fn Dyadic::of_int as ↑(n: Int) → Dyadic { Dyadic::mk(n, OfNat(0)) }
 
-fn dzero() → Dyadic { dofInt(OfNat(0)) }
+fn dzero() → Dyadic { Dyadic::of_int(OfNat(0)) }
 
-fn done() → Dyadic { dofInt(OfNat(1)) }
+fn done() → Dyadic { Dyadic::of_int(OfNat(1)) }
 
 fn dneg(a: Dyadic) → Dyadic { Dyadic::mk(int_neg(a.mant), a.exp) }
 
@@ -38,7 +38,7 @@ fn dsub(a, b: Dyadic) → Dyadic { dadd(a, dneg(b)) }
 
 fn dshift(a: Dyadic, k: Int) → Dyadic { Dyadic::mk(a.mant, iadd(a.exp, k)) }
 
-fn dle_dec(a, b: Dyadic) → dLe(a, b) ∨ (dLe(a, b) → Empty) { rle_dec(drat(a), drat(b)) }
+fn dle_dec(a, b: Dyadic) → Dyadic::Le(a, b) ∨ (Dyadic::Le(a, b) → Empty) { rle_dec(drat(a), drat(b)) }
 
 fn dsign_or(d: Dyadic, z: Bool) → Bool {
     match d.mant {
@@ -88,9 +88,9 @@ fn dleb(a, b: Dyadic) → Bool { le_bool(drat(a), drat(b)) }
 
 fn dltb(a, b: Dyadic) → Bool { lt_bool(drat(a), drat(b)) }
 
-fn dnonneg_dec(a: Dyadic) → dLe(dzero(), a) ∨ (dLe(dzero(), a) → Empty) { dle_dec(dzero(), a) }
+fn dnonneg_dec(a: Dyadic) → Dyadic::Le(dzero(), a) ∨ (Dyadic::Le(dzero(), a) → Empty) { dle_dec(dzero(), a) }
 
-fn dfloor_rat(q: Rat, p: ℕ) → Dyadic { Dyadic::mk(idiv(dscale(q.num, p), OfNat(q.den())), negOfNat(p)) }
+fn dfloor_rat(q: Rat, p: ℕ) → Dyadic { Dyadic::mk(idiv(dscale(q.num, p), OfNat(q.den())), Int::neg_of_nat(p)) }
 
 fn dabs(d: Dyadic) → Dyadic { Dyadic::mk(d.mant.abs(), d.exp) }
 
@@ -113,29 +113,35 @@ fn dtrim(d: Dyadic) → Dyadic {
     }
 }
 
-theorem dsame_refl(a: Dyadic): dSame(a, a) { same_refl(drat(a)) }
+theorem dsame_refl(a: Dyadic): Dyadic::Same(a, a) { same_refl(drat(a)) }
 
-theorem dsame_sym(a, b: Dyadic, h: dSame(a, b)): dSame(b, a) { same_sym(drat(a), drat(b), h) }
+theorem dsame_sym(a, b: Dyadic, h: Dyadic::Same(a, b)): Dyadic::Same(b, a) { same_sym(drat(a), drat(b), h) }
 
-theorem dsame_trans(a, b, c: Dyadic, p: dSame(a, b), q: dSame(b, c)): dSame(a, c) {
+theorem dsame_trans(a, b, c: Dyadic, p: Dyadic::Same(a, b), q: Dyadic::Same(b, c)): Dyadic::Same(a, c) {
     same_trans(drat(a), drat(b), drat(c), p, q)
 }
 
-theorem dle_refl(a: Dyadic): dLe(a, a) { rle_refl(drat(a)) }
+theorem dle_refl(a: Dyadic): Dyadic::Le(a, a) { rle_refl(drat(a)) }
 
-theorem dle_antisymm(a, b: Dyadic, p: dLe(a, b), q: dLe(b, a)): dSame(a, b) { le_antisymm(drat(a), drat(b), p, q) }
+theorem dle_antisymm(a, b: Dyadic, p: Dyadic::Le(a, b), q: Dyadic::Le(b, a)): Dyadic::Same(a, b) {
+    le_antisymm(drat(a), drat(b), p, q)
+}
 
-theorem dle_trans(a, b, c: Dyadic, p: dLe(a, b), q: dLe(b, c)): dLe(a, c) { rle_trans(drat(a), drat(b), drat(c), p, q) }
+theorem dle_trans(a, b, c: Dyadic, p: Dyadic::Le(a, b), q: Dyadic::Le(b, c)): Dyadic::Le(a, c) {
+    rle_trans(drat(a), drat(b), drat(c), p, q)
+}
 
-theorem dlt_trans(a, b, c: Dyadic, p: dLt(a, b), q: dLt(b, c)): dLt(a, c) { rlt_trans(drat(a), drat(b), drat(c), p, q) }
+theorem dlt_trans(a, b, c: Dyadic, p: Dyadic::Lt(a, b), q: Dyadic::Lt(b, c)): Dyadic::Lt(a, c) {
+    rlt_trans(drat(a), drat(b), drat(c), p, q)
+}
 
-theorem dlt_irrefl(a: Dyadic): dLt(a, a) → Empty { rlt_irrefl(drat(a)) }
+theorem dlt_irrefl(a: Dyadic): Dyadic::Lt(a, a) → Empty { rlt_irrefl(drat(a)) }
 
-theorem dle_of_lt(a, b: Dyadic, p: dLt(a, b)): dLe(a, b) { rle_of_lt(drat(a), drat(b), p) }
+theorem dle_of_lt(a, b: Dyadic, p: Dyadic::Lt(a, b)): Dyadic::Le(a, b) { rle_of_lt(drat(a), drat(b), p) }
 
-theorem dle_of_bool(a, b: Dyadic, p: dleb(a, b)): dLe(a, b) { le_of_bool(drat(a), drat(b), p) }
+theorem dle_of_bool(a, b: Dyadic, p: dleb(a, b)): Dyadic::Le(a, b) { le_of_bool(drat(a), drat(b), p) }
 
-theorem dlt_of_bool(a, b: Dyadic, p: dltb(a, b)): dLt(a, b) { lt_of_bool(drat(a), drat(b), p) }
+theorem dlt_of_bool(a, b: Dyadic, p: dltb(a, b)): Dyadic::Lt(a, b) { lt_of_bool(drat(a), drat(b), p) }
 
 // Splitting the exponent need not use its canonical positive and negative
 // parts. The resulting fractions agree by cross multiplication.
@@ -163,16 +169,19 @@ theorem dcross(m: Int, p, q: ℕ): imul(imul(m, dpow(p)), OfNat(Succ(pow(2, q).p
     Eq::trans(under(imul(imul(m, dpow(p))), dpow_den(q)), Eq::trans(imul_assoc(m, dpow(p), dpow(q)), under(imul(m), int_pow_add(2, p, q))))
 }
 
-theorem drat_split(m, e: Int, p, q: ℕ, h: iadd(e, OfNat(q)) = OfNat(p)): rSame(drat(Dyadic::mk(m, e)), dfrac(m, p, q)) {
+theorem drat_split(
+    m, e: Int, p, q: ℕ,
+    h: iadd(e, OfNat(q)) = OfNat(p),
+): Rat::Same(drat(Dyadic::mk(m, e)), dfrac(m, p, q)) {
     dcross(m, e.pos_part(), q).trans(under(imul(m), cong_of(dpow, e.pos_part() + q, p + e.neg_part(), dsplit_balance(e, p, q, h))).trans(dcross(m, p, e.neg_part()).symm))
 }
 
-theorem drat_neg(a: Dyadic): rSame(drat(dneg(a)), rneg(drat(a))) {
+theorem drat_neg(a: Dyadic): Rat::Same(drat(dneg(a)), rneg(drat(a))) {
     same_of_parts(drat(dneg(a)), rneg(drat(a)), mul_neg_l(a.mant, dpow(a.exp.pos_part())), Refl())
 }
 
-theorem drat_int(n: Int): rSame(drat(dofInt(n)), ofInt(n)) {
-    same_of_parts(drat(dofInt(n)), ofInt(n), mul_one(n), Refl())
+theorem drat_int(n: Int): Rat::Same(drat(Dyadic::of_int(n)), ofInt(n)) {
+    same_of_parts(drat(Dyadic::of_int(n)), ofInt(n), mul_one(n), Refl())
 }
 
 theorem dsum_parts(e, f: Int):
@@ -189,7 +198,7 @@ theorem dprod_den(p, q: ℕ): Succ(pow(2, p + q).pred()) = mul(Succ(pow(2, p).pr
     ofnat_inj(Succ(pow(2, p + q).pred()), mul(Succ(pow(2, p).pred()), Succ(pow(2, q).pred())), dpow_den(p + q).trans(int_pow_add(2, p, q).trans(iprod_eq(dpow_den(p), dpow_den(q)).symm)))
 }
 
-theorem drat_mul(a, b: Dyadic): rSame(drat(dmul(a, b)), rmul(drat(a), drat(b))) {
+theorem drat_mul(a, b: Dyadic): Rat::Same(drat(dmul(a, b)), rmul(drat(a), drat(b))) {
     let p := a.exp.pos_part() + b.exp.pos_part();
     let q := a.exp.neg_part() + b.exp.neg_part();
     let m := imul(a.mant, b.mant);
@@ -197,7 +206,7 @@ theorem drat_mul(a, b: Dyadic): rSame(drat(dmul(a, b)), rmul(drat(a), drat(b))) 
 }
 
 // Align a mantissa to a finer grid without changing its value.
-theorem dalign(m, e: Int, k: ℕ): dSame(Dyadic::mk(dscale(m, k), e), Dyadic::mk(m, iadd(e, OfNat(k)))) {
+theorem dalign(m, e: Int, k: ℕ): Dyadic::Same(Dyadic::mk(dscale(m, k), e), Dyadic::mk(m, iadd(e, OfNat(k)))) {
     let s := e.pos_part();
     let t := e.neg_part();
     let x := Dyadic::mk(dscale(m, k), e);
@@ -207,7 +216,7 @@ theorem dalign(m, e: Int, k: ℕ): dSame(Dyadic::mk(dscale(m, k), e), Dyadic::mk
 }
 
 theorem drat_add_exp(m, n, e: Int):
-    rSame(drat(Dyadic::mk(iadd(m, n), e)), radd(drat(Dyadic::mk(m, e)), drat(Dyadic::mk(n, e))))
+    Rat::Same(drat(Dyadic::mk(iadd(m, n), e)), radd(drat(Dyadic::mk(m, e)), drat(Dyadic::mk(n, e))))
 {
     let x := drat(Dyadic::mk(m, e));
     let y := drat(Dyadic::mk(n, e));
@@ -225,12 +234,12 @@ theorem dcommon_exp(e, f: Int): iadd(isub(e, OfNat(isub(e, f).pos_part())), OfNa
 }
 
 theorem dalign_at(m, e: Int, k: ℕ, f: Int, h: iadd(e, OfNat(k)) = f):
-    dSame(Dyadic::mk(dscale(m, k), e), Dyadic::mk(m, f))
+    Dyadic::Same(Dyadic::mk(dscale(m, k), e), Dyadic::mk(m, f))
 {
-    eq_subst_r(λ (x: Int) => dSame(Dyadic::mk(dscale(m, k), e), Dyadic::mk(m, x)), h, dalign(m, e, k))
+    eq_subst_r(λ (x: Int) => Dyadic::Same(Dyadic::mk(dscale(m, k), e), Dyadic::mk(m, x)), h, dalign(m, e, k))
 }
 
-theorem drat_add(a, b: Dyadic): rSame(drat(dadd(a, b)), radd(drat(a), drat(b))) {
+theorem drat_add(a, b: Dyadic): Rat::Same(drat(dadd(a, b)), radd(drat(a), drat(b))) {
     let d := isub(a.exp, b.exp);
     let e := isub(a.exp, OfNat(d.pos_part()));
     let m := dscale(a.mant, d.pos_part());
@@ -240,185 +249,203 @@ theorem drat_add(a, b: Dyadic): rSame(drat(dadd(a, b)), radd(drat(a), drat(b))) 
     same_trans(drat(dadd(a, b)), radd(x, y), radd(drat(a), drat(b)), drat_add_exp(m, n, e), radd_respects(x, drat(a), y, drat(b), dalign_at(a.mant, e, d.pos_part(), a.exp, add_neg_cancel_l(a.exp, OfNat(d.pos_part()))), dalign_at(b.mant, e, d.neg_part(), b.exp, dcommon_exp(a.exp, b.exp))))
 }
 
-theorem drat_sub(a, b: Dyadic): rSame(drat(dsub(a, b)), rsub(drat(a), drat(b))) {
+theorem drat_sub(a, b: Dyadic): Rat::Same(drat(dsub(a, b)), rsub(drat(a), drat(b))) {
     same_trans(drat(dsub(a, b)), radd(drat(a), drat(dneg(b))), rsub(drat(a), drat(b)), drat_add(a, dneg(b)), radd_respects(drat(a), drat(a), drat(dneg(b)), rneg(drat(b)), same_refl(drat(a)), drat_neg(b)))
 }
 
 // Transport ring identities across the rational embedding.
 theorem dvia(
     a: Dyadic, b: Dyadic, x: Rat, y: Rat,
-    p: rSame(drat(a), x),
-    h: rSame(x, y),
-    q: rSame(drat(b), y),
-): dSame(a, b) {
+    p: Rat::Same(drat(a), x),
+    h: Rat::Same(x, y),
+    q: Rat::Same(drat(b), y),
+): Dyadic::Same(a, b) {
     same_trans(drat(a), x, drat(b), p, same_trans(x, y, drat(b), h, same_sym(drat(b), y, q)))
 }
 
-theorem dimage_at(a: Dyadic): rSame(drat(a), drat(a)) { same_refl(drat(a)) }
+theorem dimage_at(a: Dyadic): Rat::Same(drat(a), drat(a)) { same_refl(drat(a)) }
 
-theorem drat_zero(): rSame(drat(dzero()), rzero()) { Refl() }
+theorem drat_zero(): Rat::Same(drat(dzero()), rzero()) { Refl() }
 
-theorem drat_one(): rSame(drat(done()), rone()) { Refl() }
+theorem drat_one(): Rat::Same(drat(done()), rone()) { Refl() }
 
-theorem dneg_respects(a, b: Dyadic, p: dSame(a, b)): dSame(dneg(a), dneg(b)) {
+theorem dneg_respects(a, b: Dyadic, p: Dyadic::Same(a, b)): Dyadic::Same(dneg(a), dneg(b)) {
     dvia(dneg(a), dneg(b), rneg(drat(a)), rneg(drat(b)), drat_neg(a), rneg_respects(drat(a), drat(b), p), drat_neg(b))
 }
 
-theorem dadd_respects(a, b, c, d: Dyadic, p: dSame(a, b), q: dSame(c, d)): dSame(dadd(a, c), dadd(b, d)) {
+theorem dadd_respects(
+    a, b, c, d: Dyadic,
+    p: Dyadic::Same(a, b),
+    q: Dyadic::Same(c, d),
+): Dyadic::Same(dadd(a, c), dadd(b, d)) {
     dvia(dadd(a, c), dadd(b, d), radd(drat(a), drat(c)), radd(drat(b), drat(d)), drat_add(a, c), radd_respects(drat(a), drat(b), drat(c), drat(d), p, q), drat_add(b, d))
 }
 
 theorem dadd_image(
     a: Dyadic, b: Dyadic, x: Rat, y: Rat,
-    p: rSame(drat(a), x),
-    q: rSame(drat(b), y),
-): rSame(drat(dadd(a, b)), radd(x, y)) {
+    p: Rat::Same(drat(a), x),
+    q: Rat::Same(drat(b), y),
+): Rat::Same(drat(dadd(a, b)), radd(x, y)) {
     same_trans(drat(dadd(a, b)), radd(drat(a), drat(b)), radd(x, y), drat_add(a, b), radd_respects(drat(a), x, drat(b), y, p, q))
 }
 
-theorem dmul_respects(a, b, c, d: Dyadic, p: dSame(a, b), q: dSame(c, d)): dSame(dmul(a, c), dmul(b, d)) {
+theorem dmul_respects(
+    a, b, c, d: Dyadic,
+    p: Dyadic::Same(a, b),
+    q: Dyadic::Same(c, d),
+): Dyadic::Same(dmul(a, c), dmul(b, d)) {
     dvia(dmul(a, c), dmul(b, d), rmul(drat(a), drat(c)), rmul(drat(b), drat(d)), drat_mul(a, c), rmul_respects(drat(a), drat(b), drat(c), drat(d), p, q), drat_mul(b, d))
 }
 
 theorem dmul_image(
     a: Dyadic, b: Dyadic, x: Rat, y: Rat,
-    p: rSame(drat(a), x),
-    q: rSame(drat(b), y),
-): rSame(drat(dmul(a, b)), rmul(x, y)) {
+    p: Rat::Same(drat(a), x),
+    q: Rat::Same(drat(b), y),
+): Rat::Same(drat(dmul(a, b)), rmul(x, y)) {
     same_trans(drat(dmul(a, b)), rmul(drat(a), drat(b)), rmul(x, y), drat_mul(a, b), rmul_respects(drat(a), x, drat(b), y, p, q))
 }
 
-theorem dadd_comm(a, b: Dyadic): dSame(dadd(a, b), dadd(b, a)) {
+theorem dadd_comm(a, b: Dyadic): Dyadic::Same(dadd(a, b), dadd(b, a)) {
     dvia(dadd(a, b), dadd(b, a), radd(drat(a), drat(b)), radd(drat(b), drat(a)), drat_add(a, b), radd_comm(drat(a), drat(b)), drat_add(b, a))
 }
 
-theorem dmul_comm(a, b: Dyadic): dSame(dmul(a, b), dmul(b, a)) {
+theorem dmul_comm(a, b: Dyadic): Dyadic::Same(dmul(a, b), dmul(b, a)) {
     dvia(dmul(a, b), dmul(b, a), rmul(drat(a), drat(b)), rmul(drat(b), drat(a)), drat_mul(a, b), rmul_comm(drat(a), drat(b)), drat_mul(b, a))
 }
 
-theorem dadd_assoc(a, b, c: Dyadic): dSame(dadd(dadd(a, b), c), dadd(a, dadd(b, c))) {
+theorem dadd_assoc(a, b, c: Dyadic): Dyadic::Same(dadd(dadd(a, b), c), dadd(a, dadd(b, c))) {
     dvia(dadd(dadd(a, b), c), dadd(a, dadd(b, c)), radd(radd(drat(a), drat(b)), drat(c)), radd(drat(a), radd(drat(b), drat(c))), dadd_image(dadd(a, b), c, radd(drat(a), drat(b)), drat(c), drat_add(a, b), dimage_at(c)), radd_assoc(drat(a), drat(b), drat(c)), dadd_image(a, dadd(b, c), drat(a), radd(drat(b), drat(c)), dimage_at(a), drat_add(b, c)))
 }
 
-theorem dmul_assoc(a, b, c: Dyadic): dSame(dmul(dmul(a, b), c), dmul(a, dmul(b, c))) {
+theorem dmul_assoc(a, b, c: Dyadic): Dyadic::Same(dmul(dmul(a, b), c), dmul(a, dmul(b, c))) {
     dvia(dmul(dmul(a, b), c), dmul(a, dmul(b, c)), rmul(rmul(drat(a), drat(b)), drat(c)), rmul(drat(a), rmul(drat(b), drat(c))), dmul_image(dmul(a, b), c, rmul(drat(a), drat(b)), drat(c), drat_mul(a, b), dimage_at(c)), rmul_assoc(drat(a), drat(b), drat(c)), dmul_image(a, dmul(b, c), drat(a), rmul(drat(b), drat(c)), dimage_at(a), drat_mul(b, c)))
 }
 
-theorem dzero_add(a: Dyadic): dSame(dadd(dzero(), a), a) {
+theorem dzero_add(a: Dyadic): Dyadic::Same(dadd(dzero(), a), a) {
     dvia(dadd(dzero(), a), a, radd(rzero(), drat(a)), drat(a), dadd_image(dzero(), a, rzero(), drat(a), drat_zero, dimage_at(a)), rzero_add(drat(a)), dimage_at(a))
 }
 
-theorem dadd_zero(a: Dyadic): dSame(dadd(a, dzero()), a) {
+theorem dadd_zero(a: Dyadic): Dyadic::Same(dadd(a, dzero()), a) {
     dvia(dadd(a, dzero()), a, radd(drat(a), rzero()), drat(a), dadd_image(a, dzero(), drat(a), rzero(), dimage_at(a), drat_zero), radd_zero(drat(a)), dimage_at(a))
 }
 
-theorem done_mul(a: Dyadic): dSame(dmul(done(), a), a) {
+theorem done_mul(a: Dyadic): Dyadic::Same(dmul(done(), a), a) {
     dvia(dmul(done(), a), a, rmul(rone(), drat(a)), drat(a), dmul_image(done(), a, rone(), drat(a), drat_one, dimage_at(a)), rone_mul(drat(a)), dimage_at(a))
 }
 
-theorem dmul_one(a: Dyadic): dSame(dmul(a, done()), a) {
+theorem dmul_one(a: Dyadic): Dyadic::Same(dmul(a, done()), a) {
     dvia(dmul(a, done()), a, rmul(drat(a), rone()), drat(a), dmul_image(a, done(), drat(a), rone(), dimage_at(a), drat_one), rmul_one(drat(a)), dimage_at(a))
 }
 
-theorem dadd_neg(a: Dyadic): dSame(dadd(a, dneg(a)), dzero()) {
+theorem dadd_neg(a: Dyadic): Dyadic::Same(dadd(a, dneg(a)), dzero()) {
     dvia(dadd(a, dneg(a)), dzero(), radd(drat(a), rneg(drat(a))), rzero(), dadd_image(a, dneg(a), drat(a), rneg(drat(a)), dimage_at(a), drat_neg(a)), radd_neg(drat(a)), drat_zero)
 }
 
-theorem dneg_add_self(a: Dyadic): dSame(dadd(dneg(a), a), dzero()) {
+theorem dneg_add_self(a: Dyadic): Dyadic::Same(dadd(dneg(a), a), dzero()) {
     dvia(dadd(dneg(a), a), dzero(), radd(rneg(drat(a)), drat(a)), rzero(), dadd_image(dneg(a), a, rneg(drat(a)), drat(a), drat_neg(a), dimage_at(a)), rneg_add_self(drat(a)), drat_zero)
 }
 
-theorem dmul_add_distr(a, b, c: Dyadic): dSame(dmul(a, dadd(b, c)), dadd(dmul(a, b), dmul(a, c))) {
+theorem dmul_add_distr(a, b, c: Dyadic): Dyadic::Same(dmul(a, dadd(b, c)), dadd(dmul(a, b), dmul(a, c))) {
     dvia(dmul(a, dadd(b, c)), dadd(dmul(a, b), dmul(a, c)), rmul(drat(a), radd(drat(b), drat(c))), radd(rmul(drat(a), drat(b)), rmul(drat(a), drat(c))), dmul_image(a, dadd(b, c), drat(a), radd(drat(b), drat(c)), dimage_at(a), drat_add(b, c)), rmul_add_distr(drat(a), drat(b), drat(c)), dadd_image(dmul(a, b), dmul(a, c), rmul(drat(a), drat(b)), rmul(drat(a), drat(c)), drat_mul(a, b), drat_mul(a, c)))
 }
 
-theorem dadd_mul_distr(a, b, c: Dyadic): dSame(dmul(dadd(a, b), c), dadd(dmul(a, c), dmul(b, c))) {
+theorem dadd_mul_distr(a, b, c: Dyadic): Dyadic::Same(dmul(dadd(a, b), c), dadd(dmul(a, c), dmul(b, c))) {
     dvia(dmul(dadd(a, b), c), dadd(dmul(a, c), dmul(b, c)), rmul(radd(drat(a), drat(b)), drat(c)), radd(rmul(drat(a), drat(c)), rmul(drat(b), drat(c))), dmul_image(dadd(a, b), c, radd(drat(a), drat(b)), drat(c), drat_add(a, b), dimage_at(c)), radd_mul_distr(drat(a), drat(b), drat(c)), dadd_image(dmul(a, c), dmul(b, c), rmul(drat(a), drat(c)), rmul(drat(b), drat(c)), drat_mul(a, c), drat_mul(b, c)))
 }
 
-theorem dzero_mul(a: Dyadic): dSame(dmul(dzero(), a), dzero()) {
+theorem dzero_mul(a: Dyadic): Dyadic::Same(dmul(dzero(), a), dzero()) {
     dvia(dmul(dzero(), a), dzero(), rmul(rzero(), drat(a)), rzero(), dmul_image(dzero(), a, rzero(), drat(a), drat_zero, dimage_at(a)), rzero_mul(drat(a)), drat_zero)
 }
 
-theorem dmul_zero(a: Dyadic): dSame(dmul(a, dzero()), dzero()) {
+theorem dmul_zero(a: Dyadic): Dyadic::Same(dmul(a, dzero()), dzero()) {
     dvia(dmul(a, dzero()), dzero(), rmul(drat(a), rzero()), rzero(), dmul_image(a, dzero(), drat(a), rzero(), dimage_at(a), drat_zero), rmul_zero(drat(a)), drat_zero)
 }
 
 // Order is reflected at a fixed exponent since both scale factors are positive.
-theorem dle_respects(a, x, b, y: Dyadic, p: dSame(a, x), q: dSame(b, y), h: dLe(a, b)): dLe(x, y) {
+theorem dle_respects(
+    a, x, b, y: Dyadic,
+    p: Dyadic::Same(a, x),
+    q: Dyadic::Same(b, y),
+    h: Dyadic::Le(a, b),
+): Dyadic::Le(x, y) {
     rle_respects(drat(a), drat(x), drat(b), drat(y), p, q, h)
 }
 
-theorem dlt_respects(a, x, b, y: Dyadic, p: dSame(a, x), q: dSame(b, y), h: dLt(a, b)): dLt(x, y) {
+theorem dlt_respects(
+    a, x, b, y: Dyadic,
+    p: Dyadic::Same(a, x),
+    q: Dyadic::Same(b, y),
+    h: Dyadic::Lt(a, b),
+): Dyadic::Lt(x, y) {
     rlt_respects(drat(a), drat(x), drat(b), drat(y), p, q, h)
 }
 
-theorem dle_of_mant_le(m, n, e: Int, h: iLe(m, n)): dLe(Dyadic::mk(m, e), Dyadic::mk(n, e)) {
+theorem dle_of_mant_le(m, n, e: Int, h: Int::Le(m, n)): Dyadic::Le(Dyadic::mk(m, e), Dyadic::mk(n, e)) {
     imul_le_mono_r(dscale(m, e.pos_part()), dscale(n, e.pos_part()), rd(drat(Dyadic::mk(m, e))), imul_le_mono_r(m, n, dpow(e.pos_part()), h, zero_le_ofNat(pow(2, e.pos_part()))), rd_nonneg(drat(Dyadic::mk(m, e))))
 }
 
-theorem dlt_of_mant_lt(m, n, e: Int, h: iLt(m, n)): dLt(Dyadic::mk(m, e), Dyadic::mk(n, e)) {
+theorem dlt_of_mant_lt(m, n, e: Int, h: Int::Lt(m, n)): Dyadic::Lt(Dyadic::mk(m, e), Dyadic::mk(n, e)) {
     imul_lt_mono_r(dscale(m, e.pos_part()), dscale(n, e.pos_part()), rd(drat(Dyadic::mk(m, e))), imul_lt_mono_r(m, n, dpow(e.pos_part()), h, pow_two_pos(e.pos_part())), rd_pos(drat(Dyadic::mk(m, e))))
 }
 
-theorem dmant_le_of_le(m, n, e: Int, h: dLe(Dyadic::mk(m, e), Dyadic::mk(n, e))): iLe(m, n) {
-    ile_of_not_lt(n, m, λ (q: iLt(n, m)) => not_lt_of_le(drat(Dyadic::mk(m, e)), drat(Dyadic::mk(n, e)), h, dlt_of_mant_lt(n, m, e, q)))
+theorem dmant_le_of_le(m, n, e: Int, h: Dyadic::Le(Dyadic::mk(m, e), Dyadic::mk(n, e))): Int::Le(m, n) {
+    ile_of_not_lt(n, m, λ (q: Int::Lt(n, m)) => not_lt_of_le(drat(Dyadic::mk(m, e)), drat(Dyadic::mk(n, e)), h, dlt_of_mant_lt(n, m, e, q)))
 }
 
-theorem dmant_lt_of_lt(m, n, e: Int, h: dLt(Dyadic::mk(m, e), Dyadic::mk(n, e))): iLt(m, n) {
-    ilt_of_not_le(m, n, λ (q: iLe(n, m)) => not_le_of_lt(drat(Dyadic::mk(m, e)), drat(Dyadic::mk(n, e)), h, dle_of_mant_le(n, m, e, q)))
+theorem dmant_lt_of_lt(m, n, e: Int, h: Dyadic::Lt(Dyadic::mk(m, e), Dyadic::mk(n, e))): Int::Lt(m, n) {
+    ilt_of_not_le(m, n, λ (q: Int::Le(n, m)) => not_le_of_lt(drat(Dyadic::mk(m, e)), drat(Dyadic::mk(n, e)), h, dle_of_mant_le(n, m, e, q)))
 }
 
-theorem dneg_le(a, b: Dyadic, h: dLe(a, b)): dLe(dneg(b), dneg(a)) {
+theorem dneg_le(a, b: Dyadic, h: Dyadic::Le(a, b)): Dyadic::Le(dneg(b), dneg(a)) {
     rle_respects(rneg(drat(b)), drat(dneg(b)), rneg(drat(a)), drat(dneg(a)), same_sym(drat(dneg(b)), rneg(drat(b)), drat_neg(b)), same_sym(drat(dneg(a)), rneg(drat(a)), drat_neg(a)), neg_le(drat(a), drat(b), h))
 }
 
-theorem dneg_neg(a: Dyadic): dSame(dneg(dneg(a)), a) {
+theorem dneg_neg(a: Dyadic): Dyadic::Same(dneg(dneg(a)), a) {
     same_of_parts(drat(dneg(dneg(a))), drat(a), under(λ (m: Int) => dscale(m, a.exp.pos_part()), neg_neg(a.mant)), Refl())
 }
 
-theorem dshr_le(d: Dyadic, k: ℕ): dLe(dshr(d, k), d) {
+theorem dshr_le(d: Dyadic, k: ℕ): Dyadic::Le(dshr(d, k), d) {
     le_of_same_of_le(drat(dshr(d, k)), drat(Dyadic::mk(dscale(ishr(d.mant, k), k), d.exp)), drat(d), dsame_sym(Dyadic::mk(dscale(ishr(d.mant, k), k), d.exp), dshr(d, k), dalign(ishr(d.mant, k), d.exp, k)), dle_of_mant_le(dscale(ishr(d.mant, k), k), d.mant, d.exp, ishr_mul_le(d.mant, k)))
 }
 
-theorem ddown_le(d: Dyadic, p: ℕ): dLe(ddown(d, p), d) { dshr_le(d, dcut(d, p)) }
+theorem ddown_le(d: Dyadic, p: ℕ): Dyadic::Le(ddown(d, p), d) { dshr_le(d, dcut(d, p)) }
 
-theorem dle_up(d: Dyadic, p: ℕ): dLe(d, dup(d, p)) {
+theorem dle_up(d: Dyadic, p: ℕ): Dyadic::Le(d, dup(d, p)) {
     le_of_same_of_le(drat(d), drat(dneg(dneg(d))), drat(dup(d, p)), dsame_sym(dneg(dneg(d)), d, dneg_neg(d)), dneg_le(ddown(dneg(d), p), dneg(d), ddown_le(dneg(d), p)))
 }
 
-theorem drat_abs(d: Dyadic): rSame(drat(dabs(d)), drat(d).abs()) {
+theorem drat_abs(d: Dyadic): Rat::Same(drat(dabs(d)), drat(d).abs()) {
     same_of_parts(drat(dabs(d)), drat(d).abs(), abs_mul(d.mant, dpow(d.exp.pos_part())), Refl())
 }
 
-theorem dzero_mant(e: Int): dSame(Dyadic::mk(OfNat(0), e), dzero()) {
+theorem dzero_mant(e: Int): Dyadic::Same(Dyadic::mk(OfNat(0), e), dzero()) {
     zero_mul(OfNat(1)).trans(zero_mul(rd(drat(Dyadic::mk(OfNat(0), e)))))
 }
 
-theorem dmant_zero(d: Dyadic, h: dSame(d, dzero())): d.mant = OfNat(0) {
+theorem dmant_zero(d: Dyadic, h: Dyadic::Same(d, dzero())): d.mant = OfNat(0) {
     let z := Dyadic::mk(OfNat(0), d.exp);
     let p := dsame_trans(d, dzero(), z, h, dsame_sym(z, dzero(), dzero_mant(d.exp)));
     ile_antisym(d.mant, OfNat(0), dmant_le_of_le(d.mant, OfNat(0), d.exp, le_of_same(drat(d), drat(z), p)), dmant_le_of_le(OfNat(0), d.mant, d.exp, le_of_same(drat(z), drat(d), dsame_sym(d, z, p))))
 }
 
-theorem dsign_or_zero(d: Dyadic, z: Bool, h: dSame(d, dzero())): dsign_or(d, z) = z {
+theorem dsign_or_zero(d: Dyadic, z: Bool, h: Dyadic::Same(d, dzero())): dsign_or(d, z) = z {
     eq_subst_l(λ (m: Int) => dsign_or(Dyadic::mk(m, d.exp), z) = z, dmant_zero(d, h), Refl())
 }
 
 // Each successful trim step moves a factor of two into the exponent.
 theorem dhalf_shift(m: ℕ, e: Int, h: Even(m)):
-    dSame(Dyadic::mk(OfNat(m.half()), iadd(e, OfNat(1))), Dyadic::mk(OfNat(m), e))
+    Dyadic::Same(Dyadic::mk(OfNat(m.half()), iadd(e, OfNat(1))), Dyadic::mk(OfNat(m), e))
 {
     let x := Dyadic::mk(OfNat(m.half()), iadd(e, OfNat(1)));
     let y := Dyadic::mk(dscale(OfNat(m.half()), 1), e);
     let q := mul_two(m.half()).trans(half_add_half(m, h));
-    eq_subst_r(λ (n: ℕ) => dSame(x, Dyadic::mk(OfNat(n), e)), q, dsame_sym(y, x, dalign(OfNat(m.half()), e, 1)))
+    eq_subst_r(λ (n: ℕ) => Dyadic::Same(x, Dyadic::mk(OfNat(n), e)), q, dsame_sym(y, x, dalign(OfNat(m.half()), e, 1)))
 }
 
 theorem dtrim_step_same(
     j, m: ℕ, e: Int, choice: Even(m) ∨ (Even(m) → Empty),
-    ih: dSame(dtrim_nat(j, m.half(), iadd(e, OfNat(1))), Dyadic::mk(OfNat(m.half()), iadd(e, OfNat(1)))),
-): dSame(
+    ih: Dyadic::Same(dtrim_nat(j, m.half(), iadd(e, OfNat(1))), Dyadic::mk(OfNat(m.half()), iadd(e, OfNat(1)))),
+): Dyadic::Same(
     match choice {
         Inl(_) => dtrim_nat(j, m.half(), iadd(e, OfNat(1))),
         Inr(_) => Dyadic::mk(OfNat(m), e),
@@ -433,14 +460,14 @@ theorem dtrim_step_same(
     }
 }
 
-theorem dtrim_nat_same(k: ℕ): ∀ m: ℕ, ∀ e: Int, dSame(dtrim_nat(k, m, e), Dyadic::mk(OfNat(m), e)) {
+theorem dtrim_nat_same(k: ℕ): ∀ m: ℕ, ∀ e: Int, Dyadic::Same(dtrim_nat(k, m, e), Dyadic::mk(OfNat(m), e)) {
     match k {
         0 => λ (m: ℕ, e: Int) => dsame_refl(Dyadic::mk(OfNat(m), e)),
         j + 1 with (ih) => λ (m: ℕ, e: Int) => dtrim_step_same(j, m, e, even_dec(m), ih(m.half(), iadd(e, OfNat(1)))),
     }
 }
 
-theorem dtrim_parts(m: Int, e: Int): dSame(dtrim(Dyadic::mk(m, e)), Dyadic::mk(m, e)) {
+theorem dtrim_parts(m: Int, e: Int): Dyadic::Same(dtrim(Dyadic::mk(m, e)), Dyadic::mk(m, e)) {
     match m {
         OfNat(n) => dtrim_nat_same(n.width(), n, e),
         NegSucc(n) =>
@@ -448,15 +475,15 @@ theorem dtrim_parts(m: Int, e: Int): dSame(dtrim(Dyadic::mk(m, e)), Dyadic::mk(m
     }
 }
 
-theorem dtrim_same(d: Dyadic): dSame(dtrim(d), d) { dtrim_parts(d.mant, d.exp) }
+theorem dtrim_same(d: Dyadic): Dyadic::Same(dtrim(d), d) { dtrim_parts(d.mant, d.exp) }
 
 // A quotient and its successor bracket the reciprocal. At the product
 // exponent the mantissa of one is exactly the dividend of pow2_div.
-theorem drecip_scale(e: Int, k: ℕ): dSame(Dyadic::mk(dpow(k), iadd(isub(int_neg(e), OfNat(k)), e)), done()) {
+theorem drecip_scale(e: Int, k: ℕ): Dyadic::Same(Dyadic::mk(dpow(k), iadd(isub(int_neg(e), OfNat(k)), e)), done()) {
     let f := iadd(isub(int_neg(e), OfNat(k)), e);
     let t :=
         under(λ (x: Int) => iadd(x, OfNat(k)), dswap(int_neg(e), int_neg(OfNat(k)), e)).trans(add_neg_cancel_l(iadd(int_neg(e), e), OfNat(k)).trans(neg_add_self(e)));
-    eq_subst_r(λ (m: Int) => dSame(Dyadic::mk(m, f), done()), one_mul(dpow(k)), dalign_at(OfNat(1), f, k, OfNat(0), t))
+    eq_subst_r(λ (m: Int) => Dyadic::Same(Dyadic::mk(m, f), done()), one_mul(dpow(k)), dalign_at(OfNat(1), f, k, OfNat(0), t))
 }
 
 theorem dquot_lo(qm, r, n: ℕ, h: qm + r = n): qm <= n { by omega }
@@ -464,7 +491,7 @@ theorem dquot_lo(qm, r, n: ℕ, h: qm + r = n): qm <= n { by omega }
 theorem dquot_hi(qm, r, m, n: ℕ, h: qm + r = n, g: r < m): n <= m + qm { by omega }
 
 theorem drecip_down_at(m: ℕ, e: Int, p: ℕ, hm: 0 < m):
-    rLe(drat(drecip_down(Dyadic::mk(OfNat(m), e), p)), drat(Dyadic::mk(OfNat(m), e)).recip())
+    Rat::Le(drat(drecip_down(Dyadic::mk(OfNat(m), e), p)), drat(Dyadic::mk(OfNat(m), e)).recip())
 {
     let d := Dyadic::mk(OfNat(m), e);
     let k := p + m.width();
@@ -477,7 +504,7 @@ theorem drecip_down_at(m: ℕ, e: Int, p: ℕ, hm: 0 < m):
 }
 
 theorem drecip_up_at(m: ℕ, e: Int, p: ℕ, hm: 0 < m):
-    rLe(drat(Dyadic::mk(OfNat(m), e)).recip(), drat(drecip_up(Dyadic::mk(OfNat(m), e), p)))
+    Rat::Le(drat(Dyadic::mk(OfNat(m), e)).recip(), drat(drecip_up(Dyadic::mk(OfNat(m), e), p)))
 {
     let d := Dyadic::mk(OfNat(m), e);
     let k := p + m.width();
@@ -490,26 +517,26 @@ theorem drecip_up_at(m: ℕ, e: Int, p: ℕ, hm: 0 < m):
 }
 
 fn DRecipBounds(d: Dyadic, p: ℕ) → Sort {
-    rLe(drat(drecip_down(d, p)), drat(d).recip()) ∧ rLe(drat(d).recip(), drat(drecip_up(d, p)))
+    Rat::Le(drat(drecip_down(d, p)), drat(d).recip()) ∧ Rat::Le(drat(d).recip(), drat(drecip_up(d, p)))
 }
 
-theorem drecip_bounds(d: Dyadic, p: ℕ, pos: dLt(dzero(), d)): DRecipBounds(d, p) {
+theorem drecip_bounds(d: Dyadic, p: ℕ, pos: Dyadic::Lt(dzero(), d)): DRecipBounds(d, p) {
     let z := Dyadic::mk(OfNat(0), d.exp);
     let h :=
         dmant_lt_of_lt(OfNat(0), d.mant, d.exp, dlt_respects(dzero(), z, d, d, dsame_sym(z, dzero(), dzero_mant(d.exp)), dsame_refl(d), pos));
     let n := d.mant.toNat();
     let e := ofNat_toNat(d.mant, ile_of_lt(OfNat(0), d.mant, h));
-    let hn := eq_subst_l(λ (m: Int) => iLt(OfNat(0), m), e, h);
+    let hn := eq_subst_l(λ (m: Int) => Int::Lt(OfNat(0), m), e, h);
     eq_subst_r(λ (m: Int) => DRecipBounds(Dyadic::mk(m, d.exp), p), e, ⟨drecip_down_at(n, d.exp, p, hn), drecip_up_at(n, d.exp, p, hn)⟩)
 }
 
-theorem dmin_bounds(a, b: Dyadic, h: dLe(a, b) ∨ (dLe(a, b) → Empty)): dLe(
+theorem dmin_bounds(a, b: Dyadic, h: Dyadic::Le(a, b) ∨ (Dyadic::Le(a, b) → Empty)): Dyadic::Le(
     match h {
         Inl(_) => a,
         Inr(_) => b,
     },
     a,
-) ∧ dLe(
+) ∧ Dyadic::Le(
     match h {
         Inl(_) => a,
         Inr(_) => b,
@@ -523,10 +550,10 @@ theorem dmin_bounds(a, b: Dyadic, h: dLe(a, b) ∨ (dLe(a, b) → Empty)): dLe(
     }
 }
 
-theorem dmax_bounds(a, b: Dyadic, h: dLe(a, b) ∨ (dLe(a, b) → Empty)): dLe(a, match h {
+theorem dmax_bounds(a, b: Dyadic, h: Dyadic::Le(a, b) ∨ (Dyadic::Le(a, b) → Empty)): Dyadic::Le(a, match h {
     Inl(_) => b,
     Inr(_) => a,
-}) ∧ dLe(b, match h {
+}) ∧ Dyadic::Le(b, match h {
     Inl(_) => b,
     Inr(_) => a,
 }) {
@@ -536,7 +563,7 @@ theorem dmax_bounds(a, b: Dyadic, h: dLe(a, b) ∨ (dLe(a, b) → Empty)): dLe(a
     }
 }
 
-theorem dmin_le_of(a, b: Dyadic, t: Rat, h: rLe(drat(a), t) ∨ rLe(drat(b), t)): rLe(drat(dmin(a, b)), t) {
+theorem dmin_le_of(a, b: Dyadic, t: Rat, h: Rat::Le(drat(a), t) ∨ Rat::Le(drat(b), t)): Rat::Le(drat(dmin(a, b)), t) {
     let bounds := dmin_bounds(a, b, dle_dec(a, b));
     match h {
         Inl(p) => rle_trans(drat(dmin(a, b)), drat(a), t, bounds.left, p),
@@ -544,7 +571,7 @@ theorem dmin_le_of(a, b: Dyadic, t: Rat, h: rLe(drat(a), t) ∨ rLe(drat(b), t))
     }
 }
 
-theorem dle_max_of(a, b: Dyadic, t: Rat, h: rLe(t, drat(a)) ∨ rLe(t, drat(b))): rLe(t, drat(dmax(a, b))) {
+theorem dle_max_of(a, b: Dyadic, t: Rat, h: Rat::Le(t, drat(a)) ∨ Rat::Le(t, drat(b))): Rat::Le(t, drat(dmax(a, b))) {
     let bounds := dmax_bounds(a, b, dle_dec(a, b));
     match h {
         Inl(p) => rle_trans(t, drat(a), drat(dmax(a, b)), p, bounds.left),
@@ -554,10 +581,10 @@ theorem dle_max_of(a, b: Dyadic, t: Rat, h: rLe(t, drat(a)) ∨ rLe(t, drat(b)))
 
 theorem dmin_case(
     a, b: Dyadic, t: Rat,
-    p: rLe(t, drat(a)),
-    q: rLe(t, drat(b)),
-    h: dLe(a, b) ∨ (dLe(a, b) → Empty),
-): rLe(t, drat(match h {
+    p: Rat::Le(t, drat(a)),
+    q: Rat::Le(t, drat(b)),
+    h: Dyadic::Le(a, b) ∨ (Dyadic::Le(a, b) → Empty),
+): Rat::Le(t, drat(match h {
     Inl(_) => a,
     Inr(_) => b,
 })) {
@@ -569,10 +596,10 @@ theorem dmin_case(
 
 theorem dmax_case(
     a, b: Dyadic, t: Rat,
-    p: rLe(drat(a), t),
-    q: rLe(drat(b), t),
-    h: dLe(a, b) ∨ (dLe(a, b) → Empty),
-): rLe(
+    p: Rat::Le(drat(a), t),
+    q: Rat::Le(drat(b), t),
+    h: Dyadic::Le(a, b) ∨ (Dyadic::Le(a, b) → Empty),
+): Rat::Le(
     drat(match h {
         Inl(_) => b,
         Inr(_) => a,
@@ -586,38 +613,38 @@ theorem dmax_case(
     }
 }
 
-theorem dle_min_of(a, b: Dyadic, t: Rat, p: rLe(t, drat(a)), q: rLe(t, drat(b))): rLe(t, drat(dmin(a, b))) {
+theorem dle_min_of(a, b: Dyadic, t: Rat, p: Rat::Le(t, drat(a)), q: Rat::Le(t, drat(b))): Rat::Le(t, drat(dmin(a, b))) {
     dmin_case(a, b, t, p, q, dle_dec(a, b))
 }
 
-theorem dmax_le_of(a, b: Dyadic, t: Rat, p: rLe(drat(a), t), q: rLe(drat(b), t)): rLe(drat(dmax(a, b)), t) {
+theorem dmax_le_of(a, b: Dyadic, t: Rat, p: Rat::Le(drat(a), t), q: Rat::Le(drat(b), t)): Rat::Le(drat(dmax(a, b)), t) {
     dmax_case(a, b, t, p, q, dle_dec(a, b))
 }
 
 // Floor on the 2^-p grid. Euclidean remainders keep the same lower
 // bound for both signs of the rational numerator.
-fn dgrid_point(m: Int, p: ℕ) → Dyadic { Dyadic::mk(m, negOfNat(p)) }
+fn dgrid_point(m: Int, p: ℕ) → Dyadic { Dyadic::mk(m, Int::neg_of_nat(p)) }
 
 fn dgrid_rat(m: Int, p: ℕ) → Rat { Rat::mk(m, pow(2, p).pred()) }
 
-theorem dgrid_value(m: Int, p: ℕ): rSame(drat(dgrid_point(m, p)), dgrid_rat(m, p)) {
-    same_trans(drat(dgrid_point(m, p)), dfrac(m, 0, p), dgrid_rat(m, p), drat_split(m, negOfNat(p), 0, p, neg_add_self(OfNat(p))), same_of_parts(dfrac(m, 0, p), dgrid_rat(m, p), mul_one(m), Refl()))
+theorem dgrid_value(m: Int, p: ℕ): Rat::Same(drat(dgrid_point(m, p)), dgrid_rat(m, p)) {
+    same_trans(drat(dgrid_point(m, p)), dfrac(m, 0, p), dgrid_rat(m, p), drat_split(m, Int::neg_of_nat(p), 0, p, neg_add_self(OfNat(p))), same_of_parts(dfrac(m, 0, p), dgrid_rat(m, p), mul_one(m), Refl()))
 }
 
-theorem dgrid_step(m: Int, p: ℕ): rSame(dgrid_rat(iadd(m, OfNat(1)), p), radd(dgrid_rat(m, p), inv_pow2(p))) {
+theorem dgrid_step(m: Int, p: ℕ): Rat::Same(dgrid_rat(iadd(m, OfNat(1)), p), radd(dgrid_rat(m, p), inv_pow2(p))) {
     let x := dgrid_rat(m, p);
     let y := inv_pow2(p);
     let z := dgrid_rat(iadd(m, OfNat(1)), p);
     same_scaled(z, radd(x, y), rd(z), iadd_mul_distr(m, OfNat(1), rd(z)), Refl())
 }
 
-fn DQuotBounds(a, b, q: Int) → Sort { iLe(imul(q, b), a) ∧ iLe(a, imul(iadd(q, OfNat(1)), b)) }
+fn DQuotBounds(a, b, q: Int) → Sort { Int::Le(imul(q, b), a) ∧ Int::Le(a, imul(iadd(q, OfNat(1)), b)) }
 
 theorem dquot_parts(
     a, b, q, r: Int,
     h: iadd(imul(q, b), r) = a,
-    lo: iLe(OfNat(0), r),
-    hi: iLt(r, b),
+    lo: Int::Le(OfNat(0), r),
+    hi: Int::Lt(r, b),
 ): DQuotBounds(a, b, q) {
     let t := imul(q, b);
     let e := iadd_mul_distr(q, OfNat(1), b).trans(under(iadd(t), one_mul(b)));
@@ -633,7 +660,7 @@ theorem dquot_bounds(a: Int, k: ℕ, s: IntDivMod):
     }
 }
 
-theorem dfloor_rat_close(q: Rat, p: ℕ): rLe(rsub(drat(dfloor_rat(q, p)), q).abs(), inv_pow2(p)) {
+theorem dfloor_rat_close(q: Rat, p: ℕ): Rat::Le(rsub(drat(dfloor_rat(q, p)), q).abs(), inv_pow2(p)) {
     let a := dscale(q.num, p);
     let b := rd(q);
     let m := idiv(a, b);
@@ -656,13 +683,13 @@ theorem ddiv_one_parts(a: Int, s: IntDivMod):
     match s {
         IntDivMod::mk(q, r) => λ (h: DivModEquation(a, OfNat(1), IntDivMod::mk(q, r)), g: DivModBounds(OfNat(1), IntDivMod::mk(q, r))) => {
             let z :=
-                ile_antisym(r, OfNat(0), ile_of_not_lt(OfNat(0), r, λ (p: iLt(OfNat(0), r)) => not_lt_of_ge(OfNat(1), r, p, g.right)), g.left);
+                ile_antisym(r, OfNat(0), ile_of_not_lt(OfNat(0), r, λ (p: Int::Lt(OfNat(0), r)) => not_lt_of_ge(OfNat(1), r, p, g.right)), g.left);
             add_zero(q).symm.trans(Eq::trans(isum_eq(mul_one(q), z), h))
         },
     }
 }
 
-theorem dfloor_rat_int(z: Int, p: ℕ): rSame(drat(dfloor_rat(ofInt(z), p)), ofInt(z)) {
+theorem dfloor_rat_int(z: Int, p: ℕ): Rat::Same(drat(dfloor_rat(ofInt(z), p)), ofInt(z)) {
     let a := dscale(z, p);
     let m := idiv(a, OfNat(1));
     let h :=
@@ -671,30 +698,36 @@ theorem dfloor_rat_int(z: Int, p: ℕ): rSame(drat(dfloor_rat(ofInt(z), p)), ofI
 }
 
 // Transfer the comparison and cancellation rules along drat.
-fn drat_hom() → OrderedRingHom<Dyadic, Rat>(drat, dSame, dLt, dLe, dadd, dmul, dneg, dzero(), done(), rSame, rLt, rLe, radd, rmul, rneg, rzero(), rone()) {
-    OrderedRingHom::mk(λ (x, y: Dyadic, h: dSame(x, y)) => h, drat_zero, drat_one, drat_add, drat_mul, drat_neg, λ (x, y: Dyadic, h: dLe(x, y)) => h, λ (x, y: Dyadic, h: dLt(x, y)) => h, λ (x, y: Dyadic, h: rLe(drat(x), drat(y))) => h, λ (x, y: Dyadic, h: rLt(drat(x), drat(y))) => h)
+fn drat_hom() → OrderedRingHom<Dyadic, Rat>(drat, Dyadic::Same, Dyadic::Lt, Dyadic::Le, dadd, dmul, dneg, dzero(), done(), Rat::Same, Rat::Lt, Rat::Le, radd, rmul, rneg, rzero(), rone()) {
+    OrderedRingHom::mk(λ (x, y: Dyadic, h: Dyadic::Same(x, y)) => h, drat_zero, drat_one, drat_add, drat_mul, drat_neg, λ (x, y: Dyadic, h: Dyadic::Le(x, y)) => h, λ (x, y: Dyadic, h: Dyadic::Lt(x, y)) => h, λ (x, y: Dyadic, h: Rat::Le(drat(x), drat(y))) => h, λ (x, y: Dyadic, h: Rat::Lt(drat(x), drat(y))) => h)
 }
 
-theorem dsame_of_not_lt(a, b: Dyadic, h: dLt(a, b) → Empty, g: dLt(b, a) → Empty): dSame(a, b) {
+theorem dsame_of_not_lt(a, b: Dyadic, h: Dyadic::Lt(a, b) → Empty, g: Dyadic::Lt(b, a) → Empty): Dyadic::Same(a, b) {
     same_of_not_lt(drat(a), drat(b), h, g)
 }
 
-theorem dle_of_not_lt(a, b: Dyadic, h: dLt(b, a) → Empty): dLe(a, b) { rle_of_not_lt(drat(b), drat(a), h) }
+theorem dle_of_not_lt(a, b: Dyadic, h: Dyadic::Lt(b, a) → Empty): Dyadic::Le(a, b) {
+    rle_of_not_lt(drat(b), drat(a), h)
+}
 
-theorem dlt_of_not_le(a, b: Dyadic, h: dLe(b, a) → Empty): dLt(a, b) { rlt_of_not_le(drat(a), drat(b), h) }
+theorem dlt_of_not_le(a, b: Dyadic, h: Dyadic::Le(b, a) → Empty): Dyadic::Lt(a, b) {
+    rlt_of_not_le(drat(a), drat(b), h)
+}
 
-theorem dnot_lt_of_le(a, b: Dyadic, h: dLe(a, b)): dLt(b, a) → Empty { not_lt_of_le(drat(a), drat(b), h) }
+theorem dnot_lt_of_le(a, b: Dyadic, h: Dyadic::Le(a, b)): Dyadic::Lt(b, a) → Empty { not_lt_of_le(drat(a), drat(b), h) }
 
-theorem dlt_cotrans(a, b, c: Dyadic, h: dLt(a, b)): dLt(a, c) ∨ dLt(c, b) { lt_cotrans(drat(a), drat(b), drat(c), h) }
+theorem dlt_cotrans(a, b, c: Dyadic, h: Dyadic::Lt(a, b)): Dyadic::Lt(a, c) ∨ Dyadic::Lt(c, b) {
+    lt_cotrans(drat(a), drat(b), drat(c), h)
+}
 
-theorem dle_of_same(a, b: Dyadic, h: dSame(a, b)): dLe(a, b) { le_of_same(drat(a), drat(b), h) }
+theorem dle_of_same(a, b: Dyadic, h: Dyadic::Same(a, b)): Dyadic::Le(a, b) { le_of_same(drat(a), drat(b), h) }
 
-theorem dle_total(a, b: Dyadic): dLe(a, b) ∨ dLe(b, a) { rle_total(drat(a), drat(b)) }
+theorem dle_total(a, b: Dyadic): Dyadic::Le(a, b) ∨ Dyadic::Le(b, a) { rle_total(drat(a), drat(b)) }
 
 theorem dwlog_le(
     P: Dyadic → Dyadic → Sort,
     swap: (a, b: Dyadic) → P(a, b) → P(b, a),
-    step: (a, b: Dyadic) → dLe(a, b) → P(a, b),
+    step: (a, b: Dyadic) → Dyadic::Le(a, b) → P(a, b),
     m, n: Dyadic,
 ): P(m, n) {
     match dle_total(m, n) {
@@ -703,57 +736,69 @@ theorem dwlog_le(
     }
 }
 
-theorem dlt_of_lt_of_le(a, b, c: Dyadic, h: dLt(a, b), g: dLe(b, c)): dLt(a, c) {
+theorem dlt_of_lt_of_le(a, b, c: Dyadic, h: Dyadic::Lt(a, b), g: Dyadic::Le(b, c)): Dyadic::Lt(a, c) {
     rlt_of_lt_of_le(drat(a), drat(b), drat(c), h, g)
 }
 
-theorem dlt_of_le_of_lt(a, b, c: Dyadic, h: dLe(a, b), g: dLt(b, c)): dLt(a, c) {
+theorem dlt_of_le_of_lt(a, b, c: Dyadic, h: Dyadic::Le(a, b), g: Dyadic::Lt(b, c)): Dyadic::Lt(a, c) {
     rlt_of_le_of_lt(drat(a), drat(b), drat(c), h, g)
 }
 
-theorem drat_shift_split(a: Dyadic, k: ℕ): dSame(dshift(a, OfNat(k)), Dyadic::mk(dscale(a.mant, k), a.exp)) {
+theorem drat_shift_split(a: Dyadic, k: ℕ): Dyadic::Same(dshift(a, OfNat(k)), Dyadic::mk(dscale(a.mant, k), a.exp)) {
     dsame_sym(Dyadic::mk(dscale(a.mant, k), a.exp), dshift(a, OfNat(k)), dalign(a.mant, a.exp, k))
 }
 
-theorem dofInt_le(m, n: Int, h: iLe(m, n)): dLe(dofInt(m), dofInt(n)) { dle_of_mant_le(m, n, OfNat(0), h) }
+theorem Dyadic::of_int_le(m, n: Int, h: Int::Le(m, n)): Dyadic::Le(Dyadic::of_int(m), Dyadic::of_int(n)) {
+    dle_of_mant_le(m, n, OfNat(0), h)
+}
 
-theorem dofInt_lt(m, n: Int, h: iLt(m, n)): dLt(dofInt(m), dofInt(n)) { dlt_of_mant_lt(m, n, OfNat(0), h) }
+theorem Dyadic::of_int_lt(m, n: Int, h: Int::Lt(m, n)): Dyadic::Lt(Dyadic::of_int(m), Dyadic::of_int(n)) {
+    dlt_of_mant_lt(m, n, OfNat(0), h)
+}
 
 theorem daligned(a, b: Dyadic):
-    dSame(Dyadic::mk(dscale(a.mant, isub(a.exp, b.exp).pos_part()), dadd(a, b).exp), a)
-        ∧ dSame(Dyadic::mk(dscale(b.mant, isub(a.exp, b.exp).neg_part()), dadd(a, b).exp), b)
+    Dyadic::Same(Dyadic::mk(dscale(a.mant, isub(a.exp, b.exp).pos_part()), dadd(a, b).exp), a)
+        ∧ Dyadic::Same(Dyadic::mk(dscale(b.mant, isub(a.exp, b.exp).neg_part()), dadd(a, b).exp), b)
 {
     let u := isub(a.exp, b.exp).pos_part();
     let v := isub(a.exp, b.exp).neg_part();
     ⟨dalign_at(a.mant, dadd(a, b).exp, u, a.exp, add_neg_cancel_l(a.exp, OfNat(u))), dalign_at(b.mant, dadd(a, b).exp, v, b.exp, dcommon_exp(a.exp, b.exp))⟩
 }
 
-theorem dpos_of_mant(m: ℕ, e: Int, h: 0 < m): dLt(dzero(), Dyadic::mk(OfNat(m), e)) {
+theorem dpos_of_mant(m: ℕ, e: Int, h: 0 < m): Dyadic::Lt(dzero(), Dyadic::mk(OfNat(m), e)) {
     dlt_respects(Dyadic::mk(OfNat(0), e), dzero(), Dyadic::mk(OfNat(m), e), Dyadic::mk(OfNat(m), e), dzero_mant(e), dsame_refl(Dyadic::mk(OfNat(m), e)), dlt_of_mant_lt(OfNat(0), OfNat(m), e, h))
 }
 
-theorem drat_pos(d: Dyadic, h: dLt(dzero(), d)): Positive(drat(d)) { h }
+theorem drat_pos(d: Dyadic, h: Dyadic::Lt(dzero(), d)): Positive(drat(d)) { h }
 
-theorem drat_nonneg(d: Dyadic, h: dLe(dzero(), d)): NonNeg(drat(d)) { h }
+theorem drat_nonneg(d: Dyadic, h: Dyadic::Le(dzero(), d)): NonNeg(drat(d)) { h }
 
-theorem dneg_pos(d: Dyadic, h: dLt(d, dzero())): dLt(dzero(), dneg(d)) {
+theorem dneg_pos(d: Dyadic, h: Dyadic::Lt(d, dzero())): Dyadic::Lt(dzero(), dneg(d)) {
     rlt_respects(rzero(), rzero(), rneg(drat(d)), drat(dneg(d)), same_refl(rzero()), same_sym(drat(dneg(d)), rneg(drat(d)), drat_neg(d)), positive_neg(drat(d), h))
 }
 
-theorem dadd_lt_mono_r(a, b, c: Dyadic, h: dLt(a, b)): dLt(dadd(a, c), dadd(b, c)) {
+theorem dadd_lt_mono_r(a, b, c: Dyadic, h: Dyadic::Lt(a, b)): Dyadic::Lt(dadd(a, c), dadd(b, c)) {
     rlt_respects(radd(drat(a), drat(c)), drat(dadd(a, c)), radd(drat(b), drat(c)), drat(dadd(b, c)), same_sym(drat(dadd(a, c)), radd(drat(a), drat(c)), drat_add(a, c)), same_sym(drat(dadd(b, c)), radd(drat(b), drat(c)), drat_add(b, c)), add_lt_mono_r(drat(a), drat(b), drat(c), h))
 }
 
-theorem dlt_of_add_lt_add_r(a, b, c: Dyadic, h: dLt(dadd(a, c), dadd(b, c))): dLt(a, b) {
+theorem dlt_of_add_lt_add_r(a, b, c: Dyadic, h: Dyadic::Lt(dadd(a, c), dadd(b, c))): Dyadic::Lt(a, b) {
     lt_of_add_lt_add_r(drat(a), drat(b), drat(c), rlt_respects(drat(dadd(a, c)), radd(drat(a), drat(c)), drat(dadd(b, c)), radd(drat(b), drat(c)), drat_add(a, c), drat_add(b, c), h))
 }
 
-theorem dmul_lt_mono_l(a, b, c: Dyadic, h: dLt(a, b), p: dLt(dzero(), c)): dLt(dmul(c, a), dmul(c, b)) {
+theorem dmul_lt_mono_l(
+    a, b, c: Dyadic,
+    h: Dyadic::Lt(a, b),
+    p: Dyadic::Lt(dzero(), c),
+): Dyadic::Lt(dmul(c, a), dmul(c, b)) {
     rlt_respects(rmul(drat(c), drat(a)), drat(dmul(c, a)), rmul(drat(c), drat(b)), drat(dmul(c, b)), same_sym(drat(dmul(c, a)), rmul(drat(c), drat(a)), drat_mul(c, a)), same_sym(drat(dmul(c, b)), rmul(drat(c), drat(b)), drat_mul(c, b)), rmul_lt_mono_l(drat(a), drat(b), drat(c), h, p))
 }
 
-theorem dlt_of_mul_lt_mul_l(a, b, c: Dyadic, p: dLt(dzero(), c), h: dLt(dmul(c, a), dmul(c, b))): dLt(a, b) {
+theorem dlt_of_mul_lt_mul_l(
+    a, b, c: Dyadic,
+    p: Dyadic::Lt(dzero(), c),
+    h: Dyadic::Lt(dmul(c, a), dmul(c, b)),
+): Dyadic::Lt(a, b) {
     rlt_of_mul_lt_mul_l(drat(a), drat(b), drat(c), p, rlt_respects(drat(dmul(c, a)), rmul(drat(c), drat(a)), drat(dmul(c, b)), rmul(drat(c), drat(b)), drat_mul(c, a), drat_mul(c, b), h))
 }
 
-theorem dzero_lt_one(): dLt(dzero(), done()) { zero_lt_one }
+theorem dzero_lt_one(): Dyadic::Lt(dzero(), done()) { zero_lt_one }

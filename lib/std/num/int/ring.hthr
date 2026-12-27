@@ -5,7 +5,7 @@ import std::algebra::short;
 export import std::num::operators;
 import std::core::relation::props;
 
-theorem Int::lt_split({ x, y: Int }, h: iLt(x, y), z: Int): iLt(x, z) ∨ iLt(z, y) {
+theorem Int::lt_split({ x, y: Int }, h: Int::Lt(x, y), z: Int): Int::Lt(x, z) ∨ Int::Lt(z, y) {
     match ilt_trichotomy(x, z) {
         Inl(low) => Inl(low),
         Inr(rest) => match rest {
@@ -23,8 +23,8 @@ inst fn Int::ordered_ring → OrderedRing<Int> {
         neg: int_neg,
         mul: imul,
         same: λ x y => x = y,
-        lt: iLt,
-        le: iLe,
+        lt: Int::Lt,
+        le: Int::Le,
         refl: λ x => Refl(),
         symm: λ x y h => h.symm,
         trans: λ x y z h g => trans(x, y, z, h, g),

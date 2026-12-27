@@ -9,7 +9,7 @@ inductive DyadicInterval {
 
 fn DyadicInterval::has(I: DyadicInterval, x: Rat) → Sort {
     match I {
-        Bnd(lo, hi) => rLe(drat(lo), x) ∧ rLe(x, drat(hi)),
+        Bnd(lo, hi) => Rat::Le(drat(lo), x) ∧ Rat::Le(x, drat(hi)),
         Whole => Unit,
     }
 }
@@ -69,8 +69,8 @@ fn mul_bnd_pick(
     fallback: DyadicInterval,
     a, b, c, d: Dyadic,
     p: ℕ,
-    ha: dLe(dzero(), a) ∨ (dLe(dzero(), a) → False),
-    hc: dLe(dzero(), c) ∨ (dLe(dzero(), c) → False),
+    ha: Dyadic::Le(dzero(), a) ∨ (Dyadic::Le(dzero(), a) → False),
+    hc: Dyadic::Le(dzero(), c) ∨ (Dyadic::Le(dzero(), c) → False),
 ) → DyadicInterval {
     match ha {
         Inr(_) => fallback,
@@ -117,7 +117,7 @@ fn DyadicInterval::below_eq(I, J: DyadicInterval) → Bool {
     }
 }
 
-theorem DyadicInterval::lt_of_below(I, J: DyadicInterval, x, y: Rat): I.has(x) → J.has(y) → I.below(J) → rLt(x, y) {
+theorem DyadicInterval::lt_of_below(I, J: DyadicInterval, x, y: Rat): I.has(x) → J.has(y) → I.below(J) → Rat::Lt(x, y) {
     match I {
         Whole => λ (hx: Unit, hy: J.has(y), h: false = true) => impossible_ft(h),
         Bnd(a, b) => match J {
@@ -133,8 +133,8 @@ fn DyadicInterval::recip_pos(lo, hi: Dyadic, p: ℕ) → DyadicInterval { Bnd(dr
 fn recip_bnd_pick(
     a, b: Dyadic,
     p: ℕ,
-    l: dLe(a, dzero()) ∨ (dLe(a, dzero()) → False),
-    u: dLe(dzero(), b) ∨ (dLe(dzero(), b) → False),
+    l: Dyadic::Le(a, dzero()) ∨ (Dyadic::Le(a, dzero()) → False),
+    u: Dyadic::Le(dzero(), b) ∨ (Dyadic::Le(dzero(), b) → False),
 ) → DyadicInterval {
     match l {
         Inr(_) => DyadicInterval::recip_pos(a, b, p),
@@ -250,7 +250,7 @@ fn IntervalExpr::le_search(a, b: IntervalExpr, p, tries: ℕ) → Bool {
     a.search(b, DyadicInterval::below_eq, p, tries)
 }
 
-theorem DyadicInterval::has_respects(I: DyadicInterval, x, y: Rat, e: rSame(x, y)): I.has(x) → I.has(y) {
+theorem DyadicInterval::has_respects(I: DyadicInterval, x, y: Rat, e: Rat::Same(x, y)): I.has(x) → I.has(y) {
     match I {
         Whole => λ (h: Unit) => Triv,
         Bnd(a, b) =>
@@ -268,8 +268,8 @@ theorem DyadicInterval::neg_has(u: DyadicInterval, x: Rat): u.has(x) → u.neg()
 
 theorem DyadicInterval::outward(
     a, b: Dyadic, p: ℕ, x: Rat,
-    l: rLe(drat(a), x),
-    h: rLe(x, drat(b)),
+    l: Rat::Le(drat(a), x),
+    h: Rat::Le(x, drat(b)),
 ): Bnd(ddown(a, p), dup(b, p)).has(x) {
     ⟨rle_trans(drat(ddown(a, p)), drat(a), x, ddown_le(a, p), l), rle_trans(x, drat(b), drat(dup(b, p)), h, dle_up(b, p))⟩
 }
@@ -296,7 +296,7 @@ theorem DyadicInterval::sub_has(
 }
 
 theorem DyadicInterval::le_of_below_eq(I, J: DyadicInterval, x, y: Rat):
-    I.has(x) → J.has(y) → I.below_eq(J) → rLe(x, y)
+    I.has(x) → J.has(y) → I.below_eq(J) → Rat::Le(x, y)
 {
     match I {
         Whole => λ (hx: Unit, hy: J.has(y), h: false = true) => impossible_ft(h),
@@ -309,12 +309,12 @@ theorem DyadicInterval::le_of_below_eq(I, J: DyadicInterval, x, y: Rat):
 }
 
 theorem DyadicInterval::of_int_has(n: Int): DyadicInterval::of_int(n).has(ofInt(n)) {
-    DyadicInterval::has_respects(DyadicInterval::of_int(n), drat(dofInt(n)), ofInt(n), drat_int(n), DyadicInterval::point_has(dofInt(n)))
+    DyadicInterval::has_respects(DyadicInterval::of_int(n), drat(Dyadic::of_int(n)), ofInt(n), drat_int(n), DyadicInterval::point_has(Dyadic::of_int(n)))
 }
 
 theorem DyadicInterval::recip_pos_has(
     a, b: Dyadic, p: ℕ, x: Rat,
-    pos: dLt(dzero(), a),
+    pos: Dyadic::Lt(dzero(), a),
     h: Bnd(a, b).has(x),
 ): DyadicInterval::recip_pos(a, b, p).has(x.recip()) {
     let xp := rlt_of_lt_of_le(rzero(), drat(a), x, pos, h.left);
@@ -324,12 +324,12 @@ theorem DyadicInterval::recip_pos_has(
 
 // For a fixed factor the product is monotone or antitone, according to
 // its sign. Apply this twice to reduce both bounds to four corners.
-fn RowBound(l, u: Dyadic, z: Rat) → Sort { rLe(drat(l), z) ∧ rLe(z, drat(u)) }
+fn RowBound(l, u: Dyadic, z: Rat) → Sort { Rat::Le(drat(l), z) ∧ Rat::Le(z, drat(u)) }
 
 theorem mul_row_at(
     a, c, d, l, u: Dyadic,
-    lc: rSame(drat(l), rmul(drat(a), drat(c))),
-    ud: rSame(drat(u), rmul(drat(a), drat(d))),
+    lc: Rat::Same(drat(l), rmul(drat(a), drat(c))),
+    ud: Rat::Same(drat(u), rmul(drat(a), drat(d))),
     y: Rat,
     h: Bnd(c, d).has(y),
 ): RowBound(dmin(l, u), dmax(l, u), rmul(drat(a), y)) {
@@ -394,7 +394,8 @@ theorem mul_bnd_has(
     fb: fallback.has(rmul(x, y)),
     h: Bnd(a, b).has(x),
     g: Bnd(c, d).has(y),
-    ha: dLe(dzero(), a) ∨ (dLe(dzero(), a) → False), hc: dLe(dzero(), c) ∨ (dLe(dzero(), c) → False),
+    ha: Dyadic::Le(dzero(), a) ∨ (Dyadic::Le(dzero(), a) → False),
+    hc: Dyadic::Le(dzero(), c) ∨ (Dyadic::Le(dzero(), c) → False),
 ): mul_bnd_pick(fallback, a, b, c, d, p, ha, hc).has(rmul(x, y)) {
     match ha {
         Inr(_) => fb,
@@ -430,7 +431,8 @@ theorem DyadicInterval::mul_has(u, v: DyadicInterval, p: ℕ, x, y: Rat):
 theorem recip_bnd_pick_has(
     a, b: Dyadic, p: ℕ, x: Rat,
     h: Bnd(a, b).has(x),
-    l: dLe(a, dzero()) ∨ (dLe(a, dzero()) → False), u: dLe(dzero(), b) ∨ (dLe(dzero(), b) → False),
+    l: Dyadic::Le(a, dzero()) ∨ (Dyadic::Le(a, dzero()) → False),
+    u: Dyadic::Le(dzero(), b) ∨ (Dyadic::Le(dzero(), b) → False),
 ): recip_bnd_pick(a, b, p, l, u).has(x.recip()) {
     match l {
         Inr(no) => DyadicInterval::recip_pos_has(a, b, p, x, rlt_of_not_le(rzero(), drat(a), no), h),
@@ -450,7 +452,7 @@ theorem DyadicInterval::recip_has(I: DyadicInterval, p: ℕ, x: Rat): I.has(x) �
     }
 }
 
-theorem DyadicInterval::fraction(q: Rat): rSame(rmul(ofInt(q.num), ofInt(rd(q)).recip()), q) {
+theorem DyadicInterval::fraction(q: Rat): Rat::Same(rmul(ofInt(q.num), ofInt(rd(q)).recip()), q) {
     same_of_parts(rmul(ofInt(q.num), ofInt(rd(q)).recip()), q, mul_one(q.num), mul_left_one(q.den()))
 }
 
@@ -605,9 +607,9 @@ theorem IntervalExpr::lt_of_search_by(
     a, b: IntervalExpr, p, tries: ℕ,
 ):
     IntervalExpr::search_by(IntervalExpr::enclose_by(lit), a, b, DyadicInterval::below, p, tries)
-        → rLt(a.eval(), b.eval())
+        → Rat::Lt(a.eval(), b.eval())
 {
-    IntervalExpr::search_sound(IntervalExpr::enclose_by(lit), IntervalExpr::expr_law(lit, law), a, b, DyadicInterval::below, rLt(a.eval(), b.eval()), λ (I, J: DyadicInterval) => DyadicInterval::lt_of_below(I, J, a.eval(), b.eval()), p, tries)
+    IntervalExpr::search_sound(IntervalExpr::enclose_by(lit), IntervalExpr::expr_law(lit, law), a, b, DyadicInterval::below, Rat::Lt(a.eval(), b.eval()), λ (I, J: DyadicInterval) => DyadicInterval::lt_of_below(I, J, a.eval(), b.eval()), p, tries)
 }
 
 theorem IntervalExpr::le_of_search_by(
@@ -616,7 +618,7 @@ theorem IntervalExpr::le_of_search_by(
     a, b: IntervalExpr, p, tries: ℕ,
 ):
     IntervalExpr::search_by(IntervalExpr::enclose_by(lit), a, b, DyadicInterval::below_eq, p, tries)
-        → rLe(a.eval(), b.eval())
+        → Rat::Le(a.eval(), b.eval())
 {
-    IntervalExpr::search_sound(IntervalExpr::enclose_by(lit), IntervalExpr::expr_law(lit, law), a, b, DyadicInterval::below_eq, rLe(a.eval(), b.eval()), λ (I, J: DyadicInterval) => DyadicInterval::le_of_below_eq(I, J, a.eval(), b.eval()), p, tries)
+    IntervalExpr::search_sound(IntervalExpr::enclose_by(lit), IntervalExpr::expr_law(lit, law), a, b, DyadicInterval::below_eq, Rat::Le(a.eval(), b.eval()), λ (I, J: DyadicInterval) => DyadicInterval::le_of_below_eq(I, J, a.eval(), b.eval()), p, tries)
 }

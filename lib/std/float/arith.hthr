@@ -108,8 +108,8 @@ fn sq_at(k, c: Int) → Rat { rmul(drat(Dyadic::mk(k, c)), drat(Dyadic::mk(k, c)
 
 fn RootBrackets(x: Rat, k: ℕ, c: Int, sticky: Bool) → Sort {
     match sticky {
-        false => rSame(x, sq_at(OfNat(k), c)),
-        true => rLt(sq_at(OfNat(k), c), x) ∧ rLt(x, sq_at(OfNat(1 + k), c)),
+        false => Rat::Same(x, sq_at(OfNat(k), c)),
+        true => Rat::Lt(sq_at(OfNat(k), c), x) ∧ Rat::Lt(x, sq_at(OfNat(1 + k), c)),
     }
 }
 

@@ -1318,11 +1318,11 @@ fn import_bool_taut() {
 fn imported_numeric_carriers() {
     let cache = Cache::new();
     let run = || std_project(&cache, "proof", "import std::num::rat;
-        theorem signed(x,y,z: Int, h: iLe(x,y), k: iLe(y,z)): iLe(x,z) { by omega() }
-        theorem linear(x: Int): iLe(x,x) { by linarith() }
-        theorem products(n, k: Nat): rSame(Rat::mk(OfNat(n * k), k), Rat::mk(OfNat(k * (2 * n)), 2 * k + 1)) { by ring }
-        theorem below(x: Nat): rSame(Rat::mk(NegSucc(x), 0), Rat::mk(NegSucc(x + x + 1), 1)) { by ring }
-        theorem fractions(x: Nat): rSame(Rat::mk(OfNat(x),0), Rat::mk(OfNat(x+x),1)) { by ring() }");
+        theorem signed(x,y,z: Int, h: Int::Le(x,y), k: Int::Le(y,z)): Int::Le(x,z) { by omega() }
+        theorem linear(x: Int): Int::Le(x,x) { by linarith() }
+        theorem products(n, k: Nat): Rat::Same(Rat::mk(OfNat(n * k), k), Rat::mk(OfNat(k * (2 * n)), 2 * k + 1)) { by ring }
+        theorem below(x: Nat): Rat::Same(Rat::mk(NegSucc(x), 0), Rat::mk(NegSucc(x + x + 1), 1)) { by ring }
+        theorem fractions(x: Nat): Rat::Same(Rat::mk(OfNat(x),0), Rat::mk(OfNat(x+x),1)) { by ring() }");
     run().verify_project_k1(10_000_000).unwrap();
     checked(&run(), &[]);
 }

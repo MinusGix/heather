@@ -1227,7 +1227,7 @@ impl<'a> Printer<'a> {
                 plain(kind).then_some(op)
             } else if self.is(id, "std::num::nat", "sub") && plain(Binary::Sub) && !matches!(self.a.get(y), Lit(1)) {
                 Some("-")
-            } else if self.is(id, "std::num::nat", "Divides") || self.is(id, "std::num::int", "iDivides") {
+            } else if self.is(id, "std::num::nat", "Divides") || self.is(id, "std::num::int", "Int::Divides") {
                 Some("∣")
             } else if self.is(id, "std::core::bool", "Bool::and") && plain(Binary::And) {
                 Some("&&")

@@ -32,13 +32,13 @@ namespace Saturate {
                 let n := sub(m, Succ(x.toNat()));
                 have less: n < m := by omega;
                 have number: x.toInt() = NegSucc(n) :=
-                    BitVec::toInt_eq_of_sign_true(Succ(k), x, e).trans(bv_sub_negative(_, _, small).trans(cong_fn(negOfNat, (by omega: sub(m, x.toNat()) = Succ(n)))));
+                    BitVec::toInt_eq_of_sign_true(Succ(k), x, e).trans(bv_sub_negative(_, _, small).trans(cong_fn(Int::neg_of_nat, (by omega: sub(m, x.toNat()) = Succ(n)))));
                 cong_fn(BitVec::of_int(Succ(k)), number).trans(cong_fn(λ (r: Int) => bv(r.natAbs(), Succ(k)), rest_of_negative(n, m, less)).trans(cong_fn(λ (v: ℕ) => bv(v, Succ(k)), (by omega: sub(m, Succ(n)) = x.toNat())).trans(BitVec::ofNat_toNat(x))))
             },
         }
     }
 
-    theorem ble_of_le(a, b: Int, h: iLe(a, b)): ble(a, b) {
+    theorem ble_of_le(a, b: Int, h: Int::Le(a, b)): ble(a, b) {
         match a {
             OfNat(m) => match b {
                 OfNat(n) => leb_true(m, n, h),
@@ -51,7 +51,11 @@ namespace Saturate {
         }
     }
 
-    theorem clamp_inside(low, high, v: Int, up: iLe(low, v), down: iLe(v, high)): Lanes::clamp(low, high, v) = v {
+    theorem clamp_inside(
+        low, high, v: Int,
+        up: Int::Le(low, v),
+        down: Int::Le(v, high),
+    ): Lanes::clamp(low, high, v) = v {
         cong_fn(λ (b: Bool) => if ! b { low } else if blt(high, v) { high } else { v }, ble_of_le(low, v, up)).trans(cong_fn(λ (b: Bool) => if ! b { high } else { v }, ble_of_le(v, high, down)))
     }
 
@@ -59,6 +63,6 @@ namespace Saturate {
     theorem stays(k: ℕ, x: Bits(Succ(k)), high: Int, is_: high = OfNat(ones(k))):
         BitVec::of_int(Succ(k), Lanes::clamp(int_neg(OfNat(bv_limit(k))), high, x.toInt())) = x
     {
-        cong_fn(BitVec::of_int(Succ(k)), clamp_inside(_, _, _, BitVec::toInt_ge(k, x), eq_subst_l(λ (h: Int) => iLe(BitVec::toInt(x), h), is_, word_upper(BitVec::toInt(x), k, BitVec::toInt_lt(k, x))))).trans(of_int_toInt(k, x))
+        cong_fn(BitVec::of_int(Succ(k)), clamp_inside(_, _, _, BitVec::toInt_ge(k, x), eq_subst_l(λ (h: Int) => Int::Le(BitVec::toInt(x), h), is_, word_upper(BitVec::toInt(x), k, BitVec::toInt_lt(k, x))))).trans(of_int_toInt(k, x))
     }
 }

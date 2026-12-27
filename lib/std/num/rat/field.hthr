@@ -5,7 +5,7 @@ import std::core::relation::props;
 
 fn Rat::of_nat as ↑(n: ℕ) → Rat { ofInt(OfNat(n)) }
 
-theorem Rat::of_nat_succ(n: ℕ): rSame(Rat::of_nat(Succ(n)), radd(Rat::of_nat(n), rone())) {
+theorem Rat::of_nat_succ(n: ℕ): Rat::Same(Rat::of_nat(Succ(n)), radd(Rat::of_nat(n), rone())) {
     same_trans(_, _, _, ofInt_add(OfNat(1), OfNat(n)), radd_comm(rone(), Rat::of_nat(n)))
 }
 
@@ -16,9 +16,9 @@ inst fn Rat::field → OrderedField<Rat> {
         add: radd,
         neg: rneg,
         mul: rmul,
-        same: rSame,
-        lt: rLt,
-        le: rLe,
+        same: Rat::Same,
+        lt: Rat::Lt,
+        le: Rat::Le,
         apart: Apart,
         inv: λ x _ => x.recip(),
         refl: same_refl,
@@ -95,7 +95,7 @@ theorem Rat::lt_add_nonneg({ x, y, z: Rat }, h: x < y, hz: 0 <= z): x < y + z {
     }
 }
 
-inst fn Rat::same_test({ x, y: Rat }) → Decide<rSame(x, y)> { Decide::of(same_dec(x, y)) }
+inst fn Rat::same_test({ x, y: Rat }) → Decide<Rat::Same(x, y)> { Decide::of(same_dec(x, y)) }
 
 theorem Rat::apart_reflects(x, y: Rat): Reflects(Apart(x, y), Bool::not(same_bool(x, y))) {
     match eq_b: same_bool(x, y) {

@@ -126,7 +126,7 @@ namespace Ring<K: Ring> {
 
     theorem of_int_nat(n: ℕ): K.of_int(OfNat(n)) ≈ K.of_nat(n) { K.count_eq(n) }
 
-    theorem of_int_neg_nat(n: ℕ): K.of_int(negOfNat(n)) ≈ -K.of_nat(n) {
+    theorem of_int_neg_nat(n: ℕ): K.of_int(Int::neg_of_nat(n)) ≈ -K.of_nat(n) {
         match n {
             0 => K.trans(K.symm(K.neg_zero), K.neg_congr(K.symm(K.of_nat_zero))),
             m + 1 => K.neg_congr(K.count_eq(Succ(m))),
@@ -140,7 +140,7 @@ namespace Ring<K: Ring> {
         }
     }
 
-    theorem of_int_diff(m, n: ℕ): K.of_int(subNatNat(m, n)) ≈ K.of_nat(m) - K.of_nat(n) {
+    theorem of_int_diff(m, n: ℕ): K.of_int(Int::sub_nat_nat(m, n)) ≈ K.of_nat(m) - K.of_nat(n) {
         match m generalizing (n) {
             0 =>
                 K.trans(K.of_int_neg_nat(n), K.symm(K.trans(K.add_congr(K.of_nat_zero, K.refl(_)), K.zero_add(-K.of_nat(n))))),
@@ -157,7 +157,7 @@ namespace Ring<K: Ring> {
                     let a := K.of_nat(i);
                     let b := K.of_nat(j);
                     calc {
-                        K.of_int(subNatNat(i, j)) ≈ a - b := ih(j),
+                        K.of_int(Int::sub_nat_nat(i, j)) ≈ a - b := ih(j),
                         _ ≈ (a - b) + 0 := K.symm(K.add_zero(a - b)),
                         _ ≈ (a - b) + (1 - 1) := K.add_congr(K.refl(a - b), K.symm(K.add_neg(1))),
                         _ ≈ (a + 1) + (-b + -1) := K.add_add_comm(a, -b, 1, -1),
@@ -224,7 +224,7 @@ namespace Ring<K: Ring> {
                     let a := K.count(m);
                     let b := K.count(Succ(n));
                     calc {
-                        K.of_int(negOfNat(mul(m, Succ(n)))) ≈ -K.count(mul(m, Succ(n))) := K.of_int_neg(OfNat(mul(m, Succ(n)))),
+                        K.of_int(Int::neg_of_nat(mul(m, Succ(n)))) ≈ -K.count(mul(m, Succ(n))) := K.of_int_neg(OfNat(mul(m, Succ(n)))),
                         _ ≈ -(a * b) := K.neg_congr(K.count_mul(m, Succ(n))),
                         _ ≈ a * -b := K.symm(K.mul_neg(a, b)),
                     }
@@ -236,7 +236,7 @@ namespace Ring<K: Ring> {
                     OfNat(n) => {
                         let b := K.count(n);
                         calc {
-                            K.of_int(negOfNat(mul(Succ(m), n))) ≈ -K.count(mul(Succ(m), n)) := K.of_int_neg(OfNat(mul(Succ(m), n))),
+                            K.of_int(Int::neg_of_nat(mul(Succ(m), n))) ≈ -K.count(mul(Succ(m), n)) := K.of_int_neg(OfNat(mul(Succ(m), n))),
                             _ ≈ -(a * b) := K.neg_congr(K.count_mul(Succ(m), n)),
                             _ ≈ -a * b := K.symm(K.neg_mul(a, b)),
                         }

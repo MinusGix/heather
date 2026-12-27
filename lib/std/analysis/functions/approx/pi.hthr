@@ -42,9 +42,9 @@ theorem pi::next_place<K: OrderedField + Archimedean + CauchyComplete>(
     by linarith(next(he, h, hs), hd, square, half, K.square_nonneg(e))
 }
 
-fn pi::next_digits(sine: ∀ p: Rat, Approx(sin(ofRat(p))), { n: ℕ }, p: Digits(pi, n)) → Digits(pi, n + n) {
+fn pi::next_digits(sine: ∀ p: Rat, Approx(sin(CReal::of_rat(p))), { n: ℕ }, p: Digits(pi, n)) → Digits(pi, n + n) {
     let s := sine(p.value).digits(Succ(n + n));
-    Digits { value: p.value + s.value, near: next_place(CReal::pow2_le_one(n), p.near, s.near, ofRat::add(p.value, s.value), CReal::pow2_add(n, n), CReal::halves_succ(n + n)) }
+    Digits { value: p.value + s.value, near: next_place(CReal::pow2_le_one(n), p.near, s.near, CReal::of_rat::add(p.value, s.value), CReal::pow2_add(n, n), CReal::halves_succ(n + n)) }
 }
 
 theorem pi::near_three<K: OrderedField + Archimedean + CauchyComplete>(
@@ -58,9 +58,9 @@ theorem pi::near_three<K: OrderedField + Archimedean + CauchyComplete>(
     by linarith(next(K.le_refl(1), (by linarith(gt_two<K>, lt_four<K>, three): |(pi: K) - p| <= 1), hs), hd, half, whole)
 }
 
-fn pi::first(sine: ∀ p: Rat, Approx(sin(ofRat(p)))) → Digits(pi, 1) {
+fn pi::first(sine: ∀ p: Rat, Approx(sin(CReal::of_rat(p)))) → Digits(pi, 1) {
     let s := sine(3).digits(2);
-    Digits { value: 3 + s.value, near: near_three(ofRat::of_nat(3), s.near, ofRat::add(3, s.value), CReal::halves_succ(1), CReal::field.trans(CReal::halves_succ(0), ofRat::one)) }
+    Digits { value: 3 + s.value, near: near_three(CReal::of_rat::of_nat(3), s.near, CReal::of_rat::add(3, s.value), CReal::halves_succ(1), CReal::field.trans(CReal::halves_succ(0), CReal::of_rat::one)) }
 }
 
 inst fn Approx::of_pi → Approx(pi) {

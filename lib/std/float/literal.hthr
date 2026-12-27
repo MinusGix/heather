@@ -6,7 +6,7 @@ import self::round::at;
 fn scale_floor(e: Int, lg: ℕ) → Int {
     match e {
         OfNat(k) => OfNat(shr(mul(k, lg), 16)),
-        NegSucc(k) => negOfNat(shr(mul(Succ(k), lg) + 65535, 16)),
+        NegSucc(k) => Int::neg_of_nat(shr(mul(Succ(k), lg) + 65535, 16)),
     }
 }
 
@@ -28,7 +28,7 @@ fn round_hex(F: Format, mode: Mode, mant: ℕ, exp: Int) → Float(F) {
 
 fn Denotes(F: Format, r: Float(F), x: Rat) → Sort {
     match r {
-        FFin(f) => rSame(fval(F, f), x),
+        FFin(f) => Rat::Same(fval(F, f), x),
         Inf(_, _) => Empty,
         NaN(_) => Empty,
     }
@@ -80,7 +80,7 @@ theorem literal_reflect(a, b, c, d: Int, left: a = c, right: b = d): Reflects((c
 }
 
 theorem dy_exact_reflects(s: Bool, m: ℕ, q: Int, base: ℕ, bp: 1 <= base, mant: ℕ, exp: Int):
-    Reflects(rSame(drat(Dyadic::mk(of_sign(s, m), q)), scaled(base, bp, mant, exp)), dy_exact(s, m, q, base, mant, exp))
+    Reflects(Rat::Same(drat(Dyadic::mk(of_sign(s, m), q)), scaled(base, bp, mant, exp)), dy_exact(s, m, q, base, mant, exp))
 {
     literal_reflect(of_sign(s, dy_lhs(m, q, base, exp)), OfNat(dy_rhs(q, base, mant, exp)), cross(drat(Dyadic::mk(of_sign(s, m), q)), scaled(base, bp, mant, exp)), cross(scaled(base, bp, mant, exp), drat(Dyadic::mk(of_sign(s, m), q))), literal_cross(s, m, 2, base, q.pos_part(), exp.neg_part(), bp), literal_cross(false, mant, base, 2, exp.pos_part(), q.neg_part(), two_positive))
 }

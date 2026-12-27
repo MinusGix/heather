@@ -388,7 +388,7 @@ fn P3109::datum(F: Format, L: P3109Layout(F), r: Float(F)) → Sort { P3109Code:
 fn SameDatum(F: Format, a, b: Float(F)) → Sort {
     match a {
         FFin(f) => match b {
-            FFin(g) => fSame(F, f, g),
+            FFin(g) => Finite::Same(F, f, g),
             Inf(_, _) => Empty,
             NaN(_) => Empty,
         },

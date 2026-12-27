@@ -15,7 +15,7 @@ inst fn nat_linear_order() → Relation::LinearOrder<ℕ>(Le) {
     Relation::LinearOrder { rel_refl: le_refl, rel_trans: le_trans, rel_antisym: le_antisym, rel_total: le_total }
 }
 
-inst fn int_linear_order() → Relation::LinearOrder<Int>(iLe) {
+inst fn int_linear_order() → Relation::LinearOrder<Int>(Int::Le) {
     Relation::LinearOrder { rel_refl: ile_refl, rel_trans: ile_trans, rel_antisym: ile_antisym, rel_total: ile_total }
 }
 

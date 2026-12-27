@@ -4,15 +4,15 @@ import self::core;
 // is the round bit, and st records whether the value is strictly inside.
 fn GridCell(F: Format, x: Rat, b, n: ℕ, st: Bool) → Sort {
     match st {
-        false => rSame(x, fgrid(F, OfNat(mul(n, pow(2, b))))),
-        true => rLt(fgrid(F, OfNat(mul(n, pow(2, b)))), x) ∧ rLt(x, fgrid(F, OfNat(mul(Succ(n), pow(2, b))))),
+        false => Rat::Same(x, fgrid(F, OfNat(mul(n, pow(2, b))))),
+        true => Rat::Lt(fgrid(F, OfNat(mul(n, pow(2, b)))), x) ∧ Rat::Lt(x, fgrid(F, OfNat(mul(Succ(n), pow(2, b))))),
     }
 }
 
 fn Brackets(x: Rat, m: ℕ, e: Int, sticky: Bool) → Sort {
     match sticky {
-        false => rSame(x, drat(Dyadic::mk(OfNat(m), e))),
-        true => rLt(drat(Dyadic::mk(OfNat(m), e)), x) ∧ rLt(x, drat(Dyadic::mk(OfNat(Succ(m)), e))),
+        false => Rat::Same(x, drat(Dyadic::mk(OfNat(m), e))),
+        true => Rat::Lt(drat(Dyadic::mk(OfNat(m), e)), x) ∧ Rat::Lt(x, drat(Dyadic::mk(OfNat(Succ(m)), e))),
     }
 }
 
@@ -65,7 +65,7 @@ fn Round::sum(F: Format, mode: Mode, x, y: Dyadic, z: Bool) → Float(F) {
 }
 
 fn IsQuot(y: Rat, n, d: ℕ, e, g: Int) → Sort {
-    rSame(rmul(y, drat(Dyadic::mk(OfNat(d), g))), drat(Dyadic::mk(OfNat(n), iadd(e, g))))
+    Rat::Same(rmul(y, drat(Dyadic::mk(OfNat(d), g))), drat(Dyadic::mk(OfNat(n), iadd(e, g))))
 }
 
 fn SignedQuot(x: Rat, neg: Bool, n, d: ℕ, e, g: Int) → Sort {
@@ -221,7 +221,9 @@ theorem half_cell(n: ℕ): n.half() + n.half() <= n ∧ n <= n.half() + n.half()
     ⟨half_add_le(n), le_succ_half_add(n)⟩
 }
 
-theorem pos_part_spec(a: Int): OfNat(a.pos_part()) = a ∧ iLe(OfNat(0), a) ∨ a.pos_part() = 0 ∧ iLe(a, OfNat(0)) {
+theorem pos_part_spec(a: Int):
+    OfNat(a.pos_part()) = a ∧ Int::Le(OfNat(0), a) ∨ a.pos_part() = 0 ∧ Int::Le(a, OfNat(0))
+{
     match a {
         OfNat(n) => Inl(⟨isame_refl(OfNat(n)), nonneg(n)⟩),
         NegSucc(n) => Inr(⟨plus_zero(0), Triv⟩),
@@ -234,7 +236,7 @@ fn scaled_at(a, k: ℕ, c: Int) → Rat { drat(Dyadic::mk(OfNat(mul(a, pow(2, k)
 fn GridCell::end(F: Format, b, n: ℕ) → Rat { fgrid(F, OfNat(mul(n, pow(2, b)))) }
 
 theorem rescale_to(a, k: ℕ, c, e: Int, h: iadd(c, OfNat(k)) = e):
-    rSame(scaled_at(a, k, c), drat(Dyadic::mk(OfNat(a), e)))
+    Rat::Same(scaled_at(a, k, c), drat(Dyadic::mk(OfNat(a), e)))
 {
     dalign_at(OfNat(a), c, k, e, h)
 }
@@ -242,16 +244,16 @@ theorem rescale_to(a, k: ℕ, c, e: Int, h: iadd(c, OfNat(k)) = e):
 theorem GridCell::end_scale(
     F: Format, b, n, dn: ℕ, c: Int,
     h: iadd(c, OfNat(dn)) = iadd(isub(qmin(F), OfNat(1)), OfNat(b)),
-): rSame(scaled_at(n, dn, c), GridCell::end(F, b, n)) {
+): Rat::Same(scaled_at(n, dn, c), GridCell::end(F, b, n)) {
     let e := isub(qmin(F), OfNat(1));
     same_trans(scaled_at(n, dn, c), drat(Dyadic::mk(OfNat(n), iadd(e, OfNat(b)))), GridCell::end(F, b, n), rescale_to(n, dn, c, iadd(e, OfNat(b)), h), drat_shift_split(Dyadic::mk(OfNat(n), e), b))
 }
 
 theorem GridCell::exact(
     F: Format, b, n, lo, mid, hi: ℕ, c: Int, x: Rat,
-    lower: rSame(drat(Dyadic::mk(OfNat(lo), c)), GridCell::end(F, b, n)),
-    value: rSame(drat(Dyadic::mk(OfNat(mid), c)), x),
-    upper: rSame(drat(Dyadic::mk(OfNat(hi), c)), GridCell::end(F, b, Succ(n))),
+    lower: Rat::Same(drat(Dyadic::mk(OfNat(lo), c)), GridCell::end(F, b, n)),
+    value: Rat::Same(drat(Dyadic::mk(OfNat(mid), c)), x),
+    upper: Rat::Same(drat(Dyadic::mk(OfNat(hi), c)), GridCell::end(F, b, Succ(n))),
     bound: mid < hi,
     st: Bool,
 ): ScaleLost(lo, mid, st) → GridCell(F, x, b, n, st) {
@@ -260,7 +262,7 @@ theorem GridCell::exact(
     let z := drat(Dyadic::mk(OfNat(hi), c));
     match st {
         false =>
-            λ (p: ScaleLost(lo, mid, false)) => same_trans(x, y, GridCell::end(F, b, n), same_sym(y, x, value), eq_subst_r(λ (k: ℕ) => rSame(drat(Dyadic::mk(OfNat(k), c)), GridCell::end(F, b, n)), p.left(Refl()), lower)),
+            λ (p: ScaleLost(lo, mid, false)) => same_trans(x, y, GridCell::end(F, b, n), same_sym(y, x, value), eq_subst_r(λ (k: ℕ) => Rat::Same(drat(Dyadic::mk(OfNat(k), c)), GridCell::end(F, b, n)), p.left(Refl()), lower)),
         true =>
             λ (p: ScaleLost(lo, mid, true)) => ⟨rlt_respects(a, GridCell::end(F, b, n), y, x, lower, value, dlt_of_mant_lt(OfNat(lo), OfNat(mid), c, p.right(Refl()))), rlt_respects(y, x, z, GridCell::end(F, b, Succ(n)), value, upper, dlt_of_mant_lt(OfNat(mid), OfNat(hi), c, bound))⟩,
     }
@@ -293,7 +295,7 @@ theorem GridCell::of_brackets(
     let v := rescale_to(m, u, c, e, hm);
     match sticky {
         false =>
-            λ (ex: rSame(x, a), wide: false = true → u = 0) => GridCell::exact(F, b, n, lo, mid, hi, c, x, l, same_trans(scaled_at(m, u, c), a, x, v, same_sym(x, a, ex)), r, sc.right.left, scale2_lost(m, u, dn), sc.right.right),
+            λ (ex: Rat::Same(x, a), wide: false = true → u = 0) => GridCell::exact(F, b, n, lo, mid, hi, c, x, l, same_trans(scaled_at(m, u, c), a, x, v, same_sym(x, a, ex)), r, sc.right.left, scale2_lost(m, u, dn), sc.right.right),
         true => λ (br: Brackets(x, m, e, true), wide: true = true → u = 0) => {
             let y := drat(Dyadic::mk(OfNat(Succ(m)), e));
             let top := mul(Succ(m), pow(2, u));
@@ -537,19 +539,19 @@ theorem Round::quot_sign(
 }
 
 // Divide out a positive denominator to recover exact or strict brackets.
-theorem rmul_cancel_lt(x, y, z: Rat, p: Positive(z), h: rLt(rmul(x, z), rmul(y, z))): rLt(x, y) {
-    rlt_of_not_le(x, y, λ (q: rLe(y, x)) => not_le_of_lt(rmul(x, z), rmul(y, z), h, rmul_le_mono_r(y, x, z, q, rle_of_lt(rzero(), z, p))))
+theorem rmul_cancel_lt(x, y, z: Rat, p: Positive(z), h: Rat::Lt(rmul(x, z), rmul(y, z))): Rat::Lt(x, y) {
+    rlt_of_not_le(x, y, λ (q: Rat::Le(y, x)) => not_le_of_lt(rmul(x, z), rmul(y, z), h, rmul_le_mono_r(y, x, z, q, rle_of_lt(rzero(), z, p))))
 }
 
-theorem rmul_cancel_same(x, y, z: Rat, p: Positive(z), h: rSame(rmul(x, z), rmul(y, z))): rSame(x, y) {
+theorem rmul_cancel_same(x, y, z: Rat, p: Positive(z), h: Rat::Same(rmul(x, z), rmul(y, z))): Rat::Same(x, y) {
     let a := rmul(x, z);
     let b := rmul(y, z);
-    same_of_not_lt(x, y, λ (q: rLt(x, y)) => not_lt_of_le(b, a, le_of_same(b, a, same_sym(a, b, h)), rmul_lt_mono_r(x, y, z, q, p)), λ (q: rLt(y, x)) => not_lt_of_le(a, b, le_of_same(a, b, h), rmul_lt_mono_r(y, x, z, q, p)))
+    same_of_not_lt(x, y, λ (q: Rat::Lt(x, y)) => not_lt_of_le(b, a, le_of_same(b, a, same_sym(a, b, h)), rmul_lt_mono_r(x, y, z, q, p)), λ (q: Rat::Lt(y, x)) => not_lt_of_le(a, b, le_of_same(a, b, h), rmul_lt_mono_r(y, x, z, q, p)))
 }
 
 fn dnat_at(k: ℕ, e: Int) → Rat { drat(Dyadic::mk(OfNat(k), e)) }
 
-theorem dmul_den(k, d: ℕ, c, g: Int): rSame(rmul(dnat_at(k, c), dnat_at(d, g)), dnat_at(mul(k, d), iadd(c, g))) {
+theorem dmul_den(k, d: ℕ, c, g: Int): Rat::Same(rmul(dnat_at(k, c), dnat_at(d, g)), dnat_at(mul(k, d), iadd(c, g))) {
     same_sym(dnat_at(mul(k, d), iadd(c, g)), rmul(dnat_at(k, c), dnat_at(d, g)), drat_mul(Dyadic::mk(OfNat(k), c), Dyadic::mk(OfNat(d), g)))
 }
 
@@ -570,7 +572,7 @@ theorem Quot::brackets(
     match r {
         0 => λ (h: mul(q, d) + 0 = n, lt: 0 < d) => {
             let u := plus_zero(mul(q, d)).symm.trans(h);
-            let v := eq_subst_r(λ (k: ℕ) => rSame(rmul(a, z), dnat_at(k, e)), u, l);
+            let v := eq_subst_r(λ (k: ℕ) => Rat::Same(rmul(a, z), dnat_at(k, e)), u, l);
             rmul_cancel_same(y, a, z, p, same_trans(rmul(y, z), t, rmul(a, z), hy, same_sym(rmul(a, z), t, v)))
         },
         j + 1 => λ (h: mul(q, d) + Succ(j) = n, lt: Succ(j) < d) => {
@@ -721,7 +723,7 @@ theorem GridCell::binade(
     F: Format, m: ℕ, e: Int,
     pos: 0 < m,
     b: ℕ,
-    a: OfNat(b) = isub(isub(iadd(e, OfNat(m.width())), OfNat(fprec(F))), qmin(F)) ∧ iLe(OfNat(0), isub(isub(iadd(e, OfNat(m.width())), OfNat(fprec(F))), qmin(F))) ∨ b = 0 ∧ iLe(isub(isub(iadd(e, OfNat(m.width())), OfNat(fprec(F))), qmin(F)), OfNat(0)),
+    a: OfNat(b) = isub(isub(iadd(e, OfNat(m.width())), OfNat(fprec(F))), qmin(F)) ∧ Int::Le(OfNat(0), isub(isub(iadd(e, OfNat(m.width())), OfNat(fprec(F))), qmin(F))) ∨ b = 0 ∧ Int::Le(isub(isub(iadd(e, OfNat(m.width())), OfNat(fprec(F))), qmin(F)), OfNat(0)),
 ):
     b = 0
         ∨ fhalf(F) <= scale2(m, isub(e, iadd(isub(qmin(F), OfNat(1)), OfNat(b))).pos_part(), isub(e, iadd(isub(qmin(F), OfNat(1)), OfNat(b))).neg_part()).half()
@@ -745,8 +747,8 @@ theorem Round::mag_binade(F: Format, m: ℕ, e: Int): fbinade_of(F, m, e) = 0 �
 
 theorem GridCell::width_bound(
     e, q: Int, w, p, b: ℕ,
-    h: iLe(isub(isub(iadd(e, OfNat(w)), OfNat(p)), q), OfNat(b)),
-): iLe(iadd(isub(e, iadd(isub(q, OfNat(1)), OfNat(b))), OfNat(w)), OfNat(Succ(p))) {
+    h: Int::Le(isub(isub(iadd(e, OfNat(w)), OfNat(p)), q), OfNat(b)),
+): Int::Le(iadd(isub(e, iadd(isub(q, OfNat(1)), OfNat(b))), OfNat(w)), OfNat(Succ(p))) {
     let t := iadd(e, OfNat(w));
     let u := isub(t, OfNat(p));
     let r := isub(q, OfNat(1));
@@ -763,7 +765,7 @@ theorem GridCell::width_bound(
 
 theorem GridCell::width_room(
     s: Int, w, p: ℕ,
-    h: iLe(iadd(s, OfNat(w)), OfNat(p)),
+    h: Int::Le(iadd(s, OfNat(w)), OfNat(p)),
 ): w + s.pos_part() <= p + s.neg_part() {
     let d := OfNat(s.neg_part());
     let u := OfNat(s.pos_part());
@@ -771,7 +773,7 @@ theorem GridCell::width_room(
     le_respects(iadd(iadd(s, a), d), iadd(a, u), iadd(OfNat(p), d), iadd(OfNat(p), d), dswap(s, a, d).trans(under(λ (z: Int) => iadd(z, a), dparts(s)).trans(iadd_comm(u, a))), Refl(), iadd_le_mono_r(iadd(s, a), OfNat(p), d, h))
 }
 
-theorem GridCell::pos_le(s: Int): iLe(s, OfNat(s.pos_part())) {
+theorem GridCell::pos_le(s: Int): Int::Le(s, OfNat(s.pos_part())) {
     match s {
         OfNat(j) => le_refl(j),
         NegSucc(j) => Triv,
@@ -831,7 +833,7 @@ theorem Round::grid_shift(q: Int, b: ℕ): isub(q, iadd(q, OfNat(b))).pos_part()
     match pos_part_spec(isub(q, iadd(q, OfNat(b)))) {
         Inr(a) => a.left,
         Inl(a) =>
-            ofnat_inj(isub(q, iadd(q, OfNat(b))).pos_part(), 0, a.left.trans(h.trans(ile_antisym(int_neg(OfNat(b)), OfNat(0), neg_ofNat_le_zero(b), eq_subst_r(iLe(OfNat(0)), h, a.right))))),
+            ofnat_inj(isub(q, iadd(q, OfNat(b))).pos_part(), 0, a.left.trans(h.trans(ile_antisym(int_neg(OfNat(b)), OfNat(0), neg_ofNat_le_zero(b), eq_subst_r(Int::Le(OfNat(0)), h, a.right))))),
     }
 }
 
@@ -839,8 +841,8 @@ theorem grid_signed_bracket(F: Format, x: Rat, n: Bool, h: ℕ, st: Bool):
     SignedApprox(F, x, n, h, st) → SignedBrackets(x, n, h, isub(qmin(F), OfNat(1)), st)
 {
     match n {
-        false => λ (a: fApprox(F, x, h, st)) => a,
-        true => λ (a: fApprox(F, rneg(x), h, st)) => a,
+        false => λ (a: Round::Approx(F, x, h, st)) => a,
+        true => λ (a: Round::Approx(F, rneg(x), h, st)) => a,
     }
 }
 

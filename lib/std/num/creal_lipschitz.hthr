@@ -3,13 +3,13 @@ import self::rat;
 // Regular rational approximations. A strict gap must persist on a tail.
 struct CReal as ℝ {
     at: ℕ → Rat,
-    regular: (m, n: ℕ) → rLe(rsub(at(m), at(n)).abs(), radd(inv_pow2(m), inv_pow2(n))),
+    regular: (m, n: ℕ) → Rat::Le(rsub(at(m), at(n)).abs(), radd(inv_pow2(m), inv_pow2(n))),
 }
 
 struct CReal::Gap(x, y: ℕ → Rat) {
     k: ℕ,
     start: ℕ,
-    persists: (n: ℕ) → start <= n → rLe(radd(x(n), inv_succ(k)), y(n)),
+    persists: (n: ℕ) → start <= n → Rat::Le(radd(x(n), inv_succ(k)), y(n)),
 }
 
 fn real_le(x, y: ℕ → Rat) → Sort { CReal::Gap(y, x) → Empty }
@@ -22,7 +22,7 @@ struct RatLip {
     f: Rat → CReal,
     lip: Rat → Rat,
     lip_nonneg: (b: Rat) → NonNeg(lip(b)),
-    bound: ∀ b, a, c: Rat, rLe(a.abs(), b) → rLe(c.abs(), b) → distance_bound(f(a), f(c), rmul(lip(b), rsub(a, c).abs())),
+    bound: ∀ b, a, c: Rat, Rat::Le(a.abs(), b) → Rat::Le(c.abs(), b) → distance_bound(f(a), f(c), rmul(lip(b), rsub(a, c).abs())),
 }
 
 fn real_bound(x: CReal) → ℕ { abs_ceil(x.at(0)) + 2 }
@@ -41,7 +41,7 @@ theorem cscaled(
     h: NonNeg(l),
     m, j: ℕ,
     far: m + abs_ceil(l).width() <= j,
-): rLe(rmul(l, inv_pow2(j)), inv_pow2(m)) {
+): Rat::Le(rmul(l, inv_pow2(j)), inv_pow2(m)) {
     le_of_same_of_le(rmul(l, inv_pow2(j)), rmul(l.abs(), inv_pow2(j)), inv_pow2(m), mul_same_r(l, l.abs(), inv_pow2(j), same_sym(l.abs(), l, rabs_of_nonneg(l, h))), scaled_small(l, inv_pow2(j), m, inv_pow2_nonneg(j), inv_pow2_antitone(m + abs_ceil(l).width(), j, far)))
 }
 
@@ -56,9 +56,9 @@ fn fixed(q: Rat, j: ℕ) → Rat { q }
 
 fn Upper(x, y: CReal, r: Rat) → Sort { real_le(delta(x, y), fixed(r)) }
 
-fn Near(x, y: CReal, r: Rat) → Sort { (m, n: ℕ) → rLe(rsub(x.at(m), y.at(n)).abs(), radd(r, errsum(m, n))) }
+fn Near(x, y: CReal, r: Rat) → Sort { (m, n: ℕ) → Rat::Le(rsub(x.at(m), y.at(n)).abs(), radd(r, errsum(m, n))) }
 
-theorem tail_error(k, j: ℕ, h: finer(k) <= j): rLe(errsum(j, j), inv_succ(k)) {
+theorem tail_error(k, j: ℕ, h: finer(k) <= j): Rat::Le(errsum(j, j), inv_succ(k)) {
     let e := inv_pow2(j);
     let u := inv_succ(finer(k));
     let p := rle_trans(e, inv_succ(j), u, inv_pow2_le_inv_succ(j), inv_succ_antitone(finer(k), j, h));
@@ -67,25 +67,25 @@ theorem tail_error(k, j: ℕ, h: finer(k) <= j): rLe(errsum(j, j), inv_succ(k)) 
 
 theorem close_difference(
     a, b, c, d, u, v: Rat,
-    h: rLe(rsub(a, c).abs(), u),
-    g: rLe(rsub(b, d).abs(), v),
-): rLe(rsub(a, b), radd(rsub(c, d), radd(u, v))) {
+    h: Rat::Le(rsub(a, c).abs(), u),
+    g: Rat::Le(rsub(b, d).abs(), v),
+): Rat::Le(rsub(a, b), radd(rsub(c, d), radd(u, v))) {
     le_add_of_dist(rsub(a, b), rsub(c, d), radd(u, v), dist_add_le(a, rneg(b), c, rneg(d), u, v, h, le_of_same_of_le(rsub(rneg(b), rneg(d)).abs(), rsub(b, d).abs(), v, abs_neg_sub_neg(b, d), g)))
 }
 
 theorem compare_sample(x, y: CReal, m, n, j: ℕ):
-    rLe(rsub(x.at(m), y.at(n)), radd(rsub(x.at(j), y.at(j)), radd(errsum(m, n), errsum(j, j))))
+    Rat::Le(rsub(x.at(m), y.at(n)), radd(rsub(x.at(j), y.at(j)), radd(errsum(m, n), errsum(j, j))))
 {
     le_of_le_of_same(rsub(x.at(m), y.at(n)), radd(rsub(x.at(j), y.at(j)), radd(errsum(m, j), errsum(n, j))), radd(rsub(x.at(j), y.at(j)), radd(errsum(m, n), errsum(j, j))), close_difference(x.at(m), y.at(n), x.at(j), y.at(j), errsum(m, j), errsum(n, j), x.regular(m, j), y.regular(n, j)), radd_respects(rsub(x.at(j), y.at(j)), rsub(x.at(j), y.at(j)), radd(errsum(m, j), errsum(n, j)), radd(errsum(m, n), errsum(j, j)), same_refl(rsub(x.at(j), y.at(j))), add_add_add_comm(inv_pow2(m), inv_pow2(j), inv_pow2(n), inv_pow2(j))))
 }
 
 theorem reserve_gap(
     a, b, r, e, t, u, v: Rat,
-    h: rLe(a, radd(b, radd(e, t))),
-    small: rLe(t, u),
-    nat_twice: rSame(radd(u, u), v),
-    bad: rLe(radd(radd(r, e), v), a),
-): rLe(radd(r, u), b) {
+    h: Rat::Le(a, radd(b, radd(e, t))),
+    small: Rat::Le(t, u),
+    nat_twice: Rat::Same(radd(u, u), v),
+    bad: Rat::Le(radd(radd(r, e), v), a),
+): Rat::Le(radd(r, u), b) {
     let z := radd(e, u);
     let eq :=
         same_trans(radd(radd(r, u), z), radd(radd(r, e), radd(u, u)), radd(radd(r, e), v), add_add_add_comm(r, u, e, u), radd_respects(radd(r, e), radd(r, e), radd(u, u), v, same_refl(radd(r, e)), nat_twice));
@@ -93,14 +93,14 @@ theorem reserve_gap(
 }
 
 theorem upper_sample(x, y: CReal, r: Rat, h: Upper(x, y, r), m, n: ℕ):
-    rLe(rsub(x.at(m), y.at(n)), radd(r, errsum(m, n)))
+    Rat::Le(rsub(x.at(m), y.at(n)), radd(r, errsum(m, n)))
 {
     let a := rsub(x.at(m), y.at(n));
     let e := errsum(m, n);
-    le_of_le_add_inv_succ(a, radd(r, e), λ (k: ℕ) => rle_of_not_lt(radd(radd(r, e), inv_succ(k)), a, λ (bad: rLt(radd(radd(r, e), inv_succ(k)), a)) => h(CReal::Gap::mk(finer(k), finer(finer(k)), λ (j: ℕ, p: finer(finer(k)) <= j) => reserve_gap(a, delta(x, y, j), r, e, errsum(Succ(j), Succ(j)), inv_succ(finer(k)), inv_succ(k), compare_sample(x, y, m, n, Succ(j)), tail_error(finer(k), Succ(j), le_succ_r(finer(finer(k)), j, p)), inv_succ_half(k), rle_of_lt(radd(radd(r, e), inv_succ(k)), a, bad))))))
+    le_of_le_add_inv_succ(a, radd(r, e), λ (k: ℕ) => rle_of_not_lt(radd(radd(r, e), inv_succ(k)), a, λ (bad: Rat::Lt(radd(radd(r, e), inv_succ(k)), a)) => h(CReal::Gap::mk(finer(k), finer(finer(k)), λ (j: ℕ, p: finer(finer(k)) <= j) => reserve_gap(a, delta(x, y, j), r, e, errsum(Succ(j), Succ(j)), inv_succ(finer(k)), inv_succ(k), compare_sample(x, y, m, n, Succ(j)), tail_error(finer(k), Succ(j), le_succ_r(finer(finer(k)), j, p)), inv_succ_half(k), rle_of_lt(radd(radd(r, e), inv_succ(k)), a, bad))))))
 }
 
-theorem reverse_gap(a, b, r, u: Rat, h: rLe(radd(r, u), rsub(b, a))): rLe(radd(rsub(a, b), u), rneg(r)) {
+theorem reverse_gap(a, b, r, u: Rat, h: Rat::Le(radd(r, u), rsub(b, a))): Rat::Le(radd(rsub(a, b), u), rneg(r)) {
     le_of_same_of_le(radd(rsub(a, b), u), radd(rneg(rsub(b, a)), u), rneg(r), radd_respects(rsub(a, b), rneg(rsub(b, a)), u, u, same_sym(rneg(rsub(b, a)), rsub(a, b), neg_sub(b, a)), same_refl(u)), neg_gap(r, rsub(b, a), u, h))
 }
 
@@ -112,24 +112,24 @@ theorem bound_samples(x, y: CReal, r: Rat, h: distance_bound(x, y, r)): Near(x, 
 
 theorem gap_conflict(
     d, r, t: Rat, k: ℕ,
-    h: rLe(d, radd(r, t)),
-    small: rLe(t, inv_succ(finer(k))),
-    p: rLe(radd(r, inv_succ(k)), d),
+    h: Rat::Le(d, radd(r, t)),
+    small: Rat::Le(t, inv_succ(finer(k))),
+    p: Rat::Le(radd(r, inv_succ(k)), d),
 ): Empty {
     not_le_of_lt(radd(r, inv_succ(finer(k))), radd(r, inv_succ(k)), add_lt_mono_l(inv_succ(finer(k)), inv_succ(k), r, inv_succ_half_lt(k)), rle_trans(radd(r, inv_succ(k)), d, radd(r, inv_succ(finer(k))), p, rle_trans(d, radd(r, t), radd(r, inv_succ(finer(k))), h, radd_le_mono_l(t, inv_succ(finer(k)), r, small))))
 }
 
 fn tail_index(k, s: ℕ) → ℕ { s + finer(finer(k)) }
 
-theorem tail_small(k, s: ℕ): rLe(errsum(Succ(tail_index(k, s)), Succ(tail_index(k, s))), inv_succ(finer(k))) {
+theorem tail_small(k, s: ℕ): Rat::Le(errsum(Succ(tail_index(k, s)), Succ(tail_index(k, s))), inv_succ(finer(k))) {
     tail_error(finer(k), Succ(tail_index(k, s)), le_succ_r(finer(finer(k)), tail_index(k, s), le_add_r(s, finer(finer(k)))))
 }
 
 theorem lower_conflict(
     d, r, t: Rat, k: ℕ,
-    h: rLe(d.abs(), radd(r, t)),
-    small: rLe(t, inv_succ(finer(k))),
-    p: rLe(radd(d, inv_succ(k)), rneg(r)),
+    h: Rat::Le(d.abs(), radd(r, t)),
+    small: Rat::Le(t, inv_succ(finer(k))),
+    p: Rat::Le(radd(d, inv_succ(k)), rneg(r)),
 ): Empty {
     gap_conflict(rneg(d), r, t, k, rle_trans(rneg(d), d.abs(), radd(r, t), rneg_le_abs(d), h), small, le_of_same_of_le(radd(r, inv_succ(k)), radd(rneg(rneg(r)), inv_succ(k)), rneg(d), radd_respects(r, rneg(rneg(r)), inv_succ(k), inv_succ(k), same_sym(rneg(rneg(r)), r, rneg_neg(r)), same_refl(inv_succ(k))), neg_gap(d, rneg(r), inv_succ(k), p)))
 }
@@ -150,7 +150,7 @@ theorem samples_bound(x, y: CReal, r: Rat, h: Near(x, y, r)): distance_bound(x, 
     ⟨reject_lower(x, y, r, h), reject_upper(x, y, r, h)⟩
 }
 
-theorem near_widen(x, y: CReal, r, s: Rat, h: Near(x, y, r), p: rLe(r, s)): Near(x, y, s) {
+theorem near_widen(x, y: CReal, r, s: Rat, h: Near(x, y, r), p: Rat::Le(r, s)): Near(x, y, s) {
     λ (m, n: ℕ) => rle_trans(rsub(x.at(m), y.at(n)).abs(), radd(r, errsum(m, n)), radd(s, errsum(m, n)), h(m, n), radd_le_mono_r(r, s, errsum(m, n), p))
 }
 
@@ -158,7 +158,7 @@ theorem near_flip(x, y: CReal, r: Rat, h: Near(x, y, r)): Near(y, x, r) {
     λ (m, n: ℕ) => le_of_le_of_same(rsub(y.at(m), x.at(n)).abs(), radd(r, errsum(n, m)), radd(r, errsum(m, n)), dist_reverse(x.at(n), y.at(m), radd(r, errsum(n, m)), h(n, m)), radd_respects(r, r, errsum(n, m), errsum(m, n), same_refl(r), radd_comm(inv_pow2(n), inv_pow2(m))))
 }
 
-theorem sample_bound(x: CReal, n: ℕ): rLe(x.at(n).abs(), bound_rat(x)) {
+theorem sample_bound(x: CReal, n: ℕ): Rat::Le(x.at(n).abs(), bound_rat(x)) {
     let a := x.at(n);
     let b := x.at(0);
     let t := ofInt(OfNat(abs_ceil(b)));
@@ -176,10 +176,10 @@ theorem scaled_pair(
     l: Rat,
     p: NonNeg(l),
     a, b: Rat, i, j, m, n: ℕ,
-    d: rLe(rsub(a, b).abs(), errsum(i, j)),
+    d: Rat::Le(rsub(a, b).abs(), errsum(i, j)),
     u: m + abs_ceil(l).width() <= i,
     v: n + abs_ceil(l).width() <= j,
-): rLe(rmul(l, rsub(a, b).abs()), errsum(m, n)) {
+): Rat::Le(rmul(l, rsub(a, b).abs()), errsum(m, n)) {
     rle_trans(rmul(l, rsub(a, b).abs()), rmul(l, errsum(i, j)), errsum(m, n), rmul_le_mono_l(rsub(a, b).abs(), errsum(i, j), l, d, p), le_of_same_of_le(rmul(l, errsum(i, j)), radd(rmul(l, inv_pow2(i)), rmul(l, inv_pow2(j))), errsum(m, n), rmul_add_distr(l, inv_pow2(i), inv_pow2(j)), radd_le_mono(rmul(l, inv_pow2(i)), inv_pow2(m), rmul(l, inv_pow2(j)), inv_pow2(n), cscaled(l, p, m, i, u), cscaled(l, p, n, j, v))))
 }
 
@@ -199,16 +199,16 @@ theorem term_regular(g: RatLip, x: CReal, m, n: ℕ): distance_bound(term(g, x, 
     samples_bound(term(g, x, m), term(g, x, n), errsum(m, n), images_near(g, x, m + c, n + c, m, n, le_refl(m + c), le_refl(n + c)))
 }
 
-theorem eps_half(n: ℕ): rSame(errsum(Succ(n), Succ(n)), inv_pow2(n)) {
-    J(λ (j: ℕ, p: n + 1 = j) => rSame(errsum(j, j), inv_pow2(n)), inv_pow2_half(n), rat_step(n))
+theorem eps_half(n: ℕ): Rat::Same(errsum(Succ(n), Succ(n)), inv_pow2(n)) {
+    J(λ (j: ℕ, p: n + 1 = j) => Rat::Same(errsum(j, j), inv_pow2(n)), inv_pow2_half(n), rat_step(n))
 }
 
-theorem error_pair(m, n: ℕ): rSame(radd(errsum(Succ(m), Succ(n)), errsum(Succ(m), Succ(n))), errsum(m, n)) {
+theorem error_pair(m, n: ℕ): Rat::Same(radd(errsum(Succ(m), Succ(n)), errsum(Succ(m), Succ(n))), errsum(m, n)) {
     same_trans(radd(errsum(Succ(m), Succ(n)), errsum(Succ(m), Succ(n))), radd(errsum(Succ(m), Succ(m)), errsum(Succ(n), Succ(n))), errsum(m, n), add_add_add_comm(inv_pow2(Succ(m)), inv_pow2(Succ(n)), inv_pow2(Succ(m)), inv_pow2(Succ(n))), radd_respects(errsum(Succ(m), Succ(m)), inv_pow2(m), errsum(Succ(n), Succ(n)), inv_pow2(n), eps_half(m), eps_half(n)))
 }
 
 theorem diagonal_regular(g: RatLip, x: CReal, m, n: ℕ):
-    rLe(rsub(diagonal(g, x, m), diagonal(g, x, n)).abs(), errsum(m, n))
+    Rat::Le(rsub(diagonal(g, x, m), diagonal(g, x, n)).abs(), errsum(m, n))
 {
     let e := errsum(Succ(m), Succ(n));
     le_of_le_of_same(rsub(diagonal(g, x, m), diagonal(g, x, n)).abs(), radd(e, e), errsum(m, n), bound_samples(term(g, x, Succ(m)), term(g, x, Succ(n)), e, term_regular(g, x, Succ(m), Succ(n)), Succ(m), Succ(n)), error_pair(m, n))
@@ -218,7 +218,7 @@ fn ext(g: RatLip, x: CReal) → CReal { CReal::mk(diagonal(g, x), diagonal_regul
 
 // Compose bounds at an arbitrarily fine intermediate index.
 theorem join_error(r, s: Rat, m, n, j, k: ℕ, p: finer(k) <= j):
-    rLe(radd(radd(r, errsum(m, j)), radd(s, errsum(j, n))), radd(radd(radd(r, s), errsum(m, n)), inv_succ(k)))
+    Rat::Le(radd(radd(r, errsum(m, j)), radd(s, errsum(j, n))), radd(radd(radd(r, s), errsum(m, n)), inv_succ(k)))
 {
     let a := inv_pow2(m);
     let b := inv_pow2(n);
@@ -238,7 +238,7 @@ theorem near_closed(x, y: CReal, r: Rat, h: ∀ k: ℕ, Near(x, y, radd(r, inv_s
 }
 
 theorem diagonal_error(m, n, k: ℕ):
-    rSame(radd(errsum(Succ(m), n), errsum(Succ(m), k)), radd(inv_pow2(n), errsum(m, k)))
+    Rat::Same(radd(errsum(Succ(m), n), errsum(Succ(m), k)), radd(inv_pow2(n), errsum(m, k)))
 {
     let a := inv_pow2(Succ(m));
     let b := inv_pow2(n);
@@ -268,21 +268,21 @@ theorem err_nonneg(m, n: ℕ): NonNeg(errsum(m, n)) {
     add_nonneg(inv_pow2(m), inv_pow2(n), inv_pow2_nonneg(m), inv_pow2_nonneg(n))
 }
 
-theorem fixed_regular(q: Rat, m, n: ℕ): rLe(rsub(q, q).abs(), errsum(m, n)) {
+theorem fixed_regular(q: Rat, m, n: ℕ): Rat::Le(rsub(q, q).abs(), errsum(m, n)) {
     le_of_same_of_le(rsub(q, q).abs(), rzero(), errsum(m, n), abs_sub_self(q), err_nonneg(m, n))
 }
 
-fn ofRat as ↑(q: Rat) → CReal { CReal::mk(fixed(q), fixed_regular(q)) }
+fn CReal::of_rat as ↑(q: Rat) → CReal { CReal::mk(fixed(q), fixed_regular(q)) }
 
-theorem sub_to_sum(a, b, e: Rat, h: rLe(rsub(a, b), e)): rLe(a, radd(b, e)) {
+theorem sub_to_sum(a, b, e: Rat, h: Rat::Le(rsub(a, b), e)): Rat::Le(a, radd(b, e)) {
     le_of_same_of_le(a, radd(rsub(a, b), b), radd(b, e), same_sym(radd(rsub(a, b), b), a, rsub_add_cancel(a, b)), le_of_le_of_same(radd(rsub(a, b), b), radd(e, b), radd(b, e), radd_le_mono_r(rsub(a, b), e, b, h), radd_comm(e, b)))
 }
 
 theorem upper_from_order(x, y: CReal, h: real_le(x.at, y.at), w: CReal::Gap(fixed(rzero()), delta(x, y))): Empty {
-    h(CReal::Gap::mk(w.k, Succ(w.start), λ (j: ℕ, p: Succ(w.start) <= j) => le_of_le_of_same(radd(y.at(j), inv_succ(w.k)), radd(y.at(j), rsub(x.at(j), y.at(j))), x.at(j), radd_le_mono_l(inv_succ(w.k), rsub(x.at(j), y.at(j)), y.at(j), le_of_same_of_le(inv_succ(w.k), radd(rzero(), inv_succ(w.k)), rsub(x.at(j), y.at(j)), same_sym(radd(rzero(), inv_succ(w.k)), inv_succ(w.k), rzero_add(inv_succ(w.k))), J(λ (i: ℕ, e: Succ(j.pred()) = i) => rLe(radd(rzero(), inv_succ(w.k)), rsub(x.at(i), y.at(i))), w.persists(j.pred(), pred_mono(Succ(w.start), j, p)), pred_recover(j, le_trans(1, Succ(w.start), j, nat_lift_le(0, w.start, nonneg(w.start)), p))))), add_sub_self(y.at(j), x.at(j)))))
+    h(CReal::Gap::mk(w.k, Succ(w.start), λ (j: ℕ, p: Succ(w.start) <= j) => le_of_le_of_same(radd(y.at(j), inv_succ(w.k)), radd(y.at(j), rsub(x.at(j), y.at(j))), x.at(j), radd_le_mono_l(inv_succ(w.k), rsub(x.at(j), y.at(j)), y.at(j), le_of_same_of_le(inv_succ(w.k), radd(rzero(), inv_succ(w.k)), rsub(x.at(j), y.at(j)), same_sym(radd(rzero(), inv_succ(w.k)), inv_succ(w.k), rzero_add(inv_succ(w.k))), J(λ (i: ℕ, e: Succ(j.pred()) = i) => Rat::Le(radd(rzero(), inv_succ(w.k)), rsub(x.at(i), y.at(i))), w.persists(j.pred(), pred_mono(Succ(w.start), j, p)), pred_recover(j, le_trans(1, Succ(w.start), j, nat_lift_le(0, w.start, nonneg(w.start)), p))))), add_sub_self(y.at(j), x.at(j)))))
 }
 
-theorem order_sample(x, y: CReal, h: real_le(x.at, y.at), m, n: ℕ): rLe(x.at(m), radd(y.at(n), errsum(m, n))) {
+theorem order_sample(x, y: CReal, h: real_le(x.at, y.at), m, n: ℕ): Rat::Le(x.at(m), radd(y.at(n), errsum(m, n))) {
     sub_to_sum(x.at(m), y.at(n), errsum(m, n), le_of_le_of_same(rsub(x.at(m), y.at(n)), radd(rzero(), errsum(m, n)), errsum(m, n), upper_sample(x, y, rzero(), upper_from_order(x, y, h), m, n), rzero_add(errsum(m, n))))
 }
 
@@ -312,8 +312,8 @@ theorem self_near(x: CReal, e: Rat, p: NonNeg(e)): Near(x, x, e) {
 }
 
 // The two outer errors and the two errors in the middle each use one quarter.
-theorem four_errors(r, e: Rat, k: ℕ, h: rLe(e, inv_succ(finer(finer(k))))):
-    rLe(radd(radd(e, radd(r, radd(e, e))), e), radd(r, inv_succ(k)))
+theorem four_errors(r, e: Rat, k: ℕ, h: Rat::Le(e, inv_succ(finer(finer(k))))):
+    Rat::Le(radd(radd(e, radd(r, radd(e, e))), e), radd(r, inv_succ(k)))
 {
     let t := radd(e, e);
     let s := radd(e, t);
@@ -322,7 +322,7 @@ theorem four_errors(r, e: Rat, k: ℕ, h: rLe(e, inv_succ(finer(finer(k))))):
 
 theorem through_images(
     x, a, b, y: CReal, r: Rat, k: ℕ, e: Rat,
-    small: rLe(e, inv_succ(finer(finer(k)))),
+    small: Rat::Le(e, inv_succ(finer(finer(k)))),
     left: Near(x, a, e),
     middle: Near(a, b, radd(r, radd(e, e))),
     right: Near(y, b, e),
@@ -367,8 +367,8 @@ theorem image_error(
     p: NonNeg(l),
     n, j: ℕ,
     far: n + abs_ceil(l).width() <= j,
-    h: rLe(d, radd(e, errsum(j, j))),
-): rLe(rmul(l, d), radd(rmul(l, e), errsum(n, n))) {
+    h: Rat::Le(d, radd(e, errsum(j, j))),
+): Rat::Le(rmul(l, d), radd(rmul(l, e), errsum(n, n))) {
     let a := inv_pow2(j);
     let b := inv_pow2(n);
     let u := rmul(l, a);
@@ -379,13 +379,13 @@ theorem image_error(
     rle_trans(rmul(l, d), rmul(l, radd(e, errsum(j, j))), radd(v, errsum(n, n)), rmul_le_mono_l(d, radd(e, errsum(j, j)), l, h, p), le_of_same_of_le(rmul(l, radd(e, errsum(j, j))), radd(v, rmul(l, errsum(j, j))), radd(v, errsum(n, n)), rmul_add_distr(l, e, errsum(j, j)), radd_le_mono_l(rmul(l, errsum(j, j)), errsum(n, n), v, q)))
 }
 
-fn Inside(x: CReal, b: Rat) → Sort { (j: ℕ) → rLe(x.at(j).abs(), b) }
+fn Inside(x: CReal, b: Rat) → Sort { (j: ℕ) → Rat::Le(x.at(j).abs(), b) }
 
 theorem image_link(
     g: RatLip, x, y: CReal, b, e: Rat,
     hx: Inside(x, b),
     hy: Inside(y, b),
-    d: (j: ℕ) → rLe(rsub(x.at(j), y.at(j)).abs(), radd(e, errsum(j, j))),
+    d: (j: ℕ) → Rat::Le(rsub(x.at(j), y.at(j)).abs(), radd(e, errsum(j, j))),
 ): Linked(image(g, x), image(g, y), abs_ceil(g.lip(b)).width(), rmul(g.lip(b), e)) {
     let l := g.lip(b);
     λ (n, j: ℕ, far: n + abs_ceil(l).width() <= j) => near_widen(image(g, x, j), image(g, y, j), rmul(l, rsub(x.at(j), y.at(j)).abs()), radd(rmul(l, e), errsum(n, n)), bound_samples(image(g, x, j), image(g, y, j), rmul(l, rsub(x.at(j), y.at(j)).abs()), g.bound(b, x.at(j), y.at(j), hx(j), hy(j))), image_error(l, e, rsub(x.at(j), y.at(j)).abs(), g.lip_nonneg(b), n, j, far, d(j)))
@@ -396,33 +396,33 @@ theorem dev_sample(
     lo: real_le(fixed(rsub(q, e)), x.at),
     hi: real_le(x.at, fixed(radd(q, e))),
     j: ℕ,
-): rLe(rsub(x.at(j), q).abs(), radd(e, errsum(j, j))) {
+): Rat::Le(rsub(x.at(j), q).abs(), radd(e, errsum(j, j))) {
     let t := errsum(j, j);
     let a := x.at(j);
-    let l := order_sample(ofRat(rsub(q, e)), x, lo, j, j);
-    let u := order_sample(x, ofRat(radd(q, e)), hi, j, j);
+    let l := order_sample(CReal::of_rat(rsub(q, e)), x, lo, j, j);
+    let u := order_sample(x, CReal::of_rat(radd(q, e)), hi, j, j);
     dist_le_of_le_add(a, q, radd(e, t), le_of_le_of_same(a, radd(radd(q, e), t), radd(q, radd(e, t)), u, radd_assoc(q, e, t)), le_of_same_of_le(q, radd(rsub(q, e), e), radd(a, radd(e, t)), same_sym(radd(rsub(q, e), e), q, rsub_add_cancel(q, e)), le_of_le_of_same(radd(rsub(q, e), e), radd(radd(a, t), e), radd(a, radd(e, t)), radd_le_mono_r(rsub(q, e), radd(a, t), e, l), same_trans(radd(radd(a, t), e), radd(a, radd(t, e)), radd(a, radd(e, t)), radd_assoc(a, t, e), radd_respects(a, a, radd(t, e), radd(e, t), same_refl(a), radd_comm(t, e))))))
 }
 
 theorem ext_dev(
     g: RatLip, x: CReal, q, e, b: Rat,
     hx: Inside(x, b),
-    hq: rLe(q.abs(), b),
+    hq: Rat::Le(q.abs(), b),
     lo: real_le(fixed(rsub(q, e)), x.at),
     hi: real_le(x.at, fixed(radd(q, e))),
 ): distance_bound(ext(g, x), g.f(q), rmul(g.lip(b), e)) {
-    let y := ofRat(q);
+    let y := CReal::of_rat(q);
     let r := rmul(g.lip(b), e);
     samples_bound(ext(g, x), g.f(q), r, transfer(ext(g, x), g.f(q), image(g, x), image(g, y), bits(g, x), 0, abs_ceil(g.lip(b)).width(), r, diagonal_near(g, x), λ (n, j: ℕ, p: n + 0 <= j) => self_near(g.f(q), inv_pow2(n), inv_pow2_nonneg(n)), image_link(g, x, y, b, e, hx, λ (i: ℕ) => hq, dev_sample(x, q, e, lo, hi))))
 }
 
-theorem ext_ofRat(g: RatLip, q: Rat): RealSame(ext(g, ofRat(q)), g.f(q)) {
-    let x := ofRat(q);
+theorem ext_of_rat(g: RatLip, q: Rat): RealSame(ext(g, CReal::of_rat(q)), g.f(q)) {
+    let x := CReal::of_rat(q);
     let c := bits(g, x);
     real_equal(ext(g, x), g.f(q), near_closed(ext(g, x), g.f(q), rzero(), λ (k: ℕ) => near_widen(ext(g, x), g.f(q), inv_pow2(k), radd(rzero(), inv_succ(k)), diagonal_near(g, x, k, k + c, le_refl(k + c)), le_of_same_r(inv_pow2(k), inv_succ(k), radd(rzero(), inv_succ(k)), rzero_add(inv_succ(k)), inv_pow2_le_inv_succ(k)))))
 }
 
-theorem shared_samples(x, y: CReal, j: ℕ): rLe(x.at(j).abs(), radd(bound_rat(x), bound_rat(y))) {
+theorem shared_samples(x, y: CReal, j: ℕ): Rat::Le(x.at(j).abs(), radd(bound_rat(x), bound_rat(y))) {
     rle_trans(x.at(j).abs(), bound_rat(x), radd(bound_rat(x), bound_rat(y)), sample_bound(x, j), le_add_nonneg(bound_rat(x), bound_rat(y), bound_rat_nonneg(y)))
 }
 
@@ -435,7 +435,7 @@ theorem ext_respects(g: RatLip, x, y: CReal, h: RealSame(x, y)): RealSame(ext(g,
     real_equal(ext(g, x), ext(g, y), near_widen(ext(g, x), ext(g, y), rmul(l, rzero()), rzero(), transfer(ext(g, x), ext(g, y), image(g, x), image(g, y), bits(g, x), bits(g, y), abs_ceil(l).width(), rmul(l, rzero()), diagonal_near(g, x), diagonal_near(g, y), link), le_of_same(rmul(l, rzero()), rzero(), rmul_zero(l))))
 }
 
-theorem neg_samples(a, b, e: Rat, h: rLe(rsub(a, b).abs(), e)): rLe(rsub(rneg(a), rneg(b)).abs(), e) {
+theorem neg_samples(a, b, e: Rat, h: Rat::Le(rsub(a, b).abs(), e)): Rat::Le(rsub(rneg(a), rneg(b)).abs(), e) {
     le_of_same_of_le(rsub(rneg(a), rneg(b)).abs(), rsub(a, b).abs(), e, abs_neg_sub_neg(a, b), h)
 }
 
@@ -451,7 +451,7 @@ theorem real_neg_at(x: CReal, i: ℕ): rneg(x.at(i)) = real_neg(x).at(i) { Refl(
 fn PreservesNear(f: CReal → CReal) → Sort { ∀ x, y: CReal, ∀ r: Rat, Near(x, y, r) → Near(f(x), f(y), r) }
 
 theorem neg_near(x, y: CReal, r: Rat, h: Near(x, y, r)): Near(real_neg(x), real_neg(y), r) {
-    λ (m, n: ℕ) => J(λ (a: Rat, p: rneg(x.at(m)) = a) => rLe(rsub(a, real_neg(y).at(n)).abs(), radd(r, errsum(m, n))), J(λ (b: Rat, q: rneg(y.at(n)) = b) => rLe(rsub(rneg(x.at(m)), b).abs(), radd(r, errsum(m, n))), neg_samples(x.at(m), y.at(n), radd(r, errsum(m, n)), h(m, n)), real_neg_at(y, n)), real_neg_at(x, m))
+    λ (m, n: ℕ) => J(λ (a: Rat, p: rneg(x.at(m)) = a) => Rat::Le(rsub(a, real_neg(y).at(n)).abs(), radd(r, errsum(m, n))), J(λ (b: Rat, q: rneg(y.at(n)) = b) => Rat::Le(rsub(rneg(x.at(m)), b).abs(), radd(r, errsum(m, n))), neg_samples(x.at(m), y.at(n), radd(r, errsum(m, n)), h(m, n)), real_neg_at(y, n)), real_neg_at(x, m))
 }
 
 fn real_id(x: CReal) → CReal { x }

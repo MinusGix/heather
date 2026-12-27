@@ -151,15 +151,17 @@ namespace BitVec {
 
     fn sresize({ n: ℕ }, x: BitVec(n), w: ℕ) → BitVec(w) { widen_bits(w, n, x, x.sign_bit()) }
 
-    fn toInt({ n: ℕ }, x: BitVec(n)) → Int { select(x.sign_bit(), subNatNat(x.toNat(), pow(2, n)), OfNat(x.toNat())) }
+    fn toInt({ n: ℕ }, x: BitVec(n)) → Int {
+        select(x.sign_bit(), Int::sub_nat_nat(x.toNat(), pow(2, n)), OfNat(x.toNat()))
+    }
 
     fn unsigned_le({ n: ℕ }, a, b: BitVec(n)) → Sort { a.toNat() <= b.toNat() }
 
     fn unsigned_lt({ n: ℕ }, a, b: BitVec(n)) → Sort { a.toNat() < b.toNat() }
 
-    fn signed_le({ n: ℕ }, a, b: BitVec(n)) → Sort { iLe(a.toInt(), b.toInt()) }
+    fn signed_le({ n: ℕ }, a, b: BitVec(n)) → Sort { Int::Le(a.toInt(), b.toInt()) }
 
-    fn signed_lt({ n: ℕ }, a, b: BitVec(n)) → Sort { iLt(a.toInt(), b.toInt()) }
+    fn signed_lt({ n: ℕ }, a, b: BitVec(n)) → Sort { Int::Lt(a.toInt(), b.toInt()) }
 
     fn unsigned_lt_bit({ n: ℕ }, a, b: BitVec(n)) → Bool { leb(Succ(a.toNat()), b.toNat()) }
 

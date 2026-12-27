@@ -1,11 +1,11 @@
-//! `linarith` for the fractions of `std::num::rat`, whose order is `rLe` and
-//! `rLt`. That file can't use `Rat::field`, which is made from what it proves.
+//! `linarith` for the fractions of `std::num::rat`, whose order is `Rat::Le` and
+//! `Rat::Lt`. That file can't use `Rat::field`, which is made from what it proves.
 use super::*;
 
 impl Elab<'_, '_> {
     pub(super) fn rat_linarith(&mut self, expected: Local) -> Result<Option<E>> {
         let goal = self.kernel_term(expected)?;
-        if !constant(&goal).is_some_and(|id| ["rLe", "rLt"].iter().any(|name| self.module.known(name) == Some(id))) {
+        if !constant(&goal).is_some_and(|id| ["Rat::Le", "Rat::Lt"].iter().any(|name| self.module.known(name) == Some(id))) {
             return Ok(None)
         }
         let ctx = self.domains()?;

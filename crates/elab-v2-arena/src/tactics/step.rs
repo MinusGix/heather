@@ -873,7 +873,7 @@ impl Elab<'_, '_> {
             proof = self.a.put(S::App(proof, x))?;
             ty = self.a.sub(rest, x)?;
         }
-        // `dSame(x, y)` can be a name for some `u ≈ v`, and so can a `match` on a
+        // `Dyadic::Same(x, y)` can be a name for some `u ≈ v`, and so can a `match` on a
         // case that is known.
         let written = ty;
         let mut found = None;

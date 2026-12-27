@@ -6,13 +6,13 @@ use heather_k1_tactics::RatIds;
 
 impl Elab<'_, '_> {
     pub(super) fn rat_goal(&self, goal: &E) -> bool {
-        constant(goal).is_some_and(|id| Some(id) == self.module.known("rSame"))
+        constant(goal).is_some_and(|id| Some(id) == self.module.known("Rat::Same"))
     }
 
     pub(super) fn rat_ids(&self) -> Result<RatIds> {
         let id = |name| self.module.known(name).ok_or_else(|| err(format!("missing Rat operation {name}")));
-        Ok(RatIds { same: id("rSame")?, mk_rat: id("Rat::mk")?, int: id("Int")?,
-            of_nat: id("OfNat")?, neg_succ: id("NegSucc")?, neg_of_nat: id("negOfNat")? })
+        Ok(RatIds { same: id("Rat::Same")?, mk_rat: id("Rat::mk")?, int: id("Int")?,
+            of_nat: id("OfNat")?, neg_succ: id("NegSucc")?, neg_of_nat: id("Int::neg_of_nat")? })
     }
 
     pub(super) fn carrier_proof(&mut self, name: &str, expected: Local, args: &[Node<Arg>], d: usize)
@@ -55,13 +55,13 @@ impl Elab<'_, '_> {
                 let (ctx, levels) = self.tactic_ctx(&goal, &[])?;
                 let simp = Simp::in_context(&self.state().env, levels, &ctx);
                 return simp.with_names(&goal, |s, g| s.rat_algebra(g, name != "abel", |n| self.module.known(n)))
-                    .map(Some).map_err(|e| err(format!("{name} failed on rSame: {e:?}")));
+                    .map(Some).map_err(|e| err(format!("{name} failed on Rat::Same: {e:?}")));
             }
             if !matches!(name, "ring" | "abel") {
                 return self.tactic("ring", expected, args, d).map(Some);
             }
         }
-        if let Some(le) = self.module.known("iLe") && constant(&goal) == Some(le)
+        if let Some(le) = self.module.known("Int::Le") && constant(&goal) == Some(le)
             && let Some(int) = self.module.known("Int") {
             let ctx = self.domains()?;
             let state = self.state();
@@ -81,7 +81,7 @@ impl Elab<'_, '_> {
 }
 
 // IntOrder installs its own nominal block. Generate in an isolated prefix,
-// relocate both blocks, then require conversion to the actual imported iLe.
+// relocate both blocks, then require conversion to the actual imported Int::Le.
 fn signed(env: &k::Draft, laws: &NatPrelude, int: u32, le: u32, ctx: &[E], goal: &E)
     -> Result<Option<E>> {
     let vars = ctx.iter().take_while(|t| matches!(&***t, Const(i, _) if *i == int)).count();

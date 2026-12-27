@@ -9,14 +9,14 @@ fn Series::drop(s: Series, j: ℕ) → Series {
     Series::mk(s.term(j), λ (k: ℕ) => s.ratio(k + j), s.start, λ (k: ℕ, h: s.start <= k) => s.small(k + j, le_trans(s.start, k, k + j, h, le_add_l(k, j))))
 }
 
-theorem Series::drop_term(s: Series, j, n: ℕ): rSame(s.drop(j).term(n), s.term(n + j)) {
+theorem Series::drop_term(s: Series, j, n: ℕ): Rat::Same(s.drop(j).term(n), s.term(n + j)) {
     match n {
         0 => same_refl(s.term(j)),
         i + 1 with (ih) => mul_same_r(s.drop(j).term(i), s.term(i + j), s.ratio(i + j), ih),
     }
 }
 
-theorem Series::drop_sum(s: Series, j, n: ℕ): rSame(radd(s.sum(j), s.drop(j).sum(n)), s.sum(n + j)) {
+theorem Series::drop_sum(s: Series, j, n: ℕ): Rat::Same(radd(s.sum(j), s.drop(j).sum(n)), s.sum(n + j)) {
     let x := s.sum(j);
     match n {
         0 => radd_zero(x),
@@ -36,7 +36,9 @@ theorem Exp::term_nonneg(a: Rat, h: NonNeg(a), n: ℕ): NonNeg(exp_series(a).ter
     }
 }
 
-theorem Exp::term_respects(a, b: Rat, h: rSame(a, b), n: ℕ): rSame(exp_series(a).term(n), exp_series(b).term(n)) {
+theorem Exp::term_respects(a, b: Rat, h: Rat::Same(a, b), n: ℕ):
+    Rat::Same(exp_series(a).term(n), exp_series(b).term(n))
+{
     match n {
         0 => same_refl(rone()),
         i + 1 with (ih) =>
@@ -44,7 +46,7 @@ theorem Exp::term_respects(a, b: Rat, h: rSame(a, b), n: ℕ): rSame(exp_series(
     }
 }
 
-theorem Series::sum_mono(s, t: Series, h: (i: ℕ) → rLe(s.term(i), t.term(i)), n: ℕ): rLe(s.sum(n), t.sum(n)) {
+theorem Series::sum_mono(s, t: Series, h: (i: ℕ) → Rat::Le(s.term(i), t.term(i)), n: ℕ): Rat::Le(s.sum(n), t.sum(n)) {
     match n {
         0 => rle_refl(rzero()),
         i + 1 with (ih) =>
@@ -64,7 +66,11 @@ theorem Exp::reach_nonneg(B: Rat, h: NonNeg(B)): NonNeg(Exp::reach(B)) {
     add_nonneg(s.sum(s.start), s.err(s.start), range_nonneg(s.start, Series::term(s), λ (k: ℕ, hk: k < s.start) => Exp::term_nonneg(B, h, k)), Series::err_nonneg(s, s.start))
 }
 
-theorem Series::sums_same(s, t: Series, h: ∀ i: ℕ, rSame(s.term(i), t.term(i)), n: ℕ): rSame(s.sum(n), t.sum(n)) {
+theorem Series::sums_same(
+    s, t: Series,
+    h: ∀ i: ℕ, Rat::Same(s.term(i), t.term(i)),
+    n: ℕ,
+): Rat::Same(s.sum(n), t.sum(n)) {
     match n {
         0 => same_refl(rzero()),
         i + 1 with (ih) =>
@@ -72,15 +78,15 @@ theorem Series::sums_same(s, t: Series, h: ∀ i: ℕ, rSame(s.term(i), t.term(i
     }
 }
 
-theorem Series::after(s: Series, m, k: ℕ, h: s.index(m) <= k): rLe(rsub(s.sum(k), s.sample(m)).abs(), inv_pow2(m)) {
+theorem Series::after(s: Series, m, k: ℕ, h: s.index(m) <= k): Rat::Le(rsub(s.sum(k), s.sample(m)).abs(), inv_pow2(m)) {
     let i := s.index(m);
     rle_trans(rsub(s.sum(k), s.sample(m)).abs(), s.err(i), inv_pow2(m), Series::sum_close(s, i, k, Series::index_start(s, m), h), Series::fine(s, m))
 }
 
 // Even extensionally equal series can choose different sample indices.
 // Compare both samples to one common later partial sum.
-theorem Series::same_samples(s, t: Series, h: ∀ i: ℕ, rSame(s.term(i), t.term(i)), m, n: ℕ):
-    rLe(rsub(s.sample(m), t.sample(n)).abs(), radd(rzero(), errsum(m, n)))
+theorem Series::same_samples(s, t: Series, h: ∀ i: ℕ, Rat::Same(s.term(i), t.term(i)), m, n: ℕ):
+    Rat::Le(rsub(s.sample(m), t.sample(n)).abs(), radd(rzero(), errsum(m, n)))
 {
     let i := s.index(m);
     let j := t.index(n);
@@ -95,11 +101,11 @@ theorem Series::same_samples(s, t: Series, h: ∀ i: ℕ, rSame(s.term(i), t.ter
     le_of_same_r(rsub(a, b).abs(), errsum(m, n), radd(rzero(), errsum(m, n)), rzero_add(errsum(m, n)), dist_join(a, u, b, inv_pow2(m), inv_pow2(n), p, q))
 }
 
-theorem Series::same_terms(s, t: Series, h: ∀ i: ℕ, rSame(s.term(i), t.term(i))): RealSame(s.real(), t.real()) {
+theorem Series::same_terms(s, t: Series, h: ∀ i: ℕ, Rat::Same(s.term(i), t.term(i))): RealSame(s.real(), t.real()) {
     real_equal(s.real(), t.real(), Series::same_samples(s, t, h))
 }
 
-theorem Series::sum_growth(s: Series, h: (i: ℕ) → NonNeg(s.term(i)), k, j: ℕ): rLe(s.sum(k), s.sum(j + k)) {
+theorem Series::sum_growth(s: Series, h: (i: ℕ) → NonNeg(s.term(i)), k, j: ℕ): Rat::Le(s.sum(k), s.sum(j + k)) {
     match j {
         0 => rle_refl(s.sum(k)),
         i + 1 with (ih) =>
@@ -107,21 +113,25 @@ theorem Series::sum_growth(s: Series, h: (i: ℕ) → NonNeg(s.term(i)), k, j: �
     }
 }
 
-theorem Series::sum_bound(s: Series, h: (i: ℕ) → NonNeg(s.term(i)), k, n: ℕ, p: k <= n): rLe(s.sum(k), s.sum(n)) {
+theorem Series::sum_bound(s: Series, h: (i: ℕ) → NonNeg(s.term(i)), k, n: ℕ, p: k <= n): Rat::Le(s.sum(k), s.sum(n)) {
     rw(-sub_add_cancel(k, n, p));
     Series::sum_growth(s, h, k, sub(n, k))
 }
 
-theorem Series::sum_le_real(s: Series, h: (i: ℕ) → NonNeg(s.term(i)), k: ℕ): cLe(ofRat(s.sum(k)), s.real()) {
-    Series::eventual_le(ofRat(s.sum(k)), s.real(), k, λ (i: ℕ, g: k <= i) => Series::sum_bound(s, h, k, s.index(i), Series::index_le(s, k, i, g)))
+theorem Series::sum_le_real(
+    s: Series,
+    h: (i: ℕ) → NonNeg(s.term(i)),
+    k: ℕ,
+): CReal::Le(CReal::of_rat(s.sum(k)), s.real()) {
+    Series::eventual_le(CReal::of_rat(s.sum(k)), s.real(), k, λ (i: ℕ, g: k <= i) => Series::sum_bound(s, h, k, s.index(i), Series::index_le(s, k, i, g)))
 }
 
-theorem Exp::rat_respects(a, b: Rat, h: rSame(a, b)): RealSame(exp_rat(a), exp_rat(b)) {
+theorem Exp::rat_respects(a, b: Rat, h: Rat::Same(a, b)): RealSame(exp_rat(a), exp_rat(b)) {
     real_equal(exp_rat(a), exp_rat(b), Series::same_samples(exp_series(a), exp_series(b), Exp::term_respects(a, b, h)))
 }
 
-theorem Exp::term_mono(a, b: Rat, ha: NonNeg(a), h: rLe(a, b), n: ℕ):
-    rLe(exp_series(a).term(n), exp_series(b).term(n))
+theorem Exp::term_mono(a, b: Rat, ha: NonNeg(a), h: Rat::Le(a, b), n: ℕ):
+    Rat::Le(exp_series(a).term(n), exp_series(b).term(n))
 {
     match n {
         0 => rle_refl(rone()),
@@ -133,7 +143,7 @@ theorem Exp::term_mono(a, b: Rat, ha: NonNeg(a), h: rLe(a, b), n: ℕ):
     }
 }
 
-theorem Exp::term_abs(a: Rat, n: ℕ): rSame(exp_series(a).term(n).abs(), exp_series(a.abs()).term(n)) {
+theorem Exp::term_abs(a: Rat, n: ℕ): Rat::Same(exp_series(a).term(n).abs(), exp_series(a.abs()).term(n)) {
     match n {
         0 => same_refl(rone()),
         i + 1 with (ih) => {
@@ -148,50 +158,50 @@ theorem Exp::term_abs(a: Rat, n: ℕ): rSame(exp_series(a).term(n).abs(), exp_se
     }
 }
 
-theorem Exp::term_dominated(a, b: Rat, h: rLe(a.abs(), b), n: ℕ):
-    rLe(exp_series(a).term(n).abs(), exp_series(b).term(n))
+theorem Exp::term_dominated(a, b: Rat, h: Rat::Le(a.abs(), b), n: ℕ):
+    Rat::Le(exp_series(a).term(n).abs(), exp_series(b).term(n))
 {
     le_of_same_of_le(exp_series(a).term(n).abs(), exp_series(a.abs()).term(n), exp_series(b).term(n), Exp::term_abs(a, n), Exp::term_mono(a.abs(), b, rabs_nonneg(a), h, n))
 }
 
 theorem Series::sum_dominated(
     s, t: Series,
-    h: (i: ℕ) → rLe(s.term(i).abs(), t.term(i)),
+    h: (i: ℕ) → Rat::Le(s.term(i).abs(), t.term(i)),
     n: ℕ,
-): rLe(s.sum(n).abs(), t.sum(n)) {
+): Rat::Le(s.sum(n).abs(), t.sum(n)) {
     rle_trans(s.sum(n).abs(), rat_sum(n, λ (k: ℕ) => s.term(k).abs()), t.sum(n), sum_abs_le(n, Series::term(s)), range_le(n, λ (k: ℕ) => s.term(k).abs(), Series::term(t), λ (i: ℕ, g: i < n) => h(i)))
 }
 
-theorem Series::bound_after(s: Series, k: ℕ, h: s.start <= k): rLe(s.sum(k), radd(s.sum(s.start), s.err(s.start))) {
+theorem Series::bound_after(s: Series, k: ℕ, h: s.start <= k): Rat::Le(s.sum(k), radd(s.sum(s.start), s.err(s.start))) {
     le_add_of_dist(s.sum(k), s.sum(s.start), s.err(s.start), Series::sum_close(s, s.start, k, le_refl(s.start), h))
 }
 
 theorem Series::sample_dominated(
     s, t: Series,
-    h: (i: ℕ) → rLe(s.term(i).abs(), t.term(i)),
+    h: (i: ℕ) → Rat::Le(s.term(i).abs(), t.term(i)),
     n: ℕ,
     g: t.start <= n,
-): rLe(s.sample(n).abs(), radd(t.sum(t.start), t.err(t.start))) {
+): Rat::Le(s.sample(n).abs(), radd(t.sum(t.start), t.err(t.start))) {
     let k := s.index(n);
     rle_trans(s.sample(n).abs(), t.sum(k), radd(t.sum(t.start), t.err(t.start)), Series::sum_dominated(s, t, h, k), Series::bound_after(t, k, Series::index_le(s, t.start, n, g)))
 }
 
-theorem Series::real_dominated(s, t: Series, h: (i: ℕ) → rLe(s.term(i).abs(), t.term(i))):
-    cLe(cabs(s.real()), ofRat(radd(t.sum(t.start), t.err(t.start))))
+theorem Series::real_dominated(s, t: Series, h: (i: ℕ) → Rat::Le(s.term(i).abs(), t.term(i))):
+    CReal::Le(cabs(s.real()), CReal::of_rat(radd(t.sum(t.start), t.err(t.start))))
 {
-    Series::eventual_le(cabs(s.real()), ofRat(radd(t.sum(t.start), t.err(t.start))), t.start, Series::sample_dominated(s, t, h))
+    Series::eventual_le(cabs(s.real()), CReal::of_rat(radd(t.sum(t.start), t.err(t.start))), t.start, Series::sample_dominated(s, t, h))
 }
 
-theorem Exp::first_two(a: Rat): rSame(exp_series(a).sum(2), radd(rone(), a)) {
+theorem Exp::first_two(a: Rat): Rat::Same(exp_series(a).sum(2), radd(rone(), a)) {
     radd_respects(radd(rzero(), rone()), rone(), rmul(rone(), exp_ratio(a, 0)), a, rzero_add(rone()), same_trans(rmul(rone(), exp_ratio(a, 0)), exp_ratio(a, 0), a, rone_mul(exp_ratio(a, 0)), rmul_one(a)))
 }
 
-theorem Exp::rat_ge(a: Rat, h: NonNeg(a)): cLe(ofRat(radd(rone(), a)), exp_rat(a)) {
-    cle_trans(ofRat(radd(rone(), a)), ofRat(exp_series(a).sum(2)), exp_rat(a), ofRat_respects(exp_series(a).sum(2), radd(rone(), a), Exp::first_two(a)).right, Series::sum_le_real(exp_series(a), Exp::term_nonneg(a, h), 2))
+theorem Exp::rat_ge(a: Rat, h: NonNeg(a)): CReal::Le(CReal::of_rat(radd(rone(), a)), exp_rat(a)) {
+    cle_trans(CReal::of_rat(radd(rone(), a)), CReal::of_rat(exp_series(a).sum(2)), exp_rat(a), of_rat_respects(exp_series(a).sum(2), radd(rone(), a), Exp::first_two(a)).right, Series::sum_le_real(exp_series(a), Exp::term_nonneg(a, h), 2))
 }
 
-theorem Exp::rat_bound(a, b: Rat, h: rLe(a.abs(), b)): cLe(cabs(exp_rat(a)), ofRat(Exp::reach(b))) {
-    Series::eventual_le(cabs(exp_rat(a)), ofRat(Exp::reach(b)), exp_series(b).start, λ (n: ℕ, g: exp_series(b).start <= n) => Series::sample_dominated(exp_series(a), exp_series(b), Exp::term_dominated(a, b, h), n, g))
+theorem Exp::rat_bound(a, b: Rat, h: Rat::Le(a.abs(), b)): CReal::Le(cabs(exp_rat(a)), CReal::of_rat(Exp::reach(b))) {
+    Series::eventual_le(cabs(exp_rat(a)), CReal::of_rat(Exp::reach(b)), exp_series(b).start, λ (n: ℕ, g: exp_series(b).start <= n) => Series::sample_dominated(exp_series(a), exp_series(b), Exp::term_dominated(a, b, h), n, g))
 }
 
 // Different convergence indices prevent a direct samplewise comparison.
@@ -200,9 +210,9 @@ theorem Exp::rat_bound(a, b: Rat, h: rLe(a.abs(), b)): cLe(cabs(exp_rat(a)), ofR
 theorem Series::order_sample(
     s, t: Series,
     g: (i: ℕ) → NonNeg(s.term(i)),
-    h: (i: ℕ) → rLe(s.term(i), t.term(i)),
+    h: (i: ℕ) → Rat::Le(s.term(i), t.term(i)),
     n: ℕ,
-): rLe(s.sample(n), radd(t.sample(n), inv_pow2(n))) {
+): Rat::Le(s.sample(n), radd(t.sample(n), inv_pow2(n))) {
     let i := s.index(n);
     let j := t.index(n);
     let k := i + j;
@@ -214,14 +224,14 @@ theorem Series::order_sample(
 theorem Series::order(
     s, t: Series,
     g: (i: ℕ) → NonNeg(s.term(i)),
-    h: (i: ℕ) → rLe(s.term(i), t.term(i)),
-): cLe(s.real(), t.real()) {
+    h: (i: ℕ) → Rat::Le(s.term(i), t.term(i)),
+): CReal::Le(s.real(), t.real()) {
     enclosure_order(s.real(), t.real(), Series::order_sample(s, t, g, h))
 }
 
 theorem Exp::rat_series(a: Rat): exp_rat(a) = exp_series(a).real() { Refl() }
 
-theorem Exp::rat_le_nonneg(a, b: Rat, ha: NonNeg(a), h: rLe(a, b)): cLe(exp_rat(a), exp_rat(b)) {
+theorem Exp::rat_le_nonneg(a, b: Rat, ha: NonNeg(a), h: Rat::Le(a, b)): CReal::Le(exp_rat(a), exp_rat(b)) {
     rw(Exp::rat_series(a), Exp::rat_series(b));
     Series::order(exp_series(a), exp_series(b), Exp::term_nonneg(a, ha), Exp::term_mono(a, b, ha, h))
 }

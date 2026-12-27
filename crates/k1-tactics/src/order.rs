@@ -126,15 +126,15 @@ struct OrderCongruence {
 }
 
 impl Simp<'_> {
-    /// Rational addition respects rSame, not identity of unreduced fractions.
+    /// Rational addition respects Rat::Same, not identity of unreduced fractions.
     pub fn rat_linarith(&self, goal: &Expr, lookup: impl Fn(&str) -> Option<u32>) -> Result<Expr> {
         let (algebra, eq) = Self::rat_laws(&lookup)?;
         let law = |name| lookup(name).map(c).ok_or(Error::Expected("rational order law"));
         let o = OrderLemmas {
             carrier: eq.ty.clone(),
             algebra,
-            le: law("rLe")?,
-            lt: law("rLt")?,
+            le: law("Rat::Le")?,
+            lt: law("Rat::Lt")?,
             le_refl: law("rle_refl")?,
             le_trans: law("rle_trans")?,
             le_add: law("radd_le_mono_r")?,

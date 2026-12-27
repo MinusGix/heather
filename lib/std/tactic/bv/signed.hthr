@@ -10,8 +10,8 @@ import std::tactic::bv::word;
 namespace BvDecide {
     theorem difference_next(p, x, d, e: ℕ, a: d + x = p, b: e + Succ(x) = p): d = Succ(e) { by omega }
 
-    theorem negative_form(x, p: ℕ, h: x < p): subNatNat(x, p) = NegSucc(sub(p, Succ(x))) {
-        bv_sub_negative(x, p, h).trans(map_eq(negOfNat, sub(p, x), Succ(sub(p, Succ(x))), difference_next(p, x, sub(p, x), sub(p, Succ(x)), sub_add_cancel(x, p, le_of_lt(x, p, h)), sub_add_cancel(Succ(x), p, h))))
+    theorem negative_form(x, p: ℕ, h: x < p): Int::sub_nat_nat(x, p) = NegSucc(sub(p, Succ(x))) {
+        bv_sub_negative(x, p, h).trans(map_eq(Int::neg_of_nat, sub(p, x), Succ(sub(p, Succ(x))), difference_next(p, x, sub(p, x), sub(p, Succ(x)), sub_add_cancel(x, p, le_of_lt(x, p, h)), sub_add_cancel(Succ(x), p, h))))
     }
 
     fn int_less(a, b: Int) → Bool { ileb(isucc(a), b) }

@@ -8,13 +8,13 @@ struct Share {
     nonneg: NonNeg(amount),
 }
 
-fn Share::Same(a, b: Share) → Sort { rSame(a.amount, b.amount) }
+fn Share::Same(a, b: Share) → Sort { Rat::Same(a.amount, b.amount) }
 
 fn Share::join(a, b: Share) → Share {
     Share::mk(radd(a.amount, b.amount), add_nonneg(a.amount, b.amount, a.nonneg, b.nonneg))
 }
 
-fn Share::Valid(a: Share) → Sort { rLe(a.amount, rone()) }
+fn Share::Valid(a: Share) → Sort { Rat::Le(a.amount, rone()) }
 
 fn Share::valid(a: Share) → Bool { le_bool(a.amount, rone()) }
 
@@ -104,12 +104,12 @@ theorem Share::whole_of_halves(): Share::whole().half().join(Share::whole().half
 
 fn Share::take(a: Share, r: Rat, low: NonNeg(r)) → Share { Share::mk(r, low) }
 
-fn Share::rest(a: Share, r: Rat, high: rLe(r, a.amount)) → Share {
+fn Share::rest(a: Share, r: Rat, high: Rat::Le(r, a.amount)) → Share {
     Share::mk(rsub(a.amount, r), sub_nonneg(a.amount, r, high))
 }
 
 theorem Share::take_rest(
-    a: Share, r: Rat, low: NonNeg(r), high: rLe(r, a.amount),
+    a: Share, r: Rat, low: NonNeg(r), high: Rat::Le(r, a.amount),
 ): a.take(r, low).join(a.rest(r, high)).Same(a) {
     add_sub_self(r, a.amount)
 }
@@ -130,4 +130,6 @@ theorem Share::whole_meets_share(b: Share, pos: Positive(b.amount)): Share::whol
     λ h => not_le_of_lt(rzero(), b.amount, pos, le_of_same(b.amount, rzero(), Share::whole_exclusive(b, h)))
 }
 
-theorem Share::shares_compose(a, b: Share, total: rLe(radd(a.amount, b.amount), rone())): a.join(b).Valid() { total }
+theorem Share::shares_compose(a, b: Share, total: Rat::Le(radd(a.amount, b.amount), rone())): a.join(b).Valid() {
+    total
+}

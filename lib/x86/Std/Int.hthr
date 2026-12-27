@@ -13,11 +13,4 @@ namespace Int {
     }
 
     fn blt(a, b: Int) → Bool { ! b.ble(a) }
-
-    fn neg_of_nat(n: ℕ) → Int {
-        match n {
-            0 => OfNat(0),
-            k + 1 => NegSucc(k),
-        }
-    }
 }

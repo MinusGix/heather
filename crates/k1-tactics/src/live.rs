@@ -231,7 +231,7 @@ impl<H: Host> Run<'_, H> {
             left_distrib: self.sym("dist")?,
         };
         if let Const(id, _) = **goal.spine().0
-            && self.host.global("rSame") == Some(id)
+            && self.host.global("Rat::Same") == Some(id)
         {
             let ids = crate::RatIds {
                 same: id,
@@ -239,7 +239,7 @@ impl<H: Host> Run<'_, H> {
                 int: self.id("Int")?,
                 of_nat: self.id("OfNat")?,
                 neg_succ: self.id("NegSucc")?,
-                neg_of_nat: self.id("negOfNat")?,
+                neg_of_nat: self.id("Int::neg_of_nat")?,
             };
             let (env, levels, ctx) = self.host.context();
             return Simp::in_context(env, levels, ctx).rat_ring(goal, ids, &laws).map_err(kernel);

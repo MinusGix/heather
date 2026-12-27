@@ -1,8 +1,8 @@
 //! Cross multiplication for full/num's unreduced `Rat::mk`.
 use super::*;
 
-/// Module IDs for rSame (Rat::mk numerator denominator_index) (...).
-/// Negative products reduce to negOfNat ((k+1) * den).
+/// Module IDs for Rat::Same (Rat::mk numerator denominator_index) (...).
+/// Negative products reduce to Int::neg_of_nat ((k+1) * den).
 #[derive(Clone, Copy, Debug)]
 pub struct RatIds {
     pub same: u32,
@@ -24,7 +24,7 @@ fn args<const N: usize>(e: &Expr, id: u32) -> Result<[Expr; N]> {
 impl Simp<'_> {
     /// Compare like-signed fractions, including polynomial numerators and
     /// denominator indices. K1 must convert the lifted path to the exact
-    /// original rSame target, including both denominator successors.
+    /// original Rat::Same target, including both denominator successors.
     pub fn rat_ring(&self, goal: &Expr, ids: RatIds, laws: &NatLemmas) -> Result<Expr> {
         let [x, y] = args(goal, ids.same)?;
         let [a, b] = args(&x, ids.mk_rat)?;
@@ -57,7 +57,7 @@ impl Simp<'_> {
 
 impl Simp<'_> {
     /// Normalize symbolic fractions using the same polynomial algorithm as
-    /// ordinary rings but with rSame congruence in place of path induction.
+    /// ordinary rings but with Rat::Same congruence in place of path induction.
     pub fn rat_algebra(
         &self,
         goal: &Expr,
@@ -76,7 +76,7 @@ impl Simp<'_> {
             .ok_or(Error::Expected("Rat law"));
         let rel = abel::RelationLemmas {
             ty: get("Rat")?,
-            relation: get("rSame")?,
+            relation: get("Rat::Same")?,
             refl: get("same_refl")?,
             sym: get("same_sym")?,
             trans: get("same_trans")?,

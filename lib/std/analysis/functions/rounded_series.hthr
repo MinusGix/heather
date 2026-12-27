@@ -87,19 +87,19 @@ theorem Rat::of_nat_add(m, n: ℕ): Rat::of_nat(m + n) ≈ Rat::of_nat(m) + Rat:
 
 theorem CReal::near_of_between(
     { x: CReal }, { q, e: Rat },
-    low: ofRat(q - e) <= x,
-    high: x <= ofRat(q + e),
-): |x - ofRat(q)| <= ofRat(e) {
-    by linarith(low, high, ofRat::add(q, e), ofRat::sub(q, e))
+    low: CReal::of_rat(q - e) <= x,
+    high: x <= CReal::of_rat(q + e),
+): |x - CReal::of_rat(q)| <= CReal::of_rat(e) {
+    by linarith(low, high, CReal::of_rat::add(q, e), CReal::of_rat::sub(q, e))
 }
 
 theorem CReal::near_wider(
     { x, y, z: CReal }, { a, e: Rat },
     same: x ≈ y,
-    h: |y - z| <= ofRat(a),
+    h: |y - z| <= CReal::of_rat(a),
     more: a <= e,
-): |x - z| <= ofRat(e) {
-    by linarith(same, h, ofRat::le(more))
+): |x - z| <= CReal::of_rat(e) {
+    by linarith(same, h, CReal::of_rat::le(more))
 }
 
 theorem Rat::floor_near(q: Rat): |q - q.round(0)| <= 1 { round_near(q, 0) }
@@ -154,7 +154,7 @@ namespace RoundedSum({ s: Series }, { p: ℕ }) {
     }
 
     theorem near(b: RoundedSum(s, p), late: s.start <= b.count):
-        |s.real() - ofRat(b.sum * inv_pow2(p))| <= ofRat(Rat::of_nat(b.error()) * inv_pow2(p))
+        |s.real() - CReal::of_rat(b.sum * inv_pow2(p))| <= CReal::of_rat(Rat::of_nat(b.error()) * inv_pow2(p))
     {
         let last := abs_ceil(b.term) + b.off;
         have term: s.term(b.count).abs() <= Rat::of_nat(last) * inv_pow2(p) :=
@@ -162,7 +162,7 @@ namespace RoundedSum({ s: Series }, { p: ℕ }) {
         have count: Rat::of_nat(last + last + b.total) ≈ Rat::of_nat(last) + Rat::of_nat(last) + Rat::of_nat(b.total) :=
             by ring(Rat::of_nat_add(last + last, b.total), Rat::of_nat_add(last, last));
         have ⟨high, low⟩ := Bound::rounded_ends(e = Rat::of_nat(b.error()), b.near_sum, term, count);
-        CReal::near_of_between(CReal.le_trans(ofRat::le(low), CReal::le_iff(_, _).mpr(Series::below(s, b.count, late))), CReal.le_trans(CReal::le_iff(_, _).mpr(Series::above(s, b.count, late)), ofRat::le(high)))
+        CReal::near_of_between(CReal.le_trans(CReal::of_rat::le(low), CReal::le_iff(_, _).mpr(Series::below(s, b.count, late))), CReal.le_trans(CReal::le_iff(_, _).mpr(Series::above(s, b.count, late)), CReal::of_rat::le(high)))
     }
 
     // Take terms until one is at most `1/2^p`, but at most `tries`.

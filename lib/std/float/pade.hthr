@@ -90,14 +90,14 @@ fn Pade::tau(x, v: Rat, n: ℕ) → Rat { rmul(npow(v, n), Pade::sign(x, n)) }
 
 fn Pade::int_err(x: Rat, u, v: Int, n: ℕ) → CReal {
     let r := PadeInts::of(u, v, n);
-    csub(cmul(ofRat(ofInt(r.q0)), exp_rat(x)), ofRat(ofInt(r.p0)))
+    csub(cmul(CReal::of_rat(ofInt(r.q0)), exp_rat(x)), CReal::of_rat(ofInt(r.p0)))
 }
 
 fn Pade::beta_ratio(r: Rat, k: ℕ) → Rat { rmul(r, inv_succ(mul(4, k) + 5)) }
 
 theorem Pade::beta_far(t, k: ℕ, h: t <= k): t + t <= k + (k + (k + (k + 0))) + 5 { by omega }
 
-theorem Pade::beta_small(r: Rat, k: ℕ, h: abs_ceil(r) <= k): rLe(Pade::beta_ratio(r, k).abs(), inv_succ(1)) {
+theorem Pade::beta_small(r: Rat, k: ℕ, h: abs_ceil(r) <= k): Rat::Le(Pade::beta_ratio(r, k).abs(), inv_succ(1)) {
     ratio_bound(r, abs_ceil(r), mul(4, k) + 5, abs_le_abs_ceil(r), Pade::beta_far(abs_ceil(r), k, h))
 }
 
@@ -107,7 +107,7 @@ fn Pade::beta(x, v: Rat) → Series {
 }
 
 fn ApartLattice(x: CReal, nu, dd: Rat) → Sort {
-    ∀ g: Int, cLe(csub(x, ofRat(rmul(ofInt(g), nu))), ofRat(rneg(dd))) ∨ cLe(ofRat(dd), csub(x, ofRat(rmul(ofInt(g), nu))))
+    ∀ g: Int, CReal::Le(csub(x, CReal::of_rat(rmul(ofInt(g), nu))), CReal::of_rat(rneg(dd))) ∨ CReal::Le(CReal::of_rat(dd), csub(x, CReal::of_rat(rmul(ofInt(g), nu))))
 }
 
 theorem Pade::frac_index(n, k: ℕ): 1 + (n + k) <= 1 + (n + n + k + 1) { by omega }
@@ -117,7 +117,7 @@ theorem Pade::frac_nonneg(n, k: ℕ): NonNeg(Pade::frac(n, k)) {
     rmul_nonneg(ofInt(OfNat(1 + (n + k))), inv_succ(i), ofNat_nonneg(1 + (n + k)), rle_of_lt(rzero(), inv_succ(i), inv_succ_pos(i)))
 }
 
-theorem Pade::frac_le(n, k: ℕ): rLe(Pade::frac(n, k), rone()) {
+theorem Pade::frac_le(n, k: ℕ): Rat::Le(Pade::frac(n, k), rone()) {
     let i := n + n + k + 1;
     let a := ofInt(OfNat(1 + (n + k)));
     let b := ofInt(OfNat(1 + i));
@@ -125,14 +125,17 @@ theorem Pade::frac_le(n, k: ℕ): rLe(Pade::frac(n, k), rone()) {
     le_of_le_of_same(rmul(a, p), rmul(b, p), rone(), rmul_le_mono_r(a, b, p, ofInt_le(OfNat(1 + (n + k)), OfNat(1 + i), Pade::frac_index(n, k)), rle_of_lt(rzero(), p, inv_succ_pos(i))), succ_mul_inv_succ(i))
 }
 
-theorem Pade::contract(a, b: Rat, g: NonNeg(b), h: rLe(b, rone())): rLe(rmul(a, b).abs(), a.abs()) {
+theorem Pade::contract(a, b: Rat, g: NonNeg(b), h: Rat::Le(b, rone())): Rat::Le(rmul(a, b).abs(), a.abs()) {
     let u := a.abs();
     let v := b.abs();
     let p := le_of_same_of_le(v, b, rone(), rabs_of_nonneg(b, g), h);
     le_of_same_of_le(rmul(a, b).abs(), rmul(u, v), u, rabs_mul(a, b), le_of_le_of_same(rmul(u, v), rmul(u, rone()), u, rmul_le_mono_l(v, rone(), u, p, rabs_nonneg(a)), rmul_one(u)))
 }
 
-theorem Pade::small(x: Rat, n, k: ℕ, h: abs_ceil(x) + abs_ceil(x) <= k): rLe(Pade::ratio(x, n, k).abs(), inv_succ(1)) {
+theorem Pade::small(
+    x: Rat, n, k: ℕ,
+    h: abs_ceil(x) + abs_ceil(x) <= k,
+): Rat::Le(Pade::ratio(x, n, k).abs(), inv_succ(1)) {
     rle_trans(Pade::ratio(x, n, k).abs(), exp_ratio(x, k).abs(), inv_succ(1), Pade::contract(exp_ratio(x, k), Pade::frac(n, k), Pade::frac_nonneg(n, k), Pade::frac_le(n, k)), exp_small(x, k, h))
 }
 
@@ -142,7 +145,7 @@ fn Pade::rem_series(x: Rat, n: ℕ) → Series {
 
 fn Pade::rem(x: Rat, n: ℕ) → CReal { Pade::rem_series(x, n).real() }
 
-theorem Pade::w_le(n, k: ℕ): rLe(Pade::w(n, k).abs(), Pade::lead(n)) {
+theorem Pade::w_le(n, k: ℕ): Rat::Le(Pade::w(n, k).abs(), Pade::lead(n)) {
     match k {
         0 => le_of_same(Pade::lead(n).abs(), Pade::lead(n), rabs_of_nonneg(Pade::lead(n), Pade::lead_nonneg(n))),
         i + 1 with (ih) =>
@@ -153,7 +156,7 @@ theorem Pade::w_le(n, k: ℕ): rLe(Pade::w(n, k).abs(), Pade::lead(n)) {
 // The remainder coefficients factor as a Taylor coefficient and a
 // contractive weight, so the exponential majorant works at every order.
 theorem Pade::term_w(x: Rat, n, k: ℕ):
-    rSame(Pade::rem_series(x, n).term(k), rmul(exp_series(x).term(k), Pade::w(n, k)))
+    Rat::Same(Pade::rem_series(x, n).term(k), rmul(exp_series(x).term(k), Pade::w(n, k)))
 {
     match k {
         0 => same_sym(rmul(rone(), Pade::lead(n)), Pade::lead(n), rone_mul(Pade::lead(n))),
@@ -167,7 +170,7 @@ theorem Pade::term_w(x: Rat, n, k: ℕ):
     }
 }
 
-theorem Pade::lead_le(n: ℕ): rLe(Pade::lead(n).abs(), rone()) {
+theorem Pade::lead_le(n: ℕ): Rat::Le(Pade::lead(n).abs(), rone()) {
     match n {
         0 => rle_refl(rone()),
         i + 1 with (ih) => {
@@ -177,7 +180,7 @@ theorem Pade::lead_le(n: ℕ): rLe(Pade::lead(n).abs(), rone()) {
     }
 }
 
-theorem Pade::dom(x: Rat, n, k: ℕ): rLe(Pade::rem_series(x, n).term(k).abs(), exp_series(x.abs()).term(k)) {
+theorem Pade::dom(x: Rat, n, k: ℕ): Rat::Le(Pade::rem_series(x, n).term(k).abs(), exp_series(x.abs()).term(k)) {
     let a := exp_series(x).term(k);
     let b := exp_series(x.abs()).term(k);
     let t := Pade::rem_series(x, n).term(k);
@@ -191,7 +194,7 @@ theorem Pade::dom(x: Rat, n, k: ℕ): rLe(Pade::rem_series(x, n).term(k).abs(), 
 // The first omitted term controls all later partial sums, uniformly
 // over the order of the approximant.
 theorem Pade::sum_bound(x: Rat, n, k: ℕ, h: abs_ceil(x) + abs_ceil(x) <= k):
-    rLe(Pade::rem_series(x, n).sum(k).abs(), Pade::K(x))
+    Rat::Le(Pade::rem_series(x, n).sum(k).abs(), Pade::K(x))
 {
     let s := Pade::rem_series(x, n);
     let t := exp_series(x.abs());
@@ -199,6 +202,6 @@ theorem Pade::sum_bound(x: Rat, n, k: ℕ, h: abs_ceil(x) + abs_ceil(x) <= k):
     rle_trans(s.sum(k).abs(), t.sum(k), Pade::K(x), Series::sum_dominated(s, t, Pade::dom(x, n), k), le_add_of_dist(t.sum(k), t.sum(j), t.err(j), Series::sum_close(t, j, k, le_refl(j), h)))
 }
 
-theorem Pade::rem_coarse(x: Rat, n: ℕ): cLe(cabs(Pade::rem(x, n)), ofRat(Pade::K(x))) {
-    cle_of_terms(cabs(Pade::rem(x, n)), ofRat(Pade::K(x)), λ (i: ℕ) => Pade::sum_bound(x, n, Pade::rem_series(x, n).index(i), Series::index_start(Pade::rem_series(x, n), i)))
+theorem Pade::rem_coarse(x: Rat, n: ℕ): CReal::Le(cabs(Pade::rem(x, n)), CReal::of_rat(Pade::K(x))) {
+    cle_of_terms(cabs(Pade::rem(x, n)), CReal::of_rat(Pade::K(x)), λ (i: ℕ) => Pade::sum_bound(x, n, Pade::rem_series(x, n).index(i), Series::index_start(Pade::rem_series(x, n), i)))
 }
