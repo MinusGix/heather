@@ -1527,6 +1527,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
 
     // Keep λ usable as an ordinary identifier, including calls like λ(x).
     fn lambda_start(&self) -> bool {
+        if self.kind() != Ident { return false; }
         let next = self.ast[TokId(self.pos.0+1)].kind;
         matches!(next, Ident | By | Pub | Hole | LParen | LBrace | LAngle | LBracket | Nat | FatArrow)
             && matches!(&self.source[self.ast[self.pos].span], "λ" | "fun")

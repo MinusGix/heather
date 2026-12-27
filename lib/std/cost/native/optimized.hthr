@@ -46,21 +46,26 @@ import native::table;
 import native::value;
 
 namespace Native {
-    theorem placed_none_id(os: Ways, us: Scope, c: Code(os, us)): Optimize::placed_in(λ _ => None, os, us, c) = c {
+    theorem placed_in_at_none_id(
+        decide: (f: Routine) → ℕ → Code(f.ways, Table::of_list(f.params)) → Bool, os: Ways, us: Scope, c: Code(os, us),
+    ): (loops: ℕ) → Optimize::placed_in_at(λ _ => None, decide, os, us, c)(loops) = c {
         match c {
-            jump(_, _, _, _, _) => Refl(),
-            set(os, us, o, xs, _) with (ih) => cong(Code::set(os, us, o, xs), _, _, ih),
-            branch(os, us, cond, _, _) with (yes, no) => cong_args(Code::branch(os, us, cond), yes, no),
-            block(os, us, vs, _, _) with (first, then) => cong_args(Code::block(os, us, vs), first, then),
-            repeat(os, us, vs, begin_, _) with (body) => cong(Code::repeat(os, us, vs, begin_), _, _, body),
-            call(_, _, _, _, _) => Refl(),
+            jump(_, _, _, _, _) => λ _ => Refl(),
+            set(os, us, o, xs, _) with (ih) => λ loops => cong(Code::set(os, us, o, xs), _, _, ih(loops)),
+            branch(os, us, cond, _, _) with (yes, no) =>
+                λ loops => cong_args(Code::branch(os, us, cond), yes(loops), no(loops)),
+            block(os, us, vs, _, _) with (first, then) =>
+                λ loops => cong_args(Code::block(os, us, vs), first(loops), then(loops)),
+            repeat(os, us, vs, begin_, _) with (body) =>
+                λ loops => cong(Code::repeat(os, us, vs, begin_), _, _, body(Succ(loops))),
+            call(_, _, _, _, _) => λ _ => Refl(),
         }
     }
 
     theorem placed_none_refines(r: Routine, c: Body(r)):
-        Refines(r, c, Optimize::placed_in(λ _ => None, r.ways, Table::of_list(r.params), c))
+        Refines(r, c, Optimize::placed_by_cost(λ _ => None, r.ways, Table::of_list(r.params), c))
     {
-        rw(placed_none_id);
+        rw(placed_in_at_none_id(Optimize::should_inline(r.ways, Table::of_list(r.params), c), r.ways, Table::of_list(r.params), c, 0));
         Refines::refl(r, c)
     }
 
