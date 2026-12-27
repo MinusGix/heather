@@ -1,0 +1,848 @@
+use super::*;
+
+pub struct Module {
+    pub(crate) grind: tactics::grind::Index,
+    pub(crate) registrations: registrations::Entries,
+    pub(crate) producers: hooks::Producers,
+    // Imported slots that were filled after later ones, in that order.
+    pub(crate) late: Vec<u32>,
+    pub(crate) derivations: derive_wire::Prefix,
+    /// The type that `generate show` writes an instance for right now.
+    pub(crate) generating: Option<u32>,
+    pub(crate) tactics: Option<Box<omega::State>>,
+    pub(crate) guesses: std::cell::RefCell<guess::Guesses>,
+    /// The classes that say how a term is read, taken apart.
+    pub(crate) ways: std::cell::RefCell<HashMap<u32, std::sync::Arc<tactics::reading::Ways>>>,
+    pub(crate) intern: bool,
+    pub(crate) auto_intern: bool,
+    pub(crate) scratch: Option<Box<Scratch>>,
+    // The solver evaluates in this while the module is borrowed. That leaves
+    // it exactly as it was.
+    pub(crate) db: std::cell::RefCell<k1_arena::Arena>,
+    pub(crate) nat: k1_arena::ExprId,
+    pub(crate) vars: [k1_arena::ExprId; 8],
+    pub(crate) arities: HashMap<u32, u16>,
+    pub(crate) bars: bars::Known,
+    pub(crate) names: Names,
+    /// The loops in functions, and their equations.
+    pub(crate) loops: heather_k1::hash::HashSet<u32>,
+    pub(crate) scope: String,
+    pub(crate) defaults: HashMap<u32, Vec<defaults::DefaultArg>>,
+    /// The functions and fields that take something as `&mut`.
+    pub(crate) lends: HashMap<u32, Lends>,
+    /// How to call each function that has a declaration in a source.
+    pub(crate) called: HashMap<u32, Called>,
+    pub(crate) warnings: std::cell::RefCell<Vec<Warning>>,
+    /// The equation of each function that a measure defines.
+    pub(crate) equations: HashMap<u32, u32>,
+    // Sorted (first constructor, family) ranges for named calls.
+    pub(crate) constructors: Vec<(u32, u32)>,
+    pub(crate) modes: HashMap<u32, Vec<Parameter>>,
+    pub(crate) count: usize,
+    pub(crate) definitions: Vec<Option<k1_arena::ExprId>>,
+    pub(crate) families: HashMap<u32, Family>,
+    pub(crate) has_parents: bool,
+    pub(crate) recursors: HashMap<u32, u32>,
+    /// The recursor of `Acc`, on which `decreases` rests. It is no family here,
+    /// so only the kernel computes it.
+    pub(crate) along_measures: Option<u32>,
+    pub(crate) observations: HashMap<u32, (u32, bool)>,
+    pub(crate) instances: Trie,
+    pub(crate) delta: RegistryDelta,
+    pub(crate) reads: std::cell::RefCell<RegistryReads>,
+    pub(crate) head_names: std::cell::RefCell<HashMap<u32, String>>,
+    pub(crate) links: HashMap<String, (u32, String)>,
+    // Operators that the module being replayed knows nothing of.
+    pub(crate) unlinked: Vec<String>,
+    // Classes that declare operators, and functions with a symbol.
+    pub(crate) operator_classes: Vec<u32>,
+    pub(crate) notations: Vec<(&'static str, u32)>,
+    /// Those of both that a replayed module doesn't know, and instances.
+    pub(crate) unknown: heather_k1::hash::HashSet<u32>,
+    /// What is declared as `priv`. See [Module::knows].
+    pub(crate) private: heather_k1::hash::HashSet<u32>,
+    // Compare types the kernel would otherwise compare, to locate a rejection.
+    pub(crate) explaining: bool,
+    // Format type mismatches and kernel rejections even with imports on demand.
+    pub(crate) format_on_demand: bool,
+    /// Whether an error left that out. See [Self::told_less].
+    pub(crate) told_less: std::cell::Cell<bool>,
+    /// What isn't there because its declaration failed. See [Self::leave_out].
+    pub(crate) missing: missing::Missing,
+    /// The holes found so far, if someone wants all of them. See [Self::list_holes].
+    pub(crate) holes: Option<std::cell::RefCell<Vec<Error>>>,
+    // Record on-demand editor info (goals, types, block scopes). Off by default.
+    pub(crate) record_info: bool,
+    pub(crate) info: std::cell::RefCell<Vec<InfoItem>>,
+    pub(crate) stop: Option<Stop>,
+    pub(crate) steps: u64,
+    /// Whether the type expected of a call fills holes before its arguments
+    /// are checked. See [Self::retry_forward].
+    pub(crate) forward: std::cell::Cell<bool>,
+    /// Whether a hole was filled by taking the arguments of two calls as equal,
+    /// and whether that is allowed. See [Self::retry_certain].
+    pub(crate) presumed: std::cell::Cell<bool>,
+    /// Whether a default ran a tactic, which the source here doesn't mention.
+    pub(crate) asked: std::cell::Cell<bool>,
+    pub(crate) certain: std::cell::Cell<bool>,
+    /// Whether another try is for the statement too. See [Self::stating].
+    pub(crate) restate: bool,
+    /// How the declaration that is being made calls itself, if not in the arms
+    /// of a `match` that is its whole body.
+    pub(crate) plan: Option<recursion::Plan>,
+    /// Look whether a measure works, and declare nothing.
+    pub(crate) dry: bool,
+    /// What is guessed about the loops of this declaration. See [Self::retry_kept].
+    pub(crate) kept: std::cell::RefCell<kept::Found>,
+    /// A refusal that belongs where the source of a function is, and the
+    /// expressions of the function that is looked at for that.
+    pub(crate) blamed: std::cell::RefCell<Option<blame::Blamed>>,
+    /// What `read` says about code that could have been better.
+    pub(crate) remarks: std::cell::RefCell<Vec<String>>,
+    pub(crate) written: std::cell::RefCell<Option<blame::Written>>,
+}
+impl Default for Module {
+    fn default() -> Self {
+        // Generated signatures are mostly unique. Avoid indexing and logging
+        // their nodes twice (kernel scratch, then signature promotion).
+        Self { auto_intern: true, ..Self::with_interning(false) }
+    }
+}
+impl Module {
+    /// Select sharing before any caller can retain arena IDs. For long
+    /// computations, sharing also bounds conversion work in the kernel.
+    pub fn with_interning(intern: bool) -> Self {
+        let mut db = k1_arena::Arena::new(intern);
+        for i in 0..2 {
+            db.intern_level(&k::LevelExpr::constant(i)).unwrap();
+        }
+        Self {
+            grind: Default::default(),
+            late: vec![],
+            scratch: None,
+            registrations: Default::default(),
+            producers: Default::default(),
+            tactics: None,
+            guesses: Default::default(),
+            ways: Default::default(),
+            intern,
+            auto_intern: false,
+            // A de Bruijn index is syntax. Its type is still checked in
+            // the current context, even when the node itself is shared.
+            vars: std::array::from_fn(|i| db.var(i as u32).unwrap()),
+            nat: db.make(k1_arena::Tag::Nat, &[]).unwrap(),
+            arities: HashMap::default(),
+            bars: Default::default(),
+            db: db.into(),
+            names: Names::default(),
+            loops: Default::default(),
+            scope: String::new(),
+            defaults: HashMap::default(),
+            lends: HashMap::default(),
+            called: HashMap::default(),
+            warnings: Default::default(),
+            equations: HashMap::default(),
+            constructors: vec![],
+            modes: HashMap::default(),
+            count: 0,
+            definitions: vec![],
+            families: HashMap::default(),
+            has_parents: false,
+            recursors: HashMap::default(),
+            along_measures: None,
+            observations: HashMap::default(),
+            instances: Trie::default(),
+            derivations: Default::default(),
+            generating: None,
+            delta: RegistryDelta::default(),
+            reads: Default::default(),
+            head_names: Default::default(),
+            links: HashMap::default(),
+            unlinked: vec![],
+            operator_classes: vec![],
+            notations: vec![],
+            unknown: Default::default(),
+            private: Default::default(),
+            explaining: false,
+            format_on_demand: false,
+            told_less: Default::default(),
+            missing: Default::default(),
+            holes: None,
+            record_info: false,
+            info: Default::default(),
+            stop: None,
+            steps: 0,
+            forward: Default::default(),
+            presumed: std::cell::Cell::new(false),
+            asked: std::cell::Cell::new(false),
+            certain: Default::default(),
+            restate: false,
+            plan: None,
+            dry: false,
+            kept: Default::default(),
+            blamed: Default::default(),
+            remarks: Default::default(),
+            written: Default::default(),
+        }
+    }
+}
+impl Module {
+    pub fn modifier<'a>(ast: &'a s::Ast<'_>, id: s::DeclId) -> Option<&'a str> {
+        ast.syntax.iter().find_map(|item| match item {
+            s::Surface::Modifier(root, name) if *root == id => Some(ast[name.kind]),
+            _ => None,
+        })
+    }
+
+    /// The same as [Self::extend_with] for syntax that can change on the way. It
+    /// is as before afterwards. Use this to elaborate a file one declaration at
+    /// a time: the others copy the file if a declaration in it has class bounds.
+    pub fn extend_in_place(&mut self, ast: &mut s::Ast<'_>, accept: impl FnMut(Checked)) -> std::result::Result<(), Error> {
+        let mut tree = Cow::Owned(std::mem::take(ast));
+        let result = self.extend_tree(&mut tree, accept);
+        *ast = tree.into_owned();
+        result
+    }
+
+    /// Make what comes next run out of steps as soon as this asks for it.
+    pub fn stop_when(&mut self, stop: Option<Stop>) { self.stop = stop; }
+
+    pub fn set_format_on_demand(&mut self, on: bool) { self.format_on_demand = on; }
+
+    /// Whether an error since the last call said less than it can with
+    /// [Self::set_format_on_demand]. Most errors with imports on demand only
+    /// mean that one is missing, and formatting them takes long.
+    pub fn told_less(&self) -> bool { self.told_less.take() }
+
+    pub(crate) fn tells_all(&self) -> bool {
+        let all = !self.on_demand() || self.format_on_demand;
+        if !all { self.told_less.set(true) }
+        all
+    }
+
+    /// Go on after a hole, as if a value was there, and keep what it says. A
+    /// declaration with a hole still fails.
+    pub fn list_holes(&mut self, on: bool) { self.holes = on.then(Default::default); }
+
+    /// The holes since the last call, each once.
+    pub fn take_holes(&mut self) -> Vec<Error> {
+        let mut found: Vec<Error> = vec![];
+        // A declaration can be tried in several ways. The last one knows most.
+        for e in self.holes.as_mut().map(|h| std::mem::take(h.get_mut())).unwrap_or_default().into_iter().rev() {
+            if !found.iter().any(|old| old.span == e.span) { found.push(e) }
+        }
+        found
+    }
+
+    pub fn set_recording_info(&mut self, on: bool) {
+        self.record_info = on;
+        self.info.get_mut().clear();
+    }
+
+    pub fn take_info(&mut self) -> Vec<InfoItem> {
+        std::mem::take(self.info.get_mut())
+    }
+
+    pub(crate) fn push_info_item(&self, item: InfoItem) {
+        self.info.borrow_mut().push(item);
+    }
+
+    pub(crate) fn extend_info(&self, items: Vec<InfoItem>) {
+        self.info.borrow_mut().extend(items);
+    }
+
+    pub fn arena(&self) -> std::cell::Ref<'_, k1_arena::Arena> {
+        self.db.borrow()
+    }
+    /// What a declaration computes to, as far as its outermost constructor.
+    pub fn evaluate(&mut self, id: u32, fuel: &mut k::Fuel) -> k::Result<k::Expr> {
+        let universes = self.arity(id);
+        self.db.get_mut().evaluate(universes, &[], &k::Node::Const(id, vec![]).expr(), fuel)
+    }
+    pub fn len(&self) -> usize {
+        self.count
+    }
+    pub fn is_empty(&self) -> bool {
+        self.count == 0
+    }
+    /// Steps that elaboration and the kernel took so far. They are the same on
+    /// every machine. Tactics that work outside the solver aren't counted.
+    pub fn steps(&self) -> (u64, u64) { (self.steps, self.db.borrow().steps) }
+    /// Optional reference representation for differential tests.
+    pub fn reference(&self, term: CheckedTerm) -> k::Decl {
+        self.reference_input(&Checked::Term(term), term.univ_params).expect("checked root")
+    }
+    pub(crate) fn arity(&self, id: u32) -> u16 {
+        self.arities.get(&id).copied().unwrap_or(0)
+    }
+    pub(crate) fn record_params(&mut self, ids: std::ops::Range<u32>, n: u16) {
+        if n != 0 { self.arities.extend(ids.map(|i| (i, n))); }
+    }
+    pub(crate) fn register(&mut self, name: &str, id: u32, modes: Vec<Parameter>) {
+        self.names.insert(name, id);
+        if !modes.is_empty() {
+            self.modes.insert(id, modes);
+        }
+    }
+    pub fn extend(&mut self, ast: &s::Ast<'_>) -> std::result::Result<(), Error> {
+        self.extend_with(ast, drop)
+    }
+    pub fn extend_with(&mut self, ast: &s::Ast<'_>, accept: impl FnMut(Checked)) -> std::result::Result<(), Error> {
+        let mut ast = Cow::Borrowed(ast);
+        if ast.has_sections() { ast.to_mut().splice_sections(); }
+        if let Some((span, message)) = ast.unread().into_iter().next() { return Err(Error { span, message, .."unread form".into() }) }
+        self.extend_tree(&mut ast, accept)
+    }
+
+    pub(crate) fn extend_tree(&mut self, ast: &mut Cow<'_, s::Ast<'_>>, mut accept: impl FnMut(Checked)) -> std::result::Result<(), Error> {
+        if let Some(e) = ast.errors.first() {
+            return Err(Error { span: e.span, .."parse error".into() });
+        }
+        if ast.has_sections() { ast.to_mut().splice_sections(); }
+        if ast.has_rules() { ast.to_mut().add_rules(); }
+        // Reuse small working sets across incremental edits and namespace
+        // boundaries. No scratch ID is visible after the next reset.
+        self.grind.begin(ast, self.count);
+        let roots = ast.roots.clone();
+        let mut scratch = self.scratch.take().unwrap_or_default();
+        scratch.arena.levels.stop = self.stop.clone();
+        // A file can introduce prerequisites before its first omega proof.
+        // Stage their IDs too: switching arenas after publication is unsafe.
+        if self.auto_intern && self.is_empty()
+            && ((ast.symbols.contains(&"omega")
+                && omega::requested(ast, Span { start: 0, end: u32::MAX }).omega)
+                || decreases::has_decreases(ast))
+        {
+            let mut candidate = Self::with_interning(true);
+            candidate.grind.begin(ast, 0);
+            candidate.producers.clone_from(&self.producers);
+            candidate.names.clone_from(&self.names);
+            candidate.scope.clone_from(&self.scope);
+            candidate.record_info = self.record_info;
+            candidate.holes = self.holes.is_some().then(Default::default);
+            candidate.stop = self.stop.clone();
+            candidate.format_on_demand = self.format_on_demand;
+            candidate.dry = self.dry;
+            candidate.explaining = self.explaining;
+            candidate.missing = self.missing.clone();
+            let mut staged = vec![];
+            let result = candidate.items(ast, &roots, &mut |d| staged.push(d), &mut scratch);
+            self.steps += scratch.arena.levels.take_steps();
+            candidate.steps = self.steps;
+            if candidate.tactics.as_ref().is_some_and(|state| state.omega.is_some() || state.decreases.is_some()) {
+                let prev_told = self.told_less.get();
+                let prev_holes = self.holes.take().map(std::cell::RefCell::into_inner);
+                let prev_info = std::mem::take(self.info.get_mut());
+                let prev_warnings = std::mem::take(self.warnings.get_mut());
+                let prev_remarks = std::mem::take(self.remarks.get_mut());
+                *self = candidate;
+                self.told_less.set(self.told_less.get() || prev_told);
+                if let (Some(dst), Some(mut src)) = (&mut self.holes, prev_holes) {
+                    src.extend(std::mem::take(dst.get_mut()));
+                    *dst.get_mut() = src;
+                }
+                if !prev_info.is_empty() {
+                    let mut all = prev_info;
+                    all.extend(std::mem::take(self.info.get_mut()));
+                    *self.info.get_mut() = all;
+                }
+                if !prev_warnings.is_empty() {
+                    let mut all = prev_warnings;
+                    all.extend(std::mem::take(self.warnings.get_mut()));
+                    *self.warnings.get_mut() = all;
+                }
+                if !prev_remarks.is_empty() {
+                    let mut all = prev_remarks;
+                    all.extend(std::mem::take(self.remarks.get_mut()));
+                    *self.remarks.get_mut() = all;
+                }
+                if scratch.arena.small() && scratch.memo.capacity() <= 1024 && scratch.children.capacity() <= 1024 {
+                    self.scratch = Some(scratch);
+                }
+                staged.into_iter().for_each(accept);
+                return result.map_err(|e| *e);
+            }
+            if staged.is_empty() {
+                self.told_less.set(self.told_less.get() || candidate.told_less.get());
+                self.asked.set(self.asked.get() || candidate.asked.get());
+                if let (Some(dst), Some(src)) = (&mut self.holes, candidate.holes) { dst.get_mut().extend(src.into_inner()); }
+                self.info.get_mut().extend(candidate.info.into_inner());
+                self.warnings.get_mut().extend(candidate.warnings.into_inner());
+                self.remarks.get_mut().extend(candidate.remarks.into_inner());
+                let reads = candidate.reads.into_inner();
+                self.reads.get_mut().classes.extend(reads.classes);
+                self.reads.get_mut().tables.extend(reads.tables);
+                self.missing = candidate.missing;
+                self.names = candidate.names;
+                if scratch.arena.small() && scratch.memo.capacity() <= 1024 && scratch.children.capacity() <= 1024 {
+                    self.scratch = Some(scratch);
+                }
+                return result.map_err(|e| *e);
+            }
+            // Rebuild any accepted prefix in the original arena on failure.
+        }
+        let _phase = trace::phase("elaborate");
+        let result = self.items(ast, &roots, &mut accept, &mut scratch);
+        self.steps += scratch.arena.levels.take_steps();
+        if scratch.arena.small() && scratch.memo.capacity() <= 1024 && scratch.children.capacity() <= 1024 {
+            self.scratch = Some(scratch);
+        }
+        result.map_err(|e| *e)
+    }
+
+    /// Header prefixes are keyed by occurrence, including the source span.
+    pub fn qualifier<'a>(ast: &'a s::Ast<'_>, id: s::DeclId) -> &'a [s::Name] {
+        let h = match &ast[id].kind.item {
+            Item::Fn(h, ..) | Item::Theorem(h, ..) | Item::Axiom(h, ..)
+            | Item::Struct(h, ..) | Item::Inductive(h, ..) | Item::Coinductive(h, ..) => h,
+            _ => return &[],
+        };
+        ast.syntax.iter().find_map(|s| match s {
+            s::Surface::Qualifier(n, path) if *n == h.name => Some(path.as_slice()),
+            _ => None,
+        }).unwrap_or_default()
+    }
+
+    /// Report the definitions that the kernel opened since the last call.
+    pub(crate) fn count_opened(&self, doing: &'static str) {
+        if !trace::watched() { return }
+        let Some(found) = k1_arena::tally::take() else { return };
+        // The arithmetic that tactics install has no names.
+        let made = |id| match self.entry(id) {
+            Ok(k::Decl::Def { ty, univ_params, .. }) => format!("#{id} made by a tactic: {}", self.kernel_term(&ty, univ_params, None, vec![], None)),
+            _ => format!("#{id}"),
+        };
+        let name = |id| self.display_name(id).unwrap_or_else(|| match self.arith_op(id) {
+            Some(op) => format!("#{id} made by a tactic: {op}"),
+            None => made(id),
+        });
+        trace::opened(doing, found.steps, found.opened.iter().map(|(&id, &k1_arena::tally::Cost { times, steps, time })| (name(id), trace::Opened { times, steps, time })));
+    }
+
+    /// What to call a declaration in a list of costs.
+    pub(crate) fn title(&self, ast: &s::Ast<'_>, root: s::DeclId) -> String {
+        let named = |h: &s::Header| format!("{}{}", self.scope, ast[h.name.kind]);
+        match &ast[root].kind.item {
+            Item::Fn(h, ..) | Item::Theorem(h, ..) | Item::Axiom(h, ..)
+            | Item::Struct(h, ..) | Item::Inductive(h, ..) | Item::Coinductive(h, ..) => named(h),
+            Item::Mutual(ids) => ids.first().map_or_else(String::new, |&id| self.title(ast, id)),
+            _ => "(other)".into(),
+        }
+    }
+
+    pub(crate) fn items(
+        &mut self, ast: &mut Cow<'_, s::Ast<'_>>, roots: &[s::DeclId],
+        accept: &mut dyn FnMut(Checked), scratch: &mut Scratch,
+    ) -> Result<()> {
+        if roots.len() > 1 {
+            self.names.reserve(roots.len());
+        }
+        let mut published = Vec::new();
+        for &root in roots {
+            let start = self.scope.len();
+            if let Item::Namespace(n, children) = &ast[root].kind.item {
+                self.scope.push_str(ast[n.kind]);
+                self.scope.push_str("::");
+                let children = children.clone();
+                let result = self.items(ast, &children, accept, scratch);
+                self.scope.truncate(start);
+                result.map_err(|e| e.at(ast[root].span))?;
+                continue
+            }
+            let mut emit = |d: Checked| {
+                published.push(d.clone());
+                accept(d)
+            };
+            for n in Self::qualifier(ast, root) {
+                self.scope.push_str(ast[n.kind]);
+                self.scope.push_str("::");
+            }
+            self.guesses.get_mut().clear();
+            self.presumed.set(false);
+            self.asked.set(false);
+            self.plan = None;
+            let expansion = match self.expand_bounds(ast, root) {
+                Ok(expansion) => expansion,
+                Err(e) => { self.scope.truncate(start); return Err(e) }
+            };
+            let first = self.count as u32;
+            let outer = trace::watched();
+            let mut timed = trace::declaration(|| self.title(ast, root));
+            let steps = (scratch.arena.levels.steps(), self.db.get_mut().steps);
+            let watched = !outer && trace::watched();
+            if watched { k1_arena::tally::start() }
+            let result = self.elaborate(ast, root, &mut emit, scratch);
+            if watched { self.count_opened("other"); k1_arena::tally::stop() }
+            timed.steps(scratch.arena.levels.steps() - steps.0, self.db.get_mut().steps.saturating_sub(steps.1));
+            if Self::modifier(ast, root) == Some("priv") { self.private.extend(first..self.count as u32); }
+            let result = result.and_then(|()| self.mark_spec(ast, root));
+            self.scope.truncate(start);
+            expansion.undo(ast);
+            result.map_err(|e| self.blame(ast, e).at(ast[root].span))?;
+            self.derivations.append(first, &mut published);
+        }
+        Ok(())
+    }
+
+    /// Elaborate a declaration, in the usual way and then in others.
+    pub(crate) fn elaborated(&mut self, ast: &s::Ast<'_>, root: s::DeclId, accept: &mut impl FnMut(Checked), scratch: &mut Scratch) -> Result<()> {
+        let started = if let Err(e) = self.fresh_parts(ast, root) { Err(e) } else if self.begins_with_tactics(ast, root) { Err(hooks::SYNC.into()) } else { self.item(ast, root, accept, scratch) };
+        let result = started
+            .or_else(|e| self.retry_tactics(ast, root, accept, scratch, e))
+            .or_else(|e| if self.cant_read(&e) { Err(e) } else { self.retry_forward(ast, root, accept, scratch, e) })
+            .or_else(|e| if self.cant_read(&e) { Err(e) } else { self.retry_certain(ast, root, accept, scratch, e) })
+            .or_else(|e| if self.cant_read(&e) { Err(e) } else { self.retry_kept(ast, root, accept, scratch, e) })
+            .or_else(|e| self.explain(ast, root, accept, scratch, e));
+        self.forget_kept();
+        result
+    }
+
+    /// What `read` says about the loops that it could have made better code for, and why it didn't.
+    pub fn remarks(&self) -> Vec<String> { self.remarks.borrow().clone() }
+
+    /// Whether `read` refused the function that it is about. The other ways only differ in how the
+    /// declaration here is elaborated, so they must not lead to other code.
+    pub(crate) fn cant_read(&self, e: &Error) -> bool { self.blamed.borrow().as_ref().is_some_and(|b| b.message == e.message) }
+
+    /// Arguments are checked from left to right, and what is expected of a
+    /// call comes last. If that leaves a hole or meets a type that isn't known
+    /// yet, start with what is expected instead.
+    ///
+    /// Several threads can check a module, and all but one take a theorem as it is
+    /// stated. So whatever can be stated gets this second try, with a proof or without.
+    #[cold]
+    pub(crate) fn retry_forward(
+        &mut self, ast: &s::Ast<'_>, root: s::DeclId,
+        accept: &mut impl FnMut(Checked), scratch: &mut Scratch, original: Box<Error>,
+    ) -> Result<()> {
+        if self.forward.get() || original.is_lost() || !original.stating && !matches!(ast[root].kind.item, Item::Theorem(..) | Item::Fn(..)) { return Err(original) }
+        (*self.forward.get_mut(), self.restate) = (true, original.stating);
+        let result = self.item(ast, root, accept, scratch)
+            .or_else(|e| self.retry_tactics(ast, root, accept, scratch, e));
+        (*self.forward.get_mut(), self.restate) = (false, false);
+        result.map_err(|_| original)
+    }
+
+    /// `f(?a)` can equal `f(b)` for other values of `?a` than `b`. If a proof
+    /// fails after `b` was chosen, try again without such choices.
+    #[cold]
+    pub(crate) fn retry_certain(
+        &mut self, ast: &s::Ast<'_>, root: s::DeclId,
+        accept: &mut impl FnMut(Checked), scratch: &mut Scratch, original: Box<Error>,
+    ) -> Result<()> {
+        if !self.presumed.get() || matches!(ast[root].kind.item, Item::Namespace(..))
+            || original.resource && original.message == LONG_CERTIFICATE { return Err(original) }
+        (*self.certain.get_mut(), self.restate) = (true, original.stating);
+        let result = self.item(ast, root, accept, scratch)
+            .or_else(|e| self.retry_tactics(ast, root, accept, scratch, e));
+        (*self.certain.get_mut(), self.restate) = (false, false);
+        // If a hole has no other answer than the guess that the kernel refused,
+        // the hole is what to look at.
+        result.map_err(|again| if original.message == REJECTED && again.is_hole() { again } else { original })
+    }
+
+    /// The kernel rejects a whole declaration. Elaborate it again, comparing
+    /// every type here, to report the expression at fault.
+    #[cold]
+    pub(crate) fn explain(
+        &mut self, ast: &s::Ast<'_>, root: s::DeclId,
+        accept: &mut impl FnMut(Checked), scratch: &mut Scratch, rejected: Box<Error>,
+    ) -> Result<()> {
+        // Nothing asks the kernel about a declaration with a hole, so something
+        // else in it can be wrong too.
+        let hole = self.holes.is_some() && rejected.is_from_hole();
+        if !hole && (rejected.message != REJECTED || rejected.resource) || !self.tells_all() {
+            return Err(rejected);
+        }
+        self.explaining = true;
+        let again = self.item(ast, root, accept, scratch)
+            .or_else(|e| self.retry_tactics(ast, root, accept, scratch, e));
+        self.explaining = false;
+        if hole { return again.map_err(|found| if found.is_from_hole() || found.message == kept::AGAIN { rejected } else { found }) }
+        again.map_err(|found| match found.shown {
+            Some(_) => Box::new(Error { message: rejected.message, ..*found }),
+            None => rejected,
+        })
+    }
+
+    /// Elaborate what a declaration states. Another try is for its proof, so the
+    /// statement is read as it was the first time, unless that is what failed.
+    /// It could be written differently otherwise, depending on the proof, and
+    /// whoever takes the theorem as stated knows nothing of that.
+    pub(crate) fn stating<T>(&self, read: impl FnOnce() -> Result<T>) -> Result<T> {
+        let ways = [&self.forward, &self.certain];
+        let set = ways.map(|way| way.replace(self.restate && way.get()));
+        let result = read();
+        for (way, set) in ways.into_iter().zip(set) { way.set(set); }
+        result.map_err(|e| Box::new(Error { stating: true, ..*e }))
+    }
+
+    /// Whether a `?` was found in this declaration.
+    pub(crate) fn has_holes(&self) -> bool { self.holes.as_ref().is_some_and(|found| !found.borrow().is_empty()) }
+
+    pub(crate) fn item_once(
+        &mut self, ast: &s::Ast<'_>, root: s::DeclId,
+        accept: &mut impl FnMut(Checked), scratch: &mut Scratch,
+    ) -> Result<()> {
+        let warnings = self.warnings.get_mut().len();
+        let result = if !trace::watched() {
+            self.item_now(ast, root, accept, scratch)
+        } else {
+            let _whole = trace::span("the whole declaration", None, String::new);
+            let result = self.item_now(ast, root, accept, scratch);
+            if let Err(e) = &result { trace::annotate(e.message.to_string(), 0, trace::Outcome::Failed, 0) }
+            result
+        };
+        if result.is_err() { self.warnings.get_mut().truncate(warnings); }
+        result
+    }
+    pub(crate) fn item_now(
+        &mut self, ast: &s::Ast<'_>, root: s::DeclId,
+        accept: &mut impl FnMut(Checked), scratch: &mut Scratch,
+    ) -> Result<()> {
+        let item = &ast[root].kind.item;
+        match item {
+            Item::Axiom(..) if let Some(request) = derive_wire::request(ast, root)? => {
+                return self.generate(ast, request, accept, scratch).map_err(|e| e.at(ast[root].span))
+            }
+            Item::Register(table, path) => return self.register_entry(ast, root, *table, path),
+            Item::LinkedDesignation(op, path) => return self.link(ast, root, *op, path),
+            _ => {}
+        }
+        let Scratch { arena, ctx, memo, children } = scratch;
+        arena.reset();
+        ctx.clear();
+        memo.clear();
+        children.clear();
+        if matches!(
+            item,
+            Item::Mutual(_) | Item::Inductive(..) | Item::Struct(..) | Item::Coinductive(..)
+        ) {
+            if let Item::Mutual(ids) = item && ast.is_recursion(root) { return self.together(ast, ids, accept, scratch) }
+            ensure(!ast[root].kind.instance, "instance block")?;
+            let cp = self.db.get_mut().checkpoint();
+            if let Some(members) = ast.arguments_of(root) {
+                return self.arguments(ast, root, members, accept, scratch).inspect_err(|_| {
+                    self.db.get_mut().rewind(cp).expect("unpublished block");
+                })
+            }
+            let block = self.block(ast, item, arena, ctx, accept).inspect_err(|_| {
+                self.db.get_mut().rewind(cp).expect("unpublished block");
+            })?;
+            accept(block);
+            return Ok(());
+        }
+        // An axiom with a measure is a theorem whose proof was left out.
+        if !matches!(item, Item::Axiom(..)) && let Some(measure) = decreases::measure_for(ast, root) {
+            return match item {
+                Item::Fn(h, t, b) | Item::Theorem(h, t, b) => {
+                    self.decreases_fn(ast, root, h, *t, *b, measure, accept, scratch)
+                }
+                _ => Err(Box::<Error>::from("only a function or a theorem can have `decreases`").at(ast[measure].span)),
+            };
+        }
+        let (h, t, b) = match item {
+            Item::Fn(h, t, b) | Item::Theorem(h, t, b) => (h, *t, Some(*b)),
+            Item::Axiom(h, t) => (h, *t, None),
+            _ => return Err("unsupported declaration".into()),
+        };
+        let anonymous = ast[root].kind.instance && ast[h.name.kind] == "instance"
+            && ast.syntax.iter().any(|s| matches!(s, s::Surface::Instance(id) if *id == root));
+        let name = if anonymous && let Some(target) = self.generating { format!("{}::show", self.global_name(target)).into() }
+            else if anonymous { format!("$instance{}", self.len()).into() }
+            else { self.qualified(ast[h.name.kind]) };
+        if self.written.get_mut().is_none() { self.fresh(&name).map_err(|e| e.at(h.name.span))?; }
+        arena.levels.bind(ast, &[h])?;
+        let mut el = Elab::new(ast, self, arena, ctx, children);
+        el.naming = (!anonymous).then_some((h.name.kind, "declaration"));
+        let instance = ast[root].kind.instance;
+        let function = matches!(item, Item::Fn(..));
+        let module = el.module;
+        let defaults = module.stating(|| el.header(h, function && !instance))?;
+        let (ty, body, lends, key, mut found) = el.run_and_harvest(|el| {
+            let lends = if function { Lends::of(ast, &h.params, t) } else { None };
+            let ty = module.stating(|| {
+                let mut ty = if function { el.ty(t, 0)?.0 } else { el.claimed(t, &h.params)? };
+                if let Some(lends) = &lends {
+                    ty = el.returned(ty, lends.answers(), &el.lent_params(&h.params))?;
+                    el.own = Some((h.name.kind, lends.clone()));
+                }
+                if !function { el.settle_statement()?; }
+                if !el.unfilled.is_empty() { el.fill_statement()?; }
+                el.a.finish_statement(module)?;
+                Ok(ty)
+            })?;
+            if let Some((_, what)) = &mut el.naming { *what = if function { "function" } else { "theorem" }; }
+            if el.module.record_info { el.note_header(h, ty); }
+            el.proving = matches!(item, Item::Theorem(..));
+            // Only a direct match body can use its minors as the
+            // function's recursive results. Nested computations cannot.
+            let plan = el.module.plan;
+            if let Some(body) = b {
+                let tail = strip_wrappers(ast, body);
+                el.recursive_defaults = &defaults;
+                el.function = match ast[tail].kind {
+                    _ if plan.is_some() => Some((h, body)),
+                    X::Match(scrutinee, ..) => Some((h, scrutinee)),
+                    _ => None,
+                };
+            }
+            let whole = |el: &mut Elab<'_, '_>, i| match plan {
+                Some(recursion::Plan::Cases(p)) => el.by_cases(p, i, ty),
+                None => el.check_body(i, ty, &h.params, lends.as_ref()),
+            };
+            // An import can come without its body.
+            let mut body = if anonymous && let Some(i) = b {
+                let X::Call(_, fields) = &ast[i].kind else { return Err("instance fields".into()) };
+                Some(el.dictionary(ty, fields)?)
+            } else if let Some(i) = b && !function && let Some(x) = el.changing_proof(i, ty, &h.params)? {
+                Some(x)
+            } else if let Some(i) = b {
+                Some(match el.undoing(|r| r.as_ref().is_err_and(|e| e.message == NOT_A_PART), |el| whole(el, i))? {
+                    Ok(x) => x,
+                    Err(e) if e.message == NOT_A_PART => {
+                        el.deep = true;
+                        el.recursive_parent = None;
+                        whole(el, i)?
+                    }
+                    Err(e) => return Err(e),
+                })
+            } else { None };
+            let resolved = el.resolve();
+            let holes = !el.passed.is_empty();
+            el.describe_passed();
+            resolved?;
+            el.settle_kept(holes)?;
+            el.all_filled()?;
+            el.link_universes()?;
+            if let (Some(parent), Some(term)) = (el.recursive_parent, body) {
+                let term = el.a.zonk(term)?;
+                body = Some(el.a.close_recursive_fold(el.module, term, parent)?);
+            }
+            let key = if instance {
+                ensure(
+                    h.params.iter().all(|p| p.kind.mode != Mode::Explicit),
+                    "explicit instance argument",
+                )?;
+                let t = el.a.zonk(ty)?;
+                Some(el.a.key(el.module, t)?)
+            } else {
+                None
+            };
+            el.a.settle_links(el.module)?;
+            let found = std::mem::take(&mut el.loops);
+            Ok((ty, body, lends, key, found))
+        })?;
+        let univ_params = arena.levels.generalize()?;
+        if matches!(item, Item::Theorem(..)) { arena.settle_proof(ty)?; }
+        arena.finish()?;
+        let mut named = match (item, b) {
+            (Item::Fn(..), Some(b)) if !instance => self.named_loops(ast, h, &name, b, &mut found, arena)?,
+            _ => vec![],
+        };
+        if let Some(mut written) = self.written.take() {
+            let loops: Vec<_> = named.iter().filter_map(|l| Some((l.found.term, self.names.get(&l.name)?, ast[l.found.stmt].span))).collect();
+            let end = written.finish(self, ast, arena, &loops);
+            *self.written.get_mut() = Some(written);
+            return Err(end)
+        }
+        let ty = arena.zonk(ty)?;
+        let mut body = body.map(|x| arena.zonk(x)).transpose()?;
+        if !named.is_empty() {
+            let same = &mut loops::Settled::default();
+            for loops::Named { found, .. } in &mut named {
+                for x in [&mut found.term, &mut found.ty, &mut found.equation.0, &mut found.equation.1] { *x = arena.settled(*x, same, 0)? }
+            }
+            body = body.map(|x| arena.settled(x, same, 0)).transpose()?;
+        }
+        self.settled()?;
+        let cp = self.db.get_mut().checkpoint();
+        let exporting = trace::phase("export");
+        let inputs = (|| {
+            let loops = self.export_loops(&named, arena, memo, univ_params)?;
+            let defaults = self.export_defaults(ast, h, arena, defaults.clone(), memo, univ_params)?;
+            let mut export = |x| arena.export(self, x, memo, 0);
+            let mut ty = export(ty)?;
+            let mut body = body.map(export).transpose()?;
+            // Export each domain independently of the depth of the telescope.
+            for &(_, dom) in ctx.iter().rev() {
+                let dom = arena.zonk(dom)?;
+                let dom = arena.export(self, dom, memo, 0)?;
+                ty = self.db.get_mut().make(k1_arena::Tag::Pi, &[dom, ty])?;
+                if let Some(x) = body {
+                    body = Some(self.db.get_mut().make(k1_arena::Tag::Lam, &[dom, x])?);
+                }
+            }
+            Ok((ty, body, defaults, loops))
+        })();
+        let (ty, body, defaults, loops) = match if self.has_holes() { Err(HAS_HOLE.into()) } else { inputs } {
+            Ok(pair) => pair,
+            Err(e) => {
+                self.db.get_mut().rewind(cp).expect("unpublished inputs");
+                return Err(e);
+            }
+        };
+        let decl = match body {
+            Some(b) if matches!(item, Item::Fn(..)) => Decl::Def(ty, b),
+            Some(b) => Decl::Theorem(ty, b),
+            None => Decl::Axiom(ty),
+        };
+        let checked = Checked::Term(CheckedTerm { decl, univ_params });
+        drop(exporting);
+        let checking = trace::phase_of(trace::KERNEL, "declarations");
+        let id = if !loops.is_empty() || self.tactics.as_ref().is_some_and(|s| !s.pending.is_empty()) {
+            self.publish(univ_params, &loops, &checked, arena.fuel, accept)
+                .map(|range| range.start)
+                .inspect_err(|e| if self.db.get_mut().rewind(cp).is_err() { panic!("the copy had no error, but here part of the batch is in: {e:?}") })
+        } else {
+            self.db.get_mut().add_checked(cp, univ_params, decl, arena.fuel)
+        };
+        drop(checking);
+        self.count_opened("declarations");
+        let id = id.map_err(|e| {
+                let msg = if e == k::Error::Depth {
+                    "K1 depth limit exceeded checking declaration"
+                } else if e == k::Error::Fuel && arena.fuel == CERTIFICATE_GAS {
+                    LONG_CERTIFICATE
+                } else { REJECTED };
+                Error::kernel(e, msg).at(b.map_or(ast[t].span, |i| ast[i].span))
+            })?;
+        if univ_params != 0 {
+            self.arities.insert(id, univ_params);
+        }
+        self.count = id as usize + 1;
+        self.register_loops(id, univ_params, named);
+        if matches!(item, Item::Theorem(..)) {
+            self.grind.publish(self.db.get_mut(), id, ty);
+        }
+        if let Decl::Def(_, body) = decl { self.unfolds(id, body); }
+        // An axiom can be a theorem that another thread proves, so it has what a theorem has.
+        let modes = decreases::modes(ast, h);
+        if let Some(key) = key {
+            self.add_instance(key, id, modes.iter().map(|p|p.mode).collect());
+        }
+        self.register(&name, id, modes);
+        self.declare_notation(ast, h, id)?;
+        if !defaults.is_empty() { self.defaults.insert(id, defaults); }
+        if let Some(lends) = lends { self.lends.insert(id, lends); }
+        if function { self.called.insert(id, Called::of(ast, h)); }
+        accept(checked);
+        Ok(())
+    }
+
+    /// The body that a definition unfolds to.
+    pub(crate) fn unfolds(&mut self, id: u32, body: k1_arena::ExprId) {
+        let i = id as usize;
+        if self.definitions.len() <= i { self.definitions.resize(i + 1, None); }
+        self.definitions[i] = Some(body);
+    }
+
+    pub(crate) fn add_instance(&mut self, key: Vec<instance::Head>, id: u32, modes: Vec<Mode>) {
+        let heads = key.iter().map(|&h| self.head_name(h)).collect::<Vec<_>>();
+        let (priority, specificity) = self.instances.insert(key, id, modes);
+        self.delta.instances.push(registry::InstanceRow {
+            class_sym: heads[0].clone(), heads: heads[1..].to_vec(), decl_id: id, priority, specificity,
+        });
+    }
+}
+
