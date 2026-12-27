@@ -8,8 +8,8 @@ import x86::Std::BitVec;
 import x86::Std::Int;
 import x86::Std::List;
 import x86::Std::Nat;
-import x86::Init::Basic::{ List::foldr, List::map };
-import x86::Std::List::{ List::filter, List::foldl };
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::filter };
 
 // An `n`-bit word. The model uses the functions below, negation, literals such as `5 # 64`, and
 // `+ - * / % &&& ||| ^^^ ~~~ <<< >>> ++ == !=`.
@@ -63,14 +63,14 @@ namespace Bits {
     fn setBit({ n: ℕ }, x: Bits(n), i: ℕ, b: Bool) → Bits(n) { x.splice(i, ofBool(1, b)) }
 
     // The word with the listed bits, and zero elsewhere.
-    fn ofFlags(n: ℕ, bits: List<ℕ × Bool>) → Bits(n) { List::foldl(λ x p => setBit(x, p.fst, p.snd), bv(0, n), bits) }
+    fn ofFlags(n: ℕ, bits: List<ℕ × Bool>) → Bits(n) { List::foldl(bits, λ x p => setBit(x, p.fst, p.snd), bv(0, n)) }
 
     // Element `i` of `x`, seen as a vector of `w`-bit elements.
     fn lane({ n: ℕ }, x: Bits(n), w, i: ℕ) → Bits(w) { x.slice(w * i, w) }
 
     // The word whose `w`-bit elements are `xs`, lowest first.
     fn ofList(n: ℕ, { w: ℕ }, xs: List<Bits(w)>) → Bits(n) {
-        ofNat(n, List::foldr(λ x v => x.toNat() + (pow(2, w) * v), 0, xs))
+        ofNat(n, List::foldr(xs, λ x v => x.toNat() + (pow(2, w) * v), 0))
     }
 
     fn ofLanes(n, w: ℕ, f: ℕ → Bits(w)) → Bits(n) { ofList(n, List::map(f, List::range(n / w))) }

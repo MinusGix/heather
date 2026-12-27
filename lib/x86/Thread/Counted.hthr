@@ -6,7 +6,6 @@ import std::world::linux::{ Answer::Less, Send, TakesPart, Took };
 import x86::Base::Bits;
 import x86::Std::BitVec;
 import x86::Std::List;
-import std::data::list::list::{ List::take };
 
 // So `Takes` holds here by definition, whatever the answers are.
 struct Counted<F> {

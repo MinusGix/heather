@@ -7,6 +7,7 @@ import std::core::condition;
 import std::core::option;
 import std::core::pair;
 import std::data::list::list;
+import std::data::list::pointwise;
 import std::num::nat;
 
 // A test for equality. Upstream also asks for a proof that it is right.
@@ -82,13 +83,6 @@ namespace List {
         match xs {
             [] => [],
             [x, ..rest] => [f(x), ..map(f, rest)],
-        }
-    }
-
-    fn foldr<A, B>(f: A → B → B, b: B, xs: List<A>) → B {
-        match xs {
-            [] => b,
-            [x, ..rest] => f(x, foldr(f, b, rest)),
         }
     }
 

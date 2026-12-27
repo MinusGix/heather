@@ -19,8 +19,8 @@ import x86::Thread::Quads;
 import x86::Thread::Tree;
 import x86::Thread::VecRecipe;
 import x86::Thread::WideMemory;
-import std::data::list::pointwise::{ List::foldl };
-import x86::Init::Basic::{ List::foldr, List::map };
+import std::data::list::pointwise;
+import x86::Init::Basic::{ List::map };
 
 namespace BigEndian {
     // Something that a computation can find out for each number below `n`.
@@ -90,8 +90,8 @@ namespace BigEndian {
 
     theorem step(acc: ℕ, x: Byte): place(x, acc) = mul(acc, 256) + BitVec::toNat(x) { either_way(acc, x.toNat()) }
 
-    theorem value_turned(xs, ys: List<Byte>, acc: ℕ, h: List::foldr(place, 0, ys) = acc):
-        xs.foldl(λ acc b => mul(acc, 256) + BitVec::toNat(b), acc) = List::foldr(place, 0, turned(xs, ys))
+    theorem value_turned(xs, ys: List<Byte>, acc: ℕ, h: List::foldr(ys, place, 0) = acc):
+        xs.foldl(λ acc b => mul(acc, 256) + BitVec::toNat(b), acc) = List::foldr(turned(xs, ys), place, 0)
     {
         match xs generalizing (ys, acc, h) {
             [] => h,

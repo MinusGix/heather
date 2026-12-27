@@ -17,7 +17,7 @@ import x86::Std::List;
 import x86::Std::Nat;
 import x86::Std::Option;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::filter, List::foldl, List::take };
+import x86::Std::List::{ List::filter };
 
 // `π` names the processors. Lean's compiled tables need some hash of agents.
 inductive Agent<π> {
@@ -252,7 +252,7 @@ namespace Memory {
 
     // Memory as agent `i` sees it, through its own buffer.
     fn view<π>(m: Memory<π>, i: Agent<π>) → Contents {
-        Table::ofFn(λ a => List::foldl(Address::byteAfter(a), m.contents.get(a), m.pending(i)))
+        Table::ofFn(λ a => List::foldl(m.pending(i), Address::byteAfter(a), m.contents.get(a)))
     }
 
     fn overwrite<π>(m: Memory<π>, bytes: Bytes) → Memory<π> { m with { contents = m.contents.write(bytes) } }
@@ -322,7 +322,7 @@ namespace Memory {
     // Memory through the buffered stores that fetches are sure to see.
     fn codeView<π>(m: Memory<π>, i: Agent<π>) → Contents {
         let stores := List::map(BufferEntry::bytes, List::filter(BufferEntry::snooped, m.buffer.get(i)));
-        Table::ofFn(λ a => List::foldl(Address::byteAfter(a), m.contents.get(a), stores))
+        Table::ofFn(λ a => List::foldl(stores, Address::byteAfter(a), m.contents.get(a)))
     }
 
     // A non-temporal store to `loc` is still buffered.
@@ -392,7 +392,7 @@ namespace Memory {
         fetch(loc: Loc): Serve(p, m, i, MemEvent::fetch(loc, m.fetched(i, loc)), m.afterFetch(i, [], m.prefetched.get(i))),
         // Fetch from a copy that is not `rewritten`. It is dropped, as are older copies that are
         // neither `rewritten` nor `missed`.
-        fetchEarly(newer: List<Prefetched>, x: Prefetched, older: List<Prefetched>, bytes: Bytes, held: m.prefetched.get(i) = newer ++ [x, ..older], fresh: x.rewritten = false, first: bytes = List::take(bytes.length(), x.bytes())): Serve(p, m, i, MemEvent::fetch(bytes.loc(), Some(List::map(λ y => y.snd, bytes))), m.afterFetch(i, newer, older)),
+        fetchEarly(newer: List<Prefetched>, x: Prefetched, older: List<Prefetched>, bytes: Bytes, held: m.prefetched.get(i) = newer ++ [x, ..older], fresh: x.rewritten = false, first: bytes = List::take(x.bytes(), bytes.length())): Serve(p, m, i, MemEvent::fetch(bytes.loc(), Some(List::map(λ y => y.snd, bytes))), m.afterFetch(i, newer, older)),
         // As `fetch`, but no copy is dropped.
         fetchKeeping(loc: Loc, allowed: p.allows(Choice::patchUndefined)): Serve(p, m, i, MemEvent::fetch(loc, m.fetched(i, loc)), m),
         // Fail on a stale copy that the agent has not rewritten.

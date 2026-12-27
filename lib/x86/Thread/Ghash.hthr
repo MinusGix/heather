@@ -34,7 +34,7 @@ import x86::Thread::VecRecipe;
 import x86::Thread::View::{ View };
 import x86::Thread::WideMemory;
 import x86::Thread::Words;
-import std::data::list::pointwise::{ List::foldl };
+import std::data::list::pointwise;
 
 namespace Ghash {
     // Two vectors are the same if their four words are.

@@ -52,7 +52,6 @@ import x86::Virt::Svm::Exit;
 import x86::Virt::Svm::Slot;
 import x86::Virt::Svm::Space;
 import x86::Virt::Svm::Swap;
-import x86::Std::List::{ List::take };
 
 namespace SvmGuest {
     // Save the guest, with an event on its way.
@@ -89,7 +88,7 @@ namespace SvmGuest {
                     inr(pageFault(_)) => Sem::pure([]),
                     inr(unmodelled) => {
                         let noise <- Sem::anyBits(120);
-                        Sem::pure(List::take((<- Sem::anyUpTo(left + 1)), noise.toBytes()))
+                        Sem::pure(List::take(noise.toBytes(), (<- Sem::anyUpTo(left + 1))))
                     },
                     inr(ok(a)) =>
                         { Sem::pure([(<- Access::load(8, [a])), ..(<- codeBytes(strict, offset + bv(1, 64), left))]) },

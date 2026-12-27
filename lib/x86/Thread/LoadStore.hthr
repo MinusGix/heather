@@ -29,7 +29,6 @@ import x86::Thread::Pieces;
 import x86::Thread::Quiet;
 import x86::Thread::Tree;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::foldl };
 
 theorem each_span(P: Linear → Sort, la: Linear, n: ℕ, h: (j: ℕ) → Lt(j, n) → P(la + bv(j, 64))): Each(P, la.span(n)) {
     match n {
@@ -100,7 +99,7 @@ namespace Stored {
     // Each byte of the list `s` is the byte that `want` has at its address.
     fn Agrees(want: Bytewise, s: Stored) → Sort { Each(λ (x: Linear × Byte) => x.snd = want(x.fst), s) }
 
-    fn put(a: Linear, b: Byte, s: Stored) → Byte { List::foldl(λ b x => if beq(a, x.fst) { x.snd } else { b }, b, s) }
+    fn put(a: Linear, b: Byte, s: Stored) → Byte { List::foldl(s, λ b x => if beq(a, x.fst) { x.snd } else { b }, b) }
 
     theorem put_same(
         want: Bytewise, s: Stored, b: Byte, a: Linear,
@@ -209,7 +208,7 @@ namespace Prog {
                 let s := cover.each(p, i);
                 (Linear::span(la + bv(p.offset, 64), p.loc.length()), ((s.loc, each_span(λ (a: Linear) => own.Readable(a) × see.sure(a), _, _, λ j l => eq_subst_r(λ (a: Linear) => own.Readable(a) × see.sure(a), Linear::plus_plus(la, p.offset, j), may(p.offset + j, piece_below(p.offset, j, _, n, l, s.fits))))), Refl()))
             }),
-            λ xs hxs => map_eq(λ (xs: List<Bits(w)>) => List::foldl(λ a b => a | b, bv(0, w), xs), _, _, hxs).trans(Bytewise::parts_whole(see.mem, w, n, la, wide, ps, cover)),
+            λ xs hxs => map_eq(λ (xs: List<Bits(w)>) => List::foldl(xs, λ a b => a | b, bv(0, w)), _, _, hxs).trans(Bytewise::parts_whole(see.mem, w, n, la, wide, ps, cover)),
         ))
     }
 

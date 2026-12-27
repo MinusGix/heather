@@ -27,7 +27,6 @@ import x86::Virt::Common;
 import x86::Virt::ControlMemory;
 import x86::Virt::Rights;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::foldl };
 
 namespace Vmcb {
     fn injected(v: Vmcb) → EventWord { v.word(Vmcb::eventInj) }
@@ -44,7 +43,7 @@ namespace Vmcb {
     }
 
     fn fill(v: Vmcb, xs: List<Slot>) → Vmcb {
-        List::foldl(λ w x => w.splice(8 * x.offset, Bits::zext(8 * x.bytes, x.value)), v, xs)
+        List::foldl(xs, λ w x => w.splice(8 * x.offset, Bits::zext(8 * x.bytes, x.value)), v)
     }
 
     fn storeSlots(a: PAddr, xs: List<Slot>) → Sem(Unit) {

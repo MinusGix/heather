@@ -136,7 +136,7 @@ namespace Native {
         second: List<BitVec(8)>,
         second_long: second.len() = r.second(),
         kept: r.keeps_address() → Arguments::word(second, 0) = from,
-        blank: std::data::list::list::List::drop(second, r.address_size()) = List::replicate(r.blank_size(), 0),
+        blank: List::drop(second, r.address_size()) = List::replicate(r.blank_size(), 0),
     }
 
     // It gives back what it was lent. Before that comes the exit status, if it says one.

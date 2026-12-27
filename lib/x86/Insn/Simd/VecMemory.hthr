@@ -33,7 +33,7 @@ import x86::Std::Sum;
 import x86::Syntax::Operand;
 import x86::Syntax::VecShape;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::drop, List::filter, List::foldl, List::take };
+import x86::Std::List::{ List::filter };
 
 namespace VecMemory {
     fn readMask(k: KReg) → Sem(Bits(64)) { Sem::pure((<- Sem::regs).mask.get(k)) }
@@ -83,7 +83,7 @@ namespace VecMemory {
     fn probeAnyByte(lane: Size, a: Address, kind: AccessKind, lanes: List<ℕ>) → Sem(Unit) {
         Sem::whenShown(Choice::maskedFaultAnywhere, {
             let bytes := List::flatMap(λ i => List::range'(i * lane.bytes(), lane.bytes()), lanes);
-            lanePiece(Size::b8, a, kind, (<- Sem::anyOf(bytes.headD(0), List::drop(1, bytes)))).void()
+            lanePiece(Size::b8, a, kind, (<- Sem::anyOf(bytes.headD(0), List::drop(bytes, 1)))).void()
         })
     }
 
@@ -104,7 +104,7 @@ namespace VecMemory {
 
     // The two end bytes of the given lanes.
     fn laneEnds(lane: Size, lanes: List<ℕ>) → List<ℕ> {
-        List::map(λ x => x * lane.bytes(), List::take(1, lanes)) ++ List::map(λ i => ((i + 1) * lane.bytes()) - 1, List::take(1, lanes.reverse()))
+        List::map(λ x => x * lane.bytes(), List::take(lanes, 1)) ++ List::map(λ i => ((i + 1) * lane.bytes()) - 1, List::take(lanes.reverse(), 1))
     }
 
     // Check the first and last byte of the lanes against the segment. One past the end of the address
@@ -133,7 +133,7 @@ namespace VecMemory {
         <- checkLaneRange(lane, a, AccessKind::read, lanes);
         if (<- Sem::showsIf(Choice::accessesReorder, blt(1, lanes.length()))) {
             let values <- Sem::mapM(λ i => loadChecked(n, lane, a, [i]), (<- Sem::lift(Prog::shuffle(Choice::maskedFaultAnywhere, lanes))));
-            Sem::pure(List::foldl(λ a' b => a' | b, bv(0, n), values))
+            Sem::pure(List::foldl(values, λ a' b => a' | b, bv(0, n)))
         } else {
             loadChecked(n, lane, a, lanes)
         }

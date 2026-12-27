@@ -39,7 +39,6 @@ import self::frame;
 import self::landed;
 import self::shows;
 import self::offsets;
-import std::data::list::list::{ List::drop };
 
 namespace Native {
     // ## Bytes as words

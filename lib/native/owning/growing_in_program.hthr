@@ -6,7 +6,6 @@ import self::parts_in_memory;
 import self::fixed_in_program;
 import std::data::bitvec::width::{ ByWidth, WidthMap };
 import std::data::list::mem;
-import std::data::list::mem::{ List::all };
 
 namespace Native::Owning::InHeap {
     // Each after those that it calls.

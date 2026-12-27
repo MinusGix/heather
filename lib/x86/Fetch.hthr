@@ -28,7 +28,6 @@ import x86::Std::List;
 import x86::Std::Nat;
 import x86::Syntax::Instr;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::drop, List::foldl };
 
 namespace Fetch {
     // Move RIP past the next byte. The answer has it, and the bytes fetched so far from its aligned 8
@@ -40,7 +39,7 @@ namespace Fetch {
         let bytes <- Access::fetchCode([a, ..block.loc()]);
         <- Sem::modifyRegs(λ r => r with { rip = r.rip + bv(1, 64) });
         let b := bytes.headD(bv(0, 8));
-        Sem::pure(if beq(List::drop(1, bytes), List::map(λ x => x.snd, block)) { Some((b, [(a, b), ..block])) } else { None })
+        Sem::pure(if beq(List::drop(bytes, 1), List::map(λ x => x.snd, block)) { Some((b, [(a, b), ..block])) } else { None })
     }
 
     // #UD, after the fault for a missing ENDBR. #NM has the same priority. SDM 3A 7.9, Intel erratum
@@ -138,7 +137,7 @@ namespace Fetch {
             rejectAny(seen)
         } else {
             let asBound <- Sem::showsIf(Choice::evexReadAsBound, ! CpuModel::has(d.cpu, Feature::avx512f));
-            rejectAfter(seen, List::foldl(Parser::step, Extent::invalidLength(d, asBound), seen))
+            rejectAfter(seen, List::foldl(seen, Parser::step, Extent::invalidLength(d, asBound)))
         }
     }
 

@@ -11,7 +11,6 @@ import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::foldl };
 
 inductive FloatException {
     invalid,
@@ -56,11 +55,11 @@ namespace FloatExceptions {
     }
 
     fn ofBits(x: Bits(6)) → FloatExceptions {
-        List::foldl(λ s p => s.set(p.fst, x.bit(p.snd)), Table::const_(false), FloatException::positions)
+        List::foldl(FloatException::positions, λ s p => s.set(p.fst, x.bit(p.snd)), Table::const_(false))
     }
 
     fn adding(s: FloatExceptions, es: List<FloatException>) → FloatExceptions {
-        List::foldl(λ t e => t.set(e, true), s, es)
+        List::foldl(es, λ t e => t.set(e, true), s)
     }
 }
 

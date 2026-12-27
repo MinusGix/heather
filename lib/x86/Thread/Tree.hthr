@@ -24,7 +24,6 @@ import x86::Config::Feature;
 import x86::Thread::Features;
 import std::num;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::foldl };
 
 fn Linear → Sort { Bits(64) }
 
@@ -89,7 +88,7 @@ namespace Stored {
 
     // The memory after the store.
     fn after(s: Stored, m: Bytewise) → Bytewise {
-        λ a => List::foldl(λ b x => if beq(a, x.fst) { x.snd } else { b }, m(a), s)
+        λ a => List::foldl(s, λ b x => if beq(a, x.fst) { x.snd } else { b }, m(a))
     }
 }
 

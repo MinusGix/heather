@@ -43,7 +43,6 @@ import x86::Thread::InstrRecipe;
 import x86::Thread::VecRecipe;
 import x86::Thread::Tree;
 import x86::Thread::View;
-import x86::Std::List::{ List::foldl };
 
 inductive Need {
     // The thread may read, or write, the bytes from `la` on.
@@ -311,7 +310,7 @@ namespace Act {
 
     // ## Flags
 
-    fn undefined(own: Flags, xs: List<Flag>, f: Flags) → Flags { List::foldl(λ f x => f.set(own.get(x), x), f, xs) }
+    fn undefined(own: Flags, xs: List<Flag>, f: Flags) → Flags { List::foldl(xs, λ f x => f.set(own.get(x), x), f) }
 
     // The flags after a change, given the undefined ones.
     fn changed(own: Flags, c: FlagChange, f: Flags) → Flags {

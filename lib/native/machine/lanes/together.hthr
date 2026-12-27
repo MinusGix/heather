@@ -8,7 +8,7 @@ import std::data::list::loop::{ drop_all };
 import std::num::nat::{ mul };
 import self::each;
 import self::all;
-import std::data::list::list::{ List::drop };
+import std::data::list::list;
 
 namespace Native::Spread {
     // ## The upper half comes down

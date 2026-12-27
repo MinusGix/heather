@@ -18,7 +18,6 @@ import x86::Std::List;
 import x86::Std::Nat;
 import x86::Std::Option;
 import x86::Syntax::Operand;
-import x86::Init::Basic::{ List::foldr };
 import x86::Std::List::{ List::filter };
 
 namespace Slots {
@@ -495,7 +494,7 @@ namespace Slots {
     }
 
     theorem merge_join(xs: List<Operands>, a: Operands):
-        List::foldr(Operands::merge, a, xs) = Operands::join(xs).merge(a)
+        List::foldr(xs, Operands::merge, a) = Operands::join(xs).merge(a)
     {
         match xs {
             [] => by ground(blank_merge(a), Operands::join),

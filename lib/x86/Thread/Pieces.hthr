@@ -25,7 +25,6 @@ import x86::Thread::Machine::Lists;
 import x86::Thread::Quiet;
 import x86::Thread::Tree;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::foldl };
 
 namespace Linear {
     // The `n` addresses from `la` on.
@@ -287,7 +286,7 @@ namespace Bytewise {
         wide: w = 8 * n,
         ps: List<Piece>,
         h: Cover(place, la, n, ps),
-    ): List::foldl(λ a b => a | b, bv(0, w), List::map(m.part(w, la), ps)) = m.word(w, n, la) {
+    ): List::foldl(List::map(m.part(w, la), ps), λ a b => a | b, bv(0, w)) = m.word(w, n, la) {
         BitVec::ext_bit_at(w, _, m.word(w, n, la), λ i lt => {
             let c := in_byte(i);
             have fits: Lt(8 * c.byte + c.bit, w) := eq_subst_r(λ (i: ℕ) => Lt(i, w), c.is, lt);
@@ -295,7 +294,7 @@ namespace Bytewise {
                 byte_in(c.byte, c.bit, n, eq_subst_r(λ (x: ℕ) => Lt(8 * c.byte + c.bit, x), wide, fits));
             have whole: m.word(w, n, la).bit(8 * c.byte + c.bit) = m(la + bv(c.byte, 64)).bit(c.bit) :=
                 Bits::ofBytes_bit(w, List::map(m, la.span(n)), c.byte, c.bit, c.small, fits).trans(map_eq(λ (x: Byte) => x.bit(c.bit), _, _, Linear::span_get(m, bv(0, 8), la, n, c.byte, inside)));
-            have union: Bits::bit(List::foldl(λ a b => a | b, bv(0, w), List::map(m.part(w, la), ps)), 8 * c.byte + c.bit) = m(la + bv(c.byte, 64)).bit(c.bit) := Bits::union_bit(
+            have union: Bits::bit(List::foldl(List::map(m.part(w, la), ps), λ a b => a | b, bv(0, w)), 8 * c.byte + c.bit) = m(la + bv(c.byte, 64)).bit(c.bit) := Bits::union_bit(
                 8 * c.byte + c.bit,
                 m(la + bv(c.byte, 64)).bit(c.bit),
                 List::map(m.part(w, la), ps),
@@ -317,7 +316,7 @@ namespace Bytewise {
                     Inr((m.part(w, la, p), (member_map(m.part(w, la), p, ps, r.snd.fst), here')))
                 },
             );
-            eq_subst_r(λ (i: ℕ) => List::foldl(λ a b => a | b, bv(0, w), List::map(m.part(w, la), ps)).bit_at(i) = m.word(w, n, la).bit_at(i), c.is, Eq::trans(union, whole))
+            eq_subst_r(λ (i: ℕ) => List::foldl(List::map(m.part(w, la), ps), λ a b => a | b, bv(0, w)).bit_at(i) = m.word(w, n, la).bit_at(i), c.is, Eq::trans(union, whole))
         })
     }
 }

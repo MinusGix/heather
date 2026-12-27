@@ -27,7 +27,7 @@ import x86::Syntax::Operand;
 import x86::Syntax::Simd;
 import x86::Syntax::VecShape;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::drop, List::filter, List::take };
+import x86::Std::List::{ List::filter };
 
 namespace StrCompare {
     fn width(c: StrCompare) → ℕ { c.char.size().bits() }
@@ -58,8 +58,8 @@ namespace Aggregation {
             ranges(sign) => Option::any(λ x => StrCompare::inPairs(left).any(sign.between(x)), right.get_opt(i)),
             equalEach => beq(left.get_opt(i), right.get_opt(i)),
             equalOrdered => {
-                let visible := List::take(capacity - i, left);
-                beq(List::take(visible.length(), List::drop(i, right)), visible)
+                let visible := List::take(left, capacity - i);
+                beq(List::take(List::drop(right, i), visible.length()), visible)
             },
         }
     }
@@ -86,7 +86,7 @@ namespace StrLength {
         match z {
             implicit_ => Sem::pure(List::takeWhile(λ x => bne(x, bv(0, w)), chars)),
             explicit(size) =>
-                { Sem::pure(List::take((<- ReadWrite::readGpr(size.size(), lengthReg)).toInt().natAbs(), chars)) },
+                { Sem::pure(List::take(chars, (<- ReadWrite::readGpr(size.size(), lengthReg)).toInt().natAbs())) },
         }
     }
 

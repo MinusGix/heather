@@ -12,14 +12,13 @@ import x86::State::SvmState;
 import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
-import x86::Std::List::{ List::foldl };
 
 namespace Vmcb {
     fn word(v: Vmcb, offset: ℕ) → Bits(64) { v.slice(8 * offset, 64) }
 
     fn frame(v: Vmcb, offset: ℕ) → ℕ { v.word(offset).toNat() / Address::pageBytes }
 
-    fn setWords(v: Vmcb, xs: List<ℕ × Bits(64)>) → Vmcb { List::foldl(λ w x => w.splice(8 * x.fst, x.snd), v, xs) }
+    fn setWords(v: Vmcb, xs: List<ℕ × Bits(64)>) → Vmcb { List::foldl(xs, λ w x => w.splice(8 * x.fst, x.snd), v) }
 
     // The block starts with one bit for each exit code below A7H.
     fn intercepts(v: Vmcb, code: ℕ) → Bool { v.bit(code) }

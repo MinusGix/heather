@@ -14,7 +14,6 @@ import x86::Std::Int;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Std::Option;
-import x86::Init::Basic::{ List::foldr };
 
 namespace Series {
     // The number one, in fixed point.
@@ -26,7 +25,7 @@ namespace Series {
             let term := (x * rest * p(k)) / (unit * q(k));
             if negative { unit - term } else { unit + term }
         };
-        List::foldr(step, unit, List::range(128))
+        List::foldr(List::range(128), step, unit)
     }
 
     // `artanh z / z`, for `z = a / b` up to a third.

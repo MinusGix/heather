@@ -12,7 +12,6 @@ import x86::State::Segment;
 import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
-import x86::Std::List::{ List::foldl };
 
 namespace Segment {
     fn usable(s: Segment) → Bool {
@@ -38,7 +37,7 @@ namespace Virt {
 
     // Bits 40 to 55 of a descriptor, without the limit.
     fn rights(s: Segment) → Bits(16) {
-        List::foldl(λ x b => x.setBit(b.fst, b.snd), withoutLimit(s.spareBits), kindBits(s.kind)).splice(5, s.dpl)
+        List::foldl(kindBits(s.kind), λ x b => x.setBit(b.fst, b.snd), withoutLimit(s.spareBits)).splice(5, s.dpl)
     }
 
     fn segment(selector, base, limit: Bits(64), rights: Bits(16), usable: Bool) → Segment {

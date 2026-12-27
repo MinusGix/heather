@@ -47,7 +47,7 @@ import x86::Virt::Space;
 import x86::Virt::Svm::Slot;
 import x86::Virt::Svm::Swap;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::drop, List::filter };
+import x86::Std::List::{ List::filter };
 
 namespace SvmGuest {
     // INT1, INT3 and INTO count as exceptions.
@@ -90,7 +90,7 @@ namespace SvmGuest {
     // The count, the bytes, and unusually anything after them.
     fn codeSlots(bytes: List<Byte>) → Sem(List<Vmcb::Slot>) {
         let spare <- if (<- Sem::shows(Choice::svmReportsFree)) { Sem::pure((<- Sem::anyBits(120)).toBytes()) } else { Sem::pure([]) };
-        let all := [Bits::ofNat(8, bytes.length()), ..bytes] ++ List::drop(bytes.length(), spare);
+        let all := [Bits::ofNat(8, bytes.length()), ..bytes] ++ List::drop(spare, bytes.length());
         Sem::pure(List::map(λ x => Vmcb::Slot(offset = Vmcb::instructionBytes + x.snd, bytes = 1, value = Bits::zext(64, x.fst)), all.zipIdx()))
     }
 

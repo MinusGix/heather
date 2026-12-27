@@ -35,7 +35,6 @@ import x86::Std::Nat;
 import x86::Std::Sum;
 import x86::Syntax::Operand;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::foldl };
 
 namespace Area {
     // The list without some of the elements that are `optional`.
@@ -203,7 +202,7 @@ namespace XsaveField {
     fn load(a: Address, c: XsaveField) → Sem(RegUpdate) {
         let bytes := if beq(c.offset, XsaveOffsets::mxcsrStart) && beq(c.bytes, 8) { 4 } else { c.bytes };
         let values <- Sem::parAll(List::map(λ p => { Sem::pure((<- Area::loadPart(a, c.offset + p.fst, p.snd)) << (8 * p.fst)) }, (<- Area::valueParts(bytes))));
-        c.parse(List::foldl(λ a' b => a' | b, bv(0, 512), values))
+        c.parse(List::foldl(values, λ a' b => a' | b, bv(0, 512)))
     }
 }
 

@@ -34,27 +34,26 @@ import x86::Thread::Quiet;
 import x86::Thread::Tree;
 import x86::Thread::WideArith;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::drop, List::foldl, List::take };
 
 // ## Lists
 
 namespace List {
-    theorem take_map<A, B>(f: A → B, i: ℕ, xs: List<A>): take(i, map(f, xs)) = map(f, take(i, xs)) {
-        match i {
-            0 => Refl(),
-            j + 1 => match xs {
-                [] => Refl(),
-                [x, ..rest] => map_eq(λ (ys: List<B>) => [f(x), ..ys], _, _, take_map(f, j, rest)),
+    theorem take_map<A, B>(f: A → B, i: ℕ, xs: List<A>): take(map(f, xs), i) = map(f, take(xs, i)) {
+        match xs generalizing (i) {
+            [] => Refl(),
+            [x, ..rest] with (ih) => match i {
+                0 => Refl(),
+                j + 1 => map_eq(λ (ys: List<B>) => [f(x), ..ys], _, _, ih(j)),
             },
         }
     }
 
-    theorem drop_map<A, B>(f: A → B, i: ℕ, xs: List<A>): drop(i, map(f, xs)) = map(f, drop(i, xs)) {
-        match i {
-            0 => Refl(),
-            j + 1 => match xs {
-                [] => Refl(),
-                [x, ..rest] => drop_map(f, j, rest),
+    theorem drop_map<A, B>(f: A → B, i: ℕ, xs: List<A>): drop(map(f, xs), i) = map(f, drop(xs, i)) {
+        match xs generalizing (i) {
+            [] => Refl(),
+            [x, ..rest] with (ih) => match i {
+                0 => Refl(),
+                j + 1 => ih(j),
             },
         }
     }
@@ -126,9 +125,9 @@ namespace Prog {
     }
 
     theorem insert_map<A, B>(f: A → B, i: ℕ, a: A, zs: List<A>):
-        List::take(i, List::map(f, zs)) ++ [f(a), ..List::drop(i, List::map(f, zs))] = List::map(f, List::take(i, zs) ++ [a, ..List::drop(i, zs)])
+        List::take(List::map(f, zs), i) ++ [f(a), ..List::drop(List::map(f, zs), i)] = List::map(f, List::take(zs, i) ++ [a, ..List::drop(zs, i)])
     {
-        by rw(List::take_map(f, i, zs), List::drop_map(f, i, zs), -List::map_append(f, List::take(i, zs), [a, ..List::drop(i, zs)]))
+        by rw(List::take_map(f, i, zs), List::drop_map(f, i, zs), -List::map_append(f, List::take(zs, i), [a, ..List::drop(zs, i)]))
     }
 
     theorem looks_reorder_map<A, B>(
@@ -139,7 +138,7 @@ namespace Prog {
             [] => ([], (Refl(), same_members_refl([]))),
             [a, ..rest] => looks_then(_, reorder(passes, List::map(f, rest)), looks_reorder_map(passes, f, rest), λ later h => looks_then(_, anyUpTo(List::takeWhile(λ x => passes(x, f(a)), later).length()), looks_anyUpTo(done := λ _ => Unit, _, λ _ _ => ()), λ i _ => {
                 let zs := h.fst;
-                (List::take(i, zs) ++ [a, ..List::drop(i, zs)], ({ rw(h.snd.fst); insert_map(f, i, a, zs) }, λ x => ⟨λ g => same_members_cons(a, h.snd.snd)(x).mp(member_insert(x, a, i, zs).mp(g)), λ g => member_insert(x, a, i, zs).mpr(same_members_cons(a, h.snd.snd)(x).mpr(g))⟩))
+                (List::take(zs, i) ++ [a, ..List::drop(zs, i)], ({ rw(h.snd.fst); insert_map(f, i, a, zs) }, λ x => ⟨λ g => same_members_cons(a, h.snd.snd)(x).mp(member_insert(x, a, i, zs).mp(g)), λ g => member_insert(x, a, i, zs).mpr(same_members_cons(a, h.snd.snd)(x).mpr(g))⟩))
             })),
         }
     }
@@ -490,7 +489,7 @@ namespace Prog {
         ts: List<Prog<Piece>>,
         h: Search(own, f, la, n, ts),
     ):
-        Looks(own, f.place(), see, PageFault(own), λ vs => List::foldl(λ a b => a | b, bv(0, w), vs) = see.mem.word(w, n, la), mapM(λ (t: Prog<Piece>) => t.bind(λ p => Physical::loadPiece(w, p)), ts))
+        Looks(own, f.place(), see, PageFault(own), λ vs => List::foldl(vs, λ a b => a | b, bv(0, w)) = see.mem.word(w, n, la), mapM(λ (t: Prog<Piece>) => t.bind(λ p => Physical::loadPiece(w, p)), ts))
     {
         let place := f.place();
         let one := λ (t: Prog<Piece>) => t.bind(λ p => Physical::loadPiece(w, p));
@@ -508,7 +507,7 @@ namespace Prog {
         });
         have values: List::map(value, xs) = List::map(see.mem.part(w, la), List::map(second, xs)) :=
             List::map_map(see.mem.part(w, la), second, xs).symm;
-        have all: Looks(own, place, see, PageFault(own), λ vs => List::foldl(λ a b => a | b, bv(0, w), vs) = see.mem.word(w, n, la), mapM(λ (x: Prog<Piece> × Piece) => one(x.fst), xs)) :=
+        have all: Looks(own, place, see, PageFault(own), λ vs => List::foldl(vs, λ a b => a | b, bv(0, w)) = see.mem.word(w, n, la), mapM(λ (x: Prog<Piece> × Piece) => one(x.fst), xs)) :=
             looks_mono(λ vs e => by rw(e, values, Bytewise::parts_whole(see.mem, w, n, la, whole, List::map(second, xs), h.cover)), _, looks_mapM(own := own, place := place, see := see, fault := PageFault(own), λ (x: Prog<Piece> × Piece) => one(x.fst), value, xs, each));
         rw(h.is, mapM_map(one, first, xs));
         all
@@ -527,7 +526,7 @@ namespace Prog {
         let place := f.place();
         let acc := Access::ofUser(kind);
         let find := Physical::linearPieces(cpu, atomicity, false, Choice::tornLoadTranslatesLate, acc, la, w / 8);
-        looks_then(own := own, place := place, see := see, _, find, looks_within(own := own, place := place, Seen::none, see, Seen::none_within(see), find, looks_linearPieces(own := own, f := f, cpu, atomicity, false, Choice::tornLoadTranslatesLate, kind, la, w / 8, some, wide, allows)), λ ts h => looks_then(own := own, place := place, see := see, λ (vs: List<Bits(w)>) => pure(List::foldl(λ a b => a | b, bv(0, w), vs)), _, looks_loadPieces(own := own, f := f, see := see, w, w / 8, la, whole, may, ts, h), λ _ e => e))
+        looks_then(own := own, place := place, see := see, _, find, looks_within(own := own, place := place, Seen::none, see, Seen::none_within(see), find, looks_linearPieces(own := own, f := f, cpu, atomicity, false, Choice::tornLoadTranslatesLate, kind, la, w / 8, some, wide, allows)), λ ts h => looks_then(own := own, place := place, see := see, λ (vs: List<Bits(w)>) => pure(List::foldl(vs, λ a b => a | b, bv(0, w))), _, looks_loadPieces(own := own, f := f, see := see, w, w / 8, la, whole, may, ts, h), λ _ e => e))
     }
 
     // ## The store

@@ -27,7 +27,6 @@ import x86::Thread::Splice;
 import x86::Thread::Tree;
 import x86::Thread::VecRecipe;
 import x86::Thread::WideMemory;
-import x86::Std::List::{ List::foldl };
 
 // # A piece of two vectors, one after the other
 
@@ -131,7 +130,7 @@ namespace Four({ w: Nat }) {
         let one := λ (x: Bits(4 * w)) (i: ℕ) => pushed(next(x, inputs.lane(w, i)), x);
         one(one(one(one(window, 0), 1), 2), 3)
     } {
-        cong_fn(λ k => List::foldl(λ x i => pushed(next(x, inputs.lane(w, i)), x), window, List::range(k)), whole)
+        cong_fn(λ k => List::foldl(List::range(k), λ x i => pushed(next(x, inputs.lane(w, i)), x), window), whole)
     }
 
     theorem sums({ a, b, c, d: Bits(w) }, e: a = c, f: b = d): a + b = c + d { by rw(e, f) }

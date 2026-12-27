@@ -22,7 +22,7 @@ import x86::Std::Bool;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::filter, List::foldl };
+import x86::Std::List::{ List::filter };
 
 namespace Cpuid {
     // The leaves that ignore ECX, which are read at subleaf 0. SDM 1 21.3, APM 3 Appendix E.
@@ -68,7 +68,7 @@ namespace Cpuid {
     fn shownLeaf(leaf, ecx: ℕ) → Sem(CpuidResult) {
         let subleaf := subleafFor(leaf, ecx);
         let hidden := [(<- hiddenByMode(leaf)), ..(<- Sem::mapM(hiddenIn(leaf, subleaf), MsrSwitch::hidden))];
-        Sem::pure(List::foldl(CpuidResult::without, cpuidDynamic((<- Sem::cpu), (<- Sem::regs), leaf, subleaf), hidden.flatten()))
+        Sem::pure(List::foldl(hidden.flatten(), CpuidResult::without, cpuidDynamic((<- Sem::cpu), (<- Sem::regs), leaf, subleaf)))
     }
 
     // The answer may depend on the last basic leaf, `top`. SDM 1 21.1.3.

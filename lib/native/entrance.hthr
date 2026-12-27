@@ -28,7 +28,7 @@ import std::word;
 import std::num::nat;
 import std::data::bitvec::core;
 import std::data::list::list;
-import std::data::list::mem::{ List::all, List::any };
+import std::data::list::mem;
 import std::memory::space;
 import std::world::thing;
 import self::outside;

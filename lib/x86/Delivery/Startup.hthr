@@ -28,13 +28,12 @@ import x86::State::Virt;
 import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
-import x86::Std::List::{ List::foldl };
 
 namespace Regs {
     // The registers after INIT: real mode at the reset address, with EDX identifying the processor.
     // Registers not set here are kept.
     fn afterInit(r: Regs, c: CpuModel) → Regs {
-        let cleared := List::foldl(λ t n => t.set(Gpr::ofNumber(n), bv(0, 64)), r.gpr, List::range(16));
+        let cleared := List::foldl(List::range(16), λ t n => t.set(Gpr::ofNumber(n), bv(0, 64)), r.gpr);
         {
             let data := Segment::initial(Selector::null(Segment::ring0), bv(0, 64));
             {

@@ -31,7 +31,7 @@ theorem read_start(x: Stage, h: (beq(x, Stage::modrm) || beq(x, Stage::address))
     }
 }
 
-theorem read_length(bs: List<Byte>, b: Byte, c: List::head_opt(bs) == Some(b)): List::length(bs) == 1 + List::length(List::drop(1, bs)) {
+theorem read_length(bs: List<Byte>, b: Byte, c: List::head_opt(bs) == Some(b)): List::length(bs) == 1 + List::length(List::drop(bs, 1)) {
     match bs generalizing (c) {
         Nil => Feed::none_ne(c),
         Cons(x, xs) => by ground(List::length, List::drop)
@@ -46,7 +46,7 @@ theorem read_room(a, f, s, n, k, max: Nat, x: Le(a + f + s + n, max), none: f ==
 
 theorem read_after({ d: Dialect }, { h: Head }, { m: Byte }, { t: TupleType }, { p: Spot }, { s: DecodeState }, { bs: List<Byte> }, x: At(d, h, m, t, p, s, bs), b: Byte,
     head: (s.head with { modrm = Some(b) }) == (h with { modrm = Some(b) }), seen: Some(b) == Some(m), fresh: ¬(Spot::sawModrm(p).stage == Stage::address) → s.address == None,
-    room: Le(Parsed::headLength(h) + Prefixes::flag(true) + p.spent + List::length(List::drop(1, bs)), Head::maxLength)): At(d, h, m, t, Spot::sawModrm(p), s with { head = s.head with { modrm = Some(b) } }, List::drop(1, bs)) {
+    room: Le(Parsed::headLength(h) + Prefixes::flag(true) + p.spent + List::length(List::drop(bs, 1)), Head::maxLength)): At(d, h, m, t, Spot::sawModrm(p), s with { head = s.head with { modrm = Some(b) } }, List::drop(bs, 1)) {
     At(dialect = x.dialect, head = head, tuple = x.tuple, fresh = fresh, modrm = Sum::inl(seen), room = room)
 }
 
@@ -66,13 +66,13 @@ theorem read({ d: Dialect }, { h: Head }, { m: Byte }, { t: TupleType }, { p: Sp
             |b, c| {
                 let q: b == m = Path::then(Path::along(|o: Option<Byte>| Option::getD(o, m), Path::back(c)), k.snd.snd(read_start(p.stage, k.snd.fst, n)));
                 let after: DecodeState = s with { head = s.head with { modrm = Some(b) } };
-                let ran: Address::run(DecodeM::modrm, s, bs) == Some(((b, after), List::drop(1, bs))) = by ground(c, Yields::run_unread(s, bs, k.fst), Option::map);
+                let ran: Address::run(DecodeM::modrm, s, bs) == Some(((b, after), List::drop(bs, 1))) = by ground(c, Yields::run_unread(s, bs, k.fst), Option::map);
                 let none: Prefixes::flag(Option::isSome(s.head.modrm)) == 0 = Path::along(|o: Option<Byte>| Prefixes::flag(Option::isSome(o)), k.fst);
                 let long = read_length(bs, b, c);
-                let room: Le(Parsed::headLength(h) + Prefixes::flag(true) + p.spent + List::length(List::drop(1, bs)), Head::maxLength) = read_room(_, _, _, _, _, _, x.room, none, long);
+                let room: Le(Parsed::headLength(h) + Prefixes::flag(true) + p.spent + List::length(List::drop(bs, 1)), Head::maxLength) = read_room(_, _, _, _, _, _, x.room, none, long);
                 let head: after.head == (h with { modrm = after.head.modrm }) = Path::along(|h: Head| h with { modrm = Some(b) }, x.head);
                 let seen: after.head.modrm == Some(m) = Path::along(|z: Byte| Some(z), q);
-                let at: At(d, h, m, t, Spot::sawModrm(p), after, List::drop(1, bs)) = read_after(x, b, head, seen, fresh, room);
+                let at: At(d, h, m, t, Spot::sawModrm(p), after, List::drop(bs, 1)) = read_after(x, b, head, seen, fresh, room);
                 Path::carry(P, Feed::some_inj(Path::then(Path::back(ran), e)), (q, at))
             })
     }

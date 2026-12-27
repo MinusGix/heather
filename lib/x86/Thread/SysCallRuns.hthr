@@ -64,7 +64,6 @@ import x86::Thread::Operands;
 import x86::Insn::Instr;
 import x86::Insn::StepTrap;
 import x86::Sem::Breakpoint;
-import x86::Std::List::{ List::foldl };
 
 // From view `v`, every way to run one instruction of the full model asks the kernel for something at a view
 // in `A`, unless a page fault first sends the thread back to a view in `I`.
@@ -138,7 +137,7 @@ namespace Bits {
         flags: List<ℕ × Bool>, x: Bits(n),
         start: x.bit(q) = false,
         all: flags.all(leaves(q)),
-    ): List::foldl(λ x p => x.setBit(p.fst, p.snd), x, flags).bit(q) = false {
+    ): List::foldl(flags, λ x p => x.setBit(p.fst, p.snd), x).bit(q) = false {
         match flags {
             [] => start,
             [p, ..rest] => {

@@ -14,7 +14,7 @@ import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::filter, List::foldl };
+import x86::Std::List::{ List::filter };
 
 namespace XsaveOffsets {
     fn saveLeaf → ℕ { 0xD }
@@ -94,7 +94,7 @@ namespace XsaveFormat {
         match z {
             standard => c.cpuid(XsaveOffsets::saveLeaf, i).ebx.toNat(),
             compacted(present) =>
-                c.packAt(i, List::foldl(λ free j => c.packAt(j, free) + c.componentSize(j), XsaveOffsets::headerEnd, extended(present, i))),
+                c.packAt(i, List::foldl(extended(present, i), λ free j => c.packAt(j, free) + c.componentSize(j), XsaveOffsets::headerEnd)),
         }
     }
 
@@ -110,6 +110,6 @@ namespace XsaveFormat {
     // The length of the area up to the last of `set` that it holds.
     fn extent(l: XsaveFormat, c: CpuModel, set: Bits(64)) → ℕ {
         let held := List::filter(λ i => holds(i, l), extended(set, 63));
-        List::foldl(max, XsaveOffsets::headerEnd, List::map(λ i => l.offset(c, i) + c.componentSize(i), held))
+        List::foldl(List::map(λ i => l.offset(c, i) + c.componentSize(i), held), max, XsaveOffsets::headerEnd)
     }
 }

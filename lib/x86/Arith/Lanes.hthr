@@ -11,11 +11,10 @@ import x86::Std::BitVec;
 import x86::Std::Int;
 import x86::Std::List;
 import x86::Std::Nat;
-import x86::Std::List::{ List::foldl };
 
 namespace Lanes {
     fn setLanes({ n, w: ℕ }, x: Bits(n), lanes: List<ℕ × Bits(w)>) → Bits(n) {
-        List::foldl(λ y l => y.splice(w * l.fst, l.snd), x, lanes)
+        List::foldl(lanes, λ y l => y.splice(w * l.fst, l.snd), x)
     }
 
     // An index counts lanes modulo their number.

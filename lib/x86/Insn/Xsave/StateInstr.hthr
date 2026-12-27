@@ -38,7 +38,7 @@ import x86::Std::Nat;
 import x86::Syntax::Operand;
 import x86::Syntax::System;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::filter, List::take };
+import x86::Std::List::{ List::filter };
 
 namespace XrstorInfo {
     // Forget the components that are no longer as the restore left them. AMD does not count MXCSR
@@ -352,7 +352,7 @@ namespace StateInstr {
                 let word <- Order::loadLate((<- Order::orLoad(headerWord(a), x)), headerWord(a, x.fst));
                 checkHeader(op, enabled, header | word, view.format)
             },
-            List::take(if whole { 6 } else { 1 }, pair.fst),
+            List::take(pair.fst, if whole { 6 } else { 1 }),
         ));
         let moved := movesMxcsr(compacted, read);
         let load: ℕ → Sem(RegUpdate) := λ _ => XsaveField::load(a, XsaveField::mxcsr(view.cpu));

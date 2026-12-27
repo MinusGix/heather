@@ -36,7 +36,6 @@ import x86::Thread::Tree;
 import x86::Thread::Wide;
 import x86::Thread::WideArith;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::drop, List::foldl, List::take };
 
 // What each of several moves does. Move `i` puts `word(i)` in the `bytes` bytes at `to(i)`. If it loads
 // that word, it does so at `from(i)`.
@@ -191,16 +190,19 @@ namespace Ordered {
         a: MovePart, i: ℕ, later: List<MovePart>,
         h: Ordered([a, ..later]),
         le: Le(i, List::takeWhile(λ x => passes(x, a), later).length()),
-    ): Ordered(List::take(i, later) ++ [a, ..List::drop(i, later)]) {
+    ): Ordered(List::take(later, i) ++ [a, ..List::drop(later, i)]) {
         match i {
-            0 => h,
+            0 => match later {
+                [] => h,
+                [_, .._] => h,
+            },
             i + 1 => match later {
                 [] => h,
                 [y, ..rest] => {
                     have by_pass: (b: Bool) → passes(y, a) = b → Le(Succ(i), List::length(match b {
                         true => [y, ..List::takeWhile(λ x => passes(x, a), rest)],
                         false => [],
-                    })) → Ordered([y, ..List::take(i, rest) ++ [a, ..List::drop(i, rest)]]) := λ b => match b {
+                    })) → Ordered([y, ..List::take(rest, i) ++ [a, ..List::drop(rest, i)]]) := λ b => match b {
                         true => λ p le => (
                             λ s x j e => match Member::cases(Prog::member_insert(x, a, i, rest).mp(j)) {
                                 Inl(is) => false_elim(others(y, a, p, { rw(-is); e })),

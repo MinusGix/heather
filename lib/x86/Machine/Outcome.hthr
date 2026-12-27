@@ -24,7 +24,6 @@ import x86::Std::Fin;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Std::Option;
-import x86::Init::Basic::{ List::foldr };
 
 inductive Outcome {
     // A processor has not stopped or may wake, or its store or a shootdown is pending. A timer or a
@@ -123,7 +122,7 @@ namespace Machine {
     }
 
     fn outcome({ n: ℕ }, s: X86Machine(n)) → Outcome {
-        List::foldr(λ i rest => Processor::outcome(s.processors.get(i)).join(rest), if s.quiescent() { Outcome::halted } else { Outcome::running }, List::finRange(n))
+        List::foldr(List::finRange(n), λ i rest => Processor::outcome(s.processors.get(i)).join(rest), if s.quiescent() { Outcome::halted } else { Outcome::running })
     }
 }
 

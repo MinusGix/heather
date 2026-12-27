@@ -11,8 +11,7 @@ import x86::Init::Basic;
 import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
-import x86::Init::Basic::{ List::foldr, List::map };
-import x86::Std::List::{ List::foldl };
+import x86::Init::Basic::{ List::map };
 
 namespace Polynomial {
     fn mul({ n: ℕ }, a, b: Bits(n)) → Bits(2 * n) {
@@ -23,7 +22,7 @@ namespace Polynomial {
 
     // The remainder, by Horner's rule.
     fn reduce({ n, d: ℕ }, low: Bits(d), a: Bits(n)) → Bits(d) {
-        List::foldr(λ i r => timesX(low, r) ⊕ Bits::ofBool(d, a.bit(i)), bv(0, d), List::range(n))
+        List::foldr(List::range(n), λ i r => timesX(low, r) ⊕ Bits::ofBool(d, a.bit(i)), bv(0, d))
     }
 
     fn mulReduce({ d: ℕ }, low, a, b: Bits(d)) → Bits(d) { reduce(low, mul(a, b)) }
@@ -32,6 +31,6 @@ namespace Polynomial {
 
     // `a ^ (2 ^ d - 2)`: the inverse if the modulus is irreducible, and zero for zero.
     fn inverse({ d: ℕ }, low, a: Bits(d)) → Bits(d) {
-        List::foldl(λ r _ => square(low, mulReduce(low, r, a)), bv(1, d), List::range(d - 1))
+        List::foldl(List::range(d - 1), λ r _ => square(low, mulReduce(low, r, a)), bv(1, d))
     }
 }

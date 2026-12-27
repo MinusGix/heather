@@ -39,7 +39,6 @@ import x86::Std::Sum;
 import x86::Syntax::General;
 import x86::Syntax::Operand;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::take };
 
 // How one batch runs: its extra elements, the order of its accesses, and whether stores repeat.
 record StringBatch {
@@ -223,7 +222,7 @@ namespace StringInstr {
     }
 
     fn storeAll(s: StringInstr, plan: StringBatch, found: List<DataMove(s.size.bits())>) → Sem(ℕ) {
-        let moves := List::take(found.length() - (<- s.abandoned(plan, found.length())), found);
+        let moves := List::take(found, found.length() - (<- s.abandoned(plan, found.length())));
         <- Access::transfer((<- s.atomicity()), s.storeKind(), plan.order, moves);
         let redone <- if plan.redo { uncounted(moves) } else { Sem::pure(0) };
         Sem::pure(moves.length() - redone)
@@ -233,7 +232,7 @@ namespace StringInstr {
 
     // Use the comparisons up to the first that ends the loop.
     fn settle(s: StringInstr, results: List<Flags>) → Sem(ℕ) {
-        let used := List::take(List::takeWhile(s.continues(), results).length() + 1, results);
+        let used := List::take(results, List::takeWhile(s.continues(), results).length() + 1);
         <- Sem::forM(λ f => Registers::setFlags(λ _ => f), used);
         Sem::pure(used.length())
     }

@@ -5,7 +5,6 @@ import self::start_in_memory;
 import native::whole;
 import std::data::bitvec::width::{ ByWidth, WordMode };
 import std::data::list::mem;
-import std::data::list::mem::{ List::all, List::any };
 
 namespace Native::Owning::InHeap {
     fn heap_parts → List<Part> { fixed_parts ++ [part(Pages::new::native), part(Fixed::new::native)] }

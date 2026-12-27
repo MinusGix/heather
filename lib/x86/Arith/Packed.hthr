@@ -17,7 +17,6 @@ import x86::Std::Nat;
 import x86::Syntax::General;
 import x86::Syntax::Simd;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::foldl };
 
 namespace Sign {
     fn saturate(n: ℕ, v: Int, z: Sign) → Bits(n) {
@@ -104,7 +103,7 @@ namespace Packed {
     }
 
     fn sumLanes({ n: ℕ }, w: ℕ, f: Bits(w) → Bits(w) → Int, a, b: Bits(n)) → Int {
-        List::foldl(λ total i => total + f(a.lane(w, i), b.lane(w, i)), OfNat(0), List::range(n / w))
+        List::foldl(List::range(n / w), λ total i => total + f(a.lane(w, i), b.lane(w, i)), OfNat(0))
     }
 
     fn dotProduct({ n: ℕ }, w: ℕ, left, right: Sign, a, b: Bits(n)) → Int {
@@ -179,7 +178,7 @@ namespace BitSum {
 
     // Rows are 16-bit lanes. The set bits of a left row pick the right rows to add.
     fn multiplyAdd(sum: BitSum, old, left, right: Bits(256)) → Bits(256) {
-        Lanes::zipLanes(16, λ row picks => List::foldl(λ total k => apply(total, right.lane(16, k), sum), row, picks.onePositions()), old, left)
+        Lanes::zipLanes(16, λ row picks => List::foldl(picks.onePositions(), λ total k => apply(total, right.lane(16, k), sum), row), old, left)
     }
 }
 
@@ -188,7 +187,7 @@ namespace Packed {
     fn minimumWord(x: Bits(128)) → Bits(128) {
         let better: ℕ → ℕ → ℕ := λ best i => if x.lane(16, i).ult(x.lane(16, best)) { i } else { best };
         {
-            let best := List::foldl(better, 0, List::range(8));
+            let best := List::foldl(List::range(8), better, 0);
             Bits::ofList(128, [x.lane(16, best), Bits::ofNat(16, best)])
         }
     }

@@ -40,7 +40,7 @@ import x86::Std::Nat;
 import x86::Std::Option;
 import x86::Syntax::Instr;
 import x86::Syntax::Operand;
-import x86::Init::Basic::{ List::foldr, List::map };
+import x86::Init::Basic::{ List::map };
 import x86::Std::List::{ List::filter };
 
 namespace Select {
@@ -370,7 +370,7 @@ namespace Select {
     fn spans(key: ℕ, l: Line) → Bool { l.first.ble(key) && key.blt(l.first + l.count) }
 
     fn rowsAt(n: ℕ, rows: List<ℕ × List<Line>>) → List<Line> {
-        List::foldr(λ r rest => if same(r.fst, n) { r.snd ++ rest } else { rest }, [], rows)
+        List::foldr(rows, λ r rest => if same(r.fst, n) { r.snd ++ rest } else { rest }, [])
     }
 
     theorem filter_both(

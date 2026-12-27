@@ -33,7 +33,6 @@ import x86::Thread::View::{ View };
 import native::arguments;
 import native::value;
 import self::room;
-import std::data::list::list::{ List::drop };
 
 namespace Native {
     // The bytes from `p` on are the text `t`, then a zero, and `t` has no zero.

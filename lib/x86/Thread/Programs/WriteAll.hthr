@@ -44,7 +44,6 @@ import x86::Thread::WholeRun;
 import x86::Thread::Tree::{ Rights, Linear };
 import x86::Thread::View::{ View };
 import x86::Thread::View;
-import std::data::list::list::{ List::drop };
 
 namespace WriteAll {
     // RSI is what is still to be written, RDX its length. The text comes after the code.

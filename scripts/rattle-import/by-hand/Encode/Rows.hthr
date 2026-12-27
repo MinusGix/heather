@@ -40,7 +40,7 @@ theorem only_go_nil<α>(a: α, { xs: List<α> }, x: Member<_>(a, xs), e: List::i
 theorem only_go<α>(a, b: α, { xs: List<α> }, x: Member<_>(a, xs), e: xs == [b]): a == b {
     match x generalizing (e) {
         head(_) => Path::along(|l: List<α>| List::headD(l, a), e),
-        tail(_, _, k) => false_elim(only_go_nil(a, k, Path::along(|l: List<α>| List::isEmpty(List::drop(1, l)), e)))
+        tail(_, _, k) => false_elim(only_go_nil(a, k, Path::along(|l: List<α>| match l { [] => true, [_, ..t] => List::isEmpty(t) }, e)))
     }
 }
 

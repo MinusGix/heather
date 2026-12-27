@@ -110,7 +110,7 @@ import x86::Decode::GeneralField::{ GeneralField::bitIndex, GeneralField::dfv, G
 import x86::Decode::SimdField::{ SimdField::bf16Sae, SimdField::evexTileRm, SimdField::floatPredicate, SimdField::fromGprRounding, SimdField::getmantOp, SimdField::grid, SimdField::imm6, SimdField::maskPair, SimdField::minmaxOp, SimdField::neededMask, SimdField::rangeOp, SimdField::rowInImm, SimdField::rowInReg, SimdField::scalarForm, SimdField::sha1Stage, SimdField::shifted, SimdField::shiftedUnmasked, SimdField::signedPredicate, SimdField::strControl, SimdField::tileAddress, SimdField::tileReg, SimdField::tileRm, SimdField::unsignedPredicate, SimdField::vvvvTile };
 import x86::Decode::SystemField::{ SystemField::controlReg, SystemField::debugReg, SystemField::modeSize, SystemField::stackPos, SystemField::x87Layout, SystemField::x87Opcode };
 import x86::Encode::Field::{ Field::opSize16or32, Field::opcodeReg, Field::register };
-import x86::Std::List::{ List::drop, List::filter };
+import x86::Std::List::{ List::filter };
 
 namespace Rows {
     // By hand.
@@ -125,7 +125,13 @@ namespace Rows {
         match x generalizing (e) {
             head(_) => Path::along(λ (l: List<α>) => l.headD(a), e),
             tail(_, _, k) =>
-                false_elim(only_go_nil(a, k, Path::along(λ (l: List<α>) => List::drop(1, l).isEmpty(), e))),
+                false_elim(only_go_nil(a, k, Path::along(
+                    λ (l: List<α>) => match l {
+                        [] => true,
+                        [_, ..t] => t.isEmpty(),
+                    },
+                    e,
+                ))),
         }
     }
 

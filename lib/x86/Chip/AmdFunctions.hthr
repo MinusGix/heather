@@ -11,7 +11,6 @@ import x86::Chip::X87Functions;
 import x86::Init::Basic;
 import x86::State::Mxcsr;
 import x86::Std::Nat;
-import x86::Init::Basic::{ List::foldr };
 
 namespace Ratio {
     fn fit(x: Ratio) → Ratio { Ratio::round(RoundMode::nearest, 68, x) }
@@ -65,7 +64,7 @@ namespace AmdFunctions {
     }
 
     fn polynomial(terms: List<Ratio>, z: Ratio) → Ratio {
-        List::foldr(λ c p => p.mulFit(z).addFit(c), Ratio::plus(0, 0), terms)
+        List::foldr(terms, λ c p => p.mulFit(z).addFit(c), Ratio::plus(0, 0))
     }
 
     // `c * z` times a quotient of polynomials in `z = u ^ 2`.

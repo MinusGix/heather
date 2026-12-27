@@ -11,8 +11,6 @@ import x86::Std::List;
 import x86::Std::Nat;
 import x86::Thread::Arith;
 import x86::Thread::Machine::Lists;
-import x86::Init::Basic::{ List::foldr };
-import x86::Std::List::{ List::foldl };
 
 namespace Nat {
     // Bit `i` of a number.
@@ -100,7 +98,7 @@ namespace Bits {
     theorem zero_byte(b: ℕ): bit(bv(0, 8), b) = false { BitVec::bit_at_ofNat_zero(8, b) }
 
     // The number that a list of bytes stands for, lowest first.
-    fn number(bs: List<Byte>) → ℕ { List::foldr(λ x v => x.toNat() + (pow(2, 8) * v), 0, bs) }
+    fn number(bs: List<Byte>) → ℕ { List::foldr(bs, λ x v => x.toNat() + (pow(2, 8) * v), 0) }
 
     theorem number_digit(bs: List<Byte>, j, b: ℕ, h: Lt(b, 8)):
         number(bs).digitAt(8 * j + b) = bit(bs.getD(j, bv(0, 8)), b)
@@ -188,7 +186,7 @@ namespace Bits {
         within: w.bit(i) → whole = true,
         each: (x: Bits(n)) → Member<_>(x, ws) → x.bit(i) → whole = true,
         some: whole = true → w.bit(i) ∨ Sigma(λ (x: Bits(n)) => Member<_>(x, ws) × x.bit(i)),
-    ): List::foldl(λ a b => a | b, w, ws).bit(i) = whole {
+    ): List::foldl(ws, λ a b => a | b, w).bit(i) = whole {
         match ws {
             [] => match whole {
                 true => match some(Refl()) {

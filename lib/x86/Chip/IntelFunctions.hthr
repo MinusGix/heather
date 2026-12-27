@@ -16,7 +16,6 @@ import x86::State::Mxcsr;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::drop };
 
 namespace Ratio {
     fn long(x: Ratio) → Ratio { Ratio::round(RoundMode::towardZero, 67, x) }
@@ -105,14 +104,14 @@ namespace IntelFunctions {
 
     // The same, but the sum with the first term is long.
     fn longPolynomial(z: Ratio, terms: List<Ratio>) → Ratio {
-        terms.getD(0, Ratio::plus(0, 0)).addLong(z.mulLong(polynomial(z, List::drop(1, terms))))
+        terms.getD(0, Ratio::plus(0, 0)).addLong(z.mulLong(polynomial(z, List::drop(terms, 1))))
     }
 
     fn evens(terms: List<Ratio>) → List<Ratio> {
         List::map(λ i => terms.getD(2 * i, Ratio::plus(0, 0)), List::range((terms.length() + 1) / 2))
     }
 
-    fn odds(terms: List<Ratio>) → List<Ratio> { evens(List::drop(1, terms)) }
+    fn odds(terms: List<Ratio>) → List<Ratio> { evens(List::drop(terms, 1)) }
 
     // `z` times the polynomial.
     fn whole(z: Ratio, terms: List<Ratio>) → Ratio { z.times(polynomial(z, terms)) }

@@ -13,7 +13,6 @@ import x86::Std::List;
 import x86::Std::Nat;
 import x86::Syntax::Simd;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::foldl };
 
 namespace Sha1Stage {
     fn mix(x, y, z: Bits(32), u: Sha1Stage) → Bits(32) {
@@ -53,7 +52,7 @@ namespace Sha1 {
         let start: Sha1State :=
             Sha1State(a = abcd.lane(32, 3), b = abcd.lane(32, 2), c = abcd.lane(32, 1), d = abcd.lane(32, 0), e = bv(0, 32));
         {
-            let s := List::foldl(round(stage), start, List::map(words.lane(32), [3, 2, 1, 0]));
+            let s := List::foldl(List::map(words.lane(32), [3, 2, 1, 0]), round(stage), start);
             Bits::ofList(128, [s.d, s.c, s.b, s.a])
         }
     }

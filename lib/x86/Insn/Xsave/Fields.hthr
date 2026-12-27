@@ -31,7 +31,7 @@ import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::filter, List::foldl };
+import x86::Std::List::{ List::filter };
 
 namespace CpuModel {
     // The bits of MXCSR that may be set.
@@ -352,6 +352,6 @@ namespace XsaveView {
 namespace Regs {
     // Every component in its initial state. SDM 1 13.6.
     fn xsaveInitial(r: Regs) → Regs {
-        r with { gpr = List::foldl(λ t i => t.set(Fields::extendedGpr(i), bv(0, 64)), r.gpr, List::range(16)), vec = Table::const_(bv(0, 512)), mask = Table::const_(bv(0, 64)), x87 = X87::initial, mxcsr = Mxcsr::initial, tiles = Tiles::initial, pkru = bv(0, 32), pasid = bv(0, 64), cet = Cet::initial, uintr = Uintr::initial }
+        r with { gpr = List::foldl(List::range(16), λ t i => t.set(Fields::extendedGpr(i), bv(0, 64)), r.gpr), vec = Table::const_(bv(0, 512)), mask = Table::const_(bv(0, 64)), x87 = X87::initial, mxcsr = Mxcsr::initial, tiles = Tiles::initial, pkru = bv(0, 32), pasid = bv(0, 64), cet = Cet::initial, uintr = Uintr::initial }
     }
 }

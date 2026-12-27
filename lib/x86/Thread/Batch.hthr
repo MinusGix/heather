@@ -23,7 +23,6 @@ import x86::Thread::Quiet;
 import x86::Thread::Tree;
 import x86::Thread::Turns;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::take };
 
 theorem index_past(i, n, k: ℕ, h: Succ(i) + n = k): i + Succ(n) = k { by omega }
 
@@ -70,9 +69,12 @@ namespace Indexed {
         }
     }
 
-    theorem take<α>({ D: ℕ → α → Sort }, n, i: ℕ, xs: List<α>, h: Indexed(D, i, xs)): Indexed(D, i, List::take(n, xs)) {
+    theorem take<α>({ D: ℕ → α → Sort }, n, i: ℕ, xs: List<α>, h: Indexed(D, i, xs)): Indexed(D, i, List::take(xs, n)) {
         match n {
-            0 => (),
+            0 => match xs {
+                [] => (),
+                [_, .._] => (),
+            },
             n + 1 => match xs {
                 [] => (),
                 [x, ..rest] => (h.fst, take(n, Succ(i), rest, h.snd)),

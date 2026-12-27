@@ -26,7 +26,6 @@ import x86::Std::List;
 import x86::Std::Nat;
 import x86::Syntax::Instr;
 import x86::Virt::Common;
-import x86::Std::List::{ List::drop };
 
 namespace Regs {
     fn forgetBranches(r: Regs) → Regs { r with { virt = r.virt with { branches = [] } } }
@@ -52,7 +51,7 @@ namespace Virt {
         Masks::disturb(Masks::bitsBelow((<- Sem::cpu).linearBits()).complement(), x)
     }
 
-    fn readBranch(k: ℕ) → Sem(Bits(64)) { Virt::orAny(List::drop(k, (<- Sem::regs).virt.branches).head_opt()) }
+    fn readBranch(k: ℕ) → Sem(Bits(64)) { Virt::orAny(List::drop((<- Sem::regs).virt.branches, k).head_opt()) }
 
     fn branchNumber(index: Bits(32)) → Option<ℕ> {
         List::find_opt(λ x => beq(PlatformMsr::lastBranchAndInt.first + x, index.toNat()), List::range(4))
@@ -66,7 +65,7 @@ namespace Virt {
     fn recordBranch → Sem(Unit) {
         let pair <- Sem::mapM(branchRecord, [(<- Sem::startRegs).rip, (<- Sem::regs).rip]);
         let sure <- recordsSurely;
-        Virt::setVirt(λ v => v with { branches = if sure { pair ++ List::drop(2, v.branches) } else { [] } })
+        Virt::setVirt(λ v => v with { branches = if sure { pair ++ List::drop(v.branches, 2) } else { [] } })
     }
 
     // A far transfer drops the records first.

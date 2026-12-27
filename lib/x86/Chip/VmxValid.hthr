@@ -23,7 +23,6 @@ import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::drop };
 
 namespace CpuModel {
     // The fields that the manual lists, and whether the processor has them.
@@ -35,7 +34,7 @@ namespace CpuModel {
 
     // Fields for system management mode and unused CR3 targets, which a hypervisor may omit.
     fn mayOmit(c: CpuModel, field: ℕ) → Bool {
-        let targets := List::map(λ x => Vmcs::cr3Targets + (2 * x), List::drop(c.vmx.cr3TargetLimit(), List::range(4)));
+        let targets := List::map(λ x => Vmcs::cr3Targets + (2 * x), List::drop(List::range(4), c.vmx.cr3TargetLimit()));
         c.has(Feature::hypervisor) && ([Vmcs::executiveVmcs, Vmcs::guestSmbase, Vmcs::ioRcx, Vmcs::ioRsi, Vmcs::ioRdi, Vmcs::ioRip] ++ targets).contains(field)
     }
 

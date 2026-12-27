@@ -32,7 +32,7 @@ import x86::Std::List;
 import x86::Std::Nat;
 import x86::Std::Option;
 import x86::Syntax::Operand;
-import x86::Init::Basic::{ List::foldr, List::map };
+import x86::Init::Basic::{ List::map };
 
 namespace Address {
     fn run<α>(m: DecodeM(α), s: DecodeState, bs: List<Byte>) → Option<(α × DecodeState) × List<Byte>> { m(s).feed(bs) }
@@ -100,7 +100,7 @@ namespace Address {
 fn Width(n: ℕ) → Sort { Sum::<(n = 8), Sum::<(n = 16), Sum::<(n = 32), (n = 64)>>> }
 
 namespace Address {
-    fn valueOf(xs: List<Byte>) → ℕ { List::foldr(λ x v => x.toNat() + (pow(2, 8) * v), 0, xs) }
+    fn valueOf(xs: List<Byte>) → ℕ { List::foldr(xs, λ x v => x.toNat() + (pow(2, 8) * v), 0) }
 
     // By hand.
     theorem pow_add(a, b: ℕ): pow(2, a + b) = (pow(2, a) * pow(2, b)) { std::num::nat::pow_add(2, a, b) }

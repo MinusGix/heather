@@ -50,7 +50,7 @@ import x86::Virt::Svm::Slot;
 import x86::Virt::Svm::Space;
 import x86::Virt::Svm::Swap;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::drop, List::filter };
+import x86::Std::List::{ List::filter };
 
 namespace Insn {
     // A startup signal that came while INIT was held back may be lost.
@@ -74,7 +74,7 @@ namespace Vmcb {
 
     // One part is leased. Some run picks the part that software goes on to change.
     fn leaseBlock(a: PAddr) → Sem(Unit) {
-        let x <- Sem::anyOf((0, Vmcb::hostArea), [(Save::es, Save::fs - Save::es), ..List::drop(1, vmrunParts)]);
+        let x <- Sem::anyOf((0, Vmcb::hostArea), [(Save::es, Save::fs - Save::es), ..List::drop(vmrunParts, 1)]);
         Virt::lease(a + x.fst, x.snd)
     }
 

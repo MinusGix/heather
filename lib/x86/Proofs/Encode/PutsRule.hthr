@@ -25,11 +25,10 @@ import x86::Std::List;
 import x86::Std::Option;
 import x86::Syntax::Operand;
 import x86::Encode::Field::{ Field::encoding };
-import x86::Init::Basic::{ List::foldr };
 import x86::Std::List::{ List::filter };
 
 namespace PutsRule {
-    fn seqs(Ts: List<Slots>) → Slots { List::foldr(Slots::seq, [], Ts) }
+    fn seqs(Ts: List<Slots>) → Slots { List::foldr(Ts, Slots::seq, []) }
 
     fn chain(a: List<Slots>) → Bool {
         match a {

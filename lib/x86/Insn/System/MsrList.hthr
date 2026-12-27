@@ -19,7 +19,7 @@ import x86::State::Translation;
 import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
-import x86::Std::List::{ List::drop, List::filter, List::take };
+import x86::Std::List::{ List::filter };
 
 namespace MsrList {
     fn entry(table: Gpr, kind: AccessKind, i: ℕ) → Sem(Loc) {
@@ -70,9 +70,9 @@ namespace MsrList {
             [] => Sem::forM(λ x => x, ready),
             [i, ..rest] => {
                 let waiting <- Sem::anyUpTo(ready.length());
-                <- Sem::forM(λ x => x, List::take(ready.length() - waiting, ready));
+                <- Sem::forM(λ x => x, List::take(ready, ready.length() - waiting));
                 let next <- prepare(t, i);
-                runAhead(t, List::drop(ready.length() - waiting, ready) ++ [next], rest)
+                runAhead(t, List::drop(ready, ready.length() - waiting) ++ [next], rest)
             },
         }
     }
@@ -82,7 +82,7 @@ namespace MsrList {
         <- Fault::gpIf(bne(((<- Registers::gpr(Gpr::rsi)) | (<- Registers::gpr(Gpr::rdi))).slice(0, 3), bv(0, 3)));
         let todo := List::filter((<- Registers::gpr(Gpr::rcx)).bit(), List::range(64));
         let left <- Sem::anyUpTo(todo.length() - 1);
-        <- runAhead(t, [], List::take(todo.length() - left, todo));
+        <- runAhead(t, [], List::take(todo, todo.length() - left));
         Sem::when(bne(left, 0) || ((! todo.isEmpty()) && (<- Sem::anyBool)), {
             <- Progress::setResumeFlag.maybe();
             Progress::restart

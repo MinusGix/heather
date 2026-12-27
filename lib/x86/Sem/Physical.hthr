@@ -23,7 +23,6 @@ import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::foldl };
 
 // Which atomicity promise covers an access. SDM 3A 11.1.1, APM 2 7.3.2.
 inductive Atomicity {
@@ -280,7 +279,7 @@ namespace Physical {
     }
 
     fn loadPieces(n: ℕ, ps: List<Piece>) → Prog<Bits(n)> {
-        Prog::pure(List::foldl(λ a b => a | b, bv(0, n), (<- Prog::mapM(loadPiece(n), ps))))
+        Prog::pure(List::foldl((<- Prog::mapM(loadPiece(n), ps)), λ a b => a | b, bv(0, n)))
     }
 
     fn storePiece({ n: ℕ }, kind: StoreKind, v: Bits(n), p: Piece) → Prog<Unit> {
@@ -344,7 +343,7 @@ namespace Physical {
 
     fn loadLinear(cpu: CpuModel, atomicity: Atomicity, acc: Access, la: Bits(64), n: ℕ) → Prog<Bits(n)> {
         let ps <- linearPieces(cpu, atomicity, false, Choice::tornLoadTranslatesLate, acc, la, n / 8);
-        Prog::pure(List::foldl(λ a b => a | b, bv(0, n), (<- Prog::mapM(λ p => { loadPiece(n, (<- p)) }, ps))))
+        Prog::pure(List::foldl((<- Prog::mapM(λ p => { loadPiece(n, (<- p)) }, ps)), λ a b => a | b, bv(0, n)))
     }
 
     fn storeLinear(

@@ -8,7 +8,7 @@ import x86::Std::List;
 import x86::Std::Fin::{ Fin };
 import x86::Std::Nat;
 import x86::Std::Option;
-import x86::Std::List::{ List::drop, List::filter, List::foldl };
+import x86::Std::List::{ List::filter };
 
 // A `Bool` with the equation that a match on it forgets.
 fn Bool::decide(b: Bool) → b = true ∨ b = false {
@@ -88,7 +88,14 @@ theorem cons_head<A>({ x, y: A }, { xs, ys: List<A> }, h: [x, ..xs] = [y, ..ys])
 }
 
 theorem cons_tail<A>({ x, y: A }, { xs, ys: List<A> }, h: [x, ..xs] = [y, ..ys]): xs = ys {
-    eq_subst_r(λ (l: List<A>) => xs = List::drop(1, l), h, Refl())
+    eq_subst_r(
+        λ (l: List<A>) => xs = match l {
+            [] => [],
+            [_, ..t] => t,
+        },
+        h,
+        Refl(),
+    )
 }
 
 theorem nil_cons<A>({ y: A }, { ys: List<A> }, h: [] = [y, ..ys]): Empty {
@@ -385,7 +392,7 @@ namespace List {
 
     // `foldl` over a list in two parts.
     theorem foldl_append<A, B>(f: B → A → B, b: B, xs, ys: List<A>):
-        List::foldl(f, b, xs ++ ys) = List::foldl(f, List::foldl(f, b, xs), ys)
+        List::foldl(xs ++ ys, f, b) = List::foldl(ys, f, List::foldl(xs, f, b))
     {
         match xs {
             [] => Refl(),

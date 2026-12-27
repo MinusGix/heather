@@ -11,7 +11,6 @@ import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::foldl };
 
 fn PAddr → Sort { ℕ }
 
@@ -65,14 +64,14 @@ namespace Address {
 
     // The byte at `a` after writing `bytes` over `b`.
     fn byteAfter(a: PAddr, b: Byte, bytes: Bytes) → Byte {
-        List::foldl(λ b x => if beq(a, x.fst) { x.snd } else { b }, b, bytes)
+        List::foldl(bytes, λ b x => if beq(a, x.fst) { x.snd } else { b }, b)
     }
 }
 
 namespace Contents {
     fn holds(t: Contents, bytes: Bytes) → Bool { bytes.all(λ x => beq(t.get(x.fst), x.snd)) }
 
-    fn write(t: Contents, bytes: Bytes) → Contents { List::foldl(λ t x => t.set(x.fst, x.snd), t, bytes) }
+    fn write(t: Contents, bytes: Bytes) → Contents { List::foldl(bytes, λ t x => t.set(x.fst, x.snd), t) }
 
     fn read(t: Contents, n: ℕ, loc: Loc) → Bits(n) { Bits::ofBytes(n, List::map(t.get(), loc)) }
 }

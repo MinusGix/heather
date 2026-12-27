@@ -12,7 +12,6 @@ import x86::Thread::Tree;
 import native::object::format;
 import native::object::write;
 import native::object::linked;
-import std::data::list::list::{ List::drop, List::take };
 
 namespace Elf {
     // `one` returns its first argument, and `zero` returns 0.

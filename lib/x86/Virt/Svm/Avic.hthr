@@ -34,7 +34,7 @@ import x86::Virt::Svm::Check;
 import x86::Virt::Svm::Swap;
 import x86::Virt::VirtualApic;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::filter, List::take };
+import x86::Std::List::{ List::filter };
 
 namespace SvmGuest {
     fn apic(g: SvmGuest) → VirtualApic { g.page(Vmcb::backingPage).toNat() }
@@ -341,7 +341,7 @@ namespace SvmGuest {
             let all <- Sem::lift(Prog::shuffle(Choice::avicFree, (<- g.targets(command))));
             <- Sem::unlessShown(Choice::avicFree, Sem::forM(λ x => g.targetEntry(command, x).void(), all));
             let asleep := (<- Sem::parAll(List::map(g.sendTo(command), all))).flatten();
-            Sem::forM(g.incomplete(command, IpiFailure::notRunning), List::take(1, asleep))
+            Sem::forM(g.incomplete(command, IpiFailure::notRunning), List::take(asleep, 1))
         }
     }
 }

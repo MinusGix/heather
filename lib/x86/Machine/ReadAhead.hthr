@@ -25,7 +25,7 @@ import x86::Std::List;
 import x86::Std::Nat;
 import x86::Std::Option;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::drop, List::filter, List::foldl, List::take };
+import x86::Std::List::{ List::filter };
 
 // Bytes read before the request for them.
 record EarlyRead {
@@ -80,7 +80,7 @@ namespace Bytes {
 
     // A byte that still holds what a walk wrote goes back to what the walk found.
     fn unmark(bytes: Bytes, missed: List<ByteUpdate>) → Bytes {
-        List::map(λ y => (y.fst, List::foldl(λ b z => if beq(b, z.new) { z.old } else { b }, y.snd, List::filter(λ z => beq(z.addr, y.fst), missed))), bytes)
+        List::map(λ y => (y.fst, List::foldl(List::filter(λ z => beq(z.addr, y.fst), missed), λ b z => if beq(b, z.new) { z.old } else { b }, y.snd)), bytes)
     }
 
     fn read(bytes: Bytes, code: Bool) → MemEvent {
@@ -168,11 +168,11 @@ namespace ReadAhead {
         }
     }
 
-    fn pop(x: ReadAhead) → ReadAhead { x with { reads = List::drop(1, x.reads) } }
+    fn pop(x: ReadAhead) → ReadAhead { x with { reads = List::drop(x.reads, 1) } }
 
     // Add a read, which misses the newest `missed` marks.
     fn push(x: ReadAhead, y: EarlyRead, missed: ℕ) → ReadAhead {
-        x with { reads = x.reads ++ [y with { bytes = y.bytes.unmark(List::take(missed, x.marked)) }] }
+        x with { reads = x.reads ++ [y with { bytes = y.bytes.unmark(List::take(x.marked, missed)) }] }
     }
 
     // Note the flags that a walk sets.

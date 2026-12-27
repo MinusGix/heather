@@ -17,9 +17,10 @@
 // Modified from Lean 4's library, Copyright (c) Microsoft Corporation (NOTICE).
 // Translated from Rattle's X86/Std/List.antt (commit 3237c1496bb7) by
 // scripts/rattle-import. Change the script, not this file.
-export import std::data::list::flatten;
-export import std::data::list::mem;
+import std::data::list::flatten;
+import std::data::list::mem;
 import x86::Init::Basic;
+import x86::Init::Basic::{ List::map };
 import x86::Std::Fin;
 import x86::Std::Nat;
 
@@ -85,22 +86,6 @@ namespace List {
     }
 
     fn getD<A>(xs: List<A>, i: ℕ, d: A) → A { xs.get_opt(i).getD(d) }
-
-    fn take<A>(x: ℕ, xs: List<A>) → List<A> {
-        match (x, xs) {
-            (0, _) => [],
-            (n + 1, []) => [],
-            (n + 1, [x, ..xs]) => [x, ..take(n, xs)],
-        }
-    }
-
-    fn drop<A>(x: ℕ, xs: List<A>) → List<A> {
-        match (x, xs) {
-            (0, _) => xs,
-            (n + 1, []) => [],
-            (n + 1, [x, ..xs]) => drop(n, xs),
-        }
-    }
 
     fn eraseIdx<A>(x: List<A>, i: ℕ) → List<A> {
         match (x, i) {
@@ -177,13 +162,6 @@ namespace List {
         match x {
             None => [],
             Some(a) => [a],
-        }
-    }
-
-    fn foldl<A, B>(f: B → A → B, b: B, z: List<A>) → B {
-        match z {
-            [] => b,
-            [x, ..xs] => foldl(f, f(b, x), xs),
         }
     }
 

@@ -20,7 +20,6 @@ import x86::Std::Nat;
 import x86::Syntax::Simd;
 import x86::Syntax::VecShape;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::foldl };
 
 namespace ExactResult {
     // Exact on sums of FP8 products, which are whole numbers of units.
@@ -41,7 +40,7 @@ namespace Matrix {
 
     // The sum of the products, rounded after each one.
     fn sumProducts(terms: List<Bits(32) × Bits(32)>) → Bits(32) {
-        List::foldl(λ sum p => Ieee::flushedMulAdd(p.fst, p.snd, sum), bv(0, 32), terms)
+        List::foldl(terms, λ sum p => Ieee::flushedMulAdd(p.fst, p.snd, sum), bv(0, 32))
     }
 
     // The even and the odd halves of the elements are summed separately.
@@ -73,7 +72,7 @@ namespace Matrix {
             List::flatMap(λ p => List::map(λ i => Ieee::mul(Ieee::single, left.value(p.fst.lane(8, i)), right.value(p.snd.lane(8, i))), List::range(4)), terms);
         {
             let sum :=
-                List::foldl(λ sum x => Ieee::add(RoundMode::nearest, sum.whole(), x.whole()), ExactResult::ratio(false, 0, 1), products);
+                List::foldl(products, λ sum x => Ieee::add(RoundMode::nearest, sum.whole(), x.whole()), ExactResult::ratio(false, 0, 1));
             roundSingle(Ieee::add(RoundMode::nearest, old, unpackSingle(roundSingle(sum))))
         }
     }
@@ -83,7 +82,7 @@ namespace TileProduct {
     fn accumulate(c: Mxcsr, old: Bits(32), terms: List<Bits(32) × Bits(32)>, x: TileProduct) → Bits(32) {
         match x {
             int8(left, right) =>
-                List::foldl(λ sum p => sum + Bits::ofInt(32, Packed::dotProduct(8, left, right, p.fst, p.snd)), old, terms),
+                List::foldl(terms, λ sum p => sum + Bits::ofInt(32, Packed::dotProduct(8, left, right, p.fst, p.snd)), old),
             tdpbf16ps => Matrix::pairProducts(Format16::bfloat16, old, terms),
             tdpfp16ps => Matrix::pairProducts(Format16::half, old, terms),
             tcmmrlfp16ps =>

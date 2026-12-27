@@ -18,7 +18,6 @@ import x86::Thread::Start;
 import x86::Thread::SystemCalls;
 import x86::Thread::Tree;
 import x86::Thread::View;
-import std::data::list::list::{ List::drop, List::take };
 import x86::Init::Basic::{ List::map };
 
 struct Ticks {

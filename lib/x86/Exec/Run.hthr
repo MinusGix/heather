@@ -43,7 +43,7 @@ import x86::Std::List;
 import x86::Std::Nat;
 import x86::Std::Option;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::filter, List::foldl };
+import x86::Std::List::{ List::filter };
 
 fn Schedule(n: ℕ) → Sort { (step: ℕ) → X86Machine(n) → List<Action(n)> }
 
@@ -95,7 +95,7 @@ namespace Interp {
         match List::filter(λ x => x.fst.permissions.accessed, tables(s, i, la)) {
             [] => [],
             [first, ..rest] => {
-                let x := List::foldl(deeper, first, rest);
+                let x := List::foldl(rest, deeper, first);
                 {
                     let e := entry(s.mem.view(Agent::processor(i)), x.snd.snd);
                     [lookUp(i, e, TranslateOracle::setDirty(x.snd.fst)), lookUp(i, e, TranslateOracle::fault(x.snd.fst)), Action::propagate(Agent::processor(i), 0), Action::processor(i, ProcessorAction::walk(e, FillOracle::setAccessed(x.snd.fst, la)), 0), Action::processor(i, ProcessorAction::walk(e, FillOracle::extend(x.snd.fst, la)), 0)]

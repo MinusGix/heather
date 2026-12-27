@@ -29,7 +29,7 @@ import x86::Syntax::Operand;
 import x86::Syntax::Simd;
 import x86::Syntax::VecShape;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::filter, List::take };
+import x86::Std::List::{ List::filter };
 
 namespace SimdShuffle {
     fn readBroadcast(s: VecShape::Shape, y: VecSource) → Sem(Bits(Shape::bits(s))) {
@@ -116,7 +116,7 @@ namespace SimdShuffle {
             let active <- VecMemory::activeLanes(s);
             let lanes := List::range(active.length());
             Sem::when((<- VecMemory::succeeds(VecMemory::lanePieces(Size::b8, dst, AccessKind::write, lanes))), {
-                let early := List::take(32 - (<- Sem::anyUpTo(31)), lanes);
+                let early := List::take(lanes, 32 - (<- Sem::anyUpTo(31)));
                 VecMemory::storeChecked(StoreKind::plain, Size::b8, dst, Shuffle::compressLanes(8, active, bv(0, n), x), early)
             })
         })

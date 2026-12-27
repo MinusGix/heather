@@ -15,8 +15,8 @@ import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Thread::Bytes;
-import x86::Init::Basic::{ List::foldr, List::map };
-import x86::Std::List::{ List::filter, List::foldl };
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::filter };
 
 namespace Polynomial {
     // # Shifts
@@ -93,7 +93,7 @@ namespace Polynomial {
         { n, d, k: ℕ }, low: Bits(d), a: Bits(n), s: ℕ, b: Bits(k),
         same: ∀ i < k, a.bit(s + i) = b.bit_at(i),
     ):
-        List::foldr(λ i r => timesX(low, r) ⊕ Bits::ofBool(d, a.bit(i)), bv(0, d), List::range'(s, k)) = Poly2::reduce(low, b)
+        List::foldr(List::range'(s, k), λ i r => timesX(low, r) ⊕ Bits::ofBool(d, a.bit(i)), bv(0, d)) = Poly2::reduce(low, b)
     {
         match b generalizing (s, same) {
             BNil => Refl(),
@@ -128,7 +128,7 @@ namespace Polynomial {
         { w, n, k: ℕ }, u, start: Bits(w), b: Bits(n), s: ℕ, part: Bits(k),
         same: ∀ i < k, b.bit(s + i) = part.bit_at(i),
     ):
-        List::foldl(λ x y => x ⊕ y, start, List::map(λ i => u << i, List::filter(b.bit(), List::range'(s, k)))) = start ⊕ (Poly2::times(0, u, part) << s)
+        List::foldl(List::map(λ i => u << i, List::filter(b.bit(), List::range'(s, k))), λ x y => x ⊕ y, start) = start ⊕ (Poly2::times(0, u, part) << s)
     {
         match part generalizing (start, s, same) {
             BNil => cong_fn(start.bxor(), zero_moved(s)).trans(Poly2::add_zero(start)),
@@ -143,10 +143,14 @@ namespace Polynomial {
                     cong_fn(λ x => x << s, open).trans(shift_add(_, _, s).trans(cong_fn((Poly2::when(bit, u) << s).bxor(), shift_again(above, s))))
                 };
                 let rest_of := List::filter(b.bit(), List::range'(Succ(s), j));
-                let sum := λ (c: Bool) => List::foldl(λ (x: Bits(w), y: Bits(w)) => x ⊕ y, start, List::map(λ (i: ℕ) => u << i, match c {
-                    true => [s, ..rest_of],
-                    false => rest_of,
-                }));
+                let sum := λ (c: Bool) => List::foldl(
+                    List::map(λ (i: ℕ) => u << i, match c {
+                        true => [s, ..rest_of],
+                        false => rest_of,
+                    }),
+                    λ (x: Bits(w), y: Bits(w)) => x ⊕ y,
+                    start,
+                );
                 have each: ∀ c: Bool, sum(c) = start ⊕ ((Poly2::when(c, u) << s) ⊕ (above << Succ(s))) := λ c => match c {
                     true => later(start ⊕ (u << s)).trans(BitVec::bxor_assoc(w, _, _, _)),
                     false =>

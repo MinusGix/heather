@@ -26,7 +26,6 @@ import x86::State::X87;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::foldl };
 
 fn chip → CpuModel { Portable::baseline(Mode::long64, []).cpu with { features = λ _ => true } }
 
@@ -57,7 +56,7 @@ fn parts(r: Regs) → List<ℕ> {
     [List::map(λ n => r.gpr.get(Gpr::ofNumber(n)).toNat(), upto(32)), [r.rip.toNat(), Regs::rflags(r).toNat(), r.mxcsr.toBits().toNat(), r.pkru.toNat(), r.ssp.toNat(), r.cpl.toNat(), r.cr0.toBits().toNat(), r.cr2.toNat(), r.cr3.toBits().toNat(), r.cr4.toBits().toNat(), r.cr8.toNat(), r.xcr0.toBits().toNat(), r.efer.toBits().toNat(), r.xss.toNat(), r.kernelGsBase.toNat()], List::map(λ n => r.x87.reg.get(Bits::ofNat(3, n)).toNat(), upto(8)), [r.x87.shortTags().toNat(), r.x87.statusWord().toNat(), r.x87.control.toBits().toNat(), r.x87.lastOpcode.toNat(), r.x87.lastIp.toNat(), r.x87.lastData.toNat()], List::map(λ n => r.vec.get(Bits::ofNat(5, n)).toNat(), upto(32)), List::map(λ n => r.mask.get(KReg(number = Bits::ofNat(3, n))).toNat(), upto(8)), segment(r.es), segment(r.cs), segment(r.ss), segment(r.ds), segment(r.fs), segment(r.gs), [r.gdtr.base.toNat(), r.idtr.base.toNat(), r.debug.dr6.toBits().toNat(), r.debug.dr7.toBits().toNat()], [r.tiles.palette.toNat(), r.tiles.startRow.toNat()], r.monitored].flatten()
 }
 
-fn mixAll(h: ℕ, xs: List<ℕ>) → ℕ { List::foldl(mix, h, xs) }
+fn mixAll(h: ℕ, xs: List<ℕ>) → ℕ { List::foldl(xs, mix, h) }
 
 fn stops(x: Exit) → ℕ {
     match x {
@@ -88,7 +87,7 @@ fn drive(n, s, h: ℕ, r: Regs, p: Prog<Unit × Regs>) → ℕ × ℕ {
                 fetch(_) => (5, h),
                 load(loc) => drive(m, next(s), mixAll(h, loc), r, k(wide(8 * loc.length(), s))),
                 store(_, bytes) =>
-                    drive(m, next(s), List::foldl(λ h x => mix(mix(h, x.fst), x.snd.toNat()), h, bytes), r, k(())),
+                    drive(m, next(s), List::foldl(bytes, λ h x => mix(mix(h, x.fst), x.snd.toNat()), h), r, k(())),
                 rmw(_, loc, f) => {
                     let old: loc.Value() := wide(8 * loc.length(), s);
                     drive(m, next(s), mix(mixAll(h, loc), f(old).toNat()), r, k(old))

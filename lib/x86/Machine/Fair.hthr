@@ -23,7 +23,7 @@ import x86::State::Virt;
 import x86::Std::Fin;
 import x86::Std::List;
 import x86::Std::Nat;
-import x86::Std::List::{ List::drop, List::filter };
+import x86::Std::List::{ List::filter };
 
 namespace ProcessorEvent {
     fn executes(x: ProcessorEvent) → Bool {
@@ -142,7 +142,7 @@ fn Often(P: ℕ → Sort) → Sort { (t: ℕ) → Sigma(λ (u: ℕ) => Le(t, u) 
 record Fair(n: ℕ, state: ℕ → X86Machine(n), label: ℕ → Label(n)) {
     executes: (i: Fin(n)) → Often(λ u => Sum<state(u).processors.get(i).status.runnable() = false, Sigma(λ (e: ProcessorEvent) => (label(u) = Label::processor(i, e)) × e.executes())>),
     // The oldest `ordered` entry leaves, or there is none.
-    drains: (a: Agent<Fin(n)>) → Often(λ u => state(u + 1).mem.ordered(a) = List::drop(1, state(u).mem.ordered(a))),
+    drains: (a: Agent<Fin(n)>) → Often(λ u => state(u + 1).mem.ordered(a) = List::drop(state(u).mem.ordered(a), 1)),
     receives: (i: Fin(n), m: ApicSignal) → Often(λ u => Sum<¬(Member<_>((i, m), state(u).platform.inFlight)), label(u) = Label::processor(i, ProcessorEvent::receive(m))>),
     shootdowns: (x: PendingShootdown(n)) → Often(λ u => Sum<¬(Member<_>(x, state(u).platform.shootdowns)), label(u) = Label::shootdown(x)>),
     ticks: (i: Fin(n)) → Often(λ u => label(u) = Label::tick(i)),

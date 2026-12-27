@@ -11,7 +11,7 @@ import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::filter, List::foldl };
+import x86::Std::List::{ List::filter };
 
 namespace Vmcs {
     fn get(v: Vmcs, field: ℕ) → Bits(64) { Option::getD(List::lookup(field, v.fields), bv(0, 64)) }
@@ -20,7 +20,7 @@ namespace Vmcs {
         v with { fields = [(field, x), ..List::filter(λ y => bne(y.fst, field), v.fields)] }
     }
 
-    fn setAll(v: Vmcs, xs: VmcsFields) → Vmcs { List::foldl(λ w x => w.set(x.fst, x.snd), v, xs) }
+    fn setAll(v: Vmcs, xs: VmcsFields) → Vmcs { List::foldl(xs, λ w x => w.set(x.fst, x.snd), v) }
 
     // The bits that a number may set.
     fn numberBits → Bits(64) { bv(0x6FFF, 64) }

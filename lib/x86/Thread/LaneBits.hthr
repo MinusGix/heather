@@ -20,8 +20,8 @@ import x86::Thread::BitIndex;
 import x86::Thread::Bytes;
 import x86::Thread::Machine::Lists::{ self_nat };
 import x86::Thread::Splice;
-import x86::Init::Basic::{ List::foldr, List::map };
-import x86::Std::List::{ List::filter, List::foldl };
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::filter };
 
 namespace Lanes {
     theorem next_index(w, b, m, m': ℕ, e: m' = w + m): m' + b = w + (m + b) { by omega }
@@ -38,12 +38,12 @@ namespace Lanes {
     }
 
     theorem list_digit({ w: ℕ }, xs: List<Bits(w)>, j, b: ℕ, h: Lt(b, w)):
-        List::foldr(λ x v => x.toNat() + (pow(2, w) * v), 0, xs).digitAt(w * j + b) = Bits::bit(xs.getD(j, bv(0, w)), b)
+        List::foldr(xs, λ x v => x.toNat() + (pow(2, w) * v), 0).digitAt(w * j + b) = Bits::bit(xs.getD(j, bv(0, w)), b)
     {
         match xs {
             [] => Eq::trans(Nat::digitAt_zero(w * j + b), BitVec::bit_at_ofNat_zero(w, b)),
             [x, ..rest] => {
-                let more := List::foldr(λ (x: Bits(w)) v => x.toNat() + (pow(2, w) * v), 0, rest);
+                let more := List::foldr(rest, λ (x: Bits(w)) v => x.toNat() + (pow(2, w) * v), 0);
                 match j {
                     0 =>
                         eq_subst_r(λ (m: ℕ) => (x.toNat() + (pow(2, w) * more)).digitAt(m + b) = x.bit(b), mul_zero(w).symm, Nat::digit_low(x, more, b, h)),
@@ -166,7 +166,7 @@ namespace Bits {
     // `f` written into the bits from `s` on, `k` of them.
     fn filledFrom({ n: ℕ }, f: ℕ → Bool, s, k: ℕ, x: Bits(n)) → Bits(n) {
         let bits: List<ℕ × Bool> := List::map(λ i => (i, f(i)), List::range'(s, k));
-        List::foldl(λ x p => x.setBit(p.fst, p.snd), x, bits)
+        List::foldl(bits, λ x p => x.setBit(p.fst, p.snd), x)
     }
 
     theorem setBit_same({ n: ℕ }, x: Bits(n), i: ℕ, b: Bool, h: Lt(i, n)): x.setBit(i, b).bit(i) = b {

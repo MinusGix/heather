@@ -4,7 +4,6 @@
 import self::on_memory;
 import native::machine::parts;
 import std::data::list::mem;
-import std::data::list::mem::{ List::all };
 import std::data::list::keyed;
 
 namespace Native::Owning::InHeap {

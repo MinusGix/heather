@@ -24,7 +24,6 @@ import x86::Thread::Steps::{ Eventually, Steps };
 import x86::Thread::Tree;
 import x86::Thread::View;
 import x86::Thread::View::{ View };
-import x86::Std::List::{ List::foldl };
 
 // All that `own` may do, `all` may do too.
 record Rights::Within(own, all: Rights) {
@@ -83,7 +82,7 @@ namespace Within {
         closed: own.writes(a) = false,
         s: Stored, b: Byte,
         h: Each(λ (x: Linear × Byte) => own.writes(x.fst), s),
-    ): List::foldl(λ (b: Byte, x: Linear × Byte) => if beq(a, x.fst) { x.snd } else { b }, b, s) = b {
+    ): List::foldl(s, λ (b: Byte, x: Linear × Byte) => if beq(a, x.fst) { x.snd } else { b }, b) = b {
         match s {
             [] => Refl(),
             [x, ..rest] => {

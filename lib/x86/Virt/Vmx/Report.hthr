@@ -31,7 +31,6 @@ import x86::Virt::Common;
 import x86::Virt::Intercept;
 import x86::Virt::Rights;
 import x86::Virt::Vmx::Format;
-import x86::Std::List::{ List::foldl };
 
 // Where a fact goes in the instruction information, and in the wider field that APX adds.
 record InfoField {
@@ -101,9 +100,9 @@ namespace OperandInfo {
 
     fn fields(xs: OperandInfo) → Sem(VmcsFields) {
         let narrow: Bits(64) → Bits(64) :=
-            λ old => List::foldl(λ v x => v.splice(x.fst.start, Bits::ofNat(x.fst.bits, x.snd)), old, xs);
+            λ old => List::foldl(xs, λ v x => v.splice(x.fst.start, Bits::ofNat(x.fst.bits, x.snd)), old);
         let wide: Bits(64) → Bits(64) :=
-            λ old => List::foldl(λ v x => v.splice(x.fst.wideStart, Bits::ofNat(x.fst.wideBits, x.snd)), old, xs);
+            λ old => List::foldl(xs, λ v x => v.splice(x.fst.wideStart, Bits::ofNat(x.fst.wideBits, x.snd)), old);
         let first: ℕ × Bits(64) := (Vmcs::instructionInfo, narrow((<- Masks::anyWithin(Masks::bitsBelow(32)))));
         if xs.isEmpty() { Sem::pure([]) } else { if (<- Sem::cpu).vmx.hasField(Vmcs::extendedInfo) { Sem::pure([first, (Vmcs::extendedInfo, wide((<- Sem::anyBits(64))))]) } else { Sem::pure([first]) } }
     }

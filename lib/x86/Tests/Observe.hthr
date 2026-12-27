@@ -38,7 +38,6 @@ import x86::State::X87;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::drop, List::foldl, List::take };
 
 // `length` bytes from address `at` on. The first is the lowest of `value`.
 record Run {
@@ -171,7 +170,7 @@ namespace Page {
     fn slice(p: Page, a, length: ℕ) → ℕ {
         match List::find_opt(λ x => blt(a, x.at + x.length) && blt(x.at, a + length), p.runs) {
             Some(x) =>
-                if ble(x.at, a) && ble(a + length, x.at + x.length) { (x.value / pow(256, a - x.at)) % pow(256, length) } else { List::foldl(λ v i => (v * 256) + p.byte(a + i), 0, List::range(length).reverse()) },
+                if ble(x.at, a) && ble(a + length, x.at + x.length) { (x.value / pow(256, a - x.at)) % pow(256, length) } else { List::foldl(List::range(length).reverse(), λ v i => (v * 256) + p.byte(a + i), 0) },
             None => p.fill * ((pow(256, length) - 1) / 255),
         }
     }
@@ -184,7 +183,7 @@ namespace Page {
     // Whether these addresses follow one another in one page. Then their bytes are moved at once.
     fn together(loc: Loc) → Bool {
         let first := loc.headD(0);
-        List::foldl(λ ok x => ok && beq(x.snd, first + x.fst), true, List::range(loc.length()).zip(loc)) && ble((first % 4096) + loc.length(), 4096)
+        List::foldl(List::range(loc.length()).zip(loc), λ ok x => ok && beq(x.snd, first + x.fst), true) && ble((first % 4096) + loc.length(), 4096)
     }
 
     fn at(pages: List<Page>, a, length: ℕ) → ℕ {
@@ -195,17 +194,17 @@ namespace Page {
     }
 
     fn load(pages: List<Page>, loc: Loc) → ℕ {
-        if together(loc) { at(pages, loc.headD(0), loc.length()) } else { List::foldl(λ v a => (v * 256) + at(pages, a, 1), 0, loc.reverse()) }
+        if together(loc) { at(pages, loc.headD(0), loc.length()) } else { List::foldl(loc.reverse(), λ v a => (v * 256) + at(pages, a, 1), 0) }
     }
 
     fn store(pages: List<Page>, bytes: Bytes) → List<Page> {
         let loc := List::map(λ x => x.fst, bytes);
-        if together(loc) { put(pages, Run(at = loc.headD(0), length = loc.length(), value = List::foldl(λ v x => (v * 256) + x.snd.toNat(), 0, bytes.reverse()))) } else { List::foldl(λ pages x => put(pages, Run(at = x.fst, length = 1, value = x.snd.toNat())), pages, bytes) }
+        if together(loc) { put(pages, Run(at = loc.headD(0), length = loc.length(), value = List::foldl(bytes.reverse(), λ v x => (v * 256) + x.snd.toNat(), 0))) } else { List::foldl(bytes, λ pages x => put(pages, Run(at = x.fst, length = 1, value = x.snd.toNat())), pages) }
     }
 
     // Whether two later states of a page are the same. Only what was written since can differ.
     fn same(before, p, q: Page) → Bool {
-        let written := λ (x: Page) => List::take(x.runs.length() - before.runs.length(), x.runs);
+        let written := λ (x: Page) => List::take(x.runs, x.runs.length() - before.runs.length());
         (written(p) ++ written(q)).all(λ x => beq(p.slice(x.at, x.length), q.slice(x.at, x.length)))
     }
 
@@ -291,7 +290,7 @@ namespace Observe {
                             _ => 0,
                         }))
                     } else {
-                        drive(m, t, f, false, List::drop(1, answers), pages, saved, k(min(b, answers.headD(0))))
+                        drive(m, t, f, false, List::drop(answers, 1), pages, saved, k(min(b, answers.headD(0))))
                     },
                     choice(d) => if opens(t, f, d) {
                         drive(m, t, f, true, answers, pages, saved, k(true))
@@ -300,7 +299,7 @@ namespace Observe {
                             never => drive(m, t, f, false, answers, pages, saved, k(false)),
                             always => drive(m, t, f, false, answers, pages, saved, k(true)),
                             may =>
-                                drive(m, t, f, false, List::drop(1, answers), pages, saved, k(bne(answers.headD(0), 0))),
+                                drive(m, t, f, false, List::drop(answers, 1), pages, saved, k(bne(answers.headD(0), 0))),
                         }
                     },
                     translate(la, a) =>
@@ -361,12 +360,12 @@ namespace Observe {
     }
 
     fn expected(s: Scope, l: Loaded, seen: Seen) → List<ℕ> {
-        List::foldl(λ xs c => xs.set(c.place, c.value), view(s, start(l)), seen.regs)
+        List::foldl(seen.regs, λ xs c => xs.set(c.place, c.value), view(s, start(l)))
     }
 
     // 2000 and on for each page that is not as these changes make it.
     fn strayPages(l: Loaded, after: List<Page>, memory: List<Run>) → List<ℕ> {
-        let expected := List::foldl(λ pages x => Page::put(pages, x), l.pages, memory);
+        let expected := List::foldl(memory, λ pages x => Page::put(pages, x), l.pages);
         List::map(λ x => if x.snd.fst.same(x.snd.snd.fst, x.snd.snd.snd) { [] } else { [2000 + x.fst] }, List::range(after.length()).zip(l.pages.zip(after.zip(expected)))).flatten()
     }
 

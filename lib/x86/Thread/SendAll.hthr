@@ -19,7 +19,6 @@ import x86::Thread::Linux;
 import x86::Thread::Outside;
 import x86::Thread::Proceeds;
 import x86::Thread::Tree;
-import std::data::list::list::{ List::drop };
 
 namespace SendAll {
     // What is still to be written after Linux answered this to writing `t`. Nothing is left after an error, or

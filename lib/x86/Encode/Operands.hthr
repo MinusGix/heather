@@ -15,7 +15,6 @@ import x86::State::Regs;
 import x86::Std::Nat;
 import x86::Std::Option;
 import x86::Syntax::Operand;
-import x86::Init::Basic::{ List::foldr };
 
 inductive RegField {
     gpr(n: ℕ),
@@ -86,7 +85,7 @@ namespace Operands {
         Operands(size = a.size.or(b.size), addressSize = a.addressSize.or(b.addressSize), seg = a.seg.or(b.seg), rep = a.rep.or(b.rep), low = a.low + b.low, reg = a.reg.or(b.reg), vvvv = a.vvvv.or(b.vvvv), rm = a.rm.or(b.rm), length = a.length.or(b.length), rounding = a.rounding.or(b.rounding), mask = a.mask.or(b.mask), w = a.w || b.w, lock = a.lock || b.lock, noTrack = a.noTrack || b.noTrack, zeroing = a.zeroing || b.zeroing, broadcast = a.broadcast || b.broadcast, nd = a.nd || b.nd, recorded = a.recorded.or(b.recorded), imm = a.imm ++ b.imm, needs = a.needs ++ b.needs)
     }
 
-    fn join(parts: List<Operands>) → Operands { List::foldr(merge, blank, parts) }
+    fn join(parts: List<Operands>) → Operands { List::foldr(parts, merge, blank) }
 }
 
 namespace RegField {
