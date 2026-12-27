@@ -3,33 +3,33 @@
 import self::index_merge;
 import std::data::list::window;
 
-fn eg_suffix_edges<Op, R>(g, b: EGraph<Op, R>) → List<EEdge<R>> { b.edges.drop(g.edges.len()) }
+fn EGraph::suffix_edges<Op, R>(g, b: EGraph<Op, R>) → List<EEdge<R>> { b.edges.drop(g.edges.len()) }
 
-fn eg_log_extension<Op, R>(g, b: EGraph<Op, R>) → Sort { b.edges = g.edges ++ eg_suffix_edges(g, b) }
+fn EGraph::log_extension<Op, R>(g, b: EGraph<Op, R>) → Sort { b.edges = g.edges ++ g.suffix_edges(b) }
 
-theorem eg_history_suffix<Op, R>(
+theorem EGraph::history_suffix<Op, R>(
     g, b: EGraph<Op, R>, es: List<EEdge<R>>,
     h: b.edges = g.edges ++ es,
-): eg_suffix_edges(g, b) = es {
+): g.suffix_edges(b) = es {
     cong(λ (xs: List<EEdge<R>>) => xs.drop(g.edges.len()), b.edges, g.edges ++ es, h).trans(window_drop_prefix(g.edges, es))
 }
 
-theorem eg_history_extend<Op, R>(
+theorem EGraph::history_extend<Op, R>(
     g, b: EGraph<Op, R>, es: List<EEdge<R>>,
     h: b.edges = g.edges ++ es,
-): eg_log_extension(g, b) {
-    h.trans(cong(g.edges.append(), es, eg_suffix_edges(g, b), eg_history_suffix(g, b, es, h)))
+): g.log_extension(b) {
+    h.trans(cong(g.edges.append(), es, g.suffix_edges(b), g.history_suffix(b, es, h)))
 }
 
-theorem eg_history_merge_case<Op, R>(g: EGraph<Op, R>, b: Bool, cs: List<ℕ>, e: EEdge<R>):
-    eg_log_extension(g, choose(b, g, EGraph::mk(g.nodes, cs, g.edges ++ [e])))
+theorem EGraph::history_merge_case<Op, R>(g: EGraph<Op, R>, b: Bool, cs: List<ℕ>, e: EEdge<R>):
+    g.log_extension(choose(b, g, EGraph::mk(g.nodes, cs, g.edges ++ [e])))
 {
     match b {
-        true => eg_history_extend(g, g, [], append_nil(g.edges)),
-        false => eg_history_extend(g, EGraph::mk(g.nodes, cs, g.edges ++ [e]), [e], Refl()),
+        true => g.history_extend(g, [], append_nil(g.edges)),
+        false => g.history_extend(EGraph::mk(g.nodes, cs, g.edges ++ [e]), [e], Refl()),
     }
 }
 
-theorem eg_merge_history<Op, R>(g: EGraph<Op, R>, u, v: ℕ, w: EWhy<R>): eg_log_extension(g, g.merge(u, v, w)) {
-    eg_history_merge_case(g, g.same_class(u, v), g.cls.map(EGraph::relabel(g.find(u), g.find(v))), EEdge::mk(u, v, w))
+theorem EGraph::merge_history<Op, R>(g: EGraph<Op, R>, u, v: ℕ, w: EWhy<R>): g.log_extension(g.merge(u, v, w)) {
+    g.history_merge_case(g.same_class(u, v), g.cls.map(EGraph::relabel(g.find(u), g.find(v))), EEdge::mk(u, v, w))
 }

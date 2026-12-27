@@ -2,28 +2,28 @@
 // each parent once even when several children share a class.
 import self::core;
 
-fn eg_members<Op, R>(g: EGraph<Op, R>, c: ℕ) → List<ℕ> { g.node_ids().filter(g.same_class(c)) }
+fn EGraph::members<Op, R>(g: EGraph<Op, R>, c: ℕ) → List<ℕ> { g.node_ids().filter(g.same_class(c)) }
 
-fn eg_uses<Op, R>(g: EGraph<Op, R>, classes: List<ℕ>, i: ℕ) → Bool {
+fn EGraph::uses<Op, R>(g: EGraph<Op, R>, classes: List<ℕ>, i: ℕ) → Bool {
     match g.node(i) {
         None => false,
         Some(n) => list_any_bit(g.finds(n.kids), member(classes)),
     }
 }
 
-fn eg_parents<Op, R>(g: EGraph<Op, R>, classes: List<ℕ>) → List<ℕ> { g.node_ids().filter(eg_uses(g, classes)) }
+fn EGraph::parents<Op, R>(g: EGraph<Op, R>, classes: List<ℕ>) → List<ℕ> { g.node_ids().filter(g.uses(classes)) }
 
-theorem eg_member_class<Op, R>(g: EGraph<Op, R>, c, i: ℕ, h: Mem(i, eg_members(g, c))): g.find(c) = g.find(i) {
+theorem EGraph::member_class<Op, R>(g: EGraph<Op, R>, c, i: ℕ, h: Mem(i, g.members(c))): g.find(c) = g.find(i) {
     same_sound(g.find(c), g.find(i), mem_filter_holds(g.node_ids(), i, g.same_class(c), h))
 }
 
-theorem eg_parent_uses<Op, R>(
+theorem EGraph::parent_uses<Op, R>(
     g: EGraph<Op, R>, classes: List<ℕ>, i: ℕ,
-    h: Mem(i, eg_parents(g, classes)),
-): eg_uses(g, classes, i) {
-    mem_filter_holds(g.node_ids(), i, eg_uses(g, classes), h)
+    h: Mem(i, g.parents(classes)),
+): g.uses(classes, i) {
+    mem_filter_holds(g.node_ids(), i, g.uses(classes), h)
 }
 
-theorem eg_parents_bound<Op, R>(g: EGraph<Op, R>, classes: List<ℕ>): eg_parents(g, classes).len() <= g.size() {
-    le_cast(eg_parents(g, classes).len(), eg_parents(g, classes).len(), g.node_ids().len(), g.size(), Refl(), len_range(g.size()), len_filter(g.node_ids(), eg_uses(g, classes)))
+theorem EGraph::parents_bound<Op, R>(g: EGraph<Op, R>, classes: List<ℕ>): g.parents(classes).len() <= g.size() {
+    le_cast(g.parents(classes).len(), g.parents(classes).len(), g.node_ids().len(), g.size(), Refl(), len_range(g.size()), len_filter(g.node_ids(), g.uses(classes)))
 }

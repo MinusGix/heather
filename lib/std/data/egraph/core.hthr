@@ -118,7 +118,7 @@ theorem EGraph::merge_self<Op, R>(g: EGraph<Op, R>, i: ℕ, w: EWhy<R>): g.merge
     by rw(g.same_class_self(i))
 }
 
-// Each representative denotes its original member. The fallback in eg_find
+// Each representative denotes its original member. The fallback in EGraph::find
 // makes this true even off the end of a partially constructed class table.
 fn EGraph::classes_agree<Op, R, A>(g: EGraph<Op, R>, den: ℕ → A) → Sort { (k: ℕ) → den(g.find(k)) = den(k) }
 

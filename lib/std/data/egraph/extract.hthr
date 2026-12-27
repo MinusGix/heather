@@ -8,14 +8,14 @@ inductive ETerms<Op> {
     MoreTerms(op: Op, kids: ETerms<Op>, rest: ETerms<Op>),
 }
 
-fn eg_eval<Op, A>(ts: ETerms<Op>, interp: Op → List<A> → A) → List<A> {
+fn ETerms::eval<Op, A>(ts: ETerms<Op>, interp: Op → List<A> → A) → List<A> {
     match ts {
         NoTerms => [],
         MoreTerms(op, kids, rest) with (ik, ir) => [interp(op, ik), ..ir],
     }
 }
 
-fn eg_weight<Op>(ts: ETerms<Op>, w: Op → ℕ) → ℕ {
+fn ETerms::weight<Op>(ts: ETerms<Op>, w: Op → ℕ) → ℕ {
     match ts {
         NoTerms => 0,
         MoreTerms(op, kids, rest) with (ik, ir) => (w(op) + ik) + ir,
@@ -33,7 +33,7 @@ struct EChildren<Op> {
     cost: ℕ,
 }
 
-fn eg_extract_kids<Op, R>(ids: List<ℕ>, g: EGraph<Op, R>, t: DataNatMap<EChoice<Op>>) → Option<EChildren<Op>> {
+fn EGraph::extract_kids<Op, R>(ids: List<ℕ>, g: EGraph<Op, R>, t: DataNatMap<EChoice<Op>>) → Option<EChildren<Op>> {
     match ids {
         [] => Some(EChildren::mk(NoTerms<Op>, 0)),
         [i, ..rest] with (ih) => match nat_map_get(t, g.find(i)) {
@@ -46,18 +46,23 @@ fn eg_extract_kids<Op, R>(ids: List<ℕ>, g: EGraph<Op, R>, t: DataNatMap<EChoic
     }
 }
 
-fn eg_offer_at<Op>(t: DataNatMap<EChoice<Op>>, i: ℕ, x: EChoice<Op>, o: Option<EChoice<Op>>) → DataNatMap<EChoice<Op>> {
+fn EGraph::offer_at<Op>(
+    t: DataNatMap<EChoice<Op>>,
+    i: ℕ,
+    x: EChoice<Op>,
+    o: Option<EChoice<Op>>,
+) → DataNatMap<EChoice<Op>> {
     match o {
         None => nat_map_set(t, i, x),
         Some(old) => choose(leb(old.cost, x.cost), t, nat_map_set(t, i, x)),
     }
 }
 
-fn eg_offer<Op>(t: DataNatMap<EChoice<Op>>, c: ℕ, x: EChoice<Op>) → DataNatMap<EChoice<Op>> {
-    eg_offer_at(t, c, x, nat_map_get(t, c))
+fn EGraph::offer<Op>(t: DataNatMap<EChoice<Op>>, c: ℕ, x: EChoice<Op>) → DataNatMap<EChoice<Op>> {
+    EGraph::offer_at(t, c, x, nat_map_get(t, c))
 }
 
-fn eg_extract_step<Op, R>(
+fn EGraph::extract_step<Op, R>(
     i: ℕ,
     g: EGraph<Op, R>,
     w: Op → ℕ,
@@ -65,14 +70,14 @@ fn eg_extract_step<Op, R>(
 ) → DataNatMap<EChoice<Op>> {
     match g.node(i) {
         None => t,
-        Some(n) => match eg_extract_kids(n.kids, g, prev) {
+        Some(n) => match EGraph::extract_kids(n.kids, g, prev) {
             None => t,
-            Some(xs) => eg_offer(t, g.find(i), EChoice::mk(n.op, xs.terms, w(n.op) + xs.cost)),
+            Some(xs) => EGraph::offer(t, g.find(i), EChoice::mk(n.op, xs.terms, w(n.op) + xs.cost)),
         },
     }
 }
 
-fn eg_extract_round<Op, R>(
+fn EGraph::extract_round<Op, R>(
     ids: List<ℕ>,
     g: EGraph<Op, R>,
     w: Op → ℕ,
@@ -80,26 +85,26 @@ fn eg_extract_round<Op, R>(
 ) → DataNatMap<EChoice<Op>> {
     match ids generalizing (t) {
         [] => t,
-        [i, ..rest] with (ih) => ih(eg_extract_step(i, g, w, prev, t)),
+        [i, ..rest] with (ih) => ih(EGraph::extract_step(i, g, w, prev, t)),
     }
 }
 
-fn eg_extract_table<Op, R>(depth: ℕ, g: EGraph<Op, R>, w: Op → ℕ) → DataNatMap<EChoice<Op>> {
+fn EGraph::extract_table<Op, R>(depth: ℕ, g: EGraph<Op, R>, w: Op → ℕ) → DataNatMap<EChoice<Op>> {
     match depth {
         0 => nat_map_empty<EChoice<Op>>,
-        k + 1 with (ih) => eg_extract_round(g.node_ids(), g, w, ih, ih),
+        k + 1 with (ih) => EGraph::extract_round(g.node_ids(), g, w, ih, ih),
     }
 }
 
-fn eg_extract<Op, R>(g: EGraph<Op, R>, w: Op → ℕ, root: ℕ) → Option<EChoice<Op>> {
-    nat_map_get(eg_extract_table(g.size(), g, w), g.find(root))
+fn EGraph::extract<Op, R>(g: EGraph<Op, R>, w: Op → ℕ, root: ℕ) → Option<EChoice<Op>> {
+    nat_map_get(EGraph::extract_table(g.size(), g, w), g.find(root))
 }
 
-theorem eg_extract_same<Op, R>(
+theorem EGraph::extract_same<Op, R>(
     g: EGraph<Op, R>, w: Op → ℕ, u, v: ℕ,
     h: g.find(u) = g.find(v),
-): eg_extract(g, w, u) = eg_extract(g, w, v) {
-    cong(nat_map_get(eg_extract_table(g.size(), g, w)), g.find(u), g.find(v), h)
+): g.extract(w, u) = g.extract(w, v) {
+    cong(nat_map_get(EGraph::extract_table(g.size(), g, w)), g.find(u), g.find(v), h)
 }
 
-fn eg_choice_price<Op>(x: Option<EChoice<Op>>) → Option<ℕ> { x.map(λ (y: EChoice<Op>) => y.cost) }
+fn EChoice::price<Op>(x: Option<EChoice<Op>>) → Option<ℕ> { x.map(λ (y: EChoice<Op>) => y.cost) }

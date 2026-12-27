@@ -1,7 +1,7 @@
 // Class relabeling preserves node identifiers and class table length.
 import self::index;
 
-theorem eg_chosen_nodes<Op, R>(
+theorem EGraph::chosen_nodes<Op, R>(
     g: EGraph<Op, R>, b: Bool, cs: List<ℕ>, es: List<EEdge<R>>,
 ): choose(b, g, EGraph::mk(g.nodes, cs, es)).nodes = g.nodes {
     match b {
@@ -10,11 +10,11 @@ theorem eg_chosen_nodes<Op, R>(
     }
 }
 
-theorem eg_merge_nodes<Op, R>(g: EGraph<Op, R>, u, v: ℕ, w: EWhy<R>): g.merge(u, v, w).nodes = g.nodes {
-    eg_chosen_nodes(g, g.same_class(u, v), g.cls.map(EGraph::relabel(g.find(u), g.find(v))), g.edges ++ [EEdge::mk(u, v, w)])
+theorem EGraph::merge_nodes<Op, R>(g: EGraph<Op, R>, u, v: ℕ, w: EWhy<R>): g.merge(u, v, w).nodes = g.nodes {
+    g.chosen_nodes(g.same_class(u, v), g.cls.map(EGraph::relabel(g.find(u), g.find(v))), g.edges ++ [EEdge::mk(u, v, w)])
 }
 
-theorem eg_chosen_size<Op, R>(g: EGraph<Op, R>, b: Bool, f: ℕ → ℕ, es: List<EEdge<R>>):
+theorem EGraph::chosen_size<Op, R>(g: EGraph<Op, R>, b: Bool, f: ℕ → ℕ, es: List<EEdge<R>>):
     choose(b, g, EGraph::mk(g.nodes, g.cls.map(f), es)).cls.len() = g.cls.len()
 {
     match b {
@@ -23,17 +23,17 @@ theorem eg_chosen_size<Op, R>(g: EGraph<Op, R>, b: Bool, f: ℕ → ℕ, es: Lis
     }
 }
 
-theorem eg_merge_size<Op, R>(g: EGraph<Op, R>, u, v: ℕ, w: EWhy<R>): g.merge(u, v, w).cls.len() = g.cls.len() {
-    eg_chosen_size(g, g.same_class(u, v), EGraph::relabel(g.find(u), g.find(v)), g.edges ++ [EEdge::mk(u, v, w)])
+theorem EGraph::merge_size<Op, R>(g: EGraph<Op, R>, u, v: ℕ, w: EWhy<R>): g.merge(u, v, w).cls.len() = g.cls.len() {
+    g.chosen_size(g.same_class(u, v), EGraph::relabel(g.find(u), g.find(v)), g.edges ++ [EEdge::mk(u, v, w)])
 }
 
-theorem eg_relabel_loser(cu, cv: ℕ): EGraph::relabel(cu, cv, cv) = cu {
+theorem EGraph::relabel_loser(cu, cv: ℕ): EGraph::relabel(cu, cv, cv) = cu {
     cong(λ (b: Bool) => choose(b, cu, cv), same(cv, cv), true, same_self(cv))
 }
 
-theorem eg_map_loser(
+theorem EGraph::map_loser(
     cs: List<ℕ>, cu, cv, i: ℕ,
     h: cs.get(i) = Some(cv),
 ): cs.map(EGraph::relabel(cu, cv)).get(i) = Some(cu) {
-    nth_map_some(cs, EGraph::relabel(cu, cv), i, cv, h).trans(cong(λ (n: ℕ) => Some(n), EGraph::relabel(cu, cv, cv), cu, eg_relabel_loser(cu, cv)))
+    nth_map_some(cs, EGraph::relabel(cu, cv), i, cv, h).trans(cong(λ (n: ℕ) => Some(n), EGraph::relabel(cu, cv, cv), cu, EGraph::relabel_loser(cu, cv)))
 }

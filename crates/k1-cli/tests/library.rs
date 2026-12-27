@@ -131,7 +131,7 @@ const RESULTS: &[(&str, &str, &str)] = &[
         Yoneda::natural_obj Yoneda::natural_functor curry_adjunction product_associativity pullback_pasting \
         list_join_assoc option_join_assoc nat_comp_example"),
     ("std", "std::data", "XorFilter::no_false_negatives SortedVec::has_iff_mem SortedVec::mem_insert SortedVec::mem_remove Index::followed UnionFind::find_is_root UnionFind::find_compress_valid UnionFind::union_parents \
-        EGraph::close_agrees eg_preview_spec eg_winner_minimum eg_advance_exact cc_undo_restore cc_close_connected_sound \
+        EGraph::close_agrees EGraph::preview_spec ESearch::winner_minimum ESession::advance_exact cc_undo_restore cc_close_connected_sound \
         cc_rollback_close FenwickTree::prefix_add FenwickTree::prefix_of nth_window nth_put_window SegTree::lookup_modify_other SegTree::query_modify SummaryMap::get_insert \
         SummaryMap::get_remove SummaryMap::to_map_insert SummaryMap::to_map_remove SummaryMap::depth_bound SummaryMap::mem_overlapping SummaryMap::overlaps_iff \
         BitTree::has_insert BitTree::has_remove BitTree::next_ge_first BitTree::prev_le_last Eytzinger::in_order_of Eytzinger::at_least_eq Eytzinger::has_iff \
