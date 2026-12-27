@@ -27,7 +27,7 @@ namespace BvDecide {
     // The bit a wire carries at a position.
     fn carried(value: ℕ → ℕ → Bool, w: Wire, i: ℕ) → Bool {
         match w generalizing (i) {
-            Num(n, c) => BitVec::ofNat(c, n := n).bit_at(i),
+            Num(n, c) => BitVec::of_nat(c, n := n).bit_at(i),
             Family(j) => value(j, i),
             Inverted(_) with (ih) => ! ih(i),
             Join(n, _, _) with (lo, hi) => select(leb(Succ(i), n), lo(i), hi(sub(i, n))),
@@ -54,7 +54,7 @@ namespace BvDecide {
 
     fn source(stride: ℕ, w: Wire, i: ℕ) → Origin {
         match w generalizing (i) {
-            Num(n, c) => Known(BitVec::ofNat(c, n := n).bit_at(i)),
+            Num(n, c) => Known(BitVec::of_nat(c, n := n).bit_at(i)),
             Family(j) => select(leb(Succ(i), stride), Reads(false, mul(j, stride) + i), Outside),
             Inverted(_) with (ih) => flipped(ih(i)),
             Join(n, _, _) with (lo, hi) => select(leb(Succ(i), n), lo(i), hi(sub(i, n))),
@@ -254,9 +254,9 @@ namespace BvDecide {
     // be, and no answer if it always is or if `l` is another variable.
     fn port(P: Problem, u: Use, s: Origin, l: Variable(P)) → Option<Literals(P)> {
         match u {
-            Unused => Some(BitVec::ofNat(0)),
+            Unused => Some(BitVec::of_nat(0)),
             Says(b) => match s {
-                Known(c) => select(b.xor(c), Some(BitVec::ofNat(0)), None),
+                Known(c) => select(b.xor(c), Some(BitVec::of_nat(0)), None),
                 Reads(f, v) => select(same(l.index, v), Some(select(f.xor(b), l.yes, l.no)), None),
                 Outside => None,
             },

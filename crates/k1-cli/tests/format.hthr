@@ -16,7 +16,7 @@ theorem complain_tells<E: Writes>(errors: E, name: Text, why: Error): {
 
 // It means its parts joined.
 theorem joined(name: Text, n: Nat, w: u8):
-    f"cat: {name} {n}{w}" = b"cat: " ++ name ++ b" " ++ n.decimal() ++ w.toNat().decimal()
+    f"cat: {name} {n}{w}" = b"cat: " ++ name ++ b" " ++ n.decimal() ++ w.to_nat().decimal()
 {
     Refl()
 }

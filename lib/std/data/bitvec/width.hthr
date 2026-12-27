@@ -286,10 +286,10 @@ namespace Width {
     fn unpack_u(n: ℕ, raw: BitVec(container(n).bits())) → BitVec(n) { raw.resize(n) }
 
     // Canonical unsigned invariant: top `waste(n)` bits of `raw` are zero.
-    fn IsPackedU(n: ℕ, raw: BitVec(container(n).bits())) → Sort { raw.toNat() < pow(2, n) }
+    fn IsPackedU(n: ℕ, raw: BitVec(container(n).bits())) → Sort { raw.to_nat() < pow(2, n) }
 
-    theorem pack_u_toNat(n: ℕ, fits: n <= 64, x: BitVec(n)): pack_u(n, x).toNat() = x.toNat() {
-        BitVec::resize_toNat(n, container(n).bits(), container_fits(n, fits), x)
+    theorem pack_u_to_nat(n: ℕ, fits: n <= 64, x: BitVec(n)): pack_u(n, x).to_nat() = x.to_nat() {
+        BitVec::resize_to_nat(n, container(n).bits(), container_fits(n, fits), x)
     }
 
     theorem unpack_pack_u(n: ℕ, fits: n <= 64, x: BitVec(n)): unpack_u(n, pack_u(n, x)) = x {
@@ -297,8 +297,8 @@ namespace Width {
     }
 
     theorem pack_u_valid(n: ℕ, fits: n <= 64, x: BitVec(n)): IsPackedU(n, pack_u(n, x)) {
-        rw(IsPackedU, pack_u_toNat(n, fits, x));
-        BitVec::toNat_lt_pow(x)
+        rw(IsPackedU, pack_u_to_nat(n, fits, x));
+        BitVec::to_nat_lt_pow(x)
     }
 
     theorem pack_u_unpack_u(
@@ -307,10 +307,10 @@ namespace Width {
         raw: BitVec(container(n).bits()),
         valid: IsPackedU(n, raw),
     ): pack_u(n, unpack_u(n, raw)) = raw {
-        apply BitVec::toNat_inj;
+        apply BitVec::to_nat_inj;
         calc {
-            pack_u(n, unpack_u(n, raw)).toNat() = unpack_u(n, raw).toNat() := pack_u_toNat(n, fits, unpack_u(n, raw)),
-            _ = raw.toNat() := BitVec::toNat_ofNat(n, raw.toNat(), valid),
+            pack_u(n, unpack_u(n, raw)).to_nat() = unpack_u(n, raw).to_nat() := pack_u_to_nat(n, fits, unpack_u(n, raw)),
+            _ = raw.to_nat() := BitVec::to_nat_of_nat(n, raw.to_nat(), valid),
         }
     }
 
@@ -382,8 +382,8 @@ namespace Width {
     // Canonical signed invariant: top `waste(n)` bits replicate the sign bit of the low `n` bits.
     fn IsPackedS(n: ℕ, raw: BitVec(container(n).bits())) → Sort { raw = pack_s(n, unpack_s(n, raw)) }
 
-    theorem pack_s_toInt(n: ℕ, fits: n <= 64, x: BitVec(n)): pack_s(n, x).toInt() = x.toInt() {
-        BitVec::toInt_sresize(x, container(n).bits(), container_fits(n, fits))
+    theorem pack_s_to_int(n: ℕ, fits: n <= 64, x: BitVec(n)): pack_s(n, x).to_int() = x.to_int() {
+        BitVec::to_int_sresize(x, container(n).bits(), container_fits(n, fits))
     }
 
     theorem pack_s_sign_bit(n: ℕ, fits: n <= 64, x: BitVec(n)): pack_s(n, x).sign_bit() = x.sign_bit() {
@@ -422,14 +422,14 @@ namespace Width {
     theorem pack_s_signed_lt(n: ℕ, fits: n <= 64, x, y: BitVec(n)):
         pack_s(n, x).signed_lt(pack_s(n, y)) ↔ x.signed_lt(y)
     {
-        rw(BitVec::signed_lt, pack_s_toInt(n, fits, x), pack_s_toInt(n, fits, y));
+        rw(BitVec::signed_lt, pack_s_to_int(n, fits, x), pack_s_to_int(n, fits, y));
         Iff::refl
     }
 
     theorem pack_s_signed_le(n: ℕ, fits: n <= 64, x, y: BitVec(n)):
         pack_s(n, x).signed_le(pack_s(n, y)) ↔ x.signed_le(y)
     {
-        rw(BitVec::signed_le, pack_s_toInt(n, fits, x), pack_s_toInt(n, fits, y));
+        rw(BitVec::signed_le, pack_s_to_int(n, fits, x), pack_s_to_int(n, fits, y));
         Iff::refl
     }
 }
@@ -897,8 +897,8 @@ namespace WordMode {
         (
             Width::container(12),
             Width::waste(12),
-            Width::unpack_u(12, Width::pack_u(12, BitVec::ofNat(1234))).toNat(),
-            Width::unpack_s(12, Width::pack_s(12, BitVec::ofNat(3000))).toNat(),
+            Width::unpack_u(12, Width::pack_u(12, BitVec::of_nat(1234))).to_nat(),
+            Width::unpack_s(12, Width::pack_s(12, BitVec::of_nat(3000))).to_nat(),
             tbl.to_list(),
             ByWidth::collect(uses, items),
             ByWidth::collect_some(opts),

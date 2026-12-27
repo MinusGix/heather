@@ -130,7 +130,7 @@ namespace When {
             noRex2 => { DecodeM::pure(! (<- DecodeM::head).rex2) },
             apx => { DecodeM::pure((<- DecodeM::dialect).apx()) },
             digit(n) => { DecodeM::pure(beq(Head::regOf((<- DecodeM::modrm)), n)) },
-            modrm(byte) => { DecodeM::pure(beq((<- DecodeM::modrm).toNat(), byte)) },
+            modrm(byte) => { DecodeM::pure(beq((<- DecodeM::modrm).to_nat(), byte)) },
             register => DecodeM::isRegister,
             memory => { DecodeM::pure(! (<- DecodeM::isRegister)) },
             only64 => DecodeM::in64BitMode,

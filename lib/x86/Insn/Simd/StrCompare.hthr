@@ -84,7 +84,7 @@ namespace StrLength {
         match z {
             implicit_ => Sem::pure(List::takeWhile(λ x => bne(x, bv(0, w)), chars)),
             explicit(size) =>
-                { Sem::pure(List::take(chars, (<- ReadWrite::readGpr(size.size(), lengthReg)).toInt().natAbs())) },
+                { Sem::pure(List::take(chars, (<- ReadWrite::readGpr(size.size(), lengthReg)).to_int().nat_abs())) },
         }
     }
 

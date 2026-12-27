@@ -37,18 +37,18 @@ namespace Native::Optimize {
     // ## Domain 1: word ranges
 
     fn only_word_value({ n: ℕ }, r: Range) → Option<BitVec(n)> {
-        one_of(r.single(), Some(BitVec::ofNat(r.lo)), None)
+        one_of(r.single(), Some(BitVec::of_nat(r.lo)), None)
     }
 
-    theorem only_word({ n: ℕ }, r: Range, x: BitVec(n), i: Within(r, x.toNat())):
-        Agrees(one_of(r.single(), Some(BitVec::ofNat(r.lo)), None), x)
+    theorem only_word({ n: ℕ }, r: Range, x: BitVec(n), i: Within(r, x.to_nat())):
+        Agrees(one_of(r.single(), Some(BitVec::of_nat(r.lo)), None), x)
     {
         either_way(
             λ (o: Option<BitVec(n)>) => Agrees(o, x),
             _,
             _,
             _,
-            λ t => BitVec::ofNat_toNat(x).symm.trans(cong_fn(λ (m: ℕ) => BitVec::ofNat(m, n := n), le_antisym(_, _, carry(λ (m: ℕ) => x.toNat() <= m, _, _, same_sound(r.lo, r.hi, t), i.snd), i.fst))),
+            λ t => BitVec::of_nat_to_nat(x).symm.trans(cong_fn(λ (m: ℕ) => BitVec::of_nat(m, n := n), le_antisym(_, _, carry(λ (m: ℕ) => x.to_nat() <= m, _, _, same_sound(r.lo, r.hi, t), i.snd), i.fst))),
             λ _ => (),
         )
     }
@@ -61,7 +61,7 @@ namespace Native::Optimize {
             _ => Unit,
         };
         let Is: (t: Ty) → About(t) → Val(t) → Sort := λ t => match t {
-            word(_) => λ r x => Within(r, x.toNat()),
+            word(_) => λ r x => Within(r, x.to_nat()),
             _ => λ _ _ => Unit,
         };
         let unknown: (t: Ty) → About(t) := λ t => match t {
@@ -77,7 +77,7 @@ namespace Native::Optimize {
             _ => λ _ => None,
         };
         let exactly: (t: Ty) → Val(t) → About(t) := λ t => match t {
-            word(_) => λ x => Range::just(x.toNat()),
+            word(_) => λ x => Range::just(x.to_nat()),
             _ => λ _ => (),
         };
         Property {
@@ -293,7 +293,7 @@ namespace Native::Optimize {
 
     fn FactIs(t: Ty) → Fact(t) → Val(t) → Sort {
         match t {
-            word(_) => λ r x => Within(r, x.toNat()),
+            word(_) => λ r x => Within(r, x.to_nat()),
             bit => λ k b => Agrees(k, b),
             owning(_) => λ _ _ => Unit,
             buffer(_) => λ l xs => Length::Holds(l, xs.len()),
@@ -372,7 +372,7 @@ namespace Native::Optimize {
 
     fn exact(t: Ty) → Val(t) → Fact(t) {
         match t {
-            word(_) => λ x => Range::just(x.toNat()),
+            word(_) => λ x => Range::just(x.to_nat()),
             bit => Some,
             owning(_) => λ _ => (),
             buffer(_) => λ xs => Length::exact(xs.len()),

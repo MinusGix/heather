@@ -621,7 +621,7 @@ namespace Native {
             vec_shuffle(x, which) => {
                 let s1 := wide_after(Wide::wide_back(Xmm::x0, up + x), s);
                 have g1: InSlots(up, n, w, s1) := wide_apart(f, up, n, le, Xmm::x0, _, w, s, g);
-                VecEmitted::mk(Runs_::mk(both_hold(_, _, pair_room(up, n, f.slots, x, le, top), Refl()), ((), ((), ()))), Wide::both_there(s1, wide_place(Xmm::x0), _).trans(cong_fn(λ (x: Bits(128)) => ShuffleOp::apply(BitVec::ofNat(which), x, ShuffleOp::pshufd), brought(f, up, n, le, Xmm::x0, x, w, s, g, top))), wide_apart(f, up, n, le, Xmm::x0, _, w, s1, g1), Refl())
+                VecEmitted::mk(Runs_::mk(both_hold(_, _, pair_room(up, n, f.slots, x, le, top), Refl()), ((), ((), ()))), Wide::both_there(s1, wide_place(Xmm::x0), _).trans(cong_fn(λ (x: Bits(128)) => ShuffleOp::apply(BitVec::of_nat(which), x, ShuffleOp::pshufd), brought(f, up, n, le, Xmm::x0, x, w, s, g, top))), wide_apart(f, up, n, le, Xmm::x0, _, w, s1, g1), Refl())
             },
             vec_from(x) =>
                 VecEmitted::mk(Runs_::mk(Refl(), ((), ())), Wide::both_there(s, wide_place(Xmm::x0), _).trans(cong_fn(λ (x: Bits(64)) => Bits::zext(128, x), a.fst)), wide_apart(f, up, n, le, Xmm::x0, _, w, s, g), Refl()),

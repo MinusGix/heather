@@ -47,7 +47,7 @@ theorem out_begins<R: Read>(from: R, out: Output): Began(out, backwards(from, ou
 
 // Why `backwards` ran out of memory between Linux states `before` and `after` on an input with `count` lines.
 fn BackwardsOutOfMemory(before, after: Thing, count: ℕ) → Sort {
-    ∃ step: ℕ, ∃ n: u64, room_at(step) < count ∧ n.toNat() = room_at(Succ(step)) ∧ OutOfRoom(before, after, n)
+    ∃ step: ℕ, ∃ n: u64, room_at(step) < count ∧ n.to_nat() = room_at(Succ(step)) ∧ OutOfRoom(before, after, n)
 }
 
 // Negative control: if no Linux requests were made, `BackwardsOutOfMemory` is false for any realistic input size.

@@ -87,14 +87,14 @@ theorem entries(
 
 // # The room
 
-theorem pages256: BitVec::ofNat<64>(256).toNat() = 256 { by omega }
+theorem pages256: BitVec::of_nat<64>(256).to_nat() = 256 { by omega }
 
 theorem words256({ n: ℕ }, is: n = 256): 131072 = 512 * n { by omega }
 
 theorem region256: Region(256) {
     have product: (512 * 256: u64) = 131072 := Refl();
-    have number: (131072: u64).toNat() = 131072 := by omega;
-    Region::mk(by omega, cong(λ (x: u64) => x.toNat(), _, _, product).trans(number.trans(words256(pages256))))
+    have number: (131072: u64).to_nat() = 131072 := by omega;
+    Region::mk(by omega, cong(λ (x: u64) => x.to_nat(), _, _, product).trans(number.trans(words256(pages256))))
 }
 
 namespace Store<M: Moves>({ s0: State<M, 256> }) {
@@ -125,9 +125,9 @@ namespace Store<M: Moves>({ s0: State<M, 256> }) {
 // What the memory holds before doesn't matter.
 fn new_heap<M: Moves>(
     words: List<u64>,
-    room: 512 * (256: u64).toNat() <= words.len(),
+    room: 512 * (256: u64).to_nat() <= words.len(),
     mover: M,
-    begin: 512 * (256: u64).toNat() <= M.seen(mover).begin,
+    begin: 512 * (256: u64).to_nat() <= M.seen(mover).begin,
     none: M.seen(mover).all = 0,
 ) → State<M, 256> {
     State::new(words, room, region256, mover, begin, none)
@@ -162,8 +162,8 @@ theorem begins_empty<M: Moves>(s0: State<M, 256>, first: ¬(s0.Refused(21))): be
 }
 
 theorem new_room<M: Moves>(
-    words: List<u64>, room: 512 * (256: u64).toNat() <= words.len(), mover: M,
-    begin: 512 * (256: u64).toNat() <= M.seen(mover).begin, none: M.seen(mover).all = 0, log: List<Ask>,
+    words: List<u64>, room: 512 * (256: u64).to_nat() <= words.len(), mover: M,
+    begin: 512 * (256: u64).to_nat() <= M.seen(mover).begin, none: M.seen(mover).all = 0, log: List<Ask>,
     short: new_heap(words, room, mover, begin, none).Short(log),
 ): 256 < table_pages(256) + new_pages(λ _ => 0, in_pages(log)) {
     State::new_short(words, room, region256, mover, begin, none, log, short)
@@ -173,9 +173,9 @@ theorem new_room<M: Moves>(
 // gives its block back.
 fn server<M: Moves>(
     words: List<u64>,
-    room: 512 * (256: u64).toNat() <= words.len(),
+    room: 512 * (256: u64).to_nat() <= words.len(),
     mover: M,
-    begins: 512 * (256: u64).toNat() <= M.seen(mover).begin,
+    begins: 512 * (256: u64).to_nat() <= M.seen(mover).begin,
     none: M.seen(mover).all = 0,
     enough: 256 <= M.most,
     requests: List<Request>,
@@ -198,8 +198,8 @@ theorem served_from<M: Moves>(
 // Every reply is what a finite map says. A new key is refused only when there are 6144 entries
 // or more. And at the end the heap has every block back.
 theorem server_right<M: Moves>(
-    words: List<u64>, room: 512 * (256: u64).toNat() <= words.len(), mover: M,
-    begins: 512 * (256: u64).toNat() <= M.seen(mover).begin, none: M.seen(mover).all = 0, enough: 256 <= M.most,
+    words: List<u64>, room: 512 * (256: u64).to_nat() <= words.len(), mover: M,
+    begins: 512 * (256: u64).to_nat() <= M.seen(mover).begin, none: M.seen(mover).all = 0, enough: 256 <= M.most,
     requests: List<Request>,
 ):
     (∃ last: FinMap<u64, u64>, Served(6144, FinMap::empty, requests, server(words, room, mover, begins, none, enough, requests).fst, last))
@@ -230,7 +230,7 @@ fn shelves<L: PageCalls>(
 fn linux_server<L: PageCalls>(
     linux: L,
     words, table, places: List<u64>,
-    room: 512 * (256: u64).toNat() <= words.len(),
+    room: 512 * (256: u64).to_nat() <= words.len(),
     numbers: 512 <= table.len(),
     behind: 512 * row_of(256, 8) <= places.len(),
     requests: List<Request>,
@@ -240,7 +240,7 @@ fn linux_server<L: PageCalls>(
 
 // Whatever Linux answers, as long as a call changes no page but those that it names.
 theorem linux_server_right<L: PageCalls>(
-    linux: L, words, table, places: List<u64>, room: 512 * (256: u64).toNat() <= words.len(),
+    linux: L, words, table, places: List<u64>, room: 512 * (256: u64).to_nat() <= words.len(),
     numbers: 512 <= table.len(), behind: 512 * row_of(256, 8) <= places.len(), requests: List<Request>,
 ):
     ∃ last: FinMap<u64, u64>, Served(6144, FinMap::empty, requests, linux_server(linux, words, table, places, room, numbers, behind, requests), last)

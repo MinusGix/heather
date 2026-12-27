@@ -111,9 +111,9 @@ namespace Polynomial {
 
     theorem zero_moved({ w: ℕ }, s: ℕ): (0: Bits(w)) << s = 0 {
         BitVec::ext_bit_at(w, _, _, λ i h => bit_moved(_, s, i, h).trans(if high: s <= i {
-            BitVec::bit_at_ofNat_zero(w, _).trans(BitVec::bit_at_ofNat_zero(w, i).symm)
+            BitVec::bit_at_of_nat_zero(w, _).trans(BitVec::bit_at_of_nat_zero(w, i).symm)
         } else {
-            BitVec::bit_at_ofNat_zero(w, i)
+            BitVec::bit_at_of_nat_zero(w, i)
         }))
     }
 

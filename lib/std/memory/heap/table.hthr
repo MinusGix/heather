@@ -15,8 +15,8 @@ import std::num;
 import std::memory::lists;
 
 struct Region(count: u64) {
-    some: 1 <= count.toNat(),
-    fits: (512 * count).toNat() = 512 * count.toNat(),
+    some: 1 <= count.to_nat(),
+    fits: (512 * count).to_nat() = 512 * count.to_nat(),
 }
 
 // Every 64 pages have a row of 18 words.
@@ -38,10 +38,10 @@ fn away_at(count, r: u64) → u64 { 8 * count + 136 + 18 * all_rows(count) + r }
 
 theorem plus(
     x, y, top: u64, a, b: ℕ,
-    is: x.toNat() = a,
-    too: y.toNat() = b,
-    low: a + b <= top.toNat(),
-): (x + y).toNat() = a + b {
+    is: x.to_nat() = a,
+    too: y.to_nat() = b,
+    low: a + b <= top.to_nat(),
+): (x + y).to_nat() = a + b {
     by omega
 }
 
@@ -63,9 +63,9 @@ theorem less_of_same({ a, b, c: ℕ }, same: a = b, less: b < c): a < c { by ome
 
 theorem rows_small(
     count, r: u64,
-    some: 1 <= count.toNat(), fits: (512 * count).toNat() = 512 * count.toNat(),
-    low: r.toNat() <= count.toNat(),
-): (64 * r).toNat() = 64 * r.toNat() {
+    some: 1 <= count.to_nat(), fits: (512 * count).to_nat() = 512 * count.to_nat(),
+    low: r.to_nat() <= count.to_nat(),
+): (64 * r).to_nat() = 64 * r.to_nat() {
     by omega
 }
 
@@ -122,7 +122,7 @@ theorem away_low(
     words_low(some, le_trans(_, _, _, low, few), less_last(is, all))
 }
 
-theorem up_64(count: u64, a: ℕ, is: (count + 63).toNat() = a): ((count + 63) >> 6).toNat() = a / 64 { by omega }
+theorem up_64(count: u64, a: ℕ, is: (count + 63).to_nat() = a): ((count + 63) >> 6).to_nat() = a / 64 { by omega }
 
 theorem below_rows(count, r: ℕ, some: 1 <= count, low: r < (count + 63) / 64): r <= count { by omega }
 
@@ -176,7 +176,7 @@ theorem all_room({ n, q, all: ℕ }, some: 1 <= n, low: q <= n + 1, fits: all = 
 
 theorem row_small({ n, q, all: ℕ }, some: 1 <= n, low: q <= n + 1, fits: all = 512 * n): 18 * q <= all { by omega }
 
-theorem row_fits(r, top: u64, { q: ℕ }, is: r.toNat() = q, small: 18 * q <= top.toNat()): (18 * r).toNat() = 18 * q {
+theorem row_fits(r, top: u64, { q: ℕ }, is: r.to_nat() = q, small: 18 * q <= top.to_nat()): (18 * r).to_nat() = 18 * q {
     by omega
 }
 
@@ -198,48 +198,48 @@ theorem top_below({ n, q, set: ℕ }, some: 1 <= n, low: q <= n + 1, h: set < 18
 }
 
 namespace Region({ count: u64 }) {
-    theorem pattern_is(s: Region(count), c, i: u64, h: c.toNat() < 17, k: i.toNat() < 8):
-        pattern_at(count, c, i).toNat() = 8 * count.toNat() + 8 * c.toNat() + i.toNat()
+    theorem pattern_is(s: Region(count), c, i: u64, h: c.to_nat() < 17, k: i.to_nat() < 8):
+        pattern_at(count, c, i).to_nat() = 8 * count.to_nat() + 8 * c.to_nat() + i.to_nat()
     {
-        have some: 1 <= count.toNat() := s.some;
-        have fits: (512 * count).toNat() = 512 * count.toNat() := s.fits;
-        have all: (8 * count + 8 * c + i).toNat() = 8 * count.toNat() + 8 * c.toNat() + i.toNat() := by omega;
+        have some: 1 <= count.to_nat() := s.some;
+        have fits: (512 * count).to_nat() = 512 * count.to_nat() := s.fits;
+        have all: (8 * count + 8 * c + i).to_nat() = 8 * count.to_nat() + 8 * c.to_nat() + i.to_nat() := by omega;
         all
     }
 
-    theorem rows_is(s: Region(count)): rows(count).toNat() = (count.toNat() + 63) / 64 {
-        have some: 1 <= count.toNat() := s.some;
-        have fits: (512 * count).toNat() = 512 * count.toNat() := s.fits;
+    theorem rows_is(s: Region(count)): rows(count).to_nat() = (count.to_nat() + 63) / 64 {
+        have some: 1 <= count.to_nat() := s.some;
+        have fits: (512 * count).to_nat() = 512 * count.to_nat() := s.fits;
         up_64(count, _, plus(count, 63, 512 * count, _, 63, Refl(), Refl(), by omega))
     }
 
-    theorem tops_is(s: Region(count)): tops(count).toNat() = ((count.toNat() + 63) / 64 + 63) / 64 {
-        have some: 1 <= count.toNat() := s.some;
-        have fits: (512 * count).toNat() = 512 * count.toNat() := s.fits;
-        have ⟨few, _⟩ := rows_and_tops_low(count.toNat(), some);
-        have up: (rows(count) + 63).toNat() = rows(count).toNat() + 63 :=
+    theorem tops_is(s: Region(count)): tops(count).to_nat() = ((count.to_nat() + 63) / 64 + 63) / 64 {
+        have some: 1 <= count.to_nat() := s.some;
+        have fits: (512 * count).to_nat() = 512 * count.to_nat() := s.fits;
+        have ⟨few, _⟩ := rows_and_tops_low(count.to_nat(), some);
+        have up: (rows(count) + 63).to_nat() = rows(count).to_nat() + 63 :=
             plus(rows(count), 63, 512 * count, _, 63, Refl(), Refl(), rows_room(some, few, s.rows_is, fits));
         up_64(rows(count), _, by rw(up, s.rows_is))
     }
 
-    theorem all_rows_is(s: Region(count)): all_rows(count).toNat() = rows_and_tops(count.toNat()) {
-        have some: 1 <= count.toNat() := s.some;
-        have fits: (512 * count).toNat() = 512 * count.toNat() := s.fits;
-        have ⟨_, all⟩ := rows_and_tops_low(count.toNat(), some);
+    theorem all_rows_is(s: Region(count)): all_rows(count).to_nat() = rows_and_tops(count.to_nat()) {
+        have some: 1 <= count.to_nat() := s.some;
+        have fits: (512 * count).to_nat() = 512 * count.to_nat() := s.fits;
+        have ⟨_, all⟩ := rows_and_tops_low(count.to_nat(), some);
         plus(rows(count), tops(count), 512 * count, _, _, s.rows_is, s.tops_is, all_room(some, all, fits))
     }
 
     theorem front_is(
         s: Region(count),
         r: u64, { q: ℕ },
-        is: r.toNat() = q,
-        low: q <= count.toNat() + 1,
-    ): (8 * count + 136 + 18 * r).toNat() = 8 * count.toNat() + 136 + 18 * q {
-        have some: 1 <= count.toNat() := s.some;
-        have fits: (512 * count).toNat() = 512 * count.toNat() := s.fits;
-        have eight: (8 * count).toNat() = 8 * count.toNat() := by omega;
-        have small: 18 * q <= (512 * count).toNat() := row_small(some, low, fits);
-        have row: (18 * r).toNat() = 18 * q := row_fits(r, 512 * count, is, small);
+        is: r.to_nat() = q,
+        low: q <= count.to_nat() + 1,
+    ): (8 * count + 136 + 18 * r).to_nat() = 8 * count.to_nat() + 136 + 18 * q {
+        have some: 1 <= count.to_nat() := s.some;
+        have fits: (512 * count).to_nat() = 512 * count.to_nat() := s.fits;
+        have eight: (8 * count).to_nat() = 8 * count.to_nat() := by omega;
+        have small: 18 * q <= (512 * count).to_nat() := row_small(some, low, fits);
+        have row: (18 * r).to_nat() = 18 * q := row_fits(r, 512 * count, is, small);
         plus(_, 18 * r, 512 * count, _, _, plus(8 * count, 136, 512 * count, _, 136, eight, Refl(), by omega), row, by omega)
     }
 
@@ -247,98 +247,98 @@ namespace Region({ count: u64 }) {
     theorem at_row(
         s: Region(count),
         set, r: u64, { q: ℕ },
-        is: r.toNat() = q,
-        low: q <= count.toNat() + 1, h: set.toNat() < 18,
-    ): row_at(count, set, r).toNat() = 8 * count.toNat() + 136 + 18 * q + set.toNat() {
-        have fits: (512 * count).toNat() = 512 * count.toNat() := s.fits;
+        is: r.to_nat() = q,
+        low: q <= count.to_nat() + 1, h: set.to_nat() < 18,
+    ): row_at(count, set, r).to_nat() = 8 * count.to_nat() + 136 + 18 * q + set.to_nat() {
+        have fits: (512 * count).to_nat() = 512 * count.to_nat() := s.fits;
         plus(_, set, 512 * count, _, _, s.front_is(r, is, low), Refl(), { rw(fits); le_of_lt(_, _, top_below(s.some, low, h)) })
     }
 
-    theorem row_is(s: Region(count), set, r: u64, h: set.toNat() < 18, k: r < rows(count)):
-        row_at(count, set, r).toNat() = 8 * count.toNat() + 136 + 18 * r.toNat() + set.toNat()
+    theorem row_is(s: Region(count), set, r: u64, h: set.to_nat() < 18, k: r < rows(count)):
+        row_at(count, set, r).to_nat() = 8 * count.to_nat() + 136 + 18 * r.to_nat() + set.to_nat()
     {
-        have below: r.toNat() < (count.toNat() + 63) / 64 := less_same(k, s.rows_is);
-        have low: r.toNat() <= count.toNat() := below_rows(_, _, s.some, below);
+        have below: r.to_nat() < (count.to_nat() + 63) / 64 := less_same(k, s.rows_is);
+        have low: r.to_nat() <= count.to_nat() := below_rows(_, _, s.some, below);
         s.at_row(set, r, Refl(), by omega, h)
     }
 
-    theorem top_is(s: Region(count), set, t: u64, h: set.toNat() < 18, k: t < tops(count)):
-        top_at(count, set, t).toNat() = 8 * count.toNat() + 136 + 18 * ((count.toNat() + 63) / 64 + t.toNat()) + set.toNat()
+    theorem top_is(s: Region(count), set, t: u64, h: set.to_nat() < 18, k: t < tops(count)):
+        top_at(count, set, t).to_nat() = 8 * count.to_nat() + 136 + 18 * ((count.to_nat() + 63) / 64 + t.to_nat()) + set.to_nat()
     {
-        have some: 1 <= count.toNat() := s.some;
-        have fits: (512 * count).toNat() = 512 * count.toNat() := s.fits;
-        have ⟨_, all⟩ := rows_and_tops_low(count.toNat(), some);
-        have below: t.toNat() < ((count.toNat() + 63) / 64 + 63) / 64 := less_same(k, s.tops_is);
-        have low: (count.toNat() + 63) / 64 + t.toNat() <= count.toNat() + 1 := top_low(below, all);
+        have some: 1 <= count.to_nat() := s.some;
+        have fits: (512 * count).to_nat() = 512 * count.to_nat() := s.fits;
+        have ⟨_, all⟩ := rows_and_tops_low(count.to_nat(), some);
+        have below: t.to_nat() < ((count.to_nat() + 63) / 64 + 63) / 64 := less_same(k, s.tops_is);
+        have low: (count.to_nat() + 63) / 64 + t.to_nat() <= count.to_nat() + 1 := top_low(below, all);
         s.at_row(set, rows(count) + t, plus(rows(count), t, 512 * count, _, _, s.rows_is, Refl(), all_room(some, low, fits)), low, h)
     }
 
     theorem top_in(
         s: Region(count),
         set, t: u64,
-        h: set.toNat() < 18, k: t < tops(count),
-    ): top_at(count, set, t).toNat() < 512 * count.toNat() {
-        have ⟨_, all⟩ := rows_and_tops_low(count.toNat(), s.some);
+        h: set.to_nat() < 18, k: t < tops(count),
+    ): top_at(count, set, t).to_nat() < 512 * count.to_nat() {
+        have ⟨_, all⟩ := rows_and_tops_low(count.to_nat(), s.some);
         less_of_same(s.top_is(set, t, h, k), top_below(s.some, top_low(less_same(k, s.tops_is), all), h))
     }
 
     // The row of a page has a bit in a row on top.
     theorem top_of(s: Region(count), r: u64, low: r < rows(count)): r >> 6 < tops(count) {
-        have below: r.toNat() < (count.toNat() + 63) / 64 := less_same(low, s.rows_is);
-        have top: (r >> 6).toNat() < ((count.toNat() + 63) / 64 + 63) / 64 := by omega;
+        have below: r.to_nat() < (count.to_nat() + 63) / 64 := less_same(low, s.rows_is);
+        have top: (r >> 6).to_nat() < ((count.to_nat() + 63) / 64 + 63) / 64 := by omega;
         less_same(top, s.tops_is)
     }
 
     theorem row_of(s: Region(count), p: u64, low: p < count): p >> 6 < rows(count) {
-        have below: p.toNat() < count.toNat() := low;
-        have row: (p >> 6).toNat() < (count.toNat() + 63) / 64 := by omega;
+        have below: p.to_nat() < count.to_nat() := low;
+        have row: (p >> 6).to_nat() < (count.to_nat() + 63) / 64 := by omega;
         less_same(row, s.rows_is)
     }
 
     theorem pattern_in(
         s: Region(count),
         c, i: u64,
-        h: c.toNat() < 17, k: i.toNat() < 8,
-    ): pattern_at(count, c, i).toNat() < 512 * count.toNat() {
-        have some: 1 <= count.toNat() := s.some;
+        h: c.to_nat() < 17, k: i.to_nat() < 8,
+    ): pattern_at(count, c, i).to_nat() < 512 * count.to_nat() {
+        have some: 1 <= count.to_nat() := s.some;
         less_of_same(s.pattern_is(c, i, h, k), by omega)
     }
 
     theorem row_in(
         s: Region(count),
         set, r: u64,
-        h: set.toNat() < 18, k: r < rows(count),
-    ): row_at(count, set, r).toNat() < 512 * count.toNat() {
-        less_of_same(s.row_is(set, r, h, k), row_below(count.toNat(), set.toNat(), r.toNat(), s.some, less_same(k, s.rows_is), h))
+        h: set.to_nat() < 18, k: r < rows(count),
+    ): row_at(count, set, r).to_nat() < 512 * count.to_nat() {
+        less_of_same(s.row_is(set, r, h, k), row_below(count.to_nat(), set.to_nat(), r.to_nat(), s.some, less_same(k, s.rows_is), h))
     }
 
-    theorem rows_fit(s: Region(count)): (64 * rows(count)).toNat() = 64 * rows(count).toNat() {
+    theorem rows_fit(s: Region(count)): (64 * rows(count)).to_nat() = 64 * rows(count).to_nat() {
         rows_small(count, rows(count), s.some, s.fits, rows_low(_, _, s.some, s.rows_is))
     }
 
-    theorem tops_fit(s: Region(count)): (64 * tops(count)).toNat() = 64 * tops(count).toNat() {
-        have ⟨few, _⟩ := rows_and_tops_low(count.toNat(), s.some);
+    theorem tops_fit(s: Region(count)): (64 * tops(count)).to_nat() = 64 * tops(count).to_nat() {
+        have ⟨few, _⟩ := rows_and_tops_low(count.to_nat(), s.some);
         rows_small(count, tops(count), s.some, s.fits, tops_low(_, _, _, few, s.tops_is, s.some))
     }
 
     // There is a bit for each row.
-    theorem top_covers(s: Region(count), p: ℕ, low: p < 64 * rows(count).toNat()): p / 64 < 64 * tops(count).toNat() {
+    theorem top_covers(s: Region(count), p: ℕ, low: p < 64 * rows(count).to_nat()): p / 64 < 64 * tops(count).to_nat() {
         top_has(p, _, _, _, s.rows_is, s.tops_is, low)
     }
 
-    theorem in_rows(s: Region(count), p: ℕ, low: p < count.toNat()): p < 64 * rows(count).toNat() {
-        row_covers(count.toNat(), _, p, s.rows_is, low)
+    theorem in_rows(s: Region(count), p: ℕ, low: p < count.to_nat()): p < 64 * rows(count).to_nat() {
+        row_covers(count.to_nat(), _, p, s.rows_is, low)
     }
 
-    theorem away_is(s: Region(count), r: u64, low: r.toNat() <= rows(count).toNat()):
-        away_at(count, r).toNat() = table_end(count.toNat()) + r.toNat()
+    theorem away_is(s: Region(count), r: u64, low: r.to_nat() <= rows(count).to_nat()):
+        away_at(count, r).to_nat() = table_end(count.to_nat()) + r.to_nat()
     {
-        have some: 1 <= count.toNat() := s.some;
-        have fits: (512 * count).toNat() = 512 * count.toNat() := s.fits;
-        have ⟨_, all⟩ := rows_and_tops_low(count.toNat(), some);
-        have eight: (8 * count).toNat() = 8 * count.toNat() := by omega;
+        have some: 1 <= count.to_nat() := s.some;
+        have fits: (512 * count).to_nat() = 512 * count.to_nat() := s.fits;
+        have ⟨_, all⟩ := rows_and_tops_low(count.to_nat(), some);
+        have eight: (8 * count).to_nat() = 8 * count.to_nat() := by omega;
         have is := s.all_rows_is;
-        have front: (8 * count + 136 + 18 * all_rows(count)).toNat() = 8 * count.toNat() + 136 + 18 * rows_and_tops(count.toNat()) :=
+        have front: (8 * count + 136 + 18 * all_rows(count)).to_nat() = 8 * count.to_nat() + 136 + 18 * rows_and_tops(count.to_nat()) :=
             s.front_is(all_rows(count), is, all);
         plus(_, r, 512 * count, _, _, front, Refl(), {
             rw(fits);
@@ -346,22 +346,22 @@ namespace Region({ count: u64 }) {
         })
     }
 
-    theorem words_is(s: Region(count)): table_words(count).toNat() = table_size(count.toNat()) {
+    theorem words_is(s: Region(count)): table_words(count).to_nat() = table_size(count.to_nat()) {
         by rw(table_words, s.away_is(rows(count), le_refl(_)), s.rows_is)
     }
 
-    theorem words_in(s: Region(count)): table_words(count).toNat() <= 512 * count.toNat() {
-        less_last(s.words_is, size_in(count.toNat(), s.some))
+    theorem words_in(s: Region(count)): table_words(count).to_nat() <= 512 * count.to_nat() {
+        less_last(s.words_is, size_in(count.to_nat(), s.some))
     }
 
     theorem away_before(s: Region(count), r: u64, low: r < rows(count)):
-        away_at(count, r).toNat() < table_size(count.toNat())
+        away_at(count, r).to_nat() < table_size(count.to_nat())
     {
-        have less: r.toNat() < (count.toNat() + 63) / 64 := less_same(low, s.rows_is);
+        have less: r.to_nat() < (count.to_nat() + 63) / 64 := less_same(low, s.rows_is);
         less_of_same(s.away_is(r, by omega), by omega)
     }
 
-    theorem away_in(s: Region(count), r: u64, low: r < rows(count)): away_at(count, r).toNat() < 512 * count.toNat() {
-        lt_of_lt_of_le(_, _, _, s.away_before(r, low), size_in(count.toNat(), s.some))
+    theorem away_in(s: Region(count), r: u64, low: r < rows(count)): away_at(count, r).to_nat() < 512 * count.to_nat() {
+        lt_of_lt_of_le(_, _, _, s.away_before(r, low), size_in(count.to_nat(), s.some))
     }
 }

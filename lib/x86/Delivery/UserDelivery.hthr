@@ -96,7 +96,7 @@ namespace UserDelivery {
     // A tagged stack pointer may be refused.
     fn enter → Sem(Unit) {
         let r <- Sem::regs;
-        let vector := r.uintr.uirr.toNat().log2();
+        let vector := r.uintr.uirr.to_nat().log2();
         let words: List<Bits(64)> := [r.gpr.get(Gpr::rsp), Regs::rflags(r), r.rip, Bits::ofNat(64, vector)];
         <- Stack::jump(r.uintr.handler);
         <- Sem::when(Segmentation::tagged(r, frameTop(r) - bv(8, 64)), Sem::raise(Exception::stackFault(ErrorCode::zero)).maybe());

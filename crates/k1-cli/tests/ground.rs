@@ -70,7 +70,7 @@ fn a_wrong_witness_proves_nothing() {
 fn a_witness_is_found_behind_a_branch() {
     let source = "import std::std;\nimport std::word;
 fn wide(c: u32) → List<u8> { if c < 10 { [c.truncate()] } else if c < 20 { [(c / 10).truncate(), c.truncate()] } else { [c.truncate(), c.truncate(), c.truncate()] } }
-theorem same(P, Q: ℕ → Type, h: ∀ c: ℕ, P(c) ↔ Q(c)): ∀ w: List<ℕ>, (∃ c: ℕ, w = (wide(BitVec::ofNat(c)) ++ []).map(λ b => b.toNat()) ∧ P(c)) ↔ ∃ c: ℕ, w = (wide(BitVec::ofNat(c)) ++ []).map(λ b => b.toNat()) ∧ Q(c) { λ _ => by ground(h) }\n";
+theorem same(P, Q: ℕ → Type, h: ∀ c: ℕ, P(c) ↔ Q(c)): ∀ w: List<ℕ>, (∃ c: ℕ, w = (wide(BitVec::of_nat(c)) ++ []).map(λ b => b.to_nat()) ∧ P(c)) ↔ ∃ c: ℕ, w = (wide(BitVec::of_nat(c)) ++ []).map(λ b => b.to_nat()) ∧ Q(c) { λ _ => by ground(h) }\n";
     let (ok, text) = &check("branch", &[source.into()])[0];
     assert!(ok, "{text}");
 }
@@ -101,7 +101,7 @@ fn then_and_at_respect_dependent_types_and_bars() {
         // Same via `at =` on a hypothesis.
         format!("{HEAD}struct Boxed(n: Nat) {{ x: Nat }}\ntheorem dep_at(n, m: Nat, b: Boxed(n), f: ∀ k: Nat, Boxed(k) → Nat, e: n == m, p: f(n, b) == n): f(n, b) == m {{ by ground(e, at = p) }}\n"),
         // Proof in bars: `get(xs, i, |h|)` transports its squashed proof along `e: i == j`.
-        format!("{HEAD}import std::data::list::buffer;\nimport std::word;\ntheorem bars_then(xs: Buffer(u64, 8), i, j: u64, h: i.toNat() < 8, k: j.toNat() < 8, e: i == j, p: xs[j] == 0): xs[i] == 0 {{ by ground(e, then = p) }}\n"),
+        format!("{HEAD}import std::data::list::buffer;\nimport std::word;\ntheorem bars_then(xs: Buffer(u64, 8), i, j: u64, h: i.to_nat() < 8, k: j.to_nat() < 8, e: i == j, p: xs[j] == 0): xs[i] == 0 {{ by ground(e, then = p) }}\n"),
     ];
     for (source, (ok, text)) in ok_sources.iter().zip(check("dep_ok", &ok_sources)) {
         assert!(ok, "{source}\n{text}");
@@ -115,7 +115,7 @@ fn then_and_at_respect_dependent_types_and_bars() {
 /// Failing `linear(..., more = false)` must not poison `linear(..., more = true)` in `ground`.
 #[test]
 fn numbers_more_false_does_not_poison_more_true() {
-    let source = format!("{HEAD}import std::word;\ntheorem byte_overflow(w: u8, P: Sort, h1: 256 <= w.toNat(), h2: 255 <= w.toNat()): P {{ by ground() }}\n");
+    let source = format!("{HEAD}import std::word;\ntheorem byte_overflow(w: u8, P: Sort, h1: 256 <= w.to_nat(), h2: 255 <= w.to_nat()): P {{ by ground() }}\n");
     let (ok, text) = &check("more_cache", &[source])[0];
     assert!(ok, "{text}");
 }

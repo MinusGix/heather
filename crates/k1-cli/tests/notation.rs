@@ -22,7 +22,7 @@ const REFUSED: &[(&str, &str)] = &[
     ("theorem t(x: BitVec(8)): x + 300 ≈ x { by ring }",
         ":2:30: error: 300 is too large for `BitVec(8)`: the largest is 255\n"),
     ("theorem t(n: Nat, x: BitVec(n)): 2 * x ≈ x + x { by ring }",
-        "whether 2 fits in `BitVec(n)` depends on the size, which isn't known here. Say how to make it, as in `BitVec::ofNat(2)`\n"),
+        "whether 2 fits in `BitVec(n)` depends on the size, which isn't known here. Say how to make it, as in `BitVec::of_nat(2)`\n"),
     ("theorem t<K: Order>(x: K): x ^ 2 ≈ x { by ring }",
         ":2:28: error: `^` needs a type with an instance of `Semiring`, and `K` has none here\n"),
     ("theorem t<K: CommRing>(x, y: K): x ^ y ≈ x { by ring }",

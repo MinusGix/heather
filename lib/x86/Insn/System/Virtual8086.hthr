@@ -40,9 +40,9 @@ namespace Tss {
     // The offset wraps at 4 GB.
     fn redirects(task: Tss, vector: Bits(8)) → Sem(Bool) {
         let ports <- task.table.ioMapBase();
-        let offset := Bits::ofNat(32, ports.toNat() + (vector.toNat() / 8)) - bv(32, 32);
+        let offset := Bits::ofNat(32, ports.to_nat() + (vector.to_nat() / 8)) - bv(32, 32);
         let byte <- task.table.read(8, Bits::toNat(offset), Exception::generalProtection(ErrorCode::zero));
-        Sem::pure(! byte.bit(vector.toNat() % 8))
+        Sem::pure(! byte.bit(vector.to_nat() % 8))
     }
 }
 
@@ -133,7 +133,7 @@ namespace Virtual8086 {
         let frame :=
             Order::allInTurn(Choice::frameFaultsReorder, [virtualSegment(Seg::cs, 1), virtualTarget] ++ List::map([stack, ..List::map(segments, λ x => virtualSegment(x.fst, x.snd))], Sem::withRegs(reader)));
         <- Sem::forM(Sem::modifyRegs, (<- allowed.par(frame)).snd);
-        <- Sem::raiseIf(Regs::shadowActive(old) && bne(old.ssp.toNat() % 8, 0), Exception::controlProtection(ControlFault::farReturn));
+        <- Sem::raiseIf(Regs::shadowActive(old) && bne(old.ssp.to_nat() % 8, 0), Exception::controlProtection(ControlFault::farReturn));
         <- Sem::when(Regs::shadowActive(old), ShadowFrame::freeToken(old, old.ssp));
         Sem::modifyRegs(λ r => r with { cpl = Segment::ring3 })
     }

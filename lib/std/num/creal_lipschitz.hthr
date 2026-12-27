@@ -27,7 +27,7 @@ struct RatLip {
 
 fn real_bound(x: CReal) → ℕ { abs_ceil(x.at(0)) + 2 }
 
-fn bound_rat(x: CReal) → Rat { ofInt(OfNat(real_bound(x))) }
+fn bound_rat(x: CReal) → Rat { Rat::of_int(OfNat(real_bound(x))) }
 
 theorem bound_rat_nonneg(x: CReal): NonNeg(bound_rat(x)) { nonneg(mul(real_bound(x), 1)) }
 
@@ -161,11 +161,11 @@ theorem near_flip(x, y: CReal, r: Rat, h: Near(x, y, r)): Near(y, x, r) {
 theorem sample_bound(x: CReal, n: ℕ): Rat::Le(x.at(n).abs(), bound_rat(x)) {
     let a := x.at(n);
     let b := x.at(0);
-    let t := ofInt(OfNat(abs_ceil(b)));
+    let t := Rat::of_int(OfNat(abs_ceil(b)));
     let two := radd(rone(), rone());
     let d :=
         rle_trans(rsub(a, b).abs(), errsum(n, 0), two, x.regular(n, 0), radd_le_mono(inv_pow2(n), rone(), inv_pow2(0), rone(), inv_pow2_le_one(n), inv_pow2_le_one(0)));
-    le_of_le_of_same(a.abs(), radd(t, two), bound_rat(x), rle_trans(a.abs(), radd(b.abs(), rsub(a, b).abs()), radd(t, two), abs_by_dist(a, b), radd_le_mono(b.abs(), t, rsub(a, b).abs(), two, abs_le_abs_ceil(b), d)), same_trans(radd(t, two), radd(two, t), bound_rat(x), radd_comm(t, two), two_add_ofNat(abs_ceil(b))))
+    le_of_le_of_same(a.abs(), radd(t, two), bound_rat(x), rle_trans(a.abs(), radd(b.abs(), rsub(a, b).abs()), radd(t, two), abs_by_dist(a, b), radd_le_mono(b.abs(), t, rsub(a, b).abs(), two, abs_le_abs_ceil(b), d)), same_trans(radd(t, two), radd(two, t), bound_rat(x), radd_comm(t, two), two_add_of_nat(abs_ceil(b))))
 }
 
 fn image(g: RatLip, x: CReal, j: ℕ) → CReal { g.f(x.at(j)) }

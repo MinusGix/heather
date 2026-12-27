@@ -7,27 +7,27 @@ export import std::data::bitvec::ring;
 import std::word;
 
 namespace BitVec({ w: ℕ }) {
-    fn residue(x: BitVec(w)) → Mod(2 ^ w) { ↑x.toNat() }
+    fn residue(x: BitVec(w)) → Mod(2 ^ w) { ↑x.to_nat() }
 
     theorem residue_add(x, y: BitVec(w)): (x + y).residue() = x.residue() + y.residue() {
         rw(residue, Mod::of_nat_add);
-        rw(toNat_add_mod);
+        rw(to_nat_add_mod);
         Mod::of_nat_eq(mod_mod(_, 2 ^ w, pow_two_pos(w)))
     }
 
     theorem residue_mul(x, y: BitVec(w)): (x * y).residue() = x.residue() * y.residue() {
         rw(residue, Mod::of_nat_mul);
-        rw(toNat_mul_mod);
+        rw(to_nat_mul_mod);
         Mod::of_nat_eq(mod_mod(_, 2 ^ w, pow_two_pos(w)))
     }
 
-    theorem residue_of_nat(n: ℕ): (BitVec::ofNat(n): BitVec(w)).residue() = ↑n {
-        rw(residue, toNat_ofNat_mod);
+    theorem residue_of_nat(n: ℕ): (BitVec::of_nat(n): BitVec(w)).residue() = ↑n {
+        rw(residue, to_nat_of_nat_mod);
         Mod::of_nat_eq(mod_mod(_, 2 ^ w, pow_two_pos(w)))
     }
 
     theorem of_residue({ x, y: BitVec(w) }, same: x.residue() = y.residue()): x = y {
-        toNat_inj(x, y, Mod::same_number(toNat_lt_pow(x), toNat_lt_pow(y), same))
+        to_nat_inj(x, y, Mod::same_number(to_nat_lt_pow(x), to_nat_lt_pow(y), same))
     }
 }
 

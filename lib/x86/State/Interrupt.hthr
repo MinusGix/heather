@@ -198,7 +198,7 @@ namespace ExceptionClass {
 }
 
 namespace Exception {
-    fn exceptionClass(e: Exception) → ExceptionClass { ExceptionClass::ofVector(e.vector().toNat()) }
+    fn exceptionClass(e: Exception) → ExceptionClass { ExceptionClass::ofVector(e.vector().to_nat()) }
 
     // What to deliver when `e` is raised during a delivery of the given class; `none` shuts the
     // processor down. SDM 3A 7.15 (vector 8), APM 2 8.2.9.

@@ -102,7 +102,7 @@ instance DecidableEq<Gpr> {
 
 namespace Gpr {
     fn ofBits(x: Bits(5)) → Gpr {
-        [Gpr::rax, Gpr::rcx, Gpr::rdx, Gpr::rbx, Gpr::rsp, Gpr::rbp, Gpr::rsi, Gpr::rdi, Gpr::r8, Gpr::r9, Gpr::r10, Gpr::r11, Gpr::r12, Gpr::r13, Gpr::r14, Gpr::r15, Gpr::r16, Gpr::r17, Gpr::r18, Gpr::r19, Gpr::r20, Gpr::r21, Gpr::r22, Gpr::r23, Gpr::r24, Gpr::r25, Gpr::r26, Gpr::r27, Gpr::r28, Gpr::r29, Gpr::r30, Gpr::r31].getD(x.toNat(), Gpr::rax)
+        [Gpr::rax, Gpr::rcx, Gpr::rdx, Gpr::rbx, Gpr::rsp, Gpr::rbp, Gpr::rsi, Gpr::rdi, Gpr::r8, Gpr::r9, Gpr::r10, Gpr::r11, Gpr::r12, Gpr::r13, Gpr::r14, Gpr::r15, Gpr::r16, Gpr::r17, Gpr::r18, Gpr::r19, Gpr::r20, Gpr::r21, Gpr::r22, Gpr::r23, Gpr::r24, Gpr::r25, Gpr::r26, Gpr::r27, Gpr::r28, Gpr::r29, Gpr::r30, Gpr::r31].getD(x.to_nat(), Gpr::rax)
     }
 
     fn ofNumber(n: ℕ) → Gpr { ofBits(Bits::ofNat(5, n)) }
@@ -382,7 +382,7 @@ namespace Regs {
 
     // What a deadline is compared with: the counter, which may wrap, until the clock outgrows 64
     // bits. From then on every deadline is past, so none is missed forever.
-    fn timerTime(r: Regs, time: ℕ) → ℕ { if blt(time, pow(2, 64)) { timeStamp(r, time).toNat() } else { time } }
+    fn timerTime(r: Regs, time: ℕ) → ℕ { if blt(time, pow(2, 64)) { timeStamp(r, time).to_nat() } else { time } }
 
     fn pasidValid(r: Regs) → Bool { r.pasid.bit(31) }
 

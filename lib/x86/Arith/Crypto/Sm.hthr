@@ -77,7 +77,7 @@ namespace Sm3Op {
     fn apply(old, left, right: Bits(128), u: Sm3Op) → Bits(128) {
         match u {
             msg(step) => Sm3::schedule(old, left, right, step),
-            rnds2(pair) => Sm3::twoRounds(2 * pair.toNat(), old, left, right),
+            rnds2(pair) => Sm3::twoRounds(2 * pair.to_nat(), old, left, right),
         }
     }
 }

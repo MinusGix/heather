@@ -126,8 +126,8 @@ namespace Strings {
         v with { gpr = v.gpr with { rcx = x, rsi = if loads(op) { v.gpr.rsi + bv(n, 64) } else { v.gpr.rsi }, rdi = v.gpr.rdi + bv(n, 64) }, mem = v.mem.spread(v.gpr.rdi, n, content(op, sz, v)) }
     }
 
-    theorem none_left(x: Bits(64)): bv(0, 64) = bv(x.toNat() - x.toNat(), 64) {
-        map_eq(λ (n: ℕ) => bv(n, 64), _, _, sub_self(x.toNat()))
+    theorem none_left(x: Bits(64)): bv(0, 64) = bv(x.to_nat() - x.to_nat(), 64) {
+        map_eq(λ (n: ℕ) => bv(n, 64), _, _, sub_self(x.to_nat()))
     }
 
     theorem left_is(t: Times, x: Bits(64)): Act::timesLeft(t, x) = left(t, x, Act::times(t, x)) {
@@ -155,11 +155,11 @@ namespace Strings {
             pow(2, 47),
             pow(2, 64),
             λ long => {
-                have start: Lt(la.toNat(), pow(2, 47)) :=
-                    eq_subst_r(λ (a: Linear) => Lt(a.toNat(), pow(2, 47)), Linear::plus_zero(la), sound.low(la + bv(0, 64), Inl(Inr(h(0, le_trans(1, _, n, some_power, le_of_lt(_, n, long)))))));
+                have start: Lt(la.to_nat(), pow(2, 47)) :=
+                    eq_subst_r(λ (a: Linear) => Lt(a.to_nat(), pow(2, 47)), Linear::plus_zero(la), sound.low(la + bv(0, 64), Inl(Inr(h(0, le_trans(1, _, n, some_power, le_of_lt(_, n, long)))))));
                 have past: Lt(Bits::toNat(la + bv(pow(2, 47), 64)), pow(2, 47)) :=
                     sound.low(la + bv(pow(2, 47), 64), Inl(Inr(h(pow(2, 47), long))));
-                past_half(la.toNat(), pow(2, 47), eq_subst_r(λ (x: ℕ) => Lt(x, pow(2, 47)), Linear::toNat_plus(la, pow(2, 47), half'(_, _, _, start, two_halves)), past))
+                past_half(la.to_nat(), pow(2, 47), eq_subst_r(λ (x: ℕ) => Lt(x, pow(2, 47)), Linear::toNat_plus(la, pow(2, 47), half'(_, _, _, start, two_halves)), past))
             },
             two_halves,
         )
@@ -218,8 +218,8 @@ namespace Strings {
                     eq_subst_r(λ (n: ℕ) => (i: ℕ) → Lt(i, n) → own.writes(v.gpr.rdi + bv(i, 64)), span_is(sz, c), met.snd.fst);
                 have from: (i: ℕ) → Lt(i, n) → own.Readable(v.gpr.rsi + bv(i, 64)) :=
                     eq_subst_r(λ (n: ℕ) => (i: ℕ) → Lt(i, n) → own.Readable(v.gpr.rsi + bv(i, 64)), span_is(sz, c), met.snd.snd.fst);
-                have far: (ble(n, (v.gpr.rdi - v.gpr.rsi).toNat()) && ble(n, (v.gpr.rsi - v.gpr.rdi).toNat())) = true :=
-                    eq_subst_r(λ (n: ℕ) => (ble(n, (v.gpr.rdi - v.gpr.rsi).toNat()) && ble(n, (v.gpr.rsi - v.gpr.rdi).toNat())) = true, span_is(sz, c), met.snd.snd.snd.fst);
+                have far: (ble(n, (v.gpr.rdi - v.gpr.rsi).to_nat()) && ble(n, (v.gpr.rsi - v.gpr.rdi).to_nat())) = true :=
+                    eq_subst_r(λ (n: ℕ) => (ble(n, (v.gpr.rdi - v.gpr.rsi).to_nat()) && ble(n, (v.gpr.rsi - v.gpr.rdi).to_nat())) = true, span_is(sz, c), met.snd.snd.snd.fst);
                 have small: Le(n, pow(2, 64)) := small_operand(own, sound, v.gpr.rdi, n, to);
                 Shown(ready = Ready(up = down(v.flags.df, met.fst), small = small, to = to, from = (flat, (from, no_common(v.gpr.rsi, v.gpr.rdi, n, small, far)))), view = map_eq(λ (b: Bool) => outcome(b).view, _, _, flat).trans(finish_is(op, sz, v)))
             },
@@ -376,7 +376,7 @@ namespace Strings {
     theorem none_done(t: Times, x: Bits(64)): x = left(t, x, 0) {
         match t {
             once => Refl(),
-            counted => BitVec::ofNat_toNat(x),
+            counted => BitVec::of_nat_to_nat(x),
         }
     }
 

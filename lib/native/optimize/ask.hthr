@@ -297,7 +297,7 @@ namespace Native::Optimize {
     }
 
     theorem below_so_at_most(n: ℕ, x, y: BitVec(n), h: x.unsigned_lt_bit(y)): x.unsigned_le_bit(y) {
-        have low: Succ(x.toNat()) <= y.toNat() := le_of_leb(_, _, h);
+        have low: Succ(x.to_nat()) <= y.to_nat() := le_of_leb(_, _, h);
         leb_true(_, _, by omega)
     }
 

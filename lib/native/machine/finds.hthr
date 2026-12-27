@@ -625,7 +625,7 @@ namespace Native::Bytes {
             rw(o.is_, Option::map, SmallRm, Feed::length_append(sib, o.bytes), o.four);
             by omega
         };
-        have mid: (sib ++ [Prefixes::byte(signed_far(c).toNat() / unit)]).length() <= 5 := {
+        have mid: (sib ++ [Prefixes::byte(signed_far(c).to_nat() / unit)]).length() <= 5 := {
             rw(Feed::length_append(sib, _));
             by omega
         };

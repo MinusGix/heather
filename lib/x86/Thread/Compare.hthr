@@ -15,7 +15,7 @@ namespace Compare {
 
     // JE and JNE, in the words that a path through a program asks with.
     theorem equal({ n: ℕ }, a, b: Bits(n), h: beq(a - b, bv(0, n))): a = b {
-        have diff: a.sub(b) = bv(0, n) := BitVec::toNat_inj(a - b, bv(0, n), same_sound(_, _, h));
+        have diff: a.sub(b) = bv(0, n) := BitVec::to_nat_inj(a - b, bv(0, n), same_sound(_, _, h));
         by rw(-BitVec::sub_add_cancel(a, b), diff, BitVec::zero_add(b))
     }
 
@@ -38,16 +38,16 @@ namespace Compare {
     }
 
     // JB and JAE: the carry says which is smaller, without signs.
-    theorem below64(a, b: Bits(64)): borrow(a, b) = blt(a.toNat(), b.toNat()) { by bv_decide }
+    theorem below64(a, b: Bits(64)): borrow(a, b) = blt(a.to_nat(), b.to_nat()) { by bv_decide }
 
     // The flags of a comparison say `below` or `equal`.
-    theorem up_to64(a, b: Bits(64)): (borrow(a, b) || beq(a - b, bv(0, 64))) = ble(a.toNat(), b.toNat()) {
+    theorem up_to64(a, b: Bits(64)): (borrow(a, b) || beq(a - b, bv(0, 64))) = ble(a.to_nat(), b.to_nat()) {
         by bv_decide
     }
 
-    theorem below32(a, b: Bits(32)): borrow(a, b) = blt(a.toNat(), b.toNat()) { by bv_decide }
+    theorem below32(a, b: Bits(32)): borrow(a, b) = blt(a.to_nat(), b.to_nat()) { by bv_decide }
 
-    theorem below8(a, b: Bits(8)): borrow(a, b) = blt(a.toNat(), b.toNat()) { by bv_decide }
+    theorem below8(a, b: Bits(8)): borrow(a, b) = blt(a.to_nat(), b.to_nat()) { by bv_decide }
 }
 
 namespace Bits {

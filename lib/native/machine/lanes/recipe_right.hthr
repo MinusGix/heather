@@ -92,12 +92,12 @@ namespace Native::Spread {
 
     // The low half of a product is the product of the low halves.
     theorem low_product(n, m: ℕ, fits: n <= m, x, y: BitVec(m)): x.mul(y).resize(n) = x.resize(n).mul(y.resize(n)) {
-        let a := x.toNat();
-        let b := y.toNat();
+        let a := x.to_nat();
+        let b := y.to_nat();
         let all := bv_limit(n);
-        have smaller: x.resize(n).mul(y.resize(n)).toNat() = mod(mul(a, b), all) :=
-            BitVec::toNat_mul_mod(x.resize(n), y.resize(n)).trans(cong_args(λ (i, j: ℕ) => mod(mul(i, j), all), BitVec::toNat_ofNat_mod(n, a), BitVec::toNat_ofNat_mod(n, b)).trans(std::num::nat::mul_mod(a, b, all, pow_two_pos(n)).symm));
-        BitVec::resize_residue(n, m, fits, _, _, mul(a, b), mul(a, b), BitVec::toNat_mul_mod(x, y), Refl(), smaller)
+        have smaller: x.resize(n).mul(y.resize(n)).to_nat() = mod(mul(a, b), all) :=
+            BitVec::to_nat_mul_mod(x.resize(n), y.resize(n)).trans(cong_args(λ (i, j: ℕ) => mod(mul(i, j), all), BitVec::to_nat_of_nat_mod(n, a), BitVec::to_nat_of_nat_mod(n, b)).trans(std::num::nat::mul_mod(a, b, all, pow_two_pos(n)).symm));
+        BitVec::resize_residue(n, m, fits, _, _, mul(a, b), mul(a, b), BitVec::to_nat_mul_mod(x, y), Refl(), smaller)
     }
 
     fn shifted_part(g: ℕ, k: Shift, l: Size16Up, by_: ℕ, x: Bits(g)) → Bits(g) {
@@ -147,13 +147,13 @@ namespace Native::Spread {
     // ## Products of 64 bits
 
     theorem long_parts(x: Bits(64)):
-        x = x.resize(32).resize(64).add(BitVec::mul(BitVec::ofNat(4294967296), shifted_part(64, Shift::right, Size16Up::b64, 32, x).resize(32).resize(64)))
+        x = x.resize(32).resize(64).add(BitVec::mul(BitVec::of_nat(4294967296), shifted_part(64, Shift::right, Size16Up::b64, 32, x).resize(32).resize(64)))
     {
         by bv_decide
     }
 
     theorem up_is_times(x: Bits(64)):
-        shifted_part(64, Shift::left, Size16Up::b64, 32, x) = BitVec::mul(BitVec::ofNat(4294967296), x)
+        shifted_part(64, Shift::left, Size16Up::b64, 32, x) = BitVec::mul(BitVec::of_nat(4294967296), x)
     {
         by bv_decide
     }
@@ -195,7 +195,7 @@ namespace Native::Spread {
         let y := u(1);
         let lower := λ (x: Bits(64)) => x.resize(32).resize(64);
         let upper := λ (x: Bits(64)) => lower(shifted_part(64, Shift::right, Size16Up::b64, 32, x));
-        let k: Bits(64) := BitVec::ofNat(4294967296);
+        let k: Bits(64) := BitVec::of_nat(4294967296);
         let p :=
             λ (x, y: Bits(64)) => part_two(64, VecTwo::two_lanes(PackedOp::pmuldq(Sign::unsigned), Size::b64), x, y);
         let sum := λ (x, y: Bits(64)) => part_two(64, VecTwo::two_lanes(PackedOp::padd, Size::b64), x, y);

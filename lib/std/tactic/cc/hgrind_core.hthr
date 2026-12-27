@@ -1549,7 +1549,7 @@ struct CutNeeds {
     leBit: Bool,
     bvTy: Bool,
     unsignedTy: Bool,
-    toNat: Bool,
+    to_nat: Bool,
 }
 
 fn ensure_cut_ctx<K>(
@@ -1566,7 +1566,7 @@ fn ensure_cut_ctx<K>(
             let b := choose(n.ltBit, [178, 179] ++ a, a);
             let c := choose(n.leBit, [158, 159] ++ b, b);
             let cache := lookup(n.cache, [6, 7, 11, 12, 18, 75, 82, 135] ++ c);
-            let bv := either(n.bvTy, either(n.unsignedTy, n.toNat));
+            let bv := either(n.bvTy, either(n.unsignedTy, n.to_nat));
             CutCtx::mk(cache, load(cache, bv), true, ctx.omega_cert, ctx.omega_facts)
         },
     }

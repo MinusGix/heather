@@ -15,22 +15,22 @@ namespace Native::Spread {
 
     fn Down(c: ℕ, y, x: Bits(128)) → Sort { Bits::zext(c, y) = Bits::zext(c, x >> c) }
 
-    theorem down64(x: Bits(128)): Down(64, ShuffleOp::apply(BitVec::ofNat(238), x, ShuffleOp::pshufd), x) {
+    theorem down64(x: Bits(128)): Down(64, ShuffleOp::apply(BitVec::of_nat(238), x, ShuffleOp::pshufd), x) {
         by bv_decide
     }
 
-    theorem down32(x: Bits(128)): Down(32, ShuffleOp::apply(BitVec::ofNat(85), x, ShuffleOp::pshufd), x) {
+    theorem down32(x: Bits(128)): Down(32, ShuffleOp::apply(BitVec::of_nat(85), x, ShuffleOp::pshufd), x) {
         by bv_decide
     }
 
     theorem down16(x: Bits(128)):
-        Down(16, two_value(VecTwo::two_shifted(ShiftOp::shr, Size16Up::b32, BitVec::ofNat(16)), x, x), x)
+        Down(16, two_value(VecTwo::two_shifted(ShiftOp::shr, Size16Up::b32, BitVec::of_nat(16)), x, x), x)
     {
         by bv_decide
     }
 
     theorem down8(x: Bits(128)):
-        Down(8, two_value(VecTwo::two_shifted(ShiftOp::shr, Size16Up::b16, BitVec::ofNat(8)), x, x), x)
+        Down(8, two_value(VecTwo::two_shifted(ShiftOp::shr, Size16Up::b16, BitVec::of_nat(8)), x, x), x)
     {
         by bv_decide
     }
@@ -49,9 +49,9 @@ namespace Native::Spread {
             b64 => down_by(64, s, Refl(), shuffled(x, 238, s), down64(both_at(s.at, x))),
             b32 => down_by(32, s, Refl(), shuffled(x, 85, s), down32(both_at(s.at, x))),
             b16 =>
-                down_by(16, s, Refl(), two_there(VecTwo::two_shifted(ShiftOp::shr, Size16Up::b32, BitVec::ofNat(16)), x, x, s), down16(both_at(s.at, x))),
+                down_by(16, s, Refl(), two_there(VecTwo::two_shifted(ShiftOp::shr, Size16Up::b32, BitVec::of_nat(16)), x, x, s), down16(both_at(s.at, x))),
             b8 =>
-                down_by(8, s, Refl(), two_there(VecTwo::two_shifted(ShiftOp::shr, Size16Up::b16, BitVec::ofNat(8)), x, x, s), down8(both_at(s.at, x))),
+                down_by(8, s, Refl(), two_there(VecTwo::two_shifted(ShiftOp::shr, Size16Up::b16, BitVec::of_nat(8)), x, x, s), down8(both_at(s.at, x))),
         }
     }
 

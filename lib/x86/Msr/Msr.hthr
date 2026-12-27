@@ -51,7 +51,7 @@ namespace Msr {
     }
 
     fn platformExists(index: Bits(32), c: CpuModel) → Bool {
-        if c.describesVmx(index) { c.has(Feature::vmx) && c.vmx.hasCapability(index.toNat()) } else { (! ApicMsr::reserved(c, index)) && (! c.lacksMsr(index)) }
+        if c.describesVmx(index) { c.has(Feature::vmx) && c.vmx.hasCapability(index.to_nat()) } else { (! ApicMsr::reserved(c, index)) && (! c.lacksMsr(index)) }
     }
 
     fn spec(x: Msr) → MsrSpec {

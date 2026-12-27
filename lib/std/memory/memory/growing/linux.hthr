@@ -24,7 +24,7 @@ theorem Later::then({ a, b, c: Thing }, first: Later(a, b), next: Later(b, c)): 
 
 fn next_reply(answers: List<Linux::Reply>) → Linux::Reply {
     match answers {
-        [] => Linux::Reply { word: BitVec::ofNat(0), bytes: [] },
+        [] => Linux::Reply { word: BitVec::of_nat(0), bytes: [] },
         [a, .._] => a,
     }
 }
@@ -132,7 +132,7 @@ fn reply_granted(reply: Linux::Reply, r: Linux::Request) → ℕ {
 fn AtFrontier(base: ℕ, r: Linux::Request) → Sort {
     match r {
         Linux::Request::memory(start, size) =>
-            start.toNat() = Space::first.toNat() + 8 * base
+            start.to_nat() = Space::first.to_nat() + 8 * base
                 ∧ base % 512 = 0
                 ∧ 4096 <= size
                 ∧ size % 4096 = 0
@@ -154,16 +154,16 @@ fn FrontierRequests(answers: List<Linux::Reply>, base: ℕ, reqs: List<Linux::Re
 
 theorem at_frontier_request(
     at, pages: u64,
-    aligned: at.toNat() % 512 = 0, some: 1 <= pages.toNat(),
-    fits: at.toNat() + 512 * pages.toNat() <= Space::most,
-): AtFrontier(at.toNat(), Space::request(at, pages)) {
-    have first_val: Space::first.toNat() = 0x10_0000_0000 := Refl();
+    aligned: at.to_nat() % 512 = 0, some: 1 <= pages.to_nat(),
+    fits: at.to_nat() + 512 * pages.to_nat() <= Space::most,
+): AtFrontier(at.to_nat(), Space::request(at, pages)) {
+    have first_val: Space::first.to_nat() = 0x10_0000_0000 := Refl();
     have most_val: Space::most = 0x400_0000_0000 := Refl();
-    have addr_nat: Space::address(at).toNat() = Space::first.toNat() + 8 * at.toNat() := {
+    have addr_nat: Space::address(at).to_nat() = Space::first.to_nat() + 8 * at.to_nat() := {
         rw(Space::address);
         by omega
     };
-    have size_nat: (4096 * pages).toNat() = 4096 * pages.toNat() := by omega;
+    have size_nat: (4096 * pages).to_nat() = 4096 * pages.to_nat() := by omega;
     rw(AtFrontier, Space::request);
     ⟨addr_nat, aligned, by omega, by omega, by omega⟩
 }
@@ -177,7 +177,7 @@ fn reply_refused_doubling(reply: Linux::Reply, base: ℕ, r: Linux::Request) →
         Linux::Request::memory(start, size) =>
             if reply.word = start {
                 0
-            } else if start.toNat() = Space::first.toNat() + 8 * base {
+            } else if start.to_nat() = Space::first.to_nat() + 8 * base {
                 if base % 512 = 0 {
                     if 4096 <= size {
                         if size % 4096 = 0 {
@@ -320,27 +320,27 @@ theorem frontier_requests_append(
 
 theorem reply_refused_doubling_yes(
     reply: Linux::Reply, at, pages: u64,
-    aligned: at.toNat() % 512 = 0, some: 1 <= pages.toNat(),
-    bounded: pages.toNat() <= larger_nat(at.toNat() / 512, 16),
-    fits: at.toNat() + 512 * pages.toNat() <= Space::most,
+    aligned: at.to_nat() % 512 = 0, some: 1 <= pages.to_nat(),
+    bounded: pages.to_nat() <= larger_nat(at.to_nat() / 512, 16),
+    fits: at.to_nat() + 512 * pages.to_nat() <= Space::most,
     no: ¬(reply.word = Space::address(at)),
-): reply_refused_doubling(reply, at.toNat(), Space::request(at, pages)) = 1 {
-    have first_val: Space::first.toNat() = 0x10_0000_0000 := Refl();
+): reply_refused_doubling(reply, at.to_nat(), Space::request(at, pages)) = 1 {
+    have first_val: Space::first.to_nat() = 0x10_0000_0000 := Refl();
     have most_val: Space::most = 0x400_0000_0000 := Refl();
-    have addr_nat: Space::address(at).toNat() = Space::first.toNat() + 8 * at.toNat() := {
+    have addr_nat: Space::address(at).to_nat() = Space::first.to_nat() + 8 * at.to_nat() := {
         rw(Space::address);
         by omega
     };
-    have size_nat: (4096 * pages).toNat() = 4096 * pages.toNat() := by omega;
+    have size_nat: (4096 * pages).to_nat() = 4096 * pages.to_nat() := by omega;
     rw(reply_refused_doubling, Space::request);
     if eq_: reply.word = Space::address(at) {
         false_elim(no(eq_))
-    } else if c1: Space::address(at).toNat() = Space::first.toNat() + 8 * at.toNat() {
-        if c2: at.toNat() % 512 = 0 {
-            if c3: 4096 <= (4096 * pages).toNat() {
-                if c4: (4096 * pages).toNat() % 4096 = 0 {
-                    if c5: (4096 * pages).toNat() / 4096 <= larger_nat(at.toNat() / 512, 16) {
-                        if c6: at.toNat() + (4096 * pages).toNat() / 8 <= Space::most { Refl() } else { false_elim(c6(by omega)) }
+    } else if c1: Space::address(at).to_nat() = Space::first.to_nat() + 8 * at.to_nat() {
+        if c2: at.to_nat() % 512 = 0 {
+            if c3: 4096 <= (4096 * pages).to_nat() {
+                if c4: (4096 * pages).to_nat() % 4096 = 0 {
+                    if c5: (4096 * pages).to_nat() / 4096 <= larger_nat(at.to_nat() / 512, 16) {
+                        if c6: at.to_nat() + (4096 * pages).to_nat() / 8 <= Space::most { Refl() } else { false_elim(c6(by omega)) }
                     } else {
                         false_elim(c5(by omega))
                     }
@@ -366,7 +366,7 @@ theorem reply_refused_doubling_bound(
             rw(reply_refused_doubling);
             if reply.word = start {
                 by omega
-            } else if start.toNat() = Space::first.toNat() + 8 * base {
+            } else if start.to_nat() = Space::first.to_nat() + 8 * base {
                 if base % 512 = 0 {
                     if 4096 <= size {
                         if size % 4096 = 0 {
@@ -414,7 +414,7 @@ theorem reply_words_yes(
     reply: Linux::Reply, at, pages: u64,
     few: pages <= most_pages,
     yes: reply.word = Space::address(at),
-): reply_words(reply, Space::request(at, pages)) = 512 * pages.toNat() {
+): reply_words(reply, Space::request(at, pages)) = 512 * pages.to_nat() {
     rw(reply_words, Space::request);
     if ok: reply.word = Space::address(at) { by omega } else { false_elim(ok(yes)) }
 }
@@ -448,10 +448,10 @@ theorem reply_granted_no(
 struct GrewFrom(s, h: Growing, k, d: ℕ) {
     reqs: List<Linux::Request>,
     went: h.space.linux = s.space.linux.ask_all(reqs),
-    words: h.long.toNat() = s.long.toNat() + granted_words(s.space.linux.answers, reqs),
+    words: h.long.to_nat() = s.long.to_nat() + granted_words(s.space.linux.answers, reqs),
     calls: k <= granted_calls(s.space.linux.answers, reqs),
-    refusals: d <= refused_doublings(s.space.linux.answers, s.long.toNat(), reqs),
-    frontier: FrontierRequests(s.space.linux.answers, s.long.toNat(), reqs),
+    refusals: d <= refused_doublings(s.space.linux.answers, s.long.to_nat(), reqs),
+    frontier: FrontierRequests(s.space.linux.answers, s.long.to_nat(), reqs),
 }
 
 theorem GrewFrom::none(h: Growing): GrewFrom(h, h, 0, 0) {
@@ -480,7 +480,7 @@ theorem GrewFrom::then(
 ): GrewFrom(a, c, k1 + k2, d1 + d2) {
     have gw := granted_words_append(a.space.linux, x.reqs, y.reqs);
     have gc := granted_calls_append(a.space.linux, x.reqs, y.reqs);
-    have rd := refused_doublings_append(a.space.linux, a.long.toNat(), x.reqs, y.reqs);
+    have rd := refused_doublings_append(a.space.linux, a.long.to_nat(), x.reqs, y.reqs);
     have ans: b.space.linux.answers = a.space.linux.ask_all(x.reqs).answers :=
         cong(λ (t: Thing) => t.answers, _, _, x.went);
     have xw := x.words;
@@ -500,7 +500,7 @@ theorem GrewFrom::then(
         by omega,
         by omega,
         by omega,
-        frontier_requests_append(a.space.linux, a.long.toNat(), x.reqs, y.reqs, x.frontier, yf),
+        frontier_requests_append(a.space.linux, a.long.to_nat(), x.reqs, y.reqs, x.frontier, yf),
     )
 }
 
@@ -529,10 +529,10 @@ theorem GrewFrom::asked(
 fn Refused(before, after: Thing, base: ℕ, at, pages: u64) → Sort {
     ∃ prefix: List<Linux::Request>,
         FrontierRequests(before.answers, base, prefix)
-            ∧ 1 <= pages.toNat()
-            ∧ at.toNat() % 512 = 0
-            ∧ at.toNat() + 512 * pages.toNat() <= Space::most
-            ∧ at.toNat() = base + granted_words(before.answers, prefix)
+            ∧ 1 <= pages.to_nat()
+            ∧ at.to_nat() % 512 = 0
+            ∧ at.to_nat() + 512 * pages.to_nat() <= Space::most
+            ∧ at.to_nat() = base + granted_words(before.answers, prefix)
             ∧ Later(Thing::ask(before.ask_all(prefix), Space::request(at, pages)).snd, after)
             ∧ ¬(Thing::ask(before.ask_all(prefix), Space::request(at, pages)).fst.word = Space::address(at))
 }
@@ -540,8 +540,8 @@ fn Refused(before, after: Thing, base: ℕ, at, pages: u64) → Sort {
 theorem Refused::grew(
     { a, b: Growing }, { k, d: ℕ }, { after: Thing }, { at, pages: u64 },
     pre: GrewFrom(a, b, k, d),
-    no: Refused(b.space.linux, after, b.long.toNat(), at, pages),
-): Refused(a.space.linux, after, a.long.toNat(), at, pages) {
+    no: Refused(b.space.linux, after, b.long.to_nat(), at, pages),
+): Refused(a.space.linux, after, a.long.to_nat(), at, pages) {
     have ⟨prefix, pref_front, some, aligned, fits, frontier, post, said⟩ := no;
     have gw := granted_words_append(a.space.linux, pre.reqs, prefix);
     have ans: b.space.linux.answers = a.space.linux.ask_all(pre.reqs).answers :=
@@ -551,7 +551,7 @@ theorem Refused::grew(
     rw(ans, pw) in pref_front;
     have same_then: b.space.linux.ask_all(prefix) = a.space.linux.ask_all(pre.reqs ++ prefix) :=
         cong(λ (t: Thing) => t.ask_all(prefix), _, _, pre.went).trans(Thing::ask_all_append(a.space.linux, pre.reqs, prefix).symm);
-    ⟨pre.reqs ++ prefix, frontier_requests_append(a.space.linux, a.long.toNat(), pre.reqs, prefix, pre.frontier, pref_front), some, aligned, fits, by omega, eq_subst_r(λ (t: Thing) => Later(Thing::ask(t, Space::request(at, pages)).snd, after), same_then, post), eq_subst_r(λ (t: Thing) => ¬(Thing::ask(t, Space::request(at, pages)).fst.word = Space::address(at)), same_then, said)⟩
+    ⟨pre.reqs ++ prefix, frontier_requests_append(a.space.linux, a.long.to_nat(), pre.reqs, prefix, pre.frontier, pref_front), some, aligned, fits, by omega, eq_subst_r(λ (t: Thing) => Later(Thing::ask(t, Space::request(at, pages)).snd, after), same_then, post), eq_subst_r(λ (t: Thing) => ¬(Thing::ask(t, Space::request(at, pages)).fst.word = Space::address(at)), same_then, said)⟩
 }
 
 theorem Refused::later(
@@ -727,11 +727,11 @@ theorem GrowthBound::normal_step(
     aligned: long % 512 = 0, some_long: 512 <= long,
     fits: long + 512 * count <= Space::most,
     some_c: 1 <= count,
-    step_double: 2 * (long / 512) <= most_pages.toNat() → larger_nat(long / 512, 16) <= count,
-    step_halve: most_pages.toNat() < 2 * (long / 512) → most_pages.toNat() - long / 512 <= 2 * count,
+    step_double: 2 * (long / 512) <= most_pages.to_nat() → larger_nat(long / 512, 16) <= count,
+    step_halve: most_pages.to_nat() < 2 * (long / 512) → most_pages.to_nat() - long / 512 <= 2 * count,
 ): GrowthBound(long + 512 * count, Succ(pieces), d) {
     let P := long / 512;
-    let M := most_pages.toNat();
+    let M := most_pages.to_nat();
     have m_val: M = 0x2_0000_0000 := Refl();
     have most_val: Space::most = 0x400_0000_0000 := Refl();
     have p32: pow(2, 32) = 0x1_0000_0000 := Refl();

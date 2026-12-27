@@ -183,28 +183,28 @@ namespace Loop {
 
 // For whoever follows them step by step, as a proof about a program does.
 namespace Lanes<S, T>({ n, m: Nat }, { some: 0 < n }, { fits: m < pow(2, 64) }) {
-    theorem next_round({ round: (i: ℕ) → i + n <= m → T → T }, t: T, i: u64, there: i.toNat() + n <= m):
-        rounds::loop(n, m, some, fits, round).run((t, i)) = rounds::loop(n, m, some, fits, round).run((round(i.toNat(), there, t), i + BitVec::ofNat(n)))
+    theorem next_round({ round: (i: ℕ) → i + n <= m → T → T }, t: T, i: u64, there: i.to_nat() + n <= m):
+        rounds::loop(n, m, some, fits, round).run((t, i)) = rounds::loop(n, m, some, fits, round).run((round(i.to_nat(), there, t), i + BitVec::of_nat(n)))
     {
-        Loop::next_is(rounds::loop(n, m, some, fits, round), Refl(), (t, i), (round(i.toNat(), there, t), i + BitVec::ofNat(n)), there, λ h => cong_fn(λ h => ((round(i.toNat(), h, t), i + BitVec::ofNat(n)): (wide: T, i: u64)), le_unique(_, _, _, there)))
+        Loop::next_is(rounds::loop(n, m, some, fits, round), Refl(), (t, i), (round(i.to_nat(), there, t), i + BitVec::of_nat(n)), there, λ h => cong_fn(λ h => ((round(i.to_nat(), h, t), i + BitVec::of_nat(n)): (wide: T, i: u64)), le_unique(_, _, _, there)))
     }
 
     theorem no_round(
         { round: (i: ℕ) → i + n <= m → T → T }, t: T, i: u64,
-        no: ¬(i.toNat() + n <= m),
+        no: ¬(i.to_nat() + n <= m),
     ): rounds::loop(n, m, some, fits, round).run((t, i)) = (t, i) {
         Loop::ends(rounds::loop(n, m, some, fits, round), Refl(), (t, i), no)
     }
 
-    theorem next_one({ one: (i: ℕ) → S → i < m → S }, i: u64, s: S, there: i.toNat() < m):
-        rounds::loop2(m, fits, one).run((i, s)) = rounds::loop2(m, fits, one).run((i + 1, one(i.toNat(), s, there)))
+    theorem next_one({ one: (i: ℕ) → S → i < m → S }, i: u64, s: S, there: i.to_nat() < m):
+        rounds::loop2(m, fits, one).run((i, s)) = rounds::loop2(m, fits, one).run((i + 1, one(i.to_nat(), s, there)))
     {
-        Loop::next_is(rounds::loop2(m, fits, one), Refl(), (i, s), (i + 1, one(i.toNat(), s, there)), there, λ h => cong_fn(λ h => ((i + 1, one(i.toNat(), s, h)): (i: u64, s: S)), le_unique(_, _, _, there)))
+        Loop::next_is(rounds::loop2(m, fits, one), Refl(), (i, s), (i + 1, one(i.to_nat(), s, there)), there, λ h => cong_fn(λ h => ((i + 1, one(i.to_nat(), s, h)): (i: u64, s: S)), le_unique(_, _, _, there)))
     }
 
     theorem no_more(
         { one: (i: ℕ) → S → i < m → S }, i: u64, s: S,
-        no: ¬(i.toNat() < m),
+        no: ¬(i.to_nat() < m),
     ): rounds::loop2(m, fits, one).run((i, s)) = (i, s) {
         Loop::ends(rounds::loop2(m, fits, one), Refl(), (i, s), no)
     }

@@ -97,7 +97,7 @@ namespace Estimates {
                 let exponent := u.log2() + ((root - 1) * Ieee::one(t).log2());
                 {
                     let p := ((exponent % root) * pow(2, 16)) + (((u * pow(2, 16)) / pow(2, u.log2())) % pow(2, 16));
-                    Ieee::round(t, c, s, curve(root, p) * pow(Ieee::one(t), 2), pow(2, bits + (exponent / root))).value.toNat()
+                    Ieee::round(t, c, s, curve(root, p) * pow(Ieee::one(t), 2), pow(2, bits + (exponent / root))).value.to_nat()
                 }
             },
             _ => 0,

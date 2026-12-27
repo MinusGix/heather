@@ -31,7 +31,7 @@ namespace Paging {
     fn pcid(r: Paging) → Bits(12) { if r.cr4.pcide { r.cr3.low } else { bv(0, 12) } }
 
     // The index of the memory type of the root page table.
-    fn rootType(r: Paging) → ℕ { if r.cr4.pcide || r.usesPae() { 0 } else { r.cr3.cacheBits().toNat() } }
+    fn rootType(r: Paging) → ℕ { if r.cr4.pcide || r.usesPae() { 0 } else { r.cr3.cacheBits().to_nat() } }
 
     fn space(r: Paging) → Option<GuestSpace> { if r.inGuest { Some(r.guest) } else { None } }
 

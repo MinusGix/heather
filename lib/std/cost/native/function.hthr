@@ -1,6 +1,6 @@
 // The time of a function, found by Heather.
 //
-//     theorem sort_time: sort::native.time_le(operations, λ xs n _ => 17 * n.toNat() * n.toNat() + 10 * n.toNat() + 1) { sort::native.time_counted(Refl()) }
+//     theorem sort_time: sort::native.time_le(operations, λ xs n _ => 17 * n.to_nat() * n.to_nat() + 10 * n.to_nat() + 1) { sort::native.time_counted(Refl()) }
 //
 // One writes the bound. `time_counted` works out what the code gives and compares, and tells a wrong bound the right one.
 // It has two ways, and tries them in this order:

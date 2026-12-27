@@ -22,7 +22,7 @@ register native checked::native;
 fn checked_in(
     ws: List<u64>,
     start, n: u64,
-    there: start.toNat() + n.toNat() <= Native::items_in(Native::w8, ws.len()),
+    there: start.to_nat() + n.to_nat() <= Native::items_in(Native::w8, ws.len()),
 ) → u8 {
     checked(word_items_from(Native::w8, ws, start, n, there))
 }
@@ -34,16 +34,16 @@ register native checked_in::native;
 theorem bytes_in_words(
     ws: List<u64>, start, n: u64,
     few: ws.len() <= pow(2, 60),
-    yes: inside(start, n, BitVec::ofNat(ws.len()) << 3),
-): start.toNat() + n.toNat() <= Native::items_in(Native::w8, ws.len()) {
+    yes: inside(start, n, BitVec::of_nat(ws.len()) << 3),
+): start.to_nat() + n.to_nat() <= Native::items_in(Native::w8, ws.len()) {
     have all := inside_is(yes);
-    have fits: start.toNat() + n.toNat() <= 8 * ws.len() := by omega;
+    have fits: start.to_nat() + n.to_nat() <= 8 * ws.len() := by omega;
     fits
 }
 
 // For C: what isn't there is 0.
 fn check_bytes(ws: List<u64>, start, n: u64, few: ws.len() <= pow(2, 60)) → u8 {
-    if yes: inside(start, n, BitVec::ofNat(ws.len()) << 3) { checked_in(ws, start, n, bytes_in_words(ws, start, n, few, yes)) } else { 0 }
+    if yes: inside(start, n, BitVec::of_nat(ws.len()) << 3) { checked_in(ws, start, n, bytes_in_words(ws, start, n, few, yes)) } else { 0 }
 }
 
 fn check_bytes::native → Native(check_bytes) { by read }

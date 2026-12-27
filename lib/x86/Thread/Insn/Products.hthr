@@ -128,7 +128,7 @@ namespace Follows {
             λ (h, l, b: Bits(n)) => Scalar::negateIf(bne(Sign::negative(all(h, l), sign), Sign::negative(b, sign)), sign.magnitude((2 * n) + 1, all(h, l)).div_nat(sign.magnitude((2 * n) + 1, b)));
         let remainder :=
             λ (h, l, b: Bits(n)) => Scalar::negateIf(Sign::negative(all(h, l), sign), sign.magnitude((2 * n) + 1, all(h, l)).mod_nat(sign.magnitude((2 * n) + 1, b)));
-        let bad := λ (h, l, b: Bits(n)) => beq(b.toNat(), 0) || sign.overflows(n, quotient(h, l, b));
+        let bad := λ (h, l, b: Bits(n)) => beq(b.to_nat(), 0) || sign.overflows(n, quotient(h, l, b));
         let change :=
             λ (h, l, b: Bits(n)) => FlagChange::undefinedFlags(Sign::pick(ChipResult::div, ChipResult::idiv, sign), [all(h, l), Bits::zext(n + n, b)]);
         let code :=

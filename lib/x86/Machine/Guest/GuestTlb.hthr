@@ -151,7 +151,7 @@ namespace GuestTlb {
                 [NestedAccess(target = GuestAccess(address = a, access = Access(kind = kind, privilege = Privilege::implicit_, width = Size32Up::b64), purpose = GuestAccessKind::direct, type = Walk::writeBackType), final = true)],
             linear(la, acc) => {
                 let needs := List::filterMap(λ x => x.nestedAccess(cpu, r, la, acc), g.walks(r).lookup(r, la));
-                if r.cr0.pg { needs ++ tableWrites(r, needs) } else { [NestedAccess(target = GuestAccess(address = la.toNat(), access = acc, purpose = GuestAccessKind::page(true, true, true), type = Walk::writeBackType), final = true)] }
+                if r.cr0.pg { needs ++ tableWrites(r, needs) } else { [NestedAccess(target = GuestAccess(address = la.to_nat(), access = acc, purpose = GuestAccessKind::page(true, true, true), type = Walk::writeBackType), final = true)] }
             },
         }
     }
@@ -211,6 +211,6 @@ namespace GuestTlb {
 
     fn targets(g: GuestTlb, r: Paging, la: Bits(64)) → List<WalkPair × PAddr> {
         let paged: List<Option<Walk> × PAddr> := List::map(g.walks(r).targets(r, la), λ x => (Some(x.fst), x.snd));
-        List::flatMap(λ x => List::map(g.hostAddresses(r, x.snd), λ y => (WalkPair(first = x.fst, second = y.fst), y.snd)), if r.cr0.pg { paged } else { [(None, la.toNat())] })
+        List::flatMap(λ x => List::map(g.hostAddresses(r, x.snd), λ y => (WalkPair(first = x.fst, second = y.fst), y.snd)), if r.cr0.pg { paged } else { [(None, la.to_nat())] })
     }
 }

@@ -55,13 +55,13 @@ namespace Bits {
     }
 
     theorem append_low({ n, m: ℕ }, hi: Bits(n), lo: Bits(m), i: ℕ, h: Lt(i, m)): bit(hi.append(lo), i) = lo.bit(i) {
-        rw(Nat::bit_ofNat(n + m, _, i, in_sum(i, m, n, h)), append_swap(hi.toNat(), pow(2, m), lo.toNat()));
-        Nat::digit_low(lo, hi.toNat(), i, h)
+        rw(Nat::bit_ofNat(n + m, _, i, in_sum(i, m, n, h)), append_swap(hi.to_nat(), pow(2, m), lo.to_nat()));
+        Nat::digit_low(lo, hi.to_nat(), i, h)
     }
 
-    theorem digit_word({ n: ℕ }, x: Bits(n), d: ℕ, h: Lt(d, n)): x.toNat().digitAt(d) = x.bit(d) {
-        have id: Bits::ofNat(n, x.toNat()) = x := BitVec::ofNat_toNat(x);
-        by rw(-Nat::bit_ofNat(n, x.toNat(), d, h), id)
+    theorem digit_word({ n: ℕ }, x: Bits(n), d: ℕ, h: Lt(d, n)): x.to_nat().digitAt(d) = x.bit(d) {
+        have id: Bits::ofNat(n, x.to_nat()) = x := BitVec::of_nat_to_nat(x);
+        by rw(-Nat::bit_ofNat(n, x.to_nat(), d, h), id)
     }
 
     theorem append_high(
@@ -69,8 +69,8 @@ namespace Bits {
         h: Lt(d, n),
         fits: Lt(m + d, n + m),
     ): bit(hi.append(lo), m + d) = hi.bit(d) {
-        rw(Nat::bit_ofNat(n + m, _, m + d, fits), append_swap(hi.toNat(), pow(2, m), lo.toNat()));
-        Nat::digit_high(lo, hi.toNat(), d).trans(digit_word(hi, d, h))
+        rw(Nat::bit_ofNat(n + m, _, m + d, fits), append_swap(hi.to_nat(), pow(2, m), lo.to_nat()));
+        Nat::digit_high(lo, hi.to_nat(), d).trans(digit_word(hi, d, h))
     }
 
     // Byte `j` of lane `i`, where a lane has `h` bytes.

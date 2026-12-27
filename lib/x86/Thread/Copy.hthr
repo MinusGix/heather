@@ -107,7 +107,7 @@ namespace Bytewise {
                         Eq::trans(copy_outside(m, to, from, i, a, out), copy_outside(m, to, from, Succ(i), a, λ in_ => out(last_or_before(_, i, in_, other))))
                     },
                 };
-                write_there(m.copy(to, from, i), here, x, a, λ q => other(map_eq(λ (a: Linear) => Bits::toNat(a - to), _, _, q).trans(map_eq(λ (x: Linear) => x.toNat(), _, _, at).trans(small)))).trans(near(blt(Bits::toNat(a - to), i), Refl()))
+                write_there(m.copy(to, from, i), here, x, a, λ q => other(map_eq(λ (a: Linear) => Bits::toNat(a - to), _, _, q).trans(map_eq(λ (x: Linear) => x.to_nat(), _, _, at).trans(small)))).trans(near(blt(Bits::toNat(a - to), i), Refl()))
             },
         };
         either(same(Bits::toNat(a - to), i), Refl())

@@ -78,7 +78,7 @@ namespace InLanes({ n, w, from, p: Nat }) {
 
     // Zero everywhere.
     theorem zero(inside: from + p <= n): InLanes(std::data::lanes::core::Lanes::all(n, bv(0, w)), from, p, bv(0, 128)) {
-        λ j less => Eq::trans(nth_replicate(bv(0, w), n, from + j, by omega), cong_fn(λ v => Some(v), BitVec::ext_bit_at(w, _, _, λ b inside => Eq::trans(BitVec::bit_at_ofNat_zero(w, b), Lanes::lane_bit(bv(0, 128), w, j, b, inside).trans(BitVec::bit_at_ofNat_zero(128, _))))))
+        λ j less => Eq::trans(nth_replicate(bv(0, w), n, from + j, by omega), cong_fn(λ v => Some(v), BitVec::ext_bit_at(w, _, _, λ b inside => Eq::trans(BitVec::bit_at_of_nat_zero(w, b), Lanes::lane_bit(bv(0, 128), w, j, b, inside).trans(BitVec::bit_at_of_nat_zero(128, _))))))
     }
 
     // Fewer lanes of the same register.

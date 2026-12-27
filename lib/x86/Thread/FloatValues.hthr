@@ -116,7 +116,7 @@ namespace FloatAsk {
         Bits::zext(sz.bits(), FloatAsk::lowest(sz, wide, f, e, right).value(c, y, (old, (x, (rest, ()))))) = f.at(0, c, old, x, y).value
     {
         let a := FloatAsk::lowest(sz, wide, f, e, right);
-        FloatLanes::lowest(widths := a.widths, a.rest, a.each, c, y, (old, (x, (rest, ()))), lowest_room(sz)).trans(map_eq(λ (y: Bits(sz.bits())) => f.at(0, c, old, x, y).value, _, _, BitVec::ofNat_toNat(y)))
+        FloatLanes::lowest(widths := a.widths, a.rest, a.each, c, y, (old, (x, (rest, ()))), lowest_room(sz)).trans(map_eq(λ (y: Bits(sz.bits())) => f.at(0, c, old, x, y).value, _, _, BitVec::of_nat_to_nat(y)))
     }
 
     // Number `j` of a register after a packed instruction.

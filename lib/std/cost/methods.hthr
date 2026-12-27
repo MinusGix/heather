@@ -222,16 +222,16 @@ theorem halves_over({ lo, hi: ℕ }, none: hi <= lo): halves(lo, hi) = Method::d
 // kind of number that has the length of the list.
 theorem lower_bound_is_halves<N: Natural, A: Compare>(xs: List<A>, key: A, fits: Fits<N>(xs.len())): {
     let method := halves(0, xs.len());
-    (lower_bound(xs, key): N).toNat() = method.result(goes(xs, key)) ∧ lower_bound::loop<N, A>(xs, key).round_count((0, N.of(xs.len()))) = method.questions(goes(xs, key))
+    (lower_bound(xs, key): N).to_nat() = method.result(goes(xs, key)) ∧ lower_bound::loop<N, A>(xs, key).round_count((0, N.of(xs.len()))) = method.questions(goes(xs, key))
 } {
     let says := goes(xs, key);
     let place := halves(0, xs.len()).result(says);
-    have zero: N.of(0).toNat() = 0 := by omega;
-    have whole: N.of(xs.len()).toNat() = xs.len() := N.whole(fits);
+    have zero: N.of(0).to_nat() = 0 := by omega;
+    have whole: N.of(xs.len()).to_nat() = xs.len() := N.whole(fits);
     ⟨
         {
             rw(lower_bound);
-            apply Loop::keeps(lower_bound::loop<N, A>(xs, key), λ now => now.hi.toNat() <= xs.len() ∧ halves(now.lo.toNat(), now.hi.toNat()).result(says) = place);
+            apply Loop::keeps(lower_bound::loop<N, A>(xs, key), λ now => now.hi.to_nat() <= xs.len() ∧ halves(now.lo.to_nat(), now.hi.to_nat()).result(says) = place);
             ?start := { rw(zero, whole); ⟨le_refl(_), Refl()⟩ };
             ?round := λ now more so_far => {
                 let ⟨inside, same⟩ := so_far;
@@ -240,22 +240,22 @@ theorem lower_bound_is_halves<N: Natural, A: Compare>(xs: List<A>, key: A, fits:
             };
             ?end := λ now over so_far => {
                 let ⟨inside, same⟩ := so_far;
-                rw(halves_over((by omega: now.hi.toNat() <= now.lo.toNat()))) in same;
+                rw(halves_over((by omega: now.hi.to_nat() <= now.lo.to_nat()))) in same;
                 same
             };
         },
         {
-            have all: halves(N.of(0).toNat(), N.of(xs.len()).toNat()).questions(says) = halves(0, xs.len()).questions(says) := {
+            have all: halves(N.of(0).to_nat(), N.of(xs.len()).to_nat()).questions(says) = halves(0, xs.len()).questions(says) := {
                 rw(zero, whole);
                 Refl()
             };
-            have rounds: lower_bound::loop<N, A>(xs, key).round_count((0, N.of(xs.len()))) = halves(N.of(0).toNat(), N.of(xs.len()).toNat()).questions(says) := {
-                apply Loop::round_count_is(lower_bound::loop<N, A>(xs, key), Refl(), λ now => halves(now.lo.toNat(), now.hi.toNat()).questions(says), λ now => now.hi.toNat() <= xs.len());
+            have rounds: lower_bound::loop<N, A>(xs, key).round_count((0, N.of(xs.len()))) = halves(N.of(0).to_nat(), N.of(xs.len()).to_nat()).questions(says) := {
+                apply Loop::round_count_is(lower_bound::loop<N, A>(xs, key), Refl(), λ now => halves(now.lo.to_nat(), now.hi.to_nat()).questions(says), λ now => now.hi.to_nat() <= xs.len());
                 ?round := λ now more inside => {
                     let ⟨is, next⟩ := middle_is(now.lo, now.hi, more);
                     if less: _ { ⟨inside, halves_next(more, is, next).left(less).right⟩ } else { ⟨by omega, halves_next(more, is, next).right(less).right⟩ }
                 };
-                ?done := λ now over inside => { rw(halves_over((by omega: now.hi.toNat() <= now.lo.toNat()))); Refl() };
+                ?done := λ now over inside => { rw(halves_over((by omega: now.hi.to_nat() <= now.lo.to_nat()))); Refl() };
                 ?start := by omega;
             };
             rounds.trans(all)
@@ -265,7 +265,7 @@ theorem lower_bound_is_halves<N: Natural, A: Compare>(xs: List<A>, key: A, fits:
 
 // So the search on words goes the way of the search on ℕ, round for round, and none of its numbers was ever too large.
 theorem lower_bound_as_in_nat<N: Natural, A: Compare>(xs: List<A>, key: A, fits: Fits<N>(xs.len())):
-    (lower_bound(xs, key): N).toNat() = lower_bound(xs, key)
+    (lower_bound(xs, key): N).to_nat() = lower_bound(xs, key)
 {
     let ⟨in_n, _⟩ := lower_bound_is_halves<N, A>(xs, key, fits);
     let ⟨in_nat, _⟩ := lower_bound_is_halves<ℕ, A>(xs, key, ());

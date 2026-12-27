@@ -446,7 +446,7 @@ namespace BitString {
         let steps := λ (read: word, k: Bits(64)) => read.bind(λ x => BitOps::setBitTestFlags(x.bit(place(sz, k))));
         match offset {
             imm(v) => {
-                let k := Bits::ofNat(64, v.toNat() % sz.bits());
+                let k := Bits::ofNat(64, v.to_nat() % sz.bits());
                 eq_subst_r(λ (read: word) => code(read, k) = steps(read, k), a.reads.symm, Refl())
             },
             reg(o) => {
@@ -483,7 +483,7 @@ namespace BitString {
             λ (x: Bits(sz.bits())) => Registers::gpr(a.gpr).bind(λ old => Registers::setGpr(a.gpr, a.set(old, x)));
         match offset {
             imm(v) => {
-                let k := Bits::ofNat(64, v.toNat() % sz.bits());
+                let k := Bits::ofNat(64, v.to_nat() % sz.bits());
                 eq_subst_r(λ (read: word) => code(read, ReadWrite::writeReg(r), k) = steps(read, ReadWrite::writeReg(r), k), a.reads.symm, eq_subst_r(λ (write: into) => code(read', write, k) = steps(read', write, k), a.writes.symm, Refl()))
             },
             reg(o) => {

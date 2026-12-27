@@ -242,7 +242,7 @@ namespace Native::Spread {
     // ## One lane as a word
 
     theorem upper_half(v: Bits(128)):
-        ShuffleOp::apply(BitVec::ofNat(238), v, ShuffleOp::pshufd).lane(64, 0) = v.lane(64, 1)
+        ShuffleOp::apply(BitVec::of_nat(238), v, ShuffleOp::pshufd).lane(64, 0) = v.lane(64, 1)
     {
         by bv_decide
     }
@@ -256,7 +256,7 @@ namespace Native::Spread {
             true => {
                 let o := VecOp::vec_shuffle(x, 238);
                 let s1 := put_both(s, d, vec_value(o, s));
-                have moved: both_at(s1.at, d) = ShuffleOp::apply(BitVec::ofNat(238), both_at(s.at, x), ShuffleOp::pshufd) :=
+                have moved: both_at(s1.at, d) = ShuffleOp::apply(BitVec::of_nat(238), both_at(s.at, x), ShuffleOp::pshufd) :=
                     Wide::both_there(s, d, _).trans(shuffled(x, 238, s));
                 have low: s1.at(d) = both_at(s.at, x).lane(64, 1) :=
                     Eq::trans(low_lane_64(s1.at(d), s1.at(Succ(d))), cong_fn(λ (v: Bits(128)) => v.lane(64, 0), moved).trans(upper_half(_)));
@@ -308,10 +308,10 @@ namespace Native::Spread {
     }
 
     theorem shifted_down(c: ℕ, small: c < 64, d: ℕ, s: Mach):
-        op_value(WordOp::shift(ShiftOp::shr, Size::b64, Arg::at_(d), Act::low(Size::b8, BitVec::ofNat(c))), s) = s.at(d).shift_right(c)
+        op_value(WordOp::shift(ShiftOp::shr, Size::b64, Arg::at_(d), Act::low(Size::b8, BitVec::of_nat(c))), s) = s.at(d).shift_right(c)
     {
-        have is_: BitVec::toNat((BitVec::ofNat(c): Bits(64))) = c := BitVec::count_fits(64, c, by omega);
-        cong_fn(λ (c: ℕ) => ShiftOp::apply(s.at(d), c, ShiftOp::shr), count_right(Width::w64, BitVec::ofNat(c), leb_true(_, 64, eq_subst_r(λ (k: ℕ) => k < 64, is_, small))).trans(is_)).trans(shift_same(Shift::right, s.at(d), c, small))
+        have is_: BitVec::to_nat((BitVec::of_nat(c): Bits(64))) = c := BitVec::count_fits(64, c, by omega);
+        cong_fn(λ (c: ℕ) => ShiftOp::apply(s.at(d), c, ShiftOp::shr), count_right(Width::w64, BitVec::of_nat(c), leb_true(_, 64, eq_subst_r(λ (k: ℕ) => k < 64, is_, small))).trans(is_)).trans(shift_same(Shift::right, s.at(d), c, small))
     }
 
     theorem down_right_to({ own: Rights }, f: Frame(own), w: Width, k, d: ℕ, s: Mach, less: k < half_lanes(w)):
@@ -324,7 +324,7 @@ namespace Native::Spread {
             },
             false => {
                 let o :=
-                    WordOp::shift(ShiftOp::shr, Size::b64, Arg::at_(d), Act::low(Size::b8, BitVec::ofNat(bits(w) * k)));
+                    WordOp::shift(ShiftOp::shr, Size::b64, Arg::at_(d), Act::low(Size::b8, BitVec::of_nat(bits(w) * k)));
                 Gets::mk(made_def(f, Succ(d), Succ(Succ(d)), by omega, o, s, ()), by omega, cong_fn(low_part(w), put_same(s.at, Succ(d), _).trans(shifted_down(bits(w) * k, in_half(w, k, less), d, s))).trans(word_down(w, s.at(d), k, less)))
             },
         }

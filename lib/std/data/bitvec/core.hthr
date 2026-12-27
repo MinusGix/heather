@@ -40,7 +40,7 @@ namespace BitVec {
         }
     }
 
-    fn ofBool(b: Bool) → BitVec(1) { BCons(0, b, BNil) }
+    fn of_bool(b: Bool) → BitVec(1) { BCons(0, b, BNil) }
 
     // Count pairs of successors once, exposing both quotient and parity.
     fn advance_digit(p: ℕ × Bool) → ℕ × Bool { select(p.snd, (Succ(p.fst), false), (p.fst, true)) }
@@ -56,14 +56,14 @@ namespace BitVec {
 
     fn high_bits(x: ℕ) → ℕ { digit(x).fst }
 
-    fn ofNat({ n: ℕ }, x: ℕ) → BitVec(n) {
+    fn of_nat({ n: ℕ }, x: ℕ) → BitVec(n) {
         match n generalizing (x) {
             0 => BNil,
             k + 1 with (ih) => BCons(k, odd_bit(x), ih(high_bits(x))),
         }
     }
 
-    fn toNat({ n: ℕ }, x: BitVec(n)) → ℕ {
+    fn to_nat({ n: ℕ }, x: BitVec(n)) → ℕ {
         match x {
             BNil => 0,
             BCons(_, b, _) with (ih) => (ih + ih) + of_bit(b),
@@ -98,7 +98,7 @@ namespace BitVec {
 
     fn zero({ n: ℕ }) → BitVec(n) { repeat_bit(false) }
 
-    fn one({ n: ℕ }) → BitVec(n) { ofNat(1) }
+    fn one({ n: ℕ }) → BitVec(n) { of_nat(1) }
 
     fn all_ones({ n: ℕ }) → BitVec(n) { repeat_bit(true) }
 
@@ -151,25 +151,25 @@ namespace BitVec {
 
     fn sresize({ n: ℕ }, x: BitVec(n), w: ℕ) → BitVec(w) { widen_bits(w, n, x, x.sign_bit()) }
 
-    fn toInt({ n: ℕ }, x: BitVec(n)) → Int {
-        select(x.sign_bit(), Int::sub_nat_nat(x.toNat(), pow(2, n)), OfNat(x.toNat()))
+    fn to_int({ n: ℕ }, x: BitVec(n)) → Int {
+        select(x.sign_bit(), Int::sub_nat_nat(x.to_nat(), pow(2, n)), OfNat(x.to_nat()))
     }
 
-    fn unsigned_le({ n: ℕ }, a, b: BitVec(n)) → Sort { a.toNat() <= b.toNat() }
+    fn unsigned_le({ n: ℕ }, a, b: BitVec(n)) → Sort { a.to_nat() <= b.to_nat() }
 
-    fn unsigned_lt({ n: ℕ }, a, b: BitVec(n)) → Sort { a.toNat() < b.toNat() }
+    fn unsigned_lt({ n: ℕ }, a, b: BitVec(n)) → Sort { a.to_nat() < b.to_nat() }
 
-    fn signed_le({ n: ℕ }, a, b: BitVec(n)) → Sort { Int::Le(a.toInt(), b.toInt()) }
+    fn signed_le({ n: ℕ }, a, b: BitVec(n)) → Sort { Int::Le(a.to_int(), b.to_int()) }
 
-    fn signed_lt({ n: ℕ }, a, b: BitVec(n)) → Sort { Int::Lt(a.toInt(), b.toInt()) }
+    fn signed_lt({ n: ℕ }, a, b: BitVec(n)) → Sort { Int::Lt(a.to_int(), b.to_int()) }
 
-    fn unsigned_lt_bit({ n: ℕ }, a, b: BitVec(n)) → Bool { leb(Succ(a.toNat()), b.toNat()) }
+    fn unsigned_lt_bit({ n: ℕ }, a, b: BitVec(n)) → Bool { leb(Succ(a.to_nat()), b.to_nat()) }
 
-    fn unsigned_le_bit({ n: ℕ }, a, b: BitVec(n)) → Bool { leb(a.toNat(), b.toNat()) }
+    fn unsigned_le_bit({ n: ℕ }, a, b: BitVec(n)) → Bool { leb(a.to_nat(), b.to_nat()) }
 
-    fn signed_lt_bit({ n: ℕ }, a, b: BitVec(n)) → Bool { ileb(isucc(a.toInt()), b.toInt()) }
+    fn signed_lt_bit({ n: ℕ }, a, b: BitVec(n)) → Bool { ileb(isucc(a.to_int()), b.to_int()) }
 
-    fn eq_bit({ n: ℕ }, a, b: BitVec(n)) → Bool { same(a.toNat(), b.toNat()) }
+    fn eq_bit({ n: ℕ }, a, b: BitVec(n)) → Bool { same(a.to_nat(), b.to_nat()) }
 
     fn umin({ n: ℕ }, a, b: BitVec(n)) → BitVec(n) { select(a.unsigned_le_bit(b), a, b) }
 
@@ -245,16 +245,16 @@ namespace BitVec {
 
     fn decrement({ n: ℕ }, a: BitVec(n)) → BitVec(n) { a.sub(one) }
 
-    fn ofInt({ n: ℕ }, z: Int) → BitVec(n) {
+    fn of_int({ n: ℕ }, z: Int) → BitVec(n) {
         match z {
-            OfNat(k) => ofNat(k),
-            NegSucc(k) => ofNat(Succ(k), n := n).neg(),
+            OfNat(k) => of_nat(k),
+            NegSucc(k) => of_nat(Succ(k), n := n).neg(),
         }
     }
 
-    fn add_nat({ n: ℕ }, a: BitVec(n), offset: ℕ) → BitVec(n) { a.add(ofNat(offset)) }
+    fn add_nat({ n: ℕ }, a: BitVec(n), offset: ℕ) → BitVec(n) { a.add(of_nat(offset)) }
 
-    fn mul({ n: ℕ }, a, b: BitVec(n)) → BitVec(n) { ofNat(std::num::nat::mul(a.toNat(), b.toNat())) }
+    fn mul({ n: ℕ }, a, b: BitVec(n)) → BitVec(n) { of_nat(std::num::nat::mul(a.to_nat(), b.to_nat())) }
 
     fn pow({ n: ℕ }, a: BitVec(n), k: ℕ) → BitVec(n) {
         match k {
@@ -287,12 +287,12 @@ namespace BitVec {
         Operator::Order::mk(λ x y => x.unsigned_lt(y), λ x y => x.unsigned_le(y))
     }
 
-    inst fn op_position(implicit n: ℕ) → Operator::Position<BitVec(n)> { Operator::Position::mk(λ x => x.toNat()) }
+    inst fn op_position(implicit n: ℕ) → Operator::Position<BitVec(n)> { Operator::Position::mk(λ x => x.to_nat()) }
 }
 
 // Here `pow` is the one on `Nat`.
 namespace Operator {
-    inst fn word_literal(implicit n: ℕ) → Literal<BitVec(n)> { Literal::mk(Some(pow(2, n)), λ k => BitVec::ofNat(k)) }
+    inst fn word_literal(implicit n: ℕ) → Literal<BitVec(n)> { Literal::mk(Some(pow(2, n)), λ k => BitVec::of_nat(k)) }
 }
 
 namespace BitVec {
@@ -386,7 +386,7 @@ namespace BitVec {
         a.sign_bit().xor(b.sign_bit()) && a.sign_bit().xor(a.sub(b).sign_bit())
     }
 
-    theorem low_bits_example: ofNat(6, n := 2) = BCons(1, false, BCons(0, true, BNil)) { Refl() }
+    theorem low_bits_example: of_nat(6, n := 2) = BCons(1, false, BCons(0, true, BNil)) { Refl() }
 }
 
 namespace BitVec {
@@ -449,7 +449,7 @@ namespace BitVec {
 
     fn snoc({ n: ℕ }, x: BitVec(n), b: Bool) → BitVec(Succ(n)) {
         match x {
-            BNil => ofBool(b),
+            BNil => of_bool(b),
             BCons(j, d, t) with (ih) => BCons(Succ(j), d, ih),
         }
     }

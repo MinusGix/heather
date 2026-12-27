@@ -49,7 +49,7 @@ namespace Native::Spread {
 
     // What is left of a lane of the two registers, seen as one after the other.
     fn packed_to(size: PackSize, x: Bits(wide_bits(size))) → Bits(narrow_bits(size)) {
-        Sign::saturate(narrow_bits(size), x.toInt(), Sign::signed)
+        Sign::saturate(narrow_bits(size), x.to_int(), Sign::signed)
     }
 
     theorem packed_lane(size: PackSize, a, b: Bits(128), i: ℕ, less: i < 128 / narrow_bits(size)):
@@ -384,7 +384,7 @@ namespace Native::Spread {
     }
 
     theorem count_kept(q: ℕ, few: q < 4):
-        Bits::field((BitVec::ofNat(16 * q): Bits(8)), 0, Scalar::countBits(Size::b64)) = mul(q, 16)
+        Bits::field((BitVec::of_nat(16 * q): Bits(8)), 0, Scalar::countBits(Size::b64)) = mul(q, 16)
     {
         match q {
             0 => Refl(),
@@ -396,7 +396,7 @@ namespace Native::Spread {
     }
 
     theorem up_to_48(q: ℕ, few: q < 4, x: Arg, s: Mach):
-        op_value(WordOp::shift(ShiftOp::shl, Size::b64, x, BitVec::ofNat(16 * q)), s) = arg_value(s, x).shift_left(mul(q, 16))
+        op_value(WordOp::shift(ShiftOp::shl, Size::b64, x, BitVec::of_nat(16 * q)), s) = arg_value(s, x).shift_left(mul(q, 16))
     {
         let a := arg_value(s, x);
         Eq::trans(cong_fn(λ (c: ℕ) => ShiftOp::apply(a, c, ShiftOp::shl), count_kept(q, few)), shift_same(Shift::left, a, mul(q, 16), by omega))
@@ -433,7 +433,7 @@ namespace Native::Spread {
                 let part := part_right(f, register(a, q), q, d, s, all(q, by omega));
                 let from := part_place(n, q, d);
                 let s1 := run_all(part_code(n, register(a, q), q, d))(s);
-                let o1 := WordOp::shift(ShiftOp::shl, Size::b64, Arg::at_(from), BitVec::ofNat(16 * q));
+                let o1 := WordOp::shift(ShiftOp::shl, Size::b64, Arg::at_(from), BitVec::of_nat(16 * q));
                 let s2 := s1.set(d + 2, op_value(o1, s1));
                 let o2 := WordOp::alu(AluOp::or, Size::b64, Arg::at_(acc), Arg::at_(d + 2));
                 let s3 := s2.set(d + 3, op_value(o2, s2));

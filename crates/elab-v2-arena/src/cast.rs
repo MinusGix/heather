@@ -1,7 +1,7 @@
 //! `↑x`: the same number in a larger type.
 //!
 //! ```text
-//! fn ofInt as ↑(n: Int) → Rat { … }
+//! fn Rat::of_int as ↑(n: Int) → Rat { … }
 //! ```
 //!
 //! Each function that is declared so is one step. The place where `↑x` stands
@@ -255,7 +255,7 @@ impl Elab<'_, '_> {
     fn not_up(&mut self, from: E, to: E, d: usize) -> Result<Box<Error>> {
         let [a, b] = [from, to].map(|t| self.format_local(t, self.ctx.len()));
         if self.kind_of(from, d)? == Some(Kind::Nat) && self.declared_by(declared::NUMERAL, to)?.is_some() && self.ends(to, d)? {
-            return Ok(tactics::err(format!("`{b}` has a largest number, so not every `{a}` is one, and `↑` never loses anything. Write the function that you mean, such as `BitVec::ofNat`")))
+            return Ok(tactics::err(format!("`{b}` has a largest number, so not every `{a}` is one, and `↑` never loses anything. Write the function that you mean, such as `BitVec::of_nat`")))
         }
         // It could go the other way.
         let back = !self.way_up(to, from, d)?.is_empty();

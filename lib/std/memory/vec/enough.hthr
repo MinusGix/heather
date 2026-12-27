@@ -60,7 +60,7 @@ theorem up_to({ step, last: ℕ }, low: step <= last): (last - step) + step = la
 // `count` pages are enough for a list that grows up to step `last` and once more. One of them
 // or more have the heap's own table.
 struct Enough(count: u64, last: ℕ) {
-    pages: table_pages(count.toNat()) + pages_until(last) <= count.toNat(),
+    pages: table_pages(count.to_nat()) + pages_until(last) <= count.to_nat(),
     near: large(next_asked(last)) = false,
 }
 

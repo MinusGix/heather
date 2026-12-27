@@ -16,7 +16,7 @@ fn Rat::divided(x: Rat, g: ℕ) → Rat {
     }
 }
 
-fn Rat::reduced(x: Rat) → Rat { x.divided(gcd(x.num.natAbs(), x.den())) }
+fn Rat::reduced(x: Rat) → Rat { x.divided(gcd(x.num.nat_abs(), x.den())) }
 
 theorem Rat::reduced_example: Rat::mk(-12, 17).reduced() = Rat::mk(-2, 2) { Refl() }
 
@@ -47,7 +47,7 @@ namespace Divides {
 }
 
 // Dividing both sides by a common divisor doesn't change the fraction.
-theorem Rat::divided_same(x: Rat, g: ℕ, top: g ∣ x.num.natAbs(), bottom: g ∣ x.den()): x.divided(g) ≈ x {
+theorem Rat::divided_same(x: Rat, g: ℕ, top: g ∣ x.num.nat_abs(), bottom: g ∣ x.den()): x.divided(g) ≈ x {
     match x {
         mk(num, d) => match num {
             OfNat(n) => cong_fn(λ n => OfNat(n), Divides::same_fraction(top, bottom)),
@@ -66,11 +66,11 @@ theorem Rat::divided_same(x: Rat, g: ℕ, top: g ∣ x.num.natAbs(), bottom: g �
     }
 }
 
-theorem Rat::divided_num(x: Rat, g: ℕ): x.divided(g).num.natAbs() = x.num.natAbs() / g {
+theorem Rat::divided_num(x: Rat, g: ℕ): x.divided(g).num.nat_abs() = x.num.nat_abs() / g {
     match x {
         mk(num, _) => match num {
             OfNat(_) => Refl(),
-            NegSucc(n) => natAbs_neg(OfNat(Succ(n) / g)),
+            NegSucc(n) => nat_abs_neg(OfNat(Succ(n) / g)),
         },
     }
 }
@@ -78,13 +78,13 @@ theorem Rat::divided_num(x: Rat, g: ℕ): x.divided(g).num.natAbs() = x.num.natA
 theorem Rat::divided_den(x: Rat, g: ℕ, bottom: g ∣ x.den()): x.divided(g).den() = x.den() / g { bottom.quotient_succ }
 
 theorem Rat::reduced_same(x: Rat): x.reduced() ≈ x {
-    have ⟨top, bottom⟩ := gcd_divides(x.num.natAbs(), x.den());
+    have ⟨top, bottom⟩ := gcd_divides(x.num.nat_abs(), x.den());
     x.divided_same(_, top, bottom)
 }
 
 // Nothing divides both sides of the fraction any more.
-theorem Rat::reduced_shortest(x: Rat): Coprime(x.reduced().num.natAbs(), x.reduced().den()) {
-    have ⟨_, bottom⟩ := gcd_divides(x.num.natAbs(), x.den());
+theorem Rat::reduced_shortest(x: Rat): Coprime(x.reduced().num.nat_abs(), x.reduced().den()) {
+    have ⟨_, bottom⟩ := gcd_divides(x.num.nat_abs(), x.den());
     rw(Rat::reduced, x.divided_num(_), x.divided_den(_, bottom));
     Coprime::quotients(by omega)
 }

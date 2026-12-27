@@ -97,7 +97,7 @@ namespace Extent {
     fn inMap(map: ℕ) → DecodeM(Unit) {
         let c <- DecodeM::parse(Parser::byte);
         if beq(map, 1) {
-            twoByte(c.toNat())
+            twoByte(c.to_nat())
         } else {
             <- DecodeM::skipOperand;
             skip(map - 2)
@@ -107,7 +107,7 @@ namespace Extent {
     fn escaped → DecodeM(Unit) {
         let c <- DecodeM::parse(Parser::byte);
         let third := beq(c, bv(0x38, 8)) || beq(c, bv(0x3A, 8)) || (beq(c.field(3, 5), 7) && (! (<- DecodeM::amd)));
-        if third { inMap(2 + c.field(1, 1)) } else { twoByte(c.toNat()) }
+        if third { inMap(2 + c.field(1, 1)) } else { twoByte(c.to_nat()) }
     }
 
     // The map after C4, C5 or 62 and the byte `p`, or 0 if they are read as LES, LDS or BOUND.
@@ -148,7 +148,7 @@ namespace Extent {
                         prefixed(asBound, left)
                     },
                     None =>
-                        if [0x62, 0xC4, 0xC5].contains(c.toNat()) { escapedVector(asBound, c.toNat()) } else if beq(c, bv(0x0F, 8)) { escaped } else { oneByte(c.toNat()) },
+                        if [0x62, 0xC4, 0xC5].contains(c.to_nat()) { escapedVector(asBound, c.to_nat()) } else if beq(c, bv(0x0F, 8)) { escaped } else { oneByte(c.to_nat()) },
                 }
             },
         }

@@ -78,7 +78,7 @@ namespace Xmm {
         }
     }
 
-    fn of(v: VReg) → Option<Xmm> { at(v.toNat()) }
+    fn of(v: VReg) → Option<Xmm> { at(v.to_nat()) }
 
     fn Is(o: Option<Xmm>, n: ℕ) → Sort {
         match o {
@@ -109,12 +109,12 @@ namespace Xmm {
         }
     }
 
-    theorem number_of(r: VReg, x: Xmm, h: of(r) = Some(x)): x.number() = r.toNat() {
-        eq_subst_r(λ (o: Option<Xmm>) => Is(o, r.toNat()), h, at_is(r.toNat()))
+    theorem number_of(r: VReg, x: Xmm, h: of(r) = Some(x)): x.number() = r.to_nat() {
+        eq_subst_r(λ (o: Option<Xmm>) => Is(o, r.to_nat()), h, at_is(r.to_nat()))
     }
 
     theorem reg_of(r: VReg, x: Xmm, h: of(r) = Some(x)): x.reg() = r {
-        map_eq(λ (n: ℕ) => bv(n, 5), _, _, number_of(r, x, h)).trans(BitVec::ofNat_toNat(r))
+        map_eq(λ (n: ℕ) => bv(n, 5), _, _, number_of(r, x, h)).trans(BitVec::of_nat_to_nat(r))
     }
 
     theorem reg_eq(k, x: Xmm): beq(k.reg(), x.reg()) = beq(k.number(), x.number()) {

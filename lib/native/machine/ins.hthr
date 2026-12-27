@@ -70,20 +70,20 @@ namespace Native {
     // The constant with its sign, as a whole word. It is computed in this way since
     // `Bits::sext` takes the kernel about 70 times as many steps.
     fn signed_far(c: Bits(32)) → Bits(64) {
-        Bits::zext(64, c).bxor(BitVec::ofNat(2147483648)).sub(BitVec::ofNat(2147483648))
+        Bits::zext(64, c).bxor(BitVec::of_nat(2147483648)).sub(BitVec::of_nat(2147483648))
     }
 
     theorem signed_far_is(c: Bits(32)): signed_far(c) = Bits::sext(64, c) { by bv_decide }
 
-    theorem no_sign(x: Bits(32), h: x.unsigned_lt_bit(BitVec::ofNat(2147483648))): signed_far(x) = Bits::zext(64, x) {
+    theorem no_sign(x: Bits(32), h: x.unsigned_lt_bit(BitVec::of_nat(2147483648))): signed_far(x) = Bits::zext(64, x) {
         by bv_decide
     }
 
     // A small distance is itself in an address.
-    theorem small_far(k: ℕ, small: k < 2147483648): signed_far(BitVec::ofNat(k)) = BitVec::ofNat(k) {
-        have is_: BitVec::ofNat(k, n := 32).toNat() = k :=
-            BitVec::toNat_ofNat(32, k, lt_of_lt_of_le(_, _, _, small, le_of_leb(2147483648, 4294967296, Refl())));
-        no_sign(_, eq_subst_l(λ (n: ℕ) => leb(Succ(n), 2147483648), is_, leb_true(_, _, small))).trans(map_eq(λ (n: ℕ) => BitVec::ofNat(n, n := 64), _, _, is_))
+    theorem small_far(k: ℕ, small: k < 2147483648): signed_far(BitVec::of_nat(k)) = BitVec::of_nat(k) {
+        have is_: BitVec::of_nat(k, n := 32).to_nat() = k :=
+            BitVec::to_nat_of_nat(32, k, lt_of_lt_of_le(_, _, _, small, le_of_leb(2147483648, 4294967296, Refl())));
+        no_sign(_, eq_subst_l(λ (n: ℕ) => leb(Succ(n), 2147483648), is_, leb_true(_, _, small))).trans(map_eq(λ (n: ℕ) => BitVec::of_nat(n, n := 64), _, _, is_))
     }
 
     // Operations on two values of 128 bits.
@@ -258,7 +258,7 @@ namespace Native {
 
     // ## What they do
 
-    fn no_flags → Flags { Flags::ofBits(BitVec::ofNat(0)) }
+    fn no_flags → Flags { Flags::ofBits(BitVec::of_nat(0)) }
 
     fn test_holds(t: Test, s: Mach) → Bool {
         Cond::holds(Scalar::compareFlags(Act::low(t.size, s.at(t.left)), Act::low(t.size, arg_value(s, t.right)))(no_flags), t.cond)
@@ -266,7 +266,7 @@ namespace Native {
 
     fn index_value(s: Mach, i: Option<ℕ × Scale>) → Bits(64) {
         match i {
-            None => BitVec::ofNat(0),
+            None => BitVec::of_nat(0),
             Some(i) => Act::scaled(s.at(i.fst), i.snd),
         }
     }
@@ -287,7 +287,7 @@ namespace Native {
         Sign::signed.product(x, y).slice(0, size.bits())
     }
 
-    fn is_zero(y: Bits(64)) → Bool { beq(y.toNat(), 0) }
+    fn is_zero(y: Bits(64)) → Bool { beq(y.to_nat(), 0) }
 
     fn scanned(from: Half, x, y: Bits(64)) → Bits(64) { way(is_zero(y), x, Bits::ofNat(64, Half::firstSet(y, from))) }
 
@@ -331,7 +331,7 @@ namespace Native {
             two_packed(sign, size) => λ n _ => Lanes::zipLanes(Lanes::blockBits(n), Shuffle::packBlock(sign, size)),
             two_distance => λ _ _ => Lanes::zipLanes(64, Packed::byteDistance(64)),
             two_shifted(op, lane, count) =>
-                λ _ _ a _ => Lanes::mapLanes(lane.bits(), λ a => ShiftOp::apply(a, count.toNat(), op), a),
+                λ _ _ a _ => Lanes::mapLanes(lane.bits(), λ a => ShiftOp::apply(a, count.to_nat(), op), a),
         }
     }
 
@@ -345,7 +345,7 @@ namespace Native {
             wide_two(o, d, l) => put_both(s, wide_place(d), two_value(o, wide_at(s, d), wide_at(s, l))),
             wide_copy(d, l) => put_both(s, wide_place(d), wide_at(s, l)),
             wide_shuffle(d, l, which) =>
-                put_both(s, wide_place(d), ShuffleOp::apply(BitVec::ofNat(which), wide_at(s, l), ShuffleOp::pshufd)),
+                put_both(s, wide_place(d), ShuffleOp::apply(BitVec::of_nat(which), wide_at(s, l), ShuffleOp::pshufd)),
             wide_from(d, l) => put_both(s, wide_place(d), Bits::zext(128, s.at(l))),
             wide_to(d, l) => s.set(d, TwoWords::lower(wide_at(s, l))),
             wide_signs(d, l) => s.set(d, byte_signs(wide_at(s, l))),
@@ -694,7 +694,7 @@ namespace Native {
     fn raise_code(sign: Sign, wide: Bool) → Instr {
         match sign {
             unsigned =>
-                Instr::move(Move::mov(long(wide), TwoOperands::reg(at_reg(long(wide), 2), arg_source(long(wide), Arg::imm(BitVec::ofNat(0)))))),
+                Instr::move(Move::mov(long(wide), TwoOperands::reg(at_reg(long(wide), 2), arg_source(long(wide), Arg::imm(BitVec::of_nat(0)))))),
             signed => Instr::move(Move::cwd(way(wide, Size16Up::b64, Size16Up::b32))),
         }
     }
@@ -1248,9 +1248,9 @@ namespace Native {
         match sign {
             unsigned => match wide {
                 true =>
-                    λ u => Does::bind(_, _, v, _, read_source(h, Size::b64, Arg::imm(BitVec::ofNat(0)), (), _, write_reg(h, Size::b64, 2, le_of_leb(3, 15, Refl()), _, _, λ w g => g))),
+                    λ u => Does::bind(_, _, v, _, read_source(h, Size::b64, Arg::imm(BitVec::of_nat(0)), (), _, write_reg(h, Size::b64, 2, le_of_leb(3, 15, Refl()), _, _, λ w g => g))),
                 false =>
-                    λ u => Does::bind(_, _, v, _, read_source(h, Size::b32, Arg::imm(BitVec::ofNat(0)), (), _, write_reg(h, Size::b32, 2, le_of_leb(3, 15, Refl()), _, _, λ w g => g))),
+                    λ u => Does::bind(_, _, v, _, read_source(h, Size::b32, Arg::imm(BitVec::of_nat(0)), (), _, write_reg(h, Size::b32, 2, le_of_leb(3, 15, Refl()), _, _, λ w g => g))),
             },
             signed =>
                 eq_subst_r(λ (t: Mach) => InsDoes(f, v, raise_code(Sign::signed, wide), t), spread_is(wide, s), spread_does(h, way(wide, Size16Up::b64, Size16Up::b32))),
@@ -1288,7 +1288,7 @@ namespace Native {
         b: Bits(size.bits()),
         quotient, remainder: Bits((2 * size.bits()) + 1),
     ) → Act(Unit) {
-        Act::need(x86::Thread::Act::Need::holds(beq(b.toNat(), 0).or(sign.overflows(size.bits(), quotient)).not())).bind(λ _ => div_writes(u, sign, size, a, b, Bits::zext(size.bits(), quotient), Bits::zext(size.bits(), remainder)))
+        Act::need(x86::Thread::Act::Need::holds(beq(b.to_nat(), 0).or(sign.overflows(size.bits(), quotient)).not())).bind(λ _ => div_writes(u, sign, size, a, b, Bits::zext(size.bits(), quotient), Bits::zext(size.bits(), remainder)))
     }
 
     // What `div` does with the three words that it reads.
@@ -1324,7 +1324,7 @@ namespace Native {
     }
 
     theorem can_run(sign: Sign, wide: Bool, x, y: Bits(long_bits(wide)), can: CanDivide(sign, x, y)):
-        beq(y.toNat(), 0).or(sign.overflows(long_bits(wide), long_quotient(sign, wide, x, y))).not() = true
+        beq(y.to_nat(), 0).or(sign.overflows(long_bits(wide), long_quotient(sign, wide, x, y))).not() = true
     {
         not_either(_, _, zero_test(_, positive(y, some_divisor(sign, wide, x, y, can))), quotient_fits(sign, wide, x, y, can))
     }
@@ -1350,7 +1350,7 @@ namespace Native {
         h: Holds(own, f, s, v),
         u: Undefined, sign: Sign, wide: Bool, a: Bits(long_bits(wide) + long_bits(wide)),
         b, x, y: Bits(long_bits(wide)), q, r: Bits(between_(wide)),
-        can: beq(b.toNat(), 0).or(sign.overflows(long_bits(wide), q)).not() = true,
+        can: beq(b.to_nat(), 0).or(sign.overflows(long_bits(wide), q)).not() = true,
         is_q: Bits::zext(long_bits(wide), q) = x,
         is_r: Bits::zext(long_bits(wide), r) = y,
     ):

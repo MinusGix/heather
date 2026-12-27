@@ -32,7 +32,7 @@ impl Front<'_, '_, '_> {
 
     fn fixed_term(&mut self, c: Vec<u64>, n: u32) -> Result<Local> {
         let args = [self.small(n)?, self.number(c)?];
-        self.call("BitVec::ofNat", &args)
+        self.call("BitVec::of_nat", &args)
     }
 
     fn combined(&mut self, x: Local, n: u32, d: usize) -> Result<Combined> {

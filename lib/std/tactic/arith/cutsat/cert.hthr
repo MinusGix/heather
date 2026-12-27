@@ -2256,7 +2256,7 @@ theorem nonpos_scale(c: ℕ, x: Int): ile(x, OfNat(0)) → ile(engine_imul(OfNat
     }
 }
 
-theorem zero_below(j, i: ℕ, h: j <= 0): j < Succ(i) { omega() }
+theorem cs_zero_below(j, i: ℕ, h: j <= 0): j < Succ(i) { omega() }
 
 theorem nonpos_sum(x, y: Int): ile(x, OfNat(0)) → ile(y, OfNat(0)) → ile(engine_iadd(x, y), OfNat(0)) {
     match x {
@@ -2267,7 +2267,7 @@ theorem nonpos_sum(x, y: Int): ile(x, OfNat(0)) → ile(y, OfNat(0)) → ile(eng
         },
         NegSucc(i) => match y {
             OfNat(j) =>
-                λ (h: true = true, g: leb(j, 0)) => diff_nonpos(j, Succ(i), leb_intro(j, Succ(i), cert_weak(j, Succ(i), zero_below(j, i, nat_le_of_leb_true(j, 0, g))))),
+                λ (h: true = true, g: leb(j, 0)) => diff_nonpos(j, Succ(i), leb_intro(j, Succ(i), cert_weak(j, Succ(i), cs_zero_below(j, i, nat_le_of_leb_true(j, 0, g))))),
             NegSucc(j) => λ (h: true = true, g: true = true) => Refl(),
         },
     }

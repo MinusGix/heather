@@ -37,13 +37,13 @@ namespace Poly2 {
     // # Adding
 
     theorem add_zero({ w: ℕ }, a: BitVec(w)): a ⊕ 0 = a {
-        BitVec::ext_bit_at(w, _, _, λ i h => BitVec::bit_at_bxor(w, a, 0, i).trans(cong_fn(a.bit_at(i).xor(), BitVec::bit_at_ofNat_zero(w, i)).trans(Bool::xor_false_r(_))))
+        BitVec::ext_bit_at(w, _, _, λ i h => BitVec::bit_at_bxor(w, a, 0, i).trans(cong_fn(a.bit_at(i).xor(), BitVec::bit_at_of_nat_zero(w, i)).trans(Bool::xor_false_r(_))))
     }
 
     theorem zero_add({ w: ℕ }, a: BitVec(w)): 0 ⊕ a = a { BitVec::bxor_comm(w, 0, a).trans(add_zero(a)) }
 
     theorem add_self({ w: ℕ }, a: BitVec(w)): a ⊕ a = 0 {
-        BitVec::ext_bit_at(w, _, _, λ i h => BitVec::bit_at_bxor(w, a, a, i).trans(BitVec::xor_bit_self(_).trans(BitVec::bit_at_ofNat_zero(w, i).symm)))
+        BitVec::ext_bit_at(w, _, _, λ i h => BitVec::bit_at_bxor(w, a, a, i).trans(BitVec::xor_bit_self(_).trans(BitVec::bit_at_of_nat_zero(w, i).symm)))
     }
 
     // The proofs add a term that may be 0, instead of asking whether to add it.
@@ -118,8 +118,8 @@ namespace Poly2 {
     theorem shift_zero({ w: ℕ }): BitVec::shift_left_one((0: BitVec(w))) = 0 {
         BitVec::ext_bit_at(w, _, _, λ i h => bit_shifted(_, i, h).trans(match i {
             0 => Refl(),
-            k + 1 => BitVec::bit_at_ofNat_zero(w, k),
-        }).trans(BitVec::bit_at_ofNat_zero(w, i).symm))
+            k + 1 => BitVec::bit_at_of_nat_zero(w, k),
+        }).trans(BitVec::bit_at_of_nat_zero(w, i).symm))
     }
 
     theorem times_x_add({ w: ℕ }, low, u, v: BitVec(w)): times_x(low, u ⊕ v) = times_x(low, u) ⊕ times_x(low, v) {
@@ -138,7 +138,7 @@ namespace Poly2 {
     }
 
     theorem times_x_zero({ w: ℕ }, low: BitVec(w)): times_x(low, 0) = 0 {
-        times_x_small(low, _, BitVec::bit_at_ofNat_zero(w, _)).trans(shift_zero)
+        times_x_small(low, _, BitVec::bit_at_of_nat_zero(w, _)).trans(shift_zero)
     }
 
     theorem times_x_when({ w: ℕ }, low: BitVec(w), b: Bool, a: BitVec(w)):
@@ -220,7 +220,7 @@ namespace Poly2 {
             0 => false_elim(by omega),
             k + 1 => match i {
                 0 => Refl(),
-                j + 1 => BitVec::bit_at_ofNat_zero(k, j),
+                j + 1 => BitVec::bit_at_of_nat_zero(k, j),
             },
         }
     }
@@ -230,7 +230,7 @@ namespace Poly2 {
         _ + 1 => false,
     }) {
         match bit {
-            false => BitVec::bit_at_ofNat_zero(w, i).trans(match i {
+            false => BitVec::bit_at_of_nat_zero(w, i).trans(match i {
                 0 => Refl(),
                 _ + 1 => Refl(),
             }),
@@ -245,7 +245,7 @@ namespace Poly2 {
         h: i < w,
     ): times(low, BitVec::one, b).bit_at(i) = b.bit_at(i) {
         match b generalizing (fits, i, h) {
-            BNil => BitVec::bit_at_ofNat_zero(w, i),
+            BNil => BitVec::bit_at_of_nat_zero(w, i),
             BCons(k, bit, rest) with (ih) => {
                 let before := times(low, BitVec::one(n := w), rest);
                 have small: before.sign_bit() = false :=
@@ -357,7 +357,7 @@ namespace Poly2 {
     ): when(b, a).bit_at(i) = false {
         match b {
             true => none,
-            false => BitVec::bit_at_ofNat_zero(w, i),
+            false => BitVec::bit_at_of_nat_zero(w, i),
         }
     }
 
@@ -369,7 +369,7 @@ namespace Poly2 {
         h: n + m <= i,
     ): product(w, a, b).bit_at(i) = false {
         match b generalizing (room, i, h) {
-            BNil => BitVec::bit_at_ofNat_zero(w, i),
+            BNil => BitVec::bit_at_of_nat_zero(w, i),
             BCons(k, bit, rest) with (ih) => {
                 let u := a.resize(w);
                 let before := product(w, a, rest);
@@ -395,7 +395,7 @@ namespace Poly2 {
         room: n + m <= w,
     ): reduce(low, product(w, a, b)) = times(low, reduce(low, a), b) {
         match b generalizing (room) {
-            BNil => times_none(low, _, _, BitVec::bit_at_ofNat_zero(w)),
+            BNil => times_none(low, _, _, BitVec::bit_at_of_nat_zero(w)),
             BCons(k, bit, rest) with (ih) => {
                 let before := product(w, a, rest);
                 have small: before.sign_bit() = false := product_high(w, a, rest, by omega, _, by omega);
@@ -403,7 +403,7 @@ namespace Poly2 {
                     Eq::trans(times_is(0, _, bit, rest), cong_fn(λ c => when(bit, a.resize(w)) ⊕ c, times_x_small(0, before, small)));
                 have first: reduce(low, when(bit, a.resize(w))) = when(bit, reduce(low, a)) := match bit {
                     true => times_same(low, _, _, a, bit_resized(w, a, by omega)),
-                    false => times_none(low, _, _, BitVec::bit_at_ofNat_zero(w)),
+                    false => times_none(low, _, _, BitVec::bit_at_of_nat_zero(w)),
                 };
                 have second: reduce(low, before.shift_left_one()) = times_x(low, times(low, reduce(low, a), rest)) :=
                     reduce_times_x(low, before, small).trans(cong_fn(times_x(low), ih(by omega)));

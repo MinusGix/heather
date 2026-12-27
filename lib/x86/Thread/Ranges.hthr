@@ -30,12 +30,12 @@ theorem at_most_below(a, b, c: ℕ, h: a <= b, g: b < c): a < c { by omega }
 // A place `d` before `y` can't be close after both starts.
 theorem one_near(
     d, q: Bits(64),
-    h: blt((d + q).toNat(), d.toNat()),
-): blt(q.toNat(), Bits::toNat(bv(0, 64) - d)) = false {
+    h: blt((d + q).to_nat(), d.to_nat()),
+): blt(q.to_nat(), Bits::toNat(bv(0, 64) - d)) = false {
     by bv_decide
 }
 
-theorem one_away(a, x: Bits(64), h: blt((x - a).toNat(), 1)): x = a { by bv_decide }
+theorem one_away(a, x: Bits(64), h: blt((x - a).to_nat(), 1)): x = a { by bv_decide }
 
 theorem nothing_away(a: Bits(64)): bv(0, 64) = a - a { by bv_decide }
 
@@ -45,15 +45,15 @@ theorem way_back(x, y: Bits(64)): x - y = bv(0, 64) - (y - x) { by bv_decide }
 
 theorem either_far(
     a, x, y: Bits(64),
-    h: blt((a - x).toNat(), (y - x).toNat()),
-): blt((a - y).toNat(), (x - y).toNat()) = false {
-    eq_subst_r(λ (z: Bits(64)) => blt((a - y).toNat(), z.toNat()) = false, way_back(x, y), one_near(y - x, a - y, eq_subst_r(λ (z: Bits(64)) => blt(z.toNat(), (y - x).toNat()), by_way(a, x, y), h)))
+    h: blt((a - x).to_nat(), (y - x).to_nat()),
+): blt((a - y).to_nat(), (x - y).to_nat()) = false {
+    eq_subst_r(λ (z: Bits(64)) => blt((a - y).to_nat(), z.to_nat()) = false, way_back(x, y), one_near(y - x, a - y, eq_subst_r(λ (z: Bits(64)) => blt(z.to_nat(), (y - x).to_nat()), by_way(a, x, y), h)))
 }
 
 namespace Bits {
     // Making a number a word never makes it larger.
     theorem at_most(j: ℕ): Le(toNat(bv(j, 64)), j) {
-        eq_subst_r(λ (k: ℕ) => Le(k, j), BitVec::toNat_ofNat_mod(64, j), mod_le(j, bv_limit(64)))
+        eq_subst_r(λ (k: ℕ) => Le(k, j), BitVec::to_nat_of_nat_mod(64, j), mod_le(j, bv_limit(64)))
     }
 }
 
@@ -69,13 +69,13 @@ namespace Range {
     theorem only(a, x: Linear, h: Range::mk(a, 1).Has(x)): x = a { one_away(a, x, leb_true(_, _, h)) }
 
     theorem itself(a: Linear): Range::mk(a, 1).Has(a) {
-        eq_subst_r(λ (x: Linear) => Lt(x.toNat(), 1), nothing_away(a), le_of_leb(1, 1, Refl()))
+        eq_subst_r(λ (x: Linear) => Lt(x.to_nat(), 1), nothing_away(a), le_of_leb(1, 1, Refl()))
     }
 
     theorem at(la: Linear, n, j: ℕ, h: Lt(j, n)): Range::mk(la, n).Has(la + bv(j, 64)) {
         have is: (la + bv(j, 64)) - la = bv(j, 64) :=
             map_eq(λ (x: Linear) => x - la, _, _, BitVec::add_comm(la, bv(j, 64))).trans(BitVec::add_sub_cancel(bv(j, 64), la));
-        eq_subst_r(λ (x: Linear) => Lt(x.toNat(), n), is, at_most_below(_, j, n, Bits::at_most(j), h))
+        eq_subst_r(λ (x: Linear) => Lt(x.to_nat(), n), is, at_most_below(_, j, n, Bits::at_most(j), h))
     }
 
     // Two ranges are apart if each starts at least the other's size after the other's start.

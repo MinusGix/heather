@@ -56,7 +56,7 @@ theorem Pages::same({ count: u64 }, s, t: Pages(count), words: s.words = t.words
                 have reg: r = r2 := region;
                 have ws: xs = ys := words;
                 rw(-reg);
-                have step: (∀ ys: List<u64>, xs = ys → ∀ q: 512 * count.toNat() <= ys.len(), Pages::mk(xs, p, r) = Pages::mk(ys, q, r)) :=
+                have step: (∀ ys: List<u64>, xs = ys → ∀ q: 512 * count.to_nat() <= ys.len(), Pages::mk(xs, p, r) = Pages::mk(ys, q, r)) :=
                     λ ys e => { rw(-e); λ q => by rw(le_unique(_, _, p, q)) };
                 step(ys, ws, q)
             },
@@ -66,18 +66,18 @@ theorem Pages::same({ count: u64 }, s, t: Pages(count), words: s.words = t.words
 
 theorem word_sum(
     b, i, m: u64, { end: ℕ },
-    room: b.toNat() + m.toNat() <= end,
-    low: i.toNat() < m.toNat(),
+    room: b.to_nat() + m.to_nat() <= end,
+    low: i.to_nat() < m.to_nat(),
     { count: u64 },
-    fits: (512 * count).toNat() = end,
-): (b + i).toNat() = b.toNat() + i.toNat() ∧ b + i < 512 * count {
-    have sum: (b + i).toNat() = b.toNat() + i.toNat() := plus(b, i, 512 * count, _, _, Refl(), Refl(), by omega);
+    fits: (512 * count).to_nat() = end,
+): (b + i).to_nat() = b.to_nat() + i.to_nat() ∧ b + i < 512 * count {
+    have sum: (b + i).to_nat() = b.to_nat() + i.to_nat() := plus(b, i, 512 * count, _, _, Refl(), Refl(), by omega);
     ⟨sum, by omega⟩
 }
 
 // One word is different.
 struct WordSet(count: u64, s: Pages(count), at, x: u64, after: Pages(count)) {
-    words: after.words = s.words.replace(at.toNat(), x),
+    words: after.words = s.words.replace(at.to_nat(), x),
     region: after.region = s.region,
 }
 
@@ -92,9 +92,9 @@ theorem Pages::word_set(
 struct Lying(count: u64, s: Own(count), b: ℕ, ws: List<u64>) {
     m: u64,
     here: s.mine(b) = Some(m),
-    long: ws.len() = m.toNat(),
-    is: ws = s.room.pages.words.part(b, m.toNat()),
-    inside: b + m.toNat() <= 512 * count.toNat(),
+    long: ws.len() = m.to_nat(),
+    is: ws = s.room.pages.words.part(b, m.to_nat()),
+    inside: b + m.to_nat() <= 512 * count.to_nat(),
 }
 
 namespace State({ count: u64 }) {
@@ -104,8 +104,8 @@ namespace State({ count: u64 }) {
             None => Refl(),
             Some(n) => {
                 have f := s.whole.far(b, n, there);
-                have none: 0 = whole(n.toNat()) := f.held;
-                have some := whole_some(n.toNat(), f.large);
+                have none: 0 = whole(n.to_nat()) := f.held;
+                have some := whole_some(n.to_nat(), f.large);
                 match (by omega: False) {}
             },
         }
@@ -123,69 +123,69 @@ namespace State({ count: u64 }) {
 
     // What a block holds is changed in the memory around it.
     theorem write_words(
-        s: Own(count), b, m: u64, here: s.mine(b.toNat()) = Some(m), xs: List<u64>, long: xs.len() = m.toNat(),
+        s: Own(count), b, m: u64, here: s.mine(b.to_nat()) = Some(m), xs: List<u64>, long: xs.len() = m.to_nat(),
     ):
-        s.write_near(b.toNat(), xs, m, here, long).room.pages.words = s.room.pages.words.put_window(b.toNat(), xs)
-            ∧ s.write_near(b.toNat(), xs, m, here, long).room.pages.region = s.room.pages.region
+        s.write_near(b.to_nat(), xs, m, here, long).room.pages.words = s.room.pages.words.put_window(b.to_nat(), xs)
+            ∧ s.write_near(b.to_nat(), xs, m, here, long).room.pages.region = s.room.pages.region
     {
         ⟨Refl(), Refl()⟩
     }
 
     theorem written_near(
-        s: Own(count), b, m: u64, has: Has(s.mine, s.far, b.toNat(), m), xs: List<u64>, long: xs.len() = m.toNat(),
+        s: Own(count), b, m: u64, has: Has(s.mine, s.far, b.to_nat(), m), xs: List<u64>, long: xs.len() = m.to_nat(),
     ):
-        s.written(b.toNat(), xs, m, has, long).room.pages.words = s.room.pages.words.put_window(b.toNat(), xs)
-            ∧ s.written(b.toNat(), xs, m, has, long).room.pages.region = s.room.pages.region
+        s.written(b.to_nat(), xs, m, has, long).room.pages.words = s.room.pages.words.put_window(b.to_nat(), xs)
+            ∧ s.written(b.to_nat(), xs, m, has, long).room.pages.region = s.room.pages.region
     {
         match has {
-            Inl(far) => none_or_some(s.none_far(b.toNat()).symm.trans(far)),
+            Inl(far) => none_or_some(s.none_far(b.to_nat()).symm.trans(far)),
             Inr(here) => s.write_words(b, m, here.right, xs, long),
         }
     }
 
     theorem store_words(
         s: Own(count), b: u64, ws: List<u64>,
-        had: s.block(b.toNat()) = Some(ws),
+        had: s.block(b.to_nat()) = Some(ws),
         xs: List<u64>,
         long: xs.len() = ws.len(),
     ):
-        s.store(b.toNat(), xs).room.pages.words = s.room.pages.words.put_window(b.toNat(), xs)
-            ∧ s.store(b.toNat(), xs).room.pages.region = s.room.pages.region
+        s.store(b.to_nat(), xs).room.pages.words = s.room.pages.words.put_window(b.to_nat(), xs)
+            ∧ s.store(b.to_nat(), xs).room.pages.region = s.room.pages.region
     {
-        have ⟨m, there, size⟩ := s.size_of_block(b.toNat(), ws, had);
-        s.storing_is(b.toNat(), xs, m, long.trans(size), λ after => after.room.pages.words = s.room.pages.words.put_window(b.toNat(), xs) ∧ after.room.pages.region = s.room.pages.region, λ has long => s.written_near(b, m, has, xs, long), s.size_at(b.toNat()), Refl(), there)
+        have ⟨m, there, size⟩ := s.size_of_block(b.to_nat(), ws, had);
+        s.storing_is(b.to_nat(), xs, m, long.trans(size), λ after => after.room.pages.words = s.room.pages.words.put_window(b.to_nat(), xs) ∧ after.room.pages.region = s.room.pages.region, λ has long => s.written_near(b, m, has, xs, long), s.size_at(b.to_nat()), Refl(), there)
     }
 
     // Writing one word in the memory is writing it in the block.
     theorem set_word_is(
         s: Own(count), b, i: u64, ws: List<u64>,
-        had: s.block(b.toNat()) = Some(ws),
-        low: i.toNat() < ws.len(), x: u64,
-    ): s.store(b.toNat(), put_at(ws, i.toNat(), x, low)).room.pages = Pages::set_word(s.room.pages, b, i, x) {
-        let l := s.lying(b.toNat(), ws, had);
-        have less: i.toNat() < l.m.toNat() := { rw(-l.long); low };
+        had: s.block(b.to_nat()) = Some(ws),
+        low: i.to_nat() < ws.len(), x: u64,
+    ): s.store(b.to_nat(), put_at(ws, i.to_nat(), x, low)).room.pages = Pages::set_word(s.room.pages, b, i, x) {
+        let l := s.lying(b.to_nat(), ws, had);
+        have less: i.to_nat() < l.m.to_nat() := { rw(-l.long); low };
         have ⟨sum, in_heap⟩ := word_sum(b, i, l.m, l.inside, less, s.room.pages.region.fits);
         have room := le_trans(_, _, _, l.inside, s.room.pages.room);
-        have there: (b + i).toNat() < s.room.pages.words.len() := by omega;
-        have ⟨words, region⟩ := s.store_words(b, ws, had, put_at(ws, i.toNat(), x, low), length_replace(_, _, _));
+        have there: (b + i).to_nat() < s.room.pages.words.len() := by omega;
+        have ⟨words, region⟩ := s.store_words(b, ws, had, put_at(ws, i.to_nat(), x, low), length_replace(_, _, _));
         have set := s.room.pages.word_set(b, i, x, in_heap);
-        Pages::same(_, _, words.trans(List::put_there(s.room.pages.words, ws, b.toNat(), l.m.toNat(), i.toNat(), _, x, l.is, room, low, sum, there).trans(set.words.symm)), region.trans(set.region.symm))
+        Pages::same(_, _, words.trans(List::put_there(s.room.pages.words, ws, b.to_nat(), l.m.to_nat(), i.to_nat(), _, x, l.is, room, low, sum, there).trans(set.words.symm)), region.trans(set.region.symm))
     }
 }
 
 // Reading one word in the memory is reading it in the block.
 theorem State::word_is(
     { count: u64 }, s: Own(count), b, i: u64, ws: List<u64>,
-    had: s.block(b.toNat()) = Some(ws),
-    low: i.toNat() < ws.len(),
-): ws.get(i.toNat()) = Some(s.room.pages.word(b, i)) {
-    let l := s.lying(b.toNat(), ws, had);
-    have less: i.toNat() < l.m.toNat() := { rw(-l.long); low };
+    had: s.block(b.to_nat()) = Some(ws),
+    low: i.to_nat() < ws.len(),
+): ws.get(i.to_nat()) = Some(s.room.pages.word(b, i)) {
+    let l := s.lying(b.to_nat(), ws, had);
+    have less: i.to_nat() < l.m.to_nat() := { rw(-l.long); low };
     have ⟨sum, in_heap⟩ := word_sum(b, i, l.m, l.inside, less, s.room.pages.region.fits);
-    have here: ws.get(i.toNat()) = s.room.pages.words.get((b + i).toNat()) :=
+    have here: ws.get(i.to_nat()) = s.room.pages.words.get((b + i).to_nat()) :=
         by rw(l.is, List::part, List::nth_start(_, _, _, less), List::nth_from(_, _, _), -sum);
     rw(here, Pages::word);
-    if on: b + i < 512 * count { at_nth(s.room.pages.words, (b + i).toNat(), _) } else { match on(in_heap) {} }
+    if on: b + i < 512 * count { at_nth(s.room.pages.words, (b + i).to_nat(), _) } else { match on(in_heap) {} }
 }
 
 // # Whole blocks
@@ -205,16 +205,16 @@ struct Fresh(count: u64, s: Own(count), n, b: ℕ, r: Room<Alone(count), count>)
 // `n` words can't be had. Up to a page: no page is free, and no place among the blocks of this size.
 // For more: there are not so many free pages side by side.
 fn Nowhere(count: u64, s: Own(count), n: ℕ) → Sort {
-    (n <= 512 ∧ Full(count.toNat(), table_pages(count.toNat()), s.known(), as_word(n))) ∨ (512 < n ∧ ∀ p: ℕ, ¬FreeRun(count, s.room.pages, p, whole(n)))
+    (n <= 512 ∧ Full(count.to_nat(), table_pages(count.to_nat()), s.known(), as_word(n))) ∨ (512 < n ∧ ∀ p: ℕ, ¬FreeRun(count, s.room.pages, p, whole(n)))
 }
 
 theorem State::large_none(
     { count: u64 }, s: Own(count), n: u64,
-    large: 512 < n.toNat(),
+    large: 512 < n.to_nat(),
     no: Room::take(s.room, n).fst = None,
-): ∀ p: ℕ, ¬FreeRun(count, s.room.pages, p, whole(n.toNat())) {
+): ∀ p: ℕ, ¬FreeRun(count, s.room.pages, p, whole(n.to_nat())) {
     rw(Room::take) in no;
-    have pages: whole_pages(n).toNat() = whole(n.toNat()) := size_of_pages(n, large);
+    have pages: whole_pages(n).to_nat() = whole(n.to_nat()) := size_of_pages(n, large);
     if small: n <= 512 {
         match (by omega: False) {}
     } else {
@@ -228,7 +228,7 @@ theorem State::large_none(
             λ p run => s.room.pages.run_none(
                 whole_pages(n),
                 {
-                    have some := whole_some(n.toNat(), large);
+                    have some := whole_some(n.to_nat(), large);
                     by omega
                 },
                 none,
@@ -238,7 +238,7 @@ theorem State::large_none(
         } else {
             λ p run => {
                 have more := past_words(low, s.room.pages.region.fits);
-                have ⟨inside, _⟩ := run(count.toNat(), more_than_all(le_refl(_), more, Refl()));
+                have ⟨inside, _⟩ := run(count.to_nat(), more_than_all(le_refl(_), more, Refl()));
                 by omega
             }
         }
@@ -247,8 +247,8 @@ theorem State::large_none(
 
 fn TakeSays(count: u64, s: Own(count), n: u64, r: Option<u64>, after: Room<Alone(count), count>) → Type {
     match r {
-        None => after = s.room ∧ s.Refused(n.toNat()) ∧ Nowhere(count, s, n.toNat()),
-        Some(b) => Fresh(count, s, n.toNat(), b.toNat(), after),
+        None => after = s.room ∧ s.Refused(n.to_nat()) ∧ Nowhere(count, s, n.to_nat()),
+        Some(b) => Fresh(count, s, n.to_nat(), b.to_nat(), after),
     }
 }
 
@@ -260,8 +260,8 @@ theorem State::answer_says(
     match r {
         None => ⟨a.left, match a.right {
             Inl(no) => {
-                have full: Full(count.toNat(), table_pages(count.toNat()), s.known(), as_word(n.toNat())) := {
-                    rw(BitVec::ofNat_toNat(n));
+                have full: Full(count.to_nat(), table_pages(count.to_nat()), s.known(), as_word(n.to_nat())) := {
+                    rw(BitVec::of_nat_to_nat(n));
                     no.right
                 };
                 ⟨Inl(⟨no.left, full⟩), Inl(⟨no.left, full⟩)⟩
@@ -270,7 +270,7 @@ theorem State::answer_says(
         }⟩,
         Some(b) => {
             have ⟨here, size⟩ := s.found_right(a);
-            Fresh::mk(s.after_step(a.step), Refl(), s.found(a), here, size, s.block_near(b.toNat(), None, a.was.left, a.was.right), λ c not => s.step_others(a.step, c, not), a.step.counts)
+            Fresh::mk(s.after_step(a.step), Refl(), s.found(a), here, size, s.block_near(b.to_nat(), None, a.was.left, a.was.right), λ c not => s.step_others(a.step, c, not), a.step.counts)
         },
     }
 }
@@ -284,14 +284,14 @@ theorem State::take_says({ count: u64 }, s: Own(count), n: u64):
 // Giving a block back in the memory is giving it back.
 theorem State::give_says(
     { count: u64 }, s: Own(count), b, n: u64, ws: List<u64>,
-    had: s.block(b.toNat()) = Some(ws),
-    long: ws.len() = n.toNat(),
-): s.give(b.toNat(), ws.len()).room = Room::give(s.room, b, n) {
-    have ⟨m, there, size⟩ := s.size_of_block(b.toNat(), ws, had);
-    have is: m = n := BitVec::toNat_inj(_, _, size.symm.trans(long));
+    had: s.block(b.to_nat()) = Some(ws),
+    long: ws.len() = n.to_nat(),
+): s.give(b.to_nat(), ws.len()).room = Room::give(s.room, b, n) {
+    have ⟨m, there, size⟩ := s.size_of_block(b.to_nat(), ws, had);
+    have is: m = n := BitVec::to_nat_inj(_, _, size.symm.trans(long));
     rw(size);
-    s.give_is(b.toNat(), m, there, λ after => after.room = Room::give(s.room, b, n), λ has => {
-        have eq: Room::give(s.room, as_word(b.toNat()), m) = Room::give(s.room, b, n) :=
+    s.give_is(b.to_nat(), m, there, λ after => after.room = Room::give(s.room, b, n), λ has => {
+        have eq: Room::give(s.room, as_word(b.to_nat()), m) = Room::give(s.room, b, n) :=
             by rw(std::memory::heap::whole::same_word(b), is);
         eq
     })

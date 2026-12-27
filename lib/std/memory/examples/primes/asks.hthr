@@ -103,13 +103,13 @@ fn AskedFor(log: List<Ask>, n: ℕ) → Sort { ∃ step: ℕ, log = asked(step) 
 
 theorem Along::memory_says<M: Remembers>(
     { m: M }, { h: Watched<M> }, { limit: u64 }, { out0, out: Output }, { v: VecAt }, fine: Bool,
-    a: Along(Watched::of(m), limit, out0, limit.toNat(), h, out, v, fine),
+    a: Along(Watched::of(m), limit, out0, limit.to_nat(), h, out, v, fine),
     yes: fine = true,
 ): AskedFor(h.log, primes_below(limit, out0).len()) {
     match fine {
         false => none_or_some(cong(λ (b: Bool) => if b { Some(0) } else { None }, _, _, yes)),
         true => {
-            let a: Going(Watched::of(m), limit, out0, limit.toNat(), h, out, v) := a;
+            let a: Going(Watched::of(m), limit, out0, limit.to_nat(), h, out, v) := a;
             have same: a.xs = primes_below(limit, out0) :=
                 cong(λ (all: Output × Vec<u64>) => all.snd.items, _, _, a.ends);
             have noted: h.log = asked(a.lies.step) ++ [] := a.lies.now.noted;
@@ -134,7 +134,7 @@ theorem primes_ask_for<M: Remembers>(
 // There are 95 of them.
 // Which numbers are prime has nothing to do with what was printed before.
 theorem same_primes(limit: u64, k: ℕ):
-    ∀ i: u64, ∀ xs: Vec<u64>, ∀ a, b: Output, i.toNat() + k = limit.toNat() → print_primes::loop(limit).run((i, (a, xs))).snd = print_primes::loop(limit).run((i, (b, xs))).snd
+    ∀ i: u64, ∀ xs: Vec<u64>, ∀ a, b: Output, i.to_nat() + k = limit.to_nat() → print_primes::loop(limit).run((i, (a, xs))).snd = print_primes::loop(limit).run((i, (b, xs))).snd
 {
     match k {
         0 => λ i xs a b last => {
@@ -144,7 +144,7 @@ theorem same_primes(limit: u64, k: ℕ):
         },
         k + 1 with (ih) => λ i xs a b left => {
             have low: i < limit := by omega;
-            have next: (i + 1).toNat() + k = limit.toNat() := by omega;
+            have next: (i + 1).to_nat() + k = limit.to_nat() := by omega;
             rw(Loop::words_next(print_primes::loop(limit), Refl(), i, (a, xs), low), Loop::words_next(print_primes::loop(limit), Refl(), i, (b, xs), low));
             match on: 2 <= i && ! divided(xs, i) {
                 true => ih(i + 1, _, _, _, next),
@@ -155,7 +155,7 @@ theorem same_primes(limit: u64, k: ℕ):
 }
 
 theorem as_many_primes(limit: u64, a, b: Output): primes_below(limit, a).len() = primes_below(limit, b).len() {
-    cong(λ (v: Vec<u64>) => v.items.len(), _, _, same_primes(limit, limit.toNat(), 0, Vec::mk([]), a, b, by omega))
+    cong(λ (v: Vec<u64>) => v.items.len(), _, _, same_primes(limit, limit.to_nat(), 0, Vec::mk([]), a, b, by omega))
 }
 
 fn no_output → Output { Output::mk(Thing { answers: [], asked: [] }) }

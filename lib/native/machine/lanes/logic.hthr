@@ -69,7 +69,7 @@ namespace Native::Spread {
 
     // They come from comparing a register with itself.
     theorem ones_there(v: Bits(128)): two_value(VecTwo::two_equal(Size::b8), v, v) = BitVec::all_ones(n := 128) {
-        Lanes::same_bytes(16, _, _, λ q less => Lanes::zip(8, λ x y => Packed::filled(8, IntPredicate::holds(x, y, IntPredicate::equal)), v, v, q, less).trans(cong_fn(Packed::filled(8), same_self(BitVec::toNat(v.lane(8, q)))).trans(ones_are(Width::w8).trans(ones_lane(128, 8, q, less).symm))))
+        Lanes::same_bytes(16, _, _, λ q less => Lanes::zip(8, λ x y => Packed::filled(8, IntPredicate::holds(x, y, IntPredicate::equal)), v, v, q, less).trans(cong_fn(Packed::filled(8), same_self(BitVec::to_nat(v.lane(8, q)))).trans(ones_are(Width::w8).trans(ones_lane(128, 8, q, less).symm))))
     }
 
     // They say yes in every lane.
@@ -151,24 +151,24 @@ namespace Native::Spread {
 
     // The low half of the word is 0 only if all of it is, since there are 16 bits.
     theorem small_test(a: Bits(128)):
-        low_part(Width::w32, byte_signs(a)).eq_bit(low_part(Width::w32, BitVec::ofNat(0))) = byte_signs(a).eq_bit(bv(0, 64))
+        low_part(Width::w32, byte_signs(a)).eq_bit(low_part(Width::w32, BitVec::of_nat(0))) = byte_signs(a).eq_bit(bv(0, 64))
     {
         let v := byte_signs(a);
         match e: v.eq_bit(bv(0, 64)) {
             true =>
-                cong_fn(λ (v: Bits(64)) => low_part(Width::w32, v).eq_bit(low_part(Width::w32, BitVec::ofNat(0))), BitVec::eq_of_eq_bit(64, v, bv(0, 64), e)),
-            false => match g: low_part(Width::w32, v).eq_bit(low_part(Width::w32, BitVec::ofNat(0))) {
+                cong_fn(λ (v: Bits(64)) => low_part(Width::w32, v).eq_bit(low_part(Width::w32, BitVec::of_nat(0))), BitVec::eq_of_eq_bit(64, v, bv(0, 64), e)),
+            false => match g: low_part(Width::w32, v).eq_bit(low_part(Width::w32, BitVec::of_nat(0))) {
                 false => Refl(),
                 true => {
-                    have low: low_part(Width::w32, v) = low_part(Width::w32, BitVec::ofNat(0)) :=
-                        BitVec::eq_of_eq_bit(32, low_part(Width::w32, v), low_part(Width::w32, BitVec::ofNat(0)), g);
+                    have low: low_part(Width::w32, v) = low_part(Width::w32, BitVec::of_nat(0)) :=
+                        BitVec::eq_of_eq_bit(32, low_part(Width::w32, v), low_part(Width::w32, BitVec::of_nat(0)), g);
                     have all: v = bv(0, 64) := BitVec::ext_bit_at(64, _, _, λ i less => Eq::trans(
                         match lt_or_ge(i, 32) {
                             Inl(under) =>
-                                low_bit(Width::w32, v, i, under).symm.trans(cong_fn(λ (y: Bits(32)) => y.bit(i), low).trans(low_bit(Width::w32, BitVec::ofNat(0), i, under).trans(BitVec::bit_at_ofNat_zero(64, i)))),
+                                low_bit(Width::w32, v, i, under).symm.trans(cong_fn(λ (y: Bits(32)) => y.bit(i), low).trans(low_bit(Width::w32, BitVec::of_nat(0), i, under).trans(BitVec::bit_at_of_nat_zero(64, i)))),
                             Inr(past) => Packed::signs_none(8, a, i, less, by omega),
                         },
-                        BitVec::bit_at_ofNat_zero(64, i),
+                        BitVec::bit_at_of_nat_zero(64, i),
                     ));
                     false_elim(BitVec::ne_of_eq_bit(64, v, bv(0, 64), e, all))
                 },
@@ -202,9 +202,9 @@ namespace Native::Spread {
             made_then(join_code_made(f, joined_to, Refl(), a, more)(1, register(a, 0), d, s), made_signs(f, e, e + 1, by omega, join_place(more)(register(a, 0))(d), t));
         have there: u.at(e) = v := put_same(t.at, e, v);
         let asks :=
-            λ (v: Bits(64)) => λ (c: Cond) => Cond::holds(Scalar::compareFlags(Act::low(Size::b32, v), Act::low(Size::b32, BitVec::ofNat(0)))(no_flags), c);
+            λ (v: Bits(64)) => λ (c: Cond) => Cond::holds(Scalar::compareFlags(Act::low(Size::b32, v), Act::low(Size::b32, BitVec::of_nat(0)))(no_flags), c);
         have none: asks(v)(Cond::equal) = x.any().not() :=
-            compare_right(Native::Compare::equal, Width::w32, v, BitVec::ofNat(0)).trans(small_test(joined(a, more, d, s)).trans(none_code_shows(w, a, more, p, d, s, h, whole, full, room, low)));
+            compare_right(Native::Compare::equal, Width::w32, v, BitVec::of_nat(0)).trans(small_test(joined(a, more, d, s)).trans(none_code_shows(w, a, more, p, d, s, h, whole, full, room, low)));
         have some: asks(v)(Cond::notEqual) = x.any() :=
             opposite_right(_, Cond::equal).trans(cong_fn(Bool::not, none).trans(Bool::not_not(x.any())));
         Asks::mk(made, eq_subst_l(λ (t: Mach) => ask_holds(any_ask(e), t) = x.any(), run_append(code, [last])(s), cong_fn(λ (v: Bits(64)) => asks(v)(Cond::notEqual), there).trans(some)))

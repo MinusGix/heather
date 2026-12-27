@@ -297,7 +297,7 @@ namespace Sound {
         }
     }
 
-    theorem modrm_fields(m: Byte): m.toNat() = ((64 * m.field(6, 2)) + (8 * m.field(3, 3)) + m.field(0, 3)) {
+    theorem modrm_fields(m: Byte): m.to_nat() = ((64 * m.field(6, 2)) + (8 * m.field(3, 3)) + m.field(0, 3)) {
         by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Native::toNat_lt(m), Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Bits::ofNat, Bits::toNat)
     }
 
@@ -2018,7 +2018,7 @@ namespace Sound::Patient {
     }
 
     theorem broadcast_line(s: DecodeState):
-        Decoder::byLine(s) = Decoder::firstFit(Decoder::candidates(s.head, Decoder::linesByByte.getD(s.head.opcode.toNat(), [])), s)
+        Decoder::byLine(s) = Decoder::firstFit(Decoder::candidates(s.head, Decoder::linesByByte.getD(s.head.opcode.to_nat(), [])), s)
     {
         Refl()
     }
@@ -2037,12 +2037,12 @@ namespace Sound::Patient {
     {
         let s :=
             Address::stateOf(d, h with { evexB = false, modrm = None }, TupleType::unscaled, None, List::filter(u, λ x => bne(x, PrefixField::evexB)));
-        let cands := Decoder::candidates(s.head, Decoder::linesByByte.getD(h.opcode.toNat(), []));
+        let cands := Decoder::candidates(s.head, Decoder::linesByByte.getD(h.opcode.to_nat(), []));
         let P := λ (q: Parser<Instr × DecodeState>) => q.bind(broadcast_rest).patient([m, ..r]) == true;
         let Q := λ (q: Parser<Instr × DecodeState>) => q.bind(broadcast_rest).patient(r) == true;
         let t := Complete::withModrm(s, Some(m));
         let line: Decoder::byLine(t) = Decoder::firstFit(cands, t) :=
-            Path::then(broadcast_line(t), Path::along(λ (cs: List<Variant × DecodeM(Instr)>) => Decoder::firstFit(cs, t), Path::back(broadcast_same(s.head, Some(m), Decoder::linesByByte.getD(h.opcode.toNat(), [])))));
+            Path::then(broadcast_line(t), Path::along(λ (cs: List<Variant × DecodeM(Instr)>) => Decoder::firstFit(cs, t), Path::back(broadcast_same(s.head, Some(m), Decoder::linesByByte.getD(h.opcode.to_nat(), [])))));
         match registers_fresh(s, Refl(), cands) {
             inl(a) => Path::carry(P, Path::back(a), Refl()),
             inr(a) => Path::carry(P, Path::back(a),
@@ -2314,9 +2314,9 @@ fn Patient({ f: Form }, c: Ctx(f), ph: Phase) → Sort {
 
 namespace Sound {
     theorem long_parts(h: Head, e: h.isLongScalar()):
-        (h.encoding = Encoding::vex) × (h.map = 1) × (beq(h.ll, bv(0, 2)) = false) × scalarOpcodes(h.pp).contains(h.opcode.toNat())
+        (h.encoding = Encoding::vex) × (h.map = 1) × (beq(h.ll, bv(0, 2)) = false) × scalarOpcodes(h.pp).contains(h.opcode.to_nat())
     {
-        let e: (beq(h.encoding, Encoding::vex) && beq(h.map, 1) && bne(h.ll, bv(0, 2)) && scalarOpcodes(h.pp).contains(h.opcode.toNat())) = true :=
+        let e: (beq(h.encoding, Encoding::vex) && beq(h.map, 1) && bne(h.ll, bv(0, 2)) && scalarOpcodes(h.pp).contains(h.opcode.to_nat())) = true :=
             e;
         by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, List::contains, Bits::toNat, List::any)
     }
@@ -2415,11 +2415,11 @@ namespace Sound {
             let vex: f.variant.encoding = Encoding::vex := p.fst;
             let map: Form::mapOf(key) = 1 := p.snd.fst;
             let long: beq(f.lengthBits(), bv(0, 2)) = false := p.snd.snd.fst;
-            let scalar: scalarOpcodes(c.h().pp).contains(Prefixes::byte(key).toNat()) := p.snd.snd.snd;
+            let scalar: scalarOpcodes(c.h().pp).contains(Prefixes::byte(key).to_nat()) := p.snd.snd.snd;
             let pp: c.h().pp = Form::prefixIn(f.variant.conditions) :=
                 vector_prefix(c, l, ok, su, λ q => not_long_never(Path::along(λ (z: Encoding) => beq(z, Encoding::legacy), Path::then(Path::back(vex), q))), λ q => not_long_never(Path::along(λ (z: ℕ) => beq(z, 4), Path::then(Path::back(map), q))));
             let own :=
-                ok.scalar(vex, map, Path::carry(λ (n: ℕ) => scalarOpcodes(Form::prefixIn(f.variant.conditions)).contains(n), Native::toNat_ofNat(8, key), Path::carry(λ (q: MandatoryPrefix) => scalarOpcodes(q).contains(Prefixes::byte(key).toNat()), pp, scalar)));
+                ok.scalar(vex, map, Path::carry(λ (n: ℕ) => scalarOpcodes(Form::prefixIn(f.variant.conditions)).contains(n), Native::toNat_ofNat(8, key), Path::carry(λ (q: MandatoryPrefix) => scalarOpcodes(q).contains(Prefixes::byte(key).to_nat()), pp, scalar)));
             Basics::by_cases(
                 f.operands.rounding.isSome(),
                 λ r => {
@@ -2495,8 +2495,8 @@ namespace Sound {
         Basics::by_cases(
             Head::startsOpcode(v.conditions.contains(When::not64), v.encoding, Form::mapOf(key), key % 0x100),
             λ s => {
-                let byte: h.opcode.toNat() = key % 0x100 := Native::toNat_ofNat(8, key);
-                let o: Head::startsOpcode(! c.d.is64Bit(), h.encoding, h.map, h.opcode.toNat()) :=
+                let byte: h.opcode.to_nat() = key % 0x100 := Native::toNat_ofNat(8, key);
+                let o: Head::startsOpcode(! c.d.is64Bit(), h.encoding, h.map, h.opcode.to_nat()) :=
                     Path::carry(λ (n: ℕ) => Head::startsOpcode(! c.d.is64Bit(), v.encoding, Form::mapOf(key), n), Path::back(byte), startsOpcode_short(_, _, _, _, _, short, s));
                 Path::then(Path::along(K, Head::Parse::headBytes(c.d, h, bs, t, valid(c).head, o, seg.fst, seg.snd, Refl())), after(c, l, ok, su, i, go, None, Phase::start, Refl(), amd))
             },

@@ -267,7 +267,7 @@ namespace Field {
         <- DecodeM::consume(PrefixField::aaa);
         let masks: List<ℕ × Writemask> :=
             [(1, Writemask::k1), (2, Writemask::k2), (3, Writemask::k3), (4, Writemask::k4), (5, Writemask::k5), (6, Writemask::k6), (7, Writemask::k7)];
-        DecodeM::pure(List::lookup((<- DecodeM::head).aaa.toNat(), masks))
+        DecodeM::pure(List::lookup((<- DecodeM::head).aaa.to_nat(), masks))
     }
 
     fn mergeMask → DecodeM(Option<Writemask>) {

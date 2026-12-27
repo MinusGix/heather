@@ -62,7 +62,7 @@ namespace Need {
         match n {
             reads(la, bytes) => (j: ℕ) → Lt(j, bytes) → own.Readable(la + bv(j, 64)),
             writes(la, bytes) => (j: ℕ) → Lt(j, bytes) → own.writes(la + bv(j, 64)),
-            lands(la) => Lt(la.toNat(), pow(2, 47)),
+            lands(la) => Lt(la.to_nat(), pow(2, 47)),
             holds(b) => b = true,
             uses(f) => own.features.contains(f),
             never => Empty,
@@ -383,7 +383,7 @@ namespace Act {
     }
 
     // The address of an operand must be a multiple of `n`.
-    fn multiple(n: ℕ, a: Address) → Act(Unit) { address(a).bind(λ la => need(Need::holds(beq(la.toNat() % n, 0)))) }
+    fn multiple(n: ℕ, a: Address) → Act(Unit) { address(a).bind(λ la => need(Need::holds(beq(la.to_nat() % n, 0)))) }
 
     // SSE forms want this of a 128-bit operand in memory.
     fn sseAligned(b: Bool, a: Address) → Act(Unit) { if b { multiple(16, a) } else { pure(()) } }
@@ -645,7 +645,7 @@ namespace Act {
                 let quotient :=
                     Scalar::negateIf(bne(Sign::negative(a, sign), Sign::negative(b, sign)), dividend.div_nat(divisor));
                 let remainder := Scalar::negateIf(Sign::negative(a, sign), dividend.mod_nat(divisor));
-                need(Need::holds(! (beq(b.toNat(), 0) || sign.overflows(size.bits(), quotient)))).bind(λ _ => writeGpr(size, Gpr::rax, Bits::zext(size.bits(), quotient)).bind(λ _ => writeReg(Arithmetic::upperHalf(size), Bits::zext(size.bits(), remainder)).bind(λ _ => effect(u.flags, FlagChange::undefinedFlags(Sign::pick(ChipResult::div, ChipResult::idiv, sign), [a, Bits::zext(size.bits() + size.bits(), b)]), e))))
+                need(Need::holds(! (beq(b.to_nat(), 0) || sign.overflows(size.bits(), quotient)))).bind(λ _ => writeGpr(size, Gpr::rax, Bits::zext(size.bits(), quotient)).bind(λ _ => writeReg(Arithmetic::upperHalf(size), Bits::zext(size.bits(), remainder)).bind(λ _ => effect(u.flags, FlagChange::undefinedFlags(Sign::pick(ChipResult::div, ChipResult::idiv, sign), [a, Bits::zext(size.bits() + size.bits(), b)]), e))))
             }))),
             _ => described(u, i.recipe()),
         }
@@ -674,7 +674,7 @@ namespace Act {
             shiftx(plain, size, dst, src, c) =>
                 gpr(c).bind(λ c => readRegMem(src).bind(λ x => writeGpr(size.size(), dst, ShiftOp::apply(x, c.field(0, Scalar::countBits(size.size())), plain.op())))),
             rorx(size, dst, src, c) =>
-                readRegMem(src).bind(λ x => writeGpr(size.size(), dst, ShiftOp::apply(x, c.toNat(), ShiftOp::ror))),
+                readRegMem(src).bind(λ x => writeGpr(size.size(), dst, ShiftOp::apply(x, c.to_nat(), ShiftOp::ror))),
             _ => described(u, i.recipe()),
         }
     }
@@ -684,13 +684,13 @@ namespace Act {
             // BSF and BSR. The other flags are undefined. A scan of zero keeps the destination, except
             // that a 32-bit one may clear its upper half.
             scan(start, size, dst, src) => readRegMem(src).bind(λ x => readGpr(size.size(), dst).bind(λ old => {
-                let empty := beq(x.toNat(), 0);
+                let empty := beq(x.to_nat(), 0);
                 bind(if empty { if u.free && beq(size.size(), Size::b32) { writeGpr(size.size(), dst, old) } else { pure(()) } } else { writeGpr(size.size(), dst, Bits::ofNat(size.size().bits(), Half::firstSet(x, start))) }, λ _ => setFlags(λ f => u.flags with { zf = empty, df = f.df }))
             })),
             countZeros(start, size, dst, src, e) =>
-                readRegMem(src).bind(λ x => writeGpr(size.size(), dst, Bits::ofNat(size.size().bits(), Half::zeros(x, start))).bind(λ _ => effect(u.flags, FlagChange::leaving(λ (f: Flags) => f with { cf = beq(x.toNat(), 0), zf = beq(Half::zeros(x, start), 0) }, [Flag::pf, Flag::af, Flag::sf, Flag::of], Half::pick(ChipResult::tzcnt, ChipResult::lzcnt, start), _, [x]), e))),
+                readRegMem(src).bind(λ x => writeGpr(size.size(), dst, Bits::ofNat(size.size().bits(), Half::zeros(x, start))).bind(λ _ => effect(u.flags, FlagChange::leaving(λ (f: Flags) => f with { cf = beq(x.to_nat(), 0), zf = beq(Half::zeros(x, start), 0) }, [Flag::pf, Flag::af, Flag::sf, Flag::of], Half::pick(ChipResult::tzcnt, ChipResult::lzcnt, start), _, [x]), e))),
             popcnt(size, dst, src, e) =>
-                readRegMem(src).bind(λ x => writeGpr(size.size(), dst, Bits::ofNat(size.size().bits(), x.onePositions().length())).bind(λ _ => effect(u.flags, FlagChange::exact(Flags::only(Flag::zf, beq(x.toNat(), 0))), e))),
+                readRegMem(src).bind(λ x => writeGpr(size.size(), dst, Bits::ofNat(size.size().bits(), x.onePositions().length())).bind(λ _ => effect(u.flags, FlagChange::exact(Flags::only(Flag::zf, beq(x.to_nat(), 0))), e))),
             setcc(cond, dst) => flags.bind(λ f => writeRegMem(dst, Bits::ofBool(8, Cond::holds(f, cond)))),
             _ => described(u, i.recipe()),
         }
@@ -739,7 +739,7 @@ namespace Act {
     fn times(t: Times, rcx: Bits(64)) → ℕ {
         match t {
             once => 1,
-            counted => rcx.toNat(),
+            counted => rcx.to_nat(),
         }
     }
 
@@ -762,7 +762,7 @@ namespace Act {
     fn tiled(sz: Size, x: Bits(sz.bits()), d: Linear) → Byte {
         match sz generalizing (x) {
             b8 => x,
-            _ => x.lane(8, d.toNat() % sz.bytes()),
+            _ => x.lane(8, d.to_nat() % sz.bytes()),
         }
     }
 
@@ -772,7 +772,7 @@ namespace Act {
         λ v => {
             let g := v.gpr;
             let n := span(sz, times(t, g.rcx));
-            Outcome(value = (), view = v with { gpr = g with { rcx = timesLeft(t, g.rcx), rsi = g.rsi + bv(n, 64), rdi = g.rdi + bv(n, 64) }, mem = v.mem.spread(g.rdi, n, λ d => v.mem(g.rsi + d)) }, needs = [Need::holds(! v.flags.df), Need::writes(g.rdi, n), Need::reads(g.rsi, n), Need::holds(ble(n, (g.rdi - g.rsi).toNat()) && ble(n, (g.rsi - g.rdi).toNat()))])
+            Outcome(value = (), view = v with { gpr = g with { rcx = timesLeft(t, g.rcx), rsi = g.rsi + bv(n, 64), rdi = g.rdi + bv(n, 64) }, mem = v.mem.spread(g.rdi, n, λ d => v.mem(g.rsi + d)) }, needs = [Need::holds(! v.flags.df), Need::writes(g.rdi, n), Need::reads(g.rsi, n), Need::holds(ble(n, (g.rdi - g.rsi).to_nat()) && ble(n, (g.rsi - g.rdi).to_nat()))])
         }
     }
 

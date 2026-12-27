@@ -4,11 +4,11 @@ import std::num;
 import std::word;
 
 namespace Native {
-    theorem less_wraps(a, b: u64, h: a.toNat() < b.toNat()): (a - b).toNat() + b.toNat() = 2 ^ 64 + a.toNat() {
+    theorem less_wraps(a, b: u64, h: a.to_nat() < b.to_nat()): (a - b).to_nat() + b.to_nat() = 2 ^ 64 + a.to_nat() {
         by omega
     }
 
-    theorem more_stays(a, b: u64, h: b.toNat() <= a.toNat()): (a - b).toNat() + b.toNat() = a.toNat() { by omega }
+    theorem more_stays(a, b: u64, h: b.to_nat() <= a.to_nat()): (a - b).to_nat() + b.to_nat() = a.to_nat() { by omega }
 
     // How far item `i` is from the part that starts at `at_`, if it stands before it or behind it.
     theorem far_before(
@@ -17,10 +17,10 @@ namespace Native {
         fits: at_ + most <= all,
         here: i < all,
         before: i < at_,
-    ): most <= ((BitVec::ofNat(i): u64) - BitVec::ofNat(at_)).toNat() {
-        have a: (BitVec::ofNat(i): u64).toNat() = i := BitVec::toNat_ofNat(64, i, by omega);
-        have b: (BitVec::ofNat(at_): u64).toNat() = at_ := BitVec::toNat_ofNat(64, at_, by omega);
-        have far := less_wraps(BitVec::ofNat(i), BitVec::ofNat(at_), by omega);
+    ): most <= ((BitVec::of_nat(i): u64) - BitVec::of_nat(at_)).to_nat() {
+        have a: (BitVec::of_nat(i): u64).to_nat() = i := BitVec::to_nat_of_nat(64, i, by omega);
+        have b: (BitVec::of_nat(at_): u64).to_nat() = at_ := BitVec::to_nat_of_nat(64, at_, by omega);
+        have far := less_wraps(BitVec::of_nat(i), BitVec::of_nat(at_), by omega);
         by omega
     }
 
@@ -29,10 +29,10 @@ namespace Native {
         small: all < 2 ^ 64,
         here: i < all,
         behind: at_ + most <= i,
-    ): most <= ((BitVec::ofNat(i): u64) - BitVec::ofNat(at_)).toNat() {
-        have a: (BitVec::ofNat(i): u64).toNat() = i := BitVec::toNat_ofNat(64, i, by omega);
-        have b: (BitVec::ofNat(at_): u64).toNat() = at_ := BitVec::toNat_ofNat(64, at_, by omega);
-        have far := more_stays(BitVec::ofNat(i), BitVec::ofNat(at_), by omega);
+    ): most <= ((BitVec::of_nat(i): u64) - BitVec::of_nat(at_)).to_nat() {
+        have a: (BitVec::of_nat(i): u64).to_nat() = i := BitVec::to_nat_of_nat(64, i, by omega);
+        have b: (BitVec::of_nat(at_): u64).to_nat() = at_ := BitVec::to_nat_of_nat(64, at_, by omega);
+        have far := more_stays(BitVec::of_nat(i), BitVec::of_nat(at_), by omega);
         by omega
     }
 }

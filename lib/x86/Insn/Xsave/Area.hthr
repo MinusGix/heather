@@ -82,7 +82,7 @@ namespace Area {
     // Any of the first `size` bytes may be checked, whether or not it is used. None must be.
     fn touchRun(a: Address, kind: AccessKind, size: ℕ) → Sem(Unit) {
         <- Sem::when(! Regs::in64BitMode((<- Sem::regs)), ReadWrite::linearPart(a, 0, size, kind).void().maybe());
-        let before := (<- ReadWrite::linearStart(a)).toNat() % Address::pageBytes;
+        let before := (<- ReadWrite::linearStart(a)).to_nat() % Address::pageBytes;
         let pages := List::range((((before + size) - 1) / Address::pageBytes) + 1);
         Sem::parAll(List::map(pages, λ p => touchPage(a, kind, (p * Address::pageBytes) - before, min(size, ((p + 1) * Address::pageBytes) - before) - 1).maybe())).void()
     }

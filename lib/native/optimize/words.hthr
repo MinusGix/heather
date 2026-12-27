@@ -66,7 +66,7 @@ namespace Native::Optimize::Report {
                 let ten := pow(10, k);
                 match n / ten {
                     0 => ih,
-                    _ + 1 => [BitVec::ofNat(48 + (n / ten) % 10), ..ih],
+                    _ + 1 => [BitVec::of_nat(48 + (n / ten) % 10), ..ih],
                 }
             },
         }
@@ -186,7 +186,7 @@ namespace Native::Optimize::Report {
     // The operation on these, as one would write it.
     fn op_shown(o: Op, xs: List<Text>) → Text {
         match o {
-            word(_, v) => number_shown(v.toNat()),
+            word(_, v) => number_shown(v.to_nat()),
             flag(b) => bit_shown(b),
             data(_, _) => b"a table",
             arith(k, _) => between(arith_sign(k), xs),
@@ -238,7 +238,7 @@ namespace Native::Optimize::Report {
 
     fn constant_shown(t: Ty) → Option<Val(t)> → Option<Text> {
         match t {
-            word(_) => λ v => v.map(λ v => number_shown(v.toNat())),
+            word(_) => λ v => v.map(λ v => number_shown(v.to_nat())),
             bit => λ v => v.map(bit_shown),
             owning(_) => λ _ => None,
             buffer(_) => λ _ => None,

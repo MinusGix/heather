@@ -1732,7 +1732,8 @@ theorem GridCell::next_H(
     let R := OfNat(GridCell::H(Succ(k), b));
     let v := Eft::mag(F, g);
     let h := Finite::half_grid(F, g);
-    let a := half_grid_of_nonneg(F, g, ile_trans(OfNat(0), L, h, zero_le_ofNat(GridCell::H(k, b)), ile_of_lt(L, h, l)));
+    let a :=
+        half_grid_of_nonneg(F, g, ile_trans(OfNat(0), L, h, zero_le_of_nat(GridCell::H(k, b)), ile_of_lt(L, h, l)));
     let t := lt_respects(L, L, h, v, Refl(), a, l);
     let ge := le_of_not_lt(g.bexp, b, λ (p: g.bexp < b) => lt_asymm(L, v, t, Eft::mag_lt(F, g, d, p)));
     let j := mul(g.mag, pow(2, sub(g.bexp, b)));
@@ -1773,7 +1774,7 @@ theorem GridCell::end_lt(F: Format, b, n: ℕ): Rat::Lt(GridCell::end(F, b, n), 
 }
 
 theorem GridCell::end_nn(F: Format, b, n: ℕ): NonNeg(GridCell::end(F, b, n)) {
-    le_of_same_of_le(rzero(), fgrid(F, OfNat(0)), GridCell::end(F, b, n), same_sym(fgrid(F, OfNat(0)), rzero(), fgrid_zero(F)), fgrid_le(F, OfNat(0), OfNat(mul(n, pow(2, b))), zero_le_ofNat(mul(n, pow(2, b)))))
+    le_of_same_of_le(rzero(), fgrid(F, OfNat(0)), GridCell::end(F, b, n), same_sym(fgrid(F, OfNat(0)), rzero(), fgrid_zero(F)), fgrid_le(F, OfNat(0), OfNat(mul(n, pow(2, b))), zero_le_of_nat(mul(n, pow(2, b)))))
 }
 
 theorem GridCell::sum(F: Format, b, j, k: ℕ):

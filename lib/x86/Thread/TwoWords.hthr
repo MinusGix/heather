@@ -38,12 +38,12 @@ namespace TwoWords {
     theorem read(m: Bytewise, la: Linear):
         joined(m.word(64, 8, la), m.word(64, 8, la + bv(8, 64))) = m.word(128, 16, la)
     {
-        BitVec::ofNat_toNat(_).symm.trans(Bytewise::word_halves(m, 64, 128, 8, 16, la, la + bv(8, 64), Refl(), Refl(), Refl(), Refl(), Refl()))
+        BitVec::of_nat_to_nat(_).symm.trans(Bytewise::word_halves(m, 64, 128, 8, 16, la, la + bv(8, 64), Refl(), Refl(), Refl(), Refl(), Refl()))
     }
 
     theorem next(a, la: Linear): a - (la + bv(8, 64)) = (a - la) - bv(8, 64) { by bv_decide }
 
-    theorem near(d: Bits(64), h: blt(d.toNat(), 8)): blt(Bits::toNat(d - bv(8, 64)), 8) = false { by bv_decide }
+    theorem near(d: Bits(64), h: blt(d.to_nat(), 8)): blt(Bits::toNat(d - bv(8, 64)), 8) = false { by bv_decide }
 
     theorem if_yes<A>({ b: Bool }, { x, y: A }, h: b = true): (if b { x } else { y }) = x {
         cong_fn(λ b => if b { x } else { y }, h)
@@ -68,10 +68,10 @@ namespace TwoWords {
         m.write(16, la, x)(a) = m.write(8, la, lower(x)).write(8, la + bv(8, 64), upper(x))(a)
     {
         let d := a - la;
-        let D := d.toNat();
+        let D := d.to_nat();
         let old := m.write(8, la, lower(x))(a);
         // The last eight bytes, by how far they are from `la`.
-        let last := λ (d: Bits(64)) => if blt(d.toNat(), 8) { upper(x).lane(8, d.toNat()) } else { old };
+        let last := λ (d: Bits(64)) => if blt(d.to_nat(), 8) { upper(x).lane(8, d.to_nat()) } else { old };
         have to: last(a - (la + bv(8, 64))) = last(d - bv(8, 64)) := cong_fn(last, next(a, la));
         match lt_or_ge(D, 8) {
             Inl(early) => {

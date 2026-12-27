@@ -30,7 +30,7 @@ theorem Series::drop_sum(s: Series, j, n: ℕ): Rat::Same(radd(s.sum(j), s.drop(
 
 theorem Exp::term_nonneg(a: Rat, h: NonNeg(a), n: ℕ): NonNeg(exp_series(a).term(n)) {
     match n {
-        0 => ofNat_nonneg(1),
+        0 => of_nat_nonneg(1),
         i + 1 with (ih) =>
             rmul_nonneg(exp_series(a).term(i), exp_ratio(a, i), ih, rmul_nonneg(a, inv_succ(i), h, rle_of_lt(rzero(), inv_succ(i), inv_succ_pos(i)))),
     }

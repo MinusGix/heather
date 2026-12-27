@@ -17,7 +17,7 @@ namespace Elf {
     fn number_bytes(width: ℕ) → ℕ → List<u8> {
         match width {
             0 => λ _ => [],
-            _ + 1 with (upper) => λ n => [BitVec::ofNat(mod(n, 256)), ..upper(div(n, 256))],
+            _ + 1 with (upper) => λ n => [BitVec::of_nat(mod(n, 256)), ..upper(div(n, 256))],
         }
     }
 
@@ -36,8 +36,8 @@ namespace Elf {
         map_eq(λ (b: Bool) => bind(check(b), next), _, _, h)
     }
 
-    theorem low_byte(n: ℕ): mul(div(n, 256), 256) + BitVec::ofNat(mod(n, 256), n := 8).toNat() = n {
-        by rw(BitVec::toNat_ofNat(8, mod(n, 256), mod_lt(n, 256, le_of_leb(1, 256, Refl()))), div_mul_add_mod(n, 256))
+    theorem low_byte(n: ℕ): mul(div(n, 256), 256) + BitVec::of_nat(mod(n, 256), n := 8).to_nat() = n {
+        by rw(BitVec::to_nat_of_nat(8, mod(n, 256), mod_lt(n, 256, le_of_leb(1, 256, Refl()))), div_mul_add_mod(n, 256))
     }
 
     theorem number_read(width: ℕ):
@@ -369,7 +369,7 @@ namespace Elf {
     fn plain_name(name: List<u8>) → Bool {
         match name {
             [] => true,
-            [b, .._] with (rest) => ! same(b.toNat(), 0) && rest,
+            [b, .._] with (rest) => ! same(b.to_nat(), 0) && rest,
         }
     }
 
@@ -377,7 +377,7 @@ namespace Elf {
 
     theorem name_goes_on(
         b: u8, rest, name: List<u8>,
-        h: same(b.toNat(), 0) = false,
+        h: same(b.to_nat(), 0) = false,
         g: read_name(rest) = Some(name),
     ): read_name([b, ..rest]) = Some([b, ..name]) {
         by ground(h, g, read_name, bind)

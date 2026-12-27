@@ -34,17 +34,17 @@ fn some(b: Bool) → Option<u8> { Bool::select(b, Some(7), None) }
 
 fn listed(x: u8) → List<u8> { Cons(1, Cons(2, [x, 3])) }
 
-fn both(x: u8) → Pair<u8, Nat> { (3, 3) }
+fn both(x: u8) → u8 × Nat { (3, 3) }
 
 // `omega` knows how words count.
-theorem next(i, n: u64, h: i < n): (i + 1).toNat() == i.toNat() + 1 { by omega }
+theorem next(i, n: u64, h: i < n): (i + 1).to_nat() == i.to_nat() + 1 { by omega }
 
 theorem middle(lo, hi: u64, h: lo < hi): lo + (hi - lo) / 2 < hi { by omega }
 
 theorem nibble(x: u8): x & 15 < 16 { by omega }
 
 // Loops. Each one finds by itself that it ends and that its places are there.
-fn memchr(xs: List<u8>, c: u8, n: u64, fits: n.toNat() <= xs.len()) → u64 {
+fn memchr(xs: List<u8>, c: u8, n: u64, fits: n.to_nat() <= xs.len()) → u64 {
     let mut i = 0;
     while i < n && xs[i] != c {
         i := i + 1;
@@ -91,7 +91,7 @@ fn around(from, n: u8) → u8 {
 
 theorem around_is: around(250, 4) == 10 { Refl() }
 
-fn places(xs: List<u8>, n: u64, fits: n.toNat() <= xs.len()) → u64 {
+fn places(xs: List<u8>, n: u64, fits: n.to_nat() <= xs.len()) → u64 {
     let mut t = 0;
     for i in n {
         if xs[i] == 1 {
@@ -104,8 +104,8 @@ fn places(xs: List<u8>, n: u64, fits: n.toNat() <= xs.len()) → u64 {
 theorem places_are: places([1, 0, 1, 1], 3, by omega) == 2 { Refl() }
 
 // What a `have` proved is known after it.
-fn told(xs: List<u8>, i: u64, long: (n: u64) → n < 9 → n.toNat() < xs.len(), h: i < 9) → u8 {
-    have there: i.toNat() < xs.len() := long(i, h);
+fn told(xs: List<u8>, i: u64, long: (n: u64) → n < 9 → n.to_nat() < xs.len(), h: i < 9) → u8 {
+    have there: i.to_nat() < xs.len() := long(i, h);
     xs[i]
 }
 
@@ -121,7 +121,7 @@ fn swapped(xs: List<u8>, h: 2 <= xs.len()) → List<u8> {
 
 theorem swapped_is: swapped([1, 2, 3], by omega) == [2, 1, 3] { Refl() }
 
-fn copy(n: u64, from: Buffer(u8, n.toNat()), to: Buffer(u8, n.toNat())) → Buffer(u8, n.toNat()) {
+fn copy(n: u64, from: Buffer(u8, n.to_nat()), to: Buffer(u8, n.to_nat())) → Buffer(u8, n.to_nat()) {
     let mut out = to;
     for i in n {
         out[i] := from[i];
@@ -166,7 +166,7 @@ theorem squared_number(x: Nat): squared(x) == x * x { Refl() }
 
 // Binary search. The test says `hi <= n` in each round, since nothing else
 // keeps it for `omega`.
-fn lower_bound(xs: List<u32>, c: u32, n: u64, fits: n.toNat() <= xs.len()) → u64 {
+fn lower_bound(xs: List<u32>, c: u32, n: u64, fits: n.to_nat() <= xs.len()) → u64 {
     let mut lo = 0;
     let mut hi = n;
     while lo < hi && hi <= n {
@@ -234,8 +234,8 @@ namespace Kinds {
 
     theorem within(n: ℕ, h: n < 2 ^ 64): Fits<u64>(n) { h }
 
-    theorem kept(n: ℕ, h: Fits<u64>(n)): let x: u64 := BitVec::ofNat(n);
-    x.toNat() = n
+    theorem kept(n: ℕ, h: Fits<u64>(n)): let x: u64 := BitVec::of_nat(n);
+        x.to_nat() = n
     {
         by omega
     }
@@ -249,16 +249,16 @@ namespace Kinds {
     theorem always(n: ℕ): Fits<ℕ>(n) { () }
 
     // The same for every kind.
-    theorem itself<N: Natural>(x: N): Fits<N>(x.toNat()) { N.fits_itself(x) }
+    theorem itself<N: Natural>(x: N): Fits<N>(x.to_nat()) { N.fits_itself(x) }
 
     theorem less_fits<N: Natural>(m, n: ℕ, h: Fits<N>(n), le: m <= n): Fits<N>(m) { N.fits_less(h, le) }
 
-    theorem whole<N: Natural>(n: ℕ, h: Fits<N>(n)): N.of(n).toNat() = n { N.whole(h) }
+    theorem whole<N: Natural>(n: ℕ, h: Fits<N>(n)): N.of(n).to_nat() = n { N.whole(h) }
 
     theorem sum<N: Natural>(
         x, y, top: N,
-        h: x.toNat() + y.toNat() <= top.toNat(),
-    ): (x + y).toNat() = x.toNat() + y.toNat() {
+        h: x.to_nat() + y.to_nat() <= top.to_nat(),
+    ): (x + y).to_nat() = x.to_nat() + y.to_nat() {
         by omega
     }
 
@@ -267,7 +267,7 @@ namespace Kinds {
 
     theorem between<N: Natural>(x, y: N, h: x < y): x + (y - x) / 2 < y { by omega }
 
-    theorem twice<N: Natural>(x: N, h: x < 100): (2 * x).toNat() = 2 * x.toNat() { by omega }
+    theorem twice<N: Natural>(x: N, h: x < 100): (2 * x).to_nat() = 2 * x.to_nat() { by omega }
 
     theorem digit<N: Natural>(x: N): x % 10 < 10 { by omega }
 
@@ -280,8 +280,8 @@ namespace Kinds {
 }
 
 // `(e: T)` is `e`, in what is to prove and in what is known.
-theorem typed_place(x, y: u64, h: x < y): ((y - x): u64).toNat() <= y.toNat() { by omega }
+theorem typed_place(x, y: u64, h: x < y): ((y - x): u64).to_nat() <= y.to_nat() { by omega }
 
-theorem typed_word(n: ℕ, h: n < 100): (BitVec::ofNat(n): u64).toNat() = n { by omega }
+theorem typed_word(n: ℕ, h: n < 100): (BitVec::of_nat(n): u64).to_nat() = n { by omega }
 
 theorem typed_fact(f: ℕ → ℕ, a, k: ℕ, h: f((a: ℕ)) = k): (f(a): ℕ) = k { by omega }

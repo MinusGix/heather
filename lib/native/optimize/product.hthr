@@ -39,7 +39,7 @@ namespace Native::Optimize {
             _ => Unit,
         };
         let Is: (t: Ty) → About(t) → Val(t) → Sort := λ t => match t {
-            word(_) => λ k x => Agrees(k, parity_of(x.toNat())),
+            word(_) => λ k x => Agrees(k, parity_of(x.to_nat())),
             _ => λ _ _ => Unit,
         };
         let unknown: (t: Ty) → About(t) := λ t => match t {
@@ -51,7 +51,7 @@ namespace Native::Optimize {
             _ => λ _ _ => (),
         };
         let exactly: (t: Ty) → Val(t) → About(t) := λ t => match t {
-            word(_) => λ x => Some(parity_of(x.toNat())),
+            word(_) => λ x => Some(parity_of(x.to_nat())),
             _ => λ _ => (),
         };
         Property {
@@ -64,7 +64,7 @@ namespace Native::Optimize {
             },
             both: both,
             both_right: λ t => match t {
-                word(_) => λ a b x i j => first_some_right(a, b, parity_of(x.toNat()), i, j),
+                word(_) => λ a b x i j => first_some_right(a, b, parity_of(x.to_nat()), i, j),
                 _ => λ _ _ _ _ _ => (),
             },
             only: λ _ _ => None,
@@ -196,8 +196,8 @@ namespace Native::Optimize {
         }
     }
 
-    theorem parity_of_bcons(k: ℕ, b: Bool, t: BitVec(k)): parity_of(BCons(k, b, t).toNat()) = b {
-        BitVec::odd_bit_cons(t.toNat(), b)
+    theorem parity_of_bcons(k: ℕ, b: Bool, t: BitVec(k)): parity_of(BCons(k, b, t).to_nat()) = b {
+        BitVec::odd_bit_cons(t.to_nat(), b)
     }
 
     theorem sum_bit_false(a, b: Bool): BitVec::sum_bit(a, b, false) = a.xor(b) {
@@ -237,7 +237,7 @@ namespace Native::Optimize {
     }
 
     theorem parity_of_arith_bcons(k: Arith, m: ℕ, a, b: Bool, tx, ty: BitVec(m)):
-        parity_of(arith_of(k, BCons(m, a, tx), BCons(m, b, ty)).toNat()) = match k {
+        parity_of(arith_of(k, BCons(m, a, tx), BCons(m, b, ty)).to_nat()) = match k {
             plus => a.xor(b),
             minus => a.xor(b),
             times => a && b,
@@ -256,8 +256,8 @@ namespace Native::Optimize {
                 Refl()
             },
             times => {
-                rw(arith_of, BitVec::mul, BitVec::ofNat, parity_of_bcons);
-                parity_mul_nat(BCons(m, a, tx).toNat(), BCons(m, b, ty).toNat()).trans(
+                rw(arith_of, BitVec::mul, BitVec::of_nat, parity_of_bcons);
+                parity_mul_nat(BCons(m, a, tx).to_nat(), BCons(m, b, ty).to_nat()).trans(
                     cong_args(Bool::and, parity_of_bcons(m, a, tx), parity_of_bcons(m, b, ty)),
                 )
             },
@@ -268,31 +268,31 @@ namespace Native::Optimize {
     }
 
     theorem parity_of_arith_succ(k: Arith, m: ℕ, x, y: BitVec(Succ(m))):
-        parity_of(arith_of(k, x, y).toNat()) = match k {
-            plus => parity_of(x.toNat()).xor(parity_of(y.toNat())),
-            minus => parity_of(x.toNat()).xor(parity_of(y.toNat())),
-            times => parity_of(x.toNat()) && parity_of(y.toNat()),
-            both => parity_of(x.toNat()) && parity_of(y.toNat()),
-            either => parity_of(x.toNat()) || parity_of(y.toNat()),
-            differ => parity_of(x.toNat()).xor(parity_of(y.toNat())),
+        parity_of(arith_of(k, x, y).to_nat()) = match k {
+            plus => parity_of(x.to_nat()).xor(parity_of(y.to_nat())),
+            minus => parity_of(x.to_nat()).xor(parity_of(y.to_nat())),
+            times => parity_of(x.to_nat()) && parity_of(y.to_nat()),
+            both => parity_of(x.to_nat()) && parity_of(y.to_nat()),
+            either => parity_of(x.to_nat()) || parity_of(y.to_nat()),
+            differ => parity_of(x.to_nat()).xor(parity_of(y.to_nat())),
         }
     {
-        have hx: x = BitVec::ofNat(x.toNat(), n := Succ(m)) := BitVec::ofNat_toNat(x).symm;
-        have hy: y = BitVec::ofNat(y.toNat(), n := Succ(m)) := BitVec::ofNat_toNat(y).symm;
-        cong_fn(λ (p: BitVec(Succ(m)) × BitVec(Succ(m))) => parity_of(arith_of(k, p.fst, p.snd).toNat()), both_same(hx, hy)).trans(
-            parity_of_arith_bcons(k, m, parity_of(x.toNat()), parity_of(y.toNat()), BitVec::ofNat(BitVec::high_bits(x.toNat()), n := m), BitVec::ofNat(BitVec::high_bits(y.toNat()), n := m)),
+        have hx: x = BitVec::of_nat(x.to_nat(), n := Succ(m)) := BitVec::of_nat_to_nat(x).symm;
+        have hy: y = BitVec::of_nat(y.to_nat(), n := Succ(m)) := BitVec::of_nat_to_nat(y).symm;
+        cong_fn(λ (p: BitVec(Succ(m)) × BitVec(Succ(m))) => parity_of(arith_of(k, p.fst, p.snd).to_nat()), both_same(hx, hy)).trans(
+            parity_of_arith_bcons(k, m, parity_of(x.to_nat()), parity_of(y.to_nat()), BitVec::of_nat(BitVec::high_bits(x.to_nat()), n := m), BitVec::of_nat(BitVec::high_bits(y.to_nat()), n := m)),
         )
     }
 
     theorem parity_of_arith_width(k: Arith, w: Width):
         (x, y: BitVec(bits(w)))
-        → parity_of(arith_of(k, x, y).toNat()) = match k {
-            plus => parity_of(x.toNat()).xor(parity_of(y.toNat())),
-            minus => parity_of(x.toNat()).xor(parity_of(y.toNat())),
-            times => parity_of(x.toNat()) && parity_of(y.toNat()),
-            both => parity_of(x.toNat()) && parity_of(y.toNat()),
-            either => parity_of(x.toNat()) || parity_of(y.toNat()),
-            differ => parity_of(x.toNat()).xor(parity_of(y.toNat())),
+        → parity_of(arith_of(k, x, y).to_nat()) = match k {
+            plus => parity_of(x.to_nat()).xor(parity_of(y.to_nat())),
+            minus => parity_of(x.to_nat()).xor(parity_of(y.to_nat())),
+            times => parity_of(x.to_nat()) && parity_of(y.to_nat()),
+            both => parity_of(x.to_nat()) && parity_of(y.to_nat()),
+            either => parity_of(x.to_nat()) || parity_of(y.to_nat()),
+            differ => parity_of(x.to_nat()).xor(parity_of(y.to_nat())),
         }
     {
         match w {
@@ -305,9 +305,9 @@ namespace Native::Optimize {
 
     theorem parity_arith_width(
         k: Arith, w: Width, a, b: Option<Bool>, x, y: BitVec(bits(w)),
-        i: Agrees(a, parity_of(x.toNat())),
-        j: Agrees(b, parity_of(y.toNat())),
-    ): Agrees(parity_arith(k, a, b), parity_of(arith_of(k, x, y).toNat())) {
+        i: Agrees(a, parity_of(x.to_nat())),
+        j: Agrees(b, parity_of(y.to_nat())),
+    ): Agrees(parity_arith(k, a, b), parity_of(arith_of(k, x, y).to_nat())) {
         rw(parity_of_arith_width(k, w, x, y));
         match k {
             plus => parity_xor_right(a, b, _, _, i, j),
@@ -321,7 +321,7 @@ namespace Native::Optimize {
 
     fn parity_derived(o: Op) → Each(parity_property(), takes(o)) → parity_property().About(gives(o)) {
         match o {
-            word(_, v) => λ _ => Some(parity_of(v.toNat())),
+            word(_, v) => λ _ => Some(parity_of(v.to_nat())),
             arith(k, _) => λ a => parity_arith(k, a.fst, a.snd.fst),
             _ => λ _ => parity_property().unknown(gives(o)),
         }
@@ -473,7 +473,7 @@ namespace Native::Optimize {
             },
             right: λ t => match t {
                 word(_) => λ ab x i =>
-                    (tighten_range_right(ab.fst, ab.snd, x.toNat(), i.fst, i.snd), refine_parity_right(ab.fst, ab.snd, x.toNat(), i.fst, i.snd)),
+                    (tighten_range_right(ab.fst, ab.snd, x.to_nat(), i.fst, i.snd), refine_parity_right(ab.fst, ab.snd, x.to_nat(), i.fst, i.snd)),
                 _ => λ _ _ i => i,
             },
         }
@@ -526,7 +526,7 @@ namespace Native::Optimize {
 
     // `Property::pair` extracts constants from `p1` when present, falling back to `p2`.
     theorem product_only_checks:
-        facts_product().only(Ty::word(Width::w64), (Range::just(42), ((), ()))) = Some(BitVec::ofNat(42))
+        facts_product().only(Ty::word(Width::w64), (Range::just(42), ((), ()))) = Some(BitVec::of_nat(42))
             ∧ facts_product().only(Ty::bit, ((), (Some(true), ()))) = Some(true)
     {
         ⟨Refl(), Refl()⟩
@@ -537,7 +537,7 @@ namespace Native::Optimize {
     theorem reduced_product_discovers_constant:
         facts().only(Ty::word(Width::w64), Range::mk(2, 3)) = None
             ∧ parity_property().only(Ty::word(Width::w64), Some(true)) = None
-            ∧ facts_with_parity().only(Ty::word(Width::w64), (Range::mk(2, 3), Some(true))) = Some(BitVec::ofNat(3))
+            ∧ facts_with_parity().only(Ty::word(Width::w64), (Range::mk(2, 3), Some(true))) = Some(BitVec::of_nat(3))
     {
         ⟨Refl(), Refl(), Refl()⟩
     }
@@ -560,11 +560,11 @@ namespace Native::Optimize {
         let prod3: Place(s3, t) := older(prod2);
         let res4: Place(s4, t) := newest;
         Code::set(
-            [[t]], s0, Op::word(w, BitVec::ofNat(2)), (),
+            [[t]], s0, Op::word(w, BitVec::of_nat(2)), (),
             Code::set(
                 [[t]], s1, Op::arith(Arith::times, w), (two1, (x1, ())),
                 Code::set(
-                    [[t]], s2, Op::word(w, BitVec::ofNat(1)), (),
+                    [[t]], s2, Op::word(w, BitVec::of_nat(1)), (),
                     Code::set(
                         [[t]], s3, Op::arith(Arith::both, w), (prod3, (one3, ())),
                         Code::jump([[t]], s4, [t], In::here([], [t]), (res4, ())),
@@ -581,7 +581,7 @@ namespace Native::Optimize {
         let s0 := Table::of_list([t]);
         let s1 := s0.push(t);
         let z1: Place(s1, t) := newest;
-        Code::set([[t]], s0, Op::word(w, BitVec::ofNat(0)), (), Code::jump([[t]], s1, [t], In::here([], [t]), (z1, ())))
+        Code::set([[t]], s0, Op::word(w, BitVec::of_nat(0)), (), Code::jump([[t]], s1, [t], In::here([], [t]), (z1, ())))
     }
 
     // Running `improved` with `facts_with_parity()` and ZERO rewrite rules folds `(2 * x) & 1` to `0`!

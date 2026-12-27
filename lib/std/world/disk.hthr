@@ -30,8 +30,8 @@ struct LinuxDisk {
 }
 
 namespace LinuxDisk {
-    theorem whole_page(page: Text): (0: u64).toNat() + (BitVec::ofNat(page.len()): u64).toNat() <= page.len() {
-        have most := BitVec::toNat_ofNat_le(64, page.len());
+    theorem whole_page(page: Text): (0: u64).to_nat() + (BitVec::of_nat(page.len()): u64).to_nat() <= page.len() {
+        have most := BitVec::to_nat_of_nat_le(64, page.len());
         by omega
     }
 
@@ -55,11 +55,11 @@ namespace LinuxDisk {
         self: &mut LinuxDisk,
         number, at, most: u64,
         page: &mut Text,
-        fits: at.toNat() + most.toNat() <= page.len(),
+        fits: at.to_nat() + most.to_nat() <= page.len(),
     ) → u64 {
-        if 3 <= number.toNat() {
-            let answer := self.thing.ask(Linux::Request::read(number, most.toNat()));
-            page := Linux::in_part(page, at.toNat(), most.toNat(), answer.bytes);
+        if 3 <= number.to_nat() {
+            let answer := self.thing.ask(Linux::Request::read(number, most.to_nat()));
+            page := Linux::in_part(page, at.to_nat(), most.to_nat(), answer.bytes);
             answer.word
         } else {
             wrong
@@ -68,11 +68,11 @@ namespace LinuxDisk {
 
     // As much as the whole page can hold.
     fn read(self: &mut LinuxDisk, number: u64, page: &mut Text) → u64 {
-        self.read_into(number, 0, BitVec::ofNat(page.len()), &mut page, whole_page(page))
+        self.read_into(number, 0, BitVec::of_nat(page.len()), &mut page, whole_page(page))
     }
 
     fn close(self: &mut LinuxDisk, number: u64) → u64 {
-        if 3 <= number.toNat() {
+        if 3 <= number.to_nat() {
             let answer := self.thing.ask(Linux::Request::close(number));
             answer.word
         } else {
@@ -205,7 +205,7 @@ namespace OpenedFile {
     // The answers end. If there is none left, that is the end of the file.
     theorem less(file: OpenedFile): Received::Less(left, file, receive(file)) {
         rw(receive, LinuxDisk::read, LinuxDisk::read_into);
-        match leb(3, file.number.toNat()) {
+        match leb(3, file.number.to_nat()) {
             false => (),
             true => match file {
                 OpenedFile::mk(LinuxDisk::mk(Thing::mk(answers, asked)), number, page) => match answers {
@@ -213,11 +213,11 @@ namespace OpenedFile {
                     [a, ..rest] => {
                         let from :=
                             OpenedFile { raw: LinuxDisk { thing: Thing { answers: [a, ..rest], asked: asked } }, number: number, page: page };
-                        let most: u64 := BitVec::ofNat(page.len());
+                        let most: u64 := BitVec::of_nat(page.len());
                         let after := OpenedFile {
-                            raw: LinuxDisk { thing: Thing { answers: rest, asked: asked ++ [Linux::Request::read(number, most.toNat())] } },
+                            raw: LinuxDisk { thing: Thing { answers: rest, asked: asked ++ [Linux::Request::read(number, most.to_nat())] } },
                             number: number,
-                            page: Linux::in_part(page, (0: u64).toNat(), most.toNat(), a.bytes),
+                            page: Linux::in_part(page, (0: u64).to_nat(), most.to_nat(), a.bytes),
                         };
                         have any: ∀ answer: Answer<Text>, Received::Less(left, from, (answer, after)) := λ answer => match answer {
                             Answer::did([]) => (),
@@ -272,7 +272,7 @@ theorem reads_name(page: Text):
                         by ground(any_zero, zero, clean)
                     } else {
                         have clean: any_zero(name) = false := by ground(any_zero, zero, clean);
-                        have other: ¬c.toNat() = 0 := by omega;
+                        have other: ¬c.to_nat() = 0 := by omega;
                         by ground(Linux::before_zero, rest(clean), other)
                     }
                 },

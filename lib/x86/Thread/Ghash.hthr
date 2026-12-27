@@ -97,7 +97,7 @@ namespace Ghash {
     fn reversed(x: Bits(128)) → Bits(128) { Shuffle::shuffleBytes(x, mask) }
 
     theorem reversed_byte(x: Bits(128), i: ℕ, h: i < 16): reversed(x).lane(8, i) = x.lane(8, sub(15, i)) {
-        let from := λ (i: ℕ) => std::num::nat::mod(mask.lane(8, i).toNat(), 16);
+        let from := λ (i: ℕ) => std::num::nat::mod(mask.lane(8, i).to_nat(), 16);
         have clear: ! Shuffle::laneSign(8, mask, i) = true :=
             BigEndian::every_is(16, λ i => Shuffle::laneSign(8, mask, i).not(), Refl(), i, h);
         have index: from(i) = sub(15, i) :=

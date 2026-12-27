@@ -143,7 +143,7 @@ namespace PutsConstant {
 
 namespace Puts {
     theorem is4({ v: VReg }): Puts<_>(Slots::immSlots, Field::is4, v, x86::Encode::Field::Field::is4(v)) {
-        Puts::to(Puts::map(_, Puts::bind(_, imm8, PutsConstant::reach(_, v.toNat(), _, _, by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, PutsRule::seqs, PutsRule::chain, PutsRule::fit, PutsRule::fitReg, PutsRule::fitMem, Slots::seq, Slots::apart, Slots::widens, Slots::wellFormed, Slots::implies, Slots::fieldSlots, Operands::join, DecodeM::regOrMem, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Field::is4, Field::vec, x86::Encode::Field::Field::is4, Bits::toNat, Bits::ofNat, List::contains, List::all, List::any, Option::any, List::filter, Slots::immSlots), by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, PutsRule::seqs, PutsRule::chain, PutsRule::fit, PutsRule::fitReg, PutsRule::fitMem, Slots::seq, Slots::apart, Slots::widens, Slots::wellFormed, Slots::implies, Slots::fieldSlots, Operands::join, DecodeM::regOrMem, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Field::is4, Field::vec, x86::Encode::Field::Field::is4, Bits::toNat, Bits::ofNat, List::contains, List::all, List::any, Option::any, List::filter, Slots::immSlots)), Refl())), Address::zext_self(5, v))
+        Puts::to(Puts::map(_, Puts::bind(_, imm8, PutsConstant::reach(_, v.to_nat(), _, _, by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, PutsRule::seqs, PutsRule::chain, PutsRule::fit, PutsRule::fitReg, PutsRule::fitMem, Slots::seq, Slots::apart, Slots::widens, Slots::wellFormed, Slots::implies, Slots::fieldSlots, Operands::join, DecodeM::regOrMem, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Field::is4, Field::vec, x86::Encode::Field::Field::is4, Bits::toNat, Bits::ofNat, List::contains, List::all, List::any, Option::any, List::filter, Slots::immSlots), by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, PutsRule::seqs, PutsRule::chain, PutsRule::fit, PutsRule::fitReg, PutsRule::fitMem, Slots::seq, Slots::apart, Slots::widens, Slots::wellFormed, Slots::implies, Slots::fieldSlots, Operands::join, DecodeM::regOrMem, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Field::is4, Field::vec, x86::Encode::Field::Field::is4, Bits::toNat, Bits::ofNat, List::contains, List::all, List::any, Option::any, List::filter, Slots::immSlots)), Refl())), Address::zext_self(5, v))
     }
 
     theorem imm6({ v: Bits(6) }):
@@ -375,13 +375,13 @@ namespace Puts {
 
 namespace PutsConstant {
     // By hand.
-    theorem grid_back_number(p: Bits(4), f: ℕ, m: Byte, h: f <= 1, k: BitVec::toNat(m) < 8):
-        BitVec::toNat(Prefixes::byte(16 * p.toNat() + 8 * f) + m) = 16 * BitVec::toNat(p) + (8 * f + BitVec::toNat(m))
+    theorem grid_back_number(p: Bits(4), f: ℕ, m: Byte, h: f <= 1, k: BitVec::to_nat(m) < 8):
+        BitVec::to_nat(Prefixes::byte(16 * p.to_nat() + 8 * f) + m) = 16 * BitVec::to_nat(p) + (8 * f + BitVec::to_nat(m))
     {
-        by ground(BitVec::toNat_add_mod(Prefixes::byte(16 * p.toNat() + 8 * f), m), Native::toNat_ofNat, Native::toNat_lt(p), Prefixes::byte, Bits::ofNat, Bits::toNat)
+        by ground(BitVec::to_nat_add_mod(Prefixes::byte(16 * p.to_nat() + 8 * f), m), Native::toNat_ofNat, Native::toNat_lt(p), Prefixes::byte, Bits::ofNat, Bits::toNat)
     }
 
-    theorem grid_back_zero(y: Byte, e: BitVec::toNat(y) = 0): bne(y, bv(0, 8)) = false {
+    theorem grid_back_zero(y: Byte, e: BitVec::to_nat(y) = 0): bne(y, bv(0, 8)) = false {
         Path::carry(λ (z: Byte) => bne(z, bv(0, 8)) = false, Path::back(Native::word_ext(y, bv(0, 8), e)), Refl())
     }
 
@@ -397,56 +397,56 @@ namespace PutsConstant {
 
     theorem grid_back_high(
         b: Byte, p: Bits(4), r: ℕ, s: Bool,
-        e: BitVec::toNat(b) = 16 * BitVec::toNat(p) + r,
+        e: BitVec::to_nat(b) = 16 * BitVec::to_nat(p) + r,
         h: r < 16,
         k: (beq(p, bv(0, 4)) || s) = true,
     ): bne(b >>(if s { 8 } else { 4 }), bv(0, 8)) = false {
         match s {
             true =>
-                grid_back_zero(b >> 8, Path::then(Native::shift_number(b, 8), div_of_lt(BitVec::toNat(b), 256, Native::toNat_lt(b)))),
+                grid_back_zero(b >> 8, Path::then(Native::shift_number(b, 8), div_of_lt(BitVec::to_nat(b), 256, Native::toNat_lt(b)))),
             false => {
-                let z: BitVec::toNat(p) = 0 :=
-                    Path::along(λ (q: Bits(4)) => BitVec::toNat(q), Basics::eq_of_beq(p, bv(0, 4), by ground(k)));
-                grid_back_zero(b >> 4, Path::then(Native::shift_number(b, 4), div_of_lt(BitVec::toNat(b), 16, grid_back_small(_, _, _, e, h, z))))
+                let z: BitVec::to_nat(p) = 0 :=
+                    Path::along(λ (q: Bits(4)) => BitVec::to_nat(q), Basics::eq_of_beq(p, bv(0, 4), by ground(k)));
+                grid_back_zero(b >> 4, Path::then(Native::shift_number(b, 4), div_of_lt(BitVec::to_nat(b), 16, grid_back_small(_, _, _, e, h, z))))
             },
         }
     }
 
     theorem grid_back_places(
         b: Byte, p: Bits(4), r: ℕ, s: Bool,
-        e: BitVec::toNat(b) = 16 * BitVec::toNat(p) + r,
+        e: BitVec::to_nat(b) = 16 * BitVec::to_nat(p) + r,
         h: r < 16,
         k: (beq(p, bv(0, 4)) || s) = true,
     ): (if s { b.slice(4, 4) } else { bv(0, 4) }) = p {
         match s {
             true =>
-                Native::word_ext(b.slice(4, 4), p, Path::then(Native::toNat_ofNat(4, BitVec::toNat(b >> 4)), Path::then(Path::along(λ (q: ℕ) => q % 16, Native::shift_number(b, 4)), grid_back_digit(_, _, r, e, h, Native::toNat_lt(p))))),
+                Native::word_ext(b.slice(4, 4), p, Path::then(Native::toNat_ofNat(4, BitVec::to_nat(b >> 4)), Path::then(Path::along(λ (q: ℕ) => q % 16, Native::shift_number(b, 4)), grid_back_digit(_, _, r, e, h, Native::toNat_lt(p))))),
             false => Path::back(Basics::eq_of_beq(p, bv(0, 4), by ground(k))),
         }
     }
 
     theorem grid_back_bit(
         b: Byte, i, n, r: ℕ,
-        e: BitVec::toNat(b) = 16 * n + r,
+        e: BitVec::to_nat(b) = 16 * n + r,
         k: (r / pow(2, i)) % 2 = ((16 * n + r) / pow(2, i)) % 2,
     ): b.bit(i) = beq((r / pow(2, i)) % 2, 1) {
         Path::then(Native::bit_number(b, i), Path::along(λ (q: ℕ) => beq(q, 1), Path::then(Path::along(λ (q: ℕ) => (q / pow(2, i)) % 2, e), Path::back(k))))
     }
 
-    theorem grid_back_rest(b: Byte, n, r: ℕ, e: BitVec::toNat(b) = 16 * n + r):
-        (b.bit(2) = beq((r / 4) % 2, 1)) × (b.bit(3) = beq((r / 8) % 2, 1)) × (BitVec::toNat(b.slice(0, 2)) = r % 4)
+    theorem grid_back_rest(b: Byte, n, r: ℕ, e: BitVec::to_nat(b) = 16 * n + r):
+        (b.bit(2) = beq((r / 4) % 2, 1)) × (b.bit(3) = beq((r / 8) % 2, 1)) × (BitVec::to_nat(b.slice(0, 2)) = r % 4)
     {
         let t := grid_back_low(_, _, _, e);
         let u := grid_back_low(16 * n + r, n, r, Refl());
         (grid_back_bit(b, 2, n, r, e, u.fst), (grid_back_bit(b, 3, n, r, e, u.snd.fst),
-            Path::then(Native::toNat_ofNat(2, BitVec::toNat(b >> 0)), Path::then(Path::along(λ (q: ℕ) => q % 4, Native::shift_number(b, 0)), t.snd.snd))))
+            Path::then(Native::toNat_ofNat(2, BitVec::to_nat(b >> 0)), Path::then(Path::along(λ (q: ℕ) => q % 4, Native::shift_number(b, 0)), t.snd.snd))))
     }
 
     theorem grid_back_mode(
         b: Byte, m: Option<RoundMode>, c: Bool,
         h: b.bit(2) = c,
         r: ℕ,
-        u: BitVec::toNat(b.slice(0, 2)) = r,
+        u: BitVec::to_nat(b.slice(0, 2)) = r,
         k: (if c { None } else { Some([RoundMode::nearest, RoundMode::down, RoundMode::up].getD(r, RoundMode::towardZero)) }) = m,
     ): Field::modeIn(b) = m {
         Path::carry(λ (c: Bool) => (if c { None } else { Some(RoundMode::ofBits(b.slice(0, 2))) }) = m, Path::back(h),
@@ -465,15 +465,15 @@ namespace PutsConstant {
         g: RoundGrid, scales: Bool,
         k: (beq(g.places, bv(0, 4)) || scales) = true,
         f: ℕ, m: Byte,
-        hf: 8 * f + BitVec::toNat(m) < 16,
+        hf: 8 * f + BitVec::to_nat(m) < 16,
         b: Byte,
-        e: BitVec::toNat(b) = 16 * BitVec::toNat(g.places) + (8 * f + BitVec::toNat(m)),
-        hm: (if beq(((8 * f + BitVec::toNat(m)) / 4) % 2, 1) { None } else { Some([RoundMode::nearest, RoundMode::down, RoundMode::up].getD((8 * f + BitVec::toNat(m)) % 4, RoundMode::towardZero)) }) = g.mode,
-        hi: (if beq(((8 * f + BitVec::toNat(m)) / 8) % 2, 1) { Inexact::suppressed } else { Inexact::reported }) = g.inexact,
+        e: BitVec::to_nat(b) = 16 * BitVec::to_nat(g.places) + (8 * f + BitVec::to_nat(m)),
+        hm: (if beq(((8 * f + BitVec::to_nat(m)) / 4) % 2, 1) { None } else { Some([RoundMode::nearest, RoundMode::down, RoundMode::up].getD((8 * f + BitVec::to_nat(m)) % 4, RoundMode::towardZero)) }) = g.mode,
+        hi: (if beq(((8 * f + BitVec::to_nat(m)) / 8) % 2, 1) { Inexact::suppressed } else { Inexact::reported }) = g.inexact,
     ):
         (bne(b >>(if scales { 8 } else { 4 }), bv(0, 8)) = false) × ((if scales { b.slice(4, 4) } else { bv(0, 4) }) = g.places) × (Field::modeIn(b) = g.mode) × ((if b.bit(3) { Inexact::suppressed } else { Inexact::reported }) = g.inexact)
     {
-        let t := grid_back_rest(b, BitVec::toNat(g.places), 8 * f + BitVec::toNat(m), e);
+        let t := grid_back_rest(b, BitVec::to_nat(g.places), 8 * f + BitVec::to_nat(m), e);
         (grid_back_high(b, g.places, _, scales, e, hf, k), (grid_back_places(b, g.places, _, scales, e, hf, k), (grid_back_mode(b, g.mode, _, t.fst, _, t.snd.snd, hm), grid_back_inexact(b, g.inexact, _, t.snd.fst, hi))))
     }
 
@@ -483,7 +483,7 @@ namespace PutsConstant {
     ): {
         let g := RoundGrid(places = p, mode = m, inexact = i);
         let b :=
-            Prefixes::byte((16 * g.places.toNat()) + (8 * Prefixes::flag(SimdField::suppresses(g.inexact)))) + Field::modeByte(g.mode);
+            Prefixes::byte((16 * g.places.to_nat()) + (8 * Prefixes::flag(SimdField::suppresses(g.inexact)))) + Field::modeByte(g.mode);
         (bne(b >>(if scales { 8 } else { 4 }), bv(0, 8)) = false) × ((if scales { b.slice(4, 4) } else { bv(0, 4) }) = g.places) × (Field::modeIn(b) = g.mode) × ((if b.bit(3) { Inexact::suppressed } else { Inexact::reported }) = g.inexact)
     } {
         match i {
@@ -520,7 +520,7 @@ namespace PutsConstant {
 
     theorem grid_back(g: RoundGrid, scales: Bool, k: (beq(g.places, bv(0, 4)) || scales) = true): {
         let b :=
-            Prefixes::byte((16 * g.places.toNat()) + (8 * Prefixes::flag(SimdField::suppresses(g.inexact)))) + Field::modeByte(g.mode);
+            Prefixes::byte((16 * g.places.to_nat()) + (8 * Prefixes::flag(SimdField::suppresses(g.inexact)))) + Field::modeByte(g.mode);
         (bne(b >>(if scales { 8 } else { 4 }), bv(0, 8)) = false) × ((if scales { b.slice(4, 4) } else { bv(0, 4) }) = g.places) × (Field::modeIn(b) = g.mode) × ((if b.bit(3) { Inexact::suppressed } else { Inexact::reported }) = g.inexact)
     } { grid_back_each(g.places, g.mode, g.inexact, scales, k) }
 }
@@ -537,7 +537,7 @@ namespace Puts {
     }
 
     theorem grid_scaled(g: RoundGrid):
-        Puts<_>(Slots::immSlots, DecodeM::head.bind(λ (h: Head) => Field::controlByte(Choice::roundImmediate, if beq(h.encoding, Encoding::evex) { 8 } else { 4 }).bind(λ (b: Byte) => DecodeM::pure(RoundGrid(places = if beq(h.encoding, Encoding::evex) { b.slice(4, 4) } else { bv(0, 4) }, mode = Field::modeIn(b), inexact = if b.bit(3) { Inexact::suppressed } else { Inexact::reported })))), g, Operands::join([if beq(g.places, bv(0, 4)) { Operands::blank } else { Field::encoding(Encoding::evex) }, x86::Encode::Field::Field::imm8(Prefixes::byte((16 * g.places.toNat()) + (8 * Prefixes::flag(SimdField::suppresses(g.inexact)))) + Field::modeByte(g.mode))]))
+        Puts<_>(Slots::immSlots, DecodeM::head.bind(λ (h: Head) => Field::controlByte(Choice::roundImmediate, if beq(h.encoding, Encoding::evex) { 8 } else { 4 }).bind(λ (b: Byte) => DecodeM::pure(RoundGrid(places = if beq(h.encoding, Encoding::evex) { b.slice(4, 4) } else { bv(0, 4) }, mode = Field::modeIn(b), inexact = if b.bit(3) { Inexact::suppressed } else { Inexact::reported })))), g, Operands::join([if beq(g.places, bv(0, 4)) { Operands::blank } else { Field::encoding(Encoding::evex) }, x86::Encode::Field::Field::imm8(Prefixes::byte((16 * g.places.to_nat()) + (8 * Prefixes::flag(SimdField::suppresses(g.inexact)))) + Field::modeByte(g.mode))]))
     {
         PutsConstant::look(_, _, _, Need::encoding(Encoding::evex), λ x => beq(x, Encoding::evex), Only(formed = Refl(), within = Refl(), marked = Refl()), λ _ _ => Refl(), λ h e => {
             let t := PutsConstant::grid_back(g, beq(h.encoding, Encoding::evex), e);
@@ -545,8 +545,8 @@ namespace Puts {
         })
     }
 
-    theorem grid_places(p: Bits(4)): Prefixes::byte(16 * p.toNat()).slice(4, 4) = p {
-        let e: BitVec::toNat(Prefixes::byte(16 * p.toNat())) = 16 * BitVec::toNat(p) + 0 :=
+    theorem grid_places(p: Bits(4)): Prefixes::byte(16 * p.to_nat()).slice(4, 4) = p {
+        let e: BitVec::to_nat(Prefixes::byte(16 * p.to_nat())) = 16 * BitVec::to_nat(p) + 0 :=
             by ground(Native::toNat_ofNat, Native::toNat_lt(p), Prefixes::byte, Bits::ofNat, Bits::toNat);
         PutsConstant::grid_back_places(_, p, 0, true, e, by ground(), Basics::or_true(_))
     }

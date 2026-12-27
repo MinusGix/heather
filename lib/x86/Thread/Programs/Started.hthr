@@ -31,7 +31,7 @@ namespace Started {
     fn mem(la: Linear) → Byte {
         match Hello::program.image.at(la) {
             Some((_, b)) => b,
-            None => above.getD(la.toNat() - stack.top(), bv(0, 8)),
+            None => above.getD(la.to_nat() - stack.top(), bv(0, 8)),
         }
     }
 

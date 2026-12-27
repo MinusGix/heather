@@ -38,7 +38,7 @@ inductive Counted {
     too_many,
 }
 
-fn tokens_in(text: List<u8>) → Option<u64> { Automaton::count(text, BitVec::ofNat(text.len()), by omega) }
+fn tokens_in(text: List<u8>) → Option<u64> { Automaton::count(text, BitVec::of_nat(text.len()), by omega) }
 
 fn add_checked(all, n: u64) → Option<u64> {
     let sum := all + n;
@@ -374,8 +374,8 @@ theorem utf8_split_full(s: String, a, b: Text, full: a.Full(), is: Utf8::encode(
 
 theorem char_stands(c: Char): ∃ a: u8, Automaton::Stands(a, c) {
     if small: c.code < 0x80 {
-        have is: (BitVec::ofNat(c.code): u8).toNat() = c.code := BitVec::toNat_ofNat(8, c.code, by omega);
-        ⟨BitVec::ofNat(c.code), Automaton::ascii_is(BitVec::ofNat(c.code), c, is, small)⟩
+        have is: (BitVec::of_nat(c.code): u8).to_nat() = c.code := BitVec::to_nat_of_nat(8, c.code, by omega);
+        ⟨BitVec::of_nat(c.code), Automaton::ascii_is(BitVec::of_nat(c.code), c, is, small)⟩
     } else {
         ⟨Automaton::letter_of(Utf8::word(c)), Automaton::letter_of_is(Utf8::word(c), c, Utf8::word_code(c), by omega)⟩
     }
@@ -388,16 +388,16 @@ theorem column_of_newline: Automaton::column.get(10) = Some(2) { Refl() }
 
 theorem letter_of_newline: Automaton::letters.get(10) = Some(10) { Refl() }
 
-theorem step_newline_zero(s: u8, small: s.toNat() < 242): Automaton::step(s, 10) = 0 {
+theorem step_newline_zero(s: u8, small: s.to_nat() < 242): Automaton::step(s, 10) = 0 {
     have rows_len: Automaton::rows.len() = 256 := Refl();
     have lt_242_256: 242 < 256 := le_of_leb(243, 256, Refl());
     have lt_10_256: 10 < 256 := le_of_leb(11, 256, Refl());
     have lt_2_64: 2 < 64 := le_of_leb(3, 64, Refl());
-    have inside_rows: s.toNat() < Automaton::rows.len() := {
+    have inside_rows: s.to_nat() < Automaton::rows.len() := {
         rw(rows_len);
-        lt_trans(s.toNat(), 242, 256, small, lt_242_256)
+        lt_trans(s.to_nat(), 242, 256, small, lt_242_256)
     };
-    have ⟨row, row_there⟩ := nth_present(Automaton::rows, s.toNat(), inside_rows);
+    have ⟨row, row_there⟩ := nth_present(Automaton::rows, s.to_nat(), inside_rows);
     have at_two: row.get(2) = Some(0) :=
         Condition::yes(DecEq::decides, List::all_iff.mp(rows_newline_zero, row, nth_mem(_, _, _, row_there)));
     have lengths: ∀ row ∈ Automaton::rows, row.len() = 64 :=
@@ -407,7 +407,7 @@ theorem step_newline_zero(s: u8, small: s.toNat() < 242): Automaton::step(s, 10)
     have low: (s.resize(64) << 6 | ((2: u8) & 63).resize(64): u64) < 16384 := by bv_decide;
     Automaton::table_at(Automaton::row_table, _, low, {
         rw(Automaton::place_is(s, 2, lt_2_64));
-        Automaton::nth_flatten(Automaton::rows, lengths, s.toNat(), row, row_there, 2, lt_2_64).trans(at_two)
+        Automaton::nth_flatten(Automaton::rows, lengths, s.to_nat(), row, row_there, 2, lt_2_64).trans(at_two)
     })
 }
 
@@ -677,7 +677,7 @@ theorem split_line_tokens_depth(sa, sb: String, ends: sa.chars = [] ∨ ∃ line
 
 // # Counting an input and a file
 
-// Every piece read from `from` fits in a 64-bit length, so `BitVec::ofNat(piece.len())` never truncates.
+// Every piece read from `from` fits in a 64-bit length, so `BitVec::of_nat(piece.len())` never truncates.
 fn SmallPieces<R: Read>(from: R) → Sort { ∀ piece ∈ texts_of(coming(from)), piece.len() < 2 ^ 64 }
 
 fn SmallFile<R: Read, D: Files<R>>(disk: D, name: Text) → Sort {
@@ -775,20 +775,21 @@ theorem LineFile::small_pieces(file: LineFile): SmallPieces(file) {
                                                 h;
                                             rw(LineFile::piece) in h2;
                                             if nz: end != 0 {
-                                                have eq_t: af.inner.raw.page.take(end.toNat()) = t := by ground(h2, nz);
-                                                have le := len_take_le(af.inner.raw.page, end.toNat());
-                                                have small := BitVec::toNat_lt_pow(end);
+                                                have eq_t: af.inner.raw.page.take(end.to_nat()) = t :=
+                                                    by ground(h2, nz);
+                                                have le := len_take_le(af.inner.raw.page, end.to_nat());
+                                                have small := BitVec::to_nat_lt_pow(end);
                                                 rw(eq_t) in le;
                                                 by omega
                                             } else {
                                                 if z: af.inner.raw.used = 0 {
                                                     by ground(h2, nz, z)
                                                 } else {
-                                                    have eq_t: af.inner.raw.page.take(af.inner.raw.used.toNat()) = t :=
+                                                    have eq_t: af.inner.raw.page.take(af.inner.raw.used.to_nat()) = t :=
                                                         by ground(h2, nz, z);
                                                     have le :=
-                                                        len_take_le(af.inner.raw.page, af.inner.raw.used.toNat());
-                                                    have small := BitVec::toNat_lt_pow(af.inner.raw.used);
+                                                        len_take_le(af.inner.raw.page, af.inner.raw.used.to_nat());
+                                                    have small := BitVec::to_nat_lt_pow(af.inner.raw.used);
                                                     rw(eq_t) in le;
                                                     by omega
                                                 }
@@ -892,13 +893,13 @@ theorem tokens_in_is_right(
     text: String,
     small: Utf8::encode(text).len() < 2 ^ 64,
 ): match tokens_in(Utf8::encode(text)) {
-    Some(k) => k.toNat() = tokens(text).len() ∧ max_depth([], pieces(text.chars, [])) <= 64,
+    Some(k) => k.to_nat() = tokens(text).len() ∧ max_depth([], pieces(text.chars, [])) <= 64,
     None => 64 < max_depth([], pieces(text.chars, [])),
 } {
-    have exact: (BitVec::ofNat(Utf8::encode(text).len()): u64).toNat() = Utf8::encode(text).len() :=
-        BitVec::toNat_ofNat(64, Utf8::encode(text).len(), small);
+    have exact: (BitVec::of_nat(Utf8::encode(text).len()): u64).to_nat() = Utf8::encode(text).len() :=
+        BitVec::to_nat_of_nat(64, Utf8::encode(text).len(), small);
     rw(tokens_in);
-    Automaton::count::is_right(text, BitVec::ofNat(Utf8::encode(text).len()), _, by omega)
+    Automaton::count::is_right(text, BitVec::of_nat(Utf8::encode(text).len()), _, by omega)
 }
 
 theorem carry_no_wrap({ s, a, b, lim: ℕ }, eq: s + lim * 0 = a + b + 0): s = a + b ∧ ¬(s < a) {
@@ -910,11 +911,11 @@ theorem carry_wraps({ s, a, b, lim: ℕ }, eq: s + lim * 1 = a + b + 0, lt_b: b 
 }
 
 theorem add_checked_is(all, n: u64): match add_checked(all, n) {
-    Some(sum) => sum.toNat() = all.toNat() + n.toNat(),
-    None => 2 ^ 64 <= all.toNat() + n.toNat(),
+    Some(sum) => sum.to_nat() = all.to_nat() + n.to_nat(),
+    None => 2 ^ 64 <= all.to_nat() + n.to_nat(),
 } {
-    have bits := BitVec::toNat_add_bits(all, n, false);
-    have lt_n := BitVec::toNat_lt_pow(n);
+    have bits := BitVec::to_nat_add_bits(all, n, false);
+    have lt_n := BitVec::to_nat_lt_pow(n);
     rw(add_checked);
     match c: all.carry_out(n, false) generalizing (bits) {
         false => {
@@ -973,9 +974,9 @@ theorem count_from_right<R: WholeLines>(from: R):
         → Read::all(from).fst.text = Utf8::encode(text)
         → match count_from(from, all) {
             Ok(Counted::found(k)) =>
-                k.toNat() = all.toNat() + tokens(text).len() ∧ max_depth([], pieces(text.chars, [])) <= 64,
+                k.to_nat() = all.to_nat() + tokens(text).len() ∧ max_depth([], pieces(text.chars, [])) <= 64,
             Ok(Counted::too_deep) => 64 < max_depth([], pieces(text.chars, [])),
-            Ok(Counted::too_many) => 2 ^ 64 <= all.toNat() + tokens(text).len(),
+            Ok(Counted::too_many) => 2 ^ 64 <= all.to_nat() + tokens(text).len(),
             Err(_) => False,
         }
 {
@@ -986,9 +987,9 @@ theorem count_from_right<R: WholeLines>(from: R):
             → Read::all(from).fst.text = Utf8::encode(text)
             → match count_from(from, all) {
                 Ok(Counted::found(k)) =>
-                    k.toNat() = all.toNat() + tokens(text).len() ∧ max_depth([], pieces(text.chars, [])) <= 64,
+                    k.to_nat() = all.to_nat() + tokens(text).len() ∧ max_depth([], pieces(text.chars, [])) <= 64,
                 Ok(Counted::too_deep) => 64 < max_depth([], pieces(text.chars, [])),
-                Ok(Counted::too_many) => 2 ^ 64 <= all.toNat() + tokens(text).len(),
+                Ok(Counted::too_many) => 2 ^ 64 <= all.to_nat() + tokens(text).len(),
                 Err(_) => False,
             },
         λ from later all text small whole is_utf8 => {
@@ -1096,13 +1097,13 @@ namespace count_all {
         small: SmallPieces(from), whole: Read::all(from).fst.trouble = None,
         is_utf8: Read::all(from).fst.text = Utf8::encode(text),
     ): match count_all(from).fst {
-        Ok(Counted::found(k)) => k.toNat() = tokens(text).len() ∧ max_depth([], pieces(text.chars, [])) <= 64,
+        Ok(Counted::found(k)) => k.to_nat() = tokens(text).len() ∧ max_depth([], pieces(text.chars, [])) <= 64,
         Ok(Counted::too_deep) => 64 < max_depth([], pieces(text.chars, [])),
         Ok(Counted::too_many) => 2 ^ 64 <= tokens(text).len(),
         Err(_) => False,
     } {
         have res := count_from_right(from, 0, text, small, whole, is_utf8);
-        have zero: (0: u64).toNat() = 0 := Refl();
+        have zero: (0: u64).to_nat() = 0 := Refl();
         rw(zero) in res;
         rw(count_all_is_from);
         match count_from(from, 0) generalizing (res) {
@@ -1144,7 +1145,7 @@ namespace count_file {
         whole: Files::find(disk, name).fst.is_whole(),
         is_utf8: Files::find(disk, name).fst.text = Utf8::encode(text),
     ): match count_file(disk, name).fst {
-        Ok(Counted::found(k)) => k.toNat() = tokens(text).len() ∧ max_depth([], pieces(text.chars, [])) <= 64,
+        Ok(Counted::found(k)) => k.to_nat() = tokens(text).len() ∧ max_depth([], pieces(text.chars, [])) <= 64,
         Ok(Counted::too_deep) => 64 < max_depth([], pieces(text.chars, [])),
         Ok(Counted::too_many) => 2 ^ 64 <= tokens(text).len(),
         Err(_) => False,
@@ -1289,7 +1290,7 @@ namespace main {
                 };
                 rw(shown_eq) in wrote;
                 have fits: tokens(text).len() < 2 ^ 64 := {
-                    have lt := BitVec::toNat_lt_pow(n);
+                    have lt := BitVec::to_nat_lt_pow(n);
                     have n_eq := right.left;
                     by omega
                 };

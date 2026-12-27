@@ -248,7 +248,7 @@ target/release/heather check examples/first-steps/sums.hthr
   `(↑n: ℚ)`. It goes from ℕ to every type with numerals of any size, so also to `Mod(n)`, and to `K` in a class, where it is `K.of_nat(n)`. It also goes from ℤ to
   ℚ, ℝ, `Dyadic` and every ring, from ℚ to ℝ, and from a word to a longer word. It never loses anything, except that `Mod(n)` counts in a circle. So for
   `ℕ → u64` one writes the function that one means. A number needs none: `2 * i`. `↑` binds more tightly than `^`: `↑a ^ k = ↑(a ^ k)`. A function to a larger type declares itself a
-  step, as `fn ofInt as ↑(n: ℤ) → ℚ` does. In an editor, type `\up`.
+  step, as `fn Rat::of_int as ↑(n: ℤ) → ℚ` does. In an editor, type `\up`.
 - `a ∈ s`, `a ∉ s`, `s ∪ t`, `s ∩ t`, `s ∖ t` and `s ⊆ t` are calls of the functions that the type of `s` declares for them, such as
   `fn has as ∈(s: FinSet<A>, a: A) → Bool`. So `a ∈ s` is `s.has(a)`: a test in a program, and in a statement that it is true. `rw`, `ground` and theorems see the call. `∩` and `∖`
   bind tighter than `∪`. For a list, `x ∈ xs` is `Mem(x, xs)` from `std::data::list::annotate`. In an editor that uses `heather lsp`, type `\in`, `\cup`, `\cap`, `\setminus` or `\subseteq`.
@@ -484,14 +484,14 @@ has each of these with what it computes, and [lib/native/examples](../lib/native
 `by read` turns into code.
 
 ```heather
-fn memchr(xs: List<u8>, c: u8, n: u64, fits: n.toNat() <= len(xs)) → u64 {
+fn memchr(xs: List<u8>, c: u8, n: u64, fits: n.to_nat() <= len(xs)) → u64 {
     let mut i = 0;
     while i < n && xs[i] != c { i := i + 1; }
     i
 }
 ```
 
-- `u8`, `u16`, `u32` and `u64` are names for `BitVec(8)` and so on. `x.toNat()` is the number that a word holds.
+- `u8`, `u16`, `u32` and `u64` are names for `BitVec(8)` and so on. `x.to_nat()` is the number that a word holds.
 - `+ - * / %`, `-x`, `& | ⊕`, `<<`, `>>` and the comparisons work on words, without signs. `x + y` *is*
   `BitVec::add(x, y)`, so theorems about one are about the other. Arithmetic wraps, `x / 0` is the largest word, and
   `x % 0` is `x`. The count of a shift can be a number or a word.
@@ -499,14 +499,14 @@ fn memchr(xs: List<u8>, c: u8, n: u64, fits: n.toNat() <= len(xs)) → u64 {
   type of `x`. After `let mut i = 0`, the first use of `i` that needs another type decides. With nothing to tell, it
   is a `Nat`. A number that doesn't fit is an error, and never cut off. In a call inside another generic call, write the
   type, as in `f(g((1: u8)))` ([issue](../issues/number-in-a-nested-generic-call-k1.md)).
-- Nothing is converted silently. `x + n` with a word and a `Nat` is a type error. Write `x.toNat() + n`.
+- Nothing is converted silently. `x + n` with a word and a `Nat` is a type error. Write `x.to_nat() + n`.
 - **`xs[i]`** takes a number or a word, reads, and with `xs[i] := v;` writes. `omega` finds that `i` is in range from
   the tests around it and the hypotheses. If it can't, the error shows values for which it isn't: `counterexample to
-  i.toNat() < len(xs)`. In `a && xs[i] == 0`, the second part knows that `a` holds.
+  i.to_nat() < len(xs)`. In `a && xs[i] == 0`, the second part knows that `a` holds.
   Which proof it finds makes no difference: `xs[i]` in a program and `xs[i]` in a theorem about it are one term. Any
   function has this if it takes its proof in bars, as `at(xs, i, h: ∥i < len(xs)∥)` does.
 - `omega` knows how words count: that `i < n` keeps `i + 1` from wrapping, what `/`, `%`, `&` and shifts bound, and that
-  words with the same number are equal. It also uses what you proved before with `have h: i.toNat() < len(xs) := …;`.
+  words with the same number are equal. It also uses what you proved before with `have h: i.to_nat() < len(xs) := …;`.
 - `for i in n` counts from 0 to a number or a word. In the body it knows `i < n`. `for x in xs` goes over a list,
   and `for x in &mut from` over what something still gives, such as the lines of a file
   ([std::core::source](../lib/std/core/source.hthr)).

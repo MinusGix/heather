@@ -153,6 +153,6 @@ theorem Program::begins(
     { own: Rights }, { base: Linear }, { lines: Code },
     p: Program(own, base, lines),
     some: Meets(own, Path::landing(base + bv(0, 64), lines.from(0))),
-): Lt(base.toNat(), pow(2, 47)) {
-    eq_subst_r(λ (a: Linear) => Lt(a.toNat(), pow(2, 47)), Linear::plus_zero(base), Program::lands(p, 0, some))
+): Lt(base.to_nat(), pow(2, 47)) {
+    eq_subst_r(λ (a: Linear) => Lt(a.to_nat(), pow(2, 47)), Linear::plus_zero(base), Program::lands(p, 0, some))
 }

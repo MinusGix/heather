@@ -136,7 +136,7 @@ namespace Sha256Blocks {
 
     // # What it needs and what it does
 
-    fn blocks(v: View) → ℕ { v.gpr.rdx.toNat() }
+    fn blocks(v: View) → ℕ { v.gpr.rdx.to_nat() }
 
     fn target(v: View) → Range { Range::mk(v.gpr.rdi, 32) }
 
@@ -332,7 +332,7 @@ namespace Sha256Blocks {
     }
 
     theorem offset_on(n: ℕ): bv(16 * n, 64) + bv(16, 64) = bv(16 * Succ(n), 64) {
-        Eq::trans(BitVec::ofNat_add(64, 16 * n, 16).symm, cong_fn(λ k => bv(k, 64), by omega))
+        Eq::trans(BitVec::of_nat_add(64, 16 * n, 16).symm, cong_fn(λ k => bv(k, 64), by omega))
     }
 
     theorem once(x: Bits(64)): (x << 0) = x { by bv_decide }
@@ -432,7 +432,7 @@ namespace Sha256Blocks {
                 (
                     λ again => {
                         have some: Succ(i) < blocks(v) :=
-                            turns_left(Succ(i), k, blocks(v), left, λ e => Compare::unequal(s.r8 + bv(1, 64), v.gpr.rdx, Compare::negated(_, true, again), counted.trans(cong_fn(λ j => bv(j, 64), e).trans(BitVec::ofNat_toNat(v.gpr.rdx)))));
+                            turns_left(Succ(i), k, blocks(v), left, λ e => Compare::unequal(s.r8 + bv(1, 64), v.gpr.rdx, Compare::negated(_, true, again), counted.trans(cong_fn(λ j => bv(j, 64), e).trans(BitVec::of_nat_to_nat(v.gpr.rdx)))));
                         have fewer: Succ(sub(k, 1)) = k := turn_again(Succ(i), k, blocks(v), left, some);
                         have same: Sha256::hashed(v.mem, next, Succ(sub(k, 1)), state.state()) = Sha256::hashed(v.mem, v.gpr.rsi, blocks(v), Sha256::in_memory(v.mem, v.gpr.rdi)) :=
                             cong_fn(λ n => Sha256::hashed(v.mem, next, n, state.state()), fewer).trans(on);
@@ -454,7 +454,7 @@ namespace Sha256Blocks {
                             Bytewise::same_word(after, v.mem, 64, 8, v.gpr.rsp, elsewhere(v.top(), g.below));
                         have stored: Sha256::in_memory(after, v.gpr.rdi) = state.state() :=
                             Sha256::put_back_is(v.mem, v.gpr.rdi, first, second, state.state(), Sha256::Held(first = sums.left, second = sums.right));
-                        (Rights::writing(v.gpr.rdi, 16, λ a at => g.state(a, Bytewise::front(v.gpr.rdi, 32, 16, le_of_leb(16, 32, Refl()), a, at))), (Rights::writing(v.gpr.rdi + bv(16, 64), 16, λ a at => g.state(a, Range::part(v.gpr.rdi, 32, 16, 16, le_of_leb(32, 32, Refl()), a, at))), (Rights::reading(v.gpr.rsp, 8, g.call.readable), (eq_subst_r(λ (a: Linear) => Lt(a.toNat(), pow(2, 47)), back.symm, g.call.lands),
+                        (Rights::writing(v.gpr.rdi, 16, λ a at => g.state(a, Bytewise::front(v.gpr.rdi, 32, 16, le_of_leb(16, 32, Refl()), a, at))), (Rights::writing(v.gpr.rdi + bv(16, 64), 16, λ a at => g.state(a, Range::part(v.gpr.rdi, 32, 16, 16, le_of_leb(32, 32, Refl()), a, at))), (Rights::reading(v.gpr.rsp, 8, g.call.readable), (eq_subst_r(λ (a: Linear) => Lt(a.to_nat(), pow(2, 47)), back.symm, g.call.lands),
                             Eventually::Around::left(Eventually::Around::left(Done(returned = HasReturned(rip = back, rsp = Refl(), saved = Refl(), kept = Refl(), up = Eq::trans(Refl(), h.up)), state = stored.trans(value), rest = λ a no => elsewhere(Range::mk(a, 1), λ b at here => no(eq_subst_r(λ (b: Linear) => target(v).Has(b), Range::only(a, b, here), at)), a, Range::itself(a)))))))))
                     },
                 )

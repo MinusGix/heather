@@ -334,7 +334,7 @@ namespace Yields {
 namespace GetsValue {
     theorem mask(
         { w: Seen }, x: Option<Writemask>,
-        k: w.h.aaa.toNat() = 0 → x = None,
+        k: w.h.aaa.to_nat() = 0 → x = None,
     ): Gives(w, [Slots::Slot::mask], Field::mergeMask(x), 0) {
         match x {
             None => Gives::maskBits(λ e _ => e(Refl())),
@@ -345,8 +345,8 @@ namespace GetsValue {
 
 namespace Yields {
     // By hand.
-    theorem maskField_none(x: Bits(3), c: x.toNat() = 0):
-        List::lookup(x.toNat(), [(1, Writemask::k1), (2, Writemask::k2), (3, Writemask::k3), (4, Writemask::k4), (5, Writemask::k5), (6, Writemask::k6), (7, Writemask::k7)]) = None
+    theorem maskField_none(x: Bits(3), c: x.to_nat() = 0):
+        List::lookup(x.to_nat(), [(1, Writemask::k1), (2, Writemask::k2), (3, Writemask::k3), (4, Writemask::k4), (5, Writemask::k5), (6, Writemask::k6), (7, Writemask::k7)]) = None
     {
         Path::along(λ (n: ℕ) => List::lookup(n, [(1, Writemask::k1), (2, Writemask::k2), (3, Writemask::k3), (4, Writemask::k4), (5, Writemask::k5), (6, Writemask::k6), (7, Writemask::k7)]), c)
     }
@@ -576,10 +576,10 @@ namespace Found {
         l: a < 16,
         b: Within(a, x),
         hv: Sum::<(v = 0), (v = 16)>, h: Sum::<(x = 0), (x = 8)>, k: Sum::<(y = 0), (y = 16)>,
-    ): Within(Bits::ofNat(5, a + v).toNat() % 16, x + y) {
+    ): Within(Bits::ofNat(5, a + v).to_nat() % 16, x + y) {
         let own: Within(a, x + y) :=
             (vsib_wide(a, l), (Path::carry(λ (z: ℕ) => Prefixes::bit3(a) <= z, Path::back(vsib_bit3(x, y, h, k)), b.snd.fst), vsib_bit4(a, _, l)));
-        let same: Bits::ofNat(5, a + v).toNat() % 16 = a :=
+        let same: Bits::ofNat(5, a + v).to_nat() % 16 = a :=
             Path::then(Path::along(λ (z: ℕ) => z % 16, Native::toNat_ofNat(5, a + v)), vsib_low(a, v, l, hv));
         Path::carry(λ (z: ℕ) => Within(z, x + y), Path::back(same), own)
     }
@@ -589,14 +589,14 @@ namespace Found {
         f: GetsValue::Found(w, A, n),
         wide: ¬(w.size() = Size16Up::b16), k: w.m.field(0, 3) = 4,
     ):
-        RmOk(w, false, w.size(), RmField::vsib(A.base, Bits::ofNat(5, A.index.getD(0) + w.h.v4).toNat(), A.scale, A.disp), n)
+        RmOk(w, false, w.size(), RmField::vsib(A.base, Bits::ofNat(5, A.index.getD(0) + w.h.v4).to_nat(), A.scale, A.disp), n)
     {
         let u := f.snd.fst;
         let s := f.snd.snd.fst;
         let bs: List<Byte> := f.snd.snd.snd.fst;
         let rest: List<Byte> := f.snd.snd.snd.snd.fst;
         let a: ℕ := A.index.getD(0);
-        let i: ℕ := Bits::ofNat(5, a + w.h.v4).toNat();
+        let i: ℕ := Bits::ofNat(5, a + w.h.v4).to_nat();
         let x: RmField := RmField::vsib(A.base, i, A.scale, A.disp);
         let found :=
             Address::vsib_complete(w.state(u), bs, w.m, s, rest, A, Refl(), f.fst, w.scale, w.size(), Seen::tidy(w, u), wide, k, f.snd.snd.snd.snd.snd.fst, A.scale, i);

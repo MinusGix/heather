@@ -71,7 +71,7 @@ theorem count_is(n: ℕ): count(n) = n {
 fn shifted(to: List<u32>, xs: List<u32>, room: xs.len() < to.len(), small: Fits<u64>(to.len())) → List<u32> {
     let mut out: Buffer(u32, Succ(xs.len())) = Buffer::mk(to, room);
     let mut i: u64 = 0;
-    while i.toNat() < xs.len() {
+    while i.to_nat() < xs.len() {
         out[i] := xs[i];
         i := i + 1;
     }
@@ -85,7 +85,7 @@ fn shifted(to: List<u32>, xs: List<u32>, room: xs.len() < to.len(), small: Fits<
 }
 
 // A loop in a loop. The inner one keeps `j < n`, and needs `1 < i` for it, which the outer one keeps.
-fn cross_out(xs: List<u8>, n: u64, fits: n.toNat() <= xs.len()) → List<u8> {
+fn cross_out(xs: List<u8>, n: u64, fits: n.to_nat() <= xs.len()) → List<u8> {
     let mut a = Buffer::mk(xs, fits);
     let mut i = 2;
     while i < n && i * i < n {
@@ -132,7 +132,7 @@ fn find(xs: List<u32>, key: u32) → Option<ℕ> {
 }
 
 // The test only says `!=`, and each round keeps `i <= n`.
-fn total(xs: List<u8>, n: u64, h: n.toNat() <= xs.len()) → u8 {
+fn total(xs: List<u8>, n: u64, h: n.to_nat() <= xs.len()) → u8 {
     let mut i: u64 := 0;
     let mut t: u8 := 0;
     while i != n {
@@ -152,7 +152,7 @@ fn doubled(cap: u64) → u64 {
 }
 
 // `from` can be above `n`, so a round doesn't keep `i <= n`. It keeps `i <= max(from, n)`.
-fn last_byte(xs: List<u8>, n, from: u64, fits: n.toNat() <= xs.len()) → u8 {
+fn last_byte(xs: List<u8>, n, from: u64, fits: n.to_nat() <= xs.len()) → u8 {
     let mut i := from;
     while i < n && xs[i] != 10 {
         i := i + 1;

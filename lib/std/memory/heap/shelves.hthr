@@ -45,8 +45,8 @@ class PageCalls<L> {
     move_page: &mut L → &mut List<u64> → u64 → &mut List<u64> → u64 → Unit,
     // New memory for the `k` pages from page `p` on.
     fresh_pages: &mut L → &mut List<u64> → u64 → u64 → Unit,
-    moved: ∀ l: L, ∀ from: List<u64>, ∀ p: u64, ∀ to: List<u64>, ∀ q: u64, OnlyPages(from, move_page(l, from, p, to, q).snd.fst, p.toNat(), 1) ∧ OnlyPages(to, move_page(l, from, p, to, q).snd.snd, q.toNat(), 1),
-    freshened: ∀ l: L, ∀ row: List<u64>, ∀ p, k: u64, OnlyPages(row, fresh_pages(l, row, p, k).snd, p.toNat(), k.toNat()),
+    moved: ∀ l: L, ∀ from: List<u64>, ∀ p: u64, ∀ to: List<u64>, ∀ q: u64, OnlyPages(from, move_page(l, from, p, to, q).snd.fst, p.to_nat(), 1) ∧ OnlyPages(to, move_page(l, from, p, to, q).snd.snd, q.to_nat(), 1),
+    freshened: ∀ l: L, ∀ row: List<u64>, ∀ p, k: u64, OnlyPages(row, fresh_pages(l, row, p, k).snd, p.to_nat(), k.to_nat()),
 }
 
 // # The places of one size
@@ -57,10 +57,10 @@ struct Size(count: u64) {
     places: u64,
     // The page where they begin, counted from the end of the heap.
     row: u64,
-    few: places.toNat() <= count.toNat(),
+    few: places.to_nat() <= count.to_nat(),
 }
 
-theorem half_few(places, count: u64, few: places.toNat() <= count.toNat()): (places >> 1).toNat() <= count.toNat() {
+theorem half_few(places, count: u64, few: places.to_nat() <= count.to_nat()): (places >> 1).to_nat() <= count.to_nat() {
     by omega
 }
 
@@ -86,9 +86,9 @@ fn size_for(count, last, k: u64) → Size(count) {
 
 // For a heap of `count` pages, with sizes 0 to `last`.
 struct Shelving(count, last: u64) {
-    few: count.toNat() <= 1048576,
-    sizes: last.toNat() < 20,
-    enough: count.toNat() <= pages_in(last.toNat()),
+    few: count.to_nat() <= 1048576,
+    sizes: last.to_nat() < 20,
+    enough: count.to_nat() <= pages_in(last.to_nat()),
 }
 
 // How many pages a place of size `j` can have: 0, if nobody has it.
@@ -99,7 +99,7 @@ fn Fitting(count, j, k: ℕ) → Type { k = 0 ∨ (k <= count ∧ k <= pages_in(
 fn number_or(o: Option<u64>) → ℕ {
     match o {
         None => 0,
-        Some(k) => k.toNat(),
+        Some(k) => k.to_nat(),
     }
 }
 
@@ -116,17 +116,17 @@ struct Shelves<L>(count, last: u64) {
     // The places.
     words: List<u64>,
     shelving: Shelving(count, last),
-    table: 2 * count.toNat() <= held.len(),
-    room: 512 * row_of(count.toNat(), Succ(last.toNat())) <= words.len(),
-    fitting: AllFitting(count.toNat(), last.toNat(), held),
+    table: 2 * count.to_nat() <= held.len(),
+    room: 512 * row_of(count.to_nat(), Succ(last.to_nat())) <= words.len(),
+    fitting: AllFitting(count.to_nat(), last.to_nat(), held),
 }
 
 // # The size for `k` pages
 
 struct IsSize(count: u64, s: Size(count), j: ℕ) {
-    pages: s.pages.toNat() = pages_in(j),
-    places: s.places.toNat() = row_has(count.toNat(), j),
-    row: s.row.toNat() = row_of(count.toNat(), j),
+    pages: s.pages.to_nat() = pages_in(j),
+    places: s.places.to_nat() = row_has(count.to_nat(), j),
+    row: s.row.to_nat() = row_of(count.to_nat(), j),
 }
 
 struct SizeFor(count: u64, s: Size(count), last, k, j: ℕ) {
@@ -149,21 +149,21 @@ theorem rows_end(n: ℕ, few: n <= 1048576, j: ℕ): row_of(n, j) <= 2097152 * j
 theorem Size::next_is(
     { count: u64 }, s: Size(count), j: ℕ,
     is: IsSize(count, s, j),
-    few: count.toNat() <= 1048576, small: s.pages.toNat() <= 1048576, size: j < 20,
+    few: count.to_nat() <= 1048576, small: s.pages.to_nat() <= 1048576, size: j < 20,
 ): IsSize(count, Size::next(s), Succ(j)) {
-    have end := rows_end(count.toNat(), few, j);
+    have end := rows_end(count.to_nat(), few, j);
     IsSize {
         pages: {
-            have all: (s.pages + s.pages).toNat() = pages_in(j) + pages_in(j) := { rw(-is.pages); by omega };
+            have all: (s.pages + s.pages).to_nat() = pages_in(j) + pages_in(j) := { rw(-is.pages); by omega };
             all
         },
         places: {
-            have all: (s.places >> 1).toNat() = row_has(count.toNat(), j) / 2 := { rw(-is.places); by omega };
+            have all: (s.places >> 1).to_nat() = row_has(count.to_nat(), j) / 2 := { rw(-is.places); by omega };
             all
         },
         row: {
-            have before: s.row.toNat() <= 2097152 * j := { rw(is.row); end };
-            have all: (s.row + 2 * count).toNat() = row_of(count.toNat(), j) + 2 * count.toNat() := {
+            have before: s.row.to_nat() <= 2097152 * j := { rw(is.row); end };
+            have all: (s.row + 2 * count).to_nat() = row_of(count.to_nat(), j) + 2 * count.to_nat() := {
                 rw(-is.row);
                 by omega
             };
@@ -173,27 +173,27 @@ theorem Size::next_is(
 }
 
 theorem size_for_is({ count, last: u64 }, s: Shelving(count, last), k: u64, few: k <= count):
-    ∃ j: ℕ, SizeFor(count, size_for(count, last, k), last.toNat(), k.toNat(), j)
+    ∃ j: ℕ, SizeFor(count, size_for(count, last, k), last.to_nat(), k.to_nat(), j)
 {
     have ⟨j, low, is, close, enough⟩ := Loop::words_rule(
         size_for::loop(count, last, k),
         Refl(),
-        λ t size => ∃ j <= t, IsSize(count, size, j) ∧ Close(j, k.toNat()) ∧ (k.toNat() <= pages_in(j) ∨ j = t),
+        λ t size => ∃ j <= t, IsSize(count, size, j) ∧ Close(j, k.to_nat()) ∧ (k.to_nat() <= pages_in(j) ∨ j = t),
         λ i size low so_far => {
             have ⟨j, under, is, close, enough⟩ := so_far;
             if more: size.pages < k {
-                have short: pages_in(j) < k.toNat() := { rw(-is.pages); by omega };
-                have last: j = i.toNat() := match enough {
+                have short: pages_in(j) < k.to_nat() := { rw(-is.pages); by omega };
+                have last: j = i.to_nat() := match enough {
                     Inl(enough) => match (by omega: False) {},
                     Inr(last) => last,
                 };
                 have limit := s.few;
                 have sizes := s.sizes;
                 have next := size.next_is(j, is, limit, by omega, by omega);
-                have double: pages_in(j) + pages_in(j) < 2 * k.toNat() := { rw(-is.pages); by omega };
+                have double: pages_in(j) + pages_in(j) < 2 * k.to_nat() := { rw(-is.pages); by omega };
                 ⟨Succ(j), by omega, next, Inr(double), Inr(by omega)⟩
             } else {
-                have enough: k.toNat() <= pages_in(j) := { rw(-is.pages); by omega };
+                have enough: k.to_nat() <= pages_in(j) := { rw(-is.pages); by omega };
                 ⟨j, by omega, is, close, Inl(enough)⟩
             }
         },
@@ -223,9 +223,9 @@ theorem in_table(
     { count, last: u64 },
     s: Shelving(count, last),
     size: Size(count), i: u64, held: List<u64>,
-    long: 2 * count.toNat() <= held.len(),
+    long: 2 * count.to_nat() <= held.len(),
     low: i < size.places,
-): (size.places + i).toNat() < held.len() {
+): (size.places + i).to_nat() < held.len() {
     have few := size.few;
     have most := s.few;
     by omega
@@ -234,7 +234,7 @@ theorem in_table(
 namespace Shelves<L, count: u64, last: u64> {
     // How many pages the `i`-th place of a size has.
     fn pages_at(s: Shelves<L, count, last>, size: Size(count), i: u64, low: i < size.places) → u64 {
-        at(s.held, (size.places + i).toNat(), in_table(s.shelving, size, i, s.held, s.table, low))
+        at(s.held, (size.places + i).to_nat(), in_table(s.shelving, size, i, s.held, s.table, low))
     }
 
     // The first that nobody has.
@@ -247,24 +247,24 @@ namespace Shelves<L, count: u64, last: u64> {
     }
 
     fn held_with(s: Shelves<L, count, last>, size: Size(count), i, k: u64, low: i < size.places) → List<u64> {
-        put_at(s.held, (size.places + i).toNat(), k, in_table(s.shelving, size, i, s.held, s.table, low))
+        put_at(s.held, (size.places + i).to_nat(), k, in_table(s.shelving, size, i, s.held, s.table, low))
     }
 
     theorem read_at(s: Shelves<L, count, last>, size: Size(count), i: u64, low: i < size.places):
-        number_at(s.held, (size.places + i).toNat()) = s.pages_at(size, i, low).toNat()
+        number_at(s.held, (size.places + i).to_nat()) = s.pages_at(size, i, low).to_nat()
     {
         by rw(number_at, at_nth(s.held, _, _))
     }
 
-    theorem with_here(
-        s: Shelves<L, count, last>, size: Size(count), i, k: u64, low: i < size.places,
-    ): number_at(s.held_with(size, i, k, low), (size.places + i).toNat()) = k.toNat() {
+    theorem with_here(s: Shelves<L, count, last>, size: Size(count), i, k: u64, low: i < size.places):
+        number_at(s.held_with(size, i, k, low), (size.places + i).to_nat()) = k.to_nat()
+    {
         by rw(number_at, Shelves::held_with, nth_put_at_same(s.held, _, k, _))
     }
 
     theorem with_other(
         s: Shelves<L, count, last>, size: Size(count), i, k: u64, low: i < size.places, t: ℕ,
-        not: ¬(t = (size.places + i).toNat()),
+        not: ¬(t = (size.places + i).to_nat()),
     ): number_at(s.held_with(size, i, k, low), t) = number_at(s.held, t) {
         by rw(number_at, Shelves::held_with, nth_put_at_other(s.held, _, k, _, t, not))
     }
@@ -278,22 +278,22 @@ theorem spot_index(
     is: IsSize(count, size, j),
     i: u64,
     low: i < size.places,
-): (size.places + i).toNat() = Spot::mk(j, i.toNat()).index(count.toNat()) {
+): (size.places + i).to_nat() = Spot::mk(j, i.to_nat()).index(count.to_nat()) {
     have few := size.few;
     have most := s.few;
-    have all: (size.places + i).toNat() = row_has(count.toNat(), j) + i.toNat() := { rw(-is.places); by omega };
+    have all: (size.places + i).to_nat() = row_has(count.to_nat(), j) + i.to_nat() := { rw(-is.places); by omega };
     all
 }
 
 theorem spot_there(
     { count, last: u64 }, size: Size(count), { j: ℕ },
     is: IsSize(count, size, j),
-    there: j <= last.toNat(),
+    there: j <= last.to_nat(),
     i: u64,
     low: i < size.places,
-): Spot::mk(j, i.toNat()).There(count.toNat(), last.toNat()) {
+): Spot::mk(j, i.to_nat()).There(count.to_nat(), last.to_nat()) {
     ⟨there, {
-        have all: i.toNat() < row_has(count.toNat(), j) := { rw(-is.places); low };
+        have all: i.to_nat() < row_has(count.to_nat(), j) := { rw(-is.places); low };
         all
     }⟩
 }
@@ -303,17 +303,17 @@ namespace Shelves<L, count: u64, last: u64> {
     theorem still_fitting(
         s: Shelves<L, count, last>, size: Size(count), { j: ℕ },
         is: IsSize(count, size, j),
-        there: j <= last.toNat(),
+        there: j <= last.to_nat(),
         i, k: u64, low: i < size.places,
-        fits: Fitting(count.toNat(), j, k.toNat()),
-    ): AllFitting(count.toNat(), last.toNat(), s.held_with(size, i, k, low)) {
-        let here := Spot::mk(j, i.toNat());
+        fits: Fitting(count.to_nat(), j, k.to_nat()),
+    ): AllFitting(count.to_nat(), last.to_nat(), s.held_with(size, i, k, low)) {
+        let here := Spot::mk(j, i.to_nat());
         have index := spot_index(s.shelving, size, is, i, low);
         have at_here := spot_there(size, is, there, i, low);
         λ t at => match t.is_or_not(here) {
             Inl(same) => { rw(same, -index, s.with_here(size, i, k, low)); fits },
             Inr(not) => {
-                rw(s.with_other(size, i, k, low, t.index(count.toNat()), λ is => not(t.same_index(here, at, at_here, is.trans(index)))));
+                rw(s.with_other(size, i, k, low, t.index(count.to_nat()), λ is => not(t.same_index(here, at, at_here, is.trans(index)))));
                 s.fitting(t, at)
             },
         }
@@ -324,7 +324,7 @@ namespace Shelves<L, count: u64, last: u64> {
     theorem fits_pages(
         s: Shelves<L, count, last>, k, i: u64, low: i < size_for(count, last, k).places,
         few: k <= count,
-    ): AllFitting(count.toNat(), last.toNat(), s.held_with(size_for(count, last, k), i, k, low)) {
+    ): AllFitting(count.to_nat(), last.to_nat(), s.held_with(size_for(count, last, k), i, k, low)) {
         have ⟨j, f⟩ := size_for_is(s.shelving, k, few);
         s.still_fitting(_, f.is, f.there, i, k, low, Inr(⟨few, f.enough, f.close⟩))
     }
@@ -332,7 +332,7 @@ namespace Shelves<L, count: u64, last: u64> {
     theorem fits_none(
         s: Shelves<L, count, last>, k, i: u64, low: i < size_for(count, last, k).places,
         few: k <= count,
-    ): AllFitting(count.toNat(), last.toNat(), s.held_with(size_for(count, last, k), i, 0, low)) {
+    ): AllFitting(count.to_nat(), last.to_nat(), s.held_with(size_for(count, last, k), i, 0, low)) {
         have ⟨j, f⟩ := size_for_is(s.shelving, k, few);
         s.still_fitting(_, f.is, f.there, i, 0, low, Inl(Refl()))
     }
@@ -343,7 +343,7 @@ namespace Shelves<L, count: u64, last: u64> {
         size: Size(count),
         i, k: u64,
         low: i < size.places,
-        fits: AllFitting(count.toNat(), last.toNat(), s.held_with(size, i, k, low)),
+        fits: AllFitting(count.to_nat(), last.to_nat(), s.held_with(size, i, k, low)),
     ) → Shelves<L, count, last> {
         Shelves::mk(s.linux, s.held_with(size, i, k, low), s.words, s.shelving, still_long(length_replace(s.held, _, _), s.table), s.room, fits)
     }
@@ -411,43 +411,43 @@ namespace Shelves<L, count: u64, last: u64> {
     fn held_by(s: Shelves<L, count, last>, o: Option<Spot>) → ℕ {
         match o {
             None => 0,
-            Some(t) => number_at(s.held, t.index(count.toNat())),
+            Some(t) => number_at(s.held, t.index(count.to_nat())),
         }
     }
 
     fn words_by(s: Shelves<L, count, last>, o: Option<Spot>) → List<u64> {
         match o {
             None => [],
-            Some(t) => s.words.part(512 * t.page(count.toNat()), 512 * number_at(s.held, t.index(count.toNat()))),
+            Some(t) => s.words.part(512 * t.page(count.to_nat()), 512 * number_at(s.held, t.index(count.to_nat()))),
         }
     }
 
-    fn at_word(s: Shelves<L, count, last>, x: ℕ) → Option<Spot> { spot_at(count.toNat(), last.toNat(), x) }
+    fn at_word(s: Shelves<L, count, last>, x: ℕ) → Option<Spot> { spot_at(count.to_nat(), last.to_nat(), x) }
 
     fn seen(s: Shelves<L, count, last>) → Places {
-        Places::mk(512 * count.toNat(), λ x => s.held_by(s.at_word(x)), λ x => s.words_by(s.at_word(x)), in_places(count.toNat(), last.toNat(), number_at(s.held)))
+        Places::mk(512 * count.to_nat(), λ x => s.held_by(s.at_word(x)), λ x => s.words_by(s.at_word(x)), in_places(count.to_nat(), last.to_nat(), number_at(s.held)))
     }
 
     theorem held_here(
         s: Shelves<L, count, last>, t: Spot,
-        there: t.There(count.toNat(), last.toNat()),
-    ): s.seen().held(t.word(count.toNat())) = number_at(s.held, t.index(count.toNat())) {
-        have eq: s.held_by(spot_at(count.toNat(), last.toNat(), t.word(count.toNat()))) = number_at(s.held, t.index(count.toNat())) :=
+        there: t.There(count.to_nat(), last.to_nat()),
+    ): s.seen().held(t.word(count.to_nat())) = number_at(s.held, t.index(count.to_nat())) {
+        have eq: s.held_by(spot_at(count.to_nat(), last.to_nat(), t.word(count.to_nat()))) = number_at(s.held, t.index(count.to_nat())) :=
             by rw(spot_at_is(t, there));
         eq
     }
 
-    theorem words_here(s: Shelves<L, count, last>, t: Spot, there: t.There(count.toNat(), last.toNat())):
-        s.seen().words(t.word(count.toNat())) = s.words.part(512 * t.page(count.toNat()), 512 * number_at(s.held, t.index(count.toNat())))
+    theorem words_here(s: Shelves<L, count, last>, t: Spot, there: t.There(count.to_nat(), last.to_nat())):
+        s.seen().words(t.word(count.to_nat())) = s.words.part(512 * t.page(count.to_nat()), 512 * number_at(s.held, t.index(count.to_nat())))
     {
-        have eq: s.words_by(spot_at(count.toNat(), last.toNat(), t.word(count.toNat()))) = s.words.part(512 * t.page(count.toNat()), 512 * number_at(s.held, t.index(count.toNat()))) :=
+        have eq: s.words_by(spot_at(count.to_nat(), last.to_nat(), t.word(count.to_nat()))) = s.words.part(512 * t.page(count.to_nat()), 512 * number_at(s.held, t.index(count.to_nat()))) :=
             by rw(spot_at_is(t, there));
         eq
     }
 
     // Whoever has pages at a word has a place there.
     theorem some_spot(s: Shelves<L, count, last>, b, k: ℕ, some: 1 <= k, held: s.seen().held(b) = k):
-        ∃ t: Spot, t.There(count.toNat(), last.toNat()) ∧ b = t.word(count.toNat()) ∧ number_at(s.held, t.index(count.toNat())) = k
+        ∃ t: Spot, t.There(count.to_nat(), last.to_nat()) ∧ b = t.word(count.to_nat()) ∧ number_at(s.held, t.index(count.to_nat())) = k
     {
         match is: s.at_word(b) {
             None => { rw(Shelves::seen, is, Shelves::held_by) in held; match (by omega: False) {} },
@@ -461,11 +461,11 @@ namespace Shelves<L, count: u64, last: u64> {
 
     theorem fits_some(
         s: Shelves<L, count, last>, t: Spot,
-        there: t.There(count.toNat(), last.toNat()),
+        there: t.There(count.to_nat(), last.to_nat()),
         k: ℕ,
-        here: number_at(s.held, t.index(count.toNat())) = k,
+        here: number_at(s.held, t.index(count.to_nat())) = k,
         some: 1 <= k,
-    ): k <= count.toNat() ∧ k <= pages_in(t.size) ∧ Close(t.size, k) {
+    ): k <= count.to_nat() ∧ k <= pages_in(t.size) ∧ Close(t.size, k) {
         have fits := s.fitting(t, there);
         rw(here) in fits;
         match fits {
@@ -476,8 +476,8 @@ namespace Shelves<L, count: u64, last: u64> {
 
     theorem not_more(
         s: Shelves<L, count, last>, t: Spot,
-        there: t.There(count.toNat(), last.toNat()),
-    ): number_at(s.held, t.index(count.toNat())) <= pages_in(t.size) {
+        there: t.There(count.to_nat(), last.to_nat()),
+    ): number_at(s.held, t.index(count.to_nat())) <= pages_in(t.size) {
         match s.fitting(t, there) {
             Inl(none) => { rw(none); by omega },
             Inr(fits) => fits.right.left,
@@ -500,17 +500,18 @@ namespace Shelves<L, count: u64, last: u64> {
     // Then for the heap nothing is different but this place.
     theorem besides(
         s, after: Shelves<L, count, last>, t: Spot,
-        there: t.There(count.toNat(), last.toNat()),
-        table: ∀ u: Spot, u.There(count.toNat(), last.toNat()) → ¬(u = t) → number_at(after.held, u.index(count.toNat())) = number_at(s.held, u.index(count.toNat())),
-        words: OnlyPlace(count.toNat(), t, s.words, after.words),
-    ): Besides(s.seen(), after.seen(), t.word(count.toNat())) {
+        there: t.There(count.to_nat(), last.to_nat()),
+        table: ∀ u: Spot, u.There(count.to_nat(), last.to_nat()) → ¬(u = t) → number_at(after.held, u.index(count.to_nat())) = number_at(s.held, u.index(count.to_nat())),
+        words: OnlyPlace(count.to_nat(), t, s.words, after.words),
+    ): Besides(s.seen(), after.seen(), t.word(count.to_nat())) {
         Besides {
             begin: Refl(),
             held: λ x not => {
-                have eq: after.held_by(spot_at(count.toNat(), last.toNat(), x)) = s.held_by(spot_at(count.toNat(), last.toNat(), x)) := match is: spot_at(count.toNat(), last.toNat(), x) {
+                have eq: after.held_by(spot_at(count.to_nat(), last.to_nat(), x)) = s.held_by(spot_at(count.to_nat(), last.to_nat(), x)) := match is: spot_at(count.to_nat(), last.to_nat(), x) {
                     None => Refl(),
                     Some(u) => {
-                        have pair: u.There(count.toNat(), last.toNat()) ∧ x = u.word(count.toNat()) := spot_at_some(is);
+                        have pair: u.There(count.to_nat(), last.to_nat()) ∧ x = u.word(count.to_nat()) :=
+                            spot_at_some(is);
                         have ⟨at, word⟩ := pair;
                         table(u, at, λ same => not(by rw(word, same)))
                     },
@@ -518,10 +519,11 @@ namespace Shelves<L, count: u64, last: u64> {
                 eq
             },
             words: λ x not => {
-                have eq: after.words_by(spot_at(count.toNat(), last.toNat(), x)) = s.words_by(spot_at(count.toNat(), last.toNat(), x)) := match is: spot_at(count.toNat(), last.toNat(), x) {
+                have eq: after.words_by(spot_at(count.to_nat(), last.to_nat(), x)) = s.words_by(spot_at(count.to_nat(), last.to_nat(), x)) := match is: spot_at(count.to_nat(), last.to_nat(), x) {
                     None => Refl(),
                     Some(u) => {
-                        have pair: u.There(count.toNat(), last.toNat()) ∧ x = u.word(count.toNat()) := spot_at_some(is);
+                        have pair: u.There(count.to_nat(), last.to_nat()) ∧ x = u.word(count.to_nat()) :=
+                            spot_at_some(is);
                         have ⟨at, word⟩ := pair;
                         have other: ¬(u = t) := λ same => not(by rw(word, same));
                         have few := s.not_more(u, at);
@@ -540,11 +542,14 @@ namespace Shelves<L, count: u64, last: u64> {
 
 // # Words for pages and places
 
-theorem small_product(x, y: u64, small: x.toNat() * y.toNat() <= 2097152): (x * y).toNat() = x.toNat() * y.toNat() {
+theorem small_product(
+    x, y: u64,
+    small: x.to_nat() * y.to_nat() <= 2097152,
+): (x * y).to_nat() = x.to_nat() * y.to_nat() {
     match Word::mul_known(64, x, y) {
         Inl(is) => is.right,
         Inr(large) => {
-            have limit: (2097153: u64).toNat() < pow(2, 64) := BitVec::toNat_lt_pow(_);
+            have limit: (2097153: u64).to_nat() < pow(2, 64) := BitVec::to_nat_lt_pow(_);
             have more: 2097153 < pow(2, 64) := limit;
             match (by omega: False) {}
         },
@@ -555,12 +560,12 @@ namespace Shelving({ count, last: u64 }) {
     theorem page_small(
         s: Shelving(count, last),
         t: Spot,
-        there: t.There(count.toNat(), last.toNat()),
-    ): t.page(count.toNat()) + pages_in(t.size) <= 41943040 {
+        there: t.There(count.to_nat(), last.to_nat()),
+    ): t.page(count.to_nat()) + pages_in(t.size) <= 41943040 {
         have few := s.few;
         have sizes := s.sizes;
         have inside := t.in_all(there);
-        have end := rows_end(count.toNat(), few, Succ(last.toNat()));
+        have end := rows_end(count.to_nat(), few, Succ(last.to_nat()));
         by omega
     }
 
@@ -569,28 +574,28 @@ namespace Shelving({ count, last: u64 }) {
         s: Shelving(count, last),
         size: Size(count), { j: ℕ },
         is: IsSize(count, size, j),
-        there: j <= last.toNat(),
+        there: j <= last.to_nat(),
         i: u64,
         low: i < size.places,
-    ): (512 * (count + size.row + size.pages * i)).toNat() = Spot::mk(j, i.toNat()).word(count.toNat()) {
-        let t := Spot::mk(j, i.toNat());
+    ): (512 * (count + size.row + size.pages * i)).to_nat() = Spot::mk(j, i.to_nat()).word(count.to_nat()) {
+        let t := Spot::mk(j, i.to_nat());
         have at := spot_there(size, is, there, i, low);
         have few := s.few;
         have page := s.page_small(t, at);
         have in_row := t.in_row(at);
-        have parts: t.page(count.toNat()) = row_of(count.toNat(), j) + i.toNat() * pages_in(j) := Refl();
-        have turn: size.pages.toNat() * i.toNat() = i.toNat() * pages_in(j) := { rw(is.pages); by ring };
+        have parts: t.page(count.to_nat()) = row_of(count.to_nat(), j) + i.to_nat() * pages_in(j) := Refl();
+        have turn: size.pages.to_nat() * i.to_nat() = i.to_nat() * pages_in(j) := { rw(is.pages); by ring };
         have some := pages_some(j);
-        have narrow: i.toNat() * pages_in(j) <= 2 * count.toNat() := {
-            have all: (row_of(count.toNat(), j) + i.toNat() * pages_in(j)) + pages_in(j) <= row_of(count.toNat(), j) + 2 * count.toNat() :=
+        have narrow: i.to_nat() * pages_in(j) <= 2 * count.to_nat() := {
+            have all: (row_of(count.to_nat(), j) + i.to_nat() * pages_in(j)) + pages_in(j) <= row_of(count.to_nat(), j) + 2 * count.to_nat() :=
                 in_row;
             by omega
         };
-        have product: (size.pages * i).toNat() = i.toNat() * pages_in(j) :=
+        have product: (size.pages * i).to_nat() = i.to_nat() * pages_in(j) :=
             small_product(size.pages, i, by omega).trans(turn);
-        have row: size.row.toNat() = row_of(count.toNat(), j) := is.row;
-        have all: (512 * (count + size.row + size.pages * i)).toNat() = 512 * (count.toNat() + (row_of(count.toNat(), j) + i.toNat() * pages_in(j))) := {
-            have small: row_of(count.toNat(), j) + i.toNat() * pages_in(j) <= 41943040 := by omega;
+        have row: size.row.to_nat() = row_of(count.to_nat(), j) := is.row;
+        have all: (512 * (count + size.row + size.pages * i)).to_nat() = 512 * (count.to_nat() + (row_of(count.to_nat(), j) + i.to_nat() * pages_in(j))) := {
+            have small: row_of(count.to_nat(), j) + i.to_nat() * pages_in(j) <= 41943040 := by omega;
             by omega
         };
         all
@@ -600,14 +605,14 @@ namespace Shelving({ count, last: u64 }) {
     theorem page_is(
         s: Shelving(count, last),
         t: Spot,
-        there: t.There(count.toNat(), last.toNat()),
+        there: t.There(count.to_nat(), last.to_nat()),
         b: u64,
-        word: b.toNat() = t.word(count.toNat()),
-    ): page_behind(count, b).toNat() = t.page(count.toNat()) {
+        word: b.to_nat() = t.word(count.to_nat()),
+    ): page_behind(count, b).to_nat() = t.page(count.to_nat()) {
         have few := s.few;
         have small := s.page_small(t, there);
-        have at: b.toNat() = 512 * (count.toNat() + t.page(count.toNat())) := word;
-        have all: ((b >> 9) - count).toNat() = t.page(count.toNat()) := by omega;
+        have at: b.to_nat() = 512 * (count.to_nat() + t.page(count.to_nat())) := word;
+        have all: ((b >> 9) - count).to_nat() = t.page(count.to_nat()) := by omega;
         all
     }
 
@@ -615,21 +620,21 @@ namespace Shelving({ count, last: u64 }) {
     theorem number_is(
         s: Shelving(count, last),
         size: Size(count), t: Spot,
-        there: t.There(count.toNat(), last.toNat()),
+        there: t.There(count.to_nat(), last.to_nat()),
         is: IsSize(count, size, t.size),
         b: u64,
-        word: b.toNat() = t.word(count.toNat()),
-    ): ((page_behind(count, b) - size.row) / size.pages).toNat() = t.number {
+        word: b.to_nat() = t.word(count.to_nat()),
+    ): ((page_behind(count, b) - size.row) / size.pages).to_nat() = t.number {
         have page := s.page_is(t, there, b, word);
         have small := s.page_small(t, there);
         have some := pages_some(t.size);
-        have parts: t.page(count.toNat()) = row_of(count.toNat(), t.size) + t.number * pages_in(t.size) := Refl();
-        have rest: (page_behind(count, b) - size.row).toNat() = t.number * pages_in(t.size) := {
+        have parts: t.page(count.to_nat()) = row_of(count.to_nat(), t.size) + t.number * pages_in(t.size) := Refl();
+        have rest: (page_behind(count, b) - size.row).to_nat() = t.number * pages_in(t.size) := {
             have row := is.row;
             by omega
         };
-        have positive: 0 < size.pages.toNat() := { rw(is.pages); by omega };
-        BitVec::toNat_udiv(page_behind(count, b) - size.row, size.pages, positive).trans({
+        have positive: 0 < size.pages.to_nat() := { rw(is.pages); by omega };
+        BitVec::to_nat_udiv(page_behind(count, b) - size.row, size.pages, positive).trans({
             rw(rest, is.pages);
             div_mod_unique(t.number * pages_in(t.size), pages_in(t.size), t.number, 0, by omega, by omega).left
         })
@@ -651,25 +656,25 @@ namespace Shelves<L, count: u64, last: u64> {
     }
 
     theorem first_free_is(s: Shelves<L, count, last>, size: Size(count), { j: ℕ }, is: IsSize(count, size, j)):
-        (s.first_free(size) < size.places ∧ number_at(s.held, Spot::mk(j, s.first_free(size).toNat()).index(count.toNat())) = 0)
-            ∨ AllTaken(count.toNat(), last.toNat(), s.held, j, size.places.toNat())
+        (s.first_free(size) < size.places ∧ number_at(s.held, Spot::mk(j, s.first_free(size).to_nat()).index(count.to_nat())) = 0)
+            ∨ AllTaken(count.to_nat(), last.to_nat(), s.held, j, size.places.to_nat())
     {
         Loop::repeat_rule(
             first_free::loop(s, size),
             Refl(),
-            λ i => i.toNat() <= size.places.toNat() ∧ AllTaken(count.toNat(), last.toNat(), s.held, j, i.toNat()),
-            λ i => (i < size.places ∧ number_at(s.held, Spot::mk(j, i.toNat()).index(count.toNat())) = 0) ∨ AllTaken(count.toNat(), last.toNat(), s.held, j, size.places.toNat()),
+            λ i => i.to_nat() <= size.places.to_nat() ∧ AllTaken(count.to_nat(), last.to_nat(), s.held, j, i.to_nat()),
+            λ i => (i < size.places ∧ number_at(s.held, Spot::mk(j, i.to_nat()).index(count.to_nat())) = 0) ∨ AllTaken(count.to_nat(), last.to_nat(), s.held, j, size.places.to_nat()),
             λ i on so_far => {
                 have low: i < size.places := Condition::yes(Nat::le_decide, Condition::also_left(_, _, on));
                 have some: ¬(s.pages_at(size, i, low) = 0) := {
                     have raw := Condition::yes(Condition::not(BitVec::eq_decide), Condition::also_right(_, _, on));
                     λ eq => raw(s.pages_same(size, i, _, low).trans(eq))
                 };
-                have next: (i + 1).toNat() = Succ(i.toNat()) := round_number(i, size.places, low);
+                have next: (i + 1).to_nat() = Succ(i.to_nat()) := round_number(i, size.places, low);
                 have here := s.read_at(size, i, low);
                 rw(spot_index(s.shelving, size, is, i, low)) in here;
                 rw(next);
-                ⟨by omega, λ k under => match eq_dec(k, i.toNat()) {
+                ⟨by omega, λ k under => match eq_dec(k, i.to_nat()) {
                     Inl(same) => { rw(same, here); λ none => some(by omega) },
                     Inr(not) => so_far.right(k, by omega),
                 }⟩
@@ -683,7 +688,7 @@ namespace Shelves<L, count: u64, last: u64> {
                     rw(spot_index(s.shelving, size, is, i, low)) in here;
                     Inl(⟨low, by omega⟩)
                 } else {
-                    have end: size.places.toNat() = i.toNat() := round_last(_, _, low, so_far.left);
+                    have end: size.places.to_nat() = i.to_nat() := round_last(_, _, low, so_far.left);
                     rw(end);
                     Inr(so_far.right)
                 }
@@ -736,47 +741,47 @@ namespace Shelves<L, count: u64, last: u64> {
     theorem table_other(
         s: Shelves<L, count, last>, size: Size(count), { j: ℕ },
         is: IsSize(count, size, j),
-        there: j <= last.toNat(),
+        there: j <= last.to_nat(),
         i, k: u64, low: i < size.places,
     ):
-        ∀ u: Spot, u.There(count.toNat(), last.toNat()) → ¬(u = Spot::mk(j, i.toNat())) → number_at(s.held_with(size, i, k, low), u.index(count.toNat())) = number_at(s.held, u.index(count.toNat()))
+        ∀ u: Spot, u.There(count.to_nat(), last.to_nat()) → ¬(u = Spot::mk(j, i.to_nat())) → number_at(s.held_with(size, i, k, low), u.index(count.to_nat())) = number_at(s.held, u.index(count.to_nat()))
     {
         have index := spot_index(s.shelving, size, is, i, low);
         have here := spot_there(size, is, there, i, low);
-        λ u at not => s.with_other(size, i, k, low, u.index(count.toNat()), λ same => not(u.same_index(Spot::mk(j, i.toNat()), at, here, same.trans(index))))
+        λ u at not => s.with_other(size, i, k, low, u.index(count.to_nat()), λ same => not(u.same_index(Spot::mk(j, i.to_nat()), at, here, same.trans(index))))
     }
 
     theorem table_here(
         s: Shelves<L, count, last>, size: Size(count), { j: ℕ },
         is: IsSize(count, size, j),
         i, k: u64, low: i < size.places,
-    ): number_at(s.held_with(size, i, k, low), Spot::mk(j, i.toNat()).index(count.toNat())) = k.toNat() {
+    ): number_at(s.held_with(size, i, k, low), Spot::mk(j, i.to_nat()).index(count.to_nat())) = k.to_nat() {
         rw(-spot_index(s.shelving, size, is, i, low));
         s.with_here(size, i, k, low)
     }
 
     theorem placed(
         s: Shelves<L, count, last>, k: u64,
-        some: 1 <= k.toNat(),
-        room: s.seen().all + k.toNat() <= count.toNat(),
-    ): NewPlace(s.seen(), Shelves::place(s, k).snd.seen(), Shelves::place(s, k).fst.toNat(), k.toNat()) {
+        some: 1 <= k.to_nat(),
+        room: s.seen().all + k.to_nat() <= count.to_nat(),
+    ): NewPlace(s.seen(), Shelves::place(s, k).snd.seen(), Shelves::place(s, k).fst.to_nat(), k.to_nat()) {
         have few: k <= count := by omega;
         have ⟨j, f⟩ := size_for_is(s.shelving, k, few);
         let size := size_for(count, last, k);
         let i := s.first_free(size);
-        let n := count.toNat();
+        let n := count.to_nat();
         match s.first_free_is(size, f.is) {
             Inl(free) => {
                 have ⟨low, none⟩ := free;
-                let t := Spot::mk(j, i.toNat());
+                let t := Spot::mk(j, i.to_nat());
                 have there := spot_there(size, f.is, f.there, i, low);
                 rw(s.shelving.word_is(size, f.is, f.there, i, low));
                 Condition::if_rule(
-                    λ (after: Shelves<L, count, last>) => NewPlace(s.seen(), after.seen(), t.word(n), k.toNat()),
+                    λ (after: Shelves<L, count, last>) => NewPlace(s.seen(), after.seen(), t.word(n), k.to_nat()),
                     λ (both: i < size.places ∧ k <= count) => {
                         let after := s.with_held(size, i, k, both.left, s.fits_pages(k, i, both.left, both.right));
                         have other := s.table_other(size, f.is, f.there, i, k, both.left);
-                        have here: number_at(after.held, t.index(n)) = k.toNat() :=
+                        have here: number_at(after.held, t.index(n)) = k.to_nat() :=
                             s.table_here(size, f.is, i, k, both.left);
                         NewPlace {
                             besides: s.besides(after, t, there, other, λ _ _ => Refl()),
@@ -788,7 +793,7 @@ namespace Shelves<L, count: u64, last: u64> {
                             now: after.held_here(t, there).trans(here),
                             all: {
                                 have sums :=
-                                    in_places_change(n, last.toNat(), number_at(after.held), number_at(s.held), t, there, other);
+                                    in_places_change(n, last.to_nat(), number_at(after.held), number_at(s.held), t, there, other);
                                 rw(here, none) in sums;
                                 nothing_more(_).symm.trans(sums)
                             }
@@ -799,19 +804,19 @@ namespace Shelves<L, count: u64, last: u64> {
             },
             Inr(full) => match never_full(
                 n,
-                last.toNat(),
+                last.to_nat(),
                 j,
                 f.there,
                 number_at(s.held),
                 λ i low => {
-                    have at: Spot::mk(j, i).There(n, last.toNat()) := ⟨f.there, low⟩;
+                    have at: Spot::mk(j, i).There(n, last.to_nat()) := ⟨f.there, low⟩;
                     have taken := full(i, { rw(f.is.places); low });
                     match s.fitting(Spot::mk(j, i), at) {
                         Inl(none) => match taken(none) {},
                         Inr(fits) => close_enough(fits.right.right, by omega),
                     }
                 },
-                k.toNat(),
+                k.to_nat(),
                 close_enough(f.close, some),
                 room,
             ) {},
@@ -835,17 +840,17 @@ namespace Shelves<L, count: u64, last: u64> {
     // A page of place `b` has other words now.
     theorem page_changed(
         s: Shelves<L, count, last>, b, i: u64,
-        low: i.toNat() < s.seen().held(b.toNat()),
-        linux: L, words: List<u64>, only: OnlyPages(s.words, words, (page_behind(count, b) + i).toNat(), 1),
-    ): SameSize(s.seen(), s.with_words(linux, words, only.long).seen(), b.toNat()) {
-        let n := count.toNat();
+        low: i.to_nat() < s.seen().held(b.to_nat()),
+        linux: L, words: List<u64>, only: OnlyPages(s.words, words, (page_behind(count, b) + i).to_nat(), 1),
+    ): SameSize(s.seen(), s.with_words(linux, words, only.long).seen(), b.to_nat()) {
+        let n := count.to_nat();
         let after := s.with_words(linux, words, only.long);
-        have ⟨t, there, word, held⟩ := s.some_spot(b.toNat(), s.seen().held(b.toNat()), by omega, Refl());
+        have ⟨t, there, word, held⟩ := s.some_spot(b.to_nat(), s.seen().held(b.to_nat()), by omega, Refl());
         have few := s.not_more(t, there);
-        have inside: i.toNat() < number_at(s.held, t.index(n)) := { rw(held); low };
+        have inside: i.to_nat() < number_at(s.held, t.index(n)) := { rw(held); low };
         have page := s.shelving.page_is(t, there, b, word);
         have small := s.shelving.page_small(t, there);
-        have q: (page_behind(count, b) + i).toNat() = t.page(n) + i.toNat() := by omega;
+        have q: (page_behind(count, b) + i).to_nat() = t.page(n) + i.to_nat() := by omega;
         rw(word);
         SameSize {
             besides: s.besides(after, t, there, λ _ _ _ => Refl(), λ x out => only.others(x, {
@@ -858,17 +863,23 @@ namespace Shelves<L, count: u64, last: u64> {
 }
 
 namespace Shelves<L: PageCalls, count: u64, last: u64> {
-    theorem went(s: Shelves<L, count, last>, words: List<u64>, p, b, i: u64, low: i.toNat() < s.seen().held(b.toNat())):
-        SameSize(s.seen(), Shelves::out(s, words, p, b, i).fst.seen(), b.toNat())
-            ∧ OnlyPages(words, Shelves::out(s, words, p, b, i).snd, p.toNat(), 1)
+    theorem went(
+        s: Shelves<L, count, last>, words: List<u64>, p, b, i: u64,
+        low: i.to_nat() < s.seen().held(b.to_nat()),
+    ):
+        SameSize(s.seen(), Shelves::out(s, words, p, b, i).fst.seen(), b.to_nat())
+            ∧ OnlyPages(words, Shelves::out(s, words, p, b, i).snd, p.to_nat(), 1)
     {
         have moved := L.moved(s.linux, words, p, s.words, page_behind(count, b) + i);
         ⟨s.page_changed(b, i, low, L.move_page(s.linux, words, p, s.words, page_behind(count, b) + i).fst, _, moved.right), moved.left⟩
     }
 
-    theorem came(s: Shelves<L, count, last>, words: List<u64>, b, i, p: u64, low: i.toNat() < s.seen().held(b.toNat())):
-        SameSize(s.seen(), Shelves::back(s, words, b, i, p).fst.seen(), b.toNat())
-            ∧ OnlyPages(words, Shelves::back(s, words, b, i, p).snd, p.toNat(), 1)
+    theorem came(
+        s: Shelves<L, count, last>, words: List<u64>, b, i, p: u64,
+        low: i.to_nat() < s.seen().held(b.to_nat()),
+    ):
+        SameSize(s.seen(), Shelves::back(s, words, b, i, p).fst.seen(), b.to_nat())
+            ∧ OnlyPages(words, Shelves::back(s, words, b, i, p).snd, p.to_nat(), 1)
     {
         have moved := L.moved(s.linux, s.words, page_behind(count, b) + i, words, p);
         ⟨s.page_changed(b, i, low, L.move_page(s.linux, s.words, page_behind(count, b) + i, words, p).fst, _, moved.left), moved.right⟩
@@ -876,33 +887,33 @@ namespace Shelves<L: PageCalls, count: u64, last: u64> {
 
     theorem left(
         s: Shelves<L, count, last>, b, k: u64,
-        some: 1 <= k.toNat(),
-        held: s.seen().held(b.toNat()) = k.toNat(),
-    ): NoPlace(s.seen(), Shelves::done(s, b, k).seen(), b.toNat(), k.toNat()) {
-        let n := count.toNat();
-        have ⟨t, there, word, here⟩ := s.some_spot(b.toNat(), k.toNat(), some, held);
-        have ⟨all_fit, fits, close⟩ := s.fits_some(t, there, k.toNat(), here, some);
+        some: 1 <= k.to_nat(),
+        held: s.seen().held(b.to_nat()) = k.to_nat(),
+    ): NoPlace(s.seen(), Shelves::done(s, b, k).seen(), b.to_nat(), k.to_nat()) {
+        let n := count.to_nat();
+        have ⟨t, there, word, here⟩ := s.some_spot(b.to_nat(), k.to_nat(), some, held);
+        have ⟨all_fit, fits, close⟩ := s.fits_some(t, there, k.to_nat(), here, some);
         have few: k <= count := all_fit;
         have ⟨j, f⟩ := size_for_is(s.shelving, k, few);
         have same: j = t.size := one_size(f.enough, f.close, fits, close);
         let size := size_for(count, last, k);
         let i := (page_behind(count, b) - size.row) / size.pages;
         have is: IsSize(count, size, t.size) := { rw(-same); f.is };
-        have number: i.toNat() = t.number := s.shelving.number_is(size, t, there, is, b, word);
+        have number: i.to_nat() = t.number := s.shelving.number_is(size, t, there, is, b, word);
         have low: i < size.places := {
-            have all: i.toNat() < size.places.toNat() := { rw(number, is.places); there.right };
+            have all: i.to_nat() < size.places.to_nat() := { rw(number, is.places); there.right };
             all
         };
-        have spot: Spot::mk(t.size, i.toNat()) = t := Spot::same(Refl(), number);
+        have spot: Spot::mk(t.size, i.to_nat()) = t := Spot::same(Refl(), number);
         have page := s.shelving.page_is(t, there, b, word);
         rw(word);
         Condition::if_rule(
-            λ (now: Shelves<L, count, last>) => NoPlace(s.seen(), Shelves::renew(now, b, k).seen(), t.word(n), k.toNat()),
+            λ (now: Shelves<L, count, last>) => NoPlace(s.seen(), Shelves::renew(now, b, k).seen(), t.word(n), k.to_nat()),
             λ (both: i < size.places ∧ k <= count) => {
                 have only := L.freshened(s.linux, s.words, page_behind(count, b), k);
                 let now := s.with_held(size, i, 0, both.left, s.fits_none(k, i, both.left, both.right));
                 let after := Shelves::renew(now, b, k);
-                have other: (∀ u: Spot, u.There(n, last.toNat()) → ¬(u = t) → number_at(after.held, u.index(n)) = number_at(s.held, u.index(n))) :=
+                have other: (∀ u: Spot, u.There(n, last.to_nat()) → ¬(u = t) → number_at(after.held, u.index(n)) = number_at(s.held, u.index(n))) :=
                     { rw(-spot); s.table_other(size, is, there.left, i, 0, both.left) };
                 have none: number_at(after.held, t.index(n)) = 0 :=
                     { rw(-spot); s.table_here(size, is, i, 0, both.left) };
@@ -917,7 +928,7 @@ namespace Shelves<L: PageCalls, count: u64, last: u64> {
                     now: after.held_here(t, there).trans(none),
                     all: {
                         have sums :=
-                            in_places_change(n, last.toNat(), number_at(after.held), number_at(s.held), t, there, other);
+                            in_places_change(n, last.to_nat(), number_at(after.held), number_at(s.held), t, there, other);
                         rw(none, here) in sums;
                         sums.trans(nothing_more(_))
                     }
@@ -945,12 +956,12 @@ namespace Shelves<L, count: u64, last: u64> {
         match o {
             None => s,
             Some(t) =>
-                if fits: 512 * t.page(count.toNat()) + xs.len() <= s.words.len() { s.with_words(s.linux, s.words.put_window(512 * t.page(count.toNat()), xs), List::len_written(s.words, xs, _, fits)) } else { s },
+                if fits: 512 * t.page(count.to_nat()) + xs.len() <= s.words.len() { s.with_words(s.linux, s.words.put_window(512 * t.page(count.to_nat()), xs), List::len_written(s.words, xs, _, fits)) } else { s },
         }
     }
 
-    theorem in_words(s: Shelves<L, count, last>, t: Spot, there: t.There(count.toNat(), last.toNat())):
-        512 * t.page(count.toNat()) + 512 * number_at(s.held, t.index(count.toNat())) <= s.words.len()
+    theorem in_words(s: Shelves<L, count, last>, t: Spot, there: t.There(count.to_nat(), last.to_nat())):
+        512 * t.page(count.to_nat()) + 512 * number_at(s.held, t.index(count.to_nat())) <= s.words.len()
     {
         have inside := t.in_all(there);
         have few := s.not_more(t, there);
@@ -962,7 +973,7 @@ namespace Shelves<L, count: u64, last: u64> {
         s: Shelves<L, count, last>, b: ℕ, xs: List<u64>,
         room: xs.len() <= 512 * s.seen().held(b),
     ): Wrote(s.seen(), s.written(xs, s.at_word(b)).seen(), b, xs) {
-        let n := count.toNat();
+        let n := count.to_nat();
         match is: s.at_word(b) {
             None => {
                 rw(Shelves::seen, is, Shelves::held_by) in room;
@@ -971,7 +982,7 @@ namespace Shelves<L, count: u64, last: u64> {
                 Wrote::mk(SameSize::mk(Besides::mk(Refl(), λ _ _ => Refl(), λ _ _ => Refl()), Refl()), take_zero(_))
             },
             Some(t) => {
-                have pair: t.There(n, last.toNat()) ∧ b = t.word(n) := spot_at_some(is);
+                have pair: t.There(n, last.to_nat()) ∧ b = t.word(n) := spot_at_some(is);
                 have ⟨there, word⟩ := pair;
                 have inside := s.in_words(t, there);
                 have few := s.not_more(t, there);
@@ -1037,12 +1048,12 @@ instance<L: PageCalls>({ count, last: u64 }) Moves<Shelves<L, count, last>> {
 // `n` numbers in memory.
 struct Numbers(n: u64) {
     words: List<u64>,
-    long: n.toNat() <= words.len(),
+    long: n.to_nat() <= words.len(),
 }
 
 namespace Numbers({ n: u64 }) {
     fn set(self: &mut Numbers(n), i, x: u64, low: i < n) {
-        self := Numbers::mk(put_at(self.words, i.toNat(), x, lt_of_lt_of_le(_, _, _, low, self.long)), still_long(length_replace(self.words, _, _), self.long));
+        self := Numbers::mk(put_at(self.words, i.to_nat(), x, lt_of_lt_of_le(_, _, _, low, self.long)), still_long(length_replace(self.words, _, _), self.long));
     }
 
     // All are 0 now, whatever was there.
@@ -1052,19 +1063,19 @@ namespace Numbers({ n: u64 }) {
         }
     }
 
-    theorem clear_is(s: Numbers(n)): ∀ t < n.toNat(), number_at(Numbers::clear(s).words, t) = 0 {
+    theorem clear_is(s: Numbers(n)): ∀ t < n.to_nat(), number_at(Numbers::clear(s).words, t) = 0 {
         Loop::words_rule(
             Numbers::clear::loop(n := n),
             Refl(),
             λ k s => ∀ t < k, number_at(s.words, t) = 0,
-            λ i s low so_far => λ t under => if is: t = i.toNat() {
+            λ i s low so_far => λ t under => if is: t = i.to_nat() {
                 rw(is);
-                have h: number_or(put_at(s.words, i.toNat(), 0, lt_of_lt_of_le(_, _, _, low, s.long)).get(i.toNat())) = number_or(Some(0)) :=
-                    by rw(nth_put_at_same(s.words, i.toNat(), 0, lt_of_lt_of_le(_, _, _, low, s.long)));
+                have h: number_or(put_at(s.words, i.to_nat(), 0, lt_of_lt_of_le(_, _, _, low, s.long)).get(i.to_nat())) = number_or(Some(0)) :=
+                    by rw(nth_put_at_same(s.words, i.to_nat(), 0, lt_of_lt_of_le(_, _, _, low, s.long)));
                 h
             } else {
-                have h: number_or(put_at(s.words, i.toNat(), 0, lt_of_lt_of_le(_, _, _, low, s.long)).get(t)) = number_or(s.words.get(t)) :=
-                    by rw(nth_put_at_other(s.words, i.toNat(), 0, lt_of_lt_of_le(_, _, _, low, s.long), t, is));
+                have h: number_or(put_at(s.words, i.to_nat(), 0, lt_of_lt_of_le(_, _, _, low, s.long)).get(t)) = number_or(s.words.get(t)) :=
+                    by rw(nth_put_at_other(s.words, i.to_nat(), 0, lt_of_lt_of_le(_, _, _, low, s.long), t, is));
                 h.trans(so_far(t, by omega))
             },
             s,
@@ -1075,22 +1086,22 @@ namespace Numbers({ n: u64 }) {
 
 theorem first_long(
     { count: u64 }, h: Numbers(2 * count),
-    size: (2 * count).toNat() = 2 * count.toNat(),
-): 2 * count.toNat() <= h.words.len() {
+    size: (2 * count).to_nat() = 2 * count.to_nat(),
+): 2 * count.to_nat() <= h.words.len() {
     have long := h.long;
     by omega
 }
 
 theorem first_none(
     { count, last: u64 }, h: Numbers(2 * count),
-    size: (2 * count).toNat() = 2 * count.toNat(),
+    size: (2 * count).to_nat() = 2 * count.to_nat(),
     t: Spot,
-    there: t.There(count.toNat(), last.toNat()),
-): number_at(Numbers::clear(h).words, t.index(count.toNat())) = 0 {
+    there: t.There(count.to_nat(), last.to_nat()),
+): number_at(Numbers::clear(h).words, t.index(count.to_nat())) = 0 {
     h.clear_is(_, { rw(size); t.in_table(there) })
 }
 
-theorem twice(count: u64, few: count.toNat() <= 1048576): (2 * count).toNat() = 2 * count.toNat() { by omega }
+theorem twice(count: u64, few: count.to_nat() <= 1048576): (2 * count).to_nat() = 2 * count.to_nat() { by omega }
 
 namespace Shelves<L, count: u64, last: u64> {
     // Two pieces of memory, whatever is in them: a table, and the places.
@@ -1099,10 +1110,10 @@ namespace Shelves<L, count: u64, last: u64> {
         table: List<u64>,
         words: List<u64>,
         shelving: Shelving(count, last),
-        numbers: 2 * count.toNat() <= table.len(),
-        room: 512 * row_of(count.toNat(), Succ(last.toNat())) <= words.len(),
+        numbers: 2 * count.to_nat() <= table.len(),
+        room: 512 * row_of(count.to_nat(), Succ(last.to_nat())) <= words.len(),
     ) → Shelves<L, count, last> {
-        have size: (2 * count).toNat() = 2 * count.toNat() := twice(count, shelving.few);
+        have size: (2 * count).to_nat() = 2 * count.to_nat() := twice(count, shelving.few);
         let mut held: Numbers(2 * count) := Numbers::mk(table, by omega);
         held.clear();
         Shelves::mk(linux, held.words, words, shelving, first_long(held, size), room, λ t there => Inl(first_none(_, size, t, there)))
@@ -1110,9 +1121,10 @@ namespace Shelves<L, count: u64, last: u64> {
 
     theorem new_empty(
         linux: L, table: List<u64>, words: List<u64>, shelving: Shelving(count, last),
-        numbers: 2 * count.toNat() <= table.len(), room: 512 * row_of(count.toNat(), Succ(last.toNat())) <= words.len(),
+        numbers: 2 * count.to_nat() <= table.len(),
+        room: 512 * row_of(count.to_nat(), Succ(last.to_nat())) <= words.len(),
     ): Shelves::new(linux, table, words, shelving, numbers, room).seen().all = 0 {
-        have size: (2 * count).toNat() = 2 * count.toNat() := twice(count, shelving.few);
+        have size: (2 * count).to_nat() = 2 * count.to_nat() := twice(count, shelving.few);
         sum_none(_, _, λ j low => sum_none(_, _, λ i under => first_none(last := last, _, size, Spot::mk(j, i), ⟨by omega, under⟩)))
     }
 }
@@ -1122,12 +1134,12 @@ namespace Shelves<L, count: u64, last: u64> {
 fn State::on_linux<L: PageCalls, count: u64, last: u64>(
     linux: L,
     words: List<u64>,
-    room: 512 * count.toNat() <= words.len(),
+    room: 512 * count.to_nat() <= words.len(),
     region: Region(count),
     table, places: List<u64>,
     shelving: Shelving(count, last),
-    numbers: 2 * count.toNat() <= table.len(),
-    behind: 512 * row_of(count.toNat(), Succ(last.toNat())) <= places.len(),
+    numbers: 2 * count.to_nat() <= table.len(),
+    behind: 512 * row_of(count.to_nat(), Succ(last.to_nat())) <= places.len(),
 ) → State<Shelves<L, count, last>, count> {
     State::new(words, room, region, Shelves::new(linux, table, places, shelving, numbers, behind), le_refl(_), Shelves::new_empty(linux, table, places, shelving, numbers, behind))
 }

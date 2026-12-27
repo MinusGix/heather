@@ -134,7 +134,7 @@ namespace Arithmetic {
                 let quotient :=
                     Scalar::negateIf(bne(Sign::negative(a, sign), Sign::negative(b, sign)), dividend.div_nat(divisor));
                 let remainder := Scalar::negateIf(Sign::negative(a, sign), dividend.mod_nat(divisor));
-                <- Sem::raiseIf(beq(b.toNat(), 0) || sign.overflows(size.bits(), quotient), Exception::divideError);
+                <- Sem::raiseIf(beq(b.to_nat(), 0) || sign.overflows(size.bits(), quotient), Exception::divideError);
                 <- ReadWrite::writeGpr(size, Gpr::rax, Bits::zext(size.bits(), quotient));
                 <- ReadWrite::writeReg(upperHalf(size), Bits::zext(size.bits(), remainder));
                 FlagEffect::write(FlagChange::undefinedFlags(Sign::pick(ChipResult::div, ChipResult::idiv, sign), [a, Bits::zext(size.bits() + size.bits(), b)]), effect)
@@ -149,7 +149,7 @@ namespace Arithmetic {
             decimalAdjust(result) => { // DAA DAS
                 let a <- ReadWrite::readGpr(Size::b8, Gpr::rax);
                 let low <- Decimal::lowDigitCarries;
-                let high := blt(0x99, a.toNat()) || (<- Sem::regs).flags.cf;
+                let high := blt(0x99, a.to_nat()) || (<- Sem::regs).flags.cf;
                 let correction :=
                     (if low { bv(0x06, 9) } else { bv(0, 9) }) + (if high { bv(0x60, 9) } else { bv(0, 9) });
                 let x := Adjusted::apply(Bits::zext(9, a), correction, result);

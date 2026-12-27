@@ -8,7 +8,7 @@ import std::tactic::bv_decide;
 namespace BvTests {
     theorem shift_doubles(x: BitVec(16)): x.shift_left(1) = x.add(x) { by bv_decide }
 
-    theorem shift_clears_low(x: BitVec(16)): x.shift_right(4).shift_left(4) = x.band(BitVec::ofNat(65520)) {
+    theorem shift_clears_low(x: BitVec(16)): x.shift_right(4).shift_left(4) = x.band(BitVec::of_nat(65520)) {
         by bv_decide
     }
 
@@ -42,36 +42,36 @@ namespace BvTests {
         by bv_decide
     }
 
-    theorem no_wrap(x, y: BitVec(16), h: x.toNat() + y.toNat() < 65536): x.unsigned_le(x.add(y)) { by bv_decide }
+    theorem no_wrap(x, y: BitVec(16), h: x.to_nat() + y.to_nat() < 65536): x.unsigned_le(x.add(y)) { by bv_decide }
 
-    theorem wide_sum(x, y: BitVec(8)): x.toNat() + y.toNat() = x.resize(9).add(y.resize(9)).toNat() { by bv_decide }
+    theorem wide_sum(x, y: BitVec(8)): x.to_nat() + y.to_nat() = x.resize(9).add(y.resize(9)).to_nat() { by bv_decide }
 
-    theorem times_five(x: BitVec(16)): x.mul(BitVec::ofNat(5)) = x.shift_left(2).add(x) { by bv_decide }
+    theorem times_five(x: BitVec(16)): x.mul(BitVec::of_nat(5)) = x.shift_left(2).add(x) { by bv_decide }
 
-    theorem number_times(x: BitVec(8)): mul(12, x.toNat()) = mul(x.toNat(), 8) + mul(4, x.toNat()) { by bv_decide }
+    theorem number_times(x: BitVec(8)): mul(12, x.to_nat()) = mul(x.to_nat(), 8) + mul(4, x.to_nat()) { by bv_decide }
 
-    theorem shift_divides(x: BitVec(8)): x.shift_right(3).toNat() = div(x.toNat(), 8) { by bv_decide }
+    theorem shift_divides(x: BitVec(8)): x.shift_right(3).to_nat() = div(x.to_nat(), 8) { by bv_decide }
 
-    theorem mask_is_remainder(x: BitVec(8)): mod(x.toNat(), 8) = x.band(BitVec::ofNat(7)).toNat() { by bv_decide }
+    theorem mask_is_remainder(x: BitVec(8)): mod(x.to_nat(), 8) = x.band(BitVec::of_nat(7)).to_nat() { by bv_decide }
 
-    theorem number_difference(x, y: BitVec(8)): sub(x.toNat(), y.toNat()) <= x.toNat() { by bv_decide }
+    theorem number_difference(x, y: BitVec(8)): sub(x.to_nat(), y.to_nat()) <= x.to_nat() { by bv_decide }
 
-    theorem shift_there_and_back(x, k: BitVec(8), h: k.unsigned_lt(BitVec::ofNat(8))):
-        x.shift_left(k.toNat()).shift_right(k.toNat()).band(x) = x.shift_left(k.toNat()).shift_right(k.toNat())
+    theorem shift_there_and_back(x, k: BitVec(8), h: k.unsigned_lt(BitVec::of_nat(8))):
+        x.shift_left(k.to_nat()).shift_right(k.to_nat()).band(x) = x.shift_left(k.to_nat()).shift_right(k.to_nat())
     {
         by bv_decide
     }
 
     theorem shift_everything_out(
         x, k: BitVec(8),
-        h: BitVec::unsigned_le(BitVec::ofNat(8), k),
-    ): x.shift_right(k.toNat()) = BitVec::zero {
+        h: BitVec::unsigned_le(BitVec::of_nat(8), k),
+    ): x.shift_right(k.to_nat()) = BitVec::zero {
         by bv_decide
     }
 
-    theorem bit_by_word(x, k: BitVec(8)): x.bit_at(k.toNat()) = x.shift_right(k.toNat()).bit_at(0) { by bv_decide }
+    theorem bit_by_word(x, k: BitVec(8)): x.bit_at(k.to_nat()) = x.shift_right(k.to_nat()).bit_at(0) { by bv_decide }
 
-    theorem signed_shift_keeps_sign(x, k: BitVec(8)): x.arithmetic_shift_right(k.toNat()).sign_bit() = x.sign_bit() {
+    theorem signed_shift_keeps_sign(x, k: BitVec(8)): x.arithmetic_shift_right(k.to_nat()).sign_bit() = x.sign_bit() {
         by bv_decide
     }
 
@@ -91,37 +91,37 @@ namespace BvTests {
     }
 
     theorem mixed_sum(x, y: BitVec(64)):
-        x.sub(y).add(y.mul(BitVec::ofNat(3))) = BitVec::mul(BitVec::ofNat(2), y).add(x).sub(BitVec::zero)
+        x.sub(y).add(y.mul(BitVec::of_nat(3))) = BitVec::mul(BitVec::of_nat(2), y).add(x).sub(BitVec::zero)
     {
         by bv_decide
     }
 
-    theorem sub_is_add_neg(x, y: BitVec(64)): x.sub(BitVec::ofNat(4)) = x.add(BitVec::neg(BitVec::ofNat(4))) {
+    theorem sub_is_add_neg(x, y: BitVec(64)): x.sub(BitVec::of_nat(4)) = x.add(BitVec::neg(BitVec::of_nat(4))) {
         by bv_decide
     }
 
-    theorem shift_and_add(x: BitVec(64)): x.shift_left(2).add(x) = x.mul(BitVec::ofNat(5)) { by bv_decide }
+    theorem shift_and_add(x: BitVec(64)): x.shift_left(2).add(x) = x.mul(BitVec::of_nat(5)) { by bv_decide }
 
     theorem mul_comm(x, y: BitVec(64)): x.mul(y) = y.mul(x) { by bv_decide }
 
     theorem sub_self(x: BitVec(64)): x.sub(x) = BitVec::zero { by bv_decide }
 
-    theorem neg_by_complement(x: BitVec(64)): x.neg() = x.complement().add(BitVec::ofNat(1)) { by bv_decide }
+    theorem neg_by_complement(x: BitVec(64)): x.neg() = x.complement().add(BitVec::of_nat(1)) { by bv_decide }
 
     theorem carry_64(x, y: BitVec(64)): x.carry_out(y, false) = x.add(y).unsigned_lt_bit(x) { by bv_decide }
 
-    theorem wrapped_sum(a, b: BitVec(64)): BitVec::ofNat(a.toNat() + b.toNat(), n := 64) = a.add(b) { by bv_decide }
+    theorem wrapped_sum(a, b: BitVec(64)): BitVec::of_nat(a.to_nat() + b.to_nat(), n := 64) = a.add(b) { by bv_decide }
 
     theorem address_in_range(
         p, i: BitVec(64),
-        h: i.unsigned_lt(BitVec::ofNat(4096)), g: p.unsigned_lt(BitVec::ofNat(140737488355328)),
-    ): p.unsigned_le(p.add(i.mul(BitVec::ofNat(8)))) {
+        h: i.unsigned_lt(BitVec::of_nat(4096)), g: p.unsigned_lt(BitVec::of_nat(140737488355328)),
+    ): p.unsigned_le(p.add(i.mul(BitVec::of_nat(8)))) {
         by bv_decide
     }
 
     theorem assoc64(x, y, z: BitVec(64)): x.add(y).add(z) = x.add(y.add(z)) { by bv_decide }
 
-    theorem shift_right_at_most(x, k: BitVec(64)): x.shift_right(k.toNat()).unsigned_le(x) { by bv_decide }
+    theorem shift_right_at_most(x, k: BitVec(64)): x.shift_right(k.to_nat()).unsigned_le(x) { by bv_decide }
 
     // Words that `bv_decide` can't read are arbitrary, but equal ones agree.
     theorem unknown(
@@ -138,7 +138,7 @@ namespace BvTests {
 
     theorem impossible(x: BitVec(8), h: x.unsigned_lt(BitVec::zero)): 3 = 4 { by bv_decide }
 
-    theorem not_equal(x: BitVec(32)): x.add(BitVec::ofNat(1)) = x → Empty { by bv_decide }
+    theorem not_equal(x: BitVec(32)): x.add(BitVec::of_nat(1)) = x → Empty { by bv_decide }
 
     // Two bits that are both true, and not both true.
     fn bits() → BvDecide::Wire { BvDecide::Family(0) }
@@ -198,7 +198,7 @@ namespace BvTests {
     // First learn the literals in `goal`, and then use that against the second
     // bit. Literal 3 says that the second bit is false.
     fn proved(goal: ℕ, a, b: BvDecide::Hints(problem()), way: BvDecide::Way) → Bool {
-        same(BvDecide::outcome(problem(), other(), BvDecide::Then(BvDecide::Step(goal, a, from(contradicting())), BvDecide::Step(0, b, BvDecide::Earlier(way)))).set.toNat(), 0)
+        same(BvDecide::outcome(problem(), other(), BvDecide::Then(BvDecide::Step(goal, a, from(contradicting())), BvDecide::Step(0, b, BvDecide::Earlier(way)))).set.to_nat(), 0)
     }
 
     fn hint_first() → BvDecide::Hints(problem()) { hint(bit_true(0, Refl(), first()), first()) }

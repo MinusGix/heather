@@ -44,7 +44,7 @@ namespace Native {
 }
 
 // A loop in a loop.
-fn fill_rows(xs: List<u8>, n: u64, room: n.toNat() <= xs.len(), v: u8) → List<u8> {
+fn fill_rows(xs: List<u8>, n: u64, room: n.to_nat() <= xs.len(), v: u8) → List<u8> {
     let mut to := Buffer::mk(xs, room);
     for i in n {
         for j in n {
@@ -57,7 +57,7 @@ fn fill_rows(xs: List<u8>, n: u64, room: n.toNat() <= xs.len(), v: u8) → List<
 fn fill_rows::native → Native(fill_rows) { by read }
 
 // A loop whose whole result is the buffer with its proof.
-fn fill(xs: List<u8>, n: u64, room: n.toNat() <= xs.len(), v: u8) → Buffer(u8, n.toNat()) {
+fn fill(xs: List<u8>, n: u64, room: n.to_nat() <= xs.len(), v: u8) → Buffer(u8, n.to_nat()) {
     let mut to := Buffer::mk(xs, room);
     for i in n {
         to[i] := v;
@@ -70,7 +70,7 @@ fn fill::native → Native(fill) { by read }
 register native fill::native;
 
 // A call in a loop.
-fn fill_often(xs: List<u8>, n: u64, room: n.toNat() <= xs.len()) → List<u8> {
+fn fill_often(xs: List<u8>, n: u64, room: n.to_nat() <= xs.len()) → List<u8> {
     let mut to := Buffer::mk(xs, room);
     for i in n {
         to := fill(to.items, n, to.room, 7);
@@ -81,7 +81,7 @@ fn fill_often(xs: List<u8>, n: u64, room: n.toNat() <= xs.len()) → List<u8> {
 fn fill_often::native → Native(fill_often) { by read }
 
 // Stores in one arm of an `if`.
-fn raise(xs: List<u8>, n: u64, room: n.toNat() <= xs.len(), least: u8) → List<u8> {
+fn raise(xs: List<u8>, n: u64, room: n.to_nat() <= xs.len(), least: u8) → List<u8> {
     let mut to := Buffer::mk(xs, room);
     for i in n {
         if to[i] < least {
@@ -118,15 +118,15 @@ fn trade_first::native → Native(trade_first) { by read }
 fn fill_twice(
     xs: List<u8>,
     n, m: u64,
-    same: n.toNat() = m.toNat(),
-    room: n.toNat() <= xs.len(),
+    same: n.to_nat() = m.to_nat(),
+    room: n.to_nat() <= xs.len(),
     v: u8,
-) → u8 × Buffer(u8, m.toNat()) {
+) → u8 × Buffer(u8, m.to_nat()) {
     let mut to := Buffer::mk(xs, room);
     for i in n {
         to[i] := v;
     }
-    let mut out := J(λ (k: ℕ, _: n.toNat() = k) => Buffer(u8, k), to, same);
+    let mut out := J(λ (k: ℕ, _: n.to_nat() = k) => Buffer(u8, k), to, same);
     for i in m {
         out[i] := v + 1;
     }
@@ -136,7 +136,7 @@ fn fill_twice(
 fn fill_twice::native → Native(fill_twice) { by read }
 
 // A store right after a loop, and what the loop gave beside the buffer.
-fn mark_end(xs: List<u8>, n: u64, room: n.toNat() < xs.len()) → List<u8> {
+fn mark_end(xs: List<u8>, n: u64, room: n.to_nat() < xs.len()) → List<u8> {
     let mut to := Buffer::mk(xs, room);
     let mut j := 0;
     while j < n {

@@ -80,7 +80,7 @@ namespace Native::Spread {
 
     // SSE2 shifts lanes of 16, 32 and 64 bits by a constant, without rotations, and without the shift with a
     // sign for 64 bits. The encoder refuses the others.
-    fn shifts(k: Shift, l: Size16Up, by_: ℕ) → VecTwo { VecTwo::two_shifted(shift_op(k), l, BitVec::ofNat(by_)) }
+    fn shifts(k: Shift, l: Size16Up, by_: ℕ) → VecTwo { VecTwo::two_shifted(shift_op(k), l, BitVec::of_nat(by_)) }
 
     // PAND, POR and PXOR do to all ones and all zeros what the answers need.
     fn arith_for(k: Logic) → Arith {
@@ -107,7 +107,7 @@ namespace Native::Spread {
     // ## Neighbours in memory
 
     // 16 bytes for each register.
-    fn distance(r: At, q: ℕ) → Bits(64) { signed_far(r.far).add(BitVec::ofNat(16 * q)) }
+    fn distance(r: At, q: ℕ) → Bits(64) { signed_far(r.far).add(BitVec::of_nat(16 * q)) }
 
     fn further(r: At, q: ℕ) → At { At::mk(r.base, r.index, Bits::zext(32, distance(r, q))) }
 
@@ -260,7 +260,7 @@ namespace Native::Spread {
     }
 
     fn down_code(w: Width, k, d: ℕ) → List<WordIns> {
-        way(same(k, 0), [], [WordIns::def(Succ(d), WordOp::shift(ShiftOp::shr, Size::b64, Arg::at_(d), Act::low(Size::b8, BitVec::ofNat(bits(w) * k))))])
+        way(same(k, 0), [], [WordIns::def(Succ(d), WordOp::shift(ShiftOp::shr, Size::b64, Arg::at_(d), Act::low(Size::b8, BitVec::of_nat(bits(w) * k))))])
     }
 
     fn down_place(k, d: ℕ) → ℕ { way(same(k, 0), d, Succ(d)) }
@@ -367,8 +367,8 @@ namespace Native::Spread {
         match c {
             b64 => VecOp::vec_shuffle(x, 238),
             b32 => VecOp::vec_shuffle(x, 85),
-            b16 => VecOp::vec_two(VecTwo::two_shifted(ShiftOp::shr, Size16Up::b32, BitVec::ofNat(16)), x, x),
-            b8 => VecOp::vec_two(VecTwo::two_shifted(ShiftOp::shr, Size16Up::b16, BitVec::ofNat(8)), x, x),
+            b16 => VecOp::vec_two(VecTwo::two_shifted(ShiftOp::shr, Size16Up::b32, BitVec::of_nat(16)), x, x),
+            b8 => VecOp::vec_two(VecTwo::two_shifted(ShiftOp::shr, Size16Up::b16, BitVec::of_nat(8)), x, x),
         }
     }
 
@@ -513,7 +513,7 @@ namespace Native::Spread {
         match count {
             0 => λ _ _ _ => [],
             _ + 1 with (rest) =>
-                λ q acc d => part_code(n, register(a, q), q, d) ++ [WordIns::def(d + 2, WordOp::shift(ShiftOp::shl, Size::b64, Arg::at_(part_place(n, q, d)), BitVec::ofNat(16 * q))), WordIns::def(d + 3, WordOp::alu(AluOp::or, Size::b64, Arg::at_(acc), Arg::at_(d + 2))), ..rest(Succ(q))(d + 3)(d + 4)],
+                λ q acc d => part_code(n, register(a, q), q, d) ++ [WordIns::def(d + 2, WordOp::shift(ShiftOp::shl, Size::b64, Arg::at_(part_place(n, q, d)), BitVec::of_nat(16 * q))), WordIns::def(d + 3, WordOp::alu(AluOp::or, Size::b64, Arg::at_(acc), Arg::at_(d + 2))), ..rest(Succ(q))(d + 3)(d + 4)],
         }
     }
 

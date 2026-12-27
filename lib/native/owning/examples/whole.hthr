@@ -189,7 +189,7 @@ namespace Native::Owning::Whole {
     // `x` is empty, and `y` is the list with a 7. So there are four places: the two owners, and the element
     // and the rest of the only node.
     fn seven() → Thing {
-        Thing::node(Thing::beside(Thing::word(64, BitVec::ofNat(7)), Thing::beside(Thing::empty, Thing::end)))
+        Thing::node(Thing::beside(Thing::word(64, BitVec::of_nat(7)), Thing::beside(Thing::empty, Thing::end)))
     }
 
     fn lists() → Thing { Thing::node(Thing::beside(Thing::empty, Thing::beside(seven(), Thing::end))) }

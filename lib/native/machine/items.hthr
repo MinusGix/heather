@@ -29,12 +29,12 @@ namespace Native {
     theorem in_item(
         w: Width, p: Bits(64), n: ℕ, a: Linear,
         h: Range::mk(p, n * bytes_of(w)).Has(a),
-    ): element(w, p, div(a.sub(p).toNat(), bytes_of(w))).Has(a) {
+    ): element(w, p, div(a.sub(p).to_nat(), bytes_of(w))).Has(a) {
         let b := bytes_of(w);
-        let k := a.sub(p).toNat();
-        let start_ := p.add(BitVec::ofNat(b * div(k, b)));
-        have there: start_.add(BitVec::ofNat(mod(k, b))) = a :=
-            Linear::plus_plus(p, b * div(k, b), mod(k, b)).trans(map_eq(λ (m: ℕ) => p.add(BitVec::ofNat(m)), _, _, byte_parts(k, b)).trans(Linear::reach(p, a)));
+        let k := a.sub(p).to_nat();
+        let start_ := p.add(BitVec::of_nat(b * div(k, b)));
+        have there: start_.add(BitVec::of_nat(mod(k, b))) = a :=
+            Linear::plus_plus(p, b * div(k, b), mod(k, b)).trans(map_eq(λ (m: ℕ) => p.add(BitVec::of_nat(m)), _, _, byte_parts(k, b)).trans(Linear::reach(p, a)));
         eq_subst_r(λ (a: Linear) => element(w, p, div(k, b)).Has(a), there, Range::at(start_, b, mod(k, b), mod_lt(k, b, some_bytes(w))))
     }
 

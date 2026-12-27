@@ -85,7 +85,7 @@ theorem self_bytes(xs: List<Byte>): beq(xs, xs) {
     match xs {
         [] => Refl(),
         [x, ..rest] =>
-            map_eq(λ (b: Bool) => b && beq(rest, rest), _, _, self_nat(BitVec::toNat(x))).trans(self_bytes(rest)),
+            map_eq(λ (b: Bool) => b && beq(rest, rest), _, _, self_nat(BitVec::to_nat(x))).trans(self_bytes(rest)),
     }
 }
 

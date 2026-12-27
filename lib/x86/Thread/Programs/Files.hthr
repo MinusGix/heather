@@ -227,7 +227,7 @@ namespace Elf {
     // What the image has at an address in a segment.
     record Here(image: Image, s: Segment, a: Linear) {
         byte: u8,
-        is: s.content.get(BitVec::toNat(a - s.start())) = Some(byte),
+        is: s.content.get(BitVec::to_nat(a - s.start())) = Some(byte),
         there: image.at(a) = Some((Use::of(s.may), byte)),
     }
 
@@ -239,7 +239,7 @@ namespace Elf {
         a: Linear,
         inside: s.range().Has(a),
     ): Here(Image::of(program), s, a) {
-        let i := BitVec::toNat(a - s.start());
+        let i := BitVec::to_nat(a - s.start());
         let (b, is) := has_nth(s.content, i, inside);
         have there :=
             Image::of(program).byte_at(ordered, Part::of(s), mem_map(s, program.segments, Part::of, one), i, b, same_nth(s.content, i).trans(is));
@@ -263,7 +263,7 @@ namespace Elf {
         let own := image.rights(stack, features);
         let part := Part::of(s);
         have one' := mem_map(s, program.segments, Part::of, one);
-        have number: BitVec::toNat(s.start()) = s.address := small_address(address_low(_, _, _, low));
+        have number: BitVec::to_nat(s.start()) = s.address := small_address(address_low(_, _, _, low));
         Mapped::mk(
             λ a inside => image.reads(stack, features, a, _, here(program, ordered, s, one, a, inside).there),
             λ i before => {

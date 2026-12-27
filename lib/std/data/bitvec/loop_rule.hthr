@@ -13,18 +13,18 @@ theorem Loop::word_rule<S>(
     { w: ℕ }, { n: BitVec(w) }, { body: (i: BitVec(w)) → S → i < n → S }, l: Loop<BitVec(w) × S, S>,
     same: l = Loop::count_by(BitVec::op_count(n := w), n, body),
     Holds: ℕ → S → Sort,
-    keeps: ∀ i: BitVec(w), ∀ s: S, ∀ h: i < n, Holds(i.toNat(), s) → Holds(Succ(i.toNat()), body(i, s, h)),
+    keeps: ∀ i: BitVec(w), ∀ s: S, ∀ h: i < n, Holds(i.to_nat(), s) → Holds(Succ(i.to_nat()), body(i, s, h)),
     s: S,
     start: Holds(0, s),
-): Holds(n.toNat(), l.run((BitVec::ofNat(0), s))) {
-    apply Loop::repeat_rule(l, same, λ s => s.fst.toNat() <= n.toNat() ∧ Holds(s.fst.toNat(), s.snd), Holds(n.toNat()));
+): Holds(n.to_nat(), l.run((BitVec::of_nat(0), s))) {
+    apply Loop::repeat_rule(l, same, λ s => s.fst.to_nat() <= n.to_nat() ∧ Holds(s.fst.to_nat(), s.snd), Holds(n.to_nat()));
     ?keeps := λ s more before => {
-        rw(BitVec::steps(w, s.fst, n, more), next_number(s.fst.toNat()));
+        rw(BitVec::steps(w, s.fst, n, more), next_number(s.fst.to_nat()));
         ⟨more, keeps(s.fst, s.snd, more, before.right)⟩
     };
     ?done := λ s stop before => {
-        have past: ¬(s.fst.toNat() < n.toNat()) := stop;
-        have end: s.fst.toNat() = n.toNat() := by omega;
+        have past: ¬(s.fst.to_nat() < n.to_nat()) := stop;
+        have end: s.fst.to_nat() = n.to_nat() := by omega;
         rw(end) in before;
         before.right
     };

@@ -34,12 +34,12 @@ namespace Native::Owning::Coded {
 
     // 0: x, 1: o. Then 2: *x, 3: 1, 4: *x + 1, 5: o after the write, 6: *x again.
     fn increase() → Code(ways(), Table::of_list(given())) {
-        Code::set(_, _, read_word(), (numbered(0, Refl()), (numbered(1, Refl()), ())), Code::set(_, _, Native::Op::word(Width::w64, BitVec::ofNat(1)), (), Code::set(_, _, plus(), (numbered(2, Refl()), (numbered(3, Refl()), ())), Code::set(_, _, write_word(), (numbered(0, Refl()), (numbered(4, Refl()), (numbered(1, Refl()), ()))), Code::set(_, _, read_word(), (numbered(0, Refl()), (numbered(5, Refl()), ())), Code::jump(_, _, [index(), all()], In::here(_, _), (numbered(6, Refl()), (numbered(5, Refl()), ()))))))))
+        Code::set(_, _, read_word(), (numbered(0, Refl()), (numbered(1, Refl()), ())), Code::set(_, _, Native::Op::word(Width::w64, BitVec::of_nat(1)), (), Code::set(_, _, plus(), (numbered(2, Refl()), (numbered(3, Refl()), ())), Code::set(_, _, write_word(), (numbered(0, Refl()), (numbered(4, Refl()), (numbered(1, Refl()), ()))), Code::set(_, _, read_word(), (numbered(0, Refl()), (numbered(5, Refl()), ())), Code::jump(_, _, [index(), all()], In::here(_, _), (numbered(6, Refl()), (numbered(5, Refl()), ()))))))))
     }
 
-    fn before() → Thing { Thing::node(Thing::beside(Thing::word(64, BitVec::ofNat(41)), Thing::end)) }
+    fn before() → Thing { Thing::node(Thing::beside(Thing::word(64, BitVec::of_nat(41)), Thing::end)) }
 
-    fn after() → Thing { Thing::node(Thing::beside(Thing::word(64, BitVec::ofNat(42)), Thing::end)) }
+    fn after() → Thing { Thing::node(Thing::beside(Thing::word(64, BitVec::of_nat(42)), Thing::end)) }
 
     theorem first_place(
         o: Thing, P: Thing → Sort, t: Thing,
@@ -51,7 +51,7 @@ namespace Native::Owning::Coded {
 
     // Every step is allowed, and 41 becomes 42.
     theorem runs(D: Does):
-        Native::Goes(D, ways(), Table::of_list(given()), increase())(start(given(), (Some([0]), (before(), ()))), Inl((BitVec::ofNat(42), (after(), ()))))
+        Native::Goes(D, ways(), Table::of_list(given()), increase())(start(given(), (Some([0]), (before(), ()))), Inl((BitVec::of_nat(42), (after(), ()))))
     {
         (first_place(before(), Holds(Cell::word(Width::w64)), _, Refl(), ⟨_, Refl()⟩), ((), ((), (first_place(before(), Takes(Cell::word(Width::w64)), _, Refl(), Inl(⟨_, Refl()⟩)), (first_place(after(), Holds(Cell::word(Width::w64)), _, Refl(), ⟨_, Refl()⟩), Refl())))))
     }

@@ -49,12 +49,12 @@ const REFUSED: &[(&str, &str, &str, &str)] = &[
     ("fn f(n: Nat, x: BitVec(8)) → BitVec(8) {\n    match n {\n        Zero => x,\n        Succ(_) => BitVec::add(x, x)\n    }\n}", "n", "match n {", "this is a match on a number, which no word holds"),
     ("fn f(xs: List<BitVec(8)>, i: Nat, h: i < xs.len()) → BitVec(8) { at(xs, i, h) }", "i", "at(xs, i, h)", "no word holds this number"),
     ("fn f(xs: List<u8>, i: Nat, h: i < xs.len()) → u8 { xs[i] }", "i", "xs[i]", "no word holds this number"),
-    ("fn f(xs: List<u8>, i: u64) → Bool { i.toNat() * xs.len() + 1 < 9 }", "i.toNat() * xs.len()", "i.toNat() * xs.len()", "a product of two numbers"),
-    ("fn f(xs: List<u8>, i: u64) → Bool { 5000000000 * i.toNat() + 1 < 2 * xs.len() }", "5000000000 * i.toNat()", "5000000000 * i.toNat()", "less than 2 ^ 32 together"),
-    ("fn f(xs: List<u8>, i: u64) → Bool { 5000000000 * (5000000000 * i.toNat()) < xs.len() }", "5000000000 * i.toNat()", "(5000000000 * i.toNat())", "this factor doesn't fit in 64 bits"),
-    ("fn f(xs: List<u8>, i: u64, n: Nat) → Bool { i.toNat() + n < xs.len() }", "n", "i.toNat() + n < xs.len()", "no word holds this number"),
+    ("fn f(xs: List<u8>, i: u64) → Bool { i.to_nat() * xs.len() + 1 < 9 }", "i.to_nat() * xs.len()", "i.to_nat() * xs.len()", "a product of two numbers"),
+    ("fn f(xs: List<u8>, i: u64) → Bool { 5000000000 * i.to_nat() + 1 < 2 * xs.len() }", "5000000000 * i.to_nat()", "5000000000 * i.to_nat()", "less than 2 ^ 32 together"),
+    ("fn f(xs: List<u8>, i: u64) → Bool { 5000000000 * (5000000000 * i.to_nat()) < xs.len() }", "5000000000 * i.to_nat()", "(5000000000 * i.to_nat())", "this factor doesn't fit in 64 bits"),
+    ("fn f(xs: List<u8>, i: u64, n: Nat) → Bool { i.to_nat() + n < xs.len() }", "n", "i.to_nat() + n < xs.len()", "no word holds this number"),
     ("fn f(n: Nat, x: u8) → u8 {\n    let mut t = 0;\n    for i in n { t := t + x; }\n    t\n}", "n", "for i in n", "no word holds this number"),
-    ("fn f(n: u64, x: u8) → u8 {\n    let mut t = 0;\n    for i in n.toNat() + 1 { t := t + x; }\n    t\n}", "n.toNat() + 1", "n.toNat() + 1", "a sum of numbers that are only known when the program runs can be larger than every word"),
+    ("fn f(n: u64, x: u8) → u8 {\n    let mut t = 0;\n    for i in n.to_nat() + 1 { t := t + x; }\n    t\n}", "n.to_nat() + 1", "n.to_nat() + 1", "a sum of numbers that are only known when the program runs can be larger than every word"),
     // A match on a list reads places. A call for the rest of it would be one call for each item.
     ("fn f(xs: List<u8>) → u8 {\n    match xs {\n        [] => 0,\n        [x, ..rest] => x ⊕ f(rest)\n    }\n}", "xs", "xs {", "this goes through a list, one item after the other"),
     // The place is fine as it is, and a part of it isn't.
@@ -74,7 +74,7 @@ const REFUSED: &[(&str, &str, &str, &str)] = &[
     ("import std::data::lanes;\nfn f(x: u32) → Option<Lanes<u32, 4>> { Some(Lanes::all(4, x)) }", "Option<Lanes<u32>(4)>", "Option<", "a function that is called can't take or give lanes yet"),
     ("import std::data::lanes;\nfn f(x: u32) → u32 { Lanes::together(λ x y => x + y, 0, Lanes::all(3, x)) }", "Lanes::all(3, x)", "Lanes::all(3, x)", "a vector register holds 16 bytes"),
     ("import std::data::lanes;\nfn f(x: u32, n: Nat) → u32 { Lanes::together(λ x y => x + y, 0, Lanes::all(n, x)) }", "Lanes::all(n, x)", "Lanes::all(n, x)", "their number has to be known when the code is made"),
-    ("import std::data::lanes;\nfn f(x: u32, i: u64, h: i.toNat() < 4) → u32 { (Lanes::all(4, x)).lane(i.toNat(), h) }", "Lanes::all(4, x)", "(Lanes::all(4, x)).lane", "which one it is has to be known when the code is made"),
+    ("import std::data::lanes;\nfn f(x: u32, i: u64, h: i.to_nat() < 4) → u32 { (Lanes::all(4, x)).lane(i.to_nat(), h) }", "Lanes::all(4, x)", "(Lanes::all(4, x)).lane", "which one it is has to be known when the code is made"),
     ("import std::data::lanes;\nfn f(b: Bool) → Bool { Lanes::any(Lanes::all::<Bool>(3, b)) }", "Lanes::mk(List::replicate(3, b), len_replicate(3, b))", "Lanes::all::<Bool>(3, b)", "this many answers don't fill one or more of them"),
 ];
 
@@ -82,7 +82,7 @@ const REFUSED: &[(&str, &str, &str, &str)] = &[
 const REFUSED_WITHIN: &[(&str, &str, &str, &str)] = &[
     ("fn pick(xs: List<u8>, i: Nat, h: i < xs.len()) → u8 {\n    let y: u8 = 5;\n    y + xs[i]\n}\n\nfn f(xs: List<u8>, h: 7 < xs.len(), i: u8) → u8 {\n    let mut t = i;\n    for j in i { t := t + pick(xs, xs.len() / 2, by omega); }\n    t\n}", "match xs { [] => 0, [_, .._] with (ih) => Succ(ih) }", "y + xs[i]", "used by `pick`"),
     ("struct Range {\n    from: u64,\n    to: u64\n}\n\nfn width(r: Range, n: Nat) → u64 {\n    if r.from < r.to { r.to - r.from } else {\n        let y: u64 = if n == 2 { 1 } else { 2 };\n        r.from * y\n    }\n}\n\nfn f(r: Range, n: Nat, x: u64) → u64 {\n    let once = width(r, n) + x;\n    once * once\n}", "n", "n == 2", "(in `width`, used by `f`)"),
-    ("fn f(xs: List<u8>, n: u64, h: n.toNat() <= xs.len(), g: u8 → u8) → u8 {\n    let mut t: u8 = 0;\n    for i in n {\n        let x = xs[i];\n        t := t + x;\n        if x < 10 {\n            t := t + g(x);\n        }\n    }\n    t\n}", "g(xs[v6.fst])", "g(x)", "the function that is called here isn't known"),
+    ("fn f(xs: List<u8>, n: u64, h: n.to_nat() <= xs.len(), g: u8 → u8) → u8 {\n    let mut t: u8 = 0;\n    for i in n {\n        let x = xs[i];\n        t := t + x;\n        if x < 10 {\n            t := t + g(x);\n        }\n    }\n    t\n}", "g(xs[v6.fst])", "g(x)", "the function that is called here isn't known"),
 ];
 
 /// Goals that aren't a function to read, and what the message says.
@@ -91,7 +91,7 @@ const GOALS: &[(&str, &str)] = &[
     ("theorem t: 0 == 0 { by read }", "`read` proves `Native(f)` for a function `f`"),
     ("fn t → Native(λ (x: BitVec(8)) => x) { by read }", "it has no name. Define the function first"),
     ("fn f(x: BitVec(8)) → BitVec(8) { x }\nfn t → Native(f) { by read(f) }", "`read` takes no arguments"),
-    ("fn again<A>(x: A, n: Nat, f: A → A) → A decreases n { match n { Zero => x, Succ(m) => again(f(x), m, f) } }\nfn f(x: u64, n: u64) → u64 { again(x, n.toNat(), λ x => x + 1) }\nfn t → Native(f) { by read }", "this function calls itself. Read it on its own, and `register native` the result"),
+    ("fn again<A>(x: A, n: Nat, f: A → A) → A decreases n { match n { Zero => x, Succ(m) => again(f(x), m, f) } }\nfn f(x: u64, n: u64) → u64 { again(x, n.to_nat(), λ x => x + 1) }\nfn t → Native(f) { by read }", "this function calls itself. Read it on its own, and `register native` the result"),
     ("fn IsZero(x: u8) → Sort { x = 0 }\nfn t → Native(IsZero) { by read }", "can't make code for `IsZero`: it takes or gives types, and there are none at run time"),
     ("fn first(A: Type, x: A, y: u8) → u8 { y }\nfn t → Native(first) { by read }", "If it works for any type, say which one you want, as in `Native(twice<Output>)`"),
     // Nobody could find `h` by looking at a term. Written as `h: ∥0 < len(xs)∥` it is fine.
@@ -230,7 +230,7 @@ fn pair_step<A: Stepper, B: Stepper>(a: &mut A, b: &mut B, d: u64) {
     b.step(d);
 }
 
-fn repeat_step<T: Stepper>(x: &mut T, n, d: u64) → Unit decreases n.toNat() {
+fn repeat_step<T: Stepper>(x: &mut T, n, d: u64) → Unit decreases n.to_nat() {
     if n != 0 {
         x.step(d);
         repeat_step(&mut x, n - 1, d);
@@ -423,8 +423,8 @@ fn long_functions_are_read() {
 #[test]
 fn a_hypothesis_about_a_long_computation_is_read() {
     let steps: String = (0..40).map(|k| format!("    let a{} = a{k} * a{k} + x;\n", k + 1)).collect();
-    let source = format!("fn next(y: u64, m: Nat, small: y < 100, fits: y.toNat() < m) → u64 {{ y + 1 }}\n\n\
-        fn f(x, n: u64, m: Nat, all: ∀ y: u64, y.toNat() < m) → u64 {{\n    let a0 = x;\n{steps}    \
+    let source = format!("fn next(y: u64, m: Nat, small: y < 100, fits: y.to_nat() < m) → u64 {{ y + 1 }}\n\n\
+        fn f(x, n: u64, m: Nat, all: ∀ y: u64, y.to_nat() < m) → u64 {{\n    let a0 = x;\n{steps}    \
         if small: a40 < 100 {{ next(a40, m, small, all(a40)) }} else {{ 0 }}\n}}\n\nfn f::native → Native(f) {{ by read }}");
     let (ok, text) = check("claims", &[source]).remove(0);
     assert!(ok, "{text}");
@@ -441,9 +441,9 @@ const BLOCKS: &[(&str, &str, &str)] = &[
     // Each round would change it.
     ("fn f(n: u64, s: Slots<u64, 4>) → u64 {\n    let mut sum := 0;\n    for i in n {\n        let mut t := s;\n        t[0] := i;\n        sum := sum + t.get(0, Slots::written_set(s, 0, i, by omega));\n    }\n    sum\n}", "t.get(0", "this block comes from outside of the loop, and each round would change it"),
     // Its length is in its type, and no operation tells it.
-    ("fn f(n: u64, s: Slots<u64, n.toNat()>) → u64 { BitVec::ofNat(s.slots.len()) }", "s.slots", "this goes through a block, place by place"),
+    ("fn f(n: u64, s: Slots<u64, n.to_nat()>) → u64 { BitVec::of_nat(s.slots.len()) }", "s.slots", "this goes through a block, place by place"),
     ("fn f(n: Nat) → Slots<u64, n> { Slots::new<u64, n>() }", "n>()", "no word holds this number"),
-    ("fn f(n: u64) → Slots<Bool, n.toNat()> { Slots::new<Bool, n.toNat()>() }", "Slots<Bool", "so far each place of a block holds a word"),
+    ("fn f(n: u64) → Slots<Bool, n.to_nat()> { Slots::new<Bool, n.to_nat()>() }", "Slots<Bool", "so far each place of a block holds a word"),
 ];
 
 #[test]

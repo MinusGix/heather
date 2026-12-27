@@ -30,7 +30,7 @@ namespace Native::Spread {
                 };
                 cong_fn(λ (y: Bits(bits(w))) => y.bit(i), ones).trans(BitVec::bit_at_all_ones(bits(w), i)(less))
             },
-            false => BitVec::bit_at_ofNat_zero(bits(w), i),
+            false => BitVec::bit_at_of_nat_zero(bits(w), i),
         }
     }
 
@@ -115,7 +115,7 @@ namespace Native::Spread {
                 },
                 Inr(past) => Packed::signs_none(8, a, q, less, past),
             },
-            BitVec::bit_at_ofNat_zero(64, q),
+            BitVec::bit_at_of_nat_zero(64, q),
         ))
     }
 
@@ -132,7 +132,7 @@ namespace Native::Spread {
         have set: byte_signs(a).bit(mul(k, i) + 0) :=
             sign_of_lane(w, h, i, 0, there, some_bytes(w), first_bit(k, i, p, some_bytes(w), full, there)).trans(passes);
         have clear: byte_signs(a).bit(mul(k, i) + 0) = false :=
-            cong_fn(λ (y: Bits(64)) => y.bit(mul(k, i) + 0), zero).trans(BitVec::bit_at_ofNat_zero(64, mul(k, i) + 0));
+            cong_fn(λ (y: Bits(64)) => y.bit(mul(k, i) + 0), zero).trans(BitVec::bit_at_of_nat_zero(64, mul(k, i) + 0));
         impossible_tf(Eq::trans(set, clear))
     }
 
@@ -366,7 +366,7 @@ namespace Native::Spread {
                 match z: byte_signs(joined(a, more, d, s)).eq_bit(bv(0, 64)) {
                     false => Refl(),
                     true =>
-                        false_elim(one_full(w, all, full, j, small, still, BitVec::toNat_inj(byte_signs(joined(a, more, d, s)), bv(0, 64), same_sound(BitVec::toNat(byte_signs(joined(a, more, d, s))), bv(0, 64).toNat(), z)))),
+                        false_elim(one_full(w, all, full, j, small, still, BitVec::to_nat_inj(byte_signs(joined(a, more, d, s)), bv(0, 64), same_sound(BitVec::to_nat(byte_signs(joined(a, more, d, s))), bv(0, 64).to_nat(), z)))),
                 }
             },
         }

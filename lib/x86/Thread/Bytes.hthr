@@ -40,14 +40,14 @@ namespace Nat {
 
     // A word below a number, one bit apart.
     theorem below_cons({ k: ℕ }, b: Bool, t: BitVec(k), v: ℕ):
-        BCons(k, b, t).toNat() + pow(2, Succ(k)) * v = (t.toNat() + pow(2, k) * v) + (t.toNat() + pow(2, k) * v) + of_bit(b)
+        BCons(k, b, t).to_nat() + pow(2, Succ(k)) * v = (t.to_nat() + pow(2, k) * v) + (t.to_nat() + pow(2, k) * v) + of_bit(b)
     {
-        map_eq(λ p => BCons(k, b, t).toNat() + p * v, pow(2, Succ(k)), pow(2, k) + pow(2, k), pow_two_succ_add(k)).trans(halves(t.toNat(), pow(2, k), v, of_bit(b)))
+        map_eq(λ p => BCons(k, b, t).to_nat() + p * v, pow(2, Succ(k)), pow(2, k) + pow(2, k), pow_two_succ_add(k)).trans(halves(t.to_nat(), pow(2, k), v, of_bit(b)))
     }
 
     // The digits of a word that lies below a number.
     theorem digit_low({ w: ℕ }, x: BitVec(w), v, i: ℕ, h: Lt(i, w)):
-        (x.toNat() + pow(2, w) * v).digitAt(i) = Bits::bit(x, i)
+        (x.to_nat() + pow(2, w) * v).digitAt(i) = Bits::bit(x, i)
     {
         match x generalizing (i, h) {
             BNil => false_elim(no_index(i, h)),
@@ -59,11 +59,11 @@ namespace Nat {
         }
     }
 
-    theorem digit_high({ w: ℕ }, x: BitVec(w), v, i: ℕ): (x.toNat() + pow(2, w) * v).digitAt(w + i) = v.digitAt(i) {
+    theorem digit_high({ w: ℕ }, x: BitVec(w), v, i: ℕ): (x.to_nat() + pow(2, w) * v).digitAt(w + i) = v.digitAt(i) {
         match x {
             BNil => map_eq(λ x => x.digitAt(i), 0 + 1 * v, v, one_times(v)),
             BCons(k, b, t) with (ih) => {
-                have half: BitVec::high_bits(BCons(k, b, t).toNat() + pow(2, Succ(k)) * v) = t.toNat() + pow(2, k) * v :=
+                have half: BitVec::high_bits(BCons(k, b, t).to_nat() + pow(2, Succ(k)) * v) = t.to_nat() + pow(2, k) * v :=
                     map_eq(BitVec::high_bits, _, _, below_cons(b, t, v)).trans(BitVec::high_bits_cons(_, b));
                 map_eq(λ x => x.digitAt(k + i), _, _, half).trans(ih)
             },
@@ -95,10 +95,10 @@ theorem or_right({ b: Bool }, a: Bool, h: b = true): (a || b) = true {
 }
 
 namespace Bits {
-    theorem zero_byte(b: ℕ): bit(bv(0, 8), b) = false { BitVec::bit_at_ofNat_zero(8, b) }
+    theorem zero_byte(b: ℕ): bit(bv(0, 8), b) = false { BitVec::bit_at_of_nat_zero(8, b) }
 
     // The number that a list of bytes stands for, lowest first.
-    fn number(bs: List<Byte>) → ℕ { List::foldr(bs, λ x v => x.toNat() + (pow(2, 8) * v), 0) }
+    fn number(bs: List<Byte>) → ℕ { List::foldr(bs, λ x v => x.to_nat() + (pow(2, 8) * v), 0) }
 
     theorem number_digit(bs: List<Byte>, j, b: ℕ, h: Lt(b, 8)):
         number(bs).digitAt(8 * j + b) = bit(bs.getD(j, bv(0, 8)), b)

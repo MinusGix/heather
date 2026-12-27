@@ -203,7 +203,7 @@ fn sr_scaled(F: Format, x: Rat, N: ℕ) → Rat {
     rmul(rsub(x.abs(), fval(F, ftrunc(F, x)).abs()), drat(Dyadic::mk(OfNat(1), isub(OfNat(N), fq(F, ftrunc(F, x))))))
 }
 
-fn floor_nat(q: Rat) → ℕ { quot(ldiv(q.num.natAbs(), q.den())) }
+fn floor_nat(q: Rat) → ℕ { quot(ldiv(q.num.nat_abs(), q.den())) }
 
 fn rnite_pick(n, r, d: ℕ) → ℕ {
     match leb(Succ(r + r), d) {
@@ -219,7 +219,7 @@ fn rnite_pick(n, r, d: ℕ) → ℕ {
 }
 
 fn rnite_nat(q: Rat) → ℕ {
-    match ldiv(q.num.natAbs(), q.den()) {
+    match ldiv(q.num.nat_abs(), q.den()) {
         DivMod::mk(n, r) => rnite_pick(n, r, q.den()),
     }
 }

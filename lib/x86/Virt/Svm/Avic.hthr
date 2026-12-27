@@ -35,7 +35,7 @@ import x86::Virt::Svm::Swap;
 import x86::Virt::VirtualApic;
 
 namespace SvmGuest {
-    fn apic(g: SvmGuest) → VirtualApic { g.page(Vmcb::backingPage).toNat() }
+    fn apic(g: SvmGuest) → VirtualApic { g.page(Vmcb::backingPage).to_nat() }
 
     // V_TPR usually counts only at delivery.
     fn readTpr(g: SvmGuest, vTpr: ℕ) → Sem(Bits(8)) {
@@ -165,7 +165,7 @@ namespace SvmGuest {
     fn endService(g: SvmGuest) → Sem(Bits(4)) {
         <- Sem::forM(
             λ v => {
-                <- Sem::when((<- g.apic().vectors(VirtualApic::tmr)).bit(v.toNat()), g.trap(SvmExit::noAcceleration, accessInfo(VirtualApic::eoi, true), Some(Bits::zext(64, v))));
+                <- Sem::when((<- g.apic().vectors(VirtualApic::tmr)).bit(v.to_nat()), g.trap(SvmExit::noAcceleration, accessInfo(VirtualApic::eoi, true), Some(Bits::zext(64, v))));
                 g.apic().assignOwned(VirtualApic::isr, v, false)
             },
             List::ofOption((<- g.apic().vectors(VirtualApic::isr)).highest()),
@@ -222,7 +222,7 @@ namespace SvmGuest {
     }
 
     fn logicalTarget(g: SvmGuest, index: ℕ) → Sem(IpiTarget) {
-        let entry <- Virt::loadPhysical(32, g.page(Vmcb::logicalTable).toNat() + (4 * index));
+        let entry <- Virt::loadPhysical(32, g.page(Vmcb::logicalTable).to_nat() + (4 * index));
         <- asMeasured(bne(entry.field(8, 23), 0));
         Sem::pure(IpiTarget(index = index, id = if entry.msb() && beq(entry.field(8, 4), 0) { Some(entry.field(0, 8)) } else { None }, optional = false))
     }
@@ -235,7 +235,7 @@ namespace SvmGuest {
         let named: ℕ → ℕ → IpiTarget :=
             λ k id => IpiTarget(index = if ble(id, limit) { k } else { pow(2, 32) - 1 }, id = Some(id), optional = false);
         if ! Icr::logical(command) {
-            Sem::pure([named(x.toNat(), x.toNat())])
+            Sem::pure([named(x.to_nat(), x.to_nat())])
         } else if ! g.vmcb.xAvic() {
             let first := 16 * x.field(16, 16);
             let whole <- Sem::showsIf(Choice::ipiIndexCountsCluster, bne(first, 0));
@@ -259,7 +259,7 @@ namespace SvmGuest {
     // APM 2 15.29.5.2.
     fn physicalEntry(g: SvmGuest, x: IpiTarget) → Sem(Bits(64)) {
         match Option::filter(λ x' => ble(x', g.vmcb.lastApic()), x.id) {
-            Some(id) => Virt::loadPhysical(64, g.page(Vmcb::physicalTable).toNat() + (8 * id)),
+            Some(id) => Virt::loadPhysical(64, g.page(Vmcb::physicalTable).to_nat() + (8 * id)),
             None => Sem::pure(bv(0, 64)),
         }
     }
@@ -269,7 +269,7 @@ namespace SvmGuest {
         let all :=
             List::map(List::range(g.vmcb.lastApic() + 1), λ k => IpiTarget(index = k, id = Some(k), optional = true));
         let entries <- Sem::mapM(g.physicalEntry(), all);
-        let own := (<- g.apic().read(VirtualApic::apicId)).toNat() / (if g.vmcb.xAvic() { pow(2, 24) } else { 1 });
+        let own := (<- g.apic().read(VirtualApic::apicId)).to_nat() / (if g.vmcb.xAvic() { pow(2, 24) } else { 1 });
         <- Fault::stuckIf(g.vmcb.xAvic() && isValid(entries.getD(255, bv(0, 64))));
         <- asMeasured((! sender) && bne(entryPage(entries.getD(own, bv(0, 64))), g.apic()));
         Sem::pure(List::filter(all, λ x => sender || bne(x.index, own)))

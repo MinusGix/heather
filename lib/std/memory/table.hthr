@@ -23,7 +23,7 @@ import std::finite::orders;
 
 // Where the search for `k` starts, together with `k`. The entries of a table are in the
 // order of these, so they are stored, and the hash is found only once.
-fn place<K: Hash>(homes: ℕ, k: K) → ℕ × K { (K.hash(k).toNat() % homes, k) }
+fn place<K: Hash>(homes: ℕ, k: K) → ℕ × K { (K.hash(k).to_nat() % homes, k) }
 
 theorem not_less<P: Compare>({ p, q: P }, h: p <= q): ¬(q < p) { P.not_lt_of_le(h) }
 
@@ -93,7 +93,7 @@ theorem home_below<K: Hash>(
     placed: p = place(homes, p.snd),
 ): p.fst < homes {
     rw(placed);
-    mod_lt(K.hash(p.snd).toNat(), homes, some_home)
+    mod_lt(K.hash(p.snd).to_nat(), homes, some_home)
 }
 
 namespace Placed<K: Hash>(homes: Nat) {

@@ -95,7 +95,7 @@ namespace Elf {
         s: Native::Span,
         h: s.at_ + 2 <= n,
     ): Native::span_range(at_, s) = Native::span_range(by_, s) {
-        cong_args(λ (p, k: Bits(64)) => Range::mk(p, k.mul(BitVec::ofNat(Native::bytes_of(s.width))).toNat()), each(_, starts_below(_, n, h)), each(_, count_below(_, n, h)))
+        cong_args(λ (p, k: Bits(64)) => Range::mk(p, k.mul(BitVec::of_nat(Native::bytes_of(s.width))).to_nat()), each(_, starts_below(_, n, h)), each(_, count_below(_, n, h)))
     }
 
     theorem pairs_same(

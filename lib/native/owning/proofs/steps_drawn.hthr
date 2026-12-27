@@ -342,12 +342,12 @@ namespace Native::Owning::Outline {
         let at_ :=
             lies_at(s, vs.snd.fst, p, at_ref(r)(vs.fst), Holds(Cell::word(w)), fine, ref_there(sh, r, p, vs.fst, args.fst, ok), the_tree(sh, o, vs.snd.fst, args.snd.fst, now));
         let ⟨v, is_⟩ := at_.holds;
-        have cell: s.tree(at_.c) = Places::Cell::num(v.toNat()) := at_.cell.trans(cong_fn(cell_of, is_));
+        have cell: s.tree(at_.c) = Places::Cell::num(v.to_nat()) := at_.cell.trans(cong_fn(cell_of, is_));
         have found: there(vs.snd.fst, at_ref(r)(vs.fst)) = Thing::word(bits(w), v) :=
             cong_fn(there(vs.snd.fst), at_.is_).trans(cong_fn(or_gap, at_.there).trans(is_));
         have value: compute(Op::get(r, Cell::word(w)))(vs) = v :=
             cong_fn(word_in(bits(w)), found).trans(BitVec::resize_self(bits(w), v));
-        sets_one(S, sh, _, x, Places::Op::load_word(size, p), _, Places::Does::load_word(size, p, v.toNat(), at_.c, s, at_.reg, cell), cong_fn(λ (v: BitVec(bits(w))) => Places::Cell::num(v.toNat()), value))
+        sets_one(S, sh, _, x, Places::Op::load_word(size, p), _, Places::Does::load_word(size, p, v.to_nat(), at_.c, s, at_.reg, cell), cong_fn(λ (v: BitVec(bits(w))) => Places::Cell::num(v.to_nat()), value))
     }
 
     // ## Writing

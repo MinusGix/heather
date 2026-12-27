@@ -67,7 +67,7 @@ fn means(c: Code) → Vecs → Vecs → Vecs {
 }
 
 theorem two:
-    means(Code::both(Code::push(0, λ _ => 5), Code::push(0, λ s => BitVec::ofNat(s.len()))), [], [[], [7]]) = [[5, 2], [7]]
+    means(Code::both(Code::push(0, λ _ => 5), Code::push(0, λ s => BitVec::of_nat(s.len()))), [], [[], [7]]) = [[5, 2], [7]]
 {
     Refl()
 }
@@ -285,11 +285,11 @@ fn count_up(n: ℕ) → Code {
     Code::fresh(Code::both(
         Code::times(λ _ => n, Code::push(0, λ s => match s {
             [] => 0,
-            [xs, .._] => BitVec::ofNat(xs.len()),
+            [xs, .._] => BitVec::of_nat(xs.len()),
         })),
         Code::push(1, λ s => match s {
             [] => 0,
-            [xs, .._] => BitVec::ofNat(xs.len()),
+            [xs, .._] => BitVec::of_nat(xs.len()),
         }),
     ))
 }
@@ -2680,15 +2680,15 @@ fn pages_needed(count: ℕ, c: Code) → ℕ { table_pages(count) + new_pages(λ
 // They are enough, unless it asks for a block of more than a page and nobody can move as many
 // pages as the heap has.
 theorem region_enough<M: Moves, count: u64>(
-    words: List<u64>, room: 512 * count.toNat() <= words.len(), region: Region(count), mover: M,
-    begin: 512 * count.toNat() <= M.seen(mover).begin, none: M.seen(mover).all = 0, c: Code,
-    moves: count <= M.most ∨ large(log_of(c, [])) = false, enough: pages_needed(count.toNat(), c) <= count.toNat(),
+    words: List<u64>, room: 512 * count.to_nat() <= words.len(), region: Region(count), mover: M,
+    begin: 512 * count.to_nat() <= M.seen(mover).begin, none: M.seen(mover).all = 0, c: Code,
+    moves: count <= M.most ∨ large(log_of(c, [])) = false, enough: pages_needed(count.to_nat(), c) <= count.to_nat(),
 ): attempt(heap(count), c, [], State::new(words, room, region, mover, begin, none)).fst = Some(answer(c, [])) {
     match region_right(c, [], [], State::new(words, room, region, mover, begin, none), ()).right {
         Inl(right) => right,
         Inr(no) => match no.right {
             Inl(short) => {
-                have more: count.toNat() < pages_needed(count.toNat(), c) :=
+                have more: count.to_nat() < pages_needed(count.to_nat(), c) :=
                     State::new_short(words, room, region, mover, begin, none, _, short);
                 false_elim(by omega)
             },

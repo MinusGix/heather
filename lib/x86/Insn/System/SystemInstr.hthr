@@ -62,8 +62,8 @@ namespace SystemInstr {
         let c <- Sem::cpu;
         let amd := c.hasQuirk(Quirk::amdRegisters);
         let kind := index.field(16, 16);
-        let listed <- if amd { Sem::pure(c.asReported().hasAmdCounter(index.toNat()) && (! c.has(Feature::hypervisor))) } else { Sem::pure(c.listsIntelCounter(kind, index.field(0, 16)) || (<- listsMetrics(index))) };
-        let mayExist := if amd { c.hasAmdCounter(index.toNat()) } else { beq(kind, 0x2000) };
+        let listed <- if amd { Sem::pure(c.asReported().hasAmdCounter(index.to_nat()) && (! c.has(Feature::hypervisor))) } else { Sem::pure(c.listsIntelCounter(kind, index.field(0, 16)) || (<- listsMetrics(index))) };
+        let mayExist := if amd { c.hasAmdCounter(index.to_nat()) } else { beq(kind, 0x2000) };
         if c.hidesCounters() || mayExist { Fault::mayGpIf(! listed) } else { Fault::gpIf(! listed) }
     }
 
@@ -126,7 +126,7 @@ namespace SystemInstr {
 
     fn userMsr(index: RegImm(Size::b64), writes: Bool) → Sem(Bits(32)) { grantedMsr((<- userMsrIndex(index)), writes) }
 
-    fn requireUserWritable(index: Bits(32)) → Sem(Unit) { Fault::gpIf(bne(index.toNat(), IntelMsr::uarchMiscCtl)) }
+    fn requireUserWritable(index: Bits(32)) → Sem(Unit) { Fault::gpIf(bne(index.to_nat(), IntelMsr::uarchMiscCtl)) }
 
     // A hypervisor that emulates UMIP cannot stop SMSW.
     fn requireSmsw → Sem(Unit) { if (<- Sem::cpu).has(Feature::hypervisor) { checkUmip.maybe() } else { checkUmip } }
@@ -142,7 +142,7 @@ namespace SystemInstr {
         match x {
             cpuid => {
                 <- Sem::when(bne((<- Sem::regs).cpl, Segment::ring0), { Fault::gpIf((<- MsrSwitch::anyApplies(MsrSwitch::kernelOnlyCpuid))) });
-                let x <- Cpuid::cpuidLeaf((<- ReadWrite::readGpr(Size::b32, Gpr::rax)).toNat(), (<- ReadWrite::readGpr(Size::b32, Gpr::rcx)).toNat());
+                let x <- Cpuid::cpuidLeaf((<- ReadWrite::readGpr(Size::b32, Gpr::rax)).to_nat(), (<- ReadWrite::readGpr(Size::b32, Gpr::rcx)).to_nat());
                 <- Access::serialize;
                 <- ReadWrite::writeGpr(Size::b32, Gpr::rax, x.eax);
                 <- ReadWrite::writeGpr(Size::b32, Gpr::rbx, x.ebx);

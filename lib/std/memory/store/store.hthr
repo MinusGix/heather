@@ -35,12 +35,12 @@ struct Good<S>(H: Heap<S>, s0, heap: S, block: ℕ, q, count: u64) {
     // Its block was free at the start, and all the others are as they were.
     free: H.block(s0, block) = None,
     others: ∀ c: ℕ, same(c, block) = false → H.block(heap, c) = H.block(s0, c),
-    size: q.toNat() = power(level),
-    some: 0 < q.toNat(),
+    size: q.to_nat() = power(level),
+    some: 0 < q.to_nat(),
     fits: Fits(q),
-    long: words.len() = (21 * q).toNat(),
-    holds: ∀ r: Rows(7 * q), r.words = words → Holds(7 * q, 4 * q, (3 * q).toNat(), r, map),
-    counted: count.toNat() = map.size(),
+    long: words.len() = (21 * q).to_nat(),
+    holds: ∀ r: Rows(7 * q), r.words = words → Holds(7 * q, 4 * q, (3 * q).to_nat(), r, map),
+    counted: count.to_nat() = map.size(),
     heard: Heard(H, s0, grown(level), heap),
 }
 
@@ -66,7 +66,7 @@ fn block_rows<S>(
     { q: u64 },
     { words: List<u64> },
     here: H.block(heap, b) = Some(words),
-    long: words.len() = (21 * q).toNat(),
+    long: words.len() = (21 * q).to_nat(),
     fits: Fits(q),
 ) → Rows(7 * q) {
     Rows::mk(H.block(heap, b).get(Option::is_there(here)), cong(List::len, _, _, Option::get_is(_, _, here)).trans(long.trans(fits.slots.right)), fits.slots.left)
@@ -74,7 +74,7 @@ fn block_rows<S>(
 
 theorem rows_are<S>(
     H: Heap<S>, heap: S, b: ℕ, { q: u64 }, { words: List<u64> }, here: H.block(heap, b) = Some(words),
-    long: words.len() = (21 * q).toNat(), fits: Fits(q),
+    long: words.len() = (21 * q).to_nat(), fits: Fits(q),
 ): block_rows(H, heap, b, here, long, fits).words = words {
     Option::get_is(_, _, here)
 }
@@ -85,7 +85,7 @@ namespace Store<S>({ H: Heap<S> }, { s0: S }) {
 
     fn rows(s: Store(H, s0)) → Rows(7 * s.q) { block_rows(H, s.heap, s.block, s.good.here, s.good.long, s.good.fits) }
 
-    theorem holds(s: Store(H, s0)): Holds(7 * s.q, 4 * s.q, (3 * s.q).toNat(), s.rows(), s.map()) {
+    theorem holds(s: Store(H, s0)): Holds(7 * s.q, 4 * s.q, (3 * s.q).to_nat(), s.rows(), s.map()) {
         s.good.holds(s.rows(), rows_are(H, s.heap, s.block, s.good.here, s.good.long, s.good.fits))
     }
 
@@ -100,8 +100,8 @@ namespace Store<S>({ H: Heap<S> }, { s0: S }) {
         r: Rows(7 * s.q),
         count: u64,
         map: FinMap<u64, u64>,
-        holds: Holds(7 * s.q, 4 * s.q, (3 * s.q).toNat(), r, map),
-        counted: count.toNat() = map.size(),
+        holds: Holds(7 * s.q, 4 * s.q, (3 * s.q).to_nat(), r, map),
+        counted: count.to_nat() = map.size(),
     ) → Good(H, s0, H.store(s.heap, s.block, r.words), s.block, s.q, count) {
         Good {
             level: s.good.level,
@@ -130,28 +130,28 @@ namespace Store<S>({ H: Heap<S> }, { s0: S }) {
     theorem get_right(s: Store(H, s0), k: u64): s.get(k) = s.map().get(k) { s.holds.get(k) }
 
     theorem room_says(s: Store(H, s0), k: u64, yes: s.has_room(k)):
-        s.map().size() < (3 * s.q).toNat() ∨ s.map().get(k).is_some()
+        s.map().size() < (3 * s.q).to_nat() ∨ s.map().get(k).is_some()
     {
         match room_or_there(yes) {
-            Inl(less) => Inl(eq_subst_l(λ (c: ℕ) => c < (3 * s.q).toNat(), s.good.counted, less)),
+            Inl(less) => Inl(eq_subst_l(λ (c: ℕ) => c < (3 * s.q).to_nat(), s.good.counted, less)),
             Inr(there) => Inr(cong(λ (o: Option<u64>) => o.is_some(), _, _, s.get_right(k).symm).trans(there)),
         }
     }
 
     // `old` is what is found, and the count says how many entries there are then.
     theorem counts_put(s: Store(H, s0), k, v: u64, room: s.has_room(k)):
-        (if Rows::set(s.rows(), 4 * s.q, k, v).fst.is_some() { s.count } else { s.count + 1 }).toNat() = s.map().insert(k, v).size()
+        (if Rows::set(s.rows(), 4 * s.q, k, v).fst.is_some() { s.count } else { s.count + 1 }).to_nat() = s.map().insert(k, v).size()
     {
         have old: Rows::set(s.rows(), 4 * s.q, k, v).fst = s.map().get(k) := s.get_right(k);
         rw(old, s.holds.size_set(k, v, s.room_says(k, room)));
         count_more(_, s.good.counted, match s.room_says(k, room) {
-            Inl(less) => Inl(eq_subst_l(λ (c: ℕ) => c < (3 * s.q).toNat(), s.good.counted, less)),
+            Inl(less) => Inl(eq_subst_l(λ (c: ℕ) => c < (3 * s.q).to_nat(), s.good.counted, less)),
             Inr(there) => Inr(there),
         })
     }
 
     theorem counts_removed(s: Store(H, s0), k: u64):
-        (if Rows::remove(s.rows(), 4 * s.q, k).fst.is_some() { s.count - 1 } else { s.count }).toNat() = s.map().remove(k).size()
+        (if Rows::remove(s.rows(), 4 * s.q, k).fst.is_some() { s.count - 1 } else { s.count }).to_nat() = s.map().remove(k).size()
     {
         have old: Rows::remove(s.rows(), 4 * s.q, k).fst = s.map().get(k) := s.get_right(k);
         rw(old, s.holds.size_removed(k));

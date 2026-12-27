@@ -21,7 +21,7 @@ namespace Error {
     fn told(number: ℕ) → Text { if number = 90 { b"line too long" } else { known(number) } }
 
     // What to tell a person.
-    fn text(self: Error) → Text { told(self.number.toNat()) }
+    fn text(self: Error) → Text { told(self.number.to_nat()) }
 }
 
 instance Show<Error> { shown := Error::text }

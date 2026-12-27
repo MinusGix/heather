@@ -24,7 +24,7 @@ struct Piece {
 }
 
 namespace Piece {
-    fn size(p: Piece) → ℕ { 512 * p.count.toNat() }
+    fn size(p: Piece) → ℕ { 512 * p.count.to_nat() }
 
     fn end(p: Piece) → ℕ { p.start + p.size() }
 
@@ -62,7 +62,7 @@ theorem in_order_end(ps: List<Piece>, order: InOrder(ps)): 512 <= end_of(ps) {
         [p, .._] with (ih) => {
             have ⟨at, before⟩ := order;
             have low := ih(before);
-            have is: end_of([p, .._]) = p.start + 512 * p.count.toNat() := Refl();
+            have is: end_of([p, .._]) = p.start + 512 * p.count.to_nat() := Refl();
             rw(is);
             by omega
         },
@@ -93,7 +93,7 @@ theorem piece_end(
             i + 1 => {
                 have ⟨first, before⟩ := order;
                 have ⟨low, high⟩ := ih(before, i, at);
-                have is: end_of([q, ..rest]) = q.start + 512 * q.count.toNat() := Refl();
+                have is: end_of([q, ..rest]) = q.start + 512 * q.count.to_nat() := Refl();
                 ⟨low, { rw(is); by omega }⟩
             },
         },
@@ -104,7 +104,7 @@ theorem piece_end(
 theorem State::block_low(
     { count: u64 }, s: Own(count), c: ℕ, ws: List<u64>,
     had: s.block(c) = Some(ws),
-): c < 512 * count.toNat() {
+): c < 512 * count.to_nat() {
     let l := State::lying(s, c, ws, had);
     let t := s.whole.tidy;
     have inside := l.inside;
@@ -190,8 +190,8 @@ theorem look_changed(
                 have ⟨first, before⟩ := order;
                 have ⟨_, high⟩ := piece_end(rest, before, i, p, at);
                 have more := ih(before, i, at);
-                have low: c < 512 * p.count.toNat() := low;
-                have high: p.start + 512 * p.count.toNat() <= end_of(rest) := high;
+                have low: c < 512 * p.count.to_nat() := low;
+                have high: p.start + 512 * p.count.to_nat() <= end_of(rest) := high;
                 match le_dec(r.start, b) {
                     Inl(from) => {
                         have not: ¬(b = p.start + c) := λ is => by omega;
@@ -219,7 +219,7 @@ theorem end_changed(
         [r, ..rest] => match i {
             0 => {
                 have is: r = p := Option::some_inj(_, _, at);
-                have here: q.start + 512 * q.count.toNat() = p.start + 512 * p.count.toNat() := {
+                have here: q.start + 512 * q.count.to_nat() = p.start + 512 * p.count.to_nat() := {
                     rw(start, count);
                     Refl()
                 };
@@ -292,7 +292,7 @@ theorem look_past(ps: List<Piece>, order: InOrder(ps), b: ℕ, past: end_of(ps) 
     match ps {
         [] => Refl(),
         [p, ..rest] => {
-            have past: p.start + 512 * p.count.toNat() <= b := past;
+            have past: p.start + 512 * p.count.to_nat() <= b := past;
             have none: (∀ o: Option<List<u64>>, p.heap.block(b - p.start) = o → o = None) := λ o => match o {
                 None => λ _ => Refl(),
                 Some(ws) => λ had => {

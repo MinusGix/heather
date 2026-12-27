@@ -178,7 +178,7 @@ impl Elab<'_, '_> {
             let of = self.a.whnf(self.module, a, d)?;
             let part = match self.a.head_of(of) {
                 N::Global(id, _) if ["BitVec", "Bool"].iter().any(|n| self.module.known(n) == Some(id)) => { known.push(false); Part::Variable }
-                N::Nat => return Err(err("a variable of a rule is a word or a bit. A width comes before all of those, and another number is `toNat` of a word")),
+                N::Nat => return Err(err("a variable of a rule is a word or a bit. A width comes before all of those, and another number is `to_nat` of a word")),
                 N::Global(id, _) if self.module.known("List") == Some(id) =>
                     return Err(err("a variable of a rule is a word or a bit. Operations on buffers stay in the order in which they are written")),
                 _ if let (N::Global(id, _), args) = self.a.head_args(a) && Some(id) == marked => {

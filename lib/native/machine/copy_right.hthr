@@ -106,8 +106,8 @@ namespace Native {
 
     // ## The bytes
 
-    theorem place_of_item(p: BitVec(64), i: ℕ): p.add(BitVec::ofNat(1 * i)) = p.add(BitVec::ofNat(i)) {
-        map_eq(λ (n: ℕ) => p.add(BitVec::ofNat(n)), _, _, (by omega: 1 * i = i))
+    theorem place_of_item(p: BitVec(64), i: ℕ): p.add(BitVec::of_nat(1 * i)) = p.add(BitVec::of_nat(i)) {
+        map_eq(λ (n: ℕ) => p.add(BitVec::of_nat(n)), _, _, (by omega: 1 * i = i))
     }
 
     theorem item_byte(
@@ -115,7 +115,7 @@ namespace Native {
         h: Lies(Width::w8, m, r, p, xs),
         i: ℕ,
         low: i < xs.len(),
-    ): m(p.add(BitVec::ofNat(i))) = word_at(xs, i) {
+    ): m(p.add(BitVec::of_nat(i))) = word_at(xs, i) {
         map_eq(m, _, _, place_of_item(p, i).symm).trans(Eq::trans(byte_word(m, _), h.words(i, low)))
     }
 
@@ -128,11 +128,11 @@ namespace Native {
         have long := copied_length(to, from);
         Lies::mk(eq_subst_l(λ (n: ℕ) => 1 * n < pow(2, 64), long, h.small), λ i low => h.inside(i, eq_subst_r(λ (n: ℕ) => i < n, long, low)), λ i low => {
             have small: i < to.len() := eq_subst_r(λ (n: ℕ) => i < n, long, low);
-            let a := p.add(BitVec::ofNat(i));
+            let a := p.add(BitVec::of_nat(i));
             let all := m.copy(p, q, n);
-            have place: a.sub(p) = BitVec::ofNat(i) := Linux::offset(p, BitVec::ofNat(i));
+            have place: a.sub(p) = BitVec::of_nat(i) := Linux::offset(p, BitVec::of_nat(i));
             have count: Bits::toNat(a.sub(p)) = i :=
-                map_eq(λ (x: Bits(64)) => x.toNat(), _, _, place).trans(BitVec::toNat_ofNat(64, i, lt_trans(i, to.len(), pow(2, 64), small, one_each(_, _, h.small))));
+                map_eq(λ (x: Bits(64)) => x.to_nat(), _, _, place).trans(BitVec::to_nat_of_nat(64, i, lt_trans(i, to.len(), pow(2, 64), small, one_each(_, _, h.small))));
             have byte: all(a) = word_at(std::data::list::copied::copied(to, from), i) := match lt_or_ge(i, n) {
                 Inl(copies) => {
                     have some: i < from.len() := lt_of_lt_of_le(_, _, _, copies, size.first);
@@ -156,7 +156,7 @@ namespace Native {
     struct Two(own: Rights, f: Frame(own), A: Areas(own, f, changing(Given::copy.summary().wrote)), x: View, to, from: List<BitVec(8)>) {
         to_: Lies(Width::w8, x.mem, A.at_(first_own), x.gpr.rdi, to),
         from_: Lies(Width::w8, x.mem, A.at_(Succ(first_own)), x.gpr.rsi, from),
-        long: x.gpr.rdx = BitVec::ofNat(to.len()),
+        long: x.gpr.rdx = BitVec::of_nat(to.len()),
         size: Smaller(CopyOver::count(x), from.len(), to.len()),
     }
 
@@ -170,12 +170,12 @@ namespace Native {
         let from := given.snd.fst;
         have rdi: x.gpr.rdi = regs(4) := reg(4, le_of_leb(_, _, Refl()));
         have rsi: x.gpr.rsi = regs(3) := reg(3, le_of_leb(_, _, Refl()));
-        have rdx: x.gpr.rdx = BitVec::ofNat(vs.fst.len()) := reg(2, le_of_leb(_, _, Refl())).trans(to.size);
-        have rcx: x.gpr.rcx = BitVec::ofNat(vs.snd.fst.len()) := reg(1, le_of_leb(_, _, Refl())).trans(from.size);
-        have a: x.gpr.rcx.toNat() = vs.snd.fst.len() :=
-            map_eq(λ (x: Bits(64)) => x.toNat(), _, _, rcx).trans(BitVec::toNat_ofNat(64, _, one_each(_, _, from.lies.small)));
-        have b: x.gpr.rdx.toNat() = vs.fst.len() :=
-            map_eq(λ (x: Bits(64)) => x.toNat(), _, _, rdx).trans(BitVec::toNat_ofNat(64, _, one_each(_, _, to.lies.small)));
+        have rdx: x.gpr.rdx = BitVec::of_nat(vs.fst.len()) := reg(2, le_of_leb(_, _, Refl())).trans(to.size);
+        have rcx: x.gpr.rcx = BitVec::of_nat(vs.snd.fst.len()) := reg(1, le_of_leb(_, _, Refl())).trans(from.size);
+        have a: x.gpr.rcx.to_nat() = vs.snd.fst.len() :=
+            map_eq(λ (x: Bits(64)) => x.to_nat(), _, _, rcx).trans(BitVec::to_nat_of_nat(64, _, one_each(_, _, from.lies.small)));
+        have b: x.gpr.rdx.to_nat() = vs.fst.len() :=
+            map_eq(λ (x: Bits(64)) => x.to_nat(), _, _, rdx).trans(BitVec::to_nat_of_nat(64, _, one_each(_, _, to.lies.small)));
         have count: CopyOver::count(x) = smaller(vs.snd.fst.len(), vs.fst.len()) :=
             CopyOver::count_is(x).trans(cong_args(smaller, a, b));
         Two::mk(eq_subst_l(λ (p: Bits(64)) => Lies(Width::w8, x.mem, A.at_(first_own), p, vs.fst), rdi, to.lies), eq_subst_l(λ (p: Bits(64)) => Lies(Width::w8, x.mem, A.at_(Succ(first_own)), p, vs.snd.fst), rsi, from.lies), rdx, eq_subst_l(λ (n: ℕ) => Smaller(n, vs.snd.fst.len(), vs.fst.len()), count, smaller_is(_, _)))
@@ -270,8 +270,8 @@ namespace Native {
                     λ l below => after_reg(f, g, v, Memory::mk(m, o), l, below);
                 have kept: (∀ l < 15, reg_words(g)(l) = reg_words(x.gpr)(l) → t.at(seen_inside(0, l)) = s.at(seen_inside(0, l))) :=
                     λ l below e => eq_subst_l(λ (p: ℕ) => t.at(p) = s.at(p), inside_same(l, below), Eq::trans(same_(l, below), Eq::trans(e, Eq::trans(reg(l, below), entered_reg(f, regs, Memory::mk(x.mem, o), l, below)))));
-                have long: t.at(2) = BitVec::ofNat(std::data::list::copied::copied(vs.fst, vs.snd.fst).len()) :=
-                    same_(2, le_of_leb(_, _, Refl())).trans(two.long.trans(map_eq(λ (n: ℕ) => BitVec::ofNat(n), _, _, copied_length(vs.fst, vs.snd.fst).symm)));
+                have long: t.at(2) = BitVec::of_nat(std::data::list::copied::copied(vs.fst, vs.snd.fst).len()) :=
+                    same_(2, le_of_leb(_, _, Refl())).trans(two.long.trans(map_eq(λ (n: ℕ) => BitVec::of_nat(n), _, _, copied_length(vs.fst, vs.snd.fst).symm)));
                 have shown: Lies(Width::w8, m, A.at_(first_own), t.at(0), std::data::list::copied::copied(vs.fst, vs.snd.fst)) :=
                     eq_subst_r(λ (p: Bits(64)) => Lies(Width::w8, m, A.at_(first_own), p, std::data::list::copied::copied(vs.fst, vs.snd.fst)), same_(0, le_of_leb(_, _, Refl())), lies_copied(x.mem, _, _, _, _, vs.fst, vs.snd.fst, n, two.to_, two.from_, two.size));
                 have keep: ((l: ℕ) → leb(Succ(l), 15) → reg_words(g)(l) = reg_words(x.gpr)(l) → t.at(seen_inside(0, l)) = s.at(seen_inside(0, l))) :=

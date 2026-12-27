@@ -65,7 +65,7 @@ namespace Amx {
     // Replace the rows from `first` on with `rows` and then zeros.
     fn writeRows(t: TReg, first: ℕ, rows: List<Bits(512)>) → Sem(Unit) {
         let old := (<- readTile(t)).row;
-        setTiles(λ s => s.withRows(t, Table::ofFn(λ i => if blt(i.toNat(), first) { old.get(i) } else { rows.getD(i.toNat() - first, bv(0, 512)) })))
+        setTiles(λ s => s.withRows(t, Table::ofFn(λ i => if blt(i.to_nat(), first) { old.get(i) } else { rows.getD(i.to_nat() - first, bv(0, 512)) })))
     }
 
     fn setStartRow(i: ℕ) → Sem(Unit) { setTiles(λ s => s with { startRow = Bits::ofNat(8, i) }) }
@@ -104,8 +104,8 @@ namespace Amx {
     // which after some progress may wait for the next attempt. `leftover` may do part of the faulting
     // row.
     fn forRows<α>(t: Tile, prepare: ℕ → Sem(α), finish: ℕ → List<α> → Sem(Unit), leftover: ℕ → Sem(Unit)) → Sem(Unit) {
-        let start := (<- Sem::regs).tiles.startRow.toNat();
-        let rows := t.rowCount.toNat();
+        let start := (<- Sem::regs).tiles.startRow.to_nat();
+        let rows := t.rowCount.to_nat();
         <- useTileData(Fault::udIf((! t.usable()) || ble(rows, start)));
         let stops <- Sem::showsIf(Choice::tileStopsForInterrupt, blt(start + 1, rows));
         let postponed <- Sem::anyUpTo(if stops { rows - start - 1 } else { 0 });
@@ -142,12 +142,12 @@ namespace Amx {
             },
             tileloadd(_, dst, src) => {
                 let t <- readTile(dst);
-                forRows(t, λ i => { loadBytes((<- src.row(i)), t.rowBytes.toNat()) }, writeRows(dst), λ _ => Sem::pure(()))
+                forRows(t, λ i => { loadBytes((<- src.row(i)), t.rowBytes.to_nat()) }, writeRows(dst), λ _ => Sem::pure(()))
             },
             tilestored(dst, src) => {
                 let t <- readTile(src);
                 let value: ℕ → Bits(512) := λ i => t.row.get(Bits::ofNat(4, i));
-                forRows(t, λ i => { Sem::pure(DataMove(src = MoveSource::value(value(i)), dst = (<- ReadWrite::locateRun((<- dst.row(i)), 0, t.rowBytes.toNat(), AccessKind::write)))) }, λ _ => storeRows, λ i => { storeBytes((<- dst.row(i)), t.rowBytes.toNat(), value(i)) })
+                forRows(t, λ i => { Sem::pure(DataMove(src = MoveSource::value(value(i)), dst = (<- ReadWrite::locateRun((<- dst.row(i)), 0, t.rowBytes.to_nat(), AccessKind::write)))) }, λ _ => storeRows, λ i => { storeBytes((<- dst.row(i)), t.rowBytes.to_nat(), value(i)) })
             },
             multiplyAdd(product, dst, left, right) => { // TDPBSSD TCMMRLFP16PS and so on
                 let old <- readTile(dst);
@@ -155,7 +155,7 @@ namespace Amx {
                 let b <- readTile(right);
                 let repeated := beq(dst, left) || beq(dst, right) || beq(left, right);
                 <- useTileData(Fault::udIf(repeated || (! Matrix::multipliable(old, a, b))));
-                <- writeRows(dst, 0, List::map(List::range(old.rowCount.toNat()), product.row((<- product.control()), old, a, b)));
+                <- writeRows(dst, 0, List::map(List::range(old.rowCount.to_nat()), product.row((<- product.control()), old, a, b)));
                 setStartRow(0)
             },
             rowToVector(conversion, dst, src, row) => { // TILEMOVROW TCVTROW

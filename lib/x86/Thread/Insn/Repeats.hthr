@@ -292,11 +292,11 @@ namespace Strings {
         same: v'.gpr = v.gpr,
         h: View::Registers(partway(op, sz, v', d, m), q),
     ): count(q) = total(op, v) - d {
-        let c := v.gpr.rcx.toNat();
+        let c := v.gpr.rcx.to_nat();
         have r: q.gpr.get(Gpr::rcx) = left(times(op), v'.gpr.rcx, d) := h.gpr(Gpr::rcx, _, Refl());
         have now: q.gpr.get(Gpr::rcx) = bv(c - d, 64) := by rw(r, counts, same);
         have all: total(op, v) = c := by rw(total, counts);
-        by rw(count, now, same_width(bv(c - d, 64)), BitVec::toNat_ofNat(64, c - d, at_most_word(c, d, BitVec::toNat_lt_pow(v.gpr.rcx))), all)
+        by rw(count, now, same_width(bv(c - d, 64)), BitVec::to_nat_of_nat(64, c - d, at_most_word(c, d, BitVec::to_nat_lt_pow(v.gpr.rcx))), all)
     }
 
     theorem since(
@@ -415,7 +415,7 @@ namespace Strings {
         fits: Le(d + t, total(op, v)),
         h: Now(cx, op, sz, v, end, d, q),
     ): Now(cx, op, sz, v, end, d + t, onward(op, sz, q, t)) {
-        let c := v.gpr.rcx.toNat();
+        let c := v.gpr.rcx.to_nat();
         have all: total(op, v) = c := by rw(total, counts);
         have now: count(q) - t = c - (d + t) :=
             by rw(count_is(op, sz, v, v with { rip = end }, d, v.mem, Regs::asUser(q), counts, Refl(), h.regs), all, less_twice(c, d, t, { rw(-all); fits }));

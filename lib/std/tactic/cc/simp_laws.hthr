@@ -68,11 +68,11 @@ namespace SimpSet {
     // 8 = BitVec::nat, 3 = name_of(BitVec)
     fn bitvec_nat() → SimpSet {
         default(8, 3, [
-            39, // BitVec::ofNat_toNat
-            40, // BitVec::toNat_ofNat
-            41, // BitVec::toNat_concat
-            42, // BitVec::toNat_shift_right
-            43, // BitVec::toNat_band_low_mask
+            39, // BitVec::of_nat_to_nat
+            40, // BitVec::to_nat_of_nat
+            41, // BitVec::to_nat_concat
+            42, // BitVec::to_nat_shift_right
+            43, // BitVec::to_nat_band_low_mask
             44, // BitVec::eq_bit_self
         ])
     }

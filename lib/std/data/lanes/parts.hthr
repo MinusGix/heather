@@ -32,18 +32,18 @@ namespace Lanes {
     // # Which place
 
     // Round `i` is about place `i`, however the loop writes that. With `for i in x` for a word `x`, it is
-    // `xs[i.toNat()]`, where `i` is the word for the number of the round.
+    // `xs[i.to_nat()]`, where `i` is the word for the number of the round.
     class Place(m: ℕ, place: (i: ℕ) → i < m → ℕ) {
         is: ∀ i: ℕ, ∀ h: i < m, place(i, h) = i,
     }
 
     inst fn place_number({ m: ℕ }) → Place(m, λ i _ => i) { Place::mk(λ _ _ => Refl()) }
 
-    theorem word_number({ w: ℕ }, x: BitVec(w), i: ℕ, h: i < x.toNat()): BitVec::ofNat<w>(i).toNat() = i {
-        BitVec::toNat_ofNat(w, i, lt_trans(_, _, _, h, BitVec::toNat_lt_pow(x)))
+    theorem word_number({ w: ℕ }, x: BitVec(w), i: ℕ, h: i < x.to_nat()): BitVec::of_nat<w>(i).to_nat() = i {
+        BitVec::to_nat_of_nat(w, i, lt_trans(_, _, _, h, BitVec::to_nat_lt_pow(x)))
     }
 
-    inst fn place_word({ w: ℕ }, { x: BitVec(w) }) → Place(x.toNat(), λ i _ => BitVec::ofNat<w>(i).toNat()) {
+    inst fn place_word({ w: ℕ }, { x: BitVec(w) }) → Place(x.to_nat(), λ i _ => BitVec::of_nat<w>(i).to_nat()) {
         Place::mk(λ i h => word_number(x, i, h))
     }
 
@@ -281,22 +281,22 @@ theorem Loop::count_by_same<I, S>(
 }
 
 // `for i in x` with a word `x` is a loop over the numbers below it.
-theorem Loop::word_is_count<S>({ w: ℕ }, x: BitVec(w), body: (i: BitVec(w)) → S → i.toNat() < x.toNat() → S, s: S):
-    Loop::count_by(BitVec::op_count(n := w), x, body).run((BitVec::ofNat(0), s)) = Loop::count(x.toNat(), λ i s h => body(BitVec::ofNat(i), s, eq_subst_l(λ k => k < x.toNat(), Lanes::word_number(x, i, h), h))).run((0, s))
+theorem Loop::word_is_count<S>({ w: ℕ }, x: BitVec(w), body: (i: BitVec(w)) → S → i.to_nat() < x.to_nat() → S, s: S):
+    Loop::count_by(BitVec::op_count(n := w), x, body).run((BitVec::of_nat(0), s)) = Loop::count(x.to_nat(), λ i s h => body(BitVec::of_nat(i), s, eq_subst_l(λ k => k < x.to_nat(), Lanes::word_number(x, i, h), h))).run((0, s))
 {
     let numbered :=
-        λ (i: ℕ) (s: S) (h: i < x.toNat()) => body(BitVec::ofNat(i), s, eq_subst_l(λ k => k < x.toNat(), Lanes::word_number(x, i, h), h));
+        λ (i: ℕ) (s: S) (h: i < x.to_nat()) => body(BitVec::of_nat(i), s, eq_subst_l(λ k => k < x.to_nat(), Lanes::word_number(x, i, h), h));
     Loop::count_by_same(
         BitVec::op_count(n := w),
         x,
         body,
-        λ i s h => numbered(i.toNat(), s, h),
+        λ i s h => numbered(i.to_nat(), s, h),
         λ i s h => {
-            have all: (∀ k: BitVec(w), k = i → ∀ g: k.toNat() < x.toNat(), body(i, s, h) = body(k, s, g)) :=
-                λ k e => eq_subst_l(λ k => ∀ g: k.toNat() < x.toNat(), body(i, s, h) = body(k, s, g), e, λ g => cong_fn(body(i, s), le_unique(_, _, h, g)));
-            all(BitVec::ofNat(i.toNat()), BitVec::ofNat_toNat(i), _)
+            have all: (∀ k: BitVec(w), k = i → ∀ g: k.to_nat() < x.to_nat(), body(i, s, h) = body(k, s, g)) :=
+                λ k e => eq_subst_l(λ k => ∀ g: k.to_nat() < x.to_nat(), body(i, s, h) = body(k, s, g), e, λ g => cong_fn(body(i, s), le_unique(_, _, h, g)));
+            all(BitVec::of_nat(i.to_nat()), BitVec::of_nat_to_nat(i), _)
         },
-        BitVec::ofNat(0),
+        BitVec::of_nat(0),
         s,
     ).trans(Loop::count_is_by(BitVec::op_count(n := w), x, numbered, s).symm)
 }

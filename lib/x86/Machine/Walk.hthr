@@ -113,7 +113,7 @@ namespace Permissions {
     }
 
     fn keyDenies(g: Permissions, key: Bits(4), r: Paging, acc: Access) → Bool {
-        let disabled := Bits::lane(if g.user { r.pkru } else { r.pkrs }, 2, key.toNat());
+        let disabled := Bits::lane(if g.user { r.pkru } else { r.pkrs }, 2, key.to_nat());
         (if g.user { r.cr4.pke } else { r.cr4.pks }) && r.efer.lma && (! acc.isFetch()) && (disabled.bit(0) || (Walk::checksWrite(r, acc) && disabled.bit(1)))
     }
 }
@@ -208,7 +208,7 @@ namespace Walk {
         match topLevel(r) {
             paePdpt => r.cr3.toBits().field(5, 27) * 32,
             pd32 => r.cr3.frame.field(0, 20) * Address::pageBytes,
-            _ => r.cr3.frame.toNat() * Address::pageBytes,
+            _ => r.cr3.frame.to_nat() * Address::pageBytes,
         }
     }
 

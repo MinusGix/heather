@@ -37,16 +37,16 @@ theorem later_same(xs: List<ℕ>, i: Index(xs)): later(xs, i) = xs[i] {
 // What `omega` knows, in each kind of number.
 theorem in_nat(xs: List<ℕ>, i: Index(xs), g: Gap(xs)): i.at < xs.len() ∧ g.at <= xs.len() { by omega }
 
-theorem in_word(xs: List<ℕ>, i: Index(xs, u64), g: Gap(xs, u64)): i.at.toNat() < xs.len() ∧ g.at.toNat() <= xs.len() {
+theorem in_word(xs: List<ℕ>, i: Index(xs, u64), g: Gap(xs, u64)): i.at.to_nat() < xs.len() ∧ g.at.to_nat() <= xs.len() {
     by omega
 }
 
-theorem in_any<N: Natural>(xs: List<ℕ>, i: Index(xs, N)): i.at.toNat() < xs.len() { by omega }
+theorem in_any<N: Natural>(xs: List<ℕ>, i: Index(xs, N)): i.at.to_nat() < xs.len() { by omega }
 
 // A field of a known instance is read as what it is there.
 struct Small<N: Natural> {
     at: N,
-    low: at.toNat() < 5,
+    low: at.to_nat() < 5,
 }
 
 theorem small_nat(x: Small<ℕ>): x.at < 5 {
@@ -54,7 +54,7 @@ theorem small_nat(x: Small<ℕ>): x.at < 5 {
     by omega
 }
 
-theorem small_word(x: Small<u64>): x.at.toNat() < 5 {
+theorem small_word(x: Small<u64>): x.at.to_nat() < 5 {
     have low := x.low;
     by omega
 }

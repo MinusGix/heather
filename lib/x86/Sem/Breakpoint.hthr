@@ -118,7 +118,7 @@ namespace AccessLog {
     }
 
     fn usePort(w: AccessLog, bs: List<Breakpoint>, p: Port) → AccessLog {
-        let numbers := List::map(List::range'(p.number.toNat(), p.width.size().bits() / 8), Bits::ofNat(64));
+        let numbers := List::map(List::range'(p.number.to_nat(), p.width.size().bits() / 8), Bits::ofNat(64));
         w with { hits = w.hits | Breakpoint::hitsAt(bs, numbers), near = w.near || (! bs.isEmpty()) }
     }
 

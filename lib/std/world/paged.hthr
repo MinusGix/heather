@@ -28,7 +28,7 @@ struct Open<W> {
 namespace Open {
     // One byte. If that fills the page, the page goes out.
     fn put<W: Write>(self: &mut Open<W>, c: u8) → Result<Unit, Error> {
-        self.page := with_byte(self.page, self.used.toNat(), c);
+        self.page := with_byte(self.page, self.used.to_nat(), c);
         self.used := self.used + 1;
         if self.used < 4096 {
             return Ok(());
@@ -56,7 +56,7 @@ namespace Open {
         }
         let used := self.used;
         self.used := 0;
-        let answer := self.inner.write(self.page.take(used.toNat()));
+        let answer := self.inner.write(self.page.take(used.to_nat()));
         self.trouble := answer.err();
         answer
     }
@@ -66,7 +66,7 @@ namespace Open {
     // There is room for the page and the two numbers, a byte of the page is free, and after a trouble nothing waits.
     struct Fits<W>(p: Open<W>) {
         long: 4106 <= p.page.len(),
-        free: p.used.toNat() < 4096,
+        free: p.used.to_nat() < 4096,
         empty: ∀ why: Error, p.trouble = Some(why) → p.used = 0,
     }
 
@@ -74,7 +74,7 @@ namespace Open {
 
     // Which buffer it is.
     fn as_buffer<W>(p: Open<W>) → Buffered<W> {
-        Buffered { inner: p.inner, waiting: p.page.take(p.used.toNat()), trouble: p.trouble }
+        Buffered { inner: p.inner, waiting: p.page.take(p.used.to_nat()), trouble: p.trouble }
     }
 
     // The same for both: what they answer, and what they are afterwards.
@@ -124,7 +124,7 @@ namespace Open {
         have full: ¬waiting.len() + [c].len() < Buffered::page := by omega;
         rw(Buffered::write_full(inner, waiting, [c], full), whole, drop_whole([c], _, fits));
         have none := take_none(page);
-        have zero: (0: u64).toNat() < 4096 := by omega;
+        have zero: (0: u64).to_nat() < 4096 := by omega;
         match W.write(inner, page.take(4096)) {
             (Err(why), after) =>
                 ⟨Refl(), map_eq(λ waiting => Buffered { inner: after, waiting: waiting, trouble: Some(why) }, _, _, none), Fits::mk(long, zero, λ _ _ => Refl())⟩,
@@ -143,24 +143,24 @@ namespace Open {
     ): Same(put(p, c), Buffered::write(p.as_buffer(), [c])) {
         have long := fits.long;
         have free := fits.free;
-        have room: p.used.toNat() < p.page.len() := by omega;
-        let page := p.page.replace(p.used.toNat(), c);
-        let waiting := p.page.take(p.used.toNat());
+        have room: p.used.to_nat() < p.page.len() := by omega;
+        let page := p.page.replace(p.used.to_nat(), c);
+        let waiting := p.page.take(p.used.to_nat());
         have same_long: page.len() = p.page.len() := length_replace(p.page, _, c);
         have still: 4106 <= page.len() := by omega;
-        have waits: waiting.len() = p.used.toNat() := len_take(p.page, _, by omega);
-        have grown: page.take(p.used.toNat() + 1) = waiting ++ [c] := take_put(p.page, p.used.toNat(), c, room);
-        have next: (p.used + 1).toNat() = p.used.toNat() + 1 := by omega;
-        rw(put, as_buffer, fine, with_byte_is(p.page, p.used.toNat(), c, room));
+        have waits: waiting.len() = p.used.to_nat() := len_take(p.page, _, by omega);
+        have grown: page.take(p.used.to_nat() + 1) = waiting ++ [c] := take_put(p.page, p.used.to_nat(), c, room);
+        have next: (p.used + 1).to_nat() = p.used.to_nat() + 1 := by omega;
+        rw(put, as_buffer, fine, with_byte_is(p.page, p.used.to_nat(), c, room));
         if more: p.used + 1 < 4096 {
             have is_page: Buffered::page = 4096 := Refl();
             have one: [c].len() = 1 := Refl();
             have short: waiting.len() + [c].len() < Buffered::page := by omega;
-            have joined: page.take((p.used + 1).toNat()) = waiting ++ [c] := { rw(next); grown };
+            have joined: page.take((p.used + 1).to_nat()) = waiting ++ [c] := { rw(next); grown };
             rw(Buffered::write_short(p.inner, waiting, [c], short));
             ⟨Refl(), map_eq(λ waiting => Buffered { inner: p.inner, waiting: waiting, trouble: None }, _, _, joined), Fits::mk(still, by omega, λ _ no => not_none(no))⟩
         } else {
-            have last: p.used.toNat() + 1 = 4096 := by omega;
+            have last: p.used.to_nat() + 1 = 4096 := by omega;
             rw(last) in grown;
             sends_same(p.inner, page, waiting, c, still, by omega, grown)
         }
@@ -218,9 +218,9 @@ namespace Open {
             [] => λ p fits fine => {
                 have long := fits.long;
                 have free := fits.free;
-                let waiting := p.page.take(p.used.toNat());
+                let waiting := p.page.take(p.used.to_nat());
                 have is_page: Buffered::page = 4096 := Refl();
-                have waits: waiting.len() = p.used.toNat() := len_take(p.page, _, by omega);
+                have waits: waiting.len() = p.used.to_nat() := len_take(p.page, _, by omega);
                 have nothing: b"".len() = 0 := Refl();
                 have short: waiting.len() + b"".len() < Buffered::page := by omega;
                 rw(write_none(p, fine), as_buffer, fine, Buffered::write_short(p.inner, waiting, b"", short), append_nil);
@@ -323,9 +323,9 @@ namespace Open {
         p: Open<W>,
         fits: Fits(p), fine: p.trouble = None,
     ): Same(flush(p), Buffered::flush(p.as_buffer())) {
-        have zero: (0: u64).toNat() < 4096 := by omega;
+        have zero: (0: u64).to_nat() < 4096 := by omega;
         rw(flush, Buffered::flush, Buffered::send, as_buffer, fine);
-        match W.write(p.inner, p.page.take(p.used.toNat())) {
+        match W.write(p.inner, p.page.take(p.used.to_nat())) {
             (answer, after) =>
                 ⟨Refl(), map_eq(λ waiting => Buffered { inner: after, waiting: waiting, trouble: answer.err() }, _, _, take_none(p.page)), Fits::mk(fits.long, zero, λ _ _ => Refl())⟩,
         }
@@ -338,9 +338,9 @@ namespace Open {
         broken: p.trouble = Some(why),
     ): Same(flush(p), Buffered::flush(p.as_buffer())) {
         have empty := fits.empty(why, broken);
-        have none: p.page.take(p.used.toNat()) = b"" := { rw(empty); take_none(p.page) };
+        have none: p.page.take(p.used.to_nat()) = b"" := { rw(empty); take_none(p.page) };
         rw(flush, Buffered::flush, Buffered::send, as_buffer, broken);
-        ⟨Refl(), map_eq(λ trouble => Buffered { inner: p.inner, waiting: p.page.take(p.used.toNat()), trouble: trouble }, _, _, broken).trans(map_eq(λ waiting => Buffered { inner: p.inner, waiting: waiting, trouble: Some(why) }, _, _, none)), fits⟩
+        ⟨Refl(), map_eq(λ trouble => Buffered { inner: p.inner, waiting: p.page.take(p.used.to_nat()), trouble: trouble }, _, _, broken).trans(map_eq(λ waiting => Buffered { inner: p.inner, waiting: waiting, trouble: Some(why) }, _, _, none)), fits⟩
     }
 
     theorem either(
@@ -429,28 +429,28 @@ namespace Open {
     theorem put_like<W: Write>(
         p: Open<W>, page: Text,
         same: SameBut(4096, 2, p.page, page),
-        free: p.used.toNat() < 4096,
+        free: p.used.to_nat() < 4096,
         c: u8,
     ): Like(put(p, c), put(p.with_page(page), c)) {
-        have next := same.byte(p.used.toNat(), c, free);
+        have next := same.byte(p.used.to_nat(), c, free);
         have sent := next.take(4096, by omega);
         rw(put, with_page);
         if p.used + 1 < 4096 {
-            ⟨with_byte(page, p.used.toNat(), c), ⟨Refl(), next⟩⟩
+            ⟨with_byte(page, p.used.to_nat(), c), ⟨Refl(), next⟩⟩
         } else {
             rw(-sent);
-            ⟨with_byte(page, p.used.toNat(), c), ⟨Refl(), next⟩⟩
+            ⟨with_byte(page, p.used.to_nat(), c), ⟨Refl(), next⟩⟩
         }
     }
 
-    theorem put_free<W: Write>(p: Open<W>, c: u8): put(p, c).snd.used.toNat() < 4096 {
+    theorem put_free<W: Write>(p: Open<W>, c: u8): put(p, c).snd.used.to_nat() < 4096 {
         rw(put);
-        have zero: (0: u64).toNat() < 4096 := by omega;
+        have zero: (0: u64).to_nat() < 4096 := by omega;
         if more: p.used + 1 < 4096 { by omega } else { zero }
     }
 
     theorem write_like<W: Write>(t: Text):
-        ∀ p: Open<W>, ∀ page: Text, p.trouble = None → p.used.toNat() < 4096 → SameBut(4096, 2, p.page, page) → Like(write(p, t), write(p.with_page(page), t))
+        ∀ p: Open<W>, ∀ page: Text, p.trouble = None → p.used.to_nat() < 4096 → SameBut(4096, 2, p.page, page) → Like(write(p, t), write(p.with_page(page), t))
     {
         match t {
             [] => λ p page fine free same => {
@@ -480,12 +480,12 @@ namespace Open {
 }
 
 namespace Paged {
-    theorem small_state(used: u64, free: used.toNat() < 4096): used < 65536 ∧ used < 4096 { ⟨by omega, by omega⟩ }
+    theorem small_state(used: u64, free: used.to_nat() < 4096): used < 65536 ∧ used < 4096 { ⟨by omega, by omega⟩ }
 
     // Shut and opened again, a page is the same but for the two bytes.
     theorem open_shut<W>(
         p: Open<W>,
-        long: 4106 <= p.page.len(), fine: p.trouble = None, free: p.used.toNat() < 4096,
+        long: 4106 <= p.page.len(), fine: p.trouble = None, free: p.used.to_nat() < 4096,
     ): ∃ page: Text, shut(p).open() = p.with_page(page) ∧ SameBut(4096, 2, p.page, page) {
         let page := with_number(p.page, 4096, 2, p.used);
         have small := small_state(p.used, free);
@@ -564,7 +564,7 @@ namespace Paged {
 
 namespace Paged {
     theorem open_fits<W>(p: Paged<W>, long: 4106 <= p.room.len()): Open::Fits(p.open()) {
-        have zero: (0: u64).toNat() < 4096 := by omega;
+        have zero: (0: u64).to_nat() < 4096 := by omega;
         rw(open);
         if fine: number_in(p.room, 4096, 2) < 4096 { Open::Fits::mk(long, by omega, λ _ no => Open::not_none(no)) } else { Open::Fits::mk(long, zero, λ _ _ => Refl()) }
     }
@@ -579,7 +579,7 @@ namespace Paged {
     theorem shut_fine<W>(p: Open<W>, fits: Open::Fits(p), fine: p.trouble = None): shut(p).as_buffer() = p.as_buffer() {
         let ⟨page, is, same⟩ := open_shut(p, fits.long, fine, fits.free);
         have free := fits.free;
-        have waits := same.take(p.used.toNat(), by omega);
+        have waits := same.take(p.used.to_nat(), by omega);
         map_eq(λ open => open.as_buffer(), _, _, is).trans(map_eq(λ waiting => Buffered { inner: p.inner, waiting: waiting, trouble: p.trouble }, _, _, waits.symm))
     }
 
@@ -590,7 +590,7 @@ namespace Paged {
         broken: p.trouble = Some(why),
     ): shut(p).as_buffer() = p.as_buffer() {
         have empty := fits.empty(why, broken);
-        have none: shut(p).room.take(p.used.toNat()) = p.page.take(p.used.toNat()) := {
+        have none: shut(p).room.take(p.used.to_nat()) = p.page.take(p.used.to_nat()) := {
             rw(empty);
             Open::take_none(shut(p).room).trans(Open::take_none(p.page).symm)
         };

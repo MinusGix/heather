@@ -35,7 +35,7 @@ import self::found;
 import self::frame;
 
 namespace Native::Bytes {
-    fn vec_field(x: Xmm) → RegField { RegField::vec(x.reg().toNat()) }
+    fn vec_field(x: Xmm) → RegField { RegField::vec(x.reg().to_nat()) }
 
     theorem vec_there(x: Xmm): RegisterThere(vec_field(x)) {
         match x {

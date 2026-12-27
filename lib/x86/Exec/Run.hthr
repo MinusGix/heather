@@ -273,7 +273,7 @@ namespace Interp {
                 let e := entry(memory, x.snd.snd);
                 [Action::processor(i, ProcessorAction::walk(e, FillOracle::extend(x.snd.fst, la)), 0), Action::processor(i, ProcessorAction::walk(e, FillOracle::setAccessed(x.snd.fst, la)), 0)]
             },
-            List::ofOption(oneOf(tables(s, i, la), la.toNat())),
+            List::ofOption(oneOf(tables(s, i, la), la.to_nat())),
         )
     }
 

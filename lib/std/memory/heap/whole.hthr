@@ -113,8 +113,8 @@ namespace Tidy({ count: u64 }, { s: Pages(count) }, { live, mine: Blocks }) {
         t: Tidy(count, s, live, mine),
         b: ℕ, n: u64,
         had: mine(b) = Some(n),
-        large: 512 < n.toNat(),
-    ): ∀ i < whole(n.toNat()), NotAway(s, b + 512 * i) {
+        large: 512 < n.to_nat(),
+    ): ∀ i < whole(n.to_nat()), NotAway(s, b + 512 * i) {
         λ i low => match zero_or_more(i) {
             Inl(first) => { rw(first, at_first(b)); t.not_away(b, n, had) },
             Inr(some) => λ start => not_true(_, λ on => {
@@ -127,8 +127,8 @@ namespace Tidy({ count: u64 }, { s: Pages(count) }, { live, mine: Blocks }) {
     }
 }
 
-theorem size_of_pages(n: u64, large: 512 < n.toNat()): whole_pages(n).toNat() = whole(n.toNat()) {
-    have all: (((n - 1) >> 9) + 1).toNat() = (n.toNat() + 511) / 512 := by omega;
+theorem size_of_pages(n: u64, large: 512 < n.to_nat()): whole_pages(n).to_nat() = whole(n.to_nat()) {
+    have all: (((n - 1) >> 9) + 1).to_nat() = (n.to_nat() + 511) / 512 := by omega;
     all
 }
 
@@ -136,15 +136,15 @@ theorem size_of_pages(n: u64, large: 512 < n.toNat()): whole_pages(n).toNat() = 
 
 // A block of `n` words at `x`, behind the heap.
 struct FarBlock(o: Places, x: ℕ, n: u64) {
-    large: 512 < n.toNat(),
-    place: as_word(x).toNat() = x,
+    large: 512 < n.to_nat(),
+    place: as_word(x).to_nat() = x,
     behind: o.begin <= x,
-    held: o.held(x) = whole(n.toNat()),
+    held: o.held(x) = whole(n.to_nat()),
 }
 
 struct Whole<M: Moves>(count: u64, room: Room<M, count>, live, mine, far: Blocks) {
     tidy: Tidy(count, room.pages, live, mine),
-    begin: 512 * count.toNat() <= elsewhere(room).begin,
+    begin: 512 * count.to_nat() <= elsewhere(room).begin,
     total: elsewhere(room).all = how_many_away(room.pages),
     near: ∀ x: ℕ, far(x) = None → elsewhere(room).held(x) = 0,
     far: ∀ x: ℕ, ∀ n: u64, far(x) = Some(n) → FarBlock(elsewhere(room), x, n),
@@ -168,19 +168,19 @@ struct After<M: Moves>(count: u64, s, after: Room<M, count>, live, mine, far: Bl
 }
 
 struct TookBlock<M: Moves>(count: u64, s, after: Room<M, count>, live, mine, far: Blocks, n: u64, b: ℕ) {
-    step: After(count, s, after, live, mine, far, b, took_pages(n.toNat())),
+    step: After(count, s, after, live, mine, far, b, took_pages(n.to_nat())),
     was: far(b) = None ∧ mine(b) = None,
-    now: (step.far2(b) = Some(n) ∧ n.toNat() <= elsewhere(after).words(b).len()) ∨ (step.far2(b) = None ∧ step.mine2(b) = Some(n)),
+    now: (step.far2(b) = Some(n) ∧ n.to_nat() <= elsewhere(after).words(b).len()) ∨ (step.far2(b) = None ∧ step.mine2(b) = Some(n)),
 }
 
 struct GaveBlock<M: Moves>(count: u64, s, after: Room<M, count>, live, mine, far: Blocks, n: u64, b: ℕ) {
-    step: After(count, s, after, live, mine, far, b, gave_pages(n.toNat())),
+    step: After(count, s, after, live, mine, far, b, gave_pages(n.to_nat())),
     now: step.far2(b) = None ∧ step.mine2(b) = None,
 }
 
 // Why a request is refused: the pages are used up, or those that Linux moves for the heap.
 fn Refusal<M: Moves, count: u64>(s: Room<M, count>, live: Blocks, n: u64) → Type {
-    (n.toNat() <= 512 ∧ Full(count.toNat(), table_pages(count.toNat()), over(s.pages, live), n)) ∨ (512 < n.toNat() ∧ (unused(s.pages, live) < whole(n.toNat()) ∨ M.most.toNat() < how_many_away(s.pages) + whole(n.toNat())))
+    (n.to_nat() <= 512 ∧ Full(count.to_nat(), table_pages(count.to_nat()), over(s.pages, live), n)) ∨ (512 < n.to_nat() ∧ (unused(s.pages, live) < whole(n.to_nat()) ∨ M.most.to_nat() < how_many_away(s.pages) + whole(n.to_nat())))
 }
 
 // The answer to a request.
@@ -194,11 +194,11 @@ fn Answered<M: Moves>(
 ) → Type {
     match r {
         None => after = s ∧ Refusal(s, live, n),
-        Some(b) => TookBlock(count, s, after, live, mine, far, n, b.toNat()),
+        Some(b) => TookBlock(count, s, after, live, mine, far, n, b.to_nat()),
     }
 }
 
-theorem same_word(n: u64): as_word(n.toNat()) = n { BitVec::ofNat_toNat(n) }
+theorem same_word(n: u64): as_word(n.to_nat()) = n { BitVec::of_nat_to_nat(n) }
 
 theorem took_small(n: ℕ, small: n <= 512): took_pages(n) = [Ask::took(n)] {
     if h: n <= 512 { Refl() } else { match h(small) {} }
@@ -220,12 +220,12 @@ theorem in_heap({ b, c, begin: ℕ }, low: b < c, begins: c <= begin, far: begin
 
 namespace Whole<M: Moves, count: u64>({ room: Room<M, count> }, { live, mine, far: Blocks }) {
     // Nothing that lies elsewhere begins in the heap.
-    theorem not_far(w: Whole(count, room, live, mine, far), b: ℕ, low: b < 512 * count.toNat()): far(b) = None {
+    theorem not_far(w: Whole(count, room, live, mine, far), b: ℕ, low: b < 512 * count.to_nat()): far(b) = None {
         match is: far(b) {
             None => is,
             Some(n) => {
                 have behind: elsewhere(room).begin <= b := w.far(b, n, is).behind;
-                have begin: 512 * count.toNat() <= elsewhere(room).begin := w.begin;
+                have begin: 512 * count.to_nat() <= elsewhere(room).begin := w.begin;
                 match in_heap(low, begin, behind) {}
             },
         }
@@ -251,32 +251,32 @@ namespace Whole<M: Moves, count: u64>({ room: Room<M, count> }, { live, mine, fa
     fn took_words(
         w: Whole(count, room, live, mine, far),
         n: u64,
-        small: n.toNat() <= 512,
+        small: n.to_nat() <= 512,
         b: u64,
         taken: Pages(count),
-        r: Taken(count, room.pages, taken, table_pages(count.toNat()), over(room.pages, live), b, n),
+        r: Taken(count, room.pages, taken, table_pages(count.to_nat()), over(room.pages, live), b, n),
         kept: room.pages.KeptBehind(taken),
-    ) → TookBlock(count, room, Room::mk(taken, room.mover), live, mine, far, n, b.toNat()) {
-        have not: NotAway(room.pages, b.toNat()) := w.tidy.free_here(b.toNat(), r.added.was);
+    ) → TookBlock(count, room, Room::mk(taken, room.mover), live, mine, far, n, b.to_nat()) {
+        have not: NotAway(room.pages, b.to_nat()) := w.tidy.free_here(b.to_nat(), r.added.was);
         have same: (∀ p: ℕ, taken.away(p) = room.pages.away(p)) := Pages::away_kept(kept);
-        have out: far(b.toNat()) = None := w.not_far(b.toNat(), page_low(r.added.page.right));
-        have a := r.added.alike_after(over_with(same, live, b.toNat(), Some(n), not));
+        have out: far(b.to_nat()) = None := w.not_far(b.to_nat(), page_low(r.added.page.right));
+        have a := r.added.alike_after(over_with(same, live, b.to_nat(), Some(n), not));
         TookBlock {
             step: After {
-                live2: with (live, b.toNat(), Some(n)),
-                mine2: with (mine, b.toNat(), Some(n)),
+                live2: with (live, b.to_nat(), Some(n)),
+                mine2: with (mine, b.to_nat(), Some(n)),
                 far2: far,
-                whole: w.near_too(taken, Tidy::mk(w.tidy.fits.took_small(taken, b.toNat(), n, small, r.added.was, r.right).alike(over_with(same, live, b.toNat(), Some(n), not), over_with(same, mine, b.toNat(), Some(n), not)), hidden_with(same, w.tidy.no_live, b.toNat(), Some(n), not), hidden_with(same, w.tidy.no_mine, b.toNat(), Some(n), not)), same),
+                whole: w.near_too(taken, Tidy::mk(w.tidy.fits.took_small(taken, b.to_nat(), n, small, r.added.was, r.right).alike(over_with(same, live, b.to_nat(), Some(n), not), over_with(same, mine, b.to_nat(), Some(n), not)), hidden_with(same, w.tidy.no_live, b.to_nat(), Some(n), not), hidden_with(same, w.tidy.no_mine, b.to_nat(), Some(n), not)), same),
                 kept: w.tidy.still(kept),
                 counts: {
-                    rw(took_small(n.toNat(), small));
-                    counts_took(count, n.toNat(), { rw(same_word(n)); a }, { rw(same_word(n)); r.last })
+                    rw(took_small(n.to_nat(), small));
+                    counts_took(count, n.to_nat(), { rw(same_word(n)); a }, { rw(same_word(n)); r.last })
                 },
-                others: λ x other => ⟨with_other(mine, b.toNat(), Some(n), x, other), Refl()⟩,
+                others: λ x other => ⟨with_other(mine, b.to_nat(), Some(n), x, other), Refl()⟩,
                 words: λ _ _ => Refl()
             },
-            was: ⟨out, over_at(room.pages, mine, b.toNat(), not).symm.trans(w.tidy.fits.nothing_at(b.toNat(), r.added.was))⟩,
-            now: Inr(⟨out, with_here(mine, b.toNat(), Some(n))⟩)
+            was: ⟨out, over_at(room.pages, mine, b.to_nat(), not).symm.trans(w.tidy.fits.nothing_at(b.to_nat(), r.added.was))⟩,
+            now: Inr(⟨out, with_here(mine, b.to_nat(), Some(n))⟩)
         }
     }
 }
@@ -288,27 +288,27 @@ namespace Whole<M: Moves, count: u64>({ room: Room<M, count> }, { live, mine, fa
     fn took_run(
         w: Whole(count, room, live, mine, far),
         n: u64,
-        large: 512 < n.toNat(),
+        large: 512 < n.to_nat(),
         p: u64,
-        e: room.pages.EmptyRun(over(room.pages, live), p.toNat(), whole(n.toNat())),
-    ) → TookBlock(count, room, Room::mk(Pages::take_run(room.pages, p, whole_pages(n)), room.mover), live, mine, far, n, (512 * p).toNat()) {
-        let k := whole(n.toNat());
-        have size: whole_pages(n).toNat() = k := size_of_pages(n, large);
+        e: room.pages.EmptyRun(over(room.pages, live), p.to_nat(), whole(n.to_nat())),
+    ) → TookBlock(count, room, Room::mk(Pages::take_run(room.pages, p, whole_pages(n)), room.mover), live, mine, far, n, (512 * p).to_nat()) {
+        let k := whole(n.to_nat());
+        have size: whole_pages(n).to_nat() = k := size_of_pages(n, large);
         let after := Pages::take_run(room.pages, p, whole_pages(n));
         let L := over(room.pages, live);
-        let b := 512 * p.toNat();
-        have fits: (512 * count).toNat() = 512 * count.toNat() := room.pages.region.fits;
-        have ran: room.pages.RanTo(L, p.toNat(), k, after) := {
+        let b := 512 * p.to_nat();
+        have fits: (512 * count).to_nat() = 512 * count.to_nat() := room.pages.region.fits;
+        have ran: room.pages.RanTo(L, p.to_nat(), k, after) := {
             rw(-size);
             room.pages.take_run_right(w.tidy.fits.right, p, whole_pages(n), { rw(size); e })
         };
         have free: (∀ i < k, L(b + 512 * i) = None) :=
-            λ i low => kind_none(L, p.toNat() + i, e(i, low).right.right, _, page_at(p.toNat(), i));
-        have some: 0 < k := whole_some(n.toNat(), large);
+            λ i low => kind_none(L, p.to_nat() + i, e(i, low).right.right, _, page_at(p.to_nat(), i));
+        have some: 0 < k := whole_some(n.to_nat(), large);
         have ⟨inside, _, _⟩ := e(0, some);
-        have low: p.toNat() < count.toNat() := by omega;
-        have place: (512 * p).toNat() = b := by omega;
-        have ⟨_, start⟩ := page_begin(p.toNat());
+        have low: p.to_nat() < count.to_nat() := by omega;
+        have place: (512 * p).to_nat() = b := by omega;
+        have ⟨_, start⟩ := page_begin(p.to_nat());
         have not: (∀ i < k, NotAway(room.pages, b + 512 * i)) := λ i low => w.tidy.free_here(_, free(i, low));
         have first: NotAway(room.pages, b) := { rw(-at_first(b)); not(0, some) };
         have same: (∀ p: ℕ, after.away(p) = room.pages.away(p)) := Pages::away_kept(ran.kept);
@@ -322,7 +322,7 @@ namespace Whole<M: Moves, count: u64>({ room: Room<M, count> }, { live, mine, fa
                 far2: far,
                 whole: w.near_too(after, Tidy::mk(w.tidy.fits.took_run(after, b, n, large, start, free, ran.right).alike(pages, over_with(same, mine, b, Some(n), first)), hidden_same(same, hidden_pages(w.tidy.no_live, b, Some(512), k, not)), hidden_with(same, w.tidy.no_mine, b, Some(n), first)), same),
                 kept: w.tidy.still(ran.kept),
-                counts: { rw(took_large(n.toNat(), large)); counts_alike(ran.counts, pages) },
+                counts: { rw(took_large(n.to_nat(), large)); counts_alike(ran.counts, pages) },
                 others: λ x other => ⟨with_other(mine, b, Some(n), x, other), Refl()⟩,
                 words: λ _ _ => Refl()
             },
@@ -340,15 +340,15 @@ theorem split_at({ n, m: ℕ }, more: n <= m): m = n + (m - n) { by omega }
 
 theorem Pages::count_free_is(
     { count: u64 }, s: Pages(count), { live: Blocks },
-    r: Right(count, s, table_pages(count.toNat()), live),
-): s.count_free().toNat() = free_pages(count.toNat(), table_pages(count.toNat()), live) {
-    let n := count.toNat();
-    let m := 64 * rows(count).toNat();
+    r: Right(count, s, table_pages(count.to_nat()), live),
+): s.count_free().to_nat() = free_pages(count.to_nat(), table_pages(count.to_nat()), live) {
+    let n := count.to_nat();
+    let m := 64 * rows(count).to_nat();
     have more: n <= m := match lt_or_ge(m, n) {
         Inl(less) => match not_below_itself(m, s.region.in_rows(m, less)) {},
         Inr(more) => more,
     };
-    have counted: s.count_free().toNat() = how_many(m, s.in_set(0)) :=
+    have counted: s.count_free().to_nat() = how_many(m, s.in_set(0)) :=
         count_set_is(rows(count), _, s.region.rows_fit, s.in_set(0), λ r low p at => s.row_word_is(0, r, by omega, low, p, at));
     have tail: how_many(m, s.in_set(0)) = how_many(n, s.in_set(0)) := {
         rw(split_at(more));
@@ -383,17 +383,17 @@ theorem together(
     { away, k, most: u64 }, { a, w: ℕ },
     low: k <= most,
     rest: away <= most - k,
-    is: away.toNat() = a,
-    size: k.toNat() = w,
-): a + w <= most.toNat() {
+    is: away.to_nat() = a,
+    size: k.to_nat() = w,
+): a + w <= most.to_nat() {
     by omega
 }
 
 theorem apart(
     { away, k, most: u64 }, { a, w: ℕ },
-    fits: a + w <= most.toNat(),
-    is: away.toNat() = a,
-    size: k.toNat() = w,
+    fits: a + w <= most.to_nat(),
+    is: away.to_nat() = a,
+    size: k.to_nat() = w,
 ): k <= most ∧ away <= most - k {
     ⟨by omega, by omega⟩
 }
@@ -408,7 +408,7 @@ theorem total_more({ a, b, c, x, y, k: ℕ }, moved: a = b, placed: b = c + k, w
 
 namespace Whole<M: Moves, count: u64>({ room: Room<M, count> }, { live, mine, far: Blocks }) {
     // What the program has in the heap lies before the end of it.
-    theorem mine_low(w: Whole(count, room, live, mine, far), b: ℕ, high: 512 * count.toNat() <= b): mine(b) = None {
+    theorem mine_low(w: Whole(count, room, live, mine, far), b: ℕ, high: 512 * count.to_nat() <= b): mine(b) = None {
         match is: mine(b) {
             None => is,
             Some(n) => {
@@ -423,19 +423,19 @@ namespace Whole<M: Moves, count: u64>({ room: Room<M, count> }, { live, mine, fa
     fn took_far(
         w: Whole(count, room, live, mine, far),
         n: u64,
-        large: 512 < n.toNat(),
-        enough: whole(n.toNat()) <= unused(room.pages, live),
-        fits: how_many_away(room.pages) + whole(n.toNat()) <= M.most.toNat(),
-    ) → TookBlock(count, room, gathered(room, whole_pages(n)), live, mine, far, n, M.place(room.mover, whole_pages(n)).fst.toNat()) {
-        let k := whole(n.toNat());
+        large: 512 < n.to_nat(),
+        enough: whole(n.to_nat()) <= unused(room.pages, live),
+        fits: how_many_away(room.pages) + whole(n.to_nat()) <= M.most.to_nat(),
+    ) → TookBlock(count, room, gathered(room, whole_pages(n)), live, mine, far, n, M.place(room.mover, whole_pages(n)).fst.to_nat()) {
+        let k := whole(n.to_nat());
         let w_k := whole_pages(n);
-        have size: w_k.toNat() = k := size_of_pages(n, large);
+        have size: w_k.to_nat() = k := size_of_pages(n, large);
         let place := M.place(room.mover, w_k);
         let b := place.fst;
-        let B := b.toNat();
+        let B := b.to_nat();
         let first := Room::mk(room.pages, place.snd);
         let after := gathered(room, w_k);
-        have some: 0 < k := whole_some(n.toNat(), large);
+        have some: 0 < k := whole_some(n.to_nat(), large);
         have new: NewPlace(elsewhere(room), elsewhere(first), B, k) := {
             rw(-size);
             M.placed(room.mover, w_k, { rw(size); some }, { rw(size, w.total); fits })
@@ -457,10 +457,10 @@ namespace Whole<M: Moves, count: u64>({ room: Room<M, count> }, { live, mine, fa
             None => is,
             Some(m) => {
                 have f := w.far(B, m, is);
-                match none_at_all(new.was, f.held, whole_some(m.toNat(), f.large)) {}
+                match none_at_all(new.was, f.held, whole_some(m.to_nat(), f.large)) {}
             },
         };
-        have behind: 512 * count.toNat() <= B := le_trans(_, _, _, w.begin, new.behind);
+        have behind: 512 * count.to_nat() <= B := le_trans(_, _, _, w.begin, new.behind);
         TookBlock {
             step: After {
                 live2: live,
@@ -488,12 +488,12 @@ namespace Whole<M: Moves, count: u64>({ room: Room<M, count> }, { live, mine, fa
                     }
                 },
                 kept: sent.kept,
-                counts: { rw(took_large(n.toNat(), large)); sent.counts },
+                counts: { rw(took_large(n.to_nat(), large)); sent.counts },
                 others: λ x not => ⟨Refl(), with_other(far, B, Some(n), x, not)⟩,
                 words: λ x not => sent.outside.besides.words(x, not).trans(new.besides.words(x, not))
             },
             was: ⟨out, w.mine_low(B, behind)⟩,
-            now: Inl(⟨with_here(far, B, Some(n)), enough_words(M.long(after.mover, B), here, whole_enough(n.toNat()))⟩)
+            now: Inl(⟨with_here(far, B, Some(n)), enough_words(M.long(after.mover, B), here, whole_enough(n.to_nat()))⟩)
         }
     }
 }
@@ -516,11 +516,11 @@ namespace Whole<M: Moves, count: u64>({ room: Room<M, count> }, { live, mine, fa
     fn answer_words(
         w: Whole(count, room, live, mine, far),
         n: u64,
-        small: n.toNat() <= 512,
+        small: n.to_nat() <= 512,
         r: Option<u64>,
         taken: Pages(count),
         kept: room.pages.KeptBehind(taken),
-    ) → TakeRight(count, room.pages, table_pages(count.toNat()), over(room.pages, live), n, r, taken) → Answered(count, room, live, mine, far, n, r, Room::mk(taken, room.mover)) {
+    ) → TakeRight(count, room.pages, table_pages(count.to_nat()), over(room.pages, live), n, r, taken) → Answered(count, room, live, mine, far, n, r, Room::mk(taken, room.mover)) {
         match r {
             None => λ no => ⟨by rw(no.left), match no.right {
                 Inl(large) => match too_large(_, small, large) {},
@@ -533,21 +533,21 @@ namespace Whole<M: Moves, count: u64>({ room: Room<M, count> }, { live, mine, fa
     fn answer_far(
         w: Whole(count, room, live, mine, far),
         n: u64,
-        large: 512 < n.toNat(),
+        large: 512 < n.to_nat(),
     ) → Answered(count, room, live, mine, far, n, Room::gather(room, whole_pages(n)).fst, Room::gather(room, whole_pages(n)).snd) {
         let k := whole_pages(n);
-        have size: k.toNat() = whole(n.toNat()) := size_of_pages(n, large);
-        have free: room.pages.count_free().toNat() = unused(room.pages, live) :=
+        have size: k.to_nat() = whole(n.to_nat()) := size_of_pages(n, large);
+        have free: room.pages.count_free().to_nat() = unused(room.pages, live) :=
             room.pages.count_free_is(w.tidy.fits.right);
-        have some: k <= room.pages.count_free() → whole(n.toNat()) <= unused(room.pages, live) :=
+        have some: k <= room.pages.count_free() → whole(n.to_nat()) <= unused(room.pages, live) :=
             λ less => le_of_both(less, size, free);
-        have away: room.pages.count_away().toNat() = how_many_away(room.pages) := room.pages.count_away_is;
+        have away: room.pages.count_away().to_nat() = how_many_away(room.pages) := room.pages.count_away_is;
         if both: k <= room.pages.count_free() && k <= M.most && room.pages.count_away() <= M.most - k {
             w.took_far(n, large, some(both.left.left), together(both.left.right, both.right, away, size))
         } else {
-            ⟨Refl(), Inr(⟨large, match le_dec(k.toNat(), room.pages.count_free().toNat()) {
+            ⟨Refl(), Inr(⟨large, match le_dec(k.to_nat(), room.pages.count_free().to_nat()) {
                 Inr(no) => Inl(less_of_both(no, size, free)),
-                Inl(less) => Inr(match lt_or_ge(M.most.toNat(), how_many_away(room.pages) + whole(n.toNat())) {
+                Inl(less) => Inr(match lt_or_ge(M.most.to_nat(), how_many_away(room.pages) + whole(n.to_nat())) {
                     Inl(over) => over,
                     Inr(under) =>
                         match both(⟨⟨less, apart(under, away, size).left⟩, apart(under, away, size).right⟩) {},
@@ -559,9 +559,9 @@ namespace Whole<M: Moves, count: u64>({ room: Room<M, count> }, { live, mine, fa
     fn answer_pages(
         w: Whole(count, room, live, mine, far),
         n: u64,
-        large: 512 < n.toNat(),
+        large: 512 < n.to_nat(),
         p: Option<u64>,
-    ) → room.pages.GoodRun(over(room.pages, live), whole(n.toNat()), p) → Answered(count, room, live, mine, far, n, Room::take_pages(room, p, whole_pages(n)).fst, Room::take_pages(room, p, whole_pages(n)).snd) {
+    ) → room.pages.GoodRun(over(room.pages, live), whole(n.to_nat()), p) → Answered(count, room, live, mine, far, n, Room::take_pages(room, p, whole_pages(n)).fst, Room::take_pages(room, p, whole_pages(n)).snd) {
         match p {
             None => λ _ => w.answer_far(n, large),
             Some(p) => λ e => w.took_run(n, large, p, e),
@@ -576,11 +576,11 @@ namespace Whole<M: Moves, count: u64>({ room: Room<M, count> }, { live, mine, fa
         if small: n <= 512 {
             w.answer_words(n, small, _, _, room.pages.take_kept(n), room.pages.take_right(w.tidy.fits.right, n))
         } else {
-            have large: 512 < n.toNat() := by omega;
+            have large: 512 < n.to_nat() := by omega;
             if low: n <= 512 * count {
                 w.answer_pages(n, large, _, { rw(-size_of_pages(n, large)); room.pages.run_right(w.tidy.fits.right, whole_pages(n)) })
             } else {
-                ⟨Refl(), Inr(⟨large, Inl(more_than_all(at_most(is_free(table_pages(count.toNat()), over(room.pages, live)), count.toNat()), past_words(low, room.pages.region.fits), Refl()))⟩)⟩
+                ⟨Refl(), Inr(⟨large, Inl(more_than_all(at_most(is_free(table_pages(count.to_nat()), over(room.pages, live)), count.to_nat()), past_words(low, room.pages.region.fits), Refl()))⟩)⟩
             }
         }
     }
@@ -604,11 +604,11 @@ namespace Whole<M: Moves, count: u64>({ room: Room<M, count> }, { live, mine, fa
     fn gave_words(
         w: Whole(count, room, live, mine, far),
         b, n: u64,
-        small: n.toNat() <= 512,
-        none: far(b.toNat()) = None,
-        had: mine(b.toNat()) = Some(n),
-    ) → GaveBlock(count, room, Room::mk(Pages::give(room.pages, b, n), room.mover), live, mine, far, n, b.toNat()) {
-        let B := b.toNat();
+        small: n.to_nat() <= 512,
+        none: far(b.to_nat()) = None,
+        had: mine(b.to_nat()) = Some(n),
+    ) → GaveBlock(count, room, Room::mk(Pages::give(room.pages, b, n), room.mover), live, mine, far, n, b.to_nat()) {
+        let B := b.to_nat();
         let after := Pages::give(room.pages, b, n);
         have not: NotAway(room.pages, B) := w.tidy.not_away(B, n, had);
         have same: (∀ p: ℕ, after.away(p) = room.pages.away(p)) := Pages::away_kept(room.pages.give_kept(b, n));
@@ -625,7 +625,7 @@ namespace Whole<M: Moves, count: u64>({ room: Room<M, count> }, { live, mine, fa
                 far2: far,
                 whole: w.near_too(after, Tidy::mk(w.tidy.fits.gave_small(after, B, n, small, there, room.pages.give_right(w.tidy.fits.right, b, n, here)).alike(over_with(same, live, B, None, not), over_with(same, mine, B, None, not)), hidden_with(same, w.tidy.no_live, B, None, not), hidden_with(same, w.tidy.no_mine, B, None, not)), same),
                 kept: w.tidy.still(room.pages.give_kept(b, n)),
-                counts: { rw(gave_small(n.toNat(), small)); counts_gave(count, n.toNat(), { rw(same_word(n)); a }) },
+                counts: { rw(gave_small(n.to_nat(), small)); counts_gave(count, n.to_nat(), { rw(same_word(n)); a }) },
                 others: λ x other => ⟨with_other(mine, B, None, x, other), Refl()⟩,
                 words: λ _ _ => Refl()
             },
@@ -636,16 +636,16 @@ namespace Whole<M: Moves, count: u64>({ room: Room<M, count> }, { live, mine, fa
     fn gave_run(
         w: Whole(count, room, live, mine, far),
         b, n: u64,
-        large: 512 < n.toNat(),
-        none: far(b.toNat()) = None,
-        had: mine(b.toNat()) = Some(n),
-    ) → GaveBlock(count, room, Room::mk(Pages::give_run(room.pages, b >> 9, whole_pages(n)), room.mover), live, mine, far, n, b.toNat()) {
-        let B := b.toNat();
+        large: 512 < n.to_nat(),
+        none: far(b.to_nat()) = None,
+        had: mine(b.to_nat()) = Some(n),
+    ) → GaveBlock(count, room, Room::mk(Pages::give_run(room.pages, b >> 9, whole_pages(n)), room.mover), live, mine, far, n, b.to_nat()) {
+        let B := b.to_nat();
         let p := b >> 9;
-        let k := whole(n.toNat());
+        let k := whole(n.to_nat());
         let L := over(room.pages, live);
         let after := Pages::give_run(room.pages, p, whole_pages(n));
-        have size: whole_pages(n).toNat() = k := size_of_pages(n, large);
+        have size: whole_pages(n).to_nat() = k := size_of_pages(n, large);
         have first: NotAway(room.pages, B) := w.tidy.not_away(B, n, had);
         have not := w.tidy.pages_not_away(B, n, had, large);
         have there: over(room.pages, mine)(B) = Some(n) := over_at(room.pages, mine, B, first).trans(had);
@@ -653,10 +653,10 @@ namespace Whole<M: Moves, count: u64>({ room: Room<M, count> }, { live, mine, fa
             Inl(one) => match too_large(_, one.left, large) {},
             Inr(long) => long,
         };
-        have page: p.toNat() = B / 512 := page_of_word(b);
+        have page: p.to_nat() = B / 512 := page_of_word(b);
         have start: B = 512 * (B / 512) := word_of_page(B, long.start);
-        have place: 512 * p.toNat() = B := by rw(page, -start);
-        have full: room.pages.FullRun(L, p.toNat(), k) := λ i low => {
+        have place: 512 * p.to_nat() = B := by rw(page, -start);
+        have full: room.pages.FullRun(L, p.to_nat(), k) := λ i low => {
             have one: L(B + 512 * i) = Some(512) := long.pages(i, low);
             have ⟨_, high⟩ := w.tidy.fits.right.lie.inside(_, 512, one);
             ⟨{ rw(page); run_place_low(high, start, by omega) }, { rw(place); one }⟩
@@ -674,7 +674,7 @@ namespace Whole<M: Moves, count: u64>({ room: Room<M, count> }, { live, mine, fa
                 far2: far,
                 whole: w.near_too(after, Tidy::mk(w.tidy.fits.gave_run(after, B, n, large, there, ran.right).alike(pages, over_with(same, mine, B, None, first)), hidden_same(same, hidden_pages(w.tidy.no_live, B, None, k, not)), hidden_with(same, w.tidy.no_mine, B, None, first)), same),
                 kept: w.tidy.still(ran.kept),
-                counts: { rw(gave_large(n.toNat(), large)); counts_alike(ran.counts, pages) },
+                counts: { rw(gave_large(n.to_nat(), large)); counts_alike(ran.counts, pages) },
                 others: λ x other => ⟨with_other(mine, B, None, x, other), Refl()⟩,
                 words: λ _ _ => Refl()
             },
@@ -691,15 +691,15 @@ namespace Whole<M: Moves, count: u64>({ room: Room<M, count> }, { live, mine, fa
     fn gave_far(
         w: Whole(count, room, live, mine, far),
         b, n: u64,
-        had: far(b.toNat()) = Some(n),
-    ) → GaveBlock(count, room, returned(room, b, whole_pages(n)), live, mine, far, n, b.toNat()) {
-        let B := b.toNat();
-        let k := whole(n.toNat());
+        had: far(b.to_nat()) = Some(n),
+    ) → GaveBlock(count, room, returned(room, b, whole_pages(n)), live, mine, far, n, b.to_nat()) {
+        let B := b.to_nat();
+        let k := whole(n.to_nat());
         let w_k := whole_pages(n);
         let empty := Room::bring_back(room, b, w_k);
         let after := returned(room, b, w_k);
         have f: FarBlock(elsewhere(room), B, n) := w.far(B, n, had);
-        have size: w_k.toNat() = k := size_of_pages(n, f.large);
+        have size: w_k.to_nat() = k := size_of_pages(n, f.large);
         have all: k <= how_many_away(room.pages) := le_of_both(M.part(room.mover, B), f.held, w.total);
         have came: Came(count, room, empty, live, mine, B, k) := {
             rw(-size);
@@ -707,7 +707,7 @@ namespace Whole<M: Moves, count: u64>({ room: Room<M, count> }, { live, mine, fa
         };
         have left: NoPlace(elsewhere(empty), elsewhere(after), B, k) := {
             rw(-size);
-            M.left(empty.mover, b, w_k, { rw(size); whole_some(n.toNat(), f.large) }, came.outside.here.trans(f.held.trans(size.symm)))
+            M.left(empty.mover, b, w_k, { rw(size); whole_some(n.to_nat(), f.large) }, came.outside.here.trans(f.held.trans(size.symm)))
         };
         have begin: elsewhere(after).begin = elsewhere(room).begin :=
             left.besides.begin.trans(came.outside.besides.begin);
@@ -741,7 +741,7 @@ namespace Whole<M: Moves, count: u64>({ room: Room<M, count> }, { live, mine, fa
                     }
                 },
                 kept: came.kept,
-                counts: { rw(gave_large(n.toNat(), f.large)); came.counts },
+                counts: { rw(gave_large(n.to_nat(), f.large)); came.counts },
                 others: λ x not => ⟨Refl(), with_other(far, B, None, x, not)⟩,
                 words: λ x not => left.besides.words(x, not).trans(came.outside.besides.words(x, not))
             },
@@ -759,26 +759,26 @@ namespace Whole<M: Moves, count: u64>({ room: Room<M, count> }, { live, mine, fa
     fn give(
         w: Whole(count, room, live, mine, far),
         b, n: u64,
-        had: Has(mine, far, b.toNat(), n),
-    ) → GaveBlock(count, room, Room::give(room, b, n), live, mine, far, n, b.toNat()) {
-        have fits: (512 * count).toNat() = 512 * count.toNat() := room.pages.region.fits;
+        had: Has(mine, far, b.to_nat(), n),
+    ) → GaveBlock(count, room, Room::give(room, b, n), live, mine, far, n, b.to_nat()) {
+        have fits: (512 * count).to_nat() = 512 * count.to_nat() := room.pages.region.fits;
         if small: n <= 512 {
             match had {
-                Inl(there) => match too_large(_, small, w.far(b.toNat(), n, there).large) {},
+                Inl(there) => match too_large(_, small, w.far(b.to_nat(), n, there).large) {},
                 Inr(here) => w.gave_words(b, n, small, here.left, here.right),
             }
         } else {
-            have large: 512 < n.toNat() := by omega;
+            have large: 512 < n.to_nat() := by omega;
             if low: b < 512 * count {
                 match had {
                     Inl(there) =>
-                        match in_heap({ rw(-fits); low }, w.begin, w.far(b.toNat(), n, there).behind) {},
+                        match in_heap({ rw(-fits); low }, w.begin, w.far(b.to_nat(), n, there).behind) {},
                     Inr(here) => w.gave_run(b, n, large, here.left, here.right),
                 }
             } else {
                 match had {
                     Inl(there) => w.gave_far(b, n, there),
-                    Inr(here) => none_or_some(w.mine_low(b.toNat(), past_end_of(low, fits)).symm.trans(here.right)),
+                    Inr(here) => none_or_some(w.mine_low(b.to_nat(), past_end_of(low, fits)).symm.trans(here.right)),
                 }
             }
         }
@@ -789,23 +789,23 @@ namespace Whole<M: Moves, count: u64>({ room: Room<M, count> }, { live, mine, fa
 
 theorem below_page(
     j, size: u64,
-    small: size.toNat() <= 512,
+    small: size.to_nat() <= 512,
     on: j <= 512 - size,
-    some: 1 <= size.toNat(),
-): j.toNat() < 512 {
+    some: 1 <= size.to_nat(),
+): j.to_nat() < 512 {
     by omega
 }
 
 namespace Pages({ count: u64 }) {
-    theorem draw_kept(s: Pages(count), c: u64, h: c.toNat() < 17): s.KeptBehind(Pages::draw(s, c, h)) {
+    theorem draw_kept(s: Pages(count), c: u64, h: c.to_nat() < 17): s.KeptBehind(Pages::draw(s, c, h)) {
         have ⟨some, low⟩ := size_word_low(c, h);
-        Loop::repeat_rule(Pages::draw::loop(s, c, h), Refl(), λ p => s.KeptBehind(p.fst), λ p => s.KeptBehind(p.fst), λ p on so_far => Pages::kept_both(so_far, Pages::put_kept(p.fst, _, p.snd, true, _, _, _, p.fst.pattern_word(c, p.snd, h, below_page(p.snd, size_word(c), low, on, some)), starts_in(count.toNat(), c.toNat(), p.snd.toNat(), h, below_page(p.snd, size_word(c), low, on, some)))), λ _ _ so_far => so_far, (s, 0), s.kept_none(_))
+        Loop::repeat_rule(Pages::draw::loop(s, c, h), Refl(), λ p => s.KeptBehind(p.fst), λ p => s.KeptBehind(p.fst), λ p on so_far => Pages::kept_both(so_far, Pages::put_kept(p.fst, _, p.snd, true, _, _, _, p.fst.pattern_word(c, p.snd, h, below_page(p.snd, size_word(c), low, on, some)), starts_in(count.to_nat(), c.to_nat(), p.snd.to_nat(), h, below_page(p.snd, size_word(c), low, on, some)))), λ _ _ so_far => so_far, (s, 0), s.kept_none(_))
     }
 
     // Nothing is elsewhere.
     theorem new_away(
-        words: List<u64>, room: 512 * count.toNat() <= words.len(), region: Region(count), p: ℕ,
-        low: p < 64 * rows(count).toNat(),
+        words: List<u64>, room: 512 * count.to_nat() <= words.len(), region: Region(count), p: ℕ,
+        low: p < 64 * rows(count).to_nat(),
     ): Pages::new(words, room, region).away(p) = false {
         let blank := Pages::clear(Pages::mk(words, room, region), table_words(count), region.words_in);
         let drawn := Loop::run(Pages::new::loop, (0, blank));
@@ -813,19 +813,19 @@ namespace Pages({ count: u64 }) {
             Loop::words_rule(Pages::new::loop, Refl(), λ _ s => blank.KeptBehind(s), λ c s low so_far => Pages::kept_both(so_far, s.draw_kept(c, _)), blank, blank.kept_none(_));
         have two: drawn.KeptBehind(Pages::new(words, room, region)) :=
             Loop::words_rule(Pages::new::loop2, Refl(), λ _ s => drawn.KeptBehind(s), λ p s low so_far => Pages::kept_both(so_far, s.put_page_kept(0, p, _, _, _)), drawn, drawn.kept_none(_));
-        Pages::away_kept(Pages::kept_both(one, two), p).trans(blank.away_bit(p, low).trans(Pages::mk(words, room, region).all_clear(region.words_in, _, _, away_in_table(p, _, count.toNat(), region.rows_is, low))))
+        Pages::away_kept(Pages::kept_both(one, two), p).trans(blank.away_bit(p, low).trans(Pages::mk(words, room, region).all_clear(region.words_in, _, _, away_in_table(p, _, count.to_nat(), region.rows_is, low))))
     }
 }
 
 namespace Pages({ count: u64 }) {
     theorem nothing_away(
-        words: List<u64>, room: 512 * count.toNat() <= words.len(), region: Region(count),
+        words: List<u64>, room: 512 * count.to_nat() <= words.len(), region: Region(count),
     ): Alike(λ _ => None, over(Pages::new(words, room, region), λ _ => None)) {
         let s := Pages::new(words, room, region);
         have off := Pages::new_away(words, room, region);
         λ x => match eq_dec(x % 512, 0) {
             Inr(not) => over_at(s, λ _ => None, x, λ start => match not(start) {}),
-            Inl(start) => match lt_or_ge(x / 512, 64 * rows(count).toNat()) {
+            Inl(start) => match lt_or_ge(x / 512, 64 * rows(count).to_nat()) {
                 Inl(low) => over_at(s, λ _ => None, x, λ _ => off(x / 512, low)),
                 Inr(past) => over_at(s, λ _ => None, x, λ _ => s.away_past(x / 512, past)),
             },
@@ -836,12 +836,12 @@ namespace Pages({ count: u64 }) {
 theorem none_left({ h, a: ℕ }, part: h <= a, none: a = 0): h = 0 { by omega }
 
 theorem Whole::new<M: Moves, count: u64>(
-    words: List<u64>, room: 512 * count.toNat() <= words.len(), region: Region(count), mover: M,
-    begin: 512 * count.toNat() <= M.seen(mover).begin, none: M.seen(mover).all = 0,
+    words: List<u64>, room: 512 * count.to_nat() <= words.len(), region: Region(count), mover: M,
+    begin: 512 * count.to_nat() <= M.seen(mover).begin, none: M.seen(mover).all = 0,
 ): Whole(count, Room::mk(Pages::new(words, room, region), mover), λ _ => None, λ _ => None, λ _ => None) {
     let s := Pages::new(words, room, region);
     have off := Pages::new_away(words, room, region);
-    have right: Right(count, s, table_pages(count.toNat()), λ _ => None) := Pages::new_right(words, room, region);
+    have right: Right(count, s, table_pages(count.to_nat()), λ _ => None) := Pages::new_right(words, room, region);
     have nothing := Pages::nothing_away(words, room, region);
     Whole {
         tidy: Tidy::mk(Fits::mk(right, λ _ _ no => none_or_some(no), λ _ _ _ no => none_or_some(no), λ _ _ no => none_or_some(no)).alike(nothing, nothing), λ p low on => match clash(off(p, low).symm.trans(on)) {}, λ p low on => match clash(off(p, low).symm.trans(on)) {}),

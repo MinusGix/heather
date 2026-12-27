@@ -283,7 +283,7 @@ namespace Native {
     // A larger one takes a register, like a word that is computed.
     fn in_instruction(w: Width, v: BitVec(bits(w))) → Bool {
         match w {
-            w64 => leb(Succ(v.toNat()), 0x8000_0000) || leb(0xffff_ffff_8000_0000, v.toNat()),
+            w64 => leb(Succ(v.to_nat()), 0x8000_0000) || leb(0xffff_ffff_8000_0000, v.to_nat()),
             _ => true,
         }
     }
@@ -322,10 +322,10 @@ namespace Native {
 
     fn shift_of({ n: ℕ }, k: Shift, x, by_: BitVec(n)) → BitVec(n) {
         match k {
-            left => x.shift_left(by_.toNat()),
-            right => x.shift_right(by_.toNat()),
-            signed_right => x.arithmetic_shift_right(by_.toNat()),
-            rotate_right => x.rotr(by_.toNat()),
+            left => x.shift_left(by_.to_nat()),
+            right => x.shift_right(by_.to_nat()),
+            signed_right => x.arithmetic_shift_right(by_.to_nat()),
+            rotate_right => x.rotr(by_.to_nat()),
         }
     }
 
@@ -333,7 +333,7 @@ namespace Native {
     fn mask_of(n: ℕ, b: Bool) → BitVec(n) {
         match b {
             true => BitVec::all_ones,
-            false => BitVec::ofNat(0),
+            false => BitVec::of_nat(0),
         }
     }
 
@@ -357,7 +357,7 @@ namespace Native {
     }
 
     // Of a product of twice the length.
-    fn high_half({ n: ℕ }, x, y: BitVec(n)) → BitVec(n) { BitVec::ofNat(div(mul(x.toNat(), y.toNat()), pow(2, n))) }
+    fn high_half({ n: ℕ }, x, y: BitVec(n)) → BitVec(n) { BitVec::of_nat(div(mul(x.to_nat(), y.to_nat()), pow(2, n))) }
 
     fn logic_of(k: Logic, a, b: Bool) → Bool {
         match k {
@@ -367,7 +367,7 @@ namespace Native {
         }
     }
 
-    fn word_of({ n: ℕ }, b: Bool) → BitVec(n) { BitVec::ofNat(of_bit(b)) }
+    fn word_of({ n: ℕ }, b: Bool) → BitVec(n) { BitVec::of_nat(of_bit(b)) }
 
     fn or_zero({ n: ℕ }, o: Option<BitVec(n)>) → BitVec(n) {
         match o {
@@ -380,7 +380,7 @@ namespace Native {
     fn word_at({ n: ℕ }, xs: List<BitVec(n)>, i: ℕ) → BitVec(n) { or_zero(xs.get(i)) }
 
     // Items that lie packed in words (`owning/packed`). Item `i` is in word `i >> 3` for bytes, and so on.
-    fn word_of_item(w: Width, i: BitVec(64)) → ℕ { i.shift_right(Owning::InHeap::word_shift(w).toNat()).toNat() }
+    fn word_of_item(w: Width, i: BitVec(64)) → ℕ { i.shift_right(Owning::InHeap::word_shift(w).to_nat()).to_nat() }
 
     fn in_its_word(w: Width, i: BitVec(64)) → BitVec(64) { i.band(Owning::InHeap::last_in(w)) }
 
@@ -396,7 +396,7 @@ namespace Native {
 
     // The same by its number, and a run of them as a list (`item_parts`).
     fn item_nth(w: Width, ws: List<BitVec(64)>, i: ℕ) → BitVec(bits(w)) {
-        Owning::InHeap::item_in(w, word_at(ws, i / Owning::InHeap::per(w)), BitVec::ofNat(i % Owning::InHeap::per(w)))
+        Owning::InHeap::item_in(w, word_at(ws, i / Owning::InHeap::per(w)), BitVec::of_nat(i % Owning::InHeap::per(w)))
     }
 
     fn items_of(w: Width, ws: List<BitVec(64)>, start, n: ℕ) → List<BitVec(bits(w))> {
@@ -413,9 +413,9 @@ namespace Native {
     // Adding up starts with this. `minus` has no law, so nobody adds up with it.
     fn unit_of({ n: ℕ }, k: Arith) → BitVec(n) {
         match k {
-            times => BitVec::ofNat(1),
+            times => BitVec::of_nat(1),
             both => BitVec::all_ones,
-            _ => BitVec::ofNat(0),
+            _ => BitVec::of_nat(0),
         }
     }
 
@@ -426,7 +426,7 @@ namespace Native {
 
     // Two words as one, the first one low.
     fn pair_of({ n: ℕ }, m: ℕ, low, high: BitVec(n)) → BitVec(m) {
-        BitVec::ofNat(mul(high.toNat(), pow(2, n)) + low.toNat())
+        BitVec::of_nat(mul(high.to_nat(), pow(2, n)) + low.to_nat())
     }
 
     // All 64 bits of the product of the lower halves.
@@ -453,7 +453,7 @@ namespace Native {
         match o {
             each_lane(k, _) => λ v => Lanes::both(arith_of(k), v.fst, v.snd.fst),
             every_lane(_) => λ v => Lanes::all(n, v.fst),
-            load_lanes(_) => λ v => neighbours(n, v.fst, v.snd.fst.toNat()),
+            load_lanes(_) => λ v => neighbours(n, v.fst, v.snd.fst.to_nat()),
             fold_lanes(k, _) => λ v => Lanes::together(arith_of(k), unit_of(k), v.fst),
             compare_lanes(k, _) => λ v => Lanes::both(compare_of(k), v.fst, v.snd.fst),
             logic_lanes(k) => λ v => Lanes::both(logic_of(k), v.fst, v.snd.fst),
@@ -461,7 +461,7 @@ namespace Native {
             any_lane => λ v => v.fst.any(),
             lane_bits(_) => λ v => v.fst.bits(),
             mask_lanes(w) => λ v => Lanes::each(mask_of(bits(w)), v.fst),
-            store_lanes(_) => λ v => stored(v.fst, v.snd.fst.toNat(), v.snd.snd.fst.items),
+            store_lanes(_) => λ v => stored(v.fst, v.snd.fst.to_nat(), v.snd.snd.fst.items),
             pair_lanes(w) => λ v => Lanes::both(pair_of(bits(wider(w))), v.fst, v.snd.fst),
             long_products => λ v => Lanes::both(low_times, v.fst, v.snd.fst),
             shorter_lanes(_, to) => λ v => Lanes::each(λ a => a.resize(bits(to)), v.fst),
@@ -488,15 +488,15 @@ namespace Native {
             resize(_, w) => λ v => v.fst.resize(bits(w)),
             signed_resize(_, w) => λ v => v.fst.sresize(bits(w)),
             word_of_bit(_) => λ v => word_of(v.fst),
-            bit_of_word(_) => λ v => v.fst.bit_at(v.snd.fst.toNat()),
-            load(_) => λ v => word_at(v.fst, v.snd.fst.toNat()),
-            store(_) => λ v => v.fst.replace(v.snd.fst.toNat(), v.snd.snd.fst),
-            size(_) => λ v => BitVec::ofNat(v.fst.len()),
+            bit_of_word(_) => λ v => v.fst.bit_at(v.snd.fst.to_nat()),
+            load(_) => λ v => word_at(v.fst, v.snd.fst.to_nat()),
+            store(_) => λ v => v.fst.replace(v.snd.fst.to_nat(), v.snd.snd.fst),
+            size(_) => λ v => BitVec::of_nat(v.fst.len()),
             owning(o) => Owning::compute(o),
-            prefix(_) => λ v => v.fst.take(v.snd.fst.toNat()),
-            suffix(_) => λ v => v.fst.drop(v.snd.fst.toNat()),
+            prefix(_) => λ v => v.fst.take(v.snd.fst.to_nat()),
+            suffix(_) => λ v => v.fst.drop(v.snd.fst.to_nat()),
             load_item(w) => λ v => item_at(w, v.fst, v.snd.fst),
-            run_of(w) => λ v => items_of(w, v.fst, v.snd.fst.toNat(), v.snd.snd.fst.toNat()),
+            run_of(w) => λ v => items_of(w, v.fst, v.snd.fst.to_nat(), v.snd.snd.fst.to_nat()),
             store_item(w) => λ v => put_item(w, v.fst, v.snd.fst, v.snd.snd.fst),
             peek(w) => λ v => item_at(w, (v.fst: Space).words, v.snd.snd.fst),
             poke(w) =>
@@ -511,7 +511,7 @@ namespace Native {
 
     // The tests here are the ones that code can make, so a program that tests first
     // has the fact in the right form.
-    fn in_word({ n: ℕ }, count: BitVec(n)) → Sort { count.unsigned_lt_bit(BitVec::ofNat(n)) }
+    fn in_word({ n: ℕ }, count: BitVec(n)) → Sort { count.unsigned_lt_bit(BitVec::of_nat(n)) }
 
     fn lowest({ n: ℕ }) → BitVec(n) { BitVec::shift_left(BitVec::one, sub(n, 1)) }
 
@@ -528,8 +528,8 @@ namespace Native {
 
     fn LanesFine(n: ℕ, o: LaneOp) → Vals(lanes_take(n, o)) → Sort {
         match o {
-            load_lanes(_) => λ v => v.snd.fst.toNat() + n <= v.fst.len(),
-            store_lanes(_) => λ v => v.snd.fst.toNat() + n <= v.fst.len(),
+            load_lanes(_) => λ v => v.snd.fst.to_nat() + n <= v.fst.len(),
+            store_lanes(_) => λ v => v.snd.fst.to_nat() + n <= v.fst.len(),
             _ => λ _ => Unit,
         }
     }
@@ -539,13 +539,13 @@ namespace Native {
             shift(_, _) => λ v => in_word(v.snd.fst),
             divide(k, _) => λ v => divides(k, v.fst, v.snd.fst),
             bit_of_word(_) => λ v => in_word(v.snd.fst),
-            load(_) => λ v => v.snd.fst.toNat() < v.fst.len(),
-            store(_) => λ v => v.snd.fst.toNat() < v.fst.len(),
+            load(_) => λ v => v.snd.fst.to_nat() < v.fst.len(),
+            store(_) => λ v => v.snd.fst.to_nat() < v.fst.len(),
             size(_) => λ v => v.fst.len() < pow(2, 64),
-            prefix(_) => λ v => v.snd.fst.toNat() <= v.fst.len(),
-            suffix(_) => λ v => v.snd.fst.toNat() <= v.fst.len(),
+            prefix(_) => λ v => v.snd.fst.to_nat() <= v.fst.len(),
+            suffix(_) => λ v => v.snd.fst.to_nat() <= v.fst.len(),
             load_item(w) => λ v => has_item(w, v.fst, v.snd.fst),
-            run_of(w) => λ v => v.snd.fst.toNat() + v.snd.snd.fst.toNat() <= items_in(w, v.fst.len()),
+            run_of(w) => λ v => v.snd.fst.to_nat() + v.snd.snd.fst.to_nat() <= items_in(w, v.fst.len()),
             store_item(w) => λ v => has_item(w, v.fst, v.snd.fst),
             peek(w) => λ v => (v.snd.fst = Space::first) × has_item(w, (v.fst: Space).words, v.snd.snd.fst),
             poke(w) => λ v => (v.snd.fst = Space::first) × has_item(w, (v.fst: Space).words, v.snd.snd.fst),

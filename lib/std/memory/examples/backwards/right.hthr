@@ -208,14 +208,14 @@ theorem say_all_right<M: Remembers>(
     out: Output,
 ): say_all(all, h, out) = print_all(out, xs.rev()) {
     have size := l.size;
-    have end: print_all(say_all(all, h, out), xs.take(xs.len() - all.len.toNat()).rev()) = print_all(out, xs.rev()) := Loop::words_rule(
+    have end: print_all(say_all(all, h, out), xs.take(xs.len() - all.len.to_nat()).rev()) = print_all(out, xs.rev()) := Loop::words_rule(
         say_all::loop(all, h),
         Refl(),
         λ k now => print_all(now, xs.take(xs.len() - k).rev()) = print_all(out, xs.rev()),
         λ i now low so_far => {
-            let k := xs.len() - Succ(i.toNat());
-            have place: (all.len - 1 - i).toNat() = k := by omega;
-            have one_more: xs.len() - i.toNat() = k + 1 := by omega;
+            let k := xs.len() - Succ(i.to_nat());
+            have place: (all.len - 1 - i).to_nat() = k := by omega;
+            have one_more: xs.len() - i.to_nat() = k + 1 := by omega;
             have there: xs.get(k) = Some(all.at(h, all.len - 1 - i)) :=
                 eq_subst_r(λ (k: ℕ) => xs.get(k) = Some(all.at(h, all.len - 1 - i)), place, l.at(all.len - 1 - i, by omega));
             rw(one_more, last_first(xs, k, there), print_first) in so_far;
@@ -224,7 +224,7 @@ theorem say_all_right<M: Remembers>(
         out,
         cong(λ (ns: List<u64>) => print_all(out, ns.rev()), _, _, take_len(xs)),
     );
-    have none: xs.len() - all.len.toNat() = 0 := by omega;
+    have none: xs.len() - all.len.to_nat() = 0 := by omega;
     rw(none, take_zero(xs)) in end;
     end
 }

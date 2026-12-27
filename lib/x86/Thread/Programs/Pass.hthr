@@ -71,7 +71,7 @@ namespace Pass {
     // Whether all of it was taken.
     fn whole(answer: Answer<Bits(64)>, t: List<Byte>) → Bool {
         match answer {
-            Answer::did(n) => beq(n.toNat(), t.len()),
+            Answer::did(n) => beq(n.to_nat(), t.len()),
             _ => false,
         }
     }
@@ -250,29 +250,29 @@ namespace Pass {
         map_eq(λ (x: Bits(64)) => In::answer(Linux::Reply { word: x, bytes: a.bytes }), _, _, h)
     }
 
-    theorem some_is(x: Bits(64), h: some(x)): (0 < x.toNat()) ∧ (x.toNat() <= 4096) {
+    theorem some_is(x: Bits(64), h: some(x)): (0 < x.to_nat()) ∧ (x.to_nat() <= 4096) {
         have below: Bits::toNat(x - bv(1, 64)) < 4096 := le_of_leb(_, _, h);
         match Word::sub_known(64, x, bv(1, 64)) {
             Inl(small) => {
-                have sum: Bits::toNat(x - bv(1, 64)) + 1 = x.toNat() := small.right;
+                have sum: Bits::toNat(x - bv(1, 64)) + 1 = x.to_nat() := small.right;
                 ⟨by omega, by omega⟩
             },
             Inr(zero) => {
-                have sum: Bits::toNat(x - bv(1, 64)) + 1 = x.toNat() + 18446744073709551616 := zero.right;
+                have sum: Bits::toNat(x - bv(1, 64)) + 1 = x.to_nat() + 18446744073709551616 := zero.right;
                 false_elim(by omega)
             },
         }
     }
 
-    theorem none_is(x: Bits(64), h: some(x) = false): (x.toNat() = 0) ∨ (4096 < x.toNat()) {
+    theorem none_is(x: Bits(64), h: some(x) = false): (x.to_nat() = 0) ∨ (4096 < x.to_nat()) {
         have far: ¬(Bits::toNat(x - bv(1, 64)) < 4096) := λ below => impossible_ft(Eq::trans(h, leb_true(_, _, below)));
         match Word::sub_known(64, x, bv(1, 64)) {
             Inl(small) => {
-                have sum: Bits::toNat(x - bv(1, 64)) + 1 = x.toNat() := small.right;
+                have sum: Bits::toNat(x - bv(1, 64)) + 1 = x.to_nat() := small.right;
                 Inr(by omega)
             },
             Inr(zero) => {
-                have zero: x.toNat() < 1 := zero.left;
+                have zero: x.to_nat() < 1 := zero.left;
                 Inl(by omega)
             },
         }
@@ -284,7 +284,7 @@ namespace Pass {
         input: In, out: Out,
     ): follow(In::answer(a), input, out) = (input, out) {
         let k := a.word.neg();
-        let n := Bits::toNat(a.word);
+        let n := a.word.to_nat();
         have fits: follow(if n <= In::room { Answer::did(a.text(n)) } else { Answer::failed(Error::impossible) }, input, out) = (input, out) := match none_is(a.word, none) {
             Inl(zero) => { rw(zero); Refl() },
             Inr(large) => if small: n <= In::room { false_elim(by omega) } else { Refl() },
@@ -311,9 +311,9 @@ namespace Pass {
     }
 
     theorem piece_is(a: Linux::Reply, some: some(a.word), input: In, out: Out):
-        follow(In::answer(a), input, out) = goes_on(a.text(Bits::toNat(a.word)), input, Out::send(out, a.text(Bits::toNat(a.word))))
+        follow(In::answer(a), input, out) = goes_on(a.text(a.word.to_nat()), input, Out::send(out, a.text(a.word.to_nat())))
     {
-        let n := Bits::toNat(a.word);
+        let n := a.word.to_nat();
         have ok := some_is(a.word, some);
         have did: Answer::of(a.word) = Answer::did(a.word) := SendAll::not_an_error(a.word, 4097, by omega, by ground);
         have fits: In::given(Answer::did(a.word), a) = Answer::did(a.text(n)) :=
@@ -322,8 +322,8 @@ namespace Pass {
         follow_some(a.text(n), input, out, eq_subst_l(λ (k: ℕ) => 0 < k, text_length(a, n), ok.left))
     }
 
-    theorem all_is(a: Linux::Reply, some: some(a.word)): whole(Answer::of(a.word), a.text(Bits::toNat(a.word))) {
-        let n := Bits::toNat(a.word);
+    theorem all_is(a: Linux::Reply, some: some(a.word)): whole(Answer::of(a.word), a.text(a.word.to_nat())) {
+        let n := a.word.to_nat();
         have ok := some_is(a.word, some);
         have did: Answer::of(a.word) = Answer::did(a.word) := SendAll::not_an_error(a.word, 4097, by omega, by ground);
         rw(did, whole, text_length(a, n));
@@ -335,11 +335,11 @@ namespace Pass {
     {
         let n := Bits::toNat(a.word);
         let k := y.neg();
-        have by_bit: (b: Bool) → (beq(y.toNat(), n) = b) → (beq(y.toNat(), n) = false) := λ b is => match b {
-            true => false_elim(less(BitVec::toNat_inj(y, a.word, same_nat(_, _, is)))),
+        have by_bit: (b: Bool) → (beq(y.to_nat(), n) = b) → (beq(y.to_nat(), n) = false) := λ b is => match b {
+            true => false_elim(less(BitVec::to_nat_inj(y, a.word, same_nat(_, _, is)))),
             false => is,
         };
-        have other: beq(y.toNat(), n) = false := by_bit(_, Refl());
+        have other: beq(y.to_nat(), n) = false := by_bit(_, Refl());
         have each: (error: Bool) → whole(if error { if k = 4 { Answer::interrupted } else { Answer::failed(Error { number: k }) } } else { Answer::did(y) }, a.text(n)) = false := λ error => match error {
             true => if k = 4 { Refl() } else { Refl() },
             false => { rw(whole, text_length(a, n)); other },
@@ -493,10 +493,10 @@ namespace Pass {
     ):
         Linux::Text(own.using(features), Linux::behind(w, Linux::Service::read, x, u).mem, buffer, x.text(Bits::toNat(x.word)))
     {
-        have full: w.gpr.rdx.toNat() = 4096 := map_eq(λ (x: Bits(64)) => x.toNat(), _, _, a.rdx);
+        have full: w.gpr.rdx.to_nat() = 4096 := map_eq(λ (x: Bits(64)) => x.to_nat(), _, _, a.rdx);
         have lies: Linux::Text(own.using(features), Linux::overlay(w.mem, buffer, 4096, x.bytes), buffer, x.text(Bits::toNat(x.word))) :=
             Linux::has_read(w.mem, buffer, 4096, Bits::toNat(x.word), x, few, le_of_leb(_, _, Refl()), mine);
-        eq_subst_l(λ (start: Linear) => Linux::Text(own.using(features), Linux::overlay(w.mem, start, w.gpr.rdx.toNat(), x.bytes), buffer, x.text(Bits::toNat(x.word))), a.rsi, eq_subst_l(λ (size: ℕ) => Linux::Text(own.using(features), Linux::overlay(w.mem, buffer, size, x.bytes), buffer, x.text(Bits::toNat(x.word))), full, lies))
+        eq_subst_l(λ (start: Linear) => Linux::Text(own.using(features), Linux::overlay(w.mem, start, w.gpr.rdx.to_nat(), x.bytes), buffer, x.text(Bits::toNat(x.word))), a.rsi, eq_subst_l(λ (size: ℕ) => Linux::Text(own.using(features), Linux::overlay(w.mem, buffer, size, x.bytes), buffer, x.text(Bits::toNat(x.word))), full, lies))
     }
 
     // From the first SYSCALL on, whatever the answers are.
@@ -514,7 +514,7 @@ namespace Pass {
         have reading: (w: View) → AtRead(base, buffer, w) → Linux::Reading(own', w, bv(0, 64), 4096) := λ w a => {
             have here: SysCall::Here(own', w) :=
                 call_at(base, _, Code::placed_from(own', base, code, 17, p.placed).fst, w, a.rip);
-            Linux::Reading(here = here, number = a.rax, file = a.rdi, size = map_eq(λ (x: Bits(64)) => x.toNat(), _, _, a.rdx), mine = eq_subst_l(λ (start: Linear) => own.Writes(Range(start = start, size = 4096)), a.rsi, mine))
+            Linux::Reading(here = here, number = a.rax, file = a.rdi, size = map_eq(λ (x: Bits(64)) => x.to_nat(), _, _, a.rdx), mine = eq_subst_l(λ (start: Linear) => own.Writes(Range(start = start, size = 4096)), a.rsi, mine))
         };
         have about: (o: World) → (o.numbers = Numbers::start_with(init, About::apart)) → (r: Linux::Request) → (o.numbers.about(r) = Numbers::start(About::apart).about(r)) :=
             λ o same r => map_eq(λ (n: Numbers) => n.about(r), _, _, same).trans(Numbers::Same_slot::from_start(init, About::apart).about(r));
@@ -552,13 +552,14 @@ namespace Pass {
                         have text: Linux::Text(own', w.mem, w.gpr.rsi, t) :=
                             eq_subst_l(λ (mem: Bytewise) => Linux::Text(own', mem, w.gpr.rsi, t), b.mem, eq_subst_l(λ (start: Linear) => Linux::Text(own', w'.mem, start, t), b.rsi, in_buffer(mine, before, a, x, u, ok.right)));
                         have writing: Linux::Writing(own', w, bv(1, 64), t) :=
-                            Linux::Writing(here = here, number = b.rax, file = b.rdi, size = Eq::trans(map_eq(λ (x: Bits(64)) => x.toNat(), _, _, b.rdx), text_length(x, n)), text = text);
+                            Linux::Writing(here = here, number = b.rax, file = b.rdi, size = Eq::trans(map_eq(λ (x: Bits(64)) => x.to_nat(), _, _, b.rdx), text_length(x, n)), text = text);
                         Proceeds::writes(
                             writing,
                             about(after, at.numbers, write(t)),
                             λ none => {
                                 have zero: ¬(bv(0, 64) = x.word) := λ e => {
-                                    have none: 0 = Bits::toNat(x.word) := map_eq(λ (x: Bits(64)) => x.toNat(), _, _, e);
+                                    have none: 0 = Bits::toNat(x.word) :=
+                                        map_eq(λ (x: Bits(64)) => x.to_nat(), _, _, e);
                                     have some := ok.left;
                                     by omega
                                 };

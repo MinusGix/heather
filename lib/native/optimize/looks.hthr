@@ -34,7 +34,7 @@ namespace Native::Optimize {
         none,
     }
 
-    fn IsAt(g: Table<Value>, l: Line, m: ℕ) → Sort { ∃ v: BitVec(64), Line::Gives(g, l, v) × (v.toNat() = m) }
+    fn IsAt(g: Table<Value>, l: Line, m: ℕ) → Sort { ∃ v: BitVec(64), Line::Gives(g, l, v) × (v.to_nat() = m) }
 
     fn NoneAt(g: Table<Value>, m: ℕ, ls: List<Line>) → Sort {
         match ls {
@@ -353,12 +353,12 @@ namespace Native::Optimize {
         g: Table<Value>, i: Line, v: BitVec(64),
         h: Line::Gives(g, i, v),
         m: ℕ,
-        no: m = v.toNat() → Empty,
+        no: m = v.to_nat() → Empty,
         s: Seen,
     ): Sees(s, g, m) → Sees(Seen::hide(i, s), g, m) {
         match s {
             but(ls) =>
-                λ a => (λ x => no(Eq::trans(x.proof.snd, cong_fn(λ (x: BitVec(64)) => x.toNat(), line_is(g, i, x.witness, v)(x.proof.fst, h)))), few_too(g, m, ls)(hidden_enough, a)),
+                λ a => (λ x => no(Eq::trans(x.proof.snd, cong_fn(λ (x: BitVec(64)) => x.to_nat(), line_is(g, i, x.witness, v)(x.proof.fst, h)))), few_too(g, m, ls)(hidden_enough, a)),
             only(_) => λ a => a,
             none => λ a => a,
         }
@@ -398,13 +398,13 @@ namespace Native::Optimize {
         v: BitVec(64),
         at_i: Line::Gives(g, i, v),
         x: BitVec(bits(w)),
-        low: v.toNat() < ys.len(),
+        low: v.to_nat() < ys.len(),
         xs: List<BitVec(bits(w))>,
         is: h.get(number_in(to, b)) = Some(Value::mk(Ty::buffer(w), xs)),
         ss: List<Seen>,
     ):
         Looks(to, g, h, looks_of(b, Seen::hide(i), ss))
-            → NearAll(Ty::buffer(w), g, xs.replace(v.toNat(), x), ys.replace(v.toNat(), x), ss)
+            → NearAll(Ty::buffer(w), g, xs.replace(v.to_nat(), x), ys.replace(v.to_nat(), x), ss)
     {
         match ss {
             [] => λ _ => (),
@@ -413,7 +413,7 @@ namespace Native::Optimize {
                 let same_: r.witness = xs := one_value(Ty::buffer(w), _, _, Eq::trans(r.proof.fst, is));
                 let near :=
                     carry(λ (xs: List<BitVec(bits(w))>) => Near(Ty::buffer(w), Sees(Seen::hide(i, s), g))(xs, ys), _, _, same_, r.proof.snd);
-                (near_store(w, Sees(Seen::hide(i, s), g), Sees(s, g), xs, ys, v.toNat(), x, low, λ m no => hide_sees(g, i, v, at_i, m, no, s), near), ih(a.snd))
+                (near_store(w, Sees(Seen::hide(i, s), g), Sees(s, g), xs, ys, v.to_nat(), x, low, λ m no => hide_sees(g, i, v, at_i, m, no, s), near), ih(a.snd))
             },
         }
     }
@@ -447,7 +447,7 @@ namespace Native::Optimize {
                     let us: Vals(takes(Op::load(w))) := (r.witness, (vs.snd.fst, ()));
                     let same_: compute(Op::load(w))(us) = compute(Op::load(w))(vs) :=
                         cong_fn(native::op::Native::or_zero::<bits(w)>, r.proof.snd.snd(_, ⟨vs.snd.fst, (line_at_right(cs, g, are, j, vs.snd.fst, held.snd.fst), Refl())⟩));
-                    ⟨us, AsGood::mk((r.proof.fst, (there, ())), carry(λ (n: ℕ) => vs.snd.fst.toNat() < n, _, _, r.proof.snd.fst, fine), carry(λ (x: BitVec(bits(w))) => NearAll(Ty::word(w), g, x, compute(Op::load(w))(vs), ss), _, _, same_, near_all_same(Ty::word(w), g, _, ss)))⟩
+                    ⟨us, AsGood::mk((r.proof.fst, (there, ())), carry(λ (n: ℕ) => vs.snd.fst.to_nat() < n, _, _, r.proof.snd.fst, fine), carry(λ (x: BitVec(bits(w))) => NearAll(Ty::word(w), g, x, compute(Op::load(w))(vs), ss), _, _, same_, near_all_same(Ty::word(w), g, _, ss)))⟩
                 },
                 _ => λ a _ => all_asked(Op::load(w), _, ss, to, g, h, vs, held, fine, a),
             },
@@ -459,7 +459,7 @@ namespace Native::Optimize {
                         let us: Vals(takes(Op::store(w))) := (r.witness, vs.snd);
                         let rest :=
                             moved_held(_, to, g, h, a, [index, Ty::word(w)])([i, v], λ _ h => h, vs.snd, held.snd);
-                        ⟨us, AsGood::mk((r.proof.fst, rest), carry(λ (n: ℕ) => vs.snd.fst.toNat() < n, _, _, r.proof.snd.fst, fine), hidden_nears(to, g, h, b, line_at(cs, i), w, vs.fst, held.fst, vs.snd.fst, line_at_right(cs, g, are, i, vs.snd.fst, held.snd.fst), vs.snd.snd.fst, fine, r.witness, r.proof.fst, [s, ..ss])(l))⟩
+                        ⟨us, AsGood::mk((r.proof.fst, rest), carry(λ (n: ℕ) => vs.snd.fst.to_nat() < n, _, _, r.proof.snd.fst, fine), hidden_nears(to, g, h, b, line_at(cs, i), w, vs.fst, held.fst, vs.snd.fst, line_at_right(cs, g, are, i, vs.snd.fst, held.snd.fst), vs.snd.snd.fst, fine, r.witness, r.proof.fst, [s, ..ss])(l))⟩
                     },
                 },
                 _ => λ a _ => all_asked(Op::store(w), _, ss, to, g, h, vs, held, fine, a),
@@ -469,7 +469,7 @@ namespace Native::Optimize {
                     let r := l.fst(_, held.fst);
                     let us: Vals(takes(Op::size(w))) := (r.witness, ());
                     let same_: compute(Op::size(w))(us) = compute(Op::size(w))(vs) :=
-                        cong_fn(λ (n: ℕ) => BitVec::ofNat(n, n := 64), r.proof.snd.fst);
+                        cong_fn(λ (n: ℕ) => BitVec::of_nat(n, n := 64), r.proof.snd.fst);
                     ⟨us, AsGood::mk((r.proof.fst, ()), carry(λ (n: ℕ) => n < pow(2, 64), _, _, r.proof.snd.fst, fine), carry(λ (x: BitVec(64)) => NearAll(index, g, x, compute(Op::size(w))(vs), ss), _, _, same_, near_all_same(index, g, _, ss)))⟩
                 },
                 _ => λ a _ => all_asked(Op::size(w), _, ss, to, g, h, vs, held, fine, a),
@@ -521,11 +521,11 @@ namespace Native::Optimize {
         g: Table<Value>, i: Line, v: BitVec(64),
         h: Line::Gives(g, i, v),
         m: ℕ, s: Seen,
-    ): Seen::skips(i, s) → Sees(s, g, m) → m = v.toNat() → Empty {
+    ): Seen::skips(i, s) → Sees(s, g, m) → m = v.to_nat() → Empty {
         match s {
             but(ls) => λ q a e => none_at_has(g, i, m, ⟨v, (h, e)⟩, ls, q, a),
             only(l) =>
-                λ q a e => line_apart_right(g, i, l, v, h, carry(Line::Gives(g, l), _, _, BitVec::toNat_inj(_, _, a.proof.snd.trans(e)), a.proof.fst), q),
+                λ q a e => line_apart_right(g, i, l, v, h, carry(Line::Gives(g, l), _, _, BitVec::to_nat_inj(_, _, a.proof.snd.trans(e)), a.proof.fst), q),
             none => λ _ a _ => a,
         }
     }
@@ -540,14 +540,14 @@ namespace Native::Optimize {
     ):
         all_skip(i, ss)
             → Looks(to, g, h, looks_of(b, λ s => s, ss))
-            → ServesAll(g, h, number_in(to, b), Value::mk(Ty::buffer(w), ys.replace(v.toNat(), x)), ss)
+            → ServesAll(g, h, number_in(to, b), Value::mk(Ty::buffer(w), ys.replace(v.to_nat(), x)), ss)
     {
         match ss {
             [] => λ _ _ => (),
             [s, .._] with (ih) => λ q a => {
                 let q := Bool::and_true_split(_, _, q);
                 let r := a.fst(_, at_b);
-                (⟨r.witness, (r.proof.fst, near_skip(w, Sees(s, g), r.witness, ys, v.toNat(), x, λ m => skips_right(g, i, v, at_i, m, s, q.left), r.proof.snd))⟩, ih(q.right, a.snd))
+                (⟨r.witness, (r.proof.fst, near_skip(w, Sees(s, g), r.witness, ys, v.to_nat(), x, λ m => skips_right(g, i, v, at_i, m, s, q.left), r.proof.snd))⟩, ih(q.right, a.snd))
             },
         }
     }

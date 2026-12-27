@@ -95,7 +95,7 @@ namespace RoundMode {
     }
 
     fn ofBits(x: Bits(2)) → RoundMode {
-        [RoundMode::nearest, RoundMode::down, RoundMode::up].getD(x.toNat(), RoundMode::towardZero)
+        [RoundMode::nearest, RoundMode::down, RoundMode::up].getD(x.to_nat(), RoundMode::towardZero)
     }
 }
 

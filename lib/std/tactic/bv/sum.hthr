@@ -28,7 +28,7 @@ namespace BvDecide {
 
     fn part(n: ℕ, ws: Parts(n), j: ℕ) → BitVec(n) {
         match ws generalizing (j) {
-            NoPart => BitVec::ofNat(0),
+            NoPart => BitVec::of_nat(0),
             AndPart(x, _) with (rest) => match j {
                 0 => x,
                 k + 1 => rest(k),
@@ -47,13 +47,13 @@ namespace BvDecide {
         }
     }
 
-    fn minus_one(n: ℕ) → BitVec(n) { BitVec::neg(BitVec::ofNat(1)) }
+    fn minus_one(n: ℕ) → BitVec(n) { BitVec::neg(BitVec::of_nat(1)) }
 
     // The coefficients of a sum. What has none is left to `fixed_part`.
     fn coefficient(n: ℕ, s: Sum(n)) → ℕ → BitVec(n) {
         match s {
-            Fixed(_) => λ (i: ℕ) => BitVec::ofNat(0),
-            Part(j) => λ (i: ℕ) => select(same(i, j), BitVec::ofNat(1), BitVec::ofNat(0)),
+            Fixed(_) => λ (i: ℕ) => BitVec::of_nat(0),
+            Part(j) => λ (i: ℕ) => select(same(i, j), BitVec::of_nat(1), BitVec::of_nat(0)),
             Plus(_, _) with (a, b) => λ (i: ℕ) => a(i).add(b(i)),
             Minus(_, _) with (a, b) => λ (i: ℕ) => a(i).add(minus_one(n).mul(b(i))),
             Times(c, _) with (a) => λ (i: ℕ) => c.mul(a(i)),
@@ -64,7 +64,7 @@ namespace BvDecide {
     fn fixed_part(n: ℕ, s: Sum(n)) → BitVec(n) {
         match s {
             Fixed(c) => c,
-            Part(_) => BitVec::ofNat(0),
+            Part(_) => BitVec::of_nat(0),
             Plus(_, _) with (a, b) => a.add(b),
             Minus(_, _) with (a, b) => a.add(minus_one(n).mul(b)),
             Times(c, _) with (a) => c.mul(a),
@@ -74,7 +74,7 @@ namespace BvDecide {
 
     fn weighed(n: ℕ, ws: Parts(n), f: ℕ → BitVec(n)) → BitVec(n) {
         match ws generalizing (f) {
-            NoPart => BitVec::ofNat(0),
+            NoPart => BitVec::of_nat(0),
             AndPart(x, _) with (rest) => f(0).mul(x).add(rest(λ (i: ℕ) => f(Succ(i)))),
         }
     }
@@ -89,11 +89,11 @@ namespace BvDecide {
         same_call(plus(n), a, x, b, y, h, g)
     }
 
-    theorem weighed_zero(n: ℕ, ws: Parts(n)): weighed(n, ws, λ (i: ℕ) => BitVec::ofNat(0)) = BitVec::ofNat(0) {
+    theorem weighed_zero(n: ℕ, ws: Parts(n)): weighed(n, ws, λ (i: ℕ) => BitVec::of_nat(0)) = BitVec::of_nat(0) {
         match ws {
             NoPart => Refl(),
             AndPart(x, r) with (ih) =>
-                same_plus(n, BitVec::mul(BitVec::ofNat(0), x), BitVec::ofNat(0), weighed(n, r, λ (i: ℕ) => BitVec::ofNat(0)), BitVec::ofNat(0), BitVec::zero_mul(x), ih).trans(BitVec::zero_add(BitVec::ofNat(0))),
+                same_plus(n, BitVec::mul(BitVec::of_nat(0), x), BitVec::of_nat(0), weighed(n, r, λ (i: ℕ) => BitVec::of_nat(0)), BitVec::of_nat(0), BitVec::zero_mul(x), ih).trans(BitVec::zero_add(BitVec::of_nat(0))),
         }
     }
 
@@ -101,7 +101,7 @@ namespace BvDecide {
         (f, g: ℕ → BitVec(n)) → weighed(n, ws, λ (i: ℕ) => f(i).add(g(i))) = weighed(n, ws, f).add(weighed(n, ws, g))
     {
         match ws {
-            NoPart => λ f g => BitVec::zero_add(BitVec::ofNat(0)),
+            NoPart => λ f g => BitVec::zero_add(BitVec::of_nat(0)),
             AndPart(x, r) with (ih) =>
                 λ f g => same_plus(n, f(0).add(g(0)).mul(x), f(0).mul(x).add(g(0).mul(x)), weighed(n, r, λ (i: ℕ) => f(Succ(i)).add(g(Succ(i)))), weighed(n, r, λ (i: ℕ) => f(Succ(i))).add(weighed(n, r, λ (i: ℕ) => g(Succ(i)))), BitVec::add_mul_distr(f(0), g(0), x), ih(λ (i: ℕ) => f(Succ(i)), λ (i: ℕ) => g(Succ(i)))).trans(add_through(n, f(0).mul(x), g(0).mul(x), weighed(n, r, λ (i: ℕ) => f(Succ(i))), weighed(n, r, λ (i: ℕ) => g(Succ(i))))),
         }
@@ -118,22 +118,22 @@ namespace BvDecide {
     }
 
     theorem weighed_part(n: ℕ, ws: Parts(n)):
-        (j: ℕ) → weighed(n, ws, λ (i: ℕ) => select(same(i, j), BitVec::ofNat(1), BitVec::ofNat(0))) = part(n, ws, j)
+        (j: ℕ) → weighed(n, ws, λ (i: ℕ) => select(same(i, j), BitVec::of_nat(1), BitVec::of_nat(0))) = part(n, ws, j)
     {
         match ws {
             NoPart => λ j => Refl(),
             AndPart(x, r) with (ih) => λ j => match j {
                 0 =>
-                    same_plus(n, BitVec::mul(BitVec::ofNat(1), x), x, weighed(n, r, λ (i: ℕ) => BitVec::ofNat(0)), BitVec::ofNat(0), BitVec::one_mul(x), weighed_zero(n, r)).trans(BitVec::add_zero(x)),
+                    same_plus(n, BitVec::mul(BitVec::of_nat(1), x), x, weighed(n, r, λ (i: ℕ) => BitVec::of_nat(0)), BitVec::of_nat(0), BitVec::one_mul(x), weighed_zero(n, r)).trans(BitVec::add_zero(x)),
                 k + 1 =>
-                    same_plus(n, BitVec::mul(BitVec::ofNat(0), x), BitVec::ofNat(0), weighed(n, r, λ (i: ℕ) => select(same(i, k), BitVec::ofNat(1), BitVec::ofNat(0))), part(n, r, k), BitVec::zero_mul(x), ih(k)).trans(BitVec::zero_add(part(n, r, k))),
+                    same_plus(n, BitVec::mul(BitVec::of_nat(0), x), BitVec::of_nat(0), weighed(n, r, λ (i: ℕ) => select(same(i, k), BitVec::of_nat(1), BitVec::of_nat(0))), part(n, r, k), BitVec::zero_mul(x), ih(k)).trans(BitVec::zero_add(part(n, r, k))),
             },
         }
     }
 
     // Negation is a coefficient like any other.
     theorem negated(n: ℕ, x: BitVec(n)): x.neg() = minus_one(n).mul(x) {
-        BitVec::eq_neg_of_add(minus_one(n).mul(x), x, map_eq(λ (v: BitVec(n)) => minus_one(n).mul(x).add(v), x, BitVec::mul(BitVec::ofNat(1), x), BitVec::one_mul(x)).trans(BitVec::add_mul_distr(minus_one(n), BitVec::ofNat(1), x).symm).trans(map_eq(λ (v: BitVec(n)) => v.mul(x), minus_one(n).add(BitVec::ofNat(1)), BitVec::ofNat(0), BitVec::neg_add(BitVec::ofNat(1))).trans(BitVec::zero_mul(x))))
+        BitVec::eq_neg_of_add(minus_one(n).mul(x), x, map_eq(λ (v: BitVec(n)) => minus_one(n).mul(x).add(v), x, BitVec::mul(BitVec::of_nat(1), x), BitVec::one_mul(x)).trans(BitVec::add_mul_distr(minus_one(n), BitVec::of_nat(1), x).symm).trans(map_eq(λ (v: BitVec(n)) => v.mul(x), minus_one(n).add(BitVec::of_nat(1)), BitVec::of_nat(0), BitVec::neg_add(BitVec::of_nat(1))).trans(BitVec::zero_mul(x))))
     }
 
     fn Weighs(n: ℕ, ws: Parts(n), x, c: BitVec(n), f: ℕ → BitVec(n)) → Sort { x = c.add(weighed(n, ws, f)) }
@@ -162,9 +162,9 @@ namespace BvDecide {
     {
         match s {
             Fixed(c) =>
-                map_eq(λ (v: BitVec(n)) => c.add(v), weighed(n, ws, λ (i: ℕ) => BitVec::ofNat(0)), BitVec::ofNat(0), weighed_zero(n, ws)).trans(BitVec::add_zero(c)),
+                map_eq(λ (v: BitVec(n)) => c.add(v), weighed(n, ws, λ (i: ℕ) => BitVec::of_nat(0)), BitVec::of_nat(0), weighed_zero(n, ws)).trans(BitVec::add_zero(c)),
             Part(j) =>
-                BitVec::zero_add(weighed(n, ws, λ (i: ℕ) => select(same(i, j), BitVec::ofNat(1), BitVec::ofNat(0)))).trans(weighed_part(n, ws, j)),
+                BitVec::zero_add(weighed(n, ws, λ (i: ℕ) => select(same(i, j), BitVec::of_nat(1), BitVec::of_nat(0)))).trans(weighed_part(n, ws, j)),
             Plus(a, b) with (p, q) =>
                 weighs_plus(n, ws, evaluated(n, ws, a), evaluated(n, ws, b), fixed_part(n, a), fixed_part(n, b), coefficient(n, a), coefficient(n, b), p, q),
             Minus(a, b) with (p, q) =>

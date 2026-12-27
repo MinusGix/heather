@@ -534,7 +534,7 @@ namespace Native::Optimize {
     // Different operations may have the same number, but few do.
     fn op_number(o: Op) → ℕ {
         match o {
-            word(w, v) => mul(8, v.toNat()) + width_number(w),
+            word(w, v) => mul(8, v.to_nat()) + width_number(w),
             flag(b) => 4 + of_bit(b),
             data(_, _) => 6,
             arith(k, w) => 100 + mul(8, arith_number(k)) + width_number(w),

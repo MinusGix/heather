@@ -106,17 +106,17 @@ namespace Native {
 
     fn long_ops(o: AluOp, i, j: ℕ) → WordOp { WordOp::alu(o, Size::b64, Arg::at_(i), Arg::at_(j)) }
 
-    fn long_right(i, k: ℕ) → WordOp { WordOp::shift(ShiftOp::shr, Size::b64, Arg::at_(i), BitVec::ofNat(k)) }
+    fn long_right(i, k: ℕ) → WordOp { WordOp::shift(ShiftOp::shr, Size::b64, Arg::at_(i), BitVec::of_nat(k)) }
 
     // Each pair of bits becomes the number of its ones, then each half byte, and then each
     // byte. The product has the sum of the bytes in its highest byte.
-    fn all_pairs → BitVec(64) { BitVec::ofNat(0x5555555555555555) }
+    fn all_pairs → BitVec(64) { BitVec::of_nat(0x5555555555555555) }
 
-    fn all_halves → BitVec(64) { BitVec::ofNat(0x3333333333333333) }
+    fn all_halves → BitVec(64) { BitVec::of_nat(0x3333333333333333) }
 
-    fn all_bytes → BitVec(64) { BitVec::ofNat(0x0f0f0f0f0f0f0f0f) }
+    fn all_bytes → BitVec(64) { BitVec::of_nat(0x0f0f0f0f0f0f0f0f) }
 
-    fn each_byte → BitVec(64) { BitVec::ofNat(0x0101010101010101) }
+    fn each_byte → BitVec(64) { BitVec::of_nat(0x0101010101010101) }
 
     fn ones_code → List<WordOp> {
         [
@@ -137,12 +137,12 @@ namespace Native {
 
     // A scan of zero gives the number that is there before it: the width, as asked.
     fn low_zeros_code(w: Width) → List<WordOp> {
-        [WordOp::scan(Half::low, Arg::imm(BitVec::ofNat(bits(w))), Arg::at_(0))]
+        [WordOp::scan(Half::low, Arg::imm(BitVec::of_nat(bits(w))), Arg::at_(0))]
     }
 
     // For the highest one at `r` there are `bits(w) - 1 - r` zeros above it, which is what
     // `xor` gives.
     fn high_zeros_code(w: Width) → List<WordOp> {
-        [WordOp::scan(Half::high, Arg::imm(BitVec::ofNat(2 * bits(w) - 1)), Arg::at_(0)), long_op(AluOp::xor, 1, BitVec::ofNat(bits(w) - 1))]
+        [WordOp::scan(Half::high, Arg::imm(BitVec::of_nat(2 * bits(w) - 1)), Arg::at_(0)), long_op(AluOp::xor, 1, BitVec::of_nat(bits(w) - 1))]
     }
 }

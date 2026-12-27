@@ -9,13 +9,13 @@ namespace BitVec {
     fn word_xor(n: ℕ, a, b: BitVec(n)) → BitVec(n) { a.bxor(b) }
 
     inst fn xor_monoid(implicit n: ℕ) → CommMonoid<BitVec(n)>(word_xor(n)) {
-        CommMonoid::of_eq(word_xor(n), ofNat(0), bxor_assoc(n), λ a => by rw(ofNat_zero(n), bxor_zero_l(n, a)), bxor_comm(n))
+        CommMonoid::of_eq(word_xor(n), of_nat(0), bxor_assoc(n), λ a => by rw(of_nat_zero(n), bxor_zero_l(n, a)), bxor_comm(n))
     }
 
     fn word_or(n: ℕ, a, b: BitVec(n)) → BitVec(n) { a.bor(b) }
 
     inst fn or_monoid(implicit n: ℕ) → CommMonoid<BitVec(n)>(word_or(n)) {
-        CommMonoid::of_eq(word_or(n), ofNat(0), bor_assoc(n), λ a => by rw(ofNat_zero(n), bor_zero_l(n, a)), λ a b => bor_comm(a, b))
+        CommMonoid::of_eq(word_or(n), of_nat(0), bor_assoc(n), λ a => by rw(of_nat_zero(n), bor_zero_l(n, a)), λ a b => bor_comm(a, b))
     }
 
     fn word_and(n: ℕ, a, b: BitVec(n)) → BitVec(n) { a.band(b) }

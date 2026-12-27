@@ -59,7 +59,7 @@ instance DecidableEq<MandatoryPrefix> {
 
 namespace MandatoryPrefix {
     fn ofBits(x: Bits(2)) → MandatoryPrefix {
-        [MandatoryPrefix::np, MandatoryPrefix::p66, MandatoryPrefix::pF3].getD(x.toNat(), MandatoryPrefix::pF2)
+        [MandatoryPrefix::np, MandatoryPrefix::p66, MandatoryPrefix::pF3].getD(x.to_nat(), MandatoryPrefix::pF2)
     }
 }
 
@@ -109,7 +109,7 @@ namespace Head {
     fn rmOf(m: Byte) → ℕ { m.field(0, 3) }
 
     // The opcode with its escape bytes, or its map number: `0x0F38F9`, `0x05AE`.
-    fn opcodeKey(h: Head) → ℕ { (256 * [0, 0x0F, 0x0F38, 0x0F3A].getD(h.map, h.map)) + h.opcode.toNat() }
+    fn opcodeKey(h: Head) → ℕ { (256 * [0, 0x0F, 0x0F38, 0x0F3A].getD(h.map, h.map)) + h.opcode.to_nat() }
 
     fn mandatory(h: Head) → MandatoryPrefix {
         match h.rep {

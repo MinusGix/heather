@@ -148,7 +148,7 @@ namespace BvDecide {
         λ i p => BitVec::bit_at_all_ones(n, i, p)
     }
 
-    theorem number_is(value: ℕ → ℕ → Bool, n, c: ℕ): WordIs(value, n, BitVec::ofNat(c), Num(n, c)) { λ i p => Refl() }
+    theorem number_is(value: ℕ → ℕ → Bool, n, c: ℕ): WordIs(value, n, BitVec::of_nat(c), Num(n, c)) { λ i p => Refl() }
 
     theorem bit_is(
         value: ℕ → ℕ → Bool, n: ℕ, x: BitVec(n), w: Wire,
@@ -302,7 +302,7 @@ namespace BvDecide {
 
     theorem less_is_borrow(n: ℕ, x, y: BitVec(n)): x.unsigned_lt_bit(y) = x.borrow_out(y, false) {
         let h := BitVec::borrow_sub_bit_true_iff(n, x, y);
-        same_truth(x.unsigned_lt_bit(y), x.borrow_out(y, false), λ p => h.mpr(le_of_leb(Succ(x.toNat()), y.toNat(), p)), λ p => leb_true(Succ(x.toNat()), y.toNat(), h.mp(p)))
+        same_truth(x.unsigned_lt_bit(y), x.borrow_out(y, false), λ p => h.mpr(le_of_leb(Succ(x.to_nat()), y.to_nat(), p)), λ p => leb_true(Succ(x.to_nat()), y.to_nat(), h.mp(p)))
     }
 
     theorem less_is(
@@ -323,7 +323,7 @@ namespace BvDecide {
         value: ℕ → ℕ → Bool, n: ℕ, x, y: BitVec(n), w: Wire,
         h: CarriesAre(value, not_bit(n, y), bit(n, x), w),
     ): BitIs(value, x.unsigned_le_bit(y), Inverted(Spread(n, w))) {
-        not_less(x.toNat(), y.toNat()).trans(map_eq(Bool::not, y.unsigned_lt_bit(x), carried(value, w, n), less_is(value, n, y, x, w, h)))
+        not_less(x.to_nat(), y.to_nat()).trans(map_eq(Bool::not, y.unsigned_lt_bit(x), carried(value, w, n), less_is(value, n, y, x, w, h)))
     }
 
     // Equality.
@@ -366,7 +366,7 @@ namespace BvDecide {
     }
 
     theorem equal_is_agreement(n: ℕ, x, y: BitVec(n)): x.eq_bit(y) = agree_at(bit(n, x), bit(n, y), n) {
-        same_truth(x.eq_bit(y), agree_at(bit(n, x), bit(n, y), n), λ h => J(λ (v: BitVec(n), e: x = v) => agree_at(bit(n, x), bit(n, v), n), agree_self(bit(n, x), n), BitVec::eq_of_eq_bit(n, x, y, h)), λ h => J(λ (v: BitVec(n), e: x = v) => x.eq_bit(v), same_self(x.toNat()), BitVec::ext_bit_at(n, x, y, agree_below(bit(n, x), bit(n, y), n, h))))
+        same_truth(x.eq_bit(y), agree_at(bit(n, x), bit(n, y), n), λ h => J(λ (v: BitVec(n), e: x = v) => agree_at(bit(n, x), bit(n, v), n), agree_self(bit(n, x), n), BitVec::eq_of_eq_bit(n, x, y, h)), λ h => J(λ (v: BitVec(n), e: x = v) => x.eq_bit(v), same_self(x.to_nat()), BitVec::ext_bit_at(n, x, y, agree_below(bit(n, x), bit(n, y), n, h))))
     }
 
     theorem equal_is(

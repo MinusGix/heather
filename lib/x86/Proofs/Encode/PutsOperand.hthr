@@ -73,7 +73,7 @@ namespace PutsOperand {
         by ground(Prefixes::headValid)
     }
 
-    theorem ofNat_toNat({ n: ℕ }, v: Bits(n)): Bits::ofNat(n, v.toNat()) = v { Address::zext_self(n, v) }
+    theorem ofNat_toNat({ n: ℕ }, v: Bits(n)): Bits::ofNat(n, v.to_nat()) = v { Address::zext_self(n, v) }
 
     // No address follows.
     theorem at_address<α>(
@@ -224,9 +224,9 @@ namespace PutsOperand {
 
     theorem reads_below(
         { f: Form }, { c: Ctx(f) }, { p, q: Pos }, { m: DecodeM(ℕ) }, v: Bits(3),
-        x: Reads<_>(_, c, m, p, v.toNat(), q),
+        x: Reads<_>(_, c, m, p, v.to_nat(), q),
     ): Reads<_>(_, c, Field::belowEight(m), p, v, q) {
-        let e: blt(v.toNat(), 8) :=
+        let e: blt(v.to_nat(), 8) :=
             by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Native::toNat_lt(v), Field::belowEight, DecodeM::amd, Bits::ofNat, Bits::toNat);
         Reads::bind(_, x, Reads::bind(_, Reads::head, Reads::bind(_, Reads::map(_, Reads::dialect), Reads::bind(_, Reads::require(by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, e, Field::belowEight, DecodeM::amd, Bits::ofNat, Bits::toNat)), Reads::bind(_, reads_unless(_, e), Reads::to(Reads::pure, ofNat_toNat(v)))))))
     }
@@ -255,11 +255,11 @@ namespace PutsOperand {
         }
     }
 
-    theorem lt8(v: Bits(3)): Lt(v.toNat(), 32) {
+    theorem lt8(v: Bits(3)): Lt(v.to_nat(), 32) {
         by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Native::toNat_lt(v), Bits::toNat)
     }
 
-    theorem slice_is(m: Bits(8), lo: ℕ, v: Bits(3), e: m.field(lo, 3) = (v.toNat() % 8)): m.slice(lo, 3) = v {
+    theorem slice_is(m: Bits(8), lo: ℕ, v: Bits(3), e: m.field(lo, 3) = (v.to_nat() % 8)): m.slice(lo, 3) = v {
         Native::word_ext(_, _, by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Native::toNat_lt(v), Bits::field, Bits::toNat))
     }
 
@@ -411,24 +411,24 @@ namespace Puts {
     }
 
     theorem vecRm({ v: VReg }): Puts<_>(Slots::inRmSlots, Field::vecRm, v, x86::Encode::Field::Field::vecRm(v)) {
-        let lt: Lt(BitVec::toNat(v), 32) := Native::toNat_lt(v);
+        let lt: Lt(BitVec::to_nat(v), 32) := Native::toNat_lt(v);
         PutsOperand::in_rm(_, λ f c p e => {
-            let fits: RegField::fits(c.d, c.h(), RegField::vec(BitVec::toNat(v))) :=
+            let fits: RegField::fits(c.d, c.h(), RegField::vec(BitVec::to_nat(v))) :=
                 Path::carry(λ (y: RmField) => RegField::fits(c.d, c.h(), y.register()), e, Ctx::facts(c).rm);
-            let number: ((BitVec::toNat(v) % 16) % 16) + (if beq(c.h().encoding, Encoding::evex) { 2 * c.h().x } else { 0 }) = BitVec::toNat(v) :=
+            let number: ((BitVec::to_nat(v) % 16) % 16) + (if beq(c.h().encoding, Encoding::evex) { 2 * c.h().x } else { 0 }) = BitVec::to_nat(v) :=
                 vecRm_number(_, _, _, lt, fits, Path::along(λ (y: RmField) => 8 * Prefixes::bit3(y.indexNumber()), e));
             Reads::to(Reads::map(_, PutsOperand::reads_only(_, e, lt, Reads::bind(_, Reads::head, Reads::map(_, PutsOperand::reads_rm(_, e, lt))))), Path::then(Path::along(Bits::ofNat(5), number), PutsOperand::ofNat_toNat(v)))
         })
     }
 
     theorem regBits({ v: Bits(3) }):
-        Puts<_>(Slots::regSlots, Field::threeBits(3), v, Field::inReg(RegField::plain(v.toNat())))
+        Puts<_>(Slots::regSlots, Field::threeBits(3), v, Field::inReg(RegField::plain(v.to_nat())))
     {
         PutsOperand::in_reg(_, λ f c p e b => Reads::to(Reads::map(_, Reads::modrm(b)), PutsOperand::slice_is(c.m, 3, v, by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, e, c.digit, RegField::number, Field::threeBits, Slots::regSlots, Bits::toNat))))
     }
 
     theorem rmBits({ v: Bits(3) }):
-        Puts<_>(Slots::inRmSlots, Field::threeBits(0), v, Field::inRm(RegField::plain(v.toNat())))
+        Puts<_>(Slots::inRmSlots, Field::threeBits(0), v, Field::inRm(RegField::plain(v.to_nat())))
     {
         PutsOperand::in_rm(_, λ f c p e => Reads::to(Reads::map(_, PutsOperand::reads_rmByte(p, _, e, PutsOperand::lt8(v))), PutsOperand::slice_is(c.m, 0, v, PutsOperand::rm_low(c, _, e))))
     }
@@ -439,14 +439,14 @@ namespace Puts {
     }
 
     theorem maskOrTileReg({ v: Bits(3) }):
-        Puts<_>(Slots::regSlots, Field::maskOrTileReg, v, Field::inReg(RegField::plain(v.toNat())))
+        Puts<_>(Slots::regSlots, Field::maskOrTileReg, v, Field::inReg(RegField::plain(v.to_nat())))
     {
         let lt := Native::toNat_lt(v);
         PutsOperand::in_reg(_, λ f c p e b => Reads::bind(_, PutsOperand::reads_reg(_, e, PutsOperand::lt8(v), b), Reads::bind(_, Reads::dialect, Reads::bind(_, PutsOperand::reads_below(v, Reads::to(Reads::pure, by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, RegField::number, Field::maskOrTileReg, Slots::regSlots, Bits::toNat))), Reads::bind(_, PutsOperand::reads_unless(_, by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, RegField::number, Field::maskOrTileReg, Slots::regSlots, Bits::toNat)), Reads::pure)))))
     }
 
     theorem vvvvBits({ v: Bits(3) }):
-        Puts<_>([Slots::Slot::vvvv], Field::belowEight(Field::vvvvNumber), v, Field::inVvvv(RegField::plain(v.toNat())))
+        Puts<_>([Slots::Slot::vvvv], Field::belowEight(Field::vvvvNumber), v, Field::inVvvv(RegField::plain(v.to_nat())))
     {
         PutsOperand::in_vvvv(_, λ f c p e => PutsOperand::reads_below(v, PutsOperand::reads_vvvv(_, e, PutsOperand::lt8(v))))
     }
@@ -460,14 +460,14 @@ namespace Puts {
     theorem maskPair({ v: Bits(2) }):
         Puts<_>(Slots::regSlots, SimdField::maskPair, v, x86::Encode::SimdField::SimdField::maskPair(v))
     {
-        let lt: BitVec::toNat(v) < 4 := Native::toNat_lt(v);
-        let e: ((2 * v.toNat()) % 8) = (2 * v.toNat()) := by ground(Bits::toNat);
-        let number: Bits::ofNat(3, 2 * v.toNat()).toNat() = 2 * v.toNat() :=
-            Path::then(Native::toNat_ofNat(3, 2 * v.toNat()), e);
-        let half: Bits::ofNat(3, 2 * v.toNat()).slice(1, 2) = v :=
+        let lt: BitVec::to_nat(v) < 4 := Native::toNat_lt(v);
+        let e: ((2 * v.to_nat()) % 8) = (2 * v.to_nat()) := by ground(Bits::toNat);
+        let number: Bits::ofNat(3, 2 * v.to_nat()).to_nat() = 2 * v.to_nat() :=
+            Path::then(Native::toNat_ofNat(3, 2 * v.to_nat()), e);
+        let half: Bits::ofNat(3, 2 * v.to_nat()).slice(1, 2) = v :=
             Native::word_ext(_, _, by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Bits::zext, Bits::slice, Bits::field, Bits::bit, Bits::toNat, Bits::ofNat));
         Path::carry(λ (n: ℕ) => Puts<_>(Slots::regSlots, SimdField::maskPair, v, Field::inReg(RegField::plain(n))), number,
-            Puts::to(Puts::map(λ (k: KReg) => k.number.slice(1, 2), Puts::map(λ (n: Bits(3)) => KReg(number = n), maskOrTileReg(v = Bits::ofNat(3, 2 * v.toNat())))), half))
+            Puts::to(Puts::map(λ (k: KReg) => k.number.slice(1, 2), Puts::map(λ (n: Bits(3)) => KReg(number = n), maskOrTileReg(v = Bits::ofNat(3, 2 * v.to_nat())))), half))
     }
 
     theorem tileRm({ v: TReg }):
@@ -590,7 +590,7 @@ namespace Puts {
     // By hand.
     theorem dfv_guard(
         g: Guard, code, hi: ℕ, m: Bits(3), o, s, z, c: Bool,
-        sum: (8 * hi) + m.toNat() = code,
+        sum: (8 * hi) + m.to_nat() = code,
         back: List::lookup(code, [(10, SourceCond::always), (11, SourceCond::never)]).getD(SourceCond::cond(Field::condOf(code))) = g.cond,
         eo: o = g.of,
         es: s = g.sf,
@@ -598,7 +598,7 @@ namespace Puts {
         ec: c = g.cf,
     ):
         {
-            let code := (8 * hi) + m.toNat();
+            let code := (8 * hi) + m.to_nat();
             Guard(cond = List::lookup(code, [(10, SourceCond::always), (11, SourceCond::never)]).getD(SourceCond::cond(Field::condOf(code))), of = o, sf = s, zf = z, cf = c)
         } = g
     {
@@ -615,13 +615,13 @@ namespace Puts {
         Puts<_>([Slots::Slot::mask, Slots::Slot::vvvv], GeneralField::dfv, g, Field::inVvvv(RegField::plain(31 - ((16 * (code / 8)) + ((8 * Prefixes::flag(g.of)) + (4 * Prefixes::flag(g.sf)) + (2 * Prefixes::flag(g.zf)) + Prefixes::flag(g.cf))))) with { mask = Some(Bits::ofNat(3, code)) })
     {
         let parts := PutsOperand::flags_back(code / 8, g.of, g.sf, g.zf, g.cf, by ground(lt));
-        let sum: (8 * (code / 8)) + Bits::ofNat(3, code).toNat() = code :=
+        let sum: (8 * (code / 8)) + Bits::ofNat(3, code).to_nat() = code :=
             by ground(Native::toNat_ofNat(3, code), Bits::toNat, Bits::ofNat);
         Puts::of(λ x => x, [PrefixField::v4, PrefixField::vvvv, PrefixField::aaa], Only(formed = Refl(), within = Refl(), marked = Refl()), Refl(), λ f c p x => {
             let mask: f.operands.mask = Some(Bits::ofNat(3, code)) := Path::along(λ (o: Operands) => o.mask, x.same);
             let held: c.h().aaa = Bits::ofNat(3, code) := Path::along(λ (o: Option<Bits(3)>) => o.getD(bv(0, 3)), mask);
             let total :=
-                Path::then(Path::along(λ (n: ℕ) => (8 * n) + c.h().aaa.toNat(), parts.fst), Path::then(Path::along(λ (m: Bits(3)) => (8 * (code / 8)) + m.toNat(), held), sum));
+                Path::then(Path::along(λ (n: ℕ) => (8 * n) + c.h().aaa.to_nat(), parts.fst), Path::then(Path::along(λ (m: Bits(3)) => (8 * (code / 8)) + m.to_nat(), held), sum));
             Reads::bind(_, Reads::consume(PrefixField::aaa), Reads::bind(_, PutsOperand::reads_vvvv(_, PutsOperand::form_vvvv(f, _, Path::along(λ (o: Operands) => o.vvvv, x.same)), by ground(RegField::number)),
                 Reads::to(Reads::map(_, Reads::head), dfv_guard(g, code, _, _, _, _, _, _, total, back, parts.snd.fst, parts.snd.snd.fst, parts.snd.snd.snd.fst, parts.snd.snd.snd.snd))))
         })

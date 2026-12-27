@@ -67,7 +67,7 @@ namespace Fred {
     fn eventLevel(f: Fred, e: Interrupt) → StackLevel {
         match e {
             external(_) => f.config.interruptLevel,
-            _ => if isCall(e) { bv(0, 2) } else { f.stklvls.lane(2, e.vector().toNat()) },
+            _ => if isCall(e) { bv(0, 2) } else { f.stklvls.lane(2, e.vector().to_nat()) },
         }
     }
 

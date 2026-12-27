@@ -138,7 +138,7 @@ namespace Confidential {
 
     // Any byte of a block may be the first to fault.
     fn touchBlock(a: Address, kind: AccessKind) → Sem(Unit) {
-        ReadWrite::locatePart(a, (<- Sem::anyBits(8)).toNat(), 1, kind).void()
+        ReadWrite::locatePart(a, (<- Sem::anyBits(8)).to_nat(), 1, kind).void()
     }
 
     fn reportStatus(code: Bits(64)) → Sem(Unit) {

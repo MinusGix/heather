@@ -67,7 +67,7 @@ namespace ReadAhead {
                 let x <- old;
                 let a <- m.sources(isRam, r, la).get_opt(k);
                 let inPage :=
-                    (! values.isEmpty()) && ble((la.toNat() % Address::pageBytes) + values.length(), Address::pageBytes);
+                    (! values.isEmpty()) && ble((la.to_nat() % Address::pageBytes) + values.length(), Address::pageBytes);
                 Paging::guardThen(inPage, (Bytes::from(a.snd, values).read(code), (m, x.push(EarlyRead(walks = a.fst, la = la, user = false, claimed = false, code = code, bytes = Bytes::from(a.snd, values)), missed))))
             },
         }

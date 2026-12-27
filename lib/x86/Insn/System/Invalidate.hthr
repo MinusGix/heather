@@ -121,9 +121,9 @@ namespace Invlpgb {
     fn addresses(x: Invlpgb, size: Size) → List<Bits(64)> {
         let stride := if x.largeStride() { 512 * Address::pageBytes } else { Address::pageBytes };
         {
-            let more := if blt(x.rax.toNat() % stride, Address::pageBytes) { x.extraPages() } else { 0 };
+            let more := if blt(x.rax.to_nat() % stride, Address::pageBytes) { x.extraPages() } else { 0 };
             {
-                let all := List::map(List::range(more + 1), λ k => x.rax.toNat() + (k * stride));
+                let all := List::map(List::range(more + 1), λ k => x.rax.to_nat() + (k * stride));
                 List::map(List::filter(all, λ y => blt(y, pow(2, size.bits()))), Bits::ofNat(64))
             }
         }
@@ -142,7 +142,7 @@ namespace Invlpgb {
         let c <- Sem::cpu;
         let r <- Sem::regs;
         let known := Bits::ofFlags(7, [(0, c.has(Feature::invlpgbNested)), (1, r.efer.enhancedTlbi)]);
-        let asids := if r.efer.svme { c.asidCount().toNat() } else { 0 };
+        let asids := if r.efer.svme { c.asidCount().to_nat() } else { 0 };
         <- Fault::gpIf(bne(x.options() & (known.complement()), bv(0, 7)) || blt(c.addressLeaf().edx.field(0, 16), x.extraPages()));
         <- Sem::when(bne(x.asid(), 0), Fault::checkHiddenSvm);
         <- Fault::gpIf(bne(x.edx >>(if r.cr4.pcide { 28 } else { 16 }), bv(0, 32)) || blt(asids, x.asid()));

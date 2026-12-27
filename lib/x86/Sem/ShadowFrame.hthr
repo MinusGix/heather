@@ -81,8 +81,8 @@ namespace ShadowFrame {
     // The token and a frame should fit in one aligned block of 32 bytes, which not every processor
     // checks.
     fn claimShadow(ssp: Bits(64), framed: Bool, blockChecked: Choice, refused: Exception) → Sem(Unit) {
-        <- Sem::when(bne(ssp.toNat() % 8, 0), refuseToken(ssp, refused));
-        <- Sem::raiseIf((<- Sem::showsIf(blockChecked, bne(ssp.toNat() % 32, 24))), refused);
+        <- Sem::when(bne(ssp.to_nat() % 8, 0), refuseToken(ssp, refused));
+        <- Sem::raiseIf((<- Sem::showsIf(blockChecked, bne(ssp.to_nat() % 32, 24))), refused);
         <- Sem::when(framed, { Sem::when((<- showsOutsideTask(Choice::shadowSlotCheckedFirst)), ControlFlow::locateShadow(ssp - bv(24, 64), 8, AccessKind::shadowWrite).void()) });
         takeToken(ssp, true, refused)
     }
@@ -172,7 +172,7 @@ namespace ShadowFrame {
     // The stack top saved in a frame that must match the return address in `new`.
     fn popShadowFrame(new: Regs, info: Bits(48)) → Sem(Bits(64)) {
         let f <- read;
-        <- Sem::raiseIf((! f.returnsTo(new, info)) || bne(f.ssp.toNat() % 4, 0), Exception::controlProtection(ControlFault::farReturn));
+        <- Sem::raiseIf((! f.returnsTo(new, info)) || bne(f.ssp.to_nat() % 4, 0), Exception::controlProtection(ControlFault::farReturn));
         Sem::pure(f.ssp)
     }
 
@@ -190,7 +190,7 @@ namespace ShadowFrame {
     // The stack top to return to, and the one left behind.
     fn shadowToResume(old: Regs) → Sem(Bits(64) × Bits(64)) {
         let r <- Sem::regs;
-        <- Sem::raiseIf(Regs::shadowActive(old) && bne(old.ssp.toNat() % 8, 0), Exception::controlProtection(ControlFault::farReturn));
+        <- Sem::raiseIf(Regs::shadowActive(old) && bne(old.ssp.to_nat() % 8, 0), Exception::controlProtection(ControlFault::farReturn));
         if Regs::inUserMode(r) && (! Regs::inUserMode(old)) { Sem::pure(((<- savedSsp(Segment::ring3)), old.ssp)) } else { Sem::pure(((<- Sem::withRegs((<- leavingState(old)), popShadowFrame(r, bv(0, 48)))), (<- pastFrame(old)))) }
     }
 }

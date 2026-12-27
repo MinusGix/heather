@@ -28,7 +28,7 @@ theorem any_bytes_fit({ w: List<ℕ> }, small: ∀ c ∈ w, c <= 255): any_bytes
 
 theorem codes_small(line: Text): ∀ c ∈ codes(line), c <= 255 {
     List::each_map.mpr(λ b _ => {
-        have small := BitVec::toNat_lt_pow(b);
+        have small := BitVec::to_nat_lt_pow(b);
         by omega
     })
 }

@@ -16,7 +16,7 @@ fn Bits(n: ℕ) → Sort { BitVec(n) }
 fn Byte → Sort { Bits(8) }
 
 namespace Bits {
-    fn toNat({ n: ℕ }, x: Bits(n)) → ℕ { x.toNat() }
+    fn toNat({ n: ℕ }, x: Bits(n)) → ℕ { x.to_nat() }
 
     fn ofNat(n, v: ℕ) → Bits(n) { bv(v, n) }
 
@@ -29,17 +29,17 @@ namespace Bits {
     fn msb({ n: ℕ }, x: Bits(n)) → Bool { x.bit(n - 1) }
 
     // The two's-complement value.
-    fn toInt({ n: ℕ }, x: Bits(n)) → Int { x.toInt() }
+    fn toInt({ n: ℕ }, x: Bits(n)) → Int { x.to_int() }
 
-    fn ofInt(n: ℕ, v: Int) → Bits(n) { BitVec::of_int(n, v) }
+    fn ofInt(n: ℕ, v: Int) → Bits(n) { BitVec::bv_int(n, v) }
 
-    fn ult({ n: ℕ }, x, y: Bits(n)) → Bool { blt(x.toNat(), y.toNat()) }
+    fn ult({ n: ℕ }, x, y: Bits(n)) → Bool { blt(x.to_nat(), y.to_nat()) }
 
-    fn ule({ n: ℕ }, x, y: Bits(n)) → Bool { ble(x.toNat(), y.toNat()) }
+    fn ule({ n: ℕ }, x, y: Bits(n)) → Bool { ble(x.to_nat(), y.to_nat()) }
 
-    fn slt({ n: ℕ }, x, y: Bits(n)) → Bool { blt(x.toInt(), y.toInt()) }
+    fn slt({ n: ℕ }, x, y: Bits(n)) → Bool { blt(x.to_int(), y.to_int()) }
 
-    fn sle({ n: ℕ }, x, y: Bits(n)) → Bool { ble(x.toInt(), y.toInt()) }
+    fn sle({ n: ℕ }, x, y: Bits(n)) → Bool { ble(x.to_int(), y.to_int()) }
 
     // Shift right, filling with the sign bit.
     fn sshiftRight({ n: ℕ }, x: Bits(n), k: ℕ) → Bits(n) { x.sshiftRight(k) }
@@ -53,7 +53,7 @@ namespace Bits {
     // The `len` bits of `x` starting at bit `lo`.
     fn slice({ n: ℕ }, x: Bits(n), lo, len: ℕ) → Bits(len) { zext(len, x >> lo) }
 
-    fn field({ n: ℕ }, x: Bits(n), lo, len: ℕ) → ℕ { x.slice(lo, len).toNat() }
+    fn field({ n: ℕ }, x: Bits(n), lo, len: ℕ) → ℕ { x.slice(lo, len).to_nat() }
 
     // `x` with `y` written at bit `lo`.
     fn splice({ n, m: ℕ }, x: Bits(n), lo: ℕ, y: Bits(m)) → Bits(n) { x ⊕ (zext(n, x.slice(lo, m) ⊕ y) << lo) }
@@ -68,7 +68,7 @@ namespace Bits {
 
     // The word whose `w`-bit elements are `xs`, lowest first.
     fn ofList(n: ℕ, { w: ℕ }, xs: List<Bits(w)>) → Bits(n) {
-        ofNat(n, List::foldr(xs, λ x v => x.toNat() + (pow(2, w) * v), 0))
+        ofNat(n, List::foldr(xs, λ x v => x.to_nat() + (pow(2, w) * v), 0))
     }
 
     fn ofLanes(n, w: ℕ, f: ℕ → Bits(w)) → Bits(n) { ofList(n, List::map(List::range(n / w), f)) }

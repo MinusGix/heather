@@ -401,13 +401,13 @@ namespace BitString {
     // The offset of a bit: a constant stays inside one word.
     fn offset({ sz: Size }, x: RegImm(sz), v: Bits(sz.bits())) → Bits(64) {
         match x {
-            imm(_) => Bits::ofNat(64, v.toNat() % sz.bits()),
+            imm(_) => Bits::ofNat(64, v.to_nat() % sz.bits()),
             reg(_) => Bits::sext(64, v),
         }
     }
 
     // Where the bit is in its word.
-    fn place(sz: Size, k: Bits(64)) → ℕ { k.toNat() % sz.bits() }
+    fn place(sz: Size, k: Bits(64)) → ℕ { k.to_nat() % sz.bits() }
 
     // The word that holds bit `k`.
     fn word(sz: Size, k: Bits(64), a: Address) → Address {

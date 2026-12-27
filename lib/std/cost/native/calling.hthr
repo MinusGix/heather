@@ -75,7 +75,7 @@ namespace Native {
         either_case((n < 2), λ x => 1 + fibonacci_steps(n - k) <= x, Refl(), λ few => false_elim(by omega), λ _ => le_refl(_))
     }
 
-    theorem two_or_more(n: u64, off: n.unsigned_lt_bit(2) = false): 2 <= n.toNat() {
+    theorem two_or_more(n: u64, off: n.unsigned_lt_bit(2) = false): 2 <= n.to_nat() {
         let no := not_le_of_leb(_, _, off);
         by omega
     }
@@ -85,7 +85,9 @@ namespace Native {
         by omega
     }
 
-    theorem fewer(n: u64, large: 2 <= n.toNat()): (n - 1).toNat() = n.toNat() - 1 ∧ (n - 2).toNat() = n.toNat() - 2 {
+    theorem fewer(n: u64, large: 2 <= n.to_nat()):
+        (n - 1).to_nat() = n.to_nat() - 1 ∧ (n - 2).to_nat() = n.to_nat() - 2
+    {
         ⟨by omega, by omega⟩
     }
 
@@ -99,9 +101,9 @@ namespace Native {
         }
     }
 
-    theorem fibonacci_time: fibonacci::native.call_time_le(operations, λ n => fibonacci_steps(n.toNat())) {
+    theorem fibonacci_time: fibonacci::native.call_time_le(operations, λ n => fibonacci_steps(n.to_nat())) {
         fibonacci::native.call_time_by(λ all linked others depth so_far n small => CallAccount {
-            says: (left(n.toNat(), 1), (left(n.toNat(), 2), done)),
+            says: (left(n.to_nat(), 1), (left(n.to_nat(), 2), done)),
             holds: ⟨λ _ => (), λ on => {
                 let large := two_or_more(n, on);
                 let ⟨one, two⟩ := fewer(n, large);
@@ -113,7 +115,7 @@ namespace Native {
                     Inr(no) => match no {},
                 }⟩
             }⟩,
-            bound: in_order(_, _, _, both_left(n.toNat()))
+            bound: in_order(_, _, _, both_left(n.to_nat()))
         })
     }
 }

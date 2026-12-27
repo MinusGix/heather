@@ -190,7 +190,7 @@ namespace Native {
         match o {
             data(_, _) => λ _ h _ => h,
             store(_) =>
-                λ v _ h => carry(λ (n: ℕ) => n < pow(2, 64), _, _, length_replace(v.fst, v.snd.fst.toNat(), v.snd.snd.fst).symm, h.fst),
+                λ v _ h => carry(λ (n: ℕ) => n < pow(2, 64), _, _, length_replace(v.fst, v.snd.fst.to_nat(), v.snd.snd.fst).symm, h.fst),
             store_item(_) => λ v _ h => carry(λ (n: ℕ) => n < pow(2, 64), _, _, length_replace(_, _, _).symm, h.fst),
             owning(o) => small_owning(o),
             prefix(_) =>

@@ -96,7 +96,7 @@ namespace Tty {
     theorem fits(answer: Answer<Bits(64)>, a: Linux::Reply): Fits(In::given(answer, a)) {
         match answer {
             Answer::did(n) => {
-                let n := n.toNat();
+                let n := n.to_nat();
                 have length: a.text(n).len() = n := SendAll::len_is(a.text(n)).trans(Linux::firsts_length(a.bytes, n));
                 rw(In::given);
                 if few: n <= In::room { le_trans(_, _, _, le_of_same(length), few) } else { () }

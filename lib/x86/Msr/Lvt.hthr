@@ -96,7 +96,7 @@ namespace Lvt {
             <- Registers::writeApic(λ a => a.admitTimer() with { timerPending = Some(t.vector) });
             Icr::post(ApicSignal::timer, Destination::one((<- Sem::cpu).apicId()))
         });
-        let early <- if (<- Sem::showsIf(Choice::deadlineWriteInterrupts, armed)) { Sem::anyUpTo(time.toNat() - 1) } else { Sem::pure(0) };
+        let early <- if (<- Sem::showsIf(Choice::deadlineWriteInterrupts, armed)) { Sem::anyUpTo(time.to_nat() - 1) } else { Sem::pure(0) };
         <- Registers::writeApic(λ a => a with { timerEarly = Bits::ofNat(64, early) });
         setCountdown(setDeadline(time - Bits::ofNat(64, early)))
     }

@@ -17,7 +17,7 @@ instance Show<Text> { shown := λ t => t }
 
 instance Show<ℕ> { shown := Nat::decimal }
 
-instance<n: ℕ> Show<BitVec(n)> { shown := λ w => w.toNat().decimal() }
+instance<n: ℕ> Show<BitVec(n)> { shown := λ w => w.to_nat().decimal() }
 
 fn Bool::text(b: Bool) → Text { if b { b"true" } else { b"false" } }
 
@@ -28,7 +28,7 @@ instance Show<Bool> { shown := Bool::text }
 //
 // `{n.hex(8)}` is a function like any other, and so there is no second language for it.
 
-fn hex_digit(d: ℕ) → u8 { if d < 10 { BitVec::ofNat(d + 48, n := 8) } else { BitVec::ofNat(d + 87, n := 8) } }
+fn hex_digit(d: ℕ) → u8 { if d < 10 { BitVec::of_nat(d + 48, n := 8) } else { BitVec::of_nat(d + 87, n := 8) } }
 
 // The last digits of `n` in base 16, exactly `width` of them.
 fn Nat::hex(n, width: ℕ) → Text {
@@ -45,7 +45,7 @@ theorem Nat::hex_len(n, width: ℕ): n.hex(width).len() = width {
     }
 }
 
-fn BitVec::hex({ n: ℕ }, w: BitVec(n), width: ℕ) → Text { w.toNat().hex(width) }
+fn BitVec::hex({ n: ℕ }, w: BitVec(n), width: ℕ) → Text { w.to_nat().hex(width) }
 
 // At least `width` places, with the text on the right or on the left of them.
 fn Text::right(t: Text, width: ℕ) → Text { List::replicate(width - t.len(), b' ') ++ t }

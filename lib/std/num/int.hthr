@@ -28,14 +28,14 @@ fn int_neg(a: Int) → Int {
     }
 }
 
-fn Int::toNat(a: Int) → ℕ {
+fn Int::to_nat(a: Int) → ℕ {
     match a {
         OfNat(n) => n,
         NegSucc(_) => 0,
     }
 }
 
-fn Int::pos_part(a: Int) → ℕ { a.toNat() }
+fn Int::pos_part(a: Int) → ℕ { a.to_nat() }
 
 fn Int::neg_part(a: Int) → ℕ {
     match a {
@@ -44,14 +44,14 @@ fn Int::neg_part(a: Int) → ℕ {
     }
 }
 
-fn Int::natAbs(a: Int) → ℕ {
+fn Int::nat_abs(a: Int) → ℕ {
     match a {
         OfNat(n) => n,
         NegSucc(k) => Succ(k),
     }
 }
 
-fn Int::abs(a: Int) → Int { OfNat(a.natAbs()) }
+fn Int::abs(a: Int) → Int { OfNat(a.nat_abs()) }
 
 fn of_sign(b: Bool, n: ℕ) → Int { select(b, Int::neg_of_nat(n), OfNat(n)) }
 
@@ -249,7 +249,7 @@ theorem cong_ofnat(a, b: ℕ, h: a = b): OfNat(a) = OfNat(b) { by rw(h) }
 
 theorem cong_negsucc(a, b: ℕ, h: a = b): NegSucc(a) = NegSucc(b) { by rw(h) }
 
-theorem toNat_ofNat(n: ℕ): OfNat(n).toNat() = n { Refl() }
+theorem to_nat_of_nat(n: ℕ): OfNat(n).to_nat() = n { Refl() }
 
 theorem neg_neg_of_nat(n: ℕ): int_neg(Int::neg_of_nat(n)) = OfNat(n) {
     match n {
@@ -265,7 +265,7 @@ theorem neg_neg(a: Int): int_neg(int_neg(a)) = a {
     }
 }
 
-theorem neg_ofNat_succ(n: ℕ): int_neg(OfNat(Succ(n))) = NegSucc(n) { Refl() }
+theorem neg_of_nat_succ(n: ℕ): int_neg(OfNat(Succ(n))) = NegSucc(n) { Refl() }
 
 theorem ipred_neg_of_nat(n: ℕ): ipred(Int::neg_of_nat(n)) = NegSucc(n) {
     match n {
@@ -324,11 +324,11 @@ theorem sub_nat_nat_self(n: ℕ): Int::sub_nat_nat(n, n) = OfNat(0) {
 
 theorem add_ofnat_ofnat(m, n: ℕ): iadd(OfNat(m), OfNat(n)) = OfNat(m + n) { Refl() }
 
-theorem ofNat_add(m, n: ℕ): OfNat(m + n) = iadd(OfNat(m), OfNat(n)) { Refl() }
+theorem of_nat_add(m, n: ℕ): OfNat(m + n) = iadd(OfNat(m), OfNat(n)) { Refl() }
 
-theorem ofNat_mul(m, n: ℕ): OfNat(mul(m, n)) = imul(OfNat(m), OfNat(n)) { Refl() }
+theorem of_nat_mul(m, n: ℕ): OfNat(mul(m, n)) = imul(OfNat(m), OfNat(n)) { Refl() }
 
-theorem ofnat_inj(m, n: ℕ, h: OfNat(m) = OfNat(n)): m = n { map_eq(Int::toNat, OfNat(m), OfNat(n), h) }
+theorem ofnat_inj(m, n: ℕ, h: OfNat(m) = OfNat(n)): m = n { map_eq(Int::to_nat, OfNat(m), OfNat(n), h) }
 
 theorem iadd_comm(a, b: Int): iadd(a, b) = iadd(b, a) {
     match a {
@@ -372,48 +372,48 @@ theorem isame_self(a: Int): isame(a, a) {
 
 theorem lt_isucc_self(a: Int): Int::Lt(a, isucc(a)) { ile_refl(isucc(a)) }
 
-theorem zero_le_ofNat(n: ℕ): Int::Le(OfNat(0), OfNat(n)) { nonneg(n) }
+theorem zero_le_of_nat(n: ℕ): Int::Le(OfNat(0), OfNat(n)) { nonneg(n) }
 
-theorem abs_nonneg(a: Int): Int::Le(OfNat(0), a.abs()) { nonneg(a.natAbs()) }
+theorem abs_nonneg(a: Int): Int::Le(OfNat(0), a.abs()) { nonneg(a.nat_abs()) }
 
-theorem natAbs_negOfNat(n: ℕ): Int::neg_of_nat(n).natAbs() = n {
+theorem nat_abs_neg_of_nat(n: ℕ): Int::neg_of_nat(n).nat_abs() = n {
     match n {
         0 => Refl(),
         k + 1 => Refl(),
     }
 }
 
-theorem natAbs_neg(a: Int): int_neg(a).natAbs() = a.natAbs() {
+theorem nat_abs_neg(a: Int): int_neg(a).nat_abs() = a.nat_abs() {
     match a {
-        OfNat(n) => natAbs_negOfNat(n),
+        OfNat(n) => nat_abs_neg_of_nat(n),
         NegSucc(k) => Refl(),
     }
 }
 
-theorem abs_neg(a: Int): int_neg(a).abs() = a.abs() { cong_ofnat(int_neg(a).natAbs(), a.natAbs(), natAbs_neg(a)) }
+theorem abs_neg(a: Int): int_neg(a).abs() = a.abs() { cong_ofnat(int_neg(a).nat_abs(), a.nat_abs(), nat_abs_neg(a)) }
 
-theorem natAbs_of_sign(b: Bool, m: ℕ): of_sign(b, m).natAbs() = m {
+theorem nat_abs_of_sign(b: Bool, m: ℕ): of_sign(b, m).nat_abs() = m {
     match b {
         false => Refl(),
-        true => natAbs_negOfNat(m),
+        true => nat_abs_neg_of_nat(m),
     }
 }
 
-theorem natAbs_mul(a, b: Int): imul(a, b).natAbs() = mul(a.natAbs(), b.natAbs()) {
+theorem nat_abs_mul(a, b: Int): imul(a, b).nat_abs() = mul(a.nat_abs(), b.nat_abs()) {
     match a {
         OfNat(m) => match b {
             OfNat(n) => Refl(),
-            NegSucc(k) => natAbs_negOfNat(mul(m, Succ(k))),
+            NegSucc(k) => nat_abs_neg_of_nat(mul(m, Succ(k))),
         },
         NegSucc(m) => match b {
-            OfNat(n) => natAbs_negOfNat(mul(Succ(m), n)),
+            OfNat(n) => nat_abs_neg_of_nat(mul(Succ(m), n)),
             NegSucc(k) => Refl(),
         },
     }
 }
 
 theorem abs_mul(a, b: Int): imul(a, b).abs() = imul(a.abs(), b.abs()) {
-    cong_ofnat(imul(a, b).natAbs(), mul(a.natAbs(), b.natAbs()), natAbs_mul(a, b))
+    cong_ofnat(imul(a, b).nat_abs(), mul(a.nat_abs(), b.nat_abs()), nat_abs_mul(a, b))
 }
 
 theorem ileb_reflects(a, b: Int): NatReflects::<Int::Le(a, b)>(ileb(a, b)) {
@@ -455,13 +455,13 @@ theorem ile_of_not_le(a, b: Int, h: Int::Le(a, b) → Empty): Int::Le(b, a) {
     }
 }
 
-theorem negsucc_le_ofNat(m, n: ℕ): Int::Le(NegSucc(m), OfNat(n)) { Triv }
+theorem negsucc_le_of_nat(m, n: ℕ): Int::Le(NegSucc(m), OfNat(n)) { Triv }
 
-theorem ofNat_le_iff(m, n: ℕ): m <= n ↔ Int::Le(OfNat(m), OfNat(n)) { ⟨λ (h: m <= n) => h, λ (h: m <= n) => h⟩ }
+theorem of_nat_le_iff(m, n: ℕ): m <= n ↔ Int::Le(OfNat(m), OfNat(n)) { ⟨λ (h: m <= n) => h, λ (h: m <= n) => h⟩ }
 
-theorem ofNat_lt_iff(m, n: ℕ): m < n ↔ Int::Lt(OfNat(m), OfNat(n)) { ⟨λ (h: m < n) => h, λ (h: m < n) => h⟩ }
+theorem of_nat_lt_iff(m, n: ℕ): m < n ↔ Int::Lt(OfNat(m), OfNat(n)) { ⟨λ (h: m < n) => h, λ (h: m < n) => h⟩ }
 
-theorem ofNat_toNat(a: Int): Int::Le(OfNat(0), a) → OfNat(a.toNat()) = a {
+theorem of_nat_to_nat(a: Int): Int::Le(OfNat(0), a) → OfNat(a.to_nat()) = a {
     match a {
         OfNat(n) => λ (h: 0 <= n) => Refl(),
         NegSucc(k) => λ (h: Empty) => ElimEmpty(λ (e: Empty) => OfNat(0) = NegSucc(k), h),
@@ -755,14 +755,14 @@ theorem abs_cases(a: Int): Int::Le(OfNat(0), a) ∧ a.abs() = a ∨ Int::Lt(a, O
     }
 }
 
-theorem neg_ofNat_le_zero(n: ℕ): Int::Le(int_neg(OfNat(n)), OfNat(0)) {
+theorem neg_of_nat_le_zero(n: ℕ): Int::Le(int_neg(OfNat(n)), OfNat(0)) {
     match n {
         0 => le_refl(0),
         k + 1 => Triv,
     }
 }
 
-theorem neg_ofNat_lt_zero(n: ℕ): 0 < n → Int::Lt(int_neg(OfNat(n)), OfNat(0)) {
+theorem neg_of_nat_lt_zero(n: ℕ): 0 < n → Int::Lt(int_neg(OfNat(n)), OfNat(0)) {
     match n {
         0 => λ (h: 0 < 0) => h,
         k + 1 => λ (h: 0 < Succ(k)) => negsucc_lt_ofnat(k, 0),
@@ -1018,8 +1018,8 @@ theorem imul_shuffle(a, b, c, d: Int): imul(imul(a, b), imul(c, d)) = imul(imul(
 theorem cancel_magnitudes(
     x, y: Int, k: ℕ,
     h: imul(x, OfNat(Succ(k))) = imul(y, OfNat(Succ(k))),
-): x.natAbs() = y.natAbs() {
-    cancel_positive(x.natAbs(), y.natAbs(), Succ(k), nat_lift_le(0, k, nonneg(k)), Eq::trans(natAbs_mul(x, OfNat(Succ(k))), map_eq(Int::natAbs, imul(x, OfNat(Succ(k))), imul(y, OfNat(Succ(k))), h).trans(natAbs_mul(y, OfNat(Succ(k))))))
+): x.nat_abs() = y.nat_abs() {
+    cancel_positive(x.nat_abs(), y.nat_abs(), Succ(k), nat_lift_le(0, k, nonneg(k)), Eq::trans(nat_abs_mul(x, OfNat(Succ(k))), map_eq(Int::nat_abs, imul(x, OfNat(Succ(k))), imul(y, OfNat(Succ(k))), h).trans(nat_abs_mul(y, OfNat(Succ(k))))))
 }
 
 theorem cancel_den(x, y: Int, k: ℕ): imul(x, OfNat(Succ(k))) = imul(y, OfNat(Succ(k))) → x = y {
@@ -1176,7 +1176,7 @@ theorem times_nat_order(a, b: Int, n: ℕ, h: Int::Le(a, b)): Int::Le(imul(a, Of
 }
 
 theorem imul_le_mono_r(a, b, k: Int, h: Int::Le(a, b), p: Int::Le(OfNat(0), k)): Int::Le(imul(a, k), imul(b, k)) {
-    J(λ (v: Int, e: k.abs() = v) => Int::Le(imul(a, v), imul(b, v)), times_nat_order(a, b, k.natAbs(), h), abs_of_nonneg(k, p))
+    J(λ (v: Int, e: k.abs() = v) => Int::Le(imul(a, v), imul(b, v)), times_nat_order(a, b, k.nat_abs(), h), abs_of_nonneg(k, p))
 }
 
 theorem imul_le_mono_l(a, b, k: Int, h: Int::Le(a, b), p: Int::Le(OfNat(0), k)): Int::Le(imul(k, a), imul(k, b)) {
@@ -1213,7 +1213,7 @@ theorem mul_cancel_pos_l(k, a, b: Int, p: Int::Lt(OfNat(0), k), h: imul(k, a) = 
     mul_cancel_pos_r(a, b, k, p, int_chain(imul_comm(a, k), int_chain(h, imul_comm(k, b))))
 }
 
-theorem natAbs_pos_of_ne(a: Int): (a = OfNat(0) → Empty) → 0 < a.natAbs() {
+theorem nat_abs_pos_of_ne(a: Int): (a = OfNat(0) → Empty) → 0 < a.nat_abs() {
     match a {
         OfNat(n) => λ (ne: OfNat(n) = OfNat(0) → Empty) => pos_of_ne_zero(n, λ (h: n = 0) => ne(cong_ofnat(n, 0, h))),
         NegSucc(k) => λ (ne: NegSucc(k) = OfNat(0) → Empty) => nat_lift_le(0, k, nonneg(k)),
@@ -1223,9 +1223,9 @@ theorem natAbs_pos_of_ne(a: Int): (a = OfNat(0) → Empty) → 0 < a.natAbs() {
 theorem imul_cancel_l(k, a, b: Int, ne: k = OfNat(0) → Empty, h: imul(k, a) = imul(k, b)): a = b {
     match abs_cases(k) {
         Inl(p) =>
-            mul_cancel_pos_l(k.abs(), a, b, natAbs_pos_of_ne(k, ne), J(λ (v: Int, e: k = v) => imul(v, a) = imul(v, b), h, int_flip(p.right))),
+            mul_cancel_pos_l(k.abs(), a, b, nat_abs_pos_of_ne(k, ne), J(λ (v: Int, e: k = v) => imul(v, a) = imul(v, b), h, int_flip(p.right))),
         Inr(p) =>
-            mul_cancel_pos_l(k.abs(), a, b, natAbs_pos_of_ne(k, ne), J(λ (v: Int, e: int_neg(k) = v) => imul(v, a) = imul(v, b), int_chain(mul_neg_l(k, a), int_chain(under(int_neg, h), int_flip(mul_neg_l(k, b)))), int_flip(p.right))),
+            mul_cancel_pos_l(k.abs(), a, b, nat_abs_pos_of_ne(k, ne), J(λ (v: Int, e: int_neg(k) = v) => imul(v, a) = imul(v, b), int_chain(mul_neg_l(k, a), int_chain(under(int_neg, h), int_flip(mul_neg_l(k, b)))), int_flip(p.right))),
     }
 }
 
@@ -1285,11 +1285,11 @@ theorem imodeq_mul(
     imodeq_trans(m, imul(a, c), imul(b, c), imul(b, d), imodeq_mul_r(m, a, b, c, h), imodeq_mul_l(m, c, d, b, g))
 }
 
-theorem ofNat_sub_of_le(m, n: ℕ, h: m <= n): isub(OfNat(m), OfNat(n)) = int_neg(OfNat(sub(n, m))) {
+theorem of_nat_sub_of_le(m, n: ℕ, h: m <= n): isub(OfNat(m), OfNat(n)) = int_neg(OfNat(sub(n, m))) {
     int_chain(iadd_comm(OfNat(m), int_neg(OfNat(n))), neg_add_left_of_add_eq(OfNat(n), OfNat(m), OfNat(sub(n, m)), cong_ofnat(m + sub(n, m), n, le_add(m, n, h))))
 }
 
-theorem ofNat_mul_add(m, n, r: ℕ): iadd(imul(OfNat(m), OfNat(n)), OfNat(r)) = OfNat(mul(m, n) + r) { Refl() }
+theorem of_nat_mul_add(m, n, r: ℕ): iadd(imul(OfNat(m), OfNat(n)), OfNat(r)) = OfNat(mul(m, n) + r) { Refl() }
 
 theorem complement_sum(c, a, d, t, r: ℕ, h: t + r = a, g: c + r = d): c + a = d + t { by omega }
 
@@ -1445,7 +1445,7 @@ theorem int_remainder_link(m, a, r: ℕ, h: mod(a, m) = r): Int::ModEq(m, OfNat(
     natural_link(m, a, r, div(a, m), nchain(nflip(div_mul_add_mod(a, m)), nchain(nunder(add(mul(div(a, m), m)), h), add_comm(mul(div(a, m), m), r))))
 }
 
-theorem imodeq_ofNat(m, a, b: ℕ, h: ModEq(m, a, b)): Int::ModEq(m, OfNat(a), OfNat(b)) {
+theorem imodeq_of_nat(m, a, b: ℕ, h: ModEq(m, a, b)): Int::ModEq(m, OfNat(a), OfNat(b)) {
     imodeq_trans(m, OfNat(a), OfNat(mod(b, m)), OfNat(b), int_remainder_link(m, a, mod(b, m), h), imodeq_symm(m, OfNat(b), OfNat(mod(b, m)), int_remainder_link(m, b, mod(b, m), Refl())))
 }
 
@@ -1486,8 +1486,8 @@ struct NatEmbedding(f: ℕ → Int) {
     strict: (x: ℕ) → (y: ℕ) → x < y ↔ Int::Lt(f(x), f(y)),
 }
 
-fn ofNat_hom() → NatEmbedding(int) {
-    NatEmbedding::mk(cong_ofnat, Refl(OfNat(0)), Refl(OfNat(1)), ofNat_add, ofNat_mul, ofNat_le_iff, ofNat_lt_iff)
+fn of_nat_hom() → NatEmbedding(int) {
+    NatEmbedding::mk(cong_ofnat, Refl(OfNat(0)), Refl(OfNat(1)), of_nat_add, of_nat_mul, of_nat_le_iff, of_nat_lt_iff)
 }
 
 // What two steps of `calc` give together.

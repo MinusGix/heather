@@ -96,8 +96,8 @@ namespace Native {
                 _ => λ _ => 0,
             },
             prefix(_) => λ _ => from(0),
-            run_of(w) => λ v => from(0) + bytes(w) * v.snd.fst.toNat(),
-            suffix(w) => λ v => from(0) + bytes(w) * v.snd.fst.toNat(),
+            run_of(w) => λ v => from(0) + bytes(w) * v.snd.fst.to_nat(),
+            suffix(w) => λ v => from(0) + bytes(w) * v.snd.fst.to_nat(),
             _ => λ _ => 0,
         }
     }

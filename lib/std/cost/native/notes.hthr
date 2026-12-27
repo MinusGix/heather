@@ -24,7 +24,7 @@ namespace Native {
     // The others are never compared, so they are all 0.
     fn as_number(t: Ty) → Val(t) → ℕ {
         match t {
-            word(_) => λ x => x.toNat(),
+            word(_) => λ x => x.to_nat(),
             bit => λ b => if b { 1 } else { 0 },
             buffer(_) => λ xs => xs.len(),
             _ => λ _ => 0,

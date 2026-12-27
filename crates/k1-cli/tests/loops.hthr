@@ -314,7 +314,7 @@ theorem total_in_turn<R>(inst source: Operator::Source<R, Nat>, from: R):
 
 // A loop's variables are taken apart by name. No round changes the sum so far
 // together with what is still to come.
-fn total_of(xs: List<Nat>) → Pair<Nat, Nat> {
+fn total_of(xs: List<Nat>) → Nat × Nat {
     let mut sum := 0;
     let mut rounds := 0;
     for x in xs {
@@ -385,8 +385,8 @@ fn rounds(n: u64) → Nat {
     count
 }
 
-theorem rounds_is(n: u64): rounds(n) = n.toNat() {
-    Loop::keeps(rounds::loop(n), λ i count => count = i, (0, 0), Q = λ count => count = n.toNat(), round = λ i count h same => by omega)
+theorem rounds_is(n: u64): rounds(n) = n.to_nat() {
+    Loop::keeps(rounds::loop(n), λ i count => count = i, (0, 0), Q = λ count => count = n.to_nat(), round = λ i count h same => by omega)
 }
 
 fn word_rounds(n: u64) → u64 {
@@ -397,8 +397,8 @@ fn word_rounds(n: u64) → u64 {
     count
 }
 
-theorem word_rounds_is(n: u64): word_rounds(n).toNat() = n.toNat() {
-    Loop::keeps(word_rounds::loop(n), λ i count => count.toNat() = i, (0, 0), Q = λ count => count.toNat() = n.toNat(), round = λ i count h same => by omega)
+theorem word_rounds_is(n: u64): word_rounds(n).to_nat() = n.to_nat() {
+    Loop::keeps(word_rounds::loop(n), λ i count => count.to_nat() = i, (0, 0), Q = λ count => count.to_nat() = n.to_nat(), round = λ i count h same => by omega)
 }
 
 fn halvings(n: Nat) → Nat {
@@ -442,7 +442,7 @@ theorem twice_around_is(n: Nat): twice_around(n) = n + n {
 }
 
 // The result of the loop can stand there more than once, and with an arrow before it.
-fn both_ways(n: Nat) → Pair<Nat, Nat> {
+fn both_ways(n: Nat) → Nat × Nat {
     let mut up := 0;
     let mut down := n;
     while 0 < down {

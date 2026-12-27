@@ -178,9 +178,9 @@ namespace Follows {
         { env: Env }, { q: Regs }, { a: Address }, { la: Linear },
         p: Points(env, q, a, la),
         n: ℕ,
-        h: beq(la.toNat() % n, 0),
+        h: beq(la.to_nat() % n, 0),
     ): ReadWrite::requireAligned(a, n)(env, Regs::asUser(q)) = Prog::ret(((), Regs::asUser(q))) {
-        map_eq(λ (t: Prog<Linear × Regs>) => t.bind(λ x => Sem::when(bne(x.fst.toNat() % n, 0), ReadWrite::misalignedGp(a, n))(env, x.snd)), _, _, start_is(p)).trans(map_eq(λ (b: Bool) => Sem::when(! b, ReadWrite::misalignedGp(a, n))(env, Regs::asUser(q)), _, _, h))
+        map_eq(λ (t: Prog<Linear × Regs>) => t.bind(λ x => Sem::when(bne(x.fst.to_nat() % n, 0), ReadWrite::misalignedGp(a, n))(env, x.snd)), _, _, start_is(p)).trans(map_eq(λ (b: Bool) => Sem::when(! b, ReadWrite::misalignedGp(a, n))(env, Regs::asUser(q)), _, _, h))
     }
 
     theorem require_aligned({ cx: Running }, { b: Bool }, n: ℕ, a: Address):
@@ -476,7 +476,7 @@ namespace Follows {
     {
         let n := l.bits();
         have padded: (y: Bits(n)) → VecOperand::writeVec(e, r, Bits::zext(max(n, 128), y))(env, p) = VecOperand::writeVec(e, r, y)(env, p) := match l {
-            _ => λ y => map_eq(λ (y: Bits(_)) => VecOperand::writeVec(e, r, y)(env, p), _, _, BitVec::ofNat_toNat(y)),
+            _ => λ y => map_eq(λ (y: Bits(_)) => VecOperand::writeVec(e, r, y)(env, p), _, _, BitVec::of_nat_to_nat(y)),
         };
         let w := lane.bits();
         let old: Bits(n) := Bits::zext(n, p.vec.get(r));
@@ -626,7 +626,7 @@ namespace Follows {
 
     theorem widened_is(sz: Size, y: Bits(sz.bits())): Bits::zext(64, y) = Act::widened(sz, y) {
         match sz {
-            b64 => BitVec::ofNat_toNat(y),
+            b64 => BitVec::of_nat_to_nat(y),
             _ => Refl(),
         }
     }
@@ -818,7 +818,7 @@ namespace Follows {
                     let x := Act::part(Span::low(lane), left)(v).value;
                     let y := Act::readScalar(s, from)(v).value;
                     let wide := λ (y: Bits(lane.bits())) => Bits::zext(t.width(), y);
-                    let found := FloatOrder::seen_of(p, c, x, y, x, BitVec::ofNat_toNat(x));
+                    let found := FloatOrder::seen_of(p, c, x, y, x, BitVec::of_nat_to_nat(x));
                     given(cx := cx, a := false, b := false, v, FloatOrder::model(kind, p, e, left, right), Act::settings, λ c _ => does(c), Refl(), λ met => λ q s' m' w same clean => {
                         let m := q.mxcsr;
                         have kept: m.settings() = c := map_eq(λ (k: Kept) => k.mxcsr, _, _, w.regs.kept);

@@ -42,24 +42,24 @@ fn state(user: Bool, gs, vs, ms, xs: List<ℕ>, flags, mxcsr, status: ℕ) → R
     let ring := if user { Segment::ring3 } else { Segment::ring0 };
     let data := Segment::flatData(Selector::ofBits(if user { bv(0x2B, 16) } else { bv(0x18, 16) }), ring);
     let null := Selector::null(Segment::ring0);
-    Regs(user = UserRegs(gpr = Table::ofFn(λ (g: Gpr) => Bits::ofNat(64, gs.getD(g.number(), 0))), vec = Table::ofFn(λ (v: VReg) => Bits::ofNat(512, vs.getD(v.toNat() % 5, 0))), mask = Table::ofFn(λ (k: KReg) => Bits::ofNat(64, ms.getD(k.number.toNat() % 3, 0))), rip = bv(0x401000, 64), flags = Flags::ofBits(Bits::ofNat(64, flags)), systemFlags = SystemFlags::ofBits(bv(0x202, 64)), mxcsr = Mxcsr::ofBits(Bits::ofNat(32, mxcsr)), pkru = bv(0, 32), ssp = bv(0x7000, 64), x87 = X87(reg = Table::ofFn(λ (i: Bits(3)) => Bits::ofNat(80, xs.getD(i.toNat() % 5, 0))), inUse = Table::ofFn(λ (i: Bits(3)) => bv(status, 16).getLsbD(i.toNat())), control = X87Control::ofBits(bv(0x37F, 16)), status = X87Status::ofBits(Bits::ofNat(16, status)), lastOpcode = bv(0, 11), lastIp = bv(0, 64), lastData = bv(0, 64), lastCs = bv(0, 16), lastDs = bv(0, 16)), tiles = Tiles::initial, cs = Segment::flatCode64(Selector::ofBits(if user { bv(0x33, 16) } else { bv(0x10, 16) }), ring), ss = data, ds = data, es = data, fs = data with { base = bv(0x5000, 64) }, gs = data with { base = bv(0x6000, 64) }), system = SystemRegs(ldtr = SystemSegment::empty(null), tr = Tss(toSystemSegment = SystemSegment(selector = null, table = SystemTable(base = bv(0, 64), limit = bv(0xFFFF, 32)), accessRights = bv(0x8B, 16)), size = Size16To32::b32), gdtr = TableRegister(base = bv(0x1000, 64), limit = bv(0x7F, 16)), idtr = TableRegister(base = bv(0x2000, 64), limit = bv(0xFFF, 16)), cpl = ring, cr0 = Cr0::ofBits(bv(0x80050033, 64)), cr2 = bv(0, 64), cr3 = Cr3::ofBits(bv(0x9000, 64)), cr4 = Cr4::ofBits(bv(0x450620, 64)), cr8 = bv(0, 4), xcr0 = Xcr0(x87 = true, sse = true, avx = true, bndregs = false, bndcsr = false, opmask = true, zmmHi256 = true, hi16Zmm = true, pkru = true, tilecfg = true, tiledata = true, apx = false), efer = Efer::known(bv(0xD01, 64)), debug = Debug::initial, xss = bv(0, 64), xfd = bv(0, 64), xfdErr = bv(0, 64), pkrs = bv(0, 32), uintr = Uintr::initial, virt = Virt::initial, pasid = bv(0, 64), userMsrCtl = bv(0, 64), star = Star::ofBits(bv(0x23001000000000, 64)), lstar = bv(0x3000, 64), cstar = bv(0x3100, 64), fmask = bv(0x700, 64), kernelGsBase = bv(0x8000, 64), sysenter = Sysenter(cs = null, rsp = bv(0, 64), rip = bv(0, 64), spare = bv(0, 16)), tscAux = bv(7, 32), tscAdjust = bv(0, 64), cet = Cet::initial, fred = Fred::initial, pat = bv(0x0007040600070406, 64)), hidden = HiddenRegs::initial)
+    Regs(user = UserRegs(gpr = Table::ofFn(λ (g: Gpr) => Bits::ofNat(64, gs.getD(g.number(), 0))), vec = Table::ofFn(λ (v: VReg) => Bits::ofNat(512, vs.getD(v.to_nat() % 5, 0))), mask = Table::ofFn(λ (k: KReg) => Bits::ofNat(64, ms.getD(k.number.to_nat() % 3, 0))), rip = bv(0x401000, 64), flags = Flags::ofBits(Bits::ofNat(64, flags)), systemFlags = SystemFlags::ofBits(bv(0x202, 64)), mxcsr = Mxcsr::ofBits(Bits::ofNat(32, mxcsr)), pkru = bv(0, 32), ssp = bv(0x7000, 64), x87 = X87(reg = Table::ofFn(λ (i: Bits(3)) => Bits::ofNat(80, xs.getD(i.to_nat() % 5, 0))), inUse = Table::ofFn(λ (i: Bits(3)) => bv(status, 16).getLsbD(i.to_nat())), control = X87Control::ofBits(bv(0x37F, 16)), status = X87Status::ofBits(Bits::ofNat(16, status)), lastOpcode = bv(0, 11), lastIp = bv(0, 64), lastData = bv(0, 64), lastCs = bv(0, 16), lastDs = bv(0, 16)), tiles = Tiles::initial, cs = Segment::flatCode64(Selector::ofBits(if user { bv(0x33, 16) } else { bv(0x10, 16) }), ring), ss = data, ds = data, es = data, fs = data with { base = bv(0x5000, 64) }, gs = data with { base = bv(0x6000, 64) }), system = SystemRegs(ldtr = SystemSegment::empty(null), tr = Tss(toSystemSegment = SystemSegment(selector = null, table = SystemTable(base = bv(0, 64), limit = bv(0xFFFF, 32)), accessRights = bv(0x8B, 16)), size = Size16To32::b32), gdtr = TableRegister(base = bv(0x1000, 64), limit = bv(0x7F, 16)), idtr = TableRegister(base = bv(0x2000, 64), limit = bv(0xFFF, 16)), cpl = ring, cr0 = Cr0::ofBits(bv(0x80050033, 64)), cr2 = bv(0, 64), cr3 = Cr3::ofBits(bv(0x9000, 64)), cr4 = Cr4::ofBits(bv(0x450620, 64)), cr8 = bv(0, 4), xcr0 = Xcr0(x87 = true, sse = true, avx = true, bndregs = false, bndcsr = false, opmask = true, zmmHi256 = true, hi16Zmm = true, pkru = true, tilecfg = true, tiledata = true, apx = false), efer = Efer::known(bv(0xD01, 64)), debug = Debug::initial, xss = bv(0, 64), xfd = bv(0, 64), xfdErr = bv(0, 64), pkrs = bv(0, 32), uintr = Uintr::initial, virt = Virt::initial, pasid = bv(0, 64), userMsrCtl = bv(0, 64), star = Star::ofBits(bv(0x23001000000000, 64)), lstar = bv(0x3000, 64), cstar = bv(0x3100, 64), fmask = bv(0x700, 64), kernelGsBase = bv(0x8000, 64), sysenter = Sysenter(cs = null, rsp = bv(0, 64), rip = bv(0, 64), spare = bv(0, 16)), tscAux = bv(7, 32), tscAdjust = bv(0, 64), cet = Cet::initial, fred = Fred::initial, pat = bv(0x0007040600070406, 64)), hidden = HiddenRegs::initial)
 }
 
 fn segment(s: Segment) → List<ℕ> {
-    [s.selector.toBits().toNat(), s.base.toNat(), s.limit.toNat(), s.dpl.toNat(), s.spareBits.toNat()]
+    [s.selector.toBits().to_nat(), s.base.to_nat(), s.limit.to_nat(), s.dpl.to_nat(), s.spareBits.to_nat()]
 }
 
 fn upto(n: ℕ) → List<ℕ> { List::range(n) }
 
 fn parts(r: Regs) → List<ℕ> {
-    [List::map(upto(32), λ n => r.gpr.get(Gpr::ofNumber(n)).toNat()), [r.rip.toNat(), Regs::rflags(r).toNat(), r.mxcsr.toBits().toNat(), r.pkru.toNat(), r.ssp.toNat(), r.cpl.toNat(), r.cr0.toBits().toNat(), r.cr2.toNat(), r.cr3.toBits().toNat(), r.cr4.toBits().toNat(), r.cr8.toNat(), r.xcr0.toBits().toNat(), r.efer.toBits().toNat(), r.xss.toNat(), r.kernelGsBase.toNat()], List::map(upto(8), λ n => r.x87.reg.get(Bits::ofNat(3, n)).toNat()), [r.x87.shortTags().toNat(), r.x87.statusWord().toNat(), r.x87.control.toBits().toNat(), r.x87.lastOpcode.toNat(), r.x87.lastIp.toNat(), r.x87.lastData.toNat()], List::map(upto(32), λ n => r.vec.get(Bits::ofNat(5, n)).toNat()), List::map(upto(8), λ n => r.mask.get(KReg(number = Bits::ofNat(3, n))).toNat()), segment(r.es), segment(r.cs), segment(r.ss), segment(r.ds), segment(r.fs), segment(r.gs), [r.gdtr.base.toNat(), r.idtr.base.toNat(), r.debug.dr6.toBits().toNat(), r.debug.dr7.toBits().toNat()], [r.tiles.palette.toNat(), r.tiles.startRow.toNat()], r.monitored].flatten()
+    [List::map(upto(32), λ n => r.gpr.get(Gpr::ofNumber(n)).to_nat()), [r.rip.to_nat(), Regs::rflags(r).to_nat(), r.mxcsr.toBits().to_nat(), r.pkru.to_nat(), r.ssp.to_nat(), r.cpl.to_nat(), r.cr0.toBits().to_nat(), r.cr2.to_nat(), r.cr3.toBits().to_nat(), r.cr4.toBits().to_nat(), r.cr8.to_nat(), r.xcr0.toBits().to_nat(), r.efer.toBits().to_nat(), r.xss.to_nat(), r.kernelGsBase.to_nat()], List::map(upto(8), λ n => r.x87.reg.get(Bits::ofNat(3, n)).to_nat()), [r.x87.shortTags().to_nat(), r.x87.statusWord().to_nat(), r.x87.control.toBits().to_nat(), r.x87.lastOpcode.to_nat(), r.x87.lastIp.to_nat(), r.x87.lastData.to_nat()], List::map(upto(32), λ n => r.vec.get(Bits::ofNat(5, n)).to_nat()), List::map(upto(8), λ n => r.mask.get(KReg(number = Bits::ofNat(3, n))).to_nat()), segment(r.es), segment(r.cs), segment(r.ss), segment(r.ds), segment(r.fs), segment(r.gs), [r.gdtr.base.to_nat(), r.idtr.base.to_nat(), r.debug.dr6.toBits().to_nat(), r.debug.dr7.toBits().to_nat()], [r.tiles.palette.to_nat(), r.tiles.startRow.to_nat()], r.monitored].flatten()
 }
 
 fn mixAll(h: ℕ, xs: List<ℕ>) → ℕ { List::foldl(xs, mix, h) }
 
 fn stops(x: Exit) → ℕ {
     match x {
-        raise(e) => 100 + e.vector().toNat(),
+        raise(e) => 100 + e.vector().to_nat(),
         stop(_) => 1,
         resume => 2,
         stuck(_) => 3,
@@ -81,15 +81,15 @@ fn drive(n, s, h: ℕ, r: Regs, p: Prog<Unit × Regs>) → ℕ × ℕ {
                 any(b) => drive(m, next(s), mix(h, b), r, k(s % (b + 1))),
                 choice(_) => drive(m, next(s), mix(h, 2), r, k(beq(s % 2, 1))),
                 translate(la, _) =>
-                    drive(m, next(s), mix(h, la.toNat()), r, k(Translation::ok(la.toNat() % 70368744177664))),
+                    drive(m, next(s), mix(h, la.to_nat()), r, k(Translation::ok(la.to_nat() % 70368744177664))),
                 translatePhysical(a, _) => drive(m, next(s), mix(h, a), r, k(Translation::ok(a))),
                 fetch(_) => (5, h),
                 load(loc) => drive(m, next(s), mixAll(h, loc), r, k(wide(8 * loc.length(), s))),
                 store(_, bytes) =>
-                    drive(m, next(s), List::foldl(bytes, λ h x => mix(mix(h, x.fst), x.snd.toNat()), h), r, k(())),
+                    drive(m, next(s), List::foldl(bytes, λ h x => mix(mix(h, x.fst), x.snd.to_nat()), h), r, k(())),
                 rmw(_, loc, f) => {
                     let old: loc.Value() := wide(8 * loc.length(), s);
-                    drive(m, next(s), mix(mixAll(h, loc), f(old).toNat()), r, k(old))
+                    drive(m, next(s), mix(mixAll(h, loc), f(old).to_nat()), r, k(old))
                 },
                 fence(_) => drive(m, next(s), mix(h, 9), r, k(())),
                 persist(f) => drive(m, next(s), mix(h, 10), f(r), k(())),
@@ -97,10 +97,10 @@ fn drive(n, s, h: ℕ, r: Regs, p: Prog<Unit × Regs>) → ℕ × ℕ {
                 readApic => drive(m, next(s), mix(h, 12), r, k(Apic::idle)),
                 writeApic(_) => drive(m, next(s), mix(h, 13), r, k(())),
                 platform(q) => match q generalizing (k) {
-                    readMsr(i) => drive(m, next(s), mix(h, i.toNat()), r, k(Some(wide(64, s)))),
-                    writeMsr(i, v) => drive(m, next(s), mix(mix(h, i.toNat()), v.toNat()), r, k(())),
-                    portIn(p) => drive(m, next(s), mix(h, p.number.toNat()), r, k(wide(_, s))),
-                    portOut(p, v) => drive(m, next(s), mix(mix(h, p.number.toNat()), v.toNat()), r, k(())),
+                    readMsr(i) => drive(m, next(s), mix(h, i.to_nat()), r, k(Some(wide(64, s)))),
+                    writeMsr(i, v) => drive(m, next(s), mix(mix(h, i.to_nat()), v.to_nat()), r, k(())),
+                    portIn(p) => drive(m, next(s), mix(h, p.number.to_nat()), r, k(wide(_, s))),
+                    portOut(p, v) => drive(m, next(s), mix(mix(h, p.number.to_nat()), v.to_nat()), r, k(())),
                     random => drive(m, next(s), mix(h, 14), r, k(if beq(s % 4, 0) { None } else { Some(wide(64, s)) })),
                     clock => drive(m, next(s), mix(h, 15), r, k(s)),
                     _ => (6, h),

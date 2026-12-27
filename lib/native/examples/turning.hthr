@@ -26,7 +26,7 @@ fn nearly_turned(x: u32) → u32 { (x >> 6) | (x << 25) }
 fn nearly_turned::native → Native(nearly_turned) { by read }
 
 // The library's own function, by a count that isn't known.
-fn turned_by(x, k: u32) → u32 { x.rotr((k & 31).toNat()) }
+fn turned_by(x, k: u32) → u32 { x.rotr((k & 31).to_nat()) }
 
 fn turned_by::native → Native(turned_by) { by read }
 

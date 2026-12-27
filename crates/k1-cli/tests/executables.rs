@@ -55,10 +55,10 @@ import std::world::output;
 fn main(out: &mut Output, errors: &mut Errors) → u8 {
     let t := b"Hello\n";
     let n := errors.call(t);
-    let _ := errors.call(t.drop((n - 3).toNat()));
-    let _ := errors.call(t.drop((n - 5).toNat()).take((n - 5).toNat()));
-    let _ := errors.call(t.drop((n + 1).toNat()));
-    let _ := errors.call(t.take((n + 1).toNat()));
+    let _ := errors.call(t.drop((n - 3).to_nat()));
+    let _ := errors.call(t.drop((n - 5).to_nat()).take((n - 5).to_nat()));
+    let _ := errors.call(t.drop((n + 1).to_nat()));
+    let _ := errors.call(t.take((n + 1).to_nat()));
     match File::send_all(&mut out, b"TEXT") {
         Ok(_) => 0,
         Err(why) => BitVec::resize(why.number, 8),
@@ -237,7 +237,7 @@ import std::world::write;
 fn main<R: Read, O: Write, E: Write>(errors: &mut E, input: &mut R, args: List<Text>, out: &mut O) → u8 {{
     for a in args {{ let _ := errors.write(a); }}
     let _ := copy(&mut input, &mut out);
-    BitVec::ofNat(args.len())
+    BitVec::of_nat(args.len())
 }}
 "));
     at.beside(&["build", "all.hthr"]);
@@ -262,7 +262,7 @@ fn a_program_says_what_went_wrong() {
     // The number of an error can be any word, and it is written without zeros in front. Here `main` has a status and `errors` too.
     at.write("numbers.hthr", &format!("{imports}fn main(args: List<Text>, errors: &mut Errors) → Result<u8, Error> {{
     let mut n: u64 := 0;
-    for a in args {{ n := n * 10 + (BitVec::ofNat(a.len()): u64); }}
+    for a in args {{ n := n * 10 + (BitVec::of_nat(a.len()): u64); }}
     if n = 7 {{ Ok(7) }} else {{ Err(Error {{ number: n - 1 }}) }}
 }}\n"));
     at.beside(&["build", "numbers.hthr"]);
@@ -305,7 +305,7 @@ fn main(args: List<Text>, input: &mut impl Read, out: &mut impl Write) → Resul
     let mut n: u64 := 0;
     for piece in &mut input {
         let t := piece?;
-        n := n + BitVec::ofNat(t.len());
+        n := n + BitVec::of_nat(t.len());
         out.write(t)?;
         out.write(b"|")?;
     }
@@ -377,7 +377,7 @@ fn a_file_can_be_called_like_a_word_of_the_language() {
 #[test]
 fn a_main_that_no_program_can_start_is_refused_with_the_reason() {
     let at = Place::new("mains");
-    let again = "fn again(out: &mut Output, n: u64) → Unit decreases n.toNat() { if n = 0 { () } else { let _ := out.send(b\".\"); again(&mut out, n - 1) } }\nfn again::native → Native(again) { by read }\nregister native again::native;\n";
+    let again = "fn again(out: &mut Output, n: u64) → Unit decreases n.to_nat() { if n = 0 { () } else { let _ := out.send(b\".\"); again(&mut out, n - 1) } }\nfn again::native → Native(again) { by read }\nregister native again::native;\n";
     for (before, main, args, why) in [
         ("", "fn main(n: u64) {}", &[][..], "a program has nothing to pass for `n: u64`. It has `args: List<Text>`, and it can lend `input: &mut Input<File<StandardInput>>`, `disk: &mut StandardDisk`, `out: &mut Output`, `errors: &mut Errors` and `memory: &mut Growing`"),
         ("", "fn main(a: &mut Output, b: &mut Output) { let _ := a.send(b\"a\"); }", &[], "it takes `&mut Output` twice"),

@@ -123,7 +123,7 @@ namespace Native::Spread {
     theorem asked_later(place: ℕ, s: Mach, at': ℕ → Bits(64), same_: at'(place) = s.at(place)):
         ask_holds(any_ask(place), Mach::mk(at', s.mem)) = ask_holds(any_ask(place), s)
     {
-        cong_fn(λ (v: Bits(64)) => Cond::holds(Scalar::compareFlags(Act::low(Size::b32, v), Act::low(Size::b32, BitVec::ofNat(0)))(no_flags), Cond::notEqual), same_)
+        cong_fn(λ (v: Bits(64)) => Cond::holds(Scalar::compareFlags(Act::low(Size::b32, v), Act::low(Size::b32, BitVec::of_nat(0)))(no_flags), Cond::notEqual), same_)
     }
 
     theorem new_answers(
@@ -313,11 +313,11 @@ namespace Native::Spread {
         let a := both_true(_, _, u.fst);
         let b := both_true(_, _, u.snd);
         let d := buf_of(at_(0));
-        let k := v.snd.fst.toNat();
+        let k := v.snd.fst.to_nat();
         let count := registers_for(m, w);
         let lies := buffer_right(A, who, next, n, w, v.fst, at_(0), s, h.fst, a.fst)(s.at, λ _ _ => Refl()).lies;
         let r :=
-            load_code_right(d.ptr, word_arg(at_(1)), k, n, count, lanes_in(w), m, s, lies, A.reads(who(d.area)), cong_fn(λ (x: Bits(64)) => BitVec::toNat(x), word_right(A, who, next, n, Width::w64, _, _, s, h.snd.fst, b.fst)), bytes_in(w), fine, le_of_eq_nat(_, _, whole_right(m, w, t.fst)), near.fst, a.snd, b.snd);
+            load_code_right(d.ptr, word_arg(at_(1)), k, n, count, lanes_in(w), m, s, lies, A.reads(who(d.area)), cong_fn(λ (x: Bits(64)) => BitVec::to_nat(x), word_right(A, who, next, n, Width::w64, _, _, s, h.snd.fst, b.fst)), bytes_in(w), fine, le_of_eq_nat(_, _, whole_right(m, w, t.fst)), near.fst, a.snd, b.snd);
         new_lanes(A, who, next, n, now, _, m, w, _, s, r.made, eq_subst_l(λ (x: Lanes<Bits(bits(w)), m>) => Shows(m, bits(w), lanes_in(w), count, x, from_(n), run_all(load_code(lanes_place(w, d.ptr, word_arg(at_(1)), count), n, count))(s)), neighbours_are(m, v.fst, k, fine), r.shows), low_from(n, count, _, le_refl(_)))
     }
 
@@ -342,7 +342,7 @@ namespace Native::Spread {
         let x := both_true(_, _, i.snd);
         let b := buf_of(at_(0));
         let low := buffer_known(next, now, at_(0), to.fst, olds(0));
-        stored_right(A, who, next, n, now, _, w, b, touch(b.area), word_arg(at_(1)), registers_of(at_(2)), v.fst, v.snd.fst.toNat(), m, v.snd.snd.fst, s, buffer_right(A, who, next, n, w, v.fst, at_(0), s, h.fst, to.fst), cong_fn(λ (x: Bits(64)) => BitVec::toNat(x), word_right(A, who, next, n, Width::w64, _, _, s, h.snd.fst, i.fst)), fine, bytes_in(w), whole_right(m, w, near.fst), near.snd, shown(A, who, n, m, w, v.snd.snd.fst, at_(2), s, h.snd.snd.fst, x.fst), low, stores.allowed(_, low, free.fst), λ j below free => stores.others(_, j, low, below, free), free.snd)
+        stored_right(A, who, next, n, now, _, w, b, touch(b.area), word_arg(at_(1)), registers_of(at_(2)), v.fst, v.snd.fst.to_nat(), m, v.snd.snd.fst, s, buffer_right(A, who, next, n, w, v.fst, at_(0), s, h.fst, to.fst), cong_fn(λ (x: Bits(64)) => BitVec::to_nat(x), word_right(A, who, next, n, Width::w64, _, _, s, h.snd.fst, i.fst)), fine, bytes_in(w), whole_right(m, w, near.fst), near.snd, shown(A, who, n, m, w, v.snd.snd.fst, at_(2), s, h.snd.snd.fst, x.fst), low, stores.allowed(_, low, free.fst), λ j below free => stores.others(_, j, low, below, free), free.snd)
     }
 
     theorem choose_pairs_right(

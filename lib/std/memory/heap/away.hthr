@@ -20,10 +20,10 @@ import self::steps;
 
 theorem away_word_is(
     p: u64, r: ℕ,
-    is: (p >> 6).toNat() = p.toNat() / 64,
+    is: (p >> 6).to_nat() = p.to_nat() / 64,
     { n: ℕ },
-    at: n = r + (p >> 6).toNat(),
-): n = r + p.toNat() / 64 {
+    at: n = r + (p >> 6).to_nat(),
+): n = r + p.to_nat() / 64 {
     by omega
 }
 
@@ -36,21 +36,21 @@ theorem le_refl_next({ a, b: ℕ }, past: a <= b): a < Succ(b) { by omega }
 namespace Pages({ count: u64 }) {
     // Is page `p` elsewhere? The table has a bit for it. After the last one there are none.
     fn away(s: Pages(count), p: ℕ) → Bool {
-        leb(Succ(p), 64 * rows(count).toNat()) && s.has(table_end(count.toNat()) + p / 64, p % 64)
+        leb(Succ(p), 64 * rows(count).to_nat()) && s.has(table_end(count.to_nat()) + p / 64, p % 64)
     }
 
-    theorem away_bit(s: Pages(count), p: ℕ, low: p < 64 * rows(count).toNat()):
-        s.away(p) = s.has(table_end(count.toNat()) + p / 64, p % 64)
+    theorem away_bit(s: Pages(count), p: ℕ, low: p < 64 * rows(count).to_nat()):
+        s.away(p) = s.has(table_end(count.to_nat()) + p / 64, p % 64)
     {
         by rw(Pages::away, leb_true(_, _, low))
     }
 
-    theorem away_past(s: Pages(count), p: ℕ, past: 64 * rows(count).toNat() <= p): s.away(p) = false {
+    theorem away_past(s: Pages(count), p: ℕ, past: 64 * rows(count).to_nat() <= p): s.away(p) = false {
         by rw(Pages::away, leb_false(_, _, le_refl_next(past)))
     }
 
     theorem away_place(s: Pages(count), p: u64, low: p < count):
-        away_at(count, p >> 6).toNat() = table_end(count.toNat()) + p.toNat() / 64
+        away_at(count, p >> 6).to_nat() = table_end(count.to_nat()) + p.to_nat() / 64
     {
         have row: p >> 6 < rows(count) := s.region.row_of(p, low);
         away_word_is(p, _, used_at(p), s.region.away_is(p >> 6, le_of_lt(_, _, row)))
@@ -61,19 +61,19 @@ namespace Pages({ count: u64 }) {
 struct AwayBit(count: u64, s, after: Pages(count), p: ℕ, on: Bool) {
     here: after.away(p) = on,
     others: ∀ q: ℕ, ¬(q = p) → after.away(q) = s.away(q),
-    front: ∀ i, k: ℕ, i < table_end(count.toNat()) → after.has(i, k) = s.has(i, k),
-    kept: Kept(count, table_size(count.toNat()), s, after),
+    front: ∀ i, k: ℕ, i < table_end(count.to_nat()) → after.has(i, k) = s.has(i, k),
+    kept: Kept(count, table_size(count.to_nat()), s, after),
 }
 
 namespace Pages({ count: u64 }) {
     theorem put_away_is(s: Pages(count), p: u64, on: Bool, low: p < count):
-        AwayBit(count, s, Pages::put_away(s, p, on), p.toNat(), on)
+        AwayBit(count, s, Pages::put_away(s, p, on), p.to_nat(), on)
     {
         have at := s.away_place(p, low);
         if k: p < count {
             AwayBit {
-                here: Pages::away_bit(_, p.toNat(), s.region.in_rows(p.toNat(), low)).trans(Pages::put_same(s, _, p, on, _, _, _, at, Refl())),
-                others: λ q not => by rw(Pages::away, Pages::put_other(s, _, p, on, _, _, _, split_64(q).right, λ same => not(same_number(q, p.toNat(), same_place(same.left.trans(at)), same.right)))),
+                here: Pages::away_bit(_, p.to_nat(), s.region.in_rows(p.to_nat(), low)).trans(Pages::put_same(s, _, p, on, _, _, _, at, Refl())),
+                others: λ q not => by rw(Pages::away, Pages::put_other(s, _, p, on, _, _, _, split_64(q).right, λ same => not(same_number(q, p.to_nat(), same_place(same.left.trans(at)), same.right)))),
                 front: λ i k under => bit_put_other(s.words, _, _, s.in_words(_), i, k, λ same => past_end(under, same.trans(at))),
                 kept: Pages::put_kept(s, _, p, on, _, _, _, Refl(), s.region.away_before(p >> 6, s.region.row_of(p, low)))
             }
@@ -88,16 +88,16 @@ namespace Pages({ count: u64 }) {
 
     theorem word_away(
         s: Pages(count), r: u64, low: r < rows(count), p: ℕ,
-        at: p / 64 = r.toNat(),
+        at: p / 64 = r.to_nat(),
     ): s.away_word(r, low).bit_at(p % 64) = s.away(p) {
-        s.has_word(away_at(count, r), _, table_end(count.toNat()) + p / 64, p % 64, by rw(s.region.away_is(r, le_of_lt(_, _, low)), at)).trans(s.away_bit(p, word_below(p, r.toNat(), rows(count).toNat(), at, low)).symm)
+        s.has_word(away_at(count, r), _, table_end(count.to_nat()) + p / 64, p % 64, by rw(s.region.away_is(r, le_of_lt(_, _, low)), at)).trans(s.away_bit(p, word_below(p, r.to_nat(), rows(count).to_nat(), at, low)).symm)
     }
 
-    theorem some_away_is(s: Pages(count)): OneYes(64 * rows(count).toNat(), s.away, s.some_away()) {
+    theorem some_away_is(s: Pages(count)): OneYes(64 * rows(count).to_nat(), s.away, s.some_away()) {
         first_set_is(rows(count), _, s.region.rows_fit, Refl(), _, s.away, λ r low p at => s.word_away(r, low, p, at))
     }
 
-    theorem count_away_is(s: Pages(count)): s.count_away().toNat() = how_many(64 * rows(count).toNat(), s.away) {
+    theorem count_away_is(s: Pages(count)): s.count_away().to_nat() = how_many(64 * rows(count).to_nat(), s.away) {
         count_set_is(rows(count), _, s.region.rows_fit, s.away, λ r low p at => s.word_away(r, low, p, at))
     }
 }
@@ -191,7 +191,7 @@ theorem Fits::moves_on(
     { count: u64 }, { s: Pages(count) }, { live, mine: Blocks },
     f: Fits(count, s, live, mine),
     after: Pages(count),
-    right: Right(count, after, table_pages(count.toNat()), live),
+    right: Right(count, after, table_pages(count.to_nat()), live),
 ): Fits(count, after, live, mine) {
     Fits::mk(right, f.holds, f.inner, f.all)
 }
@@ -250,7 +250,7 @@ theorem over_same(
 
 // The pages that are elsewhere are none that a program has.
 fn Hidden(count: u64, s: Pages(count), blocks: Blocks) → Type {
-    ∀ p < 64 * rows(count).toNat(), s.away(p) → p < count.toNat() ∧ blocks(512 * p) = None
+    ∀ p < 64 * rows(count).to_nat(), s.away(p) → p < count.to_nat() ∧ blocks(512 * p) = None
 }
 
 namespace AwayBit({ count: u64 }, { s, after: Pages(count) }, { p: Nat }) {

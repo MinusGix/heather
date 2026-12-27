@@ -679,15 +679,15 @@ namespace Linux {
                         have start_: start = Gpr::rdi := is_rdi(_, first.right);
                         have size_: size = Gpr::rsi := is_rsi(_, two.right);
                         have meant': Fills::fresh(Gpr::rdi, Gpr::rsi).Meant(v.gpr) := { rw(-start_, -size_); meant };
-                        have is: request(v) = Request::memory(v.gpr.rdi, v.gpr.rsi.toNat()) :=
+                        have is: request(v) = Request::memory(v.gpr.rdi, v.gpr.rsi.to_nat()) :=
                             asks_memory(v.gpr, v.mem, number, meant');
-                        have h: (beq(answer, Fills::word(v.gpr, start)) && Fills::within(Fills::word(v.gpr, start), Fills::word(v.gpr, size).toNat(), la)) = true :=
+                        have h: (beq(answer, Fills::word(v.gpr, start)) && Fills::within(Fills::word(v.gpr, start), Fills::word(v.gpr, size).to_nat(), la)) = true :=
                             h;
                         rw(start_, size_) in h;
                         have two := Bool::and_true_split(_, _, h);
                         have yes: beq(answer, v.gpr.rdi) := two.left;
                         rw(is, gained, yes);
-                        Inr(Rights::having_first(own, Range(start = v.gpr.rdi, size = v.gpr.rsi.toNat()), more, la, le_of_leb(_, _, two.right)))
+                        Inr(Rights::having_first(own, Range(start = v.gpr.rdi, size = v.gpr.rsi.to_nat()), more, la, le_of_leb(_, _, two.right)))
                     },
                     _ => old(h),
                 },

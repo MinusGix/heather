@@ -262,7 +262,7 @@ namespace Native::Bytes {
         }
     }
 
-    theorem slots_near(n: ℕ, room: 8 * n < 2147483648): Near(BitVec::ofNat(8 * n)) {
+    theorem slots_near(n: ℕ, room: 8 * n < 2147483648): Near(BitVec::of_nat(8 * n)) {
         near_small(_, below_far(8 * n, room))
     }
 
@@ -346,7 +346,7 @@ namespace Native::Bytes {
             both_good(_, _, stack_good(AluOp::add, n, room), ret_good);
         match many {
             true =>
-                good_append([line_of(Instr::move(Move::mov(Size::b32, TwoOperands::reg(Reg::low(Size::b32, Gpr::rax), RegMemImm::imm(BitVec::ofNat(k))))))], _, line_good(_, found_constant32(0, BitVec::ofNat(k))), last),
+                good_append([line_of(Instr::move(Move::mov(Size::b32, TwoOperands::reg(Reg::low(Size::b32, Gpr::rax), RegMemImm::imm(BitVec::of_nat(k))))))], _, line_good(_, found_constant32(0, BitVec::of_nat(k))), last),
             false => last,
         }
     }

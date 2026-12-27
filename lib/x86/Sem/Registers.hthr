@@ -35,7 +35,7 @@ namespace Registers {
         if (<- Sem::shows(Choice::free(u))) {
             Sem::forM(λ flag => { setFlag(flag, (<- Sem::anyBool)) }, flags)
         } else {
-            let inputs := [(<- Sem::startRegs).flags.toBits().toNat(), n, ..List::map(operands, Bits::toNat)];
+            let inputs := [(<- Sem::startRegs).flags.toBits().to_nat(), n, ..List::map(operands, Bits::toNat)];
             let own := Flags::ofBits((<- Sem::cpu).result(u, 64, inputs));
             Sem::forM(λ flag => setFlag(flag, own.get(flag)), flags)
         }
@@ -64,7 +64,7 @@ namespace Registers {
     fn writeEoi → Sem(Unit) {
         let a <- Sem::ask(Req::readApic);
         <- writeApic(Apic::eoi);
-        let level := Option::filter(λ vector => a.tmr.bit(vector.toNat()), a.isr.highest());
+        let level := Option::filter(λ vector => a.tmr.bit(vector.to_nat()), a.isr.highest());
         Sem::when(! a.suppressEoiBroadcast, Sem::forM(λ vector => Sem::askPlatform(PlatformReq::eoi(vector)), List::ofOption(level)))
     }
 

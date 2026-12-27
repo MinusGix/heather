@@ -40,7 +40,7 @@ namespace Native {
         }
     }
 
-    fn past_line(la: Linear, bytes: List<Byte>) → Linear { la.add(BitVec::ofNat(bytes.length())) }
+    fn past_line(la: Linear, bytes: List<Byte>) → Linear { la.add(BitVec::of_nat(bytes.length())) }
 
     fn past_lines(la: Linear, ls: Code) → Linear {
         match ls generalizing (la) {
@@ -50,7 +50,7 @@ namespace Native {
     }
 
     // User code lies in the lower half of the addresses.
-    fn Low(la: Linear) → Sort { Lt(la.toNat(), pow(2, 47)) }
+    fn Low(la: Linear) → Sort { Lt(la.to_nat(), pow(2, 47)) }
 
     // No jump sees that the flags aren't the same.
     fn Alike(f, g: Flags) → Sort { (c: Cond) → Cond::holds(f, c) = Cond::holds(g, c) }

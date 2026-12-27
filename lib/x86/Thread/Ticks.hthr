@@ -33,7 +33,7 @@ namespace Ticks {
 
     // The seconds and then the nanoseconds, as Linux leaves them in the buffer.
     fn moment(a: Linux::Reply) → Moment {
-        let word := λ (from: ℕ) => Bits::ofBytes(64, a.text(16).drop(from).take(8)).toNat();
+        let word := λ (from: ℕ) => Bits::ofBytes(64, a.text(16).drop(from).take(8)).to_nat();
         Moment { seconds: word(0), nanoseconds: word(8) }
     }
 
@@ -127,7 +127,7 @@ namespace Linux {
     ): {
         let mem := behind(v, Service::time, a, u).mem;
         let time := Ticks::moment(a);
-        mem.word(64, 8, v.gpr.rsi).toNat() = time.seconds ∧ mem.word(64, 8, v.gpr.rsi + bv(8, 64)).toNat() = time.nanoseconds
+        mem.word(64, 8, v.gpr.rsi).to_nat() = time.seconds ∧ mem.word(64, 8, v.gpr.rsi + bv(8, 64)).to_nat() = time.nanoseconds
     } {
         let t := a.text(16);
         have there := Timing::told(h, a, u);
@@ -135,7 +135,7 @@ namespace Linux {
         have first := Text::word(v.gpr.rsi, t, 0, there, by omega);
         have second := Text::word(v.gpr.rsi, t, 8, there, by omega);
         rw(Linear::plus_zero(v.gpr.rsi)) in first;
-        ⟨map_eq(λ (x: Bits(64)) => x.toNat(), _, _, first), map_eq(λ (x: Bits(64)) => x.toNat(), _, _, second)⟩
+        ⟨map_eq(λ (x: Bits(64)) => x.to_nat(), _, _, first), map_eq(λ (x: Bits(64)) => x.to_nat(), _, _, second)⟩
     }
 }
 

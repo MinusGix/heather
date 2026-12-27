@@ -250,7 +250,7 @@ namespace LastText {
     struct Given(own: Rights, v: View, most: ℕ, texts: List<List<Byte>>) {
         all: Native::AllOnStack(v.mem, v.gpr.rsp, most, texts),
         reads: own.Reads(Range::mk(v.gpr.rsp, most)),
-        low: v.gpr.rsp.toNat() + most <= pow(2, 47),
+        low: v.gpr.rsp.to_nat() + most <= pow(2, 47),
     }
 
     // `k` texts are left, and the others end within `size` bytes.
@@ -269,7 +269,7 @@ namespace LastText {
     fn slot(sp: Linear, i: ℕ) → Linear { Act::moved(sp + Act::scaled(bv(Succ(i), 64), Scale::x8), bv(0, 64)) }
 
     theorem slot_is(sp: Linear, i: ℕ): slot(sp, i) = sp + bv(8 * i + 8, 64) {
-        have eight: bv(8 * Succ(i), 64) = bv(8, 64) * bv(Succ(i), 64) := BitVec::ofNat_mul(64, 8, Succ(i));
+        have eight: bv(8 * Succ(i), 64) = bv(8, 64) * bv(Succ(i), 64) := BitVec::of_nat_mul(64, 8, Succ(i));
         have up: 8 * Succ(i) = 8 * i + 8 := by omega;
         map_eq(λ (x: Bits(64)) => sp + x, _, _, Bits::times8(bv(Succ(i), 64)).trans(Eq::trans(eight, map_eq(λ (n: ℕ) => bv(n, 64), _, _, up))))
     }
@@ -312,21 +312,22 @@ namespace LastText {
 
     theorem not_below(
         x, y: Bits(64), s, p, q: ℕ,
-        xs: x.toNat() = s + p,
-        ys: y.toNat() = s + q,
+        xs: x.to_nat() = s + p,
+        ys: y.to_nat() = s + q,
         h: Bits::msb(((x.complement()) & y) | (((x.complement()) | y) & (x - y))).not() = true,
     ): q <= p {
-        have b: blt(x.toNat(), y.toNat()) = false := Eq::trans(Compare::below64(x, y), Compare::negated(_, _, h));
-        if low: x.toNat() < y.toNat() { impossible_tf(leb_true(_, _, low).symm.trans(b)) } else { by omega }
+        have b: blt(x.to_nat(), y.to_nat()) = false := Eq::trans(Compare::below64(x, y), Compare::negated(_, _, h));
+        if low: x.to_nat() < y.to_nat() { impossible_tf(leb_true(_, _, low).symm.trans(b)) } else { by omega }
     }
 
     theorem is_below(
         x, y: Bits(64), s, p, q: ℕ,
-        xs: x.toNat() = s + p,
-        ys: y.toNat() = s + q,
+        xs: x.to_nat() = s + p,
+        ys: y.to_nat() = s + q,
         h: Bits::msb(((x.complement()) & y) | (((x.complement()) | y) & (x - y))).not() = false,
     ): p <= q {
-        have b: x.toNat() < y.toNat() := le_of_leb(_, _, Eq::trans(Compare::below64(x, y), Compare::negated(_, _, h)));
+        have b: x.to_nat() < y.to_nat() :=
+            le_of_leb(_, _, Eq::trans(Compare::below64(x, y), Compare::negated(_, _, h)));
         by omega
     }
 
@@ -334,8 +335,8 @@ namespace LastText {
         { own: Rights }, { base: Linear },
         pr: Program(own, base, code),
         v: View, size, end: ℕ, n: Bits(64), f: Flags,
-        small: v.gpr.rsp.toNat() + size < pow(2, 64),
-        small': v.gpr.rsp.toNat() + end < pow(2, 64),
+        small: v.gpr.rsp.to_nat() + size < pow(2, 64),
+        small': v.gpr.rsp.to_nat() + end < pow(2, 64),
     ):
         Eventually(own, Larger(v, base, size, end, v.gpr.rsp + bv(end, 64), n), sight(v, base, 23, v.gpr.rsp + bv(end, 64), bv(0, 64), v.gpr.rsp + bv(size, 64), n, f))
     {
@@ -349,7 +350,7 @@ namespace LastText {
     theorem one_off(x, y: Bits(64)): (x + y) - y = x { by bv_decide }
 
     theorem one_fewer(k: ℕ): UnaryOp::apply(Act::low(Size::b64, bv(Succ(k), 64)), UnaryOp::dec) = bv(k, 64) {
-        have next: bv(k + 1, 64) = bv(k, 64) + bv(1, 64) := BitVec::ofNat_add(64, k, 1);
+        have next: bv(k + 1, 64) = bv(k, 64) + bv(1, 64) := BitVec::of_nat_add(64, k, 1);
         have same: Succ(k) = k + 1 := by omega;
         dec_is(bv(Succ(k), 64)).trans(map_eq(λ (x: Bits(64)) => x - bv(1, 64), _, _, map_eq(λ (n: ℕ) => bv(n, 64), _, _, same).trans(next)).trans(one_off(bv(k, 64), bv(1, 64))))
     }
@@ -375,9 +376,9 @@ namespace LastText {
     }
 
     theorem no_more(k: ℕ, few: Succ(k) < pow(2, 64), h: beq(fewer(k), bv(0, 64))): k = 0 {
-        have same: fewer(k).toNat() = Bits::toNat(bv(0, 64)) := same_sound(_, _, h);
+        have same: fewer(k).to_nat() = Bits::toNat(bv(0, 64)) := same_sound(_, _, h);
         have low: k < pow(2, 64) := by omega;
-        Eq::trans(BitVec::toNat_ofNat(64, k, low), map_eq(λ (x: Bits(64)) => x.toNat(), _, _, one_fewer(k).symm).trans(same))
+        Eq::trans(BitVec::to_nat_of_nat(64, k, low), map_eq(λ (x: Bits(64)) => x.to_nat(), _, _, one_fewer(k).symm).trans(same))
     }
 
     // One text less.
@@ -464,7 +465,7 @@ namespace LastText {
     }
 
     theorem list_ends(sp: Linear, n: ℕ): end_of_list(sp, bv(n, 64)) = sp + bv(8 * n + 8, 64) {
-        map_eq(λ (x: Bits(64)) => (sp + x) + bv(8, 64), _, _, Bits::times8(bv(n, 64)).trans(BitVec::ofNat_mul(64, 8, n).symm)).trans(Linear::plus_plus(sp, 8 * n, 8))
+        map_eq(λ (x: Bits(64)) => (sp + x) + bv(8, 64), _, _, Bits::times8(bv(n, 64)).trans(BitVec::of_nat_mul(64, 8, n).symm)).trans(Linear::plus_plus(sp, 8 * n, 8))
     }
 
     theorem not_inside(

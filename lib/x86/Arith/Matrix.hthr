@@ -99,7 +99,7 @@ namespace TileProduct {
 
 namespace Matrix {
     fn multipliable(old, left, right: Tile) → Bool {
-        old.usable() && left.usable() && right.usable() && beq(old.rowBytes, right.rowBytes) && beq(old.rowCount, left.rowCount) && beq(left.columns(), right.rowCount.toNat())
+        old.usable() && left.usable() && right.usable() && beq(old.rowBytes, right.rowBytes) && beq(old.rowCount, left.rowCount) && beq(left.columns(), right.rowCount.to_nat())
     }
 }
 
@@ -107,14 +107,14 @@ namespace RowConversion {
     fn apply(x: Bits(32), y: RowConversion) → Bits(32) {
         match y {
             tilemovrow => x,
-            tcvtrowd2ps => Ieee::ofInt(Ieee::single, Mxcsr::initial, x.toInt()).value,
+            tcvtrowd2ps => Ieee::ofInt(Ieee::single, Mxcsr::initial, x.to_int()).value,
             tcvtrowps2(format, half) => Lanes::setLanes(bv(0, 32), [(half.index(), Format16::ofSingle(x, format))]),
         }
     }
 
     // Zero outside the configured shape.
     fn row(conversion: RowConversion, t: Tile, i: ℕ) → Bits(512) {
-        let columns := if blt(i, t.rowCount.toNat()) { t.columns() } else { 0 };
+        let columns := if blt(i, t.rowCount.to_nat()) { t.columns() } else { 0 };
         Bits::ofList(512, List::map(List::range(columns), λ j => apply(t.element(i, j), conversion)))
     }
 }

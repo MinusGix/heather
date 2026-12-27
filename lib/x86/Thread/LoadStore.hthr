@@ -70,9 +70,9 @@ theorem each_map<A, B>(f: A → B, P: B → Sort, xs: List<A>, h: Each(λ x => P
 }
 
 namespace Linear {
-    theorem same(a, b: Linear, h: beq(a, b)): a = b { BitVec::toNat_inj(a, b, same_sound(_, _, h)) }
+    theorem same(a, b: Linear, h: beq(a, b)): a = b { BitVec::to_nat_inj(a, b, same_sound(_, _, h)) }
 
-    theorem same_self(a: Linear): beq(a, a) { self_nat(BitVec::toNat(a)) }
+    theorem same_self(a: Linear): beq(a, a) { self_nat(BitVec::to_nat(a)) }
 }
 
 namespace Stored {

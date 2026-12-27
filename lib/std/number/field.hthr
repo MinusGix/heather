@@ -4,13 +4,6 @@ export import std::algebra::field;
 
 fn Mod::Apart({ p: ℕ }, x, y: Mod(p)) → Sort { ¬(x = y) }
 
-inst fn Mod::apart_test({ p: ℕ }, { x, y: Mod(p) }) → Decide<Mod::Apart(x, y)> {
-    Decide::of(match (Mod::decide: Decide<x = y>).dec {
-        Inl(same) => Inr(λ apart => apart(same)),
-        Inr(other) => Inl(other),
-    })
-}
-
 theorem Prime::one_ne_zero({ p: ℕ }, h: Prime(p)): ¬((1: Mod(p)) = 0) {
     λ same => {
         have rest: 1 % p = 0 % p := Mod::of_nat_inj(same);

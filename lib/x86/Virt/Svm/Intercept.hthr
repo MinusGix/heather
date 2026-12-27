@@ -131,7 +131,7 @@ namespace SvmGuest {
     // SEV_STATUS is exempt. APM 2 15.34.10.
     fn interceptMsr(g: SvmGuest, write: ℕ) → Sem(Unit) {
         let index <- ReadWrite::readGpr(Size::b32, Gpr::rcx);
-        let exempt := beq(index.toNat(), AmdMsr::sevStatus) && (<- Sem::cpu).has(Feature::sev);
+        let exempt := beq(index.to_nat(), AmdMsr::sevStatus) && (<- Sem::cpu).has(Feature::sev);
         Sem::when(g.vmcb.intercepts(SvmExit::msr) && (! exempt), {
             <- Fault::requireCpl0;
             let place := Virt::msrPlace([0, 0xC0000000, 0xC0010000], index);

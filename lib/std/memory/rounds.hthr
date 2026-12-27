@@ -5,11 +5,11 @@ import std::core::loop;
 import std::core::range;
 import std::data::bitvec::loop;
 
-theorem round_number(i, n: u64, low: i < n): (i + 1).toNat() = Succ(i.toNat()) { by omega }
+theorem round_number(i, n: u64, low: i < n): (i + 1).to_nat() = Succ(i.to_nat()) { by omega }
 
-theorem round_low(i, n: u64, low: i < n): (i + 1).toNat() <= n.toNat() { by omega }
+theorem round_low(i, n: u64, low: i < n): (i + 1).to_nat() <= n.to_nat() { by omega }
 
-theorem round_first(n: u64): (0: u64).toNat() <= n.toNat() { by omega }
+theorem round_first(n: u64): (0: u64).to_nat() <= n.to_nat() { by omega }
 
 theorem round_last(i, n: ℕ, stop: ¬(i < n), low: i <= n): n = i { by omega }
 
@@ -18,13 +18,13 @@ theorem Loop::words_rule<S>(
     { n: u64 }, { body: (i: u64) → S → i < n → S }, l: Loop<u64 × S, S>,
     same: l = Loop::count_by(BitVec::op_count(n := 64), n, body),
     Holds: ℕ → S → Sort,
-    keeps: ∀ i: u64, ∀ s: S, ∀ low: i < n, Holds(i.toNat(), s) → Holds(Succ(i.toNat()), body(i, s, low)),
+    keeps: ∀ i: u64, ∀ s: S, ∀ low: i < n, Holds(i.to_nat(), s) → Holds(Succ(i.to_nat()), body(i, s, low)),
     s: S,
     start: Holds(0, s),
-): Holds(n.toNat(), l.run((0, s))) {
+): Holds(n.to_nat(), l.run((0, s))) {
     Loop::repeat_rule(l, same,
-        λ p => p.fst.toNat() <= n.toNat() ∧ Holds(p.fst.toNat(), p.snd),
-        Holds(n.toNat()),
+        λ p => p.fst.to_nat() <= n.to_nat() ∧ Holds(p.fst.to_nat(), p.snd),
+        Holds(n.to_nat()),
         λ p low inv => ⟨round_low(p.fst, n, low), eq_subst_l(λ (k: ℕ) => Holds(k, body(p.fst, p.snd, low)), round_number(p.fst, n, low), keeps(p.fst, p.snd, low, inv.right))⟩,
         λ p stop inv => eq_subst_l(λ (k: ℕ) => Holds(k, p.snd), round_last(_, _, stop, inv.left), inv.right),
         (0, s), ⟨round_first(n), start⟩)
@@ -72,21 +72,21 @@ theorem Loop::words_both<S, T>(
     m: Loop<u64 × T, T>,
     is_g: m = Loop::count_by(BitVec::op_count(n := 64), n, g),
     Both: ℕ → S → T → Sort,
-    round: ∀ i: u64, ∀ s: S, ∀ t: T, ∀ low: i < n, Both(i.toNat(), s, t) → Both(Succ(i.toNat()), f(i, s, low), g(i, t, low)),
+    round: ∀ i: u64, ∀ s: S, ∀ t: T, ∀ low: i < n, Both(i.to_nat(), s, t) → Both(Succ(i.to_nat()), f(i, s, low), g(i, t, low)),
     left: ℕ,
 ):
-    ∀ i: u64, ∀ s: S, ∀ t: T, i.toNat() + left = n.toNat() → Both(i.toNat(), s, t) → Both(n.toNat(), l.run((i, s)), m.run((i, t)))
+    ∀ i: u64, ∀ s: S, ∀ t: T, i.to_nat() + left = n.to_nat() → Both(i.to_nat(), s, t) → Both(n.to_nat(), l.run((i, s)), m.run((i, t)))
 {
     match left {
         0 => λ i s t last both => {
             have over: ¬(i < n) := λ no => by omega;
-            have all: i.toNat() = n.toNat() := by omega;
+            have all: i.to_nat() = n.to_nat() := by omega;
             rw(Loop::words_done(l, is_f, i, s, over), Loop::words_done(m, is_g, i, t, over), -all);
             both
         },
         left + 1 with (ih) => λ i s t more both => {
             have low: i < n := by omega;
-            have next: (i + 1).toNat() = Succ(i.toNat()) := by omega;
+            have next: (i + 1).to_nat() = Succ(i.to_nat()) := by omega;
             rw(Loop::words_next(l, is_f, i, s, low), Loop::words_next(m, is_g, i, t, low));
             ih(i + 1, _, _, by omega, eq_subst_l(λ (k: ℕ) => Both(k, f(i, s, low), g(i, t, low)), next.symm, round(i, s, t, low, both)))
         },

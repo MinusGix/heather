@@ -211,19 +211,19 @@ namespace Native {
 
     theorem one_more(
         { n: ℕ }, b: Bool, x: BitVec(n), r: ℕ,
-        h: Highest(x.toNat(), r),
-    ): Highest(BCons(n, b, x).toNat(), Succ(r)) {
+        h: Highest(x.to_nat(), r),
+    ): Highest(BCons(n, b, x).to_nat(), Succ(r)) {
         (doubled_low(_, _, _, _, h.fst, pow_two_succ_add(r)), doubled_high(_, _, _, _, of_bit_le_one(b), h.snd, pow_two_succ_add(Succ(r))))
     }
 
     theorem lowest_digit(
         { n: ℕ }, b: Bool, x: BitVec(n), r: ℕ,
-        empty: x.toNat() = 0,
+        empty: x.to_nat() = 0,
         h: of_bit(b) = Succ(r),
-    ): Highest(BCons(n, b, x).toNat(), r) {
+    ): Highest(BCons(n, b, x).to_nat(), r) {
         match b {
             true =>
-                eq_subst_l(λ (r: ℕ) => Highest((x.toNat() + x.toNat()) + 1, r), succ_inj(_, _, h), eq_subst_l(λ (k: ℕ) => Highest((k + k) + 1, 0), empty, (le_refl(1), le_refl(2)))),
+                eq_subst_l(λ (r: ℕ) => Highest((x.to_nat() + x.to_nat()) + 1, r), succ_inj(_, _, h), eq_subst_l(λ (k: ℕ) => Highest((k + k) + 1, 0), empty, (le_refl(1), le_refl(2)))),
             false => false_elim(succ_ne_zero(r, h)),
         }
     }
@@ -282,13 +282,13 @@ namespace Native {
     }
 
     // The library counts the same from the top.
-    theorem length_highest({ n: ℕ }, x: BitVec(n)): (r: ℕ) → x.bit_length() = Succ(r) → Highest(x.toNat(), r) {
+    theorem length_highest({ n: ℕ }, x: BitVec(n)): (r: ℕ) → x.bit_length() = Succ(r) → Highest(x.to_nat(), r) {
         match x {
             BNil => λ r no => false_elim(succ_ne_zero(r, no)),
             BCons(n, b, x) with (ih) => λ r h => match nat_cases(x.bit_length()) {
                 Inl(none) => {
-                    have empty: x.toNat() = 0 :=
-                        map_eq(λ (x: BitVec(n)) => x.toNat(), _, _, BitVec::eq_zero_of_bit_length(n, x, none)).trans(BitVec::toNat_zero(n));
+                    have empty: x.to_nat() = 0 :=
+                        map_eq(λ (x: BitVec(n)) => x.to_nat(), _, _, BitVec::eq_zero_of_bit_length(n, x, none)).trans(BitVec::to_nat_zero(n));
                     have at_: of_bit(b) = Succ(r) := Eq::trans(BitVec::bit_length_low(n, x, b, none), h);
                     lowest_digit(b, x, r, empty, at_)
                 },
@@ -296,16 +296,16 @@ namespace Native {
                     have r_is: r = Succ(more.witness) :=
                         succ_inj(_, _, Eq::trans(h, BitVec::bit_length_high(n, x, b, more.witness, more.proof)));
                     let below := ih(more.witness, more.proof);
-                    eq_subst_l(λ (r: ℕ) => Highest(BCons(n, b, x).toNat(), r), r_is, one_more(b, x, _, below))
+                    eq_subst_l(λ (r: ℕ) => Highest(BCons(n, b, x).to_nat(), r), r_is, one_more(b, x, _, below))
                 },
             },
         }
     }
 
-    theorem highest_one({ n: ℕ }, x: Bits(n), some: 1 <= x.toNat()): x.bit_length() = Succ(x.toNat().log2()) {
+    theorem highest_one({ n: ℕ }, x: Bits(n), some: 1 <= x.to_nat()): x.bit_length() = Succ(x.to_nat().log2()) {
         match nat_cases(x.bit_length()) {
             Inl(none) =>
-                false_elim(not_none(_, some, map_eq(λ (x: BitVec(n)) => x.toNat(), _, _, BitVec::eq_zero_of_bit_length(n, x, none)).trans(BitVec::toNat_zero(n)))),
+                false_elim(not_none(_, some, map_eq(λ (x: BitVec(n)) => x.to_nat(), _, _, BitVec::eq_zero_of_bit_length(n, x, none)).trans(BitVec::to_nat_zero(n)))),
             Inr(more) =>
                 more.proof.trans(map_eq(λ (r: ℕ) => Succ(r), _, _, highest_once(_, _, _, length_highest(x)(_, more.proof), log2_highest(_, some)))),
         }

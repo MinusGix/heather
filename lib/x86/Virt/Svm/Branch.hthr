@@ -54,7 +54,7 @@ namespace Virt {
     fn readBranch(k: ℕ) → Sem(Bits(64)) { Virt::orAny(List::drop((<- Sem::regs).virt.branches, k).head_opt()) }
 
     fn branchNumber(index: Bits(32)) → Option<ℕ> {
-        List::find_opt(λ x => beq(PlatformMsr::lastBranchAndInt.first + x, index.toNat()), List::range(4))
+        List::find_opt(λ x => beq(PlatformMsr::lastBranchAndInt.first + x, index.to_nat()), List::range(4))
     }
 
     // Recording exists, and no counter's interrupt can stop it.

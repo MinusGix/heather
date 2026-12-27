@@ -85,12 +85,12 @@ namespace Native {
     // A program may only ask for whole words that come right behind those that it has, and not for more
     // than there are addresses for.
     fn comes_next(s: Space, start, size: BitVec(64)) → Bool {
-        same(start.toNat(), Space::first.toNat() + 8 * s.words.len()) && (same(size.toNat(), 8 * div(size.toNat(), 8)) && leb(s.words.len() + div(size.toNat(), 8), Space::most))
+        same(start.to_nat(), Space::first.to_nat() + 8 * s.words.len()) && (same(size.to_nat(), 8 * div(size.to_nat(), 8)) && leb(s.words.len() + div(size.to_nat(), 8), Space::most))
     }
 
     // Whole pages, at least one, at a page boundary: what Linux asks of `mmap` with `MAP_FIXED_NOREPLACE`.
     fn page_aligned(start, size: BitVec(64)) → Bool {
-        same(mod(start.toNat(), 4096), 0) && (leb(1, size.toNat()) && same(mod(size.toNat(), 4096), 0))
+        same(mod(start.to_nat(), 4096), 0) && (leb(1, size.to_nat()) && same(mod(size.to_nat(), 4096), 0))
     }
 
     fn asks_pages(s: Space, start, size: BitVec(64)) → Bool {
@@ -101,7 +101,7 @@ namespace Native {
     fn after_answer(s: Space, start, size: BitVec(64), a: Linux::Reply, linux: Thing) → Space {
         Space::mk(
             match a.word.eq_bit(start) {
-                true => s.words ++ words_of(a.bytes, div(size.toNat(), 8)),
+                true => s.words ++ words_of(a.bytes, div(size.to_nat(), 8)),
                 false => s.words,
             },
             linux,
@@ -147,12 +147,12 @@ namespace Native {
         // What Linux is asked. It fills all of the buffer, if it wants to.
         fn request(k: LinuxCall) → Vals(k.params()) → Linux::Request {
             match k {
-                write(to) => λ v => Linux::Request::write(BitVec::ofNat(to.file()), v.snd.fst),
-                receive => λ v => Linux::Request::read(BitVec::ofNat(0), v.snd.fst.len()),
+                write(to) => λ v => Linux::Request::write(BitVec::of_nat(to.file()), v.snd.fst),
+                receive => λ v => Linux::Request::read(BitVec::of_nat(0), v.snd.fst.len()),
                 open => λ v => Linux::Request::open(Linux::name_in(v.snd.fst)),
-                fetch => λ v => Linux::Request::read(v.snd.fst, v.snd.snd.snd.fst.toNat()),
+                fetch => λ v => Linux::Request::read(v.snd.fst, v.snd.snd.snd.fst.to_nat()),
                 close => λ v => Linux::Request::close(v.snd.fst),
-                more => λ v => Linux::Request::memory(v.snd.fst, v.snd.snd.fst.toNat()),
+                more => λ v => Linux::Request::memory(v.snd.fst, v.snd.snd.fst.to_nat()),
             }
         }
 
@@ -166,14 +166,14 @@ namespace Native {
                 write(_) => λ _ => true,
                 receive => λ _ => true,
                 open => λ v => leb(4096, v.snd.fst.len()),
-                fetch => λ v => leb(3, v.snd.fst.toNat()),
-                close => λ v => leb(3, v.snd.fst.toNat()),
+                fetch => λ v => leb(3, v.snd.fst.to_nat()),
+                close => λ v => leb(3, v.snd.fst.to_nat()),
                 more => λ _ => true,
             }
         }
 
         // What Linux says about a wrong argument: EINVAL.
-        fn wrong → BitVec(64) { BitVec::neg(BitVec::ofNat(22)) }
+        fn wrong → BitVec(64) { BitVec::neg(BitVec::of_nat(22)) }
 
         // Then nobody is asked, and nothing changes.
         fn refused(k: LinuxCall) → Vals(k.params()) → Left(k.ways()) {
@@ -203,7 +203,7 @@ namespace Native {
                 },
                 fetch => λ v => {
                     let got := Thing::ask(v.fst, LinuxCall::fetch.request()(v));
-                    Inl((got.fst.word, (got.snd, (Linux::in_part(v.snd.snd.snd.snd.fst, v.snd.snd.fst.toNat(), v.snd.snd.snd.fst.toNat(), got.fst.bytes), ()))))
+                    Inl((got.fst.word, (got.snd, (Linux::in_part(v.snd.snd.snd.snd.fst, v.snd.snd.fst.to_nat(), v.snd.snd.snd.fst.to_nat(), got.fst.bytes), ()))))
                 },
                 close => λ v => {
                     let got := Thing::ask(v.fst, LinuxCall::close.request()(v));
@@ -229,7 +229,7 @@ namespace Native {
                 write(_) => λ _ => true,
                 receive => λ _ => true,
                 open => λ _ => true,
-                fetch => λ v => leb(v.snd.snd.fst.toNat() + v.snd.snd.snd.fst.toNat(), v.snd.snd.snd.snd.fst.len()),
+                fetch => λ v => leb(v.snd.snd.fst.to_nat() + v.snd.snd.snd.fst.to_nat(), v.snd.snd.snd.snd.fst.len()),
                 close => λ _ => true,
                 more => λ v => asks_pages(v.fst, v.snd.fst, v.snd.snd.fst),
             }

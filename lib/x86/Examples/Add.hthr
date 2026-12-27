@@ -47,7 +47,7 @@ fn rax(p: Prog<Unit × Regs>) → Option<Bits(64)> {
 // Reads and writes of all 64 bits go through a zero-extension to 64 bits.
 fn widened({ n: ℕ }, x: Bits(n)) → Bits(n) { BitVec::setWidth(n, x) }
 
-theorem widened_self({ n: ℕ }, x: Bits(n)): widened(x) = x { BitVec::ofNat_toNat(x) }
+theorem widened_self({ n: ℕ }, x: Bits(n)): widened(x) = x { BitVec::of_nat_to_nat(x) }
 
 theorem widened_sum({ n: ℕ }, a, b: Bits(n)): Some(widened(widened(a) + widened(b))) = Some(a + b) {
     by rw(widened_self(widened(a) + widened(b)), widened_self(a), widened_self(b))

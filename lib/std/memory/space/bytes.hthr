@@ -25,7 +25,7 @@ theorem little_bit(
     match k generalizing (bytes, q, low) {
         0 => by omega,
         k + 1 with (later) => match bytes {
-            [] => BitVec::bit_at_ofNat_zero(64, _).trans(BitVec::bit_at_ofNat_zero(8, b).symm),
+            [] => BitVec::bit_at_of_nat_zero(64, _).trans(BitVec::bit_at_of_nat_zero(8, b).symm),
             [first, ..rest] => {
                 have both := BitVec::bit_at_bor(64, first.resize(64), little(rest, k) << 8, 8 * q + b);
                 match q {

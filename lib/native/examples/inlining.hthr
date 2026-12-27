@@ -72,10 +72,10 @@ fn medium_twice(b, c, d: u8) → u64 { medium_width(b, c, d) + medium_width(c, d
 fn medium_twice::native → Native(medium_twice) { by read }
 
 // Two calls to a medium helper inside a loop: inlined (`loop_multi_budget`).
-fn medium_loop_twice(xs: List<u8>, n: u64, fits: n.toNat() <= xs.len()) → u64 {
+fn medium_loop_twice(xs: List<u8>, n: u64, fits: n.to_nat() <= xs.len()) → u64 {
     let mut i: u64 := 0;
     let mut s: u64 := 0;
-    while i < n decreasing (n - i).toNat() {
+    while i < n decreasing (n - i).to_nat() {
         let a := xs[i];
         s := s + medium_width(a, a, a) + medium_width(a, 0x80, 0x80);
         i := i + 1;
@@ -85,10 +85,10 @@ fn medium_loop_twice(xs: List<u8>, n: u64, fits: n.toNat() <= xs.len()) → u64 
 
 fn medium_loop_twice::native → Native(medium_loop_twice) { by read }
 
-fn inl_byte_at(xs: List<u8>, n, i: u64, fits: n.toNat() <= xs.len()) → u8 { if i < n { xs[i] } else { 0 } }
+fn inl_byte_at(xs: List<u8>, n, i: u64, fits: n.to_nat() <= xs.len()) → u8 { if i < n { xs[i] } else { 0 } }
 
 // Single call to `utf8_step_width` inside a hot loop: inlined (`loop_single_budget`).
-fn utf8_loop_caller(xs: List<u8>, n: u64, fits: n.toNat() <= xs.len()) → u64 {
+fn utf8_loop_caller(xs: List<u8>, n: u64, fits: n.to_nat() <= xs.len()) → u64 {
     let mut i: u64 := 0;
     let mut s: u64 := 0;
     while i < n {

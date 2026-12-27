@@ -137,7 +137,7 @@ namespace Native::Optimize {
     fn shape_of(o: Op, xs: List<Shape>) → Shape {
         match xs {
             [] => match o {
-                word(_, v) => Shape::constant(v.toNat()),
+                word(_, v) => Shape::constant(v.to_nat()),
                 _ => Shape::unknown,
             },
             [a, ..xs] => match xs {
@@ -319,7 +319,7 @@ namespace Native::Optimize {
     }
 
     fn product(vars: List<Ty>, w: Width, x: In<Ty>(vars, Ty::word(w)), scale: ℕ) → Terms(vars, two(w)) {
-        Terms::var (Ty::word(w), [Ty::word(w)], x, Terms::op(Op::word(w, BitVec::ofNat(scale)), [], Terms::none, Terms::none))
+        Terms::var (Ty::word(w), [Ty::word(w)], x, Terms::op(Op::word(w, BitVec::of_nat(scale)), [], Terms::none, Terms::none))
     }
 
     fn with_line(

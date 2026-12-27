@@ -149,7 +149,7 @@ namespace Native::Owning::InHeap {
     // The block of the old value `v` in the new code: the number of where it begins, and of its size. It is ours, or it was
     // lent to us, and then it is one of those that were there at the beginning.
     struct LentBlock(wide: Width, was: Contents, given: List<ℕ>, at_: u64, slots: List<Option<BitVec(bits(wide))>>) {
-        stays: 0 < slots.len() → (Places::has(given, at_.toNat()) = false) × LiesThere(wide, was, at_.toNat(), slots),
+        stays: 0 < slots.len() → (Places::has(given, at_.to_nat()) = false) × LiesThere(wide, was, at_.to_nat(), slots),
     }
 
     struct BlockHere(wide: Width, now: Now, t: Table<Value>, was: Contents, given: List<ℕ>, who: Names, bs: Contents, v, start, size: ℕ, slots: List<Option<BitVec(bits(wide))>>) {
@@ -205,7 +205,7 @@ namespace Native::Owning::InHeap {
         value: vals.get(v) = Some(Value::mk(block_ty(wide), slots)),
         some: 0 < slots.len(),
         begins: t.get(start) = Some(word_value(at_)),
-        is_: c = at_.toNat(),
+        is_: c = at_.to_nat(),
     }
 
     // The newest of each kind of thing is what the step takes for it.
@@ -274,12 +274,12 @@ namespace Native::Owning::InHeap {
     {
         match slots {
             [] => {
-                let none: n = BitVec::ofNat(0) :=
-                    BitVec::ofNat_toNat(n).symm.trans(cong_fn(λ (k: ℕ) => (BitVec::ofNat(k): u64), l.size.symm));
+                let none: n = BitVec::of_nat(0) :=
+                    BitVec::of_nat_to_nat(n).symm.trans(cong_fn(λ (k: ℕ) => (BitVec::of_nat(k): u64), l.size.symm));
                 ⟨[None, ..blocks], carry(λ (n: u64) => Kept(bs, [Value::mk(block_ty(wide), []), ..old], [word_value(at_), word_value(n), ..new], [None, ..blocks]), _, _, none.symm, Kept::no_places(wide, at_, old, new, blocks, rest))⟩
             },
             [_, .._] =>
-                ⟨[Some(at_.toNat()), ..blocks], Kept::block(wide, _, at_, n, old, new, blocks, l.size, some_more(_), l.there(some_more(_)), rest)⟩,
+                ⟨[Some(at_.to_nat()), ..blocks], Kept::block(wide, _, at_, n, old, new, blocks, l.size, some_more(_), l.there(some_more(_)), rest)⟩,
         }
     }
 

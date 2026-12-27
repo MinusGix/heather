@@ -34,7 +34,7 @@ namespace Native::Owning::InHeap {
         match k {
             none => λ no => impossible_tf(no.symm),
             same_value(_, _, _, _, _, _) with (ih) => ih,
-            block(_, _, at_, _, _, _, later_, _, _, lies, _) with (ih) => λ in_ => match in_cons(at_.toNat(), there_are(later_), c, in_) {
+            block(_, _, at_, _, _, _, later_, _, _, lies, _) with (ih) => λ in_ => match in_cons(at_.to_nat(), there_are(later_), c, in_) {
                 Inl(here) => some_there(cong_fn(bs, here).trans(lies.here)),
                 Inr(later) => ih(later),
             },
@@ -51,9 +51,9 @@ namespace Native::Owning::InHeap {
             none => λ _ _ no => impossible_tf(no.symm),
             same_value(z, old, _, blocks, plain, _) with (ih) =>
                 λ n c in_ => carry(There::<ℕ>, _, _, names_plain(z, old, blocks, n, c, plain).symm, ih(Succ(n), c, in_)),
-            block(_, slots, at_, _, old, _, blocks, _, _, _, _) with (ih) => λ n c in_ => match is_or_not(c, at_.toNat()) {
+            block(_, slots, at_, _, old, _, blocks, _, _, _, _) with (ih) => λ n c in_ => match is_or_not(c, at_.to_nat()) {
                 Inl(here) =>
-                    some_there(cong_fn(put_in(new_names(old)(blocks, Succ(n)), at_.toNat(), Some(n)), here).trans(put_here(_, _, _))),
+                    some_there(cong_fn(put_in(new_names(old)(blocks, Succ(n)), at_.to_nat(), Some(n)), here).trans(put_here(_, _, _))),
                 Inr(other) =>
                     carry(There::<ℕ>, _, _, put_else(_, _, _, c, other).symm, ih(Succ(n), c, has_cons_else(_, _, c, other).symm.trans(in_))),
             },

@@ -1459,8 +1459,8 @@ impl<'a> Printer<'a> {
     }
 
     /// Whether this is an operator at a type that its operands call something
-    /// else. With `x: Byte`, `BitVec::toNat(x + x)` adds in `BitVec(8)`, and
-    /// `(x + x).toNat()` would add in `Byte`.
+    /// else. With `x: Byte`, `BitVec::to_nat(x + x)` adds in `BitVec(8)`, and
+    /// `(x + x).to_nat()` would add in `Byte`.
     fn renamed(&mut self, t: E) -> bool {
         let (Global(id, _), args) = self.a.head_args(t) else { return false };
         if self.m.projection(id).is_none() { return false }
@@ -1544,7 +1544,7 @@ impl<'a> Printer<'a> {
         match self.a.head_of(ty) { Global(id, _) if self.m.names_type(id) => Some(id), _ => None }
     }
 
-    /// `i.toNat()`, where that is a method of the type of `i`.
+    /// `i.to_nat()`, where that is a method of the type of `i`.
     fn counted(&mut self, t: E) -> Option<String> {
         let x = self.position(t)?;
         let Global(id, _) = self.a.head_of(t) else { return None };
@@ -1737,7 +1737,7 @@ impl<'a> Printer<'a> {
     fn word(&mut self, t: E) -> Option<String> {
         let (Global(id, _), args) = self.a.head_args(t) else { return None };
         let [width, code] = args[..] else { return None };
-        if self.full || !self.is(id, "std::data::bitvec::core", "BitVec::ofNat") { return None }
+        if self.full || !self.is(id, "std::data::bitvec::core", "BitVec::of_nat") { return None }
         let n = self.a.words(self.a.get(code))?.to_vec();
         let fits = n.is_empty() || matches!(self.a.get(width), Lit(w) if (n.len() as u64 * 64 - u64::from(n.last()?.leading_zeros())) <= w);
         (fits && self.m.library(operators::HOME, "Operator::Literal").is_some()).then(|| k1_arena::nat::decimal(&n))
@@ -1932,7 +1932,7 @@ impl<'a> Printer<'a> {
                 if operands <= 1 && let Global(id, _) = self.a.head_of(term) && self.m.names_a_text(id) { found.push(Meaning { symbol: "show", params, operands: 1, term }); }
             }
         }
-        // `decimal(w.toNat())` is a word, and not the number that it stands for.
+        // `decimal(w.to_nat())` is a word, and not the number that it stands for.
         let size = |x: &Meaning, a: &Arena| { let (mut n, mut todo) = (0, vec![x.term]); while let Some(x) = todo.pop() { n += 1; todo.extend(a.get(x).children()); } n };
         found.sort_by_cached_key(|x| std::cmp::Reverse(size(x, self.a)));
         let found = Rc::new(found);
@@ -2010,7 +2010,7 @@ impl<'a> Printer<'a> {
         let (Global(id, _), args) = self.a.head_args(t) else { return None };
         let [width, code] = args[..] else { return None };
         match (self.a.get(width), self.a.get(code)) {
-            (Lit(8), Lit(c)) if c < 256 && self.name(id).is_some_and(|n| &*n == "BitVec::ofNat") => Some(c as u32),
+            (Lit(8), Lit(c)) if c < 256 && self.name(id).is_some_and(|n| &*n == "BitVec::of_nat") => Some(c as u32),
             _ => None,
         }
     }

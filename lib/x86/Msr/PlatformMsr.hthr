@@ -83,15 +83,15 @@ namespace PlatformMsr {
     // Bit 48 of the counters' global controls is for metrics.
     fn described(index: Bits(32)) → Sem(Option<MsrRule>) {
         let global: MsrRange := MsrRange(first = IntelMsr::perfGlobalCtrl, last = IntelMsr::perfGlobalStatusSet);
-        let metrics <- if global.contains(index.toNat()) { hasMetrics } else { Sem::pure(false) };
-        let rule := listed((<- Sem::cpu), (<- Sem::regs), index.toNat());
+        let metrics <- if global.contains(index.to_nat()) { hasMetrics } else { Sem::pure(false) };
+        let rule := listed((<- Sem::cpu), (<- Sem::regs), index.to_nat());
         Sem::pure(Option::map(rule, λ x => x.accepting(Bits::ofFlags(64, [(48, metrics)]))))
     }
 
     // A register that is not described reads as anything.
     fn read(index: Bits(32)) → Sem(Bits(64)) {
         let c <- Sem::cpu;
-        if c.describesVmx(index) { Sem::pure(c.vmx.capability(index.toNat())) } else { (<- described(index)).getD(MsrRule::inert).read((<- held(index))) }
+        if c.describesVmx(index) { Sem::pure(c.vmx.capability(index.to_nat())) } else { (<- described(index)).getD(MsrRule::inert).read((<- held(index))) }
     }
 
     fn forgetSaveArea → Sem(Unit) {
@@ -100,7 +100,7 @@ namespace PlatformMsr {
 
     // A page outside RAM may be refused as the save area.
     fn checkSaveArea(v: Bits(64)) → Sem(Unit) {
-        Fault::mayGpIf(bne(v, bv(0, 64)) && (! (<- Sem::ask(Req::virt(VirtReq::isRam(v.toNat()))))))
+        Fault::mayGpIf(bne(v, bv(0, 64)) && (! (<- Sem::ask(Req::virt(VirtReq::isRam(v.to_nat()))))))
     }
 
     // Writing a register that is not described may have any effect. Enabling enclaves and
@@ -109,11 +109,11 @@ namespace PlatformMsr {
         <- Fault::gpIf((<- Sem::cpu).describesVmx(index));
         match (<- described(index)) {
             Some(rule) => {
-                <- Fault::stuckIf(AmdMsr::pStateDef.contains(index.toNat()));
-                <- Sem::when(beq(index.toNat(), AmdMsr::vmHsavePa), checkSaveArea(v));
+                <- Fault::stuckIf(AmdMsr::pStateDef.contains(index.to_nat()));
+                <- Sem::when(beq(index.to_nat(), AmdMsr::vmHsavePa), checkSaveArea(v));
                 <- rule.write(index, (<- held(index)), v);
-                <- Fault::stuckUnless(bne(index.toNat(), IntelMsr::featureControl) || (! IntelMsr::enablesEnclaves(v)));
-                Sem::when(beq(index.toNat(), AmdMsr::vmHsavePa), forgetSaveArea)
+                <- Fault::stuckUnless(bne(index.to_nat(), IntelMsr::featureControl) || (! IntelMsr::enablesEnclaves(v)));
+                Sem::when(beq(index.to_nat(), AmdMsr::vmHsavePa), forgetSaveArea)
             },
             None => Sem::stuck(Unmodelled::system),
         }

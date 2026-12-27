@@ -18,16 +18,16 @@ namespace LetterTest {
 
     // From `lo` up to and with `hi`, after `mask`.
     fn between(mask, lo, hi: ℕ) → LetterTest {
-        if hi < lo + 255 { LetterTest { mask: BitVec::ofNat(mask), shift: BitVec::ofNat(0x80 + 0x100 - lo), limit: BitVec::ofNat(0x81 + (hi - lo)) } } else { LetterTest { mask: 0, shift: 0x80, limit: 0x81 } }
+        if hi < lo + 255 { LetterTest { mask: BitVec::of_nat(mask), shift: BitVec::of_nat(0x80 + 0x100 - lo), limit: BitVec::of_nat(0x81 + (hi - lo)) } } else { LetterTest { mask: 0, shift: 0x80, limit: 0x81 } }
     }
 
     // Does it hold for every byte that `f` holds for?
-    fn covers(t: LetterTest, f: ℕ → Bool) → Bool { (256).range().all(λ b => ! f(b) || t.holds(BitVec::ofNat(b))) }
+    fn covers(t: LetterTest, f: ℕ → Bool) → Bool { (256).range().all(λ b => ! f(b) || t.holds(BitVec::of_nat(b))) }
 
-    theorem covers_holds({ t: LetterTest }, { f: ℕ → Bool }, all: t.covers(f), x: u8, is: f(x.toNat())): t.holds(x) {
-        have here := (List::all_iff.mp(all))(x.toNat(), List::mem_range(256, x.toNat()).mpr(x.toNat_lt_pow));
+    theorem covers_holds({ t: LetterTest }, { f: ℕ → Bool }, all: t.covers(f), x: u8, is: f(x.to_nat())): t.holds(x) {
+        have here := (List::all_iff.mp(all))(x.to_nat(), List::mem_range(256, x.to_nat()).mpr(x.to_nat_lt_pow));
         rw(is) in here;
-        cong_fn(t.holds(), BitVec::ofNat_toNat(x)).symm.trans(here)
+        cong_fn(t.holds(), BitVec::of_nat_to_nat(x)).symm.trans(here)
     }
 }
 
@@ -40,25 +40,25 @@ struct Marks {
 
 namespace Marks {
     // The next place where both hold, or one of the last 64.
-    fn next(m: Marks, xs: List<u8>, n, from: u64, fits: n.toNat() <= xs.len()) → u64 {
+    fn next(m: Marks, xs: List<u8>, n, from: u64, fits: n.to_nat() <= xs.len()) → u64 {
         LetterPairs::next(xs, n, m.one.holds(), m.two.holds(), m.gap, from, fits)
     }
 
     fn Shows(m: Marks, xs: List<u8>, i: ℕ) → Type {
-        LetterPairs::Shows(xs, m.one.holds(), m.two.holds(), m.gap.toNat(), i)
+        LetterPairs::Shows(xs, m.one.holds(), m.two.holds(), m.gap.to_nat(), i)
     }
 
     theorem next_after(
-        m: Marks, xs: List<u8>, n, from: u64, fits: n.toNat() <= xs.len(),
-    ): from.toNat() <= m.next(xs, n, from, fits).toNat() {
+        m: Marks, xs: List<u8>, n, from: u64, fits: n.to_nat() <= xs.len(),
+    ): from.to_nat() <= m.next(xs, n, from, fits).to_nat() {
         LetterPairs::next_after(xs, n, _, _, _, from, fits)
     }
 
     theorem next_stays(
-        m: Marks, xs: List<u8>, n, from: u64, fits: n.toNat() <= xs.len(), k: ℕ,
-        on: from.toNat() <= k,
+        m: Marks, xs: List<u8>, n, from: u64, fits: n.to_nat() <= xs.len(), k: ℕ,
+        on: from.to_nat() <= k,
         shows: m.Shows(xs, k),
-    ): m.next(xs, n, from, fits).toNat() <= k {
+    ): m.next(xs, n, from, fits).to_nat() <= k {
         LetterPairs::next_stays(xs, n, _, _, _, from, fits, k, on, shows)
     }
 }

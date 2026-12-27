@@ -132,7 +132,7 @@ namespace Native {
             word(a) => a,
             narrow(a, _) => a,
             held(a) => a,
-            _ => Arg::imm(BitVec::ofNat(0)),
+            _ => Arg::imm(BitVec::of_nat(0)),
         }
     }
 
@@ -152,7 +152,7 @@ namespace Native {
         }
     }
 
-    fn zero_arg → Arg { Arg::imm(BitVec::ofNat(0)) }
+    fn zero_arg → Arg { Arg::imm(BitVec::of_nat(0)) }
 
     // The question whose answer is this bit.
     fn ask_of(d: Desc) → Ask {
@@ -276,9 +276,9 @@ namespace Native {
     // to a register, like one that isn't known.
     fn place_in(w: Width, p, i: Arg) → At {
         match i {
-            at_(_) => At::mk(p, Some((i, scale_of(w))), BitVec::ofNat(0)),
+            at_(_) => At::mk(p, Some((i, scale_of(w))), BitVec::of_nat(0)),
             imm(c) => match near(Act::scaled(c, scale_of(w))) {
-                None => At::mk(p, Some((i, scale_of(w))), BitVec::ofNat(0)),
+                None => At::mk(p, Some((i, scale_of(w))), BitVec::of_nat(0)),
                 Some(k) => At::mk(p, None, k),
             },
         }
@@ -367,10 +367,10 @@ namespace Native {
 
     fn scale_shift(w: Width) → Bits(8) {
         match w {
-            w8 => BitVec::ofNat(0),
-            w16 => BitVec::ofNat(1),
-            w32 => BitVec::ofNat(2),
-            w64 => BitVec::ofNat(3),
+            w8 => BitVec::of_nat(0),
+            w16 => BitVec::of_nat(1),
+            w32 => BitVec::of_nat(2),
+            w64 => BitVec::of_nat(3),
         }
     }
 
@@ -396,7 +396,7 @@ namespace Native {
     // its address, the place goes to a register.
     fn lanes_place(w: Width, p, i: Arg, count: ℕ) → At {
         let near := place_in(w, p, i);
-        way(Spread::reaches(near, count), near, At::mk(p, Some((i, scale_of(w))), BitVec::ofNat(0)))
+        way(Spread::reaches(near, count), near, At::mk(p, Some((i, scale_of(w))), BitVec::of_nat(0)))
     }
 
     // The buffer once something was stored in it.
@@ -584,7 +584,7 @@ namespace Native {
     }
 
     // The address that is in a word.
-    fn at_word(n: ℕ) → At { At::mk(Arg::at_(n), None, BitVec::ofNat(0)) }
+    fn at_word(n: ℕ) → At { At::mk(Arg::at_(n), None, BitVec::of_nat(0)) }
 
     fn load_from(ok: Bool, w: Width, r: At, n: ℕ) → Chosen { word_is(ok, n, WordOp::load(size_of(w), r)) }
 
@@ -652,7 +652,7 @@ namespace Native {
                 Chosen::mk(is_bit(at_(0)), b.code, Desc::narrow(b.arg, Width::w8), b.next, [])
             },
             bit_of_word(w) =>
-                Chosen::mk(two, [WordIns::def(n, WordOp::shift_by(ShiftOp::shr, size_of(w), x, y)), WordIns::def(n + 1, WordOp::alu(AluOp::and, Size::b64, Arg::at_(n), Arg::imm(BitVec::ofNat(1))))], Desc::held(Arg::at_(n + 1)), n + 1 + 1, []),
+                Chosen::mk(two, [WordIns::def(n, WordOp::shift_by(ShiftOp::shr, size_of(w), x, y)), WordIns::def(n + 1, WordOp::alu(AluOp::and, Size::b64, Arg::at_(n), Arg::imm(BitVec::of_nat(1))))], Desc::held(Arg::at_(n + 1)), n + 1 + 1, []),
             load(w) => {
                 let ok := and_then(is_buffer(at_(0)), is_word(at_(1)));
                 let r := place_in(w, buf_of(at_(0)).ptr, y);
@@ -1425,7 +1425,7 @@ namespace Native {
 
     // The word `n` has the address, and the size is known.
     fn constant_desc(c: Constant, now: Versions, n: ℕ) → Desc {
-        Desc::buffer(Buf::mk(Arg::at_(n), Arg::imm(BitVec::ofNat(c.size)), 0, version_of(now, 0)))
+        Desc::buffer(Buf::mk(Arg::at_(n), Arg::imm(BitVec::of_nat(c.size)), 0, version_of(now, 0)))
     }
 
     // The constant is `k` bytes after the first one. It is always there, because the program

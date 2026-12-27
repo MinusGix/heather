@@ -318,7 +318,7 @@ namespace Native::Wide {
         sse: Sse2(own),
         d, l: Xmm, which: ℕ,
     ): InsDoes(f, v, wide_code(Wide::wide_shuffle(d, l, which)), wide_after(Wide::wide_shuffle(d, l, which), s)) {
-        λ u => two_does(h, sse, u, d, l, Size::b32, λ _ _ _ x => ShuffleOp::apply(BitVec::ofNat(which), x, ShuffleOp::pshufd))
+        λ u => two_does(h, sse, u, d, l, Size::b32, λ _ _ _ x => ShuffleOp::apply(BitVec::of_nat(which), x, ShuffleOp::pshufd))
     }
 
     // Every operation on two values.
@@ -338,7 +338,7 @@ namespace Native::Wide {
                 λ u => two_does(h, sse, u, d, l, size.narrow(), two_fn(VecTwo::two_packed(sign, size))),
             two_distance => λ u => two_does(h, sse, u, d, l, Size::b64, two_fn(VecTwo::two_distance)),
             two_shifted(op, lane, count) =>
-                λ u => two_does(h, sse, u, d, d, lane.size(), λ _ _ _ x => Lanes::mapLanes(lane.bits(), λ a => ShiftOp::apply(a, count.toNat(), op), x)),
+                λ u => two_does(h, sse, u, d, d, lane.size(), λ _ _ _ x => Lanes::mapLanes(lane.bits(), λ a => ShiftOp::apply(a, count.to_nat(), op), x)),
         }
     }
 

@@ -29,7 +29,7 @@ namespace StandardInput {
     fn given(answer: Answer<u64>, page: Text) → Answer<Text> {
         match answer {
             Answer::did(n) =>
-                if n.toNat() <= page.len() { Answer::did(page.take(n.toNat())) } else { Answer::failed(Error::impossible) },
+                if n.to_nat() <= page.len() { Answer::did(page.take(n.to_nat())) } else { Answer::failed(Error::impossible) },
             Answer::interrupted => Answer::interrupted,
             Answer::failed(why) => Answer::failed(why),
         }

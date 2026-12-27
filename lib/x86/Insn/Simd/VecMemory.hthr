@@ -272,7 +272,7 @@ namespace VecMemory {
     // A misaligned masked operand of `n` bits may fault if some lane is accessed.
     fn checkMaskedAlignment(n: ℕ, lane: Size, a: Address, kind: AccessKind, lanes: List<ℕ>) → Sem(Unit) {
         let checked := ble(n, 64) || (<- Sem::quirk(Quirk::maskedOperandAlignment));
-        let start := (<- ReadWrite::linearStart(a)).toNat();
+        let start := (<- ReadWrite::linearStart(a)).to_nat();
         Sem::when(checked && Access::checksAlignment((<- Sem::regs)) && bne(start % (n / 8), 0) && (! lanes.isEmpty()), {
             <- checkLaneRange(lane, a, kind, lanes);
             <- Sem::whenShown(Choice::firstLaneBeforeAlignment, ReadWrite::linearPart(a, lanes.headD(0) * lane.bytes(), lane.bytes(), kind).void());
@@ -291,7 +291,7 @@ namespace VecMemory {
     fn triedUnder(n: ℕ, a: Address, z: Atomicity) → Sem(Choice) {
         match z {
             alignedMove => {
-                let aligned := beq((<- ReadWrite::linearStart(a)).toNat() % (n / 8), 0);
+                let aligned := beq((<- ReadWrite::linearStart(a)).to_nat() % (n / 8), 0);
                 Sem::pure(if aligned { Choice::maskedTriedWhole } else { Choice::unselectedLaneTranslated })
             },
             _ => Sem::pure(Choice::maskedTriedWhole),

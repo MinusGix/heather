@@ -25,7 +25,7 @@ fn main(args: List<Text>, input: &mut Input<File<StandardInput>>, memory: &mut G
     let mut n: u64 := 0;
     let mut enough := true;
     for a in args {
-        if enough { enough := all.push(&mut memory, BitVec::ofNat(a.len())); }
+        if enough { enough := all.push(&mut memory, BitVec::of_nat(a.len())); }
     }
     keep_all(&mut all, &mut n, &mut memory, &mut enough, &mut input)?;
     if enough {

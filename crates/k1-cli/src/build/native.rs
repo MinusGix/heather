@@ -48,7 +48,7 @@ pub(crate) enum Argument { Bit(bool), Word(u64), Buffer(Vec<u64>) }
 
 impl Argument {
     fn written(&self) -> String {
-        let word = |n: &u64| format!("BitVec::ofNat({n})");
+        let word = |n: &u64| format!("BitVec::of_nat({n})");
         match self {
             Self::Bit(bit) => bit.to_string(),
             Self::Word(n) => word(n),

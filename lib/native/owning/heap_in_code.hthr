@@ -99,21 +99,21 @@ theorem one_changed(
 }
 
 // How many words are asked for.
-theorem sum_fits(a, b: u64, over: ¬(a + b < a)): (a + b).toNat() = a.toNat() + b.toNat() { by omega }
+theorem sum_fits(a, b: u64, over: ¬(a + b < a)): (a + b).to_nat() = a.to_nat() + b.to_nat() { by omega }
 
-theorem below_words(n: u64): n.toNat() < pow(2, 64) { by omega }
+theorem below_words(n: u64): n.to_nat() < pow(2, 64) { by omega }
 
-theorem sum_over(a, b: u64, over: a + b < a): pow(2, 64) <= a.toNat() + b.toNat() { by omega }
+theorem sum_over(a, b: u64, over: a + b < a): pow(2, 64) <= a.to_nat() + b.to_nat() { by omega }
 
-theorem is_zero(n: u64, none: n.toNat() = 0): n = 0 { BitVec::toNat_inj(_, _, none) }
+theorem is_zero(n: u64, none: n.to_nat() = 0): n = 0 { BitVec::to_nat_inj(_, _, none) }
 
-theorem sum_none(a, b: u64, none: a.toNat() + b.toNat() = 0): a = 0 ∧ b = 0 {
+theorem sum_none(a, b: u64, none: a.to_nat() + b.to_nat() = 0): a = 0 ∧ b = 0 {
     ⟨is_zero(a, by omega), is_zero(b, by omega)⟩
 }
 
-theorem not_zero(n: u64, { size: ℕ }, is: size = n.toNat(), some: 0 < size): ¬(n = 0) {
+theorem not_zero(n: u64, { size: ℕ }, is: size = n.to_nat(), some: 0 < size): ¬(n = 0) {
     λ e => {
-        have zero: n.toNat() = 0 := cong(λ (x: u64) => x.toNat(), _, _, e);
+        have zero: n.to_nat() = 0 := cong(λ (x: u64) => x.to_nat(), _, _, e);
         by omega
     }
 }
@@ -163,12 +163,12 @@ theorem take_answered<M: Remembers>(
     moving: M → List<Native::Value>, steady_types: Native::Owning::InHeap::types(steady) = C.steady,
     moving_types: ∀ m: M, Native::Owning::InHeap::types(moving(m)) = C.moving, Fits: M → Sort, w: Native::Width, m: M,
     bs: Native::Owning::InHeap::Contents, h: HasBlocks(s, m, bs), a, b, n: u64,
-    enough: n.toNat() = Native::Owning::InHeap::words_for(w, Native::Owning::InHeap::both_(a, b)),
+    enough: n.to_nat() = Native::Owning::InHeap::words_for(w, Native::Owning::InHeap::both_(a, b)),
     few: Native::Owning::InHeap::both_(a, b) < pow(2, 64),
     r: Option<u64>, after: M,
     fits: Fits(after),
     does_: Native::Owning::InHeap::HeapDoes(D, steady, moving, Native::Owning::InHeap::take_routine(C, w), m, [Native::Owning::InHeap::word_value(a), Native::Owning::InHeap::word_value(b)], [Native::Owning::InHeap::bit_value(was_there(r)), Native::Owning::InHeap::word_value(place_or_none(r))], after),
-    says: Takes(M.Now(s), M.Short(s), h.log, h.cs, n.toNat(), r, after),
+    says: Takes(M.Now(s), M.Short(s), h.log, h.cs, n.to_nat(), r, after),
 ):
     Native::Owning::InHeap::Took::<M>(C, D, the_heap(s, C, steady, moving, steady_types, moving_types, Fits), w, m, bs, a, b)
         ∨ NoWords(D, the_heap(s, C, steady, moving, steady_types, moving_types, Fits), w, s, m, bs, a, b)
@@ -179,15 +179,15 @@ theorem take_answered<M: Remembers>(
         Some(at_) => {
             have ⟨many, packed⟩ :=
                 Native::Owning::InHeap::packed_new(w, says.found, Native::Owning::InHeap::both_(a, b), says.long.trans(enough));
-            Inl(Native::Owning::InHeap::Took::mk(at_, after, Native::Owning::InHeap::unpacked(w, says.found, Native::Owning::InHeap::both_(a, b)), many, few, HoldsItems::none(h.same_(at_.toNat()), says.free), ⟨fits, HasBlocks::changed(h.same_, _, HoldsItems::packed(w, _, _, packed), says.now)⟩, does_))
+            Inl(Native::Owning::InHeap::Took::mk(at_, after, Native::Owning::InHeap::unpacked(w, says.found, Native::Owning::InHeap::both_(a, b)), many, few, HoldsItems::none(h.same_(at_.to_nat()), says.free), ⟨fits, HasBlocks::changed(h.same_, _, HoldsItems::packed(w, _, _, packed), says.now)⟩, does_))
         },
     }
 }
 
 theorem never_less(n: u64): ¬(n < n) { by omega }
 
-theorem is_none(n: u64, zero: n = 0, some: 0 < n.toNat()): Empty {
-    have none: n.toNat() = 0 := cong(λ (x: u64) => x.toNat(), _, _, zero);
+theorem is_none(n: u64, zero: n = 0, some: 0 < n.to_nat()): Empty {
+    have none: n.to_nat() = 0 := cong(λ (x: u64) => x.to_nat(), _, _, zero);
     by omega
 }
 
@@ -197,11 +197,11 @@ theorem asked_words<M: Memory>(
     over: ¬(a + b < a),
     some: 0 < Native::Owning::InHeap::both_(a, b),
 ):
-    Native::Owning::InHeap::words_in(w, a + b).toNat() = Native::Owning::InHeap::words_for(w, Native::Owning::InHeap::both_(a, b))
+    Native::Owning::InHeap::words_in(w, a + b).to_nat() = Native::Owning::InHeap::words_for(w, Native::Owning::InHeap::both_(a, b))
         ∧ items_take(w, m, a, b) = M.take(m, Native::Owning::InHeap::words_in(w, a + b))
 {
     let n := Native::Owning::InHeap::words_in(w, a + b);
-    have enough: n.toNat() = Native::Owning::InHeap::words_for(w, Native::Owning::InHeap::both_(a, b)) :=
+    have enough: n.to_nat() = Native::Owning::InHeap::words_for(w, Native::Owning::InHeap::both_(a, b)) :=
         Native::Owning::InHeap::words_in_is(w, a + b).trans(cong(λ (n: ℕ) => Native::Owning::InHeap::words_for(w, n), _, _, sum_fits(a, b, over)));
     have one: 0 < Native::Owning::InHeap::words_for(w, Native::Owning::InHeap::both_(a, b)) :=
         Native::Owning::InHeap::some_words(w, Native::Owning::InHeap::both_(a, b), some);
@@ -282,16 +282,16 @@ theorem code_gives<M: Remembers>(
     m: M, bs: Native::Owning::InHeap::Contents,
     holds: the_heap(s, C, steady, moving, steady_types, moving_types, Fits).Holds(m, bs),
     at_, n: u64, old: List<BitVec(Native::bits(w))>,
-    here: bs(at_.toNat()) = Some(Native::Owning::InHeap::Items::mk(w, old)),
-    long: old.len() = n.toNat(),
+    here: bs(at_.to_nat()) = Some(Native::Owning::InHeap::Items::mk(w, old)),
+    long: old.len() = n.to_nat(),
     some: 0 < old.len(),
 ):
-    ∃ after: M, the_heap(s, C, steady, moving, steady_types, moving_types, Fits).Holds(after, Native::Owning::InHeap::with_block(bs, at_.toNat(), None)) × Native::Owning::InHeap::HeapDoes(D, steady, moving, Native::Owning::InHeap::give_routine(C, w), m, [Native::Owning::InHeap::word_value(at_), Native::Owning::InHeap::word_value(n)], [], after)
+    ∃ after: M, the_heap(s, C, steady, moving, steady_types, moving_types, Fits).Holds(after, Native::Owning::InHeap::with_block(bs, at_.to_nat(), None)) × Native::Owning::InHeap::HeapDoes(D, steady, moving, Native::Owning::InHeap::give_routine(C, w), m, [Native::Owning::InHeap::word_value(at_), Native::Owning::InHeap::word_value(n)], [], after)
 {
     have ⟨fits, does_⟩ := code.give_(m, at_, n, holds.left);
     have ⟨ws, had, packed⟩ := holds.right.had(w, old, here);
     let k := Native::Owning::InHeap::words_in(w, n);
-    have many: ws.len() = k.toNat() :=
+    have many: ws.len() = k.to_nat() :=
         packed.long.trans(cong(λ (n: ℕ) => Native::Owning::InHeap::words_for(w, n), _, _, long).trans(Native::Owning::InHeap::words_in_is(w, n).symm));
     have is: items_give(w, m, at_, n) = M.give(m, at_, k) := {
         rw(items_give, block_give);
@@ -310,7 +310,7 @@ theorem code_gives_none<M: Remembers>(
     m: M, bs: Native::Owning::InHeap::Contents,
     holds: the_heap(s, C, steady, moving, steady_types, moving_types, Fits).Holds(m, bs),
     at_, n: u64,
-    none: n.toNat() = 0,
+    none: n.to_nat() = 0,
 ):
     ∃ after: M, the_heap(s, C, steady, moving, steady_types, moving_types, Fits).Holds(after, bs) × Native::Owning::InHeap::HeapDoes(D, steady, moving, Native::Owning::InHeap::give_routine(C, w), m, [Native::Owning::InHeap::word_value(at_), Native::Owning::InHeap::word_value(n)], [], after)
 {
@@ -329,8 +329,8 @@ theorem code_reads<M: Remembers>(
     m: M, bs: Native::Owning::InHeap::Contents,
     holds: the_heap(s, C, steady, moving, steady_types, moving_types, Fits).Holds(m, bs),
     at_, i: u64, old: List<BitVec(Native::bits(w))>, x: BitVec(Native::bits(w)),
-    here: bs(at_.toNat()) = Some(Native::Owning::InHeap::Items::mk(w, old)),
-    there: old.get(i.toNat()) = Some(x),
+    here: bs(at_.to_nat()) = Some(Native::Owning::InHeap::Items::mk(w, old)),
+    there: old.get(i.to_nat()) = Some(x),
 ):
     Native::Owning::InHeap::DoesSo(D, Native::Owning::InHeap::read_routine(C, w), steady ++ moving(m) ++ [Native::Owning::InHeap::word_value(at_), Native::Owning::InHeap::word_value(i)], 0, [Native::Owning::InHeap::item_value(w, x)])
 {
@@ -354,23 +354,23 @@ theorem code_writes<M: Remembers>(
     m: M, bs: Native::Owning::InHeap::Contents,
     holds: the_heap(s, C, steady, moving, steady_types, moving_types, Fits).Holds(m, bs),
     at_, i: u64, x: BitVec(Native::bits(w)), old: List<BitVec(Native::bits(w))>,
-    here: bs(at_.toNat()) = Some(Native::Owning::InHeap::Items::mk(w, old)),
-    low: i.toNat() < old.len(),
+    here: bs(at_.to_nat()) = Some(Native::Owning::InHeap::Items::mk(w, old)),
+    low: i.to_nat() < old.len(),
 ):
-    ∃ after: M, the_heap(s, C, steady, moving, steady_types, moving_types, Fits).Holds(after, Native::Owning::InHeap::with_block(bs, at_.toNat(), Some(Native::Owning::InHeap::Items::mk(w, old.replace(i.toNat(), x))))) × Native::Owning::InHeap::HeapDoes(D, steady, moving, Native::Owning::InHeap::write_routine(C, w), m, [Native::Owning::InHeap::word_value(at_), Native::Owning::InHeap::word_value(i), Native::Owning::InHeap::item_value(w, x)], [], after)
+    ∃ after: M, the_heap(s, C, steady, moving, steady_types, moving_types, Fits).Holds(after, Native::Owning::InHeap::with_block(bs, at_.to_nat(), Some(Native::Owning::InHeap::Items::mk(w, old.replace(i.to_nat(), x))))) × Native::Owning::InHeap::HeapDoes(D, steady, moving, Native::Owning::InHeap::write_routine(C, w), m, [Native::Owning::InHeap::word_value(at_), Native::Owning::InHeap::word_value(i), Native::Owning::InHeap::item_value(w, x)], [], after)
 {
     have ⟨fits, does_⟩ := code.write_(m, at_, i, x, holds.left);
     have ⟨ws, had, packed⟩ := holds.right.had(w, old, here);
     have ⟨word_at, number⟩ := Native::Owning::InHeap::where_item(w, i);
     let at2 := i >> Native::Owning::InHeap::word_shift(w);
     let word := M.word(m, at_, at2);
-    have low2: at2.toNat() < ws.len() :=
-        eq_subst_r(λ (k: ℕ) => k < ws.len(), word_at, eq_subst_r(λ (n: ℕ) => i.toNat() / Native::Owning::InHeap::per(w) < n, packed.long, Native::Owning::InHeap::word_there(w, i.toNat(), old.len(), low)));
-    have is: ws.get(at2.toNat()) = Some(word) :=
+    have low2: at2.to_nat() < ws.len() :=
+        eq_subst_r(λ (k: ℕ) => k < ws.len(), word_at, eq_subst_r(λ (n: ℕ) => i.to_nat() / Native::Owning::InHeap::per(w) < n, packed.long, Native::Owning::InHeap::word_there(w, i.to_nat(), old.len(), low)));
+    have is: ws.get(at2.to_nat()) = Some(word) :=
         M.read(s, holds.right.log, m, holds.right.cs, holds.right.now, at_, at2, ws, had, low2);
     have new :=
-        Native::Owning::InHeap::packed_write(w, ws, old, packed, i.toNat(), x, word, cong(λ (k: ℕ) => ws.get(k), _, _, word_at.symm).trans(is), low);
-    have new2: Native::Owning::InHeap::Packed(w, ws.replace(at2.toNat(), Native::Owning::InHeap::with_item(w, word, i & Native::Owning::InHeap::last_in(w), x)), old.replace(i.toNat(), x)) := {
+        Native::Owning::InHeap::packed_write(w, ws, old, packed, i.to_nat(), x, word, cong(λ (k: ℕ) => ws.get(k), _, _, word_at.symm).trans(is), low);
+    have new2: Native::Owning::InHeap::Packed(w, ws.replace(at2.to_nat(), Native::Owning::InHeap::with_item(w, word, i & Native::Owning::InHeap::last_in(w), x)), old.replace(i.to_nat(), x)) := {
         rw(word_at, number);
         new
     };
@@ -391,7 +391,7 @@ theorem code_takes_some<M: Remembers>(
     is: items_take(w, m, a, b).fst = Some(at_),
 ):
     Native::Owning::InHeap::HeapDoes(D, steady, moving, Native::Owning::InHeap::take_routine(C, w), m, [Native::Owning::InHeap::word_value(a), Native::Owning::InHeap::word_value(b)], [Native::Owning::InHeap::bit_value(true), Native::Owning::InHeap::word_value(at_)], items_take(w, m, a, b).snd)
-        ∧ ∃ xs: List<BitVec(Native::bits(w))>, xs.len() = Native::Owning::InHeap::both_(a, b) ∧ HasBlocks(s, items_take(w, m, a, b).snd, Native::Owning::InHeap::with_block(bs, at_.toNat(), Some(Native::Owning::InHeap::Items::mk(w, xs))))
+        ∧ ∃ xs: List<BitVec(Native::bits(w))>, xs.len() = Native::Owning::InHeap::both_(a, b) ∧ HasBlocks(s, items_take(w, m, a, b).snd, Native::Owning::InHeap::with_block(bs, at_.to_nat(), Some(Native::Owning::InHeap::Items::mk(w, xs))))
 {
     have ⟨_, does_⟩ := code.take_(m, a, b, holds.left);
     rw(is) in does_;
@@ -489,7 +489,7 @@ theorem code_takes_words<M: Remembers>(
     is: block_take(m, a, b).fst = Some(at_),
 ):
     Native::Owning::InHeap::HeapDoes(D, steady, moving, Native::Owning::InHeap::take_routine(C, Native::w64), m, [Native::Owning::InHeap::word_value(a), Native::Owning::InHeap::word_value(b)], [Native::Owning::InHeap::bit_value(true), Native::Owning::InHeap::word_value(at_)], block_take(m, a, b).snd)
-        ∧ ∃ xs: List<u64>, xs.len() = Native::Owning::InHeap::both_(a, b) ∧ HasBlocks(s, block_take(m, a, b).snd, Native::Owning::InHeap::with_block(bs, at_.toNat(), Some(Native::Owning::InHeap::Items::mk(Native::w64, xs))))
+        ∧ ∃ xs: List<u64>, xs.len() = Native::Owning::InHeap::both_(a, b) ∧ HasBlocks(s, block_take(m, a, b).snd, Native::Owning::InHeap::with_block(bs, at_.to_nat(), Some(Native::Owning::InHeap::Items::mk(Native::w64, xs))))
 {
     have is2: items_take(Native::w64, m, a, b).fst = Some(at_) :=
         cong(λ (r: Option<u64> × M) => r.fst, _, _, whole_take(m, a, b)).trans(is);

@@ -61,30 +61,30 @@ theorem or_null_fits: Fits(plain<Option<Handle>>, from_put(from_null), λ _ => 0
 // # A number in a word
 
 // Every word means a number. So `good` says nothing, and the condition is on the operations.
-fn in_word → KeptAs(ℕ, u64) { KeptAs { means: λ x => x.toNat(), good: λ _ => 0 = 0 } }
+fn in_word → KeptAs(ℕ, u64) { KeptAs { means: λ x => x.to_nat(), good: λ _ => 0 = 0 } }
 
 fn two_words → KeptAs(ℕ × ℕ, u64 × u64) { both(in_word, in_word) }
 
 // `lo + hi` may have no word at all. That is the one that needs a reason.
 theorem add_fits: Fits(two_words, in_word, λ p => p.fst + p.snd < 2 ^ 64, λ p => p.fst + p.snd, λ p => p.fst + p.snd) {
     λ r _ small => {
-        have few: r.fst.toNat() + r.snd.toNat() < 2 ^ 64 := small;
-        have same: (r.fst + r.snd).toNat() = r.fst.toNat() + r.snd.toNat() := by omega;
+        have few: r.fst.to_nat() + r.snd.to_nat() < 2 ^ 64 := small;
+        have same: (r.fst + r.snd).to_nat() = r.fst.to_nat() + r.snd.to_nat() := by omega;
         ⟨Refl(), same⟩
     }
 }
 
 theorem sub_fits: Fits(two_words, in_word, λ p => p.snd <= p.fst, λ p => p.fst - p.snd, λ p => p.fst - p.snd) {
     λ r _ less => {
-        have low: r.snd.toNat() <= r.fst.toNat() := less;
-        have same: (r.fst - r.snd).toNat() = r.fst.toNat() - r.snd.toNat() := by omega;
+        have low: r.snd.to_nat() <= r.fst.to_nat() := less;
+        have same: (r.fst - r.snd).to_nat() = r.fst.to_nat() - r.snd.to_nat() := by omega;
         ⟨Refl(), same⟩
     }
 }
 
 theorem half_fits: Fits(in_word, in_word, λ _ => 0 = 0, λ n => n / 2, λ x => x / 2) {
     λ r _ _ => {
-        have same: (r / 2).toNat() = r.toNat() / 2 := by omega;
+        have same: (r / 2).to_nat() = r.to_nat() / 2 := by omega;
         ⟨Refl(), same⟩
     }
 }
@@ -94,8 +94,8 @@ theorem middle_fits:
     Fits(two_words, in_word, λ p => p.fst <= p.snd, λ p => (p.fst + p.snd) / 2, λ p => p.fst + (p.snd - p.fst) / 2)
 {
     λ r _ order => {
-        have up: r.fst.toNat() <= r.snd.toNat() := order;
-        have same: (r.fst + (r.snd - r.fst) / 2).toNat() = (r.fst.toNat() + r.snd.toNat()) / 2 := by omega;
+        have up: r.fst.to_nat() <= r.snd.to_nat() := order;
+        have same: (r.fst + (r.snd - r.fst) / 2).to_nat() = (r.fst.to_nat() + r.snd.to_nat()) / 2 := by omega;
         ⟨Refl(), same⟩
     }
 }
@@ -170,7 +170,7 @@ fn lower_bound(xs: List<u32>, c: u32) → ℕ {
 }
 
 // The same with a word for each number.
-fn lower_bound_in_words(xs: List<u32>, c: u32, n: u64, long: n.toNat() = xs.len()) → u64 {
+fn lower_bound_in_words(xs: List<u32>, c: u32, n: u64, long: n.to_nat() = xs.len()) → u64 {
     let mut lo := 0;
     let mut hi := n;
     while lo < hi && hi <= n {
@@ -186,7 +186,7 @@ fn lower_bound_in_words(xs: List<u32>, c: u32, n: u64, long: n.toNat() = xs.len(
 
 // The two variables of the loop.
 fn lo_and_hi → KeptAs((lo: ℕ, hi: ℕ), (lo: u64, hi: u64)) {
-    KeptAs { means: λ s => (s.fst.toNat(), s.snd.toNat()), good: λ _ => 0 = 0 }
+    KeptAs { means: λ s => (s.fst.to_nat(), s.snd.to_nat()), good: λ _ => 0 = 0 }
 }
 
 // Where the reasons for a round come from: `lo < hi` is the loop's own test, and `hi <= xs.len()` is what it keeps. No word is
@@ -195,12 +195,12 @@ theorem search_round(
     c, a, b: u32,
     same: b = a,
     n: ℕ, lo, hi, m: u64,
-    middle: m.toNat() = (lo.toNat() + hi.toNat()) / 2,
-    more: lo.toNat() < hi.toNat(),
-    kept: hi.toNat() <= n,
+    middle: m.to_nat() = (lo.to_nat() + hi.to_nat()) / 2,
+    more: lo.to_nat() < hi.to_nat(),
+    kept: hi.to_nat() <= n,
 ): {
-    let m' := (lo.toNat() + hi.toNat()) / 2;
-    let next': (lo: ℕ, hi: ℕ) := if a < c { (m' + 1, hi.toNat()) } else { (lo.toNat(), m') };
+    let m' := (lo.to_nat() + hi.to_nat()) / 2;
+    let next': (lo: ℕ, hi: ℕ) := if a < c { (m' + 1, hi.to_nat()) } else { (lo.to_nat(), m') };
     let next: (lo: ℕ, hi: ℕ) := (next'.fst, next'.snd);
     let raw': (lo: u64, hi: u64) := if b < c { (m + 1, hi) } else { (lo, m) };
     let raw: (lo: u64, hi: u64) := (raw'.fst, raw'.snd);
@@ -208,11 +208,11 @@ theorem search_round(
 } {
     rw(same);
     if less: a < c {
-        have up: (m + 1).toNat() = (lo.toNat() + hi.toNat()) / 2 + 1 := by omega;
-        ⟨kept, Refl(), cong(λ k => (k, hi.toNat()), _, _, up)⟩
+        have up: (m + 1).to_nat() = (lo.to_nat() + hi.to_nat()) / 2 + 1 := by omega;
+        ⟨kept, Refl(), cong(λ k => (k, hi.to_nat()), _, _, up)⟩
     } else {
-        have low: (lo.toNat() + hi.toNat()) / 2 <= n := by omega;
-        ⟨low, Refl(), cong(λ k => (lo.toNat(), k), _, _, middle)⟩
+        have low: (lo.to_nat() + hi.to_nat()) / 2 <= n := by omega;
+        ⟨low, Refl(), cong(λ k => (lo.to_nat(), k), _, _, middle)⟩
     }
 }
 
@@ -221,8 +221,8 @@ theorem same_item<A>(xs: List<A>, i, k: ℕ, h: i < xs.len(), g: k < xs.len(), e
 }
 
 // **Both find the same place,** for every list in memory.
-theorem same_search(xs: List<u32>, c: u32, n: u64, long: n.toNat() = xs.len()):
-    lower_bound_in_words(xs, c, n, long).toNat() = lower_bound(xs, c)
+theorem same_search(xs: List<u32>, c: u32, n: u64, long: n.to_nat() = xs.len()):
+    lower_bound_in_words(xs, c, n, long).to_nat() = lower_bound(xs, c)
 {
     let ⟨_, same⟩ := loop_fits(
         lo_and_hi,
@@ -234,28 +234,28 @@ theorem same_search(xs: List<u32>, c: u32, n: u64, long: n.toNat() = xs.len()):
         Refl(),
         λ r _ kept h => {
             let ⟨more, low⟩ := h;
-            have first: r.fst.toNat() < r.snd.toNat() := more;
+            have first: r.fst.to_nat() < r.snd.to_nat() := more;
             ⟨first, kept⟩
         },
         λ r _ kept no h => {
             let ⟨more, low⟩ := h;
-            have first: r.fst.toNat() < r.snd.toNat() := more;
-            have inside: r.snd.toNat() <= xs.len() := kept;
-            have second: r.snd.toNat() <= n.toNat() := by omega;
+            have first: r.fst.to_nat() < r.snd.to_nat() := more;
+            have inside: r.snd.to_nat() <= xs.len() := kept;
+            have second: r.snd.to_nat() <= n.to_nat() := by omega;
             no(⟨first, second⟩)
         },
         λ r _ kept h' h => {
             let ⟨more, _⟩ := h';
-            have first: r.fst.toNat() < r.snd.toNat() := more;
-            have inside: r.snd.toNat() <= xs.len() := kept;
+            have first: r.fst.to_nat() < r.snd.to_nat() := more;
+            have inside: r.snd.to_nat() <= xs.len() := kept;
             let m := r.fst + (r.snd - r.fst) / 2;
-            have middle: m.toNat() = (r.fst.toNat() + r.snd.toNat()) / 2 := by omega;
-            search_round(c, _, _, same_item(xs, m.toNat(), (r.fst.toNat() + r.snd.toNat()) / 2, _, _, middle), xs.len(), r.fst, r.snd, m, middle, first, inside)
+            have middle: m.to_nat() = (r.fst.to_nat() + r.snd.to_nat()) / 2 := by omega;
+            search_round(c, _, _, same_item(xs, m.to_nat(), (r.fst.to_nat() + r.snd.to_nat()) / 2, _, _, middle), xs.len(), r.fst, r.snd, m, middle, first, inside)
         },
         λ r _ _ _ => ⟨Refl(), Refl()⟩,
         (0, n),
         Refl(),
-        (by omega: n.toNat() <= xs.len()),
+        (by omega: n.to_nat() <= xs.len()),
     );
     have begins: lo_and_hi.means((0, n)) = (0, xs.len()) := cong(λ k => (0, k), _, _, long);
     cong(λ (s: (lo: ℕ, hi: ℕ)) => s.fst, _, _, chain(same, map_eq(lower_bound::loop(xs, c).run(), _, _, begins)))

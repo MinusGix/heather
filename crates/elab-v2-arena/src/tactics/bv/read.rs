@@ -4,7 +4,7 @@
 //! says which wire carries the result.
 use super::*;
 
-/// A number that is the value of a word: `proof` shows `e == toNat(word)`.
+/// A number that is the value of a word: `proof` shows `e == to_nat(word)`.
 #[derive(Clone, Copy)]
 pub(super) struct Number { width: u32, word: Local, proof: Local }
 
@@ -233,7 +233,7 @@ impl Front<'_, '_, '_> {
             }
             (Some(Op::Mul), &[_, a, b]) => {
                 if let Some(c) = self.fixed_word(a, n)? {
-                    let b = self.call("BitVec::toNat", &[width, b])?;
+                    let b = self.call("BitVec::to_nat", &[width, b])?;
                     return self.word_times(x, c, b, n);
                 }
                 // Not taken apart, but the order doesn't matter.
@@ -343,7 +343,7 @@ impl Front<'_, '_, '_> {
             _ => self.successors(e)?,
         };
         if let Some([a, b]) = sum {
-            let [wa, wb] = [self.call("BitVec::ofNat", &[width, a])?, self.call("BitVec::ofNat", &[width, b])?];
+            let [wa, wb] = [self.call("BitVec::of_nat", &[width, a])?, self.call("BitVec::of_nat", &[width, b])?];
             let y = self.call("BitVec::add", &[width, wa, wb])?;
             let equal = self.call("BvDecide::word_of_sum", &[width, a, b])?;
             return self.equal_to(x, y, n, equal);
@@ -353,7 +353,7 @@ impl Front<'_, '_, '_> {
             if let Some(c) = self.known_number(b)? {
                 let c_term = self.number(c.clone())?;
                 let turned = self.call("BvDecide::multiplied", &[c_term, a])?;
-                let y = self.call("BitVec::ofNat", &[width, turned])?;
+                let y = self.call("BitVec::of_nat", &[width, turned])?;
                 let equal = self.call("BvDecide::times_flipped", &[a, c_term])?;
                 let equal = self.call("BvDecide::word_of_same", &[width, e, turned, equal])?;
                 let w = self.word_times(y, c, a, n)?;
@@ -373,7 +373,7 @@ impl Front<'_, '_, '_> {
         let width = self.small(n)?;
         if c.is_empty() { return self.of_number(x, self.zero, n) }
         if c == [1] {
-            let y = self.call("BitVec::ofNat", &[width, e])?;
+            let y = self.call("BitVec::of_nat", &[width, e])?;
             let one = self.small(1)?;
             let e1 = self.call("BvDecide::multiplied", &[one, e])?;
             let equal = self.call("BvDecide::times_one", &[e])?;
@@ -389,7 +389,7 @@ impl Front<'_, '_, '_> {
             let [whole, split] = [self.call("BvDecide::multiplied", &[c, e])?, self.call("BvDecide::multiplied", &[limit, less])?];
             let equal = self.call("BvDecide::times_power", &[k, odd, e])?;
             let equal = self.call("BvDecide::word_of_same", &[width, whole, split, equal])?;
-            let [part, middle] = [self.call("BitVec::ofNat", &[width, less])?, self.call("BitVec::ofNat", &[width, split])?];
+            let [part, middle] = [self.call("BitVec::of_nat", &[width, less])?, self.call("BitVec::of_nat", &[width, split])?];
             let y = self.call("BitVec::shift_left", &[width, part, k])?;
             let shifted = self.call("BvDecide::word_of_product", &[width, k, less])?;
             let ty = self.word_type(n)?;
@@ -398,7 +398,7 @@ impl Front<'_, '_, '_> {
         }
         let less = self.number(k1_arena::nat::sub(&c, &[1]).unwrap())?;
         let rest = self.call("BvDecide::multiplied", &[less, e])?;
-        let [a, b] = [self.call("BitVec::ofNat", &[width, e])?, self.call("BitVec::ofNat", &[width, rest])?];
+        let [a, b] = [self.call("BitVec::of_nat", &[width, e])?, self.call("BitVec::of_nat", &[width, rest])?];
         let y = self.call("BitVec::add", &[width, a, b])?;
         let equal = self.call("BvDecide::word_of_sum", &[width, e, rest])?;
         self.equal_to(x, y, n, equal)
@@ -688,7 +688,7 @@ impl Front<'_, '_, '_> {
             let width = bits(&c);
             if width > WIDEST { return Ok(None) }
             let args = [self.small(width)?, self.number(c)?, self.checked()?];
-            let word = self.call("BitVec::ofNat", &args[..2])?;
+            let word = self.call("BitVec::of_nat", &args[..2])?;
             return Ok(Some(Number { width, word, proof: self.call("BvDecide::fixed_number", &args)? }));
         }
         let (op, e, args) = self.exposed(e)?;
@@ -751,7 +751,7 @@ impl Front<'_, '_, '_> {
     /// The number `e`, which equals `from`.
     fn renamed(&mut self, n: Number, e: Local, from: Local, equal: Local) -> Result<Number> {
         let width = self.small(n.width)?;
-        let value = self.call("BitVec::toNat", &[width, n.word])?;
+        let value = self.call("BitVec::to_nat", &[width, n.word])?;
         Ok(Number { proof: self.call("BvDecide::same_value", &[e, from, value, equal, n.proof])?, ..n })
     }
 

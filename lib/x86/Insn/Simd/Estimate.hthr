@@ -140,7 +140,7 @@ namespace Estimate {
             match Ieee::unpack(t, c, x) {
                 finite(s, u) => match Ieee::unpack(t, c, best) {
                     finite(_, _) =>
-                        { if (<- Sem::usuallyIf(Choice::estimateOnlyBounded, true, Accuracy::exactOn(op.root(), u, a))) { Sem::pure(best) } else { Sem::boundedResult(op.result(a), [x.toNat(), if c.flushToZero { 1 } else { 0 }], λ y => beq(y.msb(), s) && withinError(t, c, a, op.root(), u, Ieee::unpack(t, Mxcsr::initial, y)), best) } },
+                        { if (<- Sem::usuallyIf(Choice::estimateOnlyBounded, true, Accuracy::exactOn(op.root(), u, a))) { Sem::pure(best) } else { Sem::boundedResult(op.result(a), [x.to_nat(), if c.flushToZero { 1 } else { 0 }], λ y => beq(y.msb(), s) && withinError(t, c, a, op.root(), u, Ieee::unpack(t, Mxcsr::initial, y)), best) } },
                     _ => Sem::pure(best),
                 },
                 _ => Sem::pure(best),

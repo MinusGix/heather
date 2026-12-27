@@ -139,7 +139,7 @@ namespace FarTransfer {
     // A token that is not aligned to 8 is refused, or taken in a way that is not modelled.
     fn enforceCall(size: Size, old: Regs) → Sem(Unit) {
         let r <- Sem::regs;
-        <- Sem::when(Regs::shadowActive(r) && bne(r.cpl, old.cpl) && bne(r.cet.plSsp.get(r.cpl).toNat() % 8, 0), Sem::stuck(Unmodelled::system).maybe());
+        <- Sem::when(Regs::shadowActive(r) && bne(r.cpl, old.cpl) && bne(r.cet.plSsp.get(r.cpl).to_nat() % 8, 0), Sem::stuck(Unmodelled::system).maybe());
         <- ShadowFrame::enterShadow(old, size, None);
         ControlFlow::setTracker(Tracker::waiting)
     }
@@ -345,7 +345,7 @@ namespace FarTransfer {
 
     // The offset may be read again while the descriptor is read.
     fn returnProtected(size: Size, parameters: Bits(16)) → Sem(Unit) {
-        let popped := (2 * size.bytes()) + parameters.toNat();
+        let popped := (2 * size.bytes()) + parameters.to_nat();
         let free := BusLock::parLocking(farReturnFrame(FarReturn::ret, size, popped), Stack::stackWord(size, 0));
         let ordered := {
             let target <- farUnder(Choice::loadsReorder, Choice::laterFaultFirst, size, 0);
@@ -382,7 +382,7 @@ namespace FarTransfer {
     }
 
     fn farReturn(size: Size, parameters: Bits(16)) → Sem(Unit) {
-        let popped := (2 * size.bytes()) + parameters.toNat();
+        let popped := (2 * size.bytes()) + parameters.to_nat();
         if Regs::in8086Mode((<- Sem::regs)) { returnReal(size, popped) } else { readingFrames(size, [popped, popped + size.bytes()], returnProtected(size, parameters)) }
     }
 }

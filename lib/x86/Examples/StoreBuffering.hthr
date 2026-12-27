@@ -68,7 +68,7 @@ namespace StoreBuffering {
     }
 
     fn loaded(s: X86Machine(2)) → List<ℕ> {
-        List::map(List::finRange(2), λ i => s.processors.get(i).regs.gpr.get(Gpr::rax).toNat())
+        List::map(List::finRange(2), λ i => s.processors.get(i).regs.gpr.get(Gpr::rax).to_nat())
     }
 
     // The outcome and the two values loaded.

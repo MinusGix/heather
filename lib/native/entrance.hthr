@@ -206,7 +206,7 @@ namespace Native {
     struct ThroughAs(D: Does, e: Entrance, v: Vals(e.params()), x: Left(ways_out(e.ways)), r: Left(e.ways)) {
         there: v.fst.has_run(e.item, v.snd.fst, v.snd.snd.fst),
         runs: D(e.inside(), (v.fst.run(e.item, v.snd.fst, v.snd.snd.fst), v.snd.snd.snd), r),
-        long: left_as_long((v.snd.snd.fst: u64).toNat(), e.ways)(r),
+        long: left_as_long((v.snd.snd.fst: u64).to_nat(), e.ways)(r),
         is_: outcome_out(v.fst, v.snd.fst, e.ways)(r) = x,
     }
 
@@ -229,7 +229,7 @@ namespace Native {
             { rest: Vals(e.rest) },
             { r: Left(e.ways) },
             runs: D(e.inside(), (sl.items(), rest), r),
-            long: left_as_long(sl.len.toNat(), e.ways)(r),
+            long: left_as_long(sl.len.to_nat(), e.ways)(r),
         ) → ThroughAs(D, e, (sl.space, (sl.start, (sl.len, rest))), outcome_out(sl.space, sl.start, e.ways)(r), r) {
             ThroughAs::mk(sl.there, runs, long, Refl())
         }

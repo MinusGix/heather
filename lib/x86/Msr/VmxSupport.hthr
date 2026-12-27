@@ -157,7 +157,7 @@ namespace Vmcs {
 
 namespace CpuModel {
     fn describesVmx(c: CpuModel, index: Bits(32)) → Bool {
-        (! c.hasQuirk(Quirk::amdRegisters)) && ble(VmxMsr::basic, index.toNat()) && ble(index.toNat(), VmxMsr::secondaryExit)
+        (! c.hasQuirk(Quirk::amdRegisters)) && ble(VmxMsr::basic, index.to_nat()) && ble(index.to_nat(), VmxMsr::secondaryExit)
     }
 }
 

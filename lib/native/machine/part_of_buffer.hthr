@@ -96,33 +96,33 @@ namespace Native {
     }
 
     theorem element_on(w: Width, p: Bits(64), n, i: ℕ):
-        element(w, p.add(BitVec::ofNat(bytes_of(w) * n)), i) = element(w, p, n + i)
+        element(w, p.add(BitVec::of_nat(bytes_of(w) * n)), i) = element(w, p, n + i)
     {
-        map_eq(λ (a: Linear) => Range::mk(a, bytes_of(w)), _, _, joined_offset(p, _, _).trans(map_eq(λ (k: ℕ) => p.add(BitVec::ofNat(k)), _, _, both_far(w, n, i))))
+        map_eq(λ (a: Linear) => Range::mk(a, bytes_of(w)), _, _, joined_offset(p, _, _).trans(map_eq(λ (k: ℕ) => p.add(BitVec::of_nat(k)), _, _, both_far(w, n, i))))
     }
 
     theorem lies_rest(
         w: Width, m: Bytewise, r: Range, p: Bits(64), xs: List<BitVec(bits(w))>, n: ℕ,
         h: Lies(w, m, r, p, xs),
-    ): Lies(w, m, r, p.add(BitVec::ofNat(bytes_of(w) * n)), xs.drop(n)) {
+    ): Lies(w, m, r, p.add(BitVec::of_nat(bytes_of(w) * n)), xs.drop(n)) {
         Lies::mk(eq_subst_l(λ (k: ℕ) => bytes_of(w) * k < pow(2, 64), rest_len(xs, n), fewer_words(_, _, _, _, h.small, some_left(_, _))), λ i low => eq_subst_l(λ (e: Range) => e.Inside(r), element_on(w, p, n, i), h.inside(n + i, in_rest(xs, n, i, low))), λ i low => Eq::trans(map_eq(λ (e: Range) => m.word(bits(w), bytes_of(w), e.start), _, _, element_on(w, p, n, i)), Eq::trans(h.words(n + i, in_rest(xs, n, i, low)), map_eq(or_zero::<bits(w)>, _, _, nth_from(xs, n, i)))))
     }
 
     // ## The words that describe it
 
-    theorem count_is(i: Bits(64), n: ℕ, h: n = BitVec::toNat(i)): i = BitVec::ofNat(n) {
-        Eq::trans(BitVec::ofNat_toNat(i).symm, map_eq(λ (k: ℕ) => BitVec::ofNat(k), _, _, h))
+    theorem count_is(i: Bits(64), n: ℕ, h: n = BitVec::to_nat(i)): i = BitVec::of_nat(n) {
+        Eq::trans(BitVec::of_nat_to_nat(i).symm, map_eq(λ (k: ℕ) => BitVec::of_nat(k), _, _, h))
     }
 
     theorem sub_back(k, n: ℕ, h: n <= k): sub(k, n) + n = k { by omega }
 
-    theorem fewer_is(k: ℕ, i: Bits(64), fits: BitVec::toNat(i) <= k):
-        BitVec::sub(BitVec::ofNat(k), i) = BitVec::ofNat(sub(k, BitVec::toNat(i)))
+    theorem fewer_is(k: ℕ, i: Bits(64), fits: BitVec::to_nat(i) <= k):
+        BitVec::sub(BitVec::of_nat(k), i) = BitVec::of_nat(sub(k, BitVec::to_nat(i)))
     {
-        let n := BitVec::toNat(i);
-        have whole: BitVec::ofNat(k, n := 64) = BitVec::add(BitVec::ofNat(sub(k, n)), i) :=
-            Eq::trans(map_eq(λ (j: ℕ) => BitVec::ofNat(j, n := 64), _, _, sub_back(k, n, fits)), BitVec::ofNat_add(64, _, _).trans(map_eq(λ (x: Bits(64)) => BitVec::add(BitVec::ofNat(sub(k, n)), x), _, _, BitVec::ofNat_toNat(i))));
-        map_eq(λ (x: Bits(64)) => x.sub(i), _, _, whole).trans(BitVec::add_sub_cancel(BitVec::ofNat(sub(k, n)), i))
+        let n := BitVec::to_nat(i);
+        have whole: BitVec::of_nat(k, n := 64) = BitVec::add(BitVec::of_nat(sub(k, n)), i) :=
+            Eq::trans(map_eq(λ (j: ℕ) => BitVec::of_nat(j, n := 64), _, _, sub_back(k, n, fits)), BitVec::of_nat_add(64, _, _).trans(map_eq(λ (x: Bits(64)) => BitVec::add(BitVec::of_nat(sub(k, n)), x), _, _, BitVec::of_nat_to_nat(i))));
+        map_eq(λ (x: Bits(64)) => x.sub(i), _, _, whole).trans(BitVec::add_sub_cancel(BitVec::of_nat(sub(k, n)), i))
     }
 
     // A shift by the size of a word is a product with its number of bytes.
@@ -161,10 +161,10 @@ namespace Native {
         h: Stays(under(A, who), n, Ty::buffer(w), xs, d, s),
         g: Stays(under(A, who), n, Ty::word(Width::w64), i, e, s),
         old: NotOld(next, now, d),
-        fits: BitVec::toNat(i) <= xs.len(),
+        fits: BitVec::to_nat(i) <= xs.len(),
         is_: is_buffer(d), word_: is_word(e),
     ):
-        Stays(under(A, who), n, Ty::buffer(w), xs.take(BitVec::toNat(i)), Desc::buffer(first_part(buf_of(d), word_arg(e))), s)
+        Stays(under(A, who), n, Ty::buffer(w), xs.take(BitVec::to_nat(i)), Desc::buffer(first_part(buf_of(d), word_arg(e))), s)
     {
         λ at' below => {
             let there := buffer_right(A, who, next, n, w, xs, d, s, h, is_)(at', below);
@@ -176,13 +176,13 @@ namespace Native {
     struct BytesRight(own: Rights, f: Frame(own), may: ℕ → Bool, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, n: ℕ, k: Settled, size: ℕ, s: Mach) {
         ran: Ran(own, f, may, A, who, next, n, k.code, k.next, [], s),
         mem: run_all(k.code)(s).mem = s.mem,
-        is_: arg_value(run_all(k.code)(s), k.arg) = BitVec::ofNat(size),
+        is_: arg_value(run_all(k.code)(s), k.arg) = BitVec::of_nat(size),
     }
 
     theorem bytes_right(
         { own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, n: ℕ,
         w: Width, i: Arg, s: Mach,
-    ): BytesRight(own, f, may, A, who, next, n, in_bytes(w, i, n), bytes_of(w) * BitVec::toNat(arg_value(s, i)), s) {
+    ): BytesRight(own, f, may, A, who, next, n, in_bytes(w, i, n), bytes_of(w) * BitVec::to_nat(arg_value(s, i)), s) {
         let x := arg_value(s, i);
         match w {
             w8 => BytesRight::mk(ran_nothing(A, who, next, n, s), Refl(), scaled_is(Width::w8, x)),
@@ -205,10 +205,10 @@ namespace Native {
         h: Stays(under(A, who), n, Ty::buffer(w), xs, d, s),
         g: Stays(under(A, who), n, Ty::word(Width::w64), i, e, s),
         old: NotOld(next, now, d),
-        fits: BitVec::toNat(i) <= xs.len(),
+        fits: BitVec::to_nat(i) <= xs.len(),
         is_: is_buffer(d), word_: is_word(e),
     ):
-        ChosenRight(own, f, may, A, who, next, n, now, second_part(ok, w, buf_of(d), word_arg(e), n), Ty::buffer(w), xs.drop(BitVec::toNat(i)), s)
+        ChosenRight(own, f, may, A, who, next, n, now, second_part(ok, w, buf_of(d), word_arg(e), n), Ty::buffer(w), xs.drop(BitVec::to_nat(i)), s)
     {
         let b := buf_of(d);
         let y := word_arg(e);
@@ -230,19 +230,19 @@ namespace Native {
         have below_t: Below(n, s.at, t.at) :=
             below_then(n, _, _, _, one.ran.at_, below_less(n, k.next, _, _, one.ran.le, then.at_));
         let at_t := shown(t, one.mem, below_t);
-        have start: op_value(to_start, u) = arg_value(u, b.ptr).add(BitVec::ofNat(bytes_of(w) * BitVec::toNat(i))) :=
-            alu_right(Arith::plus, Width::w64, arg_value(u, b.ptr), arg_value(u, k.arg), Refl()).trans(map_eq(λ (x: Bits(64)) => arg_value(u, b.ptr).add(x), _, _, one.is_.trans(map_eq(λ (x: Bits(64)) => BitVec::ofNat(bytes_of(w) * BitVec::toNat(x)), _, _, here))));
-        have size: op_value(to_size, t) = BitVec::ofNat(xs.drop(BitVec::toNat(i)).len()) :=
-            Eq::trans(alu_right(Arith::minus, Width::w64, arg_value(t, b.size), arg_value(t, y), Refl()), Eq::trans(cong_args(λ (x: Bits(64)) (y: Bits(64)) => x.sub(y), at_t.size, counted(t, one.mem, below_t)), Eq::trans(fewer_is(xs.len(), i, fits), map_eq(λ (k: ℕ) => BitVec::ofNat(k), _, _, rest_len(xs, _)))));
+        have start: op_value(to_start, u) = arg_value(u, b.ptr).add(BitVec::of_nat(bytes_of(w) * BitVec::to_nat(i))) :=
+            alu_right(Arith::plus, Width::w64, arg_value(u, b.ptr), arg_value(u, k.arg), Refl()).trans(map_eq(λ (x: Bits(64)) => arg_value(u, b.ptr).add(x), _, _, one.is_.trans(map_eq(λ (x: Bits(64)) => BitVec::of_nat(bytes_of(w) * BitVec::to_nat(x)), _, _, here))));
+        have size: op_value(to_size, t) = BitVec::of_nat(xs.drop(BitVec::to_nat(i)).len()) :=
+            Eq::trans(alu_right(Arith::minus, Width::w64, arg_value(t, b.size), arg_value(t, y), Refl()), Eq::trans(cong_args(λ (x: Bits(64)) (y: Bits(64)) => x.sub(y), at_t.size, counted(t, one.mem, below_t)), Eq::trans(fewer_is(xs.len(), i, fits), map_eq(λ (k: ℕ) => BitVec::of_nat(k), _, _, rest_len(xs, _)))));
         have end_: z = run_all(k.code ++ [WordIns::def(k.next, to_start), WordIns::def(k.next + 1, to_size)])(s) :=
             run_append(k.code, [WordIns::def(k.next, to_start), WordIns::def(k.next + 1, to_size)])(s);
         let Shown :=
-            λ (z: Mach) => Stays(under(A, who), k.next + 1 + 1, Ty::buffer(w), xs.drop(BitVec::toNat(i)), Desc::buffer(Buf::mk(Arg::at_(k.next), Arg::at_(k.next + 1), b.area, b.version)), z);
+            λ (z: Mach) => Stays(under(A, who), k.next + 1 + 1, Ty::buffer(w), xs.drop(BitVec::to_nat(i)), Desc::buffer(Buf::mk(Arg::at_(k.next), Arg::at_(k.next + 1), b.area, b.version)), z);
         have ends: Shown(z) := λ at' below => {
-            have at_start: at'(k.next) = arg_value(u, b.ptr).add(BitVec::ofNat(bytes_of(w) * BitVec::toNat(i))) :=
+            have at_start: at'(k.next) = arg_value(u, b.ptr).add(BitVec::of_nat(bytes_of(w) * BitVec::to_nat(i))) :=
                 below(k.next, one_less(_)).trans(put_other(t.at, k.next + 1, k.next, _, above(_, _, by omega)).trans(put_same(u.at, k.next, _).trans(start)));
             have at_size := below(k.next + 1, two_less(_)).trans(put_same(t.at, k.next + 1, _).trans(size));
-            BufShows::mk(at_size, eq_subst_l(λ (p: Bits(64)) => Lies(w, z.mem.bytes, A.at_(who(b.area)), p, xs.drop(BitVec::toNat(i))), at_start, lies_rest(w, u.mem.bytes, _, _, xs, _, at_u.lies)))
+            BufShows::mk(at_size, eq_subst_l(λ (p: Bits(64)) => Lies(w, z.mem.bytes, A.at_(who(b.area)), p, xs.drop(BitVec::to_nat(i))), at_start, lies_rest(w, u.mem.bytes, _, _, xs, _, at_u.lies)))
         };
         ChosenRight::mk(ran_then(one.ran, ran_then(then, last_)), eq_subst_r(Shown, end_, ends), as_old(next, now, d, is_, old))
     }

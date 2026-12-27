@@ -38,7 +38,7 @@ namespace Prog {
     // A fault tells nothing once a value was `guessed`.
     fn apicUse<α>(guessed: Bool, x: Virt::ApicUse, z: Prog<α>) → Option<Virt::ApicUse> {
         match z {
-            ask(translate(la, _), k) => apicUse(guessed, x, k(Translation::ok(la.toNat()))),
+            ask(translate(la, _), k) => apicUse(guessed, x, k(Translation::ok(la.to_nat()))),
             ask(load(loc), k) => apicUse(true, Virt::ApicUse_touch(x, true, loc), k(Bits::ofNat(8 * loc.length(), 0))),
             ask(rmw(_, loc, _), k) => {
                 let locks := x.locks || loc.any(λ x' => ble(Virt::apicWindow, x'));

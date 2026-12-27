@@ -146,7 +146,7 @@ namespace MaskedMove {
     fn streamSelectedBytes({ n: ℕ }, seg: Seg, addressSize: Size16Up, x, mask: Bits(n)) → Sem(Unit) {
         let a := Address::inReg(seg, Gpr::rdi, addressSize);
         let selected := List::filter(List::range(n / 8), Shuffle::laneSign(8, mask));
-        <- Sem::whenShownIf(Choice::maskmovAlignmentChecked, Access::checksAlignment((<- Sem::regs)) && bne((<- ReadWrite::linearStart(a)).toNat() % (n / 8), 0), Fault::alignmentFault);
+        <- Sem::whenShownIf(Choice::maskmovAlignmentChecked, Access::checksAlignment((<- Sem::regs)) && bne((<- ReadWrite::linearStart(a)).to_nat() % (n / 8), 0), Fault::alignmentFault);
         <- Sem::whenShownIf(Choice::maskmovUpperFirst, beq(n, 128), ReadWrite::locateMem(a.plus(8), 8, AccessKind::write).void());
         <- Sem::whenShown(Choice::maskmovHalvesChecked, Sem::forM(λ i => ReadWrite::locateMem(a.plus(8 * i), 8, AccessKind::write).void(), List::range(n / 64)));
         let watched := Sem::quirk(Quirk::maskmovWatchedWhole);
@@ -311,7 +311,7 @@ namespace MaskedMove {
     fn locateScattered(lane, indexSize: Size, a: Vsib, i: ℕ) → Sem(Scattered) {
         let offset <- elementOffset(indexSize, a, i);
         let loc <- VecMemory::locateLane(lane, a.seg, offset, AccessKind::write);
-        Sem::pure(Scattered(offsets = List::range'(offset.toNat(), lane.bytes()), piece = Piece(offset = i * lane.bytes(), loc = loc)))
+        Sem::pure(Scattered(offsets = List::range'(offset.to_nat(), lane.bytes()), piece = Piece(offset = i * lane.bytes(), loc = loc)))
     }
 
     // A lane that later lanes overwrite may be skipped.
@@ -349,7 +349,7 @@ namespace MaskedMove {
         match y {
             [] => true,
             [a, ..rest] => {
-                let covered: Bits(64) → List<ℕ> := λ b => List::range'(b.toNat(), lane.bytes());
+                let covered: Bits(64) → List<ℕ> := λ b => List::range'(b.to_nat(), lane.bytes());
                 (! Address::overlap(covered(a), List::flatMap(covered, rest))) && apart(lane, rest)
             },
         }

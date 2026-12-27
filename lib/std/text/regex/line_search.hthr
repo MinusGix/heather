@@ -11,33 +11,33 @@ struct SearchTable<S>(d: Dfa<S>) {
     table: ByteTable,
     start: u64,
     right: table.Searches(d),
-    first: start.toNat() = table.width,
+    first: start.to_nat() = table.width,
 }
 
 // Whether `d` accepts the letters of a line. A pattern becomes such a `d`.
 fn Dfa::fits<S>(d: Dfa<S>, line: Text) → Bool { d.run(letters(line)) }
 
 namespace SearchTable {
-    theorem length(text: Text, small: text.len() < 2 ^ 64): (BitVec::ofNat(text.len()): u64).toNat() = text.len() {
-        BitVec::toNat_ofNat(64, text.len(), small)
+    theorem length(text: Text, small: text.len() < 2 ^ 64): (BitVec::of_nat(text.len()): u64).to_nat() = text.len() {
+        BitVec::to_nat_of_nat(64, text.len(), small)
     }
 
-    theorem fits(text: Text, small: text.len() < 2 ^ 64): (BitVec::ofNat(text.len()): u64).toNat() <= text.len() {
+    theorem fits(text: Text, small: text.len() < 2 ^ 64): (BitVec::of_nat(text.len()): u64).to_nat() <= text.len() {
         have same := length(text, small);
         by omega
     }
 
     // Where the first line that fits ends, or 0 if there is none.
     fn stop<S>({ d: Dfa<S> }, t: SearchTable(d), text: Text, small: text.len() < 2 ^ 64) → u64 {
-        find_line(t.table.class, t.table.next, t.start, text, BitVec::ofNat(text.len()), 0, fits(text, small))
+        find_line(t.table.class, t.table.next, t.start, text, BitVec::of_nat(text.len()), 0, fits(text, small))
     }
 
     // The table finds the next line. A text that is longer than all memory isn't its business.
     fn next<S>({ d: Dfa<S> }, t: SearchTable(d), text: Text) → Option<(line: Text, rest: Text)> {
         if small: text.len() < 2 ^ 64 {
             let stop := t.stop(text, small);
-            if there: stop.toNat() <= text.len() {
-                if stop = 0 { None } else { Some((text.window(line_start(text, 0, stop, there).toNat(), stop.toNat()), text.window(stop.toNat(), text.len()))) }
+            if there: stop.to_nat() <= text.len() {
+                if stop = 0 { None } else { Some((text.window(line_start(text, 0, stop, there).to_nat(), stop.to_nat()), text.window(stop.to_nat(), text.len()))) }
             } else {
                 first_line(d.fits, text)
             }
@@ -49,13 +49,13 @@ namespace SearchTable {
     // `next_line` for a whole text.
     theorem stop_right<S>(
         { d: Dfa<S> }, t: SearchTable(d), text: Text, small: text.len() < 2 ^ 64,
-        there: t.stop(text, small).toNat() <= text.len(),
+        there: t.stop(text, small).to_nat() <= text.len(),
     ):
         let stop := t.stop(text, small);
-        text.fitting(d.fits) = if stop = 0 { [] } else { [text.window(line_start(text, 0, stop, there).toNat(), stop.toNat()), ..Text::fitting(text.window(stop.toNat(), text.len()), d.fits)] }
+        text.fitting(d.fits) = if stop = 0 { [] } else { [text.window(line_start(text, 0, stop, there).to_nat(), stop.to_nat()), ..Text::fitting(text.window(stop.to_nat(), text.len()), d.fits)] }
     {
         have found :=
-            next_line(t.right, t.start, t.first, text, BitVec::ofNat(text.len()), 0, fits(text, small), by omega, there);
+            next_line(t.right, t.start, t.first, text, BitVec::of_nat(text.len()), 0, fits(text, small), by omega, there);
         rw(length(text, small)) in found;
         have whole: text.window(0, text.len()) = text := {
             rw(List::window, index_sub_zero(text.len()), drop_zero(text));
@@ -71,7 +71,7 @@ namespace SearchTable {
     } {
         rw(next);
         if small: text.len() < 2 ^ 64 {
-            if there: t.stop(text, small).toNat() <= text.len() {
+            if there: t.stop(text, small).to_nat() <= text.len() {
                 rw(t.stop_right(text, small, there));
                 if t.stop(text, small) = 0 { Refl() } else { Refl() }
             } else {

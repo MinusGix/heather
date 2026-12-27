@@ -8,7 +8,7 @@ namespace Native::Spread {
     // ## What lies in 16 bytes of a buffer
 
     theorem lane_word(w: Width, m: Bytewise, la: Linear, j: ℕ, small: mul(bytes_of(w), Succ(j)) <= 16):
-        m.word(128, 16, la).lane(bits(w), j) = m.word(bits(w), bytes_of(w), la.add(BitVec::ofNat(bytes_of(w) * j)))
+        m.word(128, 16, la).lane(bits(w), j) = m.word(bits(w), bytes_of(w), la.add(BitVec::of_nat(bytes_of(w) * j)))
     {
         match w {
             w8 => Bytewise::lane_there(m, 128, 16, la, 1, j, Refl(), small),
@@ -19,7 +19,7 @@ namespace Native::Spread {
     }
 
     // Word `i` of the buffer that starts at `p`.
-    fn word_place(w: Width, p: Bits(64), i: ℕ) → Linear { p.add(BitVec::ofNat(bytes_of(w) * i)) }
+    fn word_place(w: Width, p: Bits(64), i: ℕ) → Linear { p.add(BitVec::of_nat(bytes_of(w) * i)) }
 
     // The words of the list that lie there.
     theorem lies_in(
@@ -32,8 +32,8 @@ namespace Native::Spread {
         λ j less => {
             let at_ := i + (from + j);
             have some: at_ < xs.len() := by omega;
-            have place: word_place(w, p, i + from).add(BitVec::ofNat(bytes_of(w) * j)) = word_place(w, p, at_) :=
-                Eq::trans(Linear::plus_plus(p, mul(bytes_of(w), i + from), mul(bytes_of(w), j)), cong_fn(λ a => p.add(BitVec::ofNat(a)), Eq::trans(mul_add_distr(bytes_of(w), i + from, j).symm, cong_fn(mul(bytes_of(w)), by omega))));
+            have place: word_place(w, p, i + from).add(BitVec::of_nat(bytes_of(w) * j)) = word_place(w, p, at_) :=
+                Eq::trans(Linear::plus_plus(p, mul(bytes_of(w), i + from), mul(bytes_of(w), j)), cong_fn(λ a => p.add(BitVec::of_nat(a)), Eq::trans(mul_add_distr(bytes_of(w), i + from, j).symm, cong_fn(mul(bytes_of(w)), by omega))));
             have small: mul(bytes_of(w), Succ(j)) <= 16 :=
                 le_trans(_, _, _, mul_le_mono_l(bytes_of(w), Succ(j), q, less), room);
             have lane: m.word(128, 16, word_place(w, p, i + from)).lane(bits(w), j) = word_at(xs, at_) :=
@@ -80,16 +80,16 @@ namespace Native::Spread {
     theorem further_is(
         s: Mach, r: At, q: ℕ,
         near: signed_far(further(r, q).far) = distance(r, q),
-    ): at_address(s, further(r, q)) = at_address(s, r).add(BitVec::ofNat(16 * q)) {
+    ): at_address(s, further(r, q)) = at_address(s, r).add(BitVec::of_nat(16 * q)) {
         let start := arg_value(s, r.base).add(index_at(s, r.index));
-        cong_fn(start.add(), near).trans(BitVec::add_assoc(start, signed_far(r.far), BitVec::ofNat(16 * q)).symm)
+        cong_fn(start.add(), near).trans(BitVec::add_assoc(start, signed_far(r.far), BitVec::of_nat(16 * q)).symm)
     }
 
     theorem lanes_place_right(w: Width, p, i: Arg, count: ℕ, s: Mach):
-        at_address(s, lanes_place(w, p, i, count)) = word_place(w, arg_value(s, p), BitVec::toNat(arg_value(s, i)))
+        at_address(s, lanes_place(w, p, i, count)) = word_place(w, arg_value(s, p), BitVec::to_nat(arg_value(s, i)))
     {
-        let indexed := At::mk(p, Some((i, scale_of(w))), BitVec::ofNat(0));
-        have either: ∀ b: Bool, at_address(s, way(b, place_in(w, p, i), indexed)) = word_place(w, arg_value(s, p), BitVec::toNat(arg_value(s, i))) := λ b => match b {
+        let indexed := At::mk(p, Some((i, scale_of(w))), BitVec::of_nat(0));
+        have either: ∀ b: Bool, at_address(s, way(b, place_in(w, p, i), indexed)) = word_place(w, arg_value(s, p), BitVec::to_nat(arg_value(s, i))) := λ b => match b {
             true => place_right(w, p, i, s),
             false => BitVec::add_zero(_).trans(cong_fn(arg_value(s, p).add(), scaled_is(w, arg_value(s, i)))),
         };
@@ -99,7 +99,7 @@ namespace Native::Spread {
     // Where register `q` is loaded from.
     theorem place_of(
         w: Width, p, i: Arg, k, q, parts, count: ℕ, s: Mach,
-        is_: BitVec::toNat(arg_value(s, i)) = k,
+        is_: BitVec::to_nat(arg_value(s, i)) = k,
         whole: mul(bytes_of(w), parts) = 16,
         less: q < count,
         near: reaches(lanes_place(w, p, i, count), count),
@@ -110,7 +110,7 @@ namespace Native::Spread {
             cong_fn(λ a => mul(a, q), whole.symm).trans(mul_assoc(b, parts, q).trans(cong_fn(mul(b), mul_comm(parts, q))));
         have first: at_address(s, r) = word_place(w, arg_value(s, p), k) :=
             lanes_place_right(w, p, i, count, s).trans(cong_fn(word_place(w, arg_value(s, p)), is_));
-        Eq::trans(further_is(s, r, q, reaches_right(r, count, q, less, near)), Eq::trans(cong_fn(λ a => a.add(BitVec::ofNat(16 * q)), first), Eq::trans(Linear::plus_plus(arg_value(s, p), mul(b, k), mul(16, q)), cong_fn(λ a => arg_value(s, p).add(BitVec::ofNat(a)), Eq::trans(cong_fn(λ a => mul(b, k) + a, far), mul_add_distr(b, k, mul(q, parts)))))))
+        Eq::trans(further_is(s, r, q, reaches_right(r, count, q, less, near)), Eq::trans(cong_fn(λ a => a.add(BitVec::of_nat(16 * q)), first), Eq::trans(Linear::plus_plus(arg_value(s, p), mul(b, k), mul(16, q)), cong_fn(λ a => arg_value(s, p).add(BitVec::of_nat(a)), Eq::trans(cong_fn(λ a => mul(b, k) + a, far), mul_add_distr(b, k, mul(q, parts)))))))
     }
 
     // It stays the same while the registers are filled.
@@ -127,8 +127,8 @@ namespace Native::Spread {
         have base: arg_value(t, p) = arg_value(s, p) := arg_kept(p, d, low_p, s, t.at, t.mem, e.words);
         have index: arg_value(t, i) = arg_value(s, i) := arg_kept(i, d, low_i, s, t.at, t.mem, e.words);
         have here: at_address(t, r) = at_address(s, r) :=
-            lanes_place_right(w, p, i, count, t).trans(cong_args(λ (x, y: Bits(64)) => word_place(w, x, BitVec::toNat(y)), base, index).trans(lanes_place_right(w, p, i, count, s).symm));
-        further_is(t, r, q, one).trans(cong_fn(λ a => a.add(BitVec::ofNat(16 * q)), here).trans(further_is(s, r, q, one).symm))
+            lanes_place_right(w, p, i, count, t).trans(cong_args(λ (x, y: Bits(64)) => word_place(w, x, BitVec::to_nat(y)), base, index).trans(lanes_place_right(w, p, i, count, s).symm));
+        further_is(t, r, q, one).trans(cong_fn(λ a => a.add(BitVec::of_nat(16 * q)), here).trans(further_is(s, r, q, one).symm))
     }
 
     // ## The code
@@ -157,7 +157,7 @@ namespace Native::Spread {
         k, d, count, parts, n: ℕ, s: Mach,
         lies: Lies(w, s.mem.bytes, r, arg_value(s, p), xs),
         can: CanRead(f, r),
-        is_: BitVec::toNat(arg_value(s, i)) = k,
+        is_: BitVec::to_nat(arg_value(s, i)) = k,
         whole: mul(bytes_of(w), parts) = 16,
         there: k + n <= xs.len(),
         all: mul(count, parts) <= n,

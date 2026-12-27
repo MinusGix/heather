@@ -69,14 +69,14 @@ namespace CetInstr {
     fn alignedAddress(first: Choice, a: Address, bytes: ℕ) → Sem(Bits(64)) {
         <- checkOperandSegment(a.seg);
         let whole <- ReadWrite::linearStart(a);
-        <- Sem::when(bne(whole.toNat() % bytes, 0), {
+        <- Sem::when(bne(whole.to_nat() % bytes, 0), {
             <- Sem::whenShown(first, Fault::gp);
             <- Access::linearAddress(a.seg, (<- ReadWrite::effectiveAddress(a)), 1, AccessKind::shadowWrite).void();
             Fault::gp.maybe()
         });
         let la <- Access::linearAddress(a.seg, (<- ReadWrite::effectiveAddress(a)), bytes, AccessKind::shadowWrite);
         <- Sem::when(bne(whole, la), Sem::raise(Segmentation::fault(a.seg)).maybe());
-        <- Fault::gpIf(bne(la.toNat() % bytes, 0));
+        <- Fault::gpIf(bne(la.to_nat() % bytes, 0));
         if beq(whole, la) { Sem::pure(la) } else { Sem::anyOf(la, [whole]) }
     }
 
@@ -119,7 +119,7 @@ namespace CetInstr {
             incssp(size, count) => {
                 <- requireShadowStack;
                 let ssp := (<- Sem::regs).ssp;
-                let distance := (<- ReadWrite::readGpr(Size::b8, count)).toNat() * size.bytes();
+                let distance := (<- ReadWrite::readGpr(Size::b8, count)).to_nat() * size.bytes();
                 let last := ssp + Bits::ofNat(64, distance - size.bytes());
                 <- Order::inTurn(Choice::shadowOrderFree, ControlFlow::loadShadow(size.bits(), ssp), ControlFlow::loadShadow(size.bits(), last)).void();
                 ControlFlow::addSsp(Bits::ofNat(64, distance))
@@ -139,7 +139,7 @@ namespace CetInstr {
             saveprevssp => {
                 <- requireShadowStack;
                 let r <- Sem::regs;
-                <- Fault::gpIf(bne(r.ssp.toNat() % 8, 0));
+                <- Fault::gpIf(bne(r.ssp.to_nat() % 8, 0));
                 <- ControlFlow::addSsp(bv(8, 64));
                 Order::readingAhead([popPadding.scratch()], {
                     let token <- ControlFlow::loadShadow(64, r.ssp);
@@ -166,7 +166,7 @@ namespace CetInstr {
             setssbsy => {
                 <- requireSupervisorShadowStack;
                 let ssp <- ControlFlow::mayNarrow((<- Sem::regs).cet.plSsp.get(Segment::ring0));
-                <- Fault::gpIf(bne(ssp.toNat() % 8, 0));
+                <- Fault::gpIf(bne(ssp.to_nat() % 8, 0));
                 ShadowFrame::takeToken(ssp, false, Exception::controlProtection(ControlFault::setssbsy))
             },
             clrssbsy(token) => {

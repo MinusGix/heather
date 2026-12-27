@@ -31,7 +31,7 @@ import x86::Virt::Svm::Branch;
 
 namespace Virt {
     fn isDoorbell(index: Bits(32)) → Sem(Bool) {
-        Sem::pure(beq(index.toNat(), AmdMsr::doorbell) && (<- Sem::cpu).has(Feature::avic))
+        Sem::pure(beq(index.to_nat(), AmdMsr::doorbell) && (<- Sem::cpu).has(Feature::avic))
     }
 
     // The manual defines 8 bits, but tables name processors by 12, which x2AVIC needs.

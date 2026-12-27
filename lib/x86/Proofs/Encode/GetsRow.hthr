@@ -194,14 +194,14 @@ namespace Gets {
         { w: Seen }, { R: Instr → Operands → Sort },
         k: (s: Bits(5), x, y: VReg, z: VecMem) → R(Instr::crypto(Crypto::sm3(Sm3Op::rnds2(s), x, y, z)), Operands::join([
             Field::vecMem(z),
-            Field::imm8(Prefixes::byte(2 * s.toNat())),
+            Field::imm8(Prefixes::byte(2 * s.to_nat())),
             Field::vecReg(x),
             Field::vvvvVec(y),
         ])),
     ):
         Gets<_>(w, [Slots::Slot::imm, ..GetsField::laneSlots(false)], x86::Decode::Field::Field::vecMem.bind(λ src => x86::Decode::Field::Field::imm8.bind(λ x1 => x86::Decode::Field::Field::vecReg.bind(λ x2 => x86::Decode::Field::Field::vvvvVec.bind(λ x3 => DecodeM::pure(Instr::crypto(Crypto::sm3(Sm3Op::rnds2(x1.slice(1, 5)), x2, x3, src))))))), R)
     {
-        GetsField::up(after(Undoes::vecMem, Undoes(gets = Gets::anyByte(λ b => Prefixes::byte(2 * b.slice(1, 5).toNat()), λ _ => Refl())), λ z _ => GetsField::step(Undoes::vecReg, λ x => GetsField::final(_, Undoes::vvvvVec, λ y => k(_, x, y, z)), Refl()), Refl(), Refl()), Refl())
+        GetsField::up(after(Undoes::vecMem, Undoes(gets = Gets::anyByte(λ b => Prefixes::byte(2 * b.slice(1, 5).to_nat()), λ _ => Refl())), λ z _ => GetsField::step(Undoes::vecReg, λ x => GetsField::final(_, Undoes::vvvvVec, λ y => k(_, x, y, z)), Refl()), Refl(), Refl()), Refl())
     }
 
     // The length is read and ignored.

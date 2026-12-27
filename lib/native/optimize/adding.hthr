@@ -35,11 +35,11 @@ namespace Native::Optimize {
 
     fn unit_of({ n: ℕ }, k: Arith) → BitVec(n) {
         match k {
-            times => BitVec::ofNat(1),
+            times => BitVec::of_nat(1),
             both => BitVec::all_ones(n := n),
             either => BitVec::zero(n := n),
             differ => BitVec::zero(n := n),
-            _ => BitVec::ofNat(0),
+            _ => BitVec::of_nat(0),
         }
     }
 

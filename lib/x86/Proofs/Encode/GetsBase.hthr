@@ -107,7 +107,7 @@ namespace GetsBase {
         Undoes(gets = Gets(out = k))
     }
 
-    theorem small({ w: Seen }, x: Bits(3)): Gives(w, Slots::regSlots, Field::inReg(RegField::plain(x.toNat())), 0) {
+    theorem small({ w: Seen }, x: Bits(3)): Gives(w, Slots::regSlots, Field::inReg(RegField::plain(x.to_nat())), 0) {
         Gives::reg(_, RegOk::small(w, _, Native::toNat_lt(x)))
     }
 }
@@ -183,7 +183,7 @@ namespace GetsBase {
 
     // By hand.
     theorem all_bytes(f: Byte → Bool, h: List::range(256).all(λ n => f(Bits::ofNat(8, n))), b: Byte): f(b) {
-        Path::along(f, Path::back(Address::zext_self(8, b))).trans(Address::all_range(λ n => f(Bits::ofNat(8, n)), 256, 0, b.toNat(), h, by omega, Native::toNat_lt(b)))
+        Path::along(f, Path::back(Address::zext_self(8, b))).trans(Address::all_range(λ n => f(Bits::ofNat(8, n)), 256, 0, b.to_nat(), h, by omega, Native::toNat_lt(b)))
     }
 
     theorem legacy_code(b: Byte): blt(SimdField::predicateCode(FloatPredicate::ofByte(b & bv(7, 8))), 8) {
@@ -201,22 +201,22 @@ namespace GetsBase {
     theorem guard_bits_zero(n: ℕ): 0 <= n { by omega }
 
     theorem guard_bits(n: ℕ, a: Lt(n, 32), a': Bits(3)):
-        Lt((8 * Bits::field(Bits::ofNat(5, n).complement(), 4, 1)) + a'.toNat(), 16) × (Bits::ofNat(3, (8 * Bits::field(Bits::ofNat(5, n).complement(), 4, 1)) + a'.toNat()) = a') × ((31 - ((16 * (((8 * Bits::field(Bits::ofNat(5, n).complement(), 4, 1)) + a'.toNat()) / 8)) + ((8 * Prefixes::flag(Bits::bit(Bits::ofNat(5, n).complement(), 3))) + (4 * Prefixes::flag(Bits::bit(Bits::ofNat(5, n).complement(), 2))) + (2 * Prefixes::flag(Bits::bit(Bits::ofNat(5, n).complement(), 1))) + Prefixes::flag(Bits::bit(Bits::ofNat(5, n).complement(), 0))))) = n)
+        Lt((8 * Bits::field(Bits::ofNat(5, n).complement(), 4, 1)) + a'.to_nat(), 16) × (Bits::ofNat(3, (8 * Bits::field(Bits::ofNat(5, n).complement(), 4, 1)) + a'.to_nat()) = a') × ((31 - ((16 * (((8 * Bits::field(Bits::ofNat(5, n).complement(), 4, 1)) + a'.to_nat()) / 8)) + ((8 * Prefixes::flag(Bits::bit(Bits::ofNat(5, n).complement(), 3))) + (4 * Prefixes::flag(Bits::bit(Bits::ofNat(5, n).complement(), 2))) + (2 * Prefixes::flag(Bits::bit(Bits::ofNat(5, n).complement(), 1))) + Prefixes::flag(Bits::bit(Bits::ofNat(5, n).complement(), 0))))) = n)
     {
         let test: ℕ → Bits(3) → Bool :=
-            λ n y => (blt(((8 * Bits::field(Bits::ofNat(5, n).complement(), 4, 1)) + y.toNat()), 16) && (beq(Bits::ofNat(3, ((8 * Bits::field(Bits::ofNat(5, n).complement(), 4, 1)) + y.toNat())), y) && beq((31 - ((16 * (((8 * Bits::field(Bits::ofNat(5, n).complement(), 4, 1)) + y.toNat()) / 8)) + ((8 * Prefixes::flag(Bits::bit(Bits::ofNat(5, n).complement(), 3))) + (4 * Prefixes::flag(Bits::bit(Bits::ofNat(5, n).complement(), 2))) + (2 * Prefixes::flag(Bits::bit(Bits::ofNat(5, n).complement(), 1))) + Prefixes::flag(Bits::bit(Bits::ofNat(5, n).complement(), 0))))), n)));
+            λ n y => (blt(((8 * Bits::field(Bits::ofNat(5, n).complement(), 4, 1)) + y.to_nat()), 16) && (beq(Bits::ofNat(3, ((8 * Bits::field(Bits::ofNat(5, n).complement(), 4, 1)) + y.to_nat())), y) && beq((31 - ((16 * (((8 * Bits::field(Bits::ofNat(5, n).complement(), 4, 1)) + y.to_nat()) / 8)) + ((8 * Prefixes::flag(Bits::bit(Bits::ofNat(5, n).complement(), 3))) + (4 * Prefixes::flag(Bits::bit(Bits::ofNat(5, n).complement(), 2))) + (2 * Prefixes::flag(Bits::bit(Bits::ofNat(5, n).complement(), 1))) + Prefixes::flag(Bits::bit(Bits::ofNat(5, n).complement(), 0))))), n)));
         let rows: List::range'(0, 8).all(λ m => test(n, Bits::ofNat(3, m))) :=
             Address::all_range(λ (n: ℕ) => List::range'(0, 8).all(λ m => test(n, Bits::ofNat(3, m))), 32, 0, n, Refl(), guard_bits_zero(n), a);
-        let at: test(n, Bits::ofNat(3, a'.toNat())) :=
-            Address::all_range(λ (m: ℕ) => test(n, Bits::ofNat(3, m)), 8, 0, a'.toNat(), rows, guard_bits_zero(_), Native::toNat_lt(a'));
-        let word: Bits::ofNat(3, a'.toNat()) = a' := Address::zext_self(3, a');
+        let at: test(n, Bits::ofNat(3, a'.to_nat())) :=
+            Address::all_range(λ (m: ℕ) => test(n, Bits::ofNat(3, m)), 8, 0, a'.to_nat(), rows, guard_bits_zero(_), Native::toNat_lt(a'));
+        let word: Bits::ofNat(3, a'.to_nat()) = a' := Address::zext_self(3, a');
         let own: test(n, a') := Path::carry(λ (y: Bits(3)) => test(n, y), word, at);
         let rest := Basics::and_right(_, _, own);
         (Native::ltb_iff(_, _).fst(Basics::and_left(_, _, own)), (Basics::eq_of_beq(_, _, Basics::and_left(_, _, rest)), Basics::eq_of_beq(_, _, Basics::and_right(_, _, rest))))
     }
 
     theorem is4_bits(b: Byte, long: Bool):
-        blt(Bits::ofNat(5, if long { b.field(4, 4) } else { b.field(4, 4) % 8 }).toNat(), 16) × (blt(Bits::ofNat(5, if long { b.field(4, 4) } else { b.field(4, 4) % 8 }).toNat(), 8) = false → long = true)
+        blt(Bits::ofNat(5, if long { b.field(4, 4) } else { b.field(4, 4) % 8 }).to_nat(), 16) × (blt(Bits::ofNat(5, if long { b.field(4, 4) } else { b.field(4, 4) % 8 }).to_nat(), 8) = false → long = true)
     {
         by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Bits::ofNat, Bits::toNat)
     }
@@ -961,7 +961,7 @@ namespace Undoes {
     }
 
     theorem threeBits({ w: Seen }, r: OnRegister(w)):
-        Undoes<_>(w, Slots::inRmSlots, Field::threeBits(0), λ x => Field::inRm(RegField::plain(x.toNat())))
+        Undoes<_>(w, Slots::inRmSlots, Field::threeBits(0), λ x => Field::inRm(RegField::plain(x.to_nat())))
     {
         GetsBase::undo(λ p a => Yields::map(_, Yields::modrm(a.modrm(Refl()), GetsBase::saw(Gives::inRm(RmOk::small(Native::toNat_lt(_), λ _ => (r, Refl())))))))
     }
@@ -1049,7 +1049,7 @@ namespace GetsBase {
     theorem indexed(
         { w: Seen }, { n: ℕ }, s: Size16Up, v: Vsib,
         e: bne(s, Size16Up::b16),
-        k: Ok(w, [Slots::Slot::vsib, ..Slots::memSlots], Gives::addressed(s, v.seg, RmField::vsib(v.base, v.index.toNat(), v.scale, v.disp), false), n),
+        k: Ok(w, [Slots::Slot::vsib, ..Slots::memSlots], Gives::addressed(s, v.seg, RmField::vsib(v.base, v.index.to_nat(), v.scale, v.disp), false), n),
     ): Gives(w, [Slots::Slot::vsib, ..Slots::memSlots], Field::vsib(v with { addressSize = s }), n) {
         match s {
             b16 =>
@@ -1075,7 +1075,7 @@ namespace Undoes {
             λ q => Ground::differ(Path::carry(λ (s: Size16Up) => bne(s, Size16Up::b16), q, wide));
         let v: Vsib :=
             Vsib(seg = w.h.seg.getD(DecodeM::usualSeg(A.base)), base = A.base, index = Bits::ofNat(5, A.index.getD(0) + w.h.v4), scale = A.scale, disp = A.disp, addressSize = w.size());
-        GetsBase::indexed(w.size(), v, wide, Gives::address(T = [Slots::Slot::vsib, ..Slots::memSlots], s = w.size(), x = RmField::vsib(v.base, v.index.toNat(), v.scale, v.disp), b = false, Refl(), Found::vsib(x, not16, four), λ c => false_elim(Ground::differ(c)), Refl()))
+        GetsBase::indexed(w.size(), v, wide, Gives::address(T = [Slots::Slot::vsib, ..Slots::memSlots], s = w.size(), x = RmField::vsib(v.base, v.index.to_nat(), v.scale, v.disp), b = false, Refl(), Found::vsib(x, not16, four), λ c => false_elim(Ground::differ(c)), Refl()))
     }
 
     theorem vsib({ w: Seen }): Undoes<_>(w, [Slots::Slot::vsib, ..Slots::memSlots], DecodeM::vsib, Field::vsib) {
@@ -1164,7 +1164,7 @@ namespace Undoes {
 
 namespace GetsBase {
     theorem zext_back(n, k: ℕ, le: Le(n, k), v: Bits(n)): Bits::zext(n, Bits::zext(k, v)) = v {
-        let lt: Lt(v.toNat(), pow(2, k)) :=
+        let lt: Lt(v.to_nat(), pow(2, k)) :=
             by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Native::toNat_lt(v), Native::pow_le_pow_right(n = 2, by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Bits::ofNat, Bits::toNat), le), Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Bits::ofNat, Bits::toNat);
         Native::word_ext(_, _, by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Native::mod_eq_of_lt(lt), Native::mod_eq_of_lt(Native::toNat_lt(v)), Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Bits::ofNat, Bits::toNat))
     }
@@ -1329,7 +1329,7 @@ namespace Undoes {
     {
         match p {
             bfloat16 =>
-                Undoes(gets = Gets::map(_, Gets::anyByte(λ b => Prefixes::byte(16 * b.slice(4, 4).toNat()), λ _ => by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Slots::merge_blank(_), x86::Decode::SimdField::SimdField::grid, SimdField::grid, SimdField::suppresses, Field::require, Operands::join, Operands::merge, Operands::blank, Option::or, Bits::toNat, Slots::immSlots)))),
+                Undoes(gets = Gets::map(_, Gets::anyByte(λ b => Prefixes::byte(16 * b.slice(4, 4).to_nat()), λ _ => by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Slots::merge_blank(_), x86::Decode::SimdField::SimdField::grid, SimdField::grid, SimdField::suppresses, Field::require, Operands::join, Operands::merge, Operands::blank, Option::or, Bits::toNat, Slots::immSlots)))),
             _ => scaled,
         }
     }

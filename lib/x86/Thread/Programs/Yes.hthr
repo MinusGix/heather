@@ -155,7 +155,7 @@ namespace Yes {
             let r := a.ready;
             have here: SysCall::Here(mine, w) :=
                 eq_subst_l(λ (a: Linear) => mine.Holds(a, SysCall::bytes), a.rip, Code::placed_from(mine, base, code, 22, p.placed).fst);
-            Linux::Writing(here = here, number = a.rax, file = r.rdi, size = map_eq(λ (x: Bits(64)) => x.toNat(), _, _, r.rdx), text = eq_subst_l(λ (a: Linear) => Linux::Text(own, w.mem, a, text), r.rsi, r.text))
+            Linux::Writing(here = here, number = a.rax, file = r.rdi, size = map_eq(λ (x: Bits(64)) => x.to_nat(), _, _, r.rdx), text = eq_subst_l(λ (a: Linear) => Linux::Text(own, w.mem, a, text), r.rsi, r.text))
         };
         have about: (o: World) → (o.numbers = Numbers::start_with(init, About::apart)) → (o.numbers.about(write) = About::output) :=
             λ o same => map_eq(λ (n: Numbers) => n.about(write), _, _, same).trans(Numbers::Same_slot::from_start(init, About::apart).about(write));

@@ -134,7 +134,7 @@ namespace Linux {
     // The thread may read what the call shows to Linux.
     fn Look::Shown(own: Rights, look: Look, word: Gpr → Bits(64), mem: Bytewise) → Sort {
         match look {
-            counted(start, size) => own.Reads(Range(start = word(start), size = word(size).toNat())),
+            counted(start, size) => own.Reads(Range(start = word(start), size = word(size).to_nat())),
             name(start) =>
                 own.Reads(Range(start = word(start), size = few(longest, Linux::name(mem, word(start), longest).length()))),
         }

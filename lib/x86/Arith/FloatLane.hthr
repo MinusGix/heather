@@ -25,7 +25,7 @@ namespace FloatLane {
 namespace RoundGrid {
     fn control(g: RoundGrid, c: Mxcsr) → Mxcsr { c with { mode = g.mode.getD(c.mode) } }
 
-    fn step(g: RoundGrid, t: FloatFormat) → ℕ { Ieee::one(t) / pow(2, g.places.toNat()) }
+    fn step(g: RoundGrid, t: FloatFormat) → ℕ { Ieee::one(t) / pow(2, g.places.to_nat()) }
 }
 
 namespace Inexact {

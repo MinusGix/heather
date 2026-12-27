@@ -64,11 +64,11 @@ namespace Reciprocal {
 // through the modular ring, then cancel the product from both sides.
 theorem word_quotient_parts(
     { n: ℕ }, a, d, q, r: BitVec(n),
-    h: mul(q.toNat(), d.toNat()) + r.toNat() = a.toNat(),
+    h: mul(q.to_nat(), d.to_nat()) + r.to_nat() = a.to_nat(),
 ): r.add(d.mul(q)) = a {
-    let x := q.toNat();
-    let y := d.toNat();
-    let z := r.toNat();
+    let x := q.to_nat();
+    let y := d.to_nat();
+    let z := r.to_nat();
     word_rep_equal(word_rep_add(word_rep(r), word_rep_mul(word_rep(d), word_rep(q))), word_rep(a), nchain(add_comm(z, mul(y, x)), nchain(nunder(λ (v: ℕ) => v + z, mul_comm(y, x)), h)))
 }
 
@@ -82,24 +82,24 @@ namespace BitVec {
 
     theorem udiv_by_reciprocal(
         { n: ℕ }, a, d: BitVec(n), m, k: ℕ,
-        pos: 0 < d.toNat(),
-        low: bv_limit(k) <= word_product(m, d.toNat()),
-        close: Reciprocal::close(a.toNat(), d.toNat(), m, k),
-    ): a.udiv(d) = ofNat(Reciprocal::shift(a.toNat(), m, k)) {
+        pos: 0 < d.to_nat(),
+        low: bv_limit(k) <= word_product(m, d.to_nat()),
+        close: Reciprocal::close(a.to_nat(), d.to_nat(), m, k),
+    ): a.udiv(d) = of_nat(Reciprocal::shift(a.to_nat(), m, k)) {
         let q := a.udiv(d);
-        let t := Reciprocal::shift(a.toNat(), m, k);
+        let t := Reciprocal::shift(a.to_nat(), m, k);
         let e :=
-            nchain(shr_eq_div(word_product(a.toNat(), m), k), Reciprocal::by_mul(a.toNat(), d.toNat(), m, bv_limit(k), pos, low, close));
-        Eq::trans(ofNat_toNat(q), map_eq(λ (v: ℕ) => ofNat(v, n := n), q.toNat(), t, nchain(toNat_udiv(a, d, pos), nflip(e))))
+            nchain(shr_eq_div(word_product(a.to_nat(), m), k), Reciprocal::by_mul(a.to_nat(), d.to_nat(), m, bv_limit(k), pos, low, close));
+        Eq::trans(of_nat_to_nat(q), map_eq(λ (v: ℕ) => of_nat(v, n := n), q.to_nat(), t, nchain(to_nat_udiv(a, d, pos), nflip(e))))
     }
 
     theorem urem_by_reciprocal(
         { n: ℕ }, a, d: BitVec(n), m, k: ℕ,
-        pos: 0 < d.toNat(),
-        low: bv_limit(k) <= word_product(m, d.toNat()),
-        close: Reciprocal::close(a.toNat(), d.toNat(), m, k),
-    ): a.urem(d) = a.sub(d.mul(ofNat(Reciprocal::shift(a.toNat(), m, k)))) {
-        let q := ofNat(Reciprocal::shift(a.toNat(), m, k), n := n);
+        pos: 0 < d.to_nat(),
+        low: bv_limit(k) <= word_product(m, d.to_nat()),
+        close: Reciprocal::close(a.to_nat(), d.to_nat(), m, k),
+    ): a.urem(d) = a.sub(d.mul(of_nat(Reciprocal::shift(a.to_nat(), m, k)))) {
+        let q := of_nat(Reciprocal::shift(a.to_nat(), m, k), n := n);
         urem_eq_sub_mul_udiv(a, d).trans(map_eq(λ (v: BitVec(n)) => a.sub(d.mul(v)), a.udiv(d), q, udiv_by_reciprocal(a, d, m, k, pos, low, close)))
     }
 }

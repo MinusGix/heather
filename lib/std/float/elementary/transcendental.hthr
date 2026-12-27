@@ -15,7 +15,7 @@ fn log_frac_box(a, b, p: ℕ) → DyadicInterval {
     }
 }
 
-fn log_box(q: Rat, p: ℕ) → DyadicInterval { log_frac_box(q.num.natAbs(), q.den(), p) }
+fn log_box(q: Rat, p: ℕ) → DyadicInterval { log_frac_box(q.num.nat_abs(), q.den(), p) }
 
 fn round_function(F: Format, m: Mode, at: ℕ → DyadicInterval, tries: ℕ) → Option<Float(F)> {
     Round::search(F, Round::box(F, m), λ (n, p: ℕ) => at(p), fprec(F) + 16, fprec(F) + 16, 16, tries)

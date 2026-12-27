@@ -138,16 +138,16 @@ namespace Native {
     theorem word_of_bytes(
         m: Bytewise, w, n: ℕ, la: Linear, x: BitVec(w),
         wide: w = 8 * n,
-        h: ∀ j < n, m(la.add(BitVec::ofNat(j))) = Bits::lane(x, 8, j),
+        h: ∀ j < n, m(la.add(BitVec::of_nat(j))) = Bits::lane(x, 8, j),
     ): m.word(w, n, la) = x {
         BitVec::ext_bit_at(w, _, _, λ i g => {
             let c := in_byte(i);
             have fits: 8 * c.byte + c.bit < w := eq_subst_r(λ (k: ℕ) => k < w, c.is, g);
             have inside: c.byte < n :=
                 byte_in(c.byte, c.bit, n, eq_subst_r(λ (k: ℕ) => 8 * c.byte + c.bit < k, wide, fits));
-            have read: m.word(w, n, la).bit(8 * c.byte + c.bit) = m(la.add(BitVec::ofNat(c.byte))).bit(c.bit) :=
+            have read: m.word(w, n, la).bit(8 * c.byte + c.bit) = m(la.add(BitVec::of_nat(c.byte))).bit(c.bit) :=
                 Bits::ofBytes_bit(w, List::map(la.span(n), m), c.byte, c.bit, c.small, fits).trans(map_eq(λ (b: Byte) => b.bit(c.bit), _, _, Linear::span_get(m, bv(0, 8), la, n, c.byte, inside)));
-            have is_: m(la.add(BitVec::ofNat(c.byte))).bit(c.bit) = Bits::bit(x, 8 * c.byte + c.bit) :=
+            have is_: m(la.add(BitVec::of_nat(c.byte))).bit(c.bit) = Bits::bit(x, 8 * c.byte + c.bit) :=
                 map_eq(λ (b: Byte) => b.bit(c.bit), _, _, h(c.byte, inside)).trans(Bits::lane_bit(x, c.byte, c.bit, c.small));
             eq_subst_r(λ (k: ℕ) => m.word(w, n, la).bit(k) = Bits::bit(x, k), c.is, read.trans(is_))
         })
@@ -160,7 +160,7 @@ namespace Native {
             [] => λ _ => true,
             [x, .._] with (rest) => λ ys => match ys {
                 [] => false,
-                [y, ..ys] => and_then(same(x.toNat(), y.toNat()), rest(ys)),
+                [y, ..ys] => and_then(same(x.to_nat(), y.to_nat()), rest(ys)),
             },
         }
     }
@@ -209,7 +209,7 @@ namespace Native {
                     let b := both_true(_, _, h);
                     let more := ih(ys, b.snd);
                     PartOf::mk(one_more_fits(_, _, more.fits), λ i g => match i {
-                        0 => BitVec::toNat_inj(x, y, same_sound(_, _, b.fst)),
+                        0 => BitVec::to_nat_inj(x, y, same_sound(_, _, b.fst)),
                         i + 1 => more.same_(i, less_before(i, xs.len(), g)),
                     })
                 },

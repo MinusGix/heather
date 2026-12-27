@@ -96,7 +96,7 @@ namespace Vmcs {
         let injecting := v.injected().valid();
         {
             let urgent := v.injects([EventKind::nmi]) || v.injectsException(VectorOf::machineCheck);
-            [(true, [c.vmx.hasActivity(v.get(Vmcs::activityState).toNat())]), (! v.inState(ActivityState::active), [! v.blockedBySti(), ! v.blockedByMovSs()]), (v.inState(ActivityState::halted), [beq(v.ss().dpl(), 0)]), (v.inState(ActivityState::halted) && injecting, [urgent || v.injects([EventKind::external]) || v.injectsException(VectorOf::debug) || v.injectsMonitorTrap()]), (v.inState(ActivityState::shutdown) && injecting, [urgent]), (v.inState(ActivityState::waitForSipi), [! injecting])]
+            [(true, [c.vmx.hasActivity(v.get(Vmcs::activityState).to_nat())]), (! v.inState(ActivityState::active), [! v.blockedBySti(), ! v.blockedByMovSs()]), (v.inState(ActivityState::halted), [beq(v.ss().dpl(), 0)]), (v.inState(ActivityState::halted) && injecting, [urgent || v.injects([EventKind::external]) || v.injectsException(VectorOf::debug) || v.injectsMonitorTrap()]), (v.inState(ActivityState::shutdown) && injecting, [urgent]), (v.inState(ActivityState::waitForSipi), [! injecting])]
         }
     }
 
@@ -157,7 +157,7 @@ namespace Vmcs {
 
     fn linkValid(v: Vmcs, c: CpuModel, current: PAddr) → Sem(Bool) {
         let link := v.get(Vmcs::linkPointer);
-        if beq(link, Masks::everyBit) { Sem::pure(true) } else if (! c.aligned(12, link)) || beq(link.toNat(), current) { Sem::pure(false) } else { Sem::pure(beq((<- Virt::loadPhysical(32, link.toNat())), Bits::ofBool(1, v.has(VmxControl::shadowing)).append(c.vmx.revision()))) }
+        if beq(link, Masks::everyBit) { Sem::pure(true) } else if (! c.aligned(12, link)) || beq(link.to_nat(), current) { Sem::pure(false) } else { Sem::pure(beq((<- Virt::loadPhysical(32, link.to_nat())), Bits::ofBool(1, v.has(VmxControl::shadowing)).append(c.vmx.revision()))) }
     }
 
     // Entries that the host already uses need not be checked.

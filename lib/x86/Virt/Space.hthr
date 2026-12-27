@@ -40,7 +40,7 @@ namespace Regs {
 namespace Space {
     // The log of dirty pages has 512 entries and is filled downwards. SDM 3C 31.3.6,
     // APM 2 15.25.15.
-    fn logRoom(index: Bits(64)) → ℕ { if blt(index.toNat(), 512) { index.toNat() + 1 } else { 0 } }
+    fn logRoom(index: Bits(64)) → ℕ { if blt(index.to_nat(), 512) { index.to_nat() + 1 } else { 0 } }
 }
 
 namespace Virt {
@@ -119,15 +119,15 @@ namespace Virt {
     // The processor may fill the free entries at any time.
     fn openLog(page, index: Bits(64)) → Sem(Unit) {
         let free := 8 * Space::logRoom(index);
-        <- Sem::when(bne(free, 0), Virt::occupy(page.toNat(), free));
-        Sem::when(bne(free, Address::pageBytes), Virt::lease(page.toNat() + free, Address::pageBytes - free))
+        <- Sem::when(bne(free, 0), Virt::occupy(page.to_nat(), free));
+        Sem::when(bne(free, Address::pageBytes), Virt::lease(page.to_nat() + free, Address::pageBytes - free))
     }
 
     // No flag is set from here on. Returns the new index.
     fn closeLog(page, index: Bits(64)) → Sem(Bits(64)) {
         <- Virt::persistVirt(λ v => v with { space = v.space with { logRoom = Some(0) } });
         let pages <- Sem::ask(Req::virt(VirtReq::logged));
-        <- Sem::forM(λ x => Virt::storePhysical(page.toNat() + (8 * (index.toNat() - x.snd)), Bits::ofNat(64, x.fst)), pages.reverse().zipIdx());
+        <- Sem::forM(λ x => Virt::storePhysical(page.to_nat() + (8 * (index.to_nat() - x.snd)), Bits::ofNat(64, x.fst)), pages.reverse().zipIdx());
         Sem::pure((index - Bits::ofNat(64, pages.length())) & bv(0xFFFF, 64))
     }
 }

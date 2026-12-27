@@ -30,7 +30,7 @@ namespace SvmExit {
 
     fn drWrite(dr: ℕ) → ℕ { 0x30 + dr }
 
-    fn exception(vector: Bits(8)) → ℕ { 0x40 + vector.toNat() }
+    fn exception(vector: Bits(8)) → ℕ { 0x40 + vector.to_nat() }
 
     fn intr → ℕ { 0x60 }
 

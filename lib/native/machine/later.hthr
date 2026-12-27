@@ -118,7 +118,7 @@ namespace Native {
     theorem part_sound(
         { own: Rights }, r: Range,
         sound: Rights::Sound(own),
-        low: (a: Linear) → r.Has(a) → a.toNat() < pow(2, 47),
+        low: (a: Linear) → r.Has(a) → a.to_nat() < pow(2, 47),
         clear: (a: Linear) → r.Has(a) → own.code(a) = None,
     ): Rights::Sound(own.with_range(r)) {
         Rights::Sound(

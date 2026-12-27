@@ -155,7 +155,7 @@ struct Numbers {
 
 namespace Numbers {
     fn start_with(init: InitialFds, sorts: Option<ℕ> → About) → Numbers {
-        Numbers { file: λ x => init.slot(x.toNat()), count: 3, sorts: sorts }
+        Numbers { file: λ x => init.slot(x.to_nat()), count: 3, sorts: sorts }
     }
 
     fn start(sorts: Option<ℕ> → About) → Numbers { start_with(InitialFds::all, sorts) }
@@ -190,7 +190,7 @@ namespace Numbers {
     fn slot_of(self: Numbers, x: Bits(64)) → Option<ℕ> {
         match self.file(x) {
             Some(n) => Some(n),
-            None => if blt(x.toNat(), 3) { Some(x.toNat()) } else { None },
+            None => if blt(x.to_nat(), 3) { Some(x.to_nat()) } else { None },
         }
     }
 
@@ -224,8 +224,8 @@ namespace Numbers {
                 Numbers { file: λ y => if beq(y, x) { None } else { self.file(y) }, count: self.count, sorts: self.sorts },
             other(_, _, _) => if is_reserve_fd(r) {
                 match Answer::of(a.word) {
-                    did(_) => if blt(a.word.toNat(), 3) {
-                        Numbers { file: λ x => if beq(x, a.word) { Some(a.word.toNat()) } else { self.file(x) }, count: self.count, sorts: self.sorts }
+                    did(_) => if blt(a.word.to_nat(), 3) {
+                        Numbers { file: λ x => if beq(x, a.word) { Some(a.word.to_nat()) } else { self.file(x) }, count: self.count, sorts: self.sorts }
                     } else {
                         Numbers { file: λ x => if beq(x, a.word) { Some(self.count) } else { self.file(x) }, count: Succ(self.count), sorts: self.sorts }
                     },
@@ -248,7 +248,7 @@ namespace Numbers {
             },
             other(_, _, _) => match probe_fd_of(r) {
                 Some(fd) => match Answer::of(a.word) {
-                    did(_) => if blt(fd.toNat(), 3) { ¬(self.file(fd) = None) } else { Unit },
+                    did(_) => if blt(fd.to_nat(), 3) { ¬(self.file(fd) = None) } else { Unit },
                     _ => Unit,
                 },
                 None => if is_reserve_fd(r) {
@@ -280,7 +280,7 @@ namespace Numbers {
                 rw(after);
                 if is_reserve_fd(r) {
                     match Answer::of(a.word) {
-                        did(_) => if blt(a.word.toNat(), 3) { Refl() } else { Refl() },
+                        did(_) => if blt(a.word.to_nat(), 3) { Refl() } else { Refl() },
                         _ => Refl(),
                     }
                 } else {
@@ -309,7 +309,7 @@ namespace Numbers {
                 rw(Numbers::Free);
                 match probe_fd_of(r) {
                     Some(fd) => match Answer::of(a.word) {
-                        did(_) => if blt(fd.toNat(), 3) { free } else { () },
+                        did(_) => if blt(fd.to_nat(), 3) { free } else { () },
                         _ => (),
                     },
                     None => if is_reserve_fd(r) {
@@ -342,7 +342,7 @@ namespace Numbers {
                 rw(Numbers::Free);
                 match probe_fd_of(r) {
                     Some(fd) => match Answer::of(a.word) {
-                        did(_) => if blt(fd.toNat(), 3) {
+                        did(_) => if blt(fd.to_nat(), 3) {
                             match self.file(fd) {
                                 None => Inr(λ h => h(Refl())),
                                 Some(_) => Inl(λ h => none_some(h.symm)),
@@ -385,7 +385,7 @@ namespace Numbers {
             count = Refl(),
             slots = λ x => {
                 rw(slot_of, start, start_with);
-                match x.toNat() {
+                match x.to_nat() {
                     0 => match init.fd0 {
                         true => Refl(),
                         false => Refl(),
@@ -464,7 +464,7 @@ namespace Numbers {
                 rw(Numbers::after);
                 if is_reserve_fd(r) {
                     match Answer::of(a.word) {
-                        did(_) => if blt(a.word.toNat(), 3) {
+                        did(_) => if blt(a.word.to_nat(), 3) {
                             Same_slot(
                                 sorts = s.sorts,
                                 count = s.count,
@@ -544,9 +544,9 @@ namespace Linux {
         match f {
             nothing => mem,
             some(start, size) => overlay(mem, Fills::word(g, start), size, bytes),
-            counted(start, size) => overlay(mem, Fills::word(g, start), Fills::word(g, size).toNat(), bytes),
+            counted(start, size) => overlay(mem, Fills::word(g, start), Fills::word(g, size).to_nat(), bytes),
             fresh(start, size) =>
-                if beq(answer, Fills::word(g, start)) { overlay(mem, Fills::word(g, start), Fills::word(g, size).toNat(), bytes) } else { mem },
+                if beq(answer, Fills::word(g, start)) { overlay(mem, Fills::word(g, start), Fills::word(g, size).to_nat(), bytes) } else { mem },
             getfd => mem,
         }
     }

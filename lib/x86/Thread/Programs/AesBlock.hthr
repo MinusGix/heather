@@ -105,7 +105,7 @@ namespace AesBlock {
         AesRound::apply(held(middle, v, sub(n, 1)), last) ⊕ key(v, n)
     }
 
-    fn rounds(v: View) → ℕ { v.gpr.rdx.toNat() }
+    fn rounds(v: View) → ℕ { v.gpr.rdx.to_nat() }
 
     // ## What the instructions leave in XMM0
 
@@ -221,11 +221,11 @@ namespace AesBlock {
                     Bits::counted(Succ(i), v.gpr.rdx, by omega, counted.symm.trans(Compare::equal(s.rcx + bv(1, 64), v.gpr.rdx, end)));
                 have value: load(after(v, x), v.gpr.rdi) = done(middle, last, v, rounds(v)) :=
                     stored.trans(stepped_is(last, s.low0, fetched).trans(eq_congr(cong_fn(λ x k => AesRound::apply(x, last) ⊕ k, block), key_is).trans(cong_fn(done(middle, last, v), all))));
-                (Rights::writing(v.gpr.rdi, 16, λ a at => g.block(a, at)), (Rights::reading(v.gpr.rsp, 8, g.call.readable), (eq_subst_r(λ (a: Linear) => Lt(a.toNat(), pow(2, 47)), back, g.call.lands), Eventually::Around::left(Done(returned = HasReturned(rip = back, rsp = Refl(), saved = Refl(), kept = Refl(), up = Eq::trans(Refl(), up)), block = value, rest = λ a no => elsewhere(v, x, Range::mk(a, 1), λ b at here => no(eq_subst_r(λ (b: Linear) => target(v).Has(b), Range::only(a, b, here), at)), a, Range::itself(a)))))))
+                (Rights::writing(v.gpr.rdi, 16, λ a at => g.block(a, at)), (Rights::reading(v.gpr.rsp, 8, g.call.readable), (eq_subst_r(λ (a: Linear) => Lt(a.to_nat(), pow(2, 47)), back, g.call.lands), Eventually::Around::left(Done(returned = HasReturned(rip = back, rsp = Refl(), saved = Refl(), kept = Refl(), up = Eq::trans(Refl(), up)), block = value, rest = λ a no => elsewhere(v, x, Range::mk(a, 1), λ b at here => no(eq_subst_r(λ (b: Linear) => target(v).Has(b), Range::only(a, b, here), at)), a, Range::itself(a)))))))
             },
             λ more => {
                 have some: Succ(i) < rounds(v) :=
-                    turns_left(Succ(i), k, rounds(v), left, λ e => Compare::unequal(s.rcx + bv(1, 64), v.gpr.rdx, more, counted.trans(cong_fn(λ j => bv(j, 64), e).trans(BitVec::ofNat_toNat(v.gpr.rdx)))));
+                    turns_left(Succ(i), k, rounds(v), left, λ e => Compare::unequal(s.rcx + bv(1, 64), v.gpr.rdx, more, counted.trans(cong_fn(λ j => bv(j, 64), e).trans(BitVec::of_nat_to_nat(v.gpr.rdx)))));
                 Eventually::Around::turned(k - 1, turn_down(Succ(i), k, rounds(v), left, some), Turning(i = Succ(i), s = _, left = turn_kept(Succ(i), k, rounds(v), left, some), count = counted, keys = place, block = stepped_is(middle, s.low0, fetched).trans(eq_congr(cong_fn(λ x k => AesRound::apply(x, middle) ⊕ k, block), key_is)), at = Refl(), up = Eq::trans(Refl(), up)))
             },
         )))

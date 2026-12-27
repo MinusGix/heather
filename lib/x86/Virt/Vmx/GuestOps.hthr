@@ -129,9 +129,9 @@ namespace VmxGuest {
     // A long gap starts a new loop, and a long loop exits.
     fn timePause(g: VmxGuest) → Sem(Unit) {
         let now <- Sem::askPlatform(PlatformReq::clock);
-        let same := Option::filter(λ p => ble(now - p.last, g.vmcs.get(Vmcs::pauseGap).toNat()), g.pauses);
+        let same := Option::filter(λ p => ble(now - p.last, g.vmcs.get(Vmcs::pauseGap).to_nat()), g.pauses);
         let first := Option::map(same, λ x => x.first).getD(now);
-        <- Sem::when(blt(g.vmcs.get(Vmcs::pauseWindow).toNat(), now - first), VmxGuest::exitWith(VmxExit::pause, ExitReport::nothing));
+        <- Sem::when(blt(g.vmcs.get(Vmcs::pauseWindow).to_nat(), now - first), VmxGuest::exitWith(VmxExit::pause, ExitReport::nothing));
         (g with { pauses = Some(PauseLoop(first = first, last = now)) }).setGuest()
     }
 
@@ -187,7 +187,7 @@ namespace VmxGuest {
 
     // The last bit of the field stands for all higher numbers in EAX.
     fn exitIfListed(g: VmxGuest, field, code: ℕ) → Sem(Unit) {
-        Sem::when(g.vmcs.get(field).bit(min((<- ReadWrite::readGpr(Size::b32, Gpr::rax)).toNat(), 63)), VmxGuest::exitWith(code, ExitReport::nothing))
+        Sem::when(g.vmcs.get(field).bit(min((<- ReadWrite::readGpr(Size::b32, Gpr::rax)).to_nat(), 63)), VmxGuest::exitWith(code, ExitReport::nothing))
     }
 
     fn privilegedState → Sem(Unit) {
@@ -216,8 +216,8 @@ namespace VmxGuest {
     fn switchEptp(g: VmxGuest) → Sem(Unit) {
         let c <- Sem::cpu;
         let k := Bits::zext(64, (<- ReadWrite::readGpr(Size::b32, Gpr::rcx)));
-        <- Sem::when(ble(512, k.toNat()), VmxGuest::exitWith(VmxExit::vmfunc, ExitReport::nothing));
-        let pointer <- Virt::loadPhysical(64, g.vmcs.get(Vmcs::eptpList).toNat() + (8 * k.toNat()));
+        <- Sem::when(ble(512, k.to_nat()), VmxGuest::exitWith(VmxExit::vmfunc, ExitReport::nothing));
+        let pointer <- Virt::loadPhysical(64, g.vmcs.get(Vmcs::eptpList).to_nat() + (8 * k.to_nat()));
         <- Virt::checkLeases;
         let sameWalk := beq(EptPointer::levels(pointer), EptPointer::levels(g.vmcs.get(Vmcs::eptPointer)));
         <- Sem::when((! sameWalk) || (! c.acceptsEptPointer(pointer)), VmxGuest::exitWith(VmxExit::vmfunc, ExitReport::nothing));
@@ -235,7 +235,7 @@ namespace VmxGuest {
 
     // Only function 0 can be enabled.
     fn execVmfunc(g: VmxGuest) → Sem(Unit) {
-        let n := (<- ReadWrite::readGpr(Size::b32, Gpr::rax)).toNat();
+        let n := (<- ReadWrite::readGpr(Size::b32, Gpr::rax)).to_nat();
         <- Fault::udIf((! g.vmcs.has(VmxControl::functions)) || blt(63, n));
         if g.vmcs.has(VmxControl(field = Vmcs::functionControls, bit = n)) { g.switchEptp() } else { VmxGuest::exitWith(VmxExit::vmfunc, ExitReport::nothing) }
     }
@@ -253,7 +253,7 @@ namespace VmxGuest {
     fn shadowed(g: VmxGuest, bitmap: ℕ, number: Gpr, exit: Sem(Unit), m: PAddr → Vmcs → Sem(Unit)) → Sem(Unit) {
         let e <- Privileged::readNative(number);
         <- Sem::when((! g.vmcs.has(VmxControl::shadowing)) || bne(e >> 15, bv(0, 64)), exit);
-        <- Sem::when((<- Virt::mapBit(g.vmcs.get(bitmap), e.toNat())), exit);
+        <- Sem::when((<- Virt::mapBit(g.vmcs.get(bitmap), e.to_nat())), exit);
         <- Fault::requireCpl0;
         match g.vmcs.shadowVmcs() {
             Some(a) => { m(a, (<- g.root.activated(a))) },

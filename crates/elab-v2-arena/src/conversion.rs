@@ -113,7 +113,7 @@ impl Arena {
     }
 
     /// Open the name at the head of `x`, or take the field that it asks for, and no more than that.
-    /// `laws.monoid.unit` is `BitVec::ofNat(0)` then, and not yet what that computes to. A field of
+    /// `laws.monoid.unit` is `BitVec::of_nat(0)` then, and not yet what that computes to. A field of
     /// what a loop gives stays as it is, since finding it would run the loop.
     pub(super) fn open_once(&mut self, module: &Module, x: E) -> Result<E> {
         let (Global(id, _), args) = self.head_args(x) else { return Ok(x) };

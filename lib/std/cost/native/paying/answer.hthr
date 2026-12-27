@@ -1,6 +1,6 @@
 // A time that depends on the answer.
 //
-//     find_byte::native.time_le(operations, λ xs n c fits => 5 * (find_byte(xs, n, c, fits)).toNat() + 5)
+//     find_byte::native.time_le(operations, λ xs n c fits => 5 * (find_byte(xs, n, c, fits)).to_nat() + 5)
 //
 // So a search stops where it finds something. It says more than `5 * n`: if the byte is at place 3, the
 // search takes 20 operations, however long the list is.

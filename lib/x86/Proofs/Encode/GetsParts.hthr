@@ -147,7 +147,7 @@ namespace GetsParts {
         y: Sum::<h.x4 = 0, h.x4 = 16>,
     ): {
         let n :=
-            Bits::ofNat(5, ((low + h.b) % 16) + (if beq(h.encoding, Encoding::evex) { 2 * h.x } else { 0 })).toNat();
+            Bits::ofNat(5, ((low + h.b) % 16) + (if beq(h.encoding, Encoding::evex) { 2 * h.x } else { 0 })).to_nat();
         RegField::fits(d, h, RegField::vec(n)) × Within(n % 16, h.b) × Within((n / 16) * 8, h.x + h.x4) × ((n % 8) = low)
     } {
         by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Prefixes::bit3, Prefixes::bit4, RegField::number, RegField::fits, RegField::needsRex, RmField::register, RmField::base, RmField::baseNumber, RmField::indexNumber, Bits::ofNat, Bits::toNat)
@@ -156,7 +156,7 @@ namespace GetsParts {
 
 namespace RmOk {
     theorem vec({ w: Seen }, { l: Bool }, { s: Size16Up }, k: OnRegister(w)):
-        RmOk(w, l, s, RmField::reg(RegField::vec(Bits::ofNat(5, ((w.m.field(0, 3) + w.h.b) % 16) + (if beq(w.h.encoding, Encoding::evex) { 2 * w.h.x } else { 0 })).toNat())), 0)
+        RmOk(w, l, s, RmField::reg(RegField::vec(Bits::ofNat(5, ((w.m.field(0, 3) + w.h.b) % 16) + (if beq(w.h.encoding, Encoding::evex) { 2 * w.h.x } else { 0 })).to_nat())), 0)
     {
         let v :=
             GetsParts::vector(w.d, w.h, _, Address::field_lt(w.m, 0), w.parsed.tidy.b, w.parsed.tidy.x, w.parsed.tidy.x4);
@@ -262,7 +262,7 @@ namespace RegOk {
     }
 
     theorem vec(w: Seen, n: ℕ, x: Within(n, w.h.r)):
-        RegOk(w, RegField::vec(Bits::ofNat(5, n % (if w.h.rex2 { 16 } else { 32 })).toNat()))
+        RegOk(w, RegField::vec(Bits::ofNat(5, n % (if w.h.rex2 { 16 } else { 32 })).to_nat()))
     {
         Path::carry(λ (z: ℕ) => RegOk(w, RegField::vec(z)), Path::back(Native::toNat_ofNat(5, n % (if w.h.rex2 { 16 } else { 32 }))), vec_ok(w, n, x, w.h.rex2, Refl()))
     }
@@ -332,7 +332,7 @@ namespace VvvvOk {
     }
 
     theorem small(w: Seen, n: ℕ, x: VvvvOk(w, RegField::vec(n))):
-        VvvvOk(w, RegField::plain(Bits::ofNat(3, n).toNat()))
+        VvvvOk(w, RegField::plain(Bits::ofNat(3, n).to_nat()))
     {
         by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Prefixes::bit3, Prefixes::bit4, RegField::number, RegField::fits, RegField::needsRex, RmField::register, RmField::base, RmField::baseNumber, RmField::indexNumber, Bits::ofNat, Bits::toNat)
     }
@@ -366,9 +366,9 @@ namespace VvvvOk {
     }
 
     theorem index(w: Seen, n: ℕ, lt: Lt(n, 16)):
-        VvvvOk(w, RegField::vec((Bits::ofNat(5, n + w.h.v4).toNat() / 16) * 16))
+        VvvvOk(w, RegField::vec((Bits::ofNat(5, n + w.h.v4).to_nat() / 16) * 16))
     {
-        let same: (Bits::ofNat(5, n + w.h.v4).toNat() / 16) * 16 = w.h.v4 :=
+        let same: (Bits::ofNat(5, n + w.h.v4).to_nat() / 16) * 16 = w.h.v4 :=
             Path::then(Path::along(λ (x: ℕ) => (x / 16) * 16, Native::toNat_ofNat(5, n + w.h.v4)), index_number(n, w.h.v4, lt, w.parsed.tidy.v4));
         Path::carry(λ (x: ℕ) => VvvvOk(w, RegField::vec(x)), Path::back(same), index_own(w))
     }
@@ -519,8 +519,8 @@ namespace GetsParts {
 
     theorem cond_code_lt(c: ℕ): c % 16 < 16 { by ground() }
 
-    theorem cond_code(c: Byte): Field::condCode(Field::condOf(c.field(0, 4))) = (c.toNat() % 16) {
-        Path::then(Path::along(λ (z: ℕ) => Field::condCode(Field::condOf(z)), Path::then(Feed::field_eq(c, 0, 4), cond_code_low(c.toNat()))), cond_code_at(_, cond_code_lt(c.toNat())))
+    theorem cond_code(c: Byte): Field::condCode(Field::condOf(c.field(0, 4))) = (c.to_nat() % 16) {
+        Path::then(Path::along(λ (z: ℕ) => Field::condCode(Field::condOf(z)), Path::then(Feed::field_eq(c, 0, 4), cond_code_low(c.to_nat()))), cond_code_at(_, cond_code_lt(c.to_nat())))
     }
 }
 
@@ -744,7 +744,7 @@ namespace Gives {
     theorem inOpcode_twice(c: ℕ): (c / 1) % 8 % 8 = (c / 1) % 8 { by ground() }
 
     theorem inOpcode_small(c: Byte): c.field(0, 3) % 8 = c.field(0, 3) {
-        Path::carry(λ (z: ℕ) => z % 8 = z, Path::back(Feed::field_eq(c, 0, 3)), inOpcode_twice(c.toNat()))
+        Path::carry(λ (z: ℕ) => z % 8 = z, Path::back(Feed::field_eq(c, 0, 3)), inOpcode_twice(c.to_nat()))
     }
 
     theorem inOpcode_one(c: ℕ): (c / 1) % 8 % 8 = c % 8 { by ground() }
@@ -755,11 +755,11 @@ namespace Gives {
         e: r.number() = (w.h.opcode.field(0, 3) + w.h.b),
     ): Gives(w, GetsParts::opcodeSlots, Field::inOpcode(r), 0) {
         let n := r.number();
-        let three: w.h.opcode.field(0, 3) % 8 = w.h.opcode.toNat() % 8 :=
-            Path::then(Path::along(λ (z: ℕ) => z % 8, Feed::field_eq(w.h.opcode, 0, 3)), inOpcode_one(w.h.opcode.toNat()));
-        let field: w.h.opcode.field(0, 3) = w.h.opcode.toNat() % 8 :=
+        let three: w.h.opcode.field(0, 3) % 8 = w.h.opcode.to_nat() % 8 :=
+            Path::then(Path::along(λ (z: ℕ) => z % 8, Feed::field_eq(w.h.opcode, 0, 3)), inOpcode_one(w.h.opcode.to_nat()));
+        let field: w.h.opcode.field(0, 3) = w.h.opcode.to_nat() % 8 :=
             Path::then(Path::back(inOpcode_small(w.h.opcode)), three);
-        let low: (n % 8) = (w.h.opcode.toNat() % 8) :=
+        let low: (n % 8) = (w.h.opcode.to_nat() % 8) :=
             Path::then(Path::along(λ (z: ℕ) => z % 8, e), Path::then(GetsParts::low_bits(w.h.opcode, w.h.b, w.parsed.tidy.b).fst, field));
         let start: Ok(w, GetsParts::opcodeSlots, Operands::blank with { low = n % 8 }, 0) := Ok::start(low);
         let k: RmOk(w, false, w.d.mode.codeSize(), RmField::inOpcode(r), 0) :=

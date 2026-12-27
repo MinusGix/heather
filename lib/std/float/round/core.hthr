@@ -331,14 +331,14 @@ fn dy_st(F: Format, n: ℕ, e: Int) → Bool {
 }
 
 fn round_dyadic(F: Format, mode: Mode, d: Dyadic) → Float(F) {
-    round_at(F, mode, dsign_or(d, false), d.mant.natAbs(), d.exp, false)
+    round_at(F, mode, dsign_or(d, false), d.mant.nat_abs(), d.exp, false)
 }
 
 fn rat_p(F: Format) → ℕ { pow(2, isub(qmin(F), OfNat(1)).pos_part()) }
 
 fn rat_q(F: Format) → ℕ { pow(2, isub(qmin(F), OfNat(1)).neg_part()) }
 
-fn rat_grid_div(F: Format, x: Rat) → DivMod { ldiv(mul(x.num.natAbs(), rat_q(F)), mul(x.den(), rat_p(F))) }
+fn rat_grid_div(F: Format, x: Rat) → DivMod { ldiv(mul(x.num.nat_abs(), rat_q(F)), mul(x.den(), rat_p(F))) }
 
 fn rat_h(F: Format, x: Rat) → ℕ { quot(rat_grid_div(F, x)) }
 
@@ -615,7 +615,7 @@ theorem units_le_max(F: Format, f: Finite(F)): finite_units(F, f) <= finite_unit
 theorem fsigned_le(s: Bool, n: ℕ): Int::Le(of_sign(s, n), OfNat(n)) {
     match s {
         false => ile_refl(OfNat(n)),
-        true => ile_trans(Int::neg_of_nat(n), OfNat(0), OfNat(n), neg_ofNat_le_zero(n), zero_le_ofNat(n)),
+        true => ile_trans(Int::neg_of_nat(n), OfNat(0), OfNat(n), neg_of_nat_le_zero(n), zero_le_of_nat(n)),
     }
 }
 
@@ -714,7 +714,7 @@ theorem dy_approx(
 }
 
 theorem dy_signed_parts(F: Format, m, e: Int):
-    SignedApprox(F, drat(Dyadic::mk(m, e)), dsign_or(Dyadic::mk(m, e), false), dy_h(F, m.natAbs(), e), dy_st(F, m.natAbs(), e))
+    SignedApprox(F, drat(Dyadic::mk(m, e)), dsign_or(Dyadic::mk(m, e), false), dy_h(F, m.nat_abs(), e), dy_st(F, m.nat_abs(), e))
 {
     match m {
         OfNat(n) => match n {
@@ -728,7 +728,7 @@ theorem dy_signed_parts(F: Format, m, e: Int):
 }
 
 theorem dy_signed_approx(F: Format, d: Dyadic):
-    SignedApprox(F, drat(d), dsign_or(d, false), dy_h(F, d.mant.natAbs(), d.exp), dy_st(F, d.mant.natAbs(), d.exp))
+    SignedApprox(F, drat(d), dsign_or(d, false), dy_h(F, d.mant.nat_abs(), d.exp), dy_st(F, d.mant.nat_abs(), d.exp))
 {
     dy_signed_parts(F, d.mant, d.exp)
 }

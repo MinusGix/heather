@@ -55,7 +55,7 @@ namespace Native {
     fn load_first → Instr { Asm::movImm(Size::b64, Gpr::r11, 0x10_0000_0000) }
 
     fn from_number(item: Width) → Instr {
-        Instr::move(Move::lea(Size16Up::b64, Gpr::rdi, Does::scaled(Gpr::r11, Gpr::rdi, scale_of(item), BitVec::ofNat(0))))
+        Instr::move(Move::lea(Size16Up::b64, Gpr::rdi, Does::scaled(Gpr::r11, Gpr::rdi, scale_of(item), BitVec::of_nat(0))))
     }
 
     fn entrance_code(item: Width) → List<Instr> { [load_first, from_number(item)] }

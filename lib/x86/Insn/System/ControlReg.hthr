@@ -119,9 +119,9 @@ namespace ControlReg {
         let la := Segmentation::instructionStart(r);
         let same: Sem(Bool) := {
             let found <- Access::translateLinear(la, AccessKind::execute);
-            Sem::pure(beq(found, (<- PageRoot::hostAddress(la.toNat(), AccessKind::execute))))
+            Sem::pure(beq(found, (<- PageRoot::hostAddress(la.to_nat(), AccessKind::execute))))
         };
-        Fault::stuckUnless((<- same.onFault(λ e => Sem::pure(e.isNestedPageFault() && bne(la.toNat() % Address::pageBytes, 0)))))
+        Fault::stuckUnless((<- same.onFault(λ e => Sem::pure(e.isNestedPageFault() && bne(la.to_nat() % Address::pageBytes, 0)))))
     }
 
     // With EFER.LME set this enters long mode (SDM 3A 12.8.5, APM 2 14.6). Walks cached before an

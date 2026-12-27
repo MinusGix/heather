@@ -302,7 +302,7 @@ namespace Native::Owning::Outline {
         let E := went_on(_, _, _, e);
         let ok := both_none(_, _, E.none);
         let two := both_none(_, _, ok.fst);
-        Places::along(to, E.same_, step_right_(S, sh, r, cells, cell, bytes, at, p, i, q, far, vs, args, fine, two.fst, both_none(_, _, two.snd).fst, ok.snd, x, far_(stepped(at_ref(r)(vs.fst), vs.snd.fst.toNat() * cells + cell), new_ref(r, stepped(at_ref(r)(vs.fst), vs.snd.fst.toNat() * cells + cell), x))))
+        Places::along(to, E.same_, step_right_(S, sh, r, cells, cell, bytes, at, p, i, q, far, vs, args, fine, two.fst, both_none(_, _, two.snd).fst, ok.snd, x, far_(stepped(at_ref(r)(vs.fst), vs.snd.fst.to_nat() * cells + cell), new_ref(r, stepped(at_ref(r)(vs.fst), vs.snd.fst.to_nat() * cells + cell), x))))
     }
 
     // The operations on places. `far_` is what the reader has proved right behind this one.

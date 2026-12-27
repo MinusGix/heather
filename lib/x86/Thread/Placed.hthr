@@ -122,7 +122,7 @@ namespace Code {
         h: Placed(own, la, rest),
         right: RightWith(own.features, rest),
         met: Meets(own, Path::landing(la, rest)),
-    ): Lt(la.toNat(), pow(2, 47)) {
+    ): Lt(la.to_nat(), pow(2, 47)) {
         match rest {
             [] => met.fst,
             [l, ..more] => match l {

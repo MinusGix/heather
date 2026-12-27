@@ -210,8 +210,8 @@ namespace Native {
         small: c < 8,
         inside: b < n,
         fits: 8 * b + c < w,
-    ): m.word(w, n, la).bit(8 * b + c) = m(la.add(BitVec::ofNat(b))).bit(c) {
-        Bits::ofBytes_bit(w, List::map(la.span(n), m), b, c, small, fits).trans(map_eq(λ (x: Byte) => x.bit(c), _, _, Linear::span_get(m, BitVec::ofNat(0), la, n, b, inside)))
+    ): m.word(w, n, la).bit(8 * b + c) = m(la.add(BitVec::of_nat(b))).bit(c) {
+        Bits::ofBytes_bit(w, List::map(la.span(n), m), b, c, small, fits).trans(map_eq(λ (x: Byte) => x.bit(c), _, _, Linear::span_get(m, BitVec::of_nat(0), la, n, b, inside)))
     }
 
     theorem byte_inside(i, b, c, w, n: ℕ, is_: i = 8 * b + c, g: i < w, wide: w = 8 * n): b < n { by omega }
@@ -254,7 +254,7 @@ namespace Native {
 
     fn is_reg(l: ℕ) → Bool { leb(Succ(l), 15) }
 
-    fn slot_address(l: ℕ) → Address { Does::near(Gpr::rsp, BitVec::ofNat(8 * sub(l, 15))) }
+    fn slot_address(l: ℕ) → Address { Does::near(Gpr::rsp, BitVec::of_nat(8 * sub(l, 15))) }
 
     fn at_reg(sz: Size, l: ℕ) → Reg(sz) { Reg::low(sz, reg(l)) }
 

@@ -57,7 +57,7 @@ namespace Native {
         }
     }
 
-    theorem sum_at_most({ n: ℕ }, x, y: BitVec(n)): (x + y).toNat() <= x.toNat() + y.toNat() {
+    theorem sum_at_most({ n: ℕ }, x, y: BitVec(n)): (x + y).to_nat() <= x.to_nat() + y.to_nat() {
         match Word::add_known(n, x, y) {
             Inl(h) => {
                 let ⟨_, sum⟩ := h;
@@ -70,10 +70,10 @@ namespace Native {
         }
     }
 
-    theorem product_at_most({ n: ℕ }, x, y: BitVec(n)): (x * y).toNat() <= x.toNat() * y.toNat() {
+    theorem product_at_most({ n: ℕ }, x, y: BitVec(n)): (x * y).to_nat() <= x.to_nat() * y.to_nat() {
         match Word::mul_known(n, x, y) {
             Inl(h) => { rw(h.right); le_refl(_) },
-            Inr(h) => le_trans(_, _, _, le_of_lt(_, _, BitVec::toNat_lt_pow(x * y)), h),
+            Inr(h) => le_trans(_, _, _, le_of_lt(_, _, BitVec::to_nat_lt_pow(x * y)), h),
         }
     }
 
@@ -295,7 +295,7 @@ namespace Native {
     fn note_of(notes: Table<Note>, facts: Facts, o: Op, { ts: Scope }) → Places(ts, takes(o)) → Note {
         match o {
             word(_, v) =>
-                λ _ => Note { yes: no_facts, no: no_facts, known: Some(v.toNat()), most: Some(literal(v.toNat())), links: no_links },
+                λ _ => Note { yes: no_facts, no: no_facts, known: Some(v.to_nat()), most: Some(literal(v.to_nat())), links: no_links },
             flag(b) => λ _ => match b {
                 true => note_of_bit(no_facts, None),
                 false => note_of_bit(None, no_facts),
@@ -426,12 +426,12 @@ namespace Native {
         { ts: Scope }, { args: ℕ → ℕ }, { w: Width }, { notes: Table<Note> }, { facts: Facts }, e: Env(ts),
         h: Noted(ts, args, notes, facts, e),
         x: Place(ts, Ty::word(w)),
-    ): SameAs(seen(args, e), look(e, x).toNat(), original(notes, x.n, bits(w))) {
+    ): SameAs(seen(args, e), look(e, x).to_nat(), original(notes, x.n, bits(w))) {
         let note := note_holds(e, h, x);
         rw(original);
         match is: note_at(notes, x.n).links.same {
             None => SameAs {
-                inside: place_below(x), fits: BitVec::toNat_lt_pow(look(e, x)), is: λ p at => {
+                inside: place_below(x), fits: BitVec::to_nat_lt_pow(look(e, x)), is: λ p at => {
                     rw(-(Option::some_inj(_, _, held_look(e, x).symm.trans(at))));
                     ⟨Refl(), Refl()⟩
                 }
@@ -444,7 +444,7 @@ namespace Native {
         { ts: Scope }, { args: ℕ → ℕ }, { w: Width }, { notes: Table<Note> }, { facts: Facts }, e: Env(ts),
         h: Noted(ts, args, notes, facts, e),
         x, y: Place(ts, Ty::word(w)), gap: ℕ,
-        less: look(e, x).toNat() + gap <= look(e, y).toNat(),
+        less: look(e, x).to_nat() + gap <= look(e, y).to_nat(),
     ): Fact(seen(args, e), fact_about(x.n, y.n, original(notes, x.n, bits(w)), original(notes, y.n, bits(w)), gap)) {
         let a := original_is(e, h, x);
         let b := original_is(e, h, y);
@@ -458,7 +458,7 @@ namespace Native {
             }⟩,
             false => ⟨⟨place_below(x), place_below(y)⟩, λ p q at_p at_q => {
                 rw(-(Option::some_inj(_, _, held_look(e, x).symm.trans(at_p))), -(Option::some_inj(_, _, held_look(e, y).symm.trans(at_q))));
-                ⟨less, BitVec::toNat_lt_pow(look(e, y))⟩
+                ⟨less, BitVec::to_nat_lt_pow(look(e, y))⟩
             }⟩,
         }
     }
@@ -643,7 +643,7 @@ namespace Native {
         h: Noted(ts, args, notes, facts, e),
         x: Place(ts, Ty::word(w)), d: ℕ,
     ):
-        ∀ t: Top, room(notes, facts, bits(w), d, x.n) = Some(t) → look(e, x).toNat() + d <= t.worth(args) ∧ look(e, x).toNat() + d < 2 ^ bits(w)
+        ∀ t: Top, room(notes, facts, bits(w), d, x.n) = Some(t) → look(e, x).to_nat() + d <= t.worth(args) ∧ look(e, x).to_nat() + d < 2 ^ bits(w)
     {
         match facts {
             None => λ t no => Option::none_ne_some(t, no, _),
@@ -656,7 +656,7 @@ namespace Native {
         { ts: Scope }, { args: ℕ → ℕ }, { w: Width }, { notes: Table<Note> }, { facts: Facts }, e: Env(ts),
         h: Noted(ts, args, notes, facts, e),
         x: Place(ts, Ty::word(w)), d: ℕ,
-    ): enough_here(notes, facts, x.n, d) → d <= look(e, x).toNat() {
+    ): enough_here(notes, facts, x.n, d) → d <= look(e, x).to_nat() {
         match facts {
             None => λ no => impossible_ft(no),
             Some(xs) => enough_is(e, h, x.n, d, _, held_look(e, x), xs, h.facts),
@@ -691,8 +691,8 @@ namespace Native {
 
     theorem further(
         { n: ℕ }, x, y: BitVec(n),
-        fits: x.toNat() + y.toNat() < 2 ^ n,
-    ): (x + y).toNat() = x.toNat() + y.toNat() {
+        fits: x.to_nat() + y.to_nat() < 2 ^ n,
+    ): (x + y).to_nat() = x.to_nat() + y.to_nat() {
         match Word::add_known(n, x, y) {
             Inl(h) => {
                 let ⟨_, sum⟩ := h;
@@ -705,7 +705,10 @@ namespace Native {
         }
     }
 
-    theorem back({ n: ℕ }, x, y: BitVec(n), some: y.toNat() <= x.toNat()): (x - y).toNat() + y.toNat() = x.toNat() {
+    theorem back(
+        { n: ℕ }, x, y: BitVec(n),
+        some: y.to_nat() <= x.to_nat(),
+    ): (x - y).to_nat() + y.to_nat() = x.to_nat() {
         by omega
     }
 
@@ -716,11 +719,11 @@ namespace Native {
     // `x + y` for a `y` that is `d` below `2 ^ n`.
     theorem around(
         { n: ℕ }, x, y: BitVec(n), d: ℕ,
-        is: d = 2 ^ n - y.toNat(),
-        some: d <= x.toNat(),
-    ): (x + y).toNat() + d = x.toNat() {
-        have small := BitVec::toNat_lt_pow(x);
-        have fits := BitVec::toNat_lt_pow(y);
+        is: d = 2 ^ n - y.to_nat(),
+        some: d <= x.to_nat(),
+    ): (x + y).to_nat() + d = x.to_nat() {
+        have small := BitVec::to_nat_lt_pow(x);
+        have fits := BitVec::to_nat_lt_pow(y);
         match Word::add_known(n, x, y) {
             Inl(h) => {
                 let ⟨less, _⟩ := h;
@@ -738,7 +741,7 @@ namespace Native {
         { ts: Scope }, { args: ℕ → ℕ }, { w: Width }, { notes: Table<Note> }, { facts: Facts }, e: Env(ts),
         h: Noted(ts, args, notes, facts, e),
         x: Place(ts, Ty::word(w)), d, a: ℕ,
-        sum: look(e, x).toNat() + d < 2 ^ bits(w) → a = look(e, x).toNat() + d,
+        sum: look(e, x).to_nat() + d < 2 ^ bits(w) → a = look(e, x).to_nat() + d,
     ): ∀ z: Step, step_up(x.n, d, room(notes, facts, bits(w), d, x.n)) = Some(z) → StepsFrom(seen(args, e), a, z) {
         λ z step => {
             let ⟨t, ⟨some, ⟨end, one⟩⟩⟩ := step_up_is(_, _, _, z, step);
@@ -757,7 +760,7 @@ namespace Native {
         { ts: Scope }, { args: ℕ → ℕ }, { w: Width }, { notes: Table<Note> }, { facts: Facts }, e: Env(ts),
         h: Noted(ts, args, notes, facts, e),
         x: Place(ts, Ty::word(w)), d, a: ℕ,
-        left: d <= look(e, x).toNat() → a + d = look(e, x).toNat(),
+        left: d <= look(e, x).to_nat() → a + d = look(e, x).to_nat(),
     ): ∀ z: Step, step_down(x.n, d, enough_here(notes, facts, x.n, d)) = Some(z) → StepsFrom(seen(args, e), a, z) {
         λ z step => {
             let ⟨some, ⟨yes, one⟩⟩ := step_down_is(_, _, _, z, step);
@@ -774,12 +777,12 @@ namespace Native {
 
     theorem left_right(
         { ts: Scope }, { args: ℕ → ℕ }, { w: Width }, e: Env(ts), x: Place(ts, Ty::word(w)), d, a: ℕ,
-        left: d <= look(e, x).toNat() → a + d = look(e, x).toNat(),
+        left: d <= look(e, x).to_nat() → a + d = look(e, x).to_nat(),
     ): LeftOf(seen(args, e), a, Difference { whole: x.n, less: d, bits: bits(w) }) {
         LeftOf {
             inside: place_below(x), is: λ p at => {
                 rw(-(Option::some_inj(_, _, held_look(e, x).symm.trans(at))));
-                ⟨BitVec::toNat_lt_pow(look(e, x)), left⟩
+                ⟨BitVec::to_nat_lt_pow(look(e, x)), left⟩
             }
         }
     }
@@ -795,18 +798,18 @@ namespace Native {
         { ts: Scope }, { args: ℕ → ℕ }, { w: Width }, { notes: Table<Note> }, { facts: Facts }, e: Env(ts),
         h: Noted(ts, args, notes, facts, e),
         x, y: Place(ts, Ty::word(w)), known: Option<ℕ>,
-        is: ∀ d: ℕ, known = Some(d) → look(e, y).toNat() = d,
-    ): Tied(seen(args, e), links_of_sum(notes, facts, bits(w), x.n, known), (look(e, x) + look(e, y)).toNat()) {
+        is: ∀ d: ℕ, known = Some(d) → look(e, y).to_nat() = d,
+    ): Tied(seen(args, e), links_of_sum(notes, facts, bits(w), x.n, known), (look(e, x) + look(e, y)).to_nat()) {
         match known {
             None => not_tied(_),
             Some(d) => {
-                have far: look(e, y).toNat() = d := is(d, Refl());
-                have up: look(e, x).toNat() + d < 2 ^ bits(w) → (look(e, x) + look(e, y)).toNat() = look(e, x).toNat() + d := λ fits => {
+                have far: look(e, y).to_nat() = d := is(d, Refl());
+                have up: look(e, x).to_nat() + d < 2 ^ bits(w) → (look(e, x) + look(e, y)).to_nat() = look(e, x).to_nat() + d := λ fits => {
                     rw(-far) in fits;
                     rw(-far);
                     further(look(e, x), look(e, y), fits)
                 };
-                have down: 2 ^ bits(w) - d <= look(e, x).toNat() → (look(e, x) + look(e, y)).toNat() + (2 ^ bits(w) - d) = look(e, x).toNat() :=
+                have down: 2 ^ bits(w) - d <= look(e, x).to_nat() → (look(e, x) + look(e, y)).to_nat() + (2 ^ bits(w) - d) = look(e, x).to_nat() :=
                     around(look(e, x), look(e, y), 2 ^ bits(w) - d, by rw(far));
                 Tied {
                     next: λ z step => match either_step_is(_, _, z, step) {
@@ -825,7 +828,7 @@ namespace Native {
         { ts: Scope }, { args: ℕ → ℕ }, { w: Width }, { notes: Table<Note> }, { facts: Facts }, e: Env(ts),
         h: Noted(ts, args, notes, facts, e),
         x, y: Place(ts, Ty::word(w)),
-    ): Holds(seen(args, e), note_of_sum(notes, facts, bits(w), x.n, y.n), (look(e, x) + look(e, y)).toNat()) {
+    ): Holds(seen(args, e), note_of_sum(notes, facts, bits(w), x.n, y.n), (look(e, x) + look(e, y)).to_nat()) {
         let a := note_holds(e, h, x);
         let b := note_holds(e, h, y);
         Holds {
@@ -841,13 +844,13 @@ namespace Native {
         { ts: Scope }, { args: ℕ → ℕ }, { w: Width }, { notes: Table<Note> }, { facts: Facts }, e: Env(ts),
         h: Noted(ts, args, notes, facts, e),
         x, y: Place(ts, Ty::word(w)), known: Option<ℕ>,
-        is: ∀ d: ℕ, known = Some(d) → look(e, y).toNat() = d,
-    ): Tied(seen(args, e), links_of_difference(notes, facts, bits(w), x.n, known), (look(e, x) - look(e, y)).toNat()) {
+        is: ∀ d: ℕ, known = Some(d) → look(e, y).to_nat() = d,
+    ): Tied(seen(args, e), links_of_difference(notes, facts, bits(w), x.n, known), (look(e, x) - look(e, y)).to_nat()) {
         match known {
             None => not_tied(_),
             Some(d) => {
-                have far: look(e, y).toNat() = d := is(d, Refl());
-                have down: d <= look(e, x).toNat() → (look(e, x) - look(e, y)).toNat() + d = look(e, x).toNat() := λ some => {
+                have far: look(e, y).to_nat() = d := is(d, Refl());
+                have down: d <= look(e, x).to_nat() → (look(e, x) - look(e, y)).to_nat() + d = look(e, x).to_nat() := λ some => {
                     rw(-far) in some;
                     rw(-far);
                     back(look(e, x), look(e, y), some)
@@ -866,7 +869,7 @@ namespace Native {
         { ts: Scope }, { args: ℕ → ℕ }, { w: Width }, { notes: Table<Note> }, { facts: Facts }, e: Env(ts),
         h: Noted(ts, args, notes, facts, e),
         x, y: Place(ts, Ty::word(w)),
-    ): Holds(seen(args, e), note_of_difference(notes, facts, bits(w), x.n, y.n), (look(e, x) - look(e, y)).toNat()) {
+    ): Holds(seen(args, e), note_of_difference(notes, facts, bits(w), x.n, y.n), (look(e, x) - look(e, y)).to_nat()) {
         Holds { yes: λ _ => all_none, no: λ _ => all_none, known: λ k no => Option::none_ne_some(k, no, _), most: λ t no => Option::none_ne_some(t, no, _), links: difference_tied(e, h, x, y, _, note_holds(e, h, y).known) }
     }
 
@@ -898,13 +901,13 @@ namespace Native {
         { ts: Scope }, { args: ℕ → ℕ }, { v: Width }, { notes: Table<Note> }, { facts: Facts }, e: Env(ts),
         h: Noted(ts, args, notes, facts, e),
         x: Place(ts, Ty::word(v)), w: ℕ,
-    ): Holds(seen(args, e), note_of_wider(notes, bits(v), w, x.n), look(e, x).resize(w).toNat()) {
+    ): Holds(seen(args, e), note_of_wider(notes, bits(v), w, x.n), look(e, x).resize(w).to_nat()) {
         let note := note_holds(e, h, x);
         rw(note_of_wider);
         match is: leb(bits(v), w) {
             true => {
-                have same_number: look(e, x).resize(w).toNat() = look(e, x).toNat() :=
-                    BitVec::resize_toNat(bits(v), w, le_of_leb(_, _, is), look(e, x));
+                have same_number: look(e, x).resize(w).to_nat() = look(e, x).to_nat() :=
+                    BitVec::resize_to_nat(bits(v), w, le_of_leb(_, _, is), look(e, x));
                 rw(same_number);
                 Holds {
                     yes: λ _ => all_none, no: λ _ => all_none, known: note.known, most: note.most, links: Tied {
@@ -915,7 +918,7 @@ namespace Native {
                     }
                 }
             },
-            false => no_more(e, h, x, _, BitVec::toNat_ofNat_le(w, _)),
+            false => no_more(e, h, x, _, BitVec::to_nat_of_nat_le(w, _)),
         }
     }
 
@@ -924,7 +927,7 @@ namespace Native {
         h: Noted(ts, args, notes, facts, e),
         x, y: Place(ts, Ty::word(w)),
     ):
-        Holds(seen(args, e), only_most(both_tops(times_top, note_at(notes, x.n).most, note_at(notes, y.n).most)), (look(e, x) * look(e, y)).toNat())
+        Holds(seen(args, e), only_most(both_tops(times_top, note_at(notes, x.n).most, note_at(notes, y.n).most)), (look(e, x) * look(e, y)).to_nat())
     {
         only_most_holds(_, _, λ t is => {
             let ⟨u, ⟨v, ⟨one, ⟨two, product⟩⟩⟩⟩ := both_tops_are(_, _, _, t, is);
@@ -981,16 +984,16 @@ namespace Native {
         h: Noted(ts, args, notes, facts, e),
         x, y: Place(ts, Ty::word(w)),
     ):
-        Holds(seen(args, e), only_most(most_over(note_at(notes, x.n).most, note_at(notes, y.n).known)), (look(e, x) / look(e, y)).toNat())
+        Holds(seen(args, e), only_most(most_over(note_at(notes, x.n).most, note_at(notes, y.n).known)), (look(e, x) / look(e, y)).to_nat())
     {
         only_most_holds(_, _, λ u is => {
             let ⟨t, ⟨d, ⟨most, ⟨known, over⟩⟩⟩⟩ := most_over_is(_, _, u, is);
-            have some: look(e, y).toNat() = Succ(d) := note_holds(e, h, y).known(_, known);
-            have fits: look(e, x).toNat() <= t.worth(args) := note_holds(e, h, x).most(t, most);
+            have some: look(e, y).to_nat() = Succ(d) := note_holds(e, h, y).known(_, known);
+            have fits: look(e, x).to_nat() <= t.worth(args) := note_holds(e, h, x).most(t, most);
             match Word::udiv_known(bits(w), look(e, x), look(e, y)) {
                 Inl(no) => { rw(some) in no; false_elim(below_zero(d, no)) },
                 Inr(yes) => {
-                    have parts: (look(e, x) / look(e, y)).toNat() * look(e, y).toNat() <= look(e, x).toNat() :=
+                    have parts: (look(e, x) / look(e, y)).to_nat() * look(e, y).to_nat() <= look(e, x).to_nat() :=
                         yes.right.left;
                     rw(some, mul_comm) in parts;
                     rw(over);
@@ -1056,8 +1059,8 @@ namespace Native {
             compare(k, w) => λ xs => compare_holds(e, h, xs.fst, xs.snd.fst, k),
             shift(k, w) => λ xs => match k {
                 right => {
-                    let known := Word::shift_right_known(bits(w), look(e, xs.fst), look(e, xs.snd.fst).toNat());
-                    only_most_holds(_, _, most_shifted_right(args, _, _, look(e, xs.snd.fst).toNat(), _, _, note_holds(e, h, xs.snd.fst).known, known.left, known.right.left, note_holds(e, h, xs.fst).most))
+                    let known := Word::shift_right_known(bits(w), look(e, xs.fst), look(e, xs.snd.fst).to_nat());
+                    only_most_holds(_, _, most_shifted_right(args, _, _, look(e, xs.snd.fst).to_nat(), _, _, note_holds(e, h, xs.snd.fst).known, known.left, known.right.left, note_holds(e, h, xs.fst).most))
                 },
                 _ => nothing_known(_),
             },
@@ -1071,7 +1074,7 @@ namespace Native {
                 λ xs => select_holds(_, _, _, _, _, note_holds(e, h, xs.snd.fst), note_holds(e, h, xs.snd.snd.fst)),
             resize(_, w) => λ xs => wider_holds(e, h, xs.fst, bits(w)),
             store(_) => λ xs => no_more(e, h, xs.fst, _, no_longer(_, _, _)),
-            size(_) => λ xs => no_more(e, h, xs.fst, _, BitVec::toNat_ofNat_le(64, _)),
+            size(_) => λ xs => no_more(e, h, xs.fst, _, BitVec::to_nat_of_nat_le(64, _)),
             random => λ xs => note_holds(e, h, xs.fst),
             // So a new operation of the compiler changes nothing here.
             _ => λ xs => nothing_known(_),

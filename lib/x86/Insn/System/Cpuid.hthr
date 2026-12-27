@@ -75,7 +75,7 @@ namespace Cpuid {
         let last <- shownLeaf(top, ecx);
         let native := (! removed) && (! c.has(Feature::hypervisor));
         let part: ℕ → Bits(32) → Sem(Bits(32)) :=
-            λ k x => { Sem::pure((<- Sem::undefinedResult(ChipResult::leafBeyond, 32))([native.toNat(), x.toNat(), leaf, ecx, k, top])) };
+            λ k x => { Sem::pure((<- Sem::undefinedResult(ChipResult::leafBeyond, 32))([native.to_nat(), x.to_nat(), leaf, ecx, k, top])) };
         Sem::pure(CpuidResult(eax = (<- part(0, last.eax)), ebx = (<- part(1, last.ebx)), ecx = (<- part(2, last.ecx)), edx = (<- part(3, last.edx))))
     }
 

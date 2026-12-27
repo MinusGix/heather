@@ -46,7 +46,7 @@ theorem this_line_stops(
 theorem codes_plain({ t: Text }, none: ¬(Text::newline() ∈ t)): ¬(10 ∈ Regex::byte_codes(t)) {
     λ m => {
         let ⟨c, there, same⟩ := Mem::map.mp(m);
-        have newline: c = Text::newline() := BitVec::toNat_inj(c, Text::newline(), same);
+        have newline: c = Text::newline() := BitVec::to_nat_inj(c, Text::newline(), same);
         rw(newline) in there;
         none(there)
     }
@@ -59,7 +59,7 @@ theorem codes_append(a, b: Text): Regex::byte_codes(a ++ b) = Regex::byte_codes(
 theorem codes_rev(t: Text): Regex::byte_codes(t.rev()) = Regex::byte_codes(t).rev() {
     match t {
         [] => Refl(),
-        [c, ..rest] with (ih) => codes_append(rest.rev(), [c]).trans(cong_fn(λ w => w ++ [c.toNat()], ih)),
+        [c, ..rest] with (ih) => codes_append(rest.rev(), [c]).trans(cong_fn(λ w => w ++ [c.to_nat()], ih)),
     }
 }
 

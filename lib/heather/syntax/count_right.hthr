@@ -5,7 +5,7 @@ import self::count;
 import self::lex_right;
 
 namespace Automaton {
-    theorem word_succ({ acc, from, n: u64 }, few: acc <= from, here: from < n): (acc + 1).toNat() = acc.toNat() + 1 {
+    theorem word_succ({ acc, from, n: u64 }, few: acc <= from, here: from < n): (acc + 1).to_nat() = acc.to_nat() + 1 {
         by omega
     }
 
@@ -13,7 +13,7 @@ namespace Automaton {
         { acc, from, end, n: u64 }, { size: ℕ },
         few: acc <= from,
         here: from < n,
-        ends: end.toNat() = from.toNat() + size,
+        ends: end.to_nat() = from.to_nat() + size,
         some: 0 < size,
     ): acc + 1 <= end ∧ acc <= end ∧ from < end {
         ⟨by omega, by omega, by omega⟩
@@ -21,14 +21,14 @@ namespace Automaton {
 
     theorem add_one_right(a, b: ℕ): a + 1 + b = a + Succ(b) { by omega }
 
-    theorem is_blank_rules: Nat::range(256).all(λ r => is_blank(BitVec::ofNat(r)) == kind_at(r).is_blank()) {
+    theorem is_blank_rules: Nat::range(256).all(λ r => is_blank(BitVec::of_nat(r)) == kind_at(r).is_blank()) {
         Refl()
     }
 
-    theorem is_blank_is(rule: u8): is_blank(rule) = kind_at(rule.toNat()).is_blank() {
+    theorem is_blank_is(rule: u8): is_blank(rule) = kind_at(rule.to_nat()).is_blank() {
         have one :=
-            List::all_iff.mp(is_blank_rules, rule.toNat(), List::mem_range(256, rule.toNat()).mpr(by omega));
-        have same: BitVec::ofNat(rule.toNat()) = rule := by omega;
+            List::all_iff.mp(is_blank_rules, rule.to_nat(), List::mem_range(256, rule.to_nat()).mpr(by omega));
+        have same: BitVec::of_nat(rule.to_nat()) = rule := by omega;
         rw(same) in one;
         Condition::yes(DecEq::decides, one)
     }
@@ -56,7 +56,7 @@ namespace Automaton {
     ) → Sort {
         match way {
             Leave(answer) => answer = None ∧ 64 < max_depth(values, ps),
-            Stay(end) => end.count.toNat() = total ∧ max_depth(values, ps) <= 64,
+            Stay(end) => end.count.to_nat() = total ∧ max_depth(values, ps) <= 64,
         }
     }
 
@@ -77,14 +77,14 @@ namespace Automaton {
     }
 
     theorem piece::any_proof(
-        text: List<u8>, n, from: u64, ends_value: Bool, fits: n.toNat() <= text.len(), h, here: from < n,
+        text: List<u8>, n, from: u64, ends_value: Bool, fits: n.to_nat() <= text.len(), h, here: from < n,
     ): piece(text, n, from, ends_value, fits, h) = piece(text, n, from, ends_value, fits, here) {
         cong(λ here => piece(text, n, from, ends_value, fits, here), _, _, le_unique(_, _, h, here))
     }
 
     // One step of `count`: either nesting exceeds 64, or we advance past one piece.
     theorem count::step_is(
-        text: List<u8>, n: u64, fits: n.toNat() <= text.len(), chars: List<Char>, values: Values(), from: u64,
+        text: List<u8>, n: u64, fits: n.to_nat() <= text.len(), chars: List<Char>, values: Values(), from: u64,
         nest: Nest, acc: u64, here: from < n,
         left: Rest(text, n, from, chars),
         is: nest.Is(values),
@@ -103,12 +103,12 @@ namespace Automaton {
                     ∧ next_nest.depth <= 64
                     ∧ next_acc <= end
                     ∧ from < end
-                    ∧ next_acc.toNat() + placed(0, pieces(later, one.kind.then_in(values))).len() = acc.toNat() + placed(0, pieces(chars, values)).len(),
+                    ∧ next_acc.to_nat() + placed(0, pieces(later, one.kind.then_in(values))).len() = acc.to_nat() + placed(0, pieces(chars, values)).len(),
         }
     } {
         match chars {
             [] => {
-                have same: from.toNat() = n.toNat() := cong(λ (w: u64) => w.toNat(), _, _, left.over(fits));
+                have same: from.to_nat() = n.to_nat() := cong(λ (w: u64) => w.to_nat(), _, _, left.over(fits));
                 false_elim(by omega)
             },
             [c, ..rest] => {
@@ -133,7 +133,7 @@ namespace Automaton {
                         rw(its_kind) in after;
                         have blank_eq :=
                             is_blank_is(piece(text, n, from, values.may_end(), fits, here).rule).trans(cong(Kind::is_blank, _, _, its_kind));
-                        have next_acc_eq: (if ! is_blank(piece(text, n, from, values.may_end(), fits, here).rule) { acc + 1 } else { acc }).toNat() + placed(0, pieces(rest.drop(len_), kind.then_in(values))).len() = acc.toNat() + placed(0, pieces([c, ..rest], values)).len() := {
+                        have next_acc_eq: (if ! is_blank(piece(text, n, from, values.may_end(), fits, here).rule) { acc + 1 } else { acc }).to_nat() + placed(0, pieces(rest.drop(len_), kind.then_in(values))).len() = acc.to_nat() + placed(0, pieces([c, ..rest], values)).len() := {
                             rw(cut, placed, blank_eq);
                             match kind.is_blank() {
                                 true => {
@@ -143,7 +143,7 @@ namespace Automaton {
                                 false => {
                                     have grows := word_succ(few, here);
                                     rw(grows, List::len, placed_len(pieces(rest.drop(len_), kind.then_in(values)))(0 + Utf8::encode_chars([c, ..rest.take(len_)]).len(), 0));
-                                    add_one_right(acc.toNat(), placed(0, pieces(rest.drop(len_), kind.then_in(values))).len())
+                                    add_one_right(acc.to_nat(), placed(0, pieces(rest.drop(len_), kind.then_in(values))).len())
                                 },
                             }
                         };
@@ -174,15 +174,15 @@ namespace Automaton {
     }
 
     theorem count::loop_is(
-        text: List<u8>, n: u64, fits: n.toNat() <= text.len(), chars: List<Char>, values: Values(), from: u64,
+        text: List<u8>, n: u64, fits: n.to_nat() <= text.len(), chars: List<Char>, values: Values(), from: u64,
         nest: Nest, acc: u64,
         left: Rest(text, n, from, chars),
         is: nest.Is(values),
         room: nest.depth <= 64,
         few: acc <= from,
     ):
-        Counts(count::loop(text, n, fits).run((from, nest, acc)), acc.toNat() + placed(0, pieces(chars, values)).len(), values, pieces(chars, values))
-        decreases n.toNat() - from.toNat()
+        Counts(count::loop(text, n, fits).run((from, nest, acc)), acc.to_nat() + placed(0, pieces(chars, values)).len(), values, pieces(chars, values))
+        decreases n.to_nat() - from.to_nat()
     {
         rw(count::loop_eq(text, n, fits, from, nest, acc));
         if more: _ {
@@ -222,25 +222,25 @@ namespace Automaton {
     // **What `count` returns is the number of tokens in the text.** It answers `None` if and only if
     // more than 64 values and braces are open in one line.
     theorem count::is_right(
-        text: String, n: u64, fits: n.toNat() <= Utf8::encode(text).len(),
-        whole: Utf8::encode(text).len() <= n.toNat(),
+        text: String, n: u64, fits: n.to_nat() <= Utf8::encode(text).len(),
+        whole: Utf8::encode(text).len() <= n.to_nat(),
     ): match count(Utf8::encode(text), n, fits) {
-        Some(k) => k.toNat() = tokens(text).len() ∧ max_depth([], pieces(text.chars, [])) <= 64,
+        Some(k) => k.to_nat() = tokens(text).len() ∧ max_depth([], pieces(text.chars, [])) <= 64,
         None => 64 < max_depth([], pieces(text.chars, [])),
     } {
         have all: Rest(Utf8::encode(text), n, 0, text.chars) := ⟨by omega, {
-            have start: Utf8::left(Utf8::encode(text), n, 0) = Utf8::encode(text).drop(0).take(index_sub(n.toNat(), 0)) :=
+            have start: Utf8::left(Utf8::encode(text), n, 0) = Utf8::encode(text).drop(0).take(index_sub(n.to_nat(), 0)) :=
                 Refl();
             rw(start, drop_zero, index_sub_is);
             have all := take_append_len(Utf8::encode(text), []);
-            have size: n.toNat() - 0 = Utf8::encode(text).len() := by omega;
+            have size: n.to_nat() - 0 = Utf8::encode(text).len() := by omega;
             rw(append_nil) in all;
             rw(size);
             all
         }⟩;
         have found :=
             count::loop_is(Utf8::encode(text), n, fits, text.chars, [], 0, Nest { bits: 0, depth: 0 }, 0, all, ⟨Refl(), Refl()⟩, by omega, by omega);
-        have zero_add: (0: u64).toNat() + placed(0, pieces(text.chars, [])).len() = tokens(text).len() := {
+        have zero_add: (0: u64).to_nat() + placed(0, pieces(text.chars, [])).len() = tokens(text).len() := {
             rw(tokens);
             Refl()
         };

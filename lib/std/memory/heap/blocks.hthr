@@ -9,7 +9,7 @@ import self::sizes;
 
 fn Blocks → Type { ℕ → Option<u64> }
 
-fn kind_of(n: u64) → ℕ { class_of(n).toNat() }
+fn kind_of(n: u64) → ℕ { class_of(n).to_nat() }
 
 fn or_else<A>(o, rest: Option<A>) → Option<A> {
     match o {
@@ -171,7 +171,7 @@ theorem places_whole(live: Blocks, c, p: ℕ, none: kind(live, p) = None): place
 
 // One more block: `live` and then also `n` words at `b`.
 struct Added(count, first: ℕ, live, after: Blocks, b: ℕ, n: u64) {
-    small: n.toNat() <= 512,
+    small: n.to_nat() <= 512,
     page: first <= b / 512 ∧ b / 512 < count,
     begins: begins(kind_of(n), b % 512),
     was: live(b) = None,
@@ -395,7 +395,7 @@ namespace Added({ count, first: Nat }, { live, after: Blocks }, { b: Nat }, { n:
 // Every block is in a page after the table, at a multiple of its size, and all blocks in a
 // page are of one class.
 struct Lie(count, first: ℕ, live: Blocks) {
-    placed: ∀ x: ℕ, ∀ n: u64, live(x) = Some(n) → n.toNat() <= 512 ∧ first <= x / 512 ∧ x / 512 < count ∧ begins(kind_of(n), x % 512),
+    placed: ∀ x: ℕ, ∀ n: u64, live(x) = Some(n) → n.to_nat() <= 512 ∧ first <= x / 512 ∧ x / 512 < count ∧ begins(kind_of(n), x % 512),
     alike: ∀ x, y: ℕ, ∀ m, n: u64, x / 512 = y / 512 → live(x) = Some(m) → live(y) = Some(n) → kind_of(m) = kind_of(n),
 }
 
@@ -459,7 +459,7 @@ namespace Added({ count, first: Nat }, { live, after: Blocks }, { b: Nat }, { n:
 // A new block of `n` words at `b`, in a page where all are of its class.
 theorem Added::new(
     count, first: ℕ, live: Blocks, b: ℕ, n: u64,
-    small: n.toNat() <= 512,
+    small: n.to_nat() <= 512,
     low: first <= b / 512,
     fits: b / 512 < count,
     at: begins(kind_of(n), b % 512),
@@ -570,11 +570,11 @@ theorem Lie::apart(
     here: live(x) = Some(m),
     there: live(y) = Some(n),
     less: x < y,
-): x + m.toNat() <= y {
+): x + m.to_nat() <= y {
     have ⟨small, _, _, at⟩ := l.placed(x, m, here);
     have ⟨_, _, _, too⟩ := l.placed(y, n, there);
     have ⟨left, room⟩ := begins_parts(_, _, at);
-    order_apart(x, y, m.toNat(), size(kind_of(m)), size_enough(m, small), room, less, λ page before => {
+    order_apart(x, y, m.to_nat(), size(kind_of(m)), size_enough(m, small), room, less, λ page before => {
         have right: y % 512 % size(kind_of(m)) = 0 := {
             rw(l.alike(x, y, m, n, page, here, there));
             begins_parts(_, _, too).left
@@ -589,10 +589,10 @@ theorem Lie::inside(
     l: Lie(count, first, live),
     x: ℕ, m: u64,
     here: live(x) = Some(m),
-): 512 * first <= x ∧ x + m.toNat() <= 512 * count {
+): 512 * first <= x ∧ x + m.to_nat() <= 512 * count {
     have ⟨small, low, high, at⟩ := l.placed(x, m, here);
     have ⟨_, room⟩ := begins_parts(_, _, at);
-    have enough: m.toNat() <= size(kind_of(m)) := size_enough(m, small);
+    have enough: m.to_nat() <= size(kind_of(m)) := size_enough(m, small);
     have ⟨parts, _⟩ := split_512(x);
     ⟨by omega, by omega⟩
 }

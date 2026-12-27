@@ -43,25 +43,25 @@ namespace DiagText {
     // "1"
     fn one() → List<ℕ> { [49] }
 
-    // "ofNat("
+    // "of_nat("
     fn of_nat_open() → List<ℕ> { [111, 102, 78, 97, 116, 40] }
 
-    // "ofNat"
+    // "of_nat"
     fn of_nat() → List<ℕ> { [111, 102, 78, 97, 116] }
 
     // "OfNat"
     fn int_of_nat() → List<ℕ> { [79, 102, 78, 97, 116] }
 
-    // ".toNat()"
+    // ".to_nat()"
     fn dot_nat() → List<ℕ> { [46, 116, 111, 78, 97, 116, 40, 41] }
 
-    // "toNat"
+    // "to_nat"
     fn to_nat() → List<ℕ> { [116, 111, 78, 97, 116] }
 
-    // ".toInt()"
+    // ".to_int()"
     fn dot_int() → List<ℕ> { [46, 116, 111, 73, 110, 116, 40, 41] }
 
-    // "toInt"
+    // "to_int"
     fn to_int() → List<ℕ> { [116, 111, 73, 110, 116] }
 
     // "-"
@@ -347,8 +347,8 @@ namespace CutSatDiag {
         }
     }
 
-    // 16 zero/min, 17 one, 18 bv.ofNat, 19 Int.OfNat, 20 toNat,
-    // 21 toInt, 22 bv.neg, 23 int.neg, 24 all-ones/max, 25 word_of_nat.
+    // 16 zero/min, 17 one, 18 bv.of_nat, 19 Int.OfNat, 20 to_nat,
+    // 21 to_int, 22 bv.neg, 23 int.neg, 24 all-ones/max, 25 word_of_nat.
     fn pp_global(s: EngineSnapInfo, t: ℕ, name: List<ℕ>, args: List<ℕ>, pp, arg: ℕ → List<ℕ>) → List<ℕ> {
         let short := short_name(name);
         let a := args.get(0).unwrap_or(0);

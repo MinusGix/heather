@@ -104,7 +104,7 @@ namespace Native {
 
     fn index_at(s: Mach, i: Option<Arg × Scale>) → Bits(64) {
         match i {
-            None => BitVec::ofNat(0),
+            None => BitVec::of_nat(0),
             Some(i) => Act::scaled(arg_value(s, i.fst), i.snd),
         }
     }
@@ -167,12 +167,12 @@ namespace Native {
     }
 
     // As a whole word, with zeros above a half.
-    fn grown(wide: Bool, x: Bits(long_bits(wide))) → Bits(64) { Act::merged(long(wide), BitVec::ofNat(0), x) }
+    fn grown(wide: Bool, x: Bits(long_bits(wide))) → Bits(64) { Act::merged(long(wide), BitVec::of_nat(0), x) }
 
     fn vec_value(o: VecOp, s: Mach) → Bits(128) {
         match o {
             vec_two(o, x, y) => two_value(o, both_at(s.at, x), both_at(s.at, y)),
-            vec_shuffle(x, which) => ShuffleOp::apply(BitVec::ofNat(which), both_at(s.at, x), ShuffleOp::pshufd),
+            vec_shuffle(x, which) => ShuffleOp::apply(BitVec::of_nat(which), both_at(s.at, x), ShuffleOp::pshufd),
             vec_from(x) => Bits::zext(128, arg_value(s, x)),
             vec_load(r) => s.mem.bytes.word(128, 16, at_address(s, r)),
         }
@@ -335,7 +335,7 @@ namespace Native {
 
     fn nth_arg(xs: List<Arg>) → ℕ → Arg {
         match xs {
-            [] => λ _ => Arg::imm(BitVec::ofNat(0)),
+            [] => λ _ => Arg::imm(BitVec::of_nat(0)),
             [x, .._] with (rest) => λ j => match j {
                 0 => x,
                 j + 1 => rest(j),
@@ -618,7 +618,7 @@ namespace Native {
         way(owns(x, d), Some([Ins::alu(o, size, d, y)]), match far {
             Some(c) => way(is_at(x), Some([Ins::address(d, Ref::mk(place_of(x), None, c))]), None),
             None =>
-                way(and_then(owns(y, d), turns(o, size)), Some([Ins::alu(o, size, d, x)]), way(and_then(whole_sum(o, size), and_then(is_at(x), is_at(y))), Some([Ins::address(d, Ref::mk(place_of(x), Some((place_of(y), Scale::x1)), BitVec::ofNat(0)))]), None)),
+                way(and_then(owns(y, d), turns(o, size)), Some([Ins::alu(o, size, d, x)]), way(and_then(whole_sum(o, size), and_then(is_at(x), is_at(y))), Some([Ins::address(d, Ref::mk(place_of(x), Some((place_of(y), Scale::x1)), BitVec::of_nat(0)))]), None)),
         })
     }
 
@@ -667,7 +667,7 @@ namespace Native {
     }
 
     theorem sum_is_address(o: AluOp, size: Size, a, b: Bits(64), h: whole_sum(o, size)):
-        a.add(Act::scaled(b, Scale::x1)).add(signed_far(BitVec::ofNat(0))) = alu_value(o, size, a, b)
+        a.add(Act::scaled(b, Scale::x1)).add(signed_far(BitVec::of_nat(0))) = alu_value(o, size, a, b)
     {
         match o {
             add => match size {
@@ -811,7 +811,7 @@ namespace Native {
                         λ h => {
                             let b := both_true(_, _, h);
                             let c := both_true(_, _, b.snd);
-                            (((), ()), got_set(s, d, _, _, cong_args(λ (a: Bits(64)) (b: Bits(64)) => a.add(Act::scaled(b, Scale::x1)).add(signed_far(BitVec::ofNat(0))), at_value(x, s, c.fst), at_value(y, s, c.snd)).trans(sum_is_address(o, size, _, _, b.fst))))
+                            (((), ()), got_set(s, d, _, _, cong_args(λ (a: Bits(64)) (b: Bits(64)) => a.add(Act::scaled(b, Scale::x1)).add(signed_far(BitVec::of_nat(0))), at_value(x, s, c.fst), at_value(y, s, c.snd)).trans(sum_is_address(o, size, _, _, b.fst))))
                         },
                         λ bad => impossible_ft(bad),
                         ok,

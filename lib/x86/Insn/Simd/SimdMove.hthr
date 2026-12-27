@@ -99,19 +99,19 @@ namespace SimdMove {
     fn updateField(u: ChipResult, dst, src: VReg, length, index: Bits(6), f: Bits(64) → ℕ → Bits(64)) → Sem(Unit) {
         let width := Bits::toNat(length - bv(1, 6)) + 1;
         let inputs: List<ℕ> :=
-            [(<- VecOperand::readVec(128, dst)).toNat(), (<- VecOperand::readVec(128, src)).toNat(), length.toNat(), index.toNat()];
+            [(<- VecOperand::readVec(128, dst)).to_nat(), (<- VecOperand::readVec(128, src)).to_nat(), length.to_nat(), index.to_nat()];
         let any := (<- Sem::undefinedResult(u, 128))(inputs);
         let low := f((<- VecOperand::readVec(64, dst)), width);
-        VecOperand::writeVec(Encoding::legacy, dst, if ble(index.toNat() + width, 64) { any.splice(0, low) } else { any })
+        VecOperand::writeVec(Encoding::legacy, dst, if ble(index.to_nat() + width, 64) { any.splice(0, low) } else { any })
     }
 
     fn extractField(dst: VReg, length, index: Bits(6)) → Sem(Unit) {
-        updateField(ChipResult::extrq, dst, dst, length, index, λ old width => Bits::zext(64, old.slice(index.toNat(), width)))
+        updateField(ChipResult::extrq, dst, dst, length, index, λ old width => Bits::zext(64, old.slice(index.to_nat(), width)))
     }
 
     fn insertField(dst, src: VReg, length, index: Bits(6)) → Sem(Unit) {
         let x <- VecOperand::readVec(64, src);
-        updateField(ChipResult::insertq, dst, src, length, index, λ old width => old.splice(index.toNat(), x.slice(0, width)))
+        updateField(ChipResult::insertq, dst, src, length, index, λ old width => old.splice(index.to_nat(), x.slice(0, width)))
     }
 
     fn shape(x: SimdMove) → VecShape::Shape {
@@ -216,19 +216,19 @@ namespace SimdMove {
             duplicateHalf(half, v) =>
                 Operands::run(Unary::operands(VecMem::source, Size::b32, v), Shape::noFaultSuppression, λ _ _ _ x => Shuffle::duplicate(32, half, x)),
             pinsr(lane, v, index) =>
-                { VecOperand::writeLanes(shape, v.dst(), (<- v.withLane(index.toNat(), (<- GprMem::read(lane, v.src()))))) },
+                { VecOperand::writeLanes(shape, v.dst(), (<- v.withLane(index.to_nat(), (<- GprMem::read(lane, v.src()))))) },
             pextr(_, lane, dst, src, index) =>
-                { GprMem::write(lane, dst, Lanes::laneAt(lane.bits(), index.toNat(), (<- VecOperand::readVec(128, src)))) },
+                { GprMem::write(lane, dst, Lanes::laneAt(lane.bits(), index.to_nat(), (<- VecOperand::readVec(128, src)))) },
             extractps(_, dst, src, index) =>
-                { GprMem::write(Size::b32, dst, Lanes::laneAt(32, index.toNat(), (<- VecOperand::readVec(128, src)))) },
+                { GprMem::write(Size::b32, dst, Lanes::laneAt(32, index.to_nat(), (<- VecOperand::readVec(128, src)))) },
             insertps(v, srcIndex, dstIndex, zeroed) => {
-                let x <- v.withLane(dstIndex.toNat(), (<- VecMem::readLane(Size::b32, srcIndex.toNat(), v.src())));
+                let x <- v.withLane(dstIndex.to_nat(), (<- VecMem::readLane(Size::b32, srcIndex.to_nat(), v.src())));
                 VecOperand::writeLanes(shape, v.dst(), Lanes::setLanes(x, List::map(zeroed.onePositions(), λ i => (i, bv(0, 32)))))
             },
             vinsert(lane, block, v, index) =>
-                Operands::run(Packed::operands(VecMem::source, lane.size(), v), λ (s: VecShape::Shape) => Shape::noFaultSuppression(s) with { length = block.length() }, λ _ _ left x => Lanes::setLaneAt(index.toNat(), left, Bits::zext(block.length().bits(), x))),
+                Operands::run(Packed::operands(VecMem::source, lane.size(), v), λ (s: VecShape::Shape) => Shape::noFaultSuppression(s) with { length = block.length() }, λ _ _ left x => Lanes::setLaneAt(index.to_nat(), left, Bits::zext(block.length().bits(), x))),
             vextract(_, block, v, index) =>
-                { VecDest::writeCheckingAll(shape, Lanes::laneAt(block.length().bits(), index.toNat(), (<- VecOperand::readVec(Shape::bits(shape), v.src()))), v) },
+                { VecDest::writeCheckingAll(shape, Lanes::laneAt(block.length().bits(), index.to_nat(), (<- VecOperand::readVec(Shape::bits(shape), v.src()))), v) },
             extrq(dst, control) => {
                 let c <- VecOperand::readVec(64, control);
                 extractField(dst, c.slice(0, 6), c.slice(8, 6))

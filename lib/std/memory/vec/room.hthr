@@ -28,11 +28,11 @@ import std::memory::vec;
 struct RoomVec<A> {
     // How many places there are.
     room: u64,
-    places: Slots<A, room.toNat()>,
+    places: Slots<A, room.to_nat()>,
     // And how many of them are used, from the first one on.
     len: u64,
     fits: len <= room,
-    filled: ∀ i < len.toNat(), places.Written(i),
+    filled: ∀ i < len.to_nat(), places.Written(i),
 }
 
 // # What it stands for
@@ -96,37 +96,37 @@ theorem items_nth<A>(look: ℕ → Option<A>, n: ℕ, filled: ∀ i < n, look(i)
 // The first `n` items go there. The old block isn't used after that.
 fn moved<A>(
     room: u64,
-    old: Slots<A, room.toNat()>,
+    old: Slots<A, room.to_nat()>,
     n, more: u64,
     fits: n <= more,
-    filled: ∀ i < n.toNat(), old.Written(i),
-) → Slots<A, more.toNat()> {
-    let mut new := Slots::new<A, more.toNat()>();
+    filled: ∀ i < n.to_nat(), old.Written(i),
+) → Slots<A, more.to_nat()> {
+    let mut new := Slots::new<A, more.to_nat()>();
     for i in n {
-        new.set(i.toNat(), old.get(i.toNat(), filled(i.toNat(), by omega)), by omega);
+        new.set(i.to_nat(), old.get(i.to_nat(), filled(i.to_nat(), by omega)), by omega);
     }
     new
 }
 
 theorem moved_look<A>(
-    room: u64, old: Slots<A, room.toNat()>, n, more: u64, fits: n <= more, filled: ∀ i < n.toNat(), old.Written(i),
+    room: u64, old: Slots<A, room.to_nat()>, n, more: u64, fits: n <= more, filled: ∀ i < n.to_nat(), old.Written(i),
     j: ℕ,
-    low: j < n.toNat(),
+    low: j < n.to_nat(),
 ): moved(room, old, n, more, fits, filled).look(j) = old.look(j) {
-    have all: ∀ j < n.toNat(), moved(room, old, n, more, fits, filled).look(j) = old.look(j) := Loop::words_rule(
+    have all: ∀ j < n.to_nat(), moved(room, old, n, more, fits, filled).look(j) = old.look(j) := Loop::words_rule(
         moved::loop(room, old, n, more, fits, filled),
         Refl(),
         λ i new => ∀ j < i, new.look(j) = old.look(j),
         λ i new now so_far j low => {
-            rw(Slots::look_set(new, i.toNat(), old.get(i.toNat(), filled(i.toNat(), by omega)), by omega, j));
-            if last: j = i.toNat() {
+            rw(Slots::look_set(new, i.to_nat(), old.get(i.to_nat(), filled(i.to_nat(), by omega)), by omega, j));
+            if last: j = i.to_nat() {
                 rw(last);
-                Slots::look_get(old, i.toNat(), _).symm
+                Slots::look_get(old, i.to_nat(), _).symm
             } else {
                 so_far(j, by omega)
             }
         },
-        Slots::new<A, more.toNat()>(),
+        Slots::new<A, more.to_nat()>(),
         λ j none => false_elim(by omega),
     );
     all(j, low)
@@ -168,7 +168,7 @@ theorem more_is_more(room: u64, some: room < 18446744073709551615): room < more_
     if yes: room < room + room + 4 { yes } else { some }
 }
 
-theorem more_is_tight(room: u64): more_room(room).toNat() <= 2 * room.toNat() + 4 {
+theorem more_is_tight(room: u64): more_room(room).to_nat() <= 2 * room.to_nat() + 4 {
     rw(more_room);
     if yes: room < room + room + 4 { by omega } else { by omega }
 }
@@ -176,13 +176,13 @@ theorem more_is_tight(room: u64): more_room(room).toNat() <= 2 * room.toNat() + 
 namespace RoomVec<A> {
     // Room for `n` items. Nobody is asked for more before they are there.
     fn with_room(n: u64) → RoomVec<A> {
-        RoomVec { room: n, places: Slots::new<A, n.toNat()>(), len: 0, fits: by omega, filled: λ i none => false_elim(by omega) }
+        RoomVec { room: n, places: Slots::new<A, n.to_nat()>(), len: 0, fits: by omega, filled: λ i none => false_elim(by omega) }
     }
 
     // Takes nothing yet.
     fn new() → RoomVec<A> { with_room(0) }
 
-    fn items(self: RoomVec<A>) → List<A> { items_of(self.places.look, self.len.toNat()) }
+    fn items(self: RoomVec<A>) → List<A> { items_of(self.places.look, self.len.to_nat()) }
 
     // The same as a `Vec`, which shows its items and not its room.
     fn view(self: RoomVec<A>) → Vec<A> { Vec { items: self.items() } }
@@ -201,10 +201,10 @@ namespace RoomVec<A> {
     fn put(self: RoomVec<A>, x: A, free: self.len < self.room) → RoomVec<A> {
         RoomVec {
             room: self.room,
-            places: Slots::set(self.places, self.len.toNat(), x, by omega),
+            places: Slots::set(self.places, self.len.to_nat(), x, by omega),
             len: self.len + 1,
             fits: by omega,
-            filled: λ i low => set_written(self.places, self.len.toNat(), x, by omega, i, λ not => self.filled(i, by omega)),
+            filled: λ i low => set_written(self.places, self.len.to_nat(), x, by omega, i, λ not => self.filled(i, by omega)),
         }
     }
 }
@@ -214,7 +214,7 @@ theorem RoomVec::has_more<A>(
     some: v.len < 18446744073709551615, full: ¬(v.len < v.room),
 ): v.len < more_room(v.room) {
     have fits := v.fits;
-    have same: v.len = v.room := BitVec::toNat_inj(_, _, by omega);
+    have same: v.len = v.room := BitVec::to_nat_inj(_, _, by omega);
     eq_subst_r(λ (n: u64) => n < more_room(v.room), same, more_is_more(v.room, eq_subst_l(λ (n: u64) => n < 18446744073709551615, same, some)))
 }
 
@@ -240,10 +240,10 @@ namespace RoomVec<A> {
     }
 
     // Item `i`. The length has a proof that it is written.
-    fn at(self: RoomVec<A>, i: u64, low: i < self.len) → A { self.places.get(i.toNat(), self.filled(i.toNat(), low)) }
+    fn at(self: RoomVec<A>, i: u64, low: i < self.len) → A { self.places.get(i.to_nat(), self.filled(i.to_nat(), low)) }
 }
 
-theorem RoomVec::in_room<A>(v: RoomVec<A>, i: u64, low: i < v.len): i.toNat() < v.room.toNat() {
+theorem RoomVec::in_room<A>(v: RoomVec<A>, i: u64, low: i < v.len): i.to_nat() < v.room.to_nat() {
     have fits := v.fits;
     by omega
 }
@@ -251,10 +251,10 @@ theorem RoomVec::in_room<A>(v: RoomVec<A>, i: u64, low: i < v.len): i.toNat() < 
 fn RoomVec::set<A>(v: &mut RoomVec<A>, i: u64, x: A, low: i < v.len) {
     v := RoomVec {
         room: v.room,
-        places: Slots::set(v.places, i.toNat(), x, RoomVec::in_room(v, i, low)),
+        places: Slots::set(v.places, i.to_nat(), x, RoomVec::in_room(v, i, low)),
         len: v.len,
         fits: v.fits,
-        filled: λ j below => set_written(v.places, i.toNat(), x, RoomVec::in_room(v, i, low), j, λ _ => v.filled(j, below)),
+        filled: λ j below => set_written(v.places, i.to_nat(), x, RoomVec::in_room(v, i, low), j, λ _ => v.filled(j, below)),
     };
 }
 
@@ -270,63 +270,63 @@ instance<A> Operator::Store<RoomVec<A>, u64, A> {
 }
 
 // The same with a number that is written out, as in `v[0]`.
-theorem RoomVec::same_place<A>(v: RoomVec<A>, i: ℕ, low: i < v.len.toNat()): (BitVec::ofNat(i): u64) < v.len {
-    have same: (BitVec::ofNat(i): u64).toNat() = i := BitVec::toNat_ofNat(64, i, by omega);
+theorem RoomVec::same_place<A>(v: RoomVec<A>, i: ℕ, low: i < v.len.to_nat()): (BitVec::of_nat(i): u64) < v.len {
+    have same: (BitVec::of_nat(i): u64).to_nat() = i := BitVec::to_nat_of_nat(64, i, by omega);
     by omega
 }
 
 instance<A> Operator::Index<RoomVec<A>, ℕ, A> {
-    within := λ v i => i < v.len.toNat(),
-    get := λ v i low => v.at(BitVec::ofNat(i), RoomVec::same_place(v, i, low)),
+    within := λ v i => i < v.len.to_nat(),
+    get := λ v i low => v.at(BitVec::of_nat(i), RoomVec::same_place(v, i, low)),
 }
 
 instance<A> Operator::Store<RoomVec<A>, ℕ, A> {
-    room := λ v i => i < v.len.toNat(),
-    put := λ v i x low => RoomVec::set(v, BitVec::ofNat(i), x, RoomVec::same_place(v, i, low)),
+    room := λ v i => i < v.len.to_nat(),
+    put := λ v i x low => RoomVec::set(v, BitVec::of_nat(i), x, RoomVec::same_place(v, i, low)),
 }
 
 // # What each operation does
 
 // The length is the one of the list, and item `i` is in place `i`.
 theorem all_there<A>(v: RoomVec<A>):
-    v.items().len() = v.len.toNat() ∧ ∀ i < v.len.toNat(), v.items().get(i) = v.places.look(i)
+    v.items().len() = v.len.to_nat() ∧ ∀ i < v.len.to_nat(), v.items().get(i) = v.places.look(i)
 {
-    items_nth(v.places.look, v.len.toNat(), v.filled)
+    items_nth(v.places.look, v.len.to_nat(), v.filled)
 }
 
-theorem len_is<A>(v: RoomVec<A>): v.len.toNat() = v.items().len() { all_there(v).left.symm }
+theorem len_is<A>(v: RoomVec<A>): v.len.to_nat() = v.items().len() { all_there(v).left.symm }
 
 theorem room_is_new<A>(n: u64): RoomVec::with_room<A>(n).items() = [] { Refl() }
 
-theorem there_is<A>(v: RoomVec<A>, i: u64, low: i < v.len): v.items().get(i.toNat()) = Some(v.at(i, low)) {
-    all_there(v).right(i.toNat(), low).trans(Slots::look_get(v.places, i.toNat(), v.filled(i.toNat(), low)))
+theorem there_is<A>(v: RoomVec<A>, i: u64, low: i < v.len): v.items().get(i.to_nat()) = Some(v.at(i, low)) {
+    all_there(v).right(i.to_nat(), low).trans(Slots::look_get(v.places, i.to_nat(), v.filled(i.to_nat(), low)))
 }
 
 // **`v[i]` is item `i`.**
-theorem at_is<A>(v: RoomVec<A>, i: u64, low: i < v.len): v.items().get(i.toNat()) = Some(v[i]) { there_is(v, i, _) }
+theorem at_is<A>(v: RoomVec<A>, i: u64, low: i < v.len): v.items().get(i.to_nat()) = Some(v[i]) { there_is(v, i, _) }
 
 // The length has a next word.
-fn Countable<A>(v: RoomVec<A>) → Sort { v.len.toNat() + 1 < pow(2, 64) }
+fn Countable<A>(v: RoomVec<A>) → Sort { v.len.to_nat() + 1 < pow(2, 64) }
 
 theorem items_put<A>(
     v: RoomVec<A>, x: A, free: v.len < v.room,
     more: Countable(v),
 ): v.put(x, free).items() = v.items() ++ [x] {
-    let n := v.len.toNat();
+    let n := v.len.to_nat();
     let look := Slots::set(v.places, n, x, by omega).look;
-    have next: (v.len + 1).toNat() = Succ(n) := by omega;
+    have next: (v.len + 1).to_nat() = Succ(n) := by omega;
     have last: look(n) = Some(x) :=
         Slots::look_set(v.places, n, x, by omega, n).trans(Condition::taken((Refl(): n = n)));
     have others: items_of(look, n) = items_of(v.places.look, n) := same_items(_, _, n, λ i low => {
         have not: ¬(i = n) := λ same => by omega;
         Slots::look_set(v.places, n, x, by omega, i).trans(Condition::skipped(not))
     });
-    have all: items_of(look, (v.len + 1).toNat()) = items_of(look, Succ(n)) := cong(items_of(look), _, _, next);
+    have all: items_of(look, (v.len + 1).to_nat()) = items_of(look, Succ(n)) := cong(items_of(look), _, _, next);
     all.trans(items_next(look, n, x, last)).trans(cong(λ xs => xs ++ [x], _, _, others))
 }
 
 theorem items_grow<A>(v: RoomVec<A>, more: u64, fits: v.len <= more): v.grow(more, fits).items() = v.items() {
-    same_items(_, _, v.len.toNat(), λ i low => moved_look(v.room, v.places, v.len, more, fits, v.filled, i, low))
+    same_items(_, _, v.len.to_nat(), λ i low => moved_look(v.room, v.places, v.len, more, fits, v.filled, i, low))
 }
 
 // What a `push` comes to: there was room, or it grew first.
@@ -366,15 +366,15 @@ theorem not_below({ j, n: ℕ }, no: ¬(j < n)): n <= j { by omega }
 
 theorem set_there<A>(v: RoomVec<A>, i: u64, x: A, low: i < v.len, j: ℕ):
     RoomVec::set(v, i, x, low).len = v.len
-        ∧ RoomVec::set(v, i, x, low).items().get(j) = if j = i.toNat() { Some(x) } else { v.items().get(j) }
+        ∧ RoomVec::set(v, i, x, low).items().get(j) = if j = i.to_nat() { Some(x) } else { v.items().get(j) }
 {
     have ⟨long, there⟩ := all_there(RoomVec::set(v, i, x, low));
     have ⟨was_long, was⟩ := all_there(v);
-    ⟨Refl(), if inside: j < v.len.toNat() {
+    ⟨Refl(), if inside: j < v.len.to_nat() {
         rw(there(j, inside), was(j, inside));
-        Slots::look_set(v.places, i.toNat(), x, RoomVec::in_room(v, i, low), j)
+        Slots::look_set(v.places, i.to_nat(), x, RoomVec::in_room(v, i, low), j)
     } else {
-        have not: ¬(j = i.toNat()) := λ same => by omega;
+        have not: ¬(j = i.to_nat()) := λ same => by omega;
         have none: RoomVec::set(v, i, x, low).items().get(j) = None :=
             nth_past_end(_, _, eq_subst_l(λ (n: ℕ) => n <= j, long.symm, not_below(inside)));
         have none_before: v.items().get(j) = None := nth_past_end(_, _, by omega);
@@ -386,7 +386,7 @@ theorem set_there<A>(v: RoomVec<A>, i: u64, x: A, low: i < v.len, j: ℕ):
 theorem set_items<A>(v: RoomVec<A>, i: u64, x: A, low: i < v.len, j: ℕ): {
     let was := v;
     v[i] := x;
-    v.len = was.len ∧ v.items().get(j) = if j = i.toNat() { Some(x) } else { was.items().get(j) }
+    v.len = was.len ∧ v.items().get(j) = if j = i.to_nat() { Some(x) } else { was.items().get(j) }
 } { set_there(v, i, x, _, j) }
 
 // # What can be said about room
@@ -398,24 +398,24 @@ theorem push_stays<A>(v: RoomVec<A>, x: A, free: v.len < v.room): let was := v; 
 }
 
 // It never has more than about twice the room that it needs.
-fn Tight<A>(v: RoomVec<A>) → Sort { v.room.toNat() <= 2 * v.len.toNat() + 4 }
+fn Tight<A>(v: RoomVec<A>) → Sort { v.room.to_nat() <= 2 * v.len.to_nat() + 4 }
 
 theorem push_tight<A>(v: RoomVec<A>, x: A, more: Countable(v), tight: Tight(v)): let mut w := v; w.push(x); Tight(w) {
-    have tight: v.room.toNat() <= 2 * v.len.toNat() + 4 := tight;
-    have next: (v.len + 1).toNat() = v.len.toNat() + 1 := by omega;
+    have tight: v.room.to_nat() <= 2 * v.len.to_nat() + 4 := tight;
+    have next: (v.len + 1).to_nat() = v.len.to_nat() + 1 := by omega;
     pushed_is(
         v,
         x,
         more,
         λ w => Tight(w),
         λ free => {
-            have small: v.room.toNat() <= 2 * (v.len + 1).toNat() + 4 := by omega;
+            have small: v.room.to_nat() <= 2 * (v.len + 1).to_nat() + 4 := by omega;
             small
         },
         λ full low => {
             have most := more_is_tight(v.room);
             have full: ¬(v.len < v.room) := full;
-            have small: more_room(v.room).toNat() <= 2 * (v.len + 1).toNat() + 4 := by omega;
+            have small: more_room(v.room).to_nat() <= 2 * (v.len + 1).to_nat() + 4 := by omega;
             small
         },
     )

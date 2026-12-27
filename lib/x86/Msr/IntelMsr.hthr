@@ -100,7 +100,7 @@ namespace IntelMsr {
     }
 
     fn switches(c: CpuModel, r: Regs) → MsrTable {
-        [(MsrRule::partlyKnown(bv(0, 64), Masks::bitsAt([BusLock::splitLockDisable])) with { access = MsrAccess::clearable }, [MsrRange::one(BusLock::memoryControl.toNat())]), (featureControlRule(c), [MsrRange::one(featureControl)]), (MsrRule::inert, [MsrRange::one(ppinCtl)]), (MsrRule::partlyKnown(bv(0, 64), bv(1, 64)), [MsrRange::one(miscFeatureEnables)]), (miscEnableRule(c, r), [MsrRange::one(miscEnable)]), (MsrRule::inertUnless(bv(1, 64)), [MsrRange::one(bndcfgs)]), (MsrRule::control(Bits::zext(64, c.cpuid(0x20, 0).ebx), Masks::bitsBelow(32)), [MsrRange::one(hresetEnable)])]
+        [(MsrRule::partlyKnown(bv(0, 64), Masks::bitsAt([BusLock::splitLockDisable])) with { access = MsrAccess::clearable }, [MsrRange::one(BusLock::memoryControl.to_nat())]), (featureControlRule(c), [MsrRange::one(featureControl)]), (MsrRule::inert, [MsrRange::one(ppinCtl)]), (MsrRule::partlyKnown(bv(0, 64), bv(1, 64)), [MsrRange::one(miscFeatureEnables)]), (miscEnableRule(c, r), [MsrRange::one(miscEnable)]), (MsrRule::inertUnless(bv(1, 64)), [MsrRange::one(bndcfgs)]), (MsrRule::control(Bits::zext(64, c.cpuid(0x20, 0).ebx), Masks::bitsBelow(32)), [MsrRange::one(hresetEnable)])]
     }
 
     fn tsxForceAbort → ℕ { 0x10F }

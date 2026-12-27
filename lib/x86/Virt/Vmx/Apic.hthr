@@ -90,7 +90,7 @@ namespace VmxGuest {
     }
 
     fn virtualizeEoi(g: VmxGuest) → Sem(VmxGuest) {
-        let vector := g.svi().toNat();
+        let vector := g.svi().to_nat();
         let next <- g.endService();
         if g.vmcs.get(Vmcs::eoiExitBitmaps + (2 * (vector / 64))).bit(vector % 64) { Sem::pure(next.owing(VmxExit::virtualizedEoi, vector)) } else { Sem::pure(next.evaluate()) }
     }
@@ -116,16 +116,16 @@ namespace VmxGuest {
     // chips need not. The request `waits` for older stores or not.
     fn virtualizeIpi(g: VmxGuest, waits: Bool, vector: Bits(8), target: ℕ) → Sem(VmxGuest) {
         let refused := g.owing(VmxExit::apicWrite, VirtualApic::icrLow);
-        if (! Apic::legalVector(vector)) || blt(g.vmcs.get(Vmcs::lastPidPointer).toNat(), target) {
+        if (! Apic::legalVector(vector)) || blt(g.vmcs.get(Vmcs::lastPidPointer).to_nat(), target) {
             Sem::pure(refused)
         } else {
-            let entry <- Virt::loadPhysical(64, g.vmcs.get(Vmcs::pidPointerTable).toNat() + (8 * target));
+            let entry <- Virt::loadPhysical(64, g.vmcs.get(Vmcs::pidPointerTable).to_nat() + (8 * target));
             <- Virt::misusedIf(entry.bit(0) && bne(entry.field(1, 5), 0));
             if ! (<- Sem::cpu).aligned(6, entry ⊕ bv(1, 64)) {
                 Sem::pure(refused)
             } else {
                 <- Sem::when(waits, Access::fence(Fence::drain));
-                <- post(entry.toNat() - 1, vector.toNat());
+                <- post(entry.to_nat() - 1, vector.to_nat());
                 Sem::pure(g)
             }
         }
@@ -178,7 +178,7 @@ namespace VmxGuest {
 
     // Requests are taken in groups of 32.
     fn takePosted(g: VmxGuest) → Sem(VmxGuest) {
-        let descriptor := g.vmcs.get(Vmcs::postedDescriptor).toNat();
+        let descriptor := g.vmcs.get(Vmcs::postedDescriptor).to_nat();
         <- Virt::updatePhysical(descriptor + 32, λ (x: Bits(64)) => x.setBit(0, false)).void();
         <- Registers::writeEoi;
         let words <- Sem::parAll(List::map(List::range(8), λ k => {

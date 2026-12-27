@@ -25,7 +25,7 @@ theorem Int::bounds_of_step(b: Int, s: IntDivMod, h: DivModBounds(b, s)): 0 <= i
 }
 
 namespace Int {
-    theorem of_nat_lt(m, n: ℕ, h: m < n): OfNat(m) < OfNat(n) { ofNat_lt_iff(m, n).mp(h) }
+    theorem of_nat_lt(m, n: ℕ, h: m < n): OfNat(m) < OfNat(n) { of_nat_lt_iff(m, n).mp(h) }
 
     theorem of_nat_mul(m, n: ℕ): OfNat(m * n) = OfNat(m) * OfNat(n) { Refl() }
 

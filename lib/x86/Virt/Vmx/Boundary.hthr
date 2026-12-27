@@ -62,7 +62,7 @@ namespace VmxGuest {
     }
 
     fn injectException(event: EventWord) → Sem(Unit) {
-        let exceptionClass <- injectedClass(event.vector().toNat());
+        let exceptionClass <- injectedClass(event.vector().to_nat());
         Delivery::run(Interrupt::injected(Injected(kind = InjectedKind::exception, vector = event.vector(), errorCode = event.errorCode(), exceptionClass = exceptionClass)))
     }
 

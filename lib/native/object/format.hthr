@@ -36,7 +36,7 @@ namespace Elf {
                 [] => None,
                 [b, ..file] => {
                     let x <- upper(file);
-                    Some((mul(x.fst, 256) + b.toNat(), x.snd))
+                    Some((mul(x.fst, 256) + b.to_nat(), x.snd))
                 },
             },
         }
@@ -217,7 +217,7 @@ namespace Elf {
     fn read_name(names: List<u8>) → Option<List<u8>> {
         match names {
             [] => None,
-            [b, .._] with (rest) => if same(b.toNat(), 0) {
+            [b, .._] with (rest) => if same(b.to_nat(), 0) {
                 Some([])
             } else {
                 let name <- rest;
@@ -326,7 +326,7 @@ namespace Elf {
             },
             [x, .._] with (rest) => λ ys => match ys {
                 [] => false,
-                [y, ..ys] => same(x.toNat(), y.toNat()) && rest(ys),
+                [y, ..ys] => same(x.to_nat(), y.to_nat()) && rest(ys),
             },
         }
     }

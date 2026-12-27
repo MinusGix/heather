@@ -93,7 +93,7 @@ namespace Extended {
     }
 
     fn ofSigned({ n: ℕ }, x: Bits(n)) → X87Value {
-        X87Value::number(FloatValue::finite(x.msb(), x.toInt().natAbs() * one), false)
+        X87Value::number(FloatValue::finite(x.msb(), x.to_int().nat_abs() * one), false)
     }
 
     fn digits(x: Bits(80)) → List<ℕ> { List::map(List::range(18), λ i => x.field(4 * i, 4)) }
@@ -108,7 +108,7 @@ namespace Extended {
 
     // The larger significand wins, and then the positive sign. SDM 1 4.8.3.5.
     fn largerNan(x, y: Bits(80)) → Bits(80) {
-        let rank: Bits(80) → ℕ := λ z => (2 * z.field(0, 64)) + Bool::toNat(! z.msb());
+        let rank: Bits(80) → ℕ := λ z => (2 * z.field(0, 64)) + Bool::to_nat(! z.msb());
         if blt(rank(x), rank(y)) { y } else { x }
     }
 
@@ -143,7 +143,7 @@ namespace Extended {
     // Precision control narrows the fraction and keeps the range of exponents. The reserved
     // setting acts as the widest. SDM 1 8.1.5.2.
     fn roundInRange(c: X87Control, operands: List<FloatException>, e: ExactResult) → Rounded(80) {
-        let fraction: ℕ := [23, 63, 52].getD(c.precision.toNat(), 63);
+        let fraction: ℕ := [23, 63, 52].getD(c.precision.to_nat(), 63);
         {
             let r := roundTo(FloatFormat(exponent = format.exponent, fraction = fraction), c, operands, e);
             Rounded(value = store(Bits::zext(format.width(), r.value) << (format.fraction - fraction)), raised = r.raised, up = r.up)
@@ -201,7 +201,7 @@ namespace Extended {
 
     fn toSigned(n: ℕ, mode: RoundMode) → X87Value → Rounded(n) {
         let encode: Bool → ℕ → Option<Bits(n)> :=
-            λ s k => if ble(pow(2, n - 1) + s.toNat(), k) { None } else { Some(if s { Bits::ofNat(n, k).neg() } else { Bits::ofNat(n, k) }) };
+            λ s k => if ble(pow(2, n - 1) + s.to_nat(), k) { None } else { Some(if s { Bits::ofNat(n, k).neg() } else { Bits::ofNat(n, k) }) };
         toWhole(mode, encode, Bits::ofNat(n, pow(2, n - 1)))
     }
 

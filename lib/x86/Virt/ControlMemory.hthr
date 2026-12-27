@@ -83,7 +83,7 @@ namespace Virt {
 
     // The leases may go unchecked, since loading them would hold back later loads.
     fn mapBit(map: Bits(64), i: ℕ) → Sem(Bool) {
-        let byte <- loadPhysical(8, map.toNat() + (i / 8));
+        let byte <- loadPhysical(8, map.to_nat() + (i / 8));
         <- checkLeases.maySkip();
         Sem::pure(byte.bit(i % 8))
     }

@@ -31,11 +31,11 @@ namespace Native {
     // Whatever else uses memory counts as if it were at place `k`.
     fn visited(k: ℕ, o: Op) → Vals(takes(o)) → ℕ {
         match o {
-            load(_) => λ v => among_places(k, v.snd.fst.toNat(), 1),
-            store(_) => λ v => among_places(k, v.snd.fst.toNat(), 1),
+            load(_) => λ v => among_places(k, v.snd.fst.to_nat(), 1),
+            store(_) => λ v => among_places(k, v.snd.fst.to_nat(), 1),
             lanes(n, p) => match p {
-                load_lanes(_) => λ v => among_places(k, v.snd.fst.toNat(), n),
-                store_lanes(_) => λ v => among_places(k, v.snd.fst.toNat(), n),
+                load_lanes(_) => λ v => among_places(k, v.snd.fst.to_nat(), n),
+                store_lanes(_) => λ v => among_places(k, v.snd.fst.to_nat(), n),
                 q => λ _ => lane_accesses(n, q),
             },
             p => λ v => match uses(p, λ _ => 0, v) {
@@ -101,10 +101,10 @@ namespace Native {
         by omega
     }
 
-    theorem up_one(i, n: u64, below: i < n): (i + 1).toNat() = i.toNat() + 1 { by omega }
+    theorem up_one(i, n: u64, below: i < n): (i + 1).to_nat() = i.to_nat() + 1 { by omega }
 
     // `m` more places are there.
-    theorem up_block(i, m, n: u64, on: (m <= n && i <= n - m) = true): (i + m).toNat() = i.toNat() + m.toNat() {
+    theorem up_block(i, m, n: u64, on: (m <= n && i <= n - m) = true): (i + m).to_nat() = i.to_nat() + m.to_nat() {
         let ⟨fits, room⟩ := Bool::and_true_split(_, _, on);
         have fits: m <= n := le_of_leb(_, _, fits);
         have room: i <= n - m := le_of_leb(_, _, room);

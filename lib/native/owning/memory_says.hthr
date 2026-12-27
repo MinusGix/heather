@@ -78,7 +78,7 @@ namespace Native::Owning::InHeap {
 
     fn asks_now(o: Op) → Vals(takes(o)) → Wanted → Sort {
         match o {
-            take_block(w) => λ v n => Wanted::mk(w, v.fst.toNat() + v.snd.fst.toNat()) == n,
+            take_block(w) => λ v n => Wanted::mk(w, v.fst.to_nat() + v.snd.fst.to_nat()) == n,
             _ => λ _ _ => Empty,
         }
     }
@@ -180,7 +180,7 @@ namespace Native::Owning::InHeap {
     // The same, but at `b`.
     fn with_block(bs: Contents, b: ℕ, now: Option<Items>) → Contents { λ c => Bool::select(same(c, b), now, bs(c)) }
 
-    fn both_(a, b: u64) → ℕ { a.toNat() + b.toNat() }
+    fn both_(a, b: u64) → ℕ { a.to_nat() + b.to_nat() }
 
     // The code has these values of a heap `m`: the steady ones and `moving(m)`. `Holds(m, bs)` says that `m` has the blocks
     // `bs`.
@@ -213,8 +213,8 @@ namespace Native::Owning::InHeap {
         long: found.len() = both_(a, b),
         // So its size is a word.
         fits: both_(a, b) < pow(2, 64),
-        free: bs(at_.toNat()) = None,
-        now: H.Holds(after, with_block(bs, at_.toNat(), Some(Items::mk(w, found)))),
+        free: bs(at_.to_nat()) = None,
+        now: H.Holds(after, with_block(bs, at_.to_nat(), Some(Items::mk(w, found)))),
         does_: HeapDoes(D, H.steady, H.moving, take_routine(C, w), m, [word_value(a), word_value(b)], [bit_value(true), word_value(at_)], after),
     }
 
@@ -234,10 +234,10 @@ namespace Native::Owning::InHeap {
         No: X → Wanted → Sort,
         takes: (w: Width) → has_width(C, w) → (m: X) → (bs: Contents) → is_.Holds(m, bs) → (a, b: u64) → 0 < both_(a, b) → Took(C, D, is_, w, m, bs, a, b) ∨ ∃ t: TookNone(C, D, is_, w, m, bs, a, b, false), pow(2, 64) <= both_(a, b) ∨ No(t.after, Wanted::mk(w, both_(a, b))),
         takes_none: (w: Width) → has_width(C, w) → (m: X) → (bs: Contents) → is_.Holds(m, bs) → (a, b: u64) → both_(a, b) = 0 → TookNone(C, D, is_, w, m, bs, a, b, true),
-        gives: (w: Width) → has_width(C, w) → (m: X) → (bs: Contents) → is_.Holds(m, bs) → (at_, n: u64) → (old: List<BitVec(bits(w))>) → bs(at_.toNat()) = Some(Items::mk(w, old)) → old.len() = n.toNat() → 0 < old.len() → ∃ after: X, is_.Holds(after, with_block(bs, at_.toNat(), None)) × HeapDoes(D, is_.steady, is_.moving, give_routine(C, w), m, [word_value(at_), word_value(n)], [], after),
-        gives_none: (w: Width) → has_width(C, w) → (m: X) → (bs: Contents) → is_.Holds(m, bs) → (at_, n: u64) → n.toNat() = 0 → ∃ after: X, is_.Holds(after, bs) × HeapDoes(D, is_.steady, is_.moving, give_routine(C, w), m, [word_value(at_), word_value(n)], [], after),
-        reads: (w: Width) → has_width(C, w) → (m: X) → (bs: Contents) → is_.Holds(m, bs) → (at_, i: u64) → (old: List<BitVec(bits(w))>) → (x: BitVec(bits(w))) → bs(at_.toNat()) = Some(Items::mk(w, old)) → old.get(i.toNat()) = Some(x) → DoesSo(D, read_routine(C, w), is_.steady ++ is_.moving(m) ++ [word_value(at_), word_value(i)], 0, [item_value(w, x)]),
-        writes: (w: Width) → has_width(C, w) → (m: X) → (bs: Contents) → is_.Holds(m, bs) → (at_, i: u64) → (x: BitVec(bits(w))) → (old: List<BitVec(bits(w))>) → bs(at_.toNat()) = Some(Items::mk(w, old)) → i.toNat() < old.len() → ∃ after: X, is_.Holds(after, with_block(bs, at_.toNat(), Some(Items::mk(w, old.replace(i.toNat(), x))))) × HeapDoes(D, is_.steady, is_.moving, write_routine(C, w), m, [word_value(at_), word_value(i), item_value(w, x)], [], after),
+        gives: (w: Width) → has_width(C, w) → (m: X) → (bs: Contents) → is_.Holds(m, bs) → (at_, n: u64) → (old: List<BitVec(bits(w))>) → bs(at_.to_nat()) = Some(Items::mk(w, old)) → old.len() = n.to_nat() → 0 < old.len() → ∃ after: X, is_.Holds(after, with_block(bs, at_.to_nat(), None)) × HeapDoes(D, is_.steady, is_.moving, give_routine(C, w), m, [word_value(at_), word_value(n)], [], after),
+        gives_none: (w: Width) → has_width(C, w) → (m: X) → (bs: Contents) → is_.Holds(m, bs) → (at_, n: u64) → n.to_nat() = 0 → ∃ after: X, is_.Holds(after, bs) × HeapDoes(D, is_.steady, is_.moving, give_routine(C, w), m, [word_value(at_), word_value(n)], [], after),
+        reads: (w: Width) → has_width(C, w) → (m: X) → (bs: Contents) → is_.Holds(m, bs) → (at_, i: u64) → (old: List<BitVec(bits(w))>) → (x: BitVec(bits(w))) → bs(at_.to_nat()) = Some(Items::mk(w, old)) → old.get(i.to_nat()) = Some(x) → DoesSo(D, read_routine(C, w), is_.steady ++ is_.moving(m) ++ [word_value(at_), word_value(i)], 0, [item_value(w, x)]),
+        writes: (w: Width) → has_width(C, w) → (m: X) → (bs: Contents) → is_.Holds(m, bs) → (at_, i: u64) → (x: BitVec(bits(w))) → (old: List<BitVec(bits(w))>) → bs(at_.to_nat()) = Some(Items::mk(w, old)) → i.to_nat() < old.len() → ∃ after: X, is_.Holds(after, with_block(bs, at_.to_nat(), Some(Items::mk(w, old.replace(i.to_nat(), x))))) × HeapDoes(D, is_.steady, is_.moving, write_routine(C, w), m, [word_value(at_), word_value(i), item_value(w, x)], [], after),
     }
 
     // # Which blocks lie where
@@ -258,8 +258,8 @@ namespace Native::Owning::InHeap {
     inductive Kept(cs: Contents): List<Value> → List<Value> → List<Option<ℕ>> → Sort {
         none: Kept(cs, [], [], []),
         same_value(v: Value, old, new: List<Value>, bs: List<Option<ℕ>>, plain: is_block(v.ty) = false, rest: Kept(cs, old, new, bs)): Kept(cs, [v, ..old], [v, ..new], bs),
-        block(w: Width, slots: List<Option<BitVec(bits(w))>>, at_, n: u64, old, new: List<Value>, bs: List<Option<ℕ>>, size: slots.len() = n.toNat(), some: 0 < slots.len(), lies: LiesThere(w, cs, at_.toNat(), slots), rest: Kept(cs, old, new, bs)): Kept(cs, [Value::mk(block_ty(w), slots), ..old], [word_value(at_), word_value(n), ..new], [Some(at_.toNat()), ..bs]),
-        no_places(w: Width, at_: u64, old, new: List<Value>, bs: List<Option<ℕ>>, rest: Kept(cs, old, new, bs)): Kept(cs, [Value::mk(block_ty(w), []), ..old], [word_value(at_), word_value(BitVec::ofNat(0)), ..new], [None, ..bs]),
+        block(w: Width, slots: List<Option<BitVec(bits(w))>>, at_, n: u64, old, new: List<Value>, bs: List<Option<ℕ>>, size: slots.len() = n.to_nat(), some: 0 < slots.len(), lies: LiesThere(w, cs, at_.to_nat(), slots), rest: Kept(cs, old, new, bs)): Kept(cs, [Value::mk(block_ty(w), slots), ..old], [word_value(at_), word_value(n), ..new], [Some(at_.to_nat()), ..bs]),
+        no_places(w: Width, at_: u64, old, new: List<Value>, bs: List<Option<ℕ>>, rest: Kept(cs, old, new, bs)): Kept(cs, [Value::mk(block_ty(w), []), ..old], [word_value(at_), word_value(BitVec::of_nat(0)), ..new], [None, ..bs]),
     }
 
     // # The statement

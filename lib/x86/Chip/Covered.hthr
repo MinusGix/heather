@@ -101,14 +101,14 @@ namespace Feature {
 namespace CpuModel {
     // No later leaf, or subleaf of leaf 7 or 24H, is reported: it could announce instructions.
     fn leavesKnown(c: CpuModel) → Bool {
-        ble(c.lastLeaf(0), 0x29) && ble(c.cpuid(7, 0).eax.toNat(), 2) && ble(c.cpuid(0x24, 0).eax.toNat(), 1) && ble(c.lastLeaf(0x80000000), 0x80000028)
+        ble(c.lastLeaf(0), 0x29) && ble(c.cpuid(7, 0).eax.to_nat(), 2) && ble(c.cpuid(0x24, 0).eax.to_nat(), 1) && ble(c.lastLeaf(0x80000000), 0x80000028)
     }
 
     // The lists of caches and of topology levels have ended by entry FFH, the highest level number.
     // It has type zero, and in leaves 0BH and 1FH also EAX and EBX of zero.
     fn listsEnd(c: CpuModel) → Bool {
         let ends: (CpuidResult → ℕ) → ℕ → Bool := λ part leaf => beq(part(c.cpuid(leaf, 0xFF)), 0);
-        [4, 0x8000001D].all(ends(λ x => x.eax.field(0, 5))) && [0xB, 0x1F, 0x80000026].all(ends(λ x => x.ecx.field(8, 8))) && [0xB, 0x1F].all(ends(λ x => (x.eax | x.ebx).toNat()))
+        [4, 0x8000001D].all(ends(λ x => x.eax.field(0, 5))) && [0xB, 0x1F, 0x80000026].all(ends(λ x => x.ecx.field(8, 8))) && [0xB, 0x1F].all(ends(λ x => (x.eax | x.ebx).to_nat()))
     }
 
     // The model covers the processor: it meets all of the above.

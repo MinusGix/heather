@@ -251,7 +251,7 @@ namespace Native::Owning::InHeap {
     theorem no_more_out_of_room(
         linux: std::world::thing::Thing, after: Growing, n: Wanted,
         no: native::owning::heap_in_code::no_more(Growing::new(linux), after, n),
-    ): ∃ k: u64, k.toNat() = words_for(n.w, n.count) ∧ OutOfRoom(linux, after.space.linux, k) {
+    ): ∃ k: u64, k.to_nat() = words_for(n.w, n.count) ∧ OutOfRoom(linux, after.space.linux, k) {
         short_is_out_of_room(linux, Refl(), no.proof.proof.right)
     }
 
@@ -261,7 +261,7 @@ namespace Native::Owning::InHeap {
         i: HasParts(parts, growing_items_of(u)), n: Wanted, after: Growing,
         few: n.count < pow(2, 64),
         why: Beyond(n) ∨ growing_heap(u, linux, parts, h, i).No(after, n),
-    ): ∃ k: u64, k.toNat() = words_for(n.w, n.count) ∧ OutOfRoom(linux, after.space.linux, k) {
+    ): ∃ k: u64, k.to_nat() = words_for(n.w, n.count) ∧ OutOfRoom(linux, after.space.linux, k) {
         match why {
             Inl(_) => false_elim(not_both(n, few, _)),
             Inr(no) => no_more_out_of_room(linux, after, n, no),
@@ -292,7 +292,7 @@ namespace Native::Owning::InHeap {
     fn RanOutOn(p: Program, f: Native::Routine, v: Vals(f.params), linux, after: std::world::thing::Thing) → Sort {
         ∃ depth: ℕ, ∃ n: Wanted, ∃ w: Outside, ∃ k: u64,
             AsksTo(p, depth)(f, v, n, w)
-                ∧ k.toNat() = words_for(n.w, n.count)
+                ∧ k.to_nat() = words_for(n.w, n.count)
                 ∧ OutOfRoom(linux, after, k)
     }
 

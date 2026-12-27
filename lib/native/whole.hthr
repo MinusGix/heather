@@ -252,7 +252,7 @@ namespace Native {
         // What `heather build` asks: the file after a one, or after a zero why there is none. There is no
         // reason if a routine has no code. Nothing rests on the answer: a proof is only tried with it.
         fn outcome(self: Standalone) → ℕ {
-            answer(if self.ok() { [BitVec::ofNat(1), ..if_there(self.elf(), [])] } else { [BitVec::ofNat(0), ..self.trouble()] })
+            answer(if self.ok() { [BitVec::of_nat(1), ..if_there(self.elf(), [])] } else { [BitVec::of_nat(0), ..self.trouble()] })
         }
 
         // ## For whoever starts the file

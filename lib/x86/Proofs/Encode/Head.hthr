@@ -175,7 +175,7 @@ namespace Head::Parse {
 namespace Head {
     theorem slice_byte(
         n, lo, len: ℕ, x: Bits(len),
-        e: (((n % 256) / pow(2, lo)) % pow(2, len)) = x.toNat(),
+        e: (((n % 256) / pow(2, lo)) % pow(2, len)) = x.to_nat(),
     ): Prefixes::byte(n).slice(lo, len) = x {
         Native::word_ext(_, _, by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Feed::field_byte(n, lo, len), e, Bits::field, Bits::toNat))
     }
@@ -187,7 +187,7 @@ namespace Head {
         by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, slice_byte(n, 0, 2, bv(Prefixes::ppBits(p), 2), by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, MandatoryPrefix::ofBits, Prefixes::ppBits, Bits::toNat, Bits::ofNat)), Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, MandatoryPrefix::ofBits, Prefixes::ppBits, Bits::toNat, Bits::ofNat)
     }
 
-    theorem ll_byte(n: ℕ, l: Bits(2), e: ((n / 4) % 2) = l.toNat()): Bits::zext(2, Prefixes::byte(n).slice(2, 1)) = l {
+    theorem ll_byte(n: ℕ, l: Bits(2), e: ((n / 4) % 2) = l.to_nat()): Bits::zext(2, Prefixes::byte(n).slice(2, 1)) = l {
         Native::word_ext(_, _, by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Bits::ofNat, Bits::toNat))
     }
 
@@ -278,7 +278,7 @@ namespace Head {
 
     theorem vvvv_reads(h: Head, top, middle: ℕ, v: Lt(h.vvvv, 16), lt: Lt(top, 2), lm: Lt(middle, 2)): {
         let q := Prefixes::vvvvByte(h, top, middle);
-        ((Head::inverted(q, 7, 1) + top) = 1) × (Head::inverted(q, 3, 4) = h.vvvv) × ((Head::inverted(q, 2, 1) + middle) = 1) × (Lt(h.vvvv, 8) → q.field(6, 2) = ((2 * top) + 1)) × (q.bit(2) = beq(middle, 1)) × (MandatoryPrefix::ofBits(q.slice(0, 2)) = h.pp) × (top = Prefixes::flag(h.w) → q.bit(7) = h.w) × (middle = h.ll.toNat() → Bits::zext(2, q.slice(2, 1)) = h.ll)
+        ((Head::inverted(q, 7, 1) + top) = 1) × (Head::inverted(q, 3, 4) = h.vvvv) × ((Head::inverted(q, 2, 1) + middle) = 1) × (Lt(h.vvvv, 8) → q.field(6, 2) = ((2 * top) + 1)) × (q.bit(2) = beq(middle, 1)) × (MandatoryPrefix::ofBits(q.slice(0, 2)) = h.pp) × (top = Prefixes::flag(h.w) → q.bit(7) = h.w) × (middle = h.ll.to_nat() → Bits::zext(2, q.slice(2, 1)) = h.ll)
     } {
         let n := (128 * top) + (8 * (15 - h.vvvv)) + (4 * middle) + Prefixes::ppBits(h.pp);
         let ds: Digits := [(4, Prefixes::ppBits(h.pp)), (2, middle), (16, 15 - h.vvvv), (2, top)];
@@ -310,7 +310,7 @@ namespace Head {
         v: Prefixes::headValid(d, h),
         e: h.encoding = Encoding::vex, m: ¬(h.map = 0),
     ):
-        NoEvex(h) × d.mode.hasVex() × Lt(h.ll.toNat(), 2) × (Lt(h.r, 16) × Lt(h.b, 16) × (h.x4 = 0)) × Head::vectorMaps.contains(h.map) × (h.lock = false) × (h.rex2 = false) × (h.rex = false) × (h.prefix66 = false) × (h.rep = Rep::none)
+        NoEvex(h) × d.mode.hasVex() × Lt(h.ll.to_nat(), 2) × (Lt(h.r, 16) × Lt(h.b, 16) × (h.x4 = 0)) × Head::vectorMaps.contains(h.map) × (h.lock = false) × (h.rex2 = false) × (h.rex = false) × (h.prefix66 = false) × (h.rep = Rep::none)
     {
         by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, valid_parts(d, h, v).fst, noEvex(h), Prefixes::escapeValid, Head::vectorMaps, Bits::toNat, List::contains, List::any)
     }
@@ -468,12 +468,12 @@ namespace Head::Parse {
         e: h.encoding = Encoding::vex, m: ¬(h.map = 0), m': h.modrm = None, map: h.map = 1, w: h.w = false, x: h.x = 0,
         b: h.b = 0,
     ):
-        Head::parse(d, 1, h.prefixesOf()).feed([bv(0xC5, 8), Prefixes::vvvvByte(h, 1 - Prefixes::bit3(h.r), h.ll.toNat()), h.opcode, ..bs]) = Some((h, bs))
+        Head::parse(d, 1, h.prefixesOf()).feed([bv(0xC5, 8), Prefixes::vvvvByte(h, 1 - Prefixes::bit3(h.r), h.ll.to_nat()), h.opcode, ..bs]) = Some((h, bs))
     {
         let k := vex_facts(d, h, t, v, e, m);
         let top := 1 - Prefixes::bit3(h.r);
-        let y := Prefixes::vvvvByte(h, top, h.ll.toNat());
-        let q := vvvv_reads(h, top, h.ll.toNat(), t.vvvv, by ground(), k.snd.snd.fst);
+        let y := Prefixes::vvvvByte(h, top, h.ll.to_nat());
+        let q := vvvv_reads(h, top, h.ll.to_nat(), t.vvvv, by ground(), k.snd.snd.fst);
         let low: Lt(h.r, 16) := k.snd.snd.snd.fst.fst;
         let whole: (h.r % 8) = 0 := t.r.fst;
         let r: (8 * Head::inverted(y, 7, 1)) = h.r := by ground(q.fst, low, whole, Prefixes::bit3);
@@ -514,7 +514,7 @@ namespace Head::Parse {
         e: h.encoding = Encoding::vex, m: ¬(h.map = 0), m': h.modrm = None,
         u, y: Byte,
         p: (u.field(0, 5) = h.map) × ((8 * Head::inverted(u, 7, 1)) = h.r) × ((8 * Head::inverted(u, 6, 1)) = h.x) × ((8 * Head::inverted(u, 5, 1)) = h.b) × ((h.r + h.x) = 0 → u.field(6, 2) = 3),
-        q: ((Head::inverted(y, 7, 1) + Prefixes::flag(h.w)) = 1) × (Head::inverted(y, 3, 4) = h.vvvv) × ((Head::inverted(y, 2, 1) + h.ll.toNat()) = 1) × (Lt(h.vvvv, 8) → y.field(6, 2) = ((2 * Prefixes::flag(h.w)) + 1)) × (y.bit(2) = beq(h.ll.toNat(), 1)) × (MandatoryPrefix::ofBits(y.slice(0, 2)) = h.pp) × (Prefixes::flag(h.w) = Prefixes::flag(h.w) → y.bit(7) = h.w) × (h.ll.toNat() = h.ll.toNat() → Bits::zext(2, y.slice(2, 1)) = h.ll),
+        q: ((Head::inverted(y, 7, 1) + Prefixes::flag(h.w)) = 1) × (Head::inverted(y, 3, 4) = h.vvvv) × ((Head::inverted(y, 2, 1) + h.ll.to_nat()) = 1) × (Lt(h.vvvv, 8) → y.field(6, 2) = ((2 * Prefixes::flag(h.w)) + 1)) × (y.bit(2) = beq(h.ll.to_nat(), 1)) × (MandatoryPrefix::ofBits(y.slice(0, 2)) = h.pp) × (Prefixes::flag(h.w) = Prefixes::flag(h.w) → y.bit(7) = h.w) × (h.ll.to_nat() = h.ll.to_nat() → Bits::zext(2, y.slice(2, 1)) = h.ll),
     ): Head::parse(d, 1, h.prefixesOf()).feed([bv(0xC4, 8), u, y, h.opcode, ..bs]) = Some((h, bs)) {
         let k := vex_facts(d, h, t, v, e, m);
         let b: (if d.is64Bit() { 8 * Head::inverted(u, 5, 1) } else { 0 }) = h.b :=
@@ -537,10 +537,10 @@ namespace Head::Parse {
         e: h.encoding = Encoding::vex, m: ¬(h.map = 0), m': h.modrm = None,
         u, y: Byte,
         qu: Prefixes::byte(Prefixes::notRxb(h) + h.map) = u,
-        qy: Prefixes::vvvvByte(h, Prefixes::flag(h.w), h.ll.toNat()) = y,
+        qy: Prefixes::vvvvByte(h, Prefixes::flag(h.w), h.ll.to_nat()) = y,
     ): Head::parse(d, 1, h.prefixesOf()).feed([bv(0xC4, 8), u, y, h.opcode, ..bs]) = Some((h, bs)) {
         vex_long_at(d, h, bs, t, v, e, m, m', u, y, Path::carry(λ (u: Byte) => (u.field(0, 5) = h.map) × ((8 * Head::inverted(u, 7, 1)) = h.r) × ((8 * Head::inverted(u, 6, 1)) = h.x) × ((8 * Head::inverted(u, 5, 1)) = h.b) × ((h.r + h.x) = 0 → u.field(6, 2) = 3), qu, vex3_reads(d, h, t, v, e, m)),
-            Path::carry(λ (y: Byte) => ((Head::inverted(y, 7, 1) + Prefixes::flag(h.w)) = 1) × (Head::inverted(y, 3, 4) = h.vvvv) × ((Head::inverted(y, 2, 1) + h.ll.toNat()) = 1) × (Lt(h.vvvv, 8) → y.field(6, 2) = ((2 * Prefixes::flag(h.w)) + 1)) × (y.bit(2) = beq(h.ll.toNat(), 1)) × (MandatoryPrefix::ofBits(y.slice(0, 2)) = h.pp) × (Prefixes::flag(h.w) = Prefixes::flag(h.w) → y.bit(7) = h.w) × (h.ll.toNat() = h.ll.toNat() → Bits::zext(2, y.slice(2, 1)) = h.ll), qy, vvvv_reads(h, Prefixes::flag(h.w), h.ll.toNat(), t.vvvv, flag_lt(h.w), vex_facts(d, h, t, v, e, m).snd.snd.fst)))
+            Path::carry(λ (y: Byte) => ((Head::inverted(y, 7, 1) + Prefixes::flag(h.w)) = 1) × (Head::inverted(y, 3, 4) = h.vvvv) × ((Head::inverted(y, 2, 1) + h.ll.to_nat()) = 1) × (Lt(h.vvvv, 8) → y.field(6, 2) = ((2 * Prefixes::flag(h.w)) + 1)) × (y.bit(2) = beq(h.ll.to_nat(), 1)) × (MandatoryPrefix::ofBits(y.slice(0, 2)) = h.pp) × (Prefixes::flag(h.w) = Prefixes::flag(h.w) → y.bit(7) = h.w) × (h.ll.to_nat() = h.ll.to_nat() → Bits::zext(2, y.slice(2, 1)) = h.ll), qy, vvvv_reads(h, Prefixes::flag(h.w), h.ll.to_nat(), t.vvvv, flag_lt(h.w), vex_facts(d, h, t, v, e, m).snd.snd.fst)))
     }
 
     theorem vex_long(
@@ -549,7 +549,7 @@ namespace Head::Parse {
         v: Prefixes::headValid(d, h),
         e: h.encoding = Encoding::vex, m: ¬(h.map = 0), m': h.modrm = None,
     ):
-        Head::parse(d, 1, h.prefixesOf()).feed([bv(0xC4, 8), Prefixes::byte(Prefixes::notRxb(h) + h.map), Prefixes::vvvvByte(h, Prefixes::flag(h.w), h.ll.toNat()), h.opcode, ..bs]) = Some((h, bs))
+        Head::parse(d, 1, h.prefixesOf()).feed([bv(0xC4, 8), Prefixes::byte(Prefixes::notRxb(h) + h.map), Prefixes::vvvvByte(h, Prefixes::flag(h.w), h.ll.to_nat()), h.opcode, ..bs]) = Some((h, bs))
     {
         vex_long_named(d, h, bs, t, v, e, m, m', _, _, Refl(), Refl())
     }
@@ -561,9 +561,9 @@ namespace Head::Parse {
         e: h.encoding = Encoding::vex, m: ¬(h.map = 0), m': h.modrm = None,
     ): Head::parse(d, 1, h.prefixesOf()).feed(Prefixes::vexEscape(h) ++ [h.opcode, ..bs]) = Some((h, bs)) {
         let short := beq(h.map, 1) && (! h.w) && beq(h.x, 0) && beq(h.b, 0);
-        let y := [bv(0xC5, 8), Prefixes::vvvvByte(h, 1 - Prefixes::bit3(h.r), h.ll.toNat())];
+        let y := [bv(0xC5, 8), Prefixes::vvvvByte(h, 1 - Prefixes::bit3(h.r), h.ll.to_nat())];
         let z :=
-            [bv(0xC4, 8), Prefixes::byte(Prefixes::notRxb(h) + h.map), Prefixes::vvvvByte(h, Prefixes::flag(h.w), h.ll.toNat())];
+            [bv(0xC4, 8), Prefixes::byte(Prefixes::notRxb(h) + h.map), Prefixes::vvvvByte(h, Prefixes::flag(h.w), h.ll.to_nat())];
         let P :=
             λ (c: Bool) => Head::parse(d, 1, h.prefixesOf()).feed((if c { y } else { z }) ++ [h.opcode, ..bs]) == Some((h, bs));
         Basics::by_cases(short,
@@ -578,7 +578,7 @@ namespace Head {
     }
 
     fn evexZ(h: Head) → Byte {
-        Prefixes::byte((128 * Prefixes::flag(h.z)) + (32 * h.ll.toNat()) + (16 * Prefixes::flag(h.evexB || h.nd)) + (8 * (1 - Prefixes::bit4(h.v4))) + h.aaa.toNat())
+        Prefixes::byte((128 * Prefixes::flag(h.z)) + (32 * h.ll.to_nat()) + (16 * Prefixes::flag(h.evexB || h.nd)) + (8 * (1 - Prefixes::bit4(h.v4))) + h.aaa.to_nat())
     }
 
     // By hand.
@@ -630,7 +630,7 @@ namespace Head {
         let z := h.evexZ();
         (z.bit(7) = h.z) × (z.bit(4) = (h.evexB || h.nd)) × (z.slice(5, 2) = h.ll) × (z.slice(0, 3) = h.aaa) × ((16 * Head::inverted(z, 3, 1)) = h.v4)
     } {
-        let k: Packs(_, [(8, h.aaa.toNat()), (2, 1 - Prefixes::bit4(h.v4)), (2, Prefixes::flag(h.evexB || h.nd)), (4, h.ll.toNat()), (2, Prefixes::flag(h.z))]) :=
+        let k: Packs(_, [(8, h.aaa.to_nat()), (2, 1 - Prefixes::bit4(h.v4)), (2, Prefixes::flag(h.evexB || h.nd)), (4, h.ll.to_nat()), (2, Prefixes::flag(h.z))]) :=
             (evexZ_sum(_, _, _, _, _), ((Native::toNat_lt(h.aaa), (rest_lt(_, 1), (flag_lt(_), (Native::toNat_lt(h.ll), (flag_lt(_), ()))))), Refl()));
         let v4: Head::inverted(h.evexZ(), 3, 1) = Prefixes::bit4(h.v4) :=
             again(_, _, bit4_lt(h.v4), Packs::inverted(_, _, 1, 3, 1, k, Refl(), Refl()));
@@ -765,7 +765,7 @@ namespace Head::Parse {
                 legacy =>
                     Prefixes::noEvexFields(h) && beq(h.vvvv, 0) && beq(h.ll, bv(0, 2)) && ((! h.rex) || d.is64Bit()) && ((! h.rex2) || (d.apx() && blt(h.map, 2) && h.allowsRex2())),
                 vex =>
-                    Prefixes::noEvexFields(h) && d.mode.hasVex() && (! h.lock) && blt(h.ll.toNat(), 2) && blt(h.r, 16) && blt(h.b, 16) && beq(h.x4, 0),
+                    Prefixes::noEvexFields(h) && d.mode.hasVex() && (! h.lock) && blt(h.ll.to_nat(), 2) && blt(h.r, 16) && blt(h.b, 16) && beq(h.x4, 0),
                 evex =>
                     d.mode.hasVex() && (! h.lock) && (! (if beq(h.map, 4) { h.evexB } else { h.nd })) && (d.apx() || (d.cpu.has(Feature::avx512f) && bne(h.map, 4) && blt(h.b, 16) && beq(h.x4, 0))),
             }) = true,
@@ -884,7 +884,7 @@ namespace Head::Parse {
 }
 
 namespace Head {
-    theorem notPrefix(d: Dialect, h: Head, c: Byte, s: startsOpcode(! d.is64Bit(), Encoding::legacy, 0, c.toNat())):
+    theorem notPrefix(d: Dialect, h: Head, c: Byte, s: startsOpcode(! d.is64Bit(), Encoding::legacy, 0, c.to_nat())):
         (Head::withPrefix(d, h, c) = None) × (Head::opcodeFrom(d, h, c) = Parser::pure(h with { opcode = c }))
     {
         (by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Native::toNat_lt(c), Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, startsOpcode, Head::withPrefix, Head::opcodeFrom, Parser::pure, List::lookup, List::contains, List::any, Bits::ofNat, Bits::toNat), by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, long_of_apx(d), Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, startsOpcode, Head::withPrefix, Head::opcodeFrom, Parser::pure, List::lookup, List::contains, List::any, Bits::ofNat, Bits::toNat))
@@ -895,7 +895,7 @@ namespace Head::Parse {
     theorem escape_go(
         d: Dialect, h: Head, bs: List<Byte>, k: ℕ,
         lt: Lt(k, 4),
-        o: startsOpcode(! d.is64Bit(), Encoding::legacy, k, h.opcode.toNat()),
+        o: startsOpcode(! d.is64Bit(), Encoding::legacy, k, h.opcode.to_nat()),
     ):
         Head::parse(d, 1, h with { map = 0, opcode = bv(0, 8) }).feed([[], [bv(0x0F, 8)], [bv(0x0F, 8), bv(0x38, 8)]].getD(k, [bv(0x0F, 8), bv(0x3A, 8)]) ++ [h.opcode, ..bs]) = Some((h with { map = k }, bs))
     {
@@ -918,7 +918,7 @@ namespace Head::Parse {
     theorem escape(
         d: Dialect, h: Head, bs: List<Byte>,
         m: Lt(h.map, 4),
-        s: startsOpcode(! d.is64Bit(), Encoding::legacy, h.map, h.opcode.toNat()),
+        s: startsOpcode(! d.is64Bit(), Encoding::legacy, h.map, h.opcode.to_nat()),
     ):
         Head::parse(d, 1, h with { map = 0, opcode = bv(0, 8) }).feed([[], [bv(0x0F, 8)], [bv(0x0F, 8), bv(0x38, 8)]].getD(h.map, [bv(0x0F, 8), bv(0x3A, 8)]) ++ [h.opcode, ..bs]) = Some((h, bs))
     {
@@ -1058,7 +1058,7 @@ namespace Head::Parse {
         t: Tidy(h),
         v: Prefixes::headValid(d, h),
         e: h.encoding = Encoding::legacy,
-        o: startsOpcode(! d.is64Bit(), Encoding::legacy, h.map, h.opcode.toNat()),
+        o: startsOpcode(! d.is64Bit(), Encoding::legacy, h.map, h.opcode.to_nat()),
         m': h.modrm = None,
     ): Head::parse(d, 2, h.legacyOf()).feed(Prefixes::legacyEscape(h) ++ [h.opcode, ..bs]) = Some((h, bs)) {
         let two :=
@@ -1093,7 +1093,7 @@ namespace Head::Parse {
         d: Dialect, h: Head, bs: List<Byte>,
         t: Tidy(h),
         v: Prefixes::headValid(d, h),
-        o: startsOpcode(! d.is64Bit(), h.encoding, h.map, h.opcode.toNat()),
+        o: startsOpcode(! d.is64Bit(), h.encoding, h.map, h.opcode.to_nat()),
         m: h.modrm = None,
         k: Encoding,
         e: h.encoding = k,
@@ -1112,7 +1112,7 @@ namespace Head::Parse {
         d: Dialect, h: Head, bs: List<Byte>,
         t: Tidy(h),
         v: Prefixes::headValid(d, h),
-        o: startsOpcode(! d.is64Bit(), h.encoding, h.map, h.opcode.toNat()),
+        o: startsOpcode(! d.is64Bit(), h.encoding, h.map, h.opcode.to_nat()),
         on: h.prefix3E → h.seg = (if d.allSegments || (! d.is64Bit()) { Some(Seg::ds) } else { None }),
         off: h.prefix3E = false → ¬(h.seg = Some(Seg::ds)),
         m: h.modrm = None,

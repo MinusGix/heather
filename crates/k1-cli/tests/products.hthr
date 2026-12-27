@@ -55,7 +55,7 @@ theorem ring_square(a, b: ℕ): (a + b) * (a + b) = a * a + 2 * mul(a, b) + b * 
 
 theorem grind_large(x, y: ℕ, h: x = y): 100000 * x = 100000 * y { by grind }
 
-theorem words(x: u8): 2 * x.toNat() < 511 { by bv_decide }
+theorem words(x: u8): 2 * x.to_nat() < 511 { by bv_decide }
 
 theorem ground_both(a, b: ℕ, h: mul(a, 3) = b): a * 3 + 1 = b + 1 { by ground(h) }
 
@@ -67,9 +67,9 @@ theorem ground_turned(a: ℕ, P: ℕ → ℕ): P(a * 7) = P(7 * a) { by ground()
 
 theorem ground_product(a, b, c: ℕ, P: ℕ → ℕ, h: a * b = 0, g: a * b < c): P(a * b) = P(0) ∧ 0 < c { by ground(h, g) }
 
-fn among(xs: Pair<ℕ, ℕ>, n: ℕ) → Bool { if xs.fst = n { true } else { if xs.snd = n { true } else { false } } }
+fn among(xs: ℕ × ℕ, n: ℕ) → Bool { if xs.fst = n { true } else { if xs.snd = n { true } else { false } } }
 
-theorem ground_idle_law(a, b: ℕ, xs: Pair<ℕ, ℕ>, h: b = 0, g: among(xs, a) = true): among(xs, b + a) = true {
+theorem ground_idle_law(a, b: ℕ, xs: ℕ × ℕ, h: b = 0, g: among(xs, a) = true): among(xs, b + a) = true {
     by ground(h, g, add_left_zero)
 }
 
@@ -127,6 +127,6 @@ theorem beyond_a_word(n: ℕ, h: n < 18446744073709551616): 4 * n < 737869762948
 
 theorem one_more(n: ℕ): 1000000 * n + n = 1000001 * n { by omega }
 
-theorem byte_offset(i: u64, h: i < 32): (i * 32).toNat() = i.toNat() * 32 { by omega }
+theorem byte_offset(i: u64, h: i < 32): (i * 32).to_nat() = i.to_nat() * 32 { by omega }
 
-theorem far_offset(i: u64, h: i < 100000000): (i * 32).toNat() = i.toNat() * 32 { by omega }
+theorem far_offset(i: u64, h: i < 100000000): (i * 32).to_nat() = i.to_nat() * 32 { by omega }

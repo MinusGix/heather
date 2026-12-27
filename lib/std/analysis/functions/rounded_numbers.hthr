@@ -126,7 +126,7 @@ namespace Rounded({ x, y: CReal }, { p: ℕ }) {
     }
 
     fn of_digits(d: Digits(x, p)) → Rounded(x, p) {
-        let count := ofInt(iquot(d.value.round_step(p)));
+        let count := Rat::of_int(iquot(d.value.round_step(p)));
         Rounded { count: count, off: 2, near: Bound::twice_rounded(d.near, CReal::of_rat::near(Rat::round_near(d.value, p)), CReal::of_rat::mul(count, inv_pow2(p))) }
     }
 

@@ -15,8 +15,8 @@ namespace Native {
         match bytes {
             [] => λ _ line scale n => n * scale + line,
             [b, .._] with (rest) => λ free line scale n => match free {
-                0 => rest(63, b.toNat(), 256, n * scale + line),
-                free + 1 => rest(free, line * 256 + b.toNat(), scale * 256, n),
+                0 => rest(63, b.to_nat(), 256, n * scale + line),
+                free + 1 => rest(free, line * 256 + b.to_nat(), scale * 256, n),
             },
         }
     }

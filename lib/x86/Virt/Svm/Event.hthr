@@ -105,7 +105,7 @@ namespace SvmGuest {
         } else {
             let strict <- Sem::shows(Choice::exitFetchesCode);
             let count <- Vmcb::usual(if during.event.isSome() && (! strict) { bv(0, 64) } else { bv(15, 64) }, bv(15, 64));
-            codeBytes(strict, (<- Sem::regs).rip, count.toNat())
+            codeBytes(strict, (<- Sem::regs).rip, count.to_nat())
         }
     }
 
@@ -268,7 +268,7 @@ namespace SvmGuest {
         <- Sem::when(beq(vector, VectorOf::debug), reportInjectedDebug);
         <- Sem::when(bne(vector, VectorOf::debug) && bne(vector, VectorOf::machineCheck), Progress::setResumeFlag);
         <- Sem::when(beq(vector, VectorOf::invalidTss), Sem::unlessShown(Choice::svmEffectsFree, Progress::clearResumeFlag));
-        Delivery::run(Interrupt::injected(Injected(kind = InjectedKind::exception, vector = vector, errorCode = event.errorCode(), exceptionClass = ExceptionClass::ofVector(vector.toNat()))))
+        Delivery::run(Interrupt::injected(Injected(kind = InjectedKind::exception, vector = vector, errorCode = event.errorCode(), exceptionClass = ExceptionClass::ofVector(vector.to_nat()))))
     }
 
     // Deliver what VMRUN owes: the injected event or, if there is none, #GP. Interrupts push an error

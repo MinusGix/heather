@@ -495,7 +495,7 @@ namespace Native::Owning::InHeap {
                     cong_fn(places_in, Option::some_inj(_, _, is.symm.trans(o.value)));
                 have at2: word_value(b.at_) = word_value(o.at_) :=
                     Option::some_inj(_, _, b.begins.symm.trans(cong_fn(t.get(), where_.fst).trans(o.begins)));
-                (carry(λ (n: ℕ) => 0 < n, _, _, many.symm, o.some), o.is_.trans(cong_fn(λ (x: u64) => x.toNat(), Value::inj(w64_, _, _, at2).symm)))
+                (carry(λ (n: ℕ) => 0 < n, _, _, many.symm, o.some), o.is_.trans(cong_fn(λ (x: u64) => x.to_nat(), Value::inj(w64_, _, _, at2).symm)))
             }),
             Inr(no) => impossible_tf(mine.symm.trans(no.fst)),
         }

@@ -9,7 +9,7 @@ namespace Automaton {
     // # The table
 
     // `run` has a second number for some states, from 238 on.
-    fn base(state: u8) → u8 { if state < 238 { state } else { again.get(state.toNat() - 238).unwrap_or(0) } }
+    fn base(state: u8) → u8 { if state < 238 { state } else { again.get(state.to_nat() - 238).unwrap_or(0) } }
 
     // What `run` may do after a state in which this rule ends, if `to` is the next state and `new` the one of a new piece.
     fn may_go(rule, to, new, next: u8) → Bool {
@@ -17,9 +17,9 @@ namespace Automaton {
     }
 
     fn run_row_is_right(i: ℕ) → Bool {
-        let s := base(BitVec::ofNat(i)).toNat();
+        let s := base(BitVec::of_nat(i)).to_nat();
         match (rows.get(s), run_rows.get(i), last.get(s), run_last.get(i)) {
-            (Some(row), Some(run_row), Some(rule), Some(run_rule)) => rule == run_rule && run_kinds.all(λ kind => match (row.get(kind.column.toNat()), run_row.get(kind.run_column.toNat())) {
+            (Some(row), Some(run_row), Some(rule), Some(run_rule)) => rule == run_rule && run_kinds.all(λ kind => match (row.get(kind.column.to_nat()), run_row.get(kind.run_column.to_nat())) {
                 (Some(to), Some(next)) => may_go(rule, to, kind.first, next) && (kind.run_column != 63 || next == 0),
                 _ => false,
             }),
@@ -107,16 +107,16 @@ namespace Automaton {
         table: Buffer(u8, 16384),
         is: table.items = rows.flatten(),
         s, k: u8, { row: List<u8> }, { to: u8 },
-        small: k.toNat() < 64,
-        here: rows.get(s.toNat()) = Some(row),
-        leads: row.get(k.toNat()) = Some(to),
+        small: k.to_nat() < 64,
+        here: rows.get(s.to_nat()) = Some(row),
+        leads: row.get(k.to_nat()) = Some(to),
         inside: (s.resize(64) << 6 | (k & 63).resize(64): u64) < 16384,
     ): table[(s.resize(64) << 6 | (k & 63).resize(64): u64)] = to {
         table_at(table, _, inside, {
             have lengths: ∀ row ∈ rows, row.len() = 64 :=
                 λ row there => std::num::nat::same_sound(_, _, List::all_iff.mp(each, row, there));
             rw(is, place_is(s, k, small));
-            nth_flatten(rows, lengths, s.toNat(), row, here, k.toNat(), small).trans(leads)
+            nth_flatten(rows, lengths, s.to_nat(), row, here, k.to_nat(), small).trans(leads)
         })
     }
 
@@ -137,41 +137,41 @@ namespace Automaton {
     }
 
     // What the row of a state has for a byte, in both tables.
-    theorem run_step_is(state, byte: u8, small: state.toNat() < 246): {
+    theorem run_step_is(state, byte: u8, small: state.to_nat() < 246): {
         let rule := last_table[base(state)];
         run_last_table[state] = rule ∧ may_go(rule, step(base(state), byte), first_table[byte], run_step(state, byte)) ∧ (run_step(state, byte) != 0 → byte < 128)
     } {
-        have row := run_row_is(state.toNat(), small);
-        have number: BitVec::ofNat(state.toNat()) = state := by omega;
+        have row := run_row_is(state.to_nat(), small);
+        have number: BitVec::of_nat(state.to_nat()) = state := by omega;
         rw(run_row_is_right, number) in row;
-        have kind := List::all_iff.mp(run_bytes_0, byte.toNat(), List::mem_range(256, byte.toNat()).mpr(by omega));
+        have kind := List::all_iff.mp(run_bytes_0, byte.to_nat(), List::mem_range(256, byte.to_nat()).mpr(by omega));
         rw(run_byte_is_right) in kind;
-        match c_there: column.get(byte.toNat()) {
+        match c_there: column.get(byte.to_nat()) {
             None => impossible(kind),
-            Some(c) => match f_there: first.get(byte.toNat()) {
+            Some(c) => match f_there: first.get(byte.to_nat()) {
                 None => impossible(kind),
-                Some(f) => match k_there: run_column.get(byte.toNat()) {
+                Some(f) => match k_there: run_column.get(byte.to_nat()) {
                     None => impossible(kind),
-                    Some(k) => match old_there: rows.get(base(state).toNat()) {
+                    Some(k) => match old_there: rows.get(base(state).to_nat()) {
                         None => impossible(row),
-                        Some(old) => match new_there: run_rows.get(state.toNat()) {
+                        Some(old) => match new_there: run_rows.get(state.to_nat()) {
                             None => impossible(row),
-                            Some(new) => match rule_there: last.get(base(state).toNat()) {
+                            Some(new) => match rule_there: last.get(base(state).to_nat()) {
                                 None => impossible(row),
-                                Some(rule) => match run_rule_there: run_last.get(state.toNat()) {
+                                Some(rule) => match run_rule_there: run_last.get(state.to_nat()) {
                                     None => impossible(row),
                                     Some(run_rule) => {
                                         have ⟨three, listed⟩ := Bool::and_true_iff(_, _).mp(kind);
                                         have ⟨two, k_small⟩ := Bool::and_true_iff(_, _).mp(three);
                                         have ⟨ascii, c_small⟩ := Bool::and_true_iff(_, _).mp(two);
-                                        have c_small: c.toNat() < 64 := std::num::nat::le_of_leb(_, _, c_small);
-                                        have k_small: k.toNat() < 64 := std::num::nat::le_of_leb(_, _, k_small);
+                                        have c_small: c.to_nat() < 64 := std::num::nat::le_of_leb(_, _, c_small);
+                                        have k_small: k.to_nat() < 64 := std::num::nat::le_of_leb(_, _, k_small);
                                         have ⟨same_rule, all⟩ := Bool::and_true_iff(_, _).mp(row);
                                         have one :=
                                             List::all_iff.mp(all, (column: c, first: f, run_column: k), kind_among(run_kinds, c, f, k, listed));
-                                        match to_there: old.get(c.toNat()) {
+                                        match to_there: old.get(c.to_nat()) {
                                             None => impossible(one),
-                                            Some(to) => match next_there: new.get(k.toNat()) {
+                                            Some(to) => match next_there: new.get(k.to_nat()) {
                                                 None => impossible(one),
                                                 Some(next) => {
                                                     have ⟨goes, only_ascii⟩ := Bool::and_true_iff(_, _).mp(one);
@@ -180,19 +180,19 @@ namespace Automaton {
                                                     have run_low: (state.resize(64) << 6 | (k & 63).resize(64): u64) < 16384 :=
                                                         by bv_decide;
                                                     have step_goes: step(base(state), byte) = to := {
-                                                        rw(step, table_at(column_table, byte.toNat(), _, c_there));
+                                                        rw(step, table_at(column_table, byte.to_nat(), _, c_there));
                                                         cell(rows_have_64_each, row_table, Refl(), base(state), c, c_small, old_there, to_there, low)
                                                     };
                                                     have run_goes: run_step(state, byte) = next := {
-                                                        rw(run_step, table_at(run_column_table, byte.toNat(), _, k_there));
+                                                        rw(run_step, table_at(run_column_table, byte.to_nat(), _, k_there));
                                                         cell(run_rows_have_64, run_table, Refl(), state, k, k_small, new_there, next_there, run_low)
                                                     };
                                                     have begins: first_table[byte] = f :=
-                                                        table_at(first_table, byte.toNat(), _, f_there);
+                                                        table_at(first_table, byte.to_nat(), _, f_there);
                                                     have ends: last_table[base(state)] = rule :=
-                                                        table_at(last_table, base(state).toNat(), _, rule_there);
+                                                        table_at(last_table, base(state).to_nat(), _, rule_there);
                                                     have run_ends: run_last_table[state] = run_rule :=
-                                                        table_at(run_last_table, state.toNat(), _, run_rule_there);
+                                                        table_at(run_last_table, state.to_nat(), _, run_rule_there);
                                                     rw(step_goes, run_goes, begins, ends, run_ends);
                                                     ⟨Condition::yes(DecEq::decides, same_rule).symm, goes, λ some => match Bool::or_true_iff(_, _).mp(ascii) {
                                                         Inl(small) => {
@@ -223,14 +223,14 @@ namespace Automaton {
     fn Stops(next: u8) → Sort { next = 0 }
 
     fn GoesOn(state, byte, next: u8) → Sort {
-        byte < 128 ∧ next.toNat() < 246 ∧ 66 < next ∧ base(next) = step(base(state), byte)
+        byte < 128 ∧ next.to_nat() < 246 ∧ 66 < next ∧ base(next) = step(base(state), byte)
     }
 
     fn Begins(state, byte, next: u8) → Sort {
         byte < 128 ∧ next <= 66 ∧ next = first_table[byte] ∧ step(base(state), byte) = 0 ∧ run_last_table[state] != 96 ∧ run_last_table[state] != 31
     }
 
-    theorem run_step_does(state, byte: u8, small: state.toNat() < 246):
+    theorem run_step_does(state, byte: u8, small: state.to_nat() < 246):
         Stops(run_step(state, byte))
             ∨ GoesOn(state, byte, run_step(state, byte))
             ∨ Begins(state, byte, run_step(state, byte))
@@ -277,7 +277,7 @@ namespace Automaton {
         out: Buffer(u64, size),
         to, count: u64,
     ) → Sort {
-        ∃ done: List<Piece>, ∃ later: List<Char>, pieces(chars, []) = done ++ pieces(later, []) ∧ Rest(text, n, to, later) ∧ out.items.take(count.toNat()).map(entry) = before ++ starts(from.toNat(), done) ∧ count <= to ∧ to.toNat() = behind(from.toNat(), done) ∧ values_after([], done) = [] ∧ max_depth([], done) = 0
+        ∃ done: List<Piece>, ∃ later: List<Char>, pieces(chars, []) = done ++ pieces(later, []) ∧ Rest(text, n, to, later) ∧ out.items.take(count.to_nat()).map(entry) = before ++ starts(from.to_nat(), done) ∧ count <= to ∧ to.to_nat() = behind(from.to_nat(), done) ∧ values_after([], done) = [] ∧ max_depth([], done) = 0
     }
 
     fn EndsAt(
@@ -307,7 +307,7 @@ namespace Automaton {
         { count: u64 },
         left: Rest(text, n, from, chars),
         few: count <= from,
-    ): Reaches(text, n, from, chars, out.items.take(count.toNat()).map(entry), out, from, count) {
+    ): Reaches(text, n, from, chars, out.items.take(count.to_nat()).map(entry), out, from, count) {
         ⟨[], chars, Refl(), left, append_nil(_).symm, few, Refl(), Refl(), Refl()⟩
     }
 
@@ -321,18 +321,18 @@ namespace Automaton {
 
     // One round, for the byte that is there.
     theorem run::round(
-        text: List<u8>, n, first_from, first_count: u64, old: Buffer(u64, n.toNat() + 1), fits: n.toNat() <= text.len(),
-        out: Buffer(u64, n.toNat() + 1), from, count: u64, state: u8, at: u64,
+        text: List<u8>, n, first_from, first_count: u64, old: Buffer(u64, n.to_nat() + 1),
+        fits: n.to_nat() <= text.len(), out: Buffer(u64, n.to_nat() + 1), from, count: u64, state: u8, at: u64,
         more: at < n,
         byte: u8,
-        there: text.get(at.toNat()) = Some(byte),
+        there: text.get(at.to_nat()) = Some(byte),
         short: count < n,
-        short_too: count.toNat() < n.toNat() + 1,
+        short_too: count.to_nat() < n.to_nat() + 1,
     ): {
         let go :=
-            λ (now: (out: Buffer(u64, n.toNat() + 1), from: u64, count: u64, state: u8, at: u64)) => Loop::run(run::loop(text, n, first_from, first_count, old, fits), now);
+            λ (now: (out: Buffer(u64, n.to_nat() + 1), from: u64, count: u64, state: u8, at: u64)) => Loop::run(run::loop(text, n, first_from, first_count, old, fits), now);
         let next := run_step(state, byte);
-        go((out, from, count, state, at)) = if next = 0 { (out, from, count, state, at) } else { go((Buffer::set(n.toNat() + 1, out, count.toNat(), from << 8 | run_last_table[state].resize(64), short_too), Bool::select(next <= 66, at, from), count + Bool::select(next <= 66, 1, 0), next, at + 1)) }
+        go((out, from, count, state, at)) = if next = 0 { (out, from, count, state, at) } else { go((Buffer::set(n.to_nat() + 1, out, count.to_nat(), from << 8 | run_last_table[state].resize(64), short_too), Bool::select(next <= 66, at, from), count + Bool::select(next <= 66, 1, 0), next, at + 1)) }
     } {
         rw(run::loop_eq(text, n, first_from, first_count, old, fits, out, from, count, state, at));
         if yes: _ {
@@ -370,23 +370,23 @@ namespace Automaton {
     // A byte below 128 is a character.
     theorem ascii_here(
         text: List<u8>, n, at: u64,
-        fits: n.toNat() <= text.len(),
+        fits: n.to_nat() <= text.len(),
         more: at < n,
         d: Char, rest: List<Char>,
         here: Rest(text, n, at, [d, ..rest]),
         byte: u8,
-        there: text.get(at.toNat()) = Some(byte),
+        there: text.get(at.to_nat()) = Some(byte),
         small: byte < 128,
     ):
         Stands(byte, d)
-            ∧ (at + 1).toNat() = at.toNat() + 1
+            ∧ (at + 1).to_nat() = at.to_nat() + 1
             ∧ Utf8::encode_char(d).len() = 1
             ∧ Rest(text, n, at + 1, rest)
     {
         have reads := read_is(text, n, at, fits, more, d, rest, here.right);
         have it: read(text, n, at, fits, more) = (byte, 1) := { rw(read, index_is(there, _)); Condition::taken(small) };
         rw(it) in reads;
-        have one: (1: u64).toNat() = Utf8::encode_char(d).len() := reads.right;
+        have one: (1: u64).to_nat() = Utf8::encode_char(d).len() := reads.right;
         have ⟨sum, later⟩ := here.next(fits, one);
         ⟨reads.left, by omega, by omega, later⟩
     }
@@ -394,17 +394,17 @@ namespace Automaton {
     // With nothing open, only `f"…{` opens something.
     theorem quiet_with_nothing_open: Nat::range(256).all(λ r => r == 31 || kind_at(r).then_in([]).len() == 0) { Refl() }
 
-    theorem nothing_opens(rule: u8, no_format: rule != 31): kind_at(rule.toNat()).then_in([]) = [] {
+    theorem nothing_opens(rule: u8, no_format: rule != 31): kind_at(rule.to_nat()).then_in([]) = [] {
         have one :=
-            List::all_iff.mp(quiet_with_nothing_open, rule.toNat(), List::mem_range(256, rule.toNat()).mpr(by omega));
+            List::all_iff.mp(quiet_with_nothing_open, rule.to_nat(), List::mem_range(256, rule.to_nat()).mpr(by omega));
         match Bool::or_true_iff(_, _).mp(one) {
             Inl(is) => {
-                have is: rule.toNat() = 31 := std::num::nat::same_sound(_, _, is);
+                have is: rule.to_nat() = 31 := std::num::nat::same_sound(_, _, is);
                 false_elim(no_format(by omega))
             },
             Inr(empty) => {
                 have empty := std::num::nat::same_sound(_, _, empty);
-                match kind_at(rule.toNat()).then_in([]) {
+                match kind_at(rule.to_nat()).then_in([]) {
                     [] => Refl(),
                     [_, .._] => by ground(empty),
                 }
@@ -420,13 +420,13 @@ namespace Automaton {
         over: step(state, byte) = 0,
         some: last_table[state] != 96, no_format: last_table[state] != 31,
     ):
-        pieces([c, ..w ++ [d, ..rest]], []) = [Piece { kind: kind_at(last_table[state].toNat()), text: [c, ..w] }, ..pieces([d, ..rest], [])]
+        pieces([c, ..w ++ [d, ..rest]], []) = [Piece { kind: kind_at(last_table[state].to_nat()), text: [c, ..w] }, ..pieces([d, ..rest], [])]
     {
         have ends := last_is(is);
         have goes := step_is(is, it);
         rw(over) in goes;
         have nowhere := over_iff(goes).mp(Refl());
-        have can_end: read_on(start(false).after(c.stands_for()), w).ends() = Some(last_table[state].toNat()) := {
+        have can_end: read_on(start(false).after(c.stands_for()), w).ends() = Some(last_table[state].to_nat()) := {
             rw(Ends) in ends;
             match read_on(start(false).after(c.stands_for()), w).ends() {
                 None => false_elim(some(ends)),
@@ -494,8 +494,8 @@ namespace Automaton {
         { end: (out: Buffer(u64, size), from: u64, count: u64, state: u8, at: u64) }, { one: Piece },
         cut: pieces(chars, []) = [one, ..pieces(more, [])],
         flat: one.kind.then_in([]) = [],
-        length: at.toNat() = from.toNat() + Utf8::encode_chars(one.text).len(),
-        entries: ∀ done: List<Piece>, with_one ++ starts(at.toNat(), done) = before ++ starts(from.toNat(), [one, ..done]),
+        length: at.to_nat() = from.to_nat() + Utf8::encode_chars(one.text).len(),
+        entries: ∀ done: List<Piece>, with_one ++ starts(at.to_nat(), done) = before ++ starts(from.to_nat(), [one, ..done]),
         there: EndsAt(text, n, at, more, with_one, end),
     ): EndsAt(text, n, from, chars, before, end) {
         have ⟨done, later, are, left, written, few, ends, kept, low⟩ := there;
@@ -532,24 +532,25 @@ namespace Automaton {
     }
 
     theorem run::loop_is(
-        text: List<u8>, n, first_from, first_count: u64, old: Buffer(u64, n.toNat() + 1), fits: n.toNat() <= text.len(),
-        small: n.toNat() < 2 ^ 56,
+        text: List<u8>, n, first_from, first_count: u64, old: Buffer(u64, n.to_nat() + 1),
+        fits: n.to_nat() <= text.len(),
+        small: n.to_nat() < 2 ^ 56,
         rest: List<Char>,
-    ): ∀ c: Char, ∀ w: List<Char>, ∀ out: Buffer(u64, n.toNat() + 1), ∀ from: u64, ∀ count: u64, ∀ state: u8, ∀ at: u64,
+    ): ∀ c: Char, ∀ w: List<Char>, ∀ out: Buffer(u64, n.to_nat() + 1), ∀ from: u64, ∀ count: u64, ∀ state: u8, ∀ at: u64,
         Rest(text, n, from, [c, ..w ++ rest])
             → Rest(text, n, at, rest)
-            → at.toNat() = from.toNat() + Utf8::encode_chars([c, ..w]).len()
-            → state.toNat() < 246
+            → at.to_nat() = from.to_nat() + Utf8::encode_chars([c, ..w]).len()
+            → state.to_nat() < 246
             → Is(base(state), read_on(start(false).after(c.stands_for()), w))
             → count <= from
-            → EndsAt(text, n, from, [c, ..w ++ rest], out.items.take(count.toNat()).map(entry), Loop::run(run::loop(text, n, first_from, first_count, old, fits), (out, from, count, state, at)))
+            → EndsAt(text, n, from, [c, ..w ++ rest], out.items.take(count.to_nat()).map(entry), Loop::run(run::loop(text, n, first_from, first_count, old, fits), (out, from, count, state, at)))
     {
         match rest {
             [] => λ c w out from count state at left here _ _ _ few => {
                 have over := here.over(fits);
                 rw(run::loop_eq(text, n, first_from, first_count, old, fits, out, from, count, state, at));
                 if more: _ {
-                    have same: at.toNat() = n.toNat() := cong(λ (w: u64) => w.toNat(), _, _, over);
+                    have same: at.to_nat() = n.to_nat() := cong(λ (w: u64) => w.to_nat(), _, _, over);
                     have never: Empty := by omega;
                     false_elim(never)
                 } else {
@@ -558,11 +559,11 @@ namespace Automaton {
             },
             [d, ..rest] with (ih) => λ c w out from count state at left here length_before low is few => {
                 have more := here.more(fits);
-                have ⟨byte, there⟩ := nth_present(text, at.toNat(), by omega);
+                have ⟨byte, there⟩ := nth_present(text, at.to_nat(), by omega);
                 have does := run_step_does(state, byte, low);
                 have longer := encoded(c, w);
                 have short: count < n := by omega;
-                have short_too: count.toNat() < n.toNat() + 1 := by omega;
+                have short_too: count.to_nat() < n.to_nat() + 1 := by omega;
                 have step :=
                     run::round(text, n, first_from, first_count, old, fits, out, from, count, state, at, more, byte, there, short, short_too);
                 apply EndsAt::same(step);
@@ -578,7 +579,7 @@ namespace Automaton {
                             rw(stay, same);
                             have grouped: [c, ..(w ++ [d]) ++ rest] = [c, ..w ++ [d, ..rest]] :=
                                 cong(λ xs => [c, ..xs], _, _, append_assoc(w, [d], rest));
-                            have length: (at + 1).toNat() = from.toNat() + Utf8::encode_chars([c, ..w ++ [d]]).len() := {
+                            have length: (at + 1).to_nat() = from.to_nat() + Utf8::encode_chars([c, ..w ++ [d]]).len() := {
                                 have all := encoded_one(c, w, d, one);
                                 by omega
                             };
@@ -587,7 +588,7 @@ namespace Automaton {
                                 step_is(is, it)
                             };
                             have left: Rest(text, n, from, [c, ..(w ++ [d]) ++ rest]) := { rw(grouped); left };
-                            EndsAt::regroup(grouped, set_later(out, count.toNat(), _, _), ih(c, w ++ [d], _, from, count, run_step(state, byte), at + 1, left, later, length, low, now, few))
+                            EndsAt::regroup(grouped, set_later(out, count.to_nat(), _, _), ih(c, w ++ [d], _, from, count, run_step(state, byte), at + 1, left, later, length, low, now, few))
                         },
                         Inr(Inr(⟨ascii, none, new, over, some, no_format⟩)) => {
                             have ⟨it, sum, one, later⟩ :=
@@ -598,20 +599,20 @@ namespace Automaton {
                             rw(same_rule) in some;
                             rw(same_rule) in no_format;
                             have cut := cut_here(c, w, d, rest, base(state), byte, is, it, over, some, no_format);
-                            have few_now: run_step(state, byte).toNat() < 246 := by omega;
+                            have few_now: run_step(state, byte).to_nat() < 246 := by omega;
                             have now: Is(base(run_step(state, byte)), read_on(start(false).after(d.stands_for()), [])) := {
                                 rw(base_of_first(run_step(state, byte), none), new);
                                 begins_with(it, false)
                             };
-                            have length: (at + 1).toNat() = at.toNat() + Utf8::encode_chars([d]).len() := {
+                            have length: (at + 1).to_nat() = at.to_nat() + Utf8::encode_chars([d]).len() := {
                                 have last: Utf8::encode_chars([d]).len() = Utf8::encode_char(d).len() :=
                                     cong(λ bs => bs.len(), _, _, append_nil(Utf8::encode_char(d)));
                                 by omega
                             };
                             have fewer: count + 1 <= at := by omega;
-                            have low_from: from.toNat() < 2 ^ 56 := by omega;
-                            have its_kind: kind_at(run_last_table[state].toNat()) = kind_at(last_table[base(state)].toNat()) :=
-                                cong(λ (r: u8) => kind_at(r.toNat()), _, _, same_rule);
+                            have low_from: from.to_nat() < 2 ^ 56 := by omega;
+                            have its_kind: kind_at(run_last_table[state].to_nat()) = kind_at(last_table[base(state)].to_nat()) :=
+                                cong(λ (r: u8) => kind_at(r.to_nat()), _, _, same_rule);
                             EndsAt::with_one(cut, nothing_opens(last_table[base(state)], no_format), length_before, λ done => one_entry(out, count, from, at, run_last_table[state], done, short_too, low_from, its_kind, length_before, by omega), ih(d, [], _, at, count + 1, run_step(state, byte), at + 1, here, later, length, few_now, now, fewer))
                         },
                     }
@@ -623,46 +624,46 @@ namespace Automaton {
     // Nothing leads on from state 0, which `run` has where the first character is outside of ASCII.
     theorem run_row_0: run_rows.take(1).all(λ row => row.all(λ next => next == 0)) { Refl() }
 
-    theorem run_columns_are_low: run_column.all(λ k => k.toNat() < 64) { Refl() }
+    theorem run_columns_are_low: run_column.all(λ k => k.to_nat() < 64) { Refl() }
 
-    theorem firsts_are_few: first.all(λ state => state.toNat() <= 66) { Refl() }
+    theorem firsts_are_few: first.all(λ state => state.to_nat() <= 66) { Refl() }
 
     theorem first_is_few(byte: u8): first_table[byte] <= 66 {
-        have ⟨state, there⟩ := nth_present(first, byte.toNat(), by omega);
-        have few: state.toNat() <= 66 :=
+        have ⟨state, there⟩ := nth_present(first, byte.to_nat(), by omega);
+        have few: state.to_nat() <= 66 :=
             std::num::nat::le_of_leb(_, _, List::all_iff.mp(firsts_are_few, state, nth_mem(_, _, _, there)));
-        rw(table_at(first_table, byte.toNat(), _, there));
+        rw(table_at(first_table, byte.to_nat(), _, there));
         by omega
     }
 
     theorem stops_in_0(byte: u8): run_step(0, byte) = 0 {
-        have ⟨k, k_there⟩ := nth_present(run_column, byte.toNat(), by omega);
+        have ⟨k, k_there⟩ := nth_present(run_column, byte.to_nat(), by omega);
         have ⟨row, row_there⟩ := nth_present(run_rows, 0, by omega);
-        have low: k.toNat() < 64 :=
+        have low: k.to_nat() < 64 :=
             std::num::nat::le_of_leb(_, _, List::all_iff.mp(run_columns_are_low, k, nth_mem(_, _, _, k_there)));
         have long: row.len() = 64 :=
             std::num::nat::same_sound(_, _, List::all_iff.mp(run_rows_have_64, row, nth_mem(_, _, _, row_there)));
-        have ⟨next, next_there⟩ := nth_present(row, k.toNat(), by omega);
+        have ⟨next, next_there⟩ := nth_present(row, k.to_nat(), by omega);
         have first: run_rows.take(1).get(0) = Some(row) := row_there;
         have zero :=
             List::all_iff.mp(List::all_iff.mp(run_row_0, row, nth_mem(_, _, _, first)), next, nth_mem(_, _, _, next_there));
         have inside: ((0: u8).resize(64) << 6 | (k & 63).resize(64): u64) < 16384 := by bv_decide;
         have goes: run_step(0, byte) = next := {
-            rw(run_step, table_at(run_column_table, byte.toNat(), _, k_there));
+            rw(run_step, table_at(run_column_table, byte.to_nat(), _, k_there));
             cell(run_rows_have_64, run_table, Refl(), 0, k, low, row_there, next_there, inside)
         };
         goes.trans(Condition::yes(DecEq::decides, zero))
     }
 
     theorem run::stuck(
-        text: List<u8>, n, first_from, first_count: u64, old: Buffer(u64, n.toNat() + 1), fits: n.toNat() <= text.len(),
-        out: Buffer(u64, n.toNat() + 1), from, count, at: u64,
+        text: List<u8>, n, first_from, first_count: u64, old: Buffer(u64, n.to_nat() + 1),
+        fits: n.to_nat() <= text.len(), out: Buffer(u64, n.to_nat() + 1), from, count, at: u64,
     ):
         Loop::run(run::loop(text, n, first_from, first_count, old, fits), (out, from, count, 0, at)) = (out, from, count, 0, at)
     {
         rw(run::loop_eq(text, n, first_from, first_count, old, fits, out, from, count, 0, at));
         if more: _ {
-            have ⟨byte, there⟩ := nth_present(text, at.toNat(), by omega);
+            have ⟨byte, there⟩ := nth_present(text, at.to_nat(), by omega);
             rw(index_is(there, _), stops_in_0(byte));
             Refl()
         } else {
@@ -672,28 +673,28 @@ namespace Automaton {
 
     // **A run writes pieces of the text, one after the other, and stops where the next one begins.**
     theorem run::is_right(
-        text: List<u8>, n, from, count: u64, out: Buffer(u64, n.toNat() + 1), fits: n.toNat() <= text.len(),
+        text: List<u8>, n, from, count: u64, out: Buffer(u64, n.to_nat() + 1), fits: n.to_nat() <= text.len(),
         here: from < n,
-        small: n.toNat() < 2 ^ 56,
+        small: n.to_nat() < 2 ^ 56,
         chars: List<Char>,
         left: Rest(text, n, from, chars),
         few: count <= from,
     ): {
         let (end, after) := run(text, n, from, count, out, fits, here);
-        Reaches(text, n, from, chars, out.items.take(count.toNat()).map(entry), after, end.from, end.count)
+        Reaches(text, n, from, chars, out.items.take(count.to_nat()).map(entry), after, end.from, end.count)
     } {
         match chars {
             [] => {
                 have over := left.over(fits);
-                have same: from.toNat() = n.toNat() := cong(λ (w: u64) => w.toNat(), _, _, over);
+                have same: from.to_nat() = n.to_nat() := cong(λ (w: u64) => w.to_nat(), _, _, over);
                 have never: Empty := by omega;
                 false_elim(never)
             },
             [c, ..rest] => {
-                have ⟨byte, there⟩ := nth_present(text, from.toNat(), by omega);
+                have ⟨byte, there⟩ := nth_present(text, from.to_nat(), by omega);
                 rw(run, index_is(there, _));
                 have nothing: Rest(text, n, from, [c, ..[] ++ rest]) := left;
-                have all: EndsAt(text, n, from, [c, ..rest], out.items.take(count.toNat()).map(entry), Loop::run(run::loop(text, n, from, count, out, fits), (out, from, count, if byte < 128 { first_table[byte] } else { 0 }, from + 1))) := {
+                have all: EndsAt(text, n, from, [c, ..rest], out.items.take(count.to_nat()).map(entry), Loop::run(run::loop(text, n, from, count, out, fits), (out, from, count, if byte < 128 { first_table[byte] } else { 0 }, from + 1))) := {
                     if ascii: byte < 128 {
                         have ⟨it, sum, one, later⟩ :=
                             ascii_here(text, n, from, fits, here, c, rest, left, byte, there, ascii);
@@ -703,7 +704,7 @@ namespace Automaton {
                             rw(base_of_first(first_table[byte], few_states));
                             usual
                         };
-                        have length: (from + 1).toNat() = from.toNat() + Utf8::encode_chars([c]).len() := {
+                        have length: (from + 1).to_nat() = from.to_nat() + Utf8::encode_chars([c]).len() := {
                             have last: Utf8::encode_chars([c]).len() = Utf8::encode_char(c).len() :=
                                 cong(λ bs => bs.len(), _, _, append_nil(Utf8::encode_char(c)));
                             by omega

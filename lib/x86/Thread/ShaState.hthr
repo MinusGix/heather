@@ -56,7 +56,7 @@ namespace Sha256 {
     theorem on16(p: Linear): (p + bv(16, 64)) - p = bv(16, 64) { by bv_decide }
 
     theorem halves_apart(p: Linear): Range::mk(p + bv(16, 64), 16).Apart(Range::mk(p, 16)) {
-        Range::apart(Range::mk(p + bv(16, 64), 16), Range::mk(p, 16), eq_subst_r(λ (x: Linear) => Le(16, x.toNat()), back16(p).symm, le_of_leb(16, _, Refl())), eq_subst_r(λ (x: Linear) => Le(16, x.toNat()), on16(p).symm, le_of_leb(16, _, Refl())))
+        Range::apart(Range::mk(p + bv(16, 64), 16), Range::mk(p, 16), eq_subst_r(λ (x: Linear) => Le(16, x.to_nat()), back16(p).symm, le_of_leb(16, _, Refl())), eq_subst_r(λ (x: Linear) => Le(16, x.to_nat()), on16(p).symm, le_of_leb(16, _, Refl())))
     }
 
     theorem stored_is(

@@ -13,7 +13,7 @@ namespace Native {
 
     // A sum as it is written. Each word comes with the number that it holds.
     inductive Sum {
-        word(x: u64, n: ℕ, h: x.toNat() = n),
+        word(x: u64, n: ℕ, h: x.to_nat() = n),
         number(n: ℕ),
         plus(a, b: Sum),
         // `k` is known when this is compiled: `k * a`, and `a * k`.
@@ -57,7 +57,7 @@ namespace Native {
         fn all(xs: Words) → ℕ {
             match xs {
                 empty => 0,
-                put(x, _) with (rest) => x.toNat() + rest,
+                put(x, _) with (rest) => x.to_nat() + rest,
             }
         }
 
@@ -154,13 +154,13 @@ namespace Native {
             }
         }
 
-        theorem less(x, y: u64, h: leb(x.toNat(), y.toNat())): x.toNat() + (y - x).toNat() = y.toNat() {
-            have small: x.toNat() <= y.toNat() := le_of_leb(_, _, h);
+        theorem less(x, y: u64, h: leb(x.to_nat(), y.to_nat())): x.to_nat() + (y - x).to_nat() = y.to_nat() {
+            have small: x.to_nat() <= y.to_nat() := le_of_leb(_, _, h);
             by omega
         }
 
-        theorem more(x, y: u64, h: leb(x.toNat(), y.toNat()) = false): y.toNat() + (x - y).toNat() = x.toNat() {
-            have large: x.toNat() <= y.toNat() → Empty := not_le_of_leb(_, _, h);
+        theorem more(x, y: u64, h: leb(x.to_nat(), y.to_nat()) = false): y.to_nat() + (x - y).to_nat() = x.to_nat() {
+            have large: x.to_nat() <= y.to_nat() → Empty := not_le_of_leb(_, _, h);
             by omega
         }
 
@@ -174,20 +174,20 @@ namespace Native {
 
         theorem difference(
             x, y: u64, m, n: ℕ,
-            p: x.toNat() = m,
-            q: y.toNat() = n,
-        ): take_away(x, y).toNat() = sub(m, n) {
-            let on: (b: Bool) → y.unsigned_le_bit(x) = b → BitVec::toNat(n := 64, match b {
+            p: x.to_nat() = m,
+            q: y.to_nat() = n,
+        ): take_away(x, y).to_nat() = sub(m, n) {
+            let on: (b: Bool) → y.unsigned_le_bit(x) = b → BitVec::to_nat(n := 64, match b {
                 true => x - y,
                 false => 0,
             }) = sub(m, n) := λ b => match b {
                 true => λ e => {
-                    have h: y.toNat() + (x - y).toNat() = x.toNat() := less(y, x, e);
-                    have is: (x - y).toNat() = sub(m, n) := by omega;
+                    have h: y.to_nat() + (x - y).to_nat() = x.to_nat() := less(y, x, e);
+                    have is: (x - y).to_nat() = sub(m, n) := by omega;
                     is
                 },
                 false => λ e => {
-                    have h: x.toNat() + (y - x).toNat() = y.toNat() := more(y, x, e);
+                    have h: x.to_nat() + (y - x).to_nat() = y.to_nat() := more(y, x, e);
                     have is: 0 = sub(m, n) := by omega;
                     is
                 },
@@ -202,53 +202,56 @@ namespace Native {
             }
         }
 
-        theorem not_zero(x: u64, h: x.eq_bit(0) = false): 0 < x.toNat() {
-            have other: x.toNat() = 0 → Empty := ne_of_same(x.toNat(), 0, h);
+        theorem not_zero(x: u64, h: x.eq_bit(0) = false): 0 < x.to_nat() {
+            have other: x.to_nat() = 0 → Empty := ne_of_same(x.to_nat(), 0, h);
             by omega
         }
 
         // `x` is taken away from both sides, or `y` is.
-        theorem taken_all(x, y: u64, m: ℕ, e: leb(x.toNat(), y.toNat())):
-            leb(m, (y - x).toNat()) = leb(x.toNat() + m, y.toNat())
+        theorem taken_all(x, y: u64, m: ℕ, e: leb(x.to_nat(), y.to_nat())):
+            leb(m, (y - x).to_nat()) = leb(x.to_nat() + m, y.to_nat())
         {
-            have h: x.toNat() + (y - x).toNat() = y.toNat() := less(x, y, e);
-            Terms::moved(m, x.toNat() + m, (y - x).toNat(), y.toNat(), by omega)
+            have h: x.to_nat() + (y - x).to_nat() = y.to_nat() := less(x, y, e);
+            Terms::moved(m, x.to_nat() + m, (y - x).to_nat(), y.to_nat(), by omega)
         }
 
-        theorem taken(x, y: u64, m, n: ℕ, e: leb(x.toNat(), y.toNat())):
-            leb(m, (y - x).toNat() + n) = leb(x.toNat() + m, y.toNat() + n)
+        theorem taken(x, y: u64, m, n: ℕ, e: leb(x.to_nat(), y.to_nat())):
+            leb(m, (y - x).to_nat() + n) = leb(x.to_nat() + m, y.to_nat() + n)
         {
-            have h: x.toNat() + (y - x).toNat() = y.toNat() := less(x, y, e);
-            Terms::moved(m, x.toNat() + m, (y - x).toNat() + n, y.toNat() + n, by omega)
+            have h: x.to_nat() + (y - x).to_nat() = y.to_nat() := less(x, y, e);
+            Terms::moved(m, x.to_nat() + m, (y - x).to_nat() + n, y.to_nat() + n, by omega)
         }
 
-        theorem left(x, y: u64, m, n: ℕ, e: leb(x.toNat(), y.toNat()) = false):
-            leb((x - y).toNat() + m, n) = leb(x.toNat() + m, y.toNat() + n)
+        theorem left(x, y: u64, m, n: ℕ, e: leb(x.to_nat(), y.to_nat()) = false):
+            leb((x - y).to_nat() + m, n) = leb(x.to_nat() + m, y.to_nat() + n)
         {
-            have h: y.toNat() + (x - y).toNat() = x.toNat() := more(x, y, e);
-            Terms::moved((x - y).toNat() + m, x.toNat() + m, n, y.toNat() + n, by omega)
+            have h: y.to_nat() + (x - y).to_nat() = x.to_nat() := more(x, y, e);
+            Terms::moved((x - y).to_nat() + m, x.to_nat() + m, n, y.to_nat() + n, by omega)
         }
 
-        theorem too_much(x, y: u64, m: ℕ, e: leb(x.toNat(), y.toNat()) = false): leb(x.toNat() + m, y.toNat()) = false {
-            have h: y.toNat() < x.toNat() := lt_of_leb_false(_, _, e);
-            leb_false(x.toNat() + m, y.toNat(), by omega)
+        theorem too_much(
+            x, y: u64, m: ℕ,
+            e: leb(x.to_nat(), y.to_nat()) = false,
+        ): leb(x.to_nat() + m, y.to_nat()) = false {
+            have h: y.to_nat() < x.to_nat() := lt_of_leb_false(_, _, e);
+            leb_false(x.to_nat() + m, y.to_nat(), by omega)
         }
 
-        theorem lt_zero(x: u64, m: ℕ, e: x.eq_bit(0) = false): leb(x.toNat() + m, 0) = false {
-            have h: 0 < x.toNat() := not_zero(x, e);
-            leb_false(x.toNat() + m, 0, by omega)
+        theorem lt_zero(x: u64, m: ℕ, e: x.eq_bit(0) = false): leb(x.to_nat() + m, 0) = false {
+            have h: 0 < x.to_nat() := not_zero(x, e);
+            leb_false(x.to_nat() + m, 0, by omega)
         }
 
-        theorem within_is(xs: Words): (y: u64) → within(xs)(y) = leb(all(xs), y.toNat()) {
+        theorem within_is(xs: Words): (y: u64) → within(xs)(y) = leb(all(xs), y.to_nat()) {
             match xs {
                 empty => λ y => Refl(),
                 put(x, more) with (ih) => λ y => match more {
-                    empty => Terms::moved(x.toNat(), x.toNat() + 0, y.toNat(), y.toNat(), by omega),
+                    empty => Terms::moved(x.to_nat(), x.to_nat() + 0, y.to_nat(), y.to_nat(), by omega),
                     put(z, zs) => {
                         let on: (b: Bool) → x.unsigned_le_bit(y) = b → (match b {
                             true => within(Words::put(z, zs))(y - x),
                             false => false,
-                        }) = leb(x.toNat() + all(Words::put(z, zs)), y.toNat()) := λ b => match b {
+                        }) = leb(x.to_nat() + all(Words::put(z, zs)), y.to_nat()) := λ b => match b {
                             true => λ e => ih(y - x).trans(taken_all(x, y, all(Words::put(z, zs)), e)),
                             false => λ e => too_much(x, y, all(Words::put(z, zs)), e),
                         };
@@ -263,7 +266,7 @@ namespace Native {
                 → (after: Words → Bool)
                 → (n: ℕ)
                 → ((zs: Words) → after(zs) = leb(all(zs), n))
-                → beyond(xs)(y, after) = leb(all(xs), y.toNat() + n)
+                → beyond(xs)(y, after) = leb(all(xs), y.to_nat() + n)
         {
             match xs {
                 empty => λ y after n h => Refl(),
@@ -271,7 +274,7 @@ namespace Native {
                     let on: (b: Bool) → x.unsigned_le_bit(y) = b → (match b {
                         true => beyond(more)(y - x, after),
                         false => after(Words::put(x - y, more)),
-                    }) = leb(x.toNat() + all(more), y.toNat() + n) := λ b => match b {
+                    }) = leb(x.to_nat() + all(more), y.to_nat() + n) := λ b => match b {
                         true => λ e => ih(y - x, after, n, h).trans(taken(x, y, all(more), n, e)),
                         false => λ e => h(Words::put(x - y, more)).trans(left(x, y, all(more), n, e)),
                     };
@@ -287,9 +290,9 @@ namespace Native {
                     let on: (b: Bool) → x.eq_bit(0) = b → (match b {
                         true => none(more),
                         false => false,
-                    }) = leb(x.toNat() + all(more), 0) := λ b => match b {
+                    }) = leb(x.to_nat() + all(more), 0) := λ b => match b {
                         true =>
-                            λ e => Eq::trans(ih, cong_fn(λ (k: ℕ) => leb(k + all(more), 0), cong_fn(λ (x: u64) => x.toNat(), BitVec::eq_of_eq_bit(64, x, 0, e)))),
+                            λ e => Eq::trans(ih, cong_fn(λ (k: ℕ) => leb(k + all(more), 0), cong_fn(λ (x: u64) => x.to_nat(), BitVec::eq_of_eq_bit(64, x, 0, e)))),
                         false => λ e => lt_zero(x, all(more), e),
                     };
                     on(_, Refl())
@@ -301,7 +304,7 @@ namespace Native {
             match ys {
                 empty => none_is,
                 put(y, more) with (ih) => λ xs => match more {
-                    empty => within_is(xs, y).trans(cong_fn(leb(all(xs)), plus_zero(y.toNat())).symm),
+                    empty => within_is(xs, y).trans(cong_fn(leb(all(xs)), plus_zero(y.to_nat())).symm),
                     put(z, zs) => beyond_is(xs, y, at_most(Words::put(z, zs)), all(Words::put(z, zs)), ih),
                 },
             }
@@ -310,19 +313,19 @@ namespace Native {
         fn with_number(k: ℕ, xs: Words) → Words {
             match k {
                 0 => xs,
-                m + 1 => Words::put(BitVec::ofNat(Succ(m), n := 64), xs),
+                m + 1 => Words::put(BitVec::of_nat(Succ(m), n := 64), xs),
             }
         }
 
         theorem all_with(k: ℕ, xs: Words, h: k < pow(2, 64)): all(with_number(k, xs)) = k + all(xs) {
             match k {
                 0 => Refl(),
-                m + 1 => cong_fn(λ (n: ℕ) => n + all(xs), BitVec::toNat_ofNat(64, Succ(m), h)),
+                m + 1 => cong_fn(λ (n: ℕ) => n + all(xs), BitVec::to_nat_of_nat(64, Succ(m), h)),
             }
         }
 
         // The largest word that can be taken `k` times.
-        fn most(k: ℕ) → u64 { BitVec::ofNat(div(18446744073709551615, k), n := 64) }
+        fn most(k: ℕ) → u64 { BitVec::of_nat(div(18446744073709551615, k), n := 64) }
 
         // `rest`, or else `large`. The code works out both `fits` and `rest`, without a branch.
         fn if_fits(large, fits, rest: Bool) → Bool {
@@ -355,15 +358,15 @@ namespace Native {
                     j + 1 => match j {
                         0 => rest(large, λ xs => after(Words::put(x, xs))),
                         _ + 1 =>
-                            if_fits(large, x.unsigned_le_bit(most(k)), rest(large, λ xs => after(Words::put(BitVec::ofNat(k, n := 64) * x, xs)))),
+                            if_fits(large, x.unsigned_le_bit(most(k)), rest(large, λ xs => after(Words::put(BitVec::of_nat(k, n := 64) * x, xs)))),
                     },
                 },
             }
         }
 
-        theorem most_is(k: ℕ): most(k).toNat() = div(18446744073709551615, k) {
+        theorem most_is(k: ℕ): most(k).to_nat() = div(18446744073709551615, k) {
             have small: div(18446744073709551615, k) <= 18446744073709551615 := div_le(18446744073709551615, k);
-            BitVec::toNat_ofNat(64, div(18446744073709551615, k), by omega)
+            BitVec::to_nat_of_nat(64, div(18446744073709551615, k), by omega)
         }
 
         theorem below_most(m, k, x: ℕ, h: x <= div(m, k)): mul(k, x) <= m {
@@ -380,21 +383,21 @@ namespace Native {
             by omega
         }
 
-        theorem fits(k: ℕ, x: u64, h: leb(x.toNat(), most(k).toNat())): mul(k, x.toNat()) < pow(2, 64) {
-            have small: x.toNat() <= most(k).toNat() := le_of_leb(_, _, h);
-            have limit: most(k).toNat() = div(18446744073709551615, k) := most_is(k);
-            have is: mul(k, x.toNat()) <= 18446744073709551615 := below_most(_, k, x.toNat(), by omega);
+        theorem fits(k: ℕ, x: u64, h: leb(x.to_nat(), most(k).to_nat())): mul(k, x.to_nat()) < pow(2, 64) {
+            have small: x.to_nat() <= most(k).to_nat() := le_of_leb(_, _, h);
+            have limit: most(k).to_nat() = div(18446744073709551615, k) := most_is(k);
+            have is: mul(k, x.to_nat()) <= 18446744073709551615 := below_most(_, k, x.to_nat(), by omega);
             by omega
         }
 
         theorem no_word(
             k: ℕ, x: u64,
             some: 0 < k,
-            h: leb(x.toNat(), most(k).toNat()) = false,
-        ): pow(2, 64) <= mul(k, x.toNat()) {
-            have large: most(k).toNat() < x.toNat() := lt_of_leb_false(_, _, h);
-            have limit: most(k).toNat() = div(18446744073709551615, k) := most_is(k);
-            have is: 18446744073709551615 < mul(k, x.toNat()) := above_most(_, k, x.toNat(), some, by omega);
+            h: leb(x.to_nat(), most(k).to_nat()) = false,
+        ): pow(2, 64) <= mul(k, x.to_nat()) {
+            have large: most(k).to_nat() < x.to_nat() := lt_of_leb_false(_, _, h);
+            have limit: most(k).to_nat() = div(18446744073709551615, k) := most_is(k);
+            have is: 18446744073709551615 < mul(k, x.to_nat()) := above_most(_, k, x.to_nat(), some, by omega);
             by omega
         }
 
@@ -430,28 +433,28 @@ namespace Native {
                     0 => λ large after f h end => ih(large, after, f, h, end),
                     j + 1 => match j {
                         0 => λ large after f h end => Eq::trans(
-                            ih(large, λ xs => after(Words::put(x, xs)), λ n => f(x.toNat() + n), λ xs => h(Words::put(x, xs)), match end {
+                            ih(large, λ xs => after(Words::put(x, xs)), λ n => f(x.to_nat() + n), λ xs => h(Words::put(x, xs)), match end {
                                 Inl(no) => Or::Inl(no),
-                                Inr(stays) => Or::Inr(λ n big => stays(x.toNat() + n, by omega)),
+                                Inr(stays) => Or::Inr(λ n big => stays(x.to_nat() + n, by omega)),
                             }),
-                            cong_fn(f, in_front(x.toNat(), rest.worth())),
+                            cong_fn(f, in_front(x.to_nat(), rest.worth())),
                         ),
                         i + 1 => λ large after f h end => {
                             let stays: (n: ℕ) → pow(2, 64) <= n → f(n) = large := match end {
                                 Inl(no) => impossible_tf(no),
                                 Inr(stays) => stays,
                             };
-                            let y := BitVec::ofNat(Succ(Succ(i)), n := 64) * x;
+                            let y := BitVec::of_nat(Succ(Succ(i)), n := 64) * x;
                             let on: (b: Bool) → x.unsigned_le_bit(most(Succ(Succ(i)))) = b → (match b {
                                 true => made(rest)(large)(λ xs => after(Words::put(y, xs))),
                                 false => large,
-                            }) = f(mul(Succ(Succ(i)), x.toNat()) + rest.worth()) := λ b => match b {
+                            }) = f(mul(Succ(Succ(i)), x.to_nat()) + rest.worth()) := λ b => match b {
                                 true =>
-                                    λ e => ih(large, λ xs => after(Words::put(y, xs)), λ n => f(y.toNat() + n), λ xs => h(Words::put(y, xs)), Or::Inr(λ n big => stays(y.toNat() + n, by omega))).trans(cong_fn(λ (n: ℕ) => f(n + rest.worth()), Terms::product_is(64, Succ(Succ(i)), x, fits(Succ(Succ(i)), x, e)))),
+                                    λ e => ih(large, λ xs => after(Words::put(y, xs)), λ n => f(y.to_nat() + n), λ xs => h(Words::put(y, xs)), Or::Inr(λ n big => stays(y.to_nat() + n, by omega))).trans(cong_fn(λ (n: ℕ) => f(n + rest.worth()), Terms::product_is(64, Succ(Succ(i)), x, fits(Succ(Succ(i)), x, e)))),
                                 false => λ e => {
-                                    have big: pow(2, 64) <= mul(Succ(Succ(i)), x.toNat()) :=
+                                    have big: pow(2, 64) <= mul(Succ(Succ(i)), x.to_nat()) :=
                                         no_word(Succ(Succ(i)), x, by omega, e);
-                                    stays(mul(Succ(Succ(i)), x.toNat()) + rest.worth(), by omega)
+                                    stays(mul(Succ(Succ(i)), x.to_nat()) + rest.worth(), by omega)
                                 },
                             };
                             if_fits_is(large, _, _).trans(on(_, Refl()))
@@ -490,7 +493,7 @@ namespace Native {
                         0 => match more {
                             empty => match c {
                                 0 => {
-                                    have small: x.toNat() < pow(2, 64) := BitVec::toNat_lt_pow(x);
+                                    have small: x.to_nat() < pow(2, 64) := BitVec::to_nat_lt_pow(x);
                                     by omega
                                 },
                                 _ + 1 => impossible_tf(e),

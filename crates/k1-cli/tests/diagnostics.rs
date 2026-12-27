@@ -779,8 +779,8 @@ fn goals_print_as_source() {
         ("f, g: Nat -> Nat", "f * g + 1 == g"),
         ("a, b: u8", "a + 1 == b * 2 - 3"),
         ("a, b: u64", "a & 255 == b >> 8"),
-        ("n: u64", "n.toNat() < 9 -> n < 9"),
-        ("xs: List<u8>, i: u64, h: i.toNat() < xs.len(), b: u8", "(if xs[i] < b { 1 } else { 2 }) == 1"),
+        ("n: u64", "n.to_nat() < 9 -> n < 9"),
+        ("xs: List<u8>, i: u64, h: i.to_nat() < xs.len(), b: u8", "(if xs[i] < b { 1 } else { 2 }) == 1"),
     ] { shows(params, statement, statement) }
     shows("xs: List<Nat>", "(match xs { [] => 0, [x, ..r] => x }) == 0", "(match xs { [] => 0, [x, .._] => x }) == 0");
     shows("n: Nat", "(λ (x: Nat) => x + 1) == (λ (x: Nat) => 1 + x)", "(λ (x: Nat) => x + 1) == (λ x => 1 + x)");

@@ -29,7 +29,7 @@ import x86::Std::Nat;
 namespace Delivery {
     fn gateHalf(e: Interrupt, k: ℕ) → Sem(Descriptor) {
         let outside := Exception::generalProtection(e.faultCode(ErrorIndex::gate(e.vector())));
-        Sem::pure(Descriptor(bits = (<- (<- Sem::regs).idtr.table().read(64, (16 * e.vector().toNat()) + (8 * k), outside))))
+        Sem::pure(Descriptor(bits = (<- (<- Sem::regs).idtr.table().read(64, (16 * e.vector().to_nat()) + (8 * k), outside))))
     }
 
     // The first half may be checked before the second is read.

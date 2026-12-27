@@ -34,7 +34,7 @@ namespace Native {
     // ## One item
 
     fn put_nth(w: Width, ws: List<u64>, i: ℕ, x: BitVec(bits(w))) → List<u64> {
-        ws.replace(i / Owning::InHeap::per(w), Owning::InHeap::with_item(w, word_at(ws, i / Owning::InHeap::per(w)), BitVec::ofNat(i % Owning::InHeap::per(w)), x))
+        ws.replace(i / Owning::InHeap::per(w), Owning::InHeap::with_item(w, word_at(ws, i / Owning::InHeap::per(w)), BitVec::of_nat(i % Owning::InHeap::per(w)), x))
     }
 
     theorem in_whole_words(n: ℕ): items_in(Width::w64, n) = n { mul_left_one(n) }
@@ -61,7 +61,7 @@ namespace Native {
         w: Width, ws: List<u64>, i: ℕ, x: BitVec(bits(w)),
         low: i < items_in(w, ws.len()),
     ): item_nth(w, put_nth(w, ws, i, x), i) = x {
-        let k: u64 := BitVec::ofNat(i % Owning::InHeap::per(w));
+        let k: u64 := BitVec::of_nat(i % Owning::InHeap::per(w));
         cong(λ (v: u64) => Owning::InHeap::item_in(w, v, k), _, _, word_replaced(ws, _, _, word_inside(w, i, _, low))).trans(Owning::InHeap::item_put(w, _, k, x, Owning::InHeap::number_is(w, i, i).left))
     }
 
@@ -71,11 +71,11 @@ namespace Native {
         no: ¬(j = i),
     ): item_nth(w, put_nth(w, ws, i, x), j) = item_nth(w, ws, j) {
         let n := Owning::InHeap::per(w);
-        let l: u64 := BitVec::ofNat(j % n);
+        let l: u64 := BitVec::of_nat(j % n);
         if same_: j / n = i / n {
-            have here: word_at(put_nth(w, ws, i, x), j / n) = Owning::InHeap::with_item(w, word_at(ws, i / n), BitVec::ofNat(i % n), x) :=
+            have here: word_at(put_nth(w, ws, i, x), j / n) = Owning::InHeap::with_item(w, word_at(ws, i / n), BitVec::of_nat(i % n), x) :=
                 cong(word_at(put_nth(w, ws, i, x)), _, _, same_).trans(word_replaced(ws, _, _, word_inside(w, i, _, low)));
-            have other: ¬(l = BitVec::ofNat(i % n)) := λ e => no(Owning::InHeap::number_is(w, j, i).right(same_, e));
+            have other: ¬(l = BitVec::of_nat(i % n)) := λ e => no(Owning::InHeap::number_is(w, j, i).right(same_, e));
             cong(λ (v: u64) => Owning::InHeap::item_in(w, v, l), _, _, here).trans(Owning::InHeap::item_else(w, _, _, l, x, Owning::InHeap::number_is(w, i, i).left, Owning::InHeap::number_is(w, j, j).left, other).trans(cong(λ (q: ℕ) => Owning::InHeap::item_in(w, word_at(ws, q), l), _, _, same_.symm)))
         } else {
             cong(λ (v: u64) => Owning::InHeap::item_in(w, v, l), _, _, word_not_replaced(ws, _, _, _, same_))
@@ -183,7 +183,7 @@ namespace Native {
     // ## Words are their items
 
     theorem word_items(w: Width, a, b: u64):
-        (∀ j < Owning::InHeap::per(w), Owning::InHeap::item_in(w, a, BitVec::ofNat(j)) = Owning::InHeap::item_in(w, b, BitVec::ofNat(j)))
+        (∀ j < Owning::InHeap::per(w), Owning::InHeap::item_in(w, a, BitVec::of_nat(j)) = Owning::InHeap::item_in(w, b, BitVec::of_nat(j)))
             → a = b
     {
         match w {

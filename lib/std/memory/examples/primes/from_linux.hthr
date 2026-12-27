@@ -19,7 +19,7 @@ import self::right::{ Began, Prints, print_primes_right };
 // Why printing primes below `limit` ran out of memory between Linux states `before` and `after`:
 // at some growth step while fewer than `limit` slots were allocated, `OutOfRoom` held for the next block size.
 fn PrimesOutOfMemory(before, after: Thing, limit: u64) → Sort {
-    ∃ step: ℕ, ∃ n: u64, room_at(step) < limit.toNat() ∧ n.toNat() = room_at(Succ(step)) ∧ OutOfRoom(before, after, n)
+    ∃ step: ℕ, ∃ n: u64, room_at(step) < limit.to_nat() ∧ n.to_nat() = room_at(Succ(step)) ∧ OutOfRoom(before, after, n)
 }
 
 theorem next_room_bound(step, bound: ℕ, low: room_at(step) < bound): room_at(Succ(step)) <= 2 * bound + 4 {
@@ -37,11 +37,11 @@ theorem next_room_bound(step, bound: ℕ, low: room_at(step) < bound): room_at(S
 theorem primes_not_out_of_memory_none(
     { before, after: Thing }, limit: u64,
     same: after.asked = before.asked,
-    small: 4 * limit.toNat() + 2056 <= Space::most,
+    small: 4 * limit.to_nat() + 2056 <= Space::most,
 ): ¬PrimesOutOfMemory(before, after, limit) {
     λ why => {
         have ⟨step, n, low, n_is, out⟩ := why;
-        have up := next_room_bound(step, limit.toNat(), low);
+        have up := next_room_bound(step, limit.to_nat(), low);
         out_of_room_none(same, by omega, out)
     }
 }

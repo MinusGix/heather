@@ -506,7 +506,7 @@ impl Elab<'_, '_> {
         let Some(most) = self.a.words(self.a.get(most)) else {
             if n.is_empty() { return Ok(()) }
             return Err(tactics::err(format!("whether {text} fits in `{ty}` depends on the size, which isn't known here. \
-                Say how to make it, as in `BitVec::ofNat({text})`")))
+                Say how to make it, as in `BitVec::of_nat({text})`")))
         };
         if k1_arena::nat::sub(&most, &k1_arena::nat::add(n, &[1])).is_some() { return Ok(()) }
         Err(tactics::err(match k1_arena::nat::sub(&most, &[1]) {

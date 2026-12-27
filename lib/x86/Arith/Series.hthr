@@ -77,7 +77,7 @@ namespace Series {
     fn f2xm1(x: FloatValue) → ExactResult {
         match x {
             finite(s, u) =>
-                if beq(u, Extended::one) { ExactResult::ratio(s, Extended::one, 1 + s.toNat()) } else { ExactResult::ratio(s, u * ln2 * sum(s, (u * ln2) / Extended::one, λ _ => 1, λ k => k + 2), unit * unit) },
+                if beq(u, Extended::one) { ExactResult::ratio(s, Extended::one, 1 + s.to_nat()) } else { ExactResult::ratio(s, u * ln2 * sum(s, (u * ln2) / Extended::one, λ _ => 1, λ k => k + 2), unit * unit) },
             _ => ExactResult::invalid,
         }
     }
@@ -172,9 +172,9 @@ namespace Series {
                 {
                     let place := pow(2, Ieee::excess(Extended::format, a * shift, b));
                     {
-                        let quarter := ((4 * a * shift) - Ieee::away(s, mode).toNat()) / (b * place);
+                        let quarter := ((4 * a * shift) - Ieee::away(s, mode).to_nat()) / (b * place);
                         {
-                            let n := (2 * (OfNat(quarter) + step).toNat()) + 1;
+                            let n := (2 * (OfNat(quarter) + step).to_nat()) + 1;
                             {
                                 let x := 8 * a * shift;
                                 {

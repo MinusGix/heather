@@ -11,7 +11,7 @@ import std::memory::heap::contents;
 // The words from `b` on, if the heap has so many.
 fn inside(b, n, all: u64) → Bool { b <= all && n <= all - b }
 
-theorem inside_is({ b, n, all: u64 }, yes: inside(b, n, all)): b.toNat() + n.toNat() <= all.toNat() {
+theorem inside_is({ b, n, all: u64 }, yes: inside(b, n, all)): b.to_nat() + n.to_nat() <= all.to_nat() {
     rw(inside) in yes;
     have ⟨first, more⟩ := Bool::and_true_split(_, _, yes);
     have first: b <= all := by ground(first);
@@ -19,7 +19,7 @@ theorem inside_is({ b, n, all: u64 }, yes: inside(b, n, all)): b.toNat() + n.toN
     by omega
 }
 
-theorem inside_yes({ b, n, all: u64 }, fits: b.toNat() + n.toNat() <= all.toNat()): inside(b, n, all) {
+theorem inside_yes({ b, n, all: u64 }, fits: b.to_nat() + n.to_nat() <= all.to_nat()): inside(b, n, all) {
     have first: b <= all := by omega;
     have more: n <= all - b := by omega;
     rw(inside);

@@ -54,7 +54,7 @@ namespace Native::Owning::Blocks {
 
     fn w8_ → Ty { Ty::word(Width::w8) }
 
-    fn status(n: ℕ) → Native::Op × List<ℕ> { (Native::Op::word(Width::w8, BitVec::ofNat(n)), []) }
+    fn status(n: ℕ) → Native::Op × List<ℕ> { (Native::Op::word(Width::w8, BitVec::of_nat(n)), []) }
 
     // What the step makes of a routine: its code with the memory, if there is any.
     fn made(

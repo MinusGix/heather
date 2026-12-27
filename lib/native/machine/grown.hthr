@@ -43,7 +43,7 @@ import self::offsets;
 namespace Native {
     // ## Bytes as words
 
-    theorem byte_there(bytes: List<BitVec(8)>, i: ℕ): bytes.getD(i, BitVec::ofNat(0)) = laid_at(bytes, i) {
+    theorem byte_there(bytes: List<BitVec(8)>, i: ℕ): bytes.getD(i, BitVec::of_nat(0)) = laid_at(bytes, i) {
         match bytes generalizing (i) {
             [] => Refl(),
             [_, ..bytes] with (ih) => match i {
@@ -63,7 +63,7 @@ namespace Native {
     // Eight bytes in memory are the word that `little` makes of them.
     theorem word_little(
         m: Bytewise, a: Linear, bytes: List<BitVec(8)>,
-        h: ∀ q < 8, m(a.add(BitVec::ofNat(q))) = laid_at(bytes, q),
+        h: ∀ q < 8, m(a.add(BitVec::of_nat(q))) = laid_at(bytes, q),
     ): m.word(64, 8, a) = little(bytes, 8) {
         BitVec::ext_bit_at(64, m.word(64, 8, a), little(bytes, 8), λ i small => {
             let split_ := of_byte(i, small);
@@ -83,22 +83,22 @@ namespace Native {
         m: Bytewise, p: Linear, n: ℕ, bytes: List<BitVec(8)>, i: ℕ,
         low: i < n,
         few: n < pow(2, 64),
-    ): (Linux::overlay(m, p, n, bytes))(p.add(BitVec::ofNat(i))) = laid_at(bytes, i) {
-        let a := p.add(BitVec::ofNat(i));
+    ): (Linux::overlay(m, p, n, bytes))(p.add(BitVec::of_nat(i))) = laid_at(bytes, i) {
+        let a := p.add(BitVec::of_nat(i));
         have within_: Linux::Fills::within(p, n, a) := leb_true(_, _, Range::at(p, n, i, low));
         have place: Bits::toNat(a.sub(p)) = i :=
-            map_eq(λ (x: Bits(64)) => x.toNat(), _, _, Linux::offset(p, BitVec::ofNat(i))).trans(BitVec::toNat_ofNat(64, i, lt_trans(i, n, pow(2, 64), low, few)));
-        map_eq(λ (b: Bool) => if b { bytes.getD(Bits::toNat(a.sub(p)), BitVec::ofNat(0)) } else { m(a) }, _, _, within_).trans(map_eq(λ (k: ℕ) => bytes.getD(k, BitVec::ofNat(0)), _, _, place).trans(byte_there(bytes, i)))
+            map_eq(λ (x: Bits(64)) => x.to_nat(), _, _, Linux::offset(p, BitVec::of_nat(i))).trans(BitVec::to_nat_of_nat(64, i, lt_trans(i, n, pow(2, 64), low, few)));
+        map_eq(λ (b: Bool) => if b { bytes.getD(Bits::toNat(a.sub(p)), BitVec::of_nat(0)) } else { m(a) }, _, _, within_).trans(map_eq(λ (k: ℕ) => bytes.getD(k, BitVec::of_nat(0)), _, _, place).trans(byte_there(bytes, i)))
     }
 
     theorem in_word({ j, n, q: ℕ }, low: j < n, few: q < 8): 8 * j + q < 8 * n { by omega }
 
     // Word `j` of it.
     theorem laid_word(m: Bytewise, p: Linear, n: ℕ, bytes: List<BitVec(8)>, few: 8 * n < pow(2, 64), j: ℕ, low: j < n):
-        Linux::overlay(m, p, 8 * n, bytes).word(64, 8, p.add(BitVec::ofNat(8 * j))) = word_at(words_of(bytes, n), j)
+        Linux::overlay(m, p, 8 * n, bytes).word(64, 8, p.add(BitVec::of_nat(8 * j))) = word_at(words_of(bytes, n), j)
     {
         let after := Linux::overlay(m, p, 8 * n, bytes);
-        have eight: after.word(64, 8, p.add(BitVec::ofNat(8 * j))) = little(bytes.drop(8 * j), 8) :=
+        have eight: after.word(64, 8, p.add(BitVec::of_nat(8 * j))) = little(bytes.drop(8 * j), 8) :=
             word_little(after, _, bytes.drop(8 * j), λ q small => map_eq(after, _, _, Linear::plus_plus(p, 8 * j, q)).trans(laid_byte(m, p, 8 * n, bytes, 8 * j + q, in_word(low, small), few).trans(byte_after(bytes, 8 * j, q).symm)));
         eight.trans(map_eq(λ (o: Option<BitVec(64)>) => or_zero(o), _, _, nth_words_of(n, bytes, j, low)).symm)
     }
@@ -119,9 +119,9 @@ namespace Native {
 
     theorem place_behind(
         start: BitVec(64), old: ℕ,
-        begins: start.toNat() = Space::first.toNat() + 8 * old,
+        begins: start.to_nat() = Space::first.to_nat() + 8 * old,
         few: 8 * old < pow(2, 60),
-    ): start = later_start.add(BitVec::ofNat(8 * old)) {
+    ): start = later_start.add(BitVec::of_nat(8 * old)) {
         Offsets::at_words(start, old, begins, few)
     }
 
@@ -130,7 +130,7 @@ namespace Native {
     // A byte of the old words isn't among the new ones.
     theorem behind_it(
         start, x: Linear, old, n: ℕ,
-        here: start = later_start.add(BitVec::ofNat(8 * old)),
+        here: start = later_start.add(BitVec::of_nat(8 * old)),
         few: 8 * old + 8 * n < pow(2, 64),
         in_: Range::mk(later_start, 8 * old).Has(x),
         bad: Range::mk(start, 8 * n).Has(x),
@@ -142,7 +142,7 @@ namespace Native {
 
     theorem in_new(
         start, x: Linear, old, n: ℕ,
-        here: start = later_start.add(BitVec::ofNat(8 * old)),
+        here: start = later_start.add(BitVec::of_nat(8 * old)),
         few: 8 * old + 8 * n < pow(2, 64),
         low: 8 * old <= Bits::toNat(x.sub(later_start)),
         high: Bits::toNat(x.sub(later_start)) < 8 * (old + n),
@@ -157,7 +157,7 @@ namespace Native {
         match in_: Linux::Fills::within(p, n, a) {
             true => false_elim(no(le_of_leb(_, _, in_))),
             false =>
-                map_eq(λ (b: Bool) => if b { bytes.getD(Bits::toNat(a.sub(p)), BitVec::ofNat(0)) } else { m(a) }, _, _, in_),
+                map_eq(λ (b: Bool) => if b { bytes.getD(Bits::toNat(a.sub(p)), BitVec::of_nat(0)) } else { m(a) }, _, _, in_),
         }
     }
 
@@ -177,19 +177,19 @@ namespace Native {
         h: SpaceLies(at_, s, m),
         a: Linux::Reply, linux: Thing, m': Memory,
         thing_: m'.world.thing(About::memory) = linux,
-        bytes_: m'.bytes = if beq(a.word, start) { Linux::overlay(m.bytes, start, size.toNat(), a.bytes) } else { m.bytes },
+        bytes_: m'.bytes = if beq(a.word, start) { Linux::overlay(m.bytes, start, size.to_nat(), a.bytes) } else { m.bytes },
         still: (x: Linear) → CameLater(m.world, x) → CameLater(m'.world, x),
-        new: beq(a.word, start) → (x: Linear) → Range::mk(start, size.toNat()).Has(x) → CameLater(m'.world, x),
+        new: beq(a.word, start) → (x: Linear) → Range::mk(start, size.to_nat()).Has(x) → CameLater(m'.world, x),
     ): SpaceLies(at_, after_answer(s, start, size, a, linux), m') {
-        let n := div(size.toNat(), 8);
+        let n := div(size.to_nat(), 8);
         let old := s.words.len();
         let first := both_true(_, _, next);
         let more := both_true(_, _, first.snd);
-        have begins: start.toNat() = Space::first.toNat() + 8 * old := same_sound(_, _, first.fst);
-        have whole: size.toNat() = 8 * n := same_sound(_, _, more.fst);
+        have begins: start.to_nat() = Space::first.to_nat() + 8 * old := same_sound(_, _, first.fst);
+        have whole: size.to_nat() = 8 * n := same_sound(_, _, more.fst);
         have room: old + n <= Space::most := le_of_leb(_, _, more.snd);
         let few := new_bytes(room, Offsets::small_space);
-        have here: start = later_start.add(BitVec::ofNat(8 * old)) :=
+        have here: start = later_start.add(BitVec::of_nat(8 * old)) :=
             place_behind(start, old, begins, old_bytes(room, Offsets::small_space));
         match said: beq(a.word, start) {
             false => {
@@ -203,7 +203,7 @@ namespace Native {
                     said,
                 );
                 have mem: m'.bytes = m.bytes :=
-                    bytes_.trans(map_eq(λ (b: Bool) => if b { Linux::overlay(m.bytes, start, size.toNat(), a.bytes) } else { m.bytes }, _, _, said));
+                    bytes_.trans(map_eq(λ (b: Bool) => if b { Linux::overlay(m.bytes, start, size.to_nat(), a.bytes) } else { m.bytes }, _, _, said));
                 SpaceLies::mk(h.grows, thing_, eq_subst_l(λ (ws: List<u64>) => ws.len() <= Space::most, words_, h.most), eq_subst_l(λ (ws: List<u64>) => Lies(Width::w64, m'.bytes, Range::mk(later_start, 8 * ws.len()), later_start, ws), words_, eq_subst_l(λ (m: Bytewise) => Lies(Width::w64, m, Range::mk(later_start, 8 * old), later_start, s.words), mem, h.there)), eq_subst_l(λ (ws: List<u64>) => (x: Linear) → Range::mk(later_start, 8 * ws.len()).Has(x) → CameLater(m'.world, x), words_, λ x in_ => still(x, h.came(x, in_))))
             },
             true => {
@@ -220,10 +220,10 @@ namespace Native {
                 have long: ws.len() = old + n :=
                     len_append(s.words, _).trans(map_eq(λ (k: ℕ) => old + k, _, _, words_of_len(a.bytes, n)));
                 have mem: m'.bytes = Linux::overlay(m.bytes, start, 8 * n, a.bytes) :=
-                    bytes_.trans(map_eq(λ (b: Bool) => if b { Linux::overlay(m.bytes, start, size.toNat(), a.bytes) } else { m.bytes }, _, _, said).trans(map_eq(λ (k: ℕ) => Linux::overlay(m.bytes, start, k, a.bytes), _, _, whole)));
+                    bytes_.trans(map_eq(λ (b: Bool) => if b { Linux::overlay(m.bytes, start, size.to_nat(), a.bytes) } else { m.bytes }, _, _, said).trans(map_eq(λ (k: ℕ) => Linux::overlay(m.bytes, start, k, a.bytes), _, _, whole)));
                 have lies: Lies(Width::w64, Linux::overlay(m.bytes, start, 8 * n, a.bytes), Range::mk(later_start, 8 * ws.len()), later_start, ws) := Lies::mk(eq_subst_l(λ (k: ℕ) => 8 * k < pow(2, 64), long, few.snd.snd), λ i low => Range::part(later_start, 8 * ws.len(), 8 * i, 8, Offsets::word_below(i, ws.len(), low)), λ i low => match lt_or_ge(i, old) {
                     Inl(lower) => {
-                        have same_: Linux::overlay(m.bytes, start, 8 * n, a.bytes).word(64, 8, later_start.add(BitVec::ofNat(8 * i))) = m.bytes.word(64, 8, later_start.add(BitVec::ofNat(8 * i))) :=
+                        have same_: Linux::overlay(m.bytes, start, 8 * n, a.bytes).word(64, 8, later_start.add(BitVec::of_nat(8 * i))) = m.bytes.word(64, 8, later_start.add(BitVec::of_nat(8 * i))) :=
                             Bytewise::same_word(_, _, 64, 8, _, λ x in_ => laid_outside(m.bytes, start, 8 * n, a.bytes, x, λ bad => behind_it(start, x, old, n, here, few.fst, h.there.inside(i, lower, x, in_), bad)));
                         Eq::trans(same_, Eq::trans(h.there.words(i, lower), map_eq(λ (o: Option<BitVec(64)>) => or_zero(o), _, _, nth_append_lt(s.words, _, i, lower))))
                     },
@@ -232,8 +232,8 @@ namespace Native {
                         have split_: i = old + j := Offsets::past_is(i, old, upper);
                         have low': j < n :=
                             Offsets::past_low(i, old, n, upper, eq_subst_r(λ (k: ℕ) => i < k, long, low));
-                        have place: later_start.add(BitVec::ofNat(8 * i)) = start.add(BitVec::ofNat(8 * j)) :=
-                            map_eq(λ (k: ℕ) => later_start.add(BitVec::ofNat(k)), _, _, split_eight(i, old, j, split_)).trans(Eq::trans(Linear::plus_plus(later_start, 8 * old, 8 * j), map_eq(λ (p: Linear) => p.add(BitVec::ofNat(8 * j)), _, _, here.symm)));
+                        have place: later_start.add(BitVec::of_nat(8 * i)) = start.add(BitVec::of_nat(8 * j)) :=
+                            map_eq(λ (k: ℕ) => later_start.add(BitVec::of_nat(k)), _, _, split_eight(i, old, j, split_)).trans(Eq::trans(Linear::plus_plus(later_start, 8 * old, 8 * j), map_eq(λ (p: Linear) => p.add(BitVec::of_nat(8 * j)), _, _, here.symm)));
                         have value: word_at(ws, i) = word_at(words_of(a.bytes, n), j) :=
                             map_eq(λ (k: ℕ) => word_at(ws, k), _, _, split_).trans(map_eq(λ (o: Option<BitVec(64)>) => or_zero(o), _, _, nth_append_right(s.words, words_of(a.bytes, n), j)));
                         Eq::trans(map_eq(λ (p: Linear) => Linux::overlay(m.bytes, start, 8 * n, a.bytes).word(64, 8, p), _, _, place), Eq::trans(laid_word(m.bytes, start, n, a.bytes, few.snd.fst, j, low'), value))

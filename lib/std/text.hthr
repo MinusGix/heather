@@ -38,4 +38,4 @@ theorem literal_escapes_len(): literal_escapes.len() = 13 { Refl() }
 
 theorem literal_char(): 'é'.code = 233 { Refl() }
 
-theorem literal_bytes(): b"A\xff\n" = [b'A', BitVec::ofNat(255), BitVec::ofNat(10)] { Refl() }
+theorem literal_bytes(): b"A\xff\n" = [b'A', BitVec::of_nat(255), BitVec::of_nat(10)] { Refl() }

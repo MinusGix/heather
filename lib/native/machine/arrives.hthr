@@ -64,15 +64,15 @@ namespace Native {
     // compiler makes never closes them, and Linux gives their numbers to no other file. All other
     // numbers belong to the disk, whether a file has them now or not.
     struct Standing(o: World) {
-        input: o.numbers.file(BitVec::ofNat(0)) = Some(0),
-        output: o.numbers.file(BitVec::ofNat(1)) = Some(1),
-        errors: o.numbers.file(BitVec::ofNat(2)) = Some(2),
+        input: o.numbers.file(BitVec::of_nat(0)) = Some(0),
+        output: o.numbers.file(BitVec::of_nat(1)) = Some(1),
+        errors: o.numbers.file(BitVec::of_nat(2)) = Some(2),
         sorts: o.numbers.sorts = About::together,
         count: 3 <= o.numbers.count,
-        others: (x: Bits(64)) → 3 <= x.toNat() → About::together(o.numbers.file(x)) = About::disk,
+        others: (x: Bits(64)) → 3 <= x.to_nat() → About::together(o.numbers.file(x)) = About::disk,
     }
 
-    theorem same_bits(x, y: Bits(64), h: beq(x, y)): x = y { BitVec::toNat_inj(x, y, same_sound(_, _, h)) }
+    theorem same_bits(x, y: Bits(64), h: beq(x, y)): x = y { BitVec::to_nat_inj(x, y, same_sound(_, _, h)) }
 
     theorem together_large(n: ℕ, h: 3 <= n): About::together(Some(n)) = About::disk {
         match n {
@@ -85,7 +85,7 @@ namespace Native {
         theorem start(answers: About → List<Linux::Reply>): Standing(World::start(About::together, answers)) {
             Standing::mk(Refl(), Refl(), Refl(), Refl(), le_refl(3), λ x large => {
                 rw(World::start, World::start_with, Numbers::start_with);
-                match x.toNat() {
+                match x.to_nat() {
                     _ + 3 => Refl(),
                     _ => false_elim(by omega),
                 }
@@ -95,12 +95,12 @@ namespace Native {
         // A call that opens and closes nothing.
         theorem same({ o: World }, { p: World }, numbers: p.numbers = o.numbers, stand: Standing(o)): Standing(p) {
             Standing::mk(
-                map_eq(λ (n: Numbers) => n.file(BitVec::ofNat(0)), _, _, numbers).trans(stand.input),
-                map_eq(λ (n: Numbers) => n.file(BitVec::ofNat(1)), _, _, numbers).trans(stand.output),
-                map_eq(λ (n: Numbers) => n.file(BitVec::ofNat(2)), _, _, numbers).trans(stand.errors),
+                map_eq(λ (n: Numbers) => n.file(BitVec::of_nat(0)), _, _, numbers).trans(stand.input),
+                map_eq(λ (n: Numbers) => n.file(BitVec::of_nat(1)), _, _, numbers).trans(stand.output),
+                map_eq(λ (n: Numbers) => n.file(BitVec::of_nat(2)), _, _, numbers).trans(stand.errors),
                 map_eq(λ (n: Numbers) => n.sorts, _, _, numbers).trans(stand.sorts),
                 J(λ (n: Numbers) _ => 3 <= n.count, stand.count, numbers.symm),
-                J(λ (n: Numbers) _ => (x: Bits(64)) → 3 <= x.toNat() → About::together(n.file(x)) = About::disk, stand.others, numbers.symm),
+                J(λ (n: Numbers) _ => (x: Bits(64)) → 3 <= x.to_nat() → About::together(n.file(x)) = About::disk, stand.others, numbers.symm),
             )
         }
 
@@ -108,14 +108,14 @@ namespace Native {
             { o: World },
             stand: Standing(o),
             x: Bits(64),
-            large: 3 <= x.toNat(),
+            large: 3 <= x.to_nat(),
         ): o.numbers.sorts(o.numbers.slot_of(x)) = About::disk {
-            have no_small: blt(x.toNat(), 3) = false := leb_false(Succ(x.toNat()), 3, by omega);
+            have no_small: blt(x.to_nat(), 3) = false := leb_false(Succ(x.to_nat()), 3, by omega);
             have slot_eq: o.numbers.slot_of(x) = o.numbers.file(x) := {
                 rw(Numbers::slot_of);
                 match o.numbers.file(x) {
                     Some(_) => Refl(),
-                    None => map_eq(λ (b: Bool) => if b { Some(x.toNat()) } else { None }, _, _, no_small),
+                    None => map_eq(λ (b: Bool) => if b { Some(x.to_nat()) } else { None }, _, _, no_small),
                 }
             };
             map_eq(o.numbers.sorts, _, _, slot_eq).trans(map_eq(λ (sorts: Option<ℕ> → About) => sorts(o.numbers.file(x)), _, _, stand.sorts).trans(stand.others(x, large)))
@@ -201,21 +201,21 @@ namespace Native {
 
         theorem closes(
             { o: World }, x: Bits(64),
-            large: 3 <= x.toNat(),
+            large: 3 <= x.to_nat(),
             i: About,
             stand: Standing(o),
         ): Standing(o.ask(i, Linux::Request::close(x))) {
-            have other: (k: ℕ) → (k < 3) → (beq((BitVec::ofNat(k): Bits(64)), x) = false) := λ k small => match same_: beq((BitVec::ofNat(k): Bits(64)), x) {
+            have other: (k: ℕ) → (k < 3) → (beq((BitVec::of_nat(k): Bits(64)), x) = false) := λ k small => match same_: beq((BitVec::of_nat(k): Bits(64)), x) {
                 true => {
-                    have is_: (BitVec::ofNat(k): Bits(64)) = x := same_bits(BitVec::ofNat(k), x, same_);
-                    have same_: k = x.toNat() :=
-                        Eq::trans(BitVec::toNat_ofNat(64, k, lt_trans(_, _, _, small, le_of_leb(4, pow(2, 64), Refl()))), map_eq(λ (x: Bits(64)) => x.toNat(), _, _, is_));
+                    have is_: (BitVec::of_nat(k): Bits(64)) = x := same_bits(BitVec::of_nat(k), x, same_);
+                    have same_: k = x.to_nat() :=
+                        Eq::trans(BitVec::to_nat_of_nat(64, k, lt_trans(_, _, _, small, le_of_leb(4, pow(2, 64), Refl()))), map_eq(λ (x: Bits(64)) => x.to_nat(), _, _, is_));
                     false_elim(by omega)
                 },
                 false => Refl(),
             };
-            have kept: (k: ℕ) → (k < 3) → ((if beq((BitVec::ofNat(k): Bits(64)), x) { None } else { o.numbers.file(BitVec::ofNat(k)) }) = o.numbers.file(BitVec::ofNat(k))) :=
-                λ k small => map_eq(λ (b: Bool) => if b { None } else { o.numbers.file(BitVec::ofNat(k)) }, _, _, other(k, small));
+            have kept: (k: ℕ) → (k < 3) → ((if beq((BitVec::of_nat(k): Bits(64)), x) { None } else { o.numbers.file(BitVec::of_nat(k)) }) = o.numbers.file(BitVec::of_nat(k))) :=
+                λ k small => map_eq(λ (b: Bool) => if b { None } else { o.numbers.file(BitVec::of_nat(k)) }, _, _, other(k, small));
             Standing::mk(kept(0, le_of_leb(_, _, Refl())).trans(stand.input), kept(1, le_of_leb(_, _, Refl())).trans(stand.output), kept(2, le_of_leb(_, _, Refl())).trans(stand.errors), stand.sorts, stand.count, λ y large => {
                 let of := λ (b: Bool) => About::together(if b { None } else { o.numbers.file(y) });
                 match is: beq(y, x) {

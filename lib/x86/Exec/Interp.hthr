@@ -423,8 +423,8 @@ namespace Interp {
     fn complete({ n: ℕ }, cfg: Config(n), s: X86Machine(n), i: Fin(n), x: Oracle, x': Req) → Oracle {
         match x' {
             fetch(loc) => x with { code = s.mem.fetched(Agent::processor(i), loc) },
-            load(loc) => x with { number = s.mem.view(Agent::processor(i)).read(8 * loc.length(), loc).toNat() },
-            rmw(_, loc, _) => x with { number = s.mem.contents.read(8 * loc.length(), loc).toNat() },
+            load(loc) => x with { number = s.mem.view(Agent::processor(i)).read(8 * loc.length(), loc).to_nat() },
+            rmw(_, loc, _) => x with { number = s.mem.contents.read(8 * loc.length(), loc).to_nat() },
             platform(readMsr(index)) => x with { register = Platform::getMsr(cfg, s.platform, i, index) },
             platform(tlbsync) => x with { flag = s.platform.shootdownPending(i) },
             platform(clock) => x with { number = s.platform.time.get(i) },

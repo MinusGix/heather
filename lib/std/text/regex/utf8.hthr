@@ -70,7 +70,7 @@ namespace Regex {
         r.utf8_same(byte_codes(bs)).trans(⟨
             λ ⟨cs, is, d⟩ => {
                 let s := String { chars: cs };
-                ⟨s, Utf8::decode_iff(bs, s).mpr(List::map_injective(λ x y => BitVec::toNat_inj(x, y), bs, _, is).symm), d⟩
+                ⟨s, Utf8::decode_iff(bs, s).mpr(List::map_injective(λ x y => BitVec::to_nat_inj(x, y), bs, _, is).symm), d⟩
             },
             λ ⟨s, decoded, d⟩ => ⟨s.chars, by rw(-Utf8::encode_decode(decoded)), d⟩,
         ⟩)

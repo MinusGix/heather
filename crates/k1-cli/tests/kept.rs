@@ -58,7 +58,7 @@ const REFUSED: &[(&str, &[&str])] = &[
         }
         s
     }", &["counterexample to k - 1 < xs.len() [", "\nIt would follow if each round of the loop kept `k <= xs.len()`, which is true at the start"]),
-    ("fn wanders(xs: List<u64>, n: u64, fits: n.toNat() <= xs.len()) → u64 {
+    ("fn wanders(xs: List<u64>, n: u64, fits: n.to_nat() <= xs.len()) → u64 {
         let mut lo: u64 := 0;
         let mut hi: u64 := n;
         while lo < n {
@@ -69,18 +69,18 @@ const REFUSED: &[(&str, &[&str])] = &[
         lo
     }", &["this position is in range: counterexample to ", "\nIt would follow if each round of the loop kept `hi <= n`, which is true at the start"]),
     // `count <= i` would be right, and isn't found. That `count <= 0` isn't kept is nothing to tell.
-    ("fn positive(xs: List<u32>, n: u64, fits: n.toNat() <= xs.len()) → List<u32> {
+    ("fn positive(xs: List<u32>, n: u64, fits: n.to_nat() <= xs.len()) → List<u32> {
         let mut out := Buffer::mk(xs, fits);
         let mut count: u64 := 0;
         for i in n { if xs[i] != 0 { out[count] := xs[i]; count := count + 1; } }
         out.items
-    }", &["counterexample to count.toNat() < n.toNat() [", "!It would follow"]),
+    }", &["counterexample to count.to_nat() < n.to_nat() [", "!It would follow"]),
     // Two at a time can go one past `n`.
-    ("fn last_byte(xs: List<u8>, n, from: u64, fits: n.toNat() <= xs.len()) → u8 {
+    ("fn last_byte(xs: List<u8>, n, from: u64, fits: n.to_nat() <= xs.len()) → u8 {
         let mut i := from;
         while i < n && i < 1000 { i := i + 2; }
         if from < i { xs[i - 1] } else { 0 }
-    }", &["counterexample to (i - 1).toNat() < xs.len() [", "\nIt would follow if each round of the loop kept `i.toNat() <= max(from.toNat(), n.toNat())`, which is true at the start"]),
+    }", &["counterexample to (i - 1).to_nat() < xs.len() [", "\nIt would follow if each round of the loop kept `i.to_nat() <= max(from.to_nat(), n.to_nat())`, which is true at the start"]),
     // After a loop, its variables have their names too.
     ("fn past(xs: List<u32>) → u32 {
         let mut i := 0;

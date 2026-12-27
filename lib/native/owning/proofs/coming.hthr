@@ -274,13 +274,13 @@ namespace Native::Owning::InHeap {
         n, c, v: ℕ,
     ):
         new_names([Value::mk(block_ty(wide), slots), ..zs])([spot(wide, at_, slots), ..blocks], n)(c) = Some(v)
-            → (v = n) × (0 < slots.len()) × (c = at_.toNat()) ∨ new_names(zs)(blocks, Succ(n))(c) = Some(v)
+            → (v = n) × (0 < slots.len()) × (c = at_.to_nat()) ∨ new_names(zs)(blocks, Succ(n))(c) = Some(v)
     {
         match slots {
             [] => λ is => Inr(is),
-            [_, .._] => λ is => match is_or_not(c, at_.toNat()) {
+            [_, .._] => λ is => match is_or_not(c, at_.to_nat()) {
                 Inl(here) =>
-                    Inl((Option::some_inj(_, _, cong_fn(put_in(new_names(zs)(blocks, Succ(n)), at_.toNat(), Some(n)), here).trans(put_here(_, _, _)).symm.trans(is)).symm, (some_more(_), here))),
+                    Inl((Option::some_inj(_, _, cong_fn(put_in(new_names(zs)(blocks, Succ(n)), at_.to_nat(), Some(n)), here).trans(put_here(_, _, _)).symm.trans(is)).symm, (some_more(_), here))),
                 Inr(other) => Inr(put_else(_, _, _, c, other).symm.trans(is)),
             },
         }
@@ -290,7 +290,7 @@ namespace Native::Owning::InHeap {
         wide: Width, at_: u64, slots: List<Option<BitVec(bits(wide))>>, zs: List<Value>, blocks: List<Option<ℕ>>, n: ℕ,
     ):
         0 < slots.len()
-            → new_names([Value::mk(block_ty(wide), slots), ..zs])([spot(wide, at_, slots), ..blocks], n)(at_.toNat()) = Some(n)
+            → new_names([Value::mk(block_ty(wide), slots), ..zs])([spot(wide, at_, slots), ..blocks], n)(at_.to_nat()) = Some(n)
     {
         match slots {
             [] => λ no => false_elim(lt_irrefl(0, no)),
@@ -394,7 +394,7 @@ namespace Native::Owning::InHeap {
 
     theorem spot_some(
         wide: Width, at_: u64, slots: List<Option<BitVec(bits(wide))>>,
-    ): 0 < slots.len() → spot(wide, at_, slots) = Some(at_.toNat()) {
+    ): 0 < slots.len() → spot(wide, at_, slots) = Some(at_.to_nat()) {
         match slots {
             [] => λ no => false_elim(lt_irrefl(0, no)),
             [_, .._] => λ _ => Refl(),
@@ -452,7 +452,7 @@ namespace Native::Owning::InHeap {
             },
             no_places(wide, at_, old, new, blocks, _) with (ih) => λ now vals s => {
                 let z := Value::mk(block_ty(wide), []);
-                carry(λ (n: ℕ) => InStepWith(C, H, was, given, come(types(old))(n, come_one(z.ty, vals.size, now)), Table::push_all(old)(vals.push(z)), t, m, who, bs), _, _, next_is(vals.size), ih(come_one(z.ty, vals.size, now), vals.push(z), next_block(at_, BitVec::ofNat(0), wide, [], Lies::mk(Refl(), λ no => false_elim(lt_irrefl(0, no))), s)))
+                carry(λ (n: ℕ) => InStepWith(C, H, was, given, come(types(old))(n, come_one(z.ty, vals.size, now)), Table::push_all(old)(vals.push(z)), t, m, who, bs), _, _, next_is(vals.size), ih(come_one(z.ty, vals.size, now), vals.push(z), next_block(at_, BitVec::of_nat(0), wide, [], Lies::mk(Refl(), λ no => false_elim(lt_irrefl(0, no))), s)))
             },
         }
     }

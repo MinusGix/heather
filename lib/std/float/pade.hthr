@@ -10,7 +10,7 @@ fn Pade::lead(n: ℕ) → Rat {
 
 theorem Pade::lead_nonneg(n: ℕ): NonNeg(Pade::lead(n)) {
     match n {
-        0 => ofNat_nonneg(1),
+        0 => of_nat_nonneg(1),
         m + 1 with (ih) => {
             let k := mul(4, m) + 5;
             rmul_nonneg(Pade::lead(m), inv_succ(k), ih, rle_of_lt(rzero(), inv_succ(k), inv_succ_pos(k)))
@@ -18,7 +18,7 @@ theorem Pade::lead_nonneg(n: ℕ): NonNeg(Pade::lead(n)) {
     }
 }
 
-fn Pade::frac(n, k: ℕ) → Rat { rmul(ofInt(OfNat(1 + (n + k))), inv_succ(n + n + k + 1)) }
+fn Pade::frac(n, k: ℕ) → Rat { rmul(Rat::of_int(OfNat(1 + (n + k))), inv_succ(n + n + k + 1)) }
 
 fn Pade::ratio(x: Rat, n, k: ℕ) → Rat { rmul(exp_ratio(x, k), Pade::frac(n, k)) }
 
@@ -37,13 +37,13 @@ struct PadePair {
 }
 
 fn PadePair::step(r: PadePair, x: Rat, m: ℕ) → PadePair {
-    let a := ofInt(OfNat(mul(4, m) + 6));
+    let a := Rat::of_int(OfNat(mul(4, m) + 6));
     let b := rmul(x, x);
     PadePair::mk(r.p1, r.q1, radd(rmul(a, r.p1), rmul(b, r.p0)), radd(rmul(a, r.q1), rmul(b, r.q0)))
 }
 
 fn PadePair::of(x: Rat, n: ℕ) → PadePair {
-    let two := ofInt(OfNat(2));
+    let two := Rat::of_int(OfNat(2));
     match n {
         0 => PadePair::mk(rone(), rone(), radd(two, x), rsub(two, x)),
         m + 1 with (ih) => ih.step(x, m),
@@ -90,7 +90,7 @@ fn Pade::tau(x, v: Rat, n: ℕ) → Rat { rmul(npow(v, n), Pade::sign(x, n)) }
 
 fn Pade::int_err(x: Rat, u, v: Int, n: ℕ) → CReal {
     let r := PadeInts::of(u, v, n);
-    csub(cmul(CReal::of_rat(ofInt(r.q0)), exp_rat(x)), CReal::of_rat(ofInt(r.p0)))
+    csub(cmul(CReal::of_rat(Rat::of_int(r.q0)), exp_rat(x)), CReal::of_rat(Rat::of_int(r.p0)))
 }
 
 fn Pade::beta_ratio(r: Rat, k: ℕ) → Rat { rmul(r, inv_succ(mul(4, k) + 5)) }
@@ -107,22 +107,22 @@ fn Pade::beta(x, v: Rat) → Series {
 }
 
 fn ApartLattice(x: CReal, nu, dd: Rat) → Sort {
-    ∀ g: Int, CReal::Le(csub(x, CReal::of_rat(rmul(ofInt(g), nu))), CReal::of_rat(rneg(dd))) ∨ CReal::Le(CReal::of_rat(dd), csub(x, CReal::of_rat(rmul(ofInt(g), nu))))
+    ∀ g: Int, CReal::Le(csub(x, CReal::of_rat(rmul(Rat::of_int(g), nu))), CReal::of_rat(rneg(dd))) ∨ CReal::Le(CReal::of_rat(dd), csub(x, CReal::of_rat(rmul(Rat::of_int(g), nu))))
 }
 
 theorem Pade::frac_index(n, k: ℕ): 1 + (n + k) <= 1 + (n + n + k + 1) { by omega }
 
 theorem Pade::frac_nonneg(n, k: ℕ): NonNeg(Pade::frac(n, k)) {
     let i := n + n + k + 1;
-    rmul_nonneg(ofInt(OfNat(1 + (n + k))), inv_succ(i), ofNat_nonneg(1 + (n + k)), rle_of_lt(rzero(), inv_succ(i), inv_succ_pos(i)))
+    rmul_nonneg(Rat::of_int(OfNat(1 + (n + k))), inv_succ(i), of_nat_nonneg(1 + (n + k)), rle_of_lt(rzero(), inv_succ(i), inv_succ_pos(i)))
 }
 
 theorem Pade::frac_le(n, k: ℕ): Rat::Le(Pade::frac(n, k), rone()) {
     let i := n + n + k + 1;
-    let a := ofInt(OfNat(1 + (n + k)));
-    let b := ofInt(OfNat(1 + i));
+    let a := Rat::of_int(OfNat(1 + (n + k)));
+    let b := Rat::of_int(OfNat(1 + i));
     let p := inv_succ(i);
-    le_of_le_of_same(rmul(a, p), rmul(b, p), rone(), rmul_le_mono_r(a, b, p, ofInt_le(OfNat(1 + (n + k)), OfNat(1 + i), Pade::frac_index(n, k)), rle_of_lt(rzero(), p, inv_succ_pos(i))), succ_mul_inv_succ(i))
+    le_of_le_of_same(rmul(a, p), rmul(b, p), rone(), rmul_le_mono_r(a, b, p, of_int_le(OfNat(1 + (n + k)), OfNat(1 + i), Pade::frac_index(n, k)), rle_of_lt(rzero(), p, inv_succ_pos(i))), succ_mul_inv_succ(i))
 }
 
 theorem Pade::contract(a, b: Rat, g: NonNeg(b), h: Rat::Le(b, rone())): Rat::Le(rmul(a, b).abs(), a.abs()) {

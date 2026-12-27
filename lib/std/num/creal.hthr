@@ -363,7 +363,7 @@ fn caway_of_apart(x: CReal, h: CReal::Apart(x, czero())) → CAway(x) {
     }
 }
 
-fn cinv_scale(k: ℕ) → Rat { ofInt(OfNat(mul(Succ(k), Succ(k)))) }
+fn cinv_scale(k: ℕ) → Rat { Rat::of_int(OfNat(mul(Succ(k), Succ(k)))) }
 
 fn cinv_bits(k: ℕ) → ℕ { abs_ceil(cinv_scale(k)).width() }
 
@@ -380,7 +380,7 @@ theorem cinv_far(
     u: m + abs_ceil(cinv_scale(k)).width() <= i,
     v: n + abs_ceil(cinv_scale(k)).width() <= j,
 ): Rat::Le(rsub(x.at(i).recip(), x.at(j).recip()).abs(), errsum(m, n)) {
-    rle_trans(rsub(x.at(i).recip(), x.at(j).recip()).abs(), rmul(cinv_scale(k), rsub(x.at(i), x.at(j)).abs()), errsum(m, n), dist_recip_le(x.at(i), x.at(j), k, k, low(i, p), low(j, q)), scaled_pair(cinv_scale(k), ofNat_nonneg(mul(Succ(k), Succ(k))), x.at(i), x.at(j), i, j, m, n, x.regular(i, j), u, v))
+    rle_trans(rsub(x.at(i).recip(), x.at(j).recip()).abs(), rmul(cinv_scale(k), rsub(x.at(i), x.at(j)).abs()), errsum(m, n), dist_recip_le(x.at(i), x.at(j), k, k, low(i, p), low(j, q)), scaled_pair(cinv_scale(k), of_nat_nonneg(mul(Succ(k), Succ(k))), x.at(i), x.at(j), i, j, m, n, x.regular(i, j), u, v))
 }
 
 theorem cinv_shift(

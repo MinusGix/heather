@@ -113,14 +113,14 @@ enum Op {
 const OPS: &[(&str, Op)] = &[
     ("BitVec::add", Op::Add), ("BitVec::sub", Op::Sub), ("BitVec::mul", Op::Mul), ("BitVec::band", Op::Band), ("BitVec::bor", Op::Bor),
     ("BitVec::bxor", Op::Bxor), ("BitVec::complement", Op::Complement), ("BitVec::zero", Op::Zero),
-    ("BitVec::all_ones", Op::AllOnes), ("BitVec::ofNat", Op::OfNat), ("BitVec::resize", Op::Resize),
+    ("BitVec::all_ones", Op::AllOnes), ("BitVec::of_nat", Op::OfNat), ("BitVec::resize", Op::Resize),
     ("BitVec::sresize", Op::SignExtend), ("BitVec::shift_left", Op::ShiftLeft), ("BitVec::shift_right", Op::ShiftRight),
     ("BitVec::arithmetic_shift_right", Op::SignedShift), ("BitVec::concat", Op::Concat), ("BitVec::take_low", Op::TakeLow),
     ("BitVec::drop_low", Op::DropLow), ("BitVec::repeat_bit", Op::Repeat), ("BCons", Op::Cons),
     ("Bool::not", Op::Not), ("Bool::and", Op::And), ("Bool::or", Op::Or), ("Bool::xor", Op::Xor),
     ("BitVec::bit_at", Op::BitAt), ("BitVec::eq_bit", Op::EqBit), ("BitVec::unsigned_lt_bit", Op::LessBit),
     ("BitVec::unsigned_le_bit", Op::AtMostBit), ("BitVec::signed_lt_bit", Op::SignedLessBit),
-    ("BitVec::carry_out", Op::CarryOut), ("BitVec::borrow_out", Op::BorrowOut), ("BitVec::toNat", Op::ToNat),
+    ("BitVec::carry_out", Op::CarryOut), ("BitVec::borrow_out", Op::BorrowOut), ("BitVec::to_nat", Op::ToNat),
     ("And", Op::Both), ("Or", Op::Either), ("Iff", Op::Agree), ("BitVec::signed_lt", Op::SignedLess),
     ("BitVec::signed_le", Op::SignedAtMost),
 ];

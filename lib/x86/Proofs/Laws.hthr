@@ -125,7 +125,7 @@ instance({ n: ℕ }) LawfulEq<Fin(n)> {
 
 theorem word_sound({ n: ℕ }, a, b: BitVec(n), h: beq(a, b)): a = b { BitVec::eq_of_eq_bit(n, a, b, h) }
 
-theorem word_same({ n: ℕ }, a: BitVec(n)): beq(a, a) { same_refl(a.toNat()) }
+theorem word_same({ n: ℕ }, a: BitVec(n)): beq(a, a) { same_refl(a.to_nat()) }
 
 instance({ n: ℕ }) LawfulEq<BitVec(n)> {
     sound := word_sound,

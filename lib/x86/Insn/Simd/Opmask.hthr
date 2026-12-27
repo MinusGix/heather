@@ -47,7 +47,7 @@ namespace Opmask {
                 { writeLowMask(dst, MaskOp::apply((<- readLowMask(size.bits(), left)), (<- readLowMask(size.bits(), right)), op)) },
             knot(size, dst, src) => { writeLowMask(dst, (<- readLowMask(size.bits(), src)).complement()) },
             kshift(direction, size, dst, src, count) =>
-                { writeLowMask(dst, Direction::shift((<- readLowMask(size.bits(), src)), count.toNat(), direction)) },
+                { writeLowMask(dst, Direction::shift((<- readLowMask(size.bits(), src)), count.to_nat(), direction)) },
             kunpck(half, dst, high, low) =>
                 { writeLowMask(dst, (<- readLowMask(half.size().bits(), high)).append((<- readLowMask(half.size().bits(), low)))) },
             ktest(size, left, right) =>

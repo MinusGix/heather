@@ -61,7 +61,7 @@ namespace XsaveMsr {
         let old := (<- Sem::regs).tiles.tile.get(t).row;
         Sem::when(List::range(16).any(λ i => bne(old.get(Bits::ofNat(4, i)), bv(0, 512))), {
             let rows <- Sem::mapM(λ _ => Sem::anyBits(512), List::range(16));
-            Sem::modifyRegs(λ r => r with { tiles = r.tiles.withRows(t, Table::ofFn(λ i => rows.getD(i.toNat(), bv(0, 512)))) })
+            Sem::modifyRegs(λ r => r with { tiles = r.tiles.withRows(t, Table::ofFn(λ i => rows.getD(i.to_nat(), bv(0, 512)))) })
         })
     }
 

@@ -56,9 +56,9 @@ namespace Elf {
             [u, .._] with (rest) => match u {
                 word(w) => λ vs home k => [Bits::zext(64, vs.fst), ..rest(vs.snd, home, k)],
                 bit => λ vs home k => [Native::bit_word(vs.fst), ..rest(vs.snd, home, k)],
-                owning(_) => λ vs home k => [BitVec::ofNat(0), ..rest(vs.snd, home, k)],
+                owning(_) => λ vs home k => [BitVec::of_nat(0), ..rest(vs.snd, home, k)],
                 buffer(w) =>
-                    λ vs home k => [Native::constant_at(home, k), BitVec::ofNat(vs.fst.len()), ..rest(vs.snd, home, k + Native::table_bytes(w, vs.fst).len())],
+                    λ vs home k => [Native::constant_at(home, k), BitVec::of_nat(vs.fst.len()), ..rest(vs.snd, home, k + Native::table_bytes(w, vs.fst).len())],
                 thing(_) => λ vs home k => rest(vs.snd, home, k),
                 lanes(_, _) => λ vs home k => rest(vs.snd, home, k),
             },

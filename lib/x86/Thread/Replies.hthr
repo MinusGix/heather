@@ -129,9 +129,9 @@ namespace Linux {
         match f {
             nothing => [],
             some(start, size) => bytes(mem, word(start), size),
-            counted(start, size) => bytes(mem, word(start), word(size).toNat()),
+            counted(start, size) => bytes(mem, word(start), word(size).to_nat()),
             fresh(start, size) =>
-                if beq(answer, word(start)) { bytes(mem, word(start), word(size).toNat()) } else { [] },
+                if beq(answer, word(start)) { bytes(mem, word(start), word(size).to_nat()) } else { [] },
             getfd => [],
         }
     }
@@ -253,14 +253,14 @@ namespace Linux {
             some(start, size) =>
                 overlay_same(v.mem, w.mem, Fills::word(v.gpr, start), size, w.mem, outside, λ _ _ => Refl(), la),
             counted(start, size) =>
-                overlay_same(v.mem, w.mem, Fills::word(v.gpr, start), Fills::word(v.gpr, size).toNat(), w.mem, outside, λ _ _ => Refl(), la),
+                overlay_same(v.mem, w.mem, Fills::word(v.gpr, start), Fills::word(v.gpr, size).to_nat(), w.mem, outside, λ _ _ => Refl(), la),
             fresh(start, size) => {
-                have outside: (la: Linear) → ((beq(w.gpr.rax, Fills::word(v.gpr, start)) && Fills::within(Fills::word(v.gpr, start), Fills::word(v.gpr, size).toNat(), la)) = false) → w.mem(la) = v.mem(la) :=
+                have outside: (la: Linear) → ((beq(w.gpr.rax, Fills::word(v.gpr, start)) && Fills::within(Fills::word(v.gpr, start), Fills::word(v.gpr, size).to_nat(), la)) = false) → w.mem(la) = v.mem(la) :=
                     outside;
                 rw(Fills::given, Fills::lay);
                 match beq(w.gpr.rax, Fills::word(v.gpr, start)) {
                     true =>
-                        overlay_same(v.mem, w.mem, Fills::word(v.gpr, start), Fills::word(v.gpr, size).toNat(), w.mem, outside, λ _ _ => Refl(), la),
+                        overlay_same(v.mem, w.mem, Fills::word(v.gpr, start), Fills::word(v.gpr, size).to_nat(), w.mem, outside, λ _ _ => Refl(), la),
                     false => outside(la, Refl()),
                 }
             },
@@ -321,17 +321,17 @@ namespace Linux {
             },
             counted(start, size) => {
                 have parts: (carries(start)) ∧ (carries(size)) := by ground(named);
-                have buffer := same_buffer(m, m', Fills::word(v.gpr, start), Fills::word(v.gpr, size).toNat(), same);
+                have buffer := same_buffer(m, m', Fills::word(v.gpr, start), Fills::word(v.gpr, size).to_nat(), same);
                 rw(Fills::given, same_word(sees, start, parts.left), same_word(sees, size, parts.right));
                 buffer
             },
             fresh(start, size) => {
                 have parts: (carries(start)) ∧ (carries(size)) := by ground(named);
-                have same: (la: Linear) → ((beq(answer, Fills::word(v.gpr, start)) && Fills::within(Fills::word(v.gpr, start), Fills::word(v.gpr, size).toNat(), la)) = true) → m(la) = m'(la) :=
+                have same: (la: Linear) → ((beq(answer, Fills::word(v.gpr, start)) && Fills::within(Fills::word(v.gpr, start), Fills::word(v.gpr, size).to_nat(), la)) = true) → m(la) = m'(la) :=
                     same;
                 rw(Fills::given, same_word(sees, start, parts.left), same_word(sees, size, parts.right));
                 match beq(answer, Fills::word(v.gpr, start)) {
-                    true => same_buffer(m, m', Fills::word(v.gpr, start), Fills::word(v.gpr, size).toNat(), same),
+                    true => same_buffer(m, m', Fills::word(v.gpr, start), Fills::word(v.gpr, size).to_nat(), same),
                     false => Refl(),
                 }
             },

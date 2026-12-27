@@ -119,22 +119,22 @@ namespace Rows({ n: u64 }) {
 
 // `x < y` for a home and a key, where homes count from 0.
 fn Earlier(there, key, h, k: u64) → Sort {
-    there.toNat() - 1 < h.toNat() - 1 ∨ (there.toNat() - 1 = h.toNat() - 1 ∧ key.toNat() < k.toNat())
+    there.to_nat() - 1 < h.to_nat() - 1 ∨ (there.to_nat() - 1 = h.to_nat() - 1 ∧ key.to_nat() < k.to_nat())
 }
 
-theorem earlier_home({ there, h: u64 }, some: ¬(there = 0), less: there < h): there.toNat() - 1 < h.toNat() - 1 {
+theorem earlier_home({ there, h: u64 }, some: ¬(there = 0), less: there < h): there.to_nat() - 1 < h.to_nat() - 1 {
     by omega
 }
 
 theorem same_home(
     { there, h: u64 },
     some: ¬(there = 0), home: ¬(h = 0),
-    less: there.toNat() - 1 = h.toNat() - 1,
+    less: there.to_nat() - 1 = h.to_nat() - 1,
 ): there = h {
     by omega
 }
 
-theorem later_home({ there, h: u64 }, some: ¬(there = 0), not: ¬(there < h)): ¬(there.toNat() - 1 < h.toNat() - 1) {
+theorem later_home({ there, h: u64 }, some: ¬(there = 0), not: ¬(there < h)): ¬(there.to_nat() - 1 < h.to_nat() - 1) {
     by omega
 }
 
@@ -171,8 +171,8 @@ theorem zero_or_not(x: u64): x = 0 ∨ ¬(x = 0) { if h: x = 0 { Inl(h) } else {
 
 // What the program does with the slot that it found.
 theorem read_says(there, key, val, h, k: u64, some: ¬(there = 0), home: ¬(h = 0)):
-    (value_for(there, key, val, h, k) = Some(val) ∧ (h.toNat() - 1 = there.toNat() - 1 ∧ k = key))
-        ∨ (value_for(there, key, val, h, k) = None ∧ ¬(h.toNat() - 1 = there.toNat() - 1 ∧ k = key))
+    (value_for(there, key, val, h, k) = Some(val) ∧ (h.to_nat() - 1 = there.to_nat() - 1 ∧ k = key))
+        ∨ (value_for(there, key, val, h, k) = None ∧ ¬(h.to_nat() - 1 = there.to_nat() - 1 ∧ k = key))
 {
     if both: there == h && key == k { Inl(⟨Refl(), by rw(both.left), both.right⟩) } else { Inr(⟨Refl(), λ same => both(⟨same_home(some, home, same.left), same.right⟩)⟩) }
 }
@@ -183,9 +183,9 @@ theorem not_home(key, val, h, k: u64, home: ¬(h = 0)): value_for(0, key, val, h
 
 // # Numbers for the search
 
-theorem one_back(h: u64, some: ¬(h = 0)): (h - 1).toNat() = h.toNat() - 1 { by omega }
+theorem one_back(h: u64, some: ¬(h = 0)): (h - 1).to_nat() = h.to_nat() - 1 { by omega }
 
-theorem one_on({ i, n: u64 }, low: i < n): (i + 1).toNat() = i.toNat() + 1 { by omega }
+theorem one_on({ i, n: u64 }, low: i < n): (i + 1).to_nat() = i.to_nat() + 1 { by omega }
 
 theorem still_going(
     { i, next, to_go, rest, all: ℕ },
@@ -198,25 +198,25 @@ theorem still_going(
 
 theorem at_the_end({ i, to_go, all: ℕ }, none: to_go = 0, same: i + to_go = all): i = all { by omega }
 
-theorem remainder_next(x, y: u64, some: 0 < y.toNat()): (x % y + 1).toNat() = x.toNat() % y.toNat() + 1 {
-    have same: x.toNat() % y.toNat() = (x % y).toNat() := BitVec::div_values(x, y, some).right;
-    have less: (x % y).toNat() < y.toNat() := BitVec::urem_lt(x, y, some);
+theorem remainder_next(x, y: u64, some: 0 < y.to_nat()): (x % y + 1).to_nat() = x.to_nat() % y.to_nat() + 1 {
+    have same: x.to_nat() % y.to_nat() = (x % y).to_nat() := BitVec::div_values(x, y, some).right;
+    have less: (x % y).to_nat() < y.to_nat() := BitVec::urem_lt(x, y, some);
     by omega
 }
 
-theorem home_of_is(homes, k: u64, some: 0 < homes.toNat()):
-    home_of(homes, k).toNat() = k.mix().toNat() % homes.toNat() + 1
+theorem home_of_is(homes, k: u64, some: 0 < homes.to_nat()):
+    home_of(homes, k).to_nat() = k.mix().to_nat() % homes.to_nat() + 1
 {
     remainder_next(k.mix(), homes, some)
 }
 
-theorem not_zero({ h: u64 }, { x: ℕ }, is: h.toNat() = x + 1): ¬(h = 0) { λ no => by omega }
+theorem not_zero({ h: u64 }, { x: ℕ }, is: h.to_nat() = x + 1): ¬(h = 0) { λ no => by omega }
 
-theorem home_of_some(homes, k: u64, some: 0 < homes.toNat()): ¬(home_of(homes, k) = 0) {
+theorem home_of_some(homes, k: u64, some: 0 < homes.to_nat()): ¬(home_of(homes, k) = 0) {
     not_zero(home_of_is(homes, k, some))
 }
 
-theorem not_below({ i, n: u64 }, past: ¬(i < n)): n.toNat() <= i.toNat() { by omega }
+theorem not_below({ i, n: u64 }, past: ¬(i < n)): n.to_nat() <= i.to_nat() { by omega }
 
 theorem not_inside({ i, n: ℕ }, past: n <= i): ¬(i < n) { by omega }
 
@@ -226,9 +226,9 @@ theorem below_or_not(i, n: u64): i < n ∨ ¬(i < n) { if h: i < n { Inl(h) } el
 
 namespace Rows({ n: u64 }) {
     theorem write_there(r: Rows(n), i, w, h, k, v: u64, low: i < n):
-        Rows::write(r, i, Some(w), h, k, v).slots() = r.slots().replace(i.toNat(), entry(h, k, v))
+        Rows::write(r, i, Some(w), h, k, v).slots() = r.slots().replace(i.to_nat(), entry(h, k, v))
     {
-        Condition::if_rule(λ (after: Rows(n)) => after.slots() = r.slots().replace(i.toNat(), entry(h, k, v)), λ low => r.slots_put(i, h, k, v, low), λ no => false_elim(no(low)))
+        Condition::if_rule(λ (after: Rows(n)) => after.slots() = r.slots().replace(i.to_nat(), entry(h, k, v)), λ low => r.slots_put(i, h, k, v, low), λ no => false_elim(no(low)))
     }
 
     theorem write_past(r: Rows(n), i, w, h, k, v: u64, past: ¬(i < n)): Rows::write(r, i, Some(w), h, k, v) = r {
@@ -236,9 +236,9 @@ namespace Rows({ n: u64 }) {
     }
 
     theorem remove_there(r: Rows(n), i, w: u64, low: i < n):
-        Rows::remove_at(r, i, Some(w)).slots() = r.slots().change_from(i.toNat(), λ t => t.close_here(at_home, i.toNat()))
+        Rows::remove_at(r, i, Some(w)).slots() = r.slots().change_from(i.to_nat(), λ t => t.close_here(at_home, i.to_nat()))
     {
-        Condition::if_rule(λ (after: Rows(n)) => after.slots() = r.slots().change_from(i.toNat(), λ t => t.close_here(at_home, i.toNat())), λ low => r.close_up_is(i, low), λ no => false_elim(no(low)))
+        Condition::if_rule(λ (after: Rows(n)) => after.slots() = r.slots().change_from(i.to_nat(), λ t => t.close_here(at_home, i.to_nat())), λ low => r.close_up_is(i, low), λ no => false_elim(no(low)))
     }
 
     theorem remove_past(r: Rows(n), i, w: u64, past: ¬(i < n)): Rows::remove_at(r, i, Some(w)) = r {
@@ -263,6 +263,6 @@ namespace Rows({ n: u64 }) {
 theorem entry_none({ h: u64 }, k, v: u64, none: h = 0): entry(h, k, v) = None { Condition::taken(none) }
 
 // Counting down with a loop that counts up.
-theorem left_before({ i, m: u64 }, low: i < m): m.toNat() - i.toNat() = Succ((m - 1 - i).toNat()) { by omega }
+theorem left_before({ i, m: u64 }, low: i < m): m.to_nat() - i.to_nat() = Succ((m - 1 - i).to_nat()) { by omega }
 
-theorem left_after({ i, m: u64 }, low: i < m): m.toNat() - Succ(i.toNat()) = (m - 1 - i).toNat() { by omega }
+theorem left_after({ i, m: u64 }, low: i < m): m.to_nat() - Succ(i.to_nat()) = (m - 1 - i).to_nat() { by omega }

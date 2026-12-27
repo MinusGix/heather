@@ -91,7 +91,7 @@ theorem part_le(a, b, x: ℕ, e: a + b = x): a <= x { by omega }
 
 // Not in `BitVec`, where `pow` and `mul` are the ones on words.
 namespace Word {
-    theorem below(n: ℕ, x: BitVec(n)): x.toNat() < pow(2, n) { BitVec::toNat_lt_pow(x) }
+    theorem below(n: ℕ, x: BitVec(n)): x.to_nat() < pow(2, n) { BitVec::to_nat_lt_pow(x) }
 
     // What a literal holds, without computing with powers of two: the value
     // of a word as a sum doubles the work for every bit.
@@ -99,87 +99,88 @@ namespace Word {
         j, n, x: ℕ,
         small: leb(Succ(x), pow(2, j)),
         fits: leb(j, n),
-    ): x = BitVec::ofNat(x, n := n).toNat() {
-        nflip(BitVec::toNat_ofNat(n, x, le_trans(Succ(x), pow(2, j), pow(2, n), le_of_leb(Succ(x), pow(2, j), small), Nat::large_power(j, n, fits))))
+    ): x = BitVec::of_nat(x, n := n).to_nat() {
+        nflip(BitVec::to_nat_of_nat(n, x, le_trans(Succ(x), pow(2, j), pow(2, n), le_of_leb(Succ(x), pow(2, j), small), Nat::large_power(j, n, fits))))
     }
 
-    theorem literal_known(n, k: ℕ): k < pow(2, n) ∧ BitVec::ofNat(k, n := n).toNat() = k ∨ pow(2, n) <= k {
-        fits_or_not(k, pow(2, n), BitVec::ofNat(k, n := n).toNat(), BitVec::toNat_ofNat_mod(n, k))
+    theorem literal_known(n, k: ℕ): k < pow(2, n) ∧ BitVec::of_nat(k, n := n).to_nat() = k ∨ pow(2, n) <= k {
+        fits_or_not(k, pow(2, n), BitVec::of_nat(k, n := n).to_nat(), BitVec::to_nat_of_nat_mod(n, k))
     }
 
     theorem add_known(n: ℕ, x, y: BitVec(n)):
-        x.toNat() + y.toNat() < pow(2, n) ∧ (x + y).toNat() = x.toNat() + y.toNat()
-            ∨ pow(2, n) <= x.toNat() + y.toNat() ∧ (x + y).toNat() + pow(2, n) = x.toNat() + y.toNat()
+        x.to_nat() + y.to_nat() < pow(2, n) ∧ (x + y).to_nat() = x.to_nat() + y.to_nat()
+            ∨ pow(2, n) <= x.to_nat() + y.to_nat() ∧ (x + y).to_nat() + pow(2, n) = x.to_nat() + y.to_nat()
     {
-        sum_known((x + y).toNat(), pow(2, n), x.toNat(), y.toNat(), overflow_weight(n, x.carry_out(y, false)), x.carry_out(y, false), BitVec::toNat_lt_pow(x + y), BitVec::toNat_add_bits(x, y, false), Refl())
+        sum_known((x + y).to_nat(), pow(2, n), x.to_nat(), y.to_nat(), overflow_weight(n, x.carry_out(y, false)), x.carry_out(y, false), BitVec::to_nat_lt_pow(x + y), BitVec::to_nat_add_bits(x, y, false), Refl())
     }
 
     theorem sub_known(n: ℕ, x, y: BitVec(n)):
-        y.toNat() <= x.toNat() ∧ (x - y).toNat() + y.toNat() = x.toNat()
-            ∨ x.toNat() < y.toNat() ∧ (x - y).toNat() + y.toNat() = x.toNat() + pow(2, n)
+        y.to_nat() <= x.to_nat() ∧ (x - y).to_nat() + y.to_nat() = x.to_nat()
+            ∨ x.to_nat() < y.to_nat() ∧ (x - y).to_nat() + y.to_nat() = x.to_nat() + pow(2, n)
     {
-        difference_known((x - y).toNat(), pow(2, n), x.toNat(), y.toNat(), overflow_weight(n, x.borrow_out(y, false)), x.borrow_out(y, false), BitVec::toNat_lt_pow(x - y), BitVec::toNat_sub_bits(x, y, false), Refl())
+        difference_known((x - y).to_nat(), pow(2, n), x.to_nat(), y.to_nat(), overflow_weight(n, x.borrow_out(y, false)), x.borrow_out(y, false), BitVec::to_nat_lt_pow(x - y), BitVec::to_nat_sub_bits(x, y, false), Refl())
     }
 
     theorem mul_known(n: ℕ, x, y: BitVec(n)):
-        x.toNat() * y.toNat() < pow(2, n) ∧ (x * y).toNat() = x.toNat() * y.toNat() ∨ pow(2, n) <= x.toNat() * y.toNat()
+        x.to_nat() * y.to_nat() < pow(2, n) ∧ (x * y).to_nat() = x.to_nat() * y.to_nat()
+            ∨ pow(2, n) <= x.to_nat() * y.to_nat()
     {
-        fits_or_not(x.toNat() * y.toNat(), pow(2, n), (x * y).toNat(), BitVec::toNat_mul_mod(x, y))
+        fits_or_not(x.to_nat() * y.to_nat(), pow(2, n), (x * y).to_nat(), BitVec::to_nat_mul_mod(x, y))
     }
 
     theorem udiv_known(n: ℕ, x, y: BitVec(n)):
-        y.toNat() <= 0
-            ∨ (x / y).toNat() <= x.toNat() ∧ (x / y).toNat() * y.toNat() <= x.toNat() ∧ x.toNat() < (x / y).toNat() * y.toNat() + y.toNat()
+        y.to_nat() <= 0
+            ∨ (x / y).to_nat() <= x.to_nat() ∧ (x / y).to_nat() * y.to_nat() <= x.to_nat() ∧ x.to_nat() < (x / y).to_nat() * y.to_nat() + y.to_nat()
     {
-        quotient_known(x.toNat(), y.toNat(), (x / y).toNat(), (x % y).toNat(), BitVec::udivrem_spec(x, y).left, BitVec::udivrem_spec(x, y).right)
+        quotient_known(x.to_nat(), y.to_nat(), (x / y).to_nat(), (x % y).to_nat(), BitVec::udivrem_spec(x, y).left, BitVec::udivrem_spec(x, y).right)
     }
 
     theorem urem_known(n: ℕ, x, y: BitVec(n)):
-        (x % y).toNat() <= x.toNat() ∧ (y.toNat() <= 0 ∨ (x % y).toNat() < y.toNat())
+        (x % y).to_nat() <= x.to_nat() ∧ (y.to_nat() <= 0 ∨ (x % y).to_nat() < y.to_nat())
     {
-        ⟨BitVec::toNat_urem_le(x, y), BitVec::toNat_urem_lt_or(x, y)⟩
+        ⟨BitVec::to_nat_urem_le(x, y), BitVec::to_nat_urem_lt_or(x, y)⟩
     }
 
     theorem shift_left_known(n: ℕ, x: BitVec(n), k: ℕ):
-        pow(2, k) * x.toNat() < pow(2, n) ∧ (x << k).toNat() = pow(2, k) * x.toNat()
-            ∨ pow(2, n) <= pow(2, k) * x.toNat()
+        pow(2, k) * x.to_nat() < pow(2, n) ∧ (x << k).to_nat() = pow(2, k) * x.to_nat()
+            ∨ pow(2, n) <= pow(2, k) * x.to_nat()
     {
-        fits_or_not(pow(2, k) * x.toNat(), pow(2, n), (x << k).toNat(), BitVec::toNat_shift_left_mod(n, x, k))
+        fits_or_not(pow(2, k) * x.to_nat(), pow(2, n), (x << k).to_nat(), BitVec::to_nat_shift_left_mod(n, x, k))
     }
 
     theorem shift_right_known(n: ℕ, x: BitVec(n), k: ℕ):
-        (x >> k).toNat() <= x.toNat()
-            ∧ pow(2, k) * (x >> k).toNat() <= x.toNat()
-            ∧ x.toNat() < pow(2, k) * (x >> k).toNat() + pow(2, k)
+        (x >> k).to_nat() <= x.to_nat()
+            ∧ pow(2, k) * (x >> k).to_nat() <= x.to_nat()
+            ∧ x.to_nat() < pow(2, k) * (x >> k).to_nat() + pow(2, k)
     {
-        shifted_known(x.toNat(), (x >> k).toNat(), pow(2, k), BitVec::toNat_shift_right_le(n, x, k), BitVec::toNat_shift_right_lt(n, x, k), pow_two_pos(k))
+        shifted_known(x.to_nat(), (x >> k).to_nat(), pow(2, k), BitVec::to_nat_shift_right_le(n, x, k), BitVec::to_nat_shift_right_lt(n, x, k), pow_two_pos(k))
     }
 
-    theorem band_known(n: ℕ, x, y: BitVec(n)): (x & y).toNat() <= x.toNat() ∧ (x & y).toNat() <= y.toNat() {
-        ⟨part_le((x & y).toNat(), (x & y.complement()).toNat(), x.toNat(), BitVec::toNat_band_add_complement(n, x, y)), J(λ (w: BitVec(n), e: y & x = w) => w.toNat() <= y.toNat(), part_le((y & x).toNat(), (y & x.complement()).toNat(), y.toNat(), BitVec::toNat_band_add_complement(n, y, x)), BitVec::band_comm(n, y, x))⟩
+    theorem band_known(n: ℕ, x, y: BitVec(n)): (x & y).to_nat() <= x.to_nat() ∧ (x & y).to_nat() <= y.to_nat() {
+        ⟨part_le((x & y).to_nat(), (x & y.complement()).to_nat(), x.to_nat(), BitVec::to_nat_band_add_complement(n, x, y)), J(λ (w: BitVec(n), e: y & x = w) => w.to_nat() <= y.to_nat(), part_le((y & x).to_nat(), (y & x.complement()).to_nat(), y.to_nat(), BitVec::to_nat_band_add_complement(n, y, x)), BitVec::band_comm(n, y, x))⟩
     }
 
     theorem bor_known(n: ℕ, x, y: BitVec(n)):
-        x.toNat() <= (x | y).toNat() ∧ y.toNat() <= (x | y).toNat() ∧ (x | y).toNat() <= x.toNat() + y.toNat()
+        x.to_nat() <= (x | y).to_nat() ∧ y.to_nat() <= (x | y).to_nat() ∧ (x | y).to_nat() <= x.to_nat() + y.to_nat()
     {
-        joined_known((x | y).toNat(), (x & y).toNat(), x.toNat(), y.toNat(), BitVec::toNat_bor_add_band(n, x, y), band_known(n, x, y).left, band_known(n, x, y).right)
+        joined_known((x | y).to_nat(), (x & y).to_nat(), x.to_nat(), y.to_nat(), BitVec::to_nat_bor_add_band(n, x, y), band_known(n, x, y).left, band_known(n, x, y).right)
     }
 
     theorem resize_known(n: ℕ, x: BitVec(n), m: ℕ):
-        x.toNat() < pow(2, m) ∧ x.resize(m).toNat() = x.toNat() ∨ pow(2, m) <= x.toNat()
+        x.to_nat() < pow(2, m) ∧ x.resize(m).to_nat() = x.to_nat() ∨ pow(2, m) <= x.to_nat()
     {
-        literal_known(m, x.toNat())
+        literal_known(m, x.to_nat())
     }
 
-    theorem equal_known(n: ℕ, x, y: BitVec(n), h: x = y): x.toNat() = y.toNat() {
-        map_eq(λ (v: BitVec(n)) => v.toNat(), x, y, h)
+    theorem equal_known(n: ℕ, x, y: BitVec(n), h: x = y): x.to_nat() = y.to_nat() {
+        map_eq(λ (v: BitVec(n)) => v.to_nat(), x, y, h)
     }
 
-    theorem differ_known(n: ℕ, x, y: BitVec(n), h: x = y → Empty): x.toNat() = y.toNat() → Empty {
-        λ (e: x.toNat() = y.toNat()) => h(BitVec::toNat_inj(x, y, e))
+    theorem differ_known(n: ℕ, x, y: BitVec(n), h: x = y → Empty): x.to_nat() = y.to_nat() → Empty {
+        λ (e: x.to_nat() = y.to_nat()) => h(BitVec::to_nat_inj(x, y, e))
     }
 
-    theorem equal_if(n: ℕ, x, y: BitVec(n), h: x.toNat() = y.toNat()): x = y { BitVec::toNat_inj(x, y, h) }
+    theorem equal_if(n: ℕ, x, y: BitVec(n), h: x.to_nat() = y.to_nat()): x = y { BitVec::to_nat_inj(x, y, h) }
 }
 
 register omega Word::below;

@@ -93,7 +93,7 @@ namespace VmxGuest {
             <- msr.write(Words::selectBits(g.vmcs.get(Vmcs::specCtrlMask), (<- msr.read()), v));
             g.setField(Vmcs::specCtrlShadow, v)
         } else {
-            Sem::when(bne(index.toNat(), IntelMsr::biosUpdateTrigger), VmxGuest::keepingTimer(msr.write(v)))
+            Sem::when(bne(index.to_nat(), IntelMsr::biosUpdateTrigger), VmxGuest::keepingTimer(msr.write(v)))
         }
     }
 

@@ -16,14 +16,14 @@ import native::object::linked;
 import self::format;
 
 namespace Elf {
-    fn Segment::start(s: Segment) → Linear { BitVec::ofNat(s.address) }
+    fn Segment::start(s: Segment) → Linear { BitVec::of_nat(s.address) }
 
     fn Segment::range(s: Segment) → Range { Range::mk(s.start(), s.content.len()) }
 
     // The segment is in memory `m`, and the program may do with it what the file says and no more.
     struct Mapped(own: Rights, m: Bytewise, s: Segment) {
         reads: own.Reads(s.range()),
-        bytes: ∀ i < s.content.len(), s.content.get(i) = Some(m(s.start().add(BitVec::ofNat(i)))),
+        bytes: ∀ i < s.content.len(), s.content.get(i) = Some(m(s.start().add(BitVec::of_nat(i)))),
         runs: s.may = May::run → Loaded(own, s.start(), s.content),
         writes: s.may = May::write → own.Writes(s.range()),
         fixed: (s.may = May::write → Empty) → (a: Linear) → s.range().Has(a) → own.writes(a) → Empty,
@@ -39,11 +39,11 @@ namespace Elf {
         program: Program,
         says: read_program(file) = Some(program),
         sound: Rights::Sound(own),
-        at_: x.rip = BitVec::ofNat(program.entry),
+        at_: x.rip = BitVec::of_nat(program.entry),
         mapped: (s: Segment) → Mem(s, program.segments) → Mapped(own, x.mem, s),
         // The stack.
         low: Linear,
-        top: x.gpr.rsp = low.add(BitVec::ofNat(8 * room)),
+        top: x.gpr.rsp = low.add(BitVec::of_nat(8 * room)),
         stack: own.Writes(Range::mk(low, 8 * room)),
         apart: (s: Segment) → Mem(s, program.segments) → Range::mk(low, 8 * room).Apart(s.range()),
     }

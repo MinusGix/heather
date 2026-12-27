@@ -124,10 +124,10 @@ inst fn Int::compare → Compare<Int> {
     })
 }
 
-inst fn BitVec::order({ n: ℕ }) → Order<BitVec(n)> { Order::along(BitVec::toNat, BitVec::toNat_inj, λ _ _ h => h) }
+inst fn BitVec::order({ n: ℕ }) → Order<BitVec(n)> { Order::along(BitVec::to_nat, BitVec::to_nat_inj, λ _ _ h => h) }
 
 inst fn BitVec::compare({ n: ℕ }) → Compare<BitVec(n)> {
-    Compare::testing(Compare::along(BitVec::toNat, BitVec::toNat_inj, λ _ _ h => h), λ x y => BitVec::eq_decide)
+    Compare::testing(Compare::along(BitVec::to_nat, BitVec::to_nat_inj, λ _ _ h => h), λ x y => BitVec::eq_decide)
 }
 
 // Pairs: by the first part, and by the second one where the first parts are equal.

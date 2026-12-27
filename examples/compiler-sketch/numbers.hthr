@@ -78,12 +78,12 @@ theorem While::runs_in_words<S, R, Q, T>(
 
 // # One operation at a time
 
-theorem sum_put(m, n: ℕ): BitVec::ofNat(m + n, n := 64) = BitVec::add(BitVec::ofNat(m), BitVec::ofNat(n)) {
-    BitVec::ofNat_add(64, m, n)
+theorem sum_put(m, n: ℕ): BitVec::of_nat(m + n, n := 64) = BitVec::add(BitVec::of_nat(m), BitVec::of_nat(n)) {
+    BitVec::of_nat_add(64, m, n)
 }
 
-theorem number_put(x: u64, n: ℕ, p: x.toNat() = n): BitVec::ofNat(n, n := 64) = x {
-    chain(map_eq(λ (n: ℕ) => BitVec::ofNat(n, n := 64), _, _, flip(p)), BitVec::ofNat_toNat(x))
+theorem number_put(x: u64, n: ℕ, p: x.to_nat() = n): BitVec::of_nat(n, n := 64) = x {
+    chain(map_eq(λ (n: ℕ) => BitVec::of_nat(n, n := 64), _, _, flip(p)), BitVec::of_nat_to_nat(x))
 }
 
 // The middle of any two words. The sum in between is never made, so nothing has to fit.
@@ -112,47 +112,47 @@ theorem digits(
 }
 
 theorem sum_of_bits(n: ℕ, x, y: BitVec(n)):
-    x.bxor(y).toNat() + (x.band(y).toNat() + x.band(y).toNat()) = x.toNat() + y.toNat()
+    x.bxor(y).to_nat() + (x.band(y).to_nat() + x.band(y).to_nat()) = x.to_nat() + y.to_nat()
 {
     match x generalizing (y) {
         BNil => flip(BitVec::read_nil(y)),
         BCons(k, b, t) with (ih) => {
             let u := y.tail_bits();
             let a := y.head_bit();
-            digits(t.bxor(u).toNat(), t.band(u).toNat(), t.toNat(), u.toNat(), of_bit(b.xor(a)), of_bit(b && a), of_bit(b), of_bit(a), y.toNat(), ih(u), bit_sums(b, a), BitVec::read_cons(k, y))
+            digits(t.bxor(u).to_nat(), t.band(u).to_nat(), t.to_nat(), u.to_nat(), of_bit(b.xor(a)), of_bit(b && a), of_bit(b), of_bit(a), y.to_nat(), ih(u), bit_sums(b, a), BitVec::read_cons(k, y))
         },
     }
 }
 
-theorem middle_is(x, y: u64, m, n: ℕ, p: x.toNat() = m, q: y.toNat() = n): middle(x, y).toNat() = (m + n) / 2 {
+theorem middle_is(x, y: u64, m, n: ℕ, p: x.to_nat() = m, q: y.to_nat() = n): middle(x, y).to_nat() = (m + n) / 2 {
     have sum := sum_of_bits(64, x, y);
-    have half: ((x ⊕ y) >> 1).toNat() = (x ⊕ y).toNat() / 2 := by omega;
-    have all: ((x & y) + ((x ⊕ y) >> 1)).toNat() = (x & y).toNat() + (x ⊕ y).toNat() / 2 := by omega;
+    have half: ((x ⊕ y) >> 1).to_nat() = (x ⊕ y).to_nat() / 2 := by omega;
+    have all: ((x & y) + ((x ⊕ y) >> 1)).to_nat() = (x & y).to_nat() + (x ⊕ y).to_nat() / 2 := by omega;
     chain(all, by omega)
 }
 
 // How `lo` and `hi` are kept: each in a word.
 fn two → InWords<(lo: ℕ, hi: ℕ), Sigma(λ (_: u64) => u64)> {
     InWords {
-        put: λ s => (BitVec::ofNat(s.lo), BitVec::ofNat(s.hi)),
-        means: λ r => (r.fst.toNat(), r.snd.toNat()),
+        put: λ s => (BitVec::of_nat(s.lo), BitVec::of_nat(s.hi)),
+        means: λ r => (r.fst.to_nat(), r.snd.to_nat()),
         Small: λ s => (s.lo < 2 ^ 64) × (s.hi < 2 ^ 64),
-        small: λ r => (BitVec::toNat_lt_pow(r.fst), BitVec::toNat_lt_pow(r.snd)),
+        small: λ r => (BitVec::to_nat_lt_pow(r.fst), BitVec::to_nat_lt_pow(r.snd)),
         back: λ s => match s {
             (x, y) =>
-                λ h => cong_args(λ (x, y: ℕ) => ((x, y): (lo: ℕ, hi: ℕ)), BitVec::toNat_ofNat(64, x, h.fst), BitVec::toNat_ofNat(64, y, h.snd)),
+                λ h => cong_args(λ (x, y: ℕ) => ((x, y): (lo: ℕ, hi: ℕ)), BitVec::to_nat_of_nat(64, x, h.fst), BitVec::to_nat_of_nat(64, y, h.snd)),
         }
     }
 }
 
 // A pair of numbers has no form in registers, so it is made in each arm, as words.
 theorem in_the_arms(b: Bool, lo, hi: u64): (if b { (middle(lo, hi) + 1, hi) } else { (lo, middle(lo, hi)) }
-: Sigma(λ (_: u64) => u64)) = two.put(if b { ((lo.toNat() + hi.toNat()) / 2 + 1, hi.toNat()) } else { (lo.toNat(), (lo.toNat() + hi.toNat()) / 2) })
+: Sigma(λ (_: u64) => u64)) = two.put(if b { ((lo.to_nat() + hi.to_nat()) / 2 + 1, hi.to_nat()) } else { (lo.to_nat(), (lo.to_nat() + hi.to_nat()) / 2) })
 {
     have mid :=
-        flip(number_put(middle(lo, hi), (lo.toNat() + hi.toNat()) / 2, middle_is(lo, hi, _, _, Refl(), Refl())));
-    have low := flip(BitVec::ofNat_toNat(lo));
-    have high := flip(BitVec::ofNat_toNat(hi));
+        flip(number_put(middle(lo, hi), (lo.to_nat() + hi.to_nat()) / 2, middle_is(lo, hi, _, _, Refl(), Refl())));
+    have low := flip(BitVec::of_nat_to_nat(lo));
+    have high := flip(BitVec::of_nat_to_nat(hi));
     match b {
         true =>
             cong_args(λ (x, y: u64) => ((x, y): Sigma(λ (_: u64) => u64)), chain(map_eq(λ (x: u64) => x + 1, _, _, mid), flip(sum_put(_, 1))), high),
@@ -224,12 +224,12 @@ fn round_in_words(
     xs: List<u32>,
     c: u32,
     r: Sigma(λ (_: u64) => u64),
-    h: r.fst.toNat() < r.snd.toNat() ∧ r.snd.toNat() <= xs.len(),
+    h: r.fst.to_nat() < r.snd.to_nat() ∧ r.snd.to_nat() <= xs.len(),
 ) → Sigma(λ (_: u64) => u64) {
-    have more: r.fst.toNat() < r.snd.toNat() := h.left;
-    have low: r.snd.toNat() <= xs.len() := h.right;
-    have inside: (r.fst.toNat() + r.snd.toNat()) / 2 < xs.len() := by omega;
-    if xs[(r.fst.toNat() + r.snd.toNat()) / 2] < c { (middle(r.fst, r.snd) + 1, r.snd) } else { (r.fst, middle(r.fst, r.snd)) }
+    have more: r.fst.to_nat() < r.snd.to_nat() := h.left;
+    have low: r.snd.to_nat() <= xs.len() := h.right;
+    have inside: (r.fst.to_nat() + r.snd.to_nat()) / 2 < xs.len() := by omega;
+    if xs[(r.fst.to_nat() + r.snd.to_nat()) / 2] < c { (middle(r.fst, r.snd) + 1, r.snd) } else { (r.fst, middle(r.fst, r.snd)) }
 }
 
 fn both(xs: List<u32>, s: (lo: ℕ, hi: ℕ)) → Decide<s.fst < s.snd ∧ s.snd <= xs.len()> {
@@ -244,7 +244,7 @@ fn lower_bound_in_words(xs: List<u32>, c: u32, fits: xs.len() < 2 ^ 64) → u64 
 
 // **Both find the same place,** in every list that is shorter than 2⁶⁴.
 theorem same_place(xs: List<u32>, c: u32, fits: xs.len() < 2 ^ 64):
-    lower_bound(xs, c) = lower_bound_in_words(xs, c, fits).toNat()
+    lower_bound(xs, c) = lower_bound_in_words(xs, c, fits).to_nat()
 {
     have start: two.Small((0, xs.len())) := ((by omega: 0 < 2 ^ 64), fits);
     cong(λ (s: (lo: ℕ, hi: ℕ)) => s.fst, _, _, While::runs_in_words(w = two, v = two, λ s => s.snd - s.fst, λ s => s.fst < s.snd ∧ s.snd <= xs.len(), both(xs), round(xs, c), round_less(xs, c), λ s => (s.fst, s.snd), round_fits(xs, c, fits), round_in_words(xs, c), λ r h => in_the_arms(_, r.fst, r.snd), λ s small _ => small, (0, xs.len()), start))
@@ -255,13 +255,13 @@ theorem same_place(xs: List<u32>, c: u32, fits: xs.len() < 2 ^ 64):
 // A place in `xs`, or its end. It is a `u64`, and the fact takes no memory.
 struct Place<A>(xs: List<A>) {
     at: u64,
-    inside: at.toNat() <= xs.len(),
+    inside: at.to_nat() <= xs.len(),
 }
 
 // **It always fits,** and whoever gets it knows that without a theorem about the function that made it.
-theorem Place::fits<A>({ xs: List<A> }, p: Place(xs)): p.at.toNat() < 2 ^ 64 { by omega }
+theorem Place::fits<A>({ xs: List<A> }, p: Place(xs)): p.at.to_nat() < 2 ^ 64 { by omega }
 
-fn Place::next<A>({ xs: List<A> }, p: Place(xs), more: p.at.toNat() < xs.len()) → Place(xs) {
+fn Place::next<A>({ xs: List<A> }, p: Place(xs), more: p.at.to_nat() < xs.len()) → Place(xs) {
     Place { at: p.at + 1, inside: by omega }
 }
 
@@ -276,4 +276,4 @@ fn Place::after_push<A>({ xs: List<A> }, p: Place(xs), x: A) → Place(xs ++ [x]
 
 // Runs of equal bytes, with one byte for the length. As a number the length is at most `xs.len()`, so it fits in a `u64` and all is well.
 // But the output has 8 bits for it, and says 44 for a run of 300. The program is *about* the limit: `if run = 255 { … }`.
-theorem run_of_300: (BitVec::ofNat(300): u8) = 44 { Refl() }
+theorem run_of_300: (BitVec::of_nat(300): u8) = 44 { Refl() }

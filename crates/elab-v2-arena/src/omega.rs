@@ -526,7 +526,7 @@ pub(super) fn unfolded(env: &k::Draft, t: &k::Expr) -> k::Result<Option<k::Expr>
     }
 }
 
-/// What a field of a known instance is, such as `toNat` of `Natural<u64>`. The
+/// What a field of a known instance is, such as `to_nat` of `Natural<u64>`. The
 /// instance is only opened by its names, so that this takes a few steps.
 pub(super) fn known_field(env: &k::Draft, t: &k::Expr) -> k::Result<Option<k::Expr>> {
     let (head, args) = t.spine();

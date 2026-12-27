@@ -376,7 +376,7 @@ namespace Complete {
     }
 
     theorem key_parts(h: Head, m: Lt(h.map, 8)):
-        (Form::mapOf(h.opcodeKey()) = h.map) × (Prefixes::byte(h.opcodeKey()) = h.opcode) × ((h.opcodeKey() % 256) = h.opcode.toNat())
+        (Form::mapOf(h.opcodeKey()) = h.map) × (Prefixes::byte(h.opcodeKey()) = h.opcode) × ((h.opcodeKey() % 256) = h.opcode.to_nat())
     {
         let lt := Native::toNat_lt(h.opcode);
         (by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Head::opcodeKey, Form::mapOf, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Bits::ofNat, Bits::toNat, List::lookup), (Native::word_ext(_, _, by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Head::opcodeKey, Form::mapOf, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Bits::ofNat, Bits::toNat, List::lookup)), by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Head::opcodeKey, Form::mapOf, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Bits::ofNat, Bits::toNat, List::lookup)))
@@ -390,9 +390,9 @@ namespace Complete {
 
     // By hand.
     theorem recorded_fields_number({ n: ℕ }, x: Bits(n), lo, len: ℕ):
-        x.field(lo, len) = (BitVec::toNat(x) / pow(2, lo)) % pow(2, len)
+        x.field(lo, len) = (BitVec::to_nat(x) / pow(2, lo)) % pow(2, len)
     {
-        Path::then(Native::toNat_ofNat(len, (x >> lo).toNat()), Path::along(λ z => z % pow(2, len), Native::shift_number(x, lo)))
+        Path::then(Native::toNat_ofNat(len, (x >> lo).to_nat()), Path::along(λ z => z % pow(2, len), Native::shift_number(x, lo)))
     }
 
     theorem recorded_fields_high(a, m: ℕ): ((a * 256 + m) / 64) % 4 = (m / 64) % 4 { by ground() }
@@ -400,20 +400,20 @@ namespace Complete {
     theorem recorded_fields_low(a, m: ℕ): ((a * 256 + m) / 1) % 8 = (m / 1) % 8 { by ground() }
 
     theorem recorded_fields_whole(a: Bits(3), m: Byte):
-        a.append(m).toNat() = BitVec::toNat(a) * 256 + BitVec::toNat(m)
+        a.append(m).to_nat() = BitVec::to_nat(a) * 256 + BitVec::to_nat(m)
     {
         let ha := Native::toNat_lt(a);
         let hm := Native::toNat_lt(m);
-        Path::then(Native::toNat_ofNat(11, BitVec::toNat(a) * 256 + BitVec::toNat(m)), Native::mod_eq_of_lt(by ground(ha, hm)))
+        Path::then(Native::toNat_ofNat(11, BitVec::to_nat(a) * 256 + BitVec::to_nat(m)), Native::mod_eq_of_lt(by ground(ha, hm)))
     }
 
     theorem recorded_fields(a: Bits(3), m: Byte):
         (Bits::field(a.append(m), 6, 2) = m.field(6, 2)) × (Bits::field(a.append(m), 0, 3) = m.field(0, 3))
     {
         let h := recorded_fields_whole(a, m);
-        let step := λ (lo, len: ℕ, e: ((BitVec::toNat(a) * 256 + BitVec::toNat(m)) / pow(2, lo)) % pow(2, len) = (BitVec::toNat(m) / pow(2, lo)) % pow(2, len)) =>
+        let step := λ (lo, len: ℕ, e: ((BitVec::to_nat(a) * 256 + BitVec::to_nat(m)) / pow(2, lo)) % pow(2, len) = (BitVec::to_nat(m) / pow(2, lo)) % pow(2, len)) =>
             Path::then(recorded_fields_number(a.append(m), lo, len), Path::then(Path::along(λ z => (z / pow(2, lo)) % pow(2, len), h), Path::then(e, Path::back(recorded_fields_number(m, lo, len)))));
-        (step(6, 2, recorded_fields_high(BitVec::toNat(a), BitVec::toNat(m))), step(0, 3, recorded_fields_low(BitVec::toNat(a), BitVec::toNat(m))))
+        (step(6, 2, recorded_fields_high(BitVec::to_nat(a), BitVec::to_nat(m))), step(0, 3, recorded_fields_low(BitVec::to_nat(a), BitVec::to_nat(m))))
     }
 
     theorem byte_fields(m: Byte): Prefixes::byte((64 * m.field(6, 2)) + (8 * m.field(3, 3)) + m.field(0, 3)) = m {
@@ -428,7 +428,7 @@ namespace Complete {
         seg: Sum::<a.seg = None, a.seg = b.seg> × (a.prefix3E → b.prefix3E),
         bits: Le(a.r, b.r) × Le(a.x, b.x) × Le(a.b, b.b) × Le(a.x4, b.x4) × Le(a.v4, b.v4),
         vvvv: (b.encoding = Encoding::legacy → a.vvvv = 0) × (d.is64Bit() = false → Lt(a.vvvv, 8)),
-        ll: b.evexB = false → Le(a.ll.toNat(), b.ll.toNat()),
+        ll: b.evexB = false → Le(a.ll.to_nat(), b.ll.to_nat()),
         mask: ¬(b.encoding = Encoding::evex) → (a.aaa = bv(0, 3)) × (a.z = false),
     }
 
@@ -449,7 +449,7 @@ namespace Complete {
         by ground(Prefixes::noEvexFields)
     }
 
-    theorem escape_below_ll(a, b: Bits(2), h: a.toNat() <= b.toNat(), z: b = bv(0, 2)): a = bv(0, 2) {
+    theorem escape_below_ll(a, b: Bits(2), h: a.to_nat() <= b.to_nat(), z: b = bv(0, 2)): a = bv(0, 2) {
         Native::word_ext(a, bv(0, 2), by ground(z, h, Bits::toNat))
     }
 
@@ -761,7 +761,7 @@ namespace Fits {
         )
     }
 
-    theorem ll(f: Form, d: Dialect, e: f.operands.rounding = None): Form::head(d, f).ll.toNat() = f.length().code() {
+    theorem ll(f: Form, d: Dialect, e: f.operands.rounding = None): Form::head(d, f).ll.to_nat() = f.length().code() {
         by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Form::head, Form::lengthBits, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Bits::ofNat, Bits::toNat, Length::code, Option::any, List::any, List::contains, Option::isSome)
     }
 
@@ -1338,9 +1338,9 @@ namespace Fits {
     theorem ll_le(
         h: Head, m: Byte, a: Bits(2), c: ℕ,
         e: h.evexB = false,
-        is: a.toNat() = c,
+        is: a.to_nat() = c,
         le: Le(c, Select::lengthOf(h, m)),
-    ): Le(a.toNat(), h.ll.toNat()) {
+    ): Le(a.to_nat(), h.ll.to_nat()) {
         by ground(e, is, le, Select::lengthOf)
     }
 
@@ -1357,7 +1357,7 @@ namespace Fits {
     theorem below_ll(
         { w: Seen }, { E: Slots }, { f: Form }, { n: ℕ },
         k: Complete::Fits(w, E, f, n),
-    ): w.h.evexB = false → Le(Form::head(w.d, f).ll.toNat(), w.h.ll.toNat()) {
+    ): w.h.evexB = false → Le(Form::head(w.d, f).ll.to_nat(), w.h.ll.to_nat()) {
         λ e => Basics::by_option(f.operands.rounding,
             λ a => ll_le(w.h, w.m, _, _, e, ll(f, w.d, a), length_le(k)),
             λ r a => no_flag(Path::then(Path::back(e), rounded(k, Path::along(λ x => x.isSome(), a)).fst)))
@@ -1398,7 +1398,7 @@ namespace Fits {
         k: Complete::Fits(w, E, f, n),
         { b: ℕ }, m: Member<_>(When::modrm(b), f.variant.conditions),
     ):
-        (w.m.toNat() = b) × Lacks(E, Slots::Slot::rm) × Sigma(λ (r: RegField) => (f.rm() = RmField::reg(r)) × ((0xC0 + (8 * (f.reg().number() % 8)) + (r.number() % 8)) = b))
+        (w.m.to_nat() = b) × Lacks(E, Slots::Slot::rm) × Sigma(λ (r: RegField) => (f.rm() = RmField::reg(r)) × ((0xC0 + (8 * (f.reg().number() % 8)) + (r.number() % 8)) = b))
     {
         let s := k.settles(_, m);
         Basics::by_option(Complete::rmOf(f.variant), λ e => Feed::none_ne(by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Complete::not_found(Form::rmBits, m, e), Complete::settled, Select::test, Complete::rmOf, Form::rmBits, Form::rm, RegField::number, RmField::register, Option::or, List::findSome_opt, Bits::toNat, List::contains, Length::code, List::any, List::all)), λ x e => {
@@ -1759,7 +1759,7 @@ namespace Fits {
     theorem scale_eq_plain(
         h: Head, m: Byte,
         e: true = (! beq(m.field(6, 2), 3)),
-    ): Select::lengthOf(h, m) = h.ll.toNat() {
+    ): Select::lengthOf(h, m) = h.ll.to_nat() {
         by ground(e, Select::lengthOf)
     }
 
@@ -1786,8 +1786,8 @@ namespace Fits {
         let m: Has(E, Slots::Slot::memory) := marks(k).snd.fst(any);
         let r: f.operands.rounding = None :=
             scale_eq_none(f.operands.rounding, λ s => scale_eq_apart(f.rm(), e, rounded(k, s).snd.snd));
-        let size: Form::head(w.d, f).ll.toNat() = f.length().code() := ll(f, w.d, r);
-        let read: Sum::<Complete::isBytes(w.v.tuple), f.length().code() = w.h.ll.toNat()> := match k.scale(m).fst {
+        let size: Form::head(w.d, f).ll.to_nat() = f.length().code() := ll(f, w.d, r);
+        let read: Sum::<Complete::isBytes(w.v.tuple), f.length().code() = w.h.ll.to_nat()> := match k.scale(m).fst {
             inl(a) => Sum::inl(a),
             inr(a) => {
                 let plain := scale_eq_plain(w.h, w.m, Path::then(Path::back(e), kind(k, formed(k).fst(m), a.fst).snd));
@@ -1805,7 +1805,7 @@ namespace Fits {
                 })
             },
         };
-        let whole: DecodeM::operandBytes(16 * pow(2, Form::head(w.d, f).ll.toNat()), w.v.tuple) = DecodeM::operandBytes(16 * pow(2, w.h.ll.toNat()), w.v.tuple) := match read {
+        let whole: DecodeM::operandBytes(16 * pow(2, Form::head(w.d, f).ll.to_nat()), w.v.tuple) = DecodeM::operandBytes(16 * pow(2, w.h.ll.to_nat()), w.v.tuple) := match read {
             inl(a) => scale_eq_bytes(w.v.tuple, a, _, _),
             inr(a) => Path::along(λ l => DecodeM::operandBytes(16 * pow(2, l), w.v.tuple), Path::then(size, a)),
         };
@@ -1919,10 +1919,10 @@ namespace Fits {
     // By hand.
     theorem recorded_exact_fixed_byte(
         m: Byte, b, r, s: ℕ,
-        h: BitVec::toNat(m) = b,
+        h: BitVec::to_nat(m) = b,
         e: 0xC0 + (8 * (r % 8)) + (s % 8) = b,
     ): Prefixes::byte((64 * 3) + (8 * (r % 8)) + (s % 8)) = m {
-        let number: BitVec::toNat(Prefixes::byte(b)) = b % 256 := Native::toNat_ofNat(8, b);
+        let number: BitVec::to_nat(Prefixes::byte(b)) = b % 256 := Native::toNat_ofNat(8, b);
         let small: b < 256 := Path::carry(λ z => z < 256, h, Native::toNat_lt(m));
         let whole: Prefixes::byte(b) = m :=
             Native::word_ext(_, _, Path::then(number, Path::then(Native::mod_eq_of_lt(small), Path::back(h))));
@@ -2373,7 +2373,7 @@ namespace Complete {
 
     theorem scaled_mem(t: TupleType, h: Head, sc: scaled(t)): Member<_>(DecodeM::dispScale(h, t), Address::scales) {
         let whole :=
-            all_mem(λ n => Address::scales.contains(DecodeM::operandBytes(16 * pow(2, n), t)), mem_range(4, 0, h.ll.toNat(), by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Native::toNat_lt(h.ll), scaled, List::all, List::range, List::contains, Option::all, List::any, List::range', DecodeM::dispScale, Bits::toNat)), Basics::and_left(_, _, sc));
+            all_mem(λ n => Address::scales.contains(DecodeM::operandBytes(16 * pow(2, n), t)), mem_range(4, 0, h.ll.to_nat(), by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Native::toNat_lt(h.ll), scaled, List::all, List::range, List::contains, Option::all, List::any, List::range', DecodeM::dispScale, Bits::toNat)), Basics::and_left(_, _, sc));
         mem_of_contains(_, _, by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, scaled, List::all, List::range, List::contains, Option::all, List::any, List::range', DecodeM::dispScale, Bits::toNat))
     }
 
@@ -2642,7 +2642,7 @@ namespace Complete {
     }
 
     fn byLine_group7_found(s: DecodeState) → List<Variant × DecodeM(Instr)> {
-        Decoder::candidates(s.head, Decoder::linesByByte.getD(s.head.opcode.toNat(), []))
+        Decoder::candidates(s.head, Decoder::linesByByte.getD(s.head.opcode.to_nat(), []))
     }
 
     // No use of the ModRM byte.
@@ -2717,7 +2717,7 @@ namespace Complete {
     fn amdChoice_cases_byte(m: Byte) → Choice {
         let own: List<List<ℕ> × Choice> :=
             [([0xCA, 0xCB, 0xD8, 0xD9, 0xDA, 0xDB, 0xDD, 0xDF], Choice::kernelPrefixIgnored), ([0xC8, 0xC9, 0xFA, 0xFB], Choice::waitPrefixIgnored), ([0xD0, 0xD1], Choice::xcrPrefixIgnored), ([0xEE, 0xEF], Choice::pkruPrefixIgnored), ([0xFC], Choice::clzeroPrefixIgnored), ([0xFD], Choice::rdpruPrefixIgnored)];
-        Option::map(List::find_opt(λ x => x.fst.contains(m.toNat()), own), λ x => x.snd).getD(Choice::systemPrefixIgnored)
+        Option::map(List::find_opt(λ x => x.fst.contains(m.to_nat()), own), λ x => x.snd).getD(Choice::systemPrefixIgnored)
     }
 
     theorem amdChoice_cases_pass<A, B>(

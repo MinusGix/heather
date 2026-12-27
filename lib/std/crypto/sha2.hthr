@@ -81,7 +81,7 @@ namespace Sha2 {
 
     fn length_bytes(p: Sha2) → ℕ { mul(2, p.word_bytes()) }
 
-    fn word(p: Sha2, values: List<ℕ>, i: ℕ) → BitVec(p.width()) { BitVec::ofNat(or_pad(values.get(i), 0)) }
+    fn word(p: Sha2, values: List<ℕ>, i: ℕ) → BitVec(p.width()) { BitVec::of_nat(or_pad(values.get(i), 0)) }
 
     fn start(p: Sha2) → Sha2State(p.width()) {
         Sha2State::mk(p.word(p.initial, 0), p.word(p.initial, 1), p.word(p.initial, 2), p.word(p.initial, 3), p.word(p.initial, 4), p.word(p.initial, 5), p.word(p.initial, 6), p.word(p.initial, 7))
@@ -145,11 +145,11 @@ namespace Sha2 {
     fn be_bytes(value, count: ℕ) → List<BitVec(8)> {
         match count generalizing (value) {
             0 => [],
-            k + 1 with (ih) => ih(div(value, 256)) ++ [BitVec::ofNat(mod(value, 256), n := 8)],
+            k + 1 with (ih) => ih(div(value, 256)) ++ [BitVec::of_nat(mod(value, 256), n := 8)],
         }
     }
 
-    fn be_value(bytes: List<BitVec(8)>) → ℕ { bytes.foldl(λ (acc: ℕ, b: BitVec(8)) => mul(acc, 256) + b.toNat(), 0) }
+    fn be_value(bytes: List<BitVec(8)>) → ℕ { bytes.foldl(λ (acc: ℕ, b: BitVec(8)) => mul(acc, 256) + b.to_nat(), 0) }
 
     fn pieces<A>(size, count: ℕ, xs: List<A>) → List<List<A>> {
         match count generalizing (xs) {
@@ -161,11 +161,11 @@ namespace Sha2 {
     fn zeros(p: Sha2, length: ℕ) → ℕ { padding(length + 1 + p.length_bytes(), p.block_bytes()) }
 
     fn pad(p: Sha2, message: List<BitVec(8)>) → List<BitVec(8)> {
-        message ++ [BitVec::ofNat(128, n := 8), ..List::replicate(p.zeros(message.len()), BitVec::zero(n := 8)) ++ be_bytes(mul(8, message.len()), p.length_bytes())]
+        message ++ [BitVec::of_nat(128, n := 8), ..List::replicate(p.zeros(message.len()), BitVec::zero(n := 8)) ++ be_bytes(mul(8, message.len()), p.length_bytes())]
     }
 
     fn words(p: Sha2, bytes: List<BitVec(8)>) → List<BitVec(p.width())> {
-        pieces(p.word_bytes(), div(bytes.len(), p.word_bytes()), bytes).map(λ (piece: List<BitVec(8)>) => BitVec::ofNat(be_value(piece), n := p.width()))
+        pieces(p.word_bytes(), div(bytes.len(), p.word_bytes()), bytes).map(λ (piece: List<BitVec(8)>) => BitVec::of_nat(be_value(piece), n := p.width()))
     }
 
     fn blocks(p: Sha2, message: List<BitVec(8)>) → List<List<BitVec(p.width())>> {

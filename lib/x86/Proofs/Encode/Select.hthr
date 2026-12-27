@@ -42,7 +42,7 @@ import x86::Syntax::Instr;
 import x86::Syntax::Operand;
 
 namespace Select {
-    fn lengthOf(h: Head, m: Byte) → ℕ { if h.evexB && beq(m.field(6, 2), 3) { 2 } else { h.ll.toNat() } }
+    fn lengthOf(h: Head, m: Byte) → ℕ { if h.evexB && beq(m.field(6, 2), 3) { 2 } else { h.ll.to_nat() } }
 
     // `When.holds`, once ModRM is known.
     fn test(d: Dialect, h: Head, m: Byte, u: When) → Bool {
@@ -56,7 +56,7 @@ namespace Select {
             noRex2 => ! h.rex2,
             apx => d.apx(),
             digit(n) => beq(m.field(3, 3), n),
-            modrm(n) => beq(m.toNat(), n),
+            modrm(n) => beq(m.to_nat(), n),
             register => beq(m.field(6, 2), 3),
             memory => ! beq(m.field(6, 2), 3),
             only64 => d.is64Bit(),
@@ -484,9 +484,9 @@ namespace Select {
     }
 
     theorem candidates_eq(h: Head):
-        Decoder::candidates(h, Decoder::linesByByte.getD(h.opcode.toNat(), [])) = linesAt(h.opcodeKey(), h.encoding)
+        Decoder::candidates(h, Decoder::linesByByte.getD(h.opcode.to_nat(), [])) = linesAt(h.opcodeKey(), h.encoding)
     {
-        let c := h.opcode.toNat();
+        let c := h.opcode.to_nat();
         {
             let key := h.opcodeKey();
             {

@@ -67,12 +67,12 @@ namespace SimdInt {
             shift(op, lane, v) =>
                 OrMmx::run(Packed::operands(VecMem::source, lane.size()), Shape::mem128, λ _ _ => Packed::shiftLanes(op, lane.size()), v),
             shiftImm(op, lane, v, count) => { // the same by an immediate, VPROLD VPRORQ
-                OrMmx::run(Unary::operands(λ x => x, lane.size()), (<- v.source(lane)), λ _ _ _ => Lanes::mapLanes(lane.bits(), λ a => ShiftOp::apply(a, count.toNat(), op)), v.embed())
+                OrMmx::run(Unary::operands(λ x => x, lane.size()), (<- v.source(lane)), λ _ _ _ => Lanes::mapLanes(lane.bits(), λ a => ShiftOp::apply(a, count.to_nat(), op)), v.embed())
             },
             doubleShift(direction, lane, v) =>
-                runTernary(lane.size(), v, λ a b count => Direction::shiftIn(a, b, count.toNat() % lane.bits(), direction)),
+                runTernary(lane.size(), v, λ a b count => Direction::shiftIn(a, b, count.to_nat() % lane.bits(), direction)),
             doubleShiftImm(direction, lane, v, count) =>
-                runTernary(lane.size(), v, λ _ a b => Direction::shiftIn(a, b, count.toNat() % lane.bits(), direction)),
+                runTernary(lane.size(), v, λ _ a b => Direction::shiftIn(a, b, count.to_nat() % lane.bits(), direction)),
             pmadd(op, v) =>
                 OrMmx::run(Packed::operands(VecMem::source, op.lane()), Shape::noFaultSuppression, λ _ _ => Lanes::zipLanes(op.lane().bits(), λ a b => PmaddOp::apply(a, b, op)), v),
             psadbw(v) =>

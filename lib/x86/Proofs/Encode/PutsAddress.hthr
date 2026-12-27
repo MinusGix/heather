@@ -237,9 +237,9 @@ namespace PutsAddress {
 
     theorem vsib_high(
         { f: Form }, c: Ctx(f), { base: Option<Gpr> }, n: Bits(5), { scale: Scale }, { disp: Bits(0x40) },
-        e: f.rm() = RmField::vsib(base, n.toNat(), scale, disp),
+        e: f.rm() = RmField::vsib(base, n.to_nat(), scale, disp),
         k: Sum::<f.operands.vvvv = None, ¬(f.variant.encoding = Encoding::evex)>,
-    ): ((n.toNat() % 16) + c.h().v4) = n.toNat() {
+    ): ((n.to_nat() % 16) + c.h().v4) = n.to_nat() {
         match k {
             inl(k) =>
                 by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, k, e, Native::toNat_lt(n), Form::head, Form::vvvv, RmField::vectorIndex, RegField::number, Prefixes::bit4, RegField::fits, Option::or, Option::any, List::any, List::contains, Option::isSome, Bits::toNat, Ctx::h),
@@ -286,21 +286,21 @@ namespace Puts {
 
     theorem vsib_go_index(
         n: Bits(5), v: ℕ,
-        h: ((n.toNat() % 16) + v) = n.toNat(),
-    ): Bits::ofNat(5, (n.toNat() % 16) + v) = n {
-        Path::then(Path::along(λ (x: ℕ) => Bits::ofNat(5, x), h), Native::word_ext(_, _, Path::then(Native::toNat_ofNat(5, n.toNat()), Native::mod_eq_of_lt(Native::toNat_lt(n)))))
+        h: ((n.to_nat() % 16) + v) = n.to_nat(),
+    ): Bits::ofNat(5, (n.to_nat() % 16) + v) = n {
+        Path::then(Path::along(λ (x: ℕ) => Bits::ofNat(5, x), h), Native::word_ext(_, _, Path::then(Native::toNat_ofNat(5, n.to_nat()), Native::mod_eq_of_lt(Native::toNat_lt(n)))))
     }
 
     theorem vsib_go_reads(
         a: Vsib, s: Size16Up, { f: Form }, c: Ctx(f), p: Pos,
         n: bne(s, Size16Up::b16), bare: f.rm().bare() = false,
         high: Sum::<f.operands.vvvv = None, ¬(f.variant.encoding = Encoding::evex)>,
-        x: (f.rm() = RmField::vsib(a.base, a.index.toNat(), a.scale, a.disp)) × (f.operands.addressSize = Some(s)) × (c.size() = s) × (f.operands.seg = Some(a.seg)),
+        x: (f.rm() = RmField::vsib(a.base, a.index.to_nat(), a.scale, a.disp)) × (f.operands.addressSize = Some(s)) × (c.size() = s) × (f.operands.seg = Some(a.seg)),
     ):
         Reads<_>(_, c, DecodeM::vsib, p, a with { addressSize = s }, Pos(phase = Phase::address, used = [PrefixField::v4, ..p.used], imm = p.imm))
     {
-        let v := c.vsib(a.base, a.index.toNat(), a.scale, a.disp, x.fst);
-        let index: Bits::ofNat(5, (a.index.toNat() % 16) + c.h().v4) = a.index :=
+        let v := c.vsib(a.base, a.index.to_nat(), a.scale, a.disp, x.fst);
+        let index: Bits::ofNat(5, (a.index.to_nat() % 16) + c.h().v4) = a.index :=
             vsib_go_index(a.index, c.h().v4, PutsAddress::vsib_high(c, a.index, x.fst, high));
         let ok: (bne(s, Size16Up::b16) && beq(Head::rmOf(c.m), 4)) = true := by ground(n, v.fst, Head::rmOf);
         let seg: c.h().seg.getD(DecodeM::usualSeg(a.base)) = a.seg :=

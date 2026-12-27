@@ -83,7 +83,7 @@ namespace Native::Bytes {
     }
 
     // The distance of a slot, if the frame is below 2 GiB.
-    fn slot_distance(l: ℕ) → Bits(32) { BitVec::ofNat(8 * sub(l, 15)) }
+    fn slot_distance(l: ℕ) → Bits(32) { BitVec::of_nat(8 * sub(l, 15)) }
 
     fn near_slot(l: ℕ) → Bool { leb(Succ(8 * sub(l, 15)), 2147483648) }
 
@@ -179,7 +179,7 @@ namespace Native::Bytes {
     theorem far_is_short(size: Size, k: Bits(32)): short(size, signed_far(k)) {
         match size {
             b64 =>
-                map_eq(λ (x: Bits(64)) => x.eq_bit(signed_far(k)), _, _, far_again(k)).trans(same_self(BitVec::toNat(signed_far(k)))),
+                map_eq(λ (x: Bits(64)) => x.eq_bit(signed_far(k)), _, _, far_again(k)).trans(same_self(BitVec::to_nat(signed_far(k)))),
             _ => Refl(),
         }
     }

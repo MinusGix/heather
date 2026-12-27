@@ -245,7 +245,7 @@ impl Elab<'_, '_> {
 impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
     fn new(el: &'e mut Elab<'a, 'b>, d: usize) -> Result<Self> {
         let mut t = Terms::new(el, d)?;
-        let (boolean, list, option, word, to_nat) = (t.known("Bool")?, t.known("List")?, t.known("Option")?, t.known("BitVec")?, t.known("BitVec::toNat")?);
+        let (boolean, list, option, word, to_nat) = (t.known("Bool")?, t.known("List")?, t.known("Option")?, t.known("BitVec")?, t.known("BitVec::to_nat")?);
         let (no_case, lanes) = (t.known("false_elim")?, t.id("Lanes"));
         let lent = [("std::world::output", "Output", Lent::Output), ("std::world::output", "Errors", Lent::Errors), ("std::world::input", "StandardInput", Lent::Input), ("native::lent", "Native::Unread", Lent::Input),
             ("std::world::disk", "LinuxDisk", Lent::Disk)]

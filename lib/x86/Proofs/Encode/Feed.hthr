@@ -272,15 +272,15 @@ namespace Feed {
         )
     }
 
-    theorem field_eq(c: Byte, lo, len: ℕ): c.field(lo, len) = ((c.toNat() / pow(2, lo)) % pow(2, len)) {
-        by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, shift_eq(8, c.toNat(), lo, Native::toNat_lt(c)), Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Bits::ofNat, Bits::toNat)
+    theorem field_eq(c: Byte, lo, len: ℕ): c.field(lo, len) = ((c.to_nat() / pow(2, lo)) % pow(2, len)) {
+        by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, shift_eq(8, c.to_nat(), lo, Native::toNat_lt(c)), Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Bits::ofNat, Bits::toNat)
     }
 
     theorem field_byte(n, lo, len: ℕ): Prefixes::byte(n).field(lo, len) = (((n % 256) / pow(2, lo)) % pow(2, len)) {
         by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, field_eq(Prefixes::byte(n), lo, len), Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Bits::ofNat, Bits::toNat)
     }
 
-    theorem bit_eq(c: Byte, i: ℕ): c.bit(i) = beq((c.toNat() / pow(2, i)) % 2, 1) {
-        by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, shift_eq(8, c.toNat(), i, Native::toNat_lt(c)), Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Bits::ofNat, Bits::toNat)
+    theorem bit_eq(c: Byte, i: ℕ): c.bit(i) = beq((c.to_nat() / pow(2, i)) % 2, 1) {
+        by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, shift_eq(8, c.to_nat(), i, Native::toNat_lt(c)), Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Bits::ofNat, Bits::toNat)
     }
 }

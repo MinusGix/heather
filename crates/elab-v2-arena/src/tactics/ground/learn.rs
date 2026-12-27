@@ -585,7 +585,7 @@ impl Ground<'_, '_, '_> {
         let (Some(Known::Number), &[width, word]) = (self.known.get(&f), &args[..]) else { return Ok(None) };
         let (N::Global(g, _), made) = self.el.a.head_args(word) else { return Ok(None) };
         let (Some(Known::Word), &[_, n]) = (self.known.get(&g), &made[..]) else { return Ok(None) };
-        let Some(law) = self.el.module.known("BitVec::toNat_ofNat_mod") else { return Ok(None) };
+        let Some(law) = self.el.module.known("BitVec::to_nat_of_nat_mod") else { return Ok(None) };
         let (law, two) = (self.global(law)?, self.el.a.put(N::Lit(2))?);
         let proof = self.el.a.apply(law, &[width, n])?;
         let limit = self.operation(Known::Arithmetic, &[two, width])?;
@@ -1045,7 +1045,7 @@ impl Ground<'_, '_, '_> {
         if inner != empty || !matches!(self.el.a.get(empty), N::Empty(0)) { return Ok(None) }
         if matches!(self.el.a.get(ty), N::Nat) { return Ok(Some(Fact { prop: same, proof: self.call("Ground::same_after_all", &[a, b, proof])? })) }
         if !self.is_word(ty) { return Ok(None) }
-        let Some(law) = self.el.module.known("BitVec::toNat_inj") else { return Ok(None) };
+        let Some(law) = self.el.module.known("BitVec::to_nat_inj") else { return Ok(None) };
         let width = *self.el.a.head_args(ty).1.last().unwrap();
         let (nat, law) = (self.el.a.put(N::Nat)?, self.global(law)?);
         let (x, y) = (self.operation(Known::Number, &[width, a])?, self.operation(Known::Number, &[width, b])?);

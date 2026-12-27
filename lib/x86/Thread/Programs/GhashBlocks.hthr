@@ -97,7 +97,7 @@ namespace GhashBlocks {
 
     fn load(m: Bytewise, la: Linear) → Bits(128) { m.word(128, 16, la) }
 
-    fn blocks(v: View) → ℕ { v.gpr.rcx.toNat() }
+    fn blocks(v: View) → ℕ { v.gpr.rcx.to_nat() }
 
     fn key(v: View) → Bits(128) { load(v.mem, v.gpr.rsi) }
 
@@ -275,7 +275,7 @@ namespace GhashBlocks {
         Program::run(own := own.using(features), base := base, lines := code, p, [20], Eventually::Around(Turning(v, base), Done(v), k), 20, head(v, base, s), Refl(), λ us => (Rights::reading(s.rdx, 16, readable), (
             λ more => {
                 have some: Succ(i) < blocks(v) :=
-                    turns_left(Succ(i), k, blocks(v), left, λ e => Compare::unequal(s.rax + bv(1, 64), v.gpr.rcx, Compare::negated(_, true, more), counted.trans(cong_fn(λ j => bv(j, 64), e).trans(BitVec::ofNat_toNat(v.gpr.rcx)))));
+                    turns_left(Succ(i), k, blocks(v), left, λ e => Compare::unequal(s.rax + bv(1, 64), v.gpr.rcx, Compare::negated(_, true, more), counted.trans(cong_fn(λ j => bv(j, 64), e).trans(BitVec::of_nat_to_nat(v.gpr.rcx)))));
                 have one_less: Succ(sub(k, 1)) = k := by omega;
                 Eventually::Around::turned(k - 1, turn_down(Succ(i), k, blocks(v), left, some), Turning(i = Succ(i), s = _, left = turn_kept(Succ(i), k, blocks(v), left, some), count = counted, place = cong_fn(λ p => p + bv(16, 64), h.place).trans(next_place(v.gpr.rdx, i)), key = h.key, fold = h.fold, order = h.order, hash = cong_fn(λ n => hash(v, s.rdx + bv(16, 64), n, x), one_less).trans(on), at = Refl(), up = Eq::trans(Refl(), h.up)))
             },
@@ -285,7 +285,7 @@ namespace GhashBlocks {
                 have none: k = 0 := by omega;
                 have value: load(after(v, x), v.gpr.rdi) = hash(v, v.gpr.rdx, blocks(v), load(v.mem, v.gpr.rdi)) :=
                     stored.trans(cong_fn(λ n => hash(v, s.rdx + bv(16, 64), n, x), none).symm.trans(on));
-                (Rights::writing(v.gpr.rdi, 16, λ a at => g.state(a, at)), (Rights::reading(v.gpr.rsp, 8, g.call.readable), (eq_subst_r(λ (a: Linear) => Lt(a.toNat(), pow(2, 47)), back, g.call.lands),
+                (Rights::writing(v.gpr.rdi, 16, λ a at => g.state(a, at)), (Rights::reading(v.gpr.rsp, 8, g.call.readable), (eq_subst_r(λ (a: Linear) => Lt(a.to_nat(), pow(2, 47)), back, g.call.lands),
                     Eventually::Around::left(Done(returned = HasReturned(rip = back, rsp = Refl(), saved = Refl(), kept = Refl(), up = Eq::trans(Refl(), h.up)), hash = value, rest = λ a no => Bytewise::write_elsewhere(v.mem, 16, v.gpr.rdi, x, Range::mk(a, 1), λ b at here => no(eq_subst_r(λ (b: Linear) => target(v).Has(b), Range::only(a, b, here), at)), a, Range::itself(a)))))))
             },
         )))

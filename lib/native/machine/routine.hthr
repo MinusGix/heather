@@ -191,12 +191,12 @@ namespace Native {
     // ## Bytes
 
     fn stack_by(o: AluOp, n: ℕ) → List<Instr> {
-        way(same(n, 0), [], [Instr::arithmetic(Arithmetic::alu(o, Size::b64, Ndd::inPlace(RmwOperands::reg(Reg::low(Size::b64, Gpr::rsp), RegMemImm::imm(BitVec::ofNat(8 * n)))), FlagEffect::set))])
+        way(same(n, 0), [], [Instr::arithmetic(Arithmetic::alu(o, Size::b64, Ndd::inPlace(RmwOperands::reg(Reg::low(Size::b64, Gpr::rsp), RegMemImm::imm(BitVec::of_nat(8 * n)))), FlagEffect::set))])
     }
 
     // The end of the routine for each way to return.
     fn return_code(n: ℕ, many: Bool, k: ℕ) → List<Instr> {
-        way(many, [Instr::move(Move::mov(Size::b32, TwoOperands::reg(Reg::low(Size::b32, Gpr::rax), RegMemImm::imm(BitVec::ofNat(k)))))], []) ++ stack_by(AluOp::add, n) ++ [Asm::ret]
+        way(many, [Instr::move(Move::mov(Size::b32, TwoOperands::reg(Reg::low(Size::b32, Gpr::rax), RegMemImm::imm(BitVec::of_nat(k)))))], []) ++ stack_by(AluOp::add, n) ++ [Asm::ret]
     }
 
     // The returns from way `k` on, for this many ways.

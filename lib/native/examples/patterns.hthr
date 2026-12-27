@@ -43,7 +43,7 @@ theorem option_x: option(b"-x") = 120 { Refl() }
 // What is left is a part of the buffer.
 fn all_but_one(t: Text) → u64 {
     match t {
-        [_, ..rest] => BitVec::ofNat(rest.len()),
+        [_, ..rest] => BitVec::of_nat(rest.len()),
         _ => 0,
     }
 }
@@ -54,8 +54,8 @@ fn all_but_one::native → Native(all_but_one) { by read }
 
 fn lengths(args: List<Text>) → u64 {
     match args {
-        [word, name] => (BitVec::ofNat(word.len()): u64) + BitVec::ofNat(name.len()),
-        [word] => BitVec::ofNat(word.len()),
+        [word, name] => (BitVec::of_nat(word.len()): u64) + BitVec::of_nat(name.len()),
+        [word] => BitVec::of_nat(word.len()),
         [] => 1,
         _ => 7,
     }
@@ -68,7 +68,7 @@ fn lengths_of::native → Native(lengths_of) { by read }
 // What is left is a list as well. Its length is the number of arguments less 1, and `rest[1]` is the third of them.
 fn third(args: List<Text>) → u64 {
     match args {
-        [_, ..rest] => if some: 1 < rest.len() { BitVec::ofNat(rest[1].len()) } else { BitVec::ofNat(rest.len()) },
+        [_, ..rest] => if some: 1 < rest.len() { BitVec::of_nat(rest[1].len()) } else { BitVec::of_nat(rest.len()) },
         _ => 100,
     }
 }

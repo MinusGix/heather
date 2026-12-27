@@ -128,7 +128,7 @@ namespace VmxGuest {
         Virt::resume(ActivityState::active)
     }
 
-    fn apic(g: VmxGuest) → VirtualApic { g.vmcs.get(Vmcs::virtualApic).toNat() }
+    fn apic(g: VmxGuest) → VirtualApic { g.vmcs.get(Vmcs::virtualApic).to_nat() }
 
     fn delivers(g: VmxGuest) → Bool { g.vmcs.has(VmxControl::interruptDelivery) }
 

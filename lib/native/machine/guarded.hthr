@@ -100,7 +100,7 @@ namespace Native {
     // The places for the routine's own `n` slots are free. The return address and what the
     // caller has above it are slots 0 to `k`, and they have to stay.
     fn unopened({ own: Rights }, f: Frame(own), n, k: ℕ, size: f.slots = n + k) → Frame(own) {
-        Frame::mk(f.sound, f.offers, f.low, f.under + n, slot_at(f, n), map_eq(λ (a: Linear) => a.add(BitVec::ofNat(8 * n)), _, _, f.starts).trans(Linear::plus_plus(f.low, 8 * f.under, 8 * n).trans(map_eq(λ (k: ℕ) => f.low.add(BitVec::ofNat(k)), _, _, all_free(f.under, n)))), k, eq_subst_l(λ (k: ℕ) => own.Writes(Range::mk(f.low, 8 * k)), same_frame(f.under, n, k, f.slots, size), f.writes), eq_subst_l(λ (k: ℕ) => 8 * k < pow(2, 31), same_frame(f.under, n, k, f.slots, size), f.small), f.kept, f.asks, f.down)
+        Frame::mk(f.sound, f.offers, f.low, f.under + n, slot_at(f, n), map_eq(λ (a: Linear) => a.add(BitVec::of_nat(8 * n)), _, _, f.starts).trans(Linear::plus_plus(f.low, 8 * f.under, 8 * n).trans(map_eq(λ (k: ℕ) => f.low.add(BitVec::of_nat(k)), _, _, all_free(f.under, n)))), k, eq_subst_l(λ (k: ℕ) => own.Writes(Range::mk(f.low, 8 * k)), same_frame(f.under, n, k, f.slots, size), f.writes), eq_subst_l(λ (k: ℕ) => 8 * k < pow(2, 31), same_frame(f.under, n, k, f.slots, size), f.small), f.kept, f.asks, f.down)
     }
 
     theorem unopened_range(
@@ -112,7 +112,7 @@ namespace Native {
     theorem unopened_slot(
         { own: Rights }, f: Frame(own), n, k: ℕ, size: f.slots = n + k, j: ℕ,
     ): slot_at(unopened(f, n, k, size), j) = slot_at(f, n + j) {
-        Linear::plus_plus(f.sp, 8 * n, 8 * j).trans(map_eq(λ (k: ℕ) => f.sp.add(BitVec::ofNat(k)), _, _, all_free(n, j)))
+        Linear::plus_plus(f.sp, 8 * n, 8 * j).trans(map_eq(λ (k: ℕ) => f.sp.add(BitVec::of_nat(k)), _, _, all_free(n, j)))
     }
 
     // The caller's buffers, for a routine that only looks at them. They may overlap.
@@ -343,7 +343,7 @@ namespace Native {
     // An instruction that no processor runs. The system then ends the program.
     fn stop → Instr { Instr::move(Move::ud2) }
 
-    fn is_yes → Test { Test::mk(Cond::notEqual, Size::b32, 0, Arg::imm(BitVec::ofNat(0))) }
+    fn is_yes → Test { Test::mk(Cond::notEqual, Size::b32, 0, Arg::imm(BitVec::of_nat(0))) }
 
     // The stub of a guarded routine goes to the guard, `ask` bytes away, and after a yes to
     // `next`, `on` bytes away.
@@ -372,8 +372,8 @@ namespace Native {
     theorem stub_sized(ask, on: Bits(64)): code_size(stub_lines(ask, on)) = stub_size { Refl() }
 
     theorem yes_holds(s: Mach, b: Bool, h: s.at(0) = bit_word(b)): test_holds(is_yes, s) = b {
-        have by_word: test_holds(is_yes, s) = Cond::holds(Scalar::compareFlags(Act::low(Size::b32, bit_word(b)), Act::low(Size::b32, BitVec::ofNat(0)))(no_flags), Cond::notEqual) :=
-            map_eq(λ (x: Bits(64)) => Cond::holds(Scalar::compareFlags(Act::low(Size::b32, x), Act::low(Size::b32, BitVec::ofNat(0)))(no_flags), Cond::notEqual), _, _, h);
+        have by_word: test_holds(is_yes, s) = Cond::holds(Scalar::compareFlags(Act::low(Size::b32, bit_word(b)), Act::low(Size::b32, BitVec::of_nat(0)))(no_flags), Cond::notEqual) :=
+            map_eq(λ (x: Bits(64)) => Cond::holds(Scalar::compareFlags(Act::low(Size::b32, x), Act::low(Size::b32, BitVec::of_nat(0)))(no_flags), Cond::notEqual), _, _, h);
         by_word.trans(match b {
             true => Refl(),
             false => Refl(),

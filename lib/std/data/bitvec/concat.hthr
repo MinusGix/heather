@@ -38,20 +38,20 @@ theorem doubled_factor(n, v, x: ℕ, h: bv_limit(n) = v): doubled(x, n) = mul(v,
 theorem concat_step(a, b, c, d: ℕ, h: a = b + c): (a + a) + d = ((b + b) + d) + (c + c) { by omega }
 
 namespace BitVec {
-    theorem toNat_concat(n, m: ℕ, lo: BitVec(n), hi: BitVec(m)):
-        lo.concat(hi).toNat() = lo.toNat() + doubled(hi.toNat(), n)
+    theorem to_nat_concat(n, m: ℕ, lo: BitVec(n), hi: BitVec(m)):
+        lo.concat(hi).to_nat() = lo.to_nat() + doubled(hi.to_nat(), n)
     {
         match lo {
-            BNil => nflip(mul_left_one(hi.toNat())),
+            BNil => nflip(mul_left_one(hi.to_nat())),
             BCons(k, b, t) with (ih) =>
-                nchain(concat_step(t.concat(hi).toNat(), t.toNat(), doubled(hi.toNat(), k), of_bit(b), ih), nunder(λ (v: ℕ) => BCons(k, b, t).toNat() + v, nflip(doubled_succ(hi.toNat(), k)))),
+                nchain(concat_step(t.concat(hi).to_nat(), t.to_nat(), doubled(hi.to_nat(), k), of_bit(b), ih), nunder(λ (v: ℕ) => BCons(k, b, t).to_nat() + v, nflip(doubled_succ(hi.to_nat(), k)))),
         }
     }
 
-    theorem toNat_concat_byte(m: ℕ, lo: BitVec(8), hi: BitVec(m)):
-        lo.concat(hi).toNat() = lo.toNat() + doubled(hi.toNat(), 8)
+    theorem to_nat_concat_byte(m: ℕ, lo: BitVec(8), hi: BitVec(m)):
+        lo.concat(hi).to_nat() = lo.to_nat() + doubled(hi.to_nat(), 8)
     {
-        toNat_concat(8, m, lo, hi)
+        to_nat_concat(8, m, lo, hi)
     }
 
     fn discard_digits(k, x: ℕ) → ℕ {
@@ -68,11 +68,11 @@ namespace BitVec {
         }
     }
 
-    theorem drop_low_ofNat(k, m, v: ℕ): drop_low(k, m, ofNat(v, n := k + m)) = ofNat(discard_digits(k, v), n := m) {
+    theorem drop_low_of_nat(k, m, v: ℕ): drop_low(k, m, of_nat(v, n := k + m)) = of_nat(discard_digits(k, v), n := m) {
         match k generalizing (v) {
             0 => Refl(),
             j + 1 with (ih) =>
-                ih(high_bits(v)).trans(map_eq(λ (x: ℕ) => ofNat(x, n := m), discard_digits(j, high_bits(v)), high_bits(discard_digits(j, v)), discard_digits_step(j, v))),
+                ih(high_bits(v)).trans(map_eq(λ (x: ℕ) => of_nat(x, n := m), discard_digits(j, high_bits(v)), high_bits(discard_digits(j, v)), discard_digits_step(j, v))),
         }
     }
 
@@ -83,7 +83,7 @@ namespace BitVec {
         }
     }
 
-    theorem drop_low_byte_ofNat(m, v: ℕ): drop_low(8, m, ofNat(v, n := 8 + m)) = ofNat(shr(v, 8), n := m) {
-        drop_low_ofNat(8, m, v).trans(map_eq(λ (x: ℕ) => ofNat(x, n := m), discard_digits(8, v), shr(v, 8), discard_digits_shr(8, v)))
+    theorem drop_low_byte_of_nat(m, v: ℕ): drop_low(8, m, of_nat(v, n := 8 + m)) = of_nat(shr(v, 8), n := m) {
+        drop_low_of_nat(8, m, v).trans(map_eq(λ (x: ℕ) => of_nat(x, n := m), discard_digits(8, v), shr(v, 8), discard_digits_shr(8, v)))
     }
 }

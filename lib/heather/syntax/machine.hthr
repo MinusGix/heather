@@ -47,7 +47,7 @@ namespace Automaton {
     }
 
     // The first place with an `x`, or `n`.
-    fn place_of(xs: List<u32>, n: u64, x: u32, fits: n.toNat() <= xs.len()) → u64 {
+    fn place_of(xs: List<u32>, n: u64, x: u32, fits: n.to_nat() <= xs.len()) → u64 {
         let mut i: u64 := 0;
         while i < n && xs[i] != x {
             i := i + 1;
@@ -62,7 +62,7 @@ namespace Automaton {
     }
 
     // The letter at a place whose byte isn't ASCII, and how many bytes it has. A byte that isn't UTF-8 stands for `#`.
-    fn wide(text: List<u8>, n, i: u64, fits: n.toNat() <= text.len()) → (letter: u8, width: u64) {
+    fn wide(text: List<u8>, n, i: u64, fits: n.to_nat() <= text.len()) → (letter: u8, width: u64) {
         let b := Utf8::byte_at(text, n, i, fits);
         let c := Utf8::byte_at(text, n, i + 1, fits);
         let d := Utf8::byte_at(text, n, i + 2, fits);
@@ -72,15 +72,15 @@ namespace Automaton {
     }
 
     // The letter at a place, and how many bytes it has.
-    fn read(text: List<u8>, n, i: u64, fits: n.toNat() <= text.len(), here: i < n) → (letter: u8, width: u64) {
+    fn read(text: List<u8>, n, i: u64, fits: n.to_nat() <= text.len(), here: i < n) → (letter: u8, width: u64) {
         let b := text[i];
         if b < 0x80 { (b, 1) } else { wide(text, n, i, fits) }
     }
 
     // It is one byte at least, and ends inside.
-    theorem read::goes_on(text: List<u8>, n, i: u64, fits: n.toNat() <= text.len(), here: i < n): {
-        let next := (i + read(text, n, i, fits, here).width).toNat();
-        i.toNat() < next ∧ next <= n.toNat()
+    theorem read::goes_on(text: List<u8>, n, i: u64, fits: n.to_nat() <= text.len(), here: i < n): {
+        let next := (i + read(text, n, i, fits, here).width).to_nat();
+        i.to_nat() < next ∧ next <= n.to_nat()
     } {
         rw(read, wide);
         if _ { ⟨by omega, by omega⟩ } else { if there: _ { ⟨by omega, by omega⟩ } else { ⟨by omega, by omega⟩ } }
@@ -94,7 +94,7 @@ namespace Automaton {
         text: List<u8>,
         n, from: u64,
         ends_value: Bool,
-        fits: n.toNat() <= text.len(),
+        fits: n.to_nat() <= text.len(),
         here: from < n,
     ) → (rule: u8, end: u64) {
         let first := read(text, n, from, fits, here);
@@ -102,7 +102,7 @@ namespace Automaton {
         let mut at := from + first.width;
         let mut rule := last_table[state];
         let mut end := at;
-        while at < n && state != 0 decreases n.toNat() - at.toNat() {
+        while at < n && state != 0 decreases n.to_nat() - at.to_nat() {
             have further := read::goes_on(text, n, at, fits, by omega).left;
             let next := read(text, n, at, fits, by omega);
             state := step(state, next.letter);
@@ -162,8 +162,8 @@ namespace Automaton {
     fn run(
         text: List<u8>,
         n, from, count: u64,
-        out: &mut Buffer(u64, n.toNat() + 1),
-        fits: n.toNat() <= text.len(),
+        out: &mut Buffer(u64, n.to_nat() + 1),
+        fits: n.to_nat() <= text.len(),
         here: from < n,
     ) → (from: u64, count: u64) {
         let mut from := from;
@@ -196,8 +196,8 @@ namespace Automaton {
         n, from: u64,
         nest: Nest,
         count: u64,
-        out: &mut Buffer(u64, n.toNat() + 1),
-        fits: n.toNat() <= text.len(),
+        out: &mut Buffer(u64, n.to_nat() + 1),
+        fits: n.to_nat() <= text.len(),
     ) → (from: u64, count: u64) {
         if quiet: from < n && nest.depth = 0 { run(text, n, from, count, &mut out, fits, quiet.left) } else { (from, count) }
     }
@@ -216,8 +216,8 @@ namespace Automaton {
         text: List<u8>,
         n: u64,
         now: Now,
-        out: &mut Buffer(u64, n.toNat() + 1),
-        fits: n.toNat() <= text.len(),
+        out: &mut Buffer(u64, n.to_nat() + 1),
+        fits: n.to_nat() <= text.len(),
         here: now.from < n,
     ) → Option<Now> {
         let (rule, end) := piece(text, n, now.from, now.nest.ends_value(), fits, here);
@@ -235,9 +235,14 @@ namespace Automaton {
 
     // Writes where each piece starts, times 256, plus its rule, and says how many there are. `None` if a line has too many
     // values and braces inside each other.
-    fn lex(text: List<u8>, n: u64, out: &mut Buffer(u64, n.toNat() + 1), fits: n.toNat() <= text.len()) → Option<u64> {
+    fn lex(
+        text: List<u8>,
+        n: u64,
+        out: &mut Buffer(u64, n.to_nat() + 1),
+        fits: n.to_nat() <= text.len(),
+    ) → Option<u64> {
         let mut now := Now { from: 0, nest: Nest { bits: 0, depth: 0 }, count: 0 };
-        while now.from < n decreases n.toNat() - now.from.toNat() {
+        while now.from < n decreases n.to_nat() - now.from.to_nat() {
             match some_pieces(text, n, now, &mut out, fits, by omega) {
                 None => {
                     return None;

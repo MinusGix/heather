@@ -290,7 +290,7 @@ namespace Native {
     theorem after_first(
         own: Rights, base: Linear, at_: ℕ, xs, ys: List<u8>, n: ℕ,
         size: xs.len() = n,
-        h: Elf::Loaded(own, after_bytes(base, at_).add(BitVec::ofNat(xs.len())), ys),
+        h: Elf::Loaded(own, after_bytes(base, at_).add(BitVec::of_nat(xs.len())), ys),
     ): Elf::Loaded(own, after_bytes(base, at_ + n), ys) {
         eq_subst_r(λ (a: Linear) => Elf::Loaded(own, a, ys), after_two(base, at_, xs.len()).trans(map_eq(λ (n: ℕ) => after_bytes(base, at_ + n), _, _, size)), h)
     }

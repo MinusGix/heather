@@ -111,7 +111,7 @@ instance<S, R>({ m: S → ℕ }, { P: S → Sort }, { test: (s: S) → Decide<P(
 
 // # `for i in w`, for a word `w`, or another type that one can count with
 
-// The instance for words says `i.toNat()`, which `omega` knows. It has to be in this file: a loop that counts is also a
+// The instance for words says `i.to_nat()`, which `omega` knows. It has to be in this file: a loop that counts is also a
 // `while`, and only beside that one does the more special instance win.
 theorem Loop::count_by_keeps<I, S>(
     c: Operator::Count<I>, n: I, body: (i: I) → S → c.number(i) < c.number(n) → S, Keeps: ℕ → S → Sort, i: I, s: S,
@@ -146,12 +146,12 @@ instance<I, S>({ c: Operator::Count<I> }, { n: I }, { body: (i: I) → S → c.n
     },
 }
 
-instance<S>({ w: ℕ }, { n: BitVec(w) }, { body: (i: BitVec(w)) → S → i.toNat() < n.toNat() → S }) Loop::Kind<BitVec(w) × S, S>(Loop::count_by(BitVec::op_count<w>, n, body)) {
+instance<S>({ w: ℕ }, { n: BitVec(w) }, { body: (i: BitVec(w)) → S → i.to_nat() < n.to_nat() → S }) Loop::Kind<BitVec(w) × S, S>(Loop::count_by(BitVec::op_count<w>, n, body)) {
     Claim := ℕ → S → Sort,
-    Enters := λ s => s.fst.toNat() = 0,
+    Enters := λ s => s.fst.to_nat() = 0,
     Start := λ Keeps s => Keeps(0, s.snd),
-    Round := λ Keeps => ∀ i: BitVec(w), ∀ now: S, ∀ h: i.toNat() < n.toNat(), Keeps(i.toNat(), now) → Keeps(Succ(i.toNat()), body(i, now, h)),
-    End := λ Keeps s Q => ∀ now: S, Keeps(n.toNat(), now) → Q(now),
+    Round := λ Keeps => ∀ i: BitVec(w), ∀ now: S, ∀ h: i.to_nat() < n.to_nat(), Keeps(i.to_nat(), now) → Keeps(Succ(i.to_nat()), body(i, now, h)),
+    End := λ Keeps s Q => ∀ now: S, Keeps(n.to_nat(), now) → Q(now),
     holds := λ Keeps s Q => match s {
         (i, s) =>
             λ zero start round end => end(_, Loop::count_by_keeps(BitVec::op_count<w>, n, body, Keeps, i, s, zero, start, round)),

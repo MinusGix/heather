@@ -138,7 +138,7 @@ namespace Physical {
 
     // An access in one page. The bytes after its first cache line may be translated on their own.
     fn locateLines(la: Bits(64), size: ℕ, acc: Access) → Prog<Loc> {
-        let first := Address::lineBytes - (la.toNat() % Address::lineBytes);
+        let first := Address::lineBytes - (la.to_nat() % Address::lineBytes);
         if ble(size, first) {
             locateInPage(la, size, acc)
         } else {
@@ -160,7 +160,7 @@ namespace Physical {
     // Translate each page of an access, lowest first, except under `laterFaultFirst`, or under
     // `accessesReorder` for implicit and shadow-stack accesses.
     fn locate(la: Bits(64), size: ℕ, acc: Access) → Prog<Loc> {
-        let first := min(size, Address::pageBytes - (la.toNat() % Address::pageBytes));
+        let first := min(size, Address::pageBytes - (la.to_nat() % Address::pageBytes));
         if beq(first, size) {
             locateLines(la, size, acc)
         } else {
@@ -326,9 +326,9 @@ namespace Physical {
         size: ℕ,
     ) → Prog<List<Prog<Piece>>> {
         let whole: Prog<Piece> := { Prog::pure(Piece(offset = 0, loc = (<- locate(la, size, acc)))) };
-        if (<- tears(cpu, atomicity, la.toNat(), size)) {
+        if (<- tears(cpu, atomicity, la.to_nat(), size)) {
             let late <- Prog::showsIf(d, blt(8, size));
-            let each <- grain(atomicity, isStore, lineOffset(la.toNat()), size);
+            let each <- grain(atomicity, isStore, lineOffset(la.to_nat()), size);
             if late {
                 let _ <- if (<- Prog::shows(Choice::laterFaultFirst)) { Prog::pure([]) } else { locate(la, size, acc) };
                 arrange(atomicity, isStore, List::map(groups(each, 0, List::range(size)), locateGroup(acc, la)))

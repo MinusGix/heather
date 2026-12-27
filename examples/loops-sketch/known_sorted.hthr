@@ -18,7 +18,7 @@ import loops;
 import search;
 
 // Is `c` among the first `n`?
-fn contains(xs: List<u32>, c: u32, n: u64, fits: n.toNat() <= xs.len()) → Bool {
+fn contains(xs: List<u32>, c: u32, n: u64, fits: n.to_nat() <= xs.len()) → Bool {
     let mut found := false;
     for i in n {
         if xs[i] == c {
@@ -29,14 +29,14 @@ fn contains(xs: List<u32>, c: u32, n: u64, fits: n.toNat() <= xs.len()) → Bool
 }
 
 // The first word that isn't smaller is `c`, or `c` isn't there.
-fn contains_sorted(xs: List<u32>, c: u32, n: u64, fits: n.toNat() <= xs.len()) → Bool {
+fn contains_sorted(xs: List<u32>, c: u32, n: u64, fits: n.to_nat() <= xs.len()) → Bool {
     let first := lower_bound(xs, c, n, fits);
     if first < n { xs[first] == c } else { false }
 }
 
 // # Both answer the same question
 
-fn Has(xs: List<u32>, c: u32, n: ℕ) → Sort { ∃ i < n, num(xs, i) = c.toNat() }
+fn Has(xs: List<u32>, c: u32, n: ℕ) → Sort { ∃ i < n, num(xs, i) = c.to_nat() }
 
 fn Answers(b: Bool, P: Sort) → Sort {
     match b {
@@ -76,20 +76,20 @@ theorem or_same_answers(
 }
 
 theorem contains_answers(
-    xs: List<u32>, c: u32, n: u64, fits: n.toNat() <= xs.len(),
-): Answers(contains(xs, c, n, fits), Has(xs, c, n.toNat())) {
+    xs: List<u32>, c: u32, n: u64, fits: n.to_nat() <= xs.len(),
+): Answers(contains(xs, c, n, fits), Has(xs, c, n.to_nat())) {
     // for i in n
-    apply Loop::keeps(contains::loop(xs, c, n, fits), λ i found => Answers(found, Has(xs, c, i)), _, Q = λ found => Answers(found, Has(xs, c, n.toNat())));
+    apply Loop::keeps(contains::loop(xs, c, n, fits), λ i found => Answers(found, Has(xs, c, i)), _, Q = λ found => Answers(found, Has(xs, c, n.to_nat())));
     ?start := λ has => {
         let ⟨i, less, _⟩ := has;
         match (by omega: Empty) {}
     };
     ?round := λ i now h so_far => {
         apply or_same_answers(now);
-        ?yes := λ here => ⟨i.toNat(), by omega, chain(flip(num_is(_)), cong(λ (x: u32) => x.toNat(), _, _, here))⟩;
+        ?yes := λ here => ⟨i.to_nat(), by omega, chain(flip(num_is(_)), cong(λ (x: u32) => x.to_nat(), _, _, here))⟩;
         ?no := λ here => {
-            have other: ¬num(xs, i.toNat()) = c.toNat() :=
-                λ same => here(BitVec::toNat_inj(_, _, chain(num_is(_), same)));
+            have other: ¬num(xs, i.to_nat()) = c.to_nat() :=
+                λ same => here(BitVec::to_nat_inj(_, _, chain(num_is(_), same)));
             match now {
                 true => {
                     let ⟨k, less, same⟩ := so_far;
@@ -97,7 +97,7 @@ theorem contains_answers(
                 },
                 false => λ has => {
                     let ⟨k, less, same⟩ := has;
-                    if last: k = i.toNat() { other(chain(cong(num(xs), _, _, flip(last)), same)) } else { so_far(⟨k, by omega, same⟩) }
+                    if last: k = i.to_nat() { other(chain(cong(num(xs), _, _, flip(last)), same)) } else { so_far(⟨k, by omega, same⟩) }
                 },
             }
         };
@@ -105,23 +105,23 @@ theorem contains_answers(
 }
 
 theorem contains_sorted_answers(
-    xs: List<u32>, c: u32, n: u64, fits: n.toNat() <= xs.len(),
+    xs: List<u32>, c: u32, n: u64, fits: n.to_nat() <= xs.len(),
     sorted: Sorted(xs),
-): Answers(contains_sorted(xs, c, n, fits), Has(xs, c, n.toNat())) {
+): Answers(contains_sorted(xs, c, n, fits), Has(xs, c, n.to_nat())) {
     let ⟨inside, smaller, others⟩ := lower_bound_is(xs, c, n, fits, sorted);
     if there: lower_bound(xs, c, n, fits) < n {
         have least := others(_, le_refl(_), there);
         apply same_answers;
-        ?yes := λ here => ⟨lower_bound(xs, c, n, fits).toNat(), there, chain(flip(num_is(_)), cong(λ (x: u32) => x.toNat(), _, _, here))⟩;
+        ?yes := λ here => ⟨lower_bound(xs, c, n, fits).to_nat(), there, chain(flip(num_is(_)), cong(λ (x: u32) => x.to_nat(), _, _, here))⟩;
         ?no := λ here has => {
             let ⟨k, less, same⟩ := has;
-            if before: k < lower_bound(xs, c, n, fits).toNat() {
+            if before: k < lower_bound(xs, c, n, fits).to_nat() {
                 have low := smaller(k, before);
                 by omega
             } else {
-                have up := sorted(lower_bound(xs, c, n, fits).toNat(), k, by omega, by omega);
-                have met: num(xs, lower_bound(xs, c, n, fits).toNat()) = c.toNat() := by omega;
-                here(BitVec::toNat_inj(_, _, chain(num_is(_), met)))
+                have up := sorted(lower_bound(xs, c, n, fits).to_nat(), k, by omega, by omega);
+                have met: num(xs, lower_bound(xs, c, n, fits).to_nat()) = c.to_nat() := by omega;
+                here(BitVec::to_nat_inj(_, _, chain(num_is(_), met)))
             }
         };
     } else {
@@ -134,7 +134,7 @@ theorem contains_sorted_answers(
 }
 
 theorem contains_sorted_is(
-    xs: List<u32>, c: u32, n: u64, fits: n.toNat() <= xs.len(),
+    xs: List<u32>, c: u32, n: u64, fits: n.to_nat() <= xs.len(),
     sorted: Sorted(xs),
 ): contains(xs, c, n, fits) = contains_sorted(xs, c, n, fits) {
     one_answer(_, _, contains_answers(xs, c, n, fits), contains_sorted_answers(xs, c, n, fits, sorted))
@@ -143,10 +143,10 @@ theorem contains_sorted_is(
 // # Two programs that ask
 
 // The first would get the binary search, and the second goes through the list. Neither says so.
-fn known(xs: List<u32>, c: u32, n: u64, fits: n.toNat() <= xs.len(), sorted: Sorted(xs)) → u64 {
+fn known(xs: List<u32>, c: u32, n: u64, fits: n.to_nat() <= xs.len(), sorted: Sorted(xs)) → u64 {
     if contains(xs, c, n, fits) { 1 } else { 0 }
 }
 
-fn unknown(xs: List<u32>, c: u32, n: u64, fits: n.toNat() <= xs.len()) → u64 {
+fn unknown(xs: List<u32>, c: u32, n: u64, fits: n.to_nat() <= xs.len()) → u64 {
     if contains(xs, c, n, fits) { 1 } else { 0 }
 }

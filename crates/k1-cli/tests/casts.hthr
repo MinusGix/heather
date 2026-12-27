@@ -41,9 +41,9 @@ fn any_longer({ w: ℕ }, x: BitVec(w)) → BitVec(w + 3) { ↑x }
 // The terms are the ones that one wrote before.
 theorem a_whole_number(n: ℕ): (↑n: ℤ) = OfNat(n) { Refl() }
 
-theorem a_fraction(i: ℤ): (↑i: ℚ) = ofInt(i) { Refl() }
+theorem a_fraction(i: ℤ): (↑i: ℚ) = Rat::of_int(i) { Refl() }
 
-theorem a_real(i: ℤ): (↑i: ℝ) = CReal::of_rat(ofInt(i)) { Refl() }
+theorem a_real(i: ℤ): (↑i: ℝ) = CReal::of_rat(Rat::of_int(i)) { Refl() }
 
 theorem a_long_word(x: u32): (↑x: u64) = x.resize(64) { Refl() }
 

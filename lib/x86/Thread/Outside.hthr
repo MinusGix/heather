@@ -89,7 +89,7 @@ namespace In {
     fn given(got: Answer<Bits(64)>, a: Linux::Reply) → Answer<List<Byte>> {
         match got {
             Answer::did(n) =>
-                if n.toNat() <= room { Answer::did(a.text(n.toNat())) } else { Answer::failed(Error::impossible) },
+                if n.to_nat() <= room { Answer::did(a.text(n.to_nat())) } else { Answer::failed(Error::impossible) },
             Answer::interrupted => Answer::interrupted,
             Answer::failed(why) => Answer::failed(why),
         }

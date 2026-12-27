@@ -73,7 +73,7 @@ namespace Follows {
     {
         let sz := size.size();
         let change :=
-            λ (x: Bits(sz.bits())) => FlagChange::leaving(λ (f: Flags) => f with { cf = beq(x.toNat(), 0), zf = beq(Half::zeros(x, start), 0) }, [Flag::pf, Flag::af, Flag::sf, Flag::of], Half::pick(ChipResult::tzcnt, ChipResult::lzcnt, start), _, [x]);
+            λ (x: Bits(sz.bits())) => FlagChange::leaving(λ (f: Flags) => f with { cf = beq(x.to_nat(), 0), zf = beq(Half::zeros(x, start), 0) }, [Flag::pf, Flag::af, Flag::sf, Flag::of], Half::pick(ChipResult::tzcnt, ChipResult::lzcnt, start), _, [x]);
         then(cx := cx, a := false, b := false, c := false, src.read(), λ x => BitOps::writeNat(sz, dst, Half::zeros(x, start)).bind(λ _ => FlagEffect::write(change(x), e)), Act::readRegMem(src), λ x u => Act::writeGpr(sz, dst, Bits::ofNat(sz.bits(), Half::zeros(x, start))).bind(λ _ => Act::effect(u.flags, change(x), e)), read_reg_mem(cx, src), λ x => set_nat(cx, sz, dst, Half::zeros(x, start), change(x), e))
     }
 
@@ -81,7 +81,7 @@ namespace Follows {
         Follows(cx, false, false, BitOps::popcnt(size, dst, src, e).run(), λ u => Act::bitOps(u, BitOps::popcnt(size, dst, src, e)))
     {
         let sz := size.size();
-        let change := λ (x: Bits(sz.bits())) => FlagChange::exact(Flags::only(Flag::zf, beq(x.toNat(), 0)));
+        let change := λ (x: Bits(sz.bits())) => FlagChange::exact(Flags::only(Flag::zf, beq(x.to_nat(), 0)));
         let count := λ (x: Bits(sz.bits())) => x.onePositions().length();
         then(cx := cx, a := false, b := false, c := false, src.read(), λ x => BitOps::writeNat(sz, dst, count(x)).bind(λ _ => FlagEffect::write(change(x), e)), Act::readRegMem(src), λ x u => Act::writeGpr(sz, dst, Bits::ofNat(sz.bits(), count(x))).bind(λ _ => Act::effect(u.flags, change(x), e)), read_reg_mem(cx, src), λ x => set_nat(cx, sz, dst, count(x), change(x), e))
     }
@@ -119,9 +119,9 @@ namespace Follows {
     fn scanned(empty: Bool, own: Flags) → Act(Unit) { Act::setFlags(λ f => own with { zf = empty, df = f.df }) }
 
     theorem scan_flags({ cx: Running }, { b: Bool }, r: ChipResult, { n: ℕ }, x: Bits(n)):
-        Follows(cx, b, b, BitOps::setScanFlags(r, x), λ u => scanned(beq(x.toNat(), 0), u.flags))
+        Follows(cx, b, b, BitOps::setScanFlags(r, x), λ u => scanned(beq(x.to_nat(), 0), u.flags))
     {
-        let e := beq(x.toNat(), 0);
+        let e := beq(x.to_nat(), 0);
         let some := [Flag::cf, Flag::pf, Flag::af, Flag::sf, Flag::of];
         let first := λ (f: Flags) => f.set(e, Flag::zf);
         let last := Registers::setOnlyFlag(Flag::zf, e).bind(λ _ => Registers::undefine(r, [x], [Flag::pf]));
@@ -201,7 +201,7 @@ namespace Follows {
         let sz := size.size();
         let n := sz.bits();
         let r := Half::pick(ChipResult::bsf, ChipResult::bsr, start);
-        let empty := λ (x: Bits(n)) => beq(x.toNat(), 0);
+        let empty := λ (x: Bits(n)) => beq(x.to_nat(), 0);
         let does :=
             λ (x: Bits(n), u: Undefined) => scanWrite(u.free, sz, dst, Half::firstSet(x, start), empty(x)).bind(λ _ => scanned(empty(x), u.flags));
         let long := λ (u: Undefined) => Act::readRegMem(src).bind(λ x => does(x, u));

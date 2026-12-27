@@ -64,7 +64,7 @@ namespace Native::Owning::Outline {
 
     fn Kept(t: Ty) → Val(t) → Places::Cell → Sort {
         match t {
-            word(w) => λ v c => c == Places::Cell::num(v.toNat()),
+            word(w) => λ v c => c == Places::Cell::num(v.to_nat()),
             bit => λ b c => c == Places::Cell::num(number(Ty::bit)(b)),
             buffer(w) => λ xs c => c == Places::Cell::num(digits(bits(w))(xs)),
             lanes(n, k) => λ x c => c == Places::Cell::num(number(Ty::lanes(n, k))(x)),

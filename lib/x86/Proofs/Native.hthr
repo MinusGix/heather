@@ -95,31 +95,31 @@ namespace Native {
         by ground()
     }
 
-    theorem word_ext({ n: ℕ }, x, y: BitVec(n), h: x.toNat() = y.toNat()): x = y { BitVec::toNat_inj(x, y, h) }
+    theorem word_ext({ n: ℕ }, x, y: BitVec(n), h: x.to_nat() = y.to_nat()): x = y { BitVec::to_nat_inj(x, y, h) }
 
-    theorem toNat_lt({ n: ℕ }, x: BitVec(n)): Lt(x.toNat(), pow(2, n)) { BitVec::toNat_lt_pow(x) }
+    theorem toNat_lt({ n: ℕ }, x: BitVec(n)): Lt(x.to_nat(), pow(2, n)) { BitVec::to_nat_lt_pow(x) }
 
-    theorem toNat_ofNat(n, x: ℕ): bv(x, n).toNat() = x % pow(2, n) { BitVec::toNat_ofNat_mod(n, x) }
+    theorem toNat_ofNat(n, x: ℕ): bv(x, n).to_nat() = x % pow(2, n) { BitVec::to_nat_of_nat_mod(n, x) }
 
     theorem fin_ext({ n: ℕ }, i, j: Fin(n), h: i.val = j.val): i = j { x86::Proofs::Laws::fin_ext(i, j, h) }
 
     // What `ground` reads words with: each operation as one on numbers.
-    theorem shift_number({ n: ℕ }, x: BitVec(n), k: ℕ): x.shift_right(k).toNat() = x.toNat() / pow(2, k) {
-        BitVec::toNat_shift_right(n, x, k)
+    theorem shift_number({ n: ℕ }, x: BitVec(n), k: ℕ): x.shift_right(k).to_nat() = x.to_nat() / pow(2, k) {
+        BitVec::to_nat_shift_right(n, x, k)
     }
 
     // The shift of `x86::Std::BitVec` stops at the width, where nothing is left.
-    theorem shr_number({ n: ℕ }, x: BitVec(n), k: ℕ): x.shr(k).toNat() = x.toNat() / pow(2, k) {
+    theorem shr_number({ n: ℕ }, x: BitVec(n), k: ℕ): x.shr(k).to_nat() = x.to_nat() / pow(2, k) {
         match std::num::nat::le_total(k, n) {
             Inl(h) => by ground(shift_number(x, min(k, n)), min_eq_left(h)),
             Inr(h) => {
-                let small: x.toNat() < pow(2, k) := by ground(toNat_lt(x), pow_le_pow_right(n = 2, by ground(), h));
+                let small: x.to_nat() < pow(2, k) := by ground(toNat_lt(x), pow_le_pow_right(n = 2, by ground(), h));
                 by ground(shift_number(x, min(k, n)), min_eq_right(h), div_eq_of_lt(small), div_eq_of_lt(toNat_lt(x)))
             },
         }
     }
 
-    theorem first_bit({ n: ℕ }, x: BitVec(n)): x.bit_at(0) = beq(x.toNat() % 2, 1) {
+    theorem first_bit({ n: ℕ }, x: BitVec(n)): x.bit_at(0) = beq(x.to_nat() % 2, 1) {
         match x {
             BNil => Refl(),
             BCons(k, b, y) => match b {
@@ -129,7 +129,7 @@ namespace Native {
         }
     }
 
-    theorem bit_number({ n: ℕ }, x: BitVec(n), i: ℕ): x.bit_at(i) = beq((x.toNat() / pow(2, i)) % 2, 1) {
+    theorem bit_number({ n: ℕ }, x: BitVec(n), i: ℕ): x.bit_at(i) = beq((x.to_nat() / pow(2, i)) % 2, 1) {
         by ground(BitVec::low_bit_shift_right(n, x, i), first_bit(x.shift_right(i)), shift_number(x, i))
     }
 
@@ -137,13 +137,15 @@ namespace Native {
         by ground(std::num::nat::add_sub_cancel(a, b), -h)
     }
 
-    theorem not_number({ n: ℕ }, x: BitVec(n)): x.complement().toNat() = std::num::nat::sub(pow(2, n), x.toNat() + 1) {
-        rest_after(_, _, _, BitVec::complement_toNat_add(n, x))
+    theorem not_number({ n: ℕ }, x: BitVec(n)):
+        x.complement().to_nat() = std::num::nat::sub(pow(2, n), x.to_nat() + 1)
+    {
+        rest_after(_, _, _, BitVec::complement_to_nat_add(n, x))
     }
 }
 
 namespace Ground {
-    theorem word_apart({ n: ℕ }, x, y: BitVec(n), h: beq(x, y) = false): x.toNat() = y.toNat() → Empty {
-        λ e => by ground(h, BitVec::toNat_inj(x, y, e))
+    theorem word_apart({ n: ℕ }, x, y: BitVec(n), h: beq(x, y) = false): x.to_nat() = y.to_nat() → Empty {
+        λ e => by ground(h, BitVec::to_nat_inj(x, y, e))
     }
 }

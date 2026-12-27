@@ -780,7 +780,7 @@ namespace Slot {
 
     theorem fits_below(a, b, limit: ℕ, h: a + 8 < limit, q: b < 8): a + b < limit { by omega }
 
-    theorem group_slot_toNat(g, l: ℕ, h: eight_times(g) + 8 < modulus(), q: l < 8):
+    theorem group_slot_to_nat(g, l: ℕ, h: eight_times(g) + 8 < modulus(), q: l < 8):
         wrap(modulus(), eight_times(g) + l) = eight_times(g) + l
     {
         wrap_exact(modulus(), eight_times(g) + l, fits_below(eight_times(g), l, modulus(), h, q))

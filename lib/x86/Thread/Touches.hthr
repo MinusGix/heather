@@ -308,7 +308,7 @@ namespace Touched {
 
     fn one(r: Gpr, flags: Bool) → Touched { Touched(regs = [r], flags = flags, mem = false) }
 
-    fn vec(r: VReg) → Touched { Touched(regs = [], flags = false, mem = false, vecs = [r.toNat()]) }
+    fn vec(r: VReg) → Touched { Touched(regs = [], flags = false, mem = false, vecs = [r.to_nat()]) }
 
     fn memory → Touched { Touched(regs = [], flags = false, mem = true) }
 
@@ -776,7 +776,7 @@ namespace Keeps {
 
     theorem setVec(
         { t: Touched }, e: Encoding, l: Length, r: VReg, y: Bits(l.bits()),
-        h: Vecs::among(t.vecs, r.toNat()),
+        h: Vecs::among(t.vecs, r.to_nat()),
     ): Keeps(t, Act::setVec(e, l, r, y)) {
         λ v => {
             have by_reg: (o: Option<Xmm>) → Xmm::of(r) = o → Held(t, v, Act::setVecOf(o, e, l, y, v).view) := λ o => match o {
@@ -795,7 +795,7 @@ namespace Keeps {
     fn Among(t: Touched, rs: List<VReg>) → Sort {
         match rs {
             [] => Unit,
-            [r, ..rest] => Vecs::among(t.vecs, r.toNat()) × Among(t, rest),
+            [r, ..rest] => Vecs::among(t.vecs, r.to_nat()) × Among(t, rest),
         }
     }
 
@@ -830,8 +830,8 @@ namespace Keeps {
     }
 
     theorem multiple({ t: Touched }, n: ℕ, a: Address): Keeps(t, Act::multiple(n, a)) {
-        let last := λ (la: Linear) => Act::need(Need::holds(beq(la.toNat() % n, 0)));
-        bind(Act::address(a), last, address(a), λ la => need(Need::holds(beq(la.toNat() % n, 0))))
+        let last := λ (la: Linear) => Act::need(Need::holds(beq(la.to_nat() % n, 0)));
+        bind(Act::address(a), last, address(a), λ la => need(Need::holds(beq(la.to_nat() % n, 0))))
     }
 
     theorem sseAligned({ t: Touched }, b: Bool, a: Address): Keeps(t, Act::sseAligned(b, a)) {
@@ -928,12 +928,12 @@ namespace Keeps {
     theorem vecTold(t: VecTell, x: t.In()): Keeps(t.touches(), Act::vecTold(t, x)) {
         match t {
             lanes(s, r) =>
-                unmasked(s.masking, (), Act::setVec(s.encoding, s.length, r, x), setVec(s.encoding, s.length, r, x, Vecs::first(r.toNat(), []))),
-            whole(e, l, r) => setVec(e, l, r, x, Vecs::first(r.toNat(), [])),
+                unmasked(s.masking, (), Act::setVec(s.encoding, s.length, r, x), setVec(s.encoding, s.length, r, x, Vecs::first(r.to_nat(), []))),
+            whole(e, l, r) => setVec(e, l, r, x, Vecs::first(r.to_nat(), [])),
             scalar(s, r) =>
-                unmasked(s.masking, (), Act::setVec(s.encoding, Length::v128, r, x), setVec(s.encoding, Length::v128, r, x, Vecs::first(r.toNat(), []))),
+                unmasked(s.masking, (), Act::setVec(s.encoding, Length::v128, r, x), setVec(s.encoding, Length::v128, r, x, Vecs::first(r.to_nat(), []))),
             half(s, r) =>
-                unmasked(s.masking, (), Act::setVec(s.encoding, Length::v128, r, Bits::zext(128, x)), setVec(s.encoding, Length::v128, r, Bits::zext(128, x), Vecs::first(r.toNat(), []))),
+                unmasked(s.masking, (), Act::setVec(s.encoding, Length::v128, r, Bits::zext(128, x)), setVec(s.encoding, Length::v128, r, Bits::zext(128, x), Vecs::first(r.to_nat(), []))),
             store(s, a) =>
                 unmasked(s.masking, (), Act::address(a).bind(λ la => Act::storeVec(s.length, la, x.snd)), bind(Act::address(a), λ la => Act::storeVec(s.length, la, x.snd), address(a), λ la => storeVec(s.length, la, x.snd, Refl()))),
             general(sz, d) => match d {
@@ -1108,7 +1108,7 @@ namespace Keeps {
         let quotient :=
             Scalar::negateIf(bne(Sign::negative(a, sign), Sign::negative(b, sign)), dividend.div_nat(divisor));
         let remainder := Scalar::negateIf(Sign::negative(a, sign), dividend.mod_nat(divisor));
-        Act::need(Need::holds(! (beq(b.toNat(), 0) || sign.overflows(sz.bits(), quotient)))).bind(λ _ => Act::writeGpr(sz, Gpr::rax, Bits::zext(sz.bits(), quotient)).bind(λ _ => Act::writeReg(Arithmetic::upperHalf(sz), Bits::zext(sz.bits(), remainder)).bind(λ _ => Act::effect(u.flags, FlagChange::undefinedFlags(Sign::pick(ChipResult::div, ChipResult::idiv, sign), [a, Bits::zext(sz.bits() + sz.bits(), b)]), e))))
+        Act::need(Need::holds(! (beq(b.to_nat(), 0) || sign.overflows(sz.bits(), quotient)))).bind(λ _ => Act::writeGpr(sz, Gpr::rax, Bits::zext(sz.bits(), quotient)).bind(λ _ => Act::writeReg(Arithmetic::upperHalf(sz), Bits::zext(sz.bits(), remainder)).bind(λ _ => Act::effect(u.flags, FlagChange::undefinedFlags(Sign::pick(ChipResult::div, ChipResult::idiv, sign), [a, Bits::zext(sz.bits() + sz.bits(), b)]), e))))
     }
 
     theorem quotient_keeps(
@@ -1254,7 +1254,7 @@ namespace Keeps {
             },
             rorx(size, dst, src, c) => {
                 let sz := size.size();
-                let value := λ (x: Bits(sz.bits())) => ShiftOp::apply(x, c.toNat(), ShiftOp::ror);
+                let value := λ (x: Bits(sz.bits())) => ShiftOp::apply(x, c.to_nat(), ShiftOp::ror);
                 bind(Act::readRegMem(src), λ x => Act::writeGpr(sz, dst, value(x)), readRegMem(src), λ x => writeGpr(sz, dst, value(x), Gprs::first(dst, [])))
             },
             _ => described(u, i.recipe()),
@@ -1283,7 +1283,7 @@ namespace Keeps {
         match i {
             scan(start, size, dst, src) => {
                 let sz := size.size();
-                let zero := λ (x: Bits(sz.bits())) => beq(x.toNat(), 0);
+                let zero := λ (x: Bits(sz.bits())) => beq(x.to_nat(), 0);
                 let flags := λ (x: Bits(sz.bits())) => Act::setFlags(λ f => u.flags with { zf = zero(x), df = f.df });
                 let rest :=
                     λ (x, old: Bits(sz.bits())) => scanWrite(u, start, sz, dst, x, old, zero(x)).bind(λ _ => flags(x));
@@ -1293,14 +1293,14 @@ namespace Keeps {
                 let sz := size.size();
                 let value := λ (x: Bits(sz.bits())) => Bits::ofNat(sz.bits(), Half::zeros(x, start));
                 let change :=
-                    λ (x: Bits(sz.bits())) => FlagChange::leaving(λ (f: Flags) => f with { cf = beq(x.toNat(), 0), zf = beq(Half::zeros(x, start), 0) }, [Flag::pf, Flag::af, Flag::sf, Flag::of], Half::pick(ChipResult::tzcnt, ChipResult::lzcnt, start), _, [x]);
+                    λ (x: Bits(sz.bits())) => FlagChange::leaving(λ (f: Flags) => f with { cf = beq(x.to_nat(), 0), zf = beq(Half::zeros(x, start), 0) }, [Flag::pf, Flag::af, Flag::sf, Flag::of], Half::pick(ChipResult::tzcnt, ChipResult::lzcnt, start), _, [x]);
                 let last := λ (x: Bits(sz.bits())) => Act::effect(u.flags, change(x), e);
                 bind(Act::readRegMem(src), λ x => Act::writeGpr(sz, dst, value(x)).bind(λ _ => last(x)), readRegMem(src), λ x => bind(Act::writeGpr(sz, dst, value(x)), λ _ => last(x), writeGpr(sz, dst, value(x), Gprs::first(dst, [])), λ _ => effect(u.flags, change(x), e, Refl())))
             },
             popcnt(size, dst, src, e) => {
                 let sz := size.size();
                 let value := λ (x: Bits(sz.bits())) => Bits::ofNat(sz.bits(), x.onePositions().length());
-                let change := λ (x: Bits(sz.bits())) => FlagChange::exact(Flags::only(Flag::zf, beq(x.toNat(), 0)));
+                let change := λ (x: Bits(sz.bits())) => FlagChange::exact(Flags::only(Flag::zf, beq(x.to_nat(), 0)));
                 let last := λ (x: Bits(sz.bits())) => Act::effect(u.flags, change(x), e);
                 bind(Act::readRegMem(src), λ x => Act::writeGpr(sz, dst, value(x)).bind(λ _ => last(x)), readRegMem(src), λ x => bind(Act::writeGpr(sz, dst, value(x)), λ _ => last(x), writeGpr(sz, dst, value(x), Gprs::first(dst, [])), λ _ => effect(u.flags, change(x), e, Refl())))
             },

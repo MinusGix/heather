@@ -206,7 +206,7 @@ namespace Paging {
             user => guardThen(Regs::takesUser(r, a) && r.uintr.pending(), (Accepted::user, a)),
             earlier(vector') => {
                 let top <- a.deliverable();
-                guardThen(p.allows(Choice::earlierVectorFirst) && Regs::takesInterrupts(r, a) && (! Regs::masks(r, top)) && beq(Apic::priorityClass(vector'), Apic::priorityClass(top)) && Bits::bit(a.irr & a.offered, vector'.toNat()), (Accepted::deliver(Interrupt::external(vector')), a.dispatch(vector')))
+                guardThen(p.allows(Choice::earlierVectorFirst) && Regs::takesInterrupts(r, a) && (! Regs::masks(r, top)) && beq(Apic::priorityClass(vector'), Apic::priorityClass(top)) && Bits::bit(a.irr & a.offered, vector'.to_nat()), (Accepted::deliver(Interrupt::external(vector')), a.dispatch(vector')))
             },
             diverted(x) => guardThen(Regs::diverts(r, a, x), (Accepted::diverted(x), a)),
         }

@@ -172,8 +172,8 @@ namespace Sign {
 
     fn toInt({ n: ℕ }, x: Bits(n), y: Sign) → Int {
         match y {
-            unsigned => OfNat(x.toNat()),
-            signed => x.toInt(),
+            unsigned => OfNat(x.to_nat()),
+            signed => x.to_int(),
         }
     }
 
@@ -343,7 +343,7 @@ namespace Half {
     fn firstSet({ n: ℕ }, x: Bits(n), y: Half) → ℕ {
         match y {
             low => Lanes::trailingZeros(x),
-            high => x.toNat().log2(),
+            high => x.to_nat().log2(),
         }
     }
 }

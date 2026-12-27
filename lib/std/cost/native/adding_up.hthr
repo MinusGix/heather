@@ -43,7 +43,7 @@ import native::scope;
 import native::table;
 import native::value;
 
-fn add_up(xs: List<u32>, n: u64, fits: n.toNat() <= xs.len()) → u32 {
+fn add_up(xs: List<u32>, n: u64, fits: n.to_nat() <= xs.len()) → u32 {
     let mut sum: u32 := 0;
     for i in n {
         sum := sum + xs[i];
@@ -65,10 +65,10 @@ namespace Native {
 
     fn touch(last: Option<ℕ>, line: ℕ) → Option<ℕ> × ℕ { (Some(line), 4 + 196 * far(last, line)) }
 
-    fn line_of(w: Width, from: ℕ → ℕ, i: u64) → ℕ { (from(0) + bytes(w) * i.toNat()) / 64 }
+    fn line_of(w: Width, from: ℕ → ℕ, i: u64) → ℕ { (from(0) + bytes(w) * i.to_nat()) / 64 }
 
     // The memory from Linux starts at the same address in every program.
-    fn line_of_memory(w: Width, i: u64) → ℕ { (Space::first.toNat() + bytes(w) * i.toNat()) / 64 }
+    fn line_of_memory(w: Width, i: u64) → ℕ { (Space::first.to_nat() + bytes(w) * i.to_nat()) / 64 }
 
     // The memory that an operation uses. Through a `&mut` nobody knows which line it is: a run has
     // the way from owner to owner there, and not an address. So each access is far away.
@@ -226,7 +226,7 @@ namespace Native {
         }
     }
 
-    theorem add_up_inferred: add_up::native.cost_le(memory, λ xs n _ => 200 * n.toNat()) {
+    theorem add_up_inferred: add_up::native.cost_le(memory, λ xs n _ => 200 * n.to_nat()) {
         add_up::native.cost_by_prices(memory_below, add_up::native.time_counted(Refl()))
     }
 
@@ -284,7 +284,7 @@ namespace Native {
         in_all(n, _, _, _, far_one(last, _), (by omega: (from + 4 * n) / 64 <= (from + 4 * 0) / 64 + n / 16 + 1))
     }
 
-    theorem next_number(i, n: u64, on: i.unsigned_lt_bit(n)): (i + 1).toNat() = i.toNat() + 1 {
+    theorem next_number(i, n: u64, on: i.unsigned_lt_bit(n)): (i + 1).to_nat() = i.to_nat() + 1 {
         let below := is_below(on);
         by omega
     }
@@ -292,10 +292,10 @@ namespace Native {
     theorem at_most_all({ k, left, total, most: ℕ }, h: k + left <= total, g: total <= most): k <= most { by omega }
 
     // 16 words are in a line, and the first and the last line may have fewer.
-    theorem add_up_near: add_up::native.cost_le(memory, λ xs n _ => 4 * n.toNat() + 196 * (n.toNat() / 16 + 2)) {
+    theorem add_up_near: add_up::native.cost_le(memory, λ xs n _ => 4 * n.to_nat() + 196 * (n.to_nat() / 16 + 2)) {
         add_up::native.cost_by(
             λ xs _ n _ fits D calls clock under from s =>
-                ⟨λ _ last i sum => to_read(from(0), n.toNat(), last, i.toNat()), λ _ last k i sum so => ⟨λ go => read_one(from(0), n.toNat(), last, i.toNat(), (i + 1).toNat(), k, to_read(from(0), n.toNat(), s, 0), is_below(go), next_number(i, n, go), so), λ stop => at_most_all(so, few_lines(from(0), n.toNat(), s))⟩⟩
+                ⟨λ _ last i sum => to_read(from(0), n.to_nat(), last, i.to_nat()), λ _ last k i sum so => ⟨λ go => read_one(from(0), n.to_nat(), last, i.to_nat(), (i + 1).to_nat(), k, to_read(from(0), n.to_nat(), s, 0), is_below(go), next_number(i, n, go), so), λ stop => at_most_all(so, few_lines(from(0), n.to_nat(), s))⟩⟩
         )
     }
 }

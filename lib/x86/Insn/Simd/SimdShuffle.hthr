@@ -171,11 +171,11 @@ namespace SimdShuffle {
                 VecOperand::writeBits(MaskOperands::shape(Size::b8, v), v.dst, λ i => pair.fst.lane(64, i / 8).bit(pair.snd.field(8 * i, 6)))
             },
             palignr(v, count) =>
-                OrMmx::run(Packed::operands(VecMem::source, Size::b8), Shape::noFaultSuppression, λ n _ => Lanes::zipLanes(Lanes::blockBits(n), Shuffle::alignRight(8 * count.toNat())), v),
+                OrMmx::run(Packed::operands(VecMem::source, Size::b8), Shape::noFaultSuppression, λ n _ => Lanes::zipLanes(Lanes::blockBits(n), Shuffle::alignRight(8 * count.to_nat())), v),
             valign(lane, v, count) =>
-                Operands::run(Packed::operands(λ x => x, lane.size(), v), Shape::noFaultSuppression, λ n _ => Shuffle::alignRight((lane.bits() * count.toNat()) % n)),
+                Operands::run(Packed::operands(λ x => x, lane.size(), v), Shape::noFaultSuppression, λ n _ => Shuffle::alignRight((lane.bits() * count.to_nat()) % n)),
             shiftBytes(direction, v, count) =>
-                OrMmx::run(Unary::operands(λ x => x, Size::b8), Shape::noFaultSuppression, λ n _ _ => Lanes::mapLanes(Lanes::blockBits(n), λ x => Direction::shift(x, 8 * count.toNat(), direction)), v.embed()),
+                OrMmx::run(Unary::operands(λ x => x, Size::b8), Shape::noFaultSuppression, λ n _ _ => Lanes::mapLanes(Lanes::blockBits(n), λ x => Direction::shift(x, 8 * count.to_nat(), direction)), v.embed()),
             blend(lane, v, control) =>
                 Operands::run(Packed::operands(Bottom::elim, lane.size(), v), Shape::faultSuppression, λ _ _ => Shuffle::blendLanes(lane.bits(), λ i => control.bit(i % 8))),
             blendv(lane, v) => {

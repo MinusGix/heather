@@ -147,7 +147,7 @@ namespace Native::Owning::InHeap {
     // What has to be true of a block. If it goes for good it is ours, and not one of those that go already.
     struct BlockArg(wide: Width, who: Names, v: ℕ, at_: u64, slots: List<Option<BitVec(bits(wide))>>, for_good: Bool, goes: List<ℕ>) {
         good: for_good = true → (Places::has(goes, v) = false) × HasName(wide, who, v, at_, slots) × OnlyThere(wide, who, v, at_, slots),
-        read: for_good = false → HasName(wide, who, v, at_, slots) ∨ (0 < slots.len() → who(at_.toNat()) = None),
+        read: for_good = false → HasName(wide, who, v, at_, slots) ∨ (0 < slots.len() → who(at_.to_nat()) = None),
     }
 
     theorem block_facts(
@@ -161,7 +161,7 @@ namespace Native::Owning::InHeap {
         BlockArg(wide, who, v, at_, slots, k, goes)
             → ArgsBlock(who, v, k, spot(wide, at_, slots), goes, reads, sent, read_at)
     {
-        let at2 := at_.toNat();
+        let at2 := at_.to_nat();
         match k {
             true => match slots {
                 [] => λ a => ArgsBlock::mk(

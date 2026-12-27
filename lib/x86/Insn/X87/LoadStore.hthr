@@ -71,7 +71,7 @@ namespace StMem {
 namespace LoadStore {
     fn readDecimal(a: Address) → Sem(Bits(80)) {
         let x <- readTenBytes(a);
-        if Extended::digits(x).all(λ x' => blt(x', 10)) { Stack::computeOne(Ieee::exactly, Extended::ofDecimal(x)) } else { Sem::pure((<- Sem::undefinedResult(ChipResult::badDecimal, 80))([x.toNat()])) }
+        if Extended::digits(x).all(λ x' => blt(x', 10)) { Stack::computeOne(Ieee::exactly, Extended::ofDecimal(x)) } else { Sem::pure((<- Sem::undefinedResult(ChipResult::badDecimal, 80))([x.to_nat()])) }
     }
 }
 

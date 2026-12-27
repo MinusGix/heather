@@ -126,7 +126,7 @@ namespace Native {
     }
 
     // Where the word at this place in a buffer is.
-    fn element(w: Width, p: Bits(64), i: ℕ) → Range { Range::mk(p.add(BitVec::ofNat(bytes_of(w) * i)), bytes_of(w)) }
+    fn element(w: Width, p: Bits(64), i: ℕ) → Range { Range::mk(p.add(BitVec::of_nat(bytes_of(w) * i)), bytes_of(w)) }
 
     // The buffer `xs` starts at `p`, in the area `r`.
     struct Lies(w: Width, m: Bytewise, r: Range, p: Bits(64), xs: List<BitVec(bits(w))>) {
@@ -157,7 +157,7 @@ namespace Native {
     }
 
     struct BufShows(at_: ℕ → Range, w: Width, b: Buf, xs: List<BitVec(bits(w))>, s: Mach) {
-        size: arg_value(s, b.size) = BitVec::ofNat(xs.len()),
+        size: arg_value(s, b.size) = BitVec::of_nat(xs.len()),
         lies: Lies(w, s.mem.bytes, at_(b.area), arg_value(s, b.ptr), xs),
     }
 
@@ -185,7 +185,7 @@ namespace Native {
     fn BufferShows(area: ℕ → Range, w: Width, xs: List<BitVec(bits(w))>, d: Desc, s: Mach) → Sort {
         match d {
             buffer(b) => BufShows(area, w, b, xs, s),
-            changed(a) => arg_value(s, a) = BitVec::ofNat(xs.len()),
+            changed(a) => arg_value(s, a) = BitVec::of_nat(xs.len()),
             gone => Unit,
             _ => Empty,
         }
@@ -428,7 +428,7 @@ namespace Native {
     // ## Elements
 
     theorem joined_offset(p: Linear, k, j: ℕ):
-        p.add(BitVec::ofNat(k)).add(BitVec::ofNat(j)) = p.add(BitVec::ofNat(k + j))
+        p.add(BitVec::of_nat(k)).add(BitVec::of_nat(j)) = p.add(BitVec::of_nat(k + j))
     {
         Linear::plus_plus(p, k, j)
     }
@@ -436,7 +436,7 @@ namespace Native {
     theorem same_offset(
         p: Linear, j, k: ℕ,
         x: j < pow(2, 64), y: k < pow(2, 64),
-        h: p.add(BitVec::ofNat(j)) = p.add(BitVec::ofNat(k)),
+        h: p.add(BitVec::of_nat(j)) = p.add(BitVec::of_nat(k)),
     ): j = k {
         Eq::trans(Linear::between(p, j, x), map_eq(λ (a: Linear) => Bits::toNat(a.sub(p)), _, _, h).trans(Linear::between(p, k, y)))
     }
@@ -460,7 +460,7 @@ namespace Native {
     }
 
     theorem reached(w: Width, p: Bits(64), i: ℕ, a: Linear):
-        p.add(BitVec::ofNat(bytes_of(w) * i + Bits::toNat(a.sub(element(w, p, i).start)))) = a
+        p.add(BitVec::of_nat(bytes_of(w) * i + Bits::toNat(a.sub(element(w, p, i).start)))) = a
     {
         Eq::trans(joined_offset(p, _, _), Linear::reach(element(w, p, i).start, a))
     }
@@ -588,7 +588,7 @@ namespace Native {
             λ j small => {
                 have inside: bytes_of(w) * i + j < bytes_of(w) * xs.len() :=
                     byte_below(w, i, j, xs.len(), below, small);
-                have goes: element(w, constant_at(home, k), i).start.add(BitVec::ofNat(j)) = constant_at(home, k + (bytes_of(w) * i + j)) :=
+                have goes: element(w, constant_at(home, k), i).start.add(BitVec::of_nat(j)) = constant_at(home, k + (bytes_of(w) * i + j)) :=
                     joined_offset(constant_at(home, k), bytes_of(w) * i, j).trans(joined_offset(home, k, bytes_of(w) * i + j));
                 map_eq(m, _, _, goes).trans(h(k + (bytes_of(w) * i + j), part_below(k, _, _, n, inside, fits)).trans(at_.same_(bytes_of(w) * i + j, eq_subst_l(λ (a: ℕ) => bytes_of(w) * i + j < a, size, inside)).trans(table_byte(w, xs)(i, j, below, small))))
             },

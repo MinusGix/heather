@@ -34,7 +34,7 @@ namespace VmxGuest {
     fn notification(g: VmxGuest) → Bits(8) { Bits::zext(8, g.vmcs.get(Vmcs::notificationVector)) }
 
     fn withoutNotification(g: VmxGuest, a: Apic) → Apic {
-        if ! g.notifies(g.notification()) { a } else { a with { irr = a.irr.setBit(g.notification().toNat(), false) } }
+        if ! g.notifies(g.notification()) { a } else { a with { irr = a.irr.setBit(g.notification().to_nat(), false) } }
     }
 
     // Take an interrupt from the APIC or an external controller. The notification vector stays

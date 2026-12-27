@@ -49,5 +49,5 @@ namespace Lanes {
 
     fn trailingZeros({ n: ℕ }, x: Bits(n)) → ℕ { x.onePositions().headD(n) }
 
-    fn leadingZeros({ n: ℕ }, x: Bits(n)) → ℕ { if beq(x, bv(0, n)) { n } else { n - 1 - x.toNat().log2() } }
+    fn leadingZeros({ n: ℕ }, x: Bits(n)) → ℕ { if beq(x, bv(0, n)) { n } else { n - 1 - x.to_nat().log2() } }
 }

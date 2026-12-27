@@ -89,8 +89,8 @@ namespace Access {
     // User code may ask for misaligned accesses to fault; for vectors the check is optional.
     // SDM 3A 7.15, vector 17.
     fn checkAlignment(la: Bits(64), size: ℕ) → Sem(Unit) {
-        let aligned16 := beq(la.toNat() % 16, 0);
-        Sem::when(checksAlignment((<- Sem::regs)) && bne(la.toNat() % size, 0), if ble(size, 8) { Fault::alignmentFault } else { Sem::whenShown(if aligned16 { Choice::wideAlignmentChecked } else { Choice::vectorAlignmentChecked }, Fault::alignmentFault) })
+        let aligned16 := beq(la.to_nat() % 16, 0);
+        Sem::when(checksAlignment((<- Sem::regs)) && bne(la.to_nat() % size, 0), if ble(size, 8) { Fault::alignmentFault } else { Sem::whenShown(if aligned16 { Choice::wideAlignmentChecked } else { Choice::vectorAlignmentChecked }, Fault::alignmentFault) })
     }
 
     // As `linearAddress`, with the check of alignment. If only the end of the operand is out of range,
@@ -105,7 +105,7 @@ namespace Access {
                 let start <- linearAddress(s, offset, 1, kind);
                 let r <- Sem::regs;
                 let misaligned :=
-                    checksAlignment(r) && Regs::in64BitMode(r) && ble(size, 8) && bne(start.toNat() % size, 0);
+                    checksAlignment(r) && Regs::in64BitMode(r) && ble(size, 8) && bne(start.to_nat() % size, 0);
                 <- Sem::whenShown(if misaligned { Choice::endBeforeAlignment } else { Choice::endFaultsFirst }, Sem::raise(e));
                 <- checkAlignment(start, size);
                 <- translateLinear(start, kind).void();

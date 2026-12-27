@@ -280,7 +280,7 @@ fn VectorSet → Sort { Bits(256) }
 
 namespace VectorSet {
     fn highest(x: VectorSet) → Option<Bits(8)> {
-        if beq(x, bv(0, 256)) { None } else { Some(Bits::ofNat(8, x.toNat().log2())) }
+        if beq(x, bv(0, 256)) { None } else { Some(Bits::ofNat(8, x.to_nat().log2())) }
     }
 }
 

@@ -16,7 +16,7 @@ struct Counted<F> {
 namespace Counted {
     fn part(answer: Answer<Bits(64)>, t: List<Byte>) → List<Byte> {
         match answer {
-            Answer::did(n) => t.take(n.toNat()),
+            Answer::did(n) => t.take(n.to_nat()),
             _ => [],
         }
     }

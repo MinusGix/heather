@@ -104,17 +104,17 @@ namespace Native::Optimize::Standard {
     rule theorem mul_power(
         w: Width, x, c: BitVec(bits(w)),
         kc: Constant(c), p: c.popcount() = 1,
-        h: c.ctz().toNat() < bits(w),
-    ): x * c = x << c.ctz().toNat() {
+        h: c.ctz().to_nat() < bits(w),
+    ): x * c = x << c.ctz().to_nat() {
         cong_fn(x.mul(), one_bit(c, has_bits(w), p).is).trans(mul_shifted(x, _))
     }
 
     rule theorem div_power(
         w: Width, x, c: BitVec(bits(w)),
         kc: Constant(c), p: c.popcount() = 1,
-        h: c.ctz().toNat() < bits(w),
+        h: c.ctz().to_nat() < bits(w),
         nz: ¬c = 0,
-    ): x.udiv(c) = x >> c.ctz().toNat() {
+    ): x.udiv(c) = x >> c.ctz().to_nat() {
         cong_fn(x.udiv(), one_bit(c, has_bits(w), p).is).trans(div_shifted(x, _, h))
     }
 
@@ -220,17 +220,17 @@ namespace Native::Optimize::Standard {
     rule theorem shift_add(
         w: Width, x, b, k: BitVec(bits(w)),
         kb: Constant(b), kk: Constant(k),
-        h: k.toNat() < bits(w),
-    ): (x + b) << k.toNat() = (x << k.toNat()) + (b << k.toNat()) {
+        h: k.to_nat() < bits(w),
+    ): (x + b) << k.to_nat() = (x << k.to_nat()) + (b << k.to_nat()) {
         shifted_sum(bits(w), x, b, _)
     }
 
     // Shifts in a row, as long as they don't shift everything out.
     theorem added_shifts(
         w: Width, j, k: BitVec(bits(w)),
-        hj: j.toNat() < bits(w),
-        hk: k.toNat() < bits(w),
-    ): (j + k).toNat() = j.toNat() + k.toNat() {
+        hj: j.to_nat() < bits(w),
+        hk: k.to_nat() < bits(w),
+    ): (j + k).to_nat() = j.to_nat() + k.to_nat() {
         match w {
             _ => by omega,
         }
@@ -239,25 +239,25 @@ namespace Native::Optimize::Standard {
     rule theorem shift_shift(
         w: Width, x, j, k: BitVec(bits(w)),
         kj: Constant(j), kk: Constant(k),
-        hj: j.toNat() < bits(w),
-        hk: k.toNat() < bits(w),
-        h: (j + k).toNat() < bits(w),
-    ): (x << j.toNat()) << k.toNat() = x << (j + k).toNat() {
+        hj: j.to_nat() < bits(w),
+        hk: k.to_nat() < bits(w),
+        h: (j + k).to_nat() < bits(w),
+    ): (x << j.to_nat()) << k.to_nat() = x << (j + k).to_nat() {
         Eq::trans(BitVec::shift_left_add(x, _, _).symm, cong_fn(x.shift_left(), added_shifts(w, j, k, hj, hk)))
     }
 
     rule theorem shift_right_shift(
         w: Width, x, j, k: BitVec(bits(w)),
         kj: Constant(j), kk: Constant(k),
-        hj: j.toNat() < bits(w),
-        hk: k.toNat() < bits(w),
-        h: (j + k).toNat() < bits(w),
-    ): (x >> j.toNat()) >> k.toNat() = x >>(j + k).toNat() {
+        hj: j.to_nat() < bits(w),
+        hk: k.to_nat() < bits(w),
+        h: (j + k).to_nat() < bits(w),
+    ): (x >> j.to_nat()) >> k.to_nat() = x >>(j + k).to_nat() {
         Eq::trans(BitVec::shift_right_add(x, _, _).symm, cong_fn(x.shift_right(), added_shifts(w, j, k, hj, hk)))
     }
 
-    rule theorem down_and_up(w: Width, x, k: BitVec(bits(w)), kk: Constant(k), h: k.toNat() < bits(w)):
-        (x >> k.toNat()) << k.toNat() = x & BitVec::complement((1 << k.toNat()) - 1)
+    rule theorem down_and_up(w: Width, x, k: BitVec(bits(w)), kk: Constant(k), h: k.to_nat() < bits(w)):
+        (x >> k.to_nat()) << k.to_nat() = x & BitVec::complement((1 << k.to_nat()) - 1)
     {
         BitVec::shift_right_shift_left(_, _, x).trans(cong_fn(λ (m: BitVec(bits(w))) => x & m.complement(), low_bits(bits(w), _, h)))
     }
@@ -284,20 +284,20 @@ namespace Native::Optimize::Standard {
     rule theorem rotate(
         w: Width, x, k, m: BitVec(bits(w)),
         kk: Constant(k), km: Constant(m),
-        h: k.toNat() < bits(w),
-        l: m.toNat() < bits(w),
-        whole: k + m = BitVec::ofNat(bits(w)),
-    ): (x >> k.toNat()) | (x << m.toNat()) = x.rotr(k.toNat()) {
+        h: k.to_nat() < bits(w),
+        l: m.to_nat() < bits(w),
+        whole: k + m = BitVec::of_nat(bits(w)),
+    ): (x >> k.to_nat()) | (x << m.to_nat()) = x.rotr(k.to_nat()) {
         rotates(w, x, k, m, h, l, whole)
     }
 
     rule theorem rotate_xor(
         w: Width, x, k, m: BitVec(bits(w)),
         kk: Constant(k), km: Constant(m),
-        h: k.toNat() < bits(w),
-        l: m.toNat() < bits(w),
-        whole: k + m = BitVec::ofNat(bits(w)),
-    ): (x >> k.toNat()) ⊕ (x << m.toNat()) = x.rotr(k.toNat()) {
+        h: k.to_nat() < bits(w),
+        l: m.to_nat() < bits(w),
+        whole: k + m = BitVec::of_nat(bits(w)),
+    ): (x >> k.to_nat()) ⊕ (x << m.to_nat()) = x.rotr(k.to_nat()) {
         parts_apart(bits(w), x, _, _, whole_width(w, k, m, h, l, whole)).trans(rotates(w, x, k, m, h, l, whole))
     }
 
@@ -342,7 +342,7 @@ namespace Native::Optimize::Standard {
     rule theorem at_most_self(w: Width, x: BitVec(bits(w))): x.unsigned_le_bit(x) { leb_true(_, _, le_refl(_)) }
 
     rule theorem below_self(w: Width, x: BitVec(bits(w))): x.unsigned_lt_bit(x) = false {
-        reflected_false(_, leb_reflects(Succ(x.toNat()), x.toNat()), by omega)
+        reflected_false(_, leb_reflects(Succ(x.to_nat()), x.to_nat()), by omega)
     }
 
     rule theorem equal_shifted(
@@ -367,7 +367,7 @@ namespace Native::Optimize::Standard {
     }
 
     rule theorem xor_is_zero(w: Width, x, y: BitVec(bits(w))): (x ⊕ y).eq_bit(0) = x.eq_bit(y) {
-        let z := BitVec::xor_self(bits(w), y).trans(BitVec::ofNat_zero(bits(w)).symm);
+        let z := BitVec::xor_self(bits(w), y).trans(BitVec::of_nat_zero(bits(w)).symm);
         same_answer(_, _, x, y, λ h => Eq::trans(xor_back(w, x, y), cong_fn(λ (a: BitVec(bits(w))) => a ⊕ y, h.trans(z.symm)).trans(xor_back(w, y, y))), λ h => cong_fn(λ (a: BitVec(bits(w))) => a ⊕ y, h).trans(z))
     }
 
@@ -539,9 +539,9 @@ namespace Native::Optimize::Standard {
 
     rule theorem shifted_at_most(
         w: Width, x, z, k: BitVec(bits(w)),
-        hk: k.toNat() < bits(w),
+        hk: k.to_nat() < bits(w),
         b: x <= z,
-    ): (x >> k.toNat()).unsigned_le_bit(z) {
+    ): (x >> k.to_nat()).unsigned_le_bit(z) {
         leb_true(_, _, le_trans(_, _, _, shifted_low(bits(w), x, _), b))
     }
 
@@ -549,10 +549,10 @@ namespace Native::Optimize::Standard {
     // is below.
     rule theorem middle_at_most(
         w: Width, x, y, z, k: BitVec(bits(w)),
-        hk: k.toNat() < bits(w),
+        hk: k.to_nat() < bits(w),
         h: x < y,
         b: y <= z,
-    ): (x + ((y - x) >> k.toNat())).unsigned_le_bit(z) {
+    ): (x + ((y - x) >> k.to_nat())).unsigned_le_bit(z) {
         leb_true(_, _, le_trans(_, _, _, middle_low(bits(w), x, y, _, h), b))
     }
 

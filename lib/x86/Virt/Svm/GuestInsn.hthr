@@ -65,7 +65,7 @@ namespace Prog {
             ret(a) => Prog::ret((a, left)),
             exit(x) => Prog::exit(if locked { Exit::stuck(Unmodelled::system) } else { x }),
             ask(q, k) =>
-                q.locksBus().bind(λ locks => if locks && beq(left, 0) { spent } else { Prog::ask(q, λ a => countLocks(spent, left - locks.toNat(), locked || locks, k(a))) }),
+                q.locksBus().bind(λ locks => if locks && beq(left, 0) { spent } else { Prog::ask(q, λ a => countLocks(spent, left - locks.to_nat(), locked || locks, k(a))) }),
         }
     }
 }
@@ -97,7 +97,7 @@ namespace SvmGuest {
     // A scaled value may be ahead by at most the ratio's whole part plus 8.
     fn tsc(g: SvmGuest) → Sem(Bits(64) → Bits(64)) {
         let ratio <- Virt::tscRatio;
-        let ahead <- Sem::anyUpTo(if beq(ratio, Virt::unscaled) { 0 } else { (ratio >> 32).toNat() + 8 });
+        let ahead <- Sem::anyUpTo(if beq(ratio, Virt::unscaled) { 0 } else { (ratio >> 32).to_nat() + 8 });
         Sem::pure(λ tsc => Virt::scaledBy(ratio, tsc).slice(32, 64) + Bits::ofNat(64, ahead) + g.vmcb.word(Vmcb::tscOffset))
     }
 

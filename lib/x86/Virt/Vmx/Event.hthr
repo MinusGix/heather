@@ -106,7 +106,7 @@ namespace VmxGuest {
 
     fn catches(g: VmxGuest, event: EventWord) → Bool {
         let matched := beq((event >> 32) & g.vmcs.get(Vmcs::pageFaultMask), g.vmcs.get(Vmcs::pageFaultMatch));
-        beq(g.vmcs.get(Vmcs::exceptionBitmap).bit(event.vector().toNat()), bne(event.vector(), VectorOf::pageFault) || matched)
+        beq(g.vmcs.get(Vmcs::exceptionBitmap).bit(event.vector().to_nat()), bne(event.vector(), VectorOf::pageFault) || matched)
     }
 
     // RIP and RF as a handler would find them. RF may be lost (Intel erratum EMR8).
@@ -159,12 +159,12 @@ namespace VmxGuest {
     // may have been left busy. SDM 3C 28.5.8.1.
     fn converts(g: VmxGuest, during: Virt::ExitContext, f: NestedFault) → Sem(Bool) {
         let able := g.vmcs.has(VmxControl::eptViolationVe) && (<- Sem::regs).cr0.pe && during.event.isNone();
-        if ! able { Sem::pure(false) } else { if bne((<- Virt::loadPhysical(32, g.vmcs.get(Vmcs::veInformation).toNat() + 4)), bv(0, 32)) { Sem::pure(false) } else if beq(f.suppressVe, Some(true)) { Sem::showsIf(Choice::suppressIgnored, f.target.purpose.isTable()) } else if f.suppressVe.isNone() || during.userInterrupt || f.target.access.isShadow() { Sem::anyBool } else { Sem::pure(true) } }
+        if ! able { Sem::pure(false) } else { if bne((<- Virt::loadPhysical(32, g.vmcs.get(Vmcs::veInformation).to_nat() + 4)), bv(0, 32)) { Sem::pure(false) } else if beq(f.suppressVe, Some(true)) { Sem::showsIf(Choice::suppressIgnored, f.target.purpose.isTable()) } else if f.suppressVe.isNone() || during.userInterrupt || f.target.access.isShadow() { Sem::anyBool } else { Sem::pure(true) } }
     }
 
     // SDM 3C Table 28-23.
     fn raiseVe(g: VmxGuest, during: Virt::ExitContext, info, linear, physical: Bits(64)) → Sem(Unit) {
-        let area := g.vmcs.get(Vmcs::veInformation).toNat();
+        let area := g.vmcs.get(Vmcs::veInformation).to_nat();
         let reason := VmxGuest::reasonWord(VmxExit::eptViolation, false);
         <- Sem::forM(λ x => Virt::storePhysical(area + (8 * x.snd), x.fst), [reason | Masks::high32, info, linear, physical].zipIdx());
         <- Virt::storePhysical(area + 32, Bits::zext(16, g.vmcs.get(Vmcs::eptpIndex)));
@@ -261,7 +261,7 @@ namespace VmxGuest {
 
     fn touchTask(t: SystemTable) → Sem(Unit) {
         Sem::maybe({
-            let la := t.base + Bits::ofNat(64, (<- Sem::anyUpTo(min(t.limit.toNat(), 0x6B))));
+            let la := t.base + Bits::ofNat(64, (<- Sem::anyUpTo(min(t.limit.to_nat(), 0x6B))));
             Sem::lift(Physical::translate(la, Access(kind = (<- Sem::anyOf(AccessKind::read, [AccessKind::write])), privilege = Privilege::implicit_, width = Size32Up::b32))).void()
         })
     }

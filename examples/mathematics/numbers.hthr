@@ -141,7 +141,7 @@ theorem one_wrong_digit(
 
 //
 // It is the value at 0 of `s + a * x + b * x²`, and each person has the value at another place, mod a large prime.
-inst fn shares → DecidableField<Mod(2 ^ 61 - 1)> { Mod::decidable_field(Prime::mersenne_61) }
+inst fn shares → Field<Mod(2 ^ 61 - 1)> { Mod::field(Prime::mersenne_61) }
 
 fn places → Matrix<Mod(2 ^ 61 - 1), 3, 3> { [[1, 1, 1], [1, 3, 9], [1, 4, 16]] }
 

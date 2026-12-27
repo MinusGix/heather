@@ -12,9 +12,9 @@ namespace Native::Spread {
     // ## One register
 
     theorem next_place(w: Width, p: Bits(64), i, j: ℕ):
-        word_place(w, p, i).add(BitVec::ofNat(bytes_of(w) * j)) = word_place(w, p, i + j)
+        word_place(w, p, i).add(BitVec::of_nat(bytes_of(w) * j)) = word_place(w, p, i + j)
     {
-        Linear::plus_plus(p, mul(bytes_of(w), i), mul(bytes_of(w), j)).trans(cong_fn(λ a => p.add(BitVec::ofNat(a)), mul_add_distr(bytes_of(w), i, j).symm))
+        Linear::plus_plus(p, mul(bytes_of(w), i), mul(bytes_of(w), j)).trans(cong_fn(λ a => p.add(BitVec::of_nat(a)), mul_add_distr(bytes_of(w), i, j).symm))
     }
 
     inductive Side(j, m, n: ℕ) {
@@ -51,7 +51,7 @@ namespace Native::Spread {
             let start := word_place(w, p, i);
             have inside: Range::mk(start, mul(parts, bytes_of(w))).Has(a) :=
                 eq_subst_l(λ (b: ℕ) => Range::mk(start, b).Has(a), mul_comm(parts, bytes_of(w)).trans(whole), in_part);
-            let j := div(a.sub(start).toNat(), bytes_of(w));
+            let j := div(a.sub(start).to_nat(), bytes_of(w));
             have less: j < parts := byte_place(_, bytes_of(w), parts, inside);
             have here: element(w, p, i + j).Has(a) :=
                 eq_subst_r(λ (la: Linear) => Range::mk(la, bytes_of(w)).Has(a), next_place(w, p, i, j), in_item(w, start, parts, a, inside));
@@ -141,7 +141,7 @@ namespace Native::Spread {
         { x: Lanes<Bits(bits(w)), n> }, p, i: Arg, k, count, parts: ℕ, a: Registers, s: Mach,
         lies: Lies(w, s.mem.bytes, r, arg_value(s, p), xs),
         can: CanWrite(f, r),
-        is_: BitVec::toNat(arg_value(s, i)) = k,
+        is_: BitVec::to_nat(arg_value(s, i)) = k,
         whole: mul(bytes_of(w), parts) = 16,
         there: k + n <= xs.len(),
         all: mul(count, parts) <= n,
@@ -230,7 +230,7 @@ namespace Native::Spread {
         now: Versions, ok: Bool, w: Width, b: Buf, ws: List<ℕ>, i: Arg, a: Registers, xs: List<BitVec(bits(w))>,
         k, m: ℕ, x: Lanes<Bits(bits(w)), m>, s: Mach,
         h: ∀ at': ℕ → Bits(64), Below(n, s.at, at') → BufShows(under(A, who), w, b, xs, Mach::mk(at', s.mem)),
-        is_: BitVec::toNat(arg_value(s, i)) = k,
+        is_: BitVec::to_nat(arg_value(s, i)) = k,
         there: k + m <= xs.len(),
         fills: mul(bytes_of(w), lanes_in(w)) = 16,
         whole: mul(registers_for(m, w), lanes_in(w)) = m,
@@ -258,7 +258,7 @@ namespace Native::Spread {
             λ at' below => {
                 have old: Below(n, s.at, at') :=
                     eq_subst_r(λ (from_: ℕ → Bits(64)) => Below(n, from_, at'), done.words, below);
-                BufShows::mk(Eq::trans(h(at', old).size, cong_fn(λ (k: ℕ) => BitVec::ofNat(k), lanes_stored(xs, k, x, there))), eq_subst_l(λ (p: Bits(64)) => Lies(w, t.mem.bytes, area, p, new), arg_kept(b.ptr, n, ptr, s, at', t.mem, old), lies_after(here, there, done)))
+                BufShows::mk(Eq::trans(h(at', old).size, cong_fn(λ (k: ℕ) => BitVec::of_nat(k), lanes_stored(xs, k, x, there))), eq_subst_l(λ (p: Bits(64)) => Lies(w, t.mem.bytes, area, p, new), arg_kept(b.ptr, n, ptr, s, at', t.mem, old), lies_after(here, there, done)))
             },
             (le_refl(_), low),
         )

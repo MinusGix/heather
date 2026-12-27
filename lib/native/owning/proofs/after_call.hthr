@@ -229,7 +229,7 @@ namespace Native::Owning::InHeap {
                         Inl(no) => impossible_tf(no.fst.symm.trans(not_ours)),
                         Inr(x) => x.snd,
                     };
-                    have stays: (some: 0 < st.witness.len()) → (Places::has(came, k.at_.toNat()) = false) × (after(k.at_.toNat()) = was(k.at_.toNat())) := λ some => {
+                    have stays: (some: 0 < st.witness.len()) → (Places::has(came, k.at_.to_nat()) = false) × (after(k.at_.to_nat()) = was(k.at_.to_nat())) := λ some => {
                         let l := theirs.stays(some);
                         theirs_stays(w, _, l.fst, some_there(l.snd.here))
                     };

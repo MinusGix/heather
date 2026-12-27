@@ -154,11 +154,11 @@ namespace Puts {
         m: Byte,
         a: m.field(6, 2) = 3, b: m.field(0, 3) = 0, c: m.field(3, 3) = 0,
     ): beq(m, bv(0xC0, 8)) {
-        let top: (m.toNat() / 64) % 4 = 3 := Path::then(Path::back(Feed::field_eq(m, 6, 2)), a);
-        let low: (m.toNat() / 1) % 8 = 0 := Path::then(Path::back(Feed::field_eq(m, 0, 3)), b);
-        let mid: (m.toNat() / 8) % 8 = 0 := Path::then(Path::back(Feed::field_eq(m, 3, 3)), c);
-        let lt: m.toNat() < 256 := Native::toNat_lt(m);
-        let number: m.toNat() = 192 := by ground(top, low, mid, lt);
+        let top: (m.to_nat() / 64) % 4 = 3 := Path::then(Path::back(Feed::field_eq(m, 6, 2)), a);
+        let low: (m.to_nat() / 1) % 8 = 0 := Path::then(Path::back(Feed::field_eq(m, 0, 3)), b);
+        let mid: (m.to_nat() / 8) % 8 = 0 := Path::then(Path::back(Feed::field_eq(m, 3, 3)), c);
+        let lt: m.to_nat() < 256 := Native::toNat_lt(m);
+        let number: m.to_nat() = 192 := by ground(top, low, mid, lt);
         let same: m = bv(0xC0, 8) := Native::word_ext(_, _, number);
         Path::carry(λ (x: Byte) => beq(x, bv(0xC0, 8)), Path::back(same), Refl())
     }
@@ -247,14 +247,14 @@ namespace Puts {
         (Bits::slice(c, 6, 2) = s) × (Bits::slice(c, 4, 2) = d) × (Bits::slice(c, 0, 4) = z)
     } {
         let c: Byte := s.append(d).append(z);
-        let hs: s.toNat() < 4 := Native::toNat_lt(s);
-        let hd: d.toNat() < 4 := Native::toNat_lt(d);
-        let hz: z.toNat() < 16 := Native::toNat_lt(z);
-        let inner: Bits::toNat(s.append(d)) = (s.toNat() * 4 + d.toNat()) % 16 :=
-            Native::toNat_ofNat(4, s.toNat() * 4 + d.toNat());
-        let outer: c.toNat() = (Bits::toNat(s.append(d)) * 16 + z.toNat()) % 256 :=
-            Native::toNat_ofNat(8, Bits::toNat(s.append(d)) * 16 + z.toNat());
-        let total: c.toNat() = 64 * s.toNat() + 16 * d.toNat() + z.toNat() :=
+        let hs: s.to_nat() < 4 := Native::toNat_lt(s);
+        let hd: d.to_nat() < 4 := Native::toNat_lt(d);
+        let hz: z.to_nat() < 16 := Native::toNat_lt(z);
+        let inner: Bits::toNat(s.append(d)) = (s.to_nat() * 4 + d.to_nat()) % 16 :=
+            Native::toNat_ofNat(4, s.to_nat() * 4 + d.to_nat());
+        let outer: c.to_nat() = (Bits::toNat(s.append(d)) * 16 + z.to_nat()) % 256 :=
+            Native::toNat_ofNat(8, Bits::toNat(s.append(d)) * 16 + z.to_nat());
+        let total: c.to_nat() = 64 * s.to_nat() + 16 * d.to_nat() + z.to_nat() :=
             Row_insertps_total(_, _, _, _, _, hs, hd, hz, inner, outer);
         (Native::word_ext(_, _, Path::then(Feed::field_eq(c, 6, 2), Row_insertps_high(_, _, _, _, hs, hd, hz, total))),
             (Native::word_ext(_, _, Path::then(Feed::field_eq(c, 4, 2), Row_insertps_mid(_, _, _, _, hs, hd, hz, total))),
@@ -286,9 +286,10 @@ namespace Puts {
         (Bits::slice(c, 4, 4) = a) × (Bits::slice(c, 0, 4) = b)
     } {
         let c: Byte := a.append(b);
-        let ha: a.toNat() < 16 := Native::toNat_lt(a);
-        let hb: b.toNat() < 16 := Native::toNat_lt(b);
-        let total: c.toNat() = (a.toNat() * 16 + b.toNat()) % 256 := Native::toNat_ofNat(8, a.toNat() * 16 + b.toNat());
+        let ha: a.to_nat() < 16 := Native::toNat_lt(a);
+        let hb: b.to_nat() < 16 := Native::toNat_lt(b);
+        let total: c.to_nat() = (a.to_nat() * 16 + b.to_nat()) % 256 :=
+            Native::toNat_ofNat(8, a.to_nat() * 16 + b.to_nat());
         (Native::word_ext(_, _, Path::then(Feed::field_eq(c, 4, 4), Row_dpp_high(_, _, _, ha, hb, total))), Native::word_ext(_, _, Path::then(Feed::field_eq(c, 0, 4), Row_dpp_low(_, _, _, ha, hb, total))))
     }
 
@@ -309,7 +310,7 @@ namespace Puts {
     }
 
     theorem Row_sm3({ n: Bits(5) }, { dst, left: VReg }, { src: VecMem }):
-        Puts<_>([Slots::Slot::vvvv, ..Slots::regSlots] ++ Slots::immSlots, Field::imm8.bind(λ x => Field::vecReg.bind(λ x1 => Field::vvvvVec.bind(λ x2 => DecodeM::pure(Instr::crypto(Crypto::sm3(Sm3Op::rnds2(x.slice(1, 5)), x1, x2, src)))))), Instr::crypto(Crypto::sm3(Sm3Op::rnds2(n), dst, left, src)), Operands::join([x86::Encode::Field::Field::imm8(Prefixes::byte(2 * n.toNat())), x86::Encode::Field::Field::vecReg(dst), x86::Encode::Field::Field::vvvvVec(left)]))
+        Puts<_>([Slots::Slot::vvvv, ..Slots::regSlots] ++ Slots::immSlots, Field::imm8.bind(λ x => Field::vecReg.bind(λ x1 => Field::vvvvVec.bind(λ x2 => DecodeM::pure(Instr::crypto(Crypto::sm3(Sm3Op::rnds2(x.slice(1, 5)), x1, x2, src)))))), Instr::crypto(Crypto::sm3(Sm3Op::rnds2(n), dst, left, src)), Operands::join([x86::Encode::Field::Field::imm8(Prefixes::byte(2 * n.to_nat())), x86::Encode::Field::Field::vecReg(dst), x86::Encode::Field::Field::vvvvVec(left)]))
     {
         Puts::to(Steps::to(Puts::next(_, Puts::imm8, Puts::next(_, Puts::vecReg, Puts::next(_, Puts::vvvvVec, Steps::done))), Refl()), Path::along(λ x => Instr::crypto(Crypto::sm3(Sm3Op::rnds2(x), dst, left, src)), Native::word_ext(_, _, by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Native::toNat_lt(n), PutsRule::seqs, PutsRule::chain, PutsRule::fit, PutsRule::fitReg, PutsRule::fitMem, Slots::seq, Slots::apart, Slots::widens, Slots::wellFormed, Slots::implies, Slots::fieldSlots, Operands::join, DecodeM::regOrMem, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Bits::ofNat, Bits::toNat, List::contains, List::all, List::any, Option::any, List::filter, Slots::regSlots, Slots::immSlots))))
     }

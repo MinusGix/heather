@@ -136,7 +136,7 @@ namespace Native {
     fn results_count(f: Routine) → ℕ { results_from(f.ways) + most_words(f.ways) }
 
     // With several ways to return, the first word says which one it was.
-    fn way_number(k: ℕ) → Bits(64) { Bits::zext(64, BitVec::ofNat(k, n := 32)) }
+    fn way_number(k: ℕ) → Bits(64) { Bits::zext(64, BitVec::of_nat(k, n := 32)) }
 
     fn result_places(v: Convention, ways: Ways) → List<ℕ> { way(many_ways(ways), [0, ..v.results], v.results) }
 
@@ -201,5 +201,5 @@ namespace Native {
     }
 
     // The constant that is `k` bytes after the first one.
-    fn constant_at(home: Linear, k: ℕ) → Linear { home.add(BitVec::ofNat(k)) }
+    fn constant_at(home: Linear, k: ℕ) → Linear { home.add(BitVec::of_nat(k)) }
 }

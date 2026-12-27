@@ -35,7 +35,7 @@ const LEMMAS: &[&str] = &[
     "Ground::distinct", "Ground::divided", "Ground::last", "Ground::more", "Ground::neither",
     "Ground::not_false", "Ground::not_true", "Ground::or_right", "Ground::positive",
     "Ground::rest", "Ground::same_after_all", "Ground::word_apart", "Ground::zero_left", "Ground::zero_right", "And", "LawfulEq",
-    "DecidableEq", "mul_comm", "BitVec::toNat_inj", "BitVec::toNat_lt_pow", "BitVec::toNat_ofNat_mod",
+    "DecidableEq", "mul_comm", "BitVec::to_nat_inj", "BitVec::to_nat_lt_pow", "BitVec::to_nat_of_nat_mod",
     "std::num::nat::div_div", "std::num::nat::div_mod_eq_mod_div", "std::num::nat::div_mod_unique",
     "std::num::nat::mod_mul_mod", "std::num::nat::sub_add_cancel", "std::num::nat::sub_le",
 ];
@@ -457,7 +457,7 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
         for (name, k) in [
             ("Bool::and", Known::And), ("Bool::or", Known::Or), ("Bool::not", Known::Not), ("leb", Known::AtMost),
             ("beq", Known::Beq), ("sub", Known::Minus), ("div", Known::Over), ("mod", Known::Rest),
-            ("pow", Known::Arithmetic), ("same", Known::Same), ("BitVec::toNat", Known::Number), ("BitVec::ofNat", Known::Word),
+            ("pow", Known::Arithmetic), ("same", Known::Same), ("BitVec::to_nat", Known::Number), ("BitVec::of_nat", Known::Word),
         ] {
             // The library's own, not a neighbour of the same name.
             let id = el.module.known(&format!("std::num::nat::{name}")).or_else(|| el.module.known(name));
@@ -1507,7 +1507,7 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
             let c = self.el.a.apply(c, &params)?;
             return self.el.a.apply(c, &made).map(Some);
         }
-        if let N::Id(ty, x, y) = self.el.a.get(goal) && self.is_word(ty) && self.el.module.known("BitVec::toNat_inj").is_some() {
+        if let N::Id(ty, x, y) = self.el.a.get(goal) && self.is_word(ty) && self.el.module.known("BitVec::to_nat_inj").is_some() {
             return self.by_numbers(&s, ty, x, y, Way::Any)
         }
         let number = self.is_order(goal);
@@ -1592,7 +1592,7 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
 
     /// Words are equal if their numbers are.
     fn by_numbers(&mut self, s: &State, ty: Local, x: Local, y: Local, way: Way) -> Result<Option<Local>> {
-        let Some(law) = self.el.module.known("BitVec::toNat_inj") else { return Ok(None) };
+        let Some(law) = self.el.module.known("BitVec::to_nat_inj") else { return Ok(None) };
         let width = *self.el.a.head_args(ty).1.last().unwrap();
         let (nat, a, b) = (self.el.a.put(N::Nat)?, self.operation(Known::Number, &[width, x])?, self.operation(Known::Number, &[width, y])?);
         let same = self.equal(nat, a, b)?;

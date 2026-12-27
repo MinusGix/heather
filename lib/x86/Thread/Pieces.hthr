@@ -35,15 +35,15 @@ namespace Linear {
     }
 
     theorem step(la: Linear, k: ℕ): (la + bv(1, 64)) + bv(k, 64) = la + bv(Succ(k), 64) {
-        BitVec::add_assoc(la, bv(1, 64), bv(k, 64)).trans(map_eq(λ (x: Linear) => la + x, bv(1, 64).add(bv(k, 64)), bv(1 + k, 64), BitVec::ofNat_add(64, 1, k)))
+        BitVec::add_assoc(la, bv(1, 64), bv(k, 64)).trans(map_eq(λ (x: Linear) => la + x, bv(1, 64).add(bv(k, 64)), bv(1 + k, 64), BitVec::of_nat_add(64, 1, k)))
     }
 
     theorem step_back(la: Linear, k: ℕ): (la + bv(k, 64)) + bv(1, 64) = la + bv(k + 1, 64) {
-        BitVec::add_assoc(la, bv(k, 64), bv(1, 64)).trans(map_eq(λ (x: Linear) => la + x, bv(k, 64).add(bv(1, 64)), bv(k + 1, 64), BitVec::ofNat_add(64, k, 1)))
+        BitVec::add_assoc(la, bv(k, 64), bv(1, 64)).trans(map_eq(λ (x: Linear) => la + x, bv(k, 64).add(bv(1, 64)), bv(k + 1, 64), BitVec::of_nat_add(64, k, 1)))
     }
 
     theorem plus_plus(la: Linear, j, k: ℕ): (la + bv(j, 64)) + bv(k, 64) = la + bv(j + k, 64) {
-        BitVec::add_assoc(la, bv(j, 64), bv(k, 64)).trans(map_eq(λ (x: Linear) => la + x, bv(j, 64).add(bv(k, 64)), bv(j + k, 64), BitVec::ofNat_add(64, j, k)))
+        BitVec::add_assoc(la, bv(j, 64), bv(k, 64)).trans(map_eq(λ (x: Linear) => la + x, bv(j, 64).add(bv(k, 64)), bv(j + k, 64), BitVec::of_nat_add(64, j, k)))
     }
 
     theorem plus_zero(la: Linear): la + bv(0, 64) = la { BitVec::add_zero(la) }
@@ -298,7 +298,7 @@ namespace Bytewise {
                 m(la + bv(c.byte, 64)).bit(c.bit),
                 List::map(ps, m.part(w, la)),
                 bv(0, w),
-                λ z => impossible_ft(Eq::trans(BitVec::bit_at_ofNat_zero(w, 8 * c.byte + c.bit), z)),
+                λ z => impossible_ft(Eq::trans(BitVec::bit_at_of_nat_zero(w, 8 * c.byte + c.bit), z)),
                 λ x i on => {
                     let o := Member::of_map(m.part(w, la), ps, i);
                     part_within(m, w, la, o.from, c.byte, c.bit, c.small, fits, eq_subst_r(λ (x: Bits(w)) => x.bit(8 * c.byte + c.bit), o.is, on))
@@ -322,11 +322,11 @@ namespace Bytewise {
 
 namespace Linear {
     theorem between(la: Linear, j: ℕ, small: Lt(j, pow(2, 64))): Bits::toNat((la + bv(j, 64)) - la) = j {
-        map_eq(λ (x: Linear) => BitVec::toNat(x), _, bv(j, 64), map_eq(λ (x: Linear) => x.sub(la), _, _, BitVec::add_comm(la, bv(j, 64))).trans(BitVec::add_sub_cancel(bv(j, 64), la))).trans(BitVec::toNat_ofNat(64, j, small))
+        map_eq(λ (x: Linear) => BitVec::to_nat(x), _, bv(j, 64), map_eq(λ (x: Linear) => x.sub(la), _, _, BitVec::add_comm(la, bv(j, 64))).trans(BitVec::add_sub_cancel(bv(j, 64), la))).trans(BitVec::to_nat_of_nat(64, j, small))
     }
 
     theorem reach(la, a: Linear): la + bv(Bits::toNat(a - la), 64) = a {
-        map_eq(λ (x: Linear) => la + x, _, _, BitVec::ofNat_toNat(a - la)).trans(BitVec::add_comm(la, a - la).trans(BitVec::sub_add_cancel(a, la)))
+        map_eq(λ (x: Linear) => la + x, _, _, BitVec::of_nat_to_nat(a - la)).trans(BitVec::add_comm(la, a - la).trans(BitVec::sub_add_cancel(a, la)))
     }
 }
 

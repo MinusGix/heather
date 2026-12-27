@@ -50,7 +50,7 @@ namespace Sum {
         }
     }
 
-    fn count(v: View) → ℕ { v.gpr.rsi.toNat() }
+    fn count(v: View) → ℕ { v.gpr.rsi.to_nat() }
 
     // What `sum` may assume.
     record Given(own: Rights, v: View) {
@@ -89,7 +89,7 @@ namespace Sum {
 
     // The address of number `i`, as the instruction computes it.
     theorem place(p: Linear, i: ℕ): p + Act::scaled(bv(i, 64), Scale::x8) = p + bv(8 * i, 64) {
-        map_eq(λ (x: Bits(64)) => p + x, _, _, Bits::times8(bv(i, 64)).trans(BitVec::ofNat_mul(64, 8, i).symm))
+        map_eq(λ (x: Bits(64)) => p + x, _, _, Bits::times8(bv(i, 64)).trans(BitVec::of_nat_mul(64, 8, i).symm))
     }
 
     theorem turn(
@@ -113,7 +113,7 @@ namespace Sum {
             },
             λ more => {
                 have inside: Lt(i, n) :=
-                    turns_left(i, k, n, left, λ e => Compare::unequal(bv(i, 64), v.gpr.rsi, more, map_eq(λ (j: ℕ) => bv(j, 64), _, _, e).trans(BitVec::ofNat_toNat(v.gpr.rsi))));
+                    turns_left(i, k, n, left, λ e => Compare::unequal(bv(i, 64), v.gpr.rsi, more, map_eq(λ (j: ℕ) => bv(j, 64), _, _, e).trans(BitVec::of_nat_to_nat(v.gpr.rsi))));
                 have reads: own.Reads(Range::mk(here, 8)) :=
                     eq_subst_r(λ (a: Linear) => own.Reads(Range::mk(a, 8)), place(v.gpr.rdi, i), λ a at => g.reads(a, Range::part(v.gpr.rdi, 8 * n, 8 * i, 8, eight_parts(i, n, inside), a, at)));
                 (Rights::reading(here, 8, reads), Eventually::Around::turned(k - 1, turn_down(i, k, n, left, inside), Added(i = Succ(i), flags = _, left = turn_kept(i, k, n, left, inside), at = head_at(v, base, Bits::count_up(i), map_eq(λ (a: Linear) => total(v.mem, v.gpr.rdi, i) + v.mem.word(64, 8, a), _, _, place(v.gpr.rdi, i))), up = up)))

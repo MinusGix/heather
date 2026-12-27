@@ -34,7 +34,7 @@ theorem same_key<A>({ n: ℕ }, t: Table<Agent<Fin(n)>, A>, a: Agent<Fin(n)>, q:
     eq_subst_l(λ (b: Bool) => (if b { q } else { t.get(a) }) = q, Agent::self(a), Refl())
 }
 
-theorem self_word({ n: ℕ }, x: Bits(n)): beq(x, x) { self_nat(BitVec::toNat(x)) }
+theorem self_word({ n: ℕ }, x: Bits(n)): beq(x, x) { self_nat(BitVec::to_nat(x)) }
 
 namespace Each {
     theorem of<A>({ P: A → Sort }, { x: A }, xs: List<A>, h: Each(P, xs), held: Member<_>(x, xs)): P(x) {

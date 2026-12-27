@@ -28,7 +28,7 @@ const REFUSED: &[(&str, &[&str])] = &[
     // It never loses anything.
     ("fn f(i: Int) → Nat { ↑i }", &["`↑` goes from `Nat` to `Int`, and not back: that could lose something. Write the function that you mean\n"]),
     ("fn f(q: Rat) → Int { ↑q }", &["`↑` goes from `Int` to `Rat`, and not back"]),
-    ("fn f(n: Nat) → u64 { ↑n }", &["`u64` has a largest number, so not every `Nat` is one", "such as `BitVec::ofNat`"]),
+    ("fn f(n: Nat) → u64 { ↑n }", &["`u64` has a largest number, so not every `Nat` is one", "such as `BitVec::of_nat`"]),
     ("fn f(x: u64) → u32 { ↑x }", &["`↑` needs `64 <= 32`. Nothing in scope proves it, nor does `by omega`"]),
     ("fn f(xs: List<Nat>) → Int { ↑xs }", &["`↑` knows no way from `List<Nat>` to `Int`\n"]),
     // It has something to do, and one is enough.

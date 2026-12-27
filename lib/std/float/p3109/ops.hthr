@@ -742,13 +742,13 @@ theorem Round::quot_correct(
 theorem Quot::fraction(n, j: ℕ): IsQuot(Rat::mk(OfNat(n), j), n, Succ(j), OfNat(0), OfNat(0)) {
     let x := Rat::mk(OfNat(n), j);
     let d := OfNat(Succ(j));
-    let y := ofInt(OfNat(n));
-    let p := rmul(x, ofInt(d));
-    same_trans(rmul(x, dnat_at(Succ(j), OfNat(0))), p, dnat_at(n, OfNat(0)), rmul_respects(x, x, dnat_at(Succ(j), OfNat(0)), ofInt(d), same_refl(x), drat_int(d)), same_trans(p, y, dnat_at(n, OfNat(0)), same_sym(y, p, same_scaled(y, p, d, Refl(), mul_one(d).trans(one_mul(d).symm))), same_sym(dnat_at(n, OfNat(0)), y, drat_int(OfNat(n)))))
+    let y := Rat::of_int(OfNat(n));
+    let p := rmul(x, Rat::of_int(d));
+    same_trans(rmul(x, dnat_at(Succ(j), OfNat(0))), p, dnat_at(n, OfNat(0)), rmul_respects(x, x, dnat_at(Succ(j), OfNat(0)), Rat::of_int(d), same_refl(x), drat_int(d)), same_trans(p, y, dnat_at(n, OfNat(0)), same_sym(y, p, same_scaled(y, p, d, Refl(), mul_one(d).trans(one_mul(d).symm))), same_sym(dnat_at(n, OfNat(0)), y, drat_int(OfNat(n)))))
 }
 
 theorem Quot::rat_parts(a: Int, j: ℕ):
-    SignedQuot(Rat::mk(a, j), ris_neg(Rat::mk(a, j)), a.natAbs(), Succ(j), OfNat(0), OfNat(0))
+    SignedQuot(Rat::mk(a, j), ris_neg(Rat::mk(a, j)), a.nat_abs(), Succ(j), OfNat(0), OfNat(0))
 {
     match a {
         OfNat(n) => Quot::fraction(n, j),
@@ -756,20 +756,20 @@ theorem Quot::rat_parts(a: Int, j: ℕ):
     }
 }
 
-theorem Quot::rat(x: Rat): SignedQuot(x, ris_neg(x), x.num.natAbs(), x.den(), OfNat(0), OfNat(0)) {
+theorem Quot::rat(x: Rat): SignedQuot(x, ris_neg(x), x.num.nat_abs(), x.den(), OfNat(0), OfNat(0)) {
     match x {
         Rat::mk(a, j) => Quot::rat_parts(a, j),
     }
 }
 
 theorem Round::rat_rule(F: Format, m: Mode, x: Rat, P: Float(F) → Sort, law: AtRule(F, m, x, P)):
-    QuotientEvidence(F, m, P, ris_neg(x), x.num.natAbs(), x.den(), OfNat(0))
+    QuotientEvidence(F, m, P, ris_neg(x), x.num.nat_abs(), x.den(), OfNat(0))
 {
-    Round::quot_correct(F, m, x, P, law, ris_neg(x), x.num.natAbs(), x.den(), OfNat(0), OfNat(0), rd_pos(x), Quot::rat(x))
+    Round::quot_correct(F, m, x, P, law, ris_neg(x), x.num.nat_abs(), x.den(), OfNat(0), OfNat(0), rd_pos(x), Quot::rat(x))
 }
 
 theorem Round::rat_correct(F: Format, m: Mode, x: Rat):
-    QuotientEvidence(F, m, RoundsTo(F, m, x), ris_neg(x), x.num.natAbs(), x.den(), OfNat(0))
+    QuotientEvidence(F, m, RoundsTo(F, m, x), ris_neg(x), x.num.nat_abs(), x.den(), OfNat(0))
 {
     Round::rat_rule(F, m, x, RoundsTo(F, m, x), Round::at_correct(F, m, x))
 }
@@ -787,7 +787,7 @@ theorem project_at_rule(
 }
 
 fn ProjectedRat(F: Format, m: Mode, sat: Saturation, x: Rat) → Sort {
-    QuotientEvidence(F, m, ProjectedBy(F, m, sat, x), ris_neg(x), x.num.natAbs(), x.den(), OfNat(0))
+    QuotientEvidence(F, m, ProjectedBy(F, m, sat, x), ris_neg(x), x.num.nat_abs(), x.den(), OfNat(0))
 }
 
 struct ArithmeticResult(F: Format, m: Mode, sat: Saturation, x: Rat) {

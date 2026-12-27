@@ -198,7 +198,7 @@ namespace Page {
 
     fn store(pages: List<Page>, bytes: Bytes) → List<Page> {
         let loc := List::map(bytes, λ x => x.fst);
-        if together(loc) { put(pages, Run(at = loc.headD(0), length = loc.length(), value = List::foldl(bytes.reverse(), λ v x => (v * 256) + x.snd.toNat(), 0))) } else { List::foldl(bytes, λ pages x => put(pages, Run(at = x.fst, length = 1, value = x.snd.toNat())), pages) }
+        if together(loc) { put(pages, Run(at = loc.headD(0), length = loc.length(), value = List::foldl(bytes.reverse(), λ v x => (v * 256) + x.snd.to_nat(), 0))) } else { List::foldl(bytes, λ pages x => put(pages, Run(at = x.fst, length = 1, value = x.snd.to_nat())), pages) }
     }
 
     // Whether two later states of a page are the same. Only what was written since can differ.
@@ -225,18 +225,18 @@ namespace Observe {
         let stack := Segment::flatData(Selector::ofBits(bv(0x2B, 16)), ring);
         let x: ℕ → ℕ := λ i => l.x87.getD(i, 0);
         let around: List<ℕ> → ℕ → ℕ := λ xs i => xs.getD(i % max(1, xs.length()), 0);
-        Regs(user = UserRegs(gpr = Table::ofFn(λ (g: Gpr) => Bits::ofNat(64, l.gpr.getD(g.number(), 0))), vec = Table::ofFn(λ (v: VReg) => Bits::ofNat(512, around(l.vec, v.toNat()))), mask = Table::ofFn(λ (k: KReg) => Bits::ofNat(64, around(l.mask, k.number.toNat()))), rip = Bits::ofNat(64, l.rip), flags = Flags::ofBits(Bits::ofNat(64, l.flags)), systemFlags = SystemFlags::ofBits(bv(0x202, 64)), mxcsr = Mxcsr::ofBits(Bits::ofNat(32, l.mxcsr)), pkru = bv(0x55555554, 32), ssp = bv(0, 64), x87 = X87(reg = Table::ofFn(λ (i: Bits(3)) => Bits::ofNat(80, x(i.toNat()))), inUse = Table::ofFn(λ (i: Bits(3)) => Bits::ofNat(8, x(8)).bit(i.toNat())), status = X87Status::ofBits(Bits::ofNat(16, x(9))), control = X87Control::ofBits(Bits::ofNat(16, x(10))), lastOpcode = Bits::ofNat(11, x(11)), lastIp = Bits::ofNat(64, x(12)), lastData = Bits::ofNat(64, x(13)), lastCs = bv(0, 16), lastDs = bv(0, 16)), tiles = Tiles::initial, cs = Segment::flatCode64(Selector::ofBits(bv(0x33, 16)), ring), ss = stack, ds = null, es = null, fs = null with { base = Bits::ofNat(64, l.fsBase) }, gs = null with { base = Bits::ofNat(64, l.gsBase) }), system = SystemRegs(ldtr = SystemSegment::empty(Selector::null(Segment::ring0)), tr = Tss(toSystemSegment = SystemSegment(selector = Selector::null(Segment::ring0), table = SystemTable(base = bv(0, 64), limit = bv(0xFFFF, 32)), accessRights = bv(0x8B, 16)), size = Size16To32::b32), gdtr = TableRegister(base = bv(0, 64), limit = bv(0x7F, 16)), idtr = TableRegister(base = bv(0, 64), limit = bv(0xFFF, 16)), cpl = ring, cr0 = Cr0::ofBits(bv(0x80050033, 64)), cr2 = bv(0, 64), cr3 = Cr3::ofBits(bv(0, 64)), cr4 = Cr4::ofBits(bv(0x450620, 64)), cr8 = bv(0, 4), xcr0 = Xcr0(x87 = true, sse = true, avx = true, bndregs = false, bndcsr = false, opmask = true, zmmHi256 = true, hi16Zmm = true, pkru = true, tilecfg = false, tiledata = false, apx = false), efer = Efer::known(bv(0xD01, 64)), debug = Debug::initial, xss = bv(0, 64), xfd = bv(0, 64), xfdErr = bv(0, 64), pkrs = bv(0, 32), uintr = Uintr::initial, virt = Virt::initial, pasid = bv(0, 64), userMsrCtl = bv(0, 64), star = Star::ofBits(bv(0, 64)), lstar = bv(0, 64), cstar = bv(0, 64), fmask = bv(0, 64), kernelGsBase = bv(0, 64), sysenter = Sysenter(cs = Selector::null(Segment::ring0), rsp = bv(0, 64), rip = bv(0, 64), spare = bv(0, 16)), tscAux = bv(0, 32), tscAdjust = bv(0, 64), cet = Cet::initial, fred = Fred::initial, pat = bv(0x0007040600070406, 64)), hidden = HiddenRegs::initial)
+        Regs(user = UserRegs(gpr = Table::ofFn(λ (g: Gpr) => Bits::ofNat(64, l.gpr.getD(g.number(), 0))), vec = Table::ofFn(λ (v: VReg) => Bits::ofNat(512, around(l.vec, v.to_nat()))), mask = Table::ofFn(λ (k: KReg) => Bits::ofNat(64, around(l.mask, k.number.to_nat()))), rip = Bits::ofNat(64, l.rip), flags = Flags::ofBits(Bits::ofNat(64, l.flags)), systemFlags = SystemFlags::ofBits(bv(0x202, 64)), mxcsr = Mxcsr::ofBits(Bits::ofNat(32, l.mxcsr)), pkru = bv(0x55555554, 32), ssp = bv(0, 64), x87 = X87(reg = Table::ofFn(λ (i: Bits(3)) => Bits::ofNat(80, x(i.to_nat()))), inUse = Table::ofFn(λ (i: Bits(3)) => Bits::ofNat(8, x(8)).bit(i.to_nat())), status = X87Status::ofBits(Bits::ofNat(16, x(9))), control = X87Control::ofBits(Bits::ofNat(16, x(10))), lastOpcode = Bits::ofNat(11, x(11)), lastIp = Bits::ofNat(64, x(12)), lastData = Bits::ofNat(64, x(13)), lastCs = bv(0, 16), lastDs = bv(0, 16)), tiles = Tiles::initial, cs = Segment::flatCode64(Selector::ofBits(bv(0x33, 16)), ring), ss = stack, ds = null, es = null, fs = null with { base = Bits::ofNat(64, l.fsBase) }, gs = null with { base = Bits::ofNat(64, l.gsBase) }), system = SystemRegs(ldtr = SystemSegment::empty(Selector::null(Segment::ring0)), tr = Tss(toSystemSegment = SystemSegment(selector = Selector::null(Segment::ring0), table = SystemTable(base = bv(0, 64), limit = bv(0xFFFF, 32)), accessRights = bv(0x8B, 16)), size = Size16To32::b32), gdtr = TableRegister(base = bv(0, 64), limit = bv(0x7F, 16)), idtr = TableRegister(base = bv(0, 64), limit = bv(0xFFF, 16)), cpl = ring, cr0 = Cr0::ofBits(bv(0x80050033, 64)), cr2 = bv(0, 64), cr3 = Cr3::ofBits(bv(0, 64)), cr4 = Cr4::ofBits(bv(0x450620, 64)), cr8 = bv(0, 4), xcr0 = Xcr0(x87 = true, sse = true, avx = true, bndregs = false, bndcsr = false, opmask = true, zmmHi256 = true, hi16Zmm = true, pkru = true, tilecfg = false, tiledata = false, apx = false), efer = Efer::known(bv(0xD01, 64)), debug = Debug::initial, xss = bv(0, 64), xfd = bv(0, 64), xfdErr = bv(0, 64), pkrs = bv(0, 32), uintr = Uintr::initial, virt = Virt::initial, pasid = bv(0, 64), userMsrCtl = bv(0, 64), star = Star::ofBits(bv(0, 64)), lstar = bv(0, 64), cstar = bv(0, 64), fmask = bv(0, 64), kernelGsBase = bv(0, 64), sysenter = Sysenter(cs = Selector::null(Segment::ring0), rsp = bv(0, 64), rip = bv(0, 64), spare = bv(0, 16)), tscAux = bv(0, 32), tscAdjust = bv(0, 64), cet = Cet::initial, fred = Fred::initial, pat = bv(0x0007040600070406, 64)), hidden = HiddenRegs::initial)
     }
 
     // The registers in the order that `Seen.regs` counts them: 0 to 15 the general registers, then
     // RIP, RFLAGS, MXCSR, the bases of FS and GS, from 21 the vector registers, then the mask
     // registers and the x87 state. A register that was not seen counts as 0.
     fn view(s: Scope, r: Regs) → List<ℕ> {
-        let vecs := List::map(List::range(s.vecs), λ n => r.vec.get(Bits::ofNat(5, n)).toNat() % pow(2, s.vecBits));
-        let masks := List::map(List::range(8), λ n => r.mask.get(KReg(number = Bits::ofNat(3, n))).toNat());
+        let vecs := List::map(List::range(s.vecs), λ n => r.vec.get(Bits::ofNat(5, n)).to_nat() % pow(2, s.vecBits));
+        let masks := List::map(List::range(8), λ n => r.mask.get(KReg(number = Bits::ofNat(3, n))).to_nat());
         let x87 :=
-            List::map(List::range(8), λ n => r.x87.reg.get(Bits::ofNat(3, n)).toNat()) ++ [r.x87.shortTags().toNat(), r.x87.statusWord().toNat(), r.x87.control.toBits().toNat(), r.x87.lastOpcode.toNat(), r.x87.lastIp.toNat(), r.x87.lastData.toNat()];
-        List::map(List::range(16), λ n => r.gpr.get(Gpr::ofNumber(n)).toNat()) ++ [r.rip.toNat(), (Regs::rflags(r) & Bits::ofNat(64, s.flags)).toNat(), if s.mxcsr { r.mxcsr.toBits().toNat() } else { 0 }, if s.bases { r.fs.base.toNat() } else { 0 }, if s.bases { r.gs.base.toNat() } else { 0 }] ++ vecs ++ (if s.masksAndX87 { masks ++ x87 } else { [] })
+            List::map(List::range(8), λ n => r.x87.reg.get(Bits::ofNat(3, n)).to_nat()) ++ [r.x87.shortTags().to_nat(), r.x87.statusWord().to_nat(), r.x87.control.toBits().to_nat(), r.x87.lastOpcode.to_nat(), r.x87.lastIp.to_nat(), r.x87.lastData.to_nat()];
+        List::map(List::range(16), λ n => r.gpr.get(Gpr::ofNumber(n)).to_nat()) ++ [r.rip.to_nat(), (Regs::rflags(r) & Bits::ofNat(64, s.flags)).to_nat(), if s.mxcsr { r.mxcsr.toBits().to_nat() } else { 0 }, if s.bases { r.fs.base.to_nat() } else { 0 }, if s.bases { r.gs.base.to_nat() } else { 0 }] ++ vecs ++ (if s.masksAndX87 { masks ++ x87 } else { [] })
     }
 
     fn faultCode(a: Access, cause: PageFaultCause) → ℕ {
@@ -245,10 +245,10 @@ namespace Observe {
 
     fn stopOf(x: Exit) → List<ℕ> {
         match x {
-            raise(e) => [e.vector().toNat(), ..match e {
-                stackFault(c) => [c.toBits().toNat()],
-                generalProtection(c) => [c.toBits().toNat()],
-                pageFault(la, a, cause) => [la.toNat(), faultCode(a, cause)],
+            raise(e) => [e.vector().to_nat(), ..match e {
+                stackFault(c) => [c.toBits().to_nat()],
+                generalProtection(c) => [c.toBits().to_nat()],
+                pageFault(la, a, cause) => [la.to_nat(), faultCode(a, cause)],
                 _ => [],
             }],
             stop(_) => [1000],
@@ -302,7 +302,7 @@ namespace Observe {
                         }
                     },
                     translate(la, a) =>
-                        drive(m, t, f, freed, answers, pages, saved, k(Page::translate(pages, la.toNat(), a))),
+                        drive(m, t, f, freed, answers, pages, saved, k(Page::translate(pages, la.to_nat(), a))),
                     fetch(loc) =>
                         drive(m, t, f, freed, answers, pages, saved, k(Some(List::map(loc, λ a => Bits::ofNat(8, Page::at(pages, a, 1)))))),
                     load(loc) =>
@@ -327,7 +327,7 @@ namespace Observe {
         match n generalizing (e) {
             0 => e with { stop = [1005] },
             m + 1 => {
-                let rip := e.regs.rip.toNat();
+                let rip := e.regs.rip.to_nat();
                 let trap := match Page::find(e.pages, rip) {
                     Some(p) => beq(p.access % 2, 1) && beq(p.byte(rip), 0xCC),
                     None => false,
@@ -416,7 +416,7 @@ namespace Observe {
     ) → List<ℕ> {
         let e := end(t, Fill::chip, answers, l);
         (if beq(faultKind(e.stop), kind) { [] } else { [1000] }) ++ (match mxcsr {
-            Some(x) => if beq(e.regs.mxcsr.toBits().toNat(), x) { [] } else { [18] },
+            Some(x) => if beq(e.regs.mxcsr.toBits().to_nat(), x) { [] } else { [18] },
             None => [],
         }) ++ strayPages(l, e.pages, memory)
     }

@@ -60,7 +60,7 @@ namespace ControlFlow {
         let everSet := r.systemFlags.ac || (<- Sem::startRegs).systemFlags.ac;
         let ac <- Sem::anyBoolIf(r.cr4.lass && everSet);
         let privilege := if Regs::inUserMode(r) { Privilege::user } else { Privilege::supervisor(ac) };
-        <- Sem::whenShownIf(Choice::shadowAlignmentChecked, Access::checksAlignment(r) && bne(la.toNat() % size, 0), {
+        <- Sem::whenShownIf(Choice::shadowAlignmentChecked, Access::checksAlignment(r) && bne(la.to_nat() % size, 0), {
             <- Sem::whenShownIf(Choice::endBeforeAlignment, ! Segmentation::canonicalRange(r, la, size), Fault::gp.maybe());
             Fault::alignmentFault
         });

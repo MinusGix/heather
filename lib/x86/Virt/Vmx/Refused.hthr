@@ -23,16 +23,16 @@ namespace Prog {
     fn readsFirst<α>(la: Bits(64), guessed: Bool, z: Prog<α>) → Option<Bool> {
         match z {
             ask(translate(x, acc), k) =>
-                readsFirst(la, guessed, k(Translation::ok(x.toNat() + (if acc.stores() { pow(2, 64) } else { 0 })))),
-            ask(load(loc), k) => match loc.any(λ x => beq(x % pow(2, 64), la.toNat())) {
-                true => if loc.contains(la.toNat()) { None } else { Some(true) },
+                readsFirst(la, guessed, k(Translation::ok(x.to_nat() + (if acc.stores() { pow(2, 64) } else { 0 })))),
+            ask(load(loc), k) => match loc.any(λ x => beq(x % pow(2, 64), la.to_nat())) {
+                true => if loc.contains(la.to_nat()) { None } else { Some(true) },
                 false => readsFirst(la, true, k(Bits::ofNat(8 * loc.length(), 0))),
             },
-            ask(rmw(_, loc, _), k) => match loc.any(λ x => beq(x % pow(2, 64), la.toNat())) {
-                true => if loc.contains(la.toNat()) { None } else { Some(true) },
+            ask(rmw(_, loc, _), k) => match loc.any(λ x => beq(x % pow(2, 64), la.to_nat())) {
+                true => if loc.contains(la.to_nat()) { None } else { Some(true) },
                 false => readsFirst(la, true, k(Bits::ofNat(8 * loc.length(), 0))),
             },
-            ask(store(_, bytes), k) => match bytes.loc().contains(la.toNat() + pow(2, 64)) {
+            ask(store(_, bytes), k) => match bytes.loc().contains(la.to_nat() + pow(2, 64)) {
                 true => Some(false),
                 false => readsFirst(la, guessed, k(())),
             },

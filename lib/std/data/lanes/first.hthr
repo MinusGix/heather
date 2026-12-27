@@ -185,9 +185,9 @@ namespace NoneBefore({ m: Nat }, { test: (i: Nat) → i < m → Bool }) {
 // the blocks in which it doesn't stop. So there's no second loop to write: the rest is the loop itself.
 
 // Whether place `i` is one of the `m`.
-fn There(m: ℕ, i: u64) → Bool { Nat::le_decide(m = Succ(i.toNat()), n = m).bit }
+fn There(m: ℕ, i: u64) → Bool { Nat::le_decide(m = Succ(i.to_nat()), n = m).bit }
 
-theorem There::yes({ m: ℕ }, { i: u64 }, h: i.toNat() < m): There(m, i) { decide_bit_of(Nat::le_decide, h) }
+theorem There::yes({ m: ℕ }, { i: u64 }, h: i.to_nat() < m): There(m, i) { decide_bit_of(Nat::le_decide, h) }
 
 namespace Loop {
     // `while i < m && go(i) { i := i + 1; }`, where `go(i)` may use that `i < m`.
@@ -209,16 +209,16 @@ namespace Lanes {
         fits: m < pow(2, 64),
         go: (i: u64) → There(m, i) → Bool,
         i: u64,
-        there: i.toNat() + n <= m,
+        there: i.to_nat() + n <= m,
     ) → Lanes<Bool, n> {
-        of(n, λ j less => ! go(i + BitVec::ofNat(j), There::yes(by omega)))
+        of(n, λ j less => ! go(i + BitVec::of_nat(j), There::yes(by omega)))
     }
 
     // Goes on by `n` places as long as the loop stops at none of them.
     fn skip(n, m: ℕ, some: 0 < n, fits: m < pow(2, 64), go: (i: u64) → There(m, i) → Bool, start: u64) → u64 {
         let mut i := start;
-        while i.toNat() + n <= m && ! stops(n, m, fits, go, i, by omega).any() decreases m - i.toNat() {
-            i := i + BitVec::ofNat(n);
+        while i.to_nat() + n <= m && ! stops(n, m, fits, go, i, by omega).any() decreases m - i.to_nat() {
+            i := i + BitVec::of_nat(n);
         }
         i
     }
@@ -229,14 +229,14 @@ namespace Lanes({ n: Nat }) {
     theorem of_load_at<A>(
         xs: List<A>, m: ℕ,
         fits: m < pow(2, 64),
-        within: m <= xs.len(), i: u64, there: i.toNat() + n <= m,
-        { one: ∀ j < n, ∥(i + BitVec::ofNat(j)).toNat() < xs.len()∥ },
+        within: m <= xs.len(), i: u64, there: i.to_nat() + n <= m,
+        { one: ∀ j < n, ∥(i + BitVec::of_nat(j)).to_nat() < xs.len()∥ },
     ):
-        of(n, λ j h => at(xs, (i + BitVec::ofNat(j)).toNat(), one(j, h))) = load(xs, i.toNat(), n, le_trans(_, _, _, there, within))
+        of(n, λ j h => at(xs, (i + BitVec::of_nat(j)).to_nat(), one(j, h))) = load(xs, i.to_nat(), n, le_trans(_, _, _, there, within))
     {
         of_is(_, _, λ j h => {
-            have place: i.toNat() + j = (i + BitVec::ofNat(j)).toNat() := by omega;
-            nth_load(xs, i.toNat(), n, le_trans(_, _, _, there, within), j, h).trans(cong_fn(xs.get(), place).trans(at_nth(xs, _, one(j, h))))
+            have place: i.to_nat() + j = (i + BitVec::of_nat(j)).to_nat() := by omega;
+            nth_load(xs, i.to_nat(), n, le_trans(_, _, _, there, within), j, h).trans(cong_fn(xs.get(), place).trans(at_nth(xs, _, one(j, h))))
         })
     }
 }
@@ -252,15 +252,15 @@ namespace Loop<R>({ measure: u64 → Nat }, { m: Nat }, { go: (i: u64) → There
     // `k` rounds, one after the other.
     theorem search_on(
         i: u64, k: ℕ,
-        there: i.toNat() + k <= m,
+        there: i.to_nat() + k <= m,
         fits: m < pow(2, 64),
-        goes: ∀ j: ℕ, ∀ less: j < k, ∀ h: There(m, i + BitVec::ofNat(j)), go(i + BitVec::ofNat(j), h),
-    ): search(m, go, less := less, result).run(i) = search(m, go, less := less, result).run(i + BitVec::ofNat(k)) {
+        goes: ∀ j: ℕ, ∀ less: j < k, ∀ h: There(m, i + BitVec::of_nat(j)), go(i + BitVec::of_nat(j), h),
+    ): search(m, go, less := less, result).run(i) = search(m, go, less := less, result).run(i + BitVec::of_nat(k)) {
         match k {
             0 => cong_fn(search(m, go, less := less, result).run(), by omega),
             k + 1 with (before) => {
-                have next: i + BitVec::ofNat(k) + 1 = i + BitVec::ofNat(Succ(k)) := by omega;
-                have inside: There(m, i + BitVec::ofNat(k)) := There::yes(by omega);
+                have next: i + BitVec::of_nat(k) + 1 = i + BitVec::of_nat(Succ(k)) := by omega;
+                have inside: There(m, i + BitVec::of_nat(k)) := There::yes(by omega);
                 before(by omega, λ j below => goes(j, by omega)).trans(search_next(_, inside, goes(k, by omega, inside)).trans(cong_fn(search(m, go, less := less, result).run(), next)))
             },
         }
@@ -274,21 +274,21 @@ namespace Loop {
         { less: ∀ i: u64, Condition::also(There(m, i), go(i)) → measure(i + 1) < measure(i) }, { result: u64 → R },
         fits: m < pow(2, 64),
         test: (i: ℕ) → i < m → Bool,
-        goes: ∀ i: u64, ∀ h: There(m, i), ∀ inside: i.toNat() < m, go(i, h) = ! test(i.toNat(), inside),
+        goes: ∀ i: u64, ∀ h: There(m, i), ∀ inside: i.to_nat() < m, go(i, h) = ! test(i.to_nat(), inside),
         P: R → Type,
-        found: ∀ i: u64, First(m, test, 0, i.toNat()) → P(result(i)),
+        found: ∀ i: u64, First(m, test, 0, i.to_nat()) → P(result(i)),
         start: u64,
-        so_far: NoneBefore(m, test, start.toNat()),
+        so_far: NoneBefore(m, test, start.to_nat()),
     ): P(search(m, go, less := less, result).run(start)) {
-        apply Loop::repeat_rule(search(m, go, less := less, result), Refl(), λ i => NoneBefore(m, test, i.toNat()), P, start = so_far);
+        apply Loop::repeat_rule(search(m, go, less := less, result), Refl(), λ i => NoneBefore(m, test, i.to_nat()), P, start = so_far);
         ?keeps := λ i more so_far => {
             have there: There(m, i) := Condition::also_left(_, _, more);
-            have inside: i.toNat() < m := Condition::yes(Nat::le_decide, there);
-            have next: (i + 1).toNat() = i.toNat() + 1 := by omega;
+            have inside: i.to_nat() < m := Condition::yes(Nat::le_decide, there);
+            have next: (i + 1).to_nat() = i.to_nat() + 1 := by omega;
             rw(next);
             NoneBefore::one(so_far, inside, data_flip_yes(_, Eq::trans(goes(i, _, inside), Condition::also_right(There(m, i), go(i), more))))
         };
-        ?done := λ i stop so_far => found(i, if inside: i.toNat() < m {
+        ?done := λ i stop so_far => found(i, if inside: i.to_nat() < m {
             have ⟨there, no⟩ := Condition::also_fails(_, _, stop, decide_bit_of(Nat::le_decide, inside));
             NoneBefore::here(so_far, inside, data_flip_no(_, Eq::trans(goes(i, there, inside), no)))
         } else {
@@ -307,13 +307,13 @@ namespace Loop {
         let from := search(m, go, less := less, result).run();
         apply Loop::repeat_rule(Lanes::skip::loop(n, m, some, fits, go), Refl(), λ i => from(start) = from(i), λ i => from(start) = from(i), start = Refl(), done = λ i stop h => h);
         ?keeps := λ i more h => {
-            have there: i.toNat() + n <= m := Condition::yes(Nat::le_decide, Condition::also_left(_, _, more));
+            have there: i.to_nat() + n <= m := Condition::yes(Nat::le_decide, Condition::also_left(_, _, more));
             have none: Lanes::stops(n, m, fits, go, i, there).any() = false :=
                 data_flip_yes(_, Condition::also_right(_, _, more));
             h.trans(search_on(i, n, there, fits, λ j less h => {
-                have one: (! go(i + BitVec::ofNat(j), There::yes(by omega))) = false :=
+                have one: (! go(i + BitVec::of_nat(j), There::yes(by omega))) = false :=
                     List::any_false_iff.mp(none)(_, nth_mem(_, j, _, nth_list_of(n, _, j, less)));
-                cong_fn(go(i + BitVec::ofNat(j)), Bool::yes_unique(h, _)).trans(data_flip_no(_, one))
+                cong_fn(go(i + BitVec::of_nat(j)), Bool::yes_unique(h, _)).trans(data_flip_no(_, one))
             }))
         };
     }

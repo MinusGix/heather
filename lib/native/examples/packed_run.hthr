@@ -79,7 +79,7 @@ namespace Native {
         NativeCode::forward(2102, e.outside(), passes_slice(λ s start n => Passing::takes(u8, [Ty::word(w8)], λ k => (k, ()), _, _, _, λ _ => Passing::knows(s.has_run(w8, start, n), _, _, _, λ _ => Passing::gives(Space, e.outside().ways, λ t => Inl((t, ())))))), EnteredItems(keyed::native, [Ty::word(w8)], w8), λ p needs s _ at_ _ n _ key _ there => {
             let sl: SpaceSlice(w8) := SpaceSlice::mk(s, at_, n, there);
             let ys := keyed(sl.items(), key);
-            have keeps: ys.len() = n.toNat() := keyed_kept(sl.items(), key).long.trans(sl.items_len());
+            have keeps: ys.len() = n.to_nat() := keyed_kept(sl.items(), key).long.trans(sl.items_len());
             sl.enters(p, needs.fst, (key, ()), Inl((sl.put(ys), ())), Inl((ys, ())), (keeps, ()), keyed::native.right(p, needs.snd.found, needs.snd.needs)(sl.items(), (sl.items_small, ()), key, ((), ())))
         })
     }

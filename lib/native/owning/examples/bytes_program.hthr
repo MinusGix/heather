@@ -3,7 +3,7 @@ import self::primes_program;
 import self::squares;
 
 namespace Native::Owning::Bytes {
-    fn word_(w: Width, n: ℕ) → Native::Op × List<ℕ> { (Native::Op::word(w, BitVec::ofNat(n)), []) }
+    fn word_(w: Width, n: ℕ) → Native::Op × List<ℕ> { (Native::Op::word(w, BitVec::of_nat(n)), []) }
 
     // Ten items, and `x` and `y` stand side by side in them. Then number 4 is still `x`. `n` is the number of the first value here,
     // and `n + 10` says whether it is so.

@@ -43,7 +43,7 @@ namespace Native::Owning::InHeap {
                 rw(masked, types, List::map, sent_blocks);
                 match Places::at_or(takes, false)(0) {
                     true => {
-                        have eq: there_are([Some(at_.toNat()), ..masked(old)(Places::Short::tail(takes), blocks)]) = [at_.toNat(), ..sent_blocks(true, types(old))(Places::Short::tail(takes), blocks)] := {
+                        have eq: there_are([Some(at_.to_nat()), ..masked(old)(Places::Short::tail(takes), blocks)]) = [at_.to_nat(), ..sent_blocks(true, types(old))(Places::Short::tail(takes), blocks)] := {
                             rw(there_are, more);
                             Refl()
                         };
@@ -84,19 +84,19 @@ namespace Native::Owning::InHeap {
                 rw(masked) in in_;
                 rw(masked);
                 match Places::at_or(takes, false)(0) {
-                    true => match is_or_not(c, at_.toNat()) {
+                    true => match is_or_not(c, at_.to_nat()) {
                         Inl(here) => {
-                            have eq: new_names([Value::mk(block_ty(wide), slots), ..old])([Some(at_.toNat()), ..masked(old)(Places::Short::tail(takes), blocks)], n)(c) = Some(n) := {
+                            have eq: new_names([Value::mk(block_ty(wide), slots), ..old])([Some(at_.to_nat()), ..masked(old)(Places::Short::tail(takes), blocks)], n)(c) = Some(n) := {
                                 rw(new_names, here);
                                 put_here(_, _, _)
                             };
                             some_there(eq)
                         },
                         Inr(other) => {
-                            have in2: Places::has([at_.toNat(), ..there_are(masked(old)(Places::Short::tail(takes), blocks))], c) :=
+                            have in2: Places::has([at_.to_nat(), ..there_are(masked(old)(Places::Short::tail(takes), blocks))], c) :=
                                 in_;
                             rw(has_cons_else(_, _, c, other)) in in2;
-                            have res: There(put_in(new_names(old)(masked(old)(Places::Short::tail(takes), blocks), Succ(n)), at_.toNat(), Some(n))(c)) := {
+                            have res: There(put_in(new_names(old)(masked(old)(Places::Short::tail(takes), blocks), Succ(n)), at_.to_nat(), Some(n))(c)) := {
                                 rw(put_else(_, _, _, c, other));
                                 more(in2)
                             };
@@ -125,7 +125,7 @@ namespace Native::Owning::InHeap {
         { vals, t: Table<Value> }, { m: X }, { who: Names }, at_, k: u64, wide: Width,
         slots: List<Option<BitVec(bits(wide))>>,
         lies: Lies(wide, was, at_, k, slots),
-        not_given: 0 < slots.len() → Places::has(given, at_.toNat()) = false,
+        not_given: 0 < slots.len() → Places::has(given, at_.to_nat()) = false,
         { zs, new: List<Value> }, { blocks: List<Option<ℕ>> },
         s: Coming(C, H, was, given, now, vals, t, m, who, was, [Value::mk(block_ty(wide), slots), ..zs], [word_value(at_), word_value(k), ..new], [None, ..blocks]),
     ):
@@ -225,7 +225,7 @@ namespace Native::Owning::InHeap {
         slots: List<Option<BitVec(bits(wide))>>,
         lies: Lies(wide, was, at_, n, slots),
         { zs, new: List<Value> }, { blocks: List<Option<ℕ>> }, k: Bool,
-        not_given: k = false → 0 < slots.len() → Places::has(given, at_.toNat()) = false,
+        not_given: k = false → 0 < slots.len() → Places::has(given, at_.to_nat()) = false,
         s: Coming(C, H, was, given, now, vals, t, m, who, was, [Value::mk(block_ty(wide), slots), ..zs], [word_value(at_), word_value(n), ..new], [Bool::select(k, spot(wide, at_, slots), None), ..blocks]),
     ):
         Coming(C, H, was, given, Bool::select(true && ! k, come_lent(block_ty(wide), vals.size, now), come_one(block_ty(wide), vals.size, now)), vals.push(Value::mk(block_ty(wide), slots)), t, m, who, was, zs, new, blocks)
@@ -265,12 +265,12 @@ namespace Native::Owning::InHeap {
                 let z := Value::mk(block_ty(wide), slots);
                 let k := Places::at_or(takes, false)(0);
                 rw(masked, -spot_some(wide, at_, slots, some)) in s;
-                have not_given: k = false → 0 < slots.len() → Places::has(given, at_.toNat()) = false := λ lent _ => reads(at_.toNat(), {
+                have not_given: k = false → 0 < slots.len() → Places::has(given, at_.to_nat()) = false := λ lent _ => reads(at_.to_nat(), {
                     rw(types, List::map, sent_blocks, lent);
                     has_cons_here(_, _)
                 });
                 let r :=
-                    ih(takes2, Bool::select(true && ! k, come_lent(block_ty(wide), vals.size, now), come_one(block_ty(wide), vals.size, now)), vals.push(z), come_block(at_, n, wide, slots, Lies::mk(size, λ _ => lies), k, not_given, s), reads_later(z, old, takes, Some(at_.toNat()), blocks, given, Refl(), reads));
+                    ih(takes2, Bool::select(true && ! k, come_lent(block_ty(wide), vals.size, now), come_one(block_ty(wide), vals.size, now)), vals.push(z), come_block(at_, n, wide, slots, Lies::mk(size, λ _ => lies), k, not_given, s), reads_later(z, old, takes, Some(at_.to_nat()), blocks, given, Refl(), reads));
                 rw(types, List::map, come_in, -next_is(vals.size));
                 r
             },
@@ -279,7 +279,7 @@ namespace Native::Owning::InHeap {
                 let z := Value::mk(block_ty(wide), []);
                 let k := Places::at_or(takes, false)(0);
                 let r :=
-                    ih(takes2, Bool::select(true && ! k, come_lent(block_ty(wide), vals.size, now), come_one(block_ty(wide), vals.size, now)), vals.push(z), come_block(at_, BitVec::ofNat(0), wide, [], Lies::mk(Refl(), λ no => match (by omega: False) {}), k, λ _ no => match (by omega: False) {}, s), reads_later(z, old, takes, None, blocks, given, Refl(), reads));
+                    ih(takes2, Bool::select(true && ! k, come_lent(block_ty(wide), vals.size, now), come_one(block_ty(wide), vals.size, now)), vals.push(z), come_block(at_, BitVec::of_nat(0), wide, [], Lies::mk(Refl(), λ no => match (by omega: False) {}), k, λ _ no => match (by omega: False) {}, s), reads_later(z, old, takes, None, blocks, given, Refl(), reads));
                 rw(types, List::map, come_in, -next_is(vals.size));
                 r
             },

@@ -8,15 +8,15 @@ import std::tactic::ground;
 // Numbers in decimal, as bytes.
 
 // The byte that stands for a number below 10.
-fn digit(d: ℕ) → u8 { BitVec::ofNat(d + 48) }
+fn digit(d: ℕ) → u8 { BitVec::of_nat(d + 48) }
 
 fn Nat::decimal(n: ℕ) → List<u8> { if n < 10 { [digit(n)] } else { decimal(n / 10) ++ [digit(n % 10)] } }
 
 // The number that these digits stand for.
-fn decimal_value(ds: List<u8>) → ℕ { ds.foldl(λ n d => n * 10 + (d.toNat() - 48), 0) }
+fn decimal_value(ds: List<u8>) → ℕ { ds.foldl(λ n d => n * 10 + (d.to_nat() - 48), 0) }
 
 theorem decimal_value_append(ds: List<u8>, d: u8):
-    decimal_value(ds ++ [d]) = decimal_value(ds) * 10 + (d.toNat() - 48)
+    decimal_value(ds ++ [d]) = decimal_value(ds) * 10 + (d.to_nat() - 48)
 {
     foldl_append(ds, [d], _, 0)
 }
@@ -28,7 +28,7 @@ theorem decimal_more({ n: ℕ }, big: 10 <= n): n.decimal() = (n / 10).decimal()
     Condition::skipped(λ small => lt_irrefl(n, lt_of_lt_of_le(_, _, _, small, big)))
 }
 
-theorem digit_value({ d: ℕ }, small: d < 10): digit(d).toNat() = d + 48 { BitVec::toNat_ofNat(8, d + 48, by omega) }
+theorem digit_value({ d: ℕ }, small: d < 10): digit(d).to_nat() = d + 48 { BitVec::to_nat_of_nat(8, d + 48, by omega) }
 
 theorem digit_is({ d: ℕ }, small: d < 10): digit(d).is_digit() {
     have value := digit_value(small);
@@ -47,7 +47,10 @@ theorem decimal_is_digits(n: ℕ): ¬(n.decimal() = []) ∧ n.decimal().all(BitV
     }
 }
 
-theorem digit_read({ d: ℕ }, small: d < 10): digit(d).toNat() - 48 = d { rw(digit_value(small)); add_sub_cancel(d, 48) }
+theorem digit_read({ d: ℕ }, small: d < 10): digit(d).to_nat() - 48 = d {
+    rw(digit_value(small));
+    add_sub_cancel(d, 48)
+}
 
 theorem decimal_roundtrip(n: ℕ): decimal_value(n.decimal()) = n {
     if small: n < 10 {

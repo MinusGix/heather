@@ -66,7 +66,7 @@ namespace VmxRoot {
 
     fn withPage(x: VmxRoot, pointer: Address, badAddress, ownRegion: ℕ, m: PAddr → Sem(Unit)) → Sem(Unit) {
         let page <- ReadWrite::readMem(Size::b64, pointer);
-        if ! (<- Sem::cpu).aligned(12, page) { x.vmFail(badAddress) } else if beq(page.toNat(), x.region) { x.vmFail(ownRegion) } else { m(page.toNat()) }
+        if ! (<- Sem::cpu).aligned(12, page) { x.vmFail(badAddress) } else if beq(page.to_nat(), x.region) { x.vmFail(ownRegion) } else { m(page.to_nat()) }
     }
 
     fn execVmclear(x: VmxRoot, a: PAddr) → Sem(Unit) {
@@ -129,7 +129,7 @@ namespace VmxRoot {
         kinds: List<ℕ>,
         change: CpuModel → ℕ → Bits(128) → Option<TlbOp>,
     ) → Sem(Unit) {
-        let k := (<- Privileged::readNative(kind)).toNat();
+        let k := (<- Privileged::readNative(kind)).to_nat();
         if ! (kinds.contains(k) && (<- Sem::cpu).vmx.eptVpid().bit(first + k)) {
             x.vmFail(VmxError::badInvalidation)
         } else {
@@ -213,12 +213,12 @@ namespace VmxRoot {
         if ! (<- Sem::cpu).aligned(12, page) {
             VmxRoot::vmFailInvalid
         } else {
-            if bne((<- Virt::loadPhysical(32, page.toNat())), Bits::zext(32, s.revision())) {
+            if bne((<- Virt::loadPhysical(32, page.to_nat())), Bits::zext(32, s.revision())) {
                 VmxRoot::vmFailInvalid
             } else {
-                <- Virt::lease(page.toNat(), 4);
-                <- VmxRoot::occupyFrom(page.toNat(), 4);
-                <- Virt::setMode(VirtMode::vmxRoot(VmxRoot(region = page.toNat(), current = None, active = [], left = [])));
+                <- Virt::lease(page.to_nat(), 4);
+                <- VmxRoot::occupyFrom(page.to_nat(), 4);
+                <- Virt::setMode(VirtMode::vmxRoot(VmxRoot(region = page.to_nat(), current = None, active = [], left = [])));
                 <- Registers::setMonitored([]);
                 VmxRoot::vmSucceed
             }

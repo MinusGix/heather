@@ -233,7 +233,7 @@ fn Bytes::copy_until(
 ) → u64 × Buffer(u8, m) {
     let mut i := start;
     let mut out := out;
-    while i.toNat() < m && xs[i] != stop decreases m - i.toNat() {
+    while i.to_nat() < m && xs[i] != stop decreases m - i.to_nat() {
         out[i] := xs[i];
         i := i + 1;
     }
@@ -241,7 +241,7 @@ fn Bytes::copy_until(
 }
 
 fn Bytes::goes(m: ℕ, stop: u8, xs: List<u8>, p: m <= xs.len(), i: u64, h: There(m, i)) → Bool {
-    have there: i.toNat() < m := Condition::yes(Nat::le_decide, h);
+    have there: i.to_nat() < m := Condition::yes(Nat::le_decide, h);
     xs[i] != stop
 }
 
@@ -265,6 +265,6 @@ theorem Bytes::copy_until_by_same(
 ): Bytes::copy_until_by(n, m, some, stop, xs, out, p, fits) = Bytes::copy_until(m, stop, xs, out, p, fits, 0) {
     let loop := Bytes::copy_until::loop(m, stop, xs, out, p, fits);
     Loop::while_widened(some, fits, loop, Refl(), λ i out => (i, out), Bytes::goes(m, stop, xs, p), Widened::write(Gives::read(n, m, xs, one = λ i h => lt_of_lt_of_le(_, _, _, h, p)), out), 0,
-        λ i v h g => Condition::also_yes(_, _, h, Eq::trans(cong_fn(λ there => at(xs, i.toNat(), there) != stop, le_unique(_, _, _, _)), g)),
-        λ i v h there => binary(λ g there => ((i + 1, Buffer::set(m, v, i.toNat(), at(xs, i.toNat(), g), there)): u64 × Buffer(u8, m)), _, _, _, _, le_unique(_, _, _, _), le_unique(_, _, _, _))).symm
+        λ i v h g => Condition::also_yes(_, _, h, Eq::trans(cong_fn(λ there => at(xs, i.to_nat(), there) != stop, le_unique(_, _, _, _)), g)),
+        λ i v h there => binary(λ g there => ((i + 1, Buffer::set(m, v, i.to_nat(), at(xs, i.to_nat(), g), there)): u64 × Buffer(u8, m)), _, _, _, _, le_unique(_, _, _, _), le_unique(_, _, _, _))).symm
 }

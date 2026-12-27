@@ -98,7 +98,7 @@ namespace Tlb {
     }
 
     fn unpagedAddress(isRam: PAddr → Bool, r: Paging, la: Bits(64)) → Translation {
-        if (! r.cr0.cd) && isRam(la.toNat()) { Translation::ok(la.toNat()) } else { Translation::unmodelled }
+        if (! r.cr0.cd) && isRam(la.to_nat()) { Translation::ok(la.to_nat()) } else { Translation::unmodelled }
     }
 
     // An Intel processor with CET marks no read-only entry while CR0.WP is set. SDM 3A 5.8.

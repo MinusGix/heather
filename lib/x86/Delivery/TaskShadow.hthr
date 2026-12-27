@@ -71,7 +71,7 @@ namespace Tss {
             let ssp :=
                 Option::map(frame, λ x => x.ssp).getD((<- ControlFlow::mayNarrow(r.cet.plSsp.get(Segment::ring3))));
             <- ControlFlow::setSsp(ssp);
-            Sem::raiseIf(bne(ssp.toNat() % 4, 0) || Regs::sspTooHigh((<- Sem::regs)), Exception::controlProtection(ControlFault::farReturn))
+            Sem::raiseIf(bne(ssp.to_nat() % 4, 0) || Regs::sspTooHigh((<- Sem::regs)), Exception::controlProtection(ControlFault::farReturn))
         })
     }
 }

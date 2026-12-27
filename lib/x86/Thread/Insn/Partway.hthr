@@ -139,7 +139,7 @@ namespace Strings {
     fn left(t: Times, rcx: Bits(64), d: ℕ) → Bits(64) {
         match t {
             once => rcx,
-            counted => bv(rcx.toNat() - d, 64),
+            counted => bv(rcx.to_nat() - d, 64),
         }
     }
 
@@ -265,7 +265,7 @@ namespace Strings {
         small: Lt(k * sz.bytes() + j, pow(2, 64)),
     ): Act::tiled(sz, x, bv(k * sz.bytes() + j, 64)) = x.lane(8, j) {
         have at: Bits::toNat(bv(k * sz.bytes() + j, 64)) % sz.bytes() = j :=
-            tile_at(k, j, sz.bytes(), _, h, BitVec::toNat_ofNat(64, k * sz.bytes() + j, small));
+            tile_at(k, j, sz.bytes(), _, h, BitVec::to_nat_of_nat(64, k * sz.bytes() + j, small));
         match sz {
             b8 => Eq::trans(byte_whole(x), map_eq(λ (j: ℕ) => x.lane(8, j), _, _, first_byte(j, h))),
             b16 => map_eq(λ (j: ℕ) => x.lane(8, j), _, _, at),

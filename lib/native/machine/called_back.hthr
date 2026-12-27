@@ -151,9 +151,9 @@ namespace Native {
         h: Q(v.called(past_lines(la, [call_line(by_)]), to)),
     ): Eventually(own, Q, v) {
         step_lines(own, sound, Q, v, la, _, Asm::call(by_), at_, there, λ u => {
-            let pc := past_line(v.rip, [BitVec::ofNat(232), ..distance(by_)]);
+            let pc := past_line(v.rip, [BitVec::of_nat(232), ..distance(by_)]);
             have pc_is: pc = past_lines(la, [call_line(by_)]) :=
-                map_eq(λ (a: Linear) => past_line(a, [BitVec::ofNat(232), ..distance(by_)]), _, _, at_);
+                map_eq(λ (a: Linear) => past_line(a, [BitVec::of_nat(232), ..distance(by_)]), _, _, at_);
             let d :=
                 call_does(own, v, pc, by_, to, eq_subst_l(λ (a: Linear) => a.add(by_) = to, pc_is, goes), low, room, u);
             (d.fst, Eventually::now(_, eq_subst_l(Q, d.snd.trans(map_eq(λ (a: Linear) => v.called(a, to), _, _, pc_is)), h)))

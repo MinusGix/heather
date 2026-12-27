@@ -45,7 +45,7 @@ namespace View {
 // The return address is there to be read, and is an address of ordinary code.
 record Called(own: Rights, v: View) {
     readable: own.Reads(v.top()),
-    lands: Lt(v.returnTo().toNat(), pow(2, 47)),
+    lands: Lt(v.returnTo().to_nat(), pow(2, 47)),
     // The direction flag is clear, so `rep movsb` copies upwards. The calling
     // rules promise it.
     up: v.flags.df = false,
@@ -62,16 +62,16 @@ record HasReturned(v, w: View) {
 
 namespace Bits {
     // A number that is at most some word's is itself a word.
-    theorem small(i: ℕ, x: Bits(64), h: Le(i, x.toNat())): toNat(bv(i, 64)) = i {
-        BitVec::toNat_ofNat(64, i, within(i, x.toNat(), _, h, BitVec::toNat_lt_pow(x)))
+    theorem small(i: ℕ, x: Bits(64), h: Le(i, x.to_nat())): toNat(bv(i, 64)) = i {
+        BitVec::to_nat_of_nat(64, i, within(i, x.to_nat(), _, h, BitVec::to_nat_lt_pow(x)))
     }
 
-    theorem counted(i: ℕ, x: Bits(64), h: Le(i, x.toNat()), e: bv(i, 64) = x): i = x.toNat() {
-        Eq::trans(small(i, x, h), map_eq(λ (y: Bits(64)) => y.toNat(), _, _, e))
+    theorem counted(i: ℕ, x: Bits(64), h: Le(i, x.to_nat()), e: bv(i, 64) = x): i = x.to_nat() {
+        Eq::trans(small(i, x, h), map_eq(λ (y: Bits(64)) => y.to_nat(), _, _, e))
     }
 
     theorem count_up(i: ℕ): bv(i, 64) + bv(1, 64) = bv(Succ(i), 64) {
-        Eq::trans(BitVec::ofNat_add(64, i, 1), map_eq(λ (k: ℕ) => bv(k, 64), _, _, plus_one(i)))
+        Eq::trans(BitVec::of_nat_add(64, i, 1), map_eq(λ (k: ℕ) => bv(k, 64), _, _, plus_one(i)))
     }
 }
 
@@ -129,9 +129,9 @@ namespace View {
     theorem calls(
         { own: Rights }, v: View, back, to: Linear,
         room: own.Writes(Range::mk(v.down(), 8)),
-        lands: Lt(back.toNat(), pow(2, 47)), up: v.flags.df = false,
+        lands: Lt(back.to_nat(), pow(2, 47)), up: v.flags.df = false,
     ): Called(own, v.called(back, to)) {
-        Called(readable = λ a at => Inr(room(a, at)), lands = eq_subst_r(λ (a: Linear) => Lt(a.toNat(), pow(2, 47)), called_returns(v, back, to), lands), up = up)
+        Called(readable = λ a at => Inr(room(a, at)), lands = eq_subst_r(λ (a: Linear) => Lt(a.to_nat(), pow(2, 47)), called_returns(v, back, to), lands), up = up)
     }
 
     theorem resumes(v: View, back, to: Linear, w: View, h: HasReturned(v.called(back, to), w)): Resumed(v, back, w) {

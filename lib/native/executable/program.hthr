@@ -33,12 +33,12 @@ namespace Elf {
     // is.
     fn data_at → ℕ { 0x40_0000 + before_segments(2) }
 
-    fn home → Linear { BitVec::ofNat(data_at) }
+    fn home → Linear { BitVec::of_nat(data_at) }
 
     // Nine registers.
     fn kept_size → ℕ { 72 }
 
-    fn buffers_at → Linear { home.add(BitVec::ofNat(kept_size)) }
+    fn buffers_at → Linear { home.add(BitVec::of_nat(kept_size)) }
 
     fn data_of(g: Native::Routine, vs: Native::Vals(g.params)) → List<u8> {
         List::replicate(kept_size, 0) ++ buffer_bytes(g.params)(vs)

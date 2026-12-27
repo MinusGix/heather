@@ -157,7 +157,7 @@ namespace Native::Owning::InHeap {
     fn spot(wide: Width, at_: u64, slots: List<Option<BitVec(bits(wide))>>) → Option<ℕ> {
         match slots {
             [] => None,
-            [_, .._] => Some(at_.toNat()),
+            [_, .._] => Some(at_.to_nat()),
         }
     }
 
@@ -171,8 +171,8 @@ namespace Native::Owning::InHeap {
     {
         match slots {
             [] => {
-                let none: n = BitVec::ofNat(0) :=
-                    BitVec::ofNat_toNat(n).symm.trans(cong_fn(λ (k: ℕ) => (BitVec::ofNat(k): u64), l.size.symm));
+                let none: n = BitVec::of_nat(0) :=
+                    BitVec::of_nat_to_nat(n).symm.trans(cong_fn(λ (k: ℕ) => (BitVec::of_nat(k): u64), l.size.symm));
                 carry(λ (n: u64) => Kept(bs, [Value::mk(block_ty(wide), []), ..old], [word_value(at_), word_value(n), ..new], [None, ..blocks]), _, _, none.symm, Kept::no_places(wide, at_, old, new, blocks, rest))
             },
             [_, .._] =>
@@ -217,10 +217,10 @@ namespace Native::Owning::InHeap {
             [_, .._] => λ once c u in_ has_ => match in_cons(v, vs, u, in_) {
                 Inl(here) => {
                     let at2 := once(c, has_.trans(cong_fn(λ (u: ℕ) => Some(u), here))).snd;
-                    cong_fn(Places::has([at_.toNat(), ..there_are(g.blocks)]), at2).trans(has_cons_here(_, _))
+                    cong_fn(Places::has([at_.to_nat(), ..there_are(g.blocks)]), at2).trans(has_cons_here(_, _))
                 },
                 Inr(later) =>
-                    cong_fn(λ (b: Bool) => same(at_.toNat(), c) || b, g.all_(c, u, later, has_)).trans(or_true_(_)),
+                    cong_fn(λ (b: Bool) => same(at_.to_nat(), c) || b, g.all_(c, u, later, has_)).trans(or_true_(_)),
             },
         };
         have both: (wide: Width) → (slots: List<Option<BitVec(bits(wide))>>) → HasName(wide, who, v, at_, slots) → ((c: ℕ) → Places::has(there_are([spot(wide, at_, slots), ..g.blocks]), c) → ∃ u: ℕ, Places::has([v, ..vs], u) × (who(c) = Some(u))) × NoDup(there_are([spot(wide, at_, slots), ..g.blocks])) := λ wide slots => match slots {
@@ -228,7 +228,7 @@ namespace Native::Owning::InHeap {
             [_, .._] => λ name => {
                 let mine := name(some_more(_));
                 (
-                    λ c in_ => match in_cons(at_.toNat(), there_are(g.blocks), c, in_) {
+                    λ c in_ => match in_cons(at_.to_nat(), there_are(g.blocks), c, in_) {
                         Inl(here) => ⟨v, (has_cons_here(v, vs), cong_fn(who, here).trans(mine))⟩,
                         Inr(later) => old(c, later),
                     },

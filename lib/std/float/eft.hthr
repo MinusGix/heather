@@ -552,7 +552,7 @@ theorem on_grid_nonneg(
     match m.proof {
         Inl(p) => ⟨m.witness, p⟩,
         Inr(p) =>
-            ⟨0, ile_antisym(z, OfNat(0), le_respects(Int::neg_of_nat(mul(m.witness, pow(2, Succ(c)))), z, OfNat(0), OfNat(0), p.symm, Refl(), neg_ofNat_le_zero(mul(m.witness, pow(2, Succ(c))))), nn)⟩,
+            ⟨0, ile_antisym(z, OfNat(0), le_respects(Int::neg_of_nat(mul(m.witness, pow(2, Succ(c)))), z, OfNat(0), OfNat(0), p.symm, Refl(), neg_of_nat_le_zero(mul(m.witness, pow(2, Succ(c))))), nn)⟩,
     }
 }
 
@@ -1446,11 +1446,11 @@ theorem Eft::split_neg(F: Format, x: Rat, h: EftSplit(F, rneg(x))): EftSplit(F, 
 
 theorem Eft::split_signed(
     F: Format, x: Rat, m: Int, c: ℕ,
-    fit: div(m.natAbs(), ftop(F)) < ftop(F),
+    fit: div(m.nat_abs(), ftop(F)) < ftop(F),
     ex: Rat::Same(x, fgrid(F, dscale(m, Succ(c)))),
     range: Rat::Le(x.abs(), fval(F, max_finite(F))),
 ): EftSplit(F, x) {
-    let k := m.natAbs();
+    let k := m.nat_abs();
     let a := dscale(m, Succ(c));
     let b := dscale(m.abs(), Succ(c));
     let y := fval(F, max_finite(F));
@@ -1468,14 +1468,14 @@ theorem Eft::split_signed(
     }
 }
 
-theorem Eft::mul_fit(F: Format, a, b: Finite(F)): div(imul(fsigned(F, a), fsigned(F, b)).natAbs(), ftop(F)) < ftop(F) {
+theorem Eft::mul_fit(F: Format, a, b: Finite(F)): div(imul(fsigned(F, a), fsigned(F, b)).nat_abs(), ftop(F)) < ftop(F) {
     let u := fsigned(F, a);
     let v := fsigned(F, b);
     let k := mul(a.mag, b.mag);
     let e :=
-        nchain(natAbs_mul(u, v), nchain(nunder(λ (z: ℕ) => mul(z, v.natAbs()), natAbs_of_sign(a.neg, a.mag)), nunder(mul(a.mag), natAbs_of_sign(b.neg, b.mag))));
+        nchain(nat_abs_mul(u, v), nchain(nunder(λ (z: ℕ) => mul(z, v.nat_abs()), nat_abs_of_sign(a.neg, a.mag)), nunder(mul(a.mag), nat_abs_of_sign(b.neg, b.mag))));
     let t := ftop(F);
-    lt_cast(div(k, t), div(imul(u, v).natAbs(), t), t, t, nunder(λ (z: ℕ) => div(z, t), nflip(e)), Refl(), Eft::div_bound(a.mag, b.mag, t, canonical_elim(F, a.mag, a.bexp, a.ok).left, canonical_elim(F, b.mag, b.bexp, b.ok).left, pow_two_pos(fprec(F))))
+    lt_cast(div(k, t), div(imul(u, v).nat_abs(), t), t, t, nunder(λ (z: ℕ) => div(z, t), nflip(e)), Refl(), Eft::div_bound(a.mag, b.mag, t, canonical_elim(F, a.mag, a.bexp, a.ok).left, canonical_elim(F, b.mag, b.bexp, b.ok).left, pow_two_pos(fprec(F))))
 }
 
 theorem Eft::mul_split(

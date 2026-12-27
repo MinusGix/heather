@@ -64,7 +64,7 @@ namespace Native::Form::lanes(n: Nat, w: Width) {
     // The words of a buffer from place `k` on.
     theorem load(
         xs: List<BitVec(bits(w))>, i: BitVec(64), k: ℕ, there: k + n <= xs.len(),
-        p: i.toNat() = k,
+        p: i.to_nat() = k,
     ): Computes(Op::lanes(n, LaneOp::load_lanes(w)), (xs, (i, ())), Lanes::load(xs, k, n, there)) {
         (along(λ (k: ℕ) => k + n <= xs.len(), p.symm, there), cong_fn(λ (k: ℕ) => neighbours(n, xs, k), p).trans(neighbours_are(n, xs, k, there)))
     }
@@ -72,14 +72,14 @@ namespace Native::Form::lanes(n: Nat, w: Width) {
     // They take the places from `k` on.
     theorem store(
         xs: List<BitVec(bits(w))>, i: BitVec(64), x: Lanes<BitVec(bits(w)), n>, k: ℕ, there: k + n <= xs.len(),
-        p: i.toNat() = k,
+        p: i.to_nat() = k,
     ): Computes(Op::lanes(n, LaneOp::store_lanes(w)), (xs, (i, (x, ()))), Lanes::put(xs, k, x, there)) {
         (along(λ (k: ℕ) => k + n <= xs.len(), p.symm, there), cong_fn(λ (k: ℕ) => stored(xs, k, x.items), p))
     }
 
     // All lanes together, for the operations that may take them in any order.
     theorem sum(x: Lanes<BitVec(bits(w)), n>):
-        Computes(Op::lanes(n, LaneOp::fold_lanes(Arith::plus, w)), (x, ()), Lanes::together(BitVec::add, BitVec::ofNat(0), x))
+        Computes(Op::lanes(n, LaneOp::fold_lanes(Arith::plus, w)), (x, ()), Lanes::together(BitVec::add, BitVec::of_nat(0), x))
     {
         ((), Refl())
     }
@@ -91,13 +91,13 @@ namespace Native::Form::lanes(n: Nat, w: Width) {
     }
 
     theorem some(x: Lanes<BitVec(bits(w)), n>):
-        Computes(Op::lanes(n, LaneOp::fold_lanes(Arith::either, w)), (x, ()), Lanes::together(BitVec::bor, BitVec::ofNat(0), x))
+        Computes(Op::lanes(n, LaneOp::fold_lanes(Arith::either, w)), (x, ()), Lanes::together(BitVec::bor, BitVec::of_nat(0), x))
     {
         ((), Refl())
     }
 
     theorem parity(x: Lanes<BitVec(bits(w)), n>):
-        Computes(Op::lanes(n, LaneOp::fold_lanes(Arith::differ, w)), (x, ()), Lanes::together(BitVec::bxor, BitVec::ofNat(0), x))
+        Computes(Op::lanes(n, LaneOp::fold_lanes(Arith::differ, w)), (x, ()), Lanes::together(BitVec::bxor, BitVec::of_nat(0), x))
     {
         ((), Refl())
     }
@@ -159,9 +159,9 @@ namespace Native::Form::lanes(n: Nat, w: Width) {
     }
 
     theorem neg(x: Lanes<BitVec(bits(w)), n>):
-        Lanes::each(BitVec::neg, x) = Lanes::both(BitVec::sub, Lanes::all(n, BitVec::ofNat(0)), x)
+        Lanes::each(BitVec::neg, x) = Lanes::both(BitVec::sub, Lanes::all(n, BitVec::of_nat(0)), x)
     {
-        Lanes::apart::alike_one(_, _, neg_is(w), x).trans(Lanes::apart::known_with(BitVec::sub, BitVec::ofNat(0), x))
+        Lanes::apart::alike_one(_, _, neg_is(w), x).trans(Lanes::apart::known_with(BitVec::sub, BitVec::of_nat(0), x))
     }
 }
 
@@ -171,15 +171,15 @@ namespace Native::Form {
     section(n: Nat, w: Width, c: Lanes<Bool, n>) {
         // If there is 0 for a no, it is what the mask leaves.
         theorem lanes::pick_or_zero(x: Lanes<BitVec(bits(w)), n>):
-            c.pick(x, Lanes::all(n, BitVec::ofNat(0))) = Lanes::both(BitVec::band, Lanes::each(mask_of(bits(w)), c), x)
+            c.pick(x, Lanes::all(n, BitVec::of_nat(0))) = Lanes::both(BitVec::band, Lanes::each(mask_of(bits(w)), c), x)
         {
-            Lanes::apart::same_lanes(_, _, λ j h => Lanes::lane_pick(c, x, _, j, h).trans(cong_fn(c.lane(j, h).select(x.lane(j, h)), Lanes::lane_all(n, BitVec::ofNat(0), j, h)).trans(picked_or_zero(w, _, _).trans(Lanes::lane_both(_, _, x, j, h).trans(cong_fn(λ m => BitVec::band(m, x.lane(j, h)), Lanes::lane_each(_, c, j, h))).symm))))
+            Lanes::apart::same_lanes(_, _, λ j h => Lanes::lane_pick(c, x, _, j, h).trans(cong_fn(c.lane(j, h).select(x.lane(j, h)), Lanes::lane_all(n, BitVec::of_nat(0), j, h)).trans(picked_or_zero(w, _, _).trans(Lanes::lane_both(_, _, x, j, h).trans(cong_fn(λ m => BitVec::band(m, x.lane(j, h)), Lanes::lane_each(_, c, j, h))).symm))))
         }
 
         theorem lanes::zero_or_pick(y: Lanes<BitVec(bits(w)), n>):
-            c.pick(Lanes::all(n, BitVec::ofNat(0)), y) = Lanes::both(BitVec::bxor, Lanes::both(BitVec::band, Lanes::each(mask_of(bits(w)), c), y), y)
+            c.pick(Lanes::all(n, BitVec::of_nat(0)), y) = Lanes::both(BitVec::bxor, Lanes::both(BitVec::band, Lanes::each(mask_of(bits(w)), c), y), y)
         {
-            Lanes::apart::same_lanes(_, _, λ j h => Lanes::lane_pick(c, _, y, j, h).trans(cong_fn(λ a => c.lane(j, h).select(a, y.lane(j, h)), Lanes::lane_all(n, BitVec::ofNat(0), j, h)).trans(zero_or_picked(w, _, _).trans(Lanes::lane_both(_, _, y, j, h).trans(cong_fn(λ a => a.bxor(y.lane(j, h)), Lanes::lane_both(_, _, y, j, h).trans(cong_fn(λ m => BitVec::band(m, y.lane(j, h)), Lanes::lane_each(_, c, j, h))))).symm))))
+            Lanes::apart::same_lanes(_, _, λ j h => Lanes::lane_pick(c, _, y, j, h).trans(cong_fn(λ a => c.lane(j, h).select(a, y.lane(j, h)), Lanes::lane_all(n, BitVec::of_nat(0), j, h)).trans(zero_or_picked(w, _, _).trans(Lanes::lane_both(_, _, y, j, h).trans(cong_fn(λ a => a.bxor(y.lane(j, h)), Lanes::lane_both(_, _, y, j, h).trans(cong_fn(λ m => BitVec::band(m, y.lane(j, h)), Lanes::lane_each(_, c, j, h))))).symm))))
         }
 
         theorem lanes::pick(x, y: Lanes<BitVec(bits(w)), n>):
@@ -209,9 +209,9 @@ namespace Native::Form {
     }
 
     theorem lanes::longer(n: ℕ, w: Width, x: Lanes<BitVec(bits(w)), n>):
-        Lanes::each(resized(bits(wider(w))), x) = Lanes::both(pair_of(bits(wider(w))), x, Lanes::all(n, BitVec::ofNat(0)))
+        Lanes::each(resized(bits(wider(w))), x) = Lanes::both(pair_of(bits(wider(w))), x, Lanes::all(n, BitVec::of_nat(0)))
     {
-        Lanes::apart::alike_one(_, _, resized_is(w, bits(wider(w))), x).trans(Lanes::apart::with_known(pair_of(bits(wider(w))), x, BitVec::ofNat(0)))
+        Lanes::apart::alike_one(_, _, resized_is(w, bits(wider(w))), x).trans(Lanes::apart::with_known(pair_of(bits(wider(w))), x, BitVec::of_nat(0)))
     }
 
     // One step after the other.
@@ -352,7 +352,7 @@ namespace Native::Form::answers(n: Nat) {
 namespace Native::Form {
     // SSE2 multiplies all lanes together only if they have 16 bits. For others each lane is on its own.
     theorem lanes::product(n: ℕ, x: Lanes<BitVec(16), n>):
-        Computes(Op::lanes(n, LaneOp::fold_lanes(Arith::times, Width::w16)), (x, ()), Lanes::together(BitVec::mul, BitVec::ofNat(1), x))
+        Computes(Op::lanes(n, LaneOp::fold_lanes(Arith::times, Width::w16)), (x, ()), Lanes::together(BitVec::mul, BitVec::of_nat(1), x))
     {
         ((), Refl())
     }

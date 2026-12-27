@@ -35,27 +35,31 @@ fn whole_pages(n: u64) → u64 { ((n - 1) >> 9) + 1 }
 
 theorem goes_up(
     p, more, count: u64,
-    fits: (512 * count).toNat() = 512 * count.toNat(),
+    fits: (512 * count).to_nat() = 512 * count.to_nat(),
     low: p < count,
-    small: more.toNat() <= 65,
-): (p + more).toNat() = p.toNat() + more.toNat() {
-    have small: p.toNat() + more.toNat() <= (512 * count).toNat() := { rw(fits); by omega };
+    small: more.to_nat() <= 65,
+): (p + more).to_nat() = p.to_nat() + more.to_nat() {
+    have small: p.to_nat() + more.to_nat() <= (512 * count).to_nat() := { rw(fits); by omega };
     plus(p, more, 512 * count, _, _, Refl(), Refl(), small)
 }
 
-theorem word_low_six(p: u64): (p & 63).toNat() < 64 { rw(low_six(p)); split_64(p.toNat()).right }
+theorem word_low_six(p: u64): (p & 63).to_nat() < 64 { rw(low_six(p)); split_64(p.to_nat()).right }
 
-theorem rest_and(x: u64, low: x.toNat() < 64): 1 <= (64 - x).toNat() ∧ (64 - x).toNat() <= 65 { ⟨by omega, by omega⟩ }
+theorem rest_and(x: u64, low: x.to_nat() < 64): 1 <= (64 - x).to_nat() ∧ (64 - x).to_nat() <= 65 {
+    ⟨by omega, by omega⟩
+}
 
-theorem one_and(x: u64, small: x.toNat() <= 64): 1 <= (1 + x).toNat() ∧ (1 + x).toNat() <= 65 { ⟨by omega, by omega⟩ }
+theorem one_and(x: u64, small: x.to_nat() <= 64): 1 <= (1 + x).to_nat() ∧ (1 + x).to_nat() <= 65 {
+    ⟨by omega, by omega⟩
+}
 
-theorem few_zeros(x: u64): x.ctz().toNat() <= 64 { rw(BitVec::ctz_toNat(x)); BitVec::trailing_zeros_le(64, x) }
+theorem few_zeros(x: u64): x.ctz().to_nat() <= 64 { rw(BitVec::ctz_to_nat(x)); BitVec::trailing_zeros_le(64, x) }
 
 theorem in_page_start(
     p, count: u64,
-    fits: (512 * count).toNat() = 512 * count.toNat(),
+    fits: (512 * count).to_nat() = 512 * count.to_nat(),
     low: p < count,
-): (512 * p).toNat() < 512 * count.toNat() {
+): (512 * p).to_nat() < 512 * count.to_nat() {
     by omega
 }
 
@@ -77,16 +81,16 @@ namespace Pages({ count: u64 }) {
     }
 
     theorem step_some(s: Pages(count), p: u64, k: p < count):
-        1 <= s.step_from(p, k).toNat() ∧ s.step_from(p, k).toNat() <= 65
+        1 <= s.step_from(p, k).to_nat() ∧ s.step_from(p, k).to_nat() <= 65
     {
         have few := few_zeros(s.free_word(p, k) >> 1);
-        have low: (p & 63).toNat() < 64 := word_low_six(p);
-        Condition::either(λ (n: u64) => 1 <= n.toNat() ∧ n.toNat() <= 65, λ (_: s.free_word(p, k) >> 1 = 0) => rest_and(p & 63, low), λ (_: ¬(s.free_word(p, k) >> 1 = 0)) => one_and((s.free_word(p, k) >> 1).ctz(), few))
+        have low: (p & 63).to_nat() < 64 := word_low_six(p);
+        Condition::either(λ (n: u64) => 1 <= n.to_nat() ∧ n.to_nat() <= 65, λ (_: s.free_word(p, k) >> 1 = 0) => rest_and(p & 63, low), λ (_: ¬(s.free_word(p, k) >> 1 = 0)) => one_and((s.free_word(p, k) >> 1).ctz(), few))
     }
 
-    theorem steps_on(s: Pages(count), p: u64, k: p < count): p.toNat() < (p + s.step_from(p, k)).toNat() {
+    theorem steps_on(s: Pages(count), p: u64, k: p < count): p.to_nat() < (p + s.step_from(p, k)).to_nat() {
         have ⟨some, small⟩ := s.step_some(p, k);
-        have up: (p + s.step_from(p, k)).toNat() = p.toNat() + s.step_from(p, k).toNat() :=
+        have up: (p + s.step_from(p, k)).to_nat() = p.to_nat() + s.step_from(p, k).to_nat() :=
             goes_up(p, s.step_from(p, k), count, s.region.fits, k, small);
         by omega
     }
@@ -99,10 +103,10 @@ namespace Pages({ count: u64 }) {
         while p < count && long < k {
             have low: p < count := by omega;
             let more := s.free_from(p, low);
-            have few: more.toNat() <= 64 := few_zeros(_);
-            have up: (p + more).toNat() = p.toNat() + more.toNat() :=
+            have few: more.to_nat() <= 64 := few_zeros(_);
+            have up: (p + more).to_nat() = p.to_nat() + more.to_nat() :=
                 goes_up(p, more, count, s.region.fits, low, by omega);
-            have on: p.toNat() < (p + s.step_from(p, low)).toNat() := s.steps_on(p, low);
+            have on: p.to_nat() < (p + s.step_from(p, low)).to_nat() := s.steps_on(p, low);
             if more == 0 {
                 long := 0;
                 p := p + s.step_from(p, low);

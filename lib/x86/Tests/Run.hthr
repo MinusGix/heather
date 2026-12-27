@@ -58,7 +58,7 @@ fn go(r: Regs, bs, vs: List<ℕ>, f: ℕ) → Outcome {
         None => undecoded,
         Some(i) => match i {
             arithmetic(a) => match drive(40, f * 77 + 5, a.run(Env(cpu = chip, start = start), start)) {
-                ret(x) => done(List::map(names, λ g => x.snd.gpr.get(g).toNat()), x.snd.flags.toBits().toNat()),
+                ret(x) => done(List::map(names, λ g => x.snd.gpr.get(g).to_nat()), x.snd.flags.toBits().to_nat()),
                 exit(_) => exits,
                 ask(_, _) => asks,
             },

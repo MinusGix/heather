@@ -15,17 +15,17 @@ import self::sizes::{ Fits };
 import self::store;
 
 // A table without entries, in memory that can hold anything.
-fn empty_rows(q: u64, found: List<u64>, long: found.len() = (21 * q).toNat(), fits: Fits(q)) → Rows(7 * q) {
+fn empty_rows(q: u64, found: List<u64>, long: found.len() = (21 * q).to_nat(), fits: Fits(q)) → Rows(7 * q) {
     let mut rows: Rows(7 * q) := Rows::mk(found, long.trans(fits.slots.right), fits.slots.left);
     rows.clear();
     rows
 }
 
 theorem empty_holds(
-    q: u64, found: List<u64>, long: found.len() = (21 * q).toNat(), fits: Fits(q),
-    some: 0 < q.toNat(),
-): Holds(7 * q, 4 * q, (3 * q).toNat(), empty_rows(q, found, long, fits), FinMap::empty) {
-    Rows::holds_nothing(_, 4 * q, (3 * q).toNat(), fits.homes(some), fits.parts)
+    q: u64, found: List<u64>, long: found.len() = (21 * q).to_nat(), fits: Fits(q),
+    some: 0 < q.to_nat(),
+): Holds(7 * q, 4 * q, (3 * q).to_nat(), empty_rows(q, found, long, fits), FinMap::empty) {
+    Rows::holds_nothing(_, 4 * q, (3 * q).to_nat(), fits.homes(some), fits.parts)
 }
 
 // A block that was just taken holds what it was given, and one written what was written.
@@ -73,10 +73,10 @@ fn Store::open<S>(
     q: u64,
     level: ℕ,
     found: List<u64>,
-    size: q.toNat() = power(level),
-    some: 0 < q.toNat(),
+    size: q.to_nat() = power(level),
+    some: 0 < q.to_nat(),
     fits: Fits(q),
-    long: found.len() = (21 * q).toNat(),
+    long: found.len() = (21 * q).to_nat(),
     here: H.block(after, b) = Some(found),
     free: H.block(s0, b) = None,
     others: ∀ c: ℕ, same(c, b) = false → H.block(after, c) = H.block(s0, c),
@@ -107,11 +107,11 @@ fn Store::open<S>(
     }
 }
 
-theorem first_words: 21 = (21 * 1: u64).toNat() { by omega }
+theorem first_words: 21 = (21 * 1: u64).to_nat() { by omega }
 
-theorem first_power: (1: u64).toNat() = power(0) { by omega }
+theorem first_power: (1: u64).to_nat() = power(0) { by omega }
 
-theorem first_some: 0 < (1: u64).toNat() { by omega }
+theorem first_some: 0 < (1: u64).to_nat() { by omega }
 
 fn Store::new<S>(H: Heap<S>, s0: S) → Start(H, s0) {
     match H.take(s0, 21) {
@@ -144,20 +144,20 @@ theorem other_block(
 theorem same_words(
     { q: u64 }, { level: ℕ },
     fits: Fits(q),
-    size: q.toNat() = power(level),
-): (21 * q).toNat() = words_at(level) {
+    size: q.to_nat() = power(level),
+): (21 * q).to_nat() = words_at(level) {
     Eq::trans(fits, cong(λ (n: ℕ) => 21 * n, _, _, size).trans(words_are_so(level)))
 }
 
 theorem Fits::next_power(
     { q: u64 }, { level: ℕ },
     fits: Fits(q),
-    size: q.toNat() = power(level),
-): (q + q).toNat() = power(Succ(level)) {
+    size: q.to_nat() = power(level),
+): (q + q).to_nat() = power(Succ(level)) {
     fits.doubled.trans(cong(λ (n: ℕ) => n + n, _, _, size))
 }
 
-theorem still_some({ q: u64 }, fits: Fits(q), some: 0 < q.toNat()): 0 < (q + q).toNat() {
+theorem still_some({ q: u64 }, fits: Fits(q), some: 0 < q.to_nat()): 0 < (q + q).to_nat() {
     have twice := fits.doubled;
     by omega
 }
@@ -213,7 +213,7 @@ fn poured_rows(
     { p, q: u64 },
     from: Rows(7 * p),
     found: List<u64>,
-    long: found.len() = (21 * q).toNat(),
+    long: found.len() = (21 * q).to_nat(),
     fits: Fits(q),
 ) → Rows(7 * q) {
     let mut rows := empty_rows(q, found, long, fits);
@@ -223,12 +223,12 @@ fn poured_rows(
 
 theorem poured_holds(
     { p, q: u64 }, { homes: u64 }, { room: ℕ }, from: Rows(7 * p), found: List<u64>,
-    long: found.len() = (21 * q).toNat(), fits: Fits(q),
-    some: 0 < q.toNat(),
+    long: found.len() = (21 * q).to_nat(), fits: Fits(q),
+    some: 0 < q.to_nat(),
     { map: FinMap<u64, u64> },
     old: Holds(7 * p, homes, room, from, map),
-    larger: map.size() <= (3 * q).toNat(),
-): Holds(7 * q, 4 * q, (3 * q).toNat(), poured_rows(from, found, long, fits), map) {
+    larger: map.size() <= (3 * q).to_nat(),
+): Holds(7 * q, 4 * q, (3 * q).to_nat(), poured_rows(from, found, long, fits), map) {
     empty_holds(q, found, long, fits, some).pour(old, larger)
 }
 
@@ -262,10 +262,10 @@ fn Store::moved<S>(
     b: ℕ,
     found: List<u64>,
     fits: Fits(s.q + s.q),
-    long: found.len() = (21 * (s.q + s.q)).toNat(),
+    long: found.len() = (21 * (s.q + s.q)).to_nat(),
     free: H.block(s.heap, b) = None,
     now: ∀ c: ℕ, H.block(after, c) = (if same(c, b) { Some(found) } else { H.block(s.heap, c) }),
-    got: H.Took(s.heap, (21 * (s.q + s.q)).toNat(), after),
+    got: H.Took(s.heap, (21 * (s.q + s.q)).to_nat(), after),
 ) → Store(H, s0) {
     have here: H.block(after, b) = Some(found) := holds_new(H, s.heap, after, b, found, now);
     have other := other_block(H.block(s.heap), free, s.good.here);
@@ -276,14 +276,14 @@ fn Store::moved<S>(
     have wrote: rows.words.len() = found.len() := rows.long.trans(long.trans(fits.slots.right).symm);
     have both := new_stays(H, after, rows.words, here, still, other, wrote, s.good.long);
     let copied := H.store(after, b, rows.words);
-    have old: Holds(7 * s.q, 4 * s.q, (3 * s.q).toNat(), from, s.map()) :=
+    have old: Holds(7 * s.q, 4 * s.q, (3 * s.q).to_nat(), from, s.map()) :=
         s.good.holds(from, rows_are(H, after, s.block, still, s.good.long, s.good.fits));
     have holds :=
         poured_holds(from, found, long, fits, still_some(s.good.fits, s.good.some), old, le_trans(_, _, _, s.holds.size_fits, le_of_lt(_, _, s.good.fits.more(fits, s.good.some))));
-    have grew: Heard(H, s0, grown(Succ(s.good.level)), H.give(copied, s.block, (21 * s.q).toNat())) :=
+    have grew: Heard(H, s0, grown(Succ(s.good.level)), H.give(copied, s.block, (21 * s.q).to_nat())) :=
         heard_grown(s.good.heard, got, here, wrote, both.left, s.good.long, same_words(fits, s.good.fits.next_power(s.good.size)), same_words(s.good.fits, s.good.size));
     Store {
-        heap: H.give(copied, s.block, (21 * s.q).toNat()),
+        heap: H.give(copied, s.block, (21 * s.q).to_nat()),
         block: b,
         q: s.q + s.q,
         count: s.count,
@@ -309,10 +309,10 @@ fn Store::moved<S>(
 
 theorem larger_has_room(
     { q: u64 }, { count, size: ℕ },
-    fits: Fits(q), more: Fits(q + q), some: 0 < q.toNat(),
+    fits: Fits(q), more: Fits(q + q), some: 0 < q.to_nat(),
     counted: count = size,
-    full: size <= (3 * q).toNat(),
-): count < (3 * (q + q)).toNat() {
+    full: size <= (3 * q).to_nat(),
+): count < (3 * (q + q)).to_nat() {
     have less := fits.more(more, some);
     by omega
 }
@@ -339,7 +339,7 @@ namespace Store<S>({ H: Heap<S> }, { s0: S }) {
     fn grow(s: Store(H, s0)) → Grown(H, s0, s) {
         if whole: 21 * (s.q + s.q) / 21 = s.q + s.q {
             let fits: Fits(s.q + s.q) := Fits::tested(whole);
-            match H.take(s.heap, (21 * (s.q + s.q)).toNat()) {
+            match H.take(s.heap, (21 * (s.q + s.q)).to_nat()) {
                 no(why) => full(Inr(refused_as(H, s.heap, same_words(fits, s.good.fits.next_power(s.good.size)), why))),
                 yes(b, found, after, size, free, now, got) =>
                     larger(s.moved(after, b, found, fits, size, free, now, got), Refl(), Refl(), fits),
@@ -357,7 +357,7 @@ namespace Store<S>({ H: Heap<S> }, { s0: S }) {
         fits: Fits(s.q + s.q),
         k: u64,
     ): t.has_room(k) {
-        have less: t.count.toNat() < (3 * t.q).toNat() := {
+        have less: t.count.to_nat() < (3 * t.q).to_nat() := {
             rw(twice);
             larger_has_room(s.good.fits, fits, s.good.some, t.good.counted.trans(cong(FinMap::size, _, _, same)), s.holds.size_fits)
         };
@@ -398,10 +398,10 @@ namespace Store<S>({ H: Heap<S> }, { s0: S }) {
 
     // Why a table answers `busy`: it is full, and there is no larger block.
     fn Stuck(s: Store(H, s0)) → Sort {
-        (3 * s.q).toNat() = s.map().size() ∧ (¬(Fits(s.q + s.q)) ∨ H.Refused(s.heap, words_at(Succ(s.good.level))))
+        (3 * s.q).to_nat() = s.map().size() ∧ (¬(Fits(s.q + s.q)) ∨ H.Refused(s.heap, words_at(Succ(s.good.level))))
     }
 
-    theorem is_full(s: Store(H, s0), k: u64, no: ¬(s.has_room(k))): (3 * s.q).toNat() = s.map().size() {
+    theorem is_full(s: Store(H, s0), k: u64, no: ¬(s.has_room(k))): (3 * s.q).to_nat() = s.map().size() {
         have full := no_room(not_true(_, no)).left;
         full_so(s.good.counted, full, s.holds.size_fits)
     }
@@ -454,7 +454,7 @@ namespace Store<S>({ H: Heap<S> }, { s0: S }) {
 
     // # Giving the block back
 
-    fn close(s: Store(H, s0)) → S { H.give(s.heap, s.block, (21 * s.q).toNat()) }
+    fn close(s: Store(H, s0)) → S { H.give(s.heap, s.block, (21 * s.q).to_nat()) }
 
     // Then every block is as it was at the start: the table keeps nothing.
     theorem close_right(s: Store(H, s0), c: ℕ): H.block(s.close(), c) = H.block(s0, c) {

@@ -31,7 +31,7 @@ fn class_of(n: u64) → u64 {
     }
 }
 
-theorem class_small(n: u64): class_of(n).toNat() < 17 {
+theorem class_small(n: u64): class_of(n).to_nat() < 17 {
     rw(class_of);
     if h1: _ {
         by omega
@@ -80,10 +80,10 @@ theorem all_below_holds(n: ℕ, test: ℕ → Bool): all_below(n, test) → ∀ 
 }
 
 // The blocks of a class are large enough. All sizes are tried.
-theorem size_enough(n: u64, small: n.toNat() <= 512): n.toNat() <= size(class_of(n).toNat()) {
-    have here: leb(n.toNat(), size(class_of(BitVec::ofNat(n.toNat())).toNat())) :=
-        all_below_holds(513, λ n => leb(n, size(class_of(BitVec::ofNat(n)).toNat())), Refl(), n.toNat(), by omega);
-    rw(BitVec::ofNat_toNat(n)) in here;
+theorem size_enough(n: u64, small: n.to_nat() <= 512): n.to_nat() <= size(class_of(n).to_nat()) {
+    have here: leb(n.to_nat(), size(class_of(BitVec::of_nat(n.to_nat())).to_nat())) :=
+        all_below_holds(513, λ n => leb(n, size(class_of(BitVec::of_nat(n)).to_nat())), Refl(), n.to_nat(), by omega);
+    rw(BitVec::of_nat_to_nat(n)) in here;
     le_of_leb(_, _, here)
 }
 
@@ -97,10 +97,10 @@ theorem per_page_is: 17.range().map(per_page) = [512, 256, 170, 128, 85, 64, 42,
     Refl()
 }
 
-theorem size_word_is(c: u64, h: c.toNat() < 17): size_word(c).toNat() = size(c.toNat()) {
-    have here: same(size_word(BitVec::ofNat(c.toNat())).toNat(), size(c.toNat())) :=
-        all_below_holds(17, λ n => same(size_word(BitVec::ofNat(n)).toNat(), size(n)), Refl(), c.toNat(), h);
-    rw(BitVec::ofNat_toNat(c)) in here;
+theorem size_word_is(c: u64, h: c.to_nat() < 17): size_word(c).to_nat() = size(c.to_nat()) {
+    have here: same(size_word(BitVec::of_nat(c.to_nat())).to_nat(), size(c.to_nat())) :=
+        all_below_holds(17, λ n => same(size_word(BitVec::of_nat(n)).to_nat(), size(n)), Refl(), c.to_nat(), h);
+    rw(BitVec::of_nat_to_nat(c)) in here;
     same_sound(_, _, here)
 }
 
@@ -111,7 +111,7 @@ theorem size_low(c: ℕ, h: c < 17): 1 <= size(c) ∧ size(c) <= 512 {
     ⟨le_of_leb(_, _, some), le_of_leb(_, _, small)⟩
 }
 
-theorem size_word_low(c: u64, h: c.toNat() < 17): 1 <= size_word(c).toNat() ∧ size_word(c).toNat() <= 512 {
+theorem size_word_low(c: u64, h: c.to_nat() < 17): 1 <= size_word(c).to_nat() ∧ size_word(c).to_nat() <= 512 {
     rw(size_word_is(c, h));
-    size_low(c.toNat(), h)
+    size_low(c.to_nat(), h)
 }

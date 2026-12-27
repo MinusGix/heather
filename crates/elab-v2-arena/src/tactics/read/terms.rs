@@ -43,7 +43,7 @@ const GUARD: Listed = &[
 ];
 
 /// What the reader uses of the standard library.
-const BASICS: &[&str] = &["Bool", "List", "BitVec", "BitVec::toNat", "BitVec::ofNat", "BitVec::eq_bit", "false_elim", "impossible_tf", "impossible_ft", "Or", "Option", "Some", "List::len", "List::drop"];
+const BASICS: &[&str] = &["Bool", "List", "BitVec", "BitVec::to_nat", "BitVec::of_nat", "BitVec::eq_bit", "false_elim", "impossible_tf", "impossible_ft", "Or", "Option", "Some", "List::len", "List::drop"];
 
 /// The full name of one of them. The compiler's own library has its names in
 /// `Native`, where they aren't in the way of a file that imports it.
@@ -394,7 +394,7 @@ impl<'e, 'a, 'b> Terms<'e, 'a, 'b> {
     }
 
     /// `x` without the parameters of the type that a field is of. In `s.slots` that is the `n` of
-    /// `s: Slots<u64, n>`. `s` says which it is, and `room.toNat()` in one place can be `8` in another.
+    /// `s: Slots<u64, n>`. `s` says which it is, and `room.to_nat()` in one place can be `8` in another.
     /// So this is no term of the source any more, but something to compare.
     pub fn bare(&mut self, x: Local) -> Result<Local> {
         if let Some(&y) = self.bares.get(&x) { return Ok(y) }

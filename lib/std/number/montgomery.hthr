@@ -12,7 +12,7 @@ fn montgomery_sum(n, r, inverse, t: ℕ) → ℕ { t + (((t % r) * inverse) % r)
 fn redc(n, r, inverse, t: ℕ) → ℕ { subtract_once(n, montgomery_sum(n, r, inverse, t) / r) }
 
 // `n * montgomery_inverse(n, r) + 1` is a multiple of `r`.
-fn montgomery_inverse(n, r: ℕ) → ℕ { (-bezout(n, r).fst % OfNat(r)).toNat() }
+fn montgomery_inverse(n, r: ℕ) → ℕ { (-bezout(n, r).fst % OfNat(r)).to_nat() }
 
 // `13 * 256` and `1000` both leave `30` mod `97`.
 theorem redc_example: montgomery_inverse(97, 256) = 95 ∧ redc(97, 256, 95, 1000) = 13 { ⟨Refl(), Refl()⟩ }
@@ -169,7 +169,7 @@ theorem montgomery_inverse_exact({ n, r: ℕ }, h: Coprime(n, r), pos: 0 < r): r
     let x: Int := bezout(n, r).fst;
     let y: Int := bezout(n, r).snd;
     let i: ℕ := montgomery_inverse(n, r);
-    have value: OfNat(i) = -x % OfNat(r) := ofNat_toNat(_, Int::mod_nonneg(-x, pos));
+    have value: OfNat(i) = -x % OfNat(r) := of_nat_to_nat(_, Int::mod_nonneg(-x, pos));
     have parts: OfNat(n * i + 1) = OfNat(0) + OfNat(r) * (y - OfNat(n) * (-x / OfNat(r))) := {
         by ring(value, Coprime::bezout_one(h), Int::div_add_mod(-x, OfNat(r)))
     };
@@ -178,10 +178,10 @@ theorem montgomery_inverse_exact({ n, r: ℕ }, h: Coprime(n, r), pos: 0 < r): r
 
 theorem montgomery_inverse_lt(n: ℕ, { r: ℕ }, pos: 0 < r): montgomery_inverse(n, r) < r {
     have value: OfNat(montgomery_inverse(n, r)) = -bezout(n, r).fst % OfNat(r) :=
-        ofNat_toNat(_, Int::mod_nonneg(_, pos));
+        of_nat_to_nat(_, Int::mod_nonneg(_, pos));
     have small: OfNat(montgomery_inverse(n, r)) < OfNat(r) := {
         rw(value);
         Int::mod_bounds(_, Int::of_nat_lt(0, r, pos)).right
     };
-    ofNat_lt_iff(_, _).mpr(small)
+    of_nat_lt_iff(_, _).mpr(small)
 }

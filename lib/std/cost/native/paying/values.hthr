@@ -157,9 +157,9 @@ namespace Native {
         { env: Open }, facts: Book,
         all: AllTrue(env, facts),
         { n: ℕ }, x, y: BitVec(n), p, q: Balance,
-        h: Worth(env, p, x.toNat()),
-        g: Worth(env, q, y.toNat()),
-    ): known_sum(facts, n, p, q).means(env, (x + y).toNat()) {
+        h: Worth(env, p, x.to_nat()),
+        g: Worth(env, q, y.to_nat()),
+    ): known_sum(facts, n, p, q).means(env, (x + y).to_nat()) {
         rw(known_sum);
         match large: missing(n, q) {
             None => if_so_right(_, _, _, λ ok => {
@@ -172,7 +172,7 @@ namespace Native {
             Some(d) => if_so_right(_, _, _, λ ok => {
                 have some := follows_right(facts, ok, all, worth_just(env, d), h);
                 have same := around(x, y, d, missing_is(n, q, _, g, d, large), some);
-                have same: (x + y).toNat() = x.toNat() - d := by omega;
+                have same: (x + y).to_nat() = x.to_nat() - d := by omega;
                 rw(same);
                 worth_minus(h, worth_just(env, d), some)
             }),
@@ -187,12 +187,12 @@ namespace Native {
         { env: Open }, facts: Book,
         all: AllTrue(env, facts),
         { n: ℕ }, x, y: BitVec(n), p, q: Balance,
-        h: Worth(env, p, x.toNat()),
-        g: Worth(env, q, y.toNat()),
-    ): known_difference(facts, p, q).means(env, (x - y).toNat()) {
+        h: Worth(env, p, x.to_nat()),
+        g: Worth(env, q, y.to_nat()),
+    ): known_difference(facts, p, q).means(env, (x - y).to_nat()) {
         if_so_right(_, _, _, λ ok => {
             have some := follows_right(facts, ok, all, g, h);
-            have same: (x - y).toNat() = x.toNat() - y.toNat() := by omega;
+            have same: (x - y).to_nat() = x.to_nat() - y.to_nat() := by omega;
             rw(same);
             worth_minus(h, g, some)
         })
@@ -207,11 +207,11 @@ namespace Native {
         { env: Open }, facts: Book,
         all: AllTrue(env, facts),
         { v: ℕ }, w: ℕ, x: BitVec(v), p: Balance,
-        h: Worth(env, p, x.toNat()),
-    ): known_resized(facts, w, p).means(env, x.resize(w).toNat()) {
+        h: Worth(env, p, x.to_nat()),
+    ): known_resized(facts, w, p).means(env, x.resize(w).to_nat()) {
         if_so_right(_, _, _, λ ok => {
             have fits := follows_right(facts, ok, all, worth_plus(h, worth_just(env, 1)), worth_just(env, 2 ^ w));
-            have same: x.resize(w).toNat() = x.toNat() := BitVec::toNat_ofNat(w, x.toNat(), by omega);
+            have same: x.resize(w).to_nat() = x.to_nat() := BitVec::to_nat_of_nat(w, x.to_nat(), by omega);
             rw(same);
             h
         })
@@ -245,8 +245,8 @@ namespace Native {
 
     theorem known_compare_right(
         { env: Open }, k: Compare, { n: ℕ }, x, y: BitVec(n), p, q: Balance,
-        h: Worth(env, p, x.toNat()),
-        g: Worth(env, q, y.toNat()),
+        h: Worth(env, p, x.to_nat()),
+        g: Worth(env, q, y.to_nat()),
     ): known_compare(k, p, q).means(env, as_number(Ty::bit)(compare_of(k, x, y))) {
         match k {
             below =>
@@ -258,7 +258,7 @@ namespace Native {
                 _,
                 x.eq_bit(y),
                 λ is => {
-                    have same: x.toNat() = y.toNat() := same_sound(_, _, is);
+                    have same: x.to_nat() = y.to_nat() := same_sound(_, _, is);
                     ⟨at_most_holds(h, g, at_most_itself(same.symm)), ⟨at_most_holds(g, h, at_most_itself(same)), ()⟩⟩
                 },
                 λ _ => (),
@@ -424,9 +424,9 @@ namespace Native {
         { env: Open }, facts: Book,
         all: AllTrue(env, facts),
         { n: ℕ }, k: Arith, a, b: Known, x, y: BitVec(n),
-        h: a.means(env, x.toNat()),
-        g: b.means(env, y.toNat()),
-    ): known_arith(facts, n, k, a, b).means(env, arith_of(k, x, y).toNat()) {
+        h: a.means(env, x.to_nat()),
+        g: b.means(env, y.to_nat()),
+    ): known_arith(facts, n, k, a, b).means(env, arith_of(k, x, y).to_nat()) {
         match k {
             plus =>
                 with_sum_right(_, _, _, _, h, λ p f => with_sum_right(_, _, _, _, g, λ q g => known_sum_right(facts, all, x, y, p, q, f, g))),
@@ -441,7 +441,7 @@ namespace Native {
 
     fn known_of(known: Table<Known>, facts: Book, o: Op, { ts: Scope }) → Places(ts, takes(o)) → Known {
         match o {
-            word(_, v) => λ _ => sum(just(v.toNat())),
+            word(_, v) => λ _ => sum(just(v.to_nat())),
             flag(b) => λ _ => match b {
                 true => test([], [never]),
                 false => test([never], []),
@@ -487,7 +487,7 @@ namespace Native {
         ∀ xs: Places(ts, takes(o)), Fine(o)(read(takes(o), e)(xs)) → known_of(known, facts, o)(xs).means(env, as_number(gives(o))(compute(o)(read(takes(o), e)(xs))))
     {
         match o {
-            word(_, v) => λ _ _ => worth_just(env, v.toNat()),
+            word(_, v) => λ _ _ => worth_just(env, v.to_nat()),
             flag(b) => λ _ _ => match b {
                 true => bit_means(_, _, true, λ _ => (), λ no => impossible_tf(no)),
                 false => bit_means(_, _, false, λ no => impossible_ft(no), λ _ => ()),
@@ -503,7 +503,7 @@ namespace Native {
                 λ xs _ => with_sum_right(_, _, _, _, knows_look(h, xs.fst), λ p f => known_resized_right(facts, all, bits(w), _, p, f)),
             store(_) => λ xs _ => means_same(_, knows_look(h, xs.fst), length_replace(_, _, _)),
             store_item(_) => λ xs _ => means_same(_, knows_look(h, xs.fst), length_replace(_, _, _)),
-            size(_) => λ xs fine => means_same(_, knows_look(h, xs.fst), BitVec::toNat_ofNat(64, _, fine)),
+            size(_) => λ xs fine => means_same(_, knows_look(h, xs.fst), BitVec::to_nat_of_nat(64, _, fine)),
             random => λ xs _ => knows_look(h, xs.fst),
             unary(_, _) => λ _ _ => (),
             shift(_, _) => λ _ _ => (),

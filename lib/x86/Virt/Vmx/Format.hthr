@@ -168,10 +168,10 @@ namespace Vmcs {
     fn iretKeepsBlocking(v: Vmcs) → Bool { v.has(VmxControl::nmiExiting) && (! v.has(VmxControl::virtualNmis)) }
 
     fn shadowVmcs(v: Vmcs) → Option<PAddr> {
-        if v.has(VmxControl::shadowing) && bne(v.get(Vmcs::linkPointer), Masks::everyBit) { Some(v.get(Vmcs::linkPointer).toNat()) } else { None }
+        if v.has(VmxControl::shadowing) && bne(v.get(Vmcs::linkPointer), Masks::everyBit) { Some(v.get(Vmcs::linkPointer).to_nat()) } else { None }
     }
 
-    fn virtualTpr(v: Vmcs) → PAddr { v.get(Vmcs::virtualApic).toNat() + VirtualApic::tpr }
+    fn virtualTpr(v: Vmcs) → PAddr { v.get(Vmcs::virtualApic).to_nat() + VirtualApic::tpr }
 }
 
 namespace VmxGuest {

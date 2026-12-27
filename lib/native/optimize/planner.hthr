@@ -399,7 +399,7 @@ namespace Native::Optimize {
     fn made_by(o: Op, xs: List<Made>) → Made {
         match xs {
             [] => match o {
-                word(_, v) => made_as(Some(v.toNat())),
+                word(_, v) => made_as(Some(v.to_nat())),
                 flag(b) => made_as(Some(bit_number(b))),
                 _ => unknown_made,
             },
@@ -752,7 +752,7 @@ namespace Native::Optimize {
         match ps {
             [] => λ _ => [],
             [p, .._] with (ih) =>
-                λ k => [Early::mk(Op::word(w, BitVec::ofNat(p)), []), Early::mk(Op::compare(Compare::below, w), [x, k]), ..ih(k + 2)],
+                λ k => [Early::mk(Op::word(w, BitVec::of_nat(p)), []), Early::mk(Op::compare(Compare::below, w), [x, k]), ..ih(k + 2)],
         }
     }
 

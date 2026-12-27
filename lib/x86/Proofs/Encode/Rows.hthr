@@ -465,7 +465,7 @@ namespace Rows {
         }
     }
 
-    theorem low(c: Byte, key, b: ℕ, x: bne(key % 8, 0), y: (key % 0x100) = c.toNat()): ¬((c.field(0, 3) + b) = 0) {
+    theorem low(c: Byte, key, b: ℕ, x: bne(key % 8, 0), y: (key % 0x100) = c.to_nat()): ¬((c.field(0, 3) + b) = 0) {
         by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Bits::ofNat, Bits::toNat)
     }
 

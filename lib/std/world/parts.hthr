@@ -70,7 +70,7 @@ theorem Joins::given<W: Write>(
 }
 
 theorem Joins::number<W: Write>(joins: Joins<W>, w: W, n: u64): W.write(w, f"{n}") = write_number(w, n) {
-    Joins::given(joins, writes_number(w, n), decimal_is_digits(n.toNat()).left)
+    Joins::given(joins, writes_number(w, n), decimal_is_digits(n.to_nat()).left)
 }
 
 theorem cons_is_some({ c: u8 }, { t: Text }, no: [c, ..t] = b""): Empty {
@@ -95,7 +95,7 @@ theorem Error::says_something(number: ℕ): ¬(Error::told(number) = b"") {
 }
 
 theorem Joins::error<W: Write>(joins: Joins<W>, w: W, why: Error): W.write(w, f"{why}") = write_error(w, why) {
-    Joins::given(joins, writes_error(w, why), Error::says_something(why.number.toNat()))
+    Joins::given(joins, writes_error(w, why), Error::says_something(why.number.to_nat()))
 }
 
 namespace Paged {

@@ -3,14 +3,14 @@
 //! about a term, and is used wherever that term is:
 //!
 //! ```text
-//! theorem Word::below(n: Nat, x: BitVec(n)): toNat(x) < pow(2, n)
+//! theorem Word::below(n: Nat, x: BitVec(n)): to_nat(x) < pow(2, n)
 //! ```
 //!
 //! A theorem can also restate an assumption, or replace a goal:
 //!
 //! ```text
-//! theorem BitVec::differ(n: Nat, x, y: BitVec(n), h: x != y): toNat(x) != toNat(y)
-//! theorem BitVec::same(n: Nat, x, y: BitVec(n), h: toNat(x) == toNat(y)): x == y
+//! theorem BitVec::differ(n: Nat, x, y: BitVec(n), h: x != y): to_nat(x) != to_nat(y)
+//! theorem BitVec::same(n: Nat, x, y: BitVec(n), h: to_nat(x) == to_nat(y)): x == y
 //! ```
 //!
 //! Every other term becomes an unknown number. The terms are replaced before
@@ -312,7 +312,7 @@ impl Problem<'_> {
     /// A word's literal, for which a theorem says what it holds.
     fn stated_value(&mut self, t: &E, value: u64) -> Option<E> {
         let at = self.values.iter().position(|v| v.term == *t).or_else(|| {
-            let [to_nat, of_nat] = ["BitVec::toNat", "BitVec::ofNat"].map(|name| self.module.library("std::data::bitvec::core", name));
+            let [to_nat, of_nat] = ["BitVec::to_nat", "BitVec::of_nat"].map(|name| self.module.library("std::data::bitvec::core", name));
             let law = self.module.library("std::data::bitvec::facts", "Word::literal_value")?;
             let (width, word) = self.signature.pair(t, to_nat)?;
             let (_, x) = self.signature.pair(word, of_nat)?;

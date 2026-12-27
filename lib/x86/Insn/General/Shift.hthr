@@ -125,7 +125,7 @@ namespace Shift {
         dst: Ndd<RegMem(size), RegMem(size)>,
     ) → Sem(Unit) {
         let f <- Sem::undefinedResult(Direction::pick(ChipResult::longShld, ChipResult::longShrd, direction), size.bits());
-        shiftWithFlags(count, k, λ a => f([a.toNat(), fill.toNat(), k]), dst, λ a _ => FlagEffect::write(FlagChange::undefinedFlags(Direction::pick(ChipResult::shld, ChipResult::shrd, direction), [a, fill, Bits::ofNat(size.bits(), k)]), effect))
+        shiftWithFlags(count, k, λ a => f([a.to_nat(), fill.to_nat(), k]), dst, λ a _ => FlagEffect::write(FlagChange::undefinedFlags(Direction::pick(ChipResult::shld, ChipResult::shrd, direction), [a, fill, Bits::ofNat(size.bits(), k)]), effect))
     }
 
     fn run(x: Shift) → Sem(Unit) {
@@ -151,7 +151,7 @@ namespace Shift {
                 ReadWrite::writeGpr(size.size(), dst, ShiftOp::apply((<- src.read()), k, plain.op()))
             },
             rorx(size, dst, src, count) =>
-                { ReadWrite::writeGpr(size.size(), dst, ShiftOp::apply((<- src.read()), count.toNat(), ShiftOp::ror)) },
+                { ReadWrite::writeGpr(size.size(), dst, ShiftOp::apply((<- src.read()), count.to_nat(), ShiftOp::ror)) },
         }
     }
 }

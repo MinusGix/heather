@@ -67,8 +67,8 @@ const REFUSED: &[(&str, &str)] = &[
     ("fn f(xs: List<u8>, b: Bool) → u8 { xs[b] }", "`List<u8>` has no elements by a `Bool`"),
     ("fn f(x: u8) → u8 { x[0] }", "`u8` has no elements by a `Nat`"),
     // Places that may be past the end.
-    ("fn f(xs: List<u8>, i: u64) → u8 { xs[i] }", ":2:38: error: nothing here shows that this position is in range: counterexample to i.toNat() < xs.len() ["),
-    ("fn f(xs: List<u8>, i, n: u64, fits: n.toNat() <= xs.len(), h: i <= n) → u8 { xs[i] }", "counterexample to i.toNat() < xs.len() ["),
+    ("fn f(xs: List<u8>, i: u64) → u8 { xs[i] }", ":2:38: error: nothing here shows that this position is in range: counterexample to i.to_nat() < xs.len() ["),
+    ("fn f(xs: List<u8>, i, n: u64, fits: n.to_nat() <= xs.len(), h: i <= n) → u8 { xs[i] }", "counterexample to i.to_nat() < xs.len() ["),
     ("fn f(xs: List<u8>, i: Nat) → u8 { if i < 4 { xs[i] } else { 0 } }", "counterexample to i < xs.len() ["),
     ("fn f(xs: List<u8>) → List<u8> { let mut ys = xs; ys[2] := 1; ys }", "counterexample to 2 < xs.len() ["),
     // The length of an array is a part of its type.
@@ -77,17 +77,17 @@ const REFUSED: &[(&str, &str)] = &[
     ("def v: [ℕ; 4] := Array::of([1, 2, 3]);", "`Array::of` needs `[1, 2, 3].len() == 4`. Nothing in scope proves it, nor does `by omega`:\n"),
     ("fn f<n: ℕ>(v: [u8; n]) → [u8; n] { v.push(0) }", "expected: [u8; n]\n   found: [u8; n + 1]\n"),
     // In a loop the variables have their names. Here `i` could start above `n`.
-    ("fn f(xs: List<u8>, n: u64, h: n.toNat() <= xs.len()) → u8 { let mut i = 0; let mut t = 0; while i != n { t := xs[i]; i := i + 2; } t }",
-        "counterexample to i.toNat() < xs.len() ["),
+    ("fn f(xs: List<u8>, n: u64, h: n.to_nat() <= xs.len()) → u8 { let mut i = 0; let mut t = 0; while i != n { t := xs[i]; i := i + 2; } t }",
+        "counterexample to i.to_nat() < xs.len() ["),
     // Loops that may not end. `n` could be the largest word.
-    ("fn f(n: u64) → u64 { let mut i = 0; while i <= n { i := i + 1; } i }", "nothing shows that this loop ends: counterexample to Succ(n.toNat()) - (i + 1).toNat() < Succ(n.toNat()) - i.toNat() ["),
+    ("fn f(n: u64) → u64 { let mut i = 0; while i <= n { i := i + 1; } i }", "nothing shows that this loop ends: counterexample to Succ(n.to_nat()) - (i + 1).to_nat() < Succ(n.to_nat()) - i.to_nat() ["),
     ("fn f(n: u64) → u64 { let mut i = 0; while i != n { i := i + 2; } i }", "nothing shows that this loop ends"),
-    ("fn f(n: u64, g: u64 → u64) → u64 { let mut i = 0; while i < n { i := g(i); } i }", "g(i).toNat()"),
+    ("fn f(n: u64, g: u64 → u64) → u64 { let mut i = 0; while i < n { i := g(i); } i }", "g(i).to_nat()"),
     ("fn f(b: Bool) → u64 { let mut t = 0; for i in b { t := t + 1; } t }", "`for` can't go over `Bool`. It takes a number, a list, or a type with an instance of `Operator::Count`"),
-    ("fn f(a, b: u32) → u32 decreases b { if b == 0 { a } else { f(b, a - b) } }", "counterexample to (a - b).toNat() < b.toNat() ["),
+    ("fn f(a, b: u32) → u32 decreases b { if b == 0 { a } else { f(b, a - b) } }", "counterexample to (a - b).to_nat() < b.to_nat() ["),
     // What isn't so about words, though it is about numbers.
-    ("theorem t(x, y: u8): (x + y).toNat() == x.toNat() + y.toNat() { by omega }", "omega: counterexample to (x + y).toNat() == x.toNat() + y.toNat() ["),
-    ("theorem t(x: u64): x < x + 1 { by omega }", "omega: counterexample to x.toNat() < (x + 1).toNat() ["),
+    ("theorem t(x, y: u8): (x + y).to_nat() == x.to_nat() + y.to_nat() { by omega }", "omega: counterexample to (x + y).to_nat() == x.to_nat() + y.to_nat() ["),
+    ("theorem t(x: u64): x < x + 1 { by omega }", "omega: counterexample to x.to_nat() < (x + 1).to_nat() ["),
     ("theorem t(x, y: u8, h: y <= x): x < x - y { by omega }", "omega: counterexample to"),
 ];
 

@@ -145,7 +145,7 @@ axiom word_orders(x, y: u32): x < y -> 5 <= x -> y > 7 -> (if x < y && !(y <= 9)
 axiom of_numbers(n, m: Nat): n / 3 + n % m == 2;
 axiom powers_of_two(n: Nat): 2 ^ (2 * n) == 2 ^ n * 2 ^ n;
 axiom element(xs: List<u8>, i: Nat, h: i < xs.len()): xs[i] == 7 -> xs[i] + xs[i] == xs[i];
-axiom element_of_word(xs: List<List<Nat>>, i: u64, h: i.toNat() < xs.len(), j: Nat): j < xs[i].len() -> xs[i] == Nil;
+axiom element_of_word(xs: List<List<Nat>>, i: u64, h: i.to_nat() < xs.len(), j: Nat): j < xs[i].len() -> xs[i] == Nil;
 axiom element_by_name(xs: List<Nat>, i: Nat, h: i < xs.len()): at(xs, i, h) == 7;
 axiom element_twice(xs: List<Nat>, i: Nat, h, g: i < xs.len()): at(xs, i, h) == at(xs, i, g);
 axiom element_by_index(xs: List<Nat>, i: Index(xs)): xs[i] == 7;
@@ -153,7 +153,7 @@ axiom element_by_index_word(xs: List<Nat>, i: Index(xs, u64)): xs[i] == 7;
 axiom element_by_index_any<N: Natural>(xs: List<Nat>, i: Index(xs, N)): xs[i] == 7;
 axiom element_of_another(xs, ys: List<Nat>, i: Index(xs), h: i.at < ys.len()): ys[i.at] == 7;
 axiom element_followed(xs: List<Nat>, i: Index(xs)): (xs ++ [1])[(i.follow(): Index(xs ++ [1]))] == 7;
-axiom guarded(xs: List<u8>, i, n: u64, c: u8, fits: n.toNat() <= xs.len()): (if i < n && xs[i] != c { 1 } else if n <= i || xs[i] == c { 2 } else { 3 }) == 1;
+axiom guarded(xs: List<u8>, i, n: u64, c: u8, fits: n.to_nat() <= xs.len()): (if i < n && xs[i] != c { 1 } else if n <= i || xs[i] == c { 2 } else { 3 }) == 1;
 axiom powers<K: OrderedRing>(x: K, n: Nat): x ^ 2 ≈ x -> |x ^ n - 1| <= 2 ^ n -> -x ^ 2 ≈ (-x) ^ (n + 2);
 axiom sums<K: OrderedRing>(x: K, n: Nat): (∑ i < n, 3 * x ^ i) + 1 ≈ ∏ i <= n, x;
 axiom typed<K: OrderedRing>(n: Nat): (0: K) < 2 -> (1: K) <= 2 ^ n;
@@ -198,7 +198,7 @@ fn other_forms_read_back() {
     shows("word_orders", "(x: u32, y: u32, h: x < y, h1: 5 <= x, h2: 7 < y): (if x < y && !(y <= 9) { x } else { 1 }) == y");
     shows("of_numbers", "(n: Nat, m: Nat): n / 3 + n % m == 2");
     shows("element", "(x: List<u8>, n: Nat, h: n < List::len(x), h1: x[n] == 7): x[n] + x[n] == x[n]");
-    shows("element_of_word", "(x: List<List<Nat>>, y: u64, h: y.toNat() < List::len(x), n: Nat, h1: n < List::len(x[y])): x[y] == []");
+    shows("element_of_word", "(x: List<List<Nat>>, y: u64, h: y.to_nat() < List::len(x), n: Nat, h1: n < List::len(x[y])): x[y] == []");
     // Any proof does, so it isn't shown.
     shows("element_by_name", "(x: List<Nat>, n: Nat, h: n < List::len(x)): x[n] == 7");
     shows("element_twice", "(x: List<Nat>, n: Nat, h: n < List::len(x), h1: n < List::len(x)): x[n] == x[n]");
@@ -206,7 +206,7 @@ fn other_forms_read_back() {
     shows("element_by_index", "(x: List<Nat>, y: Index<Nat>(x, Nat)): x[y] == 7");
     shows("element_by_index_word", "(x: List<Nat>, y: Index<Nat>(x, u64)): x[y] == 7");
     shows("element_of_another", "(x: List<Nat>, y: List<Nat>, z: Index<Nat>(x, Nat), h: z.at < List::len(y)): y[z.at] == 7");
-    shows("guarded", "(x: List<u8>, y: u64, z: u64, v: u8, h: z.toNat() <= List::len(x)): \
+    shows("guarded", "(x: List<u8>, y: u64, z: u64, v: u8, h: z.to_nat() <= List::len(x)): \
         (if y < z && x[y] != v { 1 } else if z <= y || x[y] == v { 2 } else { 3 }) == 1");
     shows("powers", "(A: Sort(u0), inst x: OrderedRing<A>, y: A, n: Nat, z: y ^ 2 ≈ y, v: |y ^ n - 1| <= 2 ^ n): -(y ^ 2) ≈ (-y) ^ (n + 2)");
     shows("sums", "(A: Sort(u0), inst x: OrderedRing<A>, y: A, n: Nat): (∑ m < n, 3 * y ^ m) + 1 ≈ (∏ _ < Succ(n), y)");

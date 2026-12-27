@@ -69,7 +69,7 @@ namespace Nat {
     }
 }
 
-inst fn BitVec::route({ n: ℕ }) → Route<BitVec(n)> { Route::along(BitVec::toNat, BitVec::toNat_inj) }
+inst fn BitVec::route({ n: ℕ }) → Route<BitVec(n)> { Route::along(BitVec::to_nat, BitVec::to_nat_inj) }
 
 // # Several parts
 

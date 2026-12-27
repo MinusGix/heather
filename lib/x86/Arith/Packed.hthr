@@ -30,8 +30,8 @@ namespace Narrowing {
     fn apply({ n: ℕ }, w: ℕ, x: Bits(n), z: Narrowing) → Bits(w) {
         match z {
             truncate => Bits::zext(w, x),
-            saturate(signed) => Lanes::saturateSigned(w, x.toInt()),
-            saturate(unsigned) => Lanes::saturateUnsigned(w, OfNat(x.toNat())),
+            saturate(signed) => Lanes::saturateSigned(w, x.to_int()),
+            saturate(unsigned) => Lanes::saturateUnsigned(w, OfNat(x.to_nat())),
         }
     }
 }
@@ -45,7 +45,7 @@ namespace PackedOp {
             pandn => (a.complement()) & b,
             por => a | b,
             pxor => a ⊕ b,
-            pavg => Bits::ofNat(n, (a.toNat() + b.toNat() + 1) / 2),
+            pavg => Bits::ofNat(n, (a.to_nat() + b.to_nat() + 1) / 2),
             pmull => a * b,
             padds(sign) => Sign::saturate(n, Sign::toInt(a, sign) + Sign::toInt(b, sign), sign),
             psubs(sign) => Sign::saturate(n, Sign::toInt(a, sign) - Sign::toInt(b, sign), sign),
@@ -55,7 +55,7 @@ namespace PackedOp {
             pmulhrs => Bits::slice(Sign::signed.product(a, b) + Bits::ofNat(2 * n, pow(2, n - 2)), n - 1, n),
             pmuldq(sign) => Bits::zext(n, sign.product(Bits::zext(n / 2, a), Bits::zext(n / 2, b))),
             psign => if beq(b, bv(0, n)) { bv(0, n) } else { Scalar::negateIf(b.msb(), a) },
-            shiftv(op) => ShiftOp::apply(a, b.toNat(), op),
+            shiftv(op) => ShiftOp::apply(a, b.to_nat(), op),
         }
     }
 }
@@ -111,7 +111,7 @@ namespace Packed {
 
     // The sum of the absolute differences of unsigned bytes.
     fn byteDistance({ n: ℕ }, w: ℕ, a, b: Bits(n)) → Bits(w) {
-        Bits::ofInt(w, sumLanes(8, λ x y => OfNat(max(x.toNat(), y.toNat()) - min(x.toNat(), y.toNat())), a, b))
+        Bits::ofInt(w, sumLanes(8, λ x y => OfNat(max(x.to_nat(), y.to_nat()) - min(x.to_nat(), y.to_nat())), a, b))
     }
 }
 

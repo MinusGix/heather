@@ -7,7 +7,7 @@ import native::forms;
 fn crc_step(c: u32) → u32 { if c & 1 == 0 { c >> 1 } else { (c >> 1) ⊕ 3988292384 } }
 
 fn crc_entry(k: ℕ) → u32 {
-    let mut c := BitVec::ofNat(k);
+    let mut c := BitVec::of_nat(k);
     for _ in 8 {
         c := crc_step(c);
     }
@@ -27,6 +27,6 @@ fn crc32(xs: List<u8>) → u32 {
 fn crc32::native → Native(crc32) { by read }
 
 // How long the table is, is known, so this is a test against a number.
-fn crc_entry_or_zero(k: u64) → u32 { if k.toNat() < crc_table.len() { crc_table[k] } else { 0 } }
+fn crc_entry_or_zero(k: u64) → u32 { if k.to_nat() < crc_table.len() { crc_table[k] } else { 0 } }
 
 fn crc_entry_or_zero::native → Native(crc_entry_or_zero) { by read }

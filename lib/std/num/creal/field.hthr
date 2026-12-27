@@ -22,7 +22,7 @@ theorem CReal::pos_of_mul_pos(
     have ⟨l, bound_l⟩ := (⟨abs_ceil(x.at(0)) + 1, by omega⟩: ∃ l: ℕ, real_bound(x) = Succ(l));
     cgap(czero(), y, mul(l, Succ(h.k)) + h.k, hx.start + (h.start + p.shift) + 1, λ i hi => {
         have ⟨n, at_i⟩ := (⟨sub(i, p.shift + 1), by omega⟩: ∃ n: ℕ, Succ(n) + p.shift = i);
-        have below: Rat::Le(x.at(i), ofInt(OfNat(Succ(l)))) := {
+        have below: Rat::Le(x.at(i), Rat::of_int(OfNat(Succ(l)))) := {
             rw(-bound_l);
             rle_trans(_, _, _, rle_abs(x.at(i)), sample_bound(x, i))
         };

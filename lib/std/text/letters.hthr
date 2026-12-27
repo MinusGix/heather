@@ -8,7 +8,8 @@ namespace Char {
     // one of them and 0xab isn't. ASCII is left out, and said in words below.
     fn among(changes: List<u32>, c: ℕ) → Bool {
         match changes {
-            [from, to, ..rest] => if c < from.toNat() { false } else if c < to.toNat() { true } else { among(rest, c) },
+            [from, to, ..rest] =>
+                if c < from.to_nat() { false } else if c < to.to_nat() { true } else { among(rest, c) },
             _ => false,
         }
     }

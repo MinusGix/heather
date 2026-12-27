@@ -21,7 +21,7 @@ import x86::Syntax::VecShape;
 
 namespace Shuffle {
     fn packBlock({ n: ℕ }, sign: Sign, size: PackSize, a, b: Bits(n)) → Bits(n) {
-        Bits::ofLanes(n, size.narrow().bits(), λ i => Sign::saturate(size.narrow().bits(), Bits::lane(b.append(a), size.wide().bits(), i).toInt(), sign))
+        Bits::ofLanes(n, size.narrow().bits(), λ i => Sign::saturate(size.narrow().bits(), Bits::lane(b.append(a), size.wide().bits(), i).to_int(), sign))
     }
 
     fn unpackBlock({ n: ℕ }, half: Half, w: ℕ, a, b: Bits(n)) → Bits(n) {
@@ -69,7 +69,7 @@ namespace Shuffle {
 
     // Indices wrap at the size of the table.
     fn pickLanes({ n, m: ℕ }, w: ℕ, table: Bits(m), indices: Bits(n)) → Bits(n) {
-        Lanes::mapLanes(w, λ k => table.lane(w, k.toNat() % (m / w)), indices)
+        Lanes::mapLanes(w, λ k => table.lane(w, k.to_nat() % (m / w)), indices)
     }
 }
 
@@ -99,7 +99,7 @@ namespace Shuffle {
 
     // The bytes of `x` that start at the given bit positions, wrapping at the top.
     fn bytesAt(positions, x: Bits(64)) → Bits(64) {
-        Lanes::mapLanes(8, λ k => Bits::slice(x.append(x), k.toNat() % 64, 8), positions)
+        Lanes::mapLanes(8, λ k => Bits::slice(x.append(x), k.to_nat() % 64, 8), positions)
     }
 
     fn alignRight({ n: ℕ }, start: ℕ, high, low: Bits(n)) → Bits(n) { Bits::slice(high.append(low), start, n) }

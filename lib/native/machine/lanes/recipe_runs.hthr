@@ -24,7 +24,7 @@ namespace Native::Spread {
     }
 
     fn turned({ n: ℕ }, which: ℕ, v: Bits(n)) → Bits(n) {
-        ShuffleOp::apply(BitVec::ofNat(which), v, ShuffleOp::pshufd)
+        ShuffleOp::apply(BitVec::of_nat(which), v, ShuffleOp::pshufd)
     }
 
     fn step_value(t: Step, value: Input → Bits(128)) → Bits(128) { step_with(two_value, turned, t, value) }

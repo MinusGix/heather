@@ -126,9 +126,9 @@ namespace Branch {
     fn taken(x: Branch) → Sem(Bool) {
         match x {
             jcc(cond, _, _) => { Sem::pure(Cond::holds((<- Sem::regs).flags, cond)) },
-            jrcxz(counter, _, _) => { Sem::pure(beq((<- ReadWrite::readGpr(counter.size(), Gpr::rcx)).toNat(), 0)) },
+            jrcxz(counter, _, _) => { Sem::pure(beq((<- ReadWrite::readGpr(counter.size(), Gpr::rcx)).to_nat(), 0)) },
             loop(op, counter, _, _) =>
-                { Sem::pure(bne((<- ReadWrite::readGpr(counter.size(), Gpr::rcx)).toNat(), 0) && LoopOp::continues((<- Sem::regs).flags, op)) },
+                { Sem::pure(bne((<- ReadWrite::readGpr(counter.size(), Gpr::rcx)).to_nat(), 0) && LoopOp::continues((<- Sem::regs).flags, op)) },
             jmp(_, _) => Sem::pure(true),
             jmpabs(_) => Sem::pure(true),
             jmpIndirect(_, _, _) => Sem::pure(true),

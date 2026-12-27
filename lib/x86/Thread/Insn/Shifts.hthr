@@ -171,7 +171,7 @@ namespace Follows {
         Follows(cx, false, false, Shift::rorx(size, dst, src, c).run(), λ u => Act::shift(u, Shift::rorx(size, dst, src, c)))
     {
         let sz := size.size();
-        let value := λ (x: Bits(sz.bits())) => ShiftOp::apply(x, c.toNat(), ShiftOp::ror);
+        let value := λ (x: Bits(sz.bits())) => ShiftOp::apply(x, c.to_nat(), ShiftOp::ror);
         then(cx := cx, a := false, b := false, c := false, src.read(), λ x => ReadWrite::writeGpr(sz, dst, value(x)), Act::readRegMem(src), λ x _ => Act::writeGpr(sz, dst, value(x)), read_reg_mem(cx, src), λ x => write_gpr(cx := cx, b := false, sz, dst, value(x)))
     }
 

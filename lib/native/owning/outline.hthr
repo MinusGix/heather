@@ -34,7 +34,7 @@ namespace Native::Owning {
     fn digits(n: ℕ) → List<BitVec(n)> → ℕ {
         λ xs => match xs {
             [] => 0,
-            [x, .._] with (ih) => Succ(x.toNat() + ih * bv_limit(n)),
+            [x, .._] with (ih) => Succ(x.to_nat() + ih * bv_limit(n)),
         }
     }
 
@@ -44,7 +44,7 @@ namespace Native::Owning {
             0 => λ _ => [],
             _ + 1 with (ih) => λ m => match m {
                 0 => [],
-                m + 1 => [BitVec::ofNat(m), ..ih(div(m, bv_limit(n)))],
+                m + 1 => [BitVec::of_nat(m), ..ih(div(m, bv_limit(n)))],
             },
         }
     }
@@ -60,14 +60,14 @@ namespace Native::Owning {
     fn from_lane(k: LaneTy) → InLane(k) → BitVec(lane_bits(k)) {
         match k {
             word(_) => λ v => v,
-            bit => λ b => BitVec::ofNat(Bool::select(b, 1, 0)),
+            bit => λ b => BitVec::of_nat(Bool::select(b, 1, 0)),
         }
     }
 
     fn to_lane(k: LaneTy) → BitVec(lane_bits(k)) → InLane(k) {
         match k {
             word(_) => λ v => v,
-            bit => λ v => ! same(v.toNat(), 0),
+            bit => λ v => ! same(v.to_nat(), 0),
         }
     }
 
@@ -82,7 +82,7 @@ namespace Native::Owning {
 
     fn number(t: Ty) → Val(t) → ℕ {
         match t {
-            word(_) => λ v => v.toNat(),
+            word(_) => λ v => v.to_nat(),
             bit => λ b => Bool::select(b, 1, 0),
             buffer(w) => digits(bits(w)),
             lanes(_, k) => λ x => digits(lane_bits(k))(x.items.map(from_lane(k))),
@@ -113,7 +113,7 @@ namespace Native::Owning {
 
     fn valued(t: Ty) → ℕ → Val(t) {
         match t {
-            word(_) => λ n => BitVec::ofNat(n),
+            word(_) => λ n => BitVec::of_nat(n),
             bit => λ n => ! same(n, 0),
             buffer(w) => λ n => undigits(bits(w), n)(n),
             thing(k) => λ _ => no_thing(k),

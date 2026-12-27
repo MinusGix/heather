@@ -148,8 +148,8 @@ theorem insist_rule<F, A>(
     )
 }
 
-theorem drop_shorter(t: Text, n: u64, some: 0 < n ∧ n.toNat() <= t.len()): t.drop(n.toNat()).len() < t.len() {
-    by ground(len_drop(t, n.toNat()), index_sub_is(t.len(), n.toNat()), some)
+theorem drop_shorter(t: Text, n: u64, some: 0 < n ∧ n.to_nat() <= t.len()): t.drop(n.to_nat()).len() < t.len() {
+    by ground(len_drop(t, n.to_nat()), index_sub_is(t.len(), n.to_nat()), some)
 }
 
 // An open file. `F` is what stands for it in the calls: a descriptor.
@@ -168,7 +168,7 @@ class Send<F: Type> {
 
 fn Took<F>(sent: F → Text, file: F, t: Text, got: Answer<u64> × F) → Sort {
     match got {
-        (Answer::did(n), after) => sent(after) = sent(file) ++ t.take(n.toNat()),
+        (Answer::did(n), after) => sent(after) = sent(file) ++ t.take(n.to_nat()),
         (_, after) => sent(after) = sent(file),
     }
 }
@@ -194,9 +194,9 @@ namespace File {
             return Ok(());
         }
         let n := send_some(&mut file, t)?;
-        if some: 0 < n && n.toNat() <= t.len() {
-            have shorter: t.drop(n.toNat()).len() < t.len() := drop_shorter(t, n, some);
-            send_all(&mut file, t.drop(n.toNat()))
+        if some: 0 < n && n.to_nat() <= t.len() {
+            have shorter: t.drop(n.to_nat()).len() < t.len() := drop_shorter(t, n, some);
+            send_all(&mut file, t.drop(n.to_nat()))
         } else {
             Err(Error::impossible)
         }
@@ -205,7 +205,7 @@ namespace File {
 
 fn Asked<F>(sent: F → Text, t: Text, file: F, got: Result<u64, Error> × F) → Sort {
     match got {
-        (Ok(n), after) => sent(after) = sent(file) ++ t.take(n.toNat()),
+        (Ok(n), after) => sent(after) = sent(file) ++ t.take(n.to_nat()),
         (Err(_), after) => sent(after) = sent(file),
     }
 }
@@ -255,20 +255,20 @@ theorem File::sends_all<F: TakesPart>(t: Text, file: F):
                     (answer, after) => match answer {
                         Err(_) => ⟨t, { rw(asked); Refl() }⟩,
                         Ok(n) => {
-                            have whole: F.sent(after) ++ t.drop(n.toNat()) = F.sent(file) ++ t := calc {
-                                F.sent(after) ++ t.drop(n.toNat()) = (F.sent(file) ++ t.take(n.toNat())) ++ t.drop(n.toNat()) := {
+                            have whole: F.sent(after) ++ t.drop(n.to_nat()) = F.sent(file) ++ t := calc {
+                                F.sent(after) ++ t.drop(n.to_nat()) = (F.sent(file) ++ t.take(n.to_nat())) ++ t.drop(n.to_nat()) := {
                                     rw(asked);
                                     Refl()
                                 },
-                                _ = F.sent(file) ++ t.take(n.toNat()) ++ t.drop(n.toNat()) := append_assoc(_, _, _),
-                                _ = F.sent(file) ++ t := by rw(take_append_drop(t, n.toNat())),
+                                _ = F.sent(file) ++ t.take(n.to_nat()) ++ t.drop(n.to_nat()) := append_assoc(_, _, _),
+                                _ = F.sent(file) ++ t := by rw(take_append_drop(t, n.to_nat())),
                             };
-                            if some: 0 < n && n.toNat() <= t.len() {
-                                let rest := shorter(t.drop(n.toNat()), drop_shorter(t, n, some), after);
+                            if some: 0 < n && n.to_nat() <= t.len() {
+                                let rest := shorter(t.drop(n.to_nat()), drop_shorter(t, n, some), after);
                                 rw(whole) in rest;
                                 rest
                             } else {
-                                ⟨t.drop(n.toNat()), whole.symm⟩
+                                ⟨t.drop(n.to_nat()), whole.symm⟩
                             }
                         },
                     },
@@ -549,7 +549,7 @@ namespace File {
                     match send_some(file, t) {
                         (Err(_), _) => quiet,
                         (Ok(n), after) =>
-                            if some: 0 < n && n.toNat() <= t.len() { le_trans(_, _, _, shorter(t.drop(n.toNat()), drop_shorter(t, n, some), after), quiet) } else { quiet },
+                            if some: 0 < n && n.to_nat() <= t.len() { le_trans(_, _, _, shorter(t.drop(n.to_nat()), drop_shorter(t, n, some), after), quiet) } else { quiet },
                     }
                 }
             },

@@ -195,7 +195,7 @@ namespace VmcsRegister {
 namespace Swap {
     // SDM 3C 26.8.
     fn checkTracing(index: Bits(32)) → Sem(Unit) {
-        Fault::gpIf(beq(index.toNat(), IntelMsr::rtitCtl) && (! (<- Sem::cpu).vmx.tracesInVmx()))
+        Fault::gpIf(beq(index.to_nat(), IntelMsr::rtitCtl) && (! (<- Sem::cpu).vmx.tracesInVmx()))
     }
 }
 
@@ -218,28 +218,28 @@ namespace Vmcs {
     // The addresses of the 16-byte entries. A list longer than advised has no defined effect.
     // SDM 3D A.6.
     fn msrEntries(v: Vmcs, area, count: ℕ) → Sem(List<PAddr>) {
-        let n := v.get(count).toNat();
+        let n := v.get(count).to_nat();
         <- Fault::stuckUnless(ble(n, (<- Sem::cpu).vmx.msrListLimit()));
-        Sem::pure(List::map(List::range(n), λ x => v.get(area).toNat() + (16 * x)))
+        Sem::pure(List::map(List::range(n), λ x => v.get(area).to_nat() + (16 * x)))
     }
 
     // The microcode registers may be refused. SDM 4 Table 2-2.
     fn listedMsr(refused: List<ℕ>, a: PAddr) → Sem(Bits(32)) {
         let index <- Virt::loadPhysical(64, a);
-        <- Fault::gpIf(bne(index >> 32, bv(0, 64)) || beq(index >> 8, bv(8, 64)) || refused.contains(index.toNat()));
+        <- Fault::gpIf(bne(index >> 32, bv(0, 64)) || beq(index >> 8, bv(8, 64)) || refused.contains(index.to_nat()));
         <- Fault::gpIf((<- Sem::showsIf(Choice::listsRefusePastApic, beq(index >> 11, bv(1, 64)))));
-        <- Fault::mayGpIf([IntelMsr::biosUpdateTrigger, IntelMsr::biosSignId].contains(index.toNat()));
+        <- Fault::mayGpIf([IntelMsr::biosUpdateTrigger, IntelMsr::biosSignId].contains(index.to_nat()));
         Sem::pure(Bits::zext(32, index))
     }
 
     fn shadowsMsr(v: Vmcs, index: Bits(32)) → Bool {
-        v.has(VmxControl::virtualSpecCtrl) && beq(index.toNat(), MsrRule::specCtrl)
+        v.has(VmxControl::virtualSpecCtrl) && beq(index.to_nat(), MsrRule::specCtrl)
     }
 
     fn storeMsr(v: Vmcs, a: PAddr) → Sem(Unit) {
         let index <- listedMsr([IntelMsr::smbase], a);
         let seen <- Msr::ofIndex(index).read();
-        let x <- if beq(index.toNat(), IntelMsr::perfGlobalCtrl) { VmcsRegister::perf.read() } else { Sem::pure(seen) };
+        let x <- if beq(index.to_nat(), IntelMsr::perfGlobalCtrl) { VmcsRegister::perf.read() } else { Sem::pure(seen) };
         Virt::storePhysical(a + 8, (<- if v.shadowsMsr(index) { Sem::anyBits(64) } else { Sem::pure(x) }))
     }
 

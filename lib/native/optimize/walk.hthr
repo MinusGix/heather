@@ -949,7 +949,7 @@ namespace Native::Optimize {
                 },
                 word(_) => λ v => match v {
                     None => None,
-                    Some(x) => Some(x.toNat()),
+                    Some(x) => Some(x.to_nat()),
                 },
                 owning(_) => λ _ => None,
                 buffer(_) => λ _ => None,

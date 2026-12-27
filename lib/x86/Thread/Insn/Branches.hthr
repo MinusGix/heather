@@ -98,7 +98,7 @@ namespace Follows {
         at_user(cx := cx, a := b, b := b, code, λ _ => Act::pure(()), λ v q s m w same clean => eq_subst_r(λ (t: Prog<Unit × Regs>) => Attains(cx, b, v, λ _ => Act::pure(()), t, s, m), h(cx.env, q), pure(cx := cx, b := b, ())(v)(Regs::asUser(q), s, m, w, same, clean)))
     }
 
-    theorem target_ok(la: Linear, h: Lt(la.toNat(), pow(2, 47)), env: Env, q: Regs):
+    theorem target_ok(la: Linear, h: Lt(la.to_nat(), pow(2, 47)), env: Env, q: Regs):
         Stack::checkTarget(la)(env, Regs::asUser(q)) = Prog::ret(((), Regs::asUser(q)))
     {
         have low: Low(la) := Low::of_nat(la, h);
@@ -109,10 +109,10 @@ namespace Follows {
 
     theorem from_target(
         { cx: Running }, { b: Bool }, code: Sem(Unit), la: Linear,
-        h: Lt(la.toNat(), pow(2, 47)) → Tidy(code),
+        h: Lt(la.to_nat(), pow(2, 47)) → Tidy(code),
     ): Follows(cx, b, b, code, λ _ => Act::need(Need::lands(la))) {
         λ v p s m w same clean met => {
-            have low: Lt(la.toNat(), pow(2, 47)) := met(Undefined::some).fst;
+            have low: Lt(la.to_nat(), pow(2, 47)) := met(Undefined::some).fst;
             covered(cx := cx, a := b, b := b, code, λ _ => Act::pure(()), λ _ => Act::need(Need::lands(la)), λ _ v => covers(Act::pure(())(v), Act::need(Need::lands(la))(v), Refl(), Refl(), λ _ => ()), nothing(cx, b := b, code, h(low)))(v)(p, s, m, w, same, clean, met)
         }
     }

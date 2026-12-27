@@ -101,7 +101,7 @@ namespace Native::Owning::Outlined {
 
     fn does(o: Op, xs: List<ℕ>) → Native::Op × List<ℕ> { (Native::Op::owning(o), xs) }
 
-    fn let_(n: ℕ) → Native::Op × List<ℕ> { (Native::Op::word(Width::w64, BitVec::ofNat(n)), []) }
+    fn let_(n: ℕ) → Native::Op × List<ℕ> { (Native::Op::word(Width::w64, BitVec::of_nat(n)), []) }
 
     fn plus(x, y: ℕ) → Native::Op × List<ℕ> { (Native::Op::arith(Arith::plus, Width::w64), [x, y]) }
 

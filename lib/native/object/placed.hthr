@@ -312,7 +312,7 @@ namespace Native {
 
     theorem low_end(
         la: Linear, code: List<u8>,
-        h: BitVec::toNat(la) + code.len() < pow(2, 47),
+        h: BitVec::to_nat(la) + code.len() < pow(2, 47),
     ): Low(after_bytes(la, code.len())) {
         eq_subst_l(λ (k: ℕ) => Lt(k, pow(2, 47)), Elf::place_number(la, code.len(), h), h)
     }

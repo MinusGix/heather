@@ -33,58 +33,58 @@ namespace Automaton {
 
     theorem Rest::over(
         { text: List<u8> }, { n, i: u64 },
-        fits: n.toNat() <= text.len(),
+        fits: n.to_nat() <= text.len(),
         rest: Rest(text, n, i, []),
     ): i = n {
-        have size := len_window(text, i.toNat(), n.toNat(), fits);
+        have size := len_window(text, i.to_nat(), n.to_nat(), fits);
         have none: Utf8::left(text, n, i).len() = 0 := { rw(rest.right); Refl() };
         have inside := rest.left;
-        have none: n.toNat() - i.toNat() = 0 := size.symm.trans(none);
+        have none: n.to_nat() - i.to_nat() = 0 := size.symm.trans(none);
         by omega
     }
 
     theorem Rest::more(
         { text: List<u8> }, { n, i: u64 }, { c: Char }, { cs: List<Char> },
-        fits: n.toNat() <= text.len(),
+        fits: n.to_nat() <= text.len(),
         rest: Rest(text, n, i, [c, ..cs]),
     ): i < n {
-        have size := len_window(text, i.toNat(), n.toNat(), fits);
+        have size := len_window(text, i.to_nat(), n.to_nat(), fits);
         have some := Utf8::write_length(Utf8::word(c));
         have some: 0 < Utf8::left(text, n, i).len() := {
             rw(rest.right, Utf8::encode_chars, len_append);
             have here: 0 < Utf8::encode_char(c).len() := some.left;
             by omega
         };
-        have some: 0 < n.toNat() - i.toNat() := { rw(-size); some };
+        have some: 0 < n.to_nat() - i.to_nat() := { rw(-size); some };
         by omega
     }
 
     theorem Rest::inside(
         { text: List<u8> }, { n, i: u64 }, { a, b: List<Char> },
-        fits: n.toNat() <= text.len(),
+        fits: n.to_nat() <= text.len(),
         rest: Rest(text, n, i, a ++ b),
-    ): i.toNat() + Utf8::encode_chars(a).len() <= n.toNat() {
-        have size := len_window(text, i.toNat(), n.toNat(), fits);
+    ): i.to_nat() + Utf8::encode_chars(a).len() <= n.to_nat() {
+        have size := len_window(text, i.to_nat(), n.to_nat(), fits);
         have whole: Utf8::left(text, n, i).len() = Utf8::encode_chars(a).len() + Utf8::encode_chars(b).len() := {
             rw(rest.right, Utf8::encode_chars_append);
             len_append(_, _)
         };
         have low := rest.left;
-        have size: Utf8::left(text, n, i).len() = n.toNat() - i.toNat() := size;
+        have size: Utf8::left(text, n, i).len() = n.to_nat() - i.to_nat() := size;
         by omega
     }
 
     // Behind the characters `a`.
     theorem Rest::past(
         { text: List<u8> }, { n, i, end: u64 }, { a, b: List<Char> },
-        fits: n.toNat() <= text.len(),
+        fits: n.to_nat() <= text.len(),
         rest: Rest(text, n, i, a ++ b),
-        is: end.toNat() = i.toNat() + Utf8::encode_chars(a).len(),
+        is: end.to_nat() = i.to_nat() + Utf8::encode_chars(a).len(),
     ): Rest(text, n, end, b) {
         have inside := rest.inside(fits);
         have later: Utf8::left(text, n, end) = Utf8::left(text, n, i).drop(Utf8::encode_chars(a).len()) := {
             rw(Utf8::left, is);
-            window_from(text, i.toNat(), Utf8::encode_chars(a).len(), n.toNat())
+            window_from(text, i.to_nat(), Utf8::encode_chars(a).len(), n.to_nat())
         };
         ⟨by omega, {
             rw(later, rest.right, Utf8::encode_chars_append);
@@ -94,15 +94,15 @@ namespace Automaton {
 
     theorem Rest::next(
         { text: List<u8> }, { n, i, width: u64 }, { c: Char }, { cs: List<Char> },
-        fits: n.toNat() <= text.len(),
+        fits: n.to_nat() <= text.len(),
         rest: Rest(text, n, i, [c, ..cs]),
-        is: width.toNat() = Utf8::encode_char(c).len(),
-    ): (i + width).toNat() = i.toNat() + width.toNat() ∧ Rest(text, n, i + width, cs) {
+        is: width.to_nat() = Utf8::encode_char(c).len(),
+    ): (i + width).to_nat() = i.to_nat() + width.to_nat() ∧ Rest(text, n, i + width, cs) {
         have one: Utf8::encode_chars([c]).len() = Utf8::encode_char(c).len() :=
             cong(λ bs => bs.len(), _, _, append_nil(Utf8::encode_char(c)));
         have rest: Rest(text, n, i, [c] ++ cs) := rest;
         have inside := rest.inside(fits);
-        have sum: (i + width).toNat() = i.toNat() + width.toNat() := by omega;
+        have sum: (i + width).to_nat() = i.to_nat() + width.to_nat() := by omega;
         ⟨sum, rest.past(fits, by omega)⟩
     }
 
@@ -110,7 +110,7 @@ namespace Automaton {
     fn UpToDate(now: Rules(ℕ), at: u64, rule: u8, end: u64) → Sort {
         match now.ends() {
             None => Unit,
-            Some(r) => rule.toNat() = r ∧ end = at,
+            Some(r) => rule.to_nat() = r ∧ end = at,
         }
     }
 
@@ -119,7 +119,7 @@ namespace Automaton {
         match found {
             None => after = before,
             Some((r, len_)) =>
-                after.rule.toNat() = r ∧ after.end.toNat() = at.toNat() + Utf8::encode_chars(rest.take(len_)).len(),
+                after.rule.to_nat() = r ∧ after.end.to_nat() = at.to_nat() + Utf8::encode_chars(rest.take(len_)).len(),
         }
     }
 
@@ -159,7 +159,7 @@ namespace Automaton {
         { rule: u8 }, { end: u64 }, { held, after: (rule: u8, end: u64) },
         later: Finds(found, rest, next, held, after),
         up: UpToDate(now, at, rule, end),
-        is: next.toNat() = at.toNat() + Utf8::encode_char(c).len(),
+        is: next.to_nat() = at.to_nat() + Utf8::encode_char(c).len(),
         kept: found = None → held = (rule, end),
     ):
         Finds(
@@ -198,7 +198,7 @@ namespace Automaton {
     }
 
     theorem piece::loop_is(
-        text: List<u8>, n, from: u64, ends_value: Bool, fits: n.toNat() <= text.len(), rest: List<Char>,
+        text: List<u8>, n, from: u64, ends_value: Bool, fits: n.to_nat() <= text.len(), rest: List<Char>,
     ): ∀ now: Rules(ℕ), ∀ state: u8, ∀ at: u64, ∀ rule: u8, ∀ end: u64,
         Is(state, now)
             → Rest(text, n, at, rest)
@@ -246,7 +246,7 @@ namespace Automaton {
                     rw(whole, step);
                     if new: _ {
                         have later := ih(_, _, _, _, _, goes, left, UpToDate::fresh(_, ends, new));
-                        later.step(up, sum.trans(cong(λ w => at.toNat() + w, _, _, width)), λ none => {
+                        later.step(up, sum.trans(cong(λ w => at.to_nat() + w, _, _, width)), λ none => {
                             have quiet := Rules::longest_none(_, _, none);
                             rw(Ends, quiet) in ends;
                             false_elim(new(ends))
@@ -254,7 +254,7 @@ namespace Automaton {
                     } else {
                         have quiet := ends.none(new);
                         have later := ih(_, _, _, rule, end, goes, left, UpToDate::quiet(_, rule, end, quiet));
-                        later.step(up, sum.trans(cong(λ w => at.toNat() + w, _, _, width)), λ _ => Refl())
+                        later.step(up, sum.trans(cong(λ w => at.to_nat() + w, _, _, width)), λ _ => Refl())
                     }
                 } else {
                     have over: state = 0 := if over: state = 0 { over } else { false_elim(yes(⟨more, over⟩)) };
@@ -320,13 +320,13 @@ namespace Automaton {
 
     // **The machine finds the first piece of what is left.**
     theorem piece::is_first(
-        text: List<u8>, n, from: u64, values: Values(), fits: n.toNat() <= text.len(), here: from < n, c: Char,
+        text: List<u8>, n, from: u64, values: Values(), fits: n.to_nat() <= text.len(), here: from < n, c: Char,
         rest: List<Char>,
         left: Rest(text, n, from, [c, ..rest]),
     ): {
         let found := piece(text, n, from, values.may_end(), fits, here);
         let (kind, more) := first_piece(values, c, rest);
-        kind_at(found.rule.toNat()) = kind ∧ found.end.toNat() = from.toNat() + Utf8::encode_chars([c, ..rest.take(more)]).len() ∧ may_find(values.may_end(), found.rule.toNat())
+        kind_at(found.rule.to_nat()) = kind ∧ found.end.to_nat() = from.to_nat() + Utf8::encode_chars([c, ..rest.take(more)]).len() ∧ may_find(values.may_end(), found.rule.to_nat())
     } {
         have ⟨stands, width⟩ := read_is(text, n, from, fits, here, c, rest, left.right);
         have ⟨sum, left⟩ := left.next(fits, width);
@@ -340,16 +340,16 @@ namespace Automaton {
                 have quiet := Rules::longest_none(_, _, none);
                 rw(Ends, quiet) in ends;
                 ⟨
-                    cong(λ p => kind_at(p.fst.toNat()), _, _, found).trans(cong(λ rule => kind_at(rule.toNat()), _, _, ends)),
+                    cong(λ p => kind_at(p.fst.to_nat()), _, _, found).trans(cong(λ rule => kind_at(rule.to_nat()), _, _, ends)),
                     {
                         have one: Utf8::encode_chars([c, ..rest.take(0)]).len() = Utf8::encode_char(c).len() := {
                             rw(take_zero);
                             cong(λ bs => bs.len(), _, _, append_nil(Utf8::encode_char(c)))
                         };
                         rw(one);
-                        cong(λ p => p.snd.toNat(), _, _, found).trans(sum).trans(cong(λ w => from.toNat() + w, _, _, width))
+                        cong(λ p => p.snd.to_nat(), _, _, found).trans(sum).trans(cong(λ w => from.to_nat() + w, _, _, width))
                     },
-                    cong(λ p => may_find(values.may_end(), p.fst.toNat()), _, _, found).trans(cong(λ rule => may_find(values.may_end(), rule.toNat()), _, _, ends)).trans(none_found(values.may_end())),
+                    cong(λ p => may_find(values.may_end(), p.fst.to_nat()), _, _, found).trans(cong(λ rule => may_find(values.may_end(), rule.to_nat()), _, _, ends)).trans(none_found(values.may_end())),
                 ⟩
             },
             Some((r, len_)) => {

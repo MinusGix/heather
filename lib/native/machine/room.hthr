@@ -97,13 +97,13 @@ namespace Native {
     // In front of both there are 251 MiB for the program itself.
     fn room_at → ℕ { 0x1000_0000 }
 
-    fn room_start → Linear { BitVec::ofNat(room_at) }
+    fn room_start → Linear { BitVec::of_nat(room_at) }
 
     // The second row is always in the same place, too, so it has at most 1 MiB. Nobody knows what is in it: with arguments,
     // the first eight bytes are the address of the stack.
     fn second_at → ℕ { 0x0FF0_0000 }
 
-    fn second_start → Linear { BitVec::ofNat(second_at) }
+    fn second_start → Linear { BitVec::of_nat(second_at) }
 
     // ## In front of the call
 
@@ -128,7 +128,7 @@ namespace Native {
     fn Passed(r: Room, w: View) → Sort {
         match r.count {
             0 => Unit,
-            _ + 1 => (w.gpr.rdi = room_start) × (w.gpr.rsi = BitVec::ofNat(r.count)),
+            _ + 1 => (w.gpr.rdi = room_start) × (w.gpr.rsi = BitVec::of_nat(r.count)),
         }
     }
 
@@ -138,7 +138,7 @@ namespace Native {
             0 => Unit,
             _ + 1 => match r.behind {
                 0 => Unit,
-                _ + 1 => (w.gpr.rdx = second_start) × (w.gpr.rcx = BitVec::ofNat(r.behind)),
+                _ + 1 => (w.gpr.rdx = second_start) × (w.gpr.rcx = BitVec::of_nat(r.behind)),
             },
         }
     }
@@ -168,8 +168,8 @@ namespace Native {
         args: (n: ℕ) → ArgsPassed(r, v, n) → ArgsPassed(r, w, n),
     }
 
-    theorem small_word(n: ℕ, small: n < pow(2, 32)): Bits::zext(64, BitVec::ofNat(n, n := 32)) = BitVec::ofNat(n) {
-        map_eq(λ (n: ℕ) => BitVec::ofNat(n, n := 64), _, _, BitVec::toNat_ofNat(32, n, small))
+    theorem small_word(n: ℕ, small: n < pow(2, 32)): Bits::zext(64, BitVec::of_nat(n, n := 32)) = BitVec::of_nat(n) {
+        map_eq(λ (n: ℕ) => BitVec::of_nat(n, n := 64), _, _, BitVec::to_nat_of_nat(32, n, small))
     }
 
     // The registers of what comes behind the first row, and of the arguments behind both.
@@ -183,7 +183,7 @@ namespace Native {
     struct FirstSet(count: ℕ, v, w: View) {
         same: SameBehind(v, w),
         rdi: w.gpr.rdi = room_start,
-        rsi: w.gpr.rsi = BitVec::ofNat(count),
+        rsi: w.gpr.rsi = BitVec::of_nat(count),
         rdx: w.gpr.rdx = v.gpr.rdx,
         rcx: w.gpr.rcx = v.gpr.rcx,
     }
@@ -192,8 +192,8 @@ namespace Native {
         same: SameBehind(v, w),
         rdi: w.gpr.rdi = v.gpr.rdi,
         rsi: w.gpr.rsi = v.gpr.rsi,
-        rdx: w.gpr.rdx = BitVec::ofNat(start),
-        rcx: w.gpr.rcx = BitVec::ofNat(n),
+        rdx: w.gpr.rdx = BitVec::of_nat(start),
+        rcx: w.gpr.rcx = BitVec::of_nat(n),
     }
 
     theorem first_runs(
@@ -210,7 +210,7 @@ namespace Native {
         let i := Asm::movImm(Size::b32, Gpr::rdi, room_at);
         let j := Asm::movImm(Size::b32, Gpr::rsi, count);
         let one := two_parts(own, la, [i], [j], there);
-        let P1 := λ (w: View) => FirstSet(count, v, w with { gpr = w.gpr with { rsi = BitVec::ofNat(count) } });
+        let P1 := λ (w: View) => FirstSet(count, v, w with { gpr = w.gpr with { rsi = BitVec::of_nat(count) } });
         Eventually::then(line_does(own, sound, P1, v, la, _, i, Refl(), at_, one.fst, λ u => ((), FirstSet::mk(SameBehind::mk(Refl(), Refl(), Refl(), Refl()), small_word(room_at, le_of_leb(_, _, Refl())), Refl(), Refl(), Refl()))), λ x h => line_does(own, sound, λ w => FirstSet(count, v, w), x, _, _, j, Refl(), h.snd, one.snd, λ u => ((), FirstSet::mk(SameBehind::mk(h.fst.same.sp, h.fst.same.mem, h.fst.same.r8, h.fst.same.r9), h.fst.rdi, small_word(count, small), h.fst.rdx, h.fst.rcx))))
     }
 
@@ -228,7 +228,7 @@ namespace Native {
         let i := Asm::movImm(Size::b32, Gpr::rdx, start);
         let j := Asm::movImm(Size::b32, Gpr::rcx, n);
         let one := two_parts(own, la, [i], [j], there);
-        let P1 := λ (w: View) => SecondSet(start, n, v, w with { gpr = w.gpr with { rcx = BitVec::ofNat(n) } });
+        let P1 := λ (w: View) => SecondSet(start, n, v, w with { gpr = w.gpr with { rcx = BitVec::of_nat(n) } });
         Eventually::then(line_does(own, sound, P1, v, la, _, i, Refl(), at_, one.fst, λ u => ((), SecondSet::mk(SameBehind::mk(Refl(), Refl(), Refl(), Refl()), Refl(), Refl(), small_word(start, at_most), Refl()))), λ x h => line_does(own, sound, λ w => SecondSet(start, n, v, w), x, _, _, j, Refl(), h.snd, one.snd, λ u => ((), SecondSet::mk(SameBehind::mk(h.fst.same.sp, h.fst.same.mem, h.fst.same.r8, h.fst.same.r9), h.fst.rdi, h.fst.rsi, h.fst.rdx, small_word(n, small)))))
     }
 
@@ -295,7 +295,7 @@ namespace Native {
     fn items_at(w: Width, m: Bytewise, p: Linear, n: ℕ) → List<BitVec(bits(w))> {
         match n generalizing (p) {
             0 => [],
-            _ + 1 with (rest) => [m.word(bits(w), bytes_of(w), p), ..rest(p.add(BitVec::ofNat(bytes_of(w))))],
+            _ + 1 with (rest) => [m.word(bits(w), bytes_of(w), p), ..rest(p.add(BitVec::of_nat(bytes_of(w))))],
         }
     }
 
@@ -319,9 +319,9 @@ namespace Native {
             0 => λ _ i low => false_elim(none_there(i, low)),
             n + 1 with (ih) => λ p i low => match i {
                 0 =>
-                    map_eq(λ (a: Linear) => m.word(bits(w), bytes_of(w), a), _, _, map_eq(λ (k: ℕ) => p.add(BitVec::ofNat(k)), _, _, mul_zero(bytes_of(w))).trans(Linear::plus_zero(p))),
+                    map_eq(λ (a: Linear) => m.word(bits(w), bytes_of(w), a), _, _, map_eq(λ (k: ℕ) => p.add(BitVec::of_nat(k)), _, _, mul_zero(bytes_of(w))).trans(Linear::plus_zero(p))),
                 i + 1 =>
-                    Eq::trans(map_eq(λ (a: Linear) => m.word(bits(w), bytes_of(w), a), _, _, Linear::plus_plus(p, bytes_of(w), bytes_of(w) * i).trans(map_eq(λ (k: ℕ) => p.add(BitVec::ofNat(k)), _, _, times_next(bytes_of(w), i)))), ih(_, i, one_down(low))),
+                    Eq::trans(map_eq(λ (a: Linear) => m.word(bits(w), bytes_of(w), a), _, _, Linear::plus_plus(p, bytes_of(w), bytes_of(w) * i).trans(map_eq(λ (k: ℕ) => p.add(BitVec::of_nat(k)), _, _, times_next(bytes_of(w), i)))), ih(_, i, one_down(low))),
             },
         }
     }

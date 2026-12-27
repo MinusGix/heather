@@ -87,7 +87,7 @@ namespace Delivery {
     fn enterProtected(e: Interrupt) → Sem(Unit) {
         let r <- Sem::regs;
         let code := e.faultCode(ErrorIndex::gate(e.vector()));
-        let entry <- r.idtr.table().read(64, 8 * e.vector().toNat(), Exception::generalProtection(code));
+        let entry <- r.idtr.table().read(64, 8 * e.vector().to_nat(), Exception::generalProtection(code));
         let g <- Delivery::admitGate(e, code, Descriptor(bits = entry));
         if g.isTaskGate(r) { enterTask(e, g.gateSelector()) } else { enterGate(e, g.gateSize(r), Gate::ofEntry(r, g, Descriptor(bits = bv(0, 64)))) }
     }
@@ -103,7 +103,7 @@ namespace Delivery {
 
     fn enterReal(e: Interrupt) → Sem(Unit) {
         let r <- Sem::regs;
-        <- enter8086((<- Delivery::savedFrame(e, r.cs.selector)), r.idtr.table().read(32, 4 * e.vector().toNat(), Exception::generalProtection(ErrorCode::zero)));
+        <- enter8086((<- Delivery::savedFrame(e, r.cs.selector)), r.idtr.table().read(32, 4 * e.vector().to_nat(), Exception::generalProtection(ErrorCode::zero)));
         Registers::setSystemFlags(λ f => f with { ie = false, tf = false, ac = false, rf = false })
     }
 }

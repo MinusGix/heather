@@ -52,9 +52,9 @@ namespace MmxMove {
             movdq2q(dst, src) => { MmxOperand::writeMmx(dst, (<- VecOperand::readVec(64, src))) },
             movntq(dst, src) => { SimdMove::streamTo(dst, (<- MmxOperand::readMmx(src))) },
             pinsrw(dst, src, index) =>
-                { MmxOperand::writeMmx(dst, Lanes::setLaneAt(index.toNat(), (<- MmxOperand::readMmx(dst)), (<- MmxOperand::loadForMmx(GprMem::read(Size::b16, src))))) },
+                { MmxOperand::writeMmx(dst, Lanes::setLaneAt(index.to_nat(), (<- MmxOperand::readMmx(dst)), (<- MmxOperand::loadForMmx(GprMem::read(Size::b16, src))))) },
             pextrw(dst, src, index) =>
-                { ReadWrite::writeGprZx(dst, Lanes::laneAt(16, index.toNat(), (<- MmxOperand::readMmx(src)))) },
+                { ReadWrite::writeGprZx(dst, Lanes::laneAt(16, index.to_nat(), (<- MmxOperand::readMmx(src)))) },
             pmovmskb(dst, src) => { Registers::setGpr(dst, Packed::signBits(8, (<- MmxOperand::readMmx(src)))) },
             maskmovq(seg, addressSize, src, mask) =>
                 { MaskedMove::streamSelectedBytes(seg, addressSize, (<- MmxOperand::readMmx(src)), (<- MmxOperand::readMmx(mask))) },

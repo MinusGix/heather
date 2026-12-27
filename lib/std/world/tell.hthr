@@ -15,13 +15,13 @@ import std::word;
 
 // The digit of `n` at `place`, which is 1, 10, 100 and so on. Zeros in front are left out.
 fn write_digit<W: Write>(out: &mut W, n, place: u64) → Result<Unit, Error> {
-    if place <= n || place = 1 { out.write(b"0123456789".drop((n / place % 10).toNat()).take(1)) } else { Ok(()) }
+    if place <= n || place = 1 { out.write(b"0123456789".drop((n / place % 10).to_nat()).take(1)) } else { Ok(()) }
 }
 
 // All of `n`, as `show` writes it.
 fn write_number<W: Write>(out: &mut W, n: u64) → Result<Unit, Error> {
     let mut place: u64 := 10_000_000_000_000_000_000;
-    while 0 < place decreasing place.toNat() {
+    while 0 < place decreasing place.to_nat() {
         write_digit(&mut out, n, place)?;
         place := place / 10;
     }

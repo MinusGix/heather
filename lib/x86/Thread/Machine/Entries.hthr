@@ -18,11 +18,11 @@ import x86::Thread::Machine::Lists;
 import x86::Thread::Machine::Words;
 
 theorem same_word({ n: ℕ }, { x, y: Bits(n) }, h: beq(x, y)): x = y {
-    BitVec::toNat_inj(x, y, same_sound(BitVec::toNat(x), BitVec::toNat(y), h))
+    BitVec::to_nat_inj(x, y, same_sound(BitVec::to_nat(x), BitVec::to_nat(y), h))
 }
 
 theorem same_differs({ n: ℕ }, { x, y: Bits(n) }, h: x = y): bne(x, y) = false {
-    eq_subst_r(λ (y: Bits(n)) => bne(x, y) = false, h, same_image(λ (b: Bool) => ! b, self_nat(BitVec::toNat(x))))
+    eq_subst_r(λ (y: Bits(n)) => bne(x, y) = false, h, same_image(λ (b: Bool) => ! b, self_nat(BitVec::to_nat(x))))
 }
 
 // Bytes at consecutive addresses from `a` on.

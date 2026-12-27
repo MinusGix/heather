@@ -154,7 +154,7 @@ fn uses(s: Slots<u64, 4>, x: u64, h: s.Written(0)) → u64 {
 fn uses::native → Native(uses) { by read }
 
 // A function that calls itself. In each step it reads the block after that.
-fn twice(s: Slots<u64, 4>, h: s.Written(0), n: u64) → u64 decreases n.toNat() {
+fn twice(s: Slots<u64, 4>, h: s.Written(0), n: u64) → u64 decreases n.to_nat() {
     if more: 0 < n {
         let below := twice(s, h, n - 1);
         below + s.get(0, h)
@@ -166,7 +166,7 @@ fn twice(s: Slots<u64, 4>, h: s.Written(0), n: u64) → u64 decreases n.toNat() 
 fn twice::native → Native(twice) { by read }
 
 // This one writes in each step.
-fn down(s: Slots<u64, 4>, n: u64) → Slots<u64, 4> decreases n.toNat() {
+fn down(s: Slots<u64, 4>, n: u64) → Slots<u64, 4> decreases n.to_nat() {
     if more: 0 < n {
         let mut t := s;
         t[1] := n;
@@ -195,13 +195,13 @@ fn swap(
     i, j: u64,
     low_i: i < 8,
     low_j: j < 8,
-    at_i: s.Written(i.toNat()),
-    at_j: s.Written(j.toNat()),
+    at_i: s.Written(i.to_nat()),
+    at_j: s.Written(j.to_nat()),
 ) → Slots<u64, 8> {
     let mut s := s;
-    let x := s.get(i.toNat(), at_i);
-    s[i.toNat()] := s.get(j.toNat(), at_j);
-    s[j.toNat()] := x;
+    let x := s.get(i.to_nat(), at_i);
+    s[i.to_nat()] := s.get(j.to_nat(), at_j);
+    s[j.to_nat()] := x;
     s
 }
 
@@ -277,16 +277,16 @@ fn pair_of(x: u64) → Slots<u64, 2> × Slots<u64, 2> {
 fn pair_of::native → Native(pair_of) { by read }
 
 // In a choice, and matched on.
-fn put_if(n, x: u64, s: Slots<u64, n.toNat()>) → Option<Slots<u64, n.toNat()>> {
+fn put_if(n, x: u64, s: Slots<u64, n.to_nat()>) → Option<Slots<u64, n.to_nat()>> {
     if low: 0 < n { Some(Slots::set(s, 0, x, by omega)) } else { None }
 }
 
 fn put_if::native → Native(put_if) { by read }
 
-fn put_or_new(n, x: u64, s: Slots<u64, n.toNat()>) → Slots<u64, n.toNat()> {
+fn put_or_new(n, x: u64, s: Slots<u64, n.to_nat()>) → Slots<u64, n.to_nat()> {
     match put_if(n, x, s) {
         Some(t) => t,
-        None => Slots::new<u64, n.toNat()>(),
+        None => Slots::new<u64, n.to_nat()>(),
     }
 }
 
@@ -295,13 +295,13 @@ fn put_or_new::native → Native(put_or_new) { by read }
 // The place is a sum.
 fn next_to(s: Slots<u64, 8>, i, x: u64, low: i < 7) → Slots<u64, 8> {
     let mut s := s;
-    s[i.toNat() + 1] := x;
+    s[i.to_nat() + 1] := x;
     s
 }
 
 fn next_to::native → Native(next_to) { by read }
 
-fn next_get(s: Slots<u64, 8>, i: u64, h: s.Written(i.toNat() + 1)) → u64 { s.get(i.toNat() + 1, h) }
+fn next_get(s: Slots<u64, 8>, i: u64, h: s.Written(i.to_nat() + 1)) → u64 { s.get(i.to_nat() + 1, h) }
 
 fn next_get::native → Native(next_get) { by read }
 

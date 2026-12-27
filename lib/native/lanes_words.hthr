@@ -14,7 +14,7 @@ import self::value;
 import self::op;
 
 namespace Native::Form {
-    fn top_bit(w: Width) → BitVec(bits(w)) { BitVec::ofNat(pow(2, bits(w) - 1)) }
+    fn top_bit(w: Width) → BitVec(bits(w)) { BitVec::of_nat(pow(2, bits(w) - 1)) }
 
     // SSE2 compares only with a sign. With the top bit of both sides turned over, that is the order without one.
     theorem turned_over(w: Width, x, y: BitVec(bits(w))):
@@ -46,7 +46,7 @@ namespace Native::Form {
         }
     }
 
-    theorem neg_is(w: Width, x: BitVec(bits(w))): x.neg() = BitVec::sub(BitVec::ofNat(0), x) {
+    theorem neg_is(w: Width, x: BitVec(bits(w))): x.neg() = BitVec::sub(BitVec::of_nat(0), x) {
         match w {
             w8 => by bv_decide,
             w16 => by bv_decide,
@@ -70,7 +70,7 @@ namespace Native::Form {
     }
 
     theorem picked_or_zero(w: Width, c: Bool, a: BitVec(bits(w))):
-        c.select(a, BitVec::ofNat(0)) = mask_of(bits(w), c).band(a)
+        c.select(a, BitVec::of_nat(0)) = mask_of(bits(w), c).band(a)
     {
         match w {
             _ => match c {
@@ -81,7 +81,7 @@ namespace Native::Form {
     }
 
     theorem zero_or_picked(w: Width, c: Bool, b: BitVec(bits(w))):
-        c.select(BitVec::ofNat(0), b) = mask_of(bits(w), c).band(b).bxor(b)
+        c.select(BitVec::of_nat(0), b) = mask_of(bits(w), c).band(b).bxor(b)
     {
         match w {
             _ => match c {
@@ -144,7 +144,7 @@ namespace Native::Form {
     fn signed_resized({ n: ℕ }, m: ℕ, x: BitVec(n)) → BitVec(m) { x.sresize(m) }
 
     // With a zero on top.
-    theorem resized_is(v: Width, m: ℕ, x: BitVec(bits(v))): resized(m, x) = pair_of(m, x, BitVec::ofNat(0)) {
+    theorem resized_is(v: Width, m: ℕ, x: BitVec(bits(v))): resized(m, x) = pair_of(m, x, BitVec::of_nat(0)) {
         match v {
             _ => Refl(),
         }
@@ -162,7 +162,7 @@ namespace Native::Form {
     }
 
     // The sign goes to the bits above it when it is turned over and taken off again.
-    fn sign_at(v: Width, m: ℕ) → BitVec(m) { BitVec::ofNat(pow(2, bits(v) - 1)) }
+    fn sign_at(v: Width, m: ℕ) → BitVec(m) { BitVec::of_nat(pow(2, bits(v) - 1)) }
 
     // The highest bit doesn't matter if none is added.
     theorem signed_the_same(
@@ -219,7 +219,7 @@ namespace Native::Form {
 
     fn one_or_zero(w: Width, b: Bool) → BitVec(bits(w)) { word_of(b) }
 
-    fn is_one(w: Width, a: BitVec(bits(w))) → Bool { a.eq_bit(BitVec::ofNat(1)) }
+    fn is_one(w: Width, a: BitVec(bits(w))) → Bool { a.eq_bit(BitVec::of_nat(1)) }
 
     theorem asked_word(w: Width, b: Bool): is_one(w, one_or_zero(w, b)) = b {
         match w {

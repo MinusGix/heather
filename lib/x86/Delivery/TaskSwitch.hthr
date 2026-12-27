@@ -123,9 +123,9 @@ namespace TaskSwitch {
                 let r <- Sem::regs;
                 <- Fault::stuckIf(r.cr4.cet && d.hasType(r, how.expected()) && (<- Sem::quirk(Quirk::taskSwitchBreaksShadow)));
                 let checks: List<Bool × Sem(Unit)> :=
-                    [(! d.hasType(r, how.expected()), refuse(code, how)), (! d.present(), Sem::raise(Exception::segmentNotPresent(code))), (blt(d.limit().toNat(), (<- leastLimit(d.systemSize()))), Sem::raise(Exception::invalidTss(code)))];
+                    [(! d.hasType(r, how.expected()), refuse(code, how)), (! d.present(), Sem::raise(Exception::segmentNotPresent(code))), (blt(d.limit().to_nat(), (<- leastLimit(d.systemSize()))), Sem::raise(Exception::invalidTss(code)))];
                 let shadow: List<Bool × Sem(Unit)> :=
-                    [(r.cr4.cet && beq(d.systemSize(), Size16To32::b16), Sem::raise(Exception::invalidTss(code))), (popsShadow(r, how) && bne(r.ssp.toNat() % 8, 0), Sem::raise(Tss::invalidTss(r.tr)))];
+                    [(r.cr4.cet && beq(d.systemSize(), Size16To32::b16), Sem::raise(Exception::invalidTss(code))), (popsShadow(r, how) && bne(r.ssp.to_nat() % 8, 0), Sem::raise(Tss::invalidTss(r.tr)))];
                 // An SVM host may also see it before the check of the limit.
                 let first := if r.virt.inSvmGuest() { List::take(checks, 2) } else { checks };
                 <- Sem::when((checks ++ shadow).any(λ x => x.fst) && (! first.any(λ x => x.fst)), Sem::notifyHost(GuestNotice::taskSwitch(request(s, r, how))).maybe());
@@ -172,7 +172,7 @@ namespace TaskSwitch {
 
     // The last byte that the new task must have may be checked for reading.
     fn probeEnd(new: Tss) → Sem(Unit) {
-        let last := min((<- leastLimit(new.size)), new.table.limit.toNat());
+        let last := min((<- leastLimit(new.size)), new.table.limit.to_nat());
         new.table.locate(last, 1, AccessKind::read, Tss::invalidTss(new)).void().maybe()
     }
 

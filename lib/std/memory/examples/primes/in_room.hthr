@@ -15,14 +15,14 @@ import self::right;
 
 theorem region16: Region(16) { Region::mk(by omega, by omega) }
 
-theorem small16: (16: u64).toNat() <= pow(2, 52) { le_of_leb(_, _, Refl()) }
+theorem small16: (16: u64).to_nat() <= pow(2, 52) { le_of_leb(_, _, Refl()) }
 
-theorem room16({ n: ℕ }, long: n = 8192): 512 * (16: u64).toNat() <= n { by omega }
+theorem room16({ n: ℕ }, long: n = 8192): 512 * (16: u64).to_nat() <= n { by omega }
 
 // The room, whatever is in it.
 fn room(mem: List<u64>, long: mem.len() = 8192) → Fixed(16) { Fixed::new(mem, room16(long), region16, small16) }
 
-theorem below_page({ room: ℕ }, { limit: u64 }, low: room < limit.toNat(), end: limit <= 500): room < 512 { by omega }
+theorem below_page({ room: ℕ }, { limit: u64 }, low: room < limit.to_nat(), end: limit <= 500): room < 512 { by omega }
 
 // It never says that there is no room, and its output is that of `print_primes`.
 theorem always_enough(mem: List<u64>, long: mem.len() = 8192, limit: u64, end: limit <= 500, out: Output):

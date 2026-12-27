@@ -8,7 +8,7 @@ import std::word;
 import native::examples::once;
 
 // The first place of a byte.
-fn place_of(xs: List<u8>, n: u64, x: u8, fits: n.toNat() <= xs.len()) → Option<Index(xs, u64)> {
+fn place_of(xs: List<u8>, n: u64, x: u8, fits: n.to_nat() <= xs.len()) → Option<Index(xs, u64)> {
     let mut i := 0;
     while i < n {
         if xs[i] = x {

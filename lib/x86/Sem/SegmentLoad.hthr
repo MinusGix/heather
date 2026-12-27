@@ -52,7 +52,7 @@ namespace SystemTable {
             let unnamed <- Sem::usually(Choice::errorCodeFree, (<- SegmentLoad::namesNothing(Segmentation::canonical(r, start), outside)));
             Sem::raise(if unnamed { outside.withoutIndex() } else { outside })
         };
-        <- Sem::raiseIf(blt(t.limit.toNat() + 1, offset + size), outside);
+        <- Sem::raiseIf(blt(t.limit.to_nat() + 1, offset + size), outside);
         <- Sem::whenShownIf(Access::baseCheck(width), ! Segmentation::canonicalBase(r, t.base), refused);
         Access::locateLinear(r, start, size, Access(kind = kind, privilege = Privilege::implicit_, width = width), refused)
     }
@@ -70,7 +70,7 @@ namespace SegmentLoad {
         let missing := Exception::generalProtection(ErrorCode(index = ErrorIndex::segment(s), external = external));
         <- Sem::raiseIf(s.isNull(), missing);
         <- Sem::whenShownIf(Choice::nullLdtrRefused, s.isLocal && r.ldtr.selector.isNull(), Sem::raise(missing));
-        let index := s.index.toNat() + k;
+        let index := s.index.to_nat() + k;
         let wraps <- Sem::showsIf(Choice::tableIndexWraps, beq(index, 8192));
         Sem::pure(Descriptor(bits = (<- s.table(r).read(64, if wraps { 0 } else { 8 * index }, missing))))
     }
@@ -105,8 +105,8 @@ namespace SegmentLoad {
         let mark: Bits(64) → Bits(64) := λ d => if spared(d) { d } else { d.setBit(40 + bit, v) };
         let outside := Exception::generalProtection(ErrorCode(index = ErrorIndex::segment(s), external = external));
         let table := s.table((<- Sem::regs));
-        let start := 8 * s.index.toNat();
-        let split := BusLock::crossesLine(table.base.toNat() + start, 8);
+        let start := 8 * s.index.to_nat();
+        let split := BusLock::crossesLine(table.base.to_nat() + start, 8);
         let place: ℕ → ℕ → Sem(Loc) := λ offset size => {
             let loc := table.locate(start + offset, size, AccessKind::write, outside);
             if split { BusLock::lockingBus(loc) } else { loc }

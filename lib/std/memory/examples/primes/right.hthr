@@ -135,13 +135,13 @@ theorem print_primes_is(limit: u64, out: Output): print_primes(out, limit) = all
 
 // What is left to do from round `k` on ends as the whole.
 fn Rest(limit: u64, out0: Output, k: ℕ, out: Output, xs: List<u64>) → Sort {
-    ∀ i: u64, i.toNat() = k → print_primes::loop(limit).run((i, (out, Vec::mk(xs)))) = all_rounds(limit, out0)
+    ∀ i: u64, i.to_nat() = k → print_primes::loop(limit).run((i, (out, Vec::mk(xs)))) = all_rounds(limit, out0)
 }
 
 // The memory was asked for more than it could give when the list had `room_at(step)` primes. What is
 // printed is the beginning of what `print_primes` prints.
 fn GaveUp<M: Remembers>(s, h: M, limit: u64, out0, out: Output) → Sort {
-    Began(out, print_primes(out0, limit)) ∧ ∃ step: ℕ, room_at(step) < limit.toNat() ∧ M.Short(s, h, next_asked(step))
+    Began(out, print_primes(out0, limit)) ∧ ∃ step: ℕ, room_at(step) < limit.to_nat() ∧ M.Short(s, h, next_asked(step))
 }
 
 // After `k` rounds the list has the same primes, or there was no room for one.
@@ -162,15 +162,15 @@ fn Along<M: Remembers>(s: M, limit: u64, out0: Output, k: ℕ, h: M, out: Output
 // The next round of `print_primes`.
 theorem Rest::next(
     { limit: u64 }, { out0: Output }, { n: u64 }, { out: Output }, { xs: List<u64> },
-    r: Rest(limit, out0, n.toNat(), out, xs),
+    r: Rest(limit, out0, n.to_nat(), out, xs),
     low: n < limit,
 ):
-    ((2 <= n && ! divided(Vec::mk(xs), n)) = true → Rest(limit, out0, Succ(n.toNat()), Output::number(out, n), xs ++ [n]))
-        ∧ ((2 <= n && ! divided(Vec::mk(xs), n)) = false → Rest(limit, out0, Succ(n.toNat()), out, xs))
+    ((2 <= n && ! divided(Vec::mk(xs), n)) = true → Rest(limit, out0, Succ(n.to_nat()), Output::number(out, n), xs ++ [n]))
+        ∧ ((2 <= n && ! divided(Vec::mk(xs), n)) = false → Rest(limit, out0, Succ(n.to_nat()), out, xs))
 {
     have now := r(n, Refl());
     rw(Loop::words_next(print_primes::loop(limit), Refl(), n, (out, Vec::mk(xs)), low)) in now;
-    have number: (∀ j: u64, j.toNat() = Succ(n.toNat()) → j = n + 1) := λ j is => BitVec::toNat_inj(_, _, by omega);
+    have number: (∀ j: u64, j.to_nat() = Succ(n.to_nat()) → j = n + 1) := λ j is => BitVec::to_nat_inj(_, _, by omega);
     ⟨
         λ yes j is => {
             rw(number(j, is));
@@ -187,7 +187,7 @@ theorem Rest::next(
 
 theorem Rest::began(
     { limit: u64 }, { out0: Output }, { n: u64 }, { out: Output }, { xs: List<u64> },
-    r: Rest(limit, out0, n.toNat(), out, xs),
+    r: Rest(limit, out0, n.to_nat(), out, xs),
 ): Began(out, print_primes(out0, limit)) {
     rw(print_primes_is);
     eq_subst_r(λ (all: Output × Vec<u64>) => Began(out, all.fst), r(n, Refl()), rest_began(limit, n, out, Vec::mk(xs)))
@@ -199,10 +199,10 @@ theorem still_few({ k, n: ℕ }, few: k <= n): k <= Succ(n) { by omega }
 
 theorem full_low(
     { size, room: ℕ }, { n, limit: u64 },
-    few: size <= n.toNat(),
+    few: size <= n.to_nat(),
     low: n < limit,
     full: size = room,
-): room < limit.toNat() {
+): room < limit.to_nat() {
     by omega
 }
 
@@ -212,14 +212,14 @@ theorem Along::start<M: Remembers>(
     limit: u64, out: Output,
 ): Along(s, limit, out, 0, h, out, VecAt::none, true) {
     Going::mk([], Lies::new(now), le_refl(0), λ i none => {
-        have is: i = 0 := BitVec::toNat_inj(_, _, none);
+        have is: i = 0 := BitVec::to_nat_inj(_, _, none);
         rw(is);
         Refl()
     })
 }
 
 theorem rounds_right<M: Remembers>({ s, h: M }, { bs: Contents }, now: M.Now(s, [], h, bs), limit: u64, out: Output):
-    Along(s, limit, out, limit.toNat(), Loop::run(print_primes_on::loop(limit), (0, (h, (out, (VecAt::none, true))))).fst, Loop::run(print_primes_on::loop(limit), (0, (h, (out, (VecAt::none, true))))).snd.fst, Loop::run(print_primes_on::loop(limit), (0, (h, (out, (VecAt::none, true))))).snd.snd.fst, Loop::run(print_primes_on::loop(limit), (0, (h, (out, (VecAt::none, true))))).snd.snd.snd)
+    Along(s, limit, out, limit.to_nat(), Loop::run(print_primes_on::loop(limit), (0, (h, (out, (VecAt::none, true))))).fst, Loop::run(print_primes_on::loop(limit), (0, (h, (out, (VecAt::none, true))))).snd.fst, Loop::run(print_primes_on::loop(limit), (0, (h, (out, (VecAt::none, true))))).snd.snd.fst, Loop::run(print_primes_on::loop(limit), (0, (h, (out, (VecAt::none, true))))).snd.snd.snd)
 {
     Loop::words_rule(
         print_primes_on::loop(limit),
@@ -230,7 +230,7 @@ theorem rounds_right<M: Remembers>({ s, h: M }, { bs: Contents }, now: M.Now(s, 
                 // Nothing is printed any more.
                 false => a,
                 true => {
-                    let a: Going(s, limit, out, n.toNat(), h, now, v) := a;
+                    let a: Going(s, limit, out, n.to_nat(), h, now, v) := a;
                     have next := Rest::next(a.rest, low);
                     have test: (true && 2 <= n && ! one_divides(v, h, n)) = (2 <= n && ! divided(Vec::mk(a.xs), n)) := {
                         rw(one_divides, a.lies.see(λ ps => divided_in(ps, n)), divided_same(a.xs, n));
@@ -268,7 +268,7 @@ fn Prints<M: Remembers>(s, h: M, limit: u64, out0: Output, fine: Bool, out: Outp
 // After the last round it has printed what the whole prints, and has the same primes.
 theorem Going::ends<M: Remembers>(
     { s, h: M }, { limit: u64 }, { out0, out: Output }, { v: VecAt },
-    a: Going(s, limit, out0, limit.toNat(), h, out, v),
+    a: Going(s, limit, out0, limit.to_nat(), h, out, v),
 ): (out, Vec::mk(a.xs)) = all_rounds(limit, out0) {
     have over: ¬(limit < limit) := λ no => by omega;
     have last := a.rest(limit, Refl());
@@ -278,12 +278,12 @@ theorem Going::ends<M: Remembers>(
 
 theorem Along::prints<M: Remembers>(
     { s, h: M }, { limit: u64 }, { out0, out: Output }, { v: VecAt }, fine: Bool,
-    a: Along(s, limit, out0, limit.toNat(), h, out, v, fine),
+    a: Along(s, limit, out0, limit.to_nat(), h, out, v, fine),
 ): Prints(s, h, limit, out0, fine, out) {
     match fine {
         false => a,
         true => {
-            let a: Going(s, limit, out0, limit.toNat(), h, out, v) := a;
+            let a: Going(s, limit, out0, limit.to_nat(), h, out, v) := a;
             rw(print_primes_is);
             cong(λ (all: Output × Vec<u64>) => all.fst, _, _, a.ends)
         },

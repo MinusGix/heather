@@ -40,10 +40,10 @@ namespace Nat {
     // A number of more than 64 bits is hashed in parts.
     fn hash(n: ℕ) → u64 decreases n {
         if n < 0x10000000000000000 {
-            u64::mix(BitVec::ofNat(n))
+            u64::mix(BitVec::of_nat(n))
         } else {
             have less: n / 0x10000000000000000 < n := quotient_less(by omega, by omega);
-            hash(n / 0x10000000000000000).join(BitVec::ofNat(n))
+            hash(n / 0x10000000000000000).join(BitVec::of_nat(n))
         }
     }
 }

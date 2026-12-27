@@ -148,7 +148,7 @@ namespace Native {
         low: Linear,
         under: ℕ,
         sp: Linear,
-        starts: sp = low.add(BitVec::ofNat(8 * under)),
+        starts: sp = low.add(BitVec::of_nat(8 * under)),
         slots: ℕ,
         writes: own.Writes(Range::mk(low, 8 * (under + slots))),
         small: 8 * (under + slots) < pow(2, 31),
@@ -163,7 +163,7 @@ namespace Native {
     // calls. The other way round, nothing is assumed about whoever calls.
     fn StillUp({ own: Rights }, f: Frame(own), v: View) → Sort { f.down = false → v.flags.df = false }
 
-    fn slot_at({ own: Rights }, f: Frame(own), j: ℕ) → Linear { f.sp.add(BitVec::ofNat(8 * j)) }
+    fn slot_at({ own: Rights }, f: Frame(own), j: ℕ) → Linear { f.sp.add(BitVec::of_nat(8 * j)) }
 
     fn frame_range({ own: Rights }, f: Frame(own)) → Range { Range::mk(f.low, 8 * (f.under + f.slots)) }
 
@@ -263,9 +263,9 @@ namespace Native {
 
     // The same address, seen from the start of the slots and from the start of the part.
     theorem from_low({ own: Rights }, f: Frame(own), j, i: ℕ):
-        slot_at(f, j).add(BitVec::ofNat(i)) = f.low.add(BitVec::ofNat(8 * (f.under + j) + i))
+        slot_at(f, j).add(BitVec::of_nat(i)) = f.low.add(BitVec::of_nat(8 * (f.under + j) + i))
     {
-        Linear::plus_plus(f.sp, 8 * j, i).trans(map_eq(λ (a: Linear) => a.add(BitVec::ofNat(8 * j + i)), _, _, f.starts).trans(Linear::plus_plus(f.low, 8 * f.under, 8 * j + i).trans(map_eq(λ (n: ℕ) => f.low.add(BitVec::ofNat(n)), _, _, same_far(f.under, j, i)))))
+        Linear::plus_plus(f.sp, 8 * j, i).trans(map_eq(λ (a: Linear) => a.add(BitVec::of_nat(8 * j + i)), _, _, f.starts).trans(Linear::plus_plus(f.low, 8 * f.under, 8 * j + i).trans(map_eq(λ (n: ℕ) => f.low.add(BitVec::of_nat(n)), _, _, same_far(f.under, j, i)))))
     }
 
     theorem slot_below(
@@ -294,7 +294,7 @@ namespace Native {
         in_: Range::mk(slot_at(f, j), 8).Has(a),
     ): along_(f, a) = 8 * (f.under + j) + Bits::toNat(a.sub(slot_at(f, j))) {
         let i := Bits::toNat(a.sub(slot_at(f, j)));
-        have a_is: f.low.add(BitVec::ofNat(8 * (f.under + j) + i)) = a :=
+        have a_is: f.low.add(BitVec::of_nat(8 * (f.under + j) + i)) = a :=
             from_low(f, j, i).symm.trans(Linear::reach(slot_at(f, j), a));
         Eq::trans(map_eq(λ (x: Linear) => Bits::toNat(x.sub(f.low)), _, _, a_is), Linear::between(f.low, 8 * (f.under + j) + i, slot_small(i, j, f.slots, f.under, in_, h, f.small)))
     }

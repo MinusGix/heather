@@ -77,7 +77,7 @@ namespace GeneralField {
     fn dfv → DecodeM(Guard) {
         <- DecodeM::consume(PrefixField::aaa);
         let v := Bits::ofNat(5, (<- Field::vvvvNumber)).complement();
-        let code := (8 * Bits::field(v, 4, 1)) + (<- DecodeM::head).aaa.toNat();
+        let code := (8 * Bits::field(v, 4, 1)) + (<- DecodeM::head).aaa.to_nat();
         let premise :=
             List::lookup(code, [(10, SourceCond::always), (11, SourceCond::never)]).getD(SourceCond::cond(Field::condOf(code)));
         DecodeM::pure(Guard(cond = premise, of = Bits::bit(v, 3), sf = Bits::bit(v, 2), zf = Bits::bit(v, 1), cf = Bits::bit(v, 0)))

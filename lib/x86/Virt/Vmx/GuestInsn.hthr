@@ -76,9 +76,9 @@ namespace VmxGuest {
     fn beforePrivilege(g: VmxGuest, y: Privileged) → Sem(Unit) {
         match y {
             movToDr(dr, src) =>
-                Sem::when(g.vmcs.has(VmxControl::movDrExiting), VmxGuest::exitWith(VmxExit::debugReg, ExitReport::move(dr.toNat(), 0, src))),
+                Sem::when(g.vmcs.has(VmxControl::movDrExiting), VmxGuest::exitWith(VmxExit::debugReg, ExitReport::move(dr.to_nat(), 0, src))),
             movFromDr(dst, dr) =>
-                Sem::when(g.vmcs.has(VmxControl::movDrExiting), VmxGuest::exitWith(VmxExit::debugReg, ExitReport::move(dr.toNat(), 1, dst))),
+                Sem::when(g.vmcs.has(VmxControl::movDrExiting), VmxGuest::exitWith(VmxExit::debugReg, ExitReport::move(dr.to_nat(), 1, dst))),
             invpcid(_, _) => g.needing(VmxControl::enableInvpcid, Sem::pure(())),
             rdmsrlist => g.needing(VmxControl::enableMsrLists, Sem::pure(())),
             wrmsrlist => g.needing(VmxControl::enableMsrLists, Sem::pure(())),
@@ -318,7 +318,7 @@ namespace VmxGuest {
     fn runConfidential(g: VmxGuest, i: Confidential) → Sem(Unit) {
         match i {
             keyLocker(loadiwkey(first, second)) =>
-                g.runUnless(i.run(), VmxControl::loadiwkeyExiting, VmxGuest::requireLoadiwkey, VmxExit::loadiwkey, Sem::pure(ExitReport::nothing.adding([(InfoField::reg1, first.toNat()), (InfoField::reg2, second.toNat())]))),
+                g.runUnless(i.run(), VmxControl::loadiwkeyExiting, VmxGuest::requireLoadiwkey, VmxExit::loadiwkey, Sem::pure(ExitReport::nothing.adding([(InfoField::reg1, first.to_nat()), (InfoField::reg2, second.to_nat())]))),
             encls => {
                 <- Fault::udIn8086Mode;
                 <- Confidential::udUnlessCpl0;

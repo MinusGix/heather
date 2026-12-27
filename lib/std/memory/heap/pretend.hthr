@@ -51,10 +51,10 @@ theorem put_page_only(row: List<u64>, q: ℕ, page: List<u64>): OnlyPages(row, p
 }
 
 instance PageCalls<Willing> {
-    move_page := λ l from p to q => (l, (zeros(from, p.toNat(), 1), put_page(to, q.toNat(), from.part(512 * p.toNat(), 512)))),
-    fresh_pages := λ l row p k => (l, zeros(row, p.toNat(), k.toNat())),
-    moved := λ _ from p to q => ⟨zeros_only(from, p.toNat(), 1), put_page_only(to, q.toNat(), _)⟩,
-    freshened := λ _ row p k => zeros_only(row, p.toNat(), k.toNat()),
+    move_page := λ l from p to q => (l, (zeros(from, p.to_nat(), 1), put_page(to, q.to_nat(), from.part(512 * p.to_nat(), 512)))),
+    fresh_pages := λ l row p k => (l, zeros(row, p.to_nat(), k.to_nat())),
+    moved := λ _ from p to q => ⟨zeros_only(from, p.to_nat(), 1), put_page_only(to, q.to_nat(), _)⟩,
+    freshened := λ _ row p k => zeros_only(row, p.to_nat(), k.to_nat()),
 }
 
 fn move_page<L: PageCalls>(linux: L, from: List<u64>, p: u64, to: List<u64>, q: u64) → List<u64> × List<u64> {
@@ -73,6 +73,6 @@ struct Refusing {}
 instance PageCalls<Refusing> {
     move_page := λ l from _ to _ => (l, (from, to)),
     fresh_pages := λ l row _ _ => (l, row),
-    moved := λ _ from p to q => ⟨OnlyPages::none(from, p.toNat(), 1), OnlyPages::none(to, q.toNat(), 1)⟩,
-    freshened := λ _ row p k => OnlyPages::none(row, p.toNat(), k.toNat()),
+    moved := λ _ from p to q => ⟨OnlyPages::none(from, p.to_nat(), 1), OnlyPages::none(to, q.to_nat(), 1)⟩,
+    freshened := λ _ row p k => OnlyPages::none(row, p.to_nat(), k.to_nat()),
 }

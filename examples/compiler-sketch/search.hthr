@@ -292,15 +292,15 @@ fn Table::of<S>(d: Dfa<S>, same: S → S → Bool, stop: S, cuts: List<ℕ>, fue
     let width := letters.len();
     let rows := d.reach(same, letters, fuel, [stop, d.start], 0);
     Table(
-        class := 256.range().map(λ c => BitVec::ofNat(starts.filter(λ cut => cut <= c).len())),
-        next := rows.flat_map(λ s => letters.map(λ c => BitVec::ofNat(place(same, rows, d.step(s, c)) * width))),
+        class := 256.range().map(λ c => BitVec::of_nat(starts.filter(λ cut => cut <= c).len())),
+        next := rows.flat_map(λ s => letters.map(λ c => BitVec::of_nat(place(same, rows, d.step(s, c)) * width))),
         width := width,
     )
 }
 
 // No row leads out of the table, and its places fit in 16 bits. A pattern can have too many states.
 fn Table::closed(t: Table) → Bool {
-    t.next.all(λ row => row.toNat() + t.width <= t.next.len()) && t.next.len() <= 2 ^ 16
+    t.next.all(λ row => row.to_nat() + t.width <= t.next.len()) && t.next.len() <= 2 ^ 16
 }
 
 fn Pattern::table(p: Pattern) → Table { Table::of(p.text(), λ a b => a = b, None, [10, 11] ++ p.cuts(), 100) }
@@ -314,27 +314,27 @@ struct Line {
 
 // Where the row that starts at `row` leads with the letter `b`.
 fn Table::step(t: Table, row: u64, b: u8) → u64 {
-    let class := t.class.get(b.toNat()).unwrap_or(0);
-    t.next.get(row.toNat() + class.toNat()).unwrap_or(0).resize(64)
+    let class := t.class.get(b.to_nat()).unwrap_or(0);
+    t.next.get(row.to_nat() + class.to_nat()).unwrap_or(0).resize(64)
 }
 
 // Goes on from `from`, where a line starts, until a line has the pattern in it, and gives a place
 // in that line, or `n` if there is none.
-fn Table::walk(t: Table, xs: List<u8>, n, from: u64, fits: n.toNat() <= xs.len()) → u64 {
-    let mut row: u64 := BitVec::ofNat(t.width);
+fn Table::walk(t: Table, xs: List<u8>, n, from: u64, fits: n.to_nat() <= xs.len()) → u64 {
+    let mut row: u64 := BitVec::of_nat(t.width);
     let mut i := from;
     while i < n && row != 0 {
         row := t.step(row, xs[i]);
         i := i + 1;
     }
     // The last line may lack its newline.
-    if row != 0 && from < i && t.step(row, b'\n') == 0 && xs.get(i.toNat() - 1).unwrap_or(10) != b'\n' {
+    if row != 0 && from < i && t.step(row, b'\n') == 0 && xs.get(i.to_nat() - 1).unwrap_or(10) != b'\n' {
         row := 0;
     }
     if row == 0 { i - 1 } else { n }
 }
 
-fn line_start(xs: List<u8>, from, at: u64, there: at.toNat() < xs.len()) → u64 {
+fn line_start(xs: List<u8>, from, at: u64, there: at.to_nat() < xs.len()) → u64 {
     let mut i := at;
     while from < i && i <= at && xs[i - 1] != b'\n' {
         i := i - 1;
@@ -342,7 +342,7 @@ fn line_start(xs: List<u8>, from, at: u64, there: at.toNat() < xs.len()) → u64
     i
 }
 
-fn line_stop(xs: List<u8>, n, at: u64, fits: n.toNat() <= xs.len()) → u64 {
+fn line_stop(xs: List<u8>, n, at: u64, fits: n.to_nat() <= xs.len()) → u64 {
     let mut i := at;
     while i < n && xs[i] != b'\n' {
         i := i + 1;
@@ -351,7 +351,7 @@ fn line_stop(xs: List<u8>, n, at: u64, fits: n.toNat() <= xs.len()) → u64 {
 }
 
 // The first line from `from` on that has the pattern in it.
-fn Table::next_line(t: Table, xs: List<u8>, n, from: u64, fits: n.toNat() <= xs.len()) → Option<Line> {
+fn Table::next_line(t: Table, xs: List<u8>, n, from: u64, fits: n.to_nat() <= xs.len()) → Option<Line> {
     let at := t.walk(xs, n, from, fits);
     if h: at < n { Some(Line::mk(line_start(xs, from, at, by omega), line_stop(xs, n, at, fits))) } else { None }
 }
@@ -359,34 +359,34 @@ fn Table::next_line(t: Table, xs: List<u8>, n, from: u64, fits: n.toNat() <= xs.
 // # What is to be shown
 
 // The letters of a line, without the newline at its end.
-fn letters(line: Text) → List<ℕ> { line.map(λ b => b.toNat()).filter(λ c => c != 10) }
+fn letters(line: Text) → List<ℕ> { line.map(λ b => b.to_nat()).filter(λ c => c != 10) }
 
 // The lines that have the pattern in them. This is what a grep prints.
 fn Pattern::grep(p: Pattern, text: Text) → List<Text> { text.lines().filter(λ line => p.within(letters(line))) }
 
-fn piece(xs: Text, l: Line) → Text { xs.drop(l.start.toNat()).take(l.stop.toNat() - l.start.toNat()) }
+fn piece(xs: Text, l: Line) → Text { xs.drop(l.start.to_nat()).take(l.stop.to_nat() - l.start.to_nat()) }
 
 // `found` is the next line with the pattern in it: the lines from `from` on are this one, and those
 // that come after it.
 fn IsNext(p: Pattern, xs: Text, from: u64, found: Option<Line>) → Type {
-    p.grep(xs.drop(from.toNat())) = match found {
+    p.grep(xs.drop(from.to_nat())) = match found {
         None => [],
-        Some(l) => [piece(xs, l), ..p.grep(xs.drop(l.stop.toNat()))],
+        Some(l) => [piece(xs, l), ..p.grep(xs.drop(l.stop.to_nat()))],
     }
 }
 
 // The table goes where `d` goes. `states` says which state each row is for.
 struct Table::Follows<S>(t: Table, d: Dfa<S>, states: List<S>) {
     start: states.get(1) = Some(d.start),
-    step: ∀ i: ℕ, ∀ s: S, states.get(i) = Some(s) → ∀ row: u64, row.toNat() = i * t.width → ∀ b: u8,
-        ∃ j: ℕ, states.get(j) = Some(d.step(s, b.toNat())) ∧ t.step(row, b).toNat() = j * t.width,
+    step: ∀ i: ℕ, ∀ s: S, states.get(i) = Some(s) → ∀ row: u64, row.to_nat() = i * t.width → ∀ b: u8,
+        ∃ j: ℕ, states.get(j) = Some(d.step(s, b.to_nat())) ∧ t.step(row, b).to_nat() = j * t.width,
 }
 
 // The derivatives decide what the pattern means, and the table finds the lines.
 fn DerivativesDecide → Type { ∀ p: Pattern, ∀ line: List<ℕ>, p.within(line) ↔ p.Within(line) }
 
 fn WalkFinds → Type {
-    ∀ p: Pattern, ∀ whole: p.table().closed(), ∀ xs: Text, ∀ from: u64, ∀ small: xs.len() < 2 ^ 64, IsNext(p, xs, from, p.table().next_line(xs, BitVec::ofNat(xs.len()), from, by omega))
+    ∀ p: Pattern, ∀ whole: p.table().closed(), ∀ xs: Text, ∀ from: u64, ∀ small: xs.len() < 2 ^ 64, IsNext(p, xs, from, p.table().next_line(xs, BitVec::of_nat(xs.len()), from, by omega))
 }
 
 // # Faster, by words that each match has

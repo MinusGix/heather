@@ -147,7 +147,7 @@ namespace EptControls {
     }
 
     fn page(c: EptControls, level: PageLevel, e: PageEntry) → Page {
-        Page(toPhysFrame = PhysFrame(base = e.frame(level.shift()), type = EptEntry::memoryType(e), writeBack = beq(EptEntry::memoryType(e), Walk::writeBackType.toNat())), global = false, writable = e.writable(), dirty = EptEntry::dirty(e) || (! c.accessedDirty), key = bv(0, 4))
+        Page(toPhysFrame = PhysFrame(base = e.frame(level.shift()), type = EptEntry::memoryType(e), writeBack = beq(EptEntry::memoryType(e), Walk::writeBackType.to_nat())), global = false, writable = e.writable(), dirty = EptEntry::dirty(e) || (! c.accessedDirty), key = bv(0, 4))
     }
 
     fn follow_match(

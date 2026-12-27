@@ -220,7 +220,7 @@ namespace Native {
     }
 
     theorem sort_better_time:
-        sort::native.better().time_le(operations, λ xs n _ => 9 * n.toNat() * n.toNat() + 8 * n.toNat() + 1)
+        sort::native.better().time_le(operations, λ xs n _ => 9 * n.to_nat() * n.to_nat() + 8 * n.to_nat() + 1)
     {
         sort::native.better().time_counted(Refl())
     }

@@ -24,10 +24,10 @@ fn SignedBrackets(x: Rat, neg: Bool, m: ℕ, e: Int, sticky: Bool) → Sort {
 }
 
 fn Round::exact(F: Format, mode: Mode, d: Dyadic, z: Bool) → Float(F) {
-    round_at(F, mode, dsign_or(d, z), d.mant.natAbs(), d.exp, false)
+    round_at(F, mode, dsign_or(d, z), d.mant.nat_abs(), d.exp, false)
 }
 
-fn dis_zero(d: Dyadic) → Bool { same(d.mant.natAbs(), 0) }
+fn dis_zero(d: Dyadic) → Bool { same(d.mant.nat_abs(), 0) }
 
 // With disjoint mantissas the smaller addend contributes a sticky bit.
 // Opposite signs also borrow one unit in the extended significand.
@@ -41,11 +41,11 @@ fn far_mant(X, k: ℕ, opp: Bool) → ℕ {
 fn far_shift(F: Format, X: ℕ) → ℕ { sub(fprec(F) + 2, X.width()) }
 
 fn far(F: Format, x, y: Dyadic) → Bool {
-    ileb(iadd(y.exp, OfNat(y.mant.natAbs().width() + far_shift(F, x.mant.natAbs()))), x.exp)
+    ileb(iadd(y.exp, OfNat(y.mant.nat_abs().width() + far_shift(F, x.mant.nat_abs()))), x.exp)
 }
 
 fn Round::far_sum(F: Format, mode: Mode, x, y: Dyadic) → Float(F) {
-    round_at(F, mode, dsign_or(x, false), far_mant(x.mant.natAbs(), far_shift(F, x.mant.natAbs()), dsign_or(x, false).xor(dsign_or(y, false))), isub(x.exp, OfNat(far_shift(F, x.mant.natAbs()))), true)
+    round_at(F, mode, dsign_or(x, false), far_mant(x.mant.nat_abs(), far_shift(F, x.mant.nat_abs()), dsign_or(x, false).xor(dsign_or(y, false))), isub(x.exp, OfNat(far_shift(F, x.mant.nat_abs()))), true)
 }
 
 fn Round::sum(F: Format, mode: Mode, x, y: Dyadic, z: Bool) → Float(F) {
@@ -133,7 +133,7 @@ fn ris_neg(x: Rat) → Bool {
 }
 
 fn Round::rat(F: Format, mode: Mode, x: Rat) → Float(F) {
-    Round::quot(F, mode, ris_neg(x), x.num.natAbs(), x.den(), OfNat(0))
+    Round::quot(F, mode, ris_neg(x), x.num.nat_abs(), x.den(), OfNat(0))
 }
 
 // The sticky bit distinguishes an exact quotient from a nonzero
@@ -490,7 +490,7 @@ theorem Round::at_sign(
 theorem Round::exact_sign(F: Format, mode: Mode, d: Dyadic, z: Bool):
     SignIs(F, Round::exact(F, mode, d, z), dsign_or(d, z))
 {
-    Round::at_sign(F, mode, dsign_or(d, z), d.mant.natAbs(), d.exp, false)
+    Round::at_sign(F, mode, dsign_or(d, z), d.mant.nat_abs(), d.exp, false)
 }
 
 theorem Round::divmod_sign(
@@ -833,7 +833,7 @@ theorem Round::grid_shift(q: Int, b: ℕ): isub(q, iadd(q, OfNat(b))).pos_part()
     match pos_part_spec(isub(q, iadd(q, OfNat(b)))) {
         Inr(a) => a.left,
         Inl(a) =>
-            ofnat_inj(isub(q, iadd(q, OfNat(b))).pos_part(), 0, a.left.trans(h.trans(ile_antisym(int_neg(OfNat(b)), OfNat(0), neg_ofNat_le_zero(b), eq_subst_r(Int::Le(OfNat(0)), h, a.right))))),
+            ofnat_inj(isub(q, iadd(q, OfNat(b))).pos_part(), 0, a.left.trans(h.trans(ile_antisym(int_neg(OfNat(b)), OfNat(0), neg_of_nat_le_zero(b), eq_subst_r(Int::Le(OfNat(0)), h, a.right))))),
     }
 }
 
@@ -878,7 +878,7 @@ theorem Round::signed_of_at(
 }
 
 theorem dy_exact_brackets(v, e: Int):
-    SignedBrackets(drat(Dyadic::mk(v, e)), dsign_or(Dyadic::mk(v, e), false), v.natAbs(), e, false)
+    SignedBrackets(drat(Dyadic::mk(v, e)), dsign_or(Dyadic::mk(v, e), false), v.nat_abs(), e, false)
 {
     match v {
         OfNat(k) => match k {
@@ -895,10 +895,10 @@ theorem dy_exact_fine(F: Format, h: ℕ, e: Int, p: false = true): shift_of(F, h
 }
 
 theorem Round::dyadic_of_at(F: Format, ok: RoundAtCorrect(F), m: Mode, d: Dyadic):
-    RoundAtEvidence(F, m, drat(d), dsign_or(d, false), d.mant.natAbs(), d.exp, false)
+    RoundAtEvidence(F, m, drat(d), dsign_or(d, false), d.mant.nat_abs(), d.exp, false)
 {
     match d {
         Dyadic::mk(v, e) =>
-            Round::at_evidence(F, ok, m, drat(Dyadic::mk(v, e)), dsign_or(Dyadic::mk(v, e), false), v.natAbs(), e, false, dy_exact_brackets(v, e), dy_exact_fine(F, v.natAbs(), e)),
+            Round::at_evidence(F, ok, m, drat(Dyadic::mk(v, e)), dsign_or(Dyadic::mk(v, e), false), v.nat_abs(), e, false, dy_exact_brackets(v, e), dy_exact_fine(F, v.nat_abs(), e)),
     }
 }

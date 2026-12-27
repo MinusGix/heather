@@ -94,7 +94,7 @@ namespace Native {
         match xs {
             [] => Refl(),
             [x, ..xs] with (ih) =>
-                map_eq(λ (b: Bool) => and_then(b, starts_with(xs)(xs ++ zs)), _, _, same_self(x.toNat())).trans(ih),
+                map_eq(λ (b: Bool) => and_then(b, starts_with(xs)(xs ++ zs)), _, _, same_self(x.to_nat())).trans(ih),
         }
     }
 

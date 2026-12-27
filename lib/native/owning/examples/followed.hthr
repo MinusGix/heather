@@ -72,7 +72,7 @@ namespace Native::Owning::Followed {
         ∃ t: Places::State, Places::Runs(Z.language, Outline::code_in(outline()))(at_start(), None, t) × (t.regs(1) = Places::Cell::num(42)) × Outline::SameTree(t.tree, Coded::after())
     {
         let R :=
-            Outline::routine_right(Z, routine_, Coded::increase(), by ground, _, _, cong_fn(λ (h: ℕ → List<Places::Way>) => Outline::routine(h, routine_, Coded::increase()), ways).trans(has_outline), lent(), at_start(), begins, all_allowed(Z.language, Z.at_calls), Inl((BitVec::ofNat(42), (Coded::after(), ()))), Coded::runs(Z.does_));
-        ⟨R.t, (R.runs, (R.left.kept(0, Value::mk(index(), BitVec::ofNat(42)), Refl()), R.left.tree))⟩
+            Outline::routine_right(Z, routine_, Coded::increase(), by ground, _, _, cong_fn(λ (h: ℕ → List<Places::Way>) => Outline::routine(h, routine_, Coded::increase()), ways).trans(has_outline), lent(), at_start(), begins, all_allowed(Z.language, Z.at_calls), Inl((BitVec::of_nat(42), (Coded::after(), ()))), Coded::runs(Z.does_));
+        ⟨R.t, (R.runs, (R.left.kept(0, Value::mk(index(), BitVec::of_nat(42)), Refl()), R.left.tree))⟩
     }
 }

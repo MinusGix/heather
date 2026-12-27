@@ -36,12 +36,12 @@ fn refused(name: &str, goals: &[(&str, &[&str])]) {
 fn false_goals_have_counterexamples() {
     let example = "bv_decide: the goal can be false, for example with";
     refused("false", &[
-        ("theorem a(x, y: BitVec(8), h: BitVec::unsigned_lt(x, y)): BitVec::add(x, BitVec::ofNat(1)) == y", &[example, "\n  x = ", "\n  y = "]),
+        ("theorem a(x, y: BitVec(8), h: BitVec::unsigned_lt(x, y)): BitVec::add(x, BitVec::of_nat(1)) == y", &[example, "\n  x = ", "\n  y = "]),
         // Only one word is at fault, and it is the same every time.
-        ("theorem b(x: BitVec(64), h: BitVec::unsigned_le(BitVec::ofNat(18446744073709551615), x)): BitVec::unsigned_lt(x, BitVec::add(x, BitVec::ofNat(1)))",
+        ("theorem b(x: BitVec(64), h: BitVec::unsigned_le(BitVec::of_nat(18446744073709551615), x)): BitVec::unsigned_lt(x, BitVec::add(x, BitVec::of_nat(1)))",
             &[example, "\n  x = 18446744073709551615"]),
         // Wider than a machine word, with nothing in the upper half.
-        ("theorem wide(x: BitVec(128), h: BitVec::unsigned_lt(x, BitVec::ofNat(1))): BitVec::add(x, x) == BitVec::ofNat(1)", &[example, "\n  x = 0"]),
+        ("theorem wide(x: BitVec(128), h: BitVec::unsigned_lt(x, BitVec::of_nat(1))): BitVec::add(x, x) == BitVec::of_nat(1)", &[example, "\n  x = 0"]),
         ("theorem c(b: Bool, h: b == false): b == true", &[example, "\n  b = false"]),
         // What isn't understood is arbitrary, and the message says so.
         ("theorem d(f: BitVec(8) → BitVec(8), x: BitVec(8)): f(x) == BitVec::zero", &["the goal can be false\n", "These parts could have any value as far as bv_decide knows", "\n  f(x) = "]),
@@ -62,7 +62,7 @@ fn goals_that_cannot_be_read_say_why() {
 #[test]
 fn a_proof_that_is_too_long_says_so() {
     refused("long", &[(
-        "theorem a(x, y, k: BitVec(64)): BitVec::shift_left(BitVec::bxor(x, y), BitVec::toNat(k)) == BitVec::bxor(BitVec::shift_left(x, BitVec::toNat(k)), BitVec::shift_left(y, BitVec::toNat(k)))",
+        "theorem a(x, y, k: BitVec(64)): BitVec::shift_left(BitVec::bxor(x, y), BitVec::to_nat(k)) == BitVec::bxor(BitVec::shift_left(x, BitVec::to_nat(k)), BitVec::shift_left(y, BitVec::to_nat(k)))",
         &["the kernel ran out of steps", "The tactic found a proof, but it is too long.", "For `bv_decide`, try smaller words"],
     )]);
 }
@@ -86,7 +86,7 @@ theorem high_half(x, y: Bits(16)): Bits::slice(BitVec::append(x, y), 16, 16) == 
 #[test]
 fn works_next_to_other_tactics() {
     let source = format!("{WORDS}{}", "
-theorem long(x, k: BitVec(64)): BitVec::unsigned_le(BitVec::shift_right(x, BitVec::toNat(k)), x) { by bv_decide }
+theorem long(x, k: BitVec(64)): BitVec::unsigned_le(BitVec::shift_right(x, BitVec::to_nat(k)), x) { by bv_decide }
 theorem after(a, b: Nat, h: a < b): a <= b { by omega }
 theorem both(x: BitVec(8), a, b: Nat, h: a < b): And<a <= b, BitVec::band(x, x) == x> { And::mk(by omega, by bv_decide) }
 ");

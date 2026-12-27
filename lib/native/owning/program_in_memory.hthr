@@ -208,9 +208,9 @@ namespace Native::Owning::InHeap {
 
     theorem pages_fit(
         count: u64, mem: List<u64>,
-        long: mem.len() = 512 * count.toNat(),
-        some: 1 <= count.toNat(), few: count.toNat() <= pow(2, 32),
-    ): Region(count) ∧ count.toNat() <= pow(2, 52) ∧ mem.len() < pow(2, 64) ∧ 512 * count.toNat() <= mem.len() {
+        long: mem.len() = 512 * count.to_nat(),
+        some: 1 <= count.to_nat(), few: count.to_nat() <= pow(2, 32),
+    ): Region(count) ∧ count.to_nat() <= pow(2, 52) ∧ mem.len() < pow(2, 64) ∧ 512 * count.to_nat() <= mem.len() {
         ⟨Region::mk(some, by omega), by omega, by omega, by omega⟩
     }
 
@@ -218,8 +218,8 @@ namespace Native::Owning::InHeap {
         m: MainThere, G: Plans, olds: List<Part>,
         t: Passes(m, G, olds),
         mem: List<u64>,
-        long: mem.len() = 512 * m.pages.toNat(),
-        some: 1 <= m.pages.toNat(), few: m.pages.toNat() <= pow(2, 32),
+        long: mem.len() = 512 * m.pages.to_nat(),
+        some: 1 <= m.pages.to_nat(), few: m.pages.to_nat() <= pow(2, 32),
         v: Vals(args_types(m.args, m.ks)), x: Left([back_types(true, m.ks)]),
         ran: Returns(program_of(olds))(main_is(m.main, m.args, m.ks), v, x),
     ):
@@ -256,9 +256,9 @@ namespace Native::Owning::InHeap {
     // `stack` is where the arguments are. If it doesn't take them, that can be anything.
     struct OldMain(m: MainThere, G: Plans, olds: List<Part>, k: ℕ) {
         passes: Passes(m, G, olds),
-        room: Succ(k) = 512 * m.pages.toNat(),
-        some: 1 <= m.pages.toNat(),
-        few: m.pages.toNat() <= pow(2, 32),
+        room: Succ(k) = 512 * m.pages.to_nat(),
+        some: 1 <= m.pages.to_nat(),
+        few: m.pages.to_nat() <= pow(2, 32),
         main: List<Text> → World → Vals(back_types(true, m.ks)),
         ran: (texts: List<Text>) → (o: World) → (from: u64) → (stack: List<u8>) → stack.len() < pow(2, 64) → (m.args → Arguments::words(from, stack) = texts) → Returns(program_of(olds))(main_is(m.main, m.args, m.ks), args_given(m.args, m.ks, from, stack, o), Inl(main(texts, o))),
     }

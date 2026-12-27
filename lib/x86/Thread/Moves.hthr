@@ -710,7 +710,7 @@ namespace Prog {
             have start: Loading(job, ms.length(), known, ys) := λ i l j l' b _ => match plan.loaded(i, l, j, l') {
                 Inl(e) => Inl(by rw(e)),
                 Inr(t) =>
-                    Inr((by rw(t.fst, BitVec::bit_at_ofNat_zero(w, 8 * j + b)), Touching::mono(λ q held => same(q).mpr(held), t.snd))),
+                    Inr((by rw(t.fst, BitVec::bit_at_of_nat_zero(w, 8 * j + b)), Touching::mono(λ q held => same(q).mpr(held), t.snd))),
             };
             fills_mono(
                 λ _ wrote made => λ i l j l' => {

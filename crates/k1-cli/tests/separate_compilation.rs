@@ -111,7 +111,7 @@ fn cost_model_inlines_split_leaf_into_hot_loop_but_keeps_cold_multi_call() {
     let source = r#"import std::word;
 
 fn byte_at(xs: List<u8>, idx: u64) → u8 {
-    if h: idx.toNat() < xs.len() { xs[idx] } else { 0 }
+    if h: idx.to_nat() < xs.len() { xs[idx] } else { 0 }
 }
 
 // Medium UTF-8-style leaf helper (~55 AST exprs, ~35 IR ops: above `tiny_budget = 12`
@@ -134,10 +134,10 @@ fn utf8_width(xs: List<u8>, i, n: u64) → u64 {
     }
 }
 
-fn hot_scan(xs: List<u8>, n: u64, fits: n.toNat() <= xs.len()) → Bool {
+fn hot_scan(xs: List<u8>, n: u64, fits: n.to_nat() <= xs.len()) → Bool {
     let mut i: u64 := 0;
     let mut fuel: u64 := n;
-    while i < n && 0 < fuel decreasing fuel.toNat() {
+    while i < n && 0 < fuel decreasing fuel.to_nat() {
         let w := utf8_width(xs, i, n);
         if w = 0 {
             return false;

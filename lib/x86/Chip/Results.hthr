@@ -33,7 +33,7 @@ namespace Results {
     }
 
     fn scanFlags({ n: ℕ }, start: Half, x: Bits(n), f: Flags) → Flags {
-        let index := Bits::ofNat(8, if beq(x.toNat(), 0) { 0 } else { Half::firstSet(x, start) });
+        let index := Bits::ofNat(8, if beq(x.to_nat(), 0) { 0 } else { Half::firstSet(x, start) });
         cleared(f) with { pf = Scalar::resultFlags(index, f).pf }
     }
 
@@ -42,7 +42,7 @@ namespace Results {
     }
 
     fn digitsStep({ n: ℕ }, a: Bits(n), f: Flags) → ℕ {
-        lowDigitStep(6, a, f) + (if blt(0x99, a.toNat()) || f.cf { 0x60 } else { 0 })
+        lowDigitStep(6, a, f) + (if blt(0x99, a.to_nat()) || f.cf { 0x60 } else { 0 })
     }
 
     fn plus({ n: ℕ }, a: Bits(n), k: ℕ) → Flags → Flags {
@@ -80,7 +80,7 @@ namespace Results {
             bsr => scanFlags(Half::high, a, f),
             aaa => lowDigitFlags(a + Bits::ofNat(n, lowDigitStep(6, a, f)), f),
             aas => lowDigitFlags(a - Bits::ofNat(n, lowDigitStep(6, a, f)), f),
-            aad => plus(a.slice(0, 8), a.field(8, 8) * b.toNat(), f),
+            aad => plus(a.slice(0, 8), a.field(8, 8) * b.to_nat(), f),
             _ => cleared(f),
         }
     }
@@ -122,7 +122,7 @@ namespace Results {
             aas => minus(a, lowDigitStep(0x106, a, f), f),
             daa => plus(a, digitsStep(a, f), f),
             das => minus(a, digitsStep(a, f), f),
-            aad => plus(a.slice(0, 8), a.field(8, 8) * b.toNat(), f),
+            aad => plus(a.slice(0, 8), a.field(8, 8) * b.to_nat(), f),
             _ => cleared(f),
         }
     }
@@ -142,7 +142,7 @@ namespace Results {
     // Intel continues with the destination, AMD with the fill.
     fn longShiftOn(chip: Chip, direction: Direction, a, fill, k: ℕ) → ℕ {
         let next := if chip.isIntel() { a } else { fill };
-        longShift(direction, Bits::ofNat(16, fill), Bits::ofNat(16, next), k).toNat()
+        longShift(direction, Bits::ofNat(16, fill), Bits::ofNat(16, next), k).to_nat()
     }
 
     // The first NaN in the order Intel adds. Of four lanes: the partner, the lane, their sum, then
@@ -161,7 +161,7 @@ namespace Results {
     // The number as FBLD loads it. A bad digit counts with its binary value.
     fn rounded(x: X87Value) → Option<ℕ> {
         match x {
-            number(v, _) => Some(Extended::round(X87::initial.control, [], Ieee::exactly(v)).value.toNat()),
+            number(v, _) => Some(Extended::round(X87::initial.control, [], Ieee::exactly(v)).value.to_nat()),
             _ => None,
         }
     }
@@ -175,7 +175,7 @@ namespace Chip {
             longShrd => Some(Results::longShiftOn(chip, Direction::right, x(0), x(1), x(2))),
             bswap16 => Some(0),
             extrq => Some(Bits::ofNat(64, x(0)).field(x(3), Results::fieldWidth(x(2)))),
-            insertq => Some(Bits::ofNat(64, x(0)).splice(x(3), Bits::ofNat(Results::fieldWidth(x(2)), x(1))).toNat()),
+            insertq => Some(Bits::ofNat(64, x(0)).splice(x(3), Bits::ofNat(Results::fieldWidth(x(2)), x(1))).to_nat()),
             badDecimal => Results::rounded(Extended::ofDecimal(Bits::ofNat(80, x(0)))),
             remainderStep => Some(x(0) % 32),
             dotNan => Results::dotNan(width, x(0), λ i => x(i + 1)),
@@ -207,41 +207,41 @@ namespace Chip {
             biasesAdjacent => None,
             biasSkipsDenormal => None,
             looseFunctions => Some(0),
-            logic => Some(Results::flags(chip, x, u).toBits().toNat()),
-            mul => Some(Results::flags(chip, x, u).toBits().toNat()),
-            imul => Some(Results::flags(chip, x, u).toBits().toNat()),
-            div => Some(Results::flags(chip, x, u).toBits().toNat()),
-            idiv => Some(Results::flags(chip, x, u).toBits().toNat()),
-            shl => Some(Results::flags(chip, x, u).toBits().toNat()),
-            shr => Some(Results::flags(chip, x, u).toBits().toNat()),
-            sar => Some(Results::flags(chip, x, u).toBits().toNat()),
-            rol => Some(Results::flags(chip, x, u).toBits().toNat()),
-            ror => Some(Results::flags(chip, x, u).toBits().toNat()),
-            rcl => Some(Results::flags(chip, x, u).toBits().toNat()),
-            rcr => Some(Results::flags(chip, x, u).toBits().toNat()),
-            shld => Some(Results::flags(chip, x, u).toBits().toNat()),
-            shrd => Some(Results::flags(chip, x, u).toBits().toNat()),
-            bitTest => Some(Results::flags(chip, x, u).toBits().toNat()),
-            bsf => Some(Results::flags(chip, x, u).toBits().toNat()),
-            bsr => Some(Results::flags(chip, x, u).toBits().toNat()),
-            tzcnt => Some(Results::flags(chip, x, u).toBits().toNat()),
-            lzcnt => Some(Results::flags(chip, x, u).toBits().toNat()),
-            blsi => Some(Results::flags(chip, x, u).toBits().toNat()),
-            blsmsk => Some(Results::flags(chip, x, u).toBits().toNat()),
-            blsr => Some(Results::flags(chip, x, u).toBits().toNat()),
-            andn => Some(Results::flags(chip, x, u).toBits().toNat()),
-            bextr => Some(Results::flags(chip, x, u).toBits().toNat()),
-            bzhi => Some(Results::flags(chip, x, u).toBits().toNat()),
-            aaa => Some(Results::flags(chip, x, u).toBits().toNat()),
-            aas => Some(Results::flags(chip, x, u).toBits().toNat()),
-            daa => Some(Results::flags(chip, x, u).toBits().toNat()),
-            das => Some(Results::flags(chip, x, u).toBits().toNat()),
-            aam => Some(Results::flags(chip, x, u).toBits().toNat()),
-            aad => Some(Results::flags(chip, x, u).toBits().toNat()),
-            controlMove => Some(Results::flags(chip, x, u).toBits().toNat()),
-            modeChange => Some(Results::flags(chip, x, u).toBits().toNat()),
-            rolImm => Some(Results::flags(chip, x, u).toBits().toNat()),
-            rorImm => Some(Results::flags(chip, x, u).toBits().toNat()),
+            logic => Some(Results::flags(chip, x, u).toBits().to_nat()),
+            mul => Some(Results::flags(chip, x, u).toBits().to_nat()),
+            imul => Some(Results::flags(chip, x, u).toBits().to_nat()),
+            div => Some(Results::flags(chip, x, u).toBits().to_nat()),
+            idiv => Some(Results::flags(chip, x, u).toBits().to_nat()),
+            shl => Some(Results::flags(chip, x, u).toBits().to_nat()),
+            shr => Some(Results::flags(chip, x, u).toBits().to_nat()),
+            sar => Some(Results::flags(chip, x, u).toBits().to_nat()),
+            rol => Some(Results::flags(chip, x, u).toBits().to_nat()),
+            ror => Some(Results::flags(chip, x, u).toBits().to_nat()),
+            rcl => Some(Results::flags(chip, x, u).toBits().to_nat()),
+            rcr => Some(Results::flags(chip, x, u).toBits().to_nat()),
+            shld => Some(Results::flags(chip, x, u).toBits().to_nat()),
+            shrd => Some(Results::flags(chip, x, u).toBits().to_nat()),
+            bitTest => Some(Results::flags(chip, x, u).toBits().to_nat()),
+            bsf => Some(Results::flags(chip, x, u).toBits().to_nat()),
+            bsr => Some(Results::flags(chip, x, u).toBits().to_nat()),
+            tzcnt => Some(Results::flags(chip, x, u).toBits().to_nat()),
+            lzcnt => Some(Results::flags(chip, x, u).toBits().to_nat()),
+            blsi => Some(Results::flags(chip, x, u).toBits().to_nat()),
+            blsmsk => Some(Results::flags(chip, x, u).toBits().to_nat()),
+            blsr => Some(Results::flags(chip, x, u).toBits().to_nat()),
+            andn => Some(Results::flags(chip, x, u).toBits().to_nat()),
+            bextr => Some(Results::flags(chip, x, u).toBits().to_nat()),
+            bzhi => Some(Results::flags(chip, x, u).toBits().to_nat()),
+            aaa => Some(Results::flags(chip, x, u).toBits().to_nat()),
+            aas => Some(Results::flags(chip, x, u).toBits().to_nat()),
+            daa => Some(Results::flags(chip, x, u).toBits().to_nat()),
+            das => Some(Results::flags(chip, x, u).toBits().to_nat()),
+            aam => Some(Results::flags(chip, x, u).toBits().to_nat()),
+            aad => Some(Results::flags(chip, x, u).toBits().to_nat()),
+            controlMove => Some(Results::flags(chip, x, u).toBits().to_nat()),
+            modeChange => Some(Results::flags(chip, x, u).toBits().to_nat()),
+            rolImm => Some(Results::flags(chip, x, u).toBits().to_nat()),
+            rorImm => Some(Results::flags(chip, x, u).toBits().to_nat()),
         }
     }
 }

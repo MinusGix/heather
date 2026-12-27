@@ -333,7 +333,7 @@ namespace Native {
     // `n` words are free, and the last one of them gets the address to return to.
     fn free_words(v: View, n: ℕ) → Range { Range::mk(v.gpr.rsp + Asm::back(8 * n), 8 * n) }
 
-    theorem top_again(sp: Linear, n: ℕ): BitVec::add(sp + Asm::back(8 * n), BitVec::ofNat(8 * n)) = sp {
+    theorem top_again(sp: Linear, n: ℕ): BitVec::add(sp + Asm::back(8 * n), BitVec::of_nat(8 * n)) = sp {
         rw(Asm::back);
         by bv_decide
     }
@@ -398,7 +398,7 @@ namespace Native {
         h: Begun(own, o, base, la, f, status, below, by_, v),
     ) → Frame(own) {
         let low := v.gpr.rsp + Asm::back(8 * (below + Succ(o.slots(f))));
-        Frame::mk(h.sound, h.offers, low, below, low.add(BitVec::ofNat(8 * below)), Refl(), Succ(o.slots(f)), h.stack, h.small, v.kept, true, v.flags.df)
+        Frame::mk(h.sound, h.offers, low, below, low.add(BitVec::of_nat(8 * below)), Refl(), Succ(o.slots(f)), h.stack, h.small, v.kept, true, v.flags.df)
     }
 
     // The call puts the address to return to in the last slot.
@@ -426,7 +426,7 @@ namespace Native {
 
     // Nobody can write to the code, and the constants are in it.
     theorem held_at(own: Rights, xs: List<Byte>):
-        (la: Linear) → own.Holds(la, xs) → ∀ i < xs.length(), ∃ b: Byte, own.code(la.add(BitVec::ofNat(i))) = Some(b)
+        (la: Linear) → own.Holds(la, xs) → ∀ i < xs.length(), ∃ b: Byte, own.code(la.add(BitVec::of_nat(i))) = Some(b)
     {
         match xs {
             [] => λ _ _ i bad => match (by omega: False) {},
@@ -437,8 +437,8 @@ namespace Native {
                     h.fst
                 }⟩,
                 i + 1 => {
-                    let r := ih(la.add(BitVec::ofNat(1)), h.snd, i, by omega);
-                    have st: la.add(BitVec::ofNat(1)).add(BitVec::ofNat(i)) = la.add(BitVec::ofNat(Succ(i))) :=
+                    let r := ih(la.add(BitVec::of_nat(1)), h.snd, i, by omega);
+                    have st: la.add(BitVec::of_nat(1)).add(BitVec::of_nat(i)) = la.add(BitVec::of_nat(Succ(i))) :=
                         Linear::step(la, i);
                     ⟨r.witness, { rw(-st); r.proof }⟩
                 },
@@ -455,14 +455,14 @@ namespace Native {
         in_: Range::mk(la, xs.length()).Has(a),
         bad: own.writes(a),
     ): False {
-        let ⟨_, rp⟩ := held_at(own, xs)(la, h, a.sub(la).toNat(), in_);
-        have rc: la.add(BitVec::ofNat(a.sub(la).toNat())) = a := Linear::reach(la, a);
+        let ⟨_, rp⟩ := held_at(own, xs)(la, h, a.sub(la).to_nat(), in_);
+        have rc: la.add(BitVec::of_nat(a.sub(la).to_nat())) = a := Linear::reach(la, a);
         rw(rc) in rp;
         none_some(sound.fixedCode(a, bad).symm.trans(rp))
     }
 
     theorem text_is({ own: Rights }, m: Bytewise, xs: List<Byte>):
-        (la: Linear) → Linux::Text(own, m, la, xs) → ∀ i < xs.length(), m(la.add(BitVec::ofNat(i))) = word_at(xs, i)
+        (la: Linear) → Linux::Text(own, m, la, xs) → ∀ i < xs.length(), m(la.add(BitVec::of_nat(i))) = word_at(xs, i)
     {
         match xs {
             [] => λ _ _ i bad => match (by omega: False) {},
@@ -473,10 +473,10 @@ namespace Native {
                     h.fst.snd
                 },
                 i + 1 => {
-                    have st: la.add(BitVec::ofNat(1)).add(BitVec::ofNat(i)) = la.add(BitVec::ofNat(Succ(i))) :=
+                    have st: la.add(BitVec::of_nat(1)).add(BitVec::of_nat(i)) = la.add(BitVec::of_nat(Succ(i))) :=
                         Linear::step(la, i);
                     rw(-st);
-                    ih(la.add(BitVec::ofNat(1)), h.snd, i, by omega)
+                    ih(la.add(BitVec::of_nat(1)), h.snd, i, by omega)
                 },
             },
         }
@@ -636,7 +636,7 @@ namespace Native {
     }
 
     theorem passed_is(r: Room, v: View, h: Passed(r, v)):
-        (r.count = 0 ∨ v.gpr.rdi = room_start) ∧ (r.count = 0 ∨ v.gpr.rsi = BitVec::ofNat(r.count))
+        (r.count = 0 ∨ v.gpr.rdi = room_start) ∧ (r.count = 0 ∨ v.gpr.rsi = BitVec::of_nat(r.count))
     {
         match r {
             Room::mk(_, count, _, _) => match count {
@@ -653,7 +653,7 @@ namespace Native {
     }
 
     theorem second_is(r: Room, v: View, h: SecondPassed(r, v)):
-        (r.second() = 0 ∨ v.gpr.rdx = second_start) ∧ (r.second() = 0 ∨ v.gpr.rcx = BitVec::ofNat(r.second()))
+        (r.second() = 0 ∨ v.gpr.rdx = second_start) ∧ (r.second() = 0 ∨ v.gpr.rcx = BitVec::of_nat(r.second()))
     {
         match r {
             Room::mk(_, count, _, behind) => match count {
@@ -865,7 +865,7 @@ namespace Native {
         there: at_(k) = Range::mk(p, n * bytes_of(w)),
         small: n * bytes_of(w) < pow(2, 64),
         ptr: s.at(base) = p,
-        count: s.at(base + 1) = BitVec::ofNat(n),
+        count: s.at(base + 1) = BitVec::of_nat(n),
     ): BufShows(at_, w, Buf::mk(Arg::at_(base), Arg::at_(base + 1), k, 0), items_at(w, s.mem.bytes, p, n), s) {
         let xs := items_at(w, s.mem.bytes, p, n);
         BufShows::mk({ rw(arg_value, count, items_count(w, s.mem.bytes, p, n)); Refl() }, {
@@ -946,10 +946,10 @@ namespace Native {
         match r.args {
             false => Unit,
             true => match r.count {
-                0 => (regs(4) = sp) × (regs(3) = sp) × (regs(2) = BitVec::ofNat(size)),
+                0 => (regs(4) = sp) × (regs(3) = sp) × (regs(2) = BitVec::of_nat(size)),
                 _ + 1 => match r.behind {
-                    0 => (regs(2) = sp) × (regs(1) = sp) × (regs(5) = BitVec::ofNat(size)),
-                    _ + 1 => (regs(5) = sp) × (regs(6) = BitVec::ofNat(size)),
+                    0 => (regs(2) = sp) × (regs(1) = sp) × (regs(5) = BitVec::of_nat(size)),
+                    _ + 1 => (regs(5) = sp) × (regs(6) = BitVec::of_nat(size)),
                 },
             },
         }
@@ -964,7 +964,7 @@ namespace Native {
         s: Mach, base, k: ℕ, sp: Linear, size: ℕ,
         few: size < pow(2, 64),
         there: at_(k) = Range::mk(sp, size),
-        words: args = true → (s.at(base) = sp) × (s.at(base + 1) = sp) × (s.at((base + 1) + 1) = BitVec::ofNat(size)),
+        words: args = true → (s.at(base) = sp) × (s.at(base + 1) = sp) × (s.at((base + 1) + 1) = BitVec::of_nat(size)),
     ):
         ParamsAt(at_, args_types(args, ks))(args_given(args, ks, sp, bytes_at(s.mem.bytes, sp, size), s.mem.world))(base)(own_areas(args_types(args, ks))(k))(s)
     {
@@ -1003,10 +1003,10 @@ namespace Native {
         here: base = Succ(conv.kept.len()) + i,
         places: args_places(true, conv, i, p, q, r),
         low: (p < 15) × (q < 15) × (r < 15),
-        in_: (regs(p) = sp) × (regs(q) = sp) × (regs(r) = BitVec::ofNat(size)),
+        in_: (regs(p) = sp) × (regs(q) = sp) × (regs(r) = BitVec::of_nat(size)),
     ): {
         let s := from_caller(f, n, conv, regs, m);
-        (s.at(base) = sp) × (s.at(base + 1) = sp) × (s.at((base + 1) + 1) = BitVec::ofNat(size))
+        (s.at(base) = sp) × (s.at(base + 1) = sp) × (s.at((base + 1) + 1) = BitVec::of_nat(size))
     } {
         let s := from_caller(f, n, conv, regs, m);
         let one := both_true(_, _, places);
@@ -1026,7 +1026,7 @@ namespace Native {
         s: Mach, base, k: ℕ, sp: Linear, size: ℕ,
         few: size < pow(2, 64),
         there: at_(k) = Range::mk(sp, size),
-        words: args = true → (s.at(base) = sp) × (s.at(base + 1) = BitVec::ofNat(size)),
+        words: args = true → (s.at(base) = sp) × (s.at(base + 1) = BitVec::of_nat(size)),
     ):
         ParamsAt(at_, stack_types(args, ks))(stack_given(args, ks, bytes_at(s.mem.bytes, sp, size), s.mem.world))(base)(own_areas(stack_types(args, ks))(k))(s)
     {
@@ -1067,9 +1067,9 @@ namespace Native {
         other: A.at_(Succ(first_own)) = other_area(r, Range::mk(sp, size)),
         third: A.at_(Succ(Succ(first_own))) = third_area(r, Range::mk(sp, size)),
         rdi: r.count = 0 ∨ regs(4) = room_start,
-        rsi: r.count = 0 ∨ regs(3) = BitVec::ofNat(r.count),
+        rsi: r.count = 0 ∨ regs(3) = BitVec::of_nat(r.count),
         rdx: r.second() = 0 ∨ regs(2) = second_start,
-        rcx: r.second() = 0 ∨ regs(1) = BitVec::ofNat(r.second()),
+        rcx: r.second() = 0 ∨ regs(1) = BitVec::of_nat(r.second()),
         args: ArgsIn(r, regs, sp, size),
         places: first_places(r, conv),
         small: r.bytes() < pow(2, 64), second_small: r.second() < pow(2, 64),
@@ -1092,7 +1092,7 @@ namespace Native {
                         rw((by omega: Succ(conv.kept.len()) = Succ(conv.kept.len()) + 0), argument_word(f, n, conv, regs, m, 0, 4, mine.fst, by omega));
                         if_some(k, _, rdi)
                     };
-                    have length: s.at(first + 1) = BitVec::ofNat(Succ(k)) :=
+                    have length: s.at(first + 1) = BitVec::of_nat(Succ(k)) :=
                         argument_word(f, n, conv, regs, m, 1, 3, mine.snd, by omega).trans(if_some(k, _, rsi));
                     (buffer_shows(A.at_, w, s, first, first_own, room_start, Succ(k), one, small, ptr, length), match behind {
                         0 => args_find(A.at_, with_args, ks, grows, s, first + 2, Succ(first_own), sp, size, few, other, λ on => match with_args {
@@ -1105,7 +1105,7 @@ namespace Native {
                             let two := both_true(_, _, rest.fst);
                             have ptr2: s.at(first + 2) = second_start :=
                                 argument_word(f, n, conv, regs, m, 2, 2, two.fst, by omega).trans(if_some(j, _, rdx));
-                            have length2: s.at((first + 2) + 1) = BitVec::ofNat(Succ(j)) := {
+                            have length2: s.at((first + 2) + 1) = BitVec::of_nat(Succ(j)) := {
                                 rw((by omega: (Succ(conv.kept.len()) + 2) + 1 = Succ(conv.kept.len()) + 3), argument_word(f, n, conv, regs, m, 3, 1, two.snd, by omega));
                                 if_some(j, _, rcx)
                             };
@@ -1232,7 +1232,7 @@ namespace Native {
         match n {
             0 => λ _ _ => Refl(),
             n + 1 with (ih) => λ p same => {
-                have rest: items_at(Width::w8, m, p.add(BitVec::ofNat(bytes_of(Width::w8))), n) = items_at(Width::w8, m', p.add(BitVec::ofNat(bytes_of(Width::w8))), n) :=
+                have rest: items_at(Width::w8, m, p.add(BitVec::of_nat(bytes_of(Width::w8))), n) = items_at(Width::w8, m', p.add(BitVec::of_nat(bytes_of(Width::w8))), n) :=
                     ih(p + bv(1, 64), λ a in_ => same(a, Range::part(p, Succ(n), 1, n, le_refl(_), a, in_)));
                 rw(bytes_at, items_at, Bytewise::one_byte(m, p), Bytewise::one_byte(m', p), same(p, Range::begins(p, Succ(n), by omega)), rest);
                 Refl()
@@ -1843,14 +1843,15 @@ namespace Native {
     }
 
     // An address up to 2 GiB.
-    theorem low_small(n: ℕ, h: n <= pow(2, 31)): Low(BitVec::ofNat(n)) {
+    theorem low_small(n: ℕ, h: n <= pow(2, 31)): Low(BitVec::of_nat(n)) {
         have small: n < pow(2, 47) := by omega;
-        rw(Low, small_address(small));
+        have eq: BitVec::of_nat(n, n := 64).to_nat() = n := small_address(small);
+        rw(Low, eq);
         small
     }
 
-    theorem low_after(la, k: ℕ, h: la + k <= pow(2, 31)): Low(after_bytes(BitVec::ofNat(la), k)) {
-        low_at(_, _, BitVec::ofNat_add(64, la, k).symm, low_small(la + k, h))
+    theorem low_after(la, k: ℕ, h: la + k <= pow(2, 31)): Low(after_bytes(BitVec::of_nat(la), k)) {
+        low_at(_, _, BitVec::of_nat_add(64, la, k).symm, low_small(la + k, h))
     }
 
     // ## Where its parts are
@@ -1983,12 +1984,12 @@ namespace Native {
         ordered: Parts::ordered(parts, 0),
         there: Mem(x86::Thread::Image::Part { start: start, use: Use::write, bytes: List::replicate(size, 0) }, parts),
         a: Linear,
-        inside: Range::mk(BitVec::ofNat(start), size).Has(a),
+        inside: Range::mk(BitVec::of_nat(start), size).Has(a),
     ): (Image { entry: entry, parts: parts }).at(a) = Some((Use::write, bv(0, 8))) {
-        let i := Bits::toNat(a - BitVec::ofNat(start));
+        let i := Bits::toNat(a - BitVec::of_nat(start));
         have here :=
             (Image { entry: entry, parts: parts }).byte_at(ordered, x86::Thread::Image::Part { start: start, use: Use::write, bytes: List::replicate(size, 0) }, there, i, bv(0, 8), zero_there(size, i, inside));
-        rw(Linear::reach(BitVec::ofNat(start), a)) in here;
+        rw(Linear::reach(BitVec::of_nat(start), a)) in here;
         here
     }
 
@@ -2068,7 +2069,7 @@ namespace Native {
 
     // Between 64 GiB and 32 TiB more. The program is before that, and the stack behind it.
     theorem later_place(a: Linear, h: later_range.Has(a)):
-        (pow(2, 36) <= a.toNat()) × (a.toNat() < pow(2, 36) + 8 * Space::most)
+        (pow(2, 36) <= a.to_nat()) × (a.to_nat() < pow(2, 36) + 8 * Space::most)
     {
         let two :=
             Range::place(end := pow(2, 36) + 8 * Space::most, by omega, pow(2, 36), 8 * Space::most, le_refl(_), a, h);
@@ -2076,7 +2077,7 @@ namespace Native {
     }
 
     theorem before_later(start, n: ℕ, h: start + n <= pow(2, 36)):
-        Range::mk(BitVec::ofNat(start), n).Apart(later_range)
+        Range::mk(BitVec::of_nat(start), n).Apart(later_range)
     {
         λ a in_ bad => no_more(_, _, _, later_place(a, bad).fst, Range::place(end := pow(2, 36), by omega, start, n, h, a, in_).right, le_refl(_))
     }
@@ -2090,14 +2091,14 @@ namespace Native {
 
     // Two rows of numbers, one behind the other.
     theorem in_order_apart(p, m, q, n: ℕ, order: p + m <= q, ends: q + n <= pow(2, 47)):
-        Range::mk(BitVec::ofNat(p), m).Apart(Range::mk(BitVec::ofNat(q), n))
+        Range::mk(BitVec::of_nat(p), m).Apart(Range::mk(BitVec::of_nat(q), n))
     {
         λ a first second => {
             have within: p + m <= pow(2, 47) := by omega;
             let one := Range::place(end := p + m, within, p, m, le_refl(_), a, first);
             let two := Range::place(end := pow(2, 47), by omega, q, n, ends, a, second);
-            have before: a.toNat() < p + m := one.right;
-            have behind: q <= a.toNat() := two.left;
+            have before: a.to_nat() < p + m := one.right;
+            have behind: q <= a.to_nat() := two.left;
             by omega
         }
     }
@@ -2130,8 +2131,8 @@ namespace Native {
         have parts: r.second() = r.address_size() + r.blank_size() :=
             Offsets::past_is(r.second(), r.address_size(), fits);
         have far := Offsets::offset_in(a, second_start, r.address_size(), r.blank_size(), by omega, in_);
-        have near: (a - second_start).toNat() < 8 := bad;
-        have low: r.address_size() <= (a - second_start).toNat() := far.left;
+        have near: (a - second_start).to_nat() < 8 := bad;
+        have low: r.address_size() <= (a - second_start).to_nat() := far.left;
         by omega
     }
 
@@ -2231,15 +2232,15 @@ namespace Native {
             rw(both_sizes) in fsize;
             by omega
         };
-        have after_res: entry_.add(BitVec::ofNat(reserve_bytes(reserves).length())) = start_ := {
+        have after_res: entry_.add(BitVec::of_nat(reserve_bytes(reserves).length())) = start_ := {
             have eq: entry_ + bv(reserve_bytes(reserves).length(), 64) = start_ := {
-                rw(res_len, search_start, -BitVec::ofNat_add(64, main_start(r), reserve_size(reserves)));
+                rw(res_len, search_start, -BitVec::of_nat_add(64, main_start(r), reserve_size(reserves)));
                 Refl()
             };
             eq
         };
-        have behind: start_.add(BitVec::ofNat(arguments_size(r))) = la :=
-            BitVec::ofNat_add(64, search_start(r, reserves), arguments_size(r)).symm;
+        have behind: start_.add(BitVec::of_nat(arguments_size(r))) = la :=
+            BitVec::of_nat_add(64, search_start(r, reserves), arguments_size(r)).symm;
         let sound := program.image.sound(stack, program.features, ordered, begins.ends);
         let part_held :=
             held_parts(own, reserve_bytes(reserves), Code::bytes(arguments_code(r)) ++ call_bytes(c, r, reserves, f, status))(entry_, program.image.runs(stack, program.features, ordered, begins.apart, part, Inl(Refl()), Refl()));
@@ -2269,13 +2270,13 @@ namespace Native {
         let two := held_parts(own, end, pad ++ c.bytes)(_, one.snd);
         let three := held_parts(own, pad, c.bytes)(_, two.snd);
         have first_size: bytes_of_lines(first).length() = size + 5 := size_of_first(r, reserves, status, to);
-        have after_first: la.add(BitVec::ofNat(bytes_of_lines(first).length())) = after_bytes(after_bytes(la, size), 5) := {
+        have after_first: la.add(BitVec::of_nat(bytes_of_lines(first).length())) = after_bytes(after_bytes(la, size), 5) := {
             have eq: after_bytes(la, size + 5) = after_bytes(after_bytes(la, size), 5) := after_two(la, size, 5).symm;
             rw(first_size);
             eq
         };
-        have base: la.add(BitVec::ofNat(bytes_of_lines(first).length())).add(BitVec::ofNat(e)).add(BitVec::ofNat(pad.length())) = after_bytes(la, front(r, reserves, status)) := {
-            have pp_eg: after_bytes(after_bytes(la, size), 5).add(BitVec::ofNat(e)).add(BitVec::ofNat(gap_)) = after_bytes(after_bytes(after_bytes(la, size), 5), e + gap_) :=
+        have base: la.add(BitVec::of_nat(bytes_of_lines(first).length())).add(BitVec::of_nat(e)).add(BitVec::of_nat(pad.length())) = after_bytes(la, front(r, reserves, status)) := {
+            have pp_eg: after_bytes(after_bytes(la, size), 5).add(BitVec::of_nat(e)).add(BitVec::of_nat(gap_)) = after_bytes(after_bytes(after_bytes(la, size), 5), e + gap_) :=
                 Linear::plus_plus(after_bytes(after_bytes(la, size), 5), e, gap_);
             rw(after_first, pad_size, pp_eg, after_two(after_bytes(la, size), 5, e + gap_), after_two(la, size, 5 + (e + gap_)));
             Refl()
@@ -2320,8 +2321,8 @@ namespace Native {
         have ends_ := begins.ends;
         have most: stack.above < pow(2, 64) := by omega;
         have writes: own.Writes(Range::mk(v.gpr.rsp, stack.above)) := above_writes(begins);
-        have pointer: v.gpr.rsp.toNat() = stack.top() := {
-            rw(begins.top, BitVec::toNat_ofNat(64, stack.top(), by omega));
+        have pointer: v.gpr.rsp.to_nat() = stack.top() := {
+            rw(begins.top, BitVec::to_nat_of_nat(64, stack.top(), by omega));
             Refl()
         };
         have given: LastText::Given(own, v, stack.above, command.words()) :=
@@ -2379,8 +2380,8 @@ namespace Native {
                 λ a on_stack in_ => high_enough(_, le_trans(_, _, _, begins.high, begins.below(words, le_refl(_), a, on_stack).left), later_place(a, in_).snd)
             };
             have constants_before: Range::mk(after_bytes(la, front(r, reserves, status)), all.len()).Apart(later_range) := {
-                have ab: la.add(BitVec::ofNat(front(r, reserves, status))) = BitVec::ofNat(code_start(r, reserves) + front(r, reserves, status)) :=
-                    BitVec::ofNat_add(64, code_start(r, reserves), front(r, reserves, status)).symm;
+                have ab: la.add(BitVec::of_nat(front(r, reserves, status))) = BitVec::of_nat(code_start(r, reserves) + front(r, reserves, status)) :=
+                    BitVec::of_nat_add(64, code_start(r, reserves), front(r, reserves, status)).symm;
                 rw(after_bytes, ab);
                 have ci :=
                     constants_inside(_, _, all.length(), gap.length(), after.length(), _, _, ends_inside(_, _, _, _, _, _, _, size31, whole), c_parts);
@@ -2742,7 +2743,7 @@ namespace Native {
             let start := b.snd;
             let la := bv(code_start(r, res), 64);
             have behind: bv(search_start(r, res), 64) + bv(arguments_size(r), 64) = la :=
-                BitVec::ofNat_add(64, search_start(r, res), arguments_size(r)).symm;
+                BitVec::of_nat_add(64, search_start(r, res), arguments_size(r)).symm;
             match on: reserves_fds(ks) {
                 true => {
                     let res_part := start.reserves_part(on);
@@ -2754,7 +2755,7 @@ namespace Native {
                         }));
                     have done_is_search: entry_ + bv(90, 64) = bv(search_start(r, res), 64) := {
                         have sr: reserve_size(res) = 90 := { rw(on); Refl() };
-                        rw(search_start, sr, -BitVec::ofNat_add(64, main_start(r), 90));
+                        rw(search_start, sr, -BitVec::of_nat_add(64, main_start(r), 90));
                         Refl()
                     };
                     reserve_runs(

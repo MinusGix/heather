@@ -244,12 +244,12 @@ namespace Native::Spread {
     }
 
     fn Turns(which: ℕ, v: Bits(128)) → Sort {
-        ∀ i < 2, ShuffleOp::apply(BitVec::ofNat(which), v, ShuffleOp::pshufd).lane(64, i) = ShuffleOp::apply(BitVec::ofNat(which), v.lane(64, i), ShuffleOp::pshufd)
+        ∀ i < 2, ShuffleOp::apply(BitVec::of_nat(which), v, ShuffleOp::pshufd).lane(64, i) = ShuffleOp::apply(BitVec::of_nat(which), v.lane(64, i), ShuffleOp::pshufd)
     }
 
     // The lane that PSHUFD puts at place `i`.
     fn taken_from(which, i: ℕ) → ℕ {
-        ((i / 4) * 4) + Bits::field(BitVec::ofNat(which, n := 8), ((4 / 2) * i) % 8, 4 / 2)
+        ((i / 4) * 4) + Bits::field(BitVec::of_nat(which, n := 8), ((4 / 2) * i) % 8, 4 / 2)
     }
 
     fn taken({ n: ℕ }, which: ℕ, v: Bits(n), i: ℕ) → Bits(32) {
@@ -339,9 +339,9 @@ namespace Native::Spread {
                 let t := both_true(_, _, ok);
                 have halves: g = 64 := same_sound(g, 64, t.fst);
                 let turn :=
-                    λ (g: ℕ) => (part: Input → Bits(g)) → (i < 128 / g) → (∀ x: Input, value(x).lane(g, i) = part(x)) → ShuffleOp::apply(BitVec::ofNat(which), value(x), ShuffleOp::pshufd).lane(g, i) = ShuffleOp::apply(BitVec::ofNat(which), part(x), ShuffleOp::pshufd);
+                    λ (g: ℕ) => (part: Input → Bits(g)) → (i < 128 / g) → (∀ x: Input, value(x).lane(g, i) = part(x)) → ShuffleOp::apply(BitVec::of_nat(which), value(x), ShuffleOp::pshufd).lane(g, i) = ShuffleOp::apply(BitVec::of_nat(which), part(x), ShuffleOp::pshufd);
                 have right: turn(64) :=
-                    λ part inside same_ => turn_right(which, t.snd, value(x))(i, inside).trans(cong_fn(λ (v: Bits(64)) => ShuffleOp::apply(BitVec::ofNat(which), v, ShuffleOp::pshufd), same_(x)));
+                    λ part inside same_ => turn_right(which, t.snd, value(x))(i, inside).trans(cong_fn(λ (v: Bits(64)) => ShuffleOp::apply(BitVec::of_nat(which), v, ShuffleOp::pshufd), same_(x)));
                 eq_subst_l(turn, halves, right)(part, inside, same_)
             },
         }

@@ -21,8 +21,8 @@ fn mixed(xs, ys: List<u32>, h: 8 <= xs.len(), k: 8 <= ys.len()) → u32 {
 fn mixed::native → Native(mixed) { by read }
 
 // The processor multiplies words of 16 bits side by side.
-fn products(xs: List<u16>, x: u16, i: u64, h: i.toNat() + 8 <= xs.len()) → u16 {
-    let a: Lanes<u16, 8> := Lanes::load(xs, i.toNat(), 8, h);
+fn products(xs: List<u16>, x: u16, i: u64, h: i.to_nat() + 8 <= xs.len()) → u16 {
+    let a: Lanes<u16, 8> := Lanes::load(xs, i.to_nat(), 8, h);
     Lanes::together(λ x y => x * y, 1, Lanes::both(λ x y => x * y, a, Lanes::all::<u16>(8, x)))
 }
 
@@ -30,11 +30,11 @@ fn products::native → Native(products) { by read }
 
 // Thirty-two bytes in a round. Each bit of the result says whether an odd number of bytes has this bit.
 fn parity(xs: List<u8>) → u8 {
-    let n: u64 := BitVec::ofNat(xs.len());
+    let n: u64 := BitVec::of_nat(xs.len());
     let mut all: Lanes<u8, 32> := Lanes::all(32, 0);
     let mut i: u64 := 0;
-    while i.toNat() + 32 <= n.toNat() {
-        all := Lanes::both(BitVec::bxor, all, Lanes::load(xs, i.toNat(), 32, by omega));
+    while i.to_nat() + 32 <= n.to_nat() {
+        all := Lanes::both(BitVec::bxor, all, Lanes::load(xs, i.to_nat(), 32, by omega));
         i := i + 32;
     }
     let mut last := Lanes::together(BitVec::bxor, 0, all);
@@ -49,7 +49,7 @@ fn parity::native → Native(parity) { by read }
 
 // Lanes in a choice. Such a function has no code of its own, and becomes a part of those that use it.
 fn four_from(xs: List<u64>, i: u64) → Option<Lanes<u64, 4>> {
-    if h: i.toNat() + 4 <= xs.len() { Some(Lanes::load(xs, i.toNat(), 4, h)) } else { None }
+    if h: i.to_nat() + 4 <= xs.len() { Some(Lanes::load(xs, i.to_nat(), 4, h)) } else { None }
 }
 
 fn common_bits(xs: List<u64>, i, j: u64) → u64 {
@@ -92,15 +92,15 @@ fn two_gib_along::native → Native(two_gib_along) { by read }
 
 // Two loads, and then two stores to where the other load was from. The first four words of each eight change
 // places with the last four.
-fn crossed(xs: List<u32>, n: u64, fits: n.toNat() <= xs.len()) → List<u32> {
-    let mut to: Buffer(u32, n.toNat()) := Buffer::mk(xs, fits);
+fn crossed(xs: List<u32>, n: u64, fits: n.to_nat() <= xs.len()) → List<u32> {
+    let mut to: Buffer(u32, n.to_nat()) := Buffer::mk(xs, fits);
     let mut i: u64 := 0;
-    while i.toNat() + 8 <= n.toNat() {
-        have more: i.toNat() + 8 <= n.toNat() := by omega;
-        let low := Lanes::present(4, to, i.toNat(), by omega);
-        let high := Lanes::present(4, to, (i + 4).toNat(), by omega);
-        to := Lanes::store(to, i.toNat(), high, by omega);
-        to := Lanes::store(to, (i + 4).toNat(), low, by omega);
+    while i.to_nat() + 8 <= n.to_nat() {
+        have more: i.to_nat() + 8 <= n.to_nat() := by omega;
+        let low := Lanes::present(4, to, i.to_nat(), by omega);
+        let high := Lanes::present(4, to, (i + 4).to_nat(), by omega);
+        to := Lanes::store(to, i.to_nat(), high, by omega);
+        to := Lanes::store(to, (i + 4).to_nat(), low, by omega);
         i := i + 8;
     }
     to.items
@@ -109,12 +109,12 @@ fn crossed(xs: List<u32>, n: u64, fits: n.toNat() <= xs.len()) → List<u32> {
 fn crossed::native → Native(crossed) { by read }
 
 // Each load sees what the stores before it wrote, of lanes and of single words.
-fn over_one_another(xs, ys: List<u16>, i: u64, h: i.toNat() + 20 <= xs.len(), k: 16 <= ys.len()) → List<u16> {
-    let mut to: Buffer(u16, i.toNat() + 20) := Buffer::mk(xs, h);
-    to := Lanes::store(to, i.toNat(), Lanes::load(ys, 0, 16, k), by omega);
+fn over_one_another(xs, ys: List<u16>, i: u64, h: i.to_nat() + 20 <= xs.len(), k: 16 <= ys.len()) → List<u16> {
+    let mut to: Buffer(u16, i.to_nat() + 20) := Buffer::mk(xs, h);
+    to := Lanes::store(to, i.to_nat(), Lanes::load(ys, 0, 16, k), by omega);
     to[i + 5] := 7;
-    let middle := Lanes::present(8, to, (i + 4).toNat(), by omega);
-    to := Lanes::store(to, (i + 12).toNat(), Lanes::both(λ a b => a + b, middle, middle), by omega);
+    let middle := Lanes::present(8, to, (i + 4).to_nat(), by omega);
+    to := Lanes::store(to, (i + 12).to_nat(), Lanes::both(λ a b => a + b, middle, middle), by omega);
     to[i + 12] := to[i + 13] + 1;
     to.items
 }
@@ -148,8 +148,8 @@ fn signed_bytes::native → Native(signed_bytes) { by read }
 
 // A comparison gives `Lanes<Bool, n>`, and `Lanes::bits` a word with a bit for each lane. A function with
 // several operations is done one operation at a time, each with all lanes.
-fn small_letters(xs: List<u8>, i: u64, h: i.toNat() + 32 <= xs.len()) → u32 {
-    Lanes::each(λ x => 97 <= x && x <= 122, Lanes::load(xs, i.toNat(), 32, h)).bits()
+fn small_letters(xs: List<u8>, i: u64, h: i.to_nat() + 32 <= xs.len()) → u32 {
+    Lanes::each(λ x => 97 <= x && x <= 122, Lanes::load(xs, i.to_nat(), 32, h)).bits()
 }
 
 fn small_letters::native → Native(small_letters) { by read }
@@ -242,11 +242,11 @@ fn turned_words::native → Native(turned_words) { by read }
 // # A choice in each lane
 
 // Both ways are done for all lanes, and the answers say which of them a lane takes.
-fn upper_case(xs: List<u8>, n: u64, fits: n.toNat() <= xs.len()) → List<u8> {
-    let mut to: Buffer(u8, n.toNat()) := Buffer::mk(xs, fits);
+fn upper_case(xs: List<u8>, n: u64, fits: n.to_nat() <= xs.len()) → List<u8> {
+    let mut to: Buffer(u8, n.to_nat()) := Buffer::mk(xs, fits);
     let mut i: u64 := 0;
-    while i.toNat() + 16 <= n.toNat() {
-        to := Lanes::store(to, i.toNat(), Lanes::each(λ x => if 97 <= x && x <= 122 { x - 32 } else { x }, Lanes::present(16, to, i.toNat(), by omega)), by omega);
+    while i.to_nat() + 16 <= n.to_nat() {
+        to := Lanes::store(to, i.to_nat(), Lanes::each(λ x => if 97 <= x && x <= 122 { x - 32 } else { x }, Lanes::present(16, to, i.to_nat(), by omega)), by omega);
         i := i + 16;
     }
     to.items
@@ -314,7 +314,7 @@ fn either_test::native → Native(either_test) { by read }
 
 // No instruction of SSE2 does one of these with all lanes. Each lane comes out, and goes back.
 fn one_by_one(xs: List<u32>, k: u32, h: 4 <= xs.len()) → u32 {
-    Lanes::together(λ a b => a + b, 0, Lanes::each(λ x => x.popcount() + (x >> k.toNat()) + x / 7, Lanes::load(xs, 0, 4, h)))
+    Lanes::together(λ a b => a + b, 0, Lanes::each(λ x => x.popcount() + (x >> k.to_nat()) + x / 7, Lanes::load(xs, 0, 4, h)))
 }
 
 fn one_by_one::native → Native(one_by_one) { by read }

@@ -33,7 +33,7 @@ theorem Share::valid_complete(a: Share, h: a.Valid()): a.valid() {
 
 fn Share::none() → Share { Share::mk(rzero(), rle_refl(rzero())) }
 
-fn Share::whole() → Share { Share::mk(rone(), ofNat_nonneg(1)) }
+fn Share::whole() → Share { Share::mk(rone(), of_nat_nonneg(1)) }
 
 fn Share::half(a: Share) → Share {
     Share::mk(rmul(a.amount, inv_succ(1)), rmul_nonneg(a.amount, inv_succ(1), a.nonneg, rle_of_lt(rzero(), inv_succ(1), inv_succ_pos(1))))
@@ -61,7 +61,7 @@ theorem Share::none_join(a: Share): Share::none().join(a).Same(a) { rzero_add(a.
 
 theorem Share::join_none(a: Share): a.join(Share::none()).Same(a) { radd_zero(a.amount) }
 
-theorem Share::valid_none(): Share::none().Valid() { ofNat_nonneg(1) }
+theorem Share::valid_none(): Share::none().Valid() { of_nat_nonneg(1) }
 
 theorem Share::valid_left(a, b: Share, h: a.join(b).Valid()): a.Valid() {
     rle_trans(a.amount, radd(a.amount, b.amount), rone(), le_add_nonneg(a.amount, b.amount, b.nonneg), h)

@@ -103,7 +103,7 @@ namespace Crypto {
             sm3(msg(msg2), dst, left, right) =>
                 Form::vector(MandatoryPrefix::p66, 0x0F38DA, [Line::vex128([Feature::sm3, Feature::avx], WBit::w0)], [Field::vecMem(right), Field::vecReg(dst), Field::vvvvVec(left)]),
             sm3(rnds2(pair), dst, left, right) =>
-                Form::vector(MandatoryPrefix::p66, 0x0F3ADE, [Line::vex128([Feature::sm3, Feature::avx], WBit::w0)], [Field::vecMem(right), Field::imm8(Prefixes::byte(2 * pair.toNat())), Field::vecReg(dst), Field::vvvvVec(left)]),
+                Form::vector(MandatoryPrefix::p66, 0x0F3ADE, [Line::vex128([Feature::sm3, Feature::avx], WBit::w0)], [Field::vecMem(right), Field::imm8(Prefixes::byte(2 * pair.to_nat())), Field::vecReg(dst), Field::vvvvVec(left)]),
             sm4(key4, x) =>
                 Form::vector(MandatoryPrefix::pF3, 0x0F38DA, [Line::vex([Feature::sm4, Feature::avx], WBit::w0), Line::evex([Feature::sm4, Feature::avx10], WBit::w0, TupleType::fullMem)], [Field::unmasked(x)]),
             sm4(rnds4, x) =>

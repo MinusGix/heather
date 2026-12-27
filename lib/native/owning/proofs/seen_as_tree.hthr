@@ -30,7 +30,7 @@ namespace Native::Owning {
     // write there.
     fn cell_of(t: Thing) → Places::Cell {
         match t {
-            word(_, v) => Places::Cell::num(v.toNat()),
+            word(_, v) => Places::Cell::num(v.to_nat()),
             ref(_, p) => as_cell(p),
             gap(_) => Places::Cell::num(0),
             empty => Places::Cell::num(0),

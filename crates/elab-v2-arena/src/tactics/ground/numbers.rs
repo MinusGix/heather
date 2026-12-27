@@ -371,7 +371,7 @@ impl Ground<'_, '_, '_> {
     fn about(&mut self, s: &State, x: Local) -> Result<Vec<Fact>> {
         let (N::Global(id, _), args) = self.el.a.head_args(x) else { return Ok(vec![]) };
         let (Some(&k), &[a, b]) = (self.known.get(&id), &args[..]) else { return Ok(vec![]) };
-        if k == Known::Number && let Some(law) = self.el.module.known("BitVec::toNat_lt_pow") && let N::Lit(0..=64) = self.el.a.get(a) {
+        if k == Known::Number && let Some(law) = self.el.module.known("BitVec::to_nat_lt_pow") && let N::Lit(0..=64) = self.el.a.get(a) {
             let law = self.global(law)?;
             let two = self.el.a.put(N::Lit(2))?;
             let limit = self.operation(Known::Arithmetic, &[two, a])?;

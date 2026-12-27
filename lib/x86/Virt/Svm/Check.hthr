@@ -121,7 +121,7 @@ namespace Vmcb {
     }
 
     fn injectsException(v: Vmcb, test: ℕ → Bool) → Bool {
-        v.injected().isOneOf([EventKind::hardwareException]) && test(v.injected().vector().toNat())
+        v.injected().isOneOf([EventKind::hardwareException]) && test(v.injected().vector().to_nat())
     }
 
     fn lacksBits(v: Vmcb, c: CpuModel) → Bool {

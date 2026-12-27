@@ -189,14 +189,14 @@ fn has_loop(ast: &s::Ast<'_>, root: s::DeclId) -> bool {
     condition::statements(ast, vec![*body]).into_iter().any(|id| condition::is_loop(ast, id))
 }
 
-/// `i`, if this is `i` or `i.toNat()`.
+/// `i`, if this is `i` or `i.to_nat()`.
 fn alone(ast: &s::Ast<'_>, mut i: Index) -> Option<SymId> {
     loop {
         match &ast[i].kind {
             X::Path(path) => return if let [name] = path.as_slice() { Some(name.kind) } else { None },
             X::Group(x) => i = *x,
             X::Call(f, args) if args.is_empty() => i = *f,
-            X::Project(x, f) if ast[f.kind] == "toNat" => i = *x,
+            X::Project(x, f) if ast[f.kind] == "to_nat" => i = *x,
             _ => return None,
         }
     }
@@ -372,7 +372,7 @@ impl Elab<'_, '_> {
     fn literal_in(&self, x: E) -> Option<solve::Node> {
         match self.a.head_args(x) {
             (n @ (Zero | Lit(_) | Big(_)), args) if args.is_empty() => Some(n),
-            (Global(id, _), args) if self.module.library("std::data::bitvec::core", "BitVec::ofNat") == Some(id) => self.literal_in(*args.last()?),
+            (Global(id, _), args) if self.module.library("std::data::bitvec::core", "BitVec::of_nat") == Some(id) => self.literal_in(*args.last()?),
             _ => None,
         }
     }

@@ -250,7 +250,7 @@ namespace Blind {
     }
 
     theorem multiple(n: ℕ, a: Address): Blind<_>(Act::multiple(n, a)) {
-        bind(Act::address(a), λ la => Act::need(Need::holds(beq(la.toNat() % n, 0))), address(a), λ la => need(Need::holds(beq(la.toNat() % n, 0))))
+        bind(Act::address(a), λ la => Act::need(Need::holds(beq(la.to_nat() % n, 0))), address(a), λ la => need(Need::holds(beq(la.to_nat() % n, 0))))
     }
 
     theorem moveAligned(x: Alignment, n: ℕ, a: Address): Blind<_>(Act::moveAligned(x, n, a)) {

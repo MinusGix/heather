@@ -162,8 +162,8 @@ namespace Native::Spread {
         x, y: Bits(128), j: ℕ,
         less: j < 128 / l.bits(),
     ): two_value(shifts(k, l, by_), x, y).lane(l.bits(), j) = shifted(k, x.lane(l.bits(), j), by_) {
-        have count: BitVec::ofNat(by_, n := 8).toNat() = by_ := BitVec::toNat_ofNat(8, by_, fits);
-        Lanes::map(l.bits(), λ a => ShiftOp::apply(a, Bits::toNat(BitVec::ofNat(by_, n := 8)), shift_op(k)), x, j, less).trans(cong_fn(λ (c: ℕ) => ShiftOp::apply(x.lane(l.bits(), j), c, shift_op(k)), count).trans(shift_same(k, _, by_, small)))
+        have count: BitVec::of_nat(by_, n := 8).to_nat() = by_ := BitVec::to_nat_of_nat(8, by_, fits);
+        Lanes::map(l.bits(), λ a => ShiftOp::apply(a, Bits::toNat(BitVec::of_nat(by_, n := 8)), shift_op(k)), x, j, less).trans(cong_fn(λ (c: ℕ) => ShiftOp::apply(x.lane(l.bits(), j), c, shift_op(k)), count).trans(shift_same(k, _, by_, small)))
     }
 
     theorem shift_code_shows(

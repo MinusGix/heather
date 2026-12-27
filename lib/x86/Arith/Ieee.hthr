@@ -381,7 +381,7 @@ namespace Ieee {
     }
 
     fn ofInt(t: FloatFormat, c: Mxcsr, v: Int) → FloatResult(t.width()) {
-        round(t, c, blt(v, OfNat(0)), v.natAbs() * one(t), 1)
+        round(t, c, blt(v, OfNat(0)), v.nat_abs() * one(t), 1)
     }
 
     // Round to a whole number from `-below` to `above`; anything else gives `indefinite`.

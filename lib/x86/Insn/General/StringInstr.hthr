@@ -101,12 +101,14 @@ namespace StringInstr {
         Sem::pure(Address::overlap(List::ofOption(a), loc))
     }
 
-    fn remaining(s: StringInstr) → Sem(ℕ) { Sem::pure((<- ReadWrite::readGpr(s.addressSize.size(), Gpr::rcx)).toNat()) }
+    fn remaining(s: StringInstr) → Sem(ℕ) {
+        Sem::pure((<- ReadWrite::readGpr(s.addressSize.size(), Gpr::rcx)).to_nat())
+    }
 
     // Whether the byte at a short `distance` from target `k` is among those that the instruction
     // writes, counting from when it was fetched.
     fn isTarget(s: StringInstr, k: ℕ, distance: Bits(64)) → Sem(Bool) {
-        let all := Bits::zext(s.addressSize.bits(), (<- Sem::startRegs).gpr.get(Gpr::rcx)).toNat();
+        let all := Bits::zext(s.addressSize.bits(), (<- Sem::startRegs).gpr.get(Gpr::rcx)).to_nat();
         let left := (<- s.remaining()) - k;
         let below := if (<- Sem::regs).flags.df { left - 1 } else { all - left };
         let bytes: ℕ → Bits(64) := λ count => Bits::ofNat(64, min(128, count * s.size.bytes()));

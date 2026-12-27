@@ -162,40 +162,41 @@ theorem borrow_weight_nil(y, c, w: ℕ, hy: y = 0, hw: w = c): 0 + y + c = 0 + w
 
 namespace BitVec {
     theorem read_cons(k: ℕ, v: BitVec(Succ(k))):
-        v.toNat() = v.tail_bits().toNat() + v.tail_bits().toNat() + of_bit(v.head_bit())
+        v.to_nat() = v.tail_bits().to_nat() + v.tail_bits().to_nat() + of_bit(v.head_bit())
     {
-        nflip(map_eq(λ (t: BitVec(Succ(k))) => t.toNat(), BCons(k, v.head_bit(), v.tail_bits()), v, cons_head_tail(v)))
+        nflip(map_eq(λ (t: BitVec(Succ(k))) => t.to_nat(), BCons(k, v.head_bit(), v.tail_bits()), v, cons_head_tail(v)))
     }
 
-    theorem read_nil(v: BitVec(0)): v.toNat() = 0 { map_eq(λ (t: BitVec(0)) => t.toNat(), v, BNil, zero_width(v)) }
+    theorem read_nil(v: BitVec(0)): v.to_nat() = 0 { map_eq(λ (t: BitVec(0)) => t.to_nat(), v, BNil, zero_width(v)) }
 
-    theorem toNat_add_bits({ n: ℕ }, x, y: BitVec(n), c: Bool):
-        x.add_bits(y, c).toNat() + overflow_weight(n, x.carry_out(y, c)) = x.toNat() + y.toNat() + of_bit(c)
+    theorem to_nat_add_bits({ n: ℕ }, x, y: BitVec(n), c: Bool):
+        x.add_bits(y, c).to_nat() + overflow_weight(n, x.carry_out(y, c)) = x.to_nat() + y.to_nat() + of_bit(c)
     {
         match x generalizing (y, c) {
-            BNil => carry_weight_nil(y.toNat(), of_bit(c), overflow_weight(0, c), read_nil(y), mul_left_one(of_bit(c))),
+            BNil =>
+                carry_weight_nil(y.to_nat(), of_bit(c), overflow_weight(0, c), read_nil(y), mul_left_one(of_bit(c))),
             BCons(k, a, t) with (ih) => {
                 let b := y.head_bit();
                 let u := y.tail_bits();
                 let e := carry_majority(a, b, c);
                 let out := t.carry_out(u, e);
-                carry_weight_step(t.toNat(), u.toNat(), t.add_bits(u, e).toNat(), overflow_weight(k, out), of_bit(a), of_bit(b), of_bit(c), of_bit(sum_bit(a, b, c)), of_bit(e), y.toNat(), overflow_weight(Succ(k), out), read_cons(k, y), carry_digit(a, b, c), overflow_step(k, out), ih(u, e))
+                carry_weight_step(t.to_nat(), u.to_nat(), t.add_bits(u, e).to_nat(), overflow_weight(k, out), of_bit(a), of_bit(b), of_bit(c), of_bit(sum_bit(a, b, c)), of_bit(e), y.to_nat(), overflow_weight(Succ(k), out), read_cons(k, y), carry_digit(a, b, c), overflow_step(k, out), ih(u, e))
             },
         }
     }
 
-    theorem toNat_sub_bits({ n: ℕ }, x, y: BitVec(n), c: Bool):
-        x.sub_bits(y, c).toNat() + y.toNat() + of_bit(c) = x.toNat() + overflow_weight(n, x.borrow_out(y, c))
+    theorem to_nat_sub_bits({ n: ℕ }, x, y: BitVec(n), c: Bool):
+        x.sub_bits(y, c).to_nat() + y.to_nat() + of_bit(c) = x.to_nat() + overflow_weight(n, x.borrow_out(y, c))
     {
         match x generalizing (y, c) {
             BNil =>
-                borrow_weight_nil(y.toNat(), of_bit(c), overflow_weight(0, c), read_nil(y), mul_left_one(of_bit(c))),
+                borrow_weight_nil(y.to_nat(), of_bit(c), overflow_weight(0, c), read_nil(y), mul_left_one(of_bit(c))),
             BCons(k, a, t) with (ih) => {
                 let b := y.head_bit();
                 let u := y.tail_bits();
                 let e := borrow_next(a, b, c);
                 let out := t.borrow_out(u, e);
-                borrow_weight_step(t.toNat(), u.toNat(), t.sub_bits(u, e).toNat(), overflow_weight(k, out), of_bit(a), of_bit(b), of_bit(c), of_bit(sum_bit(a, b, c)), of_bit(e), y.toNat(), overflow_weight(Succ(k), out), read_cons(k, y), borrow_digit(a, b, c), overflow_step(k, out), ih(u, e))
+                borrow_weight_step(t.to_nat(), u.to_nat(), t.sub_bits(u, e).to_nat(), overflow_weight(k, out), of_bit(a), of_bit(b), of_bit(c), of_bit(sum_bit(a, b, c)), of_bit(e), y.to_nat(), overflow_weight(Succ(k), out), read_cons(k, y), borrow_digit(a, b, c), overflow_step(k, out), ih(u, e))
             },
         }
     }
@@ -373,9 +374,9 @@ namespace BitVec {
 
     fn borrow_bits({ n: ℕ }, x, y: BitVec(n), c: Bool) → Bool { x.borrow_out(y, c) }
 
-    fn carry_add({ n: ℕ }, x, y: BitVec(n)) → Sort { bv_limit(n) <= x.toNat() + y.toNat() }
+    fn carry_add({ n: ℕ }, x, y: BitVec(n)) → Sort { bv_limit(n) <= x.to_nat() + y.to_nat() }
 
-    fn borrow_sub({ n: ℕ }, x, y: BitVec(n)) → Sort { x.toNat() < y.toNat() }
+    fn borrow_sub({ n: ℕ }, x, y: BitVec(n)) → Sort { x.to_nat() < y.to_nat() }
 
     fn carry_add_bit({ n: ℕ }, x, y: BitVec(n)) → Bool { x.carry_bits(y, false) }
 
@@ -385,29 +386,29 @@ namespace BitVec {
 
     fn BorrowBitTrue({ n: ℕ }, x, y: BitVec(n), c: Bool) → Sort { x.borrow_bits(y, c) }
 
-    fn CarryArithmetic({ n: ℕ }, x, y: BitVec(n), c: Bool) → Sort { bv_limit(n) <= x.toNat() + y.toNat() + of_bit(c) }
+    fn CarryArithmetic({ n: ℕ }, x, y: BitVec(n), c: Bool) → Sort { bv_limit(n) <= x.to_nat() + y.to_nat() + of_bit(c) }
 
-    fn BorrowArithmetic({ n: ℕ }, x, y: BitVec(n), c: Bool) → Sort { x.toNat() < y.toNat() + of_bit(c) }
+    fn BorrowArithmetic({ n: ℕ }, x, y: BitVec(n), c: Bool) → Sort { x.to_nat() < y.to_nat() + of_bit(c) }
 
     theorem carry_bits_true_iff_arithmetic(n: ℕ, x, y: BitVec(n), c: Bool):
         x.CarryBitTrue(y, c) ↔ x.CarryArithmetic(y, c)
     {
-        carry_threshold(x.add_bits(y, c).toNat(), x.toNat() + y.toNat() + of_bit(c), bv_limit(n), toNat_lt_pow(x.add_bits(y, c)), x.carry_bits(y, c), toNat_add_bits(x, y, c))
+        carry_threshold(x.add_bits(y, c).to_nat(), x.to_nat() + y.to_nat() + of_bit(c), bv_limit(n), to_nat_lt_pow(x.add_bits(y, c)), x.carry_bits(y, c), to_nat_add_bits(x, y, c))
     }
 
     theorem borrow_bits_true_iff_arithmetic(n: ℕ, x, y: BitVec(n), c: Bool):
         x.BorrowBitTrue(y, c) ↔ x.BorrowArithmetic(y, c)
     {
-        let z := x.sub_bits(y, c).toNat();
-        borrow_threshold(z, x.toNat(), y.toNat() + of_bit(c), bv_limit(n), toNat_lt_pow(x.sub_bits(y, c)), x.borrow_bits(y, c), nchain(nflip(add_assoc(z, y.toNat(), of_bit(c))), toNat_sub_bits(x, y, c)))
+        let z := x.sub_bits(y, c).to_nat();
+        borrow_threshold(z, x.to_nat(), y.to_nat() + of_bit(c), bv_limit(n), to_nat_lt_pow(x.sub_bits(y, c)), x.borrow_bits(y, c), nchain(nflip(add_assoc(z, y.to_nat(), of_bit(c))), to_nat_sub_bits(x, y, c)))
     }
 
     theorem carry_add_bit_true_iff(n: ℕ, x, y: BitVec(n)): x.carry_add_bit(y) ↔ x.carry_add(y) {
-        carry_threshold(x.add(y).toNat(), x.toNat() + y.toNat(), bv_limit(n), toNat_lt_pow(x.add(y)), x.carry_add_bit(y), nchain(toNat_add_bits(x, y, false), shift_index_end(x.toNat() + y.toNat())))
+        carry_threshold(x.add(y).to_nat(), x.to_nat() + y.to_nat(), bv_limit(n), to_nat_lt_pow(x.add(y)), x.carry_add_bit(y), nchain(to_nat_add_bits(x, y, false), shift_index_end(x.to_nat() + y.to_nat())))
     }
 
     theorem borrow_sub_bit_true_iff(n: ℕ, x, y: BitVec(n)): x.borrow_sub_bit(y) ↔ x.borrow_sub(y) {
-        borrow_threshold(x.sub(y).toNat(), x.toNat(), y.toNat(), bv_limit(n), toNat_lt_pow(x.sub(y)), x.borrow_sub_bit(y), nchain(nflip(shift_index_end(x.sub(y).toNat() + y.toNat())), toNat_sub_bits(x, y, false)))
+        borrow_threshold(x.sub(y).to_nat(), x.to_nat(), y.to_nat(), bv_limit(n), to_nat_lt_pow(x.sub(y)), x.borrow_sub_bit(y), nchain(nflip(shift_index_end(x.sub(y).to_nat() + y.to_nat())), to_nat_sub_bits(x, y, false)))
     }
 }
 
@@ -743,8 +744,8 @@ namespace BitVec {
         }
     }
 
-    theorem toNat_band_add_complement(n: ℕ, x, y: BitVec(n)):
-        x.band(y).toNat() + x.band(y.complement()).toNat() = x.toNat()
+    theorem to_nat_band_add_complement(n: ℕ, x, y: BitVec(n)):
+        x.band(y).to_nat() + x.band(y.complement()).to_nat() = x.to_nat()
     {
         match x generalizing (y) {
             BNil => Refl(),
@@ -752,33 +753,33 @@ namespace BitVec {
                 let u := y.tail_bits();
                 let a := y.head_bit();
                 let v := BCons(k, b, t);
-                let f := λ (z: BitVec(Succ(k))) => v.band(z).toNat() + v.band(z.complement()).toNat();
-                nchain(map_eq(f, y, y.rebuild(), rebuild_eq(y)), mask_partition_step(t.band(u).toNat(), t.band(u.complement()).toNat(), t.toNat(), of_bit(b && a), of_bit(b && ! a), of_bit(b), ih(u), of_bit_and_split(b, a)))
+                let f := λ (z: BitVec(Succ(k))) => v.band(z).to_nat() + v.band(z.complement()).to_nat();
+                nchain(map_eq(f, y, y.rebuild(), rebuild_eq(y)), mask_partition_step(t.band(u).to_nat(), t.band(u.complement()).to_nat(), t.to_nat(), of_bit(b && a), of_bit(b && ! a), of_bit(b), ih(u), of_bit_and_split(b, a)))
             },
         }
     }
 
-    theorem toNat_band_complement_low_mask_div(n, k: ℕ, x: BitVec(n)):
-        x.band(low_mask(k, n := n).complement()).toNat() = doubled(x.shift_right(k).toNat(), k)
+    theorem to_nat_band_complement_low_mask_div(n, k: ℕ, x: BitVec(n)):
+        x.band(low_mask(k, n := n).complement()).to_nat() = doubled(x.shift_right(k).to_nat(), k)
     {
         let y := x.shift_right(k);
         let z := x.band(low_mask(k, n := n).complement());
-        let d := doubled(y.toNat(), k);
+        let d := doubled(y.to_nat(), k);
         let h :=
-            le_trans(Succ(d), Succ(x.toNat()), bv_limit(n), nat_lift_le(d, x.toNat(), toNat_shift_right_le(n, x, k)), toNat_lt_pow(x));
-        nchain(nflip(map_eq(λ (w: BitVec(n)) => w.toNat(), y.shift_left(k), z, shift_right_shift_left(n, k, x))), toNat_shift_left(n, y, k, h))
+            le_trans(Succ(d), Succ(x.to_nat()), bv_limit(n), nat_lift_le(d, x.to_nat(), to_nat_shift_right_le(n, x, k)), to_nat_lt_pow(x));
+        nchain(nflip(map_eq(λ (w: BitVec(n)) => w.to_nat(), y.shift_left(k), z, shift_right_shift_left(n, k, x))), to_nat_shift_left(n, y, k, h))
     }
 
-    theorem toNat_band_low_mask(n, k: ℕ, x: BitVec(n)):
-        x.band(low_mask(k, n := n)).toNat() = mod(x.toNat(), bv_limit(k))
+    theorem to_nat_band_low_mask(n, k: ℕ, x: BitVec(n)):
+        x.band(low_mask(k, n := n)).to_nat() = mod(x.to_nat(), bv_limit(k))
     {
         let m := low_mask(k, n := n);
-        let r := mod(x.toNat(), bv_limit(k));
-        mask_remainder(x.band(m).toNat(), x.band(m.complement()).toNat(), x.toNat(), r, toNat_band_add_complement(n, x, m), nchain(nunder(λ (v: ℕ) => v + r, toNat_band_complement_low_mask_div(n, k, x)), shift_right_parts(n, x, k)))
+        let r := mod(x.to_nat(), bv_limit(k));
+        mask_remainder(x.band(m).to_nat(), x.band(m.complement()).to_nat(), x.to_nat(), r, to_nat_band_add_complement(n, x, m), nchain(nunder(λ (v: ℕ) => v + r, to_nat_band_complement_low_mask_div(n, k, x)), shift_right_parts(n, x, k)))
     }
 
-    theorem band_low_mask_of_lt(n, k: ℕ, x: BitVec(n), h: x.toNat() < bv_limit(k)): x.band(low_mask(k, n := n)) = x {
-        toNat_inj(x.band(low_mask(k, n := n)), x, nchain(toNat_band_low_mask(n, k, x), mod_of_lt(x.toNat(), bv_limit(k), h)))
+    theorem band_low_mask_of_lt(n, k: ℕ, x: BitVec(n), h: x.to_nat() < bv_limit(k)): x.band(low_mask(k, n := n)) = x {
+        to_nat_inj(x.band(low_mask(k, n := n)), x, nchain(to_nat_band_low_mask(n, k, x), mod_of_lt(x.to_nat(), bv_limit(k), h)))
     }
 }
 
@@ -805,13 +806,15 @@ namespace BitVec {
         }
     }
 
-    theorem toNat_bor_add_band(n: ℕ, x, y: BitVec(n)): x.bor(y).toNat() + x.band(y).toNat() = x.toNat() + y.toNat() {
+    theorem to_nat_bor_add_band(n: ℕ, x, y: BitVec(n)):
+        x.bor(y).to_nat() + x.band(y).to_nat() = x.to_nat() + y.to_nat()
+    {
         match x generalizing (y) {
             BNil => nflip(read_nil(y)),
             BCons(k, b, t) with (ih) => {
                 let u := y.tail_bits();
                 let a := y.head_bit();
-                mask_sum_step(t.bor(u).toNat(), t.band(u).toNat(), t.toNat(), u.toNat(), of_bit(b || a), of_bit(b && a), of_bit(b), of_bit(a), y.toNat(), ih(u), of_bit_or_and(b, a), read_cons(k, y))
+                mask_sum_step(t.bor(u).to_nat(), t.band(u).to_nat(), t.to_nat(), u.to_nat(), of_bit(b || a), of_bit(b && a), of_bit(b), of_bit(a), y.to_nat(), ih(u), of_bit_or_and(b, a), read_cons(k, y))
             },
         }
     }

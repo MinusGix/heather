@@ -269,9 +269,9 @@ fn picked(
     xs, ys, zs: List<u8>,
     a, b, c, d: u64,
     i: u64,
-    hx: i.toNat() < xs.len(),
-    hy: i.toNat() < ys.len(),
-    hz: i.toNat() < zs.len(),
+    hx: i.to_nat() < xs.len(),
+    hy: i.to_nat() < ys.len(),
+    hz: i.to_nat() < zs.len(),
 ) → u64 {
     if a < b { xs[i].resize(64) + ys[i].resize(64) * c } else { zs[i].resize(64) * d }
 }

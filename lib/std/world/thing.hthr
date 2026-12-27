@@ -39,7 +39,7 @@ namespace Linux {
             0 => [],
             _ + 1 with (rest) => match page {
                 [] => [],
-                [b, ..page] => if b.toNat() = 0 { [] } else { [b, ..rest(page)] },
+                [b, ..page] => if b.to_nat() = 0 { [] } else { [b, ..rest(page)] },
             },
         }
     }
@@ -53,7 +53,7 @@ namespace Linux {
         match n generalizing (bytes) {
             0 => [],
             _ + 1 with (rest) => match bytes {
-                [] => [BitVec::ofNat(0), ..rest([])],
+                [] => [BitVec::of_nat(0), ..rest([])],
                 [b, ..bytes] => [b, ..rest(bytes)],
             },
         }
@@ -95,7 +95,7 @@ namespace Thing {
     fn ask(self: &mut Thing, r: Linux::Request) → Linux::Reply {
         self.asked := self.asked ++ [r];
         match self.answers {
-            [] => Linux::Reply { word: BitVec::ofNat(0), bytes: [] },
+            [] => Linux::Reply { word: BitVec::of_nat(0), bytes: [] },
             [a, ..rest] => {
                 self.answers := rest;
                 a

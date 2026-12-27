@@ -95,7 +95,7 @@ namespace Field {
     }
 
     fn vsib(a: Vsib) → Operands {
-        Operands::join([require(bne(a.addressSize, b16)), addressSize(a.addressSize)]) with { seg = Some(a.seg), rm = Some(RmField::vsib(a.base, a.index.toNat(), a.scale, a.disp)) }
+        Operands::join([require(bne(a.addressSize, b16)), addressSize(a.addressSize)]) with { seg = Some(a.seg), rm = Some(RmField::vsib(a.base, a.index.to_nat(), a.scale, a.disp)) }
     }
 
     fn signed({ n: ℕ }, bits: ℕ, v: Bits(n)) → Operands {
@@ -335,14 +335,14 @@ namespace Field {
         }
     }
 
-    fn vecReg(v: VReg) → Operands { inReg(RegField::vec(v.toNat())) }
+    fn vecReg(v: VReg) → Operands { inReg(RegField::vec(v.to_nat())) }
 
-    fn vvvvVec(v: VReg) → Operands { inVvvv(RegField::vec(v.toNat())) }
+    fn vvvvVec(v: VReg) → Operands { inVvvv(RegField::vec(v.to_nat())) }
 
-    fn vecRm(v: VReg) → Operands { inRm(RegField::vec(v.toNat())) }
+    fn vecRm(v: VReg) → Operands { inRm(RegField::vec(v.to_nat())) }
 
     fn is4(v: VReg) → Operands {
-        Operands::join([imm8(Prefixes::byte(16 * v.toNat())), require(blt(v.toNat(), 16)), if blt(v.toNat(), 8) { Operands::blank } else { needing(Need::holds(When::only64)) }])
+        Operands::join([imm8(Prefixes::byte(16 * v.to_nat())), require(blt(v.to_nat(), 16)), if blt(v.to_nat(), 8) { Operands::blank } else { needing(Need::holds(When::only64)) }])
     }
 
     fn vecMem(x: VecMem) → Operands {
@@ -352,9 +352,9 @@ namespace Field {
         }
     }
 
-    fn mmxReg(m: MReg) → Operands { inReg(RegField::plain(m.number.toNat())) }
+    fn mmxReg(m: MReg) → Operands { inReg(RegField::plain(m.number.to_nat())) }
 
-    fn mmxRm(m: MReg) → Operands { inRm(RegField::plain(m.number.toNat())) }
+    fn mmxRm(m: MReg) → Operands { inRm(RegField::plain(m.number.to_nat())) }
 
     fn mmxMem(x: MmxMem) → Operands {
         match x {
@@ -363,11 +363,11 @@ namespace Field {
         }
     }
 
-    fn maskReg(k: KReg) → Operands { inReg(RegField::plain(k.number.toNat())) }
+    fn maskReg(k: KReg) → Operands { inReg(RegField::plain(k.number.to_nat())) }
 
-    fn vvvvMask(k: KReg) → Operands { inVvvv(RegField::plain(k.number.toNat())) }
+    fn vvvvMask(k: KReg) → Operands { inVvvv(RegField::plain(k.number.to_nat())) }
 
-    fn maskRm(k: KReg) → Operands { inRm(RegField::plain(k.number.toNat())) }
+    fn maskRm(k: KReg) → Operands { inRm(RegField::plain(k.number.to_nat())) }
 
     fn mergeMask(k: Option<Writemask>) → Operands {
         Operands::blank with { mask = Option::map(k, λ x => x.reg().number) }

@@ -8,7 +8,7 @@ namespace Native::Spread {
 
     // Stated for any number: with `238` in it, the kernel would compute the shuffle.
     theorem shuffled(x, which: ℕ, s: Mach):
-        vec_value(VecOp::vec_shuffle(x, which), s) = ShuffleOp::apply(BitVec::ofNat(which), both_at(s.at, x), ShuffleOp::pshufd)
+        vec_value(VecOp::vec_shuffle(x, which), s) = ShuffleOp::apply(BitVec::of_nat(which), both_at(s.at, x), ShuffleOp::pshufd)
     {
         Refl()
     }
@@ -23,13 +23,13 @@ namespace Native::Spread {
 
     // The lowest word goes to every lane. A narrow one fills 32 bits first.
     theorem spread_four(a: Bits(128)):
-        ShuffleOp::apply(BitVec::ofNat(0), a, ShuffleOp::pshufd) = Shuffle::replicate(128, Bits::zext(32, a))
+        ShuffleOp::apply(BitVec::of_nat(0), a, ShuffleOp::pshufd) = Shuffle::replicate(128, Bits::zext(32, a))
     {
         by bv_decide
     }
 
     theorem spread_two(x: Bits(64)):
-        ShuffleOp::apply(BitVec::ofNat(68), Bits::zext(128, x), ShuffleOp::pshufd) = Shuffle::replicate(128, x)
+        ShuffleOp::apply(BitVec::of_nat(68), Bits::zext(128, x), ShuffleOp::pshufd) = Shuffle::replicate(128, x)
     {
         by bv_decide
     }
@@ -63,10 +63,10 @@ namespace Native::Spread {
     fn everywhere(w: Width, x: Bits(64)) → Bits(128) {
         let a: Bits(128) := Bits::zext(128, x);
         match w {
-            w8 => ShuffleOp::apply(BitVec::ofNat(0), mixed(Lane::b16, mixed(Lane::b8, a)), ShuffleOp::pshufd),
-            w16 => ShuffleOp::apply(BitVec::ofNat(0), mixed(Lane::b16, a), ShuffleOp::pshufd),
-            w32 => ShuffleOp::apply(BitVec::ofNat(0), a, ShuffleOp::pshufd),
-            w64 => ShuffleOp::apply(BitVec::ofNat(68), a, ShuffleOp::pshufd),
+            w8 => ShuffleOp::apply(BitVec::of_nat(0), mixed(Lane::b16, mixed(Lane::b8, a)), ShuffleOp::pshufd),
+            w16 => ShuffleOp::apply(BitVec::of_nat(0), mixed(Lane::b16, a), ShuffleOp::pshufd),
+            w32 => ShuffleOp::apply(BitVec::of_nat(0), a, ShuffleOp::pshufd),
+            w64 => ShuffleOp::apply(BitVec::of_nat(68), a, ShuffleOp::pshufd),
         }
     }
 
@@ -74,7 +74,7 @@ namespace Native::Spread {
         { w: ℕ }, { a: Bits(128) }, { v: Bits(w) }, j: ℕ,
         e: Bits::zext(32, a) = Shuffle::replicate(32, v),
         there: Shuffle::replicate(128, Shuffle::replicate(32, v)).lane(w, j) = v,
-    ): ShuffleOp::apply(BitVec::ofNat(0), a, ShuffleOp::pshufd).lane(w, j) = v {
+    ): ShuffleOp::apply(BitVec::of_nat(0), a, ShuffleOp::pshufd).lane(w, j) = v {
         cong_fn(λ (z: Bits(128)) => z.lane(w, j), spread_four(a).trans(cong_fn(λ (z: Bits(32)) => Shuffle::replicate(128, z), e))).trans(there)
     }
 
@@ -105,9 +105,9 @@ namespace Native::Spread {
 
     // A step that reads what the step before it made.
     theorem then_shuffled({ s: Mach }, { d, e, which: ℕ }, { a: Bits(128) }, h: both_at(s.at, d) = a):
-        both_at(put_both(s, e, vec_value(VecOp::vec_shuffle(d, which), s)).at, e) = ShuffleOp::apply(BitVec::ofNat(which), a, ShuffleOp::pshufd)
+        both_at(put_both(s, e, vec_value(VecOp::vec_shuffle(d, which), s)).at, e) = ShuffleOp::apply(BitVec::of_nat(which), a, ShuffleOp::pshufd)
     {
-        Wide::both_there(s, e, _).trans(shuffled(d, which, s).trans(cong_fn(λ a => ShuffleOp::apply(BitVec::ofNat(which), a, ShuffleOp::pshufd), h)))
+        Wide::both_there(s, e, _).trans(shuffled(d, which, s).trans(cong_fn(λ a => ShuffleOp::apply(BitVec::of_nat(which), a, ShuffleOp::pshufd), h)))
     }
 
     theorem then_mixed({ s: Mach }, { d, e: ℕ }, { l: Lane }, { a: Bits(128) }, h: both_at(s.at, d) = a):

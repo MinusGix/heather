@@ -86,7 +86,7 @@ namespace Paging {
 
 namespace Lookup {
     fn site(q: Lookup, r: Paging, a: PAddr) → GuestUse {
-        GuestUse(asid = r.asid(), eptRoot = r.owner().eptRoot, pcid = r.pcid(), linear = Option::map(q.linear_opt(), λ x => x.fst.toNat() / Address::pageBytes), code = Option::any(λ x => x.snd.isFetch(), q.linear_opt()), frame = a / Address::pageBytes)
+        GuestUse(asid = r.asid(), eptRoot = r.owner().eptRoot, pcid = r.pcid(), linear = Option::map(q.linear_opt(), λ x => x.fst.to_nat() / Address::pageBytes), code = Option::any(λ x => x.snd.isFetch(), q.linear_opt()), frame = a / Address::pageBytes)
     }
 }
 

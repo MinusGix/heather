@@ -53,14 +53,14 @@ namespace Memchr {
     // What `memchr` may assume.
     record Given(own: Rights, v: View) {
         call: Called(own, v),
-        buffer: own.Reads(Range::mk(v.gpr.rdi, v.gpr.rdx.toNat())),
+        buffer: own.Reads(Range::mk(v.gpr.rdi, v.gpr.rdx.to_nat())),
     }
 
     fn byte(v: View) → Byte { Act::low(Size::b8, v.gpr.rsi) }
 
     // What it owes.
     fn Done(v: View) → Views {
-        λ w => (HasReturned(v, w) × (w.mem = v.mem)) × First(v.mem, v.gpr.rdi, byte(v), v.gpr.rdx.toNat(), w.gpr.rax)
+        λ w => (HasReturned(v, w) × (w.mem = v.mem)) × First(v.mem, v.gpr.rdi, byte(v), v.gpr.rdx.to_nat(), w.gpr.rax)
     }
 
     // At the head of the loop after `i` turns.
@@ -79,7 +79,7 @@ namespace Memchr {
     record Scanned(v: View, base: Linear, k: ℕ, w: View) {
         i: ℕ,
         flags: Flags,
-        left: i + k = v.gpr.rdx.toNat(),
+        left: i + k = v.gpr.rdx.to_nat(),
         none: (j: ℕ) → Lt(j, i) → v.mem(v.gpr.rdi + bv(j, 64)) = byte(v) → Empty,
         at: w = head(v, base, bv(i, 64), flags),
         up: flags.df = false,
@@ -92,11 +92,11 @@ namespace Memchr {
         g: Given(own, v),
         k, i: ℕ, f: Flags,
         up: f.df = false,
-        left: i + k = v.gpr.rdx.toNat(),
+        left: i + k = v.gpr.rdx.to_nat(),
         none: (j: ℕ) → Lt(j, i) → v.mem(v.gpr.rdi + bv(j, 64)) = byte(v) → Empty,
     ): Eventually(own, Eventually::Around(Scanned(v, base), Done(v), k), head(v, base, bv(i, 64), f)) {
         let m := v.mem;
-        let n := v.gpr.rdx.toNat();
+        let n := v.gpr.rdx.to_nat();
         let p' := v.gpr.rdi;
         let here := p' + bv(i, 64);
         have within: Le(i, n) := turns_done(i, k, n, left);
@@ -107,7 +107,7 @@ namespace Memchr {
             },
             λ more => {
                 have inside: Lt(i, n) :=
-                    turns_left(i, k, n, left, λ e => Compare::unequal(bv(i, 64), v.gpr.rdx, more, map_eq(λ (j: ℕ) => bv(j, 64), _, _, e).trans(BitVec::ofNat_toNat(v.gpr.rdx))));
+                    turns_left(i, k, n, left, λ e => Compare::unequal(bv(i, 64), v.gpr.rdx, more, map_eq(λ (j: ℕ) => bv(j, 64), _, _, e).trans(BitVec::of_nat_to_nat(v.gpr.rdx))));
                 (Rights::reading(here, 1, λ a at => g.buffer(a, Range::byte(p', n, i, inside, a, at))), (
                     λ hit => {
                         have same: m(here) = byte(v) :=
@@ -132,7 +132,7 @@ namespace Memchr {
         g: Given(own, v),
         start: v.rip = base,
     ): Eventually(own, Done(v), v) {
-        let n := v.gpr.rdx.toNat();
+        let n := v.gpr.rdx.to_nat();
         let Inv := Scanned(v, base);
         let first :=
             Program::run(own := own, base := base, lines := code, p, [2], Inv(n), 0, v, start.trans(Linear::plus_zero(base).symm), λ us => Scanned(i = 0, flags = _, left = Refl(), none = λ j below _ => false_elim(no_index(j, below)), at = head_at(v, base, Bits::cleared(v.gpr.rax)), up = g.call.up));

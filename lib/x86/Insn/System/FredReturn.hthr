@@ -86,7 +86,7 @@ namespace FredReturn {
     fn resumeShadow(f: EventFrame) → Sem(Unit) {
         let r <- Sem::regs;
         let level := r.fred.config.level;
-        <- Sem::raiseIf(bne(r.ssp.toNat() % 8, 0), Exception::controlProtection(ControlFault::farReturn));
+        <- Sem::raiseIf(bne(r.ssp.to_nat() % 8, 0), Exception::controlProtection(ControlFault::farReturn));
         let ssp <- ShadowFrame::popShadowFrame(r, f.cs.slice(16, 48));
         <- Fault::gpIf(! (<- Sem::cpu).canonical(ssp));
         <- Sem::raiseIf(f.level().ult(level) && bne(Regs::fredSsp(r, level), r.ssp + bv(24, 64)), Exception::controlProtection(ControlFault::farReturn));

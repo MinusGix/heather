@@ -83,7 +83,7 @@ namespace SimdField {
         }
     }
 
-    fn maskPair(pair: Bits(2)) → Operands { Field::inReg(RegField::plain(2 * pair.toNat())) }
+    fn maskPair(pair: Bits(2)) → Operands { Field::inReg(RegField::plain(2 * pair.to_nat())) }
 
     fn charBit(x: Size16Down) → ℕ {
         match x {
@@ -172,9 +172,9 @@ namespace SimdField {
     fn grid(x: Precision, g: RoundGrid) → Operands {
         match x {
             bfloat16 =>
-                Operands::join([Field::imm8(Prefixes::byte(16 * g.places.toNat())), Field::require(beq(g.mode, Some(RoundMode::nearest)) && suppresses(g.inexact))]),
+                Operands::join([Field::imm8(Prefixes::byte(16 * g.places.to_nat())), Field::require(beq(g.mode, Some(RoundMode::nearest)) && suppresses(g.inexact))]),
             _ =>
-                Operands::join([if beq(g.places, bv(0, 4)) { Operands::blank } else { Field::encoding(Encoding::evex) }, Field::imm8(Prefixes::byte((16 * g.places.toNat()) + (8 * Prefixes::flag(suppresses(g.inexact)))) + Field::modeByte(g.mode))]),
+                Operands::join([if beq(g.places, bv(0, 4)) { Operands::blank } else { Field::encoding(Encoding::evex) }, Field::imm8(Prefixes::byte((16 * g.places.to_nat()) + (8 * Prefixes::flag(suppresses(g.inexact)))) + Field::modeByte(g.mode))]),
         }
     }
 
@@ -254,11 +254,11 @@ namespace SimdField {
         }
     }
 
-    fn tileReg(t: TReg) → Operands { Field::inReg(RegField::plain(t.number.toNat())) }
+    fn tileReg(t: TReg) → Operands { Field::inReg(RegField::plain(t.number.to_nat())) }
 
-    fn tileRm(t: TReg) → Operands { Field::inRm(RegField::plain(t.number.toNat())) }
+    fn tileRm(t: TReg) → Operands { Field::inRm(RegField::plain(t.number.to_nat())) }
 
-    fn vvvvTile(t: TReg) → Operands { Field::inVvvv(RegField::plain(t.number.toNat())) }
+    fn vvvvTile(t: TReg) → Operands { Field::inVvvv(RegField::plain(t.number.to_nat())) }
 
     fn evexTileRm → TReg → Operands { tileRm }
 

@@ -196,11 +196,11 @@ namespace Native {
     // The low part of a product only depends on the low parts.
     theorem mul_low(n, m: ℕ, fits: n <= m, a, b: BitVec(m)): a.mul(b).resize(n) = a.resize(n).mul(b.resize(n)) {
         let below := pow_two_pos(n);
-        have res: BitVec::toNat(a.resize(n).mul(b.resize(n))) = mod(mul(a.toNat(), b.toNat()), pow(2, n)) := {
-            rw(BitVec::toNat_mul_mod, BitVec::toNat_ofNat_mod(n, _), BitVec::toNat_ofNat_mod(n, _));
+        have res: BitVec::to_nat(a.resize(n).mul(b.resize(n))) = mod(mul(a.to_nat(), b.to_nat()), pow(2, n)) := {
+            rw(BitVec::to_nat_mul_mod, BitVec::to_nat_of_nat_mod(n, _), BitVec::to_nat_of_nat_mod(n, _));
             mul_mod(_, _, pow(2, n), below).symm
         };
-        BitVec::resize_residue(n, m, fits, a.mul(b), _, mul(a.toNat(), b.toNat()), _, BitVec::toNat_mul_mod(a, b), Refl(), res)
+        BitVec::resize_residue(n, m, fits, a.mul(b), _, mul(a.to_nat(), b.to_nat()), _, BitVec::to_nat_mul_mod(a, b), Refl(), res)
     }
 
     theorem product32(x, y: Bits(32)): product_low(Size::b32, x, y) = x.mul(y) {
@@ -253,9 +253,14 @@ namespace Native {
 
     // ## Shifts
 
-    theorem same_number(n, m: ℕ, fits: n <= m, x: BitVec(n), y: BitVec(m), h: x.resize(m) = y): x.toNat() = y.toNat() {
+    theorem same_number(
+        n, m: ℕ,
+        fits: n <= m,
+        x: BitVec(n), y: BitVec(m),
+        h: x.resize(m) = y,
+    ): x.to_nat() = y.to_nat() {
         rw(-h);
-        BitVec::resize_toNat(n, m, fits, x)
+        BitVec::resize_to_nat(n, m, fits, x)
     }
 
     // The processor takes the count from the low bits, and a count that is allowed
@@ -263,7 +268,7 @@ namespace Native {
     theorem count_right(
         w: Width, y: Bits(64),
         h: in_word(low_part(w, y)),
-    ): low_count(size_of(w), y) = low_part(w, y).toNat() {
+    ): low_count(size_of(w), y) = low_part(w, y).to_nat() {
         match w {
             w8 => same_number(5, 8, by omega, _, _, by bv_decide),
             w16 => same_number(5, 16, by omega, _, _, by bv_decide),
@@ -312,13 +317,13 @@ namespace Native {
         }
     }
 
-    theorem shifted_of({ n: ℕ }, k: Shift, a, b: BitVec(n)): shifted(k, a, b.toNat()) = shift_of(k, a, b) {
+    theorem shifted_of({ n: ℕ }, k: Shift, a, b: BitVec(n)): shifted(k, a, b.to_nat()) = shift_of(k, a, b) {
         match k {
             _ => Refl(),
         }
     }
 
-    theorem in_word_below(w: Width, y: BitVec(bits(w)), h: in_word(y)): y.toNat() < bits(w) {
+    theorem in_word_below(w: Width, y: BitVec(bits(w)), h: in_word(y)): y.to_nat() < bits(w) {
         match w {
             w8 => le_of_leb(_, 8, h),
             w16 => le_of_leb(_, 16, h),
@@ -462,7 +467,7 @@ namespace Native {
 
     // ## Bits as words
 
-    fn bit_word(b: Bool) → Bits(64) { BitVec::ofNat(of_bit(b)) }
+    fn bit_word(b: Bool) → Bits(64) { BitVec::of_nat(of_bit(b)) }
 
     theorem bit_low(w: Width, b: Bool): low_part(w, bit_word(b)) = word_of(b) {
         match (w, b) {
@@ -471,7 +476,7 @@ namespace Native {
     }
 
     // A flag that is put over zero.
-    theorem flag_word(b: Bool): put_over(Size::b8, BitVec::ofNat(0), Bits::ofBool(8, b)) = bit_word(b) {
+    theorem flag_word(b: Bool): put_over(Size::b8, BitVec::of_nat(0), Bits::ofBool(8, b)) = bit_word(b) {
         match b {
             _ => Refl(),
         }
@@ -495,7 +500,7 @@ namespace Native {
 
     // Whether a bit is set: compare the word with zero.
     theorem set_or_not(b: Bool):
-        Cond::holds(Scalar::compareFlags(Act::low(Size::b8, bit_word(b)), Act::low(Size::b8, BitVec::ofNat(0)))(no_flags), Cond::notEqual) = b
+        Cond::holds(Scalar::compareFlags(Act::low(Size::b8, bit_word(b)), Act::low(Size::b8, BitVec::of_nat(0)))(no_flags), Cond::notEqual) = b
     {
         match b {
             _ => Refl(),
@@ -523,20 +528,20 @@ namespace Native {
     }
 
     theorem times_number(k: ℕ, x: Bits(64)):
-        BitVec::mul(BitVec::ofNat(k), x) = BitVec::ofNat(mul(k, BitVec::toNat(x)))
+        BitVec::mul(BitVec::of_nat(k), x) = BitVec::of_nat(mul(k, BitVec::to_nat(x)))
     {
-        have m := BitVec::ofNat_mul(64, k, BitVec::toNat(x));
-        rw(BitVec::ofNat_toNat(x)) in m;
+        have m := BitVec::of_nat_mul(64, k, BitVec::to_nat(x));
+        rw(BitVec::of_nat_to_nat(x)) in m;
         m.symm
     }
 
     theorem scaled_is(w: Width, x: Bits(64)):
-        Act::scaled(x, scale_of(w)) = BitVec::ofNat(bytes_of(w) * BitVec::toNat(x))
+        Act::scaled(x, scale_of(w)) = BitVec::of_nat(bytes_of(w) * BitVec::to_nat(x))
     {
         match w {
             w8 => {
-                have one: 1 * BitVec::toNat(x) = BitVec::toNat(x) := by omega;
-                rw(one, BitVec::ofNat_toNat(x));
+                have one: 1 * BitVec::to_nat(x) = BitVec::to_nat(x) := by omega;
+                rw(one, BitVec::of_nat_to_nat(x));
                 Refl()
             },
             w16 => { rw(-times_number(2, x)); by bv_decide },
@@ -564,7 +569,7 @@ namespace Native {
     }
 
     theorem lowest_bit(v: Bits(64)):
-        put_over(Size::b64, v, AluOp::apply(Act::low(Size::b64, v), Act::low(Size::b64, BitVec::ofNat(1)), AluOp::and)) = bit_word(v.bit_at(0))
+        put_over(Size::b64, v, AluOp::apply(Act::low(Size::b64, v), Act::low(Size::b64, BitVec::of_nat(1)), AluOp::and)) = bit_word(v.bit_at(0))
     {
         by bv_decide
     }

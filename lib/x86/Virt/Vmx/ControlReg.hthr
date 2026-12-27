@@ -75,7 +75,7 @@ namespace VmxGuest {
     }
 
     fn cr3TargetValues(g: VmxGuest) → List<Bits(64)> {
-        List::map(List::range(g.vmcs.get(Vmcs::cr3TargetCount).toNat()), λ k => g.vmcs.get(Vmcs::cr3Targets + (2 * k)))
+        List::map(List::range(g.vmcs.get(Vmcs::cr3TargetCount).to_nat()), λ k => g.vmcs.get(Vmcs::cr3Targets + (2 * k)))
     }
 
     fn writeExits(g: VmxGuest, v: Bits(64), cr: ControlReg) → Bool {

@@ -212,7 +212,7 @@ namespace Reads {
     }
 
     // By hand.
-    theorem lengthCode_bits(l: Length): Bits::ofNat(2, l.code()).toNat() = l.code() {
+    theorem lengthCode_bits(l: Length): Bits::ofNat(2, l.code()).to_nat() = l.code() {
         match l {
             v128 => Refl(),
             v256 => Refl(),
@@ -220,7 +220,7 @@ namespace Reads {
         }
     }
 
-    theorem lengthCode_none(f: Form, e: f.operands.rounding = None): f.lengthBits().toNat() = f.length().code() {
+    theorem lengthCode_none(f: Form, e: f.operands.rounding = None): f.lengthBits().to_nat() = f.length().code() {
         Path::then(by ground(e, Form::lengthBits, Bits::toNat), lengthCode_bits(f.length()))
     }
 
@@ -228,9 +228,9 @@ namespace Reads {
         Reads<_>(_, c, DecodeM::lengthCode, p, if f.operands.rounding.isSome() { 2 } else { f.length().code() }, p with { phase = PutsPrefix::afterLength(f, p.phase) })
     {
         let P :=
-            λ (b: Bool) => Reads<_>(_, c, if b { DecodeM::pure(2) } else { DecodeM::head.bind(λ (h: Head) => DecodeM::pure(h.ll.toNat())) }, p with { phase = PutsPrefix::afterLength(f, p.phase) }, if b { 2 } else { f.length().code() }, p with { phase = PutsPrefix::afterLength(f, p.phase) });
+            λ (b: Bool) => Reads<_>(_, c, if b { DecodeM::pure(2) } else { DecodeM::head.bind(λ (h: Head) => DecodeM::pure(h.ll.to_nat())) }, p with { phase = PutsPrefix::afterLength(f, p.phase) }, if b { 2 } else { f.length().code() }, p with { phase = PutsPrefix::afterLength(f, p.phase) });
         Reads::bind(_, Reads::hasRounding, Basics::by_option(f.operands.rounding,
-            λ e => Path::carry(P, Path::back(Path::along(λ (r: Option<Rounding>) => r.isSome(), e)), Reads::to(Reads::map(λ (h: Head) => h.ll.toNat(), Reads::head), lengthCode_none(f, e))),
+            λ e => Path::carry(P, Path::back(Path::along(λ (r: Option<Rounding>) => r.isSome(), e)), Reads::to(Reads::map(λ (h: Head) => h.ll.to_nat(), Reads::head), lengthCode_none(f, e))),
             λ r e => Path::carry(P, Path::back(Path::along(λ (r: Option<Rounding>) => r.isSome(), e)), Reads::pure)))
     }
 

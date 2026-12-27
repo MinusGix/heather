@@ -55,13 +55,13 @@ namespace Native {
     // The size that the caller says is the number of bytes.
     theorem size_right(
         words: ℕ → Bits(64), s: Span, n: ℕ,
-        count: words(s.at_ + 1) = BitVec::ofNat(n),
+        count: words(s.at_ + 1) = BitVec::of_nat(n),
         small: bytes_of(s.width) * n < pow(2, 64),
-    ): BitVec::toNat(span_size(words, s)) = n * bytes_of(s.width) {
+    ): BitVec::to_nat(span_size(words, s)) = n * bytes_of(s.width) {
         let b := bytes_of(s.width);
-        have product: span_size(words, s) = BitVec::ofNat(n * b) :=
-            map_eq(λ (x: Bits(64)) => x.mul(BitVec::ofNat(b)), _, _, count).trans(BitVec::ofNat_mul(64, n, b).symm);
-        map_eq(λ (x: Bits(64)) => BitVec::toNat(x), _, _, product).trans(BitVec::toNat_ofNat(64, n * b, eq_subst_r(λ (m: ℕ) => m < pow(2, 64), mul_comm(b, n), small)))
+        have product: span_size(words, s) = BitVec::of_nat(n * b) :=
+            map_eq(λ (x: Bits(64)) => x.mul(BitVec::of_nat(b)), _, _, count).trans(BitVec::of_nat_mul(64, n, b).symm);
+        map_eq(λ (x: Bits(64)) => BitVec::to_nat(x), _, _, product).trans(BitVec::to_nat_of_nat(64, n * b, eq_subst_r(λ (m: ℕ) => m < pow(2, 64), mul_comm(b, n), small)))
     }
 
     theorem lies_exactly(

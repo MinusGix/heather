@@ -62,7 +62,7 @@ namespace Vmcb {
     fn address(size: Size16Up) → Sem(PAddr) {
         let a <- Privileged::implicitAddress(size);
         <- Fault::gpIf(! (<- Sem::cpu).aligned(12, a));
-        Sem::pure(a.toNat())
+        Sem::pure(a.to_nat())
     }
 
     // The parts of a page, as offset and size, that VMRUN may use: all but the fields of VMSAVE.
@@ -95,7 +95,7 @@ namespace Vmcb {
     // Compares with the last exit of a guest with this ASID, if it ran.
     fn checkFlushed(v: Vmcb, cached: List<PAddr × Vmcb>) → Sem(Unit) {
         let last := List::find_opt(λ x => beq(x.snd.guestAsid(), v.guestAsid()), cached);
-        let ran := Option::filter(λ x => bne(x.snd.word(Vmcb::exitCode).toNat(), SvmExit::invalid), last);
+        let ran := Option::filter(λ x => bne(x.snd.word(Vmcb::exitCode).to_nat(), SvmExit::invalid), last);
         let needs: Choice → Sem(Unit) :=
             λ d => { Virt::misusedIf((<- Sem::showsIf(d, (<- Sem::ask(Req::virt(VirtReq::caches(v.guestAsid()))))))) };
         let wp: Vmcb → Bool := λ x => Cr0::ofBits(x.word(Save::cr0)).wp;
@@ -107,7 +107,7 @@ namespace Vmcb {
     // APM 2 15.29.4.3 names only the last one.
     fn checkSiblings(v: Vmcb) → Sem(Unit) {
         let own: AvicPages :=
-            AvicPages(table = v.frame(Vmcb::physicalTable), root = v.frame(Vmcb::nestedCr3), backing = v.word(Vmcb::backingPage).toNat());
+            AvicPages(table = v.frame(Vmcb::physicalTable), root = v.frame(Vmcb::nestedCr3), backing = v.word(Vmcb::backingPage).to_nat());
         let others :=
             List::filter((<- Sem::regs).virt.entered, λ x => bne(x, own) && bne(v.tlbCommand(), 1) && (bne(v.tlbCommand(), 3) || (! x.sameGuest(own))));
         let stale := others.any(λ x => x.sameGuest(own) && bne(x.backing, own.backing));
@@ -160,8 +160,8 @@ namespace Vmcb {
         <- Fault::stuckIf((<- Sem::regs).virt.saveAreaUnknown);
         let saveArea <- Fault::orStuck((<- PlatformMsr::setting(AmdMsr::vmHsavePa)));
         <- Fault::mayGpIf(beq(saveArea, bv(0, 64)));
-        <- saveHost(saveArea.toNat());
-        <- Virt::misusedIf(beq(saveArea.toNat(), a));
+        <- saveHost(saveArea.to_nat());
+        <- Virt::misusedIf(beq(saveArea.to_nat(), a));
         <- leaseBlock(a);
         let raw: Vmcb <- Virt::loadPhysical(16384, a);
         let v <- raw.inForce();
@@ -172,7 +172,7 @@ namespace Vmcb {
         <- Virt::misusedIf(c.has(Feature::vmcbClean) && (! v.matchesCache(spare, List::lookup(a, host.virt.vmcbCache))));
         let early <- Sem::anyBoolIf(c.has(Feature::hypervisor) && [SvmExit::intr, SvmExit::nmi].any(v.intercepts()));
         let g: SvmGuest :=
-            SvmGuest(address = a, saveArea = saveArea.toNat(), vmcb = v, host = Vmcb::fill(bv(0, 16384), (<- v.exchanged())), owesEvent = v.injected().valid(), exitsEarly = early, pauses = v.pauseCount(), adjusted = [], seen = None, offered = None, level = bv(0, 8), busy = bv(0, 4));
+            SvmGuest(address = a, saveArea = saveArea.to_nat(), vmcb = v, host = Vmcb::fill(bv(0, 16384), (<- v.exchanged())), owesEvent = v.injected().valid(), exitsEarly = early, pauses = v.pauseCount(), adjusted = [], seen = None, offered = None, level = bv(0, 8), busy = bv(0, 4));
         <- Insn::setGif;
         <- g.setGuest();
         let guest <- Vmcb::trimDr6(v.guestRegs(c, (<- Sem::regs)));
@@ -196,7 +196,7 @@ namespace Vmcb {
         <- Virt::forgetPast;
         <- v.checkFlushed(host.virt.vmcbCache);
         <- v.checkSiblings();
-        <- Virt::misusedIf(v.logs() && [a, saveArea.toNat()].contains(v.word(Vmcb::pmlBase).toNat()));
+        <- Virt::misusedIf(v.logs() && [a, saveArea.to_nat()].contains(v.word(Vmcb::pmlBase).to_nat()));
         <- Sem::when(v.logs(), Virt::openLog(v.word(Vmcb::pmlBase), v.logIndex()));
         <- Access::fence(Fence::buffered(BufferedFence::sfence));
         <- Virt::enterSpace(v.space(host));

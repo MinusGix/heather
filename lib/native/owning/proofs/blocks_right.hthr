@@ -141,7 +141,7 @@ namespace Native::Owning::InHeap {
             let slots := Native::look(e, xs.fst);
             let i := Native::look(e, xs.snd.fst);
             let fine := is_fine(A.does_, A.asks, outs, ts, o, xs, rest, e, λ _ no => no, gets);
-            let x := or_zero(place_at(slots, i.toNat()));
+            let x := or_zero(place_at(slots, i.to_nat()));
             let can := if_done(is);
             let f := with_found_ok(_, _, d, can.snd);
             let c := on_code_ok(_, _, d, f.went);
@@ -180,7 +180,7 @@ namespace Native::Owning::InHeap {
             let now1 := at_value(ts.size, now);
             let s1 := at_step(s, ts.size);
             let slots := Native::look(e, xs.fst);
-            let x: u64 := BitVec::ofNat(slots.len());
+            let x: u64 := BitVec::of_nat(slots.len());
             let can := if_done(is);
             let f := with_found_ok(_, _, d, can.snd);
             let first := find_first(s1, xs.fst.n, wide, slots, look_held(e, xs.fst), _, f.ns, f.found);

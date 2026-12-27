@@ -12,7 +12,7 @@ fn low_byte(x: u64, h: x < 256) → u64 { x & 255 }
 fn low_byte::native → Native(low_byte) { by read }
 
 // The write at `i` doesn't touch place `j`, so what was read there before is still right.
-fn kept(xs: List<u64>, n, i, j: u64, room: n.toNat() <= xs.len(), apart: i < j, fits: j < n) → u64 × List<u64> {
+fn kept(xs: List<u64>, n, i, j: u64, room: n.to_nat() <= xs.len(), apart: i < j, fits: j < n) → u64 × List<u64> {
     let mut ys := Buffer::mk(xs, room);
     let before := ys[j];
     ys[i] := 1;
@@ -22,7 +22,7 @@ fn kept(xs: List<u64>, n, i, j: u64, room: n.toNat() <= xs.len(), apart: i < j, 
 fn kept::native → Native(kept) { by read }
 
 // Work moves out of a loop only where it is allowed before it. The source proves that here.
-fn scaled_down(xs: List<u64>, n, a, b: u64, fits: n.toNat() <= xs.len(), h: ¬(b = 0)) → u64 {
+fn scaled_down(xs: List<u64>, n, a, b: u64, fits: n.to_nat() <= xs.len(), h: ¬(b = 0)) → u64 {
     let mut s: u64 := 0;
     for i in n {
         s := s * 31 + (xs[i] ⊕ a.udiv(b)) * (xs[i] + i);
@@ -56,7 +56,7 @@ fn both_bytes(a, b: Byte) → u64 {
 fn both_bytes::native → Native(both_bytes) { by read }
 
 // What can't be tested with a few operations isn't said, and is no reason to refuse a function.
-fn all_below(x: u64, m: ℕ, each: ∀ y: u64, y < x → y < 256, up: x.toNat() < m) → u64 { x & 255 }
+fn all_below(x: u64, m: ℕ, each: ∀ y: u64, y < x → y < 256, up: x.to_nat() < m) → u64 { x & 255 }
 
 fn all_below::native → Native(all_below) { by read }
 
@@ -71,7 +71,7 @@ fn free_bit::native → Native(free_bit) { by read }
 fn four_at_once(xs: List<u32>, fits: Fits<u64>(xs.len())) → u32 {
     let mut t := 0;
     let mut i: u64 := 0;
-    while i.toNat() + 4 <= xs.len() {
+    while i.to_nat() + 4 <= xs.len() {
         t := t + xs[i];
         i := i + 4;
     }

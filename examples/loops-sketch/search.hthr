@@ -10,7 +10,7 @@ import std::tactic::ground;
 import loops;
 
 // The first place among the first `n` whose number isn't below `c`, in a sorted list.
-fn lower_bound(xs: List<u32>, c: u32, n: u64, fits: n.toNat() <= xs.len()) → u64 {
+fn lower_bound(xs: List<u32>, c: u32, n: u64, fits: n.to_nat() <= xs.len()) → u64 {
     let mut lo := 0;
     let mut hi := n;
     while lo < hi {
@@ -25,37 +25,37 @@ fn lower_bound(xs: List<u32>, c: u32, n: u64, fits: n.toNat() <= xs.len()) → u
 }
 
 // The number at place `i`, and 0 after the end.
-fn num(xs: List<u32>, i: ℕ) → ℕ { xs.get(i).unwrap_or(0).toNat() }
+fn num(xs: List<u32>, i: ℕ) → ℕ { xs.get(i).unwrap_or(0).to_nat() }
 
-theorem num_is({ xs: List<u32> }, { i: ℕ }, h: i < xs.len()): @at(u32, xs, i, h).toNat() = num(xs, i) {
-    flip(cong(λ o => o.unwrap_or(0).toNat(), _, _, read_index(xs, i, h).found))
+theorem num_is({ xs: List<u32> }, { i: ℕ }, h: i < xs.len()): @at(u32, xs, i, h).to_nat() = num(xs, i) {
+    flip(cong(λ o => o.unwrap_or(0).to_nat(), _, _, read_index(xs, i, h).found))
 }
 
 fn Sorted(xs: List<u32>) → Sort { ∀ i, j: ℕ, i <= j → j < xs.len() → num(xs, i) <= num(xs, j) }
 
 // Below `lo` all are smaller than `c`, and from `hi` on none is.
 struct Between(xs: List<u32>, c: u32, n, lo, hi: u64) {
-    order: lo.toNat() <= hi.toNat(),
-    fits: hi.toNat() <= n.toNat(),
-    smaller: ∀ i < lo.toNat(), num(xs, i) < c.toNat(),
-    others: ∀ i: ℕ, hi.toNat() <= i → i < n.toNat() → c.toNat() <= num(xs, i),
+    order: lo.to_nat() <= hi.to_nat(),
+    fits: hi.to_nat() <= n.to_nat(),
+    smaller: ∀ i < lo.to_nat(), num(xs, i) < c.to_nat(),
+    others: ∀ i: ℕ, hi.to_nat() <= i → i < n.to_nat() → c.to_nat() <= num(xs, i),
 }
 
 // The number at `m` is smaller: what is left begins after `m`.
 theorem Between::after(
-    { xs: List<u32> }, { c: u32 }, { n, lo, hi, m: u64 }, { here: m.toNat() < xs.len() },
+    { xs: List<u32> }, { c: u32 }, { n, lo, hi, m: u64 }, { here: m.to_nat() < xs.len() },
     all: Between(xs, c, n, lo, hi),
     sorted: Sorted(xs),
-    fits: n.toNat() <= xs.len(),
+    fits: n.to_nat() <= xs.len(),
     high: m < hi,
     less: xs[m] < c,
 ): Between(xs, c, n, m + 1, hi) {
-    have at_m: num(xs, m.toNat()) < c.toNat() := { rw(-num_is(here)); less };
+    have at_m: num(xs, m.to_nat()) < c.to_nat() := { rw(-num_is(here)); less };
     let ⟨_, inside, _, others⟩ := all;
-    have next: (m + 1).toNat() = m.toNat() + 1 := by omega;
+    have next: (m + 1).to_nat() = m.to_nat() + 1 := by omega;
     Between {
         order: by omega, fits: inside, others: others, smaller: λ i before => {
-            have up_to: num(xs, i) <= num(xs, m.toNat()) := sorted(i, m.toNat(), by omega, by omega);
+            have up_to: num(xs, i) <= num(xs, m.to_nat()) := sorted(i, m.to_nat(), by omega, by omega);
             by omega
         }
     }
@@ -63,28 +63,28 @@ theorem Between::after(
 
 // It isn't: what is left ends at `m`.
 theorem Between::before(
-    { xs: List<u32> }, { c: u32 }, { n, lo, hi, m: u64 }, { here: m.toNat() < xs.len() },
+    { xs: List<u32> }, { c: u32 }, { n, lo, hi, m: u64 }, { here: m.to_nat() < xs.len() },
     all: Between(xs, c, n, lo, hi),
     sorted: Sorted(xs),
-    fits: n.toNat() <= xs.len(),
+    fits: n.to_nat() <= xs.len(),
     low: lo <= m,
     high: m < hi,
     no: ¬(xs[m] < c),
 ): Between(xs, c, n, lo, m) {
-    have at_m: c.toNat() <= num(xs, m.toNat()) := { rw(-num_is(here)); by omega };
+    have at_m: c.to_nat() <= num(xs, m.to_nat()) := { rw(-num_is(here)); by omega };
     let ⟨_, inside, smaller, _⟩ := all;
-    Between { order: low, fits: by omega, smaller: smaller, others: λ i after below => le_trans(_, _, _, at_m, sorted(m.toNat(), i, after, by omega)) }
+    Between { order: low, fits: by omega, smaller: smaller, others: λ i after below => le_trans(_, _, _, at_m, sorted(m.to_nat(), i, after, by omega)) }
 }
 
 // `found` is the first place whose number isn't below `c`, or `n`.
 fn Found(xs: List<u32>, c: u32, n, found: ℕ) → Sort {
-    found <= n ∧ (∀ i < found, num(xs, i) < c.toNat()) ∧ (∀ i: ℕ, found <= i → i < n → c.toNat() <= num(xs, i))
+    found <= n ∧ (∀ i < found, num(xs, i) < c.to_nat()) ∧ (∀ i: ℕ, found <= i → i < n → c.to_nat() <= num(xs, i))
 }
 
 theorem lower_bound_is(
-    xs: List<u32>, c: u32, n: u64, fits: n.toNat() <= xs.len(),
+    xs: List<u32>, c: u32, n: u64, fits: n.to_nat() <= xs.len(),
     sorted: Sorted(xs),
-): Found(xs, c, n.toNat(), lower_bound(xs, c, n, fits).toNat()) {
+): Found(xs, c, n.to_nat(), lower_bound(xs, c, n, fits).to_nat()) {
     have all: Between(xs, c, n, 0, n) :=
         Between { order: by omega, fits: le_refl(_), smaller: λ i less => match (by omega: Empty) {}, others: λ i above less => match (by omega: Empty) {} };
     rw(lower_bound);
@@ -97,7 +97,7 @@ theorem lower_bound_is(
     };
     ?end := λ now over so_far => {
         let ⟨order, inside, smaller, others⟩ := so_far;
-        have met: now.hi.toNat() <= now.lo.toNat() := by omega;
+        have met: now.hi.to_nat() <= now.lo.to_nat() := by omega;
         ⟨le_trans(_, _, _, order, inside), smaller, λ i after => others(i, le_trans(_, _, _, met, after))⟩
     };
 }

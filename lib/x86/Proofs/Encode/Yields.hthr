@@ -514,7 +514,7 @@ record Ok(w: Seen, T: Slots, o: Operands, n: ℕ) {
     addr: (s1: Size16Up) → o.addressSize = Some(s1) → ¬(s1 = w.d.mode.codeSize()) → w.h.prefix67,
     seg: (s2: Seg) → o.seg = Some(s2) → s2 = w.h.seg.getD(DecodeM::usualSeg(o.rm.bind(λ x => x.base()))),
     rep: (r: Rep) → o.rep = Some(r) → ¬(r = Rep::none) → ¬(w.h.rep = Rep::none),
-    low: o.low = (w.h.opcode.toNat() % T.align()),
+    low: o.low = (w.h.opcode.to_nat() % T.align()),
     reg: (r1: RegField) → o.reg = Some(r1) → RegOk(w, r1),
     vvvv: (r2: RegField) → o.vvvv = Some(r2) → VvvvOk(w, r2),
     rm: Sigma(λ (k: ℕ) => Le(k + o.imm.length(), n) × (x1: RmField) → o.rm = Some(x1) → RmOk(w, T.contains(Slots::Slot::loose), o.addressSize.getD(w.d.mode.codeSize()), x1, k)),
@@ -906,7 +906,7 @@ namespace Ok {
         let formed' := Yields::formed(U, l'.formed);
         let nosegs := Yields::kept(l);
         let nosegs' := Yields::kept(l');
-        let lows: a.low + b.low = w.h.opcode.toNat() % T.seq(U).align() := Path::carry(λ (n: ℕ) => a.low + b.low = w.h.opcode.toNat() % n, Path::back(align),
+        let lows: a.low + b.low = w.h.opcode.to_nat() % T.seq(U).align() := Path::carry(λ (n: ℕ) => a.low + b.low = w.h.opcode.to_nat() % n, Path::back(align),
             Basics::by_cases(T.contains(Slots::Slot::low),
                 λ t => merge_low_left(_, _, _, _, _, _, _, _, _, x.low, y.low, merge_other(_, _, low).fst(t), formed'.snd.snd),
                 λ t => merge_low_right(_, _, _, _, _, _, _, _, _, x.low, y.low, t, formed.snd.snd)));
@@ -960,7 +960,7 @@ namespace Ok {
     // By hand.
     theorem start(
         { w: Seen }, { T: Slots }, { n, l: ℕ },
-        e: l = (w.h.opcode.toNat() % T.align()),
+        e: l = (w.h.opcode.to_nat() % T.align()),
     ): Ok(w, T, Operands::blank with { low = l }, n) {
         Ok(
             size = λ _ => Feed::none_ne,
@@ -1020,7 +1020,7 @@ namespace Gives {
 
 namespace Yields {
     theorem evexOnly(w: Seen, e: ¬(w.h.encoding = Encoding::evex)):
-        (w.h.aaa = bv(0, 3)) × (w.h.z = false) × (w.h.evexB = false) × Lt(w.h.ll.toNat(), 2)
+        (w.h.aaa = bv(0, 3)) × (w.h.z = false) × (w.h.evexB = false) × Lt(w.h.ll.to_nat(), 2)
     {
         by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, w.parsed.valid, Basics::eq_of_beq(w.h.aaa, bv(0, 3)), Prefixes::headValid, Prefixes::escapeValid, Prefixes::noEvexFields, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Bits::ofNat, Bits::toNat)
     }
@@ -1085,7 +1085,7 @@ namespace Ok {
             addr = x.addr,
             seg = x.seg,
             rep = x.rep,
-            low = Path::carry(λ (n: ℕ) => o.low = (w.h.opcode.toNat() % n), g.snd.snd.fst, x.low),
+            low = Path::carry(λ (n: ℕ) => o.low = (w.h.opcode.to_nat() % n), g.snd.snd.fst, x.low),
             reg = x.reg,
             vvvv = x.vvvv,
             rm = (x.rm.fst, (x.rm.snd.fst, λ r q => RmOk::move(x.rm.snd.snd(r, q), loose, λ _ => Refl(), same))),

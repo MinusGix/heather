@@ -27,7 +27,7 @@ namespace SendAll {
         match answer {
             Answer::interrupted => t,
             Answer::failed(_) => [],
-            Answer::did(n) => if 0 < n { if n.toNat() <= t.len() { t.drop(n.toNat()) } else { [] } } else { [] },
+            Answer::did(n) => if 0 < n { if n.to_nat() <= t.len() { t.drop(n.to_nat()) } else { [] } } else { [] },
         }
     }
 
@@ -58,7 +58,7 @@ namespace SendAll {
     fn goes_on<F: Send>(t: List<Byte>, got: Result<Bits(64), Error> × F) → Result<Unit, Error> × F {
         match got {
             (Ok(n), after) =>
-                if 0 < n { if n.toNat() <= t.len() { File::send_all(after, t.drop(n.toNat())) } else { (Err(Error::impossible), after) } } else { (Err(Error::impossible), after) },
+                if 0 < n { if n.to_nat() <= t.len() { File::send_all(after, t.drop(n.to_nat())) } else { (Err(Error::impossible), after) } } else { (Err(Error::impossible), after) },
             (Err(why), after) => (Err(why), after),
         }
     }
@@ -85,7 +85,7 @@ namespace SendAll {
     {
         rw(File::send_all);
         match File::send_some(out, [b, ..t]) {
-            (Ok(n), after) => in_turn(_, leb(n.toNat(), [b, ..t].len()), _, _),
+            (Ok(n), after) => in_turn(_, leb(n.to_nat(), [b, ..t].len()), _, _),
             (Err(_), _) => Refl(),
         }
     }
@@ -118,7 +118,7 @@ namespace SendAll {
                         Answer::interrupted => { rw(-all_once(after, b, t)); goes([b, ..t]) },
                         Answer::failed(_) => stops,
                         Answer::did(n) =>
-                            if 0 < n { if n.toNat() <= [b, ..t].len() { goes([b, ..t].drop(n.toNat())) } else { stops } } else { stops },
+                            if 0 < n { if n.to_nat() <= [b, ..t].len() { goes([b, ..t].drop(n.to_nat())) } else { stops } } else { stops },
                     };
                     rw(all_once, some_once);
                     each(Answer::of(a.word))
@@ -157,17 +157,17 @@ namespace SendAll {
     // What Linux says it took is taken from the count.
     theorem count_left(
         size, x: Bits(64), t: List<Byte>,
-        is: size.toNat() = t.len(),
-        h: x.toNat() <= t.len(),
-    ): (size - x).toNat() = t.drop(x.toNat()).len() {
-        have less := len_left(t, x.toNat(), h);
+        is: size.to_nat() = t.len(),
+        h: x.to_nat() <= t.len(),
+    ): (size - x).to_nat() = t.drop(x.to_nat()).len() {
+        have less := len_left(t, x.to_nat(), h);
         match Word::sub_known(64, size, x) {
             Inl(small) => {
-                have sum: (size - x).toNat() + x.toNat() = size.toNat() := small.right;
+                have sum: (size - x).to_nat() + x.to_nat() = size.to_nat() := small.right;
                 by omega
             },
             Inr(large) => {
-                have large: size.toNat() < x.toNat() := large.left;
+                have large: size.to_nat() < x.to_nat() := large.left;
                 false_elim(by omega)
             },
         }
@@ -178,14 +178,14 @@ namespace SendAll {
     // The errors are the highest numbers. So an answer below the length of a text isn't one.
     theorem not_an_error(
         x: Bits(64), n: Nat,
-        h: x.toNat() < n,
+        h: x.to_nat() < n,
         small: n < 140737488355329,
     ): Answer::of(x) = Answer::did(x) {
-        have number := BitVec::toNat_neg_cases(x);
+        have number := BitVec::to_nat_neg_cases(x);
         have far: (Bits::toNat(x.neg()) = 0) ∨ (4095 < Bits::toNat(x.neg())) := match number {
             Inl(zero) => Inl(zero.left),
             Inr(other) => {
-                have sum: Bits::toNat(x.neg()) + x.toNat() = 18446744073709551616 := other.left;
+                have sum: Bits::toNat(x.neg()) + x.to_nat() = 18446744073709551616 := other.left;
                 Inr(by omega)
             },
         };
@@ -206,18 +206,18 @@ namespace SendAll {
     theorem fits(
         n: Bits(64), t: List<Byte>,
         some: 0 < n,
-        whole: n.toNat() <= t.len(),
-    ): rest(Answer::did(n), t) = t.drop(n.toNat()) {
-        if a: 0 < n { if b: n.toNat() <= t.len() { Refl() } else { false_elim(b(whole)) } } else { false_elim(a(some)) }
+        whole: n.to_nat() <= t.len(),
+    ): rest(Answer::did(n), t) = t.drop(n.to_nat()) {
+        if a: 0 < n { if b: n.to_nat() <= t.len() { Refl() } else { false_elim(b(whole)) } } else { false_elim(a(some)) }
     }
 
     theorem fits_not(
         n: Bits(64), t: List<Byte>,
-        h: (n.toNat() = 0) ∨ (t.len() <= n.toNat()),
+        h: (n.to_nat() = 0) ∨ (t.len() <= n.to_nat()),
     ): rest(Answer::did(n), t) = [] {
         if a: 0 < n {
-            if b: n.toNat() <= t.len() {
-                drop_all(t, n.toNat(), match h {
+            if b: n.to_nat() <= t.len() {
+                drop_all(t, n.to_nat(), match h {
                     Inl(zero) => false_elim(by omega),
                     Inr(h) => h,
                 })
@@ -231,11 +231,11 @@ namespace SendAll {
 
     theorem took(
         x: Bits(64), t: List<Byte>,
-        some: 0 < x.toNat(),
-        part: x.toNat() < t.len(),
+        some: 0 < x.to_nat(),
+        part: x.to_nat() < t.len(),
         small: t.len() < 140737488355329,
-    ): left(x, t) = t.drop(x.toNat()) {
-        have whole: x.toNat() <= t.len() := by omega;
+    ): left(x, t) = t.drop(x.to_nat()) {
+        have whole: x.to_nat() <= t.len() := by omega;
         rw(left, not_an_error(x, t.len(), part, small));
         fits(x, t, some, whole)
     }
@@ -248,7 +248,7 @@ namespace SendAll {
     theorem gives_up(
         x: Bits(64), t: List<Byte>,
         real: ¬(x = bv(4, 64).neg()),
-        h: (x.toNat() = 0) ∨ (t.len() <= x.toNat()),
+        h: (x.to_nat() = 0) ∨ (t.len() <= x.to_nat()),
     ): left(x, t) = [] {
         let k := x.neg();
         have each: (error: Bool) → rest(if error { if k = 4 { Answer::interrupted } else { Answer::failed(Error { number: k }) } } else { Answer::did(x) }, t) = [] := λ error => match error {

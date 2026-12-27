@@ -16,7 +16,7 @@ import x86::Std::Nat;
 namespace Vmcb {
     fn word(v: Vmcb, offset: ℕ) → Bits(64) { v.slice(8 * offset, 64) }
 
-    fn frame(v: Vmcb, offset: ℕ) → ℕ { v.word(offset).toNat() / Address::pageBytes }
+    fn frame(v: Vmcb, offset: ℕ) → ℕ { v.word(offset).to_nat() / Address::pageBytes }
 
     fn setWords(v: Vmcb, xs: List<ℕ × Bits(64)>) → Vmcb { List::foldl(xs, λ w x => w.splice(8 * x.fst, x.snd), v) }
 

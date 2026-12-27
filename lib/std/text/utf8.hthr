@@ -73,7 +73,7 @@ namespace Utf8 {
 
     // What the table takes is how its value is written,
     theorem write_read(b, c, d, e: u8, h: 0 < width(b, c, d, e)):
-        write(read(b, c, d, e)) = [b, c, d, e].take(width(b, c, d, e).toNat())
+        write(read(b, c, d, e)) = [b, c, d, e].take(width(b, c, d, e).to_nat())
     {
         let x := read(b, c, d, e);
         if x < 0x80 {
@@ -102,7 +102,7 @@ namespace Utf8 {
 
     // and it takes all that is written, whatever comes after it.
     fn Reads(bs: List<u8>, x: u32, b, c, d, e: u8) → Sort {
-        bs = [b, c, d, e].take(bs.len()) → width(b, c, d, e).toNat() = bs.len() ∧ read(b, c, d, e) = x
+        bs = [b, c, d, e].take(bs.len()) → width(b, c, d, e).to_nat() = bs.len() ∧ read(b, c, d, e) = x
     }
 
     theorem read_write(x: u32, h: Scalar(x), b, c, d, e: u8): Reads(write(x), x, b, c, d, e) {
@@ -147,11 +147,11 @@ namespace Utf8 {
 // # Characters
 
 namespace Utf8 {
-    fn word(c: Char) → u32 { BitVec::ofNat(c.code) }
+    fn word(c: Char) → u32 { BitVec::of_nat(c.code) }
 
-    theorem word_code(c: Char): word(c).toNat() = c.code {
+    theorem word_code(c: Char): word(c).to_nat() = c.code {
         have top := c.bounds.left;
-        BitVec::toNat_ofNat(32, c.code, by omega)
+        BitVec::to_nat_of_nat(32, c.code, by omega)
     }
 
     theorem word_scalar(c: Char): Scalar(word(c)) {
@@ -160,7 +160,7 @@ namespace Utf8 {
         if low: word(c) < 0xd800 { Inl(low) } else if high: 0xe000 <= word(c) { Inr(⟨high, by omega⟩) } else { match gap(⟨by omega, by omega⟩) {} }
     }
 
-    theorem scalar_number(x: u32, h: Scalar(x)): is_scalar(x.toNat()) {
+    theorem scalar_number(x: u32, h: Scalar(x)): is_scalar(x.to_nat()) {
         match h {
             Inl(low) => Char::is_scalar_iff.mpr(⟨by omega, λ inside => by omega⟩),
             Inr(high) => {
@@ -172,15 +172,15 @@ namespace Utf8 {
 
     // The character with this number. For a number that no character has, it is
     // U+FFFD, the sign that stands for what can't be read.
-    fn char(x: u32) → Char { if h: Scalar(x) { Char::mk(x.toNat(), scalar_number(x, h)) } else { '\u{FFFD}' } }
+    fn char(x: u32) → Char { if h: Scalar(x) { Char::mk(x.to_nat(), scalar_number(x, h)) } else { '\u{FFFD}' } }
 
-    theorem char_is(x: u32, c: Char, scalar: Scalar(x), same: c.code = x.toNat()): char(x) = c {
+    theorem char_is(x: u32, c: Char, scalar: Scalar(x), same: c.code = x.to_nat()): char(x) = c {
         if h: Scalar(x) { Char::of_code(same.symm) } else { false_elim(h(scalar)) }
     }
 
     theorem word_char(x: u32, h: Scalar(x)): word(char(x)) = x {
-        rw(char_is(x, Char::mk(x.toNat(), scalar_number(x, h)), h, Refl()));
-        BitVec::ofNat_toNat(x)
+        rw(char_is(x, Char::mk(x.to_nat(), scalar_number(x, h)), h, Refl()));
+        BitVec::of_nat_to_nat(x)
     }
 
     theorem char_word(c: Char): char(word(c)) = c { char_is(word(c), c, word_scalar(c), word_code(c)) }
@@ -210,7 +210,7 @@ namespace Utf8 {
 
     // The first character, and what comes after it.
     fn decode_char(bs: List<u8>) → Option<Char × List<u8>> {
-        if 0 < width_at(bs) ∧ width_at(bs).toNat() <= bs.len() { Some((char(read_at(bs)), bs.drop(width_at(bs).toNat()))) } else { None }
+        if 0 < width_at(bs) ∧ width_at(bs).to_nat() <= bs.len() { Some((char(read_at(bs)), bs.drop(width_at(bs).to_nat()))) } else { None }
     }
 
     theorem take_at(bs: List<u8>, n: ℕ, few: n <= 4, there: n <= bs.len()):
@@ -226,7 +226,7 @@ namespace Utf8 {
         }
     }
 
-    theorem width_small(b, c, d, e: u8): width(b, c, d, e).toNat() <= 4 {
+    theorem width_small(b, c, d, e: u8): width(b, c, d, e).to_nat() <= 4 {
         have small: width(b, c, d, e) <= 4 := by bv_decide;
         by omega
     }
@@ -245,10 +245,10 @@ namespace Utf8 {
         have front: bs.take(own.len()) = own := take_append_len(own, rest);
         have starts: own = [at(bs, 0), at(bs, 1), at(bs, 2), at(bs, 3)].take(own.len()) :=
             Eq::trans(front, take_at(bs, own.len(), few, by omega).symm);
-        have found: (width_at(bs).toNat() = own.len() ∧ read_at(bs) = word(c)) :=
+        have found: (width_at(bs).to_nat() = own.len() ∧ read_at(bs) = word(c)) :=
             read_write(word(c), word_scalar(c), at(bs, 0), at(bs, 1), at(bs, 2), at(bs, 3), starts);
         let ⟨wide, value⟩ := found;
-        have good: (0 < width_at(bs) ∧ width_at(bs).toNat() <= bs.len()) := ⟨by omega, by omega⟩;
+        have good: (0 < width_at(bs) ∧ width_at(bs).to_nat() <= bs.len()) := ⟨by omega, by omega⟩;
         Eq::trans(Condition::taken(good), { rw(value, char_word(c), wide, window_drop_prefix(own, rest)); Refl() })
     }
 
@@ -257,8 +257,8 @@ namespace Utf8 {
         { bs: List<u8> }, { c: Char }, { rest: List<u8> },
         h: decode_char(bs) = Some((c, rest)),
     ): encode_char(c) ++ rest = bs {
-        if good: 0 < width_at(bs) ∧ width_at(bs).toNat() <= bs.len() {
-            let n := width_at(bs).toNat();
+        if good: 0 < width_at(bs) ∧ width_at(bs).to_nat() <= bs.len() {
+            let n := width_at(bs).to_nat();
             have same: (char(read_at(bs)), bs.drop(n)) = (c, rest) :=
                 Option::some_inj(_, _, Condition::taken(good).symm.trans(h));
             have value: word(char(read_at(bs))) = read_at(bs) :=

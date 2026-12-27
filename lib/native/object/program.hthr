@@ -57,10 +57,10 @@ namespace Native {
         la: Linear, n: ℕ,
         low: Low(la), small: Succ(n) <= pow(2, 31),
         end: Low(after_bytes(la, n)),
-    ): BitVec::toNat(la) + n < pow(2, 47) {
+    ): BitVec::to_nat(la) + n < pow(2, 47) {
         have few: n < pow(2, 64) := far_below(n, _, _, small, le_of_leb(pow(2, 31), pow(2, 64), Refl()));
-        have sum: BitVec::toNat(after_bytes(la, n)) = BitVec::toNat(la) + n :=
-            BitVec::toNat_add_mod(la, BitVec::ofNat(n)).trans(map_eq(λ (m: ℕ) => mod(BitVec::toNat(la) + m, bv_limit(64)), _, _, BitVec::toNat_ofNat(64, n, few)).trans(mod_of_lt(_, _, sum_below(_, n, _, _, _, low, small, le_of_leb(pow(2, 47) + pow(2, 31), pow(2, 64), Refl())))));
+        have sum: BitVec::to_nat(after_bytes(la, n)) = BitVec::to_nat(la) + n :=
+            BitVec::to_nat_add_mod(la, BitVec::of_nat(n)).trans(map_eq(λ (m: ℕ) => mod(BitVec::to_nat(la) + m, bv_limit(64)), _, _, BitVec::to_nat_of_nat(64, n, few)).trans(mod_of_lt(_, _, sum_below(_, n, _, _, _, low, small, le_of_leb(pow(2, 47) + pow(2, 31), pow(2, 64), Refl())))));
         eq_subst_r(λ (k: ℕ) => k < pow(2, 47), sum, end)
     }
 

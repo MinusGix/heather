@@ -20,12 +20,12 @@ namespace LetterTest {
 
     // How many letters of ten thousand it holds for.
     fn rate(t: LetterTest) → ℕ {
-        often.foldl(λ (b, sum) n => (b + 1, if t.holds(BitVec::ofNat(b)) { sum + n } else { sum }), (0, 0)).snd
+        often.foldl(λ (b, sum) n => (b + 1, if t.holds(BitVec::of_nat(b)) { sum + n } else { sum }), (0, 0)).snd
     }
 
     // The letters of `s` after `mask`, and what is between them.
     fn masked(mask: u8, s: List<u8>) → LetterTest {
-        between(mask.toNat(), s.foldl(λ least b => min(least, (b & mask).toNat()), 255), s.foldl(λ most b => max(most, (b & mask).toNat()), 0))
+        between(mask.to_nat(), s.foldl(λ least b => min(least, (b & mask).to_nat()), 255), s.foldl(λ most b => max(most, (b & mask).to_nat()), 0))
     }
 
     // The test for one range of letters. How often they stand is a sum over a part of the list.
@@ -36,7 +36,7 @@ namespace LetterTest {
     // For several ranges, one test of three: all between the least and the greatest one, the same without the bit for small
     // letters, or those that are like them but for the bits in which they differ. The one that holds for the fewest letters.
     fn ranges(s: LetterSet) → (test: LetterTest, rate: ℕ) {
-        let letters: List<u8> := (256).range().filter(λ b => s.has(b)).map(λ b => BitVec::ofNat(b));
+        let letters: List<u8> := (256).range().filter(λ b => s.has(b)).map(λ b => BitVec::of_nat(b));
         let shared: u8 := 0xff ⊕ letters.foldl(λ x b => x | b, (0: u8)) ⊕ letters.foldl(λ x b => x & b, (0xff: u8));
         ([0xdf, shared]).foldl(
             λ found mask => {
@@ -78,7 +78,7 @@ namespace Plan {
                 [alone, ..more.take(7).foldl(
                     λ (gap, plans) s => {
                         let two := LetterTest::best(s);
-                        (gap + 1, [Plan { rate: one.rate * two.rate, cut: cut, marks: Marks { one: one.test, two: two.test, gap: BitVec::ofNat(gap) } }, ..plans])
+                        (gap + 1, [Plan { rate: one.rate * two.rate, cut: cut, marks: Marks { one: one.test, two: two.test, gap: BitVec::of_nat(gap) } }, ..plans])
                     },
                     (1, []),
                 ).snd]
@@ -120,7 +120,7 @@ namespace Marks {
         }
     }
 
-    fn fits(m: Marks, sets: List<LetterSet>) → Bool { takes(m.one, sets, 0) && takes(m.two, sets, m.gap.toNat()) }
+    fn fits(m: Marks, sets: List<LetterSet>) → Bool { takes(m.one, sets, 0) && takes(m.two, sets, m.gap.to_nat()) }
 
     theorem starts_at(sets: List<LetterSet>):
         ∀ w: List<ℕ>, ∀ k: ℕ, ∀ s: LetterSet, Beginning::Starts(sets)(w) → sets.get(k) = Some(s) → ∃ c: ℕ, w.get(k) = Some(c) ∧ s.has(c)
@@ -145,7 +145,7 @@ namespace Marks {
         { t: LetterTest }, { sets: List<LetterSet> }, { k: ℕ }, { w: List<ℕ> },
         all: takes(t, sets, k),
         starts: Beginning::Starts(sets)(w),
-    ): ∃ c: ℕ, w.get(k) = Some(c) ∧ ∀ x: u8, x.toNat() = c → t.holds(x) {
+    ): ∃ c: ℕ, w.get(k) = Some(c) ∧ ∀ x: u8, x.to_nat() = c → t.holds(x) {
         rw(takes) in all;
         match there: sets.get(k) {
             None => by ground(all),

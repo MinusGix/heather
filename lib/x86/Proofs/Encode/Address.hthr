@@ -99,7 +99,7 @@ namespace Address {
 fn Width(n: ℕ) → Sort { Sum::<(n = 8), Sum::<(n = 16), Sum::<(n = 32), (n = 64)>>> }
 
 namespace Address {
-    fn valueOf(xs: List<Byte>) → ℕ { List::foldr(xs, λ x v => x.toNat() + (pow(2, 8) * v), 0) }
+    fn valueOf(xs: List<Byte>) → ℕ { List::foldr(xs, λ x v => x.to_nat() + (pow(2, 8) * v), 0) }
 
     // By hand.
     theorem pow_add(a, b: ℕ): pow(2, a + b) = (pow(2, a) * pow(2, b)) { std::num::nat::pow_add(2, a, b) }
@@ -118,8 +118,8 @@ namespace Address {
         }
     }
 
-    theorem toNat_lane(n: ℕ, x: Bits(n), j: ℕ): x.lane(8, j).toNat() = ((x.toNat() / pow(2, 8 * j)) % 256) {
-        by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Feed::shift_eq(n, x.toNat(), 8 * j, Native::toNat_lt(x)), Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Bits::lane, Bits::ofNat, Bits::toNat)
+    theorem toNat_lane(n: ℕ, x: Bits(n), j: ℕ): x.lane(8, j).to_nat() = ((x.to_nat() / pow(2, 8 * j)) % 256) {
+        by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Feed::shift_eq(n, x.to_nat(), 8 * j, Native::toNat_lt(x)), Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Bits::lane, Bits::ofNat, Bits::toNat)
     }
 
     // By hand.
@@ -129,14 +129,14 @@ namespace Address {
 
     // By hand.
     theorem valueOf_lanes(n: ℕ, x: Bits(n), k, j: ℕ):
-        valueOf(List::map(List::range'(j, k), x.lane(8))) = ((x.toNat() / pow(2, 8 * j)) % pow(2, 8 * k))
+        valueOf(List::map(List::range'(j, k), x.lane(8))) = ((x.to_nat() / pow(2, 8 * j)) % pow(2, 8 * k))
     {
         match k {
             0 => by ground(valueOf, List::range', mod_one),
             k + 1 => {
-                let v := x.toNat() / pow(2, 8 * j);
+                let v := x.to_nat() / pow(2, 8 * j);
                 let rest: valueOf(List::map(List::range'(Succ(j), k), x.lane(8))) = ((v / 256) % pow(2, 8 * k)) :=
-                    Path::then(valueOf_lanes(n, x, k, Succ(j)), Path::along(λ q => q % pow(2, 8 * k), Path::then(Path::along(λ q => x.toNat() / q, pow_byte(j)), Path::back(Native::div_div_eq_div_mul(x.toNat(), pow(2, 8 * j), 256)))));
+                    Path::then(valueOf_lanes(n, x, k, Succ(j)), Path::along(λ q => q % pow(2, 8 * k), Path::then(Path::along(λ q => x.to_nat() / q, pow_byte(j)), Path::back(Native::div_div_eq_div_mul(x.to_nat(), pow(2, 8 * j), 256)))));
                 let whole: ((v % 256) + (256 * ((v / 256) % pow(2, 8 * k)))) = (v % pow(2, 8 * Succ(k))) :=
                     Path::then(mod_mul(v, pow(2, 8 * k), Native::one_le_pow(8 * k, 2, by ground())), Path::along(λ q => v % q, Path::back(pow_byte(k))));
                 Path::then(Path::then(Path::along(λ a => a + 256 * valueOf(List::map(List::range'(Succ(j), k), x.lane(8))), toNat_lane(n, x, j)), Path::along(λ r => (v % 256) + 256 * r, rest)), whole)
@@ -144,11 +144,11 @@ namespace Address {
         }
     }
 
-    theorem valueOf_toBytes(n: ℕ, w: (n % 8) = 0, x: Bits(n)): valueOf(x.toBytes()) = x.toNat() {
+    theorem valueOf_toBytes(n: ℕ, w: (n % 8) = 0, x: Bits(n)): valueOf(x.toBytes()) = x.to_nat() {
         let e: (8 * (n / 8)) = n :=
             by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Bits::toBytes, List::range, List::range', Bits::toNat);
         {
-            let one: (x.toNat() / 1) = x.toNat() :=
+            let one: (x.to_nat() / 1) = x.to_nat() :=
                 by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Bits::toBytes, List::range, List::range', Bits::toNat);
             by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, valueOf_lanes(n, x, n / 8, 0), one, e, Native::mod_eq_of_lt(Native::toNat_lt(x)), Bits::toBytes, List::range, List::range', Bits::toNat)
         }
@@ -252,7 +252,7 @@ namespace Address {
     theorem toNat_sext_less(k, w: ℕ, h: Succ(k) <= Succ(w)): k <= w { by ground() }
 
     theorem toNat_sext_fill(w: ℕ, s: Bool):
-        BitVec::tabulate(w, λ (i: ℕ) => s).toNat() + (if s { 1 } else { 0 }) = (if s { pow(2, w) } else { 0 })
+        BitVec::tabulate(w, λ (i: ℕ) => s).to_nat() + (if s { 1 } else { 0 }) = (if s { pow(2, w) } else { 0 })
     {
         match w {
             0 => match s {
@@ -267,7 +267,7 @@ namespace Address {
     }
 
     theorem toNat_sext_wide({ n: ℕ }, x: BitVec(n), w: ℕ, s: Bool, le: Le(n, w)):
-        BitVec::widen_bits(w, n, x, s).toNat() + (if s { pow(2, n) } else { 0 }) = x.toNat() + (if s { pow(2, w) } else { 0 })
+        BitVec::widen_bits(w, n, x, s).to_nat() + (if s { pow(2, n) } else { 0 }) = x.to_nat() + (if s { pow(2, w) } else { 0 })
     {
         match x generalizing (w, s, le) {
             BNil => toNat_sext_fill(w, s),
@@ -293,7 +293,7 @@ namespace Address {
     }
 
     theorem toNat_sext(k: ℕ, y: Bits(k), le: Le(k, 64)):
-        Sum::<Bits::sext(64, y).toNat() = y.toNat(), (Bits::sext(64, y).toNat() + pow(2, k)) = (y.toNat() + pow(2, 64))>
+        Sum::<Bits::sext(64, y).to_nat() = y.to_nat(), (Bits::sext(64, y).to_nat() + pow(2, k)) = (y.to_nat() + pow(2, 64))>
     {
         toNat_sext_pick(_, _, _, _, y.sign_bit(), toNat_sext_wide(y, 64, y.sign_bit(), le))
     }
@@ -302,14 +302,14 @@ namespace Address {
     theorem zext_sext(n, k: ℕ, le: Le(k, n), le': Le(n, 64), y: Bits(k)):
         Bits::zext(k, Bits::zext(n, Bits::sext(64, y))) = y
     {
-        let v := Bits::sext(64, y).toNat();
+        let v := Bits::sext(64, y).to_nat();
         let small: Le(k, 64) := by omega;
-        let low: (v % pow(2, k)) = (y.toNat() % pow(2, k)) := match toNat_sext(k, y, small) {
+        let low: (v % pow(2, k)) = (y.to_nat() % pow(2, k)) := match toNat_sext(k, y, small) {
             inl(e) => Path::along(λ (z: ℕ) => z % pow(2, k), e),
             inr(e) => Path::then(Path::back(Native::add_mod_right(v, pow(2, k))), Path::then(Path::along(λ (z: ℕ) => z % pow(2, k), e),
-                Path::then(Path::back(mod_pow(y.toNat() + pow(2, 64), k, 64, small)), Path::then(Path::along(λ (z: ℕ) => z % pow(2, k), Native::add_mod_right(y.toNat(), pow(2, 64))), mod_pow(y.toNat(), k, 64, small))))),
+                Path::then(Path::back(mod_pow(y.to_nat() + pow(2, 64), k, 64, small)), Path::then(Path::along(λ (z: ℕ) => z % pow(2, k), Native::add_mod_right(y.to_nat(), pow(2, 64))), mod_pow(y.to_nat(), k, 64, small))))),
         };
-        Native::word_ext(_, _, Path::then(Native::toNat_ofNat(k, Bits::zext(n, Bits::sext(64, y)).toNat()), Path::then(Path::along(λ (z: ℕ) => z % pow(2, k), Native::toNat_ofNat(n, v)), Path::then(mod_pow(v, k, n, le), Path::then(low, Native::mod_eq_of_lt(Native::toNat_lt(y)))))))
+        Native::word_ext(_, _, Path::then(Native::toNat_ofNat(k, Bits::zext(n, Bits::sext(64, y)).to_nat()), Path::then(Path::along(λ (z: ℕ) => z % pow(2, k), Native::toNat_ofNat(n, v)), Path::then(mod_pow(v, k, n, le), Path::then(low, Native::mod_eq_of_lt(Native::toNat_lt(y)))))))
     }
 
     // By hand.
@@ -343,8 +343,8 @@ namespace Address {
 
     // By hand.
     theorem zext_zext(n: ℕ, le: Le(n, 64), v: Bits(n)): Bits::zext(n, Bits::zext(64, v)) = v {
-        let small: Lt(v.toNat(), pow(2, n)) := Native::toNat_lt(v);
-        let lt: Lt(v.toNat(), pow(2, 64)) :=
+        let small: Lt(v.to_nat(), pow(2, n)) := Native::toNat_lt(v);
+        let lt: Lt(v.to_nat(), pow(2, 64)) :=
             std::num::nat::lt_of_lt_of_le(_, _, _, small, Native::pow_le_pow_right(n = 2, by ground(), le));
         Native::word_ext(_, _, by ground(Native::toNat_ofNat, Native::mod_eq_of_lt(lt), Native::mod_eq_of_lt(small), Bits::zext, Bits::toNat))
     }
@@ -365,10 +365,10 @@ namespace Address {
         let lt: Lt(V % pow(2, 64), pow(2, n)) :=
             unsigned_complete_lt(_, _, _, std::num::nat::mod_le(V, pow(2, 64)), std::num::nat::lt_of_lt_of_le(_, _, _, valueOf_lt(pair.fst), Native::pow_le_pow_right(n = 2, by ground(), le)));
         let v := Bits::ofBytes(64, pair.fst);
-        let num: v.toNat() = (V % pow(2, 64)) := Native::toNat_ofNat(64, V);
-        let lt': Lt(v.toNat(), pow(2, n)) := Path::carry(λ (z: ℕ) => Lt(z, pow(2, n)), Path::back(num), lt);
-        let one: Bits::zext(n, v).toNat() = v.toNat() :=
-            Path::then(Native::toNat_ofNat(n, v.toNat()), Native::mod_eq_of_lt(lt'));
+        let num: v.to_nat() = (V % pow(2, 64)) := Native::toNat_ofNat(64, V);
+        let lt': Lt(v.to_nat(), pow(2, n)) := Path::carry(λ (z: ℕ) => Lt(z, pow(2, n)), Path::back(num), lt);
+        let one: Bits::zext(n, v).to_nat() = v.to_nat() :=
+            Path::then(Native::toNat_ofNat(n, v.to_nat()), Native::mod_eq_of_lt(lt'));
         let same: Bits::zext(64, Bits::zext(n, v)) = v :=
             Path::then(Path::along(λ (z: ℕ) => bv(z, 64), one), zext_self(64, v));
         (Path::carry(λ (z: Bits(64)) => Bits::zext(64, Bits::zext(n, z)) = z, pair.snd.fst, same),
@@ -466,7 +466,7 @@ namespace Address {
         e: Address::displaced(rm, sib, form, scale, bits, disp) = Some(rb),
     ): (¬(form = 0) → ¬(rb.modBits = 0)) × Displaces(scale, bits, false, rb, rm, sib, disp) {
         let P := λ (r: RmBytes) => (¬(form = 0) → ¬(r.modBits = 0)) × Displaces(scale, bits, false, r, rm, sib, disp);
-        let short := Prefixes::byte(disp.toNat() / scale);
+        let short := Prefixes::byte(disp.to_nat() / scale);
         let back := Bits::sext(64, short) * Bits::ofNat(64, scale);
         let wide := λ (xs: List<Byte>) => RmBytes(modBits = 2, rm = rm, rest = sib ++ xs);
         let choice :=
@@ -1075,23 +1075,23 @@ namespace Address {
         short_back_less(pow(2, j), _, _, step, pos, top)
     }
 
-    theorem short_back_low(b: Byte): Bits::sext(64, b).toNat() % pow(2, 8) = b.toNat() {
-        Path::then(Path::back(Native::toNat_ofNat(8, Bits::sext(64, b).toNat())), Path::along(λ (z: Byte) => z.toNat(), Path::then(Path::back(zext_self(8, Bits::zext(8, Bits::sext(64, b)))), zext_sext(8, 8, le_of_leb(8, 8, Refl()), le_of_leb(8, 64, Refl()), b))))
+    theorem short_back_low(b: Byte): Bits::sext(64, b).to_nat() % pow(2, 8) = b.to_nat() {
+        Path::then(Path::back(Native::toNat_ofNat(8, Bits::sext(64, b).to_nat())), Path::along(λ (z: Byte) => z.to_nat(), Path::then(Path::back(zext_self(8, Bits::zext(8, Bits::sext(64, b)))), zext_sext(8, 8, le_of_leb(8, 8, Refl()), le_of_leb(8, 64, Refl()), b))))
     }
 
     theorem short_back_word(j, c: ℕ, hc: pow(2, j) = c, le: Le(j, 56), b: Byte):
-        Prefixes::byte((Bits::sext(64, b) * Bits::ofNat(64, c)).toNat() / c) = b
+        Prefixes::byte((Bits::sext(64, b) * Bits::ofNat(64, c)).to_nat() / c) = b
     {
-        let S := Bits::sext(64, b).toNat();
+        let S := Bits::sext(64, b).to_nat();
         let Q := pow(2, 64 - j);
         let pos: Le(1, c) := Path::carry(λ (z: ℕ) => Le(1, z), hc, Native::one_le_pow(j, 2, short_back_two));
-        let same: Bits::ofNat(64, c).toNat() = c :=
+        let same: Bits::ofNat(64, c).to_nat() = c :=
             Path::then(Native::toNat_ofNat(64, c), Native::mod_eq_of_lt(Path::carry(λ (z: ℕ) => Lt(z, pow(2, 64)), hc, short_back_small(j, le))));
         let whole: pow(2, 64) = (c * Q) :=
             Path::then(Path::along(λ (z: ℕ) => pow(2, z), short_back_split(j, 64, short_back_down(j, le))), Path::then(pow_add(j, 64 - j), Path::along(λ (z: ℕ) => z * Q, hc)));
-        let v: (Bits::sext(64, b) * Bits::ofNat(64, c)).toNat() = ((S * c) % (c * Q)) :=
-            Path::then(BitVec::toNat_mul_mod(Bits::sext(64, b), Bits::ofNat(64, c)), Path::then(Path::along(λ (z: ℕ) => (S * z) % pow(2, 64), same), Path::along(λ (z: ℕ) => (S * c) % z, whole)));
-        let d: (Bits::sext(64, b) * Bits::ofNat(64, c)).toNat() / c = S % Q :=
+        let v: (Bits::sext(64, b) * Bits::ofNat(64, c)).to_nat() = ((S * c) % (c * Q)) :=
+            Path::then(BitVec::to_nat_mul_mod(Bits::sext(64, b), Bits::ofNat(64, c)), Path::then(Path::along(λ (z: ℕ) => (S * z) % pow(2, 64), same), Path::along(λ (z: ℕ) => (S * c) % z, whole)));
+        let d: (Bits::sext(64, b) * Bits::ofNat(64, c)).to_nat() / c = S % Q :=
             Path::then(Path::along(λ (z: ℕ) => z / c, v), short_back_mul(S, c, Q, pos, Native::one_le_pow(64 - j, 2, short_back_two)));
         Native::word_ext(_, _, Path::then(Native::toNat_ofNat(8, _), Path::then(Path::along(λ (z: ℕ) => z % pow(2, 8), d), Path::then(mod_pow(S, 8, 64 - j, short_back_room(j, le)), short_back_low(b)))))
     }
@@ -1104,15 +1104,15 @@ namespace Address {
     }
 
     theorem short_back_at(j, c: ℕ, hc: pow(2, j) = c, le: Le(j, 56), b: Byte):
-        beq(Prefixes::byte((Bits::sext(64, b) * Bits::ofNat(64, c)).toNat() / c), b)
+        beq(Prefixes::byte((Bits::sext(64, b) * Bits::ofNat(64, c)).to_nat() / c), b)
     {
-        let same: Prefixes::byte((Bits::sext(64, b) * Bits::ofNat(64, c)).toNat() / c) = b :=
+        let same: Prefixes::byte((Bits::sext(64, b) * Bits::ofNat(64, c)).to_nat() / c) = b :=
             short_back_word(j, c, hc, le, b);
         Path::carry(λ (z: Byte) => beq(z, b), Path::back(same), Basics::beq_self(b))
     }
 
     theorem short_back_scale(j, c: ℕ, hc: pow(2, j) = c, le: Le(j, 56)):
-        List::range(256).all(λ n => beq(Prefixes::byte((Bits::sext(64, Prefixes::byte(n)) * Bits::ofNat(64, c)).toNat() / c), Prefixes::byte(n)))
+        List::range(256).all(λ n => beq(Prefixes::byte((Bits::sext(64, Prefixes::byte(n)) * Bits::ofNat(64, c)).to_nat() / c), Prefixes::byte(n)))
     {
         short_back_all(_, λ (n: ℕ) => short_back_at(j, c, hc, le, Prefixes::byte(n)), List::range(256))
     }
@@ -1125,9 +1125,9 @@ namespace Address {
     }
 
     theorem short_back:
-        scales.all(λ c => List::range(256).all(λ n => beq(Prefixes::byte((Bits::sext(64, Prefixes::byte(n)) * Bits::ofNat(64, c)).toNat() / c), Prefixes::byte(n))))
+        scales.all(λ c => List::range(256).all(λ n => beq(Prefixes::byte((Bits::sext(64, Prefixes::byte(n)) * Bits::ofNat(64, c)).to_nat() / c), Prefixes::byte(n))))
     {
-        short_back_eight(λ (c: ℕ) => List::range(256).all(λ n => beq(Prefixes::byte((Bits::sext(64, Prefixes::byte(n)) * Bits::ofNat(64, c)).toNat() / c), Prefixes::byte(n))),
+        short_back_eight(λ (c: ℕ) => List::range(256).all(λ n => beq(Prefixes::byte((Bits::sext(64, Prefixes::byte(n)) * Bits::ofNat(64, c)).to_nat() / c), Prefixes::byte(n))),
             short_back_scale(0, 1, Refl(), le_of_leb(0, 56, Refl())), short_back_scale(1, 2, Refl(), le_of_leb(1, 56, Refl())), short_back_scale(2, 4, Refl(), le_of_leb(2, 56, Refl())), short_back_scale(3, 8, Refl(), le_of_leb(3, 56, Refl())),
             short_back_scale(4, 16, Refl(), le_of_leb(4, 56, Refl())), short_back_scale(5, 32, Refl(), le_of_leb(5, 56, Refl())), short_back_scale(6, 64, Refl(), le_of_leb(6, 56, Refl())), short_back_scale(7, 128, Refl(), le_of_leb(7, 56, Refl())))
     }
@@ -1135,14 +1135,14 @@ namespace Address {
     // By hand.
     theorem all_mem(p: ℕ → Bool, x: ℕ, xs: List<ℕ>, u: Member<_>(x, xs), h: xs.all(p)): p(x) { Members::all(p, u, h) }
 
-    theorem byte_toNat(b: Byte): Prefixes::byte(b.toNat()) = b { zext_self(8, b) }
+    theorem byte_toNat(b: Byte): Prefixes::byte(b.to_nat()) = b { zext_self(8, b) }
 
     theorem short_fits(c: ℕ, hc: Member<_>(c, scales), b: Byte):
-        Prefixes::byte((Bits::sext(64, b) * Bits::ofNat(64, c)).toNat() / c) = b
+        Prefixes::byte((Bits::sext(64, b) * Bits::ofNat(64, c)).to_nat() / c) = b
     {
         let p: ℕ → ℕ → Bool :=
-            λ c n => beq(Prefixes::byte((Bits::sext(64, Prefixes::byte(n)) * Bits::ofNat(64, c)).toNat() / c), Prefixes::byte(n));
-        Path::carry(λ a => Prefixes::byte((Bits::sext(64, a) * Bits::ofNat(64, c)).toNat() / c) = a, byte_toNat(b), Basics::eq_of_beq(_, _, all_range(p(c), 256, 0, b.toNat(), all_mem(λ k => List::range(256).all(p(k)), c, scales, hc, short_back), by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Bits::toNat, Bits::ofNat, List::all, List::range, List::range'), Native::toNat_lt(b))))
+            λ c n => beq(Prefixes::byte((Bits::sext(64, Prefixes::byte(n)) * Bits::ofNat(64, c)).to_nat() / c), Prefixes::byte(n));
+        Path::carry(λ a => Prefixes::byte((Bits::sext(64, a) * Bits::ofNat(64, c)).to_nat() / c) = a, byte_toNat(b), Basics::eq_of_beq(_, _, all_range(p(c), 256, 0, b.to_nat(), all_mem(λ k => List::range(256).all(p(k)), c, scales, hc, short_back), by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Bits::toNat, Bits::ofNat, List::all, List::range, List::range'), Native::toNat_lt(b))))
     }
 
     theorem of_mapped<α, β>(
@@ -1487,9 +1487,9 @@ namespace Address {
         rm: ℕ, sib: List<Byte>, form, scale, k: ℕ, disp: Bits(64), bs, rest: List<Byte>, f: ℕ,
         le: Le(rest.length(), bs.length()),
         one: (beq(form, 0) && beq(disp, bv(0, 64))) = false → Lt(rest.length(), bs.length()) × Lt(0, f),
-        two: (beq(form, 0) && beq(disp, bv(0, 64))) = false → (blt(form, 2) && beq(Bits::sext(64, Prefixes::byte(disp.toNat() / scale)) * Bits::ofNat(64, scale), disp)) = false → (2 = f) × Sigma(λ (xs: List<Byte>) => (Address::signedBytes(k, disp) = Some(xs)) × (bs.length() = (xs.length() + rest.length()))),
+        two: (beq(form, 0) && beq(disp, bv(0, 64))) = false → (blt(form, 2) && beq(Bits::sext(64, Prefixes::byte(disp.to_nat() / scale)) * Bits::ofNat(64, scale), disp)) = false → (2 = f) × Sigma(λ (xs: List<Byte>) => (Address::signedBytes(k, disp) = Some(xs)) × (bs.length() = (xs.length() + rest.length()))),
     ): Written(Address::displaced(rm, sib, form, scale, k, disp), sib ++ bs, rest, (form = f), f, rm) {
-        let short := Prefixes::byte(disp.toNat() / scale);
+        let short := Prefixes::byte(disp.to_nat() / scale);
         let l := Feed::length_append(sib, bs);
         let wide := λ (xs: List<Byte>) => RmBytes(modBits = 2, rm = rm, rest = sib ++ xs);
         let r0 := RmBytes(modBits = 0, rm = rm, rest = sib);
@@ -1530,7 +1530,7 @@ namespace Address {
         sc: Member<_>(c, scales),
         e: Option::map(B = Displacement, Parser::signed(8).feed(bs), λ x => ((x.fst * Bits::ofNat(64, c), s), x.snd)) = Some(((disp, s'), rest)),
     ):
-        Lt(rest.length(), bs.length()) × ((Bits::sext(64, Prefixes::byte(disp.toNat() / c)) * Bits::ofNat(64, c)) = disp)
+        Lt(rest.length(), bs.length()) × ((Bits::sext(64, Prefixes::byte(disp.to_nat() / c)) * Bits::ofNat(64, c)) = disp)
     {
         match bs {
             [] => Feed::none_ne(e),
@@ -1538,7 +1538,7 @@ namespace Address {
                 let q:
                     (((Bits::sext(64, b) * Bits::ofNat(64, c), s), bs): Displacement) = ((disp, s'), rest) := Option::some_inj(_, _, Path::carry(λ (o: Option<Bits(64) × List<Byte>>) => Option::map(B = Displacement, o, λ x => ((x.fst * Bits::ofNat(64, c), s), x.snd)) = Some(((disp, s'), rest)), signed8(bs, b), e));
                 (short_read_less(_, _, Path::along(λ (z: Displacement) => z.snd.length(), q)),
-                    Path::carry(λ (z: Bits(64)) => (Bits::sext(64, Prefixes::byte(z.toNat() / c)) * Bits::ofNat(64, c)) = z, Path::along(λ (z: Displacement) => z.fst.fst, q), Path::along(λ (z: Byte) => Bits::sext(64, z) * Bits::ofNat(64, c), short_fits(c, sc, b))))
+                    Path::carry(λ (z: Bits(64)) => (Bits::sext(64, Prefixes::byte(z.to_nat() / c)) * Bits::ofNat(64, c)) = z, Path::along(λ (z: Displacement) => z.fst.fst, q), Path::along(λ (z: Byte) => Bits::sext(64, z) * Bits::ofNat(64, c), short_fits(c, sc, b))))
             },
         }
     }
@@ -1615,7 +1615,7 @@ namespace Address {
             inr(h) => match h {
                 inl(h) => {
                     let pair := short_read(s, s', scale, disp, bs, rest, sc, Path::carry(at, h, e'));
-                    let c: (blt(form, 2) && beq(Bits::sext(64, Prefixes::byte(disp.toNat() / scale)) * Bits::ofNat(64, scale), disp)) = true :=
+                    let c: (blt(form, 2) && beq(Bits::sext(64, Prefixes::byte(disp.to_nat() / scale)) * Bits::ofNat(64, scale), disp)) = true :=
                         displaced_complete_both(_, _, Native::ltb_iff(form, 2).snd(displaced_complete_two(form, f, le, h)), Path::carry(λ (z: Bits(64)) => beq(z, disp), Path::back(pair.snd), Basics::beq_self(disp)));
                     go(displaced_complete_less(_, _, pair.fst), λ _ => (pair.fst, displaced_complete_pos(f, 0, h)), λ _ n => false_elim(Ground::differ(Path::then(Path::back(n), c))))
                 },

@@ -139,23 +139,23 @@ namespace BitString {
 
 // The access by the byte, given the outcome `o` of the address of the word.
 namespace BitString {
-    fn low(k: Bits(64)) → ℕ { k.toNat() % 8 }
+    fn low(k: Bits(64)) → ℕ { k.to_nat() % 8 }
 
-    theorem low_small(k: Bits(64)): Lt(low(k), 8) { mod_lt(k.toNat(), 8, by omega) }
+    theorem low_small(k: Bits(64)): Lt(low(k), 8) { mod_lt(k.to_nat(), 8, by omega) }
 
-    theorem in_word(sz: Size, k: Bits(64)): Lt(inside(sz, k).toNat(), sz.bytes()) {
+    theorem in_word(sz: Size, k: Bits(64)): Lt(inside(sz, k).to_nat(), sz.bytes()) {
         le_of_leb(_, _, inside_small(sz, k))
     }
 
-    theorem further_at(la: Linear, sz: Size, k: Bits(64)): la + inside(sz, k) = la + bv(inside(sz, k).toNat(), 64) {
-        map_eq(λ (x: Bits(64)) => la + x, _, _, BitVec::ofNat_toNat(inside(sz, k)))
+    theorem further_at(la: Linear, sz: Size, k: Bits(64)): la + inside(sz, k) = la + bv(inside(sz, k).to_nat(), 64) {
+        map_eq(λ (x: Bits(64)) => la + x, _, _, BitVec::of_nat_to_nat(inside(sz, k)))
     }
 
     // The bit in its byte is the bit in its word.
     theorem same_bit(sz: Size, k: Bits(64), m: Bytewise, la: Linear):
         m.word(8, 1, la + inside(sz, k)).bit(low(k)) = m.word(sz.bits(), sz.bytes(), la).bit(place(sz, k))
     {
-        eq_subst_r(λ (a: Linear) => m.word(8, 1, a).bit(low(k)) = m.word(sz.bits(), sz.bytes(), la).bit(place(sz, k)), further_at(la, sz, k), eq_subst_r(λ (i: ℕ) => m.word(8, 1, la + bv(inside(sz, k).toNat(), 64)).bit(low(k)) = m.word(sz.bits(), sz.bytes(), la).bit(i), place_split(sz, k), Bytewise::byte_bit(m, sz.bits(), sz.bytes(), la, eight_bytes(sz), _, low(k), in_word(sz, k), low_small(k))))
+        eq_subst_r(λ (a: Linear) => m.word(8, 1, a).bit(low(k)) = m.word(sz.bits(), sz.bytes(), la).bit(place(sz, k)), further_at(la, sz, k), eq_subst_r(λ (i: ℕ) => m.word(8, 1, la + bv(inside(sz, k).to_nat(), 64)).bit(low(k)) = m.word(sz.bits(), sz.bytes(), la).bit(i), place_split(sz, k), Bytewise::byte_bit(m, sz.bits(), sz.bytes(), la, eight_bytes(sz), _, low(k), in_word(sz, k), low_small(k))))
     }
 
     fn next(op: BtOp, old: Bool) → Bool {
@@ -176,7 +176,7 @@ namespace BitString {
     theorem same_change(op: BtOp, sz: Size, k: Bits(64), m: Bytewise, la: Linear, a: Linear):
         m.write(1, la + inside(sz, k), BtOp::apply(m.word(8, 1, la + inside(sz, k)), low(k), op))(a) = m.write(sz.bytes(), la, BtOp::apply(m.word(sz.bits(), sz.bytes(), la), place(sz, k), op))(a)
     {
-        let j := inside(sz, k).toNat();
+        let j := inside(sz, k).to_nat();
         let at := la + bv(j, 64);
         let n := sz.bytes();
         let word := m.word(sz.bits(), n, la);
@@ -220,7 +220,7 @@ namespace BitString {
     }
 
     theorem byte_place(sz: Size, k: Bits(64), la: Linear, j: ℕ, l: Lt(j, 1)):
-        la + bv(inside(sz, k).toNat(), 64) = (la + inside(sz, k)) + bv(j, 64)
+        la + bv(inside(sz, k).to_nat(), 64) = (la + inside(sz, k)) + bv(j, 64)
     {
         Eq::trans(further_at(la, sz, k), only(la, inside(sz, k), j, l))
     }
@@ -229,14 +229,14 @@ namespace BitString {
         { own: Rights }, sz: Size, k: Bits(64), la: Linear,
         h: Need::Met(own, Need::reads(la, sz.bytes())),
     ): Need::Met(own, Need::reads(la + inside(sz, k), 1)) {
-        λ j l => eq_subst_r(λ (a: Linear) => own.Readable(a), byte_place(sz, k, la, j, l), h(inside(sz, k).toNat(), in_word(sz, k)))
+        λ j l => eq_subst_r(λ (a: Linear) => own.Readable(a), byte_place(sz, k, la, j, l), h(inside(sz, k).to_nat(), in_word(sz, k)))
     }
 
     theorem writes_part(
         { own: Rights }, sz: Size, k: Bits(64), la: Linear,
         h: Need::Met(own, Need::writes(la, sz.bytes())),
     ): Need::Met(own, Need::writes(la + inside(sz, k), 1)) {
-        λ j l => eq_subst_r(λ (a: Linear) => own.writes(a), byte_place(sz, k, la, j, l), h(inside(sz, k).toNat(), in_word(sz, k)))
+        λ j l => eq_subst_r(λ (a: Linear) => own.writes(a), byte_place(sz, k, la, j, l), h(inside(sz, k).to_nat(), in_word(sz, k)))
     }
 }
 

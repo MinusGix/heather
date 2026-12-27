@@ -62,12 +62,12 @@ namespace Native {
     // a program don't depend on where it is loaded.
     //
     // How far it is to `to` from the end of an instruction of `n` bytes at `k`.
-    fn from_to(k, n, to: ℕ) → Bits(64) { BitVec::sub(BitVec::ofNat(to), BitVec::ofNat(k + n)) }
+    fn from_to(k, n, to: ℕ) → Bits(64) { BitVec::sub(BitVec::of_nat(to), BitVec::of_nat(k + n)) }
 
-    fn jmp_line(by_: Bits(64)) → AsmLine { AsmLine::mk([BitVec::ofNat(233), ..distance(by_)], Asm::jmp(by_)) }
+    fn jmp_line(by_: Bits(64)) → AsmLine { AsmLine::mk([BitVec::of_nat(233), ..distance(by_)], Asm::jmp(by_)) }
 
     fn jcc_line(c: Cond, by_: Bits(64)) → AsmLine {
-        AsmLine::mk([BitVec::ofNat(15), BitVec::ofNat(128 + cond_code(c)), ..distance(by_)], Asm::jcc(c, by_))
+        AsmLine::mk([BitVec::of_nat(15), BitVec::of_nat(128 + cond_code(c)), ..distance(by_)], Asm::jcc(c, by_))
     }
 
     fn jump_to(k, to: ℕ) → AsmLine { jmp_line(from_to(k, 5, to)) }
@@ -76,7 +76,7 @@ namespace Native {
 
     // ## Places
 
-    fn after_bytes(la: Linear, n: ℕ) → Linear { la.add(BitVec::ofNat(n)) }
+    fn after_bytes(la: Linear, n: ℕ) → Linear { la.add(BitVec::of_nat(n)) }
 
     // ## Pieces
 
@@ -426,7 +426,7 @@ namespace Native {
     theorem jump_there(base: Linear, k, n, to: ℕ):
         after_bytes(after_bytes(base, k), n).add(from_to(k, n, to)) = after_bytes(base, to)
     {
-        rw(after_two(base, k, n), after_bytes, from_to, BitVec::add_assoc, BitVec::add_comm(BitVec::ofNat(k + n), _), BitVec::sub_add_cancel);
+        rw(after_two(base, k, n), after_bytes, from_to, BitVec::add_assoc, BitVec::add_comm(BitVec::of_nat(k + n), _), BitVec::sub_add_cancel);
         Refl()
     }
 

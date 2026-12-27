@@ -69,8 +69,8 @@ theorem place_in_word(i, j: ℕ, low: j < 64): (j + 64 * i) / 64 = i ∧ (j + 64
 theorem word_counts(
     x: u64, i: ℕ, ask: ℕ → Bool,
     same: ∀ j: ℕ, j / 64 = i → x.bit_at(j % 64) = ask(j),
-): x.popcount().toNat() = sum(64, λ j => one(ask(j + 64 * i))) {
-    rw(BitVec::popcount_toNat(x), ones_are(64, x));
+): x.popcount().to_nat() = sum(64, λ j => one(ask(j + 64 * i))) {
+    rw(BitVec::popcount_to_nat(x), ones_are(64, x));
     sum_same(64, _, _, λ j low => {
         have ⟨row, bit⟩ := place_in_word(i, j, low);
         by rw(-bit, same(j + 64 * i, row))
@@ -89,42 +89,42 @@ theorem no_more(
 
 theorem count_more(
     count: u64, word: (i: u64) → i < count → u64,
-    fits: (64 * count).toNat() = 64 * count.toNat(),
+    fits: (64 * count).to_nat() = 64 * count.to_nat(),
     ask: ℕ → Bool,
-    same: ∀ i: u64, ∀ low: i < count, ∀ j: ℕ, j / 64 = i.toNat() → word(i, low).bit_at(j % 64) = ask(j),
+    same: ∀ i: u64, ∀ low: i < count, ∀ j: ℕ, j / 64 = i.to_nat() → word(i, low).bit_at(j % 64) = ask(j),
     i, n: u64, low: i < count,
-    so_far: n.toNat() = how_many(64 * i.toNat(), ask),
-): (n + word(i, low).popcount()).toNat() = how_many(64 * Succ(i.toNat()), ask) {
-    let more := sum(64, λ j => one(ask(j + 64 * i.toNat())));
-    have here: word(i, low).popcount().toNat() = more := word_counts(word(i, low), i.toNat(), ask, same(i, low));
-    have size: 64 * Succ(i.toNat()) = 64 + 64 * i.toNat() := by omega;
-    have all: more + how_many(64 * i.toNat(), ask) = how_many(64 * Succ(i.toNat()), ask) := {
+    so_far: n.to_nat() = how_many(64 * i.to_nat(), ask),
+): (n + word(i, low).popcount()).to_nat() = how_many(64 * Succ(i.to_nat()), ask) {
+    let more := sum(64, λ j => one(ask(j + 64 * i.to_nat())));
+    have here: word(i, low).popcount().to_nat() = more := word_counts(word(i, low), i.to_nat(), ask, same(i, low));
+    have size: 64 * Succ(i.to_nat()) = 64 + 64 * i.to_nat() := by omega;
+    have all: more + how_many(64 * i.to_nat(), ask) = how_many(64 * Succ(i.to_nat()), ask) := {
         rw(size);
-        sum_more(64 * i.toNat(), λ j => one(ask(j)), 64)
+        sum_more(64 * i.to_nat(), λ j => one(ask(j)), 64)
     };
-    have few: how_many(64 * Succ(i.toNat()), ask) <= 64 * Succ(i.toNat()) := at_most(ask, _);
+    have few: how_many(64 * Succ(i.to_nat()), ask) <= 64 * Succ(i.to_nat()) := at_most(ask, _);
     plus(n, word(i, low).popcount(), 64 * count, _, _, so_far, here, no_more(all, few, low, fits)).trans(add_comm(_, _).trans(all))
 }
 
 theorem count_round(
     count: u64, word: (i: u64) → i < count → u64,
-    fits: (64 * count).toNat() = 64 * count.toNat(),
+    fits: (64 * count).to_nat() = 64 * count.to_nat(),
     ask: ℕ → Bool,
-    same: ∀ i: u64, ∀ low: i < count, ∀ j: ℕ, j / 64 = i.toNat() → word(i, low).bit_at(j % 64) = ask(j),
+    same: ∀ i: u64, ∀ low: i < count, ∀ j: ℕ, j / 64 = i.to_nat() → word(i, low).bit_at(j % 64) = ask(j),
     i, n: u64,
     under: i < count,
-    so_far: n.toNat() = how_many(64 * i.toNat(), ask),
-): count_word(count, word, i, n).toNat() = how_many(64 * Succ(i.toNat()), ask) {
+    so_far: n.to_nat() = how_many(64 * i.to_nat(), ask),
+): count_word(count, word, i, n).to_nat() = how_many(64 * Succ(i.to_nat()), ask) {
     if low: i < count { count_more(count, word, fits, ask, same, i, n, _, so_far) } else { match low(under) {} }
 }
 
-theorem no_words(n: ℕ, few: n <= 64 * 0): (0: u64).toNat() = n { by omega }
+theorem no_words(n: ℕ, few: n <= 64 * 0): (0: u64).to_nat() = n { by omega }
 
 theorem count_set_is(
     count: u64, word: (i: u64) → i < count → u64,
-    fits: (64 * count).toNat() = 64 * count.toNat(),
+    fits: (64 * count).to_nat() = 64 * count.to_nat(),
     ask: ℕ → Bool,
-    same: ∀ i: u64, ∀ low: i < count, ∀ j: ℕ, j / 64 = i.toNat() → word(i, low).bit_at(j % 64) = ask(j),
-): count_set(count, word).toNat() = how_many(64 * count.toNat(), ask) {
-    Loop::words_rule(count_set::loop(count, word), Refl(), λ i n => n.toNat() = how_many(64 * i, ask), λ i n low so_far => count_round(count, word, fits, ask, same, i, n, low, so_far), 0, no_words(how_many(64 * 0, ask), at_most(ask, 64 * 0)))
+    same: ∀ i: u64, ∀ low: i < count, ∀ j: ℕ, j / 64 = i.to_nat() → word(i, low).bit_at(j % 64) = ask(j),
+): count_set(count, word).to_nat() = how_many(64 * count.to_nat(), ask) {
+    Loop::words_rule(count_set::loop(count, word), Refl(), λ i n => n.to_nat() = how_many(64 * i, ask), λ i n low so_far => count_round(count, word, fits, ask, same, i, n, low, so_far), 0, no_words(how_many(64 * 0, ask), at_most(ask, 64 * 0)))
 }

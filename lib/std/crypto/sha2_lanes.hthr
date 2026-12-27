@@ -81,7 +81,7 @@ namespace Sha2 {
 // # All rounds
 
 namespace Sha2 {
-    fn constants(p: Sha2) → List<BitVec(p.width())> { p.k.map(λ v => BitVec::ofNat(v)) }
+    fn constants(p: Sha2) → List<BitVec(p.width())> { p.k.map(λ v => BitVec::of_nat(v)) }
 
     // What round `i` adds.
     fn added(p: Sha2, ws: List<BitVec(p.width())>, i: ℕ) → BitVec(p.width()) {
@@ -95,9 +95,9 @@ namespace Sha2 {
     }
 
     theorem constant_at(p: Sha2, i: ℕ, h: i < p.constants().len()): p.constants().get(i) = Some(p.word(p.k, i)) {
-        have in_it: i < p.k.len() := { rw(len_map(p.k, λ v => BitVec::ofNat(v)).symm); h };
+        have in_it: i < p.k.len() := { rw(len_map(p.k, λ v => BitVec::of_nat(v)).symm); h };
         have there: p.k.get(i) = Some(at(p.k, i, in_it)) := at_nth(p.k, i, in_it);
-        nth_map_some(p.k, λ v => BitVec::ofNat(v), i, _, there).trans(cong_fn(λ v => Some(BitVec::ofNat(or_pad(v, 0))), there.symm))
+        nth_map_some(p.k, λ v => BitVec::of_nat(v), i, _, there).trans(cong_fn(λ v => Some(BitVec::of_nat(or_pad(v, 0))), there.symm))
     }
 
     // Four constants and four words, added at once.
@@ -168,7 +168,7 @@ namespace Sha2 {
         h: Turned(p, block, s, n, now),
     ): Turned(p, block, s, n + 4, p.turn(now, Lanes::load(p.constants(), n, 4, there))) {
         let ws := p.schedule(block);
-        have many: p.constants().len() = p.rounds() := len_map(p.k, λ v => BitVec::ofNat(v));
+        have many: p.constants().len() = p.rounds() := len_map(p.k, λ v => BitVec::of_nat(v));
         have words: ∀ j: ℕ, ∀ less: j < 4, now.a.lane(j, less) = p.window_word(ws, n + j) :=
             λ j less => h.a(j, less).trans(schedule_word(p, block, full, n + j, by omega, enough).symm);
         have rounds: p.four_rounds(now.state, Lanes::both(BitVec::add, Lanes::load(p.constants(), n, 4, there), now.a)).state() = p.run(ws, 0, n + 4, s) := calc {
@@ -244,7 +244,7 @@ namespace Sha2 {
         state: Sha2Halves(p.width()),
         block: Lanes<BitVec(p.width()), 16>,
     ) → Sha2Halves(p.width()) {
-        have constants: p.constants().len() = p.rounds() := len_map(p.k, λ v => BitVec::ofNat(v));
+        have constants: p.constants().len() = p.rounds() := len_map(p.k, λ v => BitVec::of_nat(v));
         add_halves(state, p.run_by_four(m, by omega, p.begin(state, block)).state)
     }
 

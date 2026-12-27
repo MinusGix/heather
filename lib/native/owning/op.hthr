@@ -236,7 +236,7 @@ namespace Native::Owning {
 
     fn or_zero({ n: ℕ }, x: Option<BitVec(n)>) → BitVec(n) {
         match x {
-            None => BitVec::ofNat(0),
+            None => BitVec::of_nat(0),
             Some(x) => x,
         }
     }
@@ -309,7 +309,7 @@ namespace Native::Owning {
             share => λ v => v.fst,
             full(r) => λ v => is_node(there(v.snd.fst, at_ref(r)(v.fst))),
             step(r, cells, cell, _, _) =>
-                λ v => as_ref(r)(stepped(at_ref(r)(v.fst), v.snd.fst.toNat() * cells + cell)),
+                λ v => as_ref(r)(stepped(at_ref(r)(v.fst), v.snd.fst.to_nat() * cells + cell)),
             get(r, c) => λ v => read_cell(r, c, there(v.snd.fst, at_ref(r)(v.fst))),
             put(c) => λ v => with_thing(v.snd.snd.fst, v.fst, as_thing(c)(v.snd.fst)),
             swap =>
@@ -320,11 +320,11 @@ namespace Native::Owning {
             into(r, ways) => λ v => as_ref(r)(at_ref(r)(v.fst).bind(inward(loans(ways)(v.snd)))),
             take_back(ways) => λ v => given_back(loans(ways)(v.snd.snd), v.fst, v.snd.fst),
             out_of(r, ways) => λ v => as_ref(r)(at_ref(r)(v.fst).bind(outward(loans(ways)(v.snd)))),
-            take_block(_) => λ v => unwritten(v.fst.toNat() + v.snd.fst.toNat()),
-            write_block(_) => λ v => v.fst.replace(v.snd.fst.toNat(), Some(v.snd.snd.fst)),
-            read_block(_) => λ v => or_zero(place_at(v.fst, v.snd.fst.toNat())),
-            size_of_block(_) => λ v => BitVec::ofNat(v.fst.len()),
-            part_of_block(_) => λ v => written(places_from(v.fst, v.snd.fst.toNat(), v.snd.snd.fst.toNat())),
+            take_block(_) => λ v => unwritten(v.fst.to_nat() + v.snd.fst.to_nat()),
+            write_block(_) => λ v => v.fst.replace(v.snd.fst.to_nat(), Some(v.snd.snd.fst)),
+            read_block(_) => λ v => or_zero(place_at(v.fst, v.snd.fst.to_nat())),
+            size_of_block(_) => λ v => BitVec::of_nat(v.fst.len()),
+            part_of_block(_) => λ v => written(places_from(v.fst, v.snd.fst.to_nat(), v.snd.snd.fst.to_nat())),
         }
     }
 
@@ -425,7 +425,7 @@ namespace Native::Owning {
         match o {
             full(r) => λ v => Is(v.snd.fst, at_ref(r)(v.fst), Pointer),
             step(r, cells, cell, bytes, at) =>
-                λ v => Is(v.snd.snd.fst, at_ref(r)(v.fst), λ t => Lands(t, v.snd.fst.toNat() * cells + cell, v.snd.fst.toNat() * bytes + at)),
+                λ v => Is(v.snd.snd.fst, at_ref(r)(v.fst), λ t => Lands(t, v.snd.fst.to_nat() * cells + cell, v.snd.fst.to_nat() * bytes + at)),
             get(r, c) => λ v => Is(v.snd.fst, at_ref(r)(v.fst), Holds(c)),
             put(c) => λ v => Is(v.snd.snd.fst, v.fst, Takes(c)),
             swap => λ v => Is(v.snd.snd.fst, v.fst, Pointer) × Is(v.snd.snd.fst, v.snd.fst, Pointer),
@@ -436,10 +436,10 @@ namespace Native::Owning {
             take_back(ways) => λ v => Fits(v.fst, v.snd.fst, loans(ways)(v.snd.snd), loans(ways)(v.snd.snd))(0),
             out_of(r, ways) => λ v => Goes(outward(loans(ways)(v.snd)), at_ref(r)(v.fst)),
             // Nobody has more room than that. So a program that asks for it has run out.
-            take_block(_) => λ v => v.fst.toNat() + v.snd.fst.toNat() < pow(2, 64),
-            write_block(_) => λ v => v.snd.fst.toNat() < v.fst.len(),
-            read_block(_) => λ v => place_at(v.fst, v.snd.fst.toNat()).IsSome(),
-            part_of_block(_) => λ v => all_there(places_from(v.fst, v.snd.fst.toNat(), v.snd.snd.fst.toNat())),
+            take_block(_) => λ v => v.fst.to_nat() + v.snd.fst.to_nat() < pow(2, 64),
+            write_block(_) => λ v => v.snd.fst.to_nat() < v.fst.len(),
+            read_block(_) => λ v => place_at(v.fst, v.snd.fst.to_nat()).IsSome(),
+            part_of_block(_) => λ v => all_there(places_from(v.fst, v.snd.fst.to_nat(), v.snd.snd.fst.to_nat())),
             _ => λ _ => Unit,
         }
     }

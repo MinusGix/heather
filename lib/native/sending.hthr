@@ -79,7 +79,7 @@ fn File::to_send<F>(s: F × Text) → ℕ { s.snd.len() }
 fn File::pass<F>(s: F × Text, got: Result<u64, Error> × F) → Pass<F × Text, Result<Unit, Error> × F>(File::to_send, s) {
     match got {
         (Ok(n), after) =>
-            if some: 0 < n && n.toNat() <= s.snd.len() { Again(Lower { next: (after, s.snd.drop(n.toNat())), less: Squash::mk(drop_shorter(s.snd, n, some)) }) } else { Done((Err(Error::impossible), after)) },
+            if some: 0 < n && n.to_nat() <= s.snd.len() { Again(Lower { next: (after, s.snd.drop(n.to_nat())), less: Squash::mk(drop_shorter(s.snd, n, some)) }) } else { Done((Err(Error::impossible), after)) },
         (Err(why), after) => Done((Err(why), after)),
     }
 }
@@ -97,13 +97,13 @@ theorem File::goes_on<F>(
     got: Result<u64, Error> × F,
 ): (match got {
     (Ok(n), after) =>
-        if 0 < n && n.toNat() <= t.len() { f(after, t.drop(n.toNat())) } else { (Err(Error::impossible), after) },
+        if 0 < n && n.to_nat() <= t.len() { f(after, t.drop(n.to_nat())) } else { (Err(Error::impossible), after) },
     (Err(why), after) => (Err(why), after),
 }) = Pass::fold(File::to_send, (before, t), File::pass((before, t), got), λ s _ => g(s)) {
     match got {
         (Ok(n), after) => {
             rw(File::pass);
-            if some: 0 < n && n.toNat() <= t.len() { same(t.drop(n.toNat()), drop_shorter(t, n, some), after) } else { Refl() }
+            if some: 0 < n && n.to_nat() <= t.len() { same(t.drop(n.to_nat()), drop_shorter(t, n, some), after) } else { Refl() }
         },
         (Err(_), _) => Refl(),
     }
@@ -114,7 +114,7 @@ theorem File::send_all_is<F: Send>(file: F, t: Text): File::send_all(file, t) = 
 } else {
     match File::send_some(file, t) {
         (Ok(n), after) =>
-            if 0 < n && n.toNat() <= t.len() { File::send_all(after, t.drop(n.toNat())) } else { (Err(Error::impossible), after) },
+            if 0 < n && n.to_nat() <= t.len() { File::send_all(after, t.drop(n.to_nat())) } else { (Err(Error::impossible), after) },
         (Err(why), after) => (Err(why), after),
     }
 } {
@@ -123,7 +123,7 @@ theorem File::send_all_is<F: Send>(file: F, t: Text): File::send_all(file, t) = 
         Refl()
     } else {
         match File::send_some(file, t) {
-            (Ok(n), _) => if 0 < n && n.toNat() <= t.len() { Refl() } else { Refl() },
+            (Ok(n), _) => if 0 < n && n.to_nat() <= t.len() { Refl() } else { Refl() },
             (Err(_), _) => Refl(),
         }
     }

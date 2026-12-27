@@ -27,26 +27,26 @@ import std::tactic::ground;
 
 struct Index<A>(xs: List<A>, N: Type := ℕ, inst number: Natural<N>) {
     at: N,
-    inside: ∥at.toNat() < xs.len()∥,
+    inside: ∥at.to_nat() < xs.len()∥,
 }
 
 struct Gap<A>(xs: List<A>, N: Type := ℕ, inst number: Natural<N>) {
     at: N,
-    inside: ∥at.toNat() <= xs.len()∥,
+    inside: ∥at.to_nat() <= xs.len()∥,
 }
 
-theorem Index::below<A, N: Natural>({ xs: List<A> }, i: Index(xs, N)): i.at.toNat() < xs.len() { i.inside }
+theorem Index::below<A, N: Natural>({ xs: List<A> }, i: Index(xs, N)): i.at.to_nat() < xs.len() { i.inside }
 
-theorem Gap::below<A, N: Natural>({ xs: List<A> }, g: Gap(xs, N)): g.at.toNat() <= xs.len() { g.inside }
+theorem Gap::below<A, N: Natural>({ xs: List<A> }, g: Gap(xs, N)): g.at.to_nat() <= xs.len() { g.inside }
 
 // The same where the number is seen as itself, and not through its class.
 theorem Index::below_nat<A>({ xs: List<A> }, i: Index(xs)): i.at < xs.len() { i.inside }
 
-theorem Index::below_word<A>({ xs: List<A> }, i: Index(xs, u64)): i.at.toNat() < xs.len() { i.inside }
+theorem Index::below_word<A>({ xs: List<A> }, i: Index(xs, u64)): i.at.to_nat() < xs.len() { i.inside }
 
 theorem Gap::below_nat<A>({ xs: List<A> }, g: Gap(xs)): g.at <= xs.len() { g.inside }
 
-theorem Gap::below_word<A>({ xs: List<A> }, g: Gap(xs, u64)): g.at.toNat() <= xs.len() { g.inside }
+theorem Gap::below_word<A>({ xs: List<A> }, g: Gap(xs, u64)): g.at.to_nat() <= xs.len() { g.inside }
 
 register omega Index::below;
 
@@ -63,13 +63,13 @@ register omega Gap::below_word;
 // `xs[i]`, for this list and no other. After an insertion in front the number can still be inside, but another item is there.
 instance<A, N: Natural, xs: List<A>> Operator::Index<List<A>, Index(xs, N), A> {
     within := λ ys i => ys = xs,
-    get := λ ys i h => at(xs, i.at.toNat(), i.inside),
+    get := λ ys i h => at(xs, i.at.to_nat(), i.inside),
 }
 
 // `xs[i] := x`
 instance<A, N: Natural, xs: List<A>> Operator::Store<List<A>, Index(xs, N), A> {
     room := λ ys i => ys = xs,
-    put := λ ys i x h => put_at(xs, i.at.toNat(), x, i.inside),
+    put := λ ys i x h => put_at(xs, i.at.to_nat(), x, i.inside),
 }
 
 fn Index::of<A>(xs: List<A>, i: ℕ, h: ∥i < xs.len()∥ := by omega) → Index(xs) { Index { at: i, inside: h } }

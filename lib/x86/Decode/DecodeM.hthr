@@ -233,7 +233,7 @@ namespace DecodeM {
         if (<- in64BitMode) && (! (<- amd)) { pure(Size16Up::b64) } else { stackOpSize }
     }
 
-    fn lengthCode → DecodeM(ℕ) { if (<- hasEmbeddedRounding) { pure(2) } else { pure((<- head).ll.toNat()) } }
+    fn lengthCode → DecodeM(ℕ) { if (<- hasEmbeddedRounding) { pure(2) } else { pure((<- head).ll.to_nat()) } }
 
     fn length → DecodeM(Length) { pure([Length::v128, Length::v256].getD((<- lengthCode), Length::v512)) }
 
@@ -264,7 +264,7 @@ namespace DecodeM {
 
     // What a one-byte displacement is multiplied by.
     fn dispScale(h: Head, t: TupleType) → ℕ {
-        let whole := operandBytes(16 * pow(2, h.ll.toNat()), t);
+        let whole := operandBytes(16 * pow(2, h.ll.to_nat()), t);
         if h.evexB { broadcastBytes(t).getD(whole) } else { whole }
     }
 

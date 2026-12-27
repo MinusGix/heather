@@ -137,14 +137,14 @@ namespace SumLanes {
 
     // ## What it may assume and what it owes
 
-    fn count(v: View) → ℕ { v.gpr.rsi.toNat() }
+    fn count(v: View) → ℕ { v.gpr.rsi.to_nat() }
 
     fn words(v: View) → List<u32> { v.mem.items(4, v.gpr.rdi, count(v)) }
 
     theorem len_words(v: View): words(v).len() = count(v) { Bytewise::len_items(v.mem, 4, v.gpr.rdi, count(v)) }
 
     theorem fits(v: View): words(v).len() < pow(2, 64) {
-        have small: count(v) < pow(2, 64) := BitVec::toNat_lt_pow(v.gpr.rsi);
+        have small: count(v) < pow(2, 64) := BitVec::to_nat_lt_pow(v.gpr.rsi);
         rw(len_words(v));
         small
     }
@@ -183,11 +183,11 @@ namespace SumLanes {
         Refl()
     }
 
-    fn eight(v: View, i: u64, there: i.toNat() + 8 <= words(v).len()) → Lanes<u32, 8> {
-        Lanes::each(λ x => x, Lanes::load(words(v), i.toNat(), 8, there))
+    fn eight(v: View, i: u64, there: i.to_nat() + 8 <= words(v).len()) → Lanes<u32, 8> {
+        Lanes::each(λ x => x, Lanes::load(words(v), i.to_nat(), 8, there))
     }
 
-    theorem round_on(v: View, x: Lanes<u32, 8>, i: u64, there: i.toNat() + 8 <= words(v).len()):
+    theorem round_on(v: View, x: Lanes<u32, 8>, i: u64, there: i.to_nat() + 8 <= words(v).len()):
         rounds(v, x, i) = rounds(v, Lanes::both(λ total x => total + x, x, eight(v, i, there)), i + bv(8, 64))
     {
         Lanes::next_round(x, i, there)
@@ -195,18 +195,18 @@ namespace SumLanes {
 
     theorem rounds_end(
         v: View, x: Lanes<u32, 8>, i: u64,
-        no: ¬(i.toNat() + 8 <= words(v).len()),
+        no: ¬(i.to_nat() + 8 <= words(v).len()),
     ): rounds(v, x, i) = (x, i) {
         Lanes::no_round(x, i, no)
     }
 
-    theorem other_on(v: View, i: u64, total: u32, there: i.toNat() < words(v).len()):
-        others(v, i, total) = others(v, i + 1, total + at(words(v), i.toNat(), there))
+    theorem other_on(v: View, i: u64, total: u32, there: i.to_nat() < words(v).len()):
+        others(v, i, total) = others(v, i + 1, total + at(words(v), i.to_nat(), there))
     {
         cong_fn(λ s => s.snd, Lanes::next_one(i, total, there))
     }
 
-    theorem others_end(v: View, i: u64, total: u32, no: ¬(i.toNat() < words(v).len())): others(v, i, total) = total {
+    theorem others_end(v: View, i: u64, total: u32, no: ¬(i.to_nat() < words(v).len())): others(v, i, total) = total {
         cong_fn(λ s => s.snd, Lanes::no_more(i, total, no))
     }
 
@@ -243,7 +243,7 @@ namespace SumLanes {
     record Rounds(v: View, base: Linear, k: ℕ, w: View) {
         x: Lanes<u32, 8>,
         s: Mess,
-        left: s.rcx.toNat() + k = count(v),
+        left: s.rcx.to_nat() + k = count(v),
         same: rounds(v, x, s.rcx) = rounds(v, none, 0),
         held: Totals(x, s.low0, s.low1),
         at: w = standing(v, base, 10, s),
@@ -253,7 +253,7 @@ namespace SumLanes {
     record Summed(v: View, base: Linear, w: View) {
         x: Lanes<u32, 8>,
         s: Mess,
-        inside: s.rcx.toNat() <= count(v),
+        inside: s.rcx.to_nat() <= count(v),
         same: rounds(v, none, 0) = (x, s.rcx),
         held: Totals(x, s.low0, s.low1),
         at: w = standing(v, base, 43, s),
@@ -264,7 +264,7 @@ namespace SumLanes {
     record Others(v: View, base: Linear, k: ℕ, w: View) {
         total: u32,
         s: Mess,
-        left: s.rcx.toNat() + k = count(v),
+        left: s.rcx.to_nat() + k = count(v),
         same: others(v, s.rcx, total) = in_lanes(words(v), fits(v)),
         held: s.rax = Bits::zext(64, total),
         at: w = standing(v, base, 77, s),
@@ -276,9 +276,9 @@ namespace SumLanes {
     theorem times4(x: Bits(64)): (x << 2) = bv(4, 64) * x { by bv_decide }
 
     // The address of word `i`, as the instruction computes it.
-    theorem place(p: Linear, i: Bits(64)): p + Act::scaled(i, Scale::x4) = p + bv(4 * i.toNat(), 64) {
-        have four: bv(4, 64) * i = bv(4 * i.toNat(), 64) :=
-            Eq::trans(cong_fn(λ x => bv(4, 64) * x, BitVec::ofNat_toNat(i).symm), BitVec::ofNat_mul(64, 4, i.toNat()));
+    theorem place(p: Linear, i: Bits(64)): p + Act::scaled(i, Scale::x4) = p + bv(4 * i.to_nat(), 64) {
+        have four: bv(4, 64) * i = bv(4 * i.to_nat(), 64) :=
+            Eq::trans(cong_fn(λ x => bv(4, 64) * x, BitVec::of_nat_to_nat(i).symm), BitVec::of_nat_mul(64, 4, i.to_nat()));
         cong_fn(λ x => p + x, times4(i).trans(four))
     }
 
@@ -311,27 +311,27 @@ namespace SumLanes {
             InLanes::same(InLanes::cleared(_), InLanes::zero(by omega));
         have high: InLanes(none, 4, 4, InLanes::packed(64, PackedOp::pxor, v.vec.y1.low(), v.vec.y1.low())) :=
             InLanes::same(InLanes::cleared(_), InLanes::zero(by omega));
-        have all: Bits::zext(64, Bits::zext(32, v.gpr.rcx) ⊕ Bits::zext(32, v.gpr.rcx)).toNat() + count(v) = count(v) :=
-            cong_fn(λ x => x.toNat() + count(v), clear).trans(Lanes::from_zero(count(v)));
+        have all: Bits::zext(64, Bits::zext(32, v.gpr.rcx) ⊕ Bits::zext(32, v.gpr.rcx)).to_nat() + count(v) = count(v) :=
+            cong_fn(λ x => x.to_nat() + count(v), clear).trans(Lanes::from_zero(count(v)));
         Program::run(own := own.using(features), base := base, lines := code, p, [10], Rounds(v, base, count(v)), 0, v, start.trans(Linear::plus_zero(base).symm), λ us => Rounds(x = none, s = _, left = all, same = cong_fn(rounds(v, none), clear), held = Totals(low = low, high = high), at = Refl(), up = Eq::trans(Refl(), up)))
     }
 
     // ## One round of eight
 
     theorem loaded(
-        v: View, i: Bits(64), there: i.toNat() + 8 <= words(v).len(), a: Linear, from, d: ℕ,
+        v: View, i: Bits(64), there: i.to_nat() + 8 <= words(v).len(), a: Linear, from, d: ℕ,
         inside: from + 4 <= 8,
-        far: d = 4 * (i.toNat() + from),
+        far: d = 4 * (i.to_nat() + from),
         e: a = v.gpr.rdi + bv(d, 64),
     ): InLanes(eight(v, i, there), from, 4, v.mem.word(128, 16, a)) {
-        InLanes::same(cong_fn(v.mem.word(128, 16), e.trans(cong_fn(λ d => v.gpr.rdi + bv(d, 64), far))), InLanes::as_it_is(Bytewise::loaded(v.mem, 4, v.gpr.rdi, count(v), i.toNat(), 8, there, from, 4, inside, le_of_leb(16, 16, Refl()))))
+        InLanes::same(cong_fn(v.mem.word(128, 16), e.trans(cong_fn(λ d => v.gpr.rdi + bv(d, 64), far))), InLanes::as_it_is(Bytewise::loaded(v.mem, 4, v.gpr.rdi, count(v), i.to_nat(), 8, there, from, 4, inside, le_of_leb(16, 16, Refl()))))
     }
 
     // The first address of a round is `d` bytes from the start, and so on.
     theorem at_half(v: View, i: Bits(64), from: ℕ):
-        v.gpr.rdi + Act::scaled(i, Scale::x4) + bv(4 * from, 64) = v.gpr.rdi + bv(4 * (i.toNat() + from), 64)
+        v.gpr.rdi + Act::scaled(i, Scale::x4) + bv(4 * from, 64) = v.gpr.rdi + bv(4 * (i.to_nat() + from), 64)
     {
-        Eq::trans(cong_fn(λ a => a + bv(4 * from, 64), place(v.gpr.rdi, i)), Eq::trans(Linear::plus_plus(v.gpr.rdi, 4 * i.toNat(), 4 * from), cong_fn(λ d => v.gpr.rdi + bv(d, 64), by omega)))
+        Eq::trans(cong_fn(λ a => a + bv(4 * from, 64), place(v.gpr.rdi, i)), Eq::trans(Linear::plus_plus(v.gpr.rdi, 4 * i.to_nat(), 4 * from), cong_fn(λ d => v.gpr.rdi + bv(d, 64), by omega)))
     }
 
     theorem round(
@@ -344,7 +344,7 @@ namespace SumLanes {
         Eventually(own.using(features), Eventually::Around(Rounds(v, base), Summed(v, base), k), standing(v, base, 10, h.s))
     {
         let s := h.s;
-        let i := s.rcx.toNat();
+        let i := s.rcx.to_nat();
         let next := s.rcx + bv(8, 64);
         have left: i + k = count(v) := h.left;
         have within: i <= count(v) := by omega;
@@ -400,7 +400,7 @@ namespace SumLanes {
         { own: Rights }, { base: Linear },
         p: Program(own.using(features), base, code),
         v, w: View, h: Summed(v, base, w),
-    ): Eventually(own.using(features), Others(v, base, sub(count(v), h.s.rcx.toNat())), standing(v, base, 43, h.s)) {
+    ): Eventually(own.using(features), Others(v, base, sub(count(v), h.s.rcx.to_nat())), standing(v, base, 43, h.s)) {
         let s := h.s;
         let a := InLanes::packed(32, PackedOp::padd, s.low0, s.low1);
         let b := InLanes::packed(32, PackedOp::padd, a, InLanes::down(8, a, a));
@@ -411,13 +411,13 @@ namespace SumLanes {
             InLanes::halved_down(n := 2, 32, PackedOp::padd, 8, four, Refl(), le_of_leb(2, 4, Refl()));
         have one: InLanes(last(h.x), 0, 1, c) :=
             InLanes::halved_down(n := 1, 32, PackedOp::padd, 4, two, Refl(), le_of_leb(1, 4, Refl()));
-        have left: s.rcx.toNat() + sub(count(v), s.rcx.toNat()) = count(v) := {
-            have inside: s.rcx.toNat() <= count(v) := h.inside;
+        have left: s.rcx.to_nat() + sub(count(v), s.rcx.to_nat()) = count(v) := {
+            have inside: s.rcx.to_nat() <= count(v) := h.inside;
             by omega
         };
         have same: others(v, s.rcx, together(h.x)) = in_lanes(words(v), fits(v)) :=
             cong_fn(λ w => others(v, w.snd, together(w.fst)), h.same.symm);
-        Program::run(own := own.using(features), base := base, lines := code, p, [77], Others(v, base, sub(count(v), s.rcx.toNat())), 43, standing(v, base, 43, s), Refl(), λ us => Others(total = together(h.x), s = Mess(rax = _, rcx = s.rcx, low0 = c, low1 = _, y2 = s.y2, flags = _), left = left, same = same, held = cong_fn(Bits::zext(64), together_is(h.x, c, one)), at = Refl(), up = Eq::trans(Refl(), h.up)))
+        Program::run(own := own.using(features), base := base, lines := code, p, [77], Others(v, base, sub(count(v), s.rcx.to_nat())), 43, standing(v, base, 43, s), Refl(), λ us => Others(total = together(h.x), s = Mess(rax = _, rcx = s.rcx, low0 = c, low1 = _, y2 = s.y2, flags = _), left = left, same = same, held = cong_fn(Bits::zext(64), together_is(h.x, c, one)), at = Refl(), up = Eq::trans(Refl(), h.up)))
     }
 
     // ## The words that are left, one by one
@@ -441,7 +441,7 @@ namespace SumLanes {
         k: ℕ, w: View, h: Others(v, base, k, w),
     ): Eventually(own.using(features), Eventually::Around(Others(v, base), Done(v), k), standing(v, base, 77, h.s)) {
         let s := h.s;
-        let i := s.rcx.toNat();
+        let i := s.rcx.to_nat();
         have left: i + k = count(v) := h.left;
         have all: words(v).len() = count(v) := len_words(v);
         let here := v.gpr.rdi + Act::scaled(s.rcx, Scale::x4);
@@ -456,7 +456,7 @@ namespace SumLanes {
             },
             λ more => {
                 have apart: ¬(i = count(v)) :=
-                    λ e => Compare::unequal(s.rcx, v.gpr.rsi, more, BitVec::toNat_inj(s.rcx, v.gpr.rsi, e));
+                    λ e => Compare::unequal(s.rcx, v.gpr.rsi, more, BitVec::to_nat_inj(s.rcx, v.gpr.rsi, e));
                 have inside: i < count(v) := by omega;
                 have there: i < words(v).len() := by omega;
                 have fewer: sub(k, 1) < k := by omega;
@@ -486,7 +486,7 @@ namespace SumLanes {
         let others_done: ∀ k: ℕ, ∀ w: View, Others(v, base, k, w) → Eventually(mine, Done(v), w) :=
             λ k w h => Eventually::loop(own := mine, Others(v, base), Q := Done(v), λ k w h => Eventually::along(own := mine, Q := Eventually::Around(Others(v, base), Done(v), k), h.at, other(p, v, g, k, w, h)), k, w, h);
         let rest: ∀ w: View, Summed(v, base, w) → Eventually(mine, Done(v), w) :=
-            λ w h => Eventually::along(own := mine, Q := Done(v), h.at, Eventually::then(own := mine, P := Others(v, base, sub(count(v), h.s.rcx.toNat())), Q := Done(v), v := _, adds_up(p, v, w, h), others_done(_)));
+            λ w h => Eventually::along(own := mine, Q := Done(v), h.at, Eventually::then(own := mine, P := Others(v, base, sub(count(v), h.s.rcx.to_nat())), Q := Done(v), v := _, adds_up(p, v, w, h), others_done(_)));
         Eventually::then(own := mine, P := Summed(v, base), Q := Done(v), v := v, Eventually::then(own := mine, P := Rounds(v, base, count(v)), Q := Summed(v, base), v := v, begins(p, v, g.call.up, start), summed), rest)
     }
 }

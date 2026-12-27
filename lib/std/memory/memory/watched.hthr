@@ -28,7 +28,7 @@ namespace Watched<M: Memory> {
     fn note(h: Watched<M>, n: u64, r: Option<u64>, after: M) → Watched<M> {
         match r {
             None => Watched { memory: after, log: h.log, refused: h.refused + 1 },
-            Some(_) => Watched { memory: after, log: [Ask::took(n.toNat()), ..h.log], refused: h.refused },
+            Some(_) => Watched { memory: after, log: [Ask::took(n.to_nat()), ..h.log], refused: h.refused },
         }
     }
 
@@ -37,7 +37,7 @@ namespace Watched<M: Memory> {
     }
 
     fn give(h: Watched<M>, b, n: u64) → Watched<M> {
-        Watched { memory: M.give(h.memory, b, n), log: [Ask::gave(n.toNat()), ..h.log], refused: h.refused }
+        Watched { memory: M.give(h.memory, b, n), log: [Ask::gave(n.to_nat()), ..h.log], refused: h.refused }
     }
 }
 
@@ -85,14 +85,14 @@ theorem Watched::taken<M: Remembers>(
     s: Watched<M>, log: List<Ask>, h: Watched<M>, bs: Contents,
     now: Watched::Now(s, log, h, bs),
     n: u64, r: Option<u64>, after: M,
-    t: Takes(M.Now(s.memory), M.Short(s.memory), log, bs, n.toNat(), r, after),
+    t: Takes(M.Now(s.memory), M.Short(s.memory), log, bs, n.to_nat(), r, after),
 ):
-    Takes(λ (log: List<Ask>) (h: Watched<M>) (bs: Contents) => Watched::Now(s, log, h, bs), λ (h: Watched<M>) (log: List<Ask>) => M.Short(s.memory, h.memory, log), log, bs, n.toNat(), r, h.note(n, r, after))
+    Takes(λ (log: List<Ask>) (h: Watched<M>) (bs: Contents) => Watched::Now(s, log, h, bs), λ (h: Watched<M>) (log: List<Ask>) => M.Short(s.memory, h.memory, log), log, bs, n.to_nat(), r, h.note(n, r, after))
 {
     match r {
         None => NoBlock::mk(Watched::Now::mk(t.now, now.noted), t.why),
         Some(b) =>
-            NewBlock::mk(t.found, t.long, t.free, Watched::Now::mk(t.now, cong(λ (l: List<Ask>) => [Ask::took(n.toNat()), ..l], _, _, now.noted))),
+            NewBlock::mk(t.found, t.long, t.free, Watched::Now::mk(t.now, cong(λ (l: List<Ask>) => [Ask::took(n.to_nat()), ..l], _, _, now.noted))),
     }
 }
 
@@ -101,7 +101,7 @@ instance<M: Remembers> Remembers<Watched<M>> {
     Now := λ s log h bs => Watched::Now(s, log, h, bs),
     Short := λ s h log => M.Short(s.memory, h.memory, log),
     taken := λ s log h bs now n => Watched::taken(s, log, h, bs, now, n, _, _, M.taken(s.memory, log, h.memory, bs, now.inside, n)),
-    given := λ s log h bs now b n ws had long => Watched::Now::mk(M.given(s.memory, log, h.memory, bs, now.inside, b, n, ws, had, long), cong(λ (l: List<Ask>) => [Ask::gave(n.toNat()), ..l], _, _, now.noted)),
+    given := λ s log h bs now b n ws had long => Watched::Now::mk(M.given(s.memory, log, h.memory, bs, now.inside, b, n, ws, had, long), cong(λ (l: List<Ask>) => [Ask::gave(n.to_nat()), ..l], _, _, now.noted)),
     read := λ s log h bs now b i ws had low => M.read(s.memory, log, h.memory, bs, now.inside, b, i, ws, had, low),
     written := λ s log h bs now b i x ws had low => Watched::Now::mk(M.written(s.memory, log, h.memory, bs, now.inside, b, i, x, ws, had, low), now.noted),
     seen := λ s log h bs now b n ws had less R f => M.seen(s.memory, log, h.memory, bs, now.inside, b, n, ws, had, less, R, f),

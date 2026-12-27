@@ -66,16 +66,16 @@ namespace Native::Vectors {
 
     fn word(k: ℕ) → Arg { Arg::at_(k) }
 
-    fn number(k: ℕ) → Arg { Arg::imm(BitVec::ofNat(k)) }
+    fn number(k: ℕ) → Arg { Arg::imm(BitVec::of_nat(k)) }
 
     fn vec(d: ℕ, o: VecOp) → WordIns { WordIns::vector(VecIns::vec_def(d, o)) }
 
     // 16 bytes from `word(base) + word(i) * scale + far` on.
     fn at_index(base, i: ℕ, scale: Scale, far: ℕ) → At {
-        At::mk(word(base), Some((word(i), scale)), BitVec::ofNat(far))
+        At::mk(word(base), Some((word(i), scale)), BitVec::of_nat(far))
     }
 
-    fn at_far(base, far: ℕ) → At { At::mk(word(base), None, BitVec::ofNat(far)) }
+    fn at_far(base, far: ℕ) → At { At::mk(word(base), None, BitVec::of_nat(far)) }
 
     fn add → VecTwo { VecTwo::two_lanes(PackedOp::padd, Size::b32) }
 
@@ -98,7 +98,7 @@ namespace Native::Vectors {
             run_words([vec(14, VecOp::vec_load(at_index(7, 13, Scale::x4, 0))), vec(16, VecOp::vec_two(add, 10, 14)), WordIns::def(18, WordOp::address(at_far(13, 4))), WordIns::moves(both_words(10, 16, [(13, word(18))]))], leave(0));
         let total :=
             run_words([vec(14, VecOp::vec_shuffle(10, 238)), vec(16, VecOp::vec_two(add, 10, 14)), vec(18, VecOp::vec_shuffle(16, 85)), vec(20, VecOp::vec_two(add, 16, 18)), WordIns::vector(VecIns::vec_to(9, 20))], leave(0));
-        run_words([vec(10, VecOp::vec_from(number(0))), WordIns::def(12, WordOp::alu(AluOp::and, Size::b64, word(8), Arg::imm(BitVec::neg(BitVec::ofNat(4))))), WordIns::moves([(13, number(0))])], loop_while(word(13), word(12), round, total))
+        run_words([vec(10, VecOp::vec_from(number(0))), WordIns::def(12, WordOp::alu(AluOp::and, Size::b64, word(8), Arg::imm(BitVec::neg(BitVec::of_nat(4))))), WordIns::moves([(13, number(0))])], loop_while(word(13), word(12), round, total))
     }
 
     // 0:  mov    eax,0           29: cmp    rax,rsi

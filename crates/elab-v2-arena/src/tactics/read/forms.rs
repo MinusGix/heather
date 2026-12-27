@@ -8,7 +8,7 @@ pub(super) struct Rule { pub id: u32, pub head: u32, binders: Vec<Binder>, pub a
 pub(super) enum Does {
     /// `Computes(op, (xs…), e)`
     Op { op: Local, xs: Vec<usize>, e: Local },
-    /// `toNat(x) == e`
+    /// `to_nat(x) == e`
     Holds { x: Local },
     /// `e == f`. With `both`, `e` is a pair. The rule is found by its first part, and
     /// the second is known from then on.
@@ -21,7 +21,7 @@ enum Kind {
     /// Given by the expression, or by a premise about it.
     Plain,
     Width,
-    /// `toNat(x) == m`: the word `x` holds the number `m`.
+    /// `to_nat(x) == m`: the word `x` holds the number `m`.
     Holds { x: usize, m: Local },
     /// The buffer fits in memory.
     Small { of: usize },
@@ -774,8 +774,8 @@ impl Reader<'_, '_, '_> {
         // Reading further would open the sum or the product, down to the bits of a word.
         let x = self.t.term(m)?;
         match self.parts_of_sum(x)? {
-            Some(Parts::Product) => return self.refuse(x, "a product of two numbers that are only known when the program runs can be larger than every word. Multiply words, and use `toNat` for what is said about them"),
-            Some(_) => return self.refuse(x, "a sum of numbers that are only known when the program runs can be larger than every word. Add words, and use `toNat` for what is said about them"),
+            Some(Parts::Product) => return self.refuse(x, "a product of two numbers that are only known when the program runs can be larger than every word. Multiply words, and use `to_nat` for what is said about them"),
+            Some(_) => return self.refuse(x, "a sum of numbers that are only known when the program runs can be larger than every word. Add words, and use `to_nat` for what is said about them"),
             None => {}
         }
         // The length of a list that is known, such as a table, is counted at once.
@@ -819,7 +819,7 @@ impl Reader<'_, '_, '_> {
             }
             _ => {
                 let x = self.t.term(m)?;
-                return self.refuse(x, "no word holds this number, and there is no form for it. Compute with words, and use `toNat` for what is said about them")
+                return self.refuse(x, "no word holds this number, and there is no form for it. Compute with words, and use `to_nat` for what is said about them")
             }
         };
         let Some(w) = want.filter(|&w| w > have.width) else { return Ok(have) };
@@ -915,7 +915,7 @@ impl Reader<'_, '_, '_> {
         if matches!(h, N::Global(id, _) if Some(id) == times) { Some(m) } else { args.into_iter().find_map(|x| self.product_in(x)) }
     }
 
-    /// The word that a theorem ending in `toNat(x) == m` is about.
+    /// The word that a theorem ending in `to_nat(x) == m` is about.
     fn holds(&mut self, rule: &'static str, args: &[Local]) -> Result<(Local, Local)> {
         let id = self.t.id(rule);
         let mut ty = {

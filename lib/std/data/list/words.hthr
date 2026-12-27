@@ -62,7 +62,7 @@ fn len_u64<A>(xs: List<A>) → ℕ { wrap(modulus(), xs.len()) }
 
 theorem len_u64_le<A>(xs: List<A>): len_u64(xs) <= xs.len() { wrap_le(modulus(), xs.len()) }
 
-theorem len_u64_toNat<A>(xs: List<A>, h: xs.len() < modulus()): len_u64(xs) = xs.len() {
+theorem len_u64_to_nat<A>(xs: List<A>, h: xs.len() < modulus()): len_u64(xs) = xs.len() {
     wrap_exact(modulus(), xs.len(), h)
 }
 

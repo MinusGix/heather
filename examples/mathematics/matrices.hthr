@@ -90,7 +90,7 @@ theorem up_to_three: (flights + flights ^ 2 + flights ^ 3)[0, 3] = 2 { Refl() }
 //
 // Nine lights in a square, and each is a button: it switches itself and the ones next to it. All are on. Which buttons turn them off?
 // Pressing twice is the same as not at all, so one counts mod 2.
-inst fn two → DecidableField<Mod(2)> { Mod::decidable_field(Prime::by_test(Refl())) }
+inst fn two → Field<Mod(2)> { Mod::field(Prime::by_test(Refl())) }
 
 fn buttons(n: ℕ) → Matrix<Mod(2), n * n, n * n> {
     Matrix::build(λ i j _ _ => {

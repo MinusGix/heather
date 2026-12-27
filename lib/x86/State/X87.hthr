@@ -92,7 +92,7 @@ namespace X87 {
     // One bit per register, set if it is in use.
     fn shortTags(f: X87) → Bits(8) { Bits::ofLanes(8, 1, λ r => Bits::ofBool(1, f.inUse.get(Bits::ofNat(3, r)))) }
 
-    fn withShortTags(f: X87, x: Bits(8)) → X87 { f with { inUse = Table::ofFn(λ r => x.bit(r.toNat())) } }
+    fn withShortTags(f: X87, x: Bits(8)) → X87 { f with { inUse = Table::ofFn(λ r => x.bit(r.to_nat())) } }
 
     // 0 for a normal number, 1 for zero, 2 for any other contents, 3 if empty. SDM 1 8.1.7.
     fn tag(f: X87, r: Bits(3)) → Bits(2) {
@@ -106,7 +106,7 @@ namespace X87 {
     fn tagWord(f: X87) → Bits(16) { Bits::ofLanes(16, 2, λ r => f.tag(Bits::ofNat(3, r))) }
 
     fn withTagWord(f: X87, x: Bits(16)) → X87 {
-        f with { inUse = Table::ofFn(λ r => bne(x.lane(2, r.toNat()), bv(3, 2))) }
+        f with { inUse = Table::ofFn(λ r => bne(x.lane(2, r.to_nat()), bv(3, 2))) }
     }
 
     fn initial → X87 {

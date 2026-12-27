@@ -401,65 +401,65 @@ namespace BitVec {
     }
 
     theorem space_laws(n: ℕ): SpaceLaws<BitVec(n)>(space(n)) {
-        SpaceLaws::mk(λ (x: BitVec(n)) => same_self(x.toNat()), eq_of_eq_bit(n))
+        SpaceLaws::mk(λ (x: BitVec(n)) => same_self(x.to_nat()), eq_of_eq_bit(n))
     }
 
-    theorem offset_toNat(
+    theorem offset_to_nat(
         n: ℕ, a: BitVec(n), i: ℕ,
-        fits: a.toNat() + i < bv_limit(n),
-    ): a.iterate_increment(i).toNat() = a.toNat() + i {
+        fits: a.to_nat() + i < bv_limit(n),
+    ): a.iterate_increment(i).to_nat() = a.to_nat() + i {
         match i {
-            0 => nflip(plus_zero_right(a.toNat())),
+            0 => nflip(plus_zero_right(a.to_nat())),
             j + 1 with (ih) => {
                 let x := a.iterate_increment(j);
                 let y := one(n := n);
-                let e := ih(Bounds::prev(a.toNat(), j, bv_limit(n), fits));
-                let f := toNat_ofNat(n, 1, Bounds::one_fits(a.toNat(), j, bv_limit(n), fits));
-                let h := Bounds::step(a.toNat(), j, x.toNat(), y.toNat(), bv_limit(n), fits, e, f);
-                nchain(toNat_add_mod(x, y), nchain(mod_of_lt(x.toNat() + y.toNat(), bv_limit(n), h), Bounds::step_eq(a.toNat(), j, x.toNat(), y.toNat(), e, f)))
+                let e := ih(Bounds::prev(a.to_nat(), j, bv_limit(n), fits));
+                let f := to_nat_of_nat(n, 1, Bounds::one_fits(a.to_nat(), j, bv_limit(n), fits));
+                let h := Bounds::step(a.to_nat(), j, x.to_nat(), y.to_nat(), bv_limit(n), fits, e, f);
+                nchain(to_nat_add_mod(x, y), nchain(mod_of_lt(x.to_nat() + y.to_nat(), bv_limit(n), h), Bounds::step_eq(a.to_nat(), j, x.to_nat(), y.to_nat(), e, f)))
             },
         }
     }
 
-    theorem ofNat_offset_toNat(n, base, i: ℕ, fits: base + i < bv_limit(n)):
-        ofNat(base, n := n).iterate_increment(i).toNat() = base + i
+    theorem of_nat_offset_to_nat(n, base, i: ℕ, fits: base + i < bv_limit(n)):
+        of_nat(base, n := n).iterate_increment(i).to_nat() = base + i
     {
-        let a := ofNat(base, n := n);
-        let e := toNat_ofNat(n, base, Bounds::base_fits(base, i, bv_limit(n), fits));
-        nchain(offset_toNat(n, a, i, Bounds::replace(base, a.toNat(), i, bv_limit(n), fits, nflip(e))), cong(λ (k: ℕ) => k + i, a.toNat(), base, e))
+        let a := of_nat(base, n := n);
+        let e := to_nat_of_nat(n, base, Bounds::base_fits(base, i, bv_limit(n), fits));
+        nchain(offset_to_nat(n, a, i, Bounds::replace(base, a.to_nat(), i, bv_limit(n), fits, nflip(e))), cong(λ (k: ℕ) => k + i, a.to_nat(), base, e))
     }
 
     fn numbering(n: ℕ) → Numbering<BitVec(n)>(space(n), bv_limit(n)) {
-        Numbering::mk(λ (x: BitVec(n)) => x.toNat(), λ (x: BitVec(n), y: BitVec(n), ne: ¬(x.toNat() = y.toNat())) => SpaceLaws::same_false(space(n), space_laws(n), x, y, λ (e: x = y) => ne(cong(λ (z: BitVec(n)) => z.toNat(), x, y, e))), offset_toNat(n))
+        Numbering::mk(λ (x: BitVec(n)) => x.to_nat(), λ (x: BitVec(n), y: BitVec(n), ne: ¬(x.to_nat() = y.to_nat())) => SpaceLaws::same_false(space(n), space_laws(n), x, y, λ (e: x = y) => ne(cong(λ (z: BitVec(n)) => z.to_nat(), x, y, e))), offset_to_nat(n))
     }
 
-    theorem space_distinct(n: ℕ, a: BitVec(n), k: ℕ, fits: a.toNat() + k <= bv_limit(n)): space(n).Distinct(a, k) {
+    theorem space_distinct(n: ℕ, a: BitVec(n), k: ℕ, fits: a.to_nat() + k <= bv_limit(n)): space(n).Distinct(a, k) {
         Numbering::spans_distinct(space(n), bv_limit(n), numbering(n), a, k, fits)
     }
 
     theorem space_apart_of(
         n: ℕ, a: BitVec(n), k: ℕ, b: BitVec(n), l: ℕ,
-        disjoint: SpanDisjoint(Span::mk(a.toNat(), k), Span::mk(b.toNat(), l)),
-        fa: a.toNat() + k <= bv_limit(n),
-        fb: b.toNat() + l <= bv_limit(n),
+        disjoint: SpanDisjoint(Span::mk(a.to_nat(), k), Span::mk(b.to_nat(), l)),
+        fa: a.to_nat() + k <= bv_limit(n),
+        fb: b.to_nat() + l <= bv_limit(n),
     ): space(n).Apart(a, k, b, l) {
         Numbering::spans_apart(space(n), bv_limit(n), numbering(n), a, k, b, l, disjoint, fa, fb)
     }
 
     theorem space_apart(
         n: ℕ, a: BitVec(n), k: ℕ, b: BitVec(n), l: ℕ,
-        below: a.toNat() + k <= b.toNat(),
-        fits: b.toNat() + l <= bv_limit(n),
+        below: a.to_nat() + k <= b.to_nat(),
+        fits: b.to_nat() + l <= bv_limit(n),
     ): space(n).Apart(a, k, b, l) {
-        space_apart_of(n, a, k, b, l, Bounds::before(a.toNat(), k, b.toNat(), l, below), Bounds::below(a.toNat(), k, b.toNat(), l, bv_limit(n), below, fits), fits)
+        space_apart_of(n, a, k, b, l, Bounds::before(a.to_nat(), k, b.to_nat(), l, below), Bounds::below(a.to_nat(), k, b.to_nat(), l, bv_limit(n), below, fits), fits)
     }
 
     theorem space_apart_above(
         n: ℕ, a: BitVec(n), k: ℕ, b: BitVec(n), l: ℕ,
-        above: b.toNat() + l <= a.toNat(),
-        fits: a.toNat() + k <= bv_limit(n),
+        above: b.to_nat() + l <= a.to_nat(),
+        fits: a.to_nat() + k <= bv_limit(n),
     ): space(n).Apart(a, k, b, l) {
-        space_apart_of(n, a, k, b, l, Span::mk(b.toNat(), l).disjoint_symm(Span::mk(a.toNat(), k), Bounds::before(b.toNat(), l, a.toNat(), k, above)), fits, Bounds::below(b.toNat(), l, a.toNat(), k, bv_limit(n), above, fits))
+        space_apart_of(n, a, k, b, l, Span::mk(b.to_nat(), l).disjoint_symm(Span::mk(a.to_nat(), k), Bounds::before(b.to_nat(), l, a.to_nat(), k, above)), fits, Bounds::below(b.to_nat(), l, a.to_nat(), k, bv_limit(n), above, fits))
     }
 }
 
@@ -947,18 +947,18 @@ namespace Memory {
 namespace BitVec {
     theorem space_distinct_by_ends(
         { n: ℕ }, { a: BitVec(n) }, { k: ℕ },
-        fits: a.toNat() + k <= bv_limit(n),
+        fits: a.to_nat() + k <= bv_limit(n),
     ): space(n).Distinct(a, k) {
         space_distinct(n, a, k, fits)
     }
 
     theorem space_apart_by_ends(
         { n: ℕ }, { a: BitVec(n) }, { k: ℕ }, { b: BitVec(n) }, { l: ℕ },
-        disjoint: Span::mk(a.toNat(), k).apart(Span::mk(b.toNat(), l)),
-        fa: a.toNat() + k <= bv_limit(n),
-        fb: b.toNat() + l <= bv_limit(n),
+        disjoint: Span::mk(a.to_nat(), k).apart(Span::mk(b.to_nat(), l)),
+        fa: a.to_nat() + k <= bv_limit(n),
+        fb: b.to_nat() + l <= bv_limit(n),
     ): space(n).Apart(a, k, b, l) {
-        space_apart_of(n, a, k, b, l, Span::apart_sound(Span::mk(a.toNat(), k), Span::mk(b.toNat(), l), disjoint), fa, fb)
+        space_apart_of(n, a, k, b, l, Span::apart_sound(Span::mk(a.to_nat(), k), Span::mk(b.to_nat(), l), disjoint), fa, fb)
     }
 }
 

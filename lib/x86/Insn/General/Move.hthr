@@ -48,7 +48,7 @@ namespace Move {
     // The linear address must be aligned. SDM 2 MOVDIR64B names the offset, which may fault too.
     fn requireLine(a: Address) → Sem(Unit) {
         <- ReadWrite::requireAligned(a, 64);
-        Sem::whenShownIf(Choice::movdir64bOffsetAligned, bne((<- ReadWrite::effectiveAddress(a)).toNat() % 64, 0), ReadWrite::misalignedGp(a, 64))
+        Sem::whenShownIf(Choice::movdir64bOffsetAligned, bne((<- ReadWrite::effectiveAddress(a)).to_nat() % 64, 0), ReadWrite::misalignedGp(a, 64))
     }
 }
 
@@ -97,7 +97,7 @@ namespace Move {
             movbeStore(size, dst, src) =>
                 { ReadWrite::writeMem(size.size(), dst, Lanes::reverseLanes(8, (<- ReadWrite::readGpr(size.size(), src)))) },
             bswap(b16, dst) =>
-                { ReadWrite::writeGpr(Size::b16, dst, (<- Sem::undefinedResult(ChipResult::bswap16, 16))([(<- Registers::gpr(dst)).toNat()])) },
+                { ReadWrite::writeGpr(Size::b16, dst, (<- Sem::undefinedResult(ChipResult::bswap16, 16))([(<- Registers::gpr(dst)).to_nat()])) },
             bswap(size, dst) =>
                 { ReadWrite::writeGpr(size.size(), dst, Lanes::reverseLanes(8, (<- ReadWrite::readGpr(size.size(), dst)))) },
             xlat(seg, addressSize) => {

@@ -60,36 +60,36 @@ theorem in_part({ s: Space }, { start, n: u64 }, there: s.Has(start, n)): s.part
 fn whole_part(
     { ws: List<u64> },
     { n, count: u64 },
-    long: ws.len() = n.toNat(),
+    long: ws.len() = n.to_nat(),
     is: n = 512 * count,
-) → ws.len() = (512 * count).toNat() {
-    J(λ (m: u64) _ => ws.len() = m.toNat(), long, is)
+) → ws.len() = (512 * count).to_nat() {
+    J(λ (m: u64) _ => ws.len() = m.to_nat(), long, is)
 }
 
 // # One word
 
 // These two are one instruction each. A word is an item of the width `w64`: the only one in it. `start` is where this memory begins
 // (`item_forms`).
-fn Space::peek_from(s: Space, start, i: u64, is: start = Space::first, there: i.toNat() < s.words.len()) → u64 {
-    at(s.words, i.toNat(), there)
+fn Space::peek_from(s: Space, start, i: u64, is: start = Space::first, there: i.to_nat() < s.words.len()) → u64 {
+    at(s.words, i.to_nat(), there)
 }
 
-fn Space::poke_from(s: Space, start, i, x: u64, is: start = Space::first, there: i.toNat() < s.words.len()) → Space {
-    Space { words: put_at(s.words, i.toNat(), x, there), linux: s.linux }
+fn Space::poke_from(s: Space, start, i, x: u64, is: start = Space::first, there: i.to_nat() < s.words.len()) → Space {
+    Space { words: put_at(s.words, i.to_nat(), x, there), linux: s.linux }
 }
 
-theorem has_whole({ ws: List<u64> }, { i: u64 }, there: i.toNat() < ws.len()): Native::has_item(Native::w64, ws, i) {
+theorem has_whole({ ws: List<u64> }, { i: u64 }, there: i.to_nat() < ws.len()): Native::has_item(Native::w64, ws, i) {
     rw(Native::has_item, Native::whole_word_at(ws, i).left);
     there
 }
 
-theorem Space::peek_is(s: Space, start, i: u64, is: start = Space::first, there: i.toNat() < s.words.len()):
+theorem Space::peek_is(s: Space, start, i: u64, is: start = Space::first, there: i.to_nat() < s.words.len()):
     Native::Computes(Native::Op::peek(Native::w64), (s, (start, (i, ()))), s.peek_from(start, i, is, there))
 {
-    ((is, has_whole(there)), Native::whole_word_at(s.words, i).right.trans(Native::word_at_right(s.words, i.toNat(), there)))
+    ((is, has_whole(there)), Native::whole_word_at(s.words, i).right.trans(Native::word_at_right(s.words, i.to_nat(), there)))
 }
 
-theorem Space::poke_is(s: Space, start, i, x: u64, is: start = Space::first, there: i.toNat() < s.words.len()):
+theorem Space::poke_is(s: Space, start, i, x: u64, is: start = Space::first, there: i.to_nat() < s.words.len()):
     Native::Computes(Native::Op::poke(Native::w64), (s, (start, (i, (x, ())))), s.poke_from(start, i, x, is, there))
 {
     ((is, has_whole(there)), cong(λ (ws: List<u64>) => Space { words: ws, linux: s.linux }, _, _, Native::whole_put(s.words, i, x)))
@@ -99,11 +99,11 @@ register native Space::peek_is;
 
 register native Space::poke_is;
 
-fn Space::peek(s: Space, i: u64, there: i.toNat() < s.words.len()) → u64 {
+fn Space::peek(s: Space, i: u64, there: i.to_nat() < s.words.len()) → u64 {
     s.peek_from(Space::first, i, Refl(), there)
 }
 
-fn Space::poke(s: Space, i, x: u64, there: i.toNat() < s.words.len()) → Space {
+fn Space::poke(s: Space, i, x: u64, there: i.to_nat() < s.words.len()) → Space {
     s.poke_from(Space::first, i, x, Refl(), there)
 }
 
@@ -113,13 +113,13 @@ theorem one_long(s: Space, i: u64, one: s.Has(i, 1)): 0 < s.part(i, 1).len() {
 }
 
 theorem see_first(
-    s: Space, i: u64, one: s.Has(i, 1), there: i.toNat() < s.words.len(),
+    s: Space, i: u64, one: s.Has(i, 1), there: i.to_nat() < s.words.len(),
 ): s.see(i, 1, one, first_word) = s.peek(i, there) {
     let ws := s.part(i, 1);
     have long: 0 < ws.len() := one_long(s, i, one);
-    have found: ws.get(0) = s.words.get(i.toNat() + 0) := nth_window(s.words, by omega);
-    have found: ws.get(0) = s.words.get(i.toNat()) := by rw(found, (by omega: i.toNat() + 0 = i.toNat()));
-    Option::some_inj(_, _, read_index(ws, 0, long).found.symm.trans(found.trans(read_index(s.words, i.toNat(), there).found)))
+    have found: ws.get(0) = s.words.get(i.to_nat() + 0) := nth_window(s.words, by omega);
+    have found: ws.get(0) = s.words.get(i.to_nat()) := by rw(found, (by omega: i.to_nat() + 0 = i.to_nat()));
+    Option::some_inj(_, _, read_index(ws, 0, long).found.symm.trans(found.trans(read_index(s.words, i.to_nat(), there).found)))
 }
 
 // # On the memory
@@ -199,7 +199,7 @@ namespace Native {
         { e: Entrance }, sl: SpaceSlice(e.item), p: Program,
         left: p(e.outside()) = None,
         rest: Vals(e.rest), x: Left(ways_out(e.ways)), r: Left(e.ways),
-        long: left_as_long(sl.len.toNat(), e.ways)(r),
+        long: left_as_long(sl.len.to_nat(), e.ways)(r),
         runs: Returns(p)(e.inside(), (sl.items(), rest), r),
         no_call: native::given::Native::given(e.outside()) = None := by compute,
         is_out: outcome_out(sl.space, sl.start, e.ways)(r) = x := by compute,
@@ -226,9 +226,9 @@ namespace Native {
 
     theorem kept_long(
         { ws: List<u64> }, { n, count: u64 },
-        long: ws.len() = (512 * count).toNat(),
+        long: ws.len() = (512 * count).to_nat(),
         is: n = 512 * count,
-    ): ws.len() = n.toNat() {
+    ): ws.len() = n.to_nat() {
         by rw(long, -is)
     }
 
@@ -310,7 +310,7 @@ register native Native::Space::give_piece::native;
 // # The request to Linux
 
 fn Space::ask_pages(s: &mut Space, start, size: u64, next: Native::asks_pages(s, start, size)) → u64 {
-    let got := Thing::ask(s.linux, Linux::Request::memory(start, size.toNat()));
+    let got := Thing::ask(s.linux, Linux::Request::memory(start, size.to_nat()));
     s := Native::after_answer(s, start, size, got.fst, got.snd);
     got.fst.word
 }
@@ -333,19 +333,20 @@ register native Native::Space::ask_pages::native;
 
 theorem next_start(
     long: u64, { all: ℕ },
-    known: long.toNat() = all,
-    small: long.toNat() <= Space::most,
-): Space::address(long).toNat() = Space::first.toNat() + 8 * all {
+    known: long.to_nat() = all,
+    small: long.to_nat() <= Space::most,
+): Space::address(long).to_nat() = Space::first.to_nat() + 8 * all {
     rw(Space::address);
-    have low: long.toNat() <= 0x400_0000_0000 := small;
-    have first: Space::first.toNat() = 0x10_0000_0000 := Refl();
+    have low: long.to_nat() <= 0x400_0000_0000 := small;
+    have first: Space::first.to_nat() = 0x10_0000_0000 := Refl();
     by omega
 }
 
 theorem next_words(count: u64, few: count <= most_pages):
-    div((4096 * count).toNat(), 8) = (512 * count).toNat() ∧ (4096 * count).toNat() = 8 * div((4096 * count).toNat(), 8)
+    div((4096 * count).to_nat(), 8) = (512 * count).to_nat()
+        ∧ (4096 * count).to_nat() = 8 * div((4096 * count).to_nat(), 8)
 {
-    have low: count.toNat() <= 0x2_0000_0000 := few;
+    have low: count.to_nat() <= 0x2_0000_0000 := few;
     ⟨by omega, by omega⟩
 }
 
@@ -353,8 +354,8 @@ theorem next_room(
     count, long: u64,
     few: count <= most_pages,
     low: 512 * count <= most_words - long,
-    small: long.toNat() <= Space::most,
-): long.toNat() + (512 * count).toNat() <= Space::most {
+    small: long.to_nat() <= Space::most,
+): long.to_nat() + (512 * count).to_nat() <= Space::most {
     by omega
 }
 
@@ -363,17 +364,17 @@ theorem next_page_aligned(
     aligned: ((h.long >> 9) << 9) = h.long, some: 1 <= count, few: count <= most_pages,
 ): Native::page_aligned(Space::address(h.long), 4096 * count) {
     have start := next_start(h.long, h.known, h.small);
-    have first: Space::first.toNat() = 0x10_0000_0000 := Refl();
+    have first: Space::first.to_nat() = 0x10_0000_0000 := Refl();
     have known := h.known;
     have small := h.small;
-    have q: (h.long >> 9).toNat() = h.long.toNat() / 512 := by omega;
-    have p: ((h.long >> 9) << 9).toNat() = (h.long >> 9).toNat() * 512 := by omega;
-    have shifted: ((h.long >> 9) << 9).toNat() = h.long.toNat() := by rw(aligned);
-    have low: count.toNat() <= 0x2_0000_0000 := few;
-    have pos: 1 <= count.toNat() := some;
-    have start_mod: mod(Space::address(h.long).toNat(), 4096) = 0 := by omega;
-    have size_pos: 1 <= (4096 * count).toNat() := by omega;
-    have size_mod: mod((4096 * count).toNat(), 4096) = 0 := by omega;
+    have q: (h.long >> 9).to_nat() = h.long.to_nat() / 512 := by omega;
+    have p: ((h.long >> 9) << 9).to_nat() = (h.long >> 9).to_nat() * 512 := by omega;
+    have shifted: ((h.long >> 9) << 9).to_nat() = h.long.to_nat() := by rw(aligned);
+    have low: count.to_nat() <= 0x2_0000_0000 := few;
+    have pos: 1 <= count.to_nat() := some;
+    have start_mod: mod(Space::address(h.long).to_nat(), 4096) = 0 := by omega;
+    have size_pos: 1 <= (4096 * count).to_nat() := by omega;
+    have size_mod: mod((4096 * count).to_nat(), 4096) = 0 := by omega;
     rw(Native::page_aligned, start_mod, size_mod, leb_true(_, _, size_pos));
     Refl()
 }
@@ -385,11 +386,11 @@ theorem comes_behind(
 ): Native::asks_pages(h.space, Space::address(h.long), 4096 * count) {
     let words := next_words(count, few);
     have start := next_start(h.long, h.known, h.small);
-    have room: h.space.words.len() + div((4096 * count).toNat(), 8) <= Space::most := {
+    have room: h.space.words.len() + div((4096 * count).to_nat(), 8) <= Space::most := {
         rw(words.left, -h.known);
         next_room(count, h.long, few, low, h.small)
     };
-    have eq_size: same((4096 * count).toNat(), 8 * div((4096 * count).toNat(), 8)) := by rw(-words.right, same_self);
+    have eq_size: same((4096 * count).to_nat(), 8 * div((4096 * count).to_nat(), 8)) := by rw(-words.right, same_self);
     rw(Native::asks_pages, Native::comes_next, start, eq_size, same_self, leb_true(_, _, room), next_page_aligned(h, count, aligned, some, few));
     Refl()
 }
@@ -398,15 +399,15 @@ theorem comes_behind(
 theorem same_growing(
     s, t: Space,
     same: s = t,
-    long: u64, k: long.toNat() = s.words.len(), m: long.toNat() <= Space::most, k': long.toNat() = t.words.len(),
-    m': long.toNat() <= Space::most,
+    long: u64, k: long.to_nat() = s.words.len(), m: long.to_nat() <= Space::most, k': long.to_nat() = t.words.len(),
+    m': long.to_nat() <= Space::most,
 ): Growing::mk(s, long, k, m) = Growing::mk(t, long, k', m') {
-    J(λ (t: Space) _ => ∀ k': long.toNat() = t.words.len(), Growing::mk(s, long, k, m) = Growing::mk(t, long, k', m'), λ k' => by rw(Nat::eq_unique(k, k'), le_unique(_, _, m, m')), same)(k')
+    J(λ (t: Space) _ => ∀ k': long.to_nat() = t.words.len(), Growing::mk(s, long, k, m) = Growing::mk(t, long, k', m'), λ k' => by rw(Nat::eq_unique(k, k'), le_unique(_, _, m, m')), same)(k')
 }
 
 struct Longer(h: Growing, count: u64, space: Space) {
-    known: (h.long + 512 * count).toNat() = space.words.len(),
-    small: (h.long + 512 * count).toNat() <= Space::most,
+    known: (h.long + 512 * count).to_nat() = space.words.len(),
+    small: (h.long + 512 * count).to_nat() <= Space::most,
 }
 
 theorem longer_now(
@@ -415,7 +416,7 @@ theorem longer_now(
     low: 512 * count <= most_words - h.long,
     space: Space, new: List<u64>,
     is: space.words = h.space.words ++ new,
-    size: new.len() = (512 * count).toNat(),
+    size: new.len() = (512 * count).to_nat(),
 ): Longer(h, count, space) {
     Longer::mk(grown_long(h.known, longer(h.small, few, low).left, ⟨new, is, size⟩), longer(h.small, few, low).right)
 }
@@ -429,9 +430,9 @@ theorem asked_words(
     Longer(h, count, Space::ask_pages(h.space, Space::address(h.long), 4096 * count, comes_behind(h, count, aligned, some, few, low)).snd)
 {
     let start := Space::address(h.long);
-    let a := Thing::ask(h.space.linux, Linux::Request::memory(start, (4096 * count).toNat())).fst;
-    let new := words_of(a.bytes, div((4096 * count).toNat(), 8));
-    have equal: a.word.eq_bit(start) := { rw((yes: a.word = start)); same_self(start.toNat()) };
+    let a := Thing::ask(h.space.linux, Linux::Request::memory(start, (4096 * count).to_nat())).fst;
+    let new := words_of(a.bytes, div((4096 * count).to_nat(), 8));
+    have equal: a.word.eq_bit(start) := { rw((yes: a.word = start)); same_self(start.to_nat()) };
     have is: Space::ask_pages(h.space, start, 4096 * count, comes_behind(h, count, aligned, some, few, low)).snd.words = h.space.words ++ new :=
         by rw(Space::ask_pages, Native::after_answer, equal);
     longer_now(h, count, few, low, _, new, is, words_of_len(a.bytes, _).trans(next_words(count, few).left))
@@ -450,10 +451,10 @@ theorem not_longer(
     low: 512 * count <= most_words - h.long,
     no: ¬(Space::ask_pages(h.space, Space::address(h.long), 4096 * count, comes_behind(h, count, aligned, some, few, low)).fst = Space::address(h.long)),
 ):
-    h.long.toNat() = Space::ask_pages(h.space, Space::address(h.long), 4096 * count, comes_behind(h, count, aligned, some, few, low)).snd.words.len()
+    h.long.to_nat() = Space::ask_pages(h.space, Space::address(h.long), 4096 * count, comes_behind(h, count, aligned, some, few, low)).snd.words.len()
 {
     let start := Space::address(h.long);
-    let a := Thing::ask(h.space.linux, Linux::Request::memory(start, (4096 * count).toNat())).fst;
+    let a := Thing::ask(h.space.linux, Linux::Request::memory(start, (4096 * count).to_nat())).fst;
     have neq: a.word.eq_bit(start) = false := not_same_word(a.word, start, no);
     have is: Space::ask_pages(h.space, start, 4096 * count, comes_behind(h, count, aligned, some, few, low)).snd.words = h.space.words :=
         by rw(Space::ask_pages, Native::after_answer, neq);
@@ -505,7 +506,7 @@ theorem grown_no(
     is: r = false,
     t: Space,
     same: space = t,
-    known: h.long.toNat() = t.words.len(),
+    known: h.long.to_nat() = t.words.len(),
 ): h.grown(count, few, low, r, space, says) = (false, Growing::mk(t, h.long, known, h.small)) {
     match r {
         true => impossible_tf(is),
@@ -523,7 +524,7 @@ theorem same_request(
     let a := Thing::ask(s.linux, Space::request(at, pages)).fst;
     have equal: a.word.eq_bit(Space::address(at)) := {
         rw((yes: a.word = Space::address(at)));
-        same_self(Space::address(at).toNat())
+        same_self(Space::address(at).to_nat())
     };
     rw(Space::grow);
     if said: Thing::ask(s.linux, Space::request(at, pages)).fst.word = Space::address(at) {
@@ -572,7 +573,7 @@ register native calls_grow;
 
 // # The memory that grows
 
-theorem Growing::known_there(h: Growing, { i: u64 }, low: i < h.long): i.toNat() < h.space.words.len() {
+theorem Growing::known_there(h: Growing, { i: u64 }, low: i < h.long): i.to_nat() < h.space.words.len() {
     have known := h.known;
     by omega
 }
@@ -614,16 +615,16 @@ theorem same_with(
 }
 
 // The part of one word, with another word in it.
-theorem put_one(s: Space, i, x: u64, one: s.Has(i, 1), there: i.toNat() < s.words.len()):
-    s.words.put_window(i.toNat(), put_at(s.part(i, 1), 0, x, one_long(s, i, one))) = put_at(s.words, i.toNat(), x, there)
+theorem put_one(s: Space, i, x: u64, one: s.Has(i, 1), there: i.to_nat() < s.words.len()):
+    s.words.put_window(i.to_nat(), put_at(s.part(i, 1), 0, x, one_long(s, i, one))) = put_at(s.words, i.to_nat(), x, there)
 {
-    List::put_there(s.words, s.part(i, 1), i.toNat(), 1, 0, i.toNat(), x, Space::part_is(s, i, 1), by omega, one_long(s, i, one), by omega, there)
+    List::put_there(s.words, s.part(i, 1), i.to_nat(), 1, 0, i.to_nat(), x, Space::part_is(s, i, 1), by omega, one_long(s, i, one), by omega, there)
 }
 
 theorem calls_put(h: Growing, i, x: u64): Growing::put(h, i, x) = Growing::put_code(h, i, x) {
     rw(Growing::put, Growing::put_code);
     if low: i < h.long {
-        have there: i.toNat() < h.space.words.len() := h.known_there(low);
+        have there: i.to_nat() < h.space.words.len() := h.known_there(low);
         same_with(h, cong(λ (ws: List<u64>) => Space { words: ws, linux: h.space.linux }, _, _, put_one(h.space, i, x, h.one_there(low), there)), Space::on_long(h.space, i, 1, h.has(last_word(low)), λ ws long => set_first(ws, x, long), λ ws long => set_first_long(ws, x, long)), length_replace(_, _, _))
     } else {
         Refl()
@@ -722,9 +723,9 @@ register native Growing::push::native;
 
 // # At the start of a program
 
-theorem no_words({ s: Space }, none: s.words = []): (0: u64).toNat() = s.words.len() { rw(none); Refl() }
+theorem no_words({ s: Space }, none: s.words = []): (0: u64).to_nat() = s.words.len() { rw(none); Refl() }
 
-theorem none_is_few: (0: u64).toNat() <= Space::most { by omega }
+theorem none_is_few: (0: u64).to_nat() <= Space::most { by omega }
 
 // The memory that grows, with nothing in it yet.
 fn begun(memory: Space, none: memory.words = []) → Growing {
@@ -751,22 +752,22 @@ theorem Growing::holds_is(h: Growing, item: Native::Width, start, n: u64):
     match item {
         w8 => λ yes => {
             have all := inside_is(yes);
-            have fits: start.toNat() + n.toNat() <= 8 * h.space.words.len() := by omega;
+            have fits: start.to_nat() + n.to_nat() <= 8 * h.space.words.len() := by omega;
             fits
         },
         w16 => λ yes => {
             have all := inside_is(yes);
-            have fits: start.toNat() + n.toNat() <= 4 * h.space.words.len() := by omega;
+            have fits: start.to_nat() + n.to_nat() <= 4 * h.space.words.len() := by omega;
             fits
         },
         w32 => λ yes => {
             have all := inside_is(yes);
-            have fits: start.toNat() + n.toNat() <= 2 * h.space.words.len() := by omega;
+            have fits: start.to_nat() + n.to_nat() <= 2 * h.space.words.len() := by omega;
             fits
         },
         w64 => λ yes => {
             have all := inside_is(yes);
-            have fits: start.toNat() + n.toNat() <= h.space.words.len() := by omega;
+            have fits: start.to_nat() + n.to_nat() <= h.space.words.len() := by omega;
             fits
         },
     }
@@ -786,7 +787,7 @@ fn Growing::slice(
 fn Growing::word_slice(
     h: Growing,
     start, n: u64,
-    there: start.toNat() + n.toNat() <= h.long.toNat(),
+    there: start.to_nat() + n.to_nat() <= h.long.to_nat(),
 ) → Native::SpaceSlice(Native::Width::w64) {
     Native::SpaceSlice::from_words(h.space, start, n, h.has(there))
 }
@@ -798,7 +799,7 @@ fn Growing::put_slice(
     sl: Native::SpaceSlice(item),
     same: sl.space = h.space,
     xs: List<BitVec(Native::bits(item))>,
-    keeps: xs.len() = sl.len.toNat(),
+    keeps: xs.len() = sl.len.to_nat(),
 ) → Growing {
     have long: sl.put(xs).words.len() = h.space.words.len() := by rw(sl.put_words_len(xs, keeps), same);
     h.with_space(sl.put(xs), long)

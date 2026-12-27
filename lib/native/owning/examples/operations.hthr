@@ -9,9 +9,9 @@ import native::owning::op;
 import native::owning::proofs::rules_right;
 
 namespace Native::Owning::Tried {
-    fn number(n: ℕ) → Thing { Thing::word(64, BitVec::ofNat(n)) }
+    fn number(n: ℕ) → Thing { Thing::word(64, BitVec::of_nat(n)) }
 
-    fn at(i: ℕ) → BitVec(64) { BitVec::ofNat(i) }
+    fn at(i: ℕ) → BitVec(64) { BitVec::of_nat(i) }
 
     // A list of `struct { a: u64, b: u64 }`: `[{4, 40}, {5, 50}]`. Each element is two cells.
     fn pairs() → Thing {

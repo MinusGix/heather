@@ -22,7 +22,7 @@ namespace Native::Spread {
     // ## What fits stays as it is
 
     theorem fitting_stays(size: PackSize, y: Bits(narrow_bits(size))):
-        Sign::saturate(narrow_bits(size), y.toInt(), Sign::signed) = y
+        Sign::saturate(narrow_bits(size), y.to_int(), Sign::signed) = y
     {
         match size {
             wb => Saturate::stays(7, y, _, Refl()),
@@ -36,7 +36,7 @@ namespace Native::Spread {
         have more: narrow_bits(size) <= wide_bits(size) := match size {
             _ => le_of_leb(_, _, Refl()),
         };
-        Eq::trans(cong_fn(λ (v: Int) => Sign::saturate(narrow_bits(size), v, Sign::signed), Eq::trans(BitVec::toInt_sresize(c, wide_bits(size), by omega), BitVec::toInt_sresize(c, narrow_bits(size), fits))), fitting_stays(size, _))
+        Eq::trans(cong_fn(λ (v: Int) => Sign::saturate(narrow_bits(size), v, Sign::signed), Eq::trans(BitVec::to_int_sresize(c, wide_bits(size), by omega), BitVec::to_int_sresize(c, narrow_bits(size), fits))), fitting_stays(size, _))
     }
 
     // The lanes are the words `c` with copies of their highest bit above.

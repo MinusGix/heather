@@ -29,7 +29,7 @@ import std::num;
 
 // The thread's addresses are in the lower half, below 2^47, and it can't write its own code.
 record Rights::Sound(own: Rights) {
-    low: (la: Linear) → own.Owned(la) → Lt(la.toNat(), pow(2, 47)),
+    low: (la: Linear) → own.Owned(la) → Lt(la.to_nat(), pow(2, 47)),
     fixedCode: (la: Linear) → own.writes(la) → own.code(la) = None,
 }
 

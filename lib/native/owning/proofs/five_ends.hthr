@@ -68,7 +68,7 @@ namespace Native::Owning::InHeap {
         index: t.get(at_i) = Some(word_value(i)),
         lies: Lies(wide, s.bs, at_, size, slots),
         x: BitVec(bits(wide)),
-        is: place_at(slots, i.toNat()) = Some(x),
+        is: place_at(slots, i.to_nat()) = Some(x),
         { then: Raw }, { Q: End },
         on: Ends(D, then, t.push(item_value(wide, x)), Q),
     ): Ends(D, call_then(read_routine(C, wide), heap_and(C, now, [start, at_i]), [Ty::word(wide)], then), t, Q) {
@@ -111,9 +111,9 @@ namespace Native::Owning::InHeap {
         i: u64, x: BitVec(bits(wide)),
         index: t.get(at_i) = Some(word_value(i)),
         word: t.get(at_x) = Some(item_value(wide, x)),
-        low: i.toNat() < slots.len(),
+        low: i.to_nat() < slots.len(),
         { then: Raw }, { Q: End },
-        on: (u: Table<Value>) → (m2: X) → Grows(t, u) → (s2: InStep(C, K.is_, was, given, now_with(mid, mid.size + C.moving.len(), Outline::from_on(mid.size, C.moving.len()), [vals.size, ..mid.ours], put_at(mid.places, vals.size, Where::block(start, size, wide))), vals.push(Value::mk(block_ty(wide), slots.replace(i.toNat(), Some(x)))), u, m2)) → Stayed(now, now_with(mid, mid.size + C.moving.len(), Outline::from_on(mid.size, C.moving.len()), [vals.size, ..mid.ours], put_at(mid.places, vals.size, Where::block(start, size, wide))), s.who, s2.who, s.bs, s2.bs, vals.size) → Ends(D, then, u, Q),
+        on: (u: Table<Value>) → (m2: X) → Grows(t, u) → (s2: InStep(C, K.is_, was, given, now_with(mid, mid.size + C.moving.len(), Outline::from_on(mid.size, C.moving.len()), [vals.size, ..mid.ours], put_at(mid.places, vals.size, Where::block(start, size, wide))), vals.push(Value::mk(block_ty(wide), slots.replace(i.to_nat(), Some(x)))), u, m2)) → Stayed(now, now_with(mid, mid.size + C.moving.len(), Outline::from_on(mid.size, C.moving.len()), [vals.size, ..mid.ours], put_at(mid.places, vals.size, Where::block(start, size, wide))), s.who, s2.who, s.bs, s2.bs, vals.size) → Ends(D, then, u, Q),
     ): Ends(D, call_then(write_routine(C, wide), heap_and(C, now, [start, at_i, at_x]), C.moving, then), t, Q) {
         let w :=
             write_one(C, D, K, wide, there_is, was, given, v, vals.size, s.who, s.bs, s.tidy, m, s.holds, o.at_, o.n, i, x, slots, o.lies, o.named, o.once, low);

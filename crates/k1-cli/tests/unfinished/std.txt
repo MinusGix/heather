@@ -89,9 +89,9 @@ std::crypto::sha2_schedule::Sha2::next_four_is
 std::crypto::sha2_schedule::Sha2::schedule_word
 # std::data: trees, tries, heaps, union-find and congruence closure are structures that hold lists and finite maps (issues/small-kernel-opens-structures-first.md)
 # std::data::bitvec: arithmetic on words, which the small kernel does in unary (issues/small-kernel-doubles-its-work-with-each-bit.md)
-std::data::bitvec::bounds::BitVec::u16_max_value_toNat
-std::data::bitvec::bounds::BitVec::u32_max_value_toNat
-std::data::bitvec::bounds::BitVec::u64_max_value_toNat
+std::data::bitvec::bounds::BitVec::u16_max_value_to_nat
+std::data::bitvec::bounds::BitVec::u32_max_value_to_nat
+std::data::bitvec::bounds::BitVec::u64_max_value_to_nat
 std::data::bitvec::bounds::I32::HALF_pow
 std::data::bitvec::bounds::I32::MAX_half
 std::data::bitvec::bounds::I64::HALF_pow

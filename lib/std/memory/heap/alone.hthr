@@ -33,7 +33,7 @@ theorem nothing_fits(xs: List<u64>, none: xs.len() = 0): xs = [] {
     }
 }
 
-fn Alone::nothing(count: u64) → Places { Places::mk(512 * count.toNat(), λ _ => 0, λ _ => [], 0) }
+fn Alone::nothing(count: u64) → Places { Places::mk(512 * count.to_nat(), λ _ => 0, λ _ => [], 0) }
 
 theorem Alone::unchanged(count: u64, b: ℕ): SameSize(Alone::nothing(count), Alone::nothing(count), b) {
     SameSize::mk(Besides::mk(Refl(), λ _ _ => Refl(), λ _ _ => Refl()), Refl())
@@ -45,9 +45,9 @@ instance({ count: u64 }) Moves<Alone(count)> {
     part := λ _ _ => le_refl(0),
     same := λ _ _ _ => Refl(),
     placed := λ _ _ some room => match none_asked(some, room) {},
-    went := λ _ _ _ _ i _ no => match none_held(i.toNat(), no) {},
-    came := λ _ _ _ i _ _ no => match none_held(i.toNat(), no) {},
-    left := λ _ b k _ none => { rw(-none); NoPlace::mk(Alone::unchanged(count, b.toNat()).besides, Refl(), Refl()) },
+    went := λ _ _ _ _ i _ no => match none_held(i.to_nat(), no) {},
+    came := λ _ _ _ i _ _ no => match none_held(i.to_nat(), no) {},
+    left := λ _ b k _ none => { rw(-none); NoPlace::mk(Alone::unchanged(count, b.to_nat()).besides, Refl(), Refl()) },
     write := λ m _ _ => m,
     wrote := λ _ b xs room => {
         have empty := nothing_fits(xs, no_room(_, room));
@@ -59,7 +59,7 @@ instance({ count: u64 }) Moves<Alone(count)> {
 // A heap in a region of its own.
 fn State::alone<count: u64>(
     words: List<u64>,
-    room: 512 * count.toNat() <= words.len(),
+    room: 512 * count.to_nat() <= words.len(),
     region: Region(count),
 ) → State<Alone(count), count> {
     State::new(words, room, region, Alone::mk(), le_refl(_), Refl())

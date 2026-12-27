@@ -116,7 +116,7 @@ namespace Native::Optimize {
 
     fn source_of(o: Op) → Option<Source> {
         match o {
-            word(_, v) => Some(Source::constant(v.toNat())),
+            word(_, v) => Some(Source::constant(v.to_nat())),
             _ => None,
         }
     }
@@ -186,7 +186,7 @@ namespace Native::Optimize {
             carried(n) => with_var(vars, w, ts, var_at(vars, Ty::word(w))(n), rest),
             before(_) => with_var(vars, w, ts, var_at(vars, Ty::word(w))(k), rest),
             constant(c) =>
-                Some(Plain::mk(Terms::op(Op::word(w, BitVec::ofNat(c)), ts, Terms::none, rest.es), λ v => (((), ()), rest.fine(v)))),
+                Some(Plain::mk(Terms::op(Op::word(w, BitVec::of_nat(c)), ts, Terms::none, rest.es), λ v => (((), ()), rest.fine(v)))),
         }
     }
 

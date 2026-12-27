@@ -98,7 +98,7 @@ namespace WriteAll {
     // `r` is left to be written, and there is some. `start` and `size` say where it is.
     record Left(own: Rights, r: List<Byte>, to: Bits(64), start: Linear, size: Bits(64), mem: Bytewise) {
         output: to = bv(1, 64),
-        sized: size.toNat() = r.len(),
+        sized: size.to_nat() = r.len(),
         there: Linux::Text(own, mem, start, r),
         some: ¬(r = []),
         small: r.len() < 140737488355329,
@@ -148,9 +148,9 @@ namespace WriteAll {
 
     theorem is_zero(x: Bits(64), h: beq(x & x, bv(0, 64))): x = bv(0, 64) { by bv_decide }
 
-    theorem not_zero(x: Bits(64), h: beq(x & x, bv(0, 64)) = false): 0 < x.toNat() {
-        have real: ¬(x.toNat() = 0) := λ zero => {
-            have zero: x = bv(0, 64) := BitVec::toNat_inj(x, bv(0, 64), zero);
+    theorem not_zero(x: Bits(64), h: beq(x & x, bv(0, 64)) = false): 0 < x.to_nat() {
+        have real: ¬(x.to_nat() = 0) := λ zero => {
+            have zero: x = bv(0, 64) := BitVec::to_nat_inj(x, bv(0, 64), zero);
             impossible_tf(map_eq(λ (x: Bits(64)) => beq(x & x, bv(0, 64)), _, _, zero).symm.trans(h))
         };
         by omega
@@ -170,7 +170,7 @@ namespace WriteAll {
     ): Eventually(own.using(features), Next(own, base, SendAll::left(v.gpr.rax, r)), v) {
         let x := v.gpr.rax;
         let size := v.gpr.rdx;
-        let n := x.toNat();
+        let n := x.to_nat();
         let After := Next(own, base, SendAll::left(x, r));
         Program::run(own := own.using(features), base := base, lines := code, p, [17, 55], After, 24, v, rip, λ us => (
             λ signal => {
@@ -182,24 +182,24 @@ namespace WriteAll {
                 have real: ¬(x = bv(4, 64).neg()) := Compare::unequal(x, Asm::back(4), real);
                 (
                     λ zero => {
-                        have zero: n = 0 := map_eq(λ (x: Bits(64)) => x.toNat(), _, _, is_zero(x, zero));
+                        have zero: n = 0 := map_eq(λ (x: Bits(64)) => x.to_nat(), _, _, is_zero(x, zero));
                         Next::ends(Ending(rip = Refl(), rax = Refl(), rdi = Bits::cleared(_)), SendAll::gives_up(x, r, real, Inl(zero)))
                     },
                     λ some => (
                         λ all => {
-                            have all: (! blt(n, size.toNat())) = true :=
+                            have all: (! blt(n, size.to_nat())) = true :=
                                 map_eq(λ (b: Bool) => ! b, _, _, Compare::below64(x, size).symm).trans(all);
-                            have all: r.len() <= n := all_of_it(n, size.toNat(), r.len(), all, b.sized);
+                            have all: r.len() <= n := all_of_it(n, size.to_nat(), r.len(), all, b.sized);
                             Next::ends(Ending(rip = Refl(), rax = Refl(), rdi = Bits::cleared(_)), SendAll::gives_up(x, r, real, Inr(all)))
                         },
                         λ part => {
                             have some: 0 < n := not_zero(x, some);
-                            have part: (! blt(n, size.toNat())) = false :=
+                            have part: (! blt(n, size.to_nat())) = false :=
                                 map_eq(λ (b: Bool) => ! b, _, _, Compare::below64(x, size).symm).trans(part);
-                            have part: n < r.len() := only_a_part(n, size.toNat(), r.len(), part, b.sized);
+                            have part: n < r.len() := only_a_part(n, size.to_nat(), r.len(), part, b.sized);
                             have small: r.len() < 140737488355329 := b.small;
                             have less := SendAll::len_left(r, n, by omega);
-                            have word: bv(n, 64) = x := BitVec::ofNat_toNat(x);
+                            have word: bv(n, 64) = x := BitVec::of_nat_to_nat(x);
                             have some': ¬(r.drop(n) = []) := λ none => {
                                 have none: r.drop(n).len() = 0 := map_eq(λ (t: List<Byte>) => t.len(), _, _, none);
                                 by omega

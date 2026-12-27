@@ -308,8 +308,8 @@ theorem DyadicInterval::le_of_below_eq(I, J: DyadicInterval, x, y: Rat):
     }
 }
 
-theorem DyadicInterval::of_int_has(n: Int): DyadicInterval::of_int(n).has(ofInt(n)) {
-    DyadicInterval::has_respects(DyadicInterval::of_int(n), drat(Dyadic::of_int(n)), ofInt(n), drat_int(n), DyadicInterval::point_has(Dyadic::of_int(n)))
+theorem DyadicInterval::of_int_has(n: Int): DyadicInterval::of_int(n).has(Rat::of_int(n)) {
+    DyadicInterval::has_respects(DyadicInterval::of_int(n), drat(Dyadic::of_int(n)), Rat::of_int(n), drat_int(n), DyadicInterval::point_has(Dyadic::of_int(n)))
 }
 
 theorem DyadicInterval::recip_pos_has(
@@ -452,8 +452,8 @@ theorem DyadicInterval::recip_has(I: DyadicInterval, p: ℕ, x: Rat): I.has(x) �
     }
 }
 
-theorem DyadicInterval::fraction(q: Rat): Rat::Same(rmul(ofInt(q.num), ofInt(rd(q)).recip()), q) {
-    same_of_parts(rmul(ofInt(q.num), ofInt(rd(q)).recip()), q, mul_one(q.num), mul_left_one(q.den()))
+theorem DyadicInterval::fraction(q: Rat): Rat::Same(rmul(Rat::of_int(q.num), Rat::of_int(rd(q)).recip()), q) {
+    same_of_parts(rmul(Rat::of_int(q.num), Rat::of_int(rd(q)).recip()), q, mul_one(q.num), mul_left_one(q.den()))
 }
 
 fn MulEnclosure(op: DyadicInterval → DyadicInterval → ℕ → DyadicInterval) → Sort {
@@ -467,7 +467,7 @@ theorem DyadicInterval::of_rat_by_has(
     law: MulEnclosure(op),
     q: Rat, p: ℕ,
 ): DyadicInterval::of_rat_by(op, q, p).has(q) {
-    DyadicInterval::has_respects(DyadicInterval::of_rat_by(op, q, p), rmul(ofInt(q.num), ofInt(rd(q)).recip()), q, DyadicInterval::fraction(q), law(DyadicInterval::of_int(q.num), DyadicInterval::of_int(rd(q)).recip(p), p, ofInt(q.num), ofInt(rd(q)).recip(), DyadicInterval::of_int_has(q.num), DyadicInterval::recip_has(DyadicInterval::of_int(rd(q)), p, ofInt(rd(q)), DyadicInterval::of_int_has(rd(q)))))
+    DyadicInterval::has_respects(DyadicInterval::of_rat_by(op, q, p), rmul(Rat::of_int(q.num), Rat::of_int(rd(q)).recip()), q, DyadicInterval::fraction(q), law(DyadicInterval::of_int(q.num), DyadicInterval::of_int(rd(q)).recip(p), p, Rat::of_int(q.num), Rat::of_int(rd(q)).recip(), DyadicInterval::of_int_has(q.num), DyadicInterval::recip_has(DyadicInterval::of_int(rd(q)), p, Rat::of_int(rd(q)), DyadicInterval::of_int_has(rd(q)))))
 }
 
 theorem DyadicInterval::npow_has(

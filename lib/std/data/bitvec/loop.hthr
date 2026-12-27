@@ -5,11 +5,13 @@ import self::core;
 import self::facts;
 
 namespace BitVec {
-    theorem starts(n: ℕ): ofNat(0, n := n).toNat() = 0 { by omega }
+    theorem starts(n: ℕ): of_nat(0, n := n).to_nat() = 0 { by omega }
 
-    theorem steps(n: ℕ, i, m: BitVec(n), h: i.toNat() < m.toNat()): i.add(ofNat(1)).toNat() = i.toNat() + 1 { by omega }
+    theorem steps(n: ℕ, i, m: BitVec(n), h: i.to_nat() < m.to_nat()): i.add(of_nat(1)).to_nat() = i.to_nat() + 1 {
+        by omega
+    }
 
     inst fn op_count(implicit n: ℕ) → Operator::Count<BitVec(n)> {
-        Operator::Count::mk(λ x => x.toNat(), ofNat(0), λ x => x.add(ofNat(1)), starts(n), λ i m h => steps(n, i, m, h))
+        Operator::Count::mk(λ x => x.to_nat(), of_nat(0), λ x => x.add(of_nat(1)), starts(n), λ i m h => steps(n, i, m, h))
     }
 }

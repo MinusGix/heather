@@ -29,7 +29,7 @@ theorem TrigPattern::bound(n: ℕ):
     Rat::Le(TrigPattern::sigma(n).abs(), rone()) ∧ Rat::Le(TrigPattern::gamma(n).abs(), rone())
 {
     match n {
-        0 => ⟨ofNat_nonneg(1), rle_refl(rone())⟩,
+        0 => ⟨of_nat_nonneg(1), rle_refl(rone())⟩,
         i + 1 with (ih) =>
             ⟨ih.right, le_of_same_of_le(rneg(TrigPattern::sigma(i)).abs(), TrigPattern::sigma(i).abs(), rone(), rabs_neg(TrigPattern::sigma(i)), ih.left)⟩,
     }

@@ -107,7 +107,7 @@ namespace Path {
         base: Linear, end: ℕ, pc: Linear, by': Bits(64),
         here: pc = base + bv(end, 64),
     ): pc + by' = base + bv(target(end, by'), 64) {
-        Eq::trans(map_eq(λ (a: Linear) => a + by', _, _, here), Eq::trans(BitVec::add_assoc(base, bv(end, 64), by'), map_eq(λ (x: Bits(64)) => base + x, _, _, BitVec::ofNat_toNat(bv(end, 64) + by'))))
+        Eq::trans(map_eq(λ (a: Linear) => a + by', _, _, here), Eq::trans(BitVec::add_assoc(base, bv(end, 64), by'), map_eq(λ (x: Bits(64)) => base + x, _, _, BitVec::of_nat_to_nat(bv(end, 64) + by'))))
     }
 }
 

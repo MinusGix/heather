@@ -53,14 +53,14 @@ namespace Native {
     }
 
     // How many bytes it has, as a word.
-    fn span_size(words: ℕ → Bits(64), s: Span) → Bits(64) { words(s.at_ + 1).mul(BitVec::ofNat(bytes_of(s.width))) }
+    fn span_size(words: ℕ → Bits(64), s: Span) → Bits(64) { words(s.at_ + 1).mul(BitVec::of_nat(bytes_of(s.width))) }
 
-    fn span_range(words: ℕ → Bits(64), s: Span) → Range { Range::mk(words(s.at_), BitVec::toNat(span_size(words, s))) }
+    fn span_range(words: ℕ → Bits(64), s: Span) → Range { Range::mk(words(s.at_), BitVec::to_nat(span_size(words, s))) }
 
     // Where buffer number `i` is. There is nothing where no buffer has this number.
     fn span_ranges(words: ℕ → Bits(64), ss: List<Span>) → ℕ → Range {
         match ss {
-            [] => λ _ => Range::mk(BitVec::ofNat(0), 0),
+            [] => λ _ => Range::mk(BitVec::of_nat(0), 0),
             [s, .._] with (rest) => λ i => match i {
                 0 => span_range(words, s),
                 i + 1 => rest(i),
@@ -74,11 +74,11 @@ namespace Native {
     // ## What the test means
 
     fn clear_ranges(r, s: Range) → Bool {
-        same(r.size, 0).or(same(s.size, 0)).or(leb(r.size, s.start.sub(r.start).toNat()).and(leb(s.size, r.start.sub(s.start).toNat())))
+        same(r.size, 0).or(same(s.size, 0)).or(leb(r.size, s.start.sub(r.start).to_nat()).and(leb(s.size, r.start.sub(s.start).to_nat())))
     }
 
     theorem clear_is(p, m, a, q, n, b: Bits(64)):
-        clear(p, m, a, q, n, b) = clear_ranges(Range::mk(p, m.mul(a).toNat()), Range::mk(q, n.mul(b).toNat()))
+        clear(p, m, a, q, n, b) = clear_ranges(Range::mk(p, m.mul(a).to_nat()), Range::mk(q, n.mul(b).to_nat()))
     {
         Refl()
     }
@@ -100,28 +100,28 @@ namespace Native {
 
     theorem clear_right(r, s: Range, h: clear_ranges(r, s)): r.Apart(s) {
         match clear_cases(_, _, _, _, h) {
-            Inl(none) => λ x l _ => below_zero(_, eq_subst_r(λ (n: ℕ) => x.sub(r.start).toNat() < n, none, l)),
+            Inl(none) => λ x l _ => below_zero(_, eq_subst_r(λ (n: ℕ) => x.sub(r.start).to_nat() < n, none, l)),
             Inr(there) => match there {
-                Inl(none) => λ x _ l => below_zero(_, eq_subst_r(λ (n: ℕ) => x.sub(s.start).toNat() < n, none, l)),
+                Inl(none) => λ x _ l => below_zero(_, eq_subst_r(λ (n: ℕ) => x.sub(s.start).to_nat() < n, none, l)),
                 Inr(both) => Range::apart(r, s, le_of_leb(_, _, both.fst), le_of_leb(_, _, both.snd)),
             },
         }
     }
 
-    theorem at_start(p: Bits(64)): p.sub(p).toNat() = 0 { by bv_decide }
+    theorem at_start(p: Bits(64)): p.sub(p).to_nat() = 0 { by bv_decide }
 
     // Where `s` starts is in `r`, if there is no room between the starts.
     theorem starts_in(
         r, s: Range,
         some: 0 < s.size,
-        near: s.start.sub(r.start).toNat() < r.size,
+        near: s.start.sub(r.start).to_nat() < r.size,
         h: r.Apart(s),
     ): Empty {
         h(s.start, near, eq_subst_l(λ (k: ℕ) => k < s.size, at_start(s.start), some))
     }
 
-    theorem far_apart(r, s: Range, some: 0 < s.size, h: r.Apart(s)): leb(r.size, s.start.sub(r.start).toNat()) {
-        match below_or_ge(s.start.sub(r.start).toNat(), r.size) {
+    theorem far_apart(r, s: Range, some: 0 < s.size, h: r.Apart(s)): leb(r.size, s.start.sub(r.start).to_nat()) {
+        match below_or_ge(s.start.sub(r.start).to_nat(), r.size) {
             Inl(a) => false_elim(starts_in(r, s, some, a, h)),
             Inr(b) => leb_true(_, _, b),
         }
@@ -355,12 +355,12 @@ namespace Native {
     // The words of the arguments, and then the sizes.
     fn size_word(k: ℕ) → Bits(64) {
         match k {
-            0 => BitVec::ofNat(1),
+            0 => BitVec::of_nat(1),
             k + 1 => match k {
-                0 => BitVec::ofNat(2),
+                0 => BitVec::of_nat(2),
                 k + 1 => match k {
-                    0 => BitVec::ofNat(4),
-                    _ + 1 => BitVec::ofNat(8),
+                    0 => BitVec::of_nat(4),
+                    _ + 1 => BitVec::of_nat(8),
                 },
             },
         }
@@ -379,7 +379,7 @@ namespace Native {
         }
     }
 
-    theorem size_number(w: Width): size_word(number_of_size(w)) = BitVec::ofNat(bytes_of(w)) {
+    theorem size_number(w: Width): size_word(number_of_size(w)) = BitVec::of_nat(bytes_of(w)) {
         match w {
             w8 => Refl(),
             w16 => Refl(),
@@ -463,8 +463,8 @@ namespace Native {
         h: i < tested_scope(n).size ∨ tested_scope(n).size <= i,
     ) → Place(tested_scope(n), Ty::word(Width::w64)) {
         match h {
-            Inl(h) => Place::mk(i, Squash::mk(tested_holds(n, λ _ => BitVec::ofNat(0)).types(i, h))),
-            Inr(_) => Place::mk(0, Squash::mk(tested_holds(n, λ _ => BitVec::ofNat(0)).types(0, some_there(_)))),
+            Inl(h) => Place::mk(i, Squash::mk(tested_holds(n, λ _ => BitVec::of_nat(0)).types(i, h))),
+            Inr(_) => Place::mk(0, Squash::mk(tested_holds(n, λ _ => BitVec::of_nat(0)).types(0, some_there(_)))),
         }
     }
 
@@ -582,7 +582,7 @@ namespace Native {
     }
 
     theorem size_found(n: ℕ, at_: ℕ → Bits(64), w: Width):
-        look(tested_env(n, at_), size_place(n, w)) = BitVec::ofNat(bytes_of(w))
+        look(tested_env(n, at_), size_place(n, w)) = BitVec::of_nat(bytes_of(w))
     {
         tested_there(n, at_, _, below_last(n, _, 4, only_four(w))).trans(size_there(n, at_, number_of_size(w)).trans(size_number(w)))
     }

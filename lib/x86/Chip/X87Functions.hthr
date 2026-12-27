@@ -34,9 +34,9 @@ namespace Ratio {
 
     fn minus(a, places: ℕ) → Ratio { signed(true, a, pow(2, places)) }
 
-    fn size(x: Ratio) → ℕ { x.top.natAbs() }
+    fn size(x: Ratio) → ℕ { x.top.nat_abs() }
 
-    fn negative(x: Ratio) → Bool { bne(x.top.toNat(), x.size()) }
+    fn negative(x: Ratio) → Bool { bne(x.top.to_nat(), x.size()) }
 
     fn flip(s: Bool, x: Ratio) → Ratio { signed(bne(x.negative(), s), x.size(), x.bottom) }
 
@@ -158,7 +158,7 @@ namespace X87Functions {
             λ r => beq(r.value, wanted.value) && (r.up || (! wanted.up)) && beq(underflows(r), underflows(wanted)) && beq(r.raised.contains(FloatException::overflow), wanted.raised.contains(FloatException::overflow));
         {
             let gives: Bits(5) → Bool :=
-                λ k => Option::any(λ e => fits(Extended::round(c, [], e)), Series::near(c.mode, 80, None, k.toInt(), exact));
+                λ k => Option::any(λ e => fits(Extended::round(c, [], e)), Series::near(c.mode, 80, None, k.to_int(), exact));
             List::find_opt(gives, [bv(0, 5), bv(31, 5), bv(1, 5), bv(30, 5), bv(2, 5), bv(29, 5), bv(3, 5), bv(28, 5), bv(4, 5)]).getD(bv(0, 5))
         }
     }
@@ -180,7 +180,7 @@ namespace X87Functions {
                 None => 0,
                 Some(x) => {
                     let wanted := Extended::round(c, [], x.snd.exact());
-                    step(c, x.fst, wanted).toNat() + (if wanted.up && m.setsC1(f) { 32 } else { 0 })
+                    step(c, x.fst, wanted).to_nat() + (if wanted.up && m.setsC1(f) { 32 } else { 0 })
                 },
             }
         }

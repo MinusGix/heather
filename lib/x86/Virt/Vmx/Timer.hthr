@@ -51,12 +51,12 @@ namespace VmxGuest {
     // Processors may count ticks of the crystal clock in 32 bits, which rounds the value down and
     // wraps large ones (Intel erratum EMR158).
     fn timerCount(g: VmxGuest) → Sem(ℕ) {
-        let given := g.vmcs.get(Vmcs::preemptionTimer).toNat();
+        let given := g.vmcs.get(Vmcs::preemptionTimer).to_nat();
         let ratio := (<- Sem::cpu).crystalLeaf();
-        let crystal := ratio.eax.toNat() * (<- timerPeriod);
-        let ticks := ((given * ((pow(2, 16) * crystal) / ratio.ebx.toNat())) / pow(2, 16)) % pow(2, 32);
+        let crystal := ratio.eax.to_nat() * (<- timerPeriod);
+        let ticks := ((given * ((pow(2, 16) * crystal) / ratio.ebx.to_nat())) / pow(2, 16)) % pow(2, 32);
         let hidden := beq(ratio.eax, bv(0, 32)) || beq(ratio.ebx, bv(0, 32));
-        let lost := if hidden { given / pow(2, 15) } else { given - ((ticks * ratio.ebx.toNat()) / crystal) };
+        let lost := if hidden { given / pow(2, 15) } else { given - ((ticks * ratio.ebx.to_nat()) / crystal) };
         if hidden || (<- Sem::shows(Choice::timerLossFree)) { Sem::pure(given - (<- Sem::anyUpTo(lost))) } else { Sem::pure(given - lost) }
     }
 
@@ -82,7 +82,7 @@ namespace VmxGuest {
         Sem::whenShownIf(Choice::timerFollowsCounter, bne((<- Sem::regs).tscAdjust, old), {
             let period <- timerPeriod;
             let now <- Sem::askPlatform(PlatformReq::clock);
-            let phase := Regs::timeStamp((<- Sem::regs), now).toNat() % period;
+            let phase := Regs::timeStamp((<- Sem::regs), now).to_nat() % period;
             setTimer(λ time => (now + (((((time - now) + period) - 1) / period) * period)) - phase)
         })
     }
@@ -92,7 +92,7 @@ namespace VmxGuest {
         match y {
             due(time) => {
                 <- (g with { deepWait = Some(DeepWait(since = (<- Sem::askPlatform(PlatformReq::clock)), due = time)) }).persistGuest();
-                let lost := (<- Sem::anyBits(64)).toNat() * (<- timerPeriod);
+                let lost := (<- Sem::anyBits(64)).to_nat() * (<- timerPeriod);
                 setTimer(λ x => x + lost)
             },
             _ => Sem::pure(()),
@@ -132,11 +132,12 @@ namespace VmxGuest {
     fn startTimeout(g: VmxGuest, stopped: Option<Stop>) → Sem(Unit) {
         Sem::when(g.vmcs.has(VmxControl::instructionTimeout) && (! (g.timeout.isSome() && g.trapDue((<- Sem::regs)))), {
             let ratio := (<- Sem::cpu).crystalLeaf();
-            let allowed := (g.vmcs.get(Vmcs::timeoutControl).toNat() * ratio.ebx.toNat()) / max(1, ratio.eax.toNat());
+            let allowed :=
+                (g.vmcs.get(Vmcs::timeoutControl).to_nat() * ratio.ebx.to_nat()) / max(1, ratio.eax.to_nat());
             let now <- Sem::askPlatform(PlatformReq::clock);
             let t :=
                 Option::filter(λ _ => stopped.isNone(), g.timeout).getD(Timeout(earliest = now + allowed, latest = 0, chained = 0, retries = 0));
-            let latest := max(now, t.earliest) + (<- Sem::anyBits(64)).toNat();
+            let latest := max(now, t.earliest) + (<- Sem::anyBits(64)).to_nat();
             (g with { timeout = Some(t with { latest = latest, chained = 0 }) }).persistGuest()
         })
     }

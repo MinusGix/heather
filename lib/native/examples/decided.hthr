@@ -3,13 +3,13 @@ import std::word;
 import native::native;
 import native::forms;
 
-fn at_most(n, limit: u64) → u64 { if n.toNat() <= limit.toNat() { n } else { limit } }
+fn at_most(n, limit: u64) → u64 { if n.to_nat() <= limit.to_nat() { n } else { limit } }
 
 fn at_most::native → Native(at_most) { by read }
 
 fn add_all(n: u64, step: u8) → u8 {
     let mut total := 0;
-    for _ in n.toNat() {
+    for _ in n.to_nat() {
         total := total + step;
     }
     total

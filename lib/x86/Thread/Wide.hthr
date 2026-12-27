@@ -325,7 +325,7 @@ namespace Allows {
         inside: Le(k + len, n),
         h: Allows(own, kind, la, n),
     ): Allows(own, kind, la + bv(k, 64), len) {
-        have to: Bits::toNat(la + bv(k, 64)) = la.toNat() + k :=
+        have to: (la + bv(k, 64)).to_nat() = la.to_nat() + k :=
             Linear::toNat_plus(la, k, part_starts(_, k, len, n, _, some, inside, h.fits));
         Allows(fits = { rw(to); part_fits(_, k, len, n, _, inside, h.fits) }, each = λ j l => { rw(Linear::plus_plus(la, k, j)); h.each(k + j, piece_below(k, j, len, n, l, inside)) })
     }
@@ -466,9 +466,9 @@ namespace Prog {
             false =>
                 looks_mono(λ _ _ => (), Physical::locate(la, n, acc), looks_locate(own := own, f := f, see := Seen::none, kind, la, n, some, wide, may)),
         };
-        looks_then(own := own, place := place, see := Seen::none, _, Physical::tears(cpu, atomicity, la.toNat(), n), looks_tears(cpu, atomicity, la.toNat(), n), λ torn _ => match torn {
+        looks_then(own := own, place := place, see := Seen::none, _, Physical::tears(cpu, atomicity, la.to_nat(), n), looks_tears(cpu, atomicity, la.to_nat(), n), λ torn _ => match torn {
             false => one,
-            true => looks_then(own := own, place := place, see := Seen::none, _, showsIf(d, blt(8, n)), looks_showsIf(d, blt(8, n)), λ apart _ => looks_then(own := own, place := place, see := Seen::none, _, Physical::grain(atomicity, isStore, Physical::lineOffset(la.toNat()), n), looks_grain(atomicity, isStore, Physical::lineOffset(la.toNat()), n), λ each _ => match apart {
+            true => looks_then(own := own, place := place, see := Seen::none, _, showsIf(d, blt(8, n)), looks_showsIf(d, blt(8, n)), λ apart _ => looks_then(own := own, place := place, see := Seen::none, _, Physical::grain(atomicity, isStore, Physical::lineOffset(la.to_nat()), n), looks_grain(atomicity, isStore, Physical::lineOffset(la.to_nat()), n), λ each _ => match apart {
                 false => early(each),
                 true =>
                     λ b => looks_then(own := own, place := place, see := Seen::none, _, if b { pure([]) } else { Physical::locate(la, n, acc) }, first(b), λ _ _ => late(each)),

@@ -61,18 +61,18 @@ namespace Elf {
         match ps {
             [] => λ _ => [],
             [p, .._] with (rest) =>
-                λ k => [Native::Ins::store(Size::b64, Native::Ref::mk(9, None, BitVec::ofNat(k)), Native::Arg::at_(p)), ..rest(8 + k)],
+                λ k => [Native::Ins::store(Size::b64, Native::Ref::mk(9, None, BitVec::of_nat(k)), Native::Arg::at_(p)), ..rest(8 + k)],
         }
     }
 
     // Request 1 writes to the output, which is file 1. The bytes are `size` ones from `home` on.
     fn write_request(home: Linear, size: ℕ) → List<Native::Ins> {
-        [(0, BitVec::ofNat(1)), (4, BitVec::ofNat(1)), (3, home), (2, BitVec::ofNat(size))].map(λ p => Native::Ins::copy(p.fst, Native::Arg::imm(p.snd)))
+        [(0, BitVec::of_nat(1)), (4, BitVec::of_nat(1)), (3, home), (2, BitVec::of_nat(size))].map(λ p => Native::Ins::copy(p.fst, Native::Arg::imm(p.snd)))
     }
 
     // Request 60 ends the program.
     fn end_request → List<Native::Ins> {
-        [(0, BitVec::ofNat(60)), (4, BitVec::ofNat(0))].map(λ p => Native::Ins::copy(p.fst, Native::Arg::imm(p.snd)))
+        [(0, BitVec::of_nat(60)), (4, BitVec::of_nat(0))].map(λ p => Native::Ins::copy(p.fst, Native::Arg::imm(p.snd)))
     }
 
     fn answer_code(home: Linear, size: ℕ) → List<Native::Ins> {
@@ -173,7 +173,7 @@ namespace Elf {
 
     // Where the store `k` bytes on goes.
     theorem kept_at(s: Native::Mach, home: Linear, base: s.at(9) = home, k: ℕ, small: k < 2147483648):
-        Native::ref_address(s, Native::Ref::mk(9, None, BitVec::ofNat(k))) = home.add(BitVec::ofNat(k))
+        Native::ref_address(s, Native::Ref::mk(9, None, BitVec::of_nat(k))) = home.add(BitVec::of_nat(k))
     {
         no_index(s.at(9), _).trans(cong_args(λ (a: Linear) (d: Bits(64)) => a.add(d), base, Native::small_far(k, small)))
     }

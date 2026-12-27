@@ -201,7 +201,7 @@ impl Reader<'_, '_, '_> {
 
     fn word_of(&mut self, w: Width, n: usize) -> Result<Local> {
         let (bits, n) = (self.t.number(w.bits() as usize)?, self.t.number(n)?);
-        self.known_call("BitVec::ofNat", &[bits, n])
+        self.known_call("BitVec::of_nat", &[bits, n])
     }
 
     fn known_call(&mut self, name: &str, args: &[Local]) -> Result<Local> {

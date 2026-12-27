@@ -92,7 +92,7 @@ namespace Automaton {
     // The column that `column` has for a letter is one of `columns`, and has this letter.
     fn column_is_right(a: ℕ) → Bool {
         match (letters.get(a), column.get(a)) {
-            (Some(c), Some(k)) => k.toNat() < 64 && match columns.get(k.toNat()) {
+            (Some(c), Some(k)) => k.to_nat() < 64 && match columns.get(k.to_nat()) {
                 Some(letters) => Regex::codes(letters).any(λ d => d == c),
                 None => false,
             },
@@ -103,7 +103,7 @@ namespace Automaton {
     theorem columns_are_right: List::tabulate(149, λ a => a).all(column_is_right) { Refl() }
 
     theorem column_is(a: ℕ, small: a < 149):
-        ∃ c: ℕ, ∃ k: u8, ∃ letters: String, Automaton::letters.get(a) = Some(c) ∧ column.get(a) = Some(k) ∧ k.toNat() < 64 ∧ columns.get(k.toNat()) = Some(letters) ∧ c ∈ Regex::codes(letters)
+        ∃ c: ℕ, ∃ k: u8, ∃ letters: String, Automaton::letters.get(a) = Some(c) ∧ column.get(a) = Some(k) ∧ k.to_nat() < 64 ∧ columns.get(k.to_nat()) = Some(letters) ∧ c ∈ Regex::codes(letters)
     {
         have right :=
             List::all_iff.mp(columns_are_right, a, nth_mem(_, a, a, List::nth_tabulate(149, λ a => a, a, small)));
@@ -114,8 +114,8 @@ namespace Automaton {
                 None => impossible(right),
                 Some(k) => {
                     have ⟨inside, some⟩ := Bool::and_true_iff(_, _).mp(right);
-                    have inside: k.toNat() < 64 := std::num::nat::le_of_leb(_, _, inside);
-                    match third: columns.get(k.toNat()) {
+                    have inside: k.to_nat() < 64 := std::num::nat::le_of_leb(_, _, inside);
+                    match third: columns.get(k.to_nat()) {
                         None => impossible(some),
                         Some(letters) => {
                             have ⟨d, there, same⟩ := List::any_iff.mp(some);
@@ -131,16 +131,16 @@ namespace Automaton {
     // # One step
 
     // What a byte says about what was read.
-    fn Is(state: u8, rules: Rules(ℕ)) → Sort { states.get(state.toNat()) = Some(rules) }
+    fn Is(state: u8, rules: Rules(ℕ)) → Sort { states.get(state.to_nat()) = Some(rules) }
 
-    theorem Is::of_state({ i: u8 }, { rules: Rules(ℕ) }, small: i.toNat() < 242, is: state(i) = rules): Is(i, rules) {
-        have inside: i.toNat() < states.len() := { rw(number_of_states); small };
-        have ⟨found, there⟩ := nth_present(states, i.toNat(), inside);
+    theorem Is::of_state({ i: u8 }, { rules: Rules(ℕ) }, small: i.to_nat() < 242, is: state(i) = rules): Is(i, rules) {
+        have inside: i.to_nat() < states.len() := { rw(number_of_states); small };
+        have ⟨found, there⟩ := nth_present(states, i.to_nat(), inside);
         rw(state, there) in is;
         there.trans(cong(λ r => Some(r), _, _, is))
     }
 
-    theorem rows_have_64: rows.all(λ row => row.len() == 64 && row.all(λ to => to.toNat() < 242)) { Refl() }
+    theorem rows_have_64: rows.all(λ row => row.len() == 64 && row.all(λ to => to.to_nat() < 242)) { Refl() }
 
     theorem nth_flatten<A>(
         { size: ℕ }, rows: List<List<A>>,
@@ -183,8 +183,8 @@ namespace Automaton {
         Option::some_inj(_, _, at_nth(table.items, i, Buffer::within(n, table, i, inside)).symm.trans(there))
     }
 
-    theorem place_is(s, k: u8, small: k.toNat() < 64):
-        (s.resize(64) << 6 | (k & 63).resize(64): u64).toNat() = s.toNat() * 64 + k.toNat()
+    theorem place_is(s, k: u8, small: k.to_nat() < 64):
+        (s.resize(64) << 6 | (k & 63).resize(64): u64).to_nat() = s.to_nat() * 64 + k.to_nat()
     {
         have small: k < 64 := by omega;
         have sum: (s.resize(64) << 6 | (k & 63).resize(64): u64) = s.resize(64) * 64 + k.resize(64) := by bv_decide;
@@ -199,27 +199,27 @@ namespace Automaton {
         { s: u8 }, { rules: Rules(ℕ) },
         here: Is(s, rules),
         { a: u8 }, { c: ℕ },
-        letter: Automaton::letters.get(a.toNat()) = Some(c),
+        letter: Automaton::letters.get(a.to_nat()) = Some(c),
     ): Is(step(s, a), rules.after(c)) {
         have small := nth_some_below(_, _, _, letter);
         rw(number_of_letters) in small;
-        have ⟨d, k, group, letter2, column, inside, found, there⟩ := column_is(a.toNat(), small);
+        have ⟨d, k, group, letter2, column, inside, found, there⟩ := column_is(a.to_nat(), small);
         have same: d = c := Option::some_inj(_, _, letter2.symm.trans(letter));
         rw(same) in there;
-        have ⟨row, row_there, right⟩ := row_is(s.toNat(), here);
+        have ⟨row, row_there, right⟩ := row_is(s.to_nat(), here);
         rw(row_is_right) in right;
-        have ⟨to, leads, is⟩ := row_fits::at(_, _, _, right, k.toNat(), group, found, c, there);
+        have ⟨to, leads, is⟩ := row_fits::at(_, _, _, right, k.to_nat(), group, found, c, there);
         have ⟨length, each⟩ :=
             Bool::and_true_iff(_, _).mp(List::all_iff.mp(rows_have_64, row, nth_mem(_, _, _, row_there)));
         have goes: step(s, a) = to := {
             rw(step);
-            rw(table_at(column_table, a.toNat(), _, column));
+            rw(table_at(column_table, a.to_nat(), _, column));
             have low: (s.resize(64) << 6 | (k & 63).resize(64): u64) < 16384 := by bv_decide;
             table_at(row_table, _, low, {
                 have lengths: ∀ row ∈ rows, row.len() = 64 :=
                     λ row there => std::num::nat::same_sound(_, _, Bool::and_true_iff(_, _).mp(List::all_iff.mp(rows_have_64, row, there)).left);
                 rw(place_is(s, k, inside));
-                nth_flatten(rows, lengths, s.toNat(), row, row_there, k.toNat(), inside).trans(leads)
+                nth_flatten(rows, lengths, s.to_nat(), row, row_there, k.to_nat(), inside).trans(leads)
             })
         };
         rw(goes);
@@ -232,7 +232,7 @@ namespace Automaton {
     fn first_is_right(a: ℕ) → Bool {
         match (letters.get(a), first.get(a)) {
             (Some(c), Some(to)) =>
-                to.toNat() < 242 && start(false).after(c) == state(to) && (a == 125 || start(true).after(c) == start(false).after(c)),
+                to.to_nat() < 242 && start(false).after(c) == state(to) && (a == 125 || start(true).after(c) == start(false).after(c)),
             _ => false,
         }
     }
@@ -284,7 +284,7 @@ namespace Automaton {
     fn last_fits(rules: Rules(ℕ), rule: u8) → Bool {
         match rules.ends() {
             None => rule == 96,
-            Some(r) => rule.toNat() == r && r < 96,
+            Some(r) => rule.to_nat() == r && r < 96,
         }
     }
 
@@ -331,13 +331,13 @@ namespace Automaton {
     fn Ends(now: Rules(ℕ), rule: u8) → Sort {
         match now.ends() {
             None => rule = 96,
-            Some(r) => rule.toNat() = r ∧ rule != 96,
+            Some(r) => rule.to_nat() = r ∧ rule != 96,
         }
     }
 
     theorem last_is({ s: u8 }, { now: Rules(ℕ) }, here: Is(s, now)): Ends(now, last_table[s]) {
-        have ⟨rule, there, fits⟩ := lasts_fit::at(_, _, lasts_are_right, s.toNat(), now, here);
-        rw(table_at(last_table, s.toNat(), _, there));
+        have ⟨rule, there, fits⟩ := lasts_fit::at(_, _, lasts_are_right, s.to_nat(), now, here);
+        rw(table_at(last_table, s.to_nat(), _, there));
         rw(last_fits) in fits;
         match now.ends() {
             None => Condition::yes(DecEq::decides, fits),
@@ -356,17 +356,17 @@ namespace Automaton {
     theorem more_come: more_can_come(states) { Refl() }
 
     theorem over_iff({ s: u8 }, { now: Rules(ℕ) }, here: Is(s, now)): s = 0 ↔ now = [] {
-        match place: s.toNat() {
+        match place: s.to_nat() {
             0 => {
-                have here: states.get(s.toNat()) = Some(now) := here;
+                have here: states.get(s.to_nat()) = Some(now) := here;
                 rw(place) in here;
                 have none: now = [] := Option::some_inj(_, _, (Refl(): states.get(0) = Some([])).symm.trans(here)).symm;
                 ⟨λ _ => none, λ _ => by omega⟩
             },
             i + 1 => {
-                have here: states.get(s.toNat()) = Some(now) := here;
+                have here: states.get(s.to_nat()) = Some(now) := here;
                 have at_1: states.drop(1).get(i) = Some(now) := {
-                    have same: 1 + i = s.toNat() := by omega;
+                    have same: 1 + i = s.to_nat() := by omega;
                     rw(nth_from(states, 1, i), same);
                     here
                 };
@@ -396,20 +396,20 @@ namespace Automaton {
     }
 
     // What `piece` begins with.
-    theorem begins_with({ a: u8 }, { c: ℕ }, letter: letters.get(a.toNat()) = Some(c), ends_value: Bool):
+    theorem begins_with({ a: u8 }, { c: ℕ }, letter: letters.get(a.to_nat()) = Some(c), ends_value: Bool):
         Is(if ends_value && a = 125 { 238 } else { first_table[a] }, start(ends_value).after(c))
     {
         have small := nth_some_below(_, _, _, letter);
         rw(number_of_letters) in small;
-        have right := first_is(a.toNat(), small);
+        have right := first_is(a.to_nat(), small);
         rw(first_is_right, letter) in right;
-        match there: first.get(a.toNat()) {
+        match there: first.get(a.to_nat()) {
             None => impossible(right),
             Some(to) => {
                 have ⟨known, same⟩ := Bool::and_true_iff(_, _).mp(right);
                 have ⟨low, goes⟩ := Bool::and_true_iff(_, _).mp(known);
                 have usual: Is(first_table[a], start(false).after(c)) := {
-                    rw(table_at(first_table, a.toNat(), _, there));
+                    rw(table_at(first_table, a.to_nat(), _, there));
                     Is::of_state(std::num::nat::le_of_leb(_, _, low), Condition::yes(DecEq::decides, goes).symm)
                 };
                 match ends_value {
@@ -423,7 +423,7 @@ namespace Automaton {
                     } else {
                         match Bool::or_true_iff(_, _).mp(same) {
                             Inl(is) => {
-                                have is: a.toNat() = 125 := std::num::nat::same_sound(_, _, is);
+                                have is: a.to_nat() = 125 := std::num::nat::same_sound(_, _, is);
                                 false_elim(brace(by omega))
                             },
                             Inr(is) => {

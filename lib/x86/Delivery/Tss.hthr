@@ -88,7 +88,7 @@ namespace Tss {
 
     fn enterStack → Sem(Unit) {
         let t <- current;
-        let slot := (2 * (<- Sem::regs).cpl.toNat()) + 1;
+        let slot := (2 * (<- Sem::regs).cpl.to_nat()) + 1;
         let pair <- if (<- Sem::quirk(Quirk::taskSelectorFirst)) {
             let x <- Order::inTurn(Choice::systemChecksReorder, readSelector(t, slot + 1), read(t, slot));
             Sem::pure((x.snd, x.fst))
@@ -115,9 +115,9 @@ namespace Tss {
 
     // In long mode a task holds a stack pointer for each level from byte 4, and dedicated ones,
     // numbered 1 to 7, from byte 36.
-    fn levelSlot(cpl: Bits(2)) → ℕ { 4 + (8 * cpl.toNat()) }
+    fn levelSlot(cpl: Bits(2)) → ℕ { 4 + (8 * cpl.to_nat()) }
 
-    fn dedicatedSlot(stack: Bits(3)) → ℕ { 28 + (8 * stack.toNat()) }
+    fn dedicatedSlot(stack: Bits(3)) → ℕ { 28 + (8 * stack.to_nat()) }
 
     // A stack pointer that the task holds in long mode.
     fn longModeStack(offset: ℕ, external: Bool) → Sem(Bits(64)) {

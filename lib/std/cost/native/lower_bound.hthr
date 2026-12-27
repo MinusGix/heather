@@ -35,7 +35,7 @@ fn place_of::native → Native(place_of) { by read }
 theorem place_of_finds(
     xs: List<u32>, key: u32,
     sorted: Sorted(xs), fits: Fits<u64>(xs.len()),
-): Found(xs, key, place_of(xs, key).toNat(), place_of(xs, key).toNat()) {
+): Found(xs, key, place_of(xs, key).to_nat(), place_of(xs, key).to_nat()) {
     lower_bound_finds<u64, u32>(xs, key, sorted, fits)
 }
 
@@ -45,11 +45,11 @@ theorem place_of_finds(
 // one more, until the optimizer turns the comparison around.
 theorem place_of_time: place_of::native.time_le(Native::operations, λ xs key => 9 * (xs.len().log2() + 1) + 3) {
     place_of::native.time_by(λ xs small key _ => {
-        let n: u64 := BitVec::ofNat(xs.len());
+        let n: u64 := BitVec::of_nat(xs.len());
         have fits: xs.len() < 2 ^ 64 := small.fst;
-        have whole: n.toNat() = xs.len() := by omega;
+        have whole: n.to_nat() = xs.len() := by omega;
         Native::Account {
-            says: Native::rounds(n.toNat().log2() + 1, λ lo hi => (hi - lo).toNat().width(), Native::done),
+            says: Native::rounds(n.to_nat().log2() + 1, λ lo hi => (hi - lo).to_nat().width(), Native::done),
             holds: λ _ _ => ⟨Native::width_at_first(n), λ lo hi _ => ⟨
                 λ on => {
                     let half := Native::halves(lo, hi, Native::is_below(on));

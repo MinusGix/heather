@@ -83,10 +83,10 @@ namespace Elf {
     // The thread is about to ask Linux to write these `size` bytes to the output.
     struct Writes(own: Rights, g: Native::Routine, r: Native::Left(g.ways), tables: Range, size: ℕ, w: View) {
         there: Native::Lines(own, w.rip, ask_linux),
-        request: w.gpr.rax = BitVec::ofNat(1),
-        output: w.gpr.rdi = BitVec::ofNat(1),
+        request: w.gpr.rax = BitVec::of_nat(1),
+        output: w.gpr.rdi = BitVec::of_nat(1),
         from_: w.gpr.rsi = home,
-        many: w.gpr.rdx = BitVec::ofNat(size),
+        many: w.gpr.rdx = BitVec::of_nat(size),
         answer: Answer(g, r, tables, size, w.mem),
     }
 
@@ -158,7 +158,7 @@ namespace Elf {
         match ps {
             [] => λ _ _ _ _ _ => (),
             [p, ..ps] with (ih) =>
-                λ k fits low s base => (eq_subst_l(λ (a: Linear) => Native::CanWrite(f, Range::mk(a, 8)), kept_at(s, at_, base, k, starts_below(k, _, _, le_trans(_, _, _, fits, low))), Native::write_part(f, _, _, Range::part(at_, n, k, 8, first_fits(k, _, n, fits)), can)), ih(8 + k, later_fits(k, _, n, fits), low, Native::ins_after(Native::Ins::store(Size::b64, Native::Ref::mk(9, None, BitVec::ofNat(k)), Native::Arg::at_(p)), s), base)),
+                λ k fits low s base => (eq_subst_l(λ (a: Linear) => Native::CanWrite(f, Range::mk(a, 8)), kept_at(s, at_, base, k, starts_below(k, _, _, le_trans(_, _, _, fits, low))), Native::write_part(f, _, _, Range::part(at_, n, k, 8, first_fits(k, _, n, fits)), can)), ih(8 + k, later_fits(k, _, n, fits), low, Native::ins_after(Native::Ins::store(Size::b64, Native::Ref::mk(9, None, BitVec::of_nat(k)), Native::Arg::at_(p)), s), base)),
         }
     }
 
@@ -238,7 +238,7 @@ namespace Elf {
         sound: Rights::Sound(own),
         offers: Native::Target::usual.Offered(own.features),
         low: Linear,
-        top: x.gpr.rsp = low.add(BitVec::ofNat(8 * (under + slots))),
+        top: x.gpr.rsp = low.add(BitVec::of_nat(8 * (under + slots))),
         stack: own.Writes(Range::mk(low, 8 * (under + slots))),
         small: 8 * (under + slots) < pow(2, 31),
         few_tables: tables.len() < pow(2, 64),
@@ -263,7 +263,7 @@ namespace Elf {
         { x: View },
         h: Ready(own, tables, base, buffers, under, slots, x),
     ) → Native::Frame(own) {
-        Native::Frame::mk(h.sound, h.offers, h.low, under, h.low.add(BitVec::ofNat(8 * under)), Refl(), slots, h.stack, h.small, x.kept, false, x.flags.df)
+        Native::Frame::mk(h.sound, h.offers, h.low, under, h.low.add(BitVec::of_nat(8 * under)), Refl(), slots, h.stack, h.small, x.kept, false, x.flags.df)
     }
 
     // And as the code that calls it does. It uses none of it itself.
@@ -344,7 +344,7 @@ namespace Elf {
 
     theorem both_eights(u, n: ℕ): 8 * (u + n) = 8 * u + 8 * n { by omega }
 
-    theorem off_again(a: Bits(64)): (a + BitVec::ofNat(8)) + BitVec::neg(BitVec::ofNat(8)) = a { by bv_decide }
+    theorem off_again(a: Bits(64)): (a + BitVec::of_nat(8)) + BitVec::neg(BitVec::of_nat(8)) = a { by bv_decide }
 
     // The slots of `g`, the return address, and no arguments, since all are in registers.
     fn call_slots(facts: Native::Facts, tables: List<u8>, g: Native::Routine) → ℕ {
@@ -360,9 +360,9 @@ namespace Elf {
         sp: w.gpr.rsp = x.gpr.rsp,
     ): w.down() = Native::slot_at(h.inner(), facts.slots) {
         let n := facts.slots;
-        have top: w.gpr.rsp = h.low.add(BitVec::ofNat(8 * (under + n))) + BitVec::ofNat(8) :=
-            sp.trans(h.top.trans(map_eq(λ (k: ℕ) => h.low.add(BitVec::ofNat(k)), _, _, call_top(under, n, _, nothing_on_stack(g, few, fits))).trans(Linear::plus_plus(h.low, 8 * (under + n), 8).symm)));
-        map_eq(λ (a: Bits(64)) => a + BitVec::neg(BitVec::ofNat(8)), _, _, top).trans(off_again(_).trans(map_eq(λ (k: ℕ) => h.low.add(BitVec::ofNat(k)), _, _, both_eights(under, n)).trans(Linear::plus_plus(h.low, 8 * under, 8 * n).symm)))
+        have top: w.gpr.rsp = h.low.add(BitVec::of_nat(8 * (under + n))) + BitVec::of_nat(8) :=
+            sp.trans(h.top.trans(map_eq(λ (k: ℕ) => h.low.add(BitVec::of_nat(k)), _, _, call_top(under, n, _, nothing_on_stack(g, few, fits))).trans(Linear::plus_plus(h.low, 8 * (under + n), 8).symm)));
+        map_eq(λ (a: Bits(64)) => a + BitVec::neg(BitVec::of_nat(8)), _, _, top).trans(off_again(_).trans(map_eq(λ (k: ℕ) => h.low.add(BitVec::of_nat(k)), _, _, both_eights(under, n)).trans(Linear::plus_plus(h.low, 8 * under, 8 * n).symm)))
     }
 
     theorem word_found(
@@ -434,7 +434,7 @@ namespace Elf {
 
     theorem further(a, la, k: Bits(64)): a - (la + k) = (a - la) - k { by bv_decide }
 
-    theorem wraps(d: Bits(64), h: blt(d.toNat(), 72)): ble(18446744073709551544, (d - 72).toNat()) { by bv_decide }
+    theorem wraps(d: Bits(64), h: blt(d.to_nat(), 72)): ble(18446744073709551544, (d - 72).to_nat()) { by bv_decide }
 
     theorem not_both(m, n: ℕ, h: 18446744073709551544 <= m, g: m < n, k: 72 + n < pow(2, 64)): Empty { by omega }
 
@@ -444,7 +444,7 @@ namespace Elf {
     {
         λ a x y => {
             have far: 18446744073709551544 <= Bits::toNat(a - buffers_at) :=
-                eq_subst_l(λ (d: Bits(64)) => 18446744073709551544 <= d.toNat(), further(a, home, BitVec::ofNat(72)), le_of_leb(_, _, wraps(a - home, leb_true(_, _, x))));
+                eq_subst_l(λ (d: Bits(64)) => 18446744073709551544 <= d.to_nat(), further(a, home, BitVec::of_nat(72)), le_of_leb(_, _, wraps(a - home, leb_true(_, _, x))));
             not_both(_, _, far, y, few)
         }
     }
@@ -478,7 +478,7 @@ namespace Elf {
         let last :=
             Native::after_all(write_request(home, size))(Native::Mach::mk(s'.at, Native::Memory::mk(m, t.mem.world)));
         have top: w.gpr.rsp = x.gpr.rsp :=
-            came.home.sp.trans(Linear::plus_plus(h.low, 8 * under, 8 * Succ(facts.slots)).trans(map_eq(λ (k: ℕ) => h.low.add(BitVec::ofNat(k)), _, _, back_up(under, facts.slots, _, nothing_on_stack(g, few, fits))).trans(h.top.symm)));
+            came.home.sp.trans(Linear::plus_plus(h.low, 8 * under, 8 * Succ(facts.slots)).trans(map_eq(λ (k: ℕ) => h.low.add(BitVec::of_nat(k)), _, _, back_up(under, facts.slots, _, nothing_on_stack(g, few, fits))).trans(h.top.symm)));
         have now: Native::Holds(own, f, s, w) :=
             Native::Holds::mk(came.home.regs, top, λ j no => false_elim(below_zero(j, no)), λ _ _ => Refl(), came.home.kept, came.home.row, came.home.up);
         have in_data: Range::mk(home, kept_size).Inside(Range::mk(home, kept_size + buffers.len())) :=

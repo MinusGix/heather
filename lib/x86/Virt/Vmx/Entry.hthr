@@ -127,7 +127,7 @@ namespace VmxGuest {
     // The pages and lists that the guest's run depends on. SDM 3C 27.11.4 and 32.1.
     fn leaseStructures(g: VmxGuest) → Sem(Unit) {
         let v := g.vmcs;
-        <- Sem::forM(λ f => Virt::lease(v.get(f).toNat(), Address::pageBytes), v.select([(VmxControl::ioBitmaps, [Vmcs::ioBitmapA, Vmcs::ioBitmapB]), (VmxControl::useMsrBitmaps, [Vmcs::msrBitmaps]), (VmxControl::eptpSwitching, [Vmcs::eptpList]), (VmxControl::shadowing, [Vmcs::vmreadBitmap, Vmcs::vmwriteBitmap])]));
+        <- Sem::forM(λ f => Virt::lease(v.get(f).to_nat(), Address::pageBytes), v.select([(VmxControl::ioBitmaps, [Vmcs::ioBitmapA, Vmcs::ioBitmapB]), (VmxControl::useMsrBitmaps, [Vmcs::msrBitmaps]), (VmxControl::eptpSwitching, [Vmcs::eptpList]), (VmxControl::shadowing, [Vmcs::vmreadBitmap, Vmcs::vmwriteBitmap])]));
         <- Sem::when(v.has(VmxControl::pml), Virt::openLog(v.get(Vmcs::pmlAddress), v.get(Vmcs::pmlIndex)));
         let entries <- Sem::mapM(λ x => v.msrEntries(x.fst, x.snd), Vmcs::msrLists);
         Sem::forM(λ x => Virt::lease(x, 16), (<- Sem::anyOf([], List::map(entries.flatten(), λ x => [x]))))
@@ -137,8 +137,8 @@ namespace VmxGuest {
     fn structures(g: VmxGuest) → List<PAddr × ℕ> {
         let v := g.vmcs;
         {
-            let sized: ℕ → ℕ → ℕ × ℕ := λ field size => (v.get(field).toNat(), size);
-            ((List::map([g.root.region, ..List::ofOption(v.shadowVmcs())] ++ List::map(g.root.active, λ x => x.fst), λ x => (x, Address::pageBytes)) ++ List::map(v.select(Vmcs::pages), λ x => sized(x, Address::pageBytes))) ++ List::map(Vmcs::msrLists, λ x => sized(x.fst, 16 * v.get(x.snd).toNat()))) ++ v.select([(VmxControl::postedInterrupts, [sized(Vmcs::postedDescriptor, 64)]), (VmxControl::ipiVirtualization, [sized(Vmcs::pidPointerTable, (8 * v.get(Vmcs::lastPidPointer).toNat()) + 8)])])
+            let sized: ℕ → ℕ → ℕ × ℕ := λ field size => (v.get(field).to_nat(), size);
+            ((List::map([g.root.region, ..List::ofOption(v.shadowVmcs())] ++ List::map(g.root.active, λ x => x.fst), λ x => (x, Address::pageBytes)) ++ List::map(v.select(Vmcs::pages), λ x => sized(x, Address::pageBytes))) ++ List::map(Vmcs::msrLists, λ x => sized(x.fst, 16 * v.get(x.snd).to_nat()))) ++ v.select([(VmxControl::postedInterrupts, [sized(Vmcs::postedDescriptor, 64)]), (VmxControl::ipiVirtualization, [sized(Vmcs::pidPointerTable, (8 * v.get(Vmcs::lastPidPointer).to_nat()) + 8)])])
         }
     }
 
@@ -148,7 +148,7 @@ namespace VmxGuest {
         let alone: List<ℕ × ℕ> :=
             g.vmcs.select([(VmxControl::tprShadow, [(Vmcs::virtualApic, Address::pageBytes)]), (VmxControl::apicAccesses, [(Vmcs::apicAccess, Address::pageBytes)]), (VmxControl::pml, [(Vmcs::pmlAddress, Address::pageBytes)]), (VmxControl::eptViolationVe, [(Vmcs::veInformation, Address::pageBytes)]), (VmxControl::postedInterrupts, [(Vmcs::postedDescriptor, 64)])]);
         alone.any(λ x => {
-            let start := g.vmcs.get(x.fst).toNat();
+            let start := g.vmcs.get(x.fst).to_nat();
             blt(1, List::filter(g.structures(), λ y => blt(max(start, y.fst), min(start + x.snd, y.fst + y.snd))).length())
         })
     }

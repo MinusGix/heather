@@ -66,20 +66,20 @@ fn times<A>(n: ℕ, a: A) → List<A> {
 
 // What a step means for the count of requests: as if a program had asked for `asks`.
 fn Counts(count: u64, live, after: Blocks, asks: List<Ask>) → Sort {
-    ∀ start: Blocks, ∀ log: List<Ask>, Tally(count.toNat(), table_pages(count.toNat()), start, log, live) → Tally(count.toNat(), table_pages(count.toNat()), start, asks ++ log, after)
+    ∀ start: Blocks, ∀ log: List<Ask>, Tally(count.to_nat(), table_pages(count.to_nat()), start, log, live) → Tally(count.to_nat(), table_pages(count.to_nat()), start, asks ++ log, after)
 }
 
 theorem counts_took(
     count: u64, { live, after: Blocks }, { b: ℕ }, n: ℕ,
-    a: Added(count.toNat(), table_pages(count.toNat()), live, after, b, as_word(n)),
-    last: kind(live, b / 512) = None → NoOpen(count.toNat(), live, kind_of(as_word(n))),
+    a: Added(count.to_nat(), table_pages(count.to_nat()), live, after, b, as_word(n)),
+    last: kind(live, b / 512) = None → NoOpen(count.to_nat(), live, kind_of(as_word(n))),
 ): Counts(count, live, after, [Ask::took(n)]) {
     λ start log t => t.took(n, a, λ none => nothing_open(last(none)))
 }
 
 theorem counts_gave(
     count: u64, { live, after: Blocks }, { b: ℕ }, n: ℕ,
-    a: Added(count.toNat(), table_pages(count.toNat()), after, live, b, as_word(n)),
+    a: Added(count.to_nat(), table_pages(count.to_nat()), after, live, b, as_word(n)),
 ): Counts(count, live, after, [Ask::gave(n)]) {
     λ start log t => t.gave(n, a)
 }
@@ -96,10 +96,10 @@ theorem counts_next(
 
 theorem run_place(
     p, i, count: u64,
-    fits: (512 * count).toNat() = 512 * count.toNat(),
-    room: p.toNat() + i.toNat() < count.toNat(),
-): p + i < count ∧ (512 * (p + i)).toNat() = 512 * p.toNat() + 512 * i.toNat() {
-    have small: (p + i).toNat() = p.toNat() + i.toNat() := by omega;
+    fits: (512 * count).to_nat() = 512 * count.to_nat(),
+    room: p.to_nat() + i.to_nat() < count.to_nat(),
+): p + i < count ∧ (512 * (p + i)).to_nat() = 512 * p.to_nat() + 512 * i.to_nat() {
+    have small: (p + i).to_nat() = p.to_nat() + i.to_nat() := by omega;
     ⟨by omega, by omega⟩
 }
 
@@ -110,14 +110,14 @@ theorem page_of_run(p, i: ℕ): (512 * p + 512 * i) / 512 = p + i ∧ (512 * p +
 
 // After `i` pages.
 struct Ran(count: u64, s, after: Pages(count), live, now: Blocks, asks: List<Ask>) {
-    right: Right(count, after, table_pages(count.toNat()), now),
-    kept: Kept(count, table_end(count.toNat()), s, after),
+    right: Right(count, after, table_pages(count.to_nat()), now),
+    kept: Kept(count, table_end(count.to_nat()), s, after),
     counts: Counts(count, live, now, asks),
 }
 
 theorem Ran::none(
     { count: u64 }, s: Pages(count), { live: Blocks },
-    r: Right(count, s, table_pages(count.toNat()), live),
+    r: Right(count, s, table_pages(count.to_nat()), live),
 ): Ran(count, s, s, live, live, []) {
     Ran::mk(r, s.kept_none(_), λ _ _ t => t)
 }
@@ -125,32 +125,33 @@ theorem Ran::none(
 namespace Pages({ count: u64 }) {
     // Page `p + i` becomes a block.
     theorem run_step(
-        s, now: Pages(count), { live: Blocks }, p, i: u64, { h: (16: u64).toNat() < 17 },
-        { k: (512 * (p + i)).toNat() < 512 * count.toNat() },
-        room: p.toNat() + i.toNat() < count.toNat(),
-        after_table: table_pages(count.toNat()) <= p.toNat(),
-        empty: kind(live, p.toNat() + i.toNat()) = None,
-        r: Ran(count, s, now, live, with_pages(live, 512 * p.toNat(), Some(512), i.toNat()), times(i.toNat(), Ask::took(512))),
+        s, now: Pages(count), { live: Blocks }, p, i: u64, { h: (16: u64).to_nat() < 17 },
+        { k: (512 * (p + i)).to_nat() < 512 * count.to_nat() },
+        room: p.to_nat() + i.to_nat() < count.to_nat(),
+        after_table: table_pages(count.to_nat()) <= p.to_nat(),
+        empty: kind(live, p.to_nat() + i.to_nat()) = None,
+        r: Ran(count, s, now, live, with_pages(live, 512 * p.to_nat(), Some(512), i.to_nat()), times(i.to_nat(), Ask::took(512))),
     ):
-        Ran(count, s, Pages::mark(now, 16, 512 * (p + i), true, h, k), live, with_pages(live, 512 * p.toNat(), Some(512), Succ(i.toNat())), times(Succ(i.toNat()), Ask::took(512)))
+        Ran(count, s, Pages::mark(now, 16, 512 * (p + i), true, h, k), live, with_pages(live, 512 * p.to_nat(), Some(512), Succ(i.to_nat())), times(Succ(i.to_nat()), Ask::took(512)))
     {
-        let B := 512 * p.toNat() + 512 * i.toNat();
-        let L := with_pages(live, 512 * p.toNat(), Some(512), i.toNat());
+        let B := 512 * p.to_nat() + 512 * i.to_nat();
+        let L := with_pages(live, 512 * p.to_nat(), Some(512), i.to_nat());
         have ⟨_, at⟩ := run_place(p, i, count, s.region.fits, room);
-        have ⟨page, start⟩ := page_of_run(p.toNat(), i.toNat());
+        have ⟨page, start⟩ := page_of_run(p.to_nat(), i.to_nat());
         have none: kind(L, B / 512) = None := {
             rw(page);
-            same_page(live, L, p.toNat() + i.toNat(), λ x here => pages_there(live, 512 * p.toNat(), Some(512), x, i.toNat(), λ some => {
+            same_page(live, L, p.to_nat() + i.to_nat(), λ x here => pages_there(live, 512 * p.to_nat(), Some(512), x, i.to_nat(), λ some => {
                 have ⟨j, low, is⟩ := some;
-                have ⟨other, _⟩ := page_of_run(p.toNat(), j);
-                have same: p.toNat() + j = p.toNat() + i.toNat() := by rw(-other, -is, here);
+                have ⟨other, _⟩ := page_of_run(p.to_nat(), j);
+                have same: p.to_nat() + j = p.to_nat() + i.to_nat() := by rw(-other, -is, here);
                 by omega
             })).left.trans(empty)
         };
-        have closed: NoOpen(count.toNat(), L, 16) := no_open(count.toNat(), table_pages(count.toNat()), L, r.right.lie);
-        have good: GoodPlace(count.toNat(), table_pages(count.toNat()), L, 16, B) :=
+        have closed: NoOpen(count.to_nat(), L, 16) :=
+            no_open(count.to_nat(), table_pages(count.to_nat()), L, r.right.lie);
+        have good: GoodPlace(count.to_nat(), table_pages(count.to_nat()), L, 16, B) :=
             GoodPlace::mk(by omega, by omega, Inl(none), by rw(start), kind_none(L, B / 512, none, B, Refl()), λ _ => closed);
-        have t: Taken(count, now, Pages::mark(now, 16, 512 * (p + i), true, h, k), table_pages(count.toNat()), L, 512 * (p + i), 512) :=
+        have t: Taken(count, now, Pages::mark(now, 16, 512 * (p + i), true, h, k), table_pages(count.to_nat()), L, 512 * (p + i), 512) :=
             now.taken(r.right, 512 * (p + i), 512, h, k, by omega, { rw(at); good });
         rw(with_pages, -at);
         Ran::mk(t.right, kept_both(r.kept, now.mark_kept(16, 512 * (p + i), true, h, k)), counts_next(r.counts, counts_took(count, 512, t.added, λ _ => closed)))
@@ -161,26 +162,26 @@ namespace Pages({ count: u64 }) {
     }
 
     fn EmptyRun(s: Pages(count), live: Blocks, p, k: ℕ) → Type {
-        ∀ i < k, p + i < count.toNat() ∧ table_pages(count.toNat()) <= p ∧ kind(live, p + i) = None
+        ∀ i < k, p + i < count.to_nat() ∧ table_pages(count.to_nat()) <= p ∧ kind(live, p + i) = None
     }
 
     theorem run_round(
         s, now: Pages(count), { live: Blocks }, p, k, i: u64,
-        empty: s.EmptyRun(live, p.toNat(), k.toNat()),
+        empty: s.EmptyRun(live, p.to_nat(), k.to_nat()),
         low: i < k,
-        so_far: s.RanTo(live, p.toNat(), i.toNat(), now),
-    ): s.RanTo(live, p.toNat(), Succ(i.toNat()), Pages::mark_page(now, p + i)) {
-        have ⟨room, behind, none⟩ := empty(i.toNat(), low);
+        so_far: s.RanTo(live, p.to_nat(), i.to_nat(), now),
+    ): s.RanTo(live, p.to_nat(), Succ(i.to_nat()), Pages::mark_page(now, p + i)) {
+        have ⟨room, behind, none⟩ := empty(i.to_nat(), low);
         if h: p + i < count { s.run_step(now, p, i, room, behind, none, so_far) } else { match h(run_place(p, i, count, s.region.fits, room).left) {} }
     }
 
     theorem take_run_right(
         s: Pages(count), { live: Blocks },
-        r: Right(count, s, table_pages(count.toNat()), live),
+        r: Right(count, s, table_pages(count.to_nat()), live),
         p, k: u64,
-        empty: s.EmptyRun(live, p.toNat(), k.toNat()),
-    ): s.RanTo(live, p.toNat(), k.toNat(), Pages::take_run(s, p, k)) {
-        Loop::words_rule(Pages::take_run::loop(p, k), Refl(), λ i now => s.RanTo(live, p.toNat(), i, now), λ i now low so_far => s.run_round(now, p, k, i, empty, low, so_far), s, Ran::none(s, r))
+        empty: s.EmptyRun(live, p.to_nat(), k.to_nat()),
+    ): s.RanTo(live, p.to_nat(), k.to_nat(), Pages::take_run(s, p, k)) {
+        Loop::words_rule(Pages::take_run::loop(p, k), Refl(), λ i now => s.RanTo(live, p.to_nat(), i, now), λ i now low so_far => s.run_round(now, p, k, i, empty, low, so_far), s, Ran::none(s, r))
     }
 
     // # Giving them back
@@ -190,43 +191,43 @@ namespace Pages({ count: u64 }) {
     }
 
     fn FullRun(s: Pages(count), live: Blocks, p, k: ℕ) → Type {
-        ∀ i < k, p + i < count.toNat() ∧ live(512 * p + 512 * i) = Some(512)
+        ∀ i < k, p + i < count.to_nat() ∧ live(512 * p + 512 * i) = Some(512)
     }
 
     theorem back_round(
         s, now: Pages(count), { live: Blocks }, p, k, i: u64,
-        full: s.FullRun(live, p.toNat(), k.toNat()),
+        full: s.FullRun(live, p.to_nat(), k.to_nat()),
         low: i < k,
-        so_far: s.BackTo(live, p.toNat(), i.toNat(), now),
-    ): s.BackTo(live, p.toNat(), Succ(i.toNat()), Pages::give(now, 512 * (p + i), 512)) {
-        have ⟨room, some⟩ := full(i.toNat(), low);
-        let B := 512 * p.toNat() + 512 * i.toNat();
-        let L := with_pages(live, 512 * p.toNat(), None, i.toNat());
+        so_far: s.BackTo(live, p.to_nat(), i.to_nat(), now),
+    ): s.BackTo(live, p.to_nat(), Succ(i.to_nat()), Pages::give(now, 512 * (p + i), 512)) {
+        have ⟨room, some⟩ := full(i.to_nat(), low);
+        let B := 512 * p.to_nat() + 512 * i.to_nat();
+        let L := with_pages(live, 512 * p.to_nat(), None, i.to_nat());
         have ⟨_, at⟩ := run_place(p, i, count, s.region.fits, room);
-        have here: L(B) = Some(512) := pages_there(live, 512 * p.toNat(), None, B, i.toNat(), λ again => {
+        have here: L(B) = Some(512) := pages_there(live, 512 * p.to_nat(), None, B, i.to_nat(), λ again => {
             have ⟨j, less, is⟩ := again;
-            have same: i.toNat() = j := same_step(is);
+            have same: i.to_nat() = j := same_step(is);
             by omega
         }).trans(some);
-        have there: L((512 * (p + i)).toNat()) = Some(512) := by rw(at, here);
+        have there: L((512 * (p + i)).to_nat()) = Some(512) := by rw(at, here);
         rw(with_pages, -at);
         Ran::mk(now.give_right(so_far.right, 512 * (p + i), 512, there), kept_both(so_far.kept, now.give_kept(512 * (p + i), 512)), counts_next(so_far.counts, counts_gave(count, 512, Added::given(so_far.right.lie, _, 512, there))))
     }
 
     theorem give_run_right(
         s: Pages(count), { live: Blocks },
-        r: Right(count, s, table_pages(count.toNat()), live),
+        r: Right(count, s, table_pages(count.to_nat()), live),
         p, k: u64,
-        full: s.FullRun(live, p.toNat(), k.toNat()),
-    ): s.BackTo(live, p.toNat(), k.toNat(), Pages::give_run(s, p, k)) {
-        Loop::words_rule(Pages::give_run::loop(p, k), Refl(), λ i now => s.BackTo(live, p.toNat(), i, now), λ i now low so_far => s.back_round(now, p, k, i, full, low, so_far), s, Ran::none(s, r))
+        full: s.FullRun(live, p.to_nat(), k.to_nat()),
+    ): s.BackTo(live, p.to_nat(), k.to_nat(), Pages::give_run(s, p, k)) {
+        Loop::words_rule(Pages::give_run::loop(p, k), Refl(), λ i now => s.BackTo(live, p.to_nat(), i, now), λ i now low so_far => s.back_round(now, p, k, i, full, low, so_far), s, Ran::none(s, r))
     }
 }
 
 // # Finding pages side by side
 
-theorem ones_there(x: u64, j: ℕ, low: j < x.complement().ctz().toNat()): j < 64 ∧ x.bit_at(j) {
-    have under: j < x.complement().trailing_zeros() := { rw(-BitVec::ctz_toNat(x.complement())); low };
+theorem ones_there(x: u64, j: ℕ, low: j < x.complement().ctz().to_nat()): j < 64 ∧ x.bit_at(j) {
+    have under: j < x.complement().trailing_zeros() := { rw(-BitVec::ctz_to_nat(x.complement())); low };
     have small: j < 64 := lt_of_lt_of_le(_, _, _, under, BitVec::trailing_zeros_le(64, x.complement()));
     have off: x.complement().bit_at(j) = false := BitVec::bit_at_under_trailing_zeros(64, x.complement(), j, under);
     have flips: (! x.bit_at(j)) = false := BitVec::bit_at_complement(64, x, j, small).symm.trans(off);
@@ -245,18 +246,18 @@ namespace Pages({ count: u64 }) {
     // The pages that `free_from` counts are free.
     theorem free_from_right(
         s: Pages(count), p: u64, k: p < count, j: ℕ,
-        low: j < s.free_from(p, k).toNat(),
-    ): p.toNat() + j < 64 * rows(count).toNat() ∧ s.in_set(0, p.toNat() + j) {
+        low: j < s.free_from(p, k).to_nat(),
+    ): p.to_nat() + j < 64 * rows(count).to_nat() ∧ s.in_set(0, p.to_nat() + j) {
         have ⟨_, on⟩ := ones_there(s.free_word(p, k), j, low);
         let word := s.row(0, p >> 6, by omega, s.region.row_of(p, k));
-        have there: word.bit_at(p.toNat() % 64 + j) :=
-            by rw(-low_six(p), -BitVec::bit_at_shift_right(64, word, (p & 63).toNat(), j), on);
-        if fits: p.toNat() % 64 + j < 64 {
-            have ⟨row, bit⟩ := next_place(p.toNat(), j, fits);
-            have at: (p.toNat() + j) / 64 = (p >> 6).toNat() := row.trans(used_at(p).symm);
-            ⟨word_below(p.toNat() + j, (p >> 6).toNat(), rows(count).toNat(), at, s.region.row_of(p, k)), s.row_word_is(0, p >> 6, by omega, s.region.row_of(p, k), p.toNat() + j, at).symm.trans(by rw(bit, there))⟩
+        have there: word.bit_at(p.to_nat() % 64 + j) :=
+            by rw(-low_six(p), -BitVec::bit_at_shift_right(64, word, (p & 63).to_nat(), j), on);
+        if fits: p.to_nat() % 64 + j < 64 {
+            have ⟨row, bit⟩ := next_place(p.to_nat(), j, fits);
+            have at: (p.to_nat() + j) / 64 = (p >> 6).to_nat() := row.trans(used_at(p).symm);
+            ⟨word_below(p.to_nat() + j, (p >> 6).to_nat(), rows(count).to_nat(), at, s.region.row_of(p, k)), s.row_word_is(0, p >> 6, by omega, s.region.row_of(p, k), p.to_nat() + j, at).symm.trans(by rw(bit, there))⟩
         } else {
-            match clash(BitVec::bit_at_ge(64, word, p.toNat() % 64 + j, by omega).symm.trans(there)) {}
+            match clash(BitVec::bit_at_ge(64, word, p.to_nat() % 64 + j, by omega).symm.trans(there)) {}
         }
     }
 }
@@ -264,22 +265,22 @@ namespace Pages({ count: u64 }) {
 // The `n` pages before page `p` are free.
 struct Looked(count: u64, s: Pages(count), p, n: ℕ) {
     some: n <= p,
-    end: p <= count.toNat() + 64,
-    free: ∀ j: ℕ, p <= j + n → j < p → j < count.toNat() ∧ s.in_set(0, j),
+    end: p <= count.to_nat() + 64,
+    free: ∀ j: ℕ, p <= j + n → j < p → j < count.to_nat() ∧ s.in_set(0, j),
 }
 
 theorem none_before({ p, j: ℕ }, from: p <= j + 0, to: j < p): False { by omega }
 
 namespace Looked({ count: u64 }, { s: Pages(count) }, { p, n: Nat }) {
-    theorem none(low: p <= count.toNat() + 64): Looked(count, s, p, 0) {
+    theorem none(low: p <= count.to_nat() + 64): Looked(count, s, p, 0) {
         Looked::mk(by omega, low, λ j from to => match none_before(from, to) {})
     }
 
     theorem more(
         l: Looked(count, s, p, n),
         m: ℕ,
-        end: p + m <= count.toNat() + 64,
-        free: ∀ j < m, p + j < count.toNat() ∧ s.in_set(0, p + j),
+        end: p + m <= count.to_nat() + 64,
+        free: ∀ j < m, p + j < count.to_nat() ∧ s.in_set(0, p + j),
     ): Looked(count, s, p + m, n + m) {
         have some: n <= p := l.some;
         Looked::mk(by omega, end, λ j from to => if old: j < p {
@@ -294,39 +295,39 @@ namespace Looked({ count: u64 }, { s: Pages(count) }, { p, n: Nat }) {
 
 theorem sum_below(
     x, y, z, count: u64,
-    fits: (512 * count).toNat() = 512 * count.toNat(),
+    fits: (512 * count).to_nat() = 512 * count.to_nat(),
     low: z < count,
-    less: x.toNat() <= z.toNat(),
-    small: y.toNat() <= 64,
-): (x + y).toNat() = x.toNat() + y.toNat() {
+    less: x.to_nat() <= z.to_nat(),
+    small: y.to_nat() <= 64,
+): (x + y).to_nat() = x.to_nat() + y.to_nat() {
     goes_up(x, y, count, fits, by omega, by omega)
 }
 
 namespace Pages({ count: u64 }) {
-    fn LookedAt(s: Pages(count), q: (p: u64, long: u64)) → Type { Looked(count, s, q.p.toNat(), q.long.toNat()) }
+    fn LookedAt(s: Pages(count), q: (p: u64, long: u64)) → Type { Looked(count, s, q.p.to_nat(), q.long.to_nat()) }
 
     theorem look_round(
         s: Pages(count), { live: Blocks },
-        r: Right(count, s, table_pages(count.toNat()), live),
+        r: Right(count, s, table_pages(count.to_nat()), live),
         p, n: u64, low: p < count,
-        so_far: Looked(count, s, p.toNat(), n.toNat()),
+        so_far: Looked(count, s, p.to_nat(), n.to_nat()),
     ):
         s.LookedAt(if s.free_from(p, low) == 0 { (p + s.step_from(p, low), 0) } else { (p + s.free_from(p, low), n + s.free_from(p, low)) })
     {
-        have few: s.free_from(p, low).toNat() <= 64 := few_zeros(_);
+        have few: s.free_from(p, low).to_nat() <= 64 := few_zeros(_);
         have ⟨_, small⟩ := s.step_some(p, low);
-        have under: p.toNat() < count.toNat() := low;
-        have step: (p + s.step_from(p, low)).toNat() = p.toNat() + s.step_from(p, low).toNat() :=
+        have under: p.to_nat() < count.to_nat() := low;
+        have step: (p + s.step_from(p, low)).to_nat() = p.to_nat() + s.step_from(p, low).to_nat() :=
             goes_up(p, _, count, s.region.fits, low, small);
-        have on: (p + s.free_from(p, low)).toNat() = p.toNat() + s.free_from(p, low).toNat() :=
+        have on: (p + s.free_from(p, low)).to_nat() = p.to_nat() + s.free_from(p, low).to_nat() :=
             goes_up(p, _, count, s.region.fits, low, by omega);
-        have more: (n + s.free_from(p, low)).toNat() = n.toNat() + s.free_from(p, low).toNat() :=
+        have more: (n + s.free_from(p, low)).to_nat() = n.to_nat() + s.free_from(p, low).to_nat() :=
             sum_below(n, _, p, count, s.region.fits, low, so_far.some, few);
-        have next: Looked(count, s, p.toNat() + s.free_from(p, low).toNat(), n.toNat() + s.free_from(p, low).toNat()) := so_far.more(_, by omega, λ j less => {
+        have next: Looked(count, s, p.to_nat() + s.free_from(p, low).to_nat(), n.to_nat() + s.free_from(p, low).to_nat()) := so_far.more(_, by omega, λ j less => {
             have ⟨inside, free⟩ := s.free_from_right(p, low, j, less);
             ⟨s.set_below(r, 0, _, by omega, inside, free), free⟩
         });
-        have past: (p + s.step_from(p, low)).toNat() <= count.toNat() + 64 := by omega;
+        have past: (p + s.step_from(p, low)).to_nat() <= count.to_nat() + 64 := by omega;
         if s.free_from(p, low) == 0 {
             Looked::none(past)
         } else {
@@ -337,7 +338,7 @@ namespace Pages({ count: u64 }) {
 
     theorem looked(
         s: Pages(count), { live: Blocks },
-        r: Right(count, s, table_pages(count.toNat()), live),
+        r: Right(count, s, table_pages(count.to_nat()), live),
         k: u64,
     ): s.LookedAt(Pages::run::loop(s, k).run((0, 0))) {
         Loop::repeat_rule(Pages::run::loop(s, k), Refl(), λ q => s.LookedAt(q), λ q => s.LookedAt(q), λ q _ so_far => s.look_round(r, q.p, q.long, _, so_far), λ _ _ so_far => so_far, (0, 0), Looked::none(by omega))
@@ -346,23 +347,23 @@ namespace Pages({ count: u64 }) {
     fn GoodRun(s: Pages(count), live: Blocks, k: ℕ, r: Option<u64>) → Type {
         match r {
             None => Unit,
-            Some(p) => s.EmptyRun(live, p.toNat(), k),
+            Some(p) => s.EmptyRun(live, p.to_nat(), k),
         }
     }
 
     theorem run_empty(
         s: Pages(count), { live: Blocks },
-        r: Right(count, s, table_pages(count.toNat()), live),
+        r: Right(count, s, table_pages(count.to_nat()), live),
         k, p, n: u64,
-        l: Looked(count, s, p.toNat(), n.toNat()),
+        l: Looked(count, s, p.to_nat(), n.to_nat()),
         enough: k <= n,
-    ): s.EmptyRun(live, (p - n).toNat(), k.toNat()) {
-        have some: n.toNat() <= p.toNat() := l.some;
-        have many: k.toNat() <= n.toNat() := enough;
-        have start: (p - n).toNat() = p.toNat() - n.toNat() := by omega;
-        have free: (∀ i < k.toNat(), (p - n).toNat() + i < count.toNat() ∧ table_pages(count.toNat()) <= (p - n).toNat() + i ∧ kind(live, (p - n).toNat() + i) = None) := λ i low => {
-            have ⟨inside, on⟩ := l.free((p - n).toNat() + i, by omega, by omega);
-            ⟨inside, free_parts(table_pages(count.toNat()), live, _, r.free(_, inside).symm.trans(on))⟩
+    ): s.EmptyRun(live, (p - n).to_nat(), k.to_nat()) {
+        have some: n.to_nat() <= p.to_nat() := l.some;
+        have many: k.to_nat() <= n.to_nat() := enough;
+        have start: (p - n).to_nat() = p.to_nat() - n.to_nat() := by omega;
+        have free: (∀ i < k.to_nat(), (p - n).to_nat() + i < count.to_nat() ∧ table_pages(count.to_nat()) <= (p - n).to_nat() + i ∧ kind(live, (p - n).to_nat() + i) = None) := λ i low => {
+            have ⟨inside, on⟩ := l.free((p - n).to_nat() + i, by omega, by omega);
+            ⟨inside, free_parts(table_pages(count.to_nat()), live, _, r.free(_, inside).symm.trans(on))⟩
         };
         λ i low => {
             have ⟨inside, _, none⟩ := free(i, low);
@@ -373,18 +374,18 @@ namespace Pages({ count: u64 }) {
 
     theorem run_found(
         s: Pages(count), { live: Blocks },
-        r: Right(count, s, table_pages(count.toNat()), live),
+        r: Right(count, s, table_pages(count.to_nat()), live),
         k, p, n: u64,
-        l: Looked(count, s, p.toNat(), n.toNat()),
-    ): s.GoodRun(live, k.toNat(), if k <= n { Some(p - n) } else { None }) {
+        l: Looked(count, s, p.to_nat(), n.to_nat()),
+    ): s.GoodRun(live, k.to_nat(), if k <= n { Some(p - n) } else { None }) {
         if enough: k <= n { s.run_empty(r, k, p, n, l, enough) } else { () }
     }
 
     theorem run_right(
         s: Pages(count), { live: Blocks },
-        r: Right(count, s, table_pages(count.toNat()), live),
+        r: Right(count, s, table_pages(count.to_nat()), live),
         k: u64,
-    ): s.GoodRun(live, k.toNat(), s.run(k)) {
+    ): s.GoodRun(live, k.to_nat(), s.run(k)) {
         s.run_found(r, k, _, _, s.looked(r, k))
     }
 }

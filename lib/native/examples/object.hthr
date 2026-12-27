@@ -31,7 +31,7 @@ namespace Elf {
     theorem two_size: two_file.len() = 547 { Refl() }
 
     fn with_byte(file: List<u8>, place, b: ℕ) → List<u8> {
-        file.take(place) ++ [BitVec::ofNat(b), ..file.drop(Succ(place))]
+        file.take(place) ++ [BitVec::of_nat(b), ..file.drop(Succ(place))]
     }
 
     theorem two_read: read(two_file) = Some(object_of(two_code, inside_two, two_functions)) { Refl() }
@@ -98,14 +98,14 @@ namespace Elf {
 
     theorem crossed_read: read(crossed_file) = Some(crossed) { Refl() }
 
-    fn page → Linear { BitVec::ofNat(4096) }
+    fn page → Linear { BitVec::of_nat(4096) }
 
     fn crossed_rights → Rights { rights_at(page, two_code) }
 
-    theorem crossed_symbols(y: Symbol, in_: Mem(y, crossed.symbols)): page = page.add(BitVec::ofNat(y.value)) {
+    theorem crossed_symbols(y: Symbol, in_: Mem(y, crossed.symbols)): page = page.add(BitVec::of_nat(y.value)) {
         match in_ {
-            Inl(same_) => eq_subst_l(λ (y: Symbol) => page = page.add(BitVec::ofNat(y.value)), same_, Refl()),
-            Inr(Inl(same_)) => eq_subst_l(λ (y: Symbol) => page = page.add(BitVec::ofNat(y.value)), same_, Refl()),
+            Inl(same_) => eq_subst_l(λ (y: Symbol) => page = page.add(BitVec::of_nat(y.value)), same_, Refl()),
+            Inr(Inl(same_)) => eq_subst_l(λ (y: Symbol) => page = page.add(BitVec::of_nat(y.value)), same_, Refl()),
             Inr(Inr(no)) => false_elim(no),
         }
     }
@@ -120,12 +120,12 @@ namespace Elf {
             → Empty
     {
         λ claim => {
-            have first: crossed_rights.code(page) = Some(BitVec::ofNat(0x31)) :=
+            have first: crossed_rights.code(page) = Some(BitVec::of_nat(0x31)) :=
                 claim(crossed_rights, λ _ => page, crossed_linked).there.fst;
             have number: 0x48 = 0x31 := map_eq(
                 λ (b: Option<u8>) => match b {
                     None => 0,
-                    Some(b) => b.toNat(),
+                    Some(b) => b.to_nat(),
                 },
                 _,
                 _,

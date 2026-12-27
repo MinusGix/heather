@@ -41,9 +41,9 @@ namespace Native::Owning::Blocks {
     // no program here uses.
     fn fine_place(o: Op) → Vals(takes(o)) → Bool {
         match o {
-            take_block(_) => λ v => leb(Succ(v.fst.toNat() + v.snd.fst.toNat()), pow(2, 64)),
-            write_block(_) => λ v => leb(Succ(v.snd.fst.toNat()), v.fst.len()),
-            read_block(_) => λ v => place_at(v.fst, v.snd.fst.toNat()).is_some(),
+            take_block(_) => λ v => leb(Succ(v.fst.to_nat() + v.snd.fst.to_nat()), pow(2, 64)),
+            write_block(_) => λ v => leb(Succ(v.snd.fst.to_nat()), v.fst.len()),
+            read_block(_) => λ v => place_at(v.fst, v.snd.fst.to_nat()).is_some(),
             size_of_block(_) => λ _ => true,
             _ => λ _ => false,
         }
@@ -94,14 +94,14 @@ namespace Native::Owning::Blocks {
             signed_resize(_, _) => λ _ => true,
             word_of_bit(_) => λ _ => true,
             random => λ _ => true,
-            shift(_, w) => λ v => v.snd.fst.unsigned_lt_bit(BitVec::ofNat(bits(w))),
-            bit_of_word(w) => λ v => v.snd.fst.unsigned_lt_bit(BitVec::ofNat(bits(w))),
+            shift(_, w) => λ v => v.snd.fst.unsigned_lt_bit(BitVec::of_nat(bits(w))),
+            bit_of_word(w) => λ v => v.snd.fst.unsigned_lt_bit(BitVec::of_nat(bits(w))),
             divide(k, _) => λ v => fine_divide(k, v.fst, v.snd.fst),
-            load(_) => λ v => leb(Succ(v.snd.fst.toNat()), v.fst.len()),
-            store(_) => λ v => leb(Succ(v.snd.fst.toNat()), v.fst.len()),
+            load(_) => λ v => leb(Succ(v.snd.fst.to_nat()), v.fst.len()),
+            store(_) => λ v => leb(Succ(v.snd.fst.to_nat()), v.fst.len()),
             size(_) => λ v => leb(Succ(v.fst.len()), pow(2, 64)),
-            prefix(_) => λ v => leb(v.snd.fst.toNat(), v.fst.len()),
-            suffix(_) => λ v => leb(v.snd.fst.toNat(), v.fst.len()),
+            prefix(_) => λ v => leb(v.snd.fst.to_nat(), v.fst.len()),
+            suffix(_) => λ v => leb(v.snd.fst.to_nat(), v.fst.len()),
             known => λ v => v.fst,
             data(_, xs) => λ _ => leb(Succ(xs.len()), pow(2, 64)),
             owning(o) => fine_place(o),
@@ -352,7 +352,7 @@ namespace Native::Owning::Blocks {
 
     fn does(o: Op, xs: List<ℕ>) → Native::Op × List<ℕ> { (Native::Op::owning(o), xs) }
 
-    fn let_(n: ℕ) → Native::Op × List<ℕ> { (Native::Op::word(Width::w64, BitVec::ofNat(n)), []) }
+    fn let_(n: ℕ) → Native::Op × List<ℕ> { (Native::Op::word(Width::w64, BitVec::of_nat(n)), []) }
 
     fn plus(x, y: ℕ) → Native::Op × List<ℕ> { (Native::Op::arith(Arith::plus, Width::w64), [x, y]) }
 
@@ -559,15 +559,15 @@ namespace Native::Owning::Blocks {
     }
 
     // A heap of so many pages. One of them is for its own table.
-    theorem some_pages(count: u64, low: 1 <= count.toNat(), high: count.toNat() <= 1000): Region(count) {
+    theorem some_pages(count: u64, low: 1 <= count.to_nat(), high: count.to_nat() <= 1000): Region(count) {
         Region::mk(low, by omega)
     }
 
-    fn fixed_of(count: u64, low: 1 <= count.toNat(), high: count.toNat() <= 1000) → Fixed(count) {
-        Fixed::new(List::replicate(512 * count.toNat(), (5: u64)), by ground(len_replicate), some_pages(count, low, high), by omega)
+    fn fixed_of(count: u64, low: 1 <= count.to_nat(), high: count.to_nat() <= 1000) → Fixed(count) {
+        Fixed::new(List::replicate(512 * count.to_nat(), (5: u64)), by ground(len_replicate), some_pages(count, low, high), by omega)
     }
 
-    fn heap_of(count: u64, low: 1 <= count.toNat(), high: count.toNat() <= 1000) → List<u64> {
+    fn heap_of(count: u64, low: 1 <= count.to_nat(), high: count.to_nat() <= 1000) → List<u64> {
         fixed_of(count, low, high).room.pages.words
     }
 

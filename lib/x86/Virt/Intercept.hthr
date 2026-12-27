@@ -61,7 +61,7 @@ namespace Prog {
 namespace Virt {
     // Run `m` with the time-stamp counter seen through `f`.
     fn withTsc(f: Bits(64) → Bits(64), m: Sem(Unit)) → Sem(Unit) {
-        λ c r => Prog::mapClock(λ time => (f(Regs::timeStamp(r, time)) - r.tscAdjust).toNat(), m(c, r))
+        λ c r => Prog::mapClock(λ time => (f(Regs::timeStamp(r, time)) - r.tscAdjust).to_nat(), m(c, r))
     }
 
     fn faultsOf(passes: Req → Bool, m: Sem(Unit)) → Sem(Unit) {
@@ -99,10 +99,10 @@ namespace Virt {
         }
     }
 
-    fn PortUse_numbers(u: PortUse) → List<ℕ> { List::range'(u.port.number.toNat(), u.port.bytes()) }
+    fn PortUse_numbers(u: PortUse) → List<ℕ> { List::range'(u.port.number.to_nat(), u.port.bytes()) }
 
     // The position of an MSR among ranges of 2000H numbers.
     fn msrPlace(ranges: List<ℕ>, index: Bits(32)) → Option<ℕ> {
-        Option::map(List::find_opt(λ x => beq(x.fst / 0x2000, index.toNat() / 0x2000), ranges.zipIdx()), λ x => (0x2000 * x.snd) + (index.toNat() % 0x2000))
+        Option::map(List::find_opt(λ x => beq(x.fst / 0x2000, index.to_nat() / 0x2000), ranges.zipIdx()), λ x => (0x2000 * x.snd) + (index.to_nat() % 0x2000))
     }
 }

@@ -83,7 +83,9 @@ theorem Bound::rounded_ends<K: OrderedField>(
     ⟨by linarith(near, last, same), by linarith(near, last, same)⟩
 }
 
-theorem Rat::of_nat_add(m, n: ℕ): Rat::of_nat(m + n) ≈ Rat::of_nat(m) + Rat::of_nat(n) { ofInt_add(OfNat(m), OfNat(n)) }
+theorem Rat::of_nat_add(m, n: ℕ): Rat::of_nat(m + n) ≈ Rat::of_nat(m) + Rat::of_nat(n) {
+    of_int_add(OfNat(m), OfNat(n))
+}
 
 theorem CReal::near_of_between(
     { x: CReal }, { q, e: Rat },

@@ -130,19 +130,19 @@ namespace Native {
         }
     }
 
-    theorem no_less_left({ n: ℕ }, x, y: BitVec(n)): x.toNat() <= (x - y).toNat() + y.toNat() { by omega }
+    theorem no_less_left({ n: ℕ }, x, y: BitVec(n)): x.to_nat() <= (x - y).to_nat() + y.to_nat() { by omega }
 
     theorem no_more_left(
         { n: ℕ }, x, y: BitVec(n),
-        le: y.toNat() <= x.toNat(),
-    ): (x - y).toNat() + y.toNat() <= x.toNat() {
+        le: y.to_nat() <= x.to_nat(),
+    ): (x - y).to_nat() + y.to_nat() <= x.to_nat() {
         by omega
     }
 
     theorem no_less_together(
         { n: ℕ }, x, y: BitVec(n),
-        fits: x.toNat() + y.toNat() + 1 <= 2 ^ n,
-    ): x.toNat() + y.toNat() <= (x + y).toNat() {
+        fits: x.to_nat() + y.to_nat() + 1 <= 2 ^ n,
+    ): x.to_nat() + y.to_nat() <= (x + y).to_nat() {
         have same := further(x, y, by omega);
         by omega
     }
@@ -156,9 +156,9 @@ namespace Native {
 
     theorem arith_told(
         { env: Open }, { bits: ℕ }, k: Arith, a, b: Known, x, y: BitVec(bits), n: ℕ,
-        h: a.means(env, x.toNat()),
-        g: b.means(env, y.toNat()),
-        is: Worth(env, open_number(n), arith_of(k, x, y).toNat()),
+        h: a.means(env, x.to_nat()),
+        g: b.means(env, y.to_nat()),
+        is: Worth(env, open_number(n), arith_of(k, x, y).to_nat()),
     ): Tells(env, told(k, bits, a, b, n)) {
         match a {
             sum(p) => match b {
@@ -233,7 +233,7 @@ namespace Native {
     ): opened_one(t, n).means(b, as_number(t)(x)) ∧ AllHold(b, bounds_one(t, n)) {
         match t {
             word(w) =>
-                ⟨is, ⟨at_most_holds(worth_just(b, 0), is, from_zero(_)), ⟨at_most_holds(worth_plus(is, worth_just(b, 1)), worth_just(b, 2 ^ bits(w)), below_limit(_, _, BitVec::toNat_lt_pow(x))), ()⟩⟩⟩,
+                ⟨is, ⟨at_most_holds(worth_just(b, 0), is, from_zero(_)), ⟨at_most_holds(worth_plus(is, worth_just(b, 1)), worth_just(b, 2 ^ bits(w)), below_limit(_, _, BitVec::to_nat_lt_pow(x))), ()⟩⟩⟩,
             buffer(_) => ⟨is, ⟨at_most_holds(worth_just(b, 0), is, from_zero(_)), ()⟩⟩,
             bit => ⟨(), ()⟩,
             thing(_) => ⟨(), ()⟩,

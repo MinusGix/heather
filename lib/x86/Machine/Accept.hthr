@@ -84,7 +84,7 @@ inductive Accepted {
 inductive Accept(p: Profile, r: Regs, a: Apic): Accepted → Apic → Sort {
     external(vector: Bits(8), ready: Regs::takesInterrupts(r, a), highest: a.deliverable() = Some(vector), unmasked: Regs::masks(r, vector) = false): Accept(p, r, a, Accepted::deliver(Interrupt::external(vector)), a.dispatch(vector)),
     // A vector of the same class that was offered earlier goes first.
-    earlier(top, vector: Bits(8), allowed: p.allows(Choice::earlierVectorFirst), ready: Regs::takesInterrupts(r, a), highest: a.deliverable() = Some(top), unmasked: Regs::masks(r, top) = false, sameClass: beq(Apic::priorityClass(vector), Apic::priorityClass(top)), offered: Bits::bit(a.irr & a.offered, vector.toNat())): Accept(p, r, a, Accepted::deliver(Interrupt::external(vector)), a.dispatch(vector)),
+    earlier(top, vector: Bits(8), allowed: p.allows(Choice::earlierVectorFirst), ready: Regs::takesInterrupts(r, a), highest: a.deliverable() = Some(top), unmasked: Regs::masks(r, top) = false, sameClass: beq(Apic::priorityClass(vector), Apic::priorityClass(top)), offered: Bits::bit(a.irr & a.offered, vector.to_nat())): Accept(p, r, a, Accepted::deliver(Interrupt::external(vector)), a.dispatch(vector)),
     // A new priority masked an interrupt that was already signalled, or INIT dropped it.
     spurious(ready: Regs::takesInterrupts(r, a), masked: Option::all(Regs::masks(r), a.deliverable()), raced: a.raced()): Accept(p, r, a, Accepted::deliver(Interrupt::external(a.spuriousVector)), a with { priorityRaced = false }),
     // From an external controller (ExtINT). CR8 does not apply.

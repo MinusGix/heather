@@ -101,7 +101,7 @@ namespace Arithmetic {
         let extra <- if (<- Sem::quirk(Quirk::fixedPartialRemainder)) { Sem::pure(Bits::ofNat(5, gap)) } else { Sem::pure((<- Sem::undefinedResult(ChipResult::remainderStep, 5))([gap])) };
         <- setQuotientBits((<- if (<- Sem::shows(Choice::partialQuotientFree)) { Sem::anyBits(3) } else { Sem::pure(bv(0, 3)) }));
         <- Stack::setC2(true);
-        Sem::pure(u % (v * pow(2, max(3, gap - 32 - extra.toNat()))))
+        Sem::pure(u % (v * pow(2, max(3, gap - 32 - extra.to_nat()))))
     }
 }
 
@@ -233,13 +233,14 @@ namespace Arithmetic {
     ) → Sem(Bits(80)) {
         let c <- Stack::fullPrecision;
         let start := (<- Sem::startRegs).x87;
-        let answer := (<- Sem::cpu).result(f, 6, [c.toBits().toNat(), ..List::map(inputs, λ i => start.st(i).toNat())]);
+        let answer :=
+            (<- Sem::cpu).result(f, 6, [c.toBits().to_nat(), ..List::map(inputs, λ i => start.st(i).to_nat())]);
         let slack := if (<- FloatEnv::follows(ChipResult::looseFunctions)) { None } else { Some(f.slack()) };
         let pick: FloatValue → FloatValue → Sem(ExactResult) := λ a b => {
             let bound <- f.bound(c.mode, b);
             let exact := op(a, b);
             let near: Bits(5) → Option<ExactResult> :=
-                λ step => Series::near(c.mode, bound, slack, step.toInt(), exact);
+                λ step => Series::near(c.mode, bound, slack, step.to_int(), exact);
             Sem::pure(near(answer.slice(0, 5)).or(near(bv(0, 5))).getD(exact))
         };
         let r <- Stack::compute(c, pick, x, y);

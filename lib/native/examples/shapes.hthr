@@ -56,7 +56,7 @@ fn plan(n, k: u64, v: u8) → Move(n) {
 
 fn plan::native → Native(plan) { by read }
 
-fn carry_out(n: u64, m: Move(n), xs: List<u8>, room: n.toNat() <= xs.len()) → List<u8> {
+fn carry_out(n: u64, m: Move(n), xs: List<u8>, room: n.to_nat() <= xs.len()) → List<u8> {
     let mut to := xs;
     match m {
         stop => {},
@@ -71,7 +71,7 @@ fn carry_out(n: u64, m: Move(n), xs: List<u8>, room: n.toNat() <= xs.len()) → 
 }
 
 // The choice is made and used without being stored.
-fn planned(n, k: u64, v: u8, xs: List<u8>, room: n.toNat() <= xs.len()) → List<u8> {
+fn planned(n, k: u64, v: u8, xs: List<u8>, room: n.to_nat() <= xs.len()) → List<u8> {
     carry_out(n, plan(n, k, v), xs, room)
 }
 
@@ -79,7 +79,7 @@ fn planned::native → Native(planned) { by read }
 
 // ## Facts, and arms that nothing reaches
 
-fn tested_twice(xs: List<u8>, i, n: u64, room: n.toNat() <= xs.len()) → u8 {
+fn tested_twice(xs: List<u8>, i, n: u64, room: n.to_nat() <= xs.len()) → u8 {
     if i < n {
         if i < n {
             xs[i]
@@ -128,23 +128,23 @@ struct Pairs {
     j: u64,
 }
 
-fn left(n, i: u64) → ℕ { n.toNat() - i.toNat() }
+fn left(n, i: u64) → ℕ { n.to_nat() - i.to_nat() }
 
 fn partner_from(
     xs: List<u8>,
     n, i: u64,
-    room: n.toNat() <= xs.len(),
+    room: n.to_nat() <= xs.len(),
     low: i < n,
     j: u64,
 ) → Pass<u64, Option<u64>>(left(n), j) {
     if j < n { if xs[i] == xs[j] && i != j { Done(Some(j)) } else { Again(Lower::mk(j + 1, Squash::mk(by omega))) } } else { Done(None) }
 }
 
-fn partner(xs: List<u8>, n, i: u64, room: n.toNat() <= xs.len(), low: i < n) → Option<u64> {
+fn partner(xs: List<u8>, n, i: u64, room: n.to_nat() <= xs.len(), low: i < n) → Option<u64> {
     Loop::mk(left(n), λ j => partner_from(xs, n, i, room, low, j)).run(0)
 }
 
-fn repeated_from(xs: List<u8>, n: u64, room: n.toNat() <= xs.len(), i: u64) → Pass<u64, Option<Pairs>>(left(n), i) {
+fn repeated_from(xs: List<u8>, n: u64, room: n.to_nat() <= xs.len(), i: u64) → Pass<u64, Option<Pairs>>(left(n), i) {
     if h: i < n {
         match partner(xs, n, i, room, h) {
             Some(j) => Done(Some(Pairs::mk(i, j))),
@@ -155,7 +155,7 @@ fn repeated_from(xs: List<u8>, n: u64, room: n.toNat() <= xs.len(), i: u64) → 
     }
 }
 
-fn repeated(xs: List<u8>, n: u64, room: n.toNat() <= xs.len()) → Option<Pairs> {
+fn repeated(xs: List<u8>, n: u64, room: n.to_nat() <= xs.len()) → Option<Pairs> {
     Loop::mk(left(n), λ i => repeated_from(xs, n, room, i)).run(0)
 }
 
@@ -166,15 +166,17 @@ fn repeated::native → Native(repeated) { by read }
 // Written with numbers, which no word holds. The theorem says how to read it.
 fn pick(b: Bool, x, y: u16) → u16 {
     match b {
-        true => BitVec::ofNat(x.toNat()),
-        false => BitVec::ofNat(y.toNat()),
+        true => BitVec::of_nat(x.to_nat()),
+        false => BitVec::of_nat(y.to_nat()),
     }
 }
 
-fn greatest(x, y: u16) → u16 { pick(leb(y.toNat(), x.toNat()), x, y) }
+fn greatest(x, y: u16) → u16 { pick(leb(y.to_nat(), x.to_nat()), x, y) }
 
-theorem greatest_is(x, y: u16): greatest(x, y) = Native::Form::by_test(leb(y.toNat(), x.toNat()), λ _ => x, λ _ => y) {
-    Native::Form::by_test_is(_, _, _, _, λ h => cong_fn(λ b => pick(b, x, y), h).trans(BitVec::ofNat_toNat(x)), λ h => cong_fn(λ b => pick(b, x, y), h).trans(BitVec::ofNat_toNat(y)))
+theorem greatest_is(x, y: u16):
+    greatest(x, y) = Native::Form::by_test(leb(y.to_nat(), x.to_nat()), λ _ => x, λ _ => y)
+{
+    Native::Form::by_test_is(_, _, _, _, λ h => cong_fn(λ b => pick(b, x, y), h).trans(BitVec::of_nat_to_nat(x)), λ h => cong_fn(λ b => pick(b, x, y), h).trans(BitVec::of_nat_to_nat(y)))
 }
 
 register native greatest_is;

@@ -82,7 +82,7 @@ theorem Bits::lowest_cleared(x: Bits(64), some: beq(x, bv(0, 64)) = false):
 }
 
 theorem Bits::is_zero(x: Bits(64), h: beq(x, bv(0, 64))): x = BitVec::zero(n := 64) {
-    BitVec::toNat_inj(x, bv(0, 64), same_sound(_, _, h))
+    BitVec::to_nat_inj(x, bv(0, 64), same_sound(_, _, h))
 }
 
 theorem end_here(i, k: ℕ, g: k = 0): i = i + k { by omega }

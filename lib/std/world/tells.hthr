@@ -105,45 +105,45 @@ theorem Digits::at_next(j, n: ℕ): Digits::from(Succ(j), n) = Digits::at(Succ(j
 
 theorem Digits::value(
     n, place: u64, k: ℕ,
-    there: place.toNat() = 10 ^ k,
-): (n / place % 10).toNat() = n.toNat() / 10 ^ k % 10 {
-    have some: 0 < place.toNat() := { rw(there); ten_pow_positive(k) };
-    BitVec::toNat_urem(n / place, 10).trans(cong(λ m => m % 10, _, _, BitVec::toNat_udiv(n, place, some).trans(cong(λ d => n.toNat() / d, _, _, there))))
+    there: place.to_nat() = 10 ^ k,
+): (n / place % 10).to_nat() = n.to_nat() / 10 ^ k % 10 {
+    have some: 0 < place.to_nat() := { rw(there); ten_pow_positive(k) };
+    BitVec::to_nat_urem(n / place, 10).trans(cong(λ m => m % 10, _, _, BitVec::to_nat_udiv(n, place, some).trans(cong(λ d => n.to_nat() / d, _, _, there))))
 }
 
-theorem Digits::first({ place: u64 }, there: place.toNat() = 10 ^ 0): place = 1 {
-    have one: place.toNat() = 1 := there;
+theorem Digits::first({ place: u64 }, there: place.to_nat() = 10 ^ 0): place = 1 {
+    have one: place.to_nat() = 1 := there;
     by omega
 }
 
-theorem Digits::below({ n, place: u64 }, { p: ℕ }, there: place.toNat() = p, low: p <= n.toNat()): place <= n {
+theorem Digits::below({ n, place: u64 }, { p: ℕ }, there: place.to_nat() = p, low: p <= n.to_nat()): place <= n {
     by omega
 }
 
-theorem Digits::not_first({ place: u64 }, j: ℕ, there: place.toNat() = 10 ^ Succ(j), h: place = 1): Empty {
+theorem Digits::not_first({ place: u64 }, j: ℕ, there: place.to_nat() = 10 ^ Succ(j), h: place = 1): Empty {
     have more := tenfold(j);
     have some := ten_pow_positive(j);
     by omega
 }
 
-theorem Digits::tenth({ place: u64 }, j: ℕ, there: place.toNat() = 10 ^ Succ(j)): (place / 10).toNat() = 10 ^ j {
+theorem Digits::tenth({ place: u64 }, j: ℕ, there: place.to_nat() = 10 ^ Succ(j)): (place / 10).to_nat() = 10 ^ j {
     have more := tenfold(j);
     by omega
 }
 
-theorem Digits::written(n, place: u64, k: ℕ, there: place.toNat() = 10 ^ k, h: place <= n ∨ place = 1):
-    b"0123456789".drop((n / place % 10).toNat()).take(1) = Digits::at(k, n.toNat())
+theorem Digits::written(n, place: u64, k: ℕ, there: place.to_nat() = 10 ^ k, h: place <= n ∨ place = 1):
+    b"0123456789".drop((n / place % 10).to_nat()).take(1) = Digits::at(k, n.to_nat())
 {
-    rw(Digits::value(n, place, k, there), digit_sent(n.toNat() / 10 ^ k % 10, by omega));
+    rw(Digits::value(n, place, k, there), digit_sent(n.to_nat() / 10 ^ k % 10, by omega));
     match k {
-        0 => cong(λ m => [digit(m % 10)], _, _, div_one(n.toNat())),
-        j + 1 => if big: 10 ^ Succ(j) <= n.toNat() {
+        0 => cong(λ m => [digit(m % 10)], _, _, div_one(n.to_nat())),
+        j + 1 => if big: 10 ^ Succ(j) <= n.to_nat() {
             Refl()
         } else {
             {
                 match h {
                     Inl(low) => false_elim(big({
-                        have low: place.toNat() <= n.toNat() := low;
+                        have low: place.to_nat() <= n.to_nat() := low;
                         by omega
                     })),
                     Inr(one) => false_elim(Digits::not_first(j, there, one)),
@@ -155,12 +155,12 @@ theorem Digits::written(n, place: u64, k: ℕ, there: place.toNat() = 10 ^ k, h:
 
 theorem Digits::left_out(
     n, place: u64, k: ℕ,
-    there: place.toNat() = 10 ^ k,
+    there: place.to_nat() = 10 ^ k,
     h: ¬(place <= n ∨ place = 1),
-): Digits::at(k, n.toNat()) = b"" {
+): Digits::at(k, n.to_nat()) = b"" {
     match k {
         0 => false_elim(h(Inr(Digits::first(there)))),
-        j + 1 => if big: 10 ^ Succ(j) <= n.toNat() { false_elim(h(Inl(Digits::below(there, big)))) } else { Refl() },
+        j + 1 => if big: 10 ^ Succ(j) <= n.to_nat() { false_elim(h(Inl(Digits::below(there, big)))) } else { Refl() },
     }
 }
 
@@ -196,19 +196,19 @@ theorem Digits::left_is<W: Write>(n, place: u64, out: W): Digits::left(n, place,
     }
 }
 
-theorem Digits::not_zero({ place: u64 }, k: ℕ, there: place.toNat() = 10 ^ k, h: place = 0): Empty {
+theorem Digits::not_zero({ place: u64 }, k: ℕ, there: place.to_nat() = 10 ^ k, h: place = 0): Empty {
     have some := ten_pow_positive(k);
     by omega
 }
 
-theorem writes_digit<W: Write>(n, place: u64, k: ℕ, there: place.toNat() = 10 ^ k, out: W): {
+theorem writes_digit<W: Write>(n, place: u64, k: ℕ, there: place.to_nat() = 10 ^ k, out: W): {
     let end := write_digit(out, n, place);
-    Given(out, Digits::at(k, n.toNat()), end.snd, end.fst)
+    Given(out, Digits::at(k, n.to_nat()), end.snd, end.fst)
 } {
     rw(write_digit);
     if h: place <= n || place = 1 {
         rw(Digits::written(n, place, k, there, h));
-        Given::one(out, Digits::at(k, n.toNat()))
+        Given::one(out, Digits::at(k, n.to_nat()))
     } else {
         rw(Digits::left_out(n, place, k, there, h));
         Given::nothing(out)
@@ -218,7 +218,7 @@ theorem writes_digit<W: Write>(n, place: u64, k: ℕ, there: place.toNat() = 10 
 // One place. `rest` is what comes after it.
 theorem Digits::goes_on<W: Write>(
     n, place: u64, k: ℕ,
-    there: place.toNat() = 10 ^ k,
+    there: place.to_nat() = 10 ^ k,
     out: W, rest: Text,
     then: ∀ out: W, {
         let end := Digits::left(n, place / 10, out);
@@ -226,7 +226,7 @@ theorem Digits::goes_on<W: Write>(
     },
 ): {
     let end := Digits::left(n, place, out);
-    Given(out, Digits::at(k, n.toNat()) ++ rest, end.snd, end.fst)
+    Given(out, Digits::at(k, n.to_nat()) ++ rest, end.snd, end.fst)
 } {
     have one := writes_digit(n, place, k, there, out);
     rw(Digits::left_is(n, place, out));
@@ -240,9 +240,9 @@ theorem Digits::goes_on<W: Write>(
     }
 }
 
-theorem Digits::given<W: Write>(n: u64, k: ℕ): ∀ place: u64, place.toNat() = 10 ^ k → ∀ out: W, {
+theorem Digits::given<W: Write>(n: u64, k: ℕ): ∀ place: u64, place.to_nat() = 10 ^ k → ∀ out: W, {
     let end := Digits::left(n, place, out);
-    Given(out, Digits::from(k, n.toNat()), end.snd, end.fst)
+    Given(out, Digits::from(k, n.to_nat()), end.snd, end.fst)
 } {
     match k {
         0 => λ place there out => {
@@ -251,12 +251,12 @@ theorem Digits::given<W: Write>(n: u64, k: ℕ): ∀ place: u64, place.toNat() =
                 rw(one, Digits::left_is(n, 1 / 10, out));
                 Given::nothing(out)
             });
-            rw(append_nil(Digits::at(0, n.toNat()))) in last;
+            rw(append_nil(Digits::at(0, n.to_nat()))) in last;
             last
         },
         j + 1 with (ih) => λ place there out => {
-            rw(Digits::at_next(j, n.toNat()));
-            Digits::goes_on(n, place, Succ(j), there, out, Digits::from(j, n.toNat()), ih(place / 10, Digits::tenth(j, there)))
+            rw(Digits::at_next(j, n.to_nat()));
+            Digits::goes_on(n, place, Succ(j), there, out, Digits::from(j, n.to_nat()), ih(place / 10, Digits::tenth(j, there)))
         },
     }
 }
@@ -267,12 +267,12 @@ theorem writes_number<W: Write>(out: W, n: u64): {
     let answer := write_number(&mut out, n);
     Given(was, n.shown(), out, answer)
 } {
-    have start: (10_000_000_000_000_000_000: u64).toNat() = 10 ^ 19 := {
-        have here: (10_000_000_000_000_000_000: u64).toNat() = 10_000_000_000_000_000_000 := by omega;
+    have start: (10_000_000_000_000_000_000: u64).to_nat() = 10 ^ 19 := {
+        have here: (10_000_000_000_000_000_000: u64).to_nat() = 10_000_000_000_000_000_000 := by omega;
         here.trans(Refl())
     };
     have all := Digits::given(n, 19, 10_000_000_000_000_000_000, start, out);
-    rw(Digits::whole(19, n.toNat(), le_trans(_, _, _, BitVec::toNat_lt_pow(n), le_of_leb(2 ^ 64, 10 ^ 20, Refl())))) in all;
+    rw(Digits::whole(19, n.to_nat(), le_trans(_, _, _, BitVec::to_nat_lt_pow(n), le_of_leb(2 ^ 64, 10 ^ 20, Refl())))) in all;
     have same: write_number(out, n) = Digits::left(n, 10_000_000_000_000_000_000, out) := {
         rw(write_number, Digits::left);
         match write_number::loop(W := W, n).run((out, 10_000_000_000_000_000_000)) {
@@ -290,13 +290,13 @@ theorem Error::says_by_number(
     number: u64,
     a: ¬(number = 0), b: ¬(number = 2), c: ¬(number = 13), d: ¬(number = 17), e: ¬(number = 21), f: ¬(number = 28),
     g: ¬(number = 90),
-): Error::told(number.toNat()) = b"error " ++ number.shown() {
-    says_number(number.toNat(), λ h => a(by omega), λ h => b(by omega), λ h => c(by omega), λ h => d(by omega), λ h => e(by omega), λ h => f(by omega), λ h => g(by omega))
+): Error::told(number.to_nat()) = b"error " ++ number.shown() {
+    says_number(number.to_nat(), λ h => a(by omega), λ h => b(by omega), λ h => c(by omega), λ h => d(by omega), λ h => e(by omega), λ h => f(by omega), λ h => g(by omega))
 }
 
 theorem Error::words_are(number: u64): {
     let words := Error { number: number }.words();
-    if words = b"" { Error::told(number.toNat()) = b"error " ++ number.shown() } else { Error::told(number.toNat()) = words }
+    if words = b"" { Error::told(number.to_nat()) = b"error " ++ number.shown() } else { Error::told(number.to_nat()) = words }
 } {
     rw(Error::words);
     if a: number = 0 {
@@ -336,7 +336,7 @@ theorem writes_error<W: Write>(out: W, why: Error): {
             have words := Error::words_are(number);
             rw(write_error);
             if none: Error { number: number }.words() = b"" {
-                have words: Error::told(number.toNat()) = b"error " ++ number.shown() := words;
+                have words: Error::told(number.to_nat()) = b"error " ++ number.shown() := words;
                 have first := Given::one(out, b"error ");
                 rw(Error::text, words);
                 match W.write(out, b"error ") {
@@ -344,7 +344,7 @@ theorem writes_error<W: Write>(out: W, why: Error): {
                     (Err(_), _) => Given::stop(first, number.shown()),
                 }
             } else {
-                have words: Error::told(number.toNat()) = Error::mk(number).words() := words;
+                have words: Error::told(number.to_nat()) = Error::mk(number).words() := words;
                 rw(Error::text, words);
                 Given::one(out, _)
             }

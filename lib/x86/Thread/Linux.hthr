@@ -40,14 +40,14 @@ namespace Linux {
 
     fn Fills::word(g: Gprs, r: Gpr) → Bits(64) { g.get(r).getD(bv(0, 64)) }
 
-    fn Fills::within(start: Bits(64), size: ℕ, la: Linear) → Bool { blt((la - start).toNat(), size) }
+    fn Fills::within(start: Bits(64), size: ℕ, la: Linear) → Bool { blt((la - start).to_nat(), size) }
 
     // Whether the byte at `la` is one of them, and the thread's already.
     fn Fills::covers(f: Fills, g: Gprs, la: Linear) → Bool {
         match f {
             nothing => false,
             some(start, size) => within(word(g, start), size, la),
-            counted(start, size) => within(word(g, start), word(g, size).toNat(), la),
+            counted(start, size) => within(word(g, start), word(g, size).to_nat(), la),
             fresh(_, _) => false,
             getfd => false,
         }
@@ -56,7 +56,7 @@ namespace Linux {
     // Whether the byte at `la` may be another one after this answer.
     fn Fills::changes(f: Fills, g: Gprs, answer: Bits(64), la: Linear) → Bool {
         match f {
-            fresh(start, size) => beq(answer, word(g, start)) && within(word(g, start), word(g, size).toNat(), la),
+            fresh(start, size) => beq(answer, word(g, start)) && within(word(g, start), word(g, size).to_nat(), la),
             _ => f.covers(g, la),
         }
     }
@@ -81,11 +81,11 @@ namespace Linux {
                     ∧ (g.r10 = only_new)
                     ∧ (g.r8 = no_file)
                     ∧ (g.r9 = bv(0, 64))
-                    ∧ (0 < word(g, start).toNat())
-                    ∧ (word(g, start).toNat() % 4096 = 0)
-                    ∧ (0 < word(g, size).toNat())
-                    ∧ (word(g, size).toNat() % 4096 = 0)
-                    ∧ (word(g, start).toNat() + word(g, size).toNat() <= pow(2, 47) - 4096),
+                    ∧ (0 < word(g, start).to_nat())
+                    ∧ (word(g, start).to_nat() % 4096 = 0)
+                    ∧ (0 < word(g, size).to_nat())
+                    ∧ (word(g, size).to_nat() % 4096 = 0)
+                    ∧ (word(g, start).to_nat() + word(g, size).to_nat() <= pow(2, 47) - 4096),
             getfd => g.rsi = f_getfd,
             _ => Unit,
         }
@@ -95,8 +95,8 @@ namespace Linux {
     theorem Fills::fresh_not_errno(
         g: Gprs,
         meant: Fills::fresh(Gpr::rdi, Gpr::rsi).Meant(g),
-    ): g.rdi.toNat() < pow(2, 64) - 4095 {
-        have fits: g.rdi.toNat() + g.rsi.toNat() <= pow(2, 47) - 4096 :=
+    ): g.rdi.to_nat() < pow(2, 64) - 4095 {
+        have fits: g.rdi.to_nat() + g.rsi.to_nat() <= pow(2, 47) - 4096 :=
             meant.right.right.right.right.right.right.right.right;
         have high: pow(2, 47) - 4096 < pow(2, 64) - 4095 := le_of_leb(_, _, Refl());
         by omega
@@ -192,7 +192,7 @@ namespace Linux {
 
     fn Look::text(look: Look, word: Gpr → Bits(64), mem: Bytewise) → List<Byte> {
         match look {
-            counted(start, size) => bytes(mem, word(start), word(size).toNat()),
+            counted(start, size) => bytes(mem, word(start), word(size).to_nat()),
             name(start) => Linux::name(mem, word(start), longest),
         }
     }
@@ -230,7 +230,7 @@ namespace Linux {
         if beq(number, bv(1, 64)) {
             Request::write(rdi, first_text(texts))
         } else if beq(number, bv(0, 64)) {
-            Request::read(rdi, rdx.toNat())
+            Request::read(rdi, rdx.to_nat())
         } else if beq(number, bv(257, 64)) && beq(rdi, here) && beq(rdx, to_read) {
             Request::open(first_text(texts))
         } else if beq(number, bv(257, 64)) && beq(rdi, here) && beq(rdx, to_reserve) {
@@ -244,7 +244,7 @@ namespace Linux {
         } else if beq(number, bv(231, 64)) {
             Request::exit(rdi)
         } else if beq(number, bv(9, 64)) && beq(rdx, to_have) && beq(r10, only_new) && beq(r8, no_file) && beq(r9, bv(0, 64)) {
-            Request::memory(rdi, rsi.toNat())
+            Request::memory(rdi, rsi.to_nat())
         } else {
             Request::other(number, [rdi, rsi, rdx, r10, r8, r9], texts)
         }
@@ -258,7 +258,7 @@ namespace Linux {
     theorem asks_memory(
         g: Gprs, mem: Bytewise,
         number: g.rax = bv(9, 64), meant: Fills::fresh(Gpr::rdi, Gpr::rsi).Meant(g),
-    ): asked(Fills::word(g, Gpr::rax), Fills::word(g), mem) = Request::memory(g.rdi, g.rsi.toNat()) {
+    ): asked(Fills::word(g, Gpr::rax), Fills::word(g), mem) = Request::memory(g.rdi, g.rsi.to_nat()) {
         have number: Fills::word(g, Gpr::rax) = bv(9, 64) := number;
         have rdx: Fills::word(g, Gpr::rdx) = to_have := meant.left;
         have r10: Fills::word(g, Gpr::r10) = only_new := meant.right.left;

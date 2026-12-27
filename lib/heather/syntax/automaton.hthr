@@ -38,7 +38,7 @@ namespace Automaton {
     // # Whether they are right
 
     // The state with this number, or some other list if there is none.
-    fn state(i: u8) → Rules(ℕ) { states.get(i.toNat()).unwrap_or(start(false)) }
+    fn state(i: u8) → Rules(ℕ) { states.get(i.to_nat()).unwrap_or(start(false)) }
 
     // Whether `leads(c, to)` holds for each letter `c` of each column, where `to` is what the row has for the column.
     fn row_fits(leads: ℕ → u8 → Bool, columns: List<String>, row: List<u8>) → Bool {

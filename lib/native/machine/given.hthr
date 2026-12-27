@@ -91,7 +91,7 @@ namespace Native::LinuxCall {
 
     // Where the bytes go: `lea rsi, [r9 + r8]`.
     fn to_part → Instr {
-        Instr::move(Move::lea(Size16Up::b64, Gpr::rsi, Does::scaled(Gpr::r9, Gpr::r8, Scale::x1, BitVec::ofNat(0))))
+        Instr::move(Move::lea(Size16Up::b64, Gpr::rsi, Does::scaled(Gpr::r9, Gpr::r8, Scale::x1, BitVec::of_nat(0))))
     }
 
     // The instructions in front of the SYSCALL.
@@ -128,7 +128,7 @@ namespace Native::LinuxCall {
     fn comparing(g: Gpr × ℕ) → List<Instr> { [Asm::cmpImm(Size::b64, g.fst, g.snd)] }
 
     // Over the call, if the register is too small.
-    fn skipping(k: LinuxCall) → List<Instr> { [Asm::jcc(Cond::below, BitVec::ofNat(k.asking().length()))] }
+    fn skipping(k: LinuxCall) → List<Instr> { [Asm::jcc(Cond::below, BitVec::of_nat(k.asking().length()))] }
 
     fn bytes(k: LinuxCall) → List<Byte> {
         match k.guard() {

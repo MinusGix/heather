@@ -56,7 +56,7 @@ namespace Tiles {
     }
 
     fn withConfig(s: Tiles, x: Bits(512)) → Tiles {
-        Tiles(palette = x.lane(8, 0), startRow = x.lane(8, 1), tile = Table::ofFn(λ t => Tile(rowCount = x.lane(8, 48 + t.number.toNat()), rowBytes = x.lane(16, 8 + t.number.toNat()), row = s.tile.get(t).row)))
+        Tiles(palette = x.lane(8, 0), startRow = x.lane(8, 1), tile = Table::ofFn(λ t => Tile(rowCount = x.lane(8, 48 + t.number.to_nat()), rowBytes = x.lane(16, 8 + t.number.to_nat()), row = s.tile.get(t).row)))
     }
 }
 
@@ -77,8 +77,8 @@ namespace Tiles {
 namespace Tile {
     fn element(t: Tile, row, column: ℕ) → Bits(32) { t.row.get(Bits::ofNat(4, row)).lane(32, column) }
 
-    fn columns(t: Tile) → ℕ { t.rowBytes.toNat() / 4 }
+    fn columns(t: Tile) → ℕ { t.rowBytes.to_nat() / 4 }
 
     // Configured, with rows of whole 32-bit elements.
-    fn usable(t: Tile) → Bool { bne(t.rowCount, bv(0, 8)) && beq(t.rowBytes.toNat() % 4, 0) }
+    fn usable(t: Tile) → Bool { bne(t.rowCount, bv(0, 8)) && beq(t.rowBytes.to_nat() % 4, 0) }
 }

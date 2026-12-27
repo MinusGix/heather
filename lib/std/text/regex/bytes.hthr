@@ -18,13 +18,13 @@ struct ByteTable {
 }
 
 namespace ByteTable {
-    fn class_of(t: ByteTable, b: ℕ) → ℕ { t.class.get(b).unwrap_or(0).toNat() }
+    fn class_of(t: ByteTable, b: ℕ) → ℕ { t.class.get(b).unwrap_or(0).to_nat() }
 
     // Where the row that starts at `row` leads with `b`. The tests always hold for a table that is `Right`.
     fn step(class: List<u8>, next: List<u16>, row: u64, b: u8) → u64 {
-        if b.toNat() < class.len() {
+        if b.to_nat() < class.len() {
             let place := row + class[b].resize(64);
-            if place.toNat() < next.len() { next[place].resize(64) } else { 0 }
+            if place.to_nat() < next.len() { next[place].resize(64) } else { 0 }
         } else {
             0
         }
@@ -32,33 +32,33 @@ namespace ByteTable {
 
     // `row` is where the row of `s` starts. `states` says which state each row is for.
     fn Is<S>(t: ByteTable, states: List<S>, row: u64, s: S) → Sort {
-        ∃ i: ℕ, states.get(i) = Some(s) ∧ row.toNat() = i * t.width ∧ row.toNat() < 2 ^ 16
+        ∃ i: ℕ, states.get(i) = Some(s) ∧ row.to_nat() = i * t.width ∧ row.to_nat() < 2 ^ 16
     }
 
     // Each byte leads from the row of a state to the row of the next one.
     struct Right<S>(t: ByteTable, d: Dfa<S>, states: List<S>) {
         full: t.class.len() = 256,
-        leads: ∀ i: ℕ, ∀ s: S, ∀ b: u8, states.get(i) = Some(s) → ∃ to: u16, t.next.get(i * t.width + t.class_of(b.toNat())) = Some(to) ∧ ∃ j: ℕ, states.get(j) = Some(d.step(s, b.toNat())) ∧ to.toNat() = j * t.width,
+        leads: ∀ i: ℕ, ∀ s: S, ∀ b: u8, states.get(i) = Some(s) → ∃ to: u16, t.next.get(i * t.width + t.class_of(b.to_nat())) = Some(to) ∧ ∃ j: ℕ, states.get(j) = Some(d.step(s, b.to_nat())) ∧ to.to_nat() = j * t.width,
     }
 
     theorem step_loads(
         { t: ByteTable }, { row: u64 }, { i: ℕ }, { b: u8 }, { to: u16 },
         full: t.class.len() = 256,
-        place: row.toNat() = i * t.width,
-        small: row.toNat() < 2 ^ 16,
-        found: t.next.get(i * t.width + t.class_of(b.toNat())) = Some(to),
+        place: row.to_nat() = i * t.width,
+        small: row.to_nat() < 2 ^ 16,
+        found: t.next.get(i * t.width + t.class_of(b.to_nat())) = Some(to),
     ): step(t.class, t.next, row, b) = to.resize(64) {
-        have inside: b.toNat() < t.class.len() := by omega;
-        have class: t.class_of(b.toNat()) = t.class[b].toNat() :=
-            cong_fn(λ c => c.unwrap_or(0).toNat(), at_nth(t.class, b.toNat(), inside));
+        have inside: b.to_nat() < t.class.len() := by omega;
+        have class: t.class_of(b.to_nat()) = t.class[b].to_nat() :=
+            cong_fn(λ c => c.unwrap_or(0).to_nat(), at_nth(t.class, b.to_nat(), inside));
         let place := row + t.class[b].resize(64);
-        have is_: place.toNat() = i * t.width + t.class_of(b.toNat()) := by omega;
+        have is_: place.to_nat() = i * t.width + t.class_of(b.to_nat()) := by omega;
         have there := nth_some_below(_, _, _, found);
         rw(is_.symm) in found;
         rw(is_.symm) in there;
         rw(step);
-        if inside: b.toNat() < t.class.len() {
-            if there: (row + t.class[b].resize(64)).toNat() < t.next.len() { cong_fn(λ (x: u16) => x.resize(64), Option::some_inj(_, _, at_nth(t.next, place.toNat(), there).symm.trans(found))) } else { false_elim(by omega) }
+        if inside: b.to_nat() < t.class.len() {
+            if there: (row + t.class[b].resize(64)).to_nat() < t.next.len() { cong_fn(λ (x: u16) => x.resize(64), Option::some_inj(_, _, at_nth(t.next, place.to_nat(), there).symm.trans(found))) } else { false_elim(by omega) }
         } else {
             false_elim(by omega)
         }
@@ -70,11 +70,11 @@ namespace ByteTable {
         { row: u64 }, { s: S },
         here: t.Is(states, row, s),
         b: u8,
-    ): t.Is(states, step(t.class, t.next, row, b), d.step(s, b.toNat())) {
+    ): t.Is(states, step(t.class, t.next, row, b), d.step(s, b.to_nat())) {
         let ⟨i, there, place, small⟩ := here;
         let ⟨to, found, j, next, goes⟩ := right.leads(i, s, b, there);
-        have same: to.resize(64).toNat() = to.toNat() := by omega;
-        have below := to.toNat_lt_pow;
+        have same: to.resize(64).to_nat() = to.to_nat() := by omega;
+        have below := to.to_nat_lt_pow;
         rw(step_loads(right.full, place, small, found));
         ⟨j, next, same.trans(goes), by omega⟩
     }
@@ -395,7 +395,7 @@ namespace ByteTable {
         let keys := letters.map(key);
         List::tabulate(256, λ b => {
             let own := key(b);
-            BitVec::ofNat(place_by(keys, λ k => k == own))
+            BitVec::of_nat(place_by(keys, λ k => k == own))
         })
     }
 
@@ -404,7 +404,7 @@ namespace ByteTable {
     }
 
     theorem nth_classes(key: ℕ → ℕ, letters: List<ℕ>, b: ℕ, small: b < 256):
-        classes(key, letters).get(b) = Some(BitVec::ofNat(place_by(letters.map(key), λ k => k == key(b))))
+        classes(key, letters).get(b) = Some(BitVec::of_nat(place_by(letters.map(key), λ k => k == key(b))))
     {
         List::nth_tabulate(256, _, b, small)
     }
@@ -412,7 +412,7 @@ namespace ByteTable {
     fn row<S: DecEq>(d: Dfa<S>, letters: List<ℕ>, all: List<S>, s: S) → List<u16> {
         letters.map(λ c => {
             let to := d.step(s, c);
-            BitVec::ofNat(place_by(all, λ q => q == to) * letters.len())
+            BitVec::of_nat(place_by(all, λ q => q == to) * letters.len())
         })
     }
 
@@ -437,16 +437,16 @@ namespace ByteTable {
         Right {
             full: len_classes(key, letters),
             leads: λ i s b there => {
-                let ⟨c, place, same⟩ := place_of_key(key, letters, b.toNat(), each(b.toNat(), b.toNat_lt_pow));
-                have like := like(c, b.toNat(), same);
+                let ⟨c, place, same⟩ := place_of_key(key, letters, b.to_nat(), each(b.to_nat(), b.to_nat_lt_pow));
+                have like := like(c, b.to_nat(), same);
                 have m := nth_mem(all, i, s, there);
                 have spot := place_of(all, d.step(s, c), closed(s, m, c, nth_mem(letters, _, c, place)));
                 have near := nth_some_below(letters, _, c, place);
                 have low := nth_some_below(all, _, _, spot);
-                have fine: d.step(s, c) = d.step(s, b.toNat()) := tells.same(s, c, b.toNat(), fine(s, m), like);
-                have class: of(d, key, letters, all).class_of(b.toNat()) = place_by(letters.map(key), λ k => k == key(b.toNat())) := {
-                    rw(class_of, of, nth_classes(key, letters, b.toNat(), b.toNat_lt_pow));
-                    BitVec::toNat_ofNat(8, _, lt_of_lt_of_le(_, _, _, near, few))
+                have fine: d.step(s, c) = d.step(s, b.to_nat()) := tells.same(s, c, b.to_nat(), fine(s, m), like);
+                have class: of(d, key, letters, all).class_of(b.to_nat()) = place_by(letters.map(key), λ k => k == key(b.to_nat())) := {
+                    rw(class_of, of, nth_classes(key, letters, b.to_nat(), b.to_nat_lt_pow));
+                    BitVec::to_nat_of_nat(8, _, lt_of_lt_of_le(_, _, _, near, few))
                 };
                 have even: ∀ r ∈ all.map(row(d, letters, all)), r.len() = letters.len() := λ r m => {
                     let ⟨s, _, is⟩ := Mem::map.mp(m);
@@ -459,7 +459,7 @@ namespace ByteTable {
                     by ring;
                 rw(class, -fine);
                 ⟨
-                    BitVec::ofNat(place_by(all, λ q => q == d.step(s, c)) * letters.len()),
+                    BitVec::of_nat(place_by(all, λ q => q == d.step(s, c)) * letters.len()),
                     {
                         List::nth_rows(all.map(row(d, letters, all)), letters.len(), even, i, _, near, row(d, letters, all, s), nth_map_some(all, _, i, s, there)).trans(nth_map_some(letters, _, _, c, place))
                     },

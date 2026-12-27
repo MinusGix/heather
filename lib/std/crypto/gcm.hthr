@@ -25,9 +25,9 @@ namespace Gcm {
 
     // The strings are lists of bytes, as 5.2.1.1 asks for. A block of 128 bits is also the number `int(X)`,
     // whose highest bit is the first one of the string.
-    fn block(x: List<u8>) → BitVec(128) { BitVec::ofNat(Sha2::be_value(x)) }
+    fn block(x: List<u8>) → BitVec(128) { BitVec::of_nat(Sha2::be_value(x)) }
 
-    fn bytes(x: BitVec(128)) → List<u8> { Sha2::be_bytes(x.toNat(), 16) }
+    fn bytes(x: BitVec(128)) → List<u8> { Sha2::be_bytes(x.to_nat(), 16) }
 
     // `x` in pieces of 16 bytes. The last one may be shorter.
     fn blocks(x: List<u8>) → List<List<u8>> { Sha2::pieces(16, (x.len() + 15) / 16, x) }

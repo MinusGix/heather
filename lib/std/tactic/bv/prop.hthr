@@ -99,7 +99,7 @@ namespace BvDecide {
         P: Sort, b: Bool,
         r: NatReflects<P>(b),
         w: Wire, rest: Circuit, vars, stride: ℕ, c: Clause(problem(vars, stride, Also(says_true(Inverted(w)), rest))),
-        done: c.set.toNat() = 0,
+        done: c.set.to_nat() = 0,
         value: ℕ → ℕ → Bool,
         h: BitIs(value, b, w),
         g: All(value, rest),

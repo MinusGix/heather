@@ -245,7 +245,7 @@ namespace List {
 }
 
 namespace Strings {
-    fn count(q: Regs) → ℕ { Bits::zext(64, q.gpr.get(Gpr::rcx)).toNat() }
+    fn count(q: Regs) → ℕ { Bits::zext(64, q.gpr.get(Gpr::rcx)).to_nat() }
 
     // The model's test whether the byte `distance` after target `k` is one that the instruction has
     // written or will write. It began with the registers `start`.

@@ -23,7 +23,7 @@ namespace Countdown {
     fn expires(now: ℕ, y: Countdown) → Bool {
         match y {
             counting(_, _, current) => beq(current, bv(1, 32)),
-            deadline(time) => bne(time, bv(0, 64)) && ble(time.toNat(), now),
+            deadline(time) => bne(time, bv(0, 64)) && ble(time.to_nat(), now),
         }
     }
 
@@ -54,12 +54,12 @@ namespace Apic {
     }
 
     fn request(a: Apic, vector: Bits(8), trigger: Trigger) → Apic {
-        a with { irr = a.irr.setBit(vector.toNat(), true), tmr = a.tmr.setBit(vector.toNat(), beq(trigger, Trigger::level)), offered = Option::map(a.deliverable(), λ v => a.offered.setBit(v.toNat(), true)).getD(a.offered) }
+        a with { irr = a.irr.setBit(vector.to_nat(), true), tmr = a.tmr.setBit(vector.to_nat(), beq(trigger, Trigger::level)), offered = Option::map(a.deliverable(), λ v => a.offered.setBit(v.to_nat(), true)).getD(a.offered) }
     }
 
     // Vectors below 16 name a source; any other counts as source 0.
     fn requestNmi(a: Apic, vector: Bits(8)) → Apic {
-        let source := if Apic::legalVector(vector) { 0 } else { vector.toNat() };
+        let source := if Apic::legalVector(vector) { 0 } else { vector.to_nat() };
         a with { nmiPending = true, nmiSources = a.nmiSources.setBit(source, true) }
     }
 
@@ -109,15 +109,15 @@ namespace Apic {
     }
 
     fn dispatch(a: Apic, vector: Bits(8)) → Apic {
-        let rest := a.irr.setBit(vector.toNat(), false);
-        a with { irr = rest, isr = a.isr.setBit(vector.toNat(), true), offered = bv(0, 256), priorityRaced = a.priorityRaced && bne(rest, bv(0, 256)) }
+        let rest := a.irr.setBit(vector.to_nat(), false);
+        a with { irr = rest, isr = a.isr.setBit(vector.to_nat(), true), offered = bv(0, 256), priorityRaced = a.priorityRaced && bne(rest, bv(0, 256)) }
     }
 
     fn afterNmi(a: Apic) → Apic { a with { nmiPending = false, nmiSources = bv(0, 16) } }
 
     fn eoi(a: Apic) → Apic {
         match a.isr.highest() {
-            Some(vector) => a with { isr = a.isr.setBit(vector.toNat(), false) },
+            Some(vector) => a with { isr = a.isr.setBit(vector.to_nat(), false) },
             None => a,
         }
     }

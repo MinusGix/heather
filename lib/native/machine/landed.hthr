@@ -554,7 +554,7 @@ namespace Native {
     theorem same_arg_self(a: Arg): same_arg(a, a) {
         match a {
             at_(l) => same_self(l),
-            imm(c) => same_self(BitVec::toNat(c)),
+            imm(c) => same_self(BitVec::to_nat(c)),
         }
     }
 

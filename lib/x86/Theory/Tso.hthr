@@ -70,7 +70,7 @@ namespace Cells {
     fn loc(cells: Cells, a: ℕ) → Loc { cells.getD(a, []) }
 
     fn values(cells: Cells, contents: Contents, a: ℕ) → ℕ {
-        contents.read(8 * cells.loc(a).length(), cells.loc(a)).toNat()
+        contents.read(8 * cells.loc(a).length(), cells.loc(a)).to_nat()
     }
 }
 
@@ -96,10 +96,10 @@ namespace CellAccess {
 
     fn toTso({ cells: Cells }, x: CellAccess(cells)) → List<TsoEvent> {
         match x {
-            read(a, v) => [TsoEvent::read(a, v.toNat())],
-            write(a, v) => [TsoEvent::write(a, v.toNat())],
+            read(a, v) => [TsoEvent::read(a, v.to_nat())],
+            write(a, v) => [TsoEvent::write(a, v.to_nat())],
             rmw(a, old, new) =>
-                [TsoEvent::lock, TsoEvent::read(a, old.toNat()), TsoEvent::write(a, new.toNat()), TsoEvent::unlock],
+                [TsoEvent::lock, TsoEvent::read(a, old.to_nat()), TsoEvent::write(a, new.to_nat()), TsoEvent::unlock],
             fence => [TsoEvent::fence],
             drain => [TsoEvent::fence],
         }

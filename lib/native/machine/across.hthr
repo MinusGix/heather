@@ -121,7 +121,7 @@ namespace Native {
     theorem low_again(x: Bits(32)): Act::low(Size::b32, Bits::zext(64, x)) = x { by bv_decide }
 
     theorem way_asked(k, l: ℕ, tag: ℕ, s: Mach, h: s.at(tag) = way_number(l)):
-        ask_holds(Ask::mk(Cond::equal, Size::b32, Arg::at_(tag), Arg::imm(way_number(k))), s) = BitVec::ofNat(l, n := 32).eq_bit(BitVec::ofNat(k, n := 32))
+        ask_holds(Ask::mk(Cond::equal, Size::b32, Arg::at_(tag), Arg::imm(way_number(k))), s) = BitVec::of_nat(l, n := 32).eq_bit(BitVec::of_nat(k, n := 32))
     {
         equal32(_, _).trans(cong_args(λ (a: Bits(32)) (b: Bits(32)) => a.eq_bit(b), map_eq(Act::low(Size::b32), _, _, h).trans(low_again(_)), low_again(_)))
     }
@@ -133,10 +133,10 @@ namespace Native {
     theorem not_this(k, l: ℕ, e: k + Succ(l) = k): Empty { by omega }
 
     theorem other_way(k, l: ℕ, few: k + Succ(l) < pow(2, 32)):
-        BitVec::ofNat(k + Succ(l), n := 32).eq_bit(BitVec::ofNat(k, n := 32)) = false
+        BitVec::of_nat(k + Succ(l), n := 32).eq_bit(BitVec::of_nat(k, n := 32)) = false
     {
         let d := ways_differ(k, l, _, few);
-        not_true(_, λ e => not_this(k, l, BitVec::ofNat_inj(32, _, _, d.fst, d.snd, BitVec::eq_of_eq_bit(32, _, _, e))))
+        not_true(_, λ e => not_this(k, l, BitVec::of_nat_inj(32, _, _, d.fst, d.snd, BitVec::eq_of_eq_bit(32, _, _, e))))
     }
 
     theorem few_ways(k, l, n, m: ℕ, small: l < n, h: k + n <= m): k + l < m { by omega }
@@ -228,7 +228,7 @@ namespace Native {
                                 λ ok => route_right(A, K, few, who, next, names, areas, first, us, ls.fst, base, n, ways, reach, s, vs, fit(0), back(0), b, there, ok);
                             have on: ((b: Bool) → Good(way(b, both, one)) → (b = true → s.at(tag) = way_number(k + 0)) → Leaves(word_machine(f, K), A, few, who, next, way(b, both, one).code, way(b, both, one).wrote, outs, leave(outs, us, ls.fst)(vs), ways, s)) := λ b => match b {
                                 true =>
-                                    λ ok tag_is => two_ways_right(K, A, few, who, next, Desc::asked(q), one, others, true, outs, _, ways, s, way_asked(k, k + 0, tag, s, tag_is(Refl())).trans(map_eq(λ (j: ℕ) => BitVec::ofNat(j, n := 32).eq_bit(BitVec::ofNat(k, n := 32)), _, _, no_step(k)).trans(same_way(_))), ok, λ ok _ => first_(ok), λ _ bad => impossible_tf(bad)),
+                                    λ ok tag_is => two_ways_right(K, A, few, who, next, Desc::asked(q), one, others, true, outs, _, ways, s, way_asked(k, k + 0, tag, s, tag_is(Refl())).trans(map_eq(λ (j: ℕ) => BitVec::of_nat(j, n := 32).eq_bit(BitVec::of_nat(k, n := 32)), _, _, no_step(k)).trans(same_way(_))), ok, λ ok _ => first_(ok), λ _ bad => impossible_tf(bad)),
                                 false => λ ok _ => first_(ok),
                             };
                             on(_, ok, tag_is)

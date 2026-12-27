@@ -117,7 +117,7 @@ record Parsed(d: Dialect, h: Head) {
 }
 
 namespace Parsed {
-    theorem ll_lt(c: Byte): Lt(Bits::zext(2, c.slice(2, 1)).toNat(), 2) {
+    theorem ll_lt(c: Byte): Lt(Bits::zext(2, c.slice(2, 1)).to_nat(), 2) {
         by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Bits::ofNat, Bits::toNat)
     }
 

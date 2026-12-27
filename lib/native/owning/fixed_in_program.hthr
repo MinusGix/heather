@@ -163,16 +163,16 @@ namespace Native::Owning::InHeap {
     fn IsNew({ count: u64 }, h: Fixed(count)) → Sort { FixedHeap::Fits(h) ∧ HasBlocks(h, h, no_blocks) }
 
     theorem fixed_new_long(
-        { count: u64 }, words: List<u64>, room: 512 * count.toNat() <= words.len(), region: Region(count),
-        small: count.toNat() <= pow(2, 52),
+        { count: u64 }, words: List<u64>, room: 512 * count.to_nat() <= words.len(), region: Region(count),
+        small: count.to_nat() <= pow(2, 52),
     ): Fixed::new(words, room, region, small).room.pages.words.len() = words.len() {
         Pages::new_long(words, room, region)
     }
 
     // Whatever was in the room.
     theorem fixed_is_new(
-        count: u64, mem: List<u64>, room: 512 * count.toNat() <= mem.len(), region: Region(count),
-        small: count.toNat() <= pow(2, 52),
+        count: u64, mem: List<u64>, room: 512 * count.to_nat() <= mem.len(), region: Region(count),
+        small: count.to_nat() <= pow(2, 52),
         low: mem.len() < pow(2, 64),
     ): IsNew(Fixed::new(mem, room, region, small)) {
         ⟨eq_subst_r(λ (n: ℕ) => n < pow(2, 64), fixed_new_long(mem, room, region, small), low), HasBlocks::mk([], _, Fixed::begins(mem, room, region, small), λ _ => Refl())⟩

@@ -361,7 +361,7 @@ fn sums_in_types() {
         ("sub(50000, 40000)", "10000"),
         ("3000 + 3000", "6000"),
         ("select(leb(50000, 60000), 8, 16)", "8"),
-        ("BitVec::toNat(BitVec::add(width_8, width_8))", "144"),
+        ("BitVec::to_nat(BitVec::add(width_8, width_8))", "144"),
         // Part of the width is unknown.
         ("mul(8, 100) + n", "800 + n"),
         ("mul(5000, 5000) + n", "Succ(24999999 + n)"),
@@ -369,7 +369,7 @@ fn sums_in_types() {
         ("mul(mod(255, 256), 2) + unknown", "sub(511, 1) + unknown"),
     ].into_iter().enumerate() {
         let (from, to) = (from.replace("width_8", &format!("eight{i}")), to);
-        check(&format!("fn eight{i}() -> BitVec(8) {{ BitVec::ofNat(200) }}
+        check(&format!("fn eight{i}() -> BitVec(8) {{ BitVec::of_nat(200) }}
             fn cast{i}(n: Nat, x: BitVec({from})) -> BitVec({to}) {{ x }}
             fn back{i}(n: Nat, x: BitVec({to})) -> BitVec({from}) {{ x }}
             // Here the width is found by unification.
@@ -468,7 +468,7 @@ fn operators_in_statements() {
     module.extend(&parse_file("class Plus<A> { plus: A -> A -> A }
         designation + := Plus::plus;
         instance({ n: Nat }) Plus<BitVec(n)> { plus := BitVec::add }
-        fn wide({ n: Nat }, x: BitVec(n)) -> BitVec(n) { BitVec::ofNat(BitVec::toNat(x)) }
+        fn wide({ n: Nat }, x: BitVec(n)) -> BitVec(n) { BitVec::of_nat(BitVec::to_nat(x)) }
         axiom sum({ n: Nat }, a, b: BitVec(n)): wide(wide(a) + b) == a + b;
         theorem at_64(a, b: BitVec(64)): wide(wide(a) + b) == a + b { sum(a, b) }")).map_err(|e| e.message).unwrap();
 }
@@ -481,7 +481,7 @@ fn large_numbers() {
         fn one(f: Nat -> Nat, b: Nat) -> Nat { f(b) }
         fn one2(f: Nat -> Nat -> Nat, a: Nat) -> (Nat -> Nat) { f(a) }")).unwrap();
     let mut check = |claim: &str, i: usize| {
-        let src = format!("fn word{i}(x: Nat) -> BitVec(64) {{ BitVec::ofNat(x) }} theorem claim{i}{claim} {{ Refl() }}")
+        let src = format!("fn word{i}(x: Nat) -> BitVec(64) {{ BitVec::of_nat(x) }} theorem claim{i}{claim} {{ Refl() }}")
             .replace("word(", &format!("word{i}("));
         let ast = parse_file(&src);
         assert!(ast.errors.is_empty(), "{src}: {:?}", ast.errors);
@@ -516,9 +516,9 @@ fn large_numbers() {
         "(): one(one2(mul, 4294967296), 4294967296) == pow(2, 64)",
         "(x: Nat): via(mul, 2, x) == x + (x + 0)",
         "(x: Nat): mul(2, x) == x + (x + 0)",
-        "(): BitVec::toNat(BitVec::add(word(1234567890123456789), word(9999999999999999999))) == 11234567890123456788",
+        "(): BitVec::to_nat(BitVec::add(word(1234567890123456789), word(9999999999999999999))) == 11234567890123456788",
         "(): BitVec::add(word(18446744073709551615), word(1)) == word(0)",
-        "(): BitVec::toNat(BitVec::shift_left(word(1234567890123456789), 13)) == mod(mul(1234567890123456789, 8192), pow(2, 64))",
+        "(): BitVec::to_nat(BitVec::shift_left(word(1234567890123456789), 13)) == mod(mul(1234567890123456789, 8192), pow(2, 64))",
     ].into_iter().enumerate() {
         check(claim, i).unwrap_or_else(|e| panic!("{claim}: {e}"));
     }
@@ -587,8 +587,8 @@ fn large_literals_agree() {
 enum Shape { OfNat, ToNat, Get, Zip, One, Scan }
 /// Each operation, with the definitions it's built from.
 const WORD_OPS: [(Shape, &[&str]); 11] = [
-    (Shape::OfNat, &["odd_bit", "high_bits", "ofNat"]),
-    (Shape::ToNat, &["of_bit", "toNat"]),
+    (Shape::OfNat, &["odd_bit", "high_bits", "of_nat"]),
+    (Shape::ToNat, &["of_bit", "to_nat"]),
     (Shape::Get, &["get_or_zero"]),
     (Shape::Get, &["get_or_zero", "bit_at"]),
     (Shape::Zip, &["head_bit", "tail_bits", "zip_with"]),
@@ -603,7 +603,7 @@ struct Names { cons: u32, bit: u32, of_nat: u32, gates: Vec<u32> }
 impl Names {
     fn new(m: &Module) -> Self {
         let id = |n: &str| m.lookup(n).unwrap_or_else(|| panic!("no `{n}`"));
-        Names { cons: id("BitVec") + 2, bit: id("Bool"), of_nat: id("BitVec::ofNat"),
+        Names { cons: id("BitVec") + 2, bit: id("Bool"), of_nat: id("BitVec::of_nat"),
             gates: ["Bool::or", "Bool::and", "Bool::xor"].map(id).to_vec() }
     }
     fn bit(&self, b: bool) -> Expr { Const(self.bit + 1 + u32::from(b), vec![]).expr() }
@@ -793,7 +793,7 @@ fn long_words() {
                     let mut whnf = |e: &Expr| { let e = db.import(e).unwrap(); db.whnf(0, e, 1 << 24).unwrap() };
                     assert_eq!(answer(&e, &mut whnf), answer(&names.word(&want), &mut whnf), "{name} {a:?} {b:?}");
                     // Through a number and back.
-                    let e = Const(names.of_nat, vec![]).expr().apps([n.clone(), id("toNat").apps([n.clone(), e])]);
+                    let e = Const(names.of_nat, vec![]).expr().apps([n.clone(), id("to_nat").apps([n.clone(), e])]);
                     assert_eq!(answer(&e, &mut whnf), answer(&names.word(&want), &mut whnf), "{name} as a number");
                 }
             }
@@ -911,7 +911,7 @@ fn word_claims() {
         module.extend(&ast).map_err(|e| e.message)
     };
     check("fn spin(n: Nat) -> Nat { match n { 0 => 0, Succ(k) with (ih) => ih } }
-        fn w(x: Nat) -> BitVec(64) { BitVec::ofNat(x) }
+        fn w(x: Nat) -> BitVec(64) { BitVec::of_nat(x) }
         fn mix(x: BitVec(64)) -> BitVec(64) { BitVec::add(BitVec::bxor(x, BitVec::shift_left(x, 13)), w(0x9e3779b97f4a7c15)) }
         fn run(k: Nat, x: BitVec(64)) -> BitVec(64) { match k generalizing (x) { 0 => x, Succ(_) with (ih) => ih(mix(x)) } }
         fn is_empty({ n: Nat }, x: BitVec(n)) -> Bool { match x { BNil => true, BCons(_, _, _) => false } }").unwrap();
@@ -919,23 +919,23 @@ fn word_claims() {
     let end = (0..1000).fold(1, |x, _| mix(x));
     let right = [
         format!("(): run(1000, w(1)) == w({end})"),
-        format!("(): BitVec::toNat(run(1000, w(1))) == {end}"),
+        format!("(): BitVec::to_nat(run(1000, w(1))) == {end}"),
         // Unknown bits and words. The rest still works by definition.
         "(b: Bool): BitVec::bxor(BCons(1, b, BCons(0, true, BNil)), BCons(1, false, BCons(0, true, BNil)))
             == BCons(1, Bool::xor(b, false), BCons(0, false, BNil))".into(),
-        "(b: Bool): BitVec::tail_bits(BCons(8, b, BitVec::ofNat(200))) == BitVec::ofNat(200)".into(),
-        "(x: BitVec(64)): BitVec::toNat(BitVec::add(x, w(1))) == BitVec::toNat(BitVec::add_bits(x, w(1), false))".into(),
-        "(x: BitVec(8)): BitVec::zip_with(λ a b => b, BCons(8, true, x), BitVec::ofNat(3)) == BCons(8, true, BitVec::zip_with(λ a b => b, x, BitVec::ofNat(1)))".into(),
+        "(b: Bool): BitVec::tail_bits(BCons(8, b, BitVec::of_nat(200))) == BitVec::of_nat(200)".into(),
+        "(x: BitVec(64)): BitVec::to_nat(BitVec::add(x, w(1))) == BitVec::to_nat(BitVec::add_bits(x, w(1), false))".into(),
+        "(x: BitVec(8)): BitVec::zip_with(λ a b => b, BCons(8, true, x), BitVec::of_nat(3)) == BCons(8, true, BitVec::zip_with(λ a b => b, x, BitVec::of_nat(1)))".into(),
         // A gate with an unknown inside, where it isn't used and where it is.
         "(u: Bool): BitVec::zip_with(λ a b => match a { true => u, false => b }, w(0), w(5)) == w(5)".into(),
         "(u: Bool): BitVec::head_bit(BitVec::zip_with(λ a b => match a { true => u, false => b }, w(1), w(5))) == u".into(),
         // Arguments that are ignored and would never finish.
-        "(): BitVec::ofNat(spin(pow(2, 60)), n := 0) == BNil".into(),
-        "(): BitVec::toNat(BitVec::add(BitVec::ofNat(pow(2, 4095)), BitVec::ofNat(pow(2, 4095) + 5, n := 4096))) == 5".into(),
+        "(): BitVec::of_nat(spin(pow(2, 60)), n := 0) == BNil".into(),
+        "(): BitVec::to_nat(BitVec::add(BitVec::of_nat(pow(2, 4095)), BitVec::of_nat(pow(2, 4095) + 5, n := 4096))) == 5".into(),
         "(): is_empty(BitVec::add(BNil, BNil)) == true".into(),
         "(): BitVec::get_or_zero(BNil, spin(pow(2, 60))) == false".into(),
         "(): is_empty(w(77)) == false".into(),
-        "(): BitVec::toNat(BNil) == 0".into(),
+        "(): BitVec::to_nat(BNil) == 0".into(),
         "(): BitVec::zip_with(λ a b => match a { true => same(spin(pow(2, 60)), 0), false => b }, w(0), w(5)) == w(5)".into(),
     ];
     for (i, claim) in right.iter().enumerate() {
@@ -946,7 +946,7 @@ fn word_claims() {
         format!("(): run(999, w(1)) == w({end})"),
         "(): w(18446744073709551615) == w(0)".into(),
         "(u: Bool): BitVec::zip_with(λ a b => match a { true => u, false => b }, w(1), w(5)) == w(5)".into(),
-        "(b: Bool): BCons(8, b, BitVec::ofNat(200)) == BitVec::ofNat(400)".into(),
+        "(b: Bool): BCons(8, b, BitVec::of_nat(200)) == BitVec::of_nat(400)".into(),
         // True, but only by proof.
         "(x: BitVec(1)): BCons(0, BitVec::head_bit(x), BNil) == x".into(),
         "(x: BitVec(64)): BitVec::bxor(x, w(0)) == x".into(),

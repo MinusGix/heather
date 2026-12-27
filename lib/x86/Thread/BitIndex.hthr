@@ -29,13 +29,13 @@ namespace BitString {
         }
     }
 
-    theorem inside_small(sz: Size, k: Bits(64)): blt(inside(sz, k).toNat(), sz.bytes()) {
+    theorem inside_small(sz: Size, k: Bits(64)): blt(inside(sz, k).to_nat(), sz.bytes()) {
         match sz {
             _ => by bv_decide,
         }
     }
 
-    theorem place_split(sz: Size, k: Bits(64)): k.toNat() % sz.bits() = 8 * inside(sz, k).toNat() + k.toNat() % 8 {
+    theorem place_split(sz: Size, k: Bits(64)): k.to_nat() % sz.bits() = 8 * inside(sz, k).to_nat() + k.to_nat() % 8 {
         match sz {
             _ => by bv_decide,
         }

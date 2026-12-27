@@ -70,7 +70,7 @@ record Frames {
 
 namespace Frames {
     fn place(f: Frames, la: Linear) → PAddr {
-        f.base(la.toNat() / Address::pageBytes) + la.toNat() % Address::pageBytes
+        f.base(la.to_nat() / Address::pageBytes) + la.to_nat() % Address::pageBytes
     }
 
     // Different bytes of the thread are in different places.

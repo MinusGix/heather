@@ -155,7 +155,7 @@ theorem in_window(
     h: Bits::ult((la - dst) + bv(x, 64), bv(x, 64) + bv(y, 64)),
 ): Lt(Bits::toNat((la - dst) + bv(x, 64)), x + y) {
     have sum: Bits::toNat(bv(x, 64) + bv(y, 64)) = x + y :=
-        map_eq(λ (z: Bits(64)) => z.toNat(), _, _, BitVec::ofNat_add(64, x, y).symm).trans(BitVec::toNat_ofNat(64, x + y, short_sum(x, y, hx, hy)));
+        map_eq(λ (z: Bits(64)) => z.to_nat(), _, _, BitVec::of_nat_add(64, x, y).symm).trans(BitVec::to_nat_of_nat(64, x + y, short_sum(x, y, hx, hy)));
     eq_subst_r(λ (n: ℕ) => Lt(Bits::toNat((la - dst) + bv(x, 64)), n), sum, le_of_leb(_, _, h))
 }
 
@@ -175,7 +175,7 @@ theorem window_index(
         at.trans(Linear::plus_plus(base, f, x).trans(map_eq(λ (i: ℕ) => base + bv(i, 64), _, _, split)).symm);
     have moved: la + bv(x, 64) = ((base + bv(f, 64)) + bv(x, 64)) + u :=
         moved_back(la, dst, bv(x, 64)).trans(map_eq(λ (z: Bits(64)) => z + u, _, _, start));
-    (f + Bits::toNat(u), (last_index(f, _, x, y, e, r, n, h, split, hy, whole), from_there(la, bv(x, 64), base + bv(f, 64), u, moved).trans(Eq::trans(map_eq(λ (z: Bits(64)) => (base + bv(f, 64)) + z, _, _, BitVec::ofNat_toNat(u)), Linear::plus_plus(base, f, Bits::toNat(u))))))
+    (f + Bits::toNat(u), (last_index(f, _, x, y, e, r, n, h, split, hy, whole), from_there(la, bv(x, 64), base + bv(f, 64), u, moved).trans(Eq::trans(map_eq(λ (z: Bits(64)) => (base + bv(f, 64)) + z, _, _, BitVec::of_nat_to_nat(u)), Linear::plus_plus(base, f, Bits::toNat(u))))))
 }
 
 theorem count_before(g, k, r, all: ℕ, h: all = g + (k + r)): r + (g + k) = all { by omega }

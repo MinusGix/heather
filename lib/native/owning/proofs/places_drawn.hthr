@@ -299,13 +299,13 @@ namespace Native::Owning::Outline {
         ok2: no_place(a, i) = None<Not>,
         now: new_owners(a, o) = None<Not>,
         x: Next(g, h, size, Value::mk(ref_ty(r), compute(Op::step(r, cells, cell, bytes, at))(vs))),
-        far_: FarAll(size, h, stepped(at_ref(r)(vs.fst), vs.snd.fst.toNat() * cells + cell), far),
+        far_: FarAll(size, h, stepped(at_ref(r)(vs.fst), vs.snd.fst.to_nat() * cells + cell), far),
     ):
         Follows(L, a, size, h, s, Step::mk([does(Places::Op::word(size, cell_number(cells, cell), [i])), does(Places::Op::step(size, p, size, Places::one_cell(), far_names(a, far)))], Is::good, a.now))
     {
-        let n := vs.snd.fst.toNat() * cells + cell;
+        let n := vs.snd.fst.to_nat() * cells + cell;
         let at_ :=
-            lies_at(s, vs.snd.snd.fst, p, at_ref(r)(vs.fst), λ t => Lands(t, n, vs.snd.fst.toNat() * bytes + at), fine, ref_there(sh, r, p, vs.fst, args.fst, ok), the_tree(sh, o, vs.snd.snd.fst, args.snd.snd.fst, now));
+            lies_at(s, vs.snd.snd.fst, p, at_ref(r)(vs.fst), λ t => Lands(t, n, vs.snd.fst.to_nat() * bytes + at), fine, ref_there(sh, r, p, vs.fst, args.fst, ok), the_tree(sh, o, vs.snd.snd.fst, args.snd.snd.fst, now));
         let ⟨last, two⟩ := in_block(at_.thing, n, _, at_.holds);
         have node_: s.tree(at_.c) = Places::Cell::node(last) := at_.cell.trans(two.fst);
         let s1 := Places::State::mk(Places::set(s.regs, size, Places::Cell::num(n)), s.tree);
@@ -321,7 +321,7 @@ namespace Native::Owning::Outline {
         let row :=
             Places::along(λ (v: Places::Cell) => Places::Row(s.tree, false, v, at_.c, 0, Succ(last)), reg.symm, Places::Row::node(at_.c, last, node_));
         let first :=
-            Places::Does::word(size, cell_number(cells, cell), [i], [vs.snd.fst.toNat()], s, (kept_value(sh, i, _, args.snd.fst, ok2), Refl()));
+            Places::Does::word(size, cell_number(cells, cell), [i], [vs.snd.fst.to_nat()], s, (kept_value(sh, i, _, args.snd.fst, ok2), Refl()));
         let second :=
             Places::Does::step(size, p, size, n, 0, Succ(last), 1, Places::one_cell(), at_.c, s1, row, set_here(s.regs, size, _), Refl(), two.snd, far_names(a, far), λ z e => Places::along(Places::Far(t, far_names(a, far)), e, far_there(sh, x, t, kept, [n, ..at_.c], far, far_)));
         let runs :=
