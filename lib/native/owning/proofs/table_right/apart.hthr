@@ -1,0 +1,675 @@
+import std::core;
+import std::core::bool::{ impossible_ft, impossible_tf };
+import std::num::nat;
+import std::num::nat::{ same };
+import std::data::list::list;
+import std::data::map::sorted;
+import std::finite::entries;
+import native::table;
+import native::owning::every;
+import native::owning::rules;
+import native::owning::proofs::rules_right;
+import native::owning::table;
+import self::rows;
+import self::merge;
+
+namespace Places::Short {
+    // ## Your own proofs of what is apart
+
+    fn Listed(xs: List<ℕ>, j: ℕ) → Sort {
+        match xs {
+            [] => False,
+            [x, .._] with (ih) => x = j ∨ ih,
+        }
+    }
+
+    theorem has_listed(xs: List<ℕ>, n: ℕ): has(xs, n) → Listed(xs, n) {
+        match xs {
+            [] => λ h => impossible_ft(h),
+            [x, ..xs] with (ih) => λ h => {
+                rw(has) in h;
+                match yes: same(x, n) {
+                    true => Inl(same_sound(_, _, yes)),
+                    false => Inr(ih(h)),
+                }
+            },
+        }
+    }
+
+    theorem listed_has(xs: List<ℕ>, n: ℕ): Listed(xs, n) → has(xs, n) {
+        match xs {
+            [] => λ h => match h {},
+            [x, ..xs] with (ih) => λ h => match h {
+                Inl(p) => or_left_(_, _, same_yes(_, _, p)),
+                Inr(h) => or_right_(_, _, ih(h)),
+            },
+        }
+    }
+
+    fn aside_says(over, in_: Bool, s: Says) → Says {
+        Bool::select(in_, Bool::select(over, quiet(), Says::mk(s.to, Know::apart, s.up, s.down, s.both)), s)
+    }
+
+    // All of them are older than `w`.
+    fn UnderAll(w: ℕ, xs: List<ℕ>) → Sort {
+        match xs {
+            [] => Unit,
+            [x, .._] with (ih) => (x < w) × ih,
+        }
+    }
+
+    fn Down(xs: List<ℕ>) → Sort {
+        match xs {
+            [] => Unit,
+            [x, ..xs] with (ih) => UnderAll(x, xs) × ih,
+        }
+    }
+
+    theorem under_still(a, b: ℕ, h: a < b, xs: List<ℕ>): UnderAll(a, xs) → UnderAll(b, xs) {
+        match xs {
+            [] => λ _ => (),
+            [x, ..xs] with (ih) => λ g => {
+                have gf := g.fst;
+                (by omega, ih(g.snd))
+            },
+        }
+    }
+
+    theorem under_put(w, n: ℕ, h: n < w, xs: List<ℕ>): UnderAll(w, xs) → UnderAll(w, put_number(n, xs)) {
+        match xs {
+            [] => λ _ => (h, ()),
+            [x, ..xs] with (ih) => λ g => {
+                rw(put_number);
+                match leb(Succ(x), n) {
+                    true => (h, g),
+                    false => match same(x, n) {
+                        true => g,
+                        false => (g.fst, ih(g.snd)),
+                    },
+                }
+            },
+        }
+    }
+
+    theorem down_put(n: ℕ, xs: List<ℕ>): Down(xs) → Down(put_number(n, xs)) {
+        match xs {
+            [] => λ _ => ((), ()),
+            [x, ..xs] with (ih) => λ g => {
+                rw(put_number);
+                match q: leb(Succ(x), n) {
+                    true => {
+                        let less := le_of_leb(Succ(x), n, q);
+                        ((less, under_still(_, _, less, xs, g.fst)), g)
+                    },
+                    false => match p: same(x, n) {
+                        true => g,
+                        false => (under_put(x, n, not_below(_, _, q, ne_of_same(_, _, p)), xs, g.fst), ih(g.snd)),
+                    },
+                }
+            },
+        }
+    }
+
+    theorem down_numbers(k: ℕ, far: List<Name>): Down(numbers(k, far)) {
+        match far {
+            [] => (),
+            [n, ..far] with (ih) => {
+                rw(numbers);
+                match number(k, n) {
+                    None => ih,
+                    Some(i) => down_put(i, _, ih),
+                }
+            },
+        }
+    }
+
+    theorem has_none(n: ℕ, xs: List<ℕ>): UnderAll(n, xs) → has(xs, n) = false {
+        match xs {
+            [] => λ _ => Refl(),
+            [x, ..xs] with (ih) => λ g => {
+                have gf := g.fst;
+                rw(has, not_same(x, n, λ p => by omega));
+                ih(g.snd)
+            },
+        }
+    }
+
+    // What `drop_newer` leaves.
+    struct Dropped(far: List<ℕ>, w: ℕ, ys: List<ℕ>) {
+        down: Down(ys),
+        all: UnderAll(Succ(w), ys),
+        has_: ∀ n <= w, has(ys, n) = has(far, n),
+    }
+
+    theorem less_when(k, n: ℕ, h: k <= n → False): n < k { by omega }
+
+    theorem dropped(w: ℕ, far: List<ℕ>): Down(far) → Dropped(far, w, drop_newer(far, w)) {
+        match far {
+            [] => λ _ => Dropped::mk((), (), λ _ _ => Refl()),
+            [f, ..far] with (ih) => λ g => {
+                rw(drop_newer);
+                match q: leb(Succ(w), f) {
+                    true => {
+                        let D := ih(g.snd);
+                        Dropped::mk(D.down, D.all, λ n low => {
+                            have wf := le_of_leb(Succ(w), f, q);
+                            rw(has, not_same(f, n, λ p => by omega));
+                            D.has_(n, low)
+                        })
+                    },
+                    false => {
+                        let less := less_when(Succ(w), f, not_le_of_leb(Succ(w), f, q));
+                        Dropped::mk(g, (less, under_still(_, _, less, far, g.fst)), λ _ _ => Refl())
+                    },
+                }
+            },
+        }
+    }
+
+    theorem aside_quiet(over, in_: Bool): aside_says(over, in_, quiet()) = quiet() {
+        match over {
+            true => either_side(in_),
+            false => either_side(in_),
+        }
+    }
+
+    inductive Three(n, w: ℕ) {
+        newer(h: w < n),
+        is_it(h: n = w),
+        older(h: n < w),
+    }
+
+    theorem lt_of(a, b: ℕ, h: a < Succ(b), no: a = b → False): a < b { by omega }
+
+    theorem three(n, w: ℕ): Three(n, w) {
+        match below_or_ge(n, w) {
+            Inl(h) => Three::older(h),
+            Inr(h) => match eq_dec(n, w) {
+                Inl(p) => Three::is_it(p),
+                Inr(no) => Three::newer(by omega),
+            },
+        }
+    }
+
+    theorem more_than(n, w: ℕ, h: n < w): w = n → False { by omega }
+
+    theorem le_past_one(n, w: ℕ, h: n < w): n <= w { by omega }
+
+    theorem two_sides(
+        { A: Sort }, b: Bool, f: A → Says, { x, y: A }, { r: Says },
+        one: f(x) = quiet(),
+        two: f(y) = r,
+    ): f(Bool::select(b, x, y)) = Bool::select(b, quiet(), r) {
+        match b {
+            true => one,
+            false => two,
+        }
+    }
+
+    // The walk does to each entry what `far` says of its name.
+    theorem about_walk(k, n: ℕ, xs: List<Rev<ℕ> × Says>):
+        Once(xs)
+            → (far: List<ℕ>)
+            → Down(far)
+            → about_entries(walk(k, xs)(far), n) = aside_says(leb(k, n), has(far, n), about_entries(xs, n))
+    {
+        match xs {
+            [] => λ _ far _ => aside_quiet(_, _).symm,
+            [(who, says), ..xs] with (ih) => λ once far down => {
+                let D := dropped(who.val, far, down);
+                let rest := ih(once.snd);
+                match three(n, who.val) {
+                    // `n` is newer than all of `xs`.
+                    newer(h1) => {
+                        let none: about_entries(xs, n) = quiet() :=
+                            older_quiet(n, xs, older_still(_, _, h1, xs, once.fst));
+                        let no := not_same(who.val, n, λ p => by omega);
+                        let nothing_: (ys: List<ℕ>) → Down(ys) → about_entries(walk(k, xs)(ys), n) = quiet() := λ ys d => {
+                            rw(rest(ys, d), none, aside_quiet(_, _));
+                            Refl()
+                        };
+                        have goal: about_entries(walk(k, [(who, says), ..xs])(far), n) = quiet() → about_entries(walk(k, [(who, says), ..xs])(far), n) = aside_says(leb(k, n), has(far, n), about_entries([(who, says), ..xs], n)) := λ h => {
+                            rw(h, about_entries, of_other(who, says, n, no), none, aside_quiet(_, _));
+                            Refl()
+                        };
+                        let entry: (s: Says) → (ys: List<ℕ>) → Down(ys) → about_entries([(who, s), ..walk(k, xs)(ys)], n) = quiet() := λ s ys d => {
+                            rw(about_entries, of_other(who, s, n, no));
+                            nothing_(ys, d)
+                        };
+                        let go: (ys: List<ℕ>) → Down(ys) → about_entries(unless_first(k, ys, who, says, walk(k, xs)), n) = quiet() := λ ys => match ys {
+                            [] => λ _ => entry(says, [], ()),
+                            [f, ..ys] => λ d => {
+                                rw(unless_first);
+                                match same(f, who.val) {
+                                    true => match leb(k, who.val) {
+                                        true => nothing_(ys, d.snd),
+                                        false => entry(_, ys, d.snd),
+                                    },
+                                    false => entry(says, [f, ..ys], d),
+                                }
+                            },
+                        };
+                        goal(go(_)(D.down))
+                    },
+                    is_it(h1) => {
+                        have none: about_entries(xs, n) = quiet() := older_quiet(n, xs, { rw(h1); once.fst });
+                        have all: about_entries([(who, says), ..xs], n) = says := {
+                            rw(about_entries, none, quiet_last(_), of_same(who, says, n, h1.symm));
+                            Refl()
+                        };
+                        let nothing_: (ys: List<ℕ>) → Down(ys) → about_entries(walk(k, xs)(ys), n) = quiet() := λ ys d => {
+                            rw(rest(ys, d), none, aside_quiet(_, _));
+                            Refl()
+                        };
+                        let entry: (s: Says) → (ys: List<ℕ>) → Down(ys) → about_entries([(who, s), ..walk(k, xs)(ys)], n) = s := λ s ys d => {
+                            rw(about_entries, nothing_(ys, d), quiet_last(_), of_same(who, s, n, h1.symm));
+                            Refl()
+                        };
+                        let go: (ys: List<ℕ>) → Down(ys) → UnderAll(Succ(who.val), ys) → about_entries(unless_first(k, ys, who, says, walk(k, xs)), n) = aside_says(leb(k, n), has(ys, n), says) := λ ys => match ys {
+                            [] => λ _ _ => entry(says, [], ()),
+                            [f, ..ys] => λ d top => {
+                                rw(unless_first);
+                                match q: same(f, who.val) {
+                                    true => {
+                                        have in_: has([f, ..ys], n) :=
+                                            or_left_(_, _, same_yes(f, n, same_sound(f, who.val, q).trans(h1.symm)));
+                                        have e2 := entry(says with { back = Know::apart }, ys, d.snd);
+                                        rw(in_, -h1, aside_says);
+                                        two_sides(leb(k, n), λ (ws: List<Rev<ℕ> × Says>) => about_entries(ws, n), nothing_(ys, d.snd), e2)
+                                    },
+                                    false => {
+                                        let less: f < who.val := lt_of(_, _, top.fst, ne_of_same(_, _, q));
+                                        have out: has([f, ..ys], n) = false := has_none(n, [f, ..ys], {
+                                            rw(h1);
+                                            (less, under_still(_, _, less, ys, d.fst))
+                                        });
+                                        rw(out);
+                                        entry(says, [f, ..ys], d)
+                                    },
+                                }
+                            },
+                        };
+                        rw(walk, go(_)(D.down)(D.all), D.has_(n, by omega), all);
+                        Refl()
+                    },
+                    older(h1) => {
+                        let no := not_same(who.val, n, λ p => by omega);
+                        let entry: (s: Says) → (ys: List<ℕ>) → Down(ys) → about_entries([(who, s), ..walk(k, xs)(ys)], n) = aside_says(leb(k, n), has(ys, n), about_entries(xs, n)) := λ s ys d => {
+                            rw(about_entries, of_other(who, s, n, no));
+                            rest(ys, d)
+                        };
+                        let go: (ys: List<ℕ>) → Down(ys) → about_entries(unless_first(k, ys, who, says, walk(k, xs)), n) = aside_says(leb(k, n), has(ys, n), about_entries(xs, n)) := λ ys => match ys {
+                            [] => λ _ => entry(says, [], ()),
+                            [f, ..ys] => λ d => {
+                                rw(unless_first);
+                                match q: same(f, who.val) {
+                                    true => {
+                                        have no_f: same(f, n) = false := { rw(same_sound(_, _, q)); no };
+                                        rw(has, no_f);
+                                        match leb(k, who.val) {
+                                            true => rest(ys, d.snd),
+                                            false => entry(_, ys, d.snd),
+                                        }
+                                    },
+                                    false => entry(says, [f, ..ys], d),
+                                }
+                            },
+                        };
+                        rw(walk, go(_)(D.down), D.has_(n, by omega), about_entries, of_other(who, says, n, no));
+                        Refl()
+                    },
+                }
+            },
+        }
+    }
+
+    theorem about_except(k: ℕ, far: List<ℕ>, down: Down(far), xs: NearMap, n: ℕ):
+        about(except(k, far, xs), n) = aside_says(leb(k, n), has(far, n), about(xs, n))
+    {
+        match far {
+            [] => Refl(),
+            [f, ..more] => {
+                have aw: about(except(k, [f, ..more], xs), n) = aside_says(leb(k, n), has([f, ..more], n), about(tidy(xs), n)) :=
+                    about_walk(k, n, tidy(xs).entries, once_tidy(xs), [f, ..more], down);
+                rw(aw, about_tidy(xs, n));
+                Refl()
+            },
+        }
+    }
+
+    // An entry goes only if `far` has its name, and an owner's keeps what it says of the new place.
+    struct Excepted(k, j: ℕ, far: List<ℕ>, s, r: Says) {
+        to: (k <= j) × Listed(far, j) ∨ r.to = s.to,
+        back: Listed(far, j) ∨ r.back = s.back,
+    }
+
+    theorem except_right(k, j: ℕ, far: List<ℕ>, down: Down(far), xs: NearMap):
+        Excepted(k, j, far, about(xs, j), about(except(k, far, xs), j))
+    {
+        rw(about_except(k, far, down, xs, j), aside_says);
+        match in_: has(far, j) {
+            true => {
+                let l := has_listed(far, j)(in_);
+                match low: leb(k, j) {
+                    true => Excepted::mk(Inl((le_of_leb(_, _, low), l)), Inl(l)),
+                    false => Excepted::mk(Inr(Refl()), Inl(l)),
+                }
+            },
+            false => Excepted::mk(Inr(Refl()), Inr(Refl())),
+        }
+    }
+
+    fn Among(xs: List<Name>, x: Name) → Sort {
+        match xs {
+            [] => False,
+            [n, .._] with (ih) => n = x ∨ ih,
+        }
+    }
+
+    theorem put_listed(n: ℕ, xs: List<ℕ>, j: ℕ): n = j ∨ Listed(xs, j) → Listed(put_number(n, xs), j) {
+        match xs {
+            [] => λ h => h,
+            [x, ..xs] with (ih) => λ h => {
+                rw(put_number);
+                match leb(Succ(x), n) {
+                    true => h,
+                    false => match q: same(x, n) {
+                        true => match h {
+                            Inl(p) => Inl(same_sound(x, n, q).trans(p)),
+                            Inr(h) => h,
+                        },
+                        false => match h {
+                            Inl(p) => Inr(ih(Inl(p))),
+                            Inr(h) => match h {
+                                Inl(p) => Inl(p),
+                                Inr(h) => Inr(ih(Inr(h))),
+                            },
+                        },
+                    },
+                }
+            },
+        }
+    }
+
+    theorem listed_put(n: ℕ, xs: List<ℕ>, j: ℕ): Listed(put_number(n, xs), j) → n = j ∨ Listed(xs, j) {
+        match xs {
+            [] => λ h => match h {
+                Inl(p) => Inl(p),
+                Inr(no) => match no {},
+            },
+            [x, ..xs] with (ih) => {
+                rw(put_number);
+                match leb(Succ(x), n) {
+                    true => λ h => h,
+                    false => match same(x, n) {
+                        true => λ h => Inr(h),
+                        false => λ h => match h {
+                            Inl(p) => Inr(Inl(p)),
+                            Inr(h) => match ih(h) {
+                                Inl(p) => Inl(p),
+                                Inr(h) => Inr(Inr(h)),
+                            },
+                        },
+                    },
+                }
+            },
+        }
+    }
+
+    theorem listed_name(
+        k: ℕ, y: Name, j: ℕ,
+        e: number(k, y) = Some(j),
+        far: List<Name>,
+    ): Listed(numbers(k, far), j) → Among(far, y) {
+        match far {
+            [] => λ h => h,
+            [n, ..far] with (ih) => {
+                rw(numbers);
+                match g: number(k, n) {
+                    None => λ h => Inr(ih(h)),
+                    Some(i) => λ h => match listed_put(i, _, j)(h) {
+                        Inl(p) => Inl({ rw(-name_number(k, n, i, g), p, name_number(k, y, j, e)); Refl() }),
+                        Inr(h) => Inr(ih(h)),
+                    },
+                }
+            },
+        }
+    }
+
+    theorem far_use(f: Facts, d: ℕ, far: List<Name>): far_facts(f, d, far).use_ = f.use_ {
+        match far {
+            [] => Refl(),
+            [_, ..far] with (ih) => ih,
+        }
+    }
+
+    theorem far_split(f: Facts, d: ℕ, far: List<Name>): far_facts(f, d, far).split = f.split {
+        match far {
+            [] => Refl(),
+            [_, ..far] with (ih) => ih,
+        }
+    }
+
+    theorem far_from(f: Facts, d: ℕ, far: List<Name>): far_facts(f, d, far).not_from = f.not_from {
+        match far {
+            [] => Refl(),
+            [_, ..far] with (ih) => ih,
+        }
+    }
+
+    // It only adds to what is known.
+    theorem far_more(
+        f: Facts, d: ℕ, x, y: Name, a: Know,
+        h: Mild(a, f.know(x, y)),
+        far: List<Name>,
+    ): Mild(a, far_facts(f, d, far).know(x, y)) {
+        match far {
+            [] => h,
+            [n, ..far] with (ih) => {
+                have goal: Mild(a, Bool::select(is_pair(d, n, x, y), Know::apart, far_facts(f, d, far).know(x, y))) := match is_pair(d, n, x, y) {
+                    true => mild_apart(a),
+                    false => ih,
+                };
+                goal
+            },
+        }
+    }
+
+    theorem far_there(
+        f: Facts, d: ℕ, x, y, z: Name, a: Know,
+        hit: (n: Name) → n = z → is_pair(d, n, x, y),
+        far: List<Name>,
+    ): Among(far, z) → Mild(a, far_facts(f, d, far).know(x, y)) {
+        match far {
+            [] => λ h => match h {},
+            [n, ..far] with (ih) => λ h => {
+                have goal: Mild(a, Bool::select(is_pair(d, n, x, y), Know::apart, far_facts(f, d, far).know(x, y))) := match h {
+                    Inl(p) => { rw(hit(n, p)); mild_apart(a) },
+                    Inr(h) => match is_pair(d, n, x, y) {
+                        true => mild_apart(a),
+                        false => ih(h),
+                    },
+                };
+                goal
+            },
+        }
+    }
+
+    // ## A new name, by the rules
+
+    theorem new_itself(f: Facts, d: ℕ, u: Bool, row, col: Name → Know, src: Source → Bool):
+        with_reg(f, d, u, row, col, src).know(Name::reg(d), Name::reg(d)) = Know::beside
+    {
+        have goal: Bool::select(is_reg(d, Name::reg(d)), Bool::select(is_reg(d, Name::reg(d)), Know::beside, row(Name::reg(d))), Bool::select(is_reg(d, Name::reg(d)), col(Name::reg(d)), f.know(Name::reg(d), Name::reg(d)))) = Know::beside := {
+            rw(is_reg, same_self(d));
+            Refl()
+        };
+        goal
+    }
+
+    theorem new_row(
+        f: Facts, d: ℕ, u: Bool, row, col: Name → Know, src: Source → Bool, y: Name,
+        no: is_reg(d, y) = false,
+    ): with_reg(f, d, u, row, col, src).know(Name::reg(d), y) = row(y) {
+        have goal: Bool::select(is_reg(d, Name::reg(d)), Bool::select(is_reg(d, y), Know::beside, row(y)), Bool::select(is_reg(d, y), col(Name::reg(d)), f.know(Name::reg(d), y))) = row(y) := {
+            rw(no, is_reg, same_self(d));
+            Refl()
+        };
+        goal
+    }
+
+    theorem new_col(
+        f: Facts, d: ℕ, u: Bool, row, col: Name → Know, src: Source → Bool, x: Name,
+        no: is_reg(d, x) = false,
+    ): with_reg(f, d, u, row, col, src).know(x, Name::reg(d)) = col(x) {
+        have goal: Bool::select(is_reg(d, x), Bool::select(is_reg(d, Name::reg(d)), Know::beside, row(Name::reg(d))), Bool::select(is_reg(d, Name::reg(d)), col(x), f.know(x, Name::reg(d)))) = col(x) := {
+            rw(no, is_reg, same_self(d));
+            Refl()
+        };
+        goal
+    }
+
+    theorem new_old(
+        f: Facts, d: ℕ, u: Bool, row, col: Name → Know, src: Source → Bool, x, y: Name,
+        no: is_reg(d, x) = false,
+        no2: is_reg(d, y) = false,
+    ): with_reg(f, d, u, row, col, src).know(x, y) = f.know(x, y) {
+        have goal: Bool::select(is_reg(d, x), Bool::select(is_reg(d, y), Know::beside, row(y)), Bool::select(is_reg(d, y), col(x), f.know(x, y))) = f.know(x, y) := {
+            rw(no, no2);
+            Refl()
+        };
+        goal
+    }
+
+    // The rule for a new name in `d`, and `far` on top of it.
+    theorem new_weaker(
+        { k: ℕ }, { t: Rows }, { uses: Use }, { use_, mine: Bool }, { of_: Kind }, { xs: NearMap },
+        { from: List<Source> }, { v: Rows },
+        E: Entered(k, t, uses, use_, mine, of_, xs, from, v),
+        d: ℕ,
+        size: t.size = up(k, d),
+        f: Facts,
+        base: Weaker(facts(k, t), f),
+        u: Bool, row, col: Name → Know, src: Source → Bool, far: List<Name>,
+        a: use_ = true → u = true,
+        rows: (y: Name) → (j: ℕ) → number(k, y) = Some(j) → Here(row_at(t, j)) → is_reg(d, y) = false → Mild(about(xs, j).to, far_facts(with_reg(f, d, u, row, col, src), d, far).know(Name::reg(d), y)),
+        cols: (y: Name) → (j: ℕ) → number(k, y) = Some(j) → Here(row_at(t, j)) → is_reg(d, y) = false → Mild(about(xs, j).back, far_facts(with_reg(f, d, u, row, col, src), d, far).know(y, Name::reg(d))),
+        srcs: (z: Source) → missing(from, z) → src(z),
+    ): Weaker(facts(k, v), far_facts(with_reg(f, d, u, row, col, src), d, far)) {
+        let w := with_reg(f, d, u, row, col, src);
+        let old: (x: Name) → (i: ℕ) → number(k, x) = Some(i) → i < t.size → is_reg(d, x) = false :=
+            λ x i e p => number_old(k, d, x, i, e, { rw(-size); p });
+        entered_weaker(
+            E,
+            d,
+            size,
+            far_facts(w, d, far),
+            λ h => {
+                rw(far_use(w, d, far));
+                have eq: Bool::select(is_reg(d, Name::reg(d)), u, f.use_(Name::reg(d))) = true := {
+                    rw(is_reg, same_self(d));
+                    a(h)
+                };
+                eq
+            },
+            λ x no h => {
+                rw(far_use(w, d, far));
+                have eq: Bool::select(is_reg(d, x), u, f.use_(x)) = true := { rw(no); base.use_(x, h) };
+                eq
+            },
+            far_more(w, d, _, _, _, mild_same(_, _, new_itself(f, d, u, row, col, src).symm), far),
+            λ y j e p h => rows(y, j, e, h, old(y, j, e, p)),
+            λ y j e p h => cols(y, j, e, h, old(y, j, e, p)),
+            λ x y no no2 => far_more(
+                w,
+                d,
+                x,
+                y,
+                _,
+                λ p q h => { rw(new_old(f, d, u, row, col, src, x, y, no, no2)) in h; base.know(x, y, p, q, h) },
+                far,
+            ),
+            λ i j h => { rw(far_split(w, d, far)); base.split(i, j, h) },
+            λ z h => {
+                rw(far_from(w, d, far));
+                have eq: Bool::select(is_reg(d, Name::reg(d)), src(z), f.not_from(Name::reg(d), z)) = true := {
+                    rw(is_reg, same_self(d));
+                    srcs(z, h)
+                };
+                eq
+            },
+            λ x no z h => {
+                rw(far_from(w, d, far));
+                have eq: Bool::select(is_reg(d, x), src(z), f.not_from(x, z)) = true :=
+                    { rw(no); base.not_from(x, z, h) };
+                eq
+            },
+        )
+    }
+
+    theorem same_name_self(y: Name): same_name(y, y) {
+        match y {
+            reg(r) => same_self(r),
+            root(j) => same_self(j),
+        }
+    }
+
+    theorem root_number(k, i, j: ℕ): number(k, Name::root(i)) = Some(j) → (i = j) × (i < k) {
+        rw(number);
+        match q: leb(Succ(i), k) {
+            true => λ h => (Option::some_inj(_, _, h), le_of_leb(_, _, q)),
+            false => λ h => Option::none_ne_some(j, h, _),
+        }
+    }
+
+    theorem root_low(k, i, j: ℕ, h: k <= j): number(k, Name::root(i)) = Some(j) → False {
+        λ e => {
+            let two := root_number(k, i, j)(e);
+            have lt := two.snd;
+            rw(two.fst) in lt;
+            by omega
+        }
+    }
+
+    // An owner's number is below `k`.
+    theorem over_reg(k: ℕ, y: Name, j: ℕ, e: number(k, y) = Some(j), h: k <= j): is_a_reg(y) {
+        match y {
+            reg(_) => Refl(),
+            root(i) => match root_low(k, i, j, h)(e) {},
+        }
+    }
+
+    // The same for a list that went through `except`.
+    theorem hit_row(d: ℕ, y: Name, r: is_a_reg(y), n: Name, p: n = y): is_pair(d, n, Name::reg(d), y) {
+        rw(p, is_pair, is_reg, same_self(d), r, same_name_self(y));
+        Refl()
+    }
+
+    theorem hit_col(d: ℕ, y, n: Name, p: n = y): is_pair(d, n, y, Name::reg(d)) {
+        rw(p, is_pair, is_reg, same_name_self(y), same_self(d));
+        or_right_(_, _, Refl())
+    }
+
+    theorem far_row(
+        { k: ℕ }, w: Facts, d: ℕ, far: List<Name>, ys: NearMap, y: Name, j: ℕ,
+        e: number(k, y) = Some(j),
+        h: Mild(about(ys, j).to, w.know(Name::reg(d), y)),
+    ): Mild(about(except(k, numbers(k, far), ys), j).to, far_facts(w, d, far).know(Name::reg(d), y)) {
+        match except_right(k, j, numbers(k, far), down_numbers(k, far), ys).to {
+            Inl(p) =>
+                far_there(w, d, _, _, y, _, hit_row(d, y, over_reg(k, y, j, e, p.fst)), far)(listed_name(k, y, j, e, far)(p.snd)),
+            Inr(p) => far_more(w, d, _, _, _, { rw(p); h }, far),
+        }
+    }
+
+    theorem far_col(
+        { k: ℕ }, w: Facts, d: ℕ, far: List<Name>, ys: NearMap, y: Name, j: ℕ,
+        e: number(k, y) = Some(j),
+        h: Mild(about(ys, j).back, w.know(y, Name::reg(d))),
+    ): Mild(about(except(k, numbers(k, far), ys), j).back, far_facts(w, d, far).know(y, Name::reg(d))) {
+        match except_right(k, j, numbers(k, far), down_numbers(k, far), ys).back {
+            Inl(p) => far_there(w, d, _, _, y, _, hit_col(d, y), far)(listed_name(k, y, j, e, far)(p)),
+            Inr(p) => far_more(w, d, _, _, _, { rw(p); h }, far),
+        }
+    }
+}

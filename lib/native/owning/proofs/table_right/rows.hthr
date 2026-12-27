@@ -1,0 +1,702 @@
+// Why the short table is right: after each operation, and where two ways meet, it says no more
+// than the rules allow. The theorems to look at are `short_right`, `ways_right`, `thinned` (for
+// loops) and `one_or_apart`.
+import std::core;
+import std::core::bool::{ impossible_ft, impossible_tf };
+import std::num::nat;
+import std::num::nat::{ same };
+import std::data::list::list;
+import std::data::map::sorted;
+import std::finite::entries;
+import native::table;
+import native::owning::every;
+import native::owning::rules;
+import native::owning::proofs::rules_right;
+import native::owning::table;
+
+namespace Places::Short {
+    // ## What a row says
+
+    theorem says_cong(
+        { a, a2, b, b2: Know }, { c, c2, d, d2, e, e2: Bool },
+        p: a = a2,
+        q: b = b2,
+        u: c = c2,
+        v: d = d2,
+        w: e = e2,
+    ): Says::mk(a, b, c, d, e) = Says::mk(a2, b2, c2, d2, e2) {
+        by rw(p, q, u, v, w)
+    }
+
+    theorem meet_all_ways(a, b, c: Know): meet(a, meet(b, c)) = meet(meet(a, b), c) {
+        match a {
+            nothing => Refl(),
+            beside => match b {
+                nothing => Refl(),
+                beside => match c {
+                    nothing => Refl(),
+                    beside => Refl(),
+                    apart => Refl(),
+                },
+                apart => Refl(),
+            },
+            apart => Refl(),
+        }
+    }
+
+    theorem meet_swaps(a, b: Know): meet(a, b) = meet(b, a) {
+        match a {
+            nothing => match b {
+                nothing => Refl(),
+                beside => Refl(),
+                apart => Refl(),
+            },
+            beside => match b {
+                nothing => Refl(),
+                beside => Refl(),
+                apart => Refl(),
+            },
+            apart => match b {
+                nothing => Refl(),
+                beside => Refl(),
+                apart => Refl(),
+            },
+        }
+    }
+
+    theorem or_all_ways(a, b, c: Bool): (a || (b || c)) = (a || b || c) {
+        match a {
+            true => Refl(),
+            false => Refl(),
+        }
+    }
+
+    theorem or_swaps(a, b: Bool): (a || b) = (b || a) {
+        match a {
+            true => match b {
+                true => Refl(),
+                false => Refl(),
+            },
+            false => match b {
+                true => Refl(),
+                false => Refl(),
+            },
+        }
+    }
+
+    theorem either_all_ways(a, b, c: Says): either(a, either(b, c)) = either(either(a, b), c) {
+        says_cong(meet_all_ways(_, _, _), meet_all_ways(_, _, _), or_all_ways(_, _, _), or_all_ways(_, _, _), or_all_ways(_, _, _))
+    }
+
+    theorem either_swaps(a, b: Says): either(a, b) = either(b, a) {
+        says_cong(meet_swaps(_, _), meet_swaps(_, _), or_swaps(_, _), or_swaps(_, _), or_swaps(_, _))
+    }
+
+    theorem quiet_last(a: Says): either(a, quiet()) = a { either_swaps(a, quiet()) }
+
+    // a, b, c → b, a, c
+    theorem either_past(a, b, c: Says): either(a, either(b, c)) = either(b, either(a, c)) {
+        rw(either_all_ways(a, b, c), either_swaps(a, b), -either_all_ways(b, a, c));
+        Refl()
+    }
+
+    theorem same_yes(a, b: ℕ, h: a = b): same(a, b) { rw(-h); same_self(a) }
+
+    theorem of_same(k: Rev<ℕ>, s: Says, n: ℕ, h: k.val = n): of_name(k, s, n) = s {
+        rw(of_name, same_yes(k.val, n, h));
+        Refl()
+    }
+
+    theorem of_other(k: Rev<ℕ>, s: Says, n: ℕ, h: same(k.val, n) = false): of_name(k, s, n) = quiet() {
+        rw(of_name, h);
+        Refl()
+    }
+
+    theorem about_cons(k: ℕ, s: Says, xs: NearMap, n: ℕ):
+        about(near_cons(k, s, xs), n) = either(of_name(Rev::mk(k), s, n), about(xs, n))
+    {
+        Refl()
+    }
+
+    theorem lt_irrefl_(n: ℕ, h: n < n): False { by omega }
+
+    theorem same_less(a, b: ℕ, h: a < b): same(a, b) = false {
+        not_true(_, λ yes => {
+            have eq := same_sound(a, b, yes);
+            by omega
+        })
+    }
+
+    theorem on_either<A>(b: Bool, P: A → Sort, { x, y: A }, yes: P(x), no: P(y)): P(Bool::select(b, x, y)) {
+        match b {
+            true => yes,
+            false => no,
+        }
+    }
+
+    theorem of_name_eq_if(k: Rev<ℕ>, n: ℕ, v: Says): of_name(k, v, n) = (if k = Rev::mk(n) { v } else { quiet() }) {
+        match k {
+            Rev { val := m } => if eq: Rev::mk(m) = Rev::mk(n) {
+                of_same(Rev::mk(m), v, n, Rev::eq_iff.mp(eq))
+            } else {
+                of_other(Rev::mk(m), v, n, not_true(_, λ yes => eq(Rev::eq_iff.mpr(same_sound(m, n, yes)))))
+            },
+        }
+    }
+
+    theorem about_entries_eq_fold_key(xs: List<Rev<ℕ> × Says>, n: ℕ):
+        about_entries(xs, n) = SortedMap::fold_key(quiet(), either, xs, Rev::mk(n))
+    {
+        match xs {
+            [] => Refl(),
+            [(k, v), ..rest] with (ih) => {
+                rw(about_entries, SortedMap::fold_key_cons(quiet(), either, k, v, rest, Rev::mk(n)), ih, of_name_eq_if(k, n, v));
+                Refl()
+            },
+        }
+    }
+
+    theorem about_merge(xs: NearMap, n: ℕ):
+        (ys: NearMap) → about(merge(xs)(ys), n) = either(about(xs, n), about(ys, n))
+    {
+        λ ys => {
+            rw(merge, about, about_entries_eq_fold_key(_, n));
+            rw(
+                SortedMap::fold_key_merge_with(
+                    quiet(),
+                    either,
+                    λ _ => Refl(),
+                    either_all_ways,
+                    either_swaps,
+                    xs,
+                    ys,
+                    Rev::mk(n),
+                ),
+                -about_entries_eq_fold_key(xs.entries, n),
+                -about_entries_eq_fold_key(ys.entries, n),
+            );
+            Refl()
+        }
+    }
+
+    theorem about_tidy(xs: NearMap, n: ℕ): about(tidy(xs), n) = about(xs, n) {
+        rw(tidy, about, about_entries_eq_fold_key(_, n));
+        rw(
+            SortedMap::fold_key_of_with(
+                quiet(),
+                either,
+                λ _ => Refl(),
+                either_all_ways,
+                either_swaps,
+                xs.entries,
+                Rev::mk(n),
+            ),
+            -about_entries_eq_fold_key(xs.entries, n),
+        );
+        Refl()
+    }
+
+    theorem about_insert(j: ℕ, s: Says, xs: NearMap, n: ℕ):
+        about(xs.insert_with(either, Rev::mk(j), s), n) = either(of_name(Rev::mk(j), s, n), about(xs, n))
+    {
+        rw(about, SortedMap::insert_with, about_entries_eq_fold_key(_, n));
+        rw(
+            SortedMap::fold_key_insert_entries(
+                quiet(),
+                either,
+                λ _ => Refl(),
+                either_all_ways,
+                either_swaps,
+                Rev::mk(j),
+                s,
+                xs.entries,
+                Rev::mk(n),
+            ),
+            -about_entries_eq_fold_key(xs.entries, n),
+            -of_name_eq_if(Rev::mk(j), n, s),
+        );
+        Refl()
+    }
+
+    theorem or_left_(a, b: Bool, h: a = true): (a || b) = true { rw(h); Refl() }
+
+    theorem or_right_(a, b: Bool, h: b = true): (a || b) = true { or_swaps(a, b).trans(or_left_(b, a, h)) }
+
+    theorem not_same(a, b: ℕ, no: a = b → False): same(a, b) = false {
+        not_true(_, λ yes => no(same_sound(a, b, yes)))
+    }
+
+    theorem about_map_entries(
+        f: Rev<ℕ> → Says → Says, g: Says → Says, j: ℕ,
+        none: g(quiet()) = quiet(),
+        both: (a, b: Says) → g(either(a, b)) = either(g(a), g(b)),
+        says: (k: Rev<ℕ>, s: Says) → k.val = j → f(k, s) = g(s),
+        xs: List<Rev<ℕ> × Says>,
+    ): about_entries(xs.map(λ e => (e.fst, f(e.fst, e.snd))), j) = g(about_entries(xs, j)) {
+        match xs {
+            [] => none.symm,
+            [(k, s), ..xs] with (ih) => {
+                have one: of_name(k, f(k, s), j) = g(of_name(k, s, j)) := match eq_dec(k.val, j) {
+                    Inl(p) => { rw(of_same(k, f(k, s), j, p), says(k, s, p), of_same(k, s, j, p)); Refl() },
+                    Inr(no) => {
+                        rw(of_other(k, f(k, s), j, not_same(k.val, j, no)), of_other(k, s, j, not_same(k.val, j, no)), none);
+                        Refl()
+                    },
+                };
+                rw(List::map, about_entries, one, ih, both(of_name(k, s, j), about_entries(xs, j)));
+                Refl()
+            },
+        }
+    }
+
+    theorem about_map_values(
+        f: Rev<ℕ> → Says → Says, g: Says → Says, j: ℕ,
+        none: g(quiet()) = quiet(),
+        both: (a, b: Says) → g(either(a, b)) = either(g(a), g(b)),
+        says: (k: Rev<ℕ>, s: Says) → k.val = j → f(k, s) = g(s),
+        xs: NearMap,
+    ): about(xs.map_values(f), j) = g(about(xs, j)) {
+        about_map_entries(f, g, j, none, both, says, xs.entries)
+    }
+
+    theorem either_side(b: Bool): Bool::select(b, quiet(), quiet()) = quiet() {
+        match b {
+            true => Refl(),
+            false => Refl(),
+        }
+    }
+
+    theorem not_not(b: Bool): ! b = true → b = false {
+        match b {
+            true => λ h => impossible_ft(h),
+            false => λ _ => Refl(),
+        }
+    }
+
+    theorem quiet_or(a, b: Bool): ! (a || b) = true → (a = false) × (b = false) {
+        match a {
+            true => λ h => impossible_ft(h),
+            false => λ h => (Refl(), not_not(b)(h)),
+        }
+    }
+
+    theorem nothing_quiet(s: Says, h: nothing_in(s)): s = quiet() {
+        let a := and_parts_(_, _, h);
+        let b := and_parts_(_, _, a.snd);
+        let c := quiet_or(_, _)(b.snd);
+        let d := quiet_or(_, _)({ rw(c.snd); Refl() });
+        says_cong(is_apart_(_)(a.fst), is_apart_(_)(b.fst), c.fst, d.fst, d.snd)
+    }
+
+    theorem about_few_entries(xs: List<Rev<ℕ> × Says>, n: ℕ):
+        about_entries(xs.filter(λ e => ! nothing_in(e.snd)), n) = about_entries(xs, n)
+    {
+        match xs {
+            [] => Refl(),
+            [(k, s), ..xs] with (ih) => {
+                rw(List::filter);
+                match q: nothing_in(s) {
+                    true =>
+                        { rw(choose, about_entries, of_name, nothing_quiet(s, q), either_side(same(k.val, n))); ih },
+                    false => { rw(choose, about_entries, ih); Refl() },
+                }
+            },
+        }
+    }
+
+    theorem about_few(xs: NearMap, n: ℕ): about(few(xs), n) = about(xs, n) { about_few_entries(xs.entries, n) }
+
+    // ## Each name once, the newest first
+
+    fn Older(w: ℕ, xs: List<Rev<ℕ> × Says>) → Sort {
+        match xs {
+            [] => Unit,
+            [(k, _), .._] with (ih) => (k.val < w) × ih,
+        }
+    }
+
+    fn Once(xs: List<Rev<ℕ> × Says>) → Sort {
+        match xs {
+            [] => Unit,
+            [(k, _), ..xs] with (ih) => Older(k.val, xs) × ih,
+        }
+    }
+
+    theorem less_less(a, b, c: ℕ, h: a < b, g: b < c): a < c { by omega }
+
+    theorem older_still(a, b: ℕ, h: a < b, xs: List<Rev<ℕ> × Says>): Older(a, xs) → Older(b, xs) {
+        match xs {
+            [] => λ _ => (),
+            [(_, _), ..xs] with (ih) => λ g => (less_less(_, _, _, g.fst, h), ih(g.snd)),
+        }
+    }
+
+    theorem not_either(a, b: ℕ, h: Succ(a) <= b → False, g: a = b → False): b < a { by omega }
+
+    theorem not_below(a, b: ℕ, h: leb(Succ(a), b) = false, g: a = b → False): b < a {
+        not_either(a, b, not_le_of_leb(_, _, h), g)
+    }
+
+    theorem older_of_above(w: ℕ, xs: List<Rev<ℕ> × Says>, h: ∀ k ∈ xs.keys(), Rev::mk(w) < k): Older(w, xs) {
+        match xs generalizing (h) {
+            [] => (),
+            [(k, v), ..rest] => (h(k, Inl(Refl())), older_of_above(w, rest, λ z m => h(z, Inr(m)))),
+        }
+    }
+
+    theorem once_of_increasing(xs: List<Rev<ℕ> × Says>, h: Increasing(xs.keys())): Once(xs) {
+        match xs generalizing (h) {
+            [] => (),
+            [(k, v), ..rest] => (
+                older_of_above(k.val, rest, λ z m => match k generalizing (h) {
+                    Rev { val := w } => h.fst(z, m),
+                }),
+                once_of_increasing(rest, h.snd),
+            ),
+        }
+    }
+
+    theorem once_tidy(xs: NearMap): Once(tidy(xs).entries) {
+        once_of_increasing(_, SortedMap::sorted_of_with(either, xs.entries))
+    }
+
+    theorem older_quiet(w: ℕ, xs: List<Rev<ℕ> × Says>): Older(w, xs) → about_entries(xs, w) = quiet() {
+        match xs {
+            [] => λ _ => Refl(),
+            [(k, s), ..xs] with (ih) =>
+                λ g => { rw(about_entries, of_other(k, s, w, same_less(_, _, g.fst))); ih(g.snd) },
+        }
+    }
+
+    // ## Meeting the others
+
+    fn Here(r: Row) → Sort {
+        match r {
+            gone(_) => False,
+            here(_, _, _, _, _) => Unit,
+        }
+    }
+
+    theorem here_below(t: Rows, n: ℕ): Here(row_at(t, n)) → n < t.size {
+        rw(row_at);
+        match p: t.get(n) {
+            None => λ h => match h {},
+            Some(r) => λ _ => Native::Table::get_below(t, n, r, p),
+        }
+    }
+
+    fn row_of(o: Option<Row>, n: ℕ) → Row {
+        match o {
+            None => Row::gone(n),
+            Some(r) => r,
+        }
+    }
+
+    theorem put_same(t: Rows, w: ℕ, r: Row, h: w < t.size): row_at(t.put(w, r), w) = r {
+        rw(row_at, Native::Table::get_put(t, w, r, h));
+        Refl()
+    }
+
+    theorem put_other(
+        t: Rows, w: ℕ, r: Row, i: ℕ,
+        h: w < t.size,
+        no: w = i → False,
+    ): row_at(t.put(w, r), i) = row_at(t, i) {
+        rw(row_at, Native::Table::get_put_other(t, w, r, i, h, no));
+        Refl()
+    }
+
+    // What becomes of the row `r` of the name `i`, when `y` meets it and says `s` of it.
+    // `y` can't end the row `r` of the name `i`, or that stays.
+    fn HeldBy(k, y, i: ℕ, uses: Use, s: Says, r: Row) → Sort {
+        hits(uses, kind_in(r)) → remains(k, y, i, kind_in(r), s)
+    }
+
+    struct Keeps(k, y: ℕ, uses: Use, new: Bool, i: ℕ, s: Says, r, r2: Row) {
+        was: Here(r2) → Here(r),
+        use_: usable(r2) → usable(r),
+        // This is Rust's rule: a use of `y` ends `i`, unless it stays.
+        mine: is_mine(r2) → is_mine(r) × HeldBy(k, y, i, uses, s, r),
+        kind: Here(r2) → kind_in(r2) = kind_in(r),
+        from: Here(r2) → from_of(r2) = from_of(r),
+        near: Here(r2) → (n: ℕ) → about(near_of(r2), n) = either(Bool::select(new && same(y, n), flipped(s), quiet()), about(near_of(r), n)),
+        // An owner is never gone.
+        owner: i < k → Here(r) → Here(r2),
+        // ... and neither is any other name that stays.
+        stays: HeldBy(k, y, i, uses, s, r) → Here(r) → Here(r2),
+    }
+
+    struct Met(k: ℕ, t: Rows, y: ℕ, uses: Use, new: Bool, xs: NearMap, u: Seen) {
+        size: u.rows.size = t.size,
+        rows: (i: ℕ) → Keeps(k, y, uses, new, i, about(xs, i), row_at(t, i), row_at(u.rows, i)),
+        near: (i: ℕ) → Here(row_at(u.rows, i)) → about(u.near, i) = about(xs, i),
+        gone: (i: ℕ) → (Here(row_at(t, i)) → False) → about(u.near, i) = quiet(),
+    }
+
+    theorem stays_quiet(k, y, x: ℕ, a: Kind): remains(k, y, x, a, quiet()) {
+        or_right_(_, _, and_true(_, _, or_right_(_, _, Refl()), and_true(_, _, or_right_(_, _, Refl()), Refl())))
+    }
+
+    theorem keeps_quiet(k, y: ℕ, uses: Use, new: Bool, i: ℕ, r: Row): Keeps(k, y, uses, new, i, quiet(), r, r) {
+        Keeps::mk(
+            λ h => h,
+            λ h => h,
+            λ h => (h, λ _ => stays_quiet(k, y, i, _)),
+            λ _ => Refl(),
+            λ _ => Refl(),
+            λ _ n => { rw(either_side(new && same(y, n))); Refl() },
+            λ _ h => h,
+            λ _ h => h,
+        )
+    }
+
+    theorem kept_near(new: Bool, y, n: ℕ, s: Says, near: NearMap):
+        about(Bool::select(new, near_cons(y, flipped(s), near), near), n) = either(Bool::select(new && same(y, n), flipped(s), quiet()), about(near, n))
+    {
+        match new {
+            true => Refl(),
+            false => Refl(),
+        }
+    }
+
+    theorem ends_not(a, b: Bool): ! (a && ! b) = true → a = true → b = true {
+        match a {
+            true => match b {
+                true => λ _ _ => Refl(),
+                false => λ h _ => h,
+            },
+            false => λ _ p => impossible_ft(p),
+        }
+    }
+
+    theorem own_says(
+        k: Rev<ℕ>, s: Says, xs: List<Rev<ℕ> × Says>,
+        older: Older(k.val, xs),
+    ): about_entries([(k, s), ..xs], k.val) = s {
+        rw(about_entries, older_quiet(k.val, xs, older), quiet_last(_), of_same(k, s, k.val, Refl()));
+        Refl()
+    }
+
+    // The entry `(who, says)` meets a row that nothing in `xs` has changed.
+    theorem keeps_one(
+        k, y: ℕ, uses: Use, new: Bool, who: Rev<ℕ>, says: Says, xs: List<Rev<ℕ> × Says>, r: Row, u, m: Bool, of_: Kind,
+        near: NearMap, from: List<Source>,
+        older: Older(who.val, xs),
+        K: Keeps(k, y, uses, new, who.val, about_entries(xs, who.val), r, Row::here(u, m, of_, near, from)),
+    ):
+        Keeps(k, y, uses, new, who.val, about_entries([(who, says), ..xs], who.val), r, Row::here(u, m && ! (hits(uses, of_) && ! remains(k, y, who.val, of_, says)), of_, Bool::select(new, near_cons(y, flipped(says), near), near), from))
+    {
+        rw(own_says(who, says, xs, older));
+        Keeps::mk(
+            K.was,
+            K.use_,
+            λ h => {
+                let two := and_parts_(_, _, h);
+                (K.mine(two.fst).fst, { rw(HeldBy, -K.kind(())); ends_not(_, _)(two.snd) })
+            },
+            K.kind,
+            K.from,
+            λ _ n => {
+                rw(near_of, kept_near(new, y, n, says, near), K.near((), n), older_quiet(who.val, xs, older), either_side(new && same(y, n)));
+                Refl()
+            },
+            λ _ _ => (),
+            λ _ _ => (),
+        )
+    }
+
+    theorem keeps_gone(
+        k, y: ℕ, uses: Use, new: Bool, i: ℕ, s: Says, r: Row, by_: ℕ,
+        no: i < k → Here(r) → False,
+        ends: HeldBy(k, y, i, uses, s, r) → Here(r) → False,
+    ): Keeps(k, y, uses, new, i, s, r, Row::gone(by_)) {
+        Keeps::mk(λ h => match h {}, λ h => impossible_ft(h), λ h => impossible_ft(h), λ h => match h {}, λ h => match h {}, λ h => match h {}, no, ends)
+    }
+
+    theorem about_other(
+        k: Rev<ℕ>, s: Says, xs: List<Rev<ℕ> × Says>, i: ℕ,
+        no: k.val = i → False,
+    ): about_entries([(k, s), ..xs], i) = about_entries(xs, i) {
+        rw(about_entries, of_other(k, s, i, not_same(k.val, i, no)));
+        Refl()
+    }
+
+    // One more entry. `rows` and `near` are what it leaves, where its own row becomes `r2`.
+    theorem met_more(
+        { k: ℕ }, { t: Rows }, { y: ℕ }, { uses: Use }, { new: Bool }, { who: Rev<ℕ> }, { says: Says },
+        { xs: List<Rev<ℕ> × Says> }, { u: Seen },
+        M: Met(k, t, y, uses, new, SortedMap::mk(xs), u),
+        v: Seen,
+        size: v.rows.size = u.rows.size,
+        others: (i: ℕ) → (who.val = i → False) → row_at(v.rows, i) = row_at(u.rows, i),
+        own: Keeps(k, y, uses, new, who.val, about_entries([(who, says), ..xs], who.val), row_at(t, who.val), row_at(v.rows, who.val)),
+        near: (i: ℕ) → (who.val = i → False) → about(v.near, i) = about(u.near, i),
+        near_own: Here(row_at(v.rows, who.val)) → about(v.near, who.val) = about_entries([(who, says), ..xs], who.val),
+        near_gone: (Here(row_at(t, who.val)) → False) → about(v.near, who.val) = quiet(),
+    ): Met(k, t, y, uses, new, SortedMap::mk([(who, says), ..xs]), v) {
+        Met::mk(
+            size.trans(M.size),
+            λ i => match eq_dec(who.val, i) {
+                Inl(p) => { rw(-p); own },
+                Inr(no) => { rw(others(i, no), about, about_other(who, says, xs, i, no)); M.rows(i) },
+            },
+            λ i => match eq_dec(who.val, i) {
+                Inl(p) => { rw(-p); near_own },
+                Inr(no) => λ h => {
+                    rw(others(i, no)) in h;
+                    rw(near(i, no), M.near(i, h), about, about_other(who, says, xs, i, no));
+                    Refl()
+                },
+            },
+            λ i => match eq_dec(who.val, i) {
+                Inl(p) => { rw(-p); near_gone },
+                Inr(no) => λ h => near(i, no).trans(M.gone(i, h)),
+            },
+        )
+    }
+
+    theorem not_both_sides(a, b: ℕ, h: a < b, g: b <= a): False { by omega }
+
+    theorem as_it_was(v, m, ends, new: Bool, of_: Kind, near, more: NearMap, from: List<Source>):
+        (ends || new) = false
+            → Row::here(v, m, of_, near, from) = Row::here(v, m && ! ends, of_, Bool::select(new, more, near), from)
+    {
+        match ends {
+            true => λ h => impossible_tf(h),
+            false => match new {
+                true => λ h => impossible_tf(h),
+                false => match m {
+                    true => λ _ => Refl(),
+                    false => λ _ => Refl(),
+                },
+            },
+        }
+    }
+
+    theorem met_one(
+        { k: ℕ }, { t: Rows }, { y: ℕ }, { uses: Use }, { new: Bool }, who: Rev<ℕ>, says: Says, xs: List<Rev<ℕ> × Says>,
+        u: Seen,
+        older: Older(who.val, xs),
+        M: Met(k, t, y, uses, new, SortedMap::mk(xs), u),
+        r: Row,
+    ):
+        row_at(u.rows, who.val) = r
+            → Met(k, t, y, uses, new, SortedMap::mk([(who, says), ..xs]), meet_one(k, y, uses, new, u, who, says, r))
+    {
+        match r {
+            gone(b) => λ p => {
+                let K := M.rows(who.val);
+                let not_here: Here(row_at(u.rows, who.val)) → False := λ h => { rw(p) in h; h };
+                met_more(
+                    M,
+                    u,
+                    Refl(),
+                    λ _ _ => Refl(),
+                    {
+                        rw(p);
+                        keeps_gone(k, y, uses, new, who.val, _, row_at(t, who.val), b, λ low h => not_here(K.owner(low, h)), λ _ h => not_here(K.stays(
+                            λ _ => {
+                                rw(about, older_quiet(who.val, xs, older));
+                                stays_quiet(k, y, who.val, kind_in(row_at(t, who.val)))
+                            },
+                            h,
+                        )))
+                    },
+                    λ _ _ => Refl(),
+                    λ h => match not_here(h) {},
+                    M.gone(who.val),
+                )
+            },
+            here(v, m, of_, near, from) => λ p => {
+                have here_: Here(row_at(u.rows, who.val)) := { rw(p); () };
+                let low := here_below(u.rows, who.val, here_);
+                have K := M.rows(who.val);
+                rw(p) in K;
+                let ends := hits(uses, of_) && ! remains(k, y, who.val, of_, says);
+                let stays_ :=
+                    Row::here(v, m && ! ends, of_, Bool::select(new, near_cons(y, flipped(says), near), near), from);
+                let there := K.was(());
+                have quiet_: about_entries(u.near.entries, who.val) = about_entries(xs, who.val) :=
+                    M.near(who.val, here_);
+                let good: (w: Rows) → w.size = u.rows.size → ((i: ℕ) → (who.val = i → False) → row_at(w, i) = row_at(u.rows, i)) → row_at(w, who.val) = stays_ → Met(k, t, y, uses, new, SortedMap::mk([(who, says), ..xs]), Seen::mk(w, SortedMap::mk([(who, says), ..u.near.entries]))) :=
+                    λ w size others own => met_more(
+                        M,
+                        Seen::mk(w, SortedMap::mk([(who, says), ..u.near.entries])),
+                        size,
+                        others,
+                        {
+                            rw(own);
+                            keeps_one(k, y, uses, new, who, says, xs, row_at(t, who.val), v, m, of_, near, from, older, K)
+                        },
+                        λ i no => about_other(who, says, u.near.entries, i, no),
+                        λ _ => { rw(about, about_entries, quiet_); Refl() },
+                        λ no => match no(there) {},
+                    );
+                rw(meet_one);
+                match q: ends && (leb(k, who.val) && m) {
+                    true => {
+                        let two := and_parts_(_, _, q);
+                        met_more(
+                            M,
+                            Seen::mk(u.rows.put(who.val, Row::gone(y)), u.near),
+                            Refl(),
+                            λ i no => put_other(u.rows, who.val, _, i, low, no),
+                            {
+                                rw(put_same(u.rows, who.val, Row::gone(y), low));
+                                keeps_gone(
+                                    k,
+                                    y,
+                                    uses,
+                                    new,
+                                    who.val,
+                                    _,
+                                    row_at(t, who.val),
+                                    y,
+                                    λ less _ => {
+                                        have le := le_of_leb(_, _, and_parts_(_, _, two.snd).fst);
+                                        by omega
+                                    },
+                                    λ g _ => {
+                                        let both := and_parts_(_, _, two.fst);
+                                        rw(HeldBy, -K.kind(()), own_says(who, says, xs, older)) in g;
+                                        have rem := g(both.fst);
+                                        have ns := both.snd;
+                                        rw(rem) in ns;
+                                        impossible_ft(ns)
+                                    },
+                                )
+                            },
+                            λ _ _ => Refl(),
+                            λ h => { rw(put_same(u.rows, who.val, Row::gone(y), low)) in h; match h {} },
+                            M.gone(who.val),
+                        )
+                    },
+                    false => match q2: ends || new {
+                        true =>
+                            good(_, Refl(), λ i no => put_other(u.rows, who.val, _, i, low, no), put_same(u.rows, who.val, _, low)),
+                        false =>
+                            good(u.rows, Refl(), λ _ _ => Refl(), p.trans(as_it_was(v, m, ends, new, of_, near, _, from)(q2))),
+                    },
+                }
+            },
+        }
+    }
+
+    theorem met_entries({ k: ℕ }, { t: Rows }, { y: ℕ }, { uses: Use }, { new: Bool }, xs: List<Rev<ℕ> × Says>):
+        Once(xs) → Met(k, t, y, uses, new, SortedMap::mk(xs), meet_entries(k, t, y, uses, new, xs))
+    {
+        match xs {
+            [] =>
+                λ _ => Met::mk(Refl(), λ i => keeps_quiet(k, y, uses, new, i, row_at(t, i)), λ _ _ => Refl(), λ _ _ => Refl()),
+            [(who, says), ..xs] with (ih) => λ h => met_one(who, says, xs, _, h.fst, ih(h.snd), _)(Refl()),
+        }
+    }
+
+    theorem met_each({ k: ℕ }, { t: Rows }, { y: ℕ }, { uses: Use }, { new: Bool }, xs: NearMap):
+        Once(xs.entries) → Met(k, t, y, uses, new, xs, meet_each(k, t, y, uses, new, xs))
+    {
+        match xs {
+            SortedMap { entries } => met_entries(entries),
+        }
+    }
+}

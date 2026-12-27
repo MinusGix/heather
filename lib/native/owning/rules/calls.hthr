@@ -1,0 +1,537 @@
+import std::core;
+import std::core::bool::{ impossible_ft, impossible_tf };
+import std::num::nat;
+import std::num::nat::{ same };
+import std::data::list::list;
+import native::table;
+import native::owning::paths;
+import self::semantics;
+import self::world;
+
+namespace Places {
+    // # Calls
+
+    // A routine sees only the places that it was lent, as owners of its own: number `j` is
+    // the caller's place `ps(j)`. So what it does can be said without its caller.
+    //
+    // If `ps(j)` is a slice, only its cells are there. They keep their numbers: cell 7 of the array
+    // is cell 7 for the routine too, and `xs[0]` in it is the first cell of the slice.
+    fn arg(xs: List<ℕ>, j: ℕ) → Option<ℕ> {
+        match xs generalizing (j) {
+            [] => None,
+            [x, .._] with (ih) => match j {
+                0 => Some(x),
+                j + 1 => ih(j),
+            },
+        }
+    }
+
+    fn place_of(c: Cell) → Path {
+        match c {
+            ref(p) => p,
+            part(p, _, _) => p,
+            _ => [],
+        }
+    }
+
+    fn lent_value(regs: ℕ → Cell, a: Option<ℕ>) → Cell {
+        match a {
+            None => Cell::none,
+            Some(r) => regs(r),
+        }
+    }
+
+    // The caller's name for a place of the routine.
+    fn outer(ps: ℕ → Cell) → Path → Path {
+        λ c => match c {
+            [] => [],
+            [i, ..c] with (ih) => match c {
+                [] => place_of(ps(i)),
+                [_, .._] => [i, ..ih],
+            },
+        }
+    }
+
+    // ## What was lent
+
+    fn is_ref(v: Cell) → Bool {
+        match v {
+            ref(_) => true,
+            _ => false,
+        }
+    }
+
+    // Is number `i` one of the cells of this slice?
+    fn has_cell(v: Cell, i: ℕ) → Bool {
+        match v {
+            part(_, a, n) => leb(a, i) && leb(Succ(i), a + n),
+            _ => false,
+        }
+    }
+
+    // An owner's own cell was lent if it isn't a slice, and of a slice its cells.
+    fn was_lent(ps: ℕ → Cell) → Path → Bool {
+        λ c => match c {
+            [] => false,
+            [i, ..c] with (ih) => match c {
+                [] => is_ref(ps(i)),
+                [j, ..c] => match c {
+                    [] => ih || has_cell(ps(j), i),
+                    [_, .._] => ih,
+                },
+            },
+        }
+    }
+
+    // The routine's name for a place of the caller, if it was lent.
+    fn inner(n: ℕ, ps: ℕ → Cell, q: Path) → Option<Path> {
+        match n {
+            0 => None,
+            j + 1 with (ih) => match strip(place_of(ps(j)), q) {
+                None => ih,
+                Some(rest) => Bool::select(was_lent(ps)(rest ++ [j]), Some(rest ++ [j]), ih),
+            },
+        }
+    }
+
+    // `c` belongs to one of `n` owners.
+    struct In(n: ℕ, c: Path) {
+        j: ℕ,
+        rest: Path,
+        low: j < n,
+        is_: rest ++ [j] = c,
+    }
+
+    // `c` is one of the places that were lent.
+    struct Ours(n: ℕ, ps: ℕ → Cell, c: Path) {
+        j: ℕ,
+        rest: Path,
+        low: j < n,
+        is_: rest ++ [j] = c,
+        lent: was_lent(ps)(c) = true,
+    }
+
+    // ## Going in
+
+    fn inner_ref(o: Option<Path>) → Cell {
+        match o {
+            None => Cell::none,
+            Some(c) => Cell::ref(c),
+        }
+    }
+
+    // Are these cells some of the slice `v`?
+    fn is_part(v: Cell, q: Path, a, m: ℕ) → Bool {
+        match v {
+            part(p, b, n) => eq_path(p, q) && (leb(b, a) && leb(a + m, b + n)),
+            _ => false,
+        }
+    }
+
+    // A slice goes in if it is a piece of a slice that was lent, or lies in a node that was. One without
+    // cells leads nowhere, and stays as it is.
+    fn inner_part(n: ℕ, ps: ℕ → Cell, q: Path, a, m: ℕ) → Cell {
+        match n {
+            0 => Cell::none,
+            j + 1 with (ih) => Bool::select(is_part(ps(j), q, a, m), Cell::part([j], a, m), ih),
+        }
+    }
+
+    fn node_part(o: Option<Path>, a, m: ℕ) → Cell {
+        match o {
+            None => Cell::none,
+            Some(c) => Cell::part(c, a, m),
+        }
+    }
+
+    fn or_else(v, w: Cell) → Cell {
+        match v {
+            none => w,
+            _ => v,
+        }
+    }
+
+    fn into_part(n: ℕ, ps: ℕ → Cell, q: Path, a, m: ℕ) → Cell {
+        Bool::select(same(m, 0), Cell::part(q, a, m), or_else(inner_part(n, ps, q, a, m), node_part(inner(n, ps, q), a, m)))
+    }
+
+    fn into(n: ℕ, ps: ℕ → Cell, v: Cell) → Cell {
+        match v {
+            ref(p) => inner_ref(inner(n, ps, p)),
+            part(q, a, m) => into_part(n, ps, q, a, m),
+            _ => v,
+        }
+    }
+
+    fn rooted(n: ℕ, c: Path) → Bool {
+        match c {
+            [] => false,
+            [i, ..c] with (ih) => match c {
+                [] => leb(Succ(i), n),
+                [_, .._] => ih,
+            },
+        }
+    }
+
+    fn inside(n: ℕ, ps: ℕ → Cell, t: Tree) → Tree {
+        λ c => Bool::select(rooted(n, c) && was_lent(ps)(c), into(n, ps, t(outer(ps)(c))), Cell::none)
+    }
+
+    // Places that go along with a call lie in what is lent.
+    fn Covered(n: ℕ, ps: ℕ → Cell, v: Cell) → Sort {
+        match v {
+            ref(p) => ∃ c: Path, inner(n, ps, p) = Some(c),
+            part(q, a, m) => into_part(n, ps, q, a, m) = Cell::none → Empty,
+            _ => Unit,
+        }
+    }
+
+    fn has(xs: List<ℕ>, i: ℕ) → Bool {
+        match xs {
+            [] => false,
+            [x, .._] with (ih) => same(x, i) || ih,
+        }
+    }
+
+    // ### What the routine knows when it starts
+
+    // The routine lends `lent`, gets `passed` in its registers, and `back` says which registers of
+    // the caller get what the routine leaves in which of its own. `slices` has the numbers of those in
+    // `lent` that are slices.
+    struct Call {
+        routine: ℕ,
+        lent: List<ℕ>,
+        slices: List<ℕ>,
+        passed: List<ℕ>,
+        back: List<ℕ × ℕ>,
+    }
+
+    fn count(c: Call) → ℕ { c.lent.len() }
+
+    fn spots(s: State, c: Call) → ℕ → Cell { λ j => lent_value(s.regs, arg(c.lent, j)) }
+
+    fn is_slice(c: Call, j: ℕ) → Bool { has(c.slices, j) }
+
+    fn from_arg<A>(o: Option<ℕ>, d: A, f: ℕ → A) → A {
+        match o {
+            None => d,
+            Some(x) => f(x),
+        }
+    }
+
+    // What the places stored around `*a` are known to be.
+    fn row_around(k: ℕ, f: Facts, a: ℕ, y: Name) → Know {
+        meet_all(k, λ j => Bool::select(not_in(f, a, j), Know::apart, f.know(Name::root(j), y)))
+    }
+
+    fn use_around(k: ℕ, f: Facts, a: ℕ) → Bool { every(k, λ j => not_in(f, a, j) || f.use_(Name::root(j))) }
+
+    fn who(c: Call, y: Name) → Option<ℕ> {
+        match y {
+            reg(r) => arg(c.passed, r),
+            root(j) => arg(c.lent, j),
+        }
+    }
+
+    // A register that gets nothing holds no place.
+    fn unset(y: Name) → Know {
+        match y {
+            reg(_) => Know::apart,
+            root(_) => Know::nothing,
+        }
+    }
+
+    fn same_source(a, b: Source) → Bool {
+        match a {
+            own(j) => is_own(j, b),
+            name(x) => match b {
+                name(y) => same_name(x, y),
+                own(_) => false,
+            },
+        }
+    }
+
+    // The cells of a slice lie below the owner that the routine has for it.
+    fn seen_from(c: Call, y: Name, k: Know) → Know {
+        match y {
+            reg(_) => k,
+            root(j) => Bool::select(is_slice(c, j), through(k), k),
+        }
+    }
+
+    // What the caller knows, in the routine's names. For the routine, each place comes from the
+    // name that holds it at the start.
+    fn lifted(k: ℕ, f: Facts, c: Call) → Facts {
+        Facts::mk(
+            λ x => match x {
+                reg(r) => from_arg(arg(c.passed, r), false, λ a => f.use_(Name::reg(a))),
+                root(j) => from_arg(arg(c.lent, j), true, λ a => use_around(k, f, a)),
+            },
+            λ x y => from_arg(who(c, y), unset(y), λ b => seen_from(c, y, match x {
+                reg(r) => from_arg(arg(c.passed, r), Know::apart, λ a => f.know(Name::reg(a), Name::reg(b))),
+                root(j) => from_arg(arg(c.lent, j), Know::nothing, λ a => row_around(k, f, a, Name::reg(b))),
+            })),
+            λ i j => from_arg(arg(c.lent, i), false, λ a => from_arg(arg(c.lent, j), false, λ b => (same(i, j) || (is_apart(f.know(Name::reg(a), Name::reg(b))) || every(k, λ i => not_in(f, a, i) || holds_none(k, f, i)))) && every(k, λ i => not_in(f, a, i) || every(k, λ j => not_in(f, b, j) || f.split(i, j))))),
+            λ x z => ! same_source(Source::name(x), z),
+        )
+    }
+
+    fn enter(c: Call, s: State) → State {
+        State::mk(λ r => from_arg(arg(c.passed, r), Cell::none, λ a => into(count(c), spots(s, c), s.regs(a))), inside(count(c), spots(s, c), s.tree))
+    }
+
+    fn address_of(w: Word) → Adr {
+        match w {
+            adr(a) => a,
+            num(_) => Adr::mk(0, 0),
+        }
+    }
+
+    fn enter_machine(c: Call, m: Machine) → Machine {
+        Machine::mk(λ r => from_arg(arg(c.passed, r), Word::num(0), m.regs), λ j => from_arg(arg(c.lent, j), Adr::mk(0, 0), λ a => address_of(m.regs(a))), m.mem)
+    }
+
+    fn A_ref(v: Cell) → Sort { ∃ p: Path, v = Cell::ref(p) }
+
+    fn A_part(v: Cell) → Sort { ∃ q: Path, ∃ a: ℕ, ∃ n: ℕ, v = Cell::part(q, a, n) }
+
+    // What is lent as number `j`.
+    fn LentAs(c: Call, j: ℕ, v: Cell) → Sort {
+        match is_slice(c, j) {
+            true => A_part(v),
+            false => A_ref(v),
+        }
+    }
+
+    // What is lent are places, and every place that goes along lies in one of them.
+    struct Fit(c: Call, s: State) {
+        places: (j, a: ℕ) → arg(c.lent, j) = Some(a) → LentAs(c, j, s.regs(a)),
+        passed: (r, a: ℕ) → arg(c.passed, r) = Some(a) → Covered(count(c), spots(s, c), s.regs(a)),
+        stored: (q: Path) → Ours(count(c), spots(s, c), q) → Covered(count(c), spots(s, c), s.tree(outer(spots(s, c))(q))),
+    }
+
+    // What the meaning of a call asks for: that what is lent are places. That is a matter of types. The
+    // rest of `Fit` is what the check finds out.
+    struct Lends(c: Call, s: State) {
+        places: (j, a: ℕ) → arg(c.lent, j) = Some(a) → LentAs(c, j, s.regs(a)),
+    }
+
+    fn Sent(empty: Bool, c: Call, s: State) → Sort {
+        match empty {
+            true => Fit(c, s),
+            false => Lends(c, s),
+        }
+    }
+
+    // The two tests at a call that aren't about the routine. Two places are apart, unless both are only
+    // for reading.
+    struct Lendable(f: Facts, c: Call, fixed: ℕ → Bool) {
+        use_: (j, a: ℕ) → arg(c.lent, j) = Some(a) → f.use_(Name::reg(a)),
+        apart: (i, j, a, b: ℕ) → (i = j → Empty) → arg(c.lent, i) = Some(a) → arg(c.lent, j) = Some(b) → fixed(i) × fixed(j) ∨ f.know(Name::reg(a), Name::reg(b)) = Know::apart,
+    }
+
+    // ## Coming back
+
+    fn outward(ps: ℕ → Cell, v: Cell) → Cell {
+        match v {
+            ref(c) => Cell::ref(outer(ps)(c)),
+            part(c, a, m) => Bool::select(same(m, 0), v, Cell::part(outer(ps)(c), a, m)),
+            _ => v,
+        }
+    }
+
+    fn pick(back: List<ℕ × ℕ>, r: ℕ) → Option<ℕ> {
+        match back {
+            [] => None,
+            [b, .._] with (ih) => Bool::select(same(r, b.fst), Some(b.snd), ih),
+        }
+    }
+
+    fn from_path<A>(o: Option<Path>, d: A, f: Path → A) → A {
+        match o {
+            None => d,
+            Some(c) => f(c),
+        }
+    }
+
+    // What the routine left in its owners goes back into the places that were lent.
+    fn grafted(n: ℕ, ps: ℕ → Cell, t, u: Tree) → Tree {
+        λ q => from_path(inner(n, ps, q), t(q), λ c => outward(ps, u(c)))
+    }
+
+    fn leave(c: Call, s, u: State) → State {
+        State::mk(λ r => from_arg(pick(c.back, r), s.regs(r), λ l => outward(spots(s, c), u.regs(l))), grafted(count(c), spots(s, c), s.tree, u.tree))
+    }
+
+    fn leave_machine(c: Call, m, u: Machine) → Machine {
+        Machine::mk(λ r => from_arg(pick(c.back, r), m.regs(r), u.regs), m.roots, u.mem)
+    }
+
+    // A call that is done: the caller before it, and the routine at its end.
+    struct Done(k: ℕ, s0: Start, f: Facts, s: State, m: Machine, at_: Path → Adr, c: Call, g: Facts, steady, fixed: ℕ → Bool, u: State, mu: Machine, to: Path → Adr) {
+        w: World(k, s0, f, s, m, at_),
+        ok: Lendable(f, c, fixed),
+        fit: Fit(c, s),
+        // What is fixed doesn't move either, and what is fixed for the caller is so for the routine.
+        firm_: (j: ℕ) → fixed(j) → steady(j),
+        stays_: (i, j, a: ℕ) → i < k → s0.fixed(i) → arg(c.lent, j) = Some(a) → fixed(j) ∨ not_in(f, a, i),
+        world: World(count(c), Start::mk(enter(c, s), fixed), g, u, mu, to),
+        kept: Kept(fixed, steady, enter(c, s), enter_machine(c, m), λ q => at_(outer(spots(s, c))(q)), u, mu, to),
+    }
+
+    // ### What is known after a call
+
+    fn picked(c: Call, y: Name) → Option<ℕ> {
+        match y {
+            reg(r) => pick(c.back, r),
+            root(_) => None,
+        }
+    }
+
+    // ## Where a place of the routine comes from
+
+    // The caller's register for it.
+    fn sent_as(c: Call, z: Source) → Option<ℕ> {
+        match z {
+            name(x) => who(c, x),
+            own(j) => arg(c.lent, j),
+        }
+    }
+
+    // How many there can be: the owners, what is stored in them, and what was passed.
+    fn sources(c: Call) → ℕ { c.passed.len() + count(c) + count(c) }
+
+    // What the caller knows of a place that was sent, and its own name `y`.
+    fn reach(k: ℕ, f: Facts, z: Source, a: ℕ, y: Name) → Know {
+        match z {
+            own(_) => f.know(Name::reg(a), y),
+            name(n) => match n {
+                reg(_) => f.know(Name::reg(a), y),
+                root(_) => row_around(k, f, a, y),
+            },
+        }
+    }
+
+    // The same the other way round. An owner's name means what is stored in it outside of the
+    // cells that were lent.
+    fn behind(k: ℕ, f: Facts, z: Source, a: ℕ, x: Name) → Know {
+        match z {
+            own(_) => f.know(x, Name::reg(a)),
+            name(n) => match n {
+                reg(_) => f.know(x, Name::reg(a)),
+                root(_) => match x {
+                    reg(b) => through(row_around(k, f, a, Name::reg(b))),
+                    root(i) =>
+                        meet_all(k, λ j => Bool::select(not_in(f, a, j) || f.split(i, j), Know::apart, Know::nothing)),
+                },
+            },
+        }
+    }
+
+    // It surely doesn't come from `y`, seen from the caller's own start.
+    fn traced(k: ℕ, f: Facts, z: Source, a: ℕ, y: Source) → Bool {
+        match z {
+            own(_) => f.not_from(Name::reg(a), y),
+            name(n) => match n {
+                reg(_) => f.not_from(Name::reg(a), y),
+                root(_) => every(k, λ i => not_in(f, a, i) || f.not_from(Name::root(i), y)),
+            },
+        }
+    }
+
+    // A place that the routine calls `v` comes from something that was sent. The routine says
+    // from what it doesn't come. So what is known of all the others holds for it.
+    fn into_old(k: ℕ, f: Facts, c: Call, g: Facts, v, y: Name) → Know {
+        meet_all(sources(c), λ n => Bool::select(g.not_from(v, source(count(c), n)), Know::apart, from_arg(sent_as(c, source(count(c), n)), Know::nothing, λ a => through(reach(k, f, source(count(c), n), a, y)))))
+    }
+
+    fn old_into(k: ℕ, f: Facts, c: Call, g: Facts, x, v: Name) → Know {
+        meet_all(sources(c), λ n => Bool::select(g.not_from(v, source(count(c), n)), Know::apart, from_arg(sent_as(c, source(count(c), n)), Know::nothing, λ a => behind(k, f, source(count(c), n), a, x))))
+    }
+
+    fn moved(k: ℕ, f: Facts, c: Call, g: Facts, v: Name, y: Source) → Bool {
+        every(sources(c), λ n => g.not_from(v, source(count(c), n)) || from_arg(sent_as(c, source(count(c), n)), false, λ a => traced(k, f, source(count(c), n), a, y)))
+    }
+
+    fn old_row(k: ℕ, f: Facts, c: Call, g: Facts, x, y: Name) → Know {
+        from_arg(picked(c, y), f.know(x, y), λ l => old_into(k, f, c, g, x, Name::reg(l)))
+    }
+
+    // What the routine knows of two places. They may lie in two of its owners, and those may be the
+    // same memory, if both were lent for reading. Then it is all lost, but for one place and itself.
+    fn parted(f: Facts, c: Call) → Bool {
+        every(count(c), λ i => every(count(c), λ j => same(i, j) || from_arg(arg(c.lent, i), false, λ a => from_arg(arg(c.lent, j), false, λ b => is_apart(f.know(Name::reg(a), Name::reg(b)))))))
+    }
+
+    fn still_known(f: Facts, c: Call, g: Facts, x, y: Name) → Know {
+        Bool::select(same_name(x, y) || parted(f, c), g.know(x, y), Know::nothing)
+    }
+
+    fn new_row(k: ℕ, f: Facts, c: Call, g: Facts, x, y: Name) → Know {
+        from_arg(picked(c, y), into_old(k, f, c, g, x, y), λ l => still_known(f, c, g, x, Name::reg(l)))
+    }
+
+    // `*a` for the place lent as number `j` surely isn't in the trees of the owner `i`.
+    fn lent_not_in(f: Facts, c: Call, j, i: ℕ) → Bool { from_arg(arg(c.lent, j), true, λ a => not_in(f, a, i)) }
+
+    fn something(k: Know) → Bool {
+        match k {
+            nothing => false,
+            _ => true,
+        }
+    }
+
+    // The routine may have replaced what lies below a place that isn't steady. A name is safe if
+    // it isn't there.
+    fn safe(f: Facts, c: Call, steady: ℕ → Bool, x: Name) → Bool {
+        every(count(c), λ j => steady(j) || from_arg(arg(c.lent, j), true, λ a => something(f.know(x, Name::reg(a)))))
+    }
+
+    // The places in `j` that were lent, and those in `i` that weren't.
+    fn aside_new(k: ℕ, f: Facts, c: Call, g: Facts, i, j: ℕ) → Bool {
+        every(count(c), λ n => lent_not_in(f, c, n, j) || is_apart(old_into(k, f, c, g, Name::root(i), Name::root(n))))
+    }
+
+    fn both_lent(f: Facts, c: Call, g: Facts, i, j: ℕ) → Bool {
+        every(count(c), λ a => lent_not_in(f, c, a, i) || every(count(c), λ b => lent_not_in(f, c, b, j) || parted(f, c) && g.split(a, b)))
+    }
+
+    fn returned(k: ℕ, f: Facts, c: Call, g: Facts, steady: ℕ → Bool) → Facts {
+        Facts::mk(
+            λ x => match x {
+                reg(r) => from_arg(pick(c.back, r), f.use_(x) && safe(f, c, steady, x), λ l => g.use_(Name::reg(l))),
+                root(i) =>
+                    f.use_(x) && safe(f, c, steady, x) && every(count(c), λ j => lent_not_in(f, c, j, i) || g.use_(Name::root(j))),
+            },
+            λ x y => match x {
+                reg(r) =>
+                    from_arg(pick(c.back, r), old_row(k, f, c, g, x, y), λ l => new_row(k, f, c, g, Name::reg(l), y)),
+                root(i) =>
+                    meet(old_row(k, f, c, g, x, y), meet_all(count(c), λ j => Bool::select(lent_not_in(f, c, j, i), Know::apart, new_row(k, f, c, g, Name::root(j), y)))),
+            },
+            λ i j => f.split(i, j) && (both_lent(f, c, g, i, j) && (aside_new(k, f, c, g, i, j) && aside_new(k, f, c, g, j, i))),
+            λ x z => match x {
+                reg(r) => from_arg(pick(c.back, r), f.not_from(x, z), λ l => moved(k, f, c, g, Name::reg(l), z)),
+                root(i) =>
+                    f.not_from(x, z) && every(count(c), λ j => lent_not_in(f, c, j, i) || moved(k, f, c, g, Name::root(j), z)),
+            },
+        )
+    }
+
+    // ### Who is still there
+
+    // A place that the caller promised not to restructure can only be lent on with that promise.
+    fn keeps_firm(k: ℕ, f: Facts, c: Call, steady, firm: ℕ → Bool) → Bool {
+        every(k, λ i => ! firm(i) || every(count(c), λ j => steady(j) || lent_not_in(f, c, j, i)))
+    }
+
+    // A store must not hit an owner that is `fixed`.
+    fn Writes(k: ℕ, fixed: ℕ → Bool, f: Facts, o: Op) → Sort {
+        let loose: ℕ → Sort := λ r => (j: ℕ) → fixed(j) → j < k → not_in(f, r, j);
+        match o {
+            store_word(r, _) => loose(r),
+            store_ref(r, _) => loose(r),
+            _ => Unit,
+        }
+    }
+}

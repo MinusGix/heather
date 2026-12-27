@@ -1,0 +1,357 @@
+// References that can be returned and stored: what programs mean, on values and on a machine
+// with addresses, and the rules that say which references may still be used.
+// docs/language/ownership-k1-design.md explains it. No program is compiled with it yet.
+//
+// A reference means a place: a path in the value of its owner. On the machine it is an address.
+//
+// In order: places, what a program means, the machine, what is known of the names (`Facts`), how each
+// operation changes that (`after`), calls, whose turn it is, and code with blocks and loops.
+//
+// To read. The programs are in `examples`, and the proofs in `proofs`, which a build doesn't load:
+// - `rules`: this file.
+// - `table`: the same rules as data. Each name has a row, with the names it may have to do with.
+// - `check`: the check of a whole program with that table. This is the program that a compiler runs.
+// - `programs`: programs that pass, and some that are refused, with the reason.
+// - `slices`: programs with slices, like quicksort on two halves, an iterator over an array, and a parser that
+//   keeps slices of its input.
+//
+// Two files are still in examples/compiler-sketch/references:
+// - `outline`: how code with typed values and labels can get to this check.
+// - `append_in_place`: one of the programs all the way, from a list to memory.
+//
+// What is proved, without axioms:
+// - `check_right`: what passes the check is right (`references_right`).
+// - `one_at_a_time`: two references are apart, or both only read, or using one of them ends the other.
+// - `reads`: `&T` means the value. What lies there doesn't change as long as the `&` may be used, and a
+//   routine that is lent `&x` does the same with a copy of `x`.
+// - `settles`: the check always ends with an answer, and never gives up on a loop.
+//
+// On the way there:
+// - `rules_right`, `built_in_right`: the rules are right, and so are the two built-in routines.
+// - `table_right`, `calls_right`: the table says no more than the rules, after an operation, a call,
+//   and where two ways meet.
+// - `turns_right`, `call_turns_right`: it ends every name that the rules end.
+// - `named_right`, `flow_right`: the same in the names of a program, for any code.
+// - `own_right`, `opened_right`: a routine may have variables of its own. The first is about the values
+//   and the machine, the second about the table.
+// - `alike`: two states with the same cells go on in the same way.
+// - `compare`: the rules and the table side by side on examples, to see that nothing is refused
+//   without a reason.
+//
+// A type with several shapes is a number that says which one it is, and the places that it holds.
+// `Option<&mut A>` is one word, and `None` is 0.
+//
+// A slice is an address, with its length as an ordinary number beside it. It can be returned, lent and
+// stored. In memory it is two cells, the address and the number.
+//
+// Left out: generics with traits, threads, freeing memory and running out of it.
+// A routine gives back the block of its own variables, and not the blocks that hang under them.
+import std::core;
+import std::core::bool::{ impossible_ft, impossible_tf };
+import std::num::nat;
+import std::num::nat::{ same };
+import std::data::list::list;
+import native::table;
+import native::owning::paths;
+
+namespace Places {
+    // # What a program means
+
+    // A cell holds a word, a place, or owns a node with the cells `0 … last`.
+    inductive Cell {
+        none,
+        num(n: ℕ),
+        ref(p: Path),
+        node(last: ℕ),
+        // A slice: `n` cells of the node at `p`, from number `a` on.
+        part(p: Path, a, n: ℕ),
+    }
+
+    // Everything that is owned, as one value: what each place holds.
+    fn Tree → Sort { Path → Cell }
+
+    fn There(t: Tree, c: Path) → Sort { t(c) = Cell::none → Empty }
+
+    struct State {
+        regs: ℕ → Cell,
+        tree: Tree,
+    }
+
+    // # The machine
+
+    // Here a place is an address, and a store changes memory.
+    struct Adr {
+        block: ℕ,
+        index: ℕ,
+    }
+
+    inductive Word {
+        num(n: ℕ),
+        adr(a: Adr),
+    }
+
+    struct Memory {
+        used: ℕ → Bool,
+        at: Adr → Word,
+        // Only so many blocks are in use, so there is always a new one. Running out of memory
+        // is left out here.
+        room: ∃ n: ℕ, (b: ℕ) → n <= b → used(b) = false,
+    }
+
+    // `roots` has the address of each owner's cell. It never changes in a run.
+    struct Machine {
+        regs: ℕ → Word,
+        roots: ℕ → Adr,
+        mem: Memory,
+    }
+
+    fn set<A>(f: ℕ → A, d: ℕ, v: A) → ℕ → A { λ r => Bool::select(same(r, d), v, f(r)) }
+
+    fn put(t: Tree, p: Path, v: Cell) → Tree { λ c => Bool::select(eq_path(c, p), v, t(c)) }
+
+    fn eq_adr(a, b: Adr) → Bool { same(a.block, b.block) && same(a.index, b.index) }
+
+    fn write(m: Memory, a: Adr, w: Word) → Memory {
+        Memory::mk(m.used, λ b => Bool::select(eq_adr(b, a), w, m.at(b)), m.room)
+    }
+
+    // # Operations
+
+    // A register, or an owner. An owner has a place of its own, and it holds the places that
+    // are stored somewhere in it.
+    inductive Name {
+        reg(r: ℕ),
+        root(j: ℕ),
+    }
+
+    // `p` is a place of this value. A slice has one for each cell.
+    fn Points(v: Cell, p: Path) → Sort {
+        match v {
+            ref(q) => q = p,
+            part(q, a, n) => ∃ i: ℕ, (i < n) × ([a + i, ..q] = p),
+            _ => Empty,
+        }
+    }
+
+    fn Holds(s: State, x: Name, p: Path) → Sort {
+        match x {
+            reg(r) => Points(s.regs(r), p),
+            root(j) => ∃ c: Path, Under(c, [j]) × Points(s.tree(c), p),
+        }
+    }
+
+    fn is_reg(d: ℕ, x: Name) → Bool {
+        match x {
+            reg(r) => same(r, d),
+            root(_) => false,
+        }
+    }
+
+    fn same_name(x, y: Name) → Bool {
+        match x {
+            reg(r) => is_reg(r, y),
+            root(i) => match y {
+                root(j) => same(i, j),
+                reg(_) => false,
+            },
+        }
+    }
+
+    // `p` is apart from every place that one of these names holds.
+    fn Far(s: State, xs: List<Name>, p: Path) → Sort {
+        match xs {
+            [] => Unit,
+            [x, .._] with (ih) => ((q: Path) → Holds(s, x, q) → Apart(p, q)) × ih,
+        }
+    }
+
+    // How a reference to an owner is taken: with `&mut`, with `&`, or only to go along with a call,
+    // because something points into it. The routine may write to what goes `along`. Nobody writes to
+    // what is `behind` an `&`, or what goes along `unwritten`.
+    inductive Way {
+        write,
+        read,
+        along,
+        behind,
+        unwritten,
+    }
+
+    // What goes along has no turn, and takes none.
+    fn takes_turn(way: Way) → Bool {
+        match way {
+            write => true,
+            read => true,
+            _ => false,
+        }
+    }
+
+    fn writes_along(way: Way) → Bool {
+        match way {
+            along => true,
+            _ => false,
+        }
+    }
+
+    // What is taken from an array or a slice: one cell, or a slice of its own. `long` is then the
+    // register with its length. `slice` says what it is taken from.
+    struct Cut {
+        slice: Bool,
+        long: Option<ℕ>,
+    }
+
+    // `xs[i]` of an array.
+    fn one_cell() → Cut { Cut::mk(false, None) }
+
+    // `far` is the place to put a proof of your own, where a reference is taken: what the new
+    // place is apart from.
+    inductive Op {
+        // d := f(xs), on words.
+        word(d: ℕ, f: List<ℕ> → ℕ, xs: List<ℕ>),
+        // d := &mut of the owner `j`, or `&` of it.
+        lend(d, j: ℕ, way: Way),
+        // d := &mut *r, or &*r with `reads`. `r` may be a slice, or an `Option<&mut A>`.
+        same(d, r: ℕ, reads: Bool),
+        // d := the cell with the number in `i`, of the node that lies at `*r`. It is an `&` if `r` is one.
+        // With a length it is a slice: the cells from `i` on. `r` can be a slice too.
+        step(d, r, i: ℕ, cut: Cut, far: List<Name>),
+        // d := 1 if a node lies at `*r`, and 0 if the number 0 does.
+        full(d, r: ℕ),
+        // d := 1 if `r` holds a place, and 0 if it holds the number 0. This is the test for
+        // `Option<&mut A>`, which is one word: `None` is 0.
+        filled(d, r: ℕ),
+        load_word(d, r: ℕ),
+        load_ref(d, r: ℕ, far: List<Name>),
+        store_word(r, x: ℕ),
+        store_ref(r, x: ℕ),
+    }
+
+    fn Fullness(c: Cell) → ℕ → Sort {
+        match c {
+            node(_) => λ b => b == 1,
+            num(n) => λ b => (n = 0) × (b = 0),
+            _ => λ _ => Empty,
+        }
+    }
+
+    fn Filled(c: Cell) → ℕ → Sort {
+        match c {
+            ref(_) => λ b => b == 1,
+            part(_, _, _) => λ b => b == 1,
+            num(n) => λ b => (n = 0) × (b = 0),
+            _ => λ _ => Empty,
+        }
+    }
+
+    // A reference, or a slice.
+    fn A_place(v: Cell) → Sort {
+        match v {
+            ref(_) => Unit,
+            part(_, _, _) => Unit,
+            _ => Empty,
+        }
+    }
+
+    // A store may not go over a node, which would be lost.
+    fn Plain(c: Cell) → Sort {
+        match c {
+            num(_) => Unit,
+            ref(_) => Unit,
+            part(_, _, _) => Unit,
+            _ => Empty,
+        }
+    }
+
+    fn Numbers(regs: ℕ → Cell, xs, ns: List<ℕ>) → Sort {
+        match xs generalizing (ns) {
+            [] => ns = Nil<ℕ>,
+            [x, .._] with (ih) => match ns {
+                [] => Empty,
+                [n, ..ns] => (regs(x) = Cell::num(n)) × ih(ns),
+            },
+        }
+    }
+
+    fn Words(regs: ℕ → Word, xs, ns: List<ℕ>) → Sort {
+        match xs generalizing (ns) {
+            [] => ns = Nil<ℕ>,
+            [x, .._] with (ih) => match ns {
+                [] => Empty,
+                [n, ..ns] => (regs(x) = Word::num(n)) × ih(ns),
+            },
+        }
+    }
+
+    // Cells side by side: those of a node, or of a slice.
+    inductive Row(t: Tree): Bool → Cell → Path → ℕ → ℕ → Sort {
+        node(p: Path, last: ℕ, is_: t(p) = Cell::node(last)): Row(t, false, Cell::ref(p), p, 0, Succ(last)),
+        part(q: Path, a, n: ℕ): Row(t, true, Cell::part(q, a, n), q, a, n),
+    }
+
+    fn Long(regs: ℕ → Cell, long: Option<ℕ>, m: ℕ) → Sort {
+        match long {
+            None => m = 1,
+            Some(l) => regs(l) = Cell::num(m),
+        }
+    }
+
+    // The cells from `a` on: a reference to one of them, or a slice of `m`.
+    fn cut_at(long: Option<ℕ>, q: Path, a, m: ℕ) → Cell {
+        match long {
+            None => Cell::ref([a, ..q]),
+            Some(_) => Cell::part(q, a, m),
+        }
+    }
+
+    // Each place of this value is apart from what these names hold.
+    fn AllFar(s: State, far: List<Name>, v: Cell) → Sort { (p: Path) → Points(v, p) → Far(s, far, p) }
+
+    inductive Does: Op → State → State → Sort {
+        word(d: ℕ, f: List<ℕ> → ℕ, xs, ns: List<ℕ>, s: State, args: Numbers(s.regs, xs, ns)): Does(Op::word(d, f, xs), s, State::mk(set(s.regs, d, Cell::num(f(ns))), s.tree)),
+        lend(d, j: ℕ, way: Way, s: State, there: There(s.tree, [j])): Does(Op::lend(d, j, way), s, State::mk(set(s.regs, d, Cell::ref([j])), s.tree)),
+        same(d, r: ℕ, reads: Bool, v: Cell, s: State, is_: s.regs(r) = v, place: A_place(v)): Does(Op::same(d, r, reads), s, State::mk(set(s.regs, d, v), s.tree)),
+        // The same with a `None`. A label takes whichever it is.
+        same_none(d, r: ℕ, reads: Bool, s: State, is_: s.regs(r) = Cell::num(0)): Does(Op::same(d, r, reads), s, State::mk(set(s.regs, d, Cell::num(0)), s.tree)),
+        step(d, r, i, n, a, len, m: ℕ, cut: Cut, q: Path, s: State, of: Row(s.tree, cut.slice, s.regs(r), q, a, len), index: s.regs(i) = Cell::num(n), long: Long(s.regs, cut.long, m), fits: n + m <= len, far: List<Name>, far_: AllFar(State::mk(set(s.regs, d, cut_at(cut.long, q, a + n, m)), s.tree), far, cut_at(cut.long, q, a + n, m))): Does(Op::step(d, r, i, cut, far), s, State::mk(set(s.regs, d, cut_at(cut.long, q, a + n, m)), s.tree)),
+        full(d, r, b: ℕ, p: Path, s: State, at_: s.regs(r) = Cell::ref(p), is_: Fullness(s.tree(p))(b)): Does(Op::full(d, r), s, State::mk(set(s.regs, d, Cell::num(b)), s.tree)),
+        filled(d, r, b: ℕ, s: State, is_: Filled(s.regs(r))(b)): Does(Op::filled(d, r), s, State::mk(set(s.regs, d, Cell::num(b)), s.tree)),
+        load_word(d, r, n: ℕ, p: Path, s: State, at_: s.regs(r) = Cell::ref(p), is_: s.tree(p) = Cell::num(n)): Does(Op::load_word(d, r), s, State::mk(set(s.regs, d, Cell::num(n)), s.tree)),
+        // What is loaded or stored can be a slice too. That is one word, its address. The length is a number in
+        // a cell of its own.
+        load_ref(d, r: ℕ, p: Path, v: Cell, s: State, at_: s.regs(r) = Cell::ref(p), is_: s.tree(p) = v, place: A_place(v), far: List<Name>, far_: AllFar(State::mk(set(s.regs, d, v), s.tree), far, v)): Does(Op::load_ref(d, r, far), s, State::mk(set(s.regs, d, v), s.tree)),
+        // The same with a `None`.
+        load_none(d, r: ℕ, p: Path, s: State, at_: s.regs(r) = Cell::ref(p), is_: s.tree(p) = Cell::num(0), far: List<Name>): Does(Op::load_ref(d, r, far), s, State::mk(set(s.regs, d, Cell::num(0)), s.tree)),
+        store_word(r, x, n: ℕ, p: Path, s: State, at_: s.regs(r) = Cell::ref(p), is_: s.regs(x) = Cell::num(n), over: Plain(s.tree(p))): Does(Op::store_word(r, x), s, State::mk(s.regs, put(s.tree, p, Cell::num(n)))),
+        store_ref(r, x: ℕ, p: Path, v: Cell, s: State, at_: s.regs(r) = Cell::ref(p), is_: s.regs(x) = v, place: A_place(v), over: Plain(s.tree(p))): Does(Op::store_ref(r, x), s, State::mk(s.regs, put(s.tree, p, v))),
+        store_none(r, x: ℕ, p: Path, s: State, at_: s.regs(r) = Cell::ref(p), is_: s.regs(x) = Cell::num(0), over: Plain(s.tree(p))): Does(Op::store_ref(r, x), s, State::mk(s.regs, put(s.tree, p, Cell::num(0)))),
+    }
+
+    fn WordFull(w: Word) → ℕ → Sort {
+        match w {
+            adr(_) => λ b => b == 1,
+            num(n) => λ b => (n = 0) × (b = 0),
+        }
+    }
+
+    // Where the cells begin. A slice is the address of its first cell, and an array has it in memory.
+    fn Begins(slice: Bool, m: Machine, w: Word, x: Adr) → Sort {
+        match slice {
+            true => w = Word::adr(x),
+            false => ∃ a: Adr, (w = Word::adr(a)) × (m.mem.at(a) = Word::adr(x)),
+        }
+    }
+
+    // The same operations on the machine. `far` and `way` are nothing there, and the length of a slice
+    // is only a number beside it.
+    inductive Acts: Op → Machine → Machine → Sort {
+        word(d: ℕ, f: List<ℕ> → ℕ, xs, ns: List<ℕ>, m: Machine, args: Words(m.regs, xs, ns)): Acts(Op::word(d, f, xs), m, Machine::mk(set(m.regs, d, Word::num(f(ns))), m.roots, m.mem)),
+        lend(d, j: ℕ, way: Way, m: Machine): Acts(Op::lend(d, j, way), m, Machine::mk(set(m.regs, d, Word::adr(m.roots(j))), m.roots, m.mem)),
+        same(d, r: ℕ, reads: Bool, m: Machine): Acts(Op::same(d, r, reads), m, Machine::mk(set(m.regs, d, m.regs(r)), m.roots, m.mem)),
+        step(d, r, i, n: ℕ, cut: Cut, x: Adr, m: Machine, begins: Begins(cut.slice, m, m.regs(r), x), index: m.regs(i) = Word::num(n), far: List<Name>): Acts(Op::step(d, r, i, cut, far), m, Machine::mk(set(m.regs, d, Word::adr(Adr::mk(x.block, x.index + n))), m.roots, m.mem)),
+        full(d, r, b: ℕ, a: Adr, m: Machine, at_: m.regs(r) = Word::adr(a), is_: WordFull(m.mem.at(a))(b)): Acts(Op::full(d, r), m, Machine::mk(set(m.regs, d, Word::num(b)), m.roots, m.mem)),
+        filled(d, r, b: ℕ, m: Machine, is_: WordFull(m.regs(r))(b)): Acts(Op::filled(d, r), m, Machine::mk(set(m.regs, d, Word::num(b)), m.roots, m.mem)),
+        load_word(d, r: ℕ, a: Adr, m: Machine, at_: m.regs(r) = Word::adr(a)): Acts(Op::load_word(d, r), m, Machine::mk(set(m.regs, d, m.mem.at(a)), m.roots, m.mem)),
+        load_ref(d, r: ℕ, a: Adr, m: Machine, at_: m.regs(r) = Word::adr(a), far: List<Name>): Acts(Op::load_ref(d, r, far), m, Machine::mk(set(m.regs, d, m.mem.at(a)), m.roots, m.mem)),
+        store_word(r, x: ℕ, a: Adr, m: Machine, at_: m.regs(r) = Word::adr(a)): Acts(Op::store_word(r, x), m, Machine::mk(m.regs, m.roots, write(m.mem, a, m.regs(x)))),
+        store_ref(r, x: ℕ, a: Adr, m: Machine, at_: m.regs(r) = Word::adr(a)): Acts(Op::store_ref(r, x), m, Machine::mk(m.regs, m.roots, write(m.mem, a, m.regs(x)))),
+    }
+}

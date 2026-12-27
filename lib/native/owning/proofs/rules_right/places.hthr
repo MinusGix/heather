@@ -1,0 +1,410 @@
+// Why the rules in `rules` are right. If what they say is true before an operation or a call, it is
+// true behind it, on values and on the machine. The sections are in the same order as there. The
+// theorems to look at are `op_right`, `enter_right`, `back_right` and `one_ends`.
+import std::core;
+import std::core::bool::{ impossible_ft, impossible_tf };
+import std::num::nat;
+import std::num::nat::{ same };
+import std::data::list::list;
+import native::table;
+import native::owning::rules;
+
+namespace Places {
+    theorem along<A>(P: A → Sort, { a, b: A }, p: a = b, h: P(a)): P(b) { rw(-p); h }
+
+    // # Places
+
+    theorem side_when<A>(
+        b: Bool, P: A → Sort, { x, y: A },
+        yes: b = true → P(x),
+        no: b = false → P(y),
+    ): P(Bool::select(b, x, y)) {
+        match h: b {
+            true => yes(h),
+            false => no(h),
+        }
+    }
+
+    theorem and_parts_(a, b: Bool): (a && b) = true → (a = true) × (b = true) {
+        λ h => {
+            have p := Bool::and_true_split(a, b, h);
+            (p.left, p.right)
+        }
+    }
+
+    theorem eq_path_self(xs: Path): eq_path(xs, xs) {
+        match xs {
+            [] => Refl(),
+            [x, ..xs] with (ih) => cong_fn(λ (b: Bool) => b && eq_path(xs, xs), same_self(x)).trans(ih),
+        }
+    }
+
+    theorem eq_path_sound(xs, ys: Path): eq_path(xs, ys) → xs = ys {
+        match xs generalizing (ys) {
+            [] => match ys {
+                [] => λ _ => Refl(),
+                [_, .._] => λ h => impossible_ft(h),
+            },
+            [x, ..xs] with (ih) => match ys {
+                [] => λ h => impossible_ft(h),
+                [y, ..ys] => λ h => {
+                    have two := Bool::and_true_split(_, _, h);
+                    cong_cons(x, y, xs, ys, same_sound(x, y, two.left), ih(ys, two.right))
+                },
+            },
+        }
+    }
+
+    // Two paths are equal, or they aren't.
+    inductive Compared(p, q: Path): Bool → Sort {
+        equal(is_: p = q): Compared(p, q, true),
+        different(no: p ≠ q): Compared(p, q, false),
+    }
+
+    theorem compare(p, q: Path): Compared(p, q, eq_path(p, q)) {
+        match h: eq_path(p, q) {
+            true => Compared::equal(eq_path_sound(p, q, h)),
+            false =>
+                Compared::different(λ e => impossible_tf(Eq::trans(eq_path_self(p), cong_fn(eq_path(p), e).trans(h)))),
+        }
+    }
+
+    fn head_of(d: ℕ, xs: Path) → ℕ {
+        match xs {
+            [] => d,
+            [x, .._] => x,
+        }
+    }
+
+    fn tail_of(xs: Path) → Path {
+        match xs {
+            [] => [],
+            [_, ..xs] => xs,
+        }
+    }
+
+    theorem same_head({ i, j: ℕ }, { c, d: Path }, h: [i, ..c] = [j, ..d]): i = j { cong_fn(head_of(0), h) }
+
+    theorem same_tail({ i, j: ℕ }, { c, d: Path }, h: [i, ..c] = [j, ..d]): c = d { cong_fn(tail_of, h) }
+
+    theorem too_long(a, b: ℕ, h: Succ(a + b) = b): False { by omega }
+
+    theorem succ_right(a, b: ℕ): Succ(a + b) = a + Succ(b) { by omega }
+
+    theorem longer(i: ℕ, rest, p: Path, h: [i, ..rest ++ p] = p): False {
+        too_long(rest.len(), p.len(), cong_fn(λ (n: ℕ) => Succ(n), len_append(rest, p).symm).trans(cong_fn(λ (xs: Path) => xs.len(), h)))
+    }
+
+    theorem append_same(xs, ys, p: Path): xs ++ p = ys ++ p → xs = ys {
+        match xs generalizing (ys) {
+            [] => match ys {
+                [] => λ _ => Refl(),
+                [y, ..ys] => λ h => match longer(y, ys, p, h) {},
+            },
+            [x, ..xs] with (ih) => match ys {
+                [] => λ h => match longer(x, xs, p, h) {},
+                [y, ..ys] => λ h => cong_cons(x, y, xs, ys, same_head(h), ih(ys, same_tail(h))),
+            },
+        }
+    }
+
+    theorem under_self(p: Path): Under(p, p) { ⟨[], Refl()⟩ }
+
+    theorem under_child(c, p: Path, i: ℕ, h: Under(c, p)): Under([i, ..c], p) {
+        ⟨[i, ..h.witness], cong_fn(λ (c: Path) => [i, ..c], h.proof)⟩
+    }
+
+    theorem under_trans(a, b, c: Path, h: Under(a, b), g: Under(b, c)): Under(a, c) {
+        ⟨h.witness ++ g.witness, append_assoc(h.witness, g.witness, c).trans(cong_fn(h.witness.append(), g.proof).trans(h.proof))⟩
+    }
+
+    theorem below_under(c, p: Path, h: Below(c, p)): Under(c, p) { ⟨[h.witness, ..h.proof.witness], h.proof.proof⟩ }
+
+    // Something under `p` is `p`, or below it, and then so is what it lies in.
+    theorem under_cases(i: ℕ, c, p: Path, h: Under([i, ..c], p)): [i, ..c] = p ∨ Under(c, p) {
+        let go: (rest: Path) → rest ++ p = [i, ..c] → [i, ..c] = p ∨ Under(c, p) := λ rest => match rest {
+            [] => λ e => Inl(e.symm),
+            [_, ..rest] => λ e => Inr(⟨rest, same_tail(e)⟩),
+        };
+        go(h.witness, h.proof)
+    }
+
+    theorem under_nil(p: Path, h: Under([], p)): p = [] { append_nil_parts(h.witness, p, h.proof).snd }
+
+    // Of two places that both hold `c`, one lies in the other.
+    theorem comparable(c, p, q: Path): Under(c, p) → Under(c, q) → Under(p, q) ∨ Under(q, p) {
+        match c {
+            [] => λ h g => Inl({ rw(under_nil(q, g), under_nil(p, h)); under_self([]) }),
+            [i, ..c] with (ih) => λ h g => match under_cases(i, c, p, h) {
+                Inl(e) => Inl({ rw(-e); g }),
+                Inr(h) => match under_cases(i, c, q, g) {
+                    Inl(e) => Inr({ rw(-e); under_child(c, p, i, h) }),
+                    Inr(g) => ih(h, g),
+                },
+            },
+        }
+    }
+
+    theorem apart_flip({ p, q: Path }, h: Apart(p, q)): Apart(q, p) { Apart::mk(h.right, h.left) }
+
+    inductive Stripped(p, c: Path): Option<Path> → Sort {
+        within(rest: Path, is_: rest ++ p = c): Stripped(p, c, Some(rest)),
+        outside(no: ¬Under(c, p)): Stripped(p, c, None),
+    }
+
+    theorem strip_step(
+        p, c: Path, b: Bool, or_: Option<Path>,
+        h: Compared(c, p, b),
+        no: (c ≠ p) → Stripped(p, c, or_),
+    ): Stripped(p, c, Bool::select(b, Some([]), or_)) {
+        match h {
+            equal(e) => Stripped::within([], e.symm),
+            different(n) => no(n),
+        }
+    }
+
+    theorem strip_further(
+        p, c: Path, i: ℕ,
+        no: [i, ..c] = p → False,
+        o: Option<Path>,
+        h: Stripped(p, c, o),
+    ): Stripped(p, [i, ..c], one_further(i, o)) {
+        match h {
+            within(rest, e) => Stripped::within([i, ..rest], cong_fn(λ (c: Path) => [i, ..c], e)),
+            outside(nothing) => Stripped::outside(λ h => match under_cases(i, c, p, h) {
+                Inl(e) => no(e),
+                Inr(h) => nothing(h),
+            }),
+        }
+    }
+
+    theorem strip_right(p, c: Path): Stripped(p, c, strip(p, c)) {
+        match c {
+            [] => strip_step(p, [], _, None, compare([], p), λ no => Stripped::outside(λ h => no(under_nil(p, h)))),
+            [i, ..c] with (ih) =>
+                strip_step(p, [i, ..c], _, one_further(i, strip(p, c)), compare([i, ..c], p), λ no => strip_further(p, c, i, no, _, ih)),
+        }
+    }
+
+    // # What the check knows
+
+    // ## Small things
+
+    fn num_of(c: Cell) → ℕ {
+        match c {
+            num(n) => n,
+            _ => 0,
+        }
+    }
+
+    fn IsRef(c: Cell) → Sort {
+        match c {
+            ref(_) => Unit,
+            _ => False,
+        }
+    }
+
+    fn IsNum(c: Cell) → Sort {
+        match c {
+            num(_) => Unit,
+            _ => False,
+        }
+    }
+
+    fn IsNode(c: Cell) → Sort {
+        match c {
+            node(_) => Unit,
+            _ => False,
+        }
+    }
+
+    fn IsSome(c: Cell) → Sort {
+        match c {
+            none => False,
+            _ => Unit,
+        }
+    }
+
+    theorem same_place({ p, q: Path }, h: Cell::ref(p) = Cell::ref(q)): p = q { cong_fn(place_of, h) }
+
+    theorem same_num({ n, m: ℕ }, h: Cell::num(n) = Cell::num(m)): n = m { cong_fn(num_of, h) }
+
+    theorem some_ne_none({ v: Cell }, some: IsSome(v), e: v = Cell::none): False { rw(e) in some; some }
+
+    theorem ref_ne_node({ p: Path }, { n: ℕ }, e: Cell::ref(p) = Cell::node(n)): False {
+        have u: IsRef(Cell::ref(p)) := ();
+        rw(e) in u;
+        u
+    }
+
+    theorem part_ne_num({ c: Path }, { a, m, n: ℕ }, e: Cell::part(c, a, m) = Cell::num(n)): False {
+        have u: IsNum(Cell::num(n)) := ();
+        rw(-e) in u;
+        u
+    }
+
+    theorem part_ne_node({ c: Path }, { a, m, n: ℕ }, e: Cell::part(c, a, m) = Cell::node(n)): False {
+        have u: IsNode(Cell::node(n)) := ();
+        rw(-e) in u;
+        u
+    }
+
+    theorem part_ne_ref({ c, q: Path }, { a, m: ℕ }, e: Cell::part(c, a, m) = Cell::ref(q)): False {
+        have u: IsRef(Cell::ref(q)) := ();
+        rw(-e) in u;
+        u
+    }
+
+    // What is there isn't `none`.
+    theorem there_(t: Tree, c: Path, v: Cell, h: t(c) = v, some: IsSome(v)): There(t, c) {
+        λ g => some_ne_none(some, h.symm.trans(g))
+    }
+
+    theorem not_nil(t: Tree, top: t([]) = Cell::none, c: Path, h: There(t, c)): c = [] → False {
+        λ e => h(cong_fn(t, e).trans(top))
+    }
+
+    // ## Facts
+
+    theorem apart_beside(p, q: Path, h: Apart(p, q)): Below(p, q) → False { λ b => h.left(below_under(p, q, b)) }
+
+    theorem meet_left(a, b: Know, p, q: Path): Fact(a, p, q) → Fact(meet(a, b), p, q) {
+        match a {
+            nothing => λ _ => (),
+            beside => match b {
+                nothing => λ _ => (),
+                beside => λ h => h,
+                apart => λ h => h,
+            },
+            apart => match b {
+                nothing => λ _ => (),
+                beside => λ h => apart_beside(p, q, h),
+                apart => λ h => h,
+            },
+        }
+    }
+
+    theorem meet_right(a, b: Know, p, q: Path): Fact(b, p, q) → Fact(meet(a, b), p, q) {
+        match a {
+            nothing => λ _ => (),
+            beside => match b {
+                nothing => λ _ => (),
+                beside => λ h => h,
+                apart => λ h => apart_beside(p, q, h),
+            },
+            apart => λ h => h,
+        }
+    }
+
+    theorem apart_under(p, q, c: Path, u: Under(c, p), h: Apart(p, q)): Apart(c, q) {
+        Apart::mk(
+            λ g => match comparable(c, p, q, u, g) {
+                Inl(a) => h.left(a),
+                Inr(b) => h.right(b),
+            },
+            λ g => h.right(under_trans(q, c, p, g, u)),
+        )
+    }
+
+    theorem through_under(k: Know, p, q, c: Path, u: Under(c, p)): Fact(k, p, q) → Fact(through(k), c, q) {
+        match k {
+            nothing => λ _ => (),
+            beside => λ _ => (),
+            apart => λ h => apart_under(p, q, c, u, h),
+        }
+    }
+
+    theorem through_flip(k: Know, p, q: Path): Fact(k, p, q) → Fact(through(k), q, p) {
+        match k {
+            nothing => λ _ => (),
+            beside => λ _ => (),
+            apart => λ h => apart_flip(h),
+        }
+    }
+
+    theorem below_trans(p, c, q: Path, h: Below(p, c), u: Under(c, q)): Below(p, q) {
+        let ⟨i, rest, e⟩ := h;
+        ⟨i, rest ++ u.witness, cong_fn(λ (c: Path) => [i, ..c], append_assoc(rest, u.witness, q).trans(cong_fn(rest.append(), u.proof))).trans(e)⟩
+    }
+
+    theorem right_under(k: Know, p, q, c: Path, u: Under(c, q)): Fact(k, p, q) → Fact(k, p, c) {
+        match k {
+            nothing => λ _ => (),
+            beside => λ h g => h(below_trans(p, c, q, g, u)),
+            apart => λ h => apart_flip(apart_under(q, p, c, u, apart_flip(h))),
+        }
+    }
+
+    theorem not_below_self(p: Path): ¬Below(p, p) { λ h => longer(h.witness, h.proof.witness, p, h.proof.proof) }
+
+    // ### One for each owner
+
+    theorem same_or_less(i, n: ℕ, h: i < Succ(n)): i < n ∨ i = n {
+        match below_or_ge(i, n) {
+            Inl(low) => Inl(low),
+            Inr(g) => Inr(by omega),
+        }
+    }
+
+    theorem meet_all_one(n: ℕ, f: ℕ → Know, p, q: Path, j: ℕ): j < n → Fact(f(j), p, q) → Fact(meet_all(n, f), p, q) {
+        match n {
+            0 => λ h _ => match below_zero(j, h) {},
+            n + 1 with (ih) => λ h g => match same_or_less(j, n, h) {
+                Inl(low) => meet_left(_, _, p, q, ih(low, g)),
+                Inr(e) => meet_right(meet_all(n, f), f(n), p, q, { rw(-e); g }),
+            },
+        }
+    }
+
+    theorem every_one(n: ℕ, f: ℕ → Bool): every(n, f) → ∀ j < n, f(j) {
+        match n {
+            0 => λ _ j h => match below_zero(j, h) {},
+            n + 1 with (ih) => λ g j h => {
+                have two := Bool::and_true_split(_, _, g);
+                match same_or_less(j, n, h) {
+                    Inl(low) => ih(two.left, j, low),
+                    Inr(e) => cong_fn(f, e).trans(two.right),
+                }
+            },
+        }
+    }
+
+    // ## Which owner a place belongs to
+
+    theorem owner_of(
+        { k: ℕ }, { fixed: ℕ → Bool }, { t: Tree }, { at_: Path → Adr }, { m: Memory },
+        l: Lies(k, fixed, t, at_, m),
+        i: ℕ, c: Path,
+    ): There(t, [i, ..c]) → (There(t, c) → ∃ j: ℕ, (j < k) × Under(c, [j])) → ∃ j: ℕ, (j < k) × Under([i, ..c], [j]) {
+        match c {
+            [] => λ h _ => ⟨i, (l.no_more(i, h), under_self([i]))⟩,
+            [j, ..c] => λ h ih => match l.up(i, j, c, h) {
+                Inl(up) => {
+                    let in_ := ih(there_(t, [j, ..c], _, up.proof.fst, ()));
+                    ⟨in_.witness, (in_.proof.fst, under_child(_, _, i, in_.proof.snd))⟩
+                },
+                Inr(slice) =>
+                    ⟨j, (slice.snd, { rw(slice.fst.fst); under_child(_, _, i, under_self([j])) })⟩,
+            },
+        }
+    }
+
+    theorem under_root(
+        { k: ℕ }, { fixed: ℕ → Bool }, { t: Tree }, { at_: Path → Adr }, { m: Memory },
+        l: Lies(k, fixed, t, at_, m),
+        c: Path,
+    ): There(t, c) → ∃ j: ℕ, (j < k) × Under(c, [j]) {
+        match c {
+            [] => λ h => match h(l.top) {},
+            [i, ..c] with (ih) => λ h => owner_of(l, i, c, h, ih),
+        }
+    }
+
+    theorem not_apart(a: Know, p, q: Path, h: Fact(a, p, q), u: Under(p, q)): is_apart(a) = false {
+        match a {
+            nothing => Refl(),
+            beside => Refl(),
+            apart => match h.left(u) {},
+        }
+    }
+}

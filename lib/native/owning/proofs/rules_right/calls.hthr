@@ -1,0 +1,1697 @@
+import std::core;
+import std::core::bool::{ impossible_ft, impossible_tf };
+import std::num::nat;
+import std::num::nat::{ same };
+import std::data::list::list;
+import native::table;
+import native::owning::rules;
+import self::places;
+import self::ops;
+import self::stores;
+import self::going_in;
+
+namespace Places {
+    // ## Coming back
+
+    // The layout after the call.
+    fn layout(n: ℕ, ps: ℕ → Cell, at_, to: Path → Adr) → Path → Adr { λ q => from_path(inner(n, ps, q), at_(q), to) }
+
+    // Where a place of the caller is now: in what was lent, or elsewhere.
+    inductive View(n: ℕ, ps: ℕ → Cell, t, u: Tree, at_, to: Path → Adr, q: Path) {
+        mine(c: Path, in_: Ours(n, ps, c), is_: outer(ps)(c) = q, tree: grafted(n, ps, t, u)(q) = outward(ps, u(c)), adr: layout(n, ps, at_, to)(q) = to(c)),
+        theirs(no: (c: Path) → Ours(n, ps, c) → outer(ps)(c) ≠ q, tree: grafted(n, ps, t, u)(q) = t(q), adr: layout(n, ps, at_, to)(q) = at_(q)),
+    }
+
+    theorem view(n: ℕ, ps: ℕ → Cell, t, u: Tree, at_, to: Path → Adr, q: Path): View(n, ps, t, u, at_, to, q) {
+        let go: (o: Option<Path>) → Inner(n, ps, q, o) → inner(n, ps, q) = o → View(n, ps, t, u, at_, to, q) := λ _ i => match i {
+            lent(c, in_, e) =>
+                λ h => View::mine(c, in_, e, cong_fn(λ (o: Option<Path>) => from_path(o, t(q), λ c => outward(ps, u(c))), h), cong_fn(λ (o: Option<Path>) => from_path(o, at_(q), to), h)),
+            elsewhere(no) =>
+                λ h => View::theirs(no, cong_fn(λ (o: Option<Path>) => from_path(o, t(q), λ c => outward(ps, u(c))), h), cong_fn(λ (o: Option<Path>) => from_path(o, at_(q), to), h)),
+        };
+        go(_, inner_right(n, ps, q), Refl())
+    }
+
+    fn IsPart(c: Cell) → Sort {
+        match c {
+            part(_, _, _) => Unit,
+            _ => False,
+        }
+    }
+
+    theorem out_num(ps: ℕ → Cell, v: Cell, i: ℕ): outward(ps, v) = Cell::num(i) → v = Cell::num(i) {
+        match v {
+            ref(_) => λ h => match no_number(_, Refl(), h) {},
+            part(c, a, m) => λ h => match part_ne_num(out_part(ps, c, a, m).symm.trans(h)) {},
+            none => λ h => h,
+            num(_) => λ h => h,
+            node(_) => λ h => h,
+        }
+    }
+
+    theorem out_node(ps: ℕ → Cell, v: Cell, i: ℕ): outward(ps, v) = Cell::node(i) → v = Cell::node(i) {
+        match v {
+            ref(_) => λ h => match ref_ne_node(h) {},
+            part(c, a, m) => λ h => match part_ne_node(out_part(ps, c, a, m).symm.trans(h)) {},
+            none => λ h => h,
+            num(_) => λ h => h,
+            node(_) => λ h => h,
+        }
+    }
+
+    theorem out_ref(ps: ℕ → Cell, v: Cell, q: Path):
+        outward(ps, v) = Cell::ref(q) → ∃ c: Path, (v = Cell::ref(c)) × (outer(ps)(c) = q)
+    {
+        match v {
+            ref(c) => λ h => ⟨c, (Refl(), same_place(h))⟩,
+            part(c, a, m) => λ h => match part_ne_ref(out_part(ps, c, a, m).symm.trans(h)) {},
+            none => λ h => match some_ne_none((), h.symm) {},
+            num(_) => λ h => match no_place(_, Refl(), h) {},
+            node(_) => λ h => match ref_ne_node(h.symm) {},
+        }
+    }
+
+    theorem out_some(ps: ℕ → Cell, v: Cell): outward(ps, v) = Cell::none → v = Cell::none {
+        match v {
+            ref(_) => λ h => match some_ne_none((), h) {},
+            part(c, a, m) => λ h => match some_ne_none((), out_part(ps, c, a, m).symm.trans(h)) {},
+            none => λ h => h,
+            num(_) => λ h => h,
+            node(_) => λ h => h,
+        }
+    }
+
+    // Just inside: a place whose parent wasn't lent is one that the caller sent.
+    struct Mouth(n: ℕ, ps: ℕ → Cell, z: Path) {
+        i: ℕ,
+        e: Path,
+        is_: z = [i, ..e],
+        edge: Edge(n, ps, i, e),
+    }
+
+    theorem mouth(
+        { n: ℕ }, { fixed: ℕ → Bool }, { ps: ℕ → Cell }, i: ℕ, q: Path,
+        no: (c: Path) → (h: Ours(n, ps, c)) → fixed(h.j) = false → outer(ps)(c) ≠ q,
+        z: Path, h: Ours(n, ps, z),
+        loose: fixed(h.j) = false,
+        is_: outer(ps)(z) = [i, ..q],
+    ): Mouth(n, ps, z) {
+        match z {
+            [] => match ours_some(h, Refl()) {},
+            [x, ..e] => match at_edge(x, e, h) {
+                Inl(up) => {
+                    let root := ours_root(h, up.j, under_child(_, _, x, under_ours(up)));
+                    match no(e, up, Eq::trans(cong_fn(fixed, root), loose), same_tail(outer_step(ps, x, e, ours_some(up)).symm.trans(is_))) {}
+                },
+                Inr(edge) => Mouth::mk(x, e, Refl(), edge),
+            },
+        }
+    }
+
+    struct Untouched(fixed: ℕ → Bool, m, u: Machine, t: Tree, to: Path → Adr, a: Adr) {
+        used: u.mem.used(a.block),
+        same_: u.mem.at(a) = m.mem.at(a),
+        foreign: Foreign(fixed, t, to, a),
+    }
+
+    // What isn't ours is foreign to the routine as well.
+    theorem foreign_in(
+        fixed: ℕ → Bool, t: Tree, at_: Path → Adr, n: ℕ, ps: ℕ → Cell, a: Adr,
+        h: (c: Path) → Ours(n, ps, c) → (¬Fixed(fixed, c)) → There(t, outer(ps)(c)) → (at_(outer(ps)(c)) = a → False) × (i: ℕ) → t(outer(ps)(c)) = Cell::node(i) → at_([0, ..outer(ps)(c)]).block = a.block → False,
+    ): Foreign(fixed, inside(n, ps, t), λ q => at_(outer(ps)(q)), a) {
+        λ c no g => {
+            let see := seen(t, c, g);
+            let two := h(c, see.in_, no, see.there);
+            (two.fst, λ i is_ e => two.snd(i, into_node(n, ps, _, i, Eq::trans(see.is_, is_)), Eq::trans(cong_fn(λ (q: Path) => at_(q).block, outer_step(ps, 0, c, ours_some(see.in_))), e)))
+        }
+    }
+
+    theorem lent_(
+        { k: ℕ }, { s0: Start }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path → Adr }, { c: Call },
+        { g: Facts }, { steady, fixed: ℕ → Bool }, { u: State }, { mu: Machine }, { to: Path → Adr },
+        d: Done(k, s0, f, s, m, at_, c, g, steady, fixed, u, mu, to),
+    ): Lent(count(c), fixed, spots(s, c), s.tree) {
+        lent_right(d.w, c, d.ok)
+    }
+
+    theorem stays_(
+        { k: ℕ }, { s0: Start }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path → Adr }, { c: Call },
+        { g: Facts }, { steady, fixed: ℕ → Bool }, { u: State }, { mu: Machine }, { to: Path → Adr },
+        d: Done(k, s0, f, s, m, at_, c, g, steady, fixed, u, mu, to),
+        z: Path,
+        in_: Ours(count(c), spots(s, c), z),
+        h: Fixed(s0.fixed, outer(spots(s, c))(z)),
+    ): Fixed(fixed, z) {
+        stays_fixed(d.w, c, d.ok, d.stays_, z, in_, h)
+    }
+
+    // `q` wasn't lent for writing.
+    fn NotLent(n: ℕ, ps: ℕ → Cell, fixed: ℕ → Bool, q: Path) → Sort {
+        (c: Path) → (h: Ours(n, ps, c)) → fixed(h.j) = false → outer(ps)(c) ≠ q
+    }
+
+    theorem theirs_foreign(
+        { k: ℕ }, { s0: Start }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path → Adr }, { c: Call },
+        { g: Facts }, { steady, fixed: ℕ → Bool }, { u: State }, { mu: Machine }, { to: Path → Adr },
+        d: Done(k, s0, f, s, m, at_, c, g, steady, fixed, u, mu, to),
+        q: Path,
+        there: There(s.tree, q),
+        no: NotLent(count(c), spots(s, c), fixed, q),
+    ): Foreign(fixed, inside(count(c), spots(s, c), s.tree), λ q => at_(outer(spots(s, c))(q)), at_(q)) {
+        let ps := spots(s, c);
+        foreign_in(fixed, s.tree, at_, count(c), ps, at_(q), λ z in_ loose here => {
+            let far: ¬Fixed(s0.fixed, outer(ps)(z)) := λ g => loose(stays_(d, z, in_, g));
+            let open: fixed(in_.j) = false := not_true(_, λ yes => loose(⟨in_.j, (yes, under_ours(in_))⟩));
+            (λ e => no(z, in_, open, not_both_(d.w.lies.apart(outer(ps)(z), q, here, there, e), far)), λ i is_ e => {
+                let own: ∃ j: ℕ, q = [j, ..outer(ps)(z)] :=
+                    not_both_(d.w.lies.own(outer(ps)(z), i, is_, q, there, e), far);
+                let ⟨j, own⟩ := own;
+                no([j, ..z], ours_child(z, j, in_), open, outer_step(ps, j, z, ours_some(in_)).trans(own.symm))
+            })
+        })
+    }
+
+    theorem theirs_kept(
+        { k: ℕ }, { s0: Start }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path → Adr }, { c: Call },
+        { g: Facts }, { steady, fixed: ℕ → Bool }, { u: State }, { mu: Machine }, { to: Path → Adr },
+        d: Done(k, s0, f, s, m, at_, c, g, steady, fixed, u, mu, to),
+        q: Path,
+        there: There(s.tree, q),
+        no: NotLent(count(c), spots(s, c), fixed, q),
+    ): Untouched(fixed, m, mu, u.tree, to, at_(q)) {
+        let two := d.kept.others(at_(q), d.w.lies.used(q, there), theirs_foreign(d, q, there, no));
+        Untouched::mk(two.fst.fst, two.fst.snd, two.snd)
+    }
+
+    // The parts of a finished call, by short names.
+    fn Grafted(
+        { k: ℕ },
+        { s0: Start },
+        { f: Facts },
+        { s: State },
+        { m: Machine },
+        { at_: Path → Adr },
+        { c: Call },
+        { g: Facts },
+        { steady, fixed: ℕ → Bool },
+        { u: State },
+        { mu: Machine },
+        { to: Path → Adr },
+        d: Done(k, s0, f, s, m, at_, c, g, steady, fixed, u, mu, to),
+    ) → Tree {
+        grafted(count(c), spots(s, c), s.tree, u.tree)
+    }
+
+    fn Layout(
+        { k: ℕ },
+        { s0: Start },
+        { f: Facts },
+        { s: State },
+        { m: Machine },
+        { at_: Path → Adr },
+        { c: Call },
+        { g: Facts },
+        { steady, fixed: ℕ → Bool },
+        { u: State },
+        { mu: Machine },
+        { to: Path → Adr },
+        d: Done(k, s0, f, s, m, at_, c, g, steady, fixed, u, mu, to),
+    ) → Path → Adr {
+        layout(count(c), spots(s, c), at_, to)
+    }
+
+    fn look(
+        { k: ℕ },
+        { s0: Start },
+        { f: Facts },
+        { s: State },
+        { m: Machine },
+        { at_: Path → Adr },
+        { c: Call },
+        { g: Facts },
+        { steady, fixed: ℕ → Bool },
+        { u: State },
+        { mu: Machine },
+        { to: Path → Adr },
+        d: Done(k, s0, f, s, m, at_, c, g, steady, fixed, u, mu, to),
+        q: Path,
+    ) → View(count(c), spots(s, c), s.tree, u.tree, at_, to, q) {
+        view(count(c), spots(s, c), s.tree, u.tree, at_, to, q)
+    }
+
+    // The cells that were lent stay where they are.
+    theorem same_cell(
+        { k: ℕ }, { s0: Start }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path → Adr }, { c: Call },
+        { g: Facts }, { steady, fixed: ℕ → Bool }, { u: State }, { mu: Machine }, { to: Path → Adr },
+        d: Done(k, s0, f, s, m, at_, c, g, steady, fixed, u, mu, to),
+        i: ℕ, z: Path,
+        edge: Edge(count(c), spots(s, c), i, z),
+    ): Stays(enter(c, s).tree, u.tree, λ q => at_(outer(spots(s, c))(q)), to, i, z) {
+        d.kept.cells(i, z, there_inside(s.tree, d.fit.stored, _, edge.in_, lent_(d).there(i, z, edge)), inside_out(_, _, s.tree, z, edge.alone))
+    }
+
+    theorem mine_there(
+        { k: ℕ }, { s0: Start }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path → Adr }, { c: Call },
+        { g: Facts }, { steady, fixed: ℕ → Bool }, { u: State }, { mu: Machine }, { to: Path → Adr },
+        d: Done(k, s0, f, s, m, at_, c, g, steady, fixed, u, mu, to), q, z: Path,
+        tree: Grafted(d)(q) = outward(spots(s, c), u.tree(z)),
+        h: There(Grafted(d), q),
+    ): There(u.tree, z) {
+        λ e => h(tree.trans(cong_fn(outward(spots(s, c)), e)))
+    }
+
+    theorem theirs_there(
+        { k: ℕ }, { s0: Start }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path → Adr }, { c: Call },
+        { g: Facts }, { steady, fixed: ℕ → Bool }, { u: State }, { mu: Machine }, { to: Path → Adr },
+        d: Done(k, s0, f, s, m, at_, c, g, steady, fixed, u, mu, to), q: Path, tree: Grafted(d)(q) = s.tree(q),
+        h: There(Grafted(d), q),
+    ): There(s.tree, q) {
+        λ e => h(tree.trans(e))
+    }
+
+    // What was lent for reading is as it was, and where it was. So for the caller it is as if it had
+    // never been lent.
+    theorem out_into(n: ℕ, ps: ℕ → Cell, v: Cell, h: Covered(n, ps, v)): outward(ps, into(n, ps, v)) = v {
+        match v {
+            ref(p) =>
+                cong_fn(λ (o: Option<Path>) => outward(ps, inner_ref(o)), h.proof).trans(cong_fn(λ (p: Path) => Cell::ref(p), inner_some(p, h.witness, h.proof).snd)),
+            part(q, a, m) => match into_part_is(n, ps, q, a, m) {
+                Inl(no) => match h(no) {},
+                Inr(p) =>
+                    cong_fn(outward(ps), p.is_).trans(out_part(ps, p.c, a, m).trans(cong_fn(λ (q: Path) => Cell::part(q, a, m), p.back))),
+            },
+            none => Refl(),
+            num(_) => Refl(),
+            node(_) => Refl(),
+        }
+    }
+
+    // What lies in a steady place that was lent hasn't moved.
+    theorem steady_at(
+        { k: ℕ }, { s0: Start }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path → Adr }, { c: Call },
+        { g: Facts }, { steady, fixed: ℕ → Bool }, { u: State }, { mu: Machine }, { to: Path → Adr },
+        d: Done(k, s0, f, s, m, at_, c, g, steady, fixed, u, mu, to),
+        z: Path, in_: Ours(count(c), spots(s, c), z),
+        yes: steady(in_.j),
+    ): (There(enter(c, s).tree, z) → There(u.tree, z)) × (to(z) = at_(outer(spots(s, c))(z))) {
+        let top: (z: Path) → Ours(count(c), spots(s, c), z) → ∃ p: Path, (Under(z, p) × Ours(count(c), spots(s, c), p)) × There(enter(c, s).tree, p) := λ z => match z {
+            [] => λ h => match ours_some(h, Refl()) {},
+            [i, ..e] with (ih) => λ h => match at_edge(i, e, h) {
+                Inl(up) => {
+                    let ⟨p, two, there⟩ := ih(up);
+                    ⟨p, ((under_child(_, _, i, two.fst), two.snd), there)⟩
+                },
+                Inr(edge) =>
+                    ⟨[i, ..e], ((under_self(_), h), there_inside(s.tree, d.fit.stored, _, h, lent_(d).there(i, e, edge)))⟩,
+            },
+        };
+        let ⟨p, two, there⟩ := top(z, in_);
+        let root := under_ours(two.snd);
+        d.kept.firm_(
+            in_.j,
+            z,
+            p,
+            yes,
+            two.fst,
+            { rw(-(root_of(z, two.snd.j, in_.j, under_trans(_, _, _, two.fst, root), under_ours(in_)))); root },
+            there,
+        )
+    }
+
+    theorem frozen(
+        { k: ℕ }, { s0: Start }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path → Adr }, { c: Call },
+        { g: Facts }, { steady, fixed: ℕ → Bool }, { u: State }, { mu: Machine }, { to: Path → Adr },
+        d: Done(k, s0, f, s, m, at_, c, g, steady, fixed, u, mu, to),
+        z: Path, in_: Ours(count(c), spots(s, c), z),
+        yes: fixed(in_.j),
+    ): (outward(spots(s, c), u.tree(z)) = s.tree(outer(spots(s, c))(z))) × (to(z) = at_(outer(spots(s, c))(z))) {
+        (cong_fn(outward(spots(s, c)), d.world.same_(in_.j, z, yes, under_ours(in_)).trans(inside_in(spots(s, c), s.tree, in_))).trans(out_into(_, _, _, d.fit.stored(z, in_))), steady_at(d, z, in_, d.firm_(in_.j, yes)).snd)
+    }
+
+    inductive Whose(n: ℕ, fixed: ℕ → Bool, ps: ℕ → Cell, t, u: Tree, at_, to: Path → Adr, q: Path) {
+        mine(c: Path, in_: Ours(n, ps, c), loose: fixed(in_.j) = false, is_: outer(ps)(c) = q, tree: grafted(n, ps, t, u)(q) = outward(ps, u(c)), adr: layout(n, ps, at_, to)(q) = to(c)),
+        theirs(no: NotLent(n, ps, fixed, q), tree: grafted(n, ps, t, u)(q) = t(q), adr: layout(n, ps, at_, to)(q) = at_(q)),
+    }
+
+    theorem whose(
+        { k: ℕ }, { s0: Start }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path → Adr }, { c: Call },
+        { g: Facts }, { steady, fixed: ℕ → Bool }, { u: State }, { mu: Machine }, { to: Path → Adr },
+        d: Done(k, s0, f, s, m, at_, c, g, steady, fixed, u, mu, to),
+        q: Path,
+    ): Whose(count(c), fixed, spots(s, c), s.tree, u.tree, at_, to, q) {
+        match look(d, q) {
+            theirs(no, tree, adr) => Whose::theirs(λ z h _ => no(z, h), tree, adr),
+            mine(z, in_, is_, tree, adr) => match yes: fixed(in_.j) {
+                false => Whose::mine(z, in_, yes, is_, tree, adr),
+                true => {
+                    let two := frozen(d, z, in_, yes);
+                    Whose::theirs(
+                        λ y h loose e => {
+                            let e := outer_loose(lent_(d), z, y, in_, h, loose, is_.trans(e.symm));
+                            let hj := h.j;
+                            have uh: Under(z, [hj]) := { rw(e); under_ours(h) };
+                            impossible_tf(Eq::trans(yes, cong_fn(fixed, ours_root(in_, hj, uh)).trans(loose)))
+                        },
+                        tree.trans(two.fst.trans(cong_fn(s.tree, is_))),
+                        adr.trans(two.snd.trans(cong_fn(at_, is_))),
+                    )
+                },
+            },
+        }
+    }
+
+    // A place of the routine lies for the caller where it did for the routine.
+    theorem place_in(
+        { k: ℕ }, { s0: Start }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path → Adr }, { c: Call },
+        { g: Facts }, { steady, fixed: ℕ → Bool }, { u: State }, { mu: Machine }, { to: Path → Adr },
+        d: Done(k, s0, f, s, m, at_, c, g, steady, fixed, u, mu, to), z: Path,
+        h: Ours(count(c), spots(s, c), z),
+    ):
+        (Grafted(d)(outer(spots(s, c))(z)) = outward(spots(s, c), u.tree(z))) × (Layout(d)(outer(spots(s, c))(z)) = to(z))
+    {
+        match look(d, outer(spots(s, c))(z)) {
+            theirs(no, _, _) => match no(z, h, Refl()) {},
+            mine(y, in_, is_, tree, adr) => match outer_inj(lent_(d), y, z, in_, h, is_) {
+                Inl(e) =>
+                    (tree.trans(cong_fn(λ (z: Path) => outward(spots(s, c), u.tree(z)), e)), adr.trans(cong_fn(to, e))),
+                Inr(both) => {
+                    let one := frozen(d, y, in_, same_root_(in_, both.fst));
+                    let two := frozen(d, z, h, same_root_(h, both.snd));
+                    (tree.trans(one.fst.trans(cong_fn(s.tree, is_).trans(two.fst.symm))), adr.trans(one.snd.trans(cong_fn(at_, is_).trans(two.snd.symm))))
+                },
+            },
+        }
+    }
+
+    theorem graft_there(
+        { k: ℕ }, { s0: Start }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path → Adr }, { c: Call },
+        { g: Facts }, { steady, fixed: ℕ → Bool }, { u: State }, { mu: Machine }, { to: Path → Adr },
+        d: Done(k, s0, f, s, m, at_, c, g, steady, fixed, u, mu, to), z: Path,
+        h: Ours(count(c), spots(s, c), z),
+        there: There(u.tree, z),
+    ): There(Grafted(d), outer(spots(s, c))(z)) {
+        λ g => there(out_some(spots(s, c), _, Eq::trans(place_in(d, z, h).fst, g)))
+    }
+
+    // Below a node that wasn't lent, everything lies where it did.
+    theorem edge(
+        { k: ℕ }, { s0: Start }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path → Adr }, { c: Call },
+        { g: Facts }, { steady, fixed: ℕ → Bool }, { u: State }, { mu: Machine }, { to: Path → Adr },
+        d: Done(k, s0, f, s, m, at_, c, g, steady, fixed, u, mu, to), i: ℕ, q: Path,
+        no: NotLent(count(c), spots(s, c), fixed, q),
+    ): Layout(d)([i, ..q]) = at_([i, ..q]) {
+        match whose(d, [i, ..q]) {
+            mine(z, in_, loose, is_, _, adr) => {
+                let o := mouth(i, q, no, z, in_, loose, is_);
+                adr.trans(cong_fn(to, o.is_).trans(same_cell(d, o.i, o.e, o.edge).same_.trans(cong_fn(at_, Eq::trans(cong_fn(outer(spots(s, c)), o.is_), is_)))))
+            },
+            theirs(_, _, adr) => adr,
+        }
+    }
+
+    theorem edge_in(
+        { k: ℕ }, { s0: Start }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path → Adr }, { c: Call },
+        { g: Facts }, { steady, fixed: ℕ → Bool }, { u: State }, { mu: Machine }, { to: Path → Adr },
+        d: Done(k, s0, f, s, m, at_, c, g, steady, fixed, u, mu, to), i: ℕ, q, z: Path,
+        in_: Ours(count(c), spots(s, c), z),
+        is_: outer(spots(s, c))(z) = q,
+    ): Layout(d)([i, ..q]) = to([i, ..z]) {
+        rw(-is_);
+        Eq::trans(cong_fn(Layout(d), outer_step(spots(s, c), i, z, ours_some(in_))), place_in(d, [i, ..z], ours_child(z, i, in_)).snd)
+    }
+
+    // An owner's own cell is still there after the call.
+    theorem edge_there(
+        { k: ℕ }, { s0: Start }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path → Adr }, { c: Call },
+        { g: Facts }, { steady, fixed: ℕ → Bool }, { u: State }, { mu: Machine }, { to: Path → Adr },
+        d: Done(k, s0, f, s, m, at_, c, g, steady, fixed, u, mu, to),
+        e: Path,
+        h: Ours(count(c), spots(s, c), e),
+        j: ℕ,
+        is_: e = [j],
+        none_: u.tree(e) = Cell::none,
+    ): False {
+        rw(is_) in h;
+        same_cell(d, j, [], Edge::mk(h, λ g => ours_some(g, Refl()))).there(Eq::trans(cong_fn(u.tree, is_), none_))
+    }
+
+    // A cell of ours is still below the node of ours that it was below.
+    theorem own_back(
+        { k: ℕ }, { s0: Start }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path → Adr }, { c: Call },
+        { g: Facts }, { steady, fixed: ℕ → Bool }, { u: State }, { mu: Machine }, { to: Path → Adr },
+        d: Done(k, s0, f, s, m, at_, c, g, steady, fixed, u, mu, to),
+        q: Path, n: ℕ,
+        node: s.tree(q) = Cell::node(n),
+        no: NotLent(count(c), spots(s, c), fixed, q),
+        z: Path,
+        in_: Ours(count(c), spots(s, c), z),
+        loose: ¬Fixed(fixed, z),
+        there: There(u.tree, z),
+        block: to(z).block = at_([0, ..q]).block,
+    ): ∃ i: ℕ, outer(spots(s, c))(z) = [i, ..q] {
+        let ps := spots(s, c);
+        let l := d.w.lies;
+        match z {
+            [] => match ours_some(in_, Refl()) {},
+            [i, ..e] => match at_edge(i, e, in_) {
+                Inr(edge) =>
+                    not_both(l.own(q, n, node, outer(ps)([i, ..e]), lent_(d).there(i, e, edge), cong_fn(λ (a: Adr) => a.block, same_cell(d, i, e, edge).same_.symm).trans(block)), λ g => loose(stays_(d, _, in_, g))),
+                Inl(up_) => match lies_in(d.world.lies, i, e, ours_some(up_), there) {
+                    Inr(slice) =>
+                        match edge_there(d, e, up_, slice.witness, slice.proof.fst.fst, slice.proof.snd) {},
+                    Inl(node_) => {
+                        let ⟨last, up, _⟩ := node_;
+                        let row := cong_fn(λ (a: Adr) => a.block, d.world.lies.row(_, last, up, i)).symm.trans(block);
+                        let first := l.down(q, n, node, 0, by omega);
+                        let loose2: ¬Fixed(fixed, e) :=
+                            λ g => loose(⟨g.witness, (g.proof.fst, under_child(_, _, i, g.proof.snd))⟩);
+                        match whose(d, [0, ..q]) {
+                            theirs(no2, _, _) =>
+                                match theirs_kept(d, _, first, no2).foreign(e, loose2, there_(u.tree, _, _, up, ())).snd(last, up, row) {},
+                            mine(z, in2, loose3, is2, _, _) => {
+                                let o := mouth(0, q, no, z, in2, loose3, is2);
+                                let stays := same_cell(d, o.i, o.e, o.edge);
+                                let ⟨y, bad⟩ := not_both_(d.world.lies.own(_, last, up, [o.i, ..o.e], stays.there, Eq::trans(cong_fn(λ (a: Adr) => a.block, stays.same_.trans(cong_fn(at_, Eq::trans(cong_fn(outer(ps), o.is_), is2)))), row)), loose2);
+                                match o.edge.alone({ rw(-same_tail(bad).symm); up_ }) {}
+                            },
+                        }
+                    },
+                },
+            },
+        }
+    }
+
+    // An owner's own cell that was lent.
+    theorem whole(
+        { k: ℕ }, { s0: Start }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path → Adr }, { c: Call },
+        { g: Facts }, { steady, fixed: ℕ → Bool }, { u: State }, { mu: Machine }, { to: Path → Adr },
+        d: Done(k, s0, f, s, m, at_, c, g, steady, fixed, u, mu, to),
+        j: ℕ, z: Path,
+        h: Ours(count(c), spots(s, c), z),
+        is_: outer(spots(s, c))(z) = [j],
+    ): There(s.tree, [j]) × (to(z) = at_(outer(spots(s, c))(z))) {
+        let a := lent_(d);
+        match z {
+            [] => match ours_some(h, Refl()) {},
+            [i, ..e] => match at_edge(i, e, h) {
+                Inl(up) =>
+                    match lent_some(a, d.w.lies.top, e, up, same_tail(outer_step(spots(s, c), i, e, ours_some(up)).symm.trans(is_))) {},
+                Inr(edge) => (
+                    { rw(-is_); a.there(i, e, edge) },
+                    same_cell(d, i, e, edge).same_,
+                ),
+            },
+        }
+    }
+
+    // ## Where a place of the routine comes from
+
+    // The caller's register for it.
+    // What a register holds after the call.
+    theorem back_reg(
+        c: Call, s, u: State, r: ℕ, P: Option<ℕ> → Cell → Sort,
+        old: P(None, s.regs(r)),
+        new: (l: ℕ) → P(Some(l), outward(spots(s, c), u.regs(l))),
+    ): P(pick(c.back, r), leave(c, s, u).regs(r)) {
+        let go: (o: Option<ℕ>) → P(o, from_arg(o, s.regs(r), λ l => outward(spots(s, c), u.regs(l)))) := λ o => match o {
+            None => old,
+            Some(l) => new(l),
+        };
+        go(pick(c.back, r))
+    }
+
+    struct Origin(n, many: ℕ, not_from: Source → Bool, s: State, e: Path) {
+        i: ℕ,
+        low: i < many,
+        q: Path,
+        maybe: not_from(source(n, i)) = false,
+        from_: From(n, s, source(n, i), q),
+        under: Under(e, q),
+    }
+
+    theorem low_own(j, n, p: ℕ, h: j < n): j < p + n + n { by omega }
+
+    theorem low_held(j, n, p: ℕ, h: j < n): j + n < p + n + n { by omega }
+
+    theorem up_twice(n, r: ℕ): up(n, up(n, r)) = r + n + n {
+        up_is(n, up(n, r)).trans(cong_fn(λ (i: ℕ) => i + n, up_is(n, r)))
+    }
+
+    theorem low_reg(r, n, p: ℕ, h: r < p): r + n + n < p + n + n { by omega }
+
+    // Each source has a number.
+    theorem listed(c: Call, s: State, z: Source, q: Path):
+        From(count(c), enter(c, s), z, q) → ∃ i: ℕ, (i < sources(c)) × (source(count(c), i) = z)
+    {
+        let n := count(c);
+        match z {
+            own(j) => λ h => ⟨j, (low_own(j, n, _, h.fst.fst), source_own(n, j, h.fst.fst))⟩,
+            name(x) => match x {
+                reg(r) => λ h => {
+                    let low: r < c.passed.len() := {
+                        let go: (o: Option<ℕ>) → arg(c.passed, r) = o → r < c.passed.len() := λ o => match o {
+                            None => λ no => match unset_holds(c, s, r, q, no, h) {},
+                            Some(a) => λ is_ => arg_low(c.passed, r, a, is_),
+                        };
+                        go(_, Refl())
+                    };
+                    ⟨up(n, up(n, r)), (
+                        { rw(up_twice(n, r)); low_reg(r, n, _, low) },
+                        source_name(n, up(n, r), Name::reg(r), Refl()),
+                    )⟩
+                },
+                root(j) => λ h => {
+                    let ⟨z, u, h⟩ := h;
+                    let in_ := inside_there(spots(s, c), s.tree, z, points_there(_, _, h));
+                    have low := in_.low;
+                    rw(ours_root(in_, j, u)) in low;
+                    ⟨up(n, j), (
+                        { rw(up_is(n, j)); low_held(j, n, _, low) },
+                        source_name(n, j, Name::root(j), side_true(_, _, _, leb_true(Succ(j), n, low))),
+                    )⟩
+                },
+            },
+        }
+    }
+
+    theorem origin(
+        { k: ℕ }, { s0: Start }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path → Adr }, { c: Call },
+        { g: Facts }, { steady, fixed: ℕ → Bool }, { u: State }, { mu: Machine }, { to: Path → Adr },
+        d: Done(k, s0, f, s, m, at_, c, g, steady, fixed, u, mu, to),
+        v: Name, e: Path,
+        h: Holds(u, v, e),
+    ): Origin(count(c), sources(c), g.not_from(v), enter(c, s), e) {
+        let b := d.world.born(v, e, h);
+        let ⟨i, low, is_⟩ := listed(c, s, b.z, b.q, b.from_);
+        Origin::mk(
+            i,
+            low,
+            b.q,
+            { rw(is_); b.maybe },
+            { rw(is_); b.from_ },
+            b.under,
+        )
+    }
+
+    // The place `q` of the routine, for the caller.
+    fn Carried(k: ℕ, f: Facts, s: State, c: Call, z: Source, q: Path, a: ℕ) → Sort {
+        match z {
+            own(_) => Points(s.regs(a), outer(spots(s, c))(q)),
+            name(x) => match x {
+                reg(_) => Points(s.regs(a), outer(spots(s, c))(q)),
+                root(j) => ∃ y: Path, ∃ t: CellAt(k, f, s, c, y, q, j), t.a = a,
+            },
+        }
+    }
+
+    struct SentAt(k: ℕ, f: Facts, s: State, c: Call, z: Source, q: Path) {
+        a: ℕ,
+        is_: sent_as(c, z) = Some(a),
+        in_: Ours(count(c), spots(s, c), q),
+        carried: Carried(k, f, s, c, z, q, a),
+    }
+
+    theorem sent_at(
+        { k: ℕ }, { s0: Start }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path → Adr }, { fixed: ℕ → Bool },
+        w: World(k, s0, f, s, m, at_),
+        c: Call,
+        ok: Lendable(f, c, fixed),
+        z: Source, q: Path,
+    ): From(count(c), enter(c, s), z, q) → SentAt(k, f, s, c, z, q) {
+        let ps := spots(s, c);
+        match z {
+            own(j) => λ h => {
+                let in_ := inside_there(ps, s.tree, [j], h.fst.snd);
+                let at := place_at(w, c, ok, j, h.fst.fst);
+                { rw(h.snd); SentAt::mk(at.a, at.is_, in_, { rw(at.holds); ref_of(_, in_.lent) }) }
+            },
+            name(x) => match x {
+                reg(r) => λ h => {
+                    let go: (o: Option<ℕ>) → arg(c.passed, r) = o → SentAt(k, f, s, c, Source::name(Name::reg(r)), q) := λ o => match o {
+                        None => λ no => match unset_holds(c, s, r, q, no, h) {},
+                        Some(a) => λ is_ => {
+                            let two := passed_point(c, s, r, a, q, is_, h);
+                            SentAt::mk(a, is_, two.fst, two.snd)
+                        },
+                    };
+                    go(_, Refl())
+                },
+                root(j) => λ h => {
+                    let ⟨y, under, h⟩ := h;
+                    let t := place_of_cell(w, c, ok, y, q, j, under, h);
+                    SentAt::mk(t.a, t.arg_, t.in_, ⟨y, ⟨t, Refl()⟩⟩)
+                },
+            },
+        }
+    }
+
+    theorem reach_right(
+        { k: ℕ }, { s0: Start }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path → Adr },
+        w: World(k, s0, f, s, m, at_),
+        c: Call, z: Source, q: Path, a: ℕ, y: Name, e: Path,
+        h: Spot(s, y, e),
+    ): Carried(k, f, s, c, z, q, a) → Fact(reach(k, f, z, a, y), outer(spots(s, c))(q), e) {
+        match z {
+            own(_) => λ t => w.known(Name::reg(a), y, _, e, t, h),
+            name(x) => match x {
+                reg(_) => λ t => w.known(Name::reg(a), y, _, e, t, h),
+                root(j) => λ t => {
+                    let ⟨_, t, is_⟩ := t;
+                    { rw(-is_); around(w, t.a, t.p, _, t.holds, t.there, t.below).snd(y, _, e, t.is_, h) }
+                },
+            },
+        }
+    }
+
+    // `x` held `p` before the call, and if `x` is an owner, in a cell that wasn't lent.
+    fn Outer(s: State, c: Call, x: Name, p: Path) → Sort {
+        match x {
+            reg(r) => Points(s.regs(r), p),
+            root(i) =>
+                ∃ z: Path, ((b: Path) → Ours(count(c), spots(s, c), b) → outer(spots(s, c))(b) = z → False) × Under(z, [i]) × Points(s.tree(z), p),
+        }
+    }
+
+    theorem outer_holds(s: State, c: Call, x: Name, p: Path): Outer(s, c, x, p) → Holds(s, x, p) {
+        match x {
+            reg(_) => λ h => h,
+            root(_) => λ h => ⟨h.witness, h.proof.snd⟩,
+        }
+    }
+
+    theorem behind_held(
+        { k: ℕ }, { s0: Start }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path → Adr },
+        w: World(k, s0, f, s, m, at_),
+        c: Call, j: ℕ, y, q: Path, t: CellAt(k, f, s, c, y, q, j), x: Name, p: Path,
+    ): Outer(s, c, x, p) → Fact(behind(k, f, Source::name(Name::root(j)), t.a, x), p, outer(spots(s, c))(q)) {
+        match x {
+            reg(b) =>
+                λ h => through_flip(_, _, p, around(w, t.a, t.p, _, t.holds, t.there, t.below).snd(Name::reg(b), _, p, t.is_, h)),
+            root(i) => λ h => {
+                let ⟨z, no, under, is_⟩ := h;
+                let q2 := outer(spots(s, c))(q);
+                meet_all_one(k, λ j => Bool::select(not_in(f, t.a, j) || f.split(i, j), Know::apart, Know::nothing), p, q2, t.i, t.low, match b: not_in(f, t.a, t.i) || f.split(i, t.i) {
+                    false => (),
+                    true =>
+                        w.split(i, t.i, z, outer(spots(s, c))(y), p, q2, or_right(_, _, t.maybe, b), λ e => no(y, t.cell, e), under, t.under, is_, t.is_),
+                })
+            },
+        }
+    }
+
+    theorem behind_right(
+        { k: ℕ }, { s0: Start }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path → Adr },
+        w: World(k, s0, f, s, m, at_),
+        c: Call, z: Source, q: Path, a: ℕ, x: Name, p: Path,
+        h: Outer(s, c, x, p),
+    ): Carried(k, f, s, c, z, q, a) → Fact(behind(k, f, z, a, x), p, outer(spots(s, c))(q)) {
+        match z {
+            own(_) => λ t => w.known(x, Name::reg(a), p, _, outer_holds(s, c, x, p, h), t),
+            name(n) => match n {
+                reg(_) => λ t => w.known(x, Name::reg(a), p, _, outer_holds(s, c, x, p, h), t),
+                root(j) => λ t => {
+                    let ⟨y, t, is_⟩ := t;
+                    { rw(-is_); behind_held(w, c, j, y, q, t, x, p, h) }
+                },
+            },
+        }
+    }
+
+    theorem traced_right(
+        { k: ℕ }, { s0: Start }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path → Adr },
+        w: World(k, s0, f, s, m, at_),
+        c: Call, z: Source, q: Path, a: ℕ,
+    ): Carried(k, f, s, c, z, q, a) → Born(k, s0.state, traced(k, f, z, a), outer(spots(s, c))(q)) {
+        match z {
+            own(_) => λ t => w.born(Name::reg(a), _, t),
+            name(x) => match x {
+                reg(_) => λ t => w.born(Name::reg(a), _, t),
+                root(j) => λ t => {
+                    let ⟨y, t, is_⟩ := t;
+                    let b := w.born(Name::root(t.i), outer(spots(s, c))(q), ⟨outer(spots(s, c))(y), (t.under, t.is_)⟩);
+                    {
+                        rw(-is_);
+                        Born::mk(b.z, b.q, every_false(k, λ i => not_in(f, t.a, i) || f.not_from(Name::root(i), b.z), t.i, t.low, or_false(_, _, t.maybe, b.maybe)), b.from_, b.under)
+                    }
+                },
+            },
+        }
+    }
+
+    theorem ours_below({ n: ℕ }, { ps: ℕ → Cell }, { e, q: Path }, h: Ours(n, ps, q), u: Under(e, q)): Ours(n, ps, e) {
+        rw(-u.proof);
+        ours_over(u.witness, q, h)
+    }
+
+    theorem in_held(
+        { k: ℕ }, { s0: Start }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path → Adr }, { c: Call },
+        { g: Facts }, { steady, fixed: ℕ → Bool }, { u: State }, { mu: Machine }, { to: Path → Adr },
+        d: Done(k, s0, f, s, m, at_, c, g, steady, fixed, u, mu, to),
+        v: Name, e: Path,
+        h: Holds(u, v, e),
+    ): Ours(count(c), spots(s, c), e) {
+        let o := origin(d, v, e, h);
+        ours_below(sent_at(d.w, c, d.ok, _, _, o.from_).in_, o.under)
+    }
+
+    // Two places after a call: one from before, and one of the routine.
+    theorem new_old(
+        { k: ℕ }, { s0: Start }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path → Adr }, { c: Call },
+        { g: Facts }, { steady, fixed: ℕ → Bool }, { u: State }, { mu: Machine }, { to: Path → Adr },
+        d: Done(k, s0, f, s, m, at_, c, g, steady, fixed, u, mu, to),
+        v: Name, e: Path,
+        h: Holds(u, v, e),
+        y: Name, q: Path,
+        g_: Spot(s, y, q),
+    ): Fact(into_old(k, f, c, g, v, y), outer(spots(s, c))(e), q) {
+        let o := origin(d, v, e, h);
+        let t := sent_at(d.w, c, d.ok, _, _, o.from_);
+        meet_all_one(sources(c), _, _, q, o.i, o.low, {
+            rw(-(side_false(_, _, _, o.maybe).trans(from_some(_, Know::nothing, λ a => through(reach(k, f, source(count(c), o.i), a, y)), t.a, t.is_)).symm));
+            through_under(_, _, q, _, under_outer(spots(s, c), e, o.q, ours_some(t.in_), o.under), reach_right(d.w, c, _, o.q, t.a, y, q, g_, t.carried))
+        })
+    }
+
+    theorem old_new(
+        { k: ℕ }, { s0: Start }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path → Adr }, { c: Call },
+        { g: Facts }, { steady, fixed: ℕ → Bool }, { u: State }, { mu: Machine }, { to: Path → Adr },
+        d: Done(k, s0, f, s, m, at_, c, g, steady, fixed, u, mu, to),
+        x: Name, p: Path,
+        out: Outer(s, c, x, p),
+        v: Name, e: Path,
+        h: Holds(u, v, e),
+    ): Fact(old_into(k, f, c, g, x, v), p, outer(spots(s, c))(e)) {
+        let o := origin(d, v, e, h);
+        let t := sent_at(d.w, c, d.ok, _, _, o.from_);
+        meet_all_one(sources(c), _, p, _, o.i, o.low, {
+            rw(-(side_false(_, _, _, o.maybe).trans(from_some(_, Know::nothing, λ a => behind(k, f, source(count(c), o.i), a, x), t.a, t.is_)).symm));
+            right_under(_, p, _, _, under_outer(spots(s, c), e, o.q, ours_some(t.in_), o.under), behind_right(d.w, c, _, o.q, t.a, x, p, out, t.carried))
+        })
+    }
+
+    theorem moved_born(
+        { k: ℕ }, { s0: Start }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path → Adr }, { c: Call },
+        { g: Facts }, { steady, fixed: ℕ → Bool }, { u: State }, { mu: Machine }, { to: Path → Adr },
+        d: Done(k, s0, f, s, m, at_, c, g, steady, fixed, u, mu, to),
+        v: Name, e: Path,
+        h: Holds(u, v, e),
+    ): Born(k, s0.state, moved(k, f, c, g, v), outer(spots(s, c))(e)) {
+        let o := origin(d, v, e, h);
+        let t := sent_at(d.w, c, d.ok, _, _, o.from_);
+        let b := traced_right(d.w, c, _, o.q, t.a, t.carried);
+        Born::mk(b.z, b.q, every_false(sources(c), _, o.i, o.low, or_false(_, _, o.maybe, from_some(_, false, λ a => traced(k, f, source(count(c), o.i), a, b.z), t.a, t.is_).trans(b.maybe))), b.from_, under_trans(_, _, b.q, under_outer(spots(s, c), e, o.q, ours_some(t.in_), o.under), b.under))
+    }
+
+    theorem some_in(i, n: ℕ, low: i < n): 0 < n { by omega }
+
+    theorem out_spot(ps: ℕ → Cell, e: Path, n, i: ℕ, low: i < n):
+        Bool::select(same(n, 0), e, outer(ps)(e)) = outer(ps)(e)
+    {
+        side_false(_, _, _, not_true(_, λ none_ => no_cells(n, i, none_, low)))
+    }
+
+    // The places that a returned value has for the caller.
+    theorem out_points(
+        { k: ℕ }, { s0: Start }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path → Adr }, { c: Call },
+        { g: Facts }, { steady, fixed: ℕ → Bool }, { u: State }, { mu: Machine }, { to: Path → Adr },
+        d: Done(k, s0, f, s, m, at_, c, g, steady, fixed, u, mu, to),
+        v: Cell, q: Path,
+    ): Sits(v) → Points(outward(spots(s, c), v), q) → ∃ e: Path, Points(v, e) × (outer(spots(s, c))(e) = q) {
+        match v {
+            ref(e) => λ _ h => ⟨e, (Refl(), h)⟩,
+            part(e, a, n) => λ sits h => {
+                rw(out_part(spots(s, c), e, a, n)) in h;
+                let ⟨i, low, is_⟩ := h;
+                ⟨[a + i, ..e], (⟨i, (low, Refl())⟩, outer_step(spots(s, c), a + i, e, sits(e, a, n, Refl(), some_in(i, n, low))).trans(Eq::trans(cong_fn(λ (e: Path) => [a + i, ..e], out_spot(spots(s, c), e, n, i, low)), is_)))⟩
+            },
+            _ => λ _ h => match h {},
+        }
+    }
+
+    theorem old_right(
+        { k: ℕ }, { s0: Start }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path → Adr }, { c: Call },
+        { g: Facts }, { steady, fixed: ℕ → Bool }, { u: State }, { mu: Machine }, { to: Path → Adr },
+        d: Done(k, s0, f, s, m, at_, c, g, steady, fixed, u, mu, to),
+        x: Name, p: Path,
+        out: Outer(s, c, x, p),
+        y: Name, q: Path,
+        h: Spot(leave(c, s, u), y, q),
+    ): Fact(old_row(k, f, c, g, x, y), p, q) {
+        let holds := outer_holds(s, c, x, p, out);
+        match y {
+            root(j) => d.w.known(x, Name::root(j), p, q, holds, h),
+            reg(r) => back_reg(c, s, u, r, λ o v => Points(v, q) → Fact(from_arg(o, f.know(x, Name::reg(r)), λ l => old_into(k, f, c, g, x, Name::reg(l))), p, q), λ h => d.w.known(x, Name::reg(r), p, q, holds, h), λ l h => {
+                let ⟨e, holds, is_⟩ := out_points(d, _, q, d.world.sits(l), h);
+                { rw(-is_); old_new(d, x, p, out, Name::reg(l), e, holds) }
+            })(h),
+        }
+    }
+
+    theorem parted_right(
+        { k: ℕ }, { s0: Start }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path → Adr }, { c: Call },
+        { g: Facts }, { steady, fixed: ℕ → Bool }, { u: State }, { mu: Machine }, { to: Path → Adr },
+        d: Done(k, s0, f, s, m, at_, c, g, steady, fixed, u, mu, to),
+        h: parted(f, c),
+        i, j: ℕ,
+        low: i < count(c),
+        less: j < count(c),
+    ): OneWay(count(c), spots(s, c), i, j) {
+        let one := place_at(d.w, c, d.ok, i, low);
+        let two := place_at(d.w, c, d.ok, j, less);
+        let far: ℕ → Bool :=
+            λ a => from_arg(arg(c.lent, j), false, λ b => is_apart(f.know(Name::reg(a), Name::reg(b))));
+        let h := every_one(count(c), _, every_one(count(c), _, h, i, low), j, less);
+        match yes: same(i, j) {
+            true => Inl(same_sound(i, j, yes)),
+            false => {
+                let h := from_some(_, false, far, one.a, one.is_).symm.trans(or_right(_, _, yes, h));
+                let h :=
+                    from_some(_, false, λ b => is_apart(f.know(Name::reg(one.a), Name::reg(b))), two.a, two.is_).symm.trans(h);
+                Inr(lent_apart_right(d.w, c, d.ok, i, j, one.a, two.a, one.is_, two.is_, is_apart_(_, h)))
+            },
+        }
+    }
+
+    theorem or_left_only(a, b: Bool, no: b = false): (a || b) = true → a = true {
+        match a {
+            true => λ _ => Refl(),
+            false => λ h => impossible_tf(Eq::trans(h, no)),
+        }
+    }
+
+    // The places that one register has are in one tree.
+    theorem same_held(
+        { k: ℕ }, { s0: Start }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path → Adr },
+        w: World(k, s0, f, s, m, at_),
+        x: Name, l: ℕ, e, z: Path,
+        h: Holds(s, x, e),
+        g: Holds(s, Name::reg(l), z),
+        same_: same_name(x, Name::reg(l)),
+        one: In(k, e), two: In(k, z),
+    ): one.j = two.j {
+        rw(name_eq(x, Name::reg(l), same_)) in h;
+        let go: (v: Cell) → Sits(v) → Points(v, e) → Points(v, z) → one.j = two.j := λ v => match v {
+            ref(p) =>
+                λ _ h g => root_of(
+                    z,
+                    one.j,
+                    two.j,
+                    { rw(-g, h); under_in(one) },
+                    under_in(two),
+                ),
+            part(p, a, n) => λ sits h g => {
+                let no := sits(p, a, n, Refl(), some_in(h.witness, n, h.proof.fst));
+                let up: (e: Path) → (i: In(k, e)) → Points(Cell::part(p, a, n), e) → Under(p, [i.j]) := λ e i h => match under_cases(a + h.witness, p, [i.j], {
+                    rw(h.proof.snd);
+                    under_in(i)
+                }) {
+                    Inl(e) => match no(same_tail(e)) {},
+                    Inr(u) => u,
+                };
+                root_of(p, one.j, two.j, up(e, one, h), up(z, two, g))
+            },
+            _ => λ _ h _ => match h {},
+        };
+        go(_, w.sits(l), h, g)
+    }
+
+    theorem still_right(
+        { k: ℕ }, { s0: Start }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path → Adr }, { c: Call },
+        { g: Facts }, { steady, fixed: ℕ → Bool }, { u: State }, { mu: Machine }, { to: Path → Adr },
+        d: Done(k, s0, f, s, m, at_, c, g, steady, fixed, u, mu, to),
+        x: Name, l: ℕ, e, z: Path,
+        h: Holds(u, x, e),
+        g_: Holds(u, Name::reg(l), z),
+    ): Fact(still_known(f, c, g, x, Name::reg(l)), outer(spots(s, c))(e), outer(spots(s, c))(z)) {
+        let ps := spots(s, c);
+        let one := in_held(d, x, e, h);
+        let two := in_held(d, Name::reg(l), z, g_);
+        let out: OneWay(count(c), ps, one.j, two.j) → Fact(g.know(x, Name::reg(l)), outer(ps)(e), outer(ps)(z)) :=
+            λ way => fact_out(_, e, z, one, two, way, d.world.known(x, Name::reg(l), e, z, h, g_));
+        match yes: same_name(x, Name::reg(l)) || parted(f, c) {
+            false => (),
+            true => match far: parted(f, c) {
+                true => out(parted_right(d, far, one.j, two.j, one.low, two.low)),
+                false =>
+                    out(Inl(same_held(d.world, x, l, e, z, h, g_, or_left_only(_, _, far, yes), ours_in(one), ours_in(two)))),
+            },
+        }
+    }
+
+    theorem new_right(
+        { k: ℕ }, { s0: Start }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path → Adr }, { c: Call },
+        { g: Facts }, { steady, fixed: ℕ → Bool }, { u: State }, { mu: Machine }, { to: Path → Adr },
+        d: Done(k, s0, f, s, m, at_, c, g, steady, fixed, u, mu, to),
+        x: Name, e: Path,
+        held: Holds(u, x, e),
+        y: Name, q: Path,
+        h: Spot(leave(c, s, u), y, q),
+    ): Fact(new_row(k, f, c, g, x, y), outer(spots(s, c))(e), q) {
+        match y {
+            root(j) => new_old(d, x, e, held, Name::root(j), q, h),
+            reg(r) => back_reg(c, s, u, r, λ o v => Points(v, q) → Fact(from_arg(o, into_old(k, f, c, g, x, Name::reg(r)), λ l => still_known(f, c, g, x, Name::reg(l))), outer(spots(s, c))(e), q), λ h => new_old(d, x, e, held, Name::reg(r), q, h), λ l h => {
+                let ⟨z, holds, is_⟩ := out_points(d, _, q, d.world.sits(l), h);
+                { rw(-is_); still_right(d, x, l, e, z, held, holds) }
+            })(h),
+        }
+    }
+
+    theorem known_back(
+        { k: ℕ }, { s0: Start }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path → Adr }, { c: Call },
+        { g: Facts }, { steady, fixed: ℕ → Bool }, { u: State }, { mu: Machine }, { to: Path → Adr },
+        d: Done(k, s0, f, s, m, at_, c, g, steady, fixed, u, mu, to),
+        x, y: Name, p, q: Path,
+        h: Holds(leave(c, s, u), x, p),
+        e: Spot(leave(c, s, u), y, q),
+    ): Fact(returned(k, f, c, g, steady).know(x, y), p, q) {
+        match x {
+            reg(r) => back_reg(c, s, u, r, λ o v => Points(v, p) → Fact(from_arg(o, old_row(k, f, c, g, Name::reg(r), y), λ l => new_row(k, f, c, g, Name::reg(l), y)), p, q), λ h => old_right(d, Name::reg(r), p, h, y, q, e), λ l h => {
+                let ⟨z, holds, is_⟩ := out_points(d, _, p, d.world.sits(l), h);
+                { rw(-is_); new_right(d, Name::reg(l), z, holds, y, q, e) }
+            })(h),
+            root(i) => {
+                let ⟨z, under, h⟩ := h;
+                match look(d, z) {
+                    mine(b, in_, is_, tree, _) => {
+                        let ⟨v, holds, is2⟩ := out_points(d, _, p, d.world.lies.seated(b), { rw(-tree); h });
+                        meet_right(_, _, p, q, meet_all_one(count(c), _, p, q, in_.j, in_.low, {
+                            rw(-(side_false(_, _, _, out_of(d.w, c, d.ok, i, b, in_, { rw(is_); under })).symm));
+                            { rw(-is2); new_right(d, Name::root(in_.j), v, ⟨b, (under_ours(in_), holds)⟩, y, q, e) }
+                        }))
+                    },
+                    theirs(no, tree, _) =>
+                        meet_left(_, _, p, q, old_right(
+                            d,
+                            Name::root(i),
+                            p,
+                            ⟨z, (no, (under, { rw(-tree); h }))⟩,
+                            y,
+                            q,
+                            e,
+                        )),
+                }
+            },
+        }
+    }
+
+    // A place stored in the caller's trees after the call, and where it was put.
+    inductive Stored(k: ℕ, s0: Start, f: Facts, s: State, m: Machine, at_: Path → Adr, c: Call, g: Facts, steady, fixed: ℕ → Bool, u: State, mu: Machine, to: Path → Adr, done: Done(k, s0, f, s, m, at_, c, g, steady, fixed, u, mu, to), i: ℕ, z, p: Path) {
+        kept(no: (b: Path) → Ours(count(c), spots(s, c), b) → outer(spots(s, c))(b) = z → False, h: Points(s.tree(z), p)),
+        new(b, e: Path, in_: Ours(count(c), spots(s, c), b), maybe: lent_not_in(f, c, in_.j, i) = false, cell: outer(spots(s, c))(b) = z, holds: Points(u.tree(b), e), is_: outer(spots(s, c))(e) = p),
+    }
+
+    theorem stored(
+        { k: ℕ }, { s0: Start }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path → Adr }, { c: Call },
+        { g: Facts }, { steady, fixed: ℕ → Bool }, { u: State }, { mu: Machine }, { to: Path → Adr },
+        d: Done(k, s0, f, s, m, at_, c, g, steady, fixed, u, mu, to), i: ℕ, z, p: Path,
+        under: Under(z, [i]),
+        h: Points(Grafted(d)(z), p),
+    ): Stored(k, s0, f, s, m, at_, c, g, steady, fixed, u, mu, to, d, i, z, p) {
+        match look(d, z) {
+            mine(b, in_, is_, tree, _) => {
+                let ⟨e, holds, is2⟩ := out_points(d, _, p, d.world.lies.seated(b), { rw(-tree); h });
+                Stored::new(
+                    b,
+                    e,
+                    in_,
+                    out_of(d.w, c, d.ok, i, b, in_, { rw(is_); under }),
+                    is_,
+                    holds,
+                    is2,
+                )
+            },
+            theirs(no, tree, _) => Stored::kept(no, { rw(-tree); h }),
+        }
+    }
+
+    // One from before, one of the routine.
+    theorem split_mixed(
+        { k: ℕ }, { s0: Start }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path → Adr }, { c: Call },
+        { g: Facts }, { steady, fixed: ℕ → Bool }, { u: State }, { mu: Machine }, { to: Path → Adr },
+        d: Done(k, s0, f, s, m, at_, c, g, steady, fixed, u, mu, to),
+        i, j: ℕ, z, p: Path,
+        no: (b: Path) → Ours(count(c), spots(s, c), b) → outer(spots(s, c))(b) = z → False,
+        under: Under(z, [i]),
+        h: Points(s.tree(z), p),
+        b, e: Path, in_: Ours(count(c), spots(s, c), b),
+        maybe: lent_not_in(f, c, in_.j, j) = false,
+        holds: Points(u.tree(b), e),
+        ok: aside_new(k, f, c, g, i, j),
+    ): Apart(p, outer(spots(s, c))(e)) {
+        let ok :=
+            or_right(_, _, maybe, every_one(count(c), λ n => lent_not_in(f, c, n, j) || is_apart(old_into(k, f, c, g, Name::root(i), Name::root(n))), ok, in_.j, in_.low));
+        have kn :=
+            old_new(d, Name::root(i), p, ⟨z, (no, (under, h))⟩, Name::root(in_.j), e, ⟨b, (under_ours(in_), holds)⟩);
+        rw(is_apart_(_, ok)) in kn;
+        kn
+    }
+
+    theorem split_back(
+        { k: ℕ }, { s0: Start }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path → Adr }, { c: Call },
+        { g: Facts }, { steady, fixed: ℕ → Bool }, { u: State }, { mu: Machine }, { to: Path → Adr },
+        d: Done(k, s0, f, s, m, at_, c, g, steady, fixed, u, mu, to), i, j: ℕ, y, z, p, q: Path,
+        ok: returned(k, f, c, g, steady).split(i, j),
+        no: y ≠ z,
+        one: Under(y, [i]),
+        two: Under(z, [j]),
+        h: Points(Grafted(d)(y), p),
+        e: Points(Grafted(d)(z), q),
+    ): Apart(p, q) {
+        let ⟨old, ok⟩ := Bool::and_true_split(_, _, ok);
+        let ⟨both, ok⟩ := Bool::and_true_split(_, _, ok);
+        let ⟨left, right⟩ := Bool::and_true_split(_, _, ok);
+        match stored(d, i, y, p, one, h) {
+            kept(n, h) => match stored(d, j, z, q, two, e) {
+                kept(_, e) => d.w.split(i, j, y, z, p, q, old, no, one, two, h, e),
+                new(b, r, in_, maybe, _, holds, is_) =>
+                    { rw(-is_); split_mixed(d, i, j, y, p, n, one, h, b, r, in_, maybe, holds, left) },
+            },
+            new(b, r, in_, maybe, cell, holds, is_) => match stored(d, j, z, q, two, e) {
+                kept(n, e) =>
+                    { rw(-is_); apart_flip(split_mixed(d, j, i, z, q, n, two, e, b, r, in_, maybe, holds, right)) },
+                new(b2, r2, in2, maybe2, cell2, holds2, is2) => {
+                    let ok :=
+                        or_right(_, _, maybe, every_one(count(c), λ a => lent_not_in(f, c, a, i) || every(count(c), λ b => lent_not_in(f, c, b, j) || parted(f, c) && g.split(a, b)), both, in_.j, in_.low));
+                    let ok :=
+                        or_right(_, _, maybe2, every_one(count(c), λ b => lent_not_in(f, c, b, j) || parted(f, c) && g.split(in_.j, b), ok, in2.j, in2.low));
+                    let ⟨parted_, ok⟩ := Bool::and_true_split(_, _, ok);
+                    let one := in_held(d, Name::root(in_.j), r, ⟨b, (under_ours(in_), holds)⟩);
+                    let two := in_held(d, Name::root(in2.j), r2, ⟨b2, (under_ours(in2), holds2)⟩);
+                    let far :=
+                        d.world.split(in_.j, in2.j, b, b2, r, r2, ok, λ e => no(Eq::trans(cell, cong_fn(outer(spots(s, c)), e).trans(cell2))), under_ours(in_), under_ours(in2), holds, holds2);
+                    rw(-is_, -is2);
+                    fact_out(Know::apart, r, r2, one, two, parted_right(d, parted_, one.j, two.j, one.low, two.low), far)
+                },
+            },
+        }
+    }
+
+    theorem born_back(
+        { k: ℕ }, { s0: Start }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path → Adr }, { c: Call },
+        { g: Facts }, { steady, fixed: ℕ → Bool }, { u: State }, { mu: Machine }, { to: Path → Adr },
+        d: Done(k, s0, f, s, m, at_, c, g, steady, fixed, u, mu, to),
+        x: Name, p: Path,
+        h: Holds(leave(c, s, u), x, p),
+    ): Born(k, s0.state, returned(k, f, c, g, steady).not_from(x), p) {
+        match x {
+            reg(r) => back_reg(c, s, u, r, λ o v => Points(v, p) → Born(k, s0.state, λ z => from_arg(o, f.not_from(Name::reg(r), z), λ l => moved(k, f, c, g, Name::reg(l), z)), p), λ h => d.w.born(Name::reg(r), p, h), λ l h => {
+                let ⟨e, holds, is_⟩ := out_points(d, _, p, d.world.sits(l), h);
+                { rw(-is_); moved_born(d, Name::reg(l), e, holds) }
+            })(h),
+            root(i) => {
+                let ⟨z, under, h⟩ := h;
+                match stored(d, i, z, p, under, h) {
+                    kept(_, h) => {
+                        let b := d.w.born(Name::root(i), p, ⟨z, (under, h)⟩);
+                        Born::mk(b.z, b.q, no_and(_, _, b.maybe), b.from_, b.under)
+                    },
+                    new(b, e, in_, maybe, _, holds, is_) => {
+                        let t := moved_born(d, Name::root(in_.j), e, ⟨b, (under_ours(in_), holds)⟩);
+                        {
+                            rw(-is_);
+                            Born::mk(t.z, t.q, and_no(_, _, every_false(count(c), λ j => lent_not_in(f, c, j, i) || moved(k, f, c, g, Name::root(j), t.z), in_.j, in_.low, or_false(_, _, maybe, t.maybe))), t.from_, t.under)
+                        }
+                    },
+                }
+            },
+        }
+    }
+
+    // ### Who is still there
+
+    theorem something_beside(k: Know, p, q: Path): something(k) → Fact(k, p, q) → ¬Below(p, q) {
+        match k {
+            nothing => λ h => impossible_ft(h),
+            beside => λ _ h => h,
+            apart => λ _ h => apart_beside(p, q, h),
+        }
+    }
+
+    theorem below_of(rest, q: Path, i: ℕ): Below([i, ..rest] ++ q, q) { ⟨i, rest, Refl()⟩ }
+
+    // The same for a place that the routine had, of an owner that isn't steady.
+    theorem still_cell(
+        { k: ℕ }, { s0: Start }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path → Adr }, { c: Call },
+        { g: Facts }, { steady, fixed: ℕ → Bool }, { u: State }, { mu: Machine }, { to: Path → Adr },
+        d: Done(k, s0, f, s, m, at_, c, g, steady, fixed, u, mu, to),
+        x: Name, p: Path,
+        ok: safe(f, c, steady, x),
+        was: (z: Name) → (q: Path) → Spot(s, z, q) → Fact(f.know(x, z), p, q),
+        z: Path, in_: Ours(count(c), spots(s, c), z),
+        is_: outer(spots(s, c))(z) = p,
+        loose: steady(in_.j) = false,
+    ): There(u.tree, z) × (to(z) = at_(outer(spots(s, c))(z))) {
+        match z {
+            [] => match ours_some(in_, Refl()) {},
+            [i, ..e] => match at_edge(i, e, in_) {
+                Inr(edge) => {
+                    let stays := same_cell(d, i, e, edge);
+                    (stays.there, stays.same_)
+                },
+                Inl(up) => {
+                    have root := under_ours(up);
+                    rw(root_of([i, ..e], up.j, in_.j, under_child(_, _, i, under_ours(up)), under_ours(in_))) in root;
+                    let at := lent_at(d.w, c, d.ok, e, up, in_.j, root);
+                    let beside :=
+                        something_beside(_, p, at.p, from_some(_, true, λ a => something(f.know(x, Name::reg(a))), at.a, at.is_).symm.trans(or_right(_, _, loose, every_one(count(c), λ j => steady(j) || from_arg(arg(c.lent, j), true, λ a => something(f.know(x, Name::reg(a)))), ok, in_.j, in_.low))), was(Name::reg(at.a), _, at.holds));
+                    match beside({
+                        rw(-(cong_fn(λ (q: Path) => [i, ..q], at.under.proof).trans(Eq::trans(outer_step(spots(s, c), i, e, ours_some(up)), is_))));
+                        below_of(at.under.witness, at.p, i)
+                    }) {}
+                },
+            },
+        }
+    }
+
+    // A place that was there and is safe has kept its address.
+    theorem still(
+        { k: ℕ }, { s0: Start }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path → Adr }, { c: Call },
+        { g: Facts }, { steady, fixed: ℕ → Bool }, { u: State }, { mu: Machine }, { to: Path → Adr },
+        d: Done(k, s0, f, s, m, at_, c, g, steady, fixed, u, mu, to), x: Name, p: Path,
+        ok: safe(f, c, steady, x),
+        was: (z: Name) → (q: Path) → Spot(s, z, q) → Fact(f.know(x, z), p, q),
+        there: There(s.tree, p),
+    ): There(Grafted(d), p) × (Layout(d)(p) = at_(p)) {
+        let ps := spots(s, c);
+        match look(d, p) {
+            theirs(_, tree, adr) => (λ e => there(Eq::trans(tree, e)), adr),
+            mine(z, in_, is_, tree, adr) => {
+                let there: There(s.tree, outer(ps)(z)) := { rw(is_); there };
+                let now: There(u.tree, z) × (to(z) = at_(outer(ps)(z))) := match firm: steady(in_.j) {
+                    true => {
+                        let now := steady_at(d, z, in_, firm);
+                        (now.fst(there_inside(s.tree, d.fit.stored, z, in_, there)), now.snd)
+                    },
+                    false => still_cell(d, x, p, ok, was, z, in_, is_, firm),
+                };
+                (
+                    { rw(-is_); graft_there(d, z, in_, now.fst) },
+                    adr.trans(now.snd.trans(cong_fn(at_, is_))),
+                )
+            },
+        }
+    }
+
+    // A slice leads to its cells also if they are somewhere else in the trees, or if the trees changed.
+    theorem cells_lead(
+        t, t2: Tree, at_, to: Path → Adr, q, q2: Path, a, n: ℕ, x: Word,
+        move: (i: ℕ) → i < n → There(t, [a + i, ..q]) → There(t2, [a + i, ..q2]) × (to([a + i, ..q2]) = at_([a + i, ..q])),
+    ): Leads(t, at_, Cell::part(q, a, n), x) → Leads(t2, to, Cell::part(q2, a, n), x) {
+        λ h => {
+            let ⟨y, word, lie⟩ := h;
+            ⟨y, (word, λ i low => {
+                let here := lie(i, low);
+                let now := move(i, low, here.fst);
+                (now.fst, now.snd.trans(here.snd))
+            })⟩
+        }
+    }
+
+    theorem leads_move(
+        t, t2: Tree, at_, to: Path → Adr, v: Cell, x: Word,
+        move: (p: Path) → Points(v, p) → There(t, p) → There(t2, p) × (to(p) = at_(p)),
+    ): Leads(t, at_, v, x) → Leads(t2, to, v, x) {
+        match v {
+            ref(p) => λ h => {
+                let now := move(p, Refl(), h.fst);
+                (now.fst, Eq::trans(h.snd, cong_fn(λ (a: Adr) => Word::adr(a), now.snd)))
+            },
+            part(q, a, n) =>
+                cells_lead(t, t2, at_, to, q, q, a, n, x, λ i low there => move(_, ⟨i, (low, Refl())⟩, there)),
+            _ => λ _ => (),
+        }
+    }
+
+    theorem live_out(
+        { k: ℕ }, { s0: Start }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path → Adr }, { c: Call },
+        { g: Facts }, { steady, fixed: ℕ → Bool }, { u: State }, { mu: Machine }, { to: Path → Adr },
+        d: Done(k, s0, f, s, m, at_, c, g, steady, fixed, u, mu, to), e: Path,
+        in_: Ours(count(c), spots(s, c), e),
+        x: Word,
+        h: Live(u.tree, to, e, x),
+    ): Live(Grafted(d), Layout(d), outer(spots(s, c))(e), x) {
+        (graft_there(d, e, in_, h.fst), Eq::trans(h.snd, cong_fn(λ (a: Adr) => Word::adr(a), place_in(d, e, in_).snd)))
+    }
+
+    theorem leads_out(
+        { k: ℕ }, { s0: Start }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path → Adr }, { c: Call },
+        { g: Facts }, { steady, fixed: ℕ → Bool }, { u: State }, { mu: Machine }, { to: Path → Adr },
+        d: Done(k, s0, f, s, m, at_, c, g, steady, fixed, u, mu, to), v: Cell, x: Word,
+    ):
+        Sits(v)
+            → ((e: Path) → Points(v, e) → Ours(count(c), spots(s, c), e))
+            → Leads(u.tree, to, v, x)
+            → Leads(Grafted(d), Layout(d), outward(spots(s, c), v), x)
+    {
+        match v {
+            ref(e) => λ _ ours h => live_out(d, e, ours(e, Refl()), _, h),
+            part(e, a, n) => λ sits ours h => {
+                rw(out_part(spots(s, c), e, a, n));
+                cells_lead(
+                    u.tree,
+                    Grafted(d),
+                    to,
+                    Layout(d),
+                    e,
+                    _,
+                    a,
+                    n,
+                    _,
+                    λ i low there => {
+                        let in_ := ours([a + i, ..e], ⟨i, (low, Refl())⟩);
+                        rw(out_spot(spots(s, c), e, n, i, low), -outer_step(spots(s, c), a + i, e, sits(e, a, n, Refl(), some_in(i, n, low))));
+                        (graft_there(d, _, in_, there), place_in(d, _, in_).snd)
+                    },
+                    h,
+                )
+            },
+            none => λ _ _ _ => (),
+            num(_) => λ _ _ _ => (),
+            node(_) => λ _ _ _ => (),
+        }
+    }
+
+    // What the caller had, and what may still be used, leads where it did.
+    theorem leads_still(
+        { k: ℕ }, { s0: Start }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path → Adr }, { c: Call },
+        { g: Facts }, { steady, fixed: ℕ → Bool }, { u: State }, { mu: Machine }, { to: Path → Adr },
+        d: Done(k, s0, f, s, m, at_, c, g, steady, fixed, u, mu, to), x: Name, v: Cell, w: Word,
+        ok: safe(f, c, steady, x),
+        held: (p: Path) → Points(v, p) → Holds(s, x, p),
+        h: Leads(s.tree, at_, v, w),
+    ): Leads(Grafted(d), Layout(d), v, w) {
+        leads_move(s.tree, Grafted(d), at_, Layout(d), v, _, λ p h there => still(d, x, p, ok, λ z q => d.w.known(x, z, p, q, held(p, h)), there), h)
+    }
+
+    // The cells of a slice that was lent, or made of what was lent, have a parent for the caller too.
+    theorem sits_out(
+        { k: ℕ }, { s0: Start }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path → Adr }, { c: Call },
+        { g: Facts }, { steady, fixed: ℕ → Bool }, { u: State }, { mu: Machine }, { to: Path → Adr },
+        d: Done(k, s0, f, s, m, at_, c, g, steady, fixed, u, mu, to),
+        v: Cell,
+        sits: Sits(v),
+        ours: (e: Path) → Points(v, e) → Ours(count(c), spots(s, c), e),
+    ): Sits(outward(spots(s, c), v)) {
+        let ps := spots(s, c);
+        let up: (e: Path) → (x: ℕ) → (e ≠ []) → Ours(count(c), ps, [x, ..e]) → outer(ps)(e) ≠ [] := λ e x some h => match at_edge(x, e, h) {
+            Inl(up) => lent_some(lent_(d), d.w.lies.top, e, up),
+            Inr(edge) => match e {
+                [] => match some(Refl()) {},
+                [j, ..e] => {
+                    let e_ := edge_is(x, j, e, edge);
+                    rw(e_) in edge;
+                    let root := ours_root(edge.in_, j, under_child(_, _, x, under_self([j])));
+                    have low := edge.in_.low;
+                    rw(root) in low;
+                    let at := place_at(d.w, c, d.ok, j, low);
+                    let go: (v: Cell) → ps(j) = v → Points(v, outer(ps)([x, j])) → place_of(v) ≠ [] := λ v => match v {
+                        ref(_) => λ is_ _ _ => edge.alone(Ours::mk(j, [], low, Refl(), cong_fn(is_ref, is_))),
+                        part(q, a, n) =>
+                            λ is_ h => d.w.sits(at.a, q, a, n, at.holds.trans(is_), some_in(h.witness, n, h.proof.fst)),
+                        _ => λ _ h _ => match h {},
+                    };
+                    { rw(e_); go(_, Refl(), edge_point(x, [j], edge, j, under_child(_, _, x, under_self([j])))) }
+                },
+            },
+        };
+        match v {
+            part(e, a, n) => λ q b m h some none_ => {
+                let h := out_part(ps, e, a, n).symm.trans(h);
+                rw(-part_long(h)) in some;
+                up(e, a + 0, sits(e, a, n, Refl(), some), ours(_, ⟨0, (some, Refl())⟩), Eq::trans(out_spot(ps, e, n, 0, some), cong_fn(place_of, h).trans(none_)))
+            },
+            ref(_) => no_part(()),
+            none => no_part(()),
+            num(_) => no_part(()),
+            node(_) => no_part(()),
+        }
+    }
+
+    theorem lies_back(
+        { k: ℕ }, { s0: Start }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path → Adr }, { c: Call },
+        { g: Facts }, { steady, fixed: ℕ → Bool }, { u: State }, { mu: Machine }, { to: Path → Adr },
+        d: Done(k, s0, f, s, m, at_, c, g, steady, fixed, u, mu, to),
+    ): Lies(k, s0.fixed, Grafted(d), Layout(d), mu.mem) {
+        let ps := spots(s, c);
+        let a := lent_(d);
+        let l := d.w.lies;
+        let r := d.world.lies;
+        Lies::mk(
+            λ q i h => match whose(d, q) {
+                mine(z, _, loose, _, tree, adr) =>
+                    cong_fn(mu.mem.at, adr).trans(r.number(z, i, out_num(ps, _, i, Eq::trans(tree, h)))),
+                theirs(no, tree, adr) => {
+                    let h := tree.symm.trans(h);
+                    cong_fn(mu.mem.at, adr).trans(theirs_kept(d, q, there_(s.tree, q, _, h, ()), no).same_.trans(l.number(q, i, h)))
+                },
+            },
+            λ q i h => match whose(d, q) {
+                mine(z, in_, loose, is_, tree, adr) =>
+                    cong_fn(mu.mem.at, adr).trans(r.points(z, i, out_node(ps, _, i, Eq::trans(tree, h))).trans(cong_fn(λ (a: Adr) => Word::adr(a), edge_in(d, 0, q, z, in_, is_).symm))),
+                theirs(no, tree, adr) => {
+                    let h := tree.symm.trans(h);
+                    cong_fn(mu.mem.at, adr).trans(theirs_kept(d, q, there_(s.tree, q, _, h, ()), no).same_.trans(l.points(q, i, h).trans(cong_fn(λ (a: Adr) => Word::adr(a), edge(d, 0, q, no).symm))))
+                },
+            },
+            λ q i h j => match whose(d, q) {
+                mine(z, in_, loose, is_, tree, _) =>
+                    edge_in(d, j, q, z, in_, is_).trans(r.row(z, i, out_node(ps, _, i, Eq::trans(tree, h)), j).trans(cong_fn(λ (a: Adr) => Adr::mk(a.block, j), edge_in(d, 0, q, z, in_, is_).symm))),
+                theirs(no, tree, _) =>
+                    edge(d, j, q, no).trans(l.row(q, i, Eq::trans(tree, h), j).trans(cong_fn(λ (a: Adr) => Adr::mk(a.block, j), edge(d, 0, q, no).symm))),
+            },
+            λ q h => match whose(d, q) {
+                mine(z, _, loose, _, tree, adr) =>
+                    cong_fn(λ (a: Adr) => mu.mem.used(a.block), adr).trans(r.used(z, mine_there(d, q, z, tree, h))),
+                theirs(no, tree, adr) =>
+                    cong_fn(λ (a: Adr) => mu.mem.used(a.block), adr).trans(theirs_kept(d, q, theirs_there(d, q, tree, h), no).used),
+            },
+            λ q p h i e => match whose(d, q) {
+                mine(z, in_, loose, is_, tree, adr) => match whose(d, p) {
+                    mine(y, _, _, is2, tree2, adr2) =>
+                        Inl(is_.symm.trans(cong_fn(outer(ps), not_both_(r.apart(z, y, mine_there(d, q, z, tree, h), mine_there(d, p, y, tree2, i), Eq::trans(adr, e.trans(adr2))), not_fixed_in(in_, loose))).trans(is2))),
+                    theirs(no, tree2, adr2) =>
+                        match theirs_kept(d, p, theirs_there(d, p, tree2, i), no).foreign(z, not_fixed_in(in_, loose), mine_there(d, q, z, tree, h)).fst(Eq::trans(adr, Eq::trans(e, adr2))) {},
+                },
+                theirs(no, tree, adr) => match whose(d, p) {
+                    mine(y, in2, loose2, _, tree2, adr2) =>
+                        match theirs_kept(d, q, theirs_there(d, q, tree, h), no).foreign(y, not_fixed_in(in2, loose2), mine_there(d, p, y, tree2, i)).fst(Eq::trans(adr2.symm, Eq::trans(e.symm, adr))) {},
+                    theirs(_, tree2, adr2) =>
+                        l.apart(q, p, theirs_there(d, q, tree, h), theirs_there(d, p, tree2, i), Eq::trans(adr.symm, Eq::trans(e, adr2))),
+                },
+            },
+            λ q i h p there e => match whose(d, q) {
+                mine(z, in_, loose, is_, tree, _) => {
+                    let node := out_node(ps, _, i, Eq::trans(tree.symm, h));
+                    let e := Eq::trans(e, cong_fn(λ (a: Adr) => a.block, edge_in(d, 0, q, z, in_, is_)));
+                    match whose(d, p) {
+                        mine(y, _, loose2, is2, tree2, adr2) => {
+                            let ⟨j, own⟩ := not_both_(r.own(z, i, node, y, mine_there(d, p, y, tree2, there), Eq::trans(cong_fn(λ (a: Adr) => a.block, adr2.symm), e)), not_fixed_in(in_, loose));
+                            Inl(⟨j, Eq::trans(is2.symm, Eq::trans(cong_fn(outer(ps), own), Eq::trans(outer_step(ps, j, z, ours_some(in_)), cong_fn(λ (q: Path) => [j, ..q], is_))))⟩)
+                        },
+                        theirs(no, tree2, adr2) =>
+                            match theirs_kept(d, p, theirs_there(d, p, tree2, there), no).foreign(z, not_fixed_in(in_, loose), there_(u.tree, z, _, node, ())).snd(i, node, Eq::trans(e.symm, cong_fn(λ (a: Adr) => a.block, adr2))) {},
+                    }
+                },
+                theirs(no, tree, _) => {
+                    let node := Eq::trans(tree.symm, h);
+                    let e := Eq::trans(e, cong_fn(λ (a: Adr) => a.block, edge(d, 0, q, no)));
+                    match whose(d, p) {
+                        mine(y, in2, loose2, is2, tree2, adr2) => {
+                            let ⟨j, own⟩ := own_back(d, q, i, node, no, y, in2, not_fixed_in(in2, loose2), mine_there(d, p, y, tree2, there), Eq::trans(cong_fn(λ (a: Adr) => a.block, adr2.symm), e));
+                            Inl(⟨j, Eq::trans(is2.symm, own)⟩)
+                        },
+                        theirs(_, tree2, adr2) =>
+                            l.own(q, i, node, p, theirs_there(d, p, tree2, there), Eq::trans(cong_fn(λ (a: Adr) => a.block, adr2.symm), e)),
+                    }
+                },
+            },
+            match whose(d, []) {
+                mine(z, in_, loose, is_, _, _) => match lent_some(a, l.top, z, in_, is_) {},
+                theirs(_, tree, _) => Eq::trans(tree, l.top),
+            },
+            λ j h => match whose(d, [j]) {
+                mine(z, in_, loose, is_, _, _) => l.no_more(j, whole(d, j, z, in_, is_).fst),
+                theirs(_, tree, _) => l.no_more(j, theirs_there(d, [j], tree, h)),
+            },
+            λ i j q h => match whose(d, [j, ..q]) {
+                mine(z, in_, loose, is_, tree, _) => {
+                    let below: There(Grafted(d), outer(ps)([i, ..z])) :=
+                        {
+                            rw(-(Eq::trans(outer_step(ps, i, z, ours_some(in_)), cong_fn(λ (q: Path) => [i, ..q], is_)).symm));
+                            h
+                        };
+                    match lies_in(r, i, z, ours_some(in_), mine_there(d, _, [i, ..z], place_in(d, [i, ..z], ours_child(z, i, in_)).fst, below)) {
+                        Inl(node) => {
+                            let ⟨last, up, fits⟩ := node;
+                            Inl(⟨last, (Eq::trans(tree, cong_fn(outward(ps), up)), fits)⟩)
+                        },
+                        Inr(slice) =>
+                            match edge_there(d, z, in_, slice.witness, slice.proof.fst.fst, slice.proof.snd) {},
+                    }
+                },
+                theirs(no, tree, _) => match l.up(i, j, q, match whose(d, [i, j, ..q]) {
+                    mine(z, in_, loose, is_, _, _) => {
+                        let o := mouth(i, [j, ..q], no, z, in_, loose, is_);
+                        { rw(-(Eq::trans(cong_fn(outer(ps), o.is_).symm, is_))); a.there(o.i, o.e, o.edge) }
+                    },
+                    theirs(_, tree2, _) => theirs_there(d, _, tree2, h),
+                }) {
+                    Inl(node) => {
+                        let ⟨last, up, fits⟩ := node;
+                        Inl(⟨last, (Eq::trans(tree, up), fits)⟩)
+                    },
+                    Inr(slice) =>
+                        Inr(((slice.fst.fst, Eq::trans(cong_fn(λ (q: Path) => Grafted(d)([j, ..q]), slice.fst.fst.symm), Eq::trans(tree, Eq::trans(cong_fn(λ (q: Path) => s.tree([j, ..q]), slice.fst.fst), slice.fst.snd)))), slice.snd)),
+                },
+            },
+            λ q => match whose(d, q) {
+                mine(z, in_, _, _, tree, _) => {
+                    rw(Grafted, tree);
+                    sits_out(d, _, r.seated(z), λ e h => in_held(d, Name::root(in_.j), e, ⟨z, (under_ours(in_), h)⟩))
+                },
+                theirs(_, tree, _) => { rw(Grafted, tree); l.seated(q) },
+            },
+            λ q i h j fits => match whose(d, q) {
+                mine(z, in_, loose, is_, tree, _) =>
+                    {
+                        rw(-(Eq::trans(outer_step(ps, j, z, ours_some(in_)), cong_fn(λ (q: Path) => [j, ..q], is_))));
+                        graft_there(d, [j, ..z], ours_child(z, j, in_), r.down(z, i, out_node(ps, _, i, Eq::trans(tree.symm, h)), j, fits))
+                    },
+                theirs(no, tree, _) => match whose(d, [j, ..q]) {
+                    mine(z, in_, loose, is_, tree2, _) => λ e => {
+                        let o := mouth(j, q, no, z, in_, loose, is_);
+                        same_cell(d, o.i, o.e, o.edge).there(Eq::trans(cong_fn(u.tree, o.is_.symm), out_some(ps, _, Eq::trans(tree2.symm, e))))
+                    },
+                    theirs(_, tree2, _) =>
+                        λ e => l.down(q, i, Eq::trans(tree.symm, h), j, fits, Eq::trans(tree2.symm, e)),
+                },
+            },
+        )
+    }
+
+    // An owner of the caller's: its own cell was there before, at the same address.
+    theorem root_back(
+        { k: ℕ }, { s0: Start }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path → Adr }, { c: Call },
+        { g: Facts }, { steady, fixed: ℕ → Bool }, { u: State }, { mu: Machine }, { to: Path → Adr },
+        d: Done(k, s0, f, s, m, at_, c, g, steady, fixed, u, mu, to), j: ℕ,
+        there: There(Grafted(d), [j]),
+    ): There(s.tree, [j]) × (Layout(d)([j]) = at_([j])) {
+        match look(d, [j]) {
+            mine(z, in_, is_, _, adr) => {
+                let two := whole(d, j, z, in_, is_);
+                (two.fst, adr.trans(two.snd.trans(cong_fn(at_, is_))))
+            },
+            theirs(_, tree, adr) => (theirs_there(d, [j], tree, there), adr),
+        }
+    }
+
+    // What was lent of a slice are its cells, and no place above them.
+    theorem no_slice(
+        { k: ℕ }, { s0: Start }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path → Adr }, { c: Call },
+        { g: Facts }, { steady, fixed: ℕ → Bool }, { u: State }, { mu: Machine }, { to: Path → Adr },
+        d: Done(k, s0, f, s, m, at_, c, g, steady, fixed, u, mu, to),
+        i: ℕ, e: Path,
+        h: Ours(count(c), spots(s, c), e),
+        there: There(s.tree, [i, ..outer(spots(s, c))(e)]),
+        none_: s.tree(outer(spots(s, c))(e)) = Cell::none,
+    ): False {
+        let a := lent_(d);
+        let l := d.w.lies;
+        match lies_in(l, i, _, lent_some(a, l.top, e, h), there) {
+            Inl(node) => {
+                let ⟨last, is_, _⟩ := node;
+                some_ne_none((), is_.symm.trans(none_))
+            },
+            Inr(slice) => {
+                let ⟨x, is_, _⟩ := slice;
+                match e {
+                    [] => ours_some(h, Refl()),
+                    [j, ..e] => match at_edge(j, e, h) {
+                        Inl(up) =>
+                            lent_some(a, l.top, e, up, same_tail(outer_step(spots(s, c), j, e, ours_some(up)).symm.trans(is_.fst))),
+                        Inr(edge) => a.there(j, e, edge, none_),
+                    },
+                }
+            },
+        }
+    }
+
+    // The cells of the caller's trees that have no parent there: the owners' own, and those of a slice.
+    theorem cell_back(
+        { k: ℕ }, { s0: Start }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path → Adr }, { c: Call },
+        { g: Facts }, { steady, fixed: ℕ → Bool }, { u: State }, { mu: Machine }, { to: Path → Adr },
+        d: Done(k, s0, f, s, m, at_, c, g, steady, fixed, u, mu, to), i: ℕ, q: Path,
+        there: There(s.tree, [i, ..q]),
+        none_: s.tree(q) = Cell::none,
+    ): Stays(s.tree, Grafted(d), at_, Layout(d), i, q) {
+        let ps := spots(s, c);
+        let not_ours: (e: Path) → Ours(count(c), ps, e) → outer(ps)(e) ≠ q :=
+            λ e h is_ => no_slice(
+                d,
+                i,
+                e,
+                h,
+                { rw(is_); there },
+                cong_fn(s.tree, is_).trans(none_),
+            );
+        let alone: Grafted(d)(q) = Cell::none := match look(d, q) {
+            mine(e, h, is_, _, _) => match not_ours(e, h, is_) {},
+            theirs(_, tree, _) => tree.trans(none_),
+        };
+        match look(d, [i, ..q]) {
+            theirs(_, tree, adr) => Stays::mk(λ e => there(Eq::trans(tree, e)), alone, adr),
+            mine(z, in_, is_, _, adr) => match z {
+                [] => match ours_some(in_, Refl()) {},
+                [x, ..e] => match at_edge(x, e, in_) {
+                    Inl(up) =>
+                        match not_ours(e, up, same_tail(outer_step(ps, x, e, ours_some(up)).symm.trans(is_))) {},
+                    Inr(edge) => {
+                        let stays := same_cell(d, x, e, edge);
+                        Stays::mk(
+                            { rw(-is_); graft_there(d, _, in_, stays.there) },
+                            alone,
+                            adr.trans(stays.same_.trans(cong_fn(at_, is_))),
+                        )
+                    },
+                },
+            },
+        }
+    }
+
+    theorem back_right(
+        { k: ℕ }, { s0: Start }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path → Adr }, { c: Call },
+        { g: Facts }, { steady, fixed: ℕ → Bool }, { u: State }, { mu: Machine }, { to: Path → Adr },
+        d: Done(k, s0, f, s, m, at_, c, g, steady, fixed, u, mu, to),
+    ): World(k, s0, returned(k, f, c, g, steady), leave(c, s, u), leave_machine(c, m, mu), Layout(d)) {
+        let ps := spots(s, c);
+        World::mk(
+            lies_back(d),
+            λ j q yes under => match whose(d, q) {
+                theirs(_, tree, _) => tree.trans(d.w.same_(j, q, yes, under)),
+                mine(z, in_, loose, is_, _, _) =>
+                    match not_fixed_in(in_, loose, stays_(d, z, in_, ⟨j, (yes, { rw(is_); under })⟩)) {},
+            },
+            λ j there => {
+                let cell := root_back(d, j, there);
+                Eq::trans(d.w.roots(j, cell.fst), cell.snd)
+            },
+            λ j there => d.w.still(j, root_back(d, j, there).fst),
+            λ r => back_reg(c, s, u, r, λ _ v => Sits(v), d.w.sits(r), λ l => sits_out(d, _, d.world.sits(l), λ e h => in_held(d, Name::reg(l), e, h))),
+            λ r n => {
+                let go: (o: Option<ℕ>) → from_arg(o, s.regs(r), λ l => outward(ps, u.regs(l))) = Cell::num(n) → from_arg(o, m.regs(r), mu.regs) = Word::num(n) := λ o => match o {
+                    None => λ h => d.w.words(r, n, h),
+                    Some(l) => λ h => d.world.words(l, n, out_num(ps, _, n, h)),
+                };
+                go(pick(c.back, r))
+            },
+            λ r => {
+                let go: (o: Option<ℕ>) → from_arg(o, f.use_(Name::reg(r)) && safe(f, c, steady, Name::reg(r)), λ l => g.use_(Name::reg(l))) → Leads(Grafted(d), Layout(d), from_arg(o, s.regs(r), λ l => outward(ps, u.regs(l))), from_arg(o, m.regs(r), mu.regs)) := λ o => match o {
+                    None => λ may => {
+                        have two := Bool::and_true_split(_, _, may);
+                        leads_still(d, Name::reg(r), _, _, two.right, λ _ h => h, d.w.live(r, two.left))
+                    },
+                    Some(l) =>
+                        λ may => leads_out(d, _, _, d.world.sits(l), λ e h => in_held(d, Name::reg(l), e, h), d.world.live(l, may)),
+                };
+                go(pick(c.back, r))
+            },
+            λ j z may under => {
+                let ⟨two, new⟩ := Bool::and_true_split(_, _, may);
+                have two := Bool::and_true_split(_, _, two);
+                match look(d, z) {
+                    mine(b, in_, is_, tree, adr) => {
+                        let usable :=
+                            or_right(
+                                _,
+                                _,
+                                out_of(d.w, c, d.ok, j, b, in_, { rw(is_); under }),
+                                every_one(count(c), λ i => lent_not_in(f, c, i, j) || g.use_(Name::root(i)), new, in_.j, in_.low),
+                            );
+                        have lo :=
+                            leads_out(d, _, _, d.world.lies.seated(b), λ e h => in_held(d, Name::root(in_.j), e, ⟨b, (under_ours(in_), h)⟩), d.world.stored(in_.j, b, usable, under_ours(in_)));
+                        rw(-tree, -adr) in lo;
+                        lo
+                    },
+                    theirs(no, tree, adr) => {
+                        have lo := leads_if(Grafted(d), Layout(d), s.tree(z), mu.mem.at(at_(z)), λ there => {
+                            have ls :=
+                                leads_still(d, Name::root(j), _, _, two.right, λ _ h => ⟨z, (under, h)⟩, d.w.stored(j, z, two.left, under));
+                            rw(-theirs_kept(d, z, there, λ z h _ => no(z, h)).same_) in ls;
+                            ls
+                        });
+                        rw(-tree, -adr) in lo;
+                        lo
+                    },
+                }
+            },
+            λ x y p q h e => known_back(d, x, y, p, q, h, e),
+            λ i j y z p q ok no one two h e => split_back(d, i, j, y, z, p, q, ok, no, one, two, h, e),
+            λ x p h => born_back(d, x, p, h),
+            λ r => {
+                let go: (o: Option<ℕ>) → from_arg(o, f.use_(Name::reg(r)) && safe(f, c, steady, Name::reg(r)), λ l => g.use_(Name::reg(l))) → from_arg(o, s.regs(r), λ l => outward(ps, u.regs(l))) = Cell::none → False := λ o => match o {
+                    None => λ may h => d.w.holds(r, Bool::and_true_split(_, _, may).left, h),
+                    Some(l) => λ may h => d.world.holds(l, may, out_none(ps, _, h)),
+                };
+                go(pick(c.back, r))
+            },
+        )
+    }
+
+    theorem kept_back(
+        { k: ℕ }, { s0: Start }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path → Adr }, { c: Call },
+        { g: Facts }, { steady, fixed: ℕ → Bool }, { u: State }, { mu: Machine }, { to: Path → Adr },
+        d: Done(k, s0, f, s, m, at_, c, g, steady, fixed, u, mu, to), firm: ℕ → Bool,
+        ok: keeps_firm(k, f, c, steady, firm),
+    ): Kept(s0.fixed, firm, s, m, at_, leave(c, s, u), leave_machine(c, m, mu), Layout(d)) {
+        let ps := spots(s, c);
+        Kept::mk(
+            λ a used foreign => {
+                let two :=
+                    d.kept.others(a, used, foreign_in(fixed, s.tree, at_, count(c), ps, a, λ q in_ loose there => foreign(outer(ps)(q), λ g => loose(stays_(d, q, in_, g)), there)));
+                (two.fst, λ q free_ h => match whose(d, q) {
+                    mine(z, in_, loose, is_, tree, adr) => {
+                        let f := two.snd(z, not_fixed_in(in_, loose), mine_there(d, q, z, tree, h));
+                        (λ e => f.fst(Eq::trans(adr, e)), λ n node e => f.snd(n, out_node(ps, _, n, Eq::trans(tree, node)), cong_fn(λ (a: Adr) => a.block, edge_in(d, 0, q, z, in_, is_).symm).trans(e)))
+                    },
+                    theirs(no, tree, adr) => {
+                        let f := foreign(q, free_, theirs_there(d, q, tree, h));
+                        (λ e => f.fst(Eq::trans(adr, e)), λ n node e => f.snd(n, Eq::trans(tree, node), cong_fn(λ (a: Adr) => a.block, edge(d, 0, q, no).symm).trans(e)))
+                    },
+                })
+            },
+            λ i q p yes above below _ => match look(d, q) {
+                theirs(_, tree, adr) => (λ there e => there(Eq::trans(tree, e)), adr),
+                mine(z, in_, is_, _, adr) => {
+                    let under := under_trans(_, _, [i], above, below);
+                    let firm_: steady(in_.j) := match st: steady(in_.j) {
+                        true => st,
+                        false => {
+                            let at := lent_at(d.w, c, d.ok, z, in_, in_.j, under_ours(in_));
+                            let ⟨n, low, u2⟩ := under_root(d.w.lies, _, at.there);
+                            let under2: Under(outer(ps)(z), [i]) := { rw(is_); under };
+                            rw(root_of(_, n, i, under_trans(_, _, [n], at.under, u2), under2)) in low;
+                            let all :=
+                                or_right(_, _, cong_fn(Bool::not, yes).trans(Refl()), every_one(k, λ i => ! firm(i) || every(count(c), λ j => steady(j) || lent_not_in(f, c, j, i)), ok, i, low));
+                            let one :=
+                                every_one(count(c), λ j => steady(j) || lent_not_in(f, c, j, i), all, in_.j, in_.low);
+                            impossible_ft(out_of(d.w, c, d.ok, i, z, in_, under2).symm.trans(or_right(_, _, st, one)))
+                        },
+                    };
+                    let now := steady_at(d, z, in_, firm_);
+                    (
+                        λ there => {
+                            rw(-is_);
+                            graft_there(d, z, in_, now.fst(there_inside(s.tree, d.fit.stored, z, in_, {
+                                rw(is_);
+                                there
+                            })))
+                        },
+                        adr.trans(now.snd.trans(cong_fn(at_, is_))),
+                    )
+                },
+            },
+            λ i q there none_ => cell_back(d, i, q, there, none_),
+            λ _ => Refl(),
+        )
+    }
+}
