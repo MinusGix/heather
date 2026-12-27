@@ -84,18 +84,12 @@ namespace Link {
                 if old: s.connected(e.a, e.b) = true {
                     let ⟨kept, few⟩ := rest(s, f, made, same);
                     have there: f.label(e.a) = f.label(e.b) := same(e.a, e.b, in_a, in_b).mp(known.mp(old));
-                    ⟨Eq::trans(kept, Condition::taken(there)), {
-                        rw(one_more);
-                        by omega
-                    }⟩
+                    ⟨Eq::trans(kept, Condition::taken(there)), { rw(one_more); by omega }⟩
                 } else {
                     let ⟨kept, few⟩ := rest(_, _, UnionFind::Made::Union(n, s, made, e.a, e.b), UnionFind::follows_union(made, same, e, in_a, in_b));
                     have new: ¬(f.label(e.a) = f.label(e.b)) :=
                         λ h => old(known.mpr(same(e.a, e.b, in_a, in_b).mpr(h)));
-                    ⟨Eq::trans(kept, Condition::skipped(new)), {
-                        rw(one_more);
-                        by omega
-                    }⟩
+                    ⟨Eq::trans(kept, Condition::skipped(new)), { rw(one_more); by omega }⟩
                 }
             },
         }

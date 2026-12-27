@@ -3,7 +3,7 @@ import std::finite;
 
 // A set is what it says about each value.
 struct Set<A> {
-    holds: A → Sort
+    holds: A → Sort,
 }
 
 namespace Set<A> {
@@ -27,7 +27,7 @@ namespace Set<A> {
     theorem union_comm(s, t: Set<A>): s ∪ t ⊆ t ∪ s {
         λ a h => match h {
             Inl(x) => Inr(x),
-            Inr(y) => Inl(y)
+            Inr(y) => Inl(y),
         }
     }
 
@@ -58,7 +58,7 @@ theorem argument: Set::Within([1], [1]) { λ a h => h }
 
 // The function of the instance can be written out.
 struct Sack<A> {
-    items: List<A>
+    items: List<A>,
 }
 
 instance<A> Operator::FromList<Sack<A>, A> { from_list := λ xs _ => Sack { items: xs } }
@@ -81,7 +81,7 @@ theorem computed: ∑ x ∈ [1, 2, 3], x = 6 { Refl() }
 
 // The sign can belong to a test. In a statement it then says that the test is true.
 struct Bag<A: Compare> {
-    items: FinSet<A>
+    items: FinSet<A>,
 }
 
 namespace Bag<A: Compare> {
@@ -119,11 +119,11 @@ fn all_test(p: Decide<∀ x: ℕ, x ^ 2 = x>) → Bool { p.bit }
 
 // A type that needs an instance has the literals too.
 class Keyed<A> {
-    key: A → ℕ
+    key: A → ℕ,
 }
 
 class Ranked<A: Keyed> {
-    top: A
+    top: A,
 }
 
 inst fn keyed_nat → Keyed<ℕ> { Keyed { key: λ n => n } }
@@ -131,7 +131,7 @@ inst fn keyed_nat → Keyed<ℕ> { Keyed { key: λ n => n } }
 inst fn ranked_nat → Ranked<ℕ> { Ranked { top: 0 } }
 
 struct Pile<A: Ranked> {
-    items: List<A>
+    items: List<A>,
 }
 
 namespace Pile<A: Ranked> {
@@ -144,14 +144,14 @@ namespace Pile<A: Ranked> {
 fn arms(n: ℕ) → Pile<ℕ> {
     match n {
         0 => [],
-        k + 1 => [k]
+        k + 1 => [k],
     }
 }
 
 fn later_arm(b: Bool) → Pile<ℕ> {
     match b {
         true => [1],
-        false => ([])
+        false => ([]),
     }
 }
 
@@ -170,7 +170,7 @@ theorem some_list: Some([1]) = Some(Cons(1, Nil)) { Refl() }
 fn first_of_some → ℕ {
     match Some([1, 2]) {
         Some(xs) => xs.len(),
-        None => 0
+        None => 0,
     }
 }
 
@@ -185,13 +185,13 @@ theorem neither(p: Pile<ℕ>): [] + p = p { Refl() }
 namespace Own {
     inductive List<A> {
         Nil,
-        Cons(x: A, xs: List<A>)
+        Cons(x: A, xs: List<A>),
     }
 
     fn copied<A>(xs: List<A>) → List<A> {
         match xs {
             Nil => Nil,
-            Cons(x, rest) with (more) => Cons(x, more)
+            Cons(x, rest) with (more) => Cons(x, more),
         }
     }
 
@@ -201,12 +201,12 @@ namespace Own {
 // A type can ask for a list of a certain length. How long it is gets counted where the list is written.
 struct Row<A, n: ℕ> {
     items: List<A>,
-    size: items.len() = n
+    size: items.len() = n,
 }
 
 instance<A, n: ℕ> Operator::FromList<Row<A, n>, A> {
     fits := λ xs => xs.len() = n,
-    from_list := λ xs size => Row { items: xs, size: size }
+    from_list := λ xs size => Row { items: xs, size: size },
 }
 
 fn Row::three → Row<ℕ, 3> { [1, 2, 3] }
@@ -227,13 +227,17 @@ theorem Row::width_is: Row::width<ℕ>([4, 5, 6]) = 3 { Refl() }
 
 // `++` is for the type of what it joins, where several types have it.
 struct Log {
-    lines: List<ℕ>
+    lines: List<ℕ>,
 }
 
 fn Log::append as ++ (a, b: Log) → Log { Log { lines: a.lines ++ b.lines } }
 
-theorem log_lines(a, b: Log, xs: List<ℕ>): (a ++ b).lines ++ xs = a.lines ++ (b.lines ++ xs) { append_assoc(a.lines, b.lines, xs) }
+theorem log_lines(a, b: Log, xs: List<ℕ>): (a ++ b).lines ++ xs = a.lines ++ (b.lines ++ xs) {
+    append_assoc(a.lines, b.lines, xs)
+}
 
 fn listed_after(xs: List<ℕ>) → List<ℕ> { [1, 2] ++ xs ++ [] }
 
-theorem listed_first(xs: List<ℕ>): [] ++ xs = xs ∧ [1] ++ [2] = [1, 2] ∧ (listed_after([3])).sum(λ x => x) = 6 { by ground(listed_after) }
+theorem listed_first(xs: List<ℕ>): [] ++ xs = xs ∧ [1] ++ [2] = [1, 2] ∧ listed_after([3]).sum(λ x => x) = 6 {
+    by ground(listed_after)
+}

@@ -1,5 +1,6 @@
 import support;
-fn put_at<A>(xs: List<A>, i: Nat, v: A) -> List<A> {
+
+fn put_at<A>(xs: List<A>, i: Nat, v: A) → List<A> {
     match xs generalizing (i) {
         Nil => Nil,
         Cons(x, t) with (ih) => match i {
@@ -8,7 +9,9 @@ fn put_at<A>(xs: List<A>, i: Nat, v: A) -> List<A> {
         },
     }
 }
-theorem put_head<A>(x, v: A, t: List<A>): put_at(Cons(x, t), 0, v) == Cons(v, t) = Refl();
+
+theorem put_head<A>(x, v: A, t: List<A>): put_at(Cons(x, t), 0, v) == Cons(v, t) { Refl() }
+
 theorem len_put_at<A>(xs: List<A>, i: Nat, v: A): len(put_at(xs, i, v)) == len(xs) {
     match xs generalizing (i) {
         Nil => Refl(),

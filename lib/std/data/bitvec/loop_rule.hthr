@@ -28,8 +28,5 @@ theorem Loop::word_rule<S>(
         rw(end) in before;
         before.right
     };
-    ?start := {
-        rw(BitVec::starts(w));
-        ⟨by omega, start⟩
-    };
+    ?start := { rw(BitVec::starts(w)); ⟨by omega, start⟩ };
 }

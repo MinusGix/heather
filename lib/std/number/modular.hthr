@@ -137,10 +137,7 @@ namespace Mod {
             trans: λ x y z h g => trans(x, y, z, h, g),
             of_nat,
             of_nat_zero: Refl(),
-            of_nat_succ: λ k => {
-                rw(of_add(n, OfNat(k), 1), iadd_comm(OfNat(k), 1));
-                Refl()
-            },
+            of_nat_succ: λ k => { rw(of_add(n, OfNat(k), 1), iadd_comm(OfNat(k), 1)); Refl() },
             add_congr: λ x x2 y y2 h g => by rw(h, g),
             add_assoc: λ x y z => add_assoc(x, y, z),
             add_comm: λ x y => add_comm(x, y),
@@ -276,10 +273,7 @@ theorem pow_fast({ n: ℕ }, x: Mod(n), e: ℕ): x ^ e = fast_pow(x, e) {
     ?step := λ e smaller x => {
         rw(fast_pow_eq(x, e));
         match eq_dec(e, 0) {
-            Inl(none) => {
-                rw(Condition::taken(none), none);
-                Refl()
-            },
+            Inl(none) => { rw(Condition::taken(none), none); Refl() },
             Inr(some) => {
                 have half: (x ^ 2) ^ (e / 2) = fast_pow(x ^ 2, e / 2) := smaller(e / 2, by omega, x ^ 2);
                 rw(Condition::skipped(some), -half);

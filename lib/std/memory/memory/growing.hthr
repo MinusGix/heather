@@ -258,15 +258,9 @@ theorem one_is_few: (1: u64) <= most_pages { by omega }
 
 theorem one_is_some: (1: u64) <= 1 { by omega }
 
-theorem first_aligned({ long: u64 }, none: long = 0): ((long >> 9) << 9) = long {
-    rw(none);
-    Refl()
-}
+theorem first_aligned({ long: u64 }, none: long = 0): ((long >> 9) << 9) = long { rw(none); Refl() }
 
-theorem first_low({ long: u64 }, none: long = 0): 512 * (1: u64) <= most_words - long {
-    rw(none);
-    by omega
-}
+theorem first_low({ long: u64 }, none: long = 0): 512 * (1: u64) <= most_words - long { rw(none); by omega }
 
 struct PieceThere(start, count, long: u64) {
     region: Region(count),

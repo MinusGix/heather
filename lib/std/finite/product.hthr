@@ -128,10 +128,7 @@ namespace List<A: Compare> {
         match xs {
             [] => λ u => ⟨
                 λ h => match h {
-                    Inl(e) => {
-                        rw(e);
-                        FinSet::le_refl(_)
-                    },
+                    Inl(e) => { rw(e); FinSet::le_refl(_) },
                     Inr(none) => match none {},
                 },
                 λ h => Inl(FinSet::le_antisymm(h, λ a none => impossible_ft(none))),

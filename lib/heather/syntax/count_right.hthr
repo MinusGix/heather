@@ -72,10 +72,7 @@ namespace Automaton {
                 have cons_le := max_depth_cons_le(values, one, more);
                 ⟨w.left, by omega⟩
             },
-            Stay(_) => {
-                rw(Counts, max_depth);
-                ⟨w.left, if _ { w.right } else { shallow }⟩
-            },
+            Stay(_) => { rw(Counts, max_depth); ⟨w.left, if _ { w.right } else { shallow }⟩ },
         }
     }
 
@@ -213,10 +210,7 @@ namespace Automaton {
             match chars {
                 [] => {
                     have depth_eq := IsNest::depth_is(is);
-                    have empty_p: pieces([], values) = [] := {
-                        rw(pieces);
-                        Refl()
-                    };
+                    have empty_p: pieces([], values) = [] := { rw(pieces); Refl() };
                     rw(empty_p, Counts, placed, max_depth);
                     ⟨by omega, by omega⟩
                 },

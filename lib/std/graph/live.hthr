@@ -87,10 +87,7 @@ namespace Code<V: Compare, R: Compare> {
         a ∈ code.graph.nodes → Needs(code, r, a, via) → r ∈ code.live().at(a)
     {
         match via generalizing (a) {
-            [] => λ here read => {
-                rw(-(code.live_eq(here)));
-                FinSet::le_union_left(_, _, r, read)
-            },
+            [] => λ here read => { rw(-(code.live_eq(here))); FinSet::le_union_left(_, _, r, read) },
             [b, ..t] with (ih) => λ here needs => {
                 let ⟨e, kept, rest⟩ := needs;
                 let after := code.flow().after(code.live().at, a);

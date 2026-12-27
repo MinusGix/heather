@@ -23,9 +23,6 @@ theorem same_term<A>(
     same: i = j,
     { low: i < n }, { low': j < n },
 ): f(i, low) = f(j, low') {
-    have any: ∀ low: i < n, f(i, low) = f(j, low') := {
-        rw(same);
-        λ low => by rw(le_unique(_, _, low, low'))
-    };
+    have any: ∀ low: i < n, f(i, low) = f(j, low') := { rw(same); λ low => by rw(le_unique(_, _, low, low')) };
     any(low)
 }

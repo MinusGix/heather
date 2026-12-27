@@ -1280,9 +1280,9 @@ fn source_layout(source: &str, ast: &Ast<'_>, inline: &HashMap<usize, usize>, ru
         // `(e: T)` is a `let` with a colon for a name. It begins a line only
         // where the author made it.
         let i = index(stmt.span.start);
-        if matches!(stmt.kind, Stmt::Bind { name, .. } if ast[name.kind] == ":") {
-            if rules.mends || i == 0 || !source[tokens[i-1].span.end as usize..tokens[i].span.start as usize].contains('\n') { continue }
-        }
+        if matches!(stmt.kind, Stmt::Bind { name, .. } if ast[name.kind] == ":")
+            && (rules.mends || i == 0 || !source[tokens[i-1].span.end as usize..tokens[i].span.start as usize].contains('\n'))
+        { continue }
         // A single-statement `{ stmt; expr }` block may stay on one line if authored so.
         if i > 0 && inline.contains_key(&(i - 1)) { continue }
         mark(stmt.span, 1);

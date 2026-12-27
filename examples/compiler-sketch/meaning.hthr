@@ -56,7 +56,7 @@ namespace Meaning {
     {
         match front {
             [] => Refl(),
-            [y, .._] with (ih) => mapped(λ(xs: List<A>) => [y, ..xs], ih),
+            [y, .._] with (ih) => mapped(λ (xs: List<A>) => [y, ..xs], ih),
         }
     }
 
@@ -67,7 +67,7 @@ namespace Meaning {
     theorem len_end<A>(front: List<A>, x: A): (front ++ [x]).len() = Succ(front.len()) {
         match front {
             [] => Refl(),
-            [_, .._] with (ih) => mapped(λ(n: ℕ) => Succ(n), ih),
+            [_, .._] with (ih) => mapped(λ (n: ℕ) => Succ(n), ih),
         }
     }
 
@@ -80,10 +80,10 @@ namespace Meaning {
                 let more := goes(f, xs.len());
                 let it := Iter::mk(front.len());
                 let all := front ++ [x, ..xs];
-                let here := mapped(λ(o: Option<A>) => body(f, more, all, next(o, it)), next_there(front, x, xs));
+                let here := mapped(λ (o: Option<A>) => body(f, more, all, next(o, it)), next_there(front, x, xs));
                 let write :=
-                    mapped(λ(ys: List<A>) => more(ys)(Iter::mk(Succ(front.len()))), chain(next_changes(front, x, xs, f), next_end(front, f(x), xs)));
-                let place := mapped(λ(n: ℕ) => more((front ++ [f(x)]) ++ xs)(Iter::mk(n)), flip(len_end(front, f(x))));
+                    mapped(λ (ys: List<A>) => more(ys)(Iter::mk(Succ(front.len()))), chain(next_changes(front, x, xs, f), next_end(front, f(x), xs)));
+                let place := mapped(λ (n: ℕ) => more((front ++ [f(x)]) ++ xs)(Iter::mk(n)), flip(len_end(front, f(x))));
                 chain(here, chain(write, chain(place, chain(ih(front ++ [f(x)]), flip(next_end(front, f(x), xs.map(f)))))))
             },
         }
@@ -94,7 +94,7 @@ namespace Meaning {
 
     // So a program with `iter_mut` is a `map` for its proof.
     theorem add_one_keeps_length(xs: List<ℕ>): for_each(xs, λ n => n + 1).len() = xs.len() {
-        chain(mapped(λ(ys: List<ℕ>) => ys.len(), each_place(xs, λ(n: ℕ) => n + 1)), len_map(xs, λ(n: ℕ) => n + 1))
+        chain(mapped(λ (ys: List<ℕ>) => ys.len(), each_place(xs, λ (n: ℕ) => n + 1)), len_map(xs, λ (n: ℕ) => n + 1))
     }
 
     // # A loop that walks down
@@ -134,14 +134,14 @@ namespace Meaning {
     theorem same_meaning<A>(xs: List<A>, x: A): at_end(xs, x) = push(xs, x) {
         match xs {
             [] => Refl(),
-            [y, .._] with (ih) => mapped(λ(xs: List<A>) => [y, ..xs], ih),
+            [y, .._] with (ih) => mapped(λ (xs: List<A>) => [y, ..xs], ih),
         }
     }
 
     theorem push_right<A>(xs: List<A>, x: A): push(xs, x) = xs ++ [x] {
         match xs {
             [] => Refl(),
-            [y, .._] with (ih) => mapped(λ(xs: List<A>) => [y, ..xs], ih),
+            [y, .._] with (ih) => mapped(λ (xs: List<A>) => [y, ..xs], ih),
         }
     }
 

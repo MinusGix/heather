@@ -21,7 +21,7 @@ fn extended_family() {
         class X<C> extends ToNat<C> { Y: C -> Sort }
         class Bounded<C> extends ToNat<C> {
             fits: Nat -> Sort,
-            recover: Pi(|n: Nat| fits(n) -> C),
+            recover: Pi(λ (n: Nat) => fits(n) -> C),
         }
         fn family<C>(d: X<C>, x: C) -> Sort { d.Y(x) }
     ");
@@ -40,7 +40,7 @@ fn predecessor() {
 fn polynomial() {
     replay("
         theorem commute(x,y: Nat): x * y == y * x { by ring }
-        theorem expand(x,y,z: Nat): x * (y + z) == x * y + x * z = ring();
+        theorem expand(x,y,z: Nat): x * (y + z) == x * y + x * z { ring() }
     ");
 }
 
@@ -48,10 +48,10 @@ fn polynomial() {
 fn linear() {
     replay("
         theorem sum(a,b,c,d: Nat,p: a <= b,q: c < d): a + c < b + d { by linarith }
-        theorem scale(a,b: Nat,p: a <= b): 2 * a <= 2 * b = linarith((2,p));
+        theorem scale(a,b: Nat,p: a <= b): 2 * a <= 2 * b { linarith((2,p)) }
         theorem join(a,b,c: Nat,p: a <= b,q: b < c): a < c { by linarith }
         theorem reflexive(x: Nat): x <= x { by linarith }
-        theorem single(a,b: Nat,p: a <= b): a <= b = linarith();
+        theorem single(a,b: Nat,p: a <= b): a <= b { linarith() }
     ");
 }
 

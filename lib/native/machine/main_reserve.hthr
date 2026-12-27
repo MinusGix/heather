@@ -456,10 +456,7 @@ namespace Native {
     ): Eventually(own, AtDone(base, sp, mem), v) {
         have next_rbx: v.gpr.rbx + bv(1, 64) = bv(3, 64) :=
             map_eq(λ (x: Bits(64)) => x + bv(1, 64), _, _, at.rbx);
-        have not_below3: blt((v.gpr.rbx + bv(1, 64)).toNat(), bv(3, 64).toNat()) = false := {
-            rw(next_rbx);
-            Refl()
-        };
+        have not_below3: blt((v.gpr.rbx + bv(1, 64)).toNat(), bv(3, 64).toNat()) = false := { rw(next_rbx); Refl() };
         x86::Thread::Program::Program::run(own := own, base := base, lines := reserve_code, p, [15, 90], AtDone(base, sp, mem), 65, v, at.rip, λ us => (λ taken => false_elim(impossible_tf(taken.symm.trans(Compare::below64(v.gpr.rbx + bv(1, 64), bv(3, 64)).trans(not_below3)))), λ _ => (low, AtDone(rip = Refl(), rsp = at.rsp, mem = at.mem))))
     }
 
@@ -590,14 +587,8 @@ namespace Native {
         eq: a.word = bv(k, 64),
     ): ReserveInv(Succ(k), o0, o.ask(About::startup, reserve_req)) {
         let r := reserve_req;
-        have did_eq: Answer::of(a.word) = Answer::did(bv(k, 64)) := {
-            rw(eq);
-            small_fd_did(k, small)
-        };
-        have lt3: blt(a.word.toNat(), 3) = true := {
-            rw(eq);
-            small_fd_lt3(k, small)
-        };
+        have did_eq: Answer::of(a.word) = Answer::did(bv(k, 64)) := { rw(eq); small_fd_did(k, small) };
+        have lt3: blt(a.word.toNat(), 3) = true := { rw(eq); small_fd_lt3(k, small) };
         have to_k: a.word.toNat() = k := map_eq(λ (x: Bits(64)) => x.toNat(), _, _, eq).trans(small_fd_toNat(k, small));
         have after_n: o.ask(About::startup, r).numbers = Numbers::mk(λ x => if beq(x, a.word) { Some(a.word.toNat()) } else { o.numbers.file(x) }, o.numbers.count, o.numbers.sorts) := {
             have step := World::numbers_after(o, About::startup, r, a, rest, has);
@@ -788,10 +779,7 @@ namespace Native {
         match next {
             retry(sig, at2) => {
                 have a_eintr: a.word = eintr_word := rax'.symm.trans(sig);
-                have is_eintr: beq(a.word, eintr_word) = true := {
-                    rw(a_eintr);
-                    Refl()
-                };
+                have is_eintr: beq(a.word, eintr_word) = true := { rw(a_eintr); Refl() };
                 have step_eq: startup_open(bv(k, 64), [a, ..rest], acc) = startup_open(bv(k, 64), rest, acc ++ [reserve_req]) := {
                     rw(startup_open, is_eintr);
                     Refl()
@@ -811,10 +799,7 @@ namespace Native {
                     false => Refl(),
                 };
                 have a_is_k: a.word = bv(k, 64) := rax'.symm.trans(eq_k);
-                have is_k: beq(a.word, bv(k, 64)) = true := {
-                    rw(a_is_k);
-                    small_fd_beq_self(k, small)
-                };
+                have is_k: beq(a.word, bv(k, 64)) = true := { rw(a_is_k); small_fd_beq_self(k, small) };
                 have step_eq: startup_open(bv(k, 64), [a, ..rest], acc) = StepOutcome::done(acc ++ [reserve_req], rest) := {
                     rw(startup_open, a_not_eintr, is_k);
                     Refl()
@@ -983,14 +968,8 @@ namespace Native {
                 ReserveInv::start(init, answers),
                 Refl(),
                 Refl(),
-                λ asked0 eq0 => on_wait(asked0, {
-                    rw(startup_sim, startup_from, eq0);
-                    Refl()
-                }),
-                λ asked0 eq0 => on_fail(asked0, {
-                    rw(startup_sim, startup_from, eq0);
-                    Refl()
-                }),
+                λ asked0 eq0 => on_wait(asked0, { rw(startup_sim, startup_from, eq0); Refl() }),
+                λ asked0 eq0 => on_fail(asked0, { rw(startup_sim, startup_from, eq0); Refl() }),
                 λ acc1 rest1 eq0 o1 w1 inv1 ans1 ask1 at_n0 => Proceeds::runs(o1, w1, AtProbe(base, 1, v.gpr.rsp, v.mem), reserve_next_loop(0, v.gpr.rsp, v.mem, le_of_leb(1, 2, Refl()), p, w1, at_n0), λ w1' at1 => {
                     reserve_one(
                         1,
@@ -1005,14 +984,8 @@ namespace Native {
                         inv1,
                         ans1,
                         ask1,
-                        λ asked1 eq1 => on_wait(asked1, {
-                            rw(startup_sim, startup_from, eq0, eq1);
-                            Refl()
-                        }),
-                        λ asked1 eq1 => on_fail(asked1, {
-                            rw(startup_sim, startup_from, eq0, eq1);
-                            Refl()
-                        }),
+                        λ asked1 eq1 => on_wait(asked1, { rw(startup_sim, startup_from, eq0, eq1); Refl() }),
+                        λ asked1 eq1 => on_fail(asked1, { rw(startup_sim, startup_from, eq0, eq1); Refl() }),
                         λ acc2 rest2 eq1 o2 w2 inv2 ans2 ask2 at_n1 => Proceeds::runs(o2, w2, AtProbe(base, 2, v.gpr.rsp, v.mem), reserve_next_loop(1, v.gpr.rsp, v.mem, le_refl(2), p, w2, at_n1), λ w2' at2 => {
                             reserve_one(
                                 2,
@@ -1037,10 +1010,7 @@ namespace Native {
                                 }),
                                 λ acc3 _ eq2 o3 w3 inv3 _ ask3 at_n2 => Proceeds::runs(o3, w3, AtDone(base, v.gpr.rsp, v.mem), reserve_next_done(v.gpr.rsp, v.mem, low, p, w3, at_n2), λ w4 at4 => on_ok(
                                     acc3,
-                                    {
-                                        rw(startup_sim, startup_from, eq0, eq1, eq2);
-                                        Refl()
-                                    },
+                                    { rw(startup_sim, startup_from, eq0, eq1, eq2); Refl() },
                                     o3,
                                     w4,
                                     inv3.standing,

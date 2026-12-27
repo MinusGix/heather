@@ -439,10 +439,7 @@ namespace Added({ count, first: Nat }, { live, after: Blocks }, { b: Nat }, { n:
             λ x m not there => Eq::trans(a.others(x, not), there);
         Lie {
             placed: λ x m there => match eq_dec(x, b) {
-                Inl(is) => {
-                    rw(new(x, m, is, there), is);
-                    ⟨a.small, a.page.left, a.page.right, a.begins⟩
-                },
+                Inl(is) => { rw(new(x, m, is, there), is); ⟨a.small, a.page.left, a.page.right, a.begins⟩ },
                 Inr(not) => l.placed(x, m, old(x, m, not, there)),
             },
             alike: λ x y m k page here there => match eq_dec(x, b) {

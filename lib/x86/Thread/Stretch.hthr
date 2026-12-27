@@ -264,10 +264,7 @@ namespace BetweenCalls {
         have same: beq(s, s) := std::num::nat::same_self(s);
         match s {
             0 => Refl(),
-            s + 1 => {
-                rw(still, same);
-                Refl()
-            },
+            s + 1 => { rw(still, same); Refl() },
         }
     }
 

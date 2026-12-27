@@ -12,11 +12,11 @@ fn k05_ptr_step_stmt() → Stmt {
 
 fn k05_check_node_body() → Stmt {
     Seq(SelectLt(S7, Var(S5), Var(S2), Imm(BitVec::ofNat(1)), Imm(BitVec::ofNat(0))),
-    Seq(SelectEq(S7, Var(S4), Imm(BitVec::ofNat(0)), Imm(BitVec::ofNat(1)), Var(S7)),
-    Seq(Bin(S3, And, Var(S3), Var(S7)),
-    Seq(SelectLt(S7, Var(S6), Var(S2), Imm(BitVec::ofNat(1)), Imm(BitVec::ofNat(0))),
-    Seq(SelectLt(S7, Var(S4), Imm(BitVec::ofNat(2)), Imm(BitVec::ofNat(1)), Var(S7)),
-    Seq(Bin(S3, And, Var(S3), Var(S7)),
-    Seq(Bin(S2, Add, Var(S2), Imm(BitVec::ofNat(1))),
-        Bin(S1, Sub, Var(S1), Imm(BitVec::ofNat(1))))))))))
+        Seq(SelectEq(S7, Var(S4), Imm(BitVec::ofNat(0)), Imm(BitVec::ofNat(1)), Var(S7)),
+            Seq(Bin(S3, And, Var(S3), Var(S7)),
+                Seq(SelectLt(S7, Var(S6), Var(S2), Imm(BitVec::ofNat(1)), Imm(BitVec::ofNat(0))),
+                    Seq(SelectLt(S7, Var(S4), Imm(BitVec::ofNat(2)), Imm(BitVec::ofNat(1)), Var(S7)),
+                        Seq(Bin(S3, And, Var(S3), Var(S7)),
+                            Seq(Bin(S2, Add, Var(S2), Imm(BitVec::ofNat(1))),
+                                Bin(S1, Sub, Var(S1), Imm(BitVec::ofNat(1))))))))))
 }

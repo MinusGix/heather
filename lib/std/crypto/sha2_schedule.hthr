@@ -68,10 +68,7 @@ theorem nth_rev<A>(xs: List<A>): ∀ i, j: ℕ, i + Succ(j) = xs.len() → xs.re
                 cong_fn((rest.rev() ++ [x]).get(), last).trans(nth_append_r(rest.rev(), [x], 0))
             },
             j + 1 => {
-                have inside: i < rest.rev().len() := {
-                    rw(rev_len(rest));
-                    by omega
-                };
+                have inside: i < rest.rev().len() := { rw(rev_len(rest)); by omega };
                 nth_append_lt(rest.rev(), [x], i, inside).trans(ih(i, j, by omega))
             },
         },

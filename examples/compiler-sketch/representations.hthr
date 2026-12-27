@@ -98,7 +98,7 @@ theorem no_empty_for_none(
     some: (xs: List<u8>) → from(xs) = Some(xs),
 ): Empty {
     impossible_ft(map_eq(
-        λ(o: Option<List<u8>>) => match o {
+        λ (o: Option<List<u8>>) => match o {
             None => false,
             Some(_) => true,
         },

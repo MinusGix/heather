@@ -17,7 +17,7 @@ fn acc_nat_wf_and_non_structural_halve() {
         fn Lt(a: Nat, b: Nat) -> Sort(0) { Le(Succ(a), b) }
 
         fn le_trans(a: Nat, b: Nat, c: Nat, h1: Le(a, b), h2: Le(b, c)) -> Le(a, c) {
-            match h2 as |z: Nat, _: Le(b, z)| Le(a, z) {
+            match h2 as λ (z: Nat, _: Le(b, z)) => Le(a, z) {
                 ReflLe => h1,
                 StepLe(d, h3) with (ih) => StepLe(d, ih)
             }
@@ -28,7 +28,7 @@ fn acc_nat_wf_and_non_structural_halve() {
         }
 
         fn lt_pred_of_lt_succ(a: Nat, b: Nat, h: Le(Succ(a), Succ(b))) -> Le(a, b) {
-            match h as |z: Nat, _: Le(Succ(a), z)|
+            match h as λ (z: Nat, _: Le(Succ(a), z)) =>
                 match z { Zero => Le(a, b), Succ(w) => Le(a, w) }
             {
                 ReflLe => ReflLe,
@@ -43,10 +43,10 @@ fn acc_nat_wf_and_non_structural_halve() {
 
         fn nat_wf_all(n: Nat) -> (y: Nat) -> Le(y, n) -> Acc(Nat, Lt, y) {
             match n {
-                Zero => |y: Nat, hy: Le(y, Zero)| {
-                    Intro(y, |z: Nat, hz: Lt(z, y)| {
+                Zero => λ (y: Nat, hy: Le(y, Zero)) => {
+                    Intro(y, λ (z: Nat, hz: Lt(z, y)) => {
                         let hlt: Le(Succ(z), Zero) = le_trans(Succ(z), y, Zero, hz, hy);
-                        match hlt as |w: Nat, _: Le(Succ(z), w)|
+                        match hlt as λ (w: Nat, _: Le(Succ(z), w)) =>
                             match w { Zero => Acc(Nat, Lt, z), Succ(_) => Nat }
                         {
                             ReflLe => Zero,
@@ -54,8 +54,8 @@ fn acc_nat_wf_and_non_structural_halve() {
                         }
                     })
                 },
-                Succ(k) with (ih) => |y: Nat, hy: Le(y, Succ(k))| {
-                    Intro(y, |z: Nat, hz: Lt(z, y)| {
+                Succ(k) with (ih) => λ (y: Nat, hy: Le(y, Succ(k))) => {
+                    Intro(y, λ (z: Nat, hz: Lt(z, y)) => {
                         let hsk: Le(Succ(z), Succ(k)) = le_trans(Succ(z), y, Succ(k), hz, hy);
                         ih(z, lt_pred_of_lt_succ(z, k, hsk))
                     })
@@ -69,12 +69,12 @@ fn acc_nat_wf_and_non_structural_halve() {
 
         // Non-structural recursion step: halve(n) calls halve(n - 2) when n = S (S k).
         fn halve_step(n: Nat, rec: (y: Nat) -> Lt(y, n) -> Nat) -> Nat {
-            (match n as |z: Nat| ((y: Nat) -> Lt(y, z) -> Nat) -> Nat {
-                Zero => |_| Zero,
-                Succ(m) => |r: (y: Nat) -> Lt(y, Succ(m)) -> Nat|
-                    (match m as |w: Nat| ((y: Nat) -> Lt(y, Succ(w)) -> Nat) -> Nat {
-                        Zero => |_| Zero,
-                        Succ(k) => |r2: (y: Nat) -> Lt(y, Succ(Succ(k))) -> Nat|
+            (match n as λ (z: Nat) => ((y: Nat) -> Lt(y, z) -> Nat) -> Nat {
+                Zero => λ _ => Zero,
+                Succ(m) => λ (r: (y: Nat) -> Lt(y, Succ(m)) -> Nat) =>
+                    (match m as λ (w: Nat) => ((y: Nat) -> Lt(y, Succ(w)) -> Nat) -> Nat {
+                        Zero => λ _ => Zero,
+                        Succ(k) => λ (r2: (y: Nat) -> Lt(y, Succ(Succ(k))) -> Nat) =>
                             Succ(r2(k, StepLe(Succ(k), ReflLe)))
                     })(r)
             })(rec)
@@ -89,11 +89,11 @@ fn acc_nat_wf_and_non_structural_halve() {
 
         fn halve(n: Nat) -> Nat { halve_acc(n, nat_lt_wf(n)) }
 
-        theorem halve_zero: halve(0) == 0 = Refl();
-        theorem halve_one: halve(1) == 0 = Refl();
-        theorem halve_two: halve(2) == 1 = Refl();
-        theorem halve_four: halve(4) == 2 = Refl();
-        theorem halve_five: halve(5) == 2 = Refl();
+        theorem halve_zero: halve(0) == 0 { Refl() }
+        theorem halve_one: halve(1) == 0 { Refl() }
+        theorem halve_two: halve(2) == 1 { Refl() }
+        theorem halve_four: halve(4) == 2 { Refl() }
+        theorem halve_five: halve(5) == 2 { Refl() }
     ";
     let mut batch = vec![];
     let mut m = Module::default();
@@ -127,12 +127,12 @@ fn decreases_halve_and_countdown_replay_via_acc() {
             }
         }
 
-        theorem halve_zero: halve(0) == 0 = Refl();
-        theorem halve_one: halve(1) == 0 = Refl();
-        theorem halve_two: halve(2) == 1 = Refl();
-        theorem halve_four: halve(4) == 2 = Refl();
-        theorem halve_five: halve(5) == 2 = Refl();
-        theorem countdown_three: countdown(3) == 0 = Refl();
+        theorem halve_zero: halve(0) == 0 { Refl() }
+        theorem halve_one: halve(1) == 0 { Refl() }
+        theorem halve_two: halve(2) == 1 { Refl() }
+        theorem halve_four: halve(4) == 2 { Refl() }
+        theorem halve_five: halve(5) == 2 { Refl() }
+        theorem countdown_three: countdown(3) == 0 { Refl() }
     ";
     let mut batch = vec![];
     let mut m = Module::default();
@@ -161,7 +161,7 @@ fn decreases_multiparam_sum_measure_replays() {
             }
         }
 
-        theorem gap_two_three: gap(2, 3) == 0 = Refl();
+        theorem gap_two_three: gap(2, 3) == 0 { Refl() }
     ";
     let mut batch = vec![];
     let mut m = Module::default();
@@ -212,7 +212,7 @@ fn decreases_rejects_unsupported_forms() {
     assert!(m.is_empty());
 
     // An instance has no name to call.
-    let src2 = "class C<A> { c: A -> Nat } inst fn bad_i(n: Nat) -> C<Nat> decreases n { C { c: |x| n } }";
+    let src2 = "class C<A> { c: A -> Nat } inst fn bad_i(n: Nat) -> C<Nat> decreases n { C { c: λ x => n } }";
     let parsed2 = parse_file(src2);
     assert!(parsed2.errors.is_empty(), "{:?}", parsed2.errors);
     let err2 = Module::default().extend(&parsed2).unwrap_err();
@@ -235,7 +235,7 @@ fn decreases_rollback_preserves_prior_omega_and_module_state() {
     let mut batch = vec![];
     let mut m = Module::default();
 
-    let first = parse_file("theorem t1: 1 + 2 == 3 = by omega();");
+    let first = parse_file("theorem t1: 1 + 2 == 3 { by omega() }");
     assert!(first.errors.is_empty());
     m.extend_with(&first, |d| batch.push(d)).unwrap();
     let count_after_t1 = m.len();
@@ -253,8 +253,8 @@ fn decreases_rollback_preserves_prior_omega_and_module_state() {
                 Succ(k) => countdown(k)
             }
         }
-        theorem c2: countdown(2) == 0 = Refl();
-        theorem t2: 2 + 2 == 4 = by omega();
+        theorem c2: countdown(2) == 0 { Refl() }
+        theorem t2: 2 + 2 == 4 { by omega() }
     ");
     assert!(ok.errors.is_empty());
     m.extend_with(&ok, |d| batch.push(d)).unwrap();
@@ -267,7 +267,7 @@ fn decreases_rollback_preserves_prior_omega_and_module_state() {
     assert_eq!(m.len(), count_before_bad2);
     assert!(m.lookup("bad2").is_none());
 
-    let t3 = parse_file("theorem t3: countdown(1) == 0 = Refl();");
+    let t3 = parse_file("theorem t3: countdown(1) == 0 { Refl() }");
     assert!(t3.errors.is_empty());
     m.extend_with(&t3, |d| batch.push(d)).unwrap();
 
@@ -287,8 +287,7 @@ fn unfolding_is_usable_on_open_arguments_without_axioms() {
                 Succ(k) => if b { Link(build(k,b)) } else { End }
             }
         }
-        theorem open_step(k: Nat): build(Succ(k),True) == Link(build(k,True)) =
-            build_eq(Succ(k),True);
+        theorem open_step(k: Nat): build(Succ(k),True) == Link(build(k,True)) { build_eq(Succ(k),True) }
     ");
     assert!(ast.errors.is_empty(), "{:?}",ast.errors);
     let mut m = Module::default();
@@ -323,8 +322,8 @@ fn equation_failure_does_not_publish_the_step_or_prelude() {
     let ast = parse_file("
         fn higher(n: Nat, a: Nat) -> Nat -> Nat decreases n {
             match n {
-                Zero => |x: Nat| a,
-                Succ(k) => |x: Nat| higher(k,x)(a)
+                Zero => λ (x: Nat) => a,
+                Succ(k) => λ (x: Nat) => higher(k,x)(a)
             }
         }
     ");
@@ -343,7 +342,7 @@ fn equation_failure_does_not_publish_the_step_or_prelude() {
 fn a_parameter_hides_the_recursive_name() {
     let ast = parse_file("
         fn f(f: Nat, n: Nat) -> Nat decreases n { f }
-        theorem parameter: f(7, 0) == 7 = Refl();
+        theorem parameter: f(7, 0) == 7 { Refl() }
     ");
     assert!(ast.errors.is_empty(), "{:?}", ast.errors);
     Module::default().extend(&ast).unwrap();

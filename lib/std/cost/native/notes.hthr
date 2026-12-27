@@ -101,10 +101,7 @@ namespace Native {
         { ts: Scope }, { t: Ty }, e: Env(ts), v: Val(t), n: ℕ,
         old: n < ts.size,
     ): held(push(e, v), n) = held(e, n) {
-        have old: n < e.vals.size := {
-            rw(env_size(e));
-            old
-        };
+        have old: n < e.vals.size := { rw(env_size(e)); old };
         mapped(number_held, Table::get_older(e.vals, Value::mk(t, v), n, old))
     }
 

@@ -17,10 +17,7 @@ fn Order::along<A: Compare, B: Setoid>(
     Order {
         lt: λ x y => f(x) < f(y),
         le: λ x y => f(x) <= f(y),
-        lt_congr: λ x x2 y y2 h ex ey => {
-            rw(-exact(x, x2, ex), -exact(y, y2, ey));
-            h
-        },
+        lt_congr: λ x x2 y y2 h ex ey => { rw(-exact(x, x2, ex), -exact(y, y2, ey)); h },
         lt_irrefl: λ x => A.lt_irrefl(f(x)),
         lt_trans: λ x y z h g => A.lt_trans(h, g),
         lt_split: λ x y h z => A.lt_split(h, f(z)),
@@ -28,10 +25,7 @@ fn Order::along<A: Compare, B: Setoid>(
         not_lt_of_le: λ x y h => A.not_lt_of_le(h),
         le_refl: λ x => A.le_refl(f(x)),
         le_trans: λ x y z h g => A.le_trans(h, g),
-        le_of_same: λ x y h => {
-            rw(exact(x, y, h));
-            A.le_refl(f(y))
-        },
+        le_of_same: λ x y h => { rw(exact(x, y, h)); A.le_refl(f(y)) },
         le_antisymm: λ x y h g => B.same_of_eq(inj(x, y, A.eq_of_le(h, g))),
     }
 }
@@ -80,18 +74,12 @@ fn Order::of_lt<B: Setoid>(
     Order {
         lt: lt,
         le: λ x y => ¬lt(y, x),
-        lt_congr: λ x x2 y y2 h ex ey => {
-            rw(-exact(x, x2, ex), -exact(y, y2, ey));
-            h
-        },
+        lt_congr: λ x x2 y y2 h ex ey => { rw(-exact(x, x2, ex), -exact(y, y2, ey)); h },
         lt_irrefl: irrefl,
         lt_trans: λ x y z h g => transitive(x, y, z, h, g),
         lt_split: λ x y h z => match compare(x, z) {
             Inl(low) => Inl(low),
-            Inr(Inl(e)) => Inr({
-                rw(-e);
-                h
-            }),
+            Inr(Inl(e)) => Inr({ rw(-e); h }),
             Inr(Inr(high)) => Inr(transitive(z, x, y, high, h)),
         },
         le_of_not_lt: λ x y h => h,
@@ -99,16 +87,10 @@ fn Order::of_lt<B: Setoid>(
         le_refl: irrefl,
         le_trans: λ x y z h g back => match compare(y, z) {
             Inl(low) => h(transitive(y, z, x, low, back)),
-            Inr(Inl(e)) => h({
-                rw(e);
-                back
-            }),
+            Inr(Inl(e)) => h({ rw(e); back }),
             Inr(Inr(high)) => g(high),
         },
-        le_of_same: λ x y h => {
-            rw(exact(x, y, h));
-            irrefl(y)
-        },
+        le_of_same: λ x y h => { rw(exact(x, y, h)); irrefl(y) },
         le_antisymm: λ x y h g => match compare(x, y) {
             Inl(low) => match g(low) {},
             Inr(Inl(e)) => B.same_of_eq(e),
@@ -163,14 +145,8 @@ namespace Pair<A: Compare, B: Compare> {
     theorem lt_trans(p, q, r: A × B, h: p.Lt(q), g: q.Lt(r)): p.Lt(r) {
         match (h, g) {
             (Inl(a), Inl(b)) => Inl(A.lt_trans(a, b)),
-            (Inl(a), Inr(⟨e, _⟩)) => Inl({
-                rw(-e);
-                a
-            }),
-            (Inr(⟨e, _⟩), Inl(b)) => Inl({
-                rw(e);
-                b
-            }),
+            (Inl(a), Inr(⟨e, _⟩)) => Inl({ rw(-e); a }),
+            (Inr(⟨e, _⟩), Inl(b)) => Inl({ rw(e); b }),
             (Inr(⟨e, a⟩), Inr(⟨f, b⟩)) => Inr(⟨by rw(e, f), B.lt_trans(a, b)⟩),
         }
     }
@@ -219,14 +195,8 @@ namespace List<A: Compare> {
             ([], [_, .._], [_, .._]) => λ _ _ => Triv,
             ([x, ..s], [y, ..t], [z, ..u]) => λ h g => match (h, g) {
                 (Inl(a), Inl(b)) => Inl(A.lt_trans(a, b)),
-                (Inl(a), Inr(⟨e, _⟩)) => Inl({
-                    rw(-e);
-                    a
-                }),
-                (Inr(⟨e, _⟩), Inl(b)) => Inl({
-                    rw(e);
-                    b
-                }),
+                (Inl(a), Inr(⟨e, _⟩)) => Inl({ rw(-e); a }),
+                (Inr(⟨e, _⟩), Inl(b)) => Inl({ rw(e); b }),
                 (Inr(⟨e, a⟩), Inr(⟨f, b⟩)) => Inr(⟨by rw(e, f), lt_trans(s, t, u, a, b)⟩),
             },
         }

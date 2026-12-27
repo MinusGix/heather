@@ -865,10 +865,7 @@ namespace Native {
             },
             cons(k, t, s) => match v {
                 nil => false_elim(p),
-                cons(m, u, r) => {
-                    rw(p.fst, SkewSpine::len, alike_items_len(s, r, p.snd.snd));
-                    Refl()
-                },
+                cons(m, u, r) => { rw(p.fst, SkewSpine::len, alike_items_len(s, r, p.snd.snd)); Refl() },
             },
         }
     }

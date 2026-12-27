@@ -334,10 +334,7 @@ namespace Native {
         have long := items_count(w, m, p, n);
         have swap: bytes_of(w) * n = n * bytes_of(w) := mul_comm(_, _);
         Lies::mk(
-            {
-                rw(long, swap);
-                small
-            },
+            { rw(long, swap); small },
             λ i low => item_in(w, p, n, i, eq_subst_r(λ (k: ℕ) => i < k, long, low)),
             λ i low => item_there(w, m, n)(p, i, eq_subst_r(λ (k: ℕ) => i < k, long, low)),
         )

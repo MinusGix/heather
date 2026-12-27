@@ -52,7 +52,7 @@ fn check() {
         theorem ld_rat(x, y: Rat): rSame(radd(x, y), radd(y, x)) { by abel }
         theorem ld_rat_mul(x, y: Rat): rSame(rmul(x, y), rmul(y, x)) { by ring }
         theorem ld_nat_order(x, y, z: Nat, h: x <= y, k: y < z): x < z { by linarith }
-        theorem ld_int_order(x, y, z: Int, h: x <= y, k: y < z): x < z = linarith();
+        theorem ld_int_order(x, y, z: Int, h: x <= y, k: y < z): x < z { linarith() }
         theorem ld_rat_order(x, y, z: Rat, h: rLe(x, y), k: rLt(y, z)): rLt(x, z) { by linarith }
         theorem ld_rat_bound(x, y, z: Rat, p: rLe(x, y)): rLe(rsub(z, y), rsub(z, x)) { by linarith }
         theorem ld_int_bound(x, y, z: Int, p: x <= y): z - y <= z - x { by linarith }

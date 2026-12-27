@@ -50,10 +50,7 @@ theorem Between::after(
     high: m < hi,
     less: xs[m] < c,
 ): Between(xs, c, n, m + 1, hi) {
-    have at_m: num(xs, m.toNat()) < c.toNat() := {
-        rw(-num_is(here));
-        less
-    };
+    have at_m: num(xs, m.toNat()) < c.toNat() := { rw(-num_is(here)); less };
     let ⟨_, inside, _, others⟩ := all;
     have next: (m + 1).toNat() = m.toNat() + 1 := by omega;
     Between {
@@ -74,10 +71,7 @@ theorem Between::before(
     high: m < hi,
     no: ¬(xs[m] < c),
 ): Between(xs, c, n, lo, m) {
-    have at_m: c.toNat() <= num(xs, m.toNat()) := {
-        rw(-num_is(here));
-        by omega
-    };
+    have at_m: c.toNat() <= num(xs, m.toNat()) := { rw(-num_is(here)); by omega };
     let ⟨_, inside, smaller, _⟩ := all;
     Between { order: low, fits: by omega, smaller: smaller, others: λ i after below => le_trans(_, _, _, at_m, sorted(m.toNat(), i, after, by omega)) }
 }

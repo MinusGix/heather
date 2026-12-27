@@ -166,10 +166,7 @@ namespace Parser<T> {
         p.times(n).Only(λ word values => values.len() = n ∧ Each(W, word, values))
     {
         match n {
-            0 => Only::mono(pure_only([]), λ _ _ ⟨word, values⟩ => {
-                rw(values);
-                ⟨Refl(), word⟩
-            }),
+            0 => Only::mono(pure_only([]), λ _ _ ⟨word, values⟩ => { rw(values); ⟨Refl(), word⟩ }),
             k + 1 => Only::mono(bind_only(h, λ a => last_only(λ others => [a, ..others], times_only(h, k))), λ _ _ ⟨a, u, v, same, left, others, value, count, right⟩ => {
                 rw(value);
                 ⟨by ground(count, List::len), u, v, same, left, right⟩

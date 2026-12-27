@@ -498,10 +498,7 @@ theorem scale_on_grid(c: ℕ, n: Int): OnGrid(c, dscale(n, Succ(c))) {
     }
 }
 
-theorem grid_cast(c: ℕ, a, b: Int, e: a = b, h: OnGrid(c, a)): OnGrid(c, b) {
-    rw(-e);
-    h
-}
+theorem grid_cast(c: ℕ, a, b: Int, e: a = b, h: OnGrid(c, a)): OnGrid(c, b) { rw(-e); h }
 
 theorem on_grid_neg(c: ℕ, z: Int, m: OnGrid(c, z)): OnGrid(c, int_neg(z)) {
     let n := m.witness;
@@ -1557,10 +1554,7 @@ theorem eft_flip_bounds(F: Format, x, s: Int, h: eft_bounds(F, x, s)): eft_bound
     }
 }
 
-theorem eft_bound_cast(F: Format, x, y, s: Int, e: x = y, h: eft_bounds(F, x, s)): eft_bounds(F, y, s) {
-    rw(-e);
-    h
-}
+theorem eft_bound_cast(F: Format, x, y, s: Int, e: x = y, h: eft_bounds(F, x, s)): eft_bounds(F, y, s) { rw(-e); h }
 
 theorem eft_bound_exact(F: Format, x, s: Int, r: HRep(F, x), h: eft_bounds(F, x, s)): s = x {
     ile_antisym(s, x, h(x, r).right(ile_refl(x)), h(x, r).left(ile_refl(x)))

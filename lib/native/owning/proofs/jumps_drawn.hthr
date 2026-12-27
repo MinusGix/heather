@@ -107,10 +107,7 @@ namespace Native::Owning::Outline {
             handed_over(S, us, base, free, xs, vs, s, low_safe(us, s.regs, free)(xs, vs, 0, g, args, λ n v e => lt_of_lt_of_le(n, size, free, below_size(sh, n, v, e), le)), args_kept(sh, us)(xs, vs, args, ok), le2);
         ⟨Places::State::mk(H.regs, s.tree), (H.runs, Entered::mk(
             H.low,
-            λ i v e => {
-                rw(good_at(us)(vs, i, v, e));
-                H.kept(i, v, e)
-            },
+            λ i v e => { rw(good_at(us)(vs, i, v, e)); H.kept(i, v, e) },
             λ n in_ => sent_right(sh, us, base, xs, vs, args)(n, all_(n, in_)),
         ))⟩
     }
@@ -205,10 +202,7 @@ namespace Native::Owning::Outline {
                     rest.regs,
                     ⟨t, (let_does(S, from, 0, s), rest.runs)⟩,
                     λ n a b => match first_or_later(from, count, n, a, b) {
-                        Inl(e) => {
-                            rw(e);
-                            rest.others(from, Inl(one_less(from))).trans(set_here(s.regs, from, _))
-                        },
+                        Inl(e) => { rw(e); rest.others(from, Inl(one_less(from))).trans(set_here(s.regs, from, _)) },
                         Inr(h) => rest.zero(n, h.fst, h.snd),
                     },
                     λ n h => {

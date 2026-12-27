@@ -371,7 +371,7 @@ fn conversion_spends_declaration_fuel() {
 fn bare_corecursor_and_neutral_projection_stay_stuck() -> Result<()> {
     let mut module = Module::default();
     let ast = s::parse_file("coinductive S { head: Nat, tail: S }
-        fn stream -> S { corec S 0 { head => |s: Nat| s, tail => |s: Nat| Succ(s) } }");
+        fn stream -> S { corec S 0 { head => λ (s: Nat) => s, tail => λ (s: Nat) => Succ(s) } }");
     module.extend_with(&ast, drop)?;
     let id = module.names.get("S").unwrap();
     let mut a = Arena::default();

@@ -1,5 +1,6 @@
 import support;
-fn bit_at(xs: List<Bool>, i: Nat) -> Bool {
+
+fn bit_at(xs: List<Bool>, i: Nat) → Bool {
     match xs generalizing (i) {
         Nil => False,
         Cons(b, t) with (ih) => match i {
@@ -8,13 +9,15 @@ fn bit_at(xs: List<Bool>, i: Nat) -> Bool {
         },
     }
 }
-fn zero_word(n: Nat) -> List<Bool> {
+
+fn zero_word(n: Nat) → List<Bool> {
     match n {
         Zero => Nil,
         Succ(k) with (ih) => Cons(False, ih),
     }
 }
-fn single_bit(n, b: Nat) -> List<Bool> {
+
+fn single_bit(n, b: Nat) → List<Bool> {
     match n generalizing (b) {
         Zero => Nil,
         Succ(k) with (ih) => match b {
@@ -23,9 +26,13 @@ fn single_bit(n, b: Nat) -> List<Bool> {
         },
     }
 }
-theorem single_low(k: Nat): bit_at(single_bit(Succ(k), 0), 0) == True = Refl();
-theorem single_step(k, j: Nat): bit_at(single_bit(Succ(k), Succ(j)), Succ(j)) == bit_at(single_bit(k, j), j) = Refl();
-theorem single_high: bit_at(single_bit(4, 3), 3) == True = Refl();
+
+theorem single_low(k: Nat): bit_at(single_bit(Succ(k), 0), 0) == True { Refl() }
+
+theorem single_step(k, j: Nat): bit_at(single_bit(Succ(k), Succ(j)), Succ(j)) == bit_at(single_bit(k, j), j) { Refl() }
+
+theorem single_high: bit_at(single_bit(4, 3), 3) == True { Refl() }
+
 theorem single_same(b, extra: Nat): bit_at(single_bit(Succ(b + extra), b), b) == True {
     match b {
         Zero => Refl(),

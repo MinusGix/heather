@@ -41,13 +41,13 @@ fn bounds_and_instances() {
         fn fallback<A: Default>(x: A) → A { A.default }
         fn Default::second<A>(d: Default<A>, x: A) → A { d.default }
         fn method<A: Default>(x: A) → A { A.second(x) }
-        theorem second: method(1) == 0 = Refl();
+        theorem second: method(1) == 0 { Refl() }
         fn inherited<A: Both>(x: A) → A { A.default }
-        instance Cmp<Nat> { le := |x, y: Nat| x == y }
+        instance Cmp<Nat> { le := λ (x, y: Nat) => x == y }
         fn compare<A: Cmp + Default, n: Nat>(x: A) → Sort { A.le(x, A.default) }
-        theorem compared: compare<Nat, 2>(0) = Refl();
-        theorem opt: fallback(Some(2)) == Some(0) = Refl();
-        theorem parent: inherited(2) == 0 = Refl();
+        theorem compared: compare<Nat, 2>(0) { Refl() }
+        theorem opt: fallback(Some(2)) == Some(0) { Refl() }
+        theorem parent: inherited(2) == 0 { Refl() }
     "#);
     reject("class C<A> { v: A } class D<A> { v: A } fn bad<A: C + D> → A { A.v }", "ambiguous");
 }
@@ -57,19 +57,19 @@ fn requirements() {
     check(r#"
         class Convert<A, B> { convert: A → B }
         class Default<A> { default: A }
-        instance Convert<Nat, Nat> { convert := |x: Nat| x }
+        instance Convert<Nat, Nat> { convert := λ (x: Nat) => x }
         instance Default<Nat> requires Convert<Nat, Nat> { default := 0 }
         struct Box<A> requires Default<A> { val: A }
         fn get<A> requires Default<A> → A { A.default }
         fn wrap<A: Default>(x: A) → Box<A> { Box { val: x } }
-        theorem zero: get<Nat>() == 0 = Refl();
-        theorem box_val: wrap(1).val == 1 = Refl();
+        theorem zero: get<Nat>() == 0 { Refl() }
+        theorem box_val: wrap(1).val == 1 { Refl() }
         fn cast<A, B> requires Convert<A, B>(x: A) → B { A.convert(x) }
         fn convert<A: Convert(A)>(x: A) → A { A.convert(x) }
         fn other<A: Convert<A>>(x: A) → A { A.convert(x) }
         fn use_default<A: Default>(x: A) → A { A.default }
-        theorem cast_id: cast<Nat, Nat>(3) == 3 = Refl();
-        theorem req: use_default(1) == 0 = Refl();
+        theorem cast_id: cast<Nat, Nat>(3) == 3 { Refl() }
+        theorem req: use_default(1) == 0 { Refl() }
     "#);
 }
 
@@ -79,9 +79,9 @@ fn composition() {
         class Comp<A> { then: A → A → A, compose: A → A → A }
         designation ≫ := Comp::then;
         designation ∘ := Comp::compose;
-        instance Comp<Nat> { then := |x, y: Nat| y, compose := |x, y: Nat| x }
-        theorem forward: 1 ≫ 2 == 2 = Refl();
-        theorem backward: 1 ∘ 2 == 1 = Refl();
+        instance Comp<Nat> { then := λ (x, y: Nat) => y, compose := λ (x, y: Nat) => x }
+        theorem forward: 1 ≫ 2 == 2 { Refl() }
+        theorem backward: 1 ∘ 2 == 1 { Refl() }
     "#);
 }
 
@@ -90,11 +90,11 @@ fn lowercase() {
     check(r#"
         inductive Bool { false, true }
         fn bit(b: Bool) → Nat { if b { 1 } else { 0 } }
-        theorem yes: bit(true) == 1 = Refl();
-        theorem no: bit(false) == 0 = Refl();
-        theorem bad(h: true == false): False = by decide;
-        theorem bad2(h: true == false): ⊥ = by decide;
-        theorem congr(b: Bool, h: b == true): bit(b) == bit(true) = by grind;
+        theorem yes: bit(true) == 1 { Refl() }
+        theorem no: bit(false) == 0 { Refl() }
+        theorem bad(h: true == false): False { by decide }
+        theorem bad2(h: true == false): ⊥ { by decide }
+        theorem congr(b: Bool, h: b == true): bit(b) == bit(true) { by grind }
         fn Not(P: Sort) → Sort { P → False }
         fn neq() → Sort { ¬(true == false) }
         struct Exists<A>(p: A → Sort) { witness: A, proof: p(witness) }
@@ -187,7 +187,7 @@ fn lazy_bound_signature_and_registry() {
     };
     term(&mut client, 4, "fallback", &rows[2], Form { params, generic: 1, ..Form::default() });
     client.begin();
-    let theorem = "theorem imported: fallback(2) == 0 = Refl();";
+    let theorem = "theorem imported: fallback(2) == 0 { Refl() }";
     let start = client.len();
     let mut proof = vec![];
     assert!(client.extend_with(&parse_file(theorem), drop).is_err());

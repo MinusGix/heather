@@ -4,7 +4,7 @@ import std::num;
 import std::data::list::list;
 
 class Semi<A>(op as ⋄: A → A → A) {
-    assoc: (x, y, z: A) → (x ⋄ y) ⋄ z = x ⋄ (y ⋄ z)
+    assoc: (x, y, z: A) → (x ⋄ y) ⋄ z = x ⋄ (y ⋄ z),
 }
 
 theorem four<A>({ op as ⋄: A → A → A }, laws: Semi<A>(op), a, b, c, d: A): a ⋄ b ⋄ c ⋄ d = a ⋄ (b ⋄ (c ⋄ d)) {
@@ -16,7 +16,9 @@ theorem four<A>({ op as ⋄: A → A → A }, laws: Semi<A>(op), a, b, c, d: A):
 theorem is_a_call<A>(op as ⋄: A → A → A, x, y, z: A): x ⋄ y ⋄ z = op(op(x, y), z) { Refl() }
 
 // The two values can have two types, and the result a third.
-theorem of_two_types<A, B>(act as ⋄: A → B → B, one: A, h: (y: B) → one ⋄ y = y, y: B): one ⋄ (one ⋄ y) = y { h(_).trans(h(_)) }
+theorem of_two_types<A, B>(act as ⋄: A → B → B, one: A, h: (y: B) → one ⋄ y = y, y: B): one ⋄ (one ⋄ y) = y {
+    h(_).trans(h(_))
+}
 
 fn all<A>(op as ⋄: A → A → A, unit: A, xs: List<A>) → A {
     match xs {
@@ -29,7 +31,7 @@ theorem all_sums: all(add, 0, [1, 2, 3]) = 6 { Refl() }
 
 inductive Tree<A>(op as ⋄: A → A → A) {
     Leaf(x: A),
-    Node(x, y, sum: A, h: sum = x ⋄ y)
+    Node(x, y, sum: A, h: sum = x ⋄ y),
 }
 
 namespace Twice<A>({ op as ⋄: A → A → A }, laws: Semi<A>(op)) {
@@ -45,12 +47,33 @@ namespace Outer<A>(op as ⋄: A → A → A) {
 }
 
 // An operator is meant for the type of the parameter, and stays what it was for others.
-theorem sums<A>(add as +: A → A → A, comm: (x, y: A) → x + y = y + x, a, b, c: A, n: Nat, h: n + 1 = 2): a + b + c = c + (a + b) ∧ n = 1 {
+theorem sums<A>(
+    add as +: A → A → A,
+    comm: (x, y: A) → x + y = y + x,
+    a, b, c: A, n: Nat,
+    h: n + 1 = 2,
+): a + b + c = c + (a + b) ∧ n = 1 {
     ⟨comm(_, _), by omega⟩
 }
 
-theorem order<A>(R as <=: A → A → Sort, trans: (x, y, z: A) → x <= y → y <= z → x <= z, a, b, c: A, h: a <= b, g: b <= c): a <= c { trans(a, b, c, h, g) }
+theorem order<A>(
+    R as <=: A → A → Sort,
+    trans: (x, y, z: A) → x <= y → y <= z → x <= z,
+    a, b, c: A,
+    h: a <= b,
+    g: b <= c,
+): a <= c {
+    trans(a, b, c, h, g)
+}
 
 theorem twice_negative<A>(n as -: A → A, h: (x: A) → -(-x) = x, a: A): -(-(-a)) = -a { h(_) }
 
-theorem related<A>(rel as ≈: A → A → Sort, op as ⋄: A → A → A, cong: (x, x', y, y': A) → x ≈ x' → y ≈ y' → x ⋄ y ≈ x' ⋄ y', a, b: A, h: a ≈ b): a ⋄ a ≈ b ⋄ b { cong(_, _, _, _, h, h) }
+theorem related<A>(
+    rel as ≈: A → A → Sort,
+    op as ⋄: A → A → A,
+    cong: (x, x', y, y': A) → x ≈ x' → y ≈ y' → x ⋄ y ≈ x' ⋄ y',
+    a, b: A,
+    h: a ≈ b,
+): a ⋄ a ≈ b ⋄ b {
+    cong(_, _, _, _, h, h)
+}

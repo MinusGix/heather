@@ -41,15 +41,16 @@ theorem either(a, b: List<Nat>): a < b ∨ ¬(a < b) { if h: a < b { Inl(h) } el
 theorem either_way(a, b: String): a <= b ∨ b < a { if h: b < a { Inr(h) } else { Inl(String::order.le_of_not_lt(h)) } }
 
 // # A type of one's own, whose `<` is a function
+
 inductive Size {
     small,
-    large
+    large,
 }
 
 fn Smaller(a, b: Size) → Sort {
     match (a, b) {
         (small, large) => Unit,
-        _ => Empty
+        _ => Empty,
     }
 }
 
@@ -58,7 +59,7 @@ fn compare(a, b: Size) → Smaller(a, b) ∨ a = b ∨ Smaller(b, a) {
         (small, small) => Inr(Inl(Refl())),
         (small, large) => Inl(Triv),
         (large, small) => Inr(Inr(Triv)),
-        (large, large) => Inr(Inl(Refl()))
+        (large, large) => Inr(Inl(Refl())),
     }
 }
 
@@ -69,15 +70,15 @@ inst fn Size::order → Order<Size> {
         Smaller,
         λ a => match a {
             small => λ h => h,
-            large => λ h => h
+            large => λ h => h,
         },
         λ a b c => match (a, b, c) {
             (small, small, _) => λ h _ => match h {},
             (small, large, _) => λ _ g => match g {},
-            (large, _, _) => λ h _ => match h {}
+            (large, _, _) => λ h _ => match h {},
         },
         compare,
-        λ _ _ h => h
+        λ _ _ h => h,
     )
 }
 
@@ -90,8 +91,9 @@ theorem sizes_are: (sizes(small, large), sizes(large, large), sizes(large, small
 theorem size_lists: ([small, large]: List<Size>) < [large] { by decide }
 
 // # One whose `<` says that something exists
+
 struct Level {
-    up: Nat
+    up: Nat,
 }
 
 fn Level::Under(a, b: Level) → Sort { ∃ k: Nat, a.up + k + 1 = b.up }
@@ -101,7 +103,7 @@ theorem Level::up_injective(a, b: Level, h: a.up = b.up): a = b {
         (mk(x), mk(y)) => {
             have h: x = y := h;
             by rw(h)
-        }
+        },
     }
 }
 
@@ -124,7 +126,7 @@ inst fn Level::order → Order<Level> {
             ⟨k + l + 1, by omega⟩
         },
         Level::ways,
-        λ _ _ h => h
+        λ _ _ h => h,
     )
 }
 
@@ -132,4 +134,8 @@ inst fn Level::comparable → Compare<Level> { Compare::of(Level::ways) }
 
 fn levels(a, b: Level) → Nat { if a < b { 1 } else if a <= b { 2 } else { 3 } }
 
-theorem levels_are: (levels(Level { up: 1 }, Level { up: 4 }), levels(Level { up: 4 }, Level { up: 4 }), levels(Level { up: 5 }, Level { up: 4 })) = (1, 2, 3) { Refl() }
+theorem levels_are:
+    (levels(Level { up: 1 }, Level { up: 4 }), levels(Level { up: 4 }, Level { up: 4 }), levels(Level { up: 5 }, Level { up: 4 })) = (1, 2, 3)
+{
+    Refl()
+}

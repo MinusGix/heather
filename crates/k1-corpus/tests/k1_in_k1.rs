@@ -113,7 +113,7 @@ fn exercise() {
     for (i, (src, valid)) in [
         ("fn id(x:Nat)->Nat{x}", true),
         ("fn one()->Nat{1}", true),
-        ("fn f()->(x:Nat)->Nat{|x:Nat|x}", true),
+        ("fn f()->(x:Nat)->Nat{λ (x:Nat) => x}", true),
         ("inductive I{A}fn f()->I{A}", true),
         ("fn f()->Nat{0}fn g()->Nat{f()}", true),
         ("theorem t(x:Nat):x == x{Refl()}", true),

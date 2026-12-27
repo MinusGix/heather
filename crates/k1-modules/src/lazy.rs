@@ -958,7 +958,7 @@ mod tests {
             class Plain<A> { some: A }
             fn swap(x: Color) -> Color { match x { Red => Blue, Blue => Red } }
             struct Near(a, b: Color) { same: swap(a) == swap(b) }
-            theorem near({ a, b: Color }, h: a == b): Near(a, b) { J(|z: Color, q: a == z| Near(a, z), Near::mk(Refl()), h) }";
+            theorem near({ a, b: Color }, h: a == b): Near(a, b) { J(λ (z: Color, q: a == z) => Near(a, z), Near::mk(Refl()), h) }";
         // The proof of `narrow` says that `α` is small. In `Shared`, both
         // theorems have the same `α` in the syntax, and only one is narrow.
         // `named` and `turned` need the parameters of `leads`, whoever proves it.

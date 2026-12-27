@@ -174,16 +174,10 @@ namespace Rows({ n: u64 }) {
         here: three(after.words, 3 * i) = new,
         others: ∀ j, a: ℕ, ¬(j = i) → a <= 2 → after.words.get(3 * j + a) = r.words.get(3 * j + a),
     ): after.slots() = r.slots().replace(i, new) {
-        have size: i < r.slots().len() := {
-            rw(r.has_slots);
-            low
-        };
+        have size: i < r.slots().len() := { rw(r.has_slots); low };
         List::slots_ext(_, _, Eq::trans(after.has_slots, List::size_replace(_, _, _, r.has_slots)), λ j => match lt_or_ge(j, n.toNat()) {
             Inr(past) => {
-                have here: after.slots().len() <= j := {
-                    rw(after.has_slots);
-                    past
-                };
+                have here: after.slots().len() <= j := { rw(after.has_slots); past };
                 have there: r.slots().replace(i, new).len() <= j := {
                     rw(List::size_replace(r.slots(), i, new, r.has_slots));
                     past

@@ -243,10 +243,7 @@ theorem this_line_starts(w: List<ℕ>): ∃ more: List<ℕ>, w = this_line(w) ++
         [c, ..rest] with (ih) => {
             let ⟨more, is⟩ := ih;
             if newline: c = 10 {
-                have none: this_line([c, ..rest]) = [] := {
-                    rw(this_line, newline);
-                    Refl()
-                };
+                have none: this_line([c, ..rest]) = [] := { rw(this_line, newline); Refl() };
                 ⟨[c, ..rest], by rw(none)⟩
             } else {
                 have on: this_line([c, ..rest]) = [c, ..this_line(rest)] := {
@@ -443,10 +440,7 @@ theorem lines_alone(t: Text, some: 0 < t.len(), none: ¬(Text::newline() ∈ t))
             have parts := t.cut_some;
             rw(cut) in parts;
             have ⟨l, ends, _⟩ := Text::cut_line(line, rest, cut);
-            false_elim(none({
-                rw(parts.left, ends);
-                mem_append_l(_, _, _, mem_append_r(_, _, _, Inl(Refl())))
-            }))
+            false_elim(none({ rw(parts.left, ends); mem_append_l(_, _, _, mem_append_r(_, _, _, Inl(Refl()))) }))
         },
     }
 }
@@ -631,10 +625,7 @@ theorem FirstNear::next_line(
     have none: p.pattern().grep(xs.window(from.toNat(), line_start(xs, from, i + 1, next_fits(fits, less)).toNat())) = [] := {
         rw(l.first);
         match l.at.fresh {
-            Inl(empty) => {
-                rw(empty);
-                Refl()
-            },
+            Inl(empty) => { rw(empty); Refl() },
             Inr(newline) =>
                 none_wanted(xs, fits, by omega, found.before, l.at.before, l.at.line ++ l.at.rest, l.at.whole, Inr(newline), early),
         }

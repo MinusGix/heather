@@ -156,10 +156,7 @@ namespace Open {
             have is_page: Buffered::page = 4096 := Refl();
             have one: [c].len() = 1 := Refl();
             have short: waiting.len() + [c].len() < Buffered::page := by omega;
-            have joined: page.take((p.used + 1).toNat()) = waiting ++ [c] := {
-                rw(next);
-                grown
-            };
+            have joined: page.take((p.used + 1).toNat()) = waiting ++ [c] := { rw(next); grown };
             rw(Buffered::write_short(p.inner, waiting, [c], short));
             ⟨Refl(), map_eq(λ waiting => Buffered { inner: p.inner, waiting: waiting, trouble: None }, _, _, joined), Fits::mk(still, by omega, λ _ no => not_none(no))⟩
         } else {
@@ -275,10 +272,7 @@ namespace Open {
         ∀ p: Open<W>, p.trouble = None → write(p, t).fst.err() = write(p, t).snd.trouble
     {
         match t {
-            [] => λ p fine => {
-                rw(write_none(p, fine));
-                fine.symm
-            },
+            [] => λ p fine => { rw(write_none(p, fine)); fine.symm },
             [c, ..t] with (later) => λ p fine => {
                 have told := put_told(p, fine, c);
                 rw(write_byte(p, fine, c, t));
@@ -344,10 +338,7 @@ namespace Open {
         broken: p.trouble = Some(why),
     ): Same(flush(p), Buffered::flush(p.as_buffer())) {
         have empty := fits.empty(why, broken);
-        have none: p.page.take(p.used.toNat()) = b"" := {
-            rw(empty);
-            take_none(p.page)
-        };
+        have none: p.page.take(p.used.toNat()) = b"" := { rw(empty); take_none(p.page) };
         rw(flush, Buffered::flush, Buffered::send, as_buffer, broken);
         ⟨Refl(), map_eq(λ trouble => Buffered { inner: p.inner, waiting: p.page.take(p.used.toNat()), trouble: trouble }, _, _, broken).trans(map_eq(λ waiting => Buffered { inner: p.inner, waiting: waiting, trouble: Some(why) }, _, _, none)), fits⟩
     }
@@ -554,10 +545,7 @@ namespace Paged {
         have same: SameBut(4096, 10, room, p.page) :=
             SameBut::mk(lens, λ j low => before_number(8, begun, 4098, why.number, j, by omega).trans(before_number(2, p.page, 4096, 4096, j, low)), λ j high => behind_number(8, begun, 4098, why.number, j, by omega).trans(behind_number(2, p.page, 4096, 4096, j, by omega)));
         have one := SameBut::number(2, 8, 4096, room, p.page, 4096, by omega, same);
-        have longer: 4098 + 8 <= with_number(room, 4096, 2, 4096).len() := {
-            rw(len_with_number);
-            by omega
-        };
+        have longer: 4098 + 8 <= with_number(room, 4096, 2, 4096).len() := { rw(len_with_number); by omega };
         have two := SameBut::number(8, 0, 4098, _, _, why.number, longer, one);
         have is := two.nowhere;
         rw(shut, broken, Open::with_page, broken);
@@ -613,10 +601,7 @@ namespace Paged {
         Open::either(p.trouble, shut_fine(p, fits), shut_troubled(p, fits))
     }
 
-    theorem shut_long<W>(p: Open<W>, fits: Open::Fits(p)): 4106 <= shut(p).room.len() {
-        rw(len_shut(p));
-        fits.long
-    }
+    theorem shut_long<W>(p: Open<W>, fits: Open::Fits(p)): 4106 <= shut(p).room.len() { rw(len_shut(p)); fits.long }
 
     theorem write_eq<W: Write>(p: Paged<W>, long: 4106 <= p.room.len(), t: Text):
         write(p, t) = (Open::write(p.open(), t).fst, shut(Open::write(p.open(), t).snd))

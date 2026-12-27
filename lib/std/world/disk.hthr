@@ -129,10 +129,7 @@ fn has_zero(t: Text) → Bool {
 // The page with a name in it, and a zero behind it.
 fn with_name(page, name: Text, fits: name.len() < page.len()) → Text {
     let mut named := copy_over(page, name);
-    have fits: name.len() < named.len() := {
-        rw(copy_over, copied_length(page, name));
-        fits
-    };
+    have fits: name.len() < named.len() := { rw(copy_over, copied_length(page, name)); fits };
     named[name.len()] := 0;
     named
 }
@@ -338,10 +335,7 @@ theorem StandardDisk::opened_by(
             let ⟨page', k, more⟩ := later;
             have same: after.opens() = before.opens() :=
                 map_eq(λ (page: Text) => Linux::Request::open(Linux::name_in(page)), _, _, page);
-            ⟨page'.trans(page), n + k, {
-                rw(more, first, same, replicate_add);
-                append_assoc(_, _, _)
-            }⟩
+            ⟨page'.trans(page), n + k, { rw(more, first, same, replicate_add); append_assoc(_, _, _) }⟩
         },
     }
 }

@@ -87,10 +87,7 @@ theorem Logged::note_true<L: Writes, W: Writes>(
     rw(Logged::note);
     match L.write(both.log, t) {
         (Ok(_), _) => λ _ => ⟨
-            {
-                rw(told, left);
-                append_assoc(_, _, _)
-            },
+            { rw(told, left); append_assoc(_, _, _) },
             right,
         ⟩,
         (Err(_), _) => λ fine => by ground(fine),
@@ -108,10 +105,7 @@ theorem Logged::write_true<L: Writes, W: Writes>(
     have told := W.adds(both.out, t);
     rw(Logged::write);
     match W.write(both.out, t) {
-        (Ok(_), _) => λ _ => ⟨left, {
-            rw(told, right);
-            append_assoc(_, _, _)
-        }⟩,
+        (Ok(_), _) => λ _ => ⟨left, { rw(told, right); append_assoc(_, _, _) }⟩,
         (Err(_), _) => λ fine => by ground(fine),
     }
 }

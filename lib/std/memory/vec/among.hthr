@@ -184,14 +184,8 @@ theorem Now::moved<M: Remembers>(
             f.found,
             bs.here(b.toNat(), _),
             f.long,
-            {
-                rw(empty);
-                take_zero(_)
-            },
-            {
-                rw(empty);
-                le_of_leb(0, _, Refl())
-            },
+            { rw(empty); take_zero(_) },
+            { rw(empty); le_of_leb(0, _, Refl()) },
         );
         let t := put_behind(f.now, b, v.len, first, size, more, x);
         Pushed::mk(_, t.cs, t.now, In::mk(next_len(v.len, xs.len(), size, len_one_more(xs, x), more), InRoom::of(t.items)), Inr(f.free), λ c' _ not => t.others(_, not).trans(bs.other(b.toNat(), _, not)))

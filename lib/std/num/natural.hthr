@@ -72,19 +72,13 @@ namespace Natural<N: Natural> {
         }
     }
 
-    theorem of_known(n: ℕ): N.of(n).toNat() = n ∨ (0 < N.limit ∧ N.limit <= n) {
-        rw(N.toNat_of(n));
-        N.unwrapped(n)
-    }
+    theorem of_known(n: ℕ): N.of(n).toNat() = n ∨ (0 < N.limit ∧ N.limit <= n) { rw(N.toNat_of(n)); N.unwrapped(n) }
 
     theorem limit_known(x: N): N.limit = 0 ∨ x.toNat() < N.limit {
         match lt_or_ge(0, N.limit) {
             Inr(none) => Inl(by omega),
             Inl(pos) => {
-                have low: N.of(x.toNat()).toNat() < N.limit := {
-                    rw(N.toNat_of(x.toNat()));
-                    mod_lt(_, _, pos)
-                };
+                have low: N.of(x.toNat()).toNat() < N.limit := { rw(N.toNat_of(x.toNat())); mod_lt(_, _, pos) };
                 rw(N.of_toNat(x)) in low;
                 Inr(low)
             },
@@ -154,10 +148,7 @@ namespace Natural<N: Natural> {
             Inr(none) => Inl(by omega),
             Inl(pos) => match N.of_known(k) {
                 Inr(high) => Inr(Inl(high)),
-                Inl(is) => {
-                    rw(N.toNat_rem(x, N.of(k)), is);
-                    Inr(Inr(⟨mod_lt(_, _, pos), mod_le(_, _)⟩))
-                },
+                Inl(is) => { rw(N.toNat_rem(x, N.of(k)), is); Inr(Inr(⟨mod_lt(_, _, pos), mod_le(_, _)⟩)) },
             },
         }
     }

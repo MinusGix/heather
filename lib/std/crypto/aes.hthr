@@ -427,10 +427,7 @@ namespace Aes {
 
     theorem inverse_inverse(b: u8): inverse(inverse(b)) = b {
         match none: b.eq_bit(0) {
-            true => {
-                rw(BitVec::eq_of_eq_bit(8, b, 0, none));
-                Refl()
-            },
+            true => { rw(BitVec::eq_of_eq_bit(8, b, 0, none)); Refl() },
             false => {
                 have one: times(inverse(b), b) = 1 := Poly2::mul_comm(0x1b, _, b).trans(inverse_works(b, none));
                 match zero: inverse(b).eq_bit(0) {

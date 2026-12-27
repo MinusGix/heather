@@ -94,10 +94,7 @@ fn length(xs: List<ℕ>) → ℕ {
 theorem length_is(xs: List<ℕ>): length(xs) = xs.len() {
     rw(length);
     apply Loop::keeps(length::loop, λ done out => out = done.len());
-    λ done x out same => {
-        rw(len_append, same);
-        Refl()
-    }
+    λ done x out same => { rw(len_append, same); Refl() }
 }
 
 // A loop in a loop has a name of its own, `product::loop2`.

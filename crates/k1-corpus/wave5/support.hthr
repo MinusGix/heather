@@ -1,48 +1,56 @@
 theorem add_zero(n: Nat): n + 0 == n {
     by omega
 }
+
 inductive Bool {
     False,
     True,
 }
+
 namespace Bool {
-    fn not(b: Bool) -> Bool {
+    fn not(b: Bool) → Bool {
         match b {
             False => True,
             True => False,
         }
     }
 }
+
 namespace Bool {
-    fn and(a, b: Bool) -> Bool {
+    fn and(a, b: Bool) → Bool {
         match a {
             False => False,
             True => b,
         }
     }
 }
+
 namespace Bool {
-    fn or(a, b: Bool) -> Bool {
+    fn or(a, b: Bool) → Bool {
         match a {
             False => b,
             True => True,
         }
     }
 }
+
 inductive List<A> {
     Nil,
     Cons(head: A, tail: List<A>),
 }
+
 inductive Option<A> {
     None,
     Some(value: A),
 }
+
 struct Pair<A, B> {
     fst: A,
     snd: B,
 }
+
 namespace Nat {
-    fn same(n, m: Nat) -> Bool {
+    fn same(n, m: Nat) → Bool {
         match n generalizing (m) {
             Zero => match m {
                 Zero => True,
@@ -54,6 +62,7 @@ namespace Nat {
             },
         }
     }
+
     theorem same_self(n: Nat): same(n, n) == True {
         match n {
             Zero => Refl(),

@@ -125,10 +125,7 @@ namespace List<A> {
         ∀ i: ℕ, ∀ t: List<A>, t.lay(home, Succ(i), n).contents() = t → t.lay(home, Succ(i), n).close_up(home, i) = t.lay(home, i, Succ(n))
     {
         match n {
-            0 => λ i t fits => {
-                rw(-fits);
-                Refl()
-            },
+            0 => λ i t fits => { rw(-fits); Refl() },
             m + 1 with (ih) => λ i t => match t {
                 [] => λ _ => Refl(),
                 [y, ..u] => λ fits => if first: home(y) <= Succ(i) {
@@ -288,10 +285,7 @@ namespace List<P: Compare, V> {
         increasing: Increasing([e, ..t].keys()),
     ): [e, ..t].lookup(p) = None {
         lookup_below(p, [e, ..t], λ q m => match m {
-            Inl(same) => {
-                rw(same);
-                h
-            },
+            Inl(same) => { rw(same); h },
             Inr(later) => P.lt_trans(h, increasing.fst(q, later)),
         })
     }
@@ -703,10 +697,7 @@ namespace List<P: Compare + Home, V> {
         ∀ i: ℕ, ∀ es: List<P × V>, es.lay(Entry::home, i, n).contents() = es → Increasing(es.keys()) → es.lay(Entry::home, i, n).read_at(p, i) = es.lookup(p)
     {
         match n {
-            0 => λ i es fits _ => {
-                rw(-fits);
-                Refl()
-            },
+            0 => λ i es fits _ => { rw(-fits); Refl() },
             m + 1 with (ih) => λ i es => match es {
                 [] =>
                     λ _ _ => if here: P.home(p) <= i { read_stop_gap(p, i, _, here) } else { read_pass_gap(p, i, _, here).trans(ih(Succ(i), [], contents_none(Entry::home, m, Succ(i)), Triv)) },

@@ -388,10 +388,7 @@ namespace Regex {
                     },
                 },
                 λ ⟨j, there, h⟩ => match there {
-                    Inl(same) => {
-                        rw(same) in h;
-                        Inl(h)
-                    },
+                    Inl(same) => { rw(same) in h; Inl(h) },
                     Inr(there) => Inr(ih.mpr(⟨j, there, h⟩)),
                 },
             ⟩),

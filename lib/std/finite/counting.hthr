@@ -63,10 +63,7 @@ namespace FinSet<A: Compare> {
         let all := size_diff(h);
         have none: t ∖ s = [] := empty_of_size(by omega);
         ext(λ a => {
-            have out: (t ∖ s).has(a) = false := {
-                rw(none);
-                Refl()
-            };
+            have out: (t ∖ s).has(a) = false := { rw(none); Refl() };
             by ground(h(a), has_diff(t, s, a), out)
         })
     }
@@ -76,10 +73,7 @@ namespace FinSet<A: Compare> {
             small
         } else {
             have same: s = t := eq_of_size(h, by omega);
-            match more({
-                rw(same);
-                le_refl(t)
-            }) {}
+            match more({ rw(same); le_refl(t) }) {}
         }
     }
 }

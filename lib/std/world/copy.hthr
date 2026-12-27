@@ -215,10 +215,7 @@ theorem copy_tells<R: Read, W: Write>(from: R, to: W): {
     let all := Read::all(from).fst;
     let copied := copy(&mut from, &mut to);
     Outcome(all.trouble, all.text, was, to, copied)
-} {
-    rw(Read::all_is(from), -List::flat_map_id(texts_of(coming(from))));
-    copying.tells(from, to)
-}
+} { rw(Read::all_is(from), -List::flat_map_id(texts_of(coming(from)))); copying.tells(from, to) }
 
 theorem copy_drains<R: Read, W: Write>(from: R, to: W): {
     let read := Read::all(from).snd;

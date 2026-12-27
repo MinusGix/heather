@@ -71,15 +71,15 @@ fn several_values_are_still_checked() {
 
 #[test]
 fn recursion_under_a_function_field() {
-    accept(&format!("{PROG}{}", r#"fn bind<A, B>(m: P<A>, f: A -> P<B>) -> P<B> { match m { ret(a) => f(a), bad => bad, may(d, rest) => may(d, bind(rest, f)), next(k) => next(|b| bind(k(b), f)) } }
-        theorem t: bind(next(|i| ret(i)), |x| ret(x + 1)) == next(|i| ret(i + 1)) { Refl() }"#));
-    accept(&format!("{PROG}{}", r#"fn up<A>(p: P<A>, left: Nat) -> P<A> { match (p, left) { (next(_), Zero) => bad, (next(k), Succ(left)) => next(|b| up(k(b), left)), (may(d, rest), left) => may(d, up(rest, left)), (p, _) => p } }
-        theorem t: up(next(|i| ret(i)), 0) == P::bad::<Nat> { Refl() }
-        theorem t2: up(next(|i| ret(i)), 1) == next(|i| ret(i)) { Refl() }"#));
-    accept(&format!("{PROG}{}", r#"fn orl<A>(d: Nat, s, l: P<A>) -> P<A> { match (d, s, l) { (d, bad, bad) => bad, (d, bad, l) => may(d, l), (d, may(o, r), l) => may(o, orl(d, r, l)), (d, next(k), l) => match l { next(j) => next(|b| orl(d, k(b), j(b))), _ => bad }, (_, s, _) => s } }"#));
+    accept(&format!("{PROG}{}", r#"fn bind<A, B>(m: P<A>, f: A -> P<B>) -> P<B> { match m { ret(a) => f(a), bad => bad, may(d, rest) => may(d, bind(rest, f)), next(k) => next(λ b => bind(k(b), f)) } }
+        theorem t: bind(next(λ i => ret(i)), λ x => ret(x + 1)) == next(λ i => ret(i + 1)) { Refl() }"#));
+    accept(&format!("{PROG}{}", r#"fn up<A>(p: P<A>, left: Nat) -> P<A> { match (p, left) { (next(_), Zero) => bad, (next(k), Succ(left)) => next(λ b => up(k(b), left)), (may(d, rest), left) => may(d, up(rest, left)), (p, _) => p } }
+        theorem t: up(next(λ i => ret(i)), 0) == P::bad::<Nat> { Refl() }
+        theorem t2: up(next(λ i => ret(i)), 1) == next(λ i => ret(i)) { Refl() }"#));
+    accept(&format!("{PROG}{}", r#"fn orl<A>(d: Nat, s, l: P<A>) -> P<A> { match (d, s, l) { (d, bad, bad) => bad, (d, bad, l) => may(d, l), (d, may(o, r), l) => may(o, orl(d, r, l)), (d, next(k), l) => match l { next(j) => next(λ b => orl(d, k(b), j(b))), _ => bad }, (_, s, _) => s } }"#));
     // The recursive call is what it says it is, not whatever the statement needs.
-    refuse(&format!("{PROG}{}", r#"fn id2(m: P<Nat>) -> P<Nat> { match m { next(k) => next(|b| id2(k(b))), p => p } }
-        theorem t: id2(next(|i| ret(i))) == next(|i| ret(i + 1)) { Refl() }"#), "K1 rejected declaration");
+    refuse(&format!("{PROG}{}", r#"fn id2(m: P<Nat>) -> P<Nat> { match m { next(k) => next(λ b => id2(k(b))), p => p } }
+        theorem t: id2(next(λ i => ret(i))) == next(λ i => ret(i + 1)) { Refl() }"#), "K1 rejected declaration");
 }
 
 #[test]
@@ -147,8 +147,8 @@ fn operators_for_a_programs_own_types() {
         designation & := Bits::band; designation | := Bits::bor; designation ⊕ := Bits::bxor;
         designation << := Bits::shl; designation >> := Bits::shr;
         designation / := Divide::div; designation % := Divide::rem;
-        instance Bits<B> { band := both, bor := either, bxor := differ, shl := |a, n| off, shr := |a, n| a }
-        instance Divide<B> { div := |a, b| a, rem := |a, b| b }\n";
+        instance Bits<B> { band := both, bor := either, bxor := differ, shl := λ a n => off, shr := λ a n => a }
+        instance Divide<B> { div := λ a b => a, rem := λ a b => b }\n";
     accept(&format!("{OPS}{}", r#"
         theorem t1: (on & off) == off { Refl() }
         theorem t2: (on | off) == on { Refl() }
@@ -204,19 +204,19 @@ fn an_actions_type_picks_its_bind() {
 fn arguments_wait_for_their_types() {
     const MAP: &str = "inductive L<A> { nil, cons(x: A, xs: L<A>) } struct P { a: Nat, b: Nat }
         fn map<A, B>(f: A -> B, xs: L<A>) -> L<B> { match xs { nil => nil, cons(x, r) => cons(f(x), map(f, r)) } }
-        fn compose<A, B, C>(f: A -> B, g: B -> C) -> A -> C { |x| g(f(x)) }\n";
+        fn compose<A, B, C>(f: A -> B, g: B -> C) -> A -> C { λ x => g(f(x)) }\n";
     accept(&format!("{MAP}{}", r#"
-        fn firsts(xs: L<P>) -> L<Nat> { map(|x| x.a, xs) }
-        fn reset(xs: L<P>) -> L<P> { map(|x| x with { a = 3 }, xs) }
-        fn later -> L<P> -> L<Nat> { map(|x| x.b) }
-        fn both(xs: L<P>) -> Nat { let ys = map(|x| x.a, xs); 3 }
-        fn chain -> P -> Nat { compose(|p: P| p.a, |n| Succ(n)) }
+        fn firsts(xs: L<P>) -> L<Nat> { map(λ x => x.a, xs) }
+        fn reset(xs: L<P>) -> L<P> { map(λ x => x with { a = 3 }, xs) }
+        fn later -> L<P> -> L<Nat> { map(λ x => x.b) }
+        fn both(xs: L<P>) -> Nat { let ys = map(λ x => x.a, xs); 3 }
+        fn chain -> P -> Nat { compose(λ (p: P) => p.a, λ n => Succ(n)) }
         theorem t: firsts(cons(P::mk(4, 5), nil)) == cons(4, nil) { Refl() }
         theorem u: reset(cons(P::mk(4, 5), nil)) == cons(P::mk(3, 5), nil) { Refl() }
         theorem v: chain(P::mk(4, 5)) == 5 { Refl() }"#));
-    refuse(&format!("{MAP} fn f(xs: L<P>) -> L<Nat> {{ map(|x| x.c, xs) }}"), "unknown field or method `c`");
-    refuse(&format!("{MAP} fn f(xs: L<P>) -> L<Nat> {{ map(|x| x, xs) }}"), "type mismatch");
-    refuse(&format!("{MAP} fn f -> Nat {{ let g = compose(|x| x, |y| y); 3 }}"), "unsolved universe");
+    refuse(&format!("{MAP} fn f(xs: L<P>) -> L<Nat> {{ map(λ x => x.c, xs) }}"), "unknown field or method `c`");
+    refuse(&format!("{MAP} fn f(xs: L<P>) -> L<Nat> {{ map(λ x => x, xs) }}"), "type mismatch");
+    refuse(&format!("{MAP} fn f -> Nat {{ let g = compose(λ x => x, λ y => y); 3 }}"), "unsolved universe");
 }
 
 #[test]
@@ -237,7 +237,7 @@ fn instances_see_through_aliases() {
         fn Byte -> Sort { W(8) }
         class Size<A> { size: A -> Nat }
         fn size<A>(inst d: Size<A>, x: A) -> Nat { d.size(x) }
-        instance({ n: Nat }) Size<W(n)> { size := |x| n }
+        instance({ n: Nat }) Size<W(n)> { size := λ x => n }
         fn sizeO<A>(inst d: Size<A>, x: O<A>) -> Nat { match x { none => 0, some(y) => size(y) } }
         instance<A>(inst d: Size<A>) Size<O<A>> { size := sizeO }
         fn f(x: O<Byte>) -> Nat { size(x) }
@@ -261,9 +261,9 @@ fn actions_inside_an_expression_run_first() {
         inductive Two { one, two }
         namespace Sem {
             fn go<A>(m: Sem<A>, s: L) -> Out<A> { match m { run(f) => f(s) } }
-            fn pure<A>(a: A) -> Sem<A> { run(|s| Out::mk(a, s)) }
-            fn bind<A, B>(m: Sem<A>, f: A -> Sem<B>) -> Sem<B> { run(|s| go(f(go(m, s).val), go(m, s).log)) }
-            fn say(n: Nat) -> Sem<Nat> { run(|s| Out::mk(n, cons(n, s))) }
+            fn pure<A>(a: A) -> Sem<A> { run(λ s => Out::mk(a, s)) }
+            fn bind<A, B>(m: Sem<A>, f: A -> Sem<B>) -> Sem<B> { run(λ s => go(f(go(m, s).val), go(m, s).log)) }
+            fn say(n: Nat) -> Sem<Nat> { run(λ s => Out::mk(n, cons(n, s))) }
             fn pick(n: Nat) -> Sem<Out<Nat>> { pure(Out::mk(n, nil)) }
         }
         fn sum(a, b: Nat) -> Nat { match a { 0 => b, Succ(k) => Succ(sum(k, b)) } }"#;
@@ -276,7 +276,7 @@ fn actions_inside_an_expression_run_first() {
         theorem only_its_arm: Sem::go(h(one), nil) == Out::mk(1, cons(1, nil)) { Refl() }
         fn k -> Sem<Nat> { Sem::pure((<- Sem::pick((<- Sem::say(4)))).val) }
         theorem inside_out: Sem::go(k, nil) == Out::mk(4, cons(4, nil)) { Refl() }
-        fn l -> Sem<Nat> { Sem::bind(Sem::say(1), |x| Sem::pure((<- Sem::say(x)))) }
+        fn l -> Sem<Nat> { Sem::bind(Sem::say(1), λ x => Sem::pure((<- Sem::say(x)))) }
         theorem under_a_lambda: Sem::go(l, nil) == Out::mk(1, cons(1, cons(1, nil))) { Refl() }"#));
     refuse(&format!("{LOG}\nfn f -> Nat {{ Succ((<- Sem::say(1))) }}"), "type mismatch");
     refuse("axiom a: f((<- b));", "a block, arm or lambda around this action");
@@ -314,8 +314,8 @@ fn reflexivity_waits_for_the_goal() {
         struct H(v: V, w: V) { x: (r: Nat) -> Id(Nat, v.a(r), w.a(r)), z: Id(Nat, v.c, w.c) }
         struct Both<P, Q> { left: P, right: Q }
         fn set(v: V) -> V { v with { b = Succ(v.b) } }
-        fn under_a_binder(v: V) -> H(v, set(v)) { H(x = |_| Refl(), z = Refl()) }
-        fn inside_another(v: V) -> Both<H(v, set(v)), Id(Nat, v.c, (set(v)).c)> { Both(left = H(x = |_| Refl(), z = Refl()), right = Refl()) }
+        fn under_a_binder(v: V) -> H(v, set(v)) { H(x = λ _ => Refl(), z = Refl()) }
+        fn inside_another(v: V) -> Both<H(v, set(v)), Id(Nat, v.c, (set(v)).c)> { Both(left = H(x = λ _ => Refl(), z = Refl()), right = Refl()) }
     ";
     accept(source);
     refuse(&source.replace("b = Succ(v.b)", "c = Succ(v.c)"), "K1 rejected declaration");
@@ -338,7 +338,7 @@ fn arguments_wait_for_the_type_they_need() {
 #[test]
 fn a_lambda_may_ignore_several_arguments() {
     accept("fn k(f: Nat -> Nat -> Nat) -> Nat { f(1, 2) }
-        theorem t: k(|_, _| 7) == 7 { Refl() }");
+        theorem t: k(λ _ _ => 7) == 7 { Refl() }");
 }
 
 const REQUESTS: &str = "inductive Unit { tt }
@@ -355,11 +355,11 @@ fn a_split_reaches_the_types_of_other_fields() {
         fn count(t: Prog<Nat>) -> Nat { match t {
             ask(any(n), k) => sum(n, count(k(n))), ask(flag(b), k) => count(k(b)),
             ask(done, k) => Succ(count(k(tt))), ret(x) => x } }
-        theorem counts: count(ask(any(3), |a: Nat| ask(flag(true), |b: Bool| ask(done, |u: Unit|
+        theorem counts: count(ask(any(3), λ (a: Nat) => ask(flag(true), λ (b: Bool) => ask(done, λ (u: Unit) =>
             match b { true => ret(a), false => ret(0) })))) == 7 { Refl() }
         fn go<A>(t: Prog<A>) -> Prog<A> { match t {
-            ask(flag(b), k) => ask(flag(b), |a| go(k(a))), ask(q, k) => ask(q, |a| go(k(a))), ret(x) => ret(x) } }
-        fn first(q: Req) -> Prog<Ans(q)> { match q { any(n) => ret(n), _ => ask(q, |x| ret(x)) } }"));
+            ask(flag(b), k) => ask(flag(b), λ a => go(k(a))), ask(q, k) => ask(q, λ a => go(k(a))), ret(x) => ret(x) } }
+        fn first(q: Req) -> Prog<Ans(q)> { match q { any(n) => ret(n), _ => ask(q, λ x => ret(x)) } }"));
     refuse(&format!("{REQUESTS}fn f(t: Prog<Nat>) -> Nat {{ match t {{ ask(flag(_), k) => f(k(3)), _ => 0 }} }}"), "type mismatch");
 }
 
@@ -406,7 +406,7 @@ fn recursion_on_parts_of_parts() {
         fn count(acc: Nat, t: Tree) -> Nat { match t {
             node(node(a, b), many(k)) => sum(count(1, a), sum(count(acc, b), count(7, k(3)))),
             node(_, r) => count(acc, r), many(k) => count(acc, k(acc)), leaf => acc } }
-        theorem c: count(5, node(node(leaf, leaf), many(|n| leaf))) == 13 { Refl() }"));
+        theorem c: count(5, node(node(leaf, leaf), many(λ n => leaf))) == 13 { Refl() }"));
     // This list isn't a part, but it is shorter.
     accept(&format!("{types}fn shorter(x: List<Nat>) -> Nat {{ match x {{ cons(a, cons(b, rest)) => shorter(cons(a, rest)), _ => 0 }} }}"));
     refuse(&format!("{types}fn wrong(x: List<Nat>) -> Nat {{ match x {{ cons(a, cons(b, rest)) => wrong(cons(a, cons(a, rest))), _ => 0 }} }}"),
@@ -718,7 +718,7 @@ fn deeply_nested_type_arguments() {
 fn have_forgets_the_value() {
     accept("theorem t: 3 == 3 { let n: Nat := 3; let h: n == 3 := Refl(); h }");
     refuse("theorem t: 3 == 3 { have n: Nat := 3; let h: n == 3 := Refl(); h }", "type mismatch");
-    accept("theorem t(a, b: Nat, h: a == b): b == a { have g: a == b := h; have back: b == a := J(|x, _| x == a, Refl(), g); back }");
+    accept("theorem t(a, b: Nat, h: a == b): b == a { have g: a == b := h; have back: b == a := J(λ x _ => x == a, Refl(), g); back }");
     // The statement of a later one can mention an earlier one.
     accept("theorem t(P: Nat -> Type, a: Nat, h: P(a)): P(a) { have n: P(a) := h; have m: n == n := Refl(); n }");
     // Taking the value apart hides it too.

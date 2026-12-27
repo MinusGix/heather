@@ -237,11 +237,8 @@ namespace IncrementalCC {
             None => {
                 rw(visit_unknown(s, derive, i, is));
                 ⟨
-                    with_table(right, table.done(λ x is_x => {
-                        rw(is) in is_x;
-                        Option::none_ne_some(x, is_x, _)
-                    })),
-                    step_none(n, s),
+                    with_table(right, table.done(λ x is_x => { rw(is) in is_x; Option::none_ne_some(x, is_x, _) })),
+                        step_none(n, s),
                 ⟩
             },
             Some(x) => match hit: s.tables.lookup(find(x.fn_id), find(x.arg)) {
@@ -307,15 +304,9 @@ namespace IncrementalCC {
     ): Step(n, s, u) {
         Step::mk(second.apps.trans(first.apps), {
             match first.fewer {
-                Inl(⟨work, count⟩) => {
-                    rw(-work, -count);
-                    second.fewer
-                },
+                Inl(⟨work, count⟩) => { rw(-work, -count); second.fewer },
                 Inr(less) => match second.fewer {
-                    Inl(⟨_, count⟩) => Inr({
-                        rw(count);
-                        less
-                    }),
+                    Inl(⟨_, count⟩) => Inr({ rw(count); less }),
                     Inr(lesser) => Inr(lt_trans(_, _, _, lesser, less)),
                 },
             }
@@ -437,10 +428,7 @@ namespace IncrementalCC {
         is_x: s.tables.app(i) = Some(x),
     ): Settled(s.uf().find(), s.tables, i, x) {
         match right.tabled.settled(i, x, is_x) {
-            Inl(waits) => {
-                rw(none) in waits;
-                false_elim(waits)
-            },
+            Inl(waits) => { rw(none) in waits; false_elim(waits) },
             Inr(Inl(no)) => false_elim(no),
             Inr(Inr(yes)) => yes,
         }
@@ -644,10 +632,7 @@ namespace IncrementalCC {
                 right.tabled,
                 λ e m => {
                     match m {
-                        Inl(here) => {
-                            rw(here);
-                            ⟨in_a, in_b, one⟩
-                        },
+                        Inl(here) => { rw(here); ⟨in_a, in_b, one⟩ },
                         Inr(older) => right.holds(e, older),
                     }
                 },
@@ -664,10 +649,7 @@ namespace IncrementalCC {
                 λ e m => Inr(m),
                 λ e m => {
                     match m {
-                        Inl(here) => {
-                            rw(here);
-                            ⟨in_a, in_b, Inr(Inl(⟨Refl(), Refl()⟩))⟩
-                        },
+                        Inl(here) => { rw(here); ⟨in_a, in_b, Inr(Inl(⟨Refl(), Refl()⟩))⟩ },
                         Inr(older) => {
                             let ⟨in_x, in_y, one⟩ := right.holds(e, older);
                             ⟨in_x, in_y, Inl(one)⟩

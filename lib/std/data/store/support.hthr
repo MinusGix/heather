@@ -56,10 +56,10 @@ fn member(xs: List<Nat>, k: Nat) → Bool {
     }
 }
 
-theorem cong<A, B>(f: A → B, x, y: A, h: x == y): f(x) == f(y) = by rw(h);
+theorem cong<A, B>(f: A → B, x, y: A, h: x == y): f(x) == f(y) { by rw(h) }
 
 theorem binary<A, B, C>(op: A → B → C, x, y: A, a, b: B, h: x == y, k: a == b): op(x, a) == op(y, b) {
-    cong(|v: A| op(v, a), x, y, h).trans(cong(op(y), a, b, k))
+    cong(λ (v: A) => op(v, a), x, y, h).trans(cong(op(y), a, b, k))
 }
 
 fn List::get<A>(xs: List<A>, i: Nat) → Option<A> {
@@ -73,12 +73,12 @@ fn List::get<A>(xs: List<A>, i: Nat) → Option<A> {
 }
 
 theorem impossible<A>(h: false == true): A {
-    ElimEmpty(|e: Empty| A, J(|b: Bool, p: false == b| Truth(b) → Empty, |e: Empty| e, h)(Triv))
+    ElimEmpty(λ (e: Empty) => A, J(λ (b: Bool, p: false == b) => Truth(b) → Empty, λ (e: Empty) => e, h)(Triv))
 }
 
 theorem force_false(b: Bool): (b == true → Empty) → b == false {
     match b {
-        false => |bad: false == true → Empty| Refl(),
-        true => |bad: true == true → Empty| ElimEmpty(|e: Empty| true == false, bad(Refl())),
+        false => λ (bad: false == true → Empty) => Refl(),
+        true => λ (bad: true == true → Empty) => ElimEmpty(λ (e: Empty) => true == false, bad(Refl())),
     }
 }

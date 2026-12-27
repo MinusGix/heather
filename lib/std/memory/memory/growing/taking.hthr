@@ -164,10 +164,7 @@ theorem Growing::on_piece_right(
     });
     let part := h.space.part(start, size);
     have part_long: part.len() = size.toNat() := Space::part_len(h.space, start, size, h.has(t.there));
-    have words: part = p.words() := Space::part_is(h.space, start, size).trans({
-        rw(is, big);
-        mine.here
-    });
+    have words: part = p.words() := Space::part_is(h.space, start, size).trans({ rw(is, big); mine.here });
     let took := Room::take(p.heap.room, n);
     let got := Growing::on_piece(h, start, p.count, n, t);
     have ⟨first, linux⟩ := Space::on_first(h.space, start, size, h.has(t.there), f);
@@ -271,10 +268,7 @@ fn Gave::block(
         held: g.held,
         found: g.found,
         size: g.size,
-        free: {
-            rw(g.place);
-            look_in(ps, order, i, p, at, g.c, g.low).trans(g.free)
-        },
+        free: { rw(g.place); look_in(ps, order, i, p, at, g.c, g.low).trans(g.free) },
         blocks: λ c => {
             rw(g.place);
             look_changed(ps, order, i, p, g.q, at, g.start, g.count, g.c, g.low, Some(g.found), g.right, c)

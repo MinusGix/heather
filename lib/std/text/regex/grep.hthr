@@ -138,10 +138,7 @@ namespace Pattern {
         d: ℕ,
     ): p.Follows(Some(o.read(again, d))) {
         λ q m c e like => match Mem::append.mp(once_iff.mp(m)) {
-            Inl(m) => {
-                rw(new(q, m));
-                like
-            },
+            Inl(m) => { rw(new(q, m)); like },
             Inr(m) => {
                 let ⟨x, there, m⟩ := List::mem_flat_map.mp(m);
                 x.left_alike(q, m, fine(x, there, c, e, like))
@@ -223,10 +220,7 @@ namespace Pattern {
 
     theorem follows_start(p: Pattern, behind: Side): p.Follows(Some(Open::at(behind, [p]))) {
         λ q m c e like => match m {
-            Inl(same) => {
-                rw(same);
-                like
-            },
+            Inl(same) => { rw(same); like },
             Inr(none) => match none {},
         }
     }
@@ -249,14 +243,8 @@ namespace Pattern {
                     p.key_alike,
                     p.each_key,
                     λ s m => match m {
-                        Inl(same) => {
-                            rw(same);
-                            ()
-                        },
-                        Inr(Inl(same)) => {
-                            rw(same);
-                            p.follows_start(Nothing)
-                        },
+                        Inl(same) => { rw(same); () },
+                        Inr(Inl(same)) => { rw(same); p.follows_start(Nothing) },
                         Inr(Inr(none)) => match none {},
                     },
                     found,

@@ -103,10 +103,7 @@ namespace Native::Owning::Outline {
         let on: (i: Is) → is_at(a, n) = i → Right(i, v, g, s.regs(n)) → Kept(v.ty)(v.val)(s.regs(n)) := λ i => match i {
             good => λ _ r => r,
             own(_) => λ _ r => r.fst,
-            _ => λ e _ => {
-                rw(e) in ok;
-                Option::none_ne_some(_, ok.symm, _)
-            },
+            _ => λ e _ => { rw(e) in ok; Option::none_ne_some(_, ok.symm, _) },
         };
         on(_, Refl(), sh.values(n, v, is_))
     }
@@ -272,10 +269,7 @@ namespace Native::Owning::Outline {
                 have same_: p = o := owners_inj(one_value(g, n, h.fst, is_));
                 Places::along(Same_tree(s.tree), same_, h.snd)
             },
-            away(_, _, _, _) => λ e _ => {
-                rw(e) in ok;
-                Option::none_ne_some(_, ok.symm, _)
-            },
+            away(_, _, _, _) => λ e _ => { rw(e) in ok; Option::none_ne_some(_, ok.symm, _) },
         };
         on(_, Refl(), sh.owners)
     }

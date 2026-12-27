@@ -1,4 +1,7 @@
-struct Pair<A, B> { fst: A, snd: B }
+struct Pair<A, B> {
+    fst: A,
+    snd: B,
+}
 
 // A position bounded by, and indexed by, the particular source being parsed.
 struct Cursor<T>(source: List<T>) {
@@ -10,9 +13,11 @@ struct Cursor<T>(source: List<T>) {
 }
 
 // Start at offset zero, with the entire source remaining.
-namespace Cursor { fn start<T>(source: List<T>) → Cursor<T>(source) {
-    Cursor::mk(Refl(), 0, Nat::nonneg(List::len(source)))
-} }
+namespace Cursor {
+    fn start<T>(source: List<T>) → Cursor<T>(source) {
+        Cursor::mk(Refl(), 0, Nat::nonneg(List::len(source)))
+    }
+}
 
 // Return the source suffix beginning at this cursor.
 fn rest<T>(source: List<T>, c: Cursor<T>(source)) → List<T> {
@@ -20,9 +25,11 @@ fn rest<T>(source: List<T>, c: Cursor<T>(source)) → List<T> {
 }
 
 // Step one token forwards using evidence that this cursor is not at the end.
-namespace Cursor { fn advance<T>(source: List<T>, c: Cursor<T>(source), room: c.offset < List::len(source)) → Cursor<T>(source) {
-    Cursor::mk(Refl(), Succ(c.offset), room)
-} }
+namespace Cursor {
+    fn advance<T>(source: List<T>, c: Cursor<T>(source), room: c.offset < List::len(source)) → Cursor<T>(source) {
+        Cursor::mk(Refl(), Succ(c.offset), room)
+    }
+}
 
 // A parsed value and ending cursor, with evidence that parsing moved forwards or stayed put.
 struct Success<T: Sort, A: Sort>(source: List<T>, begin: Cursor<T>(source)) {
@@ -32,7 +39,10 @@ struct Success<T: Sort, A: Sort>(source: List<T>, begin: Cursor<T>(source)) {
 }
 
 // Whether an enclosing choice may try its other branch after this failure.
-inductive Retry { Retryable, Committed }
+inductive Retry {
+    Retryable,
+    Committed,
+}
 
 // A diagnostic position and expected-token codes, with a separate retry decision.
 struct Failure<T>(source: List<T>) {
@@ -42,7 +52,11 @@ struct Failure<T>(source: List<T>) {
 }
 
 // A source-independent diagnostic suitable for reporting to a caller.
-struct ErrorView { offset: Nat, expected: List<Nat>, retry: Retry }
+struct ErrorView {
+    offset: Nat,
+    expected: List<Nat>,
+    retry: Retry,
+}
 
 // Either a success measured from begin, or a failure somewhere in the same source.
 fn Reply<T: Sort, A: Sort>(source: List<T>, begin: Cursor<T>(source)) → Sort {
@@ -50,9 +64,11 @@ fn Reply<T: Sort, A: Sort>(source: List<T>, begin: Cursor<T>(source)) → Sort {
 }
 
 // Project a failure to its reportable offset, expectations, and retry status.
-namespace Failure { fn error_view<T>(source: List<T>, error: Failure<T>(source)) → ErrorView {
-    ErrorView::mk(error.at.offset, error.expected, error.retry)
-} }
+namespace Failure {
+    fn error_view<T>(source: List<T>, error: Failure<T>(source)) → ErrorView {
+        ErrorView::mk(error.at.offset, error.expected, error.retry)
+    }
+}
 
 // A parser that can start at any valid cursor over any source of tokens T.
 struct Parser<T, A> {
@@ -61,29 +77,43 @@ struct Parser<T, A> {
 
 // Parse from the start and report the value or diagnostic; trailing input is allowed.
 // Use complete(p,expected) before run when the whole input must be consumed.
-namespace Parser { fn run_start<T: Sort, A: Sort>(p: Parser<T, A>, source: List<T>) → Result<A, ErrorView> {
-    match p.run(source, Cursor::start(source)) {
-        Ok(s) => Ok(s.value),
-        Err(e) => Err(Failure::error_view(source, e))
+namespace Parser {
+    fn run_start<T: Sort, A: Sort>(p: Parser<T, A>, source: List<T>) → Result<A, ErrorView> {
+        match p.run(source, Cursor::start(source)) {
+            Ok(s) => Ok(s.value),
+            Err(e) => Err(Failure::error_view(source, e)),
+        }
     }
-} }
+}
 
 // Transform the reply
-namespace Parser { fn transform<T: Sort, A: Sort, B: Sort>(p: Parser<T, A>, f: (source: List<T>) → (begin: Cursor<T>(source)) → Reply<T, A>(source, begin) → Reply<T, B>(source, begin)) → Parser<T, B> {
-    Parser::mk(λ source begin => f(source, begin, p.run(source, begin)))
-} }
+namespace Parser {
+    fn transform<T: Sort, A: Sort, B: Sort>(
+        p: Parser<T, A>,
+        f: (source: List<T>) → (begin: Cursor<T>(source)) → Reply<T, A>(source, begin) → Reply<T, B>(source, begin),
+    ) → Parser<T, B> {
+        Parser::mk(λ source begin => f(source, begin, p.run(source, begin)))
+    }
+}
 
 // Equality observes the result and position, not the forward witness.
-fn observe<T: Sort, A: Sort>(source: List<T>, begin: Cursor<T>(source), r: Reply<T, A>(source, begin)) → Result<Pair<A, Nat>, ErrorView> {
+fn observe<T: Sort, A: Sort>(
+    source: List<T>,
+    begin: Cursor<T>(source),
+    r: Reply<T, A>(source, begin),
+) → Result<Pair<A, Nat>, ErrorView> {
     match r {
         Ok(s) => Ok(Pair::mk(s.value, s.end.offset)),
-        Err(e) => Err(Failure::error_view(source, e))
+        Err(e) => Err(Failure::error_view(source, e)),
     }
 }
 
 // The initial cursor's remainder is the original source, including open lists.
 theorem initial_rest<T>(source: List<T>): rest(source, Cursor::start(source)) = source {
-    match source { Nil => Refl(), Cons(_, _) => Refl() }
+    match source {
+        Nil => Refl(),
+        Cons(_, _) => Refl(),
+    }
 }
 
 // A stored remainder with evidence that it agrees with the source and cursor.
@@ -99,5 +129,4 @@ fn cache<T>(source: List<T>, c: Cursor<T>(source)) → CachedCursor<T>(source) {
 }
 
 // Recover the coherence proof relating a cached suffix to its source cursor.
-theorem cached_rest<T>(source: List<T>, c: CachedCursor<T>(source)):
-    c.suffix = rest(source, c.cursor) { c.coherent }
+theorem cached_rest<T>(source: List<T>, c: CachedCursor<T>(source)): c.suffix = rest(source, c.cursor) { c.coherent }

@@ -68,10 +68,7 @@ fn weekday(year, month, day: ℕ) → ℕ { (day_number(year, month, day) + 1) %
 theorem christmas_day: weekday(2026, 12, 25) = 4 { Refl() }
 
 // 400 years have 146097 days, and that is a multiple of 7. So the days of the week come again in the same way.
-theorem four_centuries(y: ℕ): before_year(y + 400) = before_year(y) + 146097 {
-    rw(before_year);
-    by omega
-}
+theorem four_centuries(y: ℕ): before_year(y + 400) = before_year(y) + 146097 { rw(before_year); by omega }
 
 theorem again(year, month, day: ℕ, some: 0 < year): weekday(year + 400, month, day) = weekday(year, month, day) {
     rw(weekday, day_number);
@@ -202,10 +199,7 @@ theorem twice_on_curve(
     };
     have divided: 2 * y * (2 * y).inverse() = 1 := Mod::mul_inverse(prime.pos, prime.invertible(below));
     let s := slope(x, y);
-    have tangent: 2 * y * s = 3 * x ^ 2 := {
-        rw(slope);
-        by ring(divided)
-    };
+    have tangent: 2 * y * s = 3 * x ^ 2 := { rw(slope); by ring(divided) };
     have times: 2 * y * s * (3 * x - s ^ 2) = 3 * x ^ 2 * (3 * x - s ^ 2) := by rw(tangent);
     have point: y ^ 2 = x ^ 3 + 7 := here;
     have goal: (s * (x - (s ^ 2 - 2 * x)) - y) ^ 2 = (s ^ 2 - 2 * x) ^ 3 + 7 := by ring(times, point);

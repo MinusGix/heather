@@ -103,10 +103,7 @@ namespace Reader<T> {
                 rw(run);
                 retry
             },
-            reads: λ _ w x more h _ => {
-                rw(h.left);
-                Parser::one_reads(h.right, more)
-            },
+            reads: λ _ w x more h _ => { rw(h.left); Parser::one_reads(h.right, more) },
             only: Parser::one_only(expected),
         }
     }
@@ -117,10 +114,7 @@ namespace Reader<T> {
             Clear: Unit,
             starts: λ _ _ h => Inr(⟨h.left, Refl()⟩),
             stays: λ _ _ _ _ here => ⟨here, Refl()⟩,
-            reads: λ _ w b more h _ => {
-                rw(h.left, h.right);
-                Parser::pure_reads(a, more)
-            },
+            reads: λ _ w b more h _ => { rw(h.left, h.right); Parser::pure_reads(a, more) },
             only: Parser::pure_only(a),
         }
     }
@@ -142,10 +136,7 @@ namespace Reader<T> {
                 match r.starts(u, a, left) {
                     Inl(s) => Inl(starts_first(starts_either.mpr(Inl(s)))),
                     Inr(none) => match q(a).starts(v, b, right) {
-                        Inl(s) => {
-                            rw(none.left);
-                            Inl(starts_either.mpr(Inr(starts_only_if.mpr(⟨none.right, s⟩))))
-                        },
+                        Inl(s) => { rw(none.left); Inl(starts_either.mpr(Inr(starts_only_if.mpr(⟨none.right, s⟩)))) },
                         Inr(end) => Inr(⟨by rw(none.left, end.left), by ground(none, end)⟩),
                     },
                 }
@@ -270,10 +261,7 @@ namespace Reader<T> {
                 rw(same);
                 match r.starts(u, a, one) {
                     Inl(on) => Inl(starts_first(on)),
-                    Inr(none) => {
-                        rw(none.left);
-                        each_starts(r, v, others, later)
-                    },
+                    Inr(none) => { rw(none.left); each_starts(r, v, others, later) },
                 }
             },
         }
@@ -289,20 +277,14 @@ namespace Reader<T> {
     ): p.many().Reads(w, values, more) {
         have over: ¬more.starts(f) := λ on => end(starts_either.mpr(Inl(on)));
         match values {
-            [] => {
-                rw(h);
-                Parser::many_none(refuses(solid, r.stays(more, over)))
-            },
+            [] => { rw(h); Parser::many_none(refuses(solid, r.stays(more, over))) },
             [a, ..others] => {
                 have ⟨u, v, same, one, later⟩ := h;
                 rw(same);
                 have rest := each_reads(r, solid, clear, apart, v, others, later, end);
                 have after: ¬(v ++ more).starts(f') := λ on => match each_starts(r, v, others, later) {
                     Inl(s) => starts_apart(apart, on, starts_first(s)),
-                    Inr(none) => {
-                        rw(none) in on;
-                        end(starts_either.mpr(Inr(on)))
-                    },
+                    Inr(none) => { rw(none) in on; end(starts_either.mpr(Inr(on))) },
                 };
                 have first := r.reads(clear, u, a, v ++ more, one, after);
                 match u {
@@ -333,10 +315,7 @@ namespace Reader<T> {
                 have so := r.stays(more, no, text, begin, here);
                 rw(Parser::many, Parser::many_from);
                 match p.run(begin) {
-                    Err(_) => {
-                        rw(so);
-                        ⟨here, Refl()⟩
-                    },
+                    Err(_) => { rw(so); ⟨here, Refl()⟩ },
                     Ok(s) => {
                         have before := begin.all;
                         have after := s.end.all;
@@ -416,10 +395,7 @@ namespace Reader<T> {
         inst s: Reader(q, g, g', e),
     ) → Reader(p.before(q), either_of(f, only_if(d, g)), either_of(g', only_if(e, f')), d && e) {
         bind(r := r, q := λ a => last(h := λ _ => a, r := s)).reworded(λ w a => ∃ u, v: List<T>, w = u ++ v ∧ r.Word(u, a) ∧ ∃ b: B, s.Word(v, b), λ _ a => ⟨
-            λ ⟨_, u, v, same, left, b, value, right⟩ => {
-                rw(value);
-                ⟨u, v, same, left, b, right⟩
-            },
+            λ ⟨_, u, v, same, left, b, value, right⟩ => { rw(value); ⟨u, v, same, left, b, right⟩ },
             λ ⟨u, v, same, left, b, right⟩ => ⟨a, u, v, same, left, b, Refl(), right⟩,
         ⟩)
     }
@@ -561,10 +537,7 @@ namespace Reader<T> {
                 rw(run);
                 ⟨rest, Refl()⟩
             },
-            reads: λ _ w xs more h end => {
-                rw(h.left);
-                Parser::many_items(xs, h.right, end)
-            },
+            reads: λ _ w xs more h end => { rw(h.left); Parser::many_items(xs, h.right, end) },
             only: Parser::Only::mono(Parser::many_only(Parser::one_only(expected)), Parser::each_item),
         }
     }
@@ -586,10 +559,7 @@ namespace Reader<T> {
                 rw(run);
                 retry
             },
-            reads: λ _ w xs more h end => {
-                rw(h.left);
-                Parser::some_items(h.right.left, h.right.right, end)
-            },
+            reads: λ _ w xs more h end => { rw(h.left); Parser::some_items(h.right.left, h.right.right, end) },
             only: Parser::Only::mono(Parser::some_only(Parser::one_only(expected)), λ _ _ h => {
                 have ⟨more, same, all⟩ := Parser::some_items_only(h);
                 ⟨same, more, all⟩

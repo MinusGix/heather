@@ -180,10 +180,7 @@ theorem main_gives<R: Read, W: Write, E: Write>(input: R, out: W, errors: E): {
     rw(main);
     match wc(input) {
         (answer, _) => match Read::all(input).fst.trouble {
-            Some(_) => {
-                rw(counted);
-                λ no => by ground(no)
-            },
+            Some(_) => { rw(counted); λ no => by ground(no) },
             None => {
                 rw(counted);
                 have given := Given::one(out, counts(Read::all(input).fst.text).text());

@@ -286,10 +286,7 @@ namespace Pass {
         let k := a.word.neg();
         let n := Bits::toNat(a.word);
         have fits: follow(if n <= In::room { Answer::did(a.text(n)) } else { Answer::failed(Error::impossible) }, input, out) = (input, out) := match none_is(a.word, none) {
-            Inl(zero) => {
-                rw(zero);
-                Refl()
-            },
+            Inl(zero) => { rw(zero); Refl() },
             Inr(large) => if small: n <= In::room { false_elim(by omega) } else { Refl() },
         };
         have each: (error: Bool) → follow(In::given(if error { if k = 4 { Answer::interrupted } else { Answer::failed(Error { number: k }) } } else { Answer::did(a.word) }, a), input, out) = (input, out) := λ error => match error {
@@ -345,10 +342,7 @@ namespace Pass {
         have other: beq(y.toNat(), n) = false := by_bit(_, Refl());
         have each: (error: Bool) → whole(if error { if k = 4 { Answer::interrupted } else { Answer::failed(Error { number: k }) } } else { Answer::did(y) }, a.text(n)) = false := λ error => match error {
             true => if k = 4 { Refl() } else { Refl() },
-            false => {
-                rw(whole, text_length(a, n));
-                other
-            },
+            false => { rw(whole, text_length(a, n)); other },
         };
         rw(Answer::of);
         each(_)

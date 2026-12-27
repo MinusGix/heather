@@ -83,7 +83,12 @@ theorem triangle<K: OrderedRing>(x, y, a, b: K, hx: |x| <= a, hy: |y| <= b): |x 
 
 theorem both_sides<K: OrderedRing>(x: K): |x| <= 2 ↔ -2 <= x ∧ x <= 2 { ⟨λ h => h, λ h => h⟩ }
 
-theorem chained<K: OrderedRing>(x, a, b: K, h: |x| <= a, g: a <= b): |x| <= b { calc { |x| <= a := h, <= b := g } }
+theorem chained<K: OrderedRing>(x, a, b: K, h: |x| <= a, g: a <= b): |x| <= b {
+    calc {
+        |x| <= a := h,
+        _ <= b := g
+    }
+}
 
 theorem same_bound<K: OrderedRing>(x, e: K, h: Bound(x, e)): |x| <= e { h }
 
@@ -117,7 +122,11 @@ fn add_three(n: ℕ) → ℕ { n + 3 }
 
 theorem still_natural: 0 < 2 { by omega }
 
-theorem two_steps(n: ℕ): 0 < match n { 0 => 1, 1 => 2, m + 2 => Succ(m) } {
+theorem two_steps(n: ℕ): 0 < match n {
+    0 => 1,
+    1 => 2,
+    m + 2 => Succ(m),
+} {
     match n {
         0 => by omega,
         1 => by omega,
@@ -129,11 +138,24 @@ theorem to_the_right(a, m, n: Nat): a ^ m ^ n = a ^ (m ^ n) { Refl() }
 
 // A symbol belongs to the function that declares it.
 
-inductive Colour { Red, Green }
+inductive Colour {
+    Red,
+    Green,
+}
 
-fn Colour::mix(a, b: Colour) → Colour { match a { Red => b, Green => Green } }
+fn Colour::mix(a, b: Colour) → Colour {
+    match a {
+        Red => b,
+        Green => Green,
+    }
+}
 
-fn Colour::power as ^(a: Colour, n: Nat) → Colour { match n { 0 => Red, _ + 1 with (ih) => Colour::mix(a, ih) } }
+fn Colour::power as ^(a: Colour, n: Nat) → Colour {
+    match n {
+        0 => Red,
+        _ + 1 with (ih) => Colour::mix(a, ih),
+    }
+}
 
 theorem green_stays: Colour::Green ^ 5 = Green { Refl() }
 
@@ -156,7 +178,10 @@ fn divides_first(d, n: ℕ) → ℕ { if d ∣ n { n / d } else { 0 } }
 
 theorem in_a_test: divides_first(3, 12) = 4 { Refl() }
 
-inductive Part { Half, Whole }
+inductive Part {
+    Half,
+    Whole,
+}
 
 fn Part::goes_into(a, b: Part) → Sort { a = Half ∨ b = Whole }
 
@@ -170,25 +195,29 @@ fn later(f: Unit → ℕ) → ℕ { f(()) + 1 }
 
 theorem after: later(λ => 5) = 6 { Refl() }
 
-theorem same_function: (λ => 5) = (λ(_: Unit) => 5) { Refl() }
+theorem same_function: (λ => 5) = (λ (_: Unit) => 5) { Refl() }
 
 fn asked_twice(f: Unit → Unit → ℕ) → ℕ { f(())(()) }
 
 theorem nested: asked_twice(λ => λ => 5) = 5 { Refl() }
 
 // The body of a sum knows the range. A row has a value everywhere, so the proof that `i` is inside isn't a part of the term.
-struct Row<n: ℕ, K> { entry: ℕ → K }
+struct Row<n: ℕ, K> {
+    entry: ℕ → K,
+}
 
 instance<n: ℕ, K> Operator::Index<Row<n, K>, ℕ, K> {
     within := λ x i => i < n,
-    get := λ x i h => x.entry(i)
+    get := λ x i h => x.entry(i),
 }
 
-struct Table<m: ℕ, n: ℕ, K> { entry: ℕ → ℕ → K }
+struct Table<m: ℕ, n: ℕ, K> {
+    entry: ℕ → ℕ → K,
+}
 
 instance<m: ℕ, n: ℕ, K> Operator::Index<Table<m, n, K>, Pair<ℕ, ℕ>, K> {
     within := λ A p => p.fst < m ∧ p.snd < n,
-    get := λ A p h => A.entry(p.fst, p.snd)
+    get := λ A p h => A.entry(p.fst, p.snd),
 }
 
 section<K: CommRing>({ m, n: ℕ }) {
@@ -210,16 +239,13 @@ section<K: CommRing>({ m, n: ℕ }) {
 // An element of a list takes the proof, so the term has to say what there is outside.
 fn list_total<K: Semiring>(xs: List<K>) → K { ∑ i < xs.len(), if i < xs.len() { xs[i] } else { 0 } }
 
-theorem list_total_one<K: CommRing>(x: K): list_total([x]) ≈ x {
-    rw(list_total);
-    K.zero_add(x)
-}
+theorem list_total_one<K: CommRing>(x: K): list_total([x]) ≈ x { rw(list_total); K.zero_add(x) }
 
 // A sum needs a commutative `+` and no product.
 theorem last_term<V: AddCommMonoid>(n: ℕ, v: ℕ → V): ∑ i < Succ(n), v(i) ≈ (∑ i < n, v(i)) + v(n) { V.refl(_) }
 
 struct Same<K: OrderedField>(f, p: K → K, on: K → Sort := λ _ => Unit) {
-    at: ∀ x: K, on(x) → f(x) ≈ p(x)
+    at: ∀ x: K, on(x) → f(x) ≈ p(x),
 }
 
 // A struct with a default finds its type parameters as any other does.

@@ -102,10 +102,7 @@ namespace Language {
 
     theorem then_nil<A>({ P: Language(A) }): P.then(nil()) ≈ P {
         λ w => ⟨
-            λ ⟨u, _, joined, p, none⟩ => {
-                rw(joined, none, append_nil(u));
-                p
-            },
+            λ ⟨u, _, joined, p, none⟩ => { rw(joined, none, append_nil(u)); p },
             λ p => ⟨w, [], append_nil(w).symm, p, Refl()⟩,
         ⟩
     }

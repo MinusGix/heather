@@ -73,10 +73,7 @@ theorem each_until_from<A, S, R>(body: A → S → Leaving<S, R>, result: S → 
                 rw(drop_here(xs, p.fst, h), Leaving::then_map, -next_number(p.fst));
                 Loop::each_until_unfold(body, result, l, Refl(), at(xs, p.fst, h), _, p.snd)
             },
-            λ n => {
-                rw(drop_all(xs, p.fst, n));
-                Loop::each_until_done(body, result, l, Refl(), p.snd)
-            },
+            λ n => { rw(drop_all(xs, p.fst, n)); Loop::each_until_done(body, result, l, Refl(), p.snd) },
         ),
         (i, s),
     )

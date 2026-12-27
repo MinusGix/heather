@@ -166,10 +166,7 @@ namespace Native {
         h: Same_rounds(args, way, top),
     ): way.is_some() = top.is_some() {
         match way {
-            None => {
-                rw(h);
-                Refl()
-            },
+            None => { rw(h); Refl() },
             Some(w) => {
                 let ⟨t, ⟨is, _⟩⟩ := h;
                 rw(is);
@@ -308,10 +305,7 @@ namespace Native {
         h: Same_rounds(args, way, top),
     ): way.unwrap_or((0, always(us, 0))).fst = top.unwrap_or(literal(0)).worth(args) {
         match way {
-            None => {
-                rw(h);
-                Refl()
-            },
+            None => { rw(h); Refl() },
             Some(w) => {
                 let ⟨t, ⟨is, same⟩⟩ := h;
                 rw(is);
@@ -375,10 +369,7 @@ namespace Native {
             true => λ is => ⟨countable_is(args, outs, ts, c)(notes, no_facts).trans(ok), {
                 rw(dearest_way);
                 match dearest_of(dearer_loops(outs, ts, c), dearest(p, outs, ts, c), outs.len()) {
-                    None => {
-                        rw(-(Option::some_inj(_, _, is)));
-                        Refl()
-                    },
+                    None => { rw(-(Option::some_inj(_, _, is))); Refl() },
                     Some(x) => {
                         rw(-(Option::some_inj(_, _, is)));
                         let bill := bill_top_is(args, outs, ts, c)(End, done, notes, no_facts, x.loops);

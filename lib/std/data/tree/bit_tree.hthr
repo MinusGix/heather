@@ -30,10 +30,7 @@ namespace BitLevels {
         if inside: i < n {
             map_eq(λ found => or_pad(found, 0), _, _, nth_replicate((0: u64), n, i, inside))
         } else {
-            word_past(_, i, {
-                rw(len_replicate(n, (0: u64)));
-                by omega
-            })
+            word_past(_, i, { rw(len_replicate(n, (0: u64))); by omega })
         }
     }
 
@@ -71,14 +68,8 @@ namespace BitLevels {
                     let words := (n + 63) / 64;
                     ⟨
                         smaller(words, by omega),
-                        {
-                            rw(len_replicate(words, (0: u64)));
-                            room_empty(words)
-                        },
-                        λ i => {
-                            rw(word_empty(words, i));
-                            has_empty(words, i)
-                        },
+                        { rw(len_replicate(words, (0: u64))); room_empty(words) },
+                        λ i => { rw(word_empty(words, i)); has_empty(words, i) },
                     ⟩
                 }
             },

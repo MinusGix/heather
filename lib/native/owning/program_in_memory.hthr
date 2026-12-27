@@ -240,10 +240,7 @@ namespace Native::Owning::InHeap {
         let more := with_it(start_part(m), heap_for(m.uses));
         have first: start_part(m) = Some(x) :=
             mapped(λ (o: Option<Code(start_is(m.name, m.args, m.ks).ways, Table::of_list(start_is(m.name, m.args, m.ks).params))>) => o.bind(λ c => Some(Part::mk(start_is(m.name, m.args, m.ks), c))), is);
-        have in_: x ∈ more := {
-            rw(first);
-            Inl(Refl())
-        };
+        have in_: x ∈ more := { rw(first); Inl(Refl()) };
         code_found(memory_parts(m, G, olds), x, own, Mem::left(in_))
     }
 

@@ -412,10 +412,7 @@ namespace List<P: Compare + Home, V> {
                 _ + 1 => Refl(),
             },
             [slot, ..t] => λ i => match i {
-                0 => {
-                    rw(drop_zero(t));
-                    probe_here(p, t, slot)
-                },
+                0 => { rw(drop_zero(t)); probe_here(p, t, slot) },
                 j + 1 => probe_at(p, t, j),
             },
         }

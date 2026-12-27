@@ -75,12 +75,12 @@ theorem lower_bound_splits(s: List<u8>, n, key: u64, asc: Ascending(s, n)):
     And<lower_bound(s, n, key) <= n,
     (j: u64) → j < n → Iff<s.byte_within(n, j).zero_extend(56) < key, j < lower_bound(s, n, key)>>
 {
-    let none_below: Below(s, n, key, 0) = λ(j: u64) (before: j < 0) => bv_omega;
-    let none_above: Above(s, n, key, n) = λ(j: u64) (after: n <= j) (within: j < n) (lt: s.byte_within(n, j).zero_extend(56) < key) => bv_omega;
+    let none_below: Below(s, n, key, 0) = λ (j: u64) (before: j < 0) => bv_omega;
+    let none_above: Above(s, n, key, n) = λ (j: u64) (after: n <= j) (within: j < n) (lt: s.byte_within(n, j).zero_extend(56) < key) => bv_omega;
     let start: ((0: u64).toNat() <= n.toNat()) = bv_omega;
     let sides = lower_bound_in_splits(s, n, key, 0, n, asc, start, n.toNat().le_refl(), none_below, none_above);
     let r = lower_bound(s, n, key);
-    ⟨sides.left, λ(j: u64) (within: j < n) => Iff(
+    ⟨sides.left, λ (j: u64) (within: j < n) => Iff(
         mp := λ lt => match c: decide_bit<j < r>() {
             True => decide_bit_true<j < r>(c),
             False => {

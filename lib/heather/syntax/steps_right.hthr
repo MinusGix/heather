@@ -134,10 +134,7 @@ namespace Automaton {
     fn Is(state: u8, rules: Rules(ℕ)) → Sort { states.get(state.toNat()) = Some(rules) }
 
     theorem Is::of_state({ i: u8 }, { rules: Rules(ℕ) }, small: i.toNat() < 242, is: state(i) = rules): Is(i, rules) {
-        have inside: i.toNat() < states.len() := {
-            rw(number_of_states);
-            small
-        };
+        have inside: i.toNat() < states.len() := { rw(number_of_states); small };
         have ⟨found, there⟩ := nth_present(states, i.toNat(), inside);
         rw(state, there) in is;
         there.trans(cong(λ r => Some(r), _, _, is))
@@ -167,10 +164,7 @@ namespace Automaton {
                         nth_append_lt(first, rows.flatten(), k, by omega)
                     },
                     i + 1 => {
-                        have place: Succ(i) * size + k = first.len() + (i * size + k) := {
-                            rw(length);
-                            by ring
-                        };
+                        have place: Succ(i) * size + k = first.len() + (i * size + k) := { rw(length); by ring };
                         rw(place);
                         nth_append_r(first, rows.flatten(), i * size + k).trans(nth_flatten(rows, λ row there => each(row, Inr(there)), i, row, here, k, inside))
                     },

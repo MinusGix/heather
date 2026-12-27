@@ -106,7 +106,7 @@ theorem middle_fits:
 theorem chosen<P, A>(d: Decide<P>, yes: P → A, no: A, e: d.bit):
     Condition::choose(d, yes, no) = yes(Condition::yes(d, e))
 {
-    J(λ(x: Bool) (q: d.bit = x) => Condition::choose_bit(d, yes, no, d.bit, Refl()) = Condition::choose_bit(d, yes, no, x, q), Refl(), e)
+    J(λ (x: Bool) (q: d.bit = x) => Condition::choose_bit(d, yes, no, d.bit, Refl()) = Condition::choose_bit(d, yes, no, x, q), Refl(), e)
 }
 
 // If the two loops ask the same question and each round fits, then so does the loop. `Keeps` is what the loop on the values
@@ -258,7 +258,7 @@ theorem same_search(xs: List<u32>, c: u32, n: u64, long: n.toNat() = xs.len()):
         (by omega: n.toNat() <= xs.len()),
     );
     have begins: lo_and_hi.means((0, n)) = (0, xs.len()) := cong(λ k => (0, k), _, _, long);
-    cong(λ(s: (lo: ℕ, hi: ℕ)) => s.fst, _, _, chain(same, map_eq(lower_bound::loop(xs, c).run(), _, _, begins)))
+    cong(λ (s: (lo: ℕ, hi: ℕ)) => s.fst, _, _, chain(same, map_eq(lower_bound::loop(xs, c).run(), _, _, begins)))
 }
 
 // # A table in columns
@@ -365,10 +365,7 @@ theorem push_fits(p: Particle):
 {
     λ c good _ => {
         have same: c.xs.len() = c.ys.len() := good;
-        have long: (c.xs ++ [p.x]).len() = (c.ys ++ [p.y]).len() := {
-            rw(len_append, len_append, same);
-            Refl()
-        };
+        have long: (c.xs ++ [p.x]).len() = (c.ys ++ [p.y]).len() := { rw(len_append, len_append, same); Refl() };
         ⟨long, particles_end(c.xs, p)(c.ys, same)⟩
     }
 }

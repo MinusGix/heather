@@ -18,7 +18,7 @@ fn bits(x, y: u8) → List<u8> { [x & y, x | y, x ⊕ y, x << 4, x >> y, x << 8]
 
 theorem bits_are: bits(202, 3) == [2, 203, 201, 160, 25, 0] { Refl() }
 
-fn compared(x, y: u16) → List<Bool> { [x < y, x <= y, x > y, x >= y, x == y, x != y, x < y && !(x == 0) || y == 9] }
+fn compared(x, y: u16) → List<Bool> { [x < y, x <= y, x > y, x >= y, x == y, x != y, x < y && ! (x == 0) || y == 9] }
 
 theorem compared_are: compared(1, 500) == [true, true, false, false, false, true, true] { Refl() }
 
@@ -46,7 +46,9 @@ theorem nibble(x: u8): x & 15 < 16 { by omega }
 // Loops. Each one finds by itself that it ends and that its places are there.
 fn memchr(xs: List<u8>, c: u8, n: u64, fits: n.toNat() <= xs.len()) → u64 {
     let mut i = 0;
-    while i < n && xs[i] != c { i := i + 1; }
+    while i < n && xs[i] != c {
+        i := i + 1;
+    }
     i
 }
 
@@ -56,7 +58,9 @@ theorem memchr_absent: memchr([5, 6, 7], 9, 3, by omega) == 3 { Refl() }
 
 fn sum(xs: List<u64>) → u64 {
     let mut t = 0;
-    for x in xs { t := t + x; }
+    for x in xs {
+        t := t + x;
+    }
     t
 }
 
@@ -89,7 +93,11 @@ theorem around_is: around(250, 4) == 10 { Refl() }
 
 fn places(xs: List<u8>, n: u64, fits: n.toNat() <= xs.len()) → u64 {
     let mut t = 0;
-    for i in n { if xs[i] == 1 { t := t + i; } }
+    for i in n {
+        if xs[i] == 1 {
+            t := t + i;
+        }
+    }
     t
 }
 
@@ -115,7 +123,9 @@ theorem swapped_is: swapped([1, 2, 3], by omega) == [2, 1, 3] { Refl() }
 
 fn copy(n: u64, from: Buffer(u8, n.toNat()), to: Buffer(u8, n.toNat())) → Buffer(u8, n.toNat()) {
     let mut out = to;
-    for i in n { out[i] := from[i]; }
+    for i in n {
+        out[i] := from[i];
+    }
     out
 }
 
@@ -127,14 +137,18 @@ fn gcd(a, b: u32) → u32 decreases b { if b == 0 { a } else { gcd(b, a % b) } }
 theorem gcd_is: gcd(12, 18) == 6 { Refl() }
 
 // Another type can have the operators, numbers and places.
-struct Seconds { count: Nat }
+struct Seconds {
+    count: Nat,
+}
 
 namespace Seconds {
     inst fn add → Operator::Add<Seconds> { Operator::Add::mk(λ x y => Seconds::mk(x.count + y.count)) }
 
     inst fn literal → Operator::Literal<Seconds> { Operator::Literal::mk(Some(60), λ n => Seconds::mk(n)) }
 
-    inst fn order → Operator::Order<Seconds> { Operator::Order::mk(λ x y => x.count < y.count, λ x y => x.count <= y.count) }
+    inst fn order → Operator::Order<Seconds> {
+        Operator::Order::mk(λ x y => x.count < y.count, λ x y => x.count <= y.count)
+    }
 
     inst fn position → Operator::Position<Seconds> { Operator::Position::mk(λ x => x.count) }
 }
@@ -157,7 +171,11 @@ fn lower_bound(xs: List<u32>, c: u32, n: u64, fits: n.toNat() <= xs.len()) → u
     let mut hi = n;
     while lo < hi && hi <= n {
         let m = lo + (hi - lo) / 2;
-        if xs[m] < c { lo := m + 1; } else { hi := m; }
+        if xs[m] < c {
+            lo := m + 1;
+        } else {
+            hi := m;
+        }
     }
     lo
 }
@@ -168,12 +186,20 @@ namespace Bounds {
     // An argument that is left out and `xs[i]` take the same proof: what is in scope, before `omega`.
     fn item(xs: List<u8>, i: ℕ, h: i < xs.len() := by omega) → u8 { at(xs, i, h) }
 
-    theorem named(xs: List<u8>, i: ℕ, h: i < xs.len()): xs[i] = at(xs, i, h) ∧ item(xs, i) = at(xs, i, h) { ⟨Refl(), Refl()⟩ }
+    theorem named(xs: List<u8>, i: ℕ, h: i < xs.len()): xs[i] = at(xs, i, h) ∧ item(xs, i) = at(xs, i, h) {
+        ⟨Refl(), Refl()⟩
+    }
 
     // Of two, the first. A name that is used again stands for the later one.
-    theorem first(xs: List<u8>, i: ℕ, h, g: i < xs.len()): xs[i] = at(xs, i, h) ∧ item(xs, i) = at(xs, i, h) { ⟨Refl(), Refl()⟩ }
+    theorem first(xs: List<u8>, i: ℕ, h, g: i < xs.len()): xs[i] = at(xs, i, h) ∧ item(xs, i) = at(xs, i, h) {
+        ⟨Refl(), Refl()⟩
+    }
 
-    theorem again(xs: List<u8>, i: ℕ, h: i < xs.len()): ∀ h: i < xs.len(), xs[i] = at(xs, i, h) ∧ item(xs, i) = at(xs, i, h) { λ h => ⟨Refl(), Refl()⟩ }
+    theorem again(xs: List<u8>, i: ℕ, h: i < xs.len()):
+        ∀ h: i < xs.len(), xs[i] = at(xs, i, h) ∧ item(xs, i) = at(xs, i, h)
+    {
+        λ h => ⟨Refl(), Refl()⟩
+    }
 
     // A condition and the bound of a loop have no name, and count too.
     fn seven(xs: List<u8>, i: ℕ) → Bool { i < xs.len() && xs[i] == 7 }
@@ -184,13 +210,17 @@ namespace Bounds {
 
     fn sum(xs: List<u8>) → u8 {
         let mut s = 0;
-        for i in xs.len() { s := s + xs[i]; }
+        for i in xs.len() {
+            s := s + xs[i];
+        }
         s
     }
 
     fn sum'(xs: List<u8>) → u8 {
         let mut s = 0;
-        for i in xs.len() { s := s + item(xs, i); }
+        for i in xs.len() {
+            s := s + item(xs, i);
+        }
         s
     }
 
@@ -204,7 +234,11 @@ namespace Kinds {
 
     theorem within(n: ℕ, h: n < 2 ^ 64): Fits<u64>(n) { h }
 
-    theorem kept(n: ℕ, h: Fits<u64>(n)): let x: u64 := BitVec::ofNat(n); x.toNat() = n { by omega }
+    theorem kept(n: ℕ, h: Fits<u64>(n)): let x: u64 := BitVec::ofNat(n);
+    x.toNat() = n
+    {
+        by omega
+    }
 
     theorem wider(n: ℕ, h: Fits<u32>(n)): Fits<u64>(n) { by omega }
 
@@ -219,9 +253,14 @@ namespace Kinds {
 
     theorem less_fits<N: Natural>(m, n: ℕ, h: Fits<N>(n), le: m <= n): Fits<N>(m) { N.fits_less(h, le) }
 
-    theorem whole<N: Natural>(n: ℕ, h: Fits<N>(n)): (N.of(n)).toNat() = n { N.whole(h) }
+    theorem whole<N: Natural>(n: ℕ, h: Fits<N>(n)): N.of(n).toNat() = n { N.whole(h) }
 
-    theorem sum<N: Natural>(x, y, top: N, h: x.toNat() + y.toNat() <= top.toNat()): (x + y).toNat() = x.toNat() + y.toNat() { by omega }
+    theorem sum<N: Natural>(
+        x, y, top: N,
+        h: x.toNat() + y.toNat() <= top.toNat(),
+    ): (x + y).toNat() = x.toNat() + y.toNat() {
+        by omega
+    }
 
     // What is at most some number of the kind fits too.
     theorem next<N: Natural>(x, y: N, h: x < y): x + 1 <= y { by omega }
@@ -235,7 +274,9 @@ namespace Kinds {
     // Every kind has the numbers up to 255. A larger one that is written in the program wraps if it has to.
     fn three_hundred<N: Natural>() → N { 300 }
 
-    theorem wrapped: three_hundred<ℕ>() = 300 ∧ three_hundred<u16>() = 300 ∧ three_hundred<u8>() = 44 { ⟨Refl(), Refl(), Refl()⟩ }
+    theorem wrapped: three_hundred<ℕ>() = 300 ∧ three_hundred<u16>() = 300 ∧ three_hundred<u8>() = 44 {
+        ⟨Refl(), Refl(), Refl()⟩
+    }
 }
 
 // `(e: T)` is `e`, in what is to prove and in what is known.

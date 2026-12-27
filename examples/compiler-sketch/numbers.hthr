@@ -83,7 +83,7 @@ theorem sum_put(m, n: ℕ): BitVec::ofNat(m + n, n := 64) = BitVec::add(BitVec::
 }
 
 theorem number_put(x: u64, n: ℕ, p: x.toNat() = n): BitVec::ofNat(n, n := 64) = x {
-    chain(map_eq(λ(n: ℕ) => BitVec::ofNat(n, n := 64), _, _, flip(p)), BitVec::ofNat_toNat(x))
+    chain(map_eq(λ (n: ℕ) => BitVec::ofNat(n, n := 64), _, _, flip(p)), BitVec::ofNat_toNat(x))
 }
 
 // The middle of any two words. The sum in between is never made, so nothing has to fit.
@@ -132,7 +132,7 @@ theorem middle_is(x, y: u64, m, n: ℕ, p: x.toNat() = m, q: y.toNat() = n): mid
 }
 
 // How `lo` and `hi` are kept: each in a word.
-fn two → InWords<(lo: ℕ, hi: ℕ), Sigma(λ(_: u64) => u64)> {
+fn two → InWords<(lo: ℕ, hi: ℕ), Sigma(λ (_: u64) => u64)> {
     InWords {
         put: λ s => (BitVec::ofNat(s.lo), BitVec::ofNat(s.hi)),
         means: λ r => (r.fst.toNat(), r.snd.toNat()),
@@ -140,14 +140,14 @@ fn two → InWords<(lo: ℕ, hi: ℕ), Sigma(λ(_: u64) => u64)> {
         small: λ r => (BitVec::toNat_lt_pow(r.fst), BitVec::toNat_lt_pow(r.snd)),
         back: λ s => match s {
             (x, y) =>
-                λ h => cong_args(λ(x, y: ℕ) => ((x, y): (lo: ℕ, hi: ℕ)), BitVec::toNat_ofNat(64, x, h.fst), BitVec::toNat_ofNat(64, y, h.snd)),
+                λ h => cong_args(λ (x, y: ℕ) => ((x, y): (lo: ℕ, hi: ℕ)), BitVec::toNat_ofNat(64, x, h.fst), BitVec::toNat_ofNat(64, y, h.snd)),
         }
     }
 }
 
 // A pair of numbers has no form in registers, so it is made in each arm, as words.
 theorem in_the_arms(b: Bool, lo, hi: u64): (if b { (middle(lo, hi) + 1, hi) } else { (lo, middle(lo, hi)) }
-: Sigma(λ(_: u64) => u64)) = two.put(if b { ((lo.toNat() + hi.toNat()) / 2 + 1, hi.toNat()) } else { (lo.toNat(), (lo.toNat() + hi.toNat()) / 2) })
+: Sigma(λ (_: u64) => u64)) = two.put(if b { ((lo.toNat() + hi.toNat()) / 2 + 1, hi.toNat()) } else { (lo.toNat(), (lo.toNat() + hi.toNat()) / 2) })
 {
     have mid :=
         flip(number_put(middle(lo, hi), (lo.toNat() + hi.toNat()) / 2, middle_is(lo, hi, _, _, Refl(), Refl())));
@@ -155,8 +155,8 @@ theorem in_the_arms(b: Bool, lo, hi: u64): (if b { (middle(lo, hi) + 1, hi) } el
     have high := flip(BitVec::ofNat_toNat(hi));
     match b {
         true =>
-            cong_args(λ(x, y: u64) => ((x, y): Sigma(λ(_: u64) => u64)), chain(map_eq(λ(x: u64) => x + 1, _, _, mid), flip(sum_put(_, 1))), high),
-        false => cong_args(λ(x, y: u64) => ((x, y): Sigma(λ(_: u64) => u64)), low, mid),
+            cong_args(λ (x, y: u64) => ((x, y): Sigma(λ (_: u64) => u64)), chain(map_eq(λ (x: u64) => x + 1, _, _, mid), flip(sum_put(_, 1))), high),
+        false => cong_args(λ (x, y: u64) => ((x, y): Sigma(λ (_: u64) => u64)), low, mid),
     }
 }
 
@@ -223,9 +223,9 @@ theorem round_fits(
 fn round_in_words(
     xs: List<u32>,
     c: u32,
-    r: Sigma(λ(_: u64) => u64),
+    r: Sigma(λ (_: u64) => u64),
     h: r.fst.toNat() < r.snd.toNat() ∧ r.snd.toNat() <= xs.len(),
-) → Sigma(λ(_: u64) => u64) {
+) → Sigma(λ (_: u64) => u64) {
     have more: r.fst.toNat() < r.snd.toNat() := h.left;
     have low: r.snd.toNat() <= xs.len() := h.right;
     have inside: (r.fst.toNat() + r.snd.toNat()) / 2 < xs.len() := by omega;
@@ -247,7 +247,7 @@ theorem same_place(xs: List<u32>, c: u32, fits: xs.len() < 2 ^ 64):
     lower_bound(xs, c) = lower_bound_in_words(xs, c, fits).toNat()
 {
     have start: two.Small((0, xs.len())) := ((by omega: 0 < 2 ^ 64), fits);
-    cong(λ(s: (lo: ℕ, hi: ℕ)) => s.fst, _, _, While::runs_in_words(w = two, v = two, λ s => s.snd - s.fst, λ s => s.fst < s.snd ∧ s.snd <= xs.len(), both(xs), round(xs, c), round_less(xs, c), λ s => (s.fst, s.snd), round_fits(xs, c, fits), round_in_words(xs, c), λ r h => in_the_arms(_, r.fst, r.snd), λ s small _ => small, (0, xs.len()), start))
+    cong(λ (s: (lo: ℕ, hi: ℕ)) => s.fst, _, _, While::runs_in_words(w = two, v = two, λ s => s.snd - s.fst, λ s => s.fst < s.snd ∧ s.snd <= xs.len(), both(xs), round(xs, c), round_less(xs, c), λ s => (s.fst, s.snd), round_fits(xs, c, fits), round_in_words(xs, c), λ r h => in_the_arms(_, r.fst, r.snd), λ s small _ => small, (0, xs.len()), start))
 }
 
 // # What a function gives back

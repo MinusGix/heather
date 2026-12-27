@@ -103,10 +103,7 @@ theorem Matrix::more_unknowns<K: CommRing + DecidableField>({ m, n: ℕ }, A: Ma
                     let first := -((A.others() * x)[p] * d);
                     ⟨
                         Vector::on_top(first, x),
-                        λ i row => {
-                            rw(A.mul_on_top(first, x, i, row), Vector::zero_at);
-                            by ring(zero(i, row))
-                        },
+                        λ i row => { rw(A.mul_on_top(first, x, i, row), Vector::zero_at); by ring(zero(i, row)) },
                         Succ(j),
                         by omega,
                         by rw(Vector::on_top_next, one),

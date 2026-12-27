@@ -71,10 +71,7 @@ namespace Native::Owning::Outline {
                                     rw(Places::mapped(rest.regs, at_first(to)).trans(rest.low(to, one_less(to)).trans(set_here(s.regs, to, c))));
                                     h.snd(k)
                                 },
-                                i + 1 => {
-                                    rw(Places::mapped(rest.regs, one_on(to, i)));
-                                    rest.words(i, v, e, k)
-                                },
+                                i + 1 => { rw(Places::mapped(rest.regs, one_on(to, i))); rest.words(i, v, e, k) },
                             },
                             λ n low => rest.low(n, still_less(n, to, low)).trans(set_above(s.regs, to, c, n, low)),
                         )

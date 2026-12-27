@@ -346,11 +346,8 @@ theorem ask_until_says<T: Talks, A>(terminal: T, question: Text, reads: Text →
                                     let ⟨happened, then, asked⟩ := later(after, fewer);
                                     ⟨
                                         [Said::shown(question), Said::typed(line), Said::shown(again)] ++ happened,
-                                        {
-                                            rw(then, shown);
-                                            append_assoc(_, _, _)
-                                        },
-                                        Said::Until::once_more(line, no, _, happened, asked),
+                                            { rw(then, shown); append_assoc(_, _, _) },
+                                            Said::Until::once_more(line, no, _, happened, asked),
                                     ⟩
                                 },
                             }

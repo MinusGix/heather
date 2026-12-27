@@ -70,10 +70,7 @@ namespace Native::Owning::InHeap {
         match parts {
             [] => match there {},
             [y, ..rest] with (ih) => match there {
-                Inl(same_x) => {
-                    rw(same_x);
-                    by rw(program_of, own_code(y))
-                },
+                Inl(same_x) => { rw(same_x); by rw(program_of, own_code(y)) },
                 Inr(later) =>
                     passes_by(y, rest, x.f, same_of_ne(y.f.name, x.f.name, λ eq => u.left(x, later, eq.symm))).trans(ih(u.right, later)),
             },

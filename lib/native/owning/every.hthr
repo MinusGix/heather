@@ -53,10 +53,7 @@ namespace Every {
     theorem in_spine_len<A>(s: SkewSpine<A>, b: A): in_spine(s, b).len() = s.len() {
         match s {
             nil => Refl(),
-            cons(w, t, rest) => {
-                rw(in_spine, SkewSpine::len, in_spine_len(rest, b));
-                Refl()
-            },
+            cons(w, t, rest) => { rw(in_spine, SkewSpine::len, in_spine_len(rest, b)); Refl() },
         }
     }
 
@@ -160,17 +157,11 @@ namespace Every {
     ): P(over_tree(f, t)(b)) {
         match t generalizing (i, e, b) {
             leaf(x) => match i {
-                0 => {
-                    rw(Option::some_inj(x, a, e));
-                    met(b)
-                },
+                0 => { rw(Option::some_inj(x, a, e)); met(b) },
                 _ + 1 => Option::none_ne_some(a, e, _),
             },
             node(x, half, l, r) => match i {
-                0 => {
-                    rw(Option::some_inj(x, a, e));
-                    met(_)
-                },
+                0 => { rw(Option::some_inj(x, a, e)); met(_) },
                 j + 1 => if low: j < half {
                     keep(x, _, met_tree(P, f, keep, a, met, l, j, e, over_tree(f, r)(b)))
                 } else {

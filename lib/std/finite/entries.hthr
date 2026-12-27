@@ -128,14 +128,8 @@ namespace List<K: Compare, V> {
             ([(k, v), ..s], [(l, w), ..t]) => λ keys h same => {
                 have ⟨key, rest⟩ := cons_inj(k, l, s.keys(), t.keys(), keys);
                 have value: v = w := by ground(same(k), K.eq_bit(k, l), K.eq_bit(k, k));
-                have fresh: ¬s.lookup(k).is_some() := {
-                    rw(-has_keys(s, k));
-                    Increasing::head_new(h)
-                };
-                have fresh2: ¬t.lookup(k).is_some() := {
-                    rw(-has_keys(t, k), -rest, has_keys(s, k));
-                    fresh
-                };
+                have fresh: ¬s.lookup(k).is_some() := { rw(-has_keys(s, k)); Increasing::head_new(h) };
+                have fresh2: ¬t.lookup(k).is_some() := { rw(-has_keys(t, k), -rest, has_keys(s, k)); fresh };
                 have tails: (∀ a: K, s.lookup(a) = t.lookup(a)) :=
                     λ a => by ground(same(a), K.eq_bit(a, k), K.eq_bit(a, l), fresh, fresh2);
                 rw(key, value, eq_of_lookup(s, t, rest, h.snd, tails));
@@ -157,20 +151,14 @@ namespace List<K: Compare, V> {
     theorem lookup_by_key(xs: List<K × V>, a: K): xs.by_key().lookup(a) = xs.lookup(a) {
         match xs {
             [] => Refl(),
-            [e, ..t] with (ih) => {
-                rw(lookup_put(t.by_key(), e.fst, e.snd, a));
-                by ground(ih)
-            },
+            [e, ..t] with (ih) => { rw(lookup_put(t.by_key(), e.fst, e.snd, a)); by ground(ih) },
         }
     }
 
     theorem keys_by_key(xs: List<K × V>): Increasing(xs.by_key().keys()) {
         match xs {
             [] => Triv,
-            [e, ..t] with (ih) => {
-                rw(keys_put(t.by_key(), e.fst, e.snd));
-                Increasing::insert_new(_, e.fst, ih)
-            },
+            [e, ..t] with (ih) => { rw(keys_put(t.by_key(), e.fst, e.snd)); Increasing::insert_new(_, e.fst, ih) },
         }
     }
 }

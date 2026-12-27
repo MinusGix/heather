@@ -98,10 +98,7 @@ namespace Beginning {
         ∀ w: List<ℕ>, Starts(xs)(w) → Starts(ys)(w.drop(xs.len())) → Starts(xs ++ ys)(w)
     {
         match xs {
-            [] => λ w _ h => {
-                rw(drop_zero(w)) in h;
-                h
-            },
+            [] => λ w _ h => { rw(drop_zero(w)) in h; h },
             [_, ..rest] with (ih) => λ w h more => match w {
                 [] => match h {},
                 [_, ..w] => ⟨h.left, ih(w, h.right, more)⟩,
@@ -216,14 +213,8 @@ theorem Regex::begins_right(r: Regex): ∀ w, rest: List<ℕ>, r.Denotes(w) → 
 // **A match of `p` begins with these letters.**
 theorem Pattern::begins_right(p: Pattern): ∀ a, b: Place, p.Goes(a, b) → Beginning::Fits(p.begins(), a.ahead, b.ahead) {
     match p {
-        Plain(r) => λ a b ⟨w, over, is⟩ => {
-            rw(over.left);
-            r.begins_right(w, b.ahead, is)
-        },
-        At(_) => λ a b ⟨same, _⟩ => {
-            rw(same);
-            Beginning::fits_none
-        },
+        Plain(r) => λ a b ⟨w, over, is⟩ => { rw(over.left); r.begins_right(w, b.ahead, is) },
+        At(_) => λ a b ⟨same, _⟩ => { rw(same); Beginning::fits_none },
         Seq(p, q) with (f, g) => λ a b ⟨m, x, y⟩ => Beginning::fits_then(f(a, m, x), g(m, b, y)),
         Alt(p, q) with (f, g) => λ a b h => match h {
             Inl(h) => Beginning::fits_left(f(a, b, h)),

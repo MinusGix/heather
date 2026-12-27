@@ -73,10 +73,7 @@ theorem backwards_or_out_of_memory<R: Read>(linux: Thing, from: R, out: Output, 
     rw(main_on, main_of);
     match backwards_on(from, Growing::new(linux), out) {
         (Ok(enough), (_, (h1, printed))) => match enough {
-            true => {
-                rw(says);
-                Inl(Refl())
-            },
+            true => { rw(says); Inl(Refl()) },
             false => {
                 have ⟨fine, same, more⟩ := says;
                 have ⟨step, low, short⟩ := more;
@@ -85,9 +82,6 @@ theorem backwards_or_out_of_memory<R: Read>(linux: Thing, from: R, out: Output, 
                 Inr(⟨out, ⟨errors, ⟨begins, ⟨[], append_nil(_).symm⟩, Refl(), ⟨step, n, low, n_is, out_⟩⟩⟩⟩)
             },
         },
-        (Err(_), _) => {
-            rw(says);
-            Inl(Refl())
-        },
+        (Err(_), _) => { rw(says); Inl(Refl()) },
     }
 }

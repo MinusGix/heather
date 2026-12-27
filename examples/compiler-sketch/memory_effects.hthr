@@ -86,7 +86,7 @@ theorem insists_bind<A, B>(
     match p {
         done(a) => λ _ => each(a),
         short => λ _ => (),
-        take(_, _) with (ih) => λ k => (map_eq(λ(q: Takes<A>) => q.bind(f), _, _, k.fst), ih(true, k.snd)),
+        take(_, _) with (ih) => λ k => (map_eq(λ (q: Takes<A>) => q.bind(f), _, _, k.fst), ih(true, k.snd)),
         give(_, _) with (ih) => λ k => ih(k),
     }
 }
@@ -102,7 +102,7 @@ theorem answered<A, H>(
 ): RightOrStopped(run(then(yes), h).fst, value(then(true))) {
     match yes {
         true => ih(h),
-        false => Inl(map_eq(λ(q: Takes<A>) => run(q, h).fst, _, _, k.fst)),
+        false => Inl(map_eq(λ (q: Takes<A>) => run(q, h).fst, _, _, k.fst)),
     }
 }
 
@@ -131,7 +131,7 @@ theorem enough_step<A>(
     room: ℕ,
     fits: n + need(then(true)) <= room,
 ): run(Takes::take(n, then), room, heap := counting).fst = value(then(true)) {
-    chain(map_eq(λ(b: Bool) => run(then((if b { (true, room - n) } else { (false, room) }).fst), (if b { (true, room - n) } else { (false, room) }).snd, heap := counting).fst, leb(n, room), true, leb_true(n, room, by omega)), ih(room - n, by omega))
+    chain(map_eq(λ (b: Bool) => run(then((if b { (true, room - n) } else { (false, room) }).fst), (if b { (true, room - n) } else { (false, room) }).snd, heap := counting).fst, leb(n, room), true, leb_true(n, room, by omega)), ih(room - n, by omega))
 }
 
 theorem more_after(n, m, room: ℕ, fits: m - n <= room): m <= room + n { by omega }
@@ -275,7 +275,7 @@ theorem sort_with_if<H>(
     run(if yes { give_back(xs.len()).bind(λ _ => Takes::done(fast(xs))) } else { Takes::done(small(xs)) }, h).fst = Some(small(xs))
 {
     match yes {
-        true => map_eq(λ(ys: List<ℕ>) => Some(ys), _, _, same),
+        true => map_eq(λ (ys: List<ℕ>) => Some(ys), _, _, same),
         false => Refl(),
     }
 }
@@ -335,7 +335,7 @@ theorem attempt_answer<A, H>(
 ): AllOrNo(then(true), run(attempt_from(then(yes))(if yes { held + n } else { held }), h).fst) {
     match yes {
         true => ih(held + n, h),
-        false => Inr(map_eq(λ(q: Takes<A>) => run(attempt_from(q)(held), h).fst, _, _, no)),
+        false => Inr(map_eq(λ (q: Takes<A>) => run(attempt_from(q)(held), h).fst, _, _, no)),
     }
 }
 
@@ -413,8 +413,8 @@ theorem map_in_does<A, B>(
     match xs {
         [] => Refl(),
         [x, ..xs] with (ih) => {
-            let rest := λ(y: B) => map_in(xs, f).bind(λ(ys: List<B>) => Takes::done([y, ..ys]));
-            chain(value_bind(f(x), rest), chain(map_eq(value_next(rest), _, _, same(x)), chain(value_bind(map_in(xs, f), λ(ys: List<B>) => Takes::done([g(x), ..ys])), map_eq(value_next(λ(ys: List<B>) => Takes::done([g(x), ..ys])), _, _, ih))))
+            let rest := λ (y: B) => map_in(xs, f).bind(λ (ys: List<B>) => Takes::done([y, ..ys]));
+            chain(value_bind(f(x), rest), chain(map_eq(value_next(rest), _, _, same(x)), chain(value_bind(map_in(xs, f), λ (ys: List<B>) => Takes::done([g(x), ..ys])), map_eq(value_next(λ (ys: List<B>) => Takes::done([g(x), ..ys])), _, _, ih))))
         },
     }
 }
@@ -423,7 +423,7 @@ theorem map_in_insists<A, B>(f: A → Takes<B>, each: (x: A) → Insists(f(x)), 
     match xs {
         [] => (),
         [x, ..xs] with (ih) =>
-            insists_bind(f(x), λ(y: B) => map_in(xs, f).bind(λ(ys: List<B>) => Takes::done([y, ..ys])), λ y => insists_bind(map_in(xs, f), λ(ys: List<B>) => Takes::done([y, ..ys]), λ ys => (), ih), each(x)),
+            insists_bind(f(x), λ (y: B) => map_in(xs, f).bind(λ (ys: List<B>) => Takes::done([y, ..ys])), λ y => insists_bind(map_in(xs, f), λ (ys: List<B>) => Takes::done([y, ..ys]), λ ys => (), ih), each(x)),
     }
 }
 
@@ -440,11 +440,11 @@ theorem map_in_right<A, B, H>(
 }
 
 // A callback that doesn't allocate gives the plain one, and the tree is gone.
-theorem map_in_plain<A, B>(g: A → B, xs: List<A>): map_in(xs, λ(x: A) => Takes::done(g(x))) = Takes::done(xs.map(g)) {
+theorem map_in_plain<A, B>(g: A → B, xs: List<A>): map_in(xs, λ (x: A) => Takes::done(g(x))) = Takes::done(xs.map(g)) {
     match xs {
         [] => Refl(),
         [x, ..xs] with (ih) =>
-            map_eq(λ(p: Takes<List<B>>) => p.bind(λ(ys: List<B>) => Takes::done([g(x), ..ys])), _, _, ih),
+            map_eq(λ (p: Takes<List<B>>) => p.bind(λ (ys: List<B>) => Takes::done([g(x), ..ys])), _, _, ih),
     }
 }
 

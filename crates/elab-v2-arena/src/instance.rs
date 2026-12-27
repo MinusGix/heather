@@ -1253,7 +1253,7 @@ mod tests {
         let mut module = Module::default();
         module.extend_with(&s::parse_file("class Named<A> { name: A -> Nat }
             class Shown<A> { show: A -> Nat }
-            inst fn by_name(implicit A: Sort, inst d: Named<A>) -> Shown<A> { Shown(show = |x| 0) }"), drop)?;
+            inst fn by_name(implicit A: Sort, inst d: Named<A>) -> Shown<A> { Shown(show = λ x => 0) }"), drop)?;
         let [named, shown] = ["Named", "Shown"].map(|c| module.names.get(c).unwrap());
         let mut a = Arena::default();
         a.reset();

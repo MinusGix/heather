@@ -175,10 +175,7 @@ theorem InOrder::first<A, K: Compare>(
     here: y ∈ [x, ..more],
 ): key(x) <= key(y) {
     match here {
-        Inl(same) => {
-            rw(same);
-            K.le_refl(_)
-        },
+        Inl(same) => { rw(same); K.le_refl(_) },
         Inr(later) => h.fst(y, later),
     }
 }

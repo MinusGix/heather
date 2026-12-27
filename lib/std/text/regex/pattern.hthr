@@ -258,10 +258,7 @@ namespace Pattern {
                             Inl(⟨over_none(over), empty.mpr(is)⟩)
                         },
                         λ h => match h {
-                            Inl(⟨same, stays⟩) => {
-                                rw(same);
-                                ⟨[], ⟨Refl(), Refl()⟩, empty.mp(stays)⟩
-                            },
+                            Inl(⟨same, stays⟩) => { rw(same); ⟨[], ⟨Refl(), Refl()⟩, empty.mp(stays)⟩ },
                             Inr(⟨_, none, _⟩) => match none {},
                         },
                     ⟩,
@@ -283,10 +280,7 @@ namespace Pattern {
                                 },
                             },
                             λ h => match h {
-                                Inl(⟨same, stays⟩) => {
-                                    rw(same);
-                                    ⟨[], ⟨Refl(), Refl()⟩, empty.mp(stays)⟩
-                                },
+                                Inl(⟨same, stays⟩) => { rw(same); ⟨[], ⟨Refl(), Refl()⟩, empty.mp(stays)⟩ },
                                 Inr(⟨q, m, goes⟩) => {
                                     have ⟨is, _⟩ := plain_next.mp(m);
                                     rw(is) in goes;
@@ -324,10 +318,7 @@ namespace Pattern {
         match n {
             0 => λ same => Inl(⟨same.symm, Refl()⟩),
             n + 1 with (ih) => λ ⟨m, turn, run⟩ => match f(m).mp(turn) {
-                Inl(⟨same, _⟩) => {
-                    rw(same) in run;
-                    ih(run)
-                },
+                Inl(⟨same, _⟩) => { rw(same) in run; ih(run) },
                 Inr(⟨w, there, x⟩) =>
                     Inr(⟨w.seq(Star(p)), Mem::map.mpr(⟨w, there, Refl()⟩), w.seq_goes(Star(p), _, b).mpr(⟨m, x, n, run⟩)⟩),
             },

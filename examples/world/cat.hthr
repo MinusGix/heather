@@ -235,10 +235,7 @@ theorem cat_on_linux_works<I: Receive, R: Receive, D: Open<R>, O: TakesPart, E: 
         folder,
         t = texts.flatten(),
         by bv_decide,
-        λ said => {
-            rw(-shown);
-            main_gives(args, Buffered::new(to), errors, folder, said).right
-        },
+        λ said => { rw(-shown); main_gives(args, Buffered::new(to), errors, folder, said).right },
         fine,
         room,
     )

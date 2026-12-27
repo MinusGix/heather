@@ -144,10 +144,7 @@ theorem ends_so(
 {
     match enough {
         true => match h {
-            Inl(yes) => {
-                rw(yes.right);
-                Inl(Refl())
-            },
+            Inl(yes) => { rw(yes.right); Inl(Refl()) },
             Inr(no) => impossible_tf(no.left),
         },
         false => match h {

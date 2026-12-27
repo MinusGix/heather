@@ -18,13 +18,13 @@ fn polymorphic_terms_agree_with_reference() {
         fn id.[u](implicit A: Sort(u), x: A) -> A { x }
         fn higher.[u,v](A: Sort(u), B: Sort(v)) -> Sort(max(u,v)) { A -> B }
         fn wrap.[v](A: Sort(v), x: A) -> A { @id.[v](A, x) }
-        theorem low: id(3) == 3 = Refl();
-        theorem high: id(Nat) == @id.[1](Sort, Nat) = Refl();
+        theorem low: id(3) == 3 { Refl() }
+        theorem high: id(Nat) == @id.[1](Sort, Nat) { Refl() }
         fn lift.[u](A: Sort(u)) -> Sort(u) { @id.[u+1](Sort(u), A) }
         axiom unused.[u]: Nat;
         axiom plain: Nat;
         fn generic<A>(x: A) -> A { x }
-        theorem inferred: generic(Nat) == Nat = Refl();
+        theorem inferred: generic(Nat) == Nat { Refl() }
     ";
     let ast = parse_file(src);
     let mut m = Module::default();
@@ -46,14 +46,14 @@ fn polymorphic_terms_agree_with_reference() {
 #[test]
 fn dependent_pairs_and_strict_primitives() {
     check("
-        fn fst.[u](A: Sort(u), p: Sigma(|x: A| x == x)) -> A { p.fst }
-        fn pack(n: Nat) -> Sigma(|x: Nat| x == x) { (n, Refl()) }
-        theorem proj(n: Nat): fst(Nat, pack(n)) == n = Refl();
-        theorem snd(n: Nat): pack(n).snd == Refl(n) = Refl();
+        fn fst.[u](A: Sort(u), p: Sigma(λ (x: A) => x == x)) -> A { p.fst }
+        fn pack(n: Nat) -> Sigma(λ (x: Nat) => x == x) { (n, Refl()) }
+        theorem proj(n: Nat): fst(Nat, pack(n)) == n { Refl() }
+        theorem snd(n: Nat): pack(n).snd == Refl(n) { Refl() }
         fn strict.[u](A: Sort(u), x: A) -> SEq(A, x, x) { SRefl() }
-        fn absurd.[u](p: SEmpty.[u]) -> Nat { ElimSEmpty(|e| Nat, p) }
+        fn absurd.[u](p: SEmpty.[u]) -> Nat { ElimSEmpty(λ e => Nat, p) }
         fn unit.[u] -> Unit.[u] { Triv.[u] }
-        fn empty.[u](p: Empty.[u]) -> Nat { ElimEmpty(|e| Nat, p) }
+        fn empty.[u](p: Empty.[u]) -> Nat { ElimEmpty(λ e => Nat, p) }
     ");
 }
 
@@ -64,17 +64,17 @@ fn polymorphic_families_and_observations() {
         fn first.[u](A: Sort(u), d: A, xs: List(A)) -> A {
             match xs { Nil => d, Cons(x, _) => x }
         }
-        theorem high: first(Sort, Nat, Cons(Unit, Nil)) == Unit = Refl();
-        theorem low: first(Nat, 2, Nil) == 2 = Refl();
+        theorem high: first(Sort, Nat, Cons(Unit, Nil)) == Unit { Refl() }
+        theorem low: first(Nat, 2, Nil) == 2 { Refl() }
         struct Box.[u](A: Sort(u)): Sort(u) { value: A }
         fn unbox.[u](A: Sort(u), b: Box(A)) -> A { b.value }
-        theorem box: unbox(Sort, Box::mk(Nat)) == Nat = Refl();
+        theorem box: unbox(Sort, Box::mk(Nat)) == Nat { Refl() }
         coinductive Stream.[u](A: Sort(u)): Sort(u) { head: A, tail: Stream(A) }
         fn repeat.[u](A: Sort(u), x: A) -> Stream(A) {
-            corec Stream x { head => |s: A| s, tail => |s: A| s }
+            corec Stream x { head => λ (s: A) => s, tail => λ (s: A) => s }
         }
-        theorem observe: repeat(Sort, Nat).tail.head == Nat = Refl();
-        theorem small: repeat(Nat, 3).head == 3 = Refl();
+        theorem observe: repeat(Sort, Nat).tail.head == Nat { Refl() }
+        theorem small: repeat(Nat, 3).head == 3 { Refl() }
     ");
 }
 

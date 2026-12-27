@@ -85,10 +85,7 @@ namespace Increasing<A: Compare> {
         rw(-take_append_drop(xs, g.at)) in h;
         let ⟨left, right, across⟩ := pairwise_split(h);
         pairwise_append(xs.take(g.at), [x, ..xs.drop(g.at)], A.lt, pairwise_cons(A.lt, x, _, behind, right), left, λ a b m n => match n {
-            Inl(same) => {
-                rw(same);
-                before(a, m)
-            },
+            Inl(same) => { rw(same); before(a, m) },
             Inr(n) => across(a, b, m, n),
         })
     }

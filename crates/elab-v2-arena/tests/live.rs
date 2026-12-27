@@ -34,9 +34,9 @@ const CUT: Fixture = (Some("std/tactic/arith/cutsat/diag.hthr"), &[
      }
      fn cert(k: Nat) -> CProof { PStep(SCombLe(2, 1, 0, k, 1), PFalseLe(2)) }
      fn hyps -> List<HypEntry> { [HypEntry::mk(CDvd(4, CPoly::mk(Nil, OfNat(4))), [154], [0])] }
-     fn snap -> EngineSnapInfo { EngineSnapInfo::mk(Nil, |i: Nat| EngineGlobal(2, Nil), |i: Nat| Nil) }
-     fn solvers -> Solvers { Solvers::mk(|n: Nat, ws: List<Nat>| CSUnsat(2, 0, 0, Nil),
-        |fuel: Nat, budget: Nat, rows: List<Row>, next: Nat| Unknown(Nil)) }
+     fn snap -> EngineSnapInfo { EngineSnapInfo::mk(Nil, λ (i: Nat) => EngineGlobal(2, Nil), λ (i: Nat) => Nil) }
+     fn solvers -> Solvers { Solvers::mk(λ (n: Nat, ws: List<Nat>) => CSUnsat(2, 0, 0, Nil),
+        λ (fuel: Nat, budget: Nat, rows: List<Row>, next: Nat) => Unknown(Nil)) }
      fn atoms -> List<AtomEntry> { [AtomEntry::mk(0, Some(0), None, 2)] }
      fn model -> List<Pair<Nat, Int>> { Nil }
 fn nat_list_eq(xs, ys: List<Nat>) -> Bool {
@@ -70,14 +70,14 @@ fn cdcl() {
     );
     reject(
         &mut m,
-        "theorem bad(v: Nat -> Bool): all_true(clauses,v) == false = by lrat(clauses,broken,v);",
+        "theorem bad(v: Nat -> Bool): all_true(clauses,v) == false { by lrat(clauses,broken,v) }",
         "returned false",
     );
     extend(&mut m, &mut batch, &format!("theorem conflict{CONFLICT}"));
     extend(
         &mut m,
         &mut batch,
-        "theorem validated(): valid == true = by live_cdcl(satcs,1,3);",
+        "theorem validated(): valid == true { by live_cdcl(satcs,1,3) }",
     );
     replay(&m, &batch);
 }
@@ -102,20 +102,19 @@ fn cutsat() {
     );
     reject(
         &mut m,
-        "theorem bad(): OfNat(0) == OfNat(0) -> Empty = by live_cut(OfNat(0));",
+        "theorem bad(): OfNat(0) == OfNat(0) -> Empty { by live_cut(OfNat(0)) }",
         "returned false",
     );
     extend(
         &mut m,
         &mut batch,
-        "theorem nonzero(): NegSucc(4) == OfNat(0) -> Empty = by live_cut(NegSucc(4));",
+        "theorem nonzero(): NegSucc(4) == OfNat(0) -> Empty { by live_cut(NegSucc(4)) }",
     );
     extend(&mut m, &mut batch, &format!("theorem checked{CERT}"));
     extend(
         &mut m,
         &mut batch,
-        "theorem wrap(): wrapped(cs_diagnose_sat(solvers,snap,atoms,hyps,model)) == true =
-        by live_cut(solvers,snap,atoms,hyps,model,wrapped);",
+        "theorem wrap(): wrapped(cs_diagnose_sat(solvers,snap,atoms,hyps,model)) == true { by live_cut(solvers,snap,atoms,hyps,model,wrapped) }",
     );
     replay(&m, &batch);
 }
@@ -123,7 +122,7 @@ fn cutsat() {
 const SEARCH: Fixture = (Some("std/tactic/core/proof_context.hthr"), &[
     "
     fn attempt(i: Nat) -> Tac<Bool> {
-        Ask<Bool>(MatchConclusion(i, 0), |o: Option<TypedSlots>| match o {
+        Ask<Bool>(MatchConclusion(i, 0), λ (o: Option<TypedSlots>) => match o {
             None => Pure(false), Some(_) => Pure(true),
         })
     }
@@ -229,7 +228,7 @@ fn truth_tables() {
     let (mut m, mut batch) = setup(BOOL);
     reject(
         &mut m,
-        "theorem bad(a,b: Bool): both(a,b) == either(a,b) = by bool_taut(a,b);",
+        "theorem bad(a,b: Bool): both(a,b) == either(a,b) { by bool_taut(a,b) }",
         "returned false",
     );
     extend(
@@ -268,21 +267,21 @@ fn proof_context() {
 
 #[test]
 fn quotation() {
-    let (mut m, mut batch) = setup((None, &["theorem copyProof(x,y: Nat, p: x == y): x == y = p;"]));
+    let (mut m, mut batch) = setup((None, &["theorem copyProof(x,y: Nat, p: x == y): x == y { p }"]));
     reject(
         &mut m,
-        "theorem bad(x,y: Nat,p: x == y): y == x = by reflect_close(x,y,p);",
+        "theorem bad(x,y: Nat,p: x == y): y == x { by reflect_close(x,y,p) }",
         "live tactic",
     );
     reject(
         &mut m,
-        "theorem bad(x,y: Nat): x == y = by reflect_close(x,y,x);",
+        "theorem bad(x,y: Nat): x == y { by reflect_close(x,y,x) }",
         "live tactic",
     );
     extend(
         &mut m,
         &mut batch,
-        "theorem copied(x,y: Nat,p: x == y): x == y = by reflect_close(x,y,p);",
+        "theorem copied(x,y: Nat,p: x == y): x == y { by reflect_close(x,y,p) }",
     );
     replay(&m, &batch);
 }
@@ -327,7 +326,7 @@ impl TacticProducer for Bug {
 #[test]
 fn hostile_producers() {
     let (mut m, mut batch) = setup((None, &[]));
-    let src = "theorem bad(x,y: Nat,p: x == y): x == y = by bug(p);";
+    let src = "theorem bad(x,y: Nat,p: x == y): x == y { by bug(p) }";
     for (attack, error) in [
         ("wrong", "K1 rejected"),
         ("different", "K1 rejected"),
@@ -347,7 +346,7 @@ fn hostile_producers() {
     m.register_producer(Bug("axiom"));
     reject(
         &mut m,
-        "theorem bad(p: 1 == 1): 1 == 2 = by bug(p);",
+        "theorem bad(p: 1 == 1): 1 == 2 { by bug(p) }",
         "axiom-free",
     );
 }
@@ -412,7 +411,7 @@ fn latency() {
 const V2: Fixture = (Some("std/tactic/core/reflect_kit.hthr"), &[
     heather_k1_tactics::live::REQUESTS_V2,
     "fn ident<T>(x: T) -> T { x }
-     theorem sealed(x: Nat): x == x = Refl();",
+     theorem sealed(x: Nat): x == x { Refl() }",
 ]);
 
 fn script(
@@ -517,7 +516,7 @@ fn scoped_protocol() {
     extend(
         &mut m,
         &mut batch,
-        "theorem quoted_equation(x: Nat,p: x == x): x == x = by script(x,p);",
+        "theorem quoted_equation(x: Nat,p: x == x): x == x { by script(x,p) }",
     );
     script(
         &mut m,
@@ -529,7 +528,7 @@ fn scoped_protocol() {
     extend(
         &mut m,
         &mut batch,
-        "theorem identity(): Nat -> Nat = by script;",
+        "theorem identity(): Nat -> Nat { by script }",
     );
     replay(&m, &batch);
 }
@@ -537,7 +536,7 @@ fn scoped_protocol() {
 #[test]
 fn hostile_protocol() {
     let (mut m, mut batch) = setup(V2);
-    let goal = "theorem bad(x,y: Nat, p: x == y): x == y = by script(p,x,y);";
+    let goal = "theorem bad(x,y: Nat, p: x == y): x == y { by script(p,x,y) }";
     for (name, req, param, error) in [
         (
             "overflow",
@@ -634,7 +633,7 @@ fn hostile_protocol() {
     );
     reject(
         &mut m,
-        "theorem bad(): Nat -> Nat = by script;",
+        "theorem bad(): Nat -> Nat { by script }",
         "out-of-scope",
     );
     for (name, q, error) in [
@@ -651,21 +650,21 @@ fn hostile_protocol() {
 
 #[test]
 fn scoped_axioms() {
-    let (mut m, mut batch) = setup((None, &["axiom assume: 1 == 2; theorem indirect(): 1 == 2 = assume;"]));
+    let (mut m, mut batch) = setup((None, &["axiom assume: 1 == 2; theorem indirect(): 1 == 2 { assume }"]));
     m.register_producer(Bug("ok"));
     extend(
         &mut m,
         &mut batch,
-        "theorem safe(x: Nat,p: x == x): x == x = by bug(p);",
+        "theorem safe(x: Nat,p: x == x): x == x { by bug(p) }",
     );
     reject(
         &mut m,
-        "theorem bad(): 1 == 2 = by bug(indirect);",
+        "theorem bad(): 1 == 2 { by bug(indirect) }",
         "axiom-free",
     );
     reject(
         &mut m,
-        "theorem bad(): 1 == 2 = by bug(assume);",
+        "theorem bad(): 1 == 2 { by bug(assume) }",
         "axiom-free",
     );
 
@@ -674,16 +673,16 @@ fn scoped_axioms() {
     extend(
         &mut m,
         &mut batch,
-        "theorem safe(x: Nat,p: x == x): x == x = by bug(p);",
+        "theorem safe(x: Nat,p: x == x): x == x { by bug(p) }",
     );
     extend(
         &mut m,
         &mut batch,
-        "axiom late: 1 == 2; theorem hidden(): 1 == 2 = late;",
+        "axiom late: 1 == 2; theorem hidden(): 1 == 2 { late }",
     );
     reject(
         &mut m,
-        "theorem bad(): 1 == 2 = by bug(hidden);",
+        "theorem bad(): 1 == 2 { by bug(hidden) }",
         "axiom-free",
     );
     let hidden = m.lookup("hidden").unwrap();
@@ -694,5 +693,5 @@ fn scoped_axioms() {
         &[],
         &format!("Global({hidden})"),
     );
-    reject(&mut m, "theorem bad(): 1 == 2 = by script;", "axiom-free");
+    reject(&mut m, "theorem bad(): 1 == 2 { by script }", "axiom-free");
 }

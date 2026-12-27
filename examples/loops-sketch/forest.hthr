@@ -66,10 +66,7 @@ namespace Roots {
             have lower := h.down(up(i), in_up, stop);
             by omega
         };
-        have not_back: ¬(up(up(i)) = i) := λ back => {
-            rw(back) in less_too;
-            by omega
-        };
+        have not_back: ¬(up(up(i)) = i) := λ back => { rw(back) in less_too; by omega };
         Roots {
             inside: λ j in_j => if at: j = i { by ground(here, at, h.inside(up(i), in_up)) } else { by ground(other(j, at), h.inside(j, in_j)) },
             same: λ j in_j => if at: j = i { by ground(here, at, h.same(up(i), in_up), h.same(i, inside)) } else { by ground(other(j, at), h.same(j, in_j)) },

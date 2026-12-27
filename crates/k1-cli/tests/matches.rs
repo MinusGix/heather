@@ -35,7 +35,7 @@ const REFUSED: &[(&str, &[&str])] = &[
         &["\ngoal: zero(most(a, c)) == false\n"]),
     // Where the name of an equation makes no sense.
     ("fn f(a, b: ℕ) → ℕ { match h: (a, b) { (0, _) => 1, (_, _) => 2 } }", &["`match h: …` takes one value. Match on the others inside the arms\n"]),
-    ("fn f(n: ℕ) → ℕ { match n: |k: ℕ| ℕ { _ => 0 } }", &["Write `as` before a type for its result"]),
+    ("fn f(n: ℕ) → ℕ { match n: λ (k: ℕ) => ℕ { _ => 0 } }", &["Write `as` before a type for its result"]),
     // The name of the value would mean the one from outside, also where the recursive result is made. Every arm counts.
     ("inductive T { leaf, one(t: T) }\nfn f(t: T) → T { match t { one(_) with (ih) => ih, _ => t } }",
         &[":57: error: `t` is the value from outside this `match`, also in the recursive result `ih`. \

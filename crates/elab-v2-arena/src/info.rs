@@ -734,8 +734,8 @@ designation + := MyAdd::plus;
 coinductive Stream(A: Sort) { head: A, tail: Stream(A) }
 fn const_stream(n: Nat) -> Stream(Nat) {
     corec Stream n {
-        head => |s: Nat| s,
-        tail => |s: Nat| s,
+        head => λ (s: Nat) => s,
+        tail => λ (s: Nat) => s,
     }
 }
 theorem tr(x: Nat): x == x { Refl() }

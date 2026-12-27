@@ -50,10 +50,7 @@ namespace Pattern {
                 rw(none) in over;
                 over_none(over).symm
             },
-            λ same => {
-                rw(same);
-                ⟨[], ⟨Refl(), Refl()⟩, Refl()⟩
-            },
+            λ same => { rw(same); ⟨[], ⟨Refl(), Refl()⟩, Refl()⟩ },
         ⟩
     }
 

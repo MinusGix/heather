@@ -351,10 +351,7 @@ namespace RawVec<A> {
         v.reserve(n);
         plain.reserve(n);
         v.view() = plain
-    } {
-        rw(RawVec::reserve);
-        if few: v.room < v.used + n { v.view_grow(_, _) } else { Refl() }
-    }
+    } { rw(RawVec::reserve); if few: v.room < v.used + n { v.view_grow(_, _) } else { Refl() } }
 
     theorem view_extend(v: RawVec<A>, xs: List<A>): {
         let mut plain := v.view();
@@ -390,10 +387,7 @@ theorem RawVec::push_seen<A>(
     v.view_push(x)
 }
 
-theorem RawVec::len_seen<A>(v: RawVec<A>, w: Vec<A>, there: v.view() = w): v.len() = w.len() {
-    rw(-there);
-    v.view_len
-}
+theorem RawVec::len_seen<A>(v: RawVec<A>, w: Vec<A>, there: v.view() = w): v.len() = w.len() { rw(-there); v.view_len }
 
 theorem RawVec::get_seen<A>(v: RawVec<A>, w: Vec<A>, i, j: ℕ, there: v.view() = w, place: i = j): v.get(i) = w.get(j) {
     rw(-there, -place);
@@ -469,9 +463,6 @@ theorem RawVec::same_item<A>(
 ): v.at(i, low) = xs[j] {
     have one: v.view().items.get(i) = Some(v.at(i, low)) := v.view_at(i, low);
     have two: xs.get(j) = Some(xs[j]) := read_index(xs, j, low_too).found;
-    have both: v.view().items.get(i) = xs.get(j) := {
-        rw(there, place);
-        Refl()
-    };
+    have both: v.view().items.get(i) = xs.get(j) := { rw(there, place); Refl() };
     Option::some_inj(_, _, one.symm.trans(both).trans(two))
 }

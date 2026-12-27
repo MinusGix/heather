@@ -55,14 +55,8 @@ namespace Native::Owning::Outline {
             lanes(_, _) => Places::mapped(handed(S, n), h),
             thing(_) => (),
             owning(k) => match k {
-                place => {
-                    rw(h);
-                    handed_ref(S, n, v)
-                },
-                look => {
-                    rw(h);
-                    handed_ref(S, n, v)
-                },
+                place => { rw(h); handed_ref(S, n, v) },
+                look => { rw(h); handed_ref(S, n, v) },
                 owners => (),
                 block(_) => (),
             },
@@ -379,10 +373,7 @@ namespace Native::Owning::Outline {
         let two := in_below(base, K.from, n, in_);
         have from_ := two.fst;
         match k.from_ {
-            Inl(h) => {
-                rw(h.snd.fst) in from_;
-                impossible_ft(from_)
-            },
+            Inl(h) => { rw(h.snd.fst) in from_; impossible_ft(from_) },
             Inr(h) => {
                 let ⟨o, is_⟩ := h.snd.snd;
                 rw(is_.fst) in from_;

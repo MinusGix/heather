@@ -249,10 +249,7 @@ namespace Utf8 {
             read_write(word(c), word_scalar(c), at(bs, 0), at(bs, 1), at(bs, 2), at(bs, 3), starts);
         let ⟨wide, value⟩ := found;
         have good: (0 < width_at(bs) ∧ width_at(bs).toNat() <= bs.len()) := ⟨by omega, by omega⟩;
-        Eq::trans(Condition::taken(good), {
-            rw(value, char_word(c), wide, window_drop_prefix(own, rest));
-            Refl()
-        })
+        Eq::trans(Condition::taken(good), { rw(value, char_word(c), wide, window_drop_prefix(own, rest)); Refl() })
     }
 
     // and accepts nothing else.
@@ -317,10 +314,7 @@ namespace Utf8 {
     theorem decode_encode_chars(cs: List<Char>): decode_chars(encode_chars(cs)) = Some(cs) {
         match cs {
             [] => Refl(),
-            [c, ..r] with (ih) => {
-                rw(decode_next(decode_encode_char(c, encode_chars(r))), ih);
-                Refl()
-            },
+            [c, ..r] with (ih) => { rw(decode_next(decode_encode_char(c, encode_chars(r))), ih); Refl() },
         }
     }
 
@@ -393,10 +387,7 @@ namespace Utf8 {
     }
 
     theorem decode_iff(bs: List<u8>, s: String): decode(bs) = Some(s) ↔ encode(s) = bs {
-        ⟨λ h => encode_decode(h), λ h => {
-            rw(-h);
-            decode_encode(s)
-        }⟩
+        ⟨λ h => encode_decode(h), λ h => { rw(-h); decode_encode(s) }⟩
     }
 
     // Two texts never have the same bytes.

@@ -625,10 +625,7 @@ namespace RingExpr<K: CommRing>({ xs: List<K> }) {
         hb: b.expr = e,
         h: d.value(xs) ≈ e.value(xs),
     ): x ≈ y {
-        have back: a.expr.value(xs) ≈ b.expr.value(xs) := {
-            rw(ha, hb);
-            h
-        };
+        have back: a.expr.value(xs) ≈ b.expr.value(xs) := { rw(ha, hb); h };
         K.trans(K.symm(a.means), K.trans(back, b.means))
     }
 }
@@ -836,10 +833,7 @@ namespace NatExpr {
         hb: b.expr = e,
         h: d.value(xs) = e.value(xs),
     ): x = y {
-        have back: a.expr.value(xs) = b.expr.value(xs) := {
-            rw(ha, hb);
-            h
-        };
+        have back: a.expr.value(xs) = b.expr.value(xs) := { rw(ha, hb); h };
         Eq::trans(a.means, back.trans(b.means))
     }
 }

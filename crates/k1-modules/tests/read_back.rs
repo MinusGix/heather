@@ -112,11 +112,11 @@ struct Counter { log: List<Nat>, out: Nat }
 inductive Shape { Dot, Line(length: Nat), Join(left: Shape, right: Shape) }
 axiom both(P: Nat -> Type, Q: Nat -> Type): (P(1) ↔ Q(1)) -> P(1) ↔ Q(1);
 axiom ends(P: Type, Q: Type, R: Type): P ↔ (Q -> R);
-axiom some_number: Sigma(|n: Nat| n == 3);
-axiom of_pair(p: Sigma(|n: Nat| n == 3)): p.snd == p.snd;
+axiom some_number: Sigma(λ (n: Nat) => n == 3);
+axiom of_pair(p: Sigma(λ (n: Nat) => n == 3)): p.snd == p.snd;
 axiom hypothesis(n: Nat): (match n { 0 => 1, Succ(k) with (ih) => ih + k }) == n;
 axiom two_hypotheses(s: Shape): (match s { Dot => 1, Line(n) => n, Join(a, b) with (l, r) => l + r }) == 0;
-axiom dependent(n: Nat): (match n as |m: Nat| m == m { 0 => Refl(), Succ(k) => Refl() }) == Refl(n);
+axiom dependent(n: Nat): (match n as λ (m: Nat) => m == m { 0 => Refl(), Succ(k) => Refl() }) == Refl(n);
 axiom taken_apart(c: Counter): (match c { Counter::mk(l, o) => o + l.len() }) == 0;
 axiom bytes(xs: List<BitVec(8)>): b"ab\n\"" ++ xs == b"\\x";
 axiom characters(c: Char): c != 'a' -> c != '\'' -> c == '\n';
@@ -130,15 +130,15 @@ fn Path → Sort { List<Nat> }
 axiom type_of_the_constructor(n: Nat, x, y: Path): Cons(n, x) == y;
 axiom type_of_the_rest(n: Nat, x, y: Path): [n, ..x] == y;
 axiom changed_type(p: Pair<Nat, Nat>): Pair::mk(p.fst, true) == Pair::mk(p.fst, false);
-axiom nested(f: (Nat -> Nat) -> Nat -> Nat, g: Nat -> Nat): f(|x| f(g, x), 3) == f(f(g), 2);
-axiom functions: (|x: Nat, y: Nat| x - y - (x - 1)) == |x: Nat, y: Nat| x * (y + 1) * 2;
-axiom applied(n: Nat): (|x: Nat| x + 1)(n) == n;
+axiom nested(f: (Nat -> Nat) -> Nat -> Nat, g: Nat -> Nat): f(λ x => f(g, x), 3) == f(f(g), 2);
+axiom functions: (λ (x: Nat, y: Nat) => x - y - (x - 1)) == λ (x: Nat, y: Nat) => x * (y + 1) * 2;
+axiom applied(n: Nat): (λ (x: Nat) => x + 1)(n) == n;
 axiom ignored(n: Nat): { let _ = n + 1; n } == n;
 axiom ignored_all(n: Nat): { let _ = n + 1; let _ = n + 2; let _ = Succ(n); n } == n;
 axiom choice(b: Bool, f: Nat -> Nat, g: Nat -> Nat): (if b { f } else { g })(3) == 3;
 axiom squashed(P: Type, x: ∥P∥): x == x;
-axiom transported(P: Nat -> Type, a, b: Nat, p: a == b, x: P(a)): J(|c, _| P(c), x, p) == J(|c, _| P(c), x, p);
-axiom impossible(e: Empty): ElimEmpty(|_| Nat, e) == 3;
+axiom transported(P: Nat -> Type, a, b: Nat, p: a == b, x: P(a)): J(λ c _ => P(c), x, p) == J(λ c _ => P(c), x, p);
+axiom impossible(e: Empty): ElimEmpty(λ _ => Nat, e) == 3;
 axiom strict(a, b: Nat, p: SEq(Nat, a, b)): SEq(Nat, b, a);
 axiom levels.[u, v](A: Sort(max(u, v + 1)), B: Sort(3)): Sort(max(u, 2));
 axiom inside(xs: List<List<Nat>>): xs == [[], [1], [1, 2, 3]] -> ∃ ys: List<Nat>, Cons(ys, Nil) == xs;

@@ -1,3 +1,6 @@
-inductive Or<P, Q> { Inl(p: P), Inr(q: Q) }
+inductive Or<P, Q> {
+    Inl(p: P),
+    Inr(q: Q),
+}
 
 fn Not(P: Sort) → Sort { P → Empty }

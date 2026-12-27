@@ -101,10 +101,7 @@ namespace List {
                     },
                 },
                 λ ⟨a, m, ha⟩ => match m {
-                    Inl(same) => {
-                        rw(same) in ha;
-                        Inl(ha)
-                    },
+                    Inl(same) => { rw(same) in ha; Inl(ha) },
                     Inr(later) => Inr(ih.mpr(⟨a, later, ha⟩)),
                 },
             ⟩),

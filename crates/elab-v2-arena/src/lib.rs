@@ -2610,8 +2610,8 @@ impl<'a> Elab<'a, '_> {
 
 #[test]
 fn omega_interning_respects_failure_and_explicit_choice() {
-    let bad = s::parse_file("theorem bad: 0 == 1 = by omega;");
-    let good = s::parse_file("theorem good: 0 == 0 = by omega;");
+    let bad = s::parse_file("theorem bad: 0 == 1 { by omega }");
+    let good = s::parse_file("theorem good: 0 == 0 { by omega }");
     for (mut module, after_success) in [(Module::default(), true), (Module::with_interning(false), false)] {
         assert!(module.extend(&bad).is_err());
         assert!(module.is_empty());
@@ -2622,7 +2622,7 @@ fn omega_interning_respects_failure_and_explicit_choice() {
 
     let mut module = Module::default();
     let mut batch = vec![];
-    let mixed = s::parse_file("axiom a: Nat; theorem bad: 0 == 1 = by omega;");
+    let mixed = s::parse_file("axiom a: Nat; theorem bad: 0 == 1 { by omega }");
     assert!(module.extend_with(&mixed, |d| batch.push(d)).is_err());
     assert!(!module.intern);
     assert_eq!(module.len(), 1);
@@ -2682,7 +2682,7 @@ fn tried_bounded_rolls_back_all_state_on_fuel_exhaustion() {
 #[test]
 fn auto_intern_preserves_configuration_and_holes() {
     let stop = Stop::default();
-    let good = s::parse_file("theorem good: 0 == 0 = by omega;");
+    let good = s::parse_file("theorem good: 0 == 0 { by omega }");
     let mut module = Module::default();
     module.set_recording_info(true);
     module.list_holes(true);
@@ -2698,7 +2698,7 @@ fn auto_intern_preserves_configuration_and_holes() {
 
     // When `auto_intern` tries interning on a file with `by omega` and fails
     // before accepting any declaration, recorded holes must still reach the caller.
-    let with_hole = s::parse_file("theorem bad: 0 == 0 { ?goal } theorem other: 0 == 0 = by omega;");
+    let with_hole = s::parse_file("theorem bad: 0 == 0 { ?goal } theorem other: 0 == 0 { by omega }");
     let mut module = Module::default();
     module.list_holes(true);
     module.set_recording_info(true);

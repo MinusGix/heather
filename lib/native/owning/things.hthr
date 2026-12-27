@@ -146,10 +146,7 @@ namespace Native::Owning {
     theorem same_item_self(i: Item): same_item(i)(i) = Some(Refl()) {
         match i {
             word(n) => Places::mapped(at_bits(n, n), same_count_self(n)),
-            beside(a, b) with (one, two) => {
-                rw(same_item, one, two);
-                Refl()
-            },
+            beside(a, b) with (one, two) => { rw(same_item, one, two); Refl() },
             block(i) with (ih) => Places::mapped(at_block(i, i), ih),
         }
     }

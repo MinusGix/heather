@@ -21,7 +21,7 @@ theorem parts(x, y: ℕ, h: x = y): y = x ∧ x = y { ⟨h, h⟩ }
 theorem arms(x, y: ℕ, h: x = y): y = x {
     match x {
         0 => h,
-        n + 1 => h
+        n + 1 => h,
     }
 }
 

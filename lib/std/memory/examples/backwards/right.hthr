@@ -269,9 +269,6 @@ theorem backwards_right<M: Remembers, R: Read>(
                 false => ⟨Refl(), Refl(), kept.snd⟩,
             }
         },
-        (Err(_), _) => {
-            rw(kept);
-            Refl()
-        },
+        (Err(_), _) => { rw(kept); Refl() },
     }
 }

@@ -57,10 +57,7 @@ namespace List {
                         ⟨y, Inr(m), ek⟩
                     },
                     λ ⟨y, m, ek⟩ => match m {
-                        Inl(same) => {
-                            rw(same) in ek;
-                            false_elim(e(ek))
-                        },
+                        Inl(same) => { rw(same) in ek; false_elim(e(ek)) },
                         Inr(later) => ih.mpr(⟨y, later, ek⟩),
                     },
                 ⟩
@@ -114,10 +111,7 @@ namespace List {
             } else {
                 ⟨
                     λ h y m => match m {
-                        Inl(same) => {
-                            rw(same);
-                            e
-                        },
+                        Inl(same) => { rw(same); e },
                         Inr(later) => ih.mp(h)(y, later),
                     },
                     λ all => ih.mpr(λ y m => all(y, Inr(m))),
@@ -151,10 +145,7 @@ namespace List {
         match xs {
             [] => false_elim(m),
             [y, ..rest] with (ih) => match m {
-                Inl(same) => {
-                    rw(same);
-                    if e: key(y) = key(y) { Refl() } else { false_elim(e(Refl())) }
-                },
+                Inl(same) => { rw(same); if e: key(y) = key(y) { Refl() } else { false_elim(e(Refl())) } },
                 Inr(later) => if e: key(y) = key(x) {
                     false_elim(u.left(x, later, e.symm))
                 } else {
@@ -170,10 +161,7 @@ namespace List {
     ): xs.find_by(key, k) = Some(x) ↔ x ∈ xs ∧ key(x) = k {
         ⟨
             find_by_sound,
-            λ ⟨m, ek⟩ => {
-                rw(-ek);
-                find_by_mem(u, m)
-            },
+            λ ⟨m, ek⟩ => { rw(-ek); find_by_mem(u, m) },
         ⟩
     }
 
@@ -277,10 +265,7 @@ namespace UniqueKeys {
                         ⟨λ y m => u.left(y, Mem::left(m)), ur⟩,
                             uy,
                             λ a ma b mb eq => match ma {
-                                Inl(same) => {
-                                    rw(same) in eq;
-                                    u.left(b, Mem::right(mb), eq.symm)
-                                },
+                                Inl(same) => { rw(same) in eq; u.left(b, Mem::right(mb), eq.symm) },
                                 Inr(later) => cross(a, later, b, mb, eq),
                             },
                     ⟩
@@ -315,16 +300,10 @@ namespace UniqueKeys {
             [z, ..rest] => match mx {
                 Inl(hx) => match my {
                     Inl(hy) => hx.trans(hy.symm),
-                    Inr(ry) => {
-                        rw(hx) in same_k;
-                        false_elim(u.left(y, ry, same_k.symm))
-                    },
+                    Inr(ry) => { rw(hx) in same_k; false_elim(u.left(y, ry, same_k.symm)) },
                 },
                 Inr(rx) => match my {
-                    Inl(hy) => {
-                        rw(hy) in same_k;
-                        false_elim(u.left(x, rx, same_k))
-                    },
+                    Inl(hy) => { rw(hy) in same_k; false_elim(u.left(x, rx, same_k)) },
                     Inr(ry) => mem_eq(u.right, rx, ry, same_k),
                 },
             },

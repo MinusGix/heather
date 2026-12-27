@@ -31,10 +31,7 @@ namespace Automaton {
                 rw(kept) in tail;
                 ⟨w.left, by omega⟩
             },
-            Stay(_) => ⟨w.left, max_depth_append_le(done, more, 64)(values, low, {
-                rw(kept);
-                w.right
-            })⟩,
+            Stay(_) => ⟨w.left, max_depth_append_le(done, more, 64)(values, low, { rw(kept); w.right })⟩,
         }
     }
 
@@ -60,14 +57,8 @@ namespace Automaton {
         allowed: may_find(ends_value, rule.toNat()),
     ): rule != (if ends_value { 92 } else { 93 }) {
         match ends_value {
-            false => λ is => {
-                rw(is) in allowed;
-                impossible(allowed)
-            },
-            true => λ is => {
-                rw(is) in allowed;
-                impossible(allowed)
-            },
+            false => λ is => { rw(is) in allowed; impossible(allowed) },
+            true => λ is => { rw(is) in allowed; impossible(allowed) },
         }
     }
 
@@ -105,10 +96,7 @@ namespace Automaton {
             ⟨done, later, are, there, written, few', ends, kept, by omega⟩
         } else {
             have depth_eq := IsNest::depth_is(is);
-            ⟨[], chars, Refl(), left, append_nil(_).symm, few, Refl(), Refl(), {
-                rw(max_depth);
-                by omega
-            }⟩
+            ⟨[], chars, Refl(), left, append_nil(_).symm, few, Refl(), Refl(), { rw(max_depth); by omega }⟩
         }
     }
 
@@ -129,10 +117,7 @@ namespace Automaton {
     theorem cut_piece(values: Values(), c: Char, rest: List<Char>): {
         let (kind, more) := first_piece(values, c, rest);
         pieces([c, ..rest], values) = [Piece { kind: kind, text: [c, ..rest.take(more)] }, ..pieces(rest.drop(more), kind.then_in(values))]
-    } {
-        rw(pieces);
-        Refl()
-    }
+    } { rw(pieces); Refl() }
 
     // A piece, and what `go_on` has done behind it.
     theorem joins(
@@ -165,14 +150,8 @@ namespace Automaton {
             few,
             by omega,
             last.trans(cong(λ at => behind(at, done), _, _, ends)),
-            {
-                rw(values_after, opens);
-                kept
-            },
-            {
-                rw(max_depth, opens);
-                if _ { low } else { shallow }
-            },
+            { rw(values_after, opens); kept },
+            { rw(max_depth, opens); if _ { low } else { shallow } },
         ⟩
     }
 
@@ -295,10 +274,7 @@ namespace Automaton {
             match chars {
                 [] => {
                     have depth_eq := IsNest::depth_is(is);
-                    have empty_p: pieces([], values) = [] := {
-                        rw(pieces);
-                        Refl()
-                    };
+                    have empty_p: pieces([], values) = [] := { rw(pieces); Refl() };
                     rw(empty_p, Writes, max_depth);
                     ⟨append_nil(_).symm, by omega⟩
                 },

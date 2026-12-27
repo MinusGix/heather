@@ -229,17 +229,11 @@ fn fixed_do(
 ) → WordsDo(Native::Owning::InHeap::fixed_code_for(use8, use16, use32), Native::Returns(q), fixed_steady(count), fixed_moving(count = count), λ (h: Fixed(count)) => FixedFits(h)) {
     WordsDo::mk(
         λ h a b fits => ⟨
-            {
-                rw(FixedFits, taken_long(h, a, b));
-                fits
-            },
+            { rw(FixedFits, taken_long(h, a, b)); fits },
             ⟨_, ⟨_, ((Refl(), Refl()), Native::runs(fixed_block_take::native, q, take_)(count, ((), ()))(h, (fits, ()))(a, ((), ()))(b, ((), ())))⟩⟩,
         ⟩,
         λ h b n fits => ⟨
-            {
-                rw(FixedFits, given_long(h, b, n));
-                fits
-            },
+            { rw(FixedFits, given_long(h, b, n)); fits },
             ⟨_, ⟨_, ((Refl(), Refl()), Native::runs(fixed_block_give::native, q, give_)(count, ((), ()))(h, (fits, ()))(b, ((), ()))(n, ((), ())))⟩⟩,
         ⟩,
         λ h b i fits => ⟨_, ⟨_, ((Refl(), Refl()), Native::runs(fixed_word::native, q, word_)(count, ((), ()))(h, (fits, ()))(b, ((), ()))(i, ((), ())))⟩⟩,
@@ -299,17 +293,11 @@ priv fn fixed_do_items(
 ) → RoutinesDo(Native::Owning::InHeap::fixed_code_of(u), Native::Returns(q), w, fixed_steady(count), fixed_moving(count = count), λ (h: Fixed(count)) => FixedFits(h)) {
     RoutinesDo::mk(
         λ h a b fits => ⟨
-            {
-                rw(FixedFits, items_taken_long(w, h, a, b));
-                fits
-            },
+            { rw(FixedFits, items_taken_long(w, h, a, b)); fits },
             ⟨_, ⟨_, ((Refl(), Refl()), take_runs(h, a, b, fits))⟩⟩,
         ⟩,
         λ h b n fits => ⟨
-            {
-                rw(FixedFits, items_give, given_long(h, b, _));
-                fits
-            },
+            { rw(FixedFits, items_give, given_long(h, b, _)); fits },
             ⟨_, ⟨_, ((Refl(), Refl()), give_runs(h, b, n, fits))⟩⟩,
         ⟩,
         λ h b i fits => ⟨_, ⟨_, ((Refl(), Refl()), read_runs(h, b, i, fits))⟩⟩,

@@ -845,11 +845,11 @@ fn near_misses_get_no_word_shortcut() {
             BNil => BNil, BCons(k, b, t) => BCons(k, Bool::not(b), t) } }".into()),
         (false, "fn value_up_to({ n: Nat }, x: BitVec(n)) -> Nat { match x {
             BNil => 0, BCons(k, b, _) with (ih) => select(same(k, 1000), 0, (ih + ih) + of_bit(b)) } }".into()),
-        (true, "fn up_with_one({ n: Nat }, x: BitVec(n)) -> BitVec(n) { BitVec::tabulate(n, |i| match i { 0 => true, Succ(k) => BitVec::bit_at(x, k) }) }".into()),
+        (true, "fn up_with_one({ n: Nat }, x: BitVec(n)) -> BitVec(n) { BitVec::tabulate(n, λ i => match i { 0 => true, Succ(k) => BitVec::bit_at(x, k) }) }".into()),
         // Each fits all but the last equation for its shift.
-        (false, "fn up_in_place({ n: Nat }, x: BitVec(n)) -> BitVec(n) { BitVec::tabulate(n, |i| match i { 0 => false, Succ(k) => BitVec::bit_at(x, Succ(k)) }) }".into()),
+        (false, "fn up_in_place({ n: Nat }, x: BitVec(n)) -> BitVec(n) { BitVec::tabulate(n, λ i => match i { 0 => false, Succ(k) => BitVec::bit_at(x, Succ(k)) }) }".into()),
         (false, "fn up_twice({ n: Nat }, x: BitVec(n)) -> BitVec(n) { BitVec::shift_left_one(BitVec::shift_left_one(x)) }".into()),
-        (false, "fn up_until({ n: Nat }, x: BitVec(n)) -> BitVec(n) { BitVec::tabulate(n, |i| match i { 0 => false, Succ(k) => select(same(k, 1000), true, BitVec::bit_at(x, k)) }) }".into()),
+        (false, "fn up_until({ n: Nat }, x: BitVec(n)) -> BitVec(n) { BitVec::tabulate(n, λ i => match i { 0 => false, Succ(k) => select(same(k, 1000), true, BitVec::bit_at(x, k)) }) }".into()),
         (false, "fn down_twice({ n: Nat }, x: BitVec(n)) -> BitVec(n) { BitVec::shift_right_one(BitVec::shift_right_one(x)) }".into()),
         // Highest bit first.
         (false, "fn value_reversed({ n: Nat }, x: BitVec(n)) -> Nat { match x {
@@ -860,7 +860,7 @@ fn near_misses_get_no_word_shortcut() {
             BNil => false, BCons(_, b, t) => match i { 0 => b, Succ(j) => select(same(j, 1000), false, BitVec::bit_at(t, j)) } } }".into()),
         (false, "fn bit_flipped({ n: Nat }, x: BitVec(n), i: Nat) -> Bool { match x generalizing (i) {
             BNil => false, BCons(_, b, _) with (ih) => match i { 0 => Bool::not(b), Succ(j) => ih(j) } } }".into()),
-        (false, "fn gate_one_side({ n: Nat }, f: Bool → Bool → Bool, x, y: BitVec(n)) -> BitVec(n) { BitVec::zip_with(|a, b| f(a, a), x, y) }".into()),
+        (false, "fn gate_one_side({ n: Nat }, f: Bool → Bool → Bool, x, y: BitVec(n)) -> BitVec(n) { BitVec::zip_with(λ a b => f(a, a), x, y) }".into()),
         (false, "fn gate_backwards({ n: Nat }, f: Bool → Bool → Bool, x, y: BitVec(n)) -> BitVec(n) { BitVec::zip_with(f, y, x) }".into()),
         (false, "fn of_nat_reversed({ n: Nat }, x: Nat) -> BitVec(n) { match n {
             0 => BNil, Succ(k) with (ih) => BCons(k, BitVec::odd_bit(BitVec::high_bits(x)), ih) } }".into()),
@@ -879,23 +879,23 @@ fn near_misses_get_no_word_shortcut() {
             BNil => end, BCons(k, d, _) with (ih) => BCons(k, BitVec::sum_bit(d, BitVec::head_bit(b), c),
                 ih(BitVec::tail_bits(b), BitVec::carry_majority(d, BitVec::head_bit(b), c))) } }".into()),
         (false, "fn list_end(n: Nat, f: Nat → Bool) -> BitVec(n) { match n generalizing (f) {
-                0 => end, Succ(k) with (ih) => BCons(k, f(0), ih(|i: Nat| f(Succ(i)))) } }
-            fn up_end({ n: Nat }, x: BitVec(n)) -> BitVec(n) { list_end(n, |i| match i { 0 => false, Succ(k) => BitVec::bit_at(x, k) }) }".into()),
-        (false, "fn down_end({ n: Nat }, x: BitVec(n)) -> BitVec(n) { list_end(n, |i| BitVec::bit_at(x, Succ(i))) }".into()),
+                0 => end, Succ(k) with (ih) => BCons(k, f(0), ih(λ (i: Nat) => f(Succ(i)))) } }
+            fn up_end({ n: Nat }, x: BitVec(n)) -> BitVec(n) { list_end(n, λ i => match i { 0 => false, Succ(k) => BitVec::bit_at(x, k) }) }".into()),
+        (false, "fn down_end({ n: Nat }, x: BitVec(n)) -> BitVec(n) { list_end(n, λ i => BitVec::bit_at(x, Succ(i))) }".into()),
         // Here only the empty word is unknown.
         (false, "fn up_empty({ n: Nat }, x: BitVec(n)) -> BitVec(n) { match n generalizing (x) {
-            0 => end, Succ(k) => BCons(k, false, BitVec::tabulate(k, |i| BitVec::bit_at(x, i))) } }".into()),
+            0 => end, Succ(k) => BCons(k, false, BitVec::tabulate(k, λ i => BitVec::bit_at(x, i))) } }".into()),
         (false, "fn down_empty({ n: Nat }, x: BitVec(n)) -> BitVec(n) { match n generalizing (x) {
-            0 => end, Succ(k) => BCons(k, BitVec::bit_at(x, 1), BitVec::tabulate(k, |i| BitVec::bit_at(x, Succ(Succ(i))))) } }".into()),
+            0 => end, Succ(k) => BCons(k, BitVec::bit_at(x, 1), BitVec::tabulate(k, λ i => BitVec::bit_at(x, Succ(Succ(i))))) } }".into()),
         (true, "fn up_right({ n: Nat }, x: BitVec(n)) -> BitVec(n) { match n generalizing (x) {
-            0 => BNil, Succ(k) => BCons(k, false, BitVec::tabulate(k, |i| BitVec::bit_at(x, i))) } }".into()),
+            0 => BNil, Succ(k) => BCons(k, false, BitVec::tabulate(k, λ i => BitVec::bit_at(x, i))) } }".into()),
         (true, "fn down_right({ n: Nat }, x: BitVec(n)) -> BitVec(n) { match n generalizing (x) {
-            0 => BNil, Succ(k) => BCons(k, BitVec::bit_at(x, 1), BitVec::tabulate(k, |i| BitVec::bit_at(x, Succ(Succ(i))))) } }".into()),
+            0 => BNil, Succ(k) => BCons(k, BitVec::bit_at(x, 1), BitVec::tabulate(k, λ i => BitVec::bit_at(x, Succ(Succ(i))))) } }".into()),
         // And here only the end of the others.
         (false, "fn up_late({ n: Nat }, x: BitVec(n)) -> BitVec(n) { match n generalizing (x) {
-            0 => BNil, Succ(k) => BCons(k, false, list_end(k, |i| BitVec::bit_at(x, i))) } }".into()),
+            0 => BNil, Succ(k) => BCons(k, false, list_end(k, λ i => BitVec::bit_at(x, i))) } }".into()),
         (false, "fn down_late({ n: Nat }, x: BitVec(n)) -> BitVec(n) { match n generalizing (x) {
-            0 => BNil, Succ(k) => BCons(k, BitVec::bit_at(x, 1), list_end(k, |i| BitVec::bit_at(x, Succ(Succ(i))))) } }".into()),
+            0 => BNil, Succ(k) => BCons(k, BitVec::bit_at(x, 1), list_end(k, λ i => BitVec::bit_at(x, Succ(Succ(i))))) } }".into()),
     ] {
         assert_eq!(fast(&src), fits, "{src}");
     }
@@ -927,8 +927,8 @@ fn word_claims() {
         "(x: BitVec(64)): BitVec::toNat(BitVec::add(x, w(1))) == BitVec::toNat(BitVec::add_bits(x, w(1), false))".into(),
         "(x: BitVec(8)): BitVec::zip_with(|a, b| b, BCons(8, true, x), BitVec::ofNat(3)) == BCons(8, true, BitVec::zip_with(|a, b| b, x, BitVec::ofNat(1)))".into(),
         // A gate with an unknown inside, where it isn't used and where it is.
-        "(u: Bool): BitVec::zip_with(|a, b| match a { true => u, false => b }, w(0), w(5)) == w(5)".into(),
-        "(u: Bool): BitVec::head_bit(BitVec::zip_with(|a, b| match a { true => u, false => b }, w(1), w(5))) == u".into(),
+        "(u: Bool): BitVec::zip_with(λ a b => match a { true => u, false => b }, w(0), w(5)) == w(5)".into(),
+        "(u: Bool): BitVec::head_bit(BitVec::zip_with(λ a b => match a { true => u, false => b }, w(1), w(5))) == u".into(),
         // Arguments that are ignored and would never finish.
         "(): BitVec::ofNat(spin(pow(2, 60)), n := 0) == BNil".into(),
         "(): BitVec::toNat(BitVec::add(BitVec::ofNat(pow(2, 4095)), BitVec::ofNat(pow(2, 4095) + 5, n := 4096))) == 5".into(),
@@ -936,7 +936,7 @@ fn word_claims() {
         "(): BitVec::get_or_zero(BNil, spin(pow(2, 60))) == false".into(),
         "(): is_empty(w(77)) == false".into(),
         "(): BitVec::toNat(BNil) == 0".into(),
-        "(): BitVec::zip_with(|a, b| match a { true => same(spin(pow(2, 60)), 0), false => b }, w(0), w(5)) == w(5)".into(),
+        "(): BitVec::zip_with(λ a b => match a { true => same(spin(pow(2, 60)), 0), false => b }, w(0), w(5)) == w(5)".into(),
     ];
     for (i, claim) in right.iter().enumerate() {
         check(&format!("theorem right{i}{claim} = Refl();")).unwrap_or_else(|e| panic!("{claim}: {e}"));
@@ -945,7 +945,7 @@ fn word_claims() {
         format!("(): run(1000, w(1)) == w({})", end ^ 1 << 40),
         format!("(): run(999, w(1)) == w({end})"),
         "(): w(18446744073709551615) == w(0)".into(),
-        "(u: Bool): BitVec::zip_with(|a, b| match a { true => u, false => b }, w(1), w(5)) == w(5)".into(),
+        "(u: Bool): BitVec::zip_with(λ a b => match a { true => u, false => b }, w(1), w(5)) == w(5)".into(),
         "(b: Bool): BCons(8, b, BitVec::ofNat(200)) == BitVec::ofNat(400)".into(),
         // True, but only by proof.
         "(x: BitVec(1)): BCons(0, BitVec::head_bit(x), BNil) == x".into(),

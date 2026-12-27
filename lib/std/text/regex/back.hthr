@@ -115,10 +115,7 @@ namespace Pattern {
         match p {
             Plain(r) => λ a b ⟨w, over, is⟩ => ⟨
                 w.rev(),
-                ⟨over.right, {
-                    rw(rev_involutive(w));
-                    over.left
-                }⟩,
+                ⟨over.right, { rw(rev_involutive(w)); over.left }⟩,
                 r.back_denotes(w, is),
             ⟩,
             At(anchor) => λ a b ⟨same, there⟩ => {
@@ -137,9 +134,6 @@ namespace Pattern {
 
     // **Backwards from `b` to `a` is forwards from `a` to `b`.**
     theorem back_iff(p: Pattern, a, b: Place): p.back().Goes(b.turned(), a.turned()) ↔ p.Goes(a, b) {
-        ⟨p.back_goes(b.turned(), a.turned()), λ goes => {
-            rw(-p.back_back) in goes;
-            p.back().back_goes(a, b, goes)
-        }⟩
+        ⟨p.back_goes(b.turned(), a.turned()), λ goes => { rw(-p.back_back) in goes; p.back().back_goes(a, b, goes) }⟩
     }
 }

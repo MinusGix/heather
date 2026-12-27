@@ -101,10 +101,7 @@ theorem divides_moduli_product(goals: List<ℕ × ℕ>, x: ℕ × ℕ, h: Mem(x,
         [y, ..rest] => {
             rw(moduli_product_cons(y, rest));
             match h {
-                Inl(same) => {
-                    rw(same);
-                    Divides::mul_right(Divides::refl(y.snd), moduli_product(rest))
-                },
+                Inl(same) => { rw(same); Divides::mul_right(Divides::refl(y.snd), moduli_product(rest)) },
                 Inr(later) => Divides::mul_left(divides_moduli_product(rest, x, later), y.snd),
             }
         },
@@ -140,10 +137,7 @@ theorem chinese_remainders(
         [y, ..rest] => {
             let ⟨first, others⟩ := h;
             match g {
-                Inl(same) => {
-                    rw(same);
-                    chinese_left(y.snd, moduli_product(rest), y.fst, chinese_list(rest))
-                },
+                Inl(same) => { rw(same); chinese_left(y.snd, moduli_product(rest), y.fst, chinese_list(rest)) },
                 Inr(later) => {
                     have apart: Coprime(y.snd, moduli_product(rest)) := coprime_moduli_product(y.snd, rest, first);
                     calc {

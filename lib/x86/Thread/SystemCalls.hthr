@@ -265,10 +265,7 @@ namespace Linux {
         match most generalizing (t, start, there, whole) {
             0 => Refl(),
             most + 1 with (later) => match t {
-                [] => {
-                    rw(name, there.fst.snd);
-                    Refl()
-                },
+                [] => { rw(name, there.fst.snd); Refl() },
                 [b, ..t] => {
                     let ⟨first, more⟩ := Bool::or_false_split(_, _, whole);
                     have more: name(mem, start + bv(1, 64), most) = firsts_of(t, most) :=

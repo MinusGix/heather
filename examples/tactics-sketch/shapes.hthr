@@ -67,10 +67,10 @@ class Described(X: Type) {
 
 fn both_same<A, B>({ a, b: A }, { c, d: B }, p: Decided(a, b), q: Decided(c, d)) → Decided((a, c), (b, d)) {
     match p {
-        Inr(no) => Inr(λ e => no(cong_fn(λ(z: A × B) => z.fst, e))),
+        Inr(no) => Inr(λ e => no(cong_fn(λ (z: A × B) => z.fst, e))),
         Inl(e) => match q {
-            Inr(no) => Inr(λ e => no(cong_fn(λ(z: A × B) => z.snd, e))),
-            Inl(f) => Inl(cong_args(λ(u: A, v: B) => (u, v), e, f)),
+            Inr(no) => Inr(λ e => no(cong_fn(λ (z: A × B) => z.snd, e))),
+            Inl(f) => Inl(cong_args(λ (u: A, v: B) => (u, v), e, f)),
         },
     }
 }
@@ -99,12 +99,12 @@ fn is_left<P, Q>(x: P ∨ Q) → Bool {
 }
 
 theorem sides_differ<P, Q>(p: P, q: Q): ¬((Inl(p): P ∨ Q) = Inr(q)) {
-    λ e => impossible_tf(cong_fn(λ(x: P ∨ Q) => is_left(x), e))
+    λ e => impossible_tf(cong_fn(λ (x: P ∨ Q) => is_left(x), e))
 }
 
 theorem inl_injective<P, Q>({ a, b: P }, e: (Inl(a): P ∨ Q) = Inl(b)): a = b {
     cong_fn(
-        λ(x: P ∨ Q) => match x {
+        λ (x: P ∨ Q) => match x {
             Inl(p) => p,
             Inr(_) => a,
         },
@@ -114,7 +114,7 @@ theorem inl_injective<P, Q>({ a, b: P }, e: (Inl(a): P ∨ Q) = Inl(b)): a = b {
 
 theorem inr_injective<P, Q>({ a, b: Q }, e: (Inr(a): P ∨ Q) = Inr(b)): a = b {
     cong_fn(
-        λ(x: P ∨ Q) => match x {
+        λ (x: P ∨ Q) => match x {
             Inl(_) => a,
             Inr(q) => q,
         },
@@ -150,7 +150,7 @@ fn same_up_to(X: Type, d: Described(X), n: ℕ) → (x, y: X) → d.size(x) < n 
     match n {
         0 => λ x y small => absurd_of(small, by omega),
         m + 1 with (next) => λ x y small => {
-            let below := λ(u, v: X) (l: d.size(u) < d.size(x)) => next(u, v, by omega);
+            let below := λ (u, v: X) (l: d.size(u) < d.size(x)) => next(u, v, by omega);
             match same_layer(X, d.size, d.size(x), below, d.cases)(d.open(x), d.open(y), d.smaller(x)) {
                 Inl(e) => Inl(calc {
                     x = d.close(d.open(x)) := flip(d.closes(x)),
@@ -180,7 +180,7 @@ fn number(X: Type, cases: List<List<Field>>) → Layer(X, cases) → ℕ {
 fn case_of<X>(x: X, inst d: Described(X)) → ℕ { number(X, d.cases)(d.open(x)) }
 
 theorem cases_differ<X>({ x, y: X }, inst d: Described(X), h: ¬(case_of(x) = case_of(y))): ¬(x = y) {
-    λ e => h(cong_fn(λ(z: X) => case_of(z), e))
+    λ e => h(cong_fn(λ (z: X) => case_of(z), e))
 }
 
 // ## Two types. The descriptions are what the elaborator would write.

@@ -35,7 +35,7 @@ rule theorem mask_low(
     fits: Succ(high) <= Nat::pow(2, k),
 ): x & BitVec::ofNat(Nat::pow(2, k) - 1) = x {
     let below: (x.toNat() < Nat::pow(2, k)) = Nat::le_trans(Succ(x.toNat()), Succ(high), Nat::pow(2, k), small.right, fits);
-    BitVec::toNat_inj(64, trans(cong_fn(λ(m: u64) => x.band(m).toNat(), sym(BitVec::low_mask_eq_ofNat(64, k))),
+    BitVec::toNat_inj(64, trans(cong_fn(λ (m: u64) => x.band(m).toNat(), sym(BitVec::low_mask_eq_ofNat(64, k))),
         trans(BitVec::toNat_band_low_mask(64, k, x), x.toNat().mod_of_lt(Nat::pow(2, k), below))))
 }
 

@@ -1320,18 +1320,12 @@ namespace Native {
                 rw(Numbers::Free);
                 match pr: Numbers::probe_fd_of(r0) {
                     Some(_) => {
-                        have ab: n.about(r0) = About::startup := {
-                            rw(Numbers::about, pr);
-                            Refl()
-                        };
+                        have ab: n.about(r0) = About::startup := { rw(Numbers::about, pr); Refl() };
                         false_elim(no_startup(ab))
                     },
                     None => match res: Numbers::is_reserve_fd(r0) {
                         true => {
-                            have ab: n.about(r0) = About::startup := {
-                                rw(Numbers::about, pr, res);
-                                Refl()
-                            };
+                            have ab: n.about(r0) = About::startup := { rw(Numbers::about, pr, res); Refl() };
                             false_elim(no_startup(ab))
                         },
                         false => (),
@@ -2408,10 +2402,7 @@ namespace Native {
                     have prog_res: x86::Thread::Program::Program(main_program(c, below, r, res, f, status).rights(stack), entry_, reserve_code) :=
                         x86::Thread::Program::Program(sound = start.sound, right = reserve_right, placed = Code::placed_in(main_program(c, below, r, res, f, status).rights(stack), entry_, reserve_code, [], eq_subst_r(λ (xs: List<Byte>) => main_program(c, below, r, res, f, status).rights(stack).Holds(entry_, xs), append_nil(Code::bytes(reserve_code)), res_part.fst)));
                     have done_is_search: entry_ + bv(90, 64) = bv(search_start(r, res), 64) := {
-                        have sr: reserve_size(res) = 90 := {
-                            rw(on);
-                            Refl()
-                        };
+                        have sr: reserve_size(res) = 90 := { rw(on); Refl() };
                         map_eq(λ (n: ℕ) => entry_ + bv(n, 64), _, _, sr.symm).trans(BitVec::ofNat_add(64, main_start(r), reserve_size(res)).symm)
                     };
                     reserve_runs(
@@ -2441,10 +2432,7 @@ namespace Native {
                 },
                 false => {
                     have entry_is_search: v.rip = bv(search_start(r, res), 64) := {
-                        have sr: reserve_size(res) = 0 := {
-                            rw(on);
-                            Refl()
-                        };
+                        have sr: reserve_size(res) = 0 := { rw(on); Refl() };
                         have ss: search_start(r, res) = main_start(r) :=
                             map_eq(λ (n: ℕ) => main_start(r) + n, _, _, sr).trans(after_zero(main_start(r)));
                         start.at_.trans(map_eq(λ (n: ℕ) => bv(n, 64), _, _, ss.symm))

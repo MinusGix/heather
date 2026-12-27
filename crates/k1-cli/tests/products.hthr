@@ -23,16 +23,13 @@ theorem open(x: ℕ): x + 100000 * x = 100001 * x { Refl() }
 
 theorem same(a, b: ℕ): mul(a, b) = a * b { Refl() }
 
-theorem same_function: mul = (λ(a: ℕ, b: ℕ) => a * b) { Refl() }
+theorem same_function: mul = (λ (a: ℕ, b: ℕ) => a * b) { Refl() }
 
 theorem rewritten(a, b, c: ℕ, h: mul(a, b) = c): a * b + 1 = c + 1 { by rw(h) }
 
 theorem rewritten_back(a, b, c: ℕ, h: a * b = c): mul(a, b) + 1 = c + 1 { by rw(h) }
 
-theorem in_a_fact(a, b, c: ℕ, h: mul(b, a) < c): a * b < c {
-    rw(mul_comm(b, a)) in h;
-    h
-}
+theorem in_a_fact(a, b, c: ℕ, h: mul(b, a) < c): a * b < c { rw(mul_comm(b, a)) in h; h }
 
 theorem sum_too(a, b, c: ℕ, h: add(a, b) = c): a + b + 1 = c + 1 { by rw(h) }
 
@@ -72,7 +69,9 @@ theorem ground_product(a, b, c: ℕ, P: ℕ → ℕ, h: a * b = 0, g: a * b < c)
 
 fn among(xs: Pair<ℕ, ℕ>, n: ℕ) → Bool { if xs.fst = n { true } else { if xs.snd = n { true } else { false } } }
 
-theorem ground_idle_law(a, b: ℕ, xs: Pair<ℕ, ℕ>, h: b = 0, g: among(xs, a) = true): among(xs, b + a) = true { by ground(h, g, add_left_zero) }
+theorem ground_idle_law(a, b: ℕ, xs: Pair<ℕ, ℕ>, h: b = 0, g: among(xs, a) = true): among(xs, b + a) = true {
+    by ground(h, g, add_left_zero)
+}
 
 // ## Numbers of another type
 
@@ -80,35 +79,45 @@ theorem of_nat_product<K: OrderedRing>(m, n: ℕ): K.of_nat(m * n) ≈ K.of_nat(
 
 theorem of_nat_law<K: OrderedRing>(m, n: ℕ): K.of_nat(m * n) ≈ K.of_nat(m) * K.of_nat(n) { K.of_nat_mul(m, n) }
 
-theorem of_nat_double<K: OrderedRing>(m, n: ℕ, h: m <= 2 * n): K.of_nat(m) <= 2 * K.of_nat(n) { by linarith(K.of_nat_le(h)) }
+theorem of_nat_double<K: OrderedRing>(m, n: ℕ, h: m <= 2 * n): K.of_nat(m) <= 2 * K.of_nat(n) {
+    by linarith(K.of_nat_le(h))
+}
 
-theorem of_nat_two<K: OrderedRing>(c, d: ℕ, h: K.of_nat(c * d) <= 5, g: K.of_nat(c * d) ≈ K.of_nat(c) * K.of_nat(d)): K.of_nat(c) * K.of_nat(d) <= 5 { by linarith(h, g) }
+theorem of_nat_two<K: OrderedRing>(
+    c, d: ℕ,
+    h: K.of_nat(c * d) <= 5,
+    g: K.of_nat(c * d) ≈ K.of_nat(c) * K.of_nat(d),
+): K.of_nat(c) * K.of_nat(d) <= 5 {
+    by linarith(h, g)
+}
 
 // ## A product inside a `match`
+
 // To see the product, `omega` has to evaluate `room`, and that goes on to take
 // `640 * n` apart into 640 sums.
 inductive Shelf {
     Plain,
-    Boxes(n: ℕ)
+    Boxes(n: ℕ),
 }
 
 fn Shelf::room(s: Shelf) → ℕ {
     match s {
         Plain => 8,
-        Boxes(n) => 640 * n
+        Boxes(n) => 640 * n,
     }
 }
 
-theorem room_of_boxes(n, x: ℕ, h: x < 1 + (Boxes(n)).room()): x <= 640 * n { by omega }
+theorem room_of_boxes(n, x: ℕ, h: x < 1 + Boxes(n).room()): x <= 640 * n { by omega }
 
 theorem room_in_an_arm(s: Shelf, x: ℕ): x < s.room() → 0 < s.room() {
     match s {
         Plain => λ _ => by omega,
-        Boxes(n) => λ h => by omega
+        Boxes(n) => λ h => by omega,
     }
 }
 
 // ## Large numbers
+
 // `omega` first knows only how they compare, and computes with them if that isn't enough.
 theorem written: 4096 < 18446744073709551616 { by omega }
 

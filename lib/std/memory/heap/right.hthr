@@ -727,10 +727,7 @@ namespace Pages({ count: u64 }) {
         Right {
             used: λ x low => one.put_page_used(c + 1, p, v, next, k)(x, low).trans(s.put_page_used(0, p, u, zero, k)(x, low).trans(a.used(x, low))),
             free: λ q low => Eq::trans(one.put_page_other(c + 1, p, v, next, k, 0, q, by omega, s.region.in_rows(q, low), λ same => by omega), match eq_dec(q, P) {
-                Inl(is) => {
-                    rw(is);
-                    s.put_page_same(0, p, u, zero, k).trans(u_is)
-                },
+                Inl(is) => { rw(is); s.put_page_same(0, p, u, zero, k).trans(u_is) },
                 Inr(not) =>
                     s.put_page_other(0, p, u, zero, k, 0, q, by omega, s.region.in_rows(q, low), λ same => not(same.right)).trans(a.free(q, low, not)),
             }),
@@ -789,10 +786,7 @@ namespace Pages({ count: u64 }) {
             low: low,
             kinds: kinds,
             used: λ x small => match eq_dec(x, b.toNat()) {
-                Inl(is) => {
-                    rw(is);
-                    s.put_used_same(b, on, k).trans(now)
-                },
+                Inl(is) => { rw(is); s.put_used_same(b, on, k).trans(now) },
                 Inr(not) =>
                     Eq::trans(s.put_used_other(b, on, k, x, not), Eq::trans(r.used(x, small), cong(λ (o: Option<u64>) => o.is_some(), _, _, others(x, not)))),
             },

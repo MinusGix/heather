@@ -425,10 +425,7 @@ namespace SumLanes {
     theorem word_at(v: View, i: ℕ, there: i < words(v).len()):
         at(words(v), i, there) = v.mem.word(32, 4, v.gpr.rdi + bv(4 * i, 64))
     {
-        have inside: i < count(v) := {
-            rw(len_words(v).symm);
-            there
-        };
+        have inside: i < count(v) := { rw(len_words(v).symm); there };
         Option::some_inj(_, _, Eq::trans(at_nth(words(v), i, there), Bytewise::nth_items(v.mem, 4, v.gpr.rdi, count(v), i, inside)))
     }
 

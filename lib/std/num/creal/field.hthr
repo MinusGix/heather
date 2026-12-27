@@ -22,10 +22,7 @@ theorem CReal::pos_of_mul_pos({ x, y: CReal }, hx: cLt(czero(), x), h: cLt(czero
             rw(-bound_l);
             rle_trans(_, _, _, rle_abs(x.at(i)), sample_bound(x, i))
         };
-        have product: rSame(p.value.at(n), rmul(x.at(i), y.at(i))) := {
-            rw(-at_i);
-            p.law(n)
-        };
+        have product: rSame(p.value.at(n), rmul(x.at(i), y.at(i))) := { rw(-at_i); p.law(n) };
         have high: rLe(inv_succ(h.k), rmul(x.at(i), y.at(i))) :=
             rle_respects(_, _, _, _, same_refl(_), product, cpositive_sample(p.value, h, n, by omega));
         have low: Positive(x.at(i)) := clt_sample(czero(), x, hx, i, by omega);

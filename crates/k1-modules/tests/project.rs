@@ -15,7 +15,7 @@ impl Cache {
         build(&self.0, &[
             ("app", "import list; import arith;
                 fn both(x: Nat) -> Nat { left(twice(x)) }
-                theorem useProof(): 1 == 1 = witness;"),
+                theorem useProof(): 1 == 1 { witness }"),
             ("list", "import core; fn left(x: Nat) -> Nat { step(x) }"),
             ("arith", "import core; fn right(y: Nat) -> Nat { step(y) } fn twice(x: Nat) -> Nat { right(right(x)) }"),
             ("core", core),
@@ -28,7 +28,7 @@ impl Drop for Cache {
 
 const CORE: &str = "
     fn step(x: Nat) -> Nat { x }
-    theorem witness(): 1 == 1 = Refl(1);
+    theorem witness(): 1 == 1 { Refl(1) }
 ";
 
 fn checked(b: &Build, expected: &[&str]) {
@@ -114,7 +114,7 @@ fn cycles_missing_imports_and_failed_checks() {
     for (sources, msg) in [
         (vec![("a","import b::c;"),("b::c","import a;")], "cycle"),
         (vec![("a","import absent;")], "absent"),
-        (vec![("bad","theorem bad(): 0 == 1 = Refl();")], "bad"),
+        (vec![("bad","theorem bad(): 0 == 1 { Refl() }")], "bad"),
         (vec![("bad","fn broken(")], "expected"),
     ] {
         assert!(build(&c.0, &sources).unwrap_err().to_string().contains(msg));
@@ -150,12 +150,12 @@ fn corrupt_cache_recovers() {
 #[test]
 fn opacity_and_failed_proof_edits() {
     let c = Cache::new();
-    let core = "theorem sealed(): Nat = 1;";
+    let core = "theorem sealed(): Nat { 1 }";
     let app = "import core; fn useIt() -> Nat { sealed }";
     build(&c.0, &[("core", core), ("app", app)]).unwrap();
-    let bad = build(&c.0, &[("core", "theorem sealed(): Nat = Nat;"), ("app", app)]);
+    let bad = build(&c.0, &[("core", "theorem sealed(): Nat { Nat }"), ("app", app)]);
     assert!(bad.unwrap_err().to_string().contains("core"));
-    let leak = "import core; theorem leak(): sealed == 1 = Refl();";
+    let leak = "import core; theorem leak(): sealed == 1 { Refl() }";
     let err = build(&c.0, &[("core", core), ("app", leak)]).unwrap_err();
     assert!(err.to_string().contains("app"));
     checked(&build(&c.0, &[("core", core), ("app", app)]).unwrap(), &[]);
@@ -164,7 +164,7 @@ fn opacity_and_failed_proof_edits() {
 #[test]
 fn k1db_rows_and_wrong_source_recovery() {
     let c = Cache::new();
-    let source = "axiom a: Nat; theorem t: Nat = 1;";
+    let source = "axiom a: Nat; theorem t: Nat { 1 }";
     let load = |src| build(&c.0, &[("m", src)]).unwrap();
     let original = load(source);
     let path = original.modules["m"].path();
@@ -179,7 +179,7 @@ fn k1db_rows_and_wrong_source_recovery() {
     assert!(db.get(1).unwrap().body().unwrap().is_empty());
     assert!(!db.get(2).unwrap().body().unwrap().is_empty());
 
-    let edited = load("axiom a: Nat; theorem t: Nat = 2;");
+    let edited = load("axiom a: Nat; theorem t: Nat { 2 }");
     fs::copy(edited.modules["m"].path(), path).unwrap();
     checked(&load(source), &["m"]);
     assert_eq!(fs::read(path).unwrap(), bytes);
@@ -242,7 +242,7 @@ fn project_kernels_agree_on_checked_and_ill_typed_wire() {
 
     let c = Cache::new();
     let load = || build(&c.0, &[
-        ("a", "axiom x: Nat; theorem t: Nat = x;"),
+        ("a", "axiom x: Nat; theorem t: Nat { x }"),
         ("b", "axiom x: Nat; fn useX -> Nat { x }"),
     ]).unwrap();
     let valid = load();
@@ -385,7 +385,7 @@ fn generic_spacing_rejects_stale_cache_like_cold_build() {
 const NOMINAL: &str = "
     inductive Color.[u,v]() { Red, Blue }
     coinductive Stream(A: Sort) { head: A, tail: Stream(A) }
-    theorem witness: 1 == 1 = Refl(1);
+    theorem witness: 1 == 1 { Refl(1) }
 ";
 
 fn verify_nominals(b: &Build) {
@@ -426,7 +426,7 @@ fn nominal_file_diamond_cutoff_and_interface_edits() {
     let write = |name: &str, src: &str| fs::write(c.0.join(format!("{name}.hthr")), src).unwrap();
     write("left", "import base;
         fn from(n: Nat) -> Stream(Nat) {
-            corec Stream n { tail => |k: Nat| Succ(k), head => |k: Nat| k }
+            corec Stream n { tail => λ (k: Nat) => Succ(k), head => λ (k: Nat) => k }
         }");
     // Right follows left in project replay but has no left slots of its own.
     write("right", "import base;
@@ -437,7 +437,7 @@ fn nominal_file_diamond_cutoff_and_interface_edits() {
     write("app", "import right; import left;
         fn sample -> Nat { from(0).tail.head }
         fn copy -> Paint { paint }
-        theorem ok: sample == 1 = witness;");
+        theorem ok: sample == 1 { witness }");
     let load = |base: &str| {
         write("base", base);
         let b = build_file(&c.0.join("cache"), &c.0.join("app.hthr"), None).unwrap();
@@ -500,9 +500,9 @@ fn cached_mutual_and_indexed_eliminators() {
             match v { VNil => 0, VCons(_, _, _, ih) => Succ(ih) }
         }
         fn ticks(A: Sort, x: A) -> Tick(A, 0) {
-            corec Tick x { value => |i: Nat, s: A| s, next => |i: Nat, s: A| s }
+            corec Tick x { value => λ (i: Nat, s: A) => s, next => λ (i: Nat, s: A) => s }
         }
-        theorem observe: ticks(Nat, 7).next.value == 7 = Refl();"),
+        theorem observe: ticks(Nat, 7).next.value == 7 { Refl() }"),
     ];
     verify_nominals(&build(&c.0, &sources).unwrap());
     let warm = build(&c.0, &sources).unwrap();
@@ -582,7 +582,7 @@ fn nominal_cache_rejects_stale_keys_wrong_kinds_and_inconsistent_blocks() {
 fn telescope_changes_invalidate_consumers_with_unchanged_slot_names() {
     let c = Cache::new();
     let load = |src: &str| {
-        let b = build(&c.0, &[("base", src), ("consumer", "import base; theorem i: I == I = Refl(); theorem c: C == C = Refl();"),
+        let b = build(&c.0, &[("base", src), ("consumer", "import base; theorem i: I == I { Refl() } theorem c: C == C { Refl() }"),
             ("idle", "import base; fn one -> Nat { 1 }")]).unwrap();
         verify_nominals(&b);
         b
@@ -621,22 +621,22 @@ fn wave6_entry() {
 
 const TACTIC_A: &str = "
     fn keep(x: Nat) -> Nat { x }
-    theorem start(x: Nat): x == x = by omega;
+    theorem start(x: Nat): x == x { by omega }
     theorem chain(x: Nat): x == x { have low: x <= x := by linarith; Refl() }
-    theorem witness(): 1 == 1 = Refl(1);
+    theorem witness(): 1 == 1 { Refl(1) }
 ";
 const TACTIC_B: &str = "
     import a;
-    theorem again(x: Nat): x + 0 == x = by omega;
+    theorem again(x: Nat): x + 0 == x { by omega }
     theorem order(x: Nat): x == x { have low: x <= x := by linarith; Refl() }
-    theorem use_a(): 1 == 1 = witness;
+    theorem use_a(): 1 == 1 { witness }
 ";
 
 #[test]
 fn shared_tactics_and_opaque_edits() {
     let c = Cache::new();
     let load = |a: &str, b: &str, misses: &[&str]| {
-        let build = build(&c.0, &[("a", a), ("b", b), ("app", "import b; theorem app(): 1 == 1 = use_a;")]).unwrap();
+        let build = build(&c.0, &[("a", a), ("b", b), ("app", "import b; theorem app(): 1 == 1 { use_a }")]).unwrap();
         checked(&build, misses);
         build.verify_project_arena(FUEL).unwrap();
         build.verify_project_k1(FUEL).unwrap();
@@ -656,7 +656,7 @@ fn shared_tactics_and_opaque_edits() {
         assert_eq!(build.modules["b"].declarations().len(), 3);
     }
     let a = TACTIC_A.replace("Refl(1)", "Refl(keep(1))");
-    let b = TACTIC_B.replace("= witness;", "= Refl(1);");
+    let b = TACTIC_B.replace("{ witness }", "{ Refl(1) }");
     let edit_a = load(&a, TACTIC_B, &["a"]);
     let edit_b = load(&a, &b, &["b"]);
     for (name, edit) in [("a", edit_a), ("b", edit_b)] {
@@ -723,7 +723,7 @@ fn tactic_cache_rejects_corrupt_counts() {
 fn missing_entire_omega_installation_rebuilds() {
     use heather_k1_store as store;
     let c = Cache::new();
-    let load = || build(&c.0, &[("m", "theorem t(x: Nat): x == x = by omega;")]).unwrap();
+    let load = || build(&c.0, &[("m", "theorem t(x: Nat): x == x { by omega }")]).unwrap();
     let original = load();
     let path = original.modules["m"].path();
     let bytes = fs::read(path).unwrap();
@@ -749,14 +749,14 @@ fn missing_entire_omega_installation_rebuilds() {
 
 #[test]
 fn independent_sibling_tactic_orders() {
-    let a = "theorem a(x: Nat): x == x = by omega; theorem ac(x: Nat): x == x { have low: x <= x := by linarith; Refl() }";
-    let b = "theorem bc(x: Nat): x == x { have low: x <= x := by linarith; Refl() } theorem b(x: Nat): x == x = by omega;";
-    let edit_a = a.replace("= by omega;", "{ have same: x == x := by omega; same }");
+    let a = "theorem a(x: Nat): x == x { by omega } theorem ac(x: Nat): x == x { have low: x <= x := by linarith; Refl() }";
+    let b = "theorem bc(x: Nat): x == x { have low: x <= x := by linarith; Refl() } theorem b(x: Nat): x == x { by omega }";
+    let edit_a = a.replace("{ by omega }", "{ have same: x == x := by omega; same }");
     let edit_b = b.replace("Refl() }", "low }").replace("x == x { have low: x <= x := by linarith; low", "x == x { have low: x <= x := by linarith; have same: x == x := Refl(); same");
     for imports in ["import A; import B;", "import B; import A;"] {
         let c = Cache::new();
-        let app = format!("{imports} theorem left(x: Nat): x == x = a(x);
-            theorem right(x: Nat): x == x = bc(x);");
+        let app = format!("{imports} theorem left(x: Nat): x == x {{ a(x) }}
+            theorem right(x: Nat): x == x {{ bc(x) }}");
         let load = |a: &str, b: &str, misses: &[&str]| {
             let build = build(&c.0, &[("A", a), ("B", b), ("app", &app)]).unwrap();
             checked(&build, misses);
@@ -790,7 +790,7 @@ fn registry_sidecar_lifecycle_and_diamond_cutoff() {
         ("top", "import left; import right; fn useX -> Nat { x }"),
         ("left", "import core; axiom z: Nat; register native z;"),
         ("right", "import core; register native x;"),
-        ("core", &format!("axiom x: Nat; register native x; fn two -> Nat {{ 2 }} theorem two_is: two == 2 = Refl(); {extra}")),
+        ("core", &format!("axiom x: Nat; register native x; fn two -> Nat {{ 2 }} theorem two_is: two == 2 {{ Refl() }} {extra}")),
     ]).unwrap();
     let cold = project("");
     let base = &cold.modules["core"];
@@ -838,7 +838,7 @@ fn linked_imports_track_reads_and_relocate_pure_hits() {
     let project = |extra: &str| build(&cache.0, &[
         ("base", &format!("class Pick(A: Sort) {{ pick: A -> A -> A }}
             axiom Other(A: Sort): Sort;
-            inst fn left -> Pick(Nat) {{ Pick::mk(|x: Nat, y: Nat| x) }}
+            inst fn left -> Pick(Nat) {{ Pick::mk(λ (x: Nat, y: Nat) => x) }}
             designation + := Pick::pick; {extra}")),
         ("pure", "import base; fn one -> Nat { 1 } fn two -> Nat { Succ(one) } register native two;"),
         ("user", "import base; fn selected -> Nat { 1 + 2 }"),
@@ -915,7 +915,7 @@ fn derivation_sidecars() {
             fn DecEq::of(implicit A: Sort(0), test: A -> A -> Bool, cases: (x: A, y: A) -> (R: Bool -> Sort(0)) -> (x == y -> R(True)) -> ((x == y -> Empty) -> R(False)) -> R(test(x, y))) -> DecEq(A) { DecEq::mk(test, cases) }
             fn DecEq::cases(implicit A: Sort(0), inst d: DecEq(A), x: A, y: A, R: Bool -> Sort(0), yes: x == y -> R(True), no: (x == y -> Empty) -> R(False)) -> R(d.eq_bit(x, y)) { d.eq_cases(x, y, R, yes, no) }"),
         ("proof", "import base; import std::core::equality; generate ext(P); inductive C { A, B } generate decidable_eq(C);"),
-        ("app", "import proof; theorem useExt(a: P): a == a = P::ext(a, a, Refl(), Refl());"),
+        ("app", "import proof; theorem useExt(a: P): a == a { P::ext(a, a, Refl(), Refl()) }"),
     ]).unwrap();
     let src = "struct P { x: Nat, y: Nat }";
     let cold = compile(src);
@@ -961,18 +961,18 @@ fn termination_helpers_across_siblings() {
     let cache = Cache::new();
     let project = |proof: &str| build(&cache.0, &[
         ("app", "import loops; import measured;
-            theorem use_step(k: Nat): f(Succ(k)) == f(k) = f_eq(Succ(k));"),
+            theorem use_step(k: Nat): f(Succ(k)) == f(k) { f_eq(Succ(k)) }"),
         ("loops", "fn drain(n: Nat) -> Nat decreases n {
             match n { Zero => 0, Succ(k) => drain(k) }
         }"),
         ("measured", &format!("fn f(n: Nat) -> Nat decreases n {{
             match n {{ Zero => 0, Succ(k) => f(k) }}
         }}
-        theorem step(k: Nat): f(Succ(k)) == f(k) = f_eq(Succ(k));
+        theorem step(k: Nat): f(Succ(k)) == f(k) {{ f_eq(Succ(k)) }}
         fn run(n, m: Nat) -> Nat decreases n {{
             match n {{ Zero => f(m), Succ(k) => run(k, m) }}
         }}
-        theorem result(): 0 == 0 = {proof};")),
+        theorem result(): 0 == 0 {{ {proof} }}")),
     ]).unwrap();
     for (proof, misses) in [
         ("Refl()", &["app", "loops", "measured"][..]),
@@ -1131,8 +1131,8 @@ fn namespace_cutoff() {
     let c = Cache::new();
     let run = |proof| build(&c.0, &[
         ("base", &format!("namespace A {{ fn f(x: Nat) -> Nat {{ x }}
-            namespace B {{ theorem ok: f(1) == 1 = {proof}; }} }}")),
-        ("app", "import base; theorem useIt: A::f(1) == 1 = A::B::ok;"),
+            namespace B {{ theorem ok: f(1) == 1 {{ {proof} }} }} }}")),
+        ("app", "import base; theorem useIt: A::f(1) == 1 { A::B::ok }"),
     ]).unwrap();
     let first = run("Refl()");
     checked(&first, &["app", "base"]);
@@ -1148,8 +1148,8 @@ fn proof_constrains_inferred_universe() {
     let c = Cache::new();
     let b = build(&c.0, &[
         ("a", "axiom small(T: Sort, x: T): x == x;
-               theorem specialized<T>(x: T): x == x = small(T, x);"),
-        ("b", "import a; theorem useIt: 1 == 1 = specialized(1);"),
+               theorem specialized<T>(x: T): x == x { small(T, x) }"),
+        ("b", "import a; theorem useIt: 1 == 1 { specialized(1) }"),
     ]).unwrap();
     assert_eq!(b.modules["a"].declarations()[1].univ_params, 0);
 }
@@ -1162,14 +1162,14 @@ fn theorems_of_a_namespace_have_universes_of_their_own() {
     let cache = Cache::new();
     let part = "axiom small(T: Sort, x: T): x == x;
         namespace N<A> {
-            theorem open(x: A): x == x = Refl(x);
-            theorem narrowed(x: A): x == x = small(A, x);
-            theorem last(x: A): x == x = Refl(x);
+            theorem open(x: A): x == x { Refl(x) }
+            theorem narrowed(x: A): x == x { small(A, x) }
+            theorem last(x: A): x == x { Refl(x) }
         }";
-    let project = build(&cache.0, &[("a", part), ("b", "import a; theorem used: 1 == 1 = N::open(1);")]).unwrap();
+    let project = build(&cache.0, &[("a", part), ("b", "import a; theorem used: 1 == 1 { N::open(1) }")]).unwrap();
     let params = |name: &str| project.modules["a"].declarations().iter().find(|d| d.name == name).unwrap().univ_params;
     assert_eq!(["N::open", "N::narrowed", "N::last"].map(params), [1, 0, 1]);
-    let error = format!("{:?}", build(&cache.0, &[("a", part), ("b", "import a; theorem wrong: 1 == 2 = N::open(1);")]).err().unwrap());
+    let error = format!("{:?}", build(&cache.0, &[("a", part), ("b", "import a; theorem wrong: 1 == 2 { N::open(1) }")]).err().unwrap());
     assert!(error.contains("type mismatch"), "{error}");
 }
 
@@ -1180,11 +1180,11 @@ fn a_proof_that_narrows_a_bound_hides_no_error() {
     let c = Cache::new();
     let base = "class One<A> { one: A }
         axiom small(T: Sort, x: T): x == x;
-        theorem narrow<M: One>(x: M): x == x = small(M, x);
-        theorem wide<M: One>(x: M): x == x = Refl();
-        theorem mixed<A, M: One, n: Nat>(a: A, x: M): x == x = small(M, x);";
+        theorem narrow<M: One>(x: M): x == x { small(M, x) }
+        theorem wide<M: One>(x: M): x == x { Refl() }
+        theorem mixed<A, M: One, n: Nat>(a: A, x: M): x == x { small(M, x) }";
     let run = |app: &str| build(&c.0, &[("base", base), ("app", app)]);
-    let b = run("import base; theorem use(x: Nat): x == x = small(Nat, x);").unwrap();
+    let b = run("import base; theorem use(x: Nat): x == x { small(Nat, x) }").unwrap();
     let universes = |name: &str| b.modules["base"].declarations().iter().find(|d| d.name == name).unwrap().univ_params;
     assert_eq!((universes("narrow"), universes("wide"), universes("mixed")), (0, 1, 1));
     let error = run("import base; fn wrong -> Nat { nonsense }").unwrap_err().to_string();
@@ -1210,7 +1210,7 @@ fn namespace_generator_resolves_parent_scope() {
     let run = || build(&c.0, &[
         ("base", "namespace A { struct P { x: Nat } }"),
         ("proof", "import base; namespace A { namespace B { generate ext(P); } }"),
-        ("app", "import proof; theorem applyExt(a: A::P): a == a = A::P::ext(a, a, Refl());"),
+        ("app", "import proof; theorem applyExt(a: A::P): a == a { A::P::ext(a, a, Refl()) }"),
     ]).unwrap();
     let b = run();
     assert!(b.modules["proof"].id("proof", "A::P::ext").is_some());
@@ -1221,11 +1221,11 @@ fn namespace_generator_resolves_parent_scope() {
 fn inline_arithmetic_and_specialized_universes_replay() {
     let cache = Cache::new();
     let sources = [
-        ("a", "theorem commute(x,y: Nat): x * y == y * x = ring();
+        ("a", "theorem commute(x,y: Nat): x * y == y * x { ring() }
                axiom small(T: Sort, x: T): x == x;
-               theorem mixed<A,B>(x: A,y: B): x == x = small(A,x);
-               theorem weak(x,y: Nat,h: x <= y): x <= y = linarith();"),
-        ("b", "import a; theorem ok: 1 == 1 = mixed(1,2);"),
+               theorem mixed<A,B>(x: A,y: B): x == x { small(A,x) }
+               theorem weak(x,y: Nat,h: x <= y): x <= y { linarith() }"),
+        ("b", "import a; theorem ok: 1 == 1 { mixed(1,2) }"),
     ];
     for expected in [&["a","b"][..], &[]] {
         let project = build(&cache.0, &sources).unwrap();
@@ -1241,12 +1241,12 @@ fn an_import_from_disk_gives_the_same_bytes() {
     let cache = Cache::new();
     let sources = [
         ("a", "axiom small(T: Sort, x: T): x == x;
-               theorem specialized<T>(x: T): x == x = small(T, x);
-               theorem start(x: Nat): x == x = omega();
-               theorem bound(x: Nat): x <= x = omega();
-               theorem product(x,y: Nat): x * y == y * x = ring();"),
-        ("b", "import a; theorem useIt: 1 == 1 = specialized(1);
-               theorem useBound(x: Nat): x <= x = bound(x);"),
+               theorem specialized<T>(x: T): x == x { small(T, x) }
+               theorem start(x: Nat): x == x { omega() }
+               theorem bound(x: Nat): x <= x { omega() }
+               theorem product(x,y: Nat): x * y == y * x { ring() }"),
+        ("b", "import a; theorem useIt: 1 == 1 { specialized(1) }
+               theorem useBound(x: Nat): x <= x { bound(x) }"),
     ];
     let cold = build(&cache.0, &sources).unwrap();
     checked(&cold, &["a", "b"]);
@@ -1358,15 +1358,15 @@ fn rule_group_selection_and_removal() {
 fn private_and_interface_diamond() {
     let c = Cache::new();
     let owner = "priv fn hidden -> Nat { 0 }
-        priv theorem secret: hidden == 0 = Refl();
+        priv theorem secret: hidden == 0 { Refl() }
         interface fn value -> Nat { hidden }
-        theorem spec: value == 0 = Refl();";
+        theorem spec: value == 0 { Refl() }";
     let run = |src: &str, app: &str| build(&c.0, &[
         ("base", src), ("left", "export base::{value, spec};"),
         ("right", "import base; fn copy -> Nat { value }"),
         ("app", app),
     ]);
-    let app = "import left; import right; theorem law: value == 0 = spec;";
+    let app = "import left; import right; theorem law: value == 0 { spec }";
     let first = run(owner, app).unwrap();
     let seg = &first.modules["app"];
     // It doesn't even load what it can't see through, or what it doesn't mention.
@@ -1392,11 +1392,11 @@ fn private_and_interface_diamond() {
             b.verify_segment_arena(name, 10_000_000).unwrap();
         }
     }
-    for bad in ["fn leak -> Nat { hidden }", "theorem leak: value == 0 = secret;"] {
+    for bad in ["fn leak -> Nat { hidden }", "theorem leak: value == 0 { secret }"] {
         let err = run(owner, &format!("import left; import right; {bad}")).unwrap_err();
         assert!(err.to_string().contains("private"), "{err}");
     }
-    let bad = "import base; theorem bad: value == 0 = Refl();";
+    let bad = "import base; theorem bad: value == 0 { Refl() }";
     for src in [owner, &owner.replace("{ hidden }", "{ Zero }")] {
         assert!(build(&c.0, &[("base", src), ("bad", bad)]).is_err());
     }
@@ -1438,9 +1438,9 @@ fn interface_decreases_keeps_equation_local() {
     let owner = "interface fn f(n: Nat) -> Nat decreases n {
         match n { Zero => 0, Succ(k) => f(k) }
     }
-    theorem step(k: Nat): f(Succ(k)) == f(k) = f_eq(Succ(k));";
+    theorem step(k: Nat): f(Succ(k)) == f(k) { f_eq(Succ(k)) }";
     let run = |proof: &str| build(&c.0, &[("base", owner), ("app", &format!(
-        "import base; theorem law(k: Nat): f(Succ(k)) == f(k) = {proof};"))]);
+        "import base; theorem law(k: Nat): f(Succ(k)) == f(k) {{ {proof} }}"))]);
     let b = run("step(k)").unwrap();
     b.verify_project_arena(100_000_000).unwrap();
     b.verify_project_k1(100_000_000).unwrap();
@@ -1454,7 +1454,7 @@ fn facade_excludes_colliding_lemmas() {
         ("nat", "fn helper -> Nat { 1 } fn a -> Nat { helper }"),
         ("int", "fn helper -> Nat { 2 } fn b -> Nat { helper }"),
         ("common", "export nat::{a}; export int::{b};"),
-        ("app", "import common; theorem law: b == 2 = Refl(); theorem other: a == 1 = Refl();"),
+        ("app", "import common; theorem law: b == 2 { Refl() } theorem other: a == 1 { Refl() }"),
     ];
     let b = build(&c.0, &sources).unwrap();
     let app = &b.modules["app"];
@@ -1463,7 +1463,7 @@ fn facade_excludes_colliding_lemmas() {
     b.verify_project_arena(10_000_000).unwrap();
     b.verify_project_k1(10_000_000).unwrap();
     let mut edited = sources;
-    edited[3].1 = "import common; theorem law: a == 1 = Refl();";
+    edited[3].1 = "import common; theorem law: a == 1 { Refl() }";
     checked(&build(&c.0, &edited).unwrap(), &["app"]);
 }
 
@@ -1479,7 +1479,7 @@ fn type_selection_and_whole_module_facades() {
         ("app", app),
     ]);
     let b = run("import data; import numbers; fn xs -> Items { Empty }
-        theorem one: n == 1 = Refl(); theorem two: i == 2 = Refl();").unwrap();
+        theorem one: n == 1 { Refl() } theorem two: i == 2 { Refl() }").unwrap();
     b.verify_project_arena(10_000_000).unwrap();
     b.verify_project_k1(10_000_000).unwrap();
     for name in ["common", "size"] {
@@ -1495,7 +1495,7 @@ fn std_client(cache: &Cache) -> Build {
             let xs = Cons(units(), Nil);
             Pair::swap(Pair::mk(default_selected(), Cons(same(xs.len(), 1), Nil).get(0)))
         }
-        theorem combined_ok(): combined().fst == Some(true) = Refl();")
+        theorem combined_ok(): combined().fst == Some(true) { Refl() }")
 }
 
 
@@ -1560,11 +1560,11 @@ fn std_facade_opaque_edits() {
 fn sparse_facade_preserves_wire_and_tracks_unfolding_reads() {
     let cache = Cache::new();
     let mut src: String = (0..5100).map(|i| format!("fn spare{i} -> Nat {{ 0 }}\n")).collect();
-    src.push_str("fn used -> Nat { spare89 } theorem sealed: used == 0 = Refl();");
+    src.push_str("fn used -> Nat { spare89 } theorem sealed: used == 0 { Refl() }");
     let run = |src: &str, client: &str| build(&cache.0, &[("large", src),
         ("api", "export import large;"), ("client", client)]).unwrap();
     run(&src, "import api; fn cold -> Nat { 1 }");
-    let client = "import api; theorem check: used == 0 = Refl();";
+    let client = "import api; theorem check: used == 0 { Refl() }";
     let edited = run(&src, client);
     checked(&edited, &["client"]);
     let seg = &edited.modules["client"];
@@ -1575,8 +1575,8 @@ fn sparse_facade_preserves_wire_and_tracks_unfolding_reads() {
     opened.with_client("client", |session| {
         // What a definition unfolds to always comes with it.
         assert_eq!(session.check("import api; fn copy -> Nat { used }")?, 2);
-        assert_eq!(session.check("import api; theorem t: used == 0 = sealed;")?, 3);
-        assert!(session.check("import api; theorem bad: used == 1 = Refl();").is_err());
+        assert_eq!(session.check("import api; theorem t: used == 0 { sealed }")?, 3);
+        assert!(session.check("import api; theorem bad: used == 1 { Refl() }").is_err());
         Ok(())
     }).unwrap();
     edited.verify_project_arena(FUEL).unwrap();
@@ -1595,14 +1595,14 @@ fn compact_registry_and_nominal_imports() {
     let padding: String = (0..150).map(|i| format!("fn extra{i} -> Nat {{ 0 }}\n")).collect();
     let base = format!("{padding}
         class Pick(A: Sort) {{ pick: A -> A -> A }}
-        inst fn left -> Pick(Nat) {{ Pick::mk(|x: Nat, y: Nat| x) }}
+        inst fn left -> Pick(Nat) {{ Pick::mk(λ (x: Nat, y: Nat) => x) }}
         designation + := Pick::pick;
         class ToNat<C> {{ toNat: C -> Nat }}
         class X<C> extends ToNat<C> {{ y: C }}
         fn read<C>(inst d: ToNat<C>, c: C) -> Nat {{ d.toNat(c) }}
         coinductive Stream(A: Sort) {{ head: A, tail: Stream(A) }}
         fn f(x: Nat) -> Nat {{ x }}
-        theorem reduce(x: Nat): f(x) == x = Refl();
+        theorem reduce(x: Nat): f(x) == x {{ Refl() }}
         register tactic reduce;
         register grind_arith reduce;");
     let run = |app: &str| build(&cache.0, &[("base", &base), ("app", app)]).unwrap();
@@ -1634,12 +1634,12 @@ fn late_imports_keep_finished_work() {
         {steps}
         class Size<A> {{ size: A -> Nat }}
         class Pick(A: Sort) {{ pick: A -> A -> A }}
-        inst fn left -> Pick(Nat) {{ Pick::mk(|x: Nat, y: Nat| x) }}
+        inst fn left -> Pick(Nat) {{ Pick::mk(λ (x: Nat, y: Nat) => x) }}
         designation + := Pick::pick;
         struct Box<A> {{ item: A }}
         struct Tag {{ at: Nat }}
-        instance<A: Size> Size<Box<A>> {{ size := |b: Box<A>| A.size(b.item) }}
-        instance Size<Tag> {{ size := |t: Tag| t.at + 5 }}
+        instance<A: Size> Size<Box<A>> {{ size := λ (b: Box<A>) => A.size(b.item) }}
+        instance Size<Tag> {{ size := λ (t: Tag) => t.at + 5 }}
         fn tagged(n: Nat) -> Box<Box<Tag>> {{ Box::mk(Box::mk(Tag::mk(n))) }}
         fn sized<A: Size>(a: A) -> Nat {{ A.size(a) }}
         fn unused -> Nat {{ 0 }}
@@ -1648,8 +1648,8 @@ fn late_imports_keep_finished_work() {
     let calls: String = (0..40).map(|i| format!("fn use{i}(k: Key) -> Key {{ k.go{i}() }}
         theorem same{i}(k: Key): use{i}(k).n == k.n = Refl();\n")).collect();
     let app = format!("import base; {calls}
-        theorem chain(n: Nat): sized(tagged(n)) == n = Refl();
-        theorem seen(n: Nat): over(n) == n = by decide;");
+        theorem chain(n: Nat): sized(tagged(n)) == n {{ Refl() }}
+        theorem seen(n: Nat): over(n) == n {{ by decide }}");
     // A new dependency would hand all of its declarations to the client.
     build(&cache.0, &[("base", &base)]).unwrap();
     let b = build(&cache.0, &[("base", &base), ("app", &app)]).unwrap();
@@ -1718,11 +1718,11 @@ fn the_last_import_comes_late() {
 #[test]
 fn facts_about_a_field_are_loaded() {
     let cache = Cache::new();
-    let base = "theorem start(x: Nat): x == x = by omega;
+    let base = "theorem start(x: Nat): x == x { by omega }
         struct None { n: Nat, zero: n == 0 }
         theorem None::is_zero(x: None): x.n == 0 { x.zero }
         register omega None::is_zero;";
-    let app = "import base; theorem added(x: None, y: Nat): y == y + x.n = by omega;";
+    let app = "import base; theorem added(x: None, y: Nat): y == y + x.n { by omega }";
     build(&cache.0, &[("base", base)]).unwrap();
     let b = build(&cache.0, &[("base", base), ("app", app)]).unwrap();
     assert_eq!(b.modules["app"].restarts, 0);
@@ -1741,13 +1741,13 @@ fn defaults_come_from_their_own_module() {
         theorem same(k: Key, n: Nat := k.n): n == n { Refl() }
         struct Pair2 { a: Nat, b: Nat := a }";
     let app = "import base; fn start -> Nat { 1 }
-        instance Size<Key> { size := |k: Key| k.n }
+        instance Size<Key> { size := λ (k: Key) => k.n }
         fn get(k: Key) -> Nat { k.plus() }
-        theorem zero(k: Key): get(k) == k.plus() = Refl();
-        theorem own(k: Key): sized(k) == k.n = Refl();
+        theorem zero(k: Key): get(k) == k.plus() { Refl() }
+        theorem own(k: Key): sized(k) == k.n { Refl() }
         theorem field(k: Key): k.n == k.n { same(k) }
         fn pair -> Pair2 { Pair2 { a: 2 } }
-        theorem second: pair.b == 2 = Refl();";
+        theorem second: pair.b == 2 { Refl() }";
     build(&cache.0, &[("base", base)]).unwrap();
     let b = build(&cache.0, &[("base", base), ("app", app)]).unwrap();
     assert_eq!(b.modules["app"].restarts, 0);
@@ -1759,8 +1759,8 @@ fn defaults_come_from_their_own_module() {
 fn measured_functions_keep_their_parameters() {
     let cache = Cache::new();
     let base = "fn count<A>(x: A, n: Nat) -> Nat decreases n { match n { Zero => 0, Succ(k) => count(x, k) } }";
-    let app = "import base; theorem none<A>(x: A): count(x, 0) == 0 = Refl();
-        theorem step<A>(x: A, k: Nat): count(x, Succ(k)) == count(x, k) = count_eq(x, Succ(k));";
+    let app = "import base; theorem none<A>(x: A): count(x, 0) == 0 { Refl() }
+        theorem step<A>(x: A, k: Nat): count(x, Succ(k)) == count(x, k) { count_eq(x, Succ(k)) }";
     build(&cache.0, &[("base", base)]).unwrap();
     let b = build(&cache.0, &[("base", base), ("app", app)]).unwrap();
     assert_eq!(b.modules["app"].restarts, 0);
@@ -1816,17 +1816,17 @@ fn compact_sealed_and_measured_imports() {
     let owner = format!("{padding}
         priv fn hidden -> Nat {{ 0 }}
         interface fn value -> Nat {{ hidden }}
-        theorem spec: value == 0 = Refl();
+        theorem spec: value == 0 {{ Refl() }}
         fn f(n: Nat) -> Nat decreases n {{ match n {{ Zero => 0, Succ(k) => f(k) }} }}");
     let run = |app: &str| build(&cache.0, &[("base", &owner),
         ("api", "export base::{value, spec, f, f_eq};"), ("app", app)]);
     run("import api;").unwrap();
-    let b = run("import api; theorem law: value == 0 = spec;
-        theorem step(k: Nat): f(Succ(k)) == f(k) = f_eq(Succ(k));").unwrap();
+    let b = run("import api; theorem law: value == 0 { spec }
+        theorem step(k: Nat): f(Succ(k)) == f(k) { f_eq(Succ(k)) }").unwrap();
     assert!(b.modules["app"].hydrated < 100);
     b.verify_project_arena(FUEL).unwrap();
     b.verify_project_k1(FUEL).unwrap();
-    assert!(run("import api; theorem bad: value == 0 = Refl();").is_err());
+    assert!(run("import api; theorem bad: value == 0 { Refl() }").is_err());
     assert!(run("import api; fn leak -> Nat { hidden }").is_err());
 }
 
@@ -1835,8 +1835,8 @@ fn cached_live_tactic_reaudits_opaque_assumptions() {
     let cache = Cache::new();
     let run = |proof: &str| build(&cache.0, &[
         ("base", &format!("axiom assumed(x: Nat): x == x;
-            theorem leaf(x: Nat): x == x = {proof};
-            theorem close(x: Nat): x == x = leaf(x);
+            theorem leaf(x: Nat): x == x {{ {proof} }}
+            theorem close(x: Nat): x == x {{ leaf(x) }}
             register tactic close;")),
         ("app", "import base; theorem t(x: Nat): x == x { by close(x) }"),
     ]);
@@ -1849,8 +1849,8 @@ fn cached_live_tactic_reaudits_opaque_assumptions() {
 fn modules_may_declare_the_same_name() {
     let c = Cache::new();
     let run = |app: &str| build(&c.0, &[
-        ("a", "fn fits -> Nat { 1 } theorem a_law: fits == 1 = Refl();"),
-        ("b", "fn fits -> Nat { 2 } theorem b_law: fits == 2 = Refl();"),
+        ("a", "fn fits -> Nat { 1 } theorem a_law: fits == 1 { Refl() }"),
+        ("b", "fn fits -> Nat { 2 } theorem b_law: fits == 2 { Refl() }"),
         ("both", "export import a; export import b;"),
         ("own", "import a; fn fits -> Nat { 3 }"),
         ("app", app),
@@ -1861,14 +1861,14 @@ fn modules_may_declare_the_same_name() {
     };
     // Importing both is fine until the shared name is used.
     for app in [
-        "import a; import b; theorem law: 1 == 1 = Refl();",
-        "import a; import b; theorem law: a::fits == 1 = a_law; theorem other: b::fits == 2 = b_law;",
-        "import a; import b::{fits}; theorem law: fits == 2 = Refl();",
-        "import a; import b; fn fits -> Nat { 4 } theorem law: fits == 4 = Refl(); theorem old: a::fits == 1 = Refl();",
+        "import a; import b; theorem law: 1 == 1 { Refl() }",
+        "import a; import b; theorem law: a::fits == 1 { a_law } theorem other: b::fits == 2 { b_law }",
+        "import a; import b::{fits}; theorem law: fits == 2 { Refl() }",
+        "import a; import b; fn fits -> Nat { 4 } theorem law: fits == 4 { Refl() } theorem old: a::fits == 1 { Refl() }",
         // An importer of `own` sees its declaration and not the one it shadows.
-        "import own; theorem law: fits == 3 = Refl();",
+        "import own; theorem law: fits == 3 { Refl() }",
         // Several names for one declaration are not a conflict.
-        "import a; import a::{fits}; theorem law: fits == 1 = Refl();",
+        "import a; import a::{fits}; theorem law: fits == 1 { Refl() }",
     ] {
         verify(&run(app).unwrap_or_else(|e| panic!("{app}: {e}")));
         checked(&run(app).unwrap(), &[]);
@@ -1888,13 +1888,13 @@ fn modules_may_declare_the_same_name() {
 fn modules_may_register_the_same_tactic() {
     let c = Cache::new();
     let run = |app: &str| build(&c.0, &[
-        ("a", "theorem step(n: Nat): n + 0 == n + 0 = Refl(); register tactic step;"),
-        ("b", "theorem step(n: Nat): n + 1 == n + 1 = Refl(); register tactic step;"),
+        ("a", "theorem step(n: Nat): n + 0 == n + 0 { Refl() } register tactic step;"),
+        ("b", "theorem step(n: Nat): n + 1 == n + 1 { Refl() } register tactic step;"),
         ("app", app),
     ]);
-    run("import a; theorem use(n: Nat): n + 0 == n + 0 = by step(n);").unwrap();
-    run("import a; import b; theorem other: 1 == 1 = Refl();").unwrap();
-    let err = run("import a; import b; theorem use(n: Nat): n + 0 == n + 0 = by step(n);").unwrap_err();
+    run("import a; theorem use(n: Nat): n + 0 == n + 0 { by step(n) }").unwrap();
+    run("import a; import b; theorem other: 1 == 1 { Refl() }").unwrap();
+    let err = run("import a; import b; theorem use(n: Nat): n + 0 == n + 0 { by step(n) }").unwrap_err();
     assert!(err.to_string().contains("tactic `step` is ambiguous"), "{err}");
 }
 
@@ -1910,7 +1910,7 @@ fn a_shared_name_never_captures_a_dependency() {
         ("app", app),
     ]).unwrap();
     let app = "import left; import right; fn helper -> Nat { 9 }
-        theorem l: left == 1 = Refl(); theorem r: right == 2 = Refl();";
+        theorem l: left == 1 { Refl() } theorem r: right == 2 { Refl() }";
     let b = run(app);
     b.verify_project_arena(10_000_000).unwrap();
     b.verify_project_k1(10_000_000).unwrap();

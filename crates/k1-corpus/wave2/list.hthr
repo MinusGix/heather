@@ -1,4 +1,7 @@
-inductive List<A> { Nil, Cons(head: A, tail: List<A>) }
+inductive List<A> {
+    Nil,
+    Cons(head: A, tail: List<A>),
+}
 
 struct ListElim<A>(P: List<A> → Sort) {
     nil: P(Nil),
@@ -13,12 +16,14 @@ namespace List {
         }
     }
 
-    theorem list_elim_nil<A>(P: List<A> → Sort, alg: ListElim<A>(P)):
-        List::list_elim(P, alg, Nil) = alg.nil { Refl() }
+    theorem list_elim_nil<A>(P: List<A> → Sort, alg: ListElim<A>(P)): List::list_elim(P, alg, Nil) = alg.nil { Refl() }
 
     theorem list_elim_cons<A>(P: List<A> → Sort, alg: ListElim<A>(P), head: A, tail: List<A>):
         List::list_elim(P, alg, Cons(head, tail)) =
-            alg.cons(head, tail, List::list_elim(P, alg, tail)) { Refl() }
+        alg.cons(head, tail, List::list_elim(P, alg, tail))
+    {
+        Refl()
+    }
 
     fn append<A>(xs, ys: List<A>) → List<A> {
         match xs {
@@ -27,14 +32,11 @@ namespace List {
         }
     }
 
-    theorem cong_cons<A>(h: A, a, b: List<A>, p: a = b):
-        Cons(h, a) = Cons(h, b) { by rw(p) }
+    theorem cong_cons<A>(h: A, a, b: List<A>, p: a = b): Cons(h, a) = Cons(h, b) { by rw(p) }
 
-    theorem cong_append_l<A>(a, b, zs: List<A>, p: a = b):
-        append(a, zs) = append(b, zs) { by rw(p) }
+    theorem cong_append_l<A>(a, b, zs: List<A>, p: a = b): append(a, zs) = append(b, zs) { by rw(p) }
 
-    theorem cong_append_r<A>(xs, a, b: List<A>, p: a = b):
-        append(xs, a) = append(xs, b) { by rw(p) }
+    theorem cong_append_r<A>(xs, a, b: List<A>, p: a = b): append(xs, a) = append(xs, b) { by rw(p) }
 
     theorem append_nil<A>(xs: List<A>): append(xs, []) = xs {
         match xs {
@@ -43,9 +45,7 @@ namespace List {
         }
     }
 
-    theorem append_assoc<A: Sort>(xs, ys, zs: List<A>):
-        append(append(xs, ys), zs) = append(xs, append(ys, zs))
-    {
+    theorem append_assoc<A: Sort>(xs, ys, zs: List<A>): append(append(xs, ys), zs) = append(xs, append(ys, zs)) {
         match xs {
             Nil => Refl(),
             Cons(h, t) with (ih) =>
@@ -54,10 +54,14 @@ namespace List {
     }
 
     fn len<A>(xs: List<A>) → Nat {
-        match xs { Nil => 0, Cons(_, t) => Succ(len(t)) }
+        match xs {
+            Nil => 0,
+            Cons(_, t) => Succ(len(t)),
+        }
     }
 
     theorem len_nil<A>(): len(Nil<A>) = 0 { Refl() }
+
     theorem len_cons<A>(x: A, xs: List<A>): len(Cons(x, xs)) = Succ(len(xs)) { Refl() }
 
     fn drop<A>(xs: List<A>, n: Nat) → List<A> {

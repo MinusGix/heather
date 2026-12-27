@@ -63,10 +63,7 @@ namespace Prime {
         have apart: ¬(p ∣ x.remainder()) := λ divides => g(?zero);
         rw(-same);
         Coprime::invertible(Coprime::symm(h.coprime(apart)));
-        ?zero := {
-            rw(-same);
-            Mod::of_nat_eq(Eq::trans(divides, Divides::zero(p)))
-        };
+        ?zero := { rw(-same); Mod::of_nat_eq(Eq::trans(divides, Divides::zero(p))) };
     }
 
     // A product mod a prime is `0` only when a factor is.

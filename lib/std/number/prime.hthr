@@ -77,23 +77,14 @@ theorem factor_from_least(
             least_factor_self(large, by omega, tried)
         },
         k + 1 => match nat_le_dec(b * b, n) {
-            Inr(high) => {
-                rw(factor_from_stop(n, b, by omega));
-                least_factor_self(large, by omega, tried)
-            },
+            Inr(high) => { rw(factor_from_stop(n, b, by omega)); least_factor_self(large, by omega, tried) },
             Inl(low) => match eq_dec(n % b, 0) {
-                Inl(h) => {
-                    rw(factor_from_found(n, b, low, h));
-                    ⟨start, h, tried⟩
-                },
+                Inl(h) => { rw(factor_from_found(n, b, low, h)); ⟨start, h, tried⟩ },
                 Inr(h) => {
                     rw(factor_from_next(n, b, low, h));
                     factor_from_least(k, n, b + 1, by omega, large, by omega, λ d from_two divides => {
                         have above: b <= d := tried(d, from_two, divides);
-                        have other: ¬(d = b) := λ same => {
-                            rw(same) in divides;
-                            h(divides)
-                        };
+                        have other: ¬(d = b) := λ same => { rw(same) in divides; h(divides) };
                         by omega
                     })
                 },
@@ -181,10 +172,7 @@ theorem divides_fact(n: ℕ, { d: ℕ }, pos: 0 < d, h: d <= n): d ∣ fact(n) {
             have parts: fact(Succ(k)) = Succ(k) * fact(k) := Refl();
             rw(parts);
             match eq_dec(d, Succ(k)) {
-                Inl(same) => {
-                    rw(same);
-                    Divides::mul_right(Divides::refl(Succ(k)), fact(k))
-                },
+                Inl(same) => { rw(same); Divides::mul_right(Divides::refl(Succ(k)), fact(k)) },
                 Inr(other) => Divides::mul_left(divides_fact(k, pos, by omega), Succ(k)),
             }
         },
@@ -214,10 +202,7 @@ namespace Prime {
     theorem coprime({ p, a: ℕ }, h: Prime(p), g: ¬(p ∣ a)): Coprime(p, a) {
         Coprime::of(λ d left right => match h.only(d, left) {
             Inl(one) => one,
-            Inr(same) => {
-                rw(same) in right;
-                false_elim(g(right))
-            },
+            Inr(same) => { rw(same) in right; false_elim(g(right)) },
         })
     }
 

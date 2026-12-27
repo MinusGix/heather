@@ -199,10 +199,7 @@ namespace Tree<V: Type> {
                         filter_append(l.entries(), [(i, v), ..r.entries()], _);
                     if late: q.hi < i.lo {
                         have none: [(i, v), ..r.entries()].filter(λ e => e.fst.overlaps(q)) = [] := filter_none(_, _, λ e m => match m {
-                            Inl(same) => {
-                                rw(same);
-                                Interval::apart_after(late)
-                            },
+                            Inl(same) => { rw(same); Interval::apart_after(late) },
                             Inr(m) => {
                                 let later := InOrder::start_after(above, e, m);
                                 Interval::apart_after(by omega)

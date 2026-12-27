@@ -281,20 +281,14 @@ namespace Native {
                 have cheap: x.fst.once = 0 := by omega;
                 Bool::and_true_iff(_, _).mpr(⟨
                     Bool::and_true_iff(_, _).mpr(⟨
-                        {
-                            rw(cheap);
-                            Refl()
-                        },
+                        { rw(cheap); Refl() },
                         body(_, _, h.left.right, round.right),
                     ⟩),
                     body(_, _, h.right, split.right),
                 ⟩)
             },
             call(_, _, _, _, _) => λ x y h none => match x {
-                true => {
-                    rw(h(Refl())) in none;
-                    none
-                },
+                true => { rw(h(Refl())) in none; none },
                 false => Refl(),
             },
         }
@@ -361,10 +355,7 @@ namespace Native {
                 },
             },
             call(_, _, _, _, _) => λ x y h K m => match x {
-                true => {
-                    rw(h(Refl()));
-                    le_refl(_)
-                },
+                true => { rw(h(Refl())); le_refl(_) },
                 false => le_add_l(0, _),
             },
         }

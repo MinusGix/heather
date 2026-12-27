@@ -52,7 +52,7 @@ theorem chosen_is: chosen((1, false, 2)) = 2 { Refl() }
 // In structures, between angle brackets and after `&mut`
 struct Twice<A> {
     both: A × A,
-    more: List<A × A>
+    more: List<A × A>,
 }
 
 fn sized<n: ℕ>(x: BitVec(n) × BitVec(n * 2)) → BitVec(n) { x.fst }

@@ -171,10 +171,7 @@ theorem Piece::IsFirst::unique(
 
 theorem pieces_cut(text: List<Char>, values: Values()): IsCut(pieces(text, values), values, text) decreases text.len() {
     match text {
-        [] => {
-            rw(pieces);
-            Refl()
-        },
+        [] => { rw(pieces); Refl() },
         [c, ..rest] => {
             have first := first_piece::is_first(values, c, rest);
             rw(pieces);
@@ -218,10 +215,7 @@ theorem only_cut(ps: List<Piece>):
 // **There is exactly one right way to cut a text, and `pieces` finds it.**
 theorem pieces_iff({ ps: List<Piece> }, { text: String }): ps = pieces(text.chars, []) ↔ IsCut(ps, [], text.chars) {
     ⟨
-        λ same => {
-            rw(same);
-            pieces_cut(text.chars, [])
-        },
+        λ same => { rw(same); pieces_cut(text.chars, []) },
         only_cut(ps, [], text.chars),
     ⟩
 }

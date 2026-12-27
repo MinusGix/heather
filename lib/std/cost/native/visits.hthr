@@ -61,10 +61,7 @@ namespace Native {
     // How often place `k` comes in a loop that goes up and is at `i`.
     fn to_come(k, i: ℕ) → ℕ { if i <= k { 1 } else { 0 } }
 
-    theorem to_come_once(k, i: ℕ): to_come(k, i) <= 1 {
-        rw(to_come);
-        if _ { le_refl(1) } else { by omega }
-    }
+    theorem to_come_once(k, i: ℕ): to_come(k, i) <= 1 { rw(to_come); if _ { le_refl(1) } else { by omega } }
 
     // The next `n` places are read, and are behind then.
     theorem next_places(k, i, n: ℕ): among_places(k, i, n) + to_come(k, i + n) <= to_come(k, i) {
@@ -119,10 +116,7 @@ namespace Native {
         k, i, n: ℕ, { spent, most: ℕ },
         h: spent <= most,
     ): added(spent, among_places(k, i, n)) <= most + 1 {
-        have one: among_places(k, i, n) <= 1 := {
-            rw(among_places);
-            if _ { le_refl(1) } else { by omega }
-        };
+        have one: among_places(k, i, n) <= 1 := { rw(among_places); if _ { le_refl(1) } else { by omega } };
         rw(added_is);
         by omega
     }

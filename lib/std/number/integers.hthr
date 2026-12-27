@@ -39,20 +39,14 @@ namespace Int {
     }
 
     theorem mod_bounds(a: Int, { b: Int }, pos: 0 < b): 0 <= a % b ∧ a % b < b {
-        have some: b = 0 → Empty := λ none => {
-            rw(none) in pos;
-            ilt_irrefl(0, pos)
-        };
+        have some: b = 0 → Empty := λ none => { rw(none) in pos; ilt_irrefl(0, pos) };
         have same: b.abs() = b := abs_of_nonneg(b, by linarith);
         have bounds: 0 <= a % b ∧ a % b < b.abs() := bounds_of_step(b, idivmod(a, b), divmod_bounds(a, b, some));
         rw(same) in bounds;
         bounds
     }
 
-    theorem add_one_le({ a, b: Int }, h: a < b): a + 1 <= b {
-        rw(add_one(a));
-        h
-    }
+    theorem add_one_le({ a, b: Int }, h: a < b): a + 1 <= b { rw(add_one(a)); h }
 
     theorem mul_le({ a, b, c: Int }, h: a <= b, pos: 0 <= c): c * a <= c * b {
         by linarith(OrderedRing::mul_le::<Int>(h, pos))
@@ -81,14 +75,8 @@ namespace Int {
         have bounds: 0 <= a % b ∧ a % b < b := mod_bounds(a, by linarith);
         have apart: b * (a / b - q) = r - a % b := by ring(parts, whole);
         have same: a / b - q = 0 := small_multiple(by linarith, ?low, ?high);
-        ?low := {
-            rw(apart);
-            by linarith
-        };
-        ?high := {
-            rw(apart);
-            by linarith
-        };
+        ?low := { rw(apart); by linarith };
+        ?high := { rw(apart); by linarith };
         ⟨by ring(same), by ring(parts, whole, same)⟩
     }
 
@@ -147,10 +135,7 @@ theorem Nat::factor_of_mod_eq({ a, b, n: ℕ }, h: a % n = b % n): ∃ k: Int, O
 // `Divides` is about natural numbers, and the other factor may be any whole number.
 theorem Divides::to_int({ d, n: ℕ }, h: d ∣ n): ∃ k: Int, OfNat(n) = OfNat(d) * k {
     have ⟨k, hk⟩ := factor(h);
-    ⟨OfNat(k), {
-        rw(hk);
-        Int::of_nat_mul(d, k)
-    }⟩
+    ⟨OfNat(k), { rw(hk); Int::of_nat_mul(d, k) }⟩
 }
 
 theorem Divides::of_int({ d, n: ℕ }, k: Int, h: OfNat(n) = OfNat(d) * k): d ∣ n {

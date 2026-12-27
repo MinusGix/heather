@@ -316,10 +316,7 @@ namespace List<A: Type> {
                         xs.replace(p, y),
                         ys,
                         once.snd,
-                        λ q there => {
-                            rw(length_replace(xs, p, y));
-                            inside(q, Inr(there))
-                        },
+                        λ q there => { rw(length_replace(xs, p, y)); inside(q, Inr(there)) },
                         by ground(long),
                     );
                     have step: (zs.pick([p, ..ps]) = match zs.get(p) {
@@ -367,10 +364,7 @@ namespace List<A: Compare> {
             } else {
                 let ⟨there, le, least⟩ := ih(sorted.snd, Condition::skipped(first).symm.trans(found));
                 ⟨Inr(there), le, λ z there le => match there {
-                    Inl(same) => {
-                        rw(same) in le;
-                        match first(le) {}
-                    },
+                    Inl(same) => { rw(same) in le; match first(le) {} },
                     Inr(there) => least(z, there, le),
                 }⟩
             },
@@ -389,10 +383,7 @@ namespace List<A: Compare> {
                 Option::none_ne_some(a, none.symm.trans(Condition::taken(first)), _)
             } else {
                 match there {
-                    Inl(same) => {
-                        rw(same);
-                        A.lt_of_not_le(first)
-                    },
+                    Inl(same) => { rw(same); A.lt_of_not_le(first) },
                     Inr(there) => ih(Condition::skipped(first).symm.trans(none), there),
                 }
             },

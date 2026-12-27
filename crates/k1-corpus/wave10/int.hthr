@@ -1,9 +1,11 @@
 import support;
+
 inductive Int {
     OfNat(n: Nat),
     NegSucc(k: Nat),
 }
-fn neg(z: Int) -> Int {
+
+fn neg(z: Int) → Int {
     match z {
         OfNat(n) => match n {
             Zero => OfNat(0),
@@ -12,12 +14,14 @@ fn neg(z: Int) -> Int {
         NegSucc(k) => OfNat(Succ(k)),
     }
 }
-fn to_nat(z: Int) -> Nat {
+
+fn to_nat(z: Int) → Nat {
     match z {
         OfNat(n) => n,
         NegSucc(k) => 0,
     }
 }
+
 theorem neg_twice(z: Int): neg(neg(z)) == z {
     match z {
         OfNat(n) => match n {
@@ -27,4 +31,5 @@ theorem neg_twice(z: Int): neg(neg(z)) == z {
         NegSucc(k) => Refl(),
     }
 }
-theorem neg_clamps(k: Nat): to_nat(NegSucc(k)) == 0 = Refl();
+
+theorem neg_clamps(k: Nat): to_nat(NegSucc(k)) == 0 { Refl() }

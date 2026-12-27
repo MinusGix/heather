@@ -165,10 +165,7 @@ namespace Parser<T> {
     ): p.bind(pure).run(begin) = p.run(begin) {
         rw(bind);
         match p.run(begin) {
-            Ok(s) => {
-                rw(Reply::then, from, pure, Failure::also_none(s.stopped));
-                Refl()
-            },
+            Ok(s) => { rw(Reply::then, from, pure, Failure::also_none(s.stopped)); Refl() },
             Err(_) => Refl(),
         }
     }

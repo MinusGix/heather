@@ -46,10 +46,7 @@ namespace Automaton {
 
     theorem IsNest::small({ bits, depth: ℕ }, { values: Values() }, is: IsNest(bits, depth, values)): bits < 2 ^ depth {
         match depth {
-            0 => {
-                rw(is.left);
-                by omega
-            },
+            0 => { rw(is.left); by omega },
             d + 1 => {
                 have ⟨outside, inner, _⟩ := is;
                 have half := IsNest::small(inner);
@@ -64,10 +61,7 @@ namespace Automaton {
         is: IsNest(bits, depth, values),
     ): depth = values.depth() {
         match depth {
-            0 => {
-                rw(is.right);
-                Refl()
-            },
+            0 => { rw(is.right); Refl() },
             d + 1 => {
                 have ⟨outside, inner, open⟩ := is;
                 have prev := IsNest::depth_is(inner);
@@ -187,14 +181,8 @@ namespace Automaton {
         have even: 2 * bits % 2 = 0 := by omega;
         ⟨
             values,
-            {
-                rw(half);
-                is
-            },
-            {
-                rw(Condition::taken(even));
-                Refl()
-            },
+            { rw(half); is },
+            { rw(Condition::taken(even)); Refl() },
         ⟩
     }
 
@@ -206,14 +194,8 @@ namespace Automaton {
         have odd: ¬((2 * bits + 1) % 2 = 0) := by omega;
         ⟨
             [open, ..more],
-            {
-                rw(half);
-                is
-            },
-            {
-                rw(Condition::skipped(odd));
-                ⟨open, more, Refl(), Refl()⟩
-            },
+            { rw(half); is },
+            { rw(Condition::skipped(odd)); ⟨open, more, Refl(), Refl()⟩ },
         ⟩
     }
 
@@ -333,10 +315,7 @@ namespace Automaton {
             have next: IsNest((nest.bits >> 1).toNat(), (nest.depth - 1).toNat(), kind_at(rule.toNat()).then_in(values)) := {
                 rw(half);
                 if brace: rule = 92 {
-                    have odd: ¬(nest.bits.toNat() % 2 = 0) := λ even => {
-                        rw(ends.left(even)) in known;
-                        known(brace)
-                    };
+                    have odd: ¬(nest.bits.toNat() % 2 = 0) := λ even => { rw(ends.left(even)) in known; known(brace) };
                     rw(Condition::skipped(odd)) in open;
                     have ⟨open, more, is_outside, are⟩ := open;
                     rw(is_outside) in inner;
@@ -352,10 +331,7 @@ namespace Automaton {
                     have even: nest.bits.toNat() % 2 = 0 := if even: nest.bits.toNat() % 2 = 0 {
                         even
                     } else {
-                        false_elim({
-                            rw(ends.right(even)) in known;
-                            known(end)
-                        })
+                        false_elim({ rw(ends.right(even)) in known; known(end) })
                     };
                     rw(Condition::taken(even)) in open;
                     rw(end, at_93, open);
@@ -381,18 +357,9 @@ namespace Automaton {
                 rw(empty);
                 rw(empty) in is;
                 match one {
-                    Inl(is_45) => {
-                        rw(is_45, at_45);
-                        is
-                    },
-                    Inr(Inl(is_92)) => {
-                        rw(is_92, at_92);
-                        is
-                    },
-                    Inr(Inr(is_93)) => {
-                        rw(is_93, at_93);
-                        is
-                    },
+                    Inl(is_45) => { rw(is_45, at_45); is },
+                    Inr(Inl(is_92)) => { rw(is_92, at_92); is },
+                    Inr(Inr(is_93)) => { rw(is_93, at_93); is },
                 }
             }
         }
@@ -448,10 +415,7 @@ namespace Automaton {
     theorem depth_le_max_depth(values: Values(), ps: List<Piece>): values.depth() <= max_depth(values, ps) {
         match ps {
             [] => by omega,
-            [piece, ..rest] => {
-                rw(max_depth);
-                if _ { by omega } else { by omega }
-            },
+            [piece, ..rest] => { rw(max_depth); if _ { by omega } else { by omega } },
         }
     }
 

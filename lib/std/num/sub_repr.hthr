@@ -34,10 +34,7 @@ theorem eq_iff_model<C, M>(
     ⟨map_eq(f, a, b), r.inj(a, b)⟩
 }
 
-theorem trans<A>(x, y, z: A, h: x = y, g: y = z): x = z {
-    rw(-g);
-    h
-}
+theorem trans<A>(x, y, z: A, h: x = y, g: y = z): x = z { rw(-g); h }
 
 // Range models store erased evidence. The value determines the element.
 struct Restricted<M>(F: M → Sort) {

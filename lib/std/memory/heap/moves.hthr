@@ -97,10 +97,7 @@ fn NotAway({ count: u64 }, s: Pages(count), b: ℕ) → Type { b % 512 = 0 → s
 
 theorem over_at({ count: u64 }, s: Pages(count), live: Blocks, b: ℕ, not: NotAway(s, b)): over(s, live)(b) = live(b) {
     match eq_dec(b % 512, 0) {
-        Inl(start) => {
-            rw(word_of_page(b, start));
-            over_none(s, live, b / 512, not(start))
-        },
+        Inl(start) => { rw(word_of_page(b, start)); over_none(s, live, b / 512, not(start)) },
         Inr(other) =>
             cong(λ (t: Bool) => if t && s.away(b / 512) { Some(512) } else { live(b) }, _, _, not_true(begins_page(b), λ e => other(same_sound(_, _, e)))),
     }
@@ -126,10 +123,7 @@ theorem hidden_more(
     others: ∀ q: ℕ, ¬(q = p) → after.away(q) = s.away(q),
 ): Hidden(count, after, blocks) {
     λ q small on => match eq_dec(q, p) {
-        Inl(is) => {
-            rw(is);
-            ⟨low, none⟩
-        },
+        Inl(is) => { rw(is); ⟨low, none⟩ },
         Inr(not) => h(q, small, Eq::trans(others(q, not), on)),
     }
 }
@@ -244,14 +238,8 @@ theorem Tally::alike(
 ): Tally(count, first, start, log, after) {
     have ⟨room, pages, free⟩ := same_counts(same, count, first);
     Tally {
-        blocks: λ c => {
-            rw(pages(c), free(c));
-            t.blocks(c)
-        },
-        most: λ c h => {
-            rw(pages(c));
-            t.most(c, h)
-        },
+        blocks: λ c => { rw(pages(c), free(c)); t.blocks(c) },
+        most: λ c h => { rw(pages(c)); t.most(c, h) },
         all: cong(λ (n: ℕ) => n + sum(17, pages_of(count, after)), _, _, room).trans(cong(λ (n: ℕ) => free_pages(count, first, live) + n, _, _, sum_same(17, _, _, λ c _ => pages(c)))).trans(t.all)
     }
 }

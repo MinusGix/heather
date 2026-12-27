@@ -175,10 +175,7 @@ namespace Native::Owning::Outline {
         match count generalizing (from, i, low) {
             0 => false_elim(no_low(i, low)),
             count + 1 with (ih) => match i {
-                0 => {
-                    rw(first_sum(from));
-                    Places::side_true(_, _, _, same_itself(_))
-                },
+                0 => { rw(first_sum(from)); Places::side_true(_, _, _, same_itself(_)) },
                 i + 1 => {
                     rw(next_sum(from, i));
                     Places::side_false(_, _, _, Places::by_reg(Succ(Succ(free)) + (Succ(from) + i), Succ(Succ(free)) + from, λ (b: Bool) => b = false, λ e => false_elim(later_one(free, from, i, e)), λ _ => Refl())).trans(ih(i, Succ(from), less_one(i, count, low)))
@@ -308,10 +305,7 @@ namespace Native::Owning::Outline {
         kept_number(u, k, v)
     }
 
-    theorem nothing_low(j: ℕ, xs: List<ℕ>, e: xs = [], low: j < xs.len()): Empty {
-        rw(e) in low;
-        no_low(j, low)
-    }
+    theorem nothing_low(j: ℕ, xs: List<ℕ>, e: xs = [], low: j < xs.len()): Empty { rw(e) in low; no_low(j, low) }
 
     theorem arg_low(xs: List<ℕ>, j, a: ℕ, e: Places::arg(xs, j) = Some(a)): j < xs.len() {
         match xs generalizing (j, e) {

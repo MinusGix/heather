@@ -8,12 +8,12 @@ import std::num;
 import std::core;
 
 struct Matrix<m: ℕ, n: ℕ, K> {
-    entry: ℕ → ℕ → K
+    entry: ℕ → ℕ → K,
 }
 
 instance<m: ℕ, n: ℕ, K> Operator::Index<Matrix<m, n, K>, Pair<ℕ, ℕ>, K> {
     within := λ A p => p.fst < m ∧ p.snd < n,
-    get := λ A p _ => A.entry(p.fst, p.snd)
+    get := λ A p _ => A.entry(p.fst, p.snd),
 }
 
 inst fn Matrix::setoid<m: ℕ, n: ℕ, K: Setoid> → Setoid<Matrix<m, n, K>> {
@@ -25,7 +25,9 @@ inst fn Matrix::setoid<m: ℕ, n: ℕ, K: Setoid> → Setoid<Matrix<m, n, K>> {
     }
 }
 
-fn Matrix::transpose as ᵀ<K>({ m, n: ℕ }, A: Matrix<m, n, K>) → Matrix<n, m, K> { Matrix { entry: λ i j => A.entry(j, i) } }
+fn Matrix::transpose as ᵀ<K>({ m, n: ℕ }, A: Matrix<m, n, K>) → Matrix<n, m, K> {
+    Matrix { entry: λ i j => A.entry(j, i) }
+}
 
 fn Matrix::mul as *<K: Semiring>({ m, n, p: ℕ }, A: Matrix<m, n, K>, B: Matrix<n, p, K>) → Matrix<m, p, K> {
     Matrix { entry: λ i j => ∑ k < n, A.entry(i, k) * B.entry(k, j) }
@@ -35,27 +37,37 @@ fn Matrix::scale as *<K: Semiring>({ m, n: ℕ }, c: K, A: Matrix<m, n, K>) → 
     Matrix { entry: λ i j => c * A.entry(i, j) }
 }
 
-theorem entry_of_product<K: Semiring>({ m, n, p: ℕ }, A: Matrix<m, n, K>, B: Matrix<n, p, K>, i, j: ℕ, hi: i < m, hj: j < p):
-    (A * B)[i, j] = ∑ k < n, A[i, k] * B[k, j]
-{
+theorem entry_of_product<K: Semiring>(
+    { m, n, p: ℕ }, A: Matrix<m, n, K>, B: Matrix<n, p, K>, i, j: ℕ,
+    hi: i < m,
+    hj: j < p,
+): (A * B)[i, j] = ∑ k < n, A[i, k] * B[k, j] {
     Refl()
 }
 
-theorem entry_of_transpose<K>({ m, n: ℕ }, A: Matrix<m, n, K>, i, j: ℕ, hi: i < m, hj: j < n): Aᵀ[j, i] = A[i, j] { Refl() }
+theorem entry_of_transpose<K>({ m, n: ℕ }, A: Matrix<m, n, K>, i, j: ℕ, hi: i < m, hj: j < n): Aᵀ[j, i] = A[i, j] {
+    Refl()
+}
 
-theorem Matrix::mul_congr<K: Semiring>({ m, n, p: ℕ }, { A, A': Matrix<m, n, K> }, { B, B': Matrix<n, p, K> }, h: A ≈ A', g: B ≈ B'): A * B ≈ A' * B' {
+theorem Matrix::mul_congr<K: Semiring>(
+    { m, n, p: ℕ }, { A, A': Matrix<m, n, K> }, { B, B': Matrix<n, p, K> },
+    h: A ≈ A',
+    g: B ≈ B',
+): A * B ≈ A' * B' {
     λ i j x y => K.sum_congr(n, λ k z => K.mul_congr(h(i, k, x, z), g(k, j, z, y)))
 }
 
 register rw Matrix::mul_congr;
 
-theorem Matrix::mul_assoc<K: Semiring>({ m, n, p, q: ℕ }, A: Matrix<m, n, K>, B: Matrix<n, p, K>, C: Matrix<p, q, K>): A * B * C ≈ A * (B * C) {
+theorem Matrix::mul_assoc<K: Semiring>(
+    { m, n, p, q: ℕ }, A: Matrix<m, n, K>, B: Matrix<n, p, K>, C: Matrix<p, q, K>,
+): A * B * C ≈ A * (B * C) {
     λ i j _ _ => calc {
         ∑ l < p, (∑ k < n, A[i, k] * B[k, l]) * C[l, j]
             ≈ ∑ l < p, ∑ k < n, A[i, k] * B[k, l] * C[l, j] := K.sum_congr(p, λ l _ => K.sum_mul(n, _, _)),
-        ≈ ∑ k < n, ∑ l < p, A[i, k] * B[k, l] * C[l, j] := K.sum_swap(p, n, _),
-        ≈ ∑ k < n, ∑ l < p, A[i, k] * (B[k, l] * C[l, j]) := K.sum_congr(n, λ k _ => K.sum_congr(p, λ l _ => K.mul_assoc(_, _, _))),
-        ≈ ∑ k < n, A[i, k] * ∑ l < p, B[k, l] * C[l, j] := K.sum_congr(n, λ k _ => K.symm(K.mul_sum(_, p, _))),
+        _ ≈ ∑ k < n, ∑ l < p, A[i, k] * B[k, l] * C[l, j] := K.sum_swap(p, n, _),
+        _ ≈ ∑ k < n, ∑ l < p, A[i, k] * (B[k, l] * C[l, j]) := K.sum_congr(n, λ k _ => K.sum_congr(p, λ l _ => K.mul_assoc(_, _, _))),
+        _ ≈ ∑ k < n, A[i, k] * ∑ l < p, B[k, l] * C[l, j] := K.sum_congr(n, λ k _ => K.symm(K.mul_sum(_, p, _))),
     }
 }
 
@@ -63,20 +75,26 @@ theorem Matrix::transpose_mul<K: CommRing>({ m, n, p: ℕ }, A: Matrix<m, n, K>,
     λ i j _ _ => K.sum_congr(n, λ k _ => K.mul_comm(_, _))
 }
 
-theorem Matrix::scale_mul<K: Semiring>({ m, n, p: ℕ }, c: K, A: Matrix<m, n, K>, B: Matrix<n, p, K>): c * A * B ≈ c * (A * B) {
+theorem Matrix::scale_mul<K: Semiring>(
+    { m, n, p: ℕ }, c: K, A: Matrix<m, n, K>, B: Matrix<n, p, K>,
+): c * A * B ≈ c * (A * B) {
     λ i j _ _ => K.trans(K.sum_congr(n, λ k _ => K.mul_assoc(_, _, _)), K.symm(K.mul_sum(_, n, _)))
 }
 
 // Four sizes, and the step finds the ≈ of each.
-theorem four<K: Semiring>({ m, n, p, q, r: ℕ }, A: Matrix<m, n, K>, B: Matrix<n, p, K>, C: Matrix<p, q, K>, D: Matrix<q, r, K>):
-    A * B * C * D ≈ A * (B * (C * D))
-{
+theorem four<K: Semiring>(
+    { m, n, p, q, r: ℕ }, A: Matrix<m, n, K>, B: Matrix<n, p, K>, C: Matrix<p, q, K>, D: Matrix<q, r, K>,
+): A * B * C * D ≈ A * (B * (C * D)) {
     rw(Matrix::mul_assoc, Matrix::mul_assoc)
 }
 
-theorem one_step<K: Semiring>({ m, n, p: ℕ }, A, B: Matrix<m, n, K>, C: Matrix<n, p, K>, h: A ≈ B): A * C ≈ B * C { rw(h) }
+theorem one_step<K: Semiring>({ m, n, p: ℕ }, A, B: Matrix<m, n, K>, C: Matrix<n, p, K>, h: A ≈ B): A * C ≈ B * C {
+    rw(h)
+}
 
-theorem changed<K: Semiring>({ m, n, p: ℕ }, A, B: Matrix<m, n, K>, C: Matrix<n, p, K>, h: A ≈ B): A * C ≈ B * C { rw(h) }
+theorem changed<K: Semiring>({ m, n, p: ℕ }, A, B: Matrix<m, n, K>, C: Matrix<n, p, K>, h: A ≈ B): A * C ≈ B * C {
+    rw(h)
+}
 
 // Numbers in front of a matrix have the type of its entries.
 theorem negative({ m, n: ℕ }, A: Matrix<m, n, Int>): (-1) * A = Matrix::scale(-1, A) { Refl() }
@@ -97,23 +115,29 @@ theorem computed: ((example_a * example_b)[0, 0], (example_a * example_b)[1, 1])
 // `A[i, j]` has a proof for each of its numbers, and takes both from what is around. So a theorem about any size fits
 // one whose sizes are written another way.
 struct Table(m, n: ℕ) {
-    entry: ℕ → ℕ → ℕ
+    entry: ℕ → ℕ → ℕ,
 }
 
 fn Table::at({ m, n: ℕ }, T: Table(m, n), i, j: ℕ, row: ∥i < m∥, column: ∥j < n∥) → ℕ { T.entry(i, j) }
 
 instance<m: ℕ, n: ℕ> Operator::Index<Table(m, n), Pair<ℕ, ℕ>, ℕ> {
     within := λ T at => at.fst < m ∧ at.snd < n,
-    get := λ T at inside => T.at(at.fst, at.snd, Squash::mk(inside.left), Squash::mk(inside.right))
+    get := λ T at inside => T.at(at.fst, at.snd, Squash::mk(inside.left), Squash::mk(inside.right)),
 }
 
-theorem at_is({ m, n: ℕ }, { T: Table(m, n) }, { i, j: ℕ }, { row: i < m }, { column: j < n }): T[i, j] = T.entry(i, j) { Refl() }
+theorem at_is(
+    { m, n: ℕ }, { T: Table(m, n) }, { i, j: ℕ }, { row: i < m }, { column: j < n },
+): T[i, j] = T.entry(i, j) {
+    Refl()
+}
 
 theorem any_size({ m, n: ℕ }, T: Table(m, n), i, j: ℕ, row: i < m, column: j < n): T[i, j] = T.entry(i, j) { at_is }
 
 theorem three_columns({ m: ℕ }, T: Table(m, 3), i, j: ℕ, row: i < m, column: j < 3): T[i, j] = T.entry(i, j) { at_is }
 
-theorem one_more({ m, n: ℕ }, T: Table(m, Succ(n)), i, j: ℕ, row: i < m, column: j < Succ(n)): T[i, j] = T.entry(i, j) { at_is }
+theorem one_more({ m, n: ℕ }, T: Table(m, Succ(n)), i, j: ℕ, row: i < m, column: j < Succ(n)): T[i, j] = T.entry(i, j) {
+    at_is
+}
 
 theorem first_entry({ m, n: ℕ }, T: Table(Succ(m), Succ(n))): T[0, 0] = T.entry(0, 0) { at_is }
 
@@ -121,14 +145,21 @@ theorem two_columns({ m: ℕ }, T: Table(m, 3), i: ℕ, row: i < m): T[i, 2] = T
 
 // Here the entry takes both proofs as one.
 struct Grid(m, n: ℕ) {
-    cell: ℕ → ℕ → ℕ
+    cell: ℕ → ℕ → ℕ,
 }
 
-fn Grid::at({ m, n: ℕ }, T: Grid(m, n), place: Pair<ℕ, ℕ>, inside: place.fst < m ∧ place.snd < n) → ℕ { T.cell(place.fst, place.snd) }
+fn Grid::at({ m, n: ℕ }, T: Grid(m, n), place: Pair<ℕ, ℕ>, inside: place.fst < m ∧ place.snd < n) → ℕ {
+    T.cell(place.fst, place.snd)
+}
 
 instance<m: ℕ, n: ℕ> Operator::Index<Grid(m, n), Pair<ℕ, ℕ>, ℕ> {
     within := λ T at => at.fst < m ∧ at.snd < n,
-    get := λ T at inside => T.at(at, inside)
+    get := λ T at inside => T.at(at, inside),
 }
 
-theorem own_proofs({ m, n: ℕ }, T: Grid(m, n), i, j: ℕ, row: i < m, column: j < n, again: j < n): T[i, j] = T.at((i, j), ⟨row, column⟩) { Refl() }
+theorem own_proofs(
+    { m, n: ℕ }, T: Grid(m, n), i, j: ℕ, row: i < m, column: j < n,
+    again: j < n,
+): T[i, j] = T.at((i, j), ⟨row, column⟩) {
+    Refl()
+}

@@ -441,7 +441,7 @@ fn EachMatchHasAWord → Type {
 // At which of the 64 places from `i` on a word may start whose first letter is `first`, and whose
 // last one is `last`, `gap` places later. Where a word does start, the answer is yes.
 fn maybe(xs: List<u8>, i, gap: ℕ, first, last: u8, there: i + gap + 64 <= xs.len()) → Lanes<Bool, 64> {
-    Lanes::both(λ(a, b: Bool) => a && b, Lanes::each(λ x => x = first, Lanes::load(xs, i, 64, by omega)), Lanes::each(λ x => x = last, Lanes::load(xs, i + gap, 64, by omega)))
+    Lanes::both(λ (a, b: Bool) => a && b, Lanes::each(λ x => x = first, Lanes::load(xs, i, 64, by omega)), Lanes::each(λ x => x = last, Lanes::load(xs, i + gap, 64, by omega)))
 }
 
 // # Trying it

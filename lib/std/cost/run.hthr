@@ -6,10 +6,7 @@
 // is. An `if` does what one of its branches does.
 import std::core;
 
-theorem along<T>(good: T → Sort, { call, body: T }, same: call = body, h: good(body)): good(call) {
-    rw(same);
-    h
-}
+theorem along<T>(good: T → Sort, { call, body: T }, same: call = body, h: good(body)): good(call) { rw(same); h }
 
 theorem either_branch<T>(
     test: Bool, good: T → Sort, { p, q: T },

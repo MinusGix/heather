@@ -178,10 +178,7 @@ theorem total_moves(
 
 theorem both_same({ r, r2, s, s2: ℕ }, room: r2 = r, sum: s2 = s): r2 + s2 = r + s { by omega }
 
-theorem one_here({ c, k: ℕ }, is: c = k): one(same(c, k)) = 1 {
-    rw(is);
-    cong(one, _, _, same_self(k))
-}
+theorem one_here({ c, k: ℕ }, is: c = k): one(same(c, k)) = 1 { rw(is); cong(one, _, _, same_self(k)) }
 
 theorem one_other({ c, k: ℕ }, not: ¬(c = k)): one(same(c, k)) = 0 {
     cong(one, _, _, not_true(_, λ e => not(same_sound(c, k, e))))

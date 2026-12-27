@@ -196,14 +196,8 @@ theorem Held::changed(
     Held {
         order: in_order_changed(ps, held.order, i, p, q, at, start, count),
         end: end_changed(ps, i, p, q, at, start, count).trans(held.end),
-        few: {
-            rw(same_len);
-            held.few
-        },
-        number: {
-            rw(same_len, others(0, Inl(by omega)));
-            held.number
-        },
+        few: { rw(same_len); held.few },
+        number: { rw(same_len, others(0, Inl(by omega))); held.number },
         stored: λ k j r there sum => {
             rw(same_len) in sum;
             have few := held.few;
@@ -216,18 +210,9 @@ theorem Held::changed(
                     let old := held.stored(k, j, p, cong(λ (k: ℕ) => ps.get(k), _, _, is).trans(at), sum);
                     rw(-r_is);
                     Stored {
-                        here: {
-                            rw(start, size);
-                            here
-                        },
-                        start: {
-                            rw(others(1 + 2 * j, Inl(by omega)), start);
-                            old.start
-                        },
-                        count: {
-                            rw(others(2 + 2 * j, Inl(by omega)), count);
-                            old.count
-                        }
+                        here: { rw(start, size); here },
+                        start: { rw(others(1 + 2 * j, Inl(by omega)), start); old.start },
+                        count: { rw(others(2 + 2 * j, Inl(by omega)), count); old.count }
                     }
                 },
                 Inr(not) => {
@@ -320,10 +305,7 @@ theorem Held::reads(
         word: word,
         region: region,
         fits: high,
-        yes: piece_yes(region.some, few_pages, {
-            rw(word, as_words(few_pages));
-            fits
-        })
+        yes: piece_yes(region.some, few_pages, { rw(word, as_words(few_pages)); fits })
     }
 }
 

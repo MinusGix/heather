@@ -1,7 +1,11 @@
 // lib/std/data/set/tree_finite_set.hthr
 import support;
 
-inductive SetTree<A> { Vacant, Item(value: A), Join(left: SetTree<A>, right: SetTree<A>) }
+inductive SetTree<A> {
+    Vacant,
+    Item(value: A),
+    Join(left: SetTree<A>, right: SetTree<A>),
+}
 
 fn tree_union<A>(xs, ys: SetTree<A>) → SetTree<A> { Join(xs, ys) }
 

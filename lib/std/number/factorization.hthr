@@ -53,17 +53,11 @@ theorem prime_factors_all_prime(n: ℕ): AllPrime(prime_factors(n)) {
         Inl(large) => {
             rw(prime_factors_step(large));
             λ p h => match h {
-                Inl(first) => {
-                    rw(first);
-                    least_factor_prime(large)
-                },
+                Inl(first) => { rw(first); least_factor_prime(large) },
                 Inr(later) => smaller(n / least_factor(n), least_factor_shrinks(large), p, later),
             }
         },
-        Inr(small) => {
-            rw(prime_factors_none(n, by omega));
-            λ p h => false_elim(h)
-        },
+        Inr(small) => { rw(prime_factors_none(n, by omega)); λ p h => false_elim(h) },
     };
 }
 
@@ -151,10 +145,7 @@ theorem unique_factorization(
                 Divides::mul_right(Divides::refl(p), Nat::product(rest))
             };
             have ⟨q, hq⟩ := prime.divides_product(ys, divides);
-            have here: Mem(p, ys) := {
-                rw(prime.same_of_divides(right(q, hq.left), hq.right));
-                hq.left
-            };
+            have here: Mem(p, ys) := { rw(prime.same_of_divides(right(q, hq.left), hq.right)); hq.left };
             have ⟨others, picked⟩ := picks_of_mem(p, ys, here);
             have order: Perm(ℕ, [p, ..others], ys) := perm_of_picks(p, ys, others, picked);
             have parts: p * Nat::product(rest) = p * Nat::product(others) := calc {

@@ -75,10 +75,7 @@ namespace List {
 
     theorem each_cons<A>({ P: A → Sort }, { x: A }, { xs: List<A> }): (∀ y ∈ [x, ..xs], P(y)) ↔ P(x) ∧ ∀ y ∈ xs, P(y) {
         ⟨λ each => ⟨each(x, Inl(Refl())), λ y m => each(y, Inr(m))⟩, λ ⟨first, each⟩ y m => match m {
-            Inl(same) => {
-                rw(same);
-                first
-            },
+            Inl(same) => { rw(same); first },
             Inr(m) => each(y, m),
         }⟩
     }

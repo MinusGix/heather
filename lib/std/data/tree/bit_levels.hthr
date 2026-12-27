@@ -265,10 +265,7 @@ namespace BitLevels {
                 });
                 ⟨
                     ih(x / 64, rest, up),
-                    {
-                        rw(length_replace(ws, x / 64, new), room_insert(above, x / 64));
-                        covers
-                    },
+                    { rw(length_replace(ws, x / 64, new), room_insert(above, x / 64)); covers },
                     λ i => {
                         rw(has_insert(above, x / 64, i, up), word_replace(ws, x / 64, new, i, Inl(inside)));
                         if here: i = x / 64 { by ground(some) } else { by ground(agree(i)) }
@@ -290,10 +287,7 @@ namespace BitLevels {
                 if some: occupied(left) {
                     ⟨
                         rest,
-                        {
-                            rw(long);
-                            covers
-                        },
+                        { rw(long); covers },
                         λ i => {
                             rw(words(i));
                             if here: i = x / 64 {
@@ -307,10 +301,7 @@ namespace BitLevels {
                 } else {
                     ⟨
                         ih(x / 64, rest),
-                        {
-                            rw(long, room_remove(above, x / 64));
-                            covers
-                        },
+                        { rw(long, room_remove(above, x / 64)); covers },
                         λ i => {
                             rw(words(i), some);
                             Eq::trans(has_remove(above, x / 64, i), if here: i = x / 64 { by ground(some) } else { by ground(agree(i)) })

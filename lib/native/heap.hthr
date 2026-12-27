@@ -74,10 +74,7 @@ fn room_take::native → Native(room_take) { by read }
 
 register native room_take::native;
 
-theorem some_page(n: u64): 1 <= whole_pages(n).toNat() {
-    rw(whole_pages);
-    by omega
-}
+theorem some_page(n: u64): 1 <= whole_pages(n).toNat() { rw(whole_pages); by omega }
 
 theorem not_gathered<M: Mover, count: u64>(
     h: Room<M, count>, k: u64,

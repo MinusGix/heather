@@ -591,10 +591,7 @@ namespace SkewList {
     theorem to_list_of_list<A>(xs: List<A>): of_list(xs).to_list() = xs {
         match xs {
             [] => Refl(),
-            [x, ..rest] => {
-                rw(of_list, to_list_push(of_list(rest), x), to_list_of_list(rest));
-                Refl()
-            },
+            [x, ..rest] => { rw(of_list, to_list_push(of_list(rest), x), to_list_of_list(rest)); Refl() },
         }
     }
 
@@ -646,10 +643,7 @@ namespace SkewList {
     }
 
     theorem get_above<A>(s: SkewList<A>, i: ℕ, hi: s.len() <= i): s.get(i) = None {
-        have hlen: s.to_list().len() <= i := {
-            rw(-len_eq(s));
-            hi
-        };
+        have hlen: s.to_list().len() <= i := { rw(-len_eq(s)); hi };
         get_eq(s, i).trans(nth_past_end(s.to_list(), i, hlen))
     }
 
@@ -663,10 +657,7 @@ namespace SkewList {
     }
 
     theorem get_set_same<A>(s: SkewList<A>, i: ℕ, x: A, inside: i < s.len()): s.set(i, x).get(i) = Some(x) {
-        have hlen: i < s.to_list().len() := {
-            rw(-len_eq(s));
-            inside
-        };
+        have hlen: i < s.to_list().len() := { rw(-len_eq(s)); inside };
         calc {
             s.set(i, x).get(i) = s.set(i, x).to_list().get(i) := get_eq(s.set(i, x), i),
             _ = s.to_list().replace(i, x).get(i) := by rw(to_list_set(s, i, x)),
@@ -717,10 +708,7 @@ namespace SkewList {
         have hlist: Some(r.to_list()) = match s.to_list() {
             [] => None,
             [_, ..rest] => Some(rest),
-        } := {
-            rw(-tail_eq(s), h);
-            Refl()
-        };
+        } := { rw(-tail_eq(s), h); Refl() };
         rw(len_eq(r), len_eq(s));
         match s.to_list() generalizing (hlist) {
             [] => Option::none_ne_some(r.to_list(), hlist.symm, _),
@@ -741,10 +729,7 @@ namespace SkewList {
         have hhead := head_eq(s);
         have htail := tail_eq(s);
         match s.to_list() generalizing (hhead, htail) {
-            [] => {
-                rw(pop, hhead);
-                Refl()
-            },
+            [] => { rw(pop, hhead); Refl() },
             [x, ..rest] => {
                 rw(pop, hhead);
                 match s.tail() {

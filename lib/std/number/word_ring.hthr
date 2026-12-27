@@ -35,10 +35,7 @@ namespace BitVec({ w: ℕ }) {
 theorem third({ x: u8 }): x * 3 * 171 = x {
     have inverse: (3: Mod(2 ^ 8)) * 171 = 1 := Refl();
     have in_ring: (x * 3 * 171).residue() = x.residue() := calc {
-        (x * 3 * 171).residue() = x.residue() * 3 * 171 := {
-            rw(BitVec::residue_mul, BitVec::residue_mul);
-            Refl()
-        },
+        (x * 3 * 171).residue() = x.residue() * 3 * 171 := { rw(BitVec::residue_mul, BitVec::residue_mul); Refl() },
         _ = x.residue() := by ring(inverse),
     };
     BitVec::of_residue(in_ring)

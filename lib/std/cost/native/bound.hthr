@@ -271,10 +271,7 @@ namespace Native {
                 let x: Bill<L> := again.unwrap_or(Bill { once: 0, loops: nothing });
                 have dear: ∀ j: ℕ, paid(λ x => amount(value(j)(x)), again) <= total(x.once, value(j)(x.loops)) := λ j => match again {
                     None => le_add_l(0, _),
-                    Some(x) => {
-                        rw(total_amount);
-                        le_refl(_)
-                    },
+                    Some(x) => { rw(total_amount); le_refl(_) },
                 };
                 have goal: t <= rounds_sum(most, x.once, value, none(y.loops), more, x.loops, y.loops) + y.once := match free: none(y.loops) {
                     true => {
@@ -297,10 +294,7 @@ namespace Native {
                         (by omega: t <= (∑ j < Succ(most), dearer(j)) + y.once)
                     },
                 };
-                have done: t <= u((x, y.loops)) + y.once := {
-                    rw(adds);
-                    goal
-                };
+                have done: t <= u((x, y.loops)) + y.once := { rw(adds); goal };
                 done
             },
         }
@@ -345,10 +339,7 @@ namespace Native {
                 ⟨done, at_most_right(w, grows, _, _, _, at_most_both(w, u, v, adds, t, cost(z, h), first(0), rest, cheap, later))⟩
             },
             Inr(y) => λ h => {
-                have cheap: AtMost(u, t + 0, first(Succ(way(outs)(y)))) := {
-                    rw((by omega: t + 0 = t));
-                    cheap
-                };
+                have cheap: AtMost(u, t + 0, first(Succ(way(outs)(y)))) := { rw((by omega: t + 0 = t)); cheap };
                 along(
                     λ (r: Left(outs)) => Q(r) ∧ AtMost(w, t + 0, dearer(more, both_bills(first(Succ(way(outs)(r))), Some(Bill { once: 0, loops: nothing })), both_bills(first(0), rest))), h,
                     ⟨so, at_most_left(w, grows, _, _, _, at_most_first(w, u, v, adds, nothing, t + 0, _, cheap))⟩,
@@ -532,10 +523,7 @@ namespace Native {
             at_most_dearest(loops_amount(outs, ts, c, End, m), dearer_right(outs, ts, c, End, m), dearest(p, outs, ts, c), _, way(outs)(r), _, ensured(p, D, clock, outs, ts, c)(End, m, e, _, r, h, so).right, way_below(outs)(r));
         match dearest_of(dearer_loops(outs, ts, c), dearest(p, outs, ts, c), outs.len()) {
             None => match all {},
-            Some(x) => {
-                rw(total_amount);
-                all
-            },
+            Some(x) => { rw(total_amount); all },
         }
     }
 }

@@ -36,10 +36,7 @@ namespace Graph<V: Compare> {
     theorem component_eq(g: Graph<V>, a, b: V): g.component(a) = g.component(b) ↔ Connected(g, a, b) {
         ⟨
             λ same => {
-                have here: b ∈ g.component(a) := {
-                    rw(same);
-                    g.has_component(b, b).mpr(Connected::refl(g, b))
-                };
+                have here: b ∈ g.component(a) := { rw(same); g.has_component(b, b).mpr(Connected::refl(g, b)) };
                 g.has_component(a, b).mp(here)
             },
             λ h => FinSet::le_antisymm(
@@ -80,10 +77,7 @@ namespace Graph<V: Compare> {
     theorem root_eq(g: Graph<V>, a, b: V): g.root(a) = g.root(b) ↔ Connected(g, a, b) {
         ⟨
             λ same => {
-                have half: Connected(g, a, g.root(b)) := {
-                    rw(-same);
-                    g.to_root(a)
-                };
+                have half: Connected(g, a, g.root(b)) := { rw(-same); g.to_root(a) };
                 Connected::trans(half, Connected::sym(g.to_root(b)))
             },
             λ h => {

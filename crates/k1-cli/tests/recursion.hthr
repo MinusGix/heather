@@ -10,7 +10,7 @@ import std::tactic::ground;
 fn sum(n: ℕ) → ℕ {
     Succ(match n {
         Zero => 0,
-        Succ(k) => sum(k)
+        Succ(k) => sum(k),
     })
 }
 
@@ -20,7 +20,7 @@ fn halves(n: ℕ) → ℕ {
     let r := match n {
         0 => 0,
         1 => 0,
-        l + 2 => Succ(halves(l))
+        l + 2 => Succ(halves(l)),
     };
     r
 }
@@ -31,7 +31,7 @@ fn added(xs, ys: List<ℕ>) → List<ℕ> {
     let more := 1;
     match (xs, ys) {
         (Cons(x, r), Cons(y, s)) => Cons(x + y + more, added(r, s)),
-        _ => []
+        _ => [],
     }
 }
 
@@ -42,7 +42,7 @@ fn counted(n, so_far: ℕ) → ℕ {
     let next := so_far + 1;
     match n {
         0 => next,
-        k + 1 => counted(k, next)
+        k + 1 => counted(k, next),
     }
 }
 
@@ -50,13 +50,13 @@ theorem counted_ex: counted(3, 0) = 4 { Refl() }
 
 inductive Tree {
     Leaf,
-    Node(left: Tree, value: ℕ, right: Tree)
+    Node(left: Tree, value: ℕ, right: Tree),
 }
 
 fn Tree::total(t: Tree) → ℕ {
     1 + match t {
         Leaf => 0,
-        Node(l, x, r) => l.total() + x + Tree::total(r)
+        Node(l, x, r) => l.total() + x + Tree::total(r),
     }
 }
 
@@ -67,7 +67,7 @@ theorem Tree::positive(t: Tree): t.total() ≠ 0 {
         Node(l, x, r) => {
             have h := Tree::positive(l);
             by omega
-        }
+        },
     }
 }
 
@@ -75,7 +75,7 @@ theorem Tree::positive(t: Tree): t.total() ≠ 0 {
 theorem found({ n: ℕ }, h: 0 ≤ n): 0 = 0 {
     match n {
         0 => Refl(),
-        k + 1 => found(nonneg(k))
+        k + 1 => found(nonneg(k)),
     }
 }
 
@@ -89,7 +89,9 @@ theorem half_twice(n: ℕ): 2 * half(n) ≤ n {
     if 1 < n {
         have h := half_twice(n - 2);
         by omega
-    } else { by omega }
+    } else {
+        by omega
+    }
 }
 
 fn up(i, n: ℕ) → ℕ { if i < n { up(i + 1, n) } else { i } }
@@ -104,7 +106,9 @@ fn first_from(low, high: ℕ, f: ℕ → Bool) → ℕ {
     if low < high {
         let middle := (low + high) / 2;
         if f(middle) { first_from(low, middle, f) } else { first_from(middle + 1, high, f) }
-    } else { low }
+    } else {
+        low
+    }
 }
 
 theorem first_ex: first_from(0, 50, λ x => leb(50, x * x)) = 8 { Refl() }
@@ -118,7 +122,8 @@ fn merged(xs, ys: List<ℕ>) → List<ℕ> {
     match (xs, ys) {
         (Nil, ys) => ys,
         (xs, Nil) => xs,
-        (Cons(x, r), Cons(y, s)) => if x ≤ y { Cons(x, merged(r, Cons(y, s))) } else { Cons(y, merged(Cons(x, r), s)) }
+        (Cons(x, r), Cons(y, s)) =>
+            if x ≤ y { Cons(x, merged(r, Cons(y, s))) } else { Cons(y, merged(Cons(x, r), s)) },
     }
 }
 
@@ -127,7 +132,7 @@ theorem merged_ex: merged([1, 4], [2, 3]) = [1, 2, 3, 4] { Refl() }
 fn turned(s, t: Tree) → Tree {
     match s {
         Leaf => t,
-        Node(l, x, r) => Node(turned(t, r), x, l)
+        Node(l, x, r) => Node(turned(t, r), x, l),
     }
 }
 
@@ -135,7 +140,7 @@ fn spine(t: Tree) → ℕ {
     match t {
         Leaf => 0,
         Node(Node(a, x, _), _, c) => spine(Node(a, x, c)) + 1,
-        Node(Leaf, _, c) => spine(c)
+        Node(Leaf, _, c) => spine(c),
     }
 }
 
@@ -145,8 +150,8 @@ fn Tree::parts(s, t: Tree) → ℕ decreases s + t {
         Leaf => 0,
         Node(l, _, r) => match t {
             Leaf => 1,
-            Node(a, _, _) => Tree::parts(a, l) + r.parts(t)
-        }
+            Node(a, _, _) => Tree::parts(a, l) + r.parts(t),
+        },
     }
 }
 
@@ -157,7 +162,9 @@ theorem up_to(i, n: ℕ, h: i ≤ n): up(i, n) = n decreases n - i {
 
 // A parameter that changes before the call.
 fn lower(mut n: ℕ) → ℕ {
-    if n = 0 { 0 } else {
+    if n = 0 {
+        0
+    } else {
         n = n - 1;
         lower(n)
     }
@@ -167,7 +174,7 @@ fn lower(mut n: ℕ) → ℕ {
 fn T::half(n: ℕ) → ℕ {
     match n {
         Succ(Succ(k)) => Succ(T::half(k)),
-        _ => 0
+        _ => 0,
     }
 }
 
@@ -181,7 +188,7 @@ theorem steps_ex: (100).steps() = 6 { Refl() }
 fn mirrored(t: Tree) → ℕ → ℕ {
     match t {
         Leaf => λ x => x,
-        Node(_, v, _) with (mirrored, _) => λ x => mirrored(x + 1) + v
+        Node(_, v, _) with (mirrored, _) => λ x => mirrored(x + 1) + v,
     }
 }
 
@@ -202,7 +209,13 @@ fn sum_all(xs: List<Option<ℕ>>) → Option<ℕ> {
     }
 }
 
-theorem sum_all_proves(P: List<Option<ℕ>> → ℕ → Sort, nil: ∀ n: ℕ, P([], n), cons: ∀ x: Option<ℕ>, ∀ rest: List<Option<ℕ>>, ∀ m: ℕ, ∀ n: ℕ, P(rest, m) → P(Cons(x, rest), n), xs: List<Option<ℕ>>, n: ℕ, same: sum_all(xs) = Some(n)): P(xs, n) {
+theorem sum_all_proves(
+    P: List<Option<ℕ>> → ℕ → Sort,
+    nil: ∀ n: ℕ, P([], n),
+    cons: ∀ x: Option<ℕ>, ∀ rest: List<Option<ℕ>>, ∀ m: ℕ, ∀ n: ℕ, P(rest, m) → P(Cons(x, rest), n),
+    xs: List<Option<ℕ>>, n: ℕ,
+    same: sum_all(xs) = Some(n),
+): P(xs, n) {
     match xs {
         Nil => nil(n),
         Cons(x, rest) => match more: sum_all(rest) {

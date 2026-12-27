@@ -342,10 +342,10 @@ fn readLambdaBinders(next: ReadMode → List<Token> → TermRead, ts: List<Token
     afterTerm(
         match peekToken(ts) {
             Word(n) => ReadTerm(SField(n, SEnd, SEnd), tail),
-            LParen => afterTerm(next(BinderGroup, tail), λ (ps: STerm, mid: List<Token>) => match peekToken(mid) {
-                RParen => ReadTerm(ps, bumpToken(mid)),
-                _ => TermError,
-            }),
+            LParen => match peekToken(tail) {
+                RParen => TermError,
+                _ => next(ReadMembers(false, true), tail),
+            },
             _ => TermError,
         },
         λ (ps: STerm, more: List<Token>) => afterTerm(

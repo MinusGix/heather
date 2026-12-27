@@ -392,10 +392,7 @@ theorem last_is_newline(
         rw(place, nth_append_r(before, line, line.len() - 1)) in last;
         have there: c ∈ line := nth_mem(line, line.len() - 1, c, last);
         ⟨
-            λ newline => {
-                rw(newline) in there;
-                false_elim(plain_has_none(line, plain, there))
-            },
+            λ newline => { rw(newline) in there; false_elim(plain_has_none(line, plain, there)) },
             λ none => by omega,
         ⟩
     } else {
@@ -404,10 +401,7 @@ theorem last_is_newline(
             [_, .._] => false_elim(begun(by omega)),
         };
         match fresh {
-            Inl(first) => {
-                rw(first, none) in some;
-                false_elim(by omega)
-            },
+            Inl(first) => { rw(first, none) in some; false_elim(by omega) },
             Inr(⟨b, ends⟩) => {
                 have place: ((b ++ [10]) ++ []).len() - 1 = b.len() := {
                     rw(append_nil(b ++ [10]), len_append(b, [10]));
@@ -564,10 +558,7 @@ theorem either_right<S>(
     h: (to = i ∧ Found(d, text, i.toNat() - from.toNat())) ∨ (to = from ∧ d.wanted(text) = []),
 ): from.toNat() <= to.toNat() ∧ Next(d, text, to.toNat() - from.toNat()) {
     match h {
-        Inl(⟨stops, found⟩) => {
-            rw(stops);
-            ⟨after, Found::next(found)⟩
-        },
+        Inl(⟨stops, found⟩) => { rw(stops); ⟨after, Found::next(found)⟩ },
         Inr(⟨stays, nothing⟩) => {
             have none: from.toNat() - from.toNat() = 0 := by omega;
             rw(stays, none);

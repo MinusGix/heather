@@ -176,10 +176,7 @@ namespace RegexTable {
         s, c: ℕ, w: List<ℕ>,
     ): T.Accepts(T.next(s, c), w) ↔ T.Accepts(s, [c, ..w]) {
         match there: T.rows.get(s) {
-            None => {
-                rw(Accepts, there);
-                Iff::refl
-            },
+            None => { rw(Accepts, there); Iff::refl },
             Some(row) => {
                 have right := List::all_iff.mp(right, row, nth_mem(T.rows, s, row, there));
                 let ⟨p, member, _, same⟩ := Regex::class_has(T.cuts, c);
@@ -195,10 +192,7 @@ namespace RegexTable {
                         Some(_) => leads,
                     }
                 };
-                have here: T.Accepts(s, [c, ..w]) ↔ row.expr.Denotes([c, ..w]) := {
-                    rw(Accepts, there);
-                    Iff::refl
-                };
+                have here: T.Accepts(s, [c, ..w]) ↔ row.expr.Denotes([c, ..w]) := { rw(Accepts, there); Iff::refl };
                 accepts_iff(goes, w).trans(row.expr.deriv_simp_same(c, w)).trans(row.expr.deriv_same(c, w)).trans(here.symm)
             },
         }

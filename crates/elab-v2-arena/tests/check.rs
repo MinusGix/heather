@@ -8,10 +8,10 @@ fn compare_checked_declarations() {
         "fn ident(implicit A: Sort, x: A) -> A { x }
  axiom combine(x: Nat, y: Nat): Nat;
  fn lift(x: Nat) -> Nat { match x { Zero => 0, Succ(k) => ident(combine(k,x)) } }
- theorem law(x: Nat): ident(lift(x)) == lift(x) = Refl();
- fn inc() -> Nat -> Nat { |x: Nat| Succ(x) }
- fn dep() -> Pi(|A: Sort, x: A| A) { |A: Sort, x: A| ident(x) }
- theorem same: Id(Nat,Zero,Zero) = Refl(Zero);",
+ theorem law(x: Nat): ident(lift(x)) == lift(x) { Refl() }
+ fn inc() -> Nat -> Nat { λ (x: Nat) => Succ(x) }
+ fn dep() -> Pi(λ (A: Sort, x: A) => A) { λ (A: Sort, x: A) => ident(x) }
+ theorem same: Id(Nat,Zero,Zero) { Refl(Zero) }",
     );
     let mut got = vec![];
     let mut module = Module::default();
@@ -35,11 +35,11 @@ fn compare_checked_declarations() {
 #[test]
 fn failed_declaration_never_published() {
     let mut m = Module::default();
-    m.extend_with(&parse_file("theorem opaque: Nat = 0;"), drop)
+    m.extend_with(&parse_file("theorem opaque: Nat { 0 }"), drop)
         .unwrap();
     for src in [
-        "theorem bad: 0 == 1 = Refl();",
-        "theorem bad: opaque == 0 = Refl();",
+        "theorem bad: 0 == 1 { Refl() }",
+        "theorem bad: opaque == 0 { Refl() }",
         "fn bad(x: Nat) -> Nat { Nat }",
         "fn bad(x: Nat) -> Nat { unknown(x) }",
         "axiom bad: Zero;",
@@ -95,12 +95,12 @@ fn let_values_survive_shadowing_and_binders() {
             let p: y == Succ(x) = Refl(y);
             Refl(z)
         }
-        theorem under(x: Nat): Pi(|i: Nat| x == x) {
+        theorem under(x: Nat): Pi(λ (i: Nat) => x == x) {
             let y = x;
-            |i: Nat| Refl(y)
+            λ (i: Nat) => Refl(y)
         }
         fn result(n: Nat) -> Nat { let A = Nat; let x: A = n; x }
-        theorem reduced: result(3) == 3 = Refl();")
+        theorem reduced: result(3) == 3 { Refl() }")
     .unwrap();
     assert!(run("fn bad -> Nat { let p: 1 == 2 = Refl(); 0 }").is_err());
 }
@@ -110,10 +110,10 @@ fn structs_and_dependent_projections() {
     run("struct Result(A: Sort) { value: A, below: value == value }
         fn make(n: Nat) -> Result(Nat) { Result::mk(n, Refl()) }
         fn proof(pf: Result(Nat)) -> pf.value == pf.value { pf.below }
-        theorem value: make(9).value == 9 = Refl();
-        theorem computed: make(9).below == Refl(9) = Refl();
+        theorem value: make(9).value == 9 { Refl() }
+        theorem computed: make(9).below == Refl(9) { Refl() }
         struct Point { value: Nat }
-        theorem point: Point::mk(2).value == 2 = Refl();
+        theorem point: Point::mk(2).value == 2 { Refl() }
         fn unbox(p: Point) -> Nat { match p { Point::mk(x) => x } }")
     .unwrap();
 }
@@ -122,8 +122,8 @@ fn structs_and_dependent_projections() {
 fn constructor_order_wildcards_and_recursion() {
     run("inductive List(A: Sort) { Nil, Cons(h: A, t: List(A)) }
         fn first(xs: List(Nat)) -> Nat { match xs { Cons(x, _) => x, Nil => 0 } }
-        theorem hit: first(Cons(3,Nil)) == 3 = Refl();
-        theorem miss: first(Nil) == 0 = Refl();")
+        theorem hit: first(Cons(3,Nil)) == 3 { Refl() }
+        theorem miss: first(Nil) == 0 { Refl() }")
     .unwrap();
 }
 
@@ -141,12 +141,12 @@ fn newest_local_and_global_backtracking() {
         inst axiom cycle(inst d: D(Nat)): D(Nat);
         fn get(implicit A: Sort, inst d: D(A)) -> A { match d { Mk(x) => x } }
         fn nine() -> Nat { get() }
-        theorem chosen(): nine == 9 = Refl();
+        theorem chosen(): nine == 9 { Refl() }
         fn boxedNat() -> Box(Nat) { get() }
-        theorem wrapped(): boxedNat == Wrap(9) = Refl();
+        theorem wrapped(): boxedNat == Wrap(9) { Refl() }
         fn local(inst d: D(Nat)) -> Nat { get() }
         fn select(inst d: D(Nat)) -> D(Nat) { d }
-        theorem override(inst a: D(Nat), inst b: D(Nat)): select() == b = Refl();")
+        theorem override(inst a: D(Nat), inst b: D(Nat)): select() == b { Refl() }")
     .unwrap();
 }
 
@@ -156,9 +156,9 @@ fn instances_for_pairs() {
     run("inductive D(A: Sort) { Mk(x: A) }
         fn get(implicit A: Sort, inst d: D(A)) -> A { match d { Mk(x) => x } }
         inst fn number() -> D(Nat) { Mk(9) }
-        inst fn both(implicit A: Sort, implicit B: Sort, inst c: D(A), inst d: D(B)) -> D(Sigma(|_: A| B)) { Mk((get(), get())) }
-        fn three -> Sigma(|_: Nat| Sigma(|_: Nat| Nat)) { get() }
-        theorem finds: three == (9, (9, 9)) = Refl();").unwrap();
+        inst fn both(implicit A: Sort, implicit B: Sort, inst c: D(A), inst d: D(B)) -> D(Sigma(λ (_: A) => B)) { Mk((get(), get())) }
+        fn three -> Sigma(λ (_: Nat) => Sigma(λ (_: Nat) => Nat)) { get() }
+        theorem finds: three == (9, (9, 9)) { Refl() }").unwrap();
 }
 
 /// The parts of `P -> Q` are smaller than it, so an instance can need theirs.
@@ -169,13 +169,13 @@ fn instances_for_function_types() {
         fn get(implicit A: Sort, inst d: D(A)) -> A { match d { Mk(x) => x } }
         inst fn number() -> D(Nat) { Mk(9) }
         inst fn boxed(implicit A: Sort, inst d: D(A)) -> D(Box(A)) { Mk(Wrap(get())) }
-        inst fn constant(implicit A: Sort, implicit B: Sort, inst d: D(B)) -> D(A -> B) { Mk(|_: A| get()) }";
+        inst fn constant(implicit A: Sort, implicit B: Sort, inst d: D(B)) -> D(A -> B) { Mk(λ (_: A) => get()) }";
     run(&format!("{base}
         fn one(P: Sort) -> P -> Nat {{ get() }}
-        theorem says(P: Sort, p: P): one(P)(p) == 9 = Refl();
+        theorem says(P: Sort, p: P): one(P)(p) == 9 {{ Refl() }}
         fn two(P: Sort) -> Nat -> P -> Nat {{ get() }}
         fn inside(P: Sort) -> Box(P -> Box(Nat)) {{ get() }}
-        theorem finds(P: Sort): inside(P) == Wrap(|_: P| Wrap(9)) = Refl();")).unwrap();
+        theorem finds(P: Sort): inside(P) == Wrap(λ (_: P) => Wrap(9)) {{ Refl() }}")).unwrap();
     let refused = |source: &str| run(&format!("{base} {source}")).unwrap_err();
     assert_eq!(refused("fn bad(P: Sort) -> Nat -> P { get() }"), "there is no instance of `D<Nat -> P>`");
     // This one needs a larger type each time, and the search ends all the same.
@@ -190,8 +190,8 @@ fn instances_for_function_types() {
 #[test]
 fn negative_surface() {
     for src in [
-        "theorem bad: 1 == 2 = Refl(1);",
-        "theorem bad: 1 == 1 = Refl(2);",
+        "theorem bad: 1 == 2 { Refl(1) }",
+        "theorem bad: 1 == 1 { Refl(2) }",
         "struct P { x: Nat, x: Nat }",
         "struct P { x: Nat } fn bad(p: P) -> Nat { p.y }",
         "inductive Bad { Mk(f: Bad -> Nat) }",
@@ -221,7 +221,7 @@ fn block_failure_preserves_checked_prefix() {
     assert_eq!((seen, m.len()), (1, 3));
     assert!(m.arena().decl_type(3).is_err());
     m.extend_with(
-        &parse_file("inductive Bad { Mk } theorem ok: P::mk(4).x == 4 = Refl();"),
+        &parse_file("inductive Bad { Mk } theorem ok: P::mk(4).x == 4 { Refl() }"),
         drop,
     )
     .unwrap();
@@ -253,7 +253,7 @@ fn indexed_vector() {
         fn size(n: Nat, v: Vec(Nat,n)) -> Nat {
             match v { VNil => 0, VCons(_, _, _, ih) => Succ(ih) }
         }
-        theorem index(): size(1,VCons(0,2,VNil)) == 1 = Refl();")
+        theorem index(): size(1,VCons(0,2,VNil)) == 1 { Refl() }")
     .unwrap();
     for bad in [
         "inductive V: Nat -> Sort { Nil: V(Nat) }",
@@ -268,19 +268,19 @@ fn indexed_vector() {
 fn observations() {
     run("coinductive Stream(A: Sort) { head: A, tail: Stream(A) }
         fn from(n: Nat) -> Stream(Nat) {
-            corec Stream n { tail => |k: Nat| Succ(k), head => |k: Nat| k }
+            corec Stream n { tail => λ (k: Nat) => Succ(k), head => λ (k: Nat) => k }
         }
         fn observe(n: Nat) -> Nat { from(n).tail.tail.head }
-        theorem open(n: Nat): observe(n) == Succ(Succ(n)) = Refl();
+        theorem open(n: Nat): observe(n) == Succ(Succ(n)) { Refl() }
         coinductive Tick(A: Sort): Nat -> Sort { value: A, next: Tick(A, 1) }
         fn ticks(A: Sort, x: A) -> Tick(A, 0) {
-            corec Tick x { value => |i: Nat, s: A| s, next => |i: Nat, s: A| s }
+            corec Tick x { value => λ (i: Nat, s: A) => s, next => λ (i: Nat, s: A) => s }
         }
         fn later -> Tick(Nat, 1) { ticks(Nat, 7).next }
-        theorem observeTick: later.value == 7 = Refl();")
+        theorem observeTick: later.value == 7 { Refl() }")
     .unwrap();
     assert!(
-        run("coinductive T: Nat -> Sort { x: Nat } fn f -> T(0) { corec T 0 { x => |s: Nat| s } }")
+        run("coinductive T: Nat -> Sort { x: Nat } fn f -> T(0) { corec T 0 { x => λ (s: Nat) => s } }")
             .is_err()
     );
 }
@@ -307,15 +307,15 @@ fn kernel_input_rollback_keeps_ids() {
         &parse_file(
             "axiom high: Sort(7); struct P { x: Nat }
         coinductive T { head: Nat, tail: T }
-        fn ticks -> T { corec T 0 { head => |k: Nat| k, tail => |k: Nat| Succ(k) } }
-        theorem ok: ticks.tail.head == 1 = Refl();",
+        fn ticks -> T { corec T 0 { head => λ (k: Nat) => k, tail => λ (k: Nat) => Succ(k) } }
+        theorem ok: ticks.tail.head == 1 { Refl() }",
         ),
         |d| prefix.push(d),
     )
     .unwrap();
     let before = m.arena().nodes().to_vec();
     for bad in [
-        "theorem bad: 123 == 456 = Refl();",
+        "theorem bad: 123 == 456 { Refl() }",
         "inductive Bad { Mk(x: Sort(5)) }",
         "coinductive Bad { x: Sort(4) }",
     ] {
@@ -328,7 +328,7 @@ fn kernel_input_rollback_keeps_ids() {
         }
     }
     m.extend_with(
-        &parse_file("fn reuse -> Sort(7) { high } theorem good: P::mk(8).x == 8 = Refl();"),
+        &parse_file("fn reuse -> Sort(7) { high } theorem good: P::mk(8).x == 8 { Refl() }"),
         drop,
     )
     .unwrap();
@@ -337,14 +337,14 @@ fn kernel_input_rollback_keeps_ids() {
 #[test]
 fn later_argument_wakes_nonpattern() {
     run(
-        "axiom choose(implicit F: Nat -> Sort, x: F(0), g: Pi(|n: Nat| F(n))): Nat;
-         fn ok -> Nat { choose(0, |n: Nat| n) }",
+        "axiom choose(implicit F: Nat -> Sort, x: F(0), g: Pi(λ (n: Nat) => F(n))): Nat;
+         fn ok -> Nat { choose(0, λ (n: Nat) => n) }",
     )
     .unwrap();
     assert!(
         run(
-            "axiom choose(implicit F: Nat -> Sort, x: F(0), g: Pi(|n: Nat| F(n))): Nat;
-         fn bad -> Nat { choose(Nat, |n: Nat| n) }"
+            "axiom choose(implicit F: Nat -> Sort, x: F(0), g: Pi(λ (n: Nat) => F(n))): Nat;
+         fn bad -> Nat { choose(Nat, λ (n: Nat) => n) }"
         )
         .is_err()
     );
@@ -377,7 +377,7 @@ fn late_rejection_matches_uninterrupted_module() {
     let mut clean = Module::default();
     clean.extend_with(&parse_file(&prefix), drop).unwrap();
     let mut m = Module::default();
-    let batch = prefix + "theorem retry: v1023 == 4096 = Refl();";
+    let batch = prefix + "theorem retry: v1023 == 4096 { Refl() }";
     let mut seen = 0;
     let result = m.extend_with(&parse_file(&batch), |_| seen += 1);
     assert_eq!(result.unwrap_err().message, "K1 rejected declaration");
@@ -386,9 +386,9 @@ fn late_rejection_matches_uninterrupted_module() {
     assert_eq!(m.arena().nodes(), clean.arena().nodes());
 
     let next = parse_file("fn retry -> Nat { v512 }
-        theorem first: v0 == 0 = Refl();
-        theorem last: v1023 == 1023 = Refl();
-        theorem middle: retry == 512 = Refl();");
+        theorem first: v0 == 0 { Refl() }
+        theorem last: v1023 == 1023 { Refl() }
+        theorem middle: retry == 512 { Refl() }");
     for module in [&mut m, &mut clean] {
         module.extend_with(&next, drop).unwrap();
         assert_eq!(module.len(), 1028);
@@ -403,9 +403,9 @@ fn late_rejection_matches_uninterrupted_module() {
 #[test]
 fn beta_dependent_carrier_and_signature() {
     run("axiom get(F: Nat -> Sort): F(0);
-         fn proposition -> Sort { get(|n: Nat| Nat) == get(|n: Nat| Nat) }
+         fn proposition -> Sort { get(λ (n: Nat) => Nat) == get(λ (n: Nat) => Nat) }
          axiom useF(F: Nat -> Sort(1)): F(0);
-         axiom elem: useF(|n: Nat| Nat -> Sort, 0);
+         axiom elem: useF(λ (n: Nat) => Nat -> Sort, 0);
          fn prop2 -> Sort { elem == elem }").unwrap();
 }
 
@@ -424,7 +424,7 @@ fn conversion_under_applications_and_binders() {
          fn pred(n: Nat) -> Nat { match n { Zero => 0, Succ(k) => k } }
          axiom P(n: Nat): Sort;
          fn cast(x: P(pred(2))) -> P(1) { x }
-         fn beta(x: P((|n: Nat| n)(1))) -> P(1) { x }
+         fn beta(x: P((λ (n: Nat) => n)(1))) -> P(1) { x }
          fn arrow(f: Nat -> P(pred(0))) -> Nat -> P(0) { f }").unwrap();
     assert!(run("fn N -> Sort { Nat } fn bad(x: N) -> Sort { x }").is_err());
 }
@@ -509,7 +509,7 @@ fn indexed_iota_and_instance_conversion() {
 
 #[test]
 fn conversion_keeps_theorems_opaque() {
-    assert_eq!(run("theorem hidden: Nat = 0;
+    assert_eq!(run("theorem hidden: Nat { 0 }
                     axiom P(n: Nat): Sort;
                     fn cast(x: P(hidden)) -> P(0) { x }"), Err("type mismatch".into()));
 }
@@ -531,12 +531,12 @@ fn dependent_vectors_and_impossible_minors() {
             match v { Nil => Nil, Cons(k,x,_) with (ih) => Cons(k,x,ih) }
         }
         fn singleton(x: Nat) -> Vec(Nat,1) {
-            match Cons(0,x,Nil) as |n: Nat, v: Vec(Nat,n)| Vec(Nat,n) {
+            match Cons(0,x,Nil) as λ (n: Nat, v: Vec(Nat,n)) => Vec(Nat,n) {
                 Nil => Nil, Cons(k,y,_,ih) => Cons(k,y,ih)
             }
         }
-        theorem first: head(Nat,0,copy(1,singleton(7))) == 7 = Refl();
-        theorem rest: tail(Nat,0,singleton(7)) == Nil = Refl();
+        theorem first: head(Nat,0,copy(1,singleton(7))) == 7 {{ Refl() }}
+        theorem rest: tail(Nat,0,singleton(7)) == Nil {{ Refl() }}
     "#)).unwrap();
     for bad in [
         "fn f(n: Nat, v: Vec(Nat,n)) -> Nat { match v { Nil => 0 } }",
@@ -558,10 +558,10 @@ fn explicit_and_inferred_motives() {
              match n { Zero => base, Succ(k) with (ih) => next(k,ih) }
          }
          theorem explicit(n: Nat): Succ(n) == Succ(n) {
-             match Succ(n) as |k: Nat| k == k { Zero => Refl(), Succ(k) => Refl() }
+             match Succ(n) as λ (k: Nat) => k == k { Zero => Refl(), Succ(k) => Refl() }
          }
          fn inferred(n: Nat) -> P(n) {
-             let v = match n as |k: Nat| P(k) { Zero => base, Succ(k,ih) => next(k,ih) };
+             let v = match n as λ (k: Nat) => P(k) { Zero => base, Succ(k,ih) => next(k,ih) };
              v
          }
          fn inferConstant(n: Nat) -> Nat {
@@ -573,17 +573,17 @@ fn explicit_and_inferred_motives() {
              match b { T => Refl(T), F => Refl(F) }
          }
          fn under(b: B) -> Nat -> b == b {
-             match b { T => |n: Nat| Refl(T), F => |n: Nat| Refl(F) }
+             match b { T => λ (n: Nat) => Refl(T), F => λ (n: Nat) => Refl(F) }
          }
          mutual { inductive E { L, Seq(s: S) } inductive S { Print(e: E) } }
          fn copy(e: E) -> E {
-             match e as (|x: E| E, |s: S| S) {
+             match e as (λ (x: E) => E, λ (s: S) => S) {
                  L => L, Seq(_, ih) => Seq(ih), Print(_, ih) => Print(ih)
              }
          }").unwrap();
     for bad in [
-        "fn f(n: Nat) -> Nat { match n as |k: Nat| k == k { _ => Refl() } }",
-        "fn f(n: Nat) -> n == n { match n as |k: Nat| k == k { Zero => Refl(), Succ(_) => 0 } }",
+        "fn f(n: Nat) -> Nat { match n as λ (k: Nat) => k == k { _ => Refl() } }",
+        "fn f(n: Nat) -> n == n { match n as λ (k: Nat) => k == k { Zero => Refl(), Succ(_) => 0 } }",
         "fn f(n: Nat) -> n == n { match n { Zero => Refl(), Succ(k,ih) => ih } }",
     ] {
         assert!(run(bad).is_err(), "{bad}");
@@ -598,13 +598,13 @@ fn ordered_fallthrough_and_nested_coverage() {
          fn pick(xs: List) -> Nat {
              match xs { Cons(h, Nil) => h, Cons(Succ(i), Cons(_, _)) => i, _ => 0 }
          }
-         theorem a: empty(Wrap(Nil)) == 1 = Refl();
-         theorem b: empty(Wrap(Cons(1,Nil))) == 0 = Refl();
-         theorem c: pick(Cons(7,Nil)) == 7 = Refl();
-         theorem d: pick(Cons(7,Cons(0,Nil))) == 6 = Refl();
-         theorem e: pick(Cons(0,Cons(0,Nil))) == 0 = Refl();
+         theorem a: empty(Wrap(Nil)) == 1 { Refl() }
+         theorem b: empty(Wrap(Cons(1,Nil))) == 0 { Refl() }
+         theorem c: pick(Cons(7,Nil)) == 7 { Refl() }
+         theorem d: pick(Cons(7,Cons(0,Nil))) == 6 { Refl() }
+         theorem e: pick(Cons(0,Cons(0,Nil))) == 0 { Refl() }
          fn pred2(n: Nat) -> Nat { match n { Succ(Succ(k)) => k, _ => 0 } }
-         theorem two: pred2(6) == 4 = Refl();").unwrap();
+         theorem two: pred2(6) == 4 { Refl() }").unwrap();
     for arms in ["Zero => 0, Succ(_) => 1, _ => 2", "_ => 0, Zero => 1",
                  "Succ(Zero) => 1, _ => Nat"] {
         assert!(run(&format!("fn f(n: Nat) -> Nat {{ match n {{ {arms} }} }}")).is_err());
@@ -626,8 +626,8 @@ fn indexed_wildcards_track_use_across_all_splits() {
     let mixed = "inductive D: Nat -> Sort { Z: D(0), S: D(1), Mk(i: Nat): D(i) }
         fn get(x: D(0)) -> Nat { match x { Z => 1, _ => 2 } }
         fn next(x: D(1)) -> Nat { match x { S => 3, Mk(i) => i } }
-        theorem zero: get(Mk(0)) == 2 = Refl();
-        theorem one: next(Mk(1)) == 1 = Refl();";
+        theorem zero: get(Mk(0)) == 2 { Refl() }
+        theorem one: next(Mk(1)) == 1 { Refl() }";
     run(mixed).unwrap();
     assert_eq!(run(&mixed.replace(", _ => 2", "")), Err("missing arm".into()));
     assert_eq!(run(&mixed.replace("_ => 2", "_ => Nat")), Err("type mismatch".into()));
@@ -639,30 +639,30 @@ fn indexed_wildcards_track_use_across_all_splits() {
 fn conversion_observes_only_the_requested_field() {
     let src = "coinductive Stream(A: Sort) { head: A, tail: Stream(A) }
         fn from(n: Nat) -> Stream(Nat) {
-            corec Stream n { tail => |k: Nat| Succ(k), head => |k: Nat| k }
+            corec Stream n { tail => λ (k: Nat) => Succ(k), head => λ (k: Nat) => k }
         }
         axiom P(i: Nat): Sort;";
     run(&format!("{src} {}", "
         fn cast(n: Nat, x: P(from(n).tail.tail.head)) -> P(Succ(Succ(n))) { x }
         coinductive Tick(A: Sort): Nat -> Sort { value: Nat, next: Tick(A, 1), data: A }
         fn ticks(n: Nat) -> Tick(Nat,0) {
-            corec Tick n { value => |i: Nat, s: Nat| i, next => |i: Nat, s: Nat| Succ(s),
-                           data => |i: Nat, s: Nat| s }
+            corec Tick n { value => λ (i: Nat, s: Nat) => i, next => λ (i: Nat, s: Nat) => Succ(s),
+                           data => λ (i: Nat, s: Nat) => s }
         }
         fn index(x: P(ticks(3).next.value)) -> P(1) { x }
         fn state(x: P(ticks(3).next.data)) -> P(4) { x }
         fn neutral(s: Stream(Nat), x: P(s.head)) -> P(s.head) { x }
         coinductive Reader { read: Nat -> Nat }
         fn reader -> Reader {
-            corec Reader 0 { read => |s: Nat| |n: Nat| Succ(n) }
+            corec Reader 0 { read => λ (s: Nat) => λ (n: Nat) => Succ(n) }
         }
         fn applied(n: Nat, x: P(reader.read(n))) -> P(Succ(n)) { x }")).unwrap();
     for bad in [
         "fn cast(n: Nat, x: P(from(n).tail.head)) -> P(n) { x }",
-        "fn bad -> Stream(Nat) { corec Stream 0 { head => |s: Nat| Nat, tail => |s: Nat| s } }",
-        "fn bad -> Stream(Nat) { corec Stream 0 { head => |s: Nat| s, tail => |s: Nat| Nat } }",
+        "fn bad -> Stream(Nat) { corec Stream 0 { head => λ (s: Nat) => Nat, tail => λ (s: Nat) => s } }",
+        "fn bad -> Stream(Nat) { corec Stream 0 { head => λ (s: Nat) => s, tail => λ (s: Nat) => Nat } }",
         "fn eta(s: Stream(Nat)) -> Stream(Nat) {
-             corec Stream s { head => |x: Stream(Nat)| x.head, tail => |x: Stream(Nat)| x.tail }
+             corec Stream s { head => λ (x: Stream(Nat)) => x.head, tail => λ (x: Stream(Nat)) => x.tail }
          }
          axiom Q(s: Stream(Nat)): Sort;
          fn bad(s: Stream(Nat), x: Q(eta(s))) -> Q(s) { x }",
@@ -682,8 +682,8 @@ fn mutual_fields_shadow_family_names() {
 #[test]
 fn higher_order_assignment_unfolds_endo() {
     run("fn Endo -> Sort { Nat -> Nat }
-         axiom choose(implicit f: Endo, g: Pi(|n: Nat| f(n) == n)): Nat;
-         fn ok -> Nat { choose(|n: Nat| Refl(n)) }").unwrap();
+         axiom choose(implicit f: Endo, g: Pi(λ (n: Nat) => f(n) == n)): Nat;
+         fn ok -> Nat { choose(λ (n: Nat) => Refl(n)) }").unwrap();
 }
 
 #[test]
@@ -708,8 +708,8 @@ fn nat_binders_ignore_unrelated_constructors() {
          inductive B { T, F }
          fn predecessor(n: Nat) -> Nat { match n { Zero => 0, Succ(Off) => Off } }
          fn reverse(n: Nat) -> Nat { match n { Succ(T) => T, Zero => 0 } }
-         theorem a: predecessor(7) == 6 = Refl();
-         theorem b: reverse(5) == 4 = Refl();").unwrap();
+         theorem a: predecessor(7) == 6 { Refl() }
+         theorem b: reverse(5) == 4 { Refl() }").unwrap();
 }
 
 #[test]
@@ -719,14 +719,14 @@ fn nested_patterns_use_normalized_field_carrier() {
          inductive Box { Wrap(f: Alias) }
          inductive Other { T }
          fn unwrap(b: Box) -> Flag { match b { Wrap(T) => T } }
-         theorem unwrapped: unwrap(Wrap(On)) == On = Refl();
+         theorem unwrapped: unwrap(Wrap(On)) == On { Refl() }
          fn read(b: Box) -> Nat { match b { Wrap(Off) => 0, Wrap(On) => 1 } }
-         theorem a: read(Wrap(On)) == 1 = Refl();
+         theorem a: read(Wrap(On)) == 1 { Refl() }
          fn small(n: Nat) -> Nat {
              match n { Zero => 1, Succ(Zero) => 0, Succ(Succ(Off)) => Off }
          }
-         theorem b: small(1) == 0 = Refl();
-         theorem c: small(5) == 3 = Refl();").unwrap();
+         theorem b: small(1) == 0 { Refl() }
+         theorem c: small(5) == 3 { Refl() }").unwrap();
     assert_eq!(run("fn bad(n: Nat) -> Nat { match n { Zero => 0, Succ(Zero) => 0 } }"),
                Err("missing arm".into()));
 }
@@ -758,7 +758,7 @@ fn boxed_nat_binds_unrelated_constructor() {
     run("inductive Flag { Off, On }
          inductive Box(A: Sort) { Wrap(x: A) }
          fn unwrap(b: Box(Nat)) -> Nat { match b { Wrap(Off) => Off } }
-         theorem check: unwrap(Wrap(7)) == 7 = Refl();").unwrap();
+         theorem check: unwrap(Wrap(7)) == 7 { Refl() }").unwrap();
 }
 
 #[test]
@@ -773,8 +773,8 @@ fn ih_names_always_bind() {
     run("inductive Flag { Off, On }
          fn f(n: Nat) -> Nat { match n { Zero => 1, Succ(_,Zero) => Zero } }
          fn g(n: Nat) -> Nat { match n { Zero => 2, Succ(_) with (Off) => Off } }
-         theorem a: f(3) == 1 = Refl();
-         theorem b: g(3) == 2 = Refl();").unwrap();
+         theorem a: f(3) == 1 { Refl() }
+         theorem b: g(3) == 2 { Refl() }").unwrap();
 }
 
 #[test]
@@ -789,19 +789,19 @@ fn nat_predecessor_cannot_bind_constructor() {
 #[test]
 fn nat_match_succ_first() {
     run("fn pred(n: Nat) -> Nat { match n { Succ(k) => k, Zero => 0 } }
-         theorem base: pred(0) == 0 = Refl();
-         theorem step: pred(8) == 7 = Refl();").unwrap();
+         theorem base: pred(0) == 0 { Refl() }
+         theorem step: pred(8) == 7 { Refl() }").unwrap();
 }
 
 #[test]
 fn nat_literal_radices_and_overflow() {
-    run("theorem hex: 0xF_f == 255 = Refl();
-         theorem bin: 0b1010_0101 == 165 = Refl();
-         theorem oct: 0o7_77 == 511 = Refl();
-         theorem maxNat: 0XFFFF_FFFF_FFFF_FFFF == 18_446_744_073_709_551_615 = Refl();").unwrap();
-    run("theorem past: 0x1_0000_0000_0000_0000 == 18_446_744_073_709_551_616 = Refl();
-         theorem next: 0x1_0000_0000_0000_0000 == Succ(0xFFFF_FFFF_FFFF_FFFF) = Refl();").unwrap();
-    assert_eq!(run("theorem off: 0x1_0000_0000_0000_0000 == 0xFFFF_FFFF_FFFF_FFFF = Refl();"),
+    run("theorem hex: 0xF_f == 255 { Refl() }
+         theorem bin: 0b1010_0101 == 165 { Refl() }
+         theorem oct: 0o7_77 == 511 { Refl() }
+         theorem maxNat: 0XFFFF_FFFF_FFFF_FFFF == 18_446_744_073_709_551_615 { Refl() }").unwrap();
+    run("theorem past: 0x1_0000_0000_0000_0000 == 18_446_744_073_709_551_616 { Refl() }
+         theorem next: 0x1_0000_0000_0000_0000 == Succ(0xFFFF_FFFF_FFFF_FFFF) { Refl() }").unwrap();
+    assert_eq!(run("theorem off: 0x1_0000_0000_0000_0000 == 0xFFFF_FFFF_FFFF_FFFF { Refl() }"),
         Err("K1 rejected declaration".into()));
     let long = "9".repeat(20_001);
     assert_eq!(run(&format!("fn bad -> Nat {{ {long} }}")), Err("Nat literal overflow".into()));
@@ -820,9 +820,9 @@ fn dependent_field_patterns_refine_or_reject() {
     use heather_k1::{Node, wire};
     let src = format!("{f}
         fn probe -> Nat {{ f(Wrap(Zero, T)) }}
-        theorem hit: f(Wrap(Zero, F)) == 0 = Refl();
-        theorem miss: f(Wrap(Zero, T)) == 1 = Refl();
-        theorem other: f(Wrap(1, 2)) == 1 = Refl();");
+        theorem hit: f(Wrap(Zero, F)) == 0 {{ Refl() }}
+        theorem miss: f(Wrap(Zero, T)) == 1 {{ Refl() }}
+        theorem other: f(Wrap(1, 2)) == 1 {{ Refl() }}");
     let mut module = Module::default();
     let mut batch = vec![];
     let ast = parse_file(&src);
@@ -832,7 +832,7 @@ fn dependent_field_patterns_refine_or_reject() {
     let env = wire::replay(&bytes, wire::Limits::default()).unwrap();
     let probe = Node::Const(module.lookup("probe").unwrap(), vec![]).expr();
     assert_eq!(*env.whnf(0, &probe, 100_000).unwrap(), Node::NatLit(1));
-    assert!(run(&format!("{f} theorem wrong: f(Wrap(Zero, T)) == 0 = Refl();")).is_err());
+    assert!(run(&format!("{f} theorem wrong: f(Wrap(Zero, T)) == 0 {{ Refl() }}")).is_err());
     assert!(run(&format!("{prelude}
         fn bad(w: W) -> Nat {{ match w {{ Wrap(_, F) => 0, _ => 1 }} }}"))
         .unwrap_err().contains("ambiguous constructor"));
@@ -841,10 +841,10 @@ fn dependent_field_patterns_refine_or_reject() {
 #[test]
 fn literal_tests_are_nat_only_and_ordered() {
     run("fn pick(n: Nat) -> Nat { match n { 2 => 5, 0 => 7, _ => 9 } }
-         theorem a: pick(2) == 5 = Refl();
-         theorem b: pick(0) == 7 = Refl();
-         theorem c: pick(1) == 9 = Refl();
-         theorem d: pick(3) == 9 = Refl();").unwrap();
+         theorem a: pick(2) == 5 { Refl() }
+         theorem b: pick(0) == 7 { Refl() }
+         theorem c: pick(1) == 9 { Refl() }
+         theorem d: pick(3) == 9 { Refl() }").unwrap();
     assert!(run("inductive B { F, T }
         fn bad(b: B) -> Nat { match b { 0 => 0, _ => 1 } }").is_err());
 }
@@ -1034,9 +1034,9 @@ fn linked_operators_use_dictionary_search() {
         let err = m.extend(&parse_file(&call)).unwrap_err();
         assert!(err.message.contains("no instance"), "{err:?}");
         assert!(m.registry_reads().classes.contains("Pick"));
-        m.extend(&parse_file("inst fn left -> Pick(Nat) { Pick::mk(|x: Nat, y: Nat| x) }")).unwrap();
+        m.extend(&parse_file("inst fn left -> Pick(Nat) { Pick::mk(λ (x: Nat, y: Nat) => x) }")).unwrap();
         m.extend(&parse_file(&call)).unwrap();
-        m.extend(&parse_file("theorem ok: Id(Nat, chosen, 2) = Refl();")).unwrap();
+        m.extend(&parse_file("theorem ok: Id(Nat, chosen, 2) { Refl() }")).unwrap();
         let delta = m.registry_delta();
         assert_eq!(delta.designations[0].method_sym, "Pick::pick");
         assert_eq!(delta.instances[0].heads, ["Nat"]);
@@ -1065,14 +1065,14 @@ fn nominal_eta_matches_and_projects_without_recursors() {
     use heather_k1::{Kind, wire};
     let ast = parse_file("
         struct D(A: Sort) { x: A, p: x == x }
-        theorem eta(s: D(Nat)): s == D::mk(s.x, s.p) = Refl();
-        theorem eta_fn(f: Nat -> D(Nat)): f == (|n: Nat| D::mk(f(n).x, f(n).p)) = Refl();
+        theorem eta(s: D(Nat)): s == D::mk(s.x, s.p) { Refl() }
+        theorem eta_fn(f: Nat -> D(Nat)): f == (λ (n: Nat) => D::mk(f(n).x, f(n).p)) { Refl() }
         fn proof(s: D(Nat)) -> s.x == s.x { match s { D::mk(x, p) => p } }
-        theorem compute: proof(D::mk(2, Refl())) == Refl(2) = Refl();
+        theorem compute: proof(D::mk(2, Refl())) == Refl(2) { Refl() }
         struct Nothing {}
-        theorem empty(a: Nothing, b: Nothing): a == b = Refl();
+        theorem empty(a: Nothing, b: Nothing): a == b { Refl() }
         struct Proofs { a: Unit, b: Squash(Nat), c: SEq(Nat, 0, 0), d: Nothing }
-        theorem irr(a: Proofs, b: Proofs): a == b = Refl();
+        theorem irr(a: Proofs, b: Proofs): a == b { Refl() }
     ");
     assert!(ast.errors.is_empty(), "{:?}", ast.errors);
     let mut m = Module::default();
@@ -1085,8 +1085,8 @@ fn nominal_eta_matches_and_projects_without_recursors() {
     assert!((0..env.len() as u32).all(|i| !matches!(env.decl(i).unwrap().kind, Kind::Rec { .. })));
     assert_eq!(k1_arena::replay(&bytes, Default::default()).unwrap().0, env.len());
     for src in [
-        "struct P { x: Nat } theorem bad(a: P, b: P): a == b = Refl();",
-        "inductive P { mk(x: Nat) } theorem bad(a: P): a == P::mk(0) = Refl();",
+        "struct P { x: Nat } theorem bad(a: P, b: P): a == b { Refl() }",
+        "inductive P { mk(x: Nat) } theorem bad(a: P): a == P::mk(0) { Refl() }",
         "struct Loop { next: Loop }",
     ] {
         assert!(Module::default().extend(&parse_file(src)).is_err());
@@ -1096,7 +1096,7 @@ fn nominal_eta_matches_and_projects_without_recursors() {
 #[test]
 fn owner_and_import_scope() {
     let defs = parse_file("priv fn hidden -> Nat { 0 } interface fn value -> Nat { 0 }");
-    let law = parse_file("theorem law: value == hidden = Refl();");
+    let law = parse_file("theorem law: value == hidden { Refl() }");
     let mut owner = Module::default();
     owner.extend(&defs).unwrap();
     owner.extend(&law).unwrap();
@@ -1106,7 +1106,7 @@ fn owner_and_import_scope() {
     importer.import_scope(|id| if id == 0 { Access::Private } else { Access::Open });
     assert_eq!(importer.lookup("hidden"), None);
     assert_eq!(importer.lookup("value"), Some(1));
-    importer.extend(&parse_file("theorem ok: value == value = Refl();")).unwrap();
+    importer.extend(&parse_file("theorem ok: value == value { Refl() }")).unwrap();
     importer.import_scope(|_| Access::Open);
     assert_eq!(importer.lookup("hidden"), Some(0));
 }

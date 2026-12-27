@@ -513,10 +513,7 @@ theorem Loop::each_same<A, S, B>(
         l,
         same,
         λ rest now => what(rest, now) = what(list, s),
-        λ a rest now h => {
-            rw(round(a, rest, now));
-            h
-        },
+        λ a rest now h => { rw(round(a, rest, now)); h },
         list,
         s,
         Refl(),

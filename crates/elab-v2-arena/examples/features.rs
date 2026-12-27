@@ -17,7 +17,7 @@ fn main() {
     for i in 0..n {
         match mode.as_str() {
             "match" => writeln!(src, "fn f{i}(n: Nat) -> n == n {{
-                match n as |k: Nat| k == k {{
+                match n as λ (k: Nat) => k == k {{
                     Zero => Refl(), Succ(Zero) => Refl(), Succ(Succ(j)) => Refl()
                 }} }}"),
             "nested" => writeln!(src, "fn f{i}(n: Nat) -> Nat {{
@@ -26,7 +26,7 @@ fn main() {
                 inductive T{i} {{ Leaf{i}, Node{i}(f: F{i}) }}
                 inductive F{i} {{ More{i}(t: T{i}) }} }}"),
             _ if i % 2 == 0 => writeln!(src, "fn from{i}(n: Nat) -> Stream {{
-                corec Stream n {{ head => |k: Nat| k, tail => |k: Nat| Succ(k) }} }}"),
+                corec Stream n {{ head => λ (k: Nat) => k, tail => λ (k: Nat) => Succ(k) }} }}"),
             "observe" => writeln!(src, "fn read{i}(n: Nat) -> Nat {{ from{}(n).tail.head }}", i-1),
             _ => writeln!(src, "fn cast{i}(n: Nat, x: P(from{}(n).tail.head)) -> P(Succ(n)) {{ x }}", i-1),
         }.unwrap();

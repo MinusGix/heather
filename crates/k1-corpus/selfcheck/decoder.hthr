@@ -1,16 +1,31 @@
 import check;
 
-inductive List<A> { Nil, Cons(x: A, xs: List<A>) }
-inductive Cursor { Input(bytes: List<Nat>, elements: Nat, offsets_left: Nat) }
-inductive Parsed<A> { Invalid, Read(value: A, rest: Cursor) }
+inductive List<A> {
+    Nil,
+    Cons(x: A, xs: List<A>),
+}
+
+inductive Cursor {
+    Input(bytes: List<Nat>, elements: Nat, offsets_left: Nat),
+}
+
+inductive Parsed<A> {
+    Invalid,
+    Read(value: A, rest: Cursor),
+}
 
 // A nonrecursive view keeps the strict IR from running each parser
 // continuation on every suffix when it folds the list.
-inductive View { End, More(byte: Nat, tail: Cursor) }
+inductive View {
+    End,
+    More(byte: Nat, tail: Cursor),
+}
+
 fn uncons(xs: Cursor) → View {
     match xs {
         Input(bs, elements, left) => match bs {
-            Nil => End, Cons(b, tail) => More(b, Input(tail, elements, left)),
+            Nil => End,
+            Cons(b, tail) => More(b, Input(tail, elements, left)),
         },
     }
 }
@@ -25,23 +40,28 @@ fn word(width: Nat, xs: Cursor) → Parsed<Digits> {
             More(b, tail) => match fits(b) {
                 False => Invalid,
                 True => match go(tail) {
-                    Invalid => Invalid, Read(h, rest) => Read(digit(b, h), rest),
+                    Invalid => Invalid,
+                    Read(h, rest) => Read(digit(b, h), rest),
                 },
             },
         },
     }
 }
+
 // Compare before expanding an untrusted count to Nat. The native
 // defaults allow 1,000,000 nodes and 100,000 declarations.
 fn node_limit() → Digits { Digit(64, Digit(66, Digit(15, Done))) }
+
 fn bounded(limit: Digits, xs: Cursor) → Parsed<Nat> {
     match word(4, xs) {
         Invalid => Invalid,
         Read(w, rest) => match compare_digits(w, limit, True) {
-            True => Read(as_nat(w), rest), False => Invalid,
+            True => Read(as_nat(w), rest),
+            False => Invalid,
         },
     }
 }
+
 // Every wire Vec spends elements, including the declaration vector.
 // Offset pairs additionally spend the independent per-file offset budget.
 // The node count and references are scalar u32s and use bounded directly.
@@ -64,8 +84,12 @@ fn vector(limit: Digits, pairs: Bool, xs: Cursor) → Parsed<Nat> {
 }
 
 fn short_word(xs: Cursor) → Parsed<Nat> {
-    match word(2, xs) { Invalid => Invalid, Read(w, rest) => Read(as_nat(w), rest) }
+    match word(2, xs) {
+        Invalid => Invalid,
+        Read(w, rest) => Read(as_nat(w), rest),
+    }
 }
+
 // The native wire format is already a sparse normal form. Reject
 // noncanonical records even in unreachable nodes.
 fn offsets(n: Nat, floor_value, lo: Digits, acc: LevelExpr, xs: Cursor) → Parsed<LevelExpr> {
@@ -77,42 +101,66 @@ fn offsets(n: Nat, floor_value, lo: Digits, acc: LevelExpr, xs: Cursor) → Pars
                 Invalid => Invalid,
                 Read(k, rest) => match both(compare_digits(k, floor_value, True),
                     both(compare_digits(lo, p, True), compare_digits(p, Digit(255, Digit(255, Done)), False))) {
-                    False => Invalid, True => go(increment(p), Max(acc, Atom(as_nat(p), k)), rest),
+                    False => Invalid,
+                    True => go(increment(p), Max(acc, Atom(as_nat(p), k)), rest),
                 },
             },
         },
     }
 }
+
 fn literal(w: Digits) → LevelExpr {
     match w {
-        Done => Lit(0), Digit(b, h) => match h { Done => Lit(b), Digit(_, _) => Wide(w) },
+        Done => Lit(0),
+        Digit(b, h) => match h {
+            Done => Lit(b),
+            Digit(_, _) => Wide(w),
+        },
     }
 }
+
 fn read_level(xs: Cursor) → Parsed<LevelExpr> {
     match word(8, xs) {
         Invalid => Invalid,
         Read(w, tail) => match vector(Digit(255, Digit(255, Done)), True, tail) {
-            Invalid => Invalid, Read(n, rest) => offsets(n, w, Done, literal(w), rest),
+            Invalid => Invalid,
+            Read(n, rest) => offsets(n, w, Done, literal(w), rest),
         },
     }
 }
+
 fn levels(n: Nat, xs: Cursor) → Parsed<Levels> {
     match n generalizing (xs) {
         Zero => Read(NoneL, xs),
         Succ(_) with (go) => match read_level(xs) {
             Invalid => Invalid,
             Read(l, tail) => match go(tail) {
-                Invalid => Invalid, Read(ls, rest) => Read(MoreL(l, ls), rest),
+                Invalid => Invalid,
+                Read(ls, rest) => Read(MoreL(l, ls), rest),
             },
         },
     }
 }
+
 // Skew binary random access list. Each tree covers a contiguous range,
 // newest node at the root. Joining the first two equal-height trees
 // keeps insertion constant and lookup logarithmic in the node count.
-inductive Tree { Leaf, Fork(index: Nat, value: Expr, depth: Nat, split: Nat, left: Tree, right: Tree) }
-inductive Dag { NoNodes, Single(index: Nat, value: Expr, depth: Nat, prev: Dag), Stored(low: Nat, height: Nat, tree: Tree, older: Dag) }
-inductive NodeRead { BadNode, ReadNode(value: Expr, depth: Nat, rest: Cursor) }
+inductive Tree {
+    Leaf,
+    Fork(index: Nat, value: Expr, depth: Nat, split: Nat, left: Tree, right: Tree),
+}
+
+inductive Dag {
+    NoNodes,
+    Single(index: Nat, value: Expr, depth: Nat, prev: Dag),
+    Stored(low: Nat, height: Nat, tree: Tree, older: Dag),
+}
+
+inductive NodeRead {
+    BadNode,
+    ReadNode(value: Expr, depth: Nat, rest: Cursor),
+}
+
 fn store_node(i: Nat, e: Expr, depth: Nat, tab: Dag) → Dag {
     match tab {
         Single(_, _, _, _) => Single(i, e, depth, tab),
@@ -127,32 +175,41 @@ fn store_node(i: Nat, e: Expr, depth: Nat, tab: Dag) → Dag {
         },
     }
 }
+
 fn tree_node(t: Tree, i: Nat, xs: Cursor) → NodeRead {
     match t {
         Leaf => BadNode,
         Fork(j, e, d, mid, _, _) with (l, r) => match byte_eq(i, j) {
             True => ReadNode(e, d, xs),
-            False => match at_most(mid, i) { True => r, False => l },
+            False => match at_most(mid, i) {
+                True => r,
+                False => l,
+            },
         },
     }
 }
+
 fn child(tab: Dag, xs: Cursor) → NodeRead {
     match bounded(node_limit(), xs) {
         Invalid => BadNode,
         Read(i, rest) => match tab {
             NoNodes => BadNode,
             Single(j, e, d, _) with (previous) => match byte_eq(i, j) {
-                True => ReadNode(e, d, rest), False => previous,
+                True => ReadNode(e, d, rest),
+                False => previous,
             },
             Stored(lo, _, t, _) with (previous) => match at_most(lo, i) {
-                True => tree_node(t, i, rest), False => previous,
+                True => tree_node(t, i, rest),
+                False => previous,
             },
         },
     }
 }
+
 fn reference(tab: Dag, xs: Cursor) → Parsed<Expr> {
     match child(tab, xs) {
-        BadNode => Invalid, ReadNode(e, _, rest) => Read(e, rest),
+        BadNode => Invalid,
+        ReadNode(e, _, rest) => Read(e, rest),
     }
 }
 
@@ -164,13 +221,20 @@ fn compound_tail(tag: Nat, a, b: Expr, ab: Nat, tab: Dag, xs: Cursor) → NodeRe
             False => match byte_eq(tag, 14) {
                 True => ReadNode(EId(a, b, c), Succ(larger(ab, dc)), tail),
                 False => match either(byte_eq(tag, 16), byte_eq(tag, 23)) {
-                    True => ReadNode(match byte_eq(tag, 16) {
-                        True => EJ(a, b, c), False => EElimSquash(a, b, c),
-                    }, Succ(larger(ab, dc)), tail),
+                    True => ReadNode(
+                        match byte_eq(tag, 16) {
+                            True => EJ(a, b, c),
+                            False => EElimSquash(a, b, c),
+                        },
+                        Succ(larger(ab, dc)),
+                        tail,
+                    ),
                     False => match byte_eq(tag, 29) {
                         False => BadNode,
                         True => match child(tab, tail) {
-                            BadNode => BadNode, ReadNode(d, dd, rest) => ReadNode(ElimNat(a, b, c, d), Succ(larger(larger(ab, dc), dd)), rest),
+                            BadNode => BadNode,
+                            ReadNode(d, dd, rest) =>
+                                ReadNode(ElimNat(a, b, c, d), Succ(larger(larger(ab, dc), dd)), rest),
                         },
                     },
                 },
@@ -178,6 +242,7 @@ fn compound_tail(tag: Nat, a, b: Expr, ab: Nat, tab: Dag, xs: Cursor) → NodeRe
         },
     }
 }
+
 fn binary(tag: Nat, a: Expr, da: Nat, tab: Dag, xs: Cursor) → NodeRead {
     match child(tab, xs) {
         BadNode => BadNode,
@@ -202,6 +267,7 @@ fn binary(tag: Nat, a: Expr, da: Nat, tab: Dag, xs: Cursor) → NodeRead {
         },
     }
 }
+
 fn compound(tag: Nat, tab: Dag, xs: Cursor) → NodeRead {
     match child(tab, xs) {
         BadNode => BadNode,
@@ -223,6 +289,7 @@ fn compound(tag: Nat, tab: Dag, xs: Cursor) → NodeRead {
         },
     }
 }
+
 // At most 161 globals per declaration (native block width plus the
 // recursor), so even a full signature fits in three bytes. A local
 // index is bounded by the native depth limit. Unused nodes may still
@@ -230,22 +297,29 @@ fn compound(tag: Nat, tab: Dag, xs: Cursor) → NodeRead {
 fn index_expr(tag: Nat, w: Digits, ls: Levels) → Expr {
     match fits_width(w, 3) {
         False => Unresolved(tag, w),
-        True => match tag { Zero => Var(as_nat(w)), Succ(_) => Const(as_nat(w), ls) },
+        True => match tag {
+            Zero => Var(as_nat(w)),
+            Succ(_) => Const(as_nat(w), ls),
+        },
     }
 }
+
 fn indexed(tag: Nat, xs: Cursor) → NodeRead {
     match word(4, xs) {
         Invalid => BadNode,
         Read(w, rest) => match tag {
             Zero => ReadNode(index_expr(tag, w, NoneL), 1, rest),
             Succ(_) => match vector(Digit(128, Digit(132, Digit(30, Done))), False, rest) {
-                Invalid => BadNode, Read(n, tail) => match levels(n, tail) {
-                    Invalid => BadNode, Read(ls, end) => ReadNode(index_expr(tag, w, ls), 1, end),
+                Invalid => BadNode,
+                Read(n, tail) => match levels(n, tail) {
+                    Invalid => BadNode,
+                    Read(ls, end) => ReadNode(index_expr(tag, w, ls), 1, end),
                 },
             },
         },
     }
 }
+
 fn leveled(tag: Nat, xs: Cursor) → NodeRead {
     match read_level(xs) {
         Invalid => BadNode,
@@ -254,12 +328,14 @@ fn leveled(tag: Nat, xs: Cursor) → NodeRead {
             False => match byte_eq(tag, 10) {
                 True => ReadNode(EUnit(l), 1, rest),
                 False => match byte_eq(tag, 11) {
-                    True => ReadNode(ETriv(l), 1, rest), False => ReadNode(EEmpty(l), 1, rest),
+                    True => ReadNode(ETriv(l), 1, rest),
+                    False => ReadNode(EEmpty(l), 1, rest),
                 },
             },
         },
     }
 }
+
 fn node(tab: Dag, xs: Cursor) → NodeRead {
     match uncons(xs) {
         End => BadNode,
@@ -273,7 +349,8 @@ fn node(tab: Dag, xs: Cursor) → NodeRead {
                         True => ReadNode(EZero, 1, tail),
                         False => match byte_eq(tag, 28) {
                             True => match word(8, tail) {
-                                Invalid => BadNode, Read(w, rest) => ReadNode(ENatLit(w), 1, rest),
+                                Invalid => BadNode,
+                                Read(w, rest) => ReadNode(ENatLit(w), 1, rest),
                             },
                             False => compound(tag, tab, tail),
                         },
@@ -283,16 +360,19 @@ fn node(tab: Dag, xs: Cursor) → NodeRead {
         },
     }
 }
+
 // Apply native MAX_DEPTH before declarations select any roots. Keep the
 // comparison outside the recursive continuation to bound strict IR frames.
 fn checked_node(tab: Dag, xs: Cursor) → NodeRead {
     match node(tab, xs) {
         BadNode => BadNode,
         ReadNode(e, d, tail) => match at_most(d, 160) {
-            False => BadNode, True => ReadNode(e, d, tail),
+            False => BadNode,
+            True => ReadNode(e, d, tail),
         },
     }
 }
+
 fn nodes(n, i: Nat, tab: Dag, xs: Cursor, insert: Nat → Expr → Nat → Dag → Dag) → Parsed<Dag> {
     match n generalizing (i, tab, xs) {
         Zero => Read(tab, xs),
@@ -303,8 +383,15 @@ fn nodes(n, i: Nat, tab: Dag, xs: Cursor, insert: Nat → Expr → Nat → Dag �
     }
 }
 
-inductive Extension { Reject, Extend(next: Nat, globals: Table, rest: Cursor) }
-inductive Definition { Define(ty: Expr, body: Expr, flag: Nat) }
+inductive Extension {
+    Reject,
+    Extend(next: Nat, globals: Table, rest: Cursor),
+}
+
+inductive Definition {
+    Define(ty: Expr, body: Expr, flag: Nat),
+}
+
 fn read_def(tab: Dag, xs: Cursor) → Parsed<Definition> {
     match reference(tab, xs) {
         Invalid => Invalid,
@@ -313,46 +400,58 @@ fn read_def(tab: Dag, xs: Cursor) → Parsed<Definition> {
             Read(body, flags) => match uncons(flags) {
                 End => Invalid,
                 More(flag, rest) => match at_most(flag, 1) {
-                    False => Invalid, True => Read(Define(t, body, flag), rest),
+                    False => Invalid,
+                    True => Read(Define(t, body, flag), rest),
                 },
             },
         },
     }
 }
+
 fn definition(tab: Dag, g: Table, i, u: Nat, xs: Cursor) → Extension {
     match read_def(tab, xs) {
         Invalid => Reject,
         Read(d, rest) => match d {
             Define(t, body, flag) => match admit(g, i, u, t, body, flag) {
-                Err(_) => Reject, Ok(h) => Extend(Succ(i), h, rest),
+                Err(_) => Reject,
+                Ok(h) => Extend(Succ(i), h, rest),
             },
         },
     }
 }
 
 fn width(xs: Cursor) → Parsed<Nat> { vector(Digit(160, Done), False, xs) }
+
 fn terms(n: Nat, tab: Dag, c: Ctx, xs: Cursor) → Parsed<Ctx> {
     match n generalizing (c, xs) {
         Zero => Read(c, xs),
         Succ(_) with (go) => match reference(tab, xs) {
-            Invalid => Invalid, Read(t, tail) => go(Bind(t, c), tail),
+            Invalid => Invalid,
+            Read(t, tail) => go(Bind(t, c), tail),
         },
     }
 }
+
 fn telescope(tab: Dag, xs: Cursor) → Parsed<Ctx> {
-    match width(xs) { Invalid => Invalid, Read(n, tail) => terms(n, tab, Closed, tail) }
+    match width(xs) {
+        Invalid => Invalid,
+        Read(n, tail) => terms(n, tab, Closed, tail),
+    }
 }
+
 fn recursive_field(tab: Dag, fs: Fields, xs: Cursor) → Parsed<Fields> {
     match short_word(xs) {
         Invalid => Invalid,
         Read(i, tail) => match telescope(tab, tail) {
             Invalid => Invalid,
             Read(tele, rest) => match telescope(tab, rest) {
-                Invalid => Invalid, Read(ix, end) => Read(Recursive(i, tele, ix, fs), end),
+                Invalid => Invalid,
+                Read(ix, end) => Read(Recursive(i, tele, ix, fs), end),
             },
         },
     }
 }
+
 fn fields(n: Nat, tab: Dag, fs: Fields, xs: Cursor) → Parsed<Fields> {
     match n generalizing (fs, xs) {
         Zero => Read(fs, xs),
@@ -360,18 +459,21 @@ fn fields(n: Nat, tab: Dag, fs: Fields, xs: Cursor) → Parsed<Fields> {
             End => Invalid,
             More(tag, tail) => match tag {
                 Zero => match reference(tab, tail) {
-                    Invalid => Invalid, Read(t, rest) => go(Plain(t, fs), rest),
+                    Invalid => Invalid,
+                    Read(t, rest) => go(Plain(t, fs), rest),
                 },
                 Succ(j) => match j {
                     Succ(_) => Invalid,
                     Zero => match recursive_field(tab, fs, tail) {
-                        Invalid => Invalid, Read(next, rest) => go(next, rest),
+                        Invalid => Invalid,
+                        Read(next, rest) => go(next, rest),
                     },
                 },
             },
         },
     }
 }
+
 fn constructors(n: Nat, tab: Dag, xs: Cursor) → Parsed<Ctors> {
     match n generalizing (xs) {
         Zero => Read(NoCtors, xs),
@@ -382,13 +484,15 @@ fn constructors(n: Nat, tab: Dag, xs: Cursor) → Parsed<Ctors> {
                 Read(fs, rest) => match telescope(tab, rest) {
                     Invalid => Invalid,
                     Read(ix, more) => match go(more) {
-                        Invalid => Invalid, Read(cs, end) => Read(Ctor(fs, ix, cs), end),
+                        Invalid => Invalid,
+                        Read(cs, end) => Read(Ctor(fs, ix, cs), end),
                     },
                 },
             },
         },
     }
 }
+
 fn members(n: Nat, tab: Dag, xs: Cursor) → Parsed<Members> {
     match n generalizing (xs) {
         Zero => Read(NoMembers, xs),
@@ -401,7 +505,8 @@ fn members(n: Nat, tab: Dag, xs: Cursor) → Parsed<Members> {
                     Read(k, body) => match constructors(k, tab, body) {
                         Invalid => Invalid,
                         Read(cs, more) => match go(more) {
-                            Invalid => Invalid, Read(ms, end) => Read(Member(ix, l, cs, ms), end),
+                            Invalid => Invalid,
+                            Read(ms, end) => Read(Member(ix, l, cs, ms), end),
                         },
                     },
                 },
@@ -409,6 +514,7 @@ fn members(n: Nat, tab: Dag, xs: Cursor) → Parsed<Members> {
         },
     }
 }
+
 // A struct projection is an observation with the constructor as builder.
 // Keep prior projections in the target context, innermost first.
 fn struct_fields(fs: Fields, initial: Build, params: Ctx, base, u, count: Nat) → Build {
@@ -417,21 +523,32 @@ fn struct_fields(fs: Fields, initial: Build, params: Ctx, base, u, count: Nat) �
         Recursive(_, _, _, _) => Failed,
         Plain(t, prev) with (prior) => match prior {
             Failed => Failed,
-            Built(g, values) => signature(plus(Succ(Succ(base)), size(values)),
+            Built(g, values) => signature(
+                plus(Succ(Succ(base)), size(values)),
                 close_pi(params, Pi(variables(Const(base, params_ls(u, 0)), size(params), 0),
-                    walk(t, |l: LevelExpr| l, |d: Nat, j: Nat| match le(d, j) {
-                        False => Var(j),
-                        True => match le(size(values), subtract(j, d)) {
-                            True => Var(Succ(subtract(j, size(values)))),
-                            False => shift(slot(values, subtract(j, d)), d, 0),
+                    walk(
+                        t,
+                        λ (l: LevelExpr) => l,
+                        λ (d: Nat, j: Nat) => match le(d, j) {
+                            False => Var(j),
+                            True => match le(size(values), subtract(j, d)) {
+                                True => Var(Succ(subtract(j, size(values)))),
+                                False => shift(slot(values, subtract(j, d)), d, 0),
+                            },
                         },
-                    }, 0))), 160, u,
-                Projection(Succ(base), size(params), Var(subtract(pred(count), size(values)))), g,
+                        0,
+                    ))),
+                160,
+                u,
+                Projection(Succ(base), size(params), Var(subtract(pred(count), size(values)))),
+                g,
                 Bind(variables(Const(plus(Succ(Succ(base)), size(values)), params_ls(u, 0)),
-                    Succ(size(params)), 0), values)),
+                    Succ(size(params)), 0), values),
+            ),
         },
     }
 }
+
 fn struct_block(ms: Members, state: Build, params: Ctx, base, u: Nat, end: Cursor) → Extension {
     match ms {
         Member(Closed, l, Ctor(fs, Closed, NoCtors), NoMembers) => match state {
@@ -447,6 +564,7 @@ fn struct_block(ms: Members, state: Build, params: Ctx, base, u: Nat, end: Curso
         _ => Reject,
     }
 }
+
 fn block(tab: Dag, g: Table, base, u, eta: Nat, xs: Cursor) → Extension {
     match telescope(tab, xs) {
         Invalid => Reject,
@@ -467,6 +585,7 @@ fn block(tab: Dag, g: Table, base, u, eta: Nat, xs: Cursor) → Extension {
         },
     }
 }
+
 fn co_fields(tab: Dag, g: Table, params, ix: Ctx, base, u: Nat, l: LevelExpr, xs: Cursor) → Extension {
     match width(xs) {
         Invalid => Reject,
@@ -481,6 +600,7 @@ fn co_fields(tab: Dag, g: Table, params, ix: Ctx, base, u: Nat, l: LevelExpr, xs
         },
     }
 }
+
 fn co_block(tab: Dag, g: Table, base, u: Nat, xs: Cursor) → Extension {
     match telescope(tab, xs) {
         Invalid => Reject,
@@ -493,6 +613,7 @@ fn co_block(tab: Dag, g: Table, base, u: Nat, xs: Cursor) → Extension {
         },
     }
 }
+
 fn declaration(tab: Dag, g: Table, i: Nat, xs: Cursor) → Extension {
     match uncons(xs) {
         End => Reject,
@@ -506,11 +627,13 @@ fn declaration(tab: Dag, g: Table, i: Nat, xs: Cursor) → Extension {
                         True => match uncons(tail) {
                             End => Reject,
                             More(flag, rest) => match le(flag, 1) {
-                                False => Reject, True => block(tab, g, i, as_nat(u), flag, rest),
+                                False => Reject,
+                                True => block(tab, g, i, as_nat(u), flag, rest),
                             },
                         },
                         False => match byte_eq(tag, 3) {
-                            True => co_block(tab, g, i, as_nat(u), tail), False => Reject,
+                            True => co_block(tab, g, i, as_nat(u), tail),
+                            False => Reject,
                         },
                     },
                 },
@@ -518,14 +641,20 @@ fn declaration(tab: Dag, g: Table, i: Nat, xs: Cursor) → Extension {
         },
     }
 }
+
 fn declarations(n: Nat, tab: Dag, g: Table, i: Nat, xs: Cursor) → Nat {
     match n generalizing (g, i, xs) {
-        Zero => match uncons(xs) { End => 1, More(_, _) => 0 },
+        Zero => match uncons(xs) {
+            End => 1,
+            More(_, _) => 0,
+        },
         Succ(k) with (go) => match declaration(tab, g, i, xs) {
-            Reject => 0, Extend(j, h, tail) => go(h, j, tail),
+            Reject => 0,
+            Extend(j, h, tail) => go(h, j, tail),
         },
     }
 }
+
 fn header(xs: Cursor) → Parsed<Nat> {
     match uncons(xs) {
         End => Invalid,
@@ -536,7 +665,8 @@ fn header(xs: Cursor) → Parsed<Nat> {
                 More(c, v) => match uncons(v) {
                     End => Invalid,
                     More(d, rest) => match both(both(byte_eq(a, 75), byte_eq(b, 49)), both(byte_eq(c, 0), byte_eq(d, 2))) {
-                        True => bounded(node_limit(), rest), False => Invalid,
+                        True => bounded(node_limit(), rest),
+                        False => Invalid,
                     },
                 },
             },
@@ -550,48 +680,67 @@ fn decode(finish: Dag → Nat → Cursor → Nat, xs: Cursor) → Nat {
         // On small files a flat spine avoids rebuilding the tree at
         // each reference under the kernel's substitution-based reducer.
         Read(n, tail) => match (match at_most(n, 512) {
-            True => nodes(n, 0, NoNodes, tail, |i: Nat, e: Expr, depth: Nat, t: Dag| Single(i, e, depth, t)),
+            True => nodes(n, 0, NoNodes, tail, λ (i: Nat, e: Expr, depth: Nat, t: Dag) => Single(i, e, depth, t)),
             False => nodes(n, 0, NoNodes, tail, store_node),
         }) {
             Invalid => 0,
             Read(tab, ds) => match vector(Digit(160, Digit(134, Digit(1, Done))), False, ds) {
-                Invalid => 0, Read(count, rest) => finish(tab, count, rest),
+                Invalid => 0,
+                Read(count, rest) => finish(tab, count, rest),
             },
         },
     }
 }
+
 theorem wire_sort():
-    node(NoNodes, Input([2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 0, 0)) = ReadNode(ESort(Lit(1)), 1, Input(Nil, 0, 0)) { Refl() }
-theorem wire_short():
-    node(NoNodes, Input([2, 1], 0, 0)) = BadNode { Refl() }
+    node(NoNodes, Input([2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 0, 0)) = ReadNode(ESort(Lit(1)), 1, Input(Nil, 0, 0))
+{
+    Refl()
+}
+
+theorem wire_short(): node(NoNodes, Input([2, 1], 0, 0)) = BadNode { Refl() }
 
 fn decode_and_check(xs: List<Nat>) → Nat {
-    decode(|tab: Dag, count: Nat, rest: Cursor| declarations(count, tab, Vacant, 0, rest), Input(xs, 2000000, 1000000))
+    decode(λ (tab: Dag, count: Nat, rest: Cursor) => declarations(count, tab, Vacant, 0, rest), Input(xs, 2000000, 1000000))
 }
 
 // Small executable profile: one closed Nat definition built from literals, Zero and Succ.
 fn numeral(e: Expr) → Nat {
-    match e { EZero => 1, ENatLit(_) => 1, ESucc(n) with (ih) => ih, _ => 0 }
+    match e {
+        EZero => 1,
+        ENatLit(_) => 1,
+        ESucc(n) with (ih) => ih,
+        _ => 0,
+    }
 }
+
 fn nat_body(tab: Dag, xs: Cursor) → Nat {
     match read_def(tab, xs) {
         Invalid => 0,
         Read(d, rest) => match uncons(rest) {
             More(_, _) => 0,
             End => match d {
-                Define(t, body, _) => match t { ENat => numeral(body), _ => 0 },
+                Define(t, body, _) => match t {
+                    ENat => numeral(body),
+                    _ => 0,
+                },
             },
         },
     }
 }
+
 fn check_numeral(xs: List<Nat>) → Nat {
-    decode(|tab: Dag, count: Nat, rest: Cursor| match uncons(rest) {
-        End => 0,
-        More(tag, body) => match short_word(body) {
-            Invalid => 0,
-            Read(u, tail) => match both(byte_eq(count, 1), both(byte_eq(tag, 1), byte_eq(u, 0))) {
-                True => nat_body(tab, tail), False => 0,
+    decode(
+        λ (tab: Dag, count: Nat, rest: Cursor) => match uncons(rest) {
+            End => 0,
+            More(tag, body) => match short_word(body) {
+                Invalid => 0,
+                Read(u, tail) => match both(byte_eq(count, 1), both(byte_eq(tag, 1), byte_eq(u, 0))) {
+                    True => nat_body(tab, tail),
+                    False => 0,
+                },
             },
         },
-    }, Input(xs, 2000000, 1000000))
+        Input(xs, 2000000, 1000000),
+    )
 }

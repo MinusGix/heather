@@ -24,10 +24,7 @@ theorem ClassValues::items_empty<R, A>(n, i: ℕ): ClassValues::of<R, List<A>>(L
         if inside: i < n {
             by rw(nth_replicate(Nil<A>, n, i, inside))
         } else {
-            by rw(nth_past_end(List::replicate(n, Nil<A>), i, {
-                rw(len_replicate(n, Nil<A>));
-                by omega
-            }))
+            by rw(nth_past_end(List::replicate(n, Nil<A>), i, { rw(len_replicate(n, Nil<A>)); by omega }))
         }
     })
 }
@@ -98,10 +95,7 @@ namespace ClassValues<R, D> {
         if one: rows.classes.equal(a, b) {
             ⟨Inl, λ m => match m {
                 Inl(here) => here,
-                Inr(there) => {
-                    rw(rows.items_equal(one));
-                    there
-                },
+                Inr(there) => { rw(rows.items_equal(one)); there },
             }⟩
         } else {
             mem_append_iff(rows.items(a), rows.items(b), d)
@@ -133,10 +127,7 @@ namespace Watched<R, D> {
         let t := rows.classes.add(a, b, reason);
         have size: rows.join_items(a, b, reason).size() = rows.size() := rows.classes.size_add(a, b, reason);
         Watched {
-            inside: λ d m => {
-                rw(size);
-                w.inside(d, m)
-            },
+            inside: λ d m => { rw(size); w.inside(d, m) },
             apart: λ d m => {
                 let ⟨in_x, in_y⟩ := w.inside(d, m);
                 let ⟨here, there⟩ := w.listed(d, m);
@@ -181,10 +172,7 @@ namespace Watched<R, D> {
             inside: λ _ none => match none {},
             apart: λ _ none => match none {},
             listed: λ _ none => match none {},
-            known: λ i d => {
-                rw(ClassValues::items_empty<R, UfEdge<D>>(n, i));
-                λ none => none
-            },
+            known: λ i d => { rw(ClassValues::items_empty<R, UfEdge<D>>(n, i)); λ none => none },
         }
     }
 
@@ -227,24 +215,15 @@ namespace Watched<R, D> {
         have self_b: rows.classes.equal(d.b, d.b) := rows.classes.equal_iff(in_b, in_b).mpr(Refl());
         Watched {
             inside: λ x m => match m {
-                Inl(here) => {
-                    rw(here);
-                    ⟨in_a, in_b⟩
-                },
+                Inl(here) => { rw(here); ⟨in_a, in_b⟩ },
                 Inr(older) => w.inside(x, older),
             },
             apart: λ x m => match m {
-                Inl(here) => {
-                    rw(here);
-                    apart
-                },
+                Inl(here) => { rw(here); apart },
                 Inr(older) => w.apart(x, older),
             },
             listed: λ x m => match m {
-                Inl(here) => {
-                    rw(here, grown(d.a), grown(d.b), self_a, self_b);
-                    by ground()
-                },
+                Inl(here) => { rw(here, grown(d.a), grown(d.b), self_a, self_b); by ground() },
                 Inr(older) => ⟨kept(x.a, x, w.listed(x, older).left), kept(x.b, x, w.listed(x, older).right)⟩,
             },
             known: λ i x => {
@@ -376,10 +355,7 @@ namespace Constraints<R, D> {
                 if known: s.classes().equal(a, b) {
                     λ no => match Result::ok_ne_err(no.symm) {}
                 } else {
-                    λ h => {
-                        rw(-(Result::ok_inj(h)));
-                        ⟨Refl(), Refl()⟩
-                    }
+                    λ h => { rw(-(Result::ok_inj(h))); ⟨Refl(), Refl()⟩ }
                 }
             } else {
                 match in_b(inside.right) {}
@@ -397,10 +373,7 @@ namespace Constraints<R, D> {
         if in_a: a < s.size() {
             if in_b: b < s.size() {
                 if known: s.classes().equal(a, b) {
-                    λ h => {
-                        rw(-(Result::err_inj(h)));
-                        ⟨Refl(), why_right(s.classes(), known)⟩
-                    }
+                    λ h => { rw(-(Result::err_inj(h))); ⟨Refl(), why_right(s.classes(), known)⟩ }
                 } else {
                     λ no => match Result::ok_ne_err(no) {}
                 }
@@ -419,10 +392,7 @@ namespace Constraints<R, D> {
         if in_a: a < s.size() {
             if in_b: b < s.size() {
                 match clash(s.classes().add(a, b, reason), s.rows.items(a)) {
-                    None => λ h => {
-                        rw(-(Result::ok_inj(h)));
-                        ⟨Refl(), Refl()⟩
-                    },
+                    None => λ h => { rw(-(Result::ok_inj(h))); ⟨Refl(), Refl()⟩ },
                     Some(_) => λ no => match Result::ok_ne_err(no.symm) {},
                 }
             } else {

@@ -48,10 +48,7 @@ namespace Path<V: Compare> {
         match via generalizing (a) {
             [] => λ _ x none => match none {},
             [y, .._] with (ih) => λ p x m => match m {
-                Inl(e) => {
-                    rw(e);
-                    g.ends(p.left).right
-                },
+                Inl(e) => { rw(e); g.ends(p.left).right },
                 Inr(m) => ih(y, p.right, x, m),
             },
         }
@@ -80,10 +77,7 @@ namespace Path<V: Compare> {
         match via generalizing (a) {
             [] => λ _ none => match none {},
             [y, ..t] with (ih) => λ p m => match m {
-                Inl(e) => {
-                    rw(e);
-                    ⟨[], t, Refl(), ⟨p.left, Refl()⟩, p.right⟩
-                },
+                Inl(e) => { rw(e); ⟨[], t, Refl(), ⟨p.left, Refl()⟩, p.right⟩ },
                 Inr(m) => {
                     let ⟨xs, ys, all, first, rest⟩ := ih(y, p.right, m);
                     ⟨[y, ..xs], ys, by rw(all), ⟨p.left, first⟩, rest⟩

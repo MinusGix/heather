@@ -169,10 +169,7 @@ namespace Native {
     {
         ends_with_answer(params, v, _, outs)(
             x,
-            λ k small => {
-                rw(with_answer, leb_true(_, _, small));
-                Refl()
-            },
+            λ k small => { rw(with_answer, leb_true(_, _, small)); Refl() },
             λ k => {
                 have over: leb(Succ(params.len() + k), params.len()) = false :=
                     leb_false(_, _, (by omega: params.len() < Succ(params.len() + k)));

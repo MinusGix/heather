@@ -75,14 +75,8 @@ theorem merge_is<A, K: Compare>(key: A → K, xs, ys: List<A>):
 {
     rw(merge, merge::comparisons);
     match (xs, ys) {
-        ([], _) => {
-            rw(merge::asking);
-            ⟨Refl(), Refl()⟩
-        },
-        ([x, ..more], []) => {
-            rw(merge::asking);
-            ⟨Refl(), Refl()⟩
-        },
+        ([], _) => { rw(merge::asking); ⟨Refl(), Refl()⟩ },
+        ([x, ..more], []) => { rw(merge::asking); ⟨Refl(), Refl()⟩ },
         ([x, ..more], [y, ..rest]) => {
             let on_left := merge_is(key, more, [y, ..rest]);
             let on_right := merge_is(key, [x, ..more], rest);

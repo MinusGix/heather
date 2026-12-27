@@ -123,14 +123,8 @@ theorem Dfa::answer_stays<S>(
         [] => Refl(),
         [c, ..rest] with (ih) => {
             have stays: d.to_answer(sure).step(a, c) = a := match known {
-                Inl(yes) => {
-                    rw(yes);
-                    Refl()
-                },
-                Inr(no) => {
-                    rw(no);
-                    Refl()
-                },
+                Inl(yes) => { rw(yes); Refl() },
+                Inr(no) => { rw(no); Refl() },
             };
             have next: [c, ..rest].foldl(d.to_answer(sure).step, a) = rest.foldl(d.to_answer(sure).step, d.to_answer(sure).step(a, c)) :=
                 Refl();

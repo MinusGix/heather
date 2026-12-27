@@ -256,10 +256,7 @@ theorem Rows::changed(
                 }
             },
             Inr(old) => match Contents::some_with(there2) {
-                Inl(too) => {
-                    rw(too.left);
-                    r.apart(c, b, vs, ws, old.right, here, by omega)
-                },
+                Inl(too) => { rw(too.left); r.apart(c, b, vs, ws, old.right, here, by omega) },
                 Inr(too) => r.apart(c, d, vs, us, old.right, too.right, less),
             },
         }
@@ -288,10 +285,7 @@ theorem Arena::taken(
     have in_words := Rows::in_words(h);
     rw(Arena::take);
     if fits: one_at_least(n) <= all - h.next {
-        have up: (h.next + one_at_least(n)).toNat() = h.next.toNat() + one_or(n.toNat()) := {
-            rw(-size);
-            by omega
-        };
+        have up: (h.next + one_at_least(n)).toNat() = h.next.toNat() + one_or(n.toNat()) := { rw(-size); by omega };
         have room := h.room;
         have end: (h.next + one_at_least(n)).toNat() <= h.words.len() := {
             have still := still_low(low, fits);
@@ -313,10 +307,7 @@ theorem Arena::taken(
                 at(_, Refl())
             },
             now: Arena::Now::mk(
-                {
-                    rw(up, next);
-                    add_assoc(_, _, _)
-                },
+                { rw(up, next); add_assoc(_, _, _) },
                 t.rows.more(n.toNat(), _, up, end),
             )
         }

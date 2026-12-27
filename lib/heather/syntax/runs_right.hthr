@@ -384,10 +384,7 @@ namespace Automaton {
             ∧ Rest(text, n, at + 1, rest)
     {
         have reads := read_is(text, n, at, fits, more, d, rest, here.right);
-        have it: read(text, n, at, fits, more) = (byte, 1) := {
-            rw(read, index_is(there, _));
-            Condition::taken(small)
-        };
+        have it: read(text, n, at, fits, more) = (byte, 1) := { rw(read, index_is(there, _)); Condition::taken(small) };
         rw(it) in reads;
         have one: (1: u64).toNat() = Utf8::encode_char(d).len() := reads.right;
         have ⟨sum, later⟩ := here.next(fits, one);
@@ -504,20 +501,14 @@ namespace Automaton {
         have ⟨done, later, are, left, written, few, ends, kept, low⟩ := there;
         ⟨
             [one, ..done],
-            later,
-            cut.trans(cong(λ ps => [one, ..ps], _, _, are)),
-            left,
-            written.trans(entries(done)),
-            few,
-            ends.trans(cong(λ at => behind(at, done), _, _, length)),
-            {
-                rw(values_after, flat);
-                kept
-            },
-            {
-                rw(max_depth, flat, low);
-                Refl()
-            },
+                later,
+                cut.trans(cong(λ ps => [one, ..ps], _, _, are)),
+                left,
+                written.trans(entries(done)),
+                few,
+                ends.trans(cong(λ at => behind(at, done), _, _, length)),
+                { rw(values_after, flat); kept },
+                { rw(max_depth, flat, low); Refl() },
         ⟩
     }
 
@@ -595,10 +586,7 @@ namespace Automaton {
                                 rw(goes, read_on_one);
                                 step_is(is, it)
                             };
-                            have left: Rest(text, n, from, [c, ..(w ++ [d]) ++ rest]) := {
-                                rw(grouped);
-                                left
-                            };
+                            have left: Rest(text, n, from, [c, ..(w ++ [d]) ++ rest]) := { rw(grouped); left };
                             Ends_at::regroup(grouped, set_later(out, count.toNat(), _, _), ih(c, w ++ [d], _, from, count, run_step(state, byte), at + 1, left, later, length, low, now, few))
                         },
                         Inr(Inr(⟨ascii, none, new, over, some, no_format⟩)) => {

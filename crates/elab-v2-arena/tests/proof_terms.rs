@@ -23,7 +23,7 @@ const KIND: &str = "inductive Kind { small, large }\n";
 
 #[test]
 fn a_later_part_fills_a_hole() {
-    accept("theorem t(P: Nat -> Sort, h: P(3)): Sigma(|n: Nat| P(n)) { (_, h) }");
+    accept("theorem t(P: Nat -> Sort, h: P(3)): Sigma(λ (n: Nat) => P(n)) { (_, h) }");
     accept("struct Is(n: Nat) { value: Nat, same: value == n }
         fn double(n: Nat) -> Nat { n + n }
         fn four -> Is(double(2)) { Is::mk(_, Refl()) }
@@ -89,8 +89,8 @@ fn a_record_can_be_taken_apart_in_vain() {
     // what `P` is.
     accept(&format!("{DOT}{}", "struct Is(P: Nat -> Sort) { value: Nat }
         theorem same({ d: Dot }, { P: Nat -> Sort }, h: P(d.at), i: Is(P)): P(d.at) { h }
-        theorem t(c, d: Dot, h: d.at == d.name): Is(|n| n == d.name) -> d.at == d.name { |i| same(h, i) }
-        theorem u(c, d: Dot, h: d.at == d.name, i: Is(|n| n == d.name)): d.at == d.name { same(h, i) }"));
+        theorem t(c, d: Dot, h: d.at == d.name): Is(λ n => n == d.name) -> d.at == d.name { λ i => same(h, i) }
+        theorem u(c, d: Dot, h: d.at == d.name, i: Is(λ n => n == d.name)): d.at == d.name { same(h, i) }"));
 }
 
 #[test]

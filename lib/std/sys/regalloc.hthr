@@ -154,10 +154,7 @@ theorem apart_from_skip(
     ⟨
         λ h => ⟨
             λ i v there y m => match m {
-                Inl(same) => {
-                    rw(same);
-                    λ here => false_elim(other(here))
-                },
+                Inl(same) => { rw(same); λ here => false_elim(other(here)) },
                 Inr(m) => h.left(i, v, there, y, m),
             },
             ⟨λ y m here => false_elim(other(here)), h.right⟩,
@@ -281,10 +278,7 @@ theorem nodup_parts<A>(xs, ys: List<A>): NoDup(xs ++ ys) → NoDup(xs) ∧ NoDup
         [x, ..t] with (ih) => λ h => {
             let ⟨left, right, apart⟩ := ih(h.snd);
             ⟨⟨λ m => h.fst(mem_append_l(x, t, ys, m)), left⟩, right, λ a m there => match m {
-                Inl(same) => {
-                    rw(same) in there;
-                    h.fst(mem_append_r(x, t, ys, there))
-                },
+                Inl(same) => { rw(same) in there; h.fst(mem_append_r(x, t, ys, there)) },
                 Inr(m) => apart(a, m, there),
             }⟩
         },
@@ -489,17 +483,11 @@ namespace Scan {
             },
             distinct: ⟨nobody, h.distinct⟩,
             below: λ z m => match m {
-                Inl(same) => {
-                    rw(same);
-                    small
-                },
+                Inl(same) => { rw(same); small },
                 Inr(m) => h.below(z, m),
             },
             begun: λ z m => match m {
-                Inl(same) => {
-                    rw(same);
-                    le_refl(x.iv.lo)
-                },
+                Inl(same) => { rw(same); le_refl(x.iv.lo) },
                 Inr(m) => h.begun(z, m),
             },
             over: h.over,
@@ -544,10 +532,7 @@ namespace Scan {
             below: h.below,
             begun: h.begun,
             over: λ e m r reg => match m {
-                Inl(same) => {
-                    rw(same) in reg;
-                    by ground(reg)
-                },
+                Inl(same) => { rw(same) in reg; by ground(reg) },
                 Inr(m) => h.over(e, m, r, reg),
             },
             slots: λ e m i slot => match m {
@@ -605,17 +590,11 @@ namespace Scan {
             free := free,
             distinct := distinct,
             below := λ z m => match m {
-                Inl(is) => {
-                    rw(is);
-                    h.below(last, perm_mem(last, _, _, same, Inl(Refl())))
-                },
+                Inl(is) => { rw(is); h.below(last, perm_mem(last, _, _, same, Inl(Refl()))) },
                 Inr(m) => h.below(z, perm_mem(z, _, _, same, Inr(m))),
             },
             begun := λ z m => match m {
-                Inl(is) => {
-                    rw(is);
-                    le_refl(x.iv.lo)
-                },
+                Inl(is) => { rw(is); le_refl(x.iv.lo) },
                 Inr(m) => h.begun(z, perm_mem(z, _, _, same, Inr(m))),
             },
             over := h.over,
@@ -658,10 +637,7 @@ namespace Scan {
                     if le: last.range.iv.hi <= x.iv.hi {
                         right_spill(h, x)
                     } else {
-                        right_evict(h, {
-                            rw(active);
-                            last_perm(first, others)
-                        })
+                        right_evict(h, { rw(active); last_perm(first, others) })
                     }
                 },
             },

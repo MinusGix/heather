@@ -18,7 +18,8 @@ fn weigh(n: Nat, b: Bool) → Nat {
             acc = count;
         }
         count = Succ(count);
-    } acc + count
+    }
+    acc + count
 }
 
 theorem weigh_empty: weigh(0, true) == 0 { Refl() }
@@ -32,7 +33,8 @@ fn digits(xs: List<Nat>) → Nat {
     var acc = 0;
     for x in xs {
         acc = acc + acc + x;
-    } acc
+    }
+    acc
 }
 
 theorem digits_empty: digits(Nil) == 0 { Refl() }
@@ -44,16 +46,21 @@ fn fold_all<A, B>(xs: List<A>, start: B, f: B → A → B) → B {
     var out = start;
     for x in xs {
         out = f(out, x);
-    } out
+    }
+    out
 }
 
-theorem fold_all_cons<A, B>(x: A, xs: List<A>, s: B, f: B → A → B): Loop::run(fold_all::loop(f), (Cons(x, xs), s)) == Loop::run(fold_all::loop(f), (xs, f(s, x))) { fold_all::loop_eq(f, x, xs, s) }
+theorem fold_all_cons<A, B>(x: A, xs: List<A>, s: B, f: B → A → B):
+    Loop::run(fold_all::loop(f), (Cons(x, xs), s)) == Loop::run(fold_all::loop(f), (xs, f(s, x)))
+{
+    fold_all::loop_eq(f, x, xs, s)
+}
 
 // A user's own list, with its constructors in another order.
 namespace Own {
     inductive List {
         Cons(x: Nat, tail: List),
-        Nil
+        Nil,
     }
 
     fn roll(xs: List, mut a: Nat, mut b: Nat, mut c: Nat) → Nat {
@@ -61,7 +68,8 @@ namespace Own {
             a = b;
             b = c;
             c = x;
-        } a
+        }
+        a
     }
 
     theorem roll_order: roll(Cons(2, Cons(3, Cons(4, Nil))), 5, 6, 7) == 2 { Refl() }
@@ -70,7 +78,7 @@ namespace Own {
 // An option is a list with at most one item.
 struct Point {
     x: Nat,
-    y: Nat
+    y: Nat,
 }
 
 fn update(mut p: Point, value: Option<Nat>, mut count: Nat) → Point {
@@ -78,7 +86,8 @@ fn update(mut p: Point, value: Option<Nat>, mut count: Nat) → Point {
         let old = p.x;
         count = Succ(count);
         p = Point::mk(old + x, count);
-    } p
+    }
+    p
 }
 
 theorem update_skip: update(Point::mk(2, 3), None, 4) == Point::mk(2, 3) { Refl() }
@@ -98,7 +107,8 @@ fn nested() → Nat {
     }
     for k in total {
         i = Succ(i);
-    } i
+    }
+    i
 }
 
 theorem nested_value: nested() == 7 { Refl() }
@@ -114,12 +124,17 @@ fn product(n, m: Nat) → Nat {
             j = j - 1;
         }
         i = i - 1;
-    } total
+    }
+    total
 }
 
 theorem product_value: product(3, 4) == 12 { Refl() }
 
-theorem product_row(total, j: Nat, h: 0 < j): Loop::run(product::loop2, (total, j)) == Loop::run(product::loop2, (total + 1, j - 1)) { chain(product::loop2_eq(total, j), Condition::taken(h)) }
+theorem product_row(total, j: Nat, h: 0 < j):
+    Loop::run(product::loop2, (total, j)) == Loop::run(product::loop2, (total + 1, j - 1))
+{
+    chain(product::loop2_eq(total, j), Condition::taken(h))
+}
 
 // The body knows the test, also when the test is a `Bool` or has two parts.
 fn gcd(a, b: Nat) → Nat {
@@ -131,7 +146,8 @@ fn gcd(a, b: Nat) → Nat {
         } else {
             x = x - y;
         }
-    } x + y
+    }
+    x + y
 }
 
 theorem gcd_value: gcd(12, 18) == 6 { Refl() }
@@ -141,8 +157,8 @@ fn more(n: Nat) → Bool {
         Zero => false,
         Succ(k) => match k {
             Zero => false,
-            Succ(_) => true
-        }
+            Succ(_) => true,
+        },
     }
 }
 
@@ -150,7 +166,8 @@ fn shrink(n: Nat) → Nat {
     var x = n;
     while more(x) decreasing x {
         x = x - 1;
-    } x
+    }
+    x
 }
 
 theorem shrink_stops: shrink(3) == 1 { Refl() }
@@ -159,7 +176,8 @@ theorem shrink_stops: shrink(3) == 1 { Refl() }
 fn advance(mut x: Nat, n: Nat) → Nat {
     for i in n {
         x = Succ(x);
-    } x
+    }
+    x
 }
 
 theorem advance_value: advance(3, 2) == 5 { Refl() }
@@ -180,8 +198,9 @@ fn grow(n: Nat) → Nat decreases n {
             var s = 0;
             for i in 3 {
                 s = s + grow(k);
-            } s
-        }
+            }
+            s
+        },
     }
 }
 
@@ -194,8 +213,11 @@ fn as_far(n: Nat) → Nat decreases n {
         var s = 1;
         for i in as_far(n - 1) {
             s = s + i;
-        } s
-    } else { 3 }
+        }
+        s
+    } else {
+        3
+    }
 }
 
 theorem as_far_value: as_far(2) == 7 { Refl() }
@@ -204,7 +226,8 @@ fn drain(n, x: Nat) → Nat decreases n {
     var m = x;
     while m > 0 decreases m {
         m = m - 1;
-    } match n {
+    }
+    match n {
         Zero => m,
         Succ(k) => drain(k, m),
     }
@@ -220,14 +243,16 @@ fn count(n: Nat) → Nat decreases n {
             var x = 0;
             for count in count(k) {
                 x = Succ(count);
-            } x
-        }
+            }
+            x
+        },
     }
 }
 
 theorem count_value: count(4) == 1 { Refl() }
 
 // # `for x in &mut from`
+
 // What comes from a list is its elements, and then it is empty.
 fn take(xs: &mut List<Nat>) → Option<Nat> {
     match xs {
@@ -249,7 +274,7 @@ theorem take_less(xs: List<Nat>): Source::Less(λ xs => xs.len(), xs, take(xs)) 
 instance Operator::Source<List<Nat>, Nat> {
     next := take,
     left := λ xs => xs.len(),
-    less := take_less
+    less := take_less,
 }
 
 struct Two {
@@ -263,7 +288,9 @@ fn sum_up(two: &mut Two, extra: List<Nat>) → Nat {
     for x in &mut two.from {
         two.sum := two.sum + x;
         rounds := rounds + 1;
-        for y in &mut more { two.sum := two.sum + y; }
+        for y in &mut more {
+            two.sum := two.sum + y;
+        }
     }
     rounds
 }
@@ -273,11 +300,17 @@ theorem sum_up_does: sum_up(Two { from: [1, 2, 3], sum: 0 }, [10, 20]) = (3, Two
 // For any input, the loop does what asking for one after the other does.
 fn total<R>(inst source: Operator::Source<R, Nat>, from: &mut R) → Nat {
     let mut sum := 0;
-    for x in &mut from { sum := sum + x; }
+    for x in &mut from {
+        sum := sum + x;
+    }
     sum
 }
 
-theorem total_in_turn<R>(inst source: Operator::Source<R, Nat>, from: R): in_turn(λ x sum => sum + x, from, 0) = (ended(from), (total(from)).fst) { each_in_turn(λ x sum => sum + x, from, 0) }
+theorem total_in_turn<R>(inst source: Operator::Source<R, Nat>, from: R):
+    in_turn(λ x sum => sum + x, from, 0) = (ended(from), total(from).fst)
+{
+    each_in_turn(λ x sum => sum + x, from, 0)
+}
 
 // A loop's variables are taken apart by name. No round changes the sum so far
 // together with what is still to come.
@@ -298,8 +331,19 @@ fn added(xs: List<Nat>) → Nat {
     }
 }
 
-theorem total_of_adds(xs: List<Nat>): (total_of(xs)).fst = added(xs) {
-    have same: (total_of(xs)).fst + 0 = 0 + added(xs) := Loop::each_same(total_of::loop, Refl(), λ rest now => match now { (sum, _) => sum + added(rest) }, λ x rest now => match now { (sum, _) => add_assoc(sum, x, added(rest)) }, xs, (0, 0));
+theorem total_of_adds(xs: List<Nat>): total_of(xs).fst = added(xs) {
+    have same: total_of(xs).fst + 0 = 0 + added(xs) := Loop::each_same(
+        total_of::loop,
+        Refl(),
+        λ rest now => match now {
+            (sum, _) => sum + added(rest),
+        },
+        λ x rest now => match now {
+            (sum, _) => add_assoc(sum, x, added(rest)),
+        },
+        xs,
+        (0, 0),
+    );
     by omega
 }
 
@@ -313,7 +357,9 @@ struct Long {
 fn copied(to, a: List<u32>, r: 1024 <= to.len(), p: 1024 <= a.len()) → Long {
     let mut out: Buffer(u32, 1024) := Buffer::mk(to, r);
     for i in (32: u64) {
-        for j in (32: u64) { out[i * 32 + j] := a[i * 32 + j]; }
+        for j in (32: u64) {
+            out[i * 32 + j] := a[i * 32 + j];
+        }
     }
     Long { items: out.items, full: { have h: 1024 <= out.items.len() := out.room; by omega } }
 }
@@ -323,7 +369,9 @@ theorem long_enough(n: Nat, h: 1024 <= n): 1000 <= n { by omega }
 // The length that `_` stands for is found without computing it.
 fn copied_again(to, a: List<u32>, r: 1024 <= to.len(), p: 1024 <= a.len()) → Long {
     let mut out: Buffer(u32, 1024) := Buffer::mk(to, r);
-    for i in (1024: u64) { out[i] := a[i]; }
+    for i in (1024: u64) {
+        out[i] := a[i];
+    }
     Long { items: out.items, full: long_enough(_, out.room) }
 }
 
@@ -331,7 +379,9 @@ fn copied_again(to, a: List<u32>, r: 1024 <= to.len(), p: 1024 <= a.len()) → L
 // not about a state with a word in it, although such a loop is a `while` underneath.
 fn rounds(n: u64) → Nat {
     let mut count := 0;
-    for i in n { count := count + 1; }
+    for i in n {
+        count := count + 1;
+    }
     count
 }
 
@@ -341,17 +391,21 @@ theorem rounds_is(n: u64): rounds(n) = n.toNat() {
 
 fn word_rounds(n: u64) → u64 {
     let mut count: u64 := 0;
-    for i in n { count := count + 1; }
+    for i in n {
+        count := count + 1;
+    }
     count
 }
 
-theorem word_rounds_is(n: u64): (word_rounds(n)).toNat() = n.toNat() {
+theorem word_rounds_is(n: u64): word_rounds(n).toNat() = n.toNat() {
     Loop::keeps(word_rounds::loop(n), λ i count => count.toNat() = i, (0, 0), Q = λ count => count.toNat() = n.toNat(), round = λ i count h same => by omega)
 }
 
 fn halvings(n: Nat) → Nat {
     let mut left := n;
-    while 1 < left decreases left { left := left / 2; }
+    while 1 < left decreases left {
+        left := left / 2;
+    }
     left
 }
 
@@ -366,9 +420,13 @@ theorem halvings_end(n: Nat): halvings(n) <= 1 {
 // second starts with what the first leaves. Here both are even the same loop.
 fn twice_around(n: Nat) → Nat {
     let mut a := 0;
-    for i in n { a := a + 1; }
+    for i in n {
+        a := a + 1;
+    }
     let mut b := a;
-    for i in n { b := b + 1; }
+    for i in n {
+        b := b + 1;
+    }
     b
 }
 
@@ -394,7 +452,7 @@ fn both_ways(n: Nat) → Pair<Nat, Nat> {
     (up, down)
 }
 
-theorem both_ways_is(n: Nat): 0 < n → (both_ways(n)).fst + (both_ways(n)).snd = n {
+theorem both_ways_is(n: Nat): 0 < n → both_ways(n).fst + both_ways(n).snd = n {
     rw(both_ways);
     apply Loop::keeps(_, λ now => now.fst + now.snd = n);
     ?round := λ now more so_far => by omega;

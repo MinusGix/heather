@@ -29,7 +29,7 @@ fn reassign_reads_previous_version() {
             x = Succ(snapshot);
             x
         }
-        theorem bumped: bump(3) == 5 = Refl();
+        theorem bumped: bump(3) == 5 { Refl() }
     "#);
 }
 
@@ -47,8 +47,8 @@ fn branches_join_and_respect_shadowing() {
             if b { x = y; } else { y = 6; };
             x
         }
-        theorem yes: choose(True) == 3 = Refl();
-        theorem no: choose(False) == 1 = Refl();
+        theorem yes: choose(True) == 3 { Refl() }
+        theorem no: choose(False) == 1 { Refl() }
     "#);
     let src = "inductive Bool { False, True } fn bad -> Nat {
         var x := 0; if True { x = 1; } else { x = False; }; x }";
@@ -82,8 +82,8 @@ fn mut_parameters_are_local_values() {
             let result = advance(original, 2);
             original
         }
-        theorem changed: advance(3, 2) == 6 = Refl();
-        theorem unchanged: caller == 3 = Refl();
+        theorem changed: advance(3, 2) == 6 { Refl() }
+        theorem unchanged: caller == 3 { Refl() }
     "#);
 }
 

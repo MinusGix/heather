@@ -1,20 +1,13 @@
 import support;
+
 theorem hg_refl<A>(x: A): x == x {
     Refl()
 }
-theorem hg_congr<A, B>(f, g: A -> B, a, b: A, hf: f == g, ha: a == b): f(a) == g(b) {
-    rw(hf, ha);
-    hg_refl(g(b))
-}
-theorem hg_congr_arg<A, B>(f: A -> B, a, b: A, ha: a == b): f(a) == f(b) {
-    rw(ha);
-    hg_refl(f(b))
-}
-theorem hg_congr_fun<A, B>(f, g: A -> B, a: A, hf: f == g): f(a) == g(a) {
-    rw(hf);
-    Refl(g(a))
-}
-theorem hg_same_true(a, b: Nat, h: a == b): Nat::same(a, b) == True {
-    rw(h);
-    Nat::same_self(b)
-}
+
+theorem hg_congr<A, B>(f, g: A → B, a, b: A, hf: f == g, ha: a == b): f(a) == g(b) { rw(hf, ha); hg_refl(g(b)) }
+
+theorem hg_congr_arg<A, B>(f: A → B, a, b: A, ha: a == b): f(a) == f(b) { rw(ha); hg_refl(f(b)) }
+
+theorem hg_congr_fun<A, B>(f, g: A → B, a: A, hf: f == g): f(a) == g(a) { rw(hf); Refl(g(a)) }
+
+theorem hg_same_true(a, b: Nat, h: a == b): Nat::same(a, b) == True { rw(h); Nat::same_self(b) }

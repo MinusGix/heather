@@ -43,10 +43,7 @@ instance<K, m: ℕ, n: ℕ> Operator::Index<Matrix<K, m, n>, ℕ × ℕ, K> {
 // Everything below this part rests on `build`, `build_at` and `ext`, and not on how the numbers lie in memory.
 
 theorem Matrix::row_of({ m, n, p: ℕ }, inside: p < m * n): p / n < m {
-    div_lt_of_lt_mul(p, n, m, {
-        rw(mul_comm(n, m));
-        inside
-    })
+    div_lt_of_lt_mul(p, n, m, { rw(mul_comm(n, m)); inside })
 }
 
 theorem Matrix::column_of({ m, n, p: ℕ }, inside: p < m * n): p % n < n {
@@ -189,10 +186,7 @@ namespace Matrix<K>({ m, n: ℕ }) {
 }
 
 theorem Matrix::transpose_congr<K: Setoid>({ m, n: ℕ }, { A, B: Matrix<K, m, n> }, h: A ≈ B): Aᵀ ≈ Bᵀ {
-    λ i j row column => {
-        rw(Matrix::transpose_at, Matrix::transpose_at);
-        h(j, i, column, row)
-    }
+    λ i j row column => { rw(Matrix::transpose_at, Matrix::transpose_at); h(j, i, column, row) }
 }
 
 register rw Matrix::transpose_congr;
@@ -202,10 +196,7 @@ theorem Matrix::column_congr<K: Setoid>(
     h: A ≈ B,
     { j: ℕ }, { inside: j < n },
 ): A.column(j) ≈ B.column(j) {
-    λ i row => {
-        rw(Matrix::column_at, Matrix::column_at);
-        h(i, j, row, inside)
-    }
+    λ i row => { rw(Matrix::column_at, Matrix::column_at); h(i, j, row, inside) }
 }
 
 register rw Matrix::column_congr;
@@ -230,14 +221,8 @@ instance<K: AddCommMonoid, m: ℕ, n: ℕ> AddCommMonoid<Matrix<K, m, n>> {
         rw(Matrix::add, Matrix::build_at, Matrix::build_at, Matrix::build_at, Matrix::build_at);
         K.add_assoc
     },
-    add_comm := λ A B i j row column => {
-        rw(Matrix::add, Matrix::build_at, Matrix::build_at);
-        K.add_comm
-    },
-    zero_add := λ A i j row column => {
-        rw(Matrix::add, Matrix::zero, Matrix::build_at, Matrix::build_at);
-        K.zero_add
-    },
+    add_comm := λ A B i j row column => { rw(Matrix::add, Matrix::build_at, Matrix::build_at); K.add_comm },
+    zero_add := λ A i j row column => { rw(Matrix::add, Matrix::zero, Matrix::build_at, Matrix::build_at); K.zero_add },
 }
 
 namespace Matrix<K: AddCommMonoid>({ m, n: ℕ }) {

@@ -130,18 +130,12 @@ theorem pull_is<R, A, X>(
 theorem coming_next<R, A>(inst source: Operator::Source<R, A>, from: R): coming(from) = match source.next(from) {
     (None, _) => [],
     (Some(a), after) => [a, ..coming(after)],
-} {
-    rw(coming_eq(from));
-    pull_is(from, _, _)
-}
+} { rw(coming_eq(from)); pull_is(from, _, _) }
 
 theorem ended_next<R, A>(inst source: Operator::Source<R, A>, from: R): ended(from) = match source.next(from) {
     (None, after) => after,
     (Some(_), after) => ended(after),
-} {
-    rw(ended_eq(from));
-    pull_is(from, _, _)
-}
+} { rw(ended_eq(from)); pull_is(from, _, _) }
 
 theorem in_turn_next<R, A, S>(
     inst source: Operator::Source<R, A>, body: A → S → S, from: R, s: S,

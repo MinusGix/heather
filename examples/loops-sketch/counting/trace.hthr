@@ -27,7 +27,7 @@ fn merge::trace<A, K: Compare>(key: A → K, xs, ys: List<A>) → Trace<K × K, 
 
 // One can look at it: 1 and 2, then 4 and 2, then 4 and 3.
 theorem look:
-    merge::trace(λ(n: ℕ) => n, [1, 4], [2, 3]) = Trace { result: [1, 2, 3, 4], asked: [(1, 2), (4, 2), (4, 3)] }
+    merge::trace(λ (n: ℕ) => n, [1, 4], [2, 3]) = Trace { result: [1, 2, 3, 4], asked: [(1, 2), (4, 2), (4, 3)] }
 {
     Refl()
 }
@@ -72,7 +72,7 @@ fn merge_twice::trace<A, K: Compare>(
 }
 
 theorem look_twice:
-    merge_twice::trace(λ(n: ℕ) => n, [1, 4], [2, 3]).asked = [(1, 2), (1, 2), (4, 2), (4, 2), (4, 3), (4, 3)]
+    merge_twice::trace(λ (n: ℕ) => n, [1, 4], [2, 3]).asked = [(1, 2), (1, 2), (4, 2), (4, 2), (4, 3), (4, 3)]
 {
     Refl()
 }

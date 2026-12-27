@@ -210,10 +210,7 @@ theorem asked_words<M: Memory>(
         rw(block_take, same_);
         Condition::skipped(never_less(n)).trans(Condition::skipped(λ zero => is_none(n, zero, eq_subst_r(λ (k: ℕ) => 0 < k, enough, one))))
     };
-    ⟨enough, {
-        rw(items_take);
-        Condition::skipped(over).trans(asks)
-    }⟩
+    ⟨enough, { rw(items_take); Condition::skipped(over).trans(asks) }⟩
 }
 
 theorem took_none<M: Memory>(w: Native::Width, m: M, a, b: u64, over: a + b < a): items_take(w, m, a, b) = (None, m) {
@@ -319,10 +316,7 @@ theorem code_gives_none<M: Remembers>(
 {
     have n_is := is_zero(n, none);
     have ⟨fits, does_⟩ := code.give_(m, at_, n, holds.left);
-    have is: items_give(w, m, at_, n) = m := {
-        rw(n_is);
-        cong(λ (n: u64) => block_give(m, at_, n), _, _, no_words(w))
-    };
+    have is: items_give(w, m, at_, n) = m := { rw(n_is); cong(λ (n: u64) => block_give(m, at_, n), _, _, no_words(w)) };
     rw(is) in does_;
     ⟨m, (holds, does_)⟩
 }
@@ -441,10 +435,7 @@ theorem take_sum<M: Memory>(m: M, a, b: u64, over: ¬(a + b < a)): block_take(m,
 
 theorem whole_take<M: Memory>(m: M, a, b: u64): items_take(Native::w64, m, a, b) = block_take(m, a, b) {
     if over: a + b < a {
-        have is: block_take(m, a, b) = (None, m) := {
-            rw(block_take);
-            Condition::taken(over)
-        };
+        have is: block_take(m, a, b) = (None, m) := { rw(block_take); Condition::taken(over) };
         took_none(Native::w64, m, a, b, over).trans(is.symm)
     } else {
         have is: items_take(Native::w64, m, a, b) = block_take(m, Native::Owning::InHeap::words_in(Native::w64, a + b), 0) := {
@@ -478,22 +469,10 @@ fn whole_words<M: Memory>(
     code: WordsDo(C, D, steady, moving, Fits),
 ) → RoutinesDo(C, D, Native::w64, steady, moving, Fits) {
     RoutinesDo::mk(
-        λ m a b fits => {
-            rw(whole_take(m, a, b));
-            code.take_(m, a, b, fits)
-        },
-        λ m b n fits => {
-            rw(whole_give(m, b, n));
-            code.give_(m, b, n, fits)
-        },
-        λ m b i fits => {
-            rw(whole_read(m, b, i));
-            code.word_(m, b, i, fits)
-        },
-        λ m b i x fits => {
-            rw(whole_write(m, b, i, x));
-            code.set_word_(m, b, i, x, fits)
-        },
+        λ m a b fits => { rw(whole_take(m, a, b)); code.take_(m, a, b, fits) },
+        λ m b n fits => { rw(whole_give(m, b, n)); code.give_(m, b, n, fits) },
+        λ m b i fits => { rw(whole_read(m, b, i)); code.word_(m, b, i, fits) },
+        λ m b i x fits => { rw(whole_write(m, b, i, x)); code.set_word_(m, b, i, x, fits) },
     )
 }
 

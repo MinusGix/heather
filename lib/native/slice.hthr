@@ -113,10 +113,7 @@ namespace Native {
             sl.start.toNat() + sl.len.toNat() <= items_in(w, sl.space.words.len())
         {
             match w {
-                w64 => {
-                    rw(in_whole_words(sl.space.words.len()));
-                    sl.there
-                },
+                w64 => { rw(in_whole_words(sl.space.words.len())); sl.there },
                 w8 => sl.there,
                 w16 => sl.there,
                 w32 => sl.there,
@@ -191,22 +188,10 @@ namespace Native {
         ): sl.put(xs).has_run(w, sl.start, sl.len) {
             have long := sl.put_words_len(xs, keeps);
             match w {
-                w64 => {
-                    rw(Space::has_run, Space::Has, long);
-                    sl.there
-                },
-                w8 => {
-                    rw(Space::has_run, long);
-                    sl.there
-                },
-                w16 => {
-                    rw(Space::has_run, long);
-                    sl.there
-                },
-                w32 => {
-                    rw(Space::has_run, long);
-                    sl.there
-                },
+                w64 => { rw(Space::has_run, Space::Has, long); sl.there },
+                w8 => { rw(Space::has_run, long); sl.there },
+                w16 => { rw(Space::has_run, long); sl.there },
+                w32 => { rw(Space::has_run, long); sl.there },
             }
         }
 
@@ -279,18 +264,9 @@ namespace Native {
                     rw(Space::has_run, Space::Has);
                     by omega
                 },
-                w8 => {
-                    rw(Space::has_run);
-                    by omega
-                },
-                w16 => {
-                    rw(Space::has_run);
-                    by omega
-                },
-                w32 => {
-                    rw(Space::has_run);
-                    by omega
-                },
+                w8 => { rw(Space::has_run); by omega },
+                w16 => { rw(Space::has_run); by omega },
+                w32 => { rw(Space::has_run); by omega },
             };
             SpaceSlice::mk(sl.space, sl.start + off, count, there)
         }

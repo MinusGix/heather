@@ -172,10 +172,7 @@ namespace Semiring<K: Semiring> {
                     rw(one_more);
                     K.symm(K.mul_add)
                 };
-                have none: f(m) * ∑ k < m - m, g(k) ≈ 0 := {
-                    rw(sub_self(m));
-                    K.mul_zero
-                };
+                have none: f(m) * ∑ k < m - m, g(k) ≈ 0 := { rw(sub_self(m)); K.mul_zero };
                 calc {
                     ∑ k < Succ(m), ∑ i < Succ(k), f(i) * g(k - i)
                         ≈ (∑ i < m, f(i) * ∑ k < m - i, g(k)) + ∑ i < Succ(m), f(i) * g(m - i) := K.add_congr(before, K.refl),

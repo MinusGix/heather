@@ -141,10 +141,7 @@ theorem insist_rule<F, A>(
     measure_induction(
         left,
         λ from => P(from, insist(left, call, less, from)),
-        λ from all => {
-            rw(insist);
-            insist_step(left, call, less, P, from, all, call(from), less(from), one(from))
-        },
+        λ from all => { rw(insist); insist_step(left, call, less, P, from, all, call(from), less(from), one(from)) },
         Succ(left(from)),
         from,
         below_next(left(from)),
@@ -256,10 +253,7 @@ theorem File::sends_all<F: TakesPart>(t: Text, file: F):
             } else {
                 match File::send_some(file, t) {
                     (answer, after) => match answer {
-                        Err(_) => ⟨t, {
-                            rw(asked);
-                            Refl()
-                        }⟩,
+                        Err(_) => ⟨t, { rw(asked); Refl() }⟩,
                         Ok(n) => {
                             have whole: F.sent(after) ++ t.drop(n.toNat()) = F.sent(file) ++ t := calc {
                                 F.sent(after) ++ t.drop(n.toNat()) = (F.sent(file) ++ t.take(n.toNat())) ++ t.drop(n.toNat()) := {
@@ -758,10 +752,7 @@ theorem Folder::places<F: TakesPart, D: Renames<F>>(disk: Folder<D>, draft: File
     rw(Folder::place);
     match D.sync(disk.raw, draft.raw) {
         (answer, after) => match answer.once() {
-            Err(_) => {
-                rw(D.removed(after, draft.raw, name));
-                Inl(synced)
-            },
+            Err(_) => { rw(D.removed(after, draft.raw, name)); Inl(synced) },
             Ok(_) => {
                 let renamed := D.renamed(after, draft.raw, name);
                 rw(synced) in renamed;

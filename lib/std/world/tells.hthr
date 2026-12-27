@@ -107,10 +107,7 @@ theorem Digits::value(
     n, place: u64, k: ℕ,
     there: place.toNat() = 10 ^ k,
 ): (n / place % 10).toNat() = n.toNat() / 10 ^ k % 10 {
-    have some: 0 < place.toNat() := {
-        rw(there);
-        ten_pow_positive(k)
-    };
+    have some: 0 < place.toNat() := { rw(there); ten_pow_positive(k) };
     BitVec::toNat_urem(n / place, 10).trans(cong(λ m => m % 10, _, _, BitVec::toNat_udiv(n, place, some).trans(cong(λ d => n.toNat() / d, _, _, there))))
 }
 

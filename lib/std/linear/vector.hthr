@@ -118,14 +118,8 @@ instance<K: AddCommMonoid, n: ℕ> AddCommMonoid<Vector<K, n>> {
         rw(Vector::add, Vector::build_at, Vector::build_at, Vector::build_at, Vector::build_at);
         K.add_assoc
     },
-    add_comm := λ x y i inside => {
-        rw(Vector::add, Vector::build_at, Vector::build_at);
-        K.add_comm
-    },
-    zero_add := λ x i inside => {
-        rw(Vector::add, Vector::zero, Vector::build_at, Vector::build_at);
-        K.zero_add
-    },
+    add_comm := λ x y i inside => { rw(Vector::add, Vector::build_at, Vector::build_at); K.add_comm },
+    zero_add := λ x i inside => { rw(Vector::add, Vector::zero, Vector::build_at, Vector::build_at); K.zero_add },
 }
 
 namespace Vector<K: AddCommMonoid>({ n: ℕ }) {
@@ -152,17 +146,11 @@ theorem Vector::dot_comm<K: CommSemiring>({ n: ℕ }, x, y: Vector<K, n>): x.dot
 
 namespace Vector<K: Semiring>({ n: ℕ }) {
     theorem dot_zero(x: Vector<K, n>): x.dot(0) ≈ 0 {
-        K.sum_zero(n, λ i inside => {
-            rw(Vector::zero_at);
-            K.mul_zero
-        })
+        K.sum_zero(n, λ i inside => { rw(Vector::zero_at); K.mul_zero })
     }
 
     theorem zero_dot(x: Vector<K, n>): (0: Vector<K, n>).dot(x) ≈ 0 {
-        K.sum_zero(n, λ i inside => {
-            rw(Vector::zero_at);
-            K.zero_mul
-        })
+        K.sum_zero(n, λ i inside => { rw(Vector::zero_at); K.zero_mul })
     }
 }
 

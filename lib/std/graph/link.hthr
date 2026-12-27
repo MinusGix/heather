@@ -66,10 +66,7 @@ namespace Link<V: Compare> {
         match f {
             [] => λ none => match none {},
             [d, ..t] with (ih) => λ m => match m {
-                Inl(same) => {
-                    rw(same);
-                    joins_self(d, t)
-                },
+                Inl(same) => { rw(same); joins_self(d, t) },
                 Inr(m) => keeps_more(d, t)(_, _, ih(m)),
             },
         }
@@ -135,10 +132,7 @@ namespace Link<V: Compare> {
                 have here: [e, ..t].label(x) = joined(t.label(e.a), t.label(e.b), t.label(x)) := Refl();
                 rw(here);
                 if moved: t.label(x) = t.label(e.b) {
-                    have first: Reaches(g, x, t.label(e.b)) := {
-                        rw(-moved);
-                        there(x)
-                    };
+                    have first: Reaches(g, x, t.label(e.b)) := { rw(-moved); there(x) };
                     have over: Reaches(g, e.b, e.a) := Undirected::back(turn, Reaches::edge(all(e, Inl(Refl()))));
                     Reaches::trans(first, Reaches::trans(Undirected::back(turn, there(e.b)), Reaches::trans(over, there(e.a))))
                 } else {

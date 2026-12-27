@@ -173,10 +173,7 @@ namespace World {
         }
     }
 
-    theorem mine_same<A>(i: About, x: A): mine(i, i, x) = [x] {
-        rw(mine, About::same_self(i));
-        Refl()
-    }
+    theorem mine_same<A>(i: About, x: A): mine(i, i, x) = [x] { rw(mine, About::same_self(i)); Refl() }
 
     theorem takes_one(
         t: Thing, r: Linux::Request, a: Linux::Reply, rest: List<Linux::Reply>,
@@ -681,10 +678,7 @@ namespace Linux {
                         rw(nine) in number;
                         have start_: start = Gpr::rdi := is_rdi(_, first.right);
                         have size_: size = Gpr::rsi := is_rsi(_, two.right);
-                        have meant': Fills::fresh(Gpr::rdi, Gpr::rsi).Meant(v.gpr) := {
-                            rw(-start_, -size_);
-                            meant
-                        };
+                        have meant': Fills::fresh(Gpr::rdi, Gpr::rsi).Meant(v.gpr) := { rw(-start_, -size_); meant };
                         have is: request(v) = Request::memory(v.gpr.rdi, v.gpr.rsi.toNat()) :=
                             asks_memory(v.gpr, v.mem, number, meant');
                         have h: (beq(answer, Fills::word(v.gpr, start)) && Fills::within(Fills::word(v.gpr, start), Fills::word(v.gpr, size).toNat(), la)) = true :=

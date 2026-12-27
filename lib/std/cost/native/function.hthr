@@ -82,10 +82,7 @@ namespace Native {
         let ⟨ok, same⟩ := formula_is(numbers(f.params)(v), p, f.ways, _, c, _, ts, found);
         Account {
             says: says(numbers(f.params)(v), f.ways, _, c)(End, done, _, no_facts), holds: λ D clock => counted(_, D, clock, f.ways, _, c)(End, done, _, _, _, _, noted_start(f.params, v), ok, λ _ _ => ()),
-            bound: {
-                rw(same);
-                le_refl(_)
-            }
+            bound: { rw(same); le_refl(_) }
         }
     }
 

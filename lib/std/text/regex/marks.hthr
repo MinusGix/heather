@@ -151,10 +151,7 @@ namespace Marks {
             None => by ground(all),
             Some(s) => {
                 let ⟨c, letter, has⟩ := starts_at(sets, w, k, s, starts, there);
-                ⟨c, letter, λ x is => {
-                    rw(is.symm) in has;
-                    LetterTest::covers_holds(all, x, has)
-                }⟩
+                ⟨c, letter, λ x is => { rw(is.symm) in has; LetterTest::covers_holds(all, x, has) }⟩
             },
         }
     }

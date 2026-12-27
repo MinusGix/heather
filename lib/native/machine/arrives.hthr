@@ -127,10 +127,7 @@ namespace Native {
             x: Bits(64), { k: ℕ },
             has: o.numbers.file(x) = Some(k),
         ): o.numbers.sorts(o.numbers.slot_of(x)) = About::together(Some(k)) {
-            have slot_eq: o.numbers.slot_of(x) = Some(k) := {
-                rw(Numbers::slot_of, has);
-                Refl()
-            };
+            have slot_eq: o.numbers.slot_of(x) = Some(k) := { rw(Numbers::slot_of, has); Refl() };
             map_eq(o.numbers.sorts, _, _, slot_eq).trans(map_eq(λ (sorts: Option<ℕ> → About) => sorts(Some(k)), _, _, stand.sorts))
         }
 

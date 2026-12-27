@@ -257,10 +257,7 @@ namespace FinSet<A: Compare> {
                 step(
                     x,
                     of(t),
-                    {
-                        rw(has_of(t, x));
-                        Increasing::head_new(h)
-                    },
+                    { rw(has_of(t, x)); Increasing::head_new(h) },
                     ih(h.snd),
                 )
             },

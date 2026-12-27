@@ -47,10 +47,7 @@ theorem taken<S>(
     now: ∀ c: ℕ, h.block(after, c) = (if same(c, b) { Some(found) } else { h.block(s, c) }),
 ): Has(h, after, b, nothing(found.len())) ∧ ∀ c: ℕ, Stays(h, s, after, c) {
     ⟨Has::mk(found, trans(_, _, _, now(b), itself(b)), new_holds(found)), λ c slots has => {
-        have other: ¬(c = b) := λ e => {
-            rw(e) in has;
-            no_block(trans(_, _, _, sym(_, _, free), has.here))
-        };
+        have other: ¬(c = b) := λ e => { rw(e) in has; no_block(trans(_, _, _, sym(_, _, free), has.here)) };
         stays(h, s, after, c, trans(_, _, _, now(c), another(other)))(slots, has)
     }⟩
 }

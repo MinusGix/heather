@@ -78,10 +78,10 @@ theorem items_ready<A>(v: RawVec<A>): v.ready().items() = v.items() {
     have size := v.slots.has_size;
     if free: v.len < v.room {
         have same: v.ready() = v := Condition::taken(free);
-        cong(λ(w: RawVec<A>) => w.items(), _, _, same)
+        cong(λ (w: RawVec<A>) => w.items(), _, _, same)
     } else {
         have same: v.ready() = v.grow() := Condition::skipped(free);
-        trans(_, _, _, cong(λ(w: RawVec<A>) => w.items(), _, _, same), cong(λ xs => written(xs), _, _, take_enough(v.slots.slots, List::replicate(v.room + 4, None), v.len, by omega)))
+        trans(_, _, _, cong(λ (w: RawVec<A>) => w.items(), _, _, same), cong(λ xs => written(xs), _, _, take_enough(v.slots.slots, List::replicate(v.room + 4, None), v.len, by omega)))
     }
 }
 
@@ -322,11 +322,8 @@ theorem then_fits<A, B, R>(
         let ⟨raw_good, same⟩ := one(r, good.left);
         let ⟨mid_good, fits⟩ := two(k.means(r), good.right);
         ⟨
-            ⟨raw_good, {
-                rw(same);
-                mid_good
-            }⟩,
-            trans(_, _, _, cong(λ b => l.means(b), _, _, same), fits),
+            ⟨raw_good, { rw(same); mid_good }⟩,
+                trans(_, _, _, cong(λ b => l.means(b), _, _, same), fits),
         ⟩
     }
 }

@@ -68,7 +68,7 @@ fn walk(e: Expr, levels: LevelExpr → LevelExpr, action: Nat → Nat → Expr, 
 
 fn shift_var(amount, d, i: Nat) → Expr { choose(le(d, i), Var(plus(i, amount)), Var(i)) }
 
-fn shift(e: Expr, amount, cutoff: Nat) → Expr { walk(e, |l: LevelExpr| l, shift_var(amount), cutoff) }
+fn shift(e: Expr, amount, cutoff: Nat) → Expr { walk(e, λ (l: LevelExpr) => l, shift_var(amount), cutoff) }
 
 fn subst_var(arg: Expr, d, i: Nat) → Expr {
     match same(d, i) {
@@ -83,7 +83,7 @@ fn subst_var(arg: Expr, d, i: Nat) → Expr {
     }
 }
 
-fn subst(body, arg: Expr) → Expr { walk(body, |l: LevelExpr| l, subst_var(arg), 0) }
+fn subst(body, arg: Expr) → Expr { walk(body, λ (l: LevelExpr) => l, subst_var(arg), 0) }
 
 // Borrow through zero bytes and trim a high byte that becomes zero.
 // Callers split off Done before requesting a predecessor.
@@ -234,7 +234,7 @@ fn expr_eq(x, y: Expr) → Bool {
 fn instantiate(t: Expr, ls: Levels) → Expr {
     match ls {
         NoneL => t,
-        MoreL(_, _) => walk(t, |l: LevelExpr| specialize(l, ls), |d: Nat, i: Nat| Var(i), 0),
+        MoreL(_, _) => walk(t, λ (l: LevelExpr) => specialize(l, ls), λ (d: Nat, i: Nat) => Var(i), 0),
     }
 }
 

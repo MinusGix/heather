@@ -33,7 +33,7 @@ fn larger(n, m: Nat) → Nat {
 // The inner lambda captures n, keeping the fold accumulator a Nat.
 // Generalizing n instead builds a chain of calls beyond the IR stack limit.
 fn subtract(n, m: Nat) → Nat {
-    (|x: Nat| match x {
+    (λ (x: Nat) => match x {
         Zero => n,
         Succ(k, ih) => Nat::pred(ih),
     })(m)
@@ -148,7 +148,7 @@ fn level_eval(l: LevelExpr, v: Nat → Nat) → Nat {
     }
 }
 
-fn floor(l: LevelExpr) → Nat { level_eval(l, |i: Nat| 0) }
+fn floor(l: LevelExpr) → Nat { level_eval(l, λ (i: Nat) => 0) }
 
 fn next_level(l: LevelExpr) → LevelExpr {
     match l {

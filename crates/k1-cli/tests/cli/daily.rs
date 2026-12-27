@@ -6,7 +6,7 @@ fn cached_opaque_cutoff() {
     let p = Project::new("cutoff");
     let base = p.put(
         "base.hthr",
-        "fn step(x: Nat) -> Nat { x } theorem witness(): 1 == 1 = Refl(1);",
+        "fn step(x: Nat) -> Nat { x } theorem witness(): 1 == 1 { Refl(1) }",
     );
     let app = p.put("src/app.hthr", "import base; fn one -> Nat { step(1) }");
     let root = p.0.to_str().unwrap();
@@ -32,7 +32,7 @@ fn cached_opaque_cutoff() {
     check(2, 0);
     fs::write(
         base,
-        "fn step(x: Nat) -> Nat { x } theorem witness(): 1 == 1 = Refl(step(1));",
+        "fn step(x: Nat) -> Nat { x } theorem witness(): 1 == 1 { Refl(step(1)) }",
     )
     .unwrap();
     check(1, 1);

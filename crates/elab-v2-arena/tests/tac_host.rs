@@ -46,7 +46,7 @@ fn inspect_backtrack_and_replay() {
     let mut m = Module::default();
     m.register_producer(Search);
     let ast = parse_file("fn f(x: Nat) -> Nat { x }
-        theorem demo(x: Nat, p: f(x) == f(x)): f(x) == f(x) = by search(f(x), p);");
+        theorem demo(x: Nat, p: f(x) == f(x)): f(x) == f(x) { by search(f(x), p) }");
     assert!(ast.errors.is_empty());
     let mut batch = Vec::new();
     m.extend_with(&ast, |d| batch.push(d)).unwrap();
@@ -72,7 +72,7 @@ fn rollback_cannot_refund_requests_or_bypass_final_check() {
     }
     let mut m = Module::default();
     m.register_producer(Substitute);
-    let ast = parse_file("theorem bad(p: 1 == 1): 1 == 1 = by substitute(p);");
+    let ast = parse_file("theorem bad(p: 1 == 1): 1 == 1 { by substitute(p) }");
     assert!(ast.errors.is_empty());
     let error = m.extend(&ast).unwrap_err();
     assert_eq!(error.message, "K1 rejected declaration");

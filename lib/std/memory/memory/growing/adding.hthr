@@ -265,14 +265,8 @@ theorem Growing::new_piece_right(
         heap: heap,
         none: λ _ => Refl(),
         serves: λ n enough some => new_serves(part, room, t.region, n, enough, some),
-        here: {
-            rw(after);
-            here
-        },
-        others: {
-            rw(after);
-            others
-        },
+        here: { rw(after); here },
+        others: { rw(after); others },
         long: Refl(),
         linux: linux
     }
@@ -303,19 +297,10 @@ theorem Growing::put_right(
     have there: i.toNat() < h.space.words.len() := eq_subst_l(λ (n: ℕ) => i.toNat() < n, h.known, low);
     have ⟨words, long⟩ := h.put_is(i, x, low, there);
     PutThere {
-        here: {
-            rw(words);
-            nth_put_at_same(h.space.words, i.toNat(), x, there)
-        },
-        others: λ k not => {
-            rw(words);
-            nth_put_at_other(h.space.words, i.toNat(), x, there, k, not)
-        },
+        here: { rw(words); nth_put_at_same(h.space.words, i.toNat(), x, there) },
+        others: λ k not => { rw(words); nth_put_at_other(h.space.words, i.toNat(), x, there, k, not) },
         long: long,
-        linux: {
-            rw(Growing::put);
-            if on: i < h.long { Refl() } else { Refl() }
-        }
+        linux: { rw(Growing::put); if on: i < h.long { Refl() } else { Refl() } }
     }
 }
 
@@ -492,10 +477,7 @@ theorem Cant::grew(
     match why {
         Inl(said) =>
             Inl(eq_subst_r(λ (x: u64) => Refused(a.space.linux, after, a.long.toNat(), x, pages), same, said.grew(pre))),
-        Inr(over) => {
-            rw(same) in over;
-            Inr(over)
-        },
+        Inr(over) => { rw(same) in over; Inr(over) },
     }
 }
 
@@ -558,10 +540,7 @@ theorem added_right(
             have first: after.space.words.get(0) = Some(after.pieces()) := after.at_is(0, by omega);
             have is: after.pieces() = BitVec::ofNat(ps.len()) :=
                 Option::some_inj(_, _, Eq::trans(first, more.first(0, by omega).trans(held.number)));
-            have k_is: after.pieces().toNat() = ps.len() := {
-                rw(is);
-                BitVec::toNat_ofNat(64, ps.len(), by omega)
-            };
+            have k_is: after.pieces().toNat() = ps.len() := { rw(is); BitVec::toNat_ofNat(64, ps.len(), by omega) };
             let a := Growing::set_up_right(h, after, ps, held, count, few, some, more, room, after.pieces(), k_is);
             have after_long: Growing::set_up(after, after.pieces(), h.long, count).long.toNat() = h.long.toNat() + 512 * count.toNat() :=
                 cong(λ (x: u64) => x.toNat(), _, _, a.long).trans(long);
@@ -757,10 +736,7 @@ theorem Growing::try_size_right(
                                 false_elim(by omega)
                             },
                         };
-                        have bounded_g: size.toNat() <= larger_nat(g.long.toNat() / 512, 16) := {
-                            rw(g_long);
-                            bounded
-                        };
+                        have bounded_g: size.toNat() <= larger_nat(g.long.toNat() / 512, 16) := { rw(g_long); bounded };
                         Inl(so_far.grew.then(no.refused_doubling(bounded_g, by omega)))
                     },
                     Inr(over) => Inr(λ least_fits => {
@@ -958,10 +934,7 @@ theorem Growing::add_large_right(
                 if P < 16 { false_elim(by omega) } else { by omega }
             }
         };
-        have ge_p: P <= larger_nat(P, 16) := {
-            rw(larger_nat);
-            if P < 16 { by omega } else { by omega }
-        };
+        have ge_p: P <= larger_nat(P, 16) := { rw(larger_nat); if P < 16 { by omega } else { by omega } };
         if c_outer: larger(h.long >> 9, 16) < least {
             have f_eq: first = least := larger_eq_right(larger(h.long >> 9, 16), least, c_outer);
             rw(f_eq);
@@ -969,10 +942,7 @@ theorem Growing::add_large_right(
         } else {
             have f_eq: first = larger(h.long >> 9, 16) := larger_eq_left(larger(h.long >> 9, 16), least, c_outer);
             rw(f_eq);
-            have bound_m: larger_nat(P, 16) <= M := {
-                rw(larger_nat);
-                if P < 16 { by omega } else { by omega }
-            };
+            have bound_m: larger_nat(P, 16) <= M := { rw(larger_nat); if P < 16 { by omega } else { by omega } };
             ⟨by omega, Inl(by omega), λ _ => by omega, λ _ => Inl(by omega), Inr(by omega)⟩
         }
     });

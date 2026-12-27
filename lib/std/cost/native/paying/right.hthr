@@ -102,10 +102,7 @@ namespace Native {
 
     fn put(env: Open, n, x: ℕ) → Open { λ i => if same(i, n) { x } else { env(i) } }
 
-    theorem put_there(env: Open, n, x: ℕ): put(env, n, x)(n) = x {
-        rw(put, same_self(n));
-        Refl()
-    }
+    theorem put_there(env: Open, n, x: ℕ): put(env, n, x)(n) = x { rw(put, same_self(n)); Refl() }
 
     theorem put_below(env: Open, n, x: ℕ): Agree(n, env, put(env, n, x)) {
         λ i small => match is: same(i, n) {
@@ -144,10 +141,7 @@ namespace Native {
                 let others := ih(put(env, n, x), Succ(n), v.snd, b, λ i small => agree(i, by omega));
                 have here: b(n) = x :=
                     agree(n, (by omega: n < n + Succ(rest.len()))).trans(put_all_below(rest, put(env, n, x), Succ(n), v.snd, n, (by omega: n < Succ(n))).trans(put_there(env, n, x)));
-                have is: Worth(b, open_number(n), x) := {
-                    rw(-here);
-                    worth_open(b, n)
-                };
+                have is: Worth(b, open_number(n), x) := { rw(-here); worth_open(b, n) };
                 let one := opened_one_means(t, v.fst, b, n, is);
                 ⟨⟨one.left, others.left⟩, together_hold(b, _, _, one.right, others.right)⟩
             },
@@ -406,10 +400,7 @@ namespace Native {
                             behind_right(said_by(known, o)(xs), filed(step.facts, seen.facts), step.later ++ seen.later, Succ(seen.next), spend(seen.spent, p.op(o)), t + p.op(o), said_by_holds(here.values, o, xs, h.fst), filed_true(b, _, _, new.facts, here.facts), all_later_together(b, _, _, new.later, here.later), spend_worth(here.spent, p.op(o)));
                         Stands { values: knows_push(here.values, _, _, new.known), facts: so.facts, later: so.later, spent: so.spent }
                     },
-                    {
-                        rw(after);
-                        works_later(to_now, (by omega: seen.next <= Succ(seen.next)), outs)(k, Q, works)
-                    },
+                    { rw(after); works_later(to_now, (by omega: seen.next <= Succ(seen.next)), outs)(k, Q, works) },
                     none,
                     r,
                     h.snd,
@@ -450,10 +441,7 @@ namespace Native {
                                     behind_right(new, seen.facts, seen.later, seen.next, _, t + p.test, when_yes(_, test), here.facts, here.later, spend_worth(here.spent, p.test));
                                 Stands { values: here.values, facts: so.facts, later: so.later, spent: so.spent }
                             },
-                            {
-                                rw(same);
-                                works
-                            },
+                            { rw(same); works },
                             none,
                             r,
                             h,
@@ -485,10 +473,7 @@ namespace Native {
                                     behind_right(new, seen.facts, seen.later, seen.next, _, t + p.test, when_no(_, test), here.facts, here.later, spend_worth(here.spent, p.test));
                                 Stands { values: here.values, facts: so.facts, later: so.later, spent: so.spent }
                             },
-                            {
-                                rw(same);
-                                works
-                            },
+                            { rw(same); works },
                             none,
                             r,
                             h,
@@ -576,10 +561,7 @@ namespace Native {
                         let ⟨values, types⟩ := opened_mean(us, env, next, s, c, on_own);
                         have there: c(last) = t :=
                             agree(last, (by omega: last < Succ(last))).trans(put_there(own, last, t));
-                        have spent: Worth(c, open_number(last), t) := {
-                            rw(-there);
-                            worth_open(c, last)
-                        };
+                        have spent: Worth(c, open_number(last), t) := { rw(-there); worth_open(c, last) };
                         Stands {
                             values: knows_push_all(c, us)(ts, known, e, opened(us)(next), s, here.values, values),
                             facts: filed_true(c, _, _, facts_of_hold(says(c, old, opened(us)(next), s, open_number(last), t, values, spent), mine, kept), filed_true(c, _, _, types, here.facts)), later: here.later, spent: spent

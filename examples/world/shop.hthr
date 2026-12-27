@@ -88,7 +88,8 @@ theorem serve_next<R: Read, L: Write, W: Write>(
 theorem serve_careful<R: Read, L: Write, W: Write>(orders: R, log: L, out: W):
     Honest(serve(orders, Logged::new(log, out)).snd.snd.order)
 {
-    let Careful := λ(orders: R) => ∀ shop: Logged<L, W>, Honest(shop.order) → Honest(serve(orders, shop).snd.snd.order);
+    let Careful :=
+        λ (orders: R) => ∀ shop: Logged<L, W>, Honest(shop.order) → Honest(serve(orders, shop).snd.snd.order);
     (Read::induct(
         Careful,
         λ orders later shop h => {

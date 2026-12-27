@@ -303,10 +303,7 @@ namespace Filling {
         is: t = file.text(),
         inside: n <= t.len(),
     ): t.take(n) = file.page.take(n) {
-        have short: n <= file.used.toNat() := {
-            rw(is, text) in inside;
-            by omega
-        };
+        have short: n <= file.used.toNat() := { rw(is, text) in inside; by omega };
         rw(is);
         take_take(file.page, file.used.toNat(), n, short)
     }
@@ -464,10 +461,7 @@ namespace LineFile {
         if last: end = 0 {
             have stopped := found.left(last);
             have none: file.left() = 0 := by ground(left, Input::left, stopped);
-            have less: file.left() < before := {
-                rw(none);
-                some
-            };
+            have less: file.left() < before := { rw(none); some };
             if file.file.inner.raw.used = 0 { ⟨(), ()⟩ } else { ⟨Inr(stopped), less⟩ }
         } else {
             let ⟨full, less⟩ := found.right(last);

@@ -27,7 +27,16 @@ fn hslot(r: Nat) → Slot {
 }
 
 theorem slot_same_self(s: Slot): s.same(s) = True {
-    match s { S0 => Refl(), S1 => Refl(), S2 => Refl(), S3 => Refl(), S4 => Refl(), S5 => Refl(), S6 => Refl(), S7 => Refl() }
+    match s {
+        S0 => Refl(),
+        S1 => Refl(),
+        S2 => Refl(),
+        S3 => Refl(),
+        S4 => Refl(),
+        S5 => Refl(),
+        S6 => Refl(),
+        S7 => Refl(),
+    }
 }
 
 theorem bool_sym(a, b: Bool, p: a = b): b = a {
@@ -35,12 +44,25 @@ theorem bool_sym(a, b: Bool, p: a = b): b = a {
 }
 
 theorem env_set_self(env: Env(), s: Slot, v: BitVec(64)): env_set(env, s, v)(s) = v {
-    j(bool_sym(s.same(s), True, slot_same_self(s)), λ b _ => (match b { True => v, False => env(s) }) = v, Refl())
+    j(
+        bool_sym(s.same(s), True, slot_same_self(s)),
+        λ b _ => (match b {
+            True => v,
+            False => env(s),
+        }) = v,
+        Refl(),
+    )
 }
 
-theorem env_set_diff(env: Env(), s, q: Slot, v: BitVec(64), ne: s.same(q) = False):
-    env_set(env, s, v)(q) = env(q) {
-    j(bool_sym(s.same(q), False, ne), λ b _ => (match b { True => v, False => env(q) }) = env(q), Refl())
+theorem env_set_diff(env: Env(), s, q: Slot, v: BitVec(64), ne: s.same(q) = False): env_set(env, s, v)(q) = env(q) {
+    j(
+        bool_sym(s.same(q), False, ne),
+        λ b _ => (match b {
+            True => v,
+            False => env(q),
+        }) = env(q),
+        Refl(),
+    )
 }
 
 inductive HExpr {
@@ -65,35 +87,35 @@ fn compile_hexpr(e: HExpr, dst: Nat) → FCmd {
         HVar(k) => FReload(hslot(dst), k),
         HBin(op, l, r) =>
             FSeq(compile_hexpr(l, dst),
-            FSeq(compile_hexpr(r, dst + 1),
-                 FBase(CStmt(Bin(hslot(dst), op, Var(hslot(dst)), Var(hslot(dst + 1))))))),
+                FSeq(compile_hexpr(r, dst + 1),
+                    FBase(CStmt(Bin(hslot(dst), op, Var(hslot(dst)), Var(hslot(dst + 1))))))),
         HShiftImm(op, a, amt) =>
             FSeq(compile_hexpr(a, dst),
-                 FBase(CShiftImm(hslot(dst), op, Var(hslot(dst)), amt))),
+                FBase(CShiftImm(hslot(dst), op, Var(hslot(dst)), amt))),
         HSelectEq(a, b, t, f) =>
             FSeq(compile_hexpr(a, dst),
-            FSeq(compile_hexpr(b, dst + 1),
-            FSeq(compile_hexpr(t, dst + 2),
-            FSeq(compile_hexpr(f, dst + 3),
-                 FBase(CStmt(SelectEq(hslot(dst), Var(hslot(dst)), Var(hslot(dst + 1)),
-                     Var(hslot(dst + 2)), Var(hslot(dst + 3))))))))),
+                FSeq(compile_hexpr(b, dst + 1),
+                    FSeq(compile_hexpr(t, dst + 2),
+                        FSeq(compile_hexpr(f, dst + 3),
+                            FBase(CStmt(SelectEq(hslot(dst), Var(hslot(dst)), Var(hslot(dst + 1)),
+                                Var(hslot(dst + 2)), Var(hslot(dst + 3))))))))),
         HSelectLt(a, b, t, f) =>
             FSeq(compile_hexpr(a, dst),
-            FSeq(compile_hexpr(b, dst + 1),
-            FSeq(compile_hexpr(t, dst + 2),
-            FSeq(compile_hexpr(f, dst + 3),
-                 FBase(CStmt(SelectLt(hslot(dst), Var(hslot(dst)), Var(hslot(dst + 1)),
-                     Var(hslot(dst + 2)), Var(hslot(dst + 3))))))))),
+                FSeq(compile_hexpr(b, dst + 1),
+                    FSeq(compile_hexpr(t, dst + 2),
+                        FSeq(compile_hexpr(f, dst + 3),
+                            FBase(CStmt(SelectLt(hslot(dst), Var(hslot(dst)), Var(hslot(dst + 1)),
+                                Var(hslot(dst + 2)), Var(hslot(dst + 3))))))))),
         HLoad(a) =>
             FSeq(compile_hexpr(a, dst),
-                 FBase(CLoad(hslot(dst), hslot(dst)))),
+                FBase(CLoad(hslot(dst), hslot(dst)))),
         HLoad8(a) =>
             FSeq(compile_hexpr(a, dst),
-                 FBase(CLoadByte(hslot(dst), hslot(dst)))),
+                FBase(CLoadByte(hslot(dst), hslot(dst)))),
         HIndexLoad(b, i) =>
             FSeq(compile_hexpr(b, dst),
-            FSeq(compile_hexpr(i, dst + 1),
-                 FBase(CIndexedLoad(hslot(dst), hslot(dst), hslot(dst + 1))))),
+                FSeq(compile_hexpr(i, dst + 1),
+                    FBase(CIndexedLoad(hslot(dst), hslot(dst), hslot(dst + 1))))),
     }
 }
 
@@ -142,44 +164,44 @@ fn compile_hcmd(c: HCmd) → FCmd {
         HSet(k, e) => FSeq(compile_hexpr(e, 0), FSpill(S0, k)),
         HStore(b, v) =>
             FSeq(compile_hexpr(b, 0),
-            FSeq(compile_hexpr(v, 1),
-                 FBase(CStore(S0, S1)))),
+                FSeq(compile_hexpr(v, 1),
+                    FBase(CStore(S0, S1)))),
         HStore8(b, v) =>
             FSeq(compile_hexpr(b, 0),
-            FSeq(compile_hexpr(v, 1),
-                 FBase(CStoreByte(S0, S1)))),
+                FSeq(compile_hexpr(v, 1),
+                    FBase(CStoreByte(S0, S1)))),
         HSeq(c1, c2) => FSeq(compile_hcmd(c1), compile_hcmd(c2)),
         HIfNz(cond, t, e) =>
             FSeq(compile_hexpr(cond, 0),
-                 FIfNz(S0, compile_hcmd(t), compile_hcmd(e))),
+                FIfNz(S0, compile_hcmd(t), compile_hcmd(e))),
         HWhileNz(cond, body) =>
             FSeq(compile_hexpr(cond, 0),
-                 FWhileNz(S0, FSeq(compile_hcmd(body), compile_hexpr(cond, 0)))),
+                FWhileNz(S0, FSeq(compile_hcmd(body), compile_hexpr(cond, 0)))),
         HCall0(dst, tgt) =>
             FSeq(FCall(tgt),
-                 FSpill(S0, dst)),
+                FSpill(S0, dst)),
         HCall1(dst, tgt, a0) =>
             FSeq(compile_hexpr(a0, 0),
-            FSeq(FCall(tgt),
-                 FSpill(S0, dst))),
+                FSeq(FCall(tgt),
+                    FSpill(S0, dst))),
         HCall2(dst, tgt, a0, a1) =>
             FSeq(compile_hexpr(a0, 0),
-            FSeq(compile_hexpr(a1, 1),
-            FSeq(FCall(tgt),
-                 FSpill(S0, dst)))),
+                FSeq(compile_hexpr(a1, 1),
+                    FSeq(FCall(tgt),
+                        FSpill(S0, dst)))),
         HCall3(dst, tgt, a0, a1, a2) =>
             FSeq(compile_hexpr(a0, 0),
-            FSeq(compile_hexpr(a1, 1),
-            FSeq(compile_hexpr(a2, 2),
-            FSeq(FCall(tgt),
-                 FSpill(S0, dst))))),
+                FSeq(compile_hexpr(a1, 1),
+                    FSeq(compile_hexpr(a2, 2),
+                        FSeq(FCall(tgt),
+                            FSpill(S0, dst))))),
         HCall4(dst, tgt, a0, a1, a2, a3) =>
             FSeq(compile_hexpr(a0, 0),
-            FSeq(compile_hexpr(a1, 1),
-            FSeq(compile_hexpr(a2, 2),
-            FSeq(compile_hexpr(a3, 3),
-            FSeq(FCall(tgt),
-                 FSpill(S0, dst)))))),
+                FSeq(compile_hexpr(a1, 1),
+                    FSeq(compile_hexpr(a2, 2),
+                        FSeq(compile_hexpr(a3, 3),
+                            FSeq(FCall(tgt),
+                                FSpill(S0, dst)))))),
     }
 }
 
@@ -189,8 +211,11 @@ theorem succ_le_succ(a, b: Nat, h: a <= b): Succ(a) <= Succ(b) { by omega }
 
 // Each constructor pays at least one unit, independently of its children.
 theorem fuel_leaf: 1 <= 2 { by omega }
+
 theorem fuel_var: 1 <= 1 { by omega }
+
 theorem fuel_two(n: Nat): 1 <= n + 2 { by omega }
+
 theorem fuel_four(n: Nat): 1 <= n + 4 { by omega }
 
 theorem hexpr_fuel_ge1(e: HExpr): 1 <= hexpr_fuel(e) {

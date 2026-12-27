@@ -88,15 +88,9 @@ namespace Place {
 
     theorem up_to_trans({ a, m, b: Place }, f: a.UpTo(m), g: m.UpTo(b)): a.UpTo(b) {
         match f {
-            Inl(same) => {
-                rw(same) in g;
-                g
-            },
+            Inl(same) => { rw(same) in g; g },
             Inr(before) => match g {
-                Inl(same) => {
-                    rw(same);
-                    Inr(before)
-                },
+                Inl(same) => { rw(same); Inr(before) },
                 Inr(later) => Inr(lt_trans(_, _, _, later, before)),
             },
         }
@@ -187,10 +181,7 @@ namespace Marked {
                     have on := q.goes_on(a.after(), a, goes);
                     match a {
                         Place { behind, ahead } => match ahead {
-                            [] => {
-                                rw(p.next_none) in there;
-                                match there {}
-                            },
+                            [] => { rw(p.next_none) in there; match there {} },
                             [c, ..rest] => match on {
                                 Inl(same) => {
                                     have same: Succ(rest.len()) = rest.len() :=
@@ -264,10 +255,7 @@ namespace Pattern {
         match n {
             0 => λ same => Inl(same.symm),
             n + 1 with (ih) => λ ⟨m, x, run⟩ => match p.goes_on(a, m, x) {
-                Inl(same) => {
-                    rw(same) in run;
-                    ih(run)
-                },
+                Inl(same) => { rw(same) in run; ih(run) },
                 Inr(before) => Inr(⟨m, before, x, n, run⟩),
             },
         }
@@ -282,10 +270,7 @@ namespace Marked {
 
     theorem before_then({ a, m, b: Place }, f: a.Before(m), g: m.UpTo(b)): a.Before(b) {
         match g {
-            Inl(same) => {
-                rw(same);
-                f
-            },
+            Inl(same) => { rw(same); f },
             Inr(later) => lt_trans(_, _, _, later, f),
         }
     }
@@ -318,10 +303,7 @@ namespace Marked {
                     ⟨less, Inr(⟨can, [c], ⟨Refl(), Refl()⟩, c, Refl(), by ground(low), by ground(high)⟩)⟩
                 },
                 λ ⟨before, h⟩ => match h {
-                    Inl(⟨_, same⟩) => {
-                        rw(same) in before;
-                        false_elim(Place::not_before_itself(before))
-                    },
+                    Inl(⟨_, same⟩) => { rw(same) in before; false_elim(Place::not_before_itself(before)) },
                     Inr(⟨can, w, over, d, one, low, high⟩) => {
                         rw(one) in over;
                         have ⟨same, on⟩ := Pattern::over_letter.mp(over);
@@ -333,10 +315,7 @@ namespace Marked {
             ⟩,
             At(_) => λ enters b => ⟨λ h => match h {}, λ ⟨before, h⟩ => match h {
                 Inl(h) => match h {},
-                Inr(⟨_, same, _⟩) => {
-                    rw(-same) in before;
-                    false_elim(Place::not_before_itself(before))
-                },
+                Inr(⟨_, same, _⟩) => { rw(-same) in before; false_elim(Place::not_before_itself(before)) },
             }⟩,
             Seq(p, q) with (f, g) => λ enters b => {
                 let on :=
@@ -376,10 +355,7 @@ namespace Marked {
                                     rw(same) in y;
                                     first(Bool::or_true_iff(_, _).mpr(Inl(p.ends_iff(a).mp(x))), y)
                                 },
-                                Inr(later) => Inl(⟨m, f(enters, m).mpr(⟨later, Inl(x)⟩), {
-                                    rw(same_q);
-                                    y
-                                }⟩),
+                                Inr(later) => Inl(⟨m, f(enters, m).mpr(⟨later, Inl(x)⟩), { rw(same_q); y }⟩),
                             },
                             Inl(Inr(y)) => Inr(g(_, b).mpr(⟨before, Inl(y)⟩)),
                             Inr(⟨can, m, x, y⟩) => match p.pattern().goes_on(a, m, x) {
@@ -389,10 +365,7 @@ namespace Marked {
                                     have stays := stays_iff(p.pattern(), a).mp(x);
                                     first(Bool::or_true_iff(_, _).mpr(Inr(Bool::and_true_iff(_, _).mpr(⟨can, stays⟩))), y)
                                 },
-                                Inr(later) => Inl(⟨m, f(enters, m).mpr(⟨later, Inr(⟨can, x⟩)⟩), {
-                                    rw(same_q);
-                                    y
-                                }⟩),
+                                Inr(later) => Inl(⟨m, f(enters, m).mpr(⟨later, Inr(⟨can, x⟩)⟩), { rw(same_q); y }⟩),
                             },
                         }
                     },
@@ -439,15 +412,9 @@ namespace Marked {
                     },
                     λ ⟨before, h⟩ => {
                         have first: on = true → Pattern::Star(p.pattern()).Goes(a, b) → t.read(Side::seen(first(behind)), c)(enters).From(next, b) := λ on ⟨n, run⟩ => match Pattern::star_goes_on(n, run) {
-                            Inl(same) => {
-                                rw(same) in before;
-                                false_elim(Place::not_before_itself(before))
-                            },
+                            Inl(same) => { rw(same) in before; false_elim(Place::not_before_itself(before)) },
                             Inr(⟨m, later, goes, y⟩) =>
-                                ⟨m, f(_, m).mpr(⟨later, Inr(⟨on, goes⟩)⟩), {
-                                    rw(same_p);
-                                    y
-                                }⟩,
+                                ⟨m, f(_, m).mpr(⟨later, Inr(⟨on, goes⟩)⟩), { rw(same_p); y }⟩,
                         };
                         match h {
                             Inl(⟨m, x, y⟩) => match p.from_goes_on(a, m, x) {
@@ -456,10 +423,7 @@ namespace Marked {
                                     rw(same) in y;
                                     first(Bool::or_true_iff(_, _).mpr(Inr(p.ends_iff(a).mp(x))), y)
                                 },
-                                Inr(later) => ⟨m, f(_, m).mpr(⟨later, Inl(x)⟩), {
-                                    rw(same_p);
-                                    y
-                                }⟩,
+                                Inr(later) => ⟨m, f(_, m).mpr(⟨later, Inl(x)⟩), { rw(same_p); y }⟩,
                             },
                             Inr(⟨can, y⟩) => first(Bool::or_true_iff(_, _).mpr(Inl(can)), y),
                         }
@@ -799,10 +763,7 @@ namespace Marked {
                     have reads := t.read_iff(true, behind := behind, c := c, rest := rest);
                     // Nothing ends here, so each way from `a` reads the letter.
                     have further: ∀ b: Place, a.UpTo(b) → t.From(a, b) ∨ t.pattern().Goes(a, b) → a.Before(b) := λ b on h => match on {
-                        Inl(same) => {
-                            rw(same) in h;
-                            by ground(here.mpr(h), done)
-                        },
+                        Inl(same) => { rw(same) in h; by ground(here.mpr(h), done) },
                         Inr(before) => before,
                     };
                     ih([c, ..behind], u).trans(⟨
@@ -815,10 +776,7 @@ namespace Marked {
                                 rw(same) in begins;
                                 Inr(Inr(Inl(Pattern::one_begins_iff.mpr(begins))))
                             },
-                            Inr(Inr(later)) => {
-                                rw(same) in later;
-                                Inr(Inr(Inr(later)))
-                            },
+                            Inr(Inr(later)) => { rw(same) in later; Inr(Inr(Inr(later))) },
                         },
                         λ h => match h {
                             Inl(⟨b, from⟩) =>
@@ -829,10 +787,7 @@ namespace Marked {
                                 rw(-same) in begins;
                                 Inr(Inl(Pattern::one_begins_iff.mp(begins)))
                             },
-                            Inr(Inr(Inr(later))) => {
-                                rw(-same) in later;
-                                Inr(Inr(later))
-                            },
+                            Inr(Inr(Inr(later))) => { rw(-same) in later; Inr(Inr(later)) },
                         },
                     ⟩)
                 }

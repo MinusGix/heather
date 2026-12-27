@@ -406,10 +406,7 @@ theorem reply_refused_doubling_of_granted(
                 if eq2: reply.word = start { false_elim(eq_(eq2)) } else { false_elim(by omega) }
             }
         },
-        _ => {
-            rw(reply_granted) in ok;
-            false_elim(by omega)
-        },
+        _ => { rw(reply_granted) in ok; false_elim(by omega) },
     }
 }
 
@@ -469,10 +466,7 @@ theorem Grew_from::same(
     Grew_from::mk(
         [],
         linux,
-        {
-            rw(long);
-            by omega
-        },
+        { rw(long); by omega },
         le_refl(0),
         le_refl(0),
         (),
@@ -750,14 +744,8 @@ theorem Growth_bound::normal_step(
         doubling(k1, low, cnt, size) => {
             if half: 2 * P <= M {
                 have big_c := step_double(half);
-                have ge_p: P <= count := {
-                    rw(larger_nat) in big_c;
-                    if P < 16 { by omega } else { by omega }
-                };
-                have ge_16: 16 <= count := {
-                    rw(larger_nat) in big_c;
-                    if P < 16 { by omega } else { by omega }
-                };
+                have ge_p: P <= count := { rw(larger_nat) in big_c; if P < 16 { by omega } else { by omega } };
+                have ge_16: 16 <= count := { rw(larger_nat) in big_c; if P < 16 { by omega } else { by omega } };
                 match size {
                     Inl(z) => {
                         have k1_is: Succ(k1) = 1 := by omega;

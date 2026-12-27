@@ -413,7 +413,7 @@ theorem in_use<S>(h: Heap<S>, s: S, mine: Vecs):
                     Inl(e) =>
                         λ _ => ⟨xs ++ all.fst.rest, chain(map_eq(h.block(s), _, _, e), hidden_some(all.fst.there).right)⟩,
                     Inr(ne) =>
-                        λ yes => ih(regs, all.snd, b, chain(flip(map_eq(λ(c: Bool) => if c { true } else { among(regs)(b) }, _, _, apart_no(ne))), yes)),
+                        λ yes => ih(regs, all.snd, b, chain(flip(map_eq(λ (c: Bool) => if c { true } else { among(regs)(b) }, _, _, apart_no(ne))), yes)),
                 },
             },
         },
@@ -435,7 +435,7 @@ theorem moved<S>(h: Heap<S>, s, after: S, mine: Vecs):
         [xs, ..mine] with (ih) => λ regs => match regs {
             [] => λ e => match e {},
             [p, ..regs] => λ all kept => (
-                shown_same(xs, p, outside(h, s, regs), outside(h, after, regs), λ b o => map_eq(hides(among(regs)(b)), _, _, kept(b, map_eq(λ(c: Bool) => if c { true } else { among(regs)(b) }, _, _, o))), all.fst),
+                shown_same(xs, p, outside(h, s, regs), outside(h, after, regs), λ b o => map_eq(hides(among(regs)(b)), _, _, kept(b, map_eq(λ (c: Bool) => if c { true } else { among(regs)(b) }, _, _, o))), all.fst),
                 ih(regs, all.snd, λ b a => kept(b, among_yes(a))),
             ),
         },
@@ -449,7 +449,7 @@ theorem store_end(xs: List<u64>, y: u64, rest: List<u64>, x: u64):
 {
     match xs {
         [] => Refl(),
-        [a, .._] with (ih) => map_eq(λ(t: List<u64>) => [a, ..t], _, _, ih),
+        [a, .._] with (ih) => map_eq(λ (t: List<u64>) => [a, ..t], _, _, ih),
     }
 }
 
@@ -458,7 +458,7 @@ theorem over_long(xs: List<u64>): (ys: List<u64>) → over(xs)(ys).len() = ys.le
         [] => λ ys => Refl(),
         [x, .._] with (ih) => λ ys => match ys {
             [] => Refl(),
-            [_, ..ys] => map_eq(λ(n: ℕ) => Succ(n), _, _, ih(ys)),
+            [_, ..ys] => map_eq(λ (n: ℕ) => Succ(n), _, _, ih(ys)),
         },
     }
 }
@@ -470,7 +470,7 @@ theorem over_is(xs: List<u64>): (ys: List<u64>) → xs.len() <= ys.len() → ∃
             [] => λ big => false_elim(by omega),
             [_, ..ys] => λ big => {
                 have ⟨rest, e⟩ := ih(ys, by omega);
-                ⟨rest, map_eq(λ(t: List<u64>) => [x, ..t], _, _, e)⟩
+                ⟨rest, map_eq(λ (t: List<u64>) => [x, ..t], _, _, e)⟩
             },
         },
     }
@@ -507,23 +507,23 @@ theorem store_long(ys: List<u64>, x: u64): (n: ℕ) → store_at(ys, x)(n).len()
         [] => λ _ => Refl(),
         [y, .._] with (ih) => λ n => match n {
             0 => Refl(),
-            n + 1 => map_eq(λ(k: ℕ) => Succ(k), _, _, ih(n)),
+            n + 1 => map_eq(λ (k: ℕ) => Succ(k), _, _, ih(n)),
         },
     }
 }
 
 theorem self_yes<A>(b: ℕ, x, y: A): (if same(b, b) { x } else { y }) = x {
-    map_eq(λ(c: Bool) => if c { x } else { y }, _, _, std::num::nat::same_self(b))
+    map_eq(λ (c: Bool) => if c { x } else { y }, _, _, std::num::nat::same_self(b))
 }
 
 theorem if_no<A>({ b: Bool }, { x, y: A }, h: b = false): (if b { x } else { y }) = y {
-    map_eq(λ(c: Bool) => if c { x } else { y }, _, _, h)
+    map_eq(λ (c: Bool) => if c { x } else { y }, _, _, h)
 }
 
 theorem len_snoc(xs: List<u64>, x: u64): (xs ++ [x]).len() = Succ(xs.len()) {
     match xs {
         [] => Refl(),
-        [_, .._] with (ih) => map_eq(λ(n: ℕ) => Succ(n), _, _, ih),
+        [_, .._] with (ih) => map_eq(λ (n: ℕ) => Succ(n), _, _, ih),
     }
 }
 
@@ -544,15 +544,15 @@ theorem put_right<S>(
     have held: or_nil(h.block(s, p.block)) = xs ++ lies.rest := map_eq(or_nil, _, _, lies.there);
     let ys := store_at(or_nil(h.block(s, p.block)), x)(p.len);
     have is: ys = (xs ++ [x]) ++ r :=
-        chain(map_eq(λ(t: List<u64>) => store_at(t, x)(p.len), _, _, chain(held, map_eq(λ(t: List<u64>) => xs ++ t, _, _, e))), chain(map_eq(store_at(xs ++ [y, ..r], x), _, _, flip(lies.long)), store_end(xs, y, r, x)));
+        chain(map_eq(λ (t: List<u64>) => store_at(t, x)(p.len), _, _, chain(held, map_eq(λ (t: List<u64>) => xs ++ t, _, _, e))), chain(map_eq(store_at(xs ++ [y, ..r], x), _, _, flip(lies.long)), store_end(xs, y, r, x)));
     have long: ys.len() = (xs ++ lies.rest).len() :=
-        chain(store_long(_, x)(p.len), map_eq(λ(t: List<u64>) => t.len(), _, _, held));
+        chain(store_long(_, x)(p.len), map_eq(λ (t: List<u64>) => t.len(), _, _, held));
     have one_more: (xs ++ [x]).len() = Succ(p.len) :=
-        chain(len_snoc(xs, x), map_eq(λ(n: ℕ) => Succ(n), _, _, lies.long));
+        chain(len_snoc(xs, x), map_eq(λ (n: ℕ) => Succ(n), _, _, lies.long));
     have wrote: (∀ c: ℕ, h.block(h.store(s, p.block, ys), c) = (if same(c, p.block) { Some(ys) } else { h.block(s, c) })) :=
         h.stored(s, p.block, xs ++ lies.rest, ys, lies.there, long);
     Went::mk(
-        Lies::mk(r, chain(wrote(p.block), chain(self_yes(p.block, Some(ys), _), map_eq(λ(t: List<u64>) => Some(t), _, _, is))), one_more, chain(flip(map_eq(λ(t: List<u64>) => t.len(), _, _, is)), chain(long, whole))),
+        Lies::mk(r, chain(wrote(p.block), chain(self_yes(p.block, Some(ys), _), map_eq(λ (t: List<u64>) => Some(t), _, _, is))), one_more, chain(flip(map_eq(λ (t: List<u64>) => t.len(), _, _, is)), chain(long, whole))),
         Refl(),
         λ c => chain(map_eq(hides(same(c, p.block)), _, _, wrote(c)), under_cover(same(c, p.block), Some(ys), h.block(s, c))),
         λ s0 log before => Heard::wrote(log, s, p.block, xs ++ lies.rest, ys, before, lies.there, long),
@@ -565,7 +565,7 @@ theorem given_back<S>(h: Heap<S>, s: S, xs: List<u64>, p: Option<Place>):
     match p {
         None => λ _ c => Refl(),
         Some(p) =>
-            λ lies => eq_subst_l(λ(n: ℕ) => (c: ℕ) → h.block(h.give(s, p.block, n), c) = hides(same(c, p.block), h.block(s, c)), flip(lies.whole), h.gave(s, p.block, xs ++ lies.rest, lies.there)),
+            λ lies => eq_subst_l(λ (n: ℕ) => (c: ℕ) → h.block(h.give(s, p.block, n), c) = hides(same(c, p.block), h.block(s, c)), flip(lies.whole), h.gave(s, p.block, xs ++ lies.rest, lies.there)),
     }
 }
 
@@ -577,7 +577,7 @@ theorem heard_back<S>(
     match p {
         None => λ _ => before,
         Some(p) =>
-            λ lies => eq_subst_l(λ(n: ℕ) => Heard(h, s0, [Ask::gave(n), ..log], h.give(s, p.block, n)), flip(lies.whole), Heard::gave(log, s, p.block, xs ++ lies.rest, before, lies.there)),
+            λ lies => eq_subst_l(λ (n: ℕ) => Heard(h, s0, [Ask::gave(n), ..log], h.give(s, p.block, n)), flip(lies.whole), Heard::gave(log, s, p.block, xs ++ lies.rest, before, lies.there)),
     }
 }
 
@@ -585,7 +585,7 @@ theorem shown_len(
     xs: List<u64>, p: Option<Place>, mem: ℕ → Option<List<u64>>,
 ): Shown(xs, p, mem) → xs.len() = len_of(p) {
     match p {
-        None => λ e => map_eq(λ(t: List<u64>) => t.len(), _, _, e),
+        None => λ e => map_eq(λ (t: List<u64>) => t.len(), _, _, e),
         Some(p) => λ lies => lies.long,
     }
 }
@@ -596,7 +596,7 @@ theorem shown_seen<S>(
     match p {
         None => λ e => flip(e),
         Some(p) =>
-            λ lies => chain(map_eq(λ(t: List<u64>) => t.take(p.len), _, _, map_eq(or_nil, _, _, lies.there)), chain(map_eq(λ(n: ℕ) => (xs ++ lies.rest).take(n), _, _, flip(lies.long)), take_append_len(xs, lies.rest))),
+            λ lies => chain(map_eq(λ (t: List<u64>) => t.take(p.len), _, _, map_eq(or_nil, _, _, lies.there)), chain(map_eq(λ (n: ℕ) => (xs ++ lies.rest).take(n), _, _, flip(lies.long)), take_append_len(xs, lies.rest))),
     }
 }
 
@@ -642,11 +642,11 @@ theorem grow_right<S>(
         shown_same(xs, p, h.block(s), h.block(after))(λ c yes => chain(now(c), if_no(ours(c, yes))))(shown);
     let copy := over(seen(h, after, p))(found);
     have copy_is: copy = over(xs)(found) :=
-        map_eq(λ(t: List<u64>) => over(t)(found), _, _, shown_seen(h, after, xs, p)(still));
+        map_eq(λ (t: List<u64>) => over(t)(found), _, _, shown_seen(h, after, xs, p)(still));
     let copied := h.store(after, b, copy);
     have new: h.block(after, b) = Some(found) := chain(now(b), self_yes(b, Some(found), _));
     have copy_long: copy.len() = found.len() :=
-        chain(map_eq(λ(t: List<u64>) => t.len(), _, _, copy_is), over_long(xs)(found));
+        chain(map_eq(λ (t: List<u64>) => t.len(), _, _, copy_is), over_long(xs)(found));
     have wrote: (∀ c: ℕ, h.block(copied, c) = (if same(c, b) { Some(copy) } else { h.block(after, c) })) :=
         h.stored(after, b, found, copy, new, copy_long);
     have again: Shown(xs, p, h.block(copied)) :=
@@ -657,19 +657,19 @@ theorem grow_right<S>(
     have ⟨rest, over_eq⟩ := over_is(xs)(found)(by omega);
     // What the new block holds now.
     have there: h.block(back, b) = Some(xs ++ rest) :=
-        chain(given_back(h, copied, xs, p)(again)(b), chain(map_eq(λ(o: Bool) => hides(o, h.block(copied, b)), _, _, not_old), chain(wrote(b), chain(self_yes(b, Some(copy), _), map_eq(λ(t: List<u64>) => Some(t), _, _, chain(copy_is, over_eq))))));
+        chain(given_back(h, copied, xs, p)(again)(b), chain(map_eq(λ (o: Bool) => hides(o, h.block(copied, b)), _, _, not_old), chain(wrote(b), chain(self_yes(b, Some(copy), _), map_eq(λ (t: List<u64>) => Some(t), _, _, chain(copy_is, over_eq))))));
     have q: Went(h, back, Some(Place::mk(b, len_of(p), n)), xs ++ [x], Some(n), [], put(h, back, Place::mk(b, len_of(p), n), x)) :=
-        put_right(h, back, Place::mk(b, len_of(p), n), xs, x, Lies::mk(rest, there, shown_len(xs, p, _)(shown), chain(flip(map_eq(λ(t: List<u64>) => t.len(), _, _, over_eq)), chain(over_long(xs)(found), size))), big);
+        put_right(h, back, Place::mk(b, len_of(p), n), xs, x, Lies::mk(rest, there, shown_len(xs, p, _)(shown), chain(flip(map_eq(λ (t: List<u64>) => t.len(), _, _, over_eq)), chain(over_long(xs)(found), size))), big);
     Went::mk(
         q.shown,
         q.size,
         λ c => chain(q.same(c), match std::num::nat::eq_dec(c, b) {
             Inl(e) => chain(
-                map_eq(λ(o: Bool) => hides(o, h.block(back, c)), _, _, chain(map_eq(λ(k: ℕ) => same(k, b), _, _, e), std::num::nat::same_self(b))),
-                flip(chain(map_eq(λ(k: ℕ) => hides(own(p, k), h.block(s, k)), _, _, e), chain(map_eq(λ(o: Bool) => hides(o, h.block(s, b)), _, _, not_old), free))),
+                map_eq(λ (o: Bool) => hides(o, h.block(back, c)), _, _, chain(map_eq(λ (k: ℕ) => same(k, b), _, _, e), std::num::nat::same_self(b))),
+                flip(chain(map_eq(λ (k: ℕ) => hides(own(p, k), h.block(s, k)), _, _, e), chain(map_eq(λ (o: Bool) => hides(o, h.block(s, b)), _, _, not_old), free))),
             ),
             Inr(ne) => chain(
-                map_eq(λ(o: Bool) => hides(o, h.block(back, c)), _, _, apart_no(ne)),
+                map_eq(λ (o: Bool) => hides(o, h.block(back, c)), _, _, apart_no(ne)),
                 chain(given_back(h, copied, xs, p)(again)(c), map_eq(hides(own(p, c)), _, _, chain(chain(wrote(c), if_no(apart_no(ne))), chain(now(c), if_no(apart_no(ne)))))),
             ),
         }),
@@ -679,7 +679,7 @@ theorem grow_right<S>(
                 Heard::wrote(_, after, b, found, copy, one, new, copy_long);
             have three: Heard(h, s0, gives(size_of(p)) ++ [Ask::took(n), ..log], back) :=
                 heard_back(h, s0, copied, [Ask::took(n), ..log], two, xs, p)(again);
-            eq_subst_l(λ(l: List<Ask>) => Heard(h, s0, l, put(h, back, Place::mk(b, len_of(p), n), x).heap), append_assoc(gives(size_of(p)), [Ask::took(n)], log), q.heard(s0, _, three))
+            eq_subst_l(λ (l: List<Ask>) => Heard(h, s0, l, put(h, back, Place::mk(b, len_of(p), n), x).heap), append_assoc(gives(size_of(p)), [Ask::took(n)], log), q.heard(s0, _, three))
         },
     )
 }
@@ -736,7 +736,7 @@ theorem push_one_len<S>(h: Heap<S>, s: S, p: Option<Place>, xs: List<u64>, x: u6
 {
     match p {
         None => λ e => {
-            have none: xs.len() = 0 := map_eq(λ(t: List<u64>) => t.len(), _, _, e);
+            have none: xs.len() = 0 := map_eq(λ (t: List<u64>) => t.len(), _, _, e);
             grow_one(h, s, None, xs, x, larger(0), e, by ground(larger), h.take(s, larger(0)))
         },
         Some(q) => λ lies => full_or_not(h, s, q, xs, x, lies, leb(q.room, q.len), Refl()),
@@ -746,7 +746,7 @@ theorem push_one_len<S>(h: Heap<S>, s: S, p: Option<Place>, xs: List<u64>, x: u6
 theorem push_one_right<S>(h: Heap<S>, s: S, p: Option<Place>, xs: List<u64>, x: u64, shown: Shown(xs, p, h.block(s))):
     One(h, s, p, xs ++ [x], size_now(xs.len(), size_of(p)).fst, size_now(xs.len(), size_of(p)).snd, push_one(h, s, p, x))
 {
-    eq_subst_l(λ(n: ℕ) => One(h, s, p, xs ++ [x], size_now(n, size_of(p)).fst, size_now(n, size_of(p)).snd, push_one(h, s, p, x)), shown_len(xs, p, _)(shown), push_one_len(h, s, p, xs, x)(shown))
+    eq_subst_l(λ (n: ℕ) => One(h, s, p, xs ++ [x], size_now(n, size_of(p)).fst, size_now(n, size_of(p)).snd, push_one(h, s, p, x)), shown_len(xs, p, _)(shown), push_one_len(h, s, p, xs, x)(shown))
 }
 
 // ## A push onto any of them
@@ -804,7 +804,7 @@ theorem look_in<S>(
     h: Heap<S>, s: S, xs: List<u64>, regs: List<Option<Place>>, p: Option<Place>,
     shown: Shown(xs, p, outside(h, s, regs)),
 ): Shown(xs, p, h.block(s)) {
-    shown_same(xs, p, outside(h, s, regs), h.block(s))(λ c o => flip(map_eq(λ(a: Bool) => hides(a, h.block(s, c)), _, _, apart_from(h, s, xs, regs, p, c)(shown)(o))))(shown)
+    shown_same(xs, p, outside(h, s, regs), h.block(s))(λ c o => flip(map_eq(λ (a: Bool) => hides(a, h.block(s, c)), _, _, apart_from(h, s, xs, regs, p, c)(shown)(o))))(shown)
 }
 
 // The first one changes, and the others don't notice.
@@ -824,13 +824,13 @@ theorem first_changed<S>(
             no_bit(own(p, c), λ yes => std::core::bool::impossible_tf(chain(flip(a), apart_from(h, s, xs, regs, p, c)(shown)(yes))));
         have ⟨ys, there⟩ := in_use(h, s, mine)(regs)(all)(c)(a);
         have now: (own(r.place, c) = false) ∧ (h.block(r.heap, c) = Some(ys)) :=
-            hidden_some(chain(w.same(c), chain(map_eq(λ(o: Bool) => hides(o, h.block(s, c)), _, _, not_p), there)));
+            hidden_some(chain(w.same(c), chain(map_eq(λ (o: Bool) => hides(o, h.block(s, c)), _, _, not_p), there)));
         ⟨now.left, chain(now.right, flip(there))⟩
     };
     WentAll::mk(
-        (shown_same(new, r.place, h.block(r.heap), outside(h, r.heap, regs))(λ c o => map_eq(λ(a: Bool) => hides(a, h.block(r.heap, c)), _, _, no_bit(among(regs)(c), λ a => std::core::bool::impossible_tf(chain(flip(o), theirs(c)(a).left)))))(w.shown),
+        (shown_same(new, r.place, h.block(r.heap), outside(h, r.heap, regs))(λ c o => map_eq(λ (a: Bool) => hides(a, h.block(r.heap, c)), _, _, no_bit(among(regs)(c), λ a => std::core::bool::impossible_tf(chain(flip(o), theirs(c)(a).left)))))(w.shown),
             moved(h, s, r.heap, mine)(regs)(all)(λ c a => theirs(c)(a).right)),
-        map_eq(λ(o: Option<ℕ>) => [o, ..rooms_of(regs)], _, _, w.size),
+        map_eq(λ (o: Option<ℕ>) => [o, ..rooms_of(regs)], _, _, w.size),
         λ c => chain(among_first(own(r.place, c), among(regs)(c), h.block(r.heap, c)), chain(map_eq(hides(among(regs)(c)), _, _, w.same(c)), flip(among_first(own(p, c), among(regs)(c), h.block(s, c))))),
         w.heard,
     )
@@ -845,7 +845,7 @@ theorem tail_changed<S>(
 ): WentAll(h, s, [p, ..regs], [xs, ..mine], [size_of(p), ..rooms], asked, under(p, r)) {
     WentAll::mk(
         (shown_same(xs, p, outside(h, s, regs), outside(h, r.m.heap, r.m.regs))(λ c _ => w.same(c))(shown), w.all),
-        map_eq(λ(l: List<Option<ℕ>>) => [size_of(p), ..l], _, _, w.rooms),
+        map_eq(λ (l: List<Option<ℕ>>) => [size_of(p), ..l], _, _, w.rooms),
         λ c => chain(first_among(own(p, c), among(r.m.regs)(c), h.block(r.m.heap, c)), chain(map_eq(hides(own(p, c)), _, _, w.same(c)), flip(first_among(own(p, c), among(regs)(c), h.block(s, c))))),
         w.heard,
     )
@@ -866,7 +866,7 @@ theorem first_each<S>(
             None =>
                 λ w => first_changed(h, s, p, regs, xs, mine, new, size, asked, shown, all, Pushed::mk(place, heap, None), w),
             Some(n) =>
-                λ w => StuckAll::mk(map_eq(λ(q: Option<Place>) => [q, ..regs], _, _, w.place), w.heap, w.refused, w.last),
+                λ w => StuckAll::mk(map_eq(λ (q: Option<Place>) => [q, ..regs], _, _, w.place), w.heap, w.refused, w.last),
         },
     }
 }
@@ -884,7 +884,7 @@ theorem tail_each<S>(
         mk(m, short) => match short {
             None => λ w => tail_changed(h, s, p, regs, xs, mine, rooms, asked, shown, Ran::mk(m, None), w),
             Some(n) =>
-                λ w => StuckAll::mk(map_eq(λ(l: List<Option<Place>>) => [p, ..l], _, _, w.regs), w.heap, w.refused, w.last),
+                λ w => StuckAll::mk(map_eq(λ (l: List<Option<Place>>) => [p, ..l], _, _, w.regs), w.heap, w.refused, w.last),
         },
     }
 }
@@ -1017,9 +1017,9 @@ theorem each_follows<S>(
             Some(n) => match after {
                 mk(regs, heap) => λ w => {
                     have still: Good(h, start, now, Machine::mk(regs, heap)) :=
-                        eq_subst_l(λ(rs: List<Option<Place>>) => Good(h, start, now, Machine::mk(rs, heap)), w.regs, eq_subst_l(λ(s: S) => Good(h, start, now, Machine::mk(m.regs, s)), w.heap, good));
+                        eq_subst_l(λ (rs: List<Option<Place>>) => Good(h, start, now, Machine::mk(rs, heap)), w.regs, eq_subst_l(λ (s: S) => Good(h, start, now, Machine::mk(m.regs, s)), w.heap, good));
                     have ⟨more, e⟩ := w.last;
-                    Short::mk(now, still, m.heap, now.log, good.heard, w.refused, ⟨more, chain(map_eq(λ(l: List<Ask>) => l ++ now.log, _, _, e), append_assoc(more, [Ask::took(n)], now.log))⟩)
+                    Short::mk(now, still, m.heap, now.log, good.heard, w.refused, ⟨more, chain(map_eq(λ (l: List<Ask>) => l ++ now.log, _, _, e), append_assoc(more, [Ask::took(n)], now.log))⟩)
                 },
             },
         },
@@ -1103,7 +1103,7 @@ theorem dropped<S>(h: Heap<S>, start: Begin<S>, mine: Vecs, log: List<Ask>, s: S
                 have back: (c: ℕ) → h.block(give_back(h, s, p), c) = hides(own(p, c), h.block(s, c)) :=
                     given_back(h, s, xs, p)(look_in(h, s, xs, regs, p, good.all.fst));
                 have still: (c: ℕ) → among(regs)(c) = true → (h.block(give_back(h, s, p), c) = h.block(s, c)) :=
-                    λ c a => chain(back(c), map_eq(λ(o: Bool) => hides(o, h.block(s, c)), _, _, no_bit(own(p, c), λ yes => std::core::bool::impossible_tf(chain(flip(a), apart_from(h, s, xs, regs, p, c)(good.all.fst)(yes))))));
+                    λ c a => chain(back(c), map_eq(λ (o: Bool) => hides(o, h.block(s, c)), _, _, no_bit(own(p, c), λ yes => std::core::bool::impossible_tf(chain(flip(a), apart_from(h, s, xs, regs, p, c)(good.all.fst)(yes))))));
                 Good::mk(
                     moved(h, s, give_back(h, s, p), mine)(regs)(good.all.snd)(still),
                     Refl(),
@@ -1122,7 +1122,7 @@ fn Longer(log, before: List<Ask>) → Sort { ∃ more: List<Ask>, log = more ++ 
 theorem longer_twice({ a, b, c: List<Ask> }, p: Longer(b, a), q: Longer(c, b)): Longer(c, a) {
     have ⟨x, e⟩ := p;
     have ⟨y, f⟩ := q;
-    ⟨y ++ x, chain(f, chain(map_eq(λ(l: List<Ask>) => y ++ l, _, _, e), flip(append_assoc(y, x, a))))⟩
+    ⟨y ++ x, chain(f, chain(map_eq(λ (l: List<Ask>) => y ++ l, _, _, e), flip(append_assoc(y, x, a))))⟩
 }
 
 theorem same_log(a: List<Ask>): Longer(a, a) { ⟨[], Refl()⟩ }
@@ -1152,7 +1152,7 @@ theorem asks_longer(c: Code): (others: Vecs) → (now: Now) → Longer(asks(c)(o
         push(v, x) => λ others now => ⟨_, Refl()⟩,
         both(a, b) with (iha, ihb) => λ others now => longer_twice(iha(others, now), ihb(others, asks(a)(others)(now))),
         when(test, a, b) with (iha, ihb) =>
-            λ others now => either_way(λ(r: Now) => Longer(r.log, now.log), test(now.mine ++ others), iha(others, now), ihb(others, now)),
+            λ others now => either_way(λ (r: Now) => Longer(r.log, now.log), test(now.mine ++ others), iha(others, now), ihb(others, now)),
         times(n, body) with (ih) =>
             λ others now => repeat_longer(asks(body)(others), ih(others), n(now.mine ++ others))(now),
         fresh(body) with (ih) =>
@@ -1193,7 +1193,7 @@ theorem repeat_follows<S>(
     (now: Now)
         → (r: Ran<S>)
         → Follows(h, start, now, r)
-        → Follows(h, start, repeat(n, f)(now), repeat(n, λ(r: Ran<S>) => then(r, g))(r))
+        → Follows(h, start, repeat(n, f)(now), repeat(n, λ (r: Ran<S>) => then(r, g))(r))
 {
     match n {
         0 => λ _ _ w => w,
@@ -1208,7 +1208,7 @@ theorem dropped_good<S>(h: Heap<S>, start: Begin<S>, now: Now, m: Machine<S>):
     match now {
         mk(mine, rooms, log) => match m {
             mk(regs, s) =>
-                λ good => eq_subst_l(λ(rs: List<Option<ℕ>>) => Good(h, start, Now::mk(mine, rs, log), Machine::mk(regs, s)) → Good(h, start, drop_now(Now::mk(mine, rs, log)), drop_first(h, Ran::mk(Machine::mk(regs, s), None)).m), flip(good.rooms), dropped(h, start, mine, log, s, regs))(good),
+                λ good => eq_subst_l(λ (rs: List<Option<ℕ>>) => Good(h, start, Now::mk(mine, rs, log), Machine::mk(regs, s)) → Good(h, start, drop_now(Now::mk(mine, rs, log)), drop_first(h, Ran::mk(Machine::mk(regs, s), None)).m), flip(good.rooms), dropped(h, start, mine, log, s, regs))(good),
         },
     }
 }
@@ -1299,7 +1299,7 @@ theorem push_follows<S>(
     Follows(h, start, Now::mk(push_at(now.mine, x)(v), sizes_at(now.mine)(now.rooms, v).fst, sizes_at(now.mine)(now.rooms, v).snd ++ now.log), push_regs(h, x, m.regs)(v, m.heap))
 {
     each_follows(h, start, now, m, good, _, _, _, sizes_books(now.mine)(now.rooms, v), _,
-        eq_subst_l(λ(rs: List<Option<ℕ>>) => Each(h, m.heap, m.regs, push_at(now.mine, x)(v), sizes_at(now.mine)(rs, v).fst, sizes_at(now.mine)(rs, v).snd, push_regs(h, x, m.regs)(v, m.heap)), flip(good.rooms), push_right(h, x, m.regs)(now.mine, v, m.heap, good.all)))
+        eq_subst_l(λ (rs: List<Option<ℕ>>) => Each(h, m.heap, m.regs, push_at(now.mine, x)(v), sizes_at(now.mine)(rs, v).fst, sizes_at(now.mine)(rs, v).snd, push_regs(h, x, m.regs)(v, m.heap)), flip(good.rooms), push_right(h, x, m.regs)(now.mine, v, m.heap, good.all)))
 }
 
 theorem both_ways<A, B>(
@@ -1317,7 +1317,7 @@ theorem both_ways<A, B>(
 theorem fresh_good<S>(h: Heap<S>, start: Begin<S>, now: Now, m: Machine<S>, good: Good(h, start, now, m)):
     Good(h, start, Now::mk([[], ..now.mine], [None, ..now.rooms], now.log), Machine::mk([None, ..m.regs], m.heap))
 {
-    Good::mk((Refl(), good.all), map_eq(λ(l: List<Option<ℕ>>) => [None, ..l], _, _, good.rooms), good.same, good.heard, good.books)
+    Good::mk((Refl(), good.all), map_eq(λ (l: List<Option<ℕ>>) => [None, ..l], _, _, good.rooms), good.same, good.heard, good.books)
 }
 
 // The machine does what the program says, or it stops at a request that was refused.
@@ -1332,13 +1332,13 @@ theorem run_right<S>(h: Heap<S>, start: Begin<S>, c: Code):
 {
     match c {
         push(v, x) => λ others oregs reads now m good =>
-            eq_subst_l(λ(s: Vecs) => Follows(h, start, asks(Code::push(v, x))(others)(now), push_regs(h, x(s), m.regs)(v, m.heap)), sees(h, start, now, m, good, others, oregs, reads), push_follows(h, start, now, m, good, v, x(now.mine ++ others))),
+            eq_subst_l(λ (s: Vecs) => Follows(h, start, asks(Code::push(v, x))(others)(now), push_regs(h, x(s), m.regs)(v, m.heap)), sees(h, start, now, m, good, others, oregs, reads), push_follows(h, start, now, m, good, v, x(now.mine ++ others))),
         both(a, b) with (iha, ihb) => λ others oregs reads now m good =>
             then_follows(h, start, asks(a)(others)(now), asks(b)(others)(asks(a)(others)(now)), asks_longer(b)(others)(_), run(h, b)(oregs), λ m good => ihb(others, oregs, reads, _, m, good), run(h, a)(oregs)(m))(iha(others, oregs, reads, now, m, good)),
         when(test, a, b) with (iha, ihb) => λ others oregs reads now m good =>
-            eq_subst_l(λ(s: Vecs) => Follows(h, start, asks(Code::when(test, a, b))(others)(now), if test(s) { run(h, a)(oregs)(m) } else { run(h, b)(oregs)(m) }), sees(h, start, now, m, good, others, oregs, reads), both_ways(Follows(h, start), test(now.mine ++ others), iha(others, oregs, reads, now, m, good), ihb(others, oregs, reads, now, m, good))),
+            eq_subst_l(λ (s: Vecs) => Follows(h, start, asks(Code::when(test, a, b))(others)(now), if test(s) { run(h, a)(oregs)(m) } else { run(h, b)(oregs)(m) }), sees(h, start, now, m, good, others, oregs, reads), both_ways(Follows(h, start), test(now.mine ++ others), iha(others, oregs, reads, now, m, good), ihb(others, oregs, reads, now, m, good))),
         times(n, body) with (ih) => λ others oregs reads now m good =>
-            eq_subst_l(λ(s: Vecs) => Follows(h, start, asks(Code::times(n, body))(others)(now), repeat(n(s), λ(r: Ran<S>) => then(r, run(h, body)(oregs)))(Ran::mk(m, None))), sees(h, start, now, m, good, others, oregs, reads), repeat_follows(h, start, asks(body)(others), asks_longer(body)(others), run(h, body)(oregs), ih(others, oregs, reads), n(now.mine ++ others))(now, Ran::mk(m, None), good)),
+            eq_subst_l(λ (s: Vecs) => Follows(h, start, asks(Code::times(n, body))(others)(now), repeat(n(s), λ (r: Ran<S>) => then(r, run(h, body)(oregs)))(Ran::mk(m, None))), sees(h, start, now, m, good, others, oregs, reads), repeat_follows(h, start, asks(body)(others), asks_longer(body)(others), run(h, body)(oregs), ih(others, oregs, reads), n(now.mine ++ others))(now, Ran::mk(m, None), good)),
         fresh(body) with (ih) => λ others oregs reads now m good =>
             dropped_follows(h, start, _, _)(ih(others, oregs, reads, _, _, fresh_good(h, start, now, m, good))),
     }
@@ -1378,11 +1378,11 @@ theorem asks_means(c: Code): (others: Vecs) → (now: Now) → asks(c)(others)(n
         both(a, b) with (iha, ihb) =>
             λ others now => chain(ihb(others, asks(a)(others)(now)), map_eq(means(b)(others), _, _, iha(others, now))),
         when(test, a, b) with (iha, ihb) =>
-            λ others now => chain(if_same(λ(r: Now) => r.mine, test(now.mine ++ others), asks(a)(others)(now), asks(b)(others)(now)), if_both(test(now.mine ++ others), iha(others, now), ihb(others, now))),
+            λ others now => chain(if_same(λ (r: Now) => r.mine, test(now.mine ++ others), asks(a)(others)(now), asks(b)(others)(now)), if_both(test(now.mine ++ others), iha(others, now), ihb(others, now))),
         times(n, body) with (ih) =>
-            λ others now => repeat_same(asks(body)(others), means(body)(others), λ(r: Now) => r.mine, ih(others), n(now.mine ++ others))(now),
+            λ others now => repeat_same(asks(body)(others), means(body)(others), λ (r: Now) => r.mine, ih(others), n(now.mine ++ others))(now),
         fresh(body) with (ih) =>
-            λ others now => map_eq(λ(vs: Vecs) => rest_of(vs), _, _, ih(others, Now::mk([[], ..now.mine], [None, ..now.rooms], now.log))),
+            λ others now => map_eq(λ (vs: Vecs) => rest_of(vs), _, _, ih(others, Now::mk([[], ..now.mine], [None, ..now.rooms], now.log))),
     }
 }
 
@@ -1425,7 +1425,7 @@ theorem room_left<S>(
             sum
         },
         wrote(log, s, b, old, ys, before, had, long) with (ih) =>
-            chain(map_eq(λ(n: ℕ) => n + taken(log), _, _, k.wrote(s, b, old, ys, had, long)), ih),
+            chain(map_eq(λ (n: ℕ) => n + taken(log), _, _, k.wrote(s, b, old, ys, had, long)), ih),
     }
 }
 
@@ -1461,7 +1461,7 @@ theorem short_needs<S>(
         std::num::nat::le_max_r(need(s.sofar), (taken(s.sofar) + n) - given(s.sofar));
     have ⟨more, e⟩ := s.last;
     have there: need([Ask::took(n), ..s.sofar]) <= need(log) :=
-        eq_subst_l(λ(l: List<Ask>) => need([Ask::took(n), ..s.sofar]) <= need(l), e, need_longer([Ask::took(n), ..s.sofar], more));
+        eq_subst_l(λ (l: List<Ask>) => need([Ask::took(n), ..s.sofar]) <= need(l), e, need_longer([Ask::took(n), ..s.sofar], more));
     too_little(_, _, _, _, _, _, _, left, less, here, there)
 }
 
@@ -1526,7 +1526,7 @@ theorem push_count<S>(h: Heap<S>, x: u64, regs: List<Option<Place>>):
         [] => λ _ _ => Refl(),
         [p, ..regs] with (ih) => λ v s => match v {
             0 => Refl(),
-            v + 1 => map_eq(λ(n: ℕ) => Succ(n), _, _, ih(v, s)),
+            v + 1 => map_eq(λ (n: ℕ) => Succ(n), _, _, ih(v, s)),
         },
     }
 }
@@ -1548,7 +1548,7 @@ theorem repeat_count<S>(
     regs: List<Option<Place>>, f: Machine<S> → Ran<S>,
     goes: (m: Machine<S>) → Same_count(m.regs, f(m)),
     n: ℕ,
-): (r: Ran<S>) → Same_count(regs, r) → Same_count(regs, repeat(n, λ(r: Ran<S>) => then(r, f))(r)) {
+): (r: Ran<S>) → Same_count(regs, r) → Same_count(regs, repeat(n, λ (r: Ran<S>) => then(r, f))(r)) {
     match n {
         0 => λ _ e => e,
         _ + 1 with (ih) => λ r e => ih(then(r, f), then_count(regs, f, goes, r)(e)),
@@ -1664,7 +1664,7 @@ theorem read_right<S>(
     match r {
         mk(m, short) => match short {
             None =>
-                λ good => Inl(map_eq(λ(t: List<u64>) => Some(t), _, _, first_seen(h, m.heap, now.mine)(m.regs)(good.all))),
+                λ good => Inl(map_eq(λ (t: List<u64>) => Some(t), _, _, first_seen(h, m.heap, now.mine)(m.regs)(good.all))),
             Some(n) => λ s => Inr(⟨Refl(), stops(n, m, s)⟩),
         },
     }
@@ -1679,7 +1679,7 @@ theorem answer_right<S>(
     let start := Begin::mk(s, h.block(s), 0);
     have went: Follows(h, start, asks(c)(others)(Now::mk([[]], [None], [])), run(h, c)(oregs)(begun(s))) :=
         run_right(h, start, c)(others, oregs, reads, _, _, begun_good(h, s));
-    eq_subst_l(λ(x: Vecs) => (read_out(h, run(h, c)(oregs)(begun(s))) = Some(x.head_or([]))) ∨ ((read_out(h, run(h, c)(oregs)(begun(s))) = None) ∧ little), flip(asks_means(c)(others)(Now::mk([[]], [None], []))), read_right(h, start, _, little, stops, _)(went))
+    eq_subst_l(λ (x: Vecs) => (read_out(h, run(h, c)(oregs)(begun(s))) = Some(x.head_or([]))) ∨ ((read_out(h, run(h, c)(oregs)(begun(s))) = None) ∧ little), flip(asks_means(c)(others)(Now::mk([[]], [None], []))), read_right(h, start, _, little, stops, _)(went))
 }
 
 // The right answer, or none because it needs more than there is. Either way all the memory is back.
@@ -1769,7 +1769,7 @@ theorem served<S>(h: Heap<S>, k: Counted<S>(h), others: Vecs, oregs: List<Option
                 attempt_right(h, k, c, others, oregs, s, reads);
             have ⟨right, back⟩ :=
                 ih(attempt(h, c, oregs, s).snd, reads_same(h.block(s), h.block(attempt(h, c, oregs, s).snd), one.back.memory, others)(oregs)(reads));
-            ⟨⟨one.right, eq_subst_l(λ(n: ℕ) => Fair(n, others, requests)(serve(h, oregs, requests)(attempt(h, c, oregs, s).snd).fst), flip(one.back.room), right)⟩, Back::mk(λ b => chain(back.memory(b), one.back.memory(b)), chain(back.room, one.back.room))⟩
+            ⟨⟨one.right, eq_subst_l(λ (n: ℕ) => Fair(n, others, requests)(serve(h, oregs, requests)(attempt(h, c, oregs, s).snd).fst), flip(one.back.room), right)⟩, Back::mk(λ b => chain(back.memory(b), one.back.memory(b)), chain(back.room, one.back.room))⟩
         },
     }
 }
@@ -1941,7 +1941,7 @@ theorem fill_room(
 theorem fill_one(i: ℕ, now: Now, f: Filled(i, now)): Filled(Succ(i), asks(Code::push(0, λ _ => 7))([])(now)) {
     match f {
         mk(xs, room, log, is, long, small, books, so_far) =>
-            eq_subst_l(λ(n: Now) => Filled(Succ(i), asks(Code::push(0, λ _ => 7))([])(n)), is, fill_room(i, xs, room, log, long, so_far)(small)(books)),
+            eq_subst_l(λ (n: Now) => Filled(Succ(i), asks(Code::push(0, λ _ => 7))([])(n)), is, fill_room(i, xs, room, log, long, so_far)(small)(books)),
     }
 }
 
@@ -1951,7 +1951,7 @@ theorem fill_all(n: ℕ):
     match n {
         0 => λ _ _ f => f,
         n + 1 with (ih) => λ i now f => eq_subst_l(
-            λ(k: ℕ) => Filled(k, repeat(n, asks(Code::push(0, λ _ => 7))([]))(asks(Code::push(0, λ _ => 7))([])(now))),
+            λ (k: ℕ) => Filled(k, repeat(n, asks(Code::push(0, λ _ => 7))([]))(asks(Code::push(0, λ _ => 7))([])(now))),
             {
                 have e: Succ(n) + i = n + Succ(i) := by omega;
                 e
@@ -1968,7 +1968,7 @@ theorem fill_needs(n: ℕ): needs(fill(n), []) <= 3 * n + 1 {
     match f {
         mk(xs, room, log, is, long, small, books, so_far) => {
             have e: need(asks(fill(n))([])(Now::mk([[]], [None], [])).log) = need(log) :=
-                map_eq(λ(now: Now) => need(now.log), _, _, is);
+                map_eq(λ (now: Now) => need(now.log), _, _, is);
             have goal: need(asks(fill(n))([])(Now::mk([[]], [None], [])).log) <= 3 * n + 1 := by omega;
             goal
         },
@@ -2012,9 +2012,9 @@ theorem arena_left<S>(
             sum
         },
         gave(log, s, b, ys, before, had) with (ih) =>
-            chain(map_eq(λ(n: ℕ) => n + taken(log), _, _, k.gave(s, b, ys, had)), ih),
+            chain(map_eq(λ (n: ℕ) => n + taken(log), _, _, k.gave(s, b, ys, had)), ih),
         wrote(log, s, b, old, ys, before, had, long) with (ih) =>
-            chain(map_eq(λ(n: ℕ) => n + taken(log), _, _, k.wrote(s, b, old, ys, had, long)), ih),
+            chain(map_eq(λ (n: ℕ) => n + taken(log), _, _, k.wrote(s, b, old, ys, had, long)), ih),
     }
 }
 
@@ -2071,7 +2071,7 @@ fn filled(n: ℕ, f: ℕ → u64) → List<u64> {
 theorem filled_long(n: ℕ, f: ℕ → u64): filled(n, f).len() = n {
     match n {
         0 => Refl(),
-        _ + 1 with (ih) => map_eq(λ(n: ℕ) => Succ(n), _, _, ih),
+        _ + 1 with (ih) => map_eq(λ (n: ℕ) => Succ(n), _, _, ih),
     }
 }
 
@@ -2087,7 +2087,7 @@ theorem still_unused(
         have after: next <= c := std::num::nat::le_trans(_, _, _, std::num::nat::le_max_l(next, Succ(b)), far);
         have past: Succ(b) <= c := std::num::nat::le_trans(_, _, _, std::num::nat::le_max_r(next, Succ(b)), far);
         have ne: same(c, b) = false := apart_no(λ e => by omega);
-        chain(map_eq(λ(o: Bool) => if o { to } else { blocks(c) }, _, _, ne), unused(c, after))
+        chain(map_eq(λ (o: Bool) => if o { to } else { blocks(c) }, _, _, ne), unused(c, after))
     }
 }
 
@@ -2099,7 +2099,7 @@ fn SimpleTook(s: Simple, n: ℕ, after: Simple) → Sort { s.left = after.left +
 
 fn SimpleRefused(s: Simple, n: ℕ) → Sort { s.left < n }
 
-fn simple_take(s: Simple, n: ℕ) → Answer(λ(s: Simple) => s.blocks, SimpleTook, SimpleRefused, s, n) {
+fn simple_take(s: Simple, n: ℕ) → Answer(λ (s: Simple) => s.blocks, SimpleTook, SimpleRefused, s, n) {
     match std::num::nat::le_decb(n, s.left) {
         Inl(fits) => Answer::yes(s.next, filled(n, s.dirt(s.next)), simple_set(s, s.next, Some(filled(n, s.dirt(s.next))), s.left - n), filled_long(n, _), s.unused(s.next, by omega), λ _ => Refl(), {
             have paid: s.left = (s.left - n) + n := by omega;
@@ -2255,10 +2255,10 @@ theorem each_class(k: ℕ, P: ℕ → Sort, at_k: P(k), others: (c: ℕ) → sam
 }
 
 theorem if_yes<A>({ b: Bool }, { x, y: A }, h: b = true): (if b { x } else { y }) = x {
-    map_eq(λ(c: Bool) => if c { x } else { y }, _, _, h)
+    map_eq(λ (c: Bool) => if c { x } else { y }, _, _, h)
 }
 
-theorem at_same({ f, g: ℕ → ℕ }, e: f = g, c: ℕ): f(c) = g(c) { map_eq(λ(f: ℕ → ℕ) => f(c), _, _, e) }
+theorem at_same({ f, g: ℕ → ℕ }, e: f = g, c: ℕ): f(c) = g(c) { map_eq(λ (f: ℕ → ℕ) => f(c), _, _, e) }
 
 theorem sum_again(
     free, free2, t, t2, c, g: ℕ,
@@ -2315,7 +2315,7 @@ theorem after_yes(
             have before: room + cost(z, start, log) = all := was.paid;
             Balance::mk(
                 each_class(k, λ c => free2(c) + took_of(z, [Ask::took(n), ..log])(c) = cut(z, start, [Ask::took(n), ..log])(c) + gave_of(z, log)(c),
-                    chain(sum_again(_, _, _, _, _, _, some, more_same(k, _), here), map_eq(λ(m: ℕ) => m + gave_of(z, log)(k), _, _, flip(at_same(now, k)))),
+                    chain(sum_again(_, _, _, _, _, _, some, more_same(k, _), here), map_eq(λ (m: ℕ) => m + gave_of(z, log)(k), _, _, flip(at_same(now, k)))),
                     λ c ne => sum_other(_, _, _, _, _, _, _, others(c, ne), more_other(_, ne), at_same(now, c), was.blocks(c))),
                 by omega,
             )
@@ -2347,8 +2347,8 @@ theorem after_gave(
     Balance::mk(
         each_class(k, λ c => free2(c) + took_of(z, log)(c) = cut(z, start, log)(c) + gave_of(z, [Ask::gave(n), ..log])(c),
             sum_back(_, _, _, _, _, _, chain(at_same(more, k), more_same(k, _)), more_same(k, _), was.blocks(k)),
-            λ c ne => sum_other(_, _, _, _, _, _, _, chain(at_same(more, c), more_other(_, ne)), Refl(), Refl(), chain(was.blocks(c), map_eq(λ(g: ℕ) => cut(z, start, log)(c) + g, _, _, flip(more_other(_, ne)))))),
-        chain(map_eq(λ(r: ℕ) => r + cost(z, start, log), _, _, same_room), before),
+            λ c ne => sum_other(_, _, _, _, _, _, _, chain(at_same(more, c), more_other(_, ne)), Refl(), Refl(), chain(was.blocks(c), map_eq(λ (g: ℕ) => cut(z, start, log)(c) + g, _, _, flip(more_other(_, ne)))))),
+        chain(map_eq(λ (r: ℕ) => r + cost(z, start, log), _, _, same_room), before),
     )
 }
 
@@ -2366,7 +2366,7 @@ theorem balanced<S>(
         },
         wrote(log, s, b, old, ys, before, had, long) with (ih) => {
             have ⟨free, room⟩ := k.wrote(s, b, old, ys, had, long);
-            Balance::mk(λ c => chain(map_eq(λ(n: ℕ) => n + took_of(z, log)(c), _, _, at_same(free, c)), ih.blocks(c)), chain(map_eq(λ(r: ℕ) => r + cost(z, k.free(s0), log), _, _, room), ih.paid))
+            Balance::mk(λ c => chain(map_eq(λ (n: ℕ) => n + took_of(z, log)(c), _, _, at_same(free, c)), ih.blocks(c)), chain(map_eq(λ (r: ℕ) => r + cost(z, k.free(s0), log), _, _, room), ih.paid))
         },
     }
 }
@@ -2412,7 +2412,7 @@ theorem classes_short<S>(
         std::num::nat::leb_true(cut(z, free, s.sofar)(z.of(n)) + gave_of(z, s.sofar)(z.of(n)), took_of(z, s.sofar)(z.of(n)), by omega);
     have ⟨more, e⟩ := s.last;
     have longer: cost(z, free, [Ask::took(n), ..s.sofar]) <= cost(z, free, log) :=
-        eq_subst_l(λ(l: List<Ask>) => cost(z, free, [Ask::took(n), ..s.sofar]) <= cost(z, free, l), e, cost_longer(z, free, [Ask::took(n), ..s.sofar], more));
+        eq_subst_l(λ (l: List<Ask>) => cost(z, free, [Ask::took(n), ..s.sofar]) <= cost(z, free, l), e, cost_longer(z, free, [Ask::took(n), ..s.sofar], more));
     over_all(_, _, _, _, _, _, b.paid, less, if_yes(used), longer)
 }
 
@@ -2464,7 +2464,7 @@ fn pools_yes(
     free: ℕ → ℕ,
     left: ℕ,
     took: Yes(z.size(z.of(n)), z.of(n), s.free, s.left, free, left),
-) → Answer(λ(s: Pools) => s.blocks, PoolsTook(z), PoolsRefused(z), s, n) {
+) → Answer(λ (s: Pools) => s.blocks, PoolsTook(z), PoolsRefused(z), s, n) {
     Answer::yes(s.next, filled(n, s.dirt(s.next)), pools_set(s, s.next, Some(filled(n, s.dirt(s.next))), free, left), filled_long(n, _), s.unused(s.next, by omega), λ _ => Refl(), took)
 }
 
@@ -2474,7 +2474,7 @@ fn pools_ask(
     z: Sizes,
     s: Pools,
     n, free: ℕ,
-) → s.free(z.of(n)) = free → Answer(λ(s: Pools) => s.blocks, PoolsTook(z), PoolsRefused(z), s, n) {
+) → s.free(z.of(n)) = free → Answer(λ (s: Pools) => s.blocks, PoolsTook(z), PoolsRefused(z), s, n) {
     let k := z.of(n);
     match free {
         0 => λ none => match std::num::nat::le_decb(z.size(k), s.left) {
@@ -2482,11 +2482,11 @@ fn pools_ask(
             Inr(more) => Answer::no(⟨none, by omega⟩),
         },
         m + 1 =>
-            λ some => pools_yes(z, s, n, one_less(k, m, s.free), s.left, Yes::again(chain(some, map_eq(λ(m: ℕ) => Succ(m), _, _, flip(self_yes(k, m, s.free(k))))), λ c ne => if_no(ne), Refl())),
+            λ some => pools_yes(z, s, n, one_less(k, m, s.free), s.left, Yes::again(chain(some, map_eq(λ (m: ℕ) => Succ(m), _, _, flip(self_yes(k, m, s.free(k))))), λ c ne => if_no(ne), Refl())),
     }
 }
 
-fn pools_take(z: Sizes, s: Pools, n: ℕ) → Answer(λ(s: Pools) => s.blocks, PoolsTook(z), PoolsRefused(z), s, n) {
+fn pools_take(z: Sizes, s: Pools, n: ℕ) → Answer(λ (s: Pools) => s.blocks, PoolsTook(z), PoolsRefused(z), s, n) {
     pools_ask(z, s, n, s.free(z.of(n)))(Refl())
 }
 
@@ -2586,7 +2586,7 @@ theorem store_holds(slots: List<Option<u64>>, x: u64):
     (mem: List<u64>) → (i: ℕ) → Holds(slots)(mem) → Holds(write_slot(slots, x)(i))(store_at(mem, x)(i))
 {
     match slots {
-        [] => λ mem i e => eq_subst_l(λ(m: List<u64>) => store_at(m, x)(i) = [], e, Refl()),
+        [] => λ mem i e => eq_subst_l(λ (m: List<u64>) => store_at(m, x)(i) = [], e, Refl()),
         [slot, ..slots] with (ih) => λ mem => match mem {
             [] => λ _ e => match e {},
             [y, ..mem] => λ i holds => match i {
@@ -2644,11 +2644,11 @@ theorem new_block<S>(
     free: h.block(s, b) = None,
     now: (c: ℕ) → h.block(after, c) = if same(c, b) { Some(found) } else { h.block(s, c) },
 ): NewBlock(h, s, b, after) {
-    let used := λ(o: Option<List<u64>>) => match o {
+    let used := λ (o: Option<List<u64>>) => match o {
         None => false,
         Some(_) => true,
     };
-    NewBlock::mk(map_eq(used, _, _, free), each_class(b, λ c => used_block(h, after)(c) = if same(c, b) { true } else { used_block(h, s)(c) }, chain(map_eq(used, _, _, chain(now(b), self_yes(b, _, _))), flip(self_yes(b, true, used_block(h, s)(b)))), λ c ne => chain(map_eq(used, _, _, chain(now(c), if_no(ne))), flip(if_no(ne)))), λ c i ne => map_eq(λ(o: Option<List<u64>>) => load(or_nil(o))(i), _, _, chain(now(c), if_no(ne))))
+    NewBlock::mk(map_eq(used, _, _, free), each_class(b, λ c => used_block(h, after)(c) = if same(c, b) { true } else { used_block(h, s)(c) }, chain(map_eq(used, _, _, chain(now(b), self_yes(b, _, _))), flip(self_yes(b, true, used_block(h, s)(b)))), λ c ne => chain(map_eq(used, _, _, chain(now(c), if_no(ne))), flip(if_no(ne)))), λ c i ne => map_eq(λ (o: Option<List<u64>>) => load(or_nil(o))(i), _, _, chain(now(c), if_no(ne))))
 }
 
 // # The heap over a given region
@@ -2703,7 +2703,7 @@ theorem region_enough<M: Moves, count: u64>(
 // Six numbers in a vector: it asks for 4 words, and then for 12 while it still has the 4.
 // They are of two classes, so that needs two pages, and one has the table.
 theorem six_in_three_pages: pages_needed(3, fill(6)) = 3 {
-    map_eq(λ(n: ℕ) => n + 2, _, _, small_table(3, by omega, by omega))
+    map_eq(λ (n: ℕ) => n + 2, _, _, small_table(3, by omega, by omega))
 }
 
 // So here it runs, on memory with something in it. With two pages there is no answer.
@@ -2725,5 +2725,5 @@ theorem page_comes_back:
     (pages_needed(3, fill(14)) = 4)
         ∧ (attempt(heap(3), fill(14), [], three_pages(9)).fst = Some(List::replicate(14, 7)))
 {
-    ⟨map_eq(λ(n: ℕ) => n + 3, _, _, small_table(3, by omega, by omega)), Refl()⟩
+    ⟨map_eq(λ (n: ℕ) => n + 3, _, _, small_table(3, by omega, by omega)), Refl()⟩
 }

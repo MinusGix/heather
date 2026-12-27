@@ -209,14 +209,8 @@ theorem halves_next<A: Compare>(
         ⟨Refl(), (by omega: Succ(then(says(m)).questions(says)) = (then(says(m)).questions(says)) + 1)⟩
     };
     ⟨
-        λ less => goes_on(true, {
-            rw(goes, at_nth(xs, m, here));
-            Condition::taken(less)
-        }),
-        λ not_less => goes_on(false, {
-            rw(goes, at_nth(xs, m, here));
-            Condition::skipped(not_less)
-        }),
+        λ less => goes_on(true, { rw(goes, at_nth(xs, m, here)); Condition::taken(less) }),
+        λ not_less => goes_on(false, { rw(goes, at_nth(xs, m, here)); Condition::skipped(not_less) }),
     ⟩
 }
 
@@ -238,10 +232,7 @@ theorem lower_bound_is_halves<N: Natural, A: Compare>(xs: List<A>, key: A, fits:
         {
             rw(lower_bound);
             apply Loop::keeps(lower_bound::loop<N, A>(xs, key), λ now => now.hi.toNat() <= xs.len() ∧ halves(now.lo.toNat(), now.hi.toNat()).result(says) = place);
-            ?start := {
-                rw(zero, whole);
-                ⟨le_refl(_), Refl()⟩
-            };
+            ?start := { rw(zero, whole); ⟨le_refl(_), Refl()⟩ };
             ?round := λ now more so_far => {
                 let ⟨inside, same⟩ := so_far;
                 let ⟨is, next⟩ := middle_is(now.lo, now.hi, more);
@@ -264,10 +255,7 @@ theorem lower_bound_is_halves<N: Natural, A: Compare>(xs: List<A>, key: A, fits:
                     let ⟨is, next⟩ := middle_is(now.lo, now.hi, more);
                     if less: _ { ⟨inside, halves_next(more, is, next).left(less).right⟩ } else { ⟨by omega, halves_next(more, is, next).right(less).right⟩ }
                 };
-                ?done := λ now over inside => {
-                    rw(halves_over((by omega: now.hi.toNat() <= now.lo.toNat())));
-                    Refl()
-                };
+                ?done := λ now over inside => { rw(halves_over((by omega: now.hi.toNat() <= now.lo.toNat()))); Refl() };
                 ?start := by omega;
             };
             rounds.trans(all)

@@ -35,7 +35,7 @@ fn parent_evidence() {
         fn inherited<C>(inst d: X<C>, c: C) -> Nat { read(c) }
         fn direct<C>(d: X<C>, c: C) -> Nat { d.toNat(c) }
         fn parent<C>(d: X<C>) -> ToNat<C> { d }
-        instance ToNat<Nat> { toNat := |n: Nat| n }
+        instance ToNat<Nat> { toNat := λ (n: Nat) => n }
         instance X<Nat> { y := 1 }
         theorem inherited_nat: inherited(2) == 2 { Refl() }
     ");
@@ -44,10 +44,10 @@ fn parent_evidence() {
 #[test]
 fn operator_prelude() {
     check(&format!("{}{}", heather_elab_v2_arena::OPERATOR_PRELUDE, "
-        instance Not(Nat) { not := |n: Nat| Succ(n) }
-        instance And(Nat) { and := |a: Nat, b: Nat| a }
-        instance Or(Nat) { or := |a: Nat, b: Nat| b }
-        instance Ord(Nat) { le := |a: Nat, b: Nat| a == b }
+        instance Not(Nat) { not := λ (n: Nat) => Succ(n) }
+        instance And(Nat) { and := λ (a: Nat, b: Nat) => a }
+        instance Or(Nat) { or := λ (a: Nat, b: Nat) => b }
+        instance Ord(Nat) { le := λ (a: Nat, b: Nat) => a == b }
         theorem choice: ((!1 && 3) || 4) <= 4 { Refl() }
     "));
 }

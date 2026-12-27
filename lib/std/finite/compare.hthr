@@ -70,10 +70,7 @@ namespace Compare<A: Compare> {
     }
 
     theorem ne_of_lt({ x, y: A }, h: x < y): ¬(x = y) {
-        λ e => {
-            rw(e) in h;
-            A.lt_irrefl(y, h)
-        }
+        λ e => { rw(e) in h; A.lt_irrefl(y, h) }
     }
 
     // What the tests say, as facts for `ground`: `by ground(A.eq_bit(x, y))` knows
@@ -112,15 +109,9 @@ fn Compare::of<A: Order>(compare: ∀ x, y: A, x < y ∨ x = y ∨ y < x) → Co
         Inr(Inr(gt)) => Inr(A.not_le_of_lt(gt)),
     };
     let eq: (∀ x, y: A, x = y ∨ ¬(x = y)) := λ x y => match compare(x, y) {
-        Inl(lt) => Inr(λ e => {
-            rw(e) in lt;
-            A.lt_irrefl(y, lt)
-        }),
+        Inl(lt) => Inr(λ e => { rw(e) in lt; A.lt_irrefl(y, lt) }),
         Inr(Inl(e)) => Inl(e),
-        Inr(Inr(gt)) => Inr(λ e => {
-            rw(e) in gt;
-            A.lt_irrefl(y, gt)
-        }),
+        Inr(Inr(gt)) => Inr(λ e => { rw(e) in gt; A.lt_irrefl(y, gt) }),
     };
     Compare {
         le_decide: λ x y => Decide::of(le(x, y)),

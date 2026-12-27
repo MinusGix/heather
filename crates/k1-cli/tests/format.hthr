@@ -4,7 +4,9 @@ import std::world;
 import std::tactic::ground;
 
 // A program and the theorem about it say the same words.
-fn complain<E: Write>(errors: &mut E, name: Text, why: Error) → Result<Unit, Error> { errors.write(f"cat: {name}: {why}\n") }
+fn complain<E: Write>(errors: &mut E, name: Text, why: Error) → Result<Unit, Error> {
+    errors.write(f"cat: {name}: {why}\n")
+}
 
 theorem complain_tells<E: Writes>(errors: E, name: Text, why: Error): {
     let was := errors.text();
@@ -13,7 +15,11 @@ theorem complain_tells<E: Writes>(errors: E, name: Text, why: Error): {
 } { E.adds(errors, _) }
 
 // It means its parts joined.
-theorem joined(name: Text, n: Nat, w: u8): f"cat: {name} {n}{w}" = b"cat: " ++ name ++ b" " ++ n.decimal() ++ w.toNat().decimal() { Refl() }
+theorem joined(name: Text, n: Nat, w: u8):
+    f"cat: {name} {n}{w}" = b"cat: " ++ name ++ b" " ++ n.decimal() ++ w.toNat().decimal()
+{
+    Refl()
+}
 
 theorem nothing_in_it: f"" = b"" { Refl() }
 
@@ -32,14 +38,14 @@ theorem told_both: And(told(Some(2), [b"a"]) = b"3{ of 1", told(None, []) = b"no
 // Types of one's own.
 inductive Color {
     Red,
-    Green
+    Green,
 }
 
 generate show(Color);
 
 struct Point {
     x: Nat,
-    y: u8
+    y: u8,
 }
 
 generate show(Point);
@@ -51,16 +57,20 @@ theorem parts_too(p: Point): f"at {p}" = f"at Point {{ x: {p.x}, y: {p.y} }}" { 
 inductive Shape {
     Dot,
     Circle(size: Nat, at: Point),
-    Both(left: Shape, right: Shape, how: Color)
+    Both(left: Shape, right: Shape, how: Color),
 }
 
 generate show(Shape);
 
-theorem as_written: f"{Both(Dot, Circle(3, Point { x: 4, y: 5 }), Green)}" = b"Both(Dot, Circle(3, Point { x: 4, y: 5 }), Green)" { Refl() }
+theorem as_written:
+    f"{Both(Dot, Circle(3, Point { x: 4, y: 5 }), Green)}" = b"Both(Dot, Circle(3, Point { x: 4, y: 5 }), Green)"
+{
+    Refl()
+}
 
 inductive Tree<A> {
     Leaf,
-    Node(left: Tree<A>, value: A, right: Tree<A>)
+    Node(left: Tree<A>, value: A, right: Tree<A>),
 }
 
 generate show(Tree);
@@ -71,7 +81,7 @@ theorem tree: f"{Node(Leaf, Red, Node(Leaf, Green, Leaf))}" = b"Node(Leaf, Red, 
 struct Even {
     n: Nat,
     half: Nat,
-    is: n = 2 * half
+    is: n = 2 * half,
 }
 
 generate show(Even);
@@ -87,7 +97,7 @@ theorem empty: f"{Nothing::mk}" = b"Nothing {}" { Refl() }
 namespace Drawn {
     inductive Red {
         Dark,
-        Light(by: Nat)
+        Light(by: Nat),
     }
 
     generate show(Red);
@@ -97,7 +107,7 @@ theorem in_a_namespace: f"{Drawn::Red::Dark} {Drawn::Red::Light(3)}" = b"Dark Li
 
 // Or with a text that one chooses.
 struct Money {
-    cents: Nat
+    cents: Nat,
 }
 
 instance Show<Money> { shown := λ m => f"{m.cents / 100}.{m.cents % 100} EUR" }
@@ -109,7 +119,9 @@ fn quoted<A: Show>(x: A) → Text { f"<{x}>" }
 
 theorem quoted_name(name: Text): quoted(name) = f"<{name}>" { Refl() }
 
-theorem quoted_both(name: Text, n: Nat): quoted(name) ++ quoted(n) = f"<{name}><{n}>" { by ground(quoted, append_assoc) }
+theorem quoted_both(name: Text, n: Nat): quoted(name) ++ quoted(n) = f"<{name}><{n}>" {
+    by ground(quoted, append_assoc)
+}
 
 theorem known(c: Color, h: c = Red): f"{c}!" = b"Red!" { by rw(h) }
 

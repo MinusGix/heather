@@ -415,10 +415,7 @@ namespace Native {
         opens_each(
             D,
             Opens(E),
-            λ e name is_ v x h => {
-                rw(opens_through_eq(E, e, name, is_, v, x));
-                through_within(D, E, w, e, v, x, h)
-            },
+            λ e name is_ v x h => { rw(opens_through_eq(E, e, name, is_, v, x)); through_within(D, E, w, e, v, x, h) },
             f,
         )(v, x)
     }

@@ -390,10 +390,7 @@ namespace Whole<M: Moves, count: u64>({ room: Room<M, count> }, { live, mine, fa
         z: SameSize(elsewhere(room), M.seen(after), b),
     ): Whole(count, Room::mk(room.pages, after), live, mine, far) {
         have held: (∀ x: ℕ, M.seen(after).held(x) = elsewhere(room).held(x)) := λ x => match eq_dec(x, b) {
-            Inl(is) => {
-                rw(is);
-                z.here
-            },
+            Inl(is) => { rw(is); z.here },
             Inr(not) => z.besides.held(x, not),
         };
         Whole {

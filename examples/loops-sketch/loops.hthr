@@ -66,10 +66,7 @@ namespace Kept {
         Kept {
             says: λ read now => fine(now) = read.all(test),
             start: yet,
-            round: λ read x now so_far => {
-                rw(List::all_append, -so_far);
-                by ground(each(x, now), List::all)
-            },
+            round: λ read x now so_far => { rw(List::all_append, -so_far); by ground(each(x, now), List::all) },
         }
     }
 }

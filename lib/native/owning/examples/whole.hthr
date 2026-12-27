@@ -481,29 +481,17 @@ namespace Native::Owning::Whole {
     theorem begins(): Outline::Begins(back_is.params, lent(), begin()) {
         Outline::Begins::mk(
             λ i v h k => match i {
-                0 => {
-                    rw(-Option::some_inj(_, _, h)) in k;
-                    false_elim(k)
-                },
+                0 => { rw(-Option::some_inj(_, _, h)) in k; false_elim(k) },
                 i + 1 => match i {
-                    0 => {
-                        rw(-Option::some_inj(_, _, h)) in k;
-                        false_elim(k)
-                    },
+                    0 => { rw(-Option::some_inj(_, _, h)) in k; false_elim(k) },
                     i + 1 => match i {
-                        0 => {
-                            rw(-Option::some_inj(_, _, h)) in k;
-                            false_elim(k)
-                        },
+                        0 => { rw(-Option::some_inj(_, _, h)) in k; false_elim(k) },
                         _ + 1 => Option::none_ne_some(v, h, _),
                     },
                 },
             },
             ((Refl(), there_as(_, _, Refl(), Refl())), ((Refl(), there_as(_, _, Refl(), Refl())), ())),
-            λ o e c => {
-                rw(-Option::some_inj(_, _, e));
-                Refl()
-            },
+            λ o e c => { rw(-Option::some_inj(_, _, e)); Refl() },
         )
     }
 

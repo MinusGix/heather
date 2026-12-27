@@ -318,10 +318,7 @@ namespace Screen {
         rw(line);
         match show(terminal).trouble {
             Some(_) => Eq::trans(shown, append_nil(_)),
-            None => {
-                rw(hear, shown);
-                Refl()
-            },
+            None => { rw(hear, shown); Refl() },
         }
     }
 }
@@ -403,10 +400,7 @@ namespace Screen {
         let empty := Screen { keys: terminal.keys, waiting: b"", trouble: terminal.trouble, said: terminal.said };
         have said: show(terminal).said = terminal.said := send_said(empty, terminal.waiting);
         let ⟨arrived, none⟩ := all_shown(terminal, h);
-        True(sent = on_screen(terminal.said), arrived = arrived, all = {
-            rw(none, said);
-            append_nil(_)
-        })
+        True(sent = on_screen(terminal.said), arrived = arrived, all = { rw(none, said); append_nil(_) })
     }
 
     theorem says_more(said: List<Said>, t: Text): on_screen(said ++ [Said::shown(t)]) = on_screen(said) ++ t {
@@ -419,10 +413,7 @@ namespace Screen {
         have more := says_more(terminal.said, t);
         rw(write);
         if terminal.waiting.len() + t.len() <= Buffered::page {
-            True(sent = h.sent, arrived = h.arrived, all = {
-                rw(more, -h.all);
-                append_assoc(_, _, _).symm
-            })
+            True(sent = h.sent, arrived = h.arrived, all = { rw(more, -h.all); append_assoc(_, _, _).symm })
         } else {
             let noted :=
                 Screen { keys: terminal.keys, waiting: b"", trouble: terminal.trouble, said: terminal.said ++ [Said::shown(t)] };
@@ -432,10 +423,7 @@ namespace Screen {
             have said: shown.said = terminal.said ++ [Said::shown(t)] := send_said(noted, terminal.waiting);
             have none: shown.waiting = b"" := send_waits(noted, terminal.waiting);
             if t.len() <= Buffered::page {
-                True(sent = on_screen(terminal.said), arrived = sent, all = {
-                    rw(said, more);
-                    Refl()
-                })
+                True(sent = on_screen(terminal.said), arrived = sent, all = { rw(said, more); Refl() })
             } else {
                 True(sent = on_screen(terminal.said) ++ t, arrived = send_arrives(shown, t, _, sent), all = {
                     rw(send_waits(shown, t), none, send_said(shown, t), said, more);

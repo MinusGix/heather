@@ -40,15 +40,9 @@ namespace Offsets {
     // `i` is so far behind `start`. The files with the machine have another `-` for numbers.
     fn past(i, start: ℕ) → ℕ { i - start }
 
-    theorem past_is(i, start: ℕ, low: start <= i): i = start + past(i, start) {
-        rw(past);
-        by omega
-    }
+    theorem past_is(i, start: ℕ, low: start <= i): i = start + past(i, start) { rw(past); by omega }
 
-    theorem past_low(i, start, n: ℕ, low: start <= i, high: i < start + n): past(i, start) < n {
-        rw(past);
-        by omega
-    }
+    theorem past_low(i, start, n: ℕ, low: start <= i, high: i < start + n): past(i, start) < n { rw(past); by omega }
 
     // `n` words that lie in room for `n` words begin where that begins. The last of them is the word `past(n, 1)`.
     theorem no_slack(

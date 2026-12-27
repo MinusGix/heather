@@ -3,8 +3,11 @@ import c0_high;
 
 // Helper expressions over local variables (keep AST shallow so dst <= 4!)
 fn h_eq(a, b: HExpr) → HExpr { HSelectEq(a, b, h_imm(1), h_imm(0)) }
+
 fn h_ne(a, b: HExpr) → HExpr { HSelectEq(a, b, h_imm(0), h_imm(1)) }
+
 fn h_lt(a, b: HExpr) → HExpr { HSelectLt(a, b, h_imm(1), h_imm(0)) }
+
 fn h_ge(a, b: HExpr) → HExpr { HSelectLt(a, b, h_imm(0), h_imm(1)) }
 
 // Horizontal whitespace test: b == ' ' (32) || b == '\t' (9)

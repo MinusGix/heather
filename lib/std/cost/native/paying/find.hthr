@@ -589,10 +589,7 @@ namespace Native {
         rw(paid_bound) in is;
         match quick: bound_with(true, p, f, c, answers) {
             None => bound_with_is(false, p, f, c, answers, ts, is),
-            Some(xs) => {
-                rw(Option::some_inj(_, _, is)) in quick;
-                bound_with_is(true, p, f, c, answers, ts, quick)
-            },
+            Some(xs) => { rw(Option::some_inj(_, _, is)) in quick; bound_with_is(true, p, f, c, answers, ts, quick) },
         }
     }
 }

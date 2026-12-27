@@ -151,10 +151,7 @@ namespace Bytewise {
     ):
         InLanes(Lanes::load(m.items(k, la, count), i, n, there), from, p, m.word(128, 16, la + bv(mul(k, i + from), 64)))
     {
-        have whole: i + n <= count := {
-            rw(len_items(m, k, la, count).symm);
-            there
-        };
+        have whole: i + n <= count := { rw(len_items(m, k, la, count).symm); there };
         λ j less => {
             have place: la + bv(mul(k, i + from), 64) + bv(mul(k, j), 64) = la + bv(mul(k, i + (from + j)), 64) :=
                 Eq::trans(Linear::plus_plus(la, mul(k, i + from), mul(k, j)), cong_fn(λ a => la + bv(a, 64), Eq::trans(mul_add_distr(k, i + from, j).symm, cong_fn(mul(k), by omega))));

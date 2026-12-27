@@ -37,7 +37,7 @@ theorem fibonacci: (power(48))(0, 0) = 7778742049 { Refl() }
 struct From {
     f: ℕ → ℕ,
     start: ℕ,
-    is: f(0) = start
+    is: f(0) = start,
 }
 
 fn from(m: ℕ) → From {

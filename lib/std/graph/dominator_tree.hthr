@@ -213,19 +213,13 @@ namespace ParentTable<V: Compare>({ g: Rooted<V> }, { t: FinMap<V, V> }, h: Pare
                 rw(first) in d;
                 rw(first);
                 match d.right([], Refl()) {
-                    Inl(e) => {
-                        rw(e);
-                        itself
-                    },
+                    Inl(e) => { rw(e); itself },
                     Inr(none) => match none {},
                 }
             } else {
                 let ⟨earlier, keeps⟩ := h.parent(b, first);
                 match keeps(a, d) {
-                    Inl(e) => {
-                        rw(e);
-                        itself
-                    },
+                    Inl(e) => { rw(e); itself },
                     Inr(d) => higher(_, ih(g.up(t, b), by omega, d)),
                 }
             },
@@ -343,24 +337,15 @@ namespace ParentTable<V: Compare>({ g: Rooted<V> }) {
                         rw(same) in rest;
                         match rest {
                             Inl(⟨still, all⟩) => Inl(⟨skip.trans(still), λ e m => match m {
-                                Inl(this) => {
-                                    rw(this);
-                                    here
-                                },
+                                Inl(this) => { rw(this); here },
                                 Inr(m) => all(e, m),
                             }⟩),
-                            Inr(less) => Inr({
-                                rw(skip);
-                                less
-                            }),
+                            Inr(less) => Inr({ rw(skip); less }),
                         }
                     },
                     Inr(less) => {
                         have all: g.height(more.foldl(g.lift, g.lift(t, (b, p)))) < g.height(t) := match rest {
-                            Inl(⟨still, _⟩) => {
-                                rw(still);
-                                less
-                            },
+                            Inl(⟨still, _⟩) => { rw(still); less },
                             Inr(lower) => lt_trans(_, _, _, lower, less),
                         };
                         Inr(all)
@@ -492,10 +477,7 @@ namespace SearchOrder<V: Compare>({ g: Rooted<V> }, order: SearchOrder(g.graph, 
         let ⟨earlier, keeps⟩ := ParentTable::of_tree(order).left.parent(b, later);
         ImmediatelyDominates {
             dominates: above_iff(order, _, b, there).mp(higher(_, itself)),
-            other: λ e => {
-                rw(e) in earlier;
-                lt_irrefl(_, earlier)
-            },
+            other: λ e => { rw(e) in earlier; lt_irrefl(_, earlier) },
             nearest: λ x d => match keeps(x, ⟨there, d⟩) {
                 Inl(e) => Inl(e),
                 Inr(d) => Inr(d.right),

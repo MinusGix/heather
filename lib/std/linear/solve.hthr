@@ -83,10 +83,7 @@ namespace Matrix<K>({ m, n: ℕ }) {
     theorem others_column(
         { A: Matrix<K, m, Succ(n)> }, { j: ℕ }, { inside: j < n },
     ): A.others().column(j) = A.column(Succ(j)) {
-        Vector::ext(λ i row => {
-            rw(Matrix::column_at, Matrix::column_at, Matrix::others_at);
-            Refl()
-        })
+        Vector::ext(λ i row => { rw(Matrix::column_at, Matrix::column_at, Matrix::others_at); Refl() })
     }
 }
 
@@ -221,10 +218,7 @@ theorem Vector::dot_single<K: Semiring>(
             rw(Vector::single, Vector::build_at, Condition::skipped(other));
             K.mul_zero
         }),
-        _ ≈ v[p] * d := {
-            rw(Vector::single, Vector::build_at, Condition::taken(Refl(p)));
-            K.refl
-        },
+        _ ≈ v[p] * d := { rw(Vector::single, Vector::build_at, Condition::taken(Refl(p))); K.refl },
     }
 }
 
@@ -278,21 +272,12 @@ namespace Solved<K: CommRing>({ m, n: ℕ }) {
     ) → Solved<K, m, n>(A', b') {
         match s {
             solution(x, right) => {
-                have right': A' * x ≈ b' := {
-                    rw(-h, -g);
-                    right
-                };
+                have right': A' * x ≈ b' := { rw(-h, -g); right };
                 Solved::solution(x, right')
             },
             none(y, gone, one) => {
-                have gone': A'ᵀ * y ≈ 0 := {
-                    rw(-h);
-                    gone
-                };
-                have one': b'.dot(y) ≈ 1 := {
-                    rw(-g);
-                    one
-                };
+                have gone': A'ᵀ * y ≈ 0 := { rw(-h); gone };
+                have one': b'.dot(y) ≈ 1 := { rw(-g); one };
                 Solved::none(y, gone', one')
             },
         }
@@ -307,14 +292,8 @@ namespace Solved<K: CommRing + DecidableField>({ m, n: ℕ }) {
         gone: Aᵀ * y ≈ 0,
         one: b.dot(y) ≈ 1,
     ) → Solved<K, m, n>(A, b) {
-        have gone': Aᵀ * y.short() ≈ 0 := {
-            rw(Vector::short_same);
-            gone
-        };
-        have one': b.dot(y.short()) ≈ 1 := {
-            rw(Vector::short_same);
-            one
-        };
+        have gone': Aᵀ * y.short() ≈ 0 := { rw(Vector::short_same); gone };
+        have one': b.dot(y.short()) ≈ 1 := { rw(Vector::short_same); one };
         Solved::none(y.short(), gone', one')
     }
 
@@ -347,10 +326,7 @@ namespace Solved<K: CommRing + DecidableField>({ m, n: ℕ }) {
                 λ j column => {
                     rw(Matrix::transpose_apply, Vector::zero_at);
                     K.trans(Vector::dot_put_back(A.column(j), y, p, c, inside), match j {
-                        0 => K.sum_zero(m, λ i row => {
-                            rw(Vector::take_at, Vector::times_at);
-                            by ring(inverse)
-                        }),
+                        0 => K.sum_zero(m, λ i row => { rw(Vector::take_at, Vector::times_at); by ring(inverse) }),
                         l + 1 => {
                             have next := gone(l, by omega);
                             rw(Matrix::transpose_apply, Vector::zero_at, Matrix::take_row_column, Matrix::others_column) in next;

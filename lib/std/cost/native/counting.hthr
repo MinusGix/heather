@@ -366,10 +366,7 @@ namespace Native {
                 let ⟨x, ⟨step, ok⟩⟩ := f(one, Refl());
                 let ⟨next, from⟩ := step_of_is(_, _, x, step);
                 Progress {
-                    few: λ v start => {
-                        rw(at_always(us, _, v.snd));
-                        ok.few(_, start.left)
-                    },
+                    few: λ v start => { rw(at_always(us, _, v.snd)); ok.few(_, start.left) },
                     fewer: λ ts e s v stand on => {
                         rw(at_always(us, _, v.snd), at_always(us, _, s.snd));
                         let steps := on.right.left.links.next(x, next);
@@ -408,10 +405,7 @@ namespace Native {
             None => {
                 rw(-(Option::some_inj(_, _, is)));
                 Progress {
-                    few: λ v _ => {
-                        rw(at_always(us, 0, v));
-                        le_refl(0)
-                    },
+                    few: λ v _ => { rw(at_always(us, 0, v)); le_refl(0) },
                     fewer: λ ts e s t _ no => match no {}
                 }
             },
@@ -468,15 +462,9 @@ namespace Native {
         }
     }
 
-    theorem is_true(b: Bool, h: b = true): 0 < as_number(Ty::bit)(b) {
-        rw(h);
-        le_refl(1)
-    }
+    theorem is_true(b: Bool, h: b = true): 0 < as_number(Ty::bit)(b) { rw(h); le_refl(1) }
 
-    theorem is_false(b: Bool, h: b = false): as_number(Ty::bit)(b) = 0 {
-        rw(h);
-        Refl()
-    }
+    theorem is_false(b: Bool, h: b = false): as_number(Ty::bit)(b) = 0 { rw(h); Refl() }
 
     theorem noted_after(
         { ts: Scope }, { args: ℕ → ℕ }, { notes: Table<Note> }, { facts: Facts }, e: Env(ts),

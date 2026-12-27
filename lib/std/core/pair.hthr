@@ -11,7 +11,7 @@ theorem Pair::ext<A, B>(x, y: Pair<A, B>): x.fst == y.fst → x.snd == y.snd →
     match x {
         Pair::mk(a, b) => match y {
             Pair::mk(c, d) =>
-                |fst_eq: a == c, snd_eq: b == d| J(|c1: A, q: a == c1| Pair::mk(a, b) == Pair::mk(c1, d), J(|d1: B, q: b == d1| Pair::mk(a, b) == Pair::mk(a, d1), Refl(), snd_eq), fst_eq),
+                λ (fst_eq: a == c, snd_eq: b == d) => J(λ (c1: A, q: a == c1) => Pair::mk(a, b) == Pair::mk(c1, d), J(λ (d1: B, q: b == d1) => Pair::mk(a, b) == Pair::mk(a, d1), Refl(), snd_eq), fst_eq),
         },
     }
 }

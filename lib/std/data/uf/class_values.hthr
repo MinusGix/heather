@@ -42,10 +42,7 @@ namespace ClassValues<R, V> {
         ClassValues {
             classes: s.classes.push(),
             values: s.values ++ [v],
-            sized: {
-                rw(len_append(s.values, [v]), s.sized);
-                UnionFind::snoc_inc(s.size(), s.size(), Refl())
-            },
+            sized: { rw(len_append(s.values, [v]), s.sized); UnionFind::snoc_inc(s.size(), s.size(), Refl()) },
         }
     }
 
@@ -94,10 +91,7 @@ namespace ClassValues<R, V> {
     }
 
     theorem get_some(s: ClassValues<R, V>, { i: ℕ }, inside: i < s.size()): ∃ v: V, s.get(i) = Some(v) {
-        have low: s.classes.root(i) < s.values.len() := {
-            rw(s.sized);
-            s.classes.root_below(inside)
-        };
+        have low: s.classes.root(i) < s.values.len() := { rw(s.sized); s.classes.root_below(inside) };
         ⟨at(s.values, _, low), s.get_inside(inside).trans(at_nth(s.values, _, low))⟩
     }
 
@@ -123,10 +117,7 @@ namespace ClassValues<R, V> {
         same: s.classes.equal(i, j),
     ): s.set(i, v).get(j) = Some(v) {
         let ⟨in_i, in_j⟩ := s.classes.equal_inside(same);
-        have low: s.classes.root(i) < s.values.len() := {
-            rw(s.sized);
-            s.classes.root_below(in_i)
-        };
+        have low: s.classes.root(i) < s.values.len() := { rw(s.sized); s.classes.root_below(in_i) };
         rw(s.set(i, v).get_inside(in_j), -(s.classes.equal_iff(in_i, in_j).mp(same)));
         nth_update_here(s.values, s.classes.root(i), λ _ => v, at(s.values, _, low), at_nth(s.values, _, low))
     }
@@ -147,10 +138,7 @@ namespace ClassValues<R, V> {
     }
 
     theorem get_push_old(s: ClassValues<R, V>, { i: ℕ }, v: V, inside: i < s.size()): s.push(v).get(i) = s.get(i) {
-        have low: s.classes.root(i) < s.values.len() := {
-            rw(s.sized);
-            s.classes.root_below(inside)
-        };
+        have low: s.classes.root(i) < s.values.len() := { rw(s.sized); s.classes.root_below(inside) };
         rw(s.push(v).get_inside(le_succ_r(_, _, inside)), s.get_inside(inside), s.classes.push_root(inside));
         nth_append_lt(s.values, [v], _, low)
     }
@@ -170,10 +158,7 @@ namespace ClassValues<R, V> {
             ClassValues { classes: t, values: s.values, sized: Eq::trans(s.sized, s.classes.size_add(a, b, reason)) };
         have here: t.equal(a, i) = (s.classes.equal(a, i) || s.classes.equal(b, i)) :=
             s.classes.equal_add(reason, in_a, in_b, i);
-        have in_t: a < t.size() := {
-            rw(s.classes.size_add(a, b, reason));
-            in_a
-        };
+        have in_t: a < t.size() := { rw(s.classes.size_add(a, b, reason)); in_a };
         rw(-here);
         if one: t.equal(a, i) {
             joined.get_set_same(v, one)
@@ -181,16 +166,10 @@ namespace ClassValues<R, V> {
             // Another class: its value stands where it stood.
             Eq::trans(joined.get_set_other(v, in_t, one), {
                 if in_i: i < s.size() {
-                    have new_i: i < t.size() := {
-                        rw(s.classes.size_add(a, b, reason));
-                        in_i
-                    };
+                    have new_i: i < t.size() := { rw(s.classes.size_add(a, b, reason)); in_i };
                     joined.get_inside(new_i).trans(cong(s.values.get(), _, _, s.classes.add_other(reason, in_a, in_b, in_i, one)))
                 } else {
-                    have outside: t.size() <= i := {
-                        rw(s.classes.size_add(a, b, reason));
-                        by omega
-                    };
+                    have outside: t.size() <= i := { rw(s.classes.size_add(a, b, reason)); by omega };
                     joined.get_outside(outside)
                 }
             })

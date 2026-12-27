@@ -6,7 +6,7 @@ use heather_k1_modules::build_file;
 use std::{env, fs, io, path::Path, process, time::Instant};
 
 const BASE: &str = "fn step(x: Nat) -> Nat { x }
-    theorem witness: 1 == 1 = Refl(1);";
+    theorem witness: 1 == 1 { Refl(1) }";
 
 fn nominal() -> bool {
     env::var_os("K1_NOMINAL").is_some()
@@ -29,13 +29,13 @@ fn generate(root: &Path, files: usize) -> io::Result<()> {
             format!(
                 "import base; {types}
              fn pass{i}(x: Nat) -> Nat {{ step(x) }}
-             theorem use{i}: pass{i}(1) == 1 = witness;"
+             theorem use{i}: pass{i}(1) == 1 {{ witness }}"
             ),
         )?;
     }
     app.push_str(&format!(
         "fn main -> Nat {{ pass0(pass{}(1)) }}
-        theorem result: main == 1 = witness;",
+        theorem result: main == 1 {{ witness }}",
         files - 3
     ));
     fs::write(root.join("app.hthr"), app)

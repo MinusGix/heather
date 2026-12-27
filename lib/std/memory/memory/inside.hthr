@@ -42,10 +42,7 @@ theorem Contents::goes_on(
     c: ℕ,
 ): ds(c) = (bs.with (b, now))(c) {
     match eq_dec(c, b) {
-        Inl(is) => {
-            rw(is);
-            Eq::trans(here, bs.here(b, now))
-        },
+        Inl(is) => { rw(is); Eq::trans(here, bs.here(b, now)) },
         Inr(not) => Eq::trans(others(c, not), Eq::trans(same(c), bs.other(b, now, not))),
     }
 }

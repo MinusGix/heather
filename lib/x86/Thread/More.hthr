@@ -47,10 +47,7 @@ fn Linux::gained(r: Linux::Request, answer: Bits(64)) → List<Range> {
 }
 
 namespace Rights {
-    theorem or_left(a, b: Bool, h: a = true): (a || b) = true {
-        rw(h);
-        Refl()
-    }
+    theorem or_left(a, b: Bool, h: a = true): (a || b) = true { rw(h); Refl() }
 
     theorem or_right(a, b: Bool, h: b = true): (a || b) = true {
         match a {

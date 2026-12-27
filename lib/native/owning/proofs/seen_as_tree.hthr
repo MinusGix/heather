@@ -167,10 +167,7 @@ namespace Native::Owning {
             [i, ..up] => {
                 let d := [i, ..up];
                 let on: (b: Bool) → Places::Compared(d, c, b) → cell_if(find(d)(put(c)(v, o))) = Places::on_side(b, cell_of(v), cell_if(find(d)(o))) := λ _ h => match h {
-                    equal(e) => {
-                        rw(e);
-                        Places::mapped(cell_if, read_same(c)(v, o, x, at_))
-                    },
+                    equal(e) => { rw(e); Places::mapped(cell_if, read_same(c)(v, o, x, at_)) },
                     different(no) => match Places::strip_right(c, d) {
                         within(rest, is_) => {
                             let some :=

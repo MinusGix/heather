@@ -221,10 +221,7 @@ fn look(e: Equation, n: ℕ, above: ∀ i: ℕ, n <= i → count(i, e.left) = co
         k + 1 with (next) => match eq_dec(count(k, e.left), count(k, e.right)) {
             Inr(differ) => fails(k, differ),
             Inl(agree) => next(λ i l => match eq_dec(i, k) {
-                Inl(same) => {
-                    rw(same);
-                    agree
-                },
+                Inl(same) => { rw(same); agree },
                 Inr(other) => above(i, by omega),
             }),
         },

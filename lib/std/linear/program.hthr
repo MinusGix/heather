@@ -252,10 +252,7 @@ theorem Matrix::mul_into_right<K: Semiring>(
                 Matrix::mul_into::loop3(a, b, sizes, i, low, j, left),
                 Refl(),
                 λ k small => a[i.toNat(), k] * b[k, j.toNat()],
-                λ k small inside => {
-                    rw(a.word_at(i, k), b.word_at(k, j));
-                    K.refl(_)
-                },
+                λ k small inside => { rw(a.word_at(i, k), b.word_at(k, j)); K.refl(_) },
                 sizes.right.right.left,
             )
         },

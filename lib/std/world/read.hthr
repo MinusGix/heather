@@ -149,10 +149,7 @@ theorem Read::all_is<R: Read>(from: R):
                 (None, _) => Refl(),
                 (Some(piece), after) => match piece {
                     Err(_) => Refl(),
-                    Ok(t) => {
-                        rw(later);
-                        Refl()
-                    },
+                    Ok(t) => { rw(later); Refl() },
                 },
             }
         },
@@ -297,10 +294,7 @@ theorem Input::reads<R: Fetches>(file: R): Read::all(Input::new(file)).fst.Of(R.
             rw(Input::next_is(from, fresh)) in later;
             rw(Read::all_next(from), Input::next_is(from, fresh));
             match R.fetch(from.inner) {
-                (Got::some(t), after) => {
-                    rw(comes);
-                    Reading::of_after(_, later(Refl()), t)
-                },
+                (Got::some(t), after) => { rw(comes); Reading::of_after(_, later(Refl()), t) },
                 (Got::end, _) => Eq::symm(comes),
                 (Got::failed(_), _) => Begins::none(R.rest(from.inner)),
             }

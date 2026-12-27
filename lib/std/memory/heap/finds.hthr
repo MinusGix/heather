@@ -36,10 +36,7 @@ theorem zeros_before(x: u64, d: ℕ, on: x.bit_at(d)): x.trailing_zeros() <= d {
 }
 
 theorem set_not_zero(x: u64, d: ℕ, on: x.bit_at(d)): ¬(x = 0) {
-    λ is => {
-        rw(is) in on;
-        clash(Eq::trans(BitVec::bit_at_zero(64, d), on))
-    }
+    λ is => { rw(is) in on; clash(Eq::trans(BitVec::bit_at_zero(64, d), on)) }
 }
 
 theorem same_row({ p, q: ℕ }, up: p <= q, near: p % 64 + (q - p) < 64): q / 64 = p / 64 ∧ q % 64 = p % 64 + (q - p) {

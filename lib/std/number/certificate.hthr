@@ -60,10 +60,7 @@ theorem Prime::pocklington(
         rw(-same) in in_list;
         have ⟨m, times⟩ := Divides::factor(Divides::trans(least_factor_divides(c_large), right));
         let k := (n - 1) / q;
-        have whole: n - 1 = q * d * m := {
-            rw(parts, times);
-            by ring
-        };
+        have whole: n - 1 = q * d * m := { rw(parts, times); by ring };
         have again: q * k = n - 1 :=
             Divides::times_quotient(Divides::trans(Divides::of(d, Refl()), Divides::of(m, whole)));
         have multiple: d ∣ k := Divides::cancel(q_prime.pos, Divides::of(m, again.trans(whole)));
@@ -131,10 +128,7 @@ theorem Prime::by_reason(
             Condition::yes(Nat::eq_decide, apart),
         ⟩
     };
-    have once: (↑a: Mod(n)) ^ (n - 1) = 1 := {
-        rw(pow_fast);
-        Condition::yes(Mod::decide, round)
-    };
+    have once: (↑a: Mod(n)) ^ (n - 1) = 1 := { rw(pow_fast); Condition::yes(Mod::decide, round) };
     Prime::pocklington(a, primes, λ q here => every(q, here).left, Condition::yes(Nat::le_decide, large), Condition::yes(Nat::eq_decide, part), Condition::yes(Nat::le_decide, enough), once, λ q here => {
         rw(pow_fast);
         every(q, here).right

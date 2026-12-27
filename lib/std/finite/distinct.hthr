@@ -97,10 +97,7 @@ namespace List<A: Compare> {
     theorem has_distinct(xs: List<A>, a: A): xs.distinct().has(a) = xs.has(a) {
         match xs {
             [] => Refl(),
-            [x, ..t] with (ih) => {
-                rw(has_insert_new(t.distinct(), x));
-                by ground(ih)
-            },
+            [x, ..t] with (ih) => { rw(has_insert_new(t.distinct(), x)); by ground(ih) },
         }
     }
 }
@@ -114,10 +111,7 @@ namespace Increasing<A: Compare> {
     theorem cons({ x, y: A }, { t: List<A> }, lt: x < y, h: Increasing([y, ..t])): Increasing([x, y, ..t]) {
         ⟨
             λ z m => match m {
-                Inl(e) => {
-                    rw(e);
-                    lt
-                },
+                Inl(e) => { rw(e); lt },
                 Inr(m) => A.lt_trans(lt, h.fst(z, m)),
             },
             h,
@@ -134,26 +128,14 @@ namespace Increasing<A: Compare> {
                         List::has_iff_mem(t.insert_new(x), z).mpr(m)
                     };
                     match List::has_iff_mem([x, ..t], z).mp(there) {
-                        Inl(e) => {
-                            rw(e);
-                            lt
-                        },
+                        Inl(e) => { rw(e); lt },
                         Inr(m) => h.fst(z, m),
                     }
                 };
                 match A.compare(x, y) {
-                    Inl(lt) => {
-                        rw(List::insert_new_lt(lt, t));
-                        cons(lt, h)
-                    },
-                    Inr(Inl(e)) => {
-                        rw(List::insert_new_eq(e, t));
-                        h
-                    },
-                    Inr(Inr(gt)) => {
-                        rw(List::insert_new_gt(gt, t));
-                        ⟨later(gt), ih(h.snd)⟩
-                    },
+                    Inl(lt) => { rw(List::insert_new_lt(lt, t)); cons(lt, h) },
+                    Inr(Inl(e)) => { rw(List::insert_new_eq(e, t)); h },
+                    Inr(Inr(gt)) => { rw(List::insert_new_gt(gt, t)); ⟨later(gt), ih(h.snd)⟩ },
                 }
             },
         }
@@ -192,10 +174,7 @@ namespace Increasing<A: Compare> {
 
     fn dec(xs: List<A>) → Increasing(xs) ∨ ¬Increasing(xs) {
         match List::eq_dec(xs.distinct(), xs) {
-            Inl(e) => Inl({
-                rw(-e);
-                distinct(xs)
-            }),
+            Inl(e) => Inl({ rw(-e); distinct(xs) }),
             Inr(no) => Inr(λ h => no(distinct_distinct(h))),
         }
     }
@@ -206,10 +185,7 @@ namespace Increasing<A: Compare> {
 
 // Lists of any type in which nothing occurs twice, turned around and taken apart.
 theorem List::mem_rev_iff<A>(xs: List<A>, a: A): a ∈ xs.rev() ↔ a ∈ xs {
-    ⟨mem_rev(xs, a), λ m => mem_rev(xs.rev(), a, {
-        rw(rev_involutive(xs));
-        m
-    })⟩
+    ⟨mem_rev(xs, a), λ m => mem_rev(xs.rev(), a, { rw(rev_involutive(xs)); m })⟩
 }
 
 theorem List::nodup_rev<A>(xs: List<A>): NoDup(xs) → NoDup(xs.rev()) {
@@ -219,10 +195,7 @@ theorem List::nodup_rev<A>(xs: List<A>): NoDup(xs) → NoDup(xs.rev()) {
             t.rev(),
             [x],
             λ a m same => match same {
-                Inl(e) => h.fst({
-                    rw(-e);
-                    mem_rev(t, a, m)
-                }),
+                Inl(e) => h.fst({ rw(-e); mem_rev(t, a, m) }),
                 Inr(none) => none,
             },
             ih(h.snd),
@@ -242,10 +215,7 @@ theorem List::nodup_apart<A>(xs, ys: List<A>, x: A): NoDup(xs ++ ys) → x ∈ x
     match xs {
         [] => λ _ none => match none {},
         [z, ..t] with (ih) => λ h m there => match m {
-            Inl(e) => h.fst({
-                rw(-e);
-                mem_append_r(x, t, ys, there)
-            }),
+            Inl(e) => h.fst({ rw(-e); mem_append_r(x, t, ys, there) }),
             Inr(m) => ih(h.snd, m, there),
         },
     }

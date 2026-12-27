@@ -163,10 +163,7 @@ theorem put_behind<M: Remembers>(
                 rw(more, -is);
                 take_next(_, i.toNat(), nth_put_at_same(l.ws, i.toNat(), x, low_ws)).trans(cong(λ (ys: List<u64>) => ys ++ [x], _, _, List::take_put(l.ws, i.toNat(), x, low_ws).trans(cong(λ (n: ℕ) => l.ws.take(n), _, _, is).trans(l.items))))
             },
-            fits: {
-                rw(more);
-                by omega
-            }
+            fits: { rw(more); by omega }
         },
         others: λ c not => bs.other(b.toNat(), _, not)
     }
@@ -262,14 +259,8 @@ theorem VecAt::moved_new<M: Remembers>(
             f.found,
             bs.here(b.toNat(), _),
             f.long.trans(is),
-            {
-                rw(empty);
-                take_zero(_)
-            },
-            {
-                rw(empty);
-                le_of_leb(0, 4, Refl())
-            },
+            { rw(empty); take_zero(_) },
+            { rw(empty); le_of_leb(0, 4, Refl()) },
         );
         have low: v.len < n := by omega;
         let t := put_behind(now_as(is, f.now), b, v.len, items, size, by omega, x);
@@ -293,16 +284,10 @@ theorem VecAt::moved_on<M: Remembers>(
         λ same => none_or_some(Eq::trans(f.free, cong(bs, _, _, same.symm).trans(old.here)));
     let ds := bs.with (b.toNat(), Some(f.found));
     have still: ds(v.start.toNat()) = Some(old.ws) := bs.other(b.toNat(), _, apart).trans(old.here);
-    have in_old: v.len.toNat() <= old.ws.len() := {
-        rw(size, old.long);
-        old.fits
-    };
+    have in_old: v.len.toNat() <= old.ws.len() := { rw(size, old.long); old.fits };
     have twice: doubled(Succ(k)) = doubled(k) + doubled(k) := Refl();
     have few := old.fits;
-    have in_new: v.len.toNat() <= f.found.len() := {
-        rw(f.long, is, size, twice);
-        by omega
-    };
+    have in_new: v.len.toNat() <= f.found.len() := { rw(f.long, is, size, twice); by omega };
     let c :=
         copied_right(now_as(is, f.now), v.start, b, v.len, old.ws, f.found, still, bs.here(b.toNat(), _), apart, in_old, in_new);
     have size_new: f.found.len() = doubled(Succ(k)) := f.long.trans(is);
@@ -316,15 +301,9 @@ theorem VecAt::moved_on<M: Remembers>(
             rw(first, size);
             old.items
         },
-        {
-            rw(twice);
-            by omega
-        },
+        { rw(twice); by omega },
     );
-    have less: v.len.toNat() < n.toNat() := {
-        rw(is, size, twice);
-        by omega
-    };
+    have less: v.len.toNat() < n.toNat() := { rw(is, size, twice); by omega };
     let t := put_behind(c.now, b, v.len, items, size, eq_subst_r(λ (n: ℕ) => v.len.toNat() < n, is, less), x);
     // The old block is as it was, until it is given back.
     have had: t.cs(v.start.toNat()) = Some(old.ws) := t.others(_, apart).trans(c.others(_, apart).trans(still));

@@ -21,10 +21,7 @@ theorem decimal_value_append(ds: List<u8>, d: u8):
     foldl_append(ds, [d], _, 0)
 }
 
-theorem decimal_one({ n: ℕ }, small: n < 10): n.decimal() = [digit(n)] {
-    rw(Nat::decimal);
-    Condition::taken(small)
-}
+theorem decimal_one({ n: ℕ }, small: n < 10): n.decimal() = [digit(n)] { rw(Nat::decimal); Condition::taken(small) }
 
 theorem decimal_more({ n: ℕ }, big: 10 <= n): n.decimal() = (n / 10).decimal() ++ [digit(n % 10)] {
     rw(Nat::decimal);
@@ -50,10 +47,7 @@ theorem decimal_is_digits(n: ℕ): ¬(n.decimal() = []) ∧ n.decimal().all(BitV
     }
 }
 
-theorem digit_read({ d: ℕ }, small: d < 10): digit(d).toNat() - 48 = d {
-    rw(digit_value(small));
-    add_sub_cancel(d, 48)
-}
+theorem digit_read({ d: ℕ }, small: d < 10): digit(d).toNat() - 48 = d { rw(digit_value(small)); add_sub_cancel(d, 48) }
 
 theorem decimal_roundtrip(n: ℕ): decimal_value(n.decimal()) = n {
     if small: n < 10 {

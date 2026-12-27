@@ -10,10 +10,7 @@ import native::table;
 import native::owning::rules;
 
 namespace Places {
-    theorem along<A>(P: A → Sort, { a, b: A }, p: a = b, h: P(a)): P(b) {
-        rw(-p);
-        h
-    }
+    theorem along<A>(P: A → Sort, { a, b: A }, p: a = b, h: P(a)): P(b) { rw(-p); h }
 
     // # Places
 
@@ -137,20 +134,11 @@ namespace Places {
     // Of two places that both hold `c`, one lies in the other.
     theorem comparable(c, p, q: Path): Under(c, p) → Under(c, q) → Under(p, q) ∨ Under(q, p) {
         match c {
-            [] => λ h g => Inl({
-                rw(under_nil(q, g), under_nil(p, h));
-                under_self([])
-            }),
+            [] => λ h g => Inl({ rw(under_nil(q, g), under_nil(p, h)); under_self([]) }),
             [i, ..c] with (ih) => λ h g => match under_cases(i, c, p, h) {
-                Inl(e) => Inl({
-                    rw(-e);
-                    g
-                }),
+                Inl(e) => Inl({ rw(-e); g }),
                 Inr(h) => match under_cases(i, c, q, g) {
-                    Inl(e) => Inr({
-                        rw(-e);
-                        under_child(c, p, i, h)
-                    }),
+                    Inl(e) => Inr({ rw(-e); under_child(c, p, i, h) }),
                     Inr(g) => ih(h, g),
                 },
             },
@@ -241,10 +229,7 @@ namespace Places {
 
     theorem same_num({ n, m: ℕ }, h: Cell::num(n) = Cell::num(m)): n = m { mapped(num_of, h) }
 
-    priv theorem some_ne_none({ v: Cell }, some: IsSome(v), e: v = Cell::none): False {
-        rw(e) in some;
-        some
-    }
+    priv theorem some_ne_none({ v: Cell }, some: IsSome(v), e: v = Cell::none): False { rw(e) in some; some }
 
     priv theorem ref_ne_node({ p: Path }, { n: ℕ }, e: Cell::ref(p) = Cell::node(n)): False {
         have u: IsRef(Cell::ref(p)) := ();
@@ -366,10 +351,7 @@ namespace Places {
             0 => λ h _ => match below_zero(j, h) {},
             n + 1 with (ih) => λ h g => match same_or_less(j, n, h) {
                 Inl(low) => meet_left(_, _, p, q, ih(low, g)),
-                Inr(e) => meet_right(meet_all(n, f), f(n), p, q, {
-                    rw(-e);
-                    g
-                }),
+                Inr(e) => meet_right(meet_all(n, f), f(n), p, q, { rw(-e); g }),
             },
         }
     }
@@ -402,10 +384,7 @@ namespace Places {
                     ⟨in_.witness, (in_.proof.fst, under_child(_, _, i, in_.proof.snd))⟩
                 },
                 Inr(slice) =>
-                    ⟨j, (slice.snd, {
-                        rw(slice.fst.fst);
-                        under_child(_, _, i, under_self([j]))
-                    })⟩,
+                    ⟨j, (slice.snd, { rw(slice.fst.fst); under_child(_, _, i, under_self([j])) })⟩,
             },
         }
     }
@@ -457,39 +436,24 @@ namespace Places {
     }
 
     theorem no_place({ v: Cell }, n: ℕ, h: v = Cell::num(n), { p: Path }, g: v = Cell::ref(p)): False {
-        have u: IsNum(v) := {
-            rw(h);
-            ()
-        };
+        have u: IsNum(v) := { rw(h); () };
         rw(g) in u;
         u
     }
 
     theorem no_number({ v: Cell }, p: Path, h: v = Cell::ref(p), { n: ℕ }, g: v = Cell::num(n)): False {
-        have u: IsRef(v) := {
-            rw(h);
-            ()
-        };
+        have u: IsRef(v) := { rw(h); () };
         rw(g) in u;
         u
     }
 
     // A place of a register with this value.
-    theorem points({ v: Cell }, { p: Path }, h: v = Cell::ref(p)): Points(v, p) {
-        rw(h);
-        Refl()
-    }
+    theorem points({ v: Cell }, { p: Path }, h: v = Cell::ref(p)): Points(v, p) { rw(h); Refl() }
 
-    theorem pointed({ v: Cell }, { p, q: Path }, h: v = Cell::ref(p), g: Points(v, q)): p = q {
-        rw(h) in g;
-        g
-    }
+    theorem pointed({ v: Cell }, { p, q: Path }, h: v = Cell::ref(p), g: Points(v, q)): p = q { rw(h) in g; g }
 
     theorem no_points({ v: Cell }, n: ℕ, h: v = Cell::num(n), p: Path): ¬Points(v, p) {
-        λ g => {
-            rw(h) in g;
-            g
-        }
+        λ g => { rw(h) in g; g }
     }
 
     theorem set_holds(
@@ -533,10 +497,7 @@ namespace Places {
     // No cell of a slice lies below another one.
     theorem side_by_side(v: Cell, p, q: Path): Points(v, p) → Points(v, q) → ¬Below(p, q) {
         match v {
-            ref(c) => λ h g => {
-                rw(-g, h);
-                not_below_self(p)
-            },
+            ref(c) => λ h g => { rw(-g, h); not_below_self(p) },
             part(c, a, n) => λ h g b => {
                 let ⟨i, _, one⟩ := h;
                 let ⟨j, _, two⟩ := g;
@@ -585,10 +546,7 @@ namespace Places {
     }
 
     theorem no_part({ v: Cell }, no: No_part(v)): Sits(v) {
-        λ q a n h => {
-            rw(h) in no;
-            match no {}
-        }
+        λ q a n h => { rw(h) in no; match no {} }
     }
 
     theorem new_reg(
@@ -719,19 +677,10 @@ namespace Places {
             λ _ h => match no_number(c, Refl(), h) {},
             no_part(()),
             live,
-            λ y p q h g => {
-                rw(-h);
-                in_row(y, q, g)
-            },
-            λ y p q h g => {
-                rw(-g);
-                in_col(y, p, h)
-            },
+            λ y p q h g => { rw(-h); in_row(y, q, g) },
+            λ y p q h g => { rw(-g); in_col(y, p, h) },
             src,
-            λ p h => {
-                rw(-h);
-                born
-            },
+            λ p h => { rw(-h); born },
             λ _ e => some_ne_none((), e),
         )
     }
@@ -785,10 +734,7 @@ namespace Places {
             f.use_(Name::reg(r)),
             _,
             _,
-            λ _ h => {
-                rw(h) in places;
-                match places {}
-            },
+            λ _ h => { rw(h) in places; match places {} },
             sits,
             live,
             λ y c q h g => {
@@ -805,10 +751,7 @@ namespace Places {
                 let b := w.born(Name::reg(r), p, at_r);
                 Born::mk(b.z, b.q, b.maybe, b.from_, under_trans(c, p, b.q, u, b.under))
             },
-            λ _ e => {
-                rw(e) in places;
-                places
-            },
+            λ _ e => { rw(e) in places; places },
         )
     }
 
@@ -844,10 +787,7 @@ namespace Places {
                 root(i) => {
                     rw(g);
                     match e: same(i, j) {
-                        true => {
-                            rw(same_sound(i, j, e));
-                            not_below_self([j])
-                        },
+                        true => { rw(same_sound(i, j, e)); not_below_self([j]) },
                         false => singles(j, i, λ eq => {
                             have h: same(j, j) = false := by rw(eq, e);
                             impossible_tf(same_self(j).symm.trans(h))
@@ -922,10 +862,7 @@ namespace Places {
     }
 
     theorem surely_apart_(k: Know, p, q: Path): is_apart(k) → Fact(k, p, q) → ¬Under(p, q) {
-        λ h g u => {
-            rw(is_apart_(k, h)) in g;
-            g.left(u)
-        }
+        λ h g u => { rw(is_apart_(k, h)) in g; g.left(u) }
     }
 
     theorem on_either(
@@ -964,10 +901,7 @@ namespace Places {
                     p,
                     i,
                     under.witness,
-                    {
-                        rw(-(same_eq(j, i, e)));
-                        under.proof
-                    },
+                    { rw(-(same_eq(j, i, e))); under.proof },
                     not_below(_, p, [i], near, w.known(Name::reg(a), Name::root(i), p, [i], points(at_a), Refl())),
                 ),
             Inr(e) =>
@@ -1030,17 +964,11 @@ namespace Places {
     }
 
     theorem plain_there(v: Cell, h: Plain(v)): v = Cell::none → False {
-        λ e => {
-            rw(e) in h;
-            h
-        }
+        λ e => { rw(e) in h; h }
     }
 
     theorem plain_node(v: Cell, h: Plain(v), n: ℕ): v = Cell::node(n) → False {
-        λ e => {
-            rw(e) in h;
-            h
-        }
+        λ e => { rw(e) in h; h }
     }
 
     theorem put_there(t: Tree, p: Path, v: Cell, a: Plain(t(p)), c: Path, h: There(put(t, p, v), c)): There(t, c) {
@@ -1112,10 +1040,7 @@ namespace Places {
                 c,
                 p,
                 λ b => on_side(b, v, t(c)) = Cell::num(n) → write(m, at_(p), x).at(at_(c)) = Word::num(n),
-                λ e h => {
-                    rw(e);
-                    write_here(m, at_(p), x).trans(number(n, h))
-                },
+                λ e h => { rw(e); write_here(m, at_(p), x).trans(number(n, h)) },
                 λ no h => else_(c, there_(t, c, _, h, ()), no).trans(l.number(c, n, h)),
             ),
             λ c n h => {
@@ -1171,15 +1096,9 @@ namespace Places {
                 e,
                 λ _ => Fact(on_side(same(i, j), Know::beside, Know::apart), p, q),
                 λ here => {
-                    let i_j := root_of(c, i, j, one, {
-                        rw(here);
-                        two
-                    });
+                    let i_j := root_of(c, i, j, one, { rw(here); two });
                     rw(-i_j, same_self(i));
-                    side_by_side(s.tree(c), p, q, h, {
-                        rw(here);
-                        g
-                    })
+                    side_by_side(s.tree(c), p, q, h, { rw(here); g })
                 },
                 λ else_ => {
                     let far := w.split(i, j, c, e, p, q, yes, else_, one, two, h, g);
@@ -1199,16 +1118,10 @@ namespace Places {
     ):
         World(k, s0, load_facts(k, f, d, r), State::mk(set(s.regs, d, v), s.tree), Machine::mk(set(m.regs, d, m.mem.at(at_(p))), m.roots, m.mem), at_)
     {
-        let ⟨j, low, u⟩ := under_root(w.lies, p, λ e => {
-            rw(is_.symm.trans(e)) in place;
-            place
-        });
+        let ⟨j, low, u⟩ := under_root(w.lies, p, λ e => { rw(is_.symm.trans(e)) in place; place });
         let in_ := is_in(w, r, p, points(at_r), j, u);
         let held: (q: Path) → Points(v, q) → Holds(s, Name::root(j), q) :=
-            λ q h => ⟨p, (u, {
-                rw(is_);
-                h
-            })⟩;
+            λ q h => ⟨p, (u, { rw(is_); h })⟩;
         new_reg(
             w,
             d,
@@ -1217,14 +1130,8 @@ namespace Places {
             _,
             _,
             _,
-            λ _ h => {
-                rw(h) in place;
-                match place {}
-            },
-            {
-                rw(-is_);
-                w.lies.seated(p)
-            },
+            λ _ h => { rw(h) in place; match place {} },
+            { rw(-is_); w.lies.seated(p) },
             λ may => {
                 rw(-is_);
                 w.stored(j, p, or_right(_, _, in_, every_one(k, λ j => not_in(f, r, j) || f.use_(Name::root(j)), may, j, low)), u)
@@ -1250,10 +1157,7 @@ namespace Places {
                 let b := w.born(Name::root(j), q, held(q, h));
                 Born::mk(b.z, b.q, every_false(k, λ j => not_in(f, r, j) || f.not_from(Name::root(j), b.z), j, low, or_false(_, _, in_, b.maybe)), b.from_, b.under)
             },
-            λ _ e => {
-                rw(e) in place;
-                place
-            },
+            λ _ e => { rw(e) in place; place },
         )
     }
 
@@ -1289,10 +1193,7 @@ namespace Places {
     }
 
     theorem points_there(v: Cell, p: Path, h: Points(v, p)): v = Cell::none → False {
-        λ e => {
-            rw(e) in h;
-            h
-        }
+        λ e => { rw(e) in h; h }
     }
 
     theorem store_right(
@@ -1321,10 +1222,7 @@ namespace Places {
                 c,
                 p,
                 λ b => b = false,
-                λ e => match loose(⟨j, (yes, {
-                    rw(-e);
-                    u
-                })⟩) {},
+                λ e => match loose(⟨j, (yes, { rw(-e); u })⟩) {},
                 λ _ => Refl(),
             )).trans(w.same_(j, c, yes, u)),
             λ j h => w.roots(j, put_there(s.tree, p, v, old, [j], h)),
@@ -1336,13 +1234,7 @@ namespace Places {
                 c,
                 p,
                 λ b => Leads(put(s.tree, p, v), at_, on_side(b, v, s.tree(c)), write(m.mem, at_(p), x).at(at_(c))),
-                λ e => later(_, _, {
-                    rw(e, write_here(m.mem, at_(p), x));
-                    stored(j, h, {
-                        rw(-e);
-                        u
-                    })
-                }),
+                λ e => later(_, _, { rw(e, write_here(m.mem, at_(p), x)); stored(j, h, { rw(-e); u }) }),
                 λ no => leads_if(_, at_, _, _, λ there => later(_, _, {
                     rw(write_else(m.mem, at_(p), x, at_(c), λ e => no(not_both(w.lies.apart(c, p, there, plain_there(_, old), e), loose))));
                     w.stored(j, c, fewer(_, ⟨c, (no, (u, there))⟩, h), u)
@@ -1365,10 +1257,7 @@ namespace Places {
                                 b,
                                 q,
                                 c,
-                                {
-                                    rw(-i);
-                                    h.proof.fst
-                                },
+                                { rw(-i); h.proof.fst },
                                 is_,
                                 e,
                             ),
@@ -1387,10 +1276,7 @@ namespace Places {
                         λ i is_ => new_from(
                             j,
                             q,
-                            {
-                                rw(-i);
-                                h.proof.fst
-                            },
+                            { rw(-i); h.proof.fst },
                             is_,
                         ),
                         λ no is_ => came(Name::root(j), q, ⟨h.witness, (no, (h.proof.fst, points_there(_, _, is_)))⟩, w.born(Name::root(j), q, ⟨h.witness, (h.proof.fst, is_)⟩)),
@@ -1444,35 +1330,23 @@ namespace Places {
     ): Fullness(c)(b) → WordFull(m.at(at_(p)))(b) {
         match c {
             none => λ h => match h {},
-            num(n) => λ h => {
-                rw(-(l.number(p, n, e).symm));
-                h
-            },
+            num(n) => λ h => { rw(-(l.number(p, n, e).symm)); h },
             ref(_) => λ h => match h {},
             part(_, _, _) => λ h => match h {},
-            node(n) => λ h => {
-                rw(-(l.points(p, n, e).symm));
-                h
-            },
+            node(n) => λ h => { rw(-(l.points(p, n, e).symm)); h },
         }
     }
 
     theorem was_reg(s: State, a: ℕ, x: Name, p: Path): is_reg(a, x) → Holds(s, x, p) → Points(s.regs(a), p) {
         match x {
-            reg(r) => λ h g => {
-                rw(-(same_sound(r, a, h)));
-                g
-            },
+            reg(r) => λ h g => { rw(-(same_sound(r, a, h))); g },
             root(_) => λ h => impossible_ft(h),
         }
     }
 
     theorem spot_reg(s: State, a: ℕ, x: Name, p: Path): is_reg(a, x) → Spot(s, x, p) → Points(s.regs(a), p) {
         match x {
-            reg(r) => λ h g => {
-                rw(-(same_sound(r, a, h)));
-                g
-            },
+            reg(r) => λ h g => { rw(-(same_sound(r, a, h))); g },
             root(_) => λ h => impossible_ft(h),
         }
     }
@@ -1514,10 +1388,7 @@ namespace Places {
         same_: same_name(n, y),
         h: Spot(s, y, q),
     ): Holds(s, n, q) {
-        spot_is(s, n, q, reg_, {
-            rw(name_eq(n, y, same_));
-            h
-        })
+        spot_is(s, n, q, reg_, { rw(name_eq(n, y, same_)); h })
     }
 
     theorem known_right(
@@ -1548,10 +1419,7 @@ namespace Places {
                     },
                     Inr(t) => {
                         let ⟨i, j⟩ := Bool::and_true_split(_, _, t);
-                        apart_flip(far(b, a, spot_reg(s, d, y, b, j, g), {
-                            rw(name_eq(n, x, i));
-                            h
-                        }))
+                        apart_flip(far(b, a, spot_reg(s, d, y, b, j, g), { rw(name_eq(n, x, i)); h }))
                     },
                 },
                 w.known(x, y, a, b, h, g),
@@ -1601,22 +1469,13 @@ namespace Places {
     ): Filled(c)(b) → WordFull(m.regs(r))(b) {
         match c {
             none => λ h => match h {},
-            num(n) => λ h => {
-                rw(-(w.words(r, n, e).symm));
-                h
-            },
-            ref(p) => λ h => {
-                rw(-(live_at(w, r, p, may, e).snd.symm));
-                h
-            },
+            num(n) => λ h => { rw(-(w.words(r, n, e).symm)); h },
+            ref(p) => λ h => { rw(-(live_at(w, r, p, may, e).snd.symm)); h },
             part(_, _, _) => λ h => {
                 have lv := w.live(r, may);
                 rw(e) in lv;
                 let ⟨_, word, _⟩ := lv;
-                {
-                    rw(word);
-                    h
-                }
+                { rw(word); h }
             },
             _ => λ h => match h {},
         }
@@ -1667,10 +1526,7 @@ namespace Places {
                 },
             },
         };
-        Eq::trans(u.proof, go(u.witness, {
-            rw(u.proof);
-            there
-        }))
+        Eq::trans(u.proof, go(u.witness, { rw(u.proof); there }))
     }
 
     theorem store_ref_right(
@@ -1694,20 +1550,14 @@ namespace Places {
                     w.lies,
                     j,
                     old.witness,
-                    {
-                        rw(-here);
-                        over
-                    },
+                    { rw(-here); over },
                     old.proof.snd.snd,
                     old.proof.snd.fst,
                 ),
                 here,
             ))
         };
-        let in_x: (q: Path) → Points(v, q) → Points(s.regs(x), q) := λ q h => {
-            rw(is_);
-            h
-        };
+        let in_x: (q: Path) → Points(v, q) → Points(s.regs(x), q) := λ q h => { rw(is_); h };
         let older: (j: ℕ) → Older(s, p, Name::root(j)) → is_all_of(k, f, r, j) = false :=
             λ j old => not_true(_, λ all_ => gone(j, all_, old));
         // The new place, and one that stays.
@@ -1726,10 +1576,7 @@ namespace Places {
             m.regs(x),
             over,
             new,
-            {
-                rw(-is_);
-                w.sits(x)
-            },
+            { rw(-is_); w.sits(x) },
             λ n h => w.words(x, n, is_.trans(h)),
             λ n => match n {
                 reg(_) => λ _ h => h,
@@ -1753,10 +1600,7 @@ namespace Places {
                             or_right(_, _, is_in(w, r, p, points(at_r), j, u), Bool::and_true_split(_, _, may).left),
                     }
                 };
-                {
-                    rw(-is_);
-                    w.live(x, ok)
-                }
+                { rw(-is_); w.live(x, ok) }
             },
             λ j b c d u e g => {
                 let fact := w.known(Name::reg(x), b, c, d, in_x(c, e), g);
@@ -1780,10 +1624,7 @@ namespace Places {
                         a,
                         h,
                         left,
-                        {
-                            rw(-here);
-                            one
-                        },
+                        { rw(-here); one },
                         else_,
                         two,
                         g,
@@ -1800,10 +1641,7 @@ namespace Places {
                             b,
                             g,
                             right,
-                            {
-                                rw(-here);
-                                two
-                            },
+                            { rw(-here); two },
                             else_,
                             one,
                             h,
@@ -1846,10 +1684,7 @@ namespace Places {
             let ⟨j, yes, u⟩ := g;
             let ⟨i, low, u2⟩ := under_root(w.lies, p, there);
             impossible_tf(Eq::trans(
-                h(j, yes, {
-                    rw(-(root_of(p, i, j, u2, u)));
-                    low
-                }),
+                h(j, yes, { rw(-(root_of(p, i, j, u2, u))); low }),
                 is_in(w, r, p, points(at_r), j, u),
             ))
         }
@@ -1893,10 +1728,7 @@ namespace Places {
                 rw(is_) in lv;
                 let ⟨x, word, lie⟩ := lv;
                 Cells_at::mk(x, word, lie, λ i low => ⟨[a + i, ..q], (
-                    {
-                        rw(is_);
-                        ⟨i, (low, Refl())⟩
-                    },
+                    { rw(is_); ⟨i, (low, Refl())⟩ },
                     under_self(_),
                 )⟩)
             },
@@ -1941,10 +1773,7 @@ namespace Places {
                     _,
                     (),
                     no_part(()),
-                    λ _ h => {
-                        rw(-h);
-                        c.under(n, low)
-                    },
+                    λ _ h => { rw(-h); c.under(n, low) },
                     λ _ => (here.fst, mapped(λ (a: Adr) => Word::adr(a), here.snd)),
                 )
             },
@@ -1960,10 +1789,7 @@ namespace Places {
                         n,
                         l,
                         len,
-                        {
-                            rw(-part_long(e).symm);
-                            some
-                        },
+                        { rw(-part_long(e).symm); some },
                         fits,
                     ),
                     mapped(place_of, e).trans(none_),
@@ -1977,10 +1803,7 @@ namespace Places {
                     let here := c.lie(n + i, in_sum(i, n, l, len, low, fits));
                     let e := mapped(λ (i: ℕ) => [i, ..q], sum_again(a, n, i));
                     (
-                        {
-                            rw(-sum_again(a, n, i));
-                            here.fst
-                        },
+                        { rw(-sum_again(a, n, i)); here.fst },
                         Eq::trans(mapped(at_, e), here.snd.trans(mapped(λ (i: ℕ) => Adr::mk(c.x.block, i), sum_again(c.x.index, n, i)))),
                     )
                 })⟩,
@@ -2045,16 +1868,10 @@ namespace Places {
                         place,
                         λ q a n e => w.sits(r, q, a, n, is_.trans(e)),
                         λ c h => ⟨c, (
-                            {
-                                rw(is_);
-                                h
-                            },
+                            { rw(is_); h },
                             under_self(c),
                         )⟩,
-                        λ may => {
-                            rw(-is_);
-                            w.live(r, may)
-                        },
+                        λ may => { rw(-is_); w.live(r, may) },
                     ),
                     kept_regs(s0.fixed, firm, s, m, at_, _, _),
                 ),
@@ -2071,10 +1888,7 @@ namespace Places {
                     _,
                     at_,
                     Acts::load_word(d, r, at_(p), m, live_at(w, r, p, may.fst, at_r).snd),
-                    {
-                        rw(w.lies.number(p, n, is_));
-                        word_right(w, d, n)
-                    },
+                    { rw(w.lies.number(p, n, is_)); word_right(w, d, n) },
                     kept_regs(s0.fixed, firm, s, m, at_, _, _),
                 ),
             load_ref(d, r, p, v, s, at_r, is_, place, far, far_) =>
@@ -2112,10 +1926,7 @@ namespace Places {
     }
 
     theorem last_over(r, k: ℕ): k < Succ(up(k, r)) {
-        {
-            rw(-(up_is(k, r).symm));
-            by omega
-        }
+        { rw(-(up_is(k, r).symm)); by omega }
     }
 
     theorem down_up(r, k: ℕ): down(k)(up(k, r)) = r {
@@ -2137,10 +1948,7 @@ namespace Places {
             root(j) => {
                 let go: (b: Bool) → leb(Succ(j), k) = b → on_side(b, Some(j), None) = Some(i) → name(k, i) = Name::root(j) := λ b => match b {
                     true =>
-                        λ t h => {
-                            rw(-(Option::some_inj(_, _, h)));
-                            side_true(_, _, _, t)
-                        },
+                        λ t h => { rw(-(Option::some_inj(_, _, h))); side_true(_, _, _, t) },
                     false => λ _ h => Option::none_ne_some(i, h, _),
                 };
                 go(_, Refl(), h)
@@ -2354,10 +2162,7 @@ namespace Places {
                 Eq::trans(h.is_, mapped(λ (r: Path) => r ++ [h.j], append_same(h.rest, g.rest, place_of(ps(h.j)), Eq::trans(two, mapped(λ (j: ℕ) => g.rest ++ place_of(ps(j)), i)))).trans(mapped(λ (j: ℕ) => g.rest ++ [j], i)).trans(g.is_))
             },
             Inr(apart) =>
-                match apart(c, d, h, g, under_ours(h), under_ours(g)).left({
-                    rw(-e);
-                    under_self(_)
-                }) {},
+                match apart(c, d, h, g, under_ours(h), under_ours(g)).left({ rw(-e); under_self(_) }) {},
         }
     }
 
@@ -2503,10 +2308,7 @@ namespace Places {
         no(not_: ¬In(n, c)): IsRooted(n, c, false),
     }
 
-    theorem in_single({ n: ℕ }, i: ℕ, h: In(n, [i])): i < n {
-        rw(single(h.j, i, under_in(h)));
-        h.low
-    }
+    theorem in_single({ n: ℕ }, i: ℕ, h: In(n, [i])): i < n { rw(single(h.j, i, under_in(h))); h.low }
 
     theorem rooted_step(n, i, j: ℕ, c: Path, b: Bool, h: IsRooted(n, [j, ..c], b)): IsRooted(n, [i, j, ..c], b) {
         match h {
@@ -2593,10 +2395,7 @@ namespace Places {
             lent(d, in_, e) => λ h => {
                 let h := Option::some_inj(_, _, h);
                 (
-                    {
-                        rw(-h);
-                        in_
-                    },
+                    { rw(-h); in_ },
                     Eq::trans(mapped(outer(ps), h), e),
                 )
             },
@@ -2734,10 +2533,7 @@ namespace Places {
     }
 
     theorem no_cells(m, i: ℕ, none_: same(m, 0), h: i < m): False {
-        below_zero(i, {
-            rw(-(same_sound(m, 0, none_)));
-            h
-        })
+        below_zero(i, { rw(-(same_sound(m, 0, none_))); h })
     }
 
     theorem into_part_is(n: ℕ, ps: ℕ → Cell, q: Path, a, m: ℕ):
@@ -2782,14 +2578,8 @@ namespace Places {
         part_: (c: Path) → ¬P(Cell::part(c, a, m)),
     ): into_part(n, ps, q, a, m) = v → False {
         λ h => match into_part_is(n, ps, q, a, m) {
-            Inl(e) => none_({
-                rw(-e, h);
-                some
-            }),
-            Inr(p) => part_(p.c, {
-                rw(-p.is_, h);
-                some
-            }),
+            Inl(e) => none_({ rw(-e, h); some }),
+            Inr(p) => part_(p.c, { rw(-p.is_, h); some }),
         }
     }
 
@@ -2859,17 +2649,11 @@ namespace Places {
                 go(_, Refl(), h)
             },
             part(q, a, m) => λ h => match into_part_is(n, ps, q, a, m) {
-                Inl(no) => {
-                    rw(into, no) in h;
-                    match h {}
-                },
+                Inl(no) => { rw(into, no) in h; match h {} },
                 Inr(p) => {
                     let ⟨i, low, e⟩ := part_points(p.is_, h);
                     let two := p.cells(i, low);
-                    {
-                        rw(-e);
-                        (two.fst, ⟨i, (low, two.snd)⟩)
-                    }
+                    { rw(-e); (two.fst, ⟨i, (low, two.snd)⟩) }
                 },
             },
             none => λ h => match h {},
@@ -2981,10 +2765,7 @@ namespace Places {
                 have it := in_tail(i, j, c, ours_in(s.in_));
                 rw(e) in it;
                 Inr((
-                    (e, inside_out(n, ps, t, [j], λ h => edge.alone({
-                        rw(e);
-                        h
-                    }))),
+                    (e, inside_out(n, ps, t, [j], λ h => edge.alone({ rw(e); h }))),
                     in_single(j, it),
                 ))
             },
@@ -2994,17 +2775,11 @@ namespace Places {
     theorem sits_in(n: ℕ, ps: ℕ → Cell, v: Cell): Sits(into(n, ps, v)) {
         match v {
             part(q, x, y) => match into_part_is(n, ps, q, x, y) {
-                Inl(no) => {
-                    rw(into, no);
-                    no_part(())
-                },
+                Inl(no) => { rw(into, no); no_part(()) },
                 Inr(p) => {
                     rw(into, p.is_);
                     λ _ _ _ h some e => p.seated(
-                        {
-                            rw(-part_long(h).symm);
-                            some
-                        },
+                        { rw(-part_long(h).symm); some },
                         mapped(place_of, h).trans(e),
                     )
                 },
@@ -3143,20 +2918,14 @@ namespace Places {
         u: Under([i, ..c], [j]),
     ): Points(ps(j), outer(ps)([i, ..c])) {
         match c {
-            [] => {
-                rw(-(single(j, i, u)));
-                ref_of(ps(i), h.in_.lent)
-            },
+            [] => { rw(-(single(j, i, u))); ref_of(ps(i), h.in_.lent) },
             [l, ..c] => match c {
                 [] => {
                     let up := in_tail(i, l, [], ours_in(h.in_));
                     let no: is_ref(ps(l)) = false :=
                         not_true(_, λ yes => h.alone(Ours::mk(up.j, up.rest, up.low, up.is_, yes)));
                     let root := root_of([i, l], l, j, under_child(_, _, i, under_self([l])), u);
-                    {
-                        rw(-root);
-                        cell_of(ps(l), i, or_right(_, _, no, h.in_.lent))
-                    }
+                    { rw(-root); cell_of(ps(l), i, or_right(_, _, no, h.in_.lent)) }
                 },
                 [x, ..c] => match cons_ne_nil(x, c, edge_is(i, l, [x, ..c], h)) {},
             },
@@ -3207,24 +2976,15 @@ namespace Places {
     ): Place_at(f, s, m, at_, c, j) {
         let ⟨a, is_⟩ := arg_there(c.lent, j, low);
         let holds: s.regs(a) = spots(s, c)(j) := mapped(lent_value(s.regs), is_);
-        Place_at::mk(a, is_, holds, {
-            rw(-holds);
-            w.live(a, ok.use_(j, a, is_))
-        })
+        Place_at::mk(a, is_, holds, { rw(-holds); w.live(a, ok.use_(j, a, is_)) })
     }
 
     theorem leads_points(
         { t: Tree }, { at_: Path → Adr }, v: Cell, { x: Word }, p: Path,
     ): Leads(t, at_, v, x) → Points(v, p) → There(t, p) {
         match v {
-            ref(q) => λ h g => {
-                rw(-g);
-                h.fst
-            },
-            part(q, a, n) => λ h g => {
-                rw(-g.proof.snd);
-                h.proof.snd(g.witness, g.proof.fst).fst
-            },
+            ref(q) => λ h g => { rw(-g); h.fst },
+            part(q, a, n) => λ h g => { rw(-g.proof.snd); h.proof.snd(g.witness, g.proof.fst).fst },
             _ => λ _ h => match h {},
         }
     }
@@ -3249,19 +3009,13 @@ namespace Places {
         j: ℕ,
         u: Under(z, [j]),
     ): Lent_at(s, c, j, z) {
-        let at := place_at(w, c, ok, j, {
-            rw(-(ours_root(in_, j, u)));
-            in_.low
-        });
+        let at := place_at(w, c, ok, j, { rw(-(ours_root(in_, j, u))); in_.low });
         let ⟨p, holds, under⟩ := point_of(z, in_, j, u);
         Lent_at::mk(
             at.a,
             at.is_,
             p,
-            {
-                rw(at.holds);
-                holds
-            },
+            { rw(at.holds); holds },
             leads_points(_, p, at.live, holds),
             under,
         )
@@ -3427,16 +3181,10 @@ namespace Places {
                             apart => {
                                 let left: ¬Under(p, [j]) := λ u => {
                                     let ⟨q, at_q, under⟩ := point_of(p, in_, j, u);
-                                    fact(q, {
-                                        rw(holds);
-                                        at_q
-                                    }).left(under)
+                                    fact(q, { rw(holds); at_q }).left(under)
                                 };
                                 Apart::mk(left, λ u => match under_cases(j, [], p, u) {
-                                    Inl(e) => not_({
-                                        rw(e);
-                                        in_
-                                    }),
+                                    Inl(e) => not_({ rw(e); in_ }),
                                     Inr(u) => ours_some(in_, under_nil(p, u)),
                                 })
                             },
@@ -3632,10 +3380,7 @@ namespace Places {
                     Some(c) => λ is_ => {
                         let two := inner_some(p, c, is_);
                         (
-                            there_inside(t, stored, c, two.fst, {
-                                rw(two.snd);
-                                h.fst
-                            }),
+                            there_inside(t, stored, c, two.fst, { rw(two.snd); h.fst }),
                             Eq::trans(h.snd, mapped(λ (q: Path) => Word::adr(at_(q)), two.snd)),
                         )
                     },
@@ -3643,10 +3388,7 @@ namespace Places {
                 go(_, Refl())
             },
             part(q, a, m) => λ h => match into_part_is(n, ps, q, a, m) {
-                Inl(no) => {
-                    rw(into, no);
-                    ()
-                },
+                Inl(no) => { rw(into, no); () },
                 Inr(p) => {
                     let ⟨y, word, lie⟩ := h;
                     rw(into, p.is_);
@@ -3654,10 +3396,7 @@ namespace Places {
                         let two := p.cells(i, low);
                         let here := lie(i, low);
                         (
-                            there_inside(t, stored, _, two.fst, {
-                                rw(two.snd);
-                                here.fst
-                            }),
+                            there_inside(t, stored, _, two.fst, { rw(two.snd); here.fst }),
                             mapped(at_, two.snd).trans(here.snd),
                         )
                     })⟩
@@ -4081,10 +3820,7 @@ namespace Places {
             p,
             yes,
             two.fst,
-            {
-                rw(-(root_of(z, two.snd.j, in_.j, under_trans(_, _, _, two.fst, root), under_ours(in_))));
-                root
-            },
+            { rw(-(root_of(z, two.snd.j, in_.j, under_trans(_, _, _, two.fst, root), under_ours(in_)))); root },
             there,
         )
     }
@@ -4120,10 +3856,7 @@ namespace Places {
                         λ y h loose e => {
                             let e := outer_loose(lent_(d), z, y, in_, h, loose, is_.trans(e.symm));
                             let hj := h.j;
-                            have uh: Under(z, [hj]) := {
-                                rw(e);
-                                under_ours(h)
-                            };
+                            have uh: Under(z, [hj]) := { rw(e); under_ours(h) };
                             impossible_tf(Eq::trans(yes, mapped(fixed, ours_root(in_, hj, uh)).trans(loose)))
                         },
                         tree.trans(two.fst.trans(mapped(s.tree, is_))),
@@ -4246,10 +3979,7 @@ namespace Places {
                                 let o := mouth(0, q, no, z, in2, loose3, is2);
                                 let stays := same_cell(d, o.i, o.e, o.edge);
                                 let ⟨y, bad⟩ := not_both_(d.world.lies.own(_, last, up, [o.i, ..o.e], stays.there, Eq::trans(mapped(λ (a: Adr) => a.block, stays.same_.trans(mapped(at_, Eq::trans(mapped(outer(ps), o.is_), is2)))), row)), loose2);
-                                match o.edge.alone({
-                                    rw(-same_tail(bad).symm);
-                                    up_
-                                }) {}
+                                match o.edge.alone({ rw(-same_tail(bad).symm); up_ }) {}
                             },
                         }
                     },
@@ -4274,10 +4004,7 @@ namespace Places {
                 Inl(up) =>
                     match lent_some(a, d.w.lies.top, e, up, same_tail(outer_step(spots(s, c), i, e, ours_some(up)).symm.trans(is_))) {},
                 Inr(edge) => (
-                    {
-                        rw(-is_);
-                        a.there(i, e, edge)
-                    },
+                    { rw(-is_); a.there(i, e, edge) },
                     same_cell(d, i, e, edge).same_,
                 ),
             },
@@ -4336,10 +4063,7 @@ namespace Places {
                         go(_, Refl())
                     };
                     ⟨up(n, up(n, r)), (
-                        {
-                            rw(up_twice(n, r));
-                            low_reg(r, n, _, low)
-                        },
+                        { rw(up_twice(n, r)); low_reg(r, n, _, low) },
                         source_name(n, up(n, r), Name::reg(r), Refl()),
                     )⟩
                 },
@@ -4349,10 +4073,7 @@ namespace Places {
                     have low := in_.low;
                     rw(ours_root(in_, j, u)) in low;
                     ⟨up(n, j), (
-                        {
-                            rw(up_is(n, j));
-                            low_held(j, n, _, low)
-                        },
+                        { rw(up_is(n, j)); low_held(j, n, _, low) },
                         source_name(n, j, Name::root(j), side_true(_, _, _, leb_true(Succ(j), n, low))),
                     )⟩
                 },
@@ -4373,14 +4094,8 @@ namespace Places {
             i,
             low,
             b.q,
-            {
-                rw(is_);
-                b.maybe
-            },
-            {
-                rw(is_);
-                b.from_
-            },
+            { rw(is_); b.maybe },
+            { rw(is_); b.from_ },
             b.under,
         )
     }
@@ -4415,13 +4130,7 @@ namespace Places {
             own(j) => λ h => {
                 let in_ := inside_there(ps, s.tree, [j], h.fst.snd);
                 let at := place_at(w, c, ok, j, h.fst.fst);
-                {
-                    rw(h.snd);
-                    Sent_at::mk(at.a, at.is_, in_, {
-                        rw(at.holds);
-                        ref_of(_, in_.lent)
-                    })
-                }
+                { rw(h.snd); Sent_at::mk(at.a, at.is_, in_, { rw(at.holds); ref_of(_, in_.lent) }) }
             },
             name(x) => match x {
                 reg(r) => λ h => {
@@ -4455,10 +4164,7 @@ namespace Places {
                 reg(_) => λ t => w.known(Name::reg(a), y, _, e, t, h),
                 root(j) => λ t => {
                     let ⟨_, t, is_⟩ := t;
-                    {
-                        rw(-is_);
-                        around(w, t.a, t.p, _, t.holds, t.there, t.below).snd(y, _, e, t.is_, h)
-                    }
+                    { rw(-is_); around(w, t.a, t.p, _, t.holds, t.there, t.below).snd(y, _, e, t.is_, h) }
                 },
             },
         }
@@ -4512,10 +4218,7 @@ namespace Places {
                 reg(_) => λ t => w.known(x, Name::reg(a), p, _, outer_holds(s, c, x, p, h), t),
                 root(j) => λ t => {
                     let ⟨y, t, is_⟩ := t;
-                    {
-                        rw(-is_);
-                        behind_held(w, c, j, y, q, t, x, p, h)
-                    }
+                    { rw(-is_); behind_held(w, c, j, y, q, t, x, p, h) }
                 },
             },
         }
@@ -4644,10 +4347,7 @@ namespace Places {
             root(j) => d.w.known(x, Name::root(j), p, q, holds, h),
             reg(r) => back_reg(c, s, u, r, λ o v => Points(v, q) → Fact(from_arg(o, f.know(x, Name::reg(r)), λ l => old_into(k, f, c, g, x, Name::reg(l))), p, q), λ h => d.w.known(x, Name::reg(r), p, q, holds, h), λ l h => {
                 let ⟨e, holds, is_⟩ := out_points(d, _, q, d.world.sits(l), h);
-                {
-                    rw(-is_);
-                    old_new(d, x, p, out, Name::reg(l), e, holds)
-                }
+                { rw(-is_); old_new(d, x, p, out, Name::reg(l), e, holds) }
             })(h),
         }
     }
@@ -4701,10 +4401,7 @@ namespace Places {
                     z,
                     one.j,
                     two.j,
-                    {
-                        rw(-g, h);
-                        under_in(one)
-                    },
+                    { rw(-g, h); under_in(one) },
                     under_in(two),
                 ),
             part(p, a, n) => λ sits h g => {
@@ -4759,10 +4456,7 @@ namespace Places {
             root(j) => new_old(d, x, e, held, Name::root(j), q, h),
             reg(r) => back_reg(c, s, u, r, λ o v => Points(v, q) → Fact(from_arg(o, into_old(k, f, c, g, x, Name::reg(r)), λ l => still_known(f, c, g, x, Name::reg(l))), outer(spots(s, c))(e), q), λ h => new_old(d, x, e, held, Name::reg(r), q, h), λ l h => {
                 let ⟨z, holds, is_⟩ := out_points(d, _, q, d.world.sits(l), h);
-                {
-                    rw(-is_);
-                    still_right(d, x, l, e, z, held, holds)
-                }
+                { rw(-is_); still_right(d, x, l, e, z, held, holds) }
             })(h),
         }
     }
@@ -4778,28 +4472,16 @@ namespace Places {
         match x {
             reg(r) => back_reg(c, s, u, r, λ o v => Points(v, p) → Fact(from_arg(o, old_row(k, f, c, g, Name::reg(r), y), λ l => new_row(k, f, c, g, Name::reg(l), y)), p, q), λ h => old_right(d, Name::reg(r), p, h, y, q, e), λ l h => {
                 let ⟨z, holds, is_⟩ := out_points(d, _, p, d.world.sits(l), h);
-                {
-                    rw(-is_);
-                    new_right(d, Name::reg(l), z, holds, y, q, e)
-                }
+                { rw(-is_); new_right(d, Name::reg(l), z, holds, y, q, e) }
             })(h),
             root(i) => {
                 let ⟨z, under, h⟩ := h;
                 match look(d, z) {
                     mine(b, in_, is_, tree, _) => {
-                        let ⟨v, holds, is2⟩ := out_points(d, _, p, d.world.lies.seated(b), {
-                            rw(-tree);
-                            h
-                        });
+                        let ⟨v, holds, is2⟩ := out_points(d, _, p, d.world.lies.seated(b), { rw(-tree); h });
                         meet_right(_, _, p, q, meet_all_one(count(c), _, p, q, in_.j, in_.low, {
-                            rw(-(side_false(_, _, _, out_of(d.w, c, d.ok, i, b, in_, {
-                                rw(is_);
-                                under
-                            })).symm));
-                            {
-                                rw(-is2);
-                                new_right(d, Name::root(in_.j), v, ⟨b, (under_ours(in_), holds)⟩, y, q, e)
-                            }
+                            rw(-(side_false(_, _, _, out_of(d.w, c, d.ok, i, b, in_, { rw(is_); under })).symm));
+                            { rw(-is2); new_right(d, Name::root(in_.j), v, ⟨b, (under_ours(in_), holds)⟩, y, q, e) }
                         }))
                     },
                     theirs(no, tree, _) =>
@@ -4807,10 +4489,7 @@ namespace Places {
                             d,
                             Name::root(i),
                             p,
-                            ⟨z, (no, (under, {
-                                rw(-tree);
-                                h
-                            }))⟩,
+                            ⟨z, (no, (under, { rw(-tree); h }))⟩,
                             y,
                             q,
                             e,
@@ -4835,27 +4514,18 @@ namespace Places {
     ): Stored(k, s0, f, s, m, at_, c, g, steady, fixed, u, mu, to, d, i, z, p) {
         match look(d, z) {
             mine(b, in_, is_, tree, _) => {
-                let ⟨e, holds, is2⟩ := out_points(d, _, p, d.world.lies.seated(b), {
-                    rw(-tree);
-                    h
-                });
+                let ⟨e, holds, is2⟩ := out_points(d, _, p, d.world.lies.seated(b), { rw(-tree); h });
                 Stored::new(
                     b,
                     e,
                     in_,
-                    out_of(d.w, c, d.ok, i, b, in_, {
-                        rw(is_);
-                        under
-                    }),
+                    out_of(d.w, c, d.ok, i, b, in_, { rw(is_); under }),
                     is_,
                     holds,
                     is2,
                 )
             },
-            theirs(no, tree, _) => Stored::kept(no, {
-                rw(-tree);
-                h
-            }),
+            theirs(no, tree, _) => Stored::kept(no, { rw(-tree); h }),
         }
     }
 
@@ -4899,17 +4569,11 @@ namespace Places {
             kept(n, h) => match stored(d, j, z, q, two, e) {
                 kept(_, e) => d.w.split(i, j, y, z, p, q, old, no, one, two, h, e),
                 new(b, r, in_, maybe, _, holds, is_) =>
-                    {
-                        rw(-is_);
-                        split_mixed(d, i, j, y, p, n, one, h, b, r, in_, maybe, holds, left)
-                    },
+                    { rw(-is_); split_mixed(d, i, j, y, p, n, one, h, b, r, in_, maybe, holds, left) },
             },
             new(b, r, in_, maybe, cell, holds, is_) => match stored(d, j, z, q, two, e) {
                 kept(n, e) =>
-                    {
-                        rw(-is_);
-                        apart_flip(split_mixed(d, j, i, z, q, n, two, e, b, r, in_, maybe, holds, right))
-                    },
+                    { rw(-is_); apart_flip(split_mixed(d, j, i, z, q, n, two, e, b, r, in_, maybe, holds, right)) },
                 new(b2, r2, in2, maybe2, cell2, holds2, is2) => {
                     let ok :=
                         or_right(_, _, maybe, every_one(count(c), λ a => lent_not_in(f, c, a, i) || every(count(c), λ b => lent_not_in(f, c, b, j) || parted(f, c) && g.split(a, b)), both, in_.j, in_.low));
@@ -4937,10 +4601,7 @@ namespace Places {
         match x {
             reg(r) => back_reg(c, s, u, r, λ o v => Points(v, p) → Born(k, s0.state, λ z => from_arg(o, f.not_from(Name::reg(r), z), λ l => moved(k, f, c, g, Name::reg(l), z)), p), λ h => d.w.born(Name::reg(r), p, h), λ l h => {
                 let ⟨e, holds, is_⟩ := out_points(d, _, p, d.world.sits(l), h);
-                {
-                    rw(-is_);
-                    moved_born(d, Name::reg(l), e, holds)
-                }
+                { rw(-is_); moved_born(d, Name::reg(l), e, holds) }
             })(h),
             root(i) => {
                 let ⟨z, under, h⟩ := h;
@@ -5020,10 +4681,7 @@ namespace Places {
         match look(d, p) {
             theirs(_, tree, adr) => (λ e => there(Eq::trans(tree, e)), adr),
             mine(z, in_, is_, tree, adr) => {
-                let there: There(s.tree, outer(ps)(z)) := {
-                    rw(is_);
-                    there
-                };
+                let there: There(s.tree, outer(ps)(z)) := { rw(is_); there };
                 let now: There(u.tree, z) × (to(z) = at_(outer(ps)(z))) := match firm: steady(in_.j) {
                     true => {
                         let now := steady_at(d, z, in_, firm);
@@ -5032,10 +4690,7 @@ namespace Places {
                     false => still_cell(d, x, p, ok, was, z, in_, is_, firm),
                 };
                 (
-                    {
-                        rw(-is_);
-                        graft_there(d, z, in_, now.fst)
-                    },
+                    { rw(-is_); graft_there(d, z, in_, now.fst) },
                     adr.trans(now.snd.trans(mapped(at_, is_))),
                 )
             },
@@ -5160,10 +4815,7 @@ namespace Places {
                             λ is_ h => d.w.sits(at.a, q, a, n, at.holds.trans(is_), some_in(h.witness, n, h.proof.fst)),
                         _ => λ _ h _ => match h {},
                     };
-                    {
-                        rw(e_);
-                        go(_, Refl(), edge_point(x, [j], edge, j, under_child(_, _, x, under_self([j]))))
-                    }
+                    { rw(e_); go(_, Refl(), edge_point(x, [j], edge, j, under_child(_, _, x, under_self([j])))) }
                 },
             },
         };
@@ -5285,10 +4937,7 @@ namespace Places {
                 theirs(no, tree, _) => match l.up(i, j, q, match whose(d, [i, j, ..q]) {
                     mine(z, in_, loose, is_, _, _) => {
                         let o := mouth(i, [j, ..q], no, z, in_, loose, is_);
-                        {
-                            rw(-(Eq::trans(mapped(outer(ps), o.is_).symm, is_)));
-                            a.there(o.i, o.e, o.edge)
-                        }
+                        { rw(-(Eq::trans(mapped(outer(ps), o.is_).symm, is_))); a.there(o.i, o.e, o.edge) }
                     },
                     theirs(_, tree2, _) => theirs_there(d, _, tree2, h),
                 }) {
@@ -5305,10 +4954,7 @@ namespace Places {
                     rw(Grafted, tree);
                     sits_out(d, _, r.seated(z), λ e h => in_held(d, Name::root(in_.j), e, ⟨z, (under_ours(in_), h)⟩))
                 },
-                theirs(_, tree, _) => {
-                    rw(Grafted, tree);
-                    l.seated(q)
-                },
+                theirs(_, tree, _) => { rw(Grafted, tree); l.seated(q) },
             },
             λ q i h j fits => match whose(d, q) {
                 mine(z, in_, loose, is_, tree, _) =>
@@ -5390,10 +5036,7 @@ namespace Places {
                 i,
                 e,
                 h,
-                {
-                    rw(is_);
-                    there
-                },
+                { rw(is_); there },
                 mapped(s.tree, is_).trans(none_),
             );
         let alone: Grafted(d)(q) = Cell::none := match look(d, q) {
@@ -5410,10 +5053,7 @@ namespace Places {
                     Inr(edge) => {
                         let stays := same_cell(d, x, e, edge);
                         Stays::mk(
-                            {
-                                rw(-is_);
-                                graft_there(d, _, in_, stays.there)
-                            },
+                            { rw(-is_); graft_there(d, _, in_, stays.there) },
                             alone,
                             adr.trans(stays.same_.trans(mapped(at_, is_))),
                         )
@@ -5434,10 +5074,7 @@ namespace Places {
             λ j q yes under => match whose(d, q) {
                 theirs(_, tree, _) => tree.trans(d.w.same_(j, q, yes, under)),
                 mine(z, in_, loose, is_, _, _) =>
-                    match not_fixed_in(in_, loose, stays_(d, z, in_, ⟨j, (yes, {
-                        rw(is_);
-                        under
-                    })⟩)) {},
+                    match not_fixed_in(in_, loose, stays_(d, z, in_, ⟨j, (yes, { rw(is_); under })⟩)) {},
             },
             λ j there => {
                 let cell := root_back(d, j, there);
@@ -5472,10 +5109,7 @@ namespace Places {
                             or_right(
                                 _,
                                 _,
-                                out_of(d.w, c, d.ok, j, b, in_, {
-                                    rw(is_);
-                                    under
-                                }),
+                                out_of(d.w, c, d.ok, j, b, in_, { rw(is_); under }),
                                 every_one(count(c), λ i => lent_not_in(f, c, i, j) || g.use_(Name::root(i)), new, in_.j, in_.low),
                             );
                         have lo :=
@@ -5539,10 +5173,7 @@ namespace Places {
                         false => {
                             let at := lent_at(d.w, c, d.ok, z, in_, in_.j, under_ours(in_));
                             let ⟨n, low, u2⟩ := under_root(d.w.lies, _, at.there);
-                            let under2: Under(outer(ps)(z), [i]) := {
-                                rw(is_);
-                                under
-                            };
+                            let under2: Under(outer(ps)(z), [i]) := { rw(is_); under };
                             rw(root_of(_, n, i, under_trans(_, _, [n], at.under, u2), under2)) in low;
                             let all :=
                                 or_right(_, _, mapped(Bool::not, yes).trans(Refl()), every_one(k, λ i => ! firm(i) || every(count(c), λ j => steady(j) || lent_not_in(f, c, j, i)), ok, i, low));
@@ -5613,10 +5244,7 @@ namespace Places {
                             two.witness,
                             i,
                             j,
-                            {
-                                rw(-e);
-                                one.proof.fst
-                            },
+                            { rw(-e); one.proof.fst },
                             two.proof.fst,
                         )).trans(differ))),
                         one.proof.fst,
@@ -5824,10 +5452,7 @@ namespace Places {
         e: U.free = T.free,
         h: Stays_by(f, kind, U, y, z, u),
     ): Stays_by(f, kind, T, y, z, u) {
-        λ hit => {
-            rw(-e);
-            h(hit)
-        }
+        λ hit => { rw(-e); h(hit) }
     }
 
     theorem regs_keep(f: Facts, kind: Name → Kind, T: Turn, y: Name, xs: List<ℕ>):
@@ -5844,10 +5469,7 @@ namespace Places {
                 let rest := ih(two.fst);
                 (rest.fst, λ n r is_ => match n {
                     0 =>
-                        {
-                            rw(-(Option::some_inj(_, _, is_)));
-                            stays_free(regs_free(f, kind, T, xs), two.snd)
-                        },
+                        { rw(-(Option::some_inj(_, _, is_))); stays_free(regs_free(f, kind, T, xs), two.snd) },
                     n + 1 => rest.snd(n, r, is_),
                 })
             },
@@ -6071,10 +5693,7 @@ namespace Places {
         match rs {
             [] => λ _ _ a h => Option::none_ne_some(a, h, _),
             [r, ..rs] with (ih) => λ all j a => match j {
-                0 => λ h => {
-                    rw(-(Option::some_inj(_, _, h)));
-                    all.fst
-                },
+                0 => λ h => { rw(-(Option::some_inj(_, _, h))); all.fst },
                 j + 1 => λ h => ih(all.snd, j, a, h),
             },
         }
@@ -6086,10 +5705,7 @@ namespace Places {
             [x, ..xs] with (ih) => λ all j a => {
                 have both := Bool::and_true_split(_, _, all);
                 match j {
-                    0 => λ h => {
-                        rw(-Option::some_inj(_, _, h));
-                        both.left
-                    },
+                    0 => λ h => { rw(-Option::some_inj(_, _, h)); both.left },
                     j + 1 => λ h => ih(both.right, j, a, h),
                 }
             },
@@ -6189,10 +5805,7 @@ namespace Places {
         let ref_ := lent_ref(c, j, _, whole, places(j, a, is_));
         let in_: Ours(count(c), ps, [j]) :=
             Ours::mk(j, [], arg_low(c.lent, j, a, is_), Refl(), mapped(is_ref, here).trans(ref_));
-        have at_a_eq: place_of(s.regs(a)) = q := {
-            rw(is_ref_of(_, ref_)) in at_a;
-            at_a
-        };
+        have at_a_eq: place_of(s.regs(a)) = q := { rw(is_ref_of(_, ref_)) in at_a; at_a };
         let spot: place_of(ps(j)) = q := mapped(place_of, here).trans(at_a_eq);
         inner_there(p, under.witness ++ [j], ours_over(under.witness, [j], in_), outer_over(ps, under.witness, [j], one_some(j)).trans(mapped(under.witness.append(), spot).trans(under.proof)))
     }
@@ -6317,10 +5930,7 @@ namespace Places {
                     is_,
                     one,
                     i,
-                    {
-                        rw(-all_);
-                        at_a
-                    },
+                    { rw(-all_); at_a },
                     under,
                 )
             },
@@ -6369,10 +5979,7 @@ namespace Places {
                         },
                         part(q, x, m) => λ e lost => {
                             let some := not_none(m, part_lost(n, ps, q, x, m, lost).fst);
-                            have at_a: Points(s.regs(a), [x + 0, ..q]) := {
-                                rw(e);
-                                ⟨0, (some, Refl())⟩
-                            };
+                            have at_a: Points(s.regs(a), [x + 0, ..q]) := { rw(e); ⟨0, (some, Refl())⟩ };
                             lent_covers_part(c, s, lends.places, q, x, m, w.sits(a, q, x, m, e, some), inside_right(w, c, use_, lends, Name::reg(a), _, at_a, leads_points(_, _, w.live(a, good), at_a), inside_), lost)
                         },
                         none => λ _ => (),
@@ -6412,10 +6019,7 @@ namespace Places {
                             x,
                             m,
                             w.lies.seated(_, q, x, m, e, some),
-                            inside_(_, {
-                                rw(e);
-                                ⟨0, (some, Refl())⟩
-                            }),
+                            inside_(_, { rw(e); ⟨0, (some, Refl())⟩ }),
                             lost,
                         )
                     },

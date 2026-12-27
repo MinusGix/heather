@@ -140,10 +140,7 @@ theorem SameBut::number(n: ℕ):
                 },
                 λ j high => with_byte_there(s, k, c, j, by omega).trans(same.behind(j, by omega).trans(with_byte_there(t, k, c, j, by omega).symm)),
             );
-            have longer: k + 1 + n <= with_byte(s, k, c).len() := {
-                rw(len_with_byte);
-                by omega
-            };
+            have longer: k + 1 + n <= with_byte(s, k, c).len() := { rw(len_with_byte); by omega };
             have done := rest(m, k + 1, with_byte(s, k, c), with_byte(t, k, c), v >> 8, longer, next);
             SameBut::mk(done.long, λ j low => done.before(j, by omega), λ j high => done.behind(j, by omega))
         },
@@ -171,14 +168,8 @@ theorem number_written(n: ℕ):
         n + 1 with (rest) => λ t k v long => {
             let c: u8 := v.resize(8);
             let begun := with_byte(t, k, c);
-            have longer: k + 1 + n <= begun.len() := {
-                rw(len_with_byte);
-                by omega
-            };
-            have still: k < with_number(begun, k + 1, n, v >> 8).len() := {
-                rw(len_with_number);
-                by omega
-            };
+            have longer: k + 1 + n <= begun.len() := { rw(len_with_byte); by omega };
+            have still: k < with_number(begun, k + 1, n, v >> 8).len() := { rw(len_with_number); by omega };
             have first :=
                 byte_in_is(with_number(begun, k + 1, n, v >> 8), k, c, still, before_number(n, begun, k + 1, v >> 8, k, by omega).trans(with_byte_here(t, k, c, by omega)));
             rw(number_in, with_number, kept, first, rest(begun, k + 1, v >> 8, longer));
@@ -187,15 +178,9 @@ theorem number_written(n: ℕ):
     }
 }
 
-theorem kept_word(v: u64): kept(8, v) = v {
-    rw(kept);
-    by bv_decide
-}
+theorem kept_word(v: u64): kept(8, v) = v { rw(kept); by bv_decide }
 
-theorem kept_small(v: u64, small: v < 65536): kept(2, v) = v {
-    rw(kept);
-    by bv_decide
-}
+theorem kept_small(v: u64, small: v < 65536): kept(2, v) = v { rw(kept); by bv_decide }
 
 theorem same_beginnings(n: ℕ): ∀ s, t: Text, (∀ j < n, s.get(j) = t.get(j)) → s.take(n) = t.take(n) {
     match n {

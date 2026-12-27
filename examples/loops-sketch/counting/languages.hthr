@@ -75,17 +75,17 @@ theorem merge::program_is<A, K: Compare>(key: A → K, xs, ys: List<A>): merge::
         ([x, ..more], [y, ..rest]) => {
             have left := merge::program_is(key, more, [y, ..rest]);
             have right := merge::program_is(key, [x, ..more], rest);
-            le_is(key(x), key(y), cong(λ(out: List<A>) => [x, ..out], _, _, left), cong(λ(out: List<A>) => [y, ..out], _, _, right))
+            le_is(key(x), key(y), cong(λ (out: List<A>) => [x, ..out], _, _, left), cong(λ (out: List<A>) => [y, ..out], _, _, right))
         },
     }
 }
 
-theorem costs: merge::program(priced, λ a b => (le(a, b), 1), λ(n: ℕ) => n, [1, 4], [2, 3]) = ([1, 2, 3, 4], 3) {
+theorem costs: merge::program(priced, λ a b => (le(a, b), 1), λ (n: ℕ) => n, [1, 4], [2, 3]) = ([1, 2, 3, 4], 3) {
     Refl()
 }
 
 theorem asks:
-    merge::program(traced(ℕ × ℕ), λ a b => (le(a, b), [(a, b)]), λ(n: ℕ) => n, [1, 4], [2, 3]) = ([1, 2, 3, 4], [(1, 2), (4, 2), (4, 3)])
+    merge::program(traced(ℕ × ℕ), λ a b => (le(a, b), [(a, b)]), λ (n: ℕ) => n, [1, 4], [2, 3]) = ([1, 2, 3, 4], [(1, 2), (4, 2), (4, 3)])
 {
     Refl()
 }
@@ -103,7 +103,7 @@ fn earlier(L: Language, less: ℕ → ℕ → L.Gives(Bool), a, b: ℕ × ℕ) �
 
 // So merging dates is `merge` with `earlier` as its question, and the price is in numbers.
 theorem dates:
-    merge::program(priced, earlier(priced, λ a b => (le(a + 1, b), 1)), λ(d: ℕ × ℕ) => d, [(1, 5), (3, 1)], [(2, 9)]).snd = 3
+    merge::program(priced, earlier(priced, λ a b => (le(a + 1, b), 1)), λ (d: ℕ × ℕ) => d, [(1, 5), (3, 1)], [(2, 9)]).snd = 3
 {
     Refl()
 }

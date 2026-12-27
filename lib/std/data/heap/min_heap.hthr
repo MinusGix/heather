@@ -163,10 +163,7 @@ namespace MinHeap<A: Compare> {
                 },
             },
             m + 1 with (ih) => match Option::cases(h.first()) {
-                Inl(none) => {
-                    rw(take_succ(m, h), none);
-                    ⟨Triv, λ a => by rw(first_none(none))⟩
-                },
+                Inl(none) => { rw(take_succ(m, h), none); ⟨Triv, λ a => by rw(first_none(none))⟩ },
                 Inr(⟨x, first⟩) => {
                     rw(size_rest(first)) in enough;
                     let ⟨sorted, same⟩ := ih(h.rest(), by omega);

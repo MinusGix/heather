@@ -344,10 +344,7 @@ namespace Marked {
                 rw(row_alt, Row::looks_append, Row::looks_append, f, g);
                 cong_fn(λ b => p.looks() || b, Bool::or_false_r(_))
             },
-            Star(p) with (f) => {
-                rw(row_star, Row::looks_append, f);
-                Bool::or_false_r(_)
-            },
+            Star(p) with (f) => { rw(row_star, Row::looks_append, f); Bool::or_false_r(_) },
             At(_) => Bool::or_false_r(_),
             _ => Refl(),
         }

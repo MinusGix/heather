@@ -34,10 +34,7 @@ theorem Matrix::minor_congr<K: Setoid>(
     h: A ≈ B,
     { p: ℕ },
 ): A.minor(p) ≈ B.minor(p) {
-    λ i j row column => {
-        rw(Matrix::minor_at, Matrix::minor_at);
-        h(skip(p, i), Succ(j), skip_below(p, row), by omega)
-    }
+    λ i j row column => { rw(Matrix::minor_at, Matrix::minor_at); h(skip(p, i), Succ(j), skip_below(p, row), by omega) }
 }
 
 register rw Matrix::minor_congr;
@@ -253,14 +250,8 @@ theorem Alternating::exchange<K: CommRing>(
         if a: i = p { if b: i = q { false_elim(by omega) } else { Refl() } } else { Refl() }
     };
     have equal: (∀ z: Vector<K, n>, D(two(z, z)) ≈ 0) := λ z => h.equal(two(z, z), p, inside, λ j column => {
-        have at_p: (two(z, z))[p, j] = z[j] := {
-            rw(two_at);
-            by ground
-        };
-        have at_q: (two(z, z))[q, j] = z[j] := {
-            rw(two_at);
-            by ground
-        };
+        have at_p: (two(z, z))[p, j] = z[j] := { rw(two_at); by ground };
+        have at_q: (two(z, z))[q, j] = z[j] := { rw(two_at); by ground };
         rw(at_p, at_q);
         K.refl
     });
@@ -603,14 +594,8 @@ theorem Alternating::unit_row<K: CommRing>(
                 have top: (A.minor(r).corner())[0, j] ≈ A[r, j] - c[r] * A[r, j] := {
                     rw(A.first().except_here);
                     match j {
-                        0 => {
-                            rw(Matrix::corner_one, one);
-                            by ring
-                        },
-                        l + 1 => {
-                            rw(Matrix::corner_right, zeros(l, by omega));
-                            by ring
-                        },
+                        0 => { rw(Matrix::corner_one, one); by ring },
+                        l + 1 => { rw(Matrix::corner_right, zeros(l, by omega)); by ring },
                     }
                 };
                 top
@@ -621,14 +606,8 @@ theorem Alternating::unit_row<K: CommRing>(
                 have below: (A.minor(r).corner())[Succ(k), j] ≈ A[skip(r, k), j] - c[skip(r, k)] * A[r, j] := {
                     rw(A.first().except_elsewhere(other), Matrix::first, Matrix::column_at);
                     match j {
-                        0 => {
-                            rw(Matrix::corner_below, one);
-                            by ring
-                        },
-                        l + 1 => {
-                            rw(Matrix::corner_rest, Matrix::minor_at, zeros(l, by omega));
-                            by ring
-                        },
+                        0 => { rw(Matrix::corner_below, one); by ring },
+                        l + 1 => { rw(Matrix::corner_rest, Matrix::minor_at, zeros(l, by omega)); by ring },
                     }
                 };
                 below
@@ -702,10 +681,7 @@ theorem Alternating::by_first_column<K: CommRing>(
                 rw(A.cleared_above(high), A.cleared_below(now), Matrix::with_row_here(at_s));
                 ⟨
                     λ _ => match j {
-                        0 => {
-                            rw(Vector::on_top_first, Matrix::padded_first, at_s);
-                            by ring
-                        },
+                        0 => { rw(Vector::on_top_first, Matrix::padded_first, at_s); by ring },
                         l + 1 => {
                             rw(Vector::on_top_next, Vector::zero_at, Matrix::padded_rest, Matrix::others_at, at_s);
                             by ring
@@ -739,10 +715,7 @@ theorem RowSum::padded<K: CommRing>(
             rw(Matrix::padded_first, Matrix::padded_first, Matrix::padded_first);
             ⟨λ _ => by ring, λ _ => ⟨K.refl, K.refl⟩⟩
         },
-        l + 1 => {
-            rw(Matrix::padded_rest, Matrix::padded_rest, Matrix::padded_rest);
-            h(i, l, row, by omega)
-        },
+        l + 1 => { rw(Matrix::padded_rest, Matrix::padded_rest, Matrix::padded_rest); h(i, l, row, by omega) },
     }
 }
 
@@ -786,10 +759,7 @@ fn Alternating::padded<K: CommRing>(
         linear: λ A B C p c inside sum => h.linear(inside, sum.padded),
         equal: λ A p inside same => h.equal(A.padded(), p, inside, λ j column => match j {
             0 => by rw(Matrix::padded_first, Matrix::padded_first),
-            l + 1 => {
-                rw(Matrix::padded_rest, Matrix::padded_rest);
-                same(l, by omega)
-            },
+            l + 1 => { rw(Matrix::padded_rest, Matrix::padded_rest); same(l, by omega) },
         }),
     }
 }
@@ -804,10 +774,7 @@ fn Alternating::corner<K: CommRing>(
         linear: λ A B C p c inside sum => h.linear(by omega, sum.corner),
         equal: λ A p inside same => h.equal(A.corner(), Succ(p), by omega, λ j column => match j {
             0 => by rw(Matrix::corner_below, Matrix::corner_below),
-            l + 1 => {
-                rw(Matrix::corner_rest, Matrix::corner_rest);
-                same(l, by omega)
-            },
+            l + 1 => { rw(Matrix::corner_rest, Matrix::corner_rest); same(l, by omega) },
         }),
     }
 }
@@ -942,10 +909,7 @@ theorem Alternating::zero_row<K: CommRing>(
     zero: ∀ j: ℕ, ∀ column: j < n, A[p, j] ≈ 0,
 ): D(A) ≈ 0 {
     have sum: RowSum(A, A, A, p, 1) := λ i j row column => ⟨
-        λ here => {
-            rw(here, zero(j, column));
-            by ring
-        },
+        λ here => { rw(here, zero(j, column)); by ring },
         λ _ => ⟨K.refl, K.refl⟩,
     ⟩;
     by ring(h.linear(inside, sum))
@@ -970,10 +934,7 @@ theorem Matrix::det_one<K: CommRing, n: ℕ>: Matrix::identity<K, n>.det() ≈ 1
                     rw(zero);
                     by ring
                 }),
-                _ ≈ one.minor(0).det() := {
-                    rw(Matrix::identity, Matrix::scalar_same);
-                    by ring
-                },
+                _ ≈ one.minor(0).det() := { rw(Matrix::identity, Matrix::scalar_same); by ring },
                 _ ≈ 1 := by rw(minor, ih),
             }
         },

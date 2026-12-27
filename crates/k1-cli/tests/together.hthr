@@ -7,14 +7,14 @@ import std::tactic::ground;
 fn even(n: ℕ) → Bool {
     match n {
         Zero => true,
-        Succ(k) => odd(k)
+        Succ(k) => odd(k),
     }
 }
 
 fn odd(n: ℕ) → Bool {
     match n {
         Zero => false,
-        Succ(k) => even(k)
+        Succ(k) => even(k),
     }
 }
 
@@ -31,8 +31,8 @@ theorem even_or(n: ℕ): even(n) = true ∨ odd(n) = true {
         Zero => Inl(Refl()),
         Succ(k) => match odd_or(k) {
             Inl(h) => Inl(by rw(even_next(k), h)),
-            Inr(h) => Inr(by rw(odd_next(k), h))
-        }
+            Inr(h) => Inr(by rw(odd_next(k), h)),
+        },
     }
 }
 
@@ -41,33 +41,33 @@ theorem odd_or(n: ℕ): odd(n) = true ∨ even(n) = true {
         Zero => Inr(Refl()),
         Succ(k) => match even_or(k) {
             Inl(h) => Inl(by rw(odd_next(k), h)),
-            Inr(h) => Inr(by rw(even_next(k), h))
-        }
+            Inr(h) => Inr(by rw(even_next(k), h)),
+        },
     }
 }
 
 // On types that are defined together. A `match` has the arms of its own type.
 mutual {
     inductive Rose {
-        Node(label: ℕ, kids: Roses)
+        Node(label: ℕ, kids: Roses),
     }
 
     inductive Roses {
         RNil,
-        RCons(head: Rose, tail: Roses)
+        RCons(head: Rose, tail: Roses),
     }
 }
 
 fn size(r: Rose) → ℕ {
     match r {
-        Node(_, kids) => Succ(count(kids))
+        Node(_, kids) => Succ(count(kids)),
     }
 }
 
 fn count(r: Roses) → ℕ {
     match r {
         RNil => 0,
-        RCons(h, t) => size(h) + count(t)
+        RCons(h, t) => size(h) + count(t),
     }
 }
 
@@ -81,14 +81,14 @@ theorem count_cons(h: Rose, t: Roses): count(RCons(h, t)) = size(h) + count(t) {
 
 theorem size_pos(r: Rose): 0 < size(r) {
     match r {
-        Node(l, k) => by omega
+        Node(l, k) => by omega,
     }
 }
 
 fn spine(r: Roses) → ℕ {
     match r {
         RNil => 0,
-        RCons(_, t) => Succ(spine(t))
+        RCons(_, t) => Succ(spine(t)),
     }
 }
 
@@ -97,21 +97,21 @@ theorem spine_next(h: Rose, t: Roses): spine(RCons(h, t)) = Succ(spine(t)) { Ref
 theorem rose_cases(r: Roses): r = RNil ∨ 0 < spine(r) {
     match r {
         RNil => Inl(Refl()),
-        RCons(_, t) => Inr(by omega)
+        RCons(_, t) => Inr(by omega),
     }
 }
 
 // With the same name in two namespaces.
 fn Rose::total(r: Rose) → ℕ {
     match r {
-        Node(l, k) => l + Roses::total(k)
+        Node(l, k) => l + Roses::total(k),
     }
 }
 
 fn Roses::total(r: Roses) → ℕ {
     match r {
         RNil => 0,
-        RCons(h, t) => h.total() + Roses::total(t)
+        RCons(h, t) => h.total() + Roses::total(t),
     }
 }
 
@@ -123,13 +123,13 @@ inductive Token {
     Plus,
     Times,
     Open,
-    Close
+    Close,
 }
 
 inductive Expr {
     Num(n: ℕ),
     Add(a: Expr, b: Expr),
-    Mul(a: Expr, b: Expr)
+    Mul(a: Expr, b: Expr),
 }
 
 fn expression(fuel: ℕ, ts: List<Token>) → Option<Pair<Expr, List<Token>>> {
@@ -138,10 +138,10 @@ fn expression(fuel: ℕ, ts: List<Token>) → Option<Pair<Expr, List<Token>>> {
             Zero => None,
             Succ(less) => match expression(less, rest) {
                 Some((b, rest)) => Some((Add(a, b), rest)),
-                None => None
-            }
+                None => None,
+            },
         },
-        r => r
+        r => r,
     }
 }
 
@@ -151,10 +151,10 @@ fn term(fuel: ℕ, ts: List<Token>) → Option<Pair<Expr, List<Token>>> {
             Zero => None,
             Succ(less) => match term(less, rest) {
                 Some((b, rest)) => Some((Mul(a, b), rest)),
-                None => None
-            }
+                None => None,
+            },
         },
-        r => r
+        r => r,
     }
 }
 
@@ -165,10 +165,10 @@ fn atom(fuel: ℕ, ts: List<Token>) → Option<Pair<Expr, List<Token>>> {
             Zero => None,
             Succ(less) => match expression(less, rest) {
                 Some((e, Cons(Close, rest))) => Some((e, rest)),
-                _ => None
-            }
+                _ => None,
+            },
         },
-        _ => None
+        _ => None,
     }
 }
 
@@ -185,14 +185,14 @@ theorem parsed:
 fn evens<A>(xs: List<A>) → List<A> {
     match xs {
         Nil => [],
-        Cons(x, r) => Cons(x, odds(r))
+        Cons(x, r) => Cons(x, odds(r)),
     }
 }
 
 fn odds<A>(xs: List<A>) → List<A> {
     match xs {
         Nil => [],
-        Cons(_, r) => evens(r)
+        Cons(_, r) => evens(r),
     }
 }
 
@@ -204,7 +204,7 @@ theorem evens_short<A>(xs: List<A>): evens(xs).len() ≤ xs.len() {
         Cons(x, r) => {
             have h := odds_short(r);
             by omega
-        }
+        },
     }
 }
 
@@ -214,7 +214,7 @@ theorem odds_short<A>(xs: List<A>): odds(xs).len() ≤ xs.len() {
         Cons(x, r) => {
             have h := evens_short(r);
             by omega
-        }
+        },
     }
 }
 
@@ -222,14 +222,14 @@ theorem odds_short<A>(xs: List<A>): odds(xs).len() ≤ xs.len() {
 fn first_of<A: DecEq, B>(x: A, xs: List<A>, b: B) → Option<B> {
     match xs {
         Nil => None,
-        Cons(y, r) => if x = y { Some(b) } else { second_of(x, r, b) }
+        Cons(y, r) => if x = y { Some(b) } else { second_of(x, r, b) },
     }
 }
 
 fn second_of<A: DecEq, B>(x: A, xs: List<A>, b: B) → Option<B> {
     match xs {
         Nil => None,
-        Cons(_, r) => first_of(x, r, b)
+        Cons(_, r) => first_of(x, r, b),
     }
 }
 
@@ -238,14 +238,14 @@ theorem first_of_ex: first_of(3, [1, 2, 3], true) = Some(true) { Refl() }
 fn only<A>(n: ℕ, a: A) → ℕ {
     match n {
         Zero => 0,
-        Succ(k) => other(k)
+        Succ(k) => other(k),
     }
 }
 
 fn other(n: ℕ) → ℕ {
     match n {
         Zero => 1,
-        Succ(k) => only(k, k)
+        Succ(k) => only(k, k),
     }
 }
 
@@ -273,14 +273,14 @@ theorem ones_ex: ones(0, 5) = 7 { Refl() }
 fn take(n: ℕ) → ℕ {
     match n {
         Zero => 0,
-        Succ(k) => drop(k)
+        Succ(k) => drop(k),
     }
 }
 
 fn drop(n: ℕ) → ℕ {
     match n {
         Zero => 7,
-        Succ(k) => take(k)
+        Succ(k) => take(k),
     }
 }
 

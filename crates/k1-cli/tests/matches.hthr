@@ -7,7 +7,7 @@ import std::num::nat;
 fn zero(n: ℕ) → Bool {
     match n {
         0 => true,
-        _ + 1 => false
+        _ + 1 => false,
     }
 }
 
@@ -16,15 +16,20 @@ fn zero(n: ℕ) → Bool {
 theorem pred_lt(n: ℕ, h: 0 < n): n - 1 < n {
     match n {
         0 => by omega,
-        k + 1 => by omega
+        k + 1 => by omega,
     }
 }
 
 // `q` is about `p`, and `p` is about `n`.
-theorem facts_of_facts(n: ℕ, P: ℕ → Sort, Q: ∀ m: ℕ, P(m) → Sort, p: P(n), q: Q(n, p), done: ∀ x: P(0), Q(0, x) → 3 = 4, next: ∀ k: ℕ, ∀ x: P(Succ(k)), Q(Succ(k), x) → 3 = 4): 3 = 4 {
+theorem facts_of_facts(
+    n: ℕ, P: ℕ → Sort, Q: ∀ m: ℕ, P(m) → Sort, p: P(n),
+    q: Q(n, p),
+    done: ∀ x: P(0), Q(0, x) → 3 = 4,
+    next: ∀ k: ℕ, ∀ x: P(Succ(k)), Q(Succ(k), x) → 3 = 4,
+): 3 = 4 {
     match n {
         0 => done(p, q),
-        k + 1 => next(k, p, q)
+        k + 1 => next(k, p, q),
     }
 }
 
@@ -33,8 +38,8 @@ theorem nested(a, b: ℕ, h: a < b, g: b < 2): a = 0 {
         0 => Refl(),
         i + 1 => match b {
             0 => by omega,
-            j + 1 => by omega
-        }
+            j + 1 => by omega,
+        },
     }
 }
 
@@ -45,14 +50,19 @@ theorem by_its_name(n: ℕ, P: ℕ → Sort, z: P(0), s: ∀ k: ℕ, P(Succ(k)))
         k + 1 => {
             have same: P(n) := s(k);
             same
-        }
+        },
     }
 }
 
-theorem of_any_type<A>(xs: List<A>, P: List<A> → Sort, h: P(xs), nil: P(Nil) → 3 = 4, cons: ∀ x: A, ∀ rest: List<A>, P(Cons(x, rest)) → 3 = 4): 3 = 4 {
+theorem of_any_type<A>(
+    xs: List<A>, P: List<A> → Sort,
+    h: P(xs),
+    nil: P(Nil) → 3 = 4,
+    cons: ∀ x: A, ∀ rest: List<A>, P(Cons(x, rest)) → 3 = 4,
+): 3 = 4 {
     match xs {
         Nil => nil(h),
-        Cons(x, rest) => cons(x, rest, h)
+        Cons(x, rest) => cons(x, rest, h),
     }
 }
 
@@ -63,7 +73,7 @@ theorem ih_takes_facts(n: ℕ, h: n < 5): n < 6 {
         k + 1 with (ih) => {
             have low: k < 6 := ih(by omega);
             by omega
-        }
+        },
     }
 }
 
@@ -72,7 +82,7 @@ theorem ih_takes_facts(n: ℕ, h: n < 5): n < 6 {
 fn unused(n: ℕ, h: 0 < n) → ℕ {
     match n {
         0 => 7,
-        k + 1 => k
+        k + 1 => k,
     }
 }
 
@@ -83,21 +93,21 @@ theorem unused_is_gone(n: ℕ, h, g: 0 < n): unused(n, h) = unused(n, g) { Refl(
 theorem in_the_goal(n: ℕ, P: Bool → Sort, x: P(true), y: P(false)): P(zero(n)) {
     match zero(n) {
         true => x,
-        false => y
+        false => y,
     }
 }
 
 theorem in_a_fact(n: ℕ, P: Bool → Sort, h: P(zero(n)) → 3 = 4, x: P(true), y: P(false)): 3 = 4 {
     match zero(n) {
         true => h(x),
-        false => h(y)
+        false => h(y),
     }
 }
 
 theorem of_a_literal(P: Bool → Sort, h: P(zero(3)), y: P(false) → 3 = 4, x: P(true) → 3 = 4): 3 = 4 {
     match zero(3) {
         true => x(h),
-        false => y(h)
+        false => y(h),
     }
 }
 
@@ -106,41 +116,52 @@ theorem of_two(n, m: ℕ, h: zero(n) = zero(m), P: Sort, x: true = false → P, 
         (true, true) => z,
         (true, false) => x(h),
         (false, true) => y(h),
-        (false, false) => z
+        (false, false) => z,
     }
 }
 
 // Here the goal would make no sense for another value, so it stays.
-theorem stays(n: ℕ, Q: Bool → Sort, q: ∀ m: ℕ, Q(zero(m)), R: ∀ b: Bool, Q(b) → Sort, r: R(zero(n), q(n))): R(zero(n), q(n)) {
+theorem stays(
+    n: ℕ, Q: Bool → Sort, q: ∀ m: ℕ, Q(zero(m)), R: ∀ b: Bool, Q(b) → Sort,
+    r: R(zero(n), q(n)),
+): R(zero(n), q(n)) {
     match zero(n) {
         true => r,
-        false => r
+        false => r,
     }
 }
 
 // `have` needs no type where the proof says it. Then the fact is in scope like any other.
-theorem in_a_fact_without_a_type(n: ℕ, P: Bool → Sort, all: ∀ k: ℕ, P(zero(k)) → 3 = 4, x: P(true), y: P(false)): 3 = 4 {
+theorem in_a_fact_without_a_type(
+    n: ℕ,
+    P: Bool → Sort,
+    all: ∀ k: ℕ, P(zero(k)) → 3 = 4,
+    x: P(true), y: P(false),
+): 3 = 4 {
     have h := all(n);
     match zero(n) {
         true => h(x),
-        false => h(y)
+        false => h(y),
     }
 }
 
 // The goal takes the pair apart in the type of a proof, and not only in a function.
-theorem in_the_parts<R>(next: R → Pair<Option<ℕ>, R>, from: R, P: Pair<R, R> → Sort, h: ∀ r: R, P((r, from))): P(match next(from) {
+theorem in_the_parts<R>(
+    next: R → Pair<Option<ℕ>, R>, from: R, P: Pair<R, R> → Sort,
+    h: ∀ r: R, P((r, from)),
+): P(match next(from) {
     (None, after) => (after, from),
-    (Some(_), after) => (after, from)
+    (Some(_), after) => (after, from),
 }) {
     match next(from) {
         (None, after) => h(after),
-        (Some(_), after) => h(after)
+        (Some(_), after) => h(after),
     }
 }
 
 // The goal has the function under the name of its class, and the value under its own.
 class Next<R> {
-    next: R → Option<R>
+    next: R → Option<R>,
 }
 
 fn below(n: ℕ) → Option<ℕ> { if n = 0 { None } else { Some(n - 1) } }
@@ -150,7 +171,7 @@ instance Next<ℕ> { next := below }
 fn ends<R: Next>(r: R) → Bool {
     match R.next(r) {
         None => true,
-        Some(_) => false
+        Some(_) => false,
     }
 }
 
@@ -158,7 +179,7 @@ theorem by_its_own_name(n: ℕ, P: Bool → Sort, x: P(true), y: P(false)): P(en
     rw(ends);
     match below(n) {
         None => x,
-        Some(_) => y
+        Some(_) => y,
     }
 }
 
@@ -167,14 +188,14 @@ theorem by_its_own_name(n: ℕ, P: Bool → Sort, x: P(true), y: P(false)): P(en
 theorem pick(c: Bool, P, Q: Sort, yes: c = true → P, no: c = false → Q): P ∨ Q {
     match h: c {
         true => Inl(yes(h)),
-        false => Inr(no(h))
+        false => Inr(no(h)),
     }
 }
 
 theorem pick_of(n: ℕ, P, Q: Sort, yes: zero(n) = true → P, no: zero(n) = false → Q): P ∨ Q {
     match h: zero(n) {
         true => Inl(yes(h)),
-        false => Inr(no(h))
+        false => Inr(no(h)),
     }
 }
 
@@ -182,28 +203,28 @@ theorem pick_of(n: ℕ, P, Q: Sort, yes: zero(n) = true → P, no: zero(n) = fal
 theorem zero_true(n: ℕ, h: zero(n) = true): n = 0 {
     match n {
         0 => Refl(),
-        k + 1 => by decide
+        k + 1 => by decide,
     }
 }
 
 theorem zero_false(n: ℕ, h: zero(n) = false): 0 < n {
     match n {
         0 => by decide,
-        k + 1 => by omega
+        k + 1 => by omega,
     }
 }
 
 theorem with_lemmas(n: ℕ): n = 0 ∨ 0 < n {
     match h: zero(n) {
         true => Inl(zero_true(n, h)),
-        false => Inr(zero_false(n, h))
+        false => Inr(zero_false(n, h)),
     }
 }
 
 fn first<A>(xs: List<A>) → Option<A> {
     match xs {
         Nil => None,
-        Cons(x, _) => Some(x)
+        Cons(x, _) => Some(x),
     }
 }
 
@@ -216,21 +237,21 @@ theorem of_a_pattern(xs: List<ℕ>, P: Sort, some: ∀ x: ℕ, first(xs) = Some(
 fn side(b: Bool) → b = true ∨ b = false {
     match b {
         true => Inl(Refl()),
-        false => Inr(Refl())
+        false => Inr(Refl()),
     }
 }
 
 fn half(b: Bool) → ℕ {
     match side(b) {
         Inl(_) => 1,
-        Inr(_) => 2
+        Inr(_) => 2,
     }
 }
 
 theorem halves(b: Bool): half(b) = 1 ∨ half(b) = 2 {
     match side(b) {
         Inl(_) => Inl(Refl()),
-        Inr(_) => Inr(Refl())
+        Inr(_) => Inr(Refl()),
     }
 }
 
@@ -239,8 +260,8 @@ fn count(n: ℕ, p: ℕ → Bool) → ℕ {
         0 => 0,
         k + 1 => match p(k) {
             true => count(k, p) + 1,
-            false => count(k, p)
-        }
+            false => count(k, p),
+        },
     }
 }
 
@@ -252,9 +273,9 @@ theorem count_le(n: ℕ, p: ℕ → Bool): count(n, p) <= n {
             have low: count(k, p) <= k := count_le(k, p);
             match p(k) {
                 true => by omega,
-                false => by omega
+                false => by omega,
             }
-        }
+        },
     }
 }
 
@@ -263,26 +284,26 @@ fn walk(d, n: ℕ) → ℕ {
         0 => 0,
         k + 1 => match n {
             0 => 0,
-            m + 1 => Succ(walk(k, n))
-        }
+            m + 1 => Succ(walk(k, n)),
+        },
     }
 }
 
 theorem walk_shape(d, n: ℕ): walk(d, n) = (match n {
     0 => 0,
-    _ + 1 => d
+    _ + 1 => d,
 }) {
     match d {
         0 => match n {
             0 => Refl(),
-            m + 1 => Refl()
+            m + 1 => Refl(),
         },
         k + 1 => match n {
             0 => Refl(),
             m + 1 => {
                 let same := walk_shape(k, n);
                 by omega
-            }
+            },
         },
     }
 }
@@ -309,14 +330,14 @@ theorem most_le(a, b, c: ℕ, h: a <= c, g: b <= c): most(a, b) <= c { if a <= b
 fn at_most(got: Pair<Option<ℕ>, ℕ>, k: ℕ) → ℕ {
     match got {
         (None, _) => 0,
-        (Some(v), _) => if v <= k { v } else { k }
+        (Some(v), _) => if v <= k { v } else { k },
     }
 }
 
 theorem at_most_le(f: ℕ → Pair<Option<ℕ>, ℕ>, k: ℕ): at_most(f(k), k) <= k {
     match f(k) {
         (None, _) => by omega,
-        (Some(v), _) => if h: v <= k { h } else { le_refl(k) }
+        (Some(v), _) => if h: v <= k { h } else { le_refl(k) },
     }
 }
 
@@ -324,15 +345,12 @@ theorem at_most_le(f: ℕ → Pair<Option<ℕ>, ℕ>, k: ℕ): at_most(f(k), k) 
 fn size(xs: List<ℕ>) → ℕ {
     match xs {
         Nil => 0,
-        Cons(_, _) with (n) => n + 1
+        Cons(_, _) with (n) => n + 1,
     }
 }
 
 theorem size_of_either(xs: List<ℕ>, k: ℕ, same: ∀ xs: List<ℕ>, size(xs) = 3): size(if k = 0 { Nil } else { xs }) = 3 {
-    if k = 0 { same(Nil) } else {
-        rw(same(xs));
-        Refl()
-    }
+    if k = 0 { same(Nil) } else { rw(same(xs)); Refl() }
 }
 
 // ## Without a type from outside
@@ -343,7 +361,7 @@ fn without_type(a: ℕ) → ℕ {
         _ + 1 => {
             have same: a = a := h;
             2
-        }
+        },
     };
     x
 }
@@ -354,7 +372,7 @@ fn without_type_of(a: ℕ) → ℕ {
         false => {
             have same: zero(a) = false := h;
             2
-        }
+        },
     };
     x
 }
@@ -372,7 +390,7 @@ fn halved(n: ℕ) → Option<ℕ> { if n % 2 = 0 { Some(n / 2) } else { None } }
 fn size_of(x: ℕ) → ℕ {
     match halved(x) {
         Some(k) => k,
-        None => 0
+        None => 0,
     }
 }
 
@@ -381,7 +399,9 @@ theorem earlier(s, a, b: ℕ, h: a < place(s, b)): b = s ∨ a < b + 1 {
 }
 
 theorem by_have(s, a, b: ℕ, h: ¬(b = s) → a < place(s, b)): b = s ∨ a < place(s, b) {
-    if first: b = s { Inl(first) } else {
+    if first: b = s {
+        Inl(first)
+    } else {
         have less: a < place(s, b) := h(first);
         have same: place(s, b) = b + 1 := Refl();
         have one: a <= b := by omega;
@@ -395,38 +415,39 @@ theorem later_within(s, t, b: ℕ, h: ¬(b = s) → ¬(b = t) → place(s, b) < 
 
 theorem late(x: ℕ, h: size_of(x) < 10): (match halved(x) {
     Some(k) => k,
-    None => 3
+    None => 3,
 }) < 10 {
     match halved(x) {
         Some(_) => h,
-        None => by omega
+        None => by omega,
     }
 }
 
 theorem late_lemma(x: ℕ, h: ∀ y: ℕ, size_of(y) < 10): (match halved(x) {
     Some(k) => k,
-    None => 3
+    None => 3,
 }) < 10 {
     match halved(x) {
         Some(_) => h(x),
-        None => by omega
+        None => by omega,
     }
 }
 
 fn count_from(n, a, b: ℕ) → ℕ {
     match n generalizing (b) {
         0 => 0,
-        _ + 1 with (more) => if a <= b { more(b + 1) + 1 } else { more(b + 1) }
+        _ + 1 with (more) => if a <= b { more(b + 1) + 1 } else { more(b + 1) },
     }
 }
 
-theorem count_step(n, a, b: ℕ, h: a <= b): count_from(Succ(n), a, b) = count_from(n, a, b + 1) + 1 { Condition::taken(h) }
+theorem count_step(n, a, b: ℕ, h: a <= b): count_from(Succ(n), a, b) = count_from(n, a, b + 1) + 1 {
+    Condition::taken(h)
+}
 
-theorem count_two(n, a, b: ℕ, soon: a <= b + 1): a <= b ∨ count_from(Succ(Succ(n)), a, b) = count_from(n, a, b + 1 + 1) + 1 {
-    if now: a <= b { Inl(now) } else {
-        rw(count_step(n, a, b + 1, soon));
-        Inr(Refl())
-    }
+theorem count_two(n, a, b: ℕ, soon: a <= b + 1):
+    a <= b ∨ count_from(Succ(Succ(n)), a, b) = count_from(n, a, b + 1 + 1) + 1
+{
+    if now: a <= b { Inl(now) } else { rw(count_step(n, a, b + 1, soon)); Inr(Refl()) }
 }
 
 fn small(n: ℕ) → ℕ { if n < 5 { 0 } else { n } }
@@ -438,7 +459,7 @@ theorem fact_before(n, m: ℕ, h: small(n) = m): 0 = m ∨ n = m { if n < 5 { In
 fn times(x: ℕ, xs: List<ℕ>) → ℕ {
     match xs {
         Nil => 0,
-        Cons(y, _) with (more) => if x = y { more + 1 } else { more }
+        Cons(y, _) with (more) => if x = y { more + 1 } else { more },
     }
 }
 
@@ -446,14 +467,14 @@ fn in_all(xs: List<ℕ>) → List<ℕ> {
     let all := xs;
     match xs {
         Nil => Nil,
-        Cons(x, _) with (rest) => Cons(times(x, all), rest)
+        Cons(x, _) with (rest) => Cons(times(x, all), rest),
     }
 }
 
 fn from_here(xs: List<ℕ>) → List<ℕ> {
     match xs {
         Nil => Nil,
-        Cons(x, rest) => Cons(times(x, xs), from_here(rest))
+        Cons(x, rest) => Cons(times(x, xs), from_here(rest)),
     }
 }
 
@@ -463,27 +484,31 @@ theorem they_differ: in_all([7, 7]) = [2, 2] ∧ from_here([7, 7]) = [2, 1] { �
 fn from_the_first(xs: List<ℕ>, x: ℕ) → List<ℕ> {
     match xs generalizing (x) {
         Cons(y, _) with (rest) => if x = y { rest(x) } else { xs },
-        _ => xs
+        _ => xs,
     }
 }
 
 fn with_a_fact(xs: List<ℕ>, h: xs = xs) → List<ℕ> {
     match xs {
         Cons(0, _) with (rest) => rest(Refl()),
-        _ => xs
+        _ => xs,
     }
 }
 
-theorem value_at_this_point: from_the_first([7, 7, 2], 7) = [2] ∧ with_a_fact([0, 0, 2], Refl()) = [2] { ⟨Refl(), Refl()⟩ }
+theorem value_at_this_point: from_the_first([7, 7, 2], 7) = [2] ∧ with_a_fact([0, 0, 2], Refl()) = [2] {
+    ⟨Refl(), Refl()⟩
+}
 
 // The name can get another meaning in an arm.
 fn named_again(xs: List<ℕ>, f: (ℕ → ℕ) → ℕ) → ℕ {
     match xs {
         Nil => f(λ xs => xs),
-        Cons(xs, _) with (more) => if xs = 0 { more } else {
+        Cons(xs, _) with (more) => if xs = 0 {
+            more
+        } else {
             let xs := more;
             xs + 1
-        }
+        },
     }
 }
 
@@ -491,7 +516,7 @@ fn named_again(xs: List<ℕ>, f: (ℕ → ℕ) → ℕ) → ℕ {
 fn no_result(xs: List<ℕ>) → List<ℕ> {
     match xs {
         Nil => Nil,
-        Cons(_, _) with (_) => xs
+        Cons(_, _) with (_) => xs,
     }
 }
 
@@ -499,26 +524,26 @@ fn no_result(xs: List<ℕ>) → List<ℕ> {
 theorem proofs_may(n: ℕ): n + 0 = n {
     match n {
         0 => Refl(),
-        _ + 1 with (ih) => (by omega: n + 0 = n)
+        _ + 1 with (ih) => (by omega: n + 0 = n),
     }
 }
 
 inductive Tree {
     leaf,
-    node(left: Tree, value: ℕ, right: Tree)
+    node(left: Tree, value: ℕ, right: Tree),
 }
 
 fn weight(t: Tree) → ℕ {
     match t {
         leaf => 0,
-        node(l, _, r) => weight(l) + weight(r) + 1
+        node(l, _, r) => weight(l) + weight(r) + 1,
     }
 }
 
 theorem left_of_pair(l, r: Tree): weight((l, r).fst) < weight(node(l, 3, r)) { by omega }
 
 struct Is(n: ℕ) {
-    any: ℕ
+    any: ℕ,
 }
 
 theorem doubles(k: ℕ → ℕ, x: ℕ, h: Is(k(x)), one: k(1) = 2, two: k(2) = 4): k(2) = 4 { two }
@@ -533,26 +558,30 @@ fn first_and_last(xs: List<ℕ>) → ℕ {
         [] => 0,
         [x] => x,
         [x, y] => x + y,
-        [x, _, z, ..rest] => x + z + rest.len()
+        [x, _, z, ..rest] => x + z + rest.len(),
     }
 }
 
-theorem first_and_last_is: first_and_last([]) = 0 ∧ first_and_last([7]) = 7 ∧ first_and_last([3, 4]) = 7 ∧ first_and_last([1, 2, 3, 4]) = 5 { ⟨Refl(), Refl(), Refl(), Refl()⟩ }
+theorem first_and_last_is:
+    first_and_last([]) = 0 ∧ first_and_last([7]) = 7 ∧ first_and_last([3, 4]) = 7 ∧ first_and_last([1, 2, 3, 4]) = 5
+{
+    ⟨Refl(), Refl(), Refl(), Refl()⟩
+}
 
 // A pattern is the same thing as the constructor, and builds the same list.
 theorem same_thing(xs: List<ℕ>): (match xs {
     [] => 0,
-    [x, .._] => x
+    [x, .._] => x,
 }) = (match xs {
     Nil => 0,
-    Cons(x, _) => x
+    Cons(x, _) => x,
 }) { Refl() }
 
 fn heads(xss: List<List<ℕ>>) → List<ℕ> {
     match xss {
         [] => [],
         [[], ..rest] => heads(rest),
-        [[x, .._], ..rest] => [x, ..heads(rest)]
+        [[x, .._], ..rest] => [x, ..heads(rest)],
     }
 }
 
@@ -561,7 +590,7 @@ theorem heads_is: heads([[1, 2], [], [3]]) = [1, 3] { Refl() }
 fn total(xs: List<ℕ>) → ℕ {
     match xs {
         [] => 0,
-        [x, ..t] with (ih) => x + ih
+        [x, ..t] with (ih) => x + ih,
     }
 }
 
@@ -571,12 +600,14 @@ theorem total_append(xs, ys: List<ℕ>): total(xs ++ ys) = total(xs) + total(ys)
         [x, ..t] => {
             have h := total_append(t, ys);
             by omega
-        }
+        },
     }
 }
 
 // A `λ` takes its parameter apart as `let` does, if the pattern always fits.
-theorem both(P, Q: ℕ → Type): (∃ x: ℕ, P(x) ∧ Q(x)) ↔ ∃ x: ℕ, Q(x) ∧ P(x) { ⟨λ ⟨x, p, q⟩ => ⟨x, q, p⟩, λ ⟨x, q, p⟩ => ⟨x, p, q⟩⟩ }
+theorem both(P, Q: ℕ → Type): (∃ x: ℕ, P(x) ∧ Q(x)) ↔ ∃ x: ℕ, Q(x) ∧ P(x) {
+    ⟨λ ⟨x, p, q⟩ => ⟨x, q, p⟩, λ ⟨x, q, p⟩ => ⟨x, p, q⟩⟩
+}
 
 fn sums(xs: List<Pair<ℕ, Pair<ℕ, ℕ>>>) → List<ℕ> { xs.map(λ (a, (b, _)) => a + b) }
 
@@ -584,10 +615,12 @@ theorem sums_is: sums([(1, (2, 3)), (4, (5, 6))]) = [3, 9] { Refl() }
 
 struct Range {
     from: ℕ,
-    to: ℕ
+    to: ℕ,
 }
 
-theorem ranges: [Range { from: 1, to: 4 }].map(λ ⟨a, b⟩ => b - a) = [Range { from: 0, to: 3 }].map(λ { to, .. } => to) { Refl() }
+theorem ranges: [Range { from: 1, to: 4 }].map(λ ⟨a, b⟩ => b - a) = [Range { from: 0, to: 3 }].map(λ { to, .. } => to) {
+    Refl()
+}
 
 fn fold_pairs(g: Pair<ℕ, ℕ> → ℕ → Pair<ℕ, ℕ> → ℕ) → ℕ { g((1, 2), 10, (3, 4)) }
 

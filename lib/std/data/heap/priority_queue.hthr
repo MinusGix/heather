@@ -48,10 +48,7 @@ namespace PriorityQueue<K: Compare, P: Compare> {
                 λ there => {
                     have found: priorities.get(a) = Some(p) := h(a, p).mp(there);
                     ⟨
-                        λ same => {
-                            rw(same, now) in found;
-                            Option::none_ne_some(p, found, _)
-                        },
+                        λ same => { rw(same, now) in found; Option::none_ne_some(p, found, _) },
                         found,
                     ⟩
                 },
@@ -72,10 +69,7 @@ namespace PriorityQueue<K: Compare, P: Compare> {
                     λ there => {
                         have found: priorities.get(a) = Some(p) := h(a, p).mp(there);
                         ⟨
-                            λ key => {
-                                rw(key, now) in found;
-                                same(by rw(key, Option::some_inj(o, p, found)))
-                            },
+                            λ key => { rw(key, now) in found; same(by rw(key, Option::some_inj(o, p, found))) },
                             found,
                         ⟩
                     },
@@ -296,10 +290,7 @@ namespace PriorityQueue<K: Compare, P: Compare> {
             match found: q.get(k) {
                 None => Option::none_ne_some(s, found.trans(has), _),
                 Some(old) => {
-                    have least: old <= r := {
-                        rw(Option::some_inj(old, s, found.trans(has)));
-                        small
-                    };
+                    have least: old <= r := { rw(Option::some_inj(old, s, found.trans(has))); small };
                     if le: old <= p {
                         ⟨old, found, least⟩
                     } else {

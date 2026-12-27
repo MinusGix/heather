@@ -51,10 +51,7 @@ namespace UnionFind {
     ): UFParents(parents, value) ∧ value(a) = value(b) {
         ⟨
             λ i => match eq_dec(i, a) {
-                Inl(same) => {
-                    rw(same, -top);
-                    Refl()
-                },
+                Inl(same) => { rw(same, -top); Refl() },
                 Inr(other) => h(i).trans(cong(value, _, _, UnionFind::read_other(parents, a, b, i, other))),
             },
             h(a).trans(cong(value, _, _, UnionFind::read_set(parents, a, b, inside))),
@@ -91,10 +88,7 @@ namespace UnionFind {
         h: j = UnionFind::read(UnionFind::set(s.parent, a, b), j),
     ): j = UnionFind::read(s.parent, j) {
         match eq_dec(j, a) {
-            Inl(same) => {
-                rw(same, UnionFind::read_set(s.parent, a, b, inside)) in h;
-                match apart(h) {}
-            },
+            Inl(same) => { rw(same, UnionFind::read_set(s.parent, a, b, inside)) in h; match apart(h) {} },
             Inr(other) => h.trans(UnionFind::read_other(s.parent, a, b, j, other)),
         }
     }
@@ -108,14 +102,8 @@ namespace UnionFind {
         h: UFRoot(s.link(a, b), j),
     ): UFRoot(s, j) {
         let good := λ (t: UnionFind) => UFRoot(t, j) → UFRoot(s, j);
-        have in_a: a < s.parent.len() := {
-            rw(parents);
-            top_a.fst
-        };
-        have in_b: b < s.parent.len() := {
-            rw(parents);
-            top_b.fst
-        };
+        have in_a: a < s.parent.len() := { rw(parents); top_a.fst };
+        have in_b: b < s.parent.len() := { rw(parents); top_b.fst };
         (either_branch(same(a, b), good, λ _ h => h, λ no => {
             have apart: ¬(a = b) := by ground(no, same_reflects(a, b));
             have linked: good(s.link_distinct(a, b)) :=
@@ -200,31 +188,19 @@ namespace UnionFind {
     ): s.union(a, b).find(i) = s.union(a, b).find(j) ↔ Together(s.find(), a, b, i, j) {
         let ⟨size, ⟨root, forest⟩⟩ := made_forest(made);
         let ⟨size_t, ⟨root_t, forest_t⟩⟩ := made_forest(Union(n, s, made, a, b));
-        have old: ∀ k < n, s.find(k) = root(k) := λ k inside => find_root(forest, {
-            rw(size);
-            inside
-        });
+        have old: ∀ k < n, s.find(k) = root(k) := λ k inside => find_root(forest, { rw(size); inside });
         have new: ∀ k < n, s.union(a, b).find(k) = root_t(k) := λ k inside => find_root(forest_t, {
             rw(size_t);
             inside
         });
         let ⟨roots, ends⟩ := union_agrees(
             forest,
-            {
-                rw(size);
-                in_a
-            },
-            {
-                rw(size);
-                in_b
-            },
+            { rw(size); in_a },
+            { rw(size); in_b },
             root_t,
             forest_t.up,
         );
-        have kept: ∀ k < n, root_t(k) = root_t(s.find(k)) := λ k inside => roots(k, {
-            rw(size);
-            inside
-        });
+        have kept: ∀ k < n, root_t(k) = root_t(s.find(k)) := λ k inside => roots(k, { rw(size); inside });
         let value := joined(root, root(a), root(b));
         have ends_meet: value(a) = value(b) := by ground(joined);
         ⟨
@@ -274,10 +250,7 @@ namespace UnionFind {
         let ⟨size, ⟨root, forest⟩⟩ := made_forest(made);
         let ⟨size_t, ⟨root_t, forest_t⟩⟩ := made_forest(Union(n, s, made, a, b));
         let t := s.union(a, b);
-        have top: UFRoot(t, t.find(i)) := t.find_is_root(i, forest_t.ranked, {
-            rw(size_t);
-            in_i
-        });
+        have top: UFRoot(t, t.find(i)) := t.find_is_root(i, forest_t.ranked, { rw(size_t); in_i });
         have inside: t.find(i) < n := {
             let here := top.fst;
             rw(size_t) in here;

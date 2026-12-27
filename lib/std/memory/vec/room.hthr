@@ -51,10 +51,7 @@ fn items_of<A>(look: ℕ → Option<A>, n: ℕ) → List<A> {
 theorem same_items<A>(f, g: ℕ → Option<A>, n: ℕ, same: ∀ i < n, f(i) = g(i)): items_of(f, n) = items_of(g, n) {
     match n {
         0 => Refl(),
-        i + 1 with (ih) => {
-            rw(items_of, same(i, by omega), ih(λ j low => same(j, by omega)));
-            Refl()
-        },
+        i + 1 with (ih) => { rw(items_of, same(i, by omega), ih(λ j low => same(j, by omega))); Refl() },
     }
 }
 

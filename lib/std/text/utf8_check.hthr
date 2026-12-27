@@ -168,21 +168,12 @@ namespace Utf8 {
         text: IsText(xs.take(i)),
     ): IsText(xs.take(m)) ↔ IsText(xs.window(i, m)) {
         let ⟨cs, same⟩ := text;
-        have parts: encode_chars(cs) ++ xs.window(i, m) = xs.take(m) := {
-            rw(same);
-            take_window(xs, i, m, h)
-        };
+        have parts: encode_chars(cs) ++ xs.window(i, m) = xs.take(m) := { rw(same); take_window(xs, i, m, h) };
         ⟨
-            λ whole => {
-                rw(-parts) in whole;
-                rest_is_text(cs, xs.window(i, m), whole)
-            },
+            λ whole => { rw(-parts) in whole; rest_is_text(cs, xs.window(i, m), whole) },
             λ more => {
                 let ⟨ds, last⟩ := more;
-                ⟨cs ++ ds, encode_chars_append(cs, ds).trans({
-                    rw(last);
-                    parts
-                })⟩
+                ⟨cs ++ ds, encode_chars_append(cs, ds).trans({ rw(last); parts })⟩
             },
         ⟩
     }

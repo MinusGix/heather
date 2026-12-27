@@ -15,10 +15,7 @@ namespace Automaton {
     // # The tables
 
     // With their sizes, so that a byte is always a place in them.
-    theorem is_long<A>(xs: List<A>, n: ℕ, is: xs.len() = n): n <= xs.len() {
-        rw(is);
-        le_refl(n)
-    }
+    theorem is_long<A>(xs: List<A>, n: ℕ, is: xs.len() = n): n <= xs.len() { rw(is); le_refl(n) }
 
     fn first_table → Buffer(u8, 256) { Buffer { items: first, room: is_long(first, 256, Refl()) } }
 

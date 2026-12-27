@@ -424,10 +424,7 @@ theorem Image::runs(
         rw(Image::rights);
         match on: stack.covers(la) {
             true => false_elim(none_some(Eq::trans(apart(la, on), here))),
-            false => {
-                rw(here);
-                Refl()
-            },
+            false => { rw(here); Refl() },
         }
     })
 }

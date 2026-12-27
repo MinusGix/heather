@@ -27,7 +27,7 @@ theorem members(xs: List<ℕ>, h: ∀ x ∈ xs, x < 3, x: ℕ, inside: x ∈ xs)
 theorem one_of(xs: List<ℕ>, x: ℕ, inside: x ∈ xs): ∃ y ∈ xs, y = x { ⟨x, inside, Refl()⟩ }
 
 struct Set<A> {
-    holds: A → Bool
+    holds: A → Bool,
 }
 
 fn Set::has as ∈<A>(s: Set<A>, a: A) → Bool { s.holds(a) }
@@ -38,7 +38,7 @@ theorem Set::trans<A>(s, t, u: Set<A>, h: s ⊆ t, g: t ⊆ u): s ⊆ u { λ a x
 
 struct Bounded<K: OrderedField>(f: ℕ → K, n: ℕ) {
     small: ∀ i < n, f(i) <= 1,
-    reached: ∃ i < n, f(i) ≈ 1
+    reached: ∃ i < n, f(i) ≈ 1,
 }
 
 // # What `∃` says when the rest uses that `i` is inside
@@ -56,8 +56,13 @@ theorem not_empty(xs: List<ℕ>, h: ∃ i < xs.len(), xs[i] = 7): 0 < xs.len() {
     by omega
 }
 
-theorem which_one_it_is(xs: List<ℕ>, x: ℕ): (∃ i < xs.len(), xs[i] = x) = (∃ i: ℕ, ∃ inside: i < xs.len(), xs[i] = x) { Refl() }
+theorem which_one_it_is(xs: List<ℕ>, x: ℕ): (∃ i < xs.len(), xs[i] = x) = (∃ i: ℕ, ∃ inside: i < xs.len(), xs[i] = x) {
+    Refl()
+}
+
 theorem or_the_other(xs: List<ℕ>, n: ℕ): (∃ i < n, xs.len() = i) = (∃ i: ℕ, i < n ∧ xs.len() = i) { Refl() }
 
 // `_` finds a proof that has no name.
-theorem without_a_name(n: ℕ, f, g: (i: ℕ) → i < n → ℕ, h: ∀ i < n, f(i, _) = g(i, _)): ∀ i < n, g(i, _) = f(i, _) { λ i _ => h(i, _).symm }
+theorem without_a_name(n: ℕ, f, g: (i: ℕ) → i < n → ℕ, h: ∀ i < n, f(i, _) = g(i, _)): ∀ i < n, g(i, _) = f(i, _) {
+    λ i _ => h(i, _).symm
+}

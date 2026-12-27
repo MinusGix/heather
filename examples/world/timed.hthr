@@ -61,7 +61,7 @@ theorem copy_takes<R: Read>(from: R): ∀ on: Slow, {
         Some(why) => Err(CopyError::reading(why)),
     }
 } {
-    let Takes := λ(from: R) => ∀ on: Slow, copy(from, on).snd.snd.time = on.time + 3 * Read::all(from).fst.text.len() ∧ copy(from, on).fst = match Read::all(from).fst.trouble {
+    let Takes := λ (from: R) => ∀ on: Slow, copy(from, on).snd.snd.time = on.time + 3 * Read::all(from).fst.text.len() ∧ copy(from, on).fst = match Read::all(from).fst.trouble {
         None => Ok(()),
         Some(why) => Err(CopyError::reading(why)),
     };
@@ -135,13 +135,10 @@ theorem nothing_is_cut_off<R: Read, C: Clock, W: Write>(from: R, on: Beside<Forw
             let ⟨later, end_is⟩ := ends;
             have start_is: begun.clock.last = Beside::now(on).fst := start_is;
             have end: Beside::now(after).fst = Forward::now(begun.clock).fst :=
-                map_eq(λ(clock: Forward<C>) => Forward::now(clock).fst, _, _, untouched);
+                map_eq(λ (clock: Forward<C>) => Forward::now(clock).fst, _, _, untouched);
             have last: Beside::now(after).snd.clock.last = Forward::now(begun.clock).fst :=
-                chain(map_eq(λ(clock: Forward<C>) => Forward::now(clock).snd.last, _, _, untouched), end_is);
-            have order: Beside::now(on).fst <= Beside::now(after).fst := {
-                rw(end, -start_is);
-                later
-            };
+                chain(map_eq(λ (clock: Forward<C>) => Forward::now(clock).snd.last, _, _, untouched), end_is);
+            have order: Beside::now(on).fst <= Beside::now(after).fst := { rw(end, -start_is); later };
             have whole: Beside::now(on).fst + (Beside::now(after).fst - Beside::now(on).fst) = Beside::now(after).fst :=
                 by omega;
             chain(whole, chain(end, flip(last)))

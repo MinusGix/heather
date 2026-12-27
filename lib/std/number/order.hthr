@@ -34,10 +34,7 @@ theorem first_from_first(
                     have above: from + 1 <= first_from(test, from + 1, t) := rest.low;
                     ⟨rest.passes, by omega, λ j below g => rest.least(j, apart(j, below, g), g)⟩;
                     ?apart := {
-                        have other: ¬(from = j) := λ same => {
-                            rw(same) in no;
-                            impossible_tf(Eq::trans(g, no))
-                        };
+                        have other: ¬(from = j) := λ same => { rw(same) in no; impossible_tf(Eq::trans(g, no)) };
                         by omega
                     };
                 },

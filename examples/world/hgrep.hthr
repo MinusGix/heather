@@ -194,10 +194,7 @@ theorem verdict::judged<W: Write>(
     } else if one: status = 1 {
         have ⟨read, is, arrived⟩ := says(1, by bv_decide, one);
         match lines generalizing (nothing) {
-            [] => {
-                rw(nothing(Refl())) in arrived;
-                ⟨read, Refl(), arrived.trans(append_nil(before))⟩
-            },
+            [] => { rw(nothing(Refl())) in arrived; ⟨read, Refl(), arrived.trans(append_nil(before))⟩ },
             [_, .._] => absurd_of(is, by bv_decide),
         }
     } else {

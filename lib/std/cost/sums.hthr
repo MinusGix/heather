@@ -114,10 +114,7 @@ namespace OrderedRing<K: OrderedRing> {
 // Merge sort makes as many at most.
 
 namespace Ring<K: CommRing> {
-    theorem of_nat_two_pow({ n, k: ℕ }, h: n = 2 ^ k): K.of_nat(n) ≈ 2 ^ k {
-        rw(h);
-        K.of_nat_pow(2, k)
-    }
+    theorem of_nat_two_pow({ n, k: ℕ }, h: n = 2 ^ k): K.of_nat(n) ≈ 2 ^ k { rw(h); K.of_nat_pow(2, k) }
 
     theorem sum_log2_up(n: ℕ):
         ∑ i < n, K.of_nat(Succ(i).log2_up()) ≈ K.of_nat(n) * K.of_nat(n.log2_up()) - 2 ^ n.log2_up() + 1
@@ -125,14 +122,8 @@ namespace Ring<K: CommRing> {
         match n {
             0 => by ring,
             m + 1 with (ih) => match Nat::log2_up_succ(m) {
-                Inl(⟨_, same⟩) => {
-                    rw(same);
-                    by ring(ih, K.of_nat_congr(same))
-                },
-                Inr(⟨power, next⟩) => {
-                    rw(next);
-                    by ring(ih, K.of_nat_congr(next), of_nat_two_pow(power))
-                },
+                Inl(⟨_, same⟩) => { rw(same); by ring(ih, K.of_nat_congr(same)) },
+                Inr(⟨power, next⟩) => { rw(next); by ring(ih, K.of_nat_congr(next), of_nat_two_pow(power)) },
             },
         }
     }
@@ -143,14 +134,8 @@ namespace Ring<K: CommRing> {
         match n {
             0 => by ring,
             m + 1 with (ih) => match Nat::log2_succ(m) {
-                Inl(⟨_, same⟩) => {
-                    rw(same);
-                    by ring(ih, K.of_nat_congr(same))
-                },
-                Inr(⟨power, next⟩) => {
-                    rw(next);
-                    by ring(ih, K.of_nat_congr(next), of_nat_two_pow(power))
-                },
+                Inl(⟨_, same⟩) => { rw(same); by ring(ih, K.of_nat_congr(same)) },
+                Inr(⟨power, next⟩) => { rw(next); by ring(ih, K.of_nat_congr(next), of_nat_two_pow(power)) },
             },
         }
     }

@@ -23,7 +23,7 @@ fn checksum(xs: List<u32>) → u32 {
 // The sum so far, with that of what is left, is always the whole sum.
 theorem checksum_adds(xs: List<u32>, fits: Fits<u64>(xs.len())): checksum(xs) = ∑ x ∈ xs, x {
     let all := ∑ x ∈ xs, x;
-    let left := λ(i: u64) => ∑ x ∈ xs.drop(i.toNat()), x;
+    let left := λ (i: u64) => ∑ x ∈ xs.drop(i.toNat()), x;
     rw(checksum);
 
     // sixteen at a time

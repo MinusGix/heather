@@ -150,10 +150,7 @@ fn Alone::stays<K: Type, V>(f: Option<V> → Option<V>, same: ∀ o: Option<V>, 
 fn Alone::goes<K: Type, V, W>(f: Option<V> → Option<W>, none: ∀ o: Option<V>, f(o) = None) → Alone<K, V, W>(f) {
     Alone {
         take: λ t => Trie::leaf,
-        get_take: λ t p => {
-            rw(Trie::get_leaf<K × W>(p));
-            by ground(Option::with_key, none)
-        },
+        get_take: λ t p => { rw(Trie::get_leaf<K × W>(p)); by ground(Option::with_key, none) },
         pruned: λ t h => Triv,
     }
 }

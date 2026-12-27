@@ -1,174 +1,227 @@
 // lib/std/data/deque.hthr, extensional API. Each stack stores its
 // nearest element first. Transfer the other stack only on a miss.
-inductive List(A: Sort) { Nil, Cons(x: A, xs: List(A)) }
-fn cat(implicit A: Sort, xs: List(A), ys: List(A)) -> List(A) {
-    match xs { Nil => ys, Cons(x, _) with (ih) => Cons(x, ih) }
+inductive List(A: Sort) {
+    Nil,
+    Cons(x: A, xs: List(A)),
 }
-fn single(implicit A: Sort, x: A) -> List(A) { Cons(x, Nil) }
-fn rev(implicit A: Sort, xs: List(A)) -> List(A) {
-    match xs { Nil => Nil, Cons(x, _) with (ih) => cat(ih, single(x)) }
-}
-// Linear implementation used for transfers.
-fn transfer(implicit A: Sort, xs: List(A), ys: List(A)) -> List(A) {
-    match xs generalizing (ys) {
+
+fn cat(implicit A: Sort, xs: List(A), ys: List(A)) → List(A) {
+    match xs {
         Nil => ys,
-        Cons(x, _) with (ih) => ih(Cons(x, ys))
+        Cons(x, _) with (ih) => Cons(x, ih),
     }
 }
-theorem cong(A: Sort, B: Sort, f: A -> B, implicit x: A, implicit y: A, p: x == y):
-    f(x) == f(y) =
-    J(|z: A, e: x == z| f(x) == f(z), Refl(), p);
-theorem sym(implicit A: Sort, implicit x: A, implicit y: A, p: x == y): y == x =
-    J(|z: A, e: x == z| z == x, Refl(), p);
-theorem trans(implicit A: Sort, implicit x: A, implicit y: A, implicit z: A,
-    p: x == y, q: y == z): x == z =
-    J(|w: A, e: y == w| x == w, p, q);
+
+fn single(implicit A: Sort, x: A) → List(A) { Cons(x, Nil) }
+
+fn rev(implicit A: Sort, xs: List(A)) → List(A) {
+    match xs {
+        Nil => Nil,
+        Cons(x, _) with (ih) => cat(ih, single(x)),
+    }
+}
+
+// Linear implementation used for transfers.
+fn transfer(implicit A: Sort, xs: List(A), ys: List(A)) → List(A) {
+    match xs generalizing (ys) {
+        Nil => ys,
+        Cons(x, _) with (ih) => ih(Cons(x, ys)),
+    }
+}
+
+theorem cong(A: Sort, B: Sort, f: A → B, implicit x: A, implicit y: A, p: x == y): f(x) == f(y) {
+    J(λ (z: A, e: x == z) => f(x) == f(z), Refl(), p)
+}
+
+theorem sym(implicit A: Sort, implicit x: A, implicit y: A, p: x == y): y == x {
+    J(λ (z: A, e: x == z) => z == x, Refl(), p)
+}
+
+theorem trans(implicit A: Sort, implicit x: A, implicit y: A, implicit z: A, p: x == y, q: y == z): x == z {
+    J(λ (w: A, e: y == w) => x == w, p, q)
+}
+
 theorem unit(implicit A: Sort, xs: List(A)): cat(xs, Nil) == xs {
     match xs {
         Nil => Refl(),
-        Cons(x, _) with (ih) => cong(List(A), List(A), @Cons(A, x), ih)
+        Cons(x, _) with (ih) => cong(List(A), List(A), @Cons(A, x), ih),
     }
 }
-theorem assoc(implicit A: Sort, xs: List(A), ys: List(A), zs: List(A)):
-    cat(cat(xs, ys), zs) == cat(xs, cat(ys, zs)) {
+
+theorem assoc(implicit A: Sort, xs: List(A), ys: List(A), zs: List(A)): cat(cat(xs, ys), zs) == cat(xs, cat(ys, zs)) {
     match xs {
         Nil => Refl(),
-        Cons(x, _) with (ih) => cong(List(A), List(A), @Cons(A, x), ih)
+        Cons(x, _) with (ih) => cong(List(A), List(A), @Cons(A, x), ih),
     }
 }
-theorem transferSpec(implicit A: Sort, xs: List(A), ys: List(A)):
-    transfer(xs, ys) == cat(rev(xs), ys) {
+
+theorem transferSpec(implicit A: Sort, xs: List(A), ys: List(A)): transfer(xs, ys) == cat(rev(xs), ys) {
     match xs generalizing (ys) {
         Nil => Refl(),
         Cons(x, t) with (ih) =>
-            trans(ih(Cons(x, ys)), sym(assoc(rev(t), single(x), ys)))
+            trans(ih(Cons(x, ys)), sym(assoc(rev(t), single(x), ys))),
     }
 }
-theorem transferEmpty(implicit A: Sort, xs: List(A)): transfer(xs, Nil) == rev(xs) =
-    trans(transferSpec(xs, Nil), unit(rev(xs)));
-theorem reverseCat(implicit A: Sort, xs: List(A), ys: List(A)):
-    rev(cat(xs, ys)) == cat(rev(ys), rev(xs)) {
+
+theorem transferEmpty(implicit A: Sort, xs: List(A)): transfer(xs, Nil) == rev(xs) {
+    trans(transferSpec(xs, Nil), unit(rev(xs)))
+}
+
+theorem reverseCat(implicit A: Sort, xs: List(A), ys: List(A)): rev(cat(xs, ys)) == cat(rev(ys), rev(xs)) {
     match xs {
         Nil => sym(unit(rev(ys))),
         Cons(x, t) with (ih) => trans(
-            cong(List(A), List(A), |zs: List(A)| cat(zs, single(x)), ih),
-            assoc(rev(ys), rev(t), single(x)))
+            cong(List(A), List(A), λ (zs: List(A)) => cat(zs, single(x)), ih),
+            assoc(rev(ys), rev(t), single(x)),
+        ),
     }
 }
+
 theorem reverseTwice(implicit A: Sort, xs: List(A)): rev(rev(xs)) == xs {
     match xs {
         Nil => Refl(),
         Cons(x, t) with (ih) => trans(reverseCat(rev(t), single(x)),
-            cong(List(A), List(A), @Cons(A, x), ih))
+            cong(List(A), List(A), @Cons(A, x), ih)),
     }
 }
 
-struct Deque(A: Sort) { front: List(A), back: List(A) }
-fn empty(A: Sort) -> Deque(A) { Deque::mk(Nil, Nil) }
-fn fromList(implicit A: Sort, xs: List(A)) -> Deque(A) { Deque::mk(xs, Nil) }
-fn model(implicit A: Sort, d: Deque(A)) -> List(A) { cat(d.front, rev(d.back)) }
-fn flip(implicit A: Sort, d: Deque(A)) -> Deque(A) { Deque::mk(d.back, d.front) }
-fn pushFront(implicit A: Sort, x: A, d: Deque(A)) -> Deque(A) {
+struct Deque(A: Sort) {
+    front: List(A),
+    back: List(A),
+}
+
+fn empty(A: Sort) → Deque(A) { Deque::mk(Nil, Nil) }
+
+fn fromList(implicit A: Sort, xs: List(A)) → Deque(A) { Deque::mk(xs, Nil) }
+
+fn model(implicit A: Sort, d: Deque(A)) → List(A) { cat(d.front, rev(d.back)) }
+
+fn flip(implicit A: Sort, d: Deque(A)) → Deque(A) { Deque::mk(d.back, d.front) }
+
+fn pushFront(implicit A: Sort, x: A, d: Deque(A)) → Deque(A) {
     Deque::mk(Cons(x, d.front), d.back)
 }
-fn pushBack(implicit A: Sort, x: A, d: Deque(A)) -> Deque(A) {
+
+fn pushBack(implicit A: Sort, x: A, d: Deque(A)) → Deque(A) {
     Deque::mk(d.front, Cons(x, d.back))
 }
-theorem fromSpec(implicit A: Sort, xs: List(A)): model(fromList(xs)) == xs =
-    unit(xs);
-theorem frontSpec(implicit A: Sort, x: A, d: Deque(A)):
-    model(pushFront(x, d)) == Cons(x, model(d)) = Refl();
-theorem backSpec(implicit A: Sort, x: A, d: Deque(A)):
-    model(pushBack(x, d)) == cat(model(d), single(x)) =
-    sym(assoc(d.front, rev(d.back), single(x)));
-theorem flipSpec(implicit A: Sort, d: Deque(A)): rev(model(d)) == model(flip(d)) =
+
+theorem fromSpec(implicit A: Sort, xs: List(A)): model(fromList(xs)) == xs {
+    unit(xs)
+}
+
+theorem frontSpec(implicit A: Sort, x: A, d: Deque(A)): model(pushFront(x, d)) == Cons(x, model(d)) { Refl() }
+
+theorem backSpec(implicit A: Sort, x: A, d: Deque(A)): model(pushBack(x, d)) == cat(model(d), single(x)) {
+    sym(assoc(d.front, rev(d.back), single(x)))
+}
+
+theorem flipSpec(implicit A: Sort, d: Deque(A)): rev(model(d)) == model(flip(d)) {
     trans(reverseCat(d.front, rev(d.back)),
-        cong(List(A), List(A), |xs: List(A)| cat(xs, rev(d.front)), reverseTwice(d.back)));
+        cong(List(A), List(A), λ (xs: List(A)) => cat(xs, rev(d.front)), reverseTwice(d.back)))
+}
 
 // Both pop operations return the removed element AND the residual deque.
 // Exhaustion is explicit. Rebuilding the model characterizes both cases.
 inductive View(A: Sort) {
     Exhausted,
-    Found(x: A, rest: Deque(A))
+    Found(x: A, rest: Deque(A)),
 }
-fn unpack(implicit A: Sort, xs: List(A)) -> View(A) {
+
+fn unpack(implicit A: Sort, xs: List(A)) → View(A) {
     match xs {
         Nil => Exhausted,
-        Cons(x, t) => Found(x, fromList(t))
+        Cons(x, t) => Found(x, fromList(t)),
     }
 }
-fn take(implicit A: Sort, xs: List(A), ys: List(A)) -> View(A) {
+
+fn take(implicit A: Sort, xs: List(A), ys: List(A)) → View(A) {
     match xs {
         Nil => unpack(transfer(ys, Nil)),
-        Cons(x, t) => @Found(A, x, Deque::mk(t, ys))
+        Cons(x, t) => @Found(A, x, Deque::mk(t, ys)),
     }
 }
-fn popFront(implicit A: Sort, d: Deque(A)) -> View(A) { take(d.front, d.back) }
-fn turn(implicit A: Sort, v: View(A)) -> View(A) {
+
+fn popFront(implicit A: Sort, d: Deque(A)) → View(A) { take(d.front, d.back) }
+
+fn turn(implicit A: Sort, v: View(A)) → View(A) {
     match v {
         Exhausted => Exhausted,
-        Found(x, d) => Found(x, flip(d))
+        Found(x, d) => Found(x, flip(d)),
     }
 }
-fn popBack(implicit A: Sort, d: Deque(A)) -> View(A) { turn(popFront(flip(d))) }
-fn rebuildFront(implicit A: Sort, v: View(A)) -> List(A) {
+
+fn popBack(implicit A: Sort, d: Deque(A)) → View(A) { turn(popFront(flip(d))) }
+
+fn rebuildFront(implicit A: Sort, v: View(A)) → List(A) {
     match v {
         Exhausted => Nil,
-        Found(x, d) => Cons(x, model(d))
+        Found(x, d) => Cons(x, model(d)),
     }
 }
-fn rebuildBack(implicit A: Sort, v: View(A)) -> List(A) {
+
+fn rebuildBack(implicit A: Sort, v: View(A)) → List(A) {
     match v {
         Exhausted => Nil,
-        Found(x, d) => cat(model(d), single(x))
+        Found(x, d) => cat(model(d), single(x)),
     }
 }
+
 theorem unpackSpec(implicit A: Sort, xs: List(A)): rebuildFront(unpack(xs)) == xs {
     match xs {
         Nil => Refl(),
-        Cons(x, t) => cong(List(A), List(A), @Cons(A, x), fromSpec(t))
+        Cons(x, t) => cong(List(A), List(A), @Cons(A, x), fromSpec(t)),
     }
 }
-theorem takeSpec(implicit A: Sort, xs: List(A), ys: List(A)):
-    rebuildFront(take(xs, ys)) == cat(xs, rev(ys)) {
+
+theorem takeSpec(implicit A: Sort, xs: List(A), ys: List(A)): rebuildFront(take(xs, ys)) == cat(xs, rev(ys)) {
     match xs {
         Nil => trans(unpackSpec(transfer(ys, Nil)), transferEmpty(ys)),
-        Cons(_, _) => Refl()
+        Cons(_, _) => Refl(),
     }
 }
-theorem popFrontSpec(implicit A: Sort, d: Deque(A)):
-    rebuildFront(popFront(d)) == model(d) =
-    takeSpec(d.front, d.back);
-theorem turnSpec(implicit A: Sort, v: View(A)):
-    rev(rebuildFront(v)) == rebuildBack(turn(v)) {
+
+theorem popFrontSpec(implicit A: Sort, d: Deque(A)): rebuildFront(popFront(d)) == model(d) {
+    takeSpec(d.front, d.back)
+}
+
+theorem turnSpec(implicit A: Sort, v: View(A)): rev(rebuildFront(v)) == rebuildBack(turn(v)) {
     match v {
         Exhausted => Refl(),
         Found(x, d) =>
-            cong(List(A), List(A), |xs: List(A)| cat(xs, single(x)), flipSpec(d))
+            cong(List(A), List(A), λ (xs: List(A)) => cat(xs, single(x)), flipSpec(d)),
     }
 }
-theorem popBackSpec(implicit A: Sort, d: Deque(A)):
-    rebuildBack(popBack(d)) == model(d) =
+
+theorem popBackSpec(implicit A: Sort, d: Deque(A)): rebuildBack(popBack(d)) == model(d) {
     trans(sym(turnSpec(popFront(flip(d)))),
-        trans(cong(List(A), List(A), @rev(A), popFrontSpec(flip(d))), flipSpec(flip(d))));
+        trans(cong(List(A), List(A), @rev(A), popFrontSpec(flip(d))), flipSpec(flip(d))))
+}
 
 // A stronger law for a same-end push followed by a pop. These operations
 // preserve the split point as well as the logical sequence.
 theorem cancelFront(implicit A: Sort, x: A, l: List(A), r: List(A)):
-    popFront(pushFront(x, Deque::mk(l, r))) == @Found(A, x, Deque::mk(l, r)) = Refl();
+    popFront(pushFront(x, Deque::mk(l, r))) == @Found(A, x, Deque::mk(l, r))
+{
+    Refl()
+}
+
 theorem cancelBack(implicit A: Sort, x: A, l: List(A), r: List(A)):
-    popBack(pushBack(x, Deque::mk(l, r))) == @Found(A, x, Deque::mk(l, r)) = Refl();
+    popBack(pushBack(x, Deque::mk(l, r))) == @Found(A, x, Deque::mk(l, r))
+{
+    Refl()
+}
 
 // Move the first deque into the prefix of the second. The right stack of
 // the second is shared and neither input is normalized before the join.
-fn concat(implicit A: Sort, a: Deque(A), b: Deque(A)) -> Deque(A) {
+fn concat(implicit A: Sort, a: Deque(A), b: Deque(A)) → Deque(A) {
     Deque::mk(cat(a.front, transfer(a.back, b.front)), b.back)
 }
-theorem concatSpec(implicit A: Sort, a: Deque(A), b: Deque(A)):
-    model(concat(a, b)) == cat(model(a), model(b)) {
+
+theorem concatSpec(implicit A: Sort, a: Deque(A), b: Deque(A)): model(concat(a, b)) == cat(model(a), model(b)) {
     let z = rev(b.back);
-    let f = |xs: List(A)| cat(cat(a.front, xs), z);
-    let g = |xs: List(A)| cat(xs, z);
+    let f = λ (xs: List(A)) => cat(cat(a.front, xs), z);
+    let g = λ (xs: List(A)) => cat(xs, z);
     trans(cong(List(A), List(A), f, transferSpec(a.back, b.front)),
         trans(cong(List(A), List(A), g, sym(assoc(a.front, rev(a.back), b.front))),
             assoc(model(a), b.front, z)))
@@ -176,137 +229,164 @@ theorem concatSpec(implicit A: Sort, a: Deque(A), b: Deque(A)):
 
 // Polymorphic traversal and fusion. Map operates on the representation,
 // without first forcing a transfer or allocating the logical sequence.
-fn map(implicit A: Sort, implicit B: Sort, f: A -> B, xs: List(A)) -> List(B) {
+fn map(implicit A: Sort, implicit B: Sort, f: A → B, xs: List(A)) → List(B) {
     match xs {
         Nil => Nil,
-        Cons(x, _) with (ih) => Cons(f(x), ih)
+        Cons(x, _) with (ih) => Cons(f(x), ih),
     }
 }
-fn transform(implicit A: Sort, implicit B: Sort, f: A -> B, d: Deque(A)) -> Deque(B) {
+
+fn transform(implicit A: Sort, implicit B: Sort, f: A → B, d: Deque(A)) → Deque(B) {
     Deque::mk(map(f, d.front), map(f, d.back))
 }
-theorem mapCat(implicit A: Sort, implicit B: Sort, f: A -> B, xs: List(A), ys: List(A)):
-    map(f, cat(xs, ys)) == cat(map(f, xs), map(f, ys)) {
+
+theorem mapCat(
+    implicit A: Sort, implicit B: Sort, f: A → B, xs: List(A), ys: List(A),
+): map(f, cat(xs, ys)) == cat(map(f, xs), map(f, ys)) {
     match xs {
         Nil => Refl(),
-        Cons(x, _) with (ih) => cong(List(B), List(B), @Cons(B, f(x)), ih)
+        Cons(x, _) with (ih) => cong(List(B), List(B), @Cons(B, f(x)), ih),
     }
 }
-theorem mapRev(implicit A: Sort, implicit B: Sort, f: A -> B, xs: List(A)):
-    map(f, rev(xs)) == rev(map(f, xs)) {
+
+theorem mapRev(implicit A: Sort, implicit B: Sort, f: A → B, xs: List(A)): map(f, rev(xs)) == rev(map(f, xs)) {
     match xs {
         Nil => Refl(),
         Cons(x, t) with (ih) => trans(mapCat(f, rev(t), single(x)),
-            cong(List(B), List(B), |zs: List(B)| cat(zs, single(f(x))), ih))
+            cong(List(B), List(B), λ (zs: List(B)) => cat(zs, single(f(x))), ih)),
     }
 }
-theorem transformSpec(implicit A: Sort, implicit B: Sort, f: A -> B, d: Deque(A)):
-    map(f, model(d)) == model(transform(f, d)) =
+
+theorem transformSpec(
+    implicit A: Sort, implicit B: Sort, f: A → B, d: Deque(A),
+): map(f, model(d)) == model(transform(f, d)) {
     trans(mapCat(f, d.front, rev(d.back)),
-        cong(List(B), List(B), cat(map(f, d.front)), mapRev(f, d.back)));
-theorem fusion(implicit A: Sort, implicit B: Sort, implicit C: Sort,
-    f: A -> B, g: B -> C, xs: List(A)):
-    map(g, map(f, xs)) == map(|x: A| g(f(x)), xs) {
+        cong(List(B), List(B), cat(map(f, d.front)), mapRev(f, d.back)))
+}
+
+theorem fusion(
+    implicit A: Sort, implicit B: Sort, implicit C: Sort, f: A → B, g: B → C, xs: List(A),
+): map(g, map(f, xs)) == map(λ (x: A) => g(f(x)), xs) {
     match xs {
         Nil => Refl(),
-        Cons(x, _) with (ih) => cong(List(C), List(C), @Cons(C, g(f(x))), ih)
+        Cons(x, _) with (ih) => cong(List(C), List(C), @Cons(C, g(f(x))), ih),
     }
 }
-theorem transformFusion(implicit A: Sort, implicit B: Sort, implicit C: Sort,
-    f: A -> B, g: B -> C, d: Deque(A)):
-    model(transform(g, transform(f, d))) == model(transform(|x: A| g(f(x)), d)) =
-    by { simp(sym(transformSpec(g, transform(f, d))), sym(transformSpec(f, d)),
-        fusion(f, g, model(d)), transformSpec(|x: A| g(f(x)), d)) };
+
+theorem transformFusion(
+    implicit A: Sort, implicit B: Sort, implicit C: Sort, f: A → B, g: B → C, d: Deque(A),
+): model(transform(g, transform(f, d))) == model(transform(λ (x: A) => g(f(x)), d)) {
+    by {
+        simp(sym(transformSpec(g, transform(f, d))), sym(transformSpec(f, d)),
+            fusion(f, g, model(d)), transformSpec(λ (x: A) => g(f(x)), d))
+    }
+}
 
 // An edit script treats an attempted removal on an empty deque as a no-op.
 // Prove refinement of whole edit scripts, starting at any split point.
-fn tail(implicit A: Sort, xs: List(A)) -> List(A) {
-    match xs { Nil => Nil, Cons(_, t) => t }
+fn tail(implicit A: Sort, xs: List(A)) → List(A) {
+    match xs {
+        Nil => Nil,
+        Cons(_, t) => t,
+    }
 }
-fn residual(implicit A: Sort, v: View(A)) -> Deque(A) {
+
+fn residual(implicit A: Sort, v: View(A)) → Deque(A) {
     match v {
         Exhausted => empty(A),
-        Found(_, d) => d
+        Found(_, d) => d,
     }
 }
-theorem residualSpec(implicit A: Sort, v: View(A)):
-    model(residual(v)) == tail(rebuildFront(v)) {
-    match v { _ => Refl() }
+
+theorem residualSpec(implicit A: Sort, v: View(A)): model(residual(v)) == tail(rebuildFront(v)) {
+    match v {
+        _ => Refl(),
+    }
 }
-theorem dropFirst(implicit A: Sort, d: Deque(A)):
-    model(residual(popFront(d))) == tail(model(d)) =
-    trans(residualSpec(popFront(d)), cong(List(A), List(A), @tail(A), popFrontSpec(d)));
-theorem residualTurn(implicit A: Sort, v: View(A)):
-    model(residual(turn(v))) == rev(model(residual(v))) {
+
+theorem dropFirst(implicit A: Sort, d: Deque(A)): model(residual(popFront(d))) == tail(model(d)) {
+    trans(residualSpec(popFront(d)), cong(List(A), List(A), @tail(A), popFrontSpec(d)))
+}
+
+theorem residualTurn(implicit A: Sort, v: View(A)): model(residual(turn(v))) == rev(model(residual(v))) {
     match v {
         Exhausted => Refl(),
-        Found(_, d) => sym(flipSpec(d))
+        Found(_, d) => sym(flipSpec(d)),
     }
 }
-theorem dropLast(implicit A: Sort, d: Deque(A)):
-    model(residual(popBack(d))) == rev(tail(rev(model(d)))) =
+
+theorem dropLast(implicit A: Sort, d: Deque(A)): model(residual(popBack(d))) == rev(tail(rev(model(d)))) {
     trans(residualTurn(popFront(flip(d))),
         cong(List(A), List(A), @rev(A),
             trans(dropFirst(flip(d)),
-                cong(List(A), List(A), @tail(A), sym(flipSpec(d))))));
+                cong(List(A), List(A), @tail(A), sym(flipSpec(d))))))
+}
 
 inductive Edit(A: Sort) {
     Prepend(x: A),
     Append(x: A),
     Shift,
     Pop,
-    Reverse
+    Reverse,
 }
-fn applyEdit(implicit A: Sort, e: Edit(A), d: Deque(A)) -> Deque(A) {
+
+fn applyEdit(implicit A: Sort, e: Edit(A), d: Deque(A)) → Deque(A) {
     match e {
         Prepend(x) => pushFront(x, d),
         Append(x) => pushBack(x, d),
         Shift => residual(popFront(d)),
         Pop => residual(popBack(d)),
-        Reverse => flip(d)
+        Reverse => flip(d),
     }
 }
-fn specify(implicit A: Sort, e: Edit(A), xs: List(A)) -> List(A) {
+
+fn specify(implicit A: Sort, e: Edit(A), xs: List(A)) → List(A) {
     match e {
         Prepend(x) => Cons(x, xs),
         Append(x) => cat(xs, single(x)),
         Shift => tail(xs),
         Pop => rev(tail(rev(xs))),
-        Reverse => rev(xs)
+        Reverse => rev(xs),
     }
 }
-theorem step(implicit A: Sort, e: Edit(A), d: Deque(A)):
-    model(applyEdit(e, d)) == specify(e, model(d)) {
+
+theorem step(implicit A: Sort, e: Edit(A), d: Deque(A)): model(applyEdit(e, d)) == specify(e, model(d)) {
     match e {
         Prepend(x) => frontSpec(x, d),
         Append(x) => backSpec(x, d),
         Shift => dropFirst(d),
         Pop => dropLast(d),
-        Reverse => sym(flipSpec(d))
+        Reverse => sym(flipSpec(d)),
     }
 }
-fn run(implicit A: Sort, script: List(Edit(A))) -> Deque(A) -> Deque(A) {
+
+fn run(implicit A: Sort, script: List(Edit(A))) → Deque(A) → Deque(A) {
     match script {
-        Nil => |d: Deque(A)| d,
-        Cons(e, _) with (ih) => |d: Deque(A)| ih(applyEdit(e, d))
+        Nil => λ (d: Deque(A)) => d,
+        Cons(e, _) with (ih) => λ (d: Deque(A)) => ih(applyEdit(e, d)),
     }
 }
-fn reference(implicit A: Sort, script: List(Edit(A))) -> List(A) -> List(A) {
+
+fn reference(implicit A: Sort, script: List(Edit(A))) → List(A) → List(A) {
     match script {
-        Nil => |xs: List(A)| xs,
-        Cons(e, _) with (ih) => |xs: List(A)| ih(specify(e, xs))
+        Nil => λ (xs: List(A)) => xs,
+        Cons(e, _) with (ih) => λ (xs: List(A)) => ih(specify(e, xs)),
     }
 }
-theorem simulation(implicit A: Sort, script: List(Edit(A)), d: Deque(A)):
-    model(run(script, d)) == reference(script, model(d)) {
+
+theorem simulation(
+    implicit A: Sort, script: List(Edit(A)), d: Deque(A),
+): model(run(script, d)) == reference(script, model(d)) {
     match script generalizing (d) {
         Nil => Refl(),
         Cons(e, rest) with (ih) =>
-            trans(ih(applyEdit(e, d)), cong(List(A), List(A), reference(rest), step(e, d)))
+            trans(ih(applyEdit(e, d)), cong(List(A), List(A), reference(rest), step(e, d))),
     }
 }
-fn edits -> List(Edit(Nat)) {
+
+fn edits → List(Edit(Nat)) {
     Cons(Pop, Cons(Append(2), Cons(Append(3), Cons(Shift,
         Cons(Prepend(1), Cons(Reverse, Cons(Pop, Nil)))))))
 }
-theorem mixed: model(run(edits, empty(Nat))) == single(3) = Refl();
+
+theorem mixed: model(run(edits, empty(Nat))) == single(3) { Refl() }

@@ -13,12 +13,12 @@ fn lazy_methods() {
         (
             "client",
             "import base; fn get(k: Key) -> Nat { k.read() }
-            theorem read_key(n: Nat): get(Key::mk(n)) == n = by decide;
+            theorem read_key(n: Nat): get(Key::mk(n)) == n { by decide }
             fn rebuild(n: Nat) -> Nat { match n { Zero => 0, Succ(k) => Succ(k) } }
             theorem rebuild_id(n: Nat): rebuild(n) == n {
                 match n { Zero => Refl(), Succ(k) => Refl() }
             }
-            theorem under_succ(n: Nat): Succ(rebuild(n)) == Succ(n) = by grind;",
+            theorem under_succ(n: Nat): Succ(rebuild(n)) == Succ(n) { by grind }",
         ),
     ];
     // A cache miss on the dependency can hand its entire arena to the client.

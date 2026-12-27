@@ -290,10 +290,7 @@ theorem Loop::count_work_le<S, K: OrderedRing>(
             let ⟨kept, paid⟩ := round(p.fst, p.snd, some, h.right);
             let cost: price(p) <= f(p.fst) := paid;
             have next: Succ(p.fst) = p.fst + 1 := by omega;
-            have more: ∑ i < p.fst + 1, f(i) ≈ (∑ i < p.fst, f(i)) + f(p.fst) := {
-                rw(-next);
-                K.refl(_)
-            };
+            have more: ∑ i < p.fst + 1, f(i) ≈ (∑ i < p.fst, f(i)) + f(p.fst) := { rw(-next); K.refl(_) };
             rw(next) in kept;
             let inside := h.left;
             ⟨⟨by omega, kept⟩, by linarith(cost, more)⟩
@@ -301,10 +298,7 @@ theorem Loop::count_work_le<S, K: OrderedRing>(
         λ p stop h => {
             let inside := h.left;
             have whole: p.fst = n := by omega;
-            have nothing: 0 <= (∑ i < n, f(i)) - ∑ i < p.fst, f(i) := {
-                rw(whole);
-                by linarith
-            };
+            have nothing: 0 <= (∑ i < n, f(i)) - ∑ i < p.fst, f(i) := { rw(whole); by linarith };
             nothing
         },
         (0, s),

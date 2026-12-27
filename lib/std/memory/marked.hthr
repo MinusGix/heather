@@ -124,19 +124,13 @@ theorem Marked::get_set<A, n: ℕ>(s: Marked<A, n>, i: ℕ, x: A, h: i < n, j: �
     let was := s;
     s[i] := x;
     s.get(j) = if j = i { Some(x) } else { was.get(j) }
-} {
-    rw(Marked::get_is_look, s.get_is_look(j));
-    s.slots.look_set(i, x, h, j)
-}
+} { rw(Marked::get_is_look, s.get_is_look(j)); s.slots.look_set(i, x, h, j) }
 
 theorem Marked::get_take_out<A, n: ℕ>(s: Marked<A, n>, i: ℕ, full: s.slots.Written(i), j: ℕ): {
     let was := s;
     let _ := s.take_out(i, full);
     s.get(j) = if j = i { None } else { was.get(j) }
-} {
-    rw(Marked::get_is_look, s.get_is_look(j));
-    s.slots.look_take(i, full, j)
-}
+} { rw(Marked::get_is_look, s.get_is_look(j)); s.slots.look_take(i, full, j) }
 
 // What `take` gives and leaves.
 fn Marked::Took<A, n: ℕ>(s: Marked<A, n>, i: ℕ, r: Option<A> × Marked<A, n>) → Sort {
@@ -173,10 +167,7 @@ theorem Marked::get_take<A, n: ℕ>(s: Marked<A, n>, i: ℕ): {
 // Two of them are equal if the same is in each slot. The marks follow from that.
 theorem Marked::ext<A, n: ℕ>({ s, t: Marked<A, n> }, same: ∀ i: ℕ, s.get(i) = t.get(i)): s = t {
     have slots: s.slots = t.slots := Slots::ext(λ i => s.get_is_look(i).symm.trans(same(i).trans(t.get_is_look(i))));
-    have marks: s.marks = t.marks := Buffer::ext({
-        rw(s.agrees, t.agrees, slots);
-        Refl()
-    });
+    have marks: s.marks = t.marks := Buffer::ext({ rw(s.agrees, t.agrees, slots); Refl() });
     have fields: (∀ m: Buffer<Bool, n>, ∀ x: Slots<A, n>, s.marks = m → s.slots = x → ∀ agree: ∥m.items = x.slots.map(λ slot => slot.is_some())∥, s = Marked::mk(m, x, agree)) := λ m x hm hx => {
         rw(-hm, -hx);
         λ _ => Refl()

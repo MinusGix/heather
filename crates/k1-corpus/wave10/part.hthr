@@ -1,11 +1,16 @@
 import support;
+
 struct Part {
     offset: Nat,
     size: Nat,
 }
-fn compose(p, q: Part) -> Part {
+
+fn compose(p, q: Part) → Part {
     Part::mk(q.offset + p.offset, q.size)
 }
-theorem part_size(p, q: Part): compose(p, q).size == q.size = Refl();
-theorem part_within(a, b, n, m, total: Nat, h: n + a <= total, p: m + b <= n): m + (b + a) <= total = omega();
-theorem compose_offset(p, q: Part): compose(p, q).offset == q.offset + p.offset = Refl();
+
+theorem part_size(p, q: Part): compose(p, q).size == q.size { Refl() }
+
+theorem part_within(a, b, n, m, total: Nat, h: n + a <= total, p: m + b <= n): m + (b + a) <= total { omega() }
+
+theorem compose_offset(p, q: Part): compose(p, q).offset == q.offset + p.offset { Refl() }

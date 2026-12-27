@@ -959,7 +959,7 @@ fn placed(
         argument(x, right) =>
             Better::reuse(pick(ts, us, t, x, xs), λ e h _ => chain(pick_look(ts, us, t, x, xs, e), right(read(ts, us, xs, e), abouts_right(p, ts, k, e, h, us, xs)))),
         operation(vs, q, ys, right) =>
-            Better::make(vs, q, picks(ts, us, xs, vs, ys), λ e h f => along(λ(w: Vals(vs)) => Fine(vs, t, q, w) × (compute(vs, t, q, w) = compute(us, t, o, read(ts, us, xs, e))), flip(picks_read(ts, us, xs, e, vs, ys)), right(read(ts, us, xs, e), abouts_right(p, ts, k, e, h, us, xs), f))),
+            Better::make(vs, q, picks(ts, us, xs, vs, ys), λ e h f => along(λ (w: Vals(vs)) => Fine(vs, t, q, w) × (compute(vs, t, q, w) = compute(us, t, o, read(ts, us, xs, e))), flip(picks_read(ts, us, xs, e, vs, ys)), right(read(ts, us, xs, e), abouts_right(p, ts, k, e, h, us, xs), f))),
     }
 }
 
@@ -1132,7 +1132,7 @@ fn if_nought(
         Some(w) => λ same_as => match is_nought(n, w) {
             None => None,
             Some(z) =>
-                Some(Instead::argument(v0, λ v h => flip(chain(under(v.fst.add(), chain(along(λ(q: Option<BitVec(n)>) => Agrees(q, v.snd.fst), same_as, h.snd.fst), z)), BitVec::add_zero(v.fst))))),
+                Some(Instead::argument(v0, λ v h => flip(chain(under(v.fst.add(), chain(along(λ (q: Option<BitVec(n)>) => Agrees(q, v.snd.fst), same_as, h.snd.fst), z)), BitVec::add_zero(v.fst))))),
         },
     }
 }
@@ -1391,10 +1391,10 @@ fn tested<W>(Legal: W → Sort, test: (w: W) → Option<Legal(w)>, w: W) → Opt
 // ## Knowing equations: the core of an e-graph
 
 // Two proofs that types are equal are equal, because types can be compared.
-fn joined(t, u, v: Ty, p: t = u, q: t = v) → u = v { J(λ(x: Ty, _: t = x) => x = v, q, p) }
+fn joined(t, u, v: Ty, p: t = u, q: t = v) → u = v { J(λ (x: Ty, _: t = x) => x = v, q, p) }
 
 theorem joined_self(t, u: Ty, p: t = u): joined(t, u, u, p, p) = Refl() {
-    J(λ(x: Ty, p: t = x) => joined(t, x, x, p, p) = Refl(), Refl(), p)
+    J(λ (x: Ty, p: t = x) => joined(t, x, x, p, p) = Refl(), Refl(), p)
 }
 
 fn Compared(t, u: Ty) → Sort { t = u ∨ (t = u → Empty) }
@@ -1442,9 +1442,9 @@ fn width(t: Ty) → ℕ {
 }
 
 // These compute, so that a result carried across an equality isn't stuck behind it.
-fn carry<A>(P: A → Sort, a, b: A, p: a = b, h: P(a)) → P(b) { J(λ(x: A, _: a = x) => P(x), h, p) }
+fn carry<A>(P: A → Sort, a, b: A, p: a = b, h: P(a)) → P(b) { J(λ (x: A, _: a = x) => P(x), h, p) }
 
-fn mapped<A, B>(f: A → B, a, b: A, p: a = b) → f(a) = f(b) { J(λ(x: A, _: a = x) => f(a) = f(x), Refl(), p) }
+fn mapped<A, B>(f: A → B, a, b: A, p: a = b) → f(a) = f(b) { J(λ (x: A, _: a = x) => f(a) = f(x), Refl(), p) }
 
 fn is_zero(n: ℕ) → Sort {
     match n {
@@ -1476,7 +1476,7 @@ fn same_nat(n: ℕ) → (m: ℕ) → n = m ∨ (n = m → Empty) {
         n + 1 with (ih) => λ m => match m {
             0 => Inr(λ p => along(is_more, p, ())),
             m + 1 => match ih(m) {
-                Inl(p) => Inl(mapped(λ(k: ℕ) => Succ(k), n, m, p)),
+                Inl(p) => Inl(mapped(λ (k: ℕ) => Succ(k), n, m, p)),
                 Inr(no) => Inr(λ p => no(under(before, p))),
             },
         },
@@ -1487,7 +1487,7 @@ fn compare(t, u: Ty) → Compared(t, u) {
     match t {
         word(n) => match u {
             word(m) => match same_nat(n, m) {
-                Inl(p) => Inl(mapped(λ(k: ℕ) => Ty::word(k), n, m, p)),
+                Inl(p) => Inl(mapped(λ (k: ℕ) => Ty::word(k), n, m, p)),
                 Inr(no) => Inr(λ p => no(under(width, p))),
             },
             bit => Inr(λ p => along(is_word, p, ())),
@@ -1509,7 +1509,7 @@ fn compare(t, u: Ty) → Compared(t, u) {
 theorem through(t, u: Ty, p: t = u):
     p = joined(t, t, u, as_compared(t, t, compare(t, t), Refl()), as_compared(t, u, compare(t, u), p))
 {
-    J(λ(x: Ty, p: t = x) => p = joined(t, t, x, as_compared(t, t, compare(t, t), Refl()), as_compared(t, x, compare(t, x), p)), flip(joined_self(t, t, as_compared(t, t, compare(t, t), Refl()))), p)
+    J(λ (x: Ty, p: t = x) => p = joined(t, t, x, as_compared(t, t, compare(t, t), Refl()), as_compared(t, x, compare(t, x), p)), flip(joined_self(t, t, as_compared(t, t, compare(t, t), Refl()))), p)
 }
 
 theorem one_proof(t, u: Ty, p, q: t = u): p = q {
@@ -1517,7 +1517,7 @@ theorem one_proof(t, u: Ty, p, q: t = u): p = q {
 }
 
 // The same value, seen as one of an equal type.
-fn cast(t, u: Ty, p: t = u, v: Val(t)) → Val(u) { J(λ(x: Ty, _: t = x) => Val(x), v, p) }
+fn cast(t, u: Ty, p: t = u, v: Val(t)) → Val(u) { J(λ (x: Ty, _: t = x) => Val(x), v, p) }
 
 // What a place is: the newest value, or a place in the rest.
 fn Seen(ts: List<Ty>, t: Ty) → Sort {
@@ -1568,7 +1568,7 @@ fn same_seen(
 ) → Option<(e: Vals([a, ..rest])) → newest(a, rest, t, x, e) = newest(a, rest, t, y, e)> {
     match x {
         Inl(p) => match y {
-            Inl(q) => Some(λ e => under(λ(r: a = t) => cast(a, t, r, e.fst), one_proof(a, t, p, q))),
+            Inl(q) => Some(λ e => under(λ (r: a = t) => cast(a, t, r, e.fst), one_proof(a, t, p, q))),
             Inr(_) => None,
         },
         Inr(x) => match y {
@@ -1620,7 +1620,7 @@ fn at_width(
 ) → Option<SameOp(args(n), res(n), o(n), args(m), res(m), o(m))> {
     match same_nat(n, m) {
         Inl(p) =>
-            Some(carry(λ(k: ℕ) => SameOp(args(n), res(n), o(n), args(k), res(k), o(k)), n, m, p, SameOp::same_op)),
+            Some(carry(λ (k: ℕ) => SameOp(args(n), res(n), o(n), args(k), res(k), o(k)), n, m, p, SameOp::same_op)),
         Inr(_) => None,
     }
 }

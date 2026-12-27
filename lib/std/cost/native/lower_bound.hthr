@@ -57,10 +57,7 @@ theorem place_of_time: place_of::native.time_le(Native::operations, λ xs key =>
                 },
                 λ _ => (),
             ⟩⟩,
-            bound: {
-                rw(whole);
-                le_refl(_)
-            }
+            bound: { rw(whole); le_refl(_) }
         }
     })
 }

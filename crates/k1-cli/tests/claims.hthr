@@ -5,13 +5,15 @@ theorem same_term(p: ℕ → Bool, h: p(1)): p(1) = true { h }
 
 theorem and_back(p: ℕ → Bool, h: p(1) = true): p(1) { h }
 
-theorem signs(p, q: ℕ → Bool): (∀ n: ℕ, p(n) → q(n)) → (∃ n: ℕ, p(n) ∧ ¬q(n)) → Empty { λ all some => some.proof.right(all(_, some.proof.left)) }
+theorem signs(p, q: ℕ → Bool): (∀ n: ℕ, p(n) → q(n)) → (∃ n: ℕ, p(n) ∧ ¬q(n)) → Empty {
+    λ all some => some.proof.right(all(_, some.proof.left))
+}
 
 theorem both_ways(p: ℕ → Bool): p(1) ∧ p(2) ↔ p(2) ∧ p(1) { ⟨λ h => ⟨h.right, h.left⟩, λ h => ⟨h.right, h.left⟩⟩ }
 
 struct Tested(p: ℕ → Bool) {
     first: p(0),
-    next: ∀ n: ℕ, p(n) → p(n + 1)
+    next: ∀ n: ℕ, p(n) → p(n + 1),
 }
 
 fn Both(p: ℕ → Bool, a, b: ℕ) → Sort { p(a) ∧ p(b) }
@@ -19,7 +21,7 @@ fn Both(p: ℕ → Bool, a, b: ℕ) → Sort { p(a) ∧ p(b) }
 fn Chosen(p: ℕ → Bool, n: ℕ) → Sort {
     match n {
         0 => p(0),
-        _ + 1 => if p(n) { p(1) } else { n = n }
+        _ + 1 => if p(n) { p(1) } else { n = n },
     }
 }
 
@@ -36,13 +38,12 @@ fn value(p: ℕ → Bool, s: FinSet<ℕ>) → ℕ {
         let known: p(1) := h;
         have again: p(1) := known;
         2
-    } else { 3 }
+    } else {
+        3
+    }
 }
 
-theorem rewritten(p: ℕ → Bool, n: ℕ, h: p(n), same: n = 3): p(3) {
-    rw(-same);
-    h
-}
+theorem rewritten(p: ℕ → Bool, n: ℕ, h: p(n), same: n = 3): p(3) { rw(-same); h }
 
 theorem method(s: FinSet<ℕ>, h: s.has(1), g: ∀ n: ℕ, s.has(n) → s.has(n + 1)): s.has(3) { g(2, g(1, h)) }
 
@@ -78,10 +79,10 @@ theorem sides(i: ℕ): i = i {
     have k: i + 0 = (if i = 5 { i } else { i }) := h;
     have m: i = match i {
         0 => 0,
-        k + 1 => Succ(k)
+        k + 1 => Succ(k),
     } := match i {
         0 => Refl(),
-        _ + 1 => Refl()
+        _ + 1 => Refl(),
     };
     Refl()
 }

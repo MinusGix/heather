@@ -425,10 +425,7 @@ theorem asked_words(
     let start := Space::address(h.long);
     let a := Thing::ask(h.space.linux, Linux::Request::memory(start, (4096 * count).toNat())).fst;
     let new := words_of(a.bytes, div((4096 * count).toNat(), 8));
-    have equal: a.word.eq_bit(start) := {
-        rw((yes: a.word = start));
-        same_self(start.toNat())
-    };
+    have equal: a.word.eq_bit(start) := { rw((yes: a.word = start)); same_self(start.toNat()) };
     have is: space_ask(h.space, start, 4096 * count, comes_behind(h, count, aligned, some, few, low)).snd.words = h.space.words ++ new :=
         by rw(space_ask, Native::after_answer, equal);
     longer_now(h, count, few, low, _, new, is, words_of_len(a.bytes, _).trans(next_words(count, few).left))
@@ -719,10 +716,7 @@ register native Growing::push::native;
 
 // # At the start of a program
 
-theorem no_words({ s: Space }, none: s.words = []): (0: u64).toNat() = s.words.len() {
-    rw(none);
-    Refl()
-}
+theorem no_words({ s: Space }, none: s.words = []): (0: u64).toNat() = s.words.len() { rw(none); Refl() }
 
 theorem none_is_few: (0: u64).toNat() <= Space::most { by omega }
 

@@ -172,10 +172,7 @@ namespace Native::Owning::Outline {
                 rw(e);
                 kept_apart(old, d, c, us)(0, xs, vs, safe, k)
             },
-            Inr(e) => {
-                rw(e);
-                k
-            },
+            Inr(e) => { rw(e); k },
         }
     }
 
@@ -219,10 +216,7 @@ namespace Native::Owning::Outline {
                                 rw(Places::mapped(rest.regs, at_first(to)).trans(rest.low(to, one_less(to))));
                                 one.kept
                             },
-                            i + 1 => {
-                                rw(Places::mapped(rest.regs, one_on(to, i)));
-                                rest.kept(i, v, h)
-                            },
+                            i + 1 => { rw(Places::mapped(rest.regs, one_on(to, i))); rest.kept(i, v, h) },
                         },
                         λ n low => rest.low(n, still_less(n, to, low)).trans(elsewhere(one.regs, s.regs, to, one.others, n, λ e => not_here(n, to, low, e))),
                         λ n high => rest.high(n, less_after(n, to, us.len(), high)).trans(elsewhere(one.regs, s.regs, to, one.others, n, λ e => not_first(n, to, us.len(), high, e))),

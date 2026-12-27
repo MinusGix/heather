@@ -56,10 +56,7 @@ theorem Began::none(out: Output): Began(out, out) { ⟨[], append_nil(_).symm⟩
 theorem Began::then({ a, b, c: Output }, first: Began(a, b), next: Began(b, c)): Began(a, c) {
     have ⟨xs, one⟩ := first;
     have ⟨ys, two⟩ := next;
-    ⟨xs ++ ys, {
-        rw(two, one);
-        append_assoc(_, _, _)
-    }⟩
+    ⟨xs ++ ys, { rw(two, one); append_assoc(_, _, _) }⟩
 }
 
 theorem write_began(out: Output, t: Text): Began(out, Output::call(out, t).snd) {

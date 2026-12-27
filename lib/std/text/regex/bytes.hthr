@@ -254,28 +254,19 @@ namespace Dfa {
                 if there: d.step(s, first) ∈ known {
                     have ⟨grown, has⟩ := ih(known);
                     ⟨grown, λ c m => match m {
-                        Inl(same) => {
-                            rw(same);
-                            grown.still(there)
-                        },
+                        Inl(same) => { rw(same); grown.still(there) },
                         Inr(m) => has(c, m),
                     }⟩
                 } else {
                     have ⟨grown, has⟩ := ih(known ++ [d.step(s, first)]);
                     have one: Grown(good, known, known ++ [d.step(s, first)]) := Grown {
                         more: [d.step(s, first)], whole: Refl(), fresh: λ q m => match m {
-                            Inl(same) => {
-                                rw(same);
-                                ⟨there, fine(first)⟩
-                            },
+                            Inl(same) => { rw(same); ⟨there, fine(first)⟩ },
                             Inr(none) => match none {},
                         }
                     };
                     ⟨one.then(grown), λ c m => match m {
-                        Inl(same) => {
-                            rw(same);
-                            grown.still(Mem::append.mpr(Inr(Inl(Refl()))))
-                        },
+                        Inl(same) => { rw(same); grown.still(Mem::append.mpr(Inr(Inl(Refl())))) },
                         Inr(m) => has(c, m),
                     }⟩
                 }

@@ -109,10 +109,7 @@ namespace Tidy({ count: u64 }, { s: Pages(count) }, { live, mine: Blocks }) {
         large: 512 < n.toNat(),
     ): ∀ i < whole(n.toNat()), NotAway(s, b + 512 * i) {
         λ i low => match zero_or_more(i) {
-            Inl(first) => {
-                rw(first, at_first(b));
-                t.not_away(b, n, had)
-            },
+            Inl(first) => { rw(first, at_first(b)); t.not_away(b, n, had) },
             Inr(some) =>
                 λ start => not_true(_, λ on => none_or_some(Eq::trans(t.fits.inner(b, n, i, over_at(s, mine, b, t.not_away(b, n, had)).trans(had), large, some, low), cong(over(s, mine), _, _, word_of_page(_, start)).trans(over_here(s, mine, _, on))))),
         }
@@ -313,10 +310,7 @@ namespace Whole<M: Moves, count: u64>({ room: Room<M, count> }, { live, mine, fa
                 far2: far,
                 whole: w.near_too(after, Tidy::mk(w.tidy.fits.took_run(after, b, n, large, start, free, ran.right).alike(pages, over_with(same, mine, b, Some(n), first)), hidden_same(same, hidden_pages(w.tidy.no_live, b, Some(512), k, not)), hidden_with(same, w.tidy.no_mine, b, Some(n), first)), same),
                 kept: w.tidy.still(ran.kept),
-                counts: {
-                    rw(took_large(n.toNat(), large));
-                    counts_alike(ran.counts, pages)
-                },
+                counts: { rw(took_large(n.toNat(), large)); counts_alike(ran.counts, pages) },
                 others: λ x other => ⟨with_other(mine, b, Some(n), x, other), Refl()⟩,
                 words: λ _ _ => Refl()
             },
@@ -441,10 +435,7 @@ namespace Whole<M: Moves, count: u64>({ room: Room<M, count> }, { live, mine, fa
         have held: (∀ x: ℕ, ¬(x = B) → elsewhere(after).held(x) = elsewhere(room).held(x)) :=
             λ x not => Eq::trans(sent.outside.besides.held(x, not), new.besides.held(x, not));
         have sizes: (∀ x: ℕ, elsewhere(after).held(x) = elsewhere(first).held(x)) := λ x => match eq_dec(x, B) {
-            Inl(is) => {
-                rw(is);
-                sent.outside.here
-            },
+            Inl(is) => { rw(is); sent.outside.here },
             Inr(not) => sent.outside.besides.held(x, not),
         };
         have out: far(B) = None := {
@@ -485,10 +476,7 @@ namespace Whole<M: Moves, count: u64>({ room: Room<M, count> }, { live, mine, fa
                     }
                 },
                 kept: sent.kept,
-                counts: {
-                    rw(took_large(n.toNat(), large));
-                    sent.counts
-                },
+                counts: { rw(took_large(n.toNat(), large)); sent.counts },
                 others: λ x not => ⟨Refl(), with_other(far, B, Some(n), x, not)⟩,
                 words: λ x not => Eq::trans(sent.outside.besides.words(x, not), new.besides.words(x, not))
             },
@@ -671,10 +659,7 @@ namespace Whole<M: Moves, count: u64>({ room: Room<M, count> }, { live, mine, fa
                 far2: far,
                 whole: w.near_too(after, Tidy::mk(w.tidy.fits.gave_run(after, B, n, large, there, ran.right).alike(pages, over_with(same, mine, B, None, first)), hidden_same(same, hidden_pages(w.tidy.no_live, B, None, k, not)), hidden_with(same, w.tidy.no_mine, B, None, first)), same),
                 kept: w.tidy.still(ran.kept),
-                counts: {
-                    rw(gave_large(n.toNat(), large));
-                    counts_alike(ran.counts, pages)
-                },
+                counts: { rw(gave_large(n.toNat(), large)); counts_alike(ran.counts, pages) },
                 others: λ x other => ⟨with_other(mine, B, None, x, other), Refl()⟩,
                 words: λ _ _ => Refl()
             },
@@ -710,10 +695,7 @@ namespace Whole<M: Moves, count: u64>({ room: Room<M, count> }, { live, mine, fa
         have held: (∀ x: ℕ, ¬(x = B) → elsewhere(after).held(x) = elsewhere(room).held(x)) :=
             λ x not => Eq::trans(left.besides.held(x, not), came.outside.besides.held(x, not));
         have sizes: (∀ x: ℕ, elsewhere(empty).held(x) = elsewhere(room).held(x)) := λ x => match eq_dec(x, B) {
-            Inl(is) => {
-                rw(is);
-                came.outside.here
-            },
+            Inl(is) => { rw(is); came.outside.here },
             Inr(not) => came.outside.besides.held(x, not),
         };
         GaveBlock {
@@ -738,10 +720,7 @@ namespace Whole<M: Moves, count: u64>({ room: Room<M, count> }, { live, mine, fa
                     }
                 },
                 kept: came.kept,
-                counts: {
-                    rw(gave_large(n.toNat(), f.large));
-                    came.counts
-                },
+                counts: { rw(gave_large(n.toNat(), f.large)); came.counts },
                 others: λ x not => ⟨Refl(), with_other(far, B, None, x, not)⟩,
                 words: λ x not => Eq::trans(left.besides.words(x, not), came.outside.besides.words(x, not))
             },

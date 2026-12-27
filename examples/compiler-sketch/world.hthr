@@ -112,7 +112,7 @@ theorem cat_on_does<R, W>(
     match got {
         None => λ p => false_elim(eq_subst_l(some_left, p, ())),
         Some(t) =>
-            λ p => chain(ih(r, to.write(w, t), map_eq(rest_of, _, _, p)), map_eq(λ(x: Text) => each(left, to.write(w, x)), _, _, map_eq(head_or([]), _, _, p))),
+            λ p => chain(ih(r, to.write(w, t), map_eq(rest_of, _, _, p)), map_eq(λ (x: Text) => each(left, to.write(w, x)), _, _, map_eq(head_or([]), _, _, p))),
     }
 }
 
@@ -218,7 +218,7 @@ theorem buffered_adds<W>(c: Write<W>, k: Writes<W>(c), b: Buffered<W>, t: Text, 
 {
     match room {
         true => flip(append_assoc(k.text(b.inner), b.pending, t)),
-        false => map_eq(λ(x: Text) => x ++ t, _, _, k.adds(b.inner, b.pending)),
+        false => map_eq(λ (x: Text) => x ++ t, _, _, k.adds(b.inner, b.pending)),
     }
 }
 
@@ -235,7 +235,7 @@ theorem flushed<W>(c: Write<W>, k: Writes<W>(c), b: Buffered<W>): k.text(flush(b
 theorem buffered_cat<R, W>(inst from: Read<R>, inst to: Write<W>, ends: Ends<R>(from), k: Writes<W>(to), r: R, w: W):
     k.text(flush(cat(ends, r, Buffered(inner = w, pending = []), to := buffered(c := to)).snd)) = k.text(w) ++ joined(ends.coming(r))
 {
-    chain(flushed(to, k, _), chain(map_eq(buffered_text(to, k), _, _, cat_does(ends, r, Buffered(inner = w, pending = []), to := buffered(c := to))), chain(each_writes(buffered_writes(to, k), ends.coming(r), Buffered(inner = w, pending = []), to := buffered(c := to)), map_eq(λ(x: Text) => x ++ joined(ends.coming(r)), _, _, append_nil(k.text(w))))))
+    chain(flushed(to, k, _), chain(map_eq(buffered_text(to, k), _, _, cat_does(ends, r, Buffered(inner = w, pending = []), to := buffered(c := to))), chain(each_writes(buffered_writes(to, k), ends.coming(r), Buffered(inner = w, pending = []), to := buffered(c := to)), map_eq(λ (x: Text) => x ++ joined(ends.coming(r)), _, _, append_nil(k.text(w))))))
 }
 
 // ## Writes that fail
@@ -305,7 +305,7 @@ theorem put_asked<W>(c: Attempt<W>, k: Attempts<W>(c), w: W, missing: Text, t: T
     match failed {
         true => λ fine => flip(append_assoc(k.text(w), missing, t)),
         false =>
-            λ fine => chain(settle_asked(c, k, c.attempt(w, t).snd, k.left(w, t), c.attempt(w, t).fst, k.all(w, t)), chain(k.adds(w, t), map_eq(λ(x: Text) => x ++ t, _, _, flip(chain(map_eq(λ(m: Text) => k.text(w) ++ m, _, _, fine(Refl())), append_nil(k.text(w))))))),
+            λ fine => chain(settle_asked(c, k, c.attempt(w, t).snd, k.left(w, t), c.attempt(w, t).fst, k.all(w, t)), chain(k.adds(w, t), map_eq(λ (x: Text) => x ++ t, _, _, flip(chain(map_eq(λ (m: Text) => k.text(w) ++ m, _, _, fine(Refl())), append_nil(k.text(w))))))),
     }
 }
 
@@ -321,14 +321,14 @@ fn try_cat<R, W>(inst from: Read<R>, c: Attempt<W>, k: Attempts<W>(c), ends: End
 theorem try_cat_beginning<R, W>(inst from: Read<R>, c: Attempt<W>, k: Attempts<W>(c), ends: Ends<R>(from), r: R, w: W):
     k.text(try_cat(c, k, ends, r, w).inner) ++ try_cat(c, k, ends, r, w).missing = k.text(w) ++ joined(ends.coming(r))
 {
-    chain(map_eq(asked(c, k), _, _, cat_does(ends, r, Careful(inner = w, failed = false, missing = [], fine = λ _ => Refl()), to := careful(c, k))), chain(each_writes(careful_writes(c, k), ends.coming(r), Careful(inner = w, failed = false, missing = [], fine = λ _ => Refl()), to := careful(c, k)), map_eq(λ(x: Text) => x ++ joined(ends.coming(r)), _, _, append_nil(k.text(w)))))
+    chain(map_eq(asked(c, k), _, _, cat_does(ends, r, Careful(inner = w, failed = false, missing = [], fine = λ _ => Refl()), to := careful(c, k))), chain(each_writes(careful_writes(c, k), ends.coming(r), Careful(inner = w, failed = false, missing = [], fine = λ _ => Refl()), to := careful(c, k)), map_eq(λ (x: Text) => x ++ joined(ends.coming(r)), _, _, append_nil(k.text(w)))))
 }
 
 theorem try_cat_all<R, W>(
     inst from: Read<R>, c: Attempt<W>, k: Attempts<W>(c), ends: Ends<R>(from), r: R, w: W,
     ok: try_cat(c, k, ends, r, w).failed = false,
 ): k.text(try_cat(c, k, ends, r, w).inner) = k.text(w) ++ joined(ends.coming(r)) {
-    chain(flip(chain(map_eq(λ(m: Text) => k.text(try_cat(c, k, ends, r, w).inner) ++ m, _, _, try_cat(c, k, ends, r, w).fine(ok)), append_nil(_))), try_cat_beginning(c, k, ends, r, w))
+    chain(flip(chain(map_eq(λ (m: Text) => k.text(try_cat(c, k, ends, r, w).inner) ++ m, _, _, try_cat(c, k, ends, r, w).fine(ok)), append_nil(_))), try_cat_beginning(c, k, ends, r, w))
 }
 
 // ## Asking whether it worked
@@ -349,7 +349,7 @@ fn finish_as<W>(
     match failed {
         true => λ _ => Finished::failed(w, missing, Refl()),
         false =>
-            λ fine => Finished::complete(w, flip(chain(map_eq(λ(m: Text) => k.text(w) ++ m, _, _, fine(Refl())), append_nil(k.text(w))))),
+            λ fine => Finished::complete(w, flip(chain(map_eq(λ (m: Text) => k.text(w) ++ m, _, _, fine(Refl())), append_nil(k.text(w))))),
     }
 }
 
@@ -400,9 +400,9 @@ theorem note_leaves_out<A, B>(inst a: Write<A>, b: Both<A, B>, name: Text): let 
 
 // cat into the log: it logs all that comes, and sends nothing.
 theorem cat_into_log<R, A, B>(inst from: Read<R>, inst a: Write<A>, ends: Ends<R>(from), r: R, b: Both<A, B>):
-    cat(ends, r, b, to := on_log).snd.order = adding(λ(h: List<Did>) t => [Did::logged(t), ..h], ends.coming(r), b.order)
+    cat(ends, r, b, to := on_log).snd.order = adding(λ (h: List<Did>) t => [Did::logged(t), ..h], ends.coming(r), b.order)
 {
-    chain(map_eq(λ(x: Both<A, B>) => x.order, _, _, cat_does(ends, r, b, to := on_log)), each_means(Means(seen = λ(x: Both<A, B>) => x.order, add = λ h t => [Did::logged(t), ..h], adds = λ _ _ => Refl()), ends.coming(r), b, to := on_log))
+    chain(map_eq(λ (x: Both<A, B>) => x.order, _, _, cat_does(ends, r, b, to := on_log)), each_means(Means(seen = λ (x: Both<A, B>) => x.order, add = λ h t => [Did::logged(t), ..h], adds = λ _ _ => Refl()), ends.coming(r), b, to := on_log))
 }
 
 // # Programs that may not end
@@ -417,7 +417,7 @@ coinductive Run(S: Sort) {
 fn step_of<S>(more: S → Bool, body: S → S, s: S) → S { if more(s) { body(s) } else { s } }
 
 fn running<S>(more: S → Bool, body: S → S, s: S) → Run(S) {
-    corec Run s { now => λ(s: S) => s, later => λ(s: S) => step_of(more, body, s) }
+    corec Run s { now => λ (s: S) => s, later => λ (s: S) => step_of(more, body, s) }
 }
 
 fn at<S>(n: ℕ) → Run(S) → S {
@@ -453,7 +453,7 @@ theorem ends_with<S>(
     n: ℕ,
 ): (s: S) → more(at(n, running(more, body, s))) = false → at(n, running(more, body, s)) = f(s) {
     match n {
-        0 => λ s stop => flip(chain(goes(s), map_eq(λ(b: Bool) => if b { f(body(s)) } else { s }, _, _, stop))),
+        0 => λ s stop => flip(chain(goes(s), map_eq(λ (b: Bool) => if b { f(body(s)) } else { s }, _, _, stop))),
         _ + 1 with (ih) => λ s stop => chain(ih(step_of(more, body, s), stop), step_keeps(more, body, f, goes, s)),
     }
 }
@@ -478,7 +478,7 @@ theorem always_at<S>(P: S → Sort, n: ℕ): (r: Run(S)) → Always<S>(P, r) →
 }
 
 fn at_always<S>(P: S → Sort, r: Run(S), all: (n: ℕ) → P(at(n, r))) → Always<S>(P, r) {
-    Always(Keeps = λ(r: Run(S)) => (n: ℕ) → P(at(n, r)), here = all, good = λ r k => k(0), goes_on = λ r k => λ n => k(Succ(n)))
+    Always(Keeps = λ (r: Run(S)) => (n: ℕ) → P(at(n, r)), here = all, good = λ r k => k(0), goes_on = λ r k => λ n => k(Succ(n)))
 }
 
 theorem kept_step<S>(
@@ -541,7 +541,7 @@ theorem stopped<S>(more: S → Bool, body: S → S, n: ℕ, s: S, stop: more(s) 
     match n {
         0 => Refl(),
         n + 1 with (ih) =>
-            chain(map_eq(λ(x: S) => at(n, running(more, body, x)), _, _, map_eq(λ(b: Bool) => if b { body(s) } else { s }, _, _, stop)), ih),
+            chain(map_eq(λ (x: S) => at(n, running(more, body, x)), _, _, map_eq(λ (b: Bool) => if b { body(s) } else { s }, _, _, stop)), ih),
     }
 }
 
@@ -554,7 +554,7 @@ theorem copied_does<R, W>(
 {
     match got {
         None =>
-            map_eq(λ(s: Copying<R, W>) => s.w, _, _, stopped(λ(s: Copying<R, W>) => s.going, copy_one(from, to), n, Copying(r = r, w = w, going = false), Refl())),
+            map_eq(λ (s: Copying<R, W>) => s.w, _, _, stopped(λ (s: Copying<R, W>) => s.going, copy_one(from, to), n, Copying(r = r, w = w, going = false), Refl())),
         Some(t) => ih(r, to.write(w, t)),
     }
 }
@@ -605,7 +605,7 @@ theorem respond_logs_first<R, A, B>(
 }
 
 fn serving<R, A, B>(inst from: Read<R>, inst a: Write<A>, inst o: Write<B>, s: Server<R, A, B>) → Run(Server<R, A, B>) {
-    running(λ(_: Server<R, A, B>) => true, λ(s: Server<R, A, B>) => one_round(s), s)
+    running(λ (_: Server<R, A, B>) => true, λ (s: Server<R, A, B>) => one_round(s), s)
 }
 
 theorem round_logs_first<R, A, B>(
@@ -621,7 +621,7 @@ theorem server_logs_first<R, A, B>(
     n: ℕ, s: Server<R, A, B>,
     before: LogFirst(s.both.order),
 ): LogFirst(at(n, serving(s)).both.order) {
-    kept(λ(s: Server<R, A, B>) => LogFirst(s.both.order), λ(_: Server<R, A, B>) => true, λ(s: Server<R, A, B>) => one_round(s), λ(s: Server<R, A, B>) h => round_logs_first(s, h), n, s, before)
+    kept(λ (s: Server<R, A, B>) => LogFirst(s.both.order), λ (_: Server<R, A, B>) => true, λ (s: Server<R, A, B>) => one_round(s), λ (s: Server<R, A, B>) h => round_logs_first(s, h), n, s, before)
 }
 
 // # A function that takes a function
@@ -640,11 +640,11 @@ fn map_with<A, B, S>(xs: List<A>, f: S → A → B × S) → S → List<B> × S 
 }
 
 theorem map_with_nothing<A, B, S>(g: A → B, xs: List<A>, s: S):
-    map_with(xs, λ(s: S, x: A) => (g(x), s), s) = (xs.map(g), s)
+    map_with(xs, λ (s: S, x: A) => (g(x), s), s) = (xs.map(g), s)
 {
     match xs {
         [] => Refl(),
-        [x, .._] with (ih) => map_eq(λ(r: List<B> × S) => ([g(x), ..r.fst], r.snd), _, _, ih),
+        [x, .._] with (ih) => map_eq(λ (r: List<B> × S) => ([g(x), ..r.fst], r.snd), _, _, ih),
     }
 }
 
@@ -660,9 +660,9 @@ theorem map_keeps<A, B, S>(
     }
 }
 
-// `names.map(|name| { greet(&mut w, name); name.len() })`: the state is what the callback lends.
+// `names.map(λ name => { greet(&mut w, name); name.len() })`: the state is what the callback lends.
 fn greet_all<W>(inst to: Write<W>, names: List<Text>, w: W) → List<ℕ> × W {
-    map_with(names, λ(w: W, name: Text) => (name.len(), greet(w, name)), w)
+    map_with(names, λ (w: W, name: Text) => (name.len(), greet(w, name)), w)
 }
 
 theorem greeted: greet_all([b"Ada", b"Bo"], b"") = ([3, 2], b"Hi AdaHi Bo") { Refl() }
@@ -686,12 +686,12 @@ record Reads<S, A, B>(f: Closure<S, A, B>) {
 fn plain<S, A, B>(f: Closure<S, A, B>, r: Reads<S, A, B>(f)) → A → B { λ x => f.call(f.state, x).fst }
 
 theorem reading_from<S, A, B>(f: Closure<S, A, B>, r: Reads<S, A, B>(f), s: S, xs: List<A>):
-    map_with(xs, f.call, s) = (xs.map(λ(x: A) => f.call(s, x).fst), s)
+    map_with(xs, f.call, s) = (xs.map(λ (x: A) => f.call(s, x).fst), s)
 {
     match xs {
         [] => Refl(),
         [x, ..xs] with (ih) =>
-            chain(map_eq(λ(z: S) => ([f.call(s, x).fst, ..map_with(xs, f.call, z).fst], map_with(xs, f.call, z).snd), _, _, r.keeps(s, x)), map_eq(λ(p: List<B> × S) => ([f.call(s, x).fst, ..p.fst], p.snd), _, _, ih)),
+            chain(map_eq(λ (z: S) => ([f.call(s, x).fst, ..map_with(xs, f.call, z).fst], map_with(xs, f.call, z).snd), _, _, r.keeps(s, x)), map_eq(λ (p: List<B> × S) => ([f.call(s, x).fst, ..p.fst], p.snd), _, _, ih)),
     }
 }
 
@@ -710,7 +710,7 @@ record AnyOrder<S, A, B>(f: Closure<S, A, B>) {
 theorem neighbours<S, A, B>(f: Closure<S, A, B>, o: AnyOrder<S, A, B>(f), x, y: A, xs: List<A>):
     map_closure([x, y, ..xs], f).snd = map_closure([y, x, ..xs], f).snd
 {
-    map_eq(λ(s: S) => map_with(xs, f.call, s).snd, _, _, o.state(f.state, x, y))
+    map_eq(λ (s: S) => map_with(xs, f.call, s).snd, _, _, o.state(f.state, x, y))
 }
 
 // Adds `n` to each, and carries `n`. That it only reads is seen by looking.
@@ -798,7 +798,7 @@ theorem first_is(
     x: Option<Text>, rest, given: List<Option<Text>>,
     p: given = if b { [x, ..rest] } else { rest },
 ): first_of(given) = x {
-    map_eq(first_of, _, _, chain(p, map_eq(λ(b: Bool) => if b { [x, ..rest] } else { rest }, _, _, yes)))
+    map_eq(first_of, _, _, chain(p, map_eq(λ (b: Bool) => if b { [x, ..rest] } else { rest }, _, _, yes)))
 }
 
 // Any program, any number of things, any outside: the answer is the same.
@@ -816,8 +816,8 @@ theorem apart_is_enough<I, R>(same: I → I → Bool, itself: (i: I) → same(i,
             λ world h input out gave => ih(world, [Event::wrote(who, line), ..h], input, λ i => if same(i, who) { [line, ..out(i)] } else { out(i) }, gave),
         ask(who, then) with (ih) => λ world h input out gave => {
             let h2 := [Event::got(who, world(h, who)), ..h];
-            let less := λ(i: I) => if same(i, who) { after_first(input(i)) } else { input(i) };
-            chain(map_eq(λ(x: Option<Text>) => apart(same, then(x), less, out).snd, _, _, first_is(same(who, who), itself(who), world(h, who), heard(same, who, then(world(h, who)), world, h2), input(who), gave(who))), ih(world(h, who), world, h2, less, out, λ i => less_of(same(i, who), world(h, who), heard(same, i, then(world(h, who)), world, h2), input(i), gave(i))))
+            let less := λ (i: I) => if same(i, who) { after_first(input(i)) } else { input(i) };
+            chain(map_eq(λ (x: Option<Text>) => apart(same, then(x), less, out).snd, _, _, first_is(same(who, who), itself(who), world(h, who), heard(same, who, then(world(h, who)), world, h2), input(who), gave(who))), ih(world(h, who), world, h2, less, out, λ i => less_of(same(i, who), world(h, who), heard(same, i, then(world(h, who)), world, h2), input(i), gave(i))))
         },
     }
 }
@@ -845,11 +845,11 @@ theorem sent_apart<I, R>(same: I → I → Bool, itself: (i: I) → same(i, i), 
     match p {
         done(r) => λ world h input out _ sent => sent,
         say(who, line, _) with (ih) =>
-            λ world h input out gave sent => ih(world, [Event::wrote(who, line), ..h], input, λ i => if same(i, who) { [line, ..out(i)] } else { out(i) }, gave, map_eq(λ(x: List<Text>) => if same(i, who) { [line, ..x] } else { x }, _, _, sent)),
+            λ world h input out gave sent => ih(world, [Event::wrote(who, line), ..h], input, λ i => if same(i, who) { [line, ..out(i)] } else { out(i) }, gave, map_eq(λ (x: List<Text>) => if same(i, who) { [line, ..x] } else { x }, _, _, sent)),
         ask(who, then) with (ih) => λ world h input out gave sent => {
             let h2 := [Event::got(who, world(h, who)), ..h];
-            let less := λ(i: I) => if same(i, who) { after_first(input(i)) } else { input(i) };
-            chain(map_eq(λ(x: Option<Text>) => apart(same, then(x), less, out).fst(i), _, _, first_is(same(who, who), itself(who), world(h, who), heard(same, who, then(world(h, who)), world, h2), input(who), gave(who))), ih(world(h, who), world, h2, less, out, λ i => less_of(same(i, who), world(h, who), heard(same, i, then(world(h, who)), world, h2), input(i), gave(i)), sent))
+            let less := λ (i: I) => if same(i, who) { after_first(input(i)) } else { input(i) };
+            chain(map_eq(λ (x: Option<Text>) => apart(same, then(x), less, out).fst(i), _, _, first_is(same(who, who), itself(who), world(h, who), heard(same, who, then(world(h, who)), world, h2), input(who), gave(who))), ih(world(h, who), world, h2, less, out, λ i => less_of(same(i, who), world(h, who), heard(same, i, then(world(h, who)), world, h2), input(i), gave(i)), sent))
         },
     }
 }

@@ -749,10 +749,7 @@ namespace Native::Owning {
                     rw(first_sum(k));
                     Fit_one::mk(h.fst.fst.fst, h.fst.snd.fst, h.fst.snd.snd)
                 },
-                j + 1 => λ e => {
-                    rw(next_sum(k, j));
-                    ih(Succ(k), h.snd, j, l, e)
-                },
+                j + 1 => λ e => { rw(next_sum(k, j)); ih(Succ(k), h.snd, j, l, e) },
             },
         }
     }

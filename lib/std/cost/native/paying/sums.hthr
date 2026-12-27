@@ -221,14 +221,8 @@ namespace Native {
             [x, ..rest] with (ih) => {
                 let ⟨f, g⟩ := ih;
                 ⟨
-                    {
-                        rw(times_parts, added_parts, f);
-                        by ring
-                    },
-                    {
-                        rw(times_parts, taken_parts, g);
-                        by ring
-                    },
+                    { rw(times_parts, added_parts, f); by ring },
+                        { rw(times_parts, taken_parts, g); by ring },
                 ⟩
             },
         }

@@ -1517,10 +1517,7 @@ theorem truth_bit(b: Bool): Truth(b) → b = true {
 
 theorem leb_sound(n, m: ℕ, h: Truth(leb(n, m))): n <= m { le_of_leb(n, m, truth_bit(leb(n, m), h)) }
 
-theorem leb_complete(n, m: ℕ, h: n <= m): Truth(leb(n, m)) {
-    rw(leb_true(n, m, h));
-    Triv
-}
+theorem leb_complete(n, m: ℕ, h: n <= m): Truth(leb(n, m)) { rw(leb_true(n, m, h)); Triv }
 
 theorem leb_lt_le_absurd(n, m: ℕ, a: Truth(leb(Succ(n), m)), b: Truth(leb(m, n))): Empty {
     excludes_le(n, m, leb_sound(Succ(n), m, a), leb_sound(m, n, b))
@@ -1942,10 +1939,7 @@ theorem leb_flip(n, m: ℕ): leb(n, m) = complement(leb(Succ(m), n)) {
     }
 }
 
-theorem flipped_truth(b, c: Bool, e: b = complement(c), h: Truth(complement(c))): Truth(b) {
-    rw(e);
-    h
-}
+theorem flipped_truth(b, c: Bool, e: b = complement(c), h: Truth(complement(c))): Truth(b) { rw(e); h }
 
 theorem leb_not_lt(n, m: ℕ, h: Truth(complement(leb(Succ(n), m)))): Truth(leb(m, n)) {
     flipped_truth(leb(m, n), leb(Succ(n), m), leb_flip(m, n), h)

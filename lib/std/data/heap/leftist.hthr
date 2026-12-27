@@ -184,14 +184,8 @@ namespace HeapTree<A: Compare> {
         os: s.Ordered(), ot: t.Ordered(),
     ): join(x, s, t).Ordered() {
         match join_either(x, s, t) {
-            Inl(⟨_, e⟩) => {
-                rw(e);
-                ⟨hs, ht, os, ot⟩
-            },
-            Inr(⟨_, e⟩) => {
-                rw(e);
-                ⟨ht, hs, ot, os⟩
-            },
+            Inl(⟨_, e⟩) => { rw(e); ⟨hs, ht, os, ot⟩ },
+            Inr(⟨_, e⟩) => { rw(e); ⟨ht, hs, ot, os⟩ },
         }
     }
 
@@ -243,14 +237,8 @@ namespace HeapTree<A: Compare> {
 
     theorem leaning_join(x: A, { s, t: HeapTree<A> }, hs: s.Leaning(), ht: t.Leaning()): join(x, s, t).Leaning() {
         match join_either(x, s, t) {
-            Inl(⟨side, e⟩) => {
-                rw(e);
-                ⟨Refl(), side, hs, ht⟩
-            },
-            Inr(⟨side, e⟩) => {
-                rw(e);
-                ⟨Refl(), side, ht, hs⟩
-            },
+            Inl(⟨side, e⟩) => { rw(e); ⟨Refl(), side, hs, ht⟩ },
+            Inr(⟨side, e⟩) => { rw(e); ⟨Refl(), side, ht, hs⟩ },
         }
     }
 

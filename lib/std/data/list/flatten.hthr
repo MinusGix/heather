@@ -43,10 +43,7 @@ namespace List {
                     },
                 },
                 λ ⟨z, there, m⟩ => match there {
-                    Inl(same) => {
-                        rw(same) in m;
-                        Inl(m)
-                    },
+                    Inl(same) => { rw(same) in m; Inl(m) },
                     Inr(there) => Inr(ih.mpr(⟨z, there, m⟩)),
                 },
             ⟩),

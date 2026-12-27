@@ -90,7 +90,7 @@ theorem tidy_same(xs: List<ℕ>, s: Sum): value(xs, tidy(s)) = value(xs, s) {
         letter(i) => Refl(),
         plus(a, b) with (x, y) => chain(add_unless_zero_same(xs, tidy(a), tidy(b)), cong_args(add, x(xs), y(xs))),
         sum(n, body) with (count, each) => chain(
-            cong_fn(λ(m: ℕ) => total(m, λ i => value([i, ..xs], tidy(body))), count(xs)),
+            cong_fn(λ (m: ℕ) => total(m, λ i => value([i, ..xs], tidy(body))), count(xs)),
             total_same(value(xs, n), λ i => value([i, ..xs], tidy(body)), λ i => value([i, ..xs], body), λ i => each([i, ..xs])),
         ),
     }

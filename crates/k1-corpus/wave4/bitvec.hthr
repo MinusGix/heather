@@ -11,65 +11,89 @@ namespace BitVec {
     fn odd_bit(x: Nat) → Bool {
         match x {
             Zero => False,
-            Succ(_) with (odd) => match odd { False => True, True => False },
+            Succ(_) with (odd) => match odd {
+                False => True,
+                True => False,
+            },
         }
     }
 
     fn half(x: Nat) → Nat {
         match x {
             Zero => 0,
-            Succ(k) with (pairs) => match odd_bit(k) { False => pairs, True => Succ(pairs) },
+            Succ(k) with (pairs) => match odd_bit(k) {
+                False => pairs,
+                True => Succ(pairs),
+            },
         }
     }
 
-    fn ofNat({n: Nat}, x: Nat) → BitVec(n) {
+    fn ofNat({ n: Nat }, x: Nat) → BitVec(n) {
         match n generalizing (x) {
             Zero => BNil,
             Succ(k) with (ih) => BCons(k, odd_bit(x), ih(half(x))),
         }
     }
 
-    fn zero({n: Nat}) → BitVec(n) { ofNat(0) }
+    fn zero({ n: Nat }) → BitVec(n) { ofNat(0) }
 
-    fn toNat({n: Nat}, x: BitVec(n)) → Nat {
+    fn toNat({ n: Nat }, x: BitVec(n)) → Nat {
         match x {
             BNil => 0,
-            BCons(_, b, _) with (ih) => match b { False => ih + ih, True => Succ(ih + ih) },
+            BCons(_, b, _) with (ih) => match b {
+                False => ih + ih,
+                True => Succ(ih + ih),
+            },
         }
     }
 
-    fn get_or_zero({n: Nat}, x: BitVec(n), i: Nat) → Bool {
+    fn get_or_zero({ n: Nat }, x: BitVec(n), i: Nat) → Bool {
         match x generalizing (i) {
             BNil => False,
-            BCons(_, b, _) with (ih) => match i { Zero => b, Succ(j) => ih(j) },
+            BCons(_, b, _) with (ih) => match i {
+                Zero => b,
+                Succ(j) => ih(j),
+            },
         }
     }
 
     fn tabulate(n: Nat, f: Nat → Bool) → BitVec(n) {
         match n generalizing (f) {
             Zero => BNil,
-            Succ(k) with (ih) => BCons(k, f(0), ih(|i: Nat| f(Succ(i)))),
+            Succ(k) with (ih) => BCons(k, f(0), ih(λ (i: Nat) => f(Succ(i)))),
         }
     }
 
-    fn bor({n: Nat}, x, y: BitVec(n)) → BitVec(n) {
-        tabulate(n, |i: Nat| match x.get_or_zero(i) { True => True, False => y.get_or_zero(i) })
+    fn bor({ n: Nat }, x, y: BitVec(n)) → BitVec(n) {
+        tabulate(n, λ (i: Nat) => match x.get_or_zero(i) {
+            True => True,
+            False => y.get_or_zero(i),
+        })
     }
 
-    fn shift_left_one({n: Nat}, x: BitVec(n)) → BitVec(n) {
-        tabulate(n, |i: Nat| match i { Zero => False, Succ(k) => x.get_or_zero(k) })
+    fn shift_left_one({ n: Nat }, x: BitVec(n)) → BitVec(n) {
+        tabulate(n, λ (i: Nat) => match i {
+            Zero => False,
+            Succ(k) => x.get_or_zero(k),
+        })
     }
 
-    fn shift_right_one({n: Nat}, x: BitVec(n)) → BitVec(n) {
-        tabulate(n, |i: Nat| x.get_or_zero(Succ(i)))
+    fn shift_right_one({ n: Nat }, x: BitVec(n)) → BitVec(n) {
+        tabulate(n, λ (i: Nat) => x.get_or_zero(Succ(i)))
     }
 
-    fn shift_left({n: Nat}, x: BitVec(n), count: Nat) → BitVec(n) {
-        match count { Zero => x, Succ(_) with (moved) => moved.shift_left_one() }
+    fn shift_left({ n: Nat }, x: BitVec(n), count: Nat) → BitVec(n) {
+        match count {
+            Zero => x,
+            Succ(_) with (moved) => moved.shift_left_one(),
+        }
     }
 
-    fn shift_right({n: Nat}, x: BitVec(n), count: Nat) → BitVec(n) {
-        match count { Zero => x, Succ(_) with (moved) => moved.shift_right_one() }
+    fn shift_right({ n: Nat }, x: BitVec(n), count: Nat) → BitVec(n) {
+        match count {
+            Zero => x,
+            Succ(_) with (moved) => moved.shift_right_one(),
+        }
     }
 
     theorem low_bits: ofNat(6, n := 2) = BCons(1, False, BCons(0, True, BNil)) { Refl() }

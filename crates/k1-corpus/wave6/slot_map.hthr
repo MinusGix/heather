@@ -1,44 +1,53 @@
 import support;
+
 inductive SlotEntry<V> {
     Vacant(gen: Nat),
     Occupied(gen: Nat, val: V),
 }
-fn generation<V>(e: SlotEntry<V>) -> Nat {
+
+fn generation<V>(e: SlotEntry<V>) → Nat {
     match e {
         Vacant(g) => g,
         Occupied(g, _) => g,
     }
 }
-fn clear_entry<V>(e: SlotEntry<V>) -> SlotEntry<V> {
+
+fn clear_entry<V>(e: SlotEntry<V>) → SlotEntry<V> {
     match e {
         Vacant(g) => Vacant(g),
         Occupied(g, _) => Vacant(g + 1),
     }
 }
-fn occupancy<V>(e: SlotEntry<V>) -> Nat {
+
+fn occupancy<V>(e: SlotEntry<V>) → Nat {
     match e {
         Vacant(_) => 0,
         Occupied(_, _) => 1,
     }
 }
-fn count_onto<V>(xs: List<SlotEntry<V>>, n: Nat) -> Nat {
+
+fn count_onto<V>(xs: List<SlotEntry<V>>, n: Nat) → Nat {
     match xs generalizing (n) {
         Nil => n,
         Cons(e, _) with (ih) => ih(n + occupancy(e)),
     }
 }
-fn count_occ<V>(xs: List<SlotEntry<V>>) -> Nat {
+
+fn count_occ<V>(xs: List<SlotEntry<V>>) → Nat {
     count_onto(xs, 0)
 }
+
 theorem clear_bumps<V>(g: Nat, v: V): generation(clear_entry(Occupied(g, v))) == g + 1 {
     Refl()
 }
+
 theorem clear_empty<V>(e: SlotEntry<V>): occupancy(clear_entry(e)) == 0 {
     match e {
         Vacant(g) => Refl(),
         Occupied(g, v) => Refl(),
     }
 }
+
 theorem count_mixed: count_occ(Cons(Vacant(0), Cons(Occupied(1, 2), Nil))) == 1 {
     Refl()
 }

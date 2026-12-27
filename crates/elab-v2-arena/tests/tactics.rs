@@ -44,7 +44,7 @@ fn rewriting_a_function_preserves_the_local_argument() {
     let src = "
         axiom f: Nat -> Nat;
         axiom g: Nat -> Nat;
-        theorem pointwise(p: f == g, x: Nat): f(x) == g(x) = by { simp(p) };
+        theorem pointwise(p: f == g, x: Nat): f(x) == g(x) { by { simp(p) } }
     ";
     let mut decls = vec![];
     let mut m = Module::default();
@@ -62,20 +62,20 @@ fn expression_position_tactics_and_calc() {
     let src = "
         axiom f: Nat -> Nat;
         axiom g: Nat -> Nat;
-        theorem inline_simp(p: f == g, x: Nat): f(x) == g(x) = simp(p);
-        theorem inline_omega(n: Nat): n < n + 1 = omega();
+        theorem inline_simp(p: f == g, x: Nat): f(x) == g(x) { simp(p) }
+        theorem inline_omega(n: Nat): n < n + 1 { omega() }
         axiom use_lt: (a: Nat) -> (b: Nat) -> a < b -> a <= b;
-        theorem inline_arg(n: Nat): n <= n + 1 = use_lt(n, n + 1, omega());
-        theorem inline_let(n: Nat): n < n + 1 = { let h: n < n + 1 = omega(); h };
-        theorem shadow_local(omega: Nat -> Nat, x: Nat): Nat = omega(x);
-        theorem expr_calc(a, b, c: Nat, p: a == b, q: b == c): a == c := calc {
+        theorem inline_arg(n: Nat): n <= n + 1 { use_lt(n, n + 1, omega()) }
+        theorem inline_let(n: Nat): n < n + 1 { { let h: n < n + 1 = omega(); h } }
+        theorem shadow_local(omega: Nat -> Nat, x: Nat): Nat { omega(x) }
+        theorem expr_calc(a, b, c: Nat, p: a == b, q: b == c): a == c { calc {
             a = b := p,
             = c := q,
-        };
-        theorem by_calc_sugar(a, b, c: Nat, p: a == b, q: b == c): a == c = by calc {
+        } }
+        theorem by_calc_sugar(a, b, c: Nat, p: a == b, q: b == c): a == c { by calc {
             a = b := p,
             = c := by rw(q),
-        };
+        } }
     ";
     let mut decls = vec![];
     let mut m = Module::default();
@@ -83,10 +83,10 @@ fn expression_position_tactics_and_calc() {
     let bytes = wire::encode(&terms(&m, decls)).unwrap();
     assert!(wire::replay(&bytes, wire::Limits::default()).unwrap().len() >= 10);
 
-    let err = m.extend(&parse_file("theorem missing_goal: Nat = { let h = omega(); 0 };")).unwrap_err();
+    let err = m.extend(&parse_file("theorem missing_goal: Nat { { let h = omega(); 0 } }")).unwrap_err();
     assert!(err.message.contains("requires an expected type"), "{err:?}");
 
-    let err = m.extend(&parse_file("theorem bad_inline(n: Nat): n + 1 < n = omega();")).unwrap_err();
+    let err = m.extend(&parse_file("theorem bad_inline(n: Nat): n + 1 < n { omega() }")).unwrap_err();
     assert!(m.lookup("bad_inline").is_none(), "{err:?}");
 }
 
@@ -100,14 +100,14 @@ fn failures_locate_the_call_or_rule_and_preserve_the_prefix() {
         ("by { simp(ab, ba) }", "by { simp(ab, ba) }", "budget"),
         ("by { simp(nope) }", "nope", "unknown"),
     ] {
-        let src = format!("theorem result: a == b = {call};");
+        let src = format!("theorem result: a == b {{ {call} }}");
         let e = m.extend(&parse_file(&src)).unwrap_err();
         assert_eq!(&src.as_str()[e.span], span, "{e:?}");
         assert!(e.message.contains(reason), "{e:?}");
         assert_eq!(e.is_resource_error(), reason == "budget");
         assert!(m.lookup("result").is_none());
     }
-    m.extend(&parse_file("theorem result: a == b = by { simp(ab) };"))
+    m.extend(&parse_file("theorem result: a == b { by { simp(ab) } }"))
         .unwrap();
 }
 
@@ -117,10 +117,10 @@ fn producer_errors_point_to_the_failing_argument_or_goal() {
         "
         inductive Bool { False, True }
         axiom lower: Nat -> Nat -> Sort;
-        axiom previous: Pi(|d: Nat| lower(Succ(d), d));
-        axiom weaken: Pi(|d: Nat, j: Nat| lower(d, j) -> lower(Succ(d), j));
+        axiom previous: Pi(λ (d: Nat) => lower(Succ(d), d));
+        axiom weaken: Pi(λ (d: Nat, j: Nat) => lower(d, j) -> lower(Succ(d), j));
         fn Below(d: Nat, r: Nat -> Nat, s: Nat -> Nat) -> Sort {
-            Pi(|j: Nat| lower(d, j) -> s(j) == r(j))
+            Pi(λ (j: Nat) => lower(d, j) -> s(j) == r(j))
         }
     ",
     )
@@ -171,11 +171,10 @@ fn producer_errors_point_to_the_failing_argument_or_goal() {
 fn calculations_and_sparse_congruence() {
     let mut m = elaborate("
         axiom f: Nat -> Nat -> Nat -> Nat;
-        theorem chain(x: Nat, y: Nat, z: Nat, p: x == y, q: y == z): x == z =
-            by { chain_eq(x, (y, p), (z, q)) };
-        theorem empty(x: Nat): x == x = by { chain_eq(x) };
+        theorem chain(x: Nat, y: Nat, z: Nat, p: x == y, q: y == z): x == z { by { chain_eq(x, (y, p), (z, q)) } }
+        theorem empty(x: Nat): x == x { by { chain_eq(x) } }
         theorem deep(x: Nat, y: Nat, z: Nat, p: x == y, q: y == z):
-            f(x, 0, y) == f(y, 0, z) = by { congr_args(f, p, q) };
+            f(x, 0, y) == f(y, 0, z) { by { congr_args(f, p, q) } }
     ").unwrap();
     for (goal, call, blame, reason) in [
         ("x == z", "chain_eq(x, (y, p), (z, p))", "(z, p)", "step 2 expected y, got x"),
@@ -232,7 +231,7 @@ fn polynomial_goals_and_operations() {
     let mut m = elaborate("
         axiom add: Nat -> Nat -> Nat;
         axiom mul: Nat -> Nat -> Nat;
-        axiom fake(p: 0 == 1): Pi(|x: Nat| add(x, 0) == x);
+        axiom fake(p: 0 == 1): Pi(λ (x: Nat) => add(x, 0) == x);
         axiom az(x: Nat): add(x, 0) == x;
         axiom za(x: Nat): add(0, x) == x;
         axiom next(x: Nat, y: Nat): add(x, Succ(y)) == Succ(add(x, y));
@@ -246,9 +245,9 @@ fn polynomial_goals_and_operations() {
     ").unwrap();
     let block = "by { nat_ring(add, mul, az, za, next, aa, ac, mz, ms, ma, mc, dist) }";
     let invalid = block.replace("az,", "fake(Refl()),");
-    rejected_argument(&mut m, &format!("theorem rejected(x: Nat): x == x = {invalid};"), "fake(Refl())");
-    m.extend(&parse_file(&format!("theorem rejected(x: Nat): x == x = {block};"))).unwrap();
-    let src = format!("theorem twice(x: Nat): mul(2, x) == add(x, x) = {block};");
+    rejected_argument(&mut m, &format!("theorem rejected(x: Nat): x == x {{ {invalid} }}"), "fake(Refl())");
+    m.extend(&parse_file(&format!("theorem rejected(x: Nat): x == x {{ {block} }}"))).unwrap();
+    let src = format!("theorem twice(x: Nat): mul(2, x) == add(x, x) {{ {block} }}");
     m.extend(&parse_file(&src)).unwrap();
     for (call, blame, reason) in [
         (block.to_owned(), block, "mul(2, x) == x"),
@@ -257,7 +256,7 @@ fn polynomial_goals_and_operations() {
         (block.replace("add,", "x,"), "x", "operation name"),
         (block.replace(", dist", ""), "by { nat_ring(add, mul, az, za, next, aa, ac, mz, ms, ma, mc) }", "ten laws"),
     ] {
-        let src = format!("theorem bad(x: Nat): mul(2, x) == x = {call};");
+        let src = format!("theorem bad(x: Nat): mul(2, x) == x {{ {call} }}");
         let e = m.extend(&parse_file(&src)).unwrap_err();
         assert_eq!(&src.as_str()[e.span], blame, "{e:?}");
         assert!(e.message.contains(reason), "{e:?}");
@@ -269,13 +268,13 @@ fn omega_installs_once_and_replays_with_the_prefix() {
     let mut m = Module::default();
     let mut decls = vec![];
     for src in [
-        "axiom a: Nat; theorem prior: a == a = Refl();",
-        "theorem concrete: 2 + 3 <= 6 = by omega;",
-        "theorem strict(x, y: Nat, h: x <= y): x < y + 1 = by { omega };
-         theorem unequal(x, y: Nat, h: x < y): x != y = by omega;
-         theorem equal(x, y: Nat, h: x <= y, k: y <= x): x == y = by omega;
-         theorem twice(x: Nat): 2 * x == x + x = by omega;
-         theorem clash(x, y: Nat, h: x != y, k: x == y): Empty = by omega;",
+        "axiom a: Nat; theorem prior: a == a { Refl() }",
+        "theorem concrete: 2 + 3 <= 6 { by omega }",
+        "theorem strict(x, y: Nat, h: x <= y): x < y + 1 { by { omega } }
+         theorem unequal(x, y: Nat, h: x < y): x != y { by omega }
+         theorem equal(x, y: Nat, h: x <= y, k: y <= x): x == y { by omega }
+         theorem twice(x: Nat): 2 * x == x + x { by omega }
+         theorem clash(x, y: Nat, h: x != y, k: x == y): Empty { by omega }",
     ] {
         m.extend_with(&parse_file(src), |d| decls.push(d)).unwrap();
         assert_eq!(m.len(), decls.len());
@@ -320,21 +319,21 @@ fn omega_failures_are_atomic_and_located() {
         assert_eq!(m.len(), 1);
         assert_eq!(m.lookup("bad"), None);
     }
-    m.extend(&parse_file("theorem bad(x: Nat): x < Succ(x) = by omega;")).unwrap();
+    m.extend(&parse_file("theorem bad(x: Nat): x < Succ(x) { by omega }")).unwrap();
 }
 
 #[test]
 fn rw_selects_direction_and_occurrence_and_reports_residuals() {
     let mut m = elaborate("
         axiom f: Nat -> Nat -> Nat;
-        axiom left: Pi(|x: Nat| f(x, 0) == x);
-        theorem pattern(x: Nat): f(x, 0) == x = by rw(left);
-        theorem back(x, y: Nat, p: x == y): y == x = by { rw(-p) };
-        theorem many(x, y, z: Nat, p: x == y, q: z == y): x == z = by rw(p, -q);
-        theorem second(x, y: Nat, p: x == y): f(x,x) == f(x,y) = by rw((p, 1));
-        theorem reverse(x, y: Nat, p: x == y): f(y,y) == f(y,x) = by rw((-p, 1));
+        axiom left: Pi(λ (x: Nat) => f(x, 0) == x);
+        theorem pattern(x: Nat): f(x, 0) == x { by rw(left) }
+        theorem back(x, y: Nat, p: x == y): y == x { by { rw(-p) } }
+        theorem many(x, y, z: Nat, p: x == y, q: z == y): x == z { by rw(p, -q) }
+        theorem second(x, y: Nat, p: x == y): f(x,x) == f(x,y) { by rw((p, 1)) }
+        theorem reverse(x, y: Nat, p: x == y): f(y,y) == f(y,x) { by rw((-p, 1)) }
     ").unwrap();
-    let src = "theorem bad(x, y: Nat, p: x == y): x == y = by { rw(p, (-p, 2)) };";
+    let src = "theorem bad(x, y: Nat, p: x == y): x == y { by { rw(p, (-p, 2)) } }";
     let e = m.extend(&parse_file(src)).unwrap_err();
     assert_eq!(&src[e.span], "(-p, 2)", "{e:?}");
     assert_eq!(e.message, "rw rewrite step 2 left residual y == y (occurrence 2)");
@@ -362,9 +361,9 @@ fn rw_reads_an_operation_as_the_function_an_instance_names() {
 fn by_unfold_and_extensionality() {
     elaborate("
         fn inc(x: Nat) -> Nat { Succ(x) }
-        theorem expand(x: Nat): inc(x) == Succ(x) = by { unfold_eq(inc) };
-        theorem eta(f: Nat -> Nat): f == (|x: Nat| f(x)) = by { ext_pi };
-        theorem pair(x, y, z: Nat, h: y == z): (x,y) == (x,z) = by { ext_sigma(Refl(x), h) };
+        theorem expand(x: Nat): inc(x) == Succ(x) { by { unfold_eq(inc) } }
+        theorem eta(f: Nat -> Nat): f == (λ (x: Nat) => f(x)) { by { ext_pi } }
+        theorem pair(x, y, z: Nat, h: y == z): (x,y) == (x,z) { by { ext_sigma(Refl(x), h) } }
     ").unwrap();
 }
 
@@ -376,16 +375,16 @@ fn omega_after_nominal_blocks_and_opaque_proofs() {
         }
         coinductive Stream(A: Sort) { head: A, tail: Stream(A) }
         fn id(x: Nat) -> Nat { x }
-        theorem prior: id(0) == 0 = Refl();
+        theorem prior: id(0) == 0 { Refl() }
     ").unwrap();
     let before = m.len();
-    let src = "theorem bad(x: Nat, h: 2 * x == 4): Empty = by omega;";
+    let src = "theorem bad(x: Nat, h: 2 * x == 4): Empty { by omega }";
     let e = m.extend(&parse_file(src)).unwrap_err();
     assert_eq!(&src[e.span], "by omega", "{e:?}");
     assert_eq!(m.len(), before);
     m.extend(&parse_file("
-        theorem parity(x: Nat, h: 2 * x == 1): Empty = by omega;
-        theorem ok(xs: Stream(Nat), x: Nat, h: Lt(x,3)): Le(Add(x,1),3) = by omega;
+        theorem parity(x: Nat, h: 2 * x == 1): Empty { by omega }
+        theorem ok(xs: Stream(Nat), x: Nat, h: Lt(x,3)): Le(Add(x,1),3) { by omega }
     ")).unwrap();
     assert!(m.lookup("prior").is_some());
 }
@@ -420,20 +419,18 @@ fn tactics_preserve_flexible_header_universes() {
 #[test]
 fn omega_match_equality_branches() {
     elaborate("
-        theorem branches(x: Nat): x == x =
-            match x { Zero => by omega, Succ(k) => by omega };
+        theorem branches(x: Nat): x == x { match x { Zero => by omega, Succ(k) => by omega } }
     ").unwrap();
 }
 
 #[test]
 fn omega_match_arithmetic_branches() {
     elaborate("
-        theorem strict(x: Nat): Lt(x, Add(x, 1)) =
-            match x { Zero => by omega, Succ(k) => by omega };
-        theorem bound(x: Nat): Le(Mul(2, x), x + x) =
-            match x { Zero => by omega, Succ(k) => by omega };
-        theorem twice(x: Nat): 2 * x = Add(x, x) :=
-            match x { Zero => by omega, Succ(k) => by omega };
+        theorem strict(x: Nat): Lt(x, Add(x, 1)) { match x { Zero => by omega, Succ(k) => by omega } }
+        theorem bound(x: Nat): Le(Mul(2, x), x + x) { match x { Zero => by omega, Succ(k) => by omega } }
+        theorem twice(x: Nat): 2 * x = Add(x, x) {
+            match x { Zero => by omega, Succ(k) => by omega }
+        }
     ").unwrap();
 }
 
@@ -453,12 +450,12 @@ fn omega_drops_obsolete_sort_dependency() {
 fn omega_reads_other_terms_as_unknown_numbers() {
     let size = "axiom size: Sort -> Nat; axiom count: Nat -> Nat;";
     elaborate(&format!("{size}
-        theorem unused(N: Sort, h: size(N) == 0): 0 == 0 = by omega;
-        theorem used(N: Sort, h: size(N) < 3): size(N) <= 5 = by omega;
-        theorem reduced(n: Nat, h: count(n) < 3): count(0 + n) + 1 < 5 = by omega;
+        theorem unused(N: Sort, h: size(N) == 0): 0 == 0 {{ by omega }}
+        theorem used(N: Sort, h: size(N) < 3): size(N) <= 5 {{ by omega }}
+        theorem reduced(n: Nat, h: count(n) < 3): count(0 + n) + 1 < 5 {{ by omega }}
     ")).unwrap();
     // Different terms are different numbers.
-    let src = format!("{size} theorem bad(m, n: Nat, h: count(m) < 3): count(n) < 3 = by omega;");
+    let src = format!("{size} theorem bad(m, n: Nat, h: count(m) < 3): count(n) < 3 {{ by omega }}");
     let e = Module::default().extend(&parse_file(&src)).unwrap_err();
     assert_eq!(&src.as_str()[e.span], "by omega");
     assert!(e.message.contains("counterexample to") && e.message.contains("count(n) = 3"), "{e:?}");
@@ -470,8 +467,8 @@ fn omega_reduces_match_on_computed_arithmetic() {
         fn Pick(n: Nat) -> Sort {
             match n { Zero => Empty, Succ(k) => k == 0 }
         }
-        theorem nested: Pick(Add(Add(0, 0), 1)) = by omega;
-        theorem computed: Pick(Add(1, 0)) = by omega;
+        theorem nested: Pick(Add(Add(0, 0), 1)) { by omega }
+        theorem computed: Pick(Add(1, 0)) { by omega }
     ").unwrap();
 }
 
@@ -480,7 +477,7 @@ fn omega_reuses_completed_add_probes() {
     let t = format!("{}1{}", "Add(0, ".repeat(65), ")".repeat(65));
     elaborate(&format!("
         fn Pick(n: Nat) -> Sort {{ match n {{ Zero => Empty, Succ(k) => k == 0 }} }}
-        theorem computed: Pick({t}) = by omega;
+        theorem computed: Pick({t}) {{ by omega }}
     ")).unwrap();
 }
 
@@ -488,7 +485,7 @@ fn omega_reuses_completed_add_probes() {
 fn omega_let_have_reducible_aliases() {
     elaborate("
         fn Number() -> Sort { Nat }
-        theorem same(x: Number()): x == x = by omega;
+        theorem same(x: Number()): x == x { by omega }
         fn Alias(P: Sort) -> Sort { P }
         fn step(x, y: Number(), h: Alias(Le(x, y))) -> Lt(x, Succ(y)) {
             let p: Alias(Le(x, y)) := by omega;
@@ -501,7 +498,7 @@ fn omega_let_have_reducible_aliases() {
 #[test]
 fn unfold_eq_reports_residual_at_tactic() {
     let src = "fn inc(x: Nat) -> Nat { Succ(x) }
-        theorem bad(x: Nat): inc(x) == x = by unfold_eq(inc);";
+        theorem bad(x: Nat): inc(x) == x { by unfold_eq(inc) }";
     let e = Module::default().extend(&parse_file(src)).unwrap_err();
     assert_eq!(&src[e.span], "by unfold_eq(inc)");
     assert_eq!(e.message, "unfold_eq endpoint mismatch, expected Succ(x), got x");
@@ -511,11 +508,10 @@ fn unfold_eq_reports_residual_at_tactic() {
 fn weighted_linarith_and_omega_share_one_nat_prelude() {
     let chains = r#"
         theorem weighted(a,b,c,d: Nat, p: a <= b, q: c < d):
-            2 * a + 3 * c < 2 * b + 3 * d = by { linarith((2,p), (3,q)) };
-        theorem cycle(x,y: Nat, p: x < y, q: y <= x): Empty =
-            by { linarith((2,p), (2,q)) };
+            2 * a + 3 * c < 2 * b + 3 * d { by { linarith((2,p), (3,q)) } }
+        theorem cycle(x,y: Nat, p: x < y, q: y <= x): Empty { by { linarith((2,p), (2,q)) } }
     "#;
-    let omega = "theorem arithmetic(x: Nat): x < Succ(x) = by omega;";
+    let omega = "theorem arithmetic(x: Nat): x < Succ(x) { by omega }";
     for files in [[chains,omega],[omega,chains]] {
         let mut m = Module::default();
         let mut decls = vec![];
@@ -542,7 +538,7 @@ fn linarith_argument_errors_are_atomic_and_located() {
         ("linarith((1, p, q))","(1, p, q)","expected (weight, proof)"),
     ] {
         let src = format!("theorem bad(A: Sort, x,y,z: Nat, p: x == y, q: y == z, a: A, h: a == a):
-            x == z = by {{ {call} }};");
+            x == z {{ by {{ {call} }} }}");
         let e = m.extend_with(&parse_file(&src), |_|panic!("published failed proof")).unwrap_err();
         assert_eq!(e.span.start as usize,src.rfind(span).unwrap(),"{e:?}");
         assert_eq!(&src.as_str()[e.span],span);
@@ -551,7 +547,7 @@ fn linarith_argument_errors_are_atomic_and_located() {
         assert!(m.lookup("bad").is_none());
     }
     // Retired `linarith_chain` is no longer a built-in tactic.
-    let e = m.extend_with(&parse_file("theorem old(x: Nat): x == x = by linarith_chain((1, Refl(x)));"),
+    let e = m.extend_with(&parse_file("theorem old(x: Nat): x == x { by linarith_chain((1, Refl(x))) }"),
         |_| panic!("published retired tactic")).unwrap_err();
     assert!(e.message.contains("unknown tactic `linarith_chain`"), "{e:?}");
     assert_eq!(m.len(), before);
@@ -787,7 +783,7 @@ fn rewritten_goals_replay() {
         theorem stmt(P: Nat -> Sort, x,y: Nat, p: x == y, h: P(y)):
             P(x) { rw(p); h }
     "#;
-    for prefix in ["theorem warm: 0 <= 1 = by omega;","theorem warm: 0 <= 1 = by linarith;"] {
+    for prefix in ["theorem warm: 0 <= 1 { by omega }","theorem warm: 0 <= 1 { by linarith }"] {
         let mut m = Module::default();
         let mut decls = vec![];
         m.extend_with(&parse_file(prefix),|d|decls.push(d)).unwrap();
@@ -800,7 +796,7 @@ fn rewritten_goals_replay() {
 
 #[test]
 fn rewrite_errors_locate_steps_and_body_without_publication() {
-    let mut m = elaborate("theorem warm: 0 <= 1 = by omega;").unwrap();
+    let mut m = elaborate("theorem warm: 0 <= 1 { by omega }").unwrap();
     let before = m.len();
     for (call,span,msg) in [
         ("rw(p, h); p","h","rw takes proofs of"),
@@ -826,9 +822,9 @@ fn omega_and_linarith_elaborate_identical_kernel_types_and_interoperate() {
     let mut m = Module::default();
     let mut decls = vec![];
     let src = "
-        theorem via_omega(a, b: Nat, h: a <= b): 2 * a + 1 < 2 * b + 2 = by omega;
-        theorem via_linarith(a, b: Nat, h: a <= b): 2 * a + 1 < 2 * b + 2 = by linarith;
-        theorem via_linarith_weighted(a, b: Nat, h: a <= b): 2 * a + 1 < 2 * b + 2 = by linarith((2, h));
+        theorem via_omega(a, b: Nat, h: a <= b): 2 * a + 1 < 2 * b + 2 { by omega }
+        theorem via_linarith(a, b: Nat, h: a <= b): 2 * a + 1 < 2 * b + 2 { by linarith }
+        theorem via_linarith_weighted(a, b: Nat, h: a <= b): 2 * a + 1 < 2 * b + 2 { by linarith((2, h)) }
         theorem mixed_lt(x: Nat): x < Succ(x) {
             have same: x <= x := by linarith;
             by omega
@@ -837,7 +833,7 @@ fn omega_and_linarith_elaborate_identical_kernel_types_and_interoperate() {
             have same: x <= x := by linarith;
             by omega
         }
-        theorem sealed_in_linarith(x: Nat): x < Succ(x) = by linarith(mixed_lt(x));
+        theorem sealed_in_linarith(x: Nat): x < Succ(x) { by linarith(mixed_lt(x)) }
     ";
     m.extend_with(&parse_file(src), |d| decls.push(d)).unwrap();
     let omega_id = m.lookup("via_omega").unwrap();
@@ -859,8 +855,8 @@ fn omega_and_linarith_elaborate_identical_kernel_types_and_interoperate() {
     // Also verify when `by linarith` comes first before `by omega`.
     let mut rev = Module::default();
     let rev_src = format!("
-        theorem first_linarith(a, b: Nat, h: a <= b): 2 * a + 1 < 2 * b + 2 = by linarith;
-        theorem then_omega(a, b: Nat, h: a <= b): 2 * a + 1 < 2 * b + 2 = by omega;
+        theorem first_linarith(a, b: Nat, h: a <= b): 2 * a + 1 < 2 * b + 2 {{ by linarith }}
+        theorem then_omega(a, b: Nat, h: a <= b): 2 * a + 1 < 2 * b + 2 {{ by omega }}
         theorem comp(x: Nat): x == x {ORDERED}
     ");
     rev.extend(&parse_file(&rev_src)).unwrap();
@@ -886,7 +882,7 @@ fn late_kernel_failure_discards_the_entire_installation() {
         assert_eq!(m.lookup("retry"), None);
         assert!(m.arena().decl_type(1).is_err());
     }
-    m.extend(&parse_file("theorem retry(x: Nat): x == x = by omega;")).unwrap();
+    m.extend(&parse_file("theorem retry(x: Nat): x == x { by omega }")).unwrap();
     assert_eq!(m.lookup("retry"), Some(61));
 }
 
@@ -898,11 +894,11 @@ fn ordinary_rewrite_does_not_bootstrap_order() {
 
 #[test]
 fn failed_second_installation_preserves_sealed_laws() {
-    let mut m = elaborate("theorem sealed(x: Nat): x <= x = by omega;").unwrap();
+    let mut m = elaborate("theorem sealed(x: Nat): x <= x { by omega }").unwrap();
     let before = m.len();
-    m.extend_with(&parse_file("theorem bad(x: Nat): x < 0 = by linarith;"),
+    m.extend_with(&parse_file("theorem bad(x: Nat): x < 0 { by linarith }"),
         |_| panic!("published failed calculation")).unwrap_err();
-    m.extend(&parse_file("theorem next(x: Nat): x <= Succ(x) = by omega;")).unwrap();
+    m.extend(&parse_file("theorem next(x: Nat): x <= Succ(x) { by omega }")).unwrap();
     assert_eq!(m.len(), before + 1);
 }
 
@@ -915,7 +911,7 @@ fn wire_batch_preserves_nominals_and_shared_universe_roots() {
         coinductive Stream(A: Sort) { head: A, tail: Stream(A) }
         axiom a: Nat;
         axiom b.[u]: Nat;
-        theorem ok(x: Nat): x + 1 == Succ(x) = by omega;
+        theorem ok(x: Nat): x + 1 == Succ(x) { by omega }
     ";
     m.extend_with(&parse_file(src), |d| checked.push(d)).unwrap();
     let decls = m.reference_batch(0,&checked).unwrap();
@@ -930,31 +926,31 @@ fn local_rules_preservation_and_enumerations() {
     let mut m = elaborate("
         inductive Bool { False, True }
         fn flip(b: Bool) -> Bool { match b { False => True, True => False } }
-        theorem involution(b: Bool): flip(flip(b)) == b = by finite_cases(b);
+        theorem involution(b: Bool): flip(flip(b)) == b { by finite_cases(b) }
         fn bump(x: Nat) -> Nat { Succ(x) }
-        theorem opened(x: Nat): bump(x) == Succ(x) = by expose(bump);
-        theorem exact(x,y: Nat, p: x == y): Succ(x) == Succ(y) = by rewrite_exact(p);
+        theorem opened(x: Nat): bump(x) == Succ(x) { by expose(bump) }
+        theorem exact(x,y: Nat, p: x == y): Succ(x) == Succ(y) { by rewrite_exact(p) }
         axiom lower: Nat -> Nat -> Sort;
-        axiom previous: Pi(|d: Nat| lower(Succ(d), d));
-        axiom weaken: Pi(|d: Nat, j: Nat| lower(d, j) -> lower(Succ(d), j));
+        axiom previous: Pi(λ (d: Nat) => lower(Succ(d), d));
+        axiom weaken: Pi(λ (d: Nat, j: Nat) => lower(d, j) -> lower(Succ(d), j));
         fn Below(d: Nat, r: Nat -> Nat, s: Nat -> Nat) -> Sort {
-            Pi(|j: Nat| lower(d, j) -> s(j) == r(j))
+            Pi(λ (j: Nat) => lower(d, j) -> s(j) == r(j))
         }
-        axiom bad(p: 0 == 1): Pi(|d: Nat| lower(Succ(d), d));
+        axiom bad(p: 0 == 1): Pi(λ (d: Nat) => lower(Succ(d), d));
     ").unwrap();
     rejected_argument(&mut m, "
         theorem rejected(d: Nat, r,s,t: Nat -> Nat, p: Below(d,r,s), q: Below(Succ(d),s,t)):
-            Below(d,r,t) = by frame(bad(Refl()), weaken, p, q);
+            Below(d,r,t) { by frame(bad(Refl()), weaken, p, q) }
     ", "bad(Refl())");
     m.extend(&parse_file("
         theorem composed(d: Nat, r,s,t: Nat -> Nat, p: Below(d,r,s), q: Below(Succ(d),s,t)):
-            Below(d,r,t) = by frame(previous, weaken, p, q);
+            Below(d,r,t) { by frame(previous, weaken, p, q) }
     ")).unwrap();
 }
 
 #[test]
 fn kernel_rejects_wrong_endpoints_and_unused_proofs_before_publication() {
-    let mut m = elaborate("theorem same(n: Nat): n == n = Refl();").unwrap();
+    let mut m = elaborate("theorem same(n: Nat): n == n { Refl() }").unwrap();
     for body in [
         "same(n)",
         "{ let bound: n + 0 == n := by omega; let bad: n == Succ(n) := Refl(); same(n) }",
@@ -990,11 +986,11 @@ fn rewrite_substitutes_local_proofs_under_binders() {
 #[test]
 fn omega_replays_short_laws_and_falls_back_on_endpoint_mismatch() {
     let ast = parse_file("
-        theorem right(x: Nat): x + 0 == x = by omega;
-        theorem step(x, y: Nat): x + Succ(y) == Succ(x + y) = by omega;
-        theorem lift(x, y: Nat, p: x == y): Succ(x) == Succ(y) = by omega;
-        theorem other(x, y: Nat, p: x == y): x + 0 == y = by omega;
-        theorem diagonal(x: Nat): x <= x = by omega;
+        theorem right(x: Nat): x + 0 == x { by omega }
+        theorem step(x, y: Nat): x + Succ(y) == Succ(x + y) { by omega }
+        theorem lift(x, y: Nat, p: x == y): Succ(x) == Succ(y) { by omega }
+        theorem other(x, y: Nat, p: x == y): x + 0 == y { by omega }
+        theorem diagonal(x: Nat): x <= x { by omega }
     ");
     assert!(ast.errors.is_empty(), "{:?}", ast.errors);
     let mut m = Module::default();
@@ -1008,9 +1004,9 @@ fn omega_replays_short_laws_and_falls_back_on_endpoint_mismatch() {
 fn rewrite_checks_inline_rule_dropped_by_conversion() {
     let mut m = elaborate("
         fn ident(x: Nat) -> Nat { x }
-        axiom good: Pi(|x: Nat| ident(x) == x);
-        axiom law: Pi(|n: Nat| n == Succ(n) -> Pi(|x: Nat| ident(x) == x));
-        theorem same(x: Nat): x == x = Refl();
+        axiom good: Pi(λ (x: Nat) => ident(x) == x);
+        axiom law: Pi(λ (n: Nat) => n == Succ(n) -> Pi(λ (x: Nat) => ident(x) == x));
+        theorem same(x: Nat): x == x { Refl() }
     ").unwrap();
     let before = m.len();
     let src = "
@@ -1038,7 +1034,7 @@ fn defer_reports_goal_context_and_span_without_publication() {
     ").unwrap();
     let before = m.len();
 
-    let src = "theorem open_hole(n: Nat, h: P(n)): Q(n) = defer();";
+    let src = "theorem open_hole(n: Nat, h: P(n)): Q(n) { defer() }";
     let e = m.extend_with(&parse_file(src), |_| panic!("published deferred goal")).unwrap_err();
     assert_eq!(&src[e.span], "defer()", "{e:?}");
     assert!(e.message.contains("deferred goal: Q(n)"), "{e:?}");
@@ -1058,21 +1054,21 @@ fn defer_reports_goal_context_and_span_without_publication() {
     assert_eq!(m.len(), before);
 
     // Rejects `by { defer() }` at the `defer()` span.
-    let src = "theorem via_by(n: Nat): P(n) = by { defer() };";
+    let src = "theorem via_by(n: Nat): P(n) { by { defer() } }";
     let e = m.extend_with(&parse_file(src), |_| panic!("published deferred goal")).unwrap_err();
     assert_eq!(&src[e.span], "defer()", "{e:?}");
     assert!(e.message.contains("deferred goal: P(n)"), "{e:?}");
     assert_eq!(m.len(), before);
 
     // Rejects arguments strictly.
-    let src = "theorem with_arg(n: Nat): P(n) = defer(n);";
+    let src = "theorem with_arg(n: Nat): P(n) { defer(n) }";
     let e = m.extend_with(&parse_file(src), |_| panic!("published deferred goal")).unwrap_err();
     assert_eq!(&src[e.span], "n", "{e:?}");
     assert!(e.message.contains("takes no arguments"), "{e:?}");
     assert_eq!(m.len(), before);
 
     // Empty context.
-    let src = "theorem empty_ctx: 0 == 0 = defer();";
+    let src = "theorem empty_ctx: 0 == 0 { defer() }";
     let e = m.extend_with(&parse_file(src), |_| panic!("published deferred goal")).unwrap_err();
     assert_eq!(&src[e.span], "defer()", "{e:?}");
     assert!(e.message.contains("deferred goal: 0 == 0"), "{e:?}");
@@ -1093,15 +1089,15 @@ fn apply_closes_goals_and_unifies_partial_applications() {
         axiom dep_r_imp.[u](implicit A: Sort(u), k: Nat, x: A, y: A): x == y -> R(k, k);
         axiom id_nat: Nat -> Nat;
 
-        theorem close_exact(n: Nat): P(n) = apply(direct, n);
-        theorem close_unify(n: Nat): P(n) = apply(direct);
-        theorem close_implicit(x, y: Nat, p: x == y): y == x = apply(eq_sym, p);
-        theorem close_partial(a, b: Nat): R(a, b) = apply(dep_r, 0);
-        theorem close_partial_implicit(k: Nat, x, y: Nat, p: x == y): R(k, k) = apply(dep_r_imp, k, x, y, p);
-        theorem close_partial_implicit_unify(k: Nat): R(k, k) = apply(dep_r_imp, k, 0, 0, Refl());
-        theorem close_partial_arg(a, b: Nat, pa: P(a)): R(a, b) = apply(mk_r, a, b, pa);
-        theorem close_pi_goal: Nat -> Nat = apply(id_nat);
-        theorem close_from_local(f: (x: Nat) -> P(x) -> Q(x), n: Nat, pn: P(n)): Q(n) = apply(f, n, pn);
+        theorem close_exact(n: Nat): P(n) { apply(direct, n) }
+        theorem close_unify(n: Nat): P(n) { apply(direct) }
+        theorem close_implicit(x, y: Nat, p: x == y): y == x { apply(eq_sym, p) }
+        theorem close_partial(a, b: Nat): R(a, b) { apply(dep_r, 0) }
+        theorem close_partial_implicit(k: Nat, x, y: Nat, p: x == y): R(k, k) { apply(dep_r_imp, k, x, y, p) }
+        theorem close_partial_implicit_unify(k: Nat): R(k, k) { apply(dep_r_imp, k, 0, 0, Refl()) }
+        theorem close_partial_arg(a, b: Nat, pa: P(a)): R(a, b) { apply(mk_r, a, b, pa) }
+        theorem close_pi_goal: Nat -> Nat { apply(id_nat) }
+        theorem close_from_local(f: (x: Nat) -> P(x) -> Q(x), n: Nat, pn: P(n)): Q(n) { apply(f, n, pn) }
     ";
     let mut decls = vec![];
     let mut m = Module::default();
@@ -1124,7 +1120,7 @@ fn apply_unsolved_premises_fail_closed_with_subgoals() {
     ").unwrap();
     let before = m.len();
 
-    let src = "theorem missing_one(n: Nat): Q(n) = apply(use_p);";
+    let src = "theorem missing_one(n: Nat): Q(n) { apply(use_p) }";
     let e = m.extend_with(&parse_file(src), |_| panic!("published incomplete apply")).unwrap_err();
     assert_eq!(&src[e.span], "apply(use_p)", "{e:?}");
     assert!(e.message.contains("unsolved subgoal"), "{e:?}");
@@ -1133,7 +1129,7 @@ fn apply_unsolved_premises_fail_closed_with_subgoals() {
     assert_eq!(m.len(), before);
     assert_eq!(m.lookup("missing_one"), None);
 
-    let src = "theorem missing_two(a, b: Nat): R(a, b) = apply(need_two, a);";
+    let src = "theorem missing_two(a, b: Nat): R(a, b) { apply(need_two, a) }";
     let e = m.extend_with(&parse_file(src), |_| panic!("published incomplete apply")).unwrap_err();
     assert_eq!(&src[e.span], "apply(need_two, a)", "{e:?}");
     assert!(e.message.contains("2 unsolved subgoals"), "{e:?}");
@@ -1141,7 +1137,7 @@ fn apply_unsolved_premises_fail_closed_with_subgoals() {
     assert!(e.message.contains("Q(b)"), "{e:?}");
     assert_eq!(m.len(), before);
 
-    let src = "theorem missing_sym(x, y: Nat): y == x = apply(eq_sym);";
+    let src = "theorem missing_sym(x, y: Nat): y == x { apply(eq_sym) }";
     let e = m.extend_with(&parse_file(src), |_| panic!("published incomplete apply")).unwrap_err();
     assert_eq!(&src[e.span], "apply(eq_sym)", "{e:?}");
     assert!(e.message.contains("unsolved subgoal"), "{e:?}");
@@ -1149,7 +1145,7 @@ fn apply_unsolved_premises_fail_closed_with_subgoals() {
     assert_eq!(m.len(), before);
 
     // Partial application: `b` is unified from goal `R(a, b)`, leaving only `P(a)`.
-    let src = "theorem missing_after_unify(a, b: Nat): R(a, b) = apply(mk_r_one, a);";
+    let src = "theorem missing_after_unify(a, b: Nat): R(a, b) { apply(mk_r_one, a) }";
     m.extend(&parse_file("axiom mk_r_one: (a: Nat) -> (b: Nat) -> P(a) -> R(a, b);")).unwrap();
     let before = m.len();
     let e = m.extend_with(&parse_file(src), |_| panic!("published incomplete apply")).unwrap_err();
@@ -1162,21 +1158,21 @@ fn apply_unsolved_premises_fail_closed_with_subgoals() {
 #[test]
 fn shadow_defer_and_apply() {
     let src = "
-        theorem local_defer(defer: Nat -> Nat, x: Nat): Nat = defer(x);
-        theorem local_apply(apply: Nat -> Nat, x: Nat): Nat = apply(x);
+        theorem local_defer(defer: Nat -> Nat, x: Nat): Nat { defer(x) }
+        theorem local_apply(apply: Nat -> Nat, x: Nat): Nat { apply(x) }
     ";
     let mut m = elaborate(src).unwrap();
-    let e = m.extend(&parse_file("theorem bad_infer_defer: Nat = { let h = defer(); 0 };")).unwrap_err();
+    let e = m.extend(&parse_file("theorem bad_infer_defer: Nat { { let h = defer(); 0 } }")).unwrap_err();
     assert!(e.message.contains("requires an expected type"), "{e:?}");
-    let e = m.extend(&parse_file("axiom f: Nat -> Nat; theorem bad_infer_apply: Nat = { let h = apply(f); 0 };")).unwrap_err();
+    let e = m.extend(&parse_file("axiom f: Nat -> Nat; theorem bad_infer_apply: Nat { { let h = apply(f); 0 } }")).unwrap_err();
     assert!(e.message.contains("requires an expected type"), "{e:?}");
 
     // Global definitions named `defer` and `apply` also win over tactic fallback.
     let global_src = "
         fn defer(x: Nat) -> Nat { x }
         fn apply(x: Nat) -> Nat { x }
-        theorem call_global_defer: Nat = defer(0);
-        theorem call_global_apply: Nat = apply(0);
+        theorem call_global_defer: Nat { defer(0) }
+        theorem call_global_apply: Nat { apply(0) }
     ";
     m.extend(&parse_file(global_src)).unwrap();
 }
@@ -1184,9 +1180,9 @@ fn shadow_defer_and_apply() {
 #[test]
 fn apply_composes_with_inline_omega() {
     let src = "
-        theorem seed(n: Nat): n < n + 1 = omega();
+        theorem seed(n: Nat): n < n + 1 { omega() }
         axiom use_lt: (a: Nat) -> (b: Nat) -> a < b -> a <= b;
-        theorem bound(n: Nat): n <= n + 1 = apply(use_lt, n, n + 1, omega());
+        theorem bound(n: Nat): n <= n + 1 { apply(use_lt, n, n + 1, omega()) }
     ";
     let mut decls = vec![];
     let mut m = Module::default();

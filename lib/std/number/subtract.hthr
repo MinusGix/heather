@@ -10,10 +10,7 @@ theorem subtract_once_mod(n, x: ℕ): subtract_once(n, x) % n = x % n {
     if large: n <= x {
         have ⟨k, hk⟩ := Nat::le_split(large);
         have rest: x - n = k := by omega;
-        have parts: OfNat(k) = OfNat(x) + OfNat(n) * -1 := {
-            rw(hk);
-            by ring
-        };
+        have parts: OfNat(k) = OfNat(x) + OfNat(n) * -1 := { rw(hk); by ring };
         rw(rest);
         Nat::mod_eq(_, parts)
     } else {

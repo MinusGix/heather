@@ -67,10 +67,7 @@ namespace Pattern {
     {
         match p {
             Plain(_) => λ _ => ⟨Refl(), Refl()⟩,
-            At(_) => λ h => {
-                rw(h(Refl()));
-                ⟨Refl(), Refl()⟩
-            },
+            At(_) => λ h => { rw(h(Refl())); ⟨Refl(), Refl()⟩ },
             Seq(p, q) with (f, g) => λ h => {
                 have ⟨same, moved⟩ := f(λ looks => h(by ground(looks, Pattern::looks)));
                 rw(stays, next, same, moved);
@@ -306,10 +303,7 @@ namespace Pattern {
     theorem one_begins_iff({ p: Pattern }, { a: Place }): one_begins([p], a) ↔ p.Begins(a) {
         ⟨
             λ ⟨q, m, begins⟩ => match m {
-                Inl(same) => {
-                    rw(same) in begins;
-                    begins
-                },
+                Inl(same) => { rw(same) in begins; begins },
                 Inr(none) => match none {},
             },
             λ begins => ⟨p, Inl(Refl()), begins⟩,
@@ -341,10 +335,7 @@ namespace Pattern {
                             Inr(later) => Inr(later),
                         };
                         let ⟨u, v, whole, begins⟩ := ih([c, ..behind]).mp(there);
-                        ⟨[c, ..u], v, by rw(whole), {
-                            rw(List::rev, append_assoc(u.rev(), [c], behind));
-                            begins
-                        }⟩
+                        ⟨[c, ..u], v, by rw(whole), { rw(List::rev, append_assoc(u.rev(), [c], behind)); begins }⟩
                     },
                 },
                 λ ⟨u, v, whole, begins⟩ => match u {
@@ -374,10 +365,7 @@ namespace Pattern {
         ⟨
             λ ⟨u, v, whole, begins⟩ => ⟨
                 Place { behind: u.rev() ++ [], ahead: v },
-                {
-                    rw(Place::line, append_nil(u.rev()), rev_involutive(u));
-                    whole.symm
-                },
+                { rw(Place::line, append_nil(u.rev()), rev_involutive(u)); whole.symm },
                 begins,
             ⟩,
             λ ⟨a, whole, begins⟩ => ⟨a.behind.rev(), a.ahead, whole.symm, {
@@ -497,10 +485,7 @@ namespace Regex {
     // What is left of `r` tells no more letters apart.
     theorem left_alike(r: Regex, d: ℕ, { c, e: ℕ }): r.alike(c, e) → r.deriv_simp(d).alike(c, e) {
         match r {
-            Range(lo, hi) => λ _ => {
-                rw(deriv_simp);
-                if _ { Refl() } else { Refl() }
-            },
+            Range(lo, hi) => λ _ => { rw(deriv_simp); if _ { Refl() } else { Refl() } },
             Seq(a, b) with (f, g) => λ h => {
                 have ⟨h, k⟩ := Bool::and_true_iff(_, _).mp(h);
                 rw(deriv_simp);
@@ -595,10 +580,7 @@ namespace Regex {
                     }
                 };
                 match m {
-                    Inl(first) => {
-                        rw(first);
-                        both.left
-                    },
+                    Inl(first) => { rw(first); both.left },
                     Inr(m) => ih(both.right, x, m),
                 }
             },
@@ -666,10 +648,7 @@ namespace Pattern {
                 rw(next, f(h), g(k));
                 Refl()
             },
-            Star(_) with (f) => λ h => {
-                rw(next, f(h));
-                Refl()
-            },
+            Star(_) with (f) => λ h => { rw(next, f(h)); Refl() },
         }
     }
 
@@ -705,10 +684,7 @@ namespace Pattern {
             Seq(_, _) with (f, g) => λ q m h => {
                 have ⟨h, k⟩ := Bool::and_true_iff(_, _).mp(h);
                 match seq_next.mp(m) {
-                    Inl(⟨w, m, is⟩) => {
-                        rw(-is);
-                        seq_alike(f(_, m, h), k)
-                    },
+                    Inl(⟨w, m, is⟩) => { rw(-is); seq_alike(f(_, m, h), k) },
                     Inr(⟨_, m⟩) => g(_, m, k),
                 }
             },
@@ -748,10 +724,7 @@ namespace Pattern {
     theorem ranges_alike(p: Pattern, { c, e: ℕ }): Regex::SameIn(p.ranges(), c, e) → p.alike(c, e) {
         match p {
             Plain(r) => r.ranges_alike,
-            At(_) => λ same => same_side_iff.mpr({
-                rw(Side::of, any_same(word_letters, same));
-                Refl()
-            }),
+            At(_) => λ same => same_side_iff.mpr({ rw(Side::of, any_same(word_letters, same)); Refl() }),
             Seq(_, _) with (f, g) =>
                 λ same => Bool::and_true_iff(_, _).mpr(⟨f(λ x m => same(x, Mem::append.mpr(Inl(m)))), g(λ x m => same(x, Mem::append.mpr(Inr(m))))⟩),
             Alt(_, _) with (f, g) =>

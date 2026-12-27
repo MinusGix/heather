@@ -377,14 +377,8 @@ namespace Native::Owning::Outline {
         new: is_new(a.now, n),
     ): ∃ o: Thing, Owners_at(g, n, o) × Same_tree(s.tree, o) {
         let on: (now: Now) → a.now = now → Owned(now, g, s.tree) → ∃ o: Thing, Owners_at(g, n, o) × Same_tree(s.tree, o) := λ now => match now {
-            these(ns) => λ e w => {
-                rw(e) in new;
-                w(n, new)
-            },
-            away(_, _, _, _) => λ e _ => {
-                rw(e) in new;
-                impossible_ft(new)
-            },
+            these(ns) => λ e w => { rw(e) in new; w(n, new) },
+            away(_, _, _, _) => λ e _ => { rw(e) in new; impossible_ft(new) },
         };
         on(_, Refl(), sh.owners)
     }

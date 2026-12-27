@@ -46,27 +46,15 @@ theorem euclid(
 
 theorem gcd_divides(a, b: ℕ): gcd(a, b) ∣ a ∧ gcd(a, b) ∣ b {
     euclid(λ a b => gcd(a, b) ∣ a ∧ gcd(a, b) ∣ b, ?base, ?step);
-    ?base := λ a => {
-        rw(gcd_zero(a));
-        ⟨Divides::refl(a), Divides::zero(a)⟩
-    };
-    ?step := λ a b h ih => {
-        rw(gcd_step(a, b, h));
-        ⟨Divides::of_mod(ih.left, ih.right), ih.left⟩
-    };
+    ?base := λ a => { rw(gcd_zero(a)); ⟨Divides::refl(a), Divides::zero(a)⟩ };
+    ?step := λ a b h ih => { rw(gcd_step(a, b, h)); ⟨Divides::of_mod(ih.left, ih.right), ih.left⟩ };
 }
 
 theorem divides_gcd({ d, a, b: ℕ }, h: d ∣ a, g: d ∣ b): d ∣ gcd(a, b) {
     let claim: ℕ → ℕ → Sort := λ a b => d ∣ a → d ∣ b → d ∣ gcd(a, b);
     euclid(claim, ?base, ?step, a, b, h, g);
-    ?base := λ a h _ => {
-        rw(gcd_zero(a));
-        h
-    };
-    ?step := λ a b some ih h g => {
-        rw(gcd_step(a, b, some));
-        ih(g, Divides::mod(h, g))
-    };
+    ?base := λ a h _ => { rw(gcd_zero(a)); h };
+    ?step := λ a b some ih h g => { rw(gcd_step(a, b, some)); ih(g, Divides::mod(h, g)) };
 }
 
 // Only `gcd(a, b)` is a common divisor that every common divisor divides. So what
@@ -177,10 +165,7 @@ theorem lcm_divides({ a, b, m: ℕ }, h: a ∣ m, g: b ∣ m): lcm(a, b) ∣ m {
         rw(Divides::of_zero(h));
         Divides::zero(lcm(a, b))
     };
-    ?left := {
-        rw(mul_comm(a, b));
-        Divides::mul(g, Divides::refl(a))
-    };
+    ?left := { rw(mul_comm(a, b)); Divides::mul(g, Divides::refl(a)) };
 }
 
 // The two numbers of Bézout's identity, found on the way.
@@ -210,8 +195,5 @@ theorem bezout_identity(a, b: ℕ): OfNat(a) * bezout(a, b).fst + OfNat(b) * bez
         have one: OfNat(a) * 1 + OfNat(0) * 0 = OfNat(a) := by ring;
         one
     };
-    ?step := λ a b h ih => {
-        rw(gcd_step(a, b, h), bezout_step(a, b, h));
-        by ring(Int::of_nat_div_add_mod(a, b), ih)
-    };
+    ?step := λ a b h ih => { rw(gcd_step(a, b, h), bezout_step(a, b, h)); by ring(Int::of_nat_div_add_mod(a, b), ih) };
 }

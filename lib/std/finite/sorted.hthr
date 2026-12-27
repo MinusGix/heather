@@ -90,10 +90,7 @@ fn Sorted<A: Order>(xs: List<A>) → Sort { Pairwise(xs, A.le) }
 namespace Sorted<A: Compare> {
     theorem head_le({ x, y: A }, { t: List<A> }, h: Sorted([x, ..t]), m: y ∈ [x, ..t]): x <= y {
         match m {
-            Inl(e) => {
-                rw(e);
-                A.le_refl(x)
-            },
+            Inl(e) => { rw(e); A.le_refl(x) },
             Inr(m) => h.fst(y, m),
         }
     }
@@ -157,18 +154,12 @@ namespace List<A: Compare> {
         match xs {
             [] => λ h => ⟨λ y none => match none {}, Triv⟩,
             [y, ..t] with (ih) => λ h => match A.le_or_lt(x, y) {
-                Inl(le) => {
-                    rw(insert_le(le, t));
-                    ⟨λ z m => A.le_trans(le, Sorted::head_le(h, m)), h⟩
-                },
+                Inl(le) => { rw(insert_le(le, t)); ⟨λ z m => A.le_trans(le, Sorted::head_le(h, m)), h⟩ },
                 Inr(lt) => {
                     rw(insert_gt(lt, t));
                     ⟨
                         λ z m => match mem_insert(t, x, z, m) {
-                            Inl(e) => {
-                                rw(e);
-                                A.le_of_lt(lt)
-                            },
+                            Inl(e) => { rw(e); A.le_of_lt(lt) },
                             Inr(m) => h.fst(z, m),
                         },
                         ih(h.snd),
@@ -181,10 +172,7 @@ namespace List<A: Compare> {
     theorem count_sort(xs: List<A>, a: A): xs.sort().count(a) = xs.count(a) {
         match xs {
             [] => Refl(),
-            [x, ..t] with (ih) => {
-                rw(count_insert(t.sort(), x));
-                by ground(ih)
-            },
+            [x, ..t] with (ih) => { rw(count_insert(t.sort(), x)); by ground(ih) },
         }
     }
 
@@ -199,10 +187,7 @@ namespace List<A: Compare> {
         match xs {
             [] => perm_refl([x]),
             [y, ..t] with (ih) => match A.le_or_lt(x, y) {
-                Inl(le) => {
-                    rw(insert_le(le, t));
-                    perm_refl([x, y, ..t])
-                },
+                Inl(le) => { rw(insert_le(le, t)); perm_refl([x, y, ..t]) },
                 Inr(lt) => {
                     rw(insert_gt(lt, t));
                     PTrans([x, y, ..t], [y, x, ..t], [y, ..t.insert(x)], PSwap(x, y, t), PCons(y, [x, ..t], t.insert(x), ih))
@@ -221,10 +206,7 @@ namespace List<A: Compare> {
 
     // A list has one sorted permutation.
     theorem sort_unique({ xs, ys: List<A> }, p: Perm(A, xs, ys), h: Sorted(ys)): xs.sort() = ys {
-        Sorted::unique(xs.sort(), ys, sorted_sort(xs), h, λ a => {
-            rw(count_sort);
-            count_perm(p, a)
-        })
+        Sorted::unique(xs.sort(), ys, sorted_sort(xs), h, λ a => { rw(count_sort); count_perm(p, a) })
     }
 
     theorem sort_perm({ xs, ys: List<A> }, p: Perm(A, xs, ys)): xs.sort() = ys.sort() {
@@ -236,10 +218,7 @@ namespace List<A: Compare> {
             rw(count_sort, count_sort);
             same(a)
         });
-        PTrans(xs, xs.sort(), ys, perm_sort(xs), {
-            rw(e);
-            perm_sym(ys, ys.sort(), perm_sort(ys))
-        })
+        PTrans(xs, xs.sort(), ys, perm_sort(xs), { rw(e); perm_sym(ys, ys.sort(), perm_sort(ys)) })
     }
 
     fn eq_dec(xs, ys: List<A>) → xs = ys ∨ ¬(xs = ys) {
@@ -259,10 +238,7 @@ namespace List<A: Compare> {
 namespace Sorted<A: Compare> {
     fn dec(xs: List<A>) → Sorted(xs) ∨ ¬Sorted(xs) {
         match List::eq_dec(xs.sort(), xs) {
-            Inl(e) => Inl({
-                rw(-e);
-                List::sorted_sort(xs)
-            }),
+            Inl(e) => Inl({ rw(-e); List::sorted_sort(xs) }),
             Inr(no) => Inr(λ h => no(List::sort_unique(perm_refl(xs), h))),
         }
     }

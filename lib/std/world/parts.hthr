@@ -65,10 +65,7 @@ theorem Joins::given<W: Write>(
     let ⟨pieces, is, wrote⟩ := given;
     match pieces generalizing (is, wrote) {
         [] => false_elim(some(is.symm)),
-        [first, ..rest] => {
-            rw(-is, -Joins::pieces(joins, was, first, rest));
-            wrote
-        },
+        [first, ..rest] => { rw(-is, -Joins::pieces(joins, was, first, rest)); wrote },
     }
 }
 

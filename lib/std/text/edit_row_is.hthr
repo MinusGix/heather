@@ -40,21 +40,12 @@ namespace EditRow {
 
     theorem cost_is(x, y: u8): cost(x, y).toNat() = List::price(x, y) {
         match cost_known(x, y) {
-            Inl(same) => {
-                rw(same.right, same.left, List::price_same(y));
-                Refl()
-            },
-            Inr(other) => {
-                rw(other.right, List::price_other(x, y, other.left));
-                Refl()
-            },
+            Inl(same) => { rw(same.right, same.left, List::price_same(y)); Refl() },
+            Inr(other) => { rw(other.right, List::price_other(x, y, other.left)); Refl() },
         }
     }
 
-    theorem small_cost(x, y: u8): cost(x, y).toNat() <= 1 {
-        rw(cost_is(x, y));
-        List::price_le(x, y)
-    }
+    theorem small_cost(x, y: u8): cost(x, y).toNat() <= 1 { rw(cost_is(x, y)); List::price_le(x, y) }
 
     // No entry comes near the largest word.
     theorem small_entry(
@@ -107,22 +98,10 @@ namespace EditRow {
         Between {
             inside: in_p,
             new: λ k h => {
-                if here: k = p {
-                    rw(here, put_here);
-                    is_next
-                } else {
-                    rw(put_other(k, here));
-                    new(k, by omega)
-                }
+                if here: k = p { rw(here, put_here); is_next } else { rw(put_other(k, here)); new(k, by omega) }
             },
-            old: λ k after h => {
-                rw(put_other(k, λ same => by omega));
-                old(k, by omega, h)
-            },
-            corner_is: {
-                rw(is_above);
-                old(p, by omega, in_p)
-            },
+            old: λ k after h => { rw(put_other(k, λ same => by omega)); old(k, by omega, h) },
+            corner_is: { rw(is_above); old(p, by omega, in_p) },
             left_is: is_next,
         }
     }
@@ -150,10 +129,7 @@ namespace EditRow {
         let ⟨place, put, is_above, is_next⟩ := round;
         let j := s.j;
         have at: (j + 1).toNat() = j.toNat() + 1 := by omega;
-        have above_here: t.corner.toNat() = entry(s.r, j.toNat() + 1) := {
-            rw(-at);
-            is_above
-        };
+        have above_here: t.corner.toNat() = entry(s.r, j.toNat() + 1) := { rw(-at); is_above };
         have value: t.left.toNat() = (done ++ [x]).distance(ys.take((j + 1).toNat())) := {
             rw(at, is_next);
             next_entry(done, x, ys, s.r, s.corner, s.left, j.toNat(), short, short_y, inside, so_far, t.corner, above_here, _, read_index(ys, j.toNat(), _).found)
@@ -199,14 +175,8 @@ namespace EditRow {
                 rw(none, put_here);
                 next
             },
-            old: λ k after h => {
-                rw(put_other(k, λ same => by omega));
-                row(k, h)
-            },
-            corner_is: {
-                rw(take_zero(ys), List::distance_nil(done));
-                count
-            },
+            old: λ k after h => { rw(put_other(k, λ same => by omega)); row(k, h) },
+            corner_is: { rw(take_zero(ys), List::distance_nil(done)); count },
             left_is: next,
         }
     }
@@ -266,13 +236,7 @@ namespace EditRow {
         let ⟨_, filled⟩ := before;
         let ⟨put_here, put_other⟩ := put;
         ⟨by omega, λ j less => {
-            if here: j = k.toNat() {
-                rw(here, put_here);
-                by omega
-            } else {
-                rw(put_other(j, here));
-                filled(j, by omega)
-            }
+            if here: j = k.toNat() { rw(here, put_here); by omega } else { rw(put_other(j, here)); filled(j, by omega) }
         }⟩
     }
 

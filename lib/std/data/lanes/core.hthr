@@ -31,10 +31,7 @@ namespace Lanes {
 
     fn four<A>(a, b, c, d: A) → Lanes<A, 4> { Lanes::mk([a, b, c, d], Refl()) }
 
-    theorem inside<A>({ n: ℕ }, x: Lanes<A, n>, { j: ℕ }, less: j < n): j < x.items.len() {
-        rw(x.full);
-        less
-    }
+    theorem inside<A>({ n: ℕ }, x: Lanes<A, n>, { j: ℕ }, less: j < n): j < x.items.len() { rw(x.full); less }
 
     fn lane<A>({ n: ℕ }, x: Lanes<A, n>, j: ℕ, less: j < n := by omega) → A { at(x.items, j, x.inside(less)) }
 
@@ -51,10 +48,7 @@ theorem Lanes::nth_load<A>(
     xs: List<A>, i, n: ℕ, there: i + n <= xs.len(), j: ℕ,
     less: j < n,
 ): Lanes::load(xs, i, n, there).items.get(j) = xs.get(i + j) {
-    have in_it: j < xs.drop(i).take(n).len() := {
-        rw(len_take(xs.drop(i), n, by omega));
-        less
-    };
+    have in_it: j < xs.drop(i).take(n).len() := { rw(len_take(xs.drop(i), n, by omega)); less };
     nth_take(xs.drop(i), n, j, in_it).trans(nth_from(xs, i, j))
 }
 
@@ -151,10 +145,7 @@ namespace Lanes({ n: Nat }) {
         same_items(
             x,
             ext_nth(ys, x.items, Eq::trans(len_list_of(n, value), x.full), λ j h => {
-                have inside: j < n := {
-                    rw(len_list_of(n, value).symm);
-                    h
-                };
+                have inside: j < n := { rw(len_list_of(n, value).symm); h };
                 Eq::trans(nth_list_of(n, value, j, inside), all(j, inside))
             }),
             len_list_of(n, value),

@@ -46,7 +46,7 @@ theorem sum_bytes_wraps(): sum_bytes([255]) = 255 { refl }
 
 // The `for` loop is a left fold, which the specification's right fold
 // meets from any accumulator.
-theorem sum_from(xs: List<u8>): (acc: u64) → xs.foldl(λ(a: u64) (b: u8) => a + b.as_u64(), acc) = acc + byte_sum(xs) {
+theorem sum_from(xs: List<u8>): (acc: u64) → xs.foldl(λ (a: u64) (b: u8) => a + b.as_u64(), acc) = acc + byte_sum(xs) {
     match xs {
         Nil => λ acc => sym(BitVec::add_zero(64, acc)),
         Cons(x, rest) =>

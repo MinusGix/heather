@@ -57,15 +57,9 @@ namespace IncrementalCC {
     {
         let find := s.uf().find();
         match is: s.tables.app(i) {
-            None => {
-                rw(visit_unknown(s, derive, i, is));
-                Refl()
-            },
+            None => { rw(visit_unknown(s, derive, i, is)); Refl() },
             Some(x) => match hit: s.tables.lookup(find(x.fn_id), find(x.arg)) {
-                None => {
-                    rw(visit_free(s, derive, i, is, hit));
-                    Refl()
-                },
+                None => { rw(visit_free(s, derive, i, is, hit)); Refl() },
                 Some(j) => {
                     rw(visit_taken(s, derive, i, is, hit));
                     if one: i = j { Refl() } else { history_merge(s, derive, i, j) }

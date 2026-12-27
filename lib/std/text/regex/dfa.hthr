@@ -111,10 +111,7 @@ namespace Regex {
     }
 
     theorem branch_denotes(r: Regex, { b: Regex }, { w: List<ℕ> }, d: b.Denotes(w)): b ∈ r.branches() → r.Denotes(w) {
-        have itself: ∀ s: Regex, b = s → s.Denotes(w) := λ _ same => {
-            rw(-same);
-            d
-        };
+        have itself: ∀ s: Regex, b = s → s.Denotes(w) := λ _ same => { rw(-same); d };
         match r {
             Alt(_, _) with (f, g) => λ m => match m {
                 Inl(same) => itself(_, same),

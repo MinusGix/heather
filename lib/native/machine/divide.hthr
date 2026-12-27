@@ -205,18 +205,12 @@ namespace Native {
             true => {
                 have g: h + 1 = p := e;
                 have q: p = Succ(h) := by omega;
-                Inr(⟨Refl(), {
-                    rw(q);
-                    add_comm(_, _)
-                }⟩)
+                Inr(⟨Refl(), { rw(q); add_comm(_, _) }⟩)
             },
             false => {
                 have g: h + 0 = 0 := e;
                 have z: h = 0 := by omega;
-                Inl(⟨Refl(), {
-                    rw(z);
-                    Refl()
-                }⟩)
+                Inl(⟨Refl(), { rw(z); Refl() }⟩)
             },
         }
     }

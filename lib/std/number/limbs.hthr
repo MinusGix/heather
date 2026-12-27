@@ -187,10 +187,7 @@ theorem mul_limbs_value(
                 by ring(wrapped, ih, scale_limbs_value(b, x, ys));
             rw(-step);
             add_limbs_value(b, scale_limbs(x, ys), wrap_limbs(c, more));
-            ?length := {
-                rw(len_mul_limbs(c, rest, ys));
-                h
-            };
+            ?length := { rw(len_mul_limbs(c, rest, ys)); h };
         },
     }
 }
@@ -299,10 +296,7 @@ theorem carry_limbs_value({ n, base: ℕ }, { b: Mod(n) }, same: b = ↑base, lo
             have parts: ↑r + b * ↑q = ↑(low + x) := {
                 have parts: base * q + r = low + x := Nat::div_add_mod(low + x, base);
                 have whole: r + base * q = low + x := by omega;
-                have product: b * ↑q = ↑(base * q) := {
-                    rw(same);
-                    Mod::of_nat_mul(n, base, q)
-                };
+                have product: b * ↑q = ↑(base * q) := { rw(same); Mod::of_nat_mul(n, base, q) };
                 have sum: (↑r: Mod(n)) + ↑(base * q) = ↑(r + base * q) := Mod::of_nat_add(n, r, base * q);
                 rw(whole) in sum;
                 by ring(product, sum)
@@ -460,10 +454,7 @@ theorem mul_25519(xs, ys: List<ℕ>, h: ys.len() = 5):
     value_25519(mul_mod_limbs(2 ^ 51, 19, xs, ys)) = value_25519(xs) * value_25519(ys)
 {
     mul_mod_limbs_value(Refl(), xs, ys, by omega, ?wraps);
-    ?wraps := {
-        rw(h);
-        Refl()
-    };
+    ?wraps := { rw(h); Refl() };
 }
 
 theorem mul_25519_fits(
@@ -489,10 +480,7 @@ theorem mul_1305(xs, ys: List<ℕ>, h: ys.len() = 5):
     value_1305(mul_mod_limbs(2 ^ 26, 5, xs, ys)) = value_1305(xs) * value_1305(ys)
 {
     mul_mod_limbs_value(Refl(), xs, ys, by omega, ?wraps);
-    ?wraps := {
-        rw(h);
-        Refl()
-    };
+    ?wraps := { rw(h); Refl() };
 }
 
 theorem mul_1305_fits(

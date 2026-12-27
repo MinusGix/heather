@@ -78,10 +78,7 @@ namespace Linux {
         page: List<BitVec(8)>, at_, most: ℕ, bytes: List<BitVec(8)>,
         fits: at_ + most <= page.len(),
     ): in_part(page, at_, most, bytes).len() = page.len() {
-        len_put_window(page, at_, _, {
-            rw(in_buffer_length(bytes, most));
-            by omega
-        })
+        len_put_window(page, at_, _, { rw(in_buffer_length(bytes, most)); by omega })
     }
 }
 

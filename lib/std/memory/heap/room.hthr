@@ -39,26 +39,17 @@ theorem goes_up(
     low: p < count,
     small: more.toNat() <= 65,
 ): (p + more).toNat() = p.toNat() + more.toNat() {
-    have small: p.toNat() + more.toNat() <= (512 * count).toNat() := {
-        rw(fits);
-        by omega
-    };
+    have small: p.toNat() + more.toNat() <= (512 * count).toNat() := { rw(fits); by omega };
     plus(p, more, 512 * count, _, _, Refl(), Refl(), small)
 }
 
-theorem word_low_six(p: u64): (p & 63).toNat() < 64 {
-    rw(low_six(p));
-    split_64(p.toNat()).right
-}
+theorem word_low_six(p: u64): (p & 63).toNat() < 64 { rw(low_six(p)); split_64(p.toNat()).right }
 
 theorem rest_and(x: u64, low: x.toNat() < 64): 1 <= (64 - x).toNat() ∧ (64 - x).toNat() <= 65 { ⟨by omega, by omega⟩ }
 
 theorem one_and(x: u64, small: x.toNat() <= 64): 1 <= (1 + x).toNat() ∧ (1 + x).toNat() <= 65 { ⟨by omega, by omega⟩ }
 
-theorem few_zeros(x: u64): x.ctz().toNat() <= 64 {
-    rw(BitVec::ctz_toNat(x));
-    BitVec::trailing_zeros_le(64, x)
-}
+theorem few_zeros(x: u64): x.ctz().toNat() <= 64 { rw(BitVec::ctz_toNat(x)); BitVec::trailing_zeros_le(64, x) }
 
 theorem in_page_start(
     p, count: u64,

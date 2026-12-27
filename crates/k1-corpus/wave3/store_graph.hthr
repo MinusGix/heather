@@ -3,7 +3,10 @@ import store;
 import list;
 import option;
 
-struct GraphNode { value: Nat, next: List<Key> }
+struct GraphNode {
+    value: Nat,
+    next: List<Key>,
+}
 
 namespace GraphNode {
     fn bumped(n: GraphNode) → GraphNode { GraphNode::mk(n.value + 1, n.next) }

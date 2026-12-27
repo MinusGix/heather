@@ -76,7 +76,7 @@ fn untouched_by(
     match b {
         true => λ _ => Err(Refused::not_new(v)),
         false =>
-            λ p => Ok(λ vars x => chain(map_eq(λ(b: Bool) => [if b { x } else { vars(w) }, ..holds.map(set(vars, v, x))], _, _, p), map_eq(λ(xs: List<Text>) => [vars(w), ..xs], _, _, rest(vars, x)))),
+            λ p => Ok(λ vars x => chain(map_eq(λ (b: Bool) => [if b { x } else { vars(w) }, ..holds.map(set(vars, v, x))], _, _, p), map_eq(λ (xs: List<Text>) => [vars(w), ..xs], _, _, rest(vars, x)))),
     }
 }
 
@@ -98,11 +98,11 @@ record HandedOver(holds: List<ℕ>, from: ℕ, to: ℕ) {
 }
 
 theorem set_there(vars: ℕ → Text, v: ℕ, x: Text): set(vars, v, x)(v) = x {
-    map_eq(λ(b: Bool) => if b { x } else { vars(v) }, _, _, std::num::nat::same_self(v))
+    map_eq(λ (b: Bool) => if b { x } else { vars(v) }, _, _, std::num::nat::same_self(v))
 }
 
 theorem both<A>({ x, y: A }, { xs, ys: List<A> }, p: x = y, q: xs = ys): [x, ..xs] = [y, ..ys] {
-    chain(map_eq(λ(z: A) => [z, ..xs], _, _, p), map_eq(λ(zs: List<A>) => [y, ..zs], _, _, q))
+    chain(map_eq(λ (z: A) => [z, ..xs], _, _, p), map_eq(λ (zs: List<A>) => [y, ..zs], _, _, q))
 }
 
 fn head_or(d: Text, xs: List<Text>) → Text {
@@ -137,7 +137,7 @@ fn hand_on(
 ) → std::num::nat::same(v, from) = b → Result<HandedOver([v, ..holds], from, to), Refused> {
     match b {
         true =>
-            λ p => Ok(HandedOver(file = 0, after = [to, ..holds], right = λ vars text => both(chain(map_eq(λ(w: ℕ) => vars(w) ++ text, _, _, std::num::nat::same_sound(v, from, p)), flip(set_there(vars, to, vars(from) ++ text))), flip(rest_new(vars, vars(from) ++ text))))),
+            λ p => Ok(HandedOver(file = 0, after = [to, ..holds], right = λ vars text => both(chain(map_eq(λ (w: ℕ) => vars(w) ++ text, _, _, std::num::nat::same_sound(v, from, p)), flip(set_there(vars, to, vars(from) ++ text))), flip(rest_new(vars, vars(from) ++ text))))),
         false => λ _ => match later {
             Err(e) => Err(e),
             Ok(h) =>
@@ -248,7 +248,7 @@ fn complete(
     match all {
         Err(e) => Err(e),
         Ok(p) =>
-            Ok(InPlace(orders = c.orders, right = λ vars => chain(c.right(vars), map_eq(λ(vs: List<ℕ>) => vs.map(means(code, vars)), _, _, p)))),
+            Ok(InPlace(orders = c.orders, right = λ vars => chain(c.right(vars), map_eq(λ (vs: List<ℕ>) => vs.map(means(code, vars)), _, _, p)))),
     }
 }
 

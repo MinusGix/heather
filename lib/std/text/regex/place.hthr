@@ -29,14 +29,8 @@ theorem this_line_stops(
 ): this_line(w ++ more) = w {
     match w {
         [] => match stops {
-            Inl(end) => {
-                rw(end);
-                Refl()
-            },
-            Inr(⟨rest, newline⟩) => {
-                rw(newline);
-                Refl()
-            },
+            Inl(end) => { rw(end); Refl() },
+            Inr(⟨rest, newline⟩) => { rw(newline); Refl() },
         },
         [c, ..rest] with (ih) => {
             have other: ¬(c = 10) := λ same => none(Inl(same));
@@ -71,10 +65,7 @@ theorem codes_rev(t: Text): Regex::byte_codes(t.rev()) = Regex::byte_codes(t).re
 
 theorem letters_none({ t: Text }, none: ¬(Text::newline() ∈ t)): letters(t) = Regex::byte_codes(t) {
     filter_all(Regex::byte_codes(t), λ c => c != 10, λ c m => {
-        have other: ¬(c = 10) := λ same => {
-            rw(same) in m;
-            codes_plain(none, m)
-        };
+        have other: ¬(c = 10) := λ same => { rw(same) in m; codes_plain(none, m) };
         by ground(other)
     })
 }
@@ -94,20 +85,11 @@ namespace InLine {
         rw(Text::place, parts, size, take_append_len(_, _), window_drop_prefix(_, _), codes_append(v, end ++ rest), rev_append(before, u), codes_append(u.rev(), before.rev()), codes_rev(u));
         have behind: this_line(Regex::byte_codes(u).rev() ++ Regex::byte_codes(before.rev())) = Regex::byte_codes(u).rev() := this_line_stops(_, _, λ m => codes_plain(plain_u, Mem::reverse.mp(m)), match fresh {
             Inl(none) => Inl(by rw(none)),
-            Inr(⟨b, ends⟩) => Inr(⟨Regex::byte_codes(b.rev()), {
-                rw(ends, rev_append(b, [Text::newline()]));
-                Refl()
-            }⟩),
+            Inr(⟨b, ends⟩) => Inr(⟨Regex::byte_codes(b.rev()), { rw(ends, rev_append(b, [Text::newline()])); Refl() }⟩),
         });
         have ahead: this_line(Regex::byte_codes(v) ++ Regex::byte_codes(end ++ rest)) = Regex::byte_codes(v) := this_line_stops(_, _, codes_plain(plain_v), match ends {
-            Inl(⟨none, last⟩) => Inl({
-                rw(none, last);
-                Refl()
-            }),
-            Inr(newline) => Inr(⟨Regex::byte_codes(rest), {
-                rw(newline);
-                Refl()
-            }⟩),
+            Inl(⟨none, last⟩) => Inl({ rw(none, last); Refl() }),
+            Inr(newline) => Inr(⟨Regex::byte_codes(rest), { rw(newline); Refl() }⟩),
         });
         rw(behind, ahead);
         Refl()
@@ -119,14 +101,8 @@ namespace InLine {
     ): letters(u ++ v ++ end) = Regex::byte_codes(u) ++ Regex::byte_codes(v) {
         have line: u ++ v ++ end = (u ++ v) ++ end := append_assoc(u, v, end).symm;
         have last: letters(end) = [] := match h.ends {
-            Inl(⟨none, _⟩) => {
-                rw(none);
-                Refl()
-            },
-            Inr(newline) => {
-                rw(newline);
-                Refl()
-            },
+            Inl(⟨none, _⟩) => { rw(none); Refl() },
+            Inr(newline) => { rw(newline); Refl() },
         };
         rw(line, letters_append(u ++ v, end), last, letters_none(h.plain), append_nil(_));
         codes_append(u, v)
@@ -146,10 +122,7 @@ namespace InLine {
             have two := take_append_drop(w, r);
             ⟨
                 two.symm,
-                {
-                    rw(two);
-                    none
-                },
+                { rw(two); none },
                 by rw(len_take(w, r, fits), place),
             ⟩
         };
@@ -260,14 +233,8 @@ theorem line_place(
     let ⟨before, w, end, rest, is, there, fresh, plain, ends⟩ := first.whole_line(m);
     have codes: letters(line) = Regex::byte_codes(w) := {
         have last: letters(end) = [] := match ends {
-            Inl(⟨none, _⟩) => {
-                rw(none);
-                Refl()
-            },
-            Inr(newline) => {
-                rw(newline);
-                Refl()
-            },
+            Inl(⟨none, _⟩) => { rw(none); Refl() },
+            Inr(newline) => { rw(newline); Refl() },
         };
         rw(is, letters_append(w, end), last, letters_none(plain));
         append_nil(_)
@@ -292,10 +259,7 @@ theorem line_place(
     have whole: text = before ++ ((u ++ v ++ end) ++ (rest ++ more)) :=
         parts.trans(cong_fn(λ t => before ++ (t ++ (rest ++ more)), line_is));
     have at: InLine(text, before, u, v, end, rest ++ more) := InLine {
-        whole: whole, fresh: fresh, plain: {
-            rw(two) in plain;
-            plain
-        }, ends: last
+        whole: whole, fresh: fresh, plain: { rw(two) in plain; plain }, ends: last
     };
     ⟨
         before.len() + u.len(),

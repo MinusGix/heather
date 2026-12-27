@@ -157,14 +157,8 @@ namespace UnionFind {
         match n {
             0 => le_refl(0),
             m + 1 with (ih) => match eq_dec(root(m), r) {
-                Inl(yes) => {
-                    rw(members_same(root, yes));
-                    nat_lift_le(_, _, ih)
-                },
-                Inr(no) => {
-                    rw(members_other(root, no));
-                    le_succ_r(_, _, ih)
-                },
+                Inl(yes) => { rw(members_same(root, yes)); nat_lift_le(_, _, ih) },
+                Inr(no) => { rw(members_other(root, no)); le_succ_r(_, _, ih) },
             },
         }
     }
@@ -173,15 +167,9 @@ namespace UnionFind {
         match n {
             0 => match nat_succ_not_le_zero(_, inside) {},
             m + 1 with (ih) => match eq_dec(root(m), r) {
-                Inl(yes) => {
-                    rw(members_same(root, yes));
-                    nat_lift_le(_, _, nonneg(_))
-                },
+                Inl(yes) => { rw(members_same(root, yes)); nat_lift_le(_, _, nonneg(_)) },
                 Inr(no) => {
-                    have other: ¬(i = m) := λ e => {
-                        rw(e) in h;
-                        no(h)
-                    };
+                    have other: ¬(i = m) := λ e => { rw(e) in h; no(h) };
                     rw(members_other(root, no));
                     ih(by omega)
                 },
@@ -282,10 +270,7 @@ namespace UnionFind {
         { s: UnionFind }, { i: ℕ },
         rises: UnionFind::read(s.rank, i) < UnionFind::read(s.rank, UnionFind::read(s.parent, i)),
     ): ¬(i = UnionFind::read(s.parent, i)) {
-        λ e => {
-            rw(-e) in rises;
-            lt_irrefl(_, rises)
-        }
+        λ e => { rw(-e) in rises; lt_irrefl(_, rises) }
     }
 
     // 1. The root's rank is at least the number of steps to it.
@@ -395,10 +380,7 @@ namespace UnionFind {
         above: UnionFind::read(s.rank, a) < UnionFind::read(ranks, b),
         small: 2 ^ UnionFind::read(ranks, b) <= 2 ^ UnionFind::read(s.rank, a) + 2 ^ UnionFind::read(s.rank, b),
     ): Forest(UnionFind::mk(s.n, UnionFind::set(s.parent, a, b), ranks, comps), joined(root, a, b)) {
-        let at_a := UnionFind::read_set(s.parent, a, b, {
-            rw(forest.parents);
-            top_a.fst
-        });
+        let at_a := UnionFind::read_set(s.parent, a, b, { rw(forest.parents); top_a.fst });
         let elsewhere := UnionFind::read_other(s.parent, a, b);
         have old: ∀ i: ℕ, UFRoot(UnionFind::mk(s.n, UnionFind::set(s.parent, a, b), ranks, comps), i) → ¬(i = a) ∧ UFRoot(s, i) := λ i h => {
             have not_a: ¬(i = a) := λ e => {
@@ -416,40 +398,22 @@ namespace UnionFind {
         let enough: 2 ^ UnionFind::read(ranks, b) <= members(joined(root, a, b), b, s.n) :=
             le_trans(_, _, _, small, by omega);
         have large: ∀ i: ℕ, UFRoot(s, i) → ¬(i = a) → 2 ^ UnionFind::read(ranks, i) <= members(joined(root, a, b), i, s.n) := λ i h not_a => match eq_dec(i, b) {
-            Inl(same) => {
-                rw(same);
-                enough
-            },
-            Inr(other) => {
-                rw(others(i, other), members_elsewhere(root, not_a, other, s.n));
-                forest.large(i, h)
-            },
+            Inl(same) => { rw(same); enough },
+            Inr(other) => { rw(others(i, other), members_elsewhere(root, not_a, other, s.n)); forest.large(i, h) },
         };
         have more: ∀ i: ℕ, UnionFind::read(s.rank, i) <= UnionFind::read(ranks, i) := λ i => match eq_dec(i, b) {
-            Inl(same) => {
-                rw(same);
-                grows
-            },
-            Inr(other) => {
-                rw(others(i, other));
-                le_refl(_)
-            },
+            Inl(same) => { rw(same); grows },
+            Inr(other) => { rw(others(i, other)); le_refl(_) },
         };
         have edges: UFEdges(UnionFind::set(s.parent, a, b), UFStep(s.n, ranks)) := λ i inside => match eq_dec(i, a) {
-            Inl(same) => {
-                rw(same, at_a, others(a, apart));
-                (top_b.fst, Inr(above))
-            },
+            Inl(same) => { rw(same, at_a, others(a, apart)); (top_b.fst, Inr(above)) },
             Inr(other) => {
                 rw(elsewhere(i, other));
                 let edge := forest.ranked.fst(i, inside);
                 (edge.fst, match edge.snd {
                     Inl(stays) => Inl(stays),
                     Inr(rises) => Inr({
-                        rw(others(i, λ e => not_top(rises)({
-                            rw(e);
-                            top_b.snd
-                        })));
+                        rw(others(i, λ e => not_top(rises)({ rw(e); top_b.snd })));
                         lt_of_lt_of_le(_, _, _, rises, more(_))
                     }),
                 })
@@ -461,10 +425,7 @@ namespace UnionFind {
                     rw(same);
                     le_of_lt(_, _, lt_of_lt_of_le(_, _, _, lt_two_pow(_), le_trans(_, _, _, enough, members_le(_, b, s.n))))
                 },
-                Inr(other) => {
-                    rw(others(i, other));
-                    forest.ranked.snd(i, h)
-                },
+                Inr(other) => { rw(others(i, other)); forest.ranked.snd(i, h) },
             }),
             parents: len_update(s.parent, a, λ _ => b).trans(forest.parents),
             ranks: size,
@@ -540,10 +501,7 @@ namespace UnionFind {
                 zero
             },
             top: λ i h => h.snd,
-            large: λ i h => {
-                rw(UnionFind::new_rank(n, i, h.fst));
-                members_pos(_, h.fst, h.snd)
-            },
+            large: λ i h => { rw(UnionFind::new_rank(n, i, h.fst)); members_pos(_, h.fst, h.snd) },
         }
     }
 
@@ -657,10 +615,7 @@ namespace UnionFind {
                     let size := forest.large(i, ⟨inside, by ground(here, inside)⟩);
                     have rank: UnionFind::read(s.push().fst.rank, i) = UnionFind::read(s.rank, i) :=
                         UnionFind::snoc_old(s.rank, 0, s.n, i, forest.ranks, inside);
-                    have apart: ¬(grown(root, s.n, s.n) = i) := λ e => {
-                        rw(grown_new(root, s.n)) in e;
-                        by omega
-                    };
+                    have apart: ¬(grown(root, s.n, s.n) = i) := λ e => { rw(grown_new(root, s.n)) in e; by omega };
                     rw(rank, members_other(grown(root, s.n), apart), members_agree(i, s.n, λ j low => grown_old(root, low)));
                     size
                 } else {
@@ -689,10 +644,7 @@ namespace UnionFind {
             },
             Compress(_, s, _, i, inside) with (ih) => {
                 let ⟨size, ⟨root, forest⟩⟩ := ih;
-                ⟨size, ⟨root, compress_keeps(forest, {
-                    rw(size);
-                    inside
-                })⟩⟩
+                ⟨size, ⟨root, compress_keeps(forest, { rw(size); inside })⟩⟩
             },
             Push(_, s, _) with (ih) => {
                 let ⟨size, ⟨root, forest⟩⟩ := ih;
@@ -705,10 +657,7 @@ namespace UnionFind {
     theorem find_steps({ n: ℕ }, { s: UnionFind }, made: Made(n, s), { i: ℕ }, inside: i < n): s.steps(i) <= n.log2() {
         let ⟨size, ⟨root, forest⟩⟩ := made_forest(made);
         rw(-size);
-        steps_le_log2(forest, {
-            rw(size);
-            inside
-        })
+        steps_le_log2(forest, { rw(size); inside })
     }
 
     // The same without counting: `find` finds the same root if it may only climb
@@ -720,10 +669,7 @@ namespace UnionFind {
         inside: i < n,
     ): UnionFind::walk(n.log2(), s.parent, i) = s.find(i) {
         let ⟨size, ⟨root, forest⟩⟩ := made_forest(made);
-        let top := s.find_is_root(i, forest.ranked, {
-            rw(size);
-            inside
-        });
+        let top := s.find_is_root(i, forest.ranked, { rw(size); inside });
         walk_enough(s.n, n.log2(), i, top.snd, find_steps(made, inside))
     }
 
@@ -746,14 +692,8 @@ namespace UnionFind {
             both(s.inside(a), s.inside(b)),
             λ k => k <= 2 * n.log2(),
             λ yes => {
-                have in_a: a < n := {
-                    rw(-size);
-                    leb_reflects(Succ(a), s.n).yes(both_left(_, _, yes))
-                };
-                have in_b: b < n := {
-                    rw(-size);
-                    leb_reflects(Succ(b), s.n).yes(both_right(_, _, yes))
-                };
+                have in_a: a < n := { rw(-size); leb_reflects(Succ(a), s.n).yes(both_left(_, _, yes)) };
+                have in_b: b < n := { rw(-size); leb_reflects(Succ(b), s.n).yes(both_right(_, _, yes)) };
                 let first := find_steps(made, in_a);
                 let second := find_steps(Compress(_, s, made, a, in_a), in_b);
                 by omega

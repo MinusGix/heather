@@ -156,10 +156,7 @@ namespace Native {
         xs: List<ℕ × Source>,
     ): ∀ p: Balance, sum_of(at, xs) = Some(p) → Worth(env, p, total_of(value, xs)) {
         match xs {
-            [] => λ p is => {
-                rw(-(Option::some_inj(_, _, is)));
-                worth_just(env, 0)
-            },
+            [] => λ p is => { rw(-(Option::some_inj(_, _, is))); worth_just(env, 0) },
             [x, ..rest] with (ih) => λ p is => {
                 have whole: times_and(x.fst, at(x.snd), sum_of(at, rest)) = Some(p) := is;
                 match one: at(x.snd) {
@@ -272,10 +269,7 @@ namespace Native {
         ∀ p: Balance, known_sum_at(k) = Some(p) → Worth(env, p, a)
     {
         match k {
-            sum(q) => λ p is => {
-                rw(-(Option::some_inj(_, _, is)));
-                h
-            },
+            sum(q) => λ p is => { rw(-(Option::some_inj(_, _, is))); h },
             test(_, _) => λ p no => Option::none_ne_some(p, no, _),
             nothing => λ p no => Option::none_ne_some(p, no, _),
         }
@@ -364,18 +358,9 @@ namespace Native {
             first(k) => known_sum_means(_, _, nth_means(env, us)(start, v0, starts, k)),
             now(k) => known_sum_means(_, _, nth_means(env, vs)(ks, v, now_, k)),
             place(n) => place_means(h, n),
-            spent_before => λ p is => {
-                rw(-(Option::some_inj(_, _, is)));
-                before_is
-            },
-            spent => λ p is => {
-                rw(-(Option::some_inj(_, _, is)));
-                spent_is
-            },
-            constant => λ p is => {
-                rw(-(Option::some_inj(_, _, is)));
-                worth_just(env, 1)
-            },
+            spent_before => λ p is => { rw(-(Option::some_inj(_, _, is))); before_is },
+            spent => λ p is => { rw(-(Option::some_inj(_, _, is))); spent_is },
+            constant => λ p is => { rw(-(Option::some_inj(_, _, is))); worth_just(env, 1) },
         }
     }
 }

@@ -176,10 +176,7 @@ namespace Fits({ count: u64 }, { s: Pages(count) }, { live, mine: Blocks }) {
                 have ⟨not, own⟩ := old(c, m, there);
                 holds_after(f.holds(c, m, own), ⟨λ _ here => with_other(live, b, None, c, not).trans(here), λ i large low here => Eq::trans(
                     with_other(live, b, None, _, λ same => match zero_or_more(i) {
-                        Inl(first) => {
-                            rw(first) in same;
-                            not(Eq::trans(at_first(c), same))
-                        },
+                        Inl(first) => { rw(first) in same; not(Eq::trans(at_first(c), same)) },
                         Inr(some) =>
                             none_or_some(Eq::trans(f.inner(c, m, i, own, large, some, low), cong(mine, _, _, same).trans(had))),
                     }),
@@ -255,10 +252,7 @@ theorem pages_here(live: Blocks, b: ℕ, o: Option<u64>, k: ℕ): ∀ i < k, wit
     match k {
         0 => λ i no => false_elim(nat_succ_not_le_zero(_, no)),
         j + 1 with (ih) => λ i low => match eq_dec(i, j) {
-            Inl(last) => {
-                rw(last);
-                with_here(with_pages(live, b, o, j), b + 512 * j, o)
-            },
+            Inl(last) => { rw(last); with_here(with_pages(live, b, o, j), b + 512 * j, o) },
             Inr(not) =>
                 with_other(with_pages(live, b, o, j), b + 512 * j, o, b + 512 * i, λ same => not(same_step(same))).trans(ih(i, by omega)),
         },

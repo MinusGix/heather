@@ -293,8 +293,8 @@ theorem utf8_split_newline(cs: List<Char>):
                 };
                 rw(Utf8::decode_encode_char(c, Utf8::encode_chars(rest)), Utf8::decode_encode_char('\n', b)) in step;
                 have pair := Option::some_inj(_, _, step);
-                have is_c: c = '\n' := cong(λ(p: Char × Text) => p.fst, _, _, pair);
-                have is_rest: Utf8::encode_chars(rest) = b := cong(λ(p: Char × Text) => p.snd, _, _, pair);
+                have is_c: c = '\n' := cong(λ (p: Char × Text) => p.fst, _, _, pair);
+                have is_rest: Utf8::encode_chars(rest) = b := cong(λ (p: Char × Text) => p.snd, _, _, pair);
                 ⟨[], rest, by rw(is_c), Refl(), is_rest⟩
             },
             [byte, ..a_rest] => {
@@ -328,13 +328,10 @@ theorem utf8_split_newline(cs: List<Char>):
                     let ⟨cs1, cs2, split, e1, e2⟩ := ih(a.drop(k), b, tail);
                     ⟨
                         [c, ..cs1],
-                        cs2,
-                        by rw(split),
-                        {
-                            rw(Utf8::encode_chars, front, e1);
-                            take_append_drop(a, k)
-                        },
-                        e2,
+                            cs2,
+                            by rw(split),
+                            { rw(Utf8::encode_chars, front, e1); take_append_drop(a, k) },
+                            e2,
                     ⟩
                 }
             },
@@ -350,10 +347,7 @@ theorem utf8_split_full(s: String, a, b: Text, full: a.Full(), is: Utf8::encode(
         ∧ (sa.chars = [] ∨ ∃ line: List<Char>, sa.chars = line ++ ['\n'])
 {
     match full_ends_newline(a, full) {
-        Inl(empty) => {
-            rw(empty) in is;
-            ⟨"", s, Refl(), empty.symm, is, Inl(Refl())⟩
-        },
+        Inl(empty) => { rw(empty) in is; ⟨"", s, Refl(), empty.symm, is, Inl(Refl())⟩ },
         Inr(⟨before, is_a⟩) => {
             rw(is_a, append_assoc(before, [10], b)) in is;
             let ⟨cs1, cs2, split, e1, e2⟩ := utf8_split_newline(s.chars, before, b, is);
@@ -367,10 +361,7 @@ theorem utf8_split_full(s: String, a, b: Text, full: a.Full(), is: Utf8::encode(
             ⟨
                 sa,
                 sb,
-                {
-                    rw(split, append_assoc(cs1, ['\n'], cs2));
-                    Refl()
-                },
+                { rw(split, append_assoc(cs1, ['\n'], cs2)); Refl() },
                 enc_a,
                 e2,
                 Inr(⟨cs1, Refl()⟩),
@@ -514,10 +505,7 @@ theorem first_piece_before_newline(values: Values(), c: Char, a, b: List<Char>):
         }
     };
     ⟨
-        {
-            rw(Automaton::first_piece_is, Automaton::first_piece_is, same);
-            Refl()
-        },
+        { rw(Automaton::first_piece_is, Automaton::first_piece_is, same); Refl() },
         {
             rw(Automaton::first_piece_is, eq_ab);
             match Rules::longest(a.map(Char::stands_for))(Automaton::start(values.may_end()).after(c.stands_for())) generalizing (bound) {
@@ -601,10 +589,7 @@ theorem pieces_split_newline(a, b: List<Char>, values: Values()):
             };
             have ⟨later_pieces, later_vals⟩ := pieces_split_newline(rest.drop(fp.len), b, fp.kind.then_in(values));
             rw(cut_ab, cut_a, t_ab, t_a, d_ab, d_a, later_pieces);
-            ⟨Refl(), {
-                rw(values_after);
-                later_vals
-            }⟩
+            ⟨Refl(), { rw(values_after); later_vals }⟩
         },
     }
 }
@@ -654,18 +639,9 @@ theorem split_line_tokens_depth(sa, sb: String, ends: sa.chars = [] ∨ ∃ line
 {
     match ends {
         Inl(empty) => {
-            have p_empty: pieces(sa.chars, []) = [] := {
-                rw(empty, pieces);
-                Refl()
-            };
-            have tok_empty: tokens(sa).len() = 0 := {
-                rw(tokens, p_empty);
-                Refl()
-            };
-            have md_empty: max_depth([], pieces(sa.chars, [])) = 0 := {
-                rw(p_empty);
-                Refl()
-            };
+            have p_empty: pieces(sa.chars, []) = [] := { rw(empty, pieces); Refl() };
+            have tok_empty: tokens(sa).len() = 0 := { rw(tokens, p_empty); Refl() };
+            have md_empty: max_depth([], pieces(sa.chars, [])) = 0 := { rw(p_empty); Refl() };
             rw(tok_empty, md_empty, empty);
             ⟨by omega, λ _ h => h, λ no => false_elim(by omega), λ h => h⟩
         },
@@ -743,7 +719,7 @@ theorem small_file_of_len<R: Read, D: Files<R>>(
         (Ok(file), _) => λ p there => {
             have all := Read::all_is(file);
             have text_eq: Read::all(file).fst.text = texts_of(coming(file)).flatten() :=
-                cong(λ(r: Reading) => r.text, _, _, all);
+                cong(λ (r: Reading) => r.text, _, _, all);
             have le := mem_len_le_flatten(texts_of(coming(file)), p, there);
             rw(-text_eq) in le;
             by omega
@@ -890,7 +866,7 @@ theorem count_from_whole<R: Read>(from: R):
     ∀ all, k: u64, count_from(from, all) = Ok(Counted::found(k)) → Read::all(from).fst.trouble = None
 {
     Read::induct(
-        λ(from: R) => ∀ all, k: u64, count_from(from, all) = Ok(Counted::found(k)) → Read::all(from).fst.trouble = None,
+        λ (from: R) => ∀ all, k: u64, count_from(from, all) = Ok(Counted::found(k)) → Read::all(from).fst.trouble = None,
         λ from later all k ok => {
             rw(count_from_next(from, all)) in ok;
             rw(Read::all_next(from));
@@ -1004,7 +980,7 @@ theorem count_from_right<R: WholeLines>(from: R):
         }
 {
     Read::induct(
-        λ(from: R) => ∀ all: u64, ∀ text: String,
+        λ (from: R) => ∀ all: u64, ∀ text: String,
         SmallPieces(from)
             → Read::all(from).fst.trouble = None
             → Read::all(from).fst.text = Utf8::encode(text)
@@ -1063,7 +1039,7 @@ theorem count_from_right<R: WholeLines>(from: R):
                                 Inr(last) => {
                                     have nothing := nothing_left(after, last);
                                     have rest_empty: Read::all(after).fst.text = b"" :=
-                                        cong(λ(r: Reading) => r.text, _, _, nothing);
+                                        cong(λ (r: Reading) => r.text, _, _, nothing);
                                     have t_is: Utf8::encode(text) = t := {
                                         rw(rest_empty, append_nil(t)) in is_utf8';
                                         is_utf8'.symm
@@ -1463,13 +1439,7 @@ theorem hlex_on_linux<I: Fetch, O: TakesPart, E: Write>(
     }
 } {
     have p := hlex_promises(name, text, input, out, errors, disk, LineDisk::small_pieces(disk, name), utf8);
-    if zero: _ {
-        rw(Condition::taken(zero)) in p;
-        p
-    } else {
-        rw(Condition::skipped(zero)) in p;
-        p
-    }
+    if zero: _ { rw(Condition::taken(zero)) in p; p } else { rw(Condition::skipped(zero)) in p; p }
 }
 
 // With any argument count other than 1, `hlex` leaves `out` untouched and exits with 2; if `errors`
@@ -1506,16 +1476,10 @@ theorem hlex_usage<I: Fetch, R: WholeLines, D: Files<R>, O: TakesPart, E: Writes
             },
         }
     };
-    have closed_eq: buf.close() = (Ok(()), to) := {
-        rw(Buffered::close, Buffered::flush, Buffered::send);
-        Refl()
-    };
+    have closed_eq: buf.close() = (Ok(()), to) := { rw(Buffered::close, Buffered::flush, Buffered::send); Refl() };
     rw(run, started, main_usage);
     match w: E.write(errors, b"usage: hlex FILE\n") generalizing (gave_usage) {
-        (Ok(_), after_err) => {
-            rw(closed_eq, ends);
-            ⟨Refl(), Refl(), λ _ => Given::tells(gave_usage)⟩
-        },
+        (Ok(_), after_err) => { rw(closed_eq, ends); ⟨Refl(), Refl(), λ _ => Given::tells(gave_usage)⟩ },
         (Err(why), _) => {
             rw(closed_eq, ends);
             ⟨Refl(), Refl(), λ room => false_elim(Given::refused(gave_usage, room))⟩

@@ -118,10 +118,7 @@ namespace Heap<A: Compare> {
                     let ⟨yc, yd, oc, od⟩ := hk;
                     if le: x <= y {
                         ⟨
-                            {
-                                rw(items_merge(b, node(c, y, d)));
-                                below_add(xb, below_top(le, hk))
-                            },
+                            { rw(items_merge(b, node(c, y, d))); below_add(xb, below_top(le, hk)) },
                             xa,
                             into_b(node(c, y, d), ob, hk),
                             oa,
@@ -263,10 +260,7 @@ namespace Tree<K: Compare, V> {
                     if le: a <= k {
                         ⟨
                             λ b up => {
-                                have other: ¬(b = a) := λ e => {
-                                    rw(e) in up;
-                                    same(K.eq_of_le(le, up))
-                                };
+                                have other: ¬(b = a) := λ e => { rw(e) in up; same(K.eq_of_le(le, up)) };
                                 rw(map_insert(l, a, w, in_left), FinMap::get_insert(l.map(), a, w, b));
                                 Condition::skipped(other).trans(below(b, up))
                             },
@@ -278,10 +272,7 @@ namespace Tree<K: Compare, V> {
                         ⟨
                             below,
                             λ b down => {
-                                have other: ¬(b = a) := λ e => {
-                                    rw(e) in down;
-                                    le(down)
-                                };
+                                have other: ¬(b = a) := λ e => { rw(e) in down; le(down) };
                                 rw(map_insert(r, a, w, in_right), FinMap::get_insert(r.map(), a, w, b));
                                 Condition::skipped(other).trans(above(b, down))
                             },

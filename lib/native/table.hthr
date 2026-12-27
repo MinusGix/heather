@@ -46,10 +46,7 @@ namespace Native {
 
     fn Has<A>(o: Option<A>) → Sort { o.IsSome() }
 
-    theorem has_same<A>(o, p: Option<A>, q: p = o, h: Has(o)): Has(p) {
-        rw(q);
-        h
-    }
+    theorem has_same<A>(o, p: Option<A>, q: p = o, h: Has(o)): Has(p) { rw(q); h }
 
     theorem below_next_le(m, n: ℕ, h: m <= n): m < Succ(n) { by omega }
 
@@ -135,10 +132,7 @@ namespace Native {
         }
 
         theorem get_has<A>(t: Table<A>, n: ℕ, h: n < t.size): Has(t.get(n)) {
-            have hlen: sub(t.size, Succ(n)) < t.list.to_list().len() := {
-                rw(-SkewList::len_eq(t.list));
-                by omega
-            };
+            have hlen: sub(t.size, Succ(n)) < t.list.to_list().len() := { rw(-SkewList::len_eq(t.list)); by omega };
             have ⟨a, ha⟩ := nth_present(t.list.to_list(), sub(t.size, Succ(n)), Squash::mk(hlen));
             rw(get_there(t, n, h), SkewList::get_eq(t.list, sub(t.size, Succ(n))), ha);
             ()

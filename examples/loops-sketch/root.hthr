@@ -98,10 +98,7 @@ namespace Walk {
             inside: by ground(is, low),
             same: by ground(is, leads.same(at.toNat(), inside), same),
             enough: match enough {
-                Inl(few) => Inl({
-                    rw(is);
-                    by omega
-                }),
+                Inl(few) => Inl({ rw(is); by omega }),
                 Inr(own) => match higher(own) {},
             },
         }

@@ -367,28 +367,19 @@ namespace HashMap<K: Hash + Compare, V> {
         old = was.map().get(k) ∧ m.map() = was.map().insert(k, v)
     } { m.inserted(k, v) }
 
-    theorem get_new(k: K): (new<K, V>).get(k) = None {
-        rw(get_map, map_new);
-        FinMap::get_empty(k)
-    }
+    theorem get_new(k: K): (new<K, V>).get(k) = None { rw(get_map, map_new); FinMap::get_empty(k) }
 
     theorem get_insert(m: HashMap<K, V>, k: K, v: V, a: K): {
         let was := m;
         let _ := m.insert(k, v);
         m.get(a) = if a = k { Some(v) } else { was.get(a) }
-    } {
-        rw(get_map, m.map_insert(k, v).right, m.get_map(a));
-        FinMap::get_insert(m.map(), k, v, a)
-    }
+    } { rw(get_map, m.map_insert(k, v).right, m.get_map(a)); FinMap::get_insert(m.map(), k, v, a) }
 
     theorem get_remove(m: HashMap<K, V>, k: K, a: K): {
         let was := m;
         let _ := m.remove(k);
         m.get(a) = if a = k { None } else { was.get(a) }
-    } {
-        rw(get_map, m.map_remove(k).right, m.get_map(a));
-        FinMap::get_remove(m.map(), k, a)
-    }
+    } { rw(get_map, m.map_remove(k).right, m.get_map(a)); FinMap::get_remove(m.map(), k, a) }
 
     // The level follows from the number of entries.
     theorem level_least({ m, n: HashMap<K, V> }, same: m.table.count = n.table.count): m.level <= n.level {
@@ -400,10 +391,7 @@ namespace HashMap<K: Hash + Compare, V> {
     // and whatever was removed in between.
     theorem ext({ m, n: HashMap<K, V> }, same: m.map() = n.map()): m = n {
         // workaround: [[by-rw-refuses-an-open-universe]]. `by rw(…)` alone would do.
-        have counts: m.table.count = n.table.count := {
-            rw(m.size_map, n.size_map, same);
-            Refl()
-        };
+        have counts: m.table.count = n.table.count := { rw(m.size_map, n.size_map, same); Refl() };
         have least: m.level <= n.level := level_least(counts);
         have least_too: n.level <= m.level := level_least(counts);
         have levels: m.level = n.level := by omega;

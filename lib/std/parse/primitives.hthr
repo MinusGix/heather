@@ -79,10 +79,7 @@ namespace Parser<T> {
         λ _ begin here => {
             have none: begin.item().bind(pick) = None := match more {
                 [] => by rw(Cursor::rest_empty_iff.mp(here)),
-                [x, ..later] => {
-                    rw(Cursor::rest_iff.mp(here).left);
-                    h(x, later, Refl())
-                },
+                [x, ..later] => { rw(Cursor::rest_iff.mp(here).left); h(x, later, Refl()) },
             };
             rw(recognize, none);
             ⟨_, Refl(), Refl()⟩

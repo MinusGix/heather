@@ -79,10 +79,7 @@ theorem Growing::first_page_right(
             have long2: Growing::put(g, 0, 0).long.toNat() = 512 :=
                 cong(λ (x: u64) => x.toNat(), _, _, p.long).trans(long);
             Began {
-                held: {
-                    rw(long2);
-                    no_pieces(p.here)
-                },
+                held: { rw(long2); no_pieces(p.here) },
                 long: up_to_page(long2),
                 grew: more.grew.then(Grew_from::same(p.long, p.linux)).weaken(le_of_leb(0, 1 + 0, Refl()), le_refl(0))
             }
@@ -149,10 +146,7 @@ fn enough_for_is(n: u64, small: n.toNat() <= Space::most) → EnoughFor(n, large
     EnoughFor::mk(
         all,
         some,
-        {
-            rw(enough_for);
-            with_table_pages(_, low)
-        },
+        { rw(enough_for); with_table_pages(_, low) },
         most,
     )
 }
@@ -197,10 +191,7 @@ theorem Block::older(
     have h_small := h.small;
     have fits: h0.long.toNat() + 512 * count.toNat() <= Space::most := by omega;
     have blocks_: ∀ c: ℕ, look(t.qs)(c) = (look(ps).with (b.toNat(), Some(t.found)))(c) := λ c => Eq::trans(t.blocks(c), match eq_dec(c, b.toNat()) {
-        Inl(is) => {
-            rw(is);
-            Eq::trans(Contents::here(_, _, Some(t.found)), Contents::here(_, _, Some(t.found)))
-        },
+        Inl(is) => { rw(is); Eq::trans(Contents::here(_, _, Some(t.found)), Contents::here(_, _, Some(t.found))) },
         Inr(not) =>
             Contents::other(_, _, Some(t.found), not).trans(same(c).trans(Contents::other(_, _, Some(t.found), not).symm)),
     });
@@ -443,10 +434,7 @@ theorem Growing::take_new_right(
                 let no: NoPiece(h, 1, Growing::begin(h).snd) := b;
                 NoNew::mk(no.still.holds(holds), no.still.grew, match no.why {
                     Inl(said) => No_more::refused(h.long, 1, small_page(n, small), said),
-                    Inr(over) => {
-                        rw(-no.still.long) in over;
-                        No_more::large(over_page(over))
-                    },
+                    Inr(over) => { rw(-no.still.long) in over; No_more::large(over_page(over)) },
                 })
             },
             true => {
@@ -689,10 +677,7 @@ theorem Growing::put_word_right(
     have from := f.from;
     let c: u64 := BitVec::ofNat(b.toNat() - p.start);
     have c_is: c.toNat() = b.toNat() - p.start := BitVec::toNat_ofNat(64, _, by omega);
-    have mine: p.heap.block(c.toNat()) = Some(ws) := {
-        rw(c_is);
-        f.is.symm.trans(had)
-    };
+    have mine: p.heap.block(c.toNat()) = Some(ws) := { rw(c_is); f.is.symm.trans(had) };
     have there2: b.toNat() + i.toNat() < h.space.words.len() := by omega;
     piece_wrote(
         h,
@@ -711,10 +696,7 @@ theorem Growing::put_word_right(
         low,
         there2,
         Growing::put(h, b + i, x),
-        {
-            rw(words);
-            cong(λ (k: ℕ) => h.space.words.replace(k, x), _, _, sum)
-        },
+        { rw(words); cong(λ (k: ℕ) => h.space.words.replace(k, x), _, _, sum) },
         long,
         linux,
     )
@@ -1128,10 +1110,7 @@ theorem out_of_room_repeat_zero(
 theorem not_at_frontier_skip_zero: ¬At_frontier(0, Space::request(512, 1)) {
     λ h => {
         have first_val: Space::first.toNat() = 0x10_0000_0000 := Refl();
-        have addr512: Space::address(512).toNat() = Space::first.toNat() + 4096 := {
-            rw(Space::address);
-            by omega
-        };
+        have addr512: Space::address(512).toNat() = Space::first.toNat() + 4096 := { rw(Space::address); by omega };
         rw(At_frontier, Space::request) in h;
         have eq_ := h.left;
         by omega
@@ -1183,10 +1162,7 @@ theorem out_of_room_skip_zero(
                         by omega
                     };
                     have at_zero: at.toNat() = 0 := by omega;
-                    have addr_at: Space::address(at).toNat() = Space::first.toNat() := {
-                        rw(Space::address);
-                        by omega
-                    };
+                    have addr_at: Space::address(at).toNat() = Space::first.toNat() := { rw(Space::address); by omega };
                     by omega
                 },
                 [a0, ..tail] => {

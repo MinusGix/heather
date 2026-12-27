@@ -8,10 +8,7 @@ import self::loop;
 import self::words;
 
 namespace List<A: AddCommMonoid> {
-    theorem sum_start({ xs: List<A> }): 0 + (∑ x ∈ xs.drop(0), x) ≈ ∑ x ∈ xs, x {
-        rw(drop_zero(xs));
-        A.zero_add(_)
-    }
+    theorem sum_start({ xs: List<A> }): 0 + (∑ x ∈ xs.drop(0), x) ≈ ∑ x ∈ xs, x { rw(drop_zero(xs)); A.zero_add(_) }
 
     theorem sum_next(
         { xs: List<A> }, { i, next: ℕ }, { h: i < xs.len() }, { sum, all: A },

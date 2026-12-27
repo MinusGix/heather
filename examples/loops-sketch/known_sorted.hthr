@@ -86,7 +86,7 @@ theorem contains_answers(
     };
     ?round := λ i now h so_far => {
         apply or_same_answers(now);
-        ?yes := λ here => ⟨i.toNat(), by omega, chain(flip(num_is(_)), cong(λ(x: u32) => x.toNat(), _, _, here))⟩;
+        ?yes := λ here => ⟨i.toNat(), by omega, chain(flip(num_is(_)), cong(λ (x: u32) => x.toNat(), _, _, here))⟩;
         ?no := λ here => {
             have other: ¬num(xs, i.toNat()) = c.toNat() :=
                 λ same => here(BitVec::toNat_inj(_, _, chain(num_is(_), same)));
@@ -112,7 +112,7 @@ theorem contains_sorted_answers(
     if there: lower_bound(xs, c, n, fits) < n {
         have least := others(_, le_refl(_), there);
         apply same_answers;
-        ?yes := λ here => ⟨lower_bound(xs, c, n, fits).toNat(), there, chain(flip(num_is(_)), cong(λ(x: u32) => x.toNat(), _, _, here))⟩;
+        ?yes := λ here => ⟨lower_bound(xs, c, n, fits).toNat(), there, chain(flip(num_is(_)), cong(λ (x: u32) => x.toNat(), _, _, here))⟩;
         ?no := λ here has => {
             let ⟨k, less, same⟩ := has;
             if before: k < lower_bound(xs, c, n, fits).toNat() {

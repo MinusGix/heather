@@ -213,10 +213,7 @@ theorem inc_if_lt_to_nat<C>(
     step_value(f, F, d, x, lim, one, unit, h).trans(succ_add_one(f(x)))
 }
 
-theorem smaller(i, j, n: ℕ, h: i < n, e: j = Succ(i)): sub(n, j) < sub(n, i) {
-    rw(e);
-    sub_succ_lt(n, i, h)
-}
+theorem smaller(i, j, n: ℕ, h: i < n, e: j = Succ(i)): sub(n, j) < sub(n, i) { rw(e); sub_succ_lt(n, i, h) }
 
 theorem inc_if_lt_dec_or_done<C>(f: C → ℕ, F: ℕ → Sort, d: NatArith<C>(f, F), i, n, one: C, unit: f(one) = 1):
     sub(f(n), f(inc_if_lt(f, F, d, i, n, one, unit))) < sub(f(n), f(i)) ∨ f(n) <= f(i)

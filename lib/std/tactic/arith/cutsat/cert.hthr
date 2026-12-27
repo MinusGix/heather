@@ -809,10 +809,7 @@ theorem int_sub_eq_zero(a, b: Int, h: a = b): engine_iadd(a, ineg(b)) = OfNat(0)
 
 theorem nat_eq_of_same_true(a, b: ℕ, h: same(a, b)): a = b { same_sound(a, b, h) }
 
-theorem nat_same_true_of_eq(a, b: ℕ, h: a = b): same(a, b) {
-    rw(-h);
-    same_self(a)
-}
+theorem nat_same_true_of_eq(a, b: ℕ, h: a = b): same(a, b) { rw(-h); same_self(a) }
 
 theorem nat_ne_of_same_false(a, b: ℕ, h: same(a, b) = false): a = b → Empty {
     λ (p: a = b) => impossible(Eq::trans(h, nat_same_true_of_eq(a, b, p)))
@@ -858,10 +855,7 @@ theorem bool_or_true_imp(a, b: Bool): (a = false → b = true) → either(a, b) 
     }
 }
 
-theorem bool_not_is_true_of_false(b: Bool, h: b = false): Truth(b) → Empty {
-    rw(h);
-    λ (e: Empty) => e
-}
+theorem bool_not_is_true_of_false(b: Bool, h: b = false): Truth(b) → Empty { rw(h); λ (e: Empty) => e }
 
 theorem bool_split_goal<G>(b: Bool): (b = true → G) → (b = false → G) → G {
     match b {
@@ -919,10 +913,7 @@ theorem intSameSelf(a: Int): intSame(a, a) {
     }
 }
 
-theorem int_same_true_of_eq(a, b: Int, h: a = b): intSame(a, b) {
-    rw(-h);
-    intSameSelf(a)
-}
+theorem int_same_true_of_eq(a, b: Int, h: a = b): intSame(a, b) { rw(-h); intSameSelf(a) }
 
 theorem int_ne_of_same_false(a, b: Int, h: intSame(a, b) = false): a = b → Empty {
     λ (e: a = b) => impossible(Eq::trans(h, int_same_true_of_eq(a, b, e)))
@@ -1605,10 +1596,7 @@ theorem db_rebuild_eq(b: ℕ, m, even, odd: NatMap<CAtom>, i: ℕ): db_rebuild(b
     }
 }
 
-theorem int_le_of_leb_true(a, b: Int, h: ile(a, b)): Truth(ile(a, b)) {
-    rw(h);
-    Triv
-}
+theorem int_le_of_leb_true(a, b: Int, h: ile(a, b)): Truth(ile(a, b)) { rw(h); Triv }
 
 theorem int_lt_of_leb_false(a, b: Int, h: ile(a, b) = false): Truth(ile(a, b)) → Empty {
     bool_not_is_true_of_false(ile(a, b), h)
@@ -1639,10 +1627,7 @@ theorem diffNonpos(i, j: ℕ): leb(i, j) → ile(diff(i, j), OfNat(0)) {
     }
 }
 
-theorem transportLe(x, y: Int, h: x = y, g: ile(y, OfNat(0))): ile(x, OfNat(0)) {
-    rw(h);
-    g
-}
+theorem transportLe(x, y: Int, h: x = y, g: ile(y, OfNat(0))): ile(x, OfNat(0)) { rw(h); g }
 
 theorem int_sub_le_zero(a, b: Int): ile(a, b) → ile(engine_iadd(a, ineg(b)), OfNat(0)) {
     match a {
@@ -3003,10 +2988,7 @@ theorem divideRow(
 
 fn DvdRow(d: ℕ, p: CPoly, e: ℕ → Int) → Sort { engine_denote(CDvd(d, p), e) }
 
-theorem castDvd(a, b: ℕ, p: CPoly, e: ℕ → Int, h: DvdRow(a, p, e), g: a = b): DvdRow(b, p, e) {
-    rw(-g);
-    h
-}
+theorem castDvd(a, b: ℕ, p: CPoly, e: ℕ → Int, h: DvdRow(a, p, e), g: a = b): DvdRow(b, p, e) { rw(-g); h }
 
 theorem scaledFactor(d: ℕ, p: CPoly, k: Int, e: ℕ → Int, h: DvdRow(d, p, e)):
     linear_eval(linear_scale(p, k), e) = engine_imul(OfNat(d), engine_imul(k, h.snd.witness))

@@ -55,10 +55,7 @@ theorem Growing::give_piece_right(
     });
     let part := h.space.part(start, size);
     have part_long: part.len() = size.toNat() := Space::part_len(h.space, start, size, h.has(t.there));
-    have words: part = p.words() := Space::part_is(h.space, start, size).trans({
-        rw(is, big);
-        mine.here
-    });
+    have words: part = p.words() := Space::part_is(h.space, start, size).trans({ rw(is, big); mine.here });
     let gone := p.heap.give(c.toNat(), ws.len());
     have says: gone.room = Room::give(p.heap.room, c, n) := State::give_says(p.heap, c, n, ws, had, size_is);
     let after := Growing::give_piece(h, start, p.count, c, n, t);
@@ -76,10 +73,7 @@ theorem Growing::give_piece_right(
     let q := Piece::mk(p.start, p.count, gone);
     Without {
         qs: ps.replace(i, q),
-        held: {
-            rw(now);
-            held.changed(i, p, q, at, Refl(), Refl(), _, here, others)
-        },
+        held: { rw(now); held.changed(i, p, q, at, Refl(), Refl(), _, here, others) },
         blocks: λ d => look_changed(ps, held.order, i, p, q, at, Refl(), Refl(), c.toNat(), State::block_low(p.heap, _, ws, had), None, State::give_right(p.heap, c.toNat(), ws, had), d),
         same_len: length_replace(_, _, _),
         long: Refl(),

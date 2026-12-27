@@ -107,10 +107,7 @@ theorem Option::bind_some_iff<A, B>({ o: Option<A> }, { f: A → Option<B> }, { 
 {
     ⟨
         Option::bind_some(o, f, b),
-        λ ⟨a, ho, hf⟩ => {
-            rw(ho);
-            hf
-        },
+        λ ⟨a, ho, hf⟩ => { rw(ho); hf },
     ⟩
 }
 

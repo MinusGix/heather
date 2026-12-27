@@ -406,10 +406,7 @@ theorem doubled::eq(k: ℕ): doubled(k) = pow(2, k) {
     }
 }
 
-theorem doubled::pos(k: ℕ): 0 < doubled(k) {
-    rw(doubled::eq(k));
-    pow_two_pos(k)
-}
+theorem doubled::pos(k: ℕ): 0 < doubled(k) { rw(doubled::eq(k)); pow_two_pos(k) }
 
 theorem doubled::reaches(n: ℕ): n <= doubled(n.width()) {
     have above: n < pow(2, n.width()) := lt_pow_width(n);

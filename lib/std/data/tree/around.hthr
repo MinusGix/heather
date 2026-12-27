@@ -55,10 +55,7 @@ namespace InOrder<K: Compare, V: Type> {
                 ⟨
                     ⟨λ a m => first(a, mem_append_l(a, _, _, m)), left⟩,
                     λ a m => match m {
-                        Inl(same) => {
-                            rw(same);
-                            first(k, mem_append_r(k, _, _, Inl(Refl())))
-                        },
+                        Inl(same) => { rw(same); first(k, mem_append_r(k, _, _, Inl(Refl()))) },
                         Inr(m) => below(a, m),
                     },
                     right,
@@ -180,10 +177,7 @@ theorem InOrder::lookup_mem<K: Compare, V>(xs: List<K × V>, a: K, v: V):
     match xs {
         [] => λ _ none => match none {},
         [e, ..t] with (ih) => λ h m => match m {
-            Inl(same) => {
-                rw(-same);
-                by ground(K.eq_bit(a, a))
-            },
+            Inl(same) => { rw(-same); by ground(K.eq_bit(a, a)) },
             Inr(m) => {
                 let later := K.ne_of_lt(h.fst(a, mem_map((a, v), t, λ e => e.fst, m)));
                 by ground(ih(h.snd, m), later, K.eq_bit(a, e.fst))

@@ -38,10 +38,7 @@ namespace Nat {
             Inl(low) => {
                 let ⟨k, hk⟩ := le_split(low);
                 have rest: a - b = k := by omega;
-                have parts: d * a = d * b + d * k := {
-                    rw(hk);
-                    by ring
-                };
+                have parts: d * a = d * b + d * k := { rw(hk); by ring };
                 rw(rest);
                 by omega
             },
@@ -98,10 +95,7 @@ namespace Nat {
     // Numbers that are `c` times as large leave a remainder that is.
     theorem mod_scale(c, a, b: ℕ, pos: 0 < c, some: 0 < b): (c * a) % (c * b) = c * (a % b) {
         let ⟨q, r, parts, small⟩ := divide(a, b, some);
-        have scaled: c * a = c * b * q + c * r := {
-            rw(parts);
-            by ring
-        };
+        have scaled: c * a = c * b * q + c * r := { rw(parts); by ring };
         rw(div_mod_unique(parts, small).right);
         div_mod_unique(scaled, mul_lt(pos, small)).right
     }
@@ -152,10 +146,7 @@ namespace Nat {
 
     theorem div_mono(d: ℕ, { a, b: ℕ }, h: a <= b): a / d <= b / d {
         match eq_dec(d, 0) {
-            Inl(zero) => {
-                rw(zero, div_zero(a), div_zero(b));
-                le_refl(0)
-            },
+            Inl(zero) => { rw(zero, div_zero(a), div_zero(b)); le_refl(0) },
             Inr(some) => {
                 have low: d * (a / d) <= a := mul_div_le(a, d);
                 le_div_of_mul_le(b, d, a / d, by omega, by omega)

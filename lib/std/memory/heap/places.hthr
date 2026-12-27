@@ -88,10 +88,7 @@ theorem sizes_grow({ i, j: ℕ }): i < j → pages_in(i) + pages_in(i) <= pages_
     match j {
         0 => λ no => false_elim(nat_succ_not_le_zero(_, no)),
         j + 1 with (ih) => λ less => match eq_dec(i, j) {
-            Inl(is) => {
-                rw(is);
-                le_refl(_)
-            },
+            Inl(is) => { rw(is); le_refl(_) },
             Inr(not) => {
                 have before: pages_in(i) + pages_in(i) <= pages_in(j) := ih(by omega);
                 have all: pages_in(i) + pages_in(i) <= pages_in(j) + pages_in(j) := by omega;
@@ -123,10 +120,7 @@ theorem rows_apart(n: ℕ, { i, j: ℕ }): i < j → row_of(n, i) + 2 * n <= row
     match j {
         0 => λ no => false_elim(nat_succ_not_le_zero(_, no)),
         j + 1 with (ih) => λ less => match eq_dec(i, j) {
-            Inl(is) => {
-                rw(is);
-                le_refl(_)
-            },
+            Inl(is) => { rw(is); le_refl(_) },
             Inr(not) => {
                 have before: row_of(n, i) + 2 * n <= row_of(n, j) := ih(by omega);
                 have all: row_of(n, i) + 2 * n <= row_of(n, j) + 2 * n := by omega;

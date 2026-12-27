@@ -421,15 +421,9 @@ theorem LineFile::piece_comes(
             have is: LineFile::piece(file, end) = (Some(Ok(filling.text())), file) :=
                 by ground(LineFile::piece, Filling::text, last, none);
             have rest: file.rest() = b"" := by ground(LineFile::rest, stopped);
-            have low: file.given.toNat() <= filling.used.toNat() := {
-                rw(fresh);
-                by omega
-            };
+            have low: file.given.toNat() <= filling.used.toNat() := { rw(fresh); by omega };
             rw(is, -text);
-            ⟨⟨inside, low⟩, {
-                rw(rest);
-                append_nil(_).symm
-            }⟩
+            ⟨⟨inside, low⟩, { rw(rest); append_nil(_).symm }⟩
         }
     } else {
         let ⟨on, total⟩ := some(last);
@@ -500,10 +494,7 @@ theorem LineFile::reads(file: LineFile): file.Good() → Read::all(file).fst.Of(
                 },
                 (Some(piece), after) => match piece {
                     Err(_) => ⟨file.rest(), Refl()⟩,
-                    Ok(t) => {
-                        rw(comes.right);
-                        Reading::of_after(_, later(comes.left), t)
-                    },
+                    Ok(t) => { rw(comes.right); Reading::of_after(_, later(comes.left), t) },
                 },
             }
         },

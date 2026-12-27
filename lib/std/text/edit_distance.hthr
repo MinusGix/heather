@@ -181,10 +181,7 @@ namespace List<A: Compare> {
     // What an edit at the front does to the distance to any list.
     theorem distance_insert(x: A, xs, zs: List<A>): [x, ..xs].distance(zs) <= xs.distance(zs) + 1 {
         match zs {
-            [] => {
-                rw(distance_nil(xs));
-                by omega
-            },
+            [] => { rw(distance_nil(xs)); by omega },
             [z, ..t] => {
                 let step := distance_cons(x, xs, z, t);
                 by omega
@@ -204,10 +201,7 @@ namespace List<A: Compare> {
 
     theorem distance_remove(x: A, xs, zs: List<A>): xs.distance(zs) <= [x, ..xs].distance(zs) + 1 {
         match zs {
-            [] => {
-                rw(distance_nil(xs));
-                by omega
-            },
+            [] => { rw(distance_nil(xs)); by omega },
             [z, ..t] with (ih) => {
                 let step := distance_cons(x, xs, z, t);
                 let more := distance_from_insert(xs, z, t);

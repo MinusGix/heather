@@ -128,10 +128,7 @@ theorem all_told<W: Writes>(was: W, pieces: List<Text>): {
             have first: Told(W.text(W.write(was, t).snd), was.text() ++ t, W.write(was, t).fst) := W.adds(was, t);
             rw(write_all, List::flatten, -append_assoc(was.text(), t, rest.flatten()));
             match W.write(was, t) {
-                (Ok(_), after) => {
-                    rw(-first);
-                    all_told(after, rest)
-                },
+                (Ok(_), after) => { rw(-first); all_told(after, rest) },
                 (Err(_), _) => Begins::more(first, rest.flatten()),
             }
         },
@@ -145,10 +142,7 @@ theorem all_nothing<W: Writes>(
     match pieces {
         [] => Refl(),
         [t, ..rest] => match t {
-            [] => {
-                rw(write_all, W.nothing(w));
-                all_nothing(w, rest, empty)
-            },
+            [] => { rw(write_all, W.nothing(w)); all_nothing(w, rest, empty) },
             [_, .._] => by ground(empty, List::flatten),
         },
     }
@@ -291,10 +285,7 @@ namespace Began {
         have told: Told(out.text(), was.text() ++ some, answer) := Given::tells(given);
         rw(cut, -append_assoc(was.text(), some, rest));
         match answer {
-            Ok(_) => {
-                rw(told);
-                ⟨rest, Refl()⟩
-            },
+            Ok(_) => { rw(told); ⟨rest, Refl()⟩ },
             Err(_) => Begins::more(told, rest),
         }
     }
@@ -478,10 +469,7 @@ namespace Buffered {
         Holds(was, t ++ pieces.flatten(), after) ∧ trouble(answer) = after.trouble
     } {
         match pieces {
-            [] => {
-                rw(List::flatten, append_nil(t));
-                ⟨holds, flip(fine)⟩
-            },
+            [] => { rw(List::flatten, append_nil(t)); ⟨holds, flip(fine)⟩ },
             [s, ..rest] => {
                 have first := holds_write(b, holds, s);
                 rw(write_all, List::flatten, -append_assoc(t, s, rest.flatten()));
@@ -993,10 +981,7 @@ theorem buffer_gives<D: Files, O: Write, E: Write>(disk: D, names: List<Text>, o
                 match b.close() {
                     (Ok(_), _) => Inr(⟨⟨some, rest, cut, Ok(()), shown⟩, both.right⟩),
                     (Err(_), _) => Inl(⟨
-                        {
-                            rw(cut);
-                            Given::stop(shown, rest)
-                        },
+                        { rw(cut); Given::stop(shown, rest) },
                         Began::whole(both.right),
                     ⟩),
                 }

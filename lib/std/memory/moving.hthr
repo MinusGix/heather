@@ -189,10 +189,7 @@ namespace Table<K: Hash + Compare, V, homes: Nat, room: Nat> {
                 };
                 let goes :=
                     get_pour(j, t.with_slot(Marked::take(slots, j).fst, t.fits_slot(slots, j, fits)), Marked::take(slots, j).snd, t.fits_rest(slots, j, fits), a);
-                Eq::trans(goes, {
-                    rw(rest, this, parts);
-                    Option::or_assoc(_, _, _)
-                })
+                Eq::trans(goes, { rw(rest, this, parts); Option::or_assoc(_, _, _) })
             },
         }
     }

@@ -45,10 +45,7 @@ namespace Multiset<A: Compare> {
 
     theorem of_eq_iff_perm(xs, ys: List<A>): of(xs) = of(ys) ↔ Perm(A, xs, ys) {
         ⟨
-            λ h => List::perm_of_count(λ a => {
-                rw(-count_of(xs, a), -count_of(ys, a), h);
-                Refl()
-            }),
+            λ h => List::perm_of_count(λ a => { rw(-count_of(xs, a), -count_of(ys, a), h); Refl() }),
             λ p => of_perm(p),
         ⟩
     }
@@ -56,10 +53,7 @@ namespace Multiset<A: Compare> {
     fn eq_dec(m, n: Multiset<A>) → m = n ∨ ¬(m = n) {
         match m.elems.eq_dec(n.elems) {
             Inl(e) => Inl(eq_of_elems(e)),
-            Inr(no) => Inr(λ h => no({
-                rw(h);
-                Refl()
-            })),
+            Inr(no) => Inr(λ h => no({ rw(h); Refl() })),
         }
     }
 }
@@ -132,10 +126,7 @@ theorem Multiset::image_of<A: Compare, B: Compare>(xs: List<A>, f: A → B):
 // The laws.
 namespace Multiset<A: Compare> {
     theorem add_comm(m, n: Multiset<A>): m + n = n + m {
-        ext(λ a => {
-            rw(count_add, count_add);
-            by omega
-        })
+        ext(λ a => { rw(count_add, count_add); by omega })
     }
 
     theorem add_assoc(m, n, k: Multiset<A>): (m + n) + k = m + (n + k) {
@@ -144,10 +135,7 @@ namespace Multiset<A: Compare> {
 
     theorem empty_add(m: Multiset<A>): empty + m = m { ext(λ a => count_add(empty, m, a)) }
 
-    theorem add_empty(m: Multiset<A>): m + empty = m {
-        rw(add_comm(m, empty));
-        empty_add(m)
-    }
+    theorem add_empty(m: Multiset<A>): m + empty = m { rw(add_comm(m, empty)); empty_add(m) }
 
     instance Setoid<Multiset<A>> {
         same := λ m n => m = n,
@@ -218,10 +206,7 @@ namespace Multiset<A: Compare> {
     ): P(of(xs)) {
         match xs {
             [] => zero,
-            [x, ..t] with (ih) => {
-                rw(of_cons(x, t));
-                step(x, of(t), ih)
-            },
+            [x, ..t] with (ih) => { rw(of_cons(x, t)); step(x, of(t), ih) },
         }
     }
 

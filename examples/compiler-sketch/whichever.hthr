@@ -93,7 +93,7 @@ namespace Whichever {
             give(x) => λ vs => Some(value(vs, x)),
             word(f, xs) => λ vs => Some(Tree::word(f(each(λ x => number(value(vs, x)), xs)))),
             node(x, y) => λ vs => Some(Tree::node(value(vs, x), value(vs, y))),
-            call(f, xs) => λ vs => calls(f)(each(λ(a: Arg) => value(vs, a.x), xs)),
+            call(f, xs) => λ vs => calls(f)(each(λ (a: Arg) => value(vs, a.x), xs)),
             bind(_, _) with (first, rest) => λ vs => after(first(vs), λ v => rest([v, ..vs])),
             branch(x, _, _) with (yes, no) => λ vs => match number(value(vs, x)) {
                 0 => no(vs),
@@ -315,7 +315,7 @@ namespace Whichever {
             give(x) => λ env _ => one(env, x),
             word(_, xs) => λ env _ => all(env, xs),
             node(x, y) => λ env _ => all(env, [x, y]),
-            call(_, xs) => λ env _ => all(env, each(λ(a: Arg) => a.x, xs)),
+            call(_, xs) => λ env _ => all(env, each(λ (a: Arg) => a.x, xs)),
             bind(_, _) with (first, rest) =>
                 λ env n => first(env, n) ++ before(n, rest([Place::mk(n, []), ..env], Succ(n))),
             branch(x, _, _) with (yes, no) => λ env n => one(env, x) ++ yes(env, n) ++ no(env, n),
@@ -340,7 +340,7 @@ namespace Whichever {
             [a, ..xs] with (ih) => λ seen => [
                 Arg::mk(a.x, match env.get(a.x) {
                     None => false,
-                    Some(p) => mine(p.owner) && free(seen ++ all(env, each(λ(a: Arg) => a.x, xs)) ++ later, p),
+                    Some(p) => mine(p.owner) && free(seen ++ all(env, each(λ (a: Arg) => a.x, xs)) ++ later, p),
                 }), ..
                 ih(one(env, a.x) ++ seen)
             ],

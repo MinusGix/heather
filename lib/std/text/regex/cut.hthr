@@ -105,17 +105,11 @@ namespace Pattern {
                 Refl()
             },
             [c, ..rest] with (ih) => λ o none => {
-                have open: o.done(Some(c)) = false := {
-                    rw(Open::done, none);
-                    Refl()
-                };
+                have open: o.done(Some(c)) = false := { rw(Open::done, none); Refl() };
                 have next: follow([], start).run_from(Some(o), [c, ..rest]) = follow([], start).run_from(if o.done(Some(c)) { None } else { Some(o.read([], c)) }, rest) :=
                     Refl();
                 rw(next, open);
-                ih(o.read([], c), {
-                    rw(Open::read, none);
-                    Refl()
-                })
+                ih(o.read([], c), { rw(Open::read, none); Refl() })
             },
         }
     }
@@ -194,18 +188,9 @@ theorem known_good<S>(
     fine: good(s),
 ): good_answer(good, Answer::known(sure, s)) {
     match known_cases(sure, s) {
-        Inl(yes) => {
-            rw(yes);
-            ()
-        },
-        Inr(Inl(no)) => {
-            rw(no);
-            ()
-        },
-        Inr(Inr(going)) => {
-            rw(going);
-            fine
-        },
+        Inl(yes) => { rw(yes); () },
+        Inr(Inl(no)) => { rw(no); () },
+        Inr(Inr(going)) => { rw(going); fine },
     }
 }
 
@@ -263,26 +248,11 @@ theorem Pattern::walk_is(p: Pattern, has: p.has_walk()): p.walk().Walks(p.from_h
                 p.key_alike,
                 p.each_key,
                 λ a m => match m {
-                    Inl(same) => {
-                        rw(same);
-                        ()
-                    },
-                    Inr(Inl(same)) => {
-                        rw(same);
-                        ()
-                    },
-                    Inr(Inr(Inl(same))) => {
-                        rw(same);
-                        p.follows_start(Nothing)
-                    },
-                    Inr(Inr(Inr(Inl(same)))) => {
-                        rw(same);
-                        p.follows_start(Word)
-                    },
-                    Inr(Inr(Inr(Inr(Inl(same))))) => {
-                        rw(same);
-                        p.follows_start(Other)
-                    },
+                    Inl(same) => { rw(same); () },
+                    Inr(Inl(same)) => { rw(same); () },
+                    Inr(Inr(Inl(same))) => { rw(same); p.follows_start(Nothing) },
+                    Inr(Inr(Inr(Inl(same)))) => { rw(same); p.follows_start(Word) },
+                    Inr(Inr(Inr(Inr(Inl(same))))) => { rw(same); p.follows_start(Other) },
                     Inr(Inr(Inr(Inr(Inr(none))))) => match none {},
                 },
                 found,

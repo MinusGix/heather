@@ -11,8 +11,8 @@ fn ack(m, n: ℕ) → ℕ {
         Zero => n + 1,
         Succ(k) => match n {
             Zero => ack(k, 1),
-            Succ(j) => ack(k, ack(m, j))
-        }
+            Succ(j) => ack(k, ack(m, j)),
+        },
     }
 }
 
@@ -25,21 +25,17 @@ theorem ack_pos(m, n: ℕ): 0 < ack(m, n) decreases (m, n) {
     match m {
         Zero => by omega,
         Succ(k) => match n {
-            Zero => {
-                rw(ack_eq(Succ(k), 0));
-                ack_pos(k, 1)
-            },
-            Succ(j) => {
-                rw(ack_next(k, j));
-                ack_pos(k, ack(Succ(k), j))
-            }
-        }
+            Zero => { rw(ack_eq(Succ(k), 0)); ack_pos(k, 1) },
+            Succ(j) => { rw(ack_next(k, j)); ack_pos(k, ack(Succ(k), j)) },
+        },
     }
 }
 
 // Three of them, where the later ones start again.
 fn clock(hours, minutes, seconds: ℕ) → ℕ decreases (hours, minutes, seconds) {
-    if 0 < seconds { clock(hours, minutes, seconds - 1) + 1 } else {
+    if 0 < seconds {
+        clock(hours, minutes, seconds - 1) + 1
+    } else {
         if 0 < minutes { clock(hours, minutes - 1, 59) + 1 } else { if 0 < hours { clock(hours - 1, 59, 59) + 1 } else { 0 } }
     }
 }
@@ -47,7 +43,9 @@ fn clock(hours, minutes, seconds: ℕ) → ℕ decreases (hours, minutes, second
 theorem clock_ex: clock(0, 2, 5) = 125 { Refl() }
 
 // It is enough that the first number doesn't grow while the second one gets smaller.
-fn both(a, b: ℕ) → ℕ decreases (a, b) { if 0 < b { both(a - 1, b - 1) + 1 } else { if 0 < a { both(a - 1, 3) } else { 0 } } }
+fn both(a, b: ℕ) → ℕ decreases (a, b) {
+    if 0 < b { both(a - 1, b - 1) + 1 } else { if 0 < a { both(a - 1, 3) } else { 0 } }
+}
 
 theorem both_ex: both(2, 2) = 2 { Refl() }
 
@@ -55,7 +53,7 @@ theorem both_ex: both(2, 2) = 2 { Refl() }
 fn repeated<A>(xs, out: List<A>, n: ℕ) → List<A> decreases (xs, n) {
     match xs {
         Nil => out,
-        Cons(x, r) => if 0 < n { repeated(xs, Cons(x, out), n - 1) } else { repeated(r, out, 2) }
+        Cons(x, r) => if 0 < n { repeated(xs, Cons(x, out), n - 1) } else { repeated(r, out, 2) },
     }
 }
 
@@ -64,7 +62,7 @@ theorem repeated_ex: repeated([1, 2], [], 1) = [2, 2, 1] { Refl() }
 // A parameter that is a pair is compared in the same way.
 fn down(p: Pair<ℕ, ℕ>) → ℕ decreases p {
     match p {
-        (a, b) => if 0 < b { down((a, b - 1)) } else { if 0 < a { down((a - 1, 2)) } else { 7 } }
+        (a, b) => if 0 < b { down((a, b - 1)) } else { if 0 < a { down((a - 1, 2)) } else { 7 } },
     }
 }
 
@@ -79,12 +77,12 @@ theorem left_ex: left(1, 1) = 0 { Refl() }
 
 // An order of one's own.
 struct Level {
-    size: ℕ
+    size: ℕ,
 }
 
 instance Descent<Level> {
     less := λ x y => x.size < y.size,
-    ends := WellFounded::via(nat_ends, λ x => x.size)
+    ends := WellFounded::via(nat_ends, λ x => x.size),
 }
 
 fn halved(x: Level) → ℕ decreases x { if 1 < x.size { halved(Level::mk(x.size / 2)) + 1 } else { 0 } }
@@ -94,12 +92,12 @@ fn phases(x: Or<ℕ, ℕ>) → ℕ decreases x {
     match x {
         Inr(n) => match n {
             Zero => phases(Inl(100)),
-            Succ(k) => phases(Inr(k))
+            Succ(k) => phases(Inr(k)),
         },
         Inl(n) => match n {
             Zero => 3,
-            Succ(k) => phases(Inl(k))
-        }
+            Succ(k) => phases(Inl(k)),
+        },
     }
 }
 
@@ -112,8 +110,8 @@ theorem copies_below(n, k, m: ℕ): m ∈ List::replicate(n, k) → m < Succ(k) 
         Zero => λ h => false_elim(h),
         Succ(_) with (ih) => λ h => match h {
             Inl(same) => by omega,
-            Inr(later) => ih(later)
-        }
+            Inr(later) => ih(later),
+        },
     }
 }
 
@@ -128,8 +126,8 @@ fn steps(todo: List<ℕ>) → ℕ decreases Work::mk(todo) {
             Succ(k) => {
                 have h := Work::next(List::replicate(Succ(k), k), Succ(k), rest, λ m => copies_below(Succ(k), k, m));
                 Succ(steps(List::replicate(Succ(k), k) ++ rest))
-            }
-        }
+            },
+        },
     }
 }
 
@@ -144,10 +142,10 @@ fn rounds(todo: List<ℕ>) → ℕ decreases Work::mk(todo) {
         Cons(n, rest) => {
             have h := Work::later(List::replicate(n, n - 1), n, rest, match n {
                 Zero => λ m h => false_elim(h),
-                Succ(k) => λ m => copies_below(Succ(k), k, m)
+                Succ(k) => λ m => copies_below(Succ(k), k, m),
             });
             Succ(rounds(rest ++ List::replicate(n, n - 1)))
-        }
+        },
     }
 }
 
@@ -158,7 +156,8 @@ theorem rounds_ex: rounds([3]) = 16 { Refl() }
 fn vowels(cs: List<Char>, n: ℕ) → ℕ decreases cs.len() {
     match cs {
         [] => n,
-        [c, ..rest] => if c.code == 'a'.code { vowels(rest, n + 1) } else if c.code == 'e'.code { vowels(rest, n + 1) } else if c.code == 'i'.code { vowels(rest, n + 1) } else if c.code == 'o'.code { vowels(rest, n + 1) } else if c.code == 'u'.code { vowels(rest, n + 1) } else if c.code == 'y'.code { vowels(rest, n + 1) } else { vowels(rest, n) }
+        [c, ..rest] =>
+            if c.code == 'a'.code { vowels(rest, n + 1) } else if c.code == 'e'.code { vowels(rest, n + 1) } else if c.code == 'i'.code { vowels(rest, n + 1) } else if c.code == 'o'.code { vowels(rest, n + 1) } else if c.code == 'u'.code { vowels(rest, n + 1) } else if c.code == 'y'.code { vowels(rest, n + 1) } else { vowels(rest, n) },
     }
 }
 

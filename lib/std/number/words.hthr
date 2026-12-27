@@ -109,10 +109,7 @@ theorem redc_word_exact(
     have double: r * (2 * n.toNat()) <= r * r := Nat::mul_le(le_refl(r), room);
     have square: 2 ^ (w + w) = r * r := Nat::pow_sum(2, w, w);
     have product: (Word::wide(m) * Word::wide(n)).toNat() = m.toNat() * n.toNat() := Word::wide_mul(m, n);
-    have value: exact = t.toNat() + m.toNat() * n.toNat() := {
-        rw(m_exact);
-        Refl()
-    };
+    have value: exact = t.toNat() + m.toNat() * n.toNat() := { rw(m_exact); Refl() };
     have sum_exact: sum.toNat() = exact := by omega;
     have small: exact / r < 2 * n.toNat() := div_lt_of_lt_mul(exact, r, 2 * n.toNat(), by omega);
     have narrow: (sum >> w).resize(w).toNat() = exact / r := {
@@ -196,10 +193,7 @@ theorem barrett_word_exact(
         Refl()
     };
     have below: (t.toNat() / a) * f < b * b := {
-        have less: f < b := {
-            rw(-value);
-            Word::below(w, factor)
-        };
+        have less: f < b := { rw(-value); Word::below(w, factor) };
         Nat::mul_lt_both(factors.left, less)
     };
     have q_exact: q.toNat() = barrett_quotient(a, b, f, t.toNat()) := {
@@ -284,15 +278,9 @@ theorem u32_montgomery_words: MontgomeryWords(32, 998244353, 998244351) {
     have prime: BitVec::toNat((998244353: u32)) = 998244353 := by omega;
     have other: BitVec::toNat((998244351: u32)) = 998244351 := by omega;
     ⟨?exact, ?room⟩;
-    ?exact := {
-        rw(prime, other);
-        Refl()
-    };
+    ?exact := { rw(prime, other); Refl() };
     // workaround: [[omega-large-literals]]. This is `2 * 998244353 <= 2 ^ 32`.
-    ?room := {
-        rw(prime);
-        le_of_leb(_, _, Refl())
-    };
+    ?room := { rw(prime); le_of_leb(_, _, Refl()) };
 }
 
 // The same at 64 bits, for the prime `2 ^ 61 - 1`.
@@ -317,10 +305,7 @@ theorem u32_product(a, b: u32, left: a.toNat() < 998244353, right: b.toNat() < 9
         _ = 2 ^ 29 * 2 ^ 32 := Nat::pow_sum(2, 29, 32),
     };
     // workaround: [[omega-large-literals]].
-    have room: 3 * BitVec::toNat((998244353: u32)) <= 2 ^ 32 := {
-        rw(prime);
-        le_of_leb(_, _, Refl())
-    };
+    have room: 3 * BitVec::toNat((998244353: u32)) <= 2 ^ 32 := { rw(prime); le_of_leb(_, _, Refl()) };
     have exact: barrett_word(998244353, 2309898375, 29, Word::wide(a) * Word::wide(b)).toNat() = (Word::wide(a) * Word::wide(b)).toNat() % BitVec::toNat((998244353: u32)) :=
         barrett_word_exact(by omega, room, by omega, Refl());
     rw(value, prime) in exact;

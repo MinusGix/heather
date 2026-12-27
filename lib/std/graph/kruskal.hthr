@@ -166,10 +166,7 @@ namespace Link<V: Compare> {
                     r,
                     λ d m => match inside(d, m) {
                         Inl(joined) => Inl(joined),
-                        Inr(Inl(same)) => Inl({
-                            rw(same);
-                            old
-                        }),
+                        Inr(Inl(same)) => Inl({ rw(same); old }),
                         Inr(Inr(m)) => Inr(m),
                     },
                     λ d m => covers(d, Inr(m)),
@@ -178,10 +175,7 @@ namespace Link<V: Compare> {
                 let s := swap(e, f, r, old, covers(e, Inl(Refl())));
                 have cheap: e.cost <= s.out.cost := match inside(s.out, s.was) {
                     Inl(joined) => match s.new(joined) {},
-                    Inr(Inl(same)) => {
-                        rw(same);
-                        le_refl(e.cost)
-                    },
+                    Inr(Inl(same)) => { rw(same); le_refl(e.cost) },
                     Inr(Inr(m)) => order.fst(s.out, m),
                 };
                 have rest := ih(
@@ -190,10 +184,7 @@ namespace Link<V: Compare> {
                     s.rest,
                     λ d m => match inside(d, s.from(d, m)) {
                         Inl(joined) => Inl(keeps_more(e, f)(_, _, joined)),
-                        Inr(Inl(same)) => Inl({
-                            rw(same);
-                            joins_self(e, f)
-                        }),
+                        Inr(Inl(same)) => Inl({ rw(same); joins_self(e, f) }),
                         Inr(Inr(m)) => Inr(m),
                     },
                     λ d m => s.keep(_, _, covers(d, Inr(m))),
@@ -326,10 +317,7 @@ namespace Weighted<V: Compare> {
             let ⟨edge, low⟩ := g.spanning_forest().has_one_way(x, y).mp(m);
             let ⟨e, there, ends⟩ := Link::edge_graph(g.chosen_within, x, y).mp(edge);
             have is_p: e.upward() = (x, y) := match ends {
-                Inl(⟨from, to⟩) => {
-                    rw(from, to);
-                    Condition::taken(low)
-                },
+                Inl(⟨from, to⟩) => { rw(from, to); Condition::taken(low) },
                 Inr(⟨from, to⟩) => {
                     rw(from, to);
                     if back: y <= x {

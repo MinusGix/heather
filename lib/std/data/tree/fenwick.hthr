@@ -65,14 +65,8 @@ namespace FenwickTree {
         Nat::strong_induction(
             P,
             λ n smaller => match even_or_odd(n) {
-                Inl(⟨a, e⟩) => {
-                    rw(e);
-                    even(a)
-                },
-                Inr(⟨a, e⟩) => {
-                    rw(e);
-                    odd(a, smaller(a, by omega))
-                },
+                Inl(⟨a, e⟩) => { rw(e); even(a) },
+                Inr(⟨a, e⟩) => { rw(e); odd(a, smaller(a, by omega)) },
             },
             n,
         )
@@ -246,10 +240,7 @@ namespace FenwickTree<A: AddCommMonoid> {
         match rounds generalizing (xs, i, enough, without) {
             0 => by rw(add_from_outside(xs := xs, i := i, d, by omega)),
             k + 1 with (ih) => if inside: i < xs.len() {
-                have other: ¬(j = i) := λ same => {
-                    rw(same) in without;
-                    without(⟨start_le(i), by omega⟩)
-                };
+                have other: ¬(j = i) := λ same => { rw(same) in without; without(⟨start_le(i), by omega⟩) };
                 let up := lt_next(i);
                 rw(add_from_inside(d, inside));
                 ih(xs.update(i, λ x => x + d), next(i), by omega, λ h => without(has_next(j, i, other).mpr(h))).trans(slot_update_other(xs, i, j, d, other))
@@ -442,10 +433,7 @@ namespace FenwickTree<A: AddCommMonoid> {
 
     // A tree that is made of a list has the sums of the list.
     theorem prefix_of(xs: List<A>, n: ℕ): of(xs).prefix(n) ≈ xs.take(n).sum(λ x => x) {
-        have room: 0 + xs.len() <= new<A>(xs.len()).size() := {
-            rw(size_new(xs.len()));
-            by omega
-        };
+        have room: 0 + xs.len() <= new<A>(xs.len()).size() := { rw(size_new(xs.len())); by omega };
         A.trans(prefix_add_all(xs, new(xs.len()), 0, n, room), A.trans(A.add_congr(prefix_new(xs.len(), n), A.refl(_)), A.zero_add(_)))
     }
 }
@@ -464,10 +452,7 @@ theorem FenwickTree::prefix_between<A: AddCommMonoid>(xs: List<A>, { low, high: 
 }
 
 namespace FenwickTree<K: CommRing> {
-    theorem difference({ a, s, b: K }, h: a + s ≈ b): b - a ≈ s {
-        rw(-h);
-        by ring
-    }
+    theorem difference({ a, s, b: K }, h: a + s ≈ b): b - a ≈ s { rw(-h); by ring }
 
     theorem regroup(a, b, d: K): a + ((b - a) + d) ≈ b + d { by ring }
 

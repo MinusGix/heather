@@ -5,10 +5,7 @@ import std::text::utf8;
 
 namespace Regex {
     theorem spelled_joins: Joins(spelled) {
-        ⟨Refl(), λ xs ys => {
-            rw(spelled, Utf8::encode_chars_append(xs, ys));
-            map_append(_, _, _)
-        }⟩
+        ⟨Refl(), λ xs ys => { rw(spelled, Utf8::encode_chars_append(xs, ys)); map_append(_, _, _) }⟩
     }
 
     theorem literal_iff(w: List<ℕ>): ∀ v: List<ℕ>, literal(w).Denotes(v) ↔ v = w {

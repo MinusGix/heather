@@ -38,10 +38,7 @@ theorem nth_stored_before<A>(
     h: i <= xs.len(),
     less: k < i,
 ): stored(xs, i, ys).get(k) = xs.get(k) {
-    have in_it: k < xs.take(i).len() := {
-        rw(len_take(xs, i, h));
-        less
-    };
+    have in_it: k < xs.take(i).len() := { rw(len_take(xs, i, h)); less };
     nth_append_lt(xs.take(i), _, k, in_it).trans(nth_take(xs, i, k, in_it))
 }
 
@@ -69,10 +66,7 @@ namespace Buffer<A>({ m: Nat }, b: Buffer(A, m), i: Nat, ys: List<A>, there: i +
 
     // Writes `ys` to the places from `i` on.
     fn set_all → Buffer(A, m) {
-        Buffer::mk(stored(b.items, i, ys), {
-            rw(len_stored(b.items, i, ys, fits(b, i, ys, there)));
-            b.room
-        })
+        Buffer::mk(stored(b.items, i, ys), { rw(len_stored(b.items, i, ys, fits(b, i, ys, there))); b.room })
     }
 }
 

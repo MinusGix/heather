@@ -197,17 +197,11 @@ namespace Ring<K: CommRing> {
         match k {
             0 => {
                 have all: n / b ^ 0 = n := div_one(n);
-                have own: f(n / b ^ 0) ≈ f(n) := {
-                    rw(all);
-                    K.refl(_)
-                };
+                have own: f(n / b ^ 0) ≈ f(n) := { rw(all); K.refl(_) };
                 by ring(own)
             },
             j + 1 with (ih) => {
-                have deeper: f(n / b ^ Succ(j)) ≈ f(n / b / b ^ j) := {
-                    rw(Nat::div_pow_succ(n, hb, j));
-                    K.refl(_)
-                };
+                have deeper: f(n / b ^ Succ(j)) ≈ f(n / b / b ^ j) := { rw(Nat::div_pow_succ(n, hb, j)); K.refl(_) };
                 by ring(ih, deeper)
             },
         }
@@ -398,10 +392,7 @@ namespace OrderedRing<K: OrderedRing> {
         have exact: T(n) <= T(0) + K.of_nat(n.width()) * c := Nat::by_halves(
             P := λ n => T(n) <= T(0) + K.of_nat(n.width()) * c,
             by linarith,
-            λ n pos ih => {
-                rw(Nat::width_half(pos));
-                by linarith(ih, step(n, pos))
-            },
+            λ n pos ih => { rw(Nat::width_half(pos)); by linarith(ih, step(n, pos)) },
             n,
         );
         by linarith(exact, K.mul_le(K.of_nat_le((by omega: n.width() <= Succ(n.log2()))), hc))

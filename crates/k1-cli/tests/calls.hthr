@@ -28,7 +28,9 @@ namespace Below<K: OrderedField>({ f, g: K → K }) {
 // The name can stand for another one, and what it stands for has methods too.
 fn Under<K: OrderedField>(f: K → K, c: K) → Sort { Below(f, λ _ => c) }
 
-theorem Under::weaken<K: OrderedField>({ f: K → K }, { c, e: K }, h: Under(f, c), le: c <= e): Under(f, e) { λ x => by linarith(h(x)) }
+theorem Under::weaken<K: OrderedField>({ f: K → K }, { c, e: K }, h: Under(f, c), le: c <= e): Under(f, e) {
+    λ x => by linarith(h(x))
+}
 
 section<K: OrderedField>({ f, g, p, q: K → K }, { c, e: K }) {
     theorem call(h: Below(f, g), i: Below(p, q)): Below(f + p, g + q) { h.add(i) }
@@ -96,7 +98,7 @@ theorem of_numbers(f: Nat → Nat): 2 * f + 1 = (λ n => 2 * f(n) + 1) { Refl() 
 // A method can change the value before its dot, wherever it stands.
 struct Log {
     count: Nat,
-    last: Nat
+    last: Nat,
 }
 
 fn Log::write(n: Nat, to: &mut Log) {
@@ -131,11 +133,11 @@ theorem pushed(s: Stack): two(s) = Cons(2, Cons(1, s)) { Refl() }
 // Which files a disk has is said by its instance alone. What a theorem says is known before
 // its proof is read, so `Refl()` finds it.
 class Opens<D, R> {
-    open: D → Option<R>
+    open: D → Option<R>,
 }
 
 struct Disk {
-    texts: Nat
+    texts: Nat,
 }
 
 instance Opens<Disk, Nat> { open := λ disk => Some(disk.texts) }
@@ -143,7 +145,7 @@ instance Opens<Disk, Nat> { open := λ disk => Some(disk.texts) }
 fn opened<R, D: Opens<R>>(disk: D) → Nat {
     match D.open(disk) {
         None => 0,
-        Some(_) => 1
+        Some(_) => 1,
     }
 }
 
@@ -158,7 +160,7 @@ theorem inside(f: Nat → Unit, P: Option<Unit> → Sort, h: P(Some(f(1)))): P(S
 // So `()` is a pattern for it, too.
 inductive Except<A, E> {
     good(a: A),
-    bad(e: E)
+    bad(e: E),
 }
 
 fn went_well<E>(answer: Pair<Except<Unit, E>, Nat>) → Bool {
@@ -174,11 +176,13 @@ theorem went(n: Nat, v: Unit): went_well<Nat>((good(v), n)) = true { Refl() }
 theorem map_same({ f: Nat → Nat }, same: ∀ n: Nat, f(n) = n, xs: List<Nat>): xs.map(f) = xs {
     match xs {
         [] => Refl(),
-        [x, .._] with (ih) => cong_args(Cons, same(x), ih)
+        [x, .._] with (ih) => cong_args(Cons, same(x), ih),
     }
 }
 
-theorem map_then(f: Nat → Nat, same: ∀ n: Nat, f(n) = n, xs, ys: List<Nat>): xs.map(f) ++ ys = xs ++ ys { by rw(map_same(same, xs)) }
+theorem map_then(f: Nat → Nat, same: ∀ n: Nat, f(n) = n, xs, ys: List<Nat>): xs.map(f) ++ ys = xs ++ ys {
+    by rw(map_same(same, xs))
+}
 
 // ## What the goal says of a call
 

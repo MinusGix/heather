@@ -12,7 +12,12 @@ theorem both(x, y: ℕ, h: ∀ n: ℕ, n = x, g: y = x): y = 3 { g.trans(h(3).sy
 theorem left_out(a, b: ℕ): a + b = b + a { add_comm.symm }
 
 // The second proof knows where the first one ends.
-theorem goes_on(b, c: Bool, h: b = (c && true)): b = c { h.trans(match c { true => Refl(), false => Refl() }) }
+theorem goes_on(b, c: Bool, h: b = (c && true)): b = c {
+    h.trans(match c {
+        true => Refl(),
+        false => Refl(),
+    })
+}
 
 // The same for a relation that has the laws.
 theorem alike<K: CommRing>(x, y, z: K, h: x ≈ y, g: z ≈ y): x ≈ z { h.trans(g.symm) }
@@ -32,7 +37,7 @@ theorem ordered<K: OrderedField>(a, b, c: K, h: a < b, g: b <= c): a < c { h.tra
 
 // A type can have its own.
 struct Way(a, b: ℕ) {
-    length: ℕ
+    length: ℕ,
 }
 
 theorem Way::symm({ a, b: ℕ }, w: Way(a, b)): Way(b, a) { Way { length: w.length } }

@@ -193,10 +193,7 @@ theorem line_start_is(
             ⟨by omega, by omega⟩
         } else {
             match fresh {
-                Inl(none) => {
-                    rw(none) in on;
-                    false_elim(on(by omega))
-                },
+                Inl(none) => { rw(none) in on; false_elim(on(by omega)) },
                 Inr(⟨b, ends⟩) => {
                     have longer: before.len() = b.len() + 1 := cong_fn(λ x => x.len(), ends).trans(len_append(b, [10]));
                     have at_: (i - 1).toNat() = from.toNat() + b.len() := by omega;

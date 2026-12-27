@@ -117,10 +117,7 @@ namespace Native {
         match xs {
             [] => λ h => impossible_ft(h),
             [y, ..xs] with (ih) => λ h => match among_with_if(p(y), y, kept(p, xs), x, h) {
-                Inl(is) => {
-                    rw(is.left);
-                    ⟨Bool::or_true_iff(_, _).mpr(Inl(same_fact_self(y))), is.right⟩
-                },
+                Inl(is) => { rw(is.left); ⟨Bool::or_true_iff(_, _).mpr(Inl(same_fact_self(y))), is.right⟩ },
                 Inr(later) => {
                     let done := ih(later);
                     ⟨Bool::or_true_iff(_, _).mpr(Inr(done.left)), done.right⟩
@@ -199,10 +196,7 @@ namespace Native {
 
     theorem all_one({ P: Apart → Sort }, x: Apart, h: P(x)): All(P, Some([x])) {
         λ y is => match Bool::or_true_split(same_fact(y, x), false, is) {
-            Inl(is) => {
-                rw(same_fact_is(is));
-                h
-            },
+            Inl(is) => { rw(same_fact_is(is)); h },
             Inr(no) => impossible_ft(no),
         }
     }

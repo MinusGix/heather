@@ -96,10 +96,7 @@ namespace Rows({ n: u64 }) {
     theorem shift_goes(r: Rows(n), i, h, k, v: u64, low, a, b, c: i < n, some: ¬(h = 0)):
         r.slots().carry(i.toNat(), entry(h, k, v)) = Rows::put(r, i, h, k, v, low).slots().carry((i + 1).toNat(), entry(r.home(i, a), r.key(i, b), r.value(i, c)))
     {
-        have size: i.toNat() < r.slots().len() := {
-            rw(r.has_slots);
-            low
-        };
+        have size: i.toNat() < r.slots().len() := { rw(r.has_slots); low };
         have next: (i + 1).toNat() = i.toNat() + 1 := by omega;
         rw(next, r.slots_put(i, h, k, v, low), -r.slot_at(i, a, b, c), entry_some(h, k, v, some));
         r.slots().carry_on(i.toNat(), _, size)

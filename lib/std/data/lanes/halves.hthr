@@ -50,10 +50,7 @@ namespace Lanes({ n: Nat }) {
     }
 
     theorem nth_lower<A>(x: Lanes<A, n + n>, j: ℕ, less: j < n): x.lower().items.get(j) = x.items.get(j) {
-        nth_take(x.items, n, j, {
-            rw(lower_full(x));
-            less
-        })
+        nth_take(x.items, n, j, { rw(lower_full(x)); less })
     }
 
     theorem nth_upper<A>(x: Lanes<A, n + n>, j: ℕ): x.upper().items.get(j) = x.items.get(n + j) {

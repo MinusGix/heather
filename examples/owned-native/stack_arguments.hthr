@@ -72,7 +72,7 @@ theorem narrow_nine::pin(t: NineInput):
     let source: (narrow_nine(t.a, t.b, t.c, t.d, t.e, t.f, t.g, t.h, t.i) =
         t.a + t.b + BitVec::ofNat(t.c.toNat()) + t.d + t.e + t.f + BitVec::ofNat(t.g.toNat()) - t.h + BitVec::ofNat(t.i.toNat())) =
         rewrite(sym(cast32), sym(cast16), sym(cast8), refl);
-    trans(leaf_denotes(ds, fs, narrow_nine::pin_args(t), refl), sym(cong_fn(λ(x: u64) => [pin_word(spec_tys(ds), x)], source)))
+    trans(leaf_denotes(ds, fs, narrow_nine::pin_args(t), refl), sym(cong_fn(λ (x: u64) => [pin_word(spec_tys(ds), x)], source)))
 }
 
 // Keep the seventh and ninth arguments narrow across recursive calls.

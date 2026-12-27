@@ -112,10 +112,7 @@ namespace List<A> {
                 have first: f(x) <= g(x) := h(x, Inl(Refl()));
                 have rest: t.sum(f) <= t.sum(g) := sum_le(t, f, g, λ a m => h(a, Inr(m)));
                 have more: f(x) < g(x) ∨ t.sum(f) < t.sum(g) := match m {
-                    Inl(e) => Inl({
-                        rw(-e);
-                        less
-                    }),
+                    Inl(e) => Inl({ rw(-e); less }),
                     Inr(m) => Inr(ih(λ a m => h(a, Inr(m)), m)),
                 };
                 have both: f(x) + t.sum(f) < g(x) + t.sum(g) := by omega;
@@ -132,10 +129,7 @@ namespace List<A> {
             },
             [_, ..t] with (ih) => {
                 have step: (∀ k: ℕ, n + k * n = Succ(k) * n) := λ k => by ring;
-                have both: n + ∑ _ ∈ t, n = Succ(t.len()) * n := {
-                    rw(ih);
-                    step(t.len())
-                };
+                have both: n + ∑ _ ∈ t, n = Succ(t.len()) * n := { rw(ih); step(t.len()) };
                 both
             },
         }

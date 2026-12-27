@@ -132,10 +132,7 @@ theorem Loop::count_by_keeps<I, S>(
         rw(all) in kept;
         kept
     };
-    ?start := {
-        rw(zero);
-        ⟨nat_nonneg(c.number(n)), start⟩
-    };
+    ?start := { rw(zero); ⟨nat_nonneg(c.number(n)), start⟩ };
 }
 
 instance<I, S>({ c: Operator::Count<I> }, { n: I }, { body: (i: I) → S → c.number(i) < c.number(n) → S }) Loop::Kind<I × S, S>(Loop::count_by(c, n, body)) {
@@ -213,10 +210,7 @@ theorem Loop::reads<A, B, D, S>(
                 rw(rest_is, append_assoc(read, _, _));
                 all
             };
-            have last_is: rest.through(world(body(x, now)), step).snd = whole.snd := {
-                rw(rest_is);
-                last
-            };
+            have last_is: rest.through(world(body(x, now)), step).snd = whole.snd := { rw(rest_is); last };
             ⟨read ++ [step(world(now), x).fst], all_is, last_is, more⟩
         },
         xs,

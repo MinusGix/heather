@@ -8,14 +8,14 @@ import std::data;
 fn up<A, B>(b: B, n: ℕ, xs: List<A>, k: ℕ) → ℕ {
     match xs {
         Nil => n,
-        Cons(_, r) => down(r, n + 1, k)
+        Cons(_, r) => down(r, n + 1, k),
     }
 }
 
 fn down<A>(xs: List<A>, k, n: ℕ) → ℕ {
     match xs {
         Nil => k + n,
-        Cons(x, r) => up(x, k, r, n)
+        Cons(x, r) => up(x, k, r, n),
     }
 }
 
@@ -25,7 +25,7 @@ theorem up_cons<A, B>(b: B, n: ℕ, x: A, r: List<A>, k: ℕ): up(b, n, Cons(x, 
 fn f(n: ℕ) → ℕ {
     Succ(match n {
         Zero => 0,
-        Succ(k) => g(k) + n
+        Succ(k) => g(k) + n,
     })
 }
 
@@ -33,7 +33,7 @@ fn g(n: ℕ) → ℕ {
     let m := n + n;
     match n {
         Zero => m,
-        Succ(k) => f(k) * m
+        Succ(k) => f(k) * m,
     }
 }
 
@@ -43,21 +43,21 @@ theorem f_next(k: ℕ): f(Succ(k)) = Succ(g(k) + Succ(k)) { Refl() }
 fn a3(n: ℕ) → ℕ {
     match n {
         Zero => 0,
-        Succ(k) => b3(k)
+        Succ(k) => b3(k),
     }
 }
 
 fn b3(n: ℕ) → ℕ {
     match n {
         Zero => 1,
-        Succ(k) => c3(k)
+        Succ(k) => c3(k),
     }
 }
 
 fn c3(n: ℕ) → ℕ {
     match n {
         Zero => 2,
-        Succ(k) => a3(k)
+        Succ(k) => a3(k),
     }
 }
 
@@ -66,20 +66,20 @@ theorem a3_next(k: ℕ): a3(Succ(Succ(Succ(k)))) = a3(k) { Refl() }
 // A type with functions in it. It has no size, so no number would do.
 inductive Tree {
     Leaf(n: ℕ),
-    Branch(kids: ℕ → Tree)
+    Branch(kids: ℕ → Tree),
 }
 
 fn left(t: Tree) → ℕ {
     match t {
         Leaf(n) => n,
-        Branch(k) => right(k(0))
+        Branch(k) => right(k(0)),
     }
 }
 
 fn right(t: Tree) → ℕ {
     match t {
         Leaf(n) => n + 1,
-        Branch(k) => left(k(1))
+        Branch(k) => left(k(1)),
     }
 }
 
@@ -89,14 +89,14 @@ theorem left_branch(k: ℕ → Tree): left(Branch(k)) = right(k(0)) { Refl() }
 fn sums(xs, ys: List<ℕ>) → List<ℕ> {
     match (xs, ys) {
         (Cons(x, r), Cons(y, s)) => Cons(x + y, products(s, r)),
-        _ => []
+        _ => [],
     }
 }
 
 fn products(xs, ys: List<ℕ>) → List<ℕ> {
     match (xs, ys) {
         (Cons(x, r), Cons(y, s)) => Cons(x * y, sums(s, r)),
-        _ => []
+        _ => [],
     }
 }
 
@@ -107,14 +107,14 @@ fn p(n, m: ℕ) → ℕ {
     match n {
         Zero => m,
         Succ(Zero) => m + 1,
-        Succ(Succ(k)) => q(k, q(Succ(k), m))
+        Succ(Succ(k)) => q(k, q(Succ(k), m)),
     }
 }
 
 fn q(n, m: ℕ) → ℕ {
     match n {
         Zero => m,
-        Succ(k) => p(k, m + m)
+        Succ(k) => p(k, m + m),
     }
 }
 
@@ -125,14 +125,14 @@ fn firsts<A>(xs: List<A>) → ℕ {
     match xs {
         Nil => 0,
         Cons(x, Nil) => 1,
-        Cons(x, Cons(y, r)) => seconds(Cons(y, r))
+        Cons(x, Cons(y, r)) => seconds(Cons(y, r)),
     }
 }
 
 fn seconds<A>(xs: List<A>) → ℕ {
     match xs {
         Nil => 0,
-        Cons(x, r) => firsts(r)
+        Cons(x, r) => firsts(r),
     }
 }
 
@@ -141,32 +141,34 @@ theorem firsts_cons<A>(x, y: A, r: List<A>): firsts(Cons(x, Cons(y, r))) = secon
 // The same on types that are defined together and have a parameter.
 mutual {
     inductive Rose<A> {
-        Node(label: A, kids: Roses<A>)
+        Node(label: A, kids: Roses<A>),
     }
 
     inductive Roses<A> {
         RNil,
-        RCons(head: Rose<A>, tail: Roses<A>)
+        RCons(head: Rose<A>, tail: Roses<A>),
     }
 }
 
 fn size<A>(r: Rose<A>) → ℕ {
     match r {
         Node(_, RNil) => 1,
-        Node(_, RCons(h, t)) => size(h) + count(t) + 1
+        Node(_, RCons(h, t)) => size(h) + count(t) + 1,
     }
 }
 
 fn count<A>(r: Roses<A>) → ℕ {
     match r {
         RNil => 0,
-        RCons(Node(a, k), t) => Succ(count(k)) + size(Node(a, k)) + count(t)
+        RCons(Node(a, k), t) => Succ(count(k)) + size(Node(a, k)) + count(t),
     }
 }
 
 theorem size_node<A>(a: A, h: Rose<A>, t: Roses<A>): size(Node(a, RCons(h, t))) = size(h) + count(t) + 1 { Refl() }
 
-theorem count_cons<A>(a: A, k, t: Roses<A>): count(RCons(Node(a, k), t)) = Succ(count(k)) + size(Node(a, k)) + count(t) {
+theorem count_cons<A>(a: A, k, t: Roses<A>):
+    count(RCons(Node(a, k), t)) = Succ(count(k)) + size(Node(a, k)) + count(t)
+{
     Refl()
 }
 
@@ -174,14 +176,14 @@ theorem count_cons<A>(a: A, k, t: Roses<A>): count(RCons(Node(a, k), t)) = Succ(
 fn len_a<A>(r: Roses<A>) → ℕ {
     match r {
         RNil => 0,
-        RCons(_, t) => Succ(len_b(t))
+        RCons(_, t) => Succ(len_b(t)),
     }
 }
 
 fn len_b<A>(r: Roses<A>) → ℕ {
     match r {
         RNil => 0,
-        RCons(_, t) => Succ(len_a(t))
+        RCons(_, t) => Succ(len_a(t)),
     }
 }
 
@@ -191,14 +193,14 @@ theorem len_cons<A>(h: Rose<A>, t: Roses<A>): len_a(RCons(h, t)) = Succ(len_b(t)
 fn Tower(n: ℕ, A: Type) → Type {
     match n {
         Zero => A,
-        Succ(k) => Pair<A, Rewot(k, A)>
+        Succ(k) => Pair<A, Rewot(k, A)>,
     }
 }
 
 fn Rewot(n: ℕ, A: Type) → Type {
     match n {
         Zero => A,
-        Succ(k) => Tower(k, Pair<A, A>)
+        Succ(k) => Tower(k, Pair<A, A>),
     }
 }
 
@@ -207,20 +209,20 @@ theorem tower_next(k: ℕ, A: Type): Tower(Succ(k), A) = Pair<A, Rewot(k, A)> { 
 // A type with an index.
 inductive Vect(A: Type): ℕ → Sort {
     VNil: Vect(A, 0),
-    VCons(n: ℕ, x: A, rest: Vect(A, n)): Vect(A, Succ(n))
+    VCons(n: ℕ, x: A, rest: Vect(A, n)): Vect(A, Succ(n)),
 }
 
 fn odd_places<A>({ n: ℕ }, v: Vect(A, n)) → List<A> {
     match v {
         VNil => [],
-        VCons(_, x, r) => Cons(x, even_places(r))
+        VCons(_, x, r) => Cons(x, even_places(r)),
     }
 }
 
 fn even_places<A>({ n: ℕ }, v: Vect(A, n)) → List<A> {
     match v {
         VNil => [],
-        VCons(_, _, r) => odd_places(r)
+        VCons(_, _, r) => odd_places(r),
     }
 }
 
@@ -232,7 +234,7 @@ fn same(n: ℕ) → ℕ { smaller(n) + 1 }
 fn smaller(n: ℕ) → ℕ {
     match n {
         Zero => 0,
-        Succ(k) => same(k)
+        Succ(k) => same(k),
     }
 }
 
@@ -241,14 +243,14 @@ theorem same_three: same(3) = 4 { Refl() }
 fn whole(n: ℕ) → ℕ {
     match n {
         Zero => 0,
-        Succ(k) => half(k)
+        Succ(k) => half(k),
     }
 }
 
 fn half(n: ℕ) → ℕ {
     match n {
         Zero => 0,
-        Succ(k) => whole(n / 2)
+        Succ(k) => whole(n / 2),
     }
 }
 

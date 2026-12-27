@@ -11,7 +11,7 @@ const EQUALITY: &str = "
     fn DecEq::of(implicit A: Sort(0), test: A -> A -> Bool, cases: (x: A, y: A) -> (R: Bool -> Sort(0)) -> (x == y -> R(True)) -> ((x == y -> Empty) -> R(False)) -> R(test(x, y))) -> DecEq(A) { DecEq::mk(test, cases) }
     fn DecEq::cases(implicit A: Sort(0), inst d: DecEq(A), x: A, y: A, R: Bool -> Sort(0), yes: x == y -> R(True), no: (x == y -> Empty) -> R(False)) -> R(d.eq_bit(x, y)) { d.eq_cases(x, y, R, yes, no) }
     fn bit(implicit A: Sort(0), inst d: DecEq(A), x: A, y: A) -> Bool { d.eq_bit(x, y) }
-    fn number(implicit A: Sort(0), inst d: DecEq(A), x: A, y: A) -> Nat { DecEq::cases(x, y, |t: Bool| Nat, |p: x == y| 1, |q: (x == y) -> Empty| 0) }
+    fn number(implicit A: Sort(0), inst d: DecEq(A), x: A, y: A) -> Nat { DecEq::cases(x, y, λ (t: Bool) => Nat, λ (p: x == y) => 1, λ (q: (x == y) -> Empty) => 0) }
 ";
 
 #[test]
@@ -20,12 +20,11 @@ fn calls_and_replay() {
     let source = format!("{EQUALITY}
         inductive Color {{ Red, Blue }}
         generate decidable_eq(Color);
-        theorem differs: bit(Red, Blue) == False = Refl();
-        theorem in_numbers: number(Red, Blue) == 0 = Refl();
+        theorem differs: bit(Red, Blue) == False {{ Refl() }}
+        theorem in_numbers: number(Red, Blue) == 0 {{ Refl() }}
         struct Point {{ x: Nat, y: Nat }}
         generate ext(Point);
-        theorem same(a: Point, b: Point, p: a.x == b.x, q: a.y == b.y): a == b =
-            Point::ext(a, b, p, q);
+        theorem same(a: Point, b: Point, p: a.x == b.x, q: a.y == b.y): a == b {{ Point::ext(a, b, p, q) }}
         struct Pixel {{ color: Color, under: Color }}
         generate decidable_eq(Pixel);
         inductive N {{ Z, S(n: N) }}
@@ -36,8 +35,8 @@ fn calls_and_replay() {
         generate decidable_eq(Option);
         struct Drawing {{ lines: List(Pixel), size: N }}
         generate decidable_eq(Drawing);
-        theorem lines: bit(Drawing::mk(Cons(Pixel::mk(Red, Red), Nil), S(Z)), Drawing::mk(Cons(Pixel::mk(Red, Blue), Nil), S(Z))) == False = Refl();
-        theorem twice: bit(Drawing::mk(Nil, S(Z)), Drawing::mk(Nil, S(Z))) == True = Refl();
+        theorem lines: bit(Drawing::mk(Cons(Pixel::mk(Red, Red), Nil), S(Z)), Drawing::mk(Cons(Pixel::mk(Red, Blue), Nil), S(Z))) == False {{ Refl() }}
+        theorem twice: bit(Drawing::mk(Nil, S(Z)), Drawing::mk(Nil, S(Z))) == True {{ Refl() }}
     ");
     let ast = parse_file(&source);
     let mut batch = vec![];

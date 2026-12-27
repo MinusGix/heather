@@ -93,9 +93,6 @@ theorem Weighted::way_iff(
     in_x: x < n,
     y: ℕ,
 ): (∃ path: List<UfStep<ℕ>>, buf_explain(g.chosen().ways(n), x, y) = Some(path)) ↔ Reaches(g.graph, x, y) {
-    have within: Link::Within(g.chosen(), FinSet::below(n)) := {
-        rw(-nodes);
-        g.chosen_within
-    };
+    have within: Link::Within(g.chosen(), FinSet::below(n)) := { rw(-nodes); g.chosen_within };
     Link::way_iff(within, in_x, y).trans(g.spanning_forest_spans(both).connects(x, y).trans(Link::reaches_graph(g.chosen_within, x, y)).symm)
 }

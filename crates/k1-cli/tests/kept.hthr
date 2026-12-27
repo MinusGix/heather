@@ -11,7 +11,11 @@ fn search(xs: List<u32>, key: u32) → ℕ {
     let mut hi := xs.len();
     while lo < hi {
         let m := (lo + hi) / 2;
-        if xs[m] < key { lo := m + 1; } else { hi := m; }
+        if xs[m] < key {
+            lo := m + 1;
+        } else {
+            hi := m;
+        }
     }
     lo
 }
@@ -32,16 +36,26 @@ theorem search_ends(xs: List<u32>, key: u32): search(xs, key) <= xs.len() {
 // A state can be written as the pair, and a function of the pair is one of states.
 fn first_measure<S, R>(l: Loop<S, R>, start: S, measure: S → ℕ) → ℕ { measure(start) }
 
-theorem search_runs(xs: List<u32>, key: u32): (Loop::run(search::loop(xs, key), (0, xs.len()))).lo = search(xs, key) { Refl() }
+theorem search_runs(xs: List<u32>, key: u32): Loop::run(search::loop(xs, key), (0, xs.len())).lo = search(xs, key) {
+    Refl()
+}
 
-theorem search_starts(xs: List<u32>, key: u32): first_measure(search::loop(xs, key), (0, xs.len()), left) = xs.len() { Refl() }
+theorem search_starts(xs: List<u32>, key: u32): first_measure(search::loop(xs, key), (0, xs.len()), left) = xs.len() {
+    Refl()
+}
 
-theorem search_left(xs: List<u32>, key: u32): first_measure(search::loop(xs, key), (0, xs.len()), λ(now: (lo: ℕ, hi: ℕ)) => now.hi) = xs.len() { Refl() }
+theorem search_left(xs: List<u32>, key: u32):
+    first_measure(search::loop(xs, key), (0, xs.len()), λ (now: (lo: ℕ, hi: ℕ)) => now.hi) = xs.len()
+{
+    Refl()
+}
 
 // The only variable of a loop is its state. Here `i <= n` is needed after the loop, and only there.
 fn count(n: ℕ) → ℕ {
     let mut i := 0;
-    while i < n { i := i + 1; }
+    while i < n {
+        i := i + 1;
+    }
     have most: i <= n := by omega;
     i
 }
@@ -105,7 +119,9 @@ fn find(xs: List<u32>, key: u32) → Option<ℕ> {
     let mut hi := xs.len();
     while lo < hi {
         let m := (lo + hi) / 2;
-        if xs[m] == key { return Some(m); }
+        if xs[m] == key {
+            return Some(m);
+        }
         if xs[m] < key {
             lo := m + 1;
             continue;
@@ -129,7 +145,9 @@ fn total(xs: List<u8>, n: u64, h: n.toNat() <= xs.len()) → u8 {
 // This ends because `1 <= i`. Nothing else is shown with it.
 fn doubled(cap: u64) → u64 {
     let mut i: u64 := 1;
-    while i < cap && i < 1000000 { i := i + i; }
+    while i < cap && i < 1000000 {
+        i := i + i;
+    }
     i
 }
 
@@ -144,7 +162,9 @@ fn last_byte(xs: List<u8>, n, from: u64, fits: n.toNat() <= xs.len()) → u8 {
 
 fn last_of(xs: List<ℕ>, from: ℕ) → ℕ {
     let mut i := from;
-    while i < xs.len() { i := i + 1; }
+    while i < xs.len() {
+        i := i + 1;
+    }
     if from < i { xs[i - 1] } else { 0 }
 }
 
@@ -155,15 +175,25 @@ theorem last_of_stops(xs: List<ℕ>, from: ℕ): Loop::run(last_of::loop(xs, fro
 }
 
 // It is known of any state of the loop, not only of a variable.
-theorem last_of_any(xs: List<ℕ>, from: ℕ, some: xs.len() <= 5): Loop::run(last_of::loop(xs, from), from) <= from + 5 { by omega }
+theorem last_of_any(xs: List<ℕ>, from: ℕ, some: xs.len() <= 5): Loop::run(last_of::loop(xs, from), from) <= from + 5 {
+    by omega
+}
 
 // Down to `low`, or not at all if `from` is below it.
 fn first_byte(xs: List<u8>, low, from: ℕ, fits: from <= xs.len()) → u8 {
     let mut i := from;
-    while low < i { i := i - 1; }
-    if low <= i { if i < from { return xs[i]; } }
+    while low < i {
+        i := i - 1;
+    }
+    if low <= i {
+        if i < from {
+            return xs[i];
+        }
+    }
     let mut j := from;
-    while j != low && low < j { j := j - 1; }
+    while j != low && low < j {
+        j := j - 1;
+    }
     if from <= low { 0 } else { xs[max(from, low) - 1] }
 }
 

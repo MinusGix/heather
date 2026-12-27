@@ -72,10 +72,7 @@ namespace Native {
 
     theorem product_at_most({ n: ℕ }, x, y: BitVec(n)): (x * y).toNat() <= x.toNat() * y.toNat() {
         match Word::mul_known(n, x, y) {
-            Inl(h) => {
-                rw(h.right);
-                le_refl(_)
-            },
+            Inl(h) => { rw(h.right); le_refl(_) },
             Inr(h) => le_trans(_, _, _, le_of_lt(_, _, BitVec::toNat_lt_pow(x * y)), h),
         }
     }
@@ -409,10 +406,7 @@ namespace Native {
         }
     }
 
-    theorem no_longer<A>(xs: List<A>, i: ℕ, x: A): xs.replace(i, x).len() <= xs.len() {
-        rw(length_replace);
-        le_refl(_)
-    }
+    theorem no_longer<A>(xs: List<A>, i: ℕ, x: A): xs.replace(i, x).len() <= xs.len() { rw(length_replace); le_refl(_) }
 
     theorem some_number(v: Option<Value>, has: Has(v)): ∃ a: Number, number_held(v) = Some(a) {
         match v {
@@ -422,10 +416,7 @@ namespace Native {
     }
 
     theorem held_there({ ts: Scope }, e: Env(ts), n: ℕ, there: n < ts.size): ∃ a: Number, held(e, n) = Some(a) {
-        have there: n < e.vals.size := {
-            rw(env_size(e));
-            there
-        };
+        have there: n < e.vals.size := { rw(env_size(e)); there };
         some_number(_, Table::get_has(e.vals, n, there))
     }
 
@@ -997,10 +988,7 @@ namespace Native {
             have some: look(e, y).toNat() = Succ(d) := note_holds(e, h, y).known(_, known);
             have fits: look(e, x).toNat() <= t.worth(args) := note_holds(e, h, x).most(t, most);
             match Word::udiv_known(bits(w), look(e, x), look(e, y)) {
-                Inl(no) => {
-                    rw(some) in no;
-                    false_elim(below_zero(d, no))
-                },
+                Inl(no) => { rw(some) in no; false_elim(below_zero(d, no)) },
                 Inr(yes) => {
                     have parts: (look(e, x) / look(e, y)).toNat() * look(e, y).toNat() <= look(e, x).toNat() :=
                         yes.right.left;

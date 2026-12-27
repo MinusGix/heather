@@ -49,7 +49,7 @@ fn Option::IsSome<A>(o: Option<A>) → Sort {
 }
 
 theorem Option::not_is_some_of_eq_none<A>(o: Option<A>, eq: o = None): ¬Option::IsSome(o) {
-    λ h => J(|x: Option<A>, p: o == x| Option::IsSome(x), h, eq)
+    λ h => J(λ (x: Option<A>, p: o == x) => Option::IsSome(x), h, eq)
 }
 
 fn Option::is_none<A>(o: Option<A>) → Bool {
@@ -101,11 +101,11 @@ theorem Option::is_some_of_eq_some<A>(o: Option<A>, v: A, eq: o == Some(v)): Opt
 }
 
 theorem Option::is_some_iff_of_eq<A>(a, b: Option<A>, eq: a == b): Iff<Option::IsSome(a), Option::IsSome(b)> {
-    J(|x: Option<A>, q: a == x| Iff<Option::IsSome(a), Option::IsSome(x)>, iff_refl<Option::IsSome(a)>, eq)
+    J(λ (x: Option<A>, q: a == x) => Iff<Option::IsSome(a), Option::IsSome(x)>, iff_refl<Option::IsSome(a)>, eq)
 }
 
 theorem Option::some_inj<A>(a, b: A, p: Some(a) == Some(b)): a == b {
-    J(|y: Option<A>, q: Some(a) == y| a == Option::unwrap_or(y, a), Refl(), p)
+    J(λ (y: Option<A>, q: Some(a) == y) => a == Option::unwrap_or(y, a), Refl(), p)
 }
 
 theorem Option::none_ne_some<A>(a: A, p: None<A> == Some(a), T: Sort): T {

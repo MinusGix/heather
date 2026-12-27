@@ -307,10 +307,7 @@ namespace OrderedRing<K: OrderedRing> {
                 let log := Nat::log2_two_pow(j + j);
                 let some := Nat::two_pow_pos(j + j);
                 have parts: n.log2() = j + m := by omega;
-                have whole: 2 ^ (j + m) <= n := {
-                    rw(-parts);
-                    Nat::two_pow_log2_le(by omega)
-                };
+                have whole: 2 ^ (j + m) <= n := { rw(-parts); Nat::two_pow_log2_le(by omega) };
                 have factor: K.of_nat(c) <= 2 ^ j :=
                     by linarith(K.of_nat_le(Nat::le_two_pow_log2_up(c)), K.of_nat_pow(2, j));
                 have few: K.of_nat(n.log2()) <= 2 ^ m :=

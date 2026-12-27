@@ -263,22 +263,13 @@ namespace Equalities<R> {
     ): s.add(a, b, reason).equal(a, i) = (s.equal(a, i) || s.equal(b, i)) {
         let t := s.add(a, b, reason);
         have size: t.size() = s.size() := s.size_add(a, b, reason);
-        have in_t: a < t.size() := {
-            rw(size);
-            in_a
-        };
+        have in_t: a < t.size() := { rw(size); in_a };
         if inside: i < s.size() {
-            have in_new: i < t.size() := {
-                rw(size);
-                inside
-            };
+            have in_new: i < t.size() := { rw(size); inside };
             joined_class(t.equal_iff(in_t, in_new), s.add_joins(reason, in_a, in_b, in_a, inside), s.equal_iff(in_a, inside), s.equal_iff(in_b, inside))
         } else {
             have outside: s.size() <= i := by omega;
-            have out_new: t.size() <= i := {
-                rw(size);
-                outside
-            };
+            have out_new: t.size() <= i := { rw(size); outside };
             rw(t.equal_outside(a, out_new), s.equal_outside(a, outside), s.equal_outside(b, outside));
             Refl()
         }

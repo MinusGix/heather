@@ -143,11 +143,8 @@ theorem both_right(end: u64, mem: Buffer(u64, end.toNat()), top, x, y: u64):
             ran_out(m2, t2) => λ g => {
                 have ⟨same, _, less⟩ := g;
                 ⟨
-                    ⟨at_top, {
-                        rw(same);
-                        kept
-                    }⟩,
-                    by omega,
+                    ⟨at_top, { rw(same); kept }⟩,
+                        by omega,
                 ⟩
             },
         }
@@ -163,11 +160,8 @@ theorem both_right(end: u64, mem: Buffer(u64, end.toNat()), top, x, y: u64):
         ran_out(m1, t1) => λ h => {
             have ⟨same, at_top, less⟩ := h;
             ⟨
-                ⟨at_top, {
-                    rw(same);
-                    λ i low => Refl()
-                }⟩,
-                by omega,
+                ⟨at_top, { rw(same); λ i low => Refl() }⟩,
+                    by omega,
             ⟩
         },
     };

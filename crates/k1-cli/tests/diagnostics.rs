@@ -68,12 +68,12 @@ fn errors_point_into_the_file_with_and_without_imports() {
 #[test]
 fn a_type_that_had_to_wait_is_reported_where_it_is_used() {
     let dir = Dir::new("waited");
-    let proof = |call: &str| dir.refused(&format!("theorem t(on: Nat → Nat → Nat, first: (s: Nat → Nat) → (s(0) == 0 → Nat) → s == s, fives: (m: Nat) → on(5, m) == 0 → Nat): (|_: Nat| on(7, 0)) == (|_: Nat| on(7, 0)) {{\n    {call}\n}}"));
-    let text = proof("first(_, |is| fives(_, is))");
-    assert!(text.contains("main.hthr:2:28: error: type mismatch\n") && text.contains("\nexpected: on(5, ?") && text.contains("\n   found: on(7, 0) == 0"), "{text}");
+    let proof = |call: &str| dir.refused(&format!("theorem t(on: Nat → Nat → Nat, first: (s: Nat → Nat) → (s(0) == 0 → Nat) → s == s, fives: (m: Nat) → on(5, m) == 0 → Nat): (λ (_: Nat) => on(7, 0)) == (λ (_: Nat) => on(7, 0)) {{\n    {call}\n}}"));
+    let text = proof("first(_, λ is => fives(_, is))");
+    assert!(text.contains("main.hthr:2:31: error: type mismatch\n") && text.contains("\nexpected: on(5, ?") && text.contains("\n   found: on(7, 0) == 0"), "{text}");
     // As it is without the hole
-    let text = proof("first(|_| on(7, 0), |is| fives(_, is))");
-    assert!(text.contains("main.hthr:2:39: error: type mismatch\n") && text.contains("\nexpected: on(5, ?") && text.contains("\n   found: on(7, 0) == 0"), "{text}");
+    let text = proof("first(λ _ => on(7, 0), λ is => fives(_, is))");
+    assert!(text.contains("main.hthr:2:45: error: type mismatch\n") && text.contains("\nexpected: on(5, ?") && text.contains("\n   found: on(7, 0) == 0"), "{text}");
 }
 
 #[test]
@@ -381,14 +381,14 @@ fn syntax_errors_quote_the_source() {
 fn rejected_proofs_say_which_expression_and_why() {
     let dir = Dir::new("proofs");
     for (source, expected) in [
-        ("theorem t: 2 == 3 = Refl();",
+        ("theorem t: 2 == 3 { Refl() }",
             "main.hthr:1:21: error: `Refl()` proves an equality only when both sides compute to the same value\n\
-             theorem t: 2 == 3 = Refl();\n                    ^^^^^^\n goal: 2 == 3\n left: 2\nright: 3\n"),
+             theorem t: 2 == 3 { Refl() }\n                    ^^^^^^\n goal: 2 == 3\n left: 2\nright: 3\n"),
         // The kernel rejects the whole theorem. The report names the arm.
         ("theorem t(n: Nat): n == n {\n    match n {\n        Zero => Refl(),\n        Succ(k) => t(k),\n    }\n}",
             "main.hthr:4:20: error: type mismatch\n        Succ(k) => t(k),\n                   ^^^^\nexpected: Succ(k) == Succ(k)\n   found: k == k\n"),
-        ("theorem t(n: Nat, h: n == 2): 3 == n = h;",
-            "main.hthr:1:40: error: type mismatch\ntheorem t(n: Nat, h: n == 2): 3 == n = h;\n                                       ^\nexpected: 3 == n\n   found: n == 2\n"),
+        ("theorem t(n: Nat, h: n == 2): 3 == n { h }",
+            "main.hthr:1:40: error: type mismatch\ntheorem t(n: Nat, h: n == 2): 3 == n { h }\n                                       ^\nexpected: 3 == n\n   found: n == 2\n"),
         ("theorem t: 1 == 1 { refl }",
             "main.hthr:1:21: error: unknown name `refl`. Write `Refl()` for a proof by computation\ntheorem t: 1 == 1 { refl }\n                    ^^^^\n"),
     ] {
@@ -402,7 +402,7 @@ fn running_out_of_fuel_is_not_a_rejection() {
     // Doubling a unary number is cheap to state and too long to compare.
     let twice = "fn twice(n: Nat) -> Nat { match n { Zero => 0, Succ(k) => Succ(Succ(twice(k))) } }\n\
                  fn power(n: Nat) -> Nat { match n { Zero => 1, Succ(k) => twice(power(k)) } }\n";
-    let small = format!("{twice}theorem t(): power(4) == 16 = Refl();");
+    let small = format!("{twice}theorem t(): power(4) == 16 {{ Refl() }}");
     dir.write("main.hthr", &small);
     let (ok, text) = dir.check(&["main.hthr"]);
     assert!(ok, "{text}");
@@ -410,7 +410,7 @@ fn running_out_of_fuel_is_not_a_rejection() {
     assert!(wrong.contains("left: 16\nright: 17"), "{wrong}");
     // Neither the true nor the false statement is decided.
     for value in [16_777_216, 16_777_217] {
-        let text = dir.refused(&format!("{twice}theorem t(): power(24) == {value} = Refl();"));
+        let text = dir.refused(&format!("{twice}theorem t(): power(24) == {value} {{ Refl() }}"));
         assert!(text.starts_with("main.hthr:3:"), "{text}");
         assert!(text.contains("error: the kernel ran out of steps before it could decide this declaration. It may still be correct."), "{text}");
         assert!(!text.contains("rejected"), "{text}");
@@ -429,18 +429,18 @@ fn omega_and_holes_use_source_names() {
         assert!(!text.contains('#'), "{text}");
         text
     };
-    let text = run("import std::num;\ntheorem t(low, high: Nat, h: low <= high): high <= low = by omega;");
+    let text = run("import std::num;\ntheorem t(low, high: Nat, h: low <= high): high <= low { by omega }");
     assert!(text.starts_with("main.hthr:2:58: error: omega: counterexample to high <= low ["), "{text}");
     // The numbers have to agree with every hypothesis, also with one of two cases.
     let choices = |n: usize| ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k"][..n].to_vec();
-    let sum = |n: usize, claim: &str| run(&format!("import std::core;\ntheorem t({}: Nat, {}): {} {claim} = by omega;", choices(n).join(", "),
+    let sum = |n: usize, claim: &str| run(&format!("import std::core;\ntheorem t({}: Nat, {}): {} {claim} {{ by omega }}", choices(n).join(", "),
         choices(n).iter().map(|x| format!("h{x}: {x} == 0 ∨ {x} == 2")).collect::<Vec<_>>().join(", "), choices(n).join(" + ")));
     assert!(sum(3, "!= 4").contains("omega: counterexample to a + b + c != 4 [a = 2, b = 2, c = 0]"), "{}", sum(3, "!= 4"));
     // This is true, but takes too many cases.
     assert!(sum(11, "!= 21").contains("error: omega: gave up after 512 cases"), "{}", sum(11, "!= 21"));
-    let text = run("import std::num;\ntheorem t(low, high: Nat, h: low < high): low < high + 1 = ?goal;");
+    let text = run("import std::num;\ntheorem t(low, high: Nat, h: low < high): low < high + 1 { ?goal }");
     assert!(text.ends_with("goal: low < high + 1\ncontext:\n  low: Nat\n  high: Nat\n  h: low < high\n"), "{text}");
-    let text = run("import std::num;\ntheorem t: 2 * 3 == 7 = Refl();");
+    let text = run("import std::num;\ntheorem t: 2 * 3 == 7 { Refl() }");
     assert!(text.contains("goal: 2 * 3 == 7\n left: 6\nright: 7"), "{text}");
 }
 
@@ -646,7 +646,7 @@ fn App::note(self: &mut App) { bump(&mut self.log); }
         ("fn f(xs: &mut List<Nat>) { bump(&mut xs[0]); }", "xs[0]", "an element can't be lent yet"),
         ("fn f(n: &mut Nat) { bump(&mut n.nope); }", "nope", "`nope` can't be lent: only a record has fields that can change"),
         ("fn f(a: &mut App) { bump(&mut a.nope); }", "nope", "unknown field `nope` on `App`"),
-        ("fn f(p: &mut Sigma(|n: Nat| n == 3)) { bump(&mut p.fst); }", "p.fst", "the first part can't be lent by itself, since the type of the second depends on it"),
+        ("fn f(p: &mut Sigma(λ (n: Nat) => n == 3)) { bump(&mut p.fst); }", "p.fst", "the first part can't be lent by itself, since the type of the second depends on it"),
         ("fn f(e: &mut Even) { bump(&mut e.twice); }", "e.twice", "`twice` can't be lent by itself, since `even` of `Even` says something about it"),
         ("fn f(n: Nat) { bump(&mut nope); }", "nope", "unknown name `nope`"),
         ("fn f(n: &mut Nat) { nope(&mut n); }", "nope", "unknown name `nope`"),
@@ -666,7 +666,7 @@ fn App::note(self: &mut App) { bump(&mut self.log); }
         // When it runs.
         ("fn f(n: &mut Nat) → Nat { n + next(&mut n) }", "n + next", "`n` is read here before a call in the same statement changes it"),
         ("fn f(n: &mut Nat, b: Bool) → Bool { b && next(&mut n) == 0 }", "n) == 0", "`n` can't be changed here, since this may run later, more than once or not at all"),
-        ("fn f(n: &mut Nat) → Nat → Nat { |k| next(&mut n) }", "n) }", "`n` can't be changed here"),
+        ("fn f(n: &mut Nat) → Nat → Nat { λ k => next(&mut n) }", "n) }", "`n` can't be changed here"),
         ("fn f(n: &mut Nat) { while 0 < next(&mut n) decreases n { n = n - 1; } }", "0 < next", "the condition of a loop can't change `n`"),
         ("fn f(b: Bool, n: &mut Nat) → Nat { let r = if b { next(&mut n) } else { 0 }; r + 1 }", "if b", "this gives a value and also changes `n`. Write the type of the value"),
         // Methods.
@@ -682,13 +682,13 @@ fn App::note(self: &mut App) { bump(&mut self.log); }
         ("axiom f(n: &mut Nat): n == n;", "&mut Nat", "only a `fn` takes `&mut`"),
         ("fn f(n: Nat) → &mut Nat { n }", "&mut Nat", "`&mut` isn't part of a type here"),
         ("fn f(g: (&mut Nat) → Nat) { }", "(&mut Nat)", "`&mut` isn't part of a type here"),
-        ("fn f(n: Nat) → Nat { let g = |m: &mut Nat| m; n }", "&mut Nat", "`&mut` goes on a parameter of a `fn`"),
+        ("fn f(n: Nat) → Nat { let g = λ (m: &mut Nat) => m; n }", "&mut Nat", "`&mut` goes on a parameter of a `fn`"),
         // Statements and proofs of theorems go by the same rules.
         ("theorem f(n: Nat): both(&mut n, 1, &mut n); n == n { Refl() }", "n); n == n", "one call can't lend `n` twice"),
         ("theorem f(n: Nat): next(&mut n); n == n { Refl() }", "next(", "`next` also gives an answer"),
         ("theorem f(n: Nat): let m = n; bump(&mut m); m == n { Refl() }", "m); m", "Declare it with `let mut m`"),
         ("theorem f(n: Nat): n == next(&mut n) { Refl() }", "n == next", "`n` is read here before"),
-        ("theorem f(n: Nat): n == n → next(&mut n) == 1 { |_| Refl() }", "n) == 1", "`n` can't be changed here"),
+        ("theorem f(n: Nat): n == n → next(&mut n) == 1 { λ _ => Refl() }", "n) == 1", "`n` can't be changed here"),
         ("theorem f(a: App): bump(&mut a.log); bump(a.out); a == a { Refl() }", "bump(a.out)", "this call returns the new value of `x`"),
         ("theorem f(n: Nat): n == n { both(&mut n, 1, &mut n); Refl() }", "n); Refl", "one call can't lend `n` twice"),
         ("theorem f(n: Nat): n == n { let m = n; bump(&mut m); Refl() }", "m); Refl", "Declare it with `let mut m`"),
@@ -880,7 +880,7 @@ fn watching_shows_the_work_for_one_declaration() {
     assert!(!fs::read_to_string(out).unwrap().contains("\"trees\""));
     let (ok, text) = dir.check(&["main.hthr", "--watch", "six"]);
     assert!(!ok && text.contains("--watch requires --profile"), "{text}");
-    dir.write("second.hthr", "theorem t(): 1 == 1 = Refl();");
+    dir.write("second.hthr", "theorem t(): 1 == 1 { Refl() }");
     let (ok, text) = dir.check(&["main.hthr", "second.hthr", "--profile", out, "--watch", "six"]);
     assert!(!ok && text.contains("--watch requires exactly one input file"), "{text}");
 }

@@ -155,10 +155,7 @@ namespace Tabled {
         } else {
             Inr(⟨
                 j,
-                {
-                    rw(m.other(in_l, lost_l), m.other(in_r, lost_r));
-                    hit
-                },
+                { rw(m.other(in_l, lost_l), m.other(in_r, lost_r)); hit },
                 one,
             ⟩)
         }
@@ -205,15 +202,9 @@ namespace Tabled {
                     let ⟨_, in_f, in_a⟩ := h.inside(j, y, is_y);
                     ⟨
                         y,
-                        is_y,
-                        {
-                            rw(m.other(in_f, λ e => not_l(Eq::trans(at_l, e))));
-                            at_l
-                        },
-                        {
-                            rw(m.other(in_a, λ e => not_r(Eq::trans(at_r, e))));
-                            at_r
-                        },
+                            is_y,
+                            { rw(m.other(in_f, λ e => not_l(Eq::trans(at_l, e)))); at_l },
+                            { rw(m.other(in_a, λ e => not_r(Eq::trans(at_r, e)))); at_r },
                     ⟩
                 }⟩
             },
@@ -342,10 +333,7 @@ namespace UnionFind {
         let ⟨size, ⟨root, forest⟩⟩ := made_forest(made);
         let ⟨size_t, ⟨root_t, forest_t⟩⟩ := made_forest(Union(n, s, made, a, b));
         have was: s.find(w) = w := {
-            have top: UFRoot(after, w) := after.find_is_root(a, forest_t.ranked, {
-                rw(size_t);
-                in_a
-            });
+            have top: UFRoot(after, w) := after.find_is_root(a, forest_t.ranked, { rw(size_t); in_a });
             UnionFind::walk_fixed(s.n, s.parent, w, union_top(forest, a, b, _, top).snd)
         };
         have with_a: Together(s.find(), a, b, w, a) := union_joins(made, in_a, in_b, in_w, in_a).mp(top_w);
@@ -411,10 +399,7 @@ namespace Moved {
                 let ⟨le, lt⟩ := ih(by omega);
                 have in_i: i < n := by omega;
                 if lost: i = loser {
-                    have was: old(i) = i := {
-                        rw(lost);
-                        m.lost.right
-                    };
+                    have was: old(i) = i := { rw(lost); m.lost.right };
                     have now: ¬(new(i) = i) := λ top => m.stays(in_i, top).right(lost);
                     rw(tops_top(old, was), tops_not(new, now));
                     ⟨by omega, λ _ => by omega⟩
@@ -518,15 +503,9 @@ namespace Tabled {
                         let ⟨_, in_f, in_a⟩ := h.inside(j, y, is_y);
                         ⟨
                             y,
-                            is_y,
-                            {
-                                rw(kept(_, in_f));
-                                at_l
-                            },
-                            {
-                                rw(kept(_, in_a));
-                                at_r
-                            },
+                                is_y,
+                                { rw(kept(_, in_f)); at_l },
+                                { rw(kept(_, in_a)); at_r },
                         ⟩
                     }
                 }⟩
@@ -541,14 +520,8 @@ namespace Tabled {
                         let ⟨in_j, _, _⟩ := h.inside(j, y, is_y);
                         Inr(Inr(⟨
                             j,
-                            {
-                                rw(kept(_, in_l), kept(_, in_r));
-                                hit
-                            },
-                            {
-                                rw(kept(_, in_i), kept(_, in_j));
-                                one
-                            },
+                            { rw(kept(_, in_l), kept(_, in_r)); hit },
+                            { rw(kept(_, in_i), kept(_, in_j)); one },
                         ⟩))
                     },
                 }
@@ -586,19 +559,13 @@ namespace Tabled {
         Tabled::mk(
             λ k y is_y => {
                 match which(k, y, is_y) {
-                    Inl(⟨one, same⟩) => {
-                        rw(-one, -same);
-                        ⟨in_i, in_f, in_a⟩
-                    },
+                    Inl(⟨one, same⟩) => { rw(-one, -same); ⟨in_i, in_f, in_a⟩ },
                     Inr(was) => h.inside(k, y, was),
                 }
             },
             λ k y is_y => {
                 match which(k, y, is_y) {
-                    Inl(⟨one, same⟩) => {
-                        rw(-one, -same);
-                        CCTables::watched(t.uses, find(x.fn_id), find(x.arg), i)
-                    },
+                    Inl(⟨one, same⟩) => { rw(-one, -same); CCTables::watched(t.uses, find(x.fn_id), find(x.arg), i) },
                     Inr(was) => {
                         let ⟨at_f, at_a⟩ := h.used(k, y, was);
                         ⟨CCTables::watch_grows(t.uses, _, _, i, _, at_f), CCTables::watch_grows(t.uses, _, _, i, _, at_a)⟩

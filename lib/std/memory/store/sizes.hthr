@@ -176,10 +176,7 @@ theorem Fits::small({ x: u64 }, small: x.toNat() <= 4096): Fits(x) {
             have fits: (21 * x).toNat() = 21 * x.toNat() := by omega;
             fits
         },
-        Inr(cut) => false_elim({
-            rw(twenty_one) in cut;
-            not_so_large(cut, large_word, small)
-        }),
+        Inr(cut) => false_elim({ rw(twenty_one) in cut; not_so_large(cut, large_word, small) }),
     }
 }
 

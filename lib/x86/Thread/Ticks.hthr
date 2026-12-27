@@ -85,10 +85,7 @@ theorem Linux::Text::part(
     h: Linux::Text(own, mem, start, t),
 ): Linux::Text(own, mem, start + bv(k, 64), t.drop(k)) {
     match k generalizing (start, t, h) {
-        0 => {
-            rw(drop_zero(t), Linear::plus_zero(start));
-            h
-        },
+        0 => { rw(drop_zero(t), Linear::plus_zero(start)); h },
         k + 1 with (rest) => match t {
             [] => (),
             [_, ..t] =>

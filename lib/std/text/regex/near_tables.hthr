@@ -89,10 +89,7 @@ namespace Pattern {
                 have row: start_row(p.side_table().starts, b).toNat() = a.row(behind.number(), p.walk().width) := {
                     let rows := p.side_table().starts;
                     have long: rows.len() = 256 := List::len_tabulate(256, λ b => p.row_after(p.walk().width, b));
-                    have inside: b.toNat() < rows.len() := {
-                        rw(long);
-                        byte
-                    };
+                    have inside: b.toNat() < rows.len() := { rw(long); byte };
                     have found: Some(rows[b]) = Some(p.row_after(p.walk().width, b.toNat())) :=
                         at_nth(rows, b.toNat(), inside).symm.trans(List::nth_tabulate(256, λ b => p.row_after(p.walk().width, b), b.toNat(), byte));
                     have row: rows[b] = BitVec::ofNat(a.row(behind.number(), p.walk().width)) := {

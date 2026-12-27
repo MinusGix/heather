@@ -147,10 +147,7 @@ namespace Text {
             _ = line ++ rest.lines().flatten() := by rw(h),
             _ = line ++ rest := by rw(rest.lines_flatten),
         };
-        have first: line ∈ all.lines() := {
-            rw(h);
-            Inl(Refl())
-        };
+        have first: line ∈ all.lines() := { rw(h); Inl(Refl()) };
         by ground(parts, len_append(line, rest), line_not_empty(first))
     }
 }
@@ -163,10 +160,7 @@ theorem each_adds_on<A, S>(
     xs: List<A>, s: S,
 ): seen(Loop::each(body).run((xs, s))) = seen(s) ++ xs.flat_map(adds) {
     match xs {
-        [] => {
-            rw(Loop::each_done(body, s), append_nil(seen(s)));
-            Refl()
-        },
+        [] => { rw(Loop::each_done(body, s), append_nil(seen(s))); Refl() },
         [a, ..rest] => {
             rw(Loop::each_unfold(body, _, Refl(), a, rest, s), each_adds_on(body, seen, adds, round, rest, body(a, s)), round(a, s), append_assoc(seen(s), adds(a), rest.flat_map(adds)));
             Refl()
@@ -229,10 +223,7 @@ theorem index_sub_is(n, k: ℕ): index_sub(n, k) = n - k {
         0 => by omega,
         n + 1 with (ih) => match k {
             0 => Refl(),
-            k + 1 => {
-                rw(index_sub, ih(k));
-                by omega
-            },
+            k + 1 => { rw(index_sub, ih(k)); by omega },
         },
     }
 }

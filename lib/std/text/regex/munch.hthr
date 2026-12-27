@@ -168,10 +168,7 @@ namespace Rules {
         None => rules.kind_of(u) = None,
         Some((_, n)) => n < u.len() → rules.kind_of(u) = None,
     } {
-        have itself: w.take(u.len()) = u := {
-            rw(is);
-            take_append_len(u, v)
-        };
+        have itself: w.take(u.len()) = u := { rw(is); take_append_len(u, v) };
         match o {
             None => {
                 have none := h(u.len());
@@ -179,10 +176,7 @@ namespace Rules {
                 none
             },
             Some((_, n)) => λ longer => {
-                have inside: u.len() <= w.len() := {
-                    rw(is, len_append);
-                    by omega
-                };
+                have inside: u.len() <= w.len() := { rw(is, len_append); by omega };
                 have none := h.right.right(u.len(), longer, inside);
                 rw(itself) in none;
                 none
@@ -261,10 +255,7 @@ theorem Rules::longest_behind<K>(u: List<ℕ>, v: List<ℕ>, { k: K }, { n: ℕ 
             found.trans(cong(λ m => Some((k, m)), _, _, none.symm))
         },
         [c, ..rest] with (ih) => λ rules found => match rules {
-            [] => {
-                rw(Rules::after_nothing, Rules::longest_nothing) in found;
-                by ground(found)
-            },
+            [] => { rw(Rules::after_nothing, Rules::longest_nothing) in found; by ground(found) },
             [rule, ..more] => {
                 have later := ih(Rules::after([rule, ..more], c), found);
                 have step := Rules::longest_step([rule, ..more], λ no => by ground(no), c, rest ++ v);
@@ -289,10 +280,7 @@ theorem Rules::longest_stops<K>(
             Refl()
         },
         [c, ..rest] => {
-            have some: rules != [] := λ none => {
-                rw(none) in ends;
-                by ground(ends)
-            };
+            have some: rules != [] := λ none => { rw(none) in ends; by ground(ends) };
             rw(Rules::longest_step(rules, some, c, rest), stops(c, rest, Refl()), Rules::longest_nothing, ends);
             Refl()
         },
@@ -323,10 +311,7 @@ namespace Rules {
                 have ⟨here, later⟩ := Bool::and_true_iff(_, _).mp(all);
                 rw(ends) in is;
                 match possible: rule.texts.nullable() {
-                    true => {
-                        rw(-Option::some_inj(_, _, is));
-                        here
-                    },
+                    true => { rw(-Option::some_inj(_, _, is)); here },
                     false => ih(later, is),
                 }
             },

@@ -79,39 +79,51 @@ fn hc_lctx_store(idx_e, val_e: HExpr) → HCmd {
 
 fn infer_leaves_0_9_h() → HCmd {
     // 0 = Var(i)
-    HIfNz(hc_eq(HVar(2), h_imm(0)),
-        hc_seq([
-            hc_load_arena(4, HVar(1), 1),
-            HCall2(3, LBL_LCTX_LOOKUP(), HVar(0), HVar(4)),
-            HIfNz(HBin(Add, HVar(3), h_imm(1)), HNop, hc_type_err()),
-        ]),
-    // 1 = Const(id)
-    HIfNz(hc_eq(HVar(2), h_imm(1)),
-        hc_seq([
-            hc_load_arena(4, HVar(1), 1),
-            HIfNz(hc_lt(HVar(4), hc_ctx_load(4)),
-                hc_seq([
-                    HSet(5, HLoad(HBin(Add, hc_ctx_load(11), HShiftImm(OpShl, HVar(4), BitVec::ofNat(3))))),
-                    HIfNz(HBin(Add, HVar(5), h_imm(1)), HSet(3, HVar(5)), hc_type_err()),
-                ]),
-                hc_type_err()),
-        ]),
-    // 2 = Sort(l) -> Sort(l + 1) (guard u64::MAX!)
-    HIfNz(hc_eq(HVar(2), h_imm(2)),
-        hc_seq([
-            hc_load_arena(4, HVar(1), 1),
-            HSet(4, HBin(Add, HVar(4), h_imm(1))),
-            HIfNz(HVar(4), hc_alloc0(3, 2, HVar(4)), hc_type_err()),
-        ]),
-    // 3(Unit), 5(Empty), 9(SEmpty) -> Sort(l)
-    HIfNz(hc_or(hc_eq(HVar(2), h_imm(3)), hc_or(hc_eq(HVar(2), h_imm(5)), hc_eq(HVar(2), h_imm(9)))),
-        hc_seq([hc_load_arena(4, HVar(1), 1), hc_alloc0(3, 2, HVar(4))]),
-    // 4(Triv) -> Unit(l)
-    HIfNz(hc_eq(HVar(2), h_imm(4)),
-        hc_seq([hc_load_arena(4, HVar(1), 1), hc_alloc0(3, 3, HVar(4))]),
-    // 6(Nat) -> Sort(0)
-    HIfNz(hc_eq(HVar(2), h_imm(6)),
-        hc_alloc0(3, 2, h_imm(0)),
-    // 7(Zero), 8(NatLit) -> Nat
-        hc_alloc0(3, 6, h_imm(0))))))))
+    HIfNz(
+        hc_eq(HVar(2), h_imm(0)),
+            hc_seq([
+                hc_load_arena(4, HVar(1), 1),
+                HCall2(3, LBL_LCTX_LOOKUP(), HVar(0), HVar(4)),
+                HIfNz(HBin(Add, HVar(3), h_imm(1)), HNop, hc_type_err()),
+            ]),
+            // 1 = Const(id)
+            HIfNz(
+                hc_eq(HVar(2), h_imm(1)),
+                    hc_seq([
+                        hc_load_arena(4, HVar(1), 1),
+                        HIfNz(hc_lt(HVar(4), hc_ctx_load(4)),
+                            hc_seq([
+                                HSet(5, HLoad(HBin(Add, hc_ctx_load(11), HShiftImm(OpShl, HVar(4), BitVec::ofNat(3))))),
+                                HIfNz(HBin(Add, HVar(5), h_imm(1)), HSet(3, HVar(5)), hc_type_err()),
+                            ]),
+                            hc_type_err()),
+                    ]),
+                    // 2 = Sort(l) -> Sort(l + 1) (guard u64::MAX!)
+                    HIfNz(
+                        hc_eq(HVar(2), h_imm(2)),
+                            hc_seq([
+                                hc_load_arena(4, HVar(1), 1),
+                                HSet(4, HBin(Add, HVar(4), h_imm(1))),
+                                HIfNz(HVar(4), hc_alloc0(3, 2, HVar(4)), hc_type_err()),
+                            ]),
+                            // 3(Unit), 5(Empty), 9(SEmpty) -> Sort(l)
+                            HIfNz(
+                                hc_or(hc_eq(HVar(2), h_imm(3)), hc_or(hc_eq(HVar(2), h_imm(5)), hc_eq(HVar(2), h_imm(9)))),
+                                    hc_seq([hc_load_arena(4, HVar(1), 1), hc_alloc0(3, 2, HVar(4))]),
+                                    // 4(Triv) -> Unit(l)
+                                    HIfNz(
+                                        hc_eq(HVar(2), h_imm(4)),
+                                            hc_seq([hc_load_arena(4, HVar(1), 1), hc_alloc0(3, 3, HVar(4))]),
+                                            // 6(Nat) -> Sort(0)
+                                            HIfNz(
+                                                hc_eq(HVar(2), h_imm(6)),
+                                                    hc_alloc0(3, 2, h_imm(0)),
+                                                    // 7(Zero), 8(NatLit) -> Nat
+                                                    hc_alloc0(3, 6, h_imm(0)),
+                                            ),
+                                    ),
+                            ),
+                    ),
+            ),
+    )
 }

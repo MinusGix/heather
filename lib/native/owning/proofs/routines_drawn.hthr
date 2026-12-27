@@ -46,10 +46,7 @@ namespace Native::Owning::Outline {
         regs: ℕ → Places::Cell, n: ℕ, c: Places::Cell, us: List<Ty>, vs: Vals(us),
         h: Words_from(regs, Succ(n), us, vs),
     ): Words_from(Places::set(regs, n, c), Succ(n), us, vs) {
-        λ i v e k => {
-            rw(set_other(regs, n, c, Succ(n) + i, λ e => not_the_first(n, i, e)));
-            h(i, v, e, k)
-        }
+        λ i v e k => { rw(set_other(regs, n, c, Succ(n) + i, λ e => not_the_first(n, i, e))); h(i, v, e, k) }
     }
 
     theorem ref_value(
@@ -131,10 +128,7 @@ namespace Native::Owning::Outline {
                                     rw(at_first(n));
                                     (ref_value(u, vs.fst, _, _, r, places.fst.fst, reg), places.fst.fst)
                                 },
-                                i + 1 => {
-                                    rw(one_on(n, i));
-                                    rest.right(i, v, e)
-                                },
+                                i + 1 => { rw(one_on(n, i)); rest.right(i, v, e) },
                             },
                             λ m low => rest.low(m, still_less(m, n, low)).trans(set_other(s.regs, n, _, m, λ e => not_here(m, n, low, e))),
                         )
@@ -152,10 +146,7 @@ namespace Native::Owning::Outline {
                                     rw(rest.low(n, one_less(n)));
                                     other_value(u, vs.fst, _, r, λ k => Places::along(λ (m: ℕ) => Kept(u)(vs.fst)(s.regs(m)), at_first(n), words(0, Value::mk(u, vs.fst), Refl(), k)))
                                 },
-                                i + 1 => {
-                                    rw(one_on(n, i));
-                                    rest.right(i, v, e)
-                                },
+                                i + 1 => { rw(one_on(n, i)); rest.right(i, v, e) },
                             },
                             λ m low => rest.low(m, still_less(m, n, low)),
                         )

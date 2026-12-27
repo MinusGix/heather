@@ -37,7 +37,7 @@ fn defaults_capture_only_the_declaration_prefix() {
             fn seed -> Nat { 7 }
             fn pick(x: Nat := seed, y: Nat := Succ(x), z: Nat := y) -> Nat { z }
             fn same<A>(x: A, y: A := x, h: x = x := Refl()) -> A { y }
-            fn apply(x: Nat, f: Nat -> Nat := |y| x) -> Nat { f(0) }
+            fn apply(x: Nat, f: Nat -> Nat := λ y => x) -> Nat { f(0) }
         }
         struct Box(A: Sort := Nat) { value: A }
         axiom get(n: Nat := 1): Nat;
@@ -78,15 +78,15 @@ fn fields_and_methods() {
                 fn read(b: Box, n: Nat := 1) -> Nat { b.get(n) }
             }
         }
-        theorem read: N::Box::mk(|n| n).read() = 1 { Refl() }
-        theorem named: N::Box::mk(|n| n).read(n := 2) = 2 { Refl() }
+        theorem read: N::Box::mk(λ n => n).read() = 1 { Refl() }
+        theorem named: N::Box::mk(λ n => n).read(n := 2) = 2 { Refl() }
         inductive Option<A> { None, Some(v: A) }
         namespace Option {
             fn fallback<A>(o: Option<A>, e: A) → A {
                 match o { None => e, Some(v) => v }
             }
         }
-        theorem method: N::Box::mk(|n| n).zero(2) = 0 { Refl() }
+        theorem method: N::Box::mk(λ n => n).zero(2) = 0 { Refl() }
         theorem picked: Some(3).fallback(2) = 3 { Refl() }
     ",
     )
@@ -167,7 +167,7 @@ fn structural_calls_require_a_child_and_allow_a_changing_prefix() {
         fn count(n: Nat, xs: Chain) -> Nat {
             match xs { End => n, Link(tail) => count(Succ(n), tail) }
         }
-        theorem counted: count(3, Link(Link(End))) == 5 = Refl();
+        theorem counted: count(3, Link(Link(End))) == 5 { Refl() }
         fn first(n: Nat, xs: Chain) -> Nat {
             match xs { End => n, Link(tail) => first(n, tail) }
         }
@@ -210,7 +210,7 @@ fn namespaced_field_patterns_are_not_catch_alls() {
     let bad = format!("{prefix} }} }} }}");
     assert_eq!(extend(&mut Module::default(), &bad).unwrap_err(), "missing arm");
     let good = format!("{prefix}, Wrap(T) => 1 }} }}
-        theorem second: f(Wrap(T)) == 1 = Refl(); }}");
+        theorem second: f(Wrap(T)) == 1 {{ Refl() }} }}");
     extend(&mut Module::default(), &good).unwrap();
     extend(&mut Module::default(), "
         inductive Other { F }
@@ -229,9 +229,9 @@ fn namespaced_field_patterns_are_not_catch_alls() {
 fn motive_uses_the_carrier_universe() {
     extend(&mut Module::default(), "
         inductive B { F, T }
-        fn choose(b: B) -> Sort { match b as |x: B| Sort { F => Nat, T => Unit } }
+        fn choose(b: B) -> Sort { match b as λ (x: B) => Sort { F => Nat, T => Unit } }
         fn higher(A: Sort(1), a: A, b: B) -> A {
-            match b as |x: B| A { F => a, T => a }
+            match b as λ (x: B) => A { F => a, T => a }
         }
         fn inferred(A: Sort(1), a: A, b: B) -> A { match b { F => a, T => a } }
     ").unwrap();
@@ -242,7 +242,7 @@ fn occupied_uniform_parameter_selects_record_field() {
     extend(&mut Module::default(), "
         struct R<A> { A: Nat }
         fn f -> R<Nat> { R<Nat> { A: 1 } }
-        theorem value: f.A == 1 = Refl();
+        theorem value: f.A == 1 { Refl() }
         fn alias -> Sort { R { A: Nat } }
         fn plain -> alias { f }
     ").unwrap();
@@ -260,7 +260,7 @@ fn refl_shorthand_respects_declaration_scope() {
     ").unwrap();
     for src in [
         "fn Refl() -> Nat { 7 } fn f(p: 0 == 0 := Refl()) -> Nat { 1 }",
-        "namespace N { fn Refl() -> Nat { 7 } theorem bad: 0 == 0 = Refl(); }",
+        "namespace N { fn Refl() -> Nat { 7 } theorem bad: 0 == 0 { Refl() } }",
         "fn f(Refl: Nat, p: 0 == 0 := Refl()) -> Nat { 1 }",
         "theorem bad: 0 == 0 { let Refl = 7; Refl() }",
     ] {
@@ -274,15 +274,15 @@ fn recursive_counter_can_precede_fixed_or_changing_parameters() {
         fn iterate(n: Nat, x: Nat) -> Nat {
             match (n) { Zero => x, Succ(k) => Succ(iterate(k, x)) }
         }
-        theorem steps: iterate(2, 3) == 5 = Refl();
+        theorem steps: iterate(2, 3) == 5 { Refl() }
         fn accumulate(n: Nat, x: Nat) -> Nat {
             match n { Zero => x, Succ(k) => accumulate(k, Succ(x)) }
         }
         fn replace(n: Nat, x: Nat) -> Nat {
             match n { Zero => x, Succ(k) => replace(k, k) }
         }
-        theorem accumulated: accumulate(2, 3) == 5 = Refl();
-        theorem replaced: replace(2, 3) == 0 = Refl();
+        theorem accumulated: accumulate(2, 3) == 5 { Refl() }
+        theorem replaced: replace(2, 3) == 0 { Refl() }
     ").unwrap();
     for args in ["Succ(k), x", "n, k", "k, Succ(x), x"] {
         let src = format!("fn bad(n: Nat, x: Nat) -> Nat {{
@@ -297,9 +297,9 @@ fn recursive_counter_can_precede_fixed_or_changing_parameters() {
 // also after an error.
 #[test]
 fn bounds_leave_the_syntax_as_it_was() {
-    let src = "class Op<A> { op: A -> A -> A, comm: Pi(|x: A, y: A| op(x, y) == op(y, x)) }
-        namespace N { theorem one<K: Op>(a, b: K): K.op(a, b) == K.op(b, a) = K.comm(a, b); }
-        theorem bad<K: Op>(a, b: K): K.op(a, b) == a = K.comm(a, b);
+    let src = "class Op<A> { op: A -> A -> A, comm: Pi(λ (x: A, y: A) => op(x, y) == op(y, x)) }
+        namespace N { theorem one<K: Op>(a, b: K): K.op(a, b) == K.op(b, a) { K.comm(a, b) } }
+        theorem bad<K: Op>(a, b: K): K.op(a, b) == a { K.comm(a, b) }
         fn two<K: Op, L: Op>(a: K, b: L) -> L { L.op(b, b) }";
     let mut ast = parse_file(src);
     assert!(ast.errors.is_empty(), "{:?}", ast.errors);

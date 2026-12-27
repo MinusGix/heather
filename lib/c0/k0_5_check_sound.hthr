@@ -251,10 +251,7 @@ theorem ccHigh(r: ℕ, a: CCActive(34 + r)): Empty { impossible(34 + r, 34, a.hi
 
 theorem ccAddZero(n: ℕ): n + 0 = n { sysvZero(n) }
 
-theorem ccAddSucc(n, m, r: ℕ, h: Succ(n) = m): n + Succ(r) = m + r {
-    rw(-h);
-    shiftNext(n, r)
-}
+theorem ccAddSucc(n, m, r: ℕ, h: Succ(n) = m): n + Succ(r) = m + r { rw(-h); shiftNext(n, r) }
 
 fn ccCase(p: ℕ → Sort, n, m: ℕ, h: Succ(n) = m, zero: p(n), succ: (r: ℕ) → p(m + r), r: ℕ) → p(n + r) {
     match r {

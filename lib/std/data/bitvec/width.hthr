@@ -321,10 +321,7 @@ namespace Width {
     ): IsPackedU(n, raw) ↔ pack_u(n, unpack_u(n, raw)) = raw {
         ⟨
             λ valid => pack_u_unpack_u(n, fits, raw, valid),
-            λ eq => {
-                rw(-eq);
-                pack_u_valid(n, fits, unpack_u(n, raw))
-            },
+            λ eq => { rw(-eq); pack_u_valid(n, fits, unpack_u(n, raw)) },
         ⟩
     }
 

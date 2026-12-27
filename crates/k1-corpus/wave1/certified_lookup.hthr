@@ -2,9 +2,20 @@
 // lookup computes an ordinary Option, and lookup_sound transports the row's
 // certificate once so consumers do not repeat dependent equality plumbing.
 
-inductive List<A> { Nil, Cons(head: A, tail: List<A>) }
-inductive Option<A> { None, Some(value: A) }
-inductive Or<P, Q> { Inl(p: P), Inr(q: Q) }
+inductive List<A> {
+    Nil,
+    Cons(head: A, tail: List<A>),
+}
+
+inductive Option<A> {
+    None,
+    Some(value: A),
+}
+
+inductive Or<P, Q> {
+    Inl(p: P),
+    Inr(q: Q),
+}
 
 struct CertifiedEntry<K, V>(Valid: K → V → Sort) {
     key: K,
@@ -13,14 +24,18 @@ struct CertifiedEntry<K, V>(Valid: K → V → Sort) {
 }
 
 fn lookup_step<P, Q, V>(d: Or<P, Q>, hit: V, rest: Option<V>) → Option<V> {
-    match d { Inl(_) => Some(hit), Inr(_) => rest }
+    match d {
+        Inl(_) => Some(hit),
+        Inr(_) => rest,
+    }
 }
 
-fn lookup<K, V>(Valid: K → V → Sort,
-    equal: Pi(|left, right: K| Or::<left == right, left == right → Empty>),
-    query: K, entries: List<CertifiedEntry<K, V>(Valid)>) →
-    Option<V>
-{
+fn lookup<K, V>(
+    Valid: K → V → Sort,
+    equal: Pi(λ (left, right: K) => Or::<left == right, left == right → Empty>),
+    query: K,
+    entries: List<CertifiedEntry<K, V>(Valid)>,
+) → Option<V> {
     match entries {
         Nil => None,
         Cons(entry, tail) => lookup_step(equal(query, entry.key), entry.value,
@@ -29,50 +44,52 @@ fn lookup<K, V>(Valid: K → V → Sort,
 }
 
 fn lookup_option_payload<A>(fallback: A, value: Option<A>) → A {
-    match value { None => fallback, Some(found) => found }
+    match value {
+        None => fallback,
+        Some(found) => found,
+    }
 }
 
-theorem lookup_some_injective<A>(left, right: A,
-    exact: Some(left) = Some(right)): left = right
-{
-    J(|v: Option<A>, p: Some(left) == v| left == lookup_option_payload(left, v),
+theorem lookup_some_injective<A>(left, right: A, exact: Some(left) = Some(right)): left = right {
+    J(λ (v: Option<A>, p: Some(left) == v) => left == lookup_option_payload(left, v),
         Refl(), exact)
 }
 
 fn LookupOptionNonempty<A>(value: Option<A>) → Sort {
-    match value { None => Empty, Some(_) => Unit }
+    match value {
+        None => Empty,
+        Some(_) => Unit,
+    }
 }
 
 theorem lookup_none_ne_some<A>(value: A): None<A> == Some(value) → Empty {
-    |bad: None<A> == Some(value)|
-        J(|actual: Option<A>, q: None<A> == actual| LookupOptionNonempty(actual) → Empty,
-            |e: Empty| e, bad)(Triv)
+    λ (bad: None<A> == Some(value)) =>
+        J(λ (actual: Option<A>, q: None<A> == actual) => LookupOptionNonempty(actual) → Empty,
+            λ (e: Empty) => e, bad)(Triv)
 }
 
-theorem step_sound<K, V>(Valid: K → V → Sort, query: K,
-    entry: CertifiedEntry<K, V>(Valid), value: V, rest: Option<V>,
+theorem step_sound<K, V>(
+    Valid: K → V → Sort, query: K, entry: CertifiedEntry<K, V>(Valid), value: V, rest: Option<V>,
     ih: rest == Some(value) → Valid(query, value),
-    d: Or::<query == entry.key, query == entry.key → Empty>):
-    lookup_step(d, entry.value, rest) == Some(value) → Valid(query, value)
-{
+    d: Or::<query == entry.key, query == entry.key → Empty>,
+): lookup_step(d, entry.value, rest) == Some(value) → Valid(query, value) {
     match d {
-        Inl(key_exact) => |success: Some(entry.value) == Some(value)|
-            J(|v: V, p: entry.value == v| Valid(query, v),
-                J(|k: K, q: query == k| Valid(k, entry.value) → Valid(query, entry.value),
-                    |v: Valid(query, entry.value)| v, key_exact)(entry.valid),
+        Inl(key_exact) => λ (success: Some(entry.value) == Some(value)) =>
+            J(λ (v: V, p: entry.value == v) => Valid(query, v),
+                J(λ (k: K, q: query == k) => Valid(k, entry.value) → Valid(query, entry.value),
+                    λ (v: Valid(query, entry.value)) => v, key_exact)(entry.valid),
                 lookup_some_injective(entry.value, value, success)),
         Inr(_) => ih,
     }
 }
 
-theorem lookup_sound<K, V>(Valid: K → V → Sort,
-    equal: Pi(|left, right: K| Or::<left == right, left == right → Empty>),
-    query: K, entries: List<CertifiedEntry<K, V>(Valid)>, value: V):
-    lookup(Valid, equal, query, entries) == Some(value) → Valid(query, value)
-{
+theorem lookup_sound<K, V>(
+    Valid: K → V → Sort, equal: Pi(λ (left, right: K) => Or::<left == right, left == right → Empty>), query: K,
+    entries: List<CertifiedEntry<K, V>(Valid)>, value: V,
+): lookup(Valid, equal, query, entries) == Some(value) → Valid(query, value) {
     match entries {
-        Nil => |success: None<V> == Some(value)|
-            ElimEmpty(|e: Empty| Valid(query, value), lookup_none_ne_some(value, success)),
+        Nil => λ (success: None<V> == Some(value)) =>
+            ElimEmpty(λ (e: Empty) => Valid(query, value), lookup_none_ne_some(value, success)),
         Cons(entry, tail) with (ih) =>
             step_sound(Valid, query, entry, value, lookup(Valid, equal, query, tail),
                 ih, equal(query, entry.key)),

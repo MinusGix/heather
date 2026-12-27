@@ -67,10 +67,7 @@ namespace Unstruck {
         have large: 2 <= m := h.large(m, g);
         have least: LeastFactor(least_factor(m), m) := least_factor_least(large);
         match eq_dec(least_factor(m), m) {
-            Inl(same) => {
-                rw(-same);
-                least.prime
-            },
+            Inl(same) => { rw(-same); least.prime },
             Inr(other) => {
                 have up: p <= least_factor(m) := h.first(least_factor(m), h.least(m, g));
                 have square: least_factor(m) * least_factor(m) <= m := least.square(by omega, other);
@@ -95,10 +92,7 @@ namespace Unstruck {
                 let ⟨old, other⟩ := inside(m, g);
                 have divides: least_factor(m) ∣ m := least_factor_divides(h.large(m, mem_cons(m, p, rest, old)));
                 match h.least(m, mem_cons(m, p, rest, old)) {
-                    Inl(same) => {
-                        rw(same) in divides;
-                        false_elim(other(divides))
-                    },
+                    Inl(same) => { rw(same) in divides; false_elim(other(divides)) },
                     Inr(later) =>
                         mem_strike(p, least_factor(m), rest).mpr(⟨later, λ d => other(Divides::trans(d, divides))⟩),
                 }
@@ -130,10 +124,7 @@ theorem mem_sieve_from(
     match size {
         0 => false_elim(by omega),
         k + 1 => match xs {
-            [] => {
-                rw(sieve_from_nil(n));
-                ⟨λ g => false_elim(g), λ g => g.left⟩
-            },
+            [] => { rw(sieve_from_nil(n)); ⟨λ g => false_elim(g), λ g => g.left⟩ },
             [p, ..rest] => match nat_le_dec(n, p * p) {
                 Inl(stop) => {
                     rw(sieve_from_stop(n, p, rest, stop));
@@ -148,10 +139,7 @@ theorem mem_sieve_from(
                     ⟨?only, ?all⟩;
                     ?only := λ g => match g {
                         Inl(same) => {
-                            have prime: Prime(q) := {
-                                rw(same);
-                                h.first_prime
-                            };
+                            have prime: Prime(q) := { rw(same); h.first_prime };
                             ⟨Inl(same), prime⟩
                         },
                         Inr(later) => {

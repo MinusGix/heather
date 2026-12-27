@@ -50,10 +50,7 @@ theorem next_year_says<T: Talks>(terminal: T): {
             (Err(_), _) => chain(then, nothing),
             (Ok(got), after) => match got {
                 None => chain(then, nothing),
-                Some(n) => {
-                    rw(T.shows(after, _), then);
-                    append_assoc(_, _, _)
-                },
+                Some(n) => { rw(T.shows(after, _), then); append_assoc(_, _, _) },
             },
         }
     }⟩
