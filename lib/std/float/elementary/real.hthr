@@ -3,28 +3,28 @@ import std::float::creal_interval;
 
 // Exp is monotone, so its enclosure uses separate endpoint samples.
 // Trigonometric functions use both a local padding and angle doubling.
-fn exp_box(q: Rat, p: ℕ) → DyadicInterval { series_enclose_auto(exp_series(q), p) }
+fn exp_box(q: Rat, p: ℕ) → DyadicInterval { exp_series(q).enclose_auto(p) }
 
-fn sin_box(q: Rat, p: ℕ) → DyadicInterval { series_enclose_auto(sin_series(q), p) }
+fn sin_box(q: Rat, p: ℕ) → DyadicInterval { sin_series(q).enclose_auto(p) }
 
-fn cos_box(q: Rat, p: ℕ) → DyadicInterval { series_enclose_auto(cos_series(q), p) }
+fn cos_box(q: Rat, p: ℕ) → DyadicInterval { cos_series(q).enclose_auto(p) }
 
 fn exp_enclose(x: CReal, n, p: ℕ) → DyadicInterval {
-    interval_span(exp_box(rsub(x.at(n), inv_pow2(n)), p), exp_box(radd(x.at(n), inv_pow2(n)), p))
+    exp_box(rsub(x.at(n), inv_pow2(n)), p).span(exp_box(radd(x.at(n), inv_pow2(n)), p))
 }
 
-fn interval_pad(I: DyadicInterval, w: Dyadic) → DyadicInterval {
+fn DyadicInterval::pad(I: DyadicInterval, w: Dyadic) → DyadicInterval {
     match I {
         Bnd(lo, hi) => Bnd(dsub(lo, w), dadd(hi, w)),
         Whole => Whole,
     }
 }
 
-fn trig_pad(n: ℕ) → Dyadic { dmul(dofInt(OfNat(6)), real_radius(n)) }
+fn trig_pad(n: ℕ) → Dyadic { dmul(dofInt(OfNat(6)), Enclosed::radius(n)) }
 
-fn sin_enclose(x: CReal, n, p: ℕ) → DyadicInterval { interval_pad(sin_box(x.at(n), p), trig_pad(n)) }
+fn sin_enclose(x: CReal, n, p: ℕ) → DyadicInterval { sin_box(x.at(n), p).pad(trig_pad(n)) }
 
-fn cos_enclose(x: CReal, n, p: ℕ) → DyadicInterval { interval_pad(cos_box(x.at(n), p), trig_pad(n)) }
+fn cos_enclose(x: CReal, n, p: ℕ) → DyadicInterval { cos_box(x.at(n), p).pad(trig_pad(n)) }
 
 fn real_scaled(x: CReal, e: ℕ) → CReal { cmul(x, ofRat(inv_pow2(e))) }
 
@@ -34,13 +34,13 @@ struct TrigBox {
 }
 
 fn trig_double(b: TrigBox, p: ℕ) → TrigBox {
-    TrigBox::mk(interval_add(interval_mul(b.s, b.c, p), interval_mul(b.c, b.s, p), p), interval_sub(interval_mul(b.c, b.c, p), interval_mul(b.s, b.s, p), p))
+    TrigBox::mk(b.s.mul(b.c, p).add(b.c.mul(b.s, p), p), b.c.mul(b.c, p).sub(b.s.mul(b.s, p), p))
 }
 
 fn trig_reduced(x: CReal, e, m, n, p: ℕ) → TrigBox {
     match m generalizing (e) {
         0 => TrigBox::mk(sin_enclose(real_scaled(x, e), n, p), cos_enclose(real_scaled(x, e), n, p)),
-        j + 1 with (ih) => trig_double(ih(Succ(e)), p),
+        j + 1 with (ih) => trig_double(ih(1 + e), p),
     }
 }
 
@@ -51,15 +51,17 @@ fn trig_at(x: CReal, n, p: ℕ) → TrigBox {
     trig_reduced(x, 0, k, n + (k + k) + 16, p + (k + k))
 }
 
-theorem interval_span_has(I, J: DyadicInterval, x, y, z: CReal, h: cLe(x, y), g: cLe(y, z)):
-    interval_has_real(I, x) → interval_has_real(J, z) → interval_has_real(interval_span(I, J), y)
-{
+theorem DyadicInterval::span_has(
+    I, J: DyadicInterval, x, y, z: CReal,
+    h: cLe(x, y),
+    g: cLe(y, z),
+): I.has_real(x) → J.has_real(z) → I.span(J).has_real(y) {
     match I {
-        Whole => λ (p: Unit, q: interval_has_real(J, z)) => Triv,
+        Whole => λ (p: Unit, q: J.has_real(z)) => Triv,
         Bnd(a, b) => match J {
-            Whole => λ (p: interval_has_real(Bnd(a, b), x), q: Unit) => Triv,
+            Whole => λ (p: Bnd(a, b).has_real(x), q: Unit) => Triv,
             Bnd(c, d) =>
-                λ (p: interval_has_real(Bnd(a, b), x), q: interval_has_real(Bnd(c, d), z)) => ⟨cle_trans(ofRat(drat(a)), x, y, p.left, h), cle_trans(y, z, ofRat(drat(d)), g, q.right)⟩,
+                λ (p: Bnd(a, b).has_real(x), q: Bnd(c, d).has_real(z)) => ⟨cle_trans(ofRat(drat(a)), x, y, p.left, h), cle_trans(y, z, ofRat(drat(d)), g, q.right)⟩,
         },
     }
 }
@@ -88,15 +90,15 @@ theorem shifted_upper(a, w: Dyadic, x: CReal, h: cLe(x, ofRat(drat(a)))):
     cle_trans(cadd(x, v), cadd(u, v), ofRat(b), cadd_le_mono_r(x, u, v, h), e.right)
 }
 
-theorem interval_pad_has(
+theorem DyadicInterval::pad_has(
     I: DyadicInterval, w: Dyadic, x, y: CReal,
     h: cLe(csub(x, ofRat(drat(w))), y),
     g: cLe(y, cadd(x, ofRat(drat(w)))),
-): interval_has_real(I, x) → interval_has_real(interval_pad(I, w), y) {
+): I.has_real(x) → I.pad(w).has_real(y) {
     match I {
         Whole => λ (p: Unit) => Triv,
         Bnd(a, b) =>
-            λ (p: interval_has_real(Bnd(a, b), x)) => ⟨cle_trans(ofRat(drat(dsub(a, w))), csub(x, ofRat(drat(w))), y, shifted_lower(a, w, x, p.left), h), cle_trans(y, cadd(x, ofRat(drat(w))), ofRat(drat(dadd(b, w))), g, shifted_upper(b, w, x, p.right))⟩,
+            λ (p: Bnd(a, b).has_real(x)) => ⟨cle_trans(ofRat(drat(dsub(a, w))), csub(x, ofRat(drat(w))), y, shifted_lower(a, w, x, p.left), h), cle_trans(y, cadd(x, ofRat(drat(w))), ofRat(drat(dadd(b, w))), g, shifted_upper(b, w, x, p.right))⟩,
     }
 }
 
@@ -107,7 +109,7 @@ fn exp_rat_enclosed(
     law: MulEnclosure(op),
     q: Rat,
 ) → Enclosed {
-    series_enclosed(op, law, exp_series(q))
+    Series::enclosed(op, law, exp_series(q))
 }
 
 fn sin_rat_enclosed(
@@ -115,7 +117,7 @@ fn sin_rat_enclosed(
     law: MulEnclosure(op),
     q: Rat,
 ) → Enclosed {
-    series_enclosed(op, law, sin_series(q))
+    Series::enclosed(op, law, sin_series(q))
 }
 
 fn cos_rat_enclosed(
@@ -123,5 +125,5 @@ fn cos_rat_enclosed(
     law: MulEnclosure(op),
     q: Rat,
 ) → Enclosed {
-    series_enclosed(op, law, cos_series(q))
+    Series::enclosed(op, law, cos_series(q))
 }

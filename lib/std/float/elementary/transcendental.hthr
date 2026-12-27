@@ -8,9 +8,9 @@ fn log_frac_box(a, b, p: ℕ) → DyadicInterval {
     let r := binade_of(a, b);
     let x := atanh_X(r.a, r.b);
     let m := atanh_m(r.a, r.b);
-    match nat_le_dec(x + x, Succ(m)) {
+    match nat_le_dec(x + x, 1 + m) {
         Inl(h) =>
-            interval_add(series_enclose_auto(atanh2(r.a, r.b, h), p), interval_mul(interval_of_int(r.e), series_enclose_auto(ln2_series(), p), p), p),
+            atanh2(r.a, r.b, h).enclose_auto(p).add(DyadicInterval::of_int(r.e).mul(ln2_series().enclose_auto(p), p), p),
         Inr(_) => Whole,
     }
 }
@@ -28,10 +28,12 @@ fn exp_fin_by(
     f: Finite(F),
     tries: ℕ,
 ) → Option<Float(F)> {
-    round_function(F, m, series_auto_by(interval_of_rat_by(op), exp_series(fval(F, f))), tries)
+    round_function(F, m, Series::auto_by(DyadicInterval::of_rat_by(op), exp_series(fval(F, f))), tries)
 }
 
-fn exp_fin(F: Format, m: Mode, f: Finite(F), tries: ℕ) → Option<Float(F)> { exp_fin_by(interval_mul, F, m, f, tries) }
+fn exp_fin(F: Format, m: Mode, f: Finite(F), tries: ℕ) → Option<Float(F)> {
+    exp_fin_by(DyadicInterval::mul, F, m, f, tries)
+}
 
 fn log_fin(F: Format, m: Mode, f: Finite(F), tries: ℕ) → Option<Float(F)> {
     round_function(F, m, log_box(fval(F, f)), tries)
@@ -44,7 +46,7 @@ fn log_pos(F: Format, m: Mode, f: Finite(F), tries: ℕ) → Option<Float(F)> {
     }
 }
 
-fn float_exp(F: Format, x: Float(F), tries: ℕ, m: Mode) → Option<Float(F)> {
+fn Float::exp(F: Format, x: Float(F), tries: ℕ, m: Mode) → Option<Float(F)> {
     match x {
         FFin(a) => match a.mag {
             0 => Some(round_exact(F, m, done(), false)),
@@ -58,7 +60,7 @@ fn float_exp(F: Format, x: Float(F), tries: ℕ, m: Mode) → Option<Float(F)> {
     }
 }
 
-fn float_log(F: Format, x: Float(F), tries: ℕ, m: Mode, nan: Truth(has_nan(F.specials))) → Option<Float(F)> {
+fn Float::log(F: Format, x: Float(F), tries: ℕ, m: Mode, nan: Truth(has_nan(F.specials))) → Option<Float(F)> {
     match x {
         FFin(a) => match a.mag {
             0 => Some(div_by_zero(F, true, nan)),
@@ -75,51 +77,51 @@ fn float_log(F: Format, x: Float(F), tries: ℕ, m: Mode, nan: Truth(has_nan(F.s
     }
 }
 
-theorem float_exp_zero(F: Format, s: Bool, tries: ℕ, m: Mode):
-    float_exp(F, FFin(fzero(F, s)), tries, m) = Some(round_exact(F, m, done(), false))
+theorem Float::exp_zero(F: Format, s: Bool, tries: ℕ, m: Mode):
+    Float::exp(F, FFin(fzero(F, s)), tries, m) = Some(round_exact(F, m, done(), false))
 {
     Refl()
 }
 
-theorem float_exp_inf(
+theorem Float::exp_inf(
     F: Format, h: Truth(has_inf(F.specials)), tries: ℕ, m: Mode,
-): float_exp(F, Inf(false, h), tries, m) = Some(Inf(false, h)) {
+): Float::exp(F, Inf(false, h), tries, m) = Some(Inf(false, h)) {
     Refl()
 }
 
-theorem float_exp_neg_inf(F: Format, h: Truth(has_inf(F.specials)), tries: ℕ, m: Mode):
-    float_exp(F, Inf(true, h), tries, m) = Some(FFin(fzero(F, false)))
+theorem Float::exp_neg_inf(F: Format, h: Truth(has_inf(F.specials)), tries: ℕ, m: Mode):
+    Float::exp(F, Inf(true, h), tries, m) = Some(FFin(fzero(F, false)))
 {
     Refl()
 }
 
-theorem float_exp_nan(
+theorem Float::exp_nan(
     F: Format, h: Truth(has_nan(F.specials)), tries: ℕ, m: Mode,
-): float_exp(F, NaN(h), tries, m) = Some(NaN(h)) {
+): Float::exp(F, NaN(h), tries, m) = Some(NaN(h)) {
     Refl()
 }
 
-theorem float_log_zero(F: Format, s: Bool, tries: ℕ, m: Mode, nan: Truth(has_nan(F.specials))):
-    float_log(F, FFin(fzero(F, s)), tries, m, nan) = Some(div_by_zero(F, true, nan))
+theorem Float::log_zero(F: Format, s: Bool, tries: ℕ, m: Mode, nan: Truth(has_nan(F.specials))):
+    Float::log(F, FFin(fzero(F, s)), tries, m, nan) = Some(div_by_zero(F, true, nan))
 {
     Refl()
 }
 
-theorem float_log_inf(
+theorem Float::log_inf(
     F: Format, h: Truth(has_inf(F.specials)), tries: ℕ, m: Mode, nan: Truth(has_nan(F.specials)),
-): float_log(F, Inf(false, h), tries, m, nan) = Some(Inf(false, h)) {
+): Float::log(F, Inf(false, h), tries, m, nan) = Some(Inf(false, h)) {
     Refl()
 }
 
-theorem float_log_neg_inf(
+theorem Float::log_neg_inf(
     F: Format, h: Truth(has_inf(F.specials)), tries: ℕ, m: Mode, nan: Truth(has_nan(F.specials)),
-): float_log(F, Inf(true, h), tries, m, nan) = Some(NaN(nan)) {
+): Float::log(F, Inf(true, h), tries, m, nan) = Some(NaN(nan)) {
     Refl()
 }
 
-theorem float_log_nan(
+theorem Float::log_nan(
     F: Format, h: Truth(has_nan(F.specials)), tries: ℕ, m: Mode, nan: Truth(has_nan(F.specials)),
-): float_log(F, NaN(h), tries, m, nan) = Some(NaN(h)) {
+): Float::log(F, NaN(h), tries, m, nan) = Some(NaN(h)) {
     Refl()
 }
 
@@ -127,7 +129,7 @@ theorem float_log_nan(
 // the upper endpoint rounds to the same numerical value.
 theorem round_function_box(
     F: Format, m: Mode, at: ℕ → DyadicInterval, x: CReal,
-    law: (p: ℕ) → interval_has_real(at(p), x),
+    law: (p: ℕ) → at(p).has_real(x),
     tries: ℕ, r: Float(F),
     h: round_function(F, m, at, tries) = Some(r),
 ): RoundedBox(F, m, x, r) {
@@ -138,9 +140,9 @@ theorem round_series_box(
     op: DyadicInterval → DyadicInterval → ℕ → DyadicInterval,
     law: MulEnclosure(op),
     F: Format, m: Mode, s: Series, tries: ℕ, r: Float(F),
-    h: round_function(F, m, series_auto_by(interval_of_rat_by(op), s), tries) = Some(r),
-): RoundedBox(F, m, series_real(s), r) {
-    round_function_box(F, m, series_auto_by(interval_of_rat_by(op), s), series_real(s), series_enclose_auto_has(op, law, s), tries, r, h)
+    h: round_function(F, m, Series::auto_by(DyadicInterval::of_rat_by(op), s), tries) = Some(r),
+): RoundedBox(F, m, s.real(), r) {
+    round_function_box(F, m, Series::auto_by(DyadicInterval::of_rat_by(op), s), s.real(), series_enclose_auto_has(op, law, s), tries, r, h)
 }
 
 theorem exp_fin_box(

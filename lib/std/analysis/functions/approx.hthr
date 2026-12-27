@@ -149,8 +149,8 @@ fn Approx::digits({ x: CReal }, way: Approx(x), n: ℕ) → Digits(x, n) { Digit
 
 // The sum of a series, computed with `extra` more places than wanted. If the errors of the
 // rounded terms were too large after all, the exact partial sum is the answer.
-fn Approx::series({ x: CReal }, s: Series, extra: ℕ, h: x ≈ series_real(s)) → Approx(x) {
-    let slow := of_real(series_real(s), h);
+fn Approx::series({ x: CReal }, s: Series, extra: ℕ, h: x ≈ s.real()) → Approx(x) {
+    let slow := of_real(s.real(), h);
     of_digits(λ n => RoundedSum::of(s, n + n.width() + extra).pick(h, slow.digits(n)))
 }
 

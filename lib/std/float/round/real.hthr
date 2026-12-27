@@ -149,7 +149,7 @@ fn try_at(e: Enclosed, n, p, step, t: ℕ) → DyadicInterval {
     }
 }
 
-theorem try_has(e: Enclosed, n, p, step, t: ℕ): interval_has_real(try_at(e, n, p, step, t), e.x) {
+theorem try_has(e: Enclosed, n, p, step, t: ℕ): try_at(e, n, p, step, t).has_real(e.x) {
     match t generalizing (n, p) {
         0 => e.has(n, p),
         k + 1 with (ih) => ih(n + step, p + step),
@@ -695,7 +695,7 @@ theorem round_search_step(
 
 theorem round_search_sound(
     F: Format, test: DyadicInterval → Option<Float(F)>, e: Enclosed, P: Float(F) → Sort,
-    ok: (I: DyadicInterval) → interval_has_real(I, e.x) → round_success(F, P, test(I)),
+    ok: (I: DyadicInterval) → I.has_real(e.x) → round_success(F, P, test(I)),
     n, p, step, tries: ℕ,
 ): round_success(F, P, round_search(F, test, e.at, n, p, step, tries)) {
     match tries generalizing (n, p) {
@@ -735,12 +735,12 @@ theorem round_box_agree(
 fn RoundedBox(F: Format, m: Mode, x: CReal, r: Float(F)) → Sort { RoundedEndpoints(F, round_dyadic(F, m), x, r) }
 
 theorem round_box_spec(F: Format, m: Mode, x: CReal, I: DyadicInterval):
-    interval_has_real(I, x) → round_success(F, RoundedBox(F, m, x), round_box(F, m, I))
+    I.has_real(x) → round_success(F, RoundedBox(F, m, x), round_box(F, m, I))
 {
     match I {
         Whole => λ (p: Unit) => Triv,
         Bnd(a, b) =>
-            λ (p: interval_has_real(Bnd(a, b), x)) => round_box_agree(F, round_dyadic(F, m), x, a, b, p.left, p.right, float_agree(F, round_dyadic(F, m, a), round_dyadic(F, m, b)), Refl()),
+            λ (p: Bnd(a, b).has_real(x)) => round_box_agree(F, round_dyadic(F, m), x, a, b, p.left, p.right, float_agree(F, round_dyadic(F, m, a), round_dyadic(F, m, b)), Refl()),
     }
 }
 

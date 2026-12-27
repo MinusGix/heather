@@ -9,14 +9,14 @@ theorem ratio_bound(
 ): rLe(rmul(x, inv_succ(j)).abs(), inv_succ(1)) {
     let p := inv_succ(j);
     let a := ofInt(OfNat(m));
-    let b := ofInt(OfNat(Succ(j)));
+    let b := ofInt(OfNat(1 + j));
     let u := rmul(a, p);
     let v := inv_succ(1);
     let d := radd(u, u);
     let e := radd(a, a);
     let g := rle_of_lt(rzero(), p, inv_succ_pos(j));
     let w :=
-        le_of_same_of_le(e, ofInt(OfNat(m + m)), b, same_sym(ofInt(OfNat(m + m)), e, ofInt_add(OfNat(m), OfNat(m))), ofInt_le(OfNat(m + m), OfNat(Succ(j)), le_succ_r(m + m, j, far)));
+        le_of_same_of_le(e, ofInt(OfNat(m + m)), b, same_sym(ofInt(OfNat(m + m)), e, ofInt_add(OfNat(m), OfNat(m))), ofInt_le(OfNat(m + m), OfNat(1 + j), le_succ_r(m + m, j, far)));
     let q :=
         le_of_same_of_le(d, rmul(e, p), rone(), same_sym(rmul(e, p), d, radd_mul_distr(a, a, p)), le_of_le_of_same(rmul(e, p), rmul(b, p), rone(), rmul_le_mono_r(e, b, p, w, g), succ_mul_inv_succ(j)));
     let z := le_of_double_le(u, v, le_of_same_r(d, rone(), radd(v, v), inv_succ_half(0), q));
@@ -31,7 +31,7 @@ theorem exp_small(a: Rat, k: ℕ, h: abs_ceil(a) + abs_ceil(a) <= k): rLe(exp_ra
 
 fn exp_series(a: Rat) → Series { Series::mk(rone(), exp_ratio(a), abs_ceil(a) + abs_ceil(a), exp_small(a)) }
 
-fn exp_rat(a: Rat) → CReal { series_real(exp_series(a)) }
+fn exp_rat(a: Rat) → CReal { exp_series(a).real() }
 
 fn sin_den(k: ℕ) → ℕ { mul(4, mul(k, k)) + mul(10, k) + 5 }
 
@@ -67,21 +67,17 @@ fn sin_series(a: Rat) → Series { Series::mk(a, sin_ratio(a), abs_ceil(a), sin_
 
 fn cos_series(a: Rat) → Series { Series::mk(rone(), cos_ratio(a), abs_ceil(a), cos_small(a)) }
 
-fn sin_rat(a: Rat) → CReal { series_real(sin_series(a)) }
+fn sin_rat(a: Rat) → CReal { sin_series(a).real() }
 
-fn cos_rat(a: Rat) → CReal { series_real(cos_series(a)) }
+fn cos_rat(a: Rat) → CReal { cos_series(a).real() }
 
-theorem series_constant_sum(
-    s: Series,
-    h: ∀ k: ℕ, rSame(s.ratio(k), rzero()),
-    n: ℕ,
-): rSame(series_sum(s, Succ(n)), s.first) {
+theorem Series::constant_sum(s: Series, h: ∀ k: ℕ, rSame(s.ratio(k), rzero()), n: ℕ): rSame(s.sum(1 + n), s.first) {
     match n {
         0 => rzero_add(s.first),
         i + 1 with (ih) => {
-            let u := series_term(s, i);
-            let t := series_term(s, Succ(i));
-            let x := series_sum(s, Succ(i));
+            let u := s.term(i);
+            let t := s.term(1 + i);
+            let x := s.sum(1 + i);
             let e :=
                 same_trans(t, rmul(u, rzero()), rzero(), rmul_respects(u, u, s.ratio(i), rzero(), same_refl(u), h(i)), rmul_zero(u));
             same_trans(radd(x, t), radd(s.first, rzero()), s.first, radd_respects(x, s.first, t, rzero(), ih, e), radd_zero(s.first))
@@ -89,19 +85,21 @@ theorem series_constant_sum(
     }
 }
 
-theorem series_constant(
+theorem Series::constant(
     s: Series,
     h: ∀ k: ℕ, rSame(s.ratio(k), rzero()),
     g: 0 < s.start,
     n: ℕ,
-): rSame(series_real(s).at(n), s.first) {
-    let i := series_index(s, n);
-    let p := le_trans(1, s.start, i, g, le_add_r(n + series_scale(s), s.start));
-    J(λ (v: ℕ, e: sub(i, 1) + 1 = v) => rSame(series_sum(s, v), s.first), J(λ (v: ℕ, e: Succ(sub(i, 1)) = v) => rSame(series_sum(s, v), s.first), series_constant_sum(s, h, sub(i, 1)), nflip(rat_step(sub(i, 1)))), sub_add_cancel(1, i, p))
+): rSame(s.real().at(n), s.first) {
+    let i := s.index(n);
+    have p: 1 <= i := le_trans(1, s.start, i, g, le_add_r(n + s.scale(), s.start));
+    have e: 1 + sub(i, 1) = i := by omega;
+    have res: rSame(s.sum(i), s.first) := { rw(-e); Series::constant_sum(s, h, sub(i, 1)) };
+    res
 }
 
 theorem exp_rat_zero(): RealSame(exp_rat(rzero()), cone()) {
-    csame_of_terms(exp_rat(rzero()), cone(), series_constant(exp_series(rzero()), λ (k: ℕ) => rzero_mul(inv_succ(k)), le_add_l(1, 1)))
+    csame_of_terms(exp_rat(rzero()), cone(), Series::constant(exp_series(rzero()), λ (k: ℕ) => rzero_mul(inv_succ(k)), le_add_l(1, 1)))
 }
 
 fn atanh_gap(a, b: ℕ) → ℕ { sub(a, b) + sub(b, a) }
@@ -116,22 +114,21 @@ fn atanh_den(m, k: ℕ) → ℕ { mul(2, mul(m, k)) + mul(3, m) + mul(2, k) + 2 
 
 fn atanh_ratio(x, m, k: ℕ) → Rat { rmul(ofInt(OfNat(atanh_num(x, k))), inv_succ(atanh_den(m, k))) }
 
-theorem atanh_arith(x, m, k, u, v: ℕ, h: x + x <= Succ(m), g: u + u <= k + v):
+theorem atanh_arith(x, m, k, u, v: ℕ, h: x + x <= 1 + m, g: u + u <= k + v):
     (u + (u + 0) + x) + (u + (u + 0) + x) <= v + (v + 0) + (m + (m + (m + 0))) + (k + (k + 0)) + 2
 {
     by omega
 }
 
-theorem atanh_small(x, m, k: ℕ, h: x + x <= Succ(m)): rLe(atanh_ratio(x, m, k).abs(), inv_succ(1)) {
+theorem atanh_small(x, m, k: ℕ, h: x + x <= 1 + m): rLe(atanh_ratio(x, m, k).abs(), inv_succ(1)) {
     let a := ofInt(OfNat(atanh_num(x, k)));
-    let q := mul_le_mono_r(k, x + x, Succ(m), h);
+    let q := mul_le_mono_r(k, x + x, 1 + m, h);
     let u := mul(x, k);
-    let e := add_mul_distr(x, x, k);
-    let g := J(λ (v: ℕ, r: mul(x + x, k) = v) => v <= k + mul(m, k), q, e);
+    have g: u + u <= k + mul(m, k) := { rw(-add_mul_distr(x, x, k)); q };
     ratio_bound(a, atanh_num(x, k), atanh_den(m, k), le_of_same(a.abs(), a, rabs_of_nonneg(a, ofNat_nonneg(atanh_num(x, k)))), atanh_arith(x, m, k, u, mul(m, k), h, g))
 }
 
-fn atanh2(a, b: ℕ, small: atanh_X(a, b) + atanh_X(a, b) <= Succ(atanh_m(a, b))) → Series {
+fn atanh2(a, b: ℕ, small: atanh_X(a, b) + atanh_X(a, b) <= 1 + atanh_m(a, b)) → Series {
     let z := isub(OfNat(a), OfNat(b));
     let x := atanh_X(a, b);
     let m := atanh_m(a, b);
@@ -157,4 +154,4 @@ theorem ln2_small(): 2 <= 9 { by omega }
 
 fn ln2_series() → Series { atanh2(2, 1, ln2_small) }
 
-fn real_ln2() → CReal { series_real(ln2_series()) }
+fn real_ln2() → CReal { ln2_series().real() }
