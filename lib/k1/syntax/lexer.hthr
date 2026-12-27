@@ -1,15 +1,15 @@
 import self::token;
 
 // Dispatch by length so an ordinary short name needs no keyword comparisons.
-fn wordToken(xs: List<ℕ>) → Token {
+fn word_token(xs: List<ℕ>) → Token {
     let w := Word(xs);
     let n := xs.len();
-    select(same(n, 2), select(textEq(xs, kwFn()), KFn, select(textEq(xs, kwIf()), KIf, w)), select(same(n, 3), select(textEq(xs, kwLet()), KLet, w), select(same(n, 4), select(textEq(xs, kwWith()), KWith, select(textEq(xs, kwElse()), KElse, w)), select(same(n, 12), select(textEq(xs, kwGeneralizing()), KGeneralizing, w), select(same(n, 5), select(textEq(xs, kwMatch()), KMatch, w), select(same(n, 6), select(textEq(xs, kwImport()), KImport, select(textEq(xs, kwStruct()), KStruct, select(textEq(xs, kwCodata()), KCodata, w))), select(same(n, 7), select(textEq(xs, kwTheorem()), KTheorem, w), select(same(n, 9), select(textEq(xs, kwInductive()), KInductive, select(textEq(xs, kwNamespace()), KNamespace, w)), w))))))))
+    select(same(n, 2), select(text_eq(xs, kw_fn()), KFn, select(text_eq(xs, kw_if()), KIf, w)), select(same(n, 3), select(text_eq(xs, kw_let()), KLet, w), select(same(n, 4), select(text_eq(xs, kw_with()), KWith, select(text_eq(xs, kw_else()), KElse, w)), select(same(n, 12), select(text_eq(xs, kw_generalizing()), KGeneralizing, w), select(same(n, 5), select(text_eq(xs, kw_match()), KMatch, w), select(same(n, 6), select(text_eq(xs, kw_import()), KImport, select(text_eq(xs, kw_struct()), KStruct, select(text_eq(xs, kw_codata()), KCodata, w))), select(same(n, 7), select(text_eq(xs, kw_theorem()), KTheorem, w), select(same(n, 9), select(text_eq(xs, kw_inductive()), KInductive, select(text_eq(xs, kw_namespace()), KNamespace, w)), w))))))))
 }
 
-fn lexDigit(c: ℕ) → Bool { leb(48, c) && leb(c, 57) }
+fn lex_digit(c: ℕ) → Bool { leb(48, c) && leb(c, 57) }
 
-fn lexLetter(c: ℕ) → Bool { leb(65, c) && (leb(c, 90) || (same(c, 95) || leb(97, c) && leb(c, 122))) }
+fn lex_letter(c: ℕ) → Bool { leb(65, c) && (leb(c, 90) || (same(c, 95) || leb(97, c) && leb(c, 122))) }
 
 // Buffered operator prefixes have a valid single-character interpretation.
 // Numbers and identifiers are emitted only after maximal munch.
@@ -26,7 +26,7 @@ inductive LexState {
     LexSep(value: ℕ),
 }
 
-fn lexEnd(state: LexState) → List<Token> {
+fn lex_end(state: LexState) → List<Token> {
     match state {
         LexStart => [],
         LexComment => [],
@@ -35,13 +35,13 @@ fn lexEnd(state: LexState) → List<Token> {
         LexMinus => [MinusToken],
         LexEquals => [Assign],
         LexDot => [Dot],
-        LexWord(xs) => [wordToken(xs.rev())],
+        LexWord(xs) => [word_token(xs.rev())],
         LexNum(n) => [NumberToken(n)],
         LexSep(_) => [InvalidToken],
     }
 }
 
-fn lexPunct(c: ℕ) → Token {
+fn lex_punct(c: ℕ) → Token {
     match leb(c, 44) {
         true =>
             select(same(c, 40), LParen, select(same(c, 41), RParen, select(same(c, 42), StarToken, select(same(c, 43), PlusToken, select(same(c, 44), Comma, InvalidToken))))),
@@ -58,14 +58,14 @@ fn lexPunct(c: ℕ) → Token {
     }
 }
 
-fn lexSpace(c: ℕ) → Bool { same(c, 32) || (same(c, 9) || (same(c, 10) || (same(c, 12) || same(c, 13)))) }
+fn lex_space(c: ℕ) → Bool { same(c, 32) || (same(c, 9) || (same(c, 10) || (same(c, 12) || same(c, 13)))) }
 
-fn lexStart(c: ℕ, next: LexState → List<Token>) → List<Token> {
-    match lexLetter(c) {
+fn lex_start(c: ℕ, next: LexState → List<Token>) → List<Token> {
+    match lex_letter(c) {
         true => next(LexWord([c])),
-        false => match lexSpace(c) {
+        false => match lex_space(c) {
             true => next(LexStart),
-            false => match lexDigit(c) {
+            false => match lex_digit(c) {
                 true => next(LexNum(sub(c, 48))),
                 false => match same(c, 47) {
                     true => next(LexSlash),
@@ -77,7 +77,7 @@ fn lexStart(c: ℕ, next: LexState → List<Token>) → List<Token> {
                                 true => next(LexEquals),
                                 false => match same(c, 46) {
                                     true => next(LexDot),
-                                    false => [lexPunct(c), ..next(LexStart)],
+                                    false => [lex_punct(c), ..next(LexStart)],
                                 },
                             },
                         },
@@ -88,61 +88,61 @@ fn lexStart(c: ℕ, next: LexState → List<Token>) → List<Token> {
     }
 }
 
-fn lexFrom(source: List<ℕ>, state: LexState) → List<Token> {
+fn lex_from(source: List<ℕ>, state: LexState) → List<Token> {
     match source generalizing (state) {
-        [] => lexEnd(state),
+        [] => lex_end(state),
         [c, ..rest] with (go) => match state {
-            LexStart => lexStart(c, go),
+            LexStart => lex_start(c, go),
             LexComment => go(select(same(c, 10) || same(c, 13), LexStart, LexComment)),
             LexSlash => match same(c, 47) {
                 true => go(LexComment),
-                false => [SlashToken, ..lexStart(c, go)],
+                false => [SlashToken, ..lex_start(c, go)],
             },
             LexColon => match same(c, 58) {
                 true => [ScopeToken, ..go(LexStart)],
                 false => match same(c, 61) {
                     true => [Define, ..go(LexStart)],
-                    false => [Colon, ..lexStart(c, go)],
+                    false => [Colon, ..lex_start(c, go)],
                 },
             },
             LexMinus => match same(c, 62) {
                 true => [Arrow, ..go(LexStart)],
-                false => [MinusToken, ..lexStart(c, go)],
+                false => [MinusToken, ..lex_start(c, go)],
             },
             LexEquals => match same(c, 61) {
                 true => [EqEq, ..go(LexStart)],
                 false => match same(c, 62) {
                     true => [FatArrow, ..go(LexStart)],
-                    false => [Assign, ..lexStart(c, go)],
+                    false => [Assign, ..lex_start(c, go)],
                 },
             },
             LexDot => match same(c, 46) {
                 true => [DotDot, ..go(LexStart)],
-                false => [Dot, ..lexStart(c, go)],
+                false => [Dot, ..lex_start(c, go)],
             },
-            LexWord(xs) => match lexLetter(c) || (lexDigit(c) || same(c, 39)) {
+            LexWord(xs) => match lex_letter(c) || (lex_digit(c) || same(c, 39)) {
                 true => go(LexWord([c, ..xs])),
-                false => [wordToken(xs.rev()), ..match same(c, 60) {
+                false => [word_token(xs.rev()), ..match same(c, 60) {
                     true => [AdjacentLt, ..go(LexStart)],
-                    false => lexStart(c, go),
+                    false => lex_start(c, go),
                 }],
             },
-            LexNum(n) => match lexDigit(c) {
+            LexNum(n) => match lex_digit(c) {
                 true => go(LexNum(mul(10, n) + sub(c, 48))),
                 false => match same(c, 95) {
                     true => go(LexSep(n)),
-                    false => [NumberToken(n), ..lexStart(c, go)],
+                    false => [NumberToken(n), ..lex_start(c, go)],
                 },
             },
-            LexSep(n) => match lexDigit(c) {
+            LexSep(n) => match lex_digit(c) {
                 true => go(LexNum(mul(10, n) + sub(c, 48))),
-                false => [InvalidToken, ..lexStart(c, go)],
+                false => [InvalidToken, ..lex_start(c, go)],
             },
         },
     }
 }
 
-fn lex(source: List<ℕ>) → List<Token> { lexFrom(source, LexStart) }
+fn lex(source: List<ℕ>) → List<Token> { lex_from(source, LexStart) }
 
 theorem lex_deterministic(s: List<ℕ>, a, b: List<Token>, p: lex(s) = a, q: lex(s) = b): a = b {
     J(λ (v: List<Token>, e: lex(s) = v) => v = b, q, p)

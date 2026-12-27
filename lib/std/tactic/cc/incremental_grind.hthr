@@ -72,7 +72,7 @@ namespace IncGrind {
             None => None,
             Some(c) => match step(c.apart.a, c.apart.b) {
                 None => None,
-                Some(p) => Some(r.mk_false_elim(goal, EngineApp(graphExpr(c.apart.reason.proof), p))),
+                Some(p) => Some(r.mk_false_elim(goal, EngineApp(graph_expr(c.apart.reason.proof), p))),
             },
         }
     }

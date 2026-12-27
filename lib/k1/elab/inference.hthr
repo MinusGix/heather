@@ -206,7 +206,7 @@ fn named_field(args: List<STerm>, owner, key: List<ℕ>) → Option<STerm> {
     match args {
         [] => None,
         [a, .._] with (rest) => match a {
-            SNamed(n, v) => match textEq(qualify_name(owner, n), key) {
+            SNamed(n, v) => match text_eq(qualify_name(owner, n), key) {
                 true => Some(v),
                 false => rest,
             },

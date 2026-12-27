@@ -162,13 +162,13 @@ namespace ForestCC {
     ) → Option<HGExpr> {
         match depth generalizing (a, b) {
             0 => match same(a, b) {
-                true => replaySelf(r, g, a),
+                true => replay_self(r, g, a),
                 false => None,
             },
             k + 1 with (ih) => match f.explain(a, b) {
                 None => None,
                 Some(ss) => match ss {
-                    [] => replaySelf(r, g, a),
+                    [] => replay_self(r, g, a),
                     [_, .._] => replay_path(h, r, s, g, ih, steps(ss)),
                 },
             },

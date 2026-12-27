@@ -3,51 +3,51 @@ import k1::syntax::ast;
 
 // The object language cannot reference a primitive when its spelling has
 // been shadowed. Name resolution always consults the telescope first.
-fn spellingNat() → List<ℕ> { [78, 97, 116] }
+fn spelling_nat() → List<ℕ> { [78, 97, 116] }
 
-fn spellingZero() → List<ℕ> { [90, 101, 114, 111] }
+fn spelling_zero() → List<ℕ> { [90, 101, 114, 111] }
 
-fn spellingSucc() → List<ℕ> { [83, 117, 99, 99] }
+fn spelling_succ() → List<ℕ> { [83, 117, 99, 99] }
 
-fn spellingSort() → List<ℕ> { [83, 111, 114, 116] }
+fn spelling_sort() → List<ℕ> { [83, 111, 114, 116] }
 
-fn spellingUnit() → List<ℕ> { [85, 110, 105, 116] }
+fn spelling_unit() → List<ℕ> { [85, 110, 105, 116] }
 
-fn spellingTriv() → List<ℕ> { [84, 114, 105, 118] }
+fn spelling_triv() → List<ℕ> { [84, 114, 105, 118] }
 
-fn spellingEmpty() → List<ℕ> { [69, 109, 112, 116, 121] }
+fn spelling_empty() → List<ℕ> { [69, 109, 112, 116, 121] }
 
-fn spellingRefl() → List<ℕ> { [82, 101, 102, 108] }
+fn spelling_refl() → List<ℕ> { [82, 101, 102, 108] }
 
-fn spellingJ() → List<ℕ> { [74] }
+fn spelling_j() → List<ℕ> { [74] }
 
-fn spellingSigma() → List<ℕ> { [83, 105, 103, 109, 97] }
+fn spelling_sigma() → List<ℕ> { [83, 105, 103, 109, 97] }
 
-fn spellingPi() → List<ℕ> { [80, 105] }
+fn spelling_pi() → List<ℕ> { [80, 105] }
 
-fn spellingElimEmpty() → List<ℕ> { [69, 108, 105, 109, 69, 109, 112, 116, 121] }
+fn spelling_elim_empty() → List<ℕ> { [69, 108, 105, 109, 69, 109, 112, 116, 121] }
 
-fn spellingSquash() → List<ℕ> { [83, 113, 117, 97, 115, 104] }
+fn spelling_squash() → List<ℕ> { [83, 113, 117, 97, 115, 104] }
 
-fn spellingSquashMk() → List<ℕ> { [83, 113, 117, 97, 115, 104, 58, 58, 109, 107] }
+fn spelling_squash_mk() → List<ℕ> { [83, 113, 117, 97, 115, 104, 58, 58, 109, 107] }
 
-fn spellingElimSquash() → List<ℕ> { [69, 108, 105, 109, 83, 113, 117, 97, 115, 104] }
+fn spelling_elim_squash() → List<ℕ> { [69, 108, 105, 109, 83, 113, 117, 97, 115, 104] }
 
-fn spellingUnsquashEmpty() → List<ℕ> { [85, 110, 115, 113, 117, 97, 115, 104, 69, 109, 112, 116, 121] }
+fn spelling_unsquash_empty() → List<ℕ> { [85, 110, 115, 113, 117, 97, 115, 104, 69, 109, 112, 116, 121] }
 
 // Both Empty and False denote the empty proposition.
 fn primitive_atom(n: List<ℕ>) → Option<Expr> {
-    match textEq(n, spellingNat()) {
+    match text_eq(n, spelling_nat()) {
         true => Some(ENat),
-        false => match textEq(n, spellingZero()) {
+        false => match text_eq(n, spelling_zero()) {
             true => Some(EZero),
-            false => match textEq(n, spellingSort()) {
+            false => match text_eq(n, spelling_sort()) {
                 true => Some(ESort(Lit(0))),
-                false => match textEq(n, spellingUnit()) {
+                false => match text_eq(n, spelling_unit()) {
                     true => Some(EUnit(Lit(0))),
-                    false => match textEq(n, spellingTriv()) {
+                    false => match text_eq(n, spelling_triv()) {
                         true => Some(ETriv(Lit(0))),
-                        false => match textEq(n, spellingEmpty()) || textEq(n, [70, 97, 108, 115, 101]) {
+                        false => match text_eq(n, spelling_empty()) || text_eq(n, [70, 97, 108, 115, 101]) {
                             true => Some(EEmpty(Lit(0))),
                             false => None,
                         },
@@ -66,7 +66,7 @@ fn elab_name(env: ElabEnv, s: LocalScope, n: List<ℕ>) → Option<Expr> {
 }
 
 fn is_primitive(env: ElabEnv, s: LocalScope, n, spelling: List<ℕ>) → Bool {
-    both(textEq(n, spelling), resolve_name(env, s, n).is_none())
+    both(text_eq(n, spelling), resolve_name(env, s, n).is_none())
 }
 
 fn term_type(env: ElabEnv, s: LocalScope, e: Expr) → Option<Expr> {
@@ -118,11 +118,11 @@ fn elab_apply(env: ElabEnv, s: LocalScope, f, a: STerm, go: TermStep) → Option
 }
 
 fn elab_squash_op(env: ElabEnv, s: LocalScope, n: List<ℕ>, x: STerm, go: TermStep) → Option<Expr> {
-    match is_primitive(env, s, n, spellingSquash()) {
+    match is_primitive(env, s, n, spelling_squash()) {
         true => go(s, x, None).map(λ (t: Expr) => ESquash(t)),
-        false => match is_primitive(env, s, n, spellingUnsquashEmpty()) {
+        false => match is_primitive(env, s, n, spelling_unsquash_empty()) {
             true => go(s, x, None).map(λ (a: Expr) => EUnsquashEmpty(a)),
-            false => match is_primitive(env, s, n, spellingSquashMk()) {
+            false => match is_primitive(env, s, n, spelling_squash_mk()) {
                 true => match go(s, x, None) {
                     Some(a) => term_type(env, s, a).map(λ (t: Expr) => EMkSquash(t, a)),
                     None => None,
@@ -134,16 +134,16 @@ fn elab_squash_op(env: ElabEnv, s: LocalScope, n: List<ℕ>, x: STerm, go: TermS
 }
 
 fn elab_unary(env: ElabEnv, s: LocalScope, n: List<ℕ>, x: STerm, go: TermStep) → Option<Expr> {
-    match is_primitive(env, s, n, spellingSucc()) {
+    match is_primitive(env, s, n, spelling_succ()) {
         true => go(s, x, Some(ENat)).map(λ (a: Expr) => ESucc(a)),
-        false => match is_primitive(env, s, n, spellingRefl()) {
+        false => match is_primitive(env, s, n, spelling_refl()) {
             true => match go(s, x, None) {
                 Some(a) => term_type(env, s, a).map(λ (t: Expr) => ERefl(t, a)),
                 None => None,
             },
-            false => match either(is_primitive(env, s, n, spellingPi()), is_primitive(env, s, n, spellingSigma())) {
+            false => match either(is_primitive(env, s, n, spelling_pi()), is_primitive(env, s, n, spelling_sigma())) {
                 true => match go(s, x, None) {
-                    Some(Lam(a, b)) => Some(choose(textEq(n, spellingPi()), Pi(a, b), Sigma(a, b))),
+                    Some(Lam(a, b)) => Some(choose(text_eq(n, spelling_pi()), Pi(a, b), Sigma(a, b))),
                     _ => None,
                 },
                 false => elab_squash_op(env, s, n, x, go),
@@ -154,23 +154,23 @@ fn elab_unary(env: ElabEnv, s: LocalScope, n: List<ℕ>, x: STerm, go: TermStep)
 
 fn elab_call(env: ElabEnv, s: LocalScope, f, a: STerm, go: TermStep) → Option<Expr> {
     match f {
-        SName(n) => match is_primitive(env, s, n, spellingSort()) {
+        SName(n) => match is_primitive(env, s, n, spelling_sort()) {
             true => match a {
                 SNum(i) => Some(ESort(Lit(i))),
                 _ => None,
             },
             false => elab_unary(env, s, n, a, go),
         },
-        SCall(SName(n), m) => match is_primitive(env, s, n, spellingElimEmpty()) {
+        SCall(SName(n), m) => match is_primitive(env, s, n, spelling_elim_empty()) {
             true => match go(s, m, None) {
                 Some(motive) => go(s, a, None).map(λ (p: Expr) => EElimEmpty(motive, p)),
                 None => None,
             },
             false => elab_apply(env, s, f, a, go),
         },
-        SCall(SCall(SName(n), m), b) => match is_primitive(env, s, n, spellingJ()) {
+        SCall(SCall(SName(n), m), b) => match is_primitive(env, s, n, spelling_j()) {
             true => elab_j(env, s, m, b, a, go),
-            false => match is_primitive(env, s, n, spellingElimSquash()) {
+            false => match is_primitive(env, s, n, spelling_elim_squash()) {
                 true => match go(s, m, None) {
                     Some(motive) => match go(s, b, None) {
                         Some(branch) => go(s, a, None).map(λ (p: Expr) => EElimSquash(motive, branch, p)),

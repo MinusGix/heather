@@ -55,7 +55,7 @@ inductive Token {
     KTimes,
 }
 
-fn textEq(a, b: List<ℕ>) → Bool {
+fn text_eq(a, b: List<ℕ>) → Bool {
     match a generalizing (b) {
         [] => match b {
             [] => true,
@@ -72,36 +72,36 @@ fn textEq(a, b: List<ℕ>) → Bool {
 }
 
 // Share the reserved spellings with the printer.
-fn kwFn() → List<ℕ> { [102, 110] }
+fn kw_fn() → List<ℕ> { [102, 110] }
 
-fn kwTheorem() → List<ℕ> { [116, 104, 101, 111, 114, 101, 109] }
+fn kw_theorem() → List<ℕ> { [116, 104, 101, 111, 114, 101, 109] }
 
-fn kwInductive() → List<ℕ> { [105, 110, 100, 117, 99, 116, 105, 118, 101] }
+fn kw_inductive() → List<ℕ> { [105, 110, 100, 117, 99, 116, 105, 118, 101] }
 
-fn kwStruct() → List<ℕ> { [115, 116, 114, 117, 99, 116] }
+fn kw_struct() → List<ℕ> { [115, 116, 114, 117, 99, 116] }
 
-fn kwCodata() → List<ℕ> { [99, 111, 100, 97, 116, 97] }
+fn kw_codata() → List<ℕ> { [99, 111, 100, 97, 116, 97] }
 
-fn kwNamespace() → List<ℕ> { [110, 97, 109, 101, 115, 112, 97, 99, 101] }
+fn kw_namespace() → List<ℕ> { [110, 97, 109, 101, 115, 112, 97, 99, 101] }
 
-fn kwImport() → List<ℕ> { [105, 109, 112, 111, 114, 116] }
+fn kw_import() → List<ℕ> { [105, 109, 112, 111, 114, 116] }
 
-fn kwMatch() → List<ℕ> { [109, 97, 116, 99, 104] }
+fn kw_match() → List<ℕ> { [109, 97, 116, 99, 104] }
 
-fn kwLet() → List<ℕ> { [108, 101, 116] }
+fn kw_let() → List<ℕ> { [108, 101, 116] }
 
-fn kwIf() → List<ℕ> { [105, 102] }
+fn kw_if() → List<ℕ> { [105, 102] }
 
-fn kwElse() → List<ℕ> { [101, 108, 115, 101] }
+fn kw_else() → List<ℕ> { [101, 108, 115, 101] }
 
-fn kwWith() → List<ℕ> { [119, 105, 116, 104] }
+fn kw_with() → List<ℕ> { [119, 105, 116, 104] }
 
-fn kwGeneralizing() → List<ℕ> { [103, 101, 110, 101, 114, 97, 108, 105, 122, 105, 110, 103] }
+fn kw_generalizing() → List<ℕ> { [103, 101, 110, 101, 114, 97, 108, 105, 122, 105, 110, 103] }
 
-fn kwInst() → List<ℕ> { [105, 110, 115, 116] }
+fn kw_inst() → List<ℕ> { [105, 110, 115, 116] }
 
-fn kwClass() → List<ℕ> { [99, 108, 97, 115, 115] }
+fn kw_class() → List<ℕ> { [99, 108, 97, 115, 115] }
 
-fn kwBy() → List<ℕ> { [98, 121] }
+fn kw_by() → List<ℕ> { [98, 121] }
 
-fn kwImplicit() → List<ℕ> { [105, 109, 112, 108, 105, 99, 105, 116] }
+fn kw_implicit() → List<ℕ> { [105, 109, 112, 108, 105, 99, 105, 116] }

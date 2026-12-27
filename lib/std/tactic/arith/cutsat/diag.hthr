@@ -348,7 +348,7 @@ namespace CutSatDiag {
     }
 
     // 16 zero/min, 17 one, 18 bv.ofNat, 19 Int.OfNat, 20 toNat,
-    // 21 toInt, 22 bv.neg, 23 int.neg, 24 all-ones/max, 25 wordOfNat.
+    // 21 toInt, 22 bv.neg, 23 int.neg, 24 all-ones/max, 25 word_of_nat.
     fn pp_global(s: EngineSnapInfo, t: ℕ, name: List<ℕ>, args: List<ℕ>, pp, arg: ℕ → List<ℕ>) → List<ℕ> {
         let short := short_name(name);
         let a := args.get(0).unwrap_or(0);

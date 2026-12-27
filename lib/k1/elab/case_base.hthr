@@ -137,7 +137,7 @@ fn take_case(arms: STerm, accepts_name: List<ℕ> → Bool, fields, count: ℕ, 
             };
             match case_pattern(pat, []) {
                 None => None,
-                Some(q) => match textEq(q.head, [95]) {
+                Some(q) => match text_eq(q.head, [95]) {
                     true => match SArm(p, body, rest) {
                         SArm(SName(_), _, SEnd) =>
                             Some(CaseArm::mk(List::replicate(count, Nil<ℕ>), body, SArm(p, body, rest))),
@@ -158,7 +158,7 @@ fn take_case(arms: STerm, accepts_name: List<ℕ> → Bool, fields, count: ℕ, 
 fn cases_done(arms: STerm) → Bool {
     match arms {
         SEnd => true,
-        SArm(SName(n), _, SEnd) => textEq(n, [95]),
+        SArm(SName(n), _, SEnd) => text_eq(n, [95]),
         _ => false,
     }
 }
@@ -184,9 +184,9 @@ fn case_body(s: LocalScope, names: List<List<ℕ>>, t: Expr, body: STerm, go: Te
 }
 
 fn nat_cases(s: LocalScope, major, motive: Expr, arms: STerm, gens: List<List<ℕ>>, go: TermStep) → Option<Expr> {
-    match take_case(arms, textEq(spellingZero()), 0, 0, false) {
+    match take_case(arms, text_eq(spelling_zero()), 0, 0, false) {
         None => None,
-        Some(base) => match take_case(base.others, textEq(spellingSucc()), 1, 2, true) {
+        Some(base) => match take_case(base.others, text_eq(spelling_succ()), 1, 2, true) {
             None => None,
             Some(step) => match cases_done(step.others) {
                 false => None,

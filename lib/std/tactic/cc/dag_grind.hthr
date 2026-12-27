@@ -216,7 +216,7 @@ namespace DagGrind {
         match endpoints(g, a, b) {
             false => None,
             true => match same(a, b) {
-                true => replaySelf(r, g, a),
+                true => replay_self(r, g, a),
                 false => match t(a, b) {
                     Some(pf) => Some(pf),
                     None => match t(b, a) {

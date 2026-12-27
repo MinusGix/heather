@@ -37,7 +37,7 @@ fn rewrite_steps(env: ElabEnv, s: LocalScope, steps: List<STerm>, target: Expr, 
 
 fn elab_rewrite(env: ElabEnv, s: LocalScope, tac: STerm, goal: Option<Expr>, go: TermStep) → Option<Expr> {
     match call_spine(tac, []) {
-        CallOf(SName(n), args) => match both(textEq(n, [114, 119]), non_empty(args)) {
+        CallOf(SName(n), args) => match both(text_eq(n, [114, 119]), non_empty(args)) {
             false => None,
             true => match goal {
                 Some(t) => rewrite_steps(env, s, args, t, go),

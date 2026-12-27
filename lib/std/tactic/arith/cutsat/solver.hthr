@@ -1989,7 +1989,7 @@ fn try_derived_dvd_cut_dir(
     }
 }
 
-fn finishCuts(
+fn finish_cuts(
     dvd_id: ℕ,
     rows: List<Row>,
     steps_rev: List<CStep>,
@@ -2021,7 +2021,7 @@ fn finishCuts(
     }
 }
 
-fn roundCuts(
+fn round_cuts(
     dvd_id: ℕ,
     rows: List<Row>,
     steps_rev: List<CStep>,
@@ -2063,7 +2063,7 @@ fn roundCuts(
                     ((id2, p2), ([s_cut, s_neg, ..der2.steps_rev], Succ(id2)))
                 },
             };
-            finishCuts(dvd_id, rows, steps_rev, nid, id1, p1, r2)
+            finish_cuts(dvd_id, rows, steps_rev, nid, id1, p1, r2)
         },
     }
 }
@@ -2100,7 +2100,7 @@ fn try_exact_dvd_eq_with(
                         }
                     },
                 },
-                false => { roundCuts(dvd_id, rows, steps_rev, nid, dm, p, proper_neg, der1, diff1, k1) },
+                false => { round_cuts(dvd_id, rows, steps_rev, nid, dm, p, proper_neg, der1, diff1, k1) },
             }
         },
     }
@@ -2605,7 +2605,7 @@ fn do_split_var(ih: Retry, split_budget: ℕ, v: ℕ, mid: Int, rs: List<Row>, s
     }
 }
 
-fn solveFM(ih: Retry, split_budget: ℕ, exp: DvdCutOut) → SearchRes {
+fn solve_fm(ih: Retry, split_budget: ℕ, exp: DvdCutOut) → SearchRes {
     let vars := collect_le_vars(exp.rows, []);
     match vars {
         [] => check_model(ih, split_budget, [], exp.rows, exp.steps_rev, exp.next_id),
@@ -2655,7 +2655,7 @@ fn solveFM(ih: Retry, split_budget: ℕ, exp: DvdCutOut) → SearchRes {
     }
 }
 
-fn solveExpanded(ih: Retry, split_budget: ℕ, dcut: DvdCutOut) → SearchRes {
+fn solve_expanded(ih: Retry, split_budget: ℕ, dcut: DvdCutOut) → SearchRes {
     let exp := expand_non_unit_eqs(dcut.rows, [], dcut.steps_rev, dcut.next_id, false);
     match exp.changed {
         true => engine_after(ih, split_budget, exp.rows, exp.steps_rev, exp.next_id),
@@ -2683,7 +2683,7 @@ fn solveExpanded(ih: Retry, split_budget: ℕ, dcut: DvdCutOut) → SearchRes {
                                 engine_after(ih, split_budget, [new_r, ..exp.rows], [new_st, ..exp.steps_rev], Succ(exp.next_id)),
                             None => match find_any_or(exp.rows) {
                                 Some(or_r) => do_split_or(ih, split_budget, or_r, exp.rows, exp.steps_rev, exp.next_id),
-                                None => { solveFM(ih, split_budget, exp) },
+                                None => { solve_fm(ih, split_budget, exp) },
                             },
                         }
                     },
@@ -2693,7 +2693,7 @@ fn solveExpanded(ih: Retry, split_budget: ℕ, dcut: DvdCutOut) → SearchRes {
     }
 }
 
-fn solveDivisibility(ih: Retry, split_budget: ℕ, norm: NormOut) → SearchRes {
+fn solve_divisibility(ih: Retry, split_budget: ℕ, norm: NormOut) → SearchRes {
     let le_only := extract_le_rows(norm.rows, []);
     let unit_les := extract_unit_le_rows(le_only, []);
     let ex_eq :=
@@ -2716,7 +2716,7 @@ fn solveDivisibility(ih: Retry, split_budget: ℕ, norm: NormOut) → SearchRes 
                         let dcut := apply_dvd_cuts(norm.rows, norm.rows, norm.steps_rev, norm.next_id, false);
                         match dcut.changed {
                             true => engine_after(ih, split_budget, dcut.rows, dcut.steps_rev, dcut.next_id),
-                            false => { solveExpanded(ih, split_budget, dcut) },
+                            false => { solve_expanded(ih, split_budget, dcut) },
                         }
                     },
                 },
@@ -2780,7 +2780,7 @@ fn cutsat_solve(fuel: ℕ, split_budget: ℕ, rows: List<Row>, nid: ℕ) → Sea
                                                     match red.changed {
                                                         true =>
                                                             engine_after(ih, split_budget, red.rows, red.steps_rev, red.next_id),
-                                                        false => { solveDivisibility(ih, split_budget, norm) },
+                                                        false => { solve_divisibility(ih, split_budget, norm) },
                                                     }
                                                 },
                                             },

@@ -223,7 +223,7 @@ fn merge_literals() → Bool {
 }
 
 // Search must return a proof accepted against the original hypotheses.
-fn fallbackProof(fuel: ℕ) → Bool {
+fn fallback_proof(fuel: ℕ) → Bool {
     let x := CLe(to_poly(IAtom(0)));
     let y := CLe(to_poly(ISub(IConst(OfNat(1)), IAtom(0))));
     match cutsat_solve(fuel, 0, [Row::mk(0, x), Row::mk(1, y)], 2) {
@@ -232,11 +232,11 @@ fn fallbackProof(fuel: ℕ) → Bool {
     }
 }
 
-fn fallbackClash() → Bool { fallbackProof(3) }
+fn fallback_clash() → Bool { fallback_proof(3) }
 
-fn exhaustedSearch() → Bool { fallbackProof(0) }
+fn exhausted_search() → Bool { fallback_proof(0) }
 
-fn sharedApplications() → Bool {
+fn shared_applications() → Bool {
     let host := HGHost::mk(λ (x: ℕ) => HandleRef(x), λ (e: HGExpr) => None);
     let ns :=
         [EngineSNode::mk(10, EngineSLocal(2), [], []), EngineSNode::mk(11, EngineSGlobal(7, []), [0], []), EngineSNode::mk(12, EngineSGlobal(7, []), [0], [])];
@@ -244,20 +244,20 @@ fn sharedApplications() → Bool {
     both(same(b.count, 3), nat_list_eq(b.snap_to_cc_rev, [2, 2, 0]))
 }
 
-fn proofArg(x: HGExpr, k: ℕ) → Bool {
+fn proof_arg(x: HGExpr, k: ℕ) → Bool {
     match x {
         HandleRef(i) => same(i, k),
         _ => false,
     }
 }
 
-fn checkGiven(x: Option<HGExpr>) → Bool {
+fn check_given(x: Option<HGExpr>) → Bool {
     match x {
         None => false,
         Some(e) => match e {
             EngineApp(l, q) => match l {
                 EngineApp(_, a) => match q {
-                    EngineApp(_, b) => both(proofArg(a, 7), proofArg(b, 8)),
+                    EngineApp(_, b) => both(proof_arg(a, 7), proof_arg(b, 8)),
                     _ => false,
                 },
                 _ => false,
@@ -268,20 +268,20 @@ fn checkGiven(x: Option<HGExpr>) → Bool {
 }
 
 // No host elaboration is needed for a path consisting of given equalities.
-fn givenPath(depth: ℕ) → Bool {
+fn given_path(depth: ℕ) → Bool {
     let r := HGRefs::of(λ (i: ℕ) => Some(i));
     let h :=
         ReplayHost::mk(λ (i: ℕ) => HandleRef(i), λ (x, y: HGExpr) => false, λ (x: HGExpr) => None, λ (rs: HGRefs, t: ℕ) => None, λ (i: ℕ) => None, λ (i: ℕ, x: HGExpr) => EngineBlank, λ (i: ℕ) => None, λ (i: ℕ) => None, λ (p: HGExpr, i: ℕ) => None, None, λ (i: ℕ) => None, λ (i: ℕ) => None, λ (i, j: ℕ) => None, λ (ws: List<ℕ>) => None);
     let edges := [ProofEdge::mk(0, 1, 1, 0, 0, 0), ProofEdge::mk(2, 1, 1, 1, 0, 0)];
     let g := CCGraph::mk([], [], [HGEq::mk(0, 1, Some(7)), HGEq::mk(2, 1, Some(8))], [], [], [], []);
-    checkGiven(replay_eq(h, r, [], g, edges, 0, 2, depth))
+    check_given(replay_eq(h, r, [], g, edges, 0, 2, depth))
 }
 
-fn reversedEdge() → Bool { givenPath(1) }
+fn reversed_edge() → Bool { given_path(1) }
 
-fn noReplayDepth() → Bool { givenPath(0) }
+fn no_replay_depth() → Bool { given_path(0) }
 
-fn scanSpines() → Bool {
+fn scan_spines() → Bool {
     let h :=
         OpHost::mk(λ (i: ℕ) => Some(SpineView::mk(7, [i, 2])), λ (i: ℕ) => Some([([65], 11)]), plus, same, λ (xs: List<ℕ>, a, b: ℕ) => None);
     let x := EngineSNode::mk(4, EngineSOpaque, [], []);

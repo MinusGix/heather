@@ -6,11 +6,11 @@ export import self::elab::pipeline;
 export import self::elab::examples;
 
 // Bridge the scalar stream to the validated std text representation.
-fn sourceCodes(s: String) → List<ℕ> { s.chars.map(λ (c: Char) => c.code) }
+fn source_codes(s: String) → List<ℕ> { s.chars.map(λ (c: Char) => c.code) }
 
-fn lexString(s: String) → List<Token> { lex(sourceCodes(s)) }
+fn lex_string(s: String) → List<Token> { lex(source_codes(s)) }
 
-fn checkString(s: String) → Bool { accepts(sourceCodes(s)) }
+fn check_string(s: String) → Bool { accepts(source_codes(s)) }
 
 // Restore admission order before assigning wire node indices.
 fn encode_env(env: ElabEnv) → List<ℕ> { encode(rev_fast(env.history)) }
@@ -20,7 +20,7 @@ fn compile_source(src: List<ℕ>) → Option<List<ℕ>> { pipeline(src).map(enco
 // Entering and leaving a namespace changes only lookup. Both declarations
 // remain available for export under their qualified names.
 fn namespace_example() → Option<ElabEnv> {
-    let nat := SName(spellingNat());
+    let nat := SName(spelling_nat());
     let a := SFn([97], SEnd, nat, SNum(0));
     let b := SFn([98], SEnd, nat, SName([97]));
     elaborate(empty_env, SNamespace([78], SSeq(a, b)))

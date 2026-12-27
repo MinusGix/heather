@@ -7,11 +7,11 @@ import self::pipeline;
 // exercise source order independent of the eliminator's argument order.
 fn dependent_example() → SDecl {
     let n := SName([110]);
-    let z := SName(spellingZero());
-    let sk := SCall(SName(spellingSucc()), SName([107]));
-    let refl := SName(spellingRefl());
+    let z := SName(spelling_zero());
+    let sk := SCall(SName(spelling_succ()), SName([107]));
+    let refl := SName(spelling_refl());
     let arms := SArm(sk, SCall(refl, sk), SArm(z, SCall(refl, z), SEnd));
-    STheorem([100], SField([110], SName(spellingNat()), SEnd), SEq(n, n), SMatch(n, arms))
+    STheorem([100], SField([110], SName(spelling_nat()), SEnd), SEq(n, n), SMatch(n, arms))
 }
 
 theorem dependent_match_checked(): elab_decl(empty_env, dependent_example()).is_some() { Refl() }
