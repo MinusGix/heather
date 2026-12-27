@@ -89,7 +89,7 @@ namespace VmxGuest {
     fn loadHostData(v: Vmcs, seg: Seg) → Sem(Unit) {
         let s := selectorIn(v, Vmcs::hostSelector(seg));
         let given :=
-            Option::map(v.get(), List::lookup(seg, [(Seg::fs, Vmcs::hostFsBase), (Seg::gs, Vmcs::hostGsBase)]));
+            Option::map(List::lookup(seg, [(Seg::fs, Vmcs::hostFsBase), (Seg::gs, Vmcs::hostGsBase)]), v.get());
         if ! s.isNull() {
             SegmentLoad::setSegment(seg, Segment::flatData(s, Segment::ring0) with { base = given.getD(bv(0, 64)) })
         } else {

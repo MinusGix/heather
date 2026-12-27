@@ -41,7 +41,6 @@ import x86::Std::Nat;
 import x86::Std::Option;
 import x86::Syntax::Instr;
 import x86::Syntax::Operand;
-import x86::Init::Basic::{ Option::map };
 import x86::Init::Basic::{ List::map };
 import x86::Std::List::{ List::filter };
 
@@ -1824,7 +1823,7 @@ namespace Fits {
         k: Complete::Fits(w, E, f, n),
         b: f.rm().bare() = false,
     ):
-        Form::operandBytes(0, w.d, f) = Option::map(Address::modrmBytes(f.reg().number()), Yields::rmBytes(w.d.is64Bit(), f.operands.addressSize.getD(w.d.mode.codeSize()), λ sib => Form::writing(0, w.d, f, sib) with { dispUnit = DecodeM::dispScale(w.h, w.v.tuple) }, f.rm()))
+        Form::operandBytes(0, w.d, f) = Option::map(Yields::rmBytes(w.d.is64Bit(), f.operands.addressSize.getD(w.d.mode.codeSize()), λ sib => Form::writing(0, w.d, f, sib) with { dispUnit = DecodeM::dispScale(w.h, w.v.tuple) }, f.rm()), Address::modrmBytes(f.reg().number()))
     {
         by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, scale_eq(k), RmField::bare, RmField::isRegister, RmField::isMemory, Form::operandBytes, Yields::rmBytes, Form::writing, DecodeM::dispScale, Bits::toNat)
     }
@@ -1844,9 +1843,9 @@ namespace Fits {
     }
 
     theorem unrecorded_writing(u: ℕ, o: Option<Bits(11)>, e: o = None, sib: Bool):
-        Writing(dispUnit = u, least = Option::map(λ x => x.field(6, 2), o).getD(0), sib = sib || beq(Bits::field(o.getD(bv(0, 11)), 0, 3), 4)) = Writing(dispUnit = u, least = 0, sib = sib)
+        Writing(dispUnit = u, least = Option::map(o, λ x => x.field(6, 2)).getD(0), sib = sib || beq(Bits::field(o.getD(bv(0, 11)), 0, 3), 4)) = Writing(dispUnit = u, least = 0, sib = sib)
     {
-        Path::then(Path::along(λ z => Writing(dispUnit = u, least = Option::map(λ x => x.field(6, 2), z).getD(0), sib = sib || beq(Bits::field(z.getD(bv(0, 11)), 0, 3), 4)), e),
+        Path::then(Path::along(λ z => Writing(dispUnit = u, least = Option::map(z, λ x => x.field(6, 2)).getD(0), sib = sib || beq(Bits::field(z.getD(bv(0, 11)), 0, 3), 4)), e),
             Path::along(λ b => Writing(dispUnit = u, least = 0, sib = b), Complete::or_false(sib)))
     }
 
@@ -1888,7 +1887,7 @@ namespace Fits {
                     let same := unrecorded_how(_, _, λ sib => Form::writing(0, w.d, f, sib) with { dispUnit = DecodeM::dispScale(w.h, w.v.tuple) }, λ sib => Writing(dispUnit = DecodeM::dispScale(w.h, w.v.tuple), least = 0, sib = sib), f.rm(),
                         λ sib => unrecorded_writing(DecodeM::dispScale(w.h, w.v.tuple), f.operands.recorded, e, sib));
                     (Address::modrmBytes(number, short.fst), (
-                        Path::then(operandBytes_eq(k, b), Path::along(Option::map(Address::modrmBytes(number)), Path::then(same, short.snd.fst))),
+                        Path::then(operandBytes_eq(k, b), Path::along((λ _x => Option::map(_x, Address::modrmBytes(number))), Path::then(same, short.snd.fst))),
                         unrecorded_more(short.fst.rest.length(), f.operands.imm.length(), n, k0, f.rm().bare(), b, room, short.snd.snd),
                     ))
                 },
@@ -1991,9 +1990,9 @@ namespace Fits {
         q: x.field(0, 3) = b,
         sib: Bool,
     ):
-        Writing(dispUnit = u, least = Option::map(λ x => x.field(6, 2), o).getD(0), sib = sib || beq(Bits::field(o.getD(bv(0, 11)), 0, 3), 4)) = Writing(dispUnit = u, least = a, sib = sib || beq(b, 4))
+        Writing(dispUnit = u, least = Option::map(o, λ x => x.field(6, 2)).getD(0), sib = sib || beq(Bits::field(o.getD(bv(0, 11)), 0, 3), 4)) = Writing(dispUnit = u, least = a, sib = sib || beq(b, 4))
     {
-        Path::then(Path::along(λ z => Writing(dispUnit = u, least = Option::map(λ x => x.field(6, 2), z).getD(0), sib = sib || beq(Bits::field(z.getD(bv(0, 11)), 0, 3), 4)), e),
+        Path::then(Path::along(λ z => Writing(dispUnit = u, least = Option::map(z, λ x => x.field(6, 2)).getD(0), sib = sib || beq(Bits::field(z.getD(bv(0, 11)), 0, 3), 4)), e),
             Path::then(Path::along(λ z => Writing(dispUnit = u, least = z, sib = sib || beq(x.field(0, 3), 4)), p),
                 Path::along(λ z => Writing(dispUnit = u, least = a, sib = sib || beq(z, 4)), q)))
     }
@@ -2040,7 +2039,7 @@ namespace Fits {
                 let first :=
                     recorded_exact_byte(w.m, exact.fst.modBits, number % 8, exact.fst.rm, w.m.field(6, 2), w.m.field(3, 3), w.m.field(0, 3), exact.snd.snd.snd.fst, recorded_exact_digit(k, has, op, why.snd.fst), exact.snd.snd.snd.snd, Complete::byte_fields(w.m));
                 (b, (exact.fst.rest, (
-                    Path::then(operandBytes_eq(k, b), Path::then(Path::along(Option::map(Address::modrmBytes(number)), Path::then(same, exact.snd.fst)), Path::along(λ z => Some([z, ..exact.fst.rest]), first))),
+                    Path::then(operandBytes_eq(k, b), Path::then(Path::along((λ _x => Option::map(_x, Address::modrmBytes(number))), Path::then(same, exact.snd.fst)), Path::along(λ z => Some([z, ..exact.fst.rest]), first))),
                     recorded_exact_room(_, k.ok.rm.fst, _, n, k.ok.rm.snd.fst, exact.snd.snd.fst),
                 )))
             },
@@ -2720,7 +2719,7 @@ namespace Complete {
     fn amdChoice_cases_byte(m: Byte) → Choice {
         let own: List<List<ℕ> × Choice> :=
             [([0xCA, 0xCB, 0xD8, 0xD9, 0xDA, 0xDB, 0xDD, 0xDF], Choice::kernelPrefixIgnored), ([0xC8, 0xC9, 0xFA, 0xFB], Choice::waitPrefixIgnored), ([0xD0, 0xD1], Choice::xcrPrefixIgnored), ([0xEE, 0xEF], Choice::pkruPrefixIgnored), ([0xFC], Choice::clzeroPrefixIgnored), ([0xFD], Choice::rdpruPrefixIgnored)];
-        Option::map(λ x => x.snd, List::find_opt(λ x => x.fst.contains(m.toNat()), own)).getD(Choice::systemPrefixIgnored)
+        Option::map(List::find_opt(λ x => x.fst.contains(m.toNat()), own), λ x => x.snd).getD(Choice::systemPrefixIgnored)
     }
 
     theorem amdChoice_cases_pass<A, B>(

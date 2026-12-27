@@ -134,7 +134,7 @@ namespace Delivery {
             exception(stackFault(c)) => Sem::pure(Some(c.toBits())),
             exception(generalProtection(c)) => Sem::pure(Some(c.toBits())),
             exception(doubleFault) => Sem::pure(Some(bv(0, 64))),
-            injected(x) => Sem::pure(Option::map(Bits::zext(64), x.errorCode)),
+            injected(x) => Sem::pure(Option::map(x.errorCode, Bits::zext(64))),
             exception(alignmentCheck(external)) => Sem::pure(Some(Bits::ofBool(64, external))),
             exception(controlProtection(cause)) => Sem::pure(Some(cause.toBits())),
             exception(pageFault(_, acc, cause)) => { Sem::pure(Some((<- pageFaultCode(acc, cause)))) },

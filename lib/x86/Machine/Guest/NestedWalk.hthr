@@ -56,7 +56,7 @@ namespace NestedWalk {
     }
 
     // The walk that has read nothing, if there is a second table.
-    fn root(r: Paging) → Option<NestedWalk> { r.space().bind(λ s => Option::map(rootOf(r, s), s.nested)) }
+    fn root(r: Paging) → Option<NestedWalk> { r.space().bind(λ s => Option::map(s.nested, rootOf(r, s))) }
 
     fn shift(w: NestedWalk) → ℕ {
         match w.result {

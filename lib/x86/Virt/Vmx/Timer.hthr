@@ -143,7 +143,7 @@ namespace VmxGuest {
 
     // The time runs on if the instruction has to run again.
     fn endTimeout(g: VmxGuest, again: Bool) → Sem(Unit) {
-        (g with { timeout = Option::map(Timeout::retried, Option::filter(λ _ => again, g.timeout)) }).setGuest()
+        (g with { timeout = Option::map(Option::filter(λ _ => again, g.timeout), Timeout::retried) }).setGuest()
     }
 
     fn timesOut(x: Option<Timeout>) → Sem(Bool) {

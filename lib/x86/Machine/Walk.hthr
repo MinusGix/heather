@@ -139,9 +139,9 @@ namespace PhysFrame {
 namespace WalkResult {
     fn retyped(r: Paging, y: WalkResult) → Option<WalkResult> {
         match y {
-            table(frame) => Option::map(WalkResult::table, frame.retyped(r)),
+            table(frame) => Option::map(frame.retyped(r), WalkResult::table),
             page(leaf) =>
-                Option::map(λ frame => WalkResult::page(leaf with { toPhysFrame = frame }), leaf.toPhysFrame.retyped(r)),
+                Option::map(leaf.toPhysFrame.retyped(r), λ frame => WalkResult::page(leaf with { toPhysFrame = frame })),
             failed(_) => None,
         }
     }

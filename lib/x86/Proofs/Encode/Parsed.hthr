@@ -26,7 +26,6 @@ import x86::Std::List;
 import x86::Std::Nat;
 import x86::Std::Option;
 import x86::Syntax::Operand;
-import x86::Init::Basic::{ Option::map };
 import x86::Init::Basic::{ List::map };
 
 namespace Parsed {
@@ -51,7 +50,7 @@ namespace Parsed {
     }
 
     theorem length_seg(p: Bool, s: Option<Seg>):
-        List::length(if p { [bv(0x3E, 8)] } else { List::ofOption(Option::map(Prefixes::segPrefix, s)) }) = Prefixes::flag(p || s.isSome())
+        List::length(if p { [bv(0x3E, 8)] } else { List::ofOption(Option::map(s, Prefixes::segPrefix)) }) = Prefixes::flag(p || s.isSome())
     {
         match (p, s) {
             (false, None) => Refl(),

@@ -28,7 +28,6 @@ import x86::Encode::Operands::{ Need };
 import x86::Encode::Portable;
 import x86::Encode::Prefixes;
 import x86::Init::Basic;
-import x86::Init::Basic::{ Option::map };
 import x86::Proofs::Encode::Feed;
 import x86::Proofs::Basics;
 import x86::Proofs::Laws;
@@ -626,7 +625,7 @@ namespace Native::Bytes {
         h: sib.length() <= 1,
     ): Small_rm(Address::displaced(rm, sib, least, unit, 32, signed_far(c))) {
         let o := far_bytes(c);
-        have last: Small_rm(Option::map(λ (bytes: List<Byte>) => RmBytes(modBits = 2, rm = rm, rest = sib ++ bytes), Address::signedBytes(32, signed_far(c)))) := {
+        have last: Small_rm(Option::map(Address::signedBytes(32, signed_far(c)), λ (bytes: List<Byte>) => RmBytes(modBits = 2, rm = rm, rest = sib ++ bytes))) := {
             rw(o.is_, Option::map, Small_rm, Feed::length_append(sib, o.bytes), o.four);
             by omega
         };
@@ -796,7 +795,7 @@ namespace Native::Bytes {
 
     theorem with_first(
         d: Dialect, f: Form, n: ℕ, o: Option<RmBytes>,
-        is_: Form::operandBytes(0, d, f) = Option::map(Address::modrmBytes(n), o),
+        is_: Form::operandBytes(0, d, f) = Option::map(o, Address::modrmBytes(n)),
         h: Small_rm(o),
     ): Short_operands(d, f, 6) {
         match o {

@@ -109,11 +109,4 @@ namespace Option {
             None => d,
         }
     }
-
-    fn map<A, B>(f: A → B, o: Option<A>) → Option<B> {
-        match o {
-            Some(x) => Some(f(x)),
-            None => None,
-        }
-    }
 }

@@ -36,7 +36,7 @@ import x86::Std::List::{ List::filter };
 
 namespace Port {
     fn numbered(number: Option<Bits(8)>) → Sem(Bits(16)) {
-        Sem::pure(Option::map(Bits::zext(16), number).getD((<- ReadWrite::readGpr(Size::b16, Gpr::rdx))))
+        Sem::pure(Option::map(number, Bits::zext(16)).getD((<- ReadWrite::readGpr(Size::b16, Gpr::rdx))))
     }
 
     fn bytes(p: Port) → ℕ { p.width.size().bytes() }

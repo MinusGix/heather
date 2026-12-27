@@ -48,11 +48,11 @@ namespace Address {
     // The shortest displacement from a base.
     fn displaced(rm: ℕ, sib: List<Byte>, least, unit, bits: ℕ, disp: Bits(64)) → Option<RmBytes> {
         let short := Prefixes::byte(disp.toNat() / unit);
-        if beq(least, 0) && beq(disp, bv(0, 64)) { Some(RmBytes(modBits = 0, rm = rm, rest = sib)) } else if blt(least, 2) && beq(Bits::sext(64, short) * Bits::ofNat(64, unit), disp) { Some(RmBytes(modBits = 1, rm = rm, rest = sib ++ [short])) } else { Option::map(λ bytes => RmBytes(modBits = 2, rm = rm, rest = sib ++ bytes), signedBytes(bits, disp)) }
+        if beq(least, 0) && beq(disp, bv(0, 64)) { Some(RmBytes(modBits = 0, rm = rm, rest = sib)) } else if blt(least, 2) && beq(Bits::sext(64, short) * Bits::ofNat(64, unit), disp) { Some(RmBytes(modBits = 1, rm = rm, rest = sib ++ [short])) } else { Option::map(signedBytes(bits, disp), λ bytes => RmBytes(modBits = 2, rm = rm, rest = sib ++ bytes)) }
     }
 
     fn baseless(rm: ℕ, sib: List<Byte>, bits: ℕ, disp: Bits(64)) → Option<RmBytes> {
-        Option::map(λ bytes => RmBytes(modBits = 0, rm = rm, rest = sib ++ bytes), signedBytes(bits, disp))
+        Option::map(signedBytes(bits, disp), λ bytes => RmBytes(modBits = 0, rm = rm, rest = sib ++ bytes))
     }
 
     fn rm16(x: Gpr, y: Option<Gpr>) → Option<ℕ> {
@@ -73,7 +73,7 @@ namespace Address {
         match z {
             regs(None, None) => baseless(6, [], 16, disp),
             regs(Some(base), index) =>
-                if Option::any(λ i => bne(i.scale.shift(), 0), index) { None } else { rm16(base, Option::map(λ x => x.reg, index)).bind(λ rm => displaced(rm, [], max(how.least, Prefixes::flag(beq(rm, 6))), how.dispUnit, 16, disp)) },
+                if Option::any(λ i => bne(i.scale.shift(), 0), index) { None } else { rm16(base, Option::map(index, λ x => x.reg)).bind(λ rm => displaced(rm, [], max(how.least, Prefixes::flag(beq(rm, 6))), how.dispUnit, 16, disp)) },
             _ => None,
         }
     }
@@ -118,7 +118,7 @@ namespace Address {
     fn indexOf(x: AddrOrigin) → Option<Gpr> {
         match x {
             rip => None,
-            regs(_, index) => Option::map(λ x => x.reg, index),
+            regs(_, index) => Option::map(index, λ x => x.reg),
         }
     }
 }

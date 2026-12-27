@@ -11,7 +11,6 @@ import x86::Config::Choice;
 import x86::Config::Config;
 import x86::Config::Profile;
 import x86::Init::Basic;
-import x86::Init::Basic::{ Option::map };
 import x86::Machine::Memory;
 import x86::Machine::Mmu;
 import x86::Machine::PageEntry;
@@ -130,7 +129,7 @@ record MapSome<A, B>(g: A → B, o: Option<A>, y: B) {
     is: g(from) = y,
 }
 
-theorem of_mapSome<A, B>(g: A → B, o: Option<A>, y: B, h: Option::map(g, o) = Some(y)): MapSome<_, _>(g, o, y) {
+theorem of_mapSome<A, B>(g: A → B, o: Option<A>, y: B, h: Option::map(o, g) = Some(y)): MapSome<_, _>(g, o, y) {
     match o {
         None => impossible_ft(eq_subst_r(λ (o: Option<B>) => false = o.isSome(), h, Refl())),
         Some(a) => MapSome(from = a, held = Refl(), is = Holding::some_same(h)),

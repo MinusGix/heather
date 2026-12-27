@@ -130,7 +130,7 @@ namespace VmxGuest {
     fn timePause(g: VmxGuest) → Sem(Unit) {
         let now <- Sem::askPlatform(PlatformReq::clock);
         let same := Option::filter(λ p => ble(now - p.last, g.vmcs.get(Vmcs::pauseGap).toNat()), g.pauses);
-        let first := Option::map(λ x => x.first, same).getD(now);
+        let first := Option::map(same, λ x => x.first).getD(now);
         <- Sem::when(blt(g.vmcs.get(Vmcs::pauseWindow).toNat(), now - first), VmxGuest::exitWith(VmxExit::pause, ExitReport::nothing));
         (g with { pauses = Some(PauseLoop(first = first, last = now)) }).setGuest()
     }

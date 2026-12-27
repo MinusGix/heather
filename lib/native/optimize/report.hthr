@@ -3,7 +3,6 @@
 // the plan says what is done with a loop. So this goes the way of the optimizer once more and reads
 // both. Nothing is proved about the words, and the code doesn't depend on them.
 import std::core;
-import std::core::option::{ Option::map };
 import std::num::nat;
 import std::word;
 import std::data::bitvec::core;

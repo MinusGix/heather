@@ -54,7 +54,7 @@ namespace Apic {
     }
 
     fn request(a: Apic, vector: Bits(8), trigger: Trigger) → Apic {
-        a with { irr = a.irr.setBit(vector.toNat(), true), tmr = a.tmr.setBit(vector.toNat(), beq(trigger, Trigger::level)), offered = Option::map(λ v => a.offered.setBit(v.toNat(), true), a.deliverable()).getD(a.offered) }
+        a with { irr = a.irr.setBit(vector.toNat(), true), tmr = a.tmr.setBit(vector.toNat(), beq(trigger, Trigger::level)), offered = Option::map(a.deliverable(), λ v => a.offered.setBit(v.toNat(), true)).getD(a.offered) }
     }
 
     // Vectors below 16 name a source; any other counts as source 0.

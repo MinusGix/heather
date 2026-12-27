@@ -76,7 +76,7 @@ namespace VmxGuest {
                 <- Sem::when(page.isNone(), Virt::resume(began));
                 <- Registers::writeApic(λ a => a with { sipiVector = None });
                 <- Sem::unlessShown(Choice::parkedInitKept, Registers::writeApic(λ a => a with { initPending = false }));
-                Sem::pure(VmxExit::plain(VmxExit::sipi) with { qualification = Option::map(Bits::zext(64), page) })
+                Sem::pure(VmxExit::plain(VmxExit::sipi) with { qualification = Option::map(page, Bits::zext(64)) })
             },
             nmi => {
                 let sources := (<- Sem::ask(Req::readApic)).nmiSources;

@@ -152,21 +152,18 @@ namespace ReadAhead {
 
     // The oldest bytes, if they may serve `loc`.
     fn oldest(x: ReadAhead, code: Bool, loc: Loc) → Option<List<Byte>> {
-        Option::map(λ y => List::map(λ z => z.snd, y.bytes), Option::filter(λ y => x.changed() && y.claimed && beq(y.code, code) && beq(y.bytes.loc(), loc), x.reads.get_opt(0)))
+        Option::map(Option::filter(λ y => x.changed() && y.claimed && beq(y.code, code) && beq(y.bytes.loc(), loc), x.reads.get_opt(0)), λ y => List::map(λ z => z.snd, y.bytes))
     }
 
     // The answer, and the access that it replaces. A fetch lists its last byte first.
     fn answer(x: ReadAhead, q: Req) → Option<q.Ans() × MemEvent> {
         match q {
             fetch(loc) =>
-                Option::map(λ bytes => (Some(bytes.reverse()), MemEvent::fetch(loc, Some(bytes.reverse()))), x.oldest(true, loc.reverse())),
-            load(loc) => Option::map(
-                λ bytes => {
-                    let v := Bits::ofBytes(8 * loc.length(), bytes);
-                    (v, load(loc.place(v)))
-                },
-                x.oldest(false, loc),
-            ),
+                Option::map(x.oldest(true, loc.reverse()), λ bytes => (Some(bytes.reverse()), MemEvent::fetch(loc, Some(bytes.reverse())))),
+            load(loc) => Option::map(x.oldest(false, loc), λ bytes => {
+                let v := Bits::ofBytes(8 * loc.length(), bytes);
+                (v, load(loc.place(v)))
+            }),
             _ => None,
         }
     }

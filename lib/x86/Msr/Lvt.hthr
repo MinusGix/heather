@@ -61,7 +61,7 @@ namespace Lvt {
         <- Fault::stuckUnless(beq(entry.mode, DeliveryMode::fixed) && (! (periodic && tscDeadline)));
         let follows <- Sem::anyBool;
         <- Registers::writeApic(λ a => {
-            let alarm := Option::map(λ old => if follows { entry.vector } else { old }, a.timerPending);
+            let alarm := Option::map(a.timerPending, λ old => if follows { entry.vector } else { old });
             a with { timer = a.timer with { vector = entry.vector }, timerPending = Option::filter(Apic::legalVector, alarm) }
         });
         <- Registers::writeApic(λ a => a with { timer = a.timer with { masked = entry.masked || (! a.enabled) } });

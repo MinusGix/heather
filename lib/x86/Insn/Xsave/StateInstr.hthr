@@ -99,7 +99,7 @@ namespace StateInstr {
             Sem::unlessShown(Choice::mxcsrCheckFree, Sem::forM(λ c => Sem::when(early(c.offset), XsaveField::load(a, c).void()), fields))
         };
         <- Area::restoreFields(false, probe, Area::loadedFrom(a, fields));
-        Sem::modifyRegs(λ r => r with { xrstorInfo = Option::map(XrstorInfo::afterFxrstor(r), r.xrstorInfo) })
+        Sem::modifyRegs(λ r => r with { xrstorInfo = Option::map(r.xrstorInfo, XrstorInfo::afterFxrstor(r)) })
     }
 
     // The choice under which an area is checked in any order.
@@ -258,7 +258,7 @@ namespace StateInstr {
         <- Area::probeArea(areaDoubt(beq(op, SaveOp::xsaves)), a, AccessKind::write, view.extent(requested), 1, [0, last], [last, firstUsed(requested, view.format)]);
         let ks := XsaveComponent::among(requested);
         let used <- inUse(view, XsaveComponent::among(live));
-        <- Sem::modifyRegs(λ r => r with { xrstorInfo = Option::map(XrstorInfo::unmodified(view, r), r.xrstorInfo) });
+        <- Sem::modifyRegs(λ r => r with { xrstorInfo = Option::map(r.xrstorInfo, XrstorInfo::unmodified(view, r)) });
         let written <- SaveOp::written(view, a, ks, used, op);
         let fields := List::flatMap(XsaveComponent::fields(view), List::filter(XsaveComponent::tracked, written));
         let loose := SaveOp::looseFields(view, ks, List::filter(λ k => ! written.contains(k), used), op);

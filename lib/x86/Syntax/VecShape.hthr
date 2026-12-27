@@ -95,7 +95,7 @@ namespace VecForm {
 }
 
 namespace VecShape {
-    fn merging(k: Option<Writemask>) → Masking { Option::map(Masking::merge, k).getD(Masking::none) }
+    fn merging(k: Option<Writemask>) → Masking { Option::map(k, Masking::merge).getD(Masking::none) }
 }
 
 namespace VecMem {

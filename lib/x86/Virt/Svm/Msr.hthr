@@ -55,7 +55,7 @@ namespace Virt {
         SystemAccess::direct with {
             readMsr = λ index => {
                 <- Fault::gpIf((<- isDoorbell(index)));
-                if beq(index, DebugMsr::debugCtlIndex) && (<- Virt::recordsSurely) { Sem::pure((<- Sem::regs).debug.debugCtl.toBits()) } else { Option::map(readBranchMsr(index), Virt::branchNumber(index)).getD(SystemAccess::direct.readMsr(index)) }
+                if beq(index, DebugMsr::debugCtlIndex) && (<- Virt::recordsSurely) { Sem::pure((<- Sem::regs).debug.debugCtl.toBits()) } else { Option::map(Virt::branchNumber(index), readBranchMsr(index)).getD(SystemAccess::direct.readMsr(index)) }
             }, writeMsr = λ index v => {
                 <- Sem::when(Virt::branchNumber(index).isSome(), Sem::modifyRegs(Regs::forgetBranches));
                 if (<- isDoorbell(index)) { ringDoorbell(v) } else { SystemAccess::direct.writeMsr(index, v) }

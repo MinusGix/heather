@@ -114,8 +114,8 @@ fn context_bytes(least: Nat, d: Dialect, f: Form, x: RmField) → Option<List<By
     match x {
         inOpcode(_) => Some(Nil),
         reg(r) => Some(Address::modrmBytes(RegField::number(Form::reg(f)), RmBytes(modBits = 3, rm = RegField::number(r) % 8, rest = Nil))),
-        mem(origin, disp, sib) => Option::map(Address::modrmBytes(RegField::number(Form::reg(f))), Address::addressBytes(Dialect::is64Bit(d), Option::getD(f.operands.addressSize, Mode::codeSize(d.mode)), Form::writing(least, d, f, sib), disp, origin)),
-        vsib(base, index, scale, disp) => Option::map(Address::modrmBytes(RegField::number(Form::reg(f))), Address::withSib(Form::writing(least, d, f, true), scale, index, disp, base))
+        mem(origin, disp, sib) => Option::map(Address::addressBytes(Dialect::is64Bit(d), Option::getD(f.operands.addressSize, Mode::codeSize(d.mode)), Form::writing(least, d, f, sib), disp, origin), Address::modrmBytes(RegField::number(Form::reg(f)))),
+        vsib(base, index, scale, disp) => Option::map(Address::withSib(Form::writing(least, d, f, true), scale, index, disp, base), Address::modrmBytes(RegField::number(Form::reg(f))))
     }
 }
 
@@ -274,7 +274,7 @@ theorem same_cons_some<α>(x, y: α, ys, zs: List<α>, e: Some(Cons(y, ys)) == S
     }
 }
 
-theorem same_cons<α>(x, y: α, o: Option<List<α>>, pair3: Same(x, Option::map(|x'| Cons(y, x'), o))): Pair::<y == x, Same(x, o)> {
+theorem same_cons<α>(x, y: α, o: Option<List<α>>, pair3: Same(x, Option::map(o, |x'| Cons(y, x')))): Pair::<y == x, Same(x, o)> {
     match o generalizing (pair3) {
         None => Feed::none_ne(pair3.snd),
         Some(ys) => same_cons_some(x, y, ys, pair3.fst, pair3.snd)
@@ -289,7 +289,7 @@ theorem firstFit_run_clash<A>(b: Bool, h: b == true, k: b == false): A { false_e
 theorem firstFit_run_sure(facts: Select::Facts, t: When → Bool, hf: List::all(facts, |y| beq(t(y.fst), y.snd)) == true, x: When, s: Select::surely(facts, x) == true): t(x) == true { Basics::eq_of_beq(t(x), true, Slots::all_has(facts, |y| beq(t(y.fst), y.snd), (x, true), hf, s)) }
 
 // The candidates by what is tested of the first line.
-fn firstFit_run_by<α>(a, b, c, d: Bool, y: α, later: Option<List<α>>) → Option<List<α>> { if a { None } else if b { later } else if c { None } else if d { Some([y]) } else { Option::map(|x| Cons(y, x), later) } }
+fn firstFit_run_by<α>(a, b, c, d: Bool, y: α, later: Option<List<α>>) → Option<List<α>> { if a { None } else if b { later } else if c { None } else if d { Some([y]) } else { Option::map(later, |x| Cons(y, x)) } }
 
 // The first line is passed over, or is the last to try, or is the first of several.
 theorem firstFit_run_split<α, R>(a, b, c, d: Bool, x, y: α, later: Option<List<α>>, e: Same(x, firstFit_run_by(a, b, c, d, y, later)),
@@ -1236,7 +1236,7 @@ theorem unrounded_run_fixed(o: Option<Rounding>, n: Bits(2), r: Option::isSome(o
 theorem unrounded_run_bits(f: Form, r: Option::isSome(f.operands.rounding) == true, s: Option::any(Slots::isStatic, f.operands.rounding) == false): Form::lengthBits(f) == bv(0, 2) { unrounded_run_fixed(f.operands.rounding, Bits::ofNat(2, Length::code(Form::length(f))), r, s) }
 
 theorem unrounded_run_length(f: Form, first: Complete::firstLength(f.variant) == Length::v128): Form::length(relaxed(f)) == Length::v128 {
-    let F = |z: Option<Length>| Option::getD(Option::or(Option::map(|_| Length::v128, z), List::findSome_opt(Form::shortest, f.variant.conditions)), Length::v128);
+    let F = |z: Option<Length>| Option::getD(Option::or(Option::map(z, |_| Length::v128), List::findSome_opt(Form::shortest, f.variant.conditions)), Length::v128);
     Basics::by_option(f.operands.length, |e| Path::then(Path::along(F, e), first), |_, e| Path::along(F, e))
 }
 

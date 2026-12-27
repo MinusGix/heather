@@ -265,7 +265,7 @@ namespace Interp {
 
     fn answeredEarly(x: ReadAhead, y: Status) → Option<MemEvent × Status> {
         match y {
-            running(entry, ask(q, k)) => Option::map(λ y => (y.snd, Status::running(entry, k(y.fst))), x.answer(q)),
+            running(entry, ask(q, k)) => Option::map(x.answer(q), λ y => (y.snd, Status::running(entry, k(y.fst)))),
             _ => None,
         }
     }

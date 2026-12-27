@@ -52,7 +52,7 @@ namespace VmxRoot {
     }
 
     fn activated(x: VmxRoot, a: PAddr) → Sem(Vmcs) {
-        Option::map(Sem::pure, List::lookup(a, x.active)).getD(activate(a))
+        Option::map(List::lookup(a, x.active), Sem::pure).getD(activate(a))
     }
 
     // An odd number names the upper half of a 64-bit field. `stray` is for an undocumented field.

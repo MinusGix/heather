@@ -28,7 +28,7 @@ namespace Early {
     fn after(x: Early, q: Req, v: q.Ans()) → Early {
         match (q, v) {
             (translate(_, acc), ok(_)) => if acc.isUser() && (! acc.isShadow()) { x } else { Some(x.getD([])) },
-            (load(loc), _) => Option::map(λ x' => [loc.place(v), ..x'], x),
+            (load(loc), _) => Option::map(x, λ x' => [loc.place(v), ..x']),
             (_, _) => x,
         }
     }
@@ -54,10 +54,10 @@ namespace Prog {
                 Some(b) =>
                     reusing(y, rest, k(Bits::ofBytes(_, List::map(λ z => Address::byteAfter(z, bv(0, 8), b), loc)))),
                 None =>
-                    Prog::ask(Req::load(loc), λ v => reusing(Option::map(List::filter(λ z => ! Address::overlap(loc, z.loc())), y), rest, k(v))),
+                    Prog::ask(Req::load(loc), λ v => reusing(Option::map(y, List::filter(λ z => ! Address::overlap(loc, z.loc()))), rest, k(v))),
             }),
             ask(rmw(implicit_, loc, f), k) =>
-                Prog::ask(Req::rmw(RmwKind::implicit_, loc, f), λ v => reusing(Option::map(List::filter(λ y => ! Address::overlap(loc, y.loc())), x), ahead, k(v))),
+                Prog::ask(Req::rmw(RmwKind::implicit_, loc, f), λ v => reusing(Option::map(x, List::filter(λ y => ! Address::overlap(loc, y.loc()))), ahead, k(v))),
             ask(rmw(lock, loc, f), k) => Prog::ask(Req::rmw(RmwKind::lock, loc, f), k),
             ask(store(kind, bytes), k) => Prog::ask(Req::store(kind, bytes), k),
             ask(fence(drain), k) => Prog::ask(Req::fence(Fence::drain), k),

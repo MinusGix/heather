@@ -151,7 +151,7 @@ namespace Decoder {
             let own: List<List<ℕ> × Choice> :=
                 [([0xCA, 0xCB, 0xD8, 0xD9, 0xDA, 0xDB, 0xDD, 0xDF], Choice::kernelPrefixIgnored), ([0xC8, 0xC9, 0xFA, 0xFB], Choice::waitPrefixIgnored), ([0xD0, 0xD1], Choice::xcrPrefixIgnored), ([0xEE, 0xEF], Choice::pkruPrefixIgnored), ([0xFC], Choice::clzeroPrefixIgnored), ([0xFD], Choice::rdpruPrefixIgnored)];
             let m := (<- DecodeM::modrm).toNat();
-            DecodeM::pure(Option::map(λ x => x.snd, List::find_opt(λ x => x.fst.contains(m), own)).getD(Choice::systemPrefixIgnored))
+            DecodeM::pure(Option::map(List::find_opt(λ x => x.fst.contains(m), own), λ x => x.snd).getD(Choice::systemPrefixIgnored))
         } else {
             DecodeM::pure(Choice::systemPrefixIgnored)
         }

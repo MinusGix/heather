@@ -33,7 +33,7 @@ namespace Label {
     // one, nor is a shootdown.
     fn access({ n: ℕ }, x: Label(n)) → Option<Agent<Fin(n)> × MemEvent> {
         match x {
-            processor(i, e) => Option::map(λ x => (Agent::processor(i), x), e.access()),
+            processor(i, e) => Option::map(e.access(), λ x => (Agent::processor(i), x)),
             device(d, e) => Some((Agent::device(d), e.event())),
             memory(_) => None,
             deviceInterrupt(_) => None,

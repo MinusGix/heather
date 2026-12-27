@@ -1,7 +1,6 @@
 // Going through a program with the graph, for the reports. At each stretch of code, each loop and
 // each test somebody has something to say. This knows how deep in loops that is, and sorts the lines by it.
 import std::core;
-import std::core::option::{ Option::map };
 import std::num::nat;
 import std::word;
 import std::data::bitvec::core;

@@ -46,7 +46,7 @@ namespace HostPaging {
 }
 
 namespace Paging {
-    fn asid(r: Paging) → Bits(32) { Option::getD(Option::map(λ x => x.asid, Paging::space(r)), bv(0, 32)) }
+    fn asid(r: Paging) → Bits(32) { Option::getD(Option::map(Paging::space(r), λ x => x.asid), bv(0, 32)) }
 
     fn apicPage(r: Paging) → Option<ApicPage> { r.space().bind(λ x => x.apicPage) }
 

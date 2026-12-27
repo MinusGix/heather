@@ -48,7 +48,6 @@ import x86::Decode::GeneralField::{ GeneralField::rep, GeneralField::times, Gene
 import x86::Decode::SimdField::{ SimdField::bf16Sae };
 import x86::Decode::SystemField::{ SystemField::modeSize };
 import x86::Encode::Field::{ Field::noEr, Field::opSize16or32 };
-import x86::Init::Basic::{ Option::map };
 import x86::Std::List::{ List::filter };
 
 namespace Carries {
@@ -238,7 +237,7 @@ namespace Reads {
 
     theorem maskField(
         { f: Form }, { c: Ctx(f) }, { p: Pos }, { k: Option<Writemask> },
-        e: f.operands.mask = Option::map(λ x => x.reg().number, k),
+        e: f.operands.mask = Option::map(k, λ x => x.reg().number),
     ): Reads<_>(_, c, Field::maskField, p, k, p.use(PrefixField::aaa)) {
         Reads::bind(_, Reads::consume(_), Reads::to(Reads::map(_, Reads::head), by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, e, Slots::wellFormed, Slots::implies, Slots::fields, Slots::keep, Slots::marked, Slots::lows, Slots::align, RmField::bare, Need::legacy, Need::never, Need::steady, Slots::stable, Slots::isStatic, PutsRule::setsOnly, Reads::setBy, PutsRule::afterModrm, Pos::sawModrm, Operands::blank, Field::needing, RmField::isRegister, RmField::isMemory, RmField::vectorIndex, Ctx::stateWith, Pos::use, Form::head, Form::grants, Form::meets, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Field::maskField, Writemask::reg, List::lookup, Bits::toNat, Bits::ofNat, List::contains, List::any, Option::isNone, Option::any, Option::isSome, Ctx::h, List::filter, List::isEmpty, List::all, List::range, List::range', Option::all)))
     }

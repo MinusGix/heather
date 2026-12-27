@@ -155,7 +155,7 @@ namespace VmxRoot {
         let vpid := descriptor.slice(0, 32);
         {
             let la := descriptor.lane(64, 1);
-            if bne(descriptor.field(16, 48), 0) || (bne(kind, 2) && beq(vpid, bv(0, 32))) || (beq(kind, 0) && (! c.canonical(la))) { None } else { Option::map(TlbOp::flush, [TlbFlush::invvpidAddress(vpid, la), TlbFlush::invvpidContext(vpid), TlbFlush::invvpidAll, TlbFlush::invvpidKeepGlobals(vpid)].get_opt(kind)) }
+            if bne(descriptor.field(16, 48), 0) || (bne(kind, 2) && beq(vpid, bv(0, 32))) || (beq(kind, 0) && (! c.canonical(la))) { None } else { Option::map([TlbFlush::invvpidAddress(vpid, la), TlbFlush::invvpidContext(vpid), TlbFlush::invvpidAll, TlbFlush::invvpidKeepGlobals(vpid)].get_opt(kind), TlbOp::flush) }
         }
     }
 
@@ -184,7 +184,7 @@ namespace VmxRoot {
                 x.withPage(pointer, VmxError::clearBadAddress, VmxError::clearOwnRegion, x.execVmclear()),
             vmptrld(pointer) => x.withPage(pointer, VmxError::loadBadAddress, VmxError::loadOwnRegion, x.execVmptrld()),
             vmptrst(dst) => {
-                <- Access::store((<- ReadWrite::locateMem(dst, 8, AccessKind::write)), Option::map(Bits::ofNat(64), x.current).getD(Masks::everyBit));
+                <- Access::store((<- ReadWrite::locateMem(dst, 8, AccessKind::write)), Option::map(x.current, Bits::ofNat(64)).getD(Masks::everyBit));
                 VmxRoot::vmSucceed
             },
             vmread(size, dst, number) => x.withCurrent(λ _ v => VmxRoot::readField(x.vmFail(), v, size, dst, number)),

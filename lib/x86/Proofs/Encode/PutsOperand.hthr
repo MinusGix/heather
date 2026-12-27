@@ -49,7 +49,6 @@ import x86::Decode::GeneralField::{ GeneralField::dfv, GeneralField::loadableSeg
 import x86::Decode::SimdField::{ SimdField::evexTileRm, SimdField::maskPair, SimdField::rowInReg, SimdField::tileRm };
 import x86::Decode::SystemField::{ SystemField::controlReg, SystemField::debugReg, SystemField::x87Opcode };
 import x86::Encode::Field::{ Field::gpr, Field::register };
-import x86::Init::Basic::{ Option::map };
 import x86::Std::List::{ List::filter };
 
 namespace PutsOperand {
@@ -174,7 +173,7 @@ namespace PutsOperand {
     theorem reads_register_byte(
         { f: Form }, { c: Ctx(f) }, { p, q: Pos }, { m: DecodeM(ℕ) }, r: Reg(Size::b8),
         x: Reads<_>(_, c, m, p, Field::register(r).number(), q),
-        e: Option::map(Reg::high, if c.h().rex { None } else { List::lookup(Field::register(r).number(), [(4, HighByte::ah), (5, HighByte::ch), (6, HighByte::dh), (7, HighByte::bh)]) }).getD(Reg::low(_, Gpr::ofNumber(Field::register(r).number()))) = r,
+        e: Option::map(if c.h().rex { None } else { List::lookup(Field::register(r).number(), [(4, HighByte::ah), (5, HighByte::ch), (6, HighByte::dh), (7, HighByte::bh)]) }, Reg::high).getD(Reg::low(_, Gpr::ofNumber(Field::register(r).number()))) = r,
     ): Reads<_>(_, c, x86::Decode::Field::Field::register(Size::b8, m), p, r, q) {
         Reads::bind(_, x, Reads::to(Reads::map(_, Reads::head), e))
     }
@@ -210,8 +209,8 @@ namespace PutsOperand {
                 let number: Field::register(Reg::low(Size::b8, r)).number() = r.number() :=
                     by ground(Field::register, RegField::number);
                 let none := reads_register_low(c.h().rex, r.number(), by ground(k, Field::register, RegField::fits));
-                reads_register_byte(_, x, Path::carry(λ (n: ℕ) => Option::map(Reg::high, if c.h().rex { None } else { List::lookup(n, [(4, HighByte::ah), (5, HighByte::ch), (6, HighByte::dh), (7, HighByte::bh)]) }).getD(Reg::low(Size::b8, Gpr::ofNumber(n))) = Reg::low(Size::b8, r), Path::back(number),
-                    Path::then(Path::along(λ (o: Option<HighByte>) => Option::map(Reg::high, o).getD(Reg::low(Size::b8, Gpr::ofNumber(r.number()))), none), Path::along(Reg::low(Size::b8), Address::ofNumber_number(r)))))
+                reads_register_byte(_, x, Path::carry(λ (n: ℕ) => Option::map(if c.h().rex { None } else { List::lookup(n, [(4, HighByte::ah), (5, HighByte::ch), (6, HighByte::dh), (7, HighByte::bh)]) }, Reg::high).getD(Reg::low(Size::b8, Gpr::ofNumber(n))) = Reg::low(Size::b8, r), Path::back(number),
+                    Path::then(Path::along(λ (o: Option<HighByte>) => Option::map(o, Reg::high).getD(Reg::low(Size::b8, Gpr::ofNumber(r.number()))), none), Path::along(Reg::low(Size::b8), Address::ofNumber_number(r)))))
             },
             (_, low(sz', r)) => Reads::map(_, reads_gpr(r, k, x)),
         }

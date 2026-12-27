@@ -29,9 +29,9 @@ theorem byteRegs_low(d: Dialect, h: Head, g: Gpr, n: Nat, q: Gpr::number(g) == n
     found
 }
 
-theorem byteRegs(d: Dialect, h: Head, n: Nat, a: Lt(n, 32)): Pair::<RegField::number(Field::register(sz = Size::b8, Option::getD(Option::map(Reg::high, if h.rex { None } else { List::lookup(n, [(4, HighByte::ah), (5, HighByte::ch), (6, HighByte::dh), (7, HighByte::bh)]) }), Reg::low(_, Gpr::ofNumber(n))))) == n, RegField::fits(d, h, Field::register(sz = Size::b8, Option::getD(Option::map(Reg::high, if h.rex { None } else { List::lookup(n, [(4, HighByte::ah), (5, HighByte::ch), (6, HighByte::dh), (7, HighByte::bh)]) }), Reg::low(_, Gpr::ofNumber(n))))) == true> {
+theorem byteRegs(d: Dialect, h: Head, n: Nat, a: Lt(n, 32)): Pair::<RegField::number(Field::register(sz = Size::b8, Option::getD(Option::map(if h.rex { None } else { List::lookup(n, [(4, HighByte::ah), (5, HighByte::ch), (6, HighByte::dh), (7, HighByte::bh)]) }, Reg::high), Reg::low(_, Gpr::ofNumber(n))))) == n, RegField::fits(d, h, Field::register(sz = Size::b8, Option::getD(Option::map(if h.rex { None } else { List::lookup(n, [(4, HighByte::ah), (5, HighByte::ch), (6, HighByte::dh), (7, HighByte::bh)]) }, Reg::high), Reg::low(_, Gpr::ofNumber(n))))) == true> {
     let list: List<Pair::<Nat, HighByte>> = [(4, HighByte::ah), (5, HighByte::ch), (6, HighByte::dh), (7, HighByte::bh)];
-    let claim: Option<HighByte> → Sort = |o| { let r = Field::register(sz = Size::b8, Option::getD(Option::map(Reg::high, o), Reg::low(_, Gpr::ofNumber(n)))); Pair::<RegField::number(r) == n, RegField::fits(d, h, r) == true> };
+    let claim: Option<HighByte> → Sort = |o| { let r = Field::register(sz = Size::b8, Option::getD(Option::map(o, Reg::high), Reg::low(_, Gpr::ofNumber(n)))); Pair::<RegField::number(r) == n, RegField::fits(d, h, r) == true> };
     let g: Gpr = Gpr::ofNumber(n);
     let q: Gpr::number(g) == n = Address::number_ofNumber(n, a);
     let choose: Bool → Option<HighByte> = |b| if b { None } else { List::lookup(n, list) };

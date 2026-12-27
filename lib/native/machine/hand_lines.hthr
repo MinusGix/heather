@@ -18,7 +18,6 @@ import x86::Encode::Operands;
 import x86::Encode::Operands::{ Need };
 import x86::Encode::Portable;
 import x86::Init::Basic;
-import x86::Init::Basic::{ Option::map };
 import x86::Proofs::Basics;
 import x86::State::Regs;
 import x86::Std::BitVec;
@@ -261,7 +260,7 @@ namespace Native::Bytes {
     // The address of a constant, if these are the bytes of the distance.
     fn address_bytes(d: ℕ, by_: Bits(64), p: Dialect, o: Option<List<Byte>>) → Option<List<Byte>> {
         let f := address_form(d, by_);
-        Option::map(Address::modrmBytes(f.reg().number()), Option::map(λ (bytes: List<Byte>) => RmBytes(modBits = 0, rm = 5, rest = List::append([], bytes)), o)).bind(λ (o: List<Byte>) => if Form::valid(p, f) && true && ble(whole(p, f, o).length(), 15) { Some(whole(p, f, o)) } else { None })
+        Option::map(Option::map(o, λ (bytes: List<Byte>) => RmBytes(modBits = 0, rm = 5, rest = List::append([], bytes))), Address::modrmBytes(f.reg().number())).bind(λ (o: List<Byte>) => if Form::valid(p, f) && true && ble(whole(p, f, o).length(), 15) { Some(whole(p, f, o)) } else { None })
     }
 
     fn address_start(d: ℕ, bytes: List<Byte>) → List<Byte> {

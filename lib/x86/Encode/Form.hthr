@@ -144,7 +144,7 @@ namespace Form {
 
     // A recorded ModRM byte fixes the width of the displacement and whether SIB follows.
     fn writing(least: ℕ, d: Dialect, f: Form, sib: Bool) → Writing {
-        Writing(dispUnit = DecodeM::dispScale(head(d, f), f.variant.tuple), least = Option::map(λ x => x.field(6, 2), f.operands.recorded).getD(least), sib = sib || beq(Bits::field(f.operands.recorded.getD(bv(0, 11)), 0, 3), 4))
+        Writing(dispUnit = DecodeM::dispScale(head(d, f), f.variant.tuple), least = Option::map(f.operands.recorded, λ x => x.field(6, 2)).getD(least), sib = sib || beq(Bits::field(f.operands.recorded.getD(bv(0, 11)), 0, 3), 4))
     }
 
     fn operandBytes(least: ℕ, d: Dialect, f: Form) → Option<List<Byte>> {
@@ -152,9 +152,9 @@ namespace Form {
             inOpcode(_) => Some([]),
             reg(r) => Some(Address::modrmBytes(f.reg().number(), RmBytes(modBits = 3, rm = r.number() % 8, rest = []))),
             mem(origin, disp, sib) =>
-                Option::map(Address::modrmBytes(f.reg().number()), Address::addressBytes(d.is64Bit(), f.operands.addressSize.getD(d.mode.codeSize()), writing(least, d, f, sib), disp, origin)),
+                Option::map(Address::addressBytes(d.is64Bit(), f.operands.addressSize.getD(d.mode.codeSize()), writing(least, d, f, sib), disp, origin), Address::modrmBytes(f.reg().number())),
             vsib(base, index, scale, disp) =>
-                Option::map(Address::modrmBytes(f.reg().number()), Address::withSib(writing(least, d, f, true), scale, index, disp, base)),
+                Option::map(Address::withSib(writing(least, d, f, true), scale, index, disp, base), Address::modrmBytes(f.reg().number())),
         }
     }
 

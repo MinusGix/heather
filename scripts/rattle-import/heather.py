@@ -551,6 +551,8 @@ class Emitter:
                 return self.type_call(text, [TYPES[plain][1]] * len(args), args, env)
             if (path, plain) == ("X86.Std.BitVec", "ofNat") and len(args) == 2:
                 return f"bv({self.expr(args[1][2], env)}, {self.expr(args[0][2], env)})"
+            if (path, plain) == ("std.Option", "map") and len(args) == 2:
+                return self.call(text, [args[1], args[0]], env, wants=[want])
             return self.call(text, args, env, wants=[want])
         d = meaning[1]
         text = self.reference(d, env, head) + self.fields_text(name[:len(name) - len(".".join(rest)) - 1] if rest else name, rest)
@@ -1633,10 +1635,7 @@ class Emitter:
             header.append(f"// What says \"{OURS}\" isn't upstream's proof. It comes from the script's folder `by-hand`.")
         me = "x86::" + "::".join(self.module.split(".")[1:])
         imports = [f"import {m};" for m in sorted(self.imports) if m != me]
-        # Heather's library has one too, which proofs see through the tactics.
-        if "Proofs" in self.module.split(".") and any(re.search(r"(?<![\w:])Option::map\b", text) for _, text in blocks):
-            self.chosen["Option::map"] = "x86::Init::Basic"
-        # And these, with the list first: `List::map(xs, f)`.
+        # These take the list first in std (`List::map(xs, f)`).
         for home, names in (("x86::Init::Basic", ("map", "foldr")), ("x86::Std::List", ("drop", "filter", "foldl", "take"))):
             for name in names:
                 if me != home and home in self.imports and any(re.search(rf"(?<![\w:])List::{name}\b", text) for _, text in blocks):

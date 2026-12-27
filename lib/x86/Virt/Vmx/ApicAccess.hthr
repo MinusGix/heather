@@ -259,7 +259,7 @@ namespace VmxGuest {
     fn redirected<α>(g: VmxGuest, kind: Operation, s: Redirected, u: Prog<α>) → Prog<α> {
         match u {
             ask(translate(la, acc), k) => Prog::ask(Req::translate(la, acc), λ a => match a {
-                pageFault(cause) => Option::map(λ x => g.redirects(kind, s.write, acc, x, k), a.apicOffset()).getD(Prog::ret(None)).bind(λ found => match found {
+                pageFault(cause) => Option::map(a.apicOffset(), λ x => g.redirects(kind, s.write, acc, x, k)).getD(Prog::ret(None)).bind(λ found => match found {
                     None => redirected(g, kind, s, k(a)),
                     Some(x) =>
                         redirected(g, kind, s.add(x, Exception::pageFault(la, acc, cause)), k(Translation::ok(g.apic() + x.offset))),

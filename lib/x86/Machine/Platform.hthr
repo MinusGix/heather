@@ -75,7 +75,7 @@ namespace Platform {
     }
 
     fn getMsr({ n: ℕ }, cfg: Config(n), s: Platform(n), i: Fin(n), index: Bits(32)) → Option<Bits(64)> {
-        Option::map(λ scope => s.msr.get(owner(cfg, i, scope)).get(index), cfg.msrScope(index))
+        Option::map(cfg.msrScope(index), λ scope => s.msr.get(owner(cfg, i, scope)).get(index))
     }
 
     fn setMsr({ n: ℕ }, cfg: Config(n), s: Platform(n), i: Fin(n), index: Bits(32), v: Bits(64)) → Platform(n) {

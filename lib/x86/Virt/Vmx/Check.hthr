@@ -144,7 +144,7 @@ namespace Vmcs {
     fn usesOnly(v: Vmcs, c: CpuModel, known: List<VmxControl>) → Bool {
         List::all(VmxSupport::controls(c.vmx), λ x => {
             let usual :=
-                Option::getD(Option::map(λ y => y.default1, List::find_opt(λ y => beq(y.field, x.fst), Default1Field::all)), bv(0, 64));
+                Option::getD(Option::map(List::find_opt(λ y => beq(y.field, x.fst), Default1Field::all), λ y => y.default1), bv(0, 64));
             {
                 let named := Masks::bitsAt(List::map(λ y => y.bit, List::filter(λ y => beq(y.field, x.fst), known)));
                 (! Vmcs::counts(v, x.fst)) || Bits::subsetOf((Vmcs::get(v, x.fst) ⊕ usual) & x.snd.allowed & (BitVec::complement(x.snd.required)), named)

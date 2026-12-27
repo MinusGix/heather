@@ -115,7 +115,7 @@ namespace Vmcb {
             [(Save::es, [0]), (Save::ss, [0, 5, 6]), (Save::ds, [0]), (Save::fs, [0]), (Save::gs, [0]), (Save::ldtr, [5, 6, 10]), (Save::tr, [1, 5, 6, 10])];
         let bits :=
             List::lookup(x.offset, List::map(λ y => (Vmcb::attrib(y.fst), Masks::bitsAt([8, 9, 11].append(y.snd))), own));
-        Sem::pure(x with { value = (<- Option::map(usual(x.value), bits).getD(Sem::pure(x.value))) })
+        Sem::pure(x with { value = (<- Option::map(bits, usual(x.value)).getD(Sem::pure(x.value))) })
     }
 
     fn savedTable(s: SystemSegment) → Sem(SystemSegment) {

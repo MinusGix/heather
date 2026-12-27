@@ -83,7 +83,7 @@ namespace Interp {
     // The held tables for `la`, by position, each with the address of its entry.
     fn tables({ n: ℕ }, s: X86Machine(n), i: Fin(n), la: Bits(64)) → List<Walk × ℕ × PAddr> {
         let c := s.processors.get(i);
-        List::filterMap(λ x => Option::map(λ table => (x.fst, (x.snd, x.fst.entryAddress(table, la))), x.fst.result.table_opt()), c.tlb.lookup(Regs::paging(c.regs), la).zipIdx())
+        List::filterMap(λ x => Option::map(x.fst.result.table_opt(), λ table => (x.fst, (x.snd, x.fst.entryAddress(table, la)))), c.tlb.lookup(Regs::paging(c.regs), la).zipIdx())
     }
 
     fn entry(memory: Contents, a: PAddr) → PageEntry { memory.read(64, List::range'(a, 8)) }
@@ -133,7 +133,7 @@ namespace Interp {
     // Where a guest's table entry is, if a held walk says so.
     fn served({ n: ℕ }, s: X86Machine(n), i: Fin(n), x: GuestAccess) → Option<PAddr> {
         let c := s.processors.get(i);
-        if Regs::paging(c.regs).nested().isNone() { Some(x.address) } else { List::findSome_opt(λ w => Option::map(λ y => w.target(y, x.address), w.serves(x)), c.guestTlb.lookup(Regs::paging(c.regs), x.address)) }
+        if Regs::paging(c.regs).nested().isNone() { Some(x.address) } else { List::findSome_opt(λ w => Option::map(w.serves(x), λ y => w.target(y, x.address)), c.guestTlb.lookup(Regs::paging(c.regs), x.address)) }
     }
 
     fn guestWalkOn(

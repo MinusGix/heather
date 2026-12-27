@@ -124,7 +124,7 @@ namespace SvmGuest {
         let c <- Sem::cpu;
         let masks: ApicMsr → Option<Bits(64)> × Bits(64) :=
             λ reg => (ApicMsr::writable(c, reg), ApicMsr::doubtful(c, reg));
-        match Option::map(masks, ApicMsr::ofIndex(index)) {
+        match Option::map(ApicMsr::ofIndex(index), masks) {
             Some((Some(bits), doubtful)) => {
                 <- Fault::gpIf(! v.subsetOf(bits));
                 ApicMsr::keptOf(v, doubtful)

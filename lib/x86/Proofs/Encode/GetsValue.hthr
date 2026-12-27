@@ -42,7 +42,6 @@ import x86::Std::Option;
 import x86::Syntax::Operand;
 import x86::Decode::Field::{ Field::imm8 };
 import x86::Encode::Field::{ Field::gpr, Field::mergeMask, Field::nd, Field::nf, Field::register };
-import x86::Init::Basic::{ Option::map };
 import x86::Proofs::Encode::Address::{ Written };
 import x86::Std::List::{ List::filter };
 
@@ -283,11 +282,11 @@ namespace Yields {
     }
 
     theorem byteRegs(d: Dialect, h: Head, n: ℕ, a: Lt(n, 32)):
-        (Field::register(sz = Size::b8, Option::map(Reg::high, if h.rex { None } else { List::lookup(n, [(4, HighByte::ah), (5, HighByte::ch), (6, HighByte::dh), (7, HighByte::bh)]) }).getD(Reg::low(_, Gpr::ofNumber(n)))).number() = n) × RegField::fits(d, h, Field::register(sz = Size::b8, Option::map(Reg::high, if h.rex { None } else { List::lookup(n, [(4, HighByte::ah), (5, HighByte::ch), (6, HighByte::dh), (7, HighByte::bh)]) }).getD(Reg::low(_, Gpr::ofNumber(n)))))
+        (Field::register(sz = Size::b8, Option::map(if h.rex { None } else { List::lookup(n, [(4, HighByte::ah), (5, HighByte::ch), (6, HighByte::dh), (7, HighByte::bh)]) }, Reg::high).getD(Reg::low(_, Gpr::ofNumber(n)))).number() = n) × RegField::fits(d, h, Field::register(sz = Size::b8, Option::map(if h.rex { None } else { List::lookup(n, [(4, HighByte::ah), (5, HighByte::ch), (6, HighByte::dh), (7, HighByte::bh)]) }, Reg::high).getD(Reg::low(_, Gpr::ofNumber(n)))))
     {
         let list: List<ℕ × HighByte> := [(4, HighByte::ah), (5, HighByte::ch), (6, HighByte::dh), (7, HighByte::bh)];
         let claim: Option<HighByte> → Sort := λ o => {
-            let r := Field::register(sz = Size::b8, Option::map(Reg::high, o).getD(Reg::low(_, Gpr::ofNumber(n))));
+            let r := Field::register(sz = Size::b8, Option::map(o, Reg::high).getD(Reg::low(_, Gpr::ofNumber(n))));
             (r.number() = n) × RegField::fits(d, h, r)
         };
         let g: Gpr := Gpr::ofNumber(n);

@@ -167,7 +167,7 @@ namespace Fred {
         let top := stackTop(r, stack) - bv(64, 64);
         <- Sem::raiseIf(! Segmentation::canonical(r, entry), Exception::generalProtection(code));
         let frame <- Delivery::savedFrame(e, r.cs.selector);
-        let data := Option::map(λ x => x.data, r.virt.injected).getD((<- eventData(e)));
+        let data := Option::map(r.virt.injected, λ x => x.data).getD((<- eventData(e)));
         <- Sem::when(Regs::inUserMode(r), SegmentLoad::setCode(Segment::flatCode64(r.star.kernel, Segment::ring0), Segment::ring0));
         <- Sem::when(Regs::shadowActive((<- Sem::regs)), switchShadow(e, stack));
         <- Delivery::writeWords(Sem::pure(Privilege::implicit_), Sem::raise(Exception::stackFault(code)), top, [(<- Delivery::errorCode(e)).getD(bv(0, 64)), frame.rip, kernelInfo(r).append(frame.cs.toBits()), frame.rflags, (<- Registers::gpr(Gpr::rsp)), info.append(frame.ss.toBits()), data, bv(0, 64)], Sem::pure(()));

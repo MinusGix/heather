@@ -72,7 +72,7 @@ namespace Mmu {
             let host := List::filter(f.dropsHost(r), m.tlb);
             {
                 let guest := List::filter(λ x => x.fst.drops(x.snd, r, TlbOp::flush(f)), m.guestTlb.linear);
-                rest with { tlb = rest.tlb ++ List::filterMap(Walk::lingering, host), guestTlb = rest.guestTlb with { linear = rest.guestTlb.linear ++ List::filterMap(λ x => Option::map(λ y => (x.fst, y), x.snd.lingering()), guest) } }
+                rest with { tlb = rest.tlb ++ List::filterMap(Walk::lingering, host), guestTlb = rest.guestTlb with { linear = rest.guestTlb.linear ++ List::filterMap(λ x => Option::map(x.snd.lingering(), λ y => (x.fst, y)), guest) } }
             }
         }
     }

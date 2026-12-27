@@ -96,7 +96,7 @@ namespace VmxGuest {
 
     fn originalExtra(e: Interrupt) → Sem(Bits(64)) {
         let r <- Sem::regs;
-        if (! r.cr4.fred) || Regs::notifiedBy(r, e) { Sem::anyBits(64) } else { Sem::pure(Option::map(λ x => x.data, r.virt.injected).getD((<- Fred::eventData(e)))) }
+        if (! r.cr4.fred) || Regs::notifiedBy(r, e) { Sem::anyBits(64) } else { Sem::pure(Option::map(r.virt.injected, λ x => x.data).getD((<- Fred::eventData(e)))) }
     }
 
     fn originalFields(x: Option<Interrupt>) → Sem(VmcsFields) {
@@ -132,12 +132,12 @@ namespace VmxGuest {
 
     // The length of the instruction that exits, or that asked for the event being delivered.
     fn lengthField(x: VmxExit, during: Virt::ExitContext) → Sem(ℕ × Bits(64)) {
-        let asked := Option::map(λ y => y.snd, Option::filter(λ y => y.fst.byInstruction(), during.event));
+        let asked := Option::map(Option::filter(λ y => y.fst.byInstruction(), during.event), λ y => y.snd);
         let unlisted := [VmxExit::eptMisconfigured, VmxExit::instructionTimeout].contains(x.code);
         let promised := if unlisted { None } else { asked };
         match x.nextRip.or(promised) {
             Some(next) => { Sem::pure((Vmcs::instructionLength, (<- lengthTo(next)))) },
-            None => idleField(Vmcs::instructionLength, 32, Option::map(lengthTo, asked).getD(usualLength(during))),
+            None => idleField(Vmcs::instructionLength, 32, Option::map(asked, lengthTo).getD(usualLength(during))),
         }
     }
 
@@ -145,8 +145,8 @@ namespace VmxGuest {
         let locked <- if beq(x.code, VmxExit::busLock) { Virt::usualBit(true) } else { Sem::pure(g.lockedBus(during)) };
         let free <- anyFields([Vmcs::msrData, Vmcs::extendedInfo, Vmcs::ioRcx, Vmcs::ioRsi, Vmcs::ioRdi, Vmcs::ioRip]);
         let idle <- Sem::mapM(λ x => x, [idleField(Vmcs::instructionInfo, 32, Sem::pure(bv(0, 64))), idleField(Vmcs::guestPhysical, 64, Sem::pure(g.vmcs.get(Vmcs::guestPhysical))), idleField(Vmcs::guestSmbase, 32, Sem::anyOf(bv(0, 64), [g.vmcs.get(Vmcs::guestSmbase)]))]);
-        let linear <- Option::map(reportedAddress, x.linear).getD(Sem::anyBits(64));
-        Sem::pure((((free ++ idle) ++ (<- originalFields(Option::map(λ y => y.fst, during.event)))) ++ (<- eventFields(Vmcs::exitingEvent, x.event))) ++ [(<- lengthField(x, during)), (Vmcs::guestLinear, linear), (Vmcs::exitReason, reasonWord(x.code, locked)), (Vmcs::exitQualification, (<- x.savedQualification())), (Vmcs::injectedEvent, g.vmcs.get(Vmcs::injectedEvent).setBit(31, false))])
+        let linear <- Option::map(x.linear, reportedAddress).getD(Sem::anyBits(64));
+        Sem::pure((((free ++ idle) ++ (<- originalFields(Option::map(during.event, λ y => y.fst)))) ++ (<- eventFields(Vmcs::exitingEvent, x.event))) ++ [(<- lengthField(x, during)), (Vmcs::guestLinear, linear), (Vmcs::exitReason, reasonWord(x.code, locked)), (Vmcs::exitQualification, (<- x.savedQualification())), (Vmcs::injectedEvent, g.vmcs.get(Vmcs::injectedEvent).setBit(31, false))])
     }
 
     fn fieldsOf(k: Slot, s: SystemSegment, rights: Bits(64)) → VmcsFields {

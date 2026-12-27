@@ -132,7 +132,7 @@ namespace Chip {
             log2p1 => Some(Bits::ofNat(width, chip.functions().answer(f, inputs))),
             pairedSin => Some(Bits::ofNat(width, chip.functions().answer(f, inputs))),
             pairedCos => Some(Bits::ofNat(width, chip.functions().answer(f, inputs))),
-            _ => Option::map(Bits::ofNat(width), chip.undefinedResult(width, λ i => inputs.getD(i, 0), f)),
+            _ => Option::map(chip.undefinedResult(width, λ i => inputs.getD(i, 0), f), Bits::ofNat(width)),
         }
     }
 }

@@ -50,7 +50,7 @@ namespace Prefixes {
     }
 
     fn addressPrefixes(h: Head) → List<Byte> {
-        (if h.prefix3E { [bv(0x3E, 8)] } else { List::ofOption(Option::map(segPrefix, h.seg)) }) ++ byteIf(h.prefix67, bv(0x67, 8))
+        (if h.prefix3E { [bv(0x3E, 8)] } else { List::ofOption(Option::map(h.seg, segPrefix)) }) ++ byteIf(h.prefix67, bv(0x67, 8))
     }
 
     fn legacyPrefixes(h: Head) → List<Byte> {

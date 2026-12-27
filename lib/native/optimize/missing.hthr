@@ -3,7 +3,6 @@
 // operations that stay in a loop since nobody knows that they are allowed before it.
 // It says so in words. Nothing is proved about that, and the code doesn't depend on it.
 import std::core;
-import std::core::option::{ Option::map };
 import std::num::nat;
 import std::word;
 import std::data::bitvec::core;

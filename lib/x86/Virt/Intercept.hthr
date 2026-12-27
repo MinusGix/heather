@@ -103,6 +103,6 @@ namespace Virt {
 
     // The position of an MSR among ranges of 2000H numbers.
     fn msrPlace(ranges: List<ℕ>, index: Bits(32)) → Option<ℕ> {
-        Option::map(λ x => (0x2000 * x.snd) + (index.toNat() % 0x2000), List::find_opt(λ x => beq(x.fst / 0x2000, index.toNat() / 0x2000), ranges.zipIdx()))
+        Option::map(List::find_opt(λ x => beq(x.fst / 0x2000, index.toNat() / 0x2000), ranges.zipIdx()), λ x => (0x2000 * x.snd) + (index.toNat() % 0x2000))
     }
 }

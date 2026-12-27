@@ -23,7 +23,7 @@ theorem reads_rmByte({ f: Form }, { c: Ctx(f) }, p: Pos, r: RegField, e: Form::r
 
 // X86.Proofs.Encode.PutsOperand.reads_register
 theorem reads_register_byte({ f: Form }, { c: Ctx(f) }, { p, q: Pos }, { m: DecodeM(Nat) }, r: Reg(Size::b8), x: Reads<_>(_, c, m, p, RegField::number(Field::register(r)), q),
-    e: Option::getD(Option::map(Reg::high, if (Ctx::h(c)).rex { None } else { List::lookup(RegField::number(Field::register(r)), [(4, HighByte::ah), (5, HighByte::ch), (6, HighByte::dh), (7, HighByte::bh)]) }), Reg::low(_, Gpr::ofNumber(RegField::number(Field::register(r))))) == r):
+    e: Option::getD(Option::map(if (Ctx::h(c)).rex { None } else { List::lookup(RegField::number(Field::register(r)), [(4, HighByte::ah), (5, HighByte::ch), (6, HighByte::dh), (7, HighByte::bh)]) }, Reg::high), Reg::low(_, Gpr::ofNumber(RegField::number(Field::register(r))))) == r):
     Reads<_>(_, c, x86::Decode::Field::Field::register(Size::b8, m), p, r, q) { Reads::bind(_, x, Reads::to(Reads::map(_, Reads::head), e)) }
 
 theorem reads_register_low(rex: Bool, n: Nat, h: (if beq(n / 4, 1) { rex } else { true }) == true):
@@ -46,8 +46,8 @@ theorem reads_register({ f: Form }, { c: Ctx(f) }, { p, q: Pos }, { m: DecodeM(N
         (b8, low(sz', r)) => {
             let number: RegField::number(Field::register(Reg::low(Size::b8, r))) == Gpr::number(r) = by ground(Field::register, RegField::number);
             let none = reads_register_low((Ctx::h(c)).rex, Gpr::number(r), by ground(k, Field::register, RegField::fits));
-            reads_register_byte(_, x, Path::carry(|n: Nat| Option::getD(Option::map(Reg::high, if (Ctx::h(c)).rex { None } else { List::lookup(n, [(4, HighByte::ah), (5, HighByte::ch), (6, HighByte::dh), (7, HighByte::bh)]) }), Reg::low(Size::b8, Gpr::ofNumber(n))) == Reg::low(Size::b8, r), Path::back(number),
-                Path::then(Path::along(|o: Option<HighByte>| Option::getD(Option::map(Reg::high, o), Reg::low(Size::b8, Gpr::ofNumber(Gpr::number(r)))), none), Path::along(Reg::low(Size::b8), Address::ofNumber_number(r)))))
+            reads_register_byte(_, x, Path::carry(|n: Nat| Option::getD(Option::map(if (Ctx::h(c)).rex { None } else { List::lookup(n, [(4, HighByte::ah), (5, HighByte::ch), (6, HighByte::dh), (7, HighByte::bh)]) }, Reg::high), Reg::low(Size::b8, Gpr::ofNumber(n))) == Reg::low(Size::b8, r), Path::back(number),
+                Path::then(Path::along(|o: Option<HighByte>| Option::getD(Option::map(o, Reg::high), Reg::low(Size::b8, Gpr::ofNumber(Gpr::number(r)))), none), Path::along(Reg::low(Size::b8), Address::ofNumber_number(r)))))
         },
         (_, low(sz', r)) => Reads::map(_, reads_gpr(r, k, x))
     }

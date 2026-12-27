@@ -621,8 +621,8 @@ theorem unrecorded_how(long: Bool, size: Size16Up, g, h: Bool → Writing, x: Rm
 }
 
 theorem unrecorded_writing(u: Nat, o: Option<Bits(11)>, e: o == None, sib: Bool):
-    Writing(dispUnit = u, least = Option::getD(Option::map(|x| Bits::field(x, 6, 2), o), 0), sib = sib || beq(Bits::field(Option::getD(o, bv(0, 11)), 0, 3), 4)) == Writing(dispUnit = u, least = 0, sib = sib) {
-    Path::then(Path::along(|z| Writing(dispUnit = u, least = Option::getD(Option::map(|x| Bits::field(x, 6, 2), z), 0), sib = sib || beq(Bits::field(Option::getD(z, bv(0, 11)), 0, 3), 4)), e),
+    Writing(dispUnit = u, least = Option::getD(Option::map(o, |x| Bits::field(x, 6, 2)), 0), sib = sib || beq(Bits::field(Option::getD(o, bv(0, 11)), 0, 3), 4)) == Writing(dispUnit = u, least = 0, sib = sib) {
+    Path::then(Path::along(|z| Writing(dispUnit = u, least = Option::getD(Option::map(z, |x| Bits::field(x, 6, 2)), 0), sib = sib || beq(Bits::field(Option::getD(z, bv(0, 11)), 0, 3), 4)), e),
         Path::along(|b| Writing(dispUnit = u, least = 0, sib = b), Complete::or_false(sib)))
 }
 
@@ -649,7 +649,7 @@ theorem unrecorded({ w: Seen }, { E: Slots }, { f: Form }, { n: Nat }, k: Comple
                 let same = unrecorded_how(_, _, |sib| Form::writing(0, w.d, f, sib) with { dispUnit = DecodeM::dispScale(w.h, w.v.tuple) }, |sib| Writing(dispUnit = DecodeM::dispScale(w.h, w.v.tuple), least = 0, sib = sib), Form::rm(f),
                     |sib| unrecorded_writing(DecodeM::dispScale(w.h, w.v.tuple), f.operands.recorded, e, sib));
                 (Address::modrmBytes(number, short.fst), (
-                    Path::then(operandBytes_eq(k, b), Path::along(Option::map(Address::modrmBytes(number)), Path::then(same, short.snd.fst))),
+                    Path::then(operandBytes_eq(k, b), Path::along((λ _x => Option::map(_x, Address::modrmBytes(number))), Path::then(same, short.snd.fst))),
                     unrecorded_more(List::length(short.fst.rest), List::length(f.operands.imm), n, k0, RmField::bare(Form::rm(f)), b, room, short.snd.snd)))
             },
             inr((_, inl(a))) => by ground(Path::then(Path::back(Path::along(RmField::bare, a)), b)),
@@ -698,8 +698,8 @@ theorem recorded_exact_digit({ w: Seen }, { E: Slots }, { f: Form }, { n: Nat },
 }
 
 theorem recorded_exact_writing(u: Nat, o: Option<Bits(11)>, x: Bits(11), a, b: Nat, e: o == Some(x), p: Bits::field(x, 6, 2) == a, q: Bits::field(x, 0, 3) == b, sib: Bool):
-    Writing(dispUnit = u, least = Option::getD(Option::map(|x| Bits::field(x, 6, 2), o), 0), sib = sib || beq(Bits::field(Option::getD(o, bv(0, 11)), 0, 3), 4)) == Writing(dispUnit = u, least = a, sib = sib || beq(b, 4)) {
-    Path::then(Path::along(|z| Writing(dispUnit = u, least = Option::getD(Option::map(|x| Bits::field(x, 6, 2), z), 0), sib = sib || beq(Bits::field(Option::getD(z, bv(0, 11)), 0, 3), 4)), e),
+    Writing(dispUnit = u, least = Option::getD(Option::map(o, |x| Bits::field(x, 6, 2)), 0), sib = sib || beq(Bits::field(Option::getD(o, bv(0, 11)), 0, 3), 4)) == Writing(dispUnit = u, least = a, sib = sib || beq(b, 4)) {
+    Path::then(Path::along(|z| Writing(dispUnit = u, least = Option::getD(Option::map(z, |x| Bits::field(x, 6, 2)), 0), sib = sib || beq(Bits::field(Option::getD(z, bv(0, 11)), 0, 3), 4)), e),
         Path::then(Path::along(|z| Writing(dispUnit = u, least = z, sib = sib || beq(Bits::field(x, 0, 3), 4)), p),
             Path::along(|z| Writing(dispUnit = u, least = a, sib = sib || beq(z, 4)), q)))
 }
@@ -730,7 +730,7 @@ theorem recorded_exact({ w: Seen }, { E: Slots }, { f: Form }, { n: Nat }, k: Co
                 |sib| recorded_exact_writing(DecodeM::dispScale(w.h, w.v.tuple), f.operands.recorded, x, _, _, e, high, low, sib));
             let first = recorded_exact_byte(w.m, exact.fst.modBits, number % 8, exact.fst.rm, Bits::field(w.m, 6, 2), Bits::field(w.m, 3, 3), Bits::field(w.m, 0, 3), exact.snd.snd.snd.fst, recorded_exact_digit(k, has, op, why.snd.fst), exact.snd.snd.snd.snd, Complete::byte_fields(w.m));
             (b, (exact.fst.rest, (
-                Path::then(operandBytes_eq(k, b), Path::then(Path::along(Option::map(Address::modrmBytes(number)), Path::then(same, exact.snd.fst)), Path::along(|z| Some(Cons(z, exact.fst.rest)), first))),
+                Path::then(operandBytes_eq(k, b), Path::then(Path::along((λ _x => Option::map(_x, Address::modrmBytes(number))), Path::then(same, exact.snd.fst)), Path::along(|z| Some(Cons(z, exact.fst.rest)), first))),
                 recorded_exact_room(_, k.ok.rm.fst, _, n, k.ok.rm.snd.fst, exact.snd.snd.fst))))
         },
         inr(any) => { let p = Complete::any_mem(_, _, any); recorded_exact_fixed(w, E, f, n, k, p.fst, p.snd.fst, p.snd.snd) }
@@ -983,7 +983,7 @@ theorem amdChoice_cases_read(s: DecodeState, m: Byte, b: s.head.evexB == false, 
 
 fn amdChoice_cases_byte(m: Byte) → Choice {
     let own: List<Pair::<List<Nat>, Choice>> = [([0xCA, 0xCB, 0xD8, 0xD9, 0xDA, 0xDB, 0xDD, 0xDF], Choice::kernelPrefixIgnored), ([0xC8, 0xC9, 0xFA, 0xFB], Choice::waitPrefixIgnored), ([0xD0, 0xD1], Choice::xcrPrefixIgnored), ([0xEE, 0xEF], Choice::pkruPrefixIgnored), ([0xFC], Choice::clzeroPrefixIgnored), ([0xFD], Choice::rdpruPrefixIgnored)];
-    Option::getD(Option::map(|x| x.snd, List::find_opt(|x| List::contains(x.fst, Bits::toNat(m)), own)), Choice::systemPrefixIgnored)
+    Option::getD(Option::map(List::find_opt(|x| List::contains(x.fst, Bits::toNat(m)), own), |x| x.snd), Choice::systemPrefixIgnored)
 }
 
 theorem amdChoice_cases_pass<A, B>(x, y: Bool, a, b, c: A → B, t: A, hx: x == false, hy: y == true): (if x { a } else if y { b } else { c })(t) == b(t) {

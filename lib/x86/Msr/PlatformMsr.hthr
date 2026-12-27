@@ -69,7 +69,7 @@ namespace PlatformMsr {
     fn listed(c: CpuModel, r: Regs, index: ℕ) → Option<MsrRule> {
         let rows :=
             common ++ (if c.hasQuirk(Quirk::amdRegisters) { AmdMsr::table(c.asReported(), r) } else { IntelMsr::table(c, r) });
-        Option::map(λ x => x.fst, List::find_opt(λ row => row.snd.any(λ x => x.contains(index)), rows))
+        Option::map(List::find_opt(λ row => row.snd.any(λ x => x.contains(index)), rows), λ x => x.fst)
     }
 
     fn held(index: Bits(32)) → Sem(Option<Bits(64)>) { Sem::askPlatform(PlatformReq::readMsr(index)) }
@@ -85,7 +85,7 @@ namespace PlatformMsr {
         let global: MsrRange := MsrRange(first = IntelMsr::perfGlobalCtrl, last = IntelMsr::perfGlobalStatusSet);
         let metrics <- if global.contains(index.toNat()) { hasMetrics } else { Sem::pure(false) };
         let rule := listed((<- Sem::cpu), (<- Sem::regs), index.toNat());
-        Sem::pure(Option::map(λ x => x.accepting(Bits::ofFlags(64, [(48, metrics)])), rule))
+        Sem::pure(Option::map(rule, λ x => x.accepting(Bits::ofFlags(64, [(48, metrics)]))))
     }
 
     // A register that is not described reads as anything.

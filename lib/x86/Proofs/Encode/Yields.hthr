@@ -38,7 +38,6 @@ import x86::Std::Option;
 import x86::Syntax::Instr;
 import x86::Syntax::Operand;
 import x86::Encode::Field::{ Field::encoding };
-import x86::Init::Basic::{ Option::map };
 import x86::Std::List::{ List::drop, List::filter };
 
 // A head that was read, the variant it selected, and the next byte.
@@ -150,7 +149,7 @@ namespace Yields {
     }
 
     theorem run_unread(s: DecodeState, bs: List<Byte>, e: s.head.modrm = None):
-        Address::run(DecodeM::modrm, s, bs) = Option::map(λ b => ((b, s with { head = s.head with { modrm = Some(b) } }), List::drop(1, bs)), bs.head_opt())
+        Address::run(DecodeM::modrm, s, bs) = Option::map(bs.head_opt(), λ b => ((b, s with { head = s.head with { modrm = Some(b) } }), List::drop(1, bs)))
     {
         match bs {
             [] =>

@@ -61,7 +61,7 @@ namespace Field {
                 let highBytes: List<ℕ × HighByte> :=
                     [(4, HighByte::ah), (5, HighByte::ch), (6, HighByte::dh), (7, HighByte::bh)];
                 let high := if (<- DecodeM::head).rex { None } else { List::lookup(n, highBytes) };
-                DecodeM::pure(Option::map(Reg::high, high).getD(Reg::low(_, Gpr::ofNumber(n))))
+                DecodeM::pure(Option::map(high, Reg::high).getD(Reg::low(_, Gpr::ofNumber(n))))
             },
             _ => { DecodeM::pure(Reg::low(_, (<- gpr(number)))) },
         }
@@ -281,7 +281,7 @@ namespace Field {
             <- DecodeM::consume(PrefixField::z);
             DecodeM::pure(Masking::zero((<- DecodeM::orInvalid((<- maskField)))))
         } else {
-            DecodeM::pure(Option::map(Masking::merge, (<- maskField)).getD(Masking::none))
+            DecodeM::pure(Option::map((<- maskField), Masking::merge).getD(Masking::none))
         }
     }
 

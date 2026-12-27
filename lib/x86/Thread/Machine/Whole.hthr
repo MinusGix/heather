@@ -10,7 +10,6 @@ import x86::Config::Choice;
 import x86::Config::Config;
 import x86::Config::Profile;
 import x86::Init::Basic;
-import x86::Init::Basic::{ Option::map };
 import x86::Machine::Memory;
 import x86::Machine::Mmu;
 import x86::Machine::PageEntry;
@@ -88,7 +87,7 @@ namespace Around {
         match served generalizing (harmless) {
             alone(_, _) => b.holding,
             memory(e, x, m, access, served) =>
-                Holding::served(cfg.profile, b.placed, b.holding, Agent::processor(i), other, x, harmless(Agent::processor(i), x, same_image(λ (o: Option<MemEvent>) => Option::map(λ x => (Agent::processor(i), x), o), access), other), served),
+                Holding::served(cfg.profile, b.placed, b.holding, Agent::processor(i), other, x, harmless(Agent::processor(i), x, same_image(λ (o: Option<MemEvent>) => Option::map(o, λ x => (Agent::processor(i), x)), access), other), served),
             platform(_, _, _, _) => b.holding,
             receive(_, _, _, _, _) => b.holding,
         }

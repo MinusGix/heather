@@ -76,7 +76,7 @@ namespace Registers {
         let old := (<- Sem::regs).cr8;
         <- Sem::modifyRegs(λ r => r with { cr8 = Apic::priorityClass(v) });
         writeApic(λ a => {
-            let offered := Option::map(Apic::priorityClass, a.deliverable());
+            let offered := Option::map(a.deliverable(), Apic::priorityClass);
             {
                 let raced :=
                     (a.raced() || Option::any(old.ult(), offered)) && Option::all(λ x => x.ule(Apic::priorityClass(v)), offered);

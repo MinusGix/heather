@@ -46,7 +46,7 @@ inductive Msr {
 namespace Msr {
     fn ofIndex(index: Bits(32)) → Msr {
         let named: List<Option<Msr>> :=
-            [Option::map(Msr::apic, ApicMsr::ofIndex(index)), Option::map(Msr::cet, CetMsr::ofIndex(index)), Option::map(Msr::tsc, TscMsr::ofIndex(index)), Option::map(Msr::debug, DebugMsr::ofIndex(index)), Option::map(Msr::syscall, SyscallMsr::ofIndex(index)), Option::map(Msr::misc, MiscMsr::ofIndex(index)), Option::map(Msr::fred, FredMsr::ofIndex(index)), Option::map(Msr::paging, PagingMsr::ofIndex(index)), Option::map(Msr::uintr, UintrMsr::ofIndex(index)), Option::map(Msr::xsave, XsaveMsr::ofIndex(index))];
+            [Option::map(ApicMsr::ofIndex(index), Msr::apic), Option::map(CetMsr::ofIndex(index), Msr::cet), Option::map(TscMsr::ofIndex(index), Msr::tsc), Option::map(DebugMsr::ofIndex(index), Msr::debug), Option::map(SyscallMsr::ofIndex(index), Msr::syscall), Option::map(MiscMsr::ofIndex(index), Msr::misc), Option::map(FredMsr::ofIndex(index), Msr::fred), Option::map(PagingMsr::ofIndex(index), Msr::paging), Option::map(UintrMsr::ofIndex(index), Msr::uintr), Option::map(XsaveMsr::ofIndex(index), Msr::xsave)];
         List::findSome_opt(λ x => x, named).getD(Msr::platform(index))
     }
 

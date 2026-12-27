@@ -1,7 +1,6 @@
 // The values of a program in words, for the reports: `(x + y) & 255`, as one would write it. What a
 // class of the graph was made from says how.
 import std::core;
-import std::core::option::{ Option::map };
 import std::num::nat;
 import std::word;
 import std::data::bitvec::core;

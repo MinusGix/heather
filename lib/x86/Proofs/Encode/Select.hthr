@@ -40,7 +40,6 @@ import x86::Std::Nat;
 import x86::Std::Option;
 import x86::Syntax::Instr;
 import x86::Syntax::Operand;
-import x86::Init::Basic::{ Option::map };
 import x86::Init::Basic::{ List::foldr, List::map };
 import x86::Std::List::{ List::filter };
 
@@ -88,7 +87,7 @@ namespace Select {
 }
 
 fn Tested(s: DecodeState, bs: List<Byte>, c: When) → Sort {
-    Address::run(c.holds(), s, bs) = (if Select::readsModrm(s.head.evexB, c) { Option::map(λ x => ((Select::test(x.fst.snd.dialect, x.fst.snd.head, x.fst.fst, c), x.fst.snd), x.snd), Address::run(DecodeM::modrm, s, bs)) } else { Some(((Select::test(s.dialect, s.head, bv(0, 8), c), s), bs)) })
+    Address::run(c.holds(), s, bs) = (if Select::readsModrm(s.head.evexB, c) { Option::map(Address::run(DecodeM::modrm, s, bs), λ x => ((Select::test(x.fst.snd.dialect, x.fst.snd.head, x.fst.fst, c), x.fst.snd), x.snd)) } else { Some(((Select::test(s.dialect, s.head, bv(0, 8), c), s), bs)) })
 }
 
 namespace Select {
@@ -256,7 +255,7 @@ namespace Select {
                 let later := possible(facts, vex, oneSize, shape, rest);
                 {
                     let reads := v.conditions.any(readsModrm(false));
-                    if beq(shape, Shape::bare) && reads { None } else if (! leads(v.conditions, facts)) && (v.conditions.any(never(vex, facts)) || (oneSize && twoSizes(v.conditions))) { later } else if beq(shape, Shape::fixed) && (! reads) { None } else if v.conditions.all(surely(facts)) { Some([(v.tuple, read)]) } else { Option::map(λ x => [(v.tuple, read), ..x], later) }
+                    if beq(shape, Shape::bare) && reads { None } else if (! leads(v.conditions, facts)) && (v.conditions.any(never(vex, facts)) || (oneSize && twoSizes(v.conditions))) { later } else if beq(shape, Shape::fixed) && (! reads) { None } else if v.conditions.all(surely(facts)) { Some([(v.tuple, read)]) } else { Option::map(later, λ x => [(v.tuple, read), ..x]) }
                 }
             },
         }

@@ -61,7 +61,7 @@ namespace X87Op {
 
 namespace Arithmetic {
     fn changeSign(f: Bool → Bool) → Sem(Unit) {
-        Stack::writeSt(X87::st0, Option::map(λ x => x.setBit(Extended::signBit, f(x.msb())), (<- Stack::readSt(X87::st0))).getD(Extended::indefinite))
+        Stack::writeSt(X87::st0, Option::map((<- Stack::readSt(X87::st0)), λ x => x.setBit(Extended::signBit, f(x.msb()))).getD(Extended::indefinite))
     }
 
     fn roundToWhole(v: FloatValue) → Sem(ExactResult) {

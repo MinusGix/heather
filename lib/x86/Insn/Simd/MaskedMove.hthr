@@ -394,7 +394,7 @@ namespace MaskedMove {
             },
             lanes,
         );
-        let stored := List::filterMap(λ r => Option::map(λ s => (r.fst, s), r.snd.getRight_opt()), results);
+        let stored := List::filterMap(λ r => Option::map(r.snd.getRight_opt(), λ s => (r.fst, s)), results);
         let finished <- if late { Sem::pure(stored) } else { completed(false, results) };
         <- Sem::when(! late, storeScattered(x, List::map(λ y => y.snd, finished)));
         let counted <- countedLanes(shape.lane, List::map(λ y => y.fst, finished), lanes.zip(offsets));

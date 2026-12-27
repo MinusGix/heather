@@ -43,7 +43,6 @@ import x86::Syntax::General;
 import x86::Syntax::Instr;
 import x86::Syntax::Operand;
 import x86::Syntax::System;
-import x86::Init::Basic::{ Option::map };
 import x86::Init::Basic::{ List::map };
 import x86::Std::List::{ List::filter };
 
@@ -137,7 +136,7 @@ namespace Sound {
 
     theorem map_some<α, β>(
         f: α → β, o: Option<α>, { y: β },
-        h: Option::map(f, o) = Some(y),
+        h: Option::map(o, f) = Some(y),
     ): Sigma(λ (x: α) => (o = Some(x)) × (f(x) = y)) {
         match o generalizing (h) {
             None => Feed::none_ne(h),
@@ -600,9 +599,9 @@ namespace Sound {
             inOpcode(_) => Some([]),
             reg(r) => Some(Address::modrmBytes(f.reg().number(), RmBytes(modBits = 3, rm = r.number() % 8, rest = []))),
             mem(origin, disp, sib) =>
-                Option::map(Address::modrmBytes(f.reg().number()), Address::addressBytes(d.is64Bit(), f.operands.addressSize.getD(d.mode.codeSize()), Form::writing(least, d, f, sib), disp, origin)),
+                Option::map(Address::addressBytes(d.is64Bit(), f.operands.addressSize.getD(d.mode.codeSize()), Form::writing(least, d, f, sib), disp, origin), Address::modrmBytes(f.reg().number())),
             vsib(base, index, scale, disp) =>
-                Option::map(Address::modrmBytes(f.reg().number()), Address::withSib(Form::writing(least, d, f, true), scale, index, disp, base)),
+                Option::map(Address::withSib(Form::writing(least, d, f, true), scale, index, disp, base), Address::modrmBytes(f.reg().number())),
         }
     }
 
@@ -871,7 +870,7 @@ namespace Sound {
 
     theorem same_cons<α>(
         x, y: α, o: Option<List<α>>,
-        pair3: Same(x, Option::map(λ x' => [y, ..x'], o)),
+        pair3: Same(x, Option::map(o, λ x' => [y, ..x'])),
     ): (y = x) × Same(x, o) {
         match o generalizing (pair3) {
             None => Feed::none_ne(pair3.snd),
@@ -970,7 +969,7 @@ namespace Sound {
 
     // The candidates by what is tested of the first line.
     fn firstFit_run_by<α>(a, b, c, d: Bool, y: α, later: Option<List<α>>) → Option<List<α>> {
-        if a { None } else if b { later } else if c { None } else if d { Some([y]) } else { Option::map(λ x => [y, ..x], later) }
+        if a { None } else if b { later } else if c { None } else if d { Some([y]) } else { Option::map(later, λ x => [y, ..x]) }
     }
 
     // The first line is passed over, or is the last to try, or is the first of several.
@@ -3217,7 +3216,7 @@ namespace Sound {
         first: Complete::firstLength(f.variant) = Length::v128,
     ): relaxed(f).length() = Length::v128 {
         let F :=
-            λ (z: Option<Length>) => Option::map(λ _ => Length::v128, z).or(List::findSome_opt(Form::shortest, f.variant.conditions)).getD(Length::v128);
+            λ (z: Option<Length>) => Option::map(z, λ _ => Length::v128).or(List::findSome_opt(Form::shortest, f.variant.conditions)).getD(Length::v128);
         Basics::by_option(f.operands.length, λ e => Path::then(Path::along(F, e), first), λ _ e => Path::along(F, e))
     }
 

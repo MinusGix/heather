@@ -156,7 +156,7 @@ namespace RmField {
             reg(vec(n)) => n % 16,
             inOpcode(r) => r.number(),
             reg(r) => r.number(),
-            _ => Option::map(Gpr::number, rm.base()).getD(0),
+            _ => Option::map(rm.base(), Gpr::number).getD(0),
         }
     }
 
@@ -164,7 +164,7 @@ namespace RmField {
     fn indexNumber(x: RmField) → ℕ {
         match x {
             reg(vec(n)) => (n / 16) * 8,
-            mem(origin, _, _) => Option::map(Gpr::number, Address::indexOf(origin)).getD(0),
+            mem(origin, _, _) => Option::map(Address::indexOf(origin), Gpr::number).getD(0),
             vsib(_, index, _, _) => index % 16,
             _ => 0,
         }

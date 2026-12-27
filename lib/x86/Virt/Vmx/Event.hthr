@@ -136,7 +136,7 @@ namespace VmxGuest {
         });
         let waits := g.breakTrap && bne(e.vector(), VectorOf::debug) && (! r.cr4.fred);
         let kept <- Sem::showsIf(Choice::debugTrapsInexact, waits);
-        ((<- g.owedFor(during)) with { noted = bv(0, 64), stepTrap = false, breakTrap = kept, timeout = Option::map(Timeout::retried, g.timeout) }).persistGuest()
+        ((<- g.owedFor(during)) with { noted = bv(0, 64), stepTrap = false, breakTrap = kept, timeout = Option::map(g.timeout, Timeout::retried) }).persistGuest()
     }
 
     // The offset may be wrong when a flag is set in a table (Intel erratum HSD68).

@@ -134,7 +134,7 @@ namespace SvmGuest {
         let code := (Vmcb::pack(Virt::rights((<- Sem::regs).cs)) ⊕ x.value) | Masks::bitsAt([0, 8, 11]);
         let bits: Option<Bits(64)> :=
             List::lookup(x.offset, [(Vmcb::attrib(Save::cs), code), (Vmcb::interruptShadow, bv(2, 64))]);
-        Sem::pure(x with { value = (<- Option::map(Vmcb::usual(x.value), bits).getD(Sem::pure(x.value))) })
+        Sem::pure(x with { value = (<- Option::map(bits, Vmcb::usual(x.value)).getD(Sem::pure(x.value))) })
     }
 
     // The guest's state as an exit saves it. A virtual NMI whose delivery is cut short does not mask

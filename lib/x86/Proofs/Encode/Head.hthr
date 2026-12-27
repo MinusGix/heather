@@ -25,7 +25,6 @@ import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Syntax::Operand;
-import x86::Init::Basic::{ Option::map };
 
 // What holds of every head that is read or written.
 record Tidy(h: Head) {
@@ -144,7 +143,7 @@ namespace Head::Parse {
         b: h.seg = s,
         e: Head::parse(d, n, Head::empty with { seg = s, prefix3E = p }).feed(bs) = Some(x),
     ):
-        Head::parse(d, Succ(n), Head::empty).feed((if p { [bv(0x3E, 8)] } else { List::ofOption(Option::map(Prefixes::segPrefix, s)) }) ++ bs) = Some(x)
+        Head::parse(d, Succ(n), Head::empty).feed((if p { [bv(0x3E, 8)] } else { List::ofOption(Option::map(s, Prefixes::segPrefix)) }) ++ bs) = Some(x)
     {
         match (p, s) {
             (true, s) =>
@@ -167,7 +166,7 @@ namespace Head::Parse {
             byteIf(d, start, h.prefixesOf(), n, bs, x, h.prefix67, bv(0x67, 8),
                 λ p => Path::then(address_plain(d.is64Bit(), Some(start.withRex(bv(0x67, 8))), Some(start with { prefix67 = true })), Path::along(λ z => Some(start with { prefix67 = z }), Path::back(p))),
                 λ p => Path::along(λ z => start with { prefix67 = z }, p), e);
-        let first := if h.prefix3E { [bv(0x3E, 8)] } else { List::ofOption(Option::map(Prefixes::segPrefix, h.seg)) };
+        let first := if h.prefix3E { [bv(0x3E, 8)] } else { List::ofOption(Option::map(h.seg, Prefixes::segPrefix)) };
         Path::then(Path::along(λ z => Head::parse(d, Succ(Succ(n)), Head::empty).feed(z), Native::append_assoc(first, Prefixes::byteIf(h.prefix67, bv(0x67, 8)), bs)),
             address_at(d, h, Succ(n), Prefixes::byteIf(h.prefix67, bv(0x67, 8)) ++ bs, x, v, on, off, h.prefix3E, h.seg, Refl(), Refl(), sized))
     }

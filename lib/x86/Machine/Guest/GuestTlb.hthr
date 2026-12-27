@@ -42,7 +42,7 @@ namespace GuestTlb {
     fn empty → GuestTlb { GuestTlb(linear = [], nested = [], log = []) }
 
     fn pdpteWalks(r: Paging) → Tlb {
-        let entries := Option::map(λ x => x.pdptes, r.space()).getD([]);
+        let entries := Option::map(r.space(), λ x => x.pdptes).getD([]);
         if r.holdsPdptes() { List::map(λ k => Walk::ofPdpte(r, entries.getD(k, bv(0, 64)), k), List::range(4)) } else { [] }
     }
 
@@ -134,7 +134,7 @@ namespace GuestTlb {
     // Where an access to a guest's table may land.
     fn places(g: GuestTlb, r: Paging, e: MemEvent) → List<MemEvent> {
         let x := MemEvent::tableAccess(r, e);
-        if r.nested().isNone() { [e] } else { List::filterMap(λ w => Option::map(λ page => MemEvent::moved(w.target(page), e), w.serves(x)), g.lookup(r, x.address)) }
+        if r.nested().isNone() { [e] } else { List::filterMap(λ w => Option::map(w.serves(x), λ page => MemEvent::moved(w.target(page), e)), g.lookup(r, x.address)) }
     }
 
     // Under EPT, the guest's entry for a page lacks a flag. To set it, Intel's processors write to

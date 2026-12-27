@@ -33,7 +33,6 @@ import x86::Std::List;
 import x86::Std::Nat;
 import x86::Std::Option;
 import x86::Syntax::Operand;
-import x86::Init::Basic::{ Option::map };
 import x86::Std::List::{ List::filter };
 
 fn Parses(d: Dialect, h: Head, t: TupleType, size: Size16Up, rest: List<Byte>, A: ModrmAddress) → Sort {
@@ -375,7 +374,7 @@ record Puts<α>(T: Slots, m: DecodeM(α), a: α, o: Operands) {
 namespace Reads {
     // What a processor sees that ignores rounding control or byte 66.
     fn relax(o: Operands) → Operands {
-        o with { size = None, length = Option::map(λ _ => Length::v128, o.length), rounding = None }
+        o with { size = None, length = Option::map(o.length, λ _ => Length::v128), rounding = None }
     }
 }
 
@@ -816,7 +815,7 @@ namespace Twin {
                 let n: o.length = None :=
                     by ground(Only::out(h.only, Slots::Slot::length, by ground(Reads::relax, Slots::fields, Slots::keep, Operands::blank, List::contains, List::any)), Reads::relax, Slots::fields, Slots::keep, Operands::blank, List::contains, List::any);
                 {
-                    let l: o.length = Option::map(λ _ => Length::v128, o.length) :=
+                    let l: o.length = Option::map(o.length, λ _ => Length::v128) :=
                         by ground(n, Reads::relax, Slots::fields, Slots::keep, Operands::blank, List::contains, List::any);
                     other(Path::carry(Puts<_>(T, m, a), by ground(s, l, r, Reads::relax, Slots::fields, Slots::keep, Operands::blank, List::contains, List::any), h))
                 }

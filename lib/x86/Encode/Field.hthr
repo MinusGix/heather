@@ -370,7 +370,7 @@ namespace Field {
     fn maskRm(k: KReg) → Operands { inRm(RegField::plain(k.number.toNat())) }
 
     fn mergeMask(k: Option<Writemask>) → Operands {
-        Operands::blank with { mask = Option::map(λ x => x.reg().number, k) }
+        Operands::blank with { mask = Option::map(k, λ x => x.reg().number) }
     }
 
     fn masking(x: Masking) → Operands {

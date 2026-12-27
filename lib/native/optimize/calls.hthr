@@ -3,7 +3,6 @@
 // before, and nobody has to run the optimizer again.
 import std::core;
 import std::core::bool::{ impossible_ft };
-import std::core::option::{ Option::map };
 import std::num::nat;
 import std::data::list::list::{ List::map };
 import x86::Std::List;

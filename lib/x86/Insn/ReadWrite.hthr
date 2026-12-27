@@ -32,7 +32,7 @@ namespace AddrOrigin {
         match y {
             rip => r.rip,
             regs(base, index) =>
-                Option::getD(Option::map(Table::get(r.gpr), base), bv(0, 64)) + Option::getD(Option::map(λ i => Table::get(r.gpr, i.reg) << Scale::shift(i.scale), index), bv(0, 64)),
+                Option::getD(Option::map(base, Table::get(r.gpr)), bv(0, 64)) + Option::getD(Option::map(index, λ i => Table::get(r.gpr, i.reg) << Scale::shift(i.scale)), bv(0, 64)),
         }
     }
 }

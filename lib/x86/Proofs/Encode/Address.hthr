@@ -32,7 +32,6 @@ import x86::Std::List;
 import x86::Std::Nat;
 import x86::Std::Option;
 import x86::Syntax::Operand;
-import x86::Init::Basic::{ Option::map };
 import x86::Init::Basic::{ List::foldr, List::map };
 
 namespace Address {
@@ -57,7 +56,7 @@ namespace Address {
     }
 
     theorem run_parse<α>(s: DecodeState, bs: List<Byte>, p: Parser<α>):
-        run(DecodeM::parse(p), s, bs) = Option::map(λ x => ((x.fst, s), x.snd), p.feed(bs))
+        run(DecodeM::parse(p), s, bs) = Option::map(p.feed(bs), λ x => ((x.fst, s), x.snd))
     {
         Path::then(Parser::feed_bind(p, λ a => Parser::ret((a, s)), bs), Basics::by_option(p.feed(bs), λ e => by ground(e, run, DecodeM::parse, Parser::feed), λ x e => by ground(e, run, DecodeM::parse, Parser::feed)))
     }
@@ -398,7 +397,7 @@ namespace Address {
     }
 
     theorem run_displacement_maps<α, β>(s: DecodeState, o: Option<α × List<Byte>>, f: α → β):
-        Option::map(λ x => ((x.fst, s), x.snd), o).bind(λ x => run(DecodeM::pure(f(x.fst.fst)), x.fst.snd, x.snd)) = Option::map(λ x => ((f(x.fst), s), x.snd), o)
+        Option::map(o, λ x => ((x.fst, s), x.snd)).bind(λ x => run(DecodeM::pure(f(x.fst.fst)), x.fst.snd, x.snd)) = Option::map(o, λ x => ((f(x.fst), s), x.snd))
     {
         match o {
             None => Refl(),
@@ -407,13 +406,13 @@ namespace Address {
     }
 
     theorem run_displacement_parse<α, β>(s: DecodeState, bs: List<Byte>, p: Parser<α>, f: α → β):
-        run(DecodeM::parse(p).bind(λ a => DecodeM::pure(f(a))), s, bs) = Option::map(λ x => ((f(x.fst), s), x.snd), p.feed(bs))
+        run(DecodeM::parse(p).bind(λ a => DecodeM::pure(f(a))), s, bs) = Option::map(p.feed(bs), λ x => ((f(x.fst), s), x.snd))
     {
         Path::then(run_bind(s, bs, DecodeM::parse(p), λ a => DecodeM::pure(f(a))), Path::then(Path::along(λ o => o.bind(λ x => run(DecodeM::pure(f(x.fst.fst)), x.fst.snd, x.snd)), run_parse(s, bs, p)), run_displacement_maps(s, p.feed(bs), f)))
     }
 
     theorem run_displacement_pick(s: DecodeState, bs: List<Byte>, c: Bool, k: Bits(64), n: ℕ):
-        run(if c { DecodeM::parse(Parser::signed(8)).bind(λ a => DecodeM::pure(a * k)) } else { DecodeM::parse(Parser::signed(n)) }, s, bs) = (if c { Option::map(λ x => ((x.fst * k, s), x.snd), Parser::signed(8).feed(bs)) } else { Option::map(λ x => ((x.fst, s), x.snd), Parser::signed(n).feed(bs)) })
+        run(if c { DecodeM::parse(Parser::signed(8)).bind(λ a => DecodeM::pure(a * k)) } else { DecodeM::parse(Parser::signed(n)) }, s, bs) = (if c { Option::map(Parser::signed(8).feed(bs), λ x => ((x.fst * k, s), x.snd)) } else { Option::map(Parser::signed(n).feed(bs), λ x => ((x.fst, s), x.snd)) })
     {
         match c {
             true => run_displacement_parse(s, bs, Parser::signed(8), λ a => a * k),
@@ -426,13 +425,13 @@ namespace Address {
         e: s.head.modrm = Some(m),
         c: Byte → Bool, k: Bits(64), n: Byte → ℕ,
     ):
-        run(DecodeM::modrm.bind(λ x => if c(x) { DecodeM::parse(Parser::signed(8)).bind(λ a => DecodeM::pure(a * k)) } else { DecodeM::parse(Parser::signed(n(x))) }), s, bs) = (if c(m) { Option::map(λ x => ((x.fst * k, s), x.snd), Parser::signed(8).feed(bs)) } else { Option::map(λ x => ((x.fst, s), x.snd), Parser::signed(n(m)).feed(bs)) })
+        run(DecodeM::modrm.bind(λ x => if c(x) { DecodeM::parse(Parser::signed(8)).bind(λ a => DecodeM::pure(a * k)) } else { DecodeM::parse(Parser::signed(n(x))) }), s, bs) = (if c(m) { Option::map(Parser::signed(8).feed(bs), λ x => ((x.fst * k, s), x.snd)) } else { Option::map(Parser::signed(n(m)).feed(bs), λ x => ((x.fst, s), x.snd)) })
     {
         Path::then(run_displacement_modrm(s, bs, m, e, λ x => if c(x) { DecodeM::parse(Parser::signed(8)).bind(λ a => DecodeM::pure(a * k)) } else { DecodeM::parse(Parser::signed(n(x))) }), run_displacement_pick(s, bs, c(m), k, n(m)))
     }
 
     theorem run_displacement(s: DecodeState, bs: List<Byte>, m: Byte, e: s.head.modrm = Some(m), noBase: Bool, bits: ℕ):
-        run(DecodeM::displacement(noBase, bits), s, bs) = (if beq(m.field(6, 2), 1) { Option::map(λ x => ((x.fst * Bits::ofNat(64, DecodeM::dispScale(s.head, s.tuple)), s), x.snd), Parser::signed(8).feed(bs)) } else { Option::map(λ x => ((x.fst, s), x.snd), Parser::signed(if noBase || beq(m.field(6, 2), 2) { bits } else { 0 }).feed(bs)) })
+        run(DecodeM::displacement(noBase, bits), s, bs) = (if beq(m.field(6, 2), 1) { Option::map(Parser::signed(8).feed(bs), λ x => ((x.fst * Bits::ofNat(64, DecodeM::dispScale(s.head, s.tuple)), s), x.snd)) } else { Option::map(Parser::signed(if noBase || beq(m.field(6, 2), 2) { bits } else { 0 }).feed(bs), λ x => ((x.fst, s), x.snd)) })
     {
         run_displacement_step(s, bs, m, e, λ x => beq(x.field(6, 2), 1), Bits::ofNat(64, DecodeM::dispScale(s.head, s.tuple)), λ x => if noBase || beq(x.field(6, 2), 2) { bits } else { 0 })
     }
@@ -448,11 +447,11 @@ namespace Address {
     theorem wide_sound(
         P: RmBytes → Sort, f: List<Byte> → RmBytes, k: ℕ, disp: Bits(64), rb: RmBytes,
         w: Width(k),
-        e: Option::map(f, Address::signedBytes(k, disp)) = Some(rb),
+        e: Option::map(Address::signedBytes(k, disp), f) = Some(rb),
         p: (xs: List<Byte>) → ((bs: List<Byte>) → Parser::signed(k).feed(xs ++ bs) = Some((disp, bs))) → P(f(xs)),
     ): P(rb) {
-        Basics::by_option(Address::signedBytes(k, disp), λ q => Feed::none_ne(Path::carry(λ o => Option::map(f, o) = Some(rb), q, e)), λ xs q => {
-            let here: f(xs) = rb := Option::some_inj(_, _, Path::carry(λ o => Option::map(f, o) = Some(rb), q, e));
+        Basics::by_option(Address::signedBytes(k, disp), λ q => Feed::none_ne(Path::carry(λ o => Option::map(o, f) = Some(rb), q, e)), λ xs q => {
+            let here: f(xs) = rb := Option::some_inj(_, _, Path::carry(λ o => Option::map(o, f) = Some(rb), q, e));
             Path::carry(P, here, p(xs, λ bs => {
                 let pair := signed_sound(bs, 64, k, disp, xs, w, q);
                 let same: pair.fst = disp := Path::then(Path::back(zext_self(64, pair.fst)), pair.snd.snd);
@@ -472,7 +471,7 @@ namespace Address {
         let back := Bits::sext(64, short) * Bits::ofNat(64, scale);
         let wide := λ (xs: List<Byte>) => RmBytes(modBits = 2, rm = rm, rest = sib ++ xs);
         let choice :=
-            λ (a, b: Bool) => (if a { Some(RmBytes(modBits = 0, rm = rm, rest = sib)) } else if b { Some(RmBytes(modBits = 1, rm = rm, rest = sib ++ [short])) } else { Option::map(wide, Address::signedBytes(bits, disp)) }) == Some(rb);
+            λ (a, b: Bool) => (if a { Some(RmBytes(modBits = 0, rm = rm, rest = sib)) } else if b { Some(RmBytes(modBits = 1, rm = rm, rest = sib ++ [short])) } else { Option::map(Address::signedBytes(bits, disp), wide) }) == Some(rb);
         Basics::by_cases(
             beq(form, 0) && beq(disp, bv(0, 64)),
             λ a => {
@@ -481,9 +480,9 @@ namespace Address {
                 Path::carry(P, Option::some_inj(_, _, Path::carry(λ a => choice(a, blt(form, 2) && beq(back, disp)), a, e)),
                     (λ n _ => n(zero), (Refl(), (by ground(), ([], (Path::back(Native::append_nil(sib)), λ s m bs hm f _ => {
                         let start := run_displacement(s, bs, m, hm, false, bits);
-                        let pick: run(DecodeM::displacement(false, bits), s, bs) = Option::map(λ x => ((x.fst, s), x.snd), Parser::signed(0).feed(bs)) :=
-                            Path::carry(λ z => run(DecodeM::displacement(false, bits), s, bs) = (if beq(z, 1) { Option::map(λ x => ((x.fst * Bits::ofNat(64, DecodeM::dispScale(s.head, s.tuple)), s), x.snd), Parser::signed(8).feed(bs)) } else { Option::map(λ x => ((x.fst, s), x.snd), Parser::signed(if false || beq(z, 2) { bits } else { 0 }).feed(bs)) }), f, start);
-                        Path::then(pick, Path::then(Path::along(λ o => Option::map(λ x => ((x.fst, s), x.snd), o), signed0(bs)), Path::along(λ y => Some(((y, s), bs)), Path::back(none))))
+                        let pick: run(DecodeM::displacement(false, bits), s, bs) = Option::map(Parser::signed(0).feed(bs), λ x => ((x.fst, s), x.snd)) :=
+                            Path::carry(λ z => run(DecodeM::displacement(false, bits), s, bs) = (if beq(z, 1) { Option::map(Parser::signed(8).feed(bs), λ x => ((x.fst * Bits::ofNat(64, DecodeM::dispScale(s.head, s.tuple)), s), x.snd)) } else { Option::map(Parser::signed(if false || beq(z, 2) { bits } else { 0 }).feed(bs), λ x => ((x.fst, s), x.snd)) }), f, start);
+                        Path::then(pick, Path::then(Path::along(λ o => Option::map(o, λ x => ((x.fst, s), x.snd)), signed0(bs)), Path::along(λ y => Some(((y, s), bs)), Path::back(none))))
                     }))))))
             },
             λ a => Basics::by_cases(
@@ -493,18 +492,18 @@ namespace Address {
                     Path::carry(P, Option::some_inj(_, _, Path::carry(λ b => choice(false, b), b, Path::carry(λ a => choice(a, blt(form, 2) && beq(back, disp)), a, e))),
                         (λ _ => by ground(), (Refl(), (by ground(), ([short], (Refl(), λ s m bs hm f u => {
                             let start := run_displacement(s, [short, ..bs], m, hm, false, bits);
-                            let pick: run(DecodeM::displacement(false, bits), s, [short, ..bs]) = Option::map(λ x => ((x.fst * Bits::ofNat(64, DecodeM::dispScale(s.head, s.tuple)), s), x.snd), Parser::signed(8).feed([short, ..bs])) :=
-                                Path::carry(λ z => run(DecodeM::displacement(false, bits), s, [short, ..bs]) = (if beq(z, 1) { Option::map(λ x => ((x.fst * Bits::ofNat(64, DecodeM::dispScale(s.head, s.tuple)), s), x.snd), Parser::signed(8).feed([short, ..bs])) } else { Option::map(λ x => ((x.fst, s), x.snd), Parser::signed(if false || beq(z, 2) { bits } else { 0 }).feed([short, ..bs])) }), f, start);
-                            Path::then(pick, Path::then(Path::along(λ o => Option::map(λ x => ((x.fst * Bits::ofNat(64, DecodeM::dispScale(s.head, s.tuple)), s), x.snd), o), signed8(bs, short)),
+                            let pick: run(DecodeM::displacement(false, bits), s, [short, ..bs]) = Option::map(Parser::signed(8).feed([short, ..bs]), λ x => ((x.fst * Bits::ofNat(64, DecodeM::dispScale(s.head, s.tuple)), s), x.snd)) :=
+                                Path::carry(λ z => run(DecodeM::displacement(false, bits), s, [short, ..bs]) = (if beq(z, 1) { Option::map(Parser::signed(8).feed([short, ..bs]), λ x => ((x.fst * Bits::ofNat(64, DecodeM::dispScale(s.head, s.tuple)), s), x.snd)) } else { Option::map(Parser::signed(if false || beq(z, 2) { bits } else { 0 }).feed([short, ..bs]), λ x => ((x.fst, s), x.snd)) }), f, start);
+                            Path::then(pick, Path::then(Path::along(λ o => Option::map(o, λ x => ((x.fst * Bits::ofNat(64, DecodeM::dispScale(s.head, s.tuple)), s), x.snd)), signed8(bs, short)),
                                 Path::then(Path::along(λ q => Some(((Bits::sext(64, short) * Bits::ofNat(64, q), s), bs)), u), Path::along(λ y => Some(((y, s), bs)), same))))
                         }))))))
                 },
                 λ b => wide_sound(P, wide, bits, disp, rb, w, Path::carry(λ b => choice(false, b), b, Path::carry(λ a => choice(a, blt(form, 2) && beq(back, disp)), a, e)),
                     λ xs q => (λ _ => by ground(), (Refl(), (by ground(), (xs, (Refl(), λ s m bs hm f _ => {
                         let start := run_displacement(s, xs ++ bs, m, hm, false, bits);
-                        let pick: run(DecodeM::displacement(false, bits), s, xs ++ bs) = Option::map(λ x => ((x.fst, s), x.snd), Parser::signed(bits).feed(xs ++ bs)) :=
-                            Path::carry(λ z => run(DecodeM::displacement(false, bits), s, xs ++ bs) = (if beq(z, 1) { Option::map(λ x => ((x.fst * Bits::ofNat(64, DecodeM::dispScale(s.head, s.tuple)), s), x.snd), Parser::signed(8).feed(xs ++ bs)) } else { Option::map(λ x => ((x.fst, s), x.snd), Parser::signed(if false || beq(z, 2) { bits } else { 0 }).feed(xs ++ bs)) }), f, start);
-                        Path::then(pick, Path::along(λ o => Option::map(λ x => ((x.fst, s), x.snd), o), q(bs)))
+                        let pick: run(DecodeM::displacement(false, bits), s, xs ++ bs) = Option::map(Parser::signed(bits).feed(xs ++ bs), λ x => ((x.fst, s), x.snd)) :=
+                            Path::carry(λ z => run(DecodeM::displacement(false, bits), s, xs ++ bs) = (if beq(z, 1) { Option::map(Parser::signed(8).feed(xs ++ bs), λ x => ((x.fst * Bits::ofNat(64, DecodeM::dispScale(s.head, s.tuple)), s), x.snd)) } else { Option::map(Parser::signed(if false || beq(z, 2) { bits } else { 0 }).feed(xs ++ bs), λ x => ((x.fst, s), x.snd)) }), f, start);
+                        Path::then(pick, Path::along(λ o => Option::map(o, λ x => ((x.fst, s), x.snd)), q(bs)))
                     })))))),
             ),
         )
@@ -714,9 +713,9 @@ namespace Address {
     theorem rm16_sound(
         disp: Bits(64), base: Gpr, n: ℕ, index: Option<Index>,
         one: ¬(Option::any(λ i => bne(i.scale.shift(), 0), index)),
-        e: Address::rm16(base, Option::map(λ x => x.reg, index)) = Some(n),
+        e: Address::rm16(base, Option::map(index, λ x => x.reg)) = Some(n),
     ):
-        Lt(n, 8) × (Prefixes::bit4(Option::map(Gpr::number, Option::map(λ x => x.reg, index)).getD(0)) = 0) × (originOf(0, parts(false, Some(base), [6, 7, 6, 7].get_opt(n), Scale::x1, disp)) = AddrOrigin::regs(Some(base), index)) × (bases16.get_opt(n) = Some(base))
+        Lt(n, 8) × (Prefixes::bit4(Option::map(Option::map(index, λ x => x.reg), Gpr::number).getD(0)) = 0) × (originOf(0, parts(false, Some(base), [6, 7, 6, 7].get_opt(n), Scale::x1, disp)) = AddrOrigin::regs(Some(base), index)) × (bases16.get_opt(n) = Some(base))
     {
         by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Gpr::number, Gpr::ofNumber, Gpr::ofBits, Form::upper, Prefixes::bit3, Prefixes::bit4, Address::rm16, Scale::shift, originOf, Option::bind, Bits::toNat, Bits::ofNat, Option::any, parts, List::get_opt, bases16)
     }
@@ -743,7 +742,7 @@ namespace Address {
         mod: Holds(m, rb),
         scale: Scale, index: ℕ, base: Option<Gpr>,
         e: Address::withSib(how, scale, index, disp, base) = Some(rb),
-        b: h.b = Form::upper(Option::map(Gpr::number, base).getD(0)),
+        b: h.b = Form::upper(Option::map(base, Gpr::number).getD(0)),
     ):
         (rb.rm = 4) × Lt(rb.modBits, 3) × Spells(d, h, how.dispUnit, DecodeM::modrmAddress32, rb.rest, parts(false, base, Some((index % 8) + h.x), scale, disp))
     {
@@ -854,7 +853,7 @@ namespace Address {
         d: Dialect, h: Head, m: Byte, how: Writing, disp: Bits(64), rb: RmBytes, hm: h.modrm = Some(m),
         mod: Holds(m, rb), origin: AddrOrigin,
         e: Address::address16(how, disp, origin) = Some(rb),
-        x4: h.x4 = (16 * Prefixes::bit4(Option::map(Gpr::number, Address::indexOf(origin)).getD(0))),
+        x4: h.x4 = (16 * Prefixes::bit4(Option::map(Address::indexOf(origin), Gpr::number).getD(0))),
     ): Lt(rb.rm, 8) × Lt(rb.modBits, 3) × Found(d, h, m, how, disp, rb, hm, mod, origin, DecodeM::modrmAddress16) {
         match origin {
             regs(None, None) => {
@@ -874,10 +873,10 @@ namespace Address {
                 let put :=
                     λ (n: ℕ) => Address::displaced(n, [], max(how.least, Prefixes::flag(beq(n, 6))), how.dispUnit, 16, disp);
                 let part :=
-                    λ (c: Bool) => (if c { None } else { Address::rm16(base, Option::map(λ x => x.reg, index)).bind(put) }) == Some(rb);
+                    λ (c: Bool) => (if c { None } else { Address::rm16(base, Option::map(index, λ x => x.reg)).bind(put) }) == Some(rb);
                 Basics::by_cases(Option::any(λ i => bne(i.scale.shift(), 0), index), λ c => Feed::none_ne(Path::carry(part, c, e)), λ c => {
                     let found :=
-                        Feed::of_bind(Address::rm16(base, Option::map(λ x => x.reg, index)), put, Path::carry(part, c, e));
+                        Feed::of_bind(Address::rm16(base, Option::map(index, λ x => x.reg)), put, Path::carry(part, c, e));
                     let n := found.fst;
                     let pair :=
                         displaced_sound(n, [], max(how.least, Prefixes::flag(beq(n, 6))), how.dispUnit, 16, disp, rb, width16, found.snd.snd);
@@ -922,7 +921,7 @@ namespace Address {
         d: Dialect, h: Head, m: Byte, how: Writing, disp: Bits(64), rb: RmBytes, hm: h.modrm = Some(m),
         mod: Holds(m, rb), base: Option<Gpr>,
         e: Address::withSib(how, Scale::x1, 4, disp, base) = Some(rb),
-        b: h.b = Form::upper(Option::map(Gpr::number, base).getD(0)),
+        b: h.b = Form::upper(Option::map(base, Gpr::number).getD(0)),
         x: (h.x + h.x4) = 0,
     ): Sound32(d, h, m, how, disp, rb, hm, mod, AddrOrigin::regs(base, None)) {
         let pair := withSib_sound(d, h, m, how, disp, rb, hm, mod, Scale::x1, 4, base, e, b);
@@ -938,8 +937,8 @@ namespace Address {
         d: Dialect, h: Head, m: Byte, how: Writing, disp: Bits(64), rb: RmBytes, hm: h.modrm = Some(m),
         mod: Holds(m, rb), origin: AddrOrigin,
         e: Address::address32(d.is64Bit(), how, disp, origin) = Some(rb),
-        b: h.b = Form::upper(Option::map(Gpr::number, Address::baseOf(origin)).getD(0)),
-        x: (h.x + h.x4) = Form::upper(Option::map(Gpr::number, Address::indexOf(origin)).getD(0)),
+        b: h.b = Form::upper(Option::map(Address::baseOf(origin), Gpr::number).getD(0)),
+        x: (h.x + h.x4) = Form::upper(Option::map(Address::indexOf(origin), Gpr::number).getD(0)),
     ): Sound32(d, h, m, how, disp, rb, hm, mod, origin) {
         match origin {
             rip => {
@@ -1149,7 +1148,7 @@ namespace Address {
 
     theorem of_mapped<α, β>(
         o: Option<α>, f: α → β, { y: β },
-        h: Option::map(f, o) = Some(y),
+        h: Option::map(o, f) = Some(y),
     ): Sigma(λ (x: α) => (o = Some(x)) × (f(x) = y)) {
         match o {
             None => Feed::none_ne(h),
@@ -1161,7 +1160,7 @@ namespace Address {
     theorem displacement_state_map(
         s: DecodeState, o: Option<Bits(64) × List<Byte>>, g: Bits(64) → Bits(64),
         x: (Bits(64) × DecodeState) × List<Byte>,
-        h: Option::map(B = (Bits(64) × DecodeState) × List<Byte>, λ y => ((g(y.fst), s), y.snd), o) = Some(x),
+        h: Option::map(B = (Bits(64) × DecodeState) × List<Byte>, o, λ y => ((g(y.fst), s), y.snd)) = Some(x),
     ): x.fst.snd = s {
         match o {
             None => Feed::none_ne(h),
@@ -1173,7 +1172,7 @@ namespace Address {
     theorem displacement_state_pick(
         s: DecodeState, c: Bool, o, u: Option<Bits(64) × List<Byte>>, k: Bits(64),
         x: (Bits(64) × DecodeState) × List<Byte>,
-        h: (if c { Option::map(B = (Bits(64) × DecodeState) × List<Byte>, λ y => ((y.fst * k, s), y.snd), o) } else { Option::map(B = (Bits(64) × DecodeState) × List<Byte>, λ y => ((y.fst, s), y.snd), u) }) = Some(x),
+        h: (if c { Option::map(B = (Bits(64) × DecodeState) × List<Byte>, o, λ y => ((y.fst * k, s), y.snd)) } else { Option::map(B = (Bits(64) × DecodeState) × List<Byte>, u, λ y => ((y.fst, s), y.snd)) }) = Some(x),
     ): x.fst.snd = s {
         match c {
             true => displacement_state_map(s, o, λ (a: Bits(64)) => a * k, x, h),
@@ -1229,7 +1228,7 @@ namespace Address {
     fn baseFrom(noBase: Bool, n: ℕ) → Option<Gpr> { if noBase { None } else { Some(Gpr::ofNumber(n)) } }
 
     theorem base_within(noBase: Bool, low, up: ℕ, l: Lt(low, 8), u: ((up % 8) = 0) × Lt(up, 32)):
-        Within(Option::map(Gpr::number, baseFrom(noBase, low + up)).getD(0), up)
+        Within(Option::map(baseFrom(noBase, low + up), Gpr::number).getD(0), up)
     {
         match noBase {
             false => gpr_parts(low, up, l, u).snd,
@@ -1253,7 +1252,7 @@ namespace Address {
     // By hand.
     theorem signed_read_parts(
         s, s': DecodeState, o: Option<Bits(64) × List<Byte>>, disp: Bits(64), rest: List<Byte>,
-        h: Option::map(B = Displacement, λ x => ((x.fst, s), x.snd), o) = Some(((disp, s'), rest)),
+        h: Option::map(B = Displacement, o, λ x => ((x.fst, s), x.snd)) = Some(((disp, s'), rest)),
     ): o = Some((disp, rest)) {
         match o {
             None => Feed::none_ne(h),
@@ -1266,7 +1265,7 @@ namespace Address {
     theorem signed_read(
         s, s': DecodeState, bs, rest: List<Byte>, k: ℕ, disp: Bits(64),
         w: Le(k, 64),
-        e: Option::map(B = Displacement, λ x => ((x.fst, s), x.snd), Parser::signed(k).feed(bs)) = Some(((disp, s'), rest)),
+        e: Option::map(B = Displacement, Parser::signed(k).feed(bs), λ x => ((x.fst, s), x.snd)) = Some(((disp, s'), rest)),
     ):
         Sigma(λ (xs: List<Byte>) => (Address::signedBytes(k, disp) = Some(xs)) × (bs.length() = (xs.length() + rest.length())))
     {
@@ -1288,11 +1287,11 @@ namespace Address {
         e: run(DecodeM::displacement(true, bits), s, bs) = Some(((disp, s'), rest)),
         rm: ℕ, sib: List<Byte>,
     ): Written(Address::baseless(rm, sib, bits, disp), sib ++ bs, rest, Unit, Bits::field(m, 6, 2), rm) {
-        let start: run(DecodeM::displacement(true, bits), s, bs) = Option::map(B = Displacement, λ x => ((x.fst, s), x.snd), Parser::feed(Parser::signed(bits), bs)) :=
-            Path::carry(λ (z: ℕ) => run(DecodeM::displacement(true, bits), s, bs) = (if beq(z, 1) { Option::map(λ x => ((x.fst * Bits::ofNat(64, DecodeM::dispScale(s.head, s.tuple)), s), x.snd), Parser::feed(Parser::signed(8), bs)) } else { Option::map(λ x => ((x.fst, s), x.snd), Parser::feed(Parser::signed(if true || beq(z, 2) { bits } else { 0 }), bs)) }), f, run_displacement(s, bs, m, hm, true, bits));
+        let start: run(DecodeM::displacement(true, bits), s, bs) = Option::map(B = Displacement, Parser::feed(Parser::signed(bits), bs), λ x => ((x.fst, s), x.snd)) :=
+            Path::carry(λ (z: ℕ) => run(DecodeM::displacement(true, bits), s, bs) = (if beq(z, 1) { Option::map(Parser::feed(Parser::signed(8), bs), λ x => ((x.fst * Bits::ofNat(64, DecodeM::dispScale(s.head, s.tuple)), s), x.snd)) } else { Option::map(Parser::feed(Parser::signed(if true || beq(z, 2) { bits } else { 0 }), bs), λ x => ((x.fst, s), x.snd)) }), f, run_displacement(s, bs, m, hm, true, bits));
         let pair := signed_read(s, s', bs, rest, bits, disp, w, Path::then(Path::back(start), e));
         let put := λ (xs: List<Byte>) => RmBytes(modBits = 0, rm = rm, rest = sib ++ xs);
-        (put(pair.fst), (Path::along(λ (o: Option<List<Byte>>) => Option::map(put, o), pair.snd.fst),
+        (put(pair.fst), (Path::along(λ (o: Option<List<Byte>>) => Option::map(o, put), pair.snd.fst),
             (baseless_complete_length(_, _, _, _, _, _, Feed::length_append(sib, pair.fst), Feed::length_append(sib, bs), pair.snd.snd), λ _ => (Path::back(f), Refl()))))
     }
 
@@ -1497,7 +1496,7 @@ namespace Address {
         let r0 := RmBytes(modBits = 0, rm = rm, rest = sib);
         let r1 := RmBytes(modBits = 1, rm = rm, rest = sib ++ [short]);
         let choice :=
-            λ (a, b: Bool) => if a { Some(r0) } else if b { Some(r1) } else { Option::map(wide, Address::signedBytes(k, disp)) };
+            λ (a, b: Bool) => if a { Some(r0) } else if b { Some(r1) } else { Option::map(Address::signedBytes(k, disp), wide) };
         let A := beq(form, 0) && beq(disp, bv(0, 64));
         let B := blt(form, 2) && beq(Bits::sext(64, short) * Bits::ofNat(64, scale), disp);
         Basics::by_cases(A,
@@ -1507,7 +1506,7 @@ namespace Address {
                     λ q => (displaced_cases_one(form, f, q, one(c).snd, Native::ltb_iff(form, 2).fst(Basics::and_left(_, _, d))), Refl())))),
                 λ d => {
                     let pair := two(c, d);
-                    (wide(pair.snd.fst), (Path::then(Path::along(λ (a: Bool) => choice(a, B), c), Path::then(Path::along(λ (b: Bool) => choice(false, b), d), Path::along(λ (o: Option<List<Byte>>) => Option::map(wide, o), pair.snd.snd.fst))),
+                    (wide(pair.snd.fst), (Path::then(Path::along(λ (a: Bool) => choice(a, B), c), Path::then(Path::along(λ (b: Bool) => choice(false, b), d), Path::along(λ (o: Option<List<Byte>>) => Option::map(o, wide), pair.snd.snd.fst))),
                         (baseless_complete_length(_, _, _, _, _, _, Feed::length_append(sib, pair.snd.fst), l, pair.snd.snd.snd), λ _ => (pair.fst, Refl()))))
                 }))
     }
@@ -1530,7 +1529,7 @@ namespace Address {
     theorem short_read(
         s, s': DecodeState, c: ℕ, disp: Bits(64), bs, rest: List<Byte>,
         sc: Member<_>(c, scales),
-        e: Option::map(B = Displacement, λ x => ((x.fst * Bits::ofNat(64, c), s), x.snd), Parser::signed(8).feed(bs)) = Some(((disp, s'), rest)),
+        e: Option::map(B = Displacement, Parser::signed(8).feed(bs), λ x => ((x.fst * Bits::ofNat(64, c), s), x.snd)) = Some(((disp, s'), rest)),
     ):
         Lt(rest.length(), bs.length()) × ((Bits::sext(64, Prefixes::byte(disp.toNat() / c)) * Bits::ofNat(64, c)) = disp)
     {
@@ -1538,7 +1537,7 @@ namespace Address {
             [] => Feed::none_ne(e),
             [b, ..bs] => {
                 let q:
-                    (((Bits::sext(64, b) * Bits::ofNat(64, c), s), bs): Displacement) = ((disp, s'), rest) := Option::some_inj(_, _, Path::carry(λ (o: Option<Bits(64) × List<Byte>>) => Option::map(B = Displacement, λ x => ((x.fst * Bits::ofNat(64, c), s), x.snd), o) = Some(((disp, s'), rest)), signed8(bs, b), e));
+                    (((Bits::sext(64, b) * Bits::ofNat(64, c), s), bs): Displacement) = ((disp, s'), rest) := Option::some_inj(_, _, Path::carry(λ (o: Option<Bits(64) × List<Byte>>) => Option::map(B = Displacement, o, λ x => ((x.fst * Bits::ofNat(64, c), s), x.snd)) = Some(((disp, s'), rest)), signed8(bs, b), e));
                 (short_read_less(_, _, Path::along(λ (z: Displacement) => z.snd.length(), q)),
                     Path::carry(λ (z: Bits(64)) => (Bits::sext(64, Prefixes::byte(z.toNat() / c)) * Bits::ofNat(64, c)) = z, Path::along(λ (z: Displacement) => z.fst.fst, q), Path::along(λ (z: Byte) => Bits::sext(64, z) * Bits::ofNat(64, c), short_fits(c, sc, b))))
             },
@@ -1600,7 +1599,7 @@ namespace Address {
         let f := m.field(6, 2);
         let scale := DecodeM::dispScale(s.head, s.tuple);
         let at :=
-            λ (z: ℕ) => (if beq(z, 1) { Option::map(B = Displacement, λ x => ((x.fst * Bits::ofNat(64, scale), s), x.snd), Parser::signed(8).feed(bs)) } else { Option::map(B = Displacement, λ x => ((x.fst, s), x.snd), Parser::signed(if false || beq(z, 2) { bits } else { 0 }).feed(bs)) }) == Some(((disp, s'), rest));
+            λ (z: ℕ) => (if beq(z, 1) { Option::map(B = Displacement, Parser::signed(8).feed(bs), λ x => ((x.fst * Bits::ofNat(64, scale), s), x.snd)) } else { Option::map(B = Displacement, Parser::signed(if false || beq(z, 2) { bits } else { 0 }).feed(bs), λ x => ((x.fst, s), x.snd)) }) == Some(((disp, s'), rest));
         let e': at(f) := Path::then(Path::back(run_displacement(s, bs, m, hm, false, bits)), e);
         let go := displaced_cases(rm, sib, form, scale, bits, disp, bs, rest, f);
         let lt: Lt(f, 4) :=
@@ -1673,7 +1672,7 @@ namespace Address {
 }
 
 fn Written16(s: DecodeState, bs, rest: List<Byte>, m: Byte, n: ℕ, A: ModrmAddress) → Sort {
-    (Address::baseOf(Address::originOf(0, A)) = A.base) × Lt(Option::map(Gpr::number, A.base).getD(0), 8) × Lt(Option::map(Gpr::number, Address::indexOf(Address::originOf(0, A))).getD(0), 8) × (how: Writing) → Modest(s, m, how) → Written(Address::address16(how, A.disp, Address::originOf(0, A)), bs, rest, how.least = m.field(6, 2), m.field(6, 2), n)
+    (Address::baseOf(Address::originOf(0, A)) = A.base) × Lt(Option::map(A.base, Gpr::number).getD(0), 8) × Lt(Option::map(Address::indexOf(Address::originOf(0, A)), Gpr::number).getD(0), 8) × (how: Writing) → Modest(s, m, how) → Written(Address::address16(how, A.disp, Address::originOf(0, A)), bs, rest, how.least = m.field(6, 2), m.field(6, 2), n)
 }
 
 namespace Address {
@@ -1685,7 +1684,7 @@ namespace Address {
     theorem based16_case(
         s: DecodeState, bs, rest: List<Byte>, m: Byte, disp: Bits(64), base: Gpr, index: Option<ℕ>, n: ℕ,
         kb: Lt(base.number(), 8),
-        ki: Lt(Option::map(Gpr::number, Address::indexOf(originOf(0, parts(false, Some(base), index, Scale::x1, disp)))).getD(0), 8),
+        ki: Lt(Option::map(Address::indexOf(originOf(0, parts(false, Some(base), index, Scale::x1, disp))), Gpr::number).getD(0), 8),
         same: (how: Writing) → Address::address16(how, disp, originOf(0, parts(false, Some(base), index, Scale::x1, disp))) = Address::displaced(n, [], max(how.least, Prefixes::flag(beq(n, 6))), how.dispUnit, 16, disp),
         k: (how: Writing) → Modest(s, m, how) → Written(Address::displaced(n, [], max(how.least, Prefixes::flag(beq(n, 6))), how.dispUnit, 16, disp), bs, rest, how.least = m.field(6, 2), m.field(6, 2), n),
     ): Written16(s, bs, rest, m, n, parts(false, Some(base), index, Scale::x1, disp)) {
@@ -1775,7 +1774,7 @@ namespace Address {
         r: ¬(m.field(6, 2) = 3), sc: Member<_>(DecodeM::dispScale(s.head, s.tuple), scales),
         e: run(DecodeM::modrmAddress16, s, bs) = Some(((A, s'), rest)),
     ):
-        (Address::baseOf(originOf(0, A)) = A.base) × Lt(Option::map(Gpr::number, A.base).getD(0), 8) × Lt(Option::map(Gpr::number, Address::indexOf(originOf(0, A))).getD(0), 8) × (how: Writing)
+        (Address::baseOf(originOf(0, A)) = A.base) × Lt(Option::map(A.base, Gpr::number).getD(0), 8) × Lt(Option::map(Address::indexOf(originOf(0, A)), Gpr::number).getD(0), 8) × (how: Writing)
             → Modest(s, m, how)
             → Written(Address::address16(how, A.disp, originOf(0, A)), bs, rest, how.least = m.field(6, 2), m.field(6, 2), m.field(0, 3))
     {
@@ -1786,7 +1785,7 @@ namespace Address {
             λ (z: ℕ) => [Gpr::rbx, Gpr::rbx, Gpr::rbp, Gpr::rbp, Gpr::rsi, Gpr::rdi, Gpr::rbp, Gpr::rbx].get_opt(z);
         let pair := read16(s, bs, m, s', rest, A, hm, e);
         let P :=
-            λ (x: ModrmAddress) => (Address::baseOf(originOf(0, x)) = x.base) × Lt(Option::map(Gpr::number, x.base).getD(0), 8) × Lt(Option::map(Gpr::number, Address::indexOf(originOf(0, x))).getD(0), 8) × (how: Writing) → Modest(s, m, how) → Written(Address::address16(how, A.disp, originOf(0, x)), bs, rest, how.least = f, f, rm);
+            λ (x: ModrmAddress) => (Address::baseOf(originOf(0, x)) = x.base) × Lt(Option::map(x.base, Gpr::number).getD(0), 8) × Lt(Option::map(Address::indexOf(originOf(0, x)), Gpr::number).getD(0), 8) × (how: Writing) → Modest(s, m, how) → Written(Address::address16(how, A.disp, originOf(0, x)), bs, rest, how.least = f, f, rm);
         Basics::by_cases(
             noBase,
             λ nb => {
@@ -1974,7 +1973,7 @@ namespace Address {
 
     theorem no_index(noBase, long: Bool, x4, n: ℕ, scale: Scale, disp: Bits(64)): {
         let origin := originOf(x4, parts(noBase && long, baseFrom(noBase, n), None, scale, disp));
-        (Address::baseOf(origin) = baseFrom(noBase, n)) × Lt(Option::map(Gpr::number, Address::indexOf(origin)).getD(0), 8)
+        (Address::baseOf(origin) = baseFrom(noBase, n)) × Lt(Option::map(Address::indexOf(origin), Gpr::number).getD(0), 8)
     } {
         match (noBase, long) {
             (true, true) =>
@@ -2001,7 +2000,7 @@ namespace Address {
     }
 
     theorem index_within_pick(c: Bool, g: Gpr, scale: Scale, up: ℕ, h: Within(g.number(), up)):
-        Within(Option::map(Gpr::number, Option::map(λ x => x.reg, if c { None } else { Some(Index(reg = g, scale = scale)) })).getD(0), up)
+        Within(Option::map(Option::map(if c { None } else { Some(Index(reg = g, scale = scale)) }, λ x => x.reg), Gpr::number).getD(0), up)
     {
         match c {
             true => within_low(0, by ground(), up),
@@ -2013,7 +2012,7 @@ namespace Address {
         low, x, x4: ℕ, base: Option<Gpr>, scale: Scale, disp: Bits(64),
         l: Lt(low, 8), p: Sum::<(x = 0), (x = 8)>, q: Sum::<(x4 = 0), (x4 = 16)>,
     ):
-        Within(Option::map(Gpr::number, Address::indexOf(originOf(x4, parts(false, base, Some(low + x), scale, disp)))).getD(0), x + x4)
+        Within(Option::map(Address::indexOf(originOf(x4, parts(false, base, Some(low + x), scale, disp))), Gpr::number).getD(0), x + x4)
     {
         index_within_pick(beq(Gpr::ofNumber(low + x + x4), Gpr::rsp), Gpr::ofNumber(low + x + x4), scale, x + x4,
             Path::carry(λ (z: ℕ) => Within(Gpr::ofNumber(z).number(), x + x4), Path::back(Native::add_assoc(low, x, x4)), gpr_parts(low, x + x4, l, index_within_up(x, x4, p, q)).snd))
@@ -2024,12 +2023,12 @@ namespace Address {
         x4, b, x: ℕ, A: ModrmAddress, rip: Bool, base: Option<Gpr>, index: Option<ℕ>, scale: Scale, disp: Bits(64),
         q: A = parts(rip, base, index, scale, disp),
         h1: Address::baseOf(originOf(x4, parts(rip, base, index, scale, disp))) = base,
-        h2: Within(Option::map(Gpr::number, base).getD(0), b),
-        h3: Within(Option::map(Gpr::number, Address::indexOf(originOf(x4, parts(rip, base, index, scale, disp)))).getD(0), x),
+        h2: Within(Option::map(base, Gpr::number).getD(0), b),
+        h3: Within(Option::map(Address::indexOf(originOf(x4, parts(rip, base, index, scale, disp))), Gpr::number).getD(0), x),
     ):
-        (Address::baseOf(originOf(x4, A)) = A.base) × Within(Option::map(Gpr::number, A.base).getD(0), b) × Within(Option::map(Gpr::number, Address::indexOf(originOf(x4, A))).getD(0), x)
+        (Address::baseOf(originOf(x4, A)) = A.base) × Within(Option::map(A.base, Gpr::number).getD(0), b) × Within(Option::map(Address::indexOf(originOf(x4, A)), Gpr::number).getD(0), x)
     {
-        Path::carry(λ (A: ModrmAddress) => (Address::baseOf(originOf(x4, A)) = A.base) × Within(Option::map(Gpr::number, A.base).getD(0), b) × Within(Option::map(Gpr::number, Address::indexOf(originOf(x4, A))).getD(0), x), Path::back(q), (h1, (h2, h3)))
+        Path::carry(λ (A: ModrmAddress) => (Address::baseOf(originOf(x4, A)) = A.base) × Within(Option::map(A.base, Gpr::number).getD(0), b) × Within(Option::map(Address::indexOf(originOf(x4, A)), Gpr::number).getD(0), x), Path::back(q), (h1, (h2, h3)))
     }
 
     theorem address32_within_index(
@@ -2041,7 +2040,7 @@ namespace Address {
         a: run(DecodeM::displacement(noBase, 32), s, bs) = Some(((A.disp, s'), rest)),
         q: A = parts(false, baseFrom(noBase, low + s.head.b), Some(mid + s.head.x), A.scale, A.disp),
     ):
-        (s' = s) × (Address::baseOf(originOf(s.head.x4, A)) = A.base) × Within(Option::map(Gpr::number, A.base).getD(0), s.head.b) × Within(Option::map(Gpr::number, Address::indexOf(originOf(s.head.x4, A))).getD(0), s.head.x + s.head.x4)
+        (s' = s) × (Address::baseOf(originOf(s.head.x4, A)) = A.base) × Within(Option::map(A.base, Gpr::number).getD(0), s.head.b) × Within(Option::map(Address::indexOf(originOf(s.head.x4, A)), Gpr::number).getD(0), s.head.x + s.head.x4)
     {
         let base := baseFrom(noBase, low + s.head.b);
         (displacement_state(s, bs, m, noBase, 32, _, hm, a), address32_within_move(s.head.x4, s.head.b, s.head.x + s.head.x4, A, false, base, Some(mid + s.head.x), A.scale, A.disp, q, Refl(),
@@ -2057,7 +2056,7 @@ namespace Address {
         a: run(DecodeM::displacement(noBase, 32), s, bs) = Some(((A.disp, s'), rest)),
         q: A = parts(noBase && long, baseFrom(noBase, low + s.head.b), None, A.scale, A.disp),
     ):
-        (s' = s) × (Address::baseOf(originOf(s.head.x4, A)) = A.base) × Within(Option::map(Gpr::number, A.base).getD(0), s.head.b) × Within(Option::map(Gpr::number, Address::indexOf(originOf(s.head.x4, A))).getD(0), s.head.x + s.head.x4)
+        (s' = s) × (Address::baseOf(originOf(s.head.x4, A)) = A.base) × Within(Option::map(A.base, Gpr::number).getD(0), s.head.b) × Within(Option::map(Address::indexOf(originOf(s.head.x4, A)), Gpr::number).getD(0), s.head.x + s.head.x4)
     {
         let k := no_index(noBase, long, s.head.x4, low + s.head.b, A.scale, A.disp);
         (displacement_state(s, bs, m, noBase, 32, _, hm, a), address32_within_move(s.head.x4, s.head.b, s.head.x + s.head.x4, A, noBase && long, baseFrom(noBase, low + s.head.b), None, A.scale, A.disp, q, k.fst,
@@ -2070,7 +2069,7 @@ namespace Address {
         t: Tidy(s.head), n: m.field(0, 3) = 4,
         e: run(DecodeM::modrmAddress32, s, bs) = Some(((A, s'), rest)),
     ):
-        (s' = s) × (Address::baseOf(originOf(s.head.x4, A)) = A.base) × Within(Option::map(Gpr::number, A.base).getD(0), s.head.b) × Within(Option::map(Gpr::number, Address::indexOf(originOf(s.head.x4, A))).getD(0), s.head.x + s.head.x4)
+        (s' = s) × (Address::baseOf(originOf(s.head.x4, A)) = A.base) × Within(Option::map(A.base, Gpr::number).getD(0), s.head.b) × Within(Option::map(Address::indexOf(originOf(s.head.x4, A)), Gpr::number).getD(0), s.head.x + s.head.x4)
     {
         let pair := readSib(s, bs, m, s', rest, A, hm, n, e);
         address32_within_index(s, pair.snd.fst, m, s', rest, A, hm, t, _, _, _, field_lt(pair.fst, 0), field_lt(pair.fst, 3), pair.snd.snd.snd.fst, pair.snd.snd.snd.snd)
@@ -2082,7 +2081,7 @@ namespace Address {
         t: Tidy(s.head), n: ¬(m.field(0, 3) = 4),
         e: run(DecodeM::modrmAddress32, s, bs) = Some(((A, s'), rest)),
     ):
-        (s' = s) × (Address::baseOf(originOf(s.head.x4, A)) = A.base) × Within(Option::map(Gpr::number, A.base).getD(0), s.head.b) × Within(Option::map(Gpr::number, Address::indexOf(originOf(s.head.x4, A))).getD(0), s.head.x + s.head.x4)
+        (s' = s) × (Address::baseOf(originOf(s.head.x4, A)) = A.base) × Within(Option::map(A.base, Gpr::number).getD(0), s.head.b) × Within(Option::map(Address::indexOf(originOf(s.head.x4, A)), Gpr::number).getD(0), s.head.x + s.head.x4)
     {
         let pair := read32(s, bs, m, s', rest, A, hm, n, e);
         address32_within_none(s, bs, m, s', rest, A, hm, t, _, _, _, field_lt(m, 0), pair.fst, pair.snd)
@@ -2094,7 +2093,7 @@ namespace Address {
         t: Tidy(s.head),
         e: run(DecodeM::modrmAddress32, s, bs) = Some(((A, s'), rest)),
     ):
-        (s' = s) × (Address::baseOf(originOf(s.head.x4, A)) = A.base) × Within(Option::map(Gpr::number, A.base).getD(0), s.head.b) × Within(Option::map(Gpr::number, Address::indexOf(originOf(s.head.x4, A))).getD(0), s.head.x + s.head.x4)
+        (s' = s) × (Address::baseOf(originOf(s.head.x4, A)) = A.base) × Within(Option::map(A.base, Gpr::number).getD(0), s.head.b) × Within(Option::map(Address::indexOf(originOf(s.head.x4, A)), Gpr::number).getD(0), s.head.x + s.head.x4)
     {
         Basics::by_cases(beq(m.field(0, 3), 4),
             λ c => address32_within_sib(s, bs, m, s', rest, A, hm, t, Basics::eq_of_beq(_, 4, c), e),

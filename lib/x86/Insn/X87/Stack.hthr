@@ -76,7 +76,7 @@ namespace Stack {
     fn copySt(i: StackPos) → Sem(Bits(80)) { Sem::pure((<- readSt(i)).getD(Extended::indefinite)) }
 
     fn valueSt(i: StackPos) → Sem(X87Value) {
-        Sem::pure(Option::map(Extended::unpack, (<- readSt(i))).getD(X87Value::unsupported))
+        Sem::pure(Option::map((<- readSt(i)), Extended::unpack).getD(X87Value::unsupported))
     }
 
     fn writeSt(i: StackPos, x: Bits(80)) → Sem(Unit) {

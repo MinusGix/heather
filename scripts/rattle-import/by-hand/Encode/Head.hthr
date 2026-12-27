@@ -24,7 +24,7 @@ theorem parse_address_seg(d: Dialect, h: Head, s: Seg, v: Prefixes::headValid(d,
     by ground(v, b, q, Prefixes::headValid)
 }
 
-theorem parse_address_at(d: Dialect, h: Head, n: Nat, bs: List<Byte>, x: Pair::<Head, List<Byte>>, v: Prefixes::headValid(d, h) == true, on: h.prefix3E == true → h.seg == (if d.allSegments || (!Dialect::is64Bit(d)) { Some(Seg::ds) } else { None }), off: h.prefix3E == false → ¬(h.seg == Some(Seg::ds)), p: Bool, s: Option<Seg>, a: h.prefix3E == p, b: h.seg == s, e: Parser::feed(Head::parse(d, n, Head::empty with { seg = s, prefix3E = p }), bs) == Some(x)): Parser::feed(Head::parse(d, Succ(n), Head::empty), append(if p { [bv(0x3E, 8)] } else { List::ofOption(Option::map(Prefixes::segPrefix, s)) }, bs)) == Some(x) {
+theorem parse_address_at(d: Dialect, h: Head, n: Nat, bs: List<Byte>, x: Pair::<Head, List<Byte>>, v: Prefixes::headValid(d, h) == true, on: h.prefix3E == true → h.seg == (if d.allSegments || (!Dialect::is64Bit(d)) { Some(Seg::ds) } else { None }), off: h.prefix3E == false → ¬(h.seg == Some(Seg::ds)), p: Bool, s: Option<Seg>, a: h.prefix3E == p, b: h.seg == s, e: Parser::feed(Head::parse(d, n, Head::empty with { seg = s, prefix3E = p }), bs) == Some(x)): Parser::feed(Head::parse(d, Succ(n), Head::empty), append(if p { [bv(0x3E, 8)] } else { List::ofOption(Option::map(s, Prefixes::segPrefix)) }, bs)) == Some(x) {
     match (p, s) {
         (true, s) => parse_byteIf(d, Head::empty, Head::empty with { seg = s, prefix3E = true }, n, bs, x, true, bv(0x3E, 8), |_| Path::then(with3E(d), Path::along(|z| Some(Head::empty with { seg = z, prefix3E = true }), Path::then(Path::back(on(a)), b))), |no| by ground(no), e),
         (false, None) => parse_more(d, Head::empty, n, bs, x, e),
@@ -38,7 +38,7 @@ theorem parse_address(d: Dialect, h: Head, n: Nat, bs: List<Byte>, x: Pair::<Hea
         parse_byteIf(d, start, prefixesOf(h), n, bs, x, h.prefix67, bv(0x67, 8),
             |p| Path::then(parse_address_plain(Dialect::is64Bit(d), Some(Head::withRex(start, bv(0x67, 8))), Some(start with { prefix67 = true })), Path::along(|z| Some(start with { prefix67 = z }), Path::back(p))),
             |p| Path::along(|z| start with { prefix67 = z }, p), e);
-    let first = if h.prefix3E { [bv(0x3E, 8)] } else { List::ofOption(Option::map(Prefixes::segPrefix, h.seg)) };
+    let first = if h.prefix3E { [bv(0x3E, 8)] } else { List::ofOption(Option::map(h.seg, Prefixes::segPrefix)) };
     Path::then(Path::along(|z| Parser::feed(Head::parse(d, Succ(Succ(n)), Head::empty), z), Native::append_assoc(first, Prefixes::byteIf(h.prefix67, bv(0x67, 8)), bs)),
         parse_address_at(d, h, Succ(n), append(Prefixes::byteIf(h.prefix67, bv(0x67, 8)), bs), x, v, on, off, h.prefix3E, h.seg, Refl(), Refl(), sized))
 }
