@@ -35,7 +35,6 @@ families atomically with `heather rename --prefix old_=Type:: --in <file> --to-m
 - [lib/native/growing.hthr](../../lib/native/growing.hthr) (`space_*`, `growing_*`)
 - [lib/native/owning/fixed_code.hthr](../../lib/native/owning/fixed_code.hthr) (`fixed_*`),
   [lib/native/owning/growing_code.hthr](../../lib/native/owning/growing_code.hthr) (`growing_*`)
-- Remaining `lib/std/data/egraph/` modules (`rewrite`, `session`, `search`, etc. still carry `eg_*` prefixes)
 
 ---
 
@@ -82,7 +81,6 @@ fn space_take_types::native → Native(space_take_types) { by read }
 [lib/native/forward.hthr](../../lib/native/forward.hthr) (`NativeCode::forward` / `NativeCode::forward_given`).
 
 **Known hotspots (do not imitate):**
-- [lib/native/examples/packed_run.hthr](../../lib/native/examples/packed_run.hthr) (lines 39–53, 89–103)
 - [lib/native/examples/primes/on_linux.hthr](../../lib/native/examples/primes/on_linux.hthr) (lines 57–71)
 
 ---
@@ -105,7 +103,6 @@ with identical `Squash::mk(Refl())` proofs.
 `NativeCode::forward_given` from [lib/native/forward.hthr](../../lib/native/forward.hthr).
 
 **Known hotspots (do not imitate):**
-- [examples/packed_run.hthr](../../lib/native/examples/packed_run.hthr)
 - [examples/primes/on_linux.hthr](../../lib/native/examples/primes/on_linux.hthr)
 
 ---
@@ -167,8 +164,9 @@ not exist yet (e.g. `Option::map2`, `List::Forall2`), add it to `lib/std/` inste
 ### 1.7 Bloated multi-concern structs and hardcoded positional indices
 
 **What it looks like:**
-- `On_linux` in [program_on_linux.hthr](../../lib/native/owning/program_on_linux.hthr) (18 fields mixing
-  index witnesses into `parts`, name-disjointness invariants, plan equations, and OOM startup hooks).
+- Monolithic 18-field certificate structs mixing index witnesses, name-disjointness invariants, plan equations,
+  and startup hooks (see the refactored `LinkCert` / `ProgramWF` / `EntryConfig` split in
+  [program_on_linux.hthr](../../lib/native/owning/program_on_linux.hthr)).
 - Indexing list literals by magic constants `0, 1, ..., 31` (`h.all(_, 7, Refl())`) instead of structural
   membership bundles (see `GrowingLinked` in [growing_in_program.hthr](../../lib/native/owning/growing_in_program.hthr)
   for the refactored pattern).
@@ -227,7 +225,7 @@ combined with leaky cross-module paths like `native::owning::parts_in_memory::Na
 throughout the file.
 
 **Do this instead:** Flatten single-child nested namespaces to `namespace Native::Owning::InHeap { ... }`
-(once nested namespace syntax lands), and keep namespace depth proportional to actual name collisions.
+(`heather fmt` now collapses these automatically), and keep namespace depth proportional to actual name collisions.
 
 ---
 
@@ -246,21 +244,14 @@ actually standard data structures in disguise.
 | Two-list positional correspondence (`All_there`, `All_stepped`) | [std::data::list::forall2](../../lib/std/data/list/forall2.hthr) (`List::Forall2`, `Forall2::get`, `Forall2::of_get`) |
 | Keyed list lookup and key uniqueness (`own_names`, `found_part`) | [std::data::list::keyed](../../lib/std/data/list/keyed.hthr) (`List::find_by`, `List::has_key`, `List::unique_keys`, `UniqueKeys`) |
 | Option-returning list traversal (`cons_onto`, `traverse_option`) | [std::data::list::traverse](../../lib/std/data/list/traverse.hthr) (`Option::cons_onto`, `List::traverse_option`, `List::sequence_option`) |
-| Heterogeneous typed tuples (`Vals`, `Places`) | [std::data::list::hlist](../../lib/std/data/list/hlist.hthr) (`HList`, `HList::In`, `map`, `append`, `get`/`set`, `All`) |
+| Heterogeneous typed tuples (`Vals`, `Places`) | [std::data::list::hlist](../../lib/std/data/list/hlist.hthr) (`HList`, `HList::In`, `map`, `map_comp_ext`, `append`, `get`/`set`, `All`) |
 | Verified persistent random-access sequence | [std::data::list::skew](../../lib/std/data/list/skew.hthr) (`SkewList<A>`: O(1) `push`/`head`/`tail`/`len`, O(log n) `get`/`set`) |
 | Sorted map with linear-time combining merge (`Near`, `merge`) | [std::data::map::sorted](../../lib/std/data/map/sorted.hthr) (`SortedMap<K, V>`, `insert_with`, `union_with`, `of_list_with`, `fold_key`; pair with `Rev<K>` in [std::finite::compare](../../lib/std/finite/compare.hthr) for descending order) |
 | Hardware widths, N-bit container lowering, width tables, word modes | [std::data::bitvec::width](../../lib/std/data/bitvec/width.hthr) (`Width`, `container`, `pack_u`/`pack_s`, `ByWidth<F>`, `WidthMap<A>`, `WordMode`) |
+| Typed word & packed-item memory slice (`Space::has_run`/`run`/`with_run`) | [native::slice](../../lib/native/slice.hthr) (`SpaceSlice(w)`: `items`, `put`, `sub`, `see`, `on`, `enters`) |
 | Identity-arg native forwarding & `Given` syscall wrappers | [native::forward](../../lib/native/forward.hthr) (`Places::identity`, `Routes::identity`, `Code::forward`, `NativeCode::forward`, `NativeCode::forward_given`) |
 | Point-updated `ℕ → Option<V>` (`with_block`, `plans_after`) | `MapModel` / `override` ([std::data::vec::view](../../lib/std/data/vec/view.hthr)) |
 | Squashed in-bounds list index | [std::data::list::index](../../lib/std/data/list/index.hthr) (`Index(xs)`) |
-
-### 2.2 Remaining extractions and caller migrations
-
-| Still buried / unmigrated in… | Target abstraction | What remains |
-| --- | --- | --- |
-| `Vals`, `Places`, `joined`, `read` ([value.hthr](../../lib/native/value.hthr), [scope.hthr](../../lib/native/scope.hthr)) | [std::data::list::hlist](../../lib/std/data/list/hlist.hthr) | Migrate native tuple plumbing onto `HList` |
-| `Space::has_run`/`run`/`with_run`, `Growing::holds` ([entrance.hthr](../../lib/native/entrance.hthr), [growing.hthr](../../lib/native/growing.hthr)) | **Typed memory slice (`SpaceSlice<w>`)** | Bundle `(s, start, n, there)` into a first-class slice view |
-| `On_linux` (18 fields in [program_on_linux.hthr](../../lib/native/owning/program_on_linux.hthr)) | **Factored `LinkCert` / `ProgramWF` / `EntryConfig`** | Split monolithic certificate struct |
 
 ---
 
