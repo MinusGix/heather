@@ -2,6 +2,7 @@
 #![doc = include_str!("../README.md")]
 
 mod hash;
+mod connectives;
 mod fmt;
 mod next;
 mod lex;

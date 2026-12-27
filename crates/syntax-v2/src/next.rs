@@ -30,6 +30,8 @@ pub struct Rules {
     pub sections: bool,
     /// `namespace A::B { … }` for `namespace A { namespace B { … } }`.
     pub namespaces: bool,
+    /// `P ∧ Q`, `P ∨ Q`, `P ↔ Q`, `A × B` for `And<P, Q>`, `Or<P, Q>`, `Iff<P, Q>`, `Pair<A, B>`.
+    pub connectives: bool,
     /// A head that is longer than this is broken by what its parameters are.
     pub heads: Option<usize>,
     /// It doesn't matter where an author broke a head: it is one line if it fits.
@@ -44,9 +46,9 @@ pub struct Rules {
 
 impl Rules {
     pub const NOW: Rules = Rules { mends: false, commas: false, groups: false, steps: false, branches: false, bodies: false,
-        chains: false, blocks: false, sections: false, namespaces: false, joins: false, heads: None, claims: None, tails: None, width: None };
+        chains: false, blocks: false, sections: false, namespaces: false, connectives: false, joins: false, heads: None, claims: None, tails: None, width: None };
     pub const ALL: Rules = Rules { mends: true, commas: true, groups: true, steps: true, branches: true, bodies: true,
-        chains: true, blocks: true, sections: true, namespaces: true, joins: true, heads: Some(120), claims: Some(120), tails: Some(120), width: Some(120) };
+        chains: true, blocks: true, sections: true, namespaces: true, connectives: true, joins: true, heads: Some(120), claims: Some(120), tails: Some(120), width: Some(120) };
 
     /// Names of rules with commas between them, such as `chains,heads`, or `all`.
     pub fn named(names: &str) -> Option<Rules> {
@@ -65,6 +67,7 @@ impl Rules {
                 "blocks" => rules.blocks = true,
                 "sections" => rules.sections = true,
                 "namespaces" => rules.namespaces = true,
+                "connectives" => rules.connectives = true,
                 "heads" => rules.heads = Some(120),
                 "joins" => rules.joins = true,
                 "claims" => rules.claims = Some(120),

@@ -1019,6 +1019,10 @@ pub fn format_by(source: &str, rules: &Rules) -> Result<String, Error> {
     let source = rewritten.as_deref().unwrap_or(source);
     let ast = if rewritten.is_some() { parse_file(source) } else { ast };
     if let Some(error) = ast.errors.first() { return Err(error.clone()) }
+    let connectives = if rules.connectives { crate::connectives::rewrite(source, &ast) } else { None };
+    let source = connectives.as_deref().unwrap_or(source);
+    let ast = if connectives.is_some() { parse_file(source) } else { ast };
+    if let Some(error) = ast.errors.first() { return Err(error.clone()) }
     let mut edits = next::respelled(&ast, source, rules);
     let respelled = (!edits.is_empty()).then(|| {
         edits.sort_by_key(|(span, _)| (span.start, span.end));

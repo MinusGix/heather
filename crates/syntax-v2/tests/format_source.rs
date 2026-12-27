@@ -213,6 +213,64 @@ fn normalized(ast: &Ast<'_>) -> Vec<String> {
     shape::snapshot(&a)
 }
 
+// Same as `normalized`, additionally equating bare 2-arg `And`/`Or`/`Iff`/`Pair`
+// generic types with `∧`/`∨`/`↔`/`×` so connective canonicalization can prove AST equivalence.
+fn normalized_connectives(ast: &Ast<'_>) -> Vec<String> {
+    let mut a = ast.clone();
+    let mut base = std::collections::HashSet::new();
+    for expr in &a.exprs {
+        match &expr.kind {
+            Expr::Call(f, _) | Expr::Generic(f, ..) | Expr::Universes(f, _) => { base.insert(*f); }
+            Expr::Project(x, _) | Expr::Try(x) | Expr::Unary(Unary::Explicit, x) => { base.insert(*x); }
+            _ => {}
+        }
+    }
+    let times_sym = SymId(a.symbols.len() as u32);
+    a.symbols.push("×");
+    let times_head = ExprId(a.exprs.len() as u32);
+    let zero = Span { start: 0, end: 0 };
+    a.exprs.push(Node { span: zero, kind: Expr::Path(vec![Node { span: zero, kind: times_sym }]) });
+    for i in 0..a.exprs.len() {
+        let id = ExprId(i as u32);
+        if base.contains(&id) { continue }
+        let replacement = if let Expr::Generic(f, args, _) = &a.exprs[i].kind
+            && let [x, y] = args.as_slice()
+            && x.kind.name.is_none() && y.kind.name.is_none()
+            && let Expr::Path(p) = &a[*f].kind
+            && let [n] = p.as_slice()
+        {
+            match a[n.kind] {
+                "And" => Some(Expr::Binary(Binary::Conj, x.kind.value, y.kind.value)),
+                "Or" => Some(Expr::Binary(Binary::Disj, x.kind.value, y.kind.value)),
+                "Iff" => Some(Expr::Binary(Binary::Iff, x.kind.value, y.kind.value)),
+                "Pair" => Some(Expr::Call(times_head, vec![x.clone(), y.clone()])),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        if let Some(kind) = replacement {
+            a.exprs[i].kind = kind;
+        }
+    }
+    loop {
+        let mut changed = false;
+        for i in 0..a.exprs.len() {
+            let next = match &a.exprs[i].kind {
+                Expr::Group(x) => Some(a[*x].kind.clone()),
+                Expr::Block(stmts, Some(x)) if stmts.is_empty() => Some(a[*x].kind.clone()),
+                _ => None,
+            };
+            if let Some(kind) = next {
+                a.exprs[i].kind = kind;
+                changed = true;
+            }
+        }
+        if !changed { break }
+    }
+    shape::snapshot(&a)
+}
+
 #[test]
 fn logical_calls() {
     for (input, output) in [
@@ -470,8 +528,9 @@ fn what_is_left_has_no_comma() {
 /// The layout changes no program of the library, and a second pass changes nothing.
 #[test]
 fn library_round_trip() {
-    // `_ = b` in a `calc` is another tree than `= b`, though the same proof.
-    let rules = Rules { steps: false, ..Rules::ALL };
+    // `_ = b` in a `calc` and `∧`/`∨`/`↔`/`×` for `And`/`Or`/`Iff`/`Pair` have different
+    // surface AST nodes, though the same proofs.
+    let rules = Rules { steps: false, connectives: false, ..Rules::ALL };
     for (path, source) in &library() {
         let once = format_by(source, &rules).unwrap_or_else(|e| panic!("{path:?}: {e:?}"));
         let (a, b) = (parse_file(source), parse_file(&once));
@@ -490,6 +549,12 @@ fn library_round_trip() {
         assert_eq!(comments(source, &a.tokens), comments(&once, &b.tokens), "{path:?}");
         assert_eq!(once, format_by(&once, &rules).unwrap_or_else(|e| panic!("{path:?}: {e:?}")), "{path:?}");
         let written = format_source(source).unwrap_or_else(|e| panic!("{path:?}: {e:?}"));
+        let c = parse_file(&written);
+        assert!(c.errors.is_empty(), "{path:?}: {:?}", c.errors.first());
+        assert_eq!(comments(source, &a.tokens), comments(&written, &c.tokens), "{path:?}");
+        if rules.steps || !source.contains("calc") {
+            assert_eq!(normalized_connectives(&a), normalized_connectives(&c), "connective AST mismatch in {path:?}");
+        }
         assert_eq!(written, format_source(&written).unwrap(), "{path:?}");
     }
 }
@@ -754,4 +819,213 @@ fn legacy_pipe_lambdas_and_theorem_eq_are_refused() {
     ] {
         assert_eq!(format_source(kept).unwrap(), kept);
     }
+}
+
+#[test]
+fn canonicalize_connectives_and_pairs() {
+    for (input, output) in [
+        // Bare and turbofish spellings, plus trailing commas.
+        ("And<P, Q>", "P ∧ Q"),
+        ("And::<P, Q>", "P ∧ Q"),
+        ("And<P, Q,>", "P ∧ Q"),
+        ("Or<P, Q>", "P ∨ Q"),
+        ("Or::<P, Q>", "P ∨ Q"),
+        ("Iff<P, Q>", "P ↔ Q"),
+        ("Iff::<P, Q>", "P ↔ Q"),
+        ("Pair<A, B>", "A × B"),
+        ("Pair::<A, B>", "A × B"),
+        // Associativity: ∧, ∨, × are right-associative; ↔ is left-associative.
+        ("And<P, And<Q, R>>", "P ∧ Q ∧ R"),
+        ("And<And<P, Q>, R>", "(P ∧ Q) ∧ R"),
+        ("Or<P, Or<Q, R>>", "P ∨ Q ∨ R"),
+        ("Or<Or<P, Q>, R>", "(P ∨ Q) ∨ R"),
+        ("Iff<Iff<P, Q>, R>", "P ↔ Q ↔ R"),
+        ("Iff<P, Iff<Q, R>>", "P ↔ (Q ↔ R)"),
+        ("Iff<Iff<P, R>, Iff<Q, S>>", "P ↔ R ↔ (Q ↔ S)"),
+        ("Pair<A, Pair<B, C>>", "A × B × C"),
+        ("Pair<Pair<A, B>, C>", "(A × B) × C"),
+        // Precedence with arrows, connectives, negation, comparisons, arithmetic.
+        ("Pair<A, B> → C", "A × B → C"),
+        ("A → Pair<B, C>", "A → B × C"),
+        ("Pair<A → B, C>", "(A → B) × C"),
+        ("Pair<A, B → C>", "A × (B → C)"),
+        ("And<P, Q> → R", "P ∧ Q → R"),
+        ("P → And<Q, R>", "P → Q ∧ R"),
+        ("And<P → Q, R>", "(P → Q) ∧ R"),
+        ("And<P, Q → R>", "P ∧ (Q → R)"),
+        ("And<P, Or<Q, R>>", "P ∧ (Q ∨ R)"),
+        ("Or<And<P, Q>, R>", "P ∧ Q ∨ R"),
+        ("Iff<Or<P, Q>, And<R, S>>", "P ∨ Q ↔ R ∧ S"),
+        ("And<Iff<P, Q>, R>", "(P ↔ Q) ∧ R"),
+        ("¬And<P, Q>", "¬(P ∧ Q)"),
+        ("Not(And<P, Q>)", "¬(P ∧ Q)"),
+        ("And<¬P, ¬Q>", "¬P ∧ ¬Q"),
+        ("And<Not(P), Not(Q)>", "¬P ∧ ¬Q"),
+        ("Not(Pair<A, B>)", "¬A × B"),
+        ("Pair<¬A, B>", "(¬A) × B"),
+        ("Pair<Not(A), B>", "(¬A) × B"),
+        ("And<a == b, c == d>", "a == b ∧ c == d"),
+        ("Pair<a == b, c == d>", "(a == b) × (c == d)"),
+        ("Pair<a + b, c + d>", "(a + b) × (c + d)"),
+        ("Pair<a * b, c * d>", "a * b × c * d"),
+        // Binders and borrows.
+        ("And<∀ x: A, P(x), Q>", "(∀ x: A, P(x)) ∧ Q"),
+        ("And<P, ∀ x: A, Q(x)>", "P ∧ ∀ x: A, Q(x)"),
+        ("And<P, ∀ x: A, Q(x)> → R", "P ∧ (∀ x: A, Q(x)) → R"),
+        ("And<∃ x: A, P(x), Q>", "(∃ x: A, P(x)) ∧ Q"),
+        ("And<Exists<A>(λ (x: A) => P(x)), Q>", "(∃ x: A, P(x)) ∧ Q"),
+        ("Pair<(x: A) → B, C>", "((x: A) → B) × C"),
+        ("&mut Pair<A, B>", "&mut A × B"),
+        ("&mut And<P, Q>", "&mut (P ∧ Q)"),
+        ("Pair::<&mut A, B>", "(&mut A) × B"),
+        // Inside generics, calls (including named-argument guard), and tuples.
+        ("Option<Pair<A, B>>", "Option<A × B>"),
+        ("List<Option<Pair<A, List<B>>>>", "List<Option<A × List<B>>>"),
+        ("f(And<P, Q>)", "f(P ∧ Q)"),
+        ("f(And<a = b, c>)", "f((a = b ∧ c))"),
+        ("f(And<a == b, c>)", "f(a == b ∧ c)"),
+        ("f(x = And<a = b, c>)", "f(x = a = b ∧ c)"),
+        ("Iff::mk<Or<P, R>, Or<Q, S>>(mp, mpr)", "Iff::mk<P ∨ R, Q ∨ S>(mp, mpr)"),
+        // Non-rewrites: Nil/Cons, qualified paths, constructors, wrong arity, record literals.
+        ("Nil", "Nil"),
+        ("Cons(x, Nil)", "Cons(x, Nil)"),
+        ("std::core::logic::And<P, Q>", "std::core::logic::And<P, Q>"),
+        ("N::Or<P, Q>", "N::Or<P, Q>"),
+        ("N::Pair<A, B>", "N::Pair<A, B>"),
+        ("And::mk<P, Q>(p, q)", "And::mk<P, Q>(p, q)"),
+        ("Or::Inl<P, Q>(p)", "Or::Inl<P, Q>(p)"),
+        ("Pair::mk<A, B>(a, b)", "Pair::mk<A, B>(a, b)"),
+        ("And<P>", "And<P>"),
+        ("And<P, Q, R>", "And<P, Q, R>"),
+        ("Pair<A>", "Pair<A>"),
+        ("Pair<A, B, C>", "Pair<A, B, C>"),
+        ("And<P, Q> { left: p, right: q }", "And<P, Q> { left: p, right: q }"),
+        ("Pair<A, B> { fst: a, snd: b }", "Pair<A, B> { fst: a, snd: b }"),
+    ] {
+        let src = format!("fn f → Sort {{ {input} }}\n");
+        let want = format!("fn f → Sort {{ {output} }}\n");
+        let once = format_source(&src).unwrap_or_else(|e| panic!("{input}: {e:?}"));
+        assert_eq!(once, want, "input: {input}");
+        assert_eq!(format_source(&once).unwrap(), once, "idempotent: {input}");
+        let (a, b) = (parse_file(&src), parse_file(&once));
+        assert!(b.errors.is_empty(), "{once}: {:?}", b.errors);
+        assert_eq!(normalized_connectives(&a), normalized_connectives(&b), "AST mismatch: {input} -> {output}");
+    }
+
+    // Declaration headers and uses before/inside a definition stay intact; uses after rewrite.
+    let defining = "\
+fn before<P, Q>(h: And<P, Q>) → And<P, Q> { h }
+
+prop struct And<P, Q> {
+    left: P,
+    right: Q,
+}
+
+theorem and_swap<P, Q>(h: And<P, Q>): And<Q, P> { And::mk(left = h.right, right = h.left) }
+
+prop inductive Or<P, Q> {
+    Inl(p: P),
+    Inr(q: Q),
+}
+
+theorem or_swap<P, Q>(h: Or<P, Q>): Or<Q, P> { h }
+
+prop struct Iff<P, Q> {
+    mp: P → Q,
+    mpr: Q → P,
+}
+
+theorem iff_refl<P>(): Iff<P, P> { Iff::mk(mp = λ p => p, mpr = λ p => p) }
+
+struct Pair<A, B> {
+    fst: A,
+    snd: B,
+}
+
+fn Pair::swap<A, B>(p: Pair<A, B>) → Pair<B, A> { Pair::mk(p.snd, p.fst) }
+";
+    let expected = "\
+fn before<P, Q>(h: And<P, Q>) → And<P, Q> { h }
+
+prop struct And<P, Q> {
+    left: P,
+    right: Q,
+}
+
+theorem and_swap<P, Q>(h: P ∧ Q): Q ∧ P { And::mk(left = h.right, right = h.left) }
+
+prop inductive Or<P, Q> {
+    Inl(p: P),
+    Inr(q: Q),
+}
+
+theorem or_swap<P, Q>(h: P ∨ Q): Q ∨ P { h }
+
+prop struct Iff<P, Q> {
+    mp: P → Q,
+    mpr: Q → P,
+}
+
+theorem iff_refl<P>(): P ↔ P { Iff::mk(mp = λ p => p, mpr = λ p => p) }
+
+struct Pair<A, B> {
+    fst: A,
+    snd: B,
+}
+
+fn Pair::swap<A, B>(p: A × B) → B × A { Pair::mk(p.snd, p.fst) }
+";
+    let formatted = format_source(defining).unwrap();
+    assert_eq!(formatted, expected);
+    assert_eq!(format_source(&formatted).unwrap(), formatted);
+
+    // Shadowed declaration inside a named namespace does not rewrite inside that namespace.
+    let shadowed = "\
+namespace Local {
+    struct Pair<A, B> {
+        a: A,
+        b: B,
+    }
+
+    fn first<A, B>(p: Pair<A, B>) → A { p.a }
+}
+
+section<A, B>(p: Pair<A, B>) {
+    fn out() → Pair<A, B> { p }
+}
+";
+    let shadowed_expected = "\
+namespace Local {
+    struct Pair<A, B> {
+        a: A,
+        b: B,
+    }
+
+    fn first<A, B>(p: Pair<A, B>) → A { p.a }
+}
+
+section<A, B>(p: A × B) {
+    fn out() → A × B { p }
+}
+";
+    assert_eq!(format_source(shadowed).unwrap(), shadowed_expected);
+    assert_eq!(format_source(shadowed_expected).unwrap(), shadowed_expected);
+
+    // Named tuples and comments survive intact.
+    let named = "fn split<A, B>(x: (left: Pair<A, B>, right: Pair<B, A>)) → Pair<A, B> { x.left }\n";
+    assert_eq!(
+        format_source(named).unwrap(),
+        "fn split<A, B>(x: (left: A × B, right: B × A)) → A × B { x.left }\n",
+    );
+    let commented = "fn f → Sort {\n    And< // left\n        P, // mid\n        Q\n    >\n}\n";
+    let commented_out = format_source(commented).unwrap();
+    assert!(commented_out.contains("// left") && commented_out.contains("// mid") && commented_out.contains("∧"), "{commented_out}");
+    assert_eq!(format_source(&commented_out).unwrap(), commented_out);
+
+    // Rule toggle via Rules::named and connectives: false.
+    let sample = "fn f(p: Pair<A, B>) → And<P, Q> { p }\n";
+    let only = Rules::named("connectives").unwrap();
+    assert_eq!(format_by(sample, &only).unwrap(), "fn f(p: A × B) → P ∧ Q { p }\n");
+    let without = Rules { connectives: false, ..Rules::ALL };
+    assert_eq!(format_by(sample, &without).unwrap(), sample);
 }

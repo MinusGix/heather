@@ -481,10 +481,11 @@ impl Elab<'_, '_> {
         tactics::err(format!("no class gives `{op}` a meaning for `{ty}`"))
     }
 
-    /// `P ∧ Q`, `P ∨ Q` and `P ↔ Q`, as the library's `And`, `Or` and `Iff`.
+    /// `P ∧ Q`, `P ∨ Q` and `P ↔ Q`, as the library's `And`, `Or` and `Iff`
+    /// (falling back to an in-scope declaration when `std::core::logic` is not loaded).
     pub(super) fn connective(&mut self, op: Binary, a: Index, b: Index, d: usize) -> Result<Option<(E, E)>> {
         let (name, symbol) = match op { Binary::Conj => ("And", "∧"), Binary::Disj => ("Or", "∨"), _ => ("Iff", "↔") };
-        let Some(id) = self.module.library("std::core::logic", name) else {
+        let Some(id) = self.module.library("std::core::logic", name).or_else(|| self.module.lookup(name)) else {
             return if op == Binary::Iff { Ok(None) } else { Err(tactics::err(format!("`{symbol}` needs `{name}` from `std::core::logic`"))) }
         };
         let (mut f, mut t) = self.global(id, None)?;
@@ -512,9 +513,10 @@ impl Elab<'_, '_> {
         Ok((x, ty))
     }
 
-    /// `A × B`, as the library's `Pair`.
+    /// `A × B`, as the library's `Pair` (falling back to an in-scope `Pair`
+    /// when `std::core::pair` is not loaded).
     pub(super) fn product(&mut self, sides: [Index; 2], d: usize) -> Result<(E, E)> {
-        let Some(id) = self.module.library(PAIR, "Pair") else { return Err(tactics::err("`×` needs `Pair` from `std::core::pair`")) };
+        let Some(id) = self.module.library(PAIR, "Pair").or_else(|| self.module.lookup("Pair")) else { return Err(tactics::err("`×` needs `Pair` from `std::core::pair`")) };
         let mut pair = self.global(id, None)?;
         for side in sides {
             let part = self.type_or_test(side, "`×` joins two types to the type of a pair", ". A product of numbers is written with `*`", d)?;
