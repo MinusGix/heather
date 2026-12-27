@@ -2556,6 +2556,9 @@ impl<'a> Elab<'a, '_> {
                     Err(missing) => self.call(*h, args, true, d).map_err(|e| missing.unwrap_or(e)),
                 }
             }
+            X::Call(h, args) if let [a, b] = args.as_slice() && self.name(*h) == Some("#") => {
+                return self.declared_binary("#", a.kind.value, b.kind.value, d);
+            }
             X::Call(..) if let Some((symbol, a, b)) = self.bit_operator(i) => return self.bitwise(symbol, a, b, None, d),
             X::Call(..) if self.raised(i).is_some() => return Err(self.nowhere(i)),
             X::Call(..) if let Some(w) = self.notated(i) => return self.notation(i, w, None, d),

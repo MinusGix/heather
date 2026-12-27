@@ -1,0 +1,35 @@
+// Tight apartness (`x # y`): positive constructive separation, dual to `x ≈ y`.
+//
+// In constructive mathematics, `¬(x ≈ y)` is too weak to produce an inverse on
+// real numbers, while `x # y` carries positive evidence that `x` and `y` lie apart.
+// Tightness (`¬(x # y) → x ≈ y`) ties `#` back to `≈`.
+export import std::algebra::ring::classes;
+export import std::core::bool;
+
+class Apartness<A: Setoid> {
+    apart as #: A → A → Sort,
+    apart_irrefl: ∀ x: A, ¬(x # x),
+    apart_symm: ∀ { x, y: A }, x # y → y # x,
+    apart_cotrans: ∀ { x, y: A }, x # y → ∀ z: A, x # z ∨ z # y,
+    apart_congr: ∀ { x, x2, y, y2: A }, x # y → x ≈ x2 → y ≈ y2 → x2 # y2,
+    tight: ∀ { x, y: A }, ¬(x # y) → x ≈ y,
+}
+
+namespace Apartness<K: Apartness> {
+    theorem not_same({ x, y: K }, h: x # y): ¬(x ≈ y) {
+        λ same => K.apart_irrefl(y, K.apart_congr(h, same, K.refl(y)))
+    }
+
+    theorem same_iff_not_apart(x, y: K): x ≈ y ↔ ¬(x # y) {
+        ⟨λ same apart => K.not_same(apart, same), λ h => K.tight(h)⟩
+    }
+
+    theorem apart_of_not_same({ x, y: K }, { d: Decide<x # y> }, h: ¬(x ≈ y)): x # y {
+        match d.dec {
+            Inl(apart) => apart,
+            Inr(not_apart) => match h(K.tight(not_apart)) {},
+        }
+    }
+}
+
+register rw Apartness::apart_congr;

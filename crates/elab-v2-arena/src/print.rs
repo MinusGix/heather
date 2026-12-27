@@ -1755,7 +1755,7 @@ impl<'a> Printer<'a> {
                 let y = if count { self.position(y).unwrap_or(y) } else { y };
                 if !count && self.both_float(x, y) {
                     // Where a module links an operator to a class, only an operand tells the type.
-                    if !matches!(op, "<" | "<=" | "≈" | "∣") && self.m.operator(op).is_none() { return (own, format!("{} {op} {}", self.term(x, l, known), self.term(y, r, true))) }
+                    if !matches!(op, "<" | "<=" | "≈" | "#" | "∣") && self.m.operator(op).is_none() { return (own, format!("{} {op} {}", self.term(x, l, known), self.term(y, r, true))) }
                     if let Some(ty) = self.float_type(x) {
                         return (own, format!("({}: {ty}) {op} {}", self.term(x, 0, true), self.term(y, r, true)))
                     }

@@ -21,21 +21,28 @@ use heather_k1::hash::{HashMap, HashSet};
 
 /// What can be known about a number, or asked.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-enum Sign { Pos, Neg, NonNeg, NonPos, Apart }
+enum Sign { Pos, Neg, NonNeg, NonPos, Apart, OrApart }
 
 impl Sign {
     /// Whether knowing this is enough.
     fn gives(self, wanted: Sign) -> bool {
         use Sign::*;
-        self == wanted || matches!((self, wanted), (Pos, NonNeg | Apart) | (Neg, NonPos | Apart))
+        self == wanted || matches!(
+            (self, wanted),
+            (Pos, NonNeg | Apart | OrApart)
+                | (Neg, NonPos | Apart | OrApart)
+                | (Apart, OrApart)
+                | (OrApart, Apart)
+        )
     }
-    fn says(self, x: &str) -> String {
+    fn says(self, x: &str, ordered: bool) -> String {
         match self {
             Sign::Pos => format!("`{x}` is above 0"),
             Sign::Neg => format!("`{x}` is below 0"),
             Sign::NonNeg => format!("`{x}` is not below 0"),
             Sign::NonPos => format!("`{x}` is not above 0"),
-            Sign::Apart => format!("`{x}` is above or below 0"),
+            Sign::Apart if !ordered => format!("`{x}` is apart from 0"),
+            Sign::Apart | Sign::OrApart => format!("`{x}` is above or below 0"),
         }
     }
 }
@@ -94,8 +101,10 @@ impl Signs {
 type Seen = HashMap<(Sign, [u64; 2]), Option<Plan>>;
 
 struct Signs {
-    o: Order,
+    o: Option<Order>,
+    carrier: Local,
     zero: Local,
+    apart: Option<Local>,
     /// Which terms are zero.
     zeros: HashMap<Local, bool>,
     r: Option<Reader>,
@@ -136,7 +145,7 @@ impl crate::Module {
         let mut given = vec![];
         while let Pi(dom, rest) = &*ty.clone() { given.push(dom.clone()); ty = rest.clone(); }
         let refuse = |why: &str| Err(err(format!("`{name}` can't be a rule of `positivity`: {why}")));
-        let Some((_, x)) = self.signed(&ty) else { return refuse("it doesn't end in `0 < x`, `x < 0`, `0 <= x`, `x <= 0` or `x < 0 ∨ 0 < x`") };
+        let Some((_, x)) = self.signed(&ty) else { return refuse("it doesn't end in `0 < x`, `x < 0`, `0 <= x`, `x <= 0`, `x # 0` or `x < 0 ∨ 0 < x`") };
         if !matches!(**x.spine().0, Const(..)) { return refuse("it is about any number, and not about an operation") }
         fn has(x: &E, y: &E) -> bool { x == y || matches!(&**x, App(f, a) if has(f, y) || has(a, y)) }
         for (i, dom) in given.iter().enumerate() {
@@ -152,8 +161,13 @@ impl crate::Module {
         let (head, args) = ty.spine();
         let [.., x, y] = &args[..] else { return None };
         let Const(id, _) = **head else { return None };
-        if self.library("std::core::logic", "Or") == Some(id) { return Some((Sign::Apart, self.signed(y)?.1)) }
+        if self.library("std::core::logic", "Or") == Some(id) { return Some((Sign::OrApart, self.signed(y)?.1)) }
         let zero = |t: &E| matches!(**t.spine().0, Const(id, _) if self.stands_for(id, "0"));
+        if self.stands_for(id, "#") {
+            return if zero(y) { Some((Sign::Apart, x.clone())) }
+                else if zero(x) { Some((Sign::Apart, y.clone())) }
+                else { None }
+        }
         let strict = self.stands_for(id, "<");
         if !strict && !self.stands_for(id, "<=") { return None }
         if zero(x) { Some((if strict { Sign::Pos } else { Sign::NonNeg }, y.clone())) }
@@ -170,6 +184,29 @@ impl crate::Module {
 }
 
 impl Elab<'_, '_> {
+    fn is_apart_relation(&self, relation: Local) -> bool {
+        matches!(self.a.head_of(relation), S::Global(id, _) if self.module.stands_for(id, "#"))
+    }
+
+    fn relation_carrier(&mut self, relation: Local) -> Result<Option<Local>> {
+        let (S::Global(own, ls), args) = self.a.head_args(relation) else { return Ok(None) };
+        if self.unpublished(own) { return Ok(None) }
+        let ty = self.a.fields(self.module, own, ls, &args)?;
+        let ty = self.a.whnf(self.module, ty, 0)?;
+        Ok(match self.a.get(ty) { S::Pi(carrier, _) => Some(carrier), _ => None })
+    }
+
+    fn flip_apart(&mut self, apart: Local, x: Local, y: Local, proof: Local) -> Result<Local> {
+        let (S::Global(proj, _), args) = self.a.head_args(apart) else { return Err(err("positivity lost its apartness")) };
+        let Some(&(class, _)) = self.module.observations.get(&proj) else { return Err(err("positivity lost its apartness")) };
+        let f = &self.module.families[&class];
+        let &inst = args.get(f.params.len()).ok_or_else(|| err("positivity lost its apartness"))?;
+        let ty = self.neutral_type(inst, 0)?;
+        let ty = self.a.whnf(self.module, ty, 0)?;
+        let (symm, _) = self.project(inst, ty, "apart_symm")?;
+        self.a.apply(symm, &[x, y, proof])
+    }
+
     pub(super) fn positivity(&mut self, goal: Local, d: usize) -> Result<Local> {
         let goal = self.a.zonk(goal)?;
         let goal = self.a.beta(goal)?;
@@ -183,18 +220,36 @@ impl Elab<'_, '_> {
         for part in self.either(goal).map_or(vec![goal], |e| e.1.to_vec()) {
             if order.is_none() { order = self.goal_order(part, 0)?; }
         }
+        if order.is_none() && let Some((relation, ..)) = self.sides(goal)? && self.is_apart_relation(relation)
+            && let Some(carrier) = self.relation_carrier(relation)? {
+            order = self.ordered_ring_of(carrier)?;
+        }
         // An `Order` alone has no 0, as that of ℕ with `std::finite::compare`.
-        let Some(o) = order.filter(Order::has_sums) else {
+        let order = order.filter(Order::has_sums);
+        let (o, carrier, zero, apart) = if let Some(o) = order {
+            let carrier = o.carrier;
+            let zero = self.order_field(&o, "zero")?.0;
+            let apart = self.declared("#", carrier)?.map(|x| x.0);
+            (Some(o), carrier, zero, apart)
+        } else if let Some((relation, ..)) = self.sides(goal)? && self.is_apart_relation(relation)
+            && let Some(carrier) = self.relation_carrier(relation)?
+            && let Some((zero, _)) = self.declared("0", carrier)? {
+            (None, carrier, zero, Some(relation))
+        } else {
             for &(proof, ty, _) in &scope { if self.a.equal_within(self.module, ty, goal) { return Ok(proof) } }
             let text = self.format_local(goal, self.ctx.len());
-            return Err(err(format!("positivity proves `0 < x`, `0 <= x`, `x < 0`, `x <= 0` and `x < 0 ∨ 0 < x` in an ordered ring, and this is `{text}`")))
+            return Err(err(format!("positivity proves `0 < x`, `0 <= x`, `x < 0`, `x <= 0`, `x # 0` and `x < 0 ∨ 0 < x` in an ordered ring, and `x # 0` in a field, and this is `{text}`")))
         };
-        let mut s = self.signs(o, scope)?;
+        let mut s = self.signs(o, carrier, zero, apart, scope)?;
+        let (goal, flipped) = if let Some(rel) = s.apart && let Some((relation, x, y)) = self.sides(goal)?
+            && self.same(relation, rel)? && self.is_zero(&mut s, x)? && !self.is_zero(&mut s, y)? {
+            (self.a.apply(rel, &[y, s.zero])?, true)
+        } else { (goal, false) };
         let found = self.sign_of(&mut s, goal)?;
         if let Some((_, x)) = found { self.rules_about(&mut s, x)?; }
         let Some((sign, x)) = found else {
             let text = self.format_local(goal, self.ctx.len());
-            return Err(err(format!("positivity proves `0 < x`, `0 <= x`, `x < 0`, `x <= 0` and `x < 0 ∨ 0 < x`, and this is `{text}`. Try `linarith`")))
+            return Err(err(format!("positivity proves `0 < x`, `0 <= x`, `x < 0`, `x <= 0`, `x # 0` and `x < 0 ∨ 0 < x`, and this is `{text}`. Try `linarith`")))
         };
         let mut ages: Vec<u64> = s.scope.iter().map(|x| x.2).collect();
         ages.sort_unstable();
@@ -203,48 +258,64 @@ impl Elab<'_, '_> {
         // The least that is enough: without `linarith` the search finds that by
         // itself. Then `linarith` can still do with less, which has to be tried.
         let least = self.sign_within(&mut s, u64::MAX, false, sign, x, d)?;
-        let needed = |s: &Signs, plan: &Plan| { let age = s.newest(plan); ages.partition_point(|&a| a < age) };
-        let mut high = least.as_ref().map_or(ages.len(), |plan| needed(&s, plan));
-        let (mut low, mut near, mut summed) = (0, true, None);
-        while low < high {
-            let mid = if near { high - 1 } else { (low + high) / 2 };
-            near = false;
-            match self.sign_within(&mut s, ages[mid], true, sign, x, d)? {
-                Some(plan) => { high = needed(&s, &plan).min(mid); summed = Some((plan, mid)); }
-                None => low = mid + 1,
+        let plan = if s.o.is_some() {
+            let needed = |s: &Signs, plan: &Plan| { let age = s.newest(plan); ages.partition_point(|&a| a < age) };
+            let mut high = least.as_ref().map_or(ages.len(), |plan| needed(&s, plan));
+            let (mut low, mut near, mut summed) = (0, true, None);
+            while low < high {
+                let mid = if near { high - 1 } else { (low + high) / 2 };
+                near = false;
+                match self.sign_within(&mut s, ages[mid], true, sign, x, d)? {
+                    Some(plan) => { high = needed(&s, &plan).min(mid); summed = Some((plan, mid)); }
+                    None => low = mid + 1,
+                }
             }
-        }
-        let plan = match (summed, least) {
-            (Some((plan, at)), _) => {
-                s.limit = ages[high];
-                // It was made with more in view, and could differ.
-                if at == high { plan } else { self.sign_within(&mut s, ages[high], true, sign, x, d)?.unwrap_or(plan) }
+            match (summed, least) {
+                (Some((plan, at)), _) => {
+                    s.limit = ages[high];
+                    // It was made with more in view, and could differ.
+                    if at == high { plan } else { self.sign_within(&mut s, ages[high], true, sign, x, d)?.unwrap_or(plan) }
+                }
+                (None, Some(plan)) => plan,
+                (None, None) => return Err(self.no_sign(&mut s, sign, x, d)?),
             }
-            (None, Some(plan)) => plan,
-            (None, None) => return Err(self.no_sign(&mut s, sign, x, d)?),
+        } else {
+            match least {
+                Some(plan) => plan,
+                None => return Err(self.no_sign(&mut s, sign, x, d)?),
+            }
         };
-        self.sign_proof(&mut s, &plan, goal, d)
+        let proof = self.sign_proof(&mut s, &plan, goal, d)?;
+        if flipped { self.flip_apart(s.apart.unwrap(), x, s.zero, proof) } else { Ok(proof) }
     }
 
-    fn signs(&mut self, o: Order, scope: Vec<(Local, Local, u64)>) -> Result<Signs> {
-        let zero = self.order_field(&o, "zero")?.0;
-        let mut s = Signs { o, zero, zeros: HashMap::default(), r: None, rules: vec![], known: vec![], scope, sums: vec![], limit: u64::MAX, arithmetic: false, seen: Seen::default() };
+    fn signs(&mut self, o: Option<Order>, carrier: Local, zero: Local, apart: Option<Local>, scope: Vec<(Local, Local, u64)>) -> Result<Signs> {
+        let mut s = Signs { o, carrier, zero, apart, zeros: HashMap::default(), r: None, rules: vec![], known: vec![], scope, sums: vec![], limit: u64::MAX, arithmetic: false, seen: Seen::default() };
         for (proof, ty, age) in s.scope.clone() {
+            if let Some(rel) = s.apart && let Some((relation, x, y)) = self.sides(ty)?
+                && self.same(relation, rel)? && self.is_zero(&mut s, x)? && !self.is_zero(&mut s, y)? {
+                let proof = self.flip_apart(rel, x, y, proof)?;
+                s.known.push(Known { sign: Sign::Apart, x: y, proof, age });
+                continue
+            }
             if let Some((sign, x)) = self.sign_of(&mut s, ty)? {
                 s.known.push(Known { sign, x, proof, age });
-                if sign == Sign::Apart { continue }
+                if matches!(sign, Sign::Apart | Sign::OrApart) { continue }
             } else if self.for_all(ty)? {
                 let made = self.rule_made(zero, None, ty)?;
                 s.rules.push(Rule { f: proof, ty, age, made, sign: None });
                 continue
             }
-            let mut facts = vec![];
-            self.facts_in(&mut s.o, proof, ty, 0, &mut facts)?;
-            for f in facts {
-                let (low, high) = (self.is_zero(&mut s, f.left)?, self.is_zero(&mut s, f.right)?);
-                if low { s.known.push(Known { sign: if f.strict { Sign::Pos } else { Sign::NonNeg }, x: f.right, proof: f.proof, age }); }
-                if high { s.known.push(Known { sign: if f.strict { Sign::Neg } else { Sign::NonPos }, x: f.left, proof: f.proof, age }); }
-                s.sums.push((f, age));
+            if let Some(mut o) = s.o.take() {
+                let mut facts = vec![];
+                self.facts_in(&mut o, proof, ty, 0, &mut facts)?;
+                s.o = Some(o);
+                for f in facts {
+                    let (low, high) = (self.is_zero(&mut s, f.left)?, self.is_zero(&mut s, f.right)?);
+                    if low { s.known.push(Known { sign: if f.strict { Sign::Pos } else { Sign::NonNeg }, x: f.right, proof: f.proof, age }); }
+                    if high { s.known.push(Known { sign: if f.strict { Sign::Neg } else { Sign::NonPos }, x: f.left, proof: f.proof, age }); }
+                    s.sums.push((f, age));
+                }
             }
         }
         s.known.sort_by_key(|k| k.age);
@@ -267,9 +338,10 @@ impl Elab<'_, '_> {
         }
         all |= used.is_empty() && s.rules.is_empty();
         let mut instances = HashMap::default();
-        for r in rules.iter().filter(|r| all || used.contains(&r.about)) {
+        for r in rules.iter().filter(|r| all || used.contains(&r.about) || (s.o.is_none() && r.sign == Sign::Apart)) {
+            if s.o.is_none() && r.sign != Sign::Apart { continue }
             let mark = self.a.mark();
-            match self.rule_here(r.id, &s.o, &mut instances) {
+            match self.rule_here(r.id, s.carrier, &mut instances) {
                 Ok((f, ty)) => { let made = self.rule_made(s.zero, Some(r.sign), ty)?; s.rules.push(Rule { f, ty, age: 0, made, sign: Some(r.sign) }); }
                 Err(e) if e.is_resource_error() => return Err(e),
                 // It is about a class that this type isn't in.
@@ -295,7 +367,7 @@ impl Elab<'_, '_> {
         for &y in args.iter() {
             if matches!(self.a.get(y), S::Var(_)) { continue }
             let Ok(ty) = self.neutral_type(y, 0) else { continue };
-            if self.same(ty, s.o.carrier)? && !self.operations_in(s, y, known, used)? { return Ok(false) }
+            if self.same(ty, s.carrier)? && !self.operations_in(s, y, known, used)? { return Ok(false) }
         }
         Ok(true)
     }
@@ -314,8 +386,9 @@ impl Elab<'_, '_> {
         if let Some((_, [_, above])) = self.either(ty) { ty = above; }
         let Some((mut relation, x, y)) = self.sides(ty)? else { return Ok(Made { written: S::Zero, computed: S::Zero }) };
         let above = match sign {
-            Some(sign) => matches!(sign, Sign::Pos | Sign::NonNeg | Sign::Apart),
-            None => { let zero = self.a.shift(zero, n)?; x == zero || self.a.equal_within(self.module, x, zero) }
+            Some(Sign::Pos | Sign::NonNeg | Sign::OrApart) => true,
+            Some(Sign::Neg | Sign::NonPos) => false,
+            Some(Sign::Apart) | None => { let zero = self.a.shift(zero, n)?; x == zero || self.a.equal_within(self.module, x, zero) }
         };
         let (mut low, x) = if above { (x, y) } else { (y, x) };
         // These two aren't about the variables of the rule. Make them now as they
@@ -330,14 +403,14 @@ impl Elab<'_, '_> {
     }
 
     /// A theorem about all types of a class, at this one.
-    fn rule_here(&mut self, id: u32, o: &Order, instances: &mut HashMap<Local, Local>) -> Result<(Local, Local)> {
+    fn rule_here(&mut self, id: u32, carrier: Local, instances: &mut HashMap<Local, Local>) -> Result<(Local, Local)> {
         let (f, ty) = self.global(id, None)?;
         let S::Pi(sort, rest) = self.a.get(ty) else { return Err(err("a sign rule is about any type of a class")) };
-        let level = self.carrier_level(o.carrier, 0)?;
+        let level = self.carrier_level(carrier, 0)?;
         let own = self.a.put(S::Sort(level))?;
         self.a.attempt(self.module, sort, own, false)?;
-        let mut ty = self.a.sub(rest, o.carrier)?;
-        let mut f = self.a.put(S::App(f, o.carrier))?;
+        let mut ty = self.a.sub(rest, carrier)?;
+        let mut f = self.a.put(S::App(f, carrier))?;
         loop {
             ty = self.a.whnf(self.module, ty, 0)?;
             let S::Pi(dom, rest) = self.a.get(ty) else { break };
@@ -374,14 +447,23 @@ impl Elab<'_, '_> {
     /// What a statement says about one number.
     fn sign_of(&mut self, s: &mut Signs, ty: Local) -> Result<Option<(Sign, Local)>> {
         if let Some((_, [below, above])) = self.either(ty) {
-            let (Some((lt, x, zero)), Some((also, low, y))) = (self.sides(below)?, self.sides(above)?) else { return Ok(None) };
-            for relation in [lt, also] { if self.relation(&mut s.o, relation)? != Some(Relation::Lt) { return Ok(None) } }
-            if !self.is_zero(s, zero)? || !self.is_zero(s, low)? { return Ok(None) }
-            return Ok((x == y || self.a.equal_within(self.module, x, y)).then_some((Sign::Apart, x)))
+            let Some(mut o) = s.o.take() else { return Ok(None) };
+            let (Some((lt, x, zero)), Some((also, low, y))) = (self.sides(below)?, self.sides(above)?) else { s.o = Some(o); return Ok(None) };
+            let ok = self.relation(&mut o, lt)? == Some(Relation::Lt) && self.relation(&mut o, also)? == Some(Relation::Lt);
+            s.o = Some(o);
+            if !ok || !self.is_zero(s, zero)? || !self.is_zero(s, low)? { return Ok(None) }
+            return Ok((x == y || self.a.equal_within(self.module, x, y)).then_some((Sign::OrApart, x)))
         }
         if matches!(self.a.get(ty), S::Id(..) | S::Pi(..)) { return Ok(None) }
         let Some((relation, x, y)) = self.sides(ty)? else { return Ok(None) };
-        let strict = match self.relation(&mut s.o, relation)? {
+        if let Some(apart) = s.apart && self.same(relation, apart)? {
+            if self.is_zero(s, y)? { return Ok(Some((Sign::Apart, x))) }
+            return Ok(None)
+        }
+        let Some(mut o) = s.o.take() else { return Ok(None) };
+        let rel = self.relation(&mut o, relation)?;
+        s.o = Some(o);
+        let strict = match rel {
             Some(Relation::Lt) => true,
             Some(Relation::Le) => false,
             _ => return Ok(None),
@@ -397,7 +479,7 @@ impl Elab<'_, '_> {
         (s.limit, s.arithmetic) = (limit, arithmetic);
         s.seen.clear();
         // It lasts, and what is tried is undone.
-        if arithmetic && s.r.is_none() { s.r = self.reader(s.o.same)?; }
+        if arithmetic && s.r.is_none() && let Some(o) = &s.o { s.r = self.reader(o.same)?; }
         self.find_sign(s, sign, x, d)
     }
 
@@ -406,7 +488,7 @@ impl Elab<'_, '_> {
     fn trying<T>(&mut self, s: &mut Signs, f: impl FnOnce(&mut Self, &mut Signs) -> Result<T>) -> Result<std::result::Result<T, Box<Error>>> {
         let end = self.a.term_count();
         let result = self.undoing(|_| true, |el| f(el, s));
-        s.o.seen.retain(|x, _| x.index() < end);
+        if let Some(o) = &mut s.o { o.seen.retain(|x, _| x.index() < end); }
         s.zeros.retain(|x, _| x.index() < end);
         result
     }
@@ -456,7 +538,7 @@ impl Elab<'_, '_> {
             if best.as_ref().is_none_or(|b| age < b.0) { best = Some((age, plan)); }
         }
         if !s.arithmetic { return Ok(best.map(|b| b.1)) }
-        let sides = if sign == Sign::Apart { &[Sign::Pos, Sign::Neg][..] } else { &[sign][..] };
+        let sides = if matches!(sign, Sign::Apart | Sign::OrApart) { &[Sign::Pos, Sign::Neg][..] } else { &[sign][..] };
         for &side in sides {
             let found = self.trying(s, |el, s| el.sum_sign(s, side, x, d))?;
             match found {
@@ -520,12 +602,13 @@ impl Elab<'_, '_> {
             Sign::Pos => Goal::Lt(s.zero, x),
             Sign::Neg => Goal::Lt(x, s.zero),
             Sign::NonNeg => Goal::Le(s.zero, x),
-            Sign::NonPos | Sign::Apart => Goal::Le(x, s.zero),
+            Sign::NonPos | Sign::Apart | Sign::OrApart => Goal::Le(x, s.zero),
         };
+        let o = s.o.as_ref().ok_or_else(|| err("positivity needs a ring, and this order has none"))?;
         let mut r = s.r.take().ok_or_else(|| err("positivity needs a ring, and this order has none"))?;
         r.start_over(false);
         let facts: Vec<_> = s.sums.iter().filter(|f| f.1 <= s.limit).map(|f| f.0.clone()).collect();
-        let result = self.sum(&s.o, &mut r, goal, &facts, d).and_then(|x| x.ok_or_else(|| err("no sum")));
+        let result = self.sum(o, &mut r, goal, &facts, d).and_then(|x| x.ok_or_else(|| err("no sum")));
         r.forget();
         s.r = Some(r);
         result
@@ -549,34 +632,42 @@ impl Elab<'_, '_> {
             Plan::Exact(_) | Plan::Omega => unreachable!(),
         };
         if own == sign { return Ok(proof) }
+        let o = s.o.as_ref().ok_or_else(|| err("positivity lost its order"))?;
         match (own, sign) {
-            (Sign::Pos, Sign::NonNeg) => Ok(self.order_law(&s.o, "le_of_lt", &[s.zero, x, proof])?.0),
-            (Sign::Neg, Sign::NonPos) => Ok(self.order_law(&s.o, "le_of_lt", &[x, s.zero, proof])?.0),
-            _ => {
+            (Sign::Pos, Sign::NonNeg) => Ok(self.order_law(o, "le_of_lt", &[s.zero, x, proof])?.0),
+            (Sign::Neg, Sign::NonPos) => Ok(self.order_law(o, "le_of_lt", &[x, s.zero, proof])?.0),
+            (Sign::Pos, Sign::Apart) => Ok(self.order_law(o, "apart_of_pos", &[x, proof])?.0),
+            (Sign::Neg, Sign::Apart) => Ok(self.order_law(o, "apart_of_neg", &[x, proof])?.0),
+            (Sign::OrApart, Sign::Apart) => Ok(self.order_law(o, "apart_of_or", &[x, proof])?.0),
+            (Sign::Apart, Sign::OrApart) => Ok(self.order_law(o, "lt_of_apart_zero", &[x, proof])?.0),
+            (Sign::Pos | Sign::Neg, Sign::OrApart) => {
                 let Some((S::Global(or, levels), [below, above])) = self.either(ty) else { return Err(err("positivity lost its goal")) };
                 let side = self.module.families[&or].constructors().start + u32::from(own == Sign::Pos);
                 let f = self.a.put(S::Global(side, levels))?;
                 self.a.apply(f, &[below, above, proof])
             }
+            _ => Err(err("positivity lost its goal")),
         }
     }
 
     /// Which part of the number nothing is known about.
     fn no_sign(&mut self, s: &mut Signs, sign: Sign, x: Local, d: usize) -> Result<Box<Error>> {
         s.limit = u64::MAX;
-        s.arithmetic = true;
+        s.arithmetic = s.o.is_some();
         s.seen.clear();
-        let other = match sign { Sign::Pos | Sign::NonNeg => Sign::Neg, Sign::Neg | Sign::NonPos => Sign::Pos, Sign::Apart => sign };
-        if other != sign && self.find_sign(s, other, x, d)?.is_some() {
+        let other = match sign { Sign::Pos | Sign::NonNeg => Sign::Neg, Sign::Neg | Sign::NonPos => Sign::Pos, Sign::Apart | Sign::OrApart => sign };
+        if s.o.is_some() && other != sign && self.find_sign(s, other, x, d)?.is_some() {
             let x = self.format_local(x, self.ctx.len());
-            return Ok(err(format!("it is the other way around: {}", other.says(&x))))
+            return Ok(err(format!("it is the other way around: {}", other.says(&x, true))))
         }
         self.missing_sign(s, sign, x, d, 0).map(err)
     }
 
     fn negates(&mut self, s: &Signs, x: Local) -> Result<bool> {
         let S::App(f, _) = self.a.get(x) else { return Ok(false) };
-        let neg = self.order_field(&s.o, "neg")?.0;
+        let neg = if let Some(o) = &s.o { self.order_field(o, "neg")?.0 }
+            else if let Some((neg, _)) = self.declared(crate::declared::NEGATE, s.carrier)? { neg }
+            else { return Ok(false) };
         Ok(self.a.equal_within(self.module, f, neg))
     }
 
@@ -609,10 +700,11 @@ impl Elab<'_, '_> {
         }
         if let Some((_, text)) = best { return Ok(text) }
         let part = self.format_local(x, self.ctx.len());
-        if self.is_zero(s, x)? { return Ok(if sign == Sign::Apart { "this is 0, and 0 has no inverse".into() } else { format!("this is 0, and not {}", if sign == Sign::Pos { "above it" } else { "below it" }) }) }
-        let mut text = format!("nothing here says that {}", sign.says(&part));
+        let ordered = s.o.is_some();
+        if self.is_zero(s, x)? { return Ok(if matches!(sign, Sign::Apart | Sign::OrApart) { "this is 0, and 0 has no inverse".into() } else { format!("this is 0, and not {}", if sign == Sign::Pos { "above it" } else { "below it" }) }) }
+        let mut text = format!("nothing here says that {}", sign.says(&part, ordered));
         for known in &s.known {
-            if self.a.equal_within(self.module, known.x, x) { text += &format!(", only that {}", known.sign.says("it").replace('`', "")); break }
+            if self.a.equal_within(self.module, known.x, x) { text += &format!(", only that {}", known.sign.says("it", ordered).replace('`', "")); break }
         }
         Ok(text)
     }

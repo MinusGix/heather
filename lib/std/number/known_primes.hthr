@@ -1,6 +1,6 @@
 // Large primes that programs count with. Each has a certificate that `scripts/prime-certificate` found.
 //
-//     inst fn field → DecidableField<Mod(2 ^ 255 - 19)> { Mod::decidable_field(Prime::curve25519) }
+//     inst fn field → Field<Mod(2 ^ 255 - 19)> { Mod::field(Prime::curve25519) }
 //
 // makes a field of the numbers mod such a prime, and `Prime::curve25519.mul_pow(h)` says that `x ^ (p - 2)` is the inverse of `x`.
 export import self::certificate;

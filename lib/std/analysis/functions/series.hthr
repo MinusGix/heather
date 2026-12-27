@@ -9,7 +9,7 @@ fn exp_term<K: OrderedField>(n: ℕ, x: K) → K { inv_factorial<K>(n) * x ^ n }
 
 namespace exp_term<K: OrderedField>({ x, r: K }) {
     theorem step(n: ℕ): exp_term(Succ(n), x) * K.of_nat(Succ(n)) ≈ exp_term(n, x) * x {
-        by ring(K.mul_inv(K.of_nat(Succ(n)), Inr(K.of_nat_succ_pos(n))))
+        by ring(K.mul_inv(K.of_nat(Succ(n)), K.apart_of_pos(K.of_nat_succ_pos(n))))
     }
 
     theorem factorial_pos(n: ℕ): 0 < inv_factorial<K>(n) {
@@ -30,7 +30,7 @@ namespace exp_term<K: OrderedField>({ x, r: K }) {
         exp_term(Succ(n), r) + exp_term(Succ(n), r) <= exp_term(n, r)
     {
         let pos: 0 < K.of_nat(Succ(n)) := K.of_nat_succ_pos(n);
-        let i := K.inv(K.of_nat(Succ(n)), Inr(pos));
+        let i := K.inv(K.of_nat(Succ(n)), K.apart_of_pos(pos));
         have share: (r + r) * i <= 1 := K.le_congr(K.mul_le(h, K.le_of_lt(K.inv_pos(pos))), K.refl(_), K.mul_inv(_, _));
         K.le_congr(K.mul_le(share, nonneg(hr, n)), by ring, by ring)
     }

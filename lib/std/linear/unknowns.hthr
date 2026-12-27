@@ -65,7 +65,7 @@ theorem Matrix::other_rows<K: Semiring>(
 }
 
 // `x` isn't 0, since one of its entries is 1.
-theorem Matrix::more_unknowns<K: CommRing + DecidableField>({ m, n: ℕ }, A: Matrix<K, m, n>, more: m < n):
+theorem Matrix::more_unknowns<K: Field + Decidable(#)>({ m, n: ℕ }, A: Matrix<K, m, n>, more: m < n):
     ∃ x: Vector<K, n>, A * x ≈ 0 ∧ ∃ j: ℕ, ∃ inside: j < n, x[j] ≈ 1
 {
     match n generalizing (m, A) {
@@ -129,7 +129,7 @@ theorem Matrix::zero_of_left_inverse<K: Semiring>(
 }
 
 // Nothing but 0 becomes 0, so there can't be more columns than rows.
-theorem Matrix::left_inverse_size<K: CommRing + DecidableField>(
+theorem Matrix::left_inverse_size<K: Field + Decidable(#)>(
     { m, n: ℕ }, A: Matrix<K, m, n>, B: Matrix<K, n, m>,
     left: B * A ≈ Matrix::identity,
 ): n <= m {
@@ -142,7 +142,7 @@ theorem Matrix::left_inverse_size<K: CommRing + DecidableField>(
     }
 }
 
-theorem Matrix::inverse_is_square<K: CommRing + DecidableField>(
+theorem Matrix::inverse_is_square<K: Field + Decidable(#)>(
     { m, n: ℕ }, A: Matrix<K, m, n>, B: Matrix<K, n, m>,
     left: B * A ≈ Matrix::identity,
     right: A * B ≈ Matrix::identity,

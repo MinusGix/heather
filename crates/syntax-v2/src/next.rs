@@ -138,7 +138,7 @@ pub(crate) fn respelled(ast: &Ast<'_>, source: &str, rules: &Rules) -> Vec<(Span
             for [claim, _] in &steps.as_chunks::<2>().0[1..] {
                 let at = places.at(claim.span.start);
                 let sign = ast.tokens[at];
-                if matches!(sign.kind, Assign | Eq | Ne | Lt | Le | Gt | Ge | Approx | Iff | Divides | Arrow) || &source[sign.span] == "⊆" {
+                if matches!(sign.kind, Assign | Eq | Ne | Lt | Le | Gt | Ge | Approx | Iff | Divides | Arrow) || matches!(&source[sign.span], "⊆" | "#") {
                     edits.push((sign.span, format!("_ {}", &source[sign.span])));
                 }
             }

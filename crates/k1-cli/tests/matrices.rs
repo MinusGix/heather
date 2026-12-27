@@ -50,7 +50,7 @@ fn Line::of<K: Semiring>({ n: ℕ }, xs: List<K>) → Line(K, n) { Grid { rows: 
 
 instance<K: Semiring, n: ℕ> Operator::FromList<Line(K, n), K> { from_list := λ xs _ => Line::of(xs) }
 
-fn shown<K: CommRing + DecidableField>({ m, n: ℕ }, A: Grid<K, m, n>, b: Line(K, m)) → Bool { true }
+fn shown<K: Field + Decidable(#) + Short>({ m, n: ℕ }, A: Grid<K, m, n>, b: Line(K, m)) → Bool { true }
 ";
     let wrong = "instance<K: Semiring, m, n: ℕ> Operator::FromList<Grid<K, m, n>, List<K>> { from_list := λ rows _ => Grid { rows: rows } }\n";
     let rest = |rows: &str| format!("fn orders → Grid<Rat, 2, 2> {{ {rows} }}\ntheorem two_lines: shown(orders, [17, 19]) = true {{ Refl() }}\n");

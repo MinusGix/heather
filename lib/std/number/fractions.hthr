@@ -89,13 +89,6 @@ theorem Rat::reduced_shortest(x: Rat): Coprime(x.reduced().num.natAbs(), x.reduc
     Coprime::quotients(by omega)
 }
 
-inst fn Rat::decidable_field → DecidableField<Rat> {
-    DecidableField {
-        one_ne_zero: λ h => by linarith,
-        inverse: λ x => match same_dec(x, rzero()) {
-            Inl(zero) => Inl(zero),
-            Inr(other) => Inr(⟨x.recip(), mul_recip(x, other)⟩),
-        },
-        short: λ x => ⟨x.reduced(), x.reduced_same⟩,
-    }
+inst fn Rat::short → Short<Rat> {
+    Short { short: λ x => ⟨x.reduced(), x.reduced_same⟩ }
 }

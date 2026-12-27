@@ -69,7 +69,7 @@ namespace Matrix<K>({ m, n: ℕ }) {
 }
 
 // `solve` for several right sides at once, the columns of `B`.
-fn Matrix::solve_all<K: CommRing + DecidableField>(
+fn Matrix::solve_all<K: Field + Decidable(#) + Short>(
     { m, n, p: ℕ },
     A: Matrix<K, m, n>,
     B: Matrix<K, m, p>,
@@ -119,7 +119,7 @@ theorem only_zero<K: CommRing>(collapse: (1: K) ≈ 0, x: K): x ≈ 0 {
 }
 
 // If `A * B` is the identity, `B * A` is, too.
-theorem Matrix::other_side<K: CommRing + DecidableField>(
+theorem Matrix::other_side<K: Field + Decidable(#) + Short>(
     { n: ℕ }, A, B: Matrix<K, n, n>,
     right: A * B ≈ Matrix::identity,
 ): B * A ≈ Matrix::identity {
@@ -162,7 +162,7 @@ inductive Inverse<K: CommRing, n: ℕ>(A: Matrix<K, n, n>) {
     none(y: Vector<K, n>, gone: Aᵀ * y ≈ 0, j: ℕ, inside: j < n, one: y[j] ≈ 1),
 }
 
-fn Matrix::inverse<K: CommRing + DecidableField>({ n: ℕ }, A: Matrix<K, n, n>) → Inverse<K, n>(A) {
+fn Matrix::inverse<K: Field + Decidable(#) + Short>({ n: ℕ }, A: Matrix<K, n, n>) → Inverse<K, n>(A) {
     match A.solve_all(Matrix::identity) {
         Inl(⟨B, right⟩) => Inverse::found(B, right, A.other_side(B, right)),
         Inr(⟨y, gone, j, inside, one⟩) =>
@@ -184,7 +184,7 @@ theorem Inverse::none_is_right<K: CommRing>(
 }
 
 // With an inverse, `A * x ≈ b` has one solution, and here it is.
-theorem Matrix::solution_iff<K: CommRing + DecidableField>(
+theorem Matrix::solution_iff<K: Field + Decidable(#) + Short>(
     { n: ℕ }, A, B: Matrix<K, n, n>,
     inverse: A * B ≈ Matrix::identity,
     x, b: Vector<K, n>,

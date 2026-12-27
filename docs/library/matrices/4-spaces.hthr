@@ -21,21 +21,25 @@ class Space<V, K: CommRing> extends Setoid<V>, AddCommMonoid<V> {
 namespace Space<K: CommRing, V: Space<K>> {
     theorem zero_vector_scale(c: K): (0: V).scale(c) ≈ 0 {
         calc {
-            (0: V).scale(c) ≈ ((0: V).scale((0: K))).scale(c) := V.scale_congr(V.symm(V.scale_zero(0)), K.refl(c)),
-            ≈ (0: V).scale(0 * c) := V.scale_scale(0, 0, c),
-            ≈ (0: V).scale((0: K)) := V.scale_congr(V.refl(0), K.zero_mul(c)),
-            ≈ 0 := V.scale_zero(0),
+            (0: V).scale(c) ≈ (0: V).scale((0: K)).scale(c) := V.scale_congr(V.symm(V.scale_zero(0)), K.refl(c)),
+            _ ≈ (0: V).scale(0 * c) := V.scale_scale(0, 0, c),
+            _ ≈ (0: V).scale((0: K)) := V.scale_congr(V.refl(0), K.zero_mul(c)),
+            _ ≈ 0 := V.scale_zero(0),
         }
     }
 
-    theorem sum_scale(n: ℕ, v: (i: ℕ) → i < n → V, c: K): V.sum(n, v).scale(c) ≈ V.sum(n, λ i low => v(i, low).scale(c)) {
+    theorem sum_scale(n: ℕ, v: (i: ℕ) → i < n → V, c: K):
+        V.sum(n, v).scale(c) ≈ V.sum(n, λ i low => v(i, low).scale(c))
+    {
         match n {
             0 => zero_vector_scale(c),
             m + 1 with (before) => V.trans(V.add_scale(_, _, c), V.add_congr(before(_), V.refl)),
         }
     }
 
-    theorem scale_sum(n: ℕ, v: V, c: (i: ℕ) → i < n → K): v.scale(K.sum(n, c)) ≈ V.sum(n, λ i low => v.scale(c(i, low))) {
+    theorem scale_sum(n: ℕ, v: V, c: (i: ℕ) → i < n → K):
+        v.scale(K.sum(n, c)) ≈ V.sum(n, λ i low => v.scale(c(i, low)))
+    {
         match n {
             0 => V.scale_zero(v),
             m + 1 with (before) => V.trans(V.scale_add(v, _, _), V.add_congr(before(_), V.refl)),
@@ -64,30 +68,36 @@ theorem combine_mul<K: CommRing, V: Space<K>>(e: List<V>, { n: ℕ }, A: Matrix<
             rw(Matrix::apply_at);
             Space::scale_sum(n, e[i], _)
         }),
-        ≈ ∑ j < n, ∑ i < m, e[i].scale(A[i, j] * x[j]) := V.sum_swap(m, n, λ i row j column => e[i].scale(A[i, j] * x[j])),
-        ≈ ∑ j < n, ∑ i < m, (e[i].scale(A[i, j])).scale(x[j]) := V.sum_congr(n, λ j _ => V.sum_congr(m, λ i _ => V.symm(V.scale_scale))),
-        ≈ ∑ j < n, (∑ i < m, e[i].scale(A[i, j])).scale(x[j]) := V.sum_congr(n, λ j _ => V.symm(Space::sum_scale(m, _, _))),
+        _ ≈ ∑ j < n, ∑ i < m, e[i].scale(A[i, j] * x[j]) := V.sum_swap(m, n, λ i row j column => e[i].scale(A[i, j] * x[j])),
+        _ ≈ ∑ j < n, ∑ i < m, e[i].scale(A[i, j]).scale(x[j]) := V.sum_congr(n, λ j _ => V.sum_congr(m, λ i _ => V.symm(V.scale_scale))),
+        _ ≈ ∑ j < n, (∑ i < m, e[i].scale(A[i, j])).scale(x[j]) := V.sum_congr(n, λ j _ => V.symm(Space::sum_scale(m, _, _))),
     }
 }
 
-theorem combine_congr<K: CommRing, V: Space<K>>(e: List<V>, { x, y: Vector<K, e.len()> }, h: x ≈ y): combine(e, x) ≈ combine(e, y) { V.sum_congr(e.len(), λ j low => V.scale_congr(V.refl, h(j, low))) }
+theorem combine_congr<K: CommRing, V: Space<K>>(
+    e: List<V>, { x, y: Vector<K, e.len()> },
+    h: x ≈ y,
+): combine(e, x) ≈ combine(e, y) {
+    V.sum_congr(e.len(), λ j low => V.scale_congr(V.refl, h(j, low)))
+}
 
 register rw combine_congr;
 
 theorem combine_zero<K: CommRing, V: Space<K>>(e: List<V>): combine(e, (0: Vector<K, e.len()>)) ≈ 0 {
-    V.sum_zero(e.len(), λ j low => {
-        rw(Vector::zero_at);
-        V.scale_zero
-    })
+    V.sum_zero(e.len(), λ j low => { rw(Vector::zero_at); V.scale_zero })
 }
 
 namespace Basis<K: CommRing, V: Space<K>>({ e: List<V> }) {
     fn coordinates(h: Basis<K, V>(e), v: V) → Vector<K, e.len()> { h.spans(v).witness }
 
     // The matrix of `v(0), …, v(n - 1)`: column `j` has the coordinates of `v(j)`.
-    fn matrix(h: Basis<K, V>(e), { n: ℕ }, v: (j: ℕ) → j < n → V) → Matrix<K, e.len(), n> { Matrix::build(λ i j row column => (h.coordinates(v(j, column)))[i]) }
+    fn matrix(h: Basis<K, V>(e), { n: ℕ }, v: (j: ℕ) → j < n → V) → Matrix<K, e.len(), n> {
+        Matrix::build(λ i j row column => (h.coordinates(v(j, column)))[i])
+    }
 
-    theorem matrix_right(h: Basis<K, V>(e), { n: ℕ }, v: (j: ℕ) → j < n → V, x: Vector<K, n>): combine(e, h.matrix(v) * x) ≈ V.sum(n, λ j low => v(j, low).scale(x[j])) {
+    theorem matrix_right(h: Basis<K, V>(e), { n: ℕ }, v: (j: ℕ) → j < n → V, x: Vector<K, n>):
+        combine(e, h.matrix(v) * x) ≈ V.sum(n, λ j low => v(j, low).scale(x[j]))
+    {
         V.trans(combine_mul(e, h.matrix(v), x), V.sum_congr(n, λ j column => {
             have coordinates: (∑ i < e.len(), e[i].scale((h.matrix(v))[i, j])) ≈ combine(e, h.coordinates(v(j, column))) := V.sum_congr(e.len(), λ i row => {
                 rw(Matrix::build_at);
@@ -102,7 +112,10 @@ namespace Basis<K: CommRing, V: Space<K>>({ e: List<V> }) {
 
 // `m` elements span the space, and there are more in `f`. Then `A * x ≈ 0` has an answer apart from 0, for the matrix `A` that says how `f` is made of
 // them, and the combination of `f` with the numbers `x` is 0.
-theorem Basis::not_longer<K: CommRing + DecidableField, V: Space<K>>({ e, f: List<V> }, he: Basis<K, V>(e), hf: Basis<K, V>(f)): f.len() <= e.len() {
+theorem Basis::not_longer<K: Field + Decidable(#), V: Space<K>>(
+    { e, f: List<V> },
+    he: Basis<K, V>(e), hf: Basis<K, V>(f),
+): f.len() <= e.len() {
     if more: e.len() < f.len() {
         let A: Matrix<K, e.len(), f.len()> := he.matrix(λ j low => f[j]);
         have ⟨x, gone, j, inside, one⟩ := A.more_unknowns(more);
@@ -110,11 +123,16 @@ theorem Basis::not_longer<K: CommRing + DecidableField, V: Space<K>>({ e, f: Lis
         rw(gone, combine_zero) in nothing;
         have zero: x[j] ≈ 0 := K.trans(hf.independent(x, V.symm(nothing), j, inside), K.same_of_eq(Vector::zero_at));
         false_elim(K.one_ne_zero(K.trans(K.symm(one), zero)))
-    } else { by omega }
+    } else {
+        by omega
+    }
 }
 
 // Two bases have the same number of elements. That number is the dimension.
-theorem Basis::same_length<K: CommRing + DecidableField, V: Space<K>>({ e, f: List<V> }, he: Basis<K, V>(e), hf: Basis<K, V>(f)): e.len() = f.len() {
+theorem Basis::same_length<K: Field + Decidable(#), V: Space<K>>(
+    { e, f: List<V> },
+    he: Basis<K, V>(e), hf: Basis<K, V>(f),
+): e.len() = f.len() {
     have less := he.not_longer(hf);
     have more := hf.not_longer(he);
     by omega
@@ -122,7 +140,10 @@ theorem Basis::same_length<K: CommRing + DecidableField, V: Space<K>>({ e, f: Li
 
 fn Dimension<K: CommRing, V: Space<K>>(n: ℕ) → Sort { ∃ e: List<V>, e.len() = n ∧ Basis<K, V>(e) }
 
-theorem Dimension::unique<K: CommRing + DecidableField, V: Space<K>>({ m, n: ℕ }, h: Dimension<K, V>(m), g: Dimension<K, V>(n)): m = n {
+theorem Dimension::unique<K: Field + Decidable(#), V: Space<K>>(
+    { m, n: ℕ },
+    h: Dimension<K, V>(m), g: Dimension<K, V>(n),
+): m = n {
     let ⟨e, m_is, he⟩ := h;
     let ⟨f, n_is, hf⟩ := g;
     have same := he.same_length(hf);
@@ -141,12 +162,14 @@ namespace Linear<K: CommRing, V: Space<K>, W: Space<K>>({ map: V → W }) {
     theorem zero(h: Linear<K, V, W>(map)): map(0) ≈ 0 {
         calc {
             map(0) ≈ map((0: V).scale((0: K))) := h.congr(V.symm(V.scale_zero(0))),
-            ≈ map(0).scale((0: K)) := h.scale(0, 0),
-            ≈ 0 := W.scale_zero,
+            _ ≈ map(0).scale((0: K)) := h.scale(0, 0),
+            _ ≈ 0 := W.scale_zero,
         }
     }
 
-    theorem sum(h: Linear<K, V, W>(map), n: ℕ, v: (i: ℕ) → i < n → V): map(V.sum(n, v)) ≈ W.sum(n, λ i low => map(v(i, low))) {
+    theorem sum(h: Linear<K, V, W>(map), n: ℕ, v: (i: ℕ) → i < n → V):
+        map(V.sum(n, v)) ≈ W.sum(n, λ i low => map(v(i, low)))
+    {
         match n {
             0 => h.zero,
             m + 1 with (before) => W.trans(h.add, W.add_congr(before(_), W.refl)),
@@ -154,16 +177,25 @@ namespace Linear<K: CommRing, V: Space<K>, W: Space<K>>({ map: V → W }) {
     }
 
     // Column `j` says where the element `j` of the basis goes.
-    fn matrix(h: Linear<K, V, W>(map), { e: List<V> }, he: Basis<K, V>(e), { f: List<W> }, hf: Basis<K, W>(f)) → Matrix<K, f.len(), e.len()> { hf.matrix(λ j low => map(e[j])) }
+    fn matrix(
+        h: Linear<K, V, W>(map),
+        { e: List<V> },
+        he: Basis<K, V>(e),
+        { f: List<W> },
+        hf: Basis<K, W>(f),
+    ) → Matrix<K, f.len(), e.len()> {
+        hf.matrix(λ j low => map(e[j]))
+    }
 
     // A linear map is a matrix.
-    theorem is_matrix(h: Linear<K, V, W>(map), { e: List<V> }, he: Basis<K, V>(e), { f: List<W> }, hf: Basis<K, W>(f), x: Vector<K, e.len()>):
-        map(combine(e, x)) ≈ combine(f, h.matrix(he, hf) * x)
-    {
+    theorem is_matrix(
+        h: Linear<K, V, W>(map), { e: List<V> }, he: Basis<K, V>(e), { f: List<W> }, hf: Basis<K, W>(f),
+        x: Vector<K, e.len()>,
+    ): map(combine(e, x)) ≈ combine(f, h.matrix(he, hf) * x) {
         calc {
             map(combine(e, x)) ≈ ∑ j < e.len(), map(e[j].scale(x[j])) := h.sum(e.len(), _),
-            ≈ ∑ j < e.len(), map(e[j]).scale(x[j]) := W.sum_congr(e.len(), λ j _ => h.scale),
-            ≈ combine(f, h.matrix(he, hf) * x) := W.symm(hf.matrix_right(λ j low => map(e[j]), x)),
+            _ ≈ ∑ j < e.len(), map(e[j]).scale(x[j]) := W.sum_congr(e.len(), λ j _ => h.scale),
+            _ ≈ combine(f, h.matrix(he, hf) * x) := W.symm(hf.matrix_right(λ j low => map(e[j]), x)),
         }
     }
 }
@@ -174,10 +206,7 @@ namespace Linear<K: CommRing, V: Space<K>, W: Space<K>>({ map: V → W }) {
 inst fn Vector::space<K: CommRing, n: ℕ> → Space<Vector<K, n>, K> {
     Space {
         scale: Vector::times,
-        scale_congr: λ v w c d h g i inside => {
-            rw(Vector::times_at, Vector::times_at);
-            K.mul_congr(h(i, inside), g)
-        },
+        scale_congr: λ v w c d h g i inside => { rw(Vector::times_at, Vector::times_at); K.mul_congr(h(i, inside), g) },
         add_scale: λ v w c i inside => {
             rw(Vector::times_at, Vector::add_at, Vector::add_at, Vector::times_at, Vector::times_at);
             K.add_mul
@@ -186,28 +215,18 @@ inst fn Vector::space<K: CommRing, n: ℕ> → Space<Vector<K, n>, K> {
             rw(Vector::times_at, Vector::add_at, Vector::times_at, Vector::times_at);
             K.mul_add
         },
-        scale_scale: λ v c d i inside => {
-            rw(Vector::times_at, Vector::times_at, Vector::times_at);
-            K.mul_assoc
-        },
-        scale_one: λ v i inside => {
-            rw(Vector::times_at);
-            K.mul_one
-        },
-        scale_zero: λ v i inside => {
-            rw(Vector::times_at, Vector::zero_at);
-            K.mul_zero
-        },
+        scale_scale: λ v c d i inside => { rw(Vector::times_at, Vector::times_at, Vector::times_at); K.mul_assoc },
+        scale_one: λ v i inside => { rw(Vector::times_at); K.mul_one },
+        scale_zero: λ v i inside => { rw(Vector::times_at, Vector::zero_at); K.mul_zero },
     }
 }
 
-theorem Vector::sum_at<K: CommRing>({ n: ℕ }, c: ℕ, v: (k: ℕ) → k < c → Vector<K, n>, i: ℕ, inside: i < n): (AddCommMonoid::sum<Vector<K, n>>(c, v))[i] = K.sum(c, λ k low => (v(k, low))[i]) {
+theorem Vector::sum_at<K: CommRing>({ n: ℕ }, c: ℕ, v: (k: ℕ) → k < c → Vector<K, n>, i: ℕ, inside: i < n):
+    (AddCommMonoid::sum<Vector<K, n>>(c, v))[i] = K.sum(c, λ k low => (v(k, low))[i])
+{
     match c {
         0 => Vector::zero_at,
-        d + 1 with (before) => {
-            rw(Vector::add_at, before(_));
-            Refl()
-        },
+        d + 1 with (before) => { rw(Vector::add_at, before(_)); Refl() },
     }
 }
 
@@ -216,26 +235,28 @@ fn Vector::units<K: CommRing, n: ℕ> → List<Vector<K, n>> { List::build(n, λ
 
 theorem Vector::units_len<K: CommRing, n: ℕ>: (Vector::units<K, n>).len() = n { List::len_build(n, _) }
 
-theorem Vector::combine_units<K: CommRing>({ n: ℕ }, x: Vector<K, (Vector::units<K, n>).len()>, i: ℕ, inside: i < n, there: i < (Vector::units<K, n>).len()): (combine(Vector::units<K, n>, x))[i] ≈ x[i] {
+theorem Vector::combine_units<K: CommRing>(
+    { n: ℕ }, x: Vector<K, (Vector::units<K, n>).len()>, i: ℕ,
+    inside: i < n,
+    there: i < (Vector::units<K, n>).len(),
+): (combine(Vector::units<K, n>, x))[i] ≈ x[i] {
     let units := Vector::units<K, n>;
     have size: units.len() = n := Vector::units_len;
     have term: ((k: ℕ) → (low: k < units.len()) → (units[k].scale(x[k]))[i] = (if i = k { (1: K) } else { 0 }) * x[k]) := λ k low => {
-        have unit: units[k] = Vector::single(k, 1) := at_of_nth(units, k, low, _, List::nth_build(n, λ j _ => Vector::single<K>(j, 1), k, by omega));
+        have unit: units[k] = Vector::single(k, 1) :=
+            at_of_nth(units, k, low, _, List::nth_build(n, λ j _ => Vector::single<K>(j, 1), k, by omega));
         rw(Vector::times_at, unit, Vector::build_at);
         Refl()
     };
     calc {
         (combine(units, x))[i] ≈ ∑ k < units.len(), (units[k].scale(x[k]))[i] := K.same_of_eq(Vector::sum_at(units.len(), _, i, inside)),
-        ≈ ∑ k < units.len(), (if i = k { (1: K) } else { 0 }) * x[k] := K.sum_congr(units.len(), λ k low => K.same_of_eq(term(k, low))),
-        ≈ (if i = i { (1: K) } else { 0 }) * x[i] := K.sum_single(i, there, λ k low other => {
+        _ ≈ ∑ k < units.len(), (if i = k { (1: K) } else { 0 }) * x[k] := K.sum_congr(units.len(), λ k low => K.same_of_eq(term(k, low))),
+        _ ≈ (if i = i { (1: K) } else { 0 }) * x[i] := K.sum_single(i, there, λ k low other => {
             have apart: ¬(i = k) := λ same => other(by omega);
             rw(Condition::skipped(apart));
             K.zero_mul
         }),
-        ≈ x[i] := {
-            rw(Condition::taken(Refl(i)));
-            K.one_mul
-        },
+        _ ≈ x[i] := { rw(Condition::taken(Refl(i))); K.one_mul },
     }
 }
 
@@ -253,7 +274,9 @@ fn Vector::basis<K: CommRing, n: ℕ> → Basis<K, Vector<K, n>>(Vector::units) 
     }
 }
 
-theorem Vector::dimension<K: CommRing, n: ℕ>: Dimension<K, Vector<K, n>>(n) { ⟨Vector::units, Vector::units_len, Vector::basis⟩ }
+theorem Vector::dimension<K: CommRing, n: ℕ>: Dimension<K, Vector<K, n>>(n) {
+    ⟨Vector::units, Vector::units_len, Vector::basis⟩
+}
 
 // # Polynomials of degree below 3
 
@@ -323,7 +346,9 @@ fn Quadratic::power(n: ℕ, small: n < 3 := by omega) → Quadratic {
 
 fn Quadratic::powers → List<Quadratic> { [Quadratic::power(0), Quadratic::power(1), Quadratic::power(2)] }
 
-theorem Quadratic::combine_at(v: Vector<Rat, 3>, x: Rat): combine(Quadratic::powers, v).at(x) ≈ v[0] + v[1] * x + v[2] * x ^ 2 {
+theorem Quadratic::combine_at(v: Vector<Rat, 3>, x: Rat):
+    combine(Quadratic::powers, v).at(x) ≈ v[0] + v[1] * x + v[2] * x ^ 2
+{
     have sum: 0 + x ^ 0 * v[0] + x ^ 1 * v[1] + x ^ 2 * v[2] ≈ v[0] + v[1] * x + v[2] * x ^ 2 := by ring;
     sum
 }
@@ -381,4 +406,6 @@ theorem Quadratic::shift_matrix: Quadratic::shift_linear.matrix(Quadratic::basis
     [0, 1, 2],
     [0, 0, 1],
 ]
-{ by decide }
+{
+    by decide
+}

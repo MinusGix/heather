@@ -97,7 +97,7 @@ impl Module {
     pub fn declared_rows<'a>(token: &str) -> impl Iterator<Item = &'a str> {
         let rows: &[&str] = match token {
             "+" => &["as +"], "-" => &["as -", "as unary -", "as +"], "*" => &["as *"], "/" => &["as /", "as ⁻¹", "as *"], "⁻" => &["as ⁻¹"], "%" => &["as %"],
-            "<" | ">" => &["as <"], "<=" | ">=" | "≤" | "≥" => &["as <="], "≈" => &["as ≈"], "0" => &["as 0"], "1" => &["as 1"],
+            "<" | ">" => &["as <"], "<=" | ">=" | "≤" | "≥" => &["as <="], "≈" => &["as ≈"], "#" => &["as #"], "0" => &["as 0"], "1" => &["as 1"],
             "^" => &["as ^"], "∑" => &["as ∑"], "∏" => &["as ∏"], "|" => &["as |_| <=", "as ∣"], "++" => &["as ++"], "∣" => &["as ∣"], "ᵀ" => &["as ᵀ"],
             "∈" | "∉" => &["as ∈"], "∪" => &["as ∪"], "∩" => &["as ∩"], "∖" => &["as ∖"], "⊆" => &["as ⊆"],
             "↑" => &["as ↑", "as 2"],
@@ -449,6 +449,18 @@ impl Elab<'_, '_> {
         Ok((self.a.apply(f, given)?, t))
     }
 
+    /// `x # y` from a class.
+    pub(super) fn declared_binary(&mut self, op: &str, a: Index, b: Index, d: usize) -> Result<(E, E)> {
+        let (left, right) = if self.only_numbers(a) { (b, a) } else { (a, b) };
+        let (x, carrier) = self.infer(left, d)?;
+        let Some((f, t)) = self.declared(op, carrier)? else {
+            return Err(self.meaningless(op, carrier))
+        };
+        let y = self.check(right, carrier, d)?;
+        let (x, y) = if left == a { (x, y) } else { (y, x) };
+        self.apply_declared(f, t, &[x, y])
+    }
+
     /// `x ≈ y` from a class. Otherwise the `Same` in scope may
     /// mean it, and the error is for when it doesn't.
     #[allow(clippy::type_complexity)]
@@ -583,7 +595,7 @@ pub(super) fn shown(op: &str) -> Option<(&'static str, usize)> {
     Some(match op {
         NEGATE => ("-", 1), "0" => ("0", 0), "1" => ("1", 0), NUMERAL => (NUMERAL, 1),
         "+" => ("+", 2), "-" => ("-", 2), "*" => ("*", 2), "/" => ("/", 2), "%" => ("%", 2),
-        "<" => ("<", 2), "<=" => ("<=", 2), "≈" => ("≈", 2), "∣" => ("∣", 2),
+        "<" => ("<", 2), "<=" => ("<=", 2), "≈" => ("≈", 2), "#" => ("#", 2), "∣" => ("∣", 2),
         // The number, and the proof that it has an inverse.
         INVERSE => (INVERSE, 2),
         _ => return None,

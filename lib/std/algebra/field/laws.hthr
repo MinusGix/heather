@@ -46,7 +46,74 @@ fn FieldLaws::of_nat<K: FieldLaws>(n: ℕ) → K {
 }
 
 // Here `x <= y` means that `y < x` is false.
+fn FieldLaws::ordered_ring<K: FieldLaws> → OrderedRing<K> {
+    OrderedRing {
+        zero: 0,
+        one: 1,
+        add: K.add,
+        neg: K.neg,
+        mul: K.mul,
+        same: K.same,
+        lt: K.lt,
+        le: λ x y => ¬(y < x),
+        refl: K.refl,
+        symm: K.symm,
+        trans: K.trans,
+        of_nat: FieldLaws::of_nat,
+        of_nat_zero: K.refl(0),
+        of_nat_succ: λ n => K.refl(_),
+        add_congr: K.add_congr,
+        add_assoc: K.add_assoc,
+        add_comm: K.add_comm,
+        zero_add: K.zero_add,
+        mul_congr: K.mul_congr,
+        mul_assoc: K.mul_assoc,
+        one_mul: K.one_mul,
+        mul_one: λ x => K.trans(K.mul_comm(x, 1), K.one_mul(x)),
+        zero_mul: K.zero_mul,
+        mul_zero: λ x => K.trans(K.mul_comm(x, 0), K.zero_mul(x)),
+        add_mul: λ x y z => K.trans(K.mul_comm(x + y, z), K.trans(K.mul_add(z, x, y), K.add_congr(K.mul_comm(z, x), K.mul_comm(z, y)))),
+        mul_add: K.mul_add,
+        add_neg: K.add_neg,
+        mul_comm: K.mul_comm,
+        lt_congr: K.lt_congr,
+        lt_irrefl: K.lt_irrefl,
+        lt_trans: K.lt_trans,
+        lt_split: K.lt_split,
+        le_of_not_lt: λ x y h => h,
+        not_lt_of_le: λ x y h => h,
+        le_refl: K.lt_irrefl,
+        le_trans: λ x y z h g back => match K.lt_split(back, y) {
+            Inl(zy) => g(zy),
+            Inr(yx) => h(yx),
+        },
+        le_of_same: λ x y h back => K.lt_irrefl(y, K.lt_congr(back, K.refl(y), h)),
+        le_antisymm: λ x y h g => K.same_of_not_lt(g, h),
+        zero_lt_one: K.zero_lt_one,
+        add_lt: K.add_lt,
+        mul_pos: K.mul_pos,
+        pos_of_mul_pos: K.pos_of_mul_pos,
+    }
+}
+
+// From `x * u ≈ 1` in any ordered ring, `x < 0 ∨ 0 < x` without trichotomy:
+// `(x + u) * x = x² + 1 >= 1 > 0` and `(x + u)² = x² + u² + 2 >= 2 > 1`.
+theorem OrderedRing::apart_of_unit<K: OrderedRing>({ x, u: K }, hu: x * u ≈ 1): x < 0 ∨ 0 < x {
+    match K.lt_split(K.zero_lt_one, x + u) {
+        Inl(pos) => Inr(K.pos_of_mul_pos(pos, by linarith(K.square_nonneg(x), hu))),
+        Inr(low) => {
+            have gap: 0 < 1 - (x + u) := by linarith;
+            have prod: 0 < (1 - (x + u)) * (-(x + u) - 1) :=
+                by linarith(K.square_nonneg(x), K.square_nonneg(u), hu);
+            have neg_sum: 0 < -(x + u) := by linarith(K.pos_of_mul_pos(gap, prod));
+            have neg_x: 0 < -x := K.pos_of_mul_pos(neg_sum, by linarith(K.square_nonneg(x), hu));
+            Inl(by linarith)
+        },
+    }
+}
+
 fn FieldLaws::field<K: FieldLaws> → OrderedField<K> {
+    let R: OrderedRing<K> := FieldLaws::ordered_ring;
     OrderedField {
         zero: 0,
         one: 1,
@@ -56,6 +123,7 @@ fn FieldLaws::field<K: FieldLaws> → OrderedField<K> {
         same: K.same,
         lt: K.lt,
         le: λ x y => ¬(y < x),
+        apart: λ x y => x < y ∨ y < x,
         inv: λ x h => K.inv(x, h),
         refl: K.refl,
         symm: K.symm,
@@ -94,6 +162,37 @@ fn FieldLaws::field<K: FieldLaws> → OrderedField<K> {
         add_lt: K.add_lt,
         mul_pos: K.mul_pos,
         pos_of_mul_pos: K.pos_of_mul_pos,
+        apart_irrefl: λ x h => match h {
+            Inl(l) => K.lt_irrefl(x, l),
+            Inr(r) => K.lt_irrefl(x, r),
+        },
+        apart_symm: λ x y h => match h {
+            Inl(l) => Inr(l),
+            Inr(r) => Inl(r),
+        },
+        apart_cotrans: λ x y h z => match h {
+            Inl(xy) => match K.lt_split(xy, z) {
+                Inl(xz) => Inl(Inl(xz)),
+                Inr(zy) => Inr(Inl(zy)),
+            },
+            Inr(yx) => match K.lt_split(yx, z) {
+                Inl(yz) => Inr(Inr(yz)),
+                Inr(zx) => Inl(Inr(zx)),
+            },
+        },
+        apart_congr: λ x x2 y y2 h hx hy => match h {
+            Inl(xy) => Inl(K.lt_congr(xy, hx, hy)),
+            Inr(yx) => Inr(K.lt_congr(yx, hy, hx)),
+        },
+        tight: λ x y h => K.same_of_not_lt(λ xy => h(Inl(xy)), λ yx => h(Inr(yx))),
         mul_inv: K.mul_inv,
+        one_apart_zero: Inr(K.zero_lt_one),
+        mul_apart_left: λ x y h => {
+            have hu: R.same(R.mul(x, R.mul(y, K.inv(x * y, h))), R.one) :=
+                R.trans(R.symm(R.mul_assoc(x, y, K.inv(x * y, h))), K.mul_inv(x * y, h));
+            OrderedRing::apart_of_unit<K, R>(hu)
+        },
+        apart_of_lt: λ x y h => Inl(h),
+        lt_of_apart: λ x y h => h,
     }
 }

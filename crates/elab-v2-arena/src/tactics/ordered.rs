@@ -19,12 +19,15 @@ use heather_k1_tactics::{Poly, contradiction};
 
 const RING: &str = "std::algebra::ordered_ring";
 const ORDER: &str = "std::algebra::order";
+const FIELD: &str = "std::algebra::field";
 const LAWS: &[(&str, &str)] = &[
     (ORDER, "Order::le_of_lt"), (ORDER, "Order::lt_of_lt_of_le"), (ORDER, "Order::lt_of_le_of_lt"),
     (RING, "OrderedRing::add_le"), (RING, "OrderedRing::add_lt_le"),
     (RING, "OrderedRing::le_of_sum"), (RING, "OrderedRing::lt_of_sum"),
     (RING, "OrderedRing::le_of_sums"), (RING, "OrderedRing::lt_of_sums"), (RING, "OrderedRing::false_of_sum"),
     (RING, "OrderedRing::le_times"), (RING, "OrderedRing::lt_times"),
+    (FIELD, "OrderedField::apart_of_pos"), (FIELD, "OrderedField::apart_of_neg"),
+    (FIELD, "OrderedField::apart_of_or"), (FIELD, "OrderedField::lt_of_apart_zero"),
 ];
 
 /// A type with its order.
@@ -182,6 +185,24 @@ impl Elab<'_, '_> {
             out.push((self.a.shift(x, by as u32)?, self.a.shift(ty, by as u32)?, age));
         }
         Ok(out)
+    }
+
+    /// The ordered ring of a carrier, if one is in scope or has an instance.
+    pub(super) fn ordered_ring_of(&mut self, carrier: Local) -> Result<Option<Order>> {
+        let law = (RING, "OrderedRing::le_of_sum");
+        if self.module.library(law.0, law.1).is_none() { return Ok(None) }
+        let mark = self.a.mark();
+        let (_, ty) = self.law_at(law, carrier)?;
+        let S::Pi(class, _) = self.a.get(ty) else { return Err(err("order arity")) };
+        let found = match self.algebra_instance(class) {
+            Ok(found) => found,
+            Err(e) if e.is_resource_error() => return Err(e),
+            Err(_) => { self.a.rollback(mark); return Ok(None) }
+        };
+        let classes = vec![(found, self.a.zonk(class)?)];
+        let mut o = Order { carrier, classes, lt: carrier, le: carrier, same: carrier, seen: HashMap::default() };
+        (o.lt, o.le, o.same) = (self.order_field(&o, "lt")?.0, self.order_field(&o, "le")?.0, self.order_field(&o, "same")?.0);
+        Ok(Some(o))
     }
 
     /// The type that has this relation as its order.
@@ -521,7 +542,7 @@ impl Elab<'_, '_> {
             let S::Pi(dom, rest) = self.a.get(ty) else { return Err(err(format!("`{name}` arity"))) };
             let x = match i.checked_sub(instances) {
                 Some(i) => args[i],
-                None if o.has_sums() == (law.0 == RING) => o.classes[i].0,
+                None if (law.0 == RING && o.has_sums()) || (law.0 == ORDER && !o.has_sums()) => o.classes[i].0,
                 None => self.algebra_instance(dom)?,
             };
             f = self.a.put(S::App(f, x))?;

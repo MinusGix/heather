@@ -80,7 +80,7 @@ impl Trie {
     }
 }
 /// The operators of a class that make a proposition.
-const RELATIONS: [&str; 6] = ["<", "<=", "≈", "∣", "∈", "⊆"];
+const RELATIONS: [&str; 7] = ["<", "<=", "≈", "#", "∣", "∈", "⊆"];
 
 impl Module {
     /// What a search tries, in this order: what this module declares, and then

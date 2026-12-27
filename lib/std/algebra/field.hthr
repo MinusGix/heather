@@ -1,11 +1,73 @@
-// Ordered fields. An inverse takes a proof that the number is below or above
-// zero, since nothing decides whether a real number is zero.
+// Heyting fields and ordered fields.
+//
+// An inverse takes a proof of tight apartness `x # 0`, found by `by positivity`.
+// On an ordered field `x # y` agrees with `x < y ∨ y < x`; on a discrete field
+// such as `Mod(p)` it is `¬(x ≈ y)`. Programs that need to branch on whether a
+// number is zero take `<K: Field + Decidable(#)>` (and `Short<K>` to keep
+// intermediate representations small).
 export import self::short;
+export import self::apart;
 export import std::algebra::ordered_ring;
 
-class OrderedField<A> extends OrderedRing<A> {
-    inv as ⁻¹(x: A, h: x < 0 ∨ 0 < x := by positivity): A,
-    mul_inv: ∀ x: A, ∀ h: x < 0 ∨ 0 < x, x * inv(x, h) ≈ 1,
+class Field<A: CommRing> extends Apartness<A> {
+    inv as ⁻¹(x: A, h: x # 0 := by positivity): A,
+    mul_inv: ∀ x: A, ∀ h: x # 0, x * inv(x, h) ≈ 1,
+    one_apart_zero: (1: A) # 0,
+    mul_apart_left: ∀ { x, y: A }, x * y # 0 → x # 0,
+}
+
+namespace Field<K: Field> {
+    theorem one_ne_zero: ¬((1: K) ≈ 0) { K.not_same(K.one_apart_zero) }
+
+    theorem one_apart: K.one # 0 { K.one_apart_zero }
+
+    theorem mul_apart_right({ x, y: K }, h: x * y # 0): y # 0 {
+        K.mul_apart_left(K.apart_congr(h, K.mul_comm(x, y), K.refl(0)))
+    }
+
+    theorem mul_apart({ x, y: K }, hx: x # 0, hy: y # 0): x * y # 0 {
+        have prod: 1 ≈ (x * y) * (K.inv(x, hx) * K.inv(y, hy)) := by ring(K.mul_inv(x, hx), K.mul_inv(y, hy));
+        K.mul_apart_left(K.apart_congr(K.one_apart_zero, prod, K.refl(0)))
+    }
+
+    theorem neg_apart({ x: K }, h: x # 0): -x # 0 {
+        have prod: 1 ≈ (-x) * (-K.inv(x, h)) := by ring(K.mul_inv(x, h));
+        K.mul_apart_left(K.apart_congr(K.one_apart_zero, prod, K.refl(0)))
+    }
+
+    theorem inv_apart({ x: K }, { h: x # 0 }): K.inv(x, h) # 0 {
+        have prod: 1 ≈ K.inv(x, h) * x := by ring(K.mul_inv(x, h));
+        K.mul_apart_left(K.apart_congr(K.one_apart_zero, prod, K.refl(0)))
+    }
+
+    theorem pow_apart({ x: K }, h: x # 0, n: ℕ): x ^ n # 0 {
+        match n {
+            0 => K.one_apart_zero,
+            m + 1 => K.mul_apart(pow_apart(h, m), h),
+        }
+    }
+
+    // Two proofs give two terms, and the same number.
+    theorem inv_congr({ x, y: K }, { hx: x # 0 }, { hy: y # 0 }, same: x ≈ y): K.inv(x, hx) ≈ K.inv(y, hy) {
+        by ring(K.mul_inv(x, hx), K.mul_inv(y, hy), same)
+    }
+}
+
+register positivity Field::one_apart;
+
+register positivity Field::mul_apart;
+
+register positivity Field::neg_apart;
+
+register positivity Field::inv_apart;
+
+register positivity Field::pow_apart;
+
+register rw Field::inv_congr;
+
+class OrderedField<A> extends OrderedRing<A>, Field<A> {
+    apart_of_lt: ∀ { x, y: A }, x < y → x # y,
+    lt_of_apart: ∀ { x, y: A }, x # y → x < y ∨ y < x,
 }
 
 // Every number is below some natural number.
@@ -13,38 +75,28 @@ class Archimedean<A: OrderedField> {
     below_nat: ∀ x: A, ∃ n: ℕ, x < A.of_nat(n),
 }
 
-// A field in which a program can divide: it finds the inverse of a number, or that the number is 0. The real numbers aren't one.
-class DecidableField<K: CommRing> extends Short<K> {
-    one_ne_zero: ¬((1: K) ≈ 0),
-    inverse: ∀ x: K, x ≈ 0 ∨ ∃ y: K, x * y ≈ 1,
-}
-
-fn half<K: OrderedField>(x: K) → K { x * K.inv(2, Inr(K.two_pos)) }
-
 namespace OrderedField<K: OrderedField> {
-    // These hold for an inverse with any proof.
-    theorem inv_pos({ x: K }, { h: x < 0 ∨ 0 < x }, hx: 0 < x): 0 < K.inv(x, h) {
-        K.pos_of_mul_pos(hx, K.lt_congr(K.zero_lt_one, by ring, K.symm(K.mul_inv(x, h))))
-    }
+    theorem apart_of_pos({ x: K }, h: 0 < x): x # 0 { K.apart_symm(K.apart_of_lt(h)) }
 
-    theorem inv_neg({ x: K }, { h: x < 0 ∨ 0 < x }, hx: x < 0): K.inv(x, h) < 0 {
-        have less: 0 < -K.inv(x, h) := K.pos_of_mul_pos(K.neg_pos(hx), by linarith(K.mul_inv(x, h), K.zero_lt_one));
-        by linarith
-    }
+    theorem apart_of_neg({ x: K }, h: x < 0): x # 0 { K.apart_of_lt(h) }
 
-    theorem inv_apart({ x: K }, { h: x < 0 ∨ 0 < x }): K.inv(x, h) < 0 ∨ 0 < K.inv(x, h) {
+    theorem apart_of_or({ x: K }, h: x < 0 ∨ 0 < x): x # 0 {
         match h {
-            Inl(low) => Inl(K.inv_neg(low)),
-            Inr(high) => Inr(K.inv_pos(high)),
+            Inl(low) => K.apart_of_lt(low),
+            Inr(high) => K.apart_symm(K.apart_of_lt(high)),
         }
     }
 
-    // Two proofs give two terms, and the same number.
-    theorem inv_congr(
-        { x, y: K }, { hx: x < 0 ∨ 0 < x }, { hy: y < 0 ∨ 0 < y },
-        same: x ≈ y,
-    ): K.inv(x, hx) ≈ K.inv(y, hy) {
-        by ring(K.mul_inv(x, hx), K.mul_inv(y, hy), same)
+    theorem lt_of_apart_zero({ x: K }, h: x # 0): x < 0 ∨ 0 < x { K.lt_of_apart(h) }
+
+    // These hold for an inverse with any proof.
+    theorem inv_pos({ x: K }, { h: x # 0 }, hx: 0 < x): 0 < K.inv(x, h) {
+        K.pos_of_mul_pos(hx, K.lt_congr(K.zero_lt_one, by ring, K.symm(K.mul_inv(x, h))))
+    }
+
+    theorem inv_neg({ x: K }, { h: x # 0 }, hx: x < 0): K.inv(x, h) < 0 {
+        have less: 0 < -K.inv(x, h) := K.pos_of_mul_pos(K.neg_pos(hx), by linarith(K.mul_inv(x, h), K.zero_lt_one));
+        by linarith
     }
 }
 
@@ -52,14 +104,12 @@ register positivity OrderedField::inv_pos;
 
 register positivity OrderedField::inv_neg;
 
-register positivity OrderedField::inv_apart;
-
-register rw OrderedField::inv_congr;
+fn half<K: OrderedField>(x: K) → K { x / 2 }
 
 namespace OrderedField<K: OrderedField> {
     theorem half_pos({ x: K }, h: 0 < x): 0 < x / 2 { K.mul_pos(h, K.inv_pos(K.two_pos)) }
 
-    theorem half_add_half(x: K): x / 2 + x / 2 ≈ x { by ring(K.mul_inv(2, Inr(K.two_pos))) }
+    theorem half_add_half(x: K): x / 2 + x / 2 ≈ x { by ring(K.mul_inv(2, K.apart_of_pos(K.two_pos))) }
 
     theorem quarter({ x: K }, h: 0 < x): ∃ q: K, 0 < q ∧ q + q + q + q ≈ x {
         ⟨x / 2 / 2, K.half_pos(by positivity), by linarith⟩

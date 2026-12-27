@@ -2,6 +2,7 @@
 // that a call finds by itself.
 import std::algebra::field;
 import std::num::rat::field;
+import std::number::field;
 
 section<K: OrderedField> {
     // The sign of what is made of numbers whose sign is known.
@@ -39,7 +40,7 @@ section<K: OrderedField> {
     // The proof is an argument like any other.
     theorem by_name(x: K, h: 0 < x): K.inv(x) = x⁻¹ { Refl() }
 
-    theorem two_proofs(x: K, h, g: 0 < x): K.inv(x, Inr(h)) ≈ K.inv(x, Inr(g)) { by ring }
+    theorem two_proofs(x: K, h, g: 0 < x): K.inv(x, K.apart_of_pos(h)) ≈ K.inv(x, K.apart_of_pos(g)) { by ring }
 
     // `rw` finds the proof for the new number.
     theorem inside({ x, y, z: K }, h: 0 < x, hy: 0 < y, same: x ≈ y, low: z / y < 1): z / x < 1 { rw(same); low }
@@ -96,7 +97,7 @@ fn smaller<A: Shrinks>(x: A, h: 3 < A.size(x)) → A { x⁻¹ }
 // Where a function takes its proof from scope, that is the oldest which is
 // enough. So a fact that comes later changes no value.
 section<K: OrderedField> {
-    fn one(x: K, h: 0 < x) → K { x * K.inv(x, Inr(h)) }
+    fn one(x: K, h: 0 < x) → K { x * K.inv(x, K.apart_of_pos(h)) }
 
     fn between(x: K, { y: K }, h: x < y) → K { y - x }
 
@@ -110,3 +111,25 @@ section<K: OrderedField> {
 
     fn either(x, y: K, h, g: x < y) → K { between(x, _) }
 }
+
+// Unordered Heyting fields use tight apartness `x # 0` directly, including products, negations, powers, and inverses.
+section<K: Field> {
+    theorem field_div_mul(x, y: K, h: y # 0): x / y * y ≈ x { by ring }
+
+    theorem field_product_inv(x, y: K, hx: x # 0, hy: y # 0): (x * y) * (x * y)⁻¹ ≈ 1 { by ring }
+
+    theorem field_neg_inv(x: K, hx: x # 0): (-x) * (-x)⁻¹ ≈ 1 { by ring }
+
+    theorem field_pow_inv(x: K, hx: x # 0, n: ℕ): x ^ n * (x ^ n)⁻¹ ≈ 1 { by ring }
+
+    theorem field_inv_inv(x: K, hx: x # 0): x⁻¹⁻¹ ≈ x { by ring }
+
+    theorem field_one_inv: (1: K)⁻¹ ≈ 1 { by ring }
+
+    theorem field_apart_symm(x: K, h: 0 # x): x * x⁻¹ ≈ 1 { by ring }
+}
+
+// Concrete unordered field: `Mod(7)` with `positivity` discharging `(x * y) # 0`.
+inst fn mod_seven_field → Field<Mod(7)> { Mod::field(Prime::by_test(Refl())) }
+
+theorem mod_seven_product_inv(x, y: Mod(7), hx: x # 0, hy: y # 0): (x * y) * (x * y)⁻¹ = 1 { by ring }

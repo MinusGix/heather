@@ -310,7 +310,7 @@ impl<'a> Rewriter<'a> {
             "Index" | "RecordUpdate" => None,
             "|-" => Some((1, 1, false)),
             ".." => Some((4, 5, false)),
-            "Same" | "∈" | "∉" | "⊆" => Some((5, 6, false)),
+            "Same" | "∈" | "∉" | "⊆" | "#" => Some((5, 6, false)),
             "|" => Some((6, 7, false)),
             "⊕" => Some((7, 8, false)),
             "&" => Some((8, 9, false)),

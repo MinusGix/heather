@@ -23,7 +23,10 @@ fn a_refusal_says_which_number_could_be_zero() {
         ("fn f<K: OrderedRing>(x: K, h: 0 < x) → K { x⁻¹ }", "no class gives `⁻¹` a meaning for `K`"),
         ("theorem t<K: OrderedField>(x, y: K, h: 0 < x, e: x < y): 0 < (x - y) / x { by positivity }", "it is the other way around: `(x - y) / x` is below 0"),
         ("theorem t<K: OrderedField>(x, y: K, h: x < y): x <= y { by positivity }", "and this is `x <= y`. Try `linarith`"),
-        ("theorem t<K: OrderedField>(P: K → Sort, x: K, h, i: 0 < x, p: P(K.inv(x, Inr(i)))): P(x⁻¹) { p }", "expected: P(K.inv(x, @Inr(x < 0, 0 < x, h)))"),
+        ("theorem t<K: OrderedField>(P: K → Sort, x: K, h, i: 0 < x, p: P(K.inv(x, K.apart_of_pos(i)))): P(x⁻¹) { p }", "expected: P(K.inv(x, @OrderedField::apart_of_pos(K, $bound of K, x, h)))"),
+        ("fn f<K: Field>(x, y: K) → K { x / y }", "error: nothing here says that `y` is apart from 0\n"),
+        ("fn f<K: Field>(a, b, c: K, ha: a # 0) → K { c / (a * b) }", "nothing here says that `b` is apart from 0\n"),
+        ("fn f<K: Field>(x: K) → K { x / 0 }", "this is 0, and 0 has no inverse\n"),
     ]);
 }
 

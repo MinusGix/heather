@@ -101,7 +101,7 @@ theorem le_double<K: OrderedField>({ r, s: K }, hr: 0 < r, h: r <= s): r <= 2 * 
 
 namespace sqrt<K: OrderedField + Archimedean + CauchyComplete> {
     // `1 / (2 * sqrt(x))`
-    fn slope({ x: K }, hx: 0 < x) → K { K.inv(2 * sqrt(x), Inr(K.mul_pos(K.two_pos, pos(hx)))) }
+    fn slope({ x: K }, hx: 0 < x) → K { K.inv(2 * sqrt(x), K.apart_of_pos(K.mul_pos(K.two_pos, pos(hx)))) }
 
     theorem deriv({ a: K }, ha: 0 < a):
         DerivOn(λ x => a <= x, λ x hx => sqrt(x, K.le_of_lt(K.lt_of_lt_of_le(ha, hx))), λ x hx => slope(K.lt_of_lt_of_le(ha, hx)))
@@ -115,7 +115,7 @@ namespace sqrt<K: OrderedField + Archimedean + CauchyComplete> {
                 let py: 0 < y := K.lt_of_lt_of_le(ha, s.dy);
                 have rs: r <= sqrt(x, K.le_of_lt(px)) := le_iff(_, _).mpr(s.dx);
                 have rt: r <= sqrt(y, K.le_of_lt(py)) := le_iff(_, _).mpr(s.dy);
-                let hi := K.mul_inv(2 * sqrt(x, K.le_of_lt(px)), Inr(K.mul_pos(K.two_pos, pos(px))));
+                let hi := K.mul_inv(2 * sqrt(x, K.le_of_lt(px)), K.apart_of_pos(K.mul_pos(K.two_pos, pos(px))));
                 root_error(root_change(hr, hc, rs, rt, square(_), square(_), s.near), small, hc, hi, inverse_bound(hr, le_double(hr, rs), hc, hi), square(_), square(_), s.nonneg)
             }⟩
         }

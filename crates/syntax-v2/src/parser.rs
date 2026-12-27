@@ -587,6 +587,7 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
             "∈" if min <= 5 => Some(("∈", 6)),
             "∉" if min <= 5 => Some(("∉", 6)),
             "⊆" if min <= 5 => Some(("⊆", 6)),
+            "#" if min <= 5 => Some(("#", 6)),
             _ => None,
         }
     }
@@ -664,7 +665,7 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
         let k = self.kind();
         if !matches!(k, Plus | Minus | Star | Slash | Percent | Then | Compose | Approx | Divides | Concat | Lt | Le |
             Gt | Ge | Bang | Pipe | Eq | Ne | And | Or | Conj | Disj)
-            && !matches!(&self.source[self.ast[self.pos].span], "∙" | "⋄" | "⊓" | "⊔" | "⊕" | "^" | "&" | "~" | "∑" | "∏" | "↑" | "ᵀ" | "∈" | "∪" | "∩" | "∖" | "⊆")
+            && !matches!(&self.source[self.ast[self.pos].span], "∙" | "⋄" | "⊓" | "⊔" | "⊕" | "^" | "&" | "~" | "∑" | "∏" | "↑" | "ᵀ" | "∈" | "∪" | "∩" | "∖" | "⊆" | "#")
         { return self.error("operator"); }
         let first = self.bump().span;
         if matches!(k, Lt | Gt) && self.start() == first.end { self.eat(k); }
@@ -2740,7 +2741,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
             let at = self.start();
             let above = !args.is_empty();
             if above && (matches!(self.kind(), Assign | Eq | Ne | Le | Ge | Lt | Gt | Approx | Divides | Iff | Arrow)
-                || &self.source[self.ast[self.pos].span] == "⊆") {
+                || matches!(&self.source[self.ast[self.pos].span], "⊆" | "#")) {
                 self.given = Some(self.head(Span { start: at, end: at }, ":end"));
             }
             let outer = std::mem::replace(&mut self.end_above, above);

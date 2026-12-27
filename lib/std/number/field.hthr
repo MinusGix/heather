@@ -1,13 +1,14 @@
 // The numbers mod a prime are a field.
 export import self::units;
-import std::algebra::field;
+export import std::algebra::field;
 
-// Everything but `0` has an inverse. `x⁻¹` and `x / y` look for `¬(x ≈ 0)` in scope, and
-// `ring` knows what they are.
-class Field<A> extends CommRing<A> {
-    inv as ⁻¹(x: A, h: ¬(x ≈ 0) := by positivity): A,
-    mul_inv: ∀ x: A, ∀ h: ¬(x ≈ 0), x * inv(x, h) ≈ 1,
-    one_ne_zero: ¬((1: A) ≈ 0),
+fn Mod::Apart({ p: ℕ }, x, y: Mod(p)) → Sort { ¬(x = y) }
+
+inst fn Mod::apart_test({ p: ℕ }, { x, y: Mod(p) }) → Decide<Mod::Apart(x, y)> {
+    Decide::of(match (Mod::decide: Decide<x = y>).dec {
+        Inl(same) => Inr(λ apart => apart(same)),
+        Inr(other) => Inl(other),
+    })
 }
 
 theorem Prime::one_ne_zero({ p: ℕ }, h: Prime(p)): ¬((1: Mod(p)) = 0) {
@@ -20,27 +21,28 @@ theorem Prime::one_ne_zero({ p: ℕ }, h: Prime(p)): ¬((1: Mod(p)) = 0) {
 }
 
 // The instance for a prime. For a given one, `inst fn seven → Field<Mod(7)> { … }` makes
-// `x / y` work in `Mod(7)`.
+// `x / y` and `std::linear::solve` work in `Mod(7)`.
 fn Mod::field({ p: ℕ }, h: Prime(p)) → Field<Mod(p)> {
     Field {
+        apart: Mod::Apart,
+        apart_irrefl: λ x bad => bad(Refl()),
+        apart_symm: λ x y bad same => bad(same.symm),
+        apart_cotrans: λ x y bad z => match (Mod::decide: Decide<x = z>).dec {
+            Inl(xz) => Inr(λ zy => bad(xz.trans(zy))),
+            Inr(ne) => Inl(ne),
+        },
+        apart_congr: λ x x2 y y2 bad hx hy same => bad(hx.trans(same).trans(hy.symm)),
+        tight: λ x y no => match (Mod::decide: Decide<x = y>).dec {
+            Inl(same) => same,
+            Inr(other) => match no(other) {},
+        },
         inv: λ x _ => x.inverse(),
         mul_inv: λ x other => Mod::mul_inverse(h.pos, h.invertible(other)),
-        one_ne_zero: h.one_ne_zero,
+        one_apart_zero: h.one_ne_zero,
+        mul_apart_left: λ x y bad zero => bad(by ring(zero)),
     }
 }
 
 inst fn Mod::short({ n: ℕ }) → Short<Mod(n)> { Short { short: λ x => ⟨x, Refl()⟩ } }
 
-// For a program that has to find out whether a number is 0, such as `solve` in `std::linear`.
-fn Mod::decidable_field({ p: ℕ }, h: Prime(p)) → DecidableField<Mod(p)> {
-    DecidableField {
-        one_ne_zero: h.one_ne_zero,
-        inverse: λ x => match (Mod::decide: Decide<x = 0>).dec {
-            Inl(zero) => Inl(zero),
-            Inr(other) => Inr(⟨x.inverse(), Mod::mul_inverse(h.pos, h.invertible(other))⟩),
-        },
-        short: λ x => ⟨x, Refl()⟩,
-    }
-}
-
-theorem Field::div_mul<K: Field>(x, y: K, h: ¬(y ≈ 0)): x / y * y ≈ x { by ring }
+theorem Field::div_mul<K: Field>(x, y: K, h: y # 0): x / y * y ≈ x { by ring }

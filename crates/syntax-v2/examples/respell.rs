@@ -264,7 +264,7 @@ impl<'a> Respell<'a> {
             // `x[i]` and `x with { a = 1 }`
             "Index" | "RecordUpdate" => return None,
             "Concat" => (11, 10), "|-" => (1, 1), ".." => (4, 5), "|" => (6, 7), "<<" | ">>" => (9, 10), "&" => (8, 9), "⊕" => (7, 8),
-            "∪" => (10, 11), "×" => (11, 11), "^" => (12, 12), "Same" | "∈" | "∉" | "⊆" => (5, 6), _ => (11, 12),
+            "∪" => (10, 11), "×" => (11, 11), "^" => (12, 12), "Same" | "∈" | "∉" | "⊆" | "#" => (5, 6), _ => (11, 12),
         })
     }
 
@@ -316,7 +316,7 @@ impl<'a> Respell<'a> {
                 _ => false,
             },
             Expr::Call(f, _) => match &self.ast[*f].kind {
-                Expr::Path(p) => matches!(self.ast[p[0].kind], "Same" | "∈" | "∉" | "⊆" | "Not") || self.library.claims.contains(self.ast[p.last().unwrap().kind]),
+                Expr::Path(p) => matches!(self.ast[p[0].kind], "Same" | "∈" | "∉" | "⊆" | "#" | "Not") || self.library.claims.contains(self.ast[p.last().unwrap().kind]),
                 Expr::Generic(g, ..) if let Expr::Path(p) = &self.ast[*g].kind => self.library.claims.contains(self.ast[p.last().unwrap().kind]),
                 Expr::Project(_, n) => self.library.claims.contains(self.ast[n.kind]),
                 _ => false,

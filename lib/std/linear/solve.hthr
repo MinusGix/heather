@@ -37,7 +37,7 @@ theorem Solved::none_is_right<K: CommRing>(
 // # Looking for a number that isn't 0
 
 // One of the first `k` numbers of `x` with its inverse, or all of them are 0.
-fn Vector::search_inverse<K: CommRing + DecidableField>(
+fn Vector::search_inverse<K: Field + Decidable(#)>(
     { m: ℕ },
     x: Vector<K, m>,
     k: ℕ,
@@ -47,16 +47,17 @@ fn Vector::search_inverse<K: CommRing + DecidableField>(
         0 => Inr(λ i inside none => false_elim(by omega)),
         l + 1 with (before) => match before(by omega) {
             Inl(found) => Inl(found),
-            Inr(zero) => match K.inverse(x[l]) {
-                Inr(inverse) => Inl(⟨l, by omega, inverse⟩),
-                Inl(last) =>
-                    Inr(λ i inside low => if same: i = l { by rw(same, last) } else { zero(i, inside, by omega) }),
+            Inr(zero) => if h: x[l] # 0 {
+                Inl(⟨l, by omega, x[l]⁻¹, K.mul_inv(x[l], h)⟩)
+            } else {
+                have last: x[l] ≈ 0 := K.tight(h);
+                Inr(λ i inside low => if same: i = l { by rw(same, last) } else { zero(i, inside, by omega) })
             },
         },
     }
 }
 
-fn Vector::find_inverse<K: CommRing + DecidableField>(
+fn Vector::find_inverse<K: Field + Decidable(#)>(
     { m: ℕ },
     x: Vector<K, m>,
 ) → (∃ p: ℕ, ∃ inside: p < m, ∃ d: K, x[p] * d ≈ 1) ∨ x ≈ 0 {
@@ -284,7 +285,7 @@ namespace Solved<K: CommRing>({ m, n: ℕ }) {
     }
 }
 
-namespace Solved<K: CommRing + DecidableField>({ m, n: ℕ }) {
+namespace Solved<K: Field + Decidable(#) + Short>({ m, n: ℕ }) {
     fn none_short(
         { A: Matrix<K, m, n> },
         { b: Vector<K, m> },
@@ -342,7 +343,7 @@ namespace Solved<K: CommRing + DecidableField>({ m, n: ℕ }) {
 
 // # Elimination
 
-fn Matrix::solve<K: CommRing + DecidableField>(
+fn Matrix::solve<K: Field + Decidable(#) + Short>(
     { m, n: ℕ },
     A: Matrix<K, m, n>,
     b: Vector<K, m>,

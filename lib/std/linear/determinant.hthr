@@ -1086,7 +1086,7 @@ theorem Matrix::det_dependent<K: CommRing>(
 }
 
 // `A` has an inverse exactly if `A.det()` isn't 0.
-theorem Inverse::det_apart<K: CommRing + DecidableField>(
+theorem Inverse::det_apart<K: Field>(
     { n: ℕ }, A, B: Matrix<K, n, n>,
     right: A * B ≈ Matrix::identity,
 ): ¬(A.det() ≈ 0) {
@@ -1096,7 +1096,7 @@ theorem Inverse::det_apart<K: CommRing + DecidableField>(
     }
 }
 
-theorem Matrix::inverse_of_det<K: CommRing + DecidableField>({ n: ℕ }, A: Matrix<K, n, n>, apart: ¬(A.det() ≈ 0)):
+theorem Matrix::inverse_of_det<K: Field + Decidable(#) + Short>({ n: ℕ }, A: Matrix<K, n, n>, apart: ¬(A.det() ≈ 0)):
     ∃ B: Matrix<K, n, n>, A * B ≈ Matrix::identity ∧ B * A ≈ Matrix::identity
 {
     match A.inverse() {
@@ -1133,7 +1133,7 @@ theorem Matrix::det_eliminate<K: CommRing>(
 }
 
 // The determinant and the proof that it is the one, with elimination: `n³` steps in place of `n!`.
-fn Matrix::find_det<K: CommRing + DecidableField>({ n: ℕ }, A: Matrix<K, n, n>) → ∃ d: K, d ≈ A.det() {
+fn Matrix::find_det<K: Field + Decidable(#) + Short>({ n: ℕ }, A: Matrix<K, n, n>) → ∃ d: K, d ≈ A.det() {
     match n generalizing (A) {
         0 => ⟨1, K.refl(1)⟩,
         k + 1 with (smaller) => match A.first().find_inverse() {

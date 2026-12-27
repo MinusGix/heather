@@ -578,7 +578,7 @@ impl<'a> Printer<'a> {
                 Expr::Binary(_, _, r) | Expr::Unary(_, r) => *r,
                 Expr::Call(f, args) if let [_, r] = args.as_slice()
                     && let Expr::Path(p) = &self.ast[*f].kind && let [op] = p.as_slice()
-                    && matches!(self.ast[op.kind], "|-" | ".." | "∙" | "⊓" | "⊔" | "<<" | ">>" | "|" | "&" | "⊕" | "^" | "×" | "∈" | "∪" | "∩" | "∖" | "⊆" | "Same") => r.kind.value,
+                    && matches!(self.ast[op.kind], "|-" | ".." | "∙" | "⊓" | "⊔" | "<<" | ">>" | "|" | "&" | "⊕" | "^" | "×" | "∈" | "∪" | "∩" | "∖" | "⊆" | "#" | "Same") => r.kind.value,
                 _ => return false,
             };
         }
@@ -810,7 +810,7 @@ impl<'a> Printer<'a> {
                 }
                 Call(f, args) if let Path(path) = &self.ast[*f].kind
                     && let [op] = path.as_slice()
-                    && matches!(self.ast[op.kind], "|-" | "~" | "↑" | ".." | "∙" | "⊓" | "⊔" | "⁻¹" | "ᵀ" | "<-" | "<<" | ">>" | "|" | "&" | "⊕" | "^" | "×" | "∈" | "∪" | "∩" | "∖" | "⊆") =>
+                    && matches!(self.ast[op.kind], "|-" | "~" | "↑" | ".." | "∙" | "⊓" | "⊔" | "⁻¹" | "ᵀ" | "<-" | "<<" | ">>" | "|" | "&" | "⊕" | "^" | "×" | "∈" | "∪" | "∩" | "∖" | "⊆" | "#") =>
                 {
                     let op = self.ast[op.kind];
                     let x = E(args[0].kind.value);

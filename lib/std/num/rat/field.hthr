@@ -19,6 +19,7 @@ inst fn Rat::field → OrderedField<Rat> {
         same: rSame,
         lt: rLt,
         le: rLe,
+        apart: Apart,
         inv: λ x _ => x.recip(),
         refl: same_refl,
         symm: λ x y h => same_sym(x, y, h),
@@ -54,7 +55,33 @@ inst fn Rat::field → OrderedField<Rat> {
         add_lt: λ x y h z => add_lt_mono_r(x, y, z, h),
         mul_pos: λ x y hx hy => rlt_respects(rmul(x, rzero()), rzero(), rmul(x, y), rmul(x, y), rmul_zero(x), same_refl(rmul(x, y)), rmul_lt_mono_l(rzero(), y, x, hy, hx)),
         pos_of_mul_pos: λ x y hx h => rlt_of_mul_lt_mul_l(rzero(), y, x, hx, rlt_respects(rzero(), rmul(x, rzero()), rmul(x, y), rmul(x, y), same_sym(rmul(x, rzero()), rzero(), rmul_zero(x)), same_refl(rmul(x, y)), h)),
+        apart_irrefl: apart_irrefl,
+        apart_symm: apart_sym,
+        apart_cotrans: λ x y h z => match h {
+            Inl(xy) => match lt_cotrans(x, y, z, xy) {
+                Inl(xz) => Inl(Inl(xz)),
+                Inr(zy) => Inr(Inl(zy)),
+            },
+            Inr(yx) => match lt_cotrans(y, x, z, yx) {
+                Inl(yz) => Inr(Inr(yz)),
+                Inr(zx) => Inl(Inr(zx)),
+            },
+        },
+        apart_congr: λ x x2 y y2 h hx hy => match h {
+            Inl(xy) => Inl(rlt_respects(x, x2, y, y2, hx, hy, xy)),
+            Inr(yx) => Inr(rlt_respects(y, y2, x, x2, hy, hx, yx)),
+        },
+        tight: λ x y h => same_of_not_lt(x, y, λ xy => h(Inl(xy)), λ yx => h(Inr(yx))),
         mul_inv: λ x h => mul_recip(x, nonzero_of_apart(x, h)),
+        one_apart_zero: Inr(zero_lt_one),
+        mul_apart_left: λ x y h => match rlt_trichotomy(x, rzero()) {
+            Inl(lt) => Inl(lt),
+            Inr(Inl(zero)) =>
+                false_elim(nonzero_of_apart(rmul(x, y), h, same_trans(rmul(x, y), rmul(rzero(), y), rzero(), rmul_respects(x, rzero(), y, y, zero, same_refl(y)), rzero_mul(y)))),
+            Inr(Inr(gt)) => Inr(gt),
+        },
+        apart_of_lt: λ x y h => Inl(h),
+        lt_of_apart: λ x y h => h,
     }
 }
 
@@ -69,6 +96,31 @@ theorem Rat::lt_add_nonneg({ x, y, z: Rat }, h: x < y, hz: 0 <= z): x < y + z {
 }
 
 inst fn Rat::same_test({ x, y: Rat }) → Decide<rSame(x, y)> { Decide::of(same_dec(x, y)) }
+
+theorem Rat::apart_reflects(x, y: Rat): Reflects(Apart(x, y), Bool::not(same_bool(x, y))) {
+    match eq_b: same_bool(x, y) {
+        true => ⟨
+            λ no => impossible_ft(no),
+            λ _ h => match h {
+                Inl(lt) => not_le_of_lt(x, y, lt, le_of_same(y, x, same_sym(x, y, same_of_bool(x, y, eq_b)))),
+                Inr(gt) => not_le_of_lt(y, x, gt, le_of_same(x, y, same_of_bool(x, y, eq_b))),
+            },
+        ⟩,
+        false => ⟨
+            λ _ => match rlt_trichotomy(x, y) {
+                Inl(lt) => Inl(lt),
+                Inr(Inl(same)) => false_elim(not_same_of_bool(x, y, eq_b, same)),
+                Inr(Inr(gt)) => Inr(gt),
+            },
+            λ no => impossible_tf(no),
+        ⟩,
+    }
+}
+
+inst fn Rat::apart_test({ x, y: Rat }) → Decide<Apart(x, y)> {
+    let b := Bool::not(same_bool(x, y));
+    Decide::mk(dec_of_reflects(b, Rat::apart_reflects(x, y)), b, Rat::apart_reflects(x, y))
+}
 
 inst fn Rat::archimedean → Archimedean<Rat> {
     Archimedean {
