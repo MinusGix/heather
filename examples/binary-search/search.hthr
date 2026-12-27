@@ -62,7 +62,9 @@ theorem lower_bound_in_splits(
     below: Below(s, n, key, lo),
     above: Above(s, n, key, hi),
 ):
-    And<lower_bound_in(s, n, key, lo, hi) <= hi, And<Below(s, n, key, lower_bound_in(s, n, key, lo, hi)), Above(s, n, key, lower_bound_in(s, n, key, lo, hi))>>
+    lower_bound_in(s, n, key, lo, hi) <= hi
+        ∧ Below(s, n, key, lower_bound_in(s, n, key, lo, hi))
+        ∧ Above(s, n, key, lower_bound_in(s, n, key, lo, hi))
 {
     by verify_loop()
 }
@@ -72,8 +74,8 @@ theorem lower_bound_in_splits(
 // A byte is below `key` exactly when it comes before the answer, and the
 // answer is at most the length.
 theorem lower_bound_splits(s: List<u8>, n, key: u64, asc: Ascending(s, n)):
-    And<lower_bound(s, n, key) <= n,
-    (j: u64) → j < n → Iff<s.byte_within(n, j).zero_extend(56) < key, j < lower_bound(s, n, key)>>
+    lower_bound(s, n, key) <= n
+        ∧ (j: u64) → j < n → s.byte_within(n, j).zero_extend(56) < key ↔ j < lower_bound(s, n, key)
 {
     let none_below: Below(s, n, key, 0) = λ (j: u64) (before: j < 0) => bv_omega;
     let none_above: Above(s, n, key, n) = λ (j: u64) (after: n <= j) (within: j < n) (lt: s.byte_within(n, j).zero_extend(56) < key) => bv_omega;

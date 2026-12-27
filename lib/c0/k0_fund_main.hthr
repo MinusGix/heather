@@ -94,13 +94,13 @@ fn FundDefEq(env: K0Env, m: FundModel, c: K0Ctx, r: ℕ → m.D, g, f: ℕ → K
     let v := fSub(t, f);
     let x := fSub(a, g);
     let y := fSub(b, f);
-    And::<K0DefEqTy(env, c, u, v), And::<m.ty(c, u, v, m.eval(r, t)), And::<K0DefEq(env, c, u, x, y), m.tm(c, u, x, y, m.eval(r, a))>>>
+    K0DefEqTy(env, c, u, v) ∧ m.ty(c, u, v, m.eval(r, t)) ∧ K0DefEq(env, c, u, x, y) ∧ m.tm(c, u, x, y, m.eval(r, a))
 }
 
 fn FundDefEqTy(env: K0Env, m: FundModel, c: K0Ctx, r: ℕ → m.D, g, f: ℕ → K0Expr, a, b: K0Expr) → Sort {
     let x := fSub(a, g);
     let y := fSub(b, f);
-    And::<K0DefEqTy(env, c, x, y), m.ty(c, x, y, m.eval(r, a))>
+    K0DefEqTy(env, c, x, y) ∧ m.ty(c, x, y, m.eval(r, a))
 }
 
 fn FundJudge(env: K0Env, m: FundModel, c: K0Ctx, r: ℕ → m.D, g, f: ℕ → K0Expr, j: K0Judge) → Sort {
@@ -122,14 +122,14 @@ fn FundPrefixAt(e0, env: K0Env, m: FundModel, n: ℕ) → Sort {
 
 fn ConstSlot(env: K0Env, m: FundModel, i: ℕ, d: K0Decl, c: K0Ctx) → Sort {
     let v := evalBot(m, d.ty);
-    And::<m.deq(m.pTy(v), v), And::<K0DefEqTy(env, c, d.ty, d.ty), And::<m.ty(c, d.ty, d.ty, v), m.tm(c, d.ty, K0Const(i), K0Const(i), m.delta(i))>>>
+    m.deq(m.pTy(v), v) ∧ K0DefEqTy(env, c, d.ty, d.ty) ∧ m.ty(c, d.ty, d.ty, v) ∧ m.tm(c, d.ty, K0Const(i), K0Const(i), m.delta(i))
 }
 
 fn ConstRel(env: K0Env, m: FundModel, k: ℕ) → Sort {
     (i: ℕ, d: K0Decl) → i < k → k0_env_get(env, i) = Some(d) → (c: K0Ctx) → K0CtxWF(env, c) → ConstSlot(env, m, i, d, c)
 }
 
-fn EnvPrefix(e0, env: K0Env, k: ℕ) → Sort { And::<K0EnvExt(e0, env), len(e0) <= k> }
+fn EnvPrefix(e0, env: K0Env, k: ℕ) → Sort { K0EnvExt(e0, env) ∧ len(e0) <= k }
 
 fn FundStep(e0, env: K0Env, m: FundModel, n: ℕ, c: K0Ctx, j: K0Judge) → Sort {
     K0Step(e0, K0Valid(n, e0), c, j) → FundGoal(env, m, c, j)
@@ -187,7 +187,7 @@ fn fundArgs(x: K0Expr) → FundArgs {
 }
 
 fn familyParts(env: K0Env, c: K0Ctx, a, b: K0Expr, y: FundArgs) → Sort {
-    And::<K0DefEqTy(env, c, a, y.fst), K0DefEqTy(env, [a, ..c], b, y.snd)>
+    K0DefEqTy(env, c, a, y.fst) ∧ K0DefEqTy(env, [a, ..c], b, y.snd)
 }
 
 fn fundParts(env: K0Env, c: K0Ctx, x, y: K0Expr) → Sort {
@@ -196,12 +196,12 @@ fn fundParts(env: K0Env, c: K0Ctx, x, y: K0Expr) → Sort {
         K0Pi(a, b) => familyParts(env, c, a, b, z),
         K0Sigma(a, b) => familyParts(env, c, a, b, z),
         K0W(a, b) => familyParts(env, c, a, b, z),
-        K0Sum(a, b) => And::<K0DefEqTy(env, c, a, z.fst), K0DefEqTy(env, c, b, z.snd)>,
+        K0Sum(a, b) => K0DefEqTy(env, c, a, z.fst) ∧ K0DefEqTy(env, c, b, z.snd),
         K0Squash(a) => K0DefEqTy(env, c, a, z.fst),
         K0Id(a, b, t) =>
-            And::<K0DefEqTy(env, c, a, z.fst), And::<K0DefEq(env, c, a, b, z.snd), K0DefEq(env, c, a, t, z.third)>>,
+            K0DefEqTy(env, c, a, z.fst) ∧ K0DefEq(env, c, a, b, z.snd) ∧ K0DefEq(env, c, a, t, z.third),
         K0Wf(l, a, b) =>
-            And::<(l = z.lvl), And::<K0DefEq(env, c, K0Sort(l), a, z.fst), K0DefEq(env, [a, ..c], K0Nat, b, z.snd)>>,
+            (l = z.lvl) ∧ K0DefEq(env, c, K0Sort(l), a, z.fst) ∧ K0DefEq(env, [a, ..c], K0Nat, b, z.snd),
         _ => Empty,
     }
 }
@@ -357,11 +357,11 @@ theorem fundSorted(
     c: K0Ctx, a: K0Expr, l: ℕ,
     hp: m.deq(m.pTy(evalBot(m, a)), evalBot(m, a)),
     h: FundDefEq(env, m, c, botEnv(m.bottom), K0Var, K0Var, K0Sort(l), a, a),
-): And::<K0DefEqTy(env, c, a, a), m.ty(c, a, a, evalBot(m, a))> {
+): K0DefEqTy(env, c, a, a) ∧ m.ty(c, a, a, evalBot(m, a)) {
     let x := fSub(a, K0Var);
     let eq := k0_def_eq_ty_of_sort(env, c, l, x, x, h.right.right.left);
     let rt := laws.asType(c, l, x, evalBot(m, a), hp, h.right.right.right);
-    J(λ (u: K0Expr, p: x = u) => And::<K0DefEqTy(env, c, u, u), m.ty(c, u, u, evalBot(m, a))>, ⟨eq, rt⟩, fSubId(a))
+    J(λ (u: K0Expr, p: x = u) => K0DefEqTy(env, c, u, u) ∧ m.ty(c, u, u, evalBot(m, a)), ⟨eq, rt⟩, fSubId(a))
 }
 
 theorem constRelBody(
@@ -611,7 +611,7 @@ theorem k0_def_eq_ty_pi_inj(
     laws: FundLaws(env, m),
     c: K0Ctx, a, b, d, e: K0Expr,
     h: K0DefEqTy(env, c, K0Pi(a, b), K0Pi(d, e)),
-): And::<K0DefEqTy(env, c, a, d), K0DefEqTy(env, [a, ..c], b, e)> {
+): K0DefEqTy(env, c, a, d) ∧ K0DefEqTy(env, [a, ..c], b, e) {
     formerParts(env, wf, m, laws, c, K0Pi(a, b), K0Pi(d, e), Triv, Triv, h)
 }
 
@@ -622,7 +622,7 @@ theorem k0_def_eq_ty_sigma_inj(
     laws: FundLaws(env, m),
     c: K0Ctx, a, b, d, e: K0Expr,
     h: K0DefEqTy(env, c, K0Sigma(a, b), K0Sigma(d, e)),
-): And::<K0DefEqTy(env, c, a, d), K0DefEqTy(env, [a, ..c], b, e)> {
+): K0DefEqTy(env, c, a, d) ∧ K0DefEqTy(env, [a, ..c], b, e) {
     formerParts(env, wf, m, laws, c, K0Sigma(a, b), K0Sigma(d, e), Triv, Triv, h)
 }
 
@@ -633,7 +633,7 @@ theorem k0_def_eq_ty_sum_inj(
     laws: FundLaws(env, m),
     c: K0Ctx, a, b, d, e: K0Expr,
     h: K0DefEqTy(env, c, K0Sum(a, b), K0Sum(d, e)),
-): And::<K0DefEqTy(env, c, a, d), K0DefEqTy(env, c, b, e)> {
+): K0DefEqTy(env, c, a, d) ∧ K0DefEqTy(env, c, b, e) {
     formerParts(env, wf, m, laws, c, K0Sum(a, b), K0Sum(d, e), Triv, Triv, h)
 }
 
@@ -644,7 +644,7 @@ theorem k0_def_eq_ty_id_inj(
     laws: FundLaws(env, m),
     c: K0Ctx, a, b, x, d, e, y: K0Expr,
     h: K0DefEqTy(env, c, K0Id(a, b, x), K0Id(d, e, y)),
-): And::<K0DefEqTy(env, c, a, d), And::<K0DefEq(env, c, a, b, e), K0DefEq(env, c, a, x, y)>> {
+): K0DefEqTy(env, c, a, d) ∧ K0DefEq(env, c, a, b, e) ∧ K0DefEq(env, c, a, x, y) {
     formerParts(env, wf, m, laws, c, K0Id(a, b, x), K0Id(d, e, y), Triv, Triv, h)
 }
 
@@ -666,7 +666,7 @@ theorem k0_def_eq_ty_w_inj(
     laws: FundLaws(env, m),
     c: K0Ctx, a, b, d, e: K0Expr,
     h: K0DefEqTy(env, c, K0W(a, b), K0W(d, e)),
-): And::<K0DefEqTy(env, c, a, d), K0DefEqTy(env, [a, ..c], b, e)> {
+): K0DefEqTy(env, c, a, d) ∧ K0DefEqTy(env, [a, ..c], b, e) {
     formerParts(env, wf, m, laws, c, K0W(a, b), K0W(d, e), Triv, Triv, h)
 }
 
@@ -677,7 +677,7 @@ theorem k0_def_eq_ty_wf_inj_same_level(
     laws: FundLaws(env, m),
     c: K0Ctx, l: ℕ, a, b, d, e: K0Expr,
     h: K0DefEqTy(env, c, K0Wf(l, a, b), K0Wf(l, d, e)),
-): And::<K0DefEqTy(env, c, a, d), K0DefEq(env, [a, ..c], K0Nat, b, e)> {
+): K0DefEqTy(env, c, a, d) ∧ K0DefEq(env, [a, ..c], K0Nat, b, e) {
     let p := formerParts(env, wf, m, laws, c, K0Wf(l, a, b), K0Wf(l, d, e), Triv, Triv, h);
     ⟨k0_def_eq_ty_of_sort(env, c, l, a, d, p.right.left), p.right.right⟩
 }
@@ -689,7 +689,7 @@ theorem k0_def_eq_ty_wf_inj(
     laws: FundLaws(env, m),
     c: K0Ctx, l, k: ℕ, a, b, d, e: K0Expr,
     h: K0DefEqTy(env, c, K0Wf(l, a, b), K0Wf(k, d, e)),
-): And::<(l = k), And::<K0DefEqTy(env, c, a, d), K0DefEq(env, [a, ..c], K0Nat, b, e)>> {
+): (l = k) ∧ K0DefEqTy(env, c, a, d) ∧ K0DefEq(env, [a, ..c], K0Nat, b, e) {
     let p := formerParts(env, wf, m, laws, c, K0Wf(l, a, b), K0Wf(k, d, e), Triv, Triv, h);
     let same := J(λ (i: ℕ, q: k = i) => K0DefEqTy(env, c, K0Wf(l, a, b), K0Wf(i, d, e)), h, sym<ℕ>(p.left));
     ⟨p.left, k0_def_eq_ty_wf_inj_same_level(env, wf, m, laws, c, l, a, b, d, e, same)⟩

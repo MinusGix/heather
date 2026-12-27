@@ -362,7 +362,7 @@ namespace List<P: Compare, V> {
 }
 
 // The three things that `put` can do with the first entry.
-section<P: Compare, V>(p: P, v: V, e: Pair<P, V>, t: List<Pair<P, V>>) {
+section<P: Compare, V>(p: P, v: V, e: P × V, t: List<P × V>) {
     theorem List::put_same(h: p = e.fst): [e, ..t].put(p, v) = [(p, v), ..t] { Condition::taken(h) }
 
     theorem List::put_before(new: ¬(p = e.fst), h: p <= e.fst): [e, ..t].put(p, v) = [(p, v), e, ..t] {
@@ -562,7 +562,7 @@ namespace List<P: Compare + Home, V> {
 }
 
 // What the search does with the first slot.
-section<P: Compare + Home, V>(p: P, i: Nat, t: List<Option<Pair<P, V>>>) {
+section<P: Compare + Home, V>(p: P, i: Nat, t: List<Option<P × V>>) {
     theorem List::seek_stop_gap(h: P.home(p) <= i): [None, ..t].seek(p, i) = 0 { Condition::taken(h) }
 
     theorem List::seek_pass_gap(h: ¬(P.home(p) <= i)): [None, ..t].seek(p, i) = Succ(t.seek(p, Succ(i))) {
@@ -577,7 +577,7 @@ section<P: Compare + Home, V>(p: P, i: Nat, t: List<Option<Pair<P, V>>>) {
 }
 
 // Reading, by the same cases.
-section<P: Compare + Home, V>(p: P, i: Nat, t: List<Option<Pair<P, V>>>) {
+section<P: Compare + Home, V>(p: P, i: Nat, t: List<Option<P × V>>) {
     theorem List::read_stop_gap(h: P.home(p) <= i): [None, ..t].read_at(p, i) = None {
         cong(λ (k: ℕ) => [None, ..t].drop(k).read_here(p), _, _, List::seek_stop_gap(p, i, t, h))
     }
@@ -597,7 +597,7 @@ section<P: Compare + Home, V>(p: P, i: Nat, t: List<Option<Pair<P, V>>>) {
     }
 }
 
-section<P: Compare + Home, V>(p: P, i: Nat, f: Nat → List<Option<Pair<P, V>>> → List<Option<Pair<P, V>>>, t: List<Option<Pair<P, V>>>) {
+section<P: Compare + Home, V>(p: P, i: Nat, f: Nat → List<Option<P × V>> → List<Option<P × V>>, t: List<Option<P × V>>) {
     theorem List::stop_at_gap(h: P.home(p) <= i): [None, ..t].change_at(p, i, f) = f(i, [None, ..t]) {
         cong(λ (k: ℕ) => [None, ..t].change_from(k, f(k + i)), _, _, List::seek_stop_gap(p, i, t, h))
     }

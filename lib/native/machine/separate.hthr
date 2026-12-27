@@ -185,7 +185,7 @@ namespace Native {
         by ground()
     }
 
-    theorem apart_append(words: ℕ → Bits(64), ps, qs: List<Pair<Span, Span>>):
+    theorem apart_append(words: ℕ → Bits(64), ps, qs: List<Span × Span>):
         pairs_apart(words, ps ++ qs) = pairs_apart(words, ps).and(pairs_apart(words, qs))
     {
         match ps {

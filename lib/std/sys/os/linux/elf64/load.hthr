@@ -114,10 +114,10 @@ fn next_rip(start: BitVec(64), count: ℕ) → BitVec(64) { start.add(BitVec::of
 fn ReadableBytes<M>(access: FetchAccess<M>, memory: M, bytes: List<BitVec(8)>, start: BitVec(64)) → Sort {
     match bytes generalizing (start) {
         [] => Unit,
-        [b, ..rest] with (ih) => access.executable(memory, start) ∧ And::<access.read_byte(memory, start) = Some(b), match rest {
+        [b, ..rest] with (ih) => access.executable(memory, start) ∧ access.read_byte(memory, start) = Some(b) ∧ match rest {
             [] => Unit,
             [_, .._] => start.carry_add_bit(BitVec::ofNat(1)) = false ∧ ih(next_rip(start, 1)),
-        }>,
+        },
     }
 }
 

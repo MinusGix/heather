@@ -403,10 +403,10 @@ theorem forwardSub(t, pc, d: ℕ): pc + d = t → subN(t, pc) = d {
 }
 
 theorem near_forward_1024(pc, t, d: ℕ, h: pc + 5 + d = t, small: d < 1024):
-    And::<pc + 5 + subN(t, pc + 5) = t, subN(t, pc + 5) < 1024>
+    pc + 5 + subN(t, pc + 5) = t ∧ subN(t, pc + 5) < 1024
 {
     let g := forwardSub(t, pc + 5, d, h);
-    J(λ (x: ℕ, p: subN(t, pc + 5) = x) => And::<pc + 5 + x = t, x < 1024> → And::<pc + 5 + subN(t, pc + 5) = t, subN(t, pc + 5) < 1024>, λ (q: And::<pc + 5 + subN(t, pc + 5) = t, subN(t, pc + 5) < 1024>) => q, g)(⟨h, small⟩)
+    J(λ (x: ℕ, p: subN(t, pc + 5) = x) => pc + 5 + x = t ∧ x < 1024 → pc + 5 + subN(t, pc + 5) = t ∧ subN(t, pc + 5) < 1024, λ (q: pc + 5 + subN(t, pc + 5) = t ∧ subN(t, pc + 5) < 1024) => q, g)(⟨h, small⟩)
 }
 
 // Execution at the same symbolic boundary as DagProg. Registers assigned

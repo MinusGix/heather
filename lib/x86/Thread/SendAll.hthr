@@ -57,7 +57,7 @@ namespace SendAll {
     }
 
     // How it goes on after a call.
-    fn goes_on<F: Send>(t: List<Byte>, got: Pair<Result<Bits(64), Error>, F>) → Pair<Result<Unit, Error>, F> {
+    fn goes_on<F: Send>(t: List<Byte>, got: Result<Bits(64), Error> × F) → Result<Unit, Error> × F {
         match got {
             (Ok(n), after) =>
                 if 0 < n { if n.toNat() <= t.len() { File::send_all(after, t.drop(n.toNat())) } else { (Err(Error::impossible), after) } } else { (Err(Error::impossible), after) },
@@ -118,7 +118,7 @@ namespace SendAll {
                         λ t' => later(t', asked ++ [write]).trans(append_assoc(asked, [write], calls(number, rest, t')));
                     have each: (answer: Answer<Bits(64)>) → goes_on(Cons(b, t), settled((answer, after), λ after => File::send_some(after, Cons(b, t)))).snd.thing.asked = asked ++ Cons(write, calls(number, rest, SendAll::rest(answer, Cons(b, t)))) := λ answer => match answer {
                         Answer::interrupted =>
-                            map_eq(λ (r: Pair<Result<Unit, Error>, Out>) => r.snd.thing.asked, _, _, all_once(after, b, t).symm).trans(goes(Cons(b, t))),
+                            map_eq(λ (r: Result<Unit, Error> × Out) => r.snd.thing.asked, _, _, all_once(after, b, t).symm).trans(goes(Cons(b, t))),
                         Answer::failed(_) => stops,
                         Answer::did(n) =>
                             if 0 < n { if n.toNat() <= Cons(b, t).len() { goes(Cons(b, t).drop(n.toNat())) } else { stops } } else { stops },

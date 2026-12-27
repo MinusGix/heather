@@ -306,7 +306,7 @@ theorem rebase(f: ℕ → ℕ → K0Expr, offset: ℕ, e: K0Expr, d: ℕ):
     }
 }
 
-fn chooseLt(a, b: ℕ, x, y: K0Expr, p: Or::<a < b, b <= a>) → K0Expr {
+fn chooseLt(a, b: ℕ, x, y: K0Expr, p: a < b ∨ b <= a) → K0Expr {
     match p {
         Inl(_) => x,
         Inr(_) => y,
@@ -320,14 +320,14 @@ theorem impossible<A>(a, b: ℕ, h: a < b, q: b <= a): A {
     ElimEmpty(λ (z: Empty) => A, no)
 }
 
-theorem leftCase(a, b: ℕ, x, y: K0Expr, h: a < b, p: Or::<a < b, b <= a>): chooseLt(a, b, x, y, p) = x {
+theorem leftCase(a, b: ℕ, x, y: K0Expr, h: a < b, p: a < b ∨ b <= a): chooseLt(a, b, x, y, p) = x {
     match p {
         Inl(_) => Refl(),
         Inr(q) => impossible(a, b, h, q),
     }
 }
 
-theorem rightCase(a, b: ℕ, x, y: K0Expr, h: b <= a, p: Or::<a < b, b <= a>): chooseLt(a, b, x, y, p) = y {
+theorem rightCase(a, b: ℕ, x, y: K0Expr, h: b <= a, p: a < b ∨ b <= a): chooseLt(a, b, x, y, p) = y {
     match p {
         Inl(q) => impossible(a, b, q, h),
         Inr(_) => Refl(),

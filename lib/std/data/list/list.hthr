@@ -138,7 +138,7 @@ theorem cons_ne_nil<A>(x: A, t: List<A>, h: Cons(x, t) == Nil<A>): Empty {
     impossible(cong(List::is_nil<A>, Cons(x, t), Nil, h))
 }
 
-theorem append_nil_parts<A>(xs, ys: List<A>): xs ++ ys == Nil<A> → Pair<xs == Nil<A>, ys == Nil<A>> {
+theorem append_nil_parts<A>(xs, ys: List<A>): xs ++ ys == Nil<A> → (xs == Nil<A>) × (ys == Nil<A>) {
     match xs {
         Nil => λ (h: ys == Nil<A>) => (Refl(), h),
         Cons(x, t) => λ (h: Cons(x, t) ++ ys == Nil<A>) => false_elim(cons_ne_nil(x, t ++ ys, h)),
@@ -181,7 +181,7 @@ theorem mem_map<A, B>(x: A, xs: List<A>, f: A → B): Mem(x, xs) → Mem(f(x), x
 fn Pairwise<A>(xs: List<A>, r: A → A → Sort) → Sort {
     match xs {
         Nil => Unit,
-        Cons(x, t) with (ih) => Pair<(y: A) → Mem(y, t) → r(x, y), ih>,
+        Cons(x, t) with (ih) => ((y: A) → Mem(y, t) → r(x, y)) × ih,
     }
 }
 
@@ -244,7 +244,7 @@ theorem found<A>(xs: List<A>, p: A → Bool): OneOf(xs, xs.find(p)) {
     }
 }
 
-theorem list_find_sound<A>(xs: List<A>, p: A → Bool, a: A, e: xs.find(p) == Some(a)): Pair<Mem(a, xs), p(a) == true> {
+theorem list_find_sound<A>(xs: List<A>, p: A → Bool, a: A, e: xs.find(p) == Some(a)): Mem(a, xs) × (p(a) == true) {
     (J(λ (o: Option<A>, h: xs.find(p) == o) => OneOf(xs, o), found(xs, p), e), J(λ (o: Option<A>, h: xs.find(p) == o) => Search(xs, p, o), searched(xs, p), e))
 }
 
@@ -252,7 +252,7 @@ theorem list_find_none<A>(xs: List<A>, p: A → Bool, e: xs.find(p) == None<A>):
     J(λ (o: Option<A>, h: xs.find(p) == o) => Search(xs, p, o), searched(xs, p), e)
 }
 
-fn collide<A>(x: A, hit: Option<A>, rest: Option<Pair<A, A>>) → Option<Pair<A, A>> {
+fn collide<A>(x: A, hit: Option<A>, rest: Option<A × A>) → Option<A × A> {
     match hit {
         None => rest,
         Some(y) => Some((x, y)),
@@ -261,17 +261,17 @@ fn collide<A>(x: A, hit: Option<A>, rest: Option<Pair<A, A>>) → Option<Pair<A,
 
 fn image_eq<A, B>(d: DataDecEq<B>, f: A → B, x, y: A) → Bool { d.eq_bit(f(x), f(y)) }
 
-fn collision<A, B>(xs: List<A>, d: DataDecEq<B>, f: A → B) → Option<Pair<A, A>> {
+fn collision<A, B>(xs: List<A>, d: DataDecEq<B>, f: A → B) → Option<A × A> {
     match xs {
         Nil => None,
         Cons(x, t) with (ih) => collide(x, t.find(image_eq(d, f, x)), ih),
     }
 }
 
-fn Collision<A, B>(f: A → B, q: Pair<A, A>) → Sort { Pair<(q.fst == q.snd) → Empty, f(q.fst) == f(q.snd)> }
+fn Collision<A, B>(f: A → B, q: A × A) → Sort { ((q.fst == q.snd) → Empty) × (f(q.fst) == f(q.snd)) }
 
 theorem collision_step<A, B>(
-    x: A, t: List<A>, d: DataDecEq<B>, f: A → B, q: Pair<A, A>,
+    x: A, t: List<A>, d: DataDecEq<B>, f: A → B, q: A × A,
     fresh_x: Mem(x, t) → Empty,
     rest: collision(t, d, f) == Some(q) → Collision(f, q),
     o: Option<A>,
@@ -279,15 +279,15 @@ theorem collision_step<A, B>(
     match o {
         None => λ (e: t.find(image_eq(d, f, x)) == None<A>) => rest,
         Some(y) =>
-            λ (e: t.find(image_eq(d, f, x)) == Some(y), h: Some((x, y)) == Some(q)) => J(λ (z: Pair<A, A>, eq: (x, y) == z) => Collision(f, z), (λ (a: x == y) => fresh_x(J(λ (v: A, b: y == v) => Mem(v, t), list_find_sound(t, image_eq(d, f, x), y, e).fst, a.symm)), d.yes(f(x), f(y), list_find_sound(t, image_eq(d, f, x), y, e).snd)), lookup_some_injective((x, y), q, h)),
+            λ (e: t.find(image_eq(d, f, x)) == Some(y), h: Some((x, y)) == Some(q)) => J(λ (z: A × A, eq: (x, y) == z) => Collision(f, z), (λ (a: x == y) => fresh_x(J(λ (v: A, b: y == v) => Mem(v, t), list_find_sound(t, image_eq(d, f, x), y, e).fst, a.symm)), d.yes(f(x), f(y), list_find_sound(t, image_eq(d, f, x), y, e).snd)), lookup_some_injective((x, y), q, h)),
     }
 }
 
-theorem collision_sound<A, B>(xs: List<A>, d: DataDecEq<B>, f: A → B, q: Pair<A, A>):
+theorem collision_sound<A, B>(xs: List<A>, d: DataDecEq<B>, f: A → B, q: A × A):
     NoDup(xs) → collision(xs, d, f) == Some(q) → Collision(f, q)
 {
     match xs {
-        Nil => λ (u: Unit, e: None<Pair<A, A>> == Some(q)) => false_elim(lookup_none_ne_some(q, e)),
+        Nil => λ (u: Unit, e: None<A × A> == Some(q)) => false_elim(lookup_none_ne_some(q, e)),
         Cons(x, t) with (ih) =>
             λ (u: NoDup(Cons(x, t))) => collision_step(x, t, d, f, q, u.fst, ih(u.snd), t.find(image_eq(d, f, x)), Refl()),
     }
@@ -386,7 +386,7 @@ theorem nth_map_some<A, B>(
     nth_map(xs, f, i).trans(cong(map_option(f), xs.get(i), Some(x), h))
 }
 
-theorem mem_map_inv<A, B>(xs: List<A>, f: A → B, b: B): Mem(b, xs.map(f)) → ∃ a: A, Pair<Mem(a, xs), f(a) == b> {
+theorem mem_map_inv<A, B>(xs: List<A>, f: A → B, b: B): Mem(b, xs.map(f)) → ∃ a: A, Mem(a, xs) × (f(a) == b) {
     match xs {
         Nil => λ (m: Empty) => false_elim(m),
         Cons(x, t) with (ih) => λ (m: Mem(b, Cons(x, t).map(f))) => match m {
@@ -430,7 +430,7 @@ theorem nodup_map_of<A, B>(
 fn Dup<A>(xs: List<A>) → Sort {
     match xs {
         Nil => Empty,
-        Cons(x, t) with (ih) => Or<Mem(x, t), ih>,
+        Cons(x, t) with (ih) => Mem(x, t) ∨ ih,
     }
 }
 
@@ -444,7 +444,7 @@ theorem not_dup_of_nodup<A>(xs: List<A>): NoDup(xs) → Dup(xs) → Empty {
     }
 }
 
-fn mem_dec<A>(d: DataDecEq<A>, a: A, xs: List<A>) → Or<Mem(a, xs), Mem(a, xs) → Empty> {
+fn mem_dec<A>(d: DataDecEq<A>, a: A, xs: List<A>) → Mem(a, xs) ∨ (Mem(a, xs) → Empty) {
     match xs {
         Nil => Inr(λ (m: Empty) => m),
         Cons(x, t) with (ih) => match data_decide_bit(d.eq_bit(a, x), d.yes(a, x), d.no(a, x)) {
@@ -460,7 +460,7 @@ fn mem_dec<A>(d: DataDecEq<A>, a: A, xs: List<A>) → Or<Mem(a, xs), Mem(a, xs) 
     }
 }
 
-fn nodup_dec<A>(d: DataDecEq<A>, xs: List<A>) → Or<NoDup(xs), Dup(xs)> {
+fn nodup_dec<A>(d: DataDecEq<A>, xs: List<A>) → NoDup(xs) ∨ Dup(xs) {
     match xs {
         Nil => Inl(Triv),
         Cons(x, t) with (ih) => match mem_dec(d, x, t) {
@@ -476,12 +476,12 @@ fn nodup_dec<A>(d: DataDecEq<A>, xs: List<A>) → Or<NoDup(xs), Dup(xs)> {
 theorem duplicate_pair<A, B>(
     x: A, t: List<A>, f: A → B,
     fresh_x: Mem(x, t) → Empty,
-    w: ∃ a: A, Pair<Mem(a, t), f(a) == f(x)>,
-): Exists<Pair<A, A>>(Collision<A, B>(f)) {
+    w: ∃ a: A, Mem(a, t) × (f(a) == f(x)),
+): Exists<A × A>(Collision<A, B>(f)) {
     ⟨(x, w.witness), (λ (e: x == w.witness) => fresh_x(mem_move(w.witness, x, t, e, w.proof.fst)), w.proof.snd)⟩
 }
 
-theorem dup_map<A, B>(xs: List<A>, f: A → B): NoDup(xs) → Dup(xs.map(f)) → Exists<Pair<A, A>>(Collision<A, B>(f)) {
+theorem dup_map<A, B>(xs: List<A>, f: A → B): NoDup(xs) → Dup(xs.map(f)) → Exists<A × A>(Collision<A, B>(f)) {
     match xs {
         Nil => λ (d: Unit, u: Empty) => false_elim(u),
         Cons(x, t) with (ih) => λ (d: NoDup(Cons(x, t)), u: Dup(Cons(x, t).map(f))) => match u {
@@ -667,7 +667,7 @@ theorem nth_mem<A>(xs: List<A>, i: Nat, a: A): xs.get(i) == Some(a) → Mem(a, x
     }
 }
 
-theorem mem_to_nth<A>(xs: List<A>, a: A): Mem(a, xs) → ∃ i: Nat, Pair<i < xs.len(), xs.get(i) == Some(a)> {
+theorem mem_to_nth<A>(xs: List<A>, a: A): Mem(a, xs) → ∃ i: Nat, (i < xs.len()) × (xs.get(i) == Some(a)) {
     match xs {
         Nil => λ (m: Empty) => false_elim(m),
         Cons(x, t) with (ih) => λ (m: Mem(a, Cons(x, t))) => match m {
@@ -817,9 +817,9 @@ theorem at_update_other<A>(
     at_of_nth_eq(xs.update(i, f), xs, k, k, u, h, nth_update_other(xs, i, f, k, ne))
 }
 
-fn DataIff<P, Q> → Sort { Iff<P, Q> }
+fn DataIff<P, Q> → Sort { P ↔ Q }
 
-theorem mem_append<A>(xs, ys: List<A>, a: A): Mem(a, xs ++ ys) → Or<Mem(a, xs), Mem(a, ys)> {
+theorem mem_append<A>(xs, ys: List<A>, a: A): Mem(a, xs ++ ys) → Mem(a, xs) ∨ Mem(a, ys) {
     match xs {
         Nil => λ (m: Mem(a, ys)) => Inr(m),
         Cons(x, t) with (ih) => λ (m: Mem(a, Cons(x, t) ++ ys)) => match m {
@@ -832,8 +832,8 @@ theorem mem_append<A>(xs, ys: List<A>, a: A): Mem(a, xs ++ ys) → Or<Mem(a, xs)
     }
 }
 
-theorem mem_append_iff<A>(xs, ys: List<A>, a: A): Iff<Mem(a, xs ++ ys), Or<Mem(a, xs), Mem(a, ys)>> {
-    ⟨mem_append(xs, ys, a), λ (p: Or<Mem(a, xs), Mem(a, ys)>) => match p {
+theorem mem_append_iff<A>(xs, ys: List<A>, a: A): Mem(a, xs ++ ys) ↔ Mem(a, xs) ∨ Mem(a, ys) {
+    ⟨mem_append(xs, ys, a), λ (p: Mem(a, xs) ∨ Mem(a, ys)) => match p {
         Inl(l) => mem_append_l(a, xs, ys, l),
         Inr(r) => mem_append_r(a, xs, ys, r),
     }⟩
@@ -854,8 +854,8 @@ theorem mem_rev<A>(xs: List<A>, a: A): Mem(a, xs.rev()) → Mem(a, xs) {
 
 theorem filter_member_step<A>(
     x, a: A, t: List<A>, p: A → Bool, b: Bool,
-    ih: Mem(a, t.filter(p)) → Pair<Mem(a, t), p(a) == true>,
-): p(x) == b → Mem(a, choose(b, Cons(x, t.filter(p)), t.filter(p))) → Pair<Mem(a, Cons(x, t)), p(a) == true> {
+    ih: Mem(a, t.filter(p)) → Mem(a, t) × (p(a) == true),
+): p(x) == b → Mem(a, choose(b, Cons(x, t.filter(p)), t.filter(p))) → Mem(a, Cons(x, t)) × (p(a) == true) {
     match b {
         false => λ (e: p(x) == false, m: Mem(a, t.filter(p))) => (mem_cons(a, x, t, ih(m).fst), ih(m).snd),
         true => λ (e: p(x) == true, m: Mem(a, Cons(x, t.filter(p)))) => match m {
@@ -865,7 +865,7 @@ theorem filter_member_step<A>(
     }
 }
 
-theorem filter_member<A>(xs: List<A>, a: A, p: A → Bool): Mem(a, xs.filter(p)) → Pair<Mem(a, xs), p(a) == true> {
+theorem filter_member<A>(xs: List<A>, a: A, p: A → Bool): Mem(a, xs.filter(p)) → Mem(a, xs) × (p(a) == true) {
     match xs {
         Nil => λ (m: Empty) => false_elim(m),
         Cons(x, t) with (ih) => filter_member_step(x, a, t, p, p(x), ih, Refl()),
@@ -918,7 +918,7 @@ theorem pairwise_nth<A>(xs: List<A>, r: A → A → Sort, i, j: Nat, a, b: A):
 }
 
 theorem pairwise_mem_ne<A>(xs: List<A>, r: A → A → Sort, a, b: A, ne: (a == b) → Empty):
-    Pairwise(xs, r) → Mem(a, xs) → Mem(b, xs) → Or<r(a, b), r(b, a)>
+    Pairwise(xs, r) → Mem(a, xs) → Mem(b, xs) → r(a, b) ∨ r(b, a)
 {
     match xs {
         Nil => λ (u: Unit, m: Empty, n: Empty) => false_elim(m),
@@ -1296,7 +1296,7 @@ fn nonempty<A>(xs: List<A>) → Sort {
 fn list_all<A>(xs: List<A>, p: A → Bool) → Sort {
     match xs {
         Nil => Unit,
-        Cons(x, t) with (ih) => Pair<p(x) == true, ih>,
+        Cons(x, t) with (ih) => (p(x) == true) × ih,
     }
 }
 
@@ -1379,7 +1379,7 @@ fn list_min(a, b: Nat) → Nat {
     }
 }
 
-fn List::zip<A, B>(xs: List<A>, ys: List<B>) → List<Pair<A, B>> {
+fn List::zip<A, B>(xs: List<A>, ys: List<B>) → List<A × B> {
     match xs generalizing (ys) {
         Nil => Nil,
         Cons(x, t) with (ih) => match ys {
@@ -1399,11 +1399,11 @@ theorem len_zip<A, B>(xs: List<A>, ys: List<B>): xs.zip(ys).len() == list_min(xs
     }
 }
 
-fn zip_first<A, B>(p: Pair<A, B>) → A { p.fst }
+fn zip_first<A, B>(p: A × B) → A { p.fst }
 
-fn zip_second<A, B>(p: Pair<A, B>) → B { p.snd }
+fn zip_second<A, B>(p: A × B) → B { p.snd }
 
-fn zip_flip<A, B>(p: Pair<A, B>) → Pair<B, A> { (p.snd, p.fst) }
+fn zip_flip<A, B>(p: A × B) → B × A { (p.snd, p.fst) }
 
 theorem zip_map_fst<A, B>(xs: List<A>, ys: List<B>): xs.zip(ys).map(zip_first<A, B>) == xs.take(ys.len()) {
     match xs generalizing (ys) {
@@ -1433,7 +1433,7 @@ theorem zip_swap<A, B>(xs: List<A>, ys: List<B>): xs.zip(ys).map(zip_flip<A, B>)
         },
         Cons(x, t) with (ih) => match ys {
             Nil => Refl(),
-            Cons(y, u) => cong_fn(Cons<Pair<B, A>>((y, x)), ih(u)),
+            Cons(y, u) => cong_fn(Cons<B × A>((y, x)), ih(u)),
         },
     }
 }
@@ -1448,7 +1448,7 @@ theorem cons_eq<A>(xs, ys: List<A>, x, y: A, h: x == y, p: xs == ys): Cons(x, xs
     cong_cons(x, y, xs, ys, h, p)
 }
 
-theorem cons_inj<A>(x, y: A, xs, ys: List<A>, e: Cons(x, xs) == Cons(y, ys)): Pair<x == y, xs == ys> {
+theorem cons_inj<A>(x, y: A, xs, ys: List<A>, e: Cons(x, xs) == Cons(y, ys)): (x == y) × (xs == ys) {
     (cong_head(Cons(x, xs), Cons(y, ys), x, e), cong_tail(Cons(x, xs), Cons(y, ys), e))
 }
 
@@ -1640,7 +1640,7 @@ fn list_any_bit<A>(xs: List<A>, p: A → Bool) → Bool { present(list_find(xs, 
 
 fn list_all_bit<A>(xs: List<A>, p: A → Bool) → Bool { neg(list_any_bit(xs, data_complement(p))) }
 
-fn Evidence<A>(xs: List<A>, p: A → Bool, b: Bool) → Sort { ∃ a: A, Pair<Mem(a, xs), p(a) == b> }
+fn Evidence<A>(xs: List<A>, p: A → Bool, b: Bool) → Sort { ∃ a: A, Mem(a, xs) × (p(a) == b) }
 
 fn Everywhere<A>(xs: List<A>, p: A → Bool, b: Bool) → Sort { Pi(λ (a: A) => Mem(a, xs) → p(a) == b) }
 
@@ -1684,11 +1684,11 @@ theorem force_true(b: Bool): ((b == false) → Empty) → b == true {
     }
 }
 
-theorem data_reflected_true<P>(b: Bool, r: DataReflects<P>(b)): Iff<b == true, P> {
+theorem data_reflected_true<P>(b: Bool, r: DataReflects<P>(b)): b == true ↔ P {
     ⟨r.yes, λ (p: P) => force_true(b, λ (e: b == false) => r.no(e, p))⟩
 }
 
-theorem data_reflected_false<P>(b: Bool, r: DataReflects<P>(b)): Iff<b == false, P → Empty> {
+theorem data_reflected_false<P>(b: Bool, r: DataReflects<P>(b)): b == false ↔ (P → Empty) {
     ⟨r.no, λ (q: P → Empty) => force_false(b, λ (e: b == true) => q(r.yes(e)))⟩
 }
 
@@ -1725,34 +1725,34 @@ theorem all_bit_reflects<A>(
 theorem any_bit_reflects<A>(
     xs: List<A>, q: A → Sort, p: A → Bool,
     r: Pi(λ (a: A) => DataReflects<q(a)>(p(a))),
-): DataReflects<∃ a: A, Pair<Mem(a, xs), q(a)>>(list_any_bit(xs, p)) {
+): DataReflects<∃ a: A, Mem(a, xs) × q(a)>(list_any_bit(xs, p)) {
     DataReflects::mk(
         λ (h: list_any_bit(xs, p) == true) => {
             let w = any_bit_sound(xs, p, h);
             ⟨w.witness, (w.proof.fst, r(w.witness).yes(w.proof.snd))⟩
         },
-        λ (h: list_any_bit(xs, p) == false, w: ∃ a: A, Pair<Mem(a, xs), q(a)>) => any_bit_false_by(xs, q, p, r, h, w.witness, w.proof.fst, w.proof.snd),
+        λ (h: list_any_bit(xs, p) == false, w: ∃ a: A, Mem(a, xs) × q(a)) => any_bit_false_by(xs, q, p, r, h, w.witness, w.proof.fst, w.proof.snd),
     )
 }
 
 theorem bool_clash(b: Bool, f: b == false, t: b == true): Empty { impossible(Eq::trans(f, t)) }
 
-theorem all_bit_true_iff<A>(xs: List<A>, p: A → Bool): Iff<list_all_bit(xs, p) == true, Everywhere(xs, p, true)> {
+theorem all_bit_true_iff<A>(xs: List<A>, p: A → Bool): list_all_bit(xs, p) == true ↔ Everywhere(xs, p, true) {
     ⟨all_bit_sound(xs, p), λ (u: Everywhere(xs, p, true)) => force_true(list_all_bit(xs, p), λ (e: list_all_bit(xs, p) == false) => {
         let w = all_bit_refute(xs, p, e);
         bool_clash(p(w.witness), w.proof.snd, u(w.witness, w.proof.fst))
     })⟩
 }
 
-theorem all_bit_false_iff<A>(xs: List<A>, p: A → Bool): Iff<list_all_bit(xs, p) == false, Evidence(xs, p, false)> {
+theorem all_bit_false_iff<A>(xs: List<A>, p: A → Bool): list_all_bit(xs, p) == false ↔ Evidence(xs, p, false) {
     ⟨all_bit_refute(xs, p), λ (w: Evidence(xs, p, false)) => force_false(list_all_bit(xs, p), λ (e: list_all_bit(xs, p) == true) => bool_clash(p(w.witness), w.proof.snd, all_bit_sound(xs, p, e, w.witness, w.proof.fst)))⟩
 }
 
-theorem any_bit_true_iff<A>(xs: List<A>, p: A → Bool): Iff<list_any_bit(xs, p) == true, Evidence(xs, p, true)> {
+theorem any_bit_true_iff<A>(xs: List<A>, p: A → Bool): list_any_bit(xs, p) == true ↔ Evidence(xs, p, true) {
     ⟨any_bit_sound(xs, p), λ (w: Evidence(xs, p, true)) => force_true(list_any_bit(xs, p), λ (e: list_any_bit(xs, p) == false) => bool_clash(p(w.witness), any_bit_refute(xs, p, e, w.witness, w.proof.fst), w.proof.snd))⟩
 }
 
-theorem any_bit_false_iff<A>(xs: List<A>, p: A → Bool): Iff<list_any_bit(xs, p) == false, Everywhere(xs, p, false)> {
+theorem any_bit_false_iff<A>(xs: List<A>, p: A → Bool): list_any_bit(xs, p) == false ↔ Everywhere(xs, p, false) {
     ⟨any_bit_refute(xs, p), λ (u: Everywhere(xs, p, false)) => force_false(list_any_bit(xs, p), λ (e: list_any_bit(xs, p) == true) => {
         let w = any_bit_sound(xs, p, e);
         bool_clash(p(w.witness), u(w.witness, w.proof.fst), w.proof.snd)
@@ -1787,13 +1787,11 @@ theorem member_reflects<A>(xs: List<A>, a: A, d: DataDecEq<A>): DataReflects<Mem
     )
 }
 
-theorem member_true_iff<A>(xs: List<A>, a: A, d: DataDecEq<A>): Iff<list_member(xs, a, d) == true, Mem(a, xs)> {
+theorem member_true_iff<A>(xs: List<A>, a: A, d: DataDecEq<A>): list_member(xs, a, d) == true ↔ Mem(a, xs) {
     data_reflected_true(list_member(xs, a, d), member_reflects(xs, a, d))
 }
 
-theorem member_false_iff<A>(xs: List<A>, a: A, d: DataDecEq<A>):
-    Iff<list_member(xs, a, d) == false, Mem(a, xs) → Empty>
-{
+theorem member_false_iff<A>(xs: List<A>, a: A, d: DataDecEq<A>): list_member(xs, a, d) == false ↔ (Mem(a, xs) → Empty) {
     data_reflected_false(list_member(xs, a, d), member_reflects(xs, a, d))
 }
 
@@ -1836,7 +1834,7 @@ theorem list_eq_bit_reflects<A>(d: DataDecEq<A>, xs, ys: List<A>): DataReflects<
     }
 }
 
-fn list_eq_dec<A>(d: DataDecEq<A>, xs, ys: List<A>) → Or<xs == ys, (xs == ys) → Empty> {
+fn list_eq_dec<A>(d: DataDecEq<A>, xs, ys: List<A>) → xs == ys ∨ ((xs == ys) → Empty) {
     let r = list_eq_bit_reflects(d, xs, ys);
     data_decide_bit(list_eq_bit(d, xs, ys), r.yes, r.no)
 }
@@ -1916,7 +1914,7 @@ theorem nodup_append<A>(xs, ys: List<A>):
     }
 }
 
-fn List::product<A, B>(xs: List<A>, ys: List<B>) → List<Pair<A, B>> {
+fn List::product<A, B>(xs: List<A>, ys: List<B>) → List<A × B> {
     match xs {
         Nil => Nil,
         Cons(x, t) with (ih) => ys.map(pair_with<A, B>(x)) ++ ih,
@@ -1937,11 +1935,11 @@ theorem mem_product<A, B>(
     }
 }
 
-theorem first_row<A, B>(x: A, ys: List<B>, q: Pair<A, B>, m: Mem(q, ys.map(pair_with<A, B>(x)))): x == q.fst {
+theorem first_row<A, B>(x: A, ys: List<B>, q: A × B, m: Mem(q, ys.map(pair_with<A, B>(x)))): x == q.fst {
     cong_fn(zip_first<A, B>, mem_map_inv(ys, pair_with<A, B>(x), q, m).proof.snd)
 }
 
-theorem mem_product_fst<A, B>(xs: List<A>, ys: List<B>, q: Pair<A, B>): Mem(q, xs.product(ys)) → Mem(q.fst, xs) {
+theorem mem_product_fst<A, B>(xs: List<A>, ys: List<B>, q: A × B): Mem(q, xs.product(ys)) → Mem(q.fst, xs) {
     match xs {
         Nil => λ (m: Empty) => m,
         Cons(x, t) with (ih) => λ (m: Mem(q, Cons(x, t).product(ys))) => match mem_append(ys.map(pair_with<A, B>(x)), t.product(ys), q, m) {
@@ -1955,7 +1953,7 @@ theorem nodup_product<A, B>(xs: List<A>, ys: List<B>, d: NoDup(ys)): NoDup(xs) �
     match xs {
         Nil => λ (h: Unit) => Triv,
         Cons(x, t) with (ih) =>
-            λ (h: NoDup(Cons(x, t))) => nodup_append(ys.map(pair_with<A, B>(x)), t.product(ys), λ (q: Pair<A, B>, a: Mem(q, ys.map(pair_with<A, B>(x))), b: Mem(q, t.product(ys))) => h.fst(mem_move(q.fst, x, t, first_row(x, ys, q, a), mem_product_fst(t, ys, q, b))), nodup_map(ys, pair_with<A, B>(x), pair_inj<A, B>(x), d), ih(h.snd)),
+            λ (h: NoDup(Cons(x, t))) => nodup_append(ys.map(pair_with<A, B>(x)), t.product(ys), λ (q: A × B, a: Mem(q, ys.map(pair_with<A, B>(x))), b: Mem(q, t.product(ys))) => h.fst(mem_move(q.fst, x, t, first_row(x, ys, q, a), mem_product_fst(t, ys, q, b))), nodup_map(ys, pair_with<A, B>(x), pair_inj<A, B>(x), d), ih(h.snd)),
     }
 }
 
@@ -1969,7 +1967,7 @@ theorem len_product<A, B>(xs: List<A>, ys: List<B>): xs.product(ys).len() == lis
     }
 }
 
-theorem list_mem_iff<A>(a: A, xs: List<A>): Iff<list_Mem(a, xs), Mem(a, xs)> {
+theorem list_mem_iff<A>(a: A, xs: List<A>): list_Mem(a, xs) ↔ Mem(a, xs) {
     ⟨λ (w: list_Mem(a, xs)) => nth_mem(xs, w.witness, a, w.proof), λ (m: Mem(a, xs)) => ⟨mem_to_nth(xs, a, m).witness, mem_to_nth(xs, a, m).proof.snd⟩⟩
 }
 
@@ -1981,6 +1979,6 @@ theorem list_distinct<A>(xs: List<A>): NoDup(xs) → list_NoDup(xs) {
     }
 }
 
-theorem list_nodup_iff<A>(xs: List<A>): Iff<list_NoDup(xs), NoDup(xs)> {
+theorem list_nodup_iff<A>(xs: List<A>): list_NoDup(xs) ↔ NoDup(xs) {
     ⟨pairwise_nodup(xs, λ (x, y: A) => (x == y) → Empty, λ (x: A, ne: (x == x) → Empty) => ne(Refl())), list_distinct(xs)⟩
 }

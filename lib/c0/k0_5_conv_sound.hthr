@@ -15,7 +15,7 @@ theorem reserveBytes(d, n, b: ℕ): b + n <= d → b <= subN(d, n) {
 }
 
 theorem d_sub_ge_conv(d, locs, base, rem: ℕ, h: (base + (8 * locs + 8)) + 384 * rem <= d):
-    And::<8 * locs <= subN(d, 8), base + 384 * rem <= subN(subN(d, 8), 8 * locs)>
+    8 * locs <= subN(d, 8) ∧ base + 384 * rem <= subN(subN(d, 8), 8 * locs)
 {
     ⟨reserveBytes(d, 8, 8 * locs, omega()), reserveBytes(subN(d, 8), 8 * locs, base + 384 * rem, reserveBytes(d, 8, (base + 384 * rem) + 8 * locs, omega()))⟩
 }
@@ -38,7 +38,7 @@ fn Outside(k: ℕ, p: Prog, lo, hi: ℕ) → Sort {
             Start => 0 = 0,
             Emit(q, l, o) => match l {
                 None => ih(q),
-                Some(m) => And::<Or::<m < lo, hi <= m>, ih(q)>,
+                Some(m) => (m < lo ∨ hi <= m) ∧ ih(q),
             },
         },
     }
@@ -134,7 +134,7 @@ theorem hostNarrow(k: ℕ, p: Prog, a, b, x, y: ℕ, l: a <= x, r: y <= b, h: Ou
             Emit(q, label, o) => match label {
                 None => ih(q, h),
                 Some(m) => {
-                    let outside: Or::<m < x, y <= m> := match h.left {
+                    let outside: m < x ∨ y <= m := match h.left {
                         Inl(low) => Inl(below(Succ(m), a, x, low, l)),
                         Inr(high) => Inr(below(y, b, m, r, high)),
                     };
@@ -151,7 +151,7 @@ theorem hostSkip(
     i, m: ℕ, a, b: ℕ,
     l: a <= i,
     r: i < b,
-    h: Or::<m < a, b <= m>,
+    h: m < a ∨ b <= m,
     eq: Bool,
 ): k0_nat_eqb(i, m) = eq → eq = False {
     match eq {
@@ -166,7 +166,7 @@ theorem hostSkip(
     }
 }
 
-theorem hostNextOffset(q: Prog, i, m, a, b: ℕ, l: a <= i, r: i < b, h: Or::<m < a, b <= m>): (match k0_nat_eqb(i, m) {
+theorem hostNextOffset(q: Prog, i, m, a, b: ℕ, l: a <= i, r: i < b, h: m < a ∨ b <= m): (match k0_nat_eqb(i, m) {
     True => prog_len(q),
     False => labelOffset(q, i),
 }) = labelOffset(q, i) { by rw(hostSkip(i, m, a, b, l, r, h, k0_nat_eqb(i, m), Refl())) }

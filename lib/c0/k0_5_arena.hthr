@@ -1055,7 +1055,7 @@ theorem sysvBodyReturns<M>(
 // Its output value becomes S0, leaving the surrounding SysV proof separate.
 struct SysvHigh<M>(sem: SysvSemantics<M>) {
     step: ℕ → ℕ → HCmd → HExpr → SysvBodyState<M> → SysvBodyState<M> → ℕ → Sort,
-    lower: ∀ fuel, args: ℕ, ∀ b: HCmd, ∀ r: HExpr, ∀ a, t: SysvBodyState<M>, ∀ v: ℕ, step(fuel, args, b, r, a, t, v) → And::<sem.step(fuel, compile_hfn_body(args, b, r), a, t), (v = t.regs(S0))>,
+    lower: ∀ fuel, args: ℕ, ∀ b: HCmd, ∀ r: HExpr, ∀ a, t: SysvBodyState<M>, ∀ v: ℕ, step(fuel, args, b, r, a, t, v) → sem.step(fuel, compile_hfn_body(args, b, r), a, t) ∧ (v = t.regs(S0)),
 }
 
 theorem sysvHighReturns<M>(

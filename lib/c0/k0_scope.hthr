@@ -767,7 +767,7 @@ theorem k0_has_type_loose_bvars(
 }
 
 fn K0EnvClosed(env: K0Env) → Sort {
-    ∀ i: ℕ, ∀ d: K0Decl, k0_env_get(env, i) = Some(d) → And::<k0_loose_bvars(d.ty) = 0, ∀ b: K0Expr, d.body = Some(b) → k0_loose_bvars(b) = 0>
+    ∀ i: ℕ, ∀ d: K0Decl, k0_env_get(env, i) = Some(d) → k0_loose_bvars(d.ty) = 0 ∧ ∀ b: K0Expr, d.body = Some(b) → k0_loose_bvars(b) = 0
 }
 
 theorem onlyZero(n: ℕ, h: n <= 0): n = 0 { omega() }

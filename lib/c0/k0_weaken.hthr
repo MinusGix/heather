@@ -83,7 +83,7 @@ fn k0_shift_judge(q: K0Judge, cut: ℕ) → K0Judge {
 }
 
 fn K0WeakPremise(env: K0Env, x: K0Expr, extra, n: ℕ, ctx: K0Ctx, q: K0Judge) → Sort {
-    And::<K0Valid(n, env, ctx, q), (cut: ℕ) → K0InsertOk(env, x, extra, cut, ctx) → K0Valid(n + extra, env, k0_insert(x, cut, ctx), k0_shift_judge(q, cut))>
+    K0Valid(n, env, ctx, q) ∧ (cut: ℕ) → K0InsertOk(env, x, extra, cut, ctx) → K0Valid(n + extra, env, k0_insert(x, cut, ctx), k0_shift_judge(q, cut))
 }
 
 theorem k0_lift_eq(cut: ℕ, a, b: K0Expr, eq: a = b): k0_lift(a, 1, cut) = k0_lift(b, 1, cut) {

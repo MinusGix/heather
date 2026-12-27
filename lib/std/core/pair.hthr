@@ -5,9 +5,9 @@ struct Pair<A, B> {
     snd: B,
 }
 
-fn Pair::swap<A, B>(p: Pair<A, B>) → Pair<B, A> { Pair::mk(p.snd, p.fst) }
+fn Pair::swap<A, B>(p: A × B) → B × A { Pair::mk(p.snd, p.fst) }
 
-theorem Pair::ext<A, B>(x, y: Pair<A, B>): x.fst == y.fst → x.snd == y.snd → x == y {
+theorem Pair::ext<A, B>(x, y: A × B): x.fst == y.fst → x.snd == y.snd → x == y {
     match x {
         Pair::mk(a, b) => match y {
             Pair::mk(c, d) =>

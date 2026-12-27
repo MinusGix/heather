@@ -245,17 +245,14 @@ theorem k0_reduces_cong_elimwf(
 struct K0SoundnessMeta(env: K0Env) {
     reduces_to_def_eq: (ctx: K0Ctx, e1, e2, ty: K0Expr) → K0HasType(env, ctx, e1, ty) → K0Reduces(env, e1, e2) → K0DefEq(env, ctx, ty, e1, e2),
     type_uniqueness: (ctx: K0Ctx, e, t1, t2: K0Expr) → K0HasType(env, ctx, e, t1) → K0HasType(env, ctx, e, t2) → K0DefEqTy(env, ctx, t1, t2),
-    pi_inj: ∀ ctx: K0Ctx, ∀ d1, c1, d2, c2: K0Expr, K0DefEqTy(env, ctx, K0Pi(d1, c1), K0Pi(d2, c2)) → And::<K0DefEqTy(env, ctx, d1, d2), K0DefEqTy(env, k0_ctx_push(ctx, d1), c1, c2)>,
-    sum_inj: ∀ ctx: K0Ctx, ∀ a1, b1, a2, b2: K0Expr, K0DefEqTy(env, ctx, K0Sum(a1, b1), K0Sum(a2, b2)) → And::<K0DefEqTy(env, ctx, a1, a2), K0DefEqTy(env, ctx, b1, b2)>,
-    id_inj: ∀ ctx: K0Ctx, ∀ t1, l1, r1, t2, l2, r2: K0Expr, K0DefEqTy(env, ctx, K0Id(t1, l1, r1), K0Id(t2, l2, r2)) → And::<K0DefEqTy(env, ctx, t1, t2), And::<K0DefEq(env, ctx, t1, l1, l2), K0DefEq(env, ctx, t1, r1, r2)>>,
-    w_inj: ∀ ctx: K0Ctx, ∀ s1, p1, s2, p2: K0Expr, K0DefEqTy(env, ctx, K0W(s1, p1), K0W(s2, p2)) → And::<K0DefEqTy(env, ctx, s1, s2), K0DefEqTy(env, k0_ctx_push(ctx, s1), p1, p2)>,
-    wf_inj: ∀ ctx: K0Ctx, ∀ l1, l2: ℕ, ∀ s1, ar1, s2, ar2: K0Expr, K0DefEqTy(env, ctx, K0Wf(l1, s1, ar1), K0Wf(l2, s2, ar2)) → And::<(l1 = l2), And::<K0DefEqTy(env, ctx, s1, s2), K0DefEq(env, k0_ctx_push(ctx, s1), K0Nat, ar1, ar2)>>,
+    pi_inj: ∀ ctx: K0Ctx, ∀ d1, c1, d2, c2: K0Expr, K0DefEqTy(env, ctx, K0Pi(d1, c1), K0Pi(d2, c2)) → K0DefEqTy(env, ctx, d1, d2) ∧ K0DefEqTy(env, k0_ctx_push(ctx, d1), c1, c2),
+    sum_inj: ∀ ctx: K0Ctx, ∀ a1, b1, a2, b2: K0Expr, K0DefEqTy(env, ctx, K0Sum(a1, b1), K0Sum(a2, b2)) → K0DefEqTy(env, ctx, a1, a2) ∧ K0DefEqTy(env, ctx, b1, b2),
+    id_inj: ∀ ctx: K0Ctx, ∀ t1, l1, r1, t2, l2, r2: K0Expr, K0DefEqTy(env, ctx, K0Id(t1, l1, r1), K0Id(t2, l2, r2)) → K0DefEqTy(env, ctx, t1, t2) ∧ K0DefEq(env, ctx, t1, l1, l2) ∧ K0DefEq(env, ctx, t1, r1, r2),
+    w_inj: ∀ ctx: K0Ctx, ∀ s1, p1, s2, p2: K0Expr, K0DefEqTy(env, ctx, K0W(s1, p1), K0W(s2, p2)) → K0DefEqTy(env, ctx, s1, s2) ∧ K0DefEqTy(env, k0_ctx_push(ctx, s1), p1, p2),
+    wf_inj: ∀ ctx: K0Ctx, ∀ l1, l2: ℕ, ∀ s1, ar1, s2, ar2: K0Expr, K0DefEqTy(env, ctx, K0Wf(l1, s1, ar1), K0Wf(l2, s2, ar2)) → (l1 = l2) ∧ K0DefEqTy(env, ctx, s1, s2) ∧ K0DefEq(env, k0_ctx_push(ctx, s1), K0Nat, ar1, ar2),
 }
 
-theorem nat_max4_inv(
-    a, b, c, d, m: ℕ,
-    h: maxN(maxN(maxN(a, b), c), d) <= m,
-): And::<a <= m, And::<b <= m, And::<c <= m, d <= m>>> {
+theorem nat_max4_inv(a, b, c, d, m: ℕ, h: maxN(maxN(maxN(a, b), c), d) <= m): a <= m ∧ b <= m ∧ c <= m ∧ d <= m {
     let ab := maxN(a, b);
     let abc := maxN(ab, c);
     let h3 := nat_max_le_l_inv(abc, d, m, h);
@@ -285,21 +282,21 @@ theorem nat_sub_le_add_r(a, b, m: ℕ, h: subN(a, b) <= m): a <= m + b {
     }
 }
 
-fn bitLT(a, b: ℕ, p: Or::<a < b, b <= a>) → Bool {
+fn bitLT(a, b: ℕ, p: a < b ∨ b <= a) → Bool {
     match p {
         Inl(_) => True,
         Inr(_) => False,
     }
 }
 
-theorem bitNo(a, b: ℕ, h: b <= a, p: Or::<a < b, b <= a>): bitLT(a, b, p) = False {
+theorem bitNo(a, b: ℕ, h: b <= a, p: a < b ∨ b <= a): bitLT(a, b, p) = False {
     match p {
         Inl(q) => impossible(a, b, q, h),
         Inr(_) => Refl(),
     }
 }
 
-theorem bitYes(a, b: ℕ, h: a < b, p: Or::<a < b, b <= a>): bitLT(a, b, p) = True {
+theorem bitYes(a, b: ℕ, h: a < b, p: a < b ∨ b <= a): bitLT(a, b, p) = True {
     match p {
         Inl(_) => Refl(),
         Inr(q) => impossible(a, b, h, q),
@@ -316,7 +313,7 @@ theorem nat_leb_true_of_le(a, b: ℕ, h: a <= b): leb(a, b) = True { k0_nat_ltb_
 
 theorem nat_leb_false_of_lt(a, b: ℕ, h: b < a): leb(a, b) = False { k0_nat_ltb_false_of_le(a, Succ(b), omega()) }
 
-fn equalBy(a, b: ℕ, p: Or::<a < b, b <= a>) → Bool {
+fn equalBy(a, b: ℕ, p: a < b ∨ b <= a) → Bool {
     match p {
         Inl(_) => False,
         Inr(_) => match lt_or_ge(b, a) {
@@ -326,7 +323,7 @@ fn equalBy(a, b: ℕ, p: Or::<a < b, b <= a>) → Bool {
     }
 }
 
-theorem eqNo(a, b: ℕ, h: a < b, p: Or::<a < b, b <= a>): equalBy(a, b, p) = False {
+theorem eqNo(a, b: ℕ, h: a < b, p: a < b ∨ b <= a): equalBy(a, b, p) = False {
     match p {
         Inl(_) => Refl(),
         Inr(q) => impossible(a, b, h, q),

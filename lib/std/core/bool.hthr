@@ -128,10 +128,10 @@ theorem impossible_ft<A>(e: false == true): A { false_elim(Bool::is_true_of_eq(f
 
 theorem impossible_tf<A>(e: true == false): A { false_elim(J(λ (x: Bool, q: true == x) => Bool::IsTrue(x), Triv, e)) }
 
-fn Reflects(P: Sort, bit: Bool) → Sort { And::<(bit == true) → P, (bit == false) → ¬P> }
+fn Reflects(P: Sort, bit: Bool) → Sort { ((bit == true) → P) ∧ ((bit == false) → ¬P) }
 
 class Decide<P> {
-    dec: Or<P, ¬P>,
+    dec: P ∨ ¬P,
     bit: Bool,
     reflects: Reflects(P, bit),
 }
@@ -141,7 +141,7 @@ class Decide<P> {
 // whose `x < y` has a test has this too, and nothing is declared for it.
 fn Decidable<A>(R: A → A → Sort) → Sort { (x: A) → (y: A) → Decide<R(x, y)> }
 
-fn dec_of_reflects<P>(b: Bool) → Reflects(P, b) → Or<P, ¬P> {
+fn dec_of_reflects<P>(b: Bool) → Reflects(P, b) → P ∨ ¬P {
     match b {
         true => λ r => Inl(r.left(Refl())),
         false => λ r => Inr(r.right(Refl())),
@@ -149,19 +149,19 @@ fn dec_of_reflects<P>(b: Bool) → Reflects(P, b) → Or<P, ¬P> {
 }
 
 class DecEq<A> {
-    eq_dec: (a, b: A) → Or::<a == b, ¬(a == b)>,
+    eq_dec: (a, b: A) → a == b ∨ ¬(a == b),
     eq_bit: A → A → Bool,
     eq_reflects: (a, b: A) → Reflects(a == b, eq_bit(a, b)),
 }
 
-fn or_bit<P, Q>(d: Or<P, Q>) → Bool {
+fn or_bit<P, Q>(d: P ∨ Q) → Bool {
     match d {
         Inl(_) => true,
         Inr(_) => false,
     }
 }
 
-theorem or_bit_reflects<P>(d: Or<P, ¬P>): Reflects(P, or_bit(d)) {
+theorem or_bit_reflects<P>(d: P ∨ ¬P): Reflects(P, or_bit(d)) {
     match d {
         Inl(p) => And::mk(λ _ => p, λ no => impossible_tf(no)),
         Inr(np) => And::mk(λ no => impossible_ft(no), λ _ => np),
@@ -169,7 +169,7 @@ theorem or_bit_reflects<P>(d: Or<P, ¬P>): Reflects(P, or_bit(d)) {
 }
 
 // A test from a decision.
-fn Decide::of<P>(dec: Or<P, ¬P>) → Decide<P> { Decide::mk(dec, or_bit(dec), or_bit_reflects(dec)) }
+fn Decide::of<P>(dec: P ∨ ¬P) → Decide<P> { Decide::mk(dec, or_bit(dec), or_bit_reflects(dec)) }
 
 theorem eq_true_of_is_true(b: Bool): Bool::IsTrue(b) → b == true {
     match b {
@@ -202,15 +202,15 @@ theorem reflects_intro<P>(b: Bool): Reflects(P, b) → P → Bool::IsTrue(b) {
     }
 }
 
-theorem reflects_true_iff<P>(b: Bool, r: Reflects(P, b)): Iff::<b == true, P> {
+theorem reflects_true_iff<P>(b: Bool, r: Reflects(P, b)): b == true ↔ P {
     Iff::mk(r.left, λ p => eq_true_of_is_true(b, reflects_intro(b, r, p)))
 }
 
-theorem reflects_false_iff<P>(b: Bool, r: Reflects(P, b)): Iff::<b == false, ¬P> {
+theorem reflects_false_iff<P>(b: Bool, r: Reflects(P, b)): b == false ↔ ¬P {
     Iff::mk(r.right, λ n => eq_false_of_not_is_true(b, λ h => n(reflects_elim(b, r, h))))
 }
 
-fn decide<P>(d: Decide<P>) → Or<P, ¬P> { d.dec }
+fn decide<P>(d: Decide<P>) → P ∨ ¬P { d.dec }
 
 fn decide_bit<P>(d: Decide<P>) → Bool { d.bit }
 
@@ -243,14 +243,14 @@ theorem decide_bit_split<P>(d: Decide<P>, M: Bool → Sort, yes: P → M(true), 
     }
 }
 
-fn or_index<P, Q>(d: Or<P, Q>) → Nat {
+fn or_index<P, Q>(d: P ∨ Q) → Nat {
     match d {
         Inl(_) => 0,
         Inr(_) => 1,
     }
 }
 
-theorem or_of_index_zero<P, Q>(d: Or<P, Q>): or_index(d) == 0 → P {
+theorem or_of_index_zero<P, Q>(d: P ∨ Q): or_index(d) == 0 → P {
     match d {
         Inl(p) => λ _ => p,
         Inr(_) => λ bad => false_elim(J(
@@ -273,14 +273,14 @@ theorem Bool::is_true_unique(b: Bool): (p, q: Bool::IsTrue(b)) → p == q {
     }
 }
 
-fn Bool::is_true_dec(b: Bool) → Or<Bool::IsTrue(b), ¬Bool::IsTrue(b)> {
+fn Bool::is_true_dec(b: Bool) → Bool::IsTrue(b) ∨ ¬Bool::IsTrue(b) {
     match b {
         false => Inr(λ (h: False) => h),
         true => Inl(Triv),
     }
 }
 
-fn Bool::verdict(b: Bool, d: Or<Bool::IsTrue(b), ¬Bool::IsTrue(b)>) → Bool { or_bit(d) }
+fn Bool::verdict(b: Bool, d: Bool::IsTrue(b) ∨ ¬Bool::IsTrue(b)) → Bool { or_bit(d) }
 
 theorem Bool::verdict_dec(b: Bool): Bool::verdict(b, Bool::is_true_dec(b)) == b {
     match b {
@@ -290,15 +290,15 @@ theorem Bool::verdict_dec(b: Bool): Bool::verdict(b, Bool::is_true_dec(b)) == b 
 }
 
 theorem Bool::decided(
-    b: Bool, d: Or<Bool::IsTrue(b), ¬Bool::IsTrue(b)>,
+    b: Bool, d: Bool::IsTrue(b) ∨ ¬Bool::IsTrue(b),
     h: Bool::is_true_dec(b) == d,
 ): b == Bool::verdict(b, d) {
-    J(λ (x: Or<Bool::IsTrue(b), ¬Bool::IsTrue(b)>, q: Bool::is_true_dec(b) == x) => b == Bool::verdict(b, x), by rw(Bool::verdict_dec(b)), h)
+    J(λ (x: Bool::IsTrue(b) ∨ ¬Bool::IsTrue(b), q: Bool::is_true_dec(b) == x) => b == Bool::verdict(b, x), by rw(Bool::verdict_dec(b)), h)
 }
 
 theorem Bool::is_true_reflects(b: Bool): Reflects(Bool::IsTrue(b), b) { reflects_of_is_true(b, λ h => h, λ h => h) }
 
-theorem Bool::is_true_iff(b: Bool): Iff::<Bool::IsTrue(b), b == true> {
+theorem Bool::is_true_iff(b: Bool): Bool::IsTrue(b) ↔ b == true {
     Iff::mk(λ p => eq_true_of_is_true(b, p), λ h => Bool::is_true_of_eq(b, h))
 }
 
@@ -309,18 +309,18 @@ theorem is_true_dec_yes(b: Bool): (p: Bool::IsTrue(b)) → Bool::is_true_dec(b) 
     }
 }
 
-theorem Bool::and_true_iff(a, b: Bool): Iff::<Bool::and(a, b) == true, And::<a == true, b == true>> {
+theorem Bool::and_true_iff(a, b: Bool): Bool::and(a, b) == true ↔ a == true ∧ b == true {
     match a {
         true => Iff::mk(λ e => And::mk(Refl(), e), λ h => h.right),
         false => Iff::mk(λ e => impossible_ft(e), λ h => impossible_ft(h.left)),
     }
 }
 
-theorem Bool::and_true_split(a, b: Bool, h: Bool::and(a, b) == true): And::<a == true, b == true> {
+theorem Bool::and_true_split(a, b: Bool, h: Bool::and(a, b) == true): a == true ∧ b == true {
     Bool::and_true_iff(a, b).mp(h)
 }
 
-theorem Bool::and_true_parts(a, b: Bool): (Bool::and(a, b) == true) → And::<a == true, b == true> {
+theorem Bool::and_true_parts(a, b: Bool): (Bool::and(a, b) == true) → a == true ∧ b == true {
     Bool::and_true_iff(a, b).mp
 }
 
@@ -328,7 +328,7 @@ theorem Bool::and_true_of(a, b: Bool): (a == true) → (b == true) → Bool::and
     λ p q => Bool::and_true_iff(a, b).mpr(And::mk(p, q))
 }
 
-theorem Bool::and_false_iff(a, b: Bool): Iff::<Bool::and(a, b) == false, Or::<a == false, b == false>> {
+theorem Bool::and_false_iff(a, b: Bool): Bool::and(a, b) == false ↔ a == false ∨ b == false {
     match a {
         false => Iff::mk(λ e => Inl::<false == false, b == false>(Refl()), λ h => Refl()),
         true => Iff::mk(λ e => Inr::<true == false, b == false>(e), λ h => match h {
@@ -338,11 +338,11 @@ theorem Bool::and_false_iff(a, b: Bool): Iff::<Bool::and(a, b) == false, Or::<a 
     }
 }
 
-theorem Bool::and_false_split(a, b: Bool, h: Bool::and(a, b) == false): Or::<a == false, b == false> {
+theorem Bool::and_false_split(a, b: Bool, h: Bool::and(a, b) == false): a == false ∨ b == false {
     Bool::and_false_iff(a, b).mp(h)
 }
 
-theorem Bool::or_true_iff(a, b: Bool): Iff::<Bool::or(a, b) == true, Or::<a == true, b == true>> {
+theorem Bool::or_true_iff(a, b: Bool): Bool::or(a, b) == true ↔ a == true ∨ b == true {
     match a {
         true => Iff::mk(λ e => Inl::<true == true, b == true>(Refl()), λ h => Refl()),
         false => Iff::mk(λ e => Inr::<false == true, b == true>(e), λ h => match h {
@@ -352,26 +352,26 @@ theorem Bool::or_true_iff(a, b: Bool): Iff::<Bool::or(a, b) == true, Or::<a == t
     }
 }
 
-theorem Bool::or_true_split(a, b: Bool, h: Bool::or(a, b) == true): Or::<a == true, b == true> {
+theorem Bool::or_true_split(a, b: Bool, h: Bool::or(a, b) == true): a == true ∨ b == true {
     Bool::or_true_iff(a, b).mp(h)
 }
 
-theorem Bool::or_true_parts(a, b: Bool): (Bool::or(a, b) == true) → Or::<a == true, b == true> {
+theorem Bool::or_true_parts(a, b: Bool): (Bool::or(a, b) == true) → a == true ∨ b == true {
     Bool::or_true_iff(a, b).mp
 }
 
-theorem Bool::or_false_iff(a, b: Bool): Iff::<Bool::or(a, b) == false, And::<a == false, b == false>> {
+theorem Bool::or_false_iff(a, b: Bool): Bool::or(a, b) == false ↔ a == false ∧ b == false {
     match a {
         false => Iff::mk(λ e => And::mk(Refl(), e), λ h => h.right),
         true => Iff::mk(λ e => impossible_tf(e), λ h => impossible_tf(h.left)),
     }
 }
 
-theorem Bool::or_false_split(a, b: Bool, h: Bool::or(a, b) == false): And::<a == false, b == false> {
+theorem Bool::or_false_split(a, b: Bool, h: Bool::or(a, b) == false): a == false ∧ b == false {
     Bool::or_false_iff(a, b).mp(h)
 }
 
-theorem Bool::or_false_parts(a, b: Bool): (Bool::or(a, b) == false) → And::<a == false, b == false> {
+theorem Bool::or_false_parts(a, b: Bool): (Bool::or(a, b) == false) → a == false ∧ b == false {
     Bool::or_false_iff(a, b).mp
 }
 
@@ -379,7 +379,7 @@ theorem Bool::or_false_of(a, b: Bool): (a == false) → (b == false) → Bool::o
     λ p q => Bool::or_false_iff(a, b).mpr(And::mk(p, q))
 }
 
-theorem Bool::not_true_iff(a: Bool): Iff::<Bool::not(a) == true, a == false> {
+theorem Bool::not_true_iff(a: Bool): Bool::not(a) == true ↔ a == false {
     match a {
         true => Iff::mk(λ e => impossible_ft(e), λ h => impossible_tf(h)),
         false => Iff::mk(λ e => Refl(), λ h => Refl()),
@@ -388,7 +388,7 @@ theorem Bool::not_true_iff(a: Bool): Iff::<Bool::not(a) == true, a == false> {
 
 theorem Bool::not_true_split(a: Bool, h: Bool::not(a) == true): a == false { Bool::not_true_iff(a).mp(h) }
 
-theorem Bool::not_false_iff(a: Bool): Iff::<Bool::not(a) == false, a == true> {
+theorem Bool::not_false_iff(a: Bool): Bool::not(a) == false ↔ a == true {
     match a {
         false => Iff::mk(λ e => impossible_tf(e), λ h => impossible_ft(h)),
         true => Iff::mk(λ e => Refl(), λ h => Refl()),
@@ -596,7 +596,7 @@ theorem Bool::same_sound(a, b: Bool): Bool::same(a, b) == true → a == b {
     }
 }
 
-fn Bool::eq_dec(a, b: Bool) → Or::<a == b, ¬(a == b)> {
+fn Bool::eq_dec(a, b: Bool) → a == b ∨ ¬(a == b) {
     match a {
         false => match b {
             false => Inl::<false == false, ¬(false == false)>(Refl()),
@@ -612,7 +612,7 @@ fn Bool::eq_dec(a, b: Bool) → Or::<a == b, ¬(a == b)> {
 theorem reflects_true_iff_1<A>(
     P: A → Sort, f: A → Bool,
     r: (a: A) → Reflects(P(a), f(a)),
-): (a: A) → Iff::<f(a) == true, P(a)> {
+): (a: A) → f(a) == true ↔ P(a) {
     λ a => reflects_true_iff(f(a), r(a))
 }
 
@@ -625,19 +625,14 @@ theorem reflects_true_split_1<A>(
     r(a).left(h)
 }
 
-theorem iff_true_split_1<A>(
-    P: A → Sort, f: A → Bool,
-    l: (a: A) → Iff::<f(a) == true, P(a)>,
-    a: A,
-    h: f(a) == true,
-): P(a) {
+theorem iff_true_split_1<A>(P: A → Sort, f: A → Bool, l: (a: A) → f(a) == true ↔ P(a), a: A, h: f(a) == true): P(a) {
     l(a).mp(h)
 }
 
 theorem reflects_false_iff_1<A>(
     P: A → Sort, f: A → Bool,
     r: (a: A) → Reflects(P(a), f(a)),
-): (a: A) → Iff::<f(a) == false, ¬P(a)> {
+): (a: A) → f(a) == false ↔ ¬P(a) {
     λ a => reflects_false_iff(f(a), r(a))
 }
 
@@ -653,7 +648,7 @@ theorem reflects_false_split_1<A>(
 theorem reflects_true_iff_2<A, B>(
     P: A → B → Sort, f: A → B → Bool,
     r: (a: A) → (b: B) → Reflects(P(a, b), f(a, b)),
-): (a: A) → (b: B) → Iff::<f(a, b) == true, P(a, b)> {
+): (a: A) → (b: B) → f(a, b) == true ↔ P(a, b) {
     λ a b => reflects_true_iff(f(a, b), r(a, b))
 }
 
@@ -668,7 +663,7 @@ theorem reflects_true_split_2<A, B>(
 
 theorem iff_true_split_2<A, B>(
     P: A → B → Sort, f: A → B → Bool,
-    l: (a: A) → (b: B) → Iff::<f(a, b) == true, P(a, b)>,
+    l: (a: A) → (b: B) → f(a, b) == true ↔ P(a, b),
     a: A, b: B,
     h: f(a, b) == true,
 ): P(a, b) {
@@ -678,7 +673,7 @@ theorem iff_true_split_2<A, B>(
 theorem reflects_false_iff_2<A, B>(
     P: A → B → Sort, f: A → B → Bool,
     r: (a: A) → (b: B) → Reflects(P(a, b), f(a, b)),
-): (a: A) → (b: B) → Iff::<f(a, b) == false, ¬P(a, b)> {
+): (a: A) → (b: B) → f(a, b) == false ↔ ¬P(a, b) {
     λ a b => reflects_false_iff(f(a, b), r(a, b))
 }
 
@@ -703,14 +698,14 @@ theorem reflects_eq_of_same<A>(
 theorem reflects_eq_true_iff<A>(
     same: A → A → Bool,
     r: (a, b: A) → Reflects(a == b, same(a, b)),
-): (a, b: A) → Iff::<same(a, b) == true, a == b> {
+): (a, b: A) → same(a, b) == true ↔ a == b {
     λ a b => reflects_true_iff(same(a, b), r(a, b))
 }
 
 theorem reflects_eq_false_iff<A>(
     same: A → A → Bool,
     r: (a, b: A) → Reflects(a == b, same(a, b)),
-): (a, b: A) → Iff::<same(a, b) == false, ¬(a == b)> {
+): (a, b: A) → same(a, b) == false ↔ ¬(a == b) {
     λ a b => reflects_false_iff(same(a, b), r(a, b))
 }
 
@@ -729,25 +724,25 @@ theorem Bool::leb_reflects(a, b: Bool): Reflects(Bool::Le(a, b), Bool::leb(a, b)
     }
 }
 
-fn Bool::le_dec(a, b: Bool) → Or<Bool::Le(a, b), ¬Bool::Le(a, b)> {
+fn Bool::le_dec(a, b: Bool) → Bool::Le(a, b) ∨ ¬Bool::Le(a, b) {
     match a {
         false => Inl(Triv),
         true => Bool::is_true_dec(b),
     }
 }
 
-theorem Bool::is_true_and(a: Bool): (b: Bool) → Bool::IsTrue(Bool::and(a, b)) → And<Bool::IsTrue(a), Bool::IsTrue(b)> {
+theorem Bool::is_true_and(a: Bool): (b: Bool) → Bool::IsTrue(Bool::and(a, b)) → Bool::IsTrue(a) ∧ Bool::IsTrue(b) {
     match a {
         false => λ b h => false_elim(h),
         true => λ b h => And::mk(Triv, h),
     }
 }
 
-theorem Bool::both({ a, b: Bool }, both: Bool::IsTrue(Bool::and(a, b))): And<Bool::IsTrue(a), Bool::IsTrue(b)> {
+theorem Bool::both({ a, b: Bool }, both: Bool::IsTrue(Bool::and(a, b))): Bool::IsTrue(a) ∧ Bool::IsTrue(b) {
     Bool::is_true_and(a, b, both)
 }
 
-theorem Bool::is_true_or(a: Bool): (b: Bool) → Bool::IsTrue(Bool::or(a, b)) → Or<Bool::IsTrue(a), Bool::IsTrue(b)> {
+theorem Bool::is_true_or(a: Bool): (b: Bool) → Bool::IsTrue(Bool::or(a, b)) → Bool::IsTrue(a) ∨ Bool::IsTrue(b) {
     match a {
         false => λ b h => Inr(h),
         true => λ b h => Inl(Triv),
@@ -820,21 +815,21 @@ theorem Bool::eq_of_is_true_iff(a: Bool):
 
 fn reflect<P>(b: Bool, yes: (b == true) → P, no: (b == false) → ¬P) → Reflects(P, b) { And::mk(yes, no) }
 
-theorem reflects_and<P, Q>(x, y: Bool): Reflects(P, x) → Reflects(Q, y) → Reflects(And<P, Q>, Bool::and(x, y)) {
+theorem reflects_and<P, Q>(x, y: Bool): Reflects(P, x) → Reflects(Q, y) → Reflects(P ∧ Q, Bool::and(x, y)) {
     match x {
-        false => λ p q => reflect<And<P, Q>>(false, λ e => impossible_ft(e), λ e both => p.right(Refl(), both.left)),
+        false => λ p q => reflect<P ∧ Q>(false, λ e => impossible_ft(e), λ e both => p.right(Refl(), both.left)),
         true =>
-            λ p q => reflect<And<P, Q>>(y, λ e => And::mk(p.left(Refl()), q.left(e)), λ e both => q.right(e, both.right)),
+            λ p q => reflect<P ∧ Q>(y, λ e => And::mk(p.left(Refl()), q.left(e)), λ e both => q.right(e, both.right)),
     }
 }
 
-theorem reflects_or<P, Q>(x, y: Bool): Reflects(P, x) → Reflects(Q, y) → Reflects(Or<P, Q>, Bool::or(x, y)) {
+theorem reflects_or<P, Q>(x, y: Bool): Reflects(P, x) → Reflects(Q, y) → Reflects(P ∨ Q, Bool::or(x, y)) {
     match x {
-        false => λ p q => reflect<Or<P, Q>>(y, λ e => Inr(q.left(e)), λ e either => match either {
+        false => λ p q => reflect<P ∨ Q>(y, λ e => Inr(q.left(e)), λ e either => match either {
             Inl(a) => p.right(Refl(), a),
             Inr(b) => q.right(e, b),
         }),
-        true => λ p q => reflect<Or<P, Q>>(true, λ e => Inl(p.left(Refl())), λ e => impossible_tf(e)),
+        true => λ p q => reflect<P ∨ Q>(true, λ e => Inl(p.left(Refl())), λ e => impossible_tf(e)),
     }
 }
 
@@ -930,27 +925,27 @@ inst fn Decide::not_dec<P>(inst d: Decide<P>) → Decide<¬P> {
     )
 }
 
-inst fn Decide::and_dec<P, Q>(inst p: Decide<P>, inst q: Decide<Q>) → Decide<And<P, Q>> {
-    Decide::mk<And<P, Q>>(
+inst fn Decide::and_dec<P, Q>(inst p: Decide<P>, inst q: Decide<Q>) → Decide<P ∧ Q> {
+    Decide::mk<P ∧ Q>(
         match p.dec {
             Inl(a) => match q.dec {
                 Inl(b) => Inl(And::mk(a, b)),
-                Inr(n) => Inr(λ (h: And<P, Q>) => n(h.right)),
+                Inr(n) => Inr(λ (h: P ∧ Q) => n(h.right)),
             },
-            Inr(n) => Inr(λ (h: And<P, Q>) => n(h.left)),
+            Inr(n) => Inr(λ (h: P ∧ Q) => n(h.left)),
         },
         Bool::and(p.bit, q.bit),
         reflects_and(p.bit, q.bit, p.reflects, q.reflects),
     )
 }
 
-inst fn Decide::or_dec<P, Q>(inst p: Decide<P>, inst q: Decide<Q>) → Decide<Or<P, Q>> {
-    Decide::mk<Or<P, Q>>(
+inst fn Decide::or_dec<P, Q>(inst p: Decide<P>, inst q: Decide<Q>) → Decide<P ∨ Q> {
+    Decide::mk<P ∨ Q>(
         match p.dec {
             Inl(a) => Inl(Inl<P, Q>(a)),
             Inr(np) => match q.dec {
                 Inl(b) => Inl(Inr<P, Q>(b)),
-                Inr(nq) => Inr(λ (h: Or<P, Q>) => match h {
+                Inr(nq) => Inr(λ (h: P ∨ Q) => match h {
                     Inl(a) => np(a),
                     Inr(b) => nq(b),
                 }),

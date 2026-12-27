@@ -100,8 +100,8 @@ theorem Option::is_some_of_eq_some<A>(o: Option<A>, v: A, eq: o == Some(v)): Opt
     eq_subst_l(Option::IsSome<A>, eq, Triv)
 }
 
-theorem Option::is_some_iff_of_eq<A>(a, b: Option<A>, eq: a == b): Iff<Option::IsSome(a), Option::IsSome(b)> {
-    J(λ (x: Option<A>, q: a == x) => Iff<Option::IsSome(a), Option::IsSome(x)>, iff_refl<Option::IsSome(a)>, eq)
+theorem Option::is_some_iff_of_eq<A>(a, b: Option<A>, eq: a == b): Option::IsSome(a) ↔ Option::IsSome(b) {
+    J(λ (x: Option<A>, q: a == x) => Option::IsSome(a) ↔ Option::IsSome(x), iff_refl<Option::IsSome(a)>, eq)
 }
 
 theorem Option::some_inj<A>(a, b: A, p: Some(a) == Some(b)): a == b {
@@ -120,7 +120,7 @@ fn Option::get<A>(o: Option<A>) → Bool::IsTrue(Option::is_some(o)) → A {
 }
 
 theorem Option::is_some_and_sound<A>(o: Option<A>, f: A → Bool):
-    Option::is_some_and(o, f) == true → Exists<A>(λ a => And::<o == Some(a), f(a) == true>)
+    Option::is_some_and(o, f) == true → Exists<A>(λ a => o == Some(a) ∧ f(a) == true)
 {
     match o {
         None => λ h => impossible_ft(h),
@@ -140,7 +140,7 @@ theorem Option::bind_elim<A, B>(
 }
 
 theorem Option::bind_some<A, B>(o: Option<A>, f: A → Option<B>, b: B):
-    Option::bind(o, f) == Some(b) → Exists<A>(λ a => And::<o == Some(a), f(a) == Some(b)>)
+    Option::bind(o, f) == Some(b) → Exists<A>(λ a => o == Some(a) ∧ f(a) == Some(b))
 {
     match o {
         None => λ h => false_elim(Option::is_some_of_eq_some(None<B>, b, h)),
@@ -151,12 +151,12 @@ theorem Option::bind_some<A, B>(o: Option<A>, f: A → Option<B>, b: B):
 theorem Option::bind_split<A, B>(
     o: Option<A>, f: A → Option<B>, b: B,
     h: Option::bind(o, f) == Some(b),
-): Exists<A>(λ a => And::<o == Some(a), f(a) == Some(b)>) {
+): Exists<A>(λ a => o == Some(a) ∧ f(a) == Some(b)) {
     Option::bind_some(o, f, b, h)
 }
 
 theorem Option::map_split<A, B>(o: Option<A>, f: A → B, b: B):
-    Option::map(o, f) == Some(b) → Exists<A>(λ a => And::<o == Some(a), f(a) == b>)
+    Option::map(o, f) == Some(b) → Exists<A>(λ a => o == Some(a) ∧ f(a) == b)
 {
     match o {
         None => λ h => false_elim(Option::is_some_of_eq_some(None<B>, b, h)),
@@ -176,7 +176,7 @@ fn Bool::then<A>(ok: Bool, next: Option<A>) → Option<A> {
 }
 
 theorem Bool::then_some<A>(ok: Bool, next: Option<A>, a: A):
-    Bool::then(ok, next) == Some(a) → And::<ok == true, next == Some(a)>
+    Bool::then(ok, next) == Some(a) → ok == true ∧ next == Some(a)
 {
     match ok {
         true => λ h => And::mk(Refl(), h),
@@ -187,7 +187,7 @@ theorem Bool::then_some<A>(ok: Bool, next: Option<A>, a: A):
 theorem Bool::then_split<A>(
     ok: Bool, next: Option<A>, a: A,
     h: Bool::then(ok, next) == Some(a),
-): And::<ok == true, next == Some(a)> {
+): ok == true ∧ next == Some(a) {
     Bool::then_some(ok, next, a, h)
 }
 

@@ -78,11 +78,11 @@ fn lookupObligation(env: K0Env, v: K0Expr, c, m: ℕ, ctx: K0Ctx, q: K0Judge) �
 }
 
 fn K0SubResult(env: K0Env, v: K0Expr, c, m: ℕ, ctx: K0Ctx, q: K0Judge) → Sort {
-    And::<K0Valid(m, env, k0_drop_binder(v, c, ctx), k0_subst_judge(q, v, c)), lookupObligation(env, v, c, m, ctx, q)>
+    K0Valid(m, env, k0_drop_binder(v, c, ctx), k0_subst_judge(q, v, c)) ∧ lookupObligation(env, v, c, m, ctx, q)
 }
 
 fn K0SubPremise(env: K0Env, v: K0Expr, extra, n: ℕ, ctx: K0Ctx, q: K0Judge) → Sort {
-    And::<K0Valid(n, env, ctx, q), (cut: ℕ) → K0CanSubst(env, v, extra, cut, ctx) → K0SubResult(env, v, cut, k0_sub_bound(extra, n), ctx, q)>
+    K0Valid(n, env, ctx, q) ∧ (cut: ℕ) → K0CanSubst(env, v, extra, cut, ctx) → K0SubResult(env, v, cut, k0_sub_bound(extra, n), ctx, q)
 }
 
 theorem k0_sa_eq_of_eq(v: K0Expr, cut: ℕ, a, b: K0Expr, eq: a = b): k0_subst_at(a, v, cut) = k0_subst_at(b, v, cut) {

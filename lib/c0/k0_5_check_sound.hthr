@@ -203,10 +203,10 @@ struct CCActive(id: ℕ) {
 }
 
 fn conv_check_spec<X>(core, recSpec: ℕ → ℕ → X → Sort, id, d: ℕ, x: X) → Sort {
-    And::<CCActive(id), match lt_or_ge(id, 21) {
+    CCActive(id) ∧ match lt_or_ge(id, 21) {
         Inl(_) => core(id, d, x),
         Inr(_) => recSpec(id, d, x),
-    }>
+    }
 }
 
 fn cc_vac_target<X>(

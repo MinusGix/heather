@@ -490,12 +490,13 @@ fn runExit<A>(p: ElfProg, s: ExitState<A>) → Option<ExitState<A>> {
     }
 }
 
-fn linuxExitRequest<A>(t: ExitState<A>, code: ℕ) → Sort { And::<t.ax = 60, t.di = code> }
+fn linuxExitRequest<A>(t: ExitState<A>, code: ℕ) → Sort { t.ax = 60 ∧ t.di = code }
 
-theorem exitRegs<A>(s: ExitState<A>): And::<60 = 60, s.ax = s.ax> { ⟨Refl(), Refl()⟩ }
+theorem exitRegs<A>(s: ExitState<A>): 60 = 60 ∧ s.ax = s.ax { ⟨Refl(), Refl()⟩ }
 
 theorem k0_5_elf_exit_contract<A>(s: ExitState<A>):
-    And::<runExit(exitBlock(ElfStart), s) = Some(ExitState::mk(60, s.ax, s.frame)), linuxExitRequest(ExitState::mk(60, s.ax, s.frame), s.ax)>
+    runExit(exitBlock(ElfStart), s) = Some(ExitState::mk(60, s.ax, s.frame))
+        ∧ linuxExitRequest(ExitState::mk(60, s.ax, s.frame), s.ax)
 {
     ⟨Refl(), exitRegs(s)⟩
 }

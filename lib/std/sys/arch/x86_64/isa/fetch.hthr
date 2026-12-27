@@ -15,10 +15,10 @@ struct X86FetchAccess<M> {
 fn X86ReadableBytes<M>(access: X86FetchAccess<M>, memory: M, bytes: List<BitVec(8)>, start: BitVec(64)) → Sort {
     match bytes generalizing (start) {
         [] => Unit,
-        [b, ..rest] with (ih) => access.executable(memory, start) ∧ And::<access.read_byte(memory, start) = Some(b), match rest {
+        [b, ..rest] with (ih) => access.executable(memory, start) ∧ access.read_byte(memory, start) = Some(b) ∧ match rest {
             [] => Unit,
             [_, .._] => start.carry_add_bit(BitVec::ofNat(1)) = false ∧ ih(advance_rip(start, 1)),
-        }>,
+        },
     }
 }
 

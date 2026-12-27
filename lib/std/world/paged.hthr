@@ -666,8 +666,8 @@ namespace Paged {
         if short: p.room.len() < 4106 {
             have same := refused(p, short, s).symm.trans(is);
             have what: (Err(Error { number: 0 }): Result<Unit, Error>) = Err(why) :=
-                cong(λ (x: Pair<Result<Unit, Error>, Paged<W>>) => x.fst, _, _, same);
-            have where_: p = q := cong(λ (x: Pair<Result<Unit, Error>, Paged<W>>) => x.snd, _, _, same);
+                cong(λ (x: Result<Unit, Error> × Paged<W>) => x.fst, _, _, same);
+            have where_: p = q := cong(λ (x: Result<Unit, Error> × Paged<W>) => x.snd, _, _, same);
             rw(-what, -where_);
             refused(p, short, t)
         } else {
@@ -675,8 +675,8 @@ namespace Paged {
             let wrote := Open::write(open(p), s);
             let ⟨_, _, fits⟩ := Open::same(open(p), open_fits(p, long), s);
             have both := write_eq(p, long, s).symm.trans(is);
-            have what: wrote.fst = Err(why) := cong(λ (x: Pair<Result<Unit, Error>, Paged<W>>) => x.fst, _, _, both);
-            have where_: shut(wrote.snd) = q := cong(λ (x: Pair<Result<Unit, Error>, Paged<W>>) => x.snd, _, _, both);
+            have what: wrote.fst = Err(why) := cong(λ (x: Result<Unit, Error> × Paged<W>) => x.fst, _, _, both);
+            have where_: shut(wrote.snd) = q := cong(λ (x: Result<Unit, Error> × Paged<W>) => x.snd, _, _, both);
             have broken: wrote.snd.trouble = Some(why) :=
                 Open::told(open(p), s).symm.trans(cong(λ (x: Result<Unit, Error>) => x.err(), _, _, what));
             rw(-where_);

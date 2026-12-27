@@ -122,7 +122,9 @@ theorem k0_move_suffix(
     hv: K0Valid(j, env, k0_ctx_push(ctx, b), JHasType(K0Var(0), k0_lift(a, 1, 0))),
     xs: K0Ctx,
 ):
-    And::<K0InsertOk(env, b, i, Succ(len(xs)), append(xs, k0_ctx_push(ctx, a))), And::<K0CanSubst(env, K0Var(0), j, len(xs), k0_insert(b, Succ(len(xs)), append(xs, k0_ctx_push(ctx, a)))), k0_drop_binder(K0Var(0), len(xs), k0_insert(b, Succ(len(xs)), append(xs, k0_ctx_push(ctx, a)))) = append(xs, k0_ctx_push(ctx, b))>>
+    K0InsertOk(env, b, i, Succ(len(xs)), append(xs, k0_ctx_push(ctx, a)))
+        ∧ K0CanSubst(env, K0Var(0), j, len(xs), k0_insert(b, Succ(len(xs)), append(xs, k0_ctx_push(ctx, a))))
+        ∧ k0_drop_binder(K0Var(0), len(xs), k0_insert(b, Succ(len(xs)), append(xs, k0_ctx_push(ctx, a)))) = append(xs, k0_ctx_push(ctx, b))
 {
     match xs {
         [] => ⟨wf, hv, Refl()⟩,
@@ -399,11 +401,11 @@ theorem k0_sub_pair_types(
         → (a: K0Expr)
         → (b: K0Expr)
         → K0Valid(n, env, src, JDefEqTy(a, b))
-        → And::<K0VariedType(env, src, v, w, k, a), K0VariedType(env, src, v, w, k, b)>
+        → K0VariedType(env, src, v, w, k, a) ∧ K0VariedType(env, src, v, w, k, b)
 {
     match n generalizing (src, k) {
         0 =>
-            λ (p: K0SubPair(env, src, v, w, i, jx, k), a, b: K0Expr, h: Empty) => ElimEmpty(λ (z: Empty) => And::<K0VariedType(env, src, v, w, k, a), K0VariedType(env, src, v, w, k, b)>, h),
+            λ (p: K0SubPair(env, src, v, w, i, jx, k), a, b: K0Expr, h: Empty) => ElimEmpty(λ (z: Empty) => K0VariedType(env, src, v, w, k, a) ∧ K0VariedType(env, src, v, w, k, b), h),
         m + 1 with (ih) => λ (p: K0SubPair(env, src, v, w, i, jx, k), a, b: K0Expr, h: DefEqTyStep(env, K0Valid(m, env), src, a, b)) => {
             let dst := k0_drop_binder(v, k, src);
             match h {

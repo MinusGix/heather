@@ -55,7 +55,7 @@ struct Sound<K: Hash + Compare>(homes, room: ℕ, keys: List<Option<ℕ × K>>, 
 
 fn known_or_not<P: Compare>(x, y: P) → x = y ∨ ¬(x = y) { P.eq_decide(x, y).dec }
 
-namespace Sound<K: Hash + Compare>({ homes, room: Nat }, { keys: List<Option<Pair<Nat, K>>> }, { count: Nat }) {
+namespace Sound<K: Hash + Compare>({ homes, room: Nat }, { keys: List<Option<Nat × K>> }, { count: Nat }) {
     // Each part can be tested, so a proof of it doesn't have to be stored.
     theorem recover(q: ∥Sound(homes, room, keys, count)∥): Sound(homes, room, keys, count) {
         Sound {

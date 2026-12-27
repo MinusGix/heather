@@ -30,7 +30,7 @@ theorem k0_lift_add_split(e: K0Expr, a, b: ℕ): k0_lift(k0_lift(e, a, 0), b, a)
     k0_lift_inside(e, a, b, a, sameLe(a))
 }
 
-theorem eqRef(a: ℕ, p: Or::<a < a, a <= a>): (match p {
+theorem eqRef(a: ℕ, p: a < a ∨ a <= a): (match p {
     Inl(_) => False,
     Inr(_) => match p {
         Inl(_) => False,
@@ -54,7 +54,7 @@ fn isFalse(b: Bool) → Sort {
 
 theorem noBool(h: False = True): Empty { J(λ (b: Bool, p: False = b) => isFalse(b), Triv, h) }
 
-theorem eqSound(a, b: ℕ, p: Or::<a < b, b <= a>, q: Or::<b < a, a <= b>): (match p {
+theorem eqSound(a, b: ℕ, p: a < b ∨ b <= a, q: b < a ∨ a <= b): (match p {
     Inl(_) => False,
     Inr(_) => match q {
         Inl(_) => False,
