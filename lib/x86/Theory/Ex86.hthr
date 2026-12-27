@@ -16,7 +16,6 @@ import x86::Init::Basic;
 import x86::Machine::Memory;
 import x86::Std::List;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::filter };
 
 inductive Ex86Entry {
     write(bytes: Bytes),
@@ -124,11 +123,11 @@ namespace MemEvent {
     // An event that the reference knows, cut down to the shared bytes.
     fn within(shared: PAddr → Bool, y: MemEvent) → Option<MemEvent> {
         match y {
-            load(bytes) => Some(MemEvent::load(List::filter(λ x => shared(x.fst), bytes))),
+            load(bytes) => Some(MemEvent::load(List::filter(bytes, λ x => shared(x.fst)))),
             fence(discardPrefetch) => None,
             fence(discardRewritten) => None,
-            store(kind, bytes) => Some(MemEvent::store(kind, List::filter(λ x => shared(x.fst), bytes))),
-            rmw(lock, changes) => Some(MemEvent::rmw(RmwKind::lock, List::filter(λ x => shared(x.addr), changes))),
+            store(kind, bytes) => Some(MemEvent::store(kind, List::filter(bytes, λ x => shared(x.fst)))),
+            rmw(lock, changes) => Some(MemEvent::rmw(RmwKind::lock, List::filter(changes, λ x => shared(x.addr)))),
             fence(f) => Some(MemEvent::fence(f)),
             rmw(implicit_, _) => None,
             fetch(_, _) => None,
@@ -177,7 +176,7 @@ namespace MemEvent {
 
 namespace Ex86 {
     fn eventsOf<π, α>(inst eqπ: DecidableEq<π>, i: Agent<π>, h: List<Agent<π> × α>) → List<α> {
-        List::map(λ x => x.snd, List::filter(λ x => beq(x.fst, i), h))
+        List::map(λ x => x.snd, List::filter(h, λ x => beq(x.fst, i)))
     }
 }
 
@@ -198,5 +197,5 @@ fn Ex86Follows<π>(
     h: List<Agent<π> × MemEvent>,
 ) → Sort {
     let seen := List::filterMap(λ x => Option::map(MemEvent::within(shared, x.snd), λ e => (x.fst, e)), h);
-    (s: Ex86<π>, owed: Agent<π> → List<MemEvent>) → Trails(s, shared, initial, owed) → Sigma(λ (k: List<Agent<π> × MemEvent>) => Sigma(λ (last: Ex86<π>) => Sigma(λ (late: Agent<π> → List<MemEvent>) => Trace<_, _, _>(Ex86::ex86Memory(p), s, k, last) × Trails(last, shared, final, late) × ((i: Agent<π>) → Ex86::eventsOf(i, k) ++ late(i) = owed(i) ++ Ex86::eventsOf(i, seen)) × (List::filter(λ x => x.snd.immediate(), k) = List::filter(λ x => x.snd.immediate(), seen)))))
+    (s: Ex86<π>, owed: Agent<π> → List<MemEvent>) → Trails(s, shared, initial, owed) → Sigma(λ (k: List<Agent<π> × MemEvent>) => Sigma(λ (last: Ex86<π>) => Sigma(λ (late: Agent<π> → List<MemEvent>) => Trace<_, _, _>(Ex86::ex86Memory(p), s, k, last) × Trails(last, shared, final, late) × ((i: Agent<π>) → Ex86::eventsOf(i, k) ++ late(i) = owed(i) ++ Ex86::eventsOf(i, seen)) × (List::filter(k, λ x => x.snd.immediate()) = List::filter(seen, λ x => x.snd.immediate())))))
 }

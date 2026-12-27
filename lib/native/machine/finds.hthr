@@ -47,7 +47,6 @@ import native::machine::does::{ Native::Does };
 import self::ins;
 import self::encoded;
 import self::target;
-import x86::Std::List::{ List::filter };
 
 namespace Native::Bytes {
     // ## The best of several forms
@@ -267,7 +266,7 @@ namespace Native::Bytes {
     }
 
     theorem one_lasts(i: Instr, fs: List<Form>, h: One_works(fs)):
-        One_writes(Portable::portableBytes(Target::usual.least(), i, 0), List::filter(λ (x: Form) => x.operands.needs.all(Need::lasts), fs))
+        One_writes(Portable::portableBytes(Target::usual.least(), i, 0), List::filter(fs, λ (x: Form) => x.operands.needs.all(Need::lasts)))
     {
         match fs {
             [] => h,

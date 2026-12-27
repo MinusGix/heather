@@ -52,7 +52,6 @@ import x86::Virt::Vmx::Format;
 import x86::Virt::Vmx::Save;
 import x86::Virt::Vmx::Space;
 import x86::Virt::Vmx::Timer;
-import x86::Std::List::{ List::filter };
 
 namespace VmxGuest {
     // An instruction that enters or leaves the kernel may drop `noted`, or only its breakpoint hits.
@@ -122,7 +121,7 @@ namespace VmxGuest {
     // A delivery that is cut short leaves RIP alone. SDM 3C 30.1.
     fn flagsAsPushed(during: Virt::ExitContext) → Sem(VmcsFields) {
         let pushed <- Sem::mapM(λ x => asPushed(x.fst), List::ofOption(during.event));
-        Sem::pure(List::filter(λ x => beq(x.fst, Vmcs::guestRflags), pushed.flatten()))
+        Sem::pure(List::filter(pushed.flatten(), λ x => beq(x.fst, Vmcs::guestRflags)))
     }
 
     fn exitIfCaught(g: VmxGuest, during: Virt::ExitContext, e: Exception) → Sem(Unit) {

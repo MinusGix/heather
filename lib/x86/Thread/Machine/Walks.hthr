@@ -31,7 +31,6 @@ import x86::Thread::Machine::Words;
 import x86::Thread::Shows;
 import x86::Thread::Tree;
 import x86::Thread::View;
-import x86::Std::List::{ List::filter };
 
 // A walk reads an entry of the tables, or marks one.
 inductive WalkEvent(t: Tables, e: MemEvent) {
@@ -89,8 +88,8 @@ namespace Cached {
         w: Walk, la: Linear,
         held: Member<_>(w, tlb.lookup(r, la)),
     ): Usable(cpu, r, t, w, la) {
-        have listed: Member<_>(w, List::filter(λ x => x.covers(r, la), [Walk::root(r), ..tlb])) :=
-            eq_subst_r(λ (b: Bool) => Member<_>(w, if b { List::filter(λ x => x.covers(r, la), [Walk::root(r), ..tlb]) } else { [] }), on, held);
+        have listed: Member<_>(w, List::filter([Walk::root(r), ..tlb], λ x => x.covers(r, la))) :=
+            eq_subst_r(λ (b: Bool) => Member<_>(w, if b { List::filter([Walk::root(r), ..tlb], λ x => x.covers(r, la)) } else { [] }), on, held);
         let kept := Member::of_filter(λ (x: Walk) => x.covers(r, la), [Walk::root(r), ..tlb], listed);
         Usable(leads = root_too(h, w, kept.fst, and_left(kept.snd)), covers = kept.snd)
     }

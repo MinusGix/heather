@@ -16,7 +16,6 @@ import x86::Std::List;
 import x86::Std::Nat;
 import x86::Thread::Bytes;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::filter };
 
 namespace Polynomial {
     // # Shifts
@@ -128,7 +127,7 @@ namespace Polynomial {
         { w, n, k: ℕ }, u, start: Bits(w), b: Bits(n), s: ℕ, part: Bits(k),
         same: ∀ i < k, b.bit(s + i) = part.bit_at(i),
     ):
-        List::foldl(List::map(λ i => u << i, List::filter(b.bit(), List::range'(s, k))), λ x y => x ⊕ y, start) = start ⊕ (Poly2::times(0, u, part) << s)
+        List::foldl(List::map(λ i => u << i, List::filter(List::range'(s, k), b.bit())), λ x y => x ⊕ y, start) = start ⊕ (Poly2::times(0, u, part) << s)
     {
         match part generalizing (start, s, same) {
             BNil => cong_fn(start.bxor(), zero_moved(s)).trans(Poly2::add_zero(start)),
@@ -142,7 +141,7 @@ namespace Polynomial {
                         Poly2::times_is(0, u, bit, rest).trans(cong_fn(Poly2::when(bit, u).bxor(), times_zero_x(above)));
                     cong_fn(λ x => x << s, open).trans(shift_add(_, _, s).trans(cong_fn((Poly2::when(bit, u) << s).bxor(), shift_again(above, s))))
                 };
-                let rest_of := List::filter(b.bit(), List::range'(Succ(s), j));
+                let rest_of := List::filter(List::range'(Succ(s), j), b.bit());
                 let sum := λ (c: Bool) => List::foldl(
                     List::map(λ (i: ℕ) => u << i, match c {
                         true => [s, ..rest_of],

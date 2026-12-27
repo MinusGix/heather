@@ -34,7 +34,6 @@ import x86::Virt::Svm::Check;
 import x86::Virt::Svm::Swap;
 import x86::Virt::VirtualApic;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::filter };
 
 namespace SvmGuest {
     fn apic(g: SvmGuest) → VirtualApic { g.page(Vmcb::backingPage).toNat() }
@@ -232,7 +231,7 @@ namespace SvmGuest {
     // A reserved format is usually flat if odd and clustered if even. Cluster 15 is reserved.
     fn directed(g: SvmGuest, command: Bits(64)) → Sem(List<IpiTarget>) {
         let x: Bits(64) := if g.vmcb.xAvic() { command >> 56 } else { command >> 32 };
-        let members: ℕ → List<ℕ> := λ width => List::filter(x.bit(), List::range(width));
+        let members: ℕ → List<ℕ> := λ width => List::filter(List::range(width), x.bit());
         let limit := g.vmcb.apicLimit((<- Sem::cpu));
         let named: ℕ → ℕ → IpiTarget :=
             λ k id => IpiTarget(index = if ble(id, limit) { k } else { pow(2, 32) - 1 }, id = Some(id), optional = false);
@@ -274,7 +273,7 @@ namespace SvmGuest {
         let own := (<- g.apic().read(VirtualApic::apicId)).toNat() / (if g.vmcb.xAvic() { pow(2, 24) } else { 1 });
         <- Fault::stuckIf(g.vmcb.xAvic() && isValid(entries.getD(255, bv(0, 64))));
         <- asMeasured((! sender) && bne(entryPage(entries.getD(own, bv(0, 64))), g.apic()));
-        Sem::pure(List::filter(λ x => sender || bne(x.index, own), all))
+        Sem::pure(List::filter(all, λ x => sender || bne(x.index, own)))
     }
 
     fn targets(g: SvmGuest, command: Bits(64)) → Sem(List<IpiTarget>) {

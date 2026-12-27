@@ -29,7 +29,6 @@ import x86::Syntax::Operand;
 import x86::Syntax::Simd;
 import x86::Syntax::VecShape;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::filter };
 
 namespace SimdShuffle {
     fn readBroadcast(s: VecShape::Shape, y: VecSource) → Sem(Bits(Shape::bits(s))) {
@@ -49,7 +48,7 @@ namespace SimdShuffle {
             _ => {
                 let count := m / s.lane.bits();
                 let used := List::map(λ x => x % count, (<- VecMemory::activeLanes(s)));
-                let lanes := List::filter(used.contains(), List::range(count));
+                let lanes := List::filter(List::range(count), used.contains());
                 <- VecMemory::touchEnds(m, a, AccessKind::read);
                 let a <- VecMemory::opmaskBase(a);
                 <- VecMemory::checkMaskedAlignment(m, s.lane, a, AccessKind::read, lanes);

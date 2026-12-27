@@ -9,7 +9,6 @@ import x86::Std::Int;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::filter };
 
 // An `n`-bit word. The model uses the functions below, negation, literals such as `5 # 64`, and
 // `+ - * / % &&& ||| ^^^ ~~~ <<< >>> ++ == !=`.
@@ -82,7 +81,7 @@ namespace Bits {
 
     fn subsetOf(x, y: Bits(64)) → Bool { beq(x & (y.complement()), bv(0, 64)) }
 
-    fn onePositions({ n: ℕ }, x: Bits(n)) → List<ℕ> { List::filter(x.bit(), List::range(n)) }
+    fn onePositions({ n: ℕ }, x: Bits(n)) → List<ℕ> { List::filter(List::range(n), x.bit()) }
 
     // Move the low bits of `x` to the positions set in `mask`.
     fn pdep({ n: ℕ }, x, mask: Bits(n)) → Bits(n) {

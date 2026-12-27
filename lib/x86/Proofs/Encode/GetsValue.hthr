@@ -43,7 +43,6 @@ import x86::Syntax::Operand;
 import x86::Decode::Field::{ Field::imm8 };
 import x86::Encode::Field::{ Field::gpr, Field::mergeMask, Field::nd, Field::nf, Field::register };
 import x86::Proofs::Encode::Address::{ Written };
-import x86::Std::List::{ List::filter };
 
 namespace Yields {
     theorem amd(

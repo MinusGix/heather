@@ -20,7 +20,6 @@ import x86::Std::List;
 import x86::Std::Nat;
 import x86::Std::Option;
 import x86::Syntax::Operand;
-import x86::Std::List::{ List::filter };
 
 inductive PrefixField {
     lock,
@@ -145,7 +144,7 @@ namespace DecodeM {
     fn has(f: Feature) → DecodeM(Bool) { pure((<- dialect).cpu.has(f)) }
 
     fn consume(f: PrefixField) → DecodeM(Unit) {
-        change(λ d => d with { unused = List::filter(λ x => bne(x, f), d.unused) })
+        change(λ d => d with { unused = List::filter(d.unused, λ x => bne(x, f)) })
     }
 
     fn changeHead(f: Head → Head) → DecodeM(Unit) { change(λ d => d with { head = f(d.head) }) }

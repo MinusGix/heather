@@ -49,7 +49,6 @@ import x86::Thread::Shows;
 import x86::Thread::Tree;
 import x86::Thread::View;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::filter };
 
 namespace Contents {
     theorem held(
@@ -109,9 +108,9 @@ namespace EarlyRight {
         at: f.place(la) = a,
         b: Byte,
     ):
-        List::foldl(List::filter(λ z => beq(z.addr, a), List::take(x.marked, missed)), λ b z => if beq(b, z.new) { z.old } else { b }, b) = b
+        List::foldl(List::filter(List::take(x.marked, missed), λ z => beq(z.addr, a)), λ b z => if beq(b, z.new) { z.old } else { b }, b) = b
     {
-        have none: List::filter(λ z => beq(z.addr, a), List::take(x.marked, missed)) = [] := List::filter_none(λ (z: ByteUpdate) => beq(z.addr, a), List::take(x.marked, missed), λ z held => match beq(z.addr, a).decide() {
+        have none: List::filter(List::take(x.marked, missed), λ z => beq(z.addr, a)) = [] := List::filter_none(λ (z: ByteUpdate) => beq(z.addr, a), List::take(x.marked, missed), λ z held => match beq(z.addr, a).decide() {
             Inr(other) => other,
             Inl(same) =>
                 false_elim(h.marks(z, la, Holding::in_take(missed, x.marked, held), owned, at.trans(same_nat(z.addr, a, same).symm))),
@@ -126,7 +125,7 @@ namespace EarlyRight {
         right: RightRead(own, f, mem, code, bytes),
     ): RightRead(own, f, mem, code, bytes.unmark(List::take(x.marked, missed))) {
         let g :=
-            λ (y: PAddr × Byte) => (y.fst, List::foldl(List::filter(λ z => beq(z.addr, y.fst), List::take(x.marked, missed)), λ b z => if beq(b, z.new) { z.old } else { b }, y.snd));
+            λ (y: PAddr × Byte) => (y.fst, List::foldl(List::filter(List::take(x.marked, missed), λ z => beq(z.addr, y.fst)), λ b z => if beq(b, z.new) { z.old } else { b }, y.snd));
         RightRead(
             data = λ data a b la held may at => {
                 let w := Member::of_map(g, bytes, held);

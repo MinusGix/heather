@@ -7,7 +7,6 @@ import x86::Init::Basic;
 import x86::Proofs::Laws;
 import x86::Std::List;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::filter };
 
 namespace Members {
     // The entries from `n` on.
@@ -156,7 +155,7 @@ namespace Members {
         p: A → Bool, { x: A }, { xs: List<A> },
         m: Member<_>(x, xs),
         h: p(x),
-    ): Member<_>(x, List::filter(p, xs)) {
+    ): Member<_>(x, List::filter(xs, p)) {
         match xs {
             [] => match parts(m) {},
             [y, ..ys] with (ih) => match parts(m) {

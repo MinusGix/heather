@@ -17,7 +17,6 @@ import x86::Std::List;
 import x86::Std::Nat;
 import x86::Std::Option;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::filter };
 
 // `π` names the processors. Lean's compiled tables need some hash of agents.
 inductive Agent<π> {
@@ -321,7 +320,7 @@ namespace Memory {
 
     // Memory through the buffered stores that fetches are sure to see.
     fn codeView<π>(m: Memory<π>, i: Agent<π>) → Contents {
-        let stores := List::map(BufferEntry::bytes, List::filter(BufferEntry::snooped, m.buffer.get(i)));
+        let stores := List::map(BufferEntry::bytes, List::filter(m.buffer.get(i), BufferEntry::snooped));
         Table::ofFn(λ a => List::foldl(stores, Address::byteAfter(a), m.contents.get(a)))
     }
 
@@ -344,7 +343,7 @@ namespace Memory {
 
     // All copies, once `bytes` are written unnoticed.
     fn markMissed<π>(m: Memory<π>, bytes: Bytes) → Table<Agent<π>, List<Prefetched>> {
-        let changed := Bytes::loc(List::filter(λ y => bne(y.snd, m.contents.get(y.fst)), bytes));
+        let changed := Bytes::loc(List::filter(bytes, λ y => bne(y.snd, m.contents.get(y.fst))));
         m.prefetched.map(λ copies => List::map(λ x => x.miss(changed), copies))
     }
 
@@ -355,7 +354,7 @@ namespace Memory {
 
     // The copies of byte `a` that differ from the `view`.
     fn stale<π>(m: Memory<π>, i: Agent<π>, a: PAddr) → List<Prefetched> {
-        List::filter(λ x => beq(x.addr, a) && bne(x.val, m.view(i).get(a)), m.prefetched.get(i))
+        List::filter(m.prefetched.get(i), λ x => beq(x.addr, a) && bne(x.val, m.view(i).get(a)))
     }
 
     // The bytes agent `i` fetches, or `none` if a copy missed a write.
@@ -365,13 +364,13 @@ namespace Memory {
 
     // After a fetch, `older` copies remain only if `rewritten` or `missed`.
     fn afterFetch<π>(inst eqπ: DecidableEq<π>, m: Memory<π>, i: Agent<π>, newer, older: List<Prefetched>) → Memory<π> {
-        m.setPrefetched(i, newer ++ List::filter(λ x => x.rewritten || x.missed, older))
+        m.setPrefetched(i, newer ++ List::filter(older, λ x => x.rewritten || x.missed))
     }
 
     // A jump drops the copies that its stores outdated, unless these were non-temporal.
     // SDM 1 10.4.6.2, 3A 11.1.3.
     fn dropRewritten<π>(inst eqπ: DecidableEq<π>, m: Memory<π>, i: Agent<π>) → Memory<π> {
-        m.setPrefetched(i, List::filter(λ x => (! x.rewritten) || x.streamed, m.prefetched.get(i)))
+        m.setPrefetched(i, List::filter(m.prefetched.get(i), λ x => (! x.rewritten) || x.streamed))
     }
 
     // Memory `m` serves an event of agent `i`, with the memory after it.

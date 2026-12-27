@@ -17,7 +17,6 @@ import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::filter };
 
 namespace CpuModel {
     // The version, and the number and width of the general and fixed counters.
@@ -202,7 +201,7 @@ namespace IntelMsr {
     // One bit for each listed counter, with the fixed ones from bit 32.
     fn counterBits(c: CpuModel) → Bits(64) {
         let listed: ℕ → ℕ → Bits(64) :=
-            λ kind count => Masks::bitsAt(List::filter(c.listsIntelCounter(kind), List::range(count)));
+            λ kind count => Masks::bitsAt(List::filter(List::range(count), c.listsIntelCounter(kind)));
         listed(0, 32) | (listed(0x4000, 16) << 32)
     }
 

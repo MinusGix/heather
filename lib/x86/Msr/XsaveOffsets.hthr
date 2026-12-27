@@ -14,7 +14,6 @@ import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::filter };
 
 namespace XsaveOffsets {
     fn saveLeaf → ℕ { 0xD }
@@ -88,7 +87,7 @@ namespace XsaveFormat {
     }
 
     // The members of `set` below `bound` that lie after the header.
-    fn extended(set: Bits(64), bound: ℕ) → List<ℕ> { List::filter(set.bit(), List::range'(2, bound - 2)) }
+    fn extended(set: Bits(64), bound: ℕ) → List<ℕ> { List::filter(List::range'(2, bound - 2), set.bit()) }
 
     fn extendedOffset(c: CpuModel, i: ℕ, z: XsaveFormat) → ℕ {
         match z {
@@ -109,7 +108,7 @@ namespace XsaveFormat {
 
     // The length of the area up to the last of `set` that it holds.
     fn extent(l: XsaveFormat, c: CpuModel, set: Bits(64)) → ℕ {
-        let held := List::filter(λ i => holds(i, l), extended(set, 63));
+        let held := List::filter(extended(set, 63), λ i => holds(i, l));
         List::foldl(List::map(λ i => l.offset(c, i) + c.componentSize(i), held), max, XsaveOffsets::headerEnd)
     }
 }

@@ -16,7 +16,6 @@ import x86::Std::List;
 import x86::Std::Nat;
 import x86::Syntax::General;
 import x86::Syntax::Operand;
-import x86::Std::List::{ List::filter };
 
 namespace AluOp {
     fn apply({ n: ℕ }, a, b: Bits(n), z: AluOp) → Bits(n) {
@@ -204,7 +203,7 @@ namespace Sign {
 namespace Scalar {
     // PF is the even parity of bits 0 to 7.
     fn resultFlags({ n: ℕ }, x: Bits(n), f: Flags) → Flags {
-        f with { zf = beq(x, bv(0, n)), sf = x.msb(), pf = beq(List::filter(x.bit(), List::range(8)).length() % 2, 0) }
+        f with { zf = beq(x, bv(0, n)), sf = x.msb(), pf = beq(List::filter(List::range(8), x.bit()).length() % 2, 0) }
     }
 
     // Flags after `x = a + b`, with or without a carry in.

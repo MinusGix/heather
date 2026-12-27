@@ -745,8 +745,8 @@ theorem patient_broadcast_line(s: DecodeState): Decoder::byLine(s) == Decoder::f
 
 theorem patient_broadcast_same(h: Head, o: Option<Byte>, ls: List<Line>): Decoder::candidates(h, ls) == Decoder::candidates(h with { modrm = o }, ls) { Refl() }
 
-theorem patient_broadcast(d: Dialect, h: Head, u: List<PrefixField>, m: Byte, r: List<Byte>, k: Bits::field(m, 6, 2) == 3 → (k: Pair::<Instr, DecodeState> → Parser<Pair::<Instr, DecodeState>>) → Parser::patient(Parser::bind(Decoder::byLine(Address::stateOf(d, h with { evexB = false, modrm = Some(m) }, TupleType::unscaled, None, List::filter(|x| bne(x, PrefixField::evexB), u))), k), r) == true): Parser::patient(Decoder::withoutBroadcast(Address::stateOf(d, h with { modrm = None }, TupleType::unscaled, None, u)), Cons(m, r)) == true {
-    let s = Address::stateOf(d, h with { evexB = false, modrm = None }, TupleType::unscaled, None, List::filter(|x| bne(x, PrefixField::evexB), u));
+theorem patient_broadcast(d: Dialect, h: Head, u: List<PrefixField>, m: Byte, r: List<Byte>, k: Bits::field(m, 6, 2) == 3 → (k: Pair::<Instr, DecodeState> → Parser<Pair::<Instr, DecodeState>>) → Parser::patient(Parser::bind(Decoder::byLine(Address::stateOf(d, h with { evexB = false, modrm = Some(m) }, TupleType::unscaled, None, List::filter(u, |x| bne(x, PrefixField::evexB)))), k), r) == true): Parser::patient(Decoder::withoutBroadcast(Address::stateOf(d, h with { modrm = None }, TupleType::unscaled, None, u)), Cons(m, r)) == true {
+    let s = Address::stateOf(d, h with { evexB = false, modrm = None }, TupleType::unscaled, None, List::filter(u, |x| bne(x, PrefixField::evexB)));
     let cands = Decoder::candidates(s.head, List::getD(Decoder::linesByByte, Bits::toNat(h.opcode), Nil));
     let P = |q: Parser<Pair::<Instr, DecodeState>>| Parser::patient(Parser::bind(q, patient_broadcast_rest), Cons(m, r)) == true;
     let Q = |q: Parser<Pair::<Instr, DecodeState>>| Parser::patient(Parser::bind(q, patient_broadcast_rest), r) == true;
@@ -865,7 +865,7 @@ theorem afterHead_run_last(o: Bool, p: Parser<Pair::<Instr, DecodeState>>, bs: L
 
 theorem afterHead_run(d: Dialect, h: Head, o: Option<Byte>, bs: List<Byte>, i: Instr, t: DecodeState, ud: Head::isUdWithOperand(h) == false, ls: Head::isLongScalar(t.head) == false, intel: (beq(Head::opcodeKey(h), 0xFAE) && beq(h.pp, MandatoryPrefix::p66)) == false, hi: (Dialect::is64Bit(d) || beq(h.v4, 0)) == true, fit: Address::run(Decoder::byLine, opening(d, h, o), bs) == Some(((i, t), Nil)), amd: Parser::patient(Decoder::onSomeAmd(opening(d, h, o)), bs) == true): Parser::feed(Decoder::afterHead(d, h with { modrm = o }), bs) == Some((i, Nil)) {
     let k = h with { modrm = o };
-    let set: List::filter(|_| true, Head::setFields(h)) == Head::setFields(k) = all_set(h);
+    let set: List::filter(Head::setFields(h), |_| true) == Head::setFields(k) = all_set(h);
     let run: Parser::feed(Decoder::decodeLenient(Address::stateOf(d, k, TupleType::unscaled, None, Head::setFields(k))), bs) == Some(((i, t), Nil)) = Path::carry(|u: List<PrefixField>| Parser::feed(Decoder::decodeLenient(Address::stateOf(d, k, TupleType::unscaled, None, u)), bs) == Some(((i, t), Nil)), set, decodeLenient_run(opening(d, h, o), bs, i, t, ls, intel, hi, fit, amd));
     afterHead_run_if(Head::isUdWithOperand(k), _, _, bs, ud, afterHead_run_last(_, _, bs, i, t, run))
 }
@@ -1085,7 +1085,7 @@ theorem patient_calm({ E: Slots }, { f: Form }, c: Ctx(f), l: Only(E, f.operands
                 let on = rounds(c, l, ok, su, b, r);
                 let none: imm == Nil = clear(l).imm(parts.fst(head_valid(_, _, valid(c).head).evexB(b), on.fst));
                 let empty: Ctx::bytes(c, pos(Phase::modrm, imm)) == Nil = Path::then(Path::along(|x: List<Byte>| append(x, imm), on.snd), none);
-                Path::carry(|x: List<Byte>| Parser::patient(Parser::bind(Decoder::byLine(Address::stateOf(c.d, Ctx::h(c) with { evexB = false, modrm = Some(c.m) }, TupleType::unscaled, None, List::filter(|x| bne(x, PrefixField::evexB), S.unused))), j), x) == true, Path::back(empty), Refl())
+                Path::carry(|x: List<Byte>| Parser::patient(Parser::bind(Decoder::byLine(Address::stateOf(c.d, Ctx::h(c) with { evexB = false, modrm = Some(c.m) }, TupleType::unscaled, None, List::filter(S.unused, |x| bne(x, PrefixField::evexB)))), j), x) == true, Path::back(empty), Refl())
             })),
         |_, key, pre| {
             let why = parts.snd(Path::then(Path::back(key_head(c.d, f, ok)), key));
@@ -1211,7 +1211,7 @@ theorem no_line_or(a, b: Bool, h: a == false, e: (a || b) == true): b == true { 
 theorem no_line({ E: Slots }, { f: Form }, c: Ctx(f), l: Only(E, f.operands), w: Ctx::Written(c), read: DecodeM(Instr), t: Twin<_>(E, read, f.operands), sel: Selected(E, |_| Nil, read, (f.opcode, f.variant)), r: Option::isSome(f.operands.rounding) == true, ok: KeyOk(E, f), low: f.operands.low == 0, k: alone((f.opcode, f.variant)) == true, fits: List::all(f.variant.conditions, Select::test(c.d, seen(c, l, w, read, t, sel, r), c.m)) == false): Decoder::byLine(opening(c.d, seen(c, l, w, read, t, sel, r), Some(c.m))) == Parser::invalid {
     let h = seen(c, l, w, read, t, sel, r);
     let s = opening(c.d, h, Some(c.m));
-    let facts: Select::Facts = List::map(|y| (y, true), List::filter(|y| !aboutLength(y), f.variant.conditions));
+    let facts: Select::Facts = List::map(|y| (y, true), List::filter(f.variant.conditions, |y| !aboutLength(y)));
     let held = Basics::all_mono(facts, _, _, unmoved(c, l, w, read, t, sel, r), all_held(Select::test(c.d, Ctx::h(c), c.m), |y| !aboutLength(y), f.variant.conditions, Basics::all_mono(f.variant.conditions, _, _, meets_test(c), valid(c).meets)));
     let plain: Form::opcodeKey(f) == f.opcode = by ground(low, Form::opcodeKey);
     let key: Head::opcodeKey(s.head) == f.opcode = Path::then(key_head(c.d, f, ok), plain);
@@ -1276,7 +1276,7 @@ theorem patient_twin_plain({ f: Form }, c: Ctx(f), x: Fed(opening(c.d, unprefixe
 
 theorem patient_twin_broadcast({ f: Form }, c: Ctx(f), m: Byte, rest: List<Byte>, e: Ctx::bytes(c, pos(Phase::start, f.operands.imm)) == Cons(m, rest), k: Bits::field(m, 6, 2) == 3 → (j: Pair::<Instr, DecodeState> → Parser<Pair::<Instr, DecodeState>>) → Parser::patient(Parser::bind(Decoder::byLine(opening(c.d, Ctx::h(c) with { evexB = false }, Some(m))), j), rest) == true): Parser::patient(Decoder::withoutBroadcast(Ctx::stateWith(c, TupleType::unscaled, pos(Phase::start, f.operands.imm))), Ctx::bytes(c, pos(Phase::start, f.operands.imm))) == true {
     let h = Ctx::h(c);
-    let u = List::filter(|_| true, Head::setFields(h));
+    let u = List::filter(Head::setFields(h), |_| true);
     Path::carry(|bs: List<Byte>| Parser::patient(Decoder::withoutBroadcast(Address::stateOf(c.d, h with { modrm = None }, TupleType::unscaled, None, u)), bs) == true, Path::back(e),
         patient_broadcast(c.d, h, u, m, rest, |r, j| Path::carry(|u: List<PrefixField>| Parser::patient(Parser::bind(Decoder::byLine(Address::stateOf(c.d, h with { evexB = false, modrm = Some(m) }, TupleType::unscaled, None, u)), j), rest) == true, setFields_evexB(h), k(r, j))))
 }

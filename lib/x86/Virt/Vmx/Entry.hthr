@@ -50,7 +50,6 @@ import x86::Virt::Vmx::Space;
 import x86::Virt::Vmx::Swap;
 import x86::Virt::Vmx::Timer;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::filter };
 
 namespace VmxGuest {
     fn guestSegment(v: Vmcs, k: Slot) → Segment {
@@ -151,7 +150,7 @@ namespace VmxGuest {
             g.vmcs.select([(VmxControl::tprShadow, [(Vmcs::virtualApic, Address::pageBytes)]), (VmxControl::apicAccesses, [(Vmcs::apicAccess, Address::pageBytes)]), (VmxControl::pml, [(Vmcs::pmlAddress, Address::pageBytes)]), (VmxControl::eptViolationVe, [(Vmcs::veInformation, Address::pageBytes)]), (VmxControl::postedInterrupts, [(Vmcs::postedDescriptor, 64)])]);
         alone.any(λ x => {
             let start := g.vmcs.get(x.fst).toNat();
-            blt(1, List::filter(λ y => blt(max(start, y.fst), min(start + x.snd, y.fst + y.snd)), g.structures()).length())
+            blt(1, List::filter(g.structures(), λ y => blt(max(start, y.fst), min(start + x.snd, y.fst + y.snd))).length())
         })
     }
 

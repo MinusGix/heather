@@ -21,7 +21,6 @@ import x86::Thread::Bytes;
 import x86::Thread::Machine::Lists::{ self_nat };
 import x86::Thread::Splice;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::filter };
 
 namespace Lanes {
     theorem next_index(w, b, m, m': ℕ, e: m' = w + m): m' + b = w + (m + b) { by omega }
@@ -284,14 +283,14 @@ namespace Bits {
         { n: ℕ }, x: Bits(n), s, k: ℕ,
         whole: s + k = n,
         below: (q: ℕ) → Lt(q, s) → x.bit(q) = false,
-    ): Lowest(n, x, List::filter(x.bit(), List::range'(s, k)).headD(n)) {
+    ): Lowest(n, x, List::filter(List::range'(s, k), x.bit()).headD(n)) {
         match k {
             0 => Lowest::none(λ q h => below(q, by omega)),
             k' + 1 => {
                 have either: (b: Bool) → x.bit(s) = b → Lowest(n, x, List::headD(
                     match b {
-                        true => [s, ..List::filter(x.bit(), List::range'(Succ(s), k'))],
-                        false => List::filter(x.bit(), List::range'(Succ(s), k')),
+                        true => [s, ..List::filter(List::range'(Succ(s), k'), x.bit())],
+                        false => List::filter(List::range'(Succ(s), k'), x.bit()),
                     },
                     n,
                 )) := λ b => match b {

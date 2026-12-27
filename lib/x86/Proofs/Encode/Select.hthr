@@ -41,7 +41,6 @@ import x86::Std::Option;
 import x86::Syntax::Instr;
 import x86::Syntax::Operand;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::filter };
 
 namespace Select {
     fn lengthOf(h: Head, m: Byte) → ℕ { if h.evexB && beq(m.field(6, 2), 3) { 2 } else { h.ll.toNat() } }
@@ -375,8 +374,8 @@ namespace Select {
 
     theorem filter_both(
         p: Line → Bool, xs, ys, zs: List<Line>,
-        e: List::filter(p, ys) = List::filter(p, zs),
-    ): List::filter(p, xs ++ ys) = List::filter(p, xs ++ zs) {
+        e: List::filter(ys, p) = List::filter(zs, p),
+    ): List::filter(xs ++ ys, p) = List::filter(xs ++ zs, p) {
         match xs {
             [] => e,
             [x, ..xs] => by ground(filter_both(p, xs, ys, zs, e), List::filter),
@@ -386,7 +385,7 @@ namespace Select {
     theorem filter_none(
         p: Line → Bool, xs, ys: List<Line>,
         h: (l: Line) → Member<_>(l, xs) → ¬(p(l)),
-    ): List::filter(p, ys) = List::filter(p, xs ++ ys) {
+    ): List::filter(ys, p) = List::filter(xs ++ ys, p) {
         match xs {
             [] => Refl(),
             [x, ..xs] =>
@@ -397,7 +396,7 @@ namespace Select {
     theorem filter_less(
         p, q: Line → Bool, xs: List<Line>,
         h: (l: Line) → Member<_>(l, xs) → p(l) → q(l),
-    ): List::filter(p, List::filter(q, xs)) = List::filter(p, xs) {
+    ): List::filter(List::filter(xs, q), p) = List::filter(xs, p) {
         match xs {
             [] => Refl(),
             [x, ..xs] =>
@@ -413,7 +412,7 @@ namespace Select {
     theorem filter_rowsAt(
         n: ℕ, p: Line → Bool, rows: List<ℕ × List<Line>>,
         h: (r: ℕ × List<Line>) → Member<_>(r, rows) → (l: Line) → Member<_>(l, r.snd) → p(l) → r.fst = n,
-    ): List::filter(p, rowsAt(n, rows)) = List::filter(p, List::flatMap(λ r => r.snd, rows)) {
+    ): List::filter(rowsAt(n, rows), p) = List::filter(List::flatMap(λ r => r.snd, rows), p) {
         match rows {
             [] => Refl(),
             [r, ..rows] => {
@@ -441,13 +440,13 @@ namespace Select {
     }
 
     fn linesAt(key: ℕ, e: Encoding) → List<Variant × DecodeM(Instr)> {
-        List::flatMap(λ l => List::map(λ v => (v, l.read), List::filter(λ x => beq(x.encoding, e), l.variants)), List::filter(spans(key), rowsAt(key / 16, opcodeRows)))
+        List::flatMap(λ l => List::map(λ v => (v, l.read), List::filter(l.variants, λ x => beq(x.encoding, e))), List::filter(rowsAt(key / 16, opcodeRows), spans(key)))
     }
 
     theorem rowsAt_eq(key: ℕ):
-        List::filter(spans(key), rowsAt(key / 16, opcodeRows)) = List::filter(spans(key), Decoder::lines)
+        List::filter(rowsAt(key / 16, opcodeRows), spans(key)) = List::filter(Decoder::lines, spans(key))
     {
-        Path::then(filter_rowsAt(key / 16, spans(key), opcodeRows, λ r m l k s => row_of(key, r, l, m, k, s).fst), Path::along(List::filter(spans(key)), Path::back(lines_eq)))
+        Path::then(filter_rowsAt(key / 16, spans(key), opcodeRows, λ r m l k s => row_of(key, r, l, m, k, s).fst), Path::along((λ _x => List::filter(_x, spans(key))), Path::back(lines_eq)))
     }
 
     theorem one_map: Decoder::lines.all(λ l => ((l.first % 256) + l.count).ble(256)) { Refl() }
@@ -471,7 +470,7 @@ namespace Select {
     }
 
     theorem filter_swap<α>(p, q, r: α → Bool, l: List<α>, h: (x: α) → p(x) → q(x) = r(x)):
-        List::filter(p, List::filter(q, l)) = List::filter(r, List::filter(p, l))
+        List::filter(List::filter(l, q), p) = List::filter(List::filter(l, p), r)
     {
         match l {
             [] => Refl(),
@@ -498,7 +497,7 @@ namespace Select {
                     let near := λ (l: Line) => beq(l.first / 256, key / 256);
                     {
                         let holds := λ (b: ℕ, l: Line) => ble(l.first % 256, b) && blt(b, (l.first % 256) + l.count);
-                        Path::along(List::flatMap(λ (l: Line) => List::map(λ v => (v, l.read), List::filter(λ x => beq(x.encoding, h.encoding), l.variants))), Path::then(Path::along(List::filter(near), getD_range(λ b => List::filter(holds(b), Decoder::lines), [], 256, 0, c, Native::toNat_lt(h.opcode))), Path::then(filter_swap(near, holds(0 + c), spans(key), Decoder::lines, λ l => within(l.first, l.count, key, c, k)), Path::then(filter_less(spans(key), near, Decoder::lines, same_map(key)), Path::back(rowsAt_eq(key))))))
+                        Path::along(List::flatMap(λ (l: Line) => List::map(λ v => (v, l.read), List::filter(l.variants, λ x => beq(x.encoding, h.encoding)))), Path::then(Path::along((λ _x => List::filter(_x, near)), getD_range(λ b => List::filter(Decoder::lines, holds(b)), [], 256, 0, c, Native::toNat_lt(h.opcode))), Path::then(filter_swap(near, holds(0 + c), spans(key), Decoder::lines, λ l => within(l.first, l.count, key, c, k)), Path::then(filter_less(spans(key), near, Decoder::lines, same_map(key)), Path::back(rowsAt_eq(key))))))
                     }
                 }
             }

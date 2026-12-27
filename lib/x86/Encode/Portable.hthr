@@ -19,7 +19,6 @@ import x86::Std::Nat;
 import x86::Std::Option;
 import x86::Syntax::Instr;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::filter };
 
 namespace Dialect {
     // `d` can do all that `base` can, with the same code size. Vendor and segments may differ.
@@ -52,7 +51,7 @@ namespace Need {
 
 namespace Portable {
     // The forms whose needs still hold on a processor with more features.
-    fn lastingForms(i: Instr) → List<Form> { List::filter(λ x => x.operands.needs.all(Need::lasts), Encoder::forms(i)) }
+    fn lastingForms(i: Instr) → List<Form> { List::filter(Encoder::forms(i), λ x => x.operands.needs.all(Need::lasts)) }
 
     // The dialect with each vendor and each treatment of segments.
     fn variations(base: Dialect) → List<Dialect> {

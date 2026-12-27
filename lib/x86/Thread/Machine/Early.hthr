@@ -46,7 +46,6 @@ import x86::Thread::Machine::Words;
 import x86::Thread::Shows;
 import x86::Thread::Tree;
 import x86::Thread::View;
-import x86::Std::List::{ List::filter };
 
 // An access that the hardware makes unasked while the thread runs.
 inductive Unasked(t: Tables, e: MemEvent) {
@@ -170,10 +169,10 @@ namespace EarlyRight {
         h: EarlyRight(own, f, mem, x),
         changes: List<ByteUpdate>,
         away: (z: ByteUpdate, la: Linear) → Member<_>(z, changes) → own.Owned(la) → f.place(la) = z.addr → Empty,
-    ): EarlyRight(own, f, mem, x with { marked = List::filter(λ y => bne(y.new, y.old), changes) ++ x.marked }) {
+    ): EarlyRight(own, f, mem, x with { marked = List::filter(changes, λ y => bne(y.new, y.old)) ++ x.marked }) {
         of_reads(
-            x with { marked = List::filter(λ y => bne(y.new, y.old), changes) ++ x.marked },
-            λ z la held owned at => match Member::split(List::filter(λ (y: ByteUpdate) => bne(y.new, y.old), changes), x.marked, held) {
+            x with { marked = List::filter(changes, λ y => bne(y.new, y.old)) ++ x.marked },
+            λ z la held owned at => match Member::split(List::filter(changes, λ (y: ByteUpdate) => bne(y.new, y.old)), x.marked, held) {
                 Inr(was) => h.marks(z, la, was, owned, at),
                 Inl(new') =>
                     away(z, la, Member::of_filter(λ (y: ByteUpdate) => bne(y.new, y.old), changes, new').fst, owned, at),

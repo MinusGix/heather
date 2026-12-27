@@ -32,7 +32,6 @@ import x86::Virt::Common;
 import x86::Virt::Svm::Avic;
 import x86::Virt::Svm::AvicWindow;
 import x86::Virt::VirtualApic;
-import x86::Std::List::{ List::filter };
 
 namespace SvmGuest {
     // `count` registers from `first` on.
@@ -97,7 +96,7 @@ namespace SvmGuest {
                 <- g.afterWrite(x.offset);
                 Sem::when(! waits, Access::fence(Fence::drain))
             },
-            List::filter(λ x => x.writes && ([VirtualApic::tpr, VirtualApic::eoi, VirtualApic::icrLow].contains(x.offset) || traps(x.offset)), uses),
+            List::filter(uses, λ x => x.writes && ([VirtualApic::tpr, VirtualApic::eoi, VirtualApic::icrLow].contains(x.offset) || traps(x.offset))),
         )
     }
 

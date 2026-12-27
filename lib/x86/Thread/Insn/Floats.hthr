@@ -49,7 +49,6 @@ import x86::Thread::VecRegs;
 import x86::Thread::Vecs;
 import x86::Thread::View;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::filter };
 
 // ## Exceptions
 
@@ -109,7 +108,7 @@ namespace FloatEnv {
             masked => (flagged, (Refl(), Refl())),
             mxcsr => {
                 let get := p.mxcsr.masked.get();
-                let early := List::filter(FloatException::isEarly, raised);
+                let early := List::filter(raised, FloatException::isEarly);
                 let recorded := λ (b: Bool) => if b { raised } else { early };
                 let last := λ (es: List<FloatException>, b: Bool) => Sem::when(! b, {
                     <- Progress::commitProgress;
@@ -423,7 +422,7 @@ namespace FloatEnv {
         if twice {
             let masked := (<- Sem::regs).mxcsr.allMasked();
             let raised := List::flatMap(λ i => f(first, masked, i).raised, lanes);
-            let flag := mayFlag(List::filter(raised.contains(), FloatException::all), rounding);
+            let flag := mayFlag(List::filter(FloatException::all, raised.contains()), rounding);
             let second <- read.beforeFault(flag);
             <- Sem::when(bne(first, second), flag);
             computeLanes(rounding, lanes, x, λ c i => f(second, c, i).after(f(first, c, i)))
@@ -471,7 +470,7 @@ namespace Follows {
             false => lanes(cx := cx, b := false, a, t, first, a.each(t, first), λ _ _ => Refl(), v),
             true => λ p s m w same clean => {
                 let raised := List::flatMap(λ i => a.each(t, first, p.mxcsr.allMasked(), i).raised, a.lanes);
-                let es := List::filter(raised.contains(), FloatException::all);
+                let es := List::filter(FloatException::all, raised.contains());
                 let flag := FloatEnv::mayFlag(es, a.rounding);
                 let last :=
                     λ (second: Bits(a.from.bits())) => FloatEnv::computeLanes(a.rounding, a.lanes, a.rest(t), λ c i => a.each(t, second, c, i).after(a.each(t, first, c, i)));

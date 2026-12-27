@@ -34,7 +34,6 @@ import x86::Std::Nat;
 import x86::Std::Option;
 import x86::Virt::Vmx::Swap;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::filter };
 
 // Where the first part holds, so must all the rest.
 fn EntryRules → Sort { List<Bool × List<Bool>> }
@@ -146,7 +145,7 @@ namespace Vmcs {
             let usual :=
                 Option::getD(Option::map(List::find_opt(λ y => beq(y.field, x.fst), Default1Field::all), λ y => y.default1), bv(0, 64));
             {
-                let named := Masks::bitsAt(List::map(λ y => y.bit, List::filter(λ y => beq(y.field, x.fst), known)));
+                let named := Masks::bitsAt(List::map(λ y => y.bit, List::filter(known, λ y => beq(y.field, x.fst))));
                 (! Vmcs::counts(v, x.fst)) || Bits::subsetOf((Vmcs::get(v, x.fst) ⊕ usual) & x.snd.allowed & (BitVec::complement(x.snd.required)), named)
             }
         })

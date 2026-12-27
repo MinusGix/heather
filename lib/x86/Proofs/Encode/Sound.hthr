@@ -44,7 +44,6 @@ import x86::Syntax::Instr;
 import x86::Syntax::Operand;
 import x86::Syntax::System;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::filter };
 
 namespace Sound {
     fn shapeOf(E: Slots, v: Variant) → Select::Shape {
@@ -76,7 +75,7 @@ namespace Sound {
 
     // What holds whatever the prefixes.
     fn plainFacts(E: Slots, v: Variant) → Select::Facts {
-        (((((List::map(λ x => (x, true), List::filter(λ x1 => ! Complete::isPrefix(x1), v.conditions)) ++ factIf((! E.contains(Slots::Slot::w)) && (! v.conditions.any(Form::setsW)), When::w(WBit::w0), true)) ++ factIf(! E.contains(Slots::Slot::lock), When::locked, false)) ++ factIf(! E.contains(Slots::Slot::rm), When::rexB, false)) ++ factIf(! E.contains(Slots::Slot::memory), When::register, true)) ++ factIf(E.contains(Slots::Slot::notReg), When::memory, true)) ++ factIf(! E.contains(Slots::Slot::reg), When::digit(Complete::digitOf(v) % 8), true)
+        (((((List::map(λ x => (x, true), List::filter(v.conditions, λ x1 => ! Complete::isPrefix(x1))) ++ factIf((! E.contains(Slots::Slot::w)) && (! v.conditions.any(Form::setsW)), When::w(WBit::w0), true)) ++ factIf(! E.contains(Slots::Slot::lock), When::locked, false)) ++ factIf(! E.contains(Slots::Slot::rm), When::rexB, false)) ++ factIf(! E.contains(Slots::Slot::memory), When::register, true)) ++ factIf(E.contains(Slots::Slot::notReg), When::memory, true)) ++ factIf(! E.contains(Slots::Slot::reg), When::digit(Complete::digitOf(v) % 8), true)
     }
 
     fn factsOf(E: Slots, v: Variant) → Select::Facts {
@@ -112,7 +111,7 @@ namespace Sound {
 
     // Whatever the length, no other line fits.
     fn alone(r: Row) → Bool {
-        Select::linesAt(r.fst, r.snd.encoding).all(λ x => beq(x.fst.conditions, r.snd.conditions) || x.fst.conditions.any(Select::never(true, List::map(λ c => (c, true), List::filter(λ c => ! aboutLength(c), r.snd.conditions)))))
+        Select::linesAt(r.fst, r.snd.encoding).all(λ x => beq(x.fst.conditions, r.snd.conditions) || x.fst.conditions.any(Select::never(true, List::map(λ c => (c, true), List::filter(r.snd.conditions, λ c => ! aboutLength(c))))))
     }
 
     // Such a processor reads the relaxed form, or finds no line.
@@ -1083,7 +1082,7 @@ namespace Sound {
     }
 
     theorem all_held(p, q: When → Bool, cs: List<When>, e: cs.all(p)):
-        List::all(A = When × Bool, List::map(λ x => (x, true), List::filter(q, cs)), λ x => q(x.fst) && beq(p(x.fst), x.snd))
+        List::all(A = When × Bool, List::map(λ x => (x, true), List::filter(cs, q)), λ x => q(x.fst) && beq(p(x.fst), x.snd))
     {
         match cs generalizing (e) {
             [] => Refl(),
@@ -1100,12 +1099,12 @@ namespace Sound {
         }
     }
 
-    theorem all_set(h: Head): List::filter(λ _ => true, h.setFields()) = h.setFields() {
+    theorem all_set(h: Head): List::filter(h.setFields(), λ _ => true) = h.setFields() {
         by ground(Head::setFields, List::filterMap, List::filter)
     }
 
     theorem no_x4(h: Head, e: h.x4 = 0):
-        List::filter(λ g => ! beq(g, PrefixField::x4), h.setFields()) = List::filter(λ _ => true, h.setFields())
+        List::filter(h.setFields(), λ g => ! beq(g, PrefixField::x4)) = List::filter(h.setFields(), λ _ => true)
     {
         by ground(Head::setFields, List::filterMap, List::filter)
     }
@@ -1113,7 +1112,7 @@ namespace Sound {
     theorem all_spent(
         h: Head, p: PrefixField → Bool,
         e: (h.lock → p(PrefixField::lock)) × (¬(h.x4 = 0) → p(PrefixField::x4)) × (¬(h.vvvv = 0) → p(PrefixField::vvvv)) × (¬(h.v4 = 0) → p(PrefixField::v4)) × (beq(h.aaa, bv(0, 3)) = false → p(PrefixField::aaa)) × (h.z → p(PrefixField::z)) × (h.evexB → p(PrefixField::evexB)) × (h.nd → p(PrefixField::nd)),
-    ): List::filter(λ g => ! p(g), h.setFields()) = [] {
+    ): List::filter(h.setFields(), λ g => ! p(g)) = [] {
         by ground(Head::setFields, List::filterMap, List::filter)
     }
 
@@ -2033,12 +2032,12 @@ namespace Sound::Patient {
 
     theorem broadcast(
         d: Dialect, h: Head, u: List<PrefixField>, m: Byte, r: List<Byte>,
-        k: m.field(6, 2) = 3 → (k: Instr × DecodeState → Parser<Instr × DecodeState>) → Decoder::byLine(Address::stateOf(d, h with { evexB = false, modrm = Some(m) }, TupleType::unscaled, None, List::filter(λ x => bne(x, PrefixField::evexB), u))).bind(k).patient(r),
+        k: m.field(6, 2) = 3 → (k: Instr × DecodeState → Parser<Instr × DecodeState>) → Decoder::byLine(Address::stateOf(d, h with { evexB = false, modrm = Some(m) }, TupleType::unscaled, None, List::filter(u, λ x => bne(x, PrefixField::evexB)))).bind(k).patient(r),
     ):
         Decoder::withoutBroadcast(Address::stateOf(d, h with { modrm = None }, TupleType::unscaled, None, u)).patient([m, ..r])
     {
         let s :=
-            Address::stateOf(d, h with { evexB = false, modrm = None }, TupleType::unscaled, None, List::filter(λ x => bne(x, PrefixField::evexB), u));
+            Address::stateOf(d, h with { evexB = false, modrm = None }, TupleType::unscaled, None, List::filter(u, λ x => bne(x, PrefixField::evexB)));
         let cands := Decoder::candidates(s.head, Decoder::linesByByte.getD(h.opcode.toNat(), []));
         let P := λ (q: Parser<Instr × DecodeState>) => q.bind(broadcast_rest).patient([m, ..r]) == true;
         let Q := λ (q: Parser<Instr × DecodeState>) => q.bind(broadcast_rest).patient(r) == true;
@@ -2235,7 +2234,7 @@ namespace Sound {
     }
 
     fn opening(d: Dialect, h: Head, o: Option<Byte>) → DecodeState {
-        Address::stateOf(d, h with { modrm = o }, TupleType::unscaled, None, List::filter(λ _ => true, h.setFields()))
+        Address::stateOf(d, h with { modrm = o }, TupleType::unscaled, None, List::filter(h.setFields(), λ _ => true))
     }
 
     // By hand.
@@ -2263,7 +2262,7 @@ namespace Sound {
         amd: Decoder::onSomeAmd(opening(d, h, o)).patient(bs),
     ): Decoder::afterHead(d, h with { modrm = o }).feed(bs) = Some((i, [])) {
         let k := h with { modrm = o };
-        let set: List::filter(λ _ => true, h.setFields()) = k.setFields() := all_set(h);
+        let set: List::filter(h.setFields(), λ _ => true) = k.setFields() := all_set(h);
         let run: Decoder::decodeLenient(Address::stateOf(d, k, TupleType::unscaled, None, k.setFields())).feed(bs) = Some(((i, t), [])) :=
             Path::carry(λ (u: List<PrefixField>) => Decoder::decodeLenient(Address::stateOf(d, k, TupleType::unscaled, None, u)).feed(bs) = Some(((i, t), [])), set, decodeLenient_run(opening(d, h, o), bs, i, t, ls, intel, hi, fit, amd));
         afterHead_run_if(k.isUdWithOperand(), _, _, bs, ud, afterHead_run_last(_, _, bs, i, t, run))
@@ -2751,7 +2750,7 @@ namespace Sound::Patient {
                     let none: imm = [] := clear(l).imm(parts.fst(head_valid(_, _, valid(c).head).evexB(b), on.fst));
                     let empty: c.bytes(pos(Phase::modrm, imm)) = [] :=
                         Path::then(Path::along(λ (x: List<Byte>) => x ++ imm, on.snd), none);
-                    Path::carry(λ (x: List<Byte>) => Decoder::byLine(Address::stateOf(c.d, c.h() with { evexB = false, modrm = Some(c.m) }, TupleType::unscaled, None, List::filter(λ x => bne(x, PrefixField::evexB), S.unused))).bind(j).patient(x), Path::back(empty), Refl())
+                    Path::carry(λ (x: List<Byte>) => Decoder::byLine(Address::stateOf(c.d, c.h() with { evexB = false, modrm = Some(c.m) }, TupleType::unscaled, None, List::filter(S.unused, λ x => bne(x, PrefixField::evexB)))).bind(j).patient(x), Path::back(empty), Refl())
                 })),
             λ _ key pre => {
                 let why := parts.snd(Path::then(Path::back(key_head(c.d, f, ok)), key));
@@ -2860,7 +2859,7 @@ namespace Sound {
     }
 
     theorem setFields_evexB(h: Head):
-        List::filter(λ _ => true, (h with { evexB = false }).setFields()) = List::filter(λ x => bne(x, PrefixField::evexB), List::filter(λ _ => true, h.setFields()))
+        List::filter((h with { evexB = false }).setFields(), λ _ => true) = List::filter(List::filter(h.setFields(), λ _ => true), λ x => bne(x, PrefixField::evexB))
     {
         by ground(Head::setFields, List::filterMap, List::filter)
     }
@@ -3169,7 +3168,7 @@ namespace Sound {
         let h := seen(c, l, w, read, t, sel, r);
         let s := opening(c.d, h, Some(c.m));
         let facts: Select::Facts :=
-            List::map(λ y => (y, true), List::filter(λ y => ! aboutLength(y), f.variant.conditions));
+            List::map(λ y => (y, true), List::filter(f.variant.conditions, λ y => ! aboutLength(y)));
         let held :=
             Basics::all_mono(facts, _, _, unmoved(c, l, w, read, t, sel, r), all_held(Select::test(c.d, c.h(), c.m), λ y => ! aboutLength(y), f.variant.conditions, Basics::all_mono(f.variant.conditions, _, _, meets_test(c), valid(c).meets)));
         let plain: f.opcodeKey() = f.opcode := by ground(low, Form::opcodeKey);
@@ -3297,7 +3296,7 @@ namespace Sound::Patient {
         Decoder::withoutBroadcast(c.stateWith(TupleType::unscaled, pos(Phase::start, f.operands.imm))).patient(c.bytes(pos(Phase::start, f.operands.imm)))
     {
         let h := c.h();
-        let u := List::filter(λ _ => true, h.setFields());
+        let u := List::filter(h.setFields(), λ _ => true);
         Path::carry(λ (bs: List<Byte>) => Decoder::withoutBroadcast(Address::stateOf(c.d, h with { modrm = None }, TupleType::unscaled, None, u)).patient(bs), Path::back(e),
             broadcast(c.d, h, u, m, rest, λ r j => Path::carry(λ (u: List<PrefixField>) => Decoder::byLine(Address::stateOf(c.d, h with { evexB = false, modrm = Some(m) }, TupleType::unscaled, None, u)).bind(j).patient(rest), setFields_evexB(h), k(r, j))))
     }

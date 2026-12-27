@@ -19,7 +19,6 @@ import x86::Std::Nat;
 import x86::Std::Option;
 import x86::Std::Sum;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::filter };
 
 // Bytes loaded early, newest first: `none` until memory that is not plain user memory is met.
 fn Early → Sort { Option<List<Bytes>> }
@@ -54,10 +53,10 @@ namespace Prog {
                 Some(b) =>
                     reusing(y, rest, k(Bits::ofBytes(_, List::map(λ z => Address::byteAfter(z, bv(0, 8), b), loc)))),
                 None =>
-                    Prog::ask(Req::load(loc), λ v => reusing(Option::map(y, List::filter(λ z => ! Address::overlap(loc, z.loc()))), rest, k(v))),
+                    Prog::ask(Req::load(loc), λ v => reusing(Option::map(y, (λ _x => List::filter(_x, λ z => ! Address::overlap(loc, z.loc())))), rest, k(v))),
             }),
             ask(rmw(implicit_, loc, f), k) =>
-                Prog::ask(Req::rmw(RmwKind::implicit_, loc, f), λ v => reusing(Option::map(x, List::filter(λ y => ! Address::overlap(loc, y.loc()))), ahead, k(v))),
+                Prog::ask(Req::rmw(RmwKind::implicit_, loc, f), λ v => reusing(Option::map(x, (λ _x => List::filter(_x, λ y => ! Address::overlap(loc, y.loc())))), ahead, k(v))),
             ask(rmw(lock, loc, f), k) => Prog::ask(Req::rmw(RmwKind::lock, loc, f), k),
             ask(store(kind, bytes), k) => Prog::ask(Req::store(kind, bytes), k),
             ask(fence(drain), k) => Prog::ask(Req::fence(Fence::drain), k),

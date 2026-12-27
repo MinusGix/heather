@@ -37,7 +37,6 @@ import x86::Syntax::Simd;
 import x86::Decode::Field::{ Field::floatScalar, Field::floatSource, Field::form, Field::imm8, Field::maskOperands, Field::maskReg, Field::mergeInto, Field::merged, Field::mmxMem, Field::mmxReg, Field::noEr, Field::orMmx, Field::packed, Field::scalar, Field::scalarSource, Field::unary, Field::unmasked, Field::vecDest, Field::vecMem, Field::vecSource, Field::vvvvMask };
 import x86::Decode::SimdField::{ SimdField::fromGprRounding, SimdField::neededMask, SimdField::scalarForm, SimdField::shifted, SimdField::shiftedUnmasked, SimdField::tileReg, SimdField::vvvvTile };
 import x86::Encode::Field::{ Field::encoding, Field::gprMem, Field::maskRm, Field::masking, Field::mergeMask, Field::rmGpr, Field::sae, Field::vecReg, Field::vecRm, Field::vectorGpr, Field::vvvvVec };
-import x86::Std::List::{ List::filter };
 
 namespace PutsVector {
     fn sourceSlots → Slots { [Slots::Slot::broadcast, ..Slots::rmSlots] }

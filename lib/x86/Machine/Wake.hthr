@@ -22,7 +22,6 @@ import x86::Std::Fin;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Std::Option;
-import x86::Std::List::{ List::filter };
 
 namespace Apic {
     // Fairness may demand the vector. The spurious vector, and what a disabled controller holds, may
@@ -59,7 +58,7 @@ namespace Status {
 
 namespace Memory {
     fn nonTemporalCount({ n: ℕ }, m: Memory<Fin(n)>, a: Agent<Fin(n)>) → ℕ {
-        List::filter(BufferEntry::isWrite(StoreKind::nonTemporal), m.buffer.get(a)).length()
+        List::filter(m.buffer.get(a), BufferEntry::isWrite(StoreKind::nonTemporal)).length()
     }
 }
 

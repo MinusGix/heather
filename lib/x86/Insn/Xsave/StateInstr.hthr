@@ -38,7 +38,6 @@ import x86::Std::Nat;
 import x86::Syntax::Operand;
 import x86::Syntax::System;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::filter };
 
 namespace XrstorInfo {
     // Forget the components that are no longer as the restore left them. AMD does not count MXCSR
@@ -51,7 +50,7 @@ namespace XrstorInfo {
                 λ mode => XsaveComponent::agrees(view with { format = format, mode = mode }, r, Regs::withXsaveState(r, last.result));
             {
                 let kept: Mode → Bits(64) → Bits(64) :=
-                    λ mode set => XsaveComponent::toBits(List::filter(same(mode), XsaveComponent::among(set)));
+                    λ mode set => XsaveComponent::toBits(List::filter(XsaveComponent::among(set), same(mode)));
                 {
                     let narrow := kept(Mode::compat32, last.components >> 32);
                     last with { components = kept(view.mode, last.components) | (narrow << 32) }
@@ -260,9 +259,9 @@ namespace StateInstr {
         let used <- inUse(view, XsaveComponent::among(live));
         <- Sem::modifyRegs(λ r => r with { xrstorInfo = Option::map(r.xrstorInfo, XrstorInfo::unmodified(view, r)) });
         let written <- SaveOp::written(view, a, ks, used, op);
-        let fields := List::flatMap(XsaveComponent::fields(view), List::filter(XsaveComponent::tracked, written));
-        let loose := SaveOp::looseFields(view, ks, List::filter(λ k => ! written.contains(k), used), op);
-        let unknown <- Sem::mapM(XsaveComponent::anyWrites(view), List::filter(λ x => ! x.tracked(), written));
+        let fields := List::flatMap(XsaveComponent::fields(view), List::filter(written, XsaveComponent::tracked));
+        let loose := SaveOp::looseFields(view, ks, List::filter(used, λ k => ! written.contains(k)), op);
+        let unknown <- Sem::mapM(XsaveComponent::anyWrites(view), List::filter(written, λ x => ! x.tracked()));
         let saved <- Area::savedRegs;
         <- Sem::when(used.contains(XsaveComponent::uintr), Area::stopNotifications.maybe());
         <- Area::writeArea(Choice::accessesReorder, a, ((<- Area::fieldWrites(saved, fields ++ loose)) ++ unknown.flatten()) ++ (<- headerWrites(a, requested, XsaveComponent::toBits(used), view.format)));

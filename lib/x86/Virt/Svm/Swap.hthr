@@ -43,7 +43,6 @@ import x86::Virt::Rights;
 import x86::Virt::Svm::Branch;
 import x86::Virt::Svm::Slot;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::filter };
 
 namespace Vmcb {
     fn slotsIf(b: Bool, xs: List<Vmcb::Slot>) → List<Vmcb::Slot> { if b { xs } else { [] } }
@@ -76,7 +75,7 @@ namespace Vmcb {
             λ first count => Vmcb::words(List::map(λ x => (first + (8 * x), bv(0, 64)), List::range(count)));
         {
             let later := places(Save::debugExtnCtl, (Address::pageBytes - Save::debugExtnCtl) / 8);
-            if c.has(Feature::lbrStack) { places(Save::debugExtnCtl, 1) ++ places(Save::branchStack, 33) } else { List::filter(λ x => bne(x.offset, Save::specCtrl), later) }
+            if c.has(Feature::lbrStack) { places(Save::debugExtnCtl, 1) ++ places(Save::branchStack, 33) } else { List::filter(later, λ x => bne(x.offset, Save::specCtrl)) }
         }
     }
 

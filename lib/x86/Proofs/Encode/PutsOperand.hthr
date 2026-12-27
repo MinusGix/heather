@@ -49,7 +49,6 @@ import x86::Decode::GeneralField::{ GeneralField::dfv, GeneralField::loadableSeg
 import x86::Decode::SimdField::{ SimdField::evexTileRm, SimdField::maskPair, SimdField::rowInReg, SimdField::tileRm };
 import x86::Decode::SystemField::{ SystemField::controlReg, SystemField::debugReg, SystemField::x87Opcode };
 import x86::Encode::Field::{ Field::gpr, Field::register };
-import x86::Std::List::{ List::filter };
 
 namespace PutsOperand {
     // By hand.

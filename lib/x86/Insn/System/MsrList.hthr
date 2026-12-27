@@ -19,7 +19,6 @@ import x86::State::Translation;
 import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
-import x86::Std::List::{ List::filter };
 
 namespace MsrList {
     fn entry(table: Gpr, kind: AccessKind, i: ℕ) → Sem(Loc) {
@@ -80,7 +79,7 @@ namespace MsrList {
     // An interrupt or trap may come after any entry.
     fn run(t: Transfer) → Sem(Unit) {
         <- Fault::gpIf(bne(((<- Registers::gpr(Gpr::rsi)) | (<- Registers::gpr(Gpr::rdi))).slice(0, 3), bv(0, 3)));
-        let todo := List::filter((<- Registers::gpr(Gpr::rcx)).bit(), List::range(64));
+        let todo := List::filter(List::range(64), (<- Registers::gpr(Gpr::rcx)).bit());
         let left <- Sem::anyUpTo(todo.length() - 1);
         <- runAhead(t, [], List::take(todo, todo.length() - left));
         Sem::when(bne(left, 0) || ((! todo.isEmpty()) && (<- Sem::anyBool)), {

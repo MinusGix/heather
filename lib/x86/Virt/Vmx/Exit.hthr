@@ -47,7 +47,6 @@ import x86::Virt::Vmx::Save;
 import x86::Virt::Vmx::Space;
 import x86::Virt::Vmx::Swap;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::filter };
 
 namespace VmxRoot {
     // The lease is on a VMXON region or an active VMCS, and so outlasts the guest's run.
@@ -117,7 +116,7 @@ namespace VmxGuest {
     fn loadHost<α>(g: VmxGuest, saved: Vmcs) → Sem(α) {
         let v <- withLog(saved);
         let before <- Sem::regs;
-        <- Virt::setLeases(List::filter(g.root.makes()));
+        <- Virt::setLeases((λ _x => List::filter(_x, g.root.makes())));
         <- Registers::writeApic(λ a => a with { preemptionTimer = PreemptionTimer::stopped });
         <- Sem::modifyRegs(hostRegs(v));
         <- Sem::forM(loadHostData(v), [Seg::es, Seg::ss, Seg::ds, Seg::fs, Seg::gs]);
@@ -153,7 +152,7 @@ namespace VmxGuest {
     // general registers hold any value. SDM 3C 30.2.1.
     fn loseGuest(fields: VmcsFields) → Sem(VmcsFields) {
         <- Sem::forM(λ k => { Registers::setGpr(Gpr::ofNumber(k), (<- Sem::anyBits(64))) }, List::range(32));
-        VmxGuest::anyFields(List::filter(Vmcs::holdsGuest, List::map(λ x => x.fst, fields)))
+        VmxGuest::anyFields(List::filter(List::map(λ x => x.fst, fields), Vmcs::holdsGuest))
     }
 
     // An instruction that exits clears RF. A delivery or #MF ends the delay after STI or MOV SS.
@@ -174,7 +173,7 @@ namespace VmxGuest {
         <- Sem::forM(λ a => v.storeMsr(a).onFault(λ _ => g.abort(VmxAbort::storingMsrs)), (<- v.msrEntries(Vmcs::exitMsrStore, Vmcs::exitMsrStoreCount)));
         <- Sem::when((<- Sem::regs).efer.lma && (! v.has(VmxControl::host64)), { g.abort((<- Sem::anyOf(VmxAbort::pdptes, [VmxAbort::leavingLongMode]))) });
         <- Sem::modifyRegs(λ r => r with { nmiBlocked = x.byVector(VectorOf::nmi) || (r.nmiBlocked && (! v.has(VmxControl::virtualNmis))) });
-        let left := [(g.address, v), ..List::filter(λ y => bne(y.fst, g.address), g.root.left)];
+        let left := [(g.address, v), ..List::filter(g.root.left, λ y => bne(y.fst, g.address))];
         (g with { root = g.root with { left = left } }).loadHost(v)
     }
 }

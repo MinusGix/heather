@@ -27,7 +27,6 @@ import x86::Syntax::Operand;
 import x86::Syntax::Simd;
 import x86::Syntax::VecShape;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::filter };
 
 namespace StrCompare {
     fn width(c: StrCompare) → ℕ { c.char.size().bits() }
@@ -77,7 +76,7 @@ namespace Polarity {
 
 namespace StrCompare {
     fn hits(c: StrCompare, left, right: List<Bits(c.width())>) → List<ℕ> {
-        List::filter(λ i => bne(Aggregation::holds(c.capacity(), left, right, i, c.aggregation), Polarity::negates(right.length(), i, c.polarity)), List::range(c.capacity()))
+        List::filter(List::range(c.capacity()), λ i => bne(Aggregation::holds(c.capacity(), left, right, i, c.aggregation), Polarity::negates(right.length(), i, c.polarity)))
     }
 }
 

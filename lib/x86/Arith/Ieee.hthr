@@ -15,7 +15,6 @@ import x86::Std::Int;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::filter };
 
 // Widths of the exponent and fraction fields.
 record FloatFormat {
@@ -416,7 +415,7 @@ namespace Ieee {
 namespace FloatResult {
     // The result `second`, but with the operand exceptions of `first`.
     fn after({ w: ℕ }, second, first: FloatResult(w)) → FloatResult(w) {
-        FloatResult(value = second.value, raised = List::filter(FloatException::isEarly, first.raised) ++ List::filter(λ x => ! x.isEarly(), second.raised))
+        FloatResult(value = second.value, raised = List::filter(first.raised, FloatException::isEarly) ++ List::filter(second.raised, λ x => ! x.isEarly()))
     }
 
     fn resize({ n: ℕ }, m: ℕ, r: FloatResult(n)) → FloatResult(m) {
@@ -424,6 +423,6 @@ namespace FloatResult {
     }
 
     fn without({ n: ℕ }, r: FloatResult(n), ignored: List<FloatException>) → FloatResult(n) {
-        r with { raised = List::filter(λ e => ! ignored.contains(e), r.raised) }
+        r with { raised = List::filter(r.raised, λ e => ! ignored.contains(e)) }
     }
 }

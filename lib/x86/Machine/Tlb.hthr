@@ -23,7 +23,6 @@ import x86::Std::List;
 import x86::Std::Nat;
 import x86::Std::Option;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::filter };
 
 fn Tlb → Sort { List<Walk> }
 
@@ -46,13 +45,13 @@ namespace Tlb {
             newControls => t ++ List::filterMap(λ x => x.reread(r), t),
             addPdptes(top) => t ++ List::map(λ x => Walk::ofPdpte(r, x.fst, x.snd), top.zipIdx()),
             faulted(la, acc) => t.afterFault(r, la, acc),
-            _ => List::filter(λ w => ! w.droppedBy(r, v), t),
+            _ => List::filter(t, λ w => ! w.droppedBy(r, v)),
         }
     }
 
     // The walks usable for `la`.
     fn lookup(t: Tlb, r: Paging, la: Bits(64)) → List<Walk> {
-        if r.cr0.pg { List::filter(λ x => x.covers(r, la), [Walk::root(r), ..t]) } else { [] }
+        if r.cr0.pg { List::filter([Walk::root(r), ..t], λ x => x.covers(r, la)) } else { [] }
     }
 
     // A cached walk lets code run at this address, or paging is off.

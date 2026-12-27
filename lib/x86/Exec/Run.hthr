@@ -43,7 +43,6 @@ import x86::Std::List;
 import x86::Std::Nat;
 import x86::Std::Option;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::filter };
 
 fn Schedule(n: ℕ) → Sort { (step: ℕ) → X86Machine(n) → List<Action(n)> }
 
@@ -92,7 +91,7 @@ namespace Interp {
 
     // Continue from the lowest table reached through marked entries.
     fn walkOn({ n: ℕ }, s: X86Machine(n), i: Fin(n), la: Bits(64)) → List<Action(n)> {
-        match List::filter(λ x => x.fst.permissions.accessed, tables(s, i, la)) {
+        match List::filter(tables(s, i, la), λ x => x.fst.permissions.accessed) {
             [] => [],
             [first, ..rest] => {
                 let x := List::foldl(rest, deeper, first);
@@ -105,7 +104,7 @@ namespace Interp {
     }
 
     fn lowest<α>(shift: α → ℕ, xs: List<α>) → List<α> {
-        List::filter(λ x => xs.all(λ y => ble(shift(x), shift(y))), xs)
+        List::filter(xs, λ x => xs.all(λ y => ble(shift(x), shift(y))))
     }
 
     // Answer need `j` of a guest, or continue in the second table.
@@ -115,7 +114,7 @@ namespace Interp {
             let held := c.guestTlb.lookup(Regs::paging(c.regs), x.address).zipIdx();
             {
                 let tables :=
-                    List::filter(λ y => y.fst.permissions.accessed && y.fst.result.table_opt().isSome() && y.fst.settled.isEmpty(), held);
+                    List::filter(held, λ y => y.fst.permissions.accessed && y.fst.result.table_opt().isSome() && y.fst.settled.isEmpty());
                 [lookUp(i, bv(0, 64), TranslateOracle::nested(j, TranslateOracle::noWalk)), ..List::map(λ y => lookUp(i, bv(0, 64), TranslateOracle::nested(j, TranslateOracle::cached(y.snd))), held)] ++ List::flatMap(
                     λ y => List::flatMap(
                         λ table => {
@@ -150,7 +149,7 @@ namespace Interp {
             let held := c.guestTlb.walks(Regs::paging(c.regs)).lookup(Regs::paging(c.regs), la).zipIdx();
             {
                 let tables :=
-                    List::filter(λ y => y.fst.permissions.accessed && y.fst.result.table_opt().isSome(), held);
+                    List::filter(held, λ y => y.fst.permissions.accessed && y.fst.result.table_opt().isSome());
                 List::map(λ y => lookUp(i, bv(0, 64), TranslateOracle::placed(TranslateOracle::cached(y.snd), 0)), held) ++ List::flatMap(
                     λ y => List::flatMap(
                         λ table => List::flatMap(
@@ -161,7 +160,7 @@ namespace Interp {
                                 },
                                 List::ofOption(served(s, i, x.fst.target)),
                             ) ++ resolveOn(s, i, x.fst.target, x.snd),
-                            List::filter(λ x => beq(x.fst.target.address, y.fst.entryAddress(table, la)), needs),
+                            List::filter(needs, λ x => beq(x.fst.target.address, y.fst.entryAddress(table, la))),
                         ),
                         List::ofOption(y.fst.result.table_opt()),
                     ),
@@ -179,7 +178,7 @@ namespace Interp {
             {
                 let marked :=
                     (! Regs::paging(c.regs).cr0.pg) || Option::all(λ x => c.guestTlb.walks(Regs::paging(c.regs)).lookup(Regs::paging(c.regs), x.fst).any(λ w => w.result.page_opt().isSome() && (! w.unmarked(Regs::paging(c.regs), x.snd))), q.linear_opt());
-                List::flatMap(λ x => resolveOn(s, i, x.fst.target, x.snd), List::filter(λ x => x.fst.final && marked, needs)) ++ List::flatMap(λ x => guestWalkOn(cfg, s, i, needs, x.fst, x.snd), List::ofOption(q.linear_opt()))
+                List::flatMap(λ x => resolveOn(s, i, x.fst.target, x.snd), List::filter(needs, λ x => x.fst.final && marked)) ++ List::flatMap(λ x => guestWalkOn(cfg, s, i, needs, x.fst, x.snd), List::ofOption(q.linear_opt()))
             }
         }
     }
@@ -200,7 +199,7 @@ namespace Interp {
                     guestLookUp(cfg, s, i, Lookup::linear(la, acc))
                 } else {
                     let usable :=
-                        List::filter(λ x => Tlb::consult(cfg.profile, cfg.cpu(i), cfg.isRam(), Regs::paging(c.regs), la, acc, c.tlb, x.fst).isSome(), c.tlb.lookup(Regs::paging(c.regs), la).zipIdx());
+                        List::filter(c.tlb.lookup(Regs::paging(c.regs), la).zipIdx(), λ x => Tlb::consult(cfg.profile, cfg.cpu(i), cfg.isRam(), Regs::paging(c.regs), la, acc, c.tlb, x.fst).isSome());
                     match oneOf(usable, value) {
                         Some(x) => [lookUp(i, bv(0, 64), TranslateOracle::cached(x.snd))],
                         None => [lookUp(i, bv(0, 64), TranslateOracle::noWalk), ..walkOn(s, i, la)],
@@ -216,11 +215,11 @@ namespace Interp {
     }
 
     fn receives({ n: ℕ }, s: X86Machine(n), i: Fin(n)) → List<Action(n)> {
-        List::map(λ x => Action::processor(i, ProcessorAction::receive(x.fst.snd), x.snd), List::filter(λ x => beq(x.fst.fst, i), s.platform.inFlight.zipIdx()))
+        List::map(λ x => Action::processor(i, ProcessorAction::receive(x.fst.snd), x.snd), List::filter(s.platform.inFlight.zipIdx(), λ x => beq(x.fst.fst, i)))
     }
 
     fn shootdowns({ n: ℕ }, s: X86Machine(n), i: Fin(n), keepCode: Bool) → List<Action(n)> {
-        List::map(λ x => Action::shootdown(x.snd, keepCode), List::filter(λ x => beq(x.fst.target, i), s.platform.shootdowns.zipIdx()))
+        List::map(λ x => Action::shootdown(x.snd, keepCode), List::filter(s.platform.shootdowns.zipIdx(), λ x => beq(x.fst.target, i)))
     }
 
     // One time in four take a shootdown, or drain a store that holds it up.

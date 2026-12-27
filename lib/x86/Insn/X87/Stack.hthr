@@ -19,7 +19,6 @@ import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Syntax::X87Instr;
-import x86::Std::List::{ List::filter };
 
 namespace Stack {
     fn x87 → Sem(X87) { Sem::pure((<- Sem::regs).x87) }
@@ -145,7 +144,7 @@ namespace Stack {
         let f <- x87;
         <- Sem::when(f.stopped(stops), {
             <- setX87(λ _ => old);
-            <- recordX87Exceptions(List::filter(f.status.raised.get(), stops));
+            <- recordX87Exceptions(List::filter(stops, f.status.raised.get()));
             Sem::when(f.stopped([FloatException::invalid]), setX87Status(λ s => s with { stackFault = f.status.stackFault, c1 = f.status.c1 }))
         });
         Sem::pure(result)
@@ -156,7 +155,7 @@ namespace Stack {
         let earlier := (<- x87).status.raised;
         <- setX87Status(λ s => s with { raised = Table::const_(false) });
         <- m;
-        recordX87Exceptions(List::filter(earlier.get(), FloatException::all))
+        recordX87Exceptions(List::filter(FloatException::all, earlier.get()))
     }
 
     fn operandStops → List<FloatException> {

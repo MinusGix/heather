@@ -28,7 +28,6 @@ import x86::Thread::Shows;
 import x86::Thread::Tree;
 import x86::Thread::View;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::filter };
 
 theorem same_key<A>({ n: ℕ }, t: Table<Agent<Fin(n)>, A>, a: Agent<Fin(n)>, q: A): t.set(a, q).get(a) = q {
     eq_subst_l(λ (b: Bool) => (if b { q } else { t.get(a) }) = q, Agent::self(a), Refl())
@@ -122,11 +121,11 @@ namespace Holding {
             drain(_) => h,
             discardPrefetch => others_copies(h, i, other, []),
             discardRewritten =>
-                others_copies(h, i, other, List::filter(λ x => (! x.rewritten) || x.streamed, m.prefetched.get(i))),
+                others_copies(h, i, other, List::filter(m.prefetched.get(i), λ x => (! x.rewritten) || x.streamed)),
             fetch(_) =>
-                others_copies(h, i, other, List::append([], List::filter(λ x => x.rewritten || x.missed, m.prefetched.get(i)))),
+                others_copies(h, i, other, List::append([], List::filter(m.prefetched.get(i), λ x => x.rewritten || x.missed))),
             fetchEarly(newer, x, older, _, _, _, _) =>
-                others_copies(h, i, other, newer ++ List::filter(λ x => x.rewritten || x.missed, older)),
+                others_copies(h, i, other, newer ++ List::filter(older, λ x => x.rewritten || x.missed)),
             fetchKeeping(_, _) => h,
             fetchPatched(_, _, _) => h,
             fetchRewritten(_, _, _) => h,

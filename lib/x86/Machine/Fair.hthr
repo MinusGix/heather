@@ -23,7 +23,6 @@ import x86::State::Virt;
 import x86::Std::Fin;
 import x86::Std::List;
 import x86::Std::Nat;
-import x86::Std::List::{ List::filter };
 
 namespace ProcessorEvent {
     fn executes(x: ProcessorEvent) → Bool {
@@ -68,7 +67,7 @@ namespace Status {
 namespace Memory {
     // The buffer without its non-temporal stores, which may stay until something waits for them.
     fn ordered<π>(m: Memory<π>, a: Agent<π>) → List<BufferEntry> {
-        List::filter(λ e => ! BufferEntry::isWrite(StoreKind::nonTemporal, e), m.buffer.get(a))
+        List::filter(m.buffer.get(a), λ e => ! BufferEntry::isWrite(StoreKind::nonTemporal, e))
     }
 }
 

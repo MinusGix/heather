@@ -11,7 +11,6 @@ import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::filter };
 
 record Dr6 {
     hits: Bits(4),
@@ -175,5 +174,5 @@ namespace Debug {
         Debug(address = Table::const_(bv(0, 64)), dr7 = Dr7::ofBits(bv(0, 64)), mask = Table::const_(bv(0, 32)), debugCtl = DebugCtl::ofBits(bv(0, 64)), dr6 = Dr6::ofBits(bv(0, 64)) with { noBusLock = true, noTransaction = true })
     }
 
-    fn watching(d: Debug, w: BreakpointKind) → List<ℕ> { List::filter(λ i => beq(d.dr7.kind(i), w), List::range(4)) }
+    fn watching(d: Debug, w: BreakpointKind) → List<ℕ> { List::filter(List::range(4), λ i => beq(d.dr7.kind(i), w)) }
 }

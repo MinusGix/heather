@@ -43,7 +43,6 @@ import x86::Decode::Field::{ Field::maskOperands, Field::unsigned };
 import x86::Encode::Field::{ Field::floatScalar, Field::imm8, Field::maskReg, Field::mergeMask, Field::sae, Field::signedFor, Field::vecMem, Field::vecReg, Field::vvvvVec };
 import x86::Encode::GeneralField::{ GeneralField::registerPair };
 import x86::Encode::SimdField::{ SimdField::floatPredicate, SimdField::sha1Stage, SimdField::tileReg };
-import x86::Std::List::{ List::filter };
 
 namespace Gets {
     // ModRM may be read after a constant that follows the operand.

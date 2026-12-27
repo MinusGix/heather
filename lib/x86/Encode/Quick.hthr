@@ -26,7 +26,6 @@ import x86::Std::Option;
 import x86::Init::Basic::{ List::map };
 import x86::Syntax::Instr;
 import x86::Base::Bits;
-import x86::Std::List::{ List::filter };
 
 namespace Quick {
     fn no_vendor(x: When) → Bool {
@@ -143,6 +142,6 @@ namespace Quick {
         intel_: base.cpu.vendor = Vendor::intel, few: base.allSegments = false,
     ): encodeQuickly(base, i) = Portable::encodePortably(base, i) {
         let same := same_some(bytes(base, i), Portable::portableBytes(base, i, 0), same_bytes(base, i, intel_, few));
-        by ground(same(Portable::lastingForms(i)), same(List::filter(λ x => ! x.unusual(), Portable::lastingForms(i))), encodeQuickly, Portable::encodePortably, Encoder::best)
+        by ground(same(Portable::lastingForms(i)), same(List::filter(Portable::lastingForms(i), λ x => ! x.unusual())), encodeQuickly, Portable::encodePortably, Encoder::best)
     }
 }

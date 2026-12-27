@@ -31,7 +31,6 @@ import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::filter };
 
 namespace CpuModel {
     // The bits of MXCSR that may be set.
@@ -288,7 +287,7 @@ namespace XsaveComponent {
     fn isIn(k: XsaveComponent, set: Bits(64)) → Bool { set.bit(k.number()) }
 
     fn among(set: Bits(64)) → List<XsaveComponent> {
-        List::filter(λ x => x.isIn(set), [XsaveComponent::x87, XsaveComponent::sse, XsaveComponent::avx, XsaveComponent::bndregs, XsaveComponent::bndcsr, XsaveComponent::opmask, XsaveComponent::zmmHi256, XsaveComponent::hi16Zmm, XsaveComponent::pt, XsaveComponent::pkru, XsaveComponent::pasid, XsaveComponent::cetU, XsaveComponent::cetS, XsaveComponent::hdc, XsaveComponent::uintr, XsaveComponent::lbr, XsaveComponent::hwp, XsaveComponent::tilecfg, XsaveComponent::tiledata, XsaveComponent::apx])
+        List::filter([XsaveComponent::x87, XsaveComponent::sse, XsaveComponent::avx, XsaveComponent::bndregs, XsaveComponent::bndcsr, XsaveComponent::opmask, XsaveComponent::zmmHi256, XsaveComponent::hi16Zmm, XsaveComponent::pt, XsaveComponent::pkru, XsaveComponent::pasid, XsaveComponent::cetU, XsaveComponent::cetS, XsaveComponent::hdc, XsaveComponent::uintr, XsaveComponent::lbr, XsaveComponent::hwp, XsaveComponent::tilecfg, XsaveComponent::tiledata, XsaveComponent::apx], λ x => x.isIn(set))
     }
 
     fn toBits(ks: List<XsaveComponent>) → Bits(64) { Bits::ofFlags(64, List::map(λ k => (k.number(), true), ks)) }

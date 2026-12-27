@@ -42,7 +42,6 @@ import x86::Std::Option;
 import x86::Syntax::Instr;
 import x86::Syntax::Operand;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::filter };
 
 namespace Complete {
     fn isBytes(a: TupleType) → Bool {
@@ -188,12 +187,12 @@ namespace Complete {
 
     theorem mem_filter<α>(
         p: α → Bool, xs: List<α>, { x: α },
-        m: Member<_>(x, List::filter(p, xs)),
+        m: Member<_>(x, List::filter(xs, p)),
     ): Member<_>(x, xs) × p(x) {
         match xs {
             [] => by ground(m, List::filter),
             [y, ..xs] => {
-                let later: Member<_>(x, List::filter(p, xs)) → Member<_>(x, [y, ..xs]) × p(x) :=
+                let later: Member<_>(x, List::filter(xs, p)) → Member<_>(x, [y, ..xs]) × p(x) :=
                     λ a => (Member::tail(_, _, mem_filter(p, xs, a).fst), mem_filter(p, xs, a).snd);
                 Basics::by_cases(
                     p(y),
@@ -2859,12 +2858,12 @@ namespace Complete {
         Sigma(λ (l: Line) => Member<_>(l, Decoder::lines) × Member<_>(x.fst, l.variants) × (x.fst.encoding = e) × (x.snd = l.read) × Le(l.first, key) × Lt(key, l.first + l.count))
     {
         let at: Line → List<Variant × DecodeM(Instr)> :=
-            λ l => List::map(λ v => (v, l.read), List::filter(λ x => beq(x.encoding, e), l.variants));
+            λ l => List::map(λ v => (v, l.read), List::filter(l.variants, λ x => beq(x.encoding, e)));
         let pair :=
-            of_flatMap(at, List::filter(Select::spans(key), Decoder::lines), Path::carry(λ (ls: List<Line>) => Member<_>(x, List::flatMap(at, ls)), Select::rowsAt_eq(key), m));
+            of_flatMap(at, List::filter(Decoder::lines, Select::spans(key)), Path::carry(λ (ls: List<Line>) => Member<_>(x, List::flatMap(at, ls)), Select::rowsAt_eq(key), m));
         let l := pair.fst;
         let v :=
-            of_map(λ v => (v, l.read), List::filter(λ (x: Variant) => beq(x.encoding, e), l.variants), pair.snd.snd);
+            of_map(λ v => (v, l.read), List::filter(l.variants, λ (x: Variant) => beq(x.encoding, e)), pair.snd.snd);
         let is: x.fst = v.fst := Path::along(λ (z: Variant × DecodeM(Instr)) => z.fst, v.snd.snd);
         let near := mem_filter(Select::spans(key), Decoder::lines, pair.snd.fst);
         let have := mem_filter(λ (x: Variant) => beq(x.encoding, e), l.variants, v.snd.fst);

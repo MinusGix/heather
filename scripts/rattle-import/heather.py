@@ -39,7 +39,8 @@ FUNCTIONS = {("std.List", "map"): "List::map", ("std.List", "foldr"): "List::fol
 # Not translated from a module that is, since std has the same function.
 IN_LIBRARY = {("X86.Std.Option", "bind"), ("X86.Std.List", "all"), ("X86.Std.List", "any"),
               ("X86.Std.List", "flatten"), ("X86.Std.List", "zip"),
-              ("X86.Std.List", "take"), ("X86.Std.List", "drop"), ("X86.Std.List", "foldl")}
+              ("X86.Std.List", "take"), ("X86.Std.List", "drop"), ("X86.Std.List", "foldl"),
+              ("X86.Std.List", "filter")}
 # The comment on what we wrote ourselves.
 OURS = "By hand."
 # Left out: a proof that needs functions to be equal when their values are.
@@ -552,7 +553,7 @@ class Emitter:
                 return self.type_call(text, [TYPES[plain][1]] * len(args), args, env)
             if (path, plain) == ("X86.Std.BitVec", "ofNat") and len(args) == 2:
                 return f"bv({self.expr(args[1][2], env)}, {self.expr(args[0][2], env)})"
-            if (path, plain) in {("std.Option", "map"), ("X86.Std.List", "take"), ("X86.Std.List", "drop")} and len(args) == 2:
+            if (path, plain) in {("std.Option", "map"), ("X86.Std.List", "take"), ("X86.Std.List", "drop"), ("X86.Std.List", "filter")} and len(args) == 2:
                 return self.call(text, [args[1], args[0]], env, wants=[want])
             if (path, plain) in {("std.List", "foldr"), ("X86.Std.List", "foldl")} and len(args) == 3:
                 return self.call(text, [args[2], args[0], args[1]], env, wants=[want])
@@ -1639,7 +1640,7 @@ class Emitter:
         me = "x86::" + "::".join(self.module.split(".")[1:])
         imports = [f"import {m};" for m in sorted(self.imports) if m != me]
         # These take the list first in std (`List::map(xs, f)`).
-        for home, names in (("x86::Init::Basic", ("map",)), ("x86::Std::List", ("filter",))):
+        for home, names in (("x86::Init::Basic", ("map",)),):
             for name in names:
                 if me != home and home in self.imports and any(re.search(rf"(?<![\w:])List::{name}\b", text) for _, text in blocks):
                     self.chosen[f"List::{name}"] = home

@@ -107,16 +107,6 @@ namespace List {
         }
     }
 
-    fn filter<A>(p: A → Bool, y: List<A>) → List<A> {
-        match y {
-            [] => [],
-            [x, ..xs] => match p(x) {
-                true => [x, ..filter(p, xs)],
-                false => filter(p, xs),
-            },
-        }
-    }
-
     fn find_opt<A>(p: A → Bool, y: List<A>) → Option<A> {
         match y {
             [] => None,

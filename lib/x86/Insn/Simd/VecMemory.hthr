@@ -33,7 +33,6 @@ import x86::Std::Sum;
 import x86::Syntax::Operand;
 import x86::Syntax::VecShape;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::filter };
 
 namespace VecMemory {
     fn readMask(k: KReg) → Sem(Bits(64)) { Sem::pure((<- Sem::regs).mask.get(k)) }
@@ -43,8 +42,8 @@ namespace VecMemory {
     fn activeAmong(lanes: List<ℕ>, y: Masking) → Sem(List<ℕ>) {
         match y {
             none => Sem::pure(lanes),
-            merge(k) => { Sem::pure(List::filter((<- readMask(k.reg())).bit(), lanes)) },
-            zero(k) => { Sem::pure(List::filter((<- readMask(k.reg())).bit(), lanes)) },
+            merge(k) => { Sem::pure(List::filter(lanes, (<- readMask(k.reg())).bit())) },
+            zero(k) => { Sem::pure(List::filter(lanes, (<- readMask(k.reg())).bit())) },
         }
     }
 
@@ -328,8 +327,8 @@ namespace VecMemory {
         if (<- Sem::showsIf(Choice::partialStoreOnFault, beq(n, 512) && beq(lane, Size::b8))) {
             <- probeEnds(lane, a, lanes);
             <- lanePieces(lane, a, AccessKind::write, lanes).void();
-            <- storeChecked(StoreKind::plain, lane, a, x, List::filter(λ x' => blt(x', 32), lanes));
-            storeLanes(lane, a, List::filter(λ x' => ble(32, x'), lanes), x)
+            <- storeChecked(StoreKind::plain, lane, a, x, List::filter(lanes, λ x' => blt(x', 32)));
+            storeLanes(lane, a, List::filter(lanes, λ x' => ble(32, x')), x)
         } else {
             storeLanes(lane, a, lanes, x)
         }

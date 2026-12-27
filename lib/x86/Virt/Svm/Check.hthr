@@ -39,7 +39,6 @@ import x86::Virt::Svm::Slot;
 import x86::Virt::Svm::Space;
 import x86::Virt::Svm::Swap;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::filter };
 
 namespace Vmcb {
     fn bitsIf(b: Bool, bits: Bits(64)) → Bits(64) { if b { bits } else { bv(0, 64) } }
@@ -103,7 +102,7 @@ namespace Vmcb {
     // With `spare`, also the fields that have no bit.
     fn markedClean(v: Vmcb, spare: Bool) → List<ℕ × ℕ> {
         let x := v.word(Vmcb::cleanBits).setBit(13, spare);
-        List::flatMap(λ y => y.fst, List::filter(λ y => x.bit(y.snd), cleanGroups.zipIdx()))
+        List::flatMap(λ y => y.fst, List::filter(cleanGroups.zipIdx(), λ y => x.bit(y.snd)))
     }
 
     // The range belongs to a feature that is off.

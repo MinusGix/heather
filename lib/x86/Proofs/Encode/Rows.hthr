@@ -110,7 +110,6 @@ import x86::Decode::GeneralField::{ GeneralField::bitIndex, GeneralField::dfv, G
 import x86::Decode::SimdField::{ SimdField::bf16Sae, SimdField::evexTileRm, SimdField::floatPredicate, SimdField::fromGprRounding, SimdField::getmantOp, SimdField::grid, SimdField::imm6, SimdField::maskPair, SimdField::minmaxOp, SimdField::neededMask, SimdField::rangeOp, SimdField::rowInImm, SimdField::rowInReg, SimdField::scalarForm, SimdField::sha1Stage, SimdField::shifted, SimdField::shiftedUnmasked, SimdField::signedPredicate, SimdField::strControl, SimdField::tileAddress, SimdField::tileReg, SimdField::tileRm, SimdField::unsignedPredicate, SimdField::vvvvTile };
 import x86::Decode::SystemField::{ SystemField::controlReg, SystemField::debugReg, SystemField::modeSize, SystemField::stackPos, SystemField::x87Layout, SystemField::x87Opcode };
 import x86::Encode::Field::{ Field::opSize16or32, Field::opcodeReg, Field::register };
-import x86::Std::List::{ List::filter };
 
 namespace Rows {
     // By hand.

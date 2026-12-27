@@ -40,7 +40,6 @@ import x86::Virt::Vmx::Space;
 import x86::Virt::Vmx::Swap;
 import x86::Virt::Vmx::Timer;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::filter };
 
 namespace VmxExit {
     fn byVector(x: VmxExit, vector: Bits(8)) → Bool {
@@ -218,7 +217,7 @@ namespace VmxGuest {
 
     fn savedPlaces(g: VmxGuest) → Sem(VmcsFields) {
         let exist := (<- Sem::cpu).vmx.hasField();
-        let places := List::filter(λ x => exist(x.fst), List::flatMap(λ x => x.snd, VmcsRegister::alwaysSaved));
+        let places := List::filter(List::flatMap(λ x => x.snd, VmcsRegister::alwaysSaved), λ x => exist(x.fst));
         Sem::mapM(λ x => { Sem::pure((x.fst, (<- x.snd.read()))) }, g.vmcs.select(VmcsRegister::savedAtExit) ++ places)
     }
 

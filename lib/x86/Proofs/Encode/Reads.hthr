@@ -33,7 +33,6 @@ import x86::Std::List;
 import x86::Std::Nat;
 import x86::Std::Option;
 import x86::Syntax::Operand;
-import x86::Std::List::{ List::filter };
 
 fn Parses(d: Dialect, h: Head, t: TupleType, size: Size16Up, rest: List<Byte>, A: ModrmAddress) → Sort {
     (o: Option<ModrmAddress>, u: List<PrefixField>, bs: List<Byte>) → Address::run(Address::addressParser(size), DecodeState(
@@ -148,7 +147,7 @@ namespace Ctx {
             head = c.h() with { modrm = if beq(p.phase, Phase::start) { None } else { Some(c.m) } },
             tuple = t,
             address = if beq(p.phase, Phase::address) { c.found } else { None },
-            unused = List::filter(λ x => ! p.uses(x), c.h().setFields()),
+            unused = List::filter(c.h().setFields(), λ x => ! p.uses(x)),
         )
     }
 
@@ -257,7 +256,7 @@ namespace Reads {
     theorem filter_filter<α>(
         p, q, r: α → Bool, l: List<α>,
         h: (x: α) → r(x) = (p(x) && q(x)),
-    ): List::filter(p, List::filter(q, l)) = List::filter(r, l) {
+    ): List::filter(List::filter(l, q), p) = List::filter(l, r) {
         match l {
             [] => Refl(),
             [x, ..l] => by ground(filter_filter(p, q, r, l, h), h(x), List::filter),
@@ -267,7 +266,7 @@ namespace Reads {
     theorem filter_congr<α>(
         p, q: α → Bool, l: List<α>,
         h: (x: α) → Member<_>(x, l) → p(x) = q(x),
-    ): List::filter(p, l) = List::filter(q, l) {
+    ): List::filter(l, p) = List::filter(l, q) {
         match l {
             [] => Refl(),
             [x, ..l] =>

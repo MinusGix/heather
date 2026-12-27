@@ -27,7 +27,6 @@ import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::filter };
 
 record Breakpoint {
     index: ℕ,
@@ -98,7 +97,7 @@ namespace Breakpoint {
     fn activeBreakpoints → Sem(ActiveBreakpoints) {
         let dr7 := (<- Sem::regs).debug.dr7;
         let memory <- breakpoints(BreakpointKind::memory);
-        Sem::pure(ActiveBreakpoints(stores = memory, loads = List::filter(λ b => dr7.watchesReads(b.index), memory), ports = (<- breakpoints(BreakpointKind::port))))
+        Sem::pure(ActiveBreakpoints(stores = memory, loads = List::filter(memory, λ b => dr7.watchesReads(b.index)), ports = (<- breakpoints(BreakpointKind::port))))
     }
 }
 
@@ -113,7 +112,7 @@ namespace AccessLog {
     // Each byte is compared at every address that was translated to its page.
     fn access(w: AccessLog, bs: List<Breakpoint>, loc: Loc) → AccessLog {
         let linear :=
-            List::flatMap(λ x => List::map(λ a => x.fst.splice(0, Bits::ofNat(12, a)), List::filter(λ a => beq(a / Address::pageBytes, x.snd / Address::pageBytes), loc)), w.translated);
+            List::flatMap(λ x => List::map(λ a => x.fst.splice(0, Bits::ofNat(12, a)), List::filter(loc, λ a => beq(a / Address::pageBytes, x.snd / Address::pageBytes))), w.translated);
         w with { hits = w.hits | Breakpoint::hitsAt(bs, linear) }
     }
 
@@ -193,7 +192,7 @@ namespace Breakpoint {
     // Code breakpoints with a length, and port breakpoints while CR4.DE is clear, need not match.
     fn dropUndefined(hits: Bits(4)) → Sem(Bits(4)) {
         let r <- Sem::regs;
-        let long := List::filter(λ i => bne(r.debug.dr7.length(i), 1), r.debug.watching(BreakpointKind::code));
+        let long := List::filter(r.debug.watching(BreakpointKind::code), λ i => bne(r.debug.dr7.length(i), 1));
         let ports := if r.cr4.de { [] } else { r.debug.watching(BreakpointKind::port) };
         <- Sem::whenShownIf(Choice::longCodeBreakpoint, ! long.isEmpty(), Sem::stuck(Unmodelled::system));
         <- Sem::whenShownIf(Choice::disabledPortBreakpoint, ! ports.isEmpty(), Sem::stuck(Unmodelled::system));

@@ -1064,10 +1064,10 @@ unused = Head::setFields(h)
 theorem mem_linesAt_within(a, b, n: Nat, h: (Nat::ble(a, b) && Nat::blt(b, a + n)) == true): Pair::<Le(a, b), Lt(b, a + n)> { by ground(h) }
 
 theorem mem_linesAt(key: Nat, { e: Encoding }, { x: Pair::<Variant, DecodeM(Instr)> }, m: Member<_>(x, Select::linesAt(key, e))): Sigma(|l: Line| Pair::<Member<_>(l, Decoder::lines), Pair::<Member<_>(x.fst, l.variants), Pair::<x.fst.encoding == e, Pair::<x.snd == l.read, Pair::<Le(l.first, key), Lt(key, l.first + l.count)>>>>>) {
-    let at: Line → List<Pair::<Variant, DecodeM(Instr)>> = |l| List::map(|v| (v, l.read), List::filter(|x| beq(x.encoding, e), l.variants));
-    let pair = of_flatMap(at, List::filter(Select::spans(key), Decoder::lines), Path::carry(|ls: List<Line>| Member<_>(x, List::flatMap(at, ls)), Select::rowsAt_eq(key), m));
+    let at: Line → List<Pair::<Variant, DecodeM(Instr)>> = |l| List::map(|v| (v, l.read), List::filter(l.variants, |x| beq(x.encoding, e)));
+    let pair = of_flatMap(at, List::filter(Decoder::lines, Select::spans(key)), Path::carry(|ls: List<Line>| Member<_>(x, List::flatMap(at, ls)), Select::rowsAt_eq(key), m));
     let l = pair.fst;
-    let v = of_map(|v| (v, l.read), List::filter(|x: Variant| beq(x.encoding, e), l.variants), pair.snd.snd);
+    let v = of_map(|v| (v, l.read), List::filter(l.variants, |x: Variant| beq(x.encoding, e)), pair.snd.snd);
     let is: x.fst == v.fst = Path::along(|z: Pair::<Variant, DecodeM(Instr)>| z.fst, v.snd.snd);
     let near = mem_filter(Select::spans(key), Decoder::lines, pair.snd.fst);
     let have = mem_filter(|x: Variant| beq(x.encoding, e), l.variants, v.snd.fst);

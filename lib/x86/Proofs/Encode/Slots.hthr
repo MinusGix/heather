@@ -18,7 +18,6 @@ import x86::Std::List;
 import x86::Std::Nat;
 import x86::Std::Option;
 import x86::Syntax::Operand;
-import x86::Std::List::{ List::filter };
 
 namespace Slots {
     inductive Slot {
@@ -423,7 +422,7 @@ record Only(T: Slots, o: Operands) {
 namespace Slots {
     // One reader after another.
     fn seq(T, U: Slots) → Slots {
-        T ++ (if T.contains(Slot::operand) { List::filter(λ x => bne(x, Slot::immFirst), U) } else { U })
+        T ++ (if T.contains(Slot::operand) { List::filter(U, λ x => bne(x, Slot::immFirst)) } else { U })
     }
 
     fn apart(T, U: Slots) → Bool { fieldSlots.all(λ s => ! (T.contains(s) && U.contains(s))) }
@@ -452,7 +451,7 @@ namespace Slots {
     theorem contains_filter<α>(
         inst i: DecidableEq<α>, inst i_law: LawfulEq<α>,
         p: α → Bool, l: List<α>, a: α,
-    ): List::filter(p, l).contains(a) = (p(a) && l.contains(a)) {
+    ): List::filter(l, p).contains(a) = (p(a) && l.contains(a)) {
         match l {
             [] => by ground(List::contains, List::filter, List::any),
             [x, ..l] =>

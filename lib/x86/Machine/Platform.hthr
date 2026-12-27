@@ -18,7 +18,6 @@ import x86::Std::Fin;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::filter };
 
 // The unit that holds a copy of a model-specific register.
 inductive MsrOwner(n: ℕ) {
@@ -89,7 +88,7 @@ namespace Platform {
     }
 
     fn targets({ n: ℕ }, cfg: Config(n), m: ApicMessage) → List<Fin(n) × ApicSignal> {
-        List::map(λ i => (i, m.signal), List::filter(λ i => Destination::includes(cfg.cpu(i).apicId(), m.dest), List::finRange(n)))
+        List::map(λ i => (i, m.signal), List::filter(List::finRange(n), λ i => Destination::includes(cfg.cpu(i).apicId(), m.dest)))
     }
 
     fn post({ n: ℕ }, s: Platform(n), signals: List<Fin(n) × ApicSignal>) → Platform(n) {

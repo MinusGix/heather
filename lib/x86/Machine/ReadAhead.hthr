@@ -25,7 +25,6 @@ import x86::Std::List;
 import x86::Std::Nat;
 import x86::Std::Option;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::filter };
 
 // Bytes read before the request for them.
 record EarlyRead {
@@ -80,7 +79,7 @@ namespace Bytes {
 
     // A byte that still holds what a walk wrote goes back to what the walk found.
     fn unmark(bytes: Bytes, missed: List<ByteUpdate>) → Bytes {
-        List::map(λ y => (y.fst, List::foldl(List::filter(λ z => beq(z.addr, y.fst), missed), λ b z => if beq(b, z.new) { z.old } else { b }, y.snd)), bytes)
+        List::map(λ y => (y.fst, List::foldl(List::filter(missed, λ z => beq(z.addr, y.fst)), λ b z => if beq(b, z.new) { z.old } else { b }, y.snd)), bytes)
     }
 
     fn read(bytes: Bytes, code: Bool) → MemEvent {
@@ -114,7 +113,7 @@ namespace ReadAhead {
 
     // Forget the marks in bytes that the processor overwrites.
     fn wrote(x: ReadAhead, loc: Loc) → ReadAhead {
-        x with { marked = List::filter(λ y => ! loc.contains(y.addr), x.marked) }
+        x with { marked = List::filter(x.marked, λ y => ! loc.contains(y.addr)) }
     }
 
     // What is left after an ordinary answer to a request. Nothing is left after a request that is not
@@ -178,7 +177,7 @@ namespace ReadAhead {
     // Note the flags that a walk sets.
     fn note(x: ReadAhead, y: MemEvent) → ReadAhead {
         match y {
-            walkUpdate(changes) => x with { marked = List::filter(λ y => bne(y.new, y.old), changes) ++ x.marked },
+            walkUpdate(changes) => x with { marked = List::filter(changes, λ y => bne(y.new, y.old)) ++ x.marked },
             _ => x,
         }
     }

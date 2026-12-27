@@ -46,7 +46,6 @@ import x86::Virt::Vmx::Entry;
 import x86::Virt::Vmx::Field;
 import x86::Virt::Vmx::Format;
 import x86::Virt::Vmx::Entry::{ VmxGuest::enter };
-import x86::Std::List::{ List::filter };
 
 namespace VmxRoot {
     fn update(x: VmxRoot, a: PAddr, v: Vmcs) → Sem(Unit) { Virt::setMode(VirtMode::vmxRoot(x.hold(a, v))) }
@@ -76,7 +75,7 @@ namespace VmxRoot {
         let new := s.write(List::lookup(a, x.active).getD(s.read(old)), old);
         <- Virt::storePhysical(a + 8, new.slice(0, 8 * (s.regionBytes() - 8)));
         <- Virt::release([a]);
-        <- Virt::setMode(VirtMode::vmxRoot(x with { current = Option::filter(λ x' => bne(x', a), x.current), active = List::filter(λ y => bne(y.fst, a), x.active), left = List::filter(λ y => bne(y.fst, a), x.left) }));
+        <- Virt::setMode(VirtMode::vmxRoot(x with { current = Option::filter(λ x' => bne(x', a), x.current), active = List::filter(x.active, λ y => bne(y.fst, a)), left = List::filter(x.left, λ y => bne(y.fst, a)) }));
         VmxRoot::vmSucceed
     }
 

@@ -8,7 +8,6 @@ import x86::Std::List;
 import x86::Std::Fin::{ Fin };
 import x86::Std::Nat;
 import x86::Std::Option;
-import x86::Std::List::{ List::filter };
 
 // A `Bool` with the equation that a match on it forgets.
 fn Bool::decide(b: Bool) → b = true ∨ b = false {
@@ -262,14 +261,14 @@ namespace Member {
 
     theorem of_filter<A>(
         p: A → Bool, { y: A }, xs: List<A>,
-        h: Member<_>(y, List::filter(p, xs)),
+        h: Member<_>(y, List::filter(xs, p)),
     ): Member<_>(y, xs) × p(y) {
         match xs {
             [] => none(h),
             [x, ..rest] => {
                 have by_test: (b: Bool) → p(x) = b → Member<_>(y, match b {
-                    true => [x, ..List::filter(p, rest)],
-                    false => List::filter(p, rest),
+                    true => [x, ..List::filter(rest, p)],
+                    false => List::filter(rest, p),
                 }) → Member<_>(y, [x, ..rest]) × p(y) := λ b e h => match b {
                     true => match cases(h) {
                         Inl(h) => (here(rest, h), by rw(h, e)),
@@ -373,15 +372,15 @@ namespace List {
     theorem filter_none<A>(
         p: A → Bool, xs: List<A>,
         no: (x: A) → Member<_>(x, xs) → p(x) = false,
-    ): List::filter(p, xs) = [] {
+    ): List::filter(xs, p) = [] {
         match xs {
             [] => Refl(),
             [x, ..rest] => {
-                have skip: List::filter(p, [x, ..rest]) = List::filter(p, rest) := eq_subst_l(
+                have skip: List::filter([x, ..rest], p) = List::filter(rest, p) := eq_subst_l(
                     λ (b: Bool) => match b {
-                        true => [x, ..List::filter(p, rest)],
-                        false => List::filter(p, rest),
-                    } = List::filter(p, rest),
+                        true => [x, ..List::filter(rest, p)],
+                        false => List::filter(rest, p),
+                    } = List::filter(rest, p),
                     no(x, Member::head(rest)),
                     Refl(),
                 );

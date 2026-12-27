@@ -39,7 +39,6 @@ import x86::Std::Option;
 import x86::Syntax::Operand;
 import x86::Syntax::Simd;
 import x86::Decode::SimdField::{ SimdField::tileAddress };
-import x86::Std::List::{ List::filter };
 
 namespace Ctx {
     fn size({ f: Form }, c: Ctx(f)) → Size16Up {
@@ -141,8 +140,8 @@ namespace PutsAddress {
             Reads::filter_congr(λ x => ! q.uses(x), λ x => ! p.sawRm().uses(x), c.h().setFields(), λ x _ => parsed_uses(beq(x, PrefixField::x4), p.used.contains(x)));
         let st :=
             λ (o: Option<ModrmAddress>, u: List<PrefixField>) => DecodeState(dialect = c.d, head = c.h() with { modrm = Some(c.m) }, tuple = f.variant.tuple, address = o, unused = u);
-        Reads(out = Path::then(Address::run_bind(_, _, _, _), Path::then(Path::along(λ r => r.bind(λ x => Address::run(DecodeM::change(λ d => d with { address = Some(x.fst.fst) }).bind(λ _ => DecodeM::pure(x.fst.fst)), x.fst.snd, x.snd)), k(None, List::filter(λ x => ! q.uses(x), c.h().setFields()), p.imm)),
-            Path::then(Path::along(λ u => go(st(Some(A), u), p.imm), unused), Path::along(λ o => go(st(o, List::filter(λ x => ! p.sawRm().uses(x), c.h().setFields())), p.imm), Path::back(found))))))
+        Reads(out = Path::then(Address::run_bind(_, _, _, _), Path::then(Path::along(λ r => r.bind(λ x => Address::run(DecodeM::change(λ d => d with { address = Some(x.fst.fst) }).bind(λ _ => DecodeM::pure(x.fst.fst)), x.fst.snd, x.snd)), k(None, List::filter(c.h().setFields(), λ x => ! q.uses(x)), p.imm)),
+            Path::then(Path::along(λ u => go(st(Some(A), u), p.imm), unused), Path::along(λ o => go(st(o, List::filter(c.h().setFields(), λ x => ! p.sawRm().uses(x))), p.imm), Path::back(found))))))
     }
 }
 

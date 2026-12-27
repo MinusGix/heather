@@ -29,7 +29,6 @@ import x86::Syntax::Operand;
 import x86::Syntax::Simd;
 import x86::Syntax::VecShape;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::filter };
 
 namespace FloatEnv {
     // Record exceptions in MXCSR, and fault if one is unmasked. An unmasked operand exception
@@ -41,7 +40,7 @@ namespace FloatEnv {
             masked => Sem::modifyRegs(λ s => s with { mxcsr = s.mxcsr.flagging(raised) }),
             mxcsr => {
                 let r <- Sem::regs;
-                let early := List::filter(FloatException::isEarly, raised);
+                let early := List::filter(raised, FloatException::isEarly);
                 let recorded := if early.all(r.mxcsr.masked.get()) { raised } else { early };
                 <- Sem::modifyRegs(λ s => s with { mxcsr = s.mxcsr.flagging(recorded) });
                 Sem::when(! recorded.all(r.mxcsr.masked.get()), {
@@ -127,7 +126,7 @@ namespace FloatEnv {
         if (<- src.mayReload()) {
             let masked := (<- Sem::regs).mxcsr.allMasked();
             let raised := List::flatMap(λ i => f(first, masked, i).raised, lanes);
-            let flag := mayFlag(List::filter(raised.contains(), FloatException::all), rounding);
+            let flag := mayFlag(List::filter(FloatException::all, raised.contains()), rounding);
             let second <- read(src).beforeFault(flag);
             <- Sem::when(bne(first, second), flag);
             computeLanes(rounding, lanes, x, λ c i => f(second, c, i).after(f(first, c, i)))

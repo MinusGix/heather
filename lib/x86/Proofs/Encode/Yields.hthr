@@ -38,7 +38,6 @@ import x86::Std::Option;
 import x86::Syntax::Instr;
 import x86::Syntax::Operand;
 import x86::Encode::Field::{ Field::encoding };
-import x86::Std::List::{ List::filter };
 
 // A head that was read, the variant it selected, and the next byte.
 record Seen {
@@ -349,7 +348,7 @@ namespace Yields {
         { w: Seen }, { p: Spot }, g: PrefixField, { Q: Unit → Spot → Sort },
         k: Q((), p),
     ): Yields<_>(w, DecodeM::consume(g), p, Q) {
-        of(λ s => ((), s with { unused = List::filter(λ x => bne(x, g), s.unused) }), λ s bs => Address::run_change(s, bs, _), λ _ _ t => (by ground(t, DecodeM::consume, List::filter), k))
+        of(λ s => ((), s with { unused = List::filter(s.unused, λ x => bne(x, g)) }), λ s bs => Address::run_change(s, bs, _), λ _ _ t => (by ground(t, DecodeM::consume, List::filter), k))
     }
 
     theorem modrm(

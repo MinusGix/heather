@@ -28,7 +28,6 @@ import x86::Std::List;
 import x86::Std::Nat;
 import x86::Std::Option;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::filter };
 
 namespace Tlb {
     // The host's walks change under a guest only by a flush that names them.
@@ -69,9 +68,9 @@ namespace Mmu {
     fn expire(r: Paging, m: Mmu, f: TlbFlush) → Mmu {
         let rest := change(r, m, TlbOp::flush(f));
         {
-            let host := List::filter(f.dropsHost(r), m.tlb);
+            let host := List::filter(m.tlb, f.dropsHost(r));
             {
-                let guest := List::filter(λ x => x.fst.drops(x.snd, r, TlbOp::flush(f)), m.guestTlb.linear);
+                let guest := List::filter(m.guestTlb.linear, λ x => x.fst.drops(x.snd, r, TlbOp::flush(f)));
                 rest with { tlb = rest.tlb ++ List::filterMap(Walk::lingering, host), guestTlb = rest.guestTlb with { linear = rest.guestTlb.linear ++ List::filterMap(λ x => Option::map(x.snd.lingering(), λ y => (x.fst, y)), guest) } }
             }
         }
@@ -79,11 +78,11 @@ namespace Mmu {
 
     // Drop the stale pages that `f` names.
     fn sweep(r: Paging, m: Mmu, f: TlbFlush) → Mmu {
-        m with { tlb = List::filter(λ w => ! (w.stale && f.dropsHost(r, w)), m.tlb), guestTlb = m.guestTlb with { linear = List::filter(λ x => ! (x.snd.stale && x.fst.drops(x.snd, r, TlbOp::flush(f))), m.guestTlb.linear) } }
+        m with { tlb = List::filter(m.tlb, λ w => ! (w.stale && f.dropsHost(r, w))), guestTlb = m.guestTlb with { linear = List::filter(m.guestTlb.linear, λ x => ! (x.snd.stale && x.fst.drops(x.snd, r, TlbOp::flush(f)))) } }
     }
 
     fn stale(m: Mmu) → Mmu {
-        Mmu(tlb = List::filter(λ x => x.stale, m.tlb), guestTlb = GuestTlb::empty with { linear = List::filter(λ x => x.snd.stale, m.guestTlb.linear) })
+        Mmu(tlb = List::filter(m.tlb, λ x => x.stale), guestTlb = GuestTlb::empty with { linear = List::filter(m.guestTlb.linear, λ x => x.snd.stale) })
     }
 
     inductive Translate(p: Profile, cpu: CpuModel, isRam: PAddr → Bool, r: Paging, m: Mmu): Lookup → Option<MemEvent> → Translation → Mmu → Sort {
@@ -124,6 +123,6 @@ namespace Mmu {
 
     fn targets(isRam: PAddr → Bool, r: Paging, m: Mmu, la: Bits(64)) → List<WalkPair × PAddr> {
         let plain := List::map(λ x => (WalkPair(first = Some(x.fst), second = None), x.snd), m.tlb.targets(r, la));
-        List::filter(λ x => isRam(x.snd), if r.inGuest { m.guestTlb.targets(r, la) } else { plain })
+        List::filter(if r.inGuest { m.guestTlb.targets(r, la) } else { plain }, λ x => isRam(x.snd))
     }
 }

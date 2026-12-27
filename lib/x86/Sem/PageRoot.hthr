@@ -28,7 +28,6 @@ import x86::Std::List;
 import x86::Std::Nat;
 import x86::Std::Option;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::filter };
 
 namespace PageRoot {
     // The low bits of CR3 that count without context identifiers: two cache controls, and under PAE
@@ -63,7 +62,7 @@ namespace PageRoot {
     // The top entries with reserved bits.
     fn badPdptes(r: Paging, top: List<PageEntry>) → Sem(List<PageEntry>) {
         let c <- Sem::cpu;
-        Sem::pure(List::filter(λ e => e.hasReservedBit(c, r, PageLevel::paePdpt), top))
+        Sem::pure(List::filter(top, λ e => e.hasReservedBit(c, r, PageLevel::paePdpt)))
     }
 
     fn keepPdptes(top: List<PageEntry>) → Sem(Unit) {

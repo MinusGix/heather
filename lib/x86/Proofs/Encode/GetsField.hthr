@@ -37,7 +37,6 @@ import x86::Decode::SimdField::{ SimdField::rowInImm, SimdField::scalarForm, Sim
 import x86::Encode::Field::{ Field::cond, Field::encoding, Field::flagEffect, Field::maskReg, Field::maskRm, Field::nd, Field::nddOperands, Field::nf, Field::regGpr, Field::rmGpr, Field::sae, Field::vectorGpr, Field::vvvvGpr, Field::vvvvVec };
 import x86::Encode::GeneralField::{ GeneralField::farConstant, GeneralField::registerPair };
 import x86::Encode::SimdField::{ SimdField::fromGprRounding };
-import x86::Std::List::{ List::filter };
 
 namespace GetsField {
     fn rightSlots(imm: Bool) → Slots { if imm { Slots::immSlots } else { Slots::regSlots } }

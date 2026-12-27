@@ -33,7 +33,6 @@ import x86::Thread::Machine::Walks;
 import x86::Thread::Shows;
 import x86::Thread::Tree;
 import x86::Thread::View;
-import x86::Std::List::{ List::filter };
 
 // A translation of `la` for the thread leads to its byte, or is a page fault.
 inductive Leads::Answer(f: Frames, la: Linear, a: Translation) {
@@ -238,7 +237,7 @@ namespace Mmu {
         h: Cached(cpu, r, t, m.tlb),
         r': Paging, x: TlbFlush,
     ): Cached(cpu, r, t, expire(r', m, x).tlb) {
-        let host := List::filter(x.dropsHost(r'), m.tlb);
+        let host := List::filter(m.tlb, x.dropsHost(r'));
         λ w held current => match Member::split(change(r', m, TlbOp::flush(x)).tlb, List::filterMap(Walk::lingering, host), held) {
             Inl(kept) => h(w, Tlb::flushed(m.tlb, r', x, w, kept), current),
             Inr(stale) => {

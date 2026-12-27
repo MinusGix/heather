@@ -48,7 +48,6 @@ import x86::Decode::GeneralField::{ GeneralField::rep, GeneralField::times, Gene
 import x86::Decode::SimdField::{ SimdField::bf16Sae };
 import x86::Decode::SystemField::{ SystemField::modeSize };
 import x86::Encode::Field::{ Field::noEr, Field::opSize16or32 };
-import x86::Std::List::{ List::filter };
 
 namespace Carries {
     theorem sized(

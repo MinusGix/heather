@@ -35,7 +35,6 @@ import x86::Syntax::Instr;
 import x86::Syntax::Operand;
 import x86::Syntax::Simd;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::filter };
 
 namespace Decoder {
     fn lines → List<Line> {
@@ -44,12 +43,12 @@ namespace Decoder {
 
     // The lines that can fit each opcode byte.
     fn linesByByte → List<List<Line>> {
-        List::map(λ byte => List::filter(λ l => ble(l.first % 256, byte) && blt(byte, (l.first % 256) + l.count), lines), List::range(256))
+        List::map(λ byte => List::filter(lines, λ l => ble(l.first % 256, byte) && blt(byte, (l.first % 256) + l.count)), List::range(256))
     }
 
     fn candidates(h: Head, ls: List<Line>) → List<Variant × DecodeM(Instr)> {
         let escape := h.opcodeKey() / 256;
-        List::flatMap(λ l => List::map(λ v => (v, l.read), List::filter(λ x => beq(x.encoding, h.encoding), l.variants)), List::filter(λ l => beq(l.first / 256, escape), ls))
+        List::flatMap(λ l => List::map(λ v => (v, l.read), List::filter(l.variants, λ x => beq(x.encoding, h.encoding))), List::filter(ls, λ l => beq(l.first / 256, escape)))
     }
 
     fn allHold(x: List<When>) → DecodeM(Bool) {

@@ -22,7 +22,6 @@ import x86::Std::Bool;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::filter };
 
 namespace Cpuid {
     // The leaves that ignore ECX, which are read at subleaf 0. SDM 1 21.3, APM 3 Appendix E.
@@ -52,7 +51,7 @@ namespace Cpuid {
     }
 
     fn hiddenIn(leaf, subleaf: ℕ, x: MsrSwitch × List<Feature>) → Sem(List<Feature>) {
-        let here := List::filter(λ f => beq(f.leaf, leaf) && beq(f.subleaf, subleaf), x.snd);
+        let here := List::filter(x.snd, λ f => beq(f.leaf, leaf) && beq(f.subleaf, subleaf));
         let hides <- if here.any((<- Sem::cpu).reports()) { x.fst.applies() } else { Sem::pure(false) };
         Sem::pure(if hides { here } else { [] })
     }

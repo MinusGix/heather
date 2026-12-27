@@ -29,7 +29,6 @@ import x86::Std::List;
 import x86::Std::Nat;
 import x86::Std::Option;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::filter };
 
 record GuestTlb {
     linear: List<WalkOwner × Walk>,
@@ -48,12 +47,12 @@ namespace GuestTlb {
 
     // The walks of the running guest.
     fn walks(g: GuestTlb, r: Paging) → Tlb {
-        pdpteWalks(r) ++ List::map(λ x => x.snd, List::filter(λ x => beq(x.fst, r.owner()), g.linear))
+        pdpteWalks(r) ++ List::map(λ x => x.snd, List::filter(g.linear, λ x => beq(x.fst, r.owner())))
     }
 
     fn setWalks(g: GuestTlb, r: Paging, t: Tlb) → GuestTlb {
-        let kept := List::filter(λ w => ! (r.holdsPdptes() && w.pinned(r)), t);
-        g with { linear = List::map(λ w => (r.owner(), w), kept) ++ List::filter(λ x => bne(x.fst, r.owner()), g.linear) }
+        let kept := List::filter(t, λ w => ! (r.holdsPdptes() && w.pinned(r)));
+        g with { linear = List::map(λ w => (r.owner(), w), kept) ++ List::filter(g.linear, λ x => bne(x.fst, r.owner())) }
     }
 
     fn add(g: GuestTlb, w: NestedWalk) → GuestTlb { g with { nested = [w, ..g.nested] } }
@@ -79,7 +78,7 @@ namespace GuestTlb {
     }
 
     fn drop(g: GuestTlb, r: Paging, v: TlbOp) → GuestTlb {
-        g with { linear = List::filter(λ x => ! x.fst.drops(x.snd, r, v), g.linear), nested = List::filter(λ w => ! w.droppedBy(v), g.nested) }
+        g with { linear = List::filter(g.linear, λ x => ! x.fst.drops(x.snd, r, v)), nested = List::filter(g.nested, λ w => ! w.droppedBy(v)) }
     }
 
     fn reread(g: GuestTlb, r: Paging) → GuestTlb { g.setWalks(r, g.walks(r).change(r, TlbOp::newControls)) }
@@ -126,10 +125,10 @@ namespace GuestTlb {
     }
 
     fn current(g: GuestTlb, r: Paging) → List<NestedWalk> {
-        List::flatMap(λ root => List::filter(λ x => beq(x.owner, root.owner), [root, ..g.nested]), List::ofOption(NestedWalk::root(r)))
+        List::flatMap(λ root => List::filter([root, ..g.nested], λ x => beq(x.owner, root.owner)), List::ofOption(NestedWalk::root(r)))
     }
 
-    fn lookup(g: GuestTlb, r: Paging, a: PAddr) → List<NestedWalk> { List::filter(λ x => x.covers(a), g.current(r)) }
+    fn lookup(g: GuestTlb, r: Paging, a: PAddr) → List<NestedWalk> { List::filter(g.current(r), λ x => x.covers(a)) }
 
     // Where an access to a guest's table may land.
     fn places(g: GuestTlb, r: Paging, e: MemEvent) → List<MemEvent> {
@@ -144,7 +143,7 @@ namespace GuestTlb {
     }
 
     fn tableWrites(r: Paging, needs: List<NestedAccess>) → List<NestedAccess> {
-        List::map(λ x => NestedAccess(target = x.target.asWrite(r), final = false), List::filter(λ x => x.target.purpose.isTable() && setsFlag(r, needs), needs))
+        List::map(λ x => NestedAccess(target = x.target.asWrite(r), final = false), List::filter(needs, λ x => x.target.purpose.isTable() && setsFlag(r, needs)))
     }
 
     fn nestedAccesses(g: GuestTlb, cpu: CpuModel, r: Paging, u: Lookup) → List<NestedAccess> {

@@ -24,11 +24,10 @@ import x86::Std::Nat;
 import x86::Syntax::Operand;
 import x86::Virt::ControlMemory;
 import x86::Virt::Vmx::Format;
-import x86::Std::List::{ List::filter };
 
 namespace VmxRoot {
     fn hold(x: VmxRoot, address: PAddr, v: Vmcs) → VmxRoot {
-        x with { active = [(address, v), ..List::filter(λ y => bne(y.fst, address), x.active)] }
+        x with { active = [(address, v), ..List::filter(x.active, λ y => bne(y.fst, address))] }
     }
 
     fn vmSucceed → Sem(Unit) { Registers::setOnlyFlag(Flag::cf, false) }

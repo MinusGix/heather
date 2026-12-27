@@ -75,7 +75,6 @@ import self::hand_lines;
 import self::all_lines;
 import self::slots_there;
 import self::select_there;
-import x86::Std::List::{ List::filter };
 
 namespace Native::Bytes {
     // ## The flow
@@ -189,7 +188,7 @@ namespace Native::Bytes {
 
     theorem more_forms(
         w: Form → Option<List<Byte>>, p: Form → Bool, x: List<Byte>, fs: List<Form>,
-        h: native::machine::encoded::Native::one_of(x, List::filterMap(w, List::filter(p, fs))),
+        h: native::machine::encoded::Native::one_of(x, List::filterMap(w, List::filter(fs, p))),
     ): native::machine::encoded::Native::one_of(x, List::filterMap(w, fs)) {
         match fs {
             [] => h,
@@ -224,10 +223,10 @@ namespace Native::Bytes {
         Chosen_in(Encoder::best(w, fs), List::filterMap(w, fs))
     {
         let usual := λ (x: Form) => ! x.unusual();
-        have first: Chosen_in(Encoder::leastBytes(List::filterMap(w, List::filter(usual, fs))), List::filterMap(w, fs)) := {
-            have it: Chosen_in(Encoder::leastBytes(List::filterMap(w, List::filter(usual, fs))), List::filterMap(w, List::filter(usual, fs))) :=
+        have first: Chosen_in(Encoder::leastBytes(List::filterMap(w, List::filter(fs, usual))), List::filterMap(w, fs)) := {
+            have it: Chosen_in(Encoder::leastBytes(List::filterMap(w, List::filter(fs, usual))), List::filterMap(w, List::filter(fs, usual))) :=
                 least_in(_);
-            match Encoder::leastBytes(List::filterMap(w, List::filter(usual, fs))) {
+            match Encoder::leastBytes(List::filterMap(w, List::filter(fs, usual))) {
                 None => (),
                 Some(x) => more_forms(w, usual, x, fs, it),
             }

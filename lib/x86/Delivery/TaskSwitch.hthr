@@ -46,7 +46,6 @@ import x86::Std::List;
 import x86::Std::Nat;
 import x86::Std::Option;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::filter };
 
 // What causes the switch. `resume` is IRET.
 inductive TaskSwitch {
@@ -131,7 +130,7 @@ namespace TaskSwitch {
                 // An SVM host may also see it before the check of the limit.
                 let first := if r.virt.inSvmGuest() { List::take(checks, 2) } else { checks };
                 <- Sem::when((checks ++ shadow).any(λ x => x.fst) && (! first.any(λ x => x.fst)), Sem::notifyHost(GuestNotice::taskSwitch(request(s, r, how))).maybe());
-                <- Sem::forM(λ x => x.snd, (<- Sem::lift(Prog::permute(List::filter(λ x => x.fst, checks ++ shadow)))));
+                <- Sem::forM(λ x => x.snd, (<- Sem::lift(Prog::permute(List::filter(checks ++ shadow, λ x => x.fst)))));
                 Sem::pure(Tss(toSystemSegment = d.systemSegment(s), size = d.systemSize()))
             },
         }

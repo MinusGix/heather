@@ -36,7 +36,6 @@ import x86::Std::Sum;
 import x86::Syntax::Operand;
 import x86::Syntax::VecShape;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::filter };
 
 // The lanes still to do: the sign bits of a vector register, or a mask register.
 inductive LaneMask {
@@ -48,8 +47,8 @@ namespace LaneMask {
     fn select(lane: Size, lanes: List<ℕ>, z: LaneMask) → Sem(List<ℕ>) {
         match z {
             signBits(v) =>
-                { Sem::pure(List::filter(Shuffle::laneSign(lane.bits(), (<- VecOperand::readVec(512, v))), lanes)) },
-            opmask(k) => { Sem::pure(List::filter((<- VecMemory::readMask(k)).bit(), lanes)) },
+                { Sem::pure(List::filter(lanes, Shuffle::laneSign(lane.bits(), (<- VecOperand::readVec(512, v))))) },
+            opmask(k) => { Sem::pure(List::filter(lanes, (<- VecMemory::readMask(k)).bit())) },
         }
     }
 
@@ -102,7 +101,7 @@ namespace MaskedMove {
     // The selected lanes of a VEX masked move.
     fn maskedLanes(shape: VecShape::Shape, mask: VReg, a: Address, kind: AccessKind) → Sem(List<ℕ>) {
         let lanes <- LaneMask::select(shape.lane, Shape::lanes(shape), LaneMask::signBits(mask));
-        <- Sem::forM(probeLane(shape.lane, a, kind), List::filter(λ i => ! lanes.contains(i), Shape::lanes(shape)));
+        <- Sem::forM(probeLane(shape.lane, a, kind), List::filter(Shape::lanes(shape), λ i => ! lanes.contains(i)));
         Sem::pure(lanes)
     }
 
@@ -133,7 +132,7 @@ namespace MaskedMove {
         let all := List::range(n / lane.bits());
         let part: List<ℕ> → Sem(Unit) := λ group => {
             <- howOften(VecMemory::lanePieces(lane, a, AccessKind::write, group).void());
-            VecMemory::storeChecked(kind, lane, a, x, List::filter(lanes.contains(), group))
+            VecMemory::storeChecked(kind, lane, a, x, List::filter(group, lanes.contains()))
         };
         <- howOften(Access::linearAligned(a.seg, (<- ReadWrite::effectiveAddress(a)), n / 8, AccessKind::write).void());
         if (<- Sem::shows(Choice::partialStoreOnFault)) {
@@ -147,7 +146,7 @@ namespace MaskedMove {
     // Unselected bytes may fault. SDM 2 and APM 4 MASKMOVDQU, APM 5 MASKMOVQ.
     fn streamSelectedBytes({ n: ℕ }, seg: Seg, addressSize: Size16Up, x, mask: Bits(n)) → Sem(Unit) {
         let a := Address::inReg(seg, Gpr::rdi, addressSize);
-        let selected := List::filter(Shuffle::laneSign(8, mask), List::range(n / 8));
+        let selected := List::filter(List::range(n / 8), Shuffle::laneSign(8, mask));
         <- Sem::whenShownIf(Choice::maskmovAlignmentChecked, Access::checksAlignment((<- Sem::regs)) && bne((<- ReadWrite::linearStart(a)).toNat() % (n / 8), 0), Fault::alignmentFault);
         <- Sem::whenShownIf(Choice::maskmovUpperFirst, beq(n, 128), ReadWrite::locateMem(a.plus(8), 8, AccessKind::write).void());
         <- Sem::whenShown(Choice::maskmovHalvesChecked, Sem::forM(λ i => ReadWrite::locateMem(a.plus(8 * i), 8, AccessKind::write).void(), List::range(n / 64)));
@@ -157,7 +156,7 @@ namespace MaskedMove {
             Sem::parAll(List::map(
                 λ i => {
                     let half <- VecMemory::unwrapped(a.plus(8 * i));
-                    storeCheckingAll(Sem::whenShown(Choice::maskmovChecksAll), StoreKind::nonTemporal, Size::b8, half, List::filter(λ j => selected.contains((8 * i) + j), List::range(8)), x.lane(64, i))
+                    storeCheckingAll(Sem::whenShown(Choice::maskmovChecksAll), StoreKind::nonTemporal, Size::b8, half, List::filter(List::range(8), λ j => selected.contains((8 * i) + j)), x.lane(64, i))
                 },
                 List::range(n / 64),
             )).void()
@@ -256,7 +255,7 @@ namespace MaskedMove {
             None => LaneMask::assign(shape.lane, [], mask),
             Some(e) => {
                 <- LaneMask::clear(shape.lane, finished, mask);
-                let pending := List::filter(λ i => ! finished.contains(i), lanes).headD(0);
+                let pending := List::filter(lanes, λ i => ! finished.contains(i)).headD(0);
                 <- Sem::whenShown(Choice::gatherClearsLowerMask, LaneMask::clear(shape.lane, List::range(pending), mask));
                 <- Sem::whenShown(mask.tidied(), mask.tidy(shape.lane, Shape::lanes(shape)));
                 <- Sem::whenShown(Choice::gatherTidiesUsedMask, mask.tidy(shape.lane, lanes));

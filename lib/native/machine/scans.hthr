@@ -15,7 +15,6 @@ import x86::Std::List;
 import x86::Std::Nat;
 import x86::Syntax::Operand;
 import self::laid;
-import x86::Std::List::{ List::filter };
 
 namespace Native {
     // ## Numbers
@@ -119,7 +118,7 @@ namespace Native {
     // ## From below
 
     // The first number from `k` on for which `p` holds, or `k + n` if there is none in `n`.
-    fn first_from(p: ℕ → Bool, k, n: ℕ) → ℕ { List::filter(p, List::range'(k, n)).headD(k + n) }
+    fn first_from(p: ℕ → Bool, k, n: ℕ) → ℕ { List::filter(List::range'(k, n), p).headD(k + n) }
 
     theorem first_step(p: ℕ → Bool, k, n: ℕ): first_from(p, k, Succ(n)) = way(p(k), k, first_from(p, Succ(k), n)) {
         have one_on: Succ(k) + n = k + Succ(n) := by omega;
@@ -128,8 +127,8 @@ namespace Native {
                 map_eq(
                     λ (b: Bool) => List::headD(
                         match b {
-                            true => [k, ..List::filter(p, List::range'(Succ(k), n))],
-                            false => List::filter(p, List::range'(Succ(k), n)),
+                            true => [k, ..List::filter(List::range'(Succ(k), n), p)],
+                            false => List::filter(List::range'(Succ(k), n), p),
                         },
                         k + Succ(n),
                     ),
@@ -143,8 +142,8 @@ namespace Native {
                 map_eq(
                     λ (b: Bool) => List::headD(
                         match b {
-                            true => [k, ..List::filter(p, List::range'(Succ(k), n))],
-                            false => List::filter(p, List::range'(Succ(k), n)),
+                            true => [k, ..List::filter(List::range'(Succ(k), n), p)],
+                            false => List::filter(List::range'(Succ(k), n), p),
                         },
                         k + Succ(n),
                     ),
@@ -152,7 +151,7 @@ namespace Native {
                     _,
                     e,
                 ),
-                Eq::trans(map_eq(List::headD(List::filter(p, List::range'(Succ(k), n))), _, _, one_on.symm), map_eq(λ (b: Bool) => way(b, k, first_from(p, Succ(k), n)), _, _, e)),
+                Eq::trans(map_eq(List::headD(List::filter(List::range'(Succ(k), n), p)), _, _, one_on.symm), map_eq(λ (b: Bool) => way(b, k, first_from(p, Succ(k), n)), _, _, e)),
             ),
         }
     }

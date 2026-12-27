@@ -47,7 +47,6 @@ import x86::Virt::Space;
 import x86::Virt::Svm::Slot;
 import x86::Virt::Svm::Swap;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::filter };
 
 namespace SvmGuest {
     // INT1, INT3 and INTO count as exceptions.
@@ -117,7 +116,7 @@ namespace SvmGuest {
     fn cleared(g: SvmGuest) → Sem(List<Vmcb::Slot>) {
         let fields: List<Vmcb::Slot> :=
             [Vmcb::Slot(offset = Vmcb::vmgexitRax, bytes = 8, value = bv(0, 64)), Vmcb::Slot(offset = Vmcb::vmgexitCpl, bytes = 1, value = bv(0, 64))];
-        Area::dropAny(λ _ => true, List::filter(λ x => bne(g.vmcb.fill([x]), g.vmcb), fields))
+        Area::dropAny(λ _ => true, List::filter(fields, λ x => bne(g.vmcb.fill([x]), g.vmcb)))
     }
 
     // The control of the stack of branch records gains no reserved bit.
@@ -208,7 +207,7 @@ namespace SvmGuest {
         let copy <- if bne(code, SvmExit::shutdown) { Sem::pure(saved) } else { Sem::pure(saved ⊕ ((<- Sem::anyBits(16384)) << (8 * Save::start))) };
         let stale <- Sem::showsIf(Choice::refusedVmrunKeepsCopy, idle);
         let other: PAddr × Vmcb → Bool := λ x => bne(x.fst, g.address) || bne(x.snd.guestAsid(), Vmcb::guestAsid(copy));
-        Sem::when(! stale, Virt::setVirt(λ s => s with { vmcbCache = [(g.address, copy), ..List::filter(other, s.vmcbCache)] }))
+        Sem::when(! stale, Virt::setVirt(λ s => s with { vmcbCache = [(g.address, copy), ..List::filter(s.vmcbCache, other)] }))
     }
 
     fn logged(g: SvmGuest, code: ℕ) → Sem(List<Vmcb::Slot>) {
@@ -230,7 +229,7 @@ namespace SvmGuest {
         let slots := ((log ++ state) ++ (<- report(x, event))) ++ (<- g.cleared());
         <- Vmcb::storeSlots(g.address, slots);
         <- g.loadHost();
-        <- Virt::setVirt(λ s => s with { mode = VirtMode::bare, gif = false, leases = List::filter(λ y => beq(y.start / Address::pageBytes, g.saveArea / Address::pageBytes), s.leases) });
+        <- Virt::setVirt(λ s => s with { mode = VirtMode::bare, gif = false, leases = List::filter(s.leases, λ y => beq(y.start / Address::pageBytes, g.saveArea / Address::pageBytes)) });
         <- g.cache(x.code, state.isEmpty(), slots);
         <- Access::fence(Fence::drain);
         <- Virt::leaveSpace(None);

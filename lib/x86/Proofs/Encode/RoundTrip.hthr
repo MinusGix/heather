@@ -45,7 +45,6 @@ import x86::Std::List;
 import x86::Std::Nat;
 import x86::Std::Option;
 import x86::Syntax::Instr;
-import x86::Std::List::{ List::filter };
 
 namespace RoundTrip {
     theorem allForms(i: Instr): Good(i, Encoder::forms(i)) {
@@ -130,7 +129,7 @@ namespace RoundTrip {
         write: ℕ → Form → Option<List<Byte>>, fs: List<Form>, bs: List<Byte>,
         e: Encoder::best(write(0), fs) = Some(bs),
     ): Member<_>(bs, Encoder::everyWidth(write, fs)) {
-        let usual := List::filter(λ f => ! f.unusual(), fs);
+        let usual := List::filter(fs, λ f => ! f.unusual());
         Portable::in_left(_, Basics::by_option(Encoder::leastBytes(List::filterMap(write(0), usual)), λ n => least_mem(_, bs, by ground(n, e, Encoder::best, Encoder::everyWidth, List::flatMap, List::filterMap, List::flatten, Option::or, List::filter)), λ x n => {
             let pair :=
                 Portable::of_filterMap(write(0), bs, usual, least_mem(_, bs, by ground(n, e, Encoder::best, Encoder::everyWidth, List::flatMap, List::filterMap, List::flatten, Option::or, List::filter)));

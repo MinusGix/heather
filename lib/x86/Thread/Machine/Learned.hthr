@@ -33,7 +33,6 @@ import x86::Thread::Shows;
 import x86::Thread::Tree;
 import x86::Thread::View;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::filter };
 
 theorem same_key<A>({ n: ℕ }, t: Table<Agent<Fin(n)>, A>, a: Agent<Fin(n)>, q: A): t.set(a, q).get(a) = q {
     eq_subst_l(λ (b: Bool) => (if b { q } else { t.get(a) }) = q, Agent::self(a), Refl())
@@ -86,8 +85,8 @@ namespace Holding {
     ): m.codeView(Agent::processor(j)).get(f.place(la)) = c {
         let q := m.buffer.get(Agent::processor(j));
         let a := f.place(la);
-        have some: List::foldl(List::map(BufferEntry::bytes, List::filter(BufferEntry::snooped, q)), Address::byteAfter(a), m.contents.get(a)) = m.contents.get(a) := Bytes::all_missed(List::map(BufferEntry::bytes, List::filter(BufferEntry::snooped, q)), a, m.contents.get(a), λ s held => {
-            let w := Member::of_map(BufferEntry::bytes, List::filter(BufferEntry::snooped, q), held);
+        have some: List::foldl(List::map(BufferEntry::bytes, List::filter(q, BufferEntry::snooped)), Address::byteAfter(a), m.contents.get(a)) = m.contents.get(a) := Bytes::all_missed(List::map(BufferEntry::bytes, List::filter(q, BufferEntry::snooped)), a, m.contents.get(a), λ s held => {
+            let w := Member::of_map(BufferEntry::bytes, List::filter(q, BufferEntry::snooped), held);
             eq_subst_l(λ (s: Bytes) => s.Miss(a), w.is, code_clear(h, la, c, code, w.from, Member::of_filter(BufferEntry::snooped, q, w.held).fst))
         });
         have all: List::foldl(List::map(BufferEntry::bytes, q), Address::byteAfter(a), m.contents.get(a)) = m.contents.get(a) := Bytes::all_missed(List::map(BufferEntry::bytes, q), a, m.contents.get(a), λ s held => {
@@ -177,9 +176,9 @@ namespace Holding {
             drain(_) => h,
             discardPrefetch => dropped(h, [], λ _ _ _ _ _ held _ _ _ => Member::none(held)),
             discardRewritten =>
-                dropped(h, List::filter(λ x => (! x.rewritten) || x.streamed, m.prefetched.get(me)), RightCopies::fewer(h.copies, λ y held => Member::of_filter(λ (x: Prefetched) => (! x.rewritten) || x.streamed, m.prefetched.get(me), held).fst)),
+                dropped(h, List::filter(m.prefetched.get(me), λ x => (! x.rewritten) || x.streamed), RightCopies::fewer(h.copies, λ y held => Member::of_filter(λ (x: Prefetched) => (! x.rewritten) || x.streamed, m.prefetched.get(me), held).fst)),
             fetch(loc) =>
-                fetches(h, m.afterFetch(me, [], m.prefetched.get(me)), dropped(h, List::filter(λ x => x.rewritten || x.missed, m.prefetched.get(me)), RightCopies::fewer(h.copies, λ y held => Member::of_filter(λ (x: Prefetched) => x.rewritten || x.missed, m.prefetched.get(me), held).fst)), loc),
+                fetches(h, m.afterFetch(me, [], m.prefetched.get(me)), dropped(h, List::filter(m.prefetched.get(me), λ x => x.rewritten || x.missed), RightCopies::fewer(h.copies, λ y held => Member::of_filter(λ (x: Prefetched) => x.rewritten || x.missed, m.prefetched.get(me), held).fst)), loc),
             fetchEarly(newer, x, older, bytes, held, _, first) => fetches_early(h, newer, x, older, bytes, held, first),
             fetchKeeping(loc, _) => fetches(h, m, h, loc),
             fetchPatched(loc, _, kept) =>

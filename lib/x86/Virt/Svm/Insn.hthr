@@ -50,7 +50,6 @@ import x86::Virt::Svm::Slot;
 import x86::Virt::Svm::Space;
 import x86::Virt::Svm::Swap;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::filter };
 
 namespace Insn {
     // A startup signal that came while INIT was held back may be lost.
@@ -91,7 +90,7 @@ namespace Vmcb {
     }
 
     fn adjustments(raw: Vmcb, loaded: List<Vmcb::Slot>) → List<ℕ × Bits(64)> {
-        List::map(λ x => (x.offset, x.value), List::filter(λ x => bne(raw.fill([x]), raw) && (! alwaysWritten.contains(x.offset)), loaded))
+        List::map(λ x => (x.offset, x.value), List::filter(loaded, λ x => bne(raw.fill([x]), raw) && (! alwaysWritten.contains(x.offset))))
     }
 
     // Compares with the last exit of a guest with this ASID, if it ran.
@@ -111,7 +110,7 @@ namespace Vmcb {
         let own: AvicPages :=
             AvicPages(table = v.frame(Vmcb::physicalTable), root = v.frame(Vmcb::nestedCr3), backing = v.word(Vmcb::backingPage).toNat());
         let others :=
-            List::filter(λ x => bne(x, own) && bne(v.tlbCommand(), 1) && (bne(v.tlbCommand(), 3) || (! x.sameGuest(own))), (<- Sem::regs).virt.entered);
+            List::filter((<- Sem::regs).virt.entered, λ x => bne(x, own) && bne(v.tlbCommand(), 1) && (bne(v.tlbCommand(), 3) || (! x.sameGuest(own))));
         let stale := others.any(λ x => x.sameGuest(own) && bne(x.backing, own.backing));
         <- Virt::misusedIf((<- Sem::showsIf(Choice::apicPageIgnoresAsid, v.xAvic() && stale)));
         Virt::setVirt(λ s => s with { entered = [own, ..others] })
@@ -146,7 +145,7 @@ namespace Vmcb {
     // Usually CR2 and DR6 are loaded just before the event is checked, and the mode stays. AVIC may
     // have written PPR by then.
     fn failVmrun(g: SvmGuest, host, guest: Regs) → Sem(Unit) {
-        <- Sem::forM(Virt::renew, List::filter(λ x => x.occupied, (<- Sem::regs).virt.leases));
+        <- Sem::forM(Virt::renew, List::filter((<- Sem::regs).virt.leases, λ x => x.occupied));
         let late <- g.vmcb.refusedForEvent(host, guest);
         let odd <- Sem::shows(Choice::refusedVmrunLoadsFree);
         <- Sem::when(odd, changeMode(guest));

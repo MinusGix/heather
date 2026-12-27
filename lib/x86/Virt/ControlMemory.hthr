@@ -22,7 +22,6 @@ import x86::Std::List;
 import x86::Std::Nat;
 import x86::Virt::Common;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::filter };
 
 namespace Virt {
     fn misusedIf(b: Bool) → Sem(Unit) { Sem::when(b, Sem::stuck(Unmodelled::controlBlock)) }
@@ -55,7 +54,7 @@ namespace Virt {
     fn setLeases(f: List<Lease> → List<Lease>) → Sem(Unit) { Virt::persistVirt(λ v => v with { leases = f(v.leases) }) }
 
     fn release(pages: List<PAddr>) → Sem(Unit) {
-        setLeases(List::filter(λ x => ! pages.contains(x.start - (x.start % Address::pageBytes))))
+        setLeases((λ _x => List::filter(_x, λ x => ! pages.contains(x.start - (x.start % Address::pageBytes)))))
     }
 
     // Write any bytes to occupied memory, then remember any part of the lease. A store to any byte
@@ -67,7 +66,7 @@ namespace Virt {
         });
         let loc <- anyPart(x);
         let seen := loc.place((<- Sem::ask(Req::load(loc))));
-        setLeases(λ xs => [x with { seen = seen }, ..List::filter(λ y => bne(y.start, x.start), xs)])
+        setLeases(λ xs => [x with { seen = seen }, ..List::filter(xs, λ y => bne(y.start, x.start))])
     }
 
     fn lease(start: PAddr, size: ℕ) → Sem(Unit) {

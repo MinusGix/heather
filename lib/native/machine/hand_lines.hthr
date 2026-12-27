@@ -37,7 +37,6 @@ import self::finds;
 import self::place;
 import self::target;
 import self::x86;
-import x86::Std::List::{ List::filter };
 
 namespace Native::Bytes {
     // ## Distances
@@ -107,7 +106,7 @@ namespace Native::Bytes {
         is_: w(f) = Some(xs),
         lasts: f.operands.needs.all(Need::lasts), fs: List<Form>,
         h: Form_in(f, fs),
-    ): one_of(xs, List::filterMap(w, List::filter(λ (x: Form) => x.operands.needs.all(Need::lasts), fs))) {
+    ): one_of(xs, List::filterMap(w, List::filter(fs, λ (x: Form) => x.operands.needs.all(Need::lasts)))) {
         let Made := λ (o: Option<List<Byte>>) (rest: List<List<Byte>>) => one_of(xs, match o {
             None => rest,
             Some(y) => [y, ..rest],
@@ -115,13 +114,13 @@ namespace Native::Bytes {
         match fs {
             [] => false_elim(h),
             [g, ..fs] with (ih) => match h {
-                Inl(e) => eq_subst_l(λ (g: Form) => one_of(xs, List::filterMap(w, List::filter(λ (x: Form) => x.operands.needs.all(Need::lasts), [g, ..fs]))), e, eq_subst_l(
+                Inl(e) => eq_subst_l(λ (g: Form) => one_of(xs, List::filterMap(w, List::filter([g, ..fs], λ (x: Form) => x.operands.needs.all(Need::lasts)))), e, eq_subst_l(
                     λ (b: Bool) => one_of(xs, List::filterMap(w, match b {
-                        true => [f, ..List::filter(λ (x: Form) => x.operands.needs.all(Need::lasts), fs)],
-                        false => List::filter(λ (x: Form) => x.operands.needs.all(Need::lasts), fs),
+                        true => [f, ..List::filter(fs, λ (x: Form) => x.operands.needs.all(Need::lasts))],
+                        false => List::filter(fs, λ (x: Form) => x.operands.needs.all(Need::lasts)),
                     })),
                     lasts,
-                    eq_subst_l(λ (o: Option<List<Byte>>) => Made(o, List::filterMap(w, List::filter(λ (x: Form) => x.operands.needs.all(Need::lasts), fs))), is_, way_true(_, _, _, same_line_self(xs))),
+                    eq_subst_l(λ (o: Option<List<Byte>>) => Made(o, List::filterMap(w, List::filter(fs, λ (x: Form) => x.operands.needs.all(Need::lasts)))), is_, way_true(_, _, _, same_line_self(xs))),
                 )),
                 Inr(h) => match g.operands.needs.all(Need::lasts) {
                     false => ih(h),

@@ -41,7 +41,6 @@ import x86::Std::Option;
 import x86::Virt::Common;
 import x86::Virt::ControlMemory;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::filter };
 
 namespace Swap {
     // Bit 48 is for metrics.
@@ -56,7 +55,7 @@ namespace Swap {
         let filters: List<ℕ × List<ℕ>> := [(0, [1, 2]), (1, List::range'(16, 7)), (2, [3])];
         {
             let sure :=
-                Masks::bitsAt([0, ..List::flatMap(λ x => x.snd, List::filter(λ x => c.cpuid(0x1C, 0).ebx.bit(x.fst), filters))]);
+                Masks::bitsAt([0, ..List::flatMap(λ x => x.snd, List::filter(filters, λ x => c.cpuid(0x1C, 0).ebx.bit(x.fst)))]);
             (sure, if c.has(Feature::hypervisor) { bv(0x7F000F, 64) } else { sure })
         }
     }
@@ -208,7 +207,7 @@ namespace Vmcs {
     }
 
     fn select<α>(v: Vmcs, rows: List<VmxControl × List<α>>) → List<α> {
-        List::flatMap(λ x => x.snd, List::filter(λ x => v.has(x.fst), rows))
+        List::flatMap(λ x => x.snd, List::filter(rows, λ x => v.has(x.fst)))
     }
 
     fn loadPlace(v: Vmcs, x: ℕ × VmcsRegister) → Sem(Unit) { VmcsRegister::write(v.get(x.fst), x.snd) }

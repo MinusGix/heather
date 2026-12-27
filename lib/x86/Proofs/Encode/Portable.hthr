@@ -101,7 +101,6 @@ import x86::Decode::Field::{ Field::byteImm, Field::cond, Field::encoding, Field
 import x86::Decode::GeneralField::{ GeneralField::bitIndex, GeneralField::dfv, GeneralField::exchanged, GeneralField::farConstant, GeneralField::loadableSeg, GeneralField::portSize, GeneralField::registerPair, GeneralField::rep, GeneralField::segReg, GeneralField::times, GeneralField::tracking };
 import x86::Decode::SimdField::{ SimdField::bf16Sae, SimdField::evexTileRm, SimdField::floatPredicate, SimdField::fromGprRounding, SimdField::getmantOp, SimdField::grid, SimdField::imm6, SimdField::maskPair, SimdField::minmaxOp, SimdField::neededMask, SimdField::rangeOp, SimdField::rowInImm, SimdField::rowInReg, SimdField::scalarForm, SimdField::sha1Stage, SimdField::shifted, SimdField::shiftedUnmasked, SimdField::signedPredicate, SimdField::strControl, SimdField::tileAddress, SimdField::tileReg, SimdField::tileRm, SimdField::unsignedPredicate, SimdField::vvvvTile };
 import x86::Decode::SystemField::{ SystemField::controlReg, SystemField::debugReg, SystemField::modeSize, SystemField::stackPos, SystemField::x87Layout, SystemField::x87Opcode };
-import x86::Std::List::{ List::filter };
 
 namespace Portable {
     theorem long_eq_long(m: Mode): m.is64Bit() = beq(m.codeSize(), Size16Up::b64) {
@@ -187,11 +186,11 @@ namespace Portable {
         Members::parts(u)
     }
 
-    theorem of_filter<α>(p: α → Bool, x: α, l: List<α>, m: Member<_>(x, List::filter(p, l))): Member<_>(x, l) × p(x) {
+    theorem of_filter<α>(p: α → Bool, x: α, l: List<α>, m: Member<_>(x, List::filter(l, p))): Member<_>(x, l) × p(x) {
         match l {
             [] => by ground(m, List::filter),
             [y, ..l] => {
-                let later: Member<_>(x, List::filter(p, l)) → Member<_>(x, [y, ..l]) × p(x) :=
+                let later: Member<_>(x, List::filter(l, p)) → Member<_>(x, [y, ..l]) × p(x) :=
                     λ k => (Member::tail(_, _, of_filter(p, x, l, k).fst), of_filter(p, x, l, k).snd);
                 Basics::by_cases(
                     p(y),
@@ -210,7 +209,7 @@ namespace Portable {
         p: α → Bool, { x: α }, { l: List<α> },
         y: Member<_>(x, l),
         e: p(x),
-    ): Member<_>(x, List::filter(p, l)) {
+    ): Member<_>(x, List::filter(l, p)) {
         Members::filter(p, y, e)
     }
 

@@ -33,8 +33,8 @@ theorem parsed({ f: Form }, c: Ctx(f), p: Pos, A: ModrmAddress, found: c.found =
     let go: DecodeState → List<Byte> → Option<Pair<Pair<ModrmAddress, DecodeState>, List<Byte>>> = |s, bs| Some(((A, s), bs));
     let unused = Reads::filter_congr(|x| !Pos::uses(q, x), |x| !Pos::uses(Pos::sawRm(p), x), Head::setFields(Ctx::h(c)), |x, _| parsed_uses(beq(x, PrefixField::x4), List::contains(p.used, x)));
     let st = |o: Option<ModrmAddress>, u: List<PrefixField>| DecodeState(dialect = c.d, head = Ctx::h(c) with { modrm = Some(c.m) }, tuple = f.variant.tuple, address = o, unused = u);
-    Reads(out = Path::then(Address::run_bind(_, _, _, _), Path::then(Path::along(|r| Option::bind(r, |x| Address::run(DecodeM::bind(DecodeM::change(|d| d with { address = Some(x.fst.fst) }), |_| DecodeM::pure(x.fst.fst)), x.fst.snd, x.snd)), k(None, List::filter(|x| !Pos::uses(q, x), Head::setFields(Ctx::h(c))), p.imm)),
-        Path::then(Path::along(|u| go(st(Some(A), u), p.imm), unused), Path::along(|o| go(st(o, List::filter(|x| !Pos::uses(Pos::sawRm(p), x), Head::setFields(Ctx::h(c)))), p.imm), Path::back(found))))))
+    Reads(out = Path::then(Address::run_bind(_, _, _, _), Path::then(Path::along(|r| Option::bind(r, |x| Address::run(DecodeM::bind(DecodeM::change(|d| d with { address = Some(x.fst.fst) }), |_| DecodeM::pure(x.fst.fst)), x.fst.snd, x.snd)), k(None, List::filter(Head::setFields(Ctx::h(c)), |x| !Pos::uses(q, x)), p.imm)),
+        Path::then(Path::along(|u| go(st(Some(A), u), p.imm), unused), Path::along(|o| go(st(o, List::filter(Head::setFields(Ctx::h(c)), |x| !Pos::uses(Pos::sawRm(p), x))), p.imm), Path::back(found))))))
 }
 
 // X86.Proofs.Encode.PutsAddress.Carries-memory
