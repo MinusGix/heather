@@ -35,7 +35,7 @@ import x86::Std::Nat;
 import x86::Std::Sum;
 import x86::Syntax::Operand;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::foldl, List::zip };
+import x86::Std::List::{ List::foldl };
 
 namespace Area {
     // The list without some of the elements that are `optional`.

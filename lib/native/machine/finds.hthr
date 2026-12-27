@@ -48,7 +48,7 @@ import native::machine::does::{ Native::Does };
 import self::ins;
 import self::encoded;
 import self::target;
-import x86::Std::List::{ List::all, List::filter };
+import x86::Std::List::{ List::filter };
 
 namespace Native::Bytes {
     // ## The best of several forms

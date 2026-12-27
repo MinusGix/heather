@@ -1934,7 +1934,7 @@ namespace Native {
     theorem parts_before(
         p: x86::Thread::Image::Part, r: Room,
         h: p.start + p.bytes.length() <= pow(2, 36), few: r.count < pow(2, 32), second: r.second() <= second_most,
-    ): x86::Std::List::List::all([p, ..room_part(r)], λ q => ble(q.start + q.bytes.length(), pow(2, 36))) {
+    ): List::all([p, ..room_part(r)], λ q => ble(q.start + q.bytes.length(), pow(2, 36))) {
         have rs := room_size(r, few);
         have ends: room_at + r.bytes() <= pow(2, 36) := by omega;
         match r {
@@ -1948,7 +1948,7 @@ namespace Native {
                         have b1: ble(p.start + p.bytes.length(), pow(2, 36)) = true := leb_true(_, _, h);
                         have b2: ble(room_at + Room::mk(w, Succ(n), args, 0).bytes(), pow(2, 36)) = true :=
                             leb_true(_, _, ends);
-                        rw(rp, x86::Std::List::List::all, zeros_long(Room::mk(w, Succ(n), args, 0).bytes()), b1, b2);
+                        rw(rp, List::all, zeros_long(Room::mk(w, Succ(n), args, 0).bytes()), b1, b2);
                         Refl()
                     },
                     j + 1 => {
@@ -1961,7 +1961,7 @@ namespace Native {
                         have b2: ble(second_at + Succ(j), pow(2, 36)) = true := leb_true(_, _, by omega);
                         have b3: ble(room_at + Room::mk(w, Succ(n), args, Succ(j)).bytes(), pow(2, 36)) = true :=
                             leb_true(_, _, ends);
-                        rw(rp, x86::Std::List::List::all, zeros_long(Succ(j)), zeros_long(Room::mk(w, Succ(n), args, Succ(j)).bytes()), b1, b2, b3);
+                        rw(rp, List::all, zeros_long(Succ(j)), zeros_long(Room::mk(w, Succ(n), args, Succ(j)).bytes()), b1, b2, b3);
                         Refl()
                     },
                 },
@@ -2039,7 +2039,7 @@ namespace Native {
     theorem target_first: Target::usual.Offered(main_features) {
         λ f is_ => {
             rw(x86::Std::List::List::contains) in is_;
-            rw(main_features, x86::Std::List::List::contains, x86::Std::List::List::any, is_);
+            rw(main_features, x86::Std::List::List::contains, List::any, is_);
             or_true(_)
         }
     }

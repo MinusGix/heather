@@ -26,7 +26,7 @@ import x86::Std::Option;
 import x86::Init::Basic::{ List::map };
 import x86::Syntax::Instr;
 import x86::Base::Bits;
-import x86::Std::List::{ List::all, List::filter };
+import x86::Std::List::{ List::filter };
 
 namespace Quick {
     fn no_vendor(x: When) → Bool {

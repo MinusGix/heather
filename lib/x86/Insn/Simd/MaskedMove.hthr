@@ -36,7 +36,7 @@ import x86::Std::Sum;
 import x86::Syntax::Operand;
 import x86::Syntax::VecShape;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::drop, List::filter, List::take, List::zip };
+import x86::Std::List::{ List::drop, List::filter, List::take };
 
 // The lanes still to do: the sign bits of a vector register, or a mask register.
 inductive LaneMask {

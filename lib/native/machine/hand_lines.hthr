@@ -38,7 +38,7 @@ import self::finds;
 import self::place;
 import self::target;
 import self::x86;
-import x86::Std::List::{ List::all, List::filter };
+import x86::Std::List::{ List::filter };
 
 namespace Native::Bytes {
     // ## Distances

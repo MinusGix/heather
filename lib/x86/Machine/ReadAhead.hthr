@@ -25,7 +25,7 @@ import x86::Std::List;
 import x86::Std::Nat;
 import x86::Std::Option;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::drop, List::filter, List::foldl, List::take, List::zip };
+import x86::Std::List::{ List::drop, List::filter, List::foldl, List::take };
 
 // Bytes read before the request for them.
 record EarlyRead {

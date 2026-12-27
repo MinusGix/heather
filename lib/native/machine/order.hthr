@@ -16,7 +16,7 @@
 import std::core;
 import std::core::loop;
 import std::data::list::list;
-import std::data::list::mem::{ List::any };
+import std::data::list::mem;
 import std::num::nat;
 import native::table;
 import self::flow;

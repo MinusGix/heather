@@ -34,7 +34,7 @@ import x86::Std::Nat;
 import x86::Std::Option;
 import x86::Virt::Vmx::Swap;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::drop, List::filter, List::take, List::zip };
+import x86::Std::List::{ List::drop, List::filter, List::take };
 
 // Where the first part holds, so must all the rest.
 fn EntryRules → Sort { List<Bool × List<Bool>> }

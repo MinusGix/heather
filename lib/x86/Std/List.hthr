@@ -17,6 +17,8 @@
 // Modified from Lean 4's library, Copyright (c) Microsoft Corporation (NOTICE).
 // Translated from Rattle's X86/Std/List.antt (commit 3237c1496bb7) by
 // scripts/rattle-import. Change the script, not this file.
+export import std::data::list::flatten;
+export import std::data::list::mem;
 import x86::Init::Basic;
 import x86::Std::Fin;
 import x86::Std::Nat;
@@ -108,20 +110,6 @@ namespace List {
         }
     }
 
-    fn all<A>(x: List<A>, p: A → Bool) → Bool {
-        match x {
-            [] => true,
-            [x, ..xs] => p(x) && all(xs, p),
-        }
-    }
-
-    fn any<A>(x: List<A>, p: A → Bool) → Bool {
-        match x {
-            [] => false,
-            [x, ..xs] => p(x) || any(xs, p),
-        }
-    }
-
     fn contains<A>(inst i: DecidableEq<A>, xs: List<A>, a: A) → Bool { xs.any(λ x => beq(a, x)) }
 
     fn idxOf<A>(inst i: DecidableEq<A>, a: A, y: List<A>) → ℕ {
@@ -175,13 +163,6 @@ namespace List {
         }
     }
 
-    fn flatten<A>(x: List<List<A>>) → List<A> {
-        match x {
-            [] => [],
-            [xs, ..xss] => xs ++ flatten(xss),
-        }
-    }
-
     fn zipIdxFrom<A>(x: List<A>, i: ℕ) → List<A × ℕ> {
         match x {
             [] => [],
@@ -227,13 +208,6 @@ namespace List {
     }
 
     fn flatMap<A, B>(f: A → List<B>, xs: List<A>) → List<B> { List::map(f, xs).flatten() }
-
-    fn zip<A, B>(x: List<A>, y: List<B>) → List<A × B> {
-        match (x, y) {
-            ([x, ..xs], [y, ..ys]) => [(x, y), ..zip(xs, ys)],
-            (_, _) => [],
-        }
-    }
 
     fn lookup<A, B>(inst i: DecidableEq<A>, a: A, y: List<A × B>) → Option<B> {
         match y {

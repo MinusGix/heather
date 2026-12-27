@@ -43,7 +43,7 @@ import x86::Virt::Rights;
 import x86::Virt::Svm::Branch;
 import x86::Virt::Svm::Slot;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::filter, List::zip };
+import x86::Std::List::{ List::filter };
 
 namespace Vmcb {
     fn slotsIf(b: Bool, xs: List<Vmcb::Slot>) → List<Vmcb::Slot> { if b { xs } else { [] } }

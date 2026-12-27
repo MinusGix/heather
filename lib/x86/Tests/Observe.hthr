@@ -38,7 +38,7 @@ import x86::State::X87;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::drop, List::foldl, List::take, List::zip };
+import x86::Std::List::{ List::drop, List::foldl, List::take };
 
 // `length` bytes from address `at` on. The first is the lowest of `value`.
 record Run {

@@ -14,7 +14,6 @@ import x86::Thread::SysCall;
 import x86::Thread::Tree;
 import x86::Thread::View;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::any };
 
 namespace Linux {
     fn Service::write → Service {

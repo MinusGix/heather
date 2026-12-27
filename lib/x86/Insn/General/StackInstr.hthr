@@ -26,7 +26,6 @@ import x86::Std::Nat;
 import x86::Syntax::General;
 import x86::Syntax::Operand;
 import x86::Init::Basic::{ List::map };
-import x86::Std::List::{ List::zip };
 
 namespace StackInstr {
     // The stack pointer plus `delta`. On a 16-bit stack the sum carries into the upper bits under

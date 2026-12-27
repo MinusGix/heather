@@ -37,7 +37,8 @@ FUNCTIONS = {("std.List", "map"): "List::map", ("std.List", "foldr"): "List::fol
              ("X86.Std.Fin", "first"): "Fin::first", ("X86.Std.Fin", "succ"): "Fin::succ",
              ("X86.Std.Empty", "«elim»"): "Bottom::elim", ("X86.Std.Option", "bind"): "Option::bind"}
 # Not translated from a module that is, since std has the same function.
-IN_LIBRARY = {("X86.Std.Option", "bind")}
+IN_LIBRARY = {("X86.Std.Option", "bind"), ("X86.Std.List", "all"), ("X86.Std.List", "any"),
+              ("X86.Std.List", "flatten"), ("X86.Std.List", "zip")}
 # The comment on what we wrote ourselves.
 OURS = "By hand."
 # Left out: a proof that needs functions to be equal when their values are.
@@ -1636,7 +1637,7 @@ class Emitter:
         if "Proofs" in self.module.split(".") and any(re.search(r"(?<![\w:])Option::map\b", text) for _, text in blocks):
             self.chosen["Option::map"] = "x86::Init::Basic"
         # And these, with the list first: `List::map(xs, f)`.
-        for home, names in (("x86::Init::Basic", ("map", "foldr")), ("x86::Std::List", ("drop", "filter", "foldl", "take", "zip"))):
+        for home, names in (("x86::Init::Basic", ("map", "foldr")), ("x86::Std::List", ("drop", "filter", "foldl", "take"))):
             for name in names:
                 if me != home and home in self.imports and any(re.search(rf"(?<![\w:])List::{name}\b", text) for _, text in blocks):
                     self.chosen[f"List::{name}"] = home
