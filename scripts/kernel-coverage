@@ -17,8 +17,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 OWN = [["-p", "heather-k1"], ["-p", "heather-k1-arena"]]
-MORE = [["-p", "heather-k1-k0-check"],
-        ["-p", "heather-k1-corpus", "--test", "damage", "--test", "selfcheck", "--test", "k1_in_k1"]]
+MORE = [["-p", "heather-k1-corpus", "--test", "damage", "--test", "selfcheck", "--test", "k1_in_k1"]]
 KERNELS = ["crates/k1/src", "crates/k1-arena/src"]
 # Tests and measuring, not part of what checks a proof.
 SKIP = {"tests.rs", "eta_tests.rs", "nominal_tests.rs", "rewind_tests.rs", "bench.rs", "main.rs", "tally.rs"}

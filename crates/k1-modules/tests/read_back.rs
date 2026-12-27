@@ -95,9 +95,6 @@ fn k1_reads_back() { check("k1", "lib", "k1") }
 #[test]
 fn native_reads_back() { check("native", "lib", "native") }
 
-#[test]
-fn c0_reads_back() { check("c0", "lib/c0", "") }
-
 /// Forms that no statement in the library has.
 const FORMS: &str = r#"
 import std::core;

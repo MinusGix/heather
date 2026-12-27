@@ -1,14 +1,12 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/core-kernel",
     "crates/k1",
     "crates/k1-nat",
     "crates/k1-tactics",
     "crates/k1-omega",
     "crates/k1-arena",
     "crates/k1-derive",
-    "crates/k1-k0-check",
     "crates/k1-modules",
     "crates/k1-bench",
     "crates/trace",
@@ -32,9 +30,6 @@ unsafe_code = "forbid"
 
 [profile.dev]
 debug = "line-tables-only"
-
-[profile.dev.package.heather-core-kernel]
-opt-level = 3
 
 # Corpus tests replay proofs through both K1 checkers.
 # Keep debug assertions and overflow checks enabled during these runs.

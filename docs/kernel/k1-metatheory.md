@@ -379,7 +379,7 @@ declaration instances including bodies, signatures and universe formation
 premises. Earlier source declarations strictly decrease, with a block
 treated as one construction. This gives finitely many demands.
 
-In the [K0 Aczel construction](../../crates/core-kernel/lean/CoreKernel/Spec/Consistency.lean),
+In the K0 Aczel construction (`legacy-final-2026-12:crates/core-kernel/lean/CoreKernel/Spec/Consistency.lean`),
 `ZFSet.{u} : Type (u+1)` and `univSet.{u} : ZFSet.{u+1}` collects the
 lifted u-small sets. If the highest **universe object required** is U_N,
 use `ZFSet.{N+1}` in this convention, lifting each univSet into it.

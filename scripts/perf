@@ -52,9 +52,8 @@ PARTS = {
     "x86": "the x86-64 model and its proofs",
     "native": "the compiler and its examples",
     "k1": "Heather's kernel in Heather",
-    "c0": "the C0 language",
 }
-ALONE = ["c0"]  # its imports start at its own directory
+ALONE = []
 QUICK = ["std"]
 CORE = "std/num/nat.hthr"  # nearly everything imports it
 LEAF = "std/algebra/hurwitz.hthr"  # only std::algebra does, to pass it on
