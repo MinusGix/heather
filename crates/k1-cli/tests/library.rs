@@ -119,9 +119,9 @@ const RESULTS: &[(&str, &str, &str)] = &[
         integral_derivative derivative_integral HasIntegral::adjacent derivative_of_integral Rat::integral \
         IsSup::located"),
     ("mathematics", "std::float", "nearest_even_same rounds_unique rounds_real_unique two_sum_in_range two_product_in_range \
-        p3109_encode_decode p3109_decode_encode series_enclose_auto_has round_signed_correct round_at_correct \
-        round_real_correct round_quot_correct round_rat_correct fproject_correct op_add_projects op_mul_projects \
-        op_fma_projects op_div_projects"),
+        P3109::encode_decode P3109::decode_encode series_enclose_auto_has Round::signed_correct Round::at_correct \
+        Round::real_correct Round::quot_correct Round::rat_correct fproject_correct P3109::add_projects P3109::mul_projects \
+        P3109::fma_projects P3109::div_projects"),
     ("cost", "std::cost", "merge_sort_comparisons perm_merge_sort sorted_merge_sort stable_merge_sort merge_sort_is_sort \
         lower_bound_finds lower_bound_rounds search_needs lower_bound_is_halves lower_bound_as_in_nat push_all_copies count_to_flips number_count_to \
         euclid_rounds UnionFind::find_in_log2_steps Weighted::choose_cost Recurrence::top_heavy Recurrence::balanced Recurrence::bottom_heavy \

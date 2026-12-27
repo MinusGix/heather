@@ -1,7 +1,7 @@
 import self::round::at;
 
 // Estimate the binary exponent using a fixed-point logarithm with 16
-// fractional bits. round_quot_at checks the width and falls back to the
+// fractional bits. Round::quot_at checks the width and falls back to the
 // exact half-unit grid if this estimate misses.
 fn scale_floor(e: Int, lg: ℕ) → Int {
     match e {
@@ -15,7 +15,7 @@ fn scaled_shift(F: Format, lg, mant: ℕ, exp: Int) → Int {
 }
 
 fn round_scaled(F: Format, mode: Mode, base: ℕ, bp: 1 <= base, lg, mant: ℕ, exp: Int) → Float(F) {
-    round_quot_at(F, mode, false, mul(mant, pow_sq(base, exp.pos_part())), pow_sq(base, exp.neg_part()), OfNat(0), scaled_shift(F, lg, mant, exp))
+    Round::quot_at(F, mode, false, mul(mant, pow_sq(base, exp.pos_part())), pow_sq(base, exp.neg_part()), OfNat(0), scaled_shift(F, lg, mant, exp))
 }
 
 fn round_decimal(F: Format, mode: Mode, d: Decimal) → Float(F) {

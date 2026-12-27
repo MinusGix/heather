@@ -18,7 +18,7 @@ fn log_frac_box(a, b, p: ℕ) → DyadicInterval {
 fn log_box(q: Rat, p: ℕ) → DyadicInterval { log_frac_box(q.num.natAbs(), q.den(), p) }
 
 fn round_function(F: Format, m: Mode, at: ℕ → DyadicInterval, tries: ℕ) → Option<Float(F)> {
-    round_search(F, round_box(F, m), λ (n, p: ℕ) => at(p), fprec(F) + 16, fprec(F) + 16, 16, tries)
+    Round::search(F, Round::box(F, m), λ (n, p: ℕ) => at(p), fprec(F) + 16, fprec(F) + 16, 16, tries)
 }
 
 fn exp_fin_by(
@@ -49,7 +49,7 @@ fn log_pos(F: Format, m: Mode, f: Finite(F), tries: ℕ) → Option<Float(F)> {
 fn Float::exp(F: Format, x: Float(F), tries: ℕ, m: Mode) → Option<Float(F)> {
     match x {
         FFin(a) => match a.mag {
-            0 => Some(round_exact(F, m, done(), false)),
+            0 => Some(Round::exact(F, m, done(), false)),
             _ + 1 => exp_fin(F, m, a, tries),
         },
         Inf(n, h) => match n {
@@ -78,7 +78,7 @@ fn Float::log(F: Format, x: Float(F), tries: ℕ, m: Mode, nan: Truth(has_nan(F.
 }
 
 theorem Float::exp_zero(F: Format, s: Bool, tries: ℕ, m: Mode):
-    Float::exp(F, FFin(fzero(F, s)), tries, m) = Some(round_exact(F, m, done(), false))
+    Float::exp(F, FFin(fzero(F, s)), tries, m) = Some(Round::exact(F, m, done(), false))
 {
     Refl()
 }
@@ -133,7 +133,7 @@ theorem round_function_box(
     tries: ℕ, r: Float(F),
     h: round_function(F, m, at, tries) = Some(r),
 ): RoundedBox(F, m, x, r) {
-    round_real_box(F, m, Enclosed::mk(x, λ (n, p: ℕ) => at(p), λ (n, p: ℕ) => law(p)), tries, r, h)
+    Round::real_box(F, m, Enclosed::mk(x, λ (n, p: ℕ) => at(p), λ (n, p: ℕ) => law(p)), tries, r, h)
 }
 
 theorem round_series_box(

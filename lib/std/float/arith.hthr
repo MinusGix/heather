@@ -31,17 +31,17 @@ theorem sum_zero_opposite(m: Mode, a: Bool): sum_zero_neg(m, a, ! a) = is_toward
 // Finite operands may overflow. A fused product is kept as an exact
 // dyadic until the single rounding of the sum.
 fn fadd(F: Format, a, b: Finite(F), m: Mode) → Float(F) {
-    round_sum(F, m, fdyadic(F, a), fdyadic(F, b), sum_zero_neg(m, a.neg, b.neg))
+    Round::sum(F, m, fdyadic(F, a), fdyadic(F, b), sum_zero_neg(m, a.neg, b.neg))
 }
 
 fn fsub(F: Format, a, b: Finite(F), m: Mode) → Float(F) { fadd(F, a, fneg(F, b), m) }
 
 fn fmul(F: Format, a, b: Finite(F), m: Mode) → Float(F) {
-    round_exact(F, m, dmul(fdyadic(F, a), fdyadic(F, b)), a.neg.xor(b.neg))
+    Round::exact(F, m, dmul(fdyadic(F, a), fdyadic(F, b)), a.neg.xor(b.neg))
 }
 
 fn ffma(F: Format, a, b, c: Finite(F), m: Mode) → Float(F) {
-    round_sum(F, m, dmul(fdyadic(F, a), fdyadic(F, b)), fdyadic(F, c), sum_zero_neg(m, a.neg.xor(b.neg), c.neg))
+    Round::sum(F, m, dmul(fdyadic(F, a), fdyadic(F, b)), fdyadic(F, c), sum_zero_neg(m, a.neg.xor(b.neg), c.neg))
 }
 
 fn fquot(F: Format, a, b: Finite(F)) → Rat { rmul(fval(F, a), fval(F, b).recip()) }
@@ -49,11 +49,11 @@ fn fquot(F: Format, a, b: Finite(F)) → Rat { rmul(fval(F, a), fval(F, b).recip
 fn fdiv(F: Format, a, b: Finite(F), m: Mode) → Float(F) {
     match b.mag {
         0 => FFin(fzero(F, a.neg.xor(b.neg))),
-        _ + 1 => round_quot(F, m, a.neg.xor(b.neg), a.mag, b.mag, isub(fq(F, a), fq(F, b))),
+        _ + 1 => Round::quot(F, m, a.neg.xor(b.neg), a.mag, b.mag, isub(fq(F, a), fq(F, b))),
     }
 }
 
-fn fconvert(F: Format, a: Finite(F), G: Format, m: Mode) → Float(G) { round_exact(G, m, fdyadic(F, a), a.neg) }
+fn fconvert(F: Format, a: Finite(F), G: Format, m: Mode) → Float(G) { Round::exact(G, m, fdyadic(F, a), a.neg) }
 
 // The integer square root at exponent c brackets the true square root.
 // When sticky, require at least one extra bit or fall back to the half-unit grid.

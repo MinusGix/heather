@@ -44,7 +44,7 @@ struct Around(x: CReal, P: Rat → Sort) {
     holds: (q: Rat) → rLe(lo, q) → rLe(q, hi) → P(q),
 }
 
-theorem around_rat(q: Rat, P: Rat → Sort, h: Around(ofRat(q), P)): P(q) {
+theorem Around::rat(q: Rat, P: Rat → Sort, h: Around(ofRat(q), P)): P(q) {
     h.holds(q, le_of_ofRat_le(h.lo, q, h.lower), le_of_ofRat_le(q, h.hi, h.upper))
 }
 
@@ -58,10 +58,10 @@ theorem rounds_real_rat(
     F: Format, m: Mode, q: Rat, r: Float(F),
     h: RoundsToReal(F, m, ofRat(q), r),
 ): RoundsTo(F, m, q, r) {
-    around_rat(q, λ (u: Rat) => RoundsTo(F, m, u, r), h)
+    Around::rat(q, λ (u: Rat) => RoundsTo(F, m, u, r), h)
 }
 
-fn round_box(F: Format, m: Mode, I: DyadicInterval) → Option<Float(F)> {
+fn Round::box(F: Format, m: Mode, I: DyadicInterval) → Option<Float(F)> {
     match I {
         Bnd(lo, hi) => {
             let a := round_dyadic(F, m, lo);
@@ -87,7 +87,7 @@ fn faithful_box(F: Format, I: DyadicInterval) → Option<Float(F)> {
     }
 }
 
-fn round_search(
+fn Round::search(
     F: Format,
     test: DyadicInterval → Option<Float(F)>,
     at: ℕ → ℕ → DyadicInterval,
@@ -102,23 +102,23 @@ fn round_search(
     }
 }
 
-fn round_enclosed(F: Format, m: Mode, e: Enclosed, n, p, step, tries: ℕ) → Option<Float(F)> {
-    round_search(F, round_box(F, m), e.at, n, p, step, tries)
+fn Round::enclosed(F: Format, m: Mode, e: Enclosed, n, p, step, tries: ℕ) → Option<Float(F)> {
+    Round::search(F, Round::box(F, m), e.at, n, p, step, tries)
 }
 
-fn round_real(F: Format, m: Mode, e: Enclosed, tries: ℕ) → Option<Float(F)> {
-    round_enclosed(F, m, e, fprec(F) + 16, fprec(F) + 16, 16, tries)
+fn Round::real(F: Format, m: Mode, e: Enclosed, tries: ℕ) → Option<Float(F)> {
+    Round::enclosed(F, m, e, fprec(F) + 16, fprec(F) + 16, 16, tries)
 }
 
 fn faithful_enclosed(F: Format, e: Enclosed, n, p, step, tries: ℕ) → Option<Float(F)> {
-    round_search(F, faithful_box(F), e.at, n, p, step, tries)
+    Round::search(F, faithful_box(F), e.at, n, p, step, tries)
 }
 
 fn faithful_real(F: Format, e: Enclosed, tries: ℕ) → Option<Float(F)> {
     faithful_enclosed(F, e, fprec(F) + 16, fprec(F) + 16, 16, tries)
 }
 
-fn cell_round(F: Format, m: Mode, h: Int) → Float(F) {
+fn GridCell::round(F: Format, m: Mode, h: Int) → Float(F) {
     match h {
         OfNat(n) => round_h(F, m, n, true),
         NegSucc(n) => float_neg(F, round_h(F, mode_conj(m), n, true)),
@@ -160,7 +160,7 @@ fn Narrows(e: Enclosed, n, p, step: ℕ) → Sort {
     (k: ℕ) → NatWitness(λ (t: ℕ) => interval_narrow(try_at(e, n, p, step, t), k))
 }
 
-fn round_apart_tries(F: Format, e: Enclosed, n, p, step: ℕ, h: Narrows(e, n, p, step), off: OffGrid(F, e.x)) → ℕ {
+fn Round::apart_tries(F: Format, e: Enclosed, n, p, step: ℕ, h: Narrows(e, n, p, step), off: OffGrid(F, e.x)) → ℕ {
     Succ(h(off.k).index)
 }
 
@@ -258,7 +258,7 @@ theorem float_le_bool_of_le(F: Format, a, b: Float(F), h: float_Le(F, a, b)): fl
 
 // A rational predicate extends to a real when it holds throughout an
 // interval containing the real. Cuts only compare rational endpoints.
-theorem around_of_rat(
+theorem Around::of_rat(
     q: Rat, P: Rat → Sort,
     resp: (a, b: Rat) → rSame(a, b) → P(b) → P(a),
     h: P(q),
@@ -266,15 +266,15 @@ theorem around_of_rat(
     Around::mk(q, q, cle_refl(ofRat(q)), cle_refl(ofRat(q)), λ (a: Rat, l: rLe(q, a), u: rLe(a, q)) => resp(a, q, le_antisymm(a, q, u, l), h))
 }
 
-theorem around_respects(x, y: CReal, e: RealSame(x, y), P: Rat → Sort, h: Around(x, P)): Around(y, P) {
+theorem Around::respects(x, y: CReal, e: RealSame(x, y), P: Rat → Sort, h: Around(x, P)): Around(y, P) {
     Around::mk(h.lo, h.hi, cle_trans(ofRat(h.lo), x, y, h.lower, e.left), cle_trans(y, x, ofRat(h.hi), e.right, h.upper), h.holds)
 }
 
-theorem around_mono(x: CReal, P, Q: Rat → Sort, f: (q: Rat) → P(q) → Q(q), h: Around(x, P)): Around(x, Q) {
+theorem Around::mono(x: CReal, P, Q: Rat → Sort, f: (q: Rat) → P(q) → Q(q), h: Around(x, P)): Around(x, Q) {
     Around::mk(h.lo, h.hi, h.lower, h.upper, λ (q: Rat, l: rLe(h.lo, q), u: rLe(q, h.hi)) => f(q, h.holds(q, l, u)))
 }
 
-theorem around_above(
+theorem Around::above(
     x: CReal, P: Rat → Sort, b: Rat,
     hb: cLe(ofRat(b), x),
     h: Around(x, P),
@@ -287,7 +287,7 @@ theorem around_above(
     }
 }
 
-theorem around_below(
+theorem Around::below(
     x: CReal, P: Rat → Sort, b: Rat,
     hb: cLe(x, ofRat(b)),
     h: Around(x, P),
@@ -300,23 +300,23 @@ theorem around_below(
     }
 }
 
-theorem around_cross(x: CReal, P, Q: Rat → Sort, h: Around(x, P), g: Around(x, Q)): rLe(h.lo, g.hi) {
+theorem Around::cross(x: CReal, P, Q: Rat → Sort, h: Around(x, P), g: Around(x, Q)): rLe(h.lo, g.hi) {
     le_of_ofRat_le(h.lo, g.hi, cle_trans(ofRat(h.lo), x, ofRat(g.hi), h.lower, g.upper))
 }
 
-theorem around_ends(x: CReal, P: Rat → Sort, h: Around(x, P)): P(h.lo) ∧ P(h.hi) {
-    let p := around_cross(x, P, P, h, h);
+theorem Around::ends(x: CReal, P: Rat → Sort, h: Around(x, P)): P(h.lo) ∧ P(h.hi) {
+    let p := Around::cross(x, P, P, h, h);
     ⟨h.holds(h.lo, rle_refl(h.lo), p), h.holds(h.hi, p, rle_refl(h.hi))⟩
 }
 
-theorem around_meet(
+theorem Around::meet(
     x: CReal, P, Q: Rat → Sort,
     h: Around(x, P),
     g: Around(x, Q),
 ): RatWitness(λ (q: Rat) => P(q) ∧ Q(q)) {
     match rle_total(h.lo, g.lo) {
-        Inl(p) => RatWitness::mk(g.lo, ⟨h.holds(g.lo, p, around_cross(x, Q, P, g, h)), around_ends(x, Q, g).left⟩),
-        Inr(p) => RatWitness::mk(h.lo, ⟨around_ends(x, P, h).left, g.holds(h.lo, p, around_cross(x, P, Q, h, g))⟩),
+        Inl(p) => RatWitness::mk(g.lo, ⟨h.holds(g.lo, p, Around::cross(x, Q, P, g, h)), Around::ends(x, Q, g).left⟩),
+        Inr(p) => RatWitness::mk(h.lo, ⟨Around::ends(x, P, h).left, g.holds(h.lo, p, Around::cross(x, P, Q, h, g))⟩),
     }
 }
 
@@ -326,7 +326,7 @@ theorem rounds_real_respects(
     r: Float(F),
     h: RoundsToReal(F, m, x, r),
 ): RoundsToReal(F, m, y, r) {
-    around_respects(x, y, e, λ (q: Rat) => RoundsTo(F, m, q, r), h)
+    Around::respects(x, y, e, λ (q: Rat) => RoundsTo(F, m, q, r), h)
 }
 
 // The lower endpoint of the first enclosure precedes the upper
@@ -342,7 +342,7 @@ theorem rounds_real_mono(
     let l := ofRat(a.lo);
     let u := ofRat(b.hi);
     let le := le_of_ofRat_le(a.lo, b.hi, cle_trans(l, x, u, a.lower, cle_trans(x, y, u, xy, b.upper)));
-    rounds_mono(F, m, a.lo, b.hi, le, λ (e: m = NearestEven) => rlt_of_not_le(a.lo, b.hi, λ (h: rLe(b.hi, a.lo)) => cle_trans(y, u, x, b.upper, cle_trans(u, l, x, ofRat_le(b.hi, a.lo, h), a.lower), lt(e))), r, s, around_ends(x, λ (q: Rat) => RoundsTo(F, m, q, r), a).left, around_ends(y, λ (q: Rat) => RoundsTo(F, m, q, s), b).right)
+    rounds_mono(F, m, a.lo, b.hi, le, λ (e: m = NearestEven) => rlt_of_not_le(a.lo, b.hi, λ (h: rLe(b.hi, a.lo)) => cle_trans(y, u, x, b.upper, cle_trans(u, l, x, ofRat_le(b.hi, a.lo, h), a.lower), lt(e))), r, s, Around::ends(x, λ (q: Rat) => RoundsTo(F, m, q, r), a).left, Around::ends(y, λ (q: Rat) => RoundsTo(F, m, q, s), b).right)
 }
 
 theorem rounds_real_mono_lt(
@@ -362,14 +362,14 @@ theorem rounds_real_unique_non_even(
     a: RoundsToReal(F, m, x, r),
     b: RoundsToReal(F, m, x, s),
 ): float_Same(F, r, s) {
-    let w := around_meet(x, λ (q: Rat) => RoundsTo(F, m, q, r), λ (q: Rat) => RoundsTo(F, m, q, s), a, b);
+    let w := Around::meet(x, λ (q: Rat) => RoundsTo(F, m, q, r), λ (q: Rat) => RoundsTo(F, m, q, s), a, b);
     rounds_unique_non_even(F, m, no, w.value, r, s, w.proof.left, w.proof.right)
 }
 
 // Distinct nearest magnitudes cannot have another representable
 // magnitude between them. Classify the possible adjacent pairs.
 fn mag_gap(F: Format, a, b: Finite(F)) → Sort {
-    (c: Finite(F)) → iLt(eft_mag(F, a), eft_mag(F, c)) → iLt(eft_mag(F, c), eft_mag(F, b)) → Empty
+    (c: Finite(F)) → iLt(Eft::mag(F, a), Eft::mag(F, c)) → iLt(Eft::mag(F, c), Eft::mag(F, b)) → Empty
 }
 
 theorem tie_scale_lt(a, b, k: ℕ, pos: 0 < k, p: a < b): mul(a, k) < mul(b, k) {
@@ -380,14 +380,14 @@ theorem tie_mag_lt(
     F: Format, a, b: Finite(F),
     e: a.bexp = b.bexp,
     h: a.mag < b.mag,
-): iLt(eft_mag(F, a), eft_mag(F, b)) {
+): iLt(Eft::mag(F, a), Eft::mag(F, b)) {
     tie_scale_lt(finite_units(F, a), finite_units(F, b), 2, two_positive, lt_cast(finite_units(F, a), finite_units(F, a), mul(b.mag, pow(2, a.bexp)), finite_units(F, b), Refl(), nunder(λ (j: ℕ) => mul(b.mag, pow(2, j)), e), tie_scale_lt(a.mag, b.mag, pow(2, a.bexp), pow_two_pos(a.bexp), h)))
 }
 
 theorem tie_mag_small(
     F: Format, a, b: Finite(F),
     e: a.bexp = b.bexp,
-    h: iLt(eft_mag(F, a), eft_mag(F, b)),
+    h: iLt(Eft::mag(F, a), Eft::mag(F, b)),
 ): a.mag < b.mag {
     lt_of_mul_lt_mul_r(a.mag, b.mag, pow(2, a.bexp), lt_cast(finite_units(F, a), finite_units(F, a), finite_units(F, b), mul(b.mag, pow(2, a.bexp)), Refl(), nunder(λ (j: ℕ) => mul(b.mag, pow(2, j)), nflip(e)), lt_of_mul_lt_mul_r(finite_units(F, a), finite_units(F, b), 2, h)))
 }
@@ -407,7 +407,7 @@ theorem tie_step(
     cut: F.span <= a.bexp → Succ(Succ(a.mag) + F.cut) <= ftop(F),
 ): Truth(canonical(F, Succ(a.mag), a.bexp)) {
     let ok := canonical_elim(F, a.mag, a.bexp, a.ok);
-    eft_canonical(F, Succ(a.mag), a.bexp, room, ok.right.left, tie_low(a.bexp, fhalf(F), a.mag, ok.right.right.left), cut)
+    Eft::canonical_ok(F, Succ(a.mag), a.bexp, room, ok.right.left, tie_low(a.bexp, fhalf(F), a.mag, ok.right.right.left), cut)
 }
 
 theorem tie_step_parity(
@@ -419,7 +419,7 @@ theorem tie_step_parity(
     let ok := canonical_elim(F, b.mag, b.bexp, b.ok);
     let room := tie_room(a.mag, b.mag, ftop(F), l, ok.left);
     let cut :=
-        λ (p: F.span <= a.bexp) => eft_room(b.mag, Succ(a.mag), F.cut, ftop(F), l, ok.right.right.right(le_cast(F.span, F.span, a.bexp, b.bexp, Refl(), e, p)));
+        λ (p: F.span <= a.bexp) => Eft::room(b.mag, Succ(a.mag), F.cut, ftop(F), l, ok.right.right.right(le_cast(F.span, F.span, a.bexp, b.bexp, Refl(), e, p)));
     let c := Finite::mk::<F>(false, Succ(a.mag), a.bexp, tie_step(F, a, room.right, cut));
     let step :=
         le_antisym(Succ(a.mag), b.mag, l, le_of_not_lt(Succ(a.mag), b.mag, λ (lt: Succ(a.mag) < b.mag) => gap(c, tie_mag_lt(F, a, c, Refl(), le_refl(Succ(a.mag))), tie_mag_lt(F, c, b, e, lt))));
@@ -432,7 +432,7 @@ theorem tie_last(F: Format, a, b: Finite(F), l: a.bexp < b.bexp, gap: mag_gap(F,
         λ (p: F.span <= a.bexp) => false_elim::<Succ(Succ(a.mag) + F.cut) <= ftop(F)>(ftop_impossible(a.bexp, F.span, p, span));
     let stop := λ (lt: Succ(a.mag) < ftop(F)) => {
         let c := Finite::mk::<F>(false, Succ(a.mag), a.bexp, tie_step(F, a, lt, cut));
-        gap(c, tie_mag_lt(F, a, c, Refl(), le_refl(Succ(a.mag))), eft_mag_lt(F, c, b, l))
+        gap(c, tie_mag_lt(F, a, c, Refl(), le_refl(Succ(a.mag))), Eft::mag_lt(F, c, b, l))
     };
     le_antisym(Succ(a.mag), ftop(F), canonical_elim(F, a.mag, a.bexp, a.ok).left, le_of_not_lt(Succ(a.mag), ftop(F), stop))
 }
@@ -449,31 +449,31 @@ theorem tie_carry_parity(
     let ok := canonical_elim(F, b.mag, b.bexp, b.ok);
     let span := lt_of_lt_of_le(a.bexp, b.bexp, F.span, l, ok.right.left);
     let c := Finite::mk::<F>(false, fhalf(F), Succ(a.bexp), tie_first(F, Succ(a.bexp), span));
-    let stop := gap(c, eft_mag_lt(F, a, c, le_refl(Succ(a.bexp))));
+    let stop := gap(c, Eft::mag_lt(F, a, c, le_refl(Succ(a.bexp))));
     let e :=
-        le_antisym(c.bexp, b.bexp, l, le_of_not_lt(c.bexp, b.bexp, λ (lt: c.bexp < b.bexp) => stop(eft_mag_lt(F, c, b, lt))));
+        le_antisym(c.bexp, b.bexp, l, le_of_not_lt(c.bexp, b.bexp, λ (lt: c.bexp < b.bexp) => stop(Eft::mag_lt(F, c, b, lt))));
     let m :=
-        le_antisym(c.mag, b.mag, eft_normal_mag(a.bexp, b.bexp, fhalf(F), b.mag, l, ok.right.right.left), le_of_not_lt(c.mag, b.mag, λ (lt: c.mag < b.mag) => stop(tie_mag_lt(F, c, b, e, lt))));
+        le_antisym(c.mag, b.mag, Eft::normal_mag(a.bexp, b.bexp, fhalf(F), b.mag, l, ok.right.right.left), le_of_not_lt(c.mag, b.mag, λ (lt: c.mag < b.mag) => stop(tie_mag_lt(F, c, b, e, lt))));
     eq_subst_r(λ (v: ℕ) => OppParity(lsb(F, a.mag, a.bexp), v), nchain(nunder(lsb(F, c.mag), e), nunder(λ (j: ℕ) => lsb(F, j, b.bexp), m)), lsb_carry(F.frac, a.mag, a.bexp, tie_last(F, a, b, l, gap)))
 }
 
 theorem tie_parity(
     F: Format, a, b: Finite(F),
-    lt: iLt(eft_mag(F, a), eft_mag(F, b)),
+    lt: iLt(Eft::mag(F, a), Eft::mag(F, b)),
     gap: mag_gap(F, a, b),
 ): OppParity(lsb(F, a.mag, a.bexp), lsb(F, b.mag, b.bexp)) {
     match lt_trichotomy(a.bexp, b.bexp) {
         Inl(l) => tie_carry_parity(F, a, b, l, gap),
         Inr(rest) => match rest {
             Inl(e) => tie_step_parity(F, a, b, e, tie_mag_small(F, a, b, e, lt), gap),
-            Inr(l) => false_elim(lt_asymm(eft_mag(F, a), eft_mag(F, b), lt, eft_mag_lt(F, b, a, l))),
+            Inr(l) => false_elim(lt_asymm(Eft::mag(F, a), Eft::mag(F, b), lt, Eft::mag_lt(F, b, a, l))),
         },
     }
 }
 
 fn tie_gap(F: Format, a, b: Finite(F)) → Sort { (c: Finite(F)) → fLt(F, a, c) → fLt(F, c, b) → Empty }
 
-theorem tie_nn(F: Format, a: Finite(F), nn: NonNeg(fval(F, a))): fH(F, a) = eft_mag(F, a) {
+theorem tie_nn(F: Format, a: Finite(F), nn: NonNeg(fval(F, a))): fH(F, a) = Eft::mag(F, a) {
     fH_of_nonneg(F, a, fH_le_of_le(F, fzero(F, false), a, le_of_same_of_le(fval(F, fzero(F, false)), rzero(), fval(F, a), fzero_val(F, false), nn)))
 }
 
@@ -484,15 +484,15 @@ theorem tie_pos_parity(
     lt: fLt(F, a, b),
     gap: tie_gap(F, a, b),
 ): OppParity(lsb(F, a.mag, a.bexp), lsb(F, b.mag, b.bexp)) {
-    let x := eft_mag(F, a);
-    let y := eft_mag(F, b);
+    let x := Eft::mag(F, a);
+    let y := Eft::mag(F, b);
     let u := fH(F, a);
     let v := fH(F, b);
     let l := tie_nn(F, a, p);
     let r := tie_nn(F, b, q);
-    let mg := λ (c: Finite(F), ac: iLt(x, eft_mag(F, c)), cb: iLt(eft_mag(F, c), y)) => {
-        let z := eft_mag(F, c);
-        let h := eft_mag_rep(F, c);
+    let mg := λ (c: Finite(F), ac: iLt(x, Eft::mag(F, c)), cb: iLt(Eft::mag(F, c), y)) => {
+        let z := Eft::mag(F, c);
+        let h := Eft::mag_rep(F, c);
         let w := fH(F, h.witness);
         gap(h.witness, lt_of_H_lt(F, a, h.witness, lt_respects(x, u, z, w, l.symm, h.proof.symm, ac)), lt_of_H_lt(F, h.witness, b, lt_respects(z, w, y, v, h.proof.symm, r.symm, cb)))
     };
@@ -660,7 +660,7 @@ theorem rounds_real_le(
     let l := ofRat(a.lo);
     let u := ofRat(b.hi);
     let le := le_of_ofRat_le(a.lo, b.hi, cle_trans(l, x, u, a.lower, cle_trans(x, y, u, xy, b.upper)));
-    rounds_le(F, m, a.lo, b.hi, le, r, s, around_ends(x, λ (q: Rat) => RoundsTo(F, m, q, r), a).left, around_ends(y, λ (q: Rat) => RoundsTo(F, m, q, s), b).right)
+    rounds_le(F, m, a.lo, b.hi, le, r, s, Around::ends(x, λ (q: Rat) => RoundsTo(F, m, q, r), a).left, Around::ends(y, λ (q: Rat) => RoundsTo(F, m, q, s), b).right)
 }
 
 theorem rounds_real_unique(
@@ -668,40 +668,40 @@ theorem rounds_real_unique(
     a: RoundsToReal(F, m, x, r),
     b: RoundsToReal(F, m, x, s),
 ): float_Same(F, r, s) {
-    let w := around_meet(x, λ (q: Rat) => RoundsTo(F, m, q, r), λ (q: Rat) => RoundsTo(F, m, q, s), a, b);
+    let w := Around::meet(x, λ (q: Rat) => RoundsTo(F, m, q, r), λ (q: Rat) => RoundsTo(F, m, q, s), a, b);
     rounds_unique(F, m, w.value, r, s, w.proof.left, w.proof.right)
 }
 
 // A successful enclosure search retains both enclosing dyadics and
 // the numeric agreement test, including agreement of signed zeros.
-fn round_success(F: Format, P: Float(F) → Sort, o: Option<Float(F)>) → Sort {
+fn Round::success(F: Format, P: Float(F) → Sort, o: Option<Float(F)>) → Sort {
     match o {
         None => Unit,
         Some(r) => P(r),
     }
 }
 
-theorem round_search_step(
+theorem Round::search_step(
     F: Format, P: Float(F) → Sort, o, rest: Option<Float(F)>,
-): round_success(F, P, o) → round_success(F, P, rest) → round_success(F, P, match o {
+): Round::success(F, P, o) → Round::success(F, P, rest) → Round::success(F, P, match o {
     Some(r) => Some(r),
     None => rest,
 }) {
     match o {
-        None => λ (p: Unit, q: round_success(F, P, rest)) => q,
-        Some(r) => λ (p: P(r), q: round_success(F, P, rest)) => p,
+        None => λ (p: Unit, q: Round::success(F, P, rest)) => q,
+        Some(r) => λ (p: P(r), q: Round::success(F, P, rest)) => p,
     }
 }
 
-theorem round_search_sound(
+theorem Round::search_sound(
     F: Format, test: DyadicInterval → Option<Float(F)>, e: Enclosed, P: Float(F) → Sort,
-    ok: (I: DyadicInterval) → I.has_real(e.x) → round_success(F, P, test(I)),
+    ok: (I: DyadicInterval) → I.has_real(e.x) → Round::success(F, P, test(I)),
     n, p, step, tries: ℕ,
-): round_success(F, P, round_search(F, test, e.at, n, p, step, tries)) {
+): Round::success(F, P, Round::search(F, test, e.at, n, p, step, tries)) {
     match tries generalizing (n, p) {
         0 => Triv,
         k + 1 with (ih) =>
-            round_search_step(F, P, test(e.at(n, p)), round_search(F, test, e.at, n + step, p + step, step, k), ok(e.at(n, p), e.has(n, p)), ih(n + step, p + step)),
+            Round::search_step(F, P, test(e.at(n, p)), Round::search(F, test, e.at, n + step, p + step, step, k), ok(e.at(n, p), e.has(n, p)), ih(n + step, p + step)),
     }
 }
 
@@ -714,12 +714,12 @@ struct RoundedEndpoints(F: Format, pick: Dyadic → Float(F), x: CReal, r: Float
     agree: float_Same(F, r, pick(hi)),
 }
 
-theorem round_box_agree(
+theorem Round::box_agree(
     F: Format, pick: Dyadic → Float(F), x: CReal, a, b: Dyadic,
     l: cLe(ofRat(drat(a)), x),
     u: cLe(x, ofRat(drat(b))),
     bit: Bool,
-): float_agree(F, pick(a), pick(b)) = bit → round_success(F, RoundedEndpoints(F, pick, x), match bit {
+): float_agree(F, pick(a), pick(b)) = bit → Round::success(F, RoundedEndpoints(F, pick, x), match bit {
     true => Some(pick(a)),
     false => None,
 }) {
@@ -734,21 +734,21 @@ theorem round_box_agree(
 
 fn RoundedBox(F: Format, m: Mode, x: CReal, r: Float(F)) → Sort { RoundedEndpoints(F, round_dyadic(F, m), x, r) }
 
-theorem round_box_spec(F: Format, m: Mode, x: CReal, I: DyadicInterval):
-    I.has_real(x) → round_success(F, RoundedBox(F, m, x), round_box(F, m, I))
+theorem Round::box_spec(F: Format, m: Mode, x: CReal, I: DyadicInterval):
+    I.has_real(x) → Round::success(F, RoundedBox(F, m, x), Round::box(F, m, I))
 {
     match I {
         Whole => λ (p: Unit) => Triv,
         Bnd(a, b) =>
-            λ (p: Bnd(a, b).has_real(x)) => round_box_agree(F, round_dyadic(F, m), x, a, b, p.left, p.right, float_agree(F, round_dyadic(F, m, a), round_dyadic(F, m, b)), Refl()),
+            λ (p: Bnd(a, b).has_real(x)) => Round::box_agree(F, round_dyadic(F, m), x, a, b, p.left, p.right, float_agree(F, round_dyadic(F, m, a), round_dyadic(F, m, b)), Refl()),
     }
 }
 
-theorem round_real_box(
+theorem Round::real_box(
     F: Format, m: Mode, e: Enclosed, tries: ℕ, r: Float(F),
-    h: round_real(F, m, e, tries) = Some(r),
+    h: Round::real(F, m, e, tries) = Some(r),
 ): RoundedBox(F, m, e.x, r) {
-    eq_subst_r(round_success(F, RoundedBox(F, m, e.x)), h, round_search_sound(F, round_box(F, m), e, RoundedBox(F, m, e.x), round_box_spec(F, m, e.x), fprec(F) + 16, fprec(F) + 16, 16, tries))
+    eq_subst_r(Round::success(F, RoundedBox(F, m, e.x)), h, Round::search_sound(F, Round::box(F, m), e, RoundedBox(F, m, e.x), Round::box_spec(F, m, e.x), fprec(F) + 16, fprec(F) + 16, 16, tries))
 }
 
 theorem tie_pick_even(
@@ -982,9 +982,9 @@ theorem feven_mag_order(
     p: NonNeg(fval(F, a)),
     q: NonNeg(fval(F, b)),
     h: fLe(F, a, b),
-    l: iLt(eft_mag(F, b), eft_mag(F, a)),
+    l: iLt(Eft::mag(F, b), Eft::mag(F, a)),
 ): Empty {
-    fnot_lt_of_le(F, a, b, h, lt_of_H_lt(F, b, a, lt_respects(eft_mag(F, b), fH(F, b), eft_mag(F, a), fH(F, a), tie_nn(F, b, q).symm, tie_nn(F, a, p).symm, l)))
+    fnot_lt_of_le(F, a, b, h, lt_of_H_lt(F, b, a, lt_respects(Eft::mag(F, b), fH(F, b), Eft::mag(F, a), fH(F, a), tie_nn(F, b, q).symm, tie_nn(F, a, p).symm, l)))
 }
 
 theorem feven_nn(
@@ -998,7 +998,7 @@ theorem feven_nn(
     let u := feven_mag_order(F, a, b, p, q, h);
     let v := feven_mag_order(F, b, a, q, p, j);
     let t :=
-        le_antisym(a.bexp, b.bexp, le_of_not_lt(b.bexp, a.bexp, λ (l: b.bexp < a.bexp) => u(eft_mag_lt(F, b, a, l))), le_of_not_lt(a.bexp, b.bexp, λ (l: a.bexp < b.bexp) => v(eft_mag_lt(F, a, b, l))));
+        le_antisym(a.bexp, b.bexp, le_of_not_lt(b.bexp, a.bexp, λ (l: b.bexp < a.bexp) => u(Eft::mag_lt(F, b, a, l))), le_of_not_lt(a.bexp, b.bexp, λ (l: a.bexp < b.bexp) => v(Eft::mag_lt(F, a, b, l))));
     let z :=
         le_antisym(a.mag, b.mag, le_of_not_lt(b.mag, a.mag, λ (l: b.mag < a.mag) => u(tie_mag_lt(F, b, a, nflip(t), l))), le_of_not_lt(a.mag, b.mag, λ (l: a.mag < b.mag) => v(tie_mag_lt(F, a, b, t, l))));
     eq_subst_r(λ (i: ℕ) => Even(i), nchain(nunder(lsb(F, a.mag), t), nunder(λ (m: ℕ) => lsb(F, m, b.bexp), z)), e)
@@ -1588,60 +1588,60 @@ theorem last_cell_correct(F: Format, m: Mode, x: Rat, bit: ℕ, st: Bool):
 
 // Successor encoding. A missing successor is possible exactly at the
 // format's last significand, including formats with a truncated top.
-fn cell_H(k, b: ℕ) → ℕ { mul(mul(k, pow(2, b)), 2) }
+fn GridCell::H(k, b: ℕ) → ℕ { mul(mul(k, pow(2, b)), 2) }
 
 fn CellLast(F: Format, k, b: ℕ) → Sort { k = max_mag(F) ∧ b = F.span }
 
 fn CellAfter(F: Format, k, b: ℕ, o: Option<Finite(F)>) → Sort {
     match o {
-        Some(g) => fH(F, g) = OfNat(cell_H(Succ(k), b)),
+        Some(g) => fH(F, g) = OfNat(GridCell::H(Succ(k), b)),
         None => CellLast(F, k, b),
     }
 }
 
-theorem cell_low_bit(b, h, k: ℕ, ok: b = 0 ∨ h <= k): Truth(same(b, 0) || leb(h, k)) {
+theorem GridCell::low_ok(b, h, k: ℕ, ok: b = 0 ∨ h <= k): Truth(same(b, 0) || leb(h, k)) {
     match ok {
         Inl(e) => eq_subst_r(λ (j: ℕ) => Truth(same(j, 0) || leb(h, k)), nflip(e), Triv),
         Inr(l) => for_r(same(b, 0), leb(h, k), leb_complete(h, k, l)),
     }
 }
 
-theorem cell_binade_inner(
+theorem GridCell::binade_inner(
     F: Format, k, b: ℕ,
     low: b = 0 ∨ fhalf(F) <= k,
     hi: k < ftop(F),
     inner: b < F.span,
 ): Truth(canonical(F, k, b)) {
-    eft_canonical(F, k, b, hi, le_of_lt(b, F.span, inner), cell_low_bit(b, fhalf(F), k, low), λ (h: F.span <= b) => false_elim(ftop_impossible(b, F.span, h, inner)))
+    Eft::canonical_ok(F, k, b, hi, le_of_lt(b, F.span, inner), GridCell::low_ok(b, fhalf(F), k, low), λ (h: F.span <= b) => false_elim(ftop_impossible(b, F.span, h, inner)))
 }
 
-theorem cell_at_end(
+theorem GridCell::at_end(
     F: Format, k, b: ℕ,
     low: b = 0 ∨ fhalf(F) <= k,
     hi: k < ftop(F),
     no: Truth(canonical(F, k, b)) → Empty,
 ): F.span <= b {
-    le_of_not_lt(b, F.span, λ (l: b < F.span) => no(cell_binade_inner(F, k, b, low, hi, l)))
+    le_of_not_lt(b, F.span, λ (l: b < F.span) => no(GridCell::binade_inner(F, k, b, low, hi, l)))
 }
 
-theorem cell_last_of_le(
+theorem GridCell::last_of_le(
     F: Format, k, b: ℕ,
     ok: Truth(canonical(F, k, b)),
     l: F.span <= b,
     p: max_mag(F) <= k,
 ): CellLast(F, k, b) {
     let a := canonical_elim(F, k, b, ok);
-    ⟨le_antisym(k, max_mag(F), eft_cut_bound(k, F.cut, ftop(F), a.right.right.right(l)), p), le_antisym(b, F.span, a.right.left, l)⟩
+    ⟨le_antisym(k, max_mag(F), Eft::cut_bound(k, F.cut, ftop(F), a.right.right.right(l)), p), le_antisym(b, F.span, a.right.left, l)⟩
 }
 
-theorem cell_succ_low(b, h, k: ℕ, low: b = 0 ∨ h <= k): b = 0 ∨ h <= Succ(k) {
+theorem GridCell::succ_low(b, h, k: ℕ, low: b = 0 ∨ h <= k): b = 0 ∨ h <= Succ(k) {
     match low {
         Inl(e) => Inl(e),
         Inr(l) => Inr(le_succ_r(h, k, l)),
     }
 }
 
-theorem cell_last_step(
+theorem GridCell::last_step(
     F: Format, k, b: ℕ,
     ok: Truth(canonical(F, k, b)),
     hi: Succ(k) < ftop(F),
@@ -1649,21 +1649,21 @@ theorem cell_last_step(
 ): CellLast(F, k, b) {
     let a := canonical_elim(F, k, b, ok);
     let lo := a.right.right.left;
-    cell_last_of_le(F, k, b, ok, cell_at_end(F, Succ(k), b, cell_succ_low(b, fhalf(F), k, lo), hi, no), le_of_not_lt(k, max_mag(F), λ (l: k < max_mag(F)) => no(canonical_intro(F, Succ(k), b, hi, a.right.left, tie_low(b, fhalf(F), k, lo), l))))
+    GridCell::last_of_le(F, k, b, ok, GridCell::at_end(F, Succ(k), b, GridCell::succ_low(b, fhalf(F), k, lo), hi, no), le_of_not_lt(k, max_mag(F), λ (l: k < max_mag(F)) => no(canonical_intro(F, Succ(k), b, hi, a.right.left, tie_low(b, fhalf(F), k, lo), l))))
 }
 
-theorem cell_last_carry(
+theorem GridCell::last_carry(
     F: Format, k, b: ℕ,
     ok: Truth(canonical(F, k, b)),
     hi: Succ(k) = ftop(F),
     no: Truth(canonical(F, fhalf(F), Succ(b))) → Empty,
 ): CellLast(F, k, b) {
-    cell_last_of_le(F, k, b, ok, le_of_not_lt(b, F.span, λ (l: b < F.span) => no(tie_first(F, Succ(b), l))), nat_lower_le(max_mag(F), k, lt_cast(max_mag(F), max_mag(F), ftop(F), Succ(k), Refl(), nflip(hi), max_mag_bounds(F).right)))
+    GridCell::last_of_le(F, k, b, ok, le_of_not_lt(b, F.span, λ (l: b < F.span) => no(tie_first(F, Succ(b), l))), nat_lower_le(max_mag(F), k, lt_cast(max_mag(F), max_mag(F), ftop(F), Succ(k), Refl(), nflip(hi), max_mag_bounds(F).right)))
 }
 
-theorem cell_after_test(
+theorem GridCell::after_test(
     F: Format, k, b, j, c: ℕ,
-    e: cell_H(j, c) = cell_H(Succ(k), b),
+    e: GridCell::H(j, c) = GridCell::H(Succ(k), b),
     last: (Truth(canonical(F, j, c)) → Empty) → CellLast(F, k, b),
     dec: Truth(canonical(F, j, c)) ∨ (Truth(canonical(F, j, c)) → Empty),
 ): CellAfter(F, k, b, match dec {
@@ -1671,12 +1671,12 @@ theorem cell_after_test(
     Inr(_) => None,
 }) {
     match dec {
-        Inl(ok) => cong_of(OfNat, cell_H(j, c), cell_H(Succ(k), b), e),
+        Inl(ok) => cong_of(OfNat, GridCell::H(j, c), GridCell::H(Succ(k), b), e),
         Inr(no) => last(no),
     }
 }
 
-theorem cell_after_case(
+theorem GridCell::after_case(
     F: Format, k, b: ℕ,
     ok: Truth(canonical(F, k, b)),
     carry: Bool,
@@ -1688,31 +1688,31 @@ theorem cell_after_case(
         true => λ (h: same(Succ(k), ftop(F))) => {
             let e := same_sound(Succ(k), ftop(F), h);
             let w := nchain(nflip(fbinade_top(F.frac, b)), nunder(λ (v: ℕ) => mul(v, pow(2, b)), nflip(e)));
-            cell_after_test(F, k, b, fhalf(F), Succ(b), nunder(λ (v: ℕ) => mul(v, 2), w), cell_last_carry(F, k, b, ok, e), ftruth_dec(canonical(F, fhalf(F), Succ(b))))
+            GridCell::after_test(F, k, b, fhalf(F), Succ(b), nunder(λ (v: ℕ) => mul(v, 2), w), GridCell::last_carry(F, k, b, ok, e), ftruth_dec(canonical(F, fhalf(F), Succ(b))))
         },
         false =>
-            λ (h: same(Succ(k), ftop(F)) = false) => cell_after_test(F, k, b, Succ(k), b, Refl(), cell_last_step(F, k, b, ok, lt_of_le_of_ne(Succ(k), ftop(F), canonical_elim(F, k, b, ok).left, ne_of_same(Succ(k), ftop(F), h))), ftruth_dec(canonical(F, Succ(k), b))),
+            λ (h: same(Succ(k), ftop(F)) = false) => GridCell::after_test(F, k, b, Succ(k), b, Refl(), GridCell::last_step(F, k, b, ok, lt_of_le_of_ne(Succ(k), ftop(F), canonical_elim(F, k, b, ok).left, ne_of_same(Succ(k), ftop(F), h))), ftruth_dec(canonical(F, Succ(k), b))),
     }
 }
 
-theorem cell_after(F: Format, k, b: ℕ, ok: Truth(canonical(F, k, b))): CellAfter(F, k, b, float_after(F, k, b)) {
-    cell_after_case(F, k, b, ok, same(Succ(k), ftop(F)), Refl())
+theorem GridCell::after(F: Format, k, b: ℕ, ok: Truth(canonical(F, k, b))): CellAfter(F, k, b, float_after(F, k, b)) {
+    GridCell::after_case(F, k, b, ok, same(Succ(k), ftop(F)), Refl())
 }
 
-theorem cell_next_H(
+theorem GridCell::next_H(
     F: Format, k, b: ℕ,
     ok: Truth(canonical(F, k, b)),
     g: Finite(F),
-    l: iLt(OfNat(cell_H(k, b)), fH(F, g)),
-): iLe(OfNat(cell_H(Succ(k), b)), fH(F, g)) {
+    l: iLt(OfNat(GridCell::H(k, b)), fH(F, g)),
+): iLe(OfNat(GridCell::H(Succ(k), b)), fH(F, g)) {
     let d := Finite::mk::<F>(false, k, b, ok);
-    let L := OfNat(cell_H(k, b));
-    let R := OfNat(cell_H(Succ(k), b));
-    let v := eft_mag(F, g);
+    let L := OfNat(GridCell::H(k, b));
+    let R := OfNat(GridCell::H(Succ(k), b));
+    let v := Eft::mag(F, g);
     let h := fH(F, g);
-    let a := fH_of_nonneg(F, g, ile_trans(OfNat(0), L, h, zero_le_ofNat(cell_H(k, b)), ile_of_lt(L, h, l)));
+    let a := fH_of_nonneg(F, g, ile_trans(OfNat(0), L, h, zero_le_ofNat(GridCell::H(k, b)), ile_of_lt(L, h, l)));
     let t := lt_respects(L, L, h, v, Refl(), a, l);
-    let ge := le_of_not_lt(g.bexp, b, λ (p: g.bexp < b) => lt_asymm(L, v, t, eft_mag_lt(F, g, d, p)));
+    let ge := le_of_not_lt(g.bexp, b, λ (p: g.bexp < b) => lt_asymm(L, v, t, Eft::mag_lt(F, g, d, p)));
     let j := mul(g.mag, pow(2, sub(g.bexp, b)));
     let s := pow(2, b);
     let e := units_split(F, g, b, ge);
@@ -1721,131 +1721,133 @@ theorem cell_next_H(
     le_respects(R, R, v, h, Refl(), a.symm, mul_le_mono_r(2, mul(Succ(k), s), finite_units(F, g), le_cast(mul(Succ(k), s), mul(Succ(k), s), mul(j, s), finite_units(F, g), Refl(), nflip(e), mul_le_mono_r(s, Succ(k), j, q))))
 }
 
-theorem cell_H_lt(k, b: ℕ): cell_H(k, b) < cell_H(Succ(k), b) {
+theorem GridCell::H_lt(k, b: ℕ): GridCell::H(k, b) < GridCell::H(Succ(k), b) {
     tie_scale_lt(mul(k, pow(2, b)), mul(Succ(k), pow(2, b)), 2, two_positive, tie_scale_lt(k, Succ(k), pow(2, b), pow_two_pos(b), le_refl(Succ(k))))
 }
 
-theorem cell_adjacent(
+theorem GridCell::adjacent(
     F: Format, k, b: ℕ, ok: Truth(canonical(F, k, b)), u: Finite(F),
-    e: fH(F, u) = OfNat(cell_H(Succ(k), b)),
+    e: fH(F, u) = OfNat(GridCell::H(Succ(k), b)),
 ): IsNextUp(F, Finite::mk(false, k, b, ok), Some(u)) {
     let d := Finite::mk::<F>(false, k, b, ok);
-    let a := OfNat(cell_H(k, b));
-    let c := OfNat(cell_H(Succ(k), b));
-    ⟨lt_of_H_lt(F, d, u, lt_respects(a, a, c, fH(F, u), Refl(), e.symm, cell_H_lt(k, b))), λ (g: Finite(F), l: fLt(F, d, g)) => le_of_H_le(F, u, g, le_respects(c, fH(F, u), fH(F, g), fH(F, g), e.symm, Refl(), cell_next_H(F, k, b, ok, g, fH_lt_of_lt(F, d, g, l))))⟩
+    let a := OfNat(GridCell::H(k, b));
+    let c := OfNat(GridCell::H(Succ(k), b));
+    ⟨lt_of_H_lt(F, d, u, lt_respects(a, a, c, fH(F, u), Refl(), e.symm, GridCell::H_lt(k, b))), λ (g: Finite(F), l: fLt(F, d, g)) => le_of_H_le(F, u, g, le_respects(c, fH(F, u), fH(F, g), fH(F, g), e.symm, Refl(), GridCell::next_H(F, k, b, ok, g, fH_lt_of_lt(F, d, g, l))))⟩
 }
 
-theorem cell_H_dbl(k, b: ℕ): cell_H(k, b) = mul(k + k, pow(2, b)) {
+theorem GridCell::H_dbl(k, b: ℕ): GridCell::H(k, b) = mul(k + k, pow(2, b)) {
     nchain(mul_two(mul(k, pow(2, b))), nflip(add_mul_distr(k, k, pow(2, b))))
 }
 
-theorem cell_val(
+theorem GridCell::val(
     F: Format, k, b: ℕ, f: Finite(F),
-    e: fH(F, f) = OfNat(cell_H(k, b)),
-): rSame(fval(F, f), cell_end(F, b, k + k)) {
-    val_of_H(F, f, OfNat(mul(k + k, pow(2, b))), e.trans(cong_of(OfNat, cell_H(k, b), mul(k + k, pow(2, b)), cell_H_dbl(k, b))))
+    e: fH(F, f) = OfNat(GridCell::H(k, b)),
+): rSame(fval(F, f), GridCell::end(F, b, k + k)) {
+    val_of_H(F, f, OfNat(mul(k + k, pow(2, b))), e.trans(cong_of(OfNat, GridCell::H(k, b), mul(k + k, pow(2, b)), GridCell::H_dbl(k, b))))
 }
 
-theorem cell_end_lt(F: Format, b, n: ℕ): rLt(cell_end(F, b, n), cell_end(F, b, Succ(n))) {
+theorem GridCell::end_lt(F: Format, b, n: ℕ): rLt(GridCell::end(F, b, n), GridCell::end(F, b, Succ(n))) {
     fgrid_lt(F, OfNat(mul(n, pow(2, b))), OfNat(mul(Succ(n), pow(2, b))), tie_scale_lt(n, Succ(n), pow(2, b), pow_two_pos(b), le_refl(Succ(n))))
 }
 
-theorem cell_end_nn(F: Format, b, n: ℕ): NonNeg(cell_end(F, b, n)) {
-    le_of_same_of_le(rzero(), fgrid(F, OfNat(0)), cell_end(F, b, n), same_sym(fgrid(F, OfNat(0)), rzero(), fgrid_zero(F)), fgrid_le(F, OfNat(0), OfNat(mul(n, pow(2, b))), zero_le_ofNat(mul(n, pow(2, b)))))
+theorem GridCell::end_nn(F: Format, b, n: ℕ): NonNeg(GridCell::end(F, b, n)) {
+    le_of_same_of_le(rzero(), fgrid(F, OfNat(0)), GridCell::end(F, b, n), same_sym(fgrid(F, OfNat(0)), rzero(), fgrid_zero(F)), fgrid_le(F, OfNat(0), OfNat(mul(n, pow(2, b))), zero_le_ofNat(mul(n, pow(2, b)))))
 }
 
-theorem cell_sum(F: Format, b, j, k: ℕ): rSame(cell_end(F, b, j + k), radd(cell_end(F, b, j), cell_end(F, b, k))) {
+theorem GridCell::sum(F: Format, b, j, k: ℕ):
+    rSame(GridCell::end(F, b, j + k), radd(GridCell::end(F, b, j), GridCell::end(F, b, k)))
+{
     let s := pow(2, b);
     let a := OfNat(mul(j, s));
     let c := OfNat(mul(k, s));
     eq_subst_r(λ (n: ℕ) => rSame(fgrid(F, OfNat(n)), radd(fgrid(F, a), fgrid(F, c))), nflip(add_mul_distr(j, k, s)), fgrid_add(F, a, c))
 }
 
-theorem cell_center_arith(n: ℕ): Succ(n) + Succ(n) = n + Succ(Succ(n)) { by omega }
+theorem GridCell::center_arith(n: ℕ): Succ(n) + Succ(n) = n + Succ(Succ(n)) { by omega }
 
-theorem cell_center(F: Format, b, n: ℕ):
-    rSame(radd(cell_end(F, b, Succ(n)), cell_end(F, b, Succ(n))), radd(cell_end(F, b, n), cell_end(F, b, Succ(Succ(n)))))
+theorem GridCell::center(F: Format, b, n: ℕ):
+    rSame(radd(GridCell::end(F, b, Succ(n)), GridCell::end(F, b, Succ(n))), radd(GridCell::end(F, b, n), GridCell::end(F, b, Succ(Succ(n)))))
 {
-    let a := cell_end(F, b, n);
-    let c := cell_end(F, b, Succ(n));
-    let d := cell_end(F, b, Succ(Succ(n)));
-    let s := cell_end(F, b, Succ(n) + Succ(n));
-    same_trans(radd(c, c), s, radd(a, d), same_sym(s, radd(c, c), cell_sum(F, b, Succ(n), Succ(n))), eq_subst_r(λ (j: ℕ) => rSame(cell_end(F, b, j), radd(a, d)), nflip(cell_center_arith(n)), cell_sum(F, b, n, Succ(Succ(n)))))
+    let a := GridCell::end(F, b, n);
+    let c := GridCell::end(F, b, Succ(n));
+    let d := GridCell::end(F, b, Succ(Succ(n)));
+    let s := GridCell::end(F, b, Succ(n) + Succ(n));
+    same_trans(radd(c, c), s, radd(a, d), same_sym(s, radd(c, c), GridCell::sum(F, b, Succ(n), Succ(n))), eq_subst_r(λ (j: ℕ) => rSame(GridCell::end(F, b, j), radd(a, d)), nflip(GridCell::center_arith(n)), GridCell::sum(F, b, n, Succ(Succ(n)))))
 }
 
 // Split the half-ulp cell using its low bit. The lower endpoint and
 // its midpoint are both exact. A sticky bit makes both bounds strict.
-theorem cell_bit_zero(k, n: ℕ, eq: k + k + 0 = n): n = k + k { by omega }
+theorem GridCell::bit_zero(k, n: ℕ, eq: k + k + 0 = n): n = k + k { by omega }
 
-theorem cell_bit_one(k, n, j: ℕ, eq: k + k + Succ(j) = n, hi: Succ(j) < 2): n = Succ(k + k) { by omega }
+theorem GridCell::bit_one(k, n, j: ℕ, eq: k + k + Succ(j) = n, hi: Succ(j) < 2): n = Succ(k + k) { by omega }
 
-theorem cell_dbl_succ(k: ℕ): Succ(k) + Succ(k) = Succ(Succ(k + k)) { by omega }
+theorem GridCell::dbl_succ(k: ℕ): Succ(k) + Succ(k) = Succ(Succ(k + k)) { by omega }
 
-theorem cell_upper_val(
+theorem GridCell::upper_val(
     F: Format, k, b: ℕ, u: Finite(F),
-    e: fH(F, u) = OfNat(cell_H(Succ(k), b)),
-): rSame(fval(F, u), cell_end(F, b, Succ(Succ(k + k)))) {
-    eq_subst_r(λ (j: ℕ) => rSame(fval(F, u), cell_end(F, b, j)), cell_dbl_succ(k), cell_val(F, Succ(k), b, u, e))
+    e: fH(F, u) = OfNat(GridCell::H(Succ(k), b)),
+): rSame(fval(F, u), GridCell::end(F, b, Succ(Succ(k + k)))) {
+    eq_subst_r(λ (j: ℕ) => rSame(fval(F, u), GridCell::end(F, b, j)), GridCell::dbl_succ(k), GridCell::val(F, Succ(k), b, u, e))
 }
 
-theorem cell_mid_value(
+theorem GridCell::mid_value(
     F: Format, b, n: ℕ, d, u: Finite(F),
-    a: rSame(fval(F, d), cell_end(F, b, n)),
-    z: rSame(fval(F, u), cell_end(F, b, Succ(Succ(n)))),
-): rSame(radd(cell_end(F, b, Succ(n)), cell_end(F, b, Succ(n))), radd(fval(F, d), fval(F, u))) {
-    let l := cell_end(F, b, n);
-    let c := cell_end(F, b, Succ(n));
-    let r := cell_end(F, b, Succ(Succ(n)));
-    same_trans(radd(c, c), radd(l, r), radd(fval(F, d), fval(F, u)), cell_center(F, b, n), radd_respects(l, fval(F, d), r, fval(F, u), same_sym(fval(F, d), l, a), same_sym(fval(F, u), r, z)))
+    a: rSame(fval(F, d), GridCell::end(F, b, n)),
+    z: rSame(fval(F, u), GridCell::end(F, b, Succ(Succ(n)))),
+): rSame(radd(GridCell::end(F, b, Succ(n)), GridCell::end(F, b, Succ(n))), radd(fval(F, d), fval(F, u))) {
+    let l := GridCell::end(F, b, n);
+    let c := GridCell::end(F, b, Succ(n));
+    let r := GridCell::end(F, b, Succ(Succ(n)));
+    same_trans(radd(c, c), radd(l, r), radd(fval(F, d), fval(F, u)), GridCell::center(F, b, n), radd_respects(l, fval(F, d), r, fval(F, u), same_sym(fval(F, d), l, a), same_sym(fval(F, u), r, z)))
 }
 
-theorem cell_first(
+theorem GridCell::first(
     F: Format, b, n: ℕ, x: Rat, d: Finite(F),
-    a: rSame(fval(F, d), cell_end(F, b, n)),
+    a: rSame(fval(F, d), GridCell::end(F, b, n)),
     st: Bool,
 ): GridCell(F, x, b, n, st) → match st {
     false => rSame(x, fval(F, d)),
-    true => rLt(fval(F, d), x) ∧ rLt(x, cell_end(F, b, Succ(n))),
+    true => rLt(fval(F, d), x) ∧ rLt(x, GridCell::end(F, b, Succ(n))),
 } {
-    let l := cell_end(F, b, n);
+    let l := GridCell::end(F, b, n);
     match st {
         false => λ (p: rSame(x, l)) => same_trans(x, l, fval(F, d), p, same_sym(fval(F, d), l, a)),
         true => λ (p: GridCell(F, x, b, n, true)) => ⟨lt_of_same_l(fval(F, d), l, x, a, p.left), p.right⟩,
     }
 }
 
-theorem cell_second(
+theorem GridCell::second(
     F: Format, b, n: ℕ, x: Rat, u: Finite(F),
-    z: rSame(fval(F, u), cell_end(F, b, Succ(n))),
+    z: rSame(fval(F, u), GridCell::end(F, b, Succ(n))),
     st: Bool,
 ): GridCell(F, x, b, n, st) → match st {
-    false => rSame(x, cell_end(F, b, n)),
-    true => rLt(cell_end(F, b, n), x) ∧ rLt(x, fval(F, u)),
+    false => rSame(x, GridCell::end(F, b, n)),
+    true => rLt(GridCell::end(F, b, n), x) ∧ rLt(x, fval(F, u)),
 } {
-    let r := cell_end(F, b, Succ(n));
+    let r := GridCell::end(F, b, Succ(n));
     match st {
-        false => λ (p: rSame(x, cell_end(F, b, n))) => p,
+        false => λ (p: rSame(x, GridCell::end(F, b, n))) => p,
         true => λ (p: GridCell(F, x, b, n, true)) => ⟨p.left, lt_of_same_r(x, r, fval(F, u), z, p.right)⟩,
     }
 }
 
-theorem cell_finite_region(
+theorem GridCell::finite_region(
     F: Format, k, b, n: ℕ, x: Rat, d, u: Finite(F),
-    a: rSame(fval(F, d), cell_end(F, b, k + k)),
-    z: rSame(fval(F, u), cell_end(F, b, Succ(Succ(k + k)))),
+    a: rSame(fval(F, d), GridCell::end(F, b, k + k)),
+    z: rSame(fval(F, u), GridCell::end(F, b, Succ(Succ(k + k)))),
     st: Bool,
     p: GridCell(F, x, b, n, st),
     bit: ℕ,
-): k + k + bit = n → bit < 2 → FiniteRegion(F, x, cell_end(F, b, Succ(k + k)), d, u, bit, st) {
+): k + k + bit = n → bit < 2 → FiniteRegion(F, x, GridCell::end(F, b, Succ(k + k)), d, u, bit, st) {
     match bit {
         0 =>
-            λ (q: k + k + 0 = n, hi: 0 < 2) => cell_first(F, b, k + k, x, d, a, st, eq_subst_r(λ (j: ℕ) => GridCell(F, x, b, j, st), cell_bit_zero(k, n, q), p)),
+            λ (q: k + k + 0 = n, hi: 0 < 2) => GridCell::first(F, b, k + k, x, d, a, st, eq_subst_r(λ (j: ℕ) => GridCell(F, x, b, j, st), GridCell::bit_zero(k, n, q), p)),
         i + 1 =>
-            λ (q: k + k + Succ(i) = n, hi: Succ(i) < 2) => cell_second(F, b, Succ(k + k), x, u, z, st, eq_subst_r(λ (j: ℕ) => GridCell(F, x, b, j, st), cell_bit_one(k, n, i, q, hi), p)),
+            λ (q: k + k + Succ(i) = n, hi: Succ(i) < 2) => GridCell::second(F, b, Succ(k + k), x, u, z, st, eq_subst_r(λ (j: ℕ) => GridCell(F, x, b, j, st), GridCell::bit_one(k, n, i, q, hi), p)),
     }
 }
 
-theorem cell_past_mid(
+theorem GridCell::past_mid(
     F: Format, x: Rat, st: Bool,
 ): GridCell(F, x, F.span, Succ(max_mag(F) + max_mag(F)), st) → match st {
     false => rSame(x, ovf(F)),
@@ -1857,34 +1859,34 @@ theorem cell_past_mid(
     }
 }
 
-theorem cell_last_region(
+theorem GridCell::last_region(
     F: Format, n: ℕ, x: Rat, st: Bool,
     p: GridCell(F, x, F.span, n, st),
     bit: ℕ,
 ): max_mag(F) + max_mag(F) + bit = n → bit < 2 → LastRegion(F, x, bit, st) {
     let k := max_mag(F);
-    let a := cell_val(F, k, F.span, max_finite(F), Refl());
+    let a := GridCell::val(F, k, F.span, max_finite(F), Refl());
     match bit {
         0 =>
-            λ (q: k + k + 0 = n, hi: 0 < 2) => cell_first(F, F.span, k + k, x, max_finite(F), a, st, eq_subst_r(λ (j: ℕ) => GridCell(F, x, F.span, j, st), cell_bit_zero(k, n, q), p)),
+            λ (q: k + k + 0 = n, hi: 0 < 2) => GridCell::first(F, F.span, k + k, x, max_finite(F), a, st, eq_subst_r(λ (j: ℕ) => GridCell(F, x, F.span, j, st), GridCell::bit_zero(k, n, q), p)),
         i + 1 =>
-            λ (q: k + k + Succ(i) = n, hi: Succ(i) < 2) => cell_past_mid(F, x, st, eq_subst_r(λ (j: ℕ) => GridCell(F, x, F.span, j, st), cell_bit_one(k, n, i, q, hi), p)),
+            λ (q: k + k + Succ(i) = n, hi: Succ(i) < 2) => GridCell::past_mid(F, x, st, eq_subst_r(λ (j: ℕ) => GridCell(F, x, F.span, j, st), GridCell::bit_one(k, n, i, q, hi), p)),
     }
 }
 
 // Failure of canonicality in a normalized cell can only be above the
 // truncated top, or in a binade strictly above the largest exponent.
-theorem cell_large_binade(
+theorem GridCell::large_binade(
     F: Format, k, b: ℕ,
     low: b = 0 ∨ fhalf(F) <= k,
     high: F.span < b,
 ): mul(Succ(max_mag(F)), pow(2, F.span)) <= mul(k, pow(2, b)) {
     let a := pow(2, F.span);
     let t := mul(fhalf(F), pow(2, Succ(F.span)));
-    le_trans(mul(Succ(max_mag(F)), a), t, mul(k, pow(2, b)), le_cast(mul(Succ(max_mag(F)), a), mul(Succ(max_mag(F)), a), mul(ftop(F), a), t, Refl(), fbinade_top(F.frac, F.span), mul_le_mono_r(a, Succ(max_mag(F)), ftop(F), max_mag_bounds(F).right)), mul_le_mono(fhalf(F), k, pow(2, Succ(F.span)), pow(2, b), eft_normal_mag(F.span, b, fhalf(F), k, high, low), pow_le_pow_r(2, Succ(F.span), b, two_positive, high)))
+    le_trans(mul(Succ(max_mag(F)), a), t, mul(k, pow(2, b)), le_cast(mul(Succ(max_mag(F)), a), mul(Succ(max_mag(F)), a), mul(ftop(F), a), t, Refl(), fbinade_top(F.frac, F.span), mul_le_mono_r(a, Succ(max_mag(F)), ftop(F), max_mag_bounds(F).right)), mul_le_mono(fhalf(F), k, pow(2, Succ(F.span)), pow(2, b), Eft::normal_mag(F.span, b, fhalf(F), k, high, low), pow_le_pow_r(2, Succ(F.span), b, two_positive, high)))
 }
 
-theorem cell_large_units(
+theorem GridCell::large_units(
     F: Format, k, b: ℕ,
     low: b = 0 ∨ fhalf(F) <= k,
     hi: k < ftop(F),
@@ -1892,14 +1894,14 @@ theorem cell_large_units(
 ): mul(Succ(max_mag(F)), pow(2, F.span)) <= mul(k, pow(2, b)) {
     match nat_le_dec(b, F.span) {
         Inl(h) =>
-            mul_le_mono(Succ(max_mag(F)), k, pow(2, F.span), pow(2, b), lt_of_not_le(max_mag(F), k, λ (p: k <= max_mag(F)) => no(canonical_intro(F, k, b, hi, h, cell_low_bit(b, fhalf(F), k, low), p))), pow_le_pow_r(2, F.span, b, two_positive, cell_at_end(F, k, b, low, hi, no))),
-        Inr(h) => cell_large_binade(F, k, b, low, lt_of_not_le(F.span, b, h)),
+            mul_le_mono(Succ(max_mag(F)), k, pow(2, F.span), pow(2, b), lt_of_not_le(max_mag(F), k, λ (p: k <= max_mag(F)) => no(canonical_intro(F, k, b, hi, h, GridCell::low_ok(b, fhalf(F), k, low), p))), pow_le_pow_r(2, F.span, b, two_positive, GridCell::at_end(F, k, b, low, hi, no))),
+        Inr(h) => GridCell::large_binade(F, k, b, low, lt_of_not_le(F.span, b, h)),
     }
 }
 
-theorem cell_double_next(m: ℕ): Succ(m + m) < Succ(m) + Succ(m) { by omega }
+theorem GridCell::double_next(m: ℕ): Succ(m + m) < Succ(m) + Succ(m) { by omega }
 
-theorem cell_large_count(
+theorem GridCell::large_count(
     F: Format, b, n: ℕ,
     h: mul(Succ(max_mag(F)), pow(2, F.span)) <= mul(n.half(), pow(2, b)),
 ): ovf_h(F) < mul(n, pow(2, b)) {
@@ -1907,43 +1909,45 @@ theorem cell_large_count(
     let s := pow(2, F.span);
     let a := mul(Succ(m) + Succ(m), s);
     let t := mul(n.half() + n.half(), pow(2, b));
-    lt_of_lt_of_le(ovf_h(F), a, mul(n, pow(2, b)), tie_scale_lt(Succ(m + m), Succ(m) + Succ(m), s, pow_two_pos(F.span), cell_double_next(m)), le_trans(a, t, mul(n, pow(2, b)), le_cast(cell_H(Succ(m), F.span), a, cell_H(n.half(), b), t, cell_H_dbl(Succ(m), F.span), cell_H_dbl(n.half(), b), mul_le_mono_r(2, mul(Succ(m), s), mul(n.half(), pow(2, b)), h)), mul_le_mono_r(pow(2, b), n.half() + n.half(), n, half_add_le(n))))
+    lt_of_lt_of_le(ovf_h(F), a, mul(n, pow(2, b)), tie_scale_lt(Succ(m + m), Succ(m) + Succ(m), s, pow_two_pos(F.span), GridCell::double_next(m)), le_trans(a, t, mul(n, pow(2, b)), le_cast(GridCell::H(Succ(m), F.span), a, GridCell::H(n.half(), b), t, GridCell::H_dbl(Succ(m), F.span), GridCell::H_dbl(n.half(), b), mul_le_mono_r(2, mul(Succ(m), s), mul(n.half(), pow(2, b)), h)), mul_le_mono_r(pow(2, b), n.half() + n.half(), n, half_add_le(n))))
 }
 
-theorem cell_left_le(F: Format, x: Rat, b, n: ℕ, st: Bool): GridCell(F, x, b, n, st) → rLe(cell_end(F, b, n), x) {
-    let v := cell_end(F, b, n);
+theorem GridCell::left_le(F: Format, x: Rat, b, n: ℕ, st: Bool):
+    GridCell(F, x, b, n, st) → rLe(GridCell::end(F, b, n), x)
+{
+    let v := GridCell::end(F, b, n);
     match st {
         false => λ (a: rSame(x, v)) => le_of_same(v, x, same_sym(x, v, a)),
         true => λ (a: GridCell(F, x, b, n, true)) => rle_of_lt(v, x, a.left),
     }
 }
 
-theorem cell_outside(
+theorem GridCell::outside(
     F: Format, x: Rat, b, n: ℕ, st: Bool,
     low: b = 0 ∨ fhalf(F) <= n.half(),
     hi: n.half() < ftop(F),
     no: Truth(canonical(F, n.half(), b)) → Empty,
     a: GridCell(F, x, b, n, st),
 ): rLt(ovf(F), x) {
-    rlt_of_lt_of_le(ovf(F), cell_end(F, b, n), x, fgrid_lt(F, OfNat(ovf_h(F)), OfNat(mul(n, pow(2, b))), cell_large_count(F, b, n, cell_large_units(F, n.half(), b, low, hi, no))), cell_left_le(F, x, b, n, st, a))
+    rlt_of_lt_of_le(ovf(F), GridCell::end(F, b, n), x, fgrid_lt(F, OfNat(ovf_h(F)), OfNat(mul(n, pow(2, b))), GridCell::large_count(F, b, n, GridCell::large_units(F, n.half(), b, low, hi, no))), GridCell::left_le(F, x, b, n, st, a))
 }
 
-theorem cell_finite_result(
+theorem GridCell::finite_result(
     F: Format, m: Mode, x: Rat, b, n: ℕ, st: Bool,
     p: GridCell(F, x, b, n, st),
     ok: Truth(canonical(F, n.half(), b)), u: Finite(F),
-    e: fH(F, u) = OfNat(cell_H(Succ(n.half()), b)),
+    e: fH(F, u) = OfNat(GridCell::H(Succ(n.half()), b)),
 ): RoundsTo(F, m, x, in_cell(F, m, Finite::mk(false, n.half(), b, ok), Some(u), low_bit(n), st)) {
     let k := n.half();
     let d := Finite::mk::<F>(false, k, b, ok);
-    let l := cell_end(F, b, k + k);
-    let c := cell_end(F, b, Succ(k + k));
-    let a := cell_val(F, k, b, d, Refl());
-    let z := cell_upper_val(F, k, b, u, e);
-    finite_cell_correct(F, m, x, c, d, u, cell_adjacent(F, k, b, ok, u, e), le_of_same_r(rzero(), l, fval(F, d), a, cell_end_nn(F, b, k + k)), cell_mid_value(F, b, k + k, d, u, a, z), low_bit(n), st, cell_finite_region(F, k, b, n, x, d, u, a, z, st, p, low_bit(n), half_parts(n), low_bound(n)))
+    let l := GridCell::end(F, b, k + k);
+    let c := GridCell::end(F, b, Succ(k + k));
+    let a := GridCell::val(F, k, b, d, Refl());
+    let z := GridCell::upper_val(F, k, b, u, e);
+    finite_cell_correct(F, m, x, c, d, u, GridCell::adjacent(F, k, b, ok, u, e), le_of_same_r(rzero(), l, fval(F, d), a, GridCell::end_nn(F, b, k + k)), GridCell::mid_value(F, b, k + k, d, u, a, z), low_bit(n), st, GridCell::finite_region(F, k, b, n, x, d, u, a, z, st, p, low_bit(n), half_parts(n), low_bound(n)))
 }
 
-theorem cell_last_result(
+theorem GridCell::last_result(
     F: Format, m: Mode, x: Rat, b, n: ℕ, st: Bool,
     p: GridCell(F, x, b, n, st),
     ok: Truth(canonical(F, n.half(), b)),
@@ -1953,11 +1957,12 @@ theorem cell_last_result(
     let d := Finite::mk::<F>(false, k, b, ok);
     let a := eq_subst_r(λ (j: ℕ) => GridCell(F, x, j, n, st), e.right, p);
     let q := eq_subst_r(λ (j: ℕ) => j + j + low_bit(n) = n, e.left, half_parts(n));
-    let h := last_cell_correct(F, m, x, low_bit(n), st, cell_last_region(F, n, x, st, a, low_bit(n), q, low_bound(n)));
+    let h :=
+        last_cell_correct(F, m, x, low_bit(n), st, GridCell::last_region(F, n, x, st, a, low_bit(n), q, low_bound(n)));
     eq_subst_r(λ (f: Finite(F)) => RoundsTo(F, m, x, in_cell(F, m, f, None, low_bit(n), st)), finite_ext(F, max_finite(F), d, Refl(), nflip(e.left), nflip(e.right)), h)
 }
 
-theorem cell_valid_result(
+theorem GridCell::valid_result(
     F: Format, m: Mode, x: Rat, b, n: ℕ, st: Bool,
     p: GridCell(F, x, b, n, st),
     ok: Truth(canonical(F, n.half(), b)), o: Option<Finite(F)>,
@@ -1966,12 +1971,12 @@ theorem cell_valid_result(
         → RoundsTo(F, m, x, in_cell(F, m, Finite::mk(false, n.half(), b, ok), o, low_bit(n), st))
 {
     match o {
-        Some(u) => cell_finite_result(F, m, x, b, n, st, p, ok, u),
-        None => cell_last_result(F, m, x, b, n, st, p, ok),
+        Some(u) => GridCell::finite_result(F, m, x, b, n, st, p, ok, u),
+        None => GridCell::last_result(F, m, x, b, n, st, p, ok),
     }
 }
 
-theorem cell_dispatch(
+theorem GridCell::dispatch(
     F: Format, m: Mode, x: Rat, b, n: ℕ, st: Bool,
     low: b = 0 ∨ fhalf(F) <= n.half(),
     hi: n.half() < ftop(F),
@@ -1986,27 +1991,27 @@ theorem cell_dispatch(
 }) {
     match dec {
         Inl(ok) =>
-            cell_valid_result(F, m, x, b, n, st, p, ok, float_after(F, n.half(), b), cell_after(F, n.half(), b, ok)),
-        Inr(no) => past_cell_correct(F, m, x, cell_outside(F, x, b, n, st, low, hi, no, p)),
+            GridCell::valid_result(F, m, x, b, n, st, p, ok, float_after(F, n.half(), b), GridCell::after(F, n.half(), b, ok)),
+        Inr(no) => past_cell_correct(F, m, x, GridCell::outside(F, x, b, n, st, low, hi, no, p)),
     }
 }
 
-theorem round_cell_correct(
+theorem Round::cell_correct(
     F: Format, m: Mode, x: Rat, b, n: ℕ, st: Bool,
     low: b = 0 ∨ fhalf(F) <= n.half(),
     hi: n.half() < ftop(F),
     p: GridCell(F, x, b, n, st),
 ): RoundsTo(F, m, x, round_cell(F, m, b, n, st)) {
-    cell_dispatch(F, m, x, b, n, st, low, hi, p, ftruth_dec(canonical(F, n.half(), b)))
+    GridCell::dispatch(F, m, x, b, n, st, low, hi, p, ftruth_dec(canonical(F, n.half(), b)))
 }
 
-theorem round_at_correct(F: Format): RoundAtCorrect(F) { round_at_of_cell(F, round_cell_correct(F)) }
+theorem Round::at_correct(F: Format): RoundAtCorrect(F) { Round::at_of_cell(F, Round::cell_correct(F)) }
 
-theorem round_signed_evidence(
+theorem Round::signed_evidence(
     F: Format, m: Mode, x: Rat, n: Bool, h: ℕ, st: Bool,
     a: SignedApprox(F, x, n, h, st),
 ): RoundAtEvidence(F, m, x, n, h, isub(qmin(F), OfNat(1)), st) {
-    round_signed_of_at(F, round_at_correct(F), m, x, n, h, st, a)
+    Round::signed_of_at(F, Round::at_correct(F), m, x, n, h, st, a)
 }
 
 theorem rounded_box_valid(
@@ -2017,23 +2022,23 @@ theorem rounded_box_valid(
     rounded_endpoints(F, m, x, w.lo, w.hi, r, pick, w.lower, w.upper, w.result, w.agree, ok)
 }
 
-theorem round_real_correct(
+theorem Round::real_correct(
     F: Format, m: Mode, e: Enclosed, tries: ℕ, r: Float(F),
-    h: round_real(F, m, e, tries) = Some(r),
+    h: Round::real(F, m, e, tries) = Some(r),
 ): RoundsToReal(F, m, e.x, r) {
-    rounded_box_valid(F, m, e.x, r, round_dyadic(F, m), λ (d: Dyadic) => round_dyadic_of_at(F, round_at_correct(F), m, d).valid, round_real_box(F, m, e, tries, r, h))
+    rounded_box_valid(F, m, e.x, r, round_dyadic(F, m), λ (d: Dyadic) => Round::dyadic_of_at(F, Round::at_correct(F), m, d).valid, Round::real_box(F, m, e, tries, r, h))
 }
 
-theorem round_signed_as_at(F: Format, m: Mode, n: Bool, h: ℕ, st: Bool):
+theorem Round::signed_as_at(F: Format, m: Mode, n: Bool, h: ℕ, st: Bool):
     round_signed(F, m, n, h, st) = round_at(F, m, n, h, isub(qmin(F), OfNat(1)), st)
 {
     Refl()
 }
 
-theorem round_signed_correct(
+theorem Round::signed_correct(
     F: Format, m: Mode, x: Rat, n: Bool, h: ℕ, st: Bool,
     a: SignedApprox(F, x, n, h, st),
 ): RoundsTo(F, m, x, round_signed(F, m, n, h, st)) {
-    rw(round_signed_as_at(F, m, n, h, st));
-    round_signed_evidence(F, m, x, n, h, st, a).valid
+    rw(Round::signed_as_at(F, m, n, h, st));
+    Round::signed_evidence(F, m, x, n, h, st, a).valid
 }
