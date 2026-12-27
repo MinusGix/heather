@@ -5,7 +5,7 @@ import std::finite::compare;
 import std::tactic::ground;
 
 // The answer can be used at once. There is no test at `xs[i]`, and nobody has to say that `i` is inside.
-fn List::find<A: Compare>(xs: List<A>, x: A) → Option<Index(xs)> {
+fn List::index_of<A: Compare>(xs: List<A>, x: A) → Option<Index(xs)> {
     for i in xs.len() {
         if xs[i] = x {
             return Some(Index::of(xs, i));
@@ -15,7 +15,7 @@ fn List::find<A: Compare>(xs: List<A>, x: A) → Option<Index(xs)> {
 }
 
 fn replace<A: Compare>(xs: List<A>, x, y: A) → List<A> {
-    match xs.find(x) {
+    match xs.index_of(x) {
         Some(i) => xs.replace(i.at, y),
         None => xs,
     }
@@ -25,7 +25,7 @@ theorem replaces: replace([4, 7, 9], 7, 1) = [4, 1, 9] { Refl() }
 
 // The list grows between the search and the change. `i` is a place in `xs`, and `now[…]` wants one in the new list.
 fn grow_and_replace<A: Compare>(xs: List<A>, x, y, new: A) → List<A> {
-    match xs.find(x) {
+    match xs.index_of(x) {
         Some(i) => {
             let mut now := xs ++ [new];
             now := now.insert_at(Gap::of(now, 0), new);

@@ -31,7 +31,7 @@ The bars `∥…∥` say that it doesn't matter which proof it is. So two indice
 
 ```heather
 fn grow_and_replace<A: Compare>(xs: List<A>, x, y, new: A) → List<A> {
-    match xs.find(x) {
+    match xs.index_of(x) {
         Some(i) => {
             let mut now := xs ++ [new];
             now := now.insert_at(Gap::of(now, 0), new);
