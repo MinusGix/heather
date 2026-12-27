@@ -1,0 +1,496 @@
+// A whole program: Linux starts it, it runs one routine, and then it asks for its end.
+//
+// The routine is lent things of the outside, and gives them back. So it is an ordinary
+// function from the things before to the things afterwards. If it wants some, it also gets
+// memory: a row of words, with anything in it (`room`). Here its bytes are put behind a few
+// instructions that call it, and what the program asks Linux for is what the function says,
+// for all answers.
+//
+//   main_program   the program, and `main_ok` the tests that it has to pass
+//   main_walks     from the first instruction to the end of the program
+//   main_works     the same for a program that Linux starts
+//
+// docs/native/compiler-design.md, section 10, "System calls", explains it.
+import std::core;
+import std::core::loop;
+import std::data::bitvec::core;
+import std::data::list::list;
+import std::num::nat;
+import std::tactic::bv_decide;
+import std::world::thing;
+import x86::Arith::Scalar;
+import x86::Base::Bits;
+import x86::Base::Size;
+import x86::Config::Feature;
+import x86::State::Regs;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Syntax::General;
+import x86::Syntax::General::{ Sign };
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::Thread::Asm;
+import x86::Thread::Bytes;
+import x86::Thread::Calls;
+import x86::Thread::Encoded;
+import x86::Thread::Ends::{ Views };
+import x86::Thread::Image;
+import x86::Thread::Linux;
+import x86::Thread::More;
+import x86::Thread::Operands::{ none_some };
+import x86::Thread::Outside;
+import x86::Thread::Pieces;
+import x86::Thread::Path;
+import x86::Thread::Placed;
+import x86::Thread::Proceeds;
+import x86::Thread::Program;
+import x86::Thread::Ranges::{ Range };
+import x86::Thread::Start;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::SysCall;
+import x86::Thread::SystemCalls;
+import x86::Thread::Tree;
+import x86::Thread::View;
+import x86::Thread::View::{ View };
+import x86::Thread::WholeRun;
+import native::table;
+import native::value;
+import native::outside;
+import native::code;
+import native::program;
+import native::arguments;
+import native::machine::arguments;
+import native::machine::arrives;
+import native::machine::alone;
+import native::machine::called;
+import native::machine::called_back;
+import native::machine::callee::{ Native::nowhere };
+import native::machine::compiled;
+import native::machine::convention;
+import native::machine::encoded;
+import native::machine::finished;
+import native::machine::frame;
+import native::machine::given_right;
+import native::machine::ins;
+import native::machine::laid;
+import native::machine::offsets;
+import native::machine::landed;
+import native::machine::constants;
+import native::machine::place;
+import native::machine::program;
+import native::machine::room;
+import native::machine::routine;
+import native::machine::row;
+import native::machine::select;
+import native::machine::shows;
+import native::machine::stack;
+import native::machine::last_text;
+import native::machine::main_reserve;
+import native::machine::waits;
+import native::machine::x86;
+
+namespace Native {
+    // ## What the routine is lent
+
+    fn lent_types(ks: List<Lent>) → List<Ty> { ks.map(Ty::thing) }
+
+    // The arguments are the stack: its address, and its bytes from there on.
+    fn args_types(args: Bool, ks: List<Lent>) → List<Ty> {
+        match args {
+            false => lent_types(ks),
+            true => [Ty::word(Width::w64), Ty::buffer(Width::w8), ..lent_types(ks)],
+        }
+    }
+
+    // The same behind two rows. The address is in the second one.
+    fn stack_types(args: Bool, ks: List<Lent>) → List<Ty> {
+        match args {
+            false => lent_types(ks),
+            true => [Ty::buffer(Width::w8), ..lent_types(ks)],
+        }
+    }
+
+    // Its memory comes first, if it has some, and then the arguments.
+    fn main_params(r: Room, ks: List<Lent>) → List<Ty> {
+        match r.count {
+            0 => args_types(r.args, ks),
+            _ + 1 => [Ty::buffer(r.width), ..match r.behind {
+                0 => args_types(r.args, ks),
+                _ + 1 => [Ty::buffer(Width::w8), ..stack_types(r.args, ks)],
+            }],
+        }
+    }
+
+    // What a program finds in memory: zeros in its own (`xs`), and on the stack the words that it was started with, `texts`: its name and its arguments.
+    struct Filled(r: Room, texts: List<List<Byte>>) {
+        xs: List<BitVec(bits(r.width))>,
+        long: xs.len() = r.count,
+        zeros: xs = List::replicate(r.count, 0),
+        from: BitVec(64),
+        stack: List<BitVec(8)>,
+        few: stack.len() < pow(2, 64),
+        has: Arguments::words(from, stack) = texts,
+        // The second row: the address, if it keeps one, and then zeros.
+        second: List<BitVec(8)>,
+        second_long: second.len() = r.second(),
+        kept: r.keeps_address() → Arguments::word(second, 0) = from,
+        blank: List::drop(second, r.address_size()) = List::replicate(r.blank_size(), 0),
+    }
+
+    // It gives back what it was lent. Before that comes the exit status, if it says one.
+    fn back_types(status: Bool, ks: List<Lent>) → List<Ty> {
+        match status {
+            true => [Ty::word(Width::w8), ..lent_types(ks)],
+            false => lent_types(ks),
+        }
+    }
+
+    fn main_routine(name: ℕ, r: Room, ks: List<Lent>, status: Bool) → Routine {
+        Routine::mk(name, main_params(r, ks), [back_types(status, ks)])
+    }
+
+    fn things_back(status: Bool, ks: List<Lent>) → Vals(back_types(status, ks)) → Vals(lent_types(ks)) {
+        match status {
+            true => λ r => r.snd,
+            false => λ r => r,
+        }
+    }
+
+    // A program that says nothing about it ends well.
+    fn status_back(status: Bool, ks: List<Lent>) → Vals(back_types(status, ks)) → BitVec(8) {
+        match status {
+            true => λ r => r.fst,
+            false => λ _ => bv(0, 8),
+        }
+    }
+
+    // The things as they are now.
+    fn lent_from(o: World, ks: List<Lent>) → Vals(lent_types(ks)) {
+        match ks {
+            [] => (),
+            [k, .._] with (rest) => (k.at_first()(o.thing(k.about())), rest),
+        }
+    }
+
+    fn args_given(
+        args: Bool,
+        ks: List<Lent>,
+        from: BitVec(64),
+        stack: List<BitVec(8)>,
+        o: World,
+    ) → Vals(args_types(args, ks)) {
+        match args {
+            false => lent_from(o, ks),
+            true => (from, (stack, lent_from(o, ks))),
+        }
+    }
+
+    fn stack_given(args: Bool, ks: List<Lent>, stack: List<BitVec(8)>, o: World) → Vals(stack_types(args, ks)) {
+        match args {
+            false => lent_from(o, ks),
+            true => (stack, lent_from(o, ks)),
+        }
+    }
+
+    fn main_given(
+        r: Room,
+        ks: List<Lent>,
+        { texts: List<List<Byte>> },
+        m: Filled(r, texts),
+        o: World,
+    ) → Vals(main_params(r, ks)) {
+        match r.count {
+            0 => args_given(r.args, ks, m.from, m.stack, o),
+            _ + 1 => (m.xs, match r.behind {
+                0 => args_given(r.args, ks, m.from, m.stack, o),
+                _ + 1 => (m.second, stack_given(r.args, ks, m.stack, o)),
+            }),
+        }
+    }
+
+    // The things are these.
+    fn Are(ks: List<Lent>) → Vals(lent_types(ks)) → World → Sort {
+        match ks {
+            [] => λ _ _ => Unit,
+            [k, .._] with (rest) => λ vs o => (o.thing(k.about()) = k.thing()(vs.fst)) × rest(vs.snd, o),
+        }
+    }
+
+    theorem first_thing(k: Lent, t: Thing): t = k.thing()(k.at_first()(t)) {
+        match k {
+            memory => Refl(),
+            _ => Refl(),
+        }
+    }
+
+    theorem are_lent(o: World, ks: List<Lent>): Are(ks)(lent_from(o, ks))(o) {
+        match ks {
+            [] => (),
+            [k, .._] with (ih) => (first_thing(k, _), ih),
+        }
+    }
+
+    theorem Lent::lies_thing(
+        at_: ℕ → Range, k: Lent, v: k.Val(), m: Memory,
+        h: Lent::Lies(at_, k)(v)(m),
+    ): m.world.thing(k.about()) = k.thing()(v) {
+        match k {
+            memory => h.thing,
+            _ => h,
+        }
+    }
+
+    // At the start there are no words, and that needs nothing.
+    theorem Lent::lies_first(
+        at_: ℕ → Range, k: Lent,
+        grows: k = Lent::memory → Grows(at_),
+        m: Memory,
+    ): Lent::Lies(at_, k)(k.at_first()(m.world.thing(k.about())))(m) {
+        match k {
+            memory =>
+                SpaceLies::mk(grows(Refl()), Refl(), by omega, Lies::mk(by omega, λ _ no => match (by omega: False) {}, λ _ no => match (by omega: False) {}), λ _ no => match (by omega: False) {}),
+            _ => Refl(),
+        }
+    }
+
+    // The program can get memory if it is lent that.
+    fn CanGrow(ks: List<Lent>, at_: ℕ → Range) → Sort {
+        match ks {
+            [] => Unit,
+            [k, .._] with (Rest) => (k = Lent::memory → Grows(at_)) × Rest,
+        }
+    }
+
+    // A thing is no word and has no area, so a parameter of this kind says just that.
+    theorem lent_params(area: ℕ → Range, ks: List<Lent>, grows: CanGrow(ks, area)):
+        (base: ℕ)
+            → (areas: List<ℕ>)
+            → (s: Mach)
+            → ParamsAt(area, lent_types(ks))(lent_from(s.mem.world, ks))(base)(areas)(s)
+    {
+        match ks {
+            [] => λ _ _ _ => (),
+            [k, .._] with (ih) =>
+                λ base areas s => ((Refl(), Lent::lies_first(area, k, grows.fst, s.mem)), ih(grows.snd, base + 0, areas, s)),
+        }
+    }
+
+    theorem can_grow(ks: List<Lent>, at_: ℕ → Range, h: Grows(at_)): CanGrow(ks, at_) {
+        match ks {
+            [] => (),
+            [_, .._] with (rest) => (λ _ => h, rest),
+        }
+    }
+
+    theorem params_lent(area: ℕ → Range, ks: List<Lent>):
+        (vs: Vals(lent_types(ks)))
+            → (base: ℕ)
+            → (areas: List<ℕ>)
+            → (s: Mach)
+            → ParamsAt(area, lent_types(ks))(vs)(base)(areas)(s)
+            → Are(ks)(vs)(s.mem.world)
+    {
+        match ks {
+            [] => λ _ _ _ _ _ => (),
+            [k, .._] with (ih) =>
+                λ vs base areas s h => (Lent::lies_thing(area, k, vs.fst, s.mem, h.fst.snd), ih(vs.snd, base + 0, areas, s, h.snd)),
+        }
+    }
+
+    // The low byte of a register is the status.
+    fn SaysStatus(status: Bool, x: Bits(64), is_: BitVec(8)) → Sort {
+        match status {
+            true => low_part(Width::w8, x) = is_,
+            false => is_ = bv(0, 8),
+        }
+    }
+
+    // The only way back.
+    theorem way_lent(
+        area: ℕ → Range, ks: List<Lent>, status: Bool, r: Vals(back_types(status, ks)), few, l: ℕ, s: Mach,
+        h: AtLabel(area, [back_types(status, ks)])(Inl(r))(λ _ => Way::mk(0, few, []))(l)(s),
+    ): Are(ks)(things_back(status, ks)(r))(s.mem.world) × SaysStatus(status, s.at(0), status_back(status, ks)(r)) {
+        match l {
+            0 => match status {
+                true => (params_lent(area, ks)(r.snd, _, _, s, h.snd), h.fst),
+                false => (params_lent(area, ks)(r, _, _, s, h), Refl()),
+            },
+            _ + 1 => match h {},
+        }
+    }
+
+    // ## The end of the routine
+
+    // The things that it was lent are as it says, and all others are as they were.
+    struct Ended(ks: List<Lent>, may: ℕ → Bool, after: Vals(lent_types(ks)), o, p: World) {
+        are: Are(ks)(after)(p),
+        kept: (k: Lent) → may(k.area()) = false → p.thing(k.about()) = o.thing(k.about()),
+        others: (i: About) → Unlent(i) → p.thing(i) = o.thing(i),
+    }
+
+    // ## A frame on the stack of a new program
+
+    // `n` words are free, and the last one of them gets the address to return to.
+    fn free_words(v: View, n: ℕ) → Range { Range::mk(v.gpr.rsp + Asm::back(8 * n), 8 * n) }
+
+    theorem top_again(sp: Linear, n: ℕ): BitVec::add(sp + Asm::back(8 * n), BitVec::of_nat(8 * n)) = sp {
+        rw(Asm::back);
+        by bv_decide
+    }
+
+    // What comes after the call of the routine: `exit_group`. The status
+    // is what the routine returns, which has one byte, or 0.
+    fn end_code(status: Bool) → List<AsmLine> {
+        match status {
+            true =>
+                [asm([0x0F, 0xB6, 0xF8], Instr::move(x86::Syntax::General::Move::extend(Sign::unsigned, Size16Up::b32, Gpr::rdi, Size32Down::b8, RegMem::reg(at_reg(Size::b8, 0))))), asm([0xB8, 0xE7, 0x00, 0x00, 0x00], Asm::movImm(Size::b32, Gpr::rax, 231)), asm([0x0F, 0x05], SysCall::instr)],
+            false =>
+                [asm([0xB8, 0xE7, 0x00, 0x00, 0x00], Asm::movImm(Size::b32, Gpr::rax, 231)), asm([0x31, 0xFF], Asm::alu(AluOp::xor, Size::b32, Gpr::rdi, Gpr::rdi)), asm([0x0F, 0x05], SysCall::instr)],
+        }
+    }
+
+    // The system call is so many bytes after its start.
+    fn end_call(status: Bool) → ℕ { if status { 8 } else { 7 } }
+
+    // SYSCALL, and what the target has.
+    fn main_features → List<Feature> { [Feature::syscall, ..Target::usual.features()] }
+
+    theorem end_right(status: Bool): Code::RightWith(main_features, end_code(status)) {
+        match status {
+            true => Code::encoded(main_features, end_code(true), Refl()),
+            false => Code::encoded(main_features, end_code(false), Refl()),
+        }
+    }
+
+    // The thread is at the first instruction, `la`. The compiled program starts at `base`, with
+    // its constants. There is stack for the routine and for `below` words more.
+    struct EntryStub(own: Rights, o: Layout, base, la: Linear, f: Routine, status: Bool, by_: Bits(64), v: View) {
+        at_: v.rip = la,
+        call: Lines(own, la, [call_line(by_)]),
+        goes: past_lines(la, [call_line(by_)]).add(by_) = after_bytes(base, o.start(f)),
+        low: Low(after_bytes(base, o.start(f))),
+        back: Low(past_lines(la, [call_line(by_)])),
+        end: x86::Thread::Program::Program(own, past_lines(la, [call_line(by_)]), end_code(status)),
+        // The status is in RAX.
+        first: status = true → nth_place(o.conv(f).results)(0) = 0,
+        // It doesn't expect an argument on the stack.
+        plain: o.conv(f).over = 0,
+    }
+
+    struct StackRoom(own: Rights, words: ℕ, v: View) {
+        sound: Rights::Sound(own),
+        offers: Target::usual.Offered(own.features),
+        writes: own.Writes(free_words(v, words)),
+        small: 8 * words < pow(2, 31),
+    }
+
+    struct LoadedConstants(own: Rights, o: Layout, base: Linear, v: View) {
+        code: own.Holds(base, o.constants),
+        text: Linux::Text(own, v.mem, base, o.constants),
+        few: o.constants.len() < pow(2, 64),
+        before: Range::mk(base, o.constants.len()).Apart(later_range),
+        no_code: (a: Linear) → later_range.Has(a) → own.code(a) = None,
+    }
+
+    struct Begun(own: Rights, o: Layout, base, la: Linear, f: Routine, status: Bool, below: ℕ, by_: Bits(64), v: View) {
+        stub: EntryStub(own, o, base, la, f, status, by_, v),
+        stack: StackRoom(own, below + Succ(o.slots(f)), v),
+        constants: LoadedConstants(own, o, base, v),
+    }
+
+    fn main_frame(
+        { own: Rights },
+        { o: Layout },
+        { base, la: Linear },
+        { f: Routine },
+        { status: Bool },
+        { below: ℕ },
+        { by_: Bits(64) },
+        { v: View },
+        h: Begun(own, o, base, la, f, status, below, by_, v),
+    ) → Frame(own) {
+        let low := v.gpr.rsp + Asm::back(8 * (below + Succ(o.slots(f))));
+        Frame::mk(h.stack.sound, h.stack.offers, low, below, low.add(BitVec::of_nat(8 * below)), Refl(), Succ(o.slots(f)), h.stack.writes, h.stack.small, v.kept, true, v.flags.df)
+    }
+
+    // The call puts the address to return to in the last slot.
+    theorem main_down(
+        { own: Rights }, { o: Layout }, { base, la: Linear }, { f: Routine }, { status: Bool }, { below: ℕ },
+        { by_: Bits(64) }, { v: View }, h: Begun(own, o, base, la, f, status, below, by_, v),
+    ): slot_at(main_frame(h), o.slots(f)) = v.down() {
+        let n := o.slots(f);
+        let low := v.gpr.rsp + Asm::back(8 * (below + Succ(n)));
+        have top1: low + bv(8 * (below + n), 64) + bv(8, 64) = v.gpr.rsp := {
+            rw(Linear::plus_plus(low, 8 * (below + n), 8), (by omega: 8 * (below + n) + 8 = 8 * (below + Succ(n))), top_again(v.gpr.rsp, below + Succ(n)));
+            Refl()
+        };
+        have top: v.gpr.rsp = low + bv(8 * (below + n), 64) + bv(8, 64) := top1.symm;
+        have lhs: low + bv(8 * below, 64) + bv(8 * n, 64) = low + bv(8 * (below + n), 64) := {
+            rw(Linear::plus_plus(low, 8 * below, 8 * n), (by omega: 8 * below + 8 * n = 8 * (below + n)));
+            Refl()
+        };
+        have f_rhs: (x: Linear) → x = low + bv(8 * (below + n), 64) + bv(8, 64) → x + bv(8, 64).neg() = low + bv(8 * (below + n), 64) :=
+            λ x e => { rw(e, BitVec::add_add_neg(low + bv(8 * (below + n), 64), bv(8, 64))); Refl() };
+        lhs.trans(f_rhs(v.gpr.rsp, top).symm)
+    }
+
+    theorem one_less(i, n: ℕ, h: Succ(i) < Succ(n)): i < n { by omega }
+
+    // Nobody can write to the code, and the constants are in it.
+    theorem held_at(own: Rights, xs: List<Byte>):
+        (la: Linear) → own.Holds(la, xs) → ∀ i < xs.length(), ∃ b: Byte, own.code(la.add(BitVec::of_nat(i))) = Some(b)
+    {
+        match xs {
+            [] => λ _ _ i bad => match (by omega: False) {},
+            [x, ..xs] with (ih) => λ la h i below_ => match i {
+                0 => ⟨x, {
+                    have pz: la.add(0) = la := Linear::plus_zero(la);
+                    rw(pz);
+                    h.fst
+                }⟩,
+                i + 1 => {
+                    let r := ih(la.add(BitVec::of_nat(1)), h.snd, i, by omega);
+                    have st: la.add(BitVec::of_nat(1)).add(BitVec::of_nat(i)) = la.add(BitVec::of_nat(Succ(i))) :=
+                        Linear::step(la, i);
+                    ⟨r.witness, { rw(-st); r.proof }⟩
+                },
+            },
+        }
+    }
+
+    theorem code_fixed(
+        own: Rights,
+        sound: Rights::Sound(own),
+        la: Linear, xs: List<Byte>,
+        h: own.Holds(la, xs),
+        a: Linear,
+        in_: Range::mk(la, xs.length()).Has(a),
+        bad: own.writes(a),
+    ): False {
+        let ⟨_, rp⟩ := held_at(own, xs)(la, h, a.sub(la).to_nat(), in_);
+        have rc: la.add(BitVec::of_nat(a.sub(la).to_nat())) = a := Linear::reach(la, a);
+        rw(rc) in rp;
+        none_some(sound.fixedCode(a, bad).symm.trans(rp))
+    }
+
+    theorem text_is({ own: Rights }, m: Bytewise, xs: List<Byte>):
+        (la: Linear) → Linux::Text(own, m, la, xs) → ∀ i < xs.length(), m(la.add(BitVec::of_nat(i))) = word_at(xs, i)
+    {
+        match xs {
+            [] => λ _ _ i bad => match (by omega: False) {},
+            [x, ..xs] with (ih) => λ la h i below_ => match i {
+                0 => {
+                    have pz: la.add(0) = la := Linear::plus_zero(la);
+                    rw(pz);
+                    h.fst.snd
+                },
+                i + 1 => {
+                    have st: la.add(BitVec::of_nat(1)).add(BitVec::of_nat(i)) = la.add(BitVec::of_nat(Succ(i))) :=
+                        Linear::step(la, i);
+                    rw(-st);
+                    ih(la.add(BitVec::of_nat(1)), h.snd, i, by omega)
+                },
+            },
+        }
+    }
+}

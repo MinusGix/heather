@@ -96,7 +96,7 @@ namespace Native::Standalone {
                 have kept: promise(command.words(), o, r) := keeps.returns(o, command.words(), m).proof.right;
                 let fits :=
                     fits_main_after(self.lent, self.status, λ _ => r, _, t.snd.snd.snd, answers, o_start, if_res, if_no, others);
-                native::machine::main::Native::Fits::mk(λ o2 p before ended => ⟨r, kept, fits.waits(o2, p, before, ended)⟩, λ p ended => ⟨r, kept, fits.ends(p, ended)⟩)
+                native::machine::main::room::Native::Fits::mk(λ o2 p before ended => ⟨r, kept, fits.waits(o2, p, before, ended)⟩, λ p ended => ⟨r, kept, fits.ends(p, ended)⟩)
             },
             λ on answers m asked wait_eq o' ask_eq other_empty => {
                 let o := World::start(About::together, answers);

@@ -185,7 +185,11 @@ namespace Elf {
             part_range(t, tables, first.len(), tables_part);
         have range: d.range() = Range::mk(home, kept_size + buffers.len()) :=
             map_eq(Range::mk(home), _, _, Native::len_append(List::replicate(kept_size, 0), buffers));
-        Ready::mk(sound, offers, low, top, stack, small, few_tables, λ i small => part_there(own, x.mem, t, b.text, tables, first.len(), tables_part, i, small), λ a in_ => b.text.reads(a, tables_in(a, in_)), λ a in_ can => b.text.fixed(not_writable, a, tables_in(a, in_), can), λ a here there => b.text_out(a, here, tables_in(a, there)), few_buffers, λ i small => part_there(own, x.mem, d, b.vars, buffers, kept_size, buffers_part, i, small), eq_subst_r(own.Reads(), range, b.vars.reads), eq_subst_r(own.Writes(), range, b.vars.writes(Refl())), eq_subst_r(Range::mk(low, 8 * (under + slots)).Apart(), range, b.vars_out))
+        Ready::mk(
+            StackSpec::mk(sound, offers, low, top, stack, small),
+            ConstTables::mk(few_tables, λ i small => part_there(own, x.mem, t, b.text, tables, first.len(), tables_part, i, small), λ a in_ => b.text.reads(a, tables_in(a, in_)), λ a in_ can => b.text.fixed(not_writable, a, tables_in(a, in_), can), λ a here there => b.text_out(a, here, tables_in(a, there))),
+            DataBuffers::mk(few_buffers, λ i small => part_there(own, x.mem, d, b.vars, buffers, kept_size, buffers_part, i, small), eq_subst_r(own.Reads(), range, b.vars.reads), eq_subst_r(own.Writes(), range, b.vars.writes(Refl())), eq_subst_r(Range::mk(low, 8 * (under + slots)).Apart(), range, b.vars_out)),
+        )
     }
 
     // The same for a program that is written.

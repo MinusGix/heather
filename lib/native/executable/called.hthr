@@ -155,8 +155,8 @@ namespace Elf {
             OwnRuns::mk(Refl(), ((), ((), ((), ((), ((), ((), ())))))));
         Eventually::then(ins_run(f, give_words(ws))(la, seen(x), x, runs, seen_holds(h), at_, one.fst), λ w g_ => {
             have room: own.Writes(Range::mk(w.down(), 8)) :=
-                λ a in_ => h.stack(a, Native::slot_inside(h.inner(), facts.slots, Native::return_slot(facts.slots, facts.layout(tables).conv(g).over), a, eq_subst_r(λ (p: Linear) => Range::mk(p, 8).Has(a), down_there(facts, g, few, fits, h, w, g_.fst.sp), in_)));
-            Native::call_on(h.sound, w, Native::after_bytes(la, n), by_, to, g_.snd, two.fst, Native::jump_there(la, n, 5, goal).trans(goes), low, room, then(s, w, AtCall::mk(g_.fst, Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), ()))))))), two.snd))
+                λ a in_ => h.stack.writes(a, Native::slot_inside(h.inner(), facts.slots, Native::return_slot(facts.slots, facts.layout(tables).conv(g).over), a, eq_subst_r(λ (p: Linear) => Range::mk(p, 8).Has(a), down_there(facts, g, few, fits, h, w, g_.fst.sp), in_)));
+            Native::call_on(h.stack.sound, w, Native::after_bytes(la, n), by_, to, g_.snd, two.fst, Native::jump_there(la, n, 5, goal).trans(goes), low, room, then(s, w, AtCall::mk(g_.fst, Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), ()))))))), two.snd))
         })
     }
 

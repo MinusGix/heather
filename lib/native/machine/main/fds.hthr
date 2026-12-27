@@ -1,0 +1,266 @@
+import self::frame;
+import self::room;
+import self::room::{ Native::Fits };
+
+namespace Native {
+    // ## Moving a non-disk walk to arbitrary initial standard descriptors
+
+    // Two worlds with identical histories, answers, and granted memory, whose descriptor tables
+    // classify every descriptor identically (differing only in whether un-reassigned standard
+    // descriptors 0, 1, 2 are open or closed).
+    record AlikeWorld(o1, o2: World) {
+        things: (i: About) → o1.thing(i) = o2.thing(i),
+        given: o1.given = o2.given,
+        slots: Numbers::Same_slot(o1.numbers, o2.numbers),
+    }
+
+    theorem AlikeWorld::start(init: InitialFds, sorts: Option<ℕ> → About, answers: About → List<Linux::Reply>):
+        AlikeWorld(World::start(sorts, answers), World::start_with(init, sorts, answers))
+    {
+        AlikeWorld(things = λ _ => Refl(), given = Refl(), slots = Numbers::Same_slot::from_start(init, sorts).symm)
+    }
+
+    theorem AlikeWorld::ask(
+        { o1, o2: World },
+        a: AlikeWorld(o1, o2),
+        j: About, r: Linux::Request,
+    ): AlikeWorld(o1.ask(j, r), o2.ask(j, r)) {
+        have same_ask: Thing::ask(o1.thing(j), r) = Thing::ask(o2.thing(j), r) := { rw(a.things(j)); Refl() };
+        have same_fst: Thing::ask(o1.thing(j), r).fst = Thing::ask(o2.thing(j), r).fst := { rw(same_ask); Refl() };
+        have same_snd: Thing::ask(o1.thing(j), r).snd = Thing::ask(o2.thing(j), r).snd := { rw(same_ask); Refl() };
+        AlikeWorld(
+            things = λ i => {
+                rw(World::ask);
+                match i.same(j) {
+                    true => same_snd,
+                    false => a.things(i),
+                }
+            },
+            given = { rw(World::ask, same_fst, a.given); Refl() },
+            slots = { rw(World::ask, -same_fst); a.slots.after(r, Thing::ask(o1.thing(j), r).fst) },
+        )
+    }
+
+    theorem append_cons_not_nil<A>(xs: List<A>, x: A, ys: List<A>, h: (xs ++ [x]) ++ ys = []): False {
+        match xs {
+            [] => nil_cons(h.symm),
+            [_, .._] => nil_cons(h.symm),
+        }
+    }
+
+    theorem ask_not_empty(
+        o, p: World, i: About, r: Linux::Request,
+        earlier: Earlier(o.ask(i, r), p),
+        empty: p.thing(i).asked = [],
+    ): False {
+        let g := earlier(i);
+        have h1: o.ask(i, r).thing(i).asked = o.thing(i).asked ++ [r] := {
+            rw(World::one_more(o, i, r, i), World::mine_same(i, r));
+            Refl()
+        };
+        have eq2: (o.thing(i).asked ++ [r]) ++ g.witness = [] := { rw(-h1); g.proof.symm.trans(empty) };
+        append_cons_not_nil(o.thing(i).asked, r, g.witness, eq2)
+    }
+
+    theorem ask_not_empty_eq(
+        o, p: World, i, j: About,
+        eq: i = j,
+        r: Linux::Request,
+        earlier: Earlier(o.ask(i, r), p),
+        empty: p.thing(j).asked = [],
+    ): False {
+        rw(eq) in earlier;
+        ask_not_empty(o, p, j, r, earlier, empty)
+    }
+
+    theorem free_not_disk_startup(
+        n: Numbers, r: Linux::Request, a: Linux::Reply,
+        no_disk: ¬(n.about(r) = About::disk),
+        no_startup: ¬(n.about(r) = About::startup),
+    ): n.Free(r, a) {
+        match r {
+            open(_) => match no_disk(Refl()) {},
+            other(num, args, texts) => {
+                let r0 := Linux::Request::other(num, args, texts);
+                rw(Numbers::Free);
+                match pr: Numbers::probe_fd_of(r0) {
+                    Some(_) => {
+                        have ab: n.about(r0) = About::startup := { rw(Numbers::about, pr); Refl() };
+                        match no_startup(ab) {}
+                    },
+                    None => match res: Numbers::is_reserve_fd(r0) {
+                        true => {
+                            have ab: n.about(r0) = About::startup := { rw(Numbers::about, pr, res); Refl() };
+                            match no_startup(ab) {}
+                        },
+                        false => (),
+                    },
+                }
+            },
+            _ => (),
+        }
+    }
+
+    // A walk that never touches `About::disk` or `About::startup` runs identically from any
+    // initial open/closed state of standard descriptors 0, 1, 2.
+    theorem Walk::proceeds_from(
+        { own: Rights }, { asks: Bool }, { Q: World → Views }, { o_std, o_init: World }, { v: View },
+        h: Walk(own, asks, Q, o_std, v),
+        stand: Standing(o_std),
+        alike: AlikeWorld(o_std, o_init),
+        no_disk: (p: World) → Exists<View>(Q(p)) → p.thing(About::disk).asked = [],
+        no_startup: (p: World) → Exists<View>(Q(p)) → p.thing(About::startup).asked = [],
+    ):
+        Proceeds(own, λ o' w => ∃ p: World, AlikeWorld(p, o') × Q(p)(w), λ o' => ∃ p': World, AlikeWorld(p', o') × OnTheWay(Q)(p'), o_init, v)
+    {
+        match h generalizing (o_init, stand, alike) {
+            there(o_std, v, holds) => Proceeds::ends(o_init, v, ⟨o_std, (alike, holds)⟩),
+            by_itself(o_std, v, K, _, gets, _) with (later) => {
+                have gets': Eventually(o_init.may(own), K, v) := { rw(World::may, -alike.given); gets };
+                Proceeds::goes(o_init, v, K, gets', λ w k => later(w, k, o_init, stand, alike))
+            },
+            asks_for(o_std, v, i, _, call, _, about, stays, next) with (later) => {
+                let r := Linux::request(v);
+                have sub: Rights::Within(o_std.may(own), o_init.may(own)) := {
+                    rw(World::may, -alike.given);
+                    Rights::within_self(own.having(o_std.given))
+                };
+                let call' := Linux::Asks::with_more(sub, call);
+                have about_std: o_std.numbers.about(r) = i := about(stand);
+                have about_init: o_init.numbers.about(r) = i := alike.slots.about(r).symm.trans(about_std);
+                let end_witness := Walk::ends(next(Spoilt(rcx = v.gpr.rcx, r11 = v.gpr.r11, flags = v.flags)));
+                have nd: ¬(o_std.numbers.about(r) = About::disk) := λ is_d =>
+                    ask_not_empty_eq(o_std, end_witness.witness, i, About::disk, about_std.symm.trans(is_d), r, end_witness.proof.fst, no_disk(end_witness.witness, end_witness.proof.snd));
+                have ns: ¬(o_std.numbers.about(r) = About::startup) := λ is_s =>
+                    ask_not_empty_eq(o_std, end_witness.witness, i, About::startup, about_std.symm.trans(is_s), r, end_witness.proof.fst, no_startup(end_witness.witness, end_witness.proof.snd));
+                let alike_next := alike.ask(i, r);
+                Proceeds::calls(o_init, v, i, call', about_init, λ _ => ⟨o_std.ask(i, r), (alike_next, end_witness)⟩, λ _ a rest has _ u => {
+                    have has_std: o_std.thing(i).answers = [a, ..rest] := { rw(alike.things(i)); has };
+                    have same := World::gives_one(o_std.thing(i), r, a, rest, has_std);
+                    have still: Standing(o_std.ask(i, r)) :=
+                        stays(stand, free_not_disk_startup(o_std.numbers, r, Thing::ask(o_std.thing(i), r).fst, nd, ns));
+                    rw(-same);
+                    later(u, o_init.ask(i, r), still, alike_next)
+                })
+            },
+        }
+    }
+
+    // Non-disk variant of `main_walks_so`: runs from `o_init` (with arbitrary initial fds 0, 1, 2)
+    // alongside `o_std` (which has `Standing(o_std)`), using `Walk::proceeds_from`.
+    theorem main_walks_from(
+        { own: Rights }, { o: Layout }, { base, la: Linear }, { below, name: ℕ }, { r: Room }, { ks: List<Lent> },
+        { texts: List<List<Byte>> }, { status: Bool }, { by_: Bits(64) }, { v: View },
+        h: Begun(own, o, base, la, main_routine(name, r, ks, status), status, below, by_, v),
+        b: RoomFor(own, r, below + Succ(o.slots(main_routine(name, r, ks, status))), o.conv(main_routine(name, r, ks, status)), v, texts),
+        fixed: changing(o.sums(main_routine(name, r, ks, status)).wrote)(0) = false,
+        o_std, o_init: World,
+        stand: Standing(o_std),
+        alike: AlikeWorld(o_std, o_init),
+        Stopped: World → Sort,
+        asked_only: (w1, w2: World) → ((i: About) → w1.thing(i) = w2.thing(i)) → Stopped(w1) → Stopped(w2),
+        after: Filled(r, texts) → Vals(back_types(status, ks)),
+        serves: (m: Filled(r, texts)) → Serves(own, o, below, base, after_bytes(base, o.start(main_routine(name, r, ks, status))), main_routine(name, r, ks, status), main_given(r, ks, m, o_std), Inl(after(m))),
+        fits: (m: Filled(r, texts)) → Fits(ks, changing(o.sums(main_routine(name, r, ks, status)).wrote), things_back(status, ks)(after(m)), status_back(status, ks)(after(m)), o_std, Stopped),
+        no_disk: (m: Filled(r, texts), p: World) → Ended(ks, changing(o.sums(main_routine(name, r, ks, status)).wrote), things_back(status, ks)(after(m)), o_std, p) → p.thing(About::disk).asked = [],
+        no_startup: (m: Filled(r, texts), p: World) → Ended(ks, changing(o.sums(main_routine(name, r, ks, status)).wrote), things_back(status, ks)(after(m)), o_std, p) → p.thing(About::startup).asked = [],
+    ): Proceeds(own, λ _ _ => False, Stopped, o_init, v) {
+        let f := main_routine(name, r, ks, status);
+        let may := changing(o.sums(f).wrote);
+        let n := o.slots(f);
+        let fr := main_frame(h);
+        let back := past_lines(la, [call_line(by_)]);
+        let to := after_bytes(base, o.start(f));
+        let x := v.called(back, to);
+        let A := main_areas(h, r, b, may, fixed);
+        have down: slot_at(fr, n) = v.down() := main_down(h);
+        have push: own.Writes(Range::mk(v.down(), 8)) := λ a in_ => {
+            rw(-down) in in_;
+            fr.writes(a, slot_inside(fr, n, le_refl(_), a, in_))
+        };
+        have stocked: Stocked(A, x.mem) := λ i small => {
+            have away: Range::mk(v.down(), 8).Has(constant_at(base, i)) → False :=
+                λ bad => code_fixed(own, h.stack.sound, base, o.constants, h.constants.code, constant_at(base, i), Range::at(base, o.constants.len(), i, small), push(_, bad));
+            have eq: v.mem.write(8, v.down(), back)(constant_at(base, i)) = word_at(o.constants, i) := {
+                rw(Bytewise::write_out(v.mem, 8, v.down(), back, constant_at(base, i), leb_false(_, _, not_has(_, 8, away))), text_is(v.mem, o.constants)(base, h.constants.text, i, small));
+                Refl()
+            };
+            eq
+        };
+        let words_ := with_row(reg_words(x.gpr), x);
+        have low: (∀ l < 15, words_(l) = reg_words(x.gpr)(l)) := λ l small => below_row(reg_words(x.gpr), x, l, small);
+        have arrived: Arrived(own, fr, n, may, A, to, back, words_, x) := Arrived::mk(
+            Refl(),
+            down,
+            row_there(reg_words(x.gpr), x),
+            λ l small => { rw(reg_words_right(x.gpr, l, small), low(l, small)); Refl() },
+            Refl(),
+            h.stub.back,
+            { rw(down, Bytewise::word_kept(v.mem, v.down(), back)); Refl() },
+            stocked,
+            λ was => was,
+        );
+        have as_it_was: (s: Range) → Mine(own, v, below + Succ(o.slots(f)), s) → (a: Linear) → s.Has(a) → x.mem(a) = v.mem(a) :=
+            λ s mine a in_ => Bytewise::write_out(v.mem, 8, v.down(), back, a, leb_false(_, _, not_has(_, 8, λ bad => {
+                rw(-down) in bad;
+                mine.apart(a, slot_inside(fr, n, le_refl(_), a, bad), in_)
+            })));
+        have same: bytes_at(x.mem, v.gpr.rsp, b.argv.size) = bytes_at(v.mem, v.gpr.rsp, b.argv.size) :=
+            bytes_same(x.mem, v.mem, b.argv.size)(v.gpr.rsp, as_it_was(_, b.argv.mine));
+        have has: Arguments::words(v.gpr.rsp, bytes_at(x.mem, v.gpr.rsp, b.argv.size)) = texts :=
+            { rw(same); b.argv.has };
+        have still: (a: Linear) → Range::mk(room_start, r.bytes()).Has(a) → x.mem(a) = 0 :=
+            λ a in_ => as_it_was(_, b.region.mine, a, in_).trans(b.region.zeros(a, in_));
+        have kept: r.keeps_address() → Arguments::word(bytes_at(x.mem, second_start, r.second()), 0) = v.gpr.rsp :=
+            λ on => { rw(bytes_same(x.mem, v.mem, r.second())(second_start, as_it_was(_, b.second.mine))); b.second.kept(on) };
+        have blank_inside: blank_range(r).Inside(second_range(r)) := blank_in_second(r, b.second.fits);
+        have blank: (a: Linear) → blank_range(r).Has(a) → x.mem(a) = 0 :=
+            λ a in_ => as_it_was(_, b.second.mine, a, blank_inside(a, in_)).trans(b.second.blank(a, in_));
+        let filled := filled_from(r, x.mem, still, v.gpr.rsp, b.argv.size, b.argv.few, has, kept, b.second.fits, blank);
+        have given: GivenInside(A, n, o.conv(f), f.params, main_given(r, ks, filled, o_std), entered(fr, words_, Memory::mk(x.mem, o_std))) :=
+            main_finds(fr, A, r, ks, can_grow(ks, A.at_, Refl()), n, o.conv(f), words_, Memory::mk(x.mem, o_std), still, v.gpr.rsp, b.argv.size, b.argv.few, has, Refl(), kept, b.second.fits, blank, Refl(), Refl(), word_from(low(4, by omega), passed_is(r, v, b.region.passed).left), word_from(low(3, by omega), passed_is(r, v, b.region.passed).right), word_from(low(2, by omega), second_is(r, v, b.second.passed).left), word_from(low(1, by omega), second_is(r, v, b.second.passed).right), args_in(r, v, words_, b.argv.size, low(4, by omega), low(3, by omega), low(2, by omega), low(1, by omega), low(5, by omega), low(6, by omega), b.argv.args), b.region.places, b.region.small, b.second.small);
+        have slots: fr.slots = all_slots(n, o.conv(f)) := { rw(main_frame, all_slots, h.stub.plain); by omega };
+        let after := after(filled);
+        let fits := fits(filled);
+        let walk :=
+            serves(filled, fr, λ _ => Refl(), slots, le_refl(_), A, HasConstants::mk(Refl(), Refl()), back, words_, o_std, x, arrived, given);
+        Proceeds::runs(o_init, v, λ w => x = w, call_steps(h.stack.sound, λ w => x = w, v, la, by_, to, h.stub.at_, h.stub.call, h.stub.goes, h.stub.low, push, Refl()), λ w is_ => {
+            rw(-is_);
+            let Q :=
+                λ (p: World) (w: View) => ∃ t: Mach, (t.mem.world = p) × ∃ l: ℕ, Came(own, fr, n, may, A, few_of(f.params), o.conv(f), f.ways, o.sums(f).back, Inl(after), entered(fr, words_, Memory::mk(x.mem, o_std)), back, w, l, t);
+            let things := things_back(status, ks)(after);
+            let is_ := status_back(status, ks)(after);
+            have ended: (p: World) → (w: View) → Q(p)(w) → Ended(ks, may, things, o_std, p) × (w.rip = back) × SaysStatus(status, w.gpr.rax, is_) := λ p w g => match g {
+                ⟨t, g⟩ => match g.snd {
+                    ⟨l, c⟩ => {
+                        let r := way_lent(_, ks, status, after, _, l, _, c.results);
+                        have rax: (status = true → t.at(nth_place(all_inside(o.slots(f), o.conv(f).results))(0)) = w.gpr.rax) :=
+                            λ on => {
+                                rw(nth_inside(o.slots(f), _, 0), h.stub.first(on));
+                                some_same(_, _, c.home.regs(0, by omega)).symm
+                            };
+                        (
+                            { rw(-g.fst); Ended::mk(r.fst, λ k no => c.mem.things(k, no).thing, c.mem.others) },
+                            (c.home.rip, status_moved(status, _, _, is_, rax, r.snd)),
+                        )
+                    },
+                },
+            };
+            let run :=
+                Walk::proceeds_from(walk, stand, alike, λ p ex => no_disk(filled, p, ended(p, ex.witness, ex.proof).fst), λ p ex => no_startup(filled, p, ended(p, ex.witness, ex.proof).fst));
+            Proceeds::then(Proceeds::allow(λ o' g => asked_only(g.witness, o', g.proof.fst.things, fits.waits(g.witness, g.proof.snd.witness, g.proof.snd.proof.fst, ended(g.proof.snd.witness, g.proof.snd.proof.snd.witness, g.proof.snd.proof.snd.proof).fst)), run), λ o' w g => {
+                let p := g.witness;
+                let ap := g.proof.fst;
+                let e := ended(p, w, g.proof.snd);
+                Proceeds::runs(o', w, AtEnd(back, status, is_), to_end(status, is_, h.stub.end, w, e.snd.fst, e.snd.snd), λ w a => Proceeds::exits(
+                    Linux::Exiting(
+                        here = { rw(a.rip); end_holds(own, back, status, h.stub.end) },
+                        number = a.rax,
+                        status = a.rdi,
+                    ),
+                    λ _ => asked_only(p.ask(About::process, ends_with(is_)), o'.ask(About::process, ends_with(is_)), ap.ask(About::process, ends_with(is_)).things, fits.ends(p, e.fst)),
+                ))
+            })
+        })
+    }
+}

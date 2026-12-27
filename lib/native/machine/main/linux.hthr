@@ -1,0 +1,634 @@
+import std::num::nat;
+import std::tactic::bv_decide;
+import self::frame;
+import self::room;
+import self::room::{ Native::Fits };
+import self::fds;
+import self::elf;
+
+namespace Native {
+    // ## What it asks for in all
+
+    theorem process_unlent: Unlent(About::process) {
+        λ k is_ => {
+            have other: About::process.same(k.about()) = false := match k {
+                output => Refl(),
+                input => Refl(),
+                errors => Refl(),
+                disk => Refl(),
+                clock => Refl(),
+                memory => Refl(),
+            };
+            rw(-is_) in other;
+            impossible_tf(other)
+        }
+    }
+
+    theorem startup_unlent: Unlent(About::startup) {
+        λ k is_ => {
+            have other: About::startup.same(k.about()) = false := match k {
+                output => Refl(),
+                input => Refl(),
+                errors => Refl(),
+                disk => Refl(),
+                clock => Refl(),
+                memory => Refl(),
+            };
+            rw(-is_) in other;
+            impossible_tf(other)
+        }
+    }
+
+    theorem lent_not_startup(k: Lent): k.about().same(About::startup) = false {
+        match k {
+            output => Refl(),
+            input => Refl(),
+            errors => Refl(),
+            disk => Refl(),
+            clock => Refl(),
+            memory => Refl(),
+        }
+    }
+
+    theorem none_before(xs, ys: List<Linux::Request>, h: xs ++ ys = []): xs = [] {
+        match xs {
+            [] => Refl(),
+            [_, .._] => match nil_cons(h.symm) {},
+        }
+    }
+
+    // ## What a program does, as its `main` says it
+
+    // The things of the routine are these afterwards, and all others are as they were.
+    fn thing_after(ks: List<Lent>) → Vals(lent_types(ks)) → World → About → Thing {
+        match ks {
+            [] => λ _ o i => o.thing(i),
+            [k, .._] with (rest) => λ vs o i => if i.same(k.about()) { k.thing()(vs.fst) } else { rest(vs.snd, o, i) },
+        }
+    }
+
+    fn is_lent(ks: List<Lent>) → About → Bool {
+        match ks {
+            [] => λ _ => false,
+            [k, .._] with (rest) => λ i => i.same(k.about()) || rest(i),
+        }
+    }
+
+    // Whether the program emits the startup fd-reservation prologue at `_start`: enabled whenever
+    // `main` is lent `disk` (the only way compiled code can call `openat(2)`).
+    fn reserves_fds(ks: List<Lent>) → Bool { is_lent(ks)(About::disk) }
+
+    theorem neither(a, b: Bool, x: a = false, y: b = false): (a || b) = false { by ground(x, y) }
+
+    theorem same_after(ks: List<Lent>, o, p: World, i: About):
+        (vs: Vals(lent_types(ks)))
+            → Are(ks)(vs)(p)
+            → (is_lent(ks)(i) = false → p.thing(i) = o.thing(i))
+            → p.thing(i) = thing_after(ks)(vs, o, i)
+    {
+        match ks {
+            [] => λ _ _ rest => rest(Refl()),
+            [k, ..ks] with (ih) => λ vs are rest => {
+                rw(thing_after);
+                match on: i.same(k.about()) {
+                    true => { rw(About::same_is(i, k.about(), on)); are.fst },
+                    false => ih(vs.snd, are.snd, λ no => rest(neither(_, _, on, no))),
+                }
+            },
+        }
+    }
+
+    // The routine may change nothing that it isn't lent.
+    fn keeps(ks: List<Lent>, may: ℕ → Bool, k: Lent) → Bool { is_lent(ks)(k.about()) || (! may(k.area())) }
+
+    fn keeps_rest(ks: List<Lent>, may: ℕ → Bool) → Bool {
+        keeps(ks, may, Lent::output) && keeps(ks, may, Lent::input) && keeps(ks, may, Lent::errors) && keeps(ks, may, Lent::disk) && keeps(ks, may, Lent::clock) && keeps(ks, may, Lent::memory)
+    }
+
+    theorem kept_all(ks: List<Lent>, may: ℕ → Bool, h: keeps_rest(ks, may), k: Lent): keeps(ks, may, k) {
+        match k {
+            output => by ground(h),
+            input => by ground(h),
+            errors => by ground(h),
+            disk => by ground(h),
+            clock => by ground(h),
+            memory => by ground(h),
+        }
+    }
+
+    theorem not_changed(a, b: Bool, h: (a || (! b)) = true, no: a = false): b = false { by ground(h, no) }
+
+    // A file that isn't one of the first three.
+    theorem file_unlent(n: ℕ): Unlent(About::file(Succ(Succ(Succ(n))))) {
+        λ k is_ => {
+            have other: About::file(Succ(Succ(Succ(n)))).same(k.about()) = false := match k {
+                output => Refl(),
+                input => Refl(),
+                errors => Refl(),
+                disk => Refl(),
+                clock => Refl(),
+                memory => Refl(),
+            };
+            rw(-is_, About::same_self(_)) in other;
+            impossible_tf(other)
+        }
+    }
+
+    theorem rest_kept(
+        { ks: List<Lent> }, { may: ℕ → Bool }, { after: Vals(lent_types(ks)) }, { o, p: World },
+        e: Ended(ks, may, after, o, p),
+        ok: keeps_rest(ks, may),
+        i: About,
+        no: is_lent(ks)(i) = false,
+    ): p.thing(i) = o.thing(i) {
+        have mine: ((k: Lent) → is_lent(ks)(k.about()) = false → p.thing(k.about()) = o.thing(k.about())) :=
+            λ k no => e.kept(k, not_changed(_, _, kept_all(ks, may, ok, k), no));
+        match i {
+            process => e.others(About::process, process_unlent),
+            disk => mine(Lent::disk, no),
+            clock => mine(Lent::clock, no),
+            memory => mine(Lent::memory, no),
+            startup => e.others(About::startup, startup_unlent),
+            file(n) => match n {
+                0 => mine(Lent::input, no),
+                1 => mine(Lent::output, no),
+                2 => mine(Lent::errors, no),
+                n + 3 => e.others(_, file_unlent(n)),
+            },
+        }
+    }
+
+    theorem lent_from_same(
+        ks: List<Lent>, o1, o2: World,
+        same: (k: Lent) → o1.thing(k.about()) = o2.thing(k.about()),
+    ): lent_from(o1, ks) = lent_from(o2, ks) {
+        match ks {
+            [] => Refl(),
+            [k, .._] with (ih) => { rw(lent_from, same(k), ih); Refl() },
+        }
+    }
+
+    theorem main_given_same(
+        r: Room, ks: List<Lent>, { texts: List<List<Byte>> }, m: Filled(r, texts), o1, o2: World,
+        same: (k: Lent) → o1.thing(k.about()) = o2.thing(k.about()),
+    ): main_given(r, ks, m, o1) = main_given(r, ks, m, o2) {
+        have lf := lent_from_same(ks, o1, o2, same);
+        match r {
+            Room::mk(w, count, args, behind) => match count {
+                0 => match args {
+                    false => lf,
+                    true => {
+                        have eq: (m.from, (m.stack, lent_from(o1, ks))) = (m.from, (m.stack, lent_from(o2, ks))) := {
+                            rw(lf);
+                            Refl()
+                        };
+                        eq
+                    },
+                },
+                _ + 1 => match behind {
+                    0 => match args {
+                        false => {
+                            have eq: (m.xs, lent_from(o1, ks)) = (m.xs, lent_from(o2, ks)) := { rw(lf); Refl() };
+                            eq
+                        },
+                        true => {
+                            have eq: (m.xs, (m.from, (m.stack, lent_from(o1, ks)))) = (m.xs, (m.from, (m.stack, lent_from(o2, ks)))) := {
+                                rw(lf);
+                                Refl()
+                            };
+                            eq
+                        },
+                    },
+                    _ + 1 => match args {
+                        false => {
+                            have eq: (m.xs, (m.second, lent_from(o1, ks))) = (m.xs, (m.second, lent_from(o2, ks))) := {
+                                rw(lf);
+                                Refl()
+                            };
+                            eq
+                        },
+                        true => {
+                            have eq: (m.xs, (m.second, (m.stack, lent_from(o1, ks)))) = (m.xs, (m.second, (m.stack, lent_from(o2, ks)))) := {
+                                rw(lf);
+                                Refl()
+                            };
+                            eq
+                        },
+                    },
+                },
+            },
+        }
+    }
+
+    theorem given_same_view(
+        { own: Rights }, v, w: View, most: ℕ, texts: List<List<Byte>>,
+        sp: w.gpr.rsp = v.gpr.rsp,
+        mem: w.mem = v.mem,
+        g: LastText::Given(own, v, most, texts),
+    ): LastText::Given(own, w, most, texts) {
+        LastText::Given {
+            all: { rw(mem, sp); g.all },
+            reads: { rw(sp); g.reads },
+            low: { rw(sp); g.low },
+        }
+    }
+
+    theorem with_address_same(
+        r: Room, v, w: View,
+        sp: w.gpr.rsp = v.gpr.rsp,
+        mem: w.mem = v.mem,
+    ): with_address(r, w) = with_address(r, v) {
+        rw(with_address);
+        if r.keeps_address() {
+            rw(mem, sp);
+            Refl()
+        } else {
+            mem
+        }
+    }
+
+    theorem searched_same_view(
+        r: Room, v, w: View, most: ℕ, texts: List<List<Byte>>, there: Linear, u: View,
+        sp: w.gpr.rsp = v.gpr.rsp,
+        mem: w.mem = v.mem,
+        s: Searched(r, w, most, texts, there, u),
+    ): Searched(r, v, most, texts, there, u) {
+        Searched(
+            size = s.size,
+            fits = s.fits,
+            all = { rw(-mem, -sp); s.all },
+            rip = s.rip,
+            sp = s.sp.trans(sp),
+            mem = s.mem.trans(with_address_same(r, v, w, sp, mem)),
+            passed = s.passed,
+        )
+    }
+
+    // **A whole program is right.** The bytes of `c` are behind the call of one routine, whoever
+    // put them together. If that comes back with `after(o, m)` for each world `o` and all that it can find in memory
+    // when it starts (`m`: zeros in its own, and the words that it was started with, wherever they are), then the program asks for
+    // what `after` says and then for its end. And that holds whatever the answers are and whatever initial subset of
+    // descriptors 0, 1, 2 is open when Linux starts the process.
+    theorem main_works_so(
+        c: Compiled,
+        tables: TablesFirst(c),
+        below, name: ℕ, r: Room, ks: List<Lent>, status: Bool,
+        fine: main_ok(c, below, r, reserves_fds(ks), main_routine(name, r, ks, status), status),
+        keeps: keeps_rest(ks, changing((c).layout.sums(main_routine(name, r, ks, status)).wrote)),
+        command: Command, Stopped: (About → List<Linux::Reply>) → World → Sort,
+        asked_only: (answers: About → List<Linux::Reply>) → (o1, o2: World) → ((i: About) → o1.thing(i) = o2.thing(i)) → Stopped(answers, o1) → Stopped(answers, o2),
+        after: World → Filled(r, command.words()) → Vals(back_types(status, ks)),
+        answers: (o: World) → (m: Filled(r, command.words())) → Answers(c, below, main_routine(name, r, ks, status), main_given(r, ks, m, o), Inl(after(o, m))),
+        fits: (answers: About → List<Linux::Reply>) → (o_start: World) → (reserves_fds(ks) = true → ∃ asked: List<Linux::Request>, (startup_sim(answers(About::startup)) = StartupOutcome::ok(asked)) × (o_start.thing(About::startup).asked = asked)) → (reserves_fds(ks) = false → o_start.thing(About::startup).asked = []) → ((i: About) → i.same(About::startup) = false → o_start.thing(i) = World::start(About::together, answers).thing(i)) → (m: Filled(r, command.words())) → Fits(ks, changing((c).layout.sums(main_routine(name, r, ks, status)).wrote), things_back(status, ks)(after(World::start(About::together, answers), m)), status_back(status, ks)(after(World::start(About::together, answers), m)), o_start, Stopped(answers)),
+        on_wait: reserves_fds(ks) = true → (answers: About → List<Linux::Reply>) → Filled(r, command.words()) → (asked: List<Linux::Request>) → startup_sim(answers(About::startup)) = StartupOutcome::waiting(asked) → (o': World) → o'.thing(About::startup).asked = asked → SameOtherAsked(o') → Stopped(answers, o'),
+        on_fail: reserves_fds(ks) = true → (answers: About → List<Linux::Reply>) → Filled(r, command.words()) → (asked: List<Linux::Request>) → startup_sim(answers(About::startup)) = StartupOutcome::failed(asked) → (o': World) → FailedWorld(asked, o') → Stopped(answers, o'),
+    ):
+        main_program(c, below, r, reserves_fds(ks), main_routine(name, r, ks, status), status).Works(command, About::together, Stopped)
+    {
+        λ init stack v begins given => {
+            let res := reserves_fds(ks);
+            let f := main_routine(name, r, ks, status);
+            let o_std := World::start(About::together, given);
+            let o_init := World::start_with(init, About::together, given);
+            let fine_ := main_fine(_, below, r, res, f, status, fine);
+            let b := main_begins(c, tables, below, r, res, f, status, fine_, begins);
+            let start := b.snd;
+            let la := bv(code_start(r, res), 64);
+            have behind: bv(search_start(r, res), 64) + bv(arguments_size(r), 64) = la :=
+                BitVec::of_nat_add(64, search_start(r, res), arguments_size(r)).symm;
+            match on: reserves_fds(ks) {
+                true => {
+                    let res_part := start.reserves_part(on);
+                    let entry_ := bv(main_start(r), 64);
+                    have prog_res: x86::Thread::Program::Program(main_program(c, below, r, res, f, status).rights(stack), entry_, reserve_code) :=
+                        x86::Thread::Program::Program(sound = start.sound, right = reserve_right, placed = Code::placed_in(main_program(c, below, r, res, f, status).rights(stack), entry_, reserve_code, [], {
+                            rw(append_nil(Code::bytes(reserve_code)));
+                            res_part.fst
+                        }));
+                    have done_is_search: entry_ + bv(90, 64) = bv(search_start(r, res), 64) := {
+                        have sr: reserve_size(res) = 90 := { rw(on); Refl() };
+                        rw(search_start, sr, -BitVec::of_nat_add(64, main_start(r), 90));
+                        Refl()
+                    };
+                    reserve_runs(
+                        reserve_done_low(r),
+                        prog_res,
+                        v,
+                        start.at_,
+                        res_part.snd,
+                        init,
+                        given,
+                        Stopped(given),
+                        on_wait(on, given, start.any_filled),
+                        on_fail(on, given, start.any_filled),
+                        λ asked ok_eq o' w4 stand' _ ask' others' at4 => {
+                            let Q :=
+                                λ (u: View) => Searched(r, w4, stack.above, command.words(), bv(search_start(r, res), 64) + bv(arguments_size(r), 64), u);
+                            have w4_at: w4.rip = bv(search_start(r, res), 64) := at4.rip.trans(done_is_search);
+                            Proceeds::runs(o', w4, Q, search_runs(r, start.sound, LastText::right, hands_right(r), start.searches, start.can, w4, w4_at, stack.above, command.args.length(), command.words(), Refl(), given_same_view(v, w4, stack.above, command.words(), at4.rsp, at4.mem, start.given)), λ u found => Proceeds::runs(o', u, λ w => WithRoom(r, u, w, past_lines(la, lines_of(setup(r)))), setup_runs(_, start.sound, r, start.small, start.second, u, _, found.rip.trans(behind), start.first), λ w ready => {
+                                let g :=
+                                    start.begins(u, searched_same_view(r, v, w4, stack.above, command.words(), _, u, at4.rsp, at4.mem, found), w, ready);
+                                have same_lent: (k: Lent) → o'.thing(k.about()) = o_std.thing(k.about()) :=
+                                    λ k => others'(k.about(), lent_not_startup(k));
+                                main_walks_so(
+                                    g.fst,
+                                    g.snd,
+                                    fine_.fixed,
+                                    o',
+                                    stand',
+                                    Stopped(given),
+                                    after(o_std),
+                                    λ m => {
+                                        rw(main_given_same(r, ks, m, o', o_std, same_lent));
+                                        answers(o_std, m, _, _, start.sound, b.fst)
+                                    },
+                                    fits(given, o', λ _ => ⟨asked, (ok_eq, ask')⟩, λ bad => impossible_tf(bad), others'),
+                                )
+                            }))
+                        },
+                    )
+                },
+                false => {
+                    have entry_is_search: v.rip = bv(search_start(r, res), 64) := {
+                        have sr: reserve_size(res) = 0 := { rw(on); Refl() };
+                        rw(start.at_, search_start, sr, after_zero(main_start(r)));
+                        Refl()
+                    };
+                    let Q :=
+                        λ (u: View) => Searched(r, v, stack.above, command.words(), bv(search_start(r, res), 64) + bv(arguments_size(r), 64), u);
+                    Proceeds::runs(o_init, v, Q, search_runs(r, start.sound, LastText::right, hands_right(r), start.searches, start.can, v, entry_is_search, stack.above, command.args.length(), command.words(), Refl(), start.given), λ u found => Proceeds::runs(o_init, u, λ w => WithRoom(r, u, w, past_lines(la, lines_of(setup(r)))), setup_runs(_, start.sound, r, start.small, start.second, u, _, found.rip.trans(behind), start.first), λ w ready => {
+                        let g := start.begins(u, found, w, ready);
+                        main_walks_from(
+                            g.fst,
+                            g.snd,
+                            fine_.fixed,
+                            o_std,
+                            o_init,
+                            Standing::start(given),
+                            AlikeWorld::start(init, About::together, given),
+                            Stopped(given),
+                            asked_only(given),
+                            after(o_std),
+                            λ m => answers(o_std, m, _, _, start.sound, b.fst),
+                            fits(given, o_std, λ bad => impossible_ft(bad), λ _ => Refl(), λ _ _ => Refl()),
+                            λ _ p e => { rw(rest_kept(e, keeps, About::disk, on)); Refl() },
+                            λ _ p e => { rw(e.others(About::startup, startup_unlent)); Refl() },
+                        )
+                    }))
+                },
+            }
+        }
+    }
+
+    // When the routine has come back, each thing was asked what the plan says. Then the program
+    // keeps to the plan wherever it stops.
+    theorem fits_plan(
+        ks: List<Lent>, may: ℕ → Bool, after: Vals(lent_types(ks)), status: BitVec(8),
+        answers: About → List<Linux::Reply>, o: World,
+        quiet_start: o.thing(About::process).asked = [],
+        asks: (About → List<Linux::Reply>) → About → List<Linux::Request>,
+        last: asks(answers)(About::process) = [ends_with(status)],
+        each: (p: World) → Ended(ks, may, after, o, p) → (i: About) → i.same(About::process) = false → p.thing(i).asked = asks(answers)(i),
+    ):
+        Fits(ks, may, after, status, o, λ w => World::Within(World::Plan { asks: asks, last: About::process, sorts: About::together }, answers, w.all_asked()))
+    {
+        have quiet: (p: World) → Ended(ks, may, after, o, p) → p.thing(About::process).asked = [] := λ p e => {
+            rw(e.others(About::process, process_unlent));
+            quiet_start
+        };
+        Fits::mk(
+            λ o' p earlier e => {
+                let g := earlier(About::process);
+                have nothing: o'.thing(About::process).asked = [] :=
+                    none_before(_, g.witness, g.proof.symm.trans(quiet(p, e)));
+                World::Within(
+                    first = About::end_or_not(
+                        λ i => x86::Thread::WholeRun::Begins(o'.thing(i).asked, asks(answers)(i)),
+                        ⟨asks(answers)(About::process), { rw(nothing); Refl() }⟩,
+                        λ i other => ⟨earlier(i).witness, { rw(-each(p, e, i, other)); earlier(i).proof }⟩,
+                    ),
+                    whole = λ some => match some(nothing) {},
+                )
+            },
+            λ p e => {
+                let r := ends_with(status);
+                have all: (i: About) → p.ask(About::process, r).thing(i).asked = asks(answers)(i) :=
+                    About::end_or_not(
+                        λ i => p.ask(About::process, r).thing(i).asked = asks(answers)(i),
+                        { rw(World::one_more(p, About::process, r, About::process), quiet(p, e), last); Refl() },
+                        λ i other => {
+                            rw(World::one_more(p, About::process, r, i), World::mine, other, append_nil(_), each(p, e, i, other));
+                            Refl()
+                        },
+                    );
+                World::Within(first = λ i => ⟨[], { rw(all(i), append_nil(_)); Refl() }⟩, whole = λ _ i => all(i))
+            },
+        )
+    }
+
+    // `main` says how the things are afterwards. When the program is lent `disk`, `_start` first
+    // probes and reserves any closed standard descriptor (0, 1, 2) on `About::startup` (exiting
+    // with status 126 if reservation fails); otherwise `main` runs directly.
+    fn main_plan(ks: List<Lent>, status: Bool, main: World → Vals(back_types(status, ks))) → World::Plan {
+        World::Plan {
+            asks: λ answers i => if reserves_fds(ks) {
+                match startup_sim(answers(About::startup)) {
+                    StartupOutcome::ok(asked) => {
+                        let r := main(World::start(About::together, answers));
+                        match i {
+                            process => [ends_with(status_back(status, ks)(r))],
+                            startup => asked,
+                            _ =>
+                                thing_after(ks)(things_back(status, ks)(r), World::start(About::together, answers), i).asked,
+                        }
+                    },
+                    StartupOutcome::failed(asked) => match i {
+                        process => [ends_with(bv(126, 8))],
+                        startup => asked,
+                        _ => [],
+                    },
+                    StartupOutcome::waiting(asked) => match i {
+                        startup => asked,
+                        _ => [],
+                    },
+                }
+            } else {
+                let r := main(World::start(About::together, answers));
+                match i {
+                    process => [ends_with(status_back(status, ks)(r))],
+                    _ => thing_after(ks)(things_back(status, ks)(r), World::start(About::together, answers), i).asked,
+                }
+            },
+            last: About::process,
+            sorts: About::together
+        }
+    }
+
+    theorem within_same_asked(
+        plan: World::Plan, answers: About → List<Linux::Reply>, o1, o2: World,
+        same: (i: About) → o1.thing(i) = o2.thing(i),
+        w: World::Within(plan, answers, o1.all_asked()),
+    ): World::Within(plan, answers, o2.all_asked()) {
+        have asked_eq: (i: About) → o1.thing(i).asked = o2.thing(i).asked := λ i => { rw(same(i)); Refl() };
+        World::Within(
+            first = λ i => { rw(World::all_asked, -asked_eq(i)); w.first(i) },
+            whole = λ some i => asked_eq(i).symm.trans(w.whole(λ none => some(asked_eq(plan.last).symm.trans(none)), i)),
+        )
+    }
+
+    theorem thing_after_other(
+        ks: List<Lent>, vs: Vals(lent_types(ks)), o1, o2: World, i: About,
+        same: o1.thing(i) = o2.thing(i),
+    ): thing_after(ks)(vs, o1, i) = thing_after(ks)(vs, o2, i) {
+        match ks generalizing (vs) {
+            [] => same,
+            [k, .._] with (ih) => match i.same(k.about()) {
+                true => Refl(),
+                false => ih(vs.snd),
+            },
+        }
+    }
+
+    theorem thing_after_startup(ks: List<Lent>, vs: Vals(lent_types(ks)), o: World):
+        thing_after(ks)(vs, o, About::startup) = o.thing(About::startup)
+    {
+        match ks generalizing (vs) {
+            [] => Refl(),
+            [k, .._] with (ih) => {
+                have no: About::startup.same(k.about()) = false := match k {
+                    output => Refl(),
+                    input => Refl(),
+                    errors => Refl(),
+                    disk => Refl(),
+                    clock => Refl(),
+                    memory => Refl(),
+                };
+                rw(thing_after, no);
+                ih(vs.snd)
+            },
+        }
+    }
+
+    theorem fits_main_after(
+        ks: List<Lent>, status: Bool, main: World → Vals(back_types(status, ks)), may: ℕ → Bool,
+        ok: keeps_rest(ks, may), answers: About → List<Linux::Reply>, o_start: World,
+        if_res: reserves_fds(ks) = true → ∃ asked: List<Linux::Request>, (startup_sim(answers(About::startup)) = StartupOutcome::ok(asked)) × (o_start.thing(About::startup).asked = asked),
+        if_no: reserves_fds(ks) = false → o_start.thing(About::startup).asked = [],
+        others: (i: About) → i.same(About::startup) = false → o_start.thing(i) = World::start(About::together, answers).thing(i),
+    ):
+        Fits(ks, may, things_back(status, ks)(main(World::start(About::together, answers))), status_back(status, ks)(main(World::start(About::together, answers))), o_start, λ o => World::Within(main_plan(ks, status, main), answers, o.all_asked()))
+    {
+        let o0 := World::start(About::together, answers);
+        let r := main(o0);
+        have quiet_p: o_start.thing(About::process).asked = [] := { rw(others(About::process, Refl())); Refl() };
+        match on: reserves_fds(ks) {
+            true => {
+                let ⟨asked, ⟨ok_eq, ask_eq⟩⟩ := if_res(on);
+                have last_eq: main_plan(ks, status, main).asks(answers)(About::process) = [ends_with(status_back(status, ks)(r))] := {
+                    rw(main_plan, on, ok_eq);
+                    Refl()
+                };
+                fits_plan(ks, may, things_back(status, ks)(r), status_back(status, ks)(r), answers, o_start, quiet_p, main_plan(ks, status, main).asks, last_eq, λ p e i no => {
+                    have as_said: p.thing(i).asked = thing_after(ks)(things_back(status, ks)(r), o_start, i).asked := {
+                        rw(same_after(ks, o_start, p, i, things_back(status, ks)(r), e.are, rest_kept(e, ok, i)));
+                        Refl()
+                    };
+                    have rhs_eq: (i.same(About::startup) = false) → thing_after(ks)(things_back(status, ks)(r), o_start, i).asked = thing_after(ks)(things_back(status, ks)(r), o0, i).asked :=
+                        λ not_s => {
+                            rw(thing_after_other(ks, things_back(status, ks)(r), o_start, o0, i, others(i, not_s)));
+                            Refl()
+                        };
+                    rw(main_plan, on, ok_eq);
+                    match i {
+                        process => impossible_tf(no),
+                        disk => as_said.trans(rhs_eq(Refl())),
+                        clock => as_said.trans(rhs_eq(Refl())),
+                        memory => as_said.trans(rhs_eq(Refl())),
+                        startup => { rw(e.others(About::startup, startup_unlent)); ask_eq },
+                        file(_) => as_said.trans(rhs_eq(Refl())),
+                    }
+                })
+            },
+            false => {
+                have last_eq: main_plan(ks, status, main).asks(answers)(About::process) = [ends_with(status_back(status, ks)(r))] := {
+                    rw(main_plan, on);
+                    Refl()
+                };
+                fits_plan(ks, may, things_back(status, ks)(r), status_back(status, ks)(r), answers, o_start, quiet_p, main_plan(ks, status, main).asks, last_eq, λ p e i no => {
+                    have as_said: p.thing(i).asked = thing_after(ks)(things_back(status, ks)(r), o_start, i).asked := {
+                        rw(same_after(ks, o_start, p, i, things_back(status, ks)(r), e.are, rest_kept(e, ok, i)));
+                        Refl()
+                    };
+                    have rhs_eq: (i.same(About::startup) = false) → thing_after(ks)(things_back(status, ks)(r), o_start, i).asked = thing_after(ks)(things_back(status, ks)(r), o0, i).asked :=
+                        λ not_s => {
+                            rw(thing_after_other(ks, things_back(status, ks)(r), o_start, o0, i, others(i, not_s)));
+                            Refl()
+                        };
+                    rw(main_plan, on);
+                    match i {
+                        process => impossible_tf(no),
+                        disk => as_said.trans(rhs_eq(Refl())),
+                        clock => as_said.trans(rhs_eq(Refl())),
+                        memory => as_said.trans(rhs_eq(Refl())),
+                        startup => {
+                            rw(e.others(About::startup, startup_unlent), if_no(on), thing_after_startup(ks, things_back(status, ks)(r), o0));
+                            Refl()
+                        },
+                        file(_) => as_said.trans(rhs_eq(Refl())),
+                    }
+                })
+            },
+        }
+    }
+
+    theorem startup_wait_within(
+        ks: List<Lent>, status: Bool, main: World → Vals(back_types(status, ks)),
+        on: reserves_fds(ks) = true,
+        answers: About → List<Linux::Reply>, asked: List<Linux::Request>,
+        wait_eq: startup_sim(answers(About::startup)) = StartupOutcome::waiting(asked),
+        o': World,
+        ask_eq: o'.thing(About::startup).asked = asked,
+        other_empty: SameOtherAsked(o'),
+    ): World::Within(main_plan(ks, status, main), answers, o'.all_asked()) {
+        have plan_eq: (i: About) → main_plan(ks, status, main).asks(answers, i) = o'.thing(i).asked := λ i => {
+            rw(main_plan, on, wait_eq);
+            match i {
+                startup => ask_eq.symm,
+                process => other_empty(About::process, Refl()).symm,
+                disk => other_empty(About::disk, Refl()).symm,
+                clock => other_empty(About::clock, Refl()).symm,
+                memory => other_empty(About::memory, Refl()).symm,
+                file(n) => other_empty(About::file(n), Refl()).symm,
+            }
+        };
+        World::Within(
+            first = λ i => ⟨[], plan_eq(i).trans(append_nil(_).symm)⟩,
+            whole = λ some => match some(other_empty(About::process, Refl())) {},
+        )
+    }
+
+    theorem startup_fail_within(
+        ks: List<Lent>, status: Bool, main: World → Vals(back_types(status, ks)),
+        on: reserves_fds(ks) = true,
+        answers: About → List<Linux::Reply>, asked: List<Linux::Request>,
+        fail_eq: startup_sim(answers(About::startup)) = StartupOutcome::failed(asked),
+        o': World,
+        fw: FailedWorld(asked, o'),
+    ): World::Within(main_plan(ks, status, main), answers, o'.all_asked()) {
+        have plan_eq: (i: About) → o'.thing(i).asked = main_plan(ks, status, main).asks(answers, i) := λ i => {
+            rw(main_plan, on, fail_eq);
+            match i {
+                process => fw.process,
+                startup => fw.startup,
+                disk => fw.rest(About::disk, Refl(), Refl()),
+                clock => fw.rest(About::clock, Refl(), Refl()),
+                memory => fw.rest(About::memory, Refl(), Refl()),
+                file(n) => fw.rest(About::file(n), Refl(), Refl()),
+            }
+        };
+        World::Within(
+            first = λ i => ⟨[], plan_eq(i).symm.trans(append_nil(_).symm)⟩,
+            whole = λ _ i => plan_eq(i),
+        )
+    }
+}
