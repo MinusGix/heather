@@ -43,7 +43,7 @@ Import   := 'import' Path ';'
 
 Decl     := 'pub'? (FnDecl | ThmDecl | AxiomDecl | IndDecl | CoIndDecl | MutualDecl)
 FnDecl   := 'fn' Ident Univs? Params '->' Expr Block
-ThmDecl  := 'theorem' Ident Univs? Params ':' Expr ('=' Expr ';' | Block)
+ThmDecl  := 'theorem' Ident Univs? Params ':' Expr Block
 AxiomDecl:= 'axiom' Ident Univs? Params ':' Expr ';'
 IndDecl  := 'inductive' Ident Univs? Params (':' Expr)? '{' Ctor* '}'
 CoIndDecl:= 'coinductive' Ident Univs? Params (':' Expr)? '{' Field* '}'
@@ -58,7 +58,7 @@ Field    := Ident ':' Expr (',' | ';')?
 *(Exact surface tokens like `.{...}` vs `.[...]`, `{x: A}` vs `implicit x: A`, `[x: C]` vs `inst x: C` are **revisable** — keep them unambiguous at the very first token!)*
 
 **Expressions (single Pratt parser):**
-- Atoms: `Ident`, `Path` (`a::b::c`), `NatLit`, `StrLit`, `Hole` (`_`), `NamedHole` (`?name`), `Sort(l?)`, `Parenthesized` (`(e)` or tuple `(a, b)`), `Fn` / `Lam` (`|x: T| body` or `fn (x: T) => body`), `Match` (`match scrut { pat => body, ... }`), `If` (`if cond { a } else { b }`, optional Zig-style capture `|h|`), `Corec` (`corec S init { field => body, ... }`), `Block` (`{ stmt* expr? }`), `By` (`by { ... }`).
+- Atoms: `Ident`, `Path` (`a::b::c`), `NatLit`, `StrLit`, `Hole` (`_`), `NamedHole` (`?name`), `Sort(l?)`, `Parenthesized` (`(e)` or tuple `(a, b)`), `Lam` (`λ (x: T) => body` or `λ x => body`), `Match` (`match scrut { pat => body, ... }`), `If` (`if cond { a } else { b }`, optional Zig-style capture `|h|`), `Corec` (`corec S init { field => body, ... }`), `Block` (`{ stmt* expr? }`), `By` (`by { ... }`).
 - Postfix (left-to-right, no whitespace rules):
   - Call: `e(arg, ...)` (supports named args `name = e`, explicit universe instantiation `e.[u, v]`)
   - Projection: `e.field` or `e.0` / `e.1`

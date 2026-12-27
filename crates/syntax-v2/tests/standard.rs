@@ -20,7 +20,7 @@ fn class_signatures_and_instance_methods() {
         instance(n: Nat) DecEq<Fin(n)> {
             eq_dec := Fin::eq_dec(n), eq_bit := Fin::eq_bit(n),
         }
-        instance<A> ExactClone<List<A>> requires c: Clone<A> { clone := |xs: List<A>| xs }
+        instance<A> ExactClone<List<A>> requires c: Clone<A> { clone := λ (xs: List<A>) => xs }
         instance Bind<Option> { bind := λ {A} {B} m f => m.bind(f) }
     ");
     let Item::Struct(h, _, fields) = &a[a.roots[1]].kind.item else { panic!() };
@@ -84,7 +84,7 @@ fn imports_and_designations() {
 #[test]
 fn actions_inside_expressions_print_where_they_stand() {
     let a = round_trip("
-        fn f -> M { let x = g((<- a), (<- b(<- c))); <- d(x); if (<- e).on { h(<- i) } else { j }; k(|y| l((<- m(y)))) }
+        fn f -> M { let x = g((<- a), (<- b(<- c))); <- d(x); if (<- e).on { h(<- i) } else { j }; k(λ y => l((<- m(y)))) }
         fn g -> M { match x { A => p((<- q)), B => r }; <- s }
     ");
     let text = format_ast(&a);

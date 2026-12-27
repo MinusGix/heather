@@ -187,7 +187,7 @@ fn other_forms_read_back() {
     let shows = |name: &str, text: &str| assert_eq!(found.get(name).unwrap().0, text, "{name}");
     shows("both", "(P: Nat -> Type, Q: Nat -> Type, x: P(1) ↔ Q(1)): P(1) ↔ Q(1)");
     shows("two_hypotheses", "(x: Shape): (match x { Dot => 1, Line(length) => length, Join(_, _) with (ih, ih1) => ih + ih1 }) == 0");
-    shows("dependent", "(n: Nat): (match n as (|m: Nat| m == m) { 0 => Refl(0), Succ(m) => Refl(Succ(m)) }) == Refl()");
+    shows("dependent", "(n: Nat): (match n as (λ (m: Nat) => m == m) { 0 => Refl(0), Succ(m) => Refl(Succ(m)) }) == Refl()");
     shows("bytes", r#"(x: List<BitVec(8)>): b"ab\n\"" ++ x == b"\\x""#);
     shows("conditions", "(n: Nat, m: Nat, x: Bool): (if n != m && !(x || n <= m) { 1 } else if x { 2 } else { 3 }) == 0");
     shows("changed", "(x: Counter): x with { log = [1, ..x.log] } == x");
@@ -195,7 +195,7 @@ fn other_forms_read_back() {
     shows("type_of_the_constructor", "(n: Nat, x: Path, y: Path): [n, ..x] == y");
     shows("type_of_the_rest", "(n: Nat, x: Path, y: Path): [n, ..x] == y");
     shows("changed_type", "(x: Nat × Nat): (x.fst, true) == (x.fst, false)");
-    shows("functions", ": (|n: Nat, m: Nat| n - m - (n - 1)) == (|n, m| n * (m + 1) * 2)");
+    shows("functions", ": (λ (n: Nat, m: Nat) => n - m - (n - 1)) == (λ n m => n * (m + 1) * 2)");
     shows("words", "(x: u64, y: u64, n: Nat): x + y * 3 - x / y % 7 == (x & y | x ⊕ 12) << n >> y");
     shows("word_first", "(x: u8, n: Nat, y: BitVec(n), h: 3 == x, h1: 0 - x == -x): y + 0 == y");
     shows("word_orders", "(x: u32, y: u32, h: x < y, h1: 5 <= x, h2: 7 < y): (if x < y && !(y <= 9) { x } else { 1 }) == y");

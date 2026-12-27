@@ -17,7 +17,7 @@ fn round_trip(src: &str) -> Ast<'_> {
 #[test]
 fn lambda_type_pipe_preserves_the_first_parse() {
     round_trip("fn f -> T { λ (z: (x: T) | z) => z }");
-    round_trip("fn f -> T { |h: And<P, Q>| h }");
+    round_trip("fn f -> T { λ (h: And<P, Q>) => h }");
 }
 
 /// `λ (a, b) => e` is a `λ` whose body takes its parameter apart.
@@ -30,7 +30,7 @@ fn a_lambda_can_take_its_parameters_apart() {
         ("λ Refl() => x", "λ Refl() => x"), ("λ n (a, b) => a", "λ (n: _) ⟨a, b⟩ => a"), ("f(λ ⟨a, b⟩ => λ ⟨c, d⟩ => a, b)", "f(λ ⟨a, b⟩ => λ ⟨c, d⟩ => a, b)"),
         ("g::<λ (a, b) => G(a)>(x)", "λ ⟨a, b⟩ => G(a)"), ("λ [x, ..rest] => x", "λ [x, ..rest] => x"), ("λ 0 => x", "λ 0 => x"),
         // A name is still a name, and `(a: A, b: B)` are two parameters.
-        ("λ(a, b)", "λ(a, b)"), ("λ[i]", "λ[i]"), ("λ (a: A, b: B) => a", "|a: A, b: B| a"), ("if λ(a, b) { x } else { y }", "if λ(a, b) {"),
+        ("λ(a, b)", "λ(a, b)"), ("λ[i]", "λ[i]"), ("λ (a: A, b: B) => a", "λ (a: A, b: B) => a"), ("if λ(a, b) { x } else { y }", "if λ(a, b) {"),
     ] {
         let source = format!("fn f -> T {{ {written} }}");
         let text = format_ast(&round_trip(&source));
@@ -105,7 +105,7 @@ fn shift_precedence_and_generic_closers() {
         Some(ast[path[0].kind])
     }).collect();
     assert_eq!(ops, [">>", "&", "<<", "|"]);
-    round_trip("axiom t: F<(x >> 3)>; fn h -> T { |x: T| x | y }");
+    round_trip("axiom t: F<(x >> 3)>; fn h -> T { λ (x: T) => x | y }");
 }
 
 #[test]
@@ -130,7 +130,7 @@ fn proof_statements_and_goals() {
         theorem i: P { apply f(x, up := p); λ h => { apply g; ?low := h; ?up: Q := c; } }
         fn h -> T { within Eventually for i: Nat { require ok: i < n; use(ok) } }
         fn k -> T { within Squash { let ⟨x, y⟩ <- pair; x } }
-        instance Bind<|A: Type| Result<A, E>> { bind := λ x f => x.and_then(f) }
+        instance Bind<λ (A: Type) => Result<A, E>> { bind := λ x f => x.and_then(f) }
     ");
 }
 
@@ -150,9 +150,9 @@ fn malformed_forms_do_not_escape_into_the_next_declaration() {
 }
 
 #[test]
-fn calculation_proof_keeps_an_unambiguous_delimiter() {
-    let ast = round_trip("theorem t: P := calc { a = b := p };");
-    assert!(format_ast(&ast).contains("P := calc {"));
+fn calculation_proof_in_block_round_trips() {
+    let ast = round_trip("theorem t: P { calc { a = b := p } }");
+    assert!(format_ast(&ast).contains("calc {"));
 }
 
 #[test]

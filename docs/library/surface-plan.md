@@ -32,8 +32,8 @@ theorem Deriv::sub<K: OrderedField>(hf: Deriv(d, f, p), hg: Deriv(d, g, q)): Der
 
 | Question | Answer |
 |---|---|
-| Lambdas | `λ x => e` only. `\|x\| e` and `fun x => e` go. |
-| Theorems | `theorem t(…): P { proof }` only. `= proof;` goes. |
+| Lambdas | `λ x => e` only. `\|x\| e` is removed; `fun x => e` goes. |
+| Theorems | `theorem t(…): P { proof }` only. `= proof;` is removed. |
 | Equality in a statement | `a = b`. `a == b` is then only the test that gives a `Bool`. |
 | `let` and `have` | `:=` only. `let` keeps the value. `have` keeps only the statement, so its proof is checked once however often the name is used. |
 | Assigning in a loop | `:=` too. |

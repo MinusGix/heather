@@ -477,12 +477,8 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
             while self.eat(Comma) { rest.push(binder(self)?); }
             let grouped = !rest.is_empty();
             let names = std::iter::once(first).chain(rest);
-            if close == Pipe && self.kind() == Pipe && mode == Mode::Explicit {
-                for name in names { self.inferred_param(params, name); }
-                continue;
-            }
             self.need(Colon, "shared parameter type after `:`")?;
-            let ty = if close == Pipe { self.nested(|p| p.pratt(Context::LambdaType))? } else { self.type_expr()? };
+            let ty = self.type_expr()?;
             if self.kind() == Define {
                 if !header || mode != Mode::Explicit || grouped {
                     return self.error("default only on a single explicit declaration parameter");
@@ -1117,11 +1113,10 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
                         let path = self.path()?;
                         self.ast.syntax.push(Surface::Unfolding(DeclId(self.ast.decls.len() as u32), path));
                     }
-                    let body = if self.eat(Assign) || self.eat(Define) {
-                        let proof = self.expr()?;
-                        self.need(Semi, ";")?;
-                        proof
-                    } else { self.block()? };
+                    if matches!(self.kind(), Assign | Define) {
+                        return self.error("`{ proof }` for a theorem body (legacy `= proof;` / `:= proof;` syntax was removed)");
+                    }
+                    let body = self.block()?;
                     Item::Theorem(header, ty, body)
                 }
             }
@@ -1535,6 +1530,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
         let next = self.ast[TokId(self.pos.0+1)].kind;
         matches!(next, Ident | By | Pub | Hole | LParen | LBrace | LAngle | LBracket | Nat | FatArrow)
             && matches!(&self.source[self.ast[self.pos].span], "λ" | "fun")
+            && (next != Pub || self.lambda_ahead())
             && (!matches!(next, LParen | LBrace | LAngle | LBracket | Nat) || self.binder_start(2)
                 || next == LBrace && matches!(&self.ast.tokens[self.pos.0 as usize+2..],
                     [Token { kind: Ident, .. }, Token { kind: RBrace, .. },
@@ -1604,7 +1600,10 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
     }
 
     fn lambda_binders(&mut self, patterns: bool, params: &mut Vec<Node<Param>>) -> Parsed<()> {
-        while matches!(self.kind(), LParen | LBrace | Ident | By | Pub | Hole) || patterns && self.parameter_pattern() {
+        while matches!(self.kind(), LParen | LBrace | Ident | By | Hole)
+            || self.kind() == Pub && matches!(self.ast[TokId(self.pos.0 + 1)].kind, LParen | LBrace | LAngle | LBracket | Ident | By | Pub | Hole | Nat | FatArrow)
+            || patterns && self.parameter_pattern()
+        {
             if patterns && self.parameter_pattern() {
                 let pat = if self.kind() == LParen { self.binding_pattern()? } else { self.pattern()? };
                 let name = Node { span: self.ast[pat].span, kind: SymId(self.ast.symbols.len() as u32) };
@@ -1886,18 +1885,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 let f = self.head(bar, "|x|");
                 self.call(start, f, &[x])
             }
-            Pipe => {
-                self.bump();
-                if self.kind() == Pipe { return self.error("lambda parameter"); }
-                let mut params = Vec::new();
-                self.param_list(Pipe, false, &mut params)?;
-                if matches!(stack.last(), Some(Frame::Angles(..))) || self.kind() == LBrace && matches!(stack.last(), Some(Frame::Call(..))) {
-                    stack.push(Frame::Binder(start, params, None));
-                    return Ok(Operand::More);
-                }
-                let body = self.scoped(Self::type_expr)?;
-                self.push(start, Expr::Lambda(params, body))
-            }
+            Pipe => return self.error("`λ x => body` (legacy `|x| body` pipe lambdas were removed)"),
             Invalid if &self.source[self.ast[self.pos].span] == "&"
                 && self.ast[TokId(self.pos.0+1)].kind == Mut => {
                 self.bump();
@@ -1993,7 +1981,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
             Ident if self.ast[TokId(self.pos.0+1)].kind == LBrace && self.word() == "calc"
                 && !Self::record_fields(&self.ast.tokens[self.pos.0 as usize+1..])
                 && (context == Context::Statement || matches!(self.ast[TokId(self.pos.0-1)].kind,
-                    LBrace | FatArrow | LParen | Comma | Assign | Define | Return | Pipe | Turnstile))
+                    LBrace | FatArrow | LParen | Comma | Assign | Define | Return | Turnstile))
                 => self.calculation()?,
             Ident if self.ast[TokId(self.pos.0+1)].kind == Ident && self.word() == "impl" => self.opaque()?,
             Ident if self.ast[TokId(self.pos.0+1)].kind == Ident && self.keyword("within") => {

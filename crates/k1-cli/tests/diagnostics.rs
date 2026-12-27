@@ -783,7 +783,7 @@ fn goals_print_as_source() {
         ("xs: List<u8>, i: u64, h: i.toNat() < xs.len(), b: u8", "(if xs[i] < b { 1 } else { 2 }) == 1"),
     ] { shows(params, statement, statement) }
     shows("xs: List<Nat>", "(match xs { [] => 0, [x, ..r] => x }) == 0", "(match xs { [] => 0, [x, .._] => x }) == 0");
-    shows("n: Nat", "(|x: Nat| x + 1) == (|x: Nat| 1 + x)", "(|x: Nat| x + 1) == (|x| 1 + x)");
+    shows("n: Nat", "(λ (x: Nat) => x + 1) == (λ (x: Nat) => 1 + x)", "(λ (x: Nat) => x + 1) == (λ x => 1 + x)");
     // Steps that anybody sees are taken.
     shows("a: App", "(a with { log = 3 }).log == a.log", "3 == a.log");
     shows("b: Bool", "(if false { 1 } else { 2 }) == 1", "2 == 1");
@@ -859,8 +859,8 @@ fn a_hidden_name_is_marked() {
 fn watching_shows_the_work_for_one_declaration() {
     let dir = Dir::new("watch");
     dir.write("main.hthr", "fn twice(n: Nat) -> Nat { match n { Zero => 0, Succ(k) => Succ(Succ(twice(k))) } }\n\
-        namespace N { theorem six(): twice(3) == 6 = Refl(); }\n\
-        theorem other(): twice(2) == 4 = Refl();");
+        namespace N { theorem six(): twice(3) == 6 { Refl() } }\n\
+        theorem other(): twice(2) == 4 { Refl() }");
     let out = dir.0.join("out.json");
     let out = out.to_str().unwrap();
     let watched = ["main.hthr", "--cache", "cache", "--profile", out, "--watch", "six"];

@@ -184,7 +184,7 @@ fn a_result_after_a_loop_begins_a_line() {
 #[test]
 fn gaps_and_literals() {
     for (src, expected) in [
-        ("fn f<T>()->F<T>{g(| x:T |x-1)}", "fn f<T>() → F<T> { g(λ (x: T) => x - 1) }\n"),
+        ("fn f<T>()->F<T>{g(λ ( x:T )=>x-1)}", "fn f<T>() → F<T> { g(λ (x: T) => x - 1) }\n"),
         ("class C<A> { p: (0: A) < 1, q: ∀ x: A, (x: A) = x, }", "class C<A> {\n    p: (0: A) < 1,\n    q: ∀ x: A, (x: A) = x,\n}\n"),
         (" // only  \r\n// last", "// only\n// last\n"),
         ("def s=\"// ->\";// ->", "def s = \"// ->\"; // ->\n"),
@@ -219,9 +219,6 @@ fn logical_calls() {
         ("Not(Not(P))", "¬¬P"), ("Not(a == b)", "¬(a == b)"),
         ("Not(P) == Q", "(¬P) == Q"), ("Not(P)(x)", "(¬P)(x)"),
         ("Not(P → Q)", "¬(P → Q)"), ("N::Not(P)", "N::Not(P)"),
-        ("Exists<T>(|x: T| P(x))", "∃ x: T, P(x)"),
-        ("Exists(|x: T| P(x))", "∃ x: T, P(x)"),
-        ("Exists<U>(|x: T| P(x))", "Exists<U>(λ (x: T) => P(x))"),
         ("Exists<T>(λ (x: T) => P(x))", "∃ x: T, P(x)"),
         ("Exists(λ (x: T) => P(x))", "∃ x: T, P(x)"),
         ("Exists<U>(λ (x: T) => P(x))", "Exists<U>(λ (x: T) => P(x))"),
@@ -229,7 +226,7 @@ fn logical_calls() {
         ("Not(P) ≈ Q", "(¬P) ≈ Q"),
         ("a == Not(b) == c", "a == (¬b) == c"),
         ("Not(P) ∧ Not(Q) ∨ R", "¬P ∧ ¬Q ∨ R"),
-        ("Not(Exists<T>(|x: T| P(x))) → Q", "¬(∃ x: T, P(x)) → Q"),
+        ("Not(Exists<T>(λ (x: T) => P(x))) → Q", "¬(∃ x: T, P(x)) → Q"),
     ] {
         let src = format!("fn f → Sort {{ {input} }}");
         let printed = format_source(&src).unwrap();
@@ -255,7 +252,7 @@ fn namespaces_take_parameters() {
 fn requirements_and_comments() {
     let input = r#"fn Not(P: Sort) → Sort { P → False }
 fn f<A: C + D> requires E<A, A>, d: F<A>(x: A) → Sort { Not( // outer
-    Exists<A>(|y: A| x == y)) }
+    Exists<A>(λ (y: A) => x == y)) }
 instance<A> C<A> requires D<A> { v := A.v }
 "#;
     let out = format_source(input).unwrap();
@@ -487,11 +484,7 @@ fn library_round_trip() {
         };
         let sugar = |ast: &Ast<'_>| ast.tokens.iter().filter(|t| matches!(t.kind, Kind::Not | Kind::Exists)).count();
         let spaces = |ast: &Ast<'_>| ast.tokens.iter().filter(|t| t.kind == Kind::Namespace).count();
-        let pipes = |ast: &Ast<'_>| ast.tokens.iter().filter(|t| t.kind == Kind::Pipe).count();
-        let braces = |ast: &Ast<'_>| ast.tokens.iter().filter(|t| t.kind == Kind::LBrace).count();
-        if sugar(&a) == sugar(&b) && spaces(&a) == spaces(&b) && pipes(&a) == pipes(&b) && braces(&a) == braces(&b) {
-            assert_eq!(words(source, &a), words(&once, &b), "{path:?}");
-        }
+        if sugar(&a) == sugar(&b) && spaces(&a) == spaces(&b) { assert_eq!(words(source, &a), words(&once, &b), "{path:?}"); }
         assert_eq!(a.roots, b.roots, "{path:?}");
         assert_eq!(normalized(&a), normalized(&b), "{path:?}");
         assert_eq!(comments(source, &a.tokens), comments(&once, &b.tokens), "{path:?}");
@@ -695,7 +688,6 @@ fn space_after_lambda() {
         ("f(λ(b: Bool) => b)", "f(λ (b: Bool) => b)"),
         ("g::<λ(a: A) => G(a)>(x)", "g::<λ (a: A) => G(a)>(x)"),
         ("fun(x: T) => x", "fun (x: T) => x"),
-        ("|x: T| x", "λ (x: T) => x"),
         ("λ(a, b)", "λ(a, b)"),
         ("f((<- a), b)", "f((<- a), b)"),
         ("Option<(x: A) → B>", "Option<(x: A) → B>"),
@@ -741,35 +733,25 @@ fn single_statement_blocks_stay_inline() {
 }
 
 #[test]
-fn pipe_lambdas_and_theorem_eq_canonicalize() {
-    for (src, expected) in [
-        ("fn f → T { |x: Nat| x + 1 }\n", "fn f → T { λ (x: Nat) => x + 1 }\n"),
-        ("fn f → T { |x| x + 1 }\n", "fn f → T { λ x => x + 1 }\n"),
-        ("fn f → T { |x, y| x + y }\n", "fn f → T { λ x y => x + y }\n"),
-        ("fn f → T { |x, y: Nat| x + y }\n", "fn f → T { λ (x, y: Nat) => x + y }\n"),
-        ("fn f → T { |x: A, y: B| f(x, y) }\n", "fn f → T { λ (x: A, y: B) => f(x, y) }\n"),
-        ("fn f → T { |x: A, y| f(x, y) }\n", "fn f → T { λ (x: A) y => f(x, y) }\n"),
-        ("fn f → T { |{x: A}| x }\n", "fn f → T { λ ({ x: A }) => x }\n"),
-        ("fn f → T { |x: A| |y: B| f(x, y) }\n", "fn f → T { λ (x: A) => λ (y: B) => f(x, y) }\n"),
-        ("instance Bind<|A: Type| Result<A, E>> { bind := λ x f => x }\n", "instance Bind<λ (A: Type) => Result<A, E>> { bind := λ x f => x }\n"),
-        // Pipe operators and absolute values are untouched.
-        ("fn f(x: ℕ) → ℕ { any((|), x, 3) }\n", "fn f(x: ℕ) → ℕ { any((|), x, 3) }\n"),
-        ("axiom q<K: OrderedRing>(x, e: K, h: |x - 1| <= e): |x| <= e + 1;\n", "axiom q<K: OrderedRing>(x, e: K, h: |x - 1| <= e): |x| <= e + 1;\n"),
+fn legacy_pipe_lambdas_and_theorem_eq_are_refused() {
+    for bad in [
+        "fn f → T { |x: Nat| x + 1 }\n",
+        "fn f → T { |x| x + 1 }\n",
+        "fn f → T { |x, y| x + y }\n",
+        "fn f → T { |x: A, y: B| f(x, y) }\n",
+        "theorem t(x: Nat): x = x = Refl();\n",
+        "theorem t(x: Nat): x < x + 1 = by omega;\n",
+        "theorem t: a = b := calc { a = b := h };\n",
+        "fn f() -> Nat = 0;\n",
     ] {
-        let once = format_source(src).unwrap_or_else(|e| panic!("{src}: {e:?}"));
-        assert_eq!(once, expected, "input:\n{src}");
-        assert_eq!(format_source(&once).unwrap(), once, "idempotent:\n{once}");
-        assert_eq!(normalized(&parse_file(src)), normalized(&parse_file(&once)), "AST:\n{src}");
+        assert!(format_source(bad).is_err(), "expected refusal for:\n{bad}");
     }
-    for (src, expected) in [
-        ("theorem t(x: Nat): x = x = Refl();\n", "theorem t(x: Nat): x = x { Refl() }\n"),
-        ("theorem t(x: Nat): x < x + 1 = by omega;\n", "theorem t(x: Nat): x < x + 1 { by omega }\n"),
-        ("theorem t: a = b := calc { a = b := h };\n", "theorem t: a = b {\n    calc {\n        a = b := h\n    }\n}\n"),
-        ("theorem t: a = b := calc { a = b := h, };\n", "theorem t: a = b {\n    calc {\n        a = b := h,\n    }\n}\n"),
-        ("theorem t(x: Nat): x = x = {\n    let y := x;\n    Refl()\n};\n", "theorem t(x: Nat): x = x {\n    let y := x;\n    Refl()\n}\n"),
+    // Pipe operators, absolute values, and λ in generic arguments still format cleanly.
+    for kept in [
+        "instance Bind<λ (A: Type) => Result<A, E>> { bind := λ x f => x }\n",
+        "fn f(x: ℕ) → ℕ { any((|), x, 3) }\n",
+        "axiom q<K: OrderedRing>(x, e: K, h: |x - 1| <= e): |x| <= e + 1;\n",
     ] {
-        let once = format_source(src).unwrap_or_else(|e| panic!("{src}: {e:?}"));
-        assert_eq!(once, expected, "input:\n{src}");
-        assert_eq!(format_source(&once).unwrap(), once, "idempotent:\n{once}");
+        assert_eq!(format_source(kept).unwrap(), kept);
     }
 }

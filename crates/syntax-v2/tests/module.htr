@@ -16,10 +16,10 @@ mutual {
 }
 coinductive Stream(A: Sort(0)) { head: A, tail: Stream(A) }
 fn count(n: Nat) -> Stream(Nat) {
-    corec Stream n { head => |s: Nat| s, tail => |s: Nat| s + 1 }
+    corec Stream n { head => λ (s: Nat) => s, tail => λ (s: Nat) => s + 1 }
 }
 axiom refl.[u](implicit T: Sort(u), x: T): x == x;
-theorem ex(inst i: C): length(List::nil) == 0 = by { exact(@refl.[0](Nat, 0)); };
+theorem ex(inst i: C): length(List::nil) == 0 { by { exact(@refl.[0](Nat, 0)); } }
 theorem captured(x: Nat): P(x) { if (x > 0) |h| { f(h) } else { ?zero } }
 fn demo(mut x: Nat) -> Nat {
     const α: Nat = 2;

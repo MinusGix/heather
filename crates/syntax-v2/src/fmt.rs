@@ -144,8 +144,7 @@ impl<'a> Printer<'a> {
 
     fn params(&mut self, params: &[Node<Param>], lambda: bool) {
         if params.is_empty() { return; }
-        let start = self.out.len();
-        self.text(if lambda { "|" } else { "(" });
+        self.text(if lambda { "λ (" } else { "(" });
         for (i,n) in params.iter().enumerate() {
             if i != 0 { self.text(", "); }
             if i == 0 || params[i-1].kind.ty != n.kind.ty {
@@ -169,14 +168,7 @@ impl<'a> Printer<'a> {
                 if n.kind.braced { self.text("}"); }
             }
         }
-        // An infix pipe can end a bar binder early. Delimit the parameters
-        // instead of adding a Group node to the parameter type.
-        if lambda && self.out[start..].contains(" | ") {
-            self.out.replace_range(start..start+1, "λ (");
-            self.text(") => ");
-        } else {
-            self.text(if lambda { "| " } else { ")" });
-        }
+        self.text(if lambda { ") => " } else { ")" });
     }
 
     /// The parameters of a `λ` with patterns among them, and its body.
@@ -335,10 +327,7 @@ impl<'a> Printer<'a> {
                 {
                     self.text(" "); self.expr(*proof);
                 } else {
-                    // A calculation's opening brace can look like the proof
-                    // block following an equality in the goal.
-                    self.text(if self.notes.calculations.contains(proof) { " := " } else { " = " });
-                    self.expr(*proof); self.text(";");
+                    self.text(" { "); self.expr(*proof); self.text(" }");
                 }
             }
             Axiom(h, ty) if matches!(form, Some(Surface::Generate(_))) => {
@@ -988,21 +977,17 @@ fn logical_sugar(source: &str, ast: &Ast<'_>) -> Option<String> {
             let Expr::Lambda(ps, body) = &ast[x].kind else { continue };
             let [p] = ps.as_slice() else { continue };
             if p.kind.mode != Mode::Explicit { continue }
-            let bar = index(ast[*body].span.start) - 1;
-            let (drop_to, drop_close_paren) = if ts[open+1].kind == Pipe && ts[open+3].kind == Colon && ts[bar].kind == Pipe {
-                (open + 1, None)
-            } else if &source[ts[open+1].span] == "λ" && ts[open+2].kind == LParen
-                && ts[open+4].kind == Colon && ts[bar].kind == FatArrow && ts[bar-1].kind == RParen
-            {
-                (open + 2, Some(bar - 1))
-            } else { continue };
+            let arrow = index(ast[*body].span.start) - 1;
+            if &source[ts[open+1].span] != "λ" || ts[open+2].kind != LParen
+                || ts[open+4].kind != Colon || ts[arrow].kind != FatArrow || ts[arrow-1].kind != RParen
+            { continue }
             // Dropping a different explicit type would change the program.
             if let Some(t) = domain && !ts[range(t)].iter().map(|t| &source[t.span])
                 .eq(ts[range(p.kind.ty)].iter().map(|t| &source[t.span])) { continue }
             edits.insert(start, if wrap { "(∃ " } else { "∃ " });
-            for j in start+1..=drop_to { edits.insert(j, ""); }
-            if let Some(rp) = drop_close_paren { edits.insert(rp, ""); }
-            edits.insert(bar, ", ");
+            for j in start+1..=open+2 { edits.insert(j, ""); }
+            edits.insert(arrow - 1, "");
+            edits.insert(arrow, ", ");
             edits.insert(close, if wrap { ")" } else { "" });
         } else { continue }
         if ts[close-1].kind == Comma { edits.insert(close-1, ""); }
@@ -1309,7 +1294,7 @@ fn source_layout(source: &str, ast: &Ast<'_>, inline: &HashMap<usize, usize>, ru
             }
             // `n (a, b)` are two parameters, and `n(a, b)` is one that has to be an `n`.
             // A `λ` always has a space before its parameters.
-            Expr::Lambda(ps, _) if tokens[index(expr.span.start)].kind != Pipe => {
+            Expr::Lambda(ps, _) => {
                 let start = index(expr.span.start);
                 let lambda = matches!(&source[tokens[start].span], "λ" | "fun");
                 let parts = ps.iter().any(|p| ast[p.kind.name.kind] == PART);
@@ -1320,15 +1305,6 @@ fn source_layout(source: &str, ast: &Ast<'_>, inline: &HashMap<usize, usize>, ru
                     let group = ast[p.kind.name.kind] != PART && matches!(tokens[at-1].kind, LParen | LBrace);
                     let space = if group { at - 1 } else { at };
                     if space > start { layout[space].space = Some(true); }
-                }
-            }
-            Expr::Lambda(_, body) if tokens[index(expr.span.start)].kind == Pipe => {
-                let open = index(expr.span.start);
-                let body = index(ast[*body].span.start);
-                if body > open + 1 && tokens[body-1].kind == Pipe {
-                    layout[open+1].space = Some(false);
-                    layout[body-1].space = Some(false);
-                    layout[body].space = Some(true);
                 }
             }
             Expr::Binary(Binary::Lt | Binary::Gt | Binary::Sub, lhs, _) => {

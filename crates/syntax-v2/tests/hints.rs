@@ -38,12 +38,12 @@ fn hints_leave_legal_prefixes_and_unrelated_errors_alone() {
         "fn f({a, b: Nat}, x, y: Nat) -> Nat { a }",
         "theorem t(x: Nat): x = x { have h: x = x := Refl(); h }",
         "theorem t(p: T): T { have h := p; h }",
-        "theorem t(x: Nat): (x = x) = Refl();",
+        "theorem t(x: Nat): (x = x) { Refl() }",
         "namespace M { theorem t: T { by omega } }",
         "fn record(implicit A: Sort, x: A) -> List(A) { List::singleton(x) }",
-        "theorem t(x: Nat): x == x = Refl(x);",
+        "theorem t(x: Nat): x == x { Refl(x) }",
         "theorem t: T { let have: T = calc(); have }",
-        "axiom f: Pi(|x: Nat| P(x));",
+        "axiom f: Pi(λ (x: Nat) => P(x));",
         "axiom p: a<b>c;",
         "axiom a: (x + y: T);",
         "fn f -> a < b > { c } { d }",
@@ -51,7 +51,7 @@ fn hints_leave_legal_prefixes_and_unrelated_errors_alone() {
         parse_decl(src).unwrap();
     }
     for (src, expected) in [
-        ("theorem t: T = p", ";"),
+        ("theorem t: T = p;", "`{ proof }` for a theorem body (legacy `= proof;` / `:= proof;` syntax was removed)"),
         ("axiom a: x >;", "expression"),
         ("fn f -> T { other { x } }", "; or }"),
         ("axiom a: (x + y: T: U);", ")"),

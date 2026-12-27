@@ -3,15 +3,15 @@ use heather_syntax_v2::{Expr, Item, format_ast, parse_decl, parse_file};
 #[test]
 fn surface_forms_print_as_existing_core_syntax() {
     for (surface, core) in [
-        ("(x: Nat) -> P(x)", "Pi(|x: Nat| P(x))"),
-        ("(a, b: Nat) → (h: a = b) → T", "Pi(|a, b: Nat| Pi(|h: a == b| T))"),
+        ("(x: Nat) -> P(x)", "Pi(λ (x: Nat) => P(x))"),
+        ("(a, b: Nat) → (h: a = b) → T", "Pi(λ (a, b: Nat) => Pi(λ (h: a == b) => T))"),
         ("(a + b) -> (a, b)", "(a + b) -> (a, b)"),
-        ("|x| x", "|x: _| x"),
-        ("|x, y| f(x, y)", "|x: _, y: _| f(x, y)"),
-        ("λ c _ => a = c", "|c: _, _: _| a == c"),
-        ("λ (p: P) (q: Q) => f(p, q)", "|p: P, q: Q| f(p, q)"),
+        ("λ x => x", "λ (x: _) => x"),
+        ("λ x y => f(x, y)", "λ (x: _, y: _) => f(x, y)"),
+        ("λ c _ => a = c", "λ (c: _, _: _) => a == c"),
+        ("λ (p: P) (q: Q) => f(p, q)", "λ (p: P, q: Q) => f(p, q)"),
         ("λ(x)", "λ(x)"),
-        ("(k: ¬P) ⊢ k(p)", "|k: Not(P)| k(p)"),
+        ("(k: ¬P) ⊢ k(p)", "λ (k: Not(P)) => k(p)"),
         ("¬¬a = b && !c", "Not(Not(a == b)) && !c"),
         ("[]", "Nil"),
         ("[List<A>; n + 1]", "Array<List<A>, n + 1>"),
@@ -21,14 +21,14 @@ fn surface_forms_print_as_existing_core_syntax() {
         ("a * b ++ c ≈ d", "Concat(a * b, c) ≈ d"),
         ("⟨a, f(b),⟩", "AnonCtor(a, f(b))"),
         ("Frame { x: v, y: f(w), }", "Frame(x = v, y = f(w))"),
-        ("Alg<A> { f: λ x => x }", "Alg<A>(f = |x: _| x)"),
+        ("Alg<A> { f: λ x => x }", "Alg<A>(f = λ (x: _) => x)"),
         ("apply(x)", "apply(x)"),
         ("And<a = b, c = d>", "And<a == b, c == d>"),
         ("squash_map<B, C>(squash_map<A, B>(q, f), g)", "squash_map<B, C>(squash_map<A, B>(q, f), g)"),
         ("[a, b, c,]", "Cons(a, Cons(b, Cons(c, Nil)))"),
         ("[[], x.[i]]", "Cons(Nil, Cons(x.[i], Nil))"),
-        ("|h: And<P, Q>| h", "|h: And<P, Q>| h"),
-        ("squash_bind<∥A∥, A>(q, λ x => x)", "squash_bind<Squash(A), A>(q, |x: _| x)"),
+        ("λ (h: And<P, Q>) => h", "λ (h: And<P, Q>) => h"),
+        ("squash_bind<∥A∥, A>(q, λ x => x)", "squash_bind<Squash(A), A>(q, λ (x: _) => x)"),
         ("Iff::mk(mp := f, mpr := g)", "Iff::mk(mp = f, mpr = g)"),
         ("@cong<A, B>(f)", "@cong<A, B>(f)"),
     ] {
@@ -42,7 +42,7 @@ fn surface_forms_print_as_existing_core_syntax() {
 
 #[test]
 fn grouped_domains_share_a_type_but_inferred_binders_get_distinct_holes() {
-    let ast = parse_decl("axiom t: (a, b: Nat) -> |x, y| T;").unwrap();
+    let ast = parse_decl("axiom t: (a, b: Nat) -> λ x y => T;").unwrap();
     let Item::Axiom(_, ty) = &ast[ast.roots[0]].kind.item else { panic!() };
     let Expr::Call(_, args) = &ast[*ty].kind else { panic!() };
     let Expr::Lambda(ps, body) = &ast[args[0].kind.value].kind else { panic!() };
@@ -131,14 +131,13 @@ fn comparisons_respect_anonymous_constructor_boundaries() {
 
 #[test]
 fn theorem_proof_delimiters_ignore_nested_named_arguments() {
-    for (src, goal, proof) in [
-        ("theorem t: P = prove([T; n], witness := x);", "P", "prove([T; n], witness := x)"),
-        ("theorem t: x = [T; n] := p;", "x = [T; n]", "p"),
+    for (src, goal) in [
+        ("theorem t: P { prove([T; n], witness := x) }", "P"),
+        ("theorem t: x = [T; n] { p }", "x = [T; n]"),
     ] {
         let ast = parse_decl(src).unwrap();
-        let Item::Theorem(_, ty, body) = ast[ast.roots[0]].kind.item else { panic!() };
+        let Item::Theorem(_, ty, _) = ast[ast.roots[0]].kind.item else { panic!() };
         assert_eq!(&src[ast[ty].span], goal);
-        assert_eq!(&src[ast[body].span], proof);
     }
 }
 

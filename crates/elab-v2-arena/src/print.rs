@@ -659,7 +659,7 @@ impl<'a> Printer<'a> {
         let name = self.bind(self.hint(t), a, used);
         let body = self.term(b, 0, false);
         self.scope.pop();
-        (ATOM, format!("Sigma(|{name}: {domain}| {body})"))
+        (ATOM, format!("Sigma(λ ({name}: {domain}) => {body})"))
     }
 
     /// Whether the body of a function is operators on functions at its argument,
@@ -731,7 +731,11 @@ impl<'a> Printer<'a> {
         }
         let body = self.value(t, 0, known);
         self.scope.truncate(start);
-        format!("|{}| {body}", binders.join(", "))
+        if known {
+            format!("λ {} => {body}", binders.join(" "))
+        } else {
+            format!("λ ({}) => {body}", binders.join(", "))
+        }
     }
 
     fn equation(&mut self, carrier: E, x: E, y: E, op: &str) -> (u8, String) {

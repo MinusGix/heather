@@ -36,7 +36,7 @@ fn ascriptions_retain_the_type_and_leave_pi_domains_intact() {
 #[test]
 fn implicit_lambda_and_else_if() {
     let out = canonical("fn f -> T { λ {a: M} {b: M} (x: F(a, b)) => if p { x } else if q { y } else { z } }");
-    assert!(out.contains("|{a: M}, {b: M}, x: F(a, b)|"));
+    assert!(out.contains("λ ({a: M}, {b: M}, x: F(a, b)) =>"));
     assert!(out.contains("else if q"));
     canonical("theorem t: x = if p { a } else if q { b } else { c } { proof }");
 }
@@ -50,7 +50,7 @@ fn nested_constructors_use_the_pratt_stack() {
 #[test]
 fn theorem_proof_delimiters_pass_format_check() {
     for source in [
-        "theorem t(p: T): T = (p: T);\n",
+        "theorem t(p: T): T {\n    (p: T)\n}\n",
         "theorem t: T {\n    p\n}\n",
     ] {
         // fmt --check requires exact file equality, including the final newline.
@@ -66,8 +66,8 @@ fn callable_ascriptions_and_proof_binders() {
     canonical("fn f -> Nat { (g: T)(x, y) }");
     canonical("fn f -> Nat { (g: T)({ x }) }");
     canonical("theorem t: T { (h: P) (inst k: Q) ⊢ h }");
-    assert!(canonical("theorem t: T { (h: P) ⊢ h }").contains("|h: P| h"));
-    assert!(canonical("theorem t: T { (h: P) (k: Q) ⊢ h }").contains("|h: P, k: Q| h"));
+    assert!(canonical("theorem t: T { (h: P) ⊢ h }").contains("λ (h: P) => h"));
+    assert!(canonical("theorem t: T { (h: P) (k: Q) ⊢ h }").contains("λ (h: P, k: Q) => h"));
     for bad in ["(g: T)(,)", "(h: P) (k: Q)", "(h: P) ⊢", "(g, h: T)(0)"] {
         assert!(parse_decl(&format!("fn f -> T {{ {bad} }}")).is_err(), "{bad}");
     }

@@ -43,6 +43,6 @@ fn iff() {
 
 #[test]
 fn claims() {
-    becomes("theorem t<A>(h: And<P, Or<Q, R>>): Pi(|x: Nat| x < 3 → g(x) == true) = |x| k;", "theorem t<A>(h: P ∧ (Q ∨ R)): ∀ x < 3, g(x) { λ x => k }");
-    becomes("fn f(x: Pair<Nat, Nat>) → Sort { Exists<Nat>(|n| n == x.fst) }", "fn f(x: ℕ × ℕ) → Sort { ∃ n: ℕ, n = x.fst }");
+    becomes("theorem t<A>(h: And<P, Or<Q, R>>): Pi(λ (x: Nat) => x < 3 → g(x) == true) { λ x => k }", "theorem t<A>(h: P ∧ (Q ∨ R)): ∀ x < 3, g(x) { λ x => k }");
+    becomes("fn f(x: Pair<Nat, Nat>) → Sort { Exists<Nat>(λ n => n == x.fst) }", "fn f(x: ℕ × ℕ) → Sort { ∃ n: ℕ, n = x.fst }");
 }

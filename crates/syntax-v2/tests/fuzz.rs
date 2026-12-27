@@ -98,10 +98,10 @@ fn grammar() {
         } }
         // optional headers, separators and trailing commas
         pub inst axiom a(): Sort;
-        inst theorem b: P = p;
+        inst theorem b: P { p }
         inst fn f.[u,v,](x: T,) → U {
             if x {} else { return; };
-            match x as |y: T| P(y) {
+            match x as λ (y: T) => P(y) {
                 (A(), B::C(0, _), (z,)) => @m::f.[u,v,](a = ?n, ()).field?.0,
                 _ => (x,),
             }
@@ -115,7 +115,7 @@ fn grammar() {
         fn w<A, B: Show>(x: A, out: impl Write, ys: List<impl Show + Order>, d: impl Files<impl Read>) -> Unit { x }
         theorem w(f: impl Order → T): f = f { p }
         axiom p: !a ∨ b ∧ -c*d/e%f+g-h == i ≠ j ≤ k ≥ l < m > n ↔ x → y -> z;
-        axiom q: (x || y && z, x != y, x <= y, x >= y, |x: T| |y: T| x, a-(b-c));
+        axiom q: (x || y && z, x != y, x <= y, x >= y, λ (x: T) => λ (y: T) => x, a-(b-c));
     "#] { round_trip(src, parse_file(src)); }
     let deep = format!("axiom x: {}a{};", "f(".repeat(20_000), ")".repeat(20_000));
     round_trip(&deep, parse_file(&deep));

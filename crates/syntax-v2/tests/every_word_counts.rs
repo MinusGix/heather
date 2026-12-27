@@ -61,7 +61,7 @@ fn f { n decreasing h }
 fn f { ∑ i < n, i + ∏ i <= n, i }
 fn f { (∀ x, y: A, P) ∧ (∃ x: A, P) ∧ ∥P∥ ∧ |x| <= 3 ∧ ¬P ∧ a ≠ b }
 fn f { @g::<A>(x) ∘ g<A, B>(k := x, y) ≫ h.[u, 3](x)? }
-fn f { λ (x: A) (y, z: B) => |a, b: C| Sort(3) }
+fn f { λ (x: A) (y, z: B) => λ (a, b: C) => Sort(3) }
 fn f { f((<- a), (<- b)) }
 fn f { calc { a = b := p, <= c := q } }
 fn f { rw(h, sym(_, _, g)); apply k(?a, ?b); ?a := x; ?b: P := y; }

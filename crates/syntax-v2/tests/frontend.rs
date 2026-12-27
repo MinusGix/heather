@@ -8,7 +8,7 @@ fn clean(source: &str) -> Ast<'_> {
 
 #[test]
 fn optional_headers_and_motives() {
-    let src = "inductive B { F, T } axiom x: B; fn f -> B { match x as |y: B| B { F => T, T => F } }";
+    let src = "inductive B { F, T } axiom x: B; fn f -> B { match x as λ (y: B) => B { F => T, T => F } }";
     let ast = clean(src);
     let Item::Fn(h, ..) = &ast[ast.roots[2]].kind.item else { panic!() };
     assert!(h.params.is_empty());
@@ -16,7 +16,7 @@ fn optional_headers_and_motives() {
         Expr::Match(_,_,m,_) => m,
         _ => None,
     }).unwrap();
-    assert_eq!(&src[ast[m].span],"|y: B| B");
+    assert_eq!(&src[ast[m].span],"λ (y: B) => B");
     assert!(!parse_file("fn f -> Nat { match x as }").errors.is_empty());
 }
 
@@ -95,7 +95,7 @@ fn spans_and_interning() {
 fn recovery_keeps_the_next_keyword() {
     for broken in [
         "fn bad(x: T) -> U { let y = f(x);",
-        "theorem bad(): P = f(g(,);",
+        "theorem bad(): P { f(g(,) }",
         "axiom bad(): \"unterminated\n",
         "inductive Bad() { c(x: T)",
         "mutual { inductive Bad() {}",
@@ -308,7 +308,7 @@ fn namespace_recovery_balances_failed_item() {
 }
 
 #[test]
-fn theorem_equality_and_legacy_proofs() {
+fn theorem_equality_and_removed_legacy_proofs() {
     for rhs in [
         "x",
         "Frame { x: v }",
@@ -321,24 +321,33 @@ fn theorem_equality_and_legacy_proofs() {
         "corec Stream x { head => x }",
         "{ let y := x; y }",
     ] {
-        for body in ["{ Refl() }", "= Refl();", ":= Refl();"] {
-            let src = format!("theorem t(x: Nat): x = {rhs} {body}");
-            let a = clean(&src);
-            let Item::Theorem(_, goal, proof) = a[a.roots[0]].kind.item else { panic!() };
-            let Expr::Binary(Binary::Eq, l, r) = a[goal].kind else { panic!("{src}") };
-            assert_eq!(shape(&a, l), "x");
-            assert_eq!(&src.as_str()[a[r].span], rhs);
-            let call = match a[proof].kind {
-                Expr::Block(ref stmts, Some(e)) if stmts.is_empty() && body.starts_with('{') => e,
-                _ if body.ends_with(';') => proof,
-                _ => panic!("{src}"),
-            };
-            assert_eq!(shape(&a, call), "Call(Refl [])");
-        }
-        let src = format!("theorem t(x: Nat): P = {rhs};");
+        let src = format!("theorem t(x: Nat): x = {rhs} {{ Refl() }}");
         let a = clean(&src);
         let Item::Theorem(_, goal, proof) = a[a.roots[0]].kind.item else { panic!() };
-        assert_eq!(shape(&a, goal), "P");
-        assert_eq!(&src.as_str()[a[proof].span], rhs);
+        let Expr::Binary(Binary::Eq, l, r) = a[goal].kind else { panic!("{src}") };
+        assert_eq!(shape(&a, l), "x");
+        assert_eq!(&src.as_str()[a[r].span], rhs);
+        let Expr::Block(ref stmts, Some(call)) = a[proof].kind else { panic!("{src}") };
+        assert!(stmts.is_empty());
+        assert_eq!(shape(&a, call), "Call(Refl [])");
+        // Legacy `= proof;` and `:= proof;` are refused with a clear hint.
+        for bad in [
+            format!("theorem t(x: Nat): x = {rhs} = Refl();"),
+            format!("theorem t(x: Nat): x = {rhs} := Refl();"),
+            format!("theorem t(x: Nat): P = {rhs};"),
+        ] {
+            let err = parse_decl(&bad).unwrap_err();
+            assert!(err.expected.contains("{ proof }"), "{bad}: {err:?}");
+        }
     }
+    // Legacy `|x| body` pipe lambdas and `fn ... = body;` are refused with clear errors.
+    for bad in [
+        "fn f → Nat → Nat { |x| x }",
+        "fn f → Nat → Nat { |x: Nat| x }",
+        "fn f → Nat → Nat → Nat { |x: Nat, y: Nat| x + y }",
+    ] {
+        let err = parse_decl(bad).unwrap_err();
+        assert!(err.expected.contains("λ x => body"), "{bad}: {err:?}");
+    }
+    assert!(parse_decl("fn f() -> Nat = 0;").is_err());
 }

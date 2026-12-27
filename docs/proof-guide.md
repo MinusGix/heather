@@ -219,7 +219,7 @@ target/release/heather check examples/first-steps/sums.hthr
 - `f((<- a), (<- b))` runs the actions `a` and `b`, in that order, before the
   statement, match arm or lambda body around it, and passes their results.
   `<- a;` runs an action for its effect only.
-- `map(|x| x.name, people)` needs no annotation: a lambda waits for the other
+- `map(λ x => x.name, people)` needs no annotation: a lambda waits for the other
   arguments and the expected type to say what `x` is. `_` as an argument is
   filled in the same way, as in `VCons(_, 7, rest)`.
 - `record Regs extends User as user { … }` keeps a `user` field. `r.rip`,

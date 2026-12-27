@@ -155,7 +155,7 @@ instance<A: Default> Default<Option<A>> {
 
 Write `¬P`, `¬(a = b)`, `∃ x: T, P(x)` and `P → Q`. The formatter
 recognizes unqualified `Not(P)` and typed single-binder calls such as
-`Exists<T>(|x: T| P(x))`. Use `≈` for
+`Exists<T>(λ (x: T) => P(x))`. Use `≈` for
 equality up to a class's own relation.
 
 Write `P ∧ Q`, `P ∨ Q` and `P ↔ Q` for propositions, and keep `&&`, `||` and `!`
