@@ -13,9 +13,10 @@
 //! - The step-budget trial fallback (`Stuck::TooLarge` / `Stuck::Much` / `Stuck::CallsItself`) stays
 //!   as a safety net for pathological edge cases.
 use super::*;
+use heather_k1::hash::HashMap;
 use heather_k1_modules::ReachableCall;
 use heather_syntax_v2::{Expr, Span, Stmt};
-use std::{cmp::Reverse, collections::{BTreeMap, BTreeSet, HashMap}, hash::{DefaultHasher, Hash, Hasher}};
+use std::{cmp::Reverse, collections::{BTreeMap, BTreeSet}, hash::{DefaultHasher, Hash, Hasher}};
 
 /// Namespace for standalone `--proof` output and prefix for per-function cached unit modules.
 pub(super) const MODULE: &str = "chosen_routines";

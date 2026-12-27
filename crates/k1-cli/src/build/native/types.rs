@@ -1,0 +1,290 @@
+use super::*;
+
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Type { Bit, Word(u32), Buffer(u32) }
+
+impl Type {
+    pub(super) fn written(self) -> String {
+        match self {
+            Self::Bit => "Native::Ty::bit".into(),
+            Self::Word(bits) => format!("Native::Ty::word(Native::Width::w{bits})"),
+            Self::Buffer(bits) => format!("Native::Ty::buffer(Native::Width::w{bits})"),
+        }
+    }
+}
+
+/// What `heather run` passes for a value.
+pub(crate) enum Argument { Bit(bool), Word(u64), Buffer(Vec<u64>) }
+
+impl Argument {
+    pub(super) fn written(&self) -> String {
+        let word = |n: &u64| format!("BitVec::of_nat({n})");
+        match self {
+            Self::Bit(bit) => bit.to_string(),
+            Self::Word(n) => word(n),
+            Self::Buffer(items) => lines(items.chunks(32).map(|line| format!("[{}]", line.iter().map(word).collect::<Vec<_>>().join(", ")))),
+        }
+    }
+}
+
+/// What to call a function with, once its type is known.
+pub(crate) type Call<'a> = &'a dyn Fn(&Compiled<'_>) -> Result<Vec<Argument>, String>;
+
+/// A parameter in the source, and what a call passes for it. Proofs have nothing.
+pub(crate) struct Param {
+    pub(super) name: String,
+    pub text: String,
+    pub passed: Vec<Type>,
+    pub proofs: Proofs,
+}
+
+impl Param {
+    /// What has to hold at a call.
+    pub fn claim(&self) -> String {
+        if self.passed.is_empty() { return self.text.clone() }
+        let ty = self.text.split_once(": ").map_or(self.text.as_str(), |(_, ty)| ty);
+        format!("what is passed for {} is of type {ty}", self.name)
+    }
+}
+
+/// What stands behind the proofs that a parameter is or has inside. The caller gives none.
+pub(crate) enum Proofs {
+    /// There are none: whatever is passed is an argument.
+    None,
+    /// The code tests all that they say.
+    Tested,
+    /// Nothing, for this reason.
+    Assumed(String),
+}
+
+/// A function that other files can call, with its place in the code.
+pub(crate) struct Compiled<'a> {
+    pub(super) name: &'a str,
+    /// What a question has to define before it, if it isn't in the source as it is compiled.
+    pub(super) before: String,
+    /// And after it, if a build needs more about it.
+    pub(super) after: String,
+    /// Its whole name, such as `main::sum`.
+    pub(super) path: String,
+    /// The first line of its source.
+    pub(super) signature: String,
+    pub params: Vec<Param>,
+    /// The ways to return, each with the constructor's name if there are several.
+    pub ways: Vec<(String, Vec<Type>)>,
+    /// The number of its routine, which is the same for all native code of this function.
+    pub(super) number: Option<u64>,
+    /// What the reader says about its loops.
+    pub(super) remarks: Vec<String>,
+    /// The native code that it calls itself, by its place in [`Code::called`].
+    pub(super) calls: Vec<usize>,
+    pub(super) guard: Option<Guard>,
+    /// Which of the routines for buffers tests its own, if they can be mixed up.
+    pub(super) separate: Option<usize>,
+    pub(super) answer: Answer,
+}
+
+/// The tests of a function's preconditions: which ones there are, the native code that they
+/// call, and their routine.
+pub(super) struct Guard { pub(super) tested: Vec<bool>, pub(super) calls: Vec<usize> }
+
+/// What the compiler says about a function.
+#[derive(Default)]
+pub(super) struct Answer {
+    /// The buffers that it changes. The first one has the number `FIRST_OWN`.
+    pub(super) wrote: Vec<u8>,
+    /// The words of stack that the functions that it calls and the tests need, if that is
+    /// always the same.
+    pub(super) below: Option<u64>,
+    /// The words of stack for itself.
+    pub(super) own: u64,
+}
+
+/// What a build should do besides code: keep the proof, say what the optimizer did, and leave out the
+/// rule of a name, to see what it brings.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Wishes<'a> { pub keep_proof: bool, pub report: bool, pub without: Option<&'a str> }
+
+impl Wishes<'_> {
+    /// What to ask for an object file with these functions.
+    pub(super) fn questions(self, roots: &files::Roots, exports: &[Export<'_>], choice: &Choice) -> Result<Questions, String> {
+        let library: Vec<_> = OBJECT.iter().chain(self.report.then_some(&REPORT)).copied().collect();
+        Questions::new(roots, exports, self.keep_proof, &library, self.without, choice)
+    }
+}
+
+/// What the optimizer may use, without the rule of this name.
+pub(super) fn rules(without: Option<&str>) -> String {
+    let (but, all) = match without {
+        Some(name) => (format!(" but `{name}`"), format!("Native::Optimize::rules_without({}, by rules)", short_literal(name))),
+        None => (String::new(), "by rules".into()),
+    };
+    format!("    // What the optimizer may use: every `rule theorem` in scope{but}.\n    fn rules → Native::Optimize::Rules {{ {all} }}\n")
+}
+
+/// `first_own` in `lib/native/outside.hthr`: the number of a routine's first buffer.
+pub(super) const FIRST_OWN: u8 = 7;
+
+/// Stands for the number of a `main` that is asked about, which is no constant of a module.
+pub(super) const MAIN: u32 = u32::MAX;
+
+/// Registered native code, by the number and the name of its constant, with what it calls.
+pub(super) struct Called {
+    pub(super) id: u32,
+    pub(super) name: String,
+    /// The function that it is the code of.
+    pub(super) of: String,
+    pub(super) number: Option<u64>,
+    pub(super) calls: Vec<usize>,
+    /// Whether it calls a routine that the compiler doesn't make. That is no part of the program.
+    pub(super) leaves: bool,
+    /// Whether it calls the routine through its second entrance (lib/native/entrance.hthr).
+    pub(super) enters: bool,
+}
+
+impl Called {
+    pub(super) fn part(&self) -> String { format!("Native::part({})", self.name) }
+}
+
+/// The function that a report is about, and the names of its parameters, for the compiler and
+/// from the source.
+pub(super) struct About<'a> { pub(super) path: &'a str, pub(super) part: &'a str, pub(super) names: &'a str, pub(super) params: &'a [&'a str] }
+
+/// A routine, with its code as soon as the compiler has made it.
+#[derive(Default)]
+pub(super) struct Routine {
+    /// What a debugger shows.
+    pub(super) name: String,
+    /// How Heather writes it.
+    pub(super) part: String,
+    /// What it is, for someone who reads the proof.
+    pub(super) about: String,
+    pub(super) number: Option<u64>,
+    /// The native code that it calls, by its place in [`Code::called`].
+    pub(super) calls: Vec<usize>,
+    /// The export that needs it first, and what its refusal says before the reason.
+    pub(super) of: usize,
+    pub(super) trouble: &'static str,
+    /// Whether it has to see the tables of the whole program, and not only its own.
+    pub(super) whole: bool,
+    /// Whether it only tests something for another one.
+    pub(super) guard: bool,
+    /// What the kernel needed to compile it, of [`STEPS`].
+    pub(super) steps: u64,
+    /// Where it starts, and how many bytes before that are left out, so that no short loop is in two lines of 64 bytes.
+    pub(super) start: usize,
+    pub(super) unused: usize,
+    pub(super) good_starts: Vec<u8>,
+    /// The buffers that it changes, and for each way to return the ones that come back, if it
+    /// ever returns this way.
+    pub(super) wrote: Vec<u8>,
+    pub(super) back: Vec<Option<Vec<Maybe>>>,
+    /// The pairs of buffers that callers may not mix up, and how many words their test takes.
+    pub(super) pairs: Vec<u8>,
+    /// The words of stack for itself.
+    pub(super) slots: u64,
+    /// The routines that it calls and that the compiler doesn't make, and where the code says how
+    /// far something outside of it is. See [`Code::link`].
+    pub(super) leaves: Vec<u8>,
+    pub(super) tables: Vec<Vec<u8>>,
+    pub(super) references: Vec<usize>,
+    pub(super) code: Vec<u8>,
+    /// Whether the compiler is done with it.
+    pub(super) made: bool,
+}
+
+/// Where a routine is while it is compiled by itself (`Native::alone`), and where the first one that it
+/// calls is. The next one is `APART` further.
+pub(super) const ALONE: u32 = 1 << 29;
+pub(super) const CALLED: u32 = 1 << 28;
+pub(super) const APART: u32 = 16;
+
+/// What is known of a buffer that comes back: it is one of the first ones, and can have bytes
+/// in common with the second ones.
+pub(super) struct Maybe { pub(super) near: Vec<u8>, pub(super) twins: Vec<u8> }
+
+pub(super) const CALLS: &str = "it calls a function without machine code: ";
+
+/// All that goes in one file.
+#[derive(Default)]
+pub(super) struct Code {
+    pub(super) called: Vec<Called>,
+    /// The tables of constants that they use, which are before them in the file.
+    pub(super) tables: Vec<u8>,
+    /// After the tables: the routines whose code the compiler doesn't make, such as `copy`, by
+    /// their number, and how long each is.
+    pub(super) given: Vec<(u8, usize)>,
+    /// Then the size of all entrances.
+    pub(super) entrances: usize,
+    /// Each one once, in the order of the file.
+    pub(super) routines: Vec<Routine>,
+}
+
+
+pub(super) fn refusal(export: &Export<'_>, why: &str) -> io::Error { io::Error::other((export.refuse)(&format!("cannot compile {}: {why}", export.name))) }
+
+/// A function in the compiler's language, and the tests of its preconditions.
+pub(super) fn natives(f: &Compiled<'_>, code: &Code) -> String {
+    let Compiled { name, before, after, path, signature, .. } = f;
+    let tests = if f.guard.is_some() { format!("    fn {name}::tests → Guard({name}::native) {{ by read }}\n\n") } else { String::new() };
+    // What calls `main` for a program was written for it, and takes something.
+    let path = if before.is_empty() { asked(path, signature) } else { path.clone() };
+    native_of(name, before, &path, code.native(f)) + after + &tests
+}
+
+/// Whether a function is declared as `fn seven() → u8`, so that `seven()` is what it gives. `fn seven → u8` is
+/// a value, and with parameters it is the function itself that is meant.
+pub(super) fn takes_brackets(source: &str) -> bool { source.split(['→', '{']).next().unwrap_or_default().split("->").next().unwrap_or_default().trim_end().ends_with("()") }
+
+/// How the reader is asked about a function.
+pub(super) fn asked(path: &str, signature: &str) -> String { if takes_brackets(signature) { format!("{path}()") } else { path.to_owned() } }
+
+pub(super) fn native_of(name: &str, before: &str, path: &str, by: &str) -> String { format!("{before}    // `{path}` in the compiler's language.\n    fn {name}::native → Native({path}) {{ {by} }}\n\n") }
+
+impl Routine {
+    /// What others have to know of it, as the proof writes it.
+    pub(super) fn facts(&self) -> String {
+        let one = |b: &Maybe| format!("Native::Maybe::mk({:?}, {:?})", b.near, b.twins);
+        let back: Vec<_> = self.back.iter().map(|way| way.as_ref().map_or("None".into(), |all| format!("Some([{}])", all.iter().map(one).collect::<Vec<_>>().join(", ")))).collect();
+        format!("Native::Facts::mk({:?}, [{}], {})", self.wrote, back.join(", "), self.slots)
+    }
+    /// The whole routine, as the proof writes it.
+    pub(super) fn written(&self, code: &str) -> String { self.written_at(code, self.unused, self.start) }
+    pub(super) fn written_at(&self, code: &str, unused: usize, start: usize) -> String { format!("Native::Placed::mk({}, {}, {}, {unused}, {start}, {}, {code})", short_literal(&self.name), self.part, self.guard, self.facts()) }
+
+    /// Take apart what `Native::outcome` says after the first byte.
+    pub(super) fn fill(&mut self, mut bytes: &[u8]) -> Option<()> {
+        self.wrote = listed(&mut bytes)?;
+        self.back = (0..byte(&mut bytes)?).map(|_| {
+            if byte(&mut bytes)? == 0 { return Some(None) }
+            (0..byte(&mut bytes)?).map(|_| Some(Maybe { near: listed(&mut bytes)?, twins: listed(&mut bytes)? })).collect::<Option<_>>().map(Some)
+        }).collect::<Option<_>>()?;
+        self.pairs = listed(&mut bytes)?;
+        self.slots = number_in(&mut bytes)?;
+        self.good_starts = listed(&mut bytes)?;
+        self.leaves = listed(&mut bytes)?;
+        self.tables = (0..four_in(&mut bytes)?).map(|_| { let n = four_in(&mut bytes)?; Some(bytes.split_off(..n)?.to_vec()) }).collect::<Option<_>>()?;
+        self.references = (0..four_in(&mut bytes)?).map(|_| four_in(&mut bytes)).collect::<Option<_>>()?;
+        self.code = bytes.to_vec();
+        self.made = true;
+        Some(())
+    }
+}
+
+pub(super) fn byte(bytes: &mut &[u8]) -> Option<u8> { bytes.split_off_first().copied() }
+
+pub(super) fn listed(bytes: &mut &[u8]) -> Option<Vec<u8>> {
+    let n = byte(bytes)?;
+    Some(bytes.split_off(..n as usize)?.to_vec())
+}
+
+/// `bytes_until` of `native::machine::starts`: how many bytes to leave out so that a routine starts at one of these places in a line of 64.
+pub(super) fn bytes_until(good: &[u8], at: usize) -> usize { (0..64).find(|n| good.contains(&((at + n) as u8 % 64))).unwrap_or(0) }
+
+pub(super) fn four_in(bytes: &mut &[u8]) -> Option<usize> { Some(u32::from_le_bytes(bytes.split_off(..4)?.try_into().ok()?) as usize) }
+pub(super) fn number_in(bytes: &mut &[u8]) -> Option<u64> { Some(u64::from_le_bytes(bytes.split_off(..8)?.try_into().ok()?)) }
+
+/// The routine of a function, whichever native code it was made from.
+pub(super) fn find<'a>(routines: &'a [Routine], part: &str, number: Option<u64>) -> Option<&'a Routine> {
+    routines.iter().find(|r| r.part == part || number.is_some() && r.number == number)
+}
+
