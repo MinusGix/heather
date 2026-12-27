@@ -20,12 +20,12 @@ theorem forest_direction_sound<A>(
 ): forest_direction(e, a, b, forward) → den(e.u) = den(e.v) {
     match forward {
         true => λ (h: both(same(e.u, a), same(e.v, b))) => {
-            let p := cc_both(same(e.u, a), same(e.v, b), h);
+            let p := IncrementalCC::both_true(same(e.u, a), same(e.v, b), h);
             Eq::trans(cong(den, e.u, a, same_sound(e.u, a, p.fst)), Eq::trans(eq, cong(den, e.v, b, same_sound(e.v, b, p.snd))))
         },
         false => λ (h: both(same(e.dir, 1), both(same(e.u, b), same(e.v, a)))) => {
             let p :=
-                cc_both(same(e.u, b), same(e.v, a), cc_both(same(e.dir, 1), both(same(e.u, b), same(e.v, a)), h).snd);
+                IncrementalCC::both_true(same(e.u, b), same(e.v, a), IncrementalCC::both_true(same(e.dir, 1), both(same(e.u, b), same(e.v, a)), h).snd);
             Eq::trans(cong(den, e.u, b, same_sound(e.u, b, p.fst)), Eq::trans(eq.symm, cong(den, e.v, a, same_sound(e.v, a, p.snd))))
         },
     }
@@ -56,12 +56,12 @@ theorem forest_explain_sound<A>(
     f: BacktrackUnionFind<ProofEdge>, den: ℕ → A,
     ok: ForestSound<A>(f, den),
     a, b: ℕ,
-): ForestAnswer<A>(den, a, b, buf_explain(f, a, b)) {
+): ForestAnswer<A>(den, a, b, f.explain(a, b)) {
     forest_cases<den(a) = den(b)>(
         f.current.forest.connected(a, b),
         λ (x: Bool) => ForestAnswer<A>(den, a, b, match x {
             false => None,
-            true => Some(uf_path(buf_proof(f.current, a), a, b, [])),
+            true => Some(f.current.proof(a).path(a, b, [])),
         }),
         Refl(),
         λ (p: den(a) = den(b)) => p,
@@ -87,7 +87,7 @@ theorem forest_conflict_refutes<A>(
         f.current.forest.connected(a, b),
         λ (x: Bool) => ForestRefutation<A>(den, match (match x {
             false => None,
-            true => Some(uf_path(buf_proof(f.current, a), a, b, [])),
+            true => Some(f.current.proof(a).path(a, b, [])),
         }) {
             None => None,
             Some(ss) => Some(UfConflict::mk(UfEdge::mk(a, b, d), ss)),
@@ -121,7 +121,7 @@ theorem forest_given_sound<A>(
 ): den(e.u) = den(e.v) {
     let p := Option::is_some_and_sound(g.eqs.get(e.arg_a), forest_given(e), h);
     let d := p.witness;
-    forest_oriented_sound<A>(e, den, d.lhs, d.rhs, m.given(e.arg_a, d, p.proof.left), cc_both(same(e.arg_b, 0), forest_oriented(e, d.lhs, d.rhs), p.proof.right).snd)
+    forest_oriented_sound<A>(e, den, d.lhs, d.rhs, m.given(e.arg_a, d, p.proof.left), IncrementalCC::both_true(same(e.arg_b, 0), forest_oriented(e, d.lhs, d.rhs), p.proof.right).snd)
 }
 
 theorem forest_apps_sound<A>(
@@ -140,9 +140,9 @@ theorem forest_apps_sound<A>(
     let k := both(same(a.kind, 1), same(b.kind, 1));
     let l := u.connected(a.left, b.left);
     let r := u.connected(a.right, b.right);
-    let t := cc_both(forest_oriented(e, e.arg_a, e.arg_b), both(k, both(l, r)), q.proof.right);
-    let args := cc_both(k, both(l, r), t.snd);
-    let eqs := cc_both(l, r, args.snd);
+    let t := IncrementalCC::both_true(forest_oriented(e, e.arg_a, e.arg_b), both(k, both(l, r)), q.proof.right);
+    let args := IncrementalCC::both_true(k, both(l, r), t.snd);
+    let eqs := IncrementalCC::both_true(l, r, args.snd);
     forest_oriented_sound<A>(e, den, e.arg_a, e.arg_b, m.congr(e.arg_a, e.arg_b, a, b, p.proof.left, q.proof.left, args.fst, ok(a.left, b.left, eqs.fst), ok(a.right, b.right, eqs.snd)), t.fst)
 }
 
@@ -157,9 +157,9 @@ theorem forest_inject_sound<A>(
     let u := f.current.forest;
     let p := engine_divmod(e.arg_b, 65536);
     let w :=
-        Option::is_some_and_sound(forest_projection(g, e.arg_a, p.fst, p.snd), forest_inject(u, e, p.fst), cc_both(same(e.kind, 3), forest_check_inject(g, u, e), h).snd);
+        Option::is_some_and_sound(forest_projection(g, e.arg_a, p.fst, p.snd), forest_inject(u, e, p.fst), IncrementalCC::both_true(same(e.kind, 3), forest_check_inject(g, u, e), h).snd);
     let q := w.witness;
-    let t := cc_both(u.connected(e.arg_a, p.fst), forest_oriented(e, q.fst, q.snd), w.proof.right);
+    let t := IncrementalCC::both_true(u.connected(e.arg_a, p.fst), forest_oriented(e, q.fst, q.snd), w.proof.right);
     forest_oriented_sound<A>(e, den, q.fst, q.snd, m.inject(e.arg_a, p.fst, p.snd, q, w.proof.left, ok(e.arg_a, p.fst, t.fst)), t.snd)
 }
 
@@ -180,7 +180,7 @@ theorem forest_ready_sound<A>(
 // Valid may include structural invariants in addition to semantic equality.
 struct ForestLaws<A>(join: ForestJoin, den: ℕ → A) {
     valid: BacktrackUnionFind<ProofEdge> → Sort,
-    initial: (n: ℕ) → valid(buf_new<ProofEdge>(n)),
+    initial: (n: ℕ) → valid(BacktrackUnionFind::new<ProofEdge>(n)),
     respects: (f: BacktrackUnionFind<ProofEdge>) → valid(f) → ForestSound<A>(f, den),
     link: (f: BacktrackUnionFind<ProofEdge>) → (e: ProofEdge) → valid(f) → den(e.u) = den(e.v) → valid(join(f, e)),
 }
@@ -297,6 +297,6 @@ theorem forest_index_sound<A>(
     laws: ForestLaws<A>(join, den), words: List<ℕ>,
 ): ForestResult<BacktrackUnionFind<ProofEdge>>(laws.valid, forest_index_with(join, g, words)) {
     let es := parse_edges(words, []);
-    let f := buf_new<ProofEdge>(g.nodes.len());
+    let f := BacktrackUnionFind::new<ProofEdge>(g.nodes.len());
     forest_guard<BacktrackUnionFind<ProofEdge>>(laws.valid, same(mul(es.len(), 6), words.len()), forest_schedule_with(join, es.len(), g, es, f), forest_schedule_sound<A>(join, g, den, m, laws, es.len(), es, f, laws.initial(g.nodes.len())))
 }

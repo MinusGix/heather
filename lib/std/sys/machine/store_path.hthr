@@ -125,7 +125,7 @@ namespace Store {
     }
 
     // It is what `store_get` reads.
-    theorem key_reads<V>(k: Key, s: SlotMap<V>): key_path<V>(k).get(s) = store_get(s, SlotKey::mk(k.index, k.gen)) {
+    theorem key_reads<V>(k: Key, s: SlotMap<V>): key_path<V>(k).get(s) = s.get(SlotKey::mk(k.index, k.gen)) {
         match s.entries.get(k.index) {
             None => Refl(),
             Some(e) => match e {

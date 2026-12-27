@@ -10,22 +10,22 @@ import std::data::uf::classes;
 import std::tactic::ground;
 
 // The application that is known for a pair of roots.
-fn CCTables::lookup(t: CCTables, l, r: ℕ) → Option<ℕ> { nat_map_get(cc_sig_row(t, l), r) }
+fn CCTables::lookup(t: CCTables, l, r: ℕ) → Option<ℕ> { nat_map_get(t.sig_row(l), r) }
 
 fn CCTables::app(t: CCTables, i: ℕ) → Option<CCApp> { nat_map_get(t.apps, i) }
 
-fn CCTables::users(t: CCTables, i: ℕ) → List<ℕ> { cc_row(t.uses, i) }
+fn CCTables::users(t: CCTables, i: ℕ) → List<ℕ> { CCTables::row(t.uses, i) }
 
 namespace CCTables {
     theorem lookup_other(
         t: CCTables, l, r, id, k, q: ℕ,
         other: ¬(k = l ∧ q = r),
-    ): cc_index(t, l, r, id).lookup(k, q) = t.lookup(k, q) {
-        let row := nat_map_set(cc_sig_row(t, l), r, id);
+    ): t.index(l, r, id).lookup(k, q) = t.lookup(k, q) {
+        let row := nat_map_set(t.sig_row(l), r, id);
         let read := λ (o: Option<DataNatMap<ℕ>>) => nat_map_get(o.unwrap_or(MEmpty), q);
         if one: k = l {
             rw(one);
-            cong(read, _, _, nat_map_get_set_same(t.signatures, l, row)).trans(nat_map_get_set_other(cc_sig_row(t, l), r, id, q, λ e => other(⟨one, e⟩)))
+            cong(read, _, _, nat_map_get_set_same(t.signatures, l, row)).trans(nat_map_get_set_other(t.sig_row(l), r, id, q, λ e => other(⟨one, e⟩)))
         } else {
             cong(read, _, _, nat_map_get_set_other(t.signatures, l, row, k, λ e => one(e)))
         }
@@ -35,7 +35,7 @@ namespace CCTables {
         m: DataNatMap<List<ℕ>>, { loser, winner, i: ℕ },
         not_l: ¬(i = loser),
         not_w: ¬(i = winner),
-    ): cc_row(cc_move_rows(m, loser, winner), i) = cc_row(m, i) {
+    ): CCTables::row(CCTables::move_rows(m, loser, winner), i) = CCTables::row(m, i) {
         cong(λ (o: Option<List<ℕ>>) => o.unwrap_or([]), _, _, nat_map_get_set_other(nat_map_set(m, loser, []), winner, _, i, λ e => not_w(e)).trans(nat_map_get_set_other(m, loser, [], i, λ e => not_l(e))))
     }
 }
@@ -141,7 +141,7 @@ namespace Tabled {
         hit: t.lookup(old(x.fn_id), old(x.arg)) = Some(j),
         one: new(j) = new(i),
     ): {
-        let after := cc_moved(t, loser, winner);
+        let after := t.moved(loser, winner);
         Mem(i, after.pending) ∨ Settled(new, after, i, x)
     } {
         let ⟨_, in_l, in_r⟩ := h.inside(i, x, is_x);
@@ -167,18 +167,18 @@ namespace Tabled {
         roots: Roots(n, old),
         { loser, winner: ℕ },
         m: Moved(n, old, new, loser, winner),
-    ): Tabled(n, new, cc_moved(t, loser, winner), todo) {
-        let after := cc_moved(t, loser, winner);
+    ): Tabled(n, new, t.moved(loser, winner), todo) {
+        let after := t.moved(loser, winner);
         have users: ∀ i: ℕ, ∀ k < n, Mem(i, t.users(old(k))) → Mem(i, after.users(new(k))) := λ i k in_k here => {
             if lost: old(k) = loser {
                 rw(lost) in here;
-                rw(m.gone(in_k, lost), cc_moved_winner(t.uses, loser, winner));
+                rw(m.gone(in_k, lost), CCTables::moved_winner(t.uses, loser, winner));
                 mem_append_l(_, _, _, here)
             } else {
                 rw(m.other(in_k, lost));
                 if won: old(k) = winner {
                     rw(won) in here;
-                    rw(won, cc_moved_winner(t.uses, loser, winner));
+                    rw(won, CCTables::moved_winner(t.uses, loser, winner));
                     mem_append_r(_, _, _, here)
                 } else {
                     rw(CCTables::row_moved_other(t.uses, lost, won));
@@ -256,12 +256,12 @@ namespace Tabled {
         roots: Roots(n, find),
         is_x: t.app(i) = Some(x),
         free: t.lookup(find(x.fn_id), find(x.arg)) = None,
-    ): Tabled(n, find, cc_index(t, find(x.fn_id), find(x.arg), i), todo) {
+    ): Tabled(n, find, t.index(find(x.fn_id), find(x.arg), i), todo) {
         let l := find(x.fn_id);
         let r := find(x.arg);
-        let after := cc_index(t, l, r, i);
+        let after := t.index(l, r, i);
         let ⟨in_i, in_l, in_r⟩ := h.inside(i, x, is_x);
-        have here: after.lookup(l, r) = Some(i) := cc_index_hit(t, l, r, i);
+        have here: after.lookup(l, r) = Some(i) := t.index_hit(l, r, i);
         have more: Tabled(n, find, after, [i, ..todo]) := Tabled::mk(
             h.inside,
             h.used,
@@ -431,48 +431,49 @@ namespace Moved {
 }
 
 namespace CCTables {
-    theorem row_added(m: DataNatMap<List<ℕ>>, i, id: ℕ): Mem(id, cc_row(cc_add(m, i, id), i)) {
-        have here: cc_row(cc_add(m, i, id), i) = [id, ..cc_row(m, i)] :=
-            cong(λ (o: Option<List<ℕ>>) => o.unwrap_or([]), _, _, nat_map_get_set_same(m, i, [id, ..cc_row(m, i)]));
+    theorem row_added(m: DataNatMap<List<ℕ>>, i, id: ℕ): Mem(id, CCTables::row(CCTables::add(m, i, id), i)) {
+        have here: CCTables::row(CCTables::add(m, i, id), i) = [id, ..CCTables::row(m, i)] :=
+            cong(λ (o: Option<List<ℕ>>) => o.unwrap_or([]), _, _, nat_map_get_set_same(m, i, [id, ..CCTables::row(m, i)]));
         rw(here);
         Inl(Refl())
     }
 
     theorem row_grows(
         m: DataNatMap<List<ℕ>>, i, id, k: ℕ, { x: ℕ },
-        h: Mem(x, cc_row(m, k)),
-    ): Mem(x, cc_row(cc_add(m, i, id), k)) {
+        h: Mem(x, CCTables::row(m, k)),
+    ): Mem(x, CCTables::row(CCTables::add(m, i, id), k)) {
         let read := λ (o: Option<List<ℕ>>) => o.unwrap_or([]);
         if one: i = k {
-            have here: cc_row(cc_add(m, i, id), i) = [id, ..cc_row(m, i)] :=
-                cong(read, _, _, nat_map_get_set_same(m, i, [id, ..cc_row(m, i)]));
+            have here: CCTables::row(CCTables::add(m, i, id), i) = [id, ..CCTables::row(m, i)] :=
+                cong(read, _, _, nat_map_get_set_same(m, i, [id, ..CCTables::row(m, i)]));
             rw(-one) in h;
             rw(-one, here);
             Inr(h)
         } else {
-            have here: cc_row(cc_add(m, i, id), k) = cc_row(m, k) :=
-                cong(read, _, _, nat_map_get_set_other(m, i, [id, ..cc_row(m, i)], k, one));
+            have here: CCTables::row(CCTables::add(m, i, id), k) = CCTables::row(m, k) :=
+                cong(read, _, _, nat_map_get_set_other(m, i, [id, ..CCTables::row(m, i)], k, one));
             rw(here);
             h
         }
     }
 
     theorem watched(m: DataNatMap<List<ℕ>>, l, r, id: ℕ):
-        Mem(id, cc_row(cc_watch(m, l, r, id), l)) ∧ Mem(id, cc_row(cc_watch(m, l, r, id), r))
+        Mem(id, CCTables::row(CCTables::watch(m, l, r, id), l))
+            ∧ Mem(id, CCTables::row(CCTables::watch(m, l, r, id), r))
     {
         if one: l = r {
             rw(-one);
             ⟨row_added(m, l, id), row_added(m, l, id)⟩
         } else {
-            ⟨row_grows(cc_add(m, l, id), r, id, l, row_added(m, l, id)), row_added(cc_add(m, l, id), r, id)⟩
+            ⟨row_grows(CCTables::add(m, l, id), r, id, l, row_added(m, l, id)), row_added(CCTables::add(m, l, id), r, id)⟩
         }
     }
 
     theorem watch_grows(
         m: DataNatMap<List<ℕ>>, l, r, id, k: ℕ, { x: ℕ },
-        h: Mem(x, cc_row(m, k)),
-    ): Mem(x, cc_row(cc_watch(m, l, r, id), k)) {
-        if one: l = r { row_grows(m, l, id, k, h) } else { row_grows(cc_add(m, l, id), r, id, k, row_grows(m, l, id, k, h)) }
+        h: Mem(x, CCTables::row(m, k)),
+    ): Mem(x, CCTables::row(CCTables::watch(m, l, r, id), k)) {
+        if one: l = r { row_grows(m, l, id, k, h) } else { row_grows(CCTables::add(m, l, id), r, id, k, row_grows(m, l, id, k, h)) }
     }
 }
 
@@ -538,8 +539,8 @@ namespace Tabled {
         in_f: x.fn_id < n,
         in_a: x.arg < n,
         new: t.app(i) = None,
-    ): Tabled(n, find, cc_register(t, i, x, find(x.fn_id), find(x.arg)), todo) {
-        let after := cc_register(t, i, x, find(x.fn_id), find(x.arg));
+    ): Tabled(n, find, t.register(i, x, find(x.fn_id), find(x.arg)), todo) {
+        let after := t.register(i, x, find(x.fn_id), find(x.arg));
         have is_x: after.app(i) = Some(x) := nat_map_get_set_same(t.apps, i, x);
         have others: (∀ k: ℕ, ¬(i = k) → after.app(k) = t.app(k)) :=
             λ k ne => nat_map_get_set_other(t.apps, i, x, k, ne);

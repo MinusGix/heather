@@ -1,31 +1,31 @@
 import self::index;
 
-fn cc_operation(t: CCTables, f: UnionFind, l, r: ℕ) → ℕ {
-    match nat_map_get(cc_sig_row(t, l), r) {
+fn CCTables::operation(t: CCTables, f: UnionFind, l, r: ℕ) → ℕ {
+    match nat_map_get(t.sig_row(l), r) {
         None => 0,
         Some(id) => f.find(id),
     }
 }
 
 fn CCModel<A>(t: CCTables, den: ℕ → A, op: A → A → A) → Sort {
-    ∀ id: ℕ, ∀ x: CCApp, nat_map_get(t.apps, id) = Some(x) → den(id) = cc_eval(op, den, x)
+    ∀ id: ℕ, ∀ x: CCApp, nat_map_get(t.apps, id) = Some(x) → den(id) = CCApp::eval(op, den, x)
 }
 
-fn CCIndexed(t: CCTables, f: UnionFind) → Sort { CCModel<ℕ>(t, f.find(), cc_operation(t, f)) }
+fn CCIndexed(t: CCTables, f: UnionFind) → Sort { CCModel<ℕ>(t, f.find(), t.operation(f)) }
 
-theorem cc_index_complete(
+theorem CCTables::index_complete(
     t: CCTables, f: UnionFind, a, b: ℕ,
     ok: CCIndexed(t, f),
     forced: ∀ den: ℕ → ℕ, ∀ op: ℕ → ℕ → ℕ, CCModel<ℕ>(t, den, op) → CCRespects<ℕ>(f, den) → den(a) = den(b),
 ): f.find(a) = f.find(b) {
-    forced(f.find(), cc_operation(t, f), ok, uf_connected_sound(f))
+    forced(f.find(), t.operation(f), ok, f.connected_sound)
 }
 
-theorem cc_index_congruent(
+theorem CCTables::index_congruent(
     t: CCTables, f: UnionFind, c: CCCong,
     ok: CCIndexed(t, f),
     lhs: nat_map_get(t.apps, c.a) = Some(c.lhs), rhs: nat_map_get(t.apps, c.b) = Some(c.rhs),
-    same_args: cc_matches(f, c.lhs, c.rhs),
+    same_args: CCApp::matches(f, c.lhs, c.rhs),
 ): f.find(c.a) = f.find(c.b) {
-    cc_congruence_sound(f, c, same_args, f.find(), uf_connected_sound(f), cc_operation(t, f), ok(c.a, c.lhs, lhs), ok(c.b, c.rhs, rhs))
+    IncrementalCC::congruence_sound(f, c, same_args, f.find(), f.connected_sound, t.operation(f), ok(c.a, c.lhs, lhs), ok(c.b, c.rhs, rhs))
 }

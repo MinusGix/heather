@@ -108,7 +108,7 @@ fn duplicate_image() → Bool {
     present(finite_collision(finite_bool(), DataDecEq::mk(same, same_sound, true_equal), λ (b: Bool) => 1))
 }
 
-fn bit_count() → Bool { same(count_lt(bit_remove(bit_insert(bit_insert(bit_empty(), 2), 4), 2), 6), 1) }
+fn bit_count() → Bool { same(count_lt(BitSet::empty().insert(2).insert(4).remove(2), 6), 1) }
 
 fn vector_search() → Bool { SortedVec::of([4]).has(4) }
 

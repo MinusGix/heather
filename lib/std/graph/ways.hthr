@@ -15,8 +15,8 @@ fn UfEdge::as_link(e: UfEdge<ℕ>) → Link<ℕ> { Link { cost: e.reason, a: e.a
 
 fn List::ways(f: List<Link<ℕ>>, n: ℕ) → BacktrackUnionFind<ℕ> {
     match f {
-        [] => buf_new<ℕ>(n),
-        [e, .._] with (before) => buf_union(before, e.a, e.b, e.cost),
+        [] => BacktrackUnionFind::new<ℕ>(n),
+        [e, .._] with (before) => before.union(e.a, e.b, e.cost),
     }
 }
 
@@ -38,7 +38,7 @@ namespace Link {
         { n: ℕ }, { f: List<Link<ℕ>> },
         within: Within(f, FinSet::below(n)),
         { x, y: ℕ }, { path: List<UfStep<ℕ>> },
-        h: buf_explain(f.ways(n), x, y) = Some(path),
+        h: f.ways(n).explain(x, y) = Some(path),
     ): Walk(path, x, y) ∧ (∀ s ∈ path, s.edge.as_link() ∈ f) {
         let ⟨walk, given⟩ := UfImage::explain_right(ways_right(within), h);
         ⟨walk, λ s m => {
@@ -55,7 +55,7 @@ namespace Link {
         { x: ℕ },
         in_x: x < n,
         y: ℕ,
-    ): (∃ path: List<UfStep<ℕ>>, buf_explain(f.ways(n), x, y) = Some(path)) ↔ f.label(x) = f.label(y) {
+    ): (∃ path: List<UfStep<ℕ>>, f.ways(n).explain(x, y) = Some(path)) ↔ f.label(x) = f.label(y) {
         let right := ways_right(within);
         let forest := f.ways(n).current.forest;
         ⟨
@@ -92,7 +92,7 @@ theorem Weighted::way_iff(
     { x: ℕ },
     in_x: x < n,
     y: ℕ,
-): (∃ path: List<UfStep<ℕ>>, buf_explain(g.chosen().ways(n), x, y) = Some(path)) ↔ Reaches(g.graph, x, y) {
+): (∃ path: List<UfStep<ℕ>>, g.chosen().ways(n).explain(x, y) = Some(path)) ↔ Reaches(g.graph, x, y) {
     have within: Link::Within(g.chosen(), FinSet::below(n)) := { rw(-nodes); g.chosen_within };
     Link::way_iff(within, in_x, y).trans(g.spanning_forest_spans(both).connects(x, y).trans(Link::reaches_graph(g.chosen_within, x, y)).symm)
 }

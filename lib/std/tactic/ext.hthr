@@ -48,6 +48,8 @@ fn ext_clash() → Option<ℕ> {
 
 theorem ext_clash_handle(): ext_clash() = Some(8) { Refl() }
 
-theorem ext_forward_child(): inc_nodes([ext_node(1, 0, 1)], cc_new<ProofEdge>(0)) = None<IncrementalCC<ProofEdge>> {
+theorem ext_forward_child():
+    inc_nodes([ext_node(1, 0, 1)], IncrementalCC::new<ProofEdge>(0)) = None<IncrementalCC<ProofEdge>>
+{
     Refl()
 }

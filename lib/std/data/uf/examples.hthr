@@ -19,9 +19,9 @@ theorem no_reason: three.explain(0, 3) = None { Refl() }
 
 // The union-find with checkpoints is back where it was.
 theorem undone:
-    buf_rollback(buf_unions(buf_checkpoint(buf_new<ℕ>(5)), [UfEdge::mk(0, 1, 10), UfEdge::mk(1, 2, 20)])) = buf_new(5)
+    BacktrackUnionFind::new<ℕ>(5).checkpoint().unions([UfEdge::mk(0, 1, 10), UfEdge::mk(1, 2, 20)]).rollback() = BacktrackUnionFind::new(5)
 {
-    buf_undo(buf_new(5), _)
+    BacktrackUnionFind::new(5).undo(_)
 }
 
 // One value for each class: 0 and 1 become equal, and together they have 5 + 1.

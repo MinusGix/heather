@@ -86,7 +86,7 @@ struct ForestPass {
 fn ForestJoin → Sort { BacktrackUnionFind<ProofEdge> → ProofEdge → BacktrackUnionFind<ProofEdge> }
 
 fn forest_union(f: BacktrackUnionFind<ProofEdge>, e: ProofEdge) → BacktrackUnionFind<ProofEdge> {
-    buf_union(f, e.u, e.v, e)
+    f.union(e.u, e.v, e)
 }
 
 fn forest_pass_with(join: ForestJoin, g: CCGraph, es: List<ProofEdge>, p: ForestPass) → Option<ForestPass> {
@@ -136,7 +136,7 @@ fn forest_index_with(join: ForestJoin, g: CCGraph, words: List<ℕ>) → Option<
     let es := parse_edges(words, []);
     match same(mul(es.len(), 6), words.len()) {
         false => None,
-        true => forest_schedule_with(join, es.len(), g, es, buf_new<ProofEdge>(g.nodes.len())),
+        true => forest_schedule_with(join, es.len(), g, es, BacktrackUnionFind::new<ProofEdge>(g.nodes.len())),
     }
 }
 
@@ -149,7 +149,7 @@ fn forest_steps(ss: List<UfStep<ProofEdge>>) → List<PathStep> {
 }
 
 fn forest_conflict(f: BacktrackUnionFind<ProofEdge>, neq: HGNeq) → Option<UfConflict<ProofEdge, HGNeq>> {
-    match buf_explain(f, neq.lhs, neq.rhs) {
+    match f.explain(neq.lhs, neq.rhs) {
         None => None,
         Some(ss) => Some(UfConflict::mk(UfEdge::mk(neq.lhs, neq.rhs, neq), ss)),
     }
@@ -168,7 +168,7 @@ fn forest_replay(
             true => replaySelf(r, g, a),
             false => None,
         },
-        k + 1 with (ih) => match buf_explain(f, a, b) {
+        k + 1 with (ih) => match f.explain(a, b) {
             None => None,
             Some(ss) => match ss {
                 [] => replaySelf(r, g, a),

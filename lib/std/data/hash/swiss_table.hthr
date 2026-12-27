@@ -949,7 +949,7 @@ namespace Probe {
     fn triangular_group(groups, start, step: ℕ) → ℕ {
         match step {
             0 => start,
-            i + 1 with (ih) => wrap_add(ih, 1 + i, groups),
+            i + 1 with (ih) => Wrap::add(ih, 1 + i, groups),
         }
     }
 
@@ -962,7 +962,7 @@ namespace Probe {
         fits: groups < modulus(),
     ):
         (increment(modulus(), step) = 1 + step)
-        × (wrap_add(g, increment(modulus(), step), groups) = triangular_group(groups, start, 1 + step))
+        × (Wrap::add(g, increment(modulus(), step), groups) = triangular_group(groups, start, 1 + step))
     {
         have h: increment(modulus(), step) = 1 + step :=
             increment_exact(modulus(), step, step_fits(step, groups, modulus(), hstep, fits));

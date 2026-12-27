@@ -98,7 +98,7 @@ fn dag_build(depth: ℕ, g: CCGraph, f: BacktrackUnionFind<ProofEdge>, d: DagBui
         0 => choose(dag_known(d.seen, a, b), Some(d), None),
         k + 1 with (ih) => match dag_known(d.seen, a, b) {
             true => Some(d),
-            false => match buf_explain(f, a, b) {
+            false => match f.explain(a, b) {
                 None => None,
                 Some(ss) => dag_walk(ss, g, a, d, ih),
             },
@@ -128,7 +128,7 @@ fn dag_support(ps: List<DagLine>) → List<ℕ> {
 
 fn dag_trial(ids: List<ℕ>, skip: ℕ, g: CCGraph, u: IncrementalCC<ProofEdge>) → Option<IncrementalCC<ProofEdge>> {
     match ids generalizing (u) {
-        [] => Some(cc_close(u, inc_cong)),
+        [] => Some(u.close(inc_cong)),
         [i, ..t] with (ih) => match same(i, skip) {
             true => ih(u),
             false => match g.eqs.get(i) {
@@ -318,7 +318,7 @@ fn dag_prove(
 ) → Option<HGExpr> {
     match dag_from_path(g, f, a, b) {
         None => None,
-        Some(ps) => match inc_nodes(g.nodes, cc_new<ProofEdge>(0)) {
+        Some(ps) => match inc_nodes(g.nodes, IncrementalCC::new<ProofEdge>(0)) {
             None => None,
             Some(seed) => match dag_shrink(Succ(dag_support(ps).len()), seed, g, ps, a, b) {
                 None => None,
