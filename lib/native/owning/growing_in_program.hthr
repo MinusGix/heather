@@ -10,7 +10,7 @@ import std::data::list::mem;
 namespace Native::Owning::InHeap {
     // Each after those that it calls.
     fn growing_parts → List<Part> {
-        [part(growing_at::native), part(Pages::run::native), part(Pages::mark::native), part(Pages::take_run::native), part(Pages::take::native), part(room_take::native), part(piece_take::native), part(Native::space_take::native), part(Growing::take_in::native), part(Growing::take_any::native), part(Native::space_ask::native), part(growing_grow::native), part(growing_put::native), part(Growing::begin::native), part(Pages::new::native), part(piece_new::native), part(Native::space_new::native), part(Growing::add::native), part(Growing::add_large::native), part(Growing::take_more::native), part(Growing::take_new::native), part(Growing::take::native), part(Pages::give::native), part(Pages::give_run::native), part(room_give::native), part(piece_give::native), part(Native::space_give::native), part(Growing::give::native), part(growing_block_take::native), part(growing_block_give::native), part(growing_word::native), part(growing_set_word::native)]
+        [part(Growing::at_code::native), part(Pages::run::native), part(Pages::mark::native), part(Pages::take_run::native), part(Pages::take::native), part(room_take::native), part(piece_take::native), part(Native::Space::take_piece::native), part(Growing::take_in::native), part(Growing::take_any::native), part(Native::Space::ask_pages::native), part(Growing::grow_code::native), part(Growing::put_code::native), part(Growing::begin::native), part(Pages::new::native), part(piece_new::native), part(Native::Space::new_piece::native), part(Growing::add::native), part(Growing::add_large::native), part(Growing::take_more::native), part(Growing::take_new::native), part(Growing::take::native), part(Pages::give::native), part(Pages::give_run::native), part(room_give::native), part(piece_give::native), part(Native::Space::give_piece::native), part(Growing::give::native), part(GrowingHeap::block_take::native), part(GrowingHeap::block_give::native), part(GrowingHeap::word::native), part(GrowingHeap::set_word::native)]
     }
 
     // Some of them work on a part of the memory, and are called through a second entrance. These have names of their own, and no
@@ -71,14 +71,14 @@ namespace Native::Owning::InHeap {
         doors: none_named(parts, entered),
     }
 
-    // Linked growing-heap entry points exported to `growing_in_code_for` and sub-word item helpers.
+    // Linked growing-heap entry points exported to `GrowingHeap::in_code_for` and sub-word item helpers.
     struct GrowingLinked(q: Program) {
         take: Linked(Growing::take::native, q),
         give: Linked(Growing::give::native, q),
-        block_take: Linked(growing_block_take::native, q),
-        block_give: Linked(growing_block_give::native, q),
-        word: Linked(growing_word::native, q),
-        set_word: Linked(growing_set_word::native, q),
+        block_take: Linked(GrowingHeap::block_take::native, q),
+        block_give: Linked(GrowingHeap::block_give::native, q),
+        word: Linked(GrowingHeap::word::native, q),
+        set_word: Linked(GrowingHeap::set_word::native, q),
     }
 
     namespace GrowingLinked {
@@ -91,23 +91,23 @@ namespace Native::Owning::InHeap {
                 p_space_new, p_add, p_add_large, p_take_more, p_take_new, p_gtake, p_hgive, p_hgive_run,
                 p_rgive, p_pgive, p_sgive, p_ggive, p_btake, p_bgive, p_word, p_set_word, _,
             ) := all_in_of_has(parts, growing_parts, h.all);
-            let at := Native::link(growing_at::native, q, p_at, ());
+            let at := Native::link(Growing::at_code::native, q, p_at, ());
             let run := Native::link(Pages::run::native, q, p_run, ());
             let mark := Native::link(Pages::mark::native, q, p_mark, ());
             let take_run := Native::link(Pages::take_run::native, q, p_take_run, (mark, ()));
             let htake := Native::link(Pages::take::native, q, p_take, (mark, ()));
             let room_take := Native::link(room_take::native, q, p_room_take, (run, (take_run, (htake, ()))));
             let piece_take := Native::link(piece_take::native, q, p_piece_take, (room_take, ()));
-            let space_take := Native::link(Native::space_take::native, q, p_space_take, (d_take, piece_take));
+            let space_take := Native::link(Native::Space::take_piece::native, q, p_space_take, (d_take, piece_take));
             let take_in := Native::link(Growing::take_in::native, q, p_take_in, (at, (space_take, ())));
             let take_any := Native::link(Growing::take_any::native, q, p_take_any, (at, (take_in, ())));
-            let space_ask := Native::link(Native::space_ask::native, q, p_space_ask, d_ask);
-            let grow := Native::link(growing_grow::native, q, p_grow, (space_ask, ()));
-            let put := Native::link(growing_put::native, q, p_put, ());
+            let space_ask := Native::link(Native::Space::ask_pages::native, q, p_space_ask, d_ask);
+            let grow := Native::link(Growing::grow_code::native, q, p_grow, (space_ask, ()));
+            let put := Native::link(Growing::put_code::native, q, p_put, ());
             let begin := Native::link(Growing::begin::native, q, p_begin, (grow, (put, ())));
             let new_heap := Native::link(Pages::new::native, q, p_new_heap, ());
             let piece_new := Native::link(piece_new::native, q, p_piece_new, (new_heap, ()));
-            let space_new := Native::link(Native::space_new::native, q, p_space_new, (d_new, piece_new));
+            let space_new := Native::link(Native::Space::new_piece::native, q, p_space_new, (d_new, piece_new));
             let add := Native::link(Growing::add::native, q, p_add, (grow, (at, (space_new, (put, ())))));
             let add_large := Native::link(Growing::add_large::native, q, p_add_large, (add, ()));
             let take_more :=
@@ -118,15 +118,15 @@ namespace Native::Owning::InHeap {
             let hgive_run := Native::link(Pages::give_run::native, q, p_hgive_run, (hgive, ()));
             let rgive := Native::link(room_give::native, q, p_rgive, (hgive, (hgive_run, ())));
             let pgive := Native::link(piece_give::native, q, p_pgive, (rgive, ()));
-            let sgive := Native::link(Native::space_give::native, q, p_sgive, (d_give, pgive));
+            let sgive := Native::link(Native::Space::give_piece::native, q, p_sgive, (d_give, pgive));
             let give := Native::link(Growing::give::native, q, p_ggive, (at, (sgive, ())));
             GrowingLinked::mk(
                 take,
                 give,
-                Native::link(growing_block_take::native, q, p_btake, (take, ())),
-                Native::link(growing_block_give::native, q, p_bgive, (give, ())),
-                Native::link(growing_word::native, q, p_word, (at, ())),
-                Native::link(growing_set_word::native, q, p_set_word, (put, ())),
+                Native::link(GrowingHeap::block_take::native, q, p_btake, (take, ())),
+                Native::link(GrowingHeap::block_give::native, q, p_bgive, (give, ())),
+                Native::link(GrowingHeap::word::native, q, p_word, (at, ())),
+                Native::link(GrowingHeap::set_word::native, q, p_set_word, (put, ())),
             )
         }
     }
@@ -136,9 +136,9 @@ namespace Native::Owning::InHeap {
     // Packed sub-word growing-heap routines indexed by hardware width.
     fn growing_item_parts → WidthMap(List<Part>) {
         ByWidth {
-            w8: [part(growing_take_8::native), part(growing_give_8::native), part(growing_read_8::native), part(growing_write_8::native)],
-            w16: [part(growing_take_16::native), part(growing_give_16::native), part(growing_read_16::native), part(growing_write_16::native)],
-            w32: [part(growing_take_32::native), part(growing_give_32::native), part(growing_read_32::native), part(growing_write_32::native)],
+            w8: [part(GrowingHeap::take_8::native), part(GrowingHeap::give_8::native), part(GrowingHeap::read_8::native), part(GrowingHeap::write_8::native)],
+            w16: [part(GrowingHeap::take_16::native), part(GrowingHeap::give_16::native), part(GrowingHeap::read_16::native), part(GrowingHeap::write_16::native)],
+            w32: [part(GrowingHeap::take_32::native), part(GrowingHeap::give_32::native), part(GrowingHeap::read_32::native), part(GrowingHeap::write_32::native)],
             w64: [],
         }
     }
@@ -167,38 +167,38 @@ namespace Native::Owning::InHeap {
         parts: List<Part>,
         h: Has_growing(parts),
         i: Has_parts(parts, growing_items_of(u)),
-    ) → In_code::<Growing>(growing_code_of(u), Returns(program_of(parts))) {
+    ) → In_code::<Growing>(GrowingHeap::code_of(u), Returns(program_of(parts))) {
         let q := program_of(parts);
         let linked := GrowingLinked::of(parts, h);
-        growing_in_code_for(
+        GrowingHeap::in_code_for(
             u, Growing::new(linux), q,
             linked.block_take, linked.block_give, linked.word, linked.set_word,
             ByWidth {
                 w8: λ used => {
                     let (pt, pg, pr, pw, _) := all_in_items(u, parts, i, std::data::bitvec::width::Width::w8, used);
-                    Linked_items::mk(
-                        Native::link(growing_take_8::native, q, pt, (linked.take, ())),
-                        Native::link(growing_give_8::native, q, pg, (linked.give, ())),
-                        Native::link(growing_read_8::native, q, pr, ()),
-                        Native::link(growing_write_8::native, q, pw, ()),
+                    LinkedItems::mk(
+                        Native::link(GrowingHeap::take_8::native, q, pt, (linked.take, ())),
+                        Native::link(GrowingHeap::give_8::native, q, pg, (linked.give, ())),
+                        Native::link(GrowingHeap::read_8::native, q, pr, ()),
+                        Native::link(GrowingHeap::write_8::native, q, pw, ()),
                     )
                 },
                 w16: λ used => {
                     let (pt, pg, pr, pw, _) := all_in_items(u, parts, i, std::data::bitvec::width::Width::w16, used);
-                    Linked_items::mk(
-                        Native::link(growing_take_16::native, q, pt, (linked.take, ())),
-                        Native::link(growing_give_16::native, q, pg, (linked.give, ())),
-                        Native::link(growing_read_16::native, q, pr, ()),
-                        Native::link(growing_write_16::native, q, pw, ()),
+                    LinkedItems::mk(
+                        Native::link(GrowingHeap::take_16::native, q, pt, (linked.take, ())),
+                        Native::link(GrowingHeap::give_16::native, q, pg, (linked.give, ())),
+                        Native::link(GrowingHeap::read_16::native, q, pr, ()),
+                        Native::link(GrowingHeap::write_16::native, q, pw, ()),
                     )
                 },
                 w32: λ used => {
                     let (pt, pg, pr, pw, _) := all_in_items(u, parts, i, std::data::bitvec::width::Width::w32, used);
-                    Linked_items::mk(
-                        Native::link(growing_take_32::native, q, pt, (linked.take, ())),
-                        Native::link(growing_give_32::native, q, pg, (linked.give, ())),
-                        Native::link(growing_read_32::native, q, pr, ()),
-                        Native::link(growing_write_32::native, q, pw, ()),
+                    LinkedItems::mk(
+                        Native::link(GrowingHeap::take_32::native, q, pt, (linked.take, ())),
+                        Native::link(GrowingHeap::give_32::native, q, pg, (linked.give, ())),
+                        Native::link(GrowingHeap::read_32::native, q, pr, ()),
+                        Native::link(GrowingHeap::write_32::native, q, pw, ()),
                     )
                 },
                 w64: λ _ => (),

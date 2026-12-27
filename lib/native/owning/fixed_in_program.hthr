@@ -9,7 +9,7 @@ import std::data::list::mem;
 namespace Native::Owning::InHeap {
     // The twelve routines of a fixed-size heap, each after those that it calls.
     fn fixed_parts → List<Part> {
-        [part(Pages::mark::native), part(Pages::take::native), part(Pages::give::native), part(Pages::run::native), part(Pages::take_run::native), part(Pages::give_run::native), part(room_take::native), part(room_give::native), part(fixed_block_take::native), part(fixed_block_give::native), part(fixed_word::native), part(fixed_set_word::native)]
+        [part(Pages::mark::native), part(Pages::take::native), part(Pages::give::native), part(Pages::run::native), part(Pages::take_run::native), part(Pages::give_run::native), part(room_take::native), part(room_give::native), part(FixedHeap::block_take::native), part(FixedHeap::block_give::native), part(FixedHeap::word::native), part(FixedHeap::set_word::native)]
     }
 
     // Structural per-element witness that every part in `xs` is present in `q`.
@@ -47,10 +47,10 @@ namespace Native::Owning::InHeap {
     struct FixedLinked(q: Program) {
         room_take: Linked(room_take::native, q),
         room_give: Linked(room_give::native, q),
-        block_take: Linked(fixed_block_take::native, q),
-        block_give: Linked(fixed_block_give::native, q),
-        word: Linked(fixed_word::native, q),
-        set_word: Linked(fixed_set_word::native, q),
+        block_take: Linked(FixedHeap::block_take::native, q),
+        block_give: Linked(FixedHeap::block_give::native, q),
+        word: Linked(FixedHeap::word::native, q),
+        set_word: Linked(FixedHeap::set_word::native, q),
     }
 
     namespace FixedLinked {
@@ -70,10 +70,10 @@ namespace Native::Owning::InHeap {
             FixedLinked::mk(
                 rt,
                 rg,
-                Native::link(fixed_block_take::native, q, p_btake, (rt, ())),
-                Native::link(fixed_block_give::native, q, p_bgive, (rg, ())),
-                Native::link(fixed_word::native, q, p_word, ()),
-                Native::link(fixed_set_word::native, q, p_set_word, ()),
+                Native::link(FixedHeap::block_take::native, q, p_btake, (rt, ())),
+                Native::link(FixedHeap::block_give::native, q, p_bgive, (rg, ())),
+                Native::link(FixedHeap::word::native, q, p_word, ()),
+                Native::link(FixedHeap::set_word::native, q, p_set_word, ()),
             )
         }
     }
@@ -84,17 +84,17 @@ namespace Native::Owning::InHeap {
         s: Fixed(count),
         q: Program,
         h: Has_heap(q),
-    ) → In_code::<Fixed(count)>(fixed_code, Returns(q)) {
+    ) → In_code::<Fixed(count)>(FixedHeap::code, Returns(q)) {
         let linked := FixedLinked::of(q, h);
-        fixed_in_code(count, s, q, linked.block_take, linked.block_give, linked.word, linked.set_word)
+        FixedHeap::in_code(count, s, q, linked.block_take, linked.block_give, linked.word, linked.set_word)
     }
 
     // Packed sub-word fixed-heap routines indexed by hardware width.
     fn fixed_item_parts → WidthMap(List<Part>) {
         ByWidth {
-            w8: [part(fixed_take_8::native), part(fixed_give_8::native), part(fixed_read_8::native), part(fixed_write_8::native)],
-            w16: [part(fixed_take_16::native), part(fixed_give_16::native), part(fixed_read_16::native), part(fixed_write_16::native)],
-            w32: [part(fixed_take_32::native), part(fixed_give_32::native), part(fixed_read_32::native), part(fixed_write_32::native)],
+            w8: [part(FixedHeap::take_8::native), part(FixedHeap::give_8::native), part(FixedHeap::read_8::native), part(FixedHeap::write_8::native)],
+            w16: [part(FixedHeap::take_16::native), part(FixedHeap::give_16::native), part(FixedHeap::read_16::native), part(FixedHeap::write_16::native)],
+            w32: [part(FixedHeap::take_32::native), part(FixedHeap::give_32::native), part(FixedHeap::read_32::native), part(FixedHeap::write_32::native)],
             w64: [],
         }
     }
@@ -114,40 +114,40 @@ namespace Native::Owning::InHeap {
         q: Program,
         h: Has_heap(q),
         i: Has_items(u, q),
-    ) → In_code::<Fixed(count)>(fixed_code_of(u), Returns(q)) {
+    ) → In_code::<Fixed(count)>(FixedHeap::code_of(u), Returns(q)) {
         let linked := FixedLinked::of(q, h);
-        fixed_in_code_for(
+        FixedHeap::in_code_for(
             u, count, s, q,
             linked.block_take, linked.block_give, linked.word, linked.set_word,
             ByWidth {
                 w8: λ used => {
                     let (t, g, r, w, _) :=
                         all_in_program_of(q, fixed_item_parts.at(std::data::bitvec::width::Width::w8), i.left(used));
-                    Linked_items::mk(
-                        Native::link(fixed_take_8::native, q, t, (linked.room_take, ())),
-                        Native::link(fixed_give_8::native, q, g, (linked.room_give, ())),
-                        Native::link(fixed_read_8::native, q, r, ()),
-                        Native::link(fixed_write_8::native, q, w, ()),
+                    LinkedItems::mk(
+                        Native::link(FixedHeap::take_8::native, q, t, (linked.room_take, ())),
+                        Native::link(FixedHeap::give_8::native, q, g, (linked.room_give, ())),
+                        Native::link(FixedHeap::read_8::native, q, r, ()),
+                        Native::link(FixedHeap::write_8::native, q, w, ()),
                     )
                 },
                 w16: λ used => {
                     let (t, g, r, w, _) :=
                         all_in_program_of(q, fixed_item_parts.at(std::data::bitvec::width::Width::w16), i.right.left(used));
-                    Linked_items::mk(
-                        Native::link(fixed_take_16::native, q, t, (linked.room_take, ())),
-                        Native::link(fixed_give_16::native, q, g, (linked.room_give, ())),
-                        Native::link(fixed_read_16::native, q, r, ()),
-                        Native::link(fixed_write_16::native, q, w, ()),
+                    LinkedItems::mk(
+                        Native::link(FixedHeap::take_16::native, q, t, (linked.room_take, ())),
+                        Native::link(FixedHeap::give_16::native, q, g, (linked.room_give, ())),
+                        Native::link(FixedHeap::read_16::native, q, r, ()),
+                        Native::link(FixedHeap::write_16::native, q, w, ()),
                     )
                 },
                 w32: λ used => {
                     let (t, g, r, w, _) :=
                         all_in_program_of(q, fixed_item_parts.at(std::data::bitvec::width::Width::w32), i.right.right.left(used));
-                    Linked_items::mk(
-                        Native::link(fixed_take_32::native, q, t, (linked.room_take, ())),
-                        Native::link(fixed_give_32::native, q, g, (linked.room_give, ())),
-                        Native::link(fixed_read_32::native, q, r, ()),
-                        Native::link(fixed_write_32::native, q, w, ()),
+                    LinkedItems::mk(
+                        Native::link(FixedHeap::take_32::native, q, t, (linked.room_take, ())),
+                        Native::link(FixedHeap::give_32::native, q, g, (linked.room_give, ())),
+                        Native::link(FixedHeap::read_32::native, q, r, ()),
+                        Native::link(FixedHeap::write_32::native, q, w, ()),
                     )
                 },
                 w64: λ _ => (),
@@ -160,7 +160,7 @@ namespace Native::Owning::InHeap {
     fn no_blocks → Contents { λ _ => None }
 
     // No block is in it yet, and the code can say how large it is.
-    fn Is_new({ count: u64 }, h: Fixed(count)) → Sort { FixedFits(h) ∧ HasBlocks(h, h, no_blocks) }
+    fn Is_new({ count: u64 }, h: Fixed(count)) → Sort { FixedHeap::Fits(h) ∧ HasBlocks(h, h, no_blocks) }
 
     theorem fixed_new_long(
         { count: u64 }, words: List<u64>, room: 512 * count.toNat() <= words.len(), region: Region(count),

@@ -58,9 +58,13 @@ namespace Native::Owning::Squares {
     }
 
     // It is new: no block is in it yet, and the code can say how large it is.
-    fn New({ count: u64 }, h: Fixed(count)) → Sort { FixedFits(h) ∧ Fixed::Now(count, h, [], h, λ _ => None) }
+    fn New({ count: u64 }, h: Fixed(count)) → Sort {
+        InHeap::FixedHeap::Fits(h) ∧ Fixed::Now(count, h, [], h, λ _ => None)
+    }
 
-    theorem new_has({ count: u64 }, h: Fixed(count), new: New(h)): FixedFits(h) ∧ HasBlocks(h, h, Blocks::no_blocks) {
+    theorem new_has({ count: u64 }, h: Fixed(count), new: New(h)):
+        InHeap::FixedHeap::Fits(h) ∧ HasBlocks(h, h, Blocks::no_blocks)
+    {
         ⟨new.left, HasBlocks::mk([], _, new.right, λ _ => Refl())⟩
     }
 
@@ -99,11 +103,11 @@ namespace Native::Owning::Squares {
 
     theorem comes_back({ count: u64 }, o: Option<u64>, after: Fixed(count), values: List<Value>):
         values = InHeap::returned(square_is.ways)(found(o)).snd
-            → InHeap::returned(new_is.ways)(put((says(o), after))) = (InHeap::returned(square_is.ways)(found(o)).fst, fixed_moving(after) ++ values)
+            → InHeap::returned(new_is.ways)(put((says(o), after))) = (InHeap::returned(square_is.ways)(found(o)).fst, InHeap::FixedHeap::moving(after) ++ values)
     {
         match o {
-            None => λ is => mapped(λ (vs: List<Value>) => (0, fixed_moving(after) ++ vs), is.symm),
-            Some(x) => λ is => mapped(λ (vs: List<Value>) => (1, fixed_moving(after) ++ vs), is.symm),
+            None => λ is => mapped(λ (vs: List<Value>) => (0, InHeap::FixedHeap::moving(after) ++ vs), is.symm),
+            Some(x) => λ is => mapped(λ (vs: List<Value>) => (1, InHeap::FixedHeap::moving(after) ++ vs), is.symm),
         }
     }
 
@@ -132,7 +136,7 @@ namespace Native::Owning::Squares {
             Inr(out) => {
                 let o := out.out;
                 let does_ :=
-                    InHeap::does_this(Returns(after_), new_is, (count, (words_of(h), (n, (k, ())))), put((Answer::ran_out, o.after)), o.does_, Refl(), mapped(λ (vs: List<Value>) => (2, fixed_moving(o.after) ++ vs), Option::some_inj(_, _, o.then)));
+                    InHeap::does_this(Returns(after_), new_is, (count, (words_of(h), (n, (k, ())))), put((Answer::ran_out, o.after)), o.does_, Refl(), mapped(λ (vs: List<Value>) => (2, InHeap::FixedHeap::moving(o.after) ++ vs), Option::some_inj(_, _, o.then)));
                 ⟨(Answer::ran_out, o.after), (Inr(Refl()), does_)⟩
             },
         }
@@ -159,7 +163,7 @@ namespace Native::Owning::Squares {
     }
 
     fn Needs_(p: Program) → Sort {
-        LinkedCode(_, _, fixed_block_take::native, p) × LinkedCode(_, _, fixed_block_give::native, p) × LinkedCode(_, _, fixed_word::native, p) × LinkedCode(_, _, fixed_set_word::native, p) × Unit
+        LinkedCode(_, _, InHeap::FixedHeap::block_take::native, p) × LinkedCode(_, _, InHeap::FixedHeap::block_give::native, p) × LinkedCode(_, _, InHeap::FixedHeap::word::native, p) × LinkedCode(_, _, InHeap::FixedHeap::set_word::native, p) × Unit
     }
 
     theorem all_there_(p: Program, new: p(new_is) = Some(new_code), h: Needs_(p)): InHeap::In_program(after_, p) {
@@ -168,11 +172,11 @@ namespace Native::Owning::Squares {
         let one_ := take_.needs.snd.snd.fst;
         let R :=
             λ (f: Native::Routine, c: Code(f.ways, Table::of_list(f.params))) => (p(f) = Some(c)) × InHeap::calls_in(after_, f.ways, Table::of_list(f.params), c);
-        Whole::with_each(R, Blocks::heap_program, new_is, new_code, (new, Refl()), Whole::with_each(R, Program::empty.with_native(Pages::mark::native).with_native(Pages::take::native).with_native(Pages::give::native).with_native(Pages::run::native).with_native(Pages::take_run::native).with_native(Pages::give_run::native).with_native(room_take::native).with_native(room_give::native).with_native(fixed_block_take::native).with_native(fixed_block_give::native).with_native(fixed_word::native), fixed_set_word::native.routine, fixed_set_word::native.code, (h.snd.snd.snd.fst.found, Refl()), Whole::with_each(R, Program::empty.with_native(Pages::mark::native).with_native(Pages::take::native).with_native(Pages::give::native).with_native(Pages::run::native).with_native(Pages::take_run::native).with_native(Pages::give_run::native).with_native(room_take::native).with_native(room_give::native).with_native(fixed_block_take::native).with_native(fixed_block_give::native), fixed_word::native.routine, fixed_word::native.code, (h.snd.snd.fst.found, Refl()), Whole::with_each(R, Program::empty.with_native(Pages::mark::native).with_native(Pages::take::native).with_native(Pages::give::native).with_native(Pages::run::native).with_native(Pages::take_run::native).with_native(Pages::give_run::native).with_native(room_take::native).with_native(room_give::native).with_native(fixed_block_take::native), fixed_block_give::native.routine, fixed_block_give::native.code, (h.snd.fst.found, Refl()), Whole::with_each(R, Program::empty.with_native(Pages::mark::native).with_native(Pages::take::native).with_native(Pages::give::native).with_native(Pages::run::native).with_native(Pages::take_run::native).with_native(Pages::give_run::native).with_native(room_take::native).with_native(room_give::native), fixed_block_take::native.routine, fixed_block_take::native.code, (h.fst.found, Refl()), Whole::with_each(R, Program::empty.with_native(Pages::mark::native).with_native(Pages::take::native).with_native(Pages::give::native).with_native(Pages::run::native).with_native(Pages::take_run::native).with_native(Pages::give_run::native).with_native(room_take::native), room_give::native.routine, room_give::native.code, (give_.found, Refl()), Whole::with_each(R, Program::empty.with_native(Pages::mark::native).with_native(Pages::take::native).with_native(Pages::give::native).with_native(Pages::run::native).with_native(Pages::take_run::native).with_native(Pages::give_run::native), room_take::native.routine, room_take::native.code, (take_.found, Refl()), Whole::with_each(R, Program::empty.with_native(Pages::mark::native).with_native(Pages::take::native).with_native(Pages::give::native).with_native(Pages::run::native).with_native(Pages::take_run::native), Pages::give_run::native.routine, Pages::give_run::native.code, (give_.needs.snd.fst.found, Refl()), Whole::with_each(R, Program::empty.with_native(Pages::mark::native).with_native(Pages::take::native).with_native(Pages::give::native).with_native(Pages::run::native), Pages::take_run::native.routine, Pages::take_run::native.code, (take_.needs.snd.fst.found, Refl()), Whole::with_each(R, Program::empty.with_native(Pages::mark::native).with_native(Pages::take::native).with_native(Pages::give::native), Pages::run::native.routine, Pages::run::native.code, (take_.needs.fst.found, Refl()), Whole::with_each(R, Program::empty.with_native(Pages::mark::native).with_native(Pages::take::native), Pages::give::native.routine, Pages::give::native.code, (give_.needs.fst.found, Refl()), Whole::with_each(R, Program::empty.with_native(Pages::mark::native), Pages::take::native.routine, Pages::take::native.code, (one_.found, Refl()), Whole::with_each(R, Program::empty, Pages::mark::native.routine, Pages::mark::native.code, (one_.needs.fst.found, Refl()), λ _ d no => Option::none_ne_some(d, no, _))))))))))))))
+        Whole::with_each(R, Blocks::heap_program, new_is, new_code, (new, Refl()), Whole::with_each(R, Program::empty.with_native(Pages::mark::native).with_native(Pages::take::native).with_native(Pages::give::native).with_native(Pages::run::native).with_native(Pages::take_run::native).with_native(Pages::give_run::native).with_native(room_take::native).with_native(room_give::native).with_native(InHeap::FixedHeap::block_take::native).with_native(InHeap::FixedHeap::block_give::native).with_native(InHeap::FixedHeap::word::native), InHeap::FixedHeap::set_word::native.routine, InHeap::FixedHeap::set_word::native.code, (h.snd.snd.snd.fst.found, Refl()), Whole::with_each(R, Program::empty.with_native(Pages::mark::native).with_native(Pages::take::native).with_native(Pages::give::native).with_native(Pages::run::native).with_native(Pages::take_run::native).with_native(Pages::give_run::native).with_native(room_take::native).with_native(room_give::native).with_native(InHeap::FixedHeap::block_take::native).with_native(InHeap::FixedHeap::block_give::native), InHeap::FixedHeap::word::native.routine, InHeap::FixedHeap::word::native.code, (h.snd.snd.fst.found, Refl()), Whole::with_each(R, Program::empty.with_native(Pages::mark::native).with_native(Pages::take::native).with_native(Pages::give::native).with_native(Pages::run::native).with_native(Pages::take_run::native).with_native(Pages::give_run::native).with_native(room_take::native).with_native(room_give::native).with_native(InHeap::FixedHeap::block_take::native), InHeap::FixedHeap::block_give::native.routine, InHeap::FixedHeap::block_give::native.code, (h.snd.fst.found, Refl()), Whole::with_each(R, Program::empty.with_native(Pages::mark::native).with_native(Pages::take::native).with_native(Pages::give::native).with_native(Pages::run::native).with_native(Pages::take_run::native).with_native(Pages::give_run::native).with_native(room_take::native).with_native(room_give::native), InHeap::FixedHeap::block_take::native.routine, InHeap::FixedHeap::block_take::native.code, (h.fst.found, Refl()), Whole::with_each(R, Program::empty.with_native(Pages::mark::native).with_native(Pages::take::native).with_native(Pages::give::native).with_native(Pages::run::native).with_native(Pages::take_run::native).with_native(Pages::give_run::native).with_native(room_take::native), room_give::native.routine, room_give::native.code, (give_.found, Refl()), Whole::with_each(R, Program::empty.with_native(Pages::mark::native).with_native(Pages::take::native).with_native(Pages::give::native).with_native(Pages::run::native).with_native(Pages::take_run::native).with_native(Pages::give_run::native), room_take::native.routine, room_take::native.code, (take_.found, Refl()), Whole::with_each(R, Program::empty.with_native(Pages::mark::native).with_native(Pages::take::native).with_native(Pages::give::native).with_native(Pages::run::native).with_native(Pages::take_run::native), Pages::give_run::native.routine, Pages::give_run::native.code, (give_.needs.snd.fst.found, Refl()), Whole::with_each(R, Program::empty.with_native(Pages::mark::native).with_native(Pages::take::native).with_native(Pages::give::native).with_native(Pages::run::native), Pages::take_run::native.routine, Pages::take_run::native.code, (take_.needs.snd.fst.found, Refl()), Whole::with_each(R, Program::empty.with_native(Pages::mark::native).with_native(Pages::take::native).with_native(Pages::give::native), Pages::run::native.routine, Pages::run::native.code, (take_.needs.fst.found, Refl()), Whole::with_each(R, Program::empty.with_native(Pages::mark::native).with_native(Pages::take::native), Pages::give::native.routine, Pages::give::native.code, (give_.needs.fst.found, Refl()), Whole::with_each(R, Program::empty.with_native(Pages::mark::native), Pages::take::native.routine, Pages::take::native.code, (one_.found, Refl()), Whole::with_each(R, Program::empty, Pages::mark::native.routine, Pages::mark::native.code, (one_.needs.fst.found, Refl()), λ _ d no => Option::none_ne_some(d, no, _))))))))))))))
     }
 
     fn square_on::native → NativeCode(_, square_on) {
-        NativeCode::mk(Native::Routine::mk(13040533985696599258, [W, Buf, W, W], [[Buf], [Buf, W], [Buf]]), passes_heap, new_code, λ p => LinkedCode(_, _, fixed_block_take::native, p) × LinkedCode(_, _, fixed_block_give::native, p) × LinkedCode(_, _, fixed_word::native, p) × LinkedCode(_, _, fixed_set_word::native, p) × Unit, λ p there h count _ m _ new n _ k _ => {
+        NativeCode::mk(Native::Routine::mk(13040533985696599258, [W, Buf, W, W], [[Buf], [Buf, W], [Buf]]), passes_heap, new_code, λ p => LinkedCode(_, _, InHeap::FixedHeap::block_take::native, p) × LinkedCode(_, _, InHeap::FixedHeap::block_give::native, p) × LinkedCode(_, _, InHeap::FixedHeap::word::native, p) × LinkedCode(_, _, InHeap::FixedHeap::set_word::native, p) × Unit, λ p there h count _ m _ new n _ k _ => {
             let r := it_returns(count, m, new, n, k).proof.snd;
             ⟨r.witness, InHeap::runs_in(after_, p, all_there_(p, there, h), r.witness)(new_is, Refl(), _, _, r.proof)⟩
         })

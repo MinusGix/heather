@@ -138,12 +138,12 @@ namespace Native::Owning::InHeap {
 
     // The new program: where it starts, the heap, and each old routine, with a heap where it needs one.
     fn memory_parts(m: Main_there, G: Plans, olds: List<Part>) → List<Part> {
-        with_heap_parts(fixed_code_of(m.uses), G, with_it(start_part(m), heap_for(m.uses)), olds)
+        with_heap_parts(FixedHeap::code_of(m.uses), G, with_it(start_part(m), heap_for(m.uses)), olds)
     }
 
     // **The test.** Each line is worked out, so its proof is `Refl()`.
     struct Passes(m: Main_there, G: Plans, olds: List<Part>) {
-        parts: fits(fixed_code_of(m.uses), G, with_it(start_part(m), heap_for(m.uses)), olds),
+        parts: fits(FixedHeap::code_of(m.uses), G, with_it(start_part(m), heap_for(m.uses)), olds),
         start: start_code(m).is_some(),
         errors: m.ks.get(m.at_) = Some(Lent::errors),
         plan: G(m.main) = Some([]),
@@ -227,7 +227,7 @@ namespace Native::Owning::InHeap {
     {
         let q := program_of(memory_parts(m, G, olds));
         let step_ :=
-            step_of_parts(fixed_code_of(m.uses), G, with_it(start_part(m), heap_for(m.uses)), olds, t.parts, t.names);
+            step_of_parts(FixedHeap::code_of(m.uses), G, with_it(start_part(m), heap_for(m.uses)), olds, t.parts, t.names);
         let own := Bool::and_true_split(_, _, Bool::and_true_split(_, _, t.parts).right).left;
         let fit := pages_fit(m.pages, mem, long, some, few);
         let heap := heap_is_there(m, G, olds, own);
@@ -238,7 +238,7 @@ namespace Native::Owning::InHeap {
         have last_words: (e: Lent::errors.Val()) → Returns(q)(Errors::out_of_memory::native.routine, (e, ()), Inl((71, (Errors::out_of_memory(Errors::mk(e)).snd.thing, ())))) := λ e => {
             let old :=
                 runs(Errors::out_of_memory::native, program_of(olds), t.last_words)(Errors::mk(e), ((), ()));
-            same_there(fixed_code_of(m.uses), program_of(olds), q, G, step_, old.witness).same_(Errors::out_of_memory::native.routine, t.stays, Refl(), _, _, old.proof)
+            same_there(FixedHeap::code_of(m.uses), program_of(olds), q, G, step_, old.witness).same_(Errors::out_of_memory::native.routine, t.stays, Refl(), _, _, old.proof)
         };
         let c := start_code(m).unwrap(t.start);
         have is: start_code(m) = Some(c) := start_code(m).unwrap_is(t.start);

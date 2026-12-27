@@ -7,8 +7,8 @@ import native::compile;
 import native::growing;
 import native::optimize::rounds;
 import native::optimize::tools;
-import native::owning::fixed_code::{ fixed_read_8::native, fixed_write_8::native };
-import native::owning::growing_code::{ growing_read_8::native, growing_write_8::native };
+import native::owning::fixed_code::{ Native::Owning::InHeap::FixedHeap::read_8::native, Native::Owning::InHeap::FixedHeap::write_8::native };
+import native::owning::growing_code::{ Native::Owning::InHeap::GrowingHeap::read_8::native, Native::Owning::InHeap::GrowingHeap::write_8::native };
 import self::again;
 import self::arms;
 import self::buffers;
@@ -153,7 +153,7 @@ namespace Native::Examples {
 
     // A word of the memory from Linux is read and written in place: the memory's own routines for it are tiny.
     fn calls_with_memory({ A: Sort }, { f: A }, n: NativeCode(A, f)) → ℕ {
-        calls_in(Optimize::improved_part(Optimize::in_program(usual_rules, [part(n), part(growing_at::native), part(growing_put::native)]), part(n)).code).len()
+        calls_in(Optimize::improved_part(Optimize::in_program(usual_rules, [part(n), part(Growing::at_code::native), part(Growing::put_code::native)]), part(n)).code).len()
     }
 
     theorem sum_block_calls_nothing: calls_with_memory(sum_block::native) = 0 { Refl() }
@@ -169,7 +169,7 @@ namespace Native::Examples {
     }
 
     theorem sum_block_loads_it_once:
-        operations(is_large, _, _, Optimize::improved_part(Optimize::in_program(usual_rules, [part(sum_block::native), part(growing_at::native), part(growing_put::native)]), part(sum_block::native)).code)(false) = (1, 0)
+        operations(is_large, _, _, Optimize::improved_part(Optimize::in_program(usual_rules, [part(sum_block::native), part(Growing::at_code::native), part(Growing::put_code::native)]), part(sum_block::native)).code)(false) = (1, 0)
     {
         Refl()
     }
@@ -199,11 +199,17 @@ namespace Native::Examples {
     }
 
     // Writing a byte of a packed block is one store. The word around it isn't loaded.
-    theorem write_a_byte: touched(fixed_write_8::native) = (0, 1) ∧ touched(growing_write_8::native) = (0, 1) {
+    theorem write_a_byte:
+        touched(Owning::InHeap::FixedHeap::write_8::native) = (0, 1)
+            ∧ touched(Owning::InHeap::GrowingHeap::write_8::native) = (0, 1)
+    {
         ⟨Refl(), Refl()⟩
     }
 
-    theorem read_a_byte: touched(fixed_read_8::native) = (1, 0) ∧ touched(growing_read_8::native) = (1, 0) {
+    theorem read_a_byte:
+        touched(Owning::InHeap::FixedHeap::read_8::native) = (1, 0)
+            ∧ touched(Owning::InHeap::GrowingHeap::read_8::native) = (1, 0)
+    {
         ⟨Refl(), Refl()⟩
     }
 

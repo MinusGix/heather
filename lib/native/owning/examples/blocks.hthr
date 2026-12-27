@@ -425,7 +425,7 @@ namespace Native::Owning::Blocks {
     // # Before and after
 
     // The heap is a room of a size that never changes.
-    fn H_ → InHeap::Heap_code { InHeap::fixed_code }
+    fn H_ → InHeap::Heap_code { InHeap::FixedHeap::code }
 
     struct Part {
         self_: Native::Routine,
@@ -496,7 +496,7 @@ namespace Native::Owning::Blocks {
     }
 
     fn heap_program → Program {
-        Program::empty.with_native(Pages::mark::native).with_native(Pages::take::native).with_native(Pages::give::native).with_native(Pages::run::native).with_native(Pages::take_run::native).with_native(Pages::give_run::native).with_native(room_take::native).with_native(room_give::native).with_native(fixed_block_take::native).with_native(fixed_block_give::native).with_native(fixed_word::native).with_native(fixed_set_word::native)
+        Program::empty.with_native(Pages::mark::native).with_native(Pages::take::native).with_native(Pages::give::native).with_native(Pages::run::native).with_native(Pages::take_run::native).with_native(Pages::give_run::native).with_native(room_take::native).with_native(room_give::native).with_native(InHeap::FixedHeap::block_take::native).with_native(InHeap::FixedHeap::block_give::native).with_native(InHeap::FixedHeap::word::native).with_native(InHeap::FixedHeap::set_word::native)
     }
 
     fn after(ps: List<Part>) → Program {

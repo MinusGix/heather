@@ -6,7 +6,7 @@ export import self::integers;
 
 // `m / s` is `1 / d` and an error of `e / (s * d)`. As long as `e * n < s`, the error in
 // `n * m / s` is less than `1 / d`, and that never reaches the next whole number.
-// `div_by_reciprocal` in `std::data::bitvec::reciprocal` is this for `e = m * d - s`.
+// `Reciprocal::by_mul` in `std::data::bitvec::reciprocal` is this for `e = m * d - s`.
 theorem div_by_multiplying({ n, d, m, s, e: ℕ }, parts: m * d = s + e, small: e * n < s): n * m / s = n / d {
     have pos: 0 < d := lt_of_not_le(0, d, λ none => {
         have zero: d = 0 := by omega;

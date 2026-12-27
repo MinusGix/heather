@@ -19,13 +19,34 @@ pub(super) fn has_blocks(roots: &files::Roots, main: &Export<'_>) -> bool {
 }
 
 /// The routines of the memory that the new code calls, and the one with the last words.
-const NEEDED: [&str; 5] = ["growing_block_take", "growing_block_give", "growing_word", "growing_set_word", "Errors::out_of_memory"];
+const NEEDED: [&str; 5] = [
+    "Native::Owning::InHeap::GrowingHeap::block_take",
+    "Native::Owning::InHeap::GrowingHeap::block_give",
+    "Native::Owning::InHeap::GrowingHeap::word",
+    "Native::Owning::InHeap::GrowingHeap::set_word",
+    "Errors::out_of_memory",
+];
 
 /// Those for items that are smaller than a `u64`, for each width that has blocks.
 const SMALLER: [(&str, [&str; 4]); 3] = [
-    ("use8", ["growing_take_8", "growing_give_8", "growing_read_8", "growing_write_8"]),
-    ("use16", ["growing_take_16", "growing_give_16", "growing_read_16", "growing_write_16"]),
-    ("use32", ["growing_take_32", "growing_give_32", "growing_read_32", "growing_write_32"]),
+    ("use8", [
+        "Native::Owning::InHeap::GrowingHeap::take_8",
+        "Native::Owning::InHeap::GrowingHeap::give_8",
+        "Native::Owning::InHeap::GrowingHeap::read_8",
+        "Native::Owning::InHeap::GrowingHeap::write_8",
+    ]),
+    ("use16", [
+        "Native::Owning::InHeap::GrowingHeap::take_16",
+        "Native::Owning::InHeap::GrowingHeap::give_16",
+        "Native::Owning::InHeap::GrowingHeap::read_16",
+        "Native::Owning::InHeap::GrowingHeap::write_16",
+    ]),
+    ("use32", [
+        "Native::Owning::InHeap::GrowingHeap::take_32",
+        "Native::Owning::InHeap::GrowingHeap::give_32",
+        "Native::Owning::InHeap::GrowingHeap::read_32",
+        "Native::Owning::InHeap::GrowingHeap::write_32",
+    ]),
 ];
 
 const HERE: &str = "Native::Owning::InHeap";
@@ -56,7 +77,7 @@ pub(super) fn make(questions: &Questions, client: &Client<'_>, main: &Export<'_>
     // The memory's own routines come first, then those of the program, and then the start.
     let needs = |c: usize, own: &[usize]| [&code.called[c].calls[..], own].concat();
     let smaller = SMALLER.iter().zip(&steps.uses).filter(|(_, used)| **used).flat_map(|(of, _)| &of.1);
-    let callable: Vec<usize> = NEEDED[..4].iter().chain(smaller).map(|name| code.called.iter().position(|c| short(c.of.as_str()) == *name).expect("asked for")).collect();
+    let callable: Vec<usize> = NEEDED[..4].iter().chain(smaller).map(|name| code.called.iter().position(|c| c.of.ends_with(name)).expect("asked for")).collect();
     let mut all = Vec::new();
     for &c in &steps.heap {
         let Called { of, number, calls, .. } = &code.called[c];

@@ -53,15 +53,15 @@ namespace Native::Owning::Blocks {
 
     theorem fixed_fits(
         count: u64, low: 1 <= count.toNat(), high: count.toNat() <= 1000,
-    ): FixedFits(fixed_of(count, low, high)) {
+    ): InHeap::FixedHeap::Fits(fixed_of(count, low, high)) {
         have long :=
             fixed_long(List::replicate(512 * count.toNat(), (5: u64)), by ground(len_replicate), some_pages(count, low, high), by omega).trans(len_replicate(_, _));
         eq_subst_r(λ (n: ℕ) => n < pow(2, 64), long.symm, by omega)
     }
 
-    theorem heap_fits: FixedFits(heap_) { fixed_fits(4, by omega, by omega) }
+    theorem heap_fits: InHeap::FixedHeap::Fits(heap_) { fixed_fits(4, by omega, by omega) }
 
-    theorem new_heap_: FixedFits(heap_) ∧ HasBlocks(heap_, heap_, no_blocks) {
+    theorem new_heap_: InHeap::FixedHeap::Fits(heap_) ∧ HasBlocks(heap_, heap_, no_blocks) {
         ⟨heap_fits, HasBlocks::mk([], _, Fixed::begins(_, _, _, _), λ _ => Refl())⟩
     }
 
@@ -87,11 +87,11 @@ namespace Native::Owning::Blocks {
 
     // The code gives the same block, and then the heap has it.
     theorem code_gives_600(q: Program, h: InHeap::Has_heap(q)):
-        InHeap::Heap_does(Returns(q), fixed_steady(4), fixed_moving(count = 4), InHeap::take_routine(H_, Width::w64), heap_, [InHeap::word_value(600), InHeap::word_value(0)], [InHeap::bit_value(true), InHeap::word_value(512)], block_take(heap_, 600, 0).snd)
+        InHeap::Heap_does(Returns(q), InHeap::FixedHeap::steady(4), InHeap::FixedHeap::moving(count = 4), InHeap::take_routine(H_, Width::w64), heap_, [InHeap::word_value(600), InHeap::word_value(0)], [InHeap::bit_value(true), InHeap::word_value(512)], block_take(heap_, 600, 0).snd)
             ∧ ∃ ws: List<u64>, ws.len() = InHeap::both_(600, 0) ∧ HasBlocks(heap_, block_take(heap_, 600, 0).snd, InHeap::with_block(no_blocks, (512: u64).toNat(), Some(InHeap::Items::mk(Width::w64, ws))))
     {
         let l := InHeap::FixedLinked::of(q, h);
-        code_takes_words(heap_, H_, Returns(q), fixed_steady(4), fixed_moving(count = 4), Refl(), λ _ => Refl(), λ (m: Fixed(4)) => FixedFits(m), fixed_do(false, false, false, 4, q, l.block_take, l.block_give, l.word, l.set_word), heap_, no_blocks, new_heap_, 600, 0, by omega, 512, gives_600)
+        code_takes_words(heap_, H_, Returns(q), InHeap::FixedHeap::steady(4), InHeap::FixedHeap::moving(count = 4), Refl(), λ _ => Refl(), λ (m: Fixed(4)) => InHeap::FixedHeap::Fits(m), InHeap::FixedHeap::do_words(false, false, false, 4, q, l.block_take, l.block_give, l.word, l.set_word), heap_, no_blocks, new_heap_, 600, 0, by omega, 512, gives_600)
     }
 
     // # The step was made

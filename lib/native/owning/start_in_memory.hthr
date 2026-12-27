@@ -17,7 +17,7 @@ namespace Native::Owning::InHeap {
 
     // It has `n` arguments, and `k` of them are the things that `main` is lent. `us` are their types.
     fn start_for(count: u64, f: Native::Routine, us: List<Ty>, n, k, at_: ℕ) → Raw {
-        let calls := Raw::call(routine_with(fixed_code, f), [n + 1, n + 2, ..Outline::from_on(1, n)], [0, 1]);
+        let calls := Raw::call(routine_with(FixedHeap::code, f), [n + 1, n + 2, ..Outline::from_on(1, n)], [0, 1]);
         let ends :=
             Raw::block([Buf, ..us], Raw::block([Buf, Ty::word(Width::w8), ..us], calls, did_end(n, k)), ran_end(n, k, at_));
         Raw::set(Native::Op::word(Width::w64, count), [], Raw::block([Buf], Raw::call(Fixed::new::native.routine, [n + 1, 0], [0]), ends))
@@ -196,7 +196,7 @@ namespace Native::Owning::InHeap {
     }
 
     fn main_ends(ks: List<Lent>, n, at_: ℕ, f: Native::Routine) → Raw {
-        Raw::block([Buf, ..lent_types(ks)], Raw::block([Buf, ..back_types(true, ks)], Raw::call(routine_with(fixed_code, f), [n + 1, n + 2, ..Outline::from_on(1, n)], [0, 1]), did_end(n, ks.len())), ran_end(n, ks.len(), at_))
+        Raw::block([Buf, ..lent_types(ks)], Raw::block([Buf, ..back_types(true, ks)], Raw::call(routine_with(FixedHeap::code, f), [n + 1, n + 2, ..Outline::from_on(1, n)], [0, 1]), did_end(n, ks.len())), ran_end(n, ks.len(), at_))
     }
 
     // `main` came back with `w`.
@@ -205,7 +205,7 @@ namespace Native::Owning::InHeap {
         s: Starts(u, q, count, main, name, args, ks, at_),
         mem, words, after: List<u64>, v: Vals(args_types(args, ks)), w: Vals(back_types(true, ks)),
         made: Does_so(Returns(q), Fixed::new::native.routine, [count_value(count), words_value(mem)], 0, [words_value(words)]),
-        does_: Does_so(Returns(q), routine_with(fixed_code, main_is(main, args, ks)), [count_value(count), words_value(words), ..listed(args_types(args, ks))(v)], 0, [words_value(after), ..listed(back_types(true, ks))(w)]),
+        does_: Does_so(Returns(q), routine_with(FixedHeap::code, main_is(main, args, ks)), [count_value(count), words_value(words), ..listed(args_types(args, ks))(v)], 0, [words_value(after), ..listed(back_types(true, ks))(w)]),
     ): Returns(q)(start_is(name, args, ks), (mem, v), Inl(w)) {
         let vs := listed(args_types(args, ks))(v);
         let ys := listed(back_types(true, ks))(w);
@@ -213,7 +213,7 @@ namespace Native::Owning::InHeap {
         have long: ys.len() = Succ(ks.len()) :=
             listed_long(back_types(true, ks), w).trans(mapped(λ (n: ℕ) => Succ(n), types_count(ks)));
         let ends :=
-            made_heap(Returns(q), Q, mem, vs, count, words, made, main_ends(ks, vs.len(), at_, main_is(main, args, ks)), did_ends(Returns(q), mem, vs, count, words, after, ys, ks.len(), long, routine_with(fixed_code, main_is(main, args, ks)), [Buf, ..lent_types(ks)], [Buf, ..back_types(true, ks)], ran_end(vs.len(), ks.len(), at_), does_));
+            made_heap(Returns(q), Q, mem, vs, count, words, made, main_ends(ks, vs.len(), at_, main_is(main, args, ks)), did_ends(Returns(q), mem, vs, count, words, after, ys, ks.len(), long, routine_with(FixedHeap::code, main_is(main, args, ks)), [Buf, ..lent_types(ks)], [Buf, ..back_types(true, ks)], ran_end(vs.len(), ks.len(), at_), does_));
         let r := start_returns(q, count, main, name, args, ks, at_, s, mem, v, ys, ends);
         carry(λ (w: Vals(back_types(true, ks))) => Returns(q)(start_is(name, args, ks), (mem, v), Inl(w)), _, _, listed_inj(back_types(true, ks))(r.witness, w, r.proof.snd), r.proof.fst)
     }
@@ -227,7 +227,7 @@ namespace Native::Owning::InHeap {
         e: Lent::errors.Val(),
         there: ts.get(at_) = Some(Value::mk(Ty::thing(Lent::errors), e)),
         made: Does_so(Returns(q), Fixed::new::native.routine, [count_value(count), words_value(mem)], 0, [words_value(words)]),
-        does_: Does_so(Returns(q), routine_with(fixed_code, main_is(main, args, ks)), [count_value(count), words_value(words), ..listed(args_types(args, ks))(v)], 1, [words_value(after), ..ts]),
+        does_: Does_so(Returns(q), routine_with(FixedHeap::code, main_is(main, args, ks)), [count_value(count), words_value(words), ..listed(args_types(args, ks))(v)], 1, [words_value(after), ..ts]),
     ):
         ∃ r: Vals(back_types(true, ks)), Returns(q)(start_is(name, args, ks), (mem, v), Inl(r)) × (listed(back_types(true, ks))(r) = [Value::mk(Ty::word(Width::w8), 71), ..ts.replace(at_, Value::mk(Ty::thing(Lent::errors), Errors::out_of_memory(Errors::mk(e)).snd.thing))])
     {
@@ -238,7 +238,7 @@ namespace Native::Owning::InHeap {
         have writes: Does_so(Returns(q), Errors::out_of_memory::native.routine, [Value::mk(Ty::thing(Lent::errors), e)], 0, [Value::mk(Ty::word(Width::w8), 71), e2]) :=
             ⟨(e, ()), ⟨Inl((71, (Errors::out_of_memory(Errors::mk(e)).snd.thing, ()))), ((Refl(), Refl()), s.last_words(e))⟩⟩;
         let ends :=
-            made_heap(Returns(q), Q, mem, vs, count, words, made, main_ends(ks, vs.len(), at_, main_is(main, args, ks)), ran_ends(Returns(q), mem, vs, count, words, after, ts, ks.len(), long, at_, _, e2, _, there, routine_with(fixed_code, main_is(main, args, ks)), [Buf, ..lent_types(ks)], [Buf, ..back_types(true, ks)], does_, writes));
+            made_heap(Returns(q), Q, mem, vs, count, words, made, main_ends(ks, vs.len(), at_, main_is(main, args, ks)), ran_ends(Returns(q), mem, vs, count, words, after, ts, ks.len(), long, at_, _, e2, _, there, routine_with(FixedHeap::code, main_is(main, args, ks)), [Buf, ..lent_types(ks)], [Buf, ..back_types(true, ks)], does_, writes));
         start_returns(q, count, main, name, args, ks, at_, s, mem, v, ys, ends)
     }
 
@@ -274,20 +274,20 @@ namespace Native::Owning::InHeap {
         q: Program, f: Native::Routine, one: List<Ty>,
         ways: f.ways = [one],
         vs: List<Value>, after: List<u64>, ts: List<Value>,
-        h: Does_so(Returns(q), routine_with(fixed_code, f), vs, 1, [words_value(after), ..ts]),
+        h: Does_so(Returns(q), routine_with(FixedHeap::code, f), vs, 1, [words_value(after), ..ts]),
     ): types(ts) = things_of(f.params).map(λ k => Ty::thing(k)) {
-        let ran := ran_out(fixed_code, f.params);
-        have second: routine_with(fixed_code, f).ways.get(1) = Some(ran) :=
-            mapped(λ (ws: Ways) => (ws.map(with_heap(fixed_code, true)) ++ [ran]).get(1), ways);
+        let ran := ran_out(FixedHeap::code, f.params);
+        have second: routine_with(FixedHeap::code, f).ways.get(1) = Some(ran) :=
+            mapped(λ (ws: Ways) => (ws.map(with_heap(FixedHeap::code, true)) ++ [ran]).get(1), ways);
         have both_: ran = types([words_value(after), ..ts]) :=
-            Option::some_inj(_, _, second.symm.trans(way_types(routine_with(fixed_code, f).ways)(h.proof.witness)(1, [words_value(after), ..ts], h.proof.proof.fst.snd).fst));
+            Option::some_inj(_, _, second.symm.trans(way_types(routine_with(FixedHeap::code, f).ways)(h.proof.witness)(1, [words_value(after), ..ts], h.proof.proof.fst.snd).fst));
         cons_inj(_, _, _, _, both_).snd.symm
     }
 
     // **The program does what `main` says, or it ends early.**
     theorem start_right(
         u: Uses, p, q: Program, G: Plans,
-        step_: Step_of(fixed_code_of(u), p, q, G),
+        step_: Step_of(FixedHeap::code_of(u), p, q, G),
         count: u64, main, name: ℕ, args: Bool, ks: List<Lent>, at_: ℕ,
         s: Starts(u, q, count, main, name, args, ks, at_),
         plan: G(main) = Some([]),
@@ -313,7 +313,7 @@ namespace Native::Owning::InHeap {
             carry(λ (a: List<ℕ>) => Sent_apart(a, sent_blocks(false, us)([], [])), _, _, apart(true).symm, ((), λ _ no => impossible_tf(no.symm)));
         have made: Does_so(D, Fixed::new::native.routine, [count_value(count), words_value(mem)], 0, [words_value(m0.room.pages.words)]) :=
             heap_made(q, s.new_, count, mem, room, region, small, low);
-        match returns_on_memory(fixed_code_of(u), p, q, G, K, step_, f, [], plan, v, x, ran)(m0, no_blocks, new, vs, [], kept_plain(no_blocks, vs)(plain), sent) {
+        match returns_on_memory(FixedHeap::code_of(u), p, q, G, K, step_, f, [], plan, v, x, ran)(m0, no_blocks, new, vs, [], kept_plain(no_blocks, vs)(plain), sent) {
             Inl(back) => {
                 let w := way_only(x);
                 let ys := listed(back_types(true, ks))(w.witness);
@@ -325,8 +325,8 @@ namespace Native::Owning::InHeap {
                     carry(λ (zs: List<Value>) => Kept(back.now, zs, back.values, back.blocks), _, _, olds, back.kept);
                 have values: back.values = ys :=
                     kept_as_it_is(kept)(mapped(some_block, types_listed(back_types(true, ks))(w.witness)).trans(no_blocks_lent(ks)));
-                have does_: Does_so(D, routine_with(fixed_code, f), [count_value(count), words_value(m0.room.pages.words), ..vs], 0, [words_value(back.after.room.pages.words), ..ys]) :=
-                    carry(λ (zs: List<Value>) => Does_so(D, routine_with(fixed_code, f), [count_value(count), words_value(m0.room.pages.words), ..vs], 0, [words_value(back.after.room.pages.words), ..zs]), _, _, values, carry(λ (k: ℕ) => Does_so(D, routine_with(fixed_code, f), [count_value(count), words_value(m0.room.pages.words), ..vs], k, [words_value(back.after.room.pages.words), ..back.values]), _, _, mapped(λ (r: ℕ × List<Value>) => r.fst, ret), back.does_));
+                have does_: Does_so(D, routine_with(FixedHeap::code, f), [count_value(count), words_value(m0.room.pages.words), ..vs], 0, [words_value(back.after.room.pages.words), ..ys]) :=
+                    carry(λ (zs: List<Value>) => Does_so(D, routine_with(FixedHeap::code, f), [count_value(count), words_value(m0.room.pages.words), ..vs], 0, [words_value(back.after.room.pages.words), ..zs]), _, _, values, carry(λ (k: ℕ) => Does_so(D, routine_with(FixedHeap::code, f), [count_value(count), words_value(m0.room.pages.words), ..vs], k, [words_value(back.after.room.pages.words), ..back.values]), _, _, mapped(λ (r: ℕ × List<Value>) => r.fst, ret), back.does_));
                 ⟨w.witness, (start_did(q, count, main, name, args, ks, at_, s, mem, m0.room.pages.words, back.after.room.pages.words, v, w.witness, made, does_), Inl(w.proof))⟩
             },
             Inr(early) => {

@@ -101,7 +101,7 @@ register native checked_block::native;
 fn keyed_block(h: &mut Growing, b, n: u64, key: u8) {
     if there: h.holds(Native::w8, b << 3, n) {
         have fits := h.holds_is(Native::w8, b << 3, n)(there);
-        h := growing_with(h, keyed_run(h.space, b << 3, n, key, fits), Native::put_items_long(Native::w8, _, h.space.words, _));
+        h := h.with_space(keyed_run(h.space, b << 3, n, key, fits), Native::put_items_long(Native::w8, _, h.space.words, _));
     }
 }
 

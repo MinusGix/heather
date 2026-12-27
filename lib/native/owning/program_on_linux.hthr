@@ -28,7 +28,7 @@ namespace Native::Owning::InHeap {
     fn can_step(u: Uses, G: Plans, x: Part, plan: Option<List<Bool>>) → Bool {
         match plan {
             None => changes(G, x.f.ways, Table::of_list(x.f.params), x.code).not(),
-            Some(takes) => in_memory(growing_code_of(u), G, x.f, takes, x.code).is_some(),
+            Some(takes) => in_memory(GrowingHeap::code_of(u), G, x.f, takes, x.code).is_some(),
         }
     }
 
@@ -37,7 +37,7 @@ namespace Native::Owning::InHeap {
         match plan {
             None => λ _ => x,
             Some(takes) =>
-                λ can => Part::mk(routine_with(growing_code_of(u), x.f), in_memory(growing_code_of(u), G, x.f, takes, x.code).unwrap(can)),
+                λ can => Part::mk(routine_with(GrowingHeap::code_of(u), x.f), in_memory(GrowingHeap::code_of(u), G, x.f, takes, x.code).unwrap(can)),
         }
     }
 
@@ -46,7 +46,7 @@ namespace Native::Owning::InHeap {
     }
 
     theorem new_part_by_is(u: Uses, G: Plans, x: Part, plan: Option<List<Bool>>):
-        ∀ can: can_step(u, G, x, plan), part_by(growing_code_of(u), G, x, plan) = Some(new_part_by(u, G, x, plan, can))
+        ∀ can: can_step(u, G, x, plan), part_by(GrowingHeap::code_of(u), G, x, plan) = Some(new_part_by(u, G, x, plan, can))
     {
         match plan {
             None => λ can => match changes(G, x.f.ways, Table::of_list(x.f.params), x.code) {
@@ -54,7 +54,7 @@ namespace Native::Owning::InHeap {
                 false => Refl(),
             },
             Some(takes) => λ can => {
-                rw(part_by, Option::unwrap_is(in_memory(growing_code_of(u), G, x.f, takes, x.code), can));
+                rw(part_by, Option::unwrap_is(in_memory(GrowingHeap::code_of(u), G, x.f, takes, x.code), can));
                 Refl()
             },
         }
@@ -213,26 +213,26 @@ namespace Native::Owning::InHeap {
     theorem EntryConfig::last_words_returns(
         { m: Main_on }, { G: Plans }, { olds, parts: List<Part> },
         entry: EntryConfig(m, G, olds, parts),
-        step_: Step_of(growing_code_of(m.uses), program_of(olds), program_of(parts), G),
+        step_: Step_of(GrowingHeap::code_of(m.uses), program_of(olds), program_of(parts), G),
         e: Lent::errors.Val(),
     ):
         Returns(program_of(parts))(Errors::out_of_memory::native.routine, (e, ()), Inl((71, (Errors::out_of_memory(Errors::mk(e)).snd.thing, ()))))
     {
         let old := runs(Errors::out_of_memory::native, program_of(olds), entry.last_words)(Errors::mk(e), ((), ()));
-        same_there(growing_code_of(m.uses), program_of(olds), program_of(parts), G, step_, old.witness).same_(Errors::out_of_memory::native.routine, entry.stays, Refl(), _, _, old.proof)
+        same_there(GrowingHeap::code_of(m.uses), program_of(olds), program_of(parts), G, step_, old.witness).same_(Errors::out_of_memory::native.routine, entry.stays, Refl(), _, _, old.proof)
     }
 
     theorem step_on_linux(
         { u: Uses }, { G: Plans }, { olds, parts: List<Part> },
         links: LinkCert(u, G, olds, parts),
         wf: ProgramWF(G, olds, parts),
-    ): Step_of(growing_code_of(u), program_of(olds), program_of(parts), G) {
+    ): Step_of(GrowingHeap::code_of(u), program_of(olds), program_of(parts), G) {
         Step_of::mk(
             λ f c is => {
                 have ⟨i, can, there⟩ :=
                     stepped_there(u, G, parts, olds)(links.at_, links.stepped, _, Part::mk(f, c), part_right(olds, f, c, is));
                 let y := new_part_of(u, G, Part::mk(f, c), can);
-                new_code_of(growing_code_of(u), G, program_of(parts), f, c, y, found_part(parts, y)(wf.own, i, there), G(f.name))(new_part_by_is(u, G, Part::mk(f, c), G(f.name))(can))
+                new_code_of(GrowingHeap::code_of(u), G, program_of(parts), f, c, y, found_part(parts, y)(wf.own, i, there), G(f.name))(new_part_by_is(u, G, Part::mk(f, c), G(f.name))(can))
             },
             λ f _ some => {
                 let o := outside_there(G, parts, f.name, asked_numbers)(wf.outside, asked_outside(f)(some));
@@ -247,7 +247,7 @@ namespace Native::Owning::InHeap {
         links: LinkCert(m.uses, G, olds, parts),
         wf: ProgramWF(G, olds, parts),
         entry: EntryConfig(m, G, olds, parts),
-        step_: Step_of(growing_code_of(m.uses), program_of(olds), program_of(parts), G),
+        step_: Step_of(GrowingHeap::code_of(m.uses), program_of(olds), program_of(parts), G),
     ): Starts_on(m.uses, parts, m.main, m.name, m.front(), m.ks, m.at_) {
         Starts_on::mk(
             entry.errors,

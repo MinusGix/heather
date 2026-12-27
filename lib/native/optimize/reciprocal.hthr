@@ -44,7 +44,7 @@ namespace Native::Optimize::Reciprocal {
         close: mul(sub(mul(m, d), 2 ^ k), 2 ^ n) <= 2 ^ k,
         small: x < 2 ^ n,
     ): div(mul(x, m), 2 ^ k) = div(x, d) {
-        div_by_reciprocal(x, d, m, pow(2, k), some, low, close_enough(_, x, n, k, close, small))
+        Reciprocal::by_mul(x, d, m, pow(2, k), some, low, close_enough(_, x, n, k, close, small))
     }
 
     // ## Words
