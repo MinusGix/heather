@@ -280,27 +280,27 @@ namespace Native {
         }
     }
 
-    struct Steps_from(V: View, a: ℕ, x: Step) {
+    struct StepsFrom(V: View, a: ℕ, x: Step) {
         inside: V.inside(x.from),
         some: 0 < x.far,
         is: ∀ p: Number, V.holds(x.from) = Some(p) → Stepped(V.args, x.far, p.fst, a, x.end),
     }
 
-    struct Same_as(V: View, a: ℕ, x: ℕ × ℕ) {
+    struct SameAs(V: View, a: ℕ, x: ℕ × ℕ) {
         inside: V.inside(x.fst),
         fits: a < 2 ^ x.snd,
         is: ∀ p: Number, V.holds(x.fst) = Some(p) → a = p.fst ∧ p.snd = 2 ^ x.snd,
     }
 
-    struct Left_of(V: View, a: ℕ, x: Difference) {
+    struct LeftOf(V: View, a: ℕ, x: Difference) {
         inside: V.inside(x.whole),
         is: ∀ p: Number, V.holds(x.whole) = Some(p) → p.fst < 2 ^ x.bits ∧ (x.less <= p.fst → a + x.less = p.fst),
     }
 
     struct Tied(V: View, l: Links, a: ℕ) {
-        next: ∀ x: Step, l.next = Some(x) → Steps_from(V, a, x),
-        same: ∀ x: ℕ × ℕ, l.same = Some(x) → Same_as(V, a, x),
-        minus: ∀ x: Difference, l.minus = Some(x) → Left_of(V, a, x),
+        next: ∀ x: Step, l.next = Some(x) → StepsFrom(V, a, x),
+        same: ∀ x: ℕ × ℕ, l.same = Some(x) → SameAs(V, a, x),
+        minus: ∀ x: Difference, l.minus = Some(x) → LeftOf(V, a, x),
     }
 
     theorem not_tied({ V: View }, a: ℕ): Tied(V, no_links, a) {
@@ -355,15 +355,15 @@ namespace Native {
         Tied {
             next: λ x is => {
                 let old := h.next(x, is);
-                Steps_from { inside: i.inside(_, old.inside), some: old.some, is: λ p at => stepped_into(i, _, _, _, _, old.is(p, i.holds(_, old.inside, p, at))) }
+                StepsFrom { inside: i.inside(_, old.inside), some: old.some, is: λ p at => stepped_into(i, _, _, _, _, old.is(p, i.holds(_, old.inside, p, at))) }
             },
             same: λ x is => {
                 let old := h.same(x, is);
-                Same_as { inside: i.inside(_, old.inside), fits: old.fits, is: λ p at => old.is(p, i.holds(_, old.inside, p, at)) }
+                SameAs { inside: i.inside(_, old.inside), fits: old.fits, is: λ p at => old.is(p, i.holds(_, old.inside, p, at)) }
             },
             minus: λ x is => {
                 let old := h.minus(x, is);
-                Left_of { inside: i.inside(_, old.inside), is: λ p at => old.is(p, i.holds(_, old.inside, p, at)) }
+                LeftOf { inside: i.inside(_, old.inside), is: λ p at => old.is(p, i.holds(_, old.inside, p, at)) }
             }
         }
     }

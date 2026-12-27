@@ -27,6 +27,6 @@ fn main(input: &mut Input<File<StandardInput>>, memory: &mut Growing, out: &mut 
 
 // **It does what `main_of` says:** all numbers that came are printed, the last one first, and the status is 0. If the input
 // broke off, a line says so, and the status is 1. Or it stops with `out of memory` and the status 71, since the growing heap ran out of room.
-theorem main_says(linux: Thing, input: Input<File<StandardInput>>, out: Output, errors: Errors): let ran := main(input, Growing::new(linux), out, errors); AllOrOutOfMemory(main_of(input, out, errors), (ran.fst, ran.snd.snd.snd), Backwards_out_of_memory(linux, ran.snd.snd.fst.space.linux, numbers(Read::all(input).fst.text).len())) {
+theorem main_says(linux: Thing, input: Input<File<StandardInput>>, out: Output, errors: Errors): let ran := main(input, Growing::new(linux), out, errors); AllOrOutOfMemory(main_of(input, out, errors), (ran.fst, ran.snd.snd.snd), BackwardsOutOfMemory(linux, ran.snd.snd.fst.space.linux, numbers(Read::all(input).fst.text).len())) {
     backwards_or_out_of_memory(linux, input, out, errors)
 }

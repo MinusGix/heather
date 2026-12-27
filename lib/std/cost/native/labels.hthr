@@ -369,16 +369,16 @@ namespace Native {
             next: λ x is => {
                 let ⟨old, inside⟩ := if_within_is(_, _, x, is);
                 let step := h.next(x, old);
-                Steps_from { inside: le_of_leb(_, _, inside), some: step.some, is: step.is }
+                StepsFrom { inside: le_of_leb(_, _, inside), some: step.some, is: step.is }
             },
             same: λ x is => {
                 let ⟨old, inside⟩ := if_within_is(_, _, x, is);
                 let one := h.same(x, old);
-                Same_as { inside: le_of_leb(_, _, inside), fits: one.fits, is: one.is }
+                SameAs { inside: le_of_leb(_, _, inside), fits: one.fits, is: one.is }
             },
             minus: λ x is => {
                 let ⟨old, inside⟩ := if_within_is(_, _, x, is);
-                Left_of { inside: le_of_leb(_, _, inside), is: h.minus(x, old).is }
+                LeftOf { inside: le_of_leb(_, _, inside), is: h.minus(x, old).is }
             }
         }
     }

@@ -85,6 +85,6 @@ fn main(memory: &mut Growing, out: &mut Output, errors: &mut Errors) → u8 {
 
 // **All primes below 500 are printed, and the status is 0. Or the beginning of them, then `out of memory`, and the status is
 // 71, since the growing heap ran out of room.**
-theorem main_says(linux: Thing, out: Output, errors: Errors): let ran := main(Growing::new(linux), out, errors); AllOrOutOfMemory((0, (print_primes(out, 500), errors)), (ran.fst, ran.snd.snd), Primes_out_of_memory(linux, ran.snd.fst.space.linux, 500)) {
+theorem main_says(linux: Thing, out: Output, errors: Errors): let ran := main(Growing::new(linux), out, errors); AllOrOutOfMemory((0, (print_primes(out, 500), errors)), (ran.fst, ran.snd.snd), PrimesOutOfMemory(linux, ran.snd.fst.space.linux, 500)) {
     primes_or_out_of_memory(linux, 500, out, errors)
 }

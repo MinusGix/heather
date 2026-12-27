@@ -18,20 +18,20 @@ import std::memory::examples::primes;
 import super::backwards;
 import super::backwards::{ numbers };
 
-theorem read_line(r: Lines_read, b: u8, line: b = 10): read_byte(r, b) = Lines_read::mk(r.numbers ++ [r.now], 0) {
+theorem read_line(r: LinesRead, b: u8, line: b = 10): read_byte(r, b) = LinesRead::mk(r.numbers ++ [r.now], 0) {
     rw(read_byte);
     if is_: b = 10 { Refl() } else { false_elim(is_(line)) }
 }
 
-theorem read_digit(r: Lines_read, b: u8, other: ¬(b = 10)):
-    read_byte(r, b) = Lines_read::mk(r.numbers, with_digit(r.now, b))
+theorem read_digit(r: LinesRead, b: u8, other: ¬(b = 10)):
+    read_byte(r, b) = LinesRead::mk(r.numbers, with_digit(r.now, b))
 {
     rw(read_byte);
     if is_: b = 10 { false_elim(other(is_)) } else { Refl() }
 }
 
 theorem read_more(text: List<u8>, b: u8): read_all(text ++ [b]) = read_byte(read_all(text), b) {
-    each_append(λ b r => read_byte(r, b), text, [b], Lines_read::mk([], 0))
+    each_append(λ b r => read_byte(r, b), text, [b], LinesRead::mk([], 0))
 }
 
 // # Keeping them
@@ -44,16 +44,16 @@ struct Kept<M: Remembers>(s, h: M, text: List<u8>, all: VecAt, n: u64) {
 
 theorem Kept::with_numbers<M: Remembers>(
     { s, h: M }, text: List<u8>, { all: VecAt }, n: u64, xs: List<u64>,
-    is_: read_all(text) = Lines_read::mk(xs, n),
+    is_: read_all(text) = LinesRead::mk(xs, n),
     lies: Lies(s, h, all, xs),
 ): Kept(s, h, text, all, n) {
-    Kept::mk(eq_subst_l(λ (r: Lines_read) => Lies(s, h, all, r.numbers), is_, lies), cong(λ (r: Lines_read) => r.now, _, _, is_).symm)
+    Kept::mk(eq_subst_l(λ (r: LinesRead) => Lies(s, h, all, r.numbers), is_, lies), cong(λ (r: LinesRead) => r.now, _, _, is_).symm)
 }
 
 theorem numbers_byte_le(text: List<u8>, b: u8): numbers(text).len() <= numbers(text ++ [b]).len() {
     have more := read_more(text, b);
     have is: numbers(text ++ [b]) = read_byte(read_all(text), b).numbers :=
-        cong(λ (r: Lines_read) => r.numbers, _, _, more);
+        cong(λ (r: LinesRead) => r.numbers, _, _, more);
     rw(is, read_byte);
     if line: b = 10 {
         have one := len_one_more(read_all(text).numbers, read_all(text).now);
@@ -63,11 +63,11 @@ theorem numbers_byte_le(text: List<u8>, b: u8): numbers(text).len() <= numbers(t
     }
 }
 
-fn No_room<M: Remembers>(s, h: M, count: ℕ) → Sort {
+fn NoRoom<M: Remembers>(s, h: M, count: ℕ) → Sort {
     ∃ step: ℕ, room_at(step) < count ∧ M.Short(s, h, next_asked(step))
 }
 
-theorem No_room::more<M: Remembers>({ s, h: M }, { a, b: ℕ }, no: No_room(s, h, a), up: a <= b): No_room(s, h, b) {
+theorem NoRoom::more<M: Remembers>({ s, h: M }, { a, b: ℕ }, no: NoRoom(s, h, a), up: a <= b): NoRoom(s, h, b) {
     have ⟨step, low, short⟩ := no;
     ⟨step, by omega, short⟩
 }
@@ -75,7 +75,7 @@ theorem No_room::more<M: Remembers>({ s, h: M }, { a, b: ℕ }, no: No_room(s, h
 fn Keeping<M: Remembers>(s: M, text: List<u8>, t: VecAt × u64 × M × Bool) → Type {
     match t.snd.snd.snd {
         true => Kept(s, t.snd.snd.fst, text, t.fst, t.snd.fst),
-        false => No_room(s, t.snd.snd.fst, numbers(text).len()),
+        false => NoRoom(s, t.snd.snd.fst, numbers(text).len()),
     }
 }
 
@@ -87,7 +87,7 @@ theorem Keeping::byte<M: Remembers>(
     have more := read_more(text, b);
     match fine {
         false => {
-            have lifted := No_room::more(k, numbers_byte_le(text, b));
+            have lifted := NoRoom::more(k, numbers_byte_le(text, b));
             if b = 10 { lifted } else { lifted }
         },
         true => {
@@ -96,13 +96,13 @@ theorem Keeping::byte<M: Remembers>(
                 have pushed := k.lies.push(n);
                 match did: VecAt::push(all, h, n).fst {
                     true => {
-                        have now: read_all(text ++ [b]) = Lines_read::mk(numbers(text) ++ [n], 0) :=
-                            more.trans(read_line(_, b, line)).trans(cong(λ (n: u64) => Lines_read::mk(numbers(text) ++ [n], 0), _, _, k.now.symm));
+                        have now: read_all(text ++ [b]) = LinesRead::mk(numbers(text) ++ [n], 0) :=
+                            more.trans(read_line(_, b, line)).trans(cong(λ (n: u64) => LinesRead::mk(numbers(text) ++ [n], 0), _, _, k.now.symm));
                         Kept::with_numbers(text ++ [b], _, _, now, pushed)
                     },
                     false => {
                         have now: numbers(text ++ [b]) = numbers(text) ++ [n] :=
-                            cong(λ (r: Lines_read) => r.numbers, _, _, more.trans(read_line(_, b, line)).trans(cong(λ (n: u64) => Lines_read::mk(numbers(text) ++ [n], 0), _, _, k.now.symm)));
+                            cong(λ (r: LinesRead) => r.numbers, _, _, more.trans(read_line(_, b, line)).trans(cong(λ (n: u64) => LinesRead::mk(numbers(text) ++ [n], 0), _, _, k.now.symm)));
                         have count_up: numbers(text ++ [b]).len() = numbers(text).len() + 1 :=
                             cong(λ (xs: List<u64>) => xs.len(), _, _, now).trans(len_one_more(numbers(text), n));
                         have full := pushed.full;
@@ -110,8 +110,8 @@ theorem Keeping::byte<M: Remembers>(
                     },
                 }
             } else {
-                have now: read_all(text ++ [b]) = Lines_read::mk(numbers(text), with_digit(n, b)) :=
-                    more.trans(read_digit(_, b, line)).trans(cong(λ (n: u64) => Lines_read::mk(numbers(text), with_digit(n, b)), _, _, k.now.symm));
+                have now: read_all(text ++ [b]) = LinesRead::mk(numbers(text), with_digit(n, b)) :=
+                    more.trans(read_digit(_, b, line)).trans(cong(λ (n: u64) => LinesRead::mk(numbers(text), with_digit(n, b)), _, _, k.now.symm));
                 Kept::with_numbers(text ++ [b], _, _, now, k.lies)
             }
         },
@@ -143,7 +143,7 @@ theorem keep_next<M: Memory, R: Read>(
 }
 
 // It has kept the whole text, or it says what went wrong with the input.
-fn Kept_all<M: Remembers, R>(
+fn KeptAll<M: Remembers, R>(
     s: M,
     text: List<u8>,
     all: Reading,
@@ -156,10 +156,10 @@ fn Kept_all<M: Remembers, R>(
 }
 
 theorem keep_all_right<M: Remembers, R: Read>({ s: M }, from: R):
-    ∀ text: List<u8>, ∀ all: VecAt, ∀ n: u64, ∀ h: M, ∀ fine: Bool, Keeping(s, text, (all, (n, (h, fine)))) → Kept_all(s, text, Read::all(from).fst, keep_all(all, n, h, fine, from))
+    ∀ text: List<u8>, ∀ all: VecAt, ∀ n: u64, ∀ h: M, ∀ fine: Bool, Keeping(s, text, (all, (n, (h, fine)))) → KeptAll(s, text, Read::all(from).fst, keep_all(all, n, h, fine, from))
 {
     let Right :=
-        λ (from: R) => ∀ text: List<u8>, ∀ all: VecAt, ∀ n: u64, ∀ h: M, ∀ fine: Bool, Keeping(s, text, (all, (n, (h, fine)))) → Kept_all(s, text, Read::all(from).fst, keep_all(all, n, h, fine, from));
+        λ (from: R) => ∀ text: List<u8>, ∀ all: VecAt, ∀ n: u64, ∀ h: M, ∀ fine: Bool, Keeping(s, text, (all, (n, (h, fine)))) → KeptAll(s, text, Read::all(from).fst, keep_all(all, n, h, fine, from));
     Source::induct(
         Right,
         λ from later text all n h fine k => {
@@ -242,7 +242,7 @@ fn Says<M: Remembers>(
     match answer {
         Ok(enough) => match enough {
             true => whole = (Ok(()), out),
-            false => whole.fst = Ok(()) ∧ out = before ∧ No_room(s, h, count),
+            false => whole.fst = Ok(()) ∧ out = before ∧ NoRoom(s, h, count),
         },
         Err(why) => whole = (Err(why), out),
     }

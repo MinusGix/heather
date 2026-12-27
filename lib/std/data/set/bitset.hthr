@@ -77,7 +77,7 @@ theorem BitSet::has_remove_other(s: BitSet, j, i: ℕ, ne: (j = i) → Empty): s
     override_other(s.bits, i, false, j, ne)
 }
 
-theorem BitSet::Has_remove_other(s: BitSet, i, j: ℕ, ne: (j = i) → Empty):
+theorem BitSet::has_remove_other_iff(s: BitSet, i, j: ℕ, ne: (j = i) → Empty):
     (s.remove(i).Has(j) → s.Has(j)) × (s.Has(j) → s.remove(i).Has(j))
 {
     (λ (h: s.remove(i).Has(j)) => Eq::trans(s.has_remove_other(j, i, ne), h), λ (h: s.Has(j)) => s.has_remove_other(j, i, ne).trans(h))

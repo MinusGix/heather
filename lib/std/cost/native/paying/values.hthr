@@ -32,7 +32,7 @@ namespace Native {
     fn Known::means(k: Known, env: Open, a: ℕ) → Sort {
         match k {
             sum(p) => Worth(env, p, a),
-            test(yes, no) => (0 < a → All_hold(env, yes)) ∧ (a = 0 → All_hold(env, no)),
+            test(yes, no) => (0 < a → AllHold(env, yes)) ∧ (a = 0 → AllHold(env, no)),
             nothing => Unit,
         }
     }
@@ -155,7 +155,7 @@ namespace Native {
 
     theorem known_sum_right(
         { env: Open }, facts: Book,
-        all: All_true(env, facts),
+        all: AllTrue(env, facts),
         { n: ℕ }, x, y: BitVec(n), p, q: Balance,
         h: Worth(env, p, x.toNat()),
         g: Worth(env, q, y.toNat()),
@@ -185,7 +185,7 @@ namespace Native {
 
     theorem known_difference_right(
         { env: Open }, facts: Book,
-        all: All_true(env, facts),
+        all: AllTrue(env, facts),
         { n: ℕ }, x, y: BitVec(n), p, q: Balance,
         h: Worth(env, p, x.toNat()),
         g: Worth(env, q, y.toNat()),
@@ -205,7 +205,7 @@ namespace Native {
 
     theorem known_resized_right(
         { env: Open }, facts: Book,
-        all: All_true(env, facts),
+        all: AllTrue(env, facts),
         { v: ℕ }, w: ℕ, x: BitVec(v), p: Balance,
         h: Worth(env, p, x.toNat()),
     ): known_resized(facts, w, p).means(env, x.resize(w).toNat()) {
@@ -225,8 +225,8 @@ namespace Native {
 
     theorem bit_means(
         { env: Open }, yes, no: List<Balance>, b: Bool,
-        f: b = true → All_hold(env, yes),
-        g: b = false → All_hold(env, no),
+        f: b = true → AllHold(env, yes),
+        g: b = false → AllHold(env, no),
     ): test(yes, no).means(env, as_number(Ty::bit)(b)) {
         match b {
             true => ⟨λ _ => f(Refl()), λ no => false_elim(succ_ne_zero(0, no))⟩,
@@ -282,7 +282,7 @@ namespace Native {
         }
     }
 
-    theorem yes_holds({ env: Open }, k: Known, a: ℕ, h: k.means(env, a), some: 0 < a): All_hold(env, k.yes()) {
+    theorem yes_holds({ env: Open }, k: Known, a: ℕ, h: k.means(env, a), some: 0 < a): AllHold(env, k.yes()) {
         match k {
             sum(_) => (),
             test(_, _) => h.left(some),
@@ -290,7 +290,7 @@ namespace Native {
         }
     }
 
-    theorem no_holds({ env: Open }, k: Known, a: ℕ, h: k.means(env, a), none: a = 0): All_hold(env, k.no()) {
+    theorem no_holds({ env: Open }, k: Known, a: ℕ, h: k.means(env, a), none: a = 0): AllHold(env, k.no()) {
         match k {
             sum(_) => (),
             test(_, _) => h.right(none),
@@ -328,7 +328,7 @@ namespace Native {
         }
     }
 
-    theorem hopeless_right(env: Open, facts: List<Balance>): hopeless(facts) → All_hold(env, facts) → Empty {
+    theorem hopeless_right(env: Open, facts: List<Balance>): hopeless(facts) → AllHold(env, facts) → Empty {
         match facts {
             [] => λ no => impossible_ft(no),
             [p, .._] with (ih) => λ h all => match Bool::or_true_split(_, _, h) {
@@ -343,7 +343,7 @@ namespace Native {
         if hopeless(xs) { ys } else { if hopeless(ys) { xs } else { [] } }
     }
 
-    theorem either_left(env: Open, xs, ys: List<Balance>, h: All_hold(env, xs)): All_hold(env, either(xs, ys)) {
+    theorem either_left(env: Open, xs, ys: List<Balance>, h: AllHold(env, xs)): AllHold(env, either(xs, ys)) {
         rw(either);
         match no: hopeless(xs) {
             true => match hopeless_right(env, xs, no, h) {},
@@ -354,7 +354,7 @@ namespace Native {
         }
     }
 
-    theorem either_right(env: Open, xs, ys: List<Balance>, h: All_hold(env, ys)): All_hold(env, either(xs, ys)) {
+    theorem either_right(env: Open, xs, ys: List<Balance>, h: AllHold(env, ys)): AllHold(env, either(xs, ys)) {
         rw(either);
         match hopeless(xs) {
             true => h,
@@ -373,11 +373,11 @@ namespace Native {
         }
     }
 
-    theorem when_yes({ env: Open }, k: Known, h: k.means(env, as_number(Ty::bit)(true))): All_hold(env, k.yes()) {
+    theorem when_yes({ env: Open }, k: Known, h: k.means(env, as_number(Ty::bit)(true))): AllHold(env, k.yes()) {
         yes_holds(k, 1, h, le_refl(1))
     }
 
-    theorem when_no({ env: Open }, k: Known, h: k.means(env, as_number(Ty::bit)(false))): All_hold(env, k.no()) {
+    theorem when_no({ env: Open }, k: Known, h: k.means(env, as_number(Ty::bit)(false))): AllHold(env, k.no()) {
         no_holds(k, 0, h, Refl())
     }
 
@@ -422,7 +422,7 @@ namespace Native {
 
     theorem known_arith_right(
         { env: Open }, facts: Book,
-        all: All_true(env, facts),
+        all: AllTrue(env, facts),
         { n: ℕ }, k: Arith, a, b: Known, x, y: BitVec(n),
         h: a.means(env, x.toNat()),
         g: b.means(env, y.toNat()),
@@ -479,7 +479,7 @@ namespace Native {
 
     theorem known_of_right(
         { env: Open }, { known: Table<Known> }, { facts: Book },
-        all: All_true(env, facts),
+        all: AllTrue(env, facts),
         { ts: Scope }, { e: Env(ts) },
         h: Knows(ts, env, known, e),
         o: Op,

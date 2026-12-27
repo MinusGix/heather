@@ -41,10 +41,10 @@ namespace Native {
     }
 
     // What is known when one arrives somewhere is so.
-    struct Arrived(env: Open, us: List<Ty>, ks: Each_known(us), v: Vals(us), seen: Seen, t: ℕ) {
-        values: All_mean(env, us)(ks, v),
-        facts: All_true(env, seen.facts),
-        later: All_later(env, seen.later),
+    struct Arrived(env: Open, us: List<Ty>, ks: EachKnown(us), v: Vals(us), seen: Seen, t: ℕ) {
+        values: AllMean(env, us)(ks, v),
+        facts: AllTrue(env, seen.facts),
+        later: AllLater(env, seen.later),
         spent: Worth(env, seen.spent, t),
     }
 
@@ -57,7 +57,7 @@ namespace Native {
         match outs {
             [] => λ _ _ => Unit,
             [us, .._] with (rest) => λ k Q =>
-                (∀ ks: Each_known(us), ∀ v: Vals(us), ∀ seen: Seen, ∀ b: Open, ∀ t: ℕ, Agree(n, env, b) → n <= seen.next → (∀ c: Open, Agree(seen.next, b, c) → Arrived(c, us, ks, v, seen, t)) → fine(ok, k.fst(ks, seen)) → Q(Inl(v), t)) ∧ rest(k.snd, λ x => Q(Inr(x))),
+                (∀ ks: EachKnown(us), ∀ v: Vals(us), ∀ seen: Seen, ∀ b: Open, ∀ t: ℕ, Agree(n, env, b) → n <= seen.next → (∀ c: Open, Agree(seen.next, b, c) → Arrived(c, us, ks, v, seen, t)) → fine(ok, k.fst(ks, seen)) → Q(Inl(v), t)) ∧ rest(k.snd, λ x => Q(Inr(x))),
         }
     }
 
@@ -65,7 +65,7 @@ namespace Native {
         { ok: Seen → (Source → Option<Balance>) → Bool }, env: Open, n: ℕ, outs: Ways, us: List<Ty>,
         l: In<List<Ty>>(outs, us),
     ):
-        ∀ k: Ahead(outs), ∀ Q: Left(outs) → ℕ → Sort, Works(ok, env, n, outs)(k, Q) → ∀ ks: Each_known(us), ∀ v: Vals(us), ∀ seen: Seen, ∀ t: ℕ, n <= seen.next → (∀ c: Open, Agree(seen.next, env, c) → Arrived(c, us, ks, v, seen, t)) → fine(ok, reach(outs, us, l)(k)(ks)(seen)) → Q(leave(outs, us, l)(v), t)
+        ∀ k: Ahead(outs), ∀ Q: Left(outs) → ℕ → Sort, Works(ok, env, n, outs)(k, Q) → ∀ ks: EachKnown(us), ∀ v: Vals(us), ∀ seen: Seen, ∀ t: ℕ, n <= seen.next → (∀ c: Open, Agree(seen.next, env, c) → Arrived(c, us, ks, v, seen, t)) → fine(ok, reach(outs, us, l)(k)(ks)(seen)) → Q(leave(outs, us, l)(v), t)
     {
         match l {
             here(_, _) =>
@@ -132,7 +132,7 @@ namespace Native {
 
     // The numbers from `n` on are those of the round.
     theorem opened_mean(us: List<Ty>):
-        ∀ env: Open, ∀ n: ℕ, ∀ v: Vals(us), ∀ b: Open, Agree(n + us.len(), put_all(us)(env, n, v), b) → All_mean(b, us)(opened(us)(n), v) ∧ All_hold(b, bounds(us)(n))
+        ∀ env: Open, ∀ n: ℕ, ∀ v: Vals(us), ∀ b: Open, Agree(n + us.len(), put_all(us)(env, n, v), b) → AllMean(b, us)(opened(us)(n), v) ∧ AllHold(b, bounds(us)(n))
     {
         match us {
             [] => λ _ _ _ _ _ => ⟨(), ()⟩,
@@ -178,9 +178,9 @@ namespace Native {
         { value: Source → ℕ },
         says: Says(env, at, value),
         loop: ℕ, begin: Option<Source → Option<Balance>>, seen: Seen,
-        all: All_true(env, seen.facts),
+        all: AllTrue(env, seen.facts),
         rules: List<Rule>,
-    ): ∀ n: ℕ, fine(ok, check(loop, begin, seen, at, rules)(n)) → All_kept(value, rules) {
+    ): ∀ n: ℕ, fine(ok, check(loop, begin, seen, at, rules)(n)) → AllKept(value, rules) {
         match rules {
             [] => λ _ _ => (),
             [r, ..rest] with (ih) => λ n none => {
@@ -195,8 +195,8 @@ namespace Native {
     // What is known at a place in the code is so.
     struct Stands(b: Open, ts: Scope, e: Env(ts), t: ℕ, known: Table<Known>, seen: Seen) {
         values: Knows(ts, b, known, e),
-        facts: All_true(b, seen.facts),
-        later: All_later(b, seen.later),
+        facts: AllTrue(b, seen.facts),
+        later: AllLater(b, seen.later),
         spent: Worth(b, seen.spent, t),
     }
 
@@ -208,7 +208,7 @@ namespace Native {
         by omega
     }
 
-    theorem short_holds({ env: Open }, k: Known, a: ℕ, h: k.means(env, a), less: a < 2 ^ 64): All_hold(env, short(k)) {
+    theorem short_holds({ env: Open }, k: Known, a: ℕ, h: k.means(env, a), less: a < 2 ^ 64): AllHold(env, short(k)) {
         match k {
             sum(p) =>
                 ⟨at_most_holds(worth_plus(h, worth_just(env, 1)), worth_just(env, 2 ^ 64), below_limit(a, _, less)), ()⟩,
@@ -221,7 +221,7 @@ namespace Native {
         { env: Open }, { ts: Scope }, { e: Env(ts) }, { known: Table<Known> },
         h: Knows(ts, env, known, e),
         o: Op,
-    ): ∀ xs: Places(ts, takes(o)), Fine(o)(read(takes(o), e)(xs)) → All_hold(env, said_by(known, o)(xs)) {
+    ): ∀ xs: Places(ts, takes(o)), Fine(o)(read(takes(o), e)(xs)) → AllHold(env, said_by(known, o)(xs)) {
         match o {
             known => λ xs fine => {
                 have on: look(e, xs.fst) = true := fine;
@@ -236,9 +236,9 @@ namespace Native {
 
     theorem all_later_together(
         env: Open, xs, ys: List<Later>,
-        h: All_later(env, xs),
-        g: All_later(env, ys),
-    ): All_later(env, xs ++ ys) {
+        h: AllLater(env, xs),
+        g: AllLater(env, ys),
+    ): AllLater(env, xs ++ ys) {
         match xs {
             [] => g,
             [_, .._] with (ih) => ⟨h.left, ih(h.right)⟩,
@@ -246,24 +246,24 @@ namespace Native {
     }
 
     // What is seen is so.
-    struct Is_so(env: Open, seen: Seen, t: ℕ) {
-        facts: All_true(env, seen.facts),
-        later: All_later(env, seen.later),
+    struct IsSo(env: Open, seen: Seen, t: ℕ) {
+        facts: AllTrue(env, seen.facts),
+        later: AllLater(env, seen.later),
         spent: Worth(env, seen.spent, t),
     }
 
     theorem behind_right(
         { env: Open }, new: List<Balance>, facts: Book, later: List<Later>, next: ℕ, spent: Balance, t: ℕ,
-        h: All_hold(env, new),
-        all: All_true(env, facts),
-        waits: All_later(env, later),
+        h: AllHold(env, new),
+        all: AllTrue(env, facts),
+        waits: AllLater(env, later),
         is: Worth(env, spent, t),
-    ): Is_so(env, behind(new, facts, later, next, spent), t) {
+    ): IsSo(env, behind(new, facts, later, next, spent), t) {
         match new {
-            [] => Is_so { facts: all, later: waits, spent: is },
+            [] => IsSo { facts: all, later: waits, spent: is },
             [f, ..rest] => {
                 let ⟨true_now, still⟩ := come_true_holds(env, _, _, told_the_book_true(env, [f, ..rest], facts, h, all), later, waits);
-                Is_so { facts: true_now, later: still, spent: is }
+                IsSo { facts: true_now, later: still, spent: is }
             },
         }
     }
@@ -281,8 +281,8 @@ namespace Native {
     theorem cant_be_right(
         env: Open, book: Book, new: List<Balance>,
         h: cant_be(book, new),
-        all: All_true(env, book),
-        hold: All_hold(env, new),
+        all: AllTrue(env, book),
+        hold: AllHold(env, new),
     ): Empty {
         match Bool::or_true_split(_, _, h) {
             Inl(plain) => hopeless_right(env, new, plain, hold),
@@ -294,8 +294,8 @@ namespace Native {
         { ok: Seen → (Source → Option<Balance>) → Bool }, { env: Open }, book: Book, new: List<Balance>,
         xs: List<Trouble>,
         h: fine(ok, unless(cant_be(book, new), xs)),
-        all: All_true(env, book),
-        hold: All_hold(env, new),
+        all: AllTrue(env, book),
+        hold: AllHold(env, new),
     ): fine(ok, xs) {
         match never: cant_be(book, new) {
             true => match cant_be_right(env, book, new, never, all, hold) {},
@@ -533,13 +533,13 @@ namespace Native {
                 let next := seen.next;
                 let last := next + us.len();
                 let value := values_at(us, us, e, t, v0);
-                let Kept := λ (s: Vals(us)) (t: ℕ) => All_kept(value(s, t), mine);
+                let Kept := λ (s: Vals(us)) (t: ℕ) => AllKept(value(s, t), mine);
                 let Then := λ (x: Vals(us) ∨ Left(outs)) (t: ℕ) => match x {
                     Inl(w) => Kept(w, t),
                     Inr(y) => Q(y, t),
                 };
                 // The rules speak of numbers that are there, whatever the open ones are.
-                have says: ∀ c: Open, Agree(next, env, c) → ∀ ks: Each_known(us), ∀ s: Vals(us), ∀ so_far: Balance, ∀ t2: ℕ, All_mean(c, us)(ks, s) → Worth(c, so_far, t2) → Says(c, seen_at(us, us, known, seen.spent, begin, ks, so_far), value(s, t2)) := λ c agree ks s so_far t2 means spent => {
+                have says: ∀ c: Open, Agree(next, env, c) → ∀ ks: EachKnown(us), ∀ s: Vals(us), ∀ so_far: Balance, ∀ t2: ℕ, AllMean(c, us)(ks, s) → Worth(c, so_far, t2) → Says(c, seen_at(us, us, known, seen.spent, begin, ks, so_far), value(s, t2)) := λ c agree ks s so_far t2 means spent => {
                     let here := stands(c, agree);
                     seen_right(us, us, here.values, here.spent, known_places_mean(here.values, us, start), means, spent)
                 };

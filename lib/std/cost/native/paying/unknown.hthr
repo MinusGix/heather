@@ -49,7 +49,7 @@ namespace Native {
         then: Balance,
     }
 
-    fn All_later(env: Open, xs: List<Later>) → Sort {
+    fn AllLater(env: Open, xs: List<Later>) → Sort {
         match xs {
             [] => Unit,
             [x, .._] with (rest) => (Low(env, x.once) → Low(env, x.then)) ∧ rest,
@@ -89,10 +89,10 @@ namespace Native {
 
     theorem come_true_holds(
         env: Open, new: List<Balance>, facts: Book,
-        all: All_true(env, facts),
+        all: AllTrue(env, facts),
         xs: List<Later>,
-        h: All_later(env, xs),
-    ): All_true(env, come_true(new, facts, xs).fst) ∧ All_later(env, come_true(new, facts, xs).snd) {
+        h: AllLater(env, xs),
+    ): AllTrue(env, come_true(new, facts, xs).fst) ∧ AllLater(env, come_true(new, facts, xs).snd) {
         match xs {
             [] => ⟨all, ()⟩,
             [x, .._] with (ih) => {
@@ -150,7 +150,7 @@ namespace Native {
     fn Tells(env: Open, told: Option<List<Balance> × List<Later>>) → Sort {
         match told {
             None => Unit,
-            Some(x) => All_hold(env, x.fst) ∧ All_later(env, x.snd),
+            Some(x) => AllHold(env, x.fst) ∧ AllLater(env, x.snd),
         }
     }
 
@@ -217,10 +217,10 @@ namespace Native {
         λ xs => step_with(known_of(known, facts, o)(xs), gives(o), n, told_of(known, o, n)(xs))
     }
 
-    struct Outcome_right(env: Open, s: Outcome, a: ℕ) {
+    struct OutcomeRight(env: Open, s: Outcome, a: ℕ) {
         known: s.known.means(env, a),
-        facts: All_hold(env, s.facts),
-        later: All_later(env, s.later),
+        facts: AllHold(env, s.facts),
+        later: AllLater(env, s.later),
     }
 
     theorem from_zero(a: ℕ): 0 <= a { by omega }
@@ -230,7 +230,7 @@ namespace Native {
     theorem opened_one_means(
         t: Ty, x: Val(t), b: Open, n: ℕ,
         is: Worth(b, open_number(n), as_number(t)(x)),
-    ): opened_one(t, n).means(b, as_number(t)(x)) ∧ All_hold(b, bounds_one(t, n)) {
+    ): opened_one(t, n).means(b, as_number(t)(x)) ∧ AllHold(b, bounds_one(t, n)) {
         match t {
             word(w) =>
                 ⟨is, ⟨at_most_holds(worth_just(b, 0), is, from_zero(_)), ⟨at_most_holds(worth_plus(is, worth_just(b, 1)), worth_just(b, 2 ^ bits(w)), below_limit(_, _, BitVec::toNat_lt_pow(x))), ()⟩⟩⟩,
@@ -262,29 +262,29 @@ namespace Native {
         h: k.means(env, as_number(t)(x)),
         is: Worth(env, open_number(n), as_number(t)(x)),
         tells: Tells(env, told),
-    ): Outcome_right(env, step_with(k, t, n, told), as_number(t)(x)) {
+    ): OutcomeRight(env, step_with(k, t, n, told), as_number(t)(x)) {
         match k {
             nothing => match told {
-                None => Outcome_right { known: (), facts: (), later: () },
+                None => OutcomeRight { known: (), facts: (), later: () },
                 Some(_) => {
                     let ⟨means, types⟩ := opened_one_means(t, x, env, n, is);
-                    Outcome_right { known: means, facts: together_hold(env, _, _, types, tells.left), later: tells.right }
+                    OutcomeRight { known: means, facts: together_hold(env, _, _, types, tells.left), later: tells.right }
                 },
             },
-            sum(_) => Outcome_right { known: h, facts: (), later: () },
-            test(_, _) => Outcome_right { known: h, facts: (), later: () },
+            sum(_) => OutcomeRight { known: h, facts: (), later: () },
+            test(_, _) => OutcomeRight { known: h, facts: (), later: () },
         }
     }
 
     theorem step_right(
         { env: Open }, { known: Table<Known> }, { facts: Book },
-        all: All_true(env, facts),
+        all: AllTrue(env, facts),
         { ts: Scope }, { e: Env(ts) },
         h: Knows(ts, env, known, e),
         o: Op, n: ℕ, xs: Places(ts, takes(o)),
         fine: Fine(o)(read(takes(o), e)(xs)),
         is: env(n) = as_number(gives(o))(compute(o)(read(takes(o), e)(xs))),
-    ): Outcome_right(env, step_of(known, facts, o, n)(xs), as_number(gives(o))(compute(o)(read(takes(o), e)(xs)))) {
+    ): OutcomeRight(env, step_of(known, facts, o, n)(xs), as_number(gives(o))(compute(o)(read(takes(o), e)(xs)))) {
         have open: Worth(env, open_number(n), as_number(gives(o))(compute(o)(read(takes(o), e)(xs)))) := {
             rw(-is);
             worth_open(env, n)

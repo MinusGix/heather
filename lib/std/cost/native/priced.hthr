@@ -75,7 +75,7 @@ namespace Native {
     }
 
     // The same number of rounds, or none for both.
-    fn Same_rounds<W>(args: ℕ → ℕ, way: Option<ℕ × W>, top: Option<Top>) → Sort {
+    fn SameRounds<W>(args: ℕ → ℕ, way: Option<ℕ × W>, top: Option<Top>) → Sort {
         match way {
             None => top = None,
             Some(w) => ∃ t: Top, top = Some(t) ∧ w.fst = t.worth(args),
@@ -83,7 +83,7 @@ namespace Native {
     }
 
     theorem rounds_along_is(args: ℕ → ℕ, step: Option<Step>, start: Option<Top>):
-        Same_rounds(args, way_along(args, step, start), rounds_along(step, start))
+        SameRounds(args, way_along(args, step, start), rounds_along(step, start))
     {
         match step {
             None => Refl(),
@@ -101,9 +101,9 @@ namespace Native {
 
     theorem first_rounds(
         args: ℕ → ℕ, t: Ty, us: List<Ty>, along: Option<ℕ × (ℕ → ℕ)>, others: Option<Way(us)>, a, b: Option<Top>,
-        h: Same_rounds(args, along, a),
-        g: Same_rounds(args, others, b),
-    ): Same_rounds(args, first_way(t, us, along, others), either_top(a, b)) {
+        h: SameRounds(args, along, a),
+        g: SameRounds(args, others, b),
+    ): SameRounds(args, first_way(t, us, along, others), either_top(a, b)) {
         match along {
             Some(way) => {
                 let ⟨top, ⟨is, same⟩⟩ := h;
@@ -121,7 +121,7 @@ namespace Native {
     }
 
     theorem rounds_counted_is(args: ℕ → ℕ, us: List<Ty>):
-        ∀ tops: Tops(us), ∀ next: Notes(us), ∀ n: ℕ, Same_rounds(args, counter(args, us)(tops, next, n), rounds_counted(us)(tops, next, n))
+        ∀ tops: Tops(us), ∀ next: Notes(us), ∀ n: ℕ, SameRounds(args, counter(args, us)(tops, next, n), rounds_counted(us)(tops, next, n))
     {
         match us {
             [] => λ _ _ _ => Refl(),
@@ -131,7 +131,7 @@ namespace Native {
     }
 
     theorem rounds_of_is(args: ℕ → ℕ, us: List<Ty>, size: ℕ, tops: Tops(us), next: Option<Arrival(us)>):
-        Same_rounds(args, way_of(args, us, size, tops, next), rounds_of(us, size, tops, next))
+        SameRounds(args, way_of(args, us, size, tops, next), rounds_of(us, size, tops, next))
     {
         match next {
             None => ⟨literal(0), ⟨Refl(), Refl()⟩⟩,
@@ -163,7 +163,7 @@ namespace Native {
 
     theorem same_some<W>(
         args: ℕ → ℕ, way: Option<ℕ × W>, top: Option<Top>,
-        h: Same_rounds(args, way, top),
+        h: SameRounds(args, way, top),
     ): way.is_some() = top.is_some() {
         match way {
             None => { rw(h); Refl() },
@@ -302,7 +302,7 @@ namespace Native {
 
     theorem same_or_zero(
         args: ℕ → ℕ, us: List<Ty>, way: Option<Way(us)>, top: Option<Top>,
-        h: Same_rounds(args, way, top),
+        h: SameRounds(args, way, top),
     ): way.unwrap_or((0, always(us, 0))).fst = top.unwrap_or(literal(0)).worth(args) {
         match way {
             None => { rw(h); Refl() },

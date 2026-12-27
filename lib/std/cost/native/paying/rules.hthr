@@ -29,14 +29,14 @@ import native::scope;
 namespace Native {
     // ## Values of several types
 
-    fn Each_known(us: List<Ty>) → Sort {
+    fn EachKnown(us: List<Ty>) → Sort {
         match us {
             [] => Unit,
             [_, .._] with (rest) => Known × rest,
         }
     }
 
-    fn nth_known(us: List<Ty>) → Each_known(us) → ℕ → Known {
+    fn nth_known(us: List<Ty>) → EachKnown(us) → ℕ → Known {
         match us {
             [] => λ _ _ => nothing,
             [_, .._] with (rest) => λ ks n => match n {
@@ -46,7 +46,7 @@ namespace Native {
         }
     }
 
-    fn All_mean(env: Open, us: List<Ty>) → Each_known(us) → Vals(us) → Sort {
+    fn AllMean(env: Open, us: List<Ty>) → EachKnown(us) → Vals(us) → Sort {
         match us {
             [] => λ _ _ => Unit,
             [t, .._] with (rest) => λ ks v => ks.fst.means(env, as_number(t)(v.fst)) ∧ rest(ks.snd, v.snd),
@@ -54,7 +54,7 @@ namespace Native {
     }
 
     theorem nth_means(env: Open, us: List<Ty>):
-        ∀ ks: Each_known(us), ∀ v: Vals(us), All_mean(env, us)(ks, v) → ∀ n: ℕ, nth_known(us)(ks, n).means(env, numbers(us)(v)(n))
+        ∀ ks: EachKnown(us), ∀ v: Vals(us), AllMean(env, us)(ks, v) → ∀ n: ℕ, nth_known(us)(ks, n).means(env, numbers(us)(v)(n))
     {
         match us {
             [] => λ _ _ _ _ => (),
@@ -65,7 +65,7 @@ namespace Native {
         }
     }
 
-    fn known_places({ ts: Scope }, known: Table<Known>, us: List<Ty>) → Places(ts, us) → Each_known(us) {
+    fn known_places({ ts: Scope }, known: Table<Known>, us: List<Ty>) → Places(ts, us) → EachKnown(us) {
         match us {
             [] => λ _ => (),
             [_, .._] with (rest) => λ xs => (known_at(known, xs.fst.n), rest(xs.snd)),
@@ -76,14 +76,14 @@ namespace Native {
         { env: Open }, { known: Table<Known> }, { ts: Scope }, { e: Env(ts) },
         h: Knows(ts, env, known, e),
         us: List<Ty>,
-    ): ∀ xs: Places(ts, us), All_mean(env, us)(known_places(known, us)(xs), read(us, e)(xs)) {
+    ): ∀ xs: Places(ts, us), AllMean(env, us)(known_places(known, us)(xs), read(us, e)(xs)) {
         match us {
             [] => λ _ => (),
             [_, .._] with (ih) => λ xs => ⟨knows_look(h, xs.fst), ih(xs.snd)⟩,
         }
     }
 
-    fn push_known(us: List<Ty>) → Table<Known> → Each_known(us) → Table<Known> {
+    fn push_known(us: List<Ty>) → Table<Known> → EachKnown(us) → Table<Known> {
         match us {
             [] => λ known _ => known,
             [_, .._] with (rest) => λ known ks => rest(known.push(ks.fst), ks.snd),
@@ -91,7 +91,7 @@ namespace Native {
     }
 
     theorem knows_push_all(env: Open, us: List<Ty>):
-        ∀ ts: Scope, ∀ known: Table<Known>, ∀ e: Env(ts), ∀ ks: Each_known(us), ∀ v: Vals(us), Knows(ts, env, known, e) → All_mean(env, us)(ks, v) → Knows(Table::push_all(us)(ts), env, push_known(us)(known, ks), push_vals(us)(ts, e, v))
+        ∀ ts: Scope, ∀ known: Table<Known>, ∀ e: Env(ts), ∀ ks: EachKnown(us), ∀ v: Vals(us), Knows(ts, env, known, e) → AllMean(env, us)(ks, v) → Knows(Table::push_all(us)(ts), env, push_known(us)(known, ks), push_vals(us)(ts, e, v))
     {
         match us {
             [] => λ _ _ _ _ _ h _ => h,
@@ -189,7 +189,7 @@ namespace Native {
         { env: Open }, { at: Source → Option<Balance> }, { value: Source → ℕ },
         says: Says(env, at, value),
         r: Rule, facts: Book,
-        all: All_true(env, facts),
+        all: AllTrue(env, facts),
         h: r.checked(facts, at),
     ): r.kept(value) {
         rw(Rule::checked) in h;
@@ -219,7 +219,7 @@ namespace Native {
         says: Says(env, at, value),
         r: Rule,
         h: r.kept(value),
-    ): All_hold(env, r.fact(at)) {
+    ): AllHold(env, r.fact(at)) {
         rw(Rule::fact);
         match one: sum_of(at, r.low) {
             None => (),
@@ -231,7 +231,7 @@ namespace Native {
         }
     }
 
-    fn All_kept(value: Source → ℕ, rules: List<Rule>) → Sort {
+    fn AllKept(value: Source → ℕ, rules: List<Rule>) → Sort {
         match rules {
             [] => Unit,
             [r, .._] with (rest) => r.kept(value) ∧ rest,
@@ -249,7 +249,7 @@ namespace Native {
         { env: Open }, { at: Source → Option<Balance> }, { value: Source → ℕ },
         says: Says(env, at, value),
         rules: List<Rule>,
-    ): All_kept(value, rules) → All_hold(env, facts_of(at, rules)) {
+    ): AllKept(value, rules) → AllHold(env, facts_of(at, rules)) {
         match rules {
             [] => λ _ => (),
             [r, .._] with (ih) => λ h => together_hold(env, _, _, rule_fact_holds(says, r, h.left), ih(h.right)),
@@ -280,8 +280,8 @@ namespace Native {
         us, vs: List<Ty>,
         known: Table<Known>,
         before: Balance,
-        start: Each_known(us),
-        ks: Each_known(vs),
+        start: EachKnown(us),
+        ks: EachKnown(vs),
         so_far: Balance,
     ) → Source → Option<Balance> {
         λ s => match s {
@@ -347,10 +347,10 @@ namespace Native {
         h: Knows(ts, env, known, e),
         { before: Balance }, { b: ℕ },
         before_is: Worth(env, before, b),
-        { start: Each_known(us) }, { v0: Vals(us) },
-        starts: All_mean(env, us)(start, v0),
-        { ks: Each_known(vs) }, { v: Vals(vs) },
-        now_: All_mean(env, vs)(ks, v),
+        { start: EachKnown(us) }, { v0: Vals(us) },
+        starts: AllMean(env, us)(start, v0),
+        { ks: EachKnown(vs) }, { v: Vals(vs) },
+        now_: AllMean(env, vs)(ks, v),
         { so_far: Balance }, { t: ℕ },
         spent_is: Worth(env, so_far, t),
     ): Says(env, seen_at(us, vs, known, before, start, ks, so_far), values_at(us, vs, e, b, v0, v, t)) {

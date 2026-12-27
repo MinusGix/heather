@@ -153,19 +153,19 @@ namespace Native {
     }
 
     theorem ends_with_answer(params: List<Ty>, v: Vals(params), args: ℕ → ℕ, outs: Ways):
-        ∀ x: Left(outs), (∀ k < params.len(), args(k) = numbers(params)(v)(k)) → (∀ k: ℕ, args(params.len() + k) = answer_numbers(outs)(x)(k)) → Ends_as(args, params, true, v, outs)(x)
+        ∀ x: Left(outs), (∀ k < params.len(), args(k) = numbers(params)(v)(k)) → (∀ k: ℕ, args(params.len() + k) = answer_numbers(outs)(x)(k)) → EndsAs(args, params, true, v, outs)(x)
     {
         match outs {
             [] => λ _ _ _ => (),
             [us, .._] with (ih) => λ x f g => match x {
-                Inl(w) => Read_as { arguments: f, answer: λ _ => g, one: Refl() },
+                Inl(w) => ReadAs { arguments: f, answer: λ _ => g, one: Refl() },
                 Inr(y) => ih(y, f, g),
             },
         }
     }
 
     theorem reads_answer(params: List<Ty>, outs: Ways, v: Vals(params), x: Left(outs)):
-        Ends_as(with_answer(params, outs, v, x), params, true, v, outs)(x)
+        EndsAs(with_answer(params, outs, v, x), params, true, v, outs)(x)
     {
         ends_with_answer(params, v, _, outs)(
             x,

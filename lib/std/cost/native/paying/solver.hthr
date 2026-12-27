@@ -53,7 +53,7 @@ namespace Native {
         e.plus * x + e.rest.added(env) <= e.minus * x + e.rest.taken(env)
     }
 
-    fn All_entries(env: Open, x: ℕ, es: List<Entry>) → Sort {
+    fn AllEntries(env: Open, x: ℕ, es: List<Entry>) → Sort {
         match es {
             [] => Unit,
             [e, .._] with (rest) => e.low(x, env) ∧ rest,
@@ -61,11 +61,11 @@ namespace Native {
     }
 
     // In this run, all of it is so.
-    fn All_true(env: Open, book: Book) → Sort {
+    fn AllTrue(env: Open, book: Book) → Sort {
         match book {
             [] => Unit,
             [p, .._] with (rest) =>
-                All_entries(env, env(p.number), p.entries) ∧ All_entries(env, env(p.number), p.limits) ∧ rest,
+                AllEntries(env, env(p.number), p.entries) ∧ AllEntries(env, env(p.number), p.limits) ∧ rest,
         }
     }
 
@@ -257,7 +257,7 @@ namespace Native {
         env: Open, x: Share, rest: Balance, asks: Balance → Bool,
         right: ∀ q: Balance, asks(q) → Low(env, q),
         es: List<Entry>,
-    ): All_entries(env, env(x.number), es) → one_leads(x, rest, asks, es) → x.low(rest, env) {
+    ): AllEntries(env, env(x.number), es) → one_leads(x, rest, asks, es) → x.low(rest, env) {
         match es {
             [] => λ _ no => impossible_ft(no),
             [e, .._] with (ih) => λ all h => match Bool::or_true_split(_, _, h) {
@@ -279,8 +279,8 @@ namespace Native {
     theorem on_page_right(
         env: Open, page: Page, x: Share, rest: Balance, older: Bool → Balance → Bool, far: Bool, p: Balance,
         right: ∀ far: Bool, ∀ q: Balance, older(far, q) → Low(env, q),
-        all: All_entries(env, env(page.number), page.entries),
-        limits: All_entries(env, env(page.number), page.limits),
+        all: AllEntries(env, env(page.number), page.entries),
+        limits: AllEntries(env, env(page.number), page.limits),
         whole: x.low(rest, env) → Low(env, p),
         h: on_page(page, x, rest, older, far, p),
     ): Low(env, p) {
@@ -300,7 +300,7 @@ namespace Native {
     }
 
     theorem is_low_right(env: Open, book: Book):
-        ∀ far: Bool, ∀ p: Balance, All_true(env, book) → is_low(book)(far, p) = true → Low(env, p)
+        ∀ far: Bool, ∀ p: Balance, AllTrue(env, book) → is_low(book)(far, p) = true → Low(env, p)
     {
         match book {
             [] => λ _ p _ => {
@@ -321,7 +321,7 @@ namespace Native {
         }
     }
 
-    theorem knows_right(env: Open, book: Book, p: Balance, all: All_true(env, book), h: book.knows(p)): Low(env, p) {
+    theorem knows_right(env: Open, book: Book, p: Balance, all: AllTrue(env, book), h: book.knows(p)): Low(env, p) {
         is_low_right(env, book, _, p, all, h)
     }
 
@@ -331,7 +331,7 @@ namespace Native {
     theorem follows_right(
         { env: Open }, book: Book, { p, q: Balance }, { a, b: ℕ },
         h: follows(book, p, q),
-        all: All_true(env, book),
+        all: AllTrue(env, book),
         f: Worth(env, p, a),
         g: Worth(env, q, b),
     ): a <= b {
@@ -417,7 +417,7 @@ namespace Native {
     }
 
     theorem put_in_true(env: Open, x: ℕ, e: Entry, h: e.low(x, env), es: List<Entry>):
-        All_entries(env, x, es) → ∀ new: List<Entry>, put_in(e, es) = Some(new) → All_entries(env, x, new)
+        AllEntries(env, x, es) → ∀ new: List<Entry>, put_in(e, es) = Some(new) → AllEntries(env, x, new)
     {
         match es {
             [] => λ _ new no => Option::none_ne_some(new, no, _),
@@ -444,7 +444,7 @@ namespace Native {
         env: Open, x: ℕ, e: Entry,
         h: e.low(x, env),
         es: List<Entry>,
-    ): All_entries(env, x, es) → All_entries(env, x, placed(e, es)) {
+    ): AllEntries(env, x, es) → AllEntries(env, x, placed(e, es)) {
         match es {
             [] => λ _ => ⟨h, ()⟩,
             [y, .._] with (ih) => λ all => {
@@ -461,8 +461,8 @@ namespace Native {
         env: Open, x: ℕ, e: Entry,
         h: e.low(x, env),
         es: List<Entry>,
-        all: All_entries(env, x, es),
-    ): All_entries(env, x, with_entry(e, es)) {
+        all: AllEntries(env, x, es),
+    ): AllEntries(env, x, with_entry(e, es)) {
         rw(with_entry);
         match found: put_in(e, es) {
             None => placed_true(env, x, e, h, es, all),
@@ -506,9 +506,9 @@ namespace Native {
     theorem and_entry_true(
         env: Open, x: ℕ, page: Page, e: Entry,
         h: e.low(x, env),
-        all: All_entries(env, x, page.entries),
-        limits: All_entries(env, x, page.limits),
-    ): All_entries(env, x, page.and_entry(e).entries) ∧ All_entries(env, x, page.and_entry(e).limits) {
+        all: AllEntries(env, x, page.entries),
+        limits: AllEntries(env, x, page.limits),
+    ): AllEntries(env, x, page.and_entry(e).entries) ∧ AllEntries(env, x, page.and_entry(e).limits) {
         rw(Page::and_entry);
         match is_far(e.rest) {
             true => ⟨all, with_entry_true(env, x, e, h, _, limits)⟩,
@@ -527,11 +527,11 @@ namespace Native {
     theorem page_true(
         env: Open, page: Page, e: Entry,
         h: e.low(env(page.number), env),
-        all: All_entries(env, env(page.number), page.entries),
-        limits: All_entries(env, env(page.number), page.limits),
+        all: AllEntries(env, env(page.number), page.entries),
+        limits: AllEntries(env, env(page.number), page.limits),
         book: Book,
-        rest: All_true(env, book),
-    ): All_true(env, [page.and_entry(e), ..book]) {
+        rest: AllTrue(env, book),
+    ): AllTrue(env, [page.and_entry(e), ..book]) {
         let ⟨entries, more⟩ := and_entry_true(env, env(page.number), page, e, h, all, limits);
         rw(-(same_page(page, e))) in entries;
         rw(-(same_page(page, e))) in more;
@@ -542,7 +542,7 @@ namespace Native {
         env: Open, n: ℕ, e: Entry,
         h: e.low(env(n), env),
         book: Book,
-    ): All_true(env, book) → All_true(env, written(n, e, book)) {
+    ): AllTrue(env, book) → AllTrue(env, written(n, e, book)) {
         match book {
             [] => λ _ => page_true(env, Page { number: n, entries: [], limits: [] }, e, h, (), (), [], ()),
             [page, ..older] with (ih) => λ all => {
@@ -568,8 +568,8 @@ namespace Native {
         env: Open, f: Balance,
         h: Low(env, f),
         book: Book,
-        all: All_true(env, book),
-    ): All_true(env, filed_one(f, book)) {
+        all: AllTrue(env, book),
+    ): AllTrue(env, filed_one(f, book)) {
         let ⟨parts, plus, minus⟩ := f;
         match parts {
             [] => all,
@@ -579,9 +579,9 @@ namespace Native {
 
     theorem filed_true(
         env: Open, new: List<Balance>, book: Book,
-        h: All_hold(env, new),
-        all: All_true(env, book),
-    ): All_true(env, filed(new, book)) {
+        h: AllHold(env, new),
+        all: AllTrue(env, book),
+    ): AllTrue(env, filed(new, book)) {
         match new {
             [] => all,
             [f, .._] with (ih) => filed_one_true(env, f, h.left, _, ih(h.right)),
@@ -604,9 +604,9 @@ namespace Native {
 
     theorem denied_right(
         env: Open, book: Book,
-        all: All_true(env, book),
+        all: AllTrue(env, book),
         new: List<Balance>,
-    ): denied(book, new) → All_hold(env, new) → Empty {
+    ): denied(book, new) → AllHold(env, new) → Empty {
         match new {
             [] => λ no => impossible_ft(no),
             [f, .._] with (ih) => λ h hold => match Bool::or_true_split(_, _, h) {
@@ -672,9 +672,7 @@ namespace Native {
         }
     }
 
-    theorem page_of_true(env: Open, n: ℕ, book: Book):
-        All_true(env, book) → All_entries(env, env(n), page_of(n, book))
-    {
+    theorem page_of_true(env: Open, n: ℕ, book: Book): AllTrue(env, book) → AllEntries(env, env(n), page_of(n, book)) {
         match book {
             [] => λ _ => (),
             [page, .._] with (ih) => λ all => {
@@ -720,7 +718,7 @@ namespace Native {
         h: x.low(rest, env),
         e: Entry,
         low: e.low(env(x.number), env),
-    ): All_hold(env, cancelled(x, rest, e)) {
+    ): AllHold(env, cancelled(x, rest, e)) {
         let ⟨number, plus, minus⟩ := x;
         let ⟨a, b, f⟩ := e;
         match minus {
@@ -740,7 +738,7 @@ namespace Native {
     }
 
     theorem all_cancelled_hold(env: Open, x: Share, rest: Balance, h: x.low(rest, env), es: List<Entry>):
-        All_entries(env, env(x.number), es) → All_hold(env, all_cancelled(x, rest, es))
+        AllEntries(env, env(x.number), es) → AllHold(env, all_cancelled(x, rest, es))
     {
         match es {
             [] => λ _ => (),
@@ -753,8 +751,8 @@ namespace Native {
         env: Open, f: Balance,
         h: Low(env, f),
         book: Book,
-        all: All_true(env, book),
-    ): All_hold(env, consequences(f, book)) {
+        all: AllTrue(env, book),
+    ): AllHold(env, consequences(f, book)) {
         let ⟨parts, plus, minus⟩ := f;
         match parts {
             [] => (),
@@ -765,9 +763,9 @@ namespace Native {
 
     theorem told_the_book_true(
         env: Open, new: List<Balance>, book: Book,
-        h: All_hold(env, new),
-        all: All_true(env, book),
-    ): All_true(env, told_the_book(new, book)) {
+        h: AllHold(env, new),
+        all: AllTrue(env, book),
+    ): AllTrue(env, told_the_book(new, book)) {
         match new {
             [] => all,
             [f, .._] with (ih) => {

@@ -91,7 +91,7 @@ namespace Native {
     }
 
     // `args` gives the numbers of the arguments, and those of the answer after them.
-    struct Read_as(args: ℕ → ℕ, m: ℕ, answers: Bool, value: Source → ℕ) {
+    struct ReadAs(args: ℕ → ℕ, m: ℕ, answers: Bool, value: Source → ℕ) {
         arguments: ∀ k < m, args(k) = value(first(k)),
         answer: answers = true → ∀ k: ℕ, args(m + k) = value(now(k)),
         one: value(constant) = 1,
@@ -99,7 +99,7 @@ namespace Native {
 
     theorem source_is(
         { args: ℕ → ℕ }, { m: ℕ }, { answers: Bool }, { value: Source → ℕ },
-        h: Read_as(args, m, answers, value),
+        h: ReadAs(args, m, answers, value),
         t: Top,
     ): ∀ s: Source, source_of(m, answers, t) = Some(s) → value(s) = t.worth(args) {
         match t {
@@ -128,7 +128,7 @@ namespace Native {
 
     theorem single_is(
         { args: ℕ → ℕ }, { m: ℕ }, { answers: Bool }, { value: Source → ℕ },
-        h: Read_as(args, m, answers, value),
+        h: ReadAs(args, m, answers, value),
         xs: List<Top>,
     ): ∀ s: Source, single(m, answers, xs) = Some(s) → value(s) = factors_worth(args, xs) {
         match xs {
@@ -142,7 +142,7 @@ namespace Native {
 
     theorem linear_is(
         { args: ℕ → ℕ }, { m: ℕ }, { answers: Bool }, { value: Source → ℕ },
-        h: Read_as(args, m, answers, value),
+        h: ReadAs(args, m, answers, value),
         ts: List<Term>,
     ): ∀ xs: List<ℕ × Source>, linear(m, answers, ts) = Some(xs) → total_of(value, xs) = terms_worth(args, ts) {
         match ts {
@@ -202,11 +202,11 @@ namespace Native {
     }
 
     // What `args` has to be for this way out.
-    fn Ends_as(args: ℕ → ℕ, params: List<Ty>, answers: Bool, v: Vals(params), outs: Ways) → Left(outs) → Sort {
+    fn EndsAs(args: ℕ → ℕ, params: List<Ty>, answers: Bool, v: Vals(params), outs: Ways) → Left(outs) → Sort {
         match outs {
             [] => λ _ => Unit,
             [us, .._] with (rest) => λ x => match x {
-                Inl(w) => Read_as(args, params.len(), answers, values_at(params, us, no_values, 0, v, w, 0)),
+                Inl(w) => ReadAs(args, params.len(), answers, values_at(params, us, no_values, 0, v, w, 0)),
                 Inr(y) => rest(y),
             },
         }
@@ -222,7 +222,7 @@ namespace Native {
     theorem arguments_mean(
         params: List<Ty>, v: Vals(params), b: Open,
         agree: Agree(params.len(), with_arguments(params, v), b),
-    ): All_mean(b, params)(opened(params)(0), v) ∧ All_hold(b, bounds(params)(0)) {
+    ): AllMean(b, params)(opened(params)(0), v) ∧ AllHold(b, bounds(params)(0)) {
         opened_mean(params, λ _ => 0, 0, v, b, agree)
     }
 
@@ -233,7 +233,7 @@ namespace Native {
         is: linear(params.len(), answers, bound) = Some(xs),
         outs: Ways,
     ):
-        Works(enough(xs), with_arguments(params, v), params.len(), outs)(at_the_end(params, outs), λ x t => Ends_as(args, params, answers, v, outs)(x) → t <= terms_worth(args, bound))
+        Works(enough(xs), with_arguments(params, v), params.len(), outs)(at_the_end(params, outs), λ x t => EndsAs(args, params, answers, v, outs)(x) → t <= terms_worth(args, bound))
     {
         match outs {
             [] => (),
@@ -244,8 +244,8 @@ namespace Native {
                         seen_right(params, us, knows_nothing(b), worth_just(b, 0), arguments_mean(params, v, b, agree).left, here.values, here.spent);
                     have kept :=
                         rule_follows(says, Rule { low: [(1, spent)], high: xs }, seen.facts, here.facts, Bool::and_true_split(_, _, fits).left);
-                    let same: Read_as(args, params.len(), answers, values_at(params, us, no_values, 0, v, w, t)) :=
-                        Read_as { arguments: reads.arguments, answer: reads.answer, one: Refl() };
+                    let same: ReadAs(args, params.len(), answers, values_at(params, us, no_values, 0, v, w, t)) :=
+                        ReadAs { arguments: reads.arguments, answer: reads.answer, one: Refl() };
                     not_more(t, _, _, kept, linear_is(same, bound, xs, is))
                 },
                 ih,
@@ -258,7 +258,7 @@ namespace Native {
         fits: keeps_to(f.params.len(), answers, bound, walked(p, f, c, rules)),
         args: ℕ → ℕ, v: Vals(f.params), D: Does, clock: Clock(D), r: Left(f.ways),
         h: Goes(D, f.ways, _, c)(start(f.params, v), r),
-        reads: Ends_as(args, f.params, answers, v, f.ways)(r),
+        reads: EndsAs(args, f.params, answers, v, f.ways)(r),
     ): time(p, D, clock, f.ways, _, c)(start(f.params, v), r, h) <= sum_worth(args, bound) {
         rw(sum_is(args, bound));
         rw(keeps_to) in fits;
@@ -326,12 +326,12 @@ namespace Native {
     // ## For a function
 
     theorem ends_plainly(params: List<Ty>, v: Vals(params), outs: Ways):
-        ∀ x: Left(outs), Ends_as(numbers(params)(v), params, false, v, outs)(x)
+        ∀ x: Left(outs), EndsAs(numbers(params)(v), params, false, v, outs)(x)
     {
         match outs {
             [] => λ _ => (),
             [us, .._] with (ih) => λ x => match x {
-                Inl(w) => Read_as { arguments: λ _ _ => Refl(), answer: λ no => impossible_ft(no), one: Refl() },
+                Inl(w) => ReadAs { arguments: λ _ _ => Refl(), answer: λ no => impossible_ft(no), one: Refl() },
                 Inr(y) => ih(y),
             },
         }

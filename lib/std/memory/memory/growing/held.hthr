@@ -103,12 +103,12 @@ struct Held(words: List<u64>, long: ℕ, ps: List<Piece>) {
 }
 
 // The memory `h` has these pieces. At first it has nothing at all.
-struct Nothing_yet(h: Growing, ps: List<Piece>) {
+struct NothingYet(h: Growing, ps: List<Piece>) {
     long: h.long = 0,
     none: ps = [],
 }
 
-fn Has_pieces(h: Growing, ps: List<Piece>) → Type { Nothing_yet(h, ps) ∨ Held(h.space.words, h.long.toNat(), ps) }
+fn HasPieces(h: Growing, ps: List<Piece>) → Type { NothingYet(h, ps) ∨ Held(h.space.words, h.long.toNat(), ps) }
 
 theorem words_long(h: Growing): h.space.words.len() < pow(2, 64) ∧ h.space.words.len() <= Space::most {
     have known := h.known;
@@ -125,7 +125,7 @@ theorem number_word(
 }
 
 // How many there are.
-theorem Has_pieces::pieces(h: Growing, ps: List<Piece>, held: Has_pieces(h, ps)): h.pieces().toNat() = ps.len() {
+theorem HasPieces::pieces(h: Growing, ps: List<Piece>, held: HasPieces(h, ps)): h.pieces().toNat() = ps.len() {
     match held {
         Inl(none) => {
             have zero: h.pieces() = 0 := {
@@ -242,7 +242,7 @@ theorem Held::changed(
 
 // # What the program reads in the list
 
-struct Read_piece(h: Growing, p: Piece, j: u64) {
+struct ReadPiece(h: Growing, p: Piece, j: u64) {
     start: h.start_of(j) = BitVec::ofNat(p.start),
     count: h.count_of(j) = p.count,
     word: BitVec::ofNat(p.start, n := 64).toNat() = p.start,
@@ -282,7 +282,7 @@ theorem Held::reads(
     at: ps.get(i) = Some(p),
     j: u64,
     sum: i + j.toNat() + 1 = ps.len(),
-): Read_piece(h, p, j) {
+): ReadPiece(h, p, j) {
     let old := held.stored(i, j.toNat(), p, at, sum);
     have few := held.few;
     have ⟨low, high⟩ := piece_end(ps, held.order, i, p, at);
@@ -299,7 +299,7 @@ theorem Held::reads(
     rw(two, old.count) in second;
     let region := p.heap.room.pages.region;
     have few_pages := few_pages(fits, small);
-    Read_piece {
+    ReadPiece {
         start: Option::some_inj(_, _, first),
         count: Option::some_inj(_, _, second),
         word: word,

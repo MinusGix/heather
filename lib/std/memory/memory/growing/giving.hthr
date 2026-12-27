@@ -104,7 +104,7 @@ theorem Growing::give_to_right(
 
 // # Finding the piece
 
-fn Given_back(h: Growing, ps: List<Piece>, b: ℕ, at, k: ℕ, after: Growing, found: Bool) → Type {
+fn GivenBack(h: Growing, ps: List<Piece>, b: ℕ, at, k: ℕ, after: Growing, found: Bool) → Type {
     match found {
         false => (after = h) × (k <= at),
         true => Without(h, ps, b, after),
@@ -125,12 +125,12 @@ theorem give_round_right(
     b, n: u64, ws: List<u64>,
     had: look(ps)(b.toNat()) = Some(ws),
     size_is: ws.len() = n.toNat(),
-    f: Its_piece(ps, b.toNat()), i: u64,
+    f: ItsPiece(ps, b.toNat()), i: u64,
     low: i < k,
     g: Growing, found: Bool,
-    so_far: Given_back(h, ps, b.toNat(), f.i, i.toNat(), g, found),
+    so_far: GivenBack(h, ps, b.toNat(), f.i, i.toNat(), g, found),
 ):
-    Given_back(h, ps, b.toNat(), f.i, Succ(i.toNat()), give_round(k, b, n, i, g, found).fst, give_round(k, b, n, i, g, found).snd)
+    GivenBack(h, ps, b.toNat(), f.i, Succ(i.toNat()), give_round(k, b, n, i, g, found).fst, give_round(k, b, n, i, g, found).snd)
 {
     match found {
         true => so_far,
@@ -183,7 +183,7 @@ theorem given_end(
     size: k = ps.len(),
     low: at < ps.len(),
     after: Growing, found: Bool,
-    all: Given_back(h, ps, b, at, k, after, found),
+    all: GivenBack(h, ps, b, at, k, after, found),
 ): Without(h, ps, b, after) {
     match found {
         true => all,
@@ -202,11 +202,11 @@ theorem Growing::give_right(
     size_is: ws.len() = n.toNat(),
 ): Without(h, ps, b.toNat(), Growing::give(h, b, n)) {
     let k := h.pieces();
-    have size: k.toNat() = ps.len() := Has_pieces::pieces(h, ps, Inr(held));
+    have size: k.toNat() = ps.len() := HasPieces::pieces(h, ps, Inr(held));
     let f := find_piece(ps, b.toNat(), ws, had);
     let end := Growing::give::loop(h, b, n).run((0, (h, false)));
-    have rounds: Given_back(h, ps, b.toNat(), f.i, k.toNat(), end.fst, end.snd) :=
-        Loop::words_rule(body := λ i s _ => give_round(k, b, n, i, s.fst, s.snd), Growing::give::loop(h, b, n), Refl(), λ m s => Given_back(h, ps, b.toNat(), f.i, m, s.fst, s.snd), λ i s low so_far => give_round_right(h, ps, held, k, size, b, n, ws, had, size_is, f, i, low, s.fst, s.snd, so_far), (h, false), (Refl(), by omega));
+    have rounds: GivenBack(h, ps, b.toNat(), f.i, k.toNat(), end.fst, end.snd) :=
+        Loop::words_rule(body := λ i s _ => give_round(k, b, n, i, s.fst, s.snd), Growing::give::loop(h, b, n), Refl(), λ m s => GivenBack(h, ps, b.toNat(), f.i, m, s.fst, s.snd), λ i s low so_far => give_round_right(h, ps, held, k, size, b, n, ws, had, size_is, f, i, low, s.fst, s.snd, so_far), (h, false), (Refl(), by omega));
     have low := nth_some_below(ps, f.i, f.p, f.at);
     rw(Growing::give);
     given_end(size, low, _, _, rounds)

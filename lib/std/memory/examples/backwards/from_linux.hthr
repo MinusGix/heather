@@ -46,16 +46,16 @@ theorem out_begins<R: Read>(from: R, out: Output): Began(out, backwards(from, ou
 }
 
 // Why `backwards` ran out of memory between Linux states `before` and `after` on an input with `count` lines.
-fn Backwards_out_of_memory(before, after: Thing, count: ℕ) → Sort {
-    ∃ step: ℕ, ∃ n: u64, room_at(step) < count ∧ n.toNat() = room_at(Succ(step)) ∧ Out_of_room(before, after, n)
+fn BackwardsOutOfMemory(before, after: Thing, count: ℕ) → Sort {
+    ∃ step: ℕ, ∃ n: u64, room_at(step) < count ∧ n.toNat() = room_at(Succ(step)) ∧ OutOfRoom(before, after, n)
 }
 
-// Negative control: if no Linux requests were made, `Backwards_out_of_memory` is false for any realistic input size.
+// Negative control: if no Linux requests were made, `BackwardsOutOfMemory` is false for any realistic input size.
 theorem backwards_not_out_of_memory_none(
     { before, after: Thing }, count: ℕ,
     same: after.asked = before.asked,
     small: 4 * count + 2056 <= Space::most,
-): ¬Backwards_out_of_memory(before, after, count) {
+): ¬BackwardsOutOfMemory(before, after, count) {
     λ why => {
         have ⟨step, n, low, n_is, out⟩ := why;
         have up := next_room_bound(step, count, low);
@@ -65,7 +65,7 @@ theorem backwards_not_out_of_memory_none(
 
 // **All numbers of the input are printed, the last one first. Or the input broke off, and a line says so. Or it stops with
 // `out of memory` and the status 71, since the growing heap ran out of room.**
-theorem backwards_or_out_of_memory<R: Read>(linux: Thing, from: R, out: Output, errors: Errors): let ran := main_on(from, Growing::new(linux), out, errors); AllOrOutOfMemory(main_of(from, out, errors), (ran.fst, ran.snd.snd.snd), Backwards_out_of_memory(linux, ran.snd.snd.fst.space.linux, numbers(Read::all(from).fst.text).len())) {
+theorem backwards_or_out_of_memory<R: Read>(linux: Thing, from: R, out: Output, errors: Errors): let ran := main_on(from, Growing::new(linux), out, errors); AllOrOutOfMemory(main_of(from, out, errors), (ran.fst, ran.snd.snd.snd), BackwardsOutOfMemory(linux, ran.snd.snd.fst.space.linux, numbers(Read::all(from).fst.text).len())) {
     let new := Growing::new(linux);
     have says: Says(new, backwards_on(from, new, out).snd.snd.fst, numbers(Read::all(from).fst.text).len(), out, backwards(from, out), backwards_on(from, new, out).fst, backwards_on(from, new, out).snd.snd.snd) :=
         backwards_right(Growing::begins(linux), from, out);

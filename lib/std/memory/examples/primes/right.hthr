@@ -140,7 +140,7 @@ fn Rest(limit: u64, out0: Output, k: ℕ, out: Output, xs: List<u64>) → Sort {
 
 // The memory was asked for more than it could give when the list had `room_at(step)` primes. What is
 // printed is the beginning of what `print_primes` prints.
-fn Gave_up<M: Remembers>(s, h: M, limit: u64, out0, out: Output) → Sort {
+fn GaveUp<M: Remembers>(s, h: M, limit: u64, out0, out: Output) → Sort {
     Began(out, print_primes(out0, limit)) ∧ ∃ step: ℕ, room_at(step) < limit.toNat() ∧ M.Short(s, h, next_asked(step))
 }
 
@@ -155,7 +155,7 @@ struct Going<M: Remembers>(s: M, limit: u64, out0: Output, k: ℕ, h: M, out: Ou
 fn Along<M: Remembers>(s: M, limit: u64, out0: Output, k: ℕ, h: M, out: Output, v: VecAt, fine: Bool) → Type {
     match fine {
         true => Going(s, limit, out0, k, h, out, v),
-        false => Gave_up(s, h, limit, out0, out),
+        false => GaveUp(s, h, limit, out0, out),
     }
 }
 
@@ -261,7 +261,7 @@ theorem rounds_right<M: Remembers>({ s, h: M }, { bs: Contents }, now: M.Now(s, 
 fn Prints<M: Remembers>(s, h: M, limit: u64, out0: Output, fine: Bool, out: Output) → Sort {
     match fine {
         true => out = print_primes(out0, limit),
-        false => Gave_up(s, h, limit, out0, out),
+        false => GaveUp(s, h, limit, out0, out),
     }
 }
 
@@ -305,7 +305,7 @@ theorem print_primes_right<M: Remembers>(
 theorem Prints::all<M: Remembers>(
     { s, h: M }, { limit: u64 }, { out0: Output }, fine: Bool, out: Output,
     says: Prints(s, h, limit, out0, fine, out),
-    never: ¬Gave_up(s, h, limit, out0, out),
+    never: ¬GaveUp(s, h, limit, out0, out),
 ): fine = true ∧ out = print_primes(out0, limit) {
     match fine {
         true => ⟨Refl(), says⟩,

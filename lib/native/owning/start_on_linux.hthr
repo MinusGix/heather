@@ -251,17 +251,17 @@ namespace Native::Owning::InHeap {
     theorem no_more_out_of_room(
         linux: std::world::thing::Thing, after: Growing, n: Wanted,
         no: native::owning::heap_in_code::no_more(Growing::new(linux), after, n),
-    ): ∃ k: u64, k.toNat() = words_for(n.w, n.count) ∧ Out_of_room(linux, after.space.linux, k) {
+    ): ∃ k: u64, k.toNat() = words_for(n.w, n.count) ∧ OutOfRoom(linux, after.space.linux, k) {
         short_is_out_of_room(linux, Refl(), no.proof.proof.right)
     }
 
-    // A word can count what it asked for, so `Out_of_room` holds for that request's size.
+    // A word can count what it asked for, so `OutOfRoom` holds for that request's size.
     theorem only_out_of_room(
         u: Uses, linux: std::world::thing::Thing, parts: List<Part>, h: Has_growing(parts),
         i: Has_parts(parts, growing_items_of(u)), n: Wanted, after: Growing,
         few: n.count < pow(2, 64),
         why: Beyond(n) ∨ growing_heap(u, linux, parts, h, i).No(after, n),
-    ): ∃ k: u64, k.toNat() = words_for(n.w, n.count) ∧ Out_of_room(linux, after.space.linux, k) {
+    ): ∃ k: u64, k.toNat() = words_for(n.w, n.count) ∧ OutOfRoom(linux, after.space.linux, k) {
         match why {
             Inl(_) => false_elim(not_both(n, few, _)),
             Inr(no) => no_more_out_of_room(linux, after, n, no),
@@ -288,12 +288,12 @@ namespace Native::Owning::InHeap {
     }
 
     // Why running `f` on `v` in `p` stopped out of memory between Linux states `linux` and `after`:
-    // at some point in `p`'s execution, `f(v)` requested `n` items (taking `k` words), and `Out_of_room(linux, after, k)` held.
+    // at some point in `p`'s execution, `f(v)` requested `n` items (taking `k` words), and `OutOfRoom(linux, after, k)` held.
     fn Ran_out_on(p: Program, f: Native::Routine, v: Vals(f.params), linux, after: std::world::thing::Thing) → Sort {
         ∃ depth: ℕ, ∃ n: Wanted, ∃ w: Outside, ∃ k: u64,
             Asks_to(p, depth)(f, v, n, w)
                 ∧ k.toNat() = words_for(n.w, n.count)
-                ∧ Out_of_room(linux, after, k)
+                ∧ OutOfRoom(linux, after, k)
     }
 
     theorem both_things({ as_, bs, ks: List<Lent> }, one: as_ = [], two: bs = ks): as_ ++ bs = ks {

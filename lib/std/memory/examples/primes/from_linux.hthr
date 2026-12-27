@@ -17,9 +17,9 @@ import self::on_memory;
 import self::right::{ Began, Prints, print_primes_right };
 
 // Why printing primes below `limit` ran out of memory between Linux states `before` and `after`:
-// at some growth step while fewer than `limit` slots were allocated, `Out_of_room` held for the next block size.
-fn Primes_out_of_memory(before, after: Thing, limit: u64) → Sort {
-    ∃ step: ℕ, ∃ n: u64, room_at(step) < limit.toNat() ∧ n.toNat() = room_at(Succ(step)) ∧ Out_of_room(before, after, n)
+// at some growth step while fewer than `limit` slots were allocated, `OutOfRoom` held for the next block size.
+fn PrimesOutOfMemory(before, after: Thing, limit: u64) → Sort {
+    ∃ step: ℕ, ∃ n: u64, room_at(step) < limit.toNat() ∧ n.toNat() = room_at(Succ(step)) ∧ OutOfRoom(before, after, n)
 }
 
 theorem next_room_bound(step, bound: ℕ, low: room_at(step) < bound): room_at(Succ(step)) <= 2 * bound + 4 {
@@ -33,12 +33,12 @@ theorem next_room_bound(step, bound: ℕ, low: room_at(step) < bound): room_at(S
     }
 }
 
-// Negative control: if no Linux requests were made, `Primes_out_of_memory` is false for any realistic `limit`.
+// Negative control: if no Linux requests were made, `PrimesOutOfMemory` is false for any realistic `limit`.
 theorem primes_not_out_of_memory_none(
     { before, after: Thing }, limit: u64,
     same: after.asked = before.asked,
     small: 4 * limit.toNat() + 2056 <= Space::most,
-): ¬Primes_out_of_memory(before, after, limit) {
+): ¬PrimesOutOfMemory(before, after, limit) {
     λ why => {
         have ⟨step, n, low, n_is, out⟩ := why;
         have up := next_room_bound(step, limit.toNat(), low);
@@ -51,7 +51,7 @@ theorem either(
     says: Prints(Growing::new(linux), after, limit, out0, fine, out),
 ):
     (fine = true ∧ out = print_primes(out0, limit))
-        ∨ (fine = false ∧ Began(out, print_primes(out0, limit)) ∧ Primes_out_of_memory(linux, after.space.linux, limit))
+        ∨ (fine = false ∧ Began(out, print_primes(out0, limit)) ∧ PrimesOutOfMemory(linux, after.space.linux, limit))
 {
     match fine {
         true => Inl(⟨Refl(), says⟩),
@@ -65,6 +65,6 @@ theorem either(
 }
 
 // **All primes below `limit` are printed. Or the beginning of them, and then the growing heap ran out of room.**
-theorem all_or_refused(linux: Thing, limit: u64, out: Output): let ran := print_primes_on(Growing::new(linux), out, limit); (ran.fst ∧ ran.snd.snd = print_primes(out, limit)) ∨ (ran.fst = false ∧ Began(ran.snd.snd, print_primes(out, limit)) ∧ Primes_out_of_memory(linux, ran.snd.fst.space.linux, limit)) {
+theorem all_or_refused(linux: Thing, limit: u64, out: Output): let ran := print_primes_on(Growing::new(linux), out, limit); (ran.fst ∧ ran.snd.snd = print_primes(out, limit)) ∨ (ran.fst = false ∧ Began(ran.snd.snd, print_primes(out, limit)) ∧ PrimesOutOfMemory(linux, ran.snd.fst.space.linux, limit)) {
     either(linux, _, limit, out, _, _, print_primes_right(Growing::begins(linux), limit, out))
 }

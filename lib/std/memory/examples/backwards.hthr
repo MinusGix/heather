@@ -23,19 +23,19 @@ import std::memory::examples::primes;
 // # What it means
 
 // The numbers of the lines that have ended, and the one on this line so far.
-struct Lines_read {
+struct LinesRead {
     numbers: List<u64>,
     now: u64,
 }
 
 fn with_digit(n: u64, b: u8) → u64 { n * 10 + (b - 48).resize(64) }
 
-fn read_byte(r: Lines_read, b: u8) → Lines_read {
-    if b = 10 { Lines_read::mk(r.numbers ++ [r.now], 0) } else { Lines_read::mk(r.numbers, with_digit(r.now, b)) }
+fn read_byte(r: LinesRead, b: u8) → LinesRead {
+    if b = 10 { LinesRead::mk(r.numbers ++ [r.now], 0) } else { LinesRead::mk(r.numbers, with_digit(r.now, b)) }
 }
 
-fn read_all(text: List<u8>) → Lines_read {
-    let mut r := Lines_read::mk([], 0);
+fn read_all(text: List<u8>) → LinesRead {
+    let mut r := LinesRead::mk([], 0);
     for b in text {
         r := read_byte(r, b);
     }

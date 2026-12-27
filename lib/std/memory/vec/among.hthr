@@ -90,7 +90,7 @@ struct Pushed<M: Remembers>(s: M, bs: Contents, v, after: VecAt, xs: List<u64>, 
     others: ∀ b: ℕ, ¬(v.Owns(b)) → ¬(b = after.start.toNat()) → cs(b) = bs(b),
 }
 
-struct Not_pushed<M: Remembers>(s: M, log: List<Ask>, bs: Contents, v, after: VecAt, h: M) {
+struct NotPushed<M: Remembers>(s: M, log: List<Ask>, bs: Contents, v, after: VecAt, h: M) {
     now: M.Now(s, log, h, bs),
     same: after = v,
     why: M.Short(s, h, [Ask::took(v.next_room().toNat()), ..log]),
@@ -109,7 +109,7 @@ fn PushAmong<M: Remembers>(
 ) → Type {
     match ok {
         true => Pushed(s, bs, v, after, xs, x, h),
-        false => Not_pushed(s, log, bs, v, after, h),
+        false => NotPushed(s, log, bs, v, after, h),
     }
 }
 
@@ -261,7 +261,7 @@ theorem Now::push<M: Remembers>(
         have fits := l.fits;
         have t := M.taken(s, log, h, bs, now, v.next_room());
         match M.take(h, v.next_room()).fst {
-            None => Not_pushed::mk(t.now, Refl(), t.why),
+            None => NotPushed::mk(t.now, Refl(), t.why),
             Some(b) => Now::moved(v, xs, l, b, x, v.next_room(), t, by omega),
         }
     }
@@ -275,7 +275,7 @@ fn VecAt::give_back<M: Memory>(v: VecAt, h: &mut M) {
     }
 }
 
-struct Given_back<M: Remembers>(s: M, bs: Contents, v: VecAt, h: M) {
+struct GivenBack<M: Remembers>(s: M, bs: Contents, v: VecAt, h: M) {
     log: List<Ask>,
     cs: Contents,
     now: M.Now(s, log, h, cs),
@@ -288,14 +288,14 @@ theorem Now::give_back<M: Remembers>(
     now: M.Now(s, log, h, bs),
     v: VecAt, xs: List<u64>,
     l: In(bs, v, xs),
-): Given_back(s, bs, v, VecAt::give_back(v, h)) {
+): GivenBack(s, bs, v, VecAt::give_back(v, h)) {
     rw(VecAt::give_back);
     if some: v.room != 0 {
         have room: ¬(v.room.toNat() = 0) := λ none => some(BitVec::toNat_inj(_, _, none));
         let old := l.items.block(room);
-        Given_back::mk(_, bs.with (v.start.toNat(), None), M.given(s, _, _, _, now, v.start, v.room, old.ws, old.here, old.long), λ b mine => eq_subst_r(λ (b: ℕ) => (bs.with (v.start.toNat(), None))(b) = None, mine.right, bs.here(v.start.toNat(), None)), λ b not => bs.other(v.start.toNat(), _, λ is => not(⟨room, is⟩)))
+        GivenBack::mk(_, bs.with (v.start.toNat(), None), M.given(s, _, _, _, now, v.start, v.room, old.ws, old.here, old.long), λ b mine => eq_subst_r(λ (b: ℕ) => (bs.with (v.start.toNat(), None))(b) = None, mine.right, bs.here(v.start.toNat(), None)), λ b not => bs.other(v.start.toNat(), _, λ is => not(⟨room, is⟩)))
     } else {
-        Given_back::mk(log, bs, now, λ b mine => false_elim(some(λ none => mine.left(cong(λ (x: u64) => x.toNat(), _, _, none)))), λ _ _ => Refl())
+        GivenBack::mk(log, bs, now, λ b mine => false_elim(some(λ none => mine.left(cong(λ (x: u64) => x.toNat(), _, _, none)))), λ _ _ => Refl())
     }
 }
 

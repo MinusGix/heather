@@ -99,13 +99,13 @@ theorem grown_so_often(
 fn primes_below(limit: u64, out: Output) → List<u64> { all_rounds(limit, out).snd.items }
 
 // What the memory was asked for is what a list asks for that grows to so many items.
-fn Asked_for(log: List<Ask>, n: ℕ) → Sort { ∃ step: ℕ, log = asked(step) ∧ Tight(step, n) ∧ n <= room_at(step) }
+fn AskedFor(log: List<Ask>, n: ℕ) → Sort { ∃ step: ℕ, log = asked(step) ∧ Tight(step, n) ∧ n <= room_at(step) }
 
 theorem Along::memory_says<M: Remembers>(
     { m: M }, { h: Watched<M> }, { limit: u64 }, { out0, out: Output }, { v: VecAt }, fine: Bool,
     a: Along(Watched::of(m), limit, out0, limit.toNat(), h, out, v, fine),
     yes: fine = true,
-): Asked_for(h.log, primes_below(limit, out0).len()) {
+): AskedFor(h.log, primes_below(limit, out0).len()) {
     match fine {
         false => none_or_some(cong(λ (b: Bool) => if b { Some(0) } else { None }, _, _, yes)),
         true => {
@@ -125,7 +125,7 @@ theorem primes_ask_for<M: Remembers>(
     now: M.Now(m, [], m, bs),
     limit: u64, out: Output,
     fine: print_primes_on(Watched::of(m), out, limit).fst,
-): Asked_for(print_primes_on(Watched::of(m), out, limit).snd.fst.log, primes_below(limit, out).len()) {
+): AskedFor(print_primes_on(Watched::of(m), out, limit).snd.fst.log, primes_below(limit, out).len()) {
     Along::memory_says(_, rounds_right(Watched::begins(now), limit, out), fine)
 }
 
@@ -167,7 +167,7 @@ theorem ninety_five(out: Output): primes_below(500, out).len() = 95 {
     as_many_primes(500, out, no_output).trans(same_sound(_, _, counted))
 }
 
-theorem six_steps({ log: List<Ask> }, { n: ℕ }, says: Asked_for(log, n), is: n = 95): log = asked(6) {
+theorem six_steps({ log: List<Ask> }, { n: ℕ }, says: AskedFor(log, n), is: n = 95): log = asked(6) {
     have ⟨step, same, tight, fits⟩ := says;
     rw(is) in tight;
     rw(is) in fits;
@@ -180,7 +180,7 @@ fn asked_for_95 → List<Ask> {
     [Ask::gave(64), Ask::took(128), Ask::gave(32), Ask::took(64), Ask::gave(16), Ask::took(32), Ask::gave(8), Ask::took(16), Ask::gave(4), Ask::took(8), Ask::took(4)]
 }
 
-fn Asks_six_times<M: Memory>(m: M, limit: u64, out: Output) → Sort {
+fn AsksSixTimes<M: Memory>(m: M, limit: u64, out: Output) → Sort {
     let log := print_primes_on(Watched::of(m), out, limit).snd.fst.log;
     log = asked_for_95 ∧ blocks_taken(log) = 6
 }
@@ -191,7 +191,7 @@ theorem with_95<M: Remembers>(
     limit: u64, out: Output,
     count: primes_below(limit, out).len() = 95,
     fine: print_primes_on(Watched::of(m), out, limit).fst,
-): Asks_six_times(m, limit, out) {
+): AsksSixTimes(m, limit, out) {
     have is := six_steps(primes_ask_for(now, limit, out, fine), count);
     ⟨is, cong(blocks_taken, _, _, is).trans(one_block_each(6))⟩
 }
@@ -202,7 +202,7 @@ theorem asks_six_times<M: Remembers>(
     now: M.Now(m, [], m, bs),
     out: Output,
     fine: print_primes_on(Watched::of(m), out, 500).fst,
-): Asks_six_times(m, 500, out) {
+): AsksSixTimes(m, 500, out) {
     with_95(now, 500, out, ninety_five(out), fine)
 }
 
@@ -211,7 +211,7 @@ theorem room_with_95(
     end: limit <= 500,
     out: Output,
     count: primes_below(limit, out).len() = 95,
-): Asks_six_times(room(mem, long), limit, out) {
+): AsksSixTimes(room(mem, long), limit, out) {
     have now := Fixed::begins(mem, room16(long), region16, small16);
     have ⟨fine, _⟩ := Prints::all(_, _, print_primes_right(Watched::begins(now), limit, out), λ why => {
         have ⟨_, more⟩ := why;
@@ -224,7 +224,7 @@ theorem room_with_95(
 // In a room of 16 pages that is all there is to say, since there is always enough.
 theorem room_is_asked_six_times(
     mem: List<u64>, long: mem.len() = 8192, out: Output,
-): Asks_six_times(room(mem, long), 500, out) {
+): AsksSixTimes(room(mem, long), 500, out) {
     room_with_95(mem, long, 500, by omega, out, ninety_five(out))
 }
 
@@ -232,6 +232,6 @@ theorem room_is_asked_six_times(
 theorem linux_is_asked_six_times(
     linux: Thing, out: Output,
     fine: print_primes_on(Watched::of(Growing::new(linux)), out, 500).fst,
-): Asks_six_times(Growing::new(linux), 500, out) {
+): AsksSixTimes(Growing::new(linux), 500, out) {
     asks_six_times(Growing::begins(linux), out, fine)
 }

@@ -79,7 +79,7 @@ namespace Native {
     fn Ahead(outs: Ways) → Sort {
         match outs {
             [] => Unit,
-            [us, .._] with (rest) => (Each_known(us) → Seen → List<Trouble>) × rest,
+            [us, .._] with (rest) => (EachKnown(us) → Seen → List<Trouble>) × rest,
         }
     }
 
@@ -87,7 +87,7 @@ namespace Native {
         outs: Ways,
         us: List<Ty>,
         l: In<List<Ty>>(outs, us),
-    ) → Ahead(outs) → Each_known(us) → Seen → List<Trouble> {
+    ) → Ahead(outs) → EachKnown(us) → Seen → List<Trouble> {
         match l {
             here(_, _) => λ k => k.fst,
             there(_, _, _, _) with (rest) => λ k => rest(k.snd),
@@ -109,7 +109,7 @@ namespace Native {
     // ## Open numbers
 
     // The variables of a loop at the start of any round: numbers from `n` on.
-    fn opened(us: List<Ty>) → ℕ → Each_known(us) {
+    fn opened(us: List<Ty>) → ℕ → EachKnown(us) {
         match us {
             [] => λ _ => (),
             [t, .._] with (rest) => λ n => (opened_one(t, n), rest(Succ(n))),
@@ -170,7 +170,7 @@ namespace Native {
         }
     }
 
-    fn head(us: List<Ty>, known: Table<Known>, seen: Seen, start: Each_known(us), rules: List<Rule>) → Seen {
+    fn head(us: List<Ty>, known: Table<Known>, seen: Seen, start: EachKnown(us), rules: List<Rule>) → Seen {
         let after := seen.next + us.len();
         Seen { facts: filed(facts_of(seen_at(us, us, known, seen.spent, start, opened(us)(seen.next), open_number(after)), rules), filed(bounds(us)(seen.next), seen.facts)), later: seen.later, next: Succ(after), spent: open_number(after) }
     }

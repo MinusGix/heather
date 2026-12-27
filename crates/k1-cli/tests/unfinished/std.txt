@@ -547,14 +547,14 @@ std::memory::memory::growing::giving::Growing::give_to_right
 std::memory::memory::growing::giving::give_round_right
 std::memory::memory::growing::held::Growing::at_is
 std::memory::memory::growing::held::Growing::put_is
-std::memory::memory::growing::held::Has_pieces::pieces
+std::memory::memory::growing::held::HasPieces::pieces
 std::memory::memory::growing::held::Held::reads
 std::memory::memory::growing::held::as_words
 std::memory::memory::growing::held::few_pages
 std::memory::memory::growing::held::piece_yes
 std::memory::memory::growing::held::words_long
 std::memory::memory::growing::last_word
-std::memory::memory::growing::linux::Growth_bound::normal_step
+std::memory::memory::growing::linux::GrowthBound::normal_step
 std::memory::memory::growing::linux::at_frontier_request
 std::memory::memory::growing::linux::reply_refused_doubling_yes
 std::memory::memory::growing::linux::reply_words_no

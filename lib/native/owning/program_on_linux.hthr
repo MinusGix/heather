@@ -333,7 +333,7 @@ namespace Native::Owning::InHeap {
     }
 
     // Why the program `olds` starting with `words` and `o` stopped out of memory at final Linux state `after`:
-    // for some valid startup placement of its room/arguments, `olds` requested an allocation whose size hit `Out_of_room`.
+    // for some valid startup placement of its room/arguments, `olds` requested an allocation whose size hit `OutOfRoom`.
     fn Linux_short(m: Main_on, olds: List<Part>, words: List<Text>, o: World, after: std::world::thing::Thing) → Sort {
         ∃ filled: Filled(m.room, words),
             Ran_out_on(program_of(olds), main_routine(m.main, m.room, m.ks, true), main_given(m.room, m.ks, filled, o), memory_of(o), after)
@@ -415,7 +415,7 @@ namespace Native::Owning::InHeap {
         m: Main_on, olds: List<Part>, words: List<Text>, o: World, after: std::world::thing::Thing,
         reqs: List<Linux::Request>, bound: ℕ,
         asked: after.asked = memory_of(o).asked ++ reqs,
-        all: All_granted(memory_of(o).answers, reqs),
+        all: AllGranted(memory_of(o).answers, reqs),
         fits: granted_words(memory_of(o).answers, reqs) + 2 * bound + 2048 <= Space::most,
         bounded: ∀ filled: Filled(m.room, words), ∀ depth: ℕ, ∀ n: Wanted, ∀ w: Outside,
         Asks_to(program_of(olds), depth)(main_routine(m.main, m.room, m.ks, true), main_given(m.room, m.ks, filled, o), n, w)

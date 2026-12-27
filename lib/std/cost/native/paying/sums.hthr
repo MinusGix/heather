@@ -387,7 +387,7 @@ namespace Native {
         when_low(_, _, _, _, _, _, a, b, minus_sum_is(env, p, q), h, g, low)
     }
 
-    fn All_hold(env: Open, facts: List<Balance>) → Sort {
+    fn AllHold(env: Open, facts: List<Balance>) → Sort {
         match facts {
             [] => Unit,
             [x, .._] with (rest) => Low(env, x) ∧ rest,
@@ -396,9 +396,9 @@ namespace Native {
 
     theorem together_hold(
         env: Open, xs, ys: List<Balance>,
-        h: All_hold(env, xs),
-        g: All_hold(env, ys),
-    ): All_hold(env, xs ++ ys) {
+        h: AllHold(env, xs),
+        g: AllHold(env, ys),
+    ): AllHold(env, xs ++ ys) {
         match xs {
             [] => g,
             [_, .._] with (ih) => ⟨h.left, ih(h.right)⟩,

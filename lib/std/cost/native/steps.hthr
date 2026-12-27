@@ -426,11 +426,11 @@ namespace Native {
         { ts: Scope }, { args: ℕ → ℕ }, { w: Width }, { notes: Table<Note> }, { facts: Facts }, e: Env(ts),
         h: Noted(ts, args, notes, facts, e),
         x: Place(ts, Ty::word(w)),
-    ): Same_as(seen(args, e), look(e, x).toNat(), original(notes, x.n, bits(w))) {
+    ): SameAs(seen(args, e), look(e, x).toNat(), original(notes, x.n, bits(w))) {
         let note := note_holds(e, h, x);
         rw(original);
         match is: note_at(notes, x.n).links.same {
-            None => Same_as {
+            None => SameAs {
                 inside: place_below(x), fits: BitVec::toNat_lt_pow(look(e, x)), is: λ p at => {
                     rw(-(Option::some_inj(_, _, held_look(e, x).symm.trans(at))));
                     ⟨Refl(), Refl()⟩
@@ -709,7 +709,7 @@ namespace Native {
         by omega
     }
 
-    theorem no_same({ V: View }, a: ℕ): ∀ x: ℕ × ℕ, None = Some(x) → Same_as(V, a, x) {
+    theorem no_same({ V: View }, a: ℕ): ∀ x: ℕ × ℕ, None = Some(x) → SameAs(V, a, x) {
         λ x no => Option::none_ne_some(x, no, _)
     }
 
@@ -739,12 +739,12 @@ namespace Native {
         h: Noted(ts, args, notes, facts, e),
         x: Place(ts, Ty::word(w)), d, a: ℕ,
         sum: look(e, x).toNat() + d < 2 ^ bits(w) → a = look(e, x).toNat() + d,
-    ): ∀ z: Step, step_up(x.n, d, room(notes, facts, bits(w), d, x.n)) = Some(z) → Steps_from(seen(args, e), a, z) {
+    ): ∀ z: Step, step_up(x.n, d, room(notes, facts, bits(w), d, x.n)) = Some(z) → StepsFrom(seen(args, e), a, z) {
         λ z step => {
             let ⟨t, ⟨some, ⟨end, one⟩⟩⟩ := step_up_is(_, _, _, z, step);
             let ⟨most, fits⟩ := room_right(e, h, x, d, t, end);
             rw(one);
-            Steps_from {
+            StepsFrom {
                 inside: place_below(x), some: some, is: λ p at => {
                     rw(-(Option::some_inj(_, _, held_look(e, x).symm.trans(at))), sum(fits));
                     ⟨Refl(), most⟩
@@ -758,12 +758,12 @@ namespace Native {
         h: Noted(ts, args, notes, facts, e),
         x: Place(ts, Ty::word(w)), d, a: ℕ,
         left: d <= look(e, x).toNat() → a + d = look(e, x).toNat(),
-    ): ∀ z: Step, step_down(x.n, d, enough_here(notes, facts, x.n, d)) = Some(z) → Steps_from(seen(args, e), a, z) {
+    ): ∀ z: Step, step_down(x.n, d, enough_here(notes, facts, x.n, d)) = Some(z) → StepsFrom(seen(args, e), a, z) {
         λ z step => {
             let ⟨some, ⟨yes, one⟩⟩ := step_down_is(_, _, _, z, step);
             have rest := left(enough_here_is(e, h, x, d, yes));
             rw(one);
-            Steps_from {
+            StepsFrom {
                 inside: place_below(x), some: some, is: λ p at => {
                     rw(-(Option::some_inj(_, _, held_look(e, x).symm.trans(at))));
                     rest
@@ -775,8 +775,8 @@ namespace Native {
     theorem left_right(
         { ts: Scope }, { args: ℕ → ℕ }, { w: Width }, e: Env(ts), x: Place(ts, Ty::word(w)), d, a: ℕ,
         left: d <= look(e, x).toNat() → a + d = look(e, x).toNat(),
-    ): Left_of(seen(args, e), a, Difference { whole: x.n, less: d, bits: bits(w) }) {
-        Left_of {
+    ): LeftOf(seen(args, e), a, Difference { whole: x.n, less: d, bits: bits(w) }) {
+        LeftOf {
             inside: place_below(x), is: λ p at => {
                 rw(-(Option::some_inj(_, _, held_look(e, x).symm.trans(at))));
                 ⟨BitVec::toNat_lt_pow(look(e, x)), left⟩
