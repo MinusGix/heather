@@ -48,8 +48,11 @@ impl Workspace {
     fn caches(&self) -> Caches<'_> { Caches { own: &self.own, library: &self.library } }
 
     /// To ask with the file `questions`, which nobody wrote.
-    fn open<'a>(&self, files: &'a [files::Source], questions: &str) -> Result<heather_k1_modules::Opened<'a>, String> {
-        heather_k1_modules::open_files(self.caches(), files).map_err(|e| failures(e).map_or_else(|e| e, |found| found.without(questions).report()))
+    fn open_checked<'a>(&self, files: &'a [files::Source]) -> Result<Result<heather_k1_modules::Opened<'a>, Failures>, String> {
+        match heather_k1_modules::open_files(self.caches(), files) {
+            Ok(opened) => Ok(Ok(opened)),
+            Err(e) => failures(e).map(Err),
+        }
     }
 
     /// What is wrong in these files is not an error of the check itself.

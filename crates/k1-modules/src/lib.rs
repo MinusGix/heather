@@ -24,7 +24,7 @@ mod symbol;
 pub use symbol::Symbol;
 use symbol::{Names, Slots, Symbols};
 pub use lazy::{Client, Elaborated, Number, Statements};
-pub use heather_elab_v2_arena::{registry, Warning};
+pub use heather_elab_v2_arena::{registry, ReachableCall, Warning};
 mod registry_cache;
 use heather_elab_v2_arena::sha;
 mod reference;

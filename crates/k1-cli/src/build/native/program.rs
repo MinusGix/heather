@@ -211,7 +211,16 @@ pub(crate) fn make(workspace: &Workspace, roots: &files::Roots, main: &Export<'_
 
 fn anew(workspace: &Workspace, main: &Export<'_>, questions: &dyn Fn(&Choice) -> Result<Questions, String>, blocks: bool) -> Result<Program, String> {
     let exports = std::slice::from_ref(main);
-    routines::choosing(&workspace.own, questions, |questions| questions.ask(workspace, |client| {
+    let probe = |questions: &Questions| -> Option<String> {
+        let module = &questions.modules[0];
+        let (signature, shape) = questions.main_shape(main, module, blocks).ok()?;
+        questions.main_fits.set(shape.is_wrapped() && shape.args.is_none());
+        let path = format!("{module}::{}", main.name);
+        let (before, started) = shape.starts(&path, &signature);
+        let term = if before.is_empty() { asked(&started, &signature) } else { started };
+        Some(format!("{before}    fn probe_0 → {term} = {term} {{ Refl() }}\n"))
+    };
+    routines::choosing(workspace, questions, probe, |questions, client| {
         let refuse = |why: &str| refusal(main, why);
         let mut code = Code::default();
         let (mut function, shape) = questions.main(client, main, &questions.modules[0], &mut code, blocks)?;
@@ -250,14 +259,13 @@ fn anew(workspace: &Workspace, main: &Export<'_>, questions: &dyn Fn(&Choice) ->
         let proof = proof(questions, &format!("{}{definitions}", questions.natives.borrow()), function, &shape, &code, &file);
         ask(client, "check the proof", &proof).map_err(|e| code.unproved(questions, exports, &e))?;
         Ok(Program { file, proof: questions.alone(proof) })
-    }))
+    })
 }
 
 impl Questions {
-    /// Read `main`, and see what it is lent and what it returns. If there may be `blocks`, the program needs a status and the errors.
-    fn main<'a>(&self, client: &Client<'_>, export: &Export<'a>, module: &str, code: &mut Code, blocks: bool) -> io::Result<(Compiled<'a>, Shape)> {
+    /// Inspect `main`'s signature and derive its program `Shape` without elaborating it.
+    fn main_shape(&self, export: &Export<'_>, module: &str, blocks: bool) -> io::Result<(String, Shape)> {
         let refuse = |why: &str| refusal(export, why);
-        let path = format!("{module}::{}", export.name);
         let (signature, params) = self.source(export, module)?;
         // The parameters say all that a program has to know, so nothing else is asked first.
         let (mut args, mut lent) = (None, Vec::new());
@@ -293,6 +301,14 @@ impl Questions {
         let any = params.iter().any(|p| p.0 == "errors" && !p.1.ends_with("&mut Errors") && Lent::of(&p.1, &params) == Some(Lent::Errors));
         let in_bytes = any;
         let shape = Shape { args, lent, own, status: status || blocks || paged, quiet: blocks && !status && !paged, fails, failed, in_bytes, paged, gives: result == Some("u8") };
+        Ok((signature, shape))
+    }
+
+    /// Read `main`, and see what it is lent and what it returns. If there may be `blocks`, the program needs a status and the errors.
+    fn main<'a>(&self, client: &Client<'_>, export: &Export<'a>, module: &str, code: &mut Code, blocks: bool) -> io::Result<(Compiled<'a>, Shape)> {
+        let refuse = |why: &str| refusal(export, why);
+        let path = format!("{module}::{}", export.name);
+        let (signature, shape) = self.main_shape(export, module, blocks)?;
         self.main_fits.set(shape.is_wrapped() && shape.args.is_none());
         let (before, path) = shape.starts(&path, &signature);
         let term = if before.is_empty() { asked(&path, &signature) } else { path.clone() };

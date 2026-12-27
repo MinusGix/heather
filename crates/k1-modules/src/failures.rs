@@ -79,6 +79,9 @@ impl Failures {
 
     pub fn is_empty(&self) -> bool { self.files.is_empty() }
 
+    /// The labels of files that failed checking.
+    pub fn failed_files(&self) -> Vec<&str> { self.files.iter().map(|(label, _)| label.as_str()).collect() }
+
     /// Every error, and at the end how many there are.
     pub fn report(&self) -> String {
         let errors: usize = self.files.iter().map(|f| f.1.errors.len()).sum();

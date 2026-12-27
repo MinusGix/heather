@@ -333,11 +333,10 @@ impl Questions {
         // the optimizer uses each `rule theorem`.
         for f in &files { if ["register native", "rule theorem"].iter().any(|s| f.text.contains(s)) && importable(&f.name) && !imports.contains(&f.name) { imports.push(f.name.clone()) } }
         if !choice.chosen.is_empty() {
-            let mut own = imports.clone();
-            own.insert(0, "native::native".into());
-            let text = format!("import native::native::{{ Native }};\n{}\n{}", imports.iter().map(|m| format!("import {m};\n")).collect::<String>(), routines::declarations(&choice.chosen));
-            files.push(files::Source { path: routines::MODULE.into(), text, name: routines::MODULE.into(), imports: own, library: false, refused: vec![] });
-            imports.push(routines::MODULE.into());
+            for unit in routines::units(&files, &choice.chosen) {
+                imports.push(unit.name.clone());
+                files.push(unit);
+            }
         }
         let guards = more.contains(&OBJECT[0]);
         let head = format!("import native::native::{{ Native }};\n{}{}", if guards { "import native::guard::{ Guard };\n" } else { "" }, imports.iter().map(|m| format!("import {m};\n")).collect::<String>());
@@ -367,15 +366,32 @@ impl Questions {
         Some(digest(&all))
     }
 
-    /// Ask with the compiler and the functions at hand.
-    fn ask<T>(&self, workspace: &Workspace, answer: impl FnOnce(&Client<'_>) -> io::Result<T>) -> Result<T, String> {
+    /// Ask with the compiler and the functions at hand. Returns `Ok(Err(failed_units))` if
+    /// `workspace.open` failed exclusively on generated `chosen_routines::u_*` unit modules.
+    fn ask_checked<T>(&self, workspace: &Workspace, answer: impl FnOnce(&Client<'_>) -> io::Result<T>) -> Result<Result<T, Vec<String>>, String> {
         // Most of these files are the proof that the compiler is right.
         if heather_k1_modules::unchecked(workspace.caches(), &self.files) > 100 {
             eprintln!("Checking the compiler, which is a part of the library, before its first use. This takes a minute or more, once.");
         }
         // The program ends soon after this, and taking all terms apart takes a while.
         let opening = trace::phase("open the library");
-        let built = std::mem::ManuallyDrop::new(workspace.open(&self.files, QUESTIONS).inspect_err(|_| self.refused.set(self.written.is_some() && self.choice.chosen.is_empty()))?);
+        let built = match workspace.open_checked(&self.files) {
+            Ok(Ok(built)) => built,
+            Ok(Err(found)) => {
+                self.refused.set(self.written.is_some() && self.choice.chosen.is_empty());
+                if !self.choice.chosen.is_empty() {
+                    let failed: Vec<String> = found.failed_files().into_iter().map(str::to_owned).collect();
+                    if !failed.is_empty() && failed.iter().all(|f| f.starts_with(routines::UNIT_PREFIX)) {
+                        return Ok(Err(failed));
+                    }
+                }
+                return Err(found.without(QUESTIONS).report());
+            }
+            Err(text) => {
+                self.refused.set(self.written.is_some() && self.choice.chosen.is_empty());
+                return Err(text);
+            }
+        };
         drop(opening);
         self.opened.set(true);
         // The proof would be worth as much as the axiom.
@@ -391,14 +407,40 @@ impl Questions {
                 return Err(format!("{} has {kernel_axioms} kernel axiom(s), and code whose proof may rest on one is never made", files::label(&file.path)))
             }
         }
-        built.with_client(QUESTIONS, answer).map_err(|e| e.to_string())
+        built.with_client(QUESTIONS, answer).map(Ok).map_err(|e| e.to_string())
     }
 
-    /// A proof that needs no module of this build: what was chosen is in it.
-    fn alone(&self, proof: String) -> String {
+    /// A proof that needs no virtual modules of this build: all chosen routines are inlined into
+    /// a single `namespace chosen_routines { ... }` block, and any extra defining/type modules are imported.
+    fn alone(&self, mut proof: String) -> String {
         if self.choice.chosen.is_empty() { return proof }
-        let chosen = format!("\n// These functions have routines of their own, since all in one would be too much for a proof, or they call themselves.\nnamespace {} {{\n{}}}\n", routines::MODULE, routines::declarations(&self.choice.chosen));
-        proof.replacen(&routines::import(), &chosen, 1)
+        let mut extra_imports = String::new();
+        for c in &self.choice.chosen {
+            for m in std::iter::once(&c.module).chain(&c.type_modules) {
+                if !m.is_empty() && importable(m) {
+                    let line = format!("import {m};\n");
+                    if !proof.contains(&line) && !extra_imports.contains(&line) {
+                        extra_imports += &line;
+                    }
+                }
+            }
+        }
+        let chosen = format!("{extra_imports}\n// These functions have routines of their own, since all in one would be too much for a proof, or they call themselves.\nnamespace {} {{\n{}}}\n", routines::MODULE, routines::declarations(&self.choice.chosen));
+        let mut inserted = false;
+        for c in &self.choice.chosen {
+            let unit = routines::unit_module(&c.path);
+            let imp = format!("import {unit};\n");
+            if !inserted {
+                if proof.contains(&imp) {
+                    proof = proof.replacen(&imp, &chosen, 1);
+                    inserted = true;
+                }
+            } else {
+                proof = proof.replace(&imp, "");
+            }
+            proof = proof.replace(&format!("{unit}::"), &format!("{}::", routines::MODULE));
+        }
+        proof
     }
 
     /// What the reader says if there is no code. If a function calls itself, a routine helps, and if reading takes too
@@ -875,6 +917,12 @@ fn ask<'c>(client: &'c Client<'_>, about: &str, source: &str) -> io::Result<Elab
     client.elaborate(source)
 }
 
+/// Like [`ask`], ensuring the `native` and `spec` registration tables are loaded for call-graph probing.
+fn ask_native<'c>(client: &'c Client<'_>, about: &str, source: &str) -> io::Result<Elaborated<'c>> {
+    let _phase = trace::phase_of("question", about);
+    client.elaborate_native(source)
+}
+
 /// Compile the functions, put them in an object file, and have the kernel
 /// check the proof about it.
 pub(crate) fn make<'a>(workspace: &Workspace, roots: &files::Roots, exports: &[Export<'a>], wishes: Wishes<'_>, call: Option<Call<'_>>) -> Result<Made<'a>, String> {
@@ -882,7 +930,17 @@ pub(crate) fn make<'a>(workspace: &Workspace, roots: &files::Roots, exports: &[E
 }
 
 fn make_with<'a>(workspace: &Workspace, exports: &[Export<'a>], wishes: Wishes<'_>, call: Option<Call<'_>>, questions: &dyn Fn(&Choice) -> Result<Questions, String>) -> Result<Made<'a>, String> {
-    routines::choosing(&workspace.own, questions, |questions| questions.ask(workspace, |client| {
+    let probe = |questions: &Questions| -> Option<String> {
+        let mut decls = String::new();
+        for (i, (export, module)) in exports.iter().zip(&questions.modules).enumerate() {
+            let (signature, _) = questions.source(export, module).ok()?;
+            let path = format!("{module}::{}", export.name);
+            let term = asked(&path, &signature);
+            decls += &format!("    fn probe_{i} → {term} = {term} {{ Refl() }}\n");
+        }
+        (!decls.is_empty()).then_some(decls)
+    };
+    routines::choosing(workspace, questions, probe, |questions, client| {
         if let Some(name) = wishes.without {
             let mut trial = ask(client, "find the rule", &questions.question(&format!("{}    fn fewer → Nat {{ 1 * (rules.len() + 1) }}\n    fn all → Nat {{ 1 * ((by rules: Native::Optimize::Rules).len() + 1) }}\n", questions.rules)))?;
             let last = trial.len() - 1;
@@ -921,7 +979,7 @@ fn make_with<'a>(workspace: &Workspace, exports: &[Export<'a>], wishes: Wishes<'
         let proof = proof(questions, &definitions, &functions, &code, &object, program.as_deref());
         ask(client, "check the proof", &proof).map_err(|e| code.unproved(questions, exports, &e))?;
         Ok(Made { functions, object, program, proof: questions.alone(proof), reports })
-    }))
+    })
 }
 
 /// Functions in an object file, which the kernel has checked. `program` calls the first one.

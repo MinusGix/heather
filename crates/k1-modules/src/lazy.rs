@@ -780,6 +780,15 @@ impl Client<'_> {
         self.elaborated(&unit, out, module)
     }
 
+    /// Like [`Self::elaborate`], ensuring the `native` and `spec` registration tables are loaded
+    /// so [`Elaborated::reachable_calls`] sees all `register native` entries and `spec fn`s even
+    /// when `source` does not invoke `by read`.
+    pub fn elaborate_native(&self, source: &str) -> Result<Elaborated<'_>> {
+        let unit = self.unit(source)?;
+        let (out, module) = self.compile_with(&unit, &["native", "spec"])?;
+        self.elaborated(&unit, out, module)
+    }
+
     /// The same, and all later sources begin with these declarations. They aren't
     /// elaborated again. A source that begins in another way has only the imports.
     pub fn begin(&self, source: &str) -> Result<Elaborated<'_>> {
@@ -809,13 +818,25 @@ impl Client<'_> {
     }
 
     fn compile(&self, unit: &Unit<'_>) -> Result<(Compiled, Module)> {
-        let found = self.go(unit, &mut self.kept.borrow_mut())?;
+        self.compile_with(unit, &[])
+    }
+
+    fn compile_with(&self, unit: &Unit<'_>, extra_tables: &[&'static str]) -> Result<(Compiled, Module)> {
+        let found = self.go_with(unit, &mut self.kept.borrow_mut(), extra_tables)?;
         Ok((assemble(unit, found.value, &found.module, found.touched, found.restarts)?, found.module))
     }
 
     /// Go over a source from where all sources have the same.
     fn go(&self, unit: &Unit<'_>, kept: &mut Option<Kept>) -> Result<Found<Pass>> {
-        let start = self.index.start(unit.source, &unit.ast(), unit.rows.iter().map(|(name, ..)| name.as_str()))?;
+        self.go_with(unit, kept, &[])
+    }
+
+    fn go_with(&self, unit: &Unit<'_>, kept: &mut Option<Kept>, extra_tables: &[&'static str]) -> Result<Found<Pass>> {
+        let mut start = self.index.start(unit.source, &unit.ast(), unit.rows.iter().map(|(name, ..)| name.as_str()))?;
+        if !extra_tables.is_empty() {
+            start.needs.tables.extend(extra_tables.iter().copied());
+            start.wanted.extend(self.index.registered(&start.needs).entries.iter().map(|r| r.decl_id as usize));
+        }
         let fits = |kept: &Kept| kept.begun.is_empty() || kept.begun.len() <= unit.widths.len() && kept.begun.iter().zip(declared(unit)).all(|(begun, new)| begun.0 == new);
         let all = self.with(kept.take().filter(fits), start)?;
         let first = all.begun.len();
@@ -886,6 +907,12 @@ impl Elaborated<'_> {
     pub fn given_types(&self, i: usize, program: &dyn Fn(&str) -> bool) -> std::collections::BTreeSet<String> {
         let Some((Decl::Def { ty, .. }, _)) = self.output.get(i) else { return Default::default() };
         self.module.given_types(ty, program)
+    }
+
+    /// Concrete runtime functions reachable from the type of declaration `i` (`Module::reachable_calls`).
+    pub fn reachable_calls(&self, i: usize, program: &dyn Fn(&str) -> bool) -> Vec<heather_elab_v2_arena::ReachableCall> {
+        let Some((Decl::Def { ty, .. }, _)) = self.output.get(i) else { return Default::default() };
+        self.module.reachable_calls(ty, program)
     }
 
     /// A function with its types as one could write it (`Module::in_source`).
