@@ -32,9 +32,8 @@ in the same file).
 families atomically with `heather rename --prefix old_=Type:: --in <file> --to-method`.
 
 **Known hotspots (do not imitate):**
-- Remaining `lib/std/float/` prefixed files: [p3109/codes.hthr](../../lib/std/float/p3109/codes.hthr) (`code_`, `p3109_`), [eft.hthr](../../lib/std/float/eft.hthr) (`eft_`), [round/at.hthr](../../lib/std/float/round/at.hthr) (`round_`, `cell_`, `quot_`), [p3109/ops.hthr](../../lib/std/float/p3109/ops.hthr) (`op_`, `quot_`, `xreal_`)
-- Remaining `lib/std/data/` files: [map/nat_map.hthr](../../lib/std/data/map/nat_map.hthr) (`route_`, `nat_`), [tree/tree.hthr](../../lib/std/data/tree/tree.hthr) (`tree_`), [store/graph.hthr](../../lib/std/data/store/graph.hthr) (`bump_`), [set/finite.hthr](../../lib/std/data/set/finite.hthr) (`finite_`)
-- *(Retired in Waves 3–6: `list/list.hthr`, `uf/cc/{core,sound,apart,index,complete}.hthr`, `uf/backtrack.hthr`, `set/{bitset,sparse,tree_finite}.hthr`, `list/bounded.hthr`, `store/store.hthr`, `vec/ring_buffer.hthr`, `hash/{swiss_table,slot_map,robin_hood}.hthr`, `egraph/*`, `float/{interval,series,pade,creal_interval,arith,window,float_real}.hthr`, `tactic/{norm_num,mono,wlog,cdcl,simp,hgrind_core,...}`, `x86/Proofs/Encode/{Head,Sound}.hthr`.)*
+- Remaining `lib/std/data/` files: `lib/std/data/bitvec/*` (`resize_`, `bv_`, `bit_`, `zero_`, `sign_`, `times_`, `carry_`, `borrow_`, `shift_`, `reciprocal_`) and [list/window.hthr](../../lib/std/data/list/window.hthr) (`window_`, `nth_`).
+- *(Retired in Waves 3–6: **all** of `lib/std/float/` (`0` flagged files), `list/list.hthr`, `uf/cc/{core,sound,apart,index,complete}.hthr`, `uf/backtrack.hthr`, `set/{bitset,sparse,tree_finite,finite,transfer}.hthr`, `list/bounded.hthr`, `store/{store,graph}.hthr`, `map/nat_map.hthr`, `tree/tree.hthr`, `vec/{ring_buffer,sorting}.hthr`, `hash/{swiss_table,slot_map,robin_hood}.hthr`, `tier2.hthr`, `egraph/*`, `tactic/{norm_num,mono,wlog,cdcl,simp,hgrind_core,...}`, `x86/Proofs/Encode/{Head,Sound}.hthr`.)*
 
 ---
 
@@ -52,13 +51,17 @@ register native calls_take_in;
 **Why it is a trap:** Scores of identical 5-declaration blocks drown out the real logic in a file and invent
 a parallel set of free-function names (`growing_take_in`) that duplicate the real methods (`Growing::take_in`).
 
-**Do this instead:** Compile/register the method directly (`Native(Growing::take_in)`, `Native(@Pages::mark)`
-for leading implicit value parameters, `Native(Growing.word)` for class ops, `Native(block_take<Growing>)`
-for closed generics, or `Native(λ (count: u64) => block_take<Fixed(count)>(...))` for runtime-indexed
-dependent families). For native optimizer rewrite rules, register existing generic-width theorems directly
-with `register rule BitVec::add_zero;` instead of writing forwarding `rule theorem` wrappers.
-*(All known forwarding-wrapper hotspots in `growing.hthr`, `growing_code.hthr`, `fixed_code.hthr`, `heap.hthr`,
-`routines.hthr`, `paged.hthr`, `lines.hthr`, and `in_bytes.hthr` have been retired.)*
+**Do this instead:** Do not pre-register ordinary stdlib or user helpers manually — `heather build`
+now splits non-trivial callees upfront into content-addressed cached `Native(f)` units (`routines.rs`)
+and the proved optimizer (`placed_by_cost` in [placing.hthr](../../lib/native/optimize/placing.hthr))
+re-inlines small/hot-loop callees automatically. For genuine OS/runtime boundary primitives, compile
+the method directly (`Native(Growing::take_in)`, `Native(@Pages::mark)`, `Native(Growing.word)`,
+`Native(block_take<Growing>)`, or `Native(λ (count: u64) => block_take<Fixed(count)>(...))`). For native
+optimizer rewrite rules, register existing generic-width theorems directly with `register rule BitVec::add_zero;`
+instead of writing forwarding `rule theorem` wrappers.
+*(All known forwarding-wrapper and stdlib-shim hotspots in `growing.hthr`, `growing_code.hthr`,
+`fixed_code.hthr`, `heap.hthr`, `paged.hthr`, `lines.hthr`, `in_bytes.hthr`, and the deleted
+`find.hthr` / `routines.hthr` have been retired.)*
 
 ---
 
