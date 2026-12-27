@@ -1,26 +1,13 @@
-// The page in front of the output: what programs write waits there, until it is full.
+// The page in front of the output: runtime boundary room helpers and `by read` rewrite equations
+// that stream concatenated/formatted text directly into the page without intermediate allocation.
 import std::word;
 import std::num;
-import std::world::copy;
-import std::world::disk;
-import std::world::error;
-import std::world::input;
-import std::world::output;
 import std::world::paged;
 import std::world::parts;
-import std::world::read;
-import std::world::tell;
-import std::world::text;
-import std::world::write;
-import std::world::linux;
 import self::arguments;
-import self::files;
 import self::forms;
-import self::lent;
 import self::native;
 import self::native::{ Native };
-import self::routines;
-import self::sending;
 
 namespace Native {
     // What `Paged` needs: 4,096 bytes, and its two numbers.
@@ -56,47 +43,10 @@ namespace Native {
     }
 }
 
-// The reader takes the output as it is, so that this code is there once.
-fn Output::fill::native → Native(Paged::write<Output>) { by read }
-
-register native Output::fill::native;
-
-fn Output::flush::native → Native(Paged::flush<Output>) { by read }
-
-register native Output::flush::native;
+// Texts that are joined need no place: they go into the page one after the other.
+register native Paged::write_append;
 
 // A number and an error in a text, `f"{n}"`, go into the page as they are said, digit by digit.
 register native Paged::says_number;
 
 register native Paged::says_error;
-
-fn Output::digits_in_page::native → Native(write_number<Paged<Output>>) { by read }
-
-register native Output::digits_in_page::native;
-
-fn Output::told_in_page::native → Native(write_error<Paged<Output>>) { by read }
-
-register native Output::told_in_page::native;
-
-// The end: what waits goes out, and an error becomes a line and a status.
-fn Errors::closes::native → Native(Errors::closes<Output>) { by read }
-
-register native Errors::closes::native;
-
-fn Errors::closes_of::native → Native(Errors::closes_of<Output>) { by read }
-
-register native Errors::closes_of::native;
-
-// The next piece of an input and of a file. A `for` over one of them only has calls then.
-fn StandardInput::piece::native → Native(Input::next<File<StandardInput>>) { by read }
-
-register native StandardInput::piece::native;
-
-fn OpenedFile::piece::native → Native(Input::next<File<OpenedFile>>) { by read }
-
-register native OpenedFile::piece::native;
-
-// A file to the output, as `cat` does it.
-fn OpenedFile::copy_out::native → Native(copy<Input<File<OpenedFile>>, Paged<Output>>) { by read }
-
-register native OpenedFile::copy_out::native;

@@ -1,7 +1,6 @@
 // How many lines have the word `cat` in them, as `grep -cw cat` says. `cats` is another word.
 import std::text::regex::near_tables;
 import std::text::regex::spelling;
-import native::find;
 
 fn cat → Pattern { Pattern::of("\\bcat\\b").utf8() }
 

@@ -2,7 +2,7 @@
 //! about the whole program (`Standalone` in lib/native/whole.hthr).
 use super::*;
 
-const PROGRAM: [&[&str]; 16] = [&["native", "arguments"], &["std", "world", "read"], &["std", "world", "input"], &["std", "world", "disk"], &["std", "world", "tell"], &["std", "world", "paged"], &["native", "lent"], &["native", "paged"], &["native", "in_bytes"], &["native", "files"], &["native", "sending"], &["native", "routines"], &["native", "whole"], &["native", "object", "outcome"], &["native", "object", "placed"], &["native", "object", "program"]];
+const PROGRAM: [&[&str]; 15] = [&["native", "arguments"], &["std", "world", "read"], &["std", "world", "input"], &["std", "world", "disk"], &["std", "world", "tell"], &["std", "world", "paged"], &["native", "lent"], &["native", "paged"], &["native", "in_bytes"], &["native", "files"], &["native", "sending"], &["native", "whole"], &["native", "object", "outcome"], &["native", "object", "placed"], &["native", "object", "program"]];
 
 /// What it needs too, if it is lent the memory that asks Linux.
 const MEMORY: &[&str] = &["native", "growing"];

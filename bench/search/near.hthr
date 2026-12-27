@@ -2,7 +2,6 @@
 // walks where both are right. `next_line_near` says that it finds the next line with a match.
 import std::text::regex::near_tables;
 import std::text::regex::spelling;
-import native::find;
 
 fn number → Pattern { Pattern::of("[0-9]+\\.[0-9]+").utf8() }
 

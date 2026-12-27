@@ -1,41 +1,9 @@
 // How a program writes a text with values in it, `errors.write(f"cat: {name}: {why}")`, if it has no place for it: one part
 // after the other. The equations say that this is the same, call for call.
-import std::word;
-import std::world::each_file;
-import std::world::error;
 import std::world::in_bytes;
-import std::world::output;
-import std::world::tell;
-import std::world::text;
-import std::world::write;
-import self::forms;
-import self::lent;
-import self::native;
-import self::native::{ Native };
-import self::routines;
-import self::sending;
 
 register native InBytes::write_append;
 
 register native InBytes::says_error;
 
 register native InBytes::says_number;
-
-// A part, once for the whole program.
-fn Errors::bytes::native → Native(InBytes::write<Errors>) { by read }
-
-register native Errors::bytes::native;
-
-// What went wrong, and a number in it.
-fn Errors::digits_in_bytes::native → Native(write_number<InBytes<Errors>>) { by read }
-
-register native Errors::digits_in_bytes::native;
-
-fn Errors::told_in_bytes::native → Native(write_error<InBytes<Errors>>) { by read }
-
-register native Errors::told_in_bytes::native;
-
-// The line about a file that can't be read, for every program that goes through files.
-fn Errors::complains::native → Native(complain<InBytes<Errors>>) { by read }
-
-register native Errors::complains::native;
