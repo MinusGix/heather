@@ -32,9 +32,8 @@ in the same file).
 families atomically with `heather rename --prefix old_=Type:: --in <file> --to-method`.
 
 **Known hotspots (do not imitate):**
-- [lib/native/growing.hthr](../../lib/native/growing.hthr) (`space_*`, `growing_*`)
-- [lib/native/owning/fixed_code.hthr](../../lib/native/owning/fixed_code.hthr) (`fixed_*`),
-  [lib/native/owning/growing_code.hthr](../../lib/native/owning/growing_code.hthr) (`growing_*`)
+- [lib/native/owning/fixed_code.hthr](../../lib/native/owning/fixed_code.hthr) (`fixed_*`, blocked on runtime-indexed `Fixed(count)` in [issues/read-generic-over-dependent-family.md](../../issues/read-generic-over-dependent-family.md))
+- Remaining `lib/std/data/` multi-prefix files: [list/list.hthr](../../lib/std/data/list/list.hthr) (`list_*`), [uf/cc/core.hthr](../../lib/std/data/uf/cc/core.hthr) (`cc_*`), [set/bitset.hthr](../../lib/std/data/set/bitset.hthr) (`bit_*`, `word_*`), [hash/swiss_table.hthr](../../lib/std/data/hash/swiss_table.hthr) (`swiss_*`, `slot_*`)
 
 ---
 
@@ -52,16 +51,15 @@ register native calls_take_in;
 **Why it is a trap:** Scores of identical 5-declaration blocks drown out the real logic in a file and invent
 a parallel set of free-function names (`growing_take_in`) that duplicate the real methods (`Growing::take_in`).
 
-**Do this instead:** Compile/register the method directly where `by read` supports it; if `by read` or
-`register native` cannot accept a method or needs a wrapper for a technical reason, file/link an issue rather
-than silently multiplying wrapper tails across new files.
+**Do this instead:** Compile/register the method directly (`Native(Growing::take_in)`, `Native(@Pages::mark)`
+for leading implicit value parameters, `Native(Growing.word)` for class ops, `Native(block_take<Growing>)`
+for closed generics). Only when specializing a generic over a runtime-indexed type family (`Fixed(count)`)
+is a thin wrapper still needed (tracked in [issues/read-generic-over-dependent-family.md](../../issues/read-generic-over-dependent-family.md)).
 
 **Known hotspots (do not imitate):**
-- [lib/native/growing.hthr](../../lib/native/growing.hthr) (lines 744–868, 11 copies)
-- [lib/native/heap.hthr](../../lib/native/heap.hthr) (lines 19–252, 11 copies)
-- [lib/native/owning/fixed_code.hthr](../../lib/native/owning/fixed_code.hthr) (lines 26–102) and
-  [lib/native/owning/growing_code.hthr](../../lib/native/owning/growing_code.hthr) (lines 25–101)
-- Already leaked into [lib/native/examples/primes/on_linux.hthr](../../lib/native/examples/primes/on_linux.hthr) (lines 89–101)
+- [lib/native/owning/fixed_code.hthr](../../lib/native/owning/fixed_code.hthr) and 3 dependent-family wrappers in
+  [lib/native/heap.hthr](../../lib/native/heap.hthr) (blocked on `issues/read-generic-over-dependent-family.md`;
+  `growing.hthr`, `growing_code.hthr`, and the `Pages::*` / `Fixed::new` wrappers in `heap.hthr` are retired)
 
 ---
 
@@ -79,9 +77,7 @@ fn space_take_types::native → Native(space_take_types) { by read }
 
 **Do this instead:** Construct the `Routine` / `Passing` value directly via
 [lib/native/forward.hthr](../../lib/native/forward.hthr) (`NativeCode::forward` / `NativeCode::forward_given`).
-
-**Known hotspots (do not imitate):**
-- [lib/native/examples/primes/on_linux.hthr](../../lib/native/examples/primes/on_linux.hthr) (lines 57–71)
+*(All known hotspots in `lib/` have been retired.)*
 
 ---
 
@@ -101,9 +97,7 @@ with identical `Squash::mk(Refl())` proofs.
 
 **Do this instead:** Use `Places::identity`, `Code::forward`, and `NativeCode::forward` /
 `NativeCode::forward_given` from [lib/native/forward.hthr](../../lib/native/forward.hthr).
-
-**Known hotspots (do not imitate):**
-- [examples/primes/on_linux.hthr](../../lib/native/examples/primes/on_linux.hthr)
+*(All known hotspots in `lib/` have been retired.)*
 
 ---
 
@@ -124,25 +118,25 @@ for forwarding wrappers and `ByWidth<F>` / `WidthMap<A>` / `WordMode`
 [widths-design.md](../native/widths-design.md)) for hardware-width-indexed tables and proofs.
 
 **Known hotspots (do not imitate):**
-- Compiled entry-point wrappers for `w8`/`w16`/`w32` in
-  [fixed_code.hthr](../../lib/native/owning/fixed_code.hthr) and
-  [growing_code.hthr](../../lib/native/owning/growing_code.hthr) (proof tables are now on `ByWidth`;
-  only concrete `by read` entry points remain per-width)
+- Width-specialized helpers (`8`/`16`/`32`/`64`) in
+  [lib/native/owning/packed.hthr](../../lib/native/owning/packed.hthr),
+  [lib/native/owning/item_places.hthr](../../lib/native/owning/item_places.hthr), and
+  [lib/native/machine/facts.hthr](../../lib/native/machine/facts.hthr), plus runtime-indexed `Fixed(count)` entry-point
+  wrappers in [fixed_code.hthr](../../lib/native/owning/fixed_code.hthr)
 
 ---
 
 ### 1.6 Re-inventing `std::core` and `std::data::list` locally
 
 **What it looks like:**
-- Re-defining `Option::is_some` as `is_there`, `present`, `is_same`, or another local `is_some` (two
-  different copies exist in [lib/native/entrance.hthr](../../lib/native/entrance.hthr) alone!).
+- Re-defining `Option::is_some` as `is_there`, `present`, `is_same`, or another local `is_some`.
 - Re-defining `Option::unwrap_or` as `if_meant`, `or_none`, `number_in`, `lookup_option_payload`.
-- Re-defining `Option::get` + `Option::get_is` as `got` + `got_is` in
-  [program_on_linux.hthr](../../lib/native/owning/program_on_linux.hthr).
+- Re-defining `Option::get` + `Option::get_is` locally instead of using [std::core::option_result](../../lib/std/core/option_result.hthr).
 - Re-writing `List::all` / `List::any` / `Mem` by hand (`all_plain`, `is_named`, `none_named`, `below_doors`,
   `all_bit`/`any_bit`, `Is_in`).
-- Maintaining a shadow prelude ([lib/std/data/store/support.hthr](../../lib/std/data/store/support.hthr))
-  with `choose`, `neg`, `both`, `DataOr`, `data_same`, `data_false_elim`, or local equality combinators
+- Maintaining a shadow prelude ([lib/std/data/store/support.hthr](../../lib/std/data/store/support.hthr) or
+  [lib/std/tactic/core/support.hthr](../../lib/std/tactic/core/support.hthr))
+  with `choose`, `neg`, `both`, `tactic_len`, `tactic_map`, or local equality combinators
   (`on_side`, `mapped`, `carry`, `along`).
 
 **Why it is a trap:** Every local clone breaks lemma reuse across modules and forces callers to prove
@@ -154,10 +148,9 @@ bridge lemmas between identical concepts.
 not exist yet (e.g. `Option::map2`, `List::Forall2`), add it to `lib/std/` instead of defining a private one.
 
 **Known hotspots (do not imitate):**
-- [lib/std/data/store/support.hthr](../../lib/std/data/store/support.hthr) (shrunk by 42%; remaining
-  declarations are held by `crates/elab-v2-arena` and external `lib/{native,x86,k1}` importers)
+- [lib/std/data/store/support.hthr](../../lib/std/data/store/support.hthr) (`List::{len,map,filter,find,get}` still live here instead of `std::data::list::core`)
+- [lib/std/tactic/core/support.hthr](../../lib/std/tactic/core/support.hthr) (331-line `tactic_*` shadow prelude wrapping `store/support.hthr`)
 - [lib/std/data/map/certified_lookup.hthr](../../lib/std/data/map/certified_lookup.hthr) (`lookup_option_payload`, `LookupOptionNonempty`, ...)
-- [lib/native/owning/proofs/rules_right.hthr](../../lib/native/owning/proofs/rules_right.hthr) (`is_some`, `along`, `and_parts_`)
 
 ---
 
@@ -201,9 +194,10 @@ and proofs unreadable.
 - Use `False` / `⊥` / `¬` instead of `Empty` and `h.trans(g)` / `h.symm` instead of `Eq::trans`.
 
 **Known hotspots (do not imitate):**
-- `eq_subst_l` + `cong` chains: [swiss_table.hthr](../../lib/std/data/hash/swiss_table.hthr), [union_find.hthr](../../lib/std/data/uf/union_find.hthr)
-- `by_test`/`either` helpers: [parts_in_memory.hthr](../../lib/native/owning/parts_in_memory.hthr), [rules_right.hthr](../../lib/native/owning/proofs/rules_right.hthr)
-- Raw `Empty`: [parts_in_memory.hthr](../../lib/native/owning/parts_in_memory.hthr), [rules_right.hthr](../../lib/native/owning/proofs/rules_right.hthr)
+- Explicit `J(` chains: [swiss_table.hthr](../../lib/std/data/hash/swiss_table.hthr) (43), [union_find.hthr](../../lib/std/data/uf/union_find.hthr) (26)
+- `eq_subst_l` / `eq_subst_r` chains: `lib/native/machine/{agrees,main,place,given_right}.hthr`
+- `cong` + `Eq::trans` chains: `lib/std/memory/heap/{right,blocks,whole,limit,runs}.hthr`
+- Raw `Empty` / legacy `Nil`/`Cons` / `|x|` lambdas: [list/list.hthr](../../lib/std/data/list/list.hthr), [owning/proofs/table_right.hthr](../../lib/native/owning/proofs/table_right.hthr)
 
 ---
 
