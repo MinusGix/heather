@@ -81,8 +81,7 @@ namespace Pages({ count: u64 }) {
     {
         have few := few_zeros(s.free_word(p, k) >> 1);
         have low: (p & 63).toNat() < 64 := word_low_six(p);
-        rw(Pages::step_from);
-        if h: _ { rest_and(p & 63, low) } else { one_and((s.free_word(p, k) >> 1).ctz(), few) }
+        Condition::either(λ (n: u64) => 1 <= n.toNat() ∧ n.toNat() <= 65, λ (_: s.free_word(p, k) >> 1 = 0) => rest_and(p & 63, low), λ (_: ¬(s.free_word(p, k) >> 1 = 0)) => one_and((s.free_word(p, k) >> 1).ctz(), few))
     }
 
     theorem steps_on(s: Pages(count), p: u64, k: p < count): p.toNat() < (p + s.step_from(p, k)).toNat() {

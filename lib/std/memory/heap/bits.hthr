@@ -246,18 +246,17 @@ theorem first_set_is(
     word: (i: u64) → i < count → u64, ask: ℕ → Bool,
     same: ∀ i: u64, ∀ low: i < count, ∀ j: ℕ, j / 64 = i.toNat() → word(i, low).bit_at(j % 64) = ask(j),
 ): OneYes(n, ask, first_set(count, word)) {
-    have h := first_set_right(count, fits, word);
-    match first_set(count, word) {
-        None => λ j small => not_true(ask(j), λ yes => {
+    have at: (∀ r: Option<u64>, Finds(count, word, r) → OneYes(n, ask, r)) := λ r => match r {
+        None => λ none j small => not_true(ask(j), λ yes => {
             have ⟨i, low, at⟩ := word_of(j, count, { rw(size); small });
-            h(j, ⟨i, low, at, same(i, low, j, at).trans(yes)⟩)
+            none(j, ⟨i, low, at, same(i, low, j, at).trans(yes)⟩)
         }),
-        Some(k) => {
-            have ⟨i, low, at, on⟩ := h;
+        Some(k) => λ ⟨i, low, at, on⟩ => {
             have below: k.toNat() < 64 * count.toNat() := word_below(k.toNat(), i.toNat(), count.toNat(), at, low);
             ⟨{ rw(-size); below }, same(i, low, k.toNat(), at).symm.trans(on)⟩
         },
-    }
+    };
+    at(_, first_set_right(count, fits, word))
 }
 
 // # Changing one
