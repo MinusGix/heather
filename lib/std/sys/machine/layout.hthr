@@ -114,7 +114,9 @@ namespace Layout {
 
     theorem array_elements_apart(l: Layout, i, j: ℕ, before: i < j): mul(i, l.stride()) + l.size <= mul(j, l.stride()) {
         let s := l.stride();
-        le_trans(mul(i, s) + l.size, mul(i, s) + s, mul(j, s), add_le_mono_l(mul(i, s), l.size, s, stride_ge(l)), J(λ (n: ℕ, e: s + mul(i, s) = n) => n <= mul(j, s), mul_le_mono_r(s, Succ(i), j, before), add_comm(s, mul(i, s))))
+        have step: mul(i, s) + s <= mul(j, s) := { rw(add_comm(mul(i, s), s)); mul_le_mono_r(s, Succ(i), j, before) };
+        have ge: l.size <= s := stride_ge(l);
+        by omega
     }
 
     theorem array_element_inside(l: Layout, n, i: ℕ, inside: i < n): mul(i, l.stride()) + l.size <= l.array(n).size {
@@ -122,7 +124,8 @@ namespace Layout {
     }
 
     theorem multiple_aligned(l: Layout, i: ℕ): l.Aligned(mul(i, l.stride())) {
-        J(λ (n: ℕ, e: mul(l.stride(), i) = n) => l.Aligned(n), dvd_mul_right(l.align(), l.stride(), i, align_pos(l), stride_aligned(l)), mul_comm(l.stride(), i))
+        rw(mul_comm(i, l.stride()));
+        dvd_mul_right(l.align(), l.stride(), i, align_pos(l), stride_aligned(l))
     }
 
     theorem array_element_aligned(
@@ -256,8 +259,7 @@ namespace Field {
         match others {
             [] => λ (h: Unit, i: ℕ, g: Field, e: None<Field> = Some(g)) => Option::none_ne_some(g, e, f.Apart(g)),
             [a, ..rest] with (ih) => λ (h: f.ApartFrom([a, ..rest]), i: ℕ) => match i {
-                0 =>
-                    λ (g: Field, e: Some(a) = Some(g)) => J(λ (x: Field, p: a = x) => f.Apart(x), h.left, Option::some_inj(a, g, e)),
+                0 => λ (g: Field, e: Some(a) = Some(g)) => { rw(-Option::some_inj(a, g, e)); h.left },
                 k + 1 => ih(h.right, k),
             },
         }
@@ -328,8 +330,7 @@ namespace Layout {
         match fields {
             [] => λ (h: Unit, i: ℕ, f: Field, e: None<Field> = Some(f)) => Option::none_ne_some(f, e, f.Within(whole)),
             [a, ..rest] with (ih) => λ (h: whole.Fits([a, ..rest]), i: ℕ) => match i {
-                0 =>
-                    λ (f: Field, e: Some(a) = Some(f)) => J(λ (x: Field, p: a = x) => x.Within(whole), h.left, Option::some_inj(a, f, e)),
+                0 => λ (f: Field, e: Some(a) = Some(f)) => { rw(-Option::some_inj(a, f, e)); h.left },
                 k + 1 => ih(h.right.right, k),
             },
         }
@@ -347,8 +348,10 @@ namespace Layout {
             [] =>
                 λ (h: Unit, i, d: ℕ, f, g: Field, e: None<Field> = Some(f), p: None<Field> = Some(g)) => Option::none_ne_some(f, e, f.Apart(g)),
             [a, ..rest] with (ih) => λ (h: whole.Fits([a, ..rest]), i: ℕ) => match i {
-                0 =>
-                    λ (d: ℕ, f, g: Field, e: Some(a) = Some(f), p: rest.get(d) = Some(g)) => J(λ (x: Field, q: a = x) => x.Apart(g), Field::apart_from_nth(a, rest, h.right.left, d, g, p), Option::some_inj(a, f, e)),
+                0 => λ (d: ℕ, f, g: Field, e: Some(a) = Some(f), p: rest.get(d) = Some(g)) => {
+                    rw(-Option::some_inj(a, f, e));
+                    Field::apart_from_nth(a, rest, h.right.left, d, g, p)
+                },
                 k + 1 => ih(h.right.right, k),
             },
         }
@@ -363,7 +366,8 @@ namespace Layout {
         h: i < k,
     ): f.Apart(g) {
         let d := sub(k, Succ(i));
-        fits_apart_ordered(whole, fields, fits, i, d, f, g, a, J(λ (n: ℕ, e: k = n) => fields.get(n) = Some(g), b, le_add(Succ(i), k, h).symm))
+        rw(-le_add(Succ(i), k, h)) in b;
+        fits_apart_ordered(whole, fields, fits, i, d, f, g, a, b)
     }
 
     theorem fits_apart(

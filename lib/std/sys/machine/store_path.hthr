@@ -15,7 +15,7 @@ namespace Store {
         PathLaws::mk(
             λ e a v h => {
                 match e {
-                    Vacant(g) => path_none_some(h),
+                    Vacant(g) => Option::none_ne_some(a, h, _),
                     Occupied(g, x) => by ground(h),
                 }
             },

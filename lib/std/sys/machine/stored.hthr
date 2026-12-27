@@ -21,12 +21,10 @@ namespace Stored {
         s: Stored<A>, bytes: List<BitVec(8)>, at: ℕ, a: A,
         inside: at <= bytes.len(),
     ): s.get(s.put(bytes, at, a), at) = a {
-        let ys := s.write(a);
-        let buf := s.put(bytes, at, a);
-        let width := window_width(at, ys.len()).trans(s.sized(a));
-        let restored :=
-            J(λ (n: ℕ, e: index_sub(at + ys.len(), at) = n) => buf.drop(at).take(n) = ys, window_put_window(bytes, at, ys, inside), width);
-        cong_fn(s.read, restored).trans(s.round(a))
+        have w := window_put_window(bytes, at, s.write(a), inside);
+        rw(List::window, window_width(at, s.write(a).len()), s.sized(a)) in w;
+        rw(Stored::get, Stored::put, w);
+        s.round(a)
     }
 
     fn byte() → Stored<BitVec(8)> {
@@ -100,7 +98,9 @@ namespace Stored {
         s: Stored<A>, a: A, end: ℕ, rest: List<BitVec(8)>,
         past: s.layout.size <= end,
     ): (s.write_to(a, end) ++ rest).drop(end) = rest {
-        J(λ (n: ℕ, e: s.write_to(a, end).len() = n) => (s.write_to(a, end) ++ rest).drop(n) = rest, window_drop_prefix(s.write_to(a, end), rest), len_write_to(s, a, end, past))
+        have h := window_drop_prefix(s.write_to(a, end), rest);
+        rw(len_write_to(s, a, end, past)) in h;
+        h
     }
 
     theorem read_prefix<A>(
@@ -132,8 +132,10 @@ namespace Stored {
             let bs := s.write_to(p.fst, k) ++ t.write(p.snd);
             let first := s.read(bs.take(s.layout.size));
             let last := t.read(bs.drop(k).take(t.layout.size));
-            let tail :=
-                cong_fn(λ (ys: List<BitVec(8)>) => ys.take(t.layout.size), drop_write_to(s, p.fst, k, t.write(p.snd), bound)).trans(J(λ (n: ℕ, e: t.write(p.snd).len() = n) => t.write(p.snd).take(n) = t.write(p.snd), take_len(t.write(p.snd)), t.sized(p.snd)));
+            have tail: bs.drop(k).take(t.layout.size) = t.write(p.snd) := {
+                rw(drop_write_to(s, p.fst, k, t.write(p.snd), bound), -t.sized(p.snd));
+                take_len(t.write(p.snd))
+            };
             cong_args(λ (a: A, b: B) => (a, b), read_prefix(s, p.fst, bs, take_write_to(s, p.fst, k, t.write(p.snd))), read_prefix(t, p.snd, bs.drop(k), tail)).trans(pair_back(p))
         })
     }
@@ -212,7 +214,9 @@ namespace Stored {
     }
 
     theorem len_write_all<A>(s: Stored<A>, n: ℕ, xs: [A; n]): s.write_all(n, xs).len() = mul(n, s.layout.stride()) {
-        J(λ (k: ℕ, e: xs.value.len() = k) => s.write_list(xs.value).len() = mul(k, s.layout.stride()), len_write_list(s, xs.value), xs.len_value)
+        have h := len_write_list(s, xs.value);
+        rw(xs.len_value) in h;
+        h
     }
 
     theorem read_list<A>(s: Stored<A>, xs: List<A>): s.read_all(xs.len(), s.write_list(xs)).value = xs {
@@ -229,7 +233,9 @@ namespace Stored {
     }
 
     theorem read_all_write_all<A>(s: Stored<A>, n: ℕ, xs: [A; n]): s.read_all(n, s.write_all(n, xs)) = xs {
-        Array::value_inj(s.read_all(n, s.write_all(n, xs)), xs, J(λ (k: ℕ, e: xs.value.len() = k) => s.read_all(k, s.write_list(xs.value)).value = xs.value, read_list(s, xs.value), xs.len_value))
+        have h := read_list(s, xs.value);
+        rw(xs.len_value) in h;
+        Array::value_inj(s.read_all(n, s.write_all(n, xs)), xs, h)
     }
 
     fn array<A>(s: Stored<A>, n: ℕ) → Stored<[A; n]> {
@@ -294,7 +300,7 @@ namespace Stored {
         s: Stored<A>, bytes: List<BitVec(8)>, at: ℕ, a: A,
         fits: at + s.layout.size <= bytes.len(),
     ): s.put(bytes, at, a).len() = bytes.len() {
-        len_put_window(bytes, at, s.write(a), J(λ (m: ℕ, e: s.layout.size = m) => m <= bytes.drop(at).len(), drop_room(bytes, at, s.layout.size, fits), s.sized(a).symm))
+        len_put_window(bytes, at, s.write(a), { rw(s.sized(a)); drop_room(bytes, at, s.layout.size, fits) })
     }
 
     fn Exact<A>(s: Stored<A>) → Sort {
@@ -344,30 +350,36 @@ namespace Stored {
     }
 
     theorem prefix<A>(xs, ys: List<A>, k: ℕ, h: k <= xs.len()): xs.put_window(k, ys).take(k) = xs.take(k) {
-        let front := xs.take(k);
         let back := ys ++ xs.drop(k).drop(ys.len());
-        J(λ (m: ℕ, e: front.len() = m) => (front ++ back).take(m) = front, take_append_len(front, back), len_take(xs, k, h))
+        have h0 := take_append_len(xs.take(k), back);
+        rw(len_take(xs, k, h)) in h0;
+        h0
     }
 
     theorem suffix<A>(xs, ys: List<A>, k: ℕ, h: k <= xs.len()):
         xs.put_window(k, ys).drop(k + ys.len()) = xs.drop(k + ys.len())
     {
-        let front := xs.take(k);
         let end := xs.drop(k).drop(ys.len());
         let back := ys ++ end;
         let buf := xs.put_window(k, ys);
-        let cut :=
-            J(λ (m: ℕ, e: front.len() = m) => buf.drop(m) = back, window_drop_prefix(front, back), len_take(xs, k, h));
-        drop_drop(buf, k, ys.len()).symm.trans(cong_fn(λ (bs: List<A>) => bs.drop(ys.len()), cut).trans(window_drop_prefix(ys, end).trans(drop_drop(xs, k, ys.len()))))
+        have cut: buf.drop(k) = back := {
+            have c := window_drop_prefix(xs.take(k), back);
+            rw(len_take(xs, k, h)) in c;
+            c
+        };
+        rw(-drop_drop(buf, k, ys.len()), cut, window_drop_prefix(ys, end));
+        drop_drop(xs, k, ys.len())
     }
 
     theorem prefix_mono<A>(xs, ys: List<A>, i, k: ℕ, h: i <= k, eq: xs.take(k) = ys.take(k)): xs.take(i) = ys.take(i) {
-        Eq::trans(take_take(xs, k, i, h), cong_fn(λ (bs: List<A>) => bs.take(i), eq).trans(take_take(ys, k, i, h)))
+        rw(-take_take(xs, k, i, h), -take_take(ys, k, i, h));
+        by rw(eq)
     }
 
     theorem suffix_mono<A>(xs, ys: List<A>, i, k: ℕ, h: k <= i, eq: xs.drop(k) = ys.drop(k)): xs.drop(i) = ys.drop(i) {
         let j := sub(i, k);
-        J(λ (m: ℕ, e: k + j = m) => xs.drop(m) = ys.drop(m), drop_drop(xs, k, j).symm.trans(cong_fn(λ (bs: List<A>) => bs.drop(j), eq).trans(drop_drop(ys, k, j))), le_add(k, i, h))
+        rw(-le_add(k, i, h), -drop_drop(xs, k, j), -drop_drop(ys, k, j));
+        by rw(eq)
     }
 
     theorem get_put_apart<A, B>(
@@ -380,10 +392,16 @@ namespace Stored {
         cong_fn(t.read, match apart {
             Inl(before) => {
                 let i := other + n;
-                cut_span(buf, other, n).symm.trans(cong_fn(λ (bs: List<BitVec(8)>) => bs.drop(other), prefix_mono(buf, bytes, i, at, before, prefix(bytes, s.write(a), at, inside))).trans(cut_span(bytes, other, n)))
+                rw(-cut_span(buf, other, n), -cut_span(bytes, other, n));
+                cong_fn(λ (bs: List<BitVec(8)>) => bs.drop(other), prefix_mono(buf, bytes, i, at, before, prefix(bytes, s.write(a), at, inside)))
             },
-            Inr(after) =>
-                cong_fn(λ (bs: List<BitVec(8)>) => bs.take(n), suffix_mono(buf, bytes, other, at + s.layout.size, after, J(λ (m: ℕ, e: s.write(a).len() = m) => buf.drop(at + m) = bytes.drop(at + m), suffix(bytes, s.write(a), at, inside), s.sized(a)))),
+            Inr(after) => {
+                have suf: buf.drop(at + s.layout.size) = bytes.drop(at + s.layout.size) := {
+                    rw(-s.sized(a));
+                    suffix(bytes, s.write(a), at, inside)
+                };
+                cong_fn(λ (bs: List<BitVec(8)>) => bs.take(n), suffix_mono(buf, bytes, other, at + s.layout.size, after, suf))
+            },
         })
     }
 
@@ -484,7 +502,7 @@ namespace Stored {
         fits: at + k <= bytes.len(),
     ): be_bytes(k).put(bytes, at, w) = update_from(bytes, at, BitVec::bytes_be(k, w).value) {
         let v := BitVec::bytes_be(k, w);
-        put_from(bytes, at, v.value, J(λ (n: ℕ, e: k = n) => at + n <= bytes.len(), fits, v.len_value.symm))
+        put_from(bytes, at, v.value, { rw(v.len_value); fits })
     }
 
     theorem put_le_bytes(
@@ -492,7 +510,7 @@ namespace Stored {
         fits: at + k <= bytes.len(),
     ): le_bytes(k).put(bytes, at, w) = update_from(bytes, at, BitVec::bytes_le(k, w).value) {
         let v := BitVec::bytes_le(k, w);
-        put_from(bytes, at, v.value, J(λ (n: ℕ, e: k = n) => at + n <= bytes.len(), fits, v.len_value.symm))
+        put_from(bytes, at, v.value, { rw(v.len_value); fits })
     }
 
     theorem update_front<A>(xs, ys: List<A>, i: ℕ, f: A → A):
@@ -523,12 +541,12 @@ namespace Stored {
         h: i < ys.len(),
         room: at <= xs.len(),
     ): xs.put_window(at, ys.update(i, f)) = xs.put_window(at, ys).update(at + i, f) {
-        let front := xs.take(at);
-        let new := ys.update(i, f);
         let end := xs.drop(at).drop(ys.len());
         let back := ys ++ end;
-        let cut := cong_fn(λ (n: ℕ) => new ++ xs.drop(at).drop(n), len_update(ys, i, f));
-        cong_append_r(front, new ++ xs.drop(at).drop(new.len()), back.update(i, f), cut.trans(update_front(ys, end, i, f, h))).trans(J(λ (k: ℕ, e: front.len() = k) => front ++ back.update(i, f) = (front ++ back).update(k + i, f), update_tail(front, back, i, f), len_take(xs, at, room)))
+        have step := update_tail(xs.take(at), back, i, f);
+        rw(len_take(xs, at, room)) in step;
+        rw(List::put_window, len_update(ys, i, f), update_front(ys, end, i, f, h));
+        step
     }
 
     // Writing a word with one byte changed at an in-bounds location
@@ -546,7 +564,7 @@ namespace Stored {
         let f := λ (x: BitVec(8)) => b;
         let changed := BitVec::bytes_be(k, BitVec::of_bytes_be(w));
         let room := le_trans(at, at + k, bytes.len(), le_add_l(at, k), fits);
-        let ok := J(λ (n: ℕ, e: k = n) => r < n, below, v.len_value.symm);
+        have ok: r < v.value.len() := { rw(v.len_value); below };
         let size := len_take(bytes.drop(at), k, drop_room(bytes, at, k, fits));
         let restore :=
             cong_fn(bytes.put_window(at), exact_be_bytes(k, bytes.drop(at).take(k), size)).trans(cong_fn(λ (n: ℕ) => bytes.put_window(at, bytes.drop(at).take(n)), window_width(at, k).symm).trans(put_window_window(bytes, at, at + k)));

@@ -276,7 +276,7 @@ theorem List::run_past<A>(xs: List<A>, lo, n: ℕ, past: xs.len() < lo + n): xs.
 
 theorem Path::window_valid_fits<A>(lo, n: ℕ, xs: List<A>, valid: Path::window<A>(lo, n).Valid(xs)): lo + n <= xs.len() {
     match lt_or_ge(xs.len(), lo + n) {
-        Inl(past) => path_none_some(Eq::trans(List::run_past(xs, lo, n, past), valid.proof)),
+        Inl(past) => Option::none_ne_some(valid.witness, Eq::trans(List::run_past(xs, lo, n, past), valid.proof), _),
         Inr(fits) => fits,
     }
 }

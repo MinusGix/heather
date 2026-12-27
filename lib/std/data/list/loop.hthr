@@ -20,7 +20,7 @@ theorem drop_here<A>(xs: List<A>, i: ℕ): (h: i < xs.len()) → xs.drop(i) = [a
     match xs generalizing (i) {
         [] => λ h => false_elim(below_zero(i, h)),
         [x, ..rest] with (ih) => match i {
-            0 => λ h => J(λ r e => [x, ..rest] = [x, ..r], Refl(), drop_zero(rest).symm),
+            0 => λ h => by rw(drop_zero(rest)),
             j + 1 => λ h => ih(j, below_tail(j, rest.len(), h)),
         },
     }
@@ -29,14 +29,16 @@ theorem drop_here<A>(xs: List<A>, i: ℕ): (h: i < xs.len()) → xs.drop(i) = [a
 theorem each_step<A, S>(body: A → S → S, xs: List<A>, i: ℕ, s: S, h: i < xs.len()):
     Loop::each(body).run((xs.drop(i), s)) = Loop::each(body).run((xs.drop(i + 1), body(at(xs, i, h), s)))
 {
-    Eq::trans(J(λ r e => Loop::each(body).run((xs.drop(i), s)) = Loop::each(body).run((r, s)), Refl(), drop_here(xs, i, h)), Loop::each_unfold(body, Loop::each(body), Refl(), at(xs, i, h), xs.drop(Succ(i)), s).trans(J(λ k e => Loop::each(body).run((xs.drop(Succ(i)), body(at(xs, i, h), s))) = Loop::each(body).run((xs.drop(k), body(at(xs, i, h), s))), Refl(), next_number(i).symm)))
+    rw(drop_here(xs, i, h), -next_number(i));
+    Loop::each_unfold(body, Loop::each(body), Refl(), at(xs, i, h), xs.drop(i + 1), s)
 }
 
 theorem each_ends<A, S>(
     body: A → S → S, xs: List<A>, i: ℕ, s: S,
     n: ¬(i < xs.len()),
 ): Loop::each(body).run((xs.drop(i), s)) = s {
-    J(λ r e => Loop::each(body).run((r, s)) = s, Loop::each_done(body, s), drop_all(xs, i, n).symm)
+    rw(drop_all(xs, i, n));
+    Loop::each_done(body, s)
 }
 
 theorem each_from<A, S>(body: A → S → S, xs: List<A>, i: ℕ, s: S):
@@ -48,7 +50,9 @@ theorem each_from<A, S>(body: A → S → S, xs: List<A>, i: ℕ, s: S):
 theorem Loop::each_is_count<A, S>(body: A → S → S, xs: List<A>, s: S):
     Loop::each(body).run((xs, s)) = Loop::count(xs.len(), λ i s h => body(at(xs, i, h), s)).run((0, s))
 {
-    J(λ r e => Loop::each(body).run((r, s)) = Loop::count(xs.len(), λ i s h => body(at(xs, i, h), s)).run((0, s)), each_from(body, xs, 0, s), drop_zero(xs))
+    have h := each_from(body, xs, 0, s);
+    rw(drop_zero(xs)) in h;
+    h
 }
 
 // The same for a loop that `return`, `e?` or `break` can end early.
@@ -82,5 +86,7 @@ theorem each_until_from<A, S, R>(body: A → S → Leaving<S, R>, result: S → 
 theorem Loop::each_until_is_count<A, S, R>(body: A → S → Leaving<S, R>, result: S → R, xs: List<A>, s: S):
     Loop::each_until(body, result).run((xs, s)) = Loop::count_until(xs.len(), λ i s h => body(xs[i], s), result).run((0, s))
 {
-    J(λ rest _ => Loop::each_until(body, result).run((rest, s)) = Loop::count_until(xs.len(), λ i s h => body(xs[i], s), result).run((0, s)), each_until_from(body, result, xs, 0, s), drop_zero(xs))
+    have h := each_until_from(body, result, xs, 0, s);
+    rw(drop_zero(xs)) in h;
+    h
 }

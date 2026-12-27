@@ -140,9 +140,7 @@ theorem perm_middle<A>(x: A, xs, ys: List<A>): Perm(A, [x, ..xs ++ ys], xs ++ [x
     perm_of_picks(x, xs ++ [x, ..ys], xs ++ ys, picks_append_l(x, xs, [x, ..ys], ys, PickHead(ys)))
 }
 
-theorem perm_eq<A>(xs, ys: List<A>, h: xs = ys): Perm(A, xs, ys) {
-    J(λ (zs: List<A>, e: xs = zs) => Perm(A, xs, zs), perm_refl(xs), h)
-}
+theorem perm_eq<A>(xs, ys: List<A>, h: xs = ys): Perm(A, xs, ys) { rw(h); perm_refl(ys) }
 
 theorem perm_append_comm<A>(xs, ys: List<A>): Perm(A, xs ++ ys, ys ++ xs) {
     match xs {
@@ -257,8 +255,7 @@ theorem perm_update<A>(xs: List<A>, i: ℕ, x, v: A):
     match xs generalizing (i) {
         [] => λ e => Option::none_ne_some(x, e, _),
         [y, ..t] with (ih) => match i {
-            0 =>
-                λ e => J(λ (a: A, q: y = a) => Perm(A, [a, v, ..t], [v, y, ..t]), PSwap(y, v, t), Option::some_inj(y, x, e)),
+            0 => λ e => { rw(-Option::some_inj(y, x, e)); PSwap(y, v, t) },
             j + 1 => λ e => {
                 let u := t.update(j, λ (z: A) => v);
                 PTrans([x, y, ..u], [y, x, ..u], [v, y, ..t], PSwap(x, y, u), PTrans([y, x, ..u], [y, v, ..t], [v, y, ..t], PCons(y, [x, ..u], [v, ..t], ih(j, e)), PSwap(y, v, t)))
@@ -283,9 +280,7 @@ theorem pick_view<A>(x: A, xs, r: List<A>, p: Picks(A, x, xs, r)): PickView(x, x
     }
 }
 
-theorem picks_eq_head<A>(x, y: A, t: List<A>, e: x = y): Picks(A, x, [y, ..t], t) {
-    J(λ (a: A, p: x = a) => Picks(A, x, [a, ..t], t), PickHead(t), e)
-}
+theorem picks_eq_head<A>(x, y: A, t: List<A>, e: x = y): Picks(A, x, [y, ..t], t) { rw(-e); PickHead(t) }
 
 theorem picks_of_mem<A>(x: A, xs: List<A>): Mem(x, xs) → ∃ r: List<A>, Picks(A, x, xs, r) {
     match xs {
@@ -387,7 +382,7 @@ theorem perm_swap_at<A>(
     let ys := xs.update(i, λ (z: A) => y);
     let zs := ys.update(k, λ (z: A) => x);
     let still: ys.get(k) = Some(y) := match eq_dec(i, k) {
-        Inl(e) => J(λ (j: ℕ, r: i = j) => ys.get(j) = Some(y), nth_update_here(xs, i, λ (z: A) => y, x, p), e),
+        Inl(e) => { rw(-e); nth_update_here(xs, i, λ (z: A) => y, x, p) },
         Inr(ne) => nth_update_other(xs, i, λ (z: A) => y, k, λ e => ne(e)).trans(q),
     };
     perm_sym(zs, xs, perm_cons_inv(y, zs, xs, PTrans([y, ..zs], [x, ..ys], [y, ..xs], perm_update(ys, k, y, x, still), perm_update(xs, i, x, y, p))))
@@ -472,10 +467,7 @@ theorem picks_filter_true<A>(
     h: Picks(A, x, ys, rest),
 ): Picks(A, x, ys.filter(p), rest.filter(p)) {
     match h {
-        PickHead(t) => {
-            let u := t.filter(p);
-            J(λ (b: Bool, q: true = b) => Picks(A, x, Bool::select(b, [x, ..u], u), u), PickHead(u), e.symm)
-        },
+        PickHead(t) => { rw(List::filter, e); PickHead(t.filter(p)) },
         PickLater(y, t, u, _) with (ih) => picks_filter_step(x, y, t.filter(p), u.filter(p), p(y), ih),
     }
 }
@@ -507,7 +499,7 @@ theorem perm_pairwise_sym<A>(
             y,
             [x, ..t],
             λ a m => match m {
-                Inl(e) => J(λ (b: A, q: x = b) => r(y, b), sr(x, y, d.fst(y, mem_head(y, t))), e.symm),
+                Inl(e) => { rw(e); sr(x, y, d.fst(y, mem_head(y, t))) },
                 Inr(k) => d.snd.fst(a, k),
             },
             pairwise_cons(r, x, t, λ a m => d.fst(a, mem_cons(a, y, t, m)), d.snd.snd),
@@ -548,17 +540,18 @@ theorem pick_succ_swap<P, Q, R, S>(d: P ∨ Q, f: R ∨ S, n: ℕ):
 
 fn SwapPicks<A>(x, y: A, xs, u: List<A>) → Sort { ∃ w: List<A>, Picks(A, x, xs, w) × Picks(A, y, w, u) }
 
+theorem picks_eq_r<A>(x: A, xs, r, s: List<A>, e: r = s, p: Picks(A, x, xs, r)): Picks(A, x, xs, s) { rw(-e); p }
+
 theorem picks_swap<A>(x, y: A, xs, t: List<A>, h: Picks(A, y, xs, t)):
     (u: List<A>) → Picks(A, x, t, u) → SwapPicks(x, y, xs, u)
 {
     match h {
         PickHead(v) => λ u p => ⟨[y, ..u], (PickLater(y, v, u, p), PickHead(u))⟩,
         PickLater(a, v, w, q) with (ih) => λ u p => match pick_view(x, [a, ..w], u, p) {
-            Inl(e) =>
-                ⟨v, (picks_eq_head(x, a, v, e.fst), J(λ (z: List<A>, f: w = z) => Picks(A, y, v, z), q, e.snd.symm))⟩,
+            Inl(e) => ⟨v, (picks_eq_head(x, a, v, e.fst), { rw(e.snd); q })⟩,
             Inr(k) => {
                 let z := ih(k.witness, k.proof.fst);
-                ⟨[a, ..z.witness], (PickLater(a, v, z.witness, z.proof.fst), J(λ (l: List<A>, f: [a, ..k.witness] = l) => Picks(A, y, [a, ..z.witness], l), PickLater(a, z.witness, k.witness, z.proof.snd), k.proof.snd.symm))⟩
+                ⟨[a, ..z.witness], (PickLater(a, v, z.witness, z.proof.fst), picks_eq_r(y, [a, ..z.witness], [a, ..k.witness], u, k.proof.snd.symm, PickLater(a, z.witness, k.witness, z.proof.snd)))⟩
             },
         },
     }

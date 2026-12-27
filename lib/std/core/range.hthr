@@ -89,7 +89,7 @@ theorem Loop::count_by_until_next<I, S, R>(
 theorem count_from<I, S>(c: Operator::Count<I>, x: I, body: (i: ℕ) → S → i < c.number(x) → S, i: I, s: S):
     Loop::count(c.number(x), body).run((c.number(i), s)) = Condition::choose(Range::under(c, x, i), λ h => Loop::count(c.number(x), body).run((c.number(c.next(i)), body(c.number(i), s, h))), s)
 {
-    Loop::count_unfold(c.number(x), body, Loop::count(c.number(x), body), Refl(), c.number(i), s).trans(Condition::choose_same(Range::under(c, x, i), λ h => Loop::count(c.number(x), body).run((c.number(i) + 1, body(c.number(i), s, h))), λ h => Loop::count(c.number(x), body).run((c.number(c.next(i)), body(c.number(i), s, h))), s, s, λ h => J(λ k e => Loop::count(c.number(x), body).run((k, body(c.number(i), s, h))) = Loop::count(c.number(x), body).run((c.number(c.next(i)), body(c.number(i), s, h))), Refl(), c.steps(i, x, h)), λ n => Refl()))
+    Loop::count_unfold(c.number(x), body, Loop::count(c.number(x), body), Refl(), c.number(i), s).trans(Condition::choose_same(Range::under(c, x, i), λ h => Loop::count(c.number(x), body).run((c.number(i) + 1, body(c.number(i), s, h))), λ h => Loop::count(c.number(x), body).run((c.number(c.next(i)), body(c.number(i), s, h))), s, s, λ h => by rw(c.steps(i, x, h)), λ n => Refl()))
 }
 
 theorem count_as<I, S>(c: Operator::Count<I>, x: I, body: (i: ℕ) → S → i < c.number(x) → S, i: I, s: S):
@@ -101,7 +101,8 @@ theorem count_as<I, S>(c: Operator::Count<I>, x: I, body: (i: ℕ) → S → i <
 theorem Loop::count_is_by<I, S>(c: Operator::Count<I>, x: I, body: (i: ℕ) → S → i < c.number(x) → S, s: S):
     Loop::count(c.number(x), body).run((0, s)) = Loop::count_by(c, x, λ i s h => body(c.number(i), s, h)).run((c.first, s))
 {
-    J(λ k e => Loop::count(c.number(x), body).run((k, s)) = Loop::count_by(c, x, λ i s h => body(c.number(i), s, h)).run((c.first, s)), count_as(c, x, body, c.first, s), c.starts)
+    rw(-c.starts);
+    count_as(c, x, body, c.first, s)
 }
 
 theorem count_until_as<I, S, R>(
@@ -120,13 +121,13 @@ theorem count_until_as<I, S, R>(
         λ p => l.run((c.number(p.fst), p.snd)),
         λ p => Loop::count_until_unfold(c.number(x), body, result, l, Refl(), c.number(p.fst), p.snd).trans(Condition::choose_same(
             Range::under(c, x, p.fst),
-            _,
+            λ h => body(c.number(p.fst), p.snd, h).then(λ t => l.run((c.number(p.fst) + 1, t))),
             λ h => body(c.number(p.fst), p.snd, h).map(next(p, h)).then(λ t => l.run((c.number(t.next.fst), t.next.snd))),
             _,
             _,
             λ h => {
                 rw(Leaving::then_map);
-                J(λ k e => body(c.number(p.fst), p.snd, h).then(λ t => l.run((k, t))) = body(c.number(p.fst), p.snd, h).then(λ t => l.run((c.number(c.next(p.fst)), t))), Refl(), c.steps(p.fst, x, h))
+                cong_fn(λ k => body(c.number(p.fst), p.snd, h).then(λ t => l.run((k, t))), c.steps(p.fst, x, h).symm)
             },
             λ _ => Refl(),
         )),
@@ -180,7 +181,7 @@ theorem Loop::round_at<S>(
     same: t = u,
     a, b: k < n,
 ): body(k, t, a) = body(k, u, b) {
-    J(λ u _ => body(k, t, a) = body(k, u, b), J(λ b _ => body(k, t, a) = body(k, t, b), Refl(), le_unique(_, _, a, b)), same)
+    by rw(same, le_unique(_, _, a, b))
 }
 
 theorem Loop::count_is_rounds<S>(

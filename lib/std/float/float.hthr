@@ -338,9 +338,7 @@ theorem flt_of_le_of_lt(
     rlt_of_le_of_lt(fval(F, x), fval(F, y), fval(F, z), p, q)
 }
 
-theorem fneg_neg(F: Format, x: Finite(F)): fneg(F, fneg(F, x)) = x {
-    J(λ (s: Bool, e: x.neg = s) => x with { neg = s } = x, Refl(), Bool::not_not(x.neg).symm)
-}
+theorem fneg_neg(F: Format, x: Finite(F)): fneg(F, fneg(F, x)) = x { rw(fneg, Bool::not_not(x.neg)); Refl() }
 
 theorem fsigned_neg(n: Bool, m: ℕ): of_sign(! n, m) = int_neg(of_sign(n, m)) {
     match n {
@@ -350,7 +348,8 @@ theorem fsigned_neg(n: Bool, m: ℕ): of_sign(! n, m) = int_neg(of_sign(n, m)) {
 }
 
 theorem fdyadic_neg(F: Format, x: Finite(F)): Dyadic::Same(fdyadic(F, fneg(F, x)), dneg(fdyadic(F, x))) {
-    J(λ (v: Int, h: fsigned(F, fneg(F, x)) = v) => Dyadic::Same(fdyadic(F, fneg(F, x)), Dyadic::mk(v, fq(F, x))), dsame_refl(fdyadic(F, fneg(F, x))), fsigned_neg(x.neg, x.mag))
+    rw(dneg, -fsigned_neg(x.neg, x.mag));
+    dsame_refl(fdyadic(F, fneg(F, x)))
 }
 
 theorem fval_neg(F: Format, x: Finite(F)): Rat::Same(fval(F, fneg(F, x)), rneg(fval(F, x))) {
@@ -365,7 +364,7 @@ theorem fzero_dyadic(F: Format, neg: Bool): Dyadic::Same(fdyadic(F, fzero(F, neg
 }
 
 theorem fzeros_differ(F: Format, e: fzero(F, false) = fzero(F, true)): Empty {
-    J(λ (f: Finite(F), h: fzero(F, false) = f) => Truth(f.neg) → Empty, λ (x: Empty) => x, e)(Triv)
+    impossible_ft(cong_fn(λ (f: Finite(F)) => f.neg, e))
 }
 
 theorem not_inf(F: Format, x: Float(F), none: has_inf(F.specials) = false): is_inf(F, x) = false {
@@ -397,7 +396,8 @@ theorem feta_parts(
     hm: x.mag = m,
     hb: x.bexp = b,
 ): (v: Truth(canonical(F, m, b))) → x = Finite::mk(n, m, b, v) {
-    J(λ (s: Bool, ps: x.neg = s) => (v: Truth(canonical(F, m, b))) → x = Finite::mk(s, m, b, v), J(λ (a: ℕ, pa: x.mag = a) => (v: Truth(canonical(F, a, b))) → x = Finite::mk(x.neg, a, b, v), J(λ (j: ℕ, pj: x.bexp = j) => (v: Truth(canonical(F, x.mag, j))) → x = x with { bexp = j, ok = v }, λ (v: Truth(canonical(F, x.mag, x.bexp))) => J(λ (w: Truth(canonical(F, x.mag, x.bexp)), h: x.ok = w) => x = x with { ok = w }, Refl(), ftruth_unique(canonical(F, x.mag, x.bexp), x.ok, v)), hb), hm), hn)
+    rw(-hn, -hm, -hb);
+    λ v => { rw(-ftruth_unique(canonical(F, x.mag, x.bexp), x.ok, v)); Refl() }
 }
 
 theorem finite_ext(F: Format, x, y: Finite(F), hn: x.neg = y.neg, hm: x.mag = y.mag, hb: x.bexp = y.bexp): x = y {
@@ -492,7 +492,8 @@ theorem flsb_subnormal(m, e: ℕ, h: m + 2 <= 2, p: e = 0 ∨ 1 <= m): e = 0 {
 }
 
 theorem flsb_zero_step(m, e: ℕ, eq: e = 0): mul(Succ(m), Succ(e)) = Succ(mul(m, Succ(e))) {
-    J(λ (k: ℕ, p: 0 = k) => mul(Succ(m), Succ(k)) = Succ(mul(m, Succ(k))), times_one(Succ(m)).trans(cong_fn(λ (a: ℕ) => Succ(a), times_one(m)).symm), (eq).symm)
+    rw(eq, times_one(Succ(m)), times_one(m));
+    Refl()
 }
 
 theorem lsb_step(k, m, e: ℕ):
@@ -509,7 +510,7 @@ theorem flsb_carry_one(m, e: ℕ, h: Succ(m) = 2): mul(1, Succ(Succ(e))) = Succ(
 }
 
 theorem flsb_last_odd(k, m: ℕ, h: Succ(m) = pow(2, Succ(k)), p: Even(m)): Empty {
-    not_even_succ_of_even(m, p, J(λ (v: ℕ, e: pow(2, Succ(k)) = v) => Even(v), even_pow_two(k), (h).symm))
+    not_even_succ_of_even(m, p, { rw(h); even_pow_two(k) })
 }
 
 theorem lsb_carry(k, m, e: ℕ): Succ(m) = pow(2, Succ(k)) → OppParity(lsb_at(k, m, e), lsb_at(k, pow(2, k), Succ(e))) {

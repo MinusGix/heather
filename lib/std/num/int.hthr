@@ -1168,7 +1168,8 @@ theorem times_nat_order(a, b: Int, n: ℕ, h: Int::Le(a, b)): Int::Le(imul(a, Of
 }
 
 theorem imul_le_mono_r(a, b, k: Int, h: Int::Le(a, b), p: Int::Le(OfNat(0), k)): Int::Le(imul(a, k), imul(b, k)) {
-    J(λ (v: Int, e: k.abs() = v) => Int::Le(imul(a, v), imul(b, v)), times_nat_order(a, b, k.nat_abs(), h), abs_of_nonneg(k, p))
+    rw(-abs_of_nonneg(k, p));
+    times_nat_order(a, b, k.nat_abs(), h)
 }
 
 theorem imul_le_mono_l(a, b, k: Int, h: Int::Le(a, b), p: Int::Le(OfNat(0), k)): Int::Le(imul(k, a), imul(k, b)) {
@@ -1214,10 +1215,11 @@ theorem nat_abs_pos_of_ne(a: Int): (a = OfNat(0) → Empty) → 0 < a.nat_abs() 
 
 theorem imul_cancel_l(k, a, b: Int, ne: k = OfNat(0) → Empty, h: imul(k, a) = imul(k, b)): a = b {
     match abs_cases(k) {
-        Inl(p) =>
-            mul_cancel_pos_l(k.abs(), a, b, nat_abs_pos_of_ne(k, ne), J(λ (v: Int, e: k = v) => imul(v, a) = imul(v, b), h, p.right.symm)),
-        Inr(p) =>
-            mul_cancel_pos_l(k.abs(), a, b, nat_abs_pos_of_ne(k, ne), J(λ (v: Int, e: int_neg(k) = v) => imul(v, a) = imul(v, b), mul_neg_l(k, a).trans(cong_fn(int_neg, h).trans(mul_neg_l(k, b).symm)), p.right.symm)),
+        Inl(p) => mul_cancel_pos_l(k.abs(), a, b, nat_abs_pos_of_ne(k, ne), { rw(p.right); h }),
+        Inr(p) => mul_cancel_pos_l(k.abs(), a, b, nat_abs_pos_of_ne(k, ne), {
+            rw(p.right, mul_neg_l(k, a), mul_neg_l(k, b));
+            cong_fn(int_neg, h)
+        }),
     }
 }
 
@@ -1351,7 +1353,9 @@ theorem divmod_reconstruct(a, b: Int): DivModEquation(a, b, idivmod(a, b)) {
 // State laws for the observed pair. Transport before exposing the
 // projections to avoid normalizing a symbolic division under multiplication.
 theorem idiv_mul_add_mod(a, b, q, r: Int, h: idivmod(a, b) = IntDivMod::mk(q, r)): iadd(imul(q, b), r) = a {
-    J(λ (s: IntDivMod, e: idivmod(a, b) = s) => DivModEquation(a, b, s), divmod_reconstruct(a, b), h)
+    have eq: DivModEquation(a, b, idivmod(a, b)) := divmod_reconstruct(a, b);
+    rw(h) in eq;
+    eq
 }
 
 theorem divmod_nonneg_bounds(n, p: ℕ): DivModBounds(OfNat(Succ(p)), divmod_nonneg(n, p)) {
@@ -1401,7 +1405,9 @@ theorem observed_bounds(
     ne: b = OfNat(0) → Empty,
     h: idivmod(a, b) = IntDivMod::mk(q, r),
 ): Int::Le(OfNat(0), r) ∧ Int::Lt(r, b.abs()) {
-    J(λ (s: IntDivMod, e: idivmod(a, b) = s) => DivModBounds(b, s), divmod_bounds(a, b, ne), h)
+    have bds: DivModBounds(b, idivmod(a, b)) := divmod_bounds(a, b, ne);
+    rw(h) in bds;
+    bds
 }
 
 theorem mod_nonneg(
