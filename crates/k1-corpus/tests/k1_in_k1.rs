@@ -574,6 +574,23 @@ fn real_modules(vm: &Rc<Runner>, module: &Module) {
             if let Some(x) = o { if p.fst { [x, p.snd] } else { xs } } else { Nil }
         }
     ");
+    run("connectives", "
+        struct And<P, Q> { left: P, right: Q }
+        inductive Or<P, Q> { Inl(p: P), Inr(q: Q) }
+        struct Iff<P, Q> { mp: P → Q, mpr: Q → P }
+        struct Pair<A, B> { fst: A, snd: B }
+        fn Not(P: Sort) → Sort { P → Empty }
+        theorem conj_assoc<P, Q, R>(h: P ∧ Q ∧ R): (P ∧ Q) ∧ R { And::mk(And::mk(h.left, h.right.left), h.right.right) }
+        theorem disj_prec<P, Q, R>(h: P ∧ Q ∨ R): R ∨ Q ∧ P {
+            match h {
+                Inl(pq) => Inr(And::mk(pq.right, pq.left)),
+                Inr(r) => Inl(r),
+            }
+        }
+        theorem iff_chain<P, Q, R>(h: P ↔ Q ↔ R): Iff<Iff<P, Q>, R> { h }
+        theorem not_conj<P, Q>(h: ¬P ∧ Q): Q { h.right }
+        fn pair_swap<A, B, C>(p: A × B × C) → (C × B) × A { Pair::mk(Pair::mk(p.snd.snd, p.snd.fst), p.fst) }
+    ");
     for src in [
         "inductive Option<A>{None,Some(v:A)} fn f -> Nat { let x = None; 0 }",
         "struct Pair<A,B>{fst:A,snd:B} fn f -> Pair<Nat,Nat>{ Pair::mk(Triv,0) }",

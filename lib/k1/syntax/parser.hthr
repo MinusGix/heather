@@ -464,7 +464,7 @@ fn readAtom(next: ReadMode → List<Token> → TermRead, ts: List<Token>) → Te
         LParen => readGroup(next, tail),
         KLambda => next(LambdaBinders, tail),
         KNot =>
-            afterTerm(next(Pratt(12), tail), λ (x: STerm, rest: List<Token>) => ReadTerm(SCall(SName([78, 111, 116]), x), rest)),
+            afterTerm(next(Pratt(5), tail), λ (x: STerm, rest: List<Token>) => ReadTerm(SCall(SName([78, 111, 116]), x), rest)),
         LBrace => next(BlockBody, tail),
         LBracket => next(ListBody, tail),
         KIf => next(IfBody, tail),
@@ -484,6 +484,23 @@ fn readBinary(next: ReadMode → List<Token> → TermRead, bp: ℕ, lhs: STerm, 
         false => ReadTerm(lhs, ts),
         true =>
             afterTerm(next(Pratt(Succ(power)), bumpToken(ts)), λ (rhs: STerm, rest: List<Token>) => next(Led(bp, SBinary(op, lhs, rhs)), rest)),
+    }
+}
+
+fn readConnective(
+    next: ReadMode → List<Token> → TermRead,
+    bp: ℕ,
+    lhs: STerm,
+    ts: List<Token>,
+    leftBP, rightBP: ℕ,
+    name: List<ℕ>,
+) → TermRead {
+    match leb(bp, leftBP) {
+        false => ReadTerm(lhs, ts),
+        true => afterTerm(
+            next(Pratt(rightBP), bumpToken(ts)),
+            λ (rhs: STerm, rest: List<Token>) => next(Led(bp, STypeArg(STypeArg(SName(name), lhs), rhs)), rest),
+        ),
     }
 }
 
@@ -527,6 +544,10 @@ fn readLed(next: ReadMode → List<Token> → TermRead, bp: ℕ, lhs: STerm, ts:
         MinusToken => readBinary(next, bp, lhs, ts, 10, 45),
         StarToken => readBinary(next, bp, lhs, ts, 11, 42),
         SlashToken => readBinary(next, bp, lhs, ts, 11, 47),
+        KTimes => readConnective(next, bp, lhs, ts, 11, 11, [80, 97, 105, 114]),
+        KConj => readConnective(next, bp, lhs, ts, 4, 4, [65, 110, 100]),
+        KDisj => readConnective(next, bp, lhs, ts, 3, 3, [79, 114]),
+        KIff => readConnective(next, bp, lhs, ts, 2, 3, [73, 102, 102]),
         Arrow => match leb(bp, 1) {
             false => stop,
             true =>
@@ -992,6 +1013,44 @@ theorem parse_arrow_let():
 
 theorem parse_theorem_assign():
     parseTokens([KTheorem, Word([116]), Colon, Word([120]), Assign, Word([120]), Assign, Word([114]), LParen, RParen, Semi]) = Some(STheorem([116], SEnd, SEq(SName([120]), SName([120])), SNullary(SName([114]))))
+{
+    Refl()
+}
+
+// Connectives match syntax-v2: ∧, ∨, × right-associate; ↔ left-associates;
+// precedence is → < ↔ < ∨ < ∧ < ¬ < == < ×.
+theorem parse_conj_right_assoc():
+    parseExpr([Word([80]), KConj, Word([81]), KConj, Word([82])]) = ReadTerm(STypeArg(STypeArg(SName([65, 110, 100]), SName([80])), STypeArg(STypeArg(SName([65, 110, 100]), SName([81])), SName([82]))), [])
+{
+    Refl()
+}
+
+theorem parse_disj_right_assoc():
+    parseExpr([Word([80]), KDisj, Word([81]), KDisj, Word([82])]) = ReadTerm(STypeArg(STypeArg(SName([79, 114]), SName([80])), STypeArg(STypeArg(SName([79, 114]), SName([81])), SName([82]))), [])
+{
+    Refl()
+}
+
+theorem parse_iff_left_assoc():
+    parseExpr([Word([80]), KIff, Word([81]), KIff, Word([82])]) = ReadTerm(STypeArg(STypeArg(SName([73, 102, 102]), STypeArg(STypeArg(SName([73, 102, 102]), SName([80])), SName([81]))), SName([82])), [])
+{
+    Refl()
+}
+
+theorem parse_times_right_assoc():
+    parseExpr([Word([65]), KTimes, Word([66]), KTimes, Word([67])]) = ReadTerm(STypeArg(STypeArg(SName([80, 97, 105, 114]), SName([65])), STypeArg(STypeArg(SName([80, 97, 105, 114]), SName([66])), SName([67]))), [])
+{
+    Refl()
+}
+
+theorem parse_connective_precedence():
+    parseExpr([Word([80]), KConj, Word([81]), KDisj, Word([82]), KIff, Word([83]), Arrow, Word([84])]) = ReadTerm(SPi([], STypeArg(STypeArg(SName([73, 102, 102]), STypeArg(STypeArg(SName([79, 114]), STypeArg(STypeArg(SName([65, 110, 100]), SName([80])), SName([81]))), SName([82]))), SName([83])), SName([84])), [])
+{
+    Refl()
+}
+
+theorem parse_not_and_times_precedence():
+    parseExpr([Word([65]), KTimes, Word([66]), EqEq, Word([67]), KConj, KNot, Word([80])]) = ReadTerm(STypeArg(STypeArg(SName([65, 110, 100]), SEq(STypeArg(STypeArg(SName([80, 97, 105, 114]), SName([65])), SName([66])), SName([67]))), SCall(SName([78, 111, 116]), SName([80]))), [])
 {
     Refl()
 }

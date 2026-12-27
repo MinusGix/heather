@@ -46,8 +46,12 @@ fn lexPunct(c: ℕ) → Token {
         false => match leb(c, 64) {
             true =>
                 select(same(c, 59), Semi, select(same(c, 60), LtToken, select(same(c, 62), GtToken, select(same(c, 63), Question, select(same(c, 64), At, InvalidToken))))),
-            false =>
-                select(same(c, 123), LBrace, select(same(c, 125), RBrace, select(same(c, 124), Pipe, select(same(c, 91), LBracket, select(same(c, 93), RBracket, select(same(c, 8594), Arrow, select(same(c, 955), KLambda, select(same(c, 172), KNot, InvalidToken)))))))),
+            false => match leb(c, 125) {
+                true =>
+                    select(same(c, 123), LBrace, select(same(c, 125), RBrace, select(same(c, 124), Pipe, select(same(c, 91), LBracket, select(same(c, 93), RBracket, InvalidToken))))),
+                false =>
+                    select(same(c, 8594), Arrow, select(same(c, 955), KLambda, select(same(c, 172), KNot, select(same(c, 8743), KConj, select(same(c, 8744), KDisj, select(same(c, 8596), KIff, select(same(c, 215), KTimes, InvalidToken))))))),
+            },
         },
     }
 }
@@ -155,3 +159,5 @@ theorem lex_space_prefix(xs: List<ℕ>): lex([32, ..xs]) = lex(xs) { Refl() }
 theorem lex_comment_line(xs: List<ℕ>): lex([47, 47, 10, ..xs]) = lex(xs) { Refl() }
 
 theorem lex_unicode_arrow(): lex([8594]) = [Arrow] { Refl() }
+
+theorem lex_unicode_ops(): lex([8743, 8744, 8596, 215]) = [KConj, KDisj, KIff, KTimes] { Refl() }

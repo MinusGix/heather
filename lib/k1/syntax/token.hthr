@@ -48,6 +48,10 @@ inductive Token {
     KGeneralizing,
     KLambda,
     KNot,
+    KConj,
+    KDisj,
+    KIff,
+    KTimes,
 }
 
 fn textEq(a, b: List<ℕ>) → Bool {
