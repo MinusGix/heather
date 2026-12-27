@@ -140,7 +140,7 @@ fn written(uses: &[bool]) -> String {
 
 /// The native code of these functions, by its place in [`Code::called`].
 fn natives_of(questions: &Questions, client: &Client<'_>, code: &mut Code, names: &[&str]) -> Result<Vec<usize>, String> {
-    let asked: String = names.iter().enumerate().map(|(i, f)| format!("    fn needed_{i} → Native::NativeCode(_, {f}) {{ {f}::native }}\n")).collect();
+    let asked: String = names.iter().enumerate().map(|(i, f)| format!("    fn needed_{i} → Native::NativeCode(_, _) {{ {f}::native }}\n")).collect();
     let mut trial = ask(client, "find what the memory needs", &questions.question(&asked)).map_err(|e| e.to_string())?;
     let first = trial.len() - names.len();
     (0..names.len()).map(|i| {

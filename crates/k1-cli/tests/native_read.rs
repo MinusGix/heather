@@ -125,6 +125,82 @@ fn the_names_of_the_compiler_are_free() {
     assert!(ok, "{text}");
 }
 
+/// Direct method registration without forwarding wrappers or `calls_* { Refl() }` rules:
+/// plain `&mut` methods, methods with leading implicit value parameters (`@`), closed generic
+/// instantiations with closed value arguments, and class operations are read and linked directly.
+#[test]
+fn direct_method_and_generic_registration_links_without_wrappers() {
+    let source = r#"struct Counter {
+    val: u64,
+}
+
+struct Bounded(limit: u64) {
+    val: u64,
+}
+
+class Stepper<T> {
+    step: &mut T → u64 → Unit,
+}
+
+namespace Counter {
+    fn bump(self: &mut Counter, d: u64) → u64 {
+        self := Counter::mk(self.val + d);
+        self.val
+    }
+}
+
+namespace Bounded({ limit: u64 }) {
+    fn add_mod(self: &mut Bounded(limit), d: u64) → u64 {
+        let next := self.val + d;
+        self := Bounded::mk(if next < limit { next } else { limit });
+        self.val
+    }
+}
+
+instance Stepper<Counter> {
+    step := λ c d => Counter::mk(c.val + d),
+}
+
+fn scaled<T: Stepper>(k: u64, x: &mut T, d: u64) {
+    x.step(k * d);
+}
+
+fn Counter::bump::native → Native(Counter::bump) { by read }
+register native Counter::bump::native;
+
+fn Bounded::add_mod::native → Native(@Bounded::add_mod) { by read }
+register native Bounded::add_mod::native;
+
+fn Counter::step::native → Native(Counter.step) { by read }
+register native Counter::step::native;
+
+fn scaled_2::native → Native(scaled<Counter>(2)) { by read }
+register native scaled_2::native;
+
+fn caller(limit: u64, b: &mut Bounded(limit), c: &mut Counter, d: u64) → u64 {
+    let x := c.bump(d);
+    let y := b.add_mod(d);
+    scaled(2, &mut c, d);
+    x + y + c.val
+}
+
+fn caller::native → Native(caller) { by read }
+
+theorem caller_links_directly(p: Native::Program):
+    caller::native.needs(p) = (Native::LinkedCode(_, _, Counter::bump::native, p) × Native::LinkedCode(_, _, Bounded::add_mod::native, p) × Native::LinkedCode(_, _, scaled_2::native, p) × Unit)
+{
+    Refl()
+}
+
+theorem scaled_links_class_op(p: Native::Program):
+    scaled_2::native.needs(p) = (Native::LinkedCode(_, _, Counter::step::native, p) × Unit)
+{
+    Refl()
+}"#;
+    let (ok, text) = check("direct_methods", &[source.to_owned()]).remove(0);
+    assert!(ok, "{text}");
+}
+
 /// Some hundred operations in a row can be read. Beyond what a proof may nest,
 /// the message names the function that is at fault and says what the limit is.
 #[test]
