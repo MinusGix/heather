@@ -1,0 +1,529 @@
+import std::core;
+import std::core::bool::{ impossible_ft, impossible_tf };
+import std::core::loop;
+import std::num::nat;
+import native::op::{ Native::takes, Native::gives };
+import native::machine::select::{ Native::settle };
+import self::homes;
+import self::labels;
+
+namespace Native {
+    // ## The same buffers
+
+    // `see` runs with other tables of descriptions than the translation. They agree on which
+    // buffer each place has, and `see` asks for nothing else.
+    fn is_area(o: Option<Ty>) → Bool {
+        match o {
+            None => false,
+            Some(t) => match t {
+                buffer(_) => true,
+                _ => false,
+            },
+        }
+    }
+
+    fn area_at(ds: Table<Desc>, k: ℕ) → ℕ { buf_of(or_gone(ds.get(k))).area }
+
+    struct SameAreas(ts: Scope, ds, ds': Table<Desc>) {
+        size: ds.size = ts.size,
+        size': ds'.size = ts.size,
+        at_: (k: ℕ) → is_area(ts.get(k)) → area_at(ds, k) = area_at(ds', k),
+    }
+
+    theorem area_older(
+        ts: Scope, ds: Table<Desc>, size: ds.size = ts.size, d: Desc, k: ℕ,
+        small: k < ts.size,
+    ): area_at(ds.push(d), k) = area_at(ds, k) {
+        rw(-size) in small;
+        rw(area_at, Table::get_older(ds, d, k, small));
+        Refl()
+    }
+
+    theorem area_newest(
+        ts: Scope, ds: Table<Desc>, size: ds.size = ts.size, d: Desc, k: ℕ,
+        is_: k = ts.size,
+    ): area_at(ds.push(d), k) = buf_of(d).area {
+        rw(area_at, is_, -size, Table::get_newest(ds, d));
+        Refl()
+    }
+
+    theorem one_past_end(n, k: ℕ, h: n < k): n + 1 <= k { by omega }
+
+    theorem at_the_end(n, k: ℕ, h: n <= k, g: k <= n): k = n { by omega }
+
+    theorem area_beyond(
+        ts: Scope, ds: Table<Desc>, size: ds.size = ts.size, d: Desc, k: ℕ,
+        large: ts.size < k,
+    ): area_at(ds.push(d), k) = 0 {
+        rw(-size) in large;
+        rw(area_at, Table::get_above(ds.push(d), k, by omega));
+        Refl()
+    }
+
+    theorem same_push(
+        ts: Scope, ds, ds': Table<Desc>,
+        h: SameAreas(ts, ds, ds'),
+        t: Ty, d, d': Desc,
+        new: is_area(Some(t)) → buf_of(d).area = buf_of(d').area,
+    ): SameAreas(ts.push(t), ds.push(d), ds'.push(d')) {
+        have sz: ds.size + 1 = ts.size + 1 := { rw(h.size); Refl() };
+        have sz': ds'.size + 1 = ts.size + 1 := { rw(h.size'); Refl() };
+        SameAreas::mk(sz, sz', λ k is_ => match below_or_ge(k, ts.size) {
+            Inl(small) => {
+                rw(Table::get_older(ts, t, k, small)) in is_;
+                rw(area_older(ts, ds, h.size, d, k, small), area_older(ts, ds', h.size', d', k, small));
+                h.at_(k, is_)
+            },
+            Inr(large) => match below_or_ge(ts.size, k) {
+                Inl(over) => {
+                    rw(area_beyond(ts, ds, h.size, d, k, over), area_beyond(ts, ds', h.size', d', k, over));
+                    Refl()
+                },
+                Inr(most) => {
+                    have end_: k = ts.size := by omega;
+                    rw(end_, Table::get_newest(ts, t)) in is_;
+                    rw(area_newest(ts, ds, h.size, d, k, end_), area_newest(ts, ds', h.size', d', k, end_));
+                    new(is_)
+                },
+            },
+        })
+    }
+
+    theorem same_param(u: Ty, base, base': ℕ, areas: List<ℕ>, now, now': Versions):
+        buf_of(param_desc(u, base, areas, now)).area = buf_of(param_desc(u, base', areas, now')).area
+    {
+        match u {
+            word(_) => Refl(),
+            bit => Refl(),
+            thing(_) => Refl(),
+            owning(_) => Refl(),
+            lanes(_, k) => match k {
+                word(_) => Refl(),
+                bit => Refl(),
+            },
+            buffer(_) => Refl(),
+        }
+    }
+
+    theorem same_params(now, now': Versions, us: List<Ty>):
+        (ts: Scope)
+            → (ds, ds': Table<Desc>)
+            → (base, base': ℕ)
+            → (areas: List<ℕ>)
+            → SameAreas(ts, ds, ds')
+            → SameAreas(Table::push_all(us)(ts), push_params(us, now)(ds, base, areas), push_params(us, now')(ds', base', areas))
+    {
+        match us {
+            [] => λ _ _ _ _ _ _ h => h,
+            [u, ..us] with (ih) =>
+                λ ts ds ds' base base' areas h => ih(ts.push(u), _, _, base + words_in(u), base' + words_in(u), later_areas(u, areas), same_push(ts, ds, ds', h, u, _, _, λ _ => same_param(u, base, base', areas, now, now'))),
+        }
+    }
+
+    theorem same_table(ts: Scope, ds: Table<Desc>, size: ds.size = ts.size): SameAreas(ts, ds, ds) {
+        SameAreas::mk(size, size, λ _ _ => Refl())
+    }
+
+    theorem same_place(
+        { ts: Scope }, ds, ds': Table<Desc>,
+        h: SameAreas(ts, ds, ds'),
+        w: Width, x: Place(ts, Ty::buffer(w)),
+    ): area_at(ds, x.n) = area_at(ds', x.n) {
+        Squash::recover_with(
+            squash_map(x.ok, λ (is_: ts.get(x.n) = Some(Ty::buffer(w))) => h.at_(x.n, { rw(is_); Refl() })),
+            eq_dec(area_at(ds, x.n), area_at(ds', x.n)),
+        )
+    }
+
+    theorem same_places(
+        { ts: Scope }, ds, ds': Table<Desc>,
+        h: SameAreas(ts, ds, ds'),
+        us: List<Ty>,
+    ): (xs: Places(ts, us)) → areas_of(us, ds)(xs) = areas_of(us, ds')(xs) {
+        match us {
+            [] => λ _ => Refl(),
+            [u, ..us] with (ih) => λ xs => match u {
+                word(_) => ih(xs.snd),
+                bit => ih(xs.snd),
+                thing(_) => ih(xs.snd),
+                owning(_) => ih(xs.snd),
+                lanes(_, _) => ih(xs.snd),
+                buffer(w) => {
+                    have sp: buf_of(or_gone(ds.get(xs.fst.n))).area = buf_of(or_gone(ds'.get(xs.fst.n))).area :=
+                        same_place(ds, ds', h, w, xs.fst);
+                    rw(areas_of, sp, ih(xs.snd));
+                    Refl()
+                },
+            },
+        }
+    }
+
+    theorem look_same(k, n: ℕ, body, body': Homes → Seen, e: (homes: Homes) → body(homes) = body'(homes), rounds: ℕ):
+        (homes: Homes) → look_around(k, n, body, rounds)(homes) = look_around(k, n, body', rounds)(homes)
+    {
+        match rounds {
+            0 => λ _ => { rw(look_around, e(any_homes(k, n))); Refl() },
+            rounds + 1 with (ih) => λ homes => { rw(look_around, e(homes), ih(_)); Refl() },
+        }
+    }
+
+    theorem see_alike(sums, sums': Routine → Summary, { outs: Ways }, { ts: Scope }, c: Native::Code(outs, ts)):
+        ((f: Routine) → Member(f, calls_in(c)) → sums(f) = sums'(f))
+            → (ds, ds': Table<Desc>)
+            → SameAreas(ts, ds, ds')
+            → (names: Names)
+            → (k: ℕ)
+            → see(sums, c)(ds, names, k) = see(sums', c)(ds', names, k)
+    {
+        match c {
+            jump(outs, ts, us, l, xs) => λ g ds ds' h names k => { rw(see, same_places(ds, ds', h, us)(xs)); Refl() },
+            set(outs, ts, o, xs, rest) with (ih) => λ g ds ds' h names k => {
+                let D := λ (ds: Table<Desc>) (area: ℕ) => ds.push(Desc::buffer(Buf::mk(zero_arg, zero_arg, area, 0)));
+                let a := op_area(o, first_area(areas_of(takes(o), ds)(xs)));
+                let a' := op_area(o, first_area(areas_of(takes(o), ds')(xs)));
+                have e: a = a' := { rw(same_places(ds, ds', h, takes(o))(xs)); Refl() };
+                rw(see, ih(g, D(ds, a), D(ds', a'), same_push(ts, ds, ds', h, gives(o), _, _, λ _ => e), names, k), e);
+                Refl()
+            },
+            branch(outs, ts, _, one, two) with (ih, ih') => λ g ds ds' h names k => {
+                rw(see, ih(λ f on => g(f, member_first(f, calls_in(one), calls_in(two), on)), ds, ds', h, names, k), ih'(λ f on => g(f, member_second(f, calls_in(one), calls_in(two), on)), ds, ds', h, names, k));
+                Refl()
+            },
+            block(outs, ts, us, first, then) with (ih, ih') => λ g ds ds' h names k => {
+                rw(see, ih(λ f on => g(f, member_first(f, calls_in(first), calls_in(then), on)), ds, ds', h, names, k));
+                match exit_to(see(sums', first)(ds', names, k))(0) {
+                    None => Refl(),
+                    Some(x) => {
+                        rw(ih'(λ f on => g(f, member_second(f, calls_in(first), calls_in(then), on)), _, _, same_params([], [], us)(ts, ds, ds', 0, 0, own_areas(us)(k), h), names_with(names, k, x.homes), k + buffers_in(us)));
+                        Refl()
+                    },
+                }
+            },
+            repeat(outs, ts, us, begin_, body) with (ih) => λ g ds ds' h names k => {
+                let round :=
+                    λ (sums: Routine → Summary) (ds: Table<Desc>) (homes: Homes) => see(sums, body)(push_params(us, [])(ds, 0, own_areas(us)(k)), names_with(names, k, homes), k + buffers_in(us));
+                let looks := most_looks(k, buffers_in(us));
+                rw(see, same_places(ds, ds', h, us)(begin_), look_same(k, buffers_in(us), round(sums, ds), round(sums', ds'), λ homes => ih(g, _, _, same_params([], [], us)(ts, ds, ds', 0, 0, own_areas(us)(k), h), names_with(names, k, homes), k + buffers_in(us)), looks)(_));
+                Refl()
+            },
+            call(outs, ts, f, xs, ls) => λ g ds ds' h names k => {
+                rw(see, g(f, Member::head([])), same_places(ds, ds', h, f.params)(xs));
+                Refl()
+            },
+        }
+    }
+
+    theorem see_same(
+        sums: Routine → Summary, { outs: Ways }, { ts: Scope }, c: Native::Code(outs, ts), ds, ds': Table<Desc>,
+        h: SameAreas(ts, ds, ds'),
+        names: Names, k: ℕ,
+    ): see(sums, c)(ds, names, k) = see(sums, c)(ds', names, k) {
+        see_alike(sums, sums, c)(λ _ _ => Refl(), ds, ds', h, names, k)
+    }
+
+    // ## What the translation reads
+
+    // If it takes a value for a buffer, that is the one that `see` has.
+    theorem way_same<A, B>(f: A → B, c: Bool, x, y: A, z: B, h: f(x) = z, g: f(y) = z): f(way(c, x, y)) = z {
+        match c {
+            true => h,
+            false => g,
+        }
+    }
+
+    theorem still_area(
+        now: Versions, d: Desc,
+        h: is_buffer(fresh_desc(now, d)),
+    ): buf_of(fresh_desc(now, d)).area = buf_of(d).area {
+        match d {
+            buffer(b) => {
+                rw(fresh_desc) in h;
+                rw(fresh_desc);
+                match same(b.version, version_of(now, b.area)) {
+                    true => Refl(),
+                    false => impossible_ft(h),
+                }
+            },
+            thing(k, version) => {
+                rw(fresh_desc);
+                match same(version, version_of(now, k.area())) {
+                    true => Refl(),
+                    false => Refl(),
+                }
+            },
+            _ => Refl(),
+        }
+    }
+
+    theorem sent_as_seen({ ts: Scope }, ds: Table<Desc>, now: Versions, us: List<Ty>):
+        (xs: Places(ts, us))
+            → (base, n: ℕ)
+            → send(us)(place_descs(us, ds, now)(xs), base, n).ok
+            → sent_areas(us)(place_descs(us, ds, now)(xs)) = areas_of(us, ds)(xs)
+    {
+        match us {
+            [] => λ _ _ _ _ => Refl(),
+            [u, ..us] with (ih) => λ xs base n => match u {
+                word(_) => λ ok => ih(xs.snd, base + 1, n, both_true(_, _, ok).snd),
+                bit =>
+                    λ ok => ih(xs.snd, base + 1, settle(desc_at(ds, now, xs.fst.n), n).next, both_true(_, _, ok).snd),
+                thing(_) => λ ok => ih(xs.snd, base + 0, n, both_true(_, _, ok).snd),
+                owning(_) => λ ok => impossible_ft(ok),
+                lanes(m, k) => match k {
+                    word(w) => λ ok => ih(xs.snd, base + 2 * registers_for(m, w), n, both_true(_, _, ok).snd),
+                    bit =>
+                        λ ok => ih(xs.snd, base + 2 * registers_for(m, answer_width(m)), answers_sent(m, desc_at(ds, now, xs.fst.n), n).next, both_true(_, _, ok).snd),
+                },
+                buffer(w) => λ ok => {
+                    let b := both_true(_, _, ok);
+                    rw(sent_areas, areas_of, place_descs, desc_at, still_area(now, or_gone(ds.get(xs.fst.n)), b.fst), ih(xs.snd, base + 2, n, b.snd));
+                    Refl()
+                },
+            },
+        }
+    }
+
+    // ## One operation
+
+    // Only a store changes anything, and what it gives back is the same buffer.
+    struct OpAgrees(o: Op, x: Chosen, area: ℕ, touch: ℕ → List<ℕ>) {
+        wrote: x.wrote = way(is_store(o), touch(area), []),
+        desc: is_area(Some(gives(o))) → buf_of(x.desc).area = area,
+    }
+
+    theorem chosen_wrote(c: Desc, x, y: Arg, n: ℕ): select_word(c, x, y, n).wrote = [] {
+        match c {
+            known(_) => Refl(),
+            _ => Refl(),
+        }
+    }
+
+    theorem constant_wrote(fits: Bool, w: Width, c: Bits(64), n: ℕ): constant_word(fits, w, c, n).wrote = [] {
+        match fits {
+            true => Refl(),
+            false => Refl(),
+        }
+    }
+
+    theorem op_agrees(
+        ahead: Bool, can: ℕ → Bool, touch: ℕ → List<ℕ>, { ts: Scope }, ds: Table<Desc>, now: Versions, n: ℕ, o: Op,
+        xs: Places(ts, takes(o)),
+        ok: choose_op(ahead, can, touch, o, place_descs(takes(o), ds, now)(xs), now, n).ok,
+    ):
+        OpAgrees(o, choose_op(ahead, can, touch, o, place_descs(takes(o), ds, now)(xs), now, n), op_area(o, first_area(areas_of(takes(o), ds)(xs))), touch)
+    {
+        let wrote_ := λ (x: Chosen) => x.wrote;
+        match o {
+            word(w, v) =>
+                OpAgrees::mk(constant_wrote(in_instruction(w, v), w, v.resize(64), n), λ bad => impossible_ft(bad)),
+            flag(_) => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad)),
+            data(_, _) => impossible_ft(ok),
+            arith(k, _) => match k {
+                times => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad)),
+                _ => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad)),
+            },
+            unary(k, w) => match k {
+                flip_bits => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad)),
+                negate => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad)),
+                _ => match w {
+                    w8 => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad)),
+                    w16 => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad)),
+                    w32 => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad)),
+                    w64 => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad)),
+                },
+            },
+            compare(_, _) => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad)),
+            shift(_, _) => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad)),
+            divide(k, w) => match w {
+                w8 => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad)),
+                w16 => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad)),
+                w32 => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad)),
+                w64 => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad)),
+            },
+            high_product => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad)),
+            logic(_) => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad)),
+            invert => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad)),
+            select(w) => OpAgrees::mk(chosen_wrote(desc_at(ds, now, xs.fst.n), _, _, n), λ bad => impossible_ft(bad)),
+            resize(v, w) =>
+                OpAgrees::mk(way_same(wrote_, must_clear(v, w, desc_at(ds, now, xs.fst.n)), _, _, [], Refl(), Refl()), λ bad => impossible_ft(bad)),
+            signed_resize(v, w) =>
+                OpAgrees::mk(way_same(wrote_, narrower(v, w), _, _, [], Refl(), Refl()), λ bad => impossible_ft(bad)),
+            word_of_bit(_) => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad)),
+            bit_of_word(_) => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad)),
+            load(_) => match ahead {
+                true => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad)),
+                false => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad)),
+            },
+            store(_) => match ahead {
+                true => {
+                    let e := still_area(now, or_gone(ds.get(xs.fst.n)), both_true(_, _, both_true(_, _, ok).fst).fst);
+                    have eq: touch(buf_of(fresh_desc(now, or_gone(ds.get(xs.fst.n)))).area) = touch(buf_of(or_gone(ds.get(xs.fst.n))).area) := {
+                        rw(e);
+                        Refl()
+                    };
+                    OpAgrees::mk(eq, λ _ => e)
+                },
+                false => {
+                    let e := still_area(now, or_gone(ds.get(xs.fst.n)), both_true(_, _, both_true(_, _, ok).fst).fst);
+                    have eq: touch(buf_of(fresh_desc(now, or_gone(ds.get(xs.fst.n)))).area) = touch(buf_of(or_gone(ds.get(xs.fst.n))).area) := {
+                        rw(e);
+                        Refl()
+                    };
+                    OpAgrees::mk(eq, λ _ => e)
+                },
+            },
+            size(_) => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad)),
+            load_item(_) => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad)),
+            store_item(_) => {
+                let e := still_area(now, or_gone(ds.get(xs.fst.n)), both_true(_, _, both_true(_, _, ok).fst).fst);
+                have eq: touch(buf_of(fresh_desc(now, or_gone(ds.get(xs.fst.n)))).area) = touch(buf_of(or_gone(ds.get(xs.fst.n))).area) := {
+                    rw(e);
+                    Refl()
+                };
+                OpAgrees::mk(eq, λ _ => e)
+            },
+            peek(_) => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad)),
+            poke(_) => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad)),
+            owning(_) => impossible_ft(ok),
+            prefix(_) =>
+                OpAgrees::mk(Refl(), λ _ => still_area(now, or_gone(ds.get(xs.fst.n)), both_true(_, _, ok).fst)),
+            run_of(_) =>
+                OpAgrees::mk(Refl(), λ _ => still_area(now, or_gone(ds.get(xs.fst.n)), both_true(_, _, ok).fst)),
+            suffix(_) =>
+                OpAgrees::mk(Refl(), λ _ => still_area(now, or_gone(ds.get(xs.fst.n)), both_true(_, _, ok).fst)),
+            known => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad)),
+            random => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad)),
+            lanes(m, o) => match o {
+                every_lane(_) => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad)),
+                load_lanes(_) => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad)),
+                store_lanes(_) => {
+                    let e := still_area(now, or_gone(ds.get(xs.fst.n)), both_true(_, _, both_true(_, _, ok).fst).fst);
+                    have eq: touch(buf_of(fresh_desc(now, or_gone(ds.get(xs.fst.n)))).area) = touch(buf_of(or_gone(ds.get(xs.fst.n))).area) := {
+                        rw(e);
+                        Refl()
+                    };
+                    OpAgrees::mk(eq, λ _ => e)
+                },
+                fold_lanes(k, w) => match Spread::adds_up(k, w) generalizing (ok) {
+                    None => impossible_ft(ok),
+                    Some(_) => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad)),
+                },
+                compare_lanes(k, w) => match Spread::compare_recipe(k, w) generalizing (ok) {
+                    None => impossible_ft(ok),
+                    Some(_) => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad)),
+                },
+                shift_lanes(k, c, w) => match Spread::shift_recipe(k, c, w) generalizing (ok) {
+                    None => impossible_ft(ok),
+                    Some(_) => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad)),
+                },
+                _ => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad)),
+            },
+        }
+    }
+
+    // ## Agreeing
+
+    // The translation `p` keeps to what `see` said, `xs`.
+    fn Agreed(k: ℕ, p: Picked, xs: Seen) → Sort { p.fits × AllTold(k, p.wrote, xs) }
+
+    theorem told_nothing_new(
+        k: ℕ, o: Option<List<ℕ>>, x: Option<Exit>,
+        h: Told(k, o, x),
+    ): Told(k, mark_after([], o), x) {
+        match o {
+            None => (),
+            Some(_) => h,
+        }
+    }
+
+    theorem all_told_nothing_new(
+        k: ℕ, ms: Marks, xs: Seen,
+        h: AllTold(k, ms, xs),
+    ): AllTold(k, marks_after([], ms), xs) {
+        λ l => { rw(at_after([], ms)(l)); told_nothing_new(k, _, _, h(l)) }
+    }
+
+    theorem told_first(k: ℕ, o: Option<List<ℕ>>, x, y: Option<Exit>, h: Told(k, o, x)): Told(k, o, exit_either(x, y)) {
+        rw(-either_none(o));
+        told_either(k, o, None, x, y, h, ())
+    }
+
+    theorem all_told_first(k: ℕ, ms: Marks, xs, ys: Seen, h: AllTold(k, ms, xs)): AllTold(k, ms, seen_either(xs)(ys)) {
+        λ l => { rw(exit_at_either(xs)(ys, l)); told_first(k, _, _, _, h(l)) }
+    }
+
+    theorem all_told_second(
+        k: ℕ, ms: Marks, xs, ys: Seen,
+        h: AllTold(k, ms, ys),
+    ): AllTold(k, ms, seen_either(xs)(ys)) {
+        λ l => { rw(exit_at_either(xs)(ys, l)); told_either(k, None, _, exit_to(xs)(l), _, (), h(l)) }
+    }
+
+    theorem all_told_alone(k: ℕ, ms: Marks, xs: Seen, h: AllTold(k, ms, xs)): AllTold(k, marks_either(ms)([]), xs) {
+        λ l => { rw(at_either(ms)([], l), either_none(_)); h(l) }
+    }
+
+    // First `ws` changes, and then something further in.
+    theorem told_inner(
+        k, k': ℕ,
+        le: k <= k',
+        ws, vs: List<ℕ>,
+        h: AmongBelow(k, ws, vs),
+        o: Option<List<ℕ>>, x: Option<Exit>,
+        g: Told(k', o, x),
+    ): Told(k, mark_after(ws, mark_below(k, o)), exit_below(k, exit_after(vs, x))) {
+        match o {
+            None => (),
+            Some(us) => match x {
+                None => g,
+                Some(x) => λ i small on => below_stays(k, i, _, small, match in_one(i, ws, only_below(k, us), on) {
+                    Inl(one) => in_together_left(i, vs, x.wrote, h(i, small, one)),
+                    Inr(two) =>
+                        in_together_right(i, vs, x.wrote, g(i, lt_of_lt_of_le(_, _, _, small, le), below_was(k, i, us, small, two))),
+                }),
+            },
+        }
+    }
+
+    theorem all_told_inner(
+        k, k': ℕ,
+        le: k <= k',
+        ws, vs: List<ℕ>,
+        h: AmongBelow(k, ws, vs),
+        ms: Marks, xs: Seen,
+        g: AllTold(k', ms, xs),
+    ): AllTold(k, marks_after(ws, marks_below(k, ms)), seen_below(k, seen_after(vs, xs))) {
+        λ l => {
+            rw(at_after(ws, marks_below(k, ms))(l), at_below(k, ms)(l), exit_at_below(k, seen_after(vs, xs))(l), exit_at_after(vs, xs)(l));
+            told_inner(k, k', le, ws, vs, h, _, _, g(l))
+        }
+    }
+
+    theorem two_ways_agree(
+        k: ℕ, d: Desc, a, b: Picked, xs, ys: Seen, ok: two_ways(d, a, b).ok,
+        one: a.ok → Agreed(k, a, xs),
+        two: b.ok → Agreed(k, b, ys),
+    ): Agreed(k, two_ways(d, a, b), seen_either(xs)(ys)) {
+        have both: (and_then(a.ok, b.ok) → and_then(a.fits, b.fits) × AllTold(k, marks_either(a.wrote)(b.wrote), seen_either(xs)(ys))) := λ ok => {
+            let p := both_true(_, _, ok);
+            let q := one(p.fst);
+            let r := two(p.snd);
+            (both_hold(_, _, q.fst, r.fst), all_told_either(k, _, _, xs, ys, q.snd, r.snd))
+        };
+        match d {
+            known(c) => match c {
+                true => {
+                    let q := one(ok);
+                    (q.fst, all_told_first(k, a.wrote, xs, ys, q.snd))
+                },
+                false => {
+                    let q := two(ok);
+                    (q.fst, all_told_second(k, b.wrote, xs, ys, q.snd))
+                },
+            },
+            asked(_) => both(ok),
+            held(_) => both(ok),
+            _ => impossible_ft(ok),
+        }
+    }
+}

@@ -1,0 +1,492 @@
+// The translation always agrees with what `see` said about the code before.
+// docs/native/compiler-design.md, section 10, explains it.
+import std::core;
+import std::core::bool::{ impossible_ft, impossible_tf };
+import std::core::loop;
+import std::num::nat;
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import native::op::{ Native::takes, Native::gives };
+import native::code;
+import native::machine::flow;
+import native::machine::laid;
+import native::machine::convention;
+import native::machine::ins;
+import native::machine::words;
+import native::machine::know;
+import native::machine::calling;
+import native::machine::names;
+import native::machine::renamed;
+import native::machine::select::{ Native::settle };
+import native::machine::select;
+import native::machine::routine;
+import native::machine::landed;
+import native::machine::parts;
+import native::machine::program;
+import native::machine::selected;
+
+namespace Native {
+    // ## Lists of numbers
+
+    // The ones below `k` in `xs` are in `ys` too.
+    fn AmongBelow(k: ℕ, xs, ys: List<ℕ>) → Sort { ∀ i < k, within(i, xs) → within(i, ys) }
+
+    theorem in_rest(i, x: ℕ, xs: List<ℕ>, h: within(i, xs)): within(i, [x, ..xs]) {
+        rw(within);
+        match same(x, i) {
+            true => Refl(),
+            false => h,
+        }
+    }
+
+    theorem in_together_right(i: ℕ, xs, ys: List<ℕ>, h: within(i, ys)): within(i, together(xs, ys)) {
+        match xs {
+            [] => h,
+            [x, ..xs] with (ih) => {
+                rw(together);
+                match within(x, ys) {
+                    true => ih,
+                    false => in_rest(i, x, _, ih),
+                }
+            },
+        }
+    }
+
+    theorem in_together_left(i: ℕ, xs, ys: List<ℕ>, h: within(i, xs)): within(i, together(xs, ys)) {
+        match xs {
+            [] => impossible_ft(h),
+            [x, ..xs] with (ih) => {
+                rw(within) in h;
+                rw(together);
+                match is_: same(x, i) {
+                    true => match yes: within(x, ys) {
+                        true => { rw(same_sound(x, i, is_)) in yes; in_together_right(i, xs, ys, yes) },
+                        false => { rw(within, is_); Refl() },
+                    },
+                    false => {
+                        let later := ih(h);
+                        match within(x, ys) {
+                            true => later,
+                            false => in_rest(i, x, _, later),
+                        }
+                    },
+                }
+            },
+        }
+    }
+
+    theorem below_stays(k, i: ℕ, xs: List<ℕ>, small: i < k, h: within(i, xs)): within(i, only_below(k, xs)) {
+        below_out(k, i, xs, small).trans(h)
+    }
+
+    theorem below_was(k, i: ℕ, xs: List<ℕ>, small: i < k, h: within(i, only_below(k, xs))): within(i, xs) {
+        rw(below_out(k, i, xs, small)) in h;
+        h
+    }
+
+    theorem kept_small(
+        k, x, i: ℕ, xs: List<ℕ>,
+        low_: x < k,
+        ih: within(i, xs) → i < k,
+        h: within(i, [x, ..xs]),
+    ): i < k {
+        rw(within) in h;
+        match is_: same(x, i) {
+            true => { rw(-same_sound(x, i, is_)); low_ },
+            false => ih(h),
+        }
+    }
+
+    theorem not_leb(k, x: ℕ, h: leb(k, x) = false): x < k {
+        match below_or_ge(x, k) {
+            Inl(h) => h,
+            Inr(g) => match not_le_of_leb(k, x, h, g) {},
+        }
+    }
+
+    theorem below_small(k, i: ℕ, xs: List<ℕ>): within(i, only_below(k, xs)) → i < k {
+        match xs {
+            [] => λ h => impossible_ft(h),
+            [x, ..xs] with (ih) => λ h => {
+                rw(only_below) in h;
+                match small: leb(k, x) {
+                    true => ih(h),
+                    false => kept_small(k, x, i, only_below(k, xs), not_leb(k, x, small), ih, h),
+                }
+            },
+        }
+    }
+
+    theorem less_unless(i, k: ℕ, h: i < Succ(k), no: k = i → False): i < k { by omega }
+
+    theorem in_numbers(k, i: ℕ, h: i < k): within(i, numbers_below(k)) {
+        match k {
+            0 => match (by omega: False) {},
+            k + 1 with (ih) => {
+                rw(numbers_below, within);
+                match yes: same(k, i) {
+                    true => Refl(),
+                    false => ih(less_unless(i, k, h, λ e => { rw(-e, same_self(k)) in yes; impossible_tf(yes) })),
+                }
+            },
+        }
+    }
+
+    theorem all_within_of(xs, ys: List<ℕ>, h: (i: ℕ) → within(i, xs) → within(i, ys)): all_within(xs, ys) {
+        match xs {
+            [] => Refl(),
+            [x, ..xs] with (ih) =>
+                both_hold(_, _, h(x, way_true(_, _, _, same_self(x))), ih(λ i on => h(i, in_rest(i, x, xs, on)))),
+        }
+    }
+
+    theorem all_near_of(k: ℕ, xs, ys: List<ℕ>, h: AmongBelow(k, xs, ys)): all_near(k, xs, ys) {
+        match xs {
+            [] => Refl(),
+            [x, ..xs] with (ih) => {
+                have first: way(leb(k, x), true, within(x, ys)) := match below_or_ge(x, k) {
+                    Inl(small) => { rw(leb_false(k, x, small)); h(x, small, { rw(within, same_self(x)); Refl() }) },
+                    Inr(large) => { rw(leb_true(k, x, large)); Refl() },
+                };
+                both_hold(_, _, first, ih(λ i small on => h(i, small, in_rest(i, x, xs, on))))
+            },
+        }
+    }
+
+    theorem same_nats_right(xs: List<ℕ>): (ys: List<ℕ>) → same_nats(xs)(ys) = true → xs = ys {
+        match xs {
+            [] => λ ys => match ys {
+                [] => λ _ => Refl(),
+                [_, .._] => λ bad => impossible_ft(bad),
+            },
+            [x, ..xs] with (ih) => λ ys => match ys {
+                [] => λ bad => impossible_ft(bad),
+                [y, ..ys] => λ h => {
+                    let b := both_true(_, _, h);
+                    rw(same_sound(x, y, b.fst), ih(ys, b.snd));
+                    Refl()
+                },
+            },
+        }
+    }
+
+    theorem same_homes_right(a: Homes): (b: Homes) → same_homes(a)(b) = true → a = b {
+        match a {
+            [] => λ b => match b {
+                [] => λ _ => Refl(),
+                [_, .._] => λ bad => impossible_ft(bad),
+            },
+            [x, ..a] with (ih) => λ b => match b {
+                [] => λ bad => impossible_ft(bad),
+                [y, ..b] => λ h => {
+                    let p := both_true(_, _, h);
+                    let q := both_true(_, _, p.fst);
+                    let one: (x, y: Maybe) → (same_nats(x.near)(y.near) = true) × (same_nats(x.twins)(y.twins) = true) → x = y := λ x => match x {
+                        Maybe::mk(xn, xt) => λ y => match y {
+                            Maybe::mk(yn, yt) => λ q => {
+                                rw(same_nats_right(xn)(yn, q.fst), same_nats_right(xt)(yt, q.snd));
+                                Refl()
+                            },
+                        },
+                    };
+                    rw(one(x, y, q), ih(b, p.snd));
+                    Refl()
+                },
+            },
+        }
+    }
+
+    // ## Homes
+
+    // Of the first `m` buffers, `a` says no more than `b` does.
+    struct Less(k, m: ℕ, a, b: Homes) {
+        near: ∀ j < m, AmongBelow(k, nth_maybe(a)(j).near, nth_maybe(b)(j).near),
+        twins: ∀ j < m, AmongBelow(j, nth_maybe(a)(j).twins, nth_maybe(b)(j).twins),
+    }
+
+    theorem less_then(k, m: ℕ, a, b, c: Homes, h: Less(k, m, a, b), g: Less(k, m, b, c)): Less(k, m, a, c) {
+        Less::mk(λ j small i low_ on => g.near(j, small)(i, low_, h.near(j, small)(i, low_, on)), λ j small i low_ on => g.twins(j, small)(i, low_, h.twins(j, small)(i, low_, on)))
+    }
+
+    theorem less_self(k, m: ℕ, a: Homes): Less(k, m, a, a) { Less::mk(λ _ _ _ _ on => on, λ _ _ _ _ on => on) }
+
+    theorem below_nth(k: ℕ, a: Homes):
+        (j: ℕ) → nth_maybe(homes_below(k, a))(j) = Maybe::mk(only_below(k, nth_maybe(a)(j).near), nth_maybe(a)(j).twins)
+    {
+        match a {
+            [] => λ _ => Refl(),
+            [x, ..a] with (ih) => λ j => match j {
+                0 => Refl(),
+                j + 1 => ih(j),
+            },
+        }
+    }
+
+    // Only the numbers below `k` matter.
+    theorem less_below(k, k', m: ℕ, le: k <= k', a: Homes): Less(k, m, a, homes_below(k', a)) {
+        Less::mk(
+            λ j _ i low_ on => { rw(below_nth(k', a)(j)); below_stays(k', i, _, by omega, on) },
+            λ j _ i _ on => { rw(below_nth(k', a)(j)); on },
+        )
+    }
+
+    theorem joined_left(a: Homes):
+        (b: Homes)
+            → (j, i: ℕ)
+            → (within(i, nth_maybe(a)(j).near) → within(i, nth_maybe(joined_homes(a)(b))(j).near)) × (within(i, nth_maybe(a)(j).twins) → within(i, nth_maybe(joined_homes(a)(b))(j).twins))
+    {
+        match a {
+            [] => λ _ _ _ => (λ bad => impossible_ft(bad), λ bad => impossible_ft(bad)),
+            [x, ..a] with (ih) => λ b => match b {
+                [] => λ _ _ => (λ on => on, λ on => on),
+                [y, ..b] => λ j => match j {
+                    0 => λ i => (in_together_left(i, x.near, y.near), in_together_left(i, x.twins, y.twins)),
+                    j + 1 => ih(b, j),
+                },
+            },
+        }
+    }
+
+    theorem joined_right(a: Homes):
+        (b: Homes)
+            → (j, i: ℕ)
+            → (within(i, nth_maybe(b)(j).near) → within(i, nth_maybe(joined_homes(a)(b))(j).near)) × (within(i, nth_maybe(b)(j).twins) → within(i, nth_maybe(joined_homes(a)(b))(j).twins))
+    {
+        match a {
+            [] => λ _ _ _ => (λ on => on, λ on => on),
+            [x, ..a] with (ih) => λ b => match b {
+                [] => λ _ _ => (λ bad => impossible_ft(bad), λ bad => impossible_ft(bad)),
+                [y, ..b] => λ j => match j {
+                    0 => λ i => (in_together_right(i, x.near, y.near), in_together_right(i, x.twins, y.twins)),
+                    j + 1 => ih(b, j),
+                },
+            },
+        }
+    }
+
+    theorem less_left(k, m: ℕ, a, b: Homes): Less(k, m, a, joined_homes(a)(b)) {
+        Less::mk(λ j _ i _ => joined_left(a)(b, j, i).fst, λ j _ i _ => joined_left(a)(b, j, i).snd)
+    }
+
+    theorem less_right(k, m: ℕ, a, b: Homes): Less(k, m, b, joined_homes(a)(b)) {
+        Less::mk(λ j _ i _ => joined_right(a)(b, j, i).fst, λ j _ i _ => joined_right(a)(b, j, i).snd)
+    }
+
+    theorem any_nth(k, n: ℕ):
+        (q, j: ℕ) → j < n → nth_maybe(any_from(k, n)(q))(j) = Maybe::mk(numbers_below(k), numbers_below(q + j))
+    {
+        match n {
+            0 => λ _ j small => match (by omega: False) {},
+            n + 1 with (ih) => λ q j => match j {
+                0 => λ _ => { rw(any_from, nth_maybe, nothing_added(q)); Refl() },
+                j + 1 => λ small => { rw(any_from, nth_maybe, ih(Succ(q), j, by omega), place_after(q, j)); Refl() },
+            },
+        }
+    }
+
+    // `any_homes` allows everything.
+    theorem less_than_any(k, m: ℕ, a: Homes): Less(k, m, a, any_homes(k, m)) {
+        Less::mk(
+            λ j small i low_ _ => { rw(any_homes, any_nth(k, m)(0, j, small)); in_numbers(k, i, low_) },
+            λ j small i low_ _ => { rw(any_homes, any_nth(k, m)(0, j, small)); in_numbers(0 + j, i, by omega) },
+        )
+    }
+
+    // ## Names that allow what is sent
+
+    struct Allows(k: ℕ, to: Names, m: ℕ, a: Homes) {
+        near: ∀ j < m, AmongBelow(k, nth_maybe(a)(j).near, near_of(to, k + j)),
+        twins: ∀ j < m, ∀ p < j, within(p, nth_maybe(a)(j).twins) → meets(to, k + p, k + j),
+    }
+
+    theorem allows_less(
+        k: ℕ, to: Names, m: ℕ, a, b: Homes,
+        h: Less(k, m, a, b),
+        g: Allows(k, to, m, b),
+    ): Allows(k, to, m, a) {
+        Allows::mk(λ j small i low_ on => g.near(j, small)(i, low_, h.near(j, small)(i, low_, on)), λ j small p low_ on => g.twins(j, small)(p, low_, h.twins(j, small)(p, low_, on)))
+    }
+
+    theorem meets_other(names: Names, i, j: ℕ, h: within(i, near_of(names, j))): meets(names, i, j) {
+        rw(meets, h);
+        match same(i, j) {
+            true => Refl(),
+            false => match within(j, near_of(names, i)) {
+                true => Refl(),
+                false => Refl(),
+            },
+        }
+    }
+
+    theorem le_pred(a, b: ℕ, h: Succ(a) <= Succ(b)): a <= b { by omega }
+
+    theorem beyond(a: Homes): (j: ℕ) → a.len() <= j → nth_maybe(a)(j) = Maybe::mk([], []) {
+        match a {
+            [] => λ _ _ => Refl(),
+            [x, ..a] with (ih) => λ j => match j {
+                0 => λ le => match (by omega: False) {},
+                j + 1 => λ le => ih(j, by omega),
+            },
+        }
+    }
+
+    // The names of a label are made of what is known there.
+    theorem named_allows(k: ℕ, names: Names, a: Homes, m: ℕ): Allows(k, names_with(names, k, a), m, a) {
+        Allows::mk(
+            λ j _ i low_ on => match below_or_ge(j, a.len()) {
+                Inl(small) => { rw(named_new(k, a)(k, names, j, small)); in_left(i, _, _, on) },
+                Inr(after) => { rw(beyond(a)(j, after)) in on; impossible_ft(on) },
+            },
+            λ j _ p low_ on => match below_or_ge(j, a.len()) {
+                Inl(small) => meets_other(names_with(names, k, a), k + p, k + j, {
+                    rw(named_new(k, a)(k, names, j, small));
+                    in_right(k + p, _, _, in_shifted(k, p, _, on))
+                }),
+                Inr(after) => { rw(beyond(a)(j, after)) in on; impossible_ft(on) },
+            },
+        )
+    }
+
+    // ## What is sent
+
+    theorem in_either(i, p: ℕ, xs: List<ℕ>, c: Bool, h: within(i, xs)): within(i, way(c, [p, ..xs], xs)) {
+        match c {
+            true => in_rest(i, p, xs, h),
+            false => h,
+        }
+    }
+
+    theorem one_up(k, p: ℕ): k + Succ(p) = Succ(k + p) { by omega }
+
+    theorem sent_nth(names: Names, all, xs: List<ℕ>):
+        (q, j: ℕ)
+            → j < xs.len()
+            → nth_maybe(homes_sent(names, all, xs)(q))(j) = Maybe::mk(contacts(names, nth_place(xs)(j)), twins_of(names, nth_place(xs)(j), all)(0, q + j))
+    {
+        match xs {
+            [] => λ _ j small => match (by omega: False) {},
+            [x, ..xs] with (ih) => λ q j => match j {
+                0 => λ _ => { rw(homes_sent, nth_maybe, nth_place, nothing_added(q)); Refl() },
+                j + 1 => λ small => {
+                    rw(homes_sent, nth_maybe, nth_place, ih(Succ(q), j, by omega), place_after(q, j));
+                    Refl()
+                },
+            },
+        }
+    }
+
+    // If those before `x` that may be the same are known to be at the label, `x` may go there.
+    theorem twins_known_of(names, to: Names, x, k, q: ℕ, all: List<ℕ>):
+        (p, n: ℕ)
+            → ((i: ℕ) → within(i, twins_of(names, x, all)(p, n)) → meets(to, k + i, q))
+            → twins_known(names, to, x, q, all)(k + p, n) = true
+    {
+        match all {
+            [] => λ _ _ _ => Refl(),
+            [b, ..all] with (ih) => λ p n => match n {
+                0 => λ _ => Refl(),
+                n + 1 => λ h => {
+                    let more := twins_of(names, x, all)(Succ(p), n);
+                    have rest: twins_known(names, to, x, q, all)(Succ(k + p), n) = true := {
+                        rw(-one_up(k, p));
+                        ih(Succ(p), n, λ i is_ => h(i, in_either(i, p, more, meets(names, b, x), is_)))
+                    };
+                    rw(twins_known);
+                    rw(twins_of) in h;
+                    have first: way(meets(to, k + p, q), true, meets(names, b, x).not()) := match meets(names, b, x) {
+                        true => { rw(h(p, { rw(way, within, same_self(p)); Refl() })); Refl() },
+                        false => match meets(to, k + p, q) {
+                            true => Refl(),
+                            false => Refl(),
+                        },
+                    };
+                    both_hold(_, _, first, rest)
+                },
+            },
+        }
+    }
+
+    theorem fit_from(names, to: Names, k: ℕ, all, xs: List<ℕ>):
+        (j: ℕ)
+            → (∀ a < xs.len(), all_near(k, contacts(names, nth_place(xs)(a)), near_of(to, k + (j + a))) × (twins_known(names, to, nth_place(xs)(a), k + (j + a), all)(k, j + a) = true))
+            → names_fit(names, to, k, all, xs)(j) = true
+    {
+        match xs {
+            [] => λ _ _ => Refl(),
+            [x, ..xs] with (ih) => λ j h => {
+                have one := h(0, by omega);
+                rw(nothing_added(j)) in one;
+                have rest: names_fit(names, to, k, all, xs)(Succ(j)) = true :=
+                    ih(Succ(j), λ a small => {
+                        have ha := h(Succ(a), by omega);
+                        rw(-place_after(j, a)) in ha;
+                        ha
+                    });
+                rw(names_fit, one.fst, one.snd);
+                rest
+            },
+        }
+    }
+
+    theorem first_small(p, n: ℕ): p < p + Succ(n) { by omega }
+
+    theorem twin_small(names: Names, x: ℕ, all: List<ℕ>):
+        (p, n, i: ℕ) → within(i, twins_of(names, x, all)(p, n)) → i < p + n
+    {
+        match all {
+            [] => λ _ _ _ bad => impossible_ft(bad),
+            [b, ..all] with (ih) => λ p n i => match n {
+                0 => λ bad => impossible_ft(bad),
+                n + 1 => λ on => {
+                    rw(twins_of) in on;
+                    match meets(names, b, x) {
+                        true => {
+                            rw(way, within) in on;
+                            match is_: same(p, i) {
+                                true => { rw(-same_sound(p, i, is_)); by omega },
+                                false => {
+                                    have r := ih(Succ(p), n, i, on);
+                                    by omega
+                                },
+                            }
+                        },
+                        false => {
+                            have r := ih(Succ(p), n, i, on);
+                            by omega
+                        },
+                    }
+                },
+            },
+        }
+    }
+
+    // What is allowed fits.
+    theorem allowed_fits(
+        names, to: Names, k: ℕ, sent: List<ℕ>,
+        h: Allows(k, to, sent.len(), homes_sent(names, sent, sent)(0)),
+    ): names_fit(names, to, k, sent, sent)(0) = true {
+        fit_from(names, to, k, sent, sent)(0, λ a small => {
+            let x := nth_place(sent)(a);
+            let is_ := sent_nth(names, sent, sent)(0, a, small);
+            have near := h.near(a, small);
+            rw(is_) in near;
+            have tw := h.twins(a, small);
+            rw(is_) in tw;
+            rw(nothing_before(a));
+            (
+                all_near_of(k, _, _, near),
+                    {
+                        have tk: twins_known(names, to, x, k + a, sent)(k + 0, a) = true :=
+                            twins_known_of(names, to, x, k, k + a, sent)(0, a, λ i on => {
+                                rw(-nothing_before(a)) in on;
+                                tw(i, twin_small(names, x, sent)(0, a, i, on), on)
+                            });
+                        rw(nothing_added(k)) in tk;
+                        tk
+                    },
+            )
+        })
+    }
+}

@@ -1,0 +1,368 @@
+import std::core;
+import std::core::bool::{ impossible_ft, impossible_tf };
+import std::core::loop;
+import std::num::nat;
+import native::op::{ Native::takes, Native::gives };
+import native::machine::select::{ Native::settle };
+import self::homes;
+
+namespace Native {
+    // ## At each label
+
+    // `o` is what the translation says has changed on the way to a label, and `x` what `see`
+    // said. Numbers from `k` on are gone there.
+    fn Told(k: ℕ, o: Option<List<ℕ>>, x: Option<Exit>) → Sort {
+        match o {
+            None => Unit,
+            Some(ws) => match x {
+                None => False,
+                Some(x) => AmongBelow(k, ws, x.wrote),
+            },
+        }
+    }
+
+    // The label allows the buffers that `see` said go there.
+    fn Welcome(w: Way, m: ℕ, x: Option<Exit>) → Sort {
+        match x {
+            None => Unit,
+            Some(x) => Allows(w.next, w.names, m, x.homes),
+        }
+    }
+
+    theorem told_after(
+        k: ℕ, ws, vs: List<ℕ>,
+        h: AmongBelow(k, ws, vs),
+        o: Option<List<ℕ>>, x: Option<Exit>,
+        g: Told(k, o, x),
+    ): Told(k, mark_after(ws, o), exit_after(vs, x)) {
+        match o {
+            None => (),
+            Some(us) => match x {
+                None => g,
+                Some(x) => λ i small on => match in_one(i, ws, us, on) {
+                    Inl(one) => in_together_left(i, vs, x.wrote, h(i, small, one)),
+                    Inr(two) => in_together_right(i, vs, x.wrote, g(i, small, two)),
+                },
+            },
+        }
+    }
+
+    theorem told_below(
+        k, k': ℕ,
+        le: k <= k',
+        o: Option<List<ℕ>>, x: Option<Exit>,
+        g: Told(k', o, x),
+    ): Told(k, mark_below(k, o), exit_below(k, x)) {
+        match o {
+            None => (),
+            Some(ws) => match x {
+                None => g,
+                Some(x) =>
+                    λ i small on => below_stays(k, i, x.wrote, small, g(i, lt_of_lt_of_le(_, _, _, small, le), below_was(k, i, ws, small, on))),
+            },
+        }
+    }
+
+    theorem told_either(
+        k: ℕ, a, b: Option<List<ℕ>>, x, y: Option<Exit>,
+        h: Told(k, a, x),
+        g: Told(k, b, y),
+    ): Told(k, mark_either(a, b), exit_either(x, y)) {
+        match a {
+            None => match x {
+                None => g,
+                Some(x) => match b {
+                    None => (),
+                    Some(vs) => match y {
+                        None => match g {},
+                        Some(y) => λ i small on => in_together_right(i, x.wrote, y.wrote, g(i, small, on)),
+                    },
+                },
+            },
+            Some(us) => match x {
+                None => match h {},
+                Some(x) => match b {
+                    None => match y {
+                        None => h,
+                        Some(y) => λ i small on => in_together_left(i, x.wrote, y.wrote, h(i, small, on)),
+                    },
+                    Some(vs) => match y {
+                        None => match g {},
+                        Some(y) => λ i small on => match in_one(i, us, vs, on) {
+                            Inl(one) => in_together_left(i, x.wrote, y.wrote, h(i, small, one)),
+                            Inr(two) => in_together_right(i, x.wrote, y.wrote, g(i, small, two)),
+                        },
+                    },
+                },
+            },
+        }
+    }
+
+    theorem welcome_after(
+        w: Way, m: ℕ, ws: List<ℕ>, x: Option<Exit>,
+        h: Welcome(w, m, exit_after(ws, x)),
+    ): Welcome(w, m, x) {
+        match x {
+            None => (),
+            Some(x) => h,
+        }
+    }
+
+    theorem welcome_below(
+        w: Way, m, k: ℕ,
+        le: w.next <= k,
+        x: Option<Exit>,
+        h: Welcome(w, m, exit_below(k, x)),
+    ): Welcome(w, m, x) {
+        match x {
+            None => (),
+            Some(x) =>
+                allows_less(w.next, w.names, m, x.homes, homes_below(k, x.homes), less_below(w.next, k, m, le, x.homes), h),
+        }
+    }
+
+    theorem welcome_either(
+        w: Way, m: ℕ, x, y: Option<Exit>,
+        h: Welcome(w, m, exit_either(x, y)),
+    ): Welcome(w, m, x) × Welcome(w, m, y) {
+        match x {
+            None => ((), h),
+            Some(x) => match y {
+                None => (h, ()),
+                Some(y) =>
+                    (allows_less(w.next, w.names, m, x.homes, _, less_left(w.next, m, x.homes, y.homes), h), allows_less(w.next, w.names, m, y.homes, _, less_right(w.next, m, x.homes, y.homes), h)),
+            },
+        }
+    }
+
+    // ## Of all labels
+
+    theorem at_after(ws: List<ℕ>, ms: Marks):
+        (l: ℕ) → mark_at(marks_after(ws, ms))(l) = mark_after(ws, mark_at(ms)(l))
+    {
+        match ms {
+            [] => λ _ => Refl(),
+            [o, ..ms] with (ih) => λ l => match l {
+                0 => Refl(),
+                l + 1 => ih(l),
+            },
+        }
+    }
+
+    theorem at_below(k: ℕ, ms: Marks): (l: ℕ) → mark_at(marks_below(k, ms))(l) = mark_below(k, mark_at(ms)(l)) {
+        match ms {
+            [] => λ _ => Refl(),
+            [o, ..ms] with (ih) => λ l => match l {
+                0 => Refl(),
+                l + 1 => ih(l),
+            },
+        }
+    }
+
+    theorem either_none(o: Option<List<ℕ>>): mark_either(o, None) = o {
+        match o {
+            None => Refl(),
+            Some(_) => Refl(),
+        }
+    }
+
+    theorem at_either(as_: Marks):
+        (bs: Marks) → (l: ℕ) → mark_at(marks_either(as_)(bs))(l) = mark_either(mark_at(as_)(l), mark_at(bs)(l))
+    {
+        match as_ {
+            [] => λ _ _ => Refl(),
+            [a, ..more] with (ih) => λ bs => match bs {
+                [] => λ l => either_none(mark_at([a, ..more])(l)),
+                [b, ..bs] => λ l => match l {
+                    0 => Refl(),
+                    l + 1 => ih(bs, l),
+                },
+            },
+        }
+    }
+
+    theorem at_out(ms: Marks, l: ℕ): mark_at(marks_out(ms))(l) = mark_at(ms)(Succ(l)) {
+        match ms {
+            [] => Refl(),
+            [_, .._] => Refl(),
+        }
+    }
+
+    theorem exit_at_after(ws: List<ℕ>, xs: Seen):
+        (l: ℕ) → exit_to(seen_after(ws, xs))(l) = exit_after(ws, exit_to(xs)(l))
+    {
+        match xs {
+            [] => λ _ => Refl(),
+            [o, ..xs] with (ih) => λ l => match l {
+                0 => Refl(),
+                l + 1 => ih(l),
+            },
+        }
+    }
+
+    theorem exit_at_below(k: ℕ, xs: Seen): (l: ℕ) → exit_to(seen_below(k, xs))(l) = exit_below(k, exit_to(xs)(l)) {
+        match xs {
+            [] => λ _ => Refl(),
+            [o, ..xs] with (ih) => λ l => match l {
+                0 => Refl(),
+                l + 1 => ih(l),
+            },
+        }
+    }
+
+    theorem either_no_exit(x: Option<Exit>): exit_either(x, None) = x {
+        match x {
+            None => Refl(),
+            Some(_) => Refl(),
+        }
+    }
+
+    theorem exit_at_either(as_: Seen):
+        (bs: Seen) → (l: ℕ) → exit_to(seen_either(as_)(bs))(l) = exit_either(exit_to(as_)(l), exit_to(bs)(l))
+    {
+        match as_ {
+            [] => λ _ _ => Refl(),
+            [a, ..more] with (ih) => λ bs => match bs {
+                [] => λ l => either_no_exit(exit_to([a, ..more])(l)),
+                [b, ..bs] => λ l => match l {
+                    0 => Refl(),
+                    l + 1 => ih(bs, l),
+                },
+            },
+        }
+    }
+
+    theorem exit_at_out(xs: Seen, l: ℕ): exit_to(seen_out(xs))(l) = exit_to(xs)(Succ(l)) {
+        match xs {
+            [] => Refl(),
+            [_, .._] => Refl(),
+        }
+    }
+
+    // What a piece of code has to show: `ms` is told everywhere, if `ways` has room for `xs`.
+    fn AllTold(k: ℕ, ms: Marks, xs: Seen) → Sort { (l: ℕ) → Told(k, mark_at(ms)(l), exit_to(xs)(l)) }
+
+    fn AllWelcome(outs: Ways, ways: ℕ → Way, xs: Seen) → Sort {
+        (l: ℕ) → Welcome(ways(l), buffers_in(nth_way(outs)(l)), exit_to(xs)(l))
+    }
+
+    theorem all_told_after(
+        k: ℕ, ws, vs: List<ℕ>,
+        h: AmongBelow(k, ws, vs),
+        ms: Marks, xs: Seen,
+        g: AllTold(k, ms, xs),
+    ): AllTold(k, marks_after(ws, ms), seen_after(vs, xs)) {
+        λ l => { rw(at_after(ws, ms)(l), exit_at_after(vs, xs)(l)); told_after(k, ws, vs, h, _, _, g(l)) }
+    }
+
+    theorem all_told_below(
+        k, k': ℕ,
+        le: k <= k',
+        ms: Marks, xs: Seen,
+        g: AllTold(k', ms, xs),
+    ): AllTold(k, marks_below(k, ms), seen_below(k, xs)) {
+        λ l => { rw(at_below(k, ms)(l), exit_at_below(k, xs)(l)); told_below(k, k', le, _, _, g(l)) }
+    }
+
+    theorem all_told_either(
+        k: ℕ, as_, bs: Marks, xs, ys: Seen,
+        h: AllTold(k, as_, xs),
+        g: AllTold(k, bs, ys),
+    ): AllTold(k, marks_either(as_)(bs), seen_either(xs)(ys)) {
+        λ l => { rw(at_either(as_)(bs, l), exit_at_either(xs)(ys, l)); told_either(k, _, _, _, _, h(l), g(l)) }
+    }
+
+    theorem all_told_out(k: ℕ, ms: Marks, xs: Seen, h: AllTold(k, ms, xs)): AllTold(k, marks_out(ms), seen_out(xs)) {
+        λ l => { rw(at_out(ms, l), exit_at_out(xs, l)); h(Succ(l)) }
+    }
+
+    theorem all_welcome_after(
+        outs: Ways, ways: ℕ → Way, ws: List<ℕ>, xs: Seen,
+        h: AllWelcome(outs, ways, seen_after(ws, xs)),
+    ): AllWelcome(outs, ways, xs) {
+        λ l => {
+            have hl := h(l);
+            rw(exit_at_after(ws, xs)(l)) in hl;
+            welcome_after(ways(l), _, ws, _, hl)
+        }
+    }
+
+    theorem all_welcome_below(
+        outs: Ways, ways: ℕ → Way, k: ℕ,
+        le: (l: ℕ) → ways(l).next <= k,
+        xs: Seen,
+        h: AllWelcome(outs, ways, seen_below(k, xs)),
+    ): AllWelcome(outs, ways, xs) {
+        λ l => {
+            have hl := h(l);
+            rw(exit_at_below(k, xs)(l)) in hl;
+            welcome_below(ways(l), _, k, le(l), _, hl)
+        }
+    }
+
+    theorem all_welcome_either(
+        outs: Ways, ways: ℕ → Way, xs, ys: Seen,
+        h: AllWelcome(outs, ways, seen_either(xs)(ys)),
+    ): AllWelcome(outs, ways, xs) × AllWelcome(outs, ways, ys) {
+        let both := λ (l: ℕ) => {
+            have hl := h(l);
+            rw(exit_at_either(xs)(ys, l)) in hl;
+            welcome_either(ways(l), _, _, _, hl)
+        };
+        (λ l => both(l).fst, λ l => both(l).snd)
+    }
+
+    // The label of a block or loop comes before the others.
+    theorem all_welcome_in(
+        outs: Ways, ways: ℕ → Way, us: List<Ty>, w: Way, xs: Seen,
+        h: Welcome(w, buffers_in(us), exit_to(xs)(0)),
+        g: AllWelcome(outs, ways, seen_out(xs)),
+    ): AllWelcome([us, ..outs], with_way(w, ways), xs) {
+        λ l => match l {
+            0 => h,
+            l + 1 => {
+                have gl := g(l);
+                rw(exit_at_out(xs, l)) in gl;
+                gl
+            },
+        }
+    }
+
+    // ## Jumps
+
+    theorem only_told(k: ℕ, homes: Homes, l: ℕ): AllTold(k, mark_only(l), seen_only(l, homes)) {
+        match l {
+            0 => λ j => match j {
+                0 => λ _ _ bad => impossible_ft(bad),
+                _ + 1 => (),
+            },
+            l + 1 with (ih) => λ j => match j {
+                0 => (),
+                j + 1 => ih(j),
+            },
+        }
+    }
+
+    theorem exit_there(homes: Homes, l: ℕ): exit_to(seen_only(l, homes))(l) = Some(Exit::mk(homes, [])) {
+        match l {
+            0 => Refl(),
+            l + 1 with (ih) => ih,
+        }
+    }
+
+    // Going to a label that has room for what is sent.
+    theorem go_agrees(
+        { outs: Ways }, names: Names, us: List<Ty>, l: In<List<Ty>>(outs, us), at_: ℕ → Desc, ways: ℕ → Way, n, k: ℕ,
+        h: AllWelcome(outs, ways, seen_only(label_number(l), homes_sent(names, sent_areas(us)(at_), sent_areas(us)(at_))(0))),
+    ):
+        go_to(names, us, l, at_, ways(label_number(l)), n).fits × AllTold(k, go_to(names, us, l, at_, ways(label_number(l)), n).wrote, seen_only(label_number(l), homes_sent(names, sent_areas(us)(at_), sent_areas(us)(at_))(0)))
+    {
+        let sent := sent_areas(us)(at_);
+        let w := ways(label_number(l));
+        let homes := homes_sent(names, sent, sent)(0);
+        have there := h(label_number(l));
+        rw(exit_there(homes, label_number(l)), label_way(l)) in there;
+        have room: Allows(w.next, w.names, sent.len(), homes) := { rw(sent_len(us)(at_)); there };
+        (allowed_fits(names, w.names, w.next, sent, room), only_told(k, homes, label_number(l)))
+    }
+}
