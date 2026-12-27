@@ -144,7 +144,7 @@ namespace Holds({ n, homes: u64 }, { room: Nat }, { r: Rows(n) }) {
             h.shows,
             { rw(whole, used, none); fits },
             λ a => {
-                rw(whole, entries, h.means, FinMap::get_empty(a), std::memory::moving::Option::or_none(_));
+                rw(whole, entries, h.means, FinMap::get_empty(a), Option::or_none(_));
                 FinMap::get_of(old.table.entries().plain(), a).symm.trans(cong(λ (m: FinMap<u64, u64>) => m.get(a), _, _, old.means))
             },
         );

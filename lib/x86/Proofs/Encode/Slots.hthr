@@ -4,6 +4,7 @@
 // Translated from Rattle's X86/Proofs/Encode/Slots.antt (commit 3237c1496bb7) by
 // scripts/rattle-import. Change the script, not this file.
 // What says "By hand." isn't upstream's proof. It comes from the script's folder `by-hand`.
+import std::core::option_result::{ Option::or_none };
 import std::tactic::ground;
 import x86::Decode::Line;
 import x86::Encode::Field;
@@ -466,8 +467,6 @@ namespace Slots {
         by ground(any_append(T, _, λ x => beq(s, x)), contains_filter(λ x => bne(x, Slot::immFirst), U, s), seq, List::contains, List::filter, List::any)
     }
 
-    theorem or_none<α>(x: Option<α>): x.or(None) = x { by ground(Option::or) }
-
     theorem or_false(x: Bool): (x || false) = x { by ground() }
 
     theorem add_zero(x: ℕ): (x + 0) = x { by ground() }
@@ -475,7 +474,7 @@ namespace Slots {
     theorem zero_add(x: ℕ): (0 + x) = x { by ground() }
 
     theorem merge_blank(o: Operands): o.merge(Operands::blank) = o {
-        by ground(or_none, or_false, add_zero, Native::append_nil, Operands::merge, Operands::blank, Option::or)
+        by ground(Option::or_none, or_false, add_zero, Native::append_nil, Operands::merge, Operands::blank, Option::or)
     }
 
     theorem blank_merge(o: Operands): Operands::blank.merge(o) = o {

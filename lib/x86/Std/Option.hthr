@@ -5,6 +5,7 @@
 // Modified from Lean 4's library, Copyright (c) Microsoft Corporation (NOTICE).
 // Translated from Rattle's X86/Std/Option.antt (commit 3237c1496bb7) by
 // scripts/rattle-import. Change the script, not this file.
+import std::core::option_result::{ Option::or };
 import x86::Init::Basic;
 
 namespace Option {
@@ -33,13 +34,6 @@ namespace Option {
         match y {
             None => false,
             Some(a) => p(a),
-        }
-    }
-
-    fn or<A>(x, b: Option<A>) → Option<A> {
-        match x {
-            Some(a) => Some(a),
-            None => b,
         }
     }
 

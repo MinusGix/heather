@@ -1,17 +1,10 @@
 // Lists of keys with values. `xs.lookup(k)` finds the first value for `k`, and
 // `put` changes it and keeps the keys in order. Finite maps are such lists.
 export import self::distinct;
+export import std::core::option_result::{ Option::or, Option::or_none };
 import std::core::condition;
 import std::core::loop;
 import std::tactic::ground;
-
-// The first of the two that is there.
-fn Option::or<A>(o, other: Option<A>) → Option<A> {
-    match o {
-        None => other,
-        Some(v) => Some(v),
-    }
-}
 
 theorem Option::cases<A>(o: Option<A>): o = None ∨ (∃ a: A, o = Some(a)) {
     match o {
@@ -39,13 +32,6 @@ theorem Option::of_map_none<A, B>({ o: Option<A> }, { f: A → B }, h: o.map(f) 
     match o {
         None => Refl(),
         Some(a) => Option::none_ne_some(f(a), h, _),
-    }
-}
-
-theorem Option::or_none<A>(o: Option<A>): o.or(None) = o {
-    match o {
-        None => Refl(),
-        Some(_) => Refl(),
     }
 }
 

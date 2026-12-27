@@ -219,6 +219,21 @@ theorem Option::zip_some_iff<A, B>({ oa: Option<A> }, { ob: Option<B> }, { a: A 
     ⟨Option::zip_split, λ ⟨ha, hb⟩ => by rw(ha, hb)⟩
 }
 
+// The first of the two that is there.
+fn Option::or<A>(o, other: Option<A>) → Option<A> {
+    match o {
+        None => other,
+        Some(v) => Some(v),
+    }
+}
+
+theorem Option::or_none<A>(o: Option<A>): o.or(None) = o {
+    match o {
+        None => Refl(),
+        Some(_) => Refl(),
+    }
+}
+
 theorem Option::zip_none_iff<A, B>({ oa: Option<A> }, { ob: Option<B> }):
     Option::zip(oa, ob) = None ↔ oa = None ∨ ob = None
 {

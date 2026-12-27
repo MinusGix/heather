@@ -52,13 +52,6 @@ theorem List::plain_append<K, V>(es, fs: List<(ℕ × K) × V>): (es ++ fs).plai
     map_append(es, fs, _)
 }
 
-theorem Option::or_none<A>(a: Option<A>): a.or(None) = a {
-    match a {
-        None => Refl(),
-        Some(_) => Refl(),
-    }
-}
-
 theorem Option::or_assoc<A>(a, b, c: Option<A>): a.or(b).or(c) = a.or(b.or(c)) {
     match a {
         None => Refl(),

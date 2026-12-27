@@ -494,16 +494,9 @@ namespace Eytzinger<A: Compare> {
         )
     }
 
-    theorem or_none<B>(o: Option<B>): o.or(None) = o {
-        match o {
-            None => Refl(),
-            Some(_) => Refl(),
-        }
-    }
-
     // Both read the list in order, only the search is quicker.
     theorem at_least_eq(t: Eytzinger<A>, x: A): t.at_least(x) = t.in_order().first_at_least(x) {
-        search_first(t.items, x, 0, None, in_order_sorted(t)).trans(or_none(_))
+        search_first(t.items, x, 0, None, in_order_sorted(t)).trans(Option::or_none(_))
     }
 
     // The item that `at_least` finds is there, isn't below `x`, and is the smallest such.
