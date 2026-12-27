@@ -28,6 +28,7 @@ import std::word;
 import std::num::nat;
 import std::data::bitvec::core;
 import std::data::list::list;
+import std::data::list::mem::{ List::all, List::any };
 import std::memory::space;
 import std::world::thing;
 import self::outside;
@@ -54,7 +55,7 @@ namespace Native {
         }
     }
 
-    fn all_plain(us: List<Ty>) → Bool { us.foldr(λ u rest => is_plain(u) && rest, true) }
+    fn all_plain(us: List<Ty>) → Bool { us.all(is_plain) }
 
     // Words, and a buffer of such items at the end if there is one.
     fn words_then(item: Width, us: List<Ty>) → Bool {
@@ -72,7 +73,7 @@ namespace Native {
         }
     }
 
-    fn all_ways(item: Width, ways: Ways) → Bool { ways.foldr(λ us rest => words_then(item, us) && rest, true) }
+    fn all_ways(item: Width, ways: Ways) → Bool { ways.all(words_then(item)) }
 
     // The memory in place of the buffer.
     fn way_out(us: List<Ty>) → List<Ty> {
@@ -101,16 +102,13 @@ namespace Native {
     fn ways_in(item: Width, ways: Ways) → Ways { ways.map(way_in(item)) }
 
     fn has_words(us: List<Ty>) → Bool {
-        us.foldr(
-            λ u rest => match u {
-                buffer(_) => true,
-                _ => rest,
-            },
-            false,
-        )
+        us.any(λ u => match u {
+            buffer(_) => true,
+            _ => false,
+        })
     }
 
-    fn gives_words(ways: Ways) → Bool { ways.foldr(λ us rest => has_words(us) || rest, false) }
+    fn gives_words(ways: Ways) → Bool { ways.any(has_words) }
 
     // Each width has names of its own for its entrances. Those of routines are below 2^64.
     fn door_of(item: Width) → ℕ {
