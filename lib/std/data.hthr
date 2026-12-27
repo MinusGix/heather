@@ -122,7 +122,7 @@ fn table_sample() → SwissTable {
     SwissTable::with_log_groups(0).set(2, 3, Inr<SwissTable::with_log_groups(0).Has(2), 0 < 7>(small_zero(6)))
 }
 
-fn table_set() → Bool { same(lookup_option_payload(0, table_sample().view(2)), 3) }
+fn table_set() → Bool { same(table_sample().view(2).unwrap_or(0), 3) }
 
 fn table_delete() → Bool { table_sample().remove(2).has(2) }
 
@@ -143,7 +143,7 @@ fn table_scan_hit() → Bool {
 
 fn table_scan_miss() → Bool { same(SwissTable::scan_group([], 0, CtrlWord::empty(), 2, 5, 8), 8) }
 
-fn table_walk() → Bool { same(triangular_group(4, 3, 3), 1) }
+fn table_walk() → Bool { same(Probe::triangular_group(4, 3, 3), 1) }
 
 theorem single_group(g: ℕ, h: g < 1): 0 = g { by omega }
 
@@ -154,7 +154,7 @@ fn single_probe() → Probe(0) {
 theorem small_tag(): 2 < 128 { by omega }
 
 theorem single_laws(): ProbeLaws(0, single_probe()) {
-    ProbeLaws::mk(λ (k: ℕ) => small_tag, λ (k, i, j: ℕ, h: i < 1, q: j < 1, eq: 0 = 0) => data_chain(backward(single_group(i, h)), single_group(j, q)))
+    ProbeLaws::mk(λ _ => small_tag, λ _ _ _ _ _ _ => by omega)
 }
 
 fn table_physical() → Bool {
