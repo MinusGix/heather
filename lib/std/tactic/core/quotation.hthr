@@ -35,7 +35,7 @@ struct Captures {
 fn find_capture(xs: List<Capture>, name: ℕ) → Option<ℕ> {
     match xs {
         [] => None,
-        [x, ..t] with (ih) => choose(same(x.name, name), Some(x.value), ih),
+        [x, ..t] with (ih) => Bool::select(same(x.name, name), Some(x.value), ih),
     }
 }
 
@@ -84,7 +84,7 @@ fn capture_at(host: QuoteHost, m: Captures, name: ℕ, subject: QuoteSubject) �
             true => Some(m),
             false => match subject {
                 QuoteFrozen(_, _, _) => None,
-                QuoteLive(_) => choose(host.same_root(prev, h), Some(m), None<Captures>),
+                QuoteLive(_) => Bool::select(host.same_root(prev, h), Some(m), None<Captures>),
             },
         },
     }
@@ -194,7 +194,7 @@ fn literal_is(h: SHead, n: ℕ) → Bool {
 }
 
 fn q_nat(n: ℕ) → QuotedPattern {
-    QuotedPattern::mk(λ (host: QuoteHost, x: QuoteSubject, m: Captures) => then_checked(shape(host, x), λ (v: QuoteShape) => Accepted(choose(literal_is(v.head, n), Some(m), None<Captures>))))
+    QuotedPattern::mk(λ (host: QuoteHost, x: QuoteSubject, m: Captures) => then_checked(shape(host, x), λ (v: QuoteShape) => Accepted(Bool::select(literal_is(v.head, n), Some(m), None<Captures>))))
 }
 
 fn q_sequence<A>(xs: List<Checked<A>>) → Checked<List<A>> {
@@ -225,7 +225,7 @@ fn q_args(host: QuoteHost, ps: List<QuotedPattern>, args: List<QuoteSubject>, m:
 }
 
 fn q_shape(test: SHead → Bool, ps: List<QuotedPattern>) → QuotedPattern {
-    QuotedPattern::mk(λ (host: QuoteHost, x: QuoteSubject, m: Captures) => then_checked(shape(host, x), λ (v: QuoteShape) => choose(test(v.head), q_args(host, ps, v.args, m), Accepted(None<Captures>))))
+    QuotedPattern::mk(λ (host: QuoteHost, x: QuoteSubject, m: Captures) => then_checked(shape(host, x), λ (v: QuoteShape) => Bool::select(test(v.head), q_args(host, ps, v.args, m), Accepted(None<Captures>))))
 }
 
 fn q_eq(left, right: QuotedPattern) → QuotedPattern { q_shape(is_equation, [left, right]) }
@@ -271,7 +271,7 @@ fn callable(h: SHead) → Bool {
 }
 
 fn q_head(name: ℕ, ps: List<QuotedPattern>) → QuotedPattern {
-    QuotedPattern::mk(λ (host: QuoteHost, x: QuoteSubject, m: Captures) => then_checked(shape(host, x), λ (v: QuoteShape) => match both(callable(v.head), same(v.args.len(), ps.len())) {
+    QuotedPattern::mk(λ (host: QuoteHost, x: QuoteSubject, m: Captures) => then_checked(shape(host, x), λ (v: QuoteShape) => match Bool::and(callable(v.head), same(v.args.len(), ps.len())) {
         false => Accepted(None<Captures>),
         true => then_checked(live_spine(host, x), λ (o: Option<Spine>) => match o {
             None => Accepted(None<Captures>),

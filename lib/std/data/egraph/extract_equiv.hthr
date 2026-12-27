@@ -73,11 +73,11 @@ theorem EGraph::propagate_fallback<Op, R>(
 {
     match fuel generalizing (ids, t, visits) {
         0 => match ids {
-            [] => λ (h: false = true) => impossible(h),
+            [] => λ (h: false = true) => impossible_ft(h),
             [i, ..rest] => λ (h: true = true) => Refl(),
         },
         k + 1 with (ih) => match ids {
-            [] => λ (h: false = true) => impossible(h),
+            [] => λ (h: false = true) => impossible_ft(h),
             [i, ..rest] => {
                 let wave := [i, ..rest];
                 let next := EGraph::extract_round(wave, b, w, t, t);

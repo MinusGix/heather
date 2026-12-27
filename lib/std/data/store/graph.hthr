@@ -39,7 +39,7 @@ namespace Store {
     fn slot_get<V>(slot: Option<ℕ × V>, g: ℕ) → Option<V> {
         match slot {
             None => None,
-            Some(p) => choose(same(p.fst, g), Some(p.snd), None),
+            Some(p) => Bool::select(same(p.fst, g), Some(p.snd), None),
         }
     }
 
@@ -113,7 +113,7 @@ namespace Store {
     }
 
     theorem slot_bump_get_bool(p: ℕ × GraphNode, n: GraphNode, b: Bool):
-        choose(b, Some(p.snd), None) = Some(n) → choose(b, Some(bumped(p.snd)), None) = Some(bumped(n))
+        Bool::select(b, Some(p.snd), None) = Some(n) → Bool::select(b, Some(bumped(p.snd)), None) = Some(bumped(n))
     {
         match b {
             false => λ h => Option::none_ne_some(n, h, _),
@@ -216,7 +216,7 @@ namespace Store {
     }
 
     fn bump_checked_by(s: Store<GraphNode>, k: Key, c: Bool, e: s.check(k) = c) → Store<GraphNode> {
-        choose(c, Store::mk(s.slots.update(k.index, bump_slot)), s)
+        Bool::select(c, Store::mk(s.slots.update(k.index, bump_slot)), s)
     }
 
     fn bump_checked(s: Store<GraphNode>, k: Key) → Store<GraphNode> { s.bump_checked_by(k, s.check(k), Refl()) }
@@ -224,7 +224,7 @@ namespace Store {
     theorem bump_checked_by_valid(
         s: Store<GraphNode>, k: Key, valid: s.check(k), c: Bool, e: s.check(k) = c,
     ): s.bump_checked_by(k, c, e) = s.bump(k, valid) {
-        cong(λ (b: Bool) => choose(b, s.bump(k, valid), s), c, true, e.symm.trans(valid))
+        cong(λ (b: Bool) => Bool::select(b, s.bump(k, valid), s), c, true, e.symm.trans(valid))
     }
 
     theorem bump_checked_valid(s: Store<GraphNode>, k: Key, valid: s.check(k)): s.bump_checked(k) = s.bump(k, valid) {
@@ -236,7 +236,7 @@ namespace Store {
         invalid: ¬s.check(k),
         c: Bool, e: s.check(k) = c,
     ): s.bump_checked_by(k, c, e) = s {
-        cong(λ (b: Bool) => choose(b, Store::mk(s.slots.update(k.index, bump_slot)), s), c, false, e.symm.trans(force_false(s.check(k), invalid)))
+        cong(λ (b: Bool) => Bool::select(b, Store::mk(s.slots.update(k.index, bump_slot)), s), c, false, e.symm.trans(Bool::eq_false_of_not_true(s.check(k), invalid)))
     }
 
     theorem bump_checked_invalid(s: Store<GraphNode>, k: Key, invalid: ¬s.check(k)): s.bump_checked(k) = s {

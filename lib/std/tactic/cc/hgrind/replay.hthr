@@ -164,7 +164,7 @@ fn replay_projection(h: ReplayHost, r: HGRefs, x: HGExpr, name: List<ℕ>, pf: H
 
 fn ordinary_app(n: HGNode) → Bool {
     match n.origin {
-        plain => neg(n.has_hidden),
+        plain => Bool::not(n.has_hidden),
         _ => false,
     }
 }
@@ -195,7 +195,7 @@ fn replay_ordinary(r: HGRefs, s: List<EngineSNode>, g: CCGraph, step: ReplayStep
                         Some(l) => match step(ar, br) {
                             None => None,
                             Some(p) =>
-                                Some(r.mk_congr_arg(choose(successor_head(s, a), href(r.ba.eq_succ_fn), graph_expr(l.expr)), p)),
+                                Some(r.mk_congr_arg(Bool::select(successor_head(s, a), href(r.ba.eq_succ_fn), graph_expr(l.expr)), p)),
                         },
                     },
                 },
@@ -233,7 +233,7 @@ fn replay_spines(
             [] => None,
             [i, ..xs] => match b.args {
                 [] => None,
-                [j, ..ys] => match both(same(xs.len(), u.args.len()), same(ys.len(), v.args.len())) {
+                [j, ..ys] => match Bool::and(same(xs.len(), u.args.len()), same(ys.len(), v.args.len())) {
                     false => run(a.args, b.args, None),
                     true => {
                         let x := cc_of_snap(g, i);
@@ -354,7 +354,7 @@ fn replay_cong(h: ReplayHost, r: HGRefs, s: List<EngineSNode>, g: CCGraph, step:
                 match h.eq(x, y) {
                     true =>
                         Some(EngineApp(EngineApp(EngineApp(EngineApp(href(r.ba.hg_defeq_eq), EngineBlank), x), y), r.mk_refl(x))),
-                    false => match both(ordinary_app(a), ordinary_app(b)) {
+                    false => match Bool::and(ordinary_app(a), ordinary_app(b)) {
                         true => replay_ordinary(r, s, g, step, a, b),
                         false => replay_special(h, r, s, g, step, a, b),
                     },
@@ -401,7 +401,7 @@ fn replay_edge_forward(
     };
     match result {
         None => None,
-        Some(p) => Some(choose(same(e.dir, 0), p, r.mk_sym(p))),
+        Some(p) => Some(Bool::select(same(e.dir, 0), p, r.mk_sym(p))),
     }
 }
 
@@ -418,7 +418,7 @@ fn replay_path(
         [st, ..t] with (ih) => match replay_edge_forward(h, r, s, g, step, st.edge) {
             None => None,
             Some(p) => {
-                let q := choose(st.fwd, p, r.mk_sym(p));
+                let q := Bool::select(st.fwd, p, r.mk_sym(p));
                 match t {
                     [] => Some(q),
                     [_, .._] => match ih {
@@ -447,7 +447,7 @@ fn replay_eq(
     src, dst, depth: ℕ,
 ) → Option<HGExpr> {
     match depth generalizing (src, dst) {
-        0 => choose(same(src, dst), replay_self(r, g, src), None),
+        0 => Bool::select(same(src, dst), replay_self(r, g, src), None),
         d + 1 with (ih) => match same(src, dst) {
             true => replay_self(r, g, src),
             false => match find_path(edges, src, dst, [src], 1 + edges.len()) {
@@ -461,11 +461,11 @@ fn replay_eq(
 fn common_head(h: ReplayHost, x, y: EngineSHead) → Option<HGExpr> {
     match x {
         EngineSLocal(a) => match y {
-            EngineSLocal(b) => choose(same(a, b), Some(h.local(a)), None),
+            EngineSLocal(b) => Bool::select(same(a, b), Some(h.local(a)), None),
             _ => None,
         },
         EngineSGlobal(a, _) => match y {
-            EngineSGlobal(b, _) => choose(same(a, b), Some(HGGlobal(a)), None),
+            EngineSGlobal(b, _) => Bool::select(same(a, b), Some(HGGlobal(a)), None),
             _ => None,
         },
         _ => None,

@@ -8,7 +8,8 @@ namespace CDCL {
     // The caller supplies the variable count. Validate even if it was too small.
     fn validate_model(cs: List<List<ℕ>>, r: CDResult<Bool, Bool>) → CDResult<Bool, Bool> {
         match r {
-            CDModel(s) => choose(all_true(cs, λ (i: ℕ) => s.now.values(i).unwrap_or(false)), r, CDError<Bool, Bool>),
+            CDModel(s) =>
+                Bool::select(all_true(cs, λ (i: ℕ) => s.now.values(i).unwrap_or(false)), r, CDError<Bool, Bool>),
             CDContinue(_) => r,
             CDLimit(_) => r,
             CDUnsat(_) => r,

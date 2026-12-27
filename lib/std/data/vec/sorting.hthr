@@ -157,7 +157,7 @@ namespace Sorted {
 // A filter selecting a single equivalence class observes no reordering.
 fn FilterChain<A>(r: A → A → Sort, p: A → Bool) → Sort { (a: A) → (b: A) → (p(a)) → (p(b)) → r(a, b) }
 
-fn filter_step<A>(b: Bool, x: A, t: List<A>) → List<A> { choose(b, [x, ..t], t) }
+fn filter_step<A>(b: Bool, x: A, t: List<A>) → List<A> { Bool::select(b, [x, ..t], t) }
 
 theorem filter_step_swap<A>(a, b: Bool, x, y: A, t: List<A>):
     (a = true → b = true → False) → filter_step(a, x, filter_step(b, y, t)) = filter_step(b, y, filter_step(a, x, t))

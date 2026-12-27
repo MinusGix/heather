@@ -29,7 +29,7 @@ namespace Automaton {
                 _ => by ground(here),
             },
             [first, ..states] => λ rows right i rules here => match rows {
-                [] => impossible(right),
+                [] => impossible_ft(right),
                 [row, ..rows] => {
                     have ⟨one, later⟩ := Bool::and_true_iff(_, _).mp(right);
                     match i {
@@ -71,7 +71,7 @@ namespace Automaton {
                 _ => by ground(here),
             },
             [first, ..groups] => match line {
-                [] => impossible(fits),
+                [] => impossible_ft(fits),
                 [to, ..line] => {
                     have ⟨one, later⟩ := Bool::and_true_iff(_, _).mp(fits);
                     match k {
@@ -109,14 +109,14 @@ namespace Automaton {
             List::all_iff.mp(columns_are_right, a, nth_mem(_, a, a, List::nth_tabulate(149, λ a => a, a, small)));
         rw(column_is_right) in right;
         match first: Automaton::letters.get(a) {
-            None => impossible(right),
+            None => impossible_ft(right),
             Some(c) => match second: column.get(a) {
-                None => impossible(right),
+                None => impossible_ft(right),
                 Some(k) => {
                     have ⟨inside, some⟩ := Bool::and_true_iff(_, _).mp(right);
                     have inside: k.to_nat() < 64 := std::num::nat::le_of_leb(_, _, inside);
                     match third: columns.get(k.to_nat()) {
-                        None => impossible(some),
+                        None => impossible_ft(some),
                         Some(letters) => {
                             have ⟨d, there, same⟩ := List::any_iff.mp(some);
                             rw(std::num::nat::same_sound(d, c, same)) in there;
@@ -311,7 +311,7 @@ namespace Automaton {
                 _ => by ground(here),
             },
             [_, ..all] => match rules {
-                [] => impossible(fit),
+                [] => impossible_ft(fit),
                 [rule, ..rules] => {
                     have ⟨one, later⟩ := Bool::and_true_iff(_, _).mp(fit);
                     match i {
@@ -404,7 +404,7 @@ namespace Automaton {
         have right := first_is(a.to_nat(), small);
         rw(first_is_right, letter) in right;
         match there: first.get(a.to_nat()) {
-            None => impossible(right),
+            None => impossible_ft(right),
             Some(to) => {
                 have ⟨known, same⟩ := Bool::and_true_iff(_, _).mp(right);
                 have ⟨low, goes⟩ := Bool::and_true_iff(_, _).mp(known);

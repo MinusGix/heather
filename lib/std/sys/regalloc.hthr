@@ -263,7 +263,7 @@ theorem filter_split<A>(xs: List<A>, p: A → Bool): Perm(A, xs.filter(λ x => !
     match xs {
         [] => PNil,
         [x, ..t] with (ih) => {
-            have goal: (∀ b: Bool, Perm(A, choose(! b, [x, ..t.filter(λ x => ! p(x))], t.filter(λ x => ! p(x))) ++ choose(b, [x, ..t.filter(p)], t.filter(p)), [x, ..t])) := λ b => match b {
+            have goal: (∀ b: Bool, Perm(A, Bool::select(! b, [x, ..t.filter(λ x => ! p(x))], t.filter(λ x => ! p(x))) ++ Bool::select(b, [x, ..t.filter(p)], t.filter(p)), [x, ..t])) := λ b => match b {
                 true => PTrans(_, _, _, perm_sym(_, _, perm_middle(x, _, _)), PCons(x, _, _, ih)),
                 false => PCons(x, _, _, ih),
             };

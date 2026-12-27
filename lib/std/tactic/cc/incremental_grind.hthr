@@ -20,7 +20,7 @@ namespace IncGrind {
 
     fn given(u: IncrementalCC<ProofEdge>, h: HGEq, i: ℕ) → Option<IncrementalCC<ProofEdge>> {
         let f := u.forest.current.forest;
-        match both(f.inside(h.lhs), f.inside(h.rhs)) {
+        match Bool::and(f.inside(h.lhs), f.inside(h.rhs)) {
             false => None,
             true => Some(u.union(h.lhs, h.rhs, ProofEdge::mk(h.lhs, h.rhs, 1, i, 0, 0))),
         }

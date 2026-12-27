@@ -66,7 +66,7 @@ fn elab_name(env: ElabEnv, s: LocalScope, n: List<ℕ>) → Option<Expr> {
 }
 
 fn is_primitive(env: ElabEnv, s: LocalScope, n, spelling: List<ℕ>) → Bool {
-    both(text_eq(n, spelling), resolve_name(env, s, n).is_none())
+    Bool::and(text_eq(n, spelling), resolve_name(env, s, n).is_none())
 }
 
 fn term_type(env: ElabEnv, s: LocalScope, e: Expr) → Option<Expr> {
@@ -141,9 +141,9 @@ fn elab_unary(env: ElabEnv, s: LocalScope, n: List<ℕ>, x: STerm, go: TermStep)
                 Some(a) => term_type(env, s, a).map(λ (t: Expr) => ERefl(t, a)),
                 None => None,
             },
-            false => match either(is_primitive(env, s, n, spelling_pi()), is_primitive(env, s, n, spelling_sigma())) {
+            false => match Bool::or(is_primitive(env, s, n, spelling_pi()), is_primitive(env, s, n, spelling_sigma())) {
                 true => match go(s, x, None) {
-                    Some(Lam(a, b)) => Some(choose(text_eq(n, spelling_pi()), Pi(a, b), Sigma(a, b))),
+                    Some(Lam(a, b)) => Some(Bool::select(text_eq(n, spelling_pi()), Pi(a, b), Sigma(a, b))),
                     _ => None,
                 },
                 false => elab_squash_op(env, s, n, x, go),
@@ -191,7 +191,7 @@ fn elab_binder(s: LocalScope, n: List<ℕ>, a, b: STerm, goal: Option<Expr>, lam
             Some(Pi(_, u)) => Some(u),
             _ => None,
         }) {
-            Some(e) => Some(choose(lam, Lam(t, e), Pi(t, e))),
+            Some(e) => Some(Bool::select(lam, Lam(t, e), Pi(t, e))),
             None => None,
         },
         None => None,

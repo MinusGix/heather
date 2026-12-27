@@ -25,7 +25,7 @@ fn accumulator_example(generalize: Bool) → SDecl {
     let a := SName([65]);
     let x := SName([120]);
     let params := SGeneric([65], SField([120], STypeArg(SName([76]), a), SField([121], a, SEnd)));
-    let major := choose(generalize, SGeneral(x, SField([121], SEnd, SEnd)), x);
+    let major := Bool::select(generalize, SGeneral(x, SField([121], SEnd, SEnd)), x);
     let h := SName([104]);
     let cons := SCall(SCall(SName([67]), h), SName([116]));
     let pat := SWith(cons, SField([105], SEnd, SEnd));

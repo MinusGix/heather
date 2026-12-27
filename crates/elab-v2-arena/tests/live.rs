@@ -51,8 +51,8 @@ fn nat_list_eq(xs, ys: List<Nat>) -> Bool {
      fn wrapped(result: Pair<List<Nat>, List<ModelNote>>) -> Bool {
         match result.snd {
             Nil => false,
-            Cons(note, rest) => both(nat_list_eq(note.label, concat([text_differential(), [50], text_close_both()])),
-                member(note.detail, 59))
+            Cons(note, rest) => Bool::and(nat_list_eq(note.label, concat([text_differential(), [50], text_close_both()])),
+                note.detail.find(same(59)).is_some())
         }
      }",
 ]);
@@ -132,7 +132,7 @@ const SEARCH: Fixture = (Some("std/tactic/core/proof_context.hthr"), &[
 const RING: Fixture = (None, &[include_str!("../src/ring.hthr")]);
 
 const DIST: &str =
-    "(a,b,c: Bool): both(a,either(b,c)) == either(both(a,b),both(a,c)) { by bool_taut(a,b,c) }";
+    "(a,b,c: Bool): Bool::and(a,Bool::or(b,c)) == Bool::or(Bool::and(a,b),Bool::and(a,c)) { by bool_taut(a,b,c) }";
 const XOR: &str =
     "(a,b,c,d: Bool): xor(xor(xor(a,b),c),d) == xor(a,xor(b,xor(c,d))) { by bool_taut(a,b,c,d) }";
 const UNSAT: &str = "(v: Nat -> Bool): all_true(clauses,v) == false { by lrat(clauses,trace,v) }";
@@ -228,7 +228,7 @@ fn truth_tables() {
     let (mut m, mut batch) = setup(BOOL);
     reject(
         &mut m,
-        "theorem bad(a,b: Bool): both(a,b) == either(a,b) { by bool_taut(a,b) }",
+        "theorem bad(a,b: Bool): Bool::and(a,b) == Bool::or(a,b) { by bool_taut(a,b) }",
         "returned false",
     );
     extend(
@@ -454,7 +454,7 @@ fn scoped_protocol() {
         ],
         "match opaque { Some(_) => Blank, None => match v {
         HGlobal(n, xs) => match two_args(args_of(s,s.target)) {
-            None => Blank, Some(pair) => choose(both(eq,same(pair.fst,pair.snd)),Hd(1),Blank)
+            None => Blank, Some(pair) => Bool::select(Bool::and(eq,same(pair.fst,pair.snd)),Hd(1),Blank)
         }, HPi => Blank, HOther => Blank } }",
     );
     extend(&mut m, &mut batch, &format!("theorem inspection{goal}"));
@@ -468,7 +468,7 @@ fn scoped_protocol() {
             ("Spine(2)", "sp: SpineInfo"),
             ("Defeq(Hd(Option::unwrap_or(w,1)),Hd(Option::unwrap_or(u,1)))", "eq: Bool"),
         ],
-        "match w { None => Blank, Some(i) => choose(both(eq,same(List::len(sp.args),2)),Hd(1),Blank) }",
+        "match w { None => Blank, Some(i) => Bool::select(Bool::and(eq,same(List::len(sp.args),2)),Hd(1),Blank) }",
     );
     extend(&mut m, &mut batch, &format!("theorem reductions{goal}"));
     script(
@@ -511,7 +511,7 @@ fn scoped_protocol() {
             ("AsType(Equation(Hd(1),Hd(1)))", "v: Option<Nat>"),
             ("Defeq(Hd(Option::unwrap_or(v,1)),Hd(0))", "ok: Bool"),
         ],
-        "choose(ok,Hd(2),Blank)",
+        "Bool::select(ok,Hd(2),Blank)",
     );
     extend(
         &mut m,
@@ -621,7 +621,7 @@ fn hostile_protocol() {
         &mut batch,
         "forged",
         &[("Defeq(Hd(2),Hd(3))", "b: Bool")],
-        "choose(b,Hd(1),Blank)",
+        "Bool::select(b,Hd(1),Blank)",
     );
     reject(&mut m, goal, "incomplete quotation");
     script(

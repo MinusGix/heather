@@ -80,7 +80,7 @@ namespace Automaton {
         right: ∀ i: ℕ, p <= i → ∀ y: u32, changes.get(i) = Some(y) → x < y.to_nat(),
     ): Char::among(changes, x) ↔ p % 2 = 1 {
         match changes {
-            [] => ⟨λ no => impossible(no), λ odd => false_elim(by omega)⟩,
+            [] => ⟨λ no => impossible_ft(no), λ odd => false_elim(by omega)⟩,
             [_] => false_elim(by omega),
             [from, to, ..rest] => {
                 have step: Char::among([from, to, ..rest], x) = if x < from.to_nat() { false } else if x < to.to_nat() { true } else { Char::among(rest, x) } :=
@@ -93,7 +93,7 @@ namespace Automaton {
                     } else {
                         by omega
                     };
-                    ⟨λ no => impossible(no), λ odd => false_elim(by omega)⟩
+                    ⟨λ no => impossible_ft(no), λ odd => false_elim(by omega)⟩
                 } else {
                     have some: 0 < p := if none: p <= 0 {
                         have high := right(0, none, from, Refl());

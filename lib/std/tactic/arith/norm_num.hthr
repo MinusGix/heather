@@ -58,14 +58,14 @@ namespace NormNumEval {
     fn all(ev: NormNumEval, vs: List<Expr>, want: Bool) → Bool {
         match vs {
             [] => true,
-            [v, ..t] with (ih) => both(ev.matches(v, want), ih),
+            [v, ..t] with (ih) => Bool::and(ev.matches(v, want), ih),
         }
     }
 
     fn any(ev: NormNumEval, vs: List<Expr>, want: Bool) → Bool {
         match vs {
             [] => false,
-            [v, ..t] with (ih) => either(ev.matches(v, want), ih),
+            [v, ..t] with (ih) => Bool::or(ev.matches(v, want), ih),
         }
     }
 
@@ -74,8 +74,8 @@ namespace NormNumEval {
             [] => NNRefuted,
             [c, ..t] with (ih) => match ev.all(c.verdicts, c.want) {
                 true =>
-                    NNProof(apply_all(c.closer, c.verdicts.map(λ (v: Expr) => Global(choose(c.want, ev.yes, ev.no))))),
-                false => match ev.any(c.verdicts, neg(c.want)) {
+                    NNProof(apply_all(c.closer, c.verdicts.map(λ (v: Expr) => Global(Bool::select(c.want, ev.yes, ev.no))))),
+                false => match ev.any(c.verdicts, Bool::not(c.want)) {
                     true => ih,
                     false => match ih {
                         NNProof(p) => NNProof(p),
@@ -145,8 +145,8 @@ namespace NormNum {
 
 fn NormNumLaw::check_one(law: NormNumLaw, negative: Bool, sides: NormNumSides) → List<NormNumCheck> {
     let verdict := NormNum::call(law.test, [sides.left, sides.right]);
-    let closer := NormNum::call(choose(negative, law.negative, law.positive), sides.args);
-    [NormNumCheck::mk([verdict], neg(negative), closer)]
+    let closer := NormNum::call(Bool::select(negative, law.negative, law.positive), sides.args);
+    [NormNumCheck::mk([verdict], Bool::not(negative), closer)]
 }
 
 fn NormNumNames::checks(
@@ -314,7 +314,7 @@ namespace NormNumContext {
     }
 
     fn rel(ctx: NormNumContext, s: SnapInfo, at: NormNumAt, negative: Bool, pair: ℕ × ℕ) → NormNumResult {
-        match both(node(s, pair.fst).is_some(), node(s, pair.snd).is_some()) {
+        match Bool::and(node(s, pair.fst).is_some(), node(s, pair.snd).is_some()) {
             false => NNUnsupported,
             true => match ctx.names(at.carrier) {
                 None => NNUnsupported,

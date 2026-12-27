@@ -8,7 +8,7 @@ fn child_argument(a: STerm, params: List<List<ℕ>>, go: List<List<ℕ>> → Boo
     match params {
         [] => false,
         [n, ..rest] => match a {
-            SName(x) => both(text_eq(x, n), go(rest)),
+            SName(x) => Bool::and(text_eq(x, n), go(rest)),
             _ => false,
         },
     }

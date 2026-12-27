@@ -25,7 +25,7 @@ inductive ProofTree<R> {
 fn ProofTree::has<R>(t: ProofTree<R>, i: ℕ) → Bool {
     match t {
         UfLeaf(x) => same(x, i),
-        UfBridge(l, e, r) with (il, ir) => either(il, ir),
+        UfBridge(l, e, r) with (il, ir) => Bool::or(il, ir),
     }
 }
 
@@ -90,7 +90,7 @@ fn UfImage::join<R>(v: UfImage<R>, a, b: ℕ, reason: R) → UfImage<R> {
 
 fn BacktrackUnionFind::union<R>(u: BacktrackUnionFind<R>, a, b: ℕ, reason: R) → BacktrackUnionFind<R> {
     let f := u.current.forest;
-    match both(both(f.inside(a), f.inside(b)), neg(f.connected(a, b))) {
+    match Bool::and(Bool::and(f.inside(a), f.inside(b)), Bool::not(f.connected(a, b))) {
         false => u,
         true => BacktrackUnionFind::mk(u.current.join(a, b, reason), u.saved),
     }
@@ -143,7 +143,7 @@ theorem BacktrackUnionFind::saved_union<R>(
     u: BacktrackUnionFind<R>, a, b: ℕ, reason: R,
 ): u.union(a, b, reason).saved = u.saved {
     let f := u.current.forest;
-    BacktrackUnionFind::saved_either(both(both(f.inside(a), f.inside(b)), neg(f.connected(a, b))), u, u.current.join(a, b, reason))
+    BacktrackUnionFind::saved_either(Bool::and(Bool::and(f.inside(a), f.inside(b)), Bool::not(f.connected(a, b))), u, u.current.join(a, b, reason))
 }
 
 theorem BacktrackUnionFind::saved_unions<R>(

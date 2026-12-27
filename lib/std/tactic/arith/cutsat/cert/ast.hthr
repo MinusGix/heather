@@ -90,7 +90,7 @@ fn terms_scale_go(k: Int, ts: List<CTerm>) → List<CTerm> {
     }
 }
 
-fn terms_scale(k: Int, ts: List<CTerm>) → List<CTerm> { choose(izero(k), [], terms_scale_go(k, ts)) }
+fn terms_scale(k: Int, ts: List<CTerm>) → List<CTerm> { Bool::select(izero(k), [], terms_scale_go(k, ts)) }
 
 fn linear_scale(p: CPoly, k: Int) → CPoly { CPoly::mk(terms_scale(k, p.terms), engine_imul(k, p.const)) }
 
@@ -99,7 +99,7 @@ fn linear_neg(p: CPoly) → CPoly { linear_scale(p, NegSucc(0)) }
 fn insert_branch(eq, le: Bool, c: Int, v: ℕ, t: CTerm, rest, rec: List<CTerm>) → List<CTerm> {
     match eq {
         true => keep_term(izero(engine_iadd(c, t.coeff)), engine_iadd(c, t.coeff), v, rest),
-        false => choose(le, [CTerm::mk(c, v), t, ..rest], [t, ..rec]),
+        false => Bool::select(le, [CTerm::mk(c, v), t, ..rest], [t, ..rec]),
     }
 }
 
@@ -110,7 +110,7 @@ fn terms_insert_go(c: Int, v: ℕ, ts: List<CTerm>) → List<CTerm> {
     }
 }
 
-fn terms_insert(c: Int, v: ℕ, ts: List<CTerm>) → List<CTerm> { choose(izero(c), ts, terms_insert_go(c, v, ts)) }
+fn terms_insert(c: Int, v: ℕ, ts: List<CTerm>) → List<CTerm> { Bool::select(izero(c), ts, terms_insert_go(c, v, ts)) }
 
 fn terms_add(a, b: List<CTerm>) → List<CTerm> {
     match a {
@@ -148,7 +148,7 @@ fn terms_div_pos(dm: ℕ, ts: List<CTerm>) → Option<List<CTerm>> {
 // Ceiling division `⌈c / d⌉` for `d = Succ(dm) > 0`: least `q` with `c <= d * q`.
 fn ceil_div_pos(c: Int, dm: ℕ) → Int {
     let q := quotient(c, dm);
-    choose(divides(dm, c), q, engine_iadd(q, OfNat(1)))
+    Bool::select(divides(dm, c), q, engine_iadd(q, OfNat(1)))
 }
 
 inductive CAtom {
@@ -337,7 +337,7 @@ fn eval_step(db: NatMap<CAtom>, s: CStep) → Option<ℕ × CAtom> {
                         Some(rowi2) => {
                             let d2 := rowi2.fst;
                             let p2 := rowi2.snd;
-                            match both(same(d1, Succ(dm)), same(d2, Succ(dm))) {
+                            match Bool::and(same(d1, Succ(dm)), same(d2, Succ(dm))) {
                                 true => Some((out, CDvd(Succ(dm), comb(c1, p1, c2, p2)))),
                                 false => None,
                             }
@@ -501,7 +501,7 @@ fn check_proof(db: NatMap<CAtom>, prf: CProof) → Bool {
         },
         PFalseEq(i) => match get_CEq(db, i) {
             Some(p) => match p.terms {
-                [] => neg(izero(p.const)),
+                [] => Bool::not(izero(p.const)),
                 [_, .._] => false,
             },
             None => false,
@@ -513,7 +513,7 @@ fn check_proof(db: NatMap<CAtom>, prf: CProof) → Bool {
                 match d {
                     0 => false,
                     dm + 1 => match p.terms {
-                        [] => neg(divides(dm, p.const)),
+                        [] => Bool::not(divides(dm, p.const)),
                         [_, .._] => false,
                     },
                 }
@@ -529,13 +529,13 @@ fn check_proof(db: NatMap<CAtom>, prf: CProof) → Bool {
         },
         PSplitLe(p, out_le, br_le, out_gt, br_gt) with (l, r) => {
             let p_gt := CPoly::mk(linear_neg(p).terms, engine_iadd(linear_neg(p).const, OfNat(1)));
-            both(l(db_set(db, out_le, CLe(p))), r(db_set(db, out_gt, CLe(p_gt))))
+            Bool::and(l(db_set(db, out_le, CLe(p))), r(db_set(db, out_gt, CLe(p_gt))))
         },
         PSplitNe(i_ne, out_lt, br_lt, out_gt, br_gt) with (l, r) => match get_CNe(db, i_ne) {
             Some(p) => {
                 let p_lt := CPoly::mk(p.terms, engine_iadd(p.const, OfNat(1)));
                 let p_gt := CPoly::mk(linear_neg(p).terms, engine_iadd(linear_neg(p).const, OfNat(1)));
-                both(l(db_set(db, out_lt, CLe(p_lt))), r(db_set(db, out_gt, CLe(p_gt))))
+                Bool::and(l(db_set(db, out_lt, CLe(p_lt))), r(db_set(db, out_gt, CLe(p_gt))))
             },
             None => false,
         },
@@ -543,7 +543,7 @@ fn check_proof(db: NatMap<CAtom>, prf: CProof) → Bool {
             Some(rowi_or) => {
                 let p1 := rowi_or.fst;
                 let p2 := rowi_or.snd;
-                both(l(db_set(db, out1, CLe(p1))), r(db_set(db, out2, CLe(p2))))
+                Bool::and(l(db_set(db, out1, CLe(p1))), r(db_set(db, out2, CLe(p2))))
             },
             None => false,
         },

@@ -62,7 +62,7 @@ fn EWinner::best_offer<Op, R>(xs: List<EWinner<Op, R>>) → Option<EWinner<Op, R
         [] => None,
         [x, ..rest] with (ih) => match ih {
             None => Some(x),
-            Some(y) => choose(leb(x.after.cost, y.after.cost), Some(x), Some(y)),
+            Some(y) => Bool::select(leb(x.after.cost, y.after.cost), Some(x), Some(y)),
         },
     }
 }
@@ -89,5 +89,5 @@ theorem EWinner::first_best<Op, R>(
     x, y: EWinner<Op, R>,
     h: x.after.cost <= y.after.cost,
 ): EWinner::best_offer([x, y]) = Some(x) {
-    cong(λ (b: Bool) => choose(b, Some(x), Some(y)), leb(x.after.cost, y.after.cost), true, leb_true(x.after.cost, y.after.cost, h))
+    cong(λ (b: Bool) => Bool::select(b, Some(x), Some(y)), leb(x.after.cost, y.after.cost), true, leb_true(x.after.cost, y.after.cost, h))
 }

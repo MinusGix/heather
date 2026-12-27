@@ -747,9 +747,9 @@ namespace Places::Short {
                     rw(sy) in ih;
                     rw(List::filter, sy);
                     match q: same(who.val, j) {
-                        true => { rw(choose); ih },
+                        true => ih,
                         false =>
-                            { rw(choose, about_entries, ih, quiet_last(_), of_other(who, says, n, { rw(-p); q })); Refl() },
+                            { rw(about_entries, ih, quiet_last(_), of_other(who, says, n, { rw(-p); q })); Refl() },
                     }
                 },
                 Inr(no) => {
@@ -757,9 +757,8 @@ namespace Places::Short {
                     rw(ns) in ih;
                     rw(List::filter, ns);
                     match q: same(who.val, j) {
-                        true =>
-                            { rw(choose, about_entries, of_other(who, says, n, { rw(same_sound(_, _, q)); ns })); ih },
-                        false => { rw(choose, about_entries, ih); Refl() },
+                        true => { rw(about_entries, of_other(who, says, n, { rw(same_sound(_, _, q)); ns })); ih },
+                        false => { rw(about_entries, ih); Refl() },
                     }
                 },
             },

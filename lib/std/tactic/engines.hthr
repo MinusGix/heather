@@ -12,7 +12,7 @@ fn goal_view(i: ℕ) → EngineHead {
 }
 
 fn test_host() → Host {
-    Host::mk(λ (i: ℕ) => choose(same(i, 0), None, Some(i)), goal_view, λ (i: ℕ) => None, λ (i: ℕ) => None, λ (i: ℕ) => None, λ (law: ℕ) => EngineAccepted(law), λ (ls: List<ℕ>, g: ℕ) => EngineAccepted(ls.len()), λ (ls: List<ℕ>) => EngineAccepted(ls.len()))
+    Host::mk(λ (i: ℕ) => Bool::select(same(i, 0), None, Some(i)), goal_view, λ (i: ℕ) => None, λ (i: ℕ) => None, λ (i: ℕ) => None, λ (law: ℕ) => EngineAccepted(law), λ (ls: List<ℕ>, g: ℕ) => EngineAccepted(ls.len()), λ (ls: List<ℕ>) => EngineAccepted(ls.len()))
 }
 
 fn defaults() → List<SimpSet> {
@@ -93,7 +93,7 @@ fn relaxed() → Bool {
     let hs := [HypEntry::mk(CDvd(4, p), [154], [0]), HypEntry::mk(CLe(p), [81], [0])];
     let rows := CutSatDiag::relax_bv_hyps_go(hs, [0], [0], 0, []);
     let db := db_of_list(rows.map(λ (r: Row) => r.atom), 0, vacant());
-    both(same(rows.len(), 1), check_proof(db, PFalseEq(0)))
+    Bool::and(same(rows.len(), 1), check_proof(db, PFalseEq(0)))
 }
 
 fn decode_weight(k: ℕ) → Bool {
@@ -115,7 +115,7 @@ fn path_found() → Bool {
         None => false,
         Some(path) => match path.get(1) {
             None => false,
-            Some(step) => both(same(path.len(), 2), neg(step.fwd)),
+            Some(step) => Bool::and(same(path.len(), 2), Bool::not(step.fwd)),
         },
     }
 }
@@ -130,7 +130,7 @@ fn render_model() → Bool {
 // An untrusted native response is checked even on the direct path.
 fn native_test(n: ℕ) → Bool {
     let rows := [Row::mk(0, CLe(CPoly::mk([], OfNat(n))))];
-    let run := λ (v: ℕ, words: List<ℕ>) => choose(same(words.len(), 13), CSUnsat(1, 0, 0, []), CSFallback);
+    let run := λ (v: ℕ, words: List<ℕ>) => Bool::select(same(words.len(), 13), CSUnsat(1, 0, 0, []), CSFallback);
     match cs_try_native(run, 0, rows, 1) {
         None => false,
         Some(p) => true,
@@ -159,16 +159,17 @@ fn diagnose_wrap() → Bool {
     match result.snd {
         [] => false,
         [note, ..rest] =>
-            both(nat_list_eq(note.label, concat([text_differential(), [50], text_close_both()])), member(note.detail, 59)),
+            Bool::and(nat_list_eq(note.label, concat([text_differential(), [50], text_close_both()])), note.detail.find(same(59)).is_some()),
     }
 }
 
 // Verify that failure retains the first unresolved law and its owning set.
 fn resolution_error() → Bool {
     let h := test_host();
-    let bad := h with { resolve = λ (law: ℕ) => choose(same(law, 18), EngineRefused(1, []), EngineAccepted(law)) };
+    let bad :=
+        h with { resolve = λ (law: ℕ) => Bool::select(same(law, 18), EngineRefused(1, []), EngineAccepted(law)) };
     match bad.simp_check([SimpSet::nat_arith(), SimpSet::list_shape()]) {
-        Unresolved(s, l, w) => both(same(s, 5), same(l, 18)),
+        Unresolved(s, l, w) => Bool::and(same(s, 5), same(l, 18)),
         EngineRefused(_, _) => false,
         EngineAccepted(_) => false,
     }
@@ -219,7 +220,7 @@ fn merge_literals() → Bool {
     let nodes :=
         [EngineSNode::mk(4, EngineSLit(7), [], []), EngineSNode::mk(5, EngineSLit(7), [], []), EngineSNode::mk(6, EngineSLit(8), [], [])];
     let out := merge_snap_go(nodes, start);
-    both(same(out.s_len, 2), nat_list_eq(out.rm_rev, [1, 0, 0]))
+    Bool::and(same(out.s_len, 2), nat_list_eq(out.rm_rev, [1, 0, 0]))
 }
 
 // Search must return a proof accepted against the original hypotheses.
@@ -241,7 +242,7 @@ fn shared_applications() → Bool {
     let ns :=
         [EngineSNode::mk(10, EngineSLocal(2), [], []), EngineSNode::mk(11, EngineSGlobal(7, []), [0], []), EngineSNode::mk(12, EngineSGlobal(7, []), [0], [])];
     let b := build_cc_nodes_go(host, ns, ns, 0, empty_build());
-    both(same(b.count, 3), nat_list_eq(b.snap_to_cc_rev, [2, 2, 0]))
+    Bool::and(same(b.count, 3), nat_list_eq(b.snap_to_cc_rev, [2, 2, 0]))
 }
 
 fn proof_arg(x: HGExpr, k: ℕ) → Bool {
@@ -257,7 +258,7 @@ fn check_given(x: Option<HGExpr>) → Bool {
         Some(e) => match e {
             EngineApp(l, q) => match l {
                 EngineApp(_, a) => match q {
-                    EngineApp(_, b) => both(proof_arg(a, 7), proof_arg(b, 8)),
+                    EngineApp(_, b) => Bool::and(proof_arg(a, 7), proof_arg(b, 8)),
                     _ => false,
                 },
                 _ => false,
@@ -287,5 +288,5 @@ fn scan_spines() → Bool {
     let x := EngineSNode::mk(4, EngineSOpaque, [], []);
     let y := EngineSNode::mk(5, EngineSOpaque, [], []);
     let b := scan_opaque_apps_go(h, [x, x, y], 0, ScanOps::mk([], [], [], [], []));
-    both(nat_list_eq(b.args, [4, 2, 5, 2]), both(nat_list_eq(b.unresolved, [2]), same(b.heads.len(), 1)))
+    Bool::and(nat_list_eq(b.args, [4, 2, 5, 2]), Bool::and(nat_list_eq(b.unresolved, [2]), same(b.heads.len(), 1)))
 }

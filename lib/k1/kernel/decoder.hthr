@@ -95,7 +95,7 @@ fn offsets(n: ℕ, floor_value, lo: Digits, acc: LevelExpr, xs: Cursor) → Pars
             Invalid => Invalid,
             WireRead(p, tail) => match word(8, tail) {
                 Invalid => Invalid,
-                WireRead(k, rest) => match both(compare_digits(k, floor_value, true), both(compare_digits(lo, p, true), compare_digits(p, Digit(255, Digit(255, Done)), false))) {
+                WireRead(k, rest) => match Bool::and(compare_digits(k, floor_value, true), Bool::and(compare_digits(lo, p, true), compare_digits(p, Digit(255, Digit(255, Done)), false))) {
                     false => Invalid,
                     true => go(increment_digits(p), Max(acc, Atom(as_nat(p), k)), rest),
                 },
@@ -215,7 +215,7 @@ fn compound_tail(tag: ℕ, a, b: Expr, ab: ℕ, tab: Dag, xs: Cursor) → NodeRe
             true => ReadNode(EPair(a, b, c), Succ(larger(ab, dc)), tail),
             false => match byte_eq(tag, 14) {
                 true => ReadNode(EId(a, b, c), Succ(larger(ab, dc)), tail),
-                false => match either(byte_eq(tag, 16), byte_eq(tag, 23)) {
+                false => match Bool::or(byte_eq(tag, 16), byte_eq(tag, 23)) {
                     true => ReadNode(
                         match byte_eq(tag, 16) {
                             true => EJ(a, b, c),
@@ -339,7 +339,7 @@ fn node(tab: Dag, xs: Cursor) → NodeRead {
         End => BadNode,
         More(tag, tail) => match at_most(tag, 1) {
             true => indexed(tag, tail),
-            false => match either(byte_eq(tag, 2), both(at_most(10, tag), at_most(tag, 12))) {
+            false => match Bool::or(byte_eq(tag, 2), Bool::and(at_most(10, tag), at_most(tag, 12))) {
                 true => leveled(tag, tail),
                 false => match byte_eq(tag, 25) {
                     true => ReadNode(ENat, 1, tail),
@@ -597,7 +597,7 @@ fn header(xs: Cursor) → Parsed<ℕ> {
                 End => Invalid,
                 More(c, v) => match uncons(v) {
                     End => Invalid,
-                    More(d, rest) => match both(both(byte_eq(a, 75), byte_eq(b, 49)), both(byte_eq(c, 0), byte_eq(d, 2))) {
+                    More(d, rest) => match Bool::and(Bool::and(byte_eq(a, 75), byte_eq(b, 49)), Bool::and(byte_eq(c, 0), byte_eq(d, 2))) {
                         true => bounded(node_limit(), rest),
                         false => Invalid,
                     },
@@ -673,7 +673,7 @@ fn check_numeral(xs: List<ℕ>) → ℕ {
             End => 0,
             More(tag, body) => match short_word(body) {
                 Invalid => 0,
-                WireRead(u, tail) => match both(byte_eq(count, 1), both(byte_eq(tag, 1), byte_eq(u, 0))) {
+                WireRead(u, tail) => match Bool::and(byte_eq(count, 1), Bool::and(byte_eq(tag, 1), byte_eq(u, 0))) {
                     true => nat_body(tab, tail),
                     false => 0,
                 },

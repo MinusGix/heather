@@ -38,23 +38,23 @@ namespace HG {
     theorem same_true(a, b: ℕ, h: a = b): same(a, b) { rw(-h); same_self(a) }
 
     theorem same_false(a, b: ℕ, h: a = b → False): same(a, b) = false {
-        force_false(same(a, b), λ (e: same(a, b)) => h(same_sound(a, b, e)))
+        Bool::eq_false_of_not_true(same(a, b), λ (e: same(a, b)) => h(same_sound(a, b, e)))
     }
 
     fn empty_ty() → Sort { False }
 
     theorem false_ty(h: False): False { h }
 
-    theorem pin_false<G>(h: true = false): G { impossible(h) }
+    theorem pin_false<G>(h: true = false): G { impossible_ft(h) }
 
-    theorem not_true(b: Bool): neg(b) → b = false {
+    theorem not_true(b: Bool): Bool::not(b) → b = false {
         match b {
-            true => λ (h: false = true) => impossible(h),
+            true => λ (h: false = true) => impossible_ft(h),
             false => λ (h: true = true) => Refl(),
         }
     }
 
-    theorem not_false(b: Bool): neg(b) = false → b = true {
+    theorem not_false(b: Bool): Bool::not(b) = false → b = true {
         match b {
             true => λ (h: false = false) => Refl(),
             false => λ (h: true = false) => pin_false(h),
@@ -65,31 +65,31 @@ namespace HG {
         λ (e: c = d) => h(ha.trans(e.trans(hb)))
     }
 
-    theorem and_left(a, b: Bool): both(a, b) → a = true {
+    theorem and_left(a, b: Bool): Bool::and(a, b) → a = true {
         match a {
             false => λ (h: false = true) => h,
             true => λ (h: b = true) => Refl(),
         }
     }
 
-    theorem and_right(a, b: Bool): both(a, b) → b = true {
+    theorem and_right(a, b: Bool): Bool::and(a, b) → b = true {
         match a {
-            false => λ (h: false = true) => impossible(h),
+            false => λ (h: false = true) => impossible_ft(h),
             true => λ (h: b = true) => h,
         }
     }
 
-    theorem or_left(a, b: Bool): either(a, b) = false → a = false {
+    theorem or_left(a, b: Bool): Bool::or(a, b) = false → a = false {
         match a {
             false => λ (h: b = false) => Refl(),
             true => λ (h: true = false) => h,
         }
     }
 
-    theorem or_right(a, b: Bool): either(a, b) = false → b = false {
+    theorem or_right(a, b: Bool): Bool::or(a, b) = false → b = false {
         match a {
             false => λ (h: b = false) => h,
-            true => λ (h: true = false) => impossible(h),
+            true => λ (h: true = false) => impossible_ft(h),
         }
     }
 
@@ -208,13 +208,13 @@ namespace HG {
         h: a = b,
         p: t = u,
         q: e = f,
-    ): choose(a, t, e) = choose(b, u, f) {
+    ): Bool::select(a, t, e) = Bool::select(b, u, f) {
         by rw(h, p, q)
     }
 
-    theorem bool_match_true<A>(c: Bool, t, e, r: A, h: c = true, p: t = r): choose(c, t, e) = r { by rw(h, p) }
+    theorem bool_match_true<A>(c: Bool, t, e, r: A, h: c = true, p: t = r): Bool::select(c, t, e) = r { by rw(h, p) }
 
-    theorem bool_match_false<A>(c: Bool, t, e, r: A, h: c = false, p: e = r): choose(c, t, e) = r { by rw(h, p) }
+    theorem bool_match_false<A>(c: Bool, t, e, r: A, h: c = false, p: e = r): Bool::select(c, t, e) = r { by rw(h, p) }
 
     theorem bool_dec(b: Bool): (b = true) ∨ (b = false) {
         match b {
@@ -226,7 +226,7 @@ namespace HG {
     theorem nat_eq_dec(a, b: ℕ): (a = b) ∨ (a = b → False) {
         match bool_dec(same(a, b)) {
             Inl(h) => Inl(same_sound(a, b, h)),
-            Inr(h) => Inr(λ (p: a = b) => impossible(h.symm.trans(same_true(a, b, p)))),
+            Inr(h) => Inr(λ (p: a = b) => impossible_ft(h.symm.trans(same_true(a, b, p)))),
         }
     }
 }
@@ -394,7 +394,7 @@ namespace HG {
     fn expr_in(eq: ℕ → ℕ → Bool, xs: List<ℕ>, e: ℕ) → Bool {
         match xs {
             [] => false,
-            [h, ..t] with (ih) => either(eq(h, e), ih),
+            [h, ..t] with (ih) => Bool::or(eq(h, e), ih),
         }
     }
 
@@ -405,7 +405,7 @@ namespace HG {
         }
     }
 
-    fn op_digit_str(d: ℕ) → List<ℕ> { [plus(48, choose(leb(d, 9), d, 9))] }
+    fn op_digit_str(d: ℕ) → List<ℕ> { [plus(48, Bool::select(leb(d, 9), d, 9))] }
 
     fn op_name_digits(fuel, n: ℕ, acc: List<ℕ>) → List<ℕ> {
         match fuel generalizing (n, acc) {
@@ -511,9 +511,9 @@ fn HG::defeq_clean<S>(state: S, run: S → HGExpr → HGExpr → Bool × S, a, b
 namespace HG {
     theorem nat_not_le_of_lt(a, b: ℕ): leb(1 + b, a) → leb(a, b) → False {
         match a generalizing (b) {
-            0 => λ (h: false = true, g: true = true) => impossible(h),
+            0 => λ (h: false = true, g: true = true) => impossible_ft(h),
             i + 1 with (ih) => match b {
-                0 => λ (h: true = true, g: false = true) => impossible(g),
+                0 => λ (h: true = true, g: false = true) => impossible_ft(g),
                 j + 1 => ih(j),
             },
         }
@@ -552,15 +552,15 @@ namespace HG {
         }
     }
 
-    theorem le_dec_match_inl<A>(a, b: ℕ, t, e: A, h: leb(a, b)): choose(leb(a, b), t, e) = t {
-        cong(λ (p: Bool) => choose(p, t, e), leb(a, b), true, h)
+    theorem le_dec_match_inl<A>(a, b: ℕ, t, e: A, h: leb(a, b)): Bool::select(leb(a, b), t, e) = t {
+        cong(λ (p: Bool) => Bool::select(p, t, e), leb(a, b), true, h)
     }
 
-    theorem le_dec_match_inr_nle<A>(a, b: ℕ, t, e: A, h: leb(a, b) → False): choose(leb(a, b), t, e) = e {
-        cong(λ (p: Bool) => choose(p, t, e), leb(a, b), false, force_false(leb(a, b), h))
+    theorem le_dec_match_inr_nle<A>(a, b: ℕ, t, e: A, h: leb(a, b) → False): Bool::select(leb(a, b), t, e) = e {
+        cong(λ (p: Bool) => Bool::select(p, t, e), leb(a, b), false, Bool::eq_false_of_not_true(leb(a, b), h))
     }
 
-    theorem le_dec_match_inr<A>(a, b: ℕ, t, e: A, h: leb(1 + b, a)): choose(leb(a, b), t, e) = e {
+    theorem le_dec_match_inr<A>(a, b: ℕ, t, e: A, h: leb(1 + b, a)): Bool::select(leb(a, b), t, e) = e {
         le_dec_match_inr_nle(a, b, t, e, nat_not_le_of_lt(a, b, h))
     }
 }

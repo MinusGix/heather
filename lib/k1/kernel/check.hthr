@@ -37,7 +37,7 @@ fn resolve(tab: Table, i: ℕ, ls: Levels, u: ℕ) → Result<Expr, CheckErr> {
         Vacant => Err(Unknown),
         Entry(j, t, n, _, _) with (previous) => match byte_eq(i, j) {
             false => previous,
-            true => match both(byte_eq(arity(ls), n), levels_ok(ls, u)) {
+            true => match Bool::and(byte_eq(arity(ls), n), levels_ok(ls, u)) {
                 false => Err(BadLevel),
                 true => match scoped(instantiate(t, ls), u, λ (a: ℕ) => true) {
                     false => Err(BadLevel),
@@ -416,11 +416,11 @@ fn value_eq(x, y: Value) → Bool {
             _ => false,
         },
         PushV(_, _) with (f, g) => match y {
-            PushV(a, b) => both(f(a), g(b)),
+            PushV(a, b) => Bool::and(f(a), g(b)),
             _ => false,
         },
         Global(i, ls, _, _) with (f) => match y {
-            Global(j, rs, args, _) => both(byte_eq(i, j), both(levels_eq(ls, rs), f(args))),
+            Global(j, rs, args, _) => Bool::and(byte_eq(i, j), Bool::and(levels_eq(ls, rs), f(args))),
             _ => false,
         },
         _ => false,
@@ -437,7 +437,7 @@ fn endpoint(g: Table, x, y: Expr) → Bool {
 fn closed_id(g: Table, x, y: Expr) → Bool {
     match x {
         EId(t, a, b) => match y {
-            EId(u, c, d) => both(expr_eq(t, u), both(endpoint(g, a, c), endpoint(g, b, d))),
+            EId(u, c, d) => Bool::and(expr_eq(t, u), Bool::and(endpoint(g, a, c), endpoint(g, b, d))),
             _ => false,
         },
         _ => false,
@@ -486,12 +486,12 @@ fn normalized_eq(g: Table, fuel: ℕ, x, y: Expr) → Bool {
         0 => expr_eq(x, y),
         _ + 1 with (next) => match x {
             Pi(t, b) => match y {
-                Pi(u, d) => both(expr_eq(t, u), next(b, d)),
+                Pi(u, d) => Bool::and(expr_eq(t, u), next(b, d)),
                 _ => false,
             },
             EId(t, a, b) => match y {
                 EId(u, c, d) =>
-                    both(expr_eq(t, u), either(irrelevant(t), both(same_endpoint(g, a, c), same_endpoint(g, b, d)))),
+                    Bool::and(expr_eq(t, u), Bool::or(irrelevant(t), Bool::and(same_endpoint(g, a, c), same_endpoint(g, b, d)))),
                 _ => false,
             },
             _ => expr_eq(x, y),
@@ -781,7 +781,7 @@ fn small_type(g: Table, u: ℕ, c: Ctx, t: Expr, bound: LevelExpr, limited: Bool
 fn domains(g: Table, u: ℕ, outer, ts: Ctx, l: LevelExpr, limited: Bool) → Bool {
     match ts {
         Closed => true,
-        CBind(t, prev) with (ok) => both(ok, small_type(g, u, append_ctx(outer, prev), t, l, limited)),
+        CBind(t, prev) with (ok) => Bool::and(ok, small_type(g, u, append_ctx(outer, prev), t, l, limited)),
     }
 }
 
@@ -852,7 +852,7 @@ fn allowed(fs: Fields, j: ℕ) → Bool {
 fn raw(ts: Ctx, fs: Fields, base, u, depth: ℕ, tele: Bool) → Bool {
     match ts {
         Closed => true,
-        CBind(t, prev) with (ok) => both(ok, scoped(
+        CBind(t, prev) with (ok) => Bool::and(ok, scoped(
             walk(
                 t,
                 λ (l: LevelExpr) => l,
@@ -877,9 +877,9 @@ fn raw(ts: Ctx, fs: Fields, base, u, depth: ℕ, tele: Bool) → Bool {
 fn raw_fields(fs: Fields, ms: Members, base, u: ℕ) → Bool {
     match fs {
         NoFields => true,
-        Plain(t, prev) with (ok) => both(ok, raw(CBind(t, Closed), prev, base, u, 0, false)),
+        Plain(t, prev) with (ok) => Bool::and(ok, raw(CBind(t, Closed), prev, base, u, 0, false)),
         Recursive(i, tele, ix, prev) with (ok) =>
-            both(both(ok, same(index_count(ms, i), size(ix))), both(raw(tele, prev, base, u, 0, true), raw(ix, prev, base, u, size(tele), false))),
+            Bool::and(Bool::and(ok, same(index_count(ms, i), size(ix))), Bool::and(raw(tele, prev, base, u, 0, true), raw(ix, prev, base, u, size(tele), false))),
     }
 }
 
@@ -940,25 +940,28 @@ inductive Build {
 // heads creates fresh paths, including paths through the original domains.
 fn within_depth(e: Expr, remaining: ℕ) → Bool {
     match e generalizing (remaining) {
-        Pi(_, _) with (a, b) => both(a(remaining.pred()), b(remaining.pred())),
-        Lam(_, _) with (a, b) => both(a(remaining.pred()), b(remaining.pred())),
-        App(_, _) with (a, b) => both(a(remaining.pred()), b(remaining.pred())),
-        Sigma(_, _) with (a, b) => both(a(remaining.pred()), b(remaining.pred())),
-        EPair(_, _, _) with (a, b, c) => both(a(remaining.pred()), both(b(remaining.pred()), c(remaining.pred()))),
-        EId(_, _, _) with (a, b, c) => both(a(remaining.pred()), both(b(remaining.pred()), c(remaining.pred()))),
-        ERefl(_, _) with (a, b) => both(a(remaining.pred()), b(remaining.pred())),
+        Pi(_, _) with (a, b) => Bool::and(a(remaining.pred()), b(remaining.pred())),
+        Lam(_, _) with (a, b) => Bool::and(a(remaining.pred()), b(remaining.pred())),
+        App(_, _) with (a, b) => Bool::and(a(remaining.pred()), b(remaining.pred())),
+        Sigma(_, _) with (a, b) => Bool::and(a(remaining.pred()), b(remaining.pred())),
+        EPair(_, _, _) with (a, b, c) =>
+            Bool::and(a(remaining.pred()), Bool::and(b(remaining.pred()), c(remaining.pred()))),
+        EId(_, _, _) with (a, b, c) =>
+            Bool::and(a(remaining.pred()), Bool::and(b(remaining.pred()), c(remaining.pred()))),
+        ERefl(_, _) with (a, b) => Bool::and(a(remaining.pred()), b(remaining.pred())),
         Fst(_) with (a) => a(remaining.pred()),
         Snd(_) with (a) => a(remaining.pred()),
-        EJ(_, _, _) with (f, g, h) => both(f(remaining.pred()), both(g(remaining.pred()), h(remaining.pred()))),
+        EJ(_, _, _) with (f, g, h) =>
+            Bool::and(f(remaining.pred()), Bool::and(g(remaining.pred()), h(remaining.pred()))),
         ESquash(_) with (f) => f(remaining.pred()),
-        EMkSquash(_, _) with (f, g) => both(f(remaining.pred()), g(remaining.pred())),
-        EElimEmpty(_, _) with (f, g) => both(f(remaining.pred()), g(remaining.pred())),
+        EMkSquash(_, _) with (f, g) => Bool::and(f(remaining.pred()), g(remaining.pred())),
+        EElimEmpty(_, _) with (f, g) => Bool::and(f(remaining.pred()), g(remaining.pred())),
         EElimSquash(_, _, _) with (f, g, h) =>
-            both(f(remaining.pred()), both(g(remaining.pred()), h(remaining.pred()))),
+            Bool::and(f(remaining.pred()), Bool::and(g(remaining.pred()), h(remaining.pred()))),
         EUnsquashEmpty(_) with (f) => f(remaining.pred()),
         ESucc(_) with (a) => a(remaining.pred()),
         ElimNat(_, _, _, _) with (a, b, c, d) =>
-            both(both(a(remaining.pred()), b(remaining.pred())), both(c(remaining.pred()), d(remaining.pred()))),
+            Bool::and(Bool::and(a(remaining.pred()), b(remaining.pred())), Bool::and(c(remaining.pred()), d(remaining.pred()))),
         _ => match remaining {
             0 => false,
             _ + 1 => true,
@@ -976,7 +979,7 @@ fn signature(i: ℕ, ty: Expr, remaining, u: ℕ, rule: Rule, g: Table, prefix: 
 fn families(ms: Members, old: Table, state: Build, params: Ctx, base, u, i: ℕ) → Build {
     match ms generalizing (state, i) {
         NoMembers => state,
-        Member(ix, l, _, _) with (go) => match both(level_valid(next_level(l), u), domains(old, u, params, ix, l, true)) {
+        Member(ix, l, _, _) with (go) => match Bool::and(level_valid(next_level(l), u), domains(old, u, params, ix, l, true)) {
             false => Failed,
             true => match state {
                 Failed => Failed,
@@ -1012,7 +1015,7 @@ fn add_ctor(
     l: LevelExpr,
     base, u, m, count, i, j, k, p, first: ℕ,
 ) → Build {
-    match both(domains(g, u, params, fields, l, true), small_type(g, u, append_ctx(params, fields), apply_terms(variables(Const(plus(base, i), params_ls(u, 0)), p, k), results), l, true)) {
+    match Bool::and(domains(g, u, params, fields, l, true), small_type(g, u, append_ctx(params, fields), apply_terms(variables(Const(plus(base, i), params_ls(u, 0)), p, k), results), l, true)) {
         false => Failed,
         true => signature(
             plus(plus(base, m), j),
@@ -1044,7 +1047,7 @@ fn ctor_signatures(
         NoCtors => state,
         Ctor(fs, results, _) with (go) => match state {
             Failed => Failed,
-            Built(g, prefix) => match both(same(size(results), index_count(ms, i)), both(raw_fields(fs, ms, base, u), raw(results, fs, base, u, 0, false))) {
+            Built(g, prefix) => match Bool::and(same(size(results), index_count(ms, i)), Bool::and(raw_fields(fs, ms, base, u), raw(results, fs, base, u, 0, false))) {
                 false => Failed,
                 true =>
                     go(add_ctor(g, prefix, params, field_types(fs, base, size(params), u), results, fs, l, base, u, m, count, i, j, field_count(fs), size(params), plus(plus(base, m), count)), Succ(j)),
@@ -1079,7 +1082,7 @@ fn recursors(ms: Members, state: Build, base, u, p, extra, i: ℕ) → Build {
 }
 
 fn signatures(ms: Members, g: Table, params: Ctx, base, u, m, count: ℕ) → Build {
-    match both(domains(g, u, Closed, params, Lit(0), false), both(le(1, m), at_most(plus(plus(size(params), m), count), 160))) {
+    match Bool::and(domains(g, u, Closed, params, Lit(0), false), Bool::and(le(1, m), at_most(plus(plus(size(params), m), count), 160))) {
         false => Failed,
         true =>
             all_ctors(ms, ms, families(ms, g, Built(g, params), params, base, u, 0), params, base, u, m, count, 0, 0),
@@ -1123,7 +1126,7 @@ fn observations(
             true =>
                 observation(state, ctx, inputs, target, t, shift(shift(t, 1, r), 1, 0), run_step(count, field_count(prev), r), l, u, base, count, field_count(prev)),
         },
-        Recursive(i, tele, ix, prev) with (state) => match both(both(same(i, 0), same(size(ix), r)), both(raw(tele, NoFields, base, u, 0, true), raw(ix, NoFields, base, u, size(tele), false))) {
+        Recursive(i, tele, ix, prev) with (state) => match Bool::and(Bool::and(same(i, 0), same(size(ix), r)), Bool::and(raw(tele, NoFields, base, u, 0, true), raw(ix, NoFields, base, u, size(tele), false))) {
             false => Failed,
             true =>
                 observation(state, ctx, inputs, target, close_pi(tele, apply_terms(variables(Const(base, params_ls(u, 0)), p, plus(r, size(tele))), ix)), close_pi(rebase(tele, 1, r, 1, true), apply_terms(Var(Succ(plus(r, size(tele)))), rec_indices(ix, 1, r, 1, size(tele)))), child_rhs(tele, ix, base, u, p, r, count, field_count(prev)), l, u, base, count, field_count(prev)),
@@ -1132,7 +1135,7 @@ fn observations(
 }
 
 fn co_signatures(g: Table, params, ix: Ctx, fs: Fields, l: LevelExpr, base, u: ℕ, target: Expr, inputs: Ctx) → Build {
-    match both(level_valid(next_level(l), u), both(domains(g, u, Closed, params, l, false), domains(g, u, params, ix, l, true))) {
+    match Bool::and(level_valid(next_level(l), u), Bool::and(domains(g, u, Closed, params, l, false), domains(g, u, params, ix, l, true))) {
         false => Failed,
         true => match observations(
             fs,

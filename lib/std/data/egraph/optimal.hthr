@@ -49,7 +49,7 @@ theorem EGraph::offer_bound_if<Op>(
     t: DataNatMap<EChoice<Op>>, i: ℕ, x, old: EChoice<Op>,
     hit: t.get(i) = Some(old),
     b: Bool,
-): leb(old.cost, x.cost) = b → EgAffordable(choose(b, t, t.set(i, x)), i, x.cost) {
+): leb(old.cost, x.cost) = b → EgAffordable(Bool::select(b, t, t.set(i, x)), i, x.cost) {
     match b {
         true => λ (h: leb(old.cost, x.cost)) => ⟨old, (hit, le_of_leb(old.cost, x.cost, h))⟩,
         false => λ (h: leb(old.cost, x.cost) = false) => ⟨x, (t.get_set_same(i, x), le_refl(x.cost))⟩,

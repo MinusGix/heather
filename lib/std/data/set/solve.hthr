@@ -8,9 +8,9 @@ inductive SetConn {
 
 fn set_conn_bit(c: SetConn, a, b: Bool) → Bool {
     match c {
-        COr => either(a, b),
-        CAnd => both(a, b),
-        CDiff => both(a, neg(b)),
+        COr => Bool::or(a, b),
+        CAnd => Bool::and(a, b),
+        CDiff => Bool::and(a, Bool::not(b)),
     }
 }
 

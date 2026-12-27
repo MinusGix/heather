@@ -21,16 +21,16 @@ struct IncClosed(g: CCGraph, u: IncrementalCC<ProofEdge>) {
     indexed: CCIndexed(u.tables, u.forest.current.forest),
     nodes: ∀ i, l, r: ℕ, ∀ n: HGNode, node_at(g, i) = Some(n) → n.kind = HGNodeKind::app(l, r) → u.tables.apps.get(i) = Some(CCApp::mk(l, r)),
     given: IncEquations(g, u.forest.current.forest.find()),
-    live: ∀ d: HGNeq, Mem(d, g.neqs) → both(u.forest.current.forest.inside(d.lhs), u.forest.current.forest.inside(d.rhs)),
+    live: ∀ d: HGNeq, Mem(d, g.neqs) → Bool::and(u.forest.current.forest.inside(d.lhs), u.forest.current.forest.inside(d.rhs)),
 }
 
 namespace IncGrind {
     theorem connected(
         f: UnionFind, a, b: ℕ,
-        live: both(f.inside(a), f.inside(b)),
+        live: Bool::and(f.inside(a), f.inside(b)),
         eq: f.find(a) = f.find(b),
     ): f.connected(a, b) {
-        binary(both, both(f.inside(a), f.inside(b)), true, same(f.find(a), f.find(b)), true, live, HG::same_true(f.find(a), f.find(b), eq))
+        binary(Bool::and, Bool::and(f.inside(a), f.inside(b)), true, same(f.find(a), f.find(b)), true, live, HG::same_true(f.find(a), f.find(b), eq))
     }
 
     theorem map_miss<A, B>(o: Option<A>, f: A → B): o.map(f) = None<B> → o = None<A> {
@@ -48,7 +48,7 @@ namespace IncGrind {
         let f := u.forest.current.forest;
         let no :=
             map_miss(g.neqs.find(violated(f)), λ (d: HGNeq) => UfConflict::mk(UfEdge::mk(d.lhs, d.rhs, d), u.forest.current.proof(d.lhs).path(d.lhs, d.rhs, [])), miss);
-        λ (d: HGNeq, m: Mem(d, g.neqs), eq: f.find(d.lhs) = f.find(d.rhs)) => impossible(List::find_none(g.neqs, violated(f), no, d, m).symm.trans(connected(f, d.lhs, d.rhs, q.live(d, m), eq)))
+        λ (d: HGNeq, m: Mem(d, g.neqs), eq: f.find(d.lhs) = f.find(d.rhs)) => impossible_ft(List::find_none(g.neqs, violated(f), no, d, m).symm.trans(connected(f, d.lhs, d.rhs, q.live(d, m), eq)))
     }
 
     theorem model(
@@ -65,7 +65,7 @@ namespace IncGrind {
         g: CCGraph, u: IncrementalCC<ProofEdge>,
         q: IncClosed(g, u),
         a, b: ℕ,
-        live: both(u.forest.current.forest.inside(a), u.forest.current.forest.inside(b)),
+        live: Bool::and(u.forest.current.forest.inside(a), u.forest.current.forest.inside(b)),
         miss: clash(g.neqs, u.forest) = None<UfConflict<ProofEdge, HGNeq>>,
         implied: ∀ den: ℕ → ℕ, ∀ op: ℕ → ℕ → ℕ, IncModel(g, den, op) → den(a) = den(b),
     ): u.forest.current.forest.connected(a, b) {

@@ -110,7 +110,7 @@ fn large_convertible_formulas_need_no_table_or_solver() {
         env: k1::Draft::default(),
         ctx: vec![n; 16],
         cert: ds[0].clone(),
-        names: vec!["Bool", "both", "BAtom", "BAnd"],
+        names: vec!["Bool", "Bool::and", "BAtom", "BAnd"],
     };
     for d in &ds {
         host.env.add(d, 100_000).unwrap();

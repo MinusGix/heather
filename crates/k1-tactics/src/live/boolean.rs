@@ -34,11 +34,11 @@ impl<H: Host> Run<'_, H> {
         for row in 0..1usize << ids.len() {
             let a = row & 1 != 0;
             let b = row & 2 != 0;
-            let out = if *head == self.sym("both")? {
+            let out = if *head == self.sym("Bool::and")? {
                 a && b
-            } else if *head == self.sym("either")? {
+            } else if *head == self.sym("Bool::or")? {
                 a || b
-            } else if *head == self.sym("neg")? {
+            } else if *head == self.sym("Bool::not")? {
                 !a
             } else if *head == self.sym("xor")? {
                 a != b
@@ -64,21 +64,21 @@ impl<H: Host> Run<'_, H> {
         let bad = self.sym("xor")?.apps([x.clone(), y.clone()]);
         let ty = self.sym("Bool")?;
         let (yes, no) = self.bool_ctors()?;
-        let both = self.sym("both")?;
+        let both = self.sym("Bool::and")?;
         // Push the required polarity through a top-level conjunction or
         // negated disjunction. Complementary units need no gate definitions.
         let (head, args) = x.spine();
         let mut required = vec![(bad.clone(), false)];
         if !atoms.contains(x)
             && let [a, b] = args.as_slice()
-            && ((*y == no && *head == both) || (*y == yes && *head == self.sym("either")?))
+            && ((*y == no && *head == both) || (*y == yes && *head == self.sym("Bool::or")?))
         {
             required.clear();
             for term in [a, b] {
                 let (op, fields) = term.spine();
                 if !atoms.contains(term)
                     && let [inner] = fields.as_slice()
-                    && *op == self.sym("neg")?
+                    && *op == self.sym("Bool::not")?
                 {
                     required.push((inner.clone(), *y == no));
                 } else {
@@ -132,7 +132,7 @@ impl<H: Host> Run<'_, H> {
                 let lit = self
                     .sym("xor")?
                     .apps([c.values[l / 2].clone(), sign.clone()]);
-                row = self.sym("either")?.apps([lit, row]);
+                row = self.sym("Bool::or")?.apps([lit, row]);
             }
             let next = both.apps([row.clone(), tail.clone()]);
             if i == split {

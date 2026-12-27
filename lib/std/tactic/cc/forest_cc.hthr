@@ -13,8 +13,8 @@ namespace ForestCC {
     // The direction of the justification is independent of path traversal.
     fn direction(e: ProofEdge, a, b: ℕ, forward: Bool) → Bool {
         match forward {
-            true => both(same(e.u, a), same(e.v, b)),
-            false => both(same(e.dir, 1), both(same(e.u, b), same(e.v, a))),
+            true => Bool::and(same(e.u, a), same(e.v, b)),
+            false => Bool::and(same(e.dir, 1), Bool::and(same(e.u, b), same(e.v, a))),
         }
     }
 
@@ -49,8 +49,8 @@ namespace ForestCC {
                     Some(b) => match b.ctor {
                         None => None,
                         Some(cb) => {
-                            let ctor := both(same(ca.ty, cb.ty), same(ca.tag, cb.tag));
-                            match both(ctor, both(same(ca.arity, cb.arity), leb(1 + idx, ca.arity))) {
+                            let ctor := Bool::and(same(ca.ty, cb.ty), same(ca.tag, cb.tag));
+                            match Bool::and(ctor, Bool::and(same(ca.arity, cb.arity), leb(1 + idx, ca.arity))) {
                                 false => None,
                                 true => {
                                     let skip := sub(ca.arity, 1 + idx);
@@ -70,20 +70,21 @@ namespace ForestCC {
         }
     }
 
-    fn given(e: ProofEdge, h: HGEq) → Bool { both(same(e.arg_b, 0), oriented(e, h.lhs, h.rhs)) }
+    fn given(e: ProofEdge, h: HGEq) → Bool { Bool::and(same(e.arg_b, 0), oriented(e, h.lhs, h.rhs)) }
 
     fn apps(u: UnionFind, e: ProofEdge, a, b: HGNode) → Bool {
         match a.kind {
             atom => false,
             app(al, ar) => match b.kind {
                 atom => false,
-                app(bl, br) => both(oriented(e, e.arg_a, e.arg_b), both(u.connected(al, bl), u.connected(ar, br))),
+                app(bl, br) =>
+                    Bool::and(oriented(e, e.arg_a, e.arg_b), Bool::and(u.connected(al, bl), u.connected(ar, br))),
             },
         }
     }
 
     fn inject(u: UnionFind, e: ProofEdge, c: ℕ, q: ℕ × ℕ) → Bool {
-        both(u.connected(e.arg_a, c), oriented(e, q.fst, q.snd))
+        Bool::and(u.connected(e.arg_a, c), oriented(e, q.fst, q.snd))
     }
 
     fn check_apps(g: CCGraph, u: UnionFind, e: ProofEdge, a: HGNode) → Bool {
@@ -97,7 +98,7 @@ namespace ForestCC {
 
     fn ready(g: CCGraph, f: BacktrackUnionFind<ProofEdge>, e: ProofEdge) → Bool {
         let u := f.current.forest;
-        choose(same(e.kind, 1), g.eqs.get(e.arg_a).is_some_and(given(e)), choose(same(e.kind, 2), node_at(g, e.arg_a).is_some_and(check_apps(g, u, e)), both(same(e.kind, 3), check_inject(g, u, e))))
+        Bool::select(same(e.kind, 1), g.eqs.get(e.arg_a).is_some_and(given(e)), Bool::select(same(e.kind, 2), node_at(g, e.arg_a).is_some_and(check_apps(g, u, e)), Bool::and(same(e.kind, 3), check_inject(g, u, e))))
     }
 
     fn union(f: BacktrackUnionFind<ProofEdge>, e: ProofEdge) → BacktrackUnionFind<ProofEdge> { f.union(e.u, e.v, e) }
@@ -107,7 +108,7 @@ namespace ForestCC {
             [] => Some(p),
             [e, ..rest] with (ih) => {
                 let u := p.index.current.forest;
-                match both(both(u.inside(e.u), u.inside(e.v)), neg(u.connected(e.u, e.v))) {
+                match Bool::and(Bool::and(u.inside(e.u), u.inside(e.v)), Bool::not(u.connected(e.u, e.v))) {
                     false => None,
                     true => match ready(g, p.index, e) {
                         true => ih(ForestPass::mk(join(p.index, e), p.pending, true)),

@@ -5,7 +5,7 @@ import std::data::bitvec::bits;
 fn data_decide_true(b: Bool) → b = true ∨ ((b = true) → Empty) {
     match b {
         true => Inl<(true = true), (true = true) → Empty>(Refl()),
-        false => Inr<(false = true), (false = true) → Empty>(impossible<Empty>),
+        false => Inr<(false = true), (false = true) → Empty>(impossible_ft<Empty>),
     }
 }
 
@@ -383,7 +383,7 @@ theorem BitSet::has_minus(s, t: BitSet, x: ℕ): s.minus(t).has(x) = (s.has(x) &
     BitWords::at_minus_bit(s.words, t.words, p.block, p.offset, p.fits)
 }
 
-fn tally(b: Bool, n: ℕ) → ℕ { choose(b, Succ(n), n) }
+fn tally(b: Bool, n: ℕ) → ℕ { Bool::select(b, Succ(n), n) }
 
 fn count_lt(s: BitSet, n: ℕ) → ℕ {
     match n {
@@ -474,7 +474,7 @@ theorem count_lt_insert_fresh(
     h: x < n,
     p: s.Has(x) → Empty,
 ): count_lt(s.insert(x), n) = count_lt(s, n) + 1 {
-    count_change(s, s.insert(x), x, n, (force_false(s.has(x), p), (s.has_insert_same(x), λ (i: ℕ) => s.has_insert_other(i, x))), h).trans(plus_step(count_lt(s, n)))
+    count_change(s, s.insert(x), x, n, (Bool::eq_false_of_not_true(s.has(x), p), (s.has_insert_same(x), λ (i: ℕ) => s.has_insert_other(i, x))), h).trans(plus_step(count_lt(s, n)))
 }
 
 theorem insert_existing(s: BitSet, x, i: ℕ, h: s.Has(x)): s.insert(x).has(i) = s.has(i) {

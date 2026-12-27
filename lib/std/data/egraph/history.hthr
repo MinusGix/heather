@@ -22,7 +22,7 @@ theorem EGraph::history_extend<Op, R>(
 }
 
 theorem EGraph::history_merge_case<Op, R>(g: EGraph<Op, R>, b: Bool, cs: List<ℕ>, e: EEdge<R>):
-    g.log_extension(choose(b, g, EGraph::mk(g.nodes, cs, g.edges ++ [e])))
+    g.log_extension(Bool::select(b, g, EGraph::mk(g.nodes, cs, g.edges ++ [e])))
 {
     match b {
         true => g.history_extend(g, [], append_nil(g.edges)),

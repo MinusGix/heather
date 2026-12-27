@@ -147,19 +147,19 @@ namespace Automaton {
         have kind := List::all_iff.mp(run_bytes_0, byte.to_nat(), List::mem_range(256, byte.to_nat()).mpr(by omega));
         rw(run_byte_is_right) in kind;
         match c_there: column.get(byte.to_nat()) {
-            None => impossible(kind),
+            None => impossible_ft(kind),
             Some(c) => match f_there: first.get(byte.to_nat()) {
-                None => impossible(kind),
+                None => impossible_ft(kind),
                 Some(f) => match k_there: run_column.get(byte.to_nat()) {
-                    None => impossible(kind),
+                    None => impossible_ft(kind),
                     Some(k) => match old_there: rows.get(base(state).to_nat()) {
-                        None => impossible(row),
+                        None => impossible_ft(row),
                         Some(old) => match new_there: run_rows.get(state.to_nat()) {
-                            None => impossible(row),
+                            None => impossible_ft(row),
                             Some(new) => match rule_there: last.get(base(state).to_nat()) {
-                                None => impossible(row),
+                                None => impossible_ft(row),
                                 Some(rule) => match run_rule_there: run_last.get(state.to_nat()) {
-                                    None => impossible(row),
+                                    None => impossible_ft(row),
                                     Some(run_rule) => {
                                         have ⟨three, listed⟩ := Bool::and_true_iff(_, _).mp(kind);
                                         have ⟨two, k_small⟩ := Bool::and_true_iff(_, _).mp(three);
@@ -170,9 +170,9 @@ namespace Automaton {
                                         have one :=
                                             List::all_iff.mp(all, (column: c, first: f, run_column: k), kind_among(run_kinds, c, f, k, listed));
                                         match to_there: old.get(c.to_nat()) {
-                                            None => impossible(one),
+                                            None => impossible_ft(one),
                                             Some(to) => match next_there: new.get(k.to_nat()) {
-                                                None => impossible(one),
+                                                None => impossible_ft(one),
                                                 Some(next) => {
                                                     have ⟨goes, only_ascii⟩ := Bool::and_true_iff(_, _).mp(one);
                                                     have low: (base(state).resize(64) << 6 | (c & 63).resize(64): u64) < 16384 :=

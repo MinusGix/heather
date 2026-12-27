@@ -203,7 +203,9 @@ theorem SlotMap::get_alloc_fresh<A>(
     s.alloc(v).fst.at_val_of_nth(s.alloc(v).snd, h, v, occupy_fresh(s.entries, v))
 }
 
-fn retire<A>(k: SlotKey, e: SlotEntry<A>) → SlotEntry<A> { choose(same(e.gen(), k.generation), clear_entry(e), e) }
+fn retire<A>(k: SlotKey, e: SlotEntry<A>) → SlotEntry<A> {
+    Bool::select(same(e.gen(), k.generation), clear_entry(e), e)
+}
 
 fn SlotMap::remove<A>(s: SlotMap<A>, k: SlotKey) → SlotMap<A> { SlotMap::mk(s.entries.update(k.idx, retire<A>(k))) }
 
@@ -330,7 +332,7 @@ fn SlotMap::remove_opt<A>(
 }
 
 theorem retire_hit<A>(k: SlotKey, v: A): retire(k, Occupied(k.generation, v)) = Vacant<A>(Succ(k.generation)) {
-    cong_fn(λ (b: Bool) => choose(b, Vacant<A>(Succ(k.generation)), Occupied(k.generation, v)), same_self(k.generation))
+    cong_fn(λ (b: Bool) => Bool::select(b, Vacant<A>(Succ(k.generation)), Occupied(k.generation, v)), same_self(k.generation))
 }
 
 theorem retired_read<A>(s: SlotMap<A>, k: SlotKey, h: s.Has(k)):
@@ -343,7 +345,7 @@ theorem SlotMap::remove_makes_stale<A>(s: SlotMap<A>, k: SlotKey, h: s.Has(k)): 
     ⟨Vacant<A>(Succ(k.generation)), (retired_read(s, k, h), same_limit(Succ(k.generation)))⟩
 }
 
-theorem data_choose_self<A>(b: Bool, x: A): choose(b, x, x) = x {
+theorem data_choose_self<A>(b: Bool, x: A): Bool::select(b, x, x) = x {
     match b {
         true => Refl(),
         false => Refl(),
@@ -358,7 +360,7 @@ theorem retire_miss<A>(
     match e {
         Vacant(g) => data_choose_self(same(g, k.generation), Vacant<A>(g)),
         Occupied(g, v) =>
-            cong_fn(λ (b: Bool) => choose(b, Vacant<A>(Succ(g)), Occupied(g, v)), force_false(same(g, k.generation), λ (q: same(g, k.generation)) => no(⟨v, SlotMap::chain(p, cong_fn(λ (n: ℕ) => Some(Occupied(n, v)), same_sound(g, k.generation, q)))⟩))),
+            cong_fn(λ (b: Bool) => Bool::select(b, Vacant<A>(Succ(g)), Occupied(g, v)), Bool::eq_false_of_not_true(same(g, k.generation), λ (q: same(g, k.generation)) => no(⟨v, SlotMap::chain(p, cong_fn(λ (n: ℕ) => Some(Occupied(n, v)), same_sound(g, k.generation, q)))⟩))),
     }
 }
 

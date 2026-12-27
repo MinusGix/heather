@@ -49,7 +49,7 @@ theorem EWinner::minimum_pick<Op, R>(
     x, y: EWinner<Op, R>, xs: List<EWinner<Op, R>>,
     valid: EWinner::minimum(xs, Some(y)),
     c: Bool,
-): leb(x.after.cost, y.after.cost) = c → EWinner::minimum([x, ..xs], choose(c, Some(x), Some(y))) {
+): leb(x.after.cost, y.after.cost) = c → EWinner::minimum([x, ..xs], Bool::select(c, Some(x), Some(y))) {
     match c {
         true =>
             λ (h: leb(x.after.cost, y.after.cost)) => (mem_head(x, xs), x.lower_cons(xs, x.after.cost, le_refl(x.after.cost), λ (z: EWinner<Op, R>, m: Mem(z, xs)) => le_trans(x.after.cost, y.after.cost, z.after.cost, le_of_leb(x.after.cost, y.after.cost, h), valid.snd(z, m)))),
@@ -61,7 +61,7 @@ theorem EWinner::minimum_pick<Op, R>(
 fn EWinner::challenge<Op, R>(x: EWinner<Op, R>, pick: Option<EWinner<Op, R>>) → Option<EWinner<Op, R>> {
     match pick {
         None => Some(x),
-        Some(y) => choose(leb(x.after.cost, y.after.cost), Some(x), Some(y)),
+        Some(y) => Bool::select(leb(x.after.cost, y.after.cost), Some(x), Some(y)),
     }
 }
 

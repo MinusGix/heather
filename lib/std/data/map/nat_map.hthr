@@ -31,7 +31,7 @@ namespace DataNatMap::Route {
     fn next(p: List<Bool>) → List<Bool> {
         match p {
             [] => [false],
-            [b, ..t] with (ih) => choose(b, [false, ..ih], [true, ..t]),
+            [b, ..t] with (ih) => Bool::select(b, [false, ..ih], [true, ..t]),
         }
     }
 
@@ -45,7 +45,7 @@ namespace DataNatMap::Route {
     fn key(p: List<Bool>) → ℕ {
         match p {
             [] => 0,
-            [b, ..t] with (ih) => Succ(choose(b, Succ(twice(ih)), twice(ih))),
+            [b, ..t] with (ih) => Succ(Bool::select(b, Succ(twice(ih)), twice(ih))),
         }
     }
 
@@ -73,7 +73,7 @@ namespace DataNatMap::Route {
     fn get<A>(m: DataNatMap<A>, p: List<Bool>) → Option<A> {
         match p generalizing (m) {
             [] => m.here(),
-            [b, ..t] with (ih) => ih(choose(b, m.right(), m.left())),
+            [b, ..t] with (ih) => ih(Bool::select(b, m.right(), m.left())),
         }
     }
 
@@ -81,7 +81,7 @@ namespace DataNatMap::Route {
         match p generalizing (m) {
             [] => MNode(v, m.left(), m.right()),
             [b, ..t] with (ih) =>
-                choose(b, MNode(m.here(), m.left(), ih(m.right())), MNode(m.here(), ih(m.left()), m.right())),
+                Bool::select(b, MNode(m.here(), m.left(), ih(m.right())), MNode(m.here(), ih(m.left()), m.right())),
         }
     }
 

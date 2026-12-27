@@ -66,7 +66,7 @@ fn walk(e: Expr, levels: LevelExpr → LevelExpr, action: Nat → Nat → Expr, 
     }
 }
 
-fn shift_var(amount, d, i: Nat) → Expr { choose(le(d, i), Var(plus(i, amount)), Var(i)) }
+fn shift_var(amount, d, i: Nat) → Expr { Bool::select(le(d, i), Var(plus(i, amount)), Var(i)) }
 
 fn shift(e: Expr, amount, cutoff: Nat) → Expr { walk(e, λ (l: LevelExpr) => l, shift_var(amount), cutoff) }
 
@@ -103,7 +103,7 @@ fn literal_eq(e: Expr, w: Digits) → Bool {
             Done => true,
             _ => false,
         },
-        ENatLit(v) => both(compare_digits(v, w, true), compare_digits(w, v, true)),
+        ENatLit(v) => Bool::and(compare_digits(v, w, true), compare_digits(w, v, true)),
         ESucc(_) with (go) => match w {
             Done => false,
             _ => go(decrement(w)),
@@ -126,7 +126,8 @@ fn irrelevant(t: Expr) → Bool {
 fn expr_eq(x, y: Expr) → Bool {
     match x generalizing (y) {
         Unresolved(t, w) => match y {
-            Unresolved(u, v) => both(same(t, u), both(compare_digits(w, v, true), compare_digits(v, w, true))),
+            Unresolved(u, v) =>
+                Bool::and(same(t, u), Bool::and(compare_digits(w, v, true), compare_digits(v, w, true))),
             _ => false,
         },
         Var(i) => match y {
@@ -138,23 +139,23 @@ fn expr_eq(x, y: Expr) → Bool {
             _ => false,
         },
         Pi(a, b) with (f, g) => match y {
-            Pi(p, q) => both(f(p), g(q)),
+            Pi(p, q) => Bool::and(f(p), g(q)),
             _ => false,
         },
         Lam(a, b) with (f, g) => match y {
-            Lam(p, q) => both(f(p), g(q)),
+            Lam(p, q) => Bool::and(f(p), g(q)),
             _ => false,
         },
         App(a, b) with (f, g) => match y {
-            App(p, q) => both(f(p), g(q)),
+            App(p, q) => Bool::and(f(p), g(q)),
             _ => false,
         },
         Sigma(a, b) with (f, g) => match y {
-            Sigma(p, q) => both(f(p), g(q)),
+            Sigma(p, q) => Bool::and(f(p), g(q)),
             _ => false,
         },
         EPair(a, b, c) with (f, g, h) => match y {
-            EPair(p, q, r) => both(f(p), both(g(q), h(r))),
+            EPair(p, q, r) => Bool::and(f(p), Bool::and(g(q), h(r))),
             _ => false,
         },
         Fst(a) with (f) => match y {
@@ -166,15 +167,15 @@ fn expr_eq(x, y: Expr) → Bool {
             _ => false,
         },
         EId(a, b, c) with (f, g, h) => match y {
-            EId(p, q, r) => both(f(p), either(irrelevant(a), both(g(q), h(r)))),
+            EId(p, q, r) => Bool::and(f(p), Bool::or(irrelevant(a), Bool::and(g(q), h(r)))),
             _ => false,
         },
         ERefl(a, b) with (f, g) => match y {
-            ERefl(p, q) => both(f(p), either(irrelevant(a), g(q))),
+            ERefl(p, q) => Bool::and(f(p), Bool::or(irrelevant(a), g(q))),
             _ => false,
         },
         EJ(_, _, _) with (f, g, h) => match y {
-            EJ(q, r, s) => both(f(q), both(g(r), h(s))),
+            EJ(q, r, s) => Bool::and(f(q), Bool::and(g(r), h(s))),
             _ => false,
         },
         ESquash(_) with (f) => match y {
@@ -182,15 +183,15 @@ fn expr_eq(x, y: Expr) → Bool {
             _ => false,
         },
         EMkSquash(_, _) with (f, g) => match y {
-            EMkSquash(q, r) => both(f(q), g(r)),
+            EMkSquash(q, r) => Bool::and(f(q), g(r)),
             _ => false,
         },
         EElimEmpty(_, _) with (f, g) => match y {
-            EElimEmpty(q, r) => both(f(q), g(r)),
+            EElimEmpty(q, r) => Bool::and(f(q), g(r)),
             _ => false,
         },
         EElimSquash(_, _, _) with (f, g, h) => match y {
-            EElimSquash(q, r, s) => both(f(q), both(g(r), h(s))),
+            EElimSquash(q, r, s) => Bool::and(f(q), Bool::and(g(r), h(s))),
             _ => false,
         },
         EUnsquashEmpty(_) with (f) => match y {
@@ -209,7 +210,7 @@ fn expr_eq(x, y: Expr) → Bool {
             _ => false,
         },
         ElimNat(a, b, c, d) with (f, g, h, i) => match y {
-            ElimNat(p, q, r, s) => both(f(p), both(g(q), both(h(r), i(s)))),
+            ElimNat(p, q, r, s) => Bool::and(f(p), Bool::and(g(q), Bool::and(h(r), i(s)))),
             _ => false,
         },
         EEmpty(l) => match y {
@@ -225,7 +226,7 @@ fn expr_eq(x, y: Expr) → Bool {
             _ => false,
         },
         Const(i, ls) => match y {
-            Const(j, rs) => both(byte_eq(i, j), levels_eq(ls, rs)),
+            Const(j, rs) => Bool::and(byte_eq(i, j), levels_eq(ls, rs)),
             _ => false,
         },
     }
@@ -241,28 +242,28 @@ fn instantiate(t: Expr, ls: Levels) → Expr {
 fn scoped(t: Expr, u: Nat, permitted: Nat → Bool) → Bool {
     match t {
         Unresolved(_, _) => false,
-        Const(i, ls) => both(permitted(i), levels_ok(ls, u)),
+        Const(i, ls) => Bool::and(permitted(i), levels_ok(ls, u)),
         ESort(l) => level_valid(l, u),
         EUnit(l) => level_valid(l, u),
         EEmpty(l) => level_valid(l, u),
         ETriv(l) => level_valid(l, u),
-        Pi(_, _) with (a, b) => both(a, b),
-        Lam(_, _) with (a, b) => both(a, b),
-        App(_, _) with (a, b) => both(a, b),
-        Sigma(_, _) with (a, b) => both(a, b),
-        EPair(_, _, _) with (a, b, c) => both(a, both(b, c)),
+        Pi(_, _) with (a, b) => Bool::and(a, b),
+        Lam(_, _) with (a, b) => Bool::and(a, b),
+        App(_, _) with (a, b) => Bool::and(a, b),
+        Sigma(_, _) with (a, b) => Bool::and(a, b),
+        EPair(_, _, _) with (a, b, c) => Bool::and(a, Bool::and(b, c)),
         Fst(_) with (a) => a,
         Snd(_) with (a) => a,
-        EId(_, _, _) with (a, b, c) => both(a, both(b, c)),
-        ERefl(_, _) with (a, b) => both(a, b),
-        EJ(_, _, _) with (f, g, h) => both(f, both(g, h)),
+        EId(_, _, _) with (a, b, c) => Bool::and(a, Bool::and(b, c)),
+        ERefl(_, _) with (a, b) => Bool::and(a, b),
+        EJ(_, _, _) with (f, g, h) => Bool::and(f, Bool::and(g, h)),
         ESquash(_) with (f) => f,
-        EMkSquash(_, _) with (f, g) => both(f, g),
-        EElimEmpty(_, _) with (f, g) => both(f, g),
-        EElimSquash(_, _, _) with (f, g, h) => both(f, both(g, h)),
+        EMkSquash(_, _) with (f, g) => Bool::and(f, g),
+        EElimEmpty(_, _) with (f, g) => Bool::and(f, g),
+        EElimSquash(_, _, _) with (f, g, h) => Bool::and(f, Bool::and(g, h)),
         EUnsquashEmpty(_) with (f) => f,
         ESucc(_) with (a) => a,
-        ElimNat(_, _, _, _) with (a, b, c, d) => both(both(a, b), both(c, d)),
+        ElimNat(_, _, _, _) with (a, b, c, d) => Bool::and(Bool::and(a, b), Bool::and(c, d)),
         _ => true,
     }
 }

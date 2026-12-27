@@ -21,7 +21,7 @@ fn max_word(n: ℕ) → ℕ {
     }
 }
 
-fn increment(m, x: ℕ) → ℕ { choose(same(Succ(x), m), 0, Succ(x)) }
+fn increment(m, x: ℕ) → ℕ { Bool::select(same(Succ(x), m), 0, Succ(x)) }
 
 fn wrap(m, n: ℕ) → ℕ {
     match n {
@@ -30,7 +30,7 @@ fn wrap(m, n: ℕ) → ℕ {
     }
 }
 
-theorem step_bound(b: Bool, x, n: ℕ, h: x <= n): choose(b, 0, Succ(x)) <= Succ(n) {
+theorem step_bound(b: Bool, x, n: ℕ, h: x <= n): Bool::select(b, 0, Succ(x)) <= Succ(n) {
     match b {
         true => le_base(Succ(n)),
         false => le_step(x, n, h),
@@ -45,7 +45,7 @@ theorem wrap_le(m, n: ℕ): wrap(m, n) <= n {
 }
 
 theorem increment_exact(m, x: ℕ, h: Succ(x) < m): increment(m, x) = Succ(x) {
-    cong(λ (b: Bool) => choose(b, 0, Succ(x)), same(Succ(x), m), false, force_false(same(Succ(x), m), λ (e: same(Succ(x), m)) => below_distinct(Succ(x), m, h, same_sound(Succ(x), m, e))))
+    cong(λ (b: Bool) => Bool::select(b, 0, Succ(x)), same(Succ(x), m), false, Bool::eq_false_of_not_true(same(Succ(x), m), λ (e: same(Succ(x), m)) => below_distinct(Succ(x), m, h, same_sound(Succ(x), m, e))))
 }
 
 theorem wrap_exact(m, n: ℕ): n < m → wrap(m, n) = n {

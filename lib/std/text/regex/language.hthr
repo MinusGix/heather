@@ -40,7 +40,7 @@ namespace Regex {
         } else {
             λ _ => ⟨Inl, λ h => match h {
                 Inl(h) => h,
-                Inr(⟨h, _⟩) => impossible(a.nullable_iff.mpr(h).symm.trans(empty)),
+                Inr(⟨h, _⟩) => impossible_ft(a.nullable_iff.mpr(h).symm.trans(empty)),
             }⟩
         }
     }
@@ -67,7 +67,7 @@ namespace Regex {
     // So `if r.Denotes(w)` works.
     inst fn decide({ r: Regex }, { w: List<ℕ> }) → Decide<r.Denotes(w)> {
         have reflects: Reflects(r.Denotes(w), r.matches(w)) :=
-            ⟨r.matches_iff(w).mp, λ no d => impossible(r.matches_iff(w).mpr(d).symm.trans(no))⟩;
+            ⟨r.matches_iff(w).mp, λ no d => impossible_ft(r.matches_iff(w).mpr(d).symm.trans(no))⟩;
         Decide { dec: dec_of_reflects(_, reflects), bit: r.matches(w), reflects }
     }
 

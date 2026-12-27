@@ -62,14 +62,14 @@ namespace Simp {
     fn has(ts: List<SimpType>, t: SimpType) → Bool {
         match ts {
             [] => false,
-            [u, ..rest] with (ih) => either(both(same(u.id, t.id), same_name(u.name, t.name)), ih),
+            [u, ..rest] with (ih) => Bool::or(Bool::and(same(u.id, t.id), same_name(u.name, t.name)), ih),
         }
     }
 
     fn add(ts: List<SimpType>, t: Option<SimpType>) → List<SimpType> {
         match t {
             None => ts,
-            Some(u) => choose(has(ts, u), ts, [u, ..ts]),
+            Some(u) => Bool::select(has(ts, u), ts, [u, ..ts]),
         }
     }
 
@@ -95,7 +95,7 @@ namespace Simp {
                     Some(r) => same(r, t.id),
                     None => false,
                 };
-                choose(either(hit, same_name(key, t.name)), Some(t.name), ih)
+                Bool::select(Bool::or(hit, same_name(key, t.name)), Some(t.name), ih)
             },
         }
     }
@@ -247,7 +247,7 @@ namespace Host {
         defaults: Bool,
         entries: List<SimpSet>,
     ) → EngineReply<ℕ> {
-        let picked := choose(defaults, h.pick(entries, h.types(256, [target], [])), []);
+        let picked := Bool::select(defaults, h.pick(entries, h.types(256, [target], [])), []);
         let chosen := Simp::named(sets) ++ picked;
         let notes := match chosen {
             [] => [NoDefaults(defaults)],

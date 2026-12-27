@@ -9,7 +9,7 @@ fn int_abs_nat(x: Int) → ℕ {
 
 fn int_is_pos(x: Int) → Bool {
     match x {
-        OfNat(n) => neg(same(n, 0)),
+        OfNat(n) => Bool::not(same(n, 0)),
         NegSucc(_) => false,
     }
 }
@@ -191,7 +191,7 @@ fn remove_row_id(id: ℕ, rows: List<Row>) → List<Row> {
 
 fn is_le_row(unitOnly: Bool, r: Row) → Bool {
     match r.atom {
-        CLe(p) => either(neg(unitOnly), same(p.terms.len(), 1)),
+        CLe(p) => Bool::or(Bool::not(unitOnly), same(p.terms.len(), 1)),
         CEq(_) => false,
         CNe(_) => false,
         CDvd(_, _) => false,
@@ -257,7 +257,7 @@ fn find_dvd_clash_with(r1: Row, d: ℕ, p1: CPoly, scan: List<Row>, nid: ℕ) �
     match scan {
         [] => None,
         [r2, ..rest] with (ih) => match r2.atom {
-            CDvd(d2, p2) => match both(same(d2, d), terms_same_shape(p1.terms, p2.terms)) {
+            CDvd(d2, p2) => match Bool::and(same(d2, d), terms_same_shape(p1.terms, p2.terms)) {
                 false => ih,
                 true => {
                     let diff := linear_add(p1, linear_neg(p2));
@@ -698,11 +698,11 @@ fn native_split(run: Native, n: ℕ, rows: List<Row>, next, id: ℕ, isOr: Bool,
     let fresh := Succ(right);
     match cs_try_native_once_diag(run, n, [Row::mk(next, CLe(p)), ..rest], fresh) {
         NTFallback(w) =>
-            NTFallback(choose(isOr, [111, 114, 95, 115, 112, 108, 105, 116, 95, 98, 49, 58], [110, 101, 95, 115, 112, 108, 105, 116, 95, 108, 58]) ++ w),
+            NTFallback(Bool::select(isOr, [111, 114, 95, 115, 112, 108, 105, 116, 95, 98, 49, 58], [110, 101, 95, 115, 112, 108, 105, 116, 95, 108, 58]) ++ w),
         NTUnsat(l) => match cs_try_native_once_diag(run, n, [Row::mk(right, CLe(q)), ..rest], fresh) {
             NTFallback(w) =>
-                NTFallback(choose(isOr, [111, 114, 95, 115, 112, 108, 105, 116, 95, 98, 50, 58], [110, 101, 95, 115, 112, 108, 105, 116, 95, 114, 58]) ++ w),
-            NTUnsat(r) => NTUnsat(choose(isOr, PSplitOr(id, next, l, right, r), PSplitNe(id, next, l, right, r))),
+                NTFallback(Bool::select(isOr, [111, 114, 95, 115, 112, 108, 105, 116, 95, 98, 50, 58], [110, 101, 95, 115, 112, 108, 105, 116, 95, 114, 58]) ++ w),
+            NTUnsat(r) => NTUnsat(Bool::select(isOr, PSplitOr(id, next, l, right, r), PSplitNe(id, next, l, right, r))),
         },
     }
 }

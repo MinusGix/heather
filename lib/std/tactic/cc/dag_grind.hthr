@@ -31,13 +31,13 @@ namespace DagTable {
     fn empty<A>(a, b: ℕ) → Option<A> { None }
 
     fn put<A>(t: DagTable<A>, a, b: ℕ, value: A, i, j: ℕ) → Option<A> {
-        match both(same(a, i), same(b, j)) {
+        match Bool::and(same(a, i), same(b, j)) {
             true => Some(value),
             false => t(i, j),
         }
     }
 
-    fn known<A>(t: DagTable<A>, a, b: ℕ) → Bool { either(same(a, b), either(t(a, b).is_some(), t(b, a).is_some())) }
+    fn known<A>(t: DagTable<A>, a, b: ℕ) → Bool { Bool::or(same(a, b), Bool::or(t(a, b).is_some(), t(b, a).is_some())) }
 
     // Mark a pair for binding on its second use, even if that use is reversed.
     fn mark_use(t: DagTable<Bool>, a, b: ℕ) → DagTable<Bool> {
@@ -111,8 +111,8 @@ namespace DagGrind {
             [st, ..rest] with (ih) => match edge(g, d, st.edge.reason, visit) {
                 None => None,
                 Some(next) => {
-                    let mid := choose(st.forward, st.edge.a, st.edge.b);
-                    let dst := choose(st.forward, st.edge.b, st.edge.a);
+                    let mid := Bool::select(st.forward, st.edge.a, st.edge.b);
+                    let dst := Bool::select(st.forward, st.edge.b, st.edge.a);
                     ih(next.add(src, dst, DagTrans(mid)))
                 },
             },
@@ -121,7 +121,7 @@ namespace DagGrind {
 
     fn build(depth: ℕ, g: CCGraph, f: BacktrackUnionFind<ProofEdge>, d: DagBuild, a, b: ℕ) → Option<DagBuild> {
         match depth generalizing (d, a, b) {
-            0 => choose(DagTable::known(d.seen, a, b), Some(d), None),
+            0 => Bool::select(DagTable::known(d.seen, a, b), Some(d), None),
             k + 1 with (ih) => match DagTable::known(d.seen, a, b) {
                 true => Some(d),
                 false => match f.explain(a, b) {
@@ -216,7 +216,7 @@ namespace DagGrind {
         }
     }
 
-    fn endpoints(g: CCGraph, a, b: ℕ) → Bool { both(node_at(g, a).is_some(), node_at(g, b).is_some()) }
+    fn endpoints(g: CCGraph, a, b: ℕ) → Bool { Bool::and(node_at(g, a).is_some(), node_at(g, b).is_some()) }
 
     fn read(r: HGRefs, g: CCGraph, t: DagTable<HGExpr>, a, b: ℕ) → Option<HGExpr> {
         match endpoints(g, a, b) {
@@ -235,7 +235,7 @@ namespace DagGrind {
     }
 
     fn premise(g: CCGraph, t: DagTable<HGExpr>, a, b: ℕ) → Bool {
-        both(endpoints(g, a, b), DagTable::known(t, a, b))
+        Bool::and(endpoints(g, a, b), DagTable::known(t, a, b))
     }
 
     // Check the serialized line independently of forest labels. In particular,
@@ -248,12 +248,12 @@ namespace DagGrind {
         t: DagTable<HGExpr>,
         p: DagLine,
     ) → Option<HGExpr> {
-        match both(endpoints(g, p.a, p.b), neg(DagTable::known(t, p.a, p.b))) {
+        match Bool::and(endpoints(g, p.a, p.b), Bool::not(DagTable::known(t, p.a, p.b))) {
             false => None,
             true => match p.rule {
                 DagGiven(i) => match g.eqs.get(i) {
                     None => None,
-                    Some(e) => match both(same(e.lhs, p.a), same(e.rhs, p.b)) {
+                    Some(e) => match Bool::and(same(e.lhs, p.a), same(e.rhs, p.b)) {
                         false => None,
                         true => match e.proof {
                             None => None,
@@ -270,7 +270,7 @@ namespace DagGrind {
                 },
                 DagApp => match apps(g, p.a, p.b) {
                     None => None,
-                    Some(xy) => match both(premise(g, t, xy.fst.fst, xy.snd.fst), premise(g, t, xy.fst.snd, xy.snd.snd)) {
+                    Some(xy) => match Bool::and(premise(g, t, xy.fst.fst, xy.snd.fst), premise(g, t, xy.fst.snd, xy.snd.snd)) {
                         false => None,
                         true => replay_cong(h, r, s, g, read(r, g, t), p.a, p.b),
                     },

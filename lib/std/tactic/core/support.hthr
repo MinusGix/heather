@@ -2,9 +2,9 @@ import std::data::list::list;
 
 // Boolean connectives referenced by name by the live `bool_taut` / SAT bridge
 // (`crates/k1-tactics/src/live/boolean.rs`).
-fn xor(a, b: Bool) → Bool { choose(a, neg(b), b) }
+fn xor(a, b: Bool) → Bool { Bool::select(a, Bool::not(b), b) }
 
-fn equal(a, b: Bool) → Bool { choose(a, b, neg(b)) }
+fn equal(a, b: Bool) → Bool { Bool::select(a, b, Bool::not(b)) }
 
 theorem equal_sound(a, b: Bool): equal(a, b) → a = b {
     match a {
@@ -31,7 +31,7 @@ fn NatMap<A> → Sort { ℕ → Option<A> }
 
 fn vacant<A>(i: ℕ) → Option<A> { None }
 
-fn put<A>(m: NatMap<A>, k: ℕ, x: A, i: ℕ) → Option<A> { choose(same(i, k), Some(x), m(i)) }
+fn put<A>(m: NatMap<A>, k: ℕ, x: A, i: ℕ) → Option<A> { Bool::select(same(i, k), Some(x), m(i)) }
 
 // A relation on keys and stored values is preserved by a valid write.
 fn Valid<A>(p: ℕ → A → Sort, i: ℕ, o: Option<A>) → Sort {
@@ -48,7 +48,7 @@ priv theorem put_case<A>(
     old: Invariant(p, m),
     ok: p(k, x),
     i: ℕ, b: Bool,
-): same(i, k) = b → Valid(p, i, choose(b, Some(x), m(i))) {
+): same(i, k) = b → Valid(p, i, Bool::select(b, Some(x), m(i))) {
     match b {
         false => λ (h: same(i, k) = false) => old(i),
         true => λ (h: same(i, k)) => { rw(same_sound(i, k, h)); ok },

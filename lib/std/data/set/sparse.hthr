@@ -58,13 +58,13 @@ fn SparseSet::add(s: SparseSet, x: ℕ) → SparseSet {
 }
 
 fn SparseSet::insert(s: SparseSet, x: ℕ) → SparseSet {
-    choose(leb(Succ(x), s.cap) && leb(Succ(s.n), s.cap) && ! s.has(x), s.add(x), s)
+    Bool::select(leb(Succ(x), s.cap) && leb(Succ(s.n), s.cap) && ! s.has(x), s.add(x), s)
 }
 
 fn SparseSet::remove(s: SparseSet, x: ℕ) → SparseSet {
     let i := SparseSet::read(s.sparse, x);
     let y := SparseSet::read(s.dense, s.n.pred());
-    choose(s.has(x), SparseSet::mk(s.cap, s.n.pred(), SparseSet::write(s.dense, i, y), SparseSet::write(s.sparse, y, i)), s)
+    Bool::select(s.has(x), SparseSet::mk(s.cap, s.n.pred(), SparseSet::write(s.dense, i, y), SparseSet::write(s.sparse, y, i)), s)
 }
 
 namespace SparseSet {
@@ -196,7 +196,8 @@ namespace SparseSet {
             have l2: leb(Succ(idx), s.n) = false := leb_false(Succ(idx), s.n, by omega);
             if eq: idx = s.n {
                 have d_eq: read(d, idx) = x := { rw(eq); read_write_hit(s.dense, s.n, x, hn_len) };
-                have ns: same(x, y) = false := force_false(same(x, y), λ h => ne(same_sound(x, y, h).symm));
+                have ns: same(x, y) = false :=
+                    Bool::eq_false_of_not_true(same(x, y), λ h => ne(same_sound(x, y, h).symm));
                 have r1: (leb(Succ(y), s.cap) && leb(Succ(idx), Succ(s.n)) && false) = false :=
                     Bool::and_false_r(leb(Succ(y), s.cap) && leb(Succ(idx), Succ(s.n)));
                 have r2: (leb(Succ(y), s.cap) && false) = false := Bool::and_false_r(leb(Succ(y), s.cap));
@@ -262,7 +263,7 @@ namespace SparseSet {
             rw(h);
             Bool::and_false_r(leb(Succ(x), s.cap) && leb(Succ(s.n), s.cap))
         };
-        cong_fn(λ (q: Bool) => choose(q, s.add(x), s), f)
+        cong_fn(λ (q: Bool) => Bool::select(q, s.add(x), s), f)
     }
 
     theorem swap_example(): empty(4).insert(3).insert(1).remove(3).has(1) { Refl() }

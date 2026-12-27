@@ -21,7 +21,7 @@ struct EEncoding<Op> {
 fn encoded_head<Op>(hs: List<EHead<Op>>, eq: Op → Op → Bool, op: Op, arity: ℕ) → Option<ℕ> {
     match hs {
         [] => None,
-        [h, ..t] with (ih) => choose(both(same(h.arity, arity), eq(h.op, op)), Some(h.id), ih),
+        [h, ..t] with (ih) => Bool::select(Bool::and(same(h.arity, arity), eq(h.op, op)), Some(h.id), ih),
     }
 }
 
@@ -150,7 +150,7 @@ fn ecore_clash<R, D>(p: EProblem<R, D>, fs: List<UfEdge<R>>) → Bool {
 fn ecore_shrink<R, D>(p: EProblem<R, D>, kept, todo: List<UfEdge<R>>) → List<UfEdge<R>> {
     match todo generalizing (kept) {
         [] => kept,
-        [e, ..t] with (ih) => ih(choose(ecore_clash(p, kept ++ t), kept, kept ++ [e])),
+        [e, ..t] with (ih) => ih(Bool::select(ecore_clash(p, kept ++ t), kept, kept ++ [e])),
     }
 }
 
@@ -158,15 +158,15 @@ fn ecore_shrink<R, D>(p: EProblem<R, D>, kept, todo: List<UfEdge<R>>) → List<U
 fn ecore_essential<R, D>(p: EProblem<R, D>, kept, todo: List<UfEdge<R>>) → Bool {
     match todo generalizing (kept) {
         [] => true,
-        [e, ..t] with (ih) => both(neg(ecore_clash(p, kept ++ t)), ih(kept ++ [e])),
+        [e, ..t] with (ih) => Bool::and(Bool::not(ecore_clash(p, kept ++ t)), ih(kept ++ [e])),
     }
 }
 
 fn ecore_check<R, D>(c: ECore<R, D>) → Bool {
-    both(ecore_clash(c.problem, c.assumptions), ecore_essential(c.problem, [], c.assumptions))
+    Bool::and(ecore_clash(c.problem, c.assumptions), ecore_essential(c.problem, [], c.assumptions))
 }
 
-fn ecore_accept<R, D>(c: ECore<R, D>) → Option<ECore<R, D>> { choose(ecore_check(c), Some(c), None) }
+fn ecore_accept<R, D>(c: ECore<R, D>) → Option<ECore<R, D>> { Bool::select(ecore_check(c), Some(c), None) }
 
 fn ecore_candidate<R, D>(p: EProblem<R, D>) → ECore<R, D> { ECore::mk(p, ecore_shrink(p, [], p.facts)) }
 
@@ -184,7 +184,7 @@ fn minimal_conflict<Op, R, D>(t: ETrial<Op, R, D>, eq: Op → Op → Bool) → O
 }
 
 theorem ecore_accept_sound<A>(check: A → Bool, candidate, c: A, v: Bool):
-    check(candidate) = v → choose(v, Some(candidate), None) = Some(c) → check(c)
+    check(candidate) = v → Bool::select(v, Some(candidate), None) = Some(c) → check(c)
 {
     match v {
         false => λ (b: check(candidate) = false, bad: None<A> = Some(c)) => Option::none_ne_some(c, bad, _),

@@ -9,7 +9,7 @@ fn cs_constant_check(c: Int) → Bool {
 }
 
 theorem cs_nonzero(c: Int, ok: cs_constant_check(c) == true): c == OfNat(0) → Empty {
-    λ (h: c == OfNat(0)) => impossible(
+    λ (h: c == OfNat(0)) => impossible_ft(
         trans(cs_constant_check(OfNat(0)), cs_constant_check(c), true,
             cong(cs_constant_check, OfNat(0), c, sym(c, OfNat(0), h)), ok)
     )

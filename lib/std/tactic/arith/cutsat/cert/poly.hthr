@@ -3,7 +3,7 @@ import self::ast;
 theorem zero_sound(x: Int): izero(x) → x = OfNat(0) {
     match x {
         OfNat(n) => λ (h: same(n, 0)) => cong(λ (i: ℕ) => OfNat(i), n, 0, same_sound(n, 0, h)),
-        NegSucc(_) => λ (h: false = true) => impossible(h),
+        NegSucc(_) => λ (h: false = true) => impossible_ft(h),
     }
 }
 
@@ -12,7 +12,7 @@ theorem zero_terms(ts: List<CTerm>, c: Int, env: ℕ → Int):
 {
     match ts {
         [] => λ (h: izero(c)) => int_zero_add(c).trans(zero_sound(c, h)),
-        [_, .._] => λ (h: false = true) => impossible(h),
+        [_, .._] => λ (h: false = true) => impossible_ft(h),
     }
 }
 
@@ -29,43 +29,43 @@ theorem nat_eq_of_same_true(a, b: ℕ, h: same(a, b)): a = b { same_sound(a, b, 
 theorem nat_same_true_of_eq(a, b: ℕ, h: a = b): same(a, b) { rw(-h); same_self(a) }
 
 theorem nat_ne_of_same_false(a, b: ℕ, h: same(a, b) = false): a = b → False {
-    λ (p: a = b) => impossible(h.symm.trans(nat_same_true_of_eq(a, b, p)))
+    λ (p: a = b) => impossible_ft(h.symm.trans(nat_same_true_of_eq(a, b, p)))
 }
 
 theorem nat_same_false_of_ne(a, b: ℕ, h: a = b → False): same(a, b) = false {
-    force_false(same(a, b), λ (p: same(a, b)) => h(same_sound(a, b, p)))
+    Bool::eq_false_of_not_true(same(a, b), λ (p: same(a, b)) => h(same_sound(a, b, p)))
 }
 
-theorem bool_not_true_of_false(b: Bool, h: b = false): neg(b) { by rw(h) }
+theorem bool_not_true_of_false(b: Bool, h: b = false): Bool::not(b) { by rw(h) }
 
-theorem bool_not_false_of_true(b: Bool, h: b = true): neg(b) = false { by rw(h) }
+theorem bool_not_false_of_true(b: Bool, h: b = true): Bool::not(b) = false { by rw(h) }
 
-theorem bool_and_false_of_l(a, b: Bool, h: a = false): both(a, b) = false { by rw(h) }
+theorem bool_and_false_of_l(a, b: Bool, h: a = false): Bool::and(a, b) = false { by rw(h) }
 
-theorem bool_and_false_of_r(a, b: Bool, h: b = false): both(a, b) = false {
+theorem bool_and_false_of_r(a, b: Bool, h: b = false): Bool::and(a, b) = false {
     match a {
         true => h,
         false => Refl(),
     }
 }
 
-theorem bool_or_true_of_l(a, b: Bool, h: a = true): either(a, b) { by rw(h) }
+theorem bool_or_true_of_l(a, b: Bool, h: a = true): Bool::or(a, b) { by rw(h) }
 
-theorem bool_or_true_of_r(a, b: Bool, h: b = true): either(a, b) {
+theorem bool_or_true_of_r(a, b: Bool, h: b = true): Bool::or(a, b) {
     match a {
         true => Refl(),
         false => h,
     }
 }
 
-theorem bool_and_false_imp(a, b: Bool): (a = true → b = false) → both(a, b) = false {
+theorem bool_and_false_imp(a, b: Bool): (a = true → b = false) → Bool::and(a, b) = false {
     match a {
         true => λ (k: true = true → b = false) => k(Refl()),
         false => λ (k: false = true → b = false) => Refl(),
     }
 }
 
-theorem bool_or_true_imp(a, b: Bool): (a = false → b = true) → either(a, b) {
+theorem bool_or_true_imp(a, b: Bool): (a = false → b = true) → Bool::or(a, b) {
     match a {
         true => λ (k: true = false → b = true) => Refl(),
         false => λ (k: false = false → b = true) => k(Refl()),
@@ -114,10 +114,10 @@ theorem int_eq_of_same_true(a, b: Int): int_same(a, b) → a = b {
     match a {
         OfNat(n) => match b {
             OfNat(m) => λ (h: same(n, m)) => cong(OfNat, n, m, same_sound(n, m, h)),
-            NegSucc(m) => λ (h: false = true) => impossible(h),
+            NegSucc(m) => λ (h: false = true) => impossible_ft(h),
         },
         NegSucc(n) => match b {
-            OfNat(m) => λ (h: false = true) => impossible(h),
+            OfNat(m) => λ (h: false = true) => impossible_ft(h),
             NegSucc(m) => λ (h: same(n, m)) => cong(NegSucc, n, m, same_sound(n, m, h)),
         },
     }
@@ -133,11 +133,11 @@ theorem int_same_self(a: Int): int_same(a, a) {
 theorem int_same_true_of_eq(a, b: Int, h: a = b): int_same(a, b) { rw(-h); int_same_self(a) }
 
 theorem int_ne_of_same_false(a, b: Int, h: int_same(a, b) = false): a = b → False {
-    λ (e: a = b) => impossible(h.symm.trans(int_same_true_of_eq(a, b, e)))
+    λ (e: a = b) => impossible_ft(h.symm.trans(int_same_true_of_eq(a, b, e)))
 }
 
 theorem int_same_false_of_ne(a, b: Int, h: a = b → False): int_same(a, b) = false {
-    force_false(int_same(a, b), λ (e: int_same(a, b)) => h(int_eq_of_same_true(a, b, e)))
+    Bool::eq_false_of_not_true(int_same(a, b), λ (e: int_same(a, b)) => h(int_eq_of_same_true(a, b, e)))
 }
 
 theorem int_eq_of_eq_bit_true(a, b: Int, h: int_same(a, b)): a = b { int_eq_of_same_true(a, b, h) }
@@ -193,14 +193,16 @@ theorem cutsat_by_contra_nat_eq(a, b: ℕ, f: (a = b → False) → False): a = 
 
 theorem cutsat_by_contra_le(a, b: Int, f: ile(a, b) = false → False): ile(a, b) { force_true(ile(a, b), f) }
 
-theorem cutsat_by_contra_lt(a, b: Int, f: ile(b, a) → False): ile(b, a) = false { force_false(ile(b, a), f) }
+theorem cutsat_by_contra_lt(a, b: Int, f: ile(b, a) → False): ile(b, a) = false {
+    Bool::eq_false_of_not_true(ile(b, a), f)
+}
 
 theorem cutsat_by_contra_nat_le(a, b: ℕ, f: ile(OfNat(a), OfNat(b)) = false → False): leb(a, b) {
     force_true(leb(a, b), f)
 }
 
 theorem cutsat_by_contra_nat_lt(a, b: ℕ, f: ile(OfNat(b), OfNat(a)) → False): leb(b, a) = false {
-    force_false(leb(b, a), f)
+    Bool::eq_false_of_not_true(leb(b, a), f)
 }
 
 // The shadow map implements updates by overriding one query. Equality
@@ -230,7 +232,7 @@ theorem nat_le_of_leb_true(a, b: ℕ): leb(a, b) → a <= b {
     match a generalizing (b) {
         0 => λ (h: true = true) => omega(),
         i + 1 with (ih) => match b {
-            0 => λ (h: false = true) => impossible(h),
+            0 => λ (h: false = true) => impossible_ft(h),
             j + 1 => λ (h: leb(i, j)) => cert_succ_le(i, j, ih(j, h)),
         },
     }
@@ -238,7 +240,7 @@ theorem nat_le_of_leb_true(a, b: ℕ): leb(a, b) → a <= b {
 
 theorem nat_lt_of_leb_false(a, b: ℕ): leb(a, b) = false → b < a {
     match a generalizing (b) {
-        0 => λ (h: true = false) => impossible(h),
+        0 => λ (h: true = false) => impossible_ft(h),
         i + 1 with (ih) => match b {
             0 => λ (h: false = false) => omega(),
             j + 1 => λ (h: leb(i, j) = false) => cert_succ_lt(i, j, ih(j, h)),
@@ -260,17 +262,17 @@ theorem nat_le_sub_add(a, b: ℕ): a <= sub(a, b) + b {
     }
 }
 
-fn cert_max(a, b: ℕ) → ℕ { choose(leb(a, b), b, a) }
+fn cert_max(a, b: ℕ) → ℕ { Bool::select(leb(a, b), b, a) }
 
 theorem nat_le_max_l(a, b: ℕ): a <= cert_max(a, b) {
     bool_split_goal(
         leb(a, b),
         λ (h: leb(a, b)) => {
-            have q: a <= choose(leb(a, b), b, a) := { rw(h); nat_le_of_leb_true(a, b, h) };
+            have q: a <= Bool::select(leb(a, b), b, a) := { rw(h); nat_le_of_leb_true(a, b, h) };
             q
         },
         λ (h: leb(a, b) = false) => {
-            have q: a <= choose(leb(a, b), b, a) := { rw(h); cert_refl(a) };
+            have q: a <= Bool::select(leb(a, b), b, a) := { rw(h); cert_refl(a) };
             q
         },
     )
@@ -280,12 +282,12 @@ theorem nat_le_max_r(a, b: ℕ): b <= cert_max(a, b) {
     bool_split_goal(
         leb(a, b),
         λ (h: leb(a, b)) => {
-            have q: b <= choose(leb(a, b), b, a) := { rw(h); cert_refl(b) };
+            have q: b <= Bool::select(leb(a, b), b, a) := { rw(h); cert_refl(b) };
             q
         },
         λ (h: leb(a, b) = false) => {
             let g := nat_lt_of_leb_false(a, b, h);
-            have q: b <= choose(leb(a, b), b, a) := { rw(h); cert_weak(b, a, g) };
+            have q: b <= Bool::select(leb(a, b), b, a) := { rw(h); cert_weak(b, a, g) };
             q
         },
     )
@@ -325,7 +327,7 @@ theorem cutsat_by_contra_nat_dvd(
 }
 
 theorem cutsat_by_contra_int_dvd(dm: ℕ, x: Int, f: (divides(dm, x) → False) → False): divides(dm, x) {
-    force_true(divides(dm, x), λ (h: divides(dm, x) = false) => f(λ (g: divides(dm, x)) => impossible(h.symm.trans(g))))
+    force_true(divides(dm, x), λ (h: divides(dm, x) = false) => f(λ (g: divides(dm, x)) => impossible_ft(h.symm.trans(g))))
 }
 
 theorem cutsat_by_contra_nat_modeq(
@@ -335,7 +337,7 @@ theorem cutsat_by_contra_nat_modeq(
     cutsat_by_contra_nat_eq(engine_divmod(a, Succ(dm)).snd, engine_divmod(b, Succ(dm)).snd, f)
 }
 
-theorem mod_step(i, r, q: ℕ, b: Bool, h: r <= i): choose(b, (Succ(q), 0), (q, Succ(r))).snd <= Succ(i) {
+theorem mod_step(i, r, q: ℕ, b: Bool, h: r <= i): Bool::select(b, (Succ(q), 0), (q, Succ(r))).snd <= Succ(i) {
     match b {
         true => cert_zero_le(Succ(i)),
         false => cert_succ_le(r, i, h),
@@ -367,7 +369,7 @@ fn word_add(w, a, b: ℕ) → ℕ { word_of_nat(w, a + b) }
 
 fn word_mul(w, a, b: ℕ) → ℕ { word_of_nat(w, times(a, b)) }
 
-fn word_shift(w, k, a: ℕ) → ℕ { choose(leb(w, k), 0, word_mul(w, a, word_modulus(k))) }
+fn word_shift(w, k, a: ℕ) → ℕ { Bool::select(leb(w, k), 0, word_mul(w, a, word_modulus(k))) }
 
 fn word_ones(w: ℕ) → ℕ {
     match w {
@@ -383,7 +385,7 @@ theorem leb_intro(i, j: ℕ, h: i <= j): leb(i, j) {
 }
 
 theorem leb_reject(i, j: ℕ, h: j < i): leb(i, j) = false {
-    force_false(leb(i, j), λ (g: leb(i, j)) => leb_conflict(i, j, nat_le_of_leb_true(i, j, g), h))
+    Bool::eq_false_of_not_true(leb(i, j), λ (g: leb(i, j)) => leb_conflict(i, j, nat_le_of_leb_true(i, j, g), h))
 }
 
 theorem bv_unsigned_le_bit_true(
@@ -408,7 +410,7 @@ theorem cutsat_by_contra_bv_eq(
 }
 
 theorem bv_to_nat_shl_ge(w, k, a: ℕ, h: w <= k): word_shift(w, k, a) = 0 {
-    cong(λ (z: Bool) => choose(z, 0, word_mul(w, a, word_modulus(k))), leb(w, k), true, leb_intro(w, k, h))
+    cong(λ (z: Bool) => Bool::select(z, 0, word_mul(w, a, word_modulus(k))), leb(w, k), true, leb_intro(w, k, h))
 }
 
 theorem bv_to_nat_mul_const_l(w, c, b: ℕ):
@@ -466,11 +468,11 @@ theorem below_prev(i, m: ℕ, h: Succ(i) < m): i < m { omega() }
 theorem below_ne(i, m: ℕ, h: i < m, g: i = m): False { omega() }
 
 theorem mod_small_step(i, m, r, q: ℕ, h: Succ(i) < m, g: r = i):
-    choose(same(Succ(r), m), (Succ(q), 0), (q, Succ(r))).snd = Succ(i)
+    Bool::select(same(Succ(r), m), (Succ(q), 0), (q, Succ(r))).snd = Succ(i)
 {
     let no := nat_same_false_of_ne(Succ(i), m, λ (e: Succ(i) = m) => below_ne(Succ(i), m, h, e));
-    let f := λ (j: ℕ) => choose(same(Succ(j), m), (Succ(q), 0), (q, Succ(j))).snd;
-    let k := λ (b: Bool) => choose(b, (Succ(q), 0), (q, Succ(i))).snd;
+    let f := λ (j: ℕ) => Bool::select(same(Succ(j), m), (Succ(q), 0), (q, Succ(j))).snd;
+    let k := λ (b: Bool) => Bool::select(b, (Succ(q), 0), (q, Succ(i))).snd;
     cong(f, r, i, g).trans(cong(k, same(Succ(i), m), false, no))
 }
 
@@ -543,7 +545,7 @@ theorem terms_scale_go_eval(k: Int, ts: List<CTerm>, env: ℕ → Int):
 }
 
 theorem scale_case(z: Bool, k: Int, ts: List<CTerm>, env: ℕ → Int):
-    izero(k) = z → terms_eval(choose(z, [], terms_scale_go(k, ts)), env) = engine_imul(k, terms_eval(ts, env))
+    izero(k) = z → terms_eval(Bool::select(z, [], terms_scale_go(k, ts)), env) = engine_imul(k, terms_eval(ts, env))
 {
     match z {
         false => λ (h: izero(k) = false) => terms_scale_go_eval(k, ts, env),
@@ -611,7 +613,7 @@ theorem terms_insert_go_eval(c: Int, v: ℕ, ts: List<CTerm>, env: ℕ → Int):
 
 theorem insert_case(z: Bool, c: Int, v: ℕ, ts: List<CTerm>, env: ℕ → Int):
     izero(c) = z
-        → terms_eval(choose(z, ts, terms_insert_go(c, v, ts)), env) = engine_iadd(engine_imul(c, env(v)), terms_eval(ts, env))
+        → terms_eval(Bool::select(z, ts, terms_insert_go(c, v, ts)), env) = engine_iadd(engine_imul(c, env(v)), terms_eval(ts, env))
 {
     match z {
         true => λ (h: izero(c)) => keep_eval(true, c, v, ts, env, h),
@@ -800,8 +802,8 @@ fn db_rebuild(b: ℕ, m, even, odd: NatMap<CAtom>, i: ℕ) → Option<CAtom> {
         j + 1 => {
             let p := engine_divmod(j, 2);
             match b {
-                0 => choose(same(p.snd, 0), even(p.fst), m(Succ(j))),
-                k + 1 => choose(same(p.snd, 0), m(Succ(j)), odd(p.fst)),
+                0 => Bool::select(same(p.snd, 0), even(p.fst), m(Succ(j))),
+                k + 1 => Bool::select(same(p.snd, 0), m(Succ(j)), odd(p.fst)),
             }
         },
     }
@@ -811,7 +813,7 @@ theorem db_rebuild_eq(b: ℕ, m, even, odd: NatMap<CAtom>, i: ℕ): db_rebuild(b
     0 => m(0),
     j + 1 => {
         let p := engine_divmod(j, 2);
-        choose(same(p.snd, 0), choose(same(b, 0), even(p.fst), m(Succ(j))), choose(same(b, 0), m(Succ(j)), odd(p.fst)))
+        Bool::select(same(p.snd, 0), Bool::select(same(b, 0), even(p.fst), m(Succ(j))), Bool::select(same(b, 0), m(Succ(j)), odd(p.fst)))
     },
 } {
     match i {
@@ -834,7 +836,7 @@ theorem int_leb_true_of_le(a, b: Int, h: Truth(ile(a, b))): ile(a, b) {
 }
 
 theorem int_leb_false_of_lt(a, b: Int, h: Truth(ile(a, b)) → False): ile(a, b) = false {
-    force_false(ile(a, b), λ (g: ile(a, b)) => h(int_le_of_leb_true(a, b, g)))
+    Bool::eq_false_of_not_true(ile(a, b), λ (g: ile(a, b)) => h(int_le_of_leb_true(a, b, g)))
 }
 
 theorem nonpos_neg(i: ℕ): ile(engine_negative(i), OfNat(0)) {
@@ -848,7 +850,7 @@ theorem diff_nonpos(i, j: ℕ): leb(i, j) → ile(diff(i, j), OfNat(0)) {
     match i generalizing (j) {
         0 => λ (h: true = true) => nonpos_neg(j),
         a + 1 with (ih) => match j {
-            0 => λ (h: false = true) => impossible(h),
+            0 => λ (h: false = true) => impossible_ft(h),
             b + 1 => ih(b),
         },
     }
@@ -864,7 +866,7 @@ theorem int_sub_le_zero(a, b: Int): ile(a, b) → ile(engine_iadd(a, ineg(b)), O
                     λ (h: leb(i, 0)) => transport_le(engine_iadd(OfNat(i), OfNat(0)), OfNat(i), int_right_zero(OfNat(i)), h),
                 k + 1 => diff_nonpos(i, Succ(k)),
             },
-            NegSucc(k) => λ (h: false = true) => impossible(h),
+            NegSucc(k) => λ (h: false = true) => impossible_ft(h),
         },
         NegSucc(i) => match b {
             OfNat(j) => match j {
@@ -907,7 +909,7 @@ theorem int_strict(a, b: Int): ile(b, a) = false → ile(engine_iadd(a, OfNat(1)
                 have q: leb(plus(i, 1), j) := { rw(plus_one_nat(i)); nat_strict(i, j, h) };
                 q
             },
-            NegSucc(j) => λ (h: true = false) => impossible(h),
+            NegSucc(j) => λ (h: true = false) => impossible_ft(h),
         },
         NegSucc(i) => match b {
             OfNat(j) => λ (h: false = false) => match i {
@@ -915,7 +917,7 @@ theorem int_strict(a, b: Int): ile(b, a) = false → ile(engine_iadd(a, OfNat(1)
                 k + 1 => Refl(),
             },
             NegSucc(j) => match i {
-                0 => λ (h: true = false) => impossible(h),
+                0 => λ (h: true = false) => impossible_ft(h),
                 k + 1 => λ (h: leb(Succ(k), j) = false) => strict_down(k, j, nat_strict(j, Succ(k), h)),
             },
         },
@@ -933,7 +935,7 @@ theorem catom_not_le(
     atoms: List<Int>, a, b: IExpr,
     h: ile(int_eval(a, atom_env(atoms)), int_eval(b, atom_env(atoms))) → False,
 ): engine_denote(CLe(to_poly(ISub(IAdd(b, IConst(OfNat(1))), a))), atom_env(atoms)) {
-    catom_lt(atoms, b, a, force_false(ile(int_eval(a, atom_env(atoms)), int_eval(b, atom_env(atoms))), h))
+    catom_lt(atoms, b, a, Bool::eq_false_of_not_true(ile(int_eval(a, atom_env(atoms)), int_eval(b, atom_env(atoms))), h))
 }
 
 theorem catom_not_lt(
@@ -1033,7 +1035,7 @@ theorem le_self(x: Int): ile(x, x) {
     }
 }
 
-theorem choose_nat(t: Bool, a, b: ℕ): OfNat(choose(t, a, b)) = choose(t, OfNat(a), OfNat(b)) {
+theorem choose_nat(t: Bool, a, b: ℕ): OfNat(Bool::select(t, a, b)) = Bool::select(t, OfNat(a), OfNat(b)) {
     match t {
         true => Refl(),
         false => Refl(),
@@ -1046,7 +1048,7 @@ theorem pickmax(
     hb: int_eval(eb, atom_env(atoms)) = b,
     t: Bool,
 ):
-    int_eval(em, atom_env(atoms)) = choose(t, b, a)
+    int_eval(em, atom_env(atoms)) = Bool::select(t, b, a)
         → engine_denote(COrLe(to_poly(ISub(em, ea)), to_poly(ISub(em, eb))), atom_env(atoms))
 {
     match t {
@@ -1057,7 +1059,7 @@ theorem pickmax(
 
 theorem catom_int_max_or(
     atoms: List<Int>, a, b: Int, em, ea, eb: IExpr,
-    hm: int_eval(em, atom_env(atoms)) = choose(ile(a, b), b, a),
+    hm: int_eval(em, atom_env(atoms)) = Bool::select(ile(a, b), b, a),
     ha: int_eval(ea, atom_env(atoms)) = a,
     hb: int_eval(eb, atom_env(atoms)) = b,
 ): engine_denote(COrLe(to_poly(ISub(em, ea)), to_poly(ISub(em, eb))), atom_env(atoms)) {
@@ -1066,7 +1068,7 @@ theorem catom_int_max_or(
 
 theorem catom_nat_max_or(
     atoms: List<Int>, a, b: ℕ, em, ea, eb: IExpr,
-    hm: int_eval(em, atom_env(atoms)) = OfNat(choose(leb(a, b), b, a)),
+    hm: int_eval(em, atom_env(atoms)) = OfNat(Bool::select(leb(a, b), b, a)),
     ha: int_eval(ea, atom_env(atoms)) = OfNat(a),
     hb: int_eval(eb, atom_env(atoms)) = OfNat(b),
 ): engine_denote(COrLe(to_poly(ISub(em, ea)), to_poly(ISub(em, eb))), atom_env(atoms)) {
@@ -1080,7 +1082,7 @@ theorem pickmin(
     hb: int_eval(eb, atom_env(atoms)) = b,
     t: Bool,
 ):
-    int_eval(em, atom_env(atoms)) = choose(t, a, b)
+    int_eval(em, atom_env(atoms)) = Bool::select(t, a, b)
         → engine_denote(COrLe(to_poly(ISub(ea, em)), to_poly(ISub(eb, em))), atom_env(atoms))
 {
     match t {
@@ -1092,7 +1094,7 @@ theorem pickmin(
 
 theorem catom_int_min_or(
     atoms: List<Int>, a, b: Int, em, ea, eb: IExpr,
-    hm: int_eval(em, atom_env(atoms)) = choose(ile(a, b), a, b),
+    hm: int_eval(em, atom_env(atoms)) = Bool::select(ile(a, b), a, b),
     ha: int_eval(ea, atom_env(atoms)) = a,
     hb: int_eval(eb, atom_env(atoms)) = b,
 ): engine_denote(COrLe(to_poly(ISub(ea, em)), to_poly(ISub(eb, em))), atom_env(atoms)) {
@@ -1101,7 +1103,7 @@ theorem catom_int_min_or(
 
 theorem catom_nat_min_or(
     atoms: List<Int>, a, b: ℕ, em, ea, eb: IExpr,
-    hm: int_eval(em, atom_env(atoms)) = OfNat(choose(leb(a, b), a, b)),
+    hm: int_eval(em, atom_env(atoms)) = OfNat(Bool::select(leb(a, b), a, b)),
     ha: int_eval(ea, atom_env(atoms)) = OfNat(a),
     hb: int_eval(eb, atom_env(atoms)) = OfNat(b),
 ): engine_denote(COrLe(to_poly(ISub(ea, em)), to_poly(ISub(eb, em))), atom_env(atoms)) {
@@ -1114,7 +1116,7 @@ theorem remainder_zero(d: ℕ): 0 < Succ(d) { omega() }
 theorem remainder_advance(r, d: ℕ, h: r < Succ(d), g: Succ(r) = Succ(d) → False): Succ(r) < Succ(d) { omega() }
 
 theorem remainder_step(r, q, d: ℕ, b: Bool, h: r < Succ(d)):
-    same(Succ(r), Succ(d)) = b → choose(b, (Succ(q), 0), (q, Succ(r))).snd < Succ(d)
+    same(Succ(r), Succ(d)) = b → Bool::select(b, (Succ(q), 0), (q, Succ(r))).snd < Succ(d)
 {
     match b {
         true => λ (e: same(Succ(r), Succ(d))) => remainder_zero(d),

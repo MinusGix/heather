@@ -196,7 +196,7 @@ namespace List {
                 false => Refl(),
                 true => false_elim(impossible_ft(no.symm.trans(any_iff.mpr(⟨x, m, h⟩)))),
             },
-            λ all => force_false(xs.any(p), λ yes => {
+            λ all => Bool::eq_false_of_not_true(xs.any(p), λ yes => {
                 let ⟨x, m, h⟩ := any_iff.mp(yes);
                 impossible_ft(all(x, m).symm.trans(h))
             }),

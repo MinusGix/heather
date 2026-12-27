@@ -20,7 +20,7 @@ fn engine_divmod(n, d: ℕ) → ℕ × ℕ {
         0 => (0, 0),
         k + 1 with (ih) => {
             let r := Succ(ih.snd);
-            choose(same(r, d), (Succ(ih.fst), 0), (ih.fst, r))
+            Bool::select(same(r, d), (Succ(ih.fst), 0), (ih.fst, r))
         },
     }
 }

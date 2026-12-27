@@ -154,20 +154,16 @@ class DecEq<A> {
     eq_reflects: (a, b: A) → Reflects(a == b, eq_bit(a, b)),
 }
 
-theorem DecEq::yes<A>(d: DecEq<A>, x, y: A, h: d.eq_bit(x, y)): x = y {
-    d.eq_reflects(x, y).left(h)
-}
+theorem DecEq::yes<A>(d: DecEq<A>, x, y: A, h: d.eq_bit(x, y) == true): x == y { d.eq_reflects(x, y).left(h) }
 
-theorem DecEq::no<A>(d: DecEq<A>, x, y: A, h: d.eq_bit(x, y) = false): ¬(x = y) {
-    d.eq_reflects(x, y).right(h)
-}
+theorem DecEq::no<A>(d: DecEq<A>, x, y: A, h: d.eq_bit(x, y) == false): ¬(x == y) { d.eq_reflects(x, y).right(h) }
 
 fn DecEq::of_bit<A>(
     eq_bit: A → A → Bool,
-    yes: (x, y: A) → eq_bit(x, y) → x = y,
-    no: (x, y: A) → eq_bit(x, y) = false → ¬(x = y),
+    yes: (x, y: A) → (eq_bit(x, y) == true) → x == y,
+    no: (x, y: A) → (eq_bit(x, y) == false) → ¬(x == y),
 ) → DecEq<A> {
-    DecEq::mk(λ a b => dec_of_reflects(_, ⟨yes(a, b), no(a, b)⟩), eq_bit, λ a b => ⟨yes(a, b), no(a, b)⟩)
+    DecEq::mk(λ a b => dec_of_reflects<a == b>(eq_bit(a, b), And::mk(yes(a, b), no(a, b))), eq_bit, λ a b => And::mk(yes(a, b), no(a, b)))
 }
 
 fn or_bit<P, Q>(d: P ∨ Q) → Bool {
@@ -412,6 +408,13 @@ theorem Bool::not_false_iff(a: Bool): Bool::not(a) == false ↔ a == true {
 }
 
 theorem Bool::not_false_split(a: Bool, h: Bool::not(a) == false): a == true { Bool::not_false_iff(a).mp(h) }
+
+theorem Bool::eq_false_of_not_true(b: Bool): ¬(b == true) → b == false {
+    match b {
+        false => λ n => Refl(),
+        true => λ n => false_elim(n(Refl(true))),
+    }
+}
 
 theorem Bool::apply_cong(g: Bool → Bool → Bool, { a, b, c, d: Bool }, ab: a == b, cd: c == d): g(a, c) == g(b, d) {
     by rw(ab, cd)

@@ -299,7 +299,7 @@ namespace Bounds {
     theorem contains(a, k, p: ℕ, h: p < k): Span::mk(a, k).has(a + p) {
         let x := leb_true(a, a + p, by omega);
         let y := leb_true(Succ(a + p), a + k, by omega);
-        cong_args(both, x, y)
+        cong_args(Bool::and, x, y)
     }
 
     theorem covers(a, k, p, x: ℕ, h: p < k, e: x = a + p): Span::mk(a, k).has(x) {

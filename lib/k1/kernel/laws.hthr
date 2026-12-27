@@ -102,11 +102,11 @@ namespace Kernel {
         }
     }
 
-    theorem both_true(a, b: Bool, ha: a = true, hb: b = true): both(a, b) { by rw(ha, hb) }
+    theorem both_true(a, b: Bool, ha: a = true, hb: b = true): Bool::and(a, b) { by rw(ha, hb) }
 
-    theorem either_from(a, b: Bool, side: Bool, h: choose(side, a, b)): either(a, b) {
+    theorem either_from(a, b: Bool, side: Bool, h: Bool::select(side, a, b)): Bool::or(a, b) {
         match side {
-            true => eq_subst_l(λ (z: Bool) => either(z, b), h, Refl()),
+            true => eq_subst_l(λ (z: Bool) => Bool::or(z, b), h, Refl()),
             false => match a {
                 false => h,
                 true => Refl(),
@@ -114,7 +114,10 @@ namespace Kernel {
         }
     }
 
-    theorem level_weaken(x, a, b: LevelExpr, side: Bool, h: level_le(x, choose(side, a, b))): level_le(x, Max(a, b)) {
+    theorem level_weaken(
+        x, a, b: LevelExpr, side: Bool,
+        h: level_le(x, Bool::select(side, a, b)),
+    ): level_le(x, Max(a, b)) {
         match x {
             Lit(n) => match side {
                 true => either_from(literal_le(n, a), literal_le(n, b), true, h),
@@ -129,7 +132,7 @@ namespace Kernel {
                 false => either_from(covers(a, p, k), covers(b, p, k), false, h),
             },
             Max(l, r) with (f, g) =>
-                both_true(level_le(l, Max(a, b)), level_le(r, Max(a, b)), f(Bool::and_true_split(level_le(l, choose(side, a, b)), level_le(r, choose(side, a, b)), h).left), g(Bool::and_true_split(level_le(l, choose(side, a, b)), level_le(r, choose(side, a, b)), h).right)),
+                both_true(level_le(l, Max(a, b)), level_le(r, Max(a, b)), f(Bool::and_true_split(level_le(l, Bool::select(side, a, b)), level_le(r, Bool::select(side, a, b)), h).left), g(Bool::and_true_split(level_le(l, Bool::select(side, a, b)), level_le(r, Bool::select(side, a, b)), h).right)),
         }
     }
 
@@ -181,7 +184,7 @@ namespace Kernel {
         by rw(ha, hb, hc, hd)
     }
 
-    theorem choose_var(b: Bool, i: ℕ): choose(b, Var(i), Var(i)) = Var(i) {
+    theorem choose_var(b: Bool, i: ℕ): Bool::select(b, Var(i), Var(i)) = Var(i) {
         match b {
             true => Refl(),
             false => Refl(),
@@ -228,11 +231,11 @@ namespace Kernel {
     }
 
     theorem shift_above(d, i, a: ℕ, h: le(d, i)): shift_var(a, d, i) = Var(plus(i, a)) {
-        cong(λ (b: Bool) => choose(b, Var(plus(i, a)), Var(i)), le(d, i), true, h)
+        cong(λ (b: Bool) => Bool::select(b, Var(plus(i, a)), Var(i)), le(d, i), true, h)
     }
 
     theorem shift_below(d, i, a: ℕ, h: le(d, i) = false): shift_var(a, d, i) = Var(i) {
-        cong(λ (b: Bool) => choose(b, Var(plus(i, a)), Var(i)), le(d, i), false, h)
+        cong(λ (b: Bool) => Bool::select(b, Var(plus(i, a)), Var(i)), le(d, i), false, h)
     }
 
     theorem shift_above_add(d, i, a, b: ℕ, h: d <= i): shift(Var(plus(i, a)), b, d) = Var(plus(i, plus(a, b))) {

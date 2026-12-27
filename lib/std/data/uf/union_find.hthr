@@ -33,7 +33,7 @@ fn UnionFind::find(s: UnionFind, i: ℕ) → ℕ { UnionFind::walk(s.n, s.parent
 fn UnionFind::inside(s: UnionFind, i: ℕ) → Bool { i < s.n }
 
 fn UnionFind::connected(s: UnionFind, a, b: ℕ) → Bool {
-    both(both(s.inside(a), s.inside(b)), s.find(a) == s.find(b))
+    Bool::and(Bool::and(s.inside(a), s.inside(b)), s.find(a) == s.find(b))
 }
 
 fn UnionFind::compress(fuel: ℕ, ps: List<ℕ>, i: ℕ) → List<ℕ> × ℕ {
@@ -70,7 +70,7 @@ fn UnionFind::link_distinct(s: UnionFind, a, b: ℕ) → UnionFind {
 fn UnionFind::link(s: UnionFind, a, b: ℕ) → UnionFind { if a = b { s } else { s.link_distinct(a, b) } }
 
 fn UnionFind::union(s: UnionFind, a, b: ℕ) → UnionFind {
-    match both(s.inside(a), s.inside(b)) {
+    match Bool::and(s.inside(a), s.inside(b)) {
         false => s,
         true => {
             let u := s.find_compress(a);
@@ -291,7 +291,7 @@ theorem UnionFind::union_parents<A>(
     h: UFParents<A>(s.parent, den),
     e: den(a) = den(b),
 ): UFParents<A>(s.union(a, b).parent, den) {
-    UnionFind::union_step<A>(both(s.inside(a), s.inside(b)), s, a, b, den, h, e)
+    UnionFind::union_step<A>(Bool::and(s.inside(a), s.inside(b)), s, a, b, den, h, e)
 }
 
 // A bounded strictly increasing rank rules out cycles and proves the

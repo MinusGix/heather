@@ -296,9 +296,8 @@ namespace Places::Short {
             [(k, s), ..xs] with (ih) => {
                 rw(List::filter);
                 match q: nothing_in(s) {
-                    true =>
-                        { rw(choose, about_entries, of_name, nothing_quiet(s, q), either_side(same(k.val, n))); ih },
-                    false => { rw(choose, about_entries, ih); Refl() },
+                    true => { rw(about_entries, of_name, nothing_quiet(s, q), either_side(same(k.val, n))); ih },
+                    false => { rw(about_entries, ih); Refl() },
                 }
             },
         }

@@ -80,7 +80,7 @@ fn EDecision::compare_terms<Op, R, D>(branch: EGraph<Op, R>, old, next: Option<E
         None => EStopped(ENoTerm),
         Some(x) => match next {
             None => EStopped(ENoTerm),
-            Some(y) => choose(leb(Succ(y.cost), x.cost), EImproved<Op, R, D>(branch, x, y), EUnhelpful(x, y)),
+            Some(y) => Bool::select(leb(Succ(y.cost), x.cost), EImproved<Op, R, D>(branch, x, y), EUnhelpful(x, y)),
         },
     }
 }
@@ -138,7 +138,7 @@ fn EGraph::preview<Op, R, D>(
     root: ℕ,
     prices: EPrices<Op, R>,
 ) → EDecision<Op, R, D> {
-    let live := both(leb(Succ(root), g.size()), both(leb(Succ(rule.lhs), g.size()), rule.rhs.live(g.size())));
+    let live := Bool::and(leb(Succ(root), g.size()), Bool::and(leb(Succ(rule.lhs), g.size()), rule.rhs.live(g.size())));
     let b := g.rebuild_with(eq, rule);
     EDecision::review(g.pending(eq), live, g.violated(guards), b, guards, prices.before(root), prices.after(b, root))
 }
@@ -185,7 +185,7 @@ theorem EDecision::compare_cost_spec<Op, R, D>(
     cheap: Bool,
 ):
     leb(Succ(y.cost), x.cost) = cheap
-        → EDecision::spec(b, guards, Some(x), Some(y), choose(cheap, EImproved<Op, R, D>(b, x, y), EUnhelpful(x, y)))
+        → EDecision::spec(b, guards, Some(x), Some(y), Bool::select(cheap, EImproved<Op, R, D>(b, x, y), EUnhelpful(x, y)))
 {
     match cheap {
         true =>
@@ -249,7 +249,7 @@ theorem EGraph::preview_spec<Op, R, D>(
     EDecision::spec(g.rebuild_with(eq, rule), guards, prices.before(root), prices.after(g.rebuild_with(eq, rule), root), g.preview(eq, rule, guards, root, prices))
 {
     let b := g.rebuild_with(eq, rule);
-    let live := both(leb(Succ(root), g.size()), both(leb(Succ(rule.lhs), g.size()), rule.rhs.live(g.size())));
+    let live := Bool::and(leb(Succ(root), g.size()), Bool::and(leb(Succ(rule.lhs), g.size()), rule.rhs.live(g.size())));
     EDecision::review_spec<Op, R, D>(g.pending(eq), live, g.violated(guards), b, guards, prices.before(root), prices.after(b, root))
 }
 

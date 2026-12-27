@@ -109,7 +109,7 @@ namespace Mono {
             [] => [],
             [e, ..t] with (ih) => match e {
                 MonoOrder(_, _, _, _, _) => ih,
-                MonoRules(id, ls, ss) => choose(same(k, id), from_laws(ls) ++ ih, ih),
+                MonoRules(id, ls, ss) => Bool::select(same(k, id), from_laws(ls) ++ ih, ih),
                 MonoClass(_, _, _, _, _, _) => ih,
                 MonoClassRules(_, _, _) => ih,
                 MonoUnsub(_, _, _) => ih,
@@ -122,7 +122,7 @@ namespace Mono {
             [] => [],
             [e, ..t] with (ih) => match e {
                 MonoOrder(_, _, _, _, _) => ih,
-                MonoRules(id, ls, ss) => choose(same(k, id), from_signs(ss) ++ ih, ih),
+                MonoRules(id, ls, ss) => Bool::select(same(k, id), from_signs(ss) ++ ih, ih),
                 MonoClass(_, _, _, _, _, _) => ih,
                 MonoClassRules(_, _, _) => ih,
                 MonoUnsub(_, _, _) => ih,
@@ -136,7 +136,7 @@ namespace Mono {
             [] => None,
             [e, ..t] with (ih) => match e {
                 MonoOrder(le, lt, rf, w, p) =>
-                    choose(either(KGlobal(le).eq(rel), KGlobal(lt).eq(rel)), Some(Mono::mk(KGlobal(le), KGlobal(lt), rf, w, rules_laws(le, all), rules_signs(le, all), p)), ih),
+                    Bool::select(Bool::or(KGlobal(le).eq(rel), KGlobal(lt).eq(rel)), Some(Mono::mk(KGlobal(le), KGlobal(lt), rf, w, rules_laws(le, all), rules_signs(le, all), p)), ih),
                 MonoRules(_, _, _) => ih,
                 MonoClass(_, _, _, _, _, _) => ih,
                 MonoClassRules(_, _, _) => ih,
@@ -148,16 +148,16 @@ namespace Mono {
     fn covers(moves, diffs: List<ℕ>) → Bool {
         match diffs {
             [] => true,
-            [d, ..t] with (ih) => both(member(moves, d), ih),
+            [d, ..t] with (ih) => Bool::and(moves.find(same(d)).is_some(), ih),
         }
     }
 
     fn law_for(ls: List<Law>, strict: Bool, op: OpKey, diffs: List<ℕ>) → Option<Law> {
-        ls.find(λ (l: Law) => both(equal(l.strict, strict), both(l.op.eq(op), covers(l.moves, diffs))))
+        ls.find(λ (l: Law) => Bool::and(equal(l.strict, strict), Bool::and(l.op.eq(op), covers(l.moves, diffs))))
     }
 
     fn signs_for(ss: List<Sign>, strict: Bool, op: OpKey) → List<Sign> {
-        ss.filter(λ (s: Sign) => both(equal(s.strict, strict), s.op.eq(op)))
+        ss.filter(λ (s: Sign) => Bool::and(equal(s.strict, strict), s.op.eq(op)))
     }
 
     // Read x - y as x + (-y) only against an addition. In every other
@@ -171,7 +171,7 @@ namespace Mono {
                 MonoClass(_, _, _, _, _, _) => ih,
                 MonoClassRules(_, _, _) => ih,
                 MonoUnsub(sub, plus, inv) =>
-                    choose(both(a.op.eq(KGlobal(sub)), b.op.eq(KGlobal(plus))), Some(App(App(Global(plus), Hd(x)), App(Global(inv), Hd(y)))), ih),
+                    Bool::select(Bool::and(a.op.eq(KGlobal(sub)), b.op.eq(KGlobal(plus))), Some(App(App(Global(plus), Hd(x)), App(Global(inv), Hd(y)))), ih),
             },
         }
     }
@@ -230,7 +230,7 @@ namespace MonoHost {
                 MonoOrder(_, _, _, _, _) => ih,
                 MonoRules(_, _, _) => ih,
                 MonoClass(_, _, _, _, _, _) => ih,
-                MonoClassRules(id, ls, ss) => choose(same(k, id), h.class_laws(args, ls) ++ ih, ih),
+                MonoClassRules(id, ls, ss) => Bool::select(same(k, id), h.class_laws(args, ls) ++ ih, ih),
                 MonoUnsub(_, _, _) => ih,
             },
         }
@@ -243,7 +243,7 @@ namespace MonoHost {
                 MonoOrder(_, _, _, _, _) => ih,
                 MonoRules(_, _, _) => ih,
                 MonoClass(_, _, _, _, _, _) => ih,
-                MonoClassRules(id, ls, ss) => choose(same(k, id), h.class_signs(args, ss) ++ ih, ih),
+                MonoClassRules(id, ls, ss) => Bool::select(same(k, id), h.class_signs(args, ss) ++ ih, ih),
                 MonoUnsub(_, _, _) => ih,
             },
         }
@@ -263,7 +263,7 @@ namespace MonoHost {
                         Some(l) => match h.index_key(d.args, lt) {
                             None => ih,
                             Some(s) =>
-                                choose(either(l.eq(rel), s.eq(rel)), Some(Mono::mk(l, s, rf, w, h.class_rules_laws(d.args, id, all), h.class_rules_signs(d.args, id, all), Some(p))), ih),
+                                Bool::select(Bool::or(l.eq(rel), s.eq(rel)), Some(Mono::mk(l, s, rf, w, h.class_rules_laws(d.args, id, all), h.class_rules_signs(d.args, id, all), Some(p))), ih),
                         },
                     },
                 },
@@ -302,11 +302,11 @@ namespace MonoHost {
                     [y, ..yt] => match same(x, y) {
                         true => ih(xt, yt),
                         false => match h.call(x) {
-                            None => both(h.defeq(x, y), ih(xt, yt)),
+                            None => Bool::and(h.defeq(x, y), ih(xt, yt)),
                             Some(a) => match h.call(y) {
-                                None => both(h.defeq(x, y), ih(xt, yt)),
+                                None => Bool::and(h.defeq(x, y), ih(xt, yt)),
                                 Some(b) =>
-                                    both(both(a.op.eq(b.op), same(a.args.len(), b.args.len())), ih(a.args ++ xt, b.args ++ yt)),
+                                    Bool::and(Bool::and(a.op.eq(b.op), same(a.args.len(), b.args.len())), ih(a.args ++ xt, b.args ++ yt)),
                             },
                         },
                     },
@@ -322,7 +322,7 @@ namespace MonoHost {
                 [] => [],
                 [b, ..u] => {
                     let rest := ih(1 + i, u);
-                    choose(h.same_args(4096, [a], [b]), rest, [i, ..rest])
+                    Bool::select(h.same_args(4096, [a], [b]), rest, [i, ..rest])
                 },
             },
         }
@@ -385,10 +385,10 @@ namespace MonoHost {
             Some(c) => Mono::signs_for(m.signs, strict, c.op),
             None => [],
         };
-        let reflexive: List<Expr> := choose(strict, ([]: List<Expr>), [Global(m.reflexive)]);
+        let reflexive: List<Expr> := Bool::select(strict, ([]: List<Expr>), [Global(m.reflexive)]);
         let facts := gs.map(λ (f: Given) => f.e) ++ g.locals.map(λ (l: LocalInfo) => h.local_expr(l.id));
         let candidates := reflexive ++ signs.map(λ (s: Sign) => Global(s.lemma)) ++ facts;
-        Mono::or_else(h.first(g, prove, candidates), Mono::or_else(h.compute(g), choose(strict, None<Expr>, h.apply_to(g, Global(m.weaken), prove))))
+        Mono::or_else(h.first(g, prove, candidates), Mono::or_else(h.compute(g), Bool::select(strict, None<Expr>, h.apply_to(g, Global(m.weaken), prove))))
     }
 
     fn cast_or_leaf(
@@ -422,8 +422,8 @@ namespace MonoHost {
             None => fallback,
             Some(a) => match h.call(r) {
                 None => fallback,
-                Some(b) => match both(a.op.eq(b.op), same(a.args.len(), b.args.len())) {
-                    false => match h.unsub(es, choose(strict, m.lt, m.le), a, b, l, r) {
+                Some(b) => match Bool::and(a.op.eq(b.op), same(a.args.len(), b.args.len())) {
+                    false => match h.unsub(es, Bool::select(strict, m.lt, m.le), a, b, l, r) {
                         None => fallback,
                         Some(t) => Mono::or_else(prove(GoalInfo::mk(t, g.locals)), fallback),
                     },
@@ -458,7 +458,7 @@ namespace MonoHost {
                             [] => None,
                             [l, ..t] => match t {
                                 [] => None,
-                                [r, ..u] => match either(c.op.eq(m.le), c.op.eq(m.lt)) {
+                                [r, ..u] => match Bool::or(c.op.eq(m.le), c.op.eq(m.lt)) {
                                     false => None,
                                     true => h.split(m, es, gs, g, ih, c.op.eq(m.lt), l, r),
                                 },
@@ -503,7 +503,7 @@ namespace Mono {
     // Goal 0 is f(x) <= f(y). The selected law opens premise 3 (x <= y),
     // which the local context supplies at handle 7. One step cannot close it.
     fn sample_call(i: ℕ) → Option<MonoCall> {
-        choose(same(i, 0), Some(MonoCall::mk(KGlobal(0), [1, 2])), choose(same(i, 1), Some(MonoCall::mk(KGlobal(2), [4])), choose(same(i, 2), Some(MonoCall::mk(KGlobal(2), [5])), None<MonoCall>)))
+        Bool::select(same(i, 0), Some(MonoCall::mk(KGlobal(0), [1, 2])), Bool::select(same(i, 1), Some(MonoCall::mk(KGlobal(2), [4])), Bool::select(same(i, 2), Some(MonoCall::mk(KGlobal(2), [5])), None<MonoCall>)))
     }
 
     fn sample_apply(g: GoalInfo, e: Expr, prove: GoalInfo → Option<Expr>) → Option<Expr> {

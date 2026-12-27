@@ -12,7 +12,7 @@ fn has_tighter_unit_le(rows: List<Row>, v: ℕ, coeff, c: Int) → Bool {
         [] => false,
         [r, ..rest] with (ih) => match r.atom {
             CLe(q) => match q.terms {
-                [t] => match both(same(t.var, v), both(izero(engine_iadd(t.coeff, ineg(coeff))), ile(c, q.const))) {
+                [t] => match Bool::and(same(t.var, v), Bool::and(izero(engine_iadd(t.coeff, ineg(coeff))), ile(c, q.const))) {
                     true => true,
                     false => ih,
                 },
@@ -110,7 +110,7 @@ fn normalize_rows(rows: List<Row>, acc: List<Row>, steps_rev: List<CStep>, nid: 
                         let qc := int_trunc_div_pos(p.const, d);
                         let need_red: Bool := match qt {
                             [_, .._] => true,
-                            [] => neg(izero(qc)),
+                            [] => Bool::not(izero(qc)),
                         };
                         match need_red {
                             false => ih([r, ..acc], steps_rev, nid),
@@ -178,7 +178,7 @@ fn has_dvd_poly(rows: List<Row>, d: ℕ, p: CPoly) → Bool {
     match rows {
         [] => false,
         [r, ..rest] with (ih) => match r.atom {
-            CDvd(d2, q) => match both(same(d2, d), either(is_zero(linear_add(p, linear_neg(q))), is_zero(linear_add(p, q)))) {
+            CDvd(d2, q) => match Bool::and(same(d2, d), Bool::or(is_zero(linear_add(p, linear_neg(q))), is_zero(linear_add(p, q)))) {
                 true => true,
                 false => ih,
             },
@@ -205,7 +205,7 @@ fn has_dvd_poly_mod(rows: List<Row>, d: ℕ, p: CPoly) → Bool {
     match rows {
         [] => false,
         [r, ..rest] with (ih) => match r.atom {
-            CDvd(d2, q) => match both(same(d2, d), either(is_zero(poly_mod_pos(d, linear_add(p, linear_neg(q)))), is_zero(poly_mod_pos(d, linear_add(p, q))))) {
+            CDvd(d2, q) => match Bool::and(same(d2, d), Bool::or(is_zero(poly_mod_pos(d, linear_add(p, linear_neg(q)))), is_zero(poly_mod_pos(d, linear_add(p, q))))) {
                 true => true,
                 false => ih,
             },
@@ -284,7 +284,7 @@ fn var_in_any_dvd(v: ℕ, rows: List<Row>) → Bool {
 fn find_unit_term_in_dvd(ts: List<CTerm>, all: List<Row>) → Option<ℕ × Int> {
     match ts {
         [] => None,
-        [t, ..rest] with (ih) => match both(same(int_abs_nat(t.coeff), 1), var_in_any_dvd(t.var, all)) {
+        [t, ..rest] with (ih) => match Bool::and(same(int_abs_nat(t.coeff), 1), var_in_any_dvd(t.var, all)) {
             true => Some((t.var, t.coeff)),
             false => ih,
         },
@@ -295,7 +295,7 @@ fn var_in_any_or(v: ℕ, rows: List<Row>) → Bool {
     match rows {
         [] => false,
         [r, ..rest] with (ih) => match r.atom {
-            COrLe(p1, p2) => match both(izero(poly_var_coeff(p1.terms, v)), izero(poly_var_coeff(p2.terms, v))) {
+            COrLe(p1, p2) => match Bool::and(izero(poly_var_coeff(p1.terms, v)), izero(poly_var_coeff(p2.terms, v))) {
                 true => ih,
                 false => true,
             },
@@ -362,7 +362,7 @@ fn var_in_any_ne(v: ℕ, rows: List<Row>) → Bool {
 fn find_unit_term_in_dvd_no_ne(ts: List<CTerm>, all: List<Row>) → Option<ℕ × Int> {
     match ts {
         [] => None,
-        [t, ..rest] with (ih) => match both(same(int_abs_nat(t.coeff), 1), both(var_in_any_dvd(t.var, all), neg(var_in_any_ne(t.var, all)))) {
+        [t, ..rest] with (ih) => match Bool::and(same(int_abs_nat(t.coeff), 1), Bool::and(var_in_any_dvd(t.var, all), Bool::not(var_in_any_ne(t.var, all)))) {
             true => Some((t.var, t.coeff)),
             false => ih,
         },
@@ -372,7 +372,7 @@ fn find_unit_term_in_dvd_no_ne(ts: List<CTerm>, all: List<Row>) → Option<ℕ �
 fn find_unit_term_no_ne(ts: List<CTerm>, all: List<Row>) → Option<ℕ × Int> {
     match ts {
         [] => None,
-        [t, ..rest] with (ih) => match both(same(int_abs_nat(t.coeff), 1), neg(var_in_any_ne(t.var, all))) {
+        [t, ..rest] with (ih) => match Bool::and(same(int_abs_nat(t.coeff), 1), Bool::not(var_in_any_ne(t.var, all))) {
             true => Some((t.var, t.coeff)),
             false => ih,
         },
@@ -430,7 +430,7 @@ fn var_in_other_eq(skip_id: ℕ, v: ℕ, rows: List<Row>) → Bool {
 fn find_unit_term_in_other_eq(skip_id: ℕ, ts: List<CTerm>, all: List<Row>) → Option<ℕ × Int> {
     match ts {
         [] => None,
-        [t, ..rest] with (ih) => match both(same(int_abs_nat(t.coeff), 1), both(var_in_other_eq(skip_id, t.var, all), neg(var_in_any_ne(t.var, all)))) {
+        [t, ..rest] with (ih) => match Bool::and(same(int_abs_nat(t.coeff), 1), Bool::and(var_in_other_eq(skip_id, t.var, all), Bool::not(var_in_any_ne(t.var, all)))) {
             true => Some((t.var, t.coeff)),
             false => ih,
         },
@@ -600,7 +600,7 @@ fn find_violated_or(rows: List<Row>, m: List<ℕ × Int>) → Option<Row> {
     match rows {
         [] => None,
         [r, ..rest] with (ih) => match r.atom {
-            COrLe(p1, p2) => match both(int_is_pos(eval_poly_model(p1, m)), int_is_pos(eval_poly_model(p2, m))) {
+            COrLe(p1, p2) => match Bool::and(int_is_pos(eval_poly_model(p1, m)), int_is_pos(eval_poly_model(p2, m))) {
                 true => Some(r),
                 false => ih,
             },
@@ -636,7 +636,7 @@ fn find_or_blocking_eq(scan: List<Row>, all: List<Row>) → Option<Row> {
     match scan {
         [] => None,
         [r, ..rest] with (ih) => match r.atom {
-            COrLe(p1, p2) => match either(eq_mentions_any_var(p1.terms, all), eq_mentions_any_var(p2.terms, all)) {
+            COrLe(p1, p2) => match Bool::or(eq_mentions_any_var(p1.terms, all), eq_mentions_any_var(p2.terms, all)) {
                 true => Some(r),
                 false => ih,
             },
@@ -751,7 +751,7 @@ fn fm_pair_one(
                 };
                 let p_new := comb(OfNat(b_red), lo.snd, OfNat(a_red), hi.snd);
                 let skip_taut: Bool := match p_new.terms {
-                    [] => neg(int_is_pos(p_new.const)),
+                    [] => Bool::not(int_is_pos(p_new.const)),
                     [_, .._] => has_tighter_le(acc, p_new),
                 };
                 match skip_taut {

@@ -21,11 +21,11 @@ fn Kind::is_quiet(kind: Kind) → Bool {
 
 theorem Kind::quiet_then(kind: Kind, values: Values()): kind.is_quiet() → kind.then_in(values) = values {
     match kind {
-        FormatStart => λ no => impossible(no),
-        FormatEnd => λ no => impossible(no),
-        LBrace => λ no => impossible(no),
-        RBrace => λ no => impossible(no),
-        NewLine => λ no => impossible(no),
+        FormatStart => λ no => impossible_ft(no),
+        FormatEnd => λ no => impossible_ft(no),
+        LBrace => λ no => impossible_ft(no),
+        RBrace => λ no => impossible_ft(no),
+        NewLine => λ no => impossible_ft(no),
         _ => λ _ => Refl(),
     }
 }

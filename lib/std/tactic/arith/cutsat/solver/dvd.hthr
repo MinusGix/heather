@@ -162,7 +162,7 @@ fn dvd_elim_against(
                             false => ih(r1, d, p1, v, c1, all, nid),
                             true => {
                                 let p1_red := poly_mod_pos(d2, p1);
-                                match both(neg(is_zero(p1_red)), neg(has_dvd_poly_mod(all, d2, p1_red))) {
+                                match Bool::and(Bool::not(is_zero(p1_red)), Bool::not(has_dvd_poly_mod(all, d2, p1_red))) {
                                     true =>
                                         Some((Row::mk(nid, CDvd(d2, p1)), SDvdShrink(nid, d2, engine_divmod(d, d2).fst, r1.id))),
                                     false => ih(r1, d, p1, v, c1, all, nid),
@@ -181,7 +181,7 @@ fn dvd_elim_against(
                                 };
                                 let p_new := comb(OfNat(1), p2, k, p1);
                                 let p_red := poly_mod_pos(d, p_new);
-                                match both(both(neg(is_zero(p_red)), leb(p_red.terms.len(), 5)), neg(has_dvd_poly_mod(all, d, p_red))) {
+                                match Bool::and(Bool::and(Bool::not(is_zero(p_red)), leb(p_red.terms.len(), 5)), Bool::not(has_dvd_poly_mod(all, d, p_red))) {
                                     true =>
                                         Some((Row::mk(nid, CDvd(d, p_new)), SCombDvd(nid, d, OfNat(1), r2.id, k, r1.id))),
                                     false => ih(r1, d, p1, v, c1, all, nid),
@@ -350,7 +350,7 @@ fn filter_subsum_rows(rows: List<Row>, target_p: CPoly, keep_exact: Bool) → Li
                 CLe(q) => match terms_same_shape(target_p.terms, q.terms) {
                     false => [r, ..tail],
                     true => match linear_add(q, linear_neg(target_p)).terms {
-                        [] => match both(keep_exact, izero(engine_iadd(q.const, ineg(target_p.const)))) {
+                        [] => match Bool::and(keep_exact, izero(engine_iadd(q.const, ineg(target_p.const)))) {
                             true => [r, ..tail],
                             false => tail,
                         },
@@ -505,7 +505,7 @@ fn try_exact_dvd_eq_with(
             let diff1 := engine_iadd(der1.poly.const, ineg(p.const));
             let k1 := fast_ceil_div_pos(diff1, dm);
             let p_neg := linear_neg(p);
-            match both(izero(k1), ile(engine_iadd(NegSucc(dm), OfNat(1)), diff1)) {
+            match Bool::and(izero(k1), ile(engine_iadd(NegSucc(dm), OfNat(1)), diff1)) {
                 true => match derive_subsum_le_go(8, p_neg.terms, proper_neg, None, der1.steps_rev, der1.next_id) {
                     None => DvdCutOut::mk(rows, steps_rev, nid, false),
                     Some(der2) => {

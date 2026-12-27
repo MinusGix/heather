@@ -16,13 +16,13 @@ import self::count;
 import self::shift_nat;
 import std::tactic::ground;
 
-theorem or_same(b: Bool, i, j: ℕ): either(b, same(i, j)) = (if i = j { true } else { b }) {
+theorem or_same(b: Bool, i, j: ℕ): Bool::or(b, same(i, j)) = (if i = j { true } else { b }) {
     match b {
         _ => by ground,
     }
 }
 
-theorem and_not_same(b: Bool, i, j: ℕ): both(b, neg(same(i, j))) = (if i = j { false } else { b }) {
+theorem and_not_same(b: Bool, i, j: ℕ): Bool::and(b, Bool::not(same(i, j))) = (if i = j { false } else { b }) {
     match b {
         _ => by ground,
     }
@@ -38,7 +38,7 @@ namespace BitVec {
     {
         if inside: i < n {
             have single: single_bit(n, j).bit_at(i) = same(i, j) := bit_at_tabulate(n, λ v => same(v, j), i, inside);
-            have parts: w.with_bit(j).bit_at(i) = either(w.bit_at(i), single_bit(n, j).bit_at(i)) :=
+            have parts: w.with_bit(j).bit_at(i) = Bool::or(w.bit_at(i), single_bit(n, j).bit_at(i)) :=
                 bit_at_bor(n, w, single_bit(n, j), i);
             rw(parts, single);
             or_same(w.bit_at(i), i, j)
@@ -54,7 +54,7 @@ namespace BitVec {
     {
         if inside: i < n {
             have single: single_bit(n, j).bit_at(i) = same(i, j) := bit_at_tabulate(n, λ v => same(v, j), i, inside);
-            have parts: w.without_bit(j).bit_at(i) = both(w.bit_at(i), single_bit(n, j).complement().bit_at(i)) :=
+            have parts: w.without_bit(j).bit_at(i) = Bool::and(w.bit_at(i), single_bit(n, j).complement().bit_at(i)) :=
                 bit_at_band(n, w, single_bit(n, j).complement(), i);
             rw(parts, bit_at_complement(n, single_bit(n, j), i, inside), single);
             and_not_same(w.bit_at(i), i, j)
@@ -81,7 +81,7 @@ fn LastTo(p: ℕ → Bool, x: ℕ, found: Option<ℕ>) → Sort {
     }
 }
 
-theorem both_leb(b: Bool, x, y: ℕ): both(b, leb(x, y)) ↔ b = true ∧ x <= y { by ground }
+theorem both_leb(b: Bool, x, y: ℕ): Bool::and(b, leb(x, y)) ↔ b = true ∧ x <= y { by ground }
 
 namespace BitVec {
     // The first bit of a word that is set, from `j` on. It looks at the word once.
@@ -98,7 +98,7 @@ namespace BitVec {
     }
 
     theorem bit_at_from({ n: ℕ }, w: BitVec(n), j, i: ℕ):
-        w.band(mask_ge(n, j)).bit_at(i) = both(w.bit_at(i), leb(j, i))
+        w.band(mask_ge(n, j)).bit_at(i) = Bool::and(w.bit_at(i), leb(j, i))
     {
         if h: i < n {
             have mask: mask_ge(n, j).bit_at(i) = leb(j, i) := bit_at_tabulate(n, leb(j), i, h);
@@ -108,7 +108,9 @@ namespace BitVec {
         }
     }
 
-    theorem bit_at_to({ n: ℕ }, w: BitVec(n), j, i: ℕ): w.band(mask_le(n, j)).bit_at(i) = both(w.bit_at(i), leb(i, j)) {
+    theorem bit_at_to({ n: ℕ }, w: BitVec(n), j, i: ℕ):
+        w.band(mask_le(n, j)).bit_at(i) = Bool::and(w.bit_at(i), leb(i, j))
+    {
         if h: i < n {
             have mask: mask_le(n, j).bit_at(i) = leb(i, j) := bit_at_tabulate(n, λ v => leb(v, j), i, h);
             by rw(bit_at_band(n, w, mask_le(n, j), i), mask)
@@ -167,7 +169,7 @@ namespace BitVec {
 
     theorem first_from_first({ n: ℕ }, w: BitVec(n), j: ℕ): FirstFrom(w.bit_at(), j, w.first_from(j)) {
         let rest := w.band(mask_ge(n, j));
-        have bits: (∀ i: ℕ, rest.bit_at(i) = both(w.bit_at(i), leb(j, i))) := bit_at_from(w, j);
+        have bits: (∀ i: ℕ, rest.bit_at(i) = Bool::and(w.bit_at(i), leb(j, i))) := bit_at_from(w, j);
         if h: rest.trailing_zeros() < n {
             let y := rest.trailing_zeros();
             let ⟨there, late⟩ := both_leb(w.bit_at(y), j, y).mp(by rw(-bits(y), bit_at_trailing_zeros(n, rest, h)));
@@ -179,7 +181,7 @@ namespace BitVec {
 
     theorem last_to_last({ n: ℕ }, w: BitVec(n), j: ℕ): LastTo(w.bit_at(), j, w.last_to(j)) {
         let rest := w.band(mask_le(n, j));
-        have bits: (∀ i: ℕ, rest.bit_at(i) = both(w.bit_at(i), leb(i, j))) := bit_at_to(w, j);
+        have bits: (∀ i: ℕ, rest.bit_at(i) = Bool::and(w.bit_at(i), leb(i, j))) := bit_at_to(w, j);
         match long: rest.bit_length() {
             0 => λ z le => {
                 have none: rest.bit_at(z) = false := no_bits(long, z);

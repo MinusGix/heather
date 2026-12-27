@@ -153,7 +153,7 @@ namespace SetTactic {
         }
     }
 
-    fn signed(e: BExpr, holds: Bool) → BExpr { choose(holds, e, BNot(e)) }
+    fn signed(e: BExpr, holds: Bool) → BExpr { Bool::select(holds, e, BNot(e)) }
 
     fn quote_goal(g: SetClaim) → BExpr {
         match g {
@@ -177,8 +177,8 @@ namespace SetTactic {
         bool_check(n, v, obligation(fs, g), BLit(true))
     }
 
-    theorem mp(a, b: Bool, h: a = true, step: either(neg(a), b)): b = true {
-        cong(λ (z: Bool) => either(neg(z), b), a, true, h).symm.trans(step)
+    theorem mp(a, b: Bool, h: a = true, step: Bool::or(Bool::not(a), b)): b = true {
+        cong(λ (z: Bool) => Bool::or(Bool::not(z), b), a, true, h).symm.trans(step)
     }
 
     theorem prove(
@@ -193,7 +193,7 @@ namespace SetTactic {
         let a := eval(e, v);
         match b {
             true => λ (h: a = true) => h,
-            false => λ (h: neg(a)) => equal_sound(false, a, h),
+            false => λ (h: Bool::not(a)) => equal_sound(false, a, h),
         }
     }
 
@@ -212,7 +212,7 @@ namespace SetTactic {
     fn find(ls: List<SetLeaf>, k: SetRole, i: ℕ) → Option<ℕ> {
         match ls {
             [] => None,
-            [l, ..t] with (ih) => match both(same(l.role.id(), k.id()), same(i, l.node_id)) {
+            [l, ..t] with (ih) => match Bool::and(same(l.role.id(), k.id()), same(i, l.node_id)) {
                 true => Some(0),
                 false => match ih {
                     None => None,
@@ -352,11 +352,12 @@ namespace SetTactic {
     }
 
     // A hypothesis x in a and a disjointness premise force x outside b.
-    theorem apart(a, b: Bool, ha: a = true, hd: either(neg(a), neg(b))): b = false {
+    theorem apart(a, b: Bool, ha: a = true, hd: Bool::or(Bool::not(a), Bool::not(b))): b = false {
         let v := bool_env([a, b]);
         let fs := [SetLiteral(BAtom(0), true), SetImplication(BAtom(0), BAtom(1), false)];
-        let right := cong(λ (z: Bool) => both(z, true), either(neg(a), neg(b)), true, hd);
-        let all := cong_binary(both, a, both(either(neg(a), neg(b)), true), true, true, ha, right);
+        let right := cong(λ (z: Bool) => Bool::and(z, true), Bool::or(Bool::not(a), Bool::not(b)), true, hd);
+        let all :=
+            cong_binary(Bool::and, a, Bool::and(Bool::or(Bool::not(a), Bool::not(b)), true), true, true, ha, right);
         let step := prove(2, v, fs, SetLiteral(BAtom(1), false), all, Refl());
         unsigned(BAtom(1), v, false, step)
     }
@@ -367,7 +368,7 @@ namespace SetTactic {
         let nodes := [SNode::mk(SLocal(0), [], 10), SNode::mk(SLocal(1), [], 11), SNode::mk(SGlobal(2), [0, 1], 12)];
         let snap := SnapInfo::mk(nodes, [LocalInfo::mk(7, 0)], target);
         let h :=
-            SetHeads::mk(3, λ (head: SHead) => choose(is_global(head, Some(2)), SetsBin(COr), SetsOpaque), λ (i: ℕ) => Some(WMem(i, true)));
+            SetHeads::mk(3, λ (head: SHead) => Bool::select(is_global(head, Some(2)), SetsBin(COr), SetsOpaque), λ (i: ℕ) => Some(WMem(i, true)));
         run(snap, h)
     }
 

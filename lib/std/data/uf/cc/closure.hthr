@@ -68,7 +68,7 @@ namespace IncrementalCC {
         is_x: s.tables.app(i) = Some(x),
     ): {
         let find := s.forest.current.forest.find();
-        s.tables.lookup(find(x.fn_id), find(x.arg)) = Some(j) → s.visit(derive, i) = choose(same(i, j), s, s.merge_apps(derive, i, j))
+        s.tables.lookup(find(x.fn_id), find(x.arg)) = Some(j) → s.visit(derive, i) = Bool::select(same(i, j), s, s.merge_apps(derive, i, j))
     } {
         λ hit => by ground(IncrementalCC::visit, CCTables::app, CCTables::lookup, is_x, hit)
     }
@@ -610,7 +610,7 @@ namespace IncrementalCC {
         have made: s.push_app(a, b) = Some((after, n)) := {
             let f := s.uf();
             have pushed: s.push_app(a, b) = Some((IncrementalCC::mk(s.forest.push(), s.tables.register(f.n, app, f.find(a), f.find(b)), s.saved), f.n)) :=
-                by ground(IncrementalCC::push_app, both, yes_a, yes_b);
+                by ground(IncrementalCC::push_app, Bool::and, yes_a, yes_b);
             rw(size) in pushed;
             pushed
         };

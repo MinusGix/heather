@@ -11,10 +11,10 @@ theorem neg_twice(x: Int): ineg(ineg(x)) = x {
 
 theorem opposite_zero(x: Int): EngineBelow(x) → EngineBelow(ineg(x)) → x = OfNat(0) {
     match x {
-        NegSucc(i) => λ (h: true = true, g: false = true) => impossible(g),
+        NegSucc(i) => λ (h: true = true, g: false = true) => impossible_ft(g),
         OfNat(n) => match n {
             0 => λ (h: true = true, g: true = true) => Refl(),
-            i + 1 => λ (h: false = true) => impossible(h),
+            i + 1 => λ (h: false = true) => impossible_ft(h),
         },
     }
 }
@@ -22,11 +22,11 @@ theorem opposite_zero(x: Int): EngineBelow(x) → EngineBelow(ineg(x)) → x = O
 theorem cancel_pos(dm: ℕ, x: Int): engine_imul(OfNat(Succ(dm)), x) = OfNat(0) → x = OfNat(0) {
     match x {
         NegSucc(i) =>
-            λ (h: engine_imul(OfNat(Succ(dm)), NegSucc(i)) = OfNat(0)) => impossible(cong(izero, engine_imul(OfNat(Succ(dm)), NegSucc(i)), OfNat(0), h)),
+            λ (h: engine_imul(OfNat(Succ(dm)), NegSucc(i)) = OfNat(0)) => impossible_ft(cong(izero, engine_imul(OfNat(Succ(dm)), NegSucc(i)), OfNat(0), h)),
         OfNat(n) => match n {
             0 => λ (h: engine_imul(OfNat(Succ(dm)), OfNat(0)) = OfNat(0)) => Refl(),
             i + 1 =>
-                λ (h: engine_imul(OfNat(Succ(dm)), OfNat(Succ(i))) = OfNat(0)) => impossible(cong(izero, engine_imul(OfNat(Succ(dm)), OfNat(Succ(i))), OfNat(0), h)),
+                λ (h: engine_imul(OfNat(Succ(dm)), OfNat(Succ(i))) = OfNat(0)) => impossible_ft(cong(izero, engine_imul(OfNat(Succ(dm)), OfNat(Succ(i))), OfNat(0), h)),
         },
     }
 }
@@ -431,9 +431,9 @@ theorem step_quot(
     }
 }
 
-theorem split_both(a, b: Bool): both(a, b) → (a = true) × (b = true) {
+theorem split_both(a, b: Bool): Bool::and(a, b) → (a = true) × (b = true) {
     match a {
-        false => λ (h: false = true) => impossible(h),
+        false => λ (h: false = true) => impossible_ft(h),
         true => λ (h: b = true) => (Refl(), h),
     }
 }
@@ -583,7 +583,7 @@ theorem step_valid(db: NatMap<CAtom>, e: ℕ → Int, h: DBHolds(db, e), s: CSte
                 None => None,
                 Some(a) => match get_CDvd(db, j) {
                     None => None,
-                    Some(b) => match both(same(a.fst, Succ(dm)), same(b.fst, Succ(dm))) {
+                    Some(b) => match Bool::and(same(a.fst, Succ(dm)), same(b.fst, Succ(dm))) {
                         true => Some((out, CDvd(Succ(dm), comb(k, a.snd, l, b.snd)))),
                         false => None,
                     },
@@ -595,7 +595,7 @@ theorem step_valid(db: NatMap<CAtom>, e: ℕ → Int, h: DBHolds(db, e), s: CSte
                 get_CDvd(db, i),
                 λ (a: ℕ × CPoly) => match get_CDvd(db, j) {
                     None => None,
-                    Some(b) => match both(same(a.fst, Succ(dm)), same(b.fst, Succ(dm))) {
+                    Some(b) => match Bool::and(same(a.fst, Succ(dm)), same(b.fst, Succ(dm))) {
                         true => Some((out, CDvd(Succ(dm), comb(k, a.snd, l, b.snd)))),
                         false => None,
                     },
@@ -605,12 +605,12 @@ theorem step_valid(db: NatMap<CAtom>, e: ℕ → Int, h: DBHolds(db, e), s: CSte
                     holds_c_dvd(e),
                     e,
                     get_CDvd(db, j),
-                    λ (b: ℕ × CPoly) => match both(same(a.fst, Succ(dm)), same(b.fst, Succ(dm))) {
+                    λ (b: ℕ × CPoly) => match Bool::and(same(a.fst, Succ(dm)), same(b.fst, Succ(dm))) {
                         true => Some((out, CDvd(Succ(dm), comb(k, a.snd, l, b.snd)))),
                         false => None,
                     },
                     read_c_dvd(e, j, db(j), h(j)),
-                    λ (b: ℕ × CPoly, hb: holds_c_dvd(e, b)) => step_guard(e, both(same(a.fst, Succ(dm)), same(b.fst, Succ(dm))), Some((out, CDvd(Succ(dm), comb(k, a.snd, l, b.snd)))), λ (g: both(same(a.fst, Succ(dm)), same(b.fst, Succ(dm)))) => {
+                    λ (b: ℕ × CPoly, hb: holds_c_dvd(e, b)) => step_guard(e, Bool::and(same(a.fst, Succ(dm)), same(b.fst, Succ(dm))), Some((out, CDvd(Succ(dm), comb(k, a.snd, l, b.snd)))), λ (g: Bool::and(same(a.fst, Succ(dm)), same(b.fst, Succ(dm)))) => {
                         let t := split_both(same(a.fst, Succ(dm)), same(b.fst, Succ(dm)), g);
                         let u := cast_dvd(a.fst, Succ(dm), a.snd, e, ha, same_sound(a.fst, Succ(dm), t.fst));
                         let v := cast_dvd(b.fst, Succ(dm), b.snd, e, hb, same_sound(b.fst, Succ(dm), t.snd));
@@ -944,10 +944,10 @@ theorem eval_step_sound(
 
 fn Rejected(b: Bool) → Sort { b = true → False }
 
-theorem reject_false(h: false = true): False { impossible(h) }
+theorem reject_false(h: false = true): False { impossible_ft(h) }
 
-theorem reject_neg(b: Bool, h: b = true): Rejected(neg(b)) {
-    λ (g: neg(b)) => impossible(cong(neg, true, b, h).trans(g))
+theorem reject_neg(b: Bool, h: b = true): Rejected(Bool::not(b)) {
+    λ (g: Bool::not(b)) => impossible_ft(cong(Bool::not, true, b, h).trans(g))
 }
 
 theorem check_row<A>(
@@ -976,7 +976,7 @@ theorem reject_positive(x: Int): EngineBelow(x) → Rejected(ile(OfNat(1), x)) {
         NegSucc(i) => λ (h: true = true) => reject_false,
         OfNat(n) => match n {
             0 => λ (h: true = true) => reject_false,
-            i + 1 => λ (h: false = true) => impossible(h),
+            i + 1 => λ (h: false = true) => impossible_ft(h),
         },
     }
 }
@@ -990,7 +990,7 @@ fn bad_le(p: CPoly) → Bool {
 
 fn bad_eq(p: CPoly) → Bool {
     match p.terms {
-        [] => neg(izero(p.const)),
+        [] => Bool::not(izero(p.const)),
         [_, .._] => false,
     }
 }
@@ -999,7 +999,7 @@ fn bad_divisor(p: CPoly, d: ℕ) → Bool {
     match d {
         0 => false,
         dm + 1 => match p.terms {
-            [] => neg(divides(dm, p.const)),
+            [] => Bool::not(divides(dm, p.const)),
             [_, .._] => false,
         },
     }
@@ -1010,7 +1010,7 @@ theorem check_le(e: ℕ → Int, p: CPoly, h: NonPositive(p, e)): Rejected(bad_l
 }
 
 theorem check_eq(e: ℕ → Int, p: CPoly, h: engine_denote(CEq(p), e)): Rejected(bad_eq(p)) {
-    check_constant(p.terms, neg(izero(p.const)), λ (t: p.terms = []) => {
+    check_constant(p.terms, Bool::not(izero(p.const)), λ (t: p.terms = []) => {
         let x := linear_eval(p, e);
         let u := constant_row(p, e, t).symm.trans(h);
         reject_neg(izero(p.const), cong(izero, p.const, OfNat(0), u))
@@ -1020,7 +1020,7 @@ theorem check_eq(e: ℕ → Int, p: CPoly, h: engine_denote(CEq(p), e)): Rejecte
 theorem check_divisor(e: ℕ → Int, p: CPoly, d: ℕ): DvdRow(d, p, e) → Rejected(bad_divisor(p, d)) {
     match d {
         0 => λ (h: DvdRow(0, p, e)) => reject_false,
-        dm + 1 => λ (h: DvdRow(Succ(dm), p, e)) => check_constant(p.terms, neg(divides(dm, p.const)), λ (t: p.terms = []) => {
+        dm + 1 => λ (h: DvdRow(Succ(dm), p, e)) => check_constant(p.terms, Bool::not(divides(dm, p.const)), λ (t: p.terms = []) => {
             let x := linear_eval(p, e);
             let y := engine_imul(OfNat(Succ(dm)), h.snd.witness);
             let u := constant_row(p, e, t).symm.trans(h.snd.proof);
@@ -1070,14 +1070,19 @@ theorem cases_ne(x: Int):
     match x {
         NegSucc(i) => λ (h: CNeq(NegSucc(i), OfNat(0))) => First(int_strict(NegSucc(i), OfNat(0), Refl())),
         OfNat(n) => match n {
-            0 => λ (h: CNeq(OfNat(0), OfNat(0))) => impossible(ElimEmpty(λ (z: False) => false = true, h(Refl()))),
+            0 => λ (h: CNeq(OfNat(0), OfNat(0))) => impossible_ft(ElimEmpty(λ (z: False) => false = true, h(Refl()))),
             i + 1 => λ (h: CNeq(OfNat(Succ(i)), OfNat(0))) => Second(int_strict(NegSucc(i), OfNat(0), Refl())),
         },
     }
 }
 
-theorem branch_reject<A, B>(a, b: Bool, h: Disj<A, B>, l: A → Rejected(a), r: B → Rejected(b)): Rejected(both(a, b)) {
-    λ (t: both(a, b)) => match h {
+theorem branch_reject<A, B>(
+    a, b: Bool,
+    h: Disj<A, B>,
+    l: A → Rejected(a),
+    r: B → Rejected(b),
+): Rejected(Bool::and(a, b)) {
+    λ (t: Bool::and(a, b)) => match h {
         First(u) => l(u, split_both(a, b, t).fst),
         Second(v) => r(v, split_both(a, b, t).snd),
     }
@@ -1087,7 +1092,7 @@ theorem split_le_check(
     e: ℕ → Int, p: CPoly, a, b: Bool,
     l: NonPositive(p, e) → Rejected(a),
     r: NonPositive(raised(linear_neg(p)), e) → Rejected(b),
-): Rejected(both(a, b)) {
+): Rejected(Bool::and(a, b)) {
     let x := linear_eval(p, e);
     branch_reject(a, b, cases_le(x), l, λ (h: EngineBelow(engine_iadd(ineg(x), OfNat(1)))) => r(raise_le(linear_neg(p), e, ineg(x), neg_value(p, e, x, Refl()), h)))
 }
@@ -1097,7 +1102,7 @@ theorem split_ne_check(
     h: engine_denote(CNe(p), e),
     l: NonPositive(raised(p), e) → Rejected(a),
     r: NonPositive(raised(linear_neg(p)), e) → Rejected(b),
-): Rejected(both(a, b)) {
+): Rejected(Bool::and(a, b)) {
     let x := linear_eval(p, e);
     branch_reject(a, b, cases_ne(x, h), λ (g: EngineBelow(engine_iadd(x, OfNat(1)))) => l(raise_le(p, e, x, Refl(), g)), λ (g: EngineBelow(engine_iadd(ineg(x), OfNat(1)))) => r(raise_le(linear_neg(p), e, ineg(x), neg_value(p, e, x, Refl()), g)))
 }
@@ -1136,12 +1141,12 @@ theorem check_all(e: ℕ → Int, pr: CProof, db: NatMap<CAtom>): DBHolds(db, e)
             let y := CLe(raised(linear_neg(p)));
             split_le_check(e, p, check_proof(db_set(db, i, x), a), check_proof(db_set(db, j, y), b), λ (u: engine_denote(x, e)) => l(db_set(db, i, x), db_holds_set(db, e, h, i, x, u)), λ (v: engine_denote(y, e)) => r(db_set(db, j, y), db_holds_set(db, e, h, j, y, v)))
         },
-        PSplitNe(k, i, a, j, b) with (l, r) => λ (h: DBHolds(db, e)) => check_row(holds_c_ne(e), get_CNe(db, k), λ (p: CPoly) => both(check_proof(db_set(db, i, CLe(raised(p))), a), check_proof(db_set(db, j, CLe(raised(linear_neg(p)))), b)), read_c_ne(e, k, db(k), h(k)), λ (p: CPoly, hp: holds_c_ne(e, p)) => {
+        PSplitNe(k, i, a, j, b) with (l, r) => λ (h: DBHolds(db, e)) => check_row(holds_c_ne(e), get_CNe(db, k), λ (p: CPoly) => Bool::and(check_proof(db_set(db, i, CLe(raised(p))), a), check_proof(db_set(db, j, CLe(raised(linear_neg(p)))), b)), read_c_ne(e, k, db(k), h(k)), λ (p: CPoly, hp: holds_c_ne(e, p)) => {
             let x := CLe(raised(p));
             let y := CLe(raised(linear_neg(p)));
             split_ne_check(e, p, check_proof(db_set(db, i, x), a), check_proof(db_set(db, j, y), b), hp, λ (u: engine_denote(x, e)) => l(db_set(db, i, x), db_holds_set(db, e, h, i, x, u)), λ (v: engine_denote(y, e)) => r(db_set(db, j, y), db_holds_set(db, e, h, j, y, v)))
         }),
-        PSplitOr(k, i, a, j, b) with (l, r) => λ (h: DBHolds(db, e)) => check_row(holds_c_or_le(e), get_c_or_le(db, k), λ (p: CPoly × CPoly) => both(check_proof(db_set(db, i, CLe(p.fst)), a), check_proof(db_set(db, j, CLe(p.snd)), b)), read_c_or_le(e, k, db(k), h(k)), λ (p: CPoly × CPoly, hp: holds_c_or_le(e, p)) => {
+        PSplitOr(k, i, a, j, b) with (l, r) => λ (h: DBHolds(db, e)) => check_row(holds_c_or_le(e), get_c_or_le(db, k), λ (p: CPoly × CPoly) => Bool::and(check_proof(db_set(db, i, CLe(p.fst)), a), check_proof(db_set(db, j, CLe(p.snd)), b)), read_c_or_le(e, k, db(k), h(k)), λ (p: CPoly × CPoly, hp: holds_c_or_le(e, p)) => {
             let x := CLe(p.fst);
             let y := CLe(p.snd);
             branch_reject(check_proof(db_set(db, i, x), a), check_proof(db_set(db, j, y), b), hp, λ (u: engine_denote(x, e)) => l(db_set(db, i, x), db_holds_set(db, e, h, i, x, u)), λ (v: engine_denote(y, e)) => r(db_set(db, j, y), db_holds_set(db, e, h, j, y, v)))

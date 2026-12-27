@@ -5,7 +5,7 @@ theorem EGraph::other_if<Op>(
     t: DataNatMap<EChoice<Op>>, i: ℕ, x: EChoice<Op>, c: ℕ,
     ne: i = c → Empty,
     keep: Bool,
-): choose(keep, t, t.set(i, x)).get(c) = t.get(c) {
+): Bool::select(keep, t, t.set(i, x)).get(c) = t.get(c) {
     match keep {
         true => Refl(),
         false => t.get_set_other(i, x, c, ne),

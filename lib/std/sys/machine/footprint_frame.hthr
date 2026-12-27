@@ -13,7 +13,7 @@ namespace Footprint {
     fn own(s: SpanSet) → Footprint { Footprint::mk(s, λ (x: ℕ) => false) }
 
     fn join(f, g: Footprint) → Footprint {
-        Footprint::mk(f.spans.union(g.spans), λ (x: ℕ) => either(either(f.clash(x), g.clash(x)), both(f.spans.has(x), g.spans.has(x))))
+        Footprint::mk(f.spans.union(g.spans), λ (x: ℕ) => Bool::or(Bool::or(f.clash(x), g.clash(x)), Bool::and(f.spans.has(x), g.spans.has(x))))
     }
 
     fn Same(f, g: Footprint) → Sort {
@@ -37,8 +37,8 @@ namespace Footprint {
         hg: g.spans.has(x),
     ): Empty {
         let clear :=
-            Bool::or_false_parts(either(f.clash(x), g.clash(x)), both(f.spans.has(x), g.spans.has(x)), h(x));
-        impossible_tf(cong_args(both, hf, hg).symm.trans(clear.right))
+            Bool::or_false_parts(Bool::or(f.clash(x), g.clash(x)), Bool::and(f.spans.has(x), g.spans.has(x)), h(x));
+        impossible_tf(cong_args(Bool::and, hf, hg).symm.trans(clear.right))
     }
 
     theorem frame_valid(
@@ -48,10 +48,10 @@ namespace Footprint {
     ): own(t).join(h.right).Valid() {
         λ (x: ℕ) => {
             let e := h.holds_l(x);
-            let clashes := cong(λ (b: Bool) => either(b, h.right.clash(x)), h.left.clash(x), false, e.left);
+            let clashes := cong(λ (b: Bool) => Bool::or(b, h.right.clash(x)), h.left.clash(x), false, e.left);
             let overlap :=
-                cong(λ (b: Bool) => both(b, h.right.spans.has(x)), h.left.spans.has(x), t.has(x), e.right);
-            Eq::trans(cong_args(either, clashes, overlap), h.parts(x).left.trans(ok(x)))
+                cong(λ (b: Bool) => Bool::and(b, h.right.spans.has(x)), h.left.spans.has(x), t.has(x), e.right);
+            Eq::trans(cong_args(Bool::or, clashes, overlap), h.parts(x).left.trans(ok(x)))
         }
     }
 }

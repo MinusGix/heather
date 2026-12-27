@@ -1060,7 +1060,7 @@ namespace SwissTable {
         } else {
             have none: t.view(k) = None<ℕ> := { rw(view, PhysicalTable::view, Condition::skipped(eq)); Refl() };
             rw(Has, has, none) in h;
-            impossible(h)
+            impossible_ft(h)
         }
     }
 
@@ -1123,7 +1123,7 @@ namespace SwissTable {
 
     theorem not_has_with_log_groups(m, k: ℕ, h: with_log_groups(m).Has(k)): False {
         rw(Has, has, view_with_log_groups(m, k)) in h;
-        impossible(h)
+        impossible_ft(h)
     }
 
     theorem cap_clear(t: SwissTable): t.clear().cap() = t.cap() { Refl() }
@@ -1135,7 +1135,7 @@ namespace SwissTable {
 
     theorem not_has_clear(t: SwissTable, k: ℕ, h: t.clear().Has(k)): False {
         rw(Has, has, view_clear(t, k)) in h;
-        impossible(h)
+        impossible_ft(h)
     }
 
     theorem len_le_cap(t: SwissTable): t.len() <= t.cap() {
@@ -1169,7 +1169,7 @@ namespace SwissTable {
 
     theorem view_hit(o: Option<ℕ>): o.is_some() → o = Some(o.unwrap_or(0)) {
         match o {
-            None => λ h => impossible(h),
+            None => λ h => impossible_ft(h),
             Some(_) => λ _ => Refl(),
         }
     }
@@ -1189,7 +1189,7 @@ namespace SwissTable {
 
     theorem not_has_of_view_get_none(t: SwissTable, k: ℕ, e: t.view(k) = None<ℕ>, h: t.Has(k)): False {
         rw(Has, has, e) in h;
-        impossible(h)
+        impossible_ft(h)
     }
 
     theorem at_val_of_view_get_some(t: SwissTable, k, v: ℕ, e: t.view(k) = Some(v), h: t.Has(k)): t.at(k, h) = v {

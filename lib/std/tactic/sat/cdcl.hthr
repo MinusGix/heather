@@ -80,7 +80,7 @@ namespace CDState {
             [c, ..t] with (ih) => {
                 let d := cd_unique(c, vacant<Bool>);
                 let next :=
-                    choose(same(c.len(), d.len()), s.set_watch(watch_insert(s.watch, i, c)), s.insert(d, CDAddition<E>(s.next, d, [i])));
+                    Bool::select(same(c.len(), d.len()), s.set_watch(watch_insert(s.watch, i, c)), s.insert(d, CDAddition<E>(s.next, d, [i])));
                 ih(1 + i, next)
             },
         }
@@ -101,9 +101,9 @@ namespace CDState {
                 Some(data) => {
                     let a := make_true(lit, f.values);
                     let decision := same(reason, 0);
-                    let depth := choose(decision, 1 + s.depth, s.depth);
-                    let trail := [CDPoint::mk(lit, reason), ..choose(decision, ([]: List<CDPoint>), f.trail)];
-                    let saved := choose(decision, [CDMark::mk(f, lit), ..s.saved], s.saved);
+                    let depth := Bool::select(decision, 1 + s.depth, s.depth);
+                    let trail := [CDPoint::mk(lit, reason), ..Bool::select(decision, ([]: List<CDPoint>), f.trail)];
+                    let saved := Bool::select(decision, [CDMark::mk(f, lit), ..s.saved], s.saved);
                     let now := CDFrame::mk(data, a, put(f.levels, i, depth), trail);
                     Some(CDState::mk(now, saved, depth, wake(s.watch, a, lit), s.next, s.log, s.jumps))
                 },

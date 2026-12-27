@@ -8,15 +8,15 @@ class DecSet<S, A> {
 }
 
 class SetUnion<S, A>(has: S → A → Bool, op: S → S → S) {
-    has_union: ∀ a: S, ∀ b: S, ∀ x: A, has(op(a, b), x) = either(has(a, x), has(b, x)),
+    has_union: ∀ a: S, ∀ b: S, ∀ x: A, has(op(a, b), x) = Bool::or(has(a, x), has(b, x)),
 }
 
 class SetInter<S, A>(has: S → A → Bool, op: S → S → S) {
-    has_inter: ∀ a: S, ∀ b: S, ∀ x: A, has(op(a, b), x) = both(has(a, x), has(b, x)),
+    has_inter: ∀ a: S, ∀ b: S, ∀ x: A, has(op(a, b), x) = Bool::and(has(a, x), has(b, x)),
 }
 
 class SetMinus<S, A>(has: S → A → Bool, op: S → S → S) {
-    has_minus: ∀ a: S, ∀ b: S, ∀ x: A, has(op(a, b), x) = both(has(a, x), neg(has(b, x))),
+    has_minus: ∀ a: S, ∀ b: S, ∀ x: A, has(op(a, b), x) = Bool::and(has(a, x), Bool::not(has(b, x))),
 }
 
 class SetInsert<S, A>(has: S → A → Bool, op: A → S → S) {
@@ -25,7 +25,7 @@ class SetInsert<S, A>(has: S → A → Bool, op: A → S → S) {
 }
 
 class SetFilter<S, A>(has: S → A → Bool, op: S → (A → Bool) → S) {
-    has_filter: ∀ s: S, ∀ p: A → Bool, ∀ x: A, has(op(s, p), x) = both(has(s, x), p(x)),
+    has_filter: ∀ s: S, ∀ p: A → Bool, ∀ x: A, has(op(s, p), x) = Bool::and(has(s, x), p(x)),
 }
 
 class SetReflects<S, A>(has: S → A → Bool, P: A → S → Sort) {
@@ -51,7 +51,7 @@ fn list_set_reflects<A>(d: DecEq<A>) → SetReflects<List<A>, A>(list_has(d), Me
     SetReflects::mk(λ (s: List<A>, x: A) => s.member_reflects(x, d))
 }
 
-theorem set_any_append<A>(xs, ys: List<A>, p: A → Bool): (xs ++ ys).any(p) = either(xs.any(p), ys.any(p)) {
+theorem set_any_append<A>(xs, ys: List<A>, p: A → Bool): (xs ++ ys).any(p) = Bool::or(xs.any(p), ys.any(p)) {
     List::any_append(xs, ys, p)
 }
 

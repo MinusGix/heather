@@ -66,7 +66,7 @@ fn CCTables::add(m: DataNatMap<List<ℕ>>, i, id: ℕ) → DataNatMap<List<ℕ>>
 
 fn CCTables::watch(m: DataNatMap<List<ℕ>>, l, r, id: ℕ) → DataNatMap<List<ℕ>> {
     let one := CCTables::add(m, l, id);
-    choose(same(l, r), one, CCTables::add(one, r, id))
+    Bool::select(same(l, r), one, CCTables::add(one, r, id))
 }
 
 fn CCTables::register(t: CCTables, id: ℕ, app: CCApp, l, r: ℕ) → CCTables {
@@ -75,7 +75,7 @@ fn CCTables::register(t: CCTables, id: ℕ, app: CCApp, l, r: ℕ) → CCTables 
 
 fn IncrementalCC::push_app<R>(s: IncrementalCC<R>, a, b: ℕ) → Option<IncrementalCC<R> × ℕ> {
     let f := s.forest.current.forest;
-    match both(f.inside(a), f.inside(b)) {
+    match Bool::and(f.inside(a), f.inside(b)) {
         false => None,
         true => {
             let t := s.tables.register(f.n, CCApp::mk(a, b), f.find(a), f.find(b));
@@ -101,7 +101,7 @@ fn IncrementalCC::after_union<R>(s: IncrementalCC<R>, a, b: ℕ, g: BacktrackUni
     let f := s.forest.current.forest;
     let winner := g.current.forest.find(a);
     let left := f.find(a);
-    let loser := choose(same(winner, left), f.find(b), left);
+    let loser := Bool::select(same(winner, left), f.find(b), left);
     IncrementalCC::mk(g, s.tables.moved(loser, winner), s.saved)
 }
 
@@ -123,7 +123,7 @@ fn IncrementalCC::union_if<R>(s: IncrementalCC<R>, a, b: ℕ, reason: R, link: B
 }
 
 fn UnionFind::link_needed(f: UnionFind, a, b: ℕ) → Bool {
-    both(both(f.inside(a), f.inside(b)), neg(f.connected(a, b)))
+    Bool::and(Bool::and(f.inside(a), f.inside(b)), Bool::not(f.connected(a, b)))
 }
 
 fn IncrementalCC::union<R>(s: IncrementalCC<R>, a, b: ℕ, reason: R) → IncrementalCC<R> {
@@ -131,7 +131,7 @@ fn IncrementalCC::union<R>(s: IncrementalCC<R>, a, b: ℕ, reason: R) → Increm
 }
 
 fn CCApp::matches(f: UnionFind, x, y: CCApp) → Bool {
-    both(f.connected(x.fn_id, y.fn_id), f.connected(x.arg, y.arg))
+    Bool::and(f.connected(x.fn_id, y.fn_id), f.connected(x.arg, y.arg))
 }
 
 fn IncrementalCC::merge_apps<R>(s: IncrementalCC<R>, derive: CCCong → R, a, b: ℕ) → IncrementalCC<R> {
@@ -164,7 +164,7 @@ fn IncrementalCC::visit<R>(s: IncrementalCC<R>, derive: CCCong → R, id: ℕ) �
             let r := f.find(x.arg);
             match t.sig_row(l).get(r) {
                 None => s with { tables = t.index(l, r, id) },
-                Some(i) => choose(same(id, i), s, s.merge_apps(derive, id, i)),
+                Some(i) => Bool::select(same(id, i), s, s.merge_apps(derive, id, i)),
             }
         },
     }

@@ -160,10 +160,10 @@ impl<H: Host> Run<'_, H> {
         let (head, args) = e.spine();
         if let Const(id, _) = **head {
             for (op, ctor, n) in [
-                ("both", "BAnd", 2),
-                ("either", "BOr", 2),
+                ("Bool::and", "BAnd", 2),
+                ("Bool::or", "BOr", 2),
                 ("xor", "BXor", 2),
-                ("neg", "BNot", 1),
+                ("Bool::not", "BNot", 1),
                 ("equal", "BSame", 2),
             ] {
                 if args.len() == n && self.host.global(op) == Some(id) {

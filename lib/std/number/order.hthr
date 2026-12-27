@@ -25,7 +25,7 @@ theorem first_from_first(
     match tries {
         0 => false_elim(by omega),
         t + 1 => {
-            have cases: ∀ b: Bool, test(from) = b → First(test, from, choose(b, from, first_from(test, from + 1, t))) := λ b => match b {
+            have cases: ∀ b: Bool, test(from) = b → First(test, from, Bool::select(b, from, first_from(test, from + 1, t))) := λ b => match b {
                 true => λ yes => ⟨yes, le_refl(from), λ j below _ => below⟩,
                 false => λ no => {
                     have apart: ∀ j: ℕ, from <= j → test(j) → from + 1 <= j := λ j below g => ?apart;

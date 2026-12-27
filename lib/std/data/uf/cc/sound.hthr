@@ -1,14 +1,14 @@
 import self::core;
 
-theorem IncrementalCC::both_true(a, b: Bool): both(a, b) → (a = true) × (b = true) {
+theorem IncrementalCC::both_true(a, b: Bool): Bool::and(a, b) → (a = true) × (b = true) {
     match a {
-        false => λ (h: false = true) => impossible(h),
+        false => λ (h: false = true) => impossible_ft(h),
         true => λ (h: b = true) => (Refl(), h),
     }
 }
 
 theorem UnionFind::connected_sound(f: UnionFind, a, b: ℕ, h: f.connected(a, b)): f.find(a) = f.find(b) {
-    same_sound(f.find(a), f.find(b), IncrementalCC::both_true(both(f.inside(a), f.inside(b)), same(f.find(a), f.find(b)), h).snd)
+    same_sound(f.find(a), f.find(b), IncrementalCC::both_true(Bool::and(f.inside(a), f.inside(b)), same(f.find(a), f.find(b)), h).snd)
 }
 
 fn CCRespects<A>(f: UnionFind, den: ℕ → A) → Sort { ∀ a: ℕ, ∀ b: ℕ, f.connected(a, b) → den(a) = den(b) }

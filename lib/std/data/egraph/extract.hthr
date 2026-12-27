@@ -54,7 +54,7 @@ fn EGraph::offer_at<Op>(
 ) → DataNatMap<EChoice<Op>> {
     match o {
         None => t.set(i, x),
-        Some(old) => choose(leb(old.cost, x.cost), t, t.set(i, x)),
+        Some(old) => Bool::select(leb(old.cost, x.cost), t, t.set(i, x)),
     }
 }
 

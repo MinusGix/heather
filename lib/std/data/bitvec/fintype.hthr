@@ -48,7 +48,7 @@ namespace BitVec {
     }
 
     theorem separate_bits(n: ℕ, x, y: BitVec(n), e: BCons(n, false, x) = BCons(n, true, y)): Empty {
-        impossible(cong(λ (z: BitVec(Succ(n))) => z.get_or_zero(0), BCons(n, false, x), BCons(n, true, y), e))
+        impossible_ft(cong(λ (z: BitVec(Succ(n))) => z.get_or_zero(0), BCons(n, false, x), BCons(n, true, y), e))
     }
 
     theorem heads_nodup(n: ℕ, xs: List<BitVec(n)>, h: NoDup(xs)): NoDup(both_heads(n, xs)) {

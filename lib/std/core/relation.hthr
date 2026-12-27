@@ -2,7 +2,7 @@
 export import self::relation::function;
 export import self::relation::labelled;
 
-theorem relation_choice_identity(b: Bool, x, y: ℕ): choose(b, x, y) = choose(b, x, y) {
+theorem relation_choice_identity(b: Bool, x, y: ℕ): Bool::select(b, x, y) = Bool::select(b, x, y) {
     choose_respects<ℕ>(RelId<ℕ>, b, b, Refl(), x, x, Refl(), y, y, Refl())
 }
 

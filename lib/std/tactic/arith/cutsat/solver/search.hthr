@@ -49,7 +49,7 @@ fn find_unit_ub(v: ℕ, unit_les: List<Row>, best: Option<ℕ × Int>) → Optio
         [] => best,
         [r, ..rest] with (ih) => match r.atom {
             CLe(p) => match p.terms {
-                [t] => match both(same(t.var, v), izero(engine_iadd(t.coeff, ineg(OfNat(1))))) {
+                [t] => match Bool::and(same(t.var, v), izero(engine_iadd(t.coeff, ineg(OfNat(1))))) {
                     false => ih(v, best),
                     true => {
                         let ub := ineg(p.const);
@@ -75,7 +75,7 @@ fn find_unit_nonneg(v: ℕ, unit_les: List<Row>) → Option<ℕ> {
         [] => None,
         [r, ..rest] with (ih) => match r.atom {
             CLe(p) => match p.terms {
-                [t] => match both(both(same(t.var, v), izero(engine_iadd(t.coeff, ineg(NegSucc(0))))), izero(p.const)) {
+                [t] => match Bool::and(Bool::and(same(t.var, v), izero(engine_iadd(t.coeff, ineg(NegSucc(0))))), izero(p.const)) {
                     true => Some(r.id),
                     false => ih(v),
                 },
@@ -91,7 +91,7 @@ fn derive_upper_from_sum_step(scan: List<Row>, unit_les: List<Row>, nid: ℕ) �
         [] => None,
         [r, ..rest] with (ih) => match r.atom {
             CLe(p) => match p.terms {
-                [t1, t2] => match both(izero(engine_iadd(t1.coeff, ineg(OfNat(1)))), izero(engine_iadd(t2.coeff, ineg(OfNat(1))))) {
+                [t1, t2] => match Bool::and(izero(engine_iadd(t1.coeff, ineg(OfNat(1)))), izero(engine_iadd(t2.coeff, ineg(OfNat(1))))) {
                     false => ih(unit_les, nid),
                     true => {
                         let new_ub := ineg(p.const);
@@ -135,9 +135,9 @@ fn derive_upper_from_diff_step(scan: List<Row>, unit_les: List<Row>, nid: ℕ) �
                 [t1, t2] => match int_is_pos(p.const) {
                     false => ih(unit_les, nid),
                     true => {
-                        let ox_y: Option<ℕ × ℕ> := match both(izero(engine_iadd(t1.coeff, ineg(OfNat(1)))), izero(engine_iadd(t2.coeff, ineg(NegSucc(0))))) {
+                        let ox_y: Option<ℕ × ℕ> := match Bool::and(izero(engine_iadd(t1.coeff, ineg(OfNat(1)))), izero(engine_iadd(t2.coeff, ineg(NegSucc(0))))) {
                             true => Some((t1.var, t2.var)),
-                            false => match both(izero(engine_iadd(t2.coeff, ineg(OfNat(1)))), izero(engine_iadd(t1.coeff, ineg(NegSucc(0))))) {
+                            false => match Bool::and(izero(engine_iadd(t2.coeff, ineg(OfNat(1)))), izero(engine_iadd(t1.coeff, ineg(NegSucc(0))))) {
                                 true => Some((t2.var, t1.var)),
                                 false => None,
                             },
@@ -188,7 +188,7 @@ fn has_eq_poly(rows: List<Row>, p: CPoly) → Bool {
     match rows generalizing (p) {
         [] => false,
         [r, ..rest] with (ih) => match r.atom {
-            CEq(q) => match either(is_zero(linear_add(p, linear_neg(q))), is_zero(linear_add(p, q))) {
+            CEq(q) => match Bool::or(is_zero(linear_add(p, linear_neg(q))), is_zero(linear_add(p, q))) {
                 true => true,
                 false => ih(p),
             },
@@ -218,7 +218,7 @@ fn try_eq_exact_mod_one(
                 true => DvdCutOut::mk(rows, steps_rev, nid, false),
                 false => {
                     let p_rem := comb(OfNat(1), p, NegSucc(0), linear_scale(q_poly, OfNat(g)));
-                    match both(both(neg(is_zero(p_rem)), leb(p_rem.terms.len(), 2)), neg(has_eq_poly(rows, p_rem))) {
+                    match Bool::and(Bool::and(Bool::not(is_zero(p_rem)), leb(p_rem.terms.len(), 2)), Bool::not(has_eq_poly(rows, p_rem))) {
                         false => DvdCutOut::mk(rows, steps_rev, nid, false),
                         true => {
                             let id_d0 := nid;

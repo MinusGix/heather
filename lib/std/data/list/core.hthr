@@ -15,21 +15,7 @@ class Operator::FromList.[u]<C: Sort(u), A: Sort>: Sort(max(1, u)) {
     from_list: (xs: List<A>) → fits(xs) → C,
 }
 
-// Legacy boolean and equality helpers kept here (in k1-compatible spelling)
-// for existing `std::data`, `lib/k1`, and `std::tactic` callers.
-fn choose<A>(b: Bool, yes, no: A) → A {
-    match b {
-        true => yes,
-        false => no,
-    }
-}
-
-fn neg(b: Bool) → Bool { choose(b, false, true) }
-
-fn both(a, b: Bool) → Bool { choose(a, b, false) }
-
-fn either(a, b: Bool) → Bool { choose(a, true, b) }
-
+// Minimal list core kept in k1-in-k1-compatible spelling for `List`, `List::len`, `List::map`.
 fn List::len<A>(xs: List<A>) → Nat {
     match xs {
         Nil => 0,
@@ -47,21 +33,14 @@ fn List::map<A, B>(xs: List<A>, f: A → B) → List<B> {
 fn List::filter<A>(xs: List<A>, p: A → Bool) → List<A> {
     match xs {
         Nil => Nil,
-        Cons(x, t) with (ih) => choose(p(x), Cons(x, ih), ih),
+        Cons(x, t) with (ih) => if p(x) { Cons(x, ih) } else { ih },
     }
 }
 
 fn List::find<A>(xs: List<A>, p: A → Bool) → Option<A> {
     match xs {
         Nil => None,
-        Cons(x, t) with (ih) => choose(p(x), Some(x), ih),
-    }
-}
-
-fn member(xs: List<Nat>, k: Nat) → Bool {
-    match xs {
-        Nil => false,
-        Cons(x, t) with (ih) => either(same(x, k), ih),
+        Cons(x, t) with (ih) => if p(x) { Some(x) } else { ih },
     }
 }
 
@@ -78,30 +57,5 @@ fn List::get<A>(xs: List<A>, i: Nat) → Option<A> {
             Zero => Some(x),
             Succ(j) => ih(j),
         },
-    }
-}
-
-theorem impossible<A>(h: false == true): A {
-    ElimEmpty(λ (e: Empty) => A, J(λ (b: Bool, p: false == b) => Truth(b) → Empty, λ (e: Empty) => e, h)(Triv))
-}
-
-theorem force_false(b: Bool): (b == true → Empty) → b == false {
-    match b {
-        false => λ (bad: false == true → Empty) => Refl(),
-        true => λ (bad: true == true → Empty) => ElimEmpty(λ (e: Empty) => true == false, bad(Refl())),
-    }
-}
-
-theorem both_left(a, b: Bool): both(a, b) == true → a == true {
-    match a {
-        false => λ (h: false == true) => h,
-        true => λ (h: b == true) => Refl(),
-    }
-}
-
-theorem both_right(a, b: Bool): both(a, b) == true → b == true {
-    match a {
-        false => λ (h: false == true) => impossible(h),
-        true => λ (h: b == true) => h,
     }
 }

@@ -77,7 +77,7 @@ namespace Regex {
         match r {
             Range(lo, hi) => λ cut => {
                 rw(is_cut_by) in cut;
-                if ends: lo ∈ cuts ∧ hi + 1 ∈ cuts { by ground(deriv_simp, same(lo, ends.left), same(hi + 1, ends.right)) } else { impossible(cut) }
+                if ends: lo ∈ cuts ∧ hi + 1 ∈ cuts { by ground(deriv_simp, same(lo, ends.left), same(hi + 1, ends.right)) } else { impossible_ft(cut) }
             },
             Seq(_, _) with (f, g) => λ cut => by ground(cut, f, g, deriv_simp),
             Alt(_, _) with (f, g) => λ cut => by ground(cut, f, g, deriv_simp),
@@ -133,9 +133,9 @@ namespace RegexTable {
     {
         rw(is_for);
         match T.rows.get(s) {
-            None => ⟨λ h => impossible(h), λ h => by ground(h.proof.left)⟩,
+            None => ⟨λ h => impossible_ft(h), λ h => by ground(h.proof.left)⟩,
             Some(row) =>
-                if same: row.expr = r { ⟨λ _ => ⟨row, Refl(), same⟩, λ _ => Refl()⟩ } else { ⟨λ h => impossible(h), λ h => by ground(same, h.proof)⟩ },
+                if same: row.expr = r { ⟨λ _ => ⟨row, Refl(), same⟩, λ _ => Refl()⟩ } else { ⟨λ h => impossible_ft(h), λ h => by ground(same, h.proof)⟩ },
         }
     }
 
@@ -160,7 +160,7 @@ namespace RegexTable {
     theorem end_iff({ T: RegexTable }, right: T.rows.all(T.row_is_right), s: ℕ): T.accepting(s) ↔ T.Accepts(s, []) {
         rw(accepting, Accepts);
         match there: T.rows.get(s) {
-            None => ⟨λ h => impossible(h), λ h => match h {}⟩,
+            None => ⟨λ h => impossible_ft(h), λ h => match h {}⟩,
             Some(row) => {
                 have right := List::all_iff.mp(right, row, nth_mem(T.rows, s, row, there));
                 have same: row.accept = row.expr.nullable() := by ground(right, row_is_right);
@@ -188,7 +188,7 @@ namespace RegexTable {
                     rw(-as_well, next, there, -Regex::class_same(same));
                     rw(leads_right) in leads;
                     match row.next.get(Regex::class_of(T.cuts, p)) {
-                        None => impossible(leads),
+                        None => impossible_ft(leads),
                         Some(_) => leads,
                     }
                 };

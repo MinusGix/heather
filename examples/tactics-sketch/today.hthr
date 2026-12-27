@@ -26,7 +26,7 @@ struct Read {
 fn place(letters: List<ℕ>, h: ℕ) → Option<ℕ> {
     match letters {
         [] => None,
-        [l, ..rest] with (later) => choose(same(l, h), Some(0), match later {
+        [l, ..rest] with (later) => Bool::select(same(l, h), Some(0), match later {
             Some(i) => Some(Succ(i)),
             None => None,
         }),
@@ -45,8 +45,8 @@ fn read(k: Names, fuel, h: ℕ, letters: List<ℕ>) → Tac<Read> {
     match fuel generalizing (h, letters) {
         0 => fail<Read>(BinderLimit),
         _ + 1 with (next) => Ask<Read>(View(h), λ v => match v {
-            HGlobal(name, args) => choose(same(name, k.one), Pure(Read::mk(Global(k.unit), letters)),
-                choose(
+            HGlobal(name, args) => Bool::select(same(name, k.one), Pure(Read::mk(Global(k.unit), letters)),
+                Bool::select(
                     same(name, k.mul),
                     match args {
                         // The type, the instance and the two factors. Another number of arguments is a mistake that only a test finds.

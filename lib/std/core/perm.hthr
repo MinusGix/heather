@@ -208,7 +208,7 @@ theorem picks_nodup_intro<A>(
 }
 
 theorem perm_filter_cons<A>(x: A, t, u: List<A>, p: Perm(A, t, u), b: Bool):
-    Perm(A, choose(b, [x, ..t], t), choose(b, [x, ..u], u))
+    Perm(A, Bool::select(b, [x, ..t], t), Bool::select(b, [x, ..u], u))
 {
     match b {
         true => PCons(x, t, u, p),
@@ -217,14 +217,14 @@ theorem perm_filter_cons<A>(x: A, t, u: List<A>, p: Perm(A, t, u), b: Bool):
 }
 
 theorem perm_filter_swap<A>(x, y: A, t: List<A>, a, b: Bool):
-    Perm(A, choose(a, [x, ..choose(b, [y, ..t], t)], choose(b, [y, ..t], t)), choose(b, [y, ..choose(a, [x, ..t], t)], choose(a, [x, ..t], t)))
+    Perm(A, Bool::select(a, [x, ..Bool::select(b, [y, ..t], t)], Bool::select(b, [y, ..t], t)), Bool::select(b, [y, ..Bool::select(a, [x, ..t], t)], Bool::select(a, [x, ..t], t)))
 {
     match a {
         true => match b {
             true => PSwap(x, y, t),
             false => perm_refl([x, ..t]),
         },
-        false => perm_refl(choose(b, [y, ..t], t)),
+        false => perm_refl(Bool::select(b, [y, ..t], t)),
     }
 }
 
@@ -248,7 +248,7 @@ theorem perm_occurrences<A>(
 
 theorem occurrences_head<A>(d: DecEq<A>, x: A, t: List<A>): occurrences(d, [x, ..t], x) = Succ(occurrences(d, t, x)) {
     let u := t.filter(d.eq_bit(x));
-    cong(λ (b: Bool) => choose(b, [x, ..u], u).len(), d.eq_bit(x, x), true, reflected_true(d.eq_bit(x, x), NatReflects::mk<(x = x)>(d.yes(x, x), d.no(x, x)), Refl()))
+    cong(λ (b: Bool) => Bool::select(b, [x, ..u], u).len(), d.eq_bit(x, x), true, reflected_true(d.eq_bit(x, x), NatReflects::mk<(x = x)>(d.yes(x, x), d.no(x, x)), Refl()))
 }
 
 theorem perm_update<A>(xs: List<A>, i: ℕ, x, v: A):
@@ -405,7 +405,7 @@ theorem count_head_mem<A>(
     yes: (b = true) → a = x,
     tail: (k: ℕ) → u.len() = Succ(k) → Mem(a, t),
     k: ℕ,
-): choose(b, [x, ..u], u).len() = Succ(k) → Mem(a, [x, ..t]) {
+): Bool::select(b, [x, ..u], u).len() = Succ(k) → Mem(a, [x, ..t]) {
     match b {
         true => λ e => Inl(yes(Refl())),
         false => λ e => Inr(tail(k, e)),
@@ -420,7 +420,7 @@ theorem mem_of_occurrences<A>(d: DecEq<A>, a: A, xs: List<A>): (k: ℕ) → occu
 }
 
 theorem count_cons_cancel<A>(x: A, xs, ys: List<A>, b: Bool):
-    choose(b, [x, ..xs], xs).len() = choose(b, [x, ..ys], ys).len() → xs.len() = ys.len()
+    Bool::select(b, [x, ..xs], xs).len() = Bool::select(b, [x, ..ys], ys).len() → xs.len() = ys.len()
 {
     match b {
         true => λ _ => by omega,
@@ -458,7 +458,7 @@ theorem perm_iff_occurrences<A>(d: DecEq<A>, xs, ys: List<A>): Perm(A, xs, ys) �
 }
 
 theorem picks_filter_step<A>(x, y: A, t, u: List<A>, b: Bool, h: Picks(A, x, t, u)):
-    Picks(A, x, choose(b, [y, ..t], t), choose(b, [y, ..u], u))
+    Picks(A, x, Bool::select(b, [y, ..t], t), Bool::select(b, [y, ..u], u))
 {
     match b {
         false => h,
@@ -474,7 +474,7 @@ theorem picks_filter_true<A>(
     match h {
         PickHead(t) => {
             let u := t.filter(p);
-            J(λ (b: Bool, q: true = b) => Picks(A, x, choose(b, [x, ..u], u), u), PickHead(u), e.symm)
+            J(λ (b: Bool, q: true = b) => Picks(A, x, Bool::select(b, [x, ..u], u), u), PickHead(u), e.symm)
         },
         PickLater(y, t, u, _) with (ih) => picks_filter_step(x, y, t.filter(p), u.filter(p), p(y), ih),
     }
@@ -486,9 +486,9 @@ theorem picks_filter_false<A>(
     h: Picks(A, x, ys, rest),
 ): ys.filter(p) = rest.filter(p) {
     match h {
-        PickHead(t) => cong(λ (b: Bool) => choose(b, [x, ..t.filter(p)], t.filter(p)), p(x), false, e),
+        PickHead(t) => cong(λ (b: Bool) => Bool::select(b, [x, ..t.filter(p)], t.filter(p)), p(x), false, e),
         PickLater(y, t, u, _) with (ih) =>
-            cong(λ (v: List<A>) => choose(p(y), [y, ..v], v), t.filter(p), u.filter(p), ih),
+            cong(λ (v: List<A>) => Bool::select(p(y), [y, ..v], v), t.filter(p), u.filter(p), ih),
     }
 }
 

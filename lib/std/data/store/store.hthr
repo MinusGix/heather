@@ -10,7 +10,7 @@ fn SlotMap::read_slot<A>(k: SlotKey, o: Option<SlotEntry<A>>) → Option<A> {
         None => None,
         Some(e) => match e {
             Vacant(g) => None,
-            Occupied(g, x) => choose(same(g, k.generation), Some(x), None),
+            Occupied(g, x) => Bool::select(same(g, k.generation), Some(x), None),
         },
     }
 }
@@ -24,7 +24,7 @@ fn SlotMap::size<A>(s: SlotMap<A>) → ℕ { s.entries.len() }
 fn SlotMap::replace<A>(k: SlotKey, v: A, e: SlotEntry<A>) → SlotEntry<A> {
     match e {
         Vacant(g) => Vacant(g),
-        Occupied(g, x) => Occupied(g, choose(same(g, k.generation), v, x)),
+        Occupied(g, x) => Occupied(g, Bool::select(same(g, k.generation), v, x)),
     }
 }
 
@@ -36,7 +36,7 @@ theorem SlotMap::reads<A>(
     s: SlotMap<A>, k: SlotKey, v: A,
     h: s.entries.get(k.idx) = Some(Occupied(k.generation, v)),
 ): s.get(k) = Some(v) {
-    cong_fn(SlotMap::read_slot<A>(k), h).trans(cong_fn(λ (b: Bool) => choose(b, Some(v), None<A>), same_self(k.generation)))
+    cong_fn(SlotMap::read_slot<A>(k), h).trans(cong_fn(λ (b: Bool) => Bool::select(b, Some(v), None<A>), same_self(k.generation)))
 }
 
 theorem SlotMap::alloc_reads<A>(s: SlotMap<A>, v: A): s.alloc(v).fst.get(s.alloc(v).snd) = Some(v) {
@@ -46,7 +46,7 @@ theorem SlotMap::alloc_reads<A>(s: SlotMap<A>, v: A): s.alloc(v).fst.get(s.alloc
 theorem SlotMap::put_valid<A>(s: SlotMap<A>, k: SlotKey, v: A, h: s.Has(k)):
     s.put(k, v).entries.get(k.idx) = Some(Occupied(k.generation, v))
 {
-    nth_update_here(s.entries, k.idx, SlotMap::replace(k, v), Occupied(k.generation, h.witness), h.proof).trans(cong_fn(λ (b: Bool) => Some(Occupied(k.generation, choose(b, v, h.witness))), same_self(k.generation)))
+    nth_update_here(s.entries, k.idx, SlotMap::replace(k, v), Occupied(k.generation, h.witness), h.proof).trans(cong_fn(λ (b: Bool) => Some(Occupied(k.generation, Bool::select(b, v, h.witness))), same_self(k.generation)))
 }
 
 theorem SlotMap::put_reads<A>(s: SlotMap<A>, k: SlotKey, v: A, h: s.Has(k)): s.put(k, v).get(k) = Some(v) {

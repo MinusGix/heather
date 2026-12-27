@@ -91,7 +91,7 @@ namespace IncrementalCC {
         history_rounds(Succ(s.uf().n), derive, s)
     }
 
-    theorem app_inside<R>(s: IncrementalCC<R>, a, b: ℕ, inside: both(s.uf().inside(a), s.uf().inside(b))):
+    theorem app_inside<R>(s: IncrementalCC<R>, a, b: ℕ, inside: Bool::and(s.uf().inside(a), s.uf().inside(b))):
         ∃ u: IncrementalCC<R>, s.push_app(a, b) = Some((u, s.uf().n)) ∧ u.history() = s.history()
     {
         let f := s.uf();
@@ -102,7 +102,7 @@ namespace IncrementalCC {
         { s, t: IncrementalCC<R> }, { a, b, i: ℕ },
         made: s.push_app(a, b) = Some((t, i)),
     ): t.history() = s.history() {
-        match inside: both(s.uf().inside(a), s.uf().inside(b)) {
+        match inside: Bool::and(s.uf().inside(a), s.uf().inside(b)) {
             true => {
                 let ⟨u, made_u, same⟩ := app_inside(s, a, b, inside);
                 have one: (u, s.uf().n) = (t, i) := Option::some_inj(_, _, Eq::trans(made_u, made));

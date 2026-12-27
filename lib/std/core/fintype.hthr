@@ -59,11 +59,9 @@ theorem skipped<A>(
     }
 }
 
-theorem search_step<A>(
-    x: A, t: List<A>, p: A → Bool,
-    ih: Search(t, p, t.find(p)),
-    b: Bool,
-): (p(x) = b) → Search([x, ..t], p, choose(b, Some(x), t.find(p))) {
+theorem search_step<A>(x: A, t: List<A>, p: A → Bool, ih: Search(t, p, t.find(p)), b: Bool):
+    (p(x) = b) → Search([x, ..t], p, Bool::select(b, Some(x), t.find(p)))
+{
     match b {
         true => λ (h: p(x)) => h,
         false => λ (h: p(x) = false) => skipped(x, t, p, h, t.find(p), ih),
@@ -96,11 +94,11 @@ fn present<A>(o: Option<A>) → Bool {
     }
 }
 
-fn data_complement<A>(p: A → Bool, x: A) → Bool { neg(p(x)) }
+fn data_complement<A>(p: A → Bool, x: A) → Bool { Bool::not(p(x)) }
 
 fn any<A>(d: Fintype<A>, p: A → Bool) → Bool { present(finite_find(d, p)) }
 
-fn all<A>(d: Fintype<A>, p: A → Bool) → Bool { neg(any(d, data_complement(p))) }
+fn all<A>(d: Fintype<A>, p: A → Bool) → Bool { Bool::not(any(d, data_complement(p))) }
 
 fn All<A>(p: A → Bool) → Sort { (a: A) → p(a) }
 
@@ -108,7 +106,7 @@ fn Any<A>(p: A → Bool) → Sort { ∃ a: A, p(a) }
 
 theorem present_hit<A>(xs: List<A>, p: A → Bool, o: Option<A>): Search(xs, p, o) → (present(o)) → Any(p) {
     match o {
-        None => λ (s: Search(xs, p, None<A>), h: false = true) => impossible(h),
+        None => λ (s: Search(xs, p, None<A>), h: false = true) => impossible_ft(h),
         Some(x) => λ (s: p(x), h: true = true) => ⟨x, s⟩,
     }
 }
@@ -116,7 +114,7 @@ theorem present_hit<A>(xs: List<A>, p: A → Bool, o: Option<A>): Search(xs, p, 
 theorem absent<A>(o: Option<A>): (present(o) = false) → o = None<A> {
     match o {
         None => λ (e: false = false) => Refl(),
-        Some(x) => λ (e: true = false) => impossible(e),
+        Some(x) => λ (e: true = false) => impossible_ft(e),
     }
 }
 
@@ -128,16 +126,16 @@ theorem any_refute<A>(d: Fintype<A>, p: A → Bool, h: any(d, p) = false, a: A):
     find_none(d, p, absent(finite_find(d, p), h), a)
 }
 
-theorem data_flip_yes(b: Bool): (neg(b)) → b = false {
+theorem data_flip_yes(b: Bool): (Bool::not(b)) → b = false {
     match b {
         false => λ (h: true = true) => Refl(),
-        true => λ (h: false = true) => impossible(h),
+        true => λ (h: false = true) => impossible_ft(h),
     }
 }
 
-theorem data_flip_no(b: Bool): (neg(b) = false) → b = true {
+theorem data_flip_no(b: Bool): (Bool::not(b) = false) → b = true {
     match b {
-        false => λ (h: true = false) => impossible(h),
+        false => λ (h: true = false) => impossible_ft(h),
         true => λ (h: false = false) => Refl(),
     }
 }
@@ -146,7 +144,7 @@ theorem all_sound<A>(d: Fintype<A>, p: A → Bool, h: all(d, p), a: A): p(a) {
     data_flip_no(p(a), any_refute(d, data_complement(p), data_flip_yes(any(d, data_complement(p)), h), a))
 }
 
-theorem counter<A>(p: A → Bool, w: ∃ a: A, neg(p(a))): ∃ a: A, p(a) = false {
+theorem counter<A>(p: A → Bool, w: ∃ a: A, Bool::not(p(a))): ∃ a: A, p(a) = false {
     ⟨w.witness, data_flip_yes(p(w.witness), w.proof)⟩
 }
 
@@ -161,7 +159,7 @@ fn data_decide_bit<P>(b: Bool, yes: (b = true) → P, no: (b = false) → P → 
     }
 }
 
-theorem conflict(b: Bool, n: b = false, y: b = true): Empty { impossible(Eq::trans(n, y)) }
+theorem conflict(b: Bool, n: b = false, y: b = true): Empty { impossible_ft(Eq::trans(n, y)) }
 
 theorem not_all<A>(p: A → Bool, w: ∃ a: A, p(a) = false, f: (a: A) → p(a)): Empty {
     conflict(p(w.witness), w.proof, f(w.witness))
@@ -223,7 +221,7 @@ theorem bool_complete(b: Bool): Mem(b, booleans()) {
 
 theorem distinct_bits(m: false = true ∨ Empty): Empty {
     match m {
-        Inl(e) => impossible(e),
+        Inl(e) => impossible_ft(e),
         Inr(h) => h,
     }
 }
@@ -387,7 +385,7 @@ theorem right_inj<A, B>(x, y: B, e: right_tag<A, B>(x) = right_tag<A, B>(y)): x 
 fn rights<A, B>(ys: List<B>) → List<A ∨ B> { prepend(ys, right_tag<A, B>, []) }
 
 theorem separate<A, B>(a: A, ys: List<B>): Mem(left_tag<A, B>(a), rights<A, B>(ys)) → Empty {
-    exclude(ys, right_tag<A, B>, [], left_tag<A, B>(a), λ (m: Empty) => m, λ (b: B, p: Mem(b, ys), e: left_tag<A, B>(a) = right_tag<A, B>(b)) => impossible(cong(tag<A, B>, left_tag<A, B>(a), right_tag<A, B>(b), e)))
+    exclude(ys, right_tag<A, B>, [], left_tag<A, B>(a), λ (m: Empty) => m, λ (b: B, p: Mem(b, ys), e: left_tag<A, B>(a) = right_tag<A, B>(b)) => impossible_ft(cong(tag<A, B>, left_tag<A, B>(a), right_tag<A, B>(b), e)))
 }
 
 theorem sum_complete<A, B>(d: Fintype<A>, e: Fintype<B>, s: A ∨ B):

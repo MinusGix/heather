@@ -227,13 +227,13 @@ namespace Places::Short {
                         true => {
                             have over: leb(n, i) = true := { rw(-p); q };
                             rw(over) in ih;
-                            rw(choose, over);
+                            rw(over);
                             ih
                         },
                         false => {
                             have low: leb(n, i) = false := { rw(-p); q };
                             rw(low) in ih;
-                            rw(choose, low, about_entries, ih);
+                            rw(low, about_entries, ih);
                             Refl()
                         },
                     }
@@ -249,8 +249,8 @@ namespace Places::Short {
                     };
                     rw(List::filter);
                     match leb(n, who.val) {
-                        true => { rw(choose); last },
-                        false => { rw(choose, about_entries, past(_)); last },
+                        true => last,
+                        false => { rw(about_entries, past(_)); last },
                     }
                 },
             },

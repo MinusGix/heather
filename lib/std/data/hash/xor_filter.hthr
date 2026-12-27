@@ -323,7 +323,7 @@ namespace XorFilter {
 
     theorem both_parts(x, y: Bool): (x && y) = true → (x = true) × (y = true) {
         match x {
-            false => λ (h: false = true) => impossible(h),
+            false => λ (h: false = true) => impossible_ft(h),
             true => λ (h: y = true) => (Refl(), h),
         }
     }

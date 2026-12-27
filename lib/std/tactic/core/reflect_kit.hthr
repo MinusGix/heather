@@ -110,7 +110,7 @@ fn is_global(h: SHead, g: Option<ℕ>) → Bool {
 
 fn is_ctor(h: SHead, ty: Option<ℕ>, c: ℕ) → Bool {
     match h {
-        SCtor(i, j) => both(id_matches(i, ty), same(j, c)),
+        SCtor(i, j) => Bool::and(id_matches(i, ty), same(j, c)),
         SGlobal(_) => false,
         SLocal(_) => false,
         SLit(_) => false,

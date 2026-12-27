@@ -76,8 +76,8 @@ fn find_path_scan(
 
 fn find_path(all_edges: List<ProofEdge>, cur, dst: ℕ, vis: List<ℕ>, fuel: ℕ) → Option<List<PathStep>> {
     match fuel generalizing (cur, vis) {
-        0 => choose(same(cur, dst), Some([]), None),
-        f + 1 with (ih) => choose(same(cur, dst), Some([]), find_path_scan(all_edges, cur, dst, vis, ih)),
+        0 => Bool::select(same(cur, dst), Some([]), None),
+        f + 1 with (ih) => Bool::select(same(cur, dst), Some([]), find_path_scan(all_edges, cur, dst, vis, ih)),
     }
 }
 
@@ -147,7 +147,7 @@ fn merge_defeq_lams(
 fn find_exact_local_match(locals: List<ℕ × ℕ>, target: ℕ, eq: ℕ → ℕ → Bool, local: ℕ → HGExpr) → Option<HGExpr> {
     match locals {
         [] => None,
-        [l, ..t] with (ih) => choose(eq(l.snd, target), Some(local(l.fst)), ih),
+        [l, ..t] with (ih) => Bool::select(eq(l.snd, target), Some(local(l.fst)), ih),
     }
 }
 
@@ -217,7 +217,7 @@ fn match_neq_node(r: HGRefs, s: List<EngineSNode>, i: ℕ) → Option<ℕ × ℕ
                 None => None,
                 Some(k) => match n.args {
                     [] => None,
-                    [j, ..t] => match both(same(g, k), same(t.len(), 0)) {
+                    [j, ..t] => match Bool::and(same(g, k), same(t.len(), 0)) {
                         false => None,
                         true => match s.get(j) {
                             None => None,
@@ -269,11 +269,11 @@ fn ensure_cut_ctx<K>(
     match resolve(ctx.cache, s) {
         None => ctx,
         Some(n) => {
-            let a := choose(n.eqBit, [176, 177, 180, 181], []);
-            let b := choose(n.ltBit, [178, 179] ++ a, a);
-            let c := choose(n.leBit, [158, 159] ++ b, b);
+            let a := Bool::select(n.eqBit, [176, 177, 180, 181], []);
+            let b := Bool::select(n.ltBit, [178, 179] ++ a, a);
+            let c := Bool::select(n.leBit, [158, 159] ++ b, b);
             let cache := lookup(n.cache, [6, 7, 11, 12, 18, 75, 82, 135] ++ c);
-            let bv := either(n.bvTy, either(n.unsignedTy, n.to_nat));
+            let bv := Bool::or(n.bvTy, Bool::or(n.unsignedTy, n.to_nat));
             CutCtx::mk(cache, load(cache, bv), true, ctx.omega_cert, ctx.omega_facts)
         },
     }
@@ -291,7 +291,7 @@ fn collect_global_app_snaps(nodes: List<EngineSNode>, i: ℕ, acc: List<ℕ>) �
                 },
                 _ => false,
             };
-            ih(1 + i, choose(useNode, [i, ..acc], acc))
+            ih(1 + i, Bool::select(useNode, [i, ..acc], acc))
         },
     }
 }
@@ -431,7 +431,7 @@ fn find_cc_by_defeq_in_args(
 ) → Option<ℕ> {
     match args {
         [] => None,
-        [i, ..t] with (ih) => choose(eq(snap_term(s, i), HandleRef(h)), Some(cc_of_snap(g, i)), ih),
+        [i, ..t] with (ih) => Bool::select(eq(snap_term(s, i), HandleRef(h)), Some(cc_of_snap(g, i)), ih),
     }
 }
 
@@ -631,7 +631,7 @@ fn pi_neq(r: HGRefs, s: List<EngineSNode>, n: EngineSNode, openBodyGlobal: ℕ �
                 None => None,
                 Some(d) => match eq_args(d.head, d.args) {
                     None => None,
-                    Some(p) => choose(same_global(openBodyGlobal(n.handle), r.false_ty), Some(p), None),
+                    Some(p) => Bool::select(same_global(openBodyGlobal(n.handle), r.false_ty), Some(p), None),
                 },
             },
         },

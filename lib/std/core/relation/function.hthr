@@ -10,8 +10,8 @@ theorem choose_respects<A>(
     hy: R(yes, yes2),
     no, no2: A,
     hn: R(no, no2),
-): R(choose(first, yes, no), choose(second, yes2, no2)) {
-    j(same, λ other eq => R(choose(first, yes, no), choose(other, yes2, no2)), match first {
+): R(Bool::select(first, yes, no), Bool::select(second, yes2, no2)) {
+    j(same, λ other eq => R(Bool::select(first, yes, no), Bool::select(other, yes2, no2)), match first {
         false => hn,
         true => hy,
     })

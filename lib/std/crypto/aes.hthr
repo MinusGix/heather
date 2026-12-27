@@ -434,7 +434,7 @@ namespace Aes {
                     true => {
                         have wrong: 0 = (1: u8) :=
                             Eq::trans(Eq::symm(Poly2::times_zero(0x1b, b)), cong_fn(λ c => times(c, b), BitVec::eq_of_eq_bit(8, _, 0, zero).symm).trans(one));
-                        false_elim(impossible(cong_fn(λ c => c.eq_bit(0), wrong).symm))
+                        false_elim(impossible_ft(cong_fn(λ c => c.eq_bit(0), wrong).symm))
                     },
                     false => inverse_unique(inverse(b), b, one, zero),
                 }

@@ -71,7 +71,7 @@ namespace ProofTree<R> {
         h: UfBridge(l, e, r).has(i),
         no: l.has(i) = false,
     ): r.has(i) {
-        by ground(either, h, no)
+        by ground(Bool::or, h, no)
     }
 
     // The four cases of `uf_path` at a bridge.
@@ -242,8 +242,8 @@ theorem in_either(
     l: left = true ↔ a = j,
     r: right = true ↔ b = j,
     joins: a2 = j2 ↔ a = j ∨ (a = a ∧ j = b) ∨ (a = b ∧ j = a),
-): either(left, right) ↔ a2 = j2 {
-    by ground(either, l, r, joins)
+): Bool::or(left, right) ↔ a2 = j2 {
+    by ground(Bool::or, l, r, joins)
 }
 
 theorem in_same(
@@ -606,16 +606,16 @@ theorem buf_right_union<R>(
     let one := UnionFind::connected_iff(f, low_a, low_b);
     let good := λ (t: BacktrackUnionFind<R>) => UfImage::Right(n, t.current, [UfEdge::mk(a, b, reason), ..given]);
     either_branch(
-        both(both(f.inside(a), f.inside(b)), neg(f.connected(a, b))),
+        Bool::and(Bool::and(f.inside(a), f.inside(b)), Bool::not(f.connected(a, b))),
         good,
         λ yes => UfImage::right_join(right, reason, in_a, in_b, λ same => {
-            let apart := both_right(_, _, yes);
+            let apart := Bool::and_true_split(_, _, yes).right;
             rw(one.mpr(same)) in apart;
             by ground(apart)
         }),
         λ no => {
             rw(there_a, there_b) in no;
-            have together: f.connected(a, b) := by ground(neg, no);
+            have together: f.connected(a, b) := by ground(Bool::not, no);
             UfImage::right_known(right, in_a, in_b, one.mp(together))
         },
     )

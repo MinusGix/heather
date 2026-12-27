@@ -76,7 +76,7 @@ fn plain(c: FieldCode) → Bool {
 
 fn can_copy<A>(c: Coded<A>) → Bool {
     match c.code {
-        NamedZero => both(plain(c.tys.zero.first), plain(c.tys.zero.second)),
+        NamedZero => Bool::and(plain(c.tys.zero.first), plain(c.tys.zero.second)),
     }
 }
 

@@ -1,9 +1,9 @@
 // Class relabeling preserves node identifiers and class table length.
 import self::index;
 
-theorem EGraph::chosen_nodes<Op, R>(
-    g: EGraph<Op, R>, b: Bool, cs: List<ℕ>, es: List<EEdge<R>>,
-): choose(b, g, EGraph::mk(g.nodes, cs, es)).nodes = g.nodes {
+theorem EGraph::chosen_nodes<Op, R>(g: EGraph<Op, R>, b: Bool, cs: List<ℕ>, es: List<EEdge<R>>):
+    Bool::select(b, g, EGraph::mk(g.nodes, cs, es)).nodes = g.nodes
+{
     match b {
         true => Refl(),
         false => Refl(),
@@ -15,7 +15,7 @@ theorem EGraph::merge_nodes<Op, R>(g: EGraph<Op, R>, u, v: ℕ, w: EWhy<R>): g.m
 }
 
 theorem EGraph::chosen_size<Op, R>(g: EGraph<Op, R>, b: Bool, f: ℕ → ℕ, es: List<EEdge<R>>):
-    choose(b, g, EGraph::mk(g.nodes, g.cls.map(f), es)).cls.len() = g.cls.len()
+    Bool::select(b, g, EGraph::mk(g.nodes, g.cls.map(f), es)).cls.len() = g.cls.len()
 {
     match b {
         true => Refl(),
@@ -28,7 +28,7 @@ theorem EGraph::merge_size<Op, R>(g: EGraph<Op, R>, u, v: ℕ, w: EWhy<R>): g.me
 }
 
 theorem EGraph::relabel_loser(cu, cv: ℕ): EGraph::relabel(cu, cv, cv) = cu {
-    cong(λ (b: Bool) => choose(b, cu, cv), same(cv, cv), true, same_self(cv))
+    cong(λ (b: Bool) => Bool::select(b, cu, cv), same(cv, cv), true, same_self(cv))
 }
 
 theorem EGraph::map_loser(

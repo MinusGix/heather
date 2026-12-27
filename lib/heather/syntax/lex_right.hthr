@@ -57,8 +57,8 @@ namespace Automaton {
         allowed: may_find(ends_value, rule.to_nat()),
     ): rule != (if ends_value { 92 } else { 93 }) {
         match ends_value {
-            false => λ is => { rw(is) in allowed; impossible(allowed) },
-            true => λ is => { rw(is) in allowed; impossible(allowed) },
+            false => λ is => { rw(is) in allowed; impossible_ft(allowed) },
+            true => λ is => { rw(is) in allowed; impossible_ft(allowed) },
         }
     }
 

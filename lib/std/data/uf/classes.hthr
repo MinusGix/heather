@@ -127,12 +127,12 @@ namespace UnionFind {
         let stays := compress_top(first, in_b);
         let top_a := stays(_).mpr(compress_top(forest, in_a, _).mpr(compress_finds(forest, in_a)));
         let top_b := stays(_).mpr(compress_finds(first, in_b));
-        have yes: both(s.inside(a), s.inside(b)) :=
+        have yes: Bool::and(s.inside(a), s.inside(b)) :=
             by ground(leb_reflects(Succ(a), s.n), leb_reflects(Succ(b), s.n));
         let first_step := s.find_compress(a);
         let second_step := first_step.fst.find_compress(b);
         have linked: s.union(a, b) = second_step.fst.link(first_step.snd, second_step.snd) :=
-            either_branch(both(s.inside(a), s.inside(b)), λ t => t = second_step.fst.link(first_step.snd, second_step.snd), λ _ => Refl(), λ no => by ground(yes, no));
+            either_branch(Bool::and(s.inside(a), s.inside(b)), λ t => t = second_step.fst.link(first_step.snd, second_step.snd), λ _ => Refl(), λ no => by ground(yes, no));
         rw(linked) in h;
         let ⟨along, ends⟩ := unlink(top_a, top_b, second.parents, value, h);
         have roots: (∀ i < s.n, value(i) = value(s.find(i))) :=
@@ -219,11 +219,11 @@ namespace UnionFind {
         h: UFRoot(s.union(a, b), j),
     ): UFRoot(s, j) {
         either_branch(
-            both(s.inside(a), s.inside(b)),
+            Bool::and(s.inside(a), s.inside(b)),
             λ (t: UnionFind) => UFRoot(t, j) → UFRoot(s, j),
             λ yes h => {
-                let in_a := leb_reflects(Succ(a), s.n).yes(both_left(_, _, yes));
-                let in_b := leb_reflects(Succ(b), s.n).yes(both_right(_, _, yes));
+                let in_a := leb_reflects(Succ(a), s.n).yes(Bool::and_true_split(_, _, yes).left);
+                let in_b := leb_reflects(Succ(b), s.n).yes(Bool::and_true_split(_, _, yes).right);
                 let first := compress_keeps(forest, in_a);
                 let second := compress_keeps(first, in_b);
                 let stays := compress_top(first, in_b);
@@ -289,10 +289,10 @@ namespace UnionFind {
         in_a: a < s.n,
         in_b: b < s.n,
     ): s.connected(a, b) ↔ s.find(a) = s.find(b) {
-        ⟨λ yes => same_sound(_, _, both_right(_, _, yes)), λ one => {
+        ⟨λ yes => same_sound(_, _, Bool::and_true_split(_, _, yes).right), λ one => {
             have there_a: s.inside(a) := leb_true(Succ(a), s.n, in_a);
             have there_b: s.inside(b) := leb_true(Succ(b), s.n, in_b);
-            have all: both(both(s.inside(a), s.inside(b)), same(s.find(a), s.find(b))) := {
+            have all: Bool::and(Bool::and(s.inside(a), s.inside(b)), same(s.find(a), s.find(b))) := {
                 rw(there_a, there_b, one);
                 same_self(s.find(b))
             };
@@ -301,7 +301,7 @@ namespace UnionFind {
     }
 
     theorem connected_inside(s: UnionFind, { a, b: ℕ }, h: s.connected(a, b)): a < s.n ∧ b < s.n {
-        let inside := both_left(_, _, h);
-        ⟨le_of_leb(_, _, both_left(_, _, inside)), le_of_leb(_, _, both_right(_, _, inside))⟩
+        let inside := Bool::and_true_split(_, _, h).left;
+        ⟨le_of_leb(_, _, Bool::and_true_split(_, _, inside).left), le_of_leb(_, _, Bool::and_true_split(_, _, inside).right)⟩
     }
 }

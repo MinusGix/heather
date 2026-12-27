@@ -16,9 +16,9 @@ fn eval(e: BExpr, env: ℕ → Bool) → Bool {
     match e {
         BAtom(i) => env(i),
         BLit(b) => b,
-        BNot(a) with (x) => neg(x),
-        BAnd(a, b) with (x, y) => both(x, y),
-        BOr(a, b) with (x, y) => either(x, y),
+        BNot(a) with (x) => Bool::not(x),
+        BAnd(a, b) with (x, y) => Bool::and(x, y),
+        BOr(a, b) with (x, y) => Bool::or(x, y),
         BXor(a, b) with (x, y) => xor(x, y),
         BSame(a, b) with (x, y) => equal(x, y),
     }
@@ -28,20 +28,20 @@ fn bool_env(xs: List<Bool>, i: ℕ) → Bool { env_at(xs, false, i) }
 
 fn denote(e: BExpr, xs: List<Bool>) → Bool { eval(e, bool_env(xs)) }
 
-fn set_bit(env: ℕ → Bool, k: ℕ, b: Bool, i: ℕ) → Bool { choose(same(i, k), b, env(i)) }
+fn set_bit(env: ℕ → Bool, k: ℕ, b: Bool, i: ℕ) → Bool { Bool::select(same(i, k), b, env(i)) }
 
 // Enumerate the low n atoms. Higher indices keep their values from env.
 // Visiting true first makes the diagnostic witness deterministic.
 fn bool_check(n: ℕ, env: ℕ → Bool, l, r: BExpr) → Bool {
     match n generalizing (env) {
         0 => equal(eval(l, env), eval(r, env)),
-        m + 1 with (ih) => both(ih(set_bit(env, m, true)), ih(set_bit(env, m, false))),
+        m + 1 with (ih) => Bool::and(ih(set_bit(env, m, true)), ih(set_bit(env, m, false))),
     }
 }
 
 fn refute(n: ℕ, env: ℕ → Bool, l, r: BExpr) → Option<ℕ → Bool> {
     match n generalizing (env) {
-        0 => choose(equal(eval(l, env), eval(r, env)), None<ℕ → Bool>, Some(env)),
+        0 => Bool::select(equal(eval(l, env), eval(r, env)), None<ℕ → Bool>, Some(env)),
         m + 1 with (ih) => match ih(set_bit(env, m, true)) {
             Some(w) => Some(w),
             None => ih(set_bit(env, m, false)),
@@ -58,9 +58,9 @@ theorem eval_ext(e: BExpr, f, g: ℕ → Bool, h: (i: ℕ) → f(i) = g(i)): eva
     match e {
         BAtom(i) => h(i),
         BLit(_) => Refl(),
-        BNot(a) with (x) => cong(neg, eval(a, f), eval(a, g), x),
-        BAnd(a, b) with (x, y) => cong_binary(both, eval(a, f), eval(b, f), eval(a, g), eval(b, g), x, y),
-        BOr(a, b) with (x, y) => cong_binary(either, eval(a, f), eval(b, f), eval(a, g), eval(b, g), x, y),
+        BNot(a) with (x) => cong(Bool::not, eval(a, f), eval(a, g), x),
+        BAnd(a, b) with (x, y) => cong_binary(Bool::and, eval(a, f), eval(b, f), eval(a, g), eval(b, g), x, y),
+        BOr(a, b) with (x, y) => cong_binary(Bool::or, eval(a, f), eval(b, f), eval(a, g), eval(b, g), x, y),
         BXor(a, b) with (x, y) => cong_binary(xor, eval(a, f), eval(b, f), eval(a, g), eval(b, g), x, y),
         BSame(a, b) with (x, y) => cong_binary(equal, eval(a, f), eval(b, f), eval(a, g), eval(b, g), x, y),
     }
@@ -70,7 +70,7 @@ theorem set_at(
     env: ℕ → Bool, k: ℕ, b: Bool,
     hb: env(k) = b,
     i: ℕ, bit: Bool,
-): same(i, k) = bit → choose(bit, b, env(i)) = env(i) {
+): same(i, k) = bit → Bool::select(bit, b, env(i)) = env(i) {
     match bit {
         false => λ (e: same(i, k) = false) => Refl(),
         true => λ (e: same(i, k)) => cong(env, i, k, same_sound(i, k, e)).trans(hb),
@@ -112,7 +112,7 @@ theorem bool_check_sound(n: ℕ, env: ℕ → Bool, l, r: BExpr): bool_check(n, 
             let b := set_bit(env, m, false);
             let x := bool_check(m, a, l, r);
             let y := bool_check(m, b, l, r);
-            pick_branch(m, env, l, r, ih(a, both_left(x, y, ok)), ih(b, both_right(x, y, ok)), env(m), Refl())
+            pick_branch(m, env, l, r, ih(a, Bool::and_true_split(x, y, ok).left), ih(b, Bool::and_true_split(x, y, ok).right), env(m), Refl())
         },
     }
 }
@@ -163,7 +163,7 @@ fn bool_taut_atoms() → ℕ { 12 }
 
 fn bx_atom(i: ℕ) → BExpr { BAtom(i) }
 
-fn bx_lit(n: ℕ) → BExpr { BLit(neg(same(n, 0))) }
+fn bx_lit(n: ℕ) → BExpr { BLit(Bool::not(same(n, 0))) }
 
 fn bx_not(a: BExpr) → BExpr { BNot(a) }
 

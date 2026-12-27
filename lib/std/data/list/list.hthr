@@ -129,11 +129,11 @@ fn List::is_nil<A>(xs: List<A>) → Bool {
 }
 
 theorem nil_ne_cons<A>(x: A, t: List<A>, h: ([]: List<A>) = [x, ..t]): False {
-    impossible(cong(List::is_nil<A>, [x, ..t], [], h.symm))
+    impossible_ft(cong(List::is_nil<A>, [x, ..t], [], h.symm))
 }
 
 theorem cons_ne_nil<A>(x: A, t: List<A>, h: [x, ..t] = ([]: List<A>)): False {
-    impossible(cong(List::is_nil<A>, [x, ..t], [], h))
+    impossible_ft(cong(List::is_nil<A>, [x, ..t], [], h))
 }
 
 theorem append_nil_parts<A>(xs, ys: List<A>): xs ++ ys = ([]: List<A>) → (xs = []) × (ys = []) {
@@ -227,7 +227,7 @@ theorem found_tail<A>(x: A, t: List<A>, o: Option<A>): OneOf(t, o) → OneOf([x,
 theorem found_step<A>(
     x: A, t: List<A>, b: Bool, o: Option<A>,
     h: OneOf(t, o),
-): OneOf([x, ..t], choose(b, Some(x), o)) {
+): OneOf([x, ..t], Bool::select(b, Some(x), o)) {
     match b {
         true => mem_head(x, t),
         false => found_tail(x, t, o, h),
@@ -351,7 +351,7 @@ theorem rev_involutive<A>(xs: List<A>): xs.rev().rev() = xs {
 theorem count_nil<A>(p: A → Bool): List::count_if(([]: List<A>), p) = 0 { Refl() }
 
 theorem filter_size<A>(x: A, t: List<A>, b: Bool, n: ℕ, h: n = t.len()):
-    choose(b, 1 + n, n) = choose(b, [x, ..t], t).len()
+    Bool::select(b, 1 + n, n) = Bool::select(b, [x, ..t], t).len()
 {
     match b {
         true => next_eq(h),
@@ -834,7 +834,7 @@ theorem mem_rev<A>(xs: List<A>, a: A): Mem(a, xs.rev()) → Mem(a, xs) {
 theorem filter_member_step<A>(
     x, a: A, t: List<A>, p: A → Bool, b: Bool,
     ih: Mem(a, t.filter(p)) → Mem(a, t) × (p(a) = true),
-): p(x) = b → Mem(a, choose(b, [x, ..t.filter(p)], t.filter(p))) → Mem(a, [x, ..t]) × (p(a) = true) {
+): p(x) = b → Mem(a, Bool::select(b, [x, ..t.filter(p)], t.filter(p))) → Mem(a, [x, ..t]) × (p(a) = true) {
     match b {
         false => λ _ m => (mem_cons(a, x, t, ih(m).fst), ih(m).snd),
         true => λ e m => match m {
@@ -863,7 +863,7 @@ theorem mem_filter_of<A>(xs: List<A>, a: A, p: A → Bool, m: Mem(a, xs), h: p(a
     match xs generalizing (m) {
         [] => m,
         [x, ..rest] => {
-            have cases: ∀ b: Bool, p(x) = b → Mem(a, choose(b, [x, ..rest.filter(p)], rest.filter(p))) := λ b => match b {
+            have cases: ∀ b: Bool, p(x) = b → Mem(a, Bool::select(b, [x, ..rest.filter(p)], rest.filter(p))) := λ b => match b {
                 true => λ _ => match m {
                     Inl(same) => Inl(same),
                     Inr(later) => Inr(mem_filter_of(rest, a, p, later, h)),
@@ -950,7 +950,7 @@ theorem pair_filter_step<A>(
     x: A, t: List<A>, r: A → A → Sort, p: A → Bool, b: Bool,
     u: Pairwise([x, ..t], r),
     v: Pairwise(t.filter(p), r),
-): Pairwise(choose(b, [x, ..t.filter(p)], t.filter(p)), r) {
+): Pairwise(Bool::select(b, [x, ..t.filter(p)], t.filter(p)), r) {
     match b {
         false => v,
         true =>
@@ -1407,7 +1407,7 @@ theorem ext_nth<A>(xs, ys: List<A>): xs.len() = ys.len() → (∀ i < xs.len(), 
 theorem filter_len_step<A>(
     x: A, xs: List<A>, b: Bool, n: ℕ,
     p: xs.len() <= n,
-): choose(b, [x, ..xs], xs).len() <= 1 + n {
+): Bool::select(b, [x, ..xs], xs).len() <= 1 + n {
     match b {
         true => by omega,
         false => by omega,
@@ -1422,7 +1422,7 @@ theorem len_filter<A>(xs: List<A>, p: A → Bool): xs.filter(p).len() <= xs.len(
 }
 
 theorem append_filtered<A>(x: A, xs, ys, zs: List<A>, b: Bool, h: xs = ys ++ zs):
-    choose(b, [x, ..xs], xs) = choose(b, [x, ..ys], ys) ++ zs
+    Bool::select(b, [x, ..xs], xs) = Bool::select(b, [x, ..ys], ys) ++ zs
 {
     match b {
         true => cong_fn(λ u => [x, ..u], h),
@@ -1434,7 +1434,7 @@ theorem append_filtered_right<A>(
     x: A, xs, ys, zs: List<A>, b: Bool,
     none: (b = true) → ys = [],
     h: xs = ys ++ zs,
-): choose(b, [x, ..xs], xs) = ys ++ choose(b, [x, ..zs], zs) {
+): Bool::select(b, [x, ..xs], xs) = ys ++ Bool::select(b, [x, ..zs], zs) {
     match b generalizing (none) {
         true => {
             rw(none(Refl())) in h;
@@ -1450,7 +1450,7 @@ theorem filter_all<A>(xs: List<A>, p: A → Bool, h: ∀ a: A, Mem(a, xs) → p(
         [] => Refl(),
         [x, ..rest] => {
             have tail: rest.filter(p) = rest := filter_all(rest, p, λ a m => h(a, mem_cons(a, x, rest, m)));
-            have step: choose(p(x), [x, ..rest.filter(p)], rest.filter(p)) = [x, ..rest] :=
+            have step: Bool::select(p(x), [x, ..rest.filter(p)], rest.filter(p)) = [x, ..rest] :=
                 by rw(h(x, mem_head(x, rest)), tail);
             step
         },
@@ -1462,7 +1462,7 @@ theorem filter_none<A>(xs: List<A>, p: A → Bool, h: ∀ a: A, Mem(a, xs) → p
         [] => Refl(),
         [x, ..rest] => {
             have tail: rest.filter(p) = [] := filter_none(rest, p, λ a m => h(a, mem_cons(a, x, rest, m)));
-            have step: choose(p(x), [x, ..rest.filter(p)], rest.filter(p)) = rest.filter(p) :=
+            have step: Bool::select(p(x), [x, ..rest.filter(p)], rest.filter(p)) = rest.filter(p) :=
                 by rw(h(x, mem_head(x, rest)));
             step.trans(tail)
         },
@@ -1477,10 +1477,11 @@ theorem filter_append<A>(xs, ys: List<A>, p: A → Bool): (xs ++ ys).filter(p) =
 }
 
 theorem filter_again<A>(x: A, xs: List<A>, p: A → Bool, b: Bool, h: xs.filter(p) = xs):
-    p(x) = b → choose(b, [x, ..xs], xs).filter(p) = choose(b, [x, ..xs], xs)
+    p(x) = b → Bool::select(b, [x, ..xs], xs).filter(p) = Bool::select(b, [x, ..xs], xs)
 {
     match b {
-        true => λ e => binary(λ (v: Bool, t: List<A>) => choose(v, [x, ..t], t), p(x), true, xs.filter(p), xs, e, h),
+        true =>
+            λ e => binary(λ (v: Bool, t: List<A>) => Bool::select(v, [x, ..t], t), p(x), true, xs.filter(p), xs, e, h),
         false => λ _ => h,
     }
 }
@@ -1492,10 +1493,9 @@ theorem filter_filter<A>(xs: List<A>, p: A → Bool): xs.filter(p).filter(p) = x
     }
 }
 
-theorem filter_map_step<A, B>(
-    x: A, xs: List<A>, ys: List<B>, f: A → B, b: Bool,
-    h: ys = xs.map(f),
-): choose(b, [f(x), ..ys], ys) = choose(b, [x, ..xs], xs).map(f) {
+theorem filter_map_step<A, B>(x: A, xs: List<A>, ys: List<B>, f: A → B, b: Bool, h: ys = xs.map(f)):
+    Bool::select(b, [f(x), ..ys], ys) = Bool::select(b, [x, ..xs], xs).map(f)
+{
     match b {
         true => cong_fn(λ u => [f(x), ..u], h),
         false => h,
@@ -1517,13 +1517,13 @@ theorem filter_cong_mem<A>(xs: List<A>, p, q: A → Bool):
     match xs {
         [] => λ _ => Refl(),
         [x, ..t] with (ih) =>
-            λ h => binary(λ (b: Bool, u: List<A>) => choose(b, [x, ..u], u), p(x), q(x), t.filter(p), t.filter(q), h(x, mem_head(x, t)), ih(λ (a: A, m: Mem(a, t)) => h(a, mem_cons(a, x, t, m)))),
+            λ h => binary(λ (b: Bool, u: List<A>) => Bool::select(b, [x, ..u], u), p(x), q(x), t.filter(p), t.filter(q), h(x, mem_head(x, t)), ih(λ (a: A, m: Mem(a, t)) => h(a, mem_cons(a, x, t, m)))),
     }
 }
 
-fn bit_num(b: Bool) → ℕ { choose(b, 1, 0) }
+fn bit_num(b: Bool) → ℕ { Bool::select(b, 1, 0) }
 
-theorem filter_len_bit<A>(x: A, t: List<A>, b: Bool): choose(b, [x, ..t], t).len() = bit_num(b) + t.len() {
+theorem filter_len_bit<A>(x: A, t: List<A>, b: Bool): Bool::select(b, [x, ..t], t).len() = bit_num(b) + t.len() {
     match b {
         true => Refl(),
         false => Refl(),
@@ -1536,7 +1536,7 @@ theorem len_filter_cons<A>(x: A, t: List<A>, p: A → Bool):
     filter_len_bit(x, t.filter(p), p(x))
 }
 
-theorem bit_add(b: Bool, n: ℕ): choose(b, 1 + n, n) = bit_num(b) + n {
+theorem bit_add(b: Bool, n: ℕ): Bool::select(b, 1 + n, n) = bit_num(b) + n {
     match b {
         true => Refl(),
         false => Refl(),
@@ -1552,7 +1552,7 @@ theorem count_append<A>(xs, ys: List<A>, p: A → Bool): (xs ++ ys).count_if(p) 
         [] => by omega,
         [x, ..t] with (ih) => {
             let bit := p(x);
-            have either: (∀ b: Bool, choose(b, 1 + (t ++ ys).count_if(p), (t ++ ys).count_if(p)) = choose(b, 1 + t.count_if(p), t.count_if(p)) + ys.count_if(p)) := λ b => match b {
+            have either: (∀ b: Bool, Bool::select(b, 1 + (t ++ ys).count_if(p), (t ++ ys).count_if(p)) = Bool::select(b, 1 + t.count_if(p), t.count_if(p)) + ys.count_if(p)) := λ b => match b {
                 true => by omega,
                 false => ih,
             };
@@ -1578,17 +1578,17 @@ theorem data_reflected_true<P>(b: Bool, r: DataReflects<P>(b)): b = true ↔ P {
 }
 
 theorem data_reflected_false<P>(b: Bool, r: DataReflects<P>(b)): b = false ↔ ¬P {
-    ⟨r.no, λ q => force_false(b, λ e => q(r.yes(e)))⟩
+    ⟨r.no, λ q => Bool::eq_false_of_not_true(b, λ e => q(r.yes(e)))⟩
 }
 
-theorem bool_clash(b: Bool, f: b = false, t: b = true): False { impossible(Eq::trans(f, t)) }
+theorem bool_clash(b: Bool, f: b = false, t: b = true): False { impossible_ft(Eq::trans(f, t)) }
 
 fn List::eq_bit_by<A>(d: DecEq<A>, xs, ys: List<A>) → Bool {
     match xs generalizing (ys) {
         [] => ys.is_nil(),
         [x, ..t] with (ih) => match ys {
             [] => false,
-            [y, ..u] => both(d.eq_bit(x, y), ih(u)),
+            [y, ..u] => Bool::and(d.eq_bit(x, y), ih(u)),
         },
     }
 }
@@ -1597,23 +1597,23 @@ theorem reflect_cons<A>(
     x, y: A, t, u: List<A>, a, b: Bool,
     r: DataReflects<x = y>(a),
     s: DataReflects<t = u>(b),
-): DataReflects<[x, ..t] = [y, ..u]>(both(a, b)) {
+): DataReflects<[x, ..t] = [y, ..u]>(Bool::and(a, b)) {
     match a generalizing (r) {
         true =>
             DataReflects::mk(λ p => cong_cons(x, y, t, u, r.yes(Refl()), s.yes(p)), λ q e => s.no(q, cons_inj(x, y, t, u, e).snd)),
         false =>
-            DataReflects::mk(impossible<[x, ..t] = [y, ..u]>, λ _ e => r.no(Refl(), cons_inj(x, y, t, u, e).fst)),
+            DataReflects::mk(impossible_ft<[x, ..t] = [y, ..u]>, λ _ e => r.no(Refl(), cons_inj(x, y, t, u, e).fst)),
     }
 }
 
 theorem List::eq_bit_by_reflects<A>(d: DecEq<A>, xs, ys: List<A>): DataReflects<xs = ys>(List::eq_bit_by(d, xs, ys)) {
     match xs generalizing (ys) {
         [] => match ys {
-            [] => DataReflects::mk(λ _ => Refl(), λ e _ => impossible(e)),
-            [y, ..u] => DataReflects::mk(impossible<([]: List<A>) = [y, ..u]>, λ _ => nil_ne_cons(y, u)),
+            [] => DataReflects::mk(λ _ => Refl(), λ e _ => impossible_ft(e)),
+            [y, ..u] => DataReflects::mk(impossible_ft<([]: List<A>) = [y, ..u]>, λ _ => nil_ne_cons(y, u)),
         },
         [x, ..t] with (ih) => match ys {
-            [] => DataReflects::mk(impossible<[x, ..t] = ([]: List<A>)>, λ _ => cons_ne_nil(x, t)),
+            [] => DataReflects::mk(impossible_ft<[x, ..t] = ([]: List<A>)>, λ _ => cons_ne_nil(x, t)),
             [y, ..u] =>
                 reflect_cons(x, y, t, u, d.eq_bit(x, y), List::eq_bit_by(d, t, u), DataReflects::mk(d.yes(x, y), d.no(x, y)), ih(u)),
         },
@@ -1634,10 +1634,10 @@ fn List::fold_map<A, B>(xs: List<A>, f: A → B) → List<B> {
 }
 
 fn List::fold_filter<A>(xs: List<A>, p: A → Bool) → List<A> {
-    xs.foldr(λ (x: A, t: List<A>) => choose(p(x), [x, ..t], t), ([]: List<A>))
+    xs.foldr(λ (x: A, t: List<A>) => Bool::select(p(x), [x, ..t], t), ([]: List<A>))
 }
 
-fn List::fold_count<A>(xs: List<A>, p: A → Bool) → ℕ { xs.foldr(λ (x: A, n: ℕ) => choose(p(x), 1 + n, n), 0) }
+fn List::fold_count<A>(xs: List<A>, p: A → Bool) → ℕ { xs.foldr(λ (x: A, n: ℕ) => Bool::select(p(x), 1 + n, n), 0) }
 
 fn List::MemAt<A>(a: A, xs: List<A>) → Sort { ∃ i: ℕ, xs.get(i) = Some(a) }
 
@@ -1660,14 +1660,14 @@ theorem List::fold_map_eq<A, B>(xs: List<A>, f: A → B): xs.fold_map(f) = xs.ma
 theorem List::fold_filter_eq<A>(xs: List<A>, p: A → Bool): xs.fold_filter(p) = xs.filter(p) {
     match xs {
         [] => Refl(),
-        [x, ..t] with (ih) => cong_fn(λ (u: List<A>) => choose(p(x), [x, ..u], u), ih),
+        [x, ..t] with (ih) => cong_fn(λ (u: List<A>) => Bool::select(p(x), [x, ..u], u), ih),
     }
 }
 
 theorem List::fold_count_eq<A>(xs: List<A>, p: A → Bool): xs.fold_count(p) = xs.count_if(p) {
     match xs {
         [] => Refl(),
-        [x, ..t] with (ih) => cong_fn(λ (n: ℕ) => choose(p(x), 1 + n, n), ih),
+        [x, ..t] with (ih) => cong_fn(λ (n: ℕ) => Bool::select(p(x), 1 + n, n), ih),
     }
 }
 
