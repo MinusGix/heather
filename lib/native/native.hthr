@@ -3,6 +3,7 @@
 import std::core;
 import std::core::comp_eq;
 import std::core::loop;
+import std::data::list::hlist;
 import std::num::nat;
 import self::table;
 import self::value;
@@ -16,12 +17,7 @@ import self::read;
 namespace Native {
     // ## How a function is called
 
-    fn joined(us, ps: List<Ty>) → Vals(us) → Vals(ps) → Vals(us ++ ps) {
-        match us {
-            [] => λ _ w => w,
-            [_, .._] with (ih) => λ v w => (v.fst, ih(v.snd, w)),
-        }
-    }
+    fn joined(us, ps: List<Ty>) → Vals(us) → Vals(ps) → Vals(us ++ ps) { HList::append(xs = us, ys = ps) }
 
     // How a function of this type becomes a routine: how each argument goes in, and
     // in which way and with what values each result comes back.

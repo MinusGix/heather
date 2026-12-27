@@ -2,6 +2,7 @@
 // file offers: `look`, `push` and `Moves`, and the theorems about them.
 import std::core;
 import std::core::loop;
+import std::data::list::hlist;
 import std::num::nat;
 import self::table;
 import self::value;
@@ -177,18 +178,10 @@ namespace Native {
 
     // ## Several places and several values
 
-    fn Places(ts: Scope, us: List<Ty>) → Sort {
-        match us {
-            [] => Unit,
-            [u, .._] with (ih) => Place(ts, u) × ih,
-        }
-    }
+    fn Places(ts: Scope, us: List<Ty>) → Sort { HList(Place(ts), us) }
 
     fn read({ ts: Scope }, us: List<Ty>, e: Env(ts)) → Places(ts, us) → Vals(us) {
-        match us {
-            [] => λ _ => (),
-            [u, .._] with (ih) => λ xs => (look(e, xs.fst), ih(xs.snd)),
-        }
+        HList::map(λ _ x => look(e, x), ts = us)
     }
 
     fn push_vals(us: List<Ty>) → (ts: Scope) → Env(ts) → Vals(us) → Env(Table::push_all(us)(ts)) {
@@ -225,10 +218,7 @@ namespace Native {
     }
 
     fn move_places({ us, ts: Scope }, m: Moves(us, ts), vs: List<Ty>) → Places(us, vs) → Places(ts, vs) {
-        match vs {
-            [] => λ _ => (),
-            [_, .._] with (ih) => λ xs => (move_place(m, xs.fst), ih(xs.snd)),
-        }
+        HList::map(λ _ x => move_place(m, x), ts = vs)
     }
 
     theorem number_of(to: Table<ℕ>, n, k: ℕ, p: to.get(n) = Some(k)): number_in(to, n) = k {
@@ -386,17 +376,14 @@ namespace Native {
         }
     }
 
-    theorem both_same<A, B>({ a, b: A }, { x, y: B }, p: a = b, q: x = y): (a, x) = (b, y) { by rw(p, q) }
+    theorem both_same<A, B>({ a, b: A }, { x, y: B }, p: a = b, q: x = y): (a, x) = (b, y) { HList::pair_eq(p, q) }
 
     theorem same_read(
         { us, ts: Scope }, m: Moves(us, ts), e: Env(ts), d: Env(us),
         h: Alike(m, e, d),
         vs: List<Ty>,
     ): (xs: Places(us, vs)) → read(vs, e)(move_places(m, vs)(xs)) = read(vs, d)(xs) {
-        match vs {
-            [] => λ xs => Refl(),
-            [v, .._] with (ih) => λ xs => both_same(h(v, xs.fst), ih(xs.snd)),
-        }
+        HList::map_comp_ext(λ _ x => move_place(m, x), λ _ x => look(e, x), λ _ x => look(d, x), h)
     }
 
     // ## Ways to move
@@ -513,18 +500,12 @@ namespace Native {
     }
 
     fn all_over(vs: List<Ty>, ts: Scope, us: List<Ty>) → Places(ts, us) → Places(Table::push_all(vs)(ts), us) {
-        match us {
-            [] => λ _ => (),
-            [u, .._] with (ih) => λ xs => (over(vs)(ts, u, xs.fst), ih(xs.snd)),
-        }
+        HList::map(λ u x => over(vs)(ts, u, x), ts = us)
     }
 
     theorem read_over(vs: List<Ty>, ts: Scope, e: Env(ts), s: Vals(vs), us: List<Ty>):
         (xs: Places(ts, us)) → read(us, push_vals(vs)(ts, e, s))(all_over(vs, ts, us)(xs)) = read(us, e)(xs)
     {
-        match us {
-            [] => λ xs => Refl(),
-            [u, .._] with (ih) => λ xs => both_same(look_over(vs)(ts, u, xs.fst, e, s), ih(xs.snd)),
-        }
+        HList::map_comp_ext(λ u x => over(vs)(ts, u, x), λ _ x => look(push_vals(vs)(ts, e, s), x), λ _ x => look(e, x), λ u x => look_over(vs)(ts, u, x, e, s))
     }
 }

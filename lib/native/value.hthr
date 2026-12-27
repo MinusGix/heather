@@ -5,6 +5,7 @@ import std::core::comp_eq;
 import std::core::loop;
 import std::data::bitvec::core;
 import std::data::lanes::core::{ Lanes };
+import std::data::list::hlist;
 import std::world::thing;
 import self::table;
 import self::outside;
@@ -188,12 +189,7 @@ namespace Native {
 
     // ## Several values
 
-    fn Vals(ts: List<Ty>) → Sort {
-        match ts {
-            [] => Unit,
-            [t, .._] with (ih) => Val(t) × ih,
-        }
-    }
+    fn Vals(ts: List<Ty>) → Sort { HList(Val, ts) }
 
     // ## Facts that only have to hold
 

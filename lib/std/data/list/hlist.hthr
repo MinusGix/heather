@@ -7,8 +7,6 @@
 // definitionally on concrete lists.
 import std::core;
 import std::data::list::list;
-import std::data::list::mem;
-import std::tactic::ground;
 
 // A tuple holding one `F(t)` for each `t` in `ts`.
 fn HList<A>(F: A → Sort, ts: List<A>) → Sort {
@@ -325,6 +323,14 @@ namespace HList {
             [] => λ _ => Refl(),
             [t, .._] with (ih) => λ xs => pair_eq(same(t, xs.fst), ih(xs.snd)),
         }
+    }
+
+    theorem map_comp_ext<A>(
+        { F, G, H: A → Sort }, f: (a: A) → F(a) → G(a), g: (a: A) → G(a) → H(a), h: (a: A) → F(a) → H(a),
+        same: ∀ a: A, ∀ x: F(a), g(a, f(a, x)) = h(a, x),
+        { ts: List<A> },
+    ): (xs: HList(F, ts)) → map(g, map(f, xs)) = map(h, xs) {
+        λ xs => map_comp(f, g, xs).trans(map_ext(λ a x => g(a, f(a, x)), h, same, xs))
     }
 
     theorem map_append<A>({ F, G: A → Sort }, f: (a: A) → F(a) → G(a), { xs, ys: List<A> }):

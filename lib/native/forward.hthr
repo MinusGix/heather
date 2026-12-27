@@ -4,6 +4,7 @@
 // (`Routes::identity`), forwarding code (`Code::forward`), and complete `NativeCode`
 // certificates (`NativeCode::forward`, `NativeCode::forward_given`) once for any signature.
 import std::core;
+import std::data::list::hlist;
 import std::num::nat;
 import self::table;
 import self::value;
@@ -34,11 +35,9 @@ namespace Native {
             → read(us, push_vals(us)(ts, e, v))(Places::identity_from(us)(ts)) = v
     {
         match us {
-            [] => λ _ _ v => match v {
-                Triv => Refl(),
-            },
+            [] => λ _ _ v => HList::nil_unique(v).symm,
             [u, ..rest] with (ih) =>
-                λ ts e v => both_same(look_over(rest)(ts.push(u), u, newest::<ts, u>, push(e, v.fst), v.snd).trans(look_newest(e, v.fst)), ih(ts.push(u), push(e, v.fst), v.snd)),
+                λ ts e v => HList::pair_eq(look_over(rest)(ts.push(u), u, newest::<ts, u>, push(e, v.fst), v.snd).trans(look_newest(e, v.fst)), ih(ts.push(u), push(e, v.fst), v.snd)),
         }
     }
 
