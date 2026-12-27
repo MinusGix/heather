@@ -939,7 +939,7 @@ theorem Forever::head<A>(R: A → A → Sort, a: A, f: Forever<A>(R, a)): R(a, f
 }
 
 fn Forever::tail<A>(R: A → A → Sort, a: A, f: Forever<A>(R, a)) → Forever<A>(R, f.path(1)) {
-    Forever::mk(λ(n: ℕ) => f.path(Succ(n)), rel_self(f.path(1)), λ n => f.steps(Succ(n)))
+    Forever::mk(λ (n: ℕ) => f.path(Succ(n)), rel_self(f.path(1)), λ n => f.steps(Succ(n)))
 }
 
 fn run_iterate<X>(next: X → X, seed: X, n: ℕ) → X {
@@ -958,7 +958,7 @@ fn Forever::unfold<A, X>(
     moves: (x: X) → R(state(x), state(next(x))),
     seed: X,
 ) → Forever<A>(R, state(seed)) {
-    Forever::mk(λ(n: ℕ) => state(run_iterate<X>(next, seed, n)), rel_self(state(seed)), λ n => moves(run_iterate<X>(next, seed, n)))
+    Forever::mk(λ (n: ℕ) => state(run_iterate<X>(next, seed, n)), rel_self(state(seed)), λ n => moves(run_iterate<X>(next, seed, n)))
 }
 
 fn IndexedAnswer<B, I>(T: B → B → Sort, lt: I → I → Sort, x, y: I × B) → Sort {

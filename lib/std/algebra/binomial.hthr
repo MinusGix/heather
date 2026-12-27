@@ -98,7 +98,7 @@ theorem Nat::binomial_choose(a, b, n: ℕ):
 {
     match a generalizing (n) {
         0 => {
-            let f := λ(i: ℕ) => mul(nat_choose(0, i), nat_choose(b, sub(n, i)));
+            let f := λ (i: ℕ) => mul(nat_choose(0, i), nat_choose(b, sub(n, i)));
             let c := nat_choose(b, n);
             have none: ∑ i < n, f(Succ(i)) = 0 := AddCommMonoid::sum_zero<ℕ>(n, λ i _ => Refl());
             calc {
@@ -110,7 +110,7 @@ theorem Nat::binomial_choose(a, b, n: ℕ):
         k + 1 with (ih) => match n {
             0 => mul_left_one(nat_choose(b, 0)).trans(choose_zero_r(b)),
             j + 1 => {
-                let f := λ(i: ℕ) => nat_choose(b, sub(Succ(j), i));
+                let f := λ (i: ℕ) => nat_choose(b, sub(Succ(j), i));
                 calc {
                     Semiring::binomial<ℕ>(Succ(k), Succ(Succ(j)), f)
                         = Semiring::binomial<ℕ>(k, Succ(j), λ i => f(Succ(i))) + Semiring::binomial<ℕ>(k, Succ(Succ(j)), f) := Semiring::pascal<ℕ>(k, Succ(j), f),

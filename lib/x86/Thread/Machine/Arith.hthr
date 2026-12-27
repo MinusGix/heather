@@ -7,7 +7,7 @@ theorem eight_more(k: ℕ): mul(8, Succ(k)) = (mul(8, k) + 8) { mul_succ(8, k).t
 theorem over_one(k, m: ℕ): (k + Succ(m)) = (Succ(k) + m) { by omega }
 
 theorem one_down(k, m: ℕ, { n: ℕ }, h: Le(mul(8, (k + Succ(m))), n)): Le(mul(8, (Succ(k) + m)), n) {
-    le_cast(mul(8, (k + Succ(m))), mul(8, (Succ(k) + m)), n, n, nat_cong(λ(v: ℕ) => mul(8, v), (k + Succ(m)), (Succ(k) + m), over_one(k, m)), Refl(), h)
+    le_cast(mul(8, (k + Succ(m))), mul(8, (Succ(k) + m)), n, n, nat_cong(λ (v: ℕ) => mul(8, v), (k + Succ(m)), (Succ(k) + m), over_one(k, m)), Refl(), h)
 }
 
 theorem below_sum(k, m: ℕ): k <= (k + m) { by omega }

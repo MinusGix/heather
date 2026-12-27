@@ -69,7 +69,7 @@ namespace BigEndian {
             Lanes::of(128, 8, λ i => Bits::lane(if Shuffle::laneSign(8, m, i) { bv(0, 128) } else { picked }, 8, i), i, h);
         have second: picked.lane(8, i) = x.lane(8, std::num::nat::mod(m.lane(8, i).toNat(), 16)) :=
             cong_fn(λ z => z.lane(8, i), Lanes::one_block(Shuffle::pickLanes(8), x, m)).trans(Lanes::map(8, λ k => x.lane(8, std::num::nat::mod(k.toNat(), 16)), m, i, h));
-        first.trans(cong_fn(λ(b: Bool) => Bits::lane(if b { bv(0, 128) } else { picked }, 8, i), plain).trans(second.trans(cong_fn(x.lane(8), index))))
+        first.trans(cong_fn(λ (b: Bool) => Bits::lane(if b { bv(0, 128) } else { picked }, 8, i), plain).trans(second.trans(cong_fn(x.lane(8), index))))
     }
 
     // # The bytes of a number

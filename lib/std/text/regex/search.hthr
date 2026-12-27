@@ -155,7 +155,7 @@ theorem plain_has_none(line: Text, plain: line.cut() = None): ¬(10 ∈ line) {
 theorem Part::rest_is<S>({ d: Dfa<S> }, { text: Text }, { k: ℕ }, p: Part(d, text, k)): text.drop(k) = p.rest {
     have whole: text = (p.before ++ p.line) ++ p.rest := p.whole.trans(append_assoc(p.before, p.line, p.rest).symm);
     have place: k = (p.before ++ p.line).len() := p.place.trans(len_append(p.before, p.line).symm);
-    cong_args(λ(t: Text, k: ℕ) => t.drop(k), whole, place).trans(window_drop_prefix(p.before ++ p.line, p.rest))
+    cong_args(λ (t: Text, k: ℕ) => t.drop(k), whole, place).trans(window_drop_prefix(p.before ++ p.line, p.rest))
 }
 
 // What the state of `d.search` says after `k` letters.
@@ -341,7 +341,7 @@ theorem walk_ends<S>(
     let p := find_line::loop(t.class, t.next, start, xs, n, from, fits).run((start, from));
     Walked(t, d, [None, Some(d.start), ..right.more], xs, n, from, p.row, p.i) ∧ (p.row = 0 ∨ p.i = n)
 {
-    apply Loop::repeat_rule(find_line::loop(t.class, t.next, start, xs, n, from, fits), Refl(), λ(p: (row: u64, i: u64)) => Walked(t, d, [None, Some(d.start), ..right.more], xs, n, from, p.row, p.i), λ(p: (row: u64, i: u64)) => Walked(t, d, [None, Some(d.start), ..right.more], xs, n, from, p.row, p.i) ∧ (p.row = 0 ∨ p.i = n));
+    apply Loop::repeat_rule(find_line::loop(t.class, t.next, start, xs, n, from, fits), Refl(), λ (p: (row: u64, i: u64)) => Walked(t, d, [None, Some(d.start), ..right.more], xs, n, from, p.row, p.i), λ (p: (row: u64, i: u64)) => Walked(t, d, [None, Some(d.start), ..right.more], xs, n, from, p.row, p.i) ∧ (p.row = 0 ∨ p.i = n));
     ?start := {
         have none: from.toNat() - from.toNat() = 0 := by omega;
         have reads := reads_none(d, xs.window(from.toNat(), n.toNat()));

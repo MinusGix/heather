@@ -50,7 +50,7 @@ namespace BitVec {
     }
 
     theorem umin_assoc({ n: ℕ }, x, y, z: BitVec(n)): x.umin(y).umin(z) = x.umin(y.umin(z)) {
-        let l := nchain(toNat_umin(x.umin(y), z), nunder(λ(a: ℕ) => min(a, z.toNat()), toNat_umin(x, y)));
+        let l := nchain(toNat_umin(x.umin(y), z), nunder(λ (a: ℕ) => min(a, z.toNat()), toNat_umin(x, y)));
         let r := nchain(toNat_umin(x, y.umin(z)), nunder(min(x.toNat()), toNat_umin(y, z)));
         toNat_inj(x.umin(y).umin(z), x.umin(y.umin(z)), nchain(l, nchain(word_min_assoc(x.toNat(), y.toNat(), z.toNat()), nflip(r))))
     }

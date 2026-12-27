@@ -181,7 +181,7 @@ namespace Sha2 {
             _ = p.run(ws, 0, n + 4, s) := run_add(p, ws, 0, n, s, 4),
         };
         let later :=
-            λ(k: ℕ) (x: Lanes<BitVec(p.width()), 4>) (has: p.HasWords(block, n + (4 + k), x)) (j: ℕ) (less: j < 4) => renumbered(p, block, has(j, less), (by omega: n + (4 + k) + j = n + 4 + k + j));
+            λ (k: ℕ) (x: Lanes<BitVec(p.width()), 4>) (has: p.HasWords(block, n + (4 + k), x)) (j: ℕ) (less: j < 4) => renumbered(p, block, has(j, less), (by omega: n + (4 + k) + j = n + 4 + k + j));
         Turned(state = rounds, a = h.b, b = later(4, now.c, h.c), c = later(8, now.d, h.d), d = later(12, _, next_four_is(p, block, n, now.a, now.b, now.c, now.d, h.a, h.b, h.c, h.d)))
     }
 
@@ -228,7 +228,7 @@ namespace Sha2 {
 
     theorem add_halves_is({ n: ℕ }, x, y: Sha2Halves(n)): add_halves(x, y).state() = x.state().plus(y.state()) {
         let add :=
-            λ(p: Lanes<BitVec(n), 4>) (q: Lanes<BitVec(n), 4>) (j: ℕ) (less: j < 4) => Lanes::lane_both(BitVec::add, p, q, j, less);
+            λ (p: Lanes<BitVec(n), 4>) (q: Lanes<BitVec(n), 4>) (j: ℕ) (less: j < 4) => Lanes::lane_both(BitVec::add, p, q, j, less);
         let first := add(x.abef, y.abef);
         let second := add(x.cdgh, y.cdgh);
         same_words(first(3, _), first(2, _), second(3, _), second(2, _), first(1, _), first(0, _), second(1, _), second(0, _))

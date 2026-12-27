@@ -218,14 +218,14 @@ struct LinuxRequests<M>(io: LinuxIo<M>, at: MachineState<M>, c: LinuxCmd<ℕ>) {
 // buffer's length after a failed read or stat, nothing otherwise.
 fn LinuxLeaves(c: LinuxCmd<ℕ>) → c.Resp() → List<BitVec(8)> → Sort {
     match c {
-        ReadCmd(_, max) => λ(r: ReadResult) junk => match r {
+        ReadCmd(_, max) => λ (r: ReadResult) junk => match r {
             ReadBytes(_) => junk = [],
             ReadFailed(_) => junk.len() <= max,
         },
         WriteCmd(_, _) => λ _ junk => junk = [],
         OpenCmd(_) => λ _ junk => junk = [],
         CloseCmd(_) => λ _ junk => junk = [],
-        StatCmd(_) => λ(r: StatResult) junk => match r {
+        StatCmd(_) => λ (r: StatResult) junk => match r {
             Stated(_) => junk = [],
             StatFailed(_) => junk.len() <= stat_length(),
         },
@@ -240,17 +240,17 @@ fn linux_answered<M>(
     c: LinuxCmd<ℕ>,
 ) → c.Resp() → List<BitVec(8)> → BitVec(64) → BitVec(64) → MachineState<M> {
     match c {
-        ReadCmd(_, _) => λ(r: ReadResult) junk rcx r11 => match r {
+        ReadCmd(_, _) => λ (r: ReadResult) junk rcx r11 => match r {
             ReadBytes(bytes) => linux_read_return(io, at, bytes, rcx, r11),
             ReadFailed(errno) => linux_read_failed_return(io, at, errno, junk, rcx, r11),
         },
-        WriteCmd(_, _) => λ(r: WriteResult) junk rcx r11 => match r {
+        WriteCmd(_, _) => λ (r: WriteResult) junk rcx r11 => match r {
             Wrote(count) => linux_write_return(at, BitVec::ofNat(count), rcx, r11),
             WriteFailed(errno) => linux_write_return(at, errno_word(errno), rcx, r11),
         },
-        OpenCmd(_) => λ(r: OpenResult) junk rcx r11 => linux_write_return(at, open_rax(r), rcx, r11),
-        CloseCmd(_) => λ(r: CloseResult) junk rcx r11 => linux_write_return(at, close_rax(r), rcx, r11),
-        StatCmd(target) => λ(r: StatResult) junk rcx r11 => match r {
+        OpenCmd(_) => λ (r: OpenResult) junk rcx r11 => linux_write_return(at, open_rax(r), rcx, r11),
+        CloseCmd(_) => λ (r: CloseResult) junk rcx r11 => linux_write_return(at, close_rax(r), rcx, r11),
+        StatCmd(target) => λ (r: StatResult) junk rcx r11 => match r {
             Stated(st) => linux_stat_return(io, at, target, st, BitVec::ofNat(0), rcx, r11),
             StatFailed(errno) => linux_stat_return(io, at, target, junk, errno_word(errno), rcx, r11),
         },
@@ -304,14 +304,14 @@ fn linux_buffer(c: LinuxCmd<ℕ>, gprs: Gprs) → Option<BitVec(64)> {
 
 fn linux_stored(c: LinuxCmd<ℕ>) → c.Resp() → List<BitVec(8)> → List<BitVec(8)> {
     match c {
-        ReadCmd(_, _) => λ(r: ReadResult) junk => match r {
+        ReadCmd(_, _) => λ (r: ReadResult) junk => match r {
             ReadBytes(bytes) => bytes,
             ReadFailed(_) => junk,
         },
         WriteCmd(_, _) => λ ans junk => [],
         OpenCmd(_) => λ ans junk => [],
         CloseCmd(_) => λ ans junk => [],
-        StatCmd(_) => λ(r: StatResult) junk => match r {
+        StatCmd(_) => λ (r: StatResult) junk => match r {
             Stated(st) => st,
             StatFailed(_) => junk,
         },
@@ -333,17 +333,17 @@ theorem linux_answered_memory<M>(io: LinuxIo<M>, at: MachineState<M>, c: LinuxCm
         → linux_answered(io, at, c, a, junk, rcx, r11).memory = linux_left(io, at.memory, c, at.gprs, a, junk)
 {
     match c {
-        ReadCmd(_, _) => λ(r: ReadResult) junk rcx r11 => match r {
+        ReadCmd(_, _) => λ (r: ReadResult) junk rcx r11 => match r {
             ReadBytes(_) => Refl(),
             ReadFailed(_) => Refl(),
         },
-        WriteCmd(_, _) => λ(r: WriteResult) junk rcx r11 => match r {
+        WriteCmd(_, _) => λ (r: WriteResult) junk rcx r11 => match r {
             Wrote(_) => Refl(),
             WriteFailed(_) => Refl(),
         },
         OpenCmd(_) => λ _ junk rcx r11 => Refl(),
         CloseCmd(_) => λ _ junk rcx r11 => Refl(),
-        StatCmd(_) => λ(r: StatResult) junk rcx r11 => match r {
+        StatCmd(_) => λ (r: StatResult) junk rcx r11 => match r {
             Stated(_) => Refl(),
             StatFailed(_) => Refl(),
         },
@@ -357,17 +357,17 @@ theorem linux_answered_rip<M>(io: LinuxIo<M>, at: MachineState<M>, c: LinuxCmd<�
         → linux_answered(io, at, c, a, junk, rcx, r11).rip = advance_rip(at.rip, 2)
 {
     match c {
-        ReadCmd(_, _) => λ(r: ReadResult) junk rcx r11 => match r {
+        ReadCmd(_, _) => λ (r: ReadResult) junk rcx r11 => match r {
             ReadBytes(_) => Refl(),
             ReadFailed(_) => Refl(),
         },
-        WriteCmd(_, _) => λ(r: WriteResult) junk rcx r11 => match r {
+        WriteCmd(_, _) => λ (r: WriteResult) junk rcx r11 => match r {
             Wrote(_) => Refl(),
             WriteFailed(_) => Refl(),
         },
         OpenCmd(_) => λ _ junk rcx r11 => Refl(),
         CloseCmd(_) => λ _ junk rcx r11 => Refl(),
-        StatCmd(_) => λ(r: StatResult) junk rcx r11 => match r {
+        StatCmd(_) => λ (r: StatResult) junk rcx r11 => match r {
             Stated(_) => Refl(),
             StatFailed(_) => Refl(),
         },
@@ -377,14 +377,14 @@ theorem linux_answered_rip<M>(io: LinuxIo<M>, at: MachineState<M>, c: LinuxCmd<�
 // Nothing left behind is always one choice.
 theorem linux_leaves_nil(c: LinuxCmd<ℕ>): (a: c.Resp()) → LinuxLeaves(c, a, []) {
     match c {
-        ReadCmd(_, max) => λ(r: ReadResult) => match r {
+        ReadCmd(_, max) => λ (r: ReadResult) => match r {
             ReadBytes(_) => Refl(),
             ReadFailed(_) => nonneg(max),
         },
         WriteCmd(_, _) => λ _ => Refl(),
         OpenCmd(_) => λ _ => Refl(),
         CloseCmd(_) => λ _ => Refl(),
-        StatCmd(_) => λ(r: StatResult) => match r {
+        StatCmd(_) => λ (r: StatResult) => match r {
             Stated(_) => Refl(),
             StatFailed(_) => nonneg(stat_length()),
         },

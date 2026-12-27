@@ -213,7 +213,7 @@ namespace MemEvent {
         match e {
             walkRead(faults, bytes) => MemEvent::walkRead(faults, List::map(λ x => (f(x.fst), x.snd), bytes)),
             walkUpdate(changes) =>
-                MemEvent::walkUpdate(List::map(λ(x: ByteUpdate) => x with { addr = f(x.addr) }, changes)),
+                MemEvent::walkUpdate(List::map(λ (x: ByteUpdate) => x with { addr = f(x.addr) }, changes)),
             _ => e,
         }
     }

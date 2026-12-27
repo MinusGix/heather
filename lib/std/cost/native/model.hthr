@@ -371,7 +371,7 @@ namespace Native {
             branch(outs, ts, c, a, b) with (yes, no) => λ e r h places s n => {
                 let k := added(n, m.test);
                 have both: taken_spent(look(e, c), spend(m, D, calls, outs, ts, a)(e, r), spend(m, D, calls, outs, ts, b)(e, r))(h)(places, s, k).cost <= k + taken_time(look(e, c), time(p, D, clock, outs, ts, a)(e, r), time(p, D, clock, outs, ts, b)(e, r))(h) :=
-                    taken_by_prices(look(e, c), _, _, λ(go: Table<ℕ> → S → ℕ → Spent<S>) => go(places, s, k).cost, _, _, k, λ g => yes(e, r, g, places, s, k), λ g => no(e, r, g, places, s, k), h);
+                    taken_by_prices(look(e, c), _, _, λ (go: Table<ℕ> → S → ℕ → Spent<S>) => go(places, s, k).cost, _, _, k, λ g => yes(e, r, g, places, s, k), λ g => no(e, r, g, places, s, k), h);
                 in_two(added_at_most(n, _, _, below.test), both)
             },
             block(outs, ts, us, _, b) with (first, then) =>

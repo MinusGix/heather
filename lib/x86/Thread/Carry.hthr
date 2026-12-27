@@ -43,7 +43,7 @@ namespace Carry {
             BNil => false_elim(no_bits(some)),
             BCons(k, x, t) with (ih) => match k {
                 0 =>
-                    eq_subst_r(λ(t: BitVec(0)) => flag(BCons(0, x, t), b, BCons(0, x, t).add_bits(b, c)) = BCons(0, x, t).carry_out(b, c), BitVec::zero_width(t).symm, top(x, b.head_bit(), c)),
+                    eq_subst_r(λ (t: BitVec(0)) => flag(BCons(0, x, t), b, BCons(0, x, t).add_bits(b, c)) = BCons(0, x, t).carry_out(b, c), BitVec::zero_width(t).symm, top(x, b.head_bit(), c)),
                 j + 1 => ih(b.tail_bits(), BitVec::carry_majority(x, b.head_bit(), c), le_of_leb(1, Succ(j), Refl())),
             },
         }
@@ -67,10 +67,10 @@ namespace Carry {
         sum(a, b, c).toNat() + one(flag(a, b, sum(a, b, c))) * pow(2, n) = Bits::toNat(a) + Bits::toNat(b) + one(c)
     {
         have bits: Bits::toNat(a.add_bits(b, c)) + one(a.carry_out(b, c)) * pow(2, n) = Bits::toNat(a) + Bits::toNat(b) + one(c) :=
-            map_eq(λ(k: ℕ) => Bits::toNat(a.add_bits(b, c)) + k, _, _, mul_comm(one(a.carry_out(b, c)), pow(2, n))).trans(BitVec::toNat_add_bits(a, b, c));
+            map_eq(λ (k: ℕ) => Bits::toNat(a.add_bits(b, c)) + k, _, _, mul_comm(one(a.carry_out(b, c)), pow(2, n))).trans(BitVec::toNat_add_bits(a, b, c));
         have flagged: Bits::toNat(a.add_bits(b, c)) + one(flag(a, b, a.add_bits(b, c))) * pow(2, n) = Bits::toNat(a) + Bits::toNat(b) + one(c) :=
-            map_eq(λ(out: Bool) => Bits::toNat(a.add_bits(b, c)) + one(out) * pow(2, n), _, _, flag_is(a, b, c, some)).trans(bits);
-        eq_subst_r(λ(x: BitVec(n)) => Bits::toNat(x) + one(flag(a, b, x)) * pow(2, n) = Bits::toNat(a) + Bits::toNat(b) + one(c), sum_is(a, b, c).symm, flagged)
+            map_eq(λ (out: Bool) => Bits::toNat(a.add_bits(b, c)) + one(out) * pow(2, n), _, _, flag_is(a, b, c, some)).trans(bits);
+        eq_subst_r(λ (x: BitVec(n)) => Bits::toNat(x) + one(flag(a, b, x)) * pow(2, n) = Bits::toNat(a) + Bits::toNat(b) + one(c), sum_is(a, b, c).symm, flagged)
     }
 }
 
@@ -99,19 +99,19 @@ namespace Product {
     theorem shifted({ m: ℕ }, p: BitVec(m), lo: ℕ, h: Le(lo, m)):
         Bits::toNat(p >> lo) = div(Bits::toNat(p), pow(2, lo))
     {
-        map_eq(λ(k: ℕ) => Bits::toNat(p.shift_right(k)), _, _, min_eq_l(lo, m, h)).trans(BitVec::toNat_shift_right(m, p, lo))
+        map_eq(λ (k: ℕ) => Bits::toNat(p.shift_right(k)), _, _, min_eq_l(lo, m, h)).trans(BitVec::toNat_shift_right(m, p, lo))
     }
 
     theorem slice_is({ m: ℕ }, p: BitVec(m), lo, len: ℕ, h: Le(lo, m)):
         Bits::slice(p, lo, len).toNat() = mod(div(Bits::toNat(p), pow(2, lo)), pow(2, len))
     {
-        BitVec::toNat_ofNat_mod(len, Bits::toNat(p >> lo)).trans(map_eq(λ(x: ℕ) => mod(x, pow(2, len)), _, _, shifted(p, lo, h)))
+        BitVec::toNat_ofNat_mod(len, Bits::toNat(p >> lo)).trans(map_eq(λ (x: ℕ) => mod(x, pow(2, len)), _, _, shifted(p, lo, h)))
     }
 
     theorem halves(P, W: ℕ, h: P < W * W): mod(div(P, 1), W) + mod(div(P, W), W) * W = P {
         have top: mod(div(P, W), W) = div(P, W) := mod_of_lt(_, _, div_lt_of_lt_mul(P, W, W, h));
         have all: div(P, 1) = P := div_one(P);
-        cong_args(λ(x, y: ℕ) => mod(x, W) + y * W, all, top).trans(add_comm(mod(P, W), div(P, W) * W).trans(div_mul_add_mod(P, W)))
+        cong_args(λ (x, y: ℕ) => mod(x, W) + y * W, all, top).trans(add_comm(mod(P, W), div(P, W) * W).trans(div_mul_add_mod(P, W)))
     }
 
     theorem lt_product(W, a, b: ℕ, ha: a < W, hb: b < W): a * b < W * W {
@@ -121,7 +121,7 @@ namespace Product {
     theorem twice(n: ℕ): n <= 2 * n { by omega }
 
     theorem square(n: ℕ): pow(2, 2 * n) = pow(2, n) * pow(2, n) {
-        map_eq(λ(k: ℕ) => pow(2, n + k), _, _, plus_zero_right(n)).trans(std::num::nat::pow_add(2, n, n))
+        map_eq(λ (k: ℕ) => pow(2, n + k), _, _, plus_zero_right(n)).trans(std::num::nat::pow_add(2, n, n))
     }
 
     theorem fits({ n: ℕ }, a, b: Bits(n)): a.toNat() * b.toNat() < pow(2, n) * pow(2, n) {
@@ -129,7 +129,7 @@ namespace Product {
     }
 
     theorem whole({ n: ℕ }, a, b: Bits(n)): Sign::unsigned.product(a, b).toNat() = a.toNat() * b.toNat() {
-        BitVec::toNat_mul_mod(Bits::zext(2 * n, a), Bits::zext(2 * n, b)).trans(cong_args(λ(x, y: ℕ) => mod(x * y, pow(2, 2 * n)), BitVec::resize_toNat(n, 2 * n, twice(n), a), BitVec::resize_toNat(n, 2 * n, twice(n), b)).trans(mod_of_lt(_, _, eq_subst_r(λ(W: ℕ) => a.toNat() * b.toNat() < W, square(n), fits(a, b)))))
+        BitVec::toNat_mul_mod(Bits::zext(2 * n, a), Bits::zext(2 * n, b)).trans(cong_args(λ (x, y: ℕ) => mod(x * y, pow(2, 2 * n)), BitVec::resize_toNat(n, 2 * n, twice(n), a), BitVec::resize_toNat(n, 2 * n, twice(n), b)).trans(mod_of_lt(_, _, eq_subst_r(λ (W: ℕ) => a.toNat() * b.toNat() < W, square(n), fits(a, b)))))
     }
 
     // The two halves are the whole product.
@@ -137,7 +137,7 @@ namespace Product {
         let p := Sign::unsigned.product(a, b);
         let P := p.toNat();
         have small: P < pow(2, n) * pow(2, n) :=
-            eq_subst_r(λ(x: ℕ) => x < pow(2, n) * pow(2, n), whole(a, b).symm, fits(a, b));
-        cong_args(λ(x, y: ℕ) => x + y * pow(2, n), map_eq(λ(x: Bits(n)) => x.toNat(), _, _, low_is(a, b)).trans(slice_is(p, 0, n, le_of_leb(0, 2 * n, Refl()))), map_eq(λ(x: Bits(n)) => x.toNat(), _, _, high_is(a, b)).trans(slice_is(p, n, n, twice(n)))).trans(halves(P, pow(2, n), small).trans(whole(a, b)))
+            eq_subst_r(λ (x: ℕ) => x < pow(2, n) * pow(2, n), whole(a, b).symm, fits(a, b));
+        cong_args(λ (x, y: ℕ) => x + y * pow(2, n), map_eq(λ (x: Bits(n)) => x.toNat(), _, _, low_is(a, b)).trans(slice_is(p, 0, n, le_of_leb(0, 2 * n, Refl()))), map_eq(λ (x: Bits(n)) => x.toNat(), _, _, high_is(a, b)).trans(slice_is(p, n, n, twice(n)))).trans(halves(P, pow(2, n), small).trans(whole(a, b)))
     }
 }

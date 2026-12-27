@@ -380,7 +380,7 @@ fn list_block(arg: STerm) → Option<ElabEnv> {
 }
 
 theorem list_block_checked():
-    list_block(SName([65])).map(λ(env: ElabEnv) => env.history) = Some([BlockDecl(CBind(ESort(Lit(0)), Closed), Member(Closed, Lit(0), Ctor(NoFields, Closed, Ctor(Recursive(0, Closed, Closed, Plain(Var(0), NoFields)), Closed, NoCtors)), NoMembers), 0)])
+    list_block(SName([65])).map(λ (env: ElabEnv) => env.history) = Some([BlockDecl(CBind(ESort(Lit(0)), Closed), Member(Closed, Lit(0), Ctor(NoFields, Closed, Ctor(Recursive(0, Closed, Closed, Plain(Var(0), NoFields)), Closed, NoCtors)), NoMembers), 0)])
 {
     Refl()
 }

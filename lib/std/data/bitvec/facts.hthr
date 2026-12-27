@@ -156,7 +156,7 @@ namespace Word {
     }
 
     theorem band_known(n: ℕ, x, y: BitVec(n)): (x & y).toNat() <= x.toNat() ∧ (x & y).toNat() <= y.toNat() {
-        ⟨part_le((x & y).toNat(), (x & y.complement()).toNat(), x.toNat(), BitVec::toNat_band_add_complement(n, x, y)), J(λ(w: BitVec(n), e: y & x = w) => w.toNat() <= y.toNat(), part_le((y & x).toNat(), (y & x.complement()).toNat(), y.toNat(), BitVec::toNat_band_add_complement(n, y, x)), BitVec::band_comm(n, y, x))⟩
+        ⟨part_le((x & y).toNat(), (x & y.complement()).toNat(), x.toNat(), BitVec::toNat_band_add_complement(n, x, y)), J(λ (w: BitVec(n), e: y & x = w) => w.toNat() <= y.toNat(), part_le((y & x).toNat(), (y & x.complement()).toNat(), y.toNat(), BitVec::toNat_band_add_complement(n, y, x)), BitVec::band_comm(n, y, x))⟩
     }
 
     theorem bor_known(n: ℕ, x, y: BitVec(n)):
@@ -172,11 +172,11 @@ namespace Word {
     }
 
     theorem equal_known(n: ℕ, x, y: BitVec(n), h: x = y): x.toNat() = y.toNat() {
-        map_eq(λ(v: BitVec(n)) => v.toNat(), x, y, h)
+        map_eq(λ (v: BitVec(n)) => v.toNat(), x, y, h)
     }
 
     theorem differ_known(n: ℕ, x, y: BitVec(n), h: x = y → Empty): x.toNat() = y.toNat() → Empty {
-        λ(e: x.toNat() = y.toNat()) => h(BitVec::toNat_inj(x, y, e))
+        λ (e: x.toNat() = y.toNat()) => h(BitVec::toNat_inj(x, y, e))
     }
 
     theorem equal_if(n: ℕ, x, y: BitVec(n), h: x.toNat() = y.toNat()): x = y { BitVec::toNat_inj(x, y, h) }

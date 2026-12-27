@@ -392,7 +392,7 @@ namespace Native {
     ): Gives(f, d, v, x) → Gives(f, d, v, y) → x = y {
         match d {
             None => λ h _ => false_elim(h),
-            Some(d) => λ(h: d(v) = Some(x)) g => Option::some_inj(_, _, h.symm.trans(g)),
+            Some(d) => λ (h: d(v) = Some(x)) g => Option::some_inj(_, _, h.symm.trans(g)),
         }
     }
 
@@ -449,7 +449,7 @@ namespace Native {
                 match p: Given::named(name) {
                     None => Option::none_ne_some(d, h, _),
                     Some(c) =>
-                        ⟨c, moved_meant(c.name(), _, b, _, w, _, _, c.does(), d, h).trans(mapped(λ(n: ℕ) => Meant::mk(Routine::mk(n, b, w), d), named_right(name, c, p)))⟩,
+                        ⟨c, moved_meant(c.name(), _, b, _, w, _, _, c.does(), d, h).trans(mapped(λ (n: ℕ) => Meant::mk(Routine::mk(n, b, w), d), named_right(name, c, p)))⟩,
                 }
             },
         }
@@ -463,6 +463,6 @@ namespace Native {
         h: given(f) = Some(d),
     ): P(f, d) {
         let ⟨c, eq⟩ := given_is(f, d, h);
-        J(λ(m: Meant, _: Meant::mk(c.routine(), c.does()) = m) => P(m.f, m.does), each(c), eq)
+        J(λ (m: Meant, _: Meant::mk(c.routine(), c.does()) = m) => P(m.f, m.does), each(c), eq)
     }
 }

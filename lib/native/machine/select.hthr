@@ -792,7 +792,7 @@ namespace Native {
         match us {
             [] => λ _ _ n => Sent::mk(true, [], [], n),
             [u, .._] with (more) => λ at_ base n => {
-                let later := λ(j: ℕ) => at_(Succ(j));
+                let later := λ (j: ℕ) => at_(Succ(j));
                 match u {
                     word(_) => {
                         let r := more(later, base + 1, n);

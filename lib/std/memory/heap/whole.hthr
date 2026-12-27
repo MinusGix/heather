@@ -40,7 +40,7 @@ theorem over_with(
             Eq::trans(over_at(after, with (live, b, o), b, λ start => same(_).trans(not(start))), Eq::trans(with_here(live, b, o), with_here(over(s, live), b, o)))
         },
         Inr(other) =>
-            Eq::trans(over_same(s, after, with (live, b, o), x, λ _ => same(_)), Eq::trans(cong(λ(o: Option<u64>) => if begins_page(x) && s.away(x / 512) { Some(512) } else { o }, _, _, with_other(live, b, o, x, other)), with_other(over(s, live), b, o, x, other).symm)),
+            Eq::trans(over_same(s, after, with (live, b, o), x, λ _ => same(_)), Eq::trans(cong(λ (o: Option<u64>) => if begins_page(x) && s.away(x / 512) { Some(512) } else { o }, _, _, with_other(live, b, o, x, other)), with_other(over(s, live), b, o, x, other).symm)),
     }
 }
 
@@ -71,7 +71,7 @@ theorem hidden_with(
         have was: s.away(q) := Eq::trans(same(q), on);
         have ⟨low, none⟩ := h(q, small, was);
         have ⟨page, start⟩ := page_begin(q);
-        ⟨low, Eq::trans(with_other(blocks, b, o, _, λ is => clash(Eq::trans(not(Eq::trans(cong(λ(x: ℕ) => x % 512, _, _, is.symm), start)).symm, Eq::trans(cong(s.away, _, _, Eq::trans(cong(λ(x: ℕ) => x / 512, _, _, is.symm), page)), was)))), none)⟩
+        ⟨low, Eq::trans(with_other(blocks, b, o, _, λ is => clash(Eq::trans(not(Eq::trans(cong(λ (x: ℕ) => x % 512, _, _, is.symm), start)).symm, Eq::trans(cong(s.away, _, _, Eq::trans(cong(λ (x: ℕ) => x / 512, _, _, is.symm), page)), was)))), none)⟩
     }
 }
 
@@ -263,7 +263,7 @@ namespace Whole<M: Moves, count: u64>({ room: Room<M, count> }, { live, mine, fa
                 kept: w.tidy.still(kept),
                 counts: {
                     rw(took_small(n.toNat(), small));
-                    counts_took(count, n.toNat(), eq_subst_l(λ(m: u64) => Added(count.toNat(), table_pages(count.toNat()), over(room.pages, live), over(taken, with (live, b.toNat(), Some(n))), b.toNat(), m), same_word(n), a), eq_subst_l(λ(m: u64) => kind(over(room.pages, live), b.toNat() / 512) = None → NoOpen(count.toNat(), over(room.pages, live), kind_of(m)), same_word(n), r.last))
+                    counts_took(count, n.toNat(), eq_subst_l(λ (m: u64) => Added(count.toNat(), table_pages(count.toNat()), over(room.pages, live), over(taken, with (live, b.toNat(), Some(n))), b.toNat(), m), same_word(n), a), eq_subst_l(λ (m: u64) => kind(over(room.pages, live), b.toNat() / 512) = None → NoOpen(count.toNat(), over(room.pages, live), kind_of(m)), same_word(n), r.last))
                 },
                 others: λ x other => ⟨with_other(mine, b.toNat(), Some(n), x, other), Refl()⟩,
                 words: λ _ _ => Refl()
@@ -292,7 +292,7 @@ namespace Whole<M: Moves, count: u64>({ room: Room<M, count> }, { live, mine, fa
         let b := 512 * p.toNat();
         have fits: (512 * count).toNat() = 512 * count.toNat() := room.pages.region.fits;
         have ran: room.pages.RanTo(L, p.toNat(), k, after) :=
-            eq_subst_r(λ(k: ℕ) => room.pages.RanTo(L, p.toNat(), k, after), size, room.pages.take_run_right(w.tidy.fits.right, p, whole_pages(n), eq_subst_l(room.pages.EmptyRun(L, p.toNat()), size, e)));
+            eq_subst_r(λ (k: ℕ) => room.pages.RanTo(L, p.toNat(), k, after), size, room.pages.take_run_right(w.tidy.fits.right, p, whole_pages(n), eq_subst_l(room.pages.EmptyRun(L, p.toNat()), size, e)));
         have free: (∀ i < k, L(b + 512 * i) = None) :=
             λ i low => kind_none(L, p.toNat() + i, e(i, low).right.right, _, page_at(p.toNat(), i));
         have some: 0 < k := whole_some(n.toNat(), large);
@@ -301,7 +301,7 @@ namespace Whole<M: Moves, count: u64>({ room: Room<M, count> }, { live, mine, fa
         have place: (512 * p).toNat() = b := by omega;
         have ⟨_, start⟩ := page_begin(p.toNat());
         have not: (∀ i < k, NotAway(room.pages, b + 512 * i)) := λ i low => w.tidy.free_here(_, free(i, low));
-        have first: NotAway(room.pages, b) := eq_subst_r(λ(b: ℕ) => NotAway(room.pages, b), at_first(b), not(0, some));
+        have first: NotAway(room.pages, b) := eq_subst_r(λ (b: ℕ) => NotAway(room.pages, b), at_first(b), not(0, some));
         have same: (∀ p: ℕ, after.away(p) = room.pages.away(p)) := Pages::away_kept(ran.kept);
         have out: far(b) = None := w.not_far(b, by omega);
         have pages := over_pages(same, live, b, Some(512), k, not);
@@ -370,7 +370,7 @@ theorem FarBlock::still(
     begin: after.begin = s.begin,
     held: after.held(x) = s.held(x),
 ): FarBlock(after, x, n) {
-    FarBlock::mk(f.large, f.place, eq_subst_l(λ(b: ℕ) => b <= x, begin, f.behind), held.trans(f.held))
+    FarBlock::mk(f.large, f.place, eq_subst_l(λ (b: ℕ) => b <= x, begin, f.behind), held.trans(f.held))
 }
 
 theorem together(
@@ -432,9 +432,9 @@ namespace Whole<M: Moves, count: u64>({ room: Room<M, count> }, { live, mine, fa
         let after := gathered(room, w_k);
         have some: 0 < k := whole_some(n.toNat(), large);
         have new: NewPlace(elsewhere(room), elsewhere(first), B, k) :=
-            eq_subst_r(NewPlace(elsewhere(room), elsewhere(first), B), size, M.placed(room.mover, w_k, eq_subst_l(λ(k: ℕ) => 1 <= k, size, some), eq_subst_l(λ(k: ℕ) => elsewhere(room).all + k <= M.most.toNat(), size, eq_subst_l(λ(a: ℕ) => a + k <= M.most.toNat(), w.total, fits))));
+            eq_subst_r(NewPlace(elsewhere(room), elsewhere(first), B), size, M.placed(room.mover, w_k, eq_subst_l(λ (k: ℕ) => 1 <= k, size, some), eq_subst_l(λ (k: ℕ) => elsewhere(room).all + k <= M.most.toNat(), size, eq_subst_l(λ (a: ℕ) => a + k <= M.most.toNat(), w.total, fits))));
         have sent: Sent(count, first, after, live, mine, B, k) :=
-            eq_subst_r(λ(k: ℕ) => Sent(count, first, after, live, mine, B, k), size, Room::send_out_right(first, w.tidy, b, w_k, eq_subst_l(λ(k: ℕ) => k <= unused(room.pages, live), size, enough), eq_subst_l(λ(e: ℕ) => 512 * count.toNat() <= e, new.besides.begin, w.begin), Eq::trans(new.now, size)));
+            eq_subst_r(λ (k: ℕ) => Sent(count, first, after, live, mine, B, k), size, Room::send_out_right(first, w.tidy, b, w_k, eq_subst_l(λ (k: ℕ) => k <= unused(room.pages, live), size, enough), eq_subst_l(λ (e: ℕ) => 512 * count.toNat() <= e, new.besides.begin, w.begin), Eq::trans(new.now, size)));
         have begin: elsewhere(after).begin = elsewhere(room).begin :=
             Eq::trans(sent.outside.besides.begin, new.besides.begin);
         have here: elsewhere(after).held(B) = k := Eq::trans(sent.outside.here, new.now);
@@ -465,7 +465,7 @@ namespace Whole<M: Moves, count: u64>({ room: Room<M, count> }, { live, mine, fa
                 far2: with (far, B, Some(n)),
                 whole: Whole {
                     tidy: sent.tidy,
-                    begin: eq_subst_l(λ(e: ℕ) => 512 * count.toNat() <= e, begin, w.begin),
+                    begin: eq_subst_l(λ (e: ℕ) => 512 * count.toNat() <= e, begin, w.begin),
                     total: total_more(M.same(first.mover, after.mover, sizes), new.all, w.total, sent.away),
                     near: λ x none => match eq_dec(x, B) {
                         Inl(is) =>
@@ -478,7 +478,7 @@ namespace Whole<M: Moves, count: u64>({ room: Room<M, count> }, { live, mine, fa
                             have same: n = m :=
                                 Option::some_inj(_, _, Eq::trans(with_here(far, B, Some(n)).symm, Eq::trans(cong(with (far, B, Some(n)), _, _, is.symm), there)));
                             rw(is, -same);
-                            FarBlock::mk(large, cong(λ(w: u64) => w.toNat(), _, _, same_word(b)), eq_subst_l(λ(e: ℕ) => e <= B, begin, new.behind), here)
+                            FarBlock::mk(large, cong(λ (w: u64) => w.toNat(), _, _, same_word(b)), eq_subst_l(λ (e: ℕ) => e <= B, begin, new.behind), here)
                         },
                         Inr(not) =>
                             FarBlock::still(w.far(x, m, Eq::trans(with_other(far, B, Some(n), x, not).symm, there)), begin, held(x, not)),
@@ -522,7 +522,7 @@ namespace Whole<M: Moves, count: u64>({ room: Room<M, count> }, { live, mine, fa
         kept: room.pages.KeptBehind(taken),
     ) → TakeRight(count, room.pages, table_pages(count.toNat()), over(room.pages, live), n, r, taken) → Answered(count, room, live, mine, far, n, r, Room::mk(taken, room.mover)) {
         match r {
-            None => λ no => ⟨cong(λ(p: Pages(count)) => Room::mk(p, room.mover), _, _, no.left), match no.right {
+            None => λ no => ⟨cong(λ (p: Pages(count)) => Room::mk(p, room.mover), _, _, no.left), match no.right {
                 Inl(large) => false_elim(too_large(_, small, large)),
                 Inr(full) => Inl(⟨small, full⟩),
             }⟩,
@@ -577,7 +577,7 @@ namespace Whole<M: Moves, count: u64>({ room: Room<M, count> }, { live, mine, fa
             w.answer_words(n, small, _, _, room.pages.take_kept(n), room.pages.take_right(w.tidy.fits.right, n))
         } else {
             have large: 512 < n.toNat() := by omega;
-            if low: n <= 512 * count { w.answer_pages(n, large, _, eq_subst_r(λ(k: ℕ) => room.pages.GoodRun(over(room.pages, live), k, room.pages.run(whole_pages(n))), size_of_pages(n, large), room.pages.run_right(w.tidy.fits.right, whole_pages(n)))) } else { ⟨Refl(), Inr(⟨large, Inl(more_than_all(at_most(is_free(table_pages(count.toNat()), over(room.pages, live)), count.toNat()), past_words(low, room.pages.region.fits), Refl()))⟩)⟩ }
+            if low: n <= 512 * count { w.answer_pages(n, large, _, eq_subst_r(λ (k: ℕ) => room.pages.GoodRun(over(room.pages, live), k, room.pages.run(whole_pages(n))), size_of_pages(n, large), room.pages.run_right(w.tidy.fits.right, whole_pages(n)))) } else { ⟨Refl(), Inr(⟨large, Inl(more_than_all(at_most(is_free(table_pages(count.toNat()), over(room.pages, live)), count.toNat()), past_words(low, room.pages.region.fits), Refl()))⟩)⟩ }
         }
     }
 }
@@ -654,14 +654,14 @@ namespace Whole<M: Moves, count: u64>({ room: Room<M, count> }, { live, mine, fa
         };
         have page: p.toNat() = B / 512 := page_of_word(b);
         have start: B = 512 * (B / 512) := word_of_page(B, long.start);
-        have place: 512 * p.toNat() = B := cong(λ(q: ℕ) => 512 * q, _, _, page).trans(start.symm);
+        have place: 512 * p.toNat() = B := cong(λ (q: ℕ) => 512 * q, _, _, page).trans(start.symm);
         have full: room.pages.FullRun(L, p.toNat(), k) := λ i low => {
             have one: L(B + 512 * i) = Some(512) := long.pages(i, low);
             have ⟨_, high⟩ := w.tidy.fits.right.lie.inside(_, 512, one);
-            ⟨eq_subst_l(λ(q: ℕ) => q + i < count.toNat(), page, run_place_low(high, start, by omega)), eq_subst_l(λ(b: ℕ) => L(b + 512 * i) = Some(512), place, one)⟩
+            ⟨eq_subst_l(λ (q: ℕ) => q + i < count.toNat(), page, run_place_low(high, start, by omega)), eq_subst_l(λ (b: ℕ) => L(b + 512 * i) = Some(512), place, one)⟩
         };
         have ran: Ran(count, room.pages, after, L, with_pages(L, B, None, k), times(k, Ask::gave(512))) :=
-            eq_subst_r(λ(b: ℕ) => Ran(count, room.pages, after, L, with_pages(L, b, None, k), times(k, Ask::gave(512))), place, eq_subst_r(λ(k: ℕ) => room.pages.BackTo(L, p.toNat(), k, after), size, room.pages.give_run_right(w.tidy.fits.right, p, whole_pages(n), eq_subst_l(room.pages.FullRun(L, p.toNat()), size, full))));
+            eq_subst_r(λ (b: ℕ) => Ran(count, room.pages, after, L, with_pages(L, b, None, k), times(k, Ask::gave(512))), place, eq_subst_r(λ (k: ℕ) => room.pages.BackTo(L, p.toNat(), k, after), size, room.pages.give_run_right(w.tidy.fits.right, p, whole_pages(n), eq_subst_l(room.pages.FullRun(L, p.toNat()), size, full))));
         have same: (∀ p: ℕ, after.away(p) = room.pages.away(p)) := Pages::away_kept(ran.kept);
         have pages := over_pages(same, live, B, None, k, not);
         GaveBlock {
@@ -702,9 +702,9 @@ namespace Whole<M: Moves, count: u64>({ room: Room<M, count> }, { live, mine, fa
         have size: w_k.toNat() = k := size_of_pages(n, f.large);
         have all: k <= how_many_away(room.pages) := le_of_both(M.part(room.mover, B), f.held, w.total);
         have came: Came(count, room, empty, live, mine, B, k) :=
-            eq_subst_r(λ(k: ℕ) => Came(count, room, empty, live, mine, B, k), size, Room::bring_back_right(room, w.tidy, b, w_k, eq_subst_l(λ(k: ℕ) => k <= how_many_away(room.pages), size, all), w.begin, Eq::trans(f.held, size)));
+            eq_subst_r(λ (k: ℕ) => Came(count, room, empty, live, mine, B, k), size, Room::bring_back_right(room, w.tidy, b, w_k, eq_subst_l(λ (k: ℕ) => k <= how_many_away(room.pages), size, all), w.begin, Eq::trans(f.held, size)));
         have left: NoPlace(elsewhere(empty), elsewhere(after), B, k) :=
-            eq_subst_r(NoPlace(elsewhere(empty), elsewhere(after), B), size, M.left(empty.mover, b, w_k, eq_subst_l(λ(k: ℕ) => 1 <= k, size, whole_some(n.toNat(), f.large)), Eq::trans(came.outside.here, Eq::trans(f.held, Eq::symm(size)))));
+            eq_subst_r(NoPlace(elsewhere(empty), elsewhere(after), B), size, M.left(empty.mover, b, w_k, eq_subst_l(λ (k: ℕ) => 1 <= k, size, whole_some(n.toNat(), f.large)), Eq::trans(came.outside.here, Eq::trans(f.held, Eq::symm(size)))));
         have begin: elsewhere(after).begin = elsewhere(room).begin :=
             Eq::trans(left.besides.begin, came.outside.besides.begin);
         have held: (∀ x: ℕ, ¬(x = B) → elsewhere(after).held(x) = elsewhere(room).held(x)) :=
@@ -723,7 +723,7 @@ namespace Whole<M: Moves, count: u64>({ room: Room<M, count> }, { live, mine, fa
                 far2: with (far, B, None),
                 whole: Whole {
                     tidy: came.tidy,
-                    begin: eq_subst_l(λ(e: ℕ) => 512 * count.toNat() <= e, begin, w.begin),
+                    begin: eq_subst_l(λ (e: ℕ) => 512 * count.toNat() <= e, begin, w.begin),
                     total: total_less(left.all, M.same(room.mover, empty.mover, sizes), w.total, came.away),
                     near: λ x none => match eq_dec(x, B) {
                         Inl(is) => Eq::trans(cong(elsewhere(after).held, _, _, is), left.now),
@@ -772,7 +772,7 @@ namespace Whole<M: Moves, count: u64>({ room: Room<M, count> }, { live, mine, fa
             if low: b < 512 * count {
                 match had {
                     Inl(there) =>
-                        false_elim(in_heap(eq_subst_r(λ(m: ℕ) => b.toNat() < m, fits, low), w.begin, w.far(b.toNat(), n, there).behind)),
+                        false_elim(in_heap(eq_subst_r(λ (m: ℕ) => b.toNat() < m, fits, low), w.begin, w.far(b.toNat(), n, there).behind)),
                     Inr(here) => w.gave_run(b, n, large, here.left, here.right),
                 }
             } else {

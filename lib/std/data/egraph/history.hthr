@@ -11,7 +11,7 @@ theorem eg_history_suffix<Op, R>(
     g, b: EGraph<Op, R>, es: List<EEdge<R>>,
     h: b.edges = g.edges ++ es,
 ): eg_suffix_edges(g, b) = es {
-    cong(λ(xs: List<EEdge<R>>) => xs.drop(g.edges.len()), b.edges, g.edges ++ es, h).trans(window_drop_prefix(g.edges, es))
+    cong(λ (xs: List<EEdge<R>>) => xs.drop(g.edges.len()), b.edges, g.edges ++ es, h).trans(window_drop_prefix(g.edges, es))
 }
 
 theorem eg_history_extend<Op, R>(

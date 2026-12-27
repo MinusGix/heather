@@ -457,9 +457,9 @@ namespace Native {
     {
         match w {
             w8 =>
-                from32_8(a, _).trans(map_eq(λ(x: Bits(32)) => x.resize(8), _, _, alu_same(k, _, _, h)).trans(alu_low8(k, _, _, h).trans(cong_args(λ x y => arith_of(k, x, y), again8(a), again8(b))))),
+                from32_8(a, _).trans(map_eq(λ (x: Bits(32)) => x.resize(8), _, _, alu_same(k, _, _, h)).trans(alu_low8(k, _, _, h).trans(cong_args(λ x y => arith_of(k, x, y), again8(a), again8(b))))),
             w16 =>
-                from32_16(a, _).trans(map_eq(λ(x: Bits(32)) => x.resize(16), _, _, alu_same(k, _, _, h)).trans(alu_low16(k, _, _, h).trans(cong_args(λ x y => arith_of(k, x, y), again16(a), again16(b))))),
+                from32_16(a, _).trans(map_eq(λ (x: Bits(32)) => x.resize(16), _, _, alu_same(k, _, _, h)).trans(alu_low16(k, _, _, h).trans(cong_args(λ x y => arith_of(k, x, y), again16(a), again16(b))))),
             w32 => over32(a, _).trans(alu_same(k, _, _, h)),
             w64 => alu_same(k, _, _, h),
         }
@@ -469,9 +469,9 @@ namespace Native {
         low_part(w, put_over(work_size(w), a, Act::low(work_size(w), a).complement())) = low_part(w, a).complement()
     {
         match w {
-            w8 => from32_8(a, _).trans(flip_low8(_).trans(map_eq(λ(x: Bits(8)) => x.complement(), _, _, again8(a)))),
+            w8 => from32_8(a, _).trans(flip_low8(_).trans(map_eq(λ (x: Bits(8)) => x.complement(), _, _, again8(a)))),
             w16 =>
-                from32_16(a, _).trans(flip_low16(_).trans(map_eq(λ(x: Bits(16)) => x.complement(), _, _, again16(a)))),
+                from32_16(a, _).trans(flip_low16(_).trans(map_eq(λ (x: Bits(16)) => x.complement(), _, _, again16(a)))),
             w32 => over32(a, _),
             w64 => Refl(),
         }
@@ -481,8 +481,8 @@ namespace Native {
         low_part(w, put_over(work_size(w), a, UnaryOp::apply(Act::low(work_size(w), a), UnaryOp::neg))) = low_part(w, a).neg()
     {
         match w {
-            w8 => from32_8(a, _).trans(negate_low8(_).trans(map_eq(λ(x: Bits(8)) => x.neg(), _, _, again8(a)))),
-            w16 => from32_16(a, _).trans(negate_low16(_).trans(map_eq(λ(x: Bits(16)) => x.neg(), _, _, again16(a)))),
+            w8 => from32_8(a, _).trans(negate_low8(_).trans(map_eq(λ (x: Bits(8)) => x.neg(), _, _, again8(a)))),
+            w16 => from32_16(a, _).trans(negate_low16(_).trans(map_eq(λ (x: Bits(16)) => x.neg(), _, _, again16(a)))),
             w32 => over32(a, _),
             w64 => Refl(),
         }
@@ -493,7 +493,7 @@ namespace Native {
     // The low part of a product only depends on the low parts.
     theorem mul_low(n, m: ℕ, fits: n <= m, a, b: BitVec(m)): a.mul(b).resize(n) = a.resize(n).mul(b.resize(n)) {
         let below := pow_two_pos(n);
-        BitVec::resize_residue(n, m, fits, a.mul(b), _, mul(a.toNat(), b.toNat()), _, BitVec::toNat_mul_mod(a, b), Refl(), BitVec::toNat_mul_mod(_, _).trans(cong_args(λ(x: ℕ) (y: ℕ) => mod(mul(x, y), pow(2, n)), BitVec::toNat_ofNat_mod(n, _), BitVec::toNat_ofNat_mod(n, _)).trans(mul_mod(_, _, pow(2, n), below).symm)))
+        BitVec::resize_residue(n, m, fits, a.mul(b), _, mul(a.toNat(), b.toNat()), _, BitVec::toNat_mul_mod(a, b), Refl(), BitVec::toNat_mul_mod(_, _).trans(cong_args(λ (x: ℕ) (y: ℕ) => mod(mul(x, y), pow(2, n)), BitVec::toNat_ofNat_mod(n, _), BitVec::toNat_ofNat_mod(n, _)).trans(mul_mod(_, _, pow(2, n), below).symm)))
     }
 
     theorem signed_back32(x: Bits(32)): Bits::sext(64, x).resize(32) = x { by bv_decide }
@@ -501,11 +501,11 @@ namespace Native {
     theorem signed_back64(x: Bits(64)): Bits::sext(128, x).resize(64) = x { by bv_decide }
 
     theorem product32(x, y: Bits(32)): product_low(Size::b32, x, y) = x.mul(y) {
-        mul_low(32, 64, le_of_leb(32, 64, Refl()), _, _).trans(cong_args(λ(x: Bits(32)) (y: Bits(32)) => x.mul(y), signed_back32(x), signed_back32(y)))
+        mul_low(32, 64, le_of_leb(32, 64, Refl()), _, _).trans(cong_args(λ (x: Bits(32)) (y: Bits(32)) => x.mul(y), signed_back32(x), signed_back32(y)))
     }
 
     theorem product64(x, y: Bits(64)): product_low(Size::b64, x, y) = x.mul(y) {
-        mul_low(64, 128, le_of_leb(64, 128, Refl()), _, _).trans(cong_args(λ(x: Bits(64)) (y: Bits(64)) => x.mul(y), signed_back64(x), signed_back64(y)))
+        mul_low(64, 128, le_of_leb(64, 128, Refl()), _, _).trans(cong_args(λ (x: Bits(64)) (y: Bits(64)) => x.mul(y), signed_back64(x), signed_back64(y)))
     }
 
     theorem times_right(w: Width, a, b: Bits(64)):
@@ -513,9 +513,9 @@ namespace Native {
     {
         match w {
             w8 =>
-                from32_8(a, _).trans(map_eq(λ(x: Bits(32)) => x.resize(8), _, _, product32(_, _)).trans(mul_low(8, 32, le_of_leb(8, 32, Refl()), _, _).trans(cong_args(λ(x: Bits(8)) (y: Bits(8)) => x.mul(y), again8(a), again8(b))))),
+                from32_8(a, _).trans(map_eq(λ (x: Bits(32)) => x.resize(8), _, _, product32(_, _)).trans(mul_low(8, 32, le_of_leb(8, 32, Refl()), _, _).trans(cong_args(λ (x: Bits(8)) (y: Bits(8)) => x.mul(y), again8(a), again8(b))))),
             w16 =>
-                from32_16(a, _).trans(map_eq(λ(x: Bits(32)) => x.resize(16), _, _, product32(_, _)).trans(mul_low(16, 32, le_of_leb(16, 32, Refl()), _, _).trans(cong_args(λ(x: Bits(16)) (y: Bits(16)) => x.mul(y), again16(a), again16(b))))),
+                from32_16(a, _).trans(map_eq(λ (x: Bits(32)) => x.resize(16), _, _, product32(_, _)).trans(mul_low(16, 32, le_of_leb(16, 32, Refl()), _, _).trans(cong_args(λ (x: Bits(16)) (y: Bits(16)) => x.mul(y), again16(a), again16(b))))),
             w32 => over32(a, _).trans(product32(_, _)),
             w64 => product64(_, _),
         }
@@ -552,7 +552,7 @@ namespace Native {
     }
 
     theorem same_number(n, m: ℕ, fits: n <= m, x: BitVec(n), y: BitVec(m), h: x.resize(m) = y): x.toNat() = y.toNat() {
-        Eq::trans(BitVec::resize_toNat(n, m, fits, x), map_eq(λ(y: BitVec(m)) => y.toNat(), _, _, h))
+        Eq::trans(BitVec::resize_toNat(n, m, fits, x), map_eq(λ (y: BitVec(m)) => y.toNat(), _, _, h))
     }
 
     // The processor takes the count from the low bits, and a count that is allowed
@@ -580,10 +580,10 @@ namespace Native {
 
     // The model rotates by `c % n`, and takes at most `n` for each of the two shifts.
     theorem rotated({ n: ℕ }, a: Bits(n), c: ℕ, h: c < n): ShiftOp::apply(a, c, ShiftOp::ror) = a.rotr(c) {
-        let turned := λ(k: ℕ) (m: ℕ) => a.shift_right(k).bor(a.shift_left(m));
+        let turned := λ (k: ℕ) (m: ℕ) => a.shift_right(k).bor(a.shift_left(m));
         have few: min(c, n) = c := min_eq_l(c, n, less_le(c, n, h));
         have rest: min(sub(n, c), n) = sub(n, c) := min_eq_l(_, _, (by omega: sub(n, c) <= n));
-        map_eq(λ(c: ℕ) => turned(min(c, n), min(sub(n, c), n)), _, _, mod_of_lt(c, n, h)).trans(cong_args(turned, few, rest))
+        map_eq(λ (c: ℕ) => turned(min(c, n), min(sub(n, c), n)), _, _, mod_of_lt(c, n, h)).trans(cong_args(turned, few, rest))
     }
 
     theorem shift_same({ n: ℕ }, k: Shift, a: Bits(n), c: ℕ, h: c < n):
@@ -591,9 +591,9 @@ namespace Native {
     {
         have few: min(c, n) = c := min_eq_l(c, n, less_le(c, n, h));
         match k {
-            left => map_eq(λ(c: ℕ) => a.shift_left(c), _, _, map_eq(λ(c: ℕ) => min(c, n), _, _, few).trans(few)),
-            right => map_eq(λ(c: ℕ) => a.shift_right(c), _, _, few),
-            signed_right => map_eq(λ(c: ℕ) => a.arithmetic_shift_right(c), _, _, few),
+            left => map_eq(λ (c: ℕ) => a.shift_left(c), _, _, map_eq(λ (c: ℕ) => min(c, n), _, _, few).trans(few)),
+            right => map_eq(λ (c: ℕ) => a.shift_right(c), _, _, few),
+            signed_right => map_eq(λ (c: ℕ) => a.arithmetic_shift_right(c), _, _, few),
             rotate_right => rotated(a, c, h),
         }
     }
@@ -621,13 +621,13 @@ namespace Native {
     {
         match w {
             w8 =>
-                over8(a, _).trans(map_eq(λ(c: ℕ) => ShiftOp::apply(Act::low(Size::b8, a), c, shift_op(k)), _, _, count_right(Width::w8, b, h)).trans(shift_same(k, _, _, in_word_below(Width::w8, _, h)).trans(shifted_of(k, _, _)))),
+                over8(a, _).trans(map_eq(λ (c: ℕ) => ShiftOp::apply(Act::low(Size::b8, a), c, shift_op(k)), _, _, count_right(Width::w8, b, h)).trans(shift_same(k, _, _, in_word_below(Width::w8, _, h)).trans(shifted_of(k, _, _)))),
             w16 =>
-                over16(a, _).trans(map_eq(λ(c: ℕ) => ShiftOp::apply(Act::low(Size::b16, a), c, shift_op(k)), _, _, count_right(Width::w16, b, h)).trans(shift_same(k, _, _, in_word_below(Width::w16, _, h)).trans(shifted_of(k, _, _)))),
+                over16(a, _).trans(map_eq(λ (c: ℕ) => ShiftOp::apply(Act::low(Size::b16, a), c, shift_op(k)), _, _, count_right(Width::w16, b, h)).trans(shift_same(k, _, _, in_word_below(Width::w16, _, h)).trans(shifted_of(k, _, _)))),
             w32 =>
-                over32(a, _).trans(map_eq(λ(c: ℕ) => ShiftOp::apply(Act::low(Size::b32, a), c, shift_op(k)), _, _, count_right(Width::w32, b, h)).trans(shift_same(k, _, _, in_word_below(Width::w32, _, h)).trans(shifted_of(k, _, _)))),
+                over32(a, _).trans(map_eq(λ (c: ℕ) => ShiftOp::apply(Act::low(Size::b32, a), c, shift_op(k)), _, _, count_right(Width::w32, b, h)).trans(shift_same(k, _, _, in_word_below(Width::w32, _, h)).trans(shifted_of(k, _, _)))),
             w64 =>
-                map_eq(λ(c: ℕ) => ShiftOp::apply(a, c, shift_op(k)), _, _, count_right(Width::w64, b, h)).trans(shift_same(k, _, _, in_word_below(Width::w64, _, h)).trans(shifted_of(k, _, _))),
+                map_eq(λ (c: ℕ) => ShiftOp::apply(a, c, shift_op(k)), _, _, count_right(Width::w64, b, h)).trans(shift_same(k, _, _, in_word_below(Width::w64, _, h)).trans(shifted_of(k, _, _))),
         }
     }
 
@@ -656,7 +656,7 @@ namespace Native {
         h: narrower(v, w) = false,
     ): low_part(w, x) = low_part(v, x).resize(bits(w)) {
         have fits: bits(w) <= bits(v) := below_as_le(_, _, h);
-        low_resize(w, x).trans(map_eq(λ(y: BitVec(bits(v))) => y.resize(bits(w)), _, _, low_resize(v, x)).trans(BitVec::resize_narrowed(bits(w), bits(v), fits, x)).symm)
+        low_resize(w, x).trans(map_eq(λ (y: BitVec(bits(v))) => y.resize(bits(w)), _, _, low_resize(v, x)).trans(BitVec::resize_narrowed(bits(w), bits(v), fits, x)).symm)
     }
 
     theorem wider8_16(x: Bits(64)):
@@ -962,7 +962,7 @@ namespace Native {
     theorem times_number(k: ℕ, x: Bits(64)):
         BitVec::mul(BitVec::ofNat(k), x) = BitVec::ofNat(mul(k, BitVec::toNat(x)))
     {
-        BitVec::ofNat_mul(64, k, BitVec::toNat(x)).trans(map_eq(λ(y: Bits(64)) => BitVec::mul(BitVec::ofNat(k), y), _, _, BitVec::ofNat_toNat(x)))
+        BitVec::ofNat_mul(64, k, BitVec::toNat(x)).trans(map_eq(λ (y: Bits(64)) => BitVec::mul(BitVec::ofNat(k), y), _, _, BitVec::ofNat_toNat(x)))
     }
 
     theorem scaled_is(w: Width, x: Bits(64)):
@@ -970,7 +970,7 @@ namespace Native {
     {
         match w {
             w8 =>
-                map_eq(λ(k: ℕ) => BitVec::ofNat(k), 1 * BitVec::toNat(x), BitVec::toNat(x), by omega).trans(BitVec::ofNat_toNat(x)),
+                map_eq(λ (k: ℕ) => BitVec::ofNat(k), 1 * BitVec::toNat(x), BitVec::toNat(x), by omega).trans(BitVec::ofNat_toNat(x)),
             w16 => twice(x).trans(times_number(2, x)),
             w32 => four_times(x).trans(times_number(4, x)),
             w64 => eight_times(x).trans(times_number(8, x)),

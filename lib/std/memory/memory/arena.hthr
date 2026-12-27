@@ -66,7 +66,7 @@ namespace Arena({ all: u64 }) {
     fn set_word(self: &mut Arena(all), b, i, x: u64) {
         if low: b + i < all {
             let there := in_arena(low, self.room);
-            self := Arena::mk(put_at(self.words, (b + i).toNat(), x, there), self.next, eq_subst_l(λ(n: ℕ) => all.toNat() <= n, length_replace(_, _, _), self.room), self.low, self.small);
+            self := Arena::mk(put_at(self.words, (b + i).toNat(), x, there), self.next, eq_subst_l(λ (n: ℕ) => all.toNat() <= n, length_replace(_, _, _), self.room), self.low, self.small);
         }
     }
 
@@ -223,8 +223,9 @@ theorem Rows::changed(
             Inl(new) => {
                 have now: vs = put_at(ws, i, x, low) := Option::some_inj(_, _, new.right);
                 rw(new.left, now, same_len);
-                have inside: i < words.part(b, ws.len()).len() := eq_subst_r(λ(ws: List<u64>) => i < ws.len(), is, low);
-                ⟨up, Eq::trans(List::part_put(words, b, ws.len(), i, k, x, by omega, inside, at, there), cong(λ(ys: List<u64>) => ys.replace(i, x), _, _, is))⟩
+                have inside: i < words.part(b, ws.len()).len() :=
+                    eq_subst_r(λ (ws: List<u64>) => i < ws.len(), is, low);
+                ⟨up, Eq::trans(List::part_put(words, b, ws.len(), i, k, x, by omega, inside, at, there), cong(λ (ys: List<u64>) => ys.replace(i, x), _, _, is))⟩
             },
             Inr(old) => {
                 have ⟨low2, is2⟩ := r.held(c, vs, old.right);
@@ -347,7 +348,7 @@ instance({ all: u64 }) Remembers<Arena(all)> {
         have ⟨up, is⟩ := t.rows.held(b.toNat(), ws, had);
         have ⟨inside, sum⟩ := h.place(up, low);
         have here: ws.get(i.toNat()) = h.words.get((b + i).toNat()) :=
-            Eq::trans(cong(λ(ys: List<u64>) => ys.get(i.toNat()), _, _, is), Eq::trans(List::nth_start(_, _, _, low), Eq::trans(List::nth_from(_, _, _), cong(λ(k: ℕ) => h.words.get(k), _, _, sum))));
+            Eq::trans(cong(λ (ys: List<u64>) => ys.get(i.toNat()), _, _, is), Eq::trans(List::nth_start(_, _, _, low), Eq::trans(List::nth_from(_, _, _), cong(λ (k: ℕ) => h.words.get(k), _, _, sum))));
         rw(here, Arena::word);
         if on: b + i < all { at_nth(h.words, (b + i).toNat(), _) } else { false_elim(on(inside)) }
     },
@@ -363,7 +364,7 @@ instance({ all: u64 }) Remembers<Arena(all)> {
         have next := h.low;
         have fits: inside(b, n, all) := inside_yes(by omega);
         rw(Arena::see, fits);
-        cong(f, _, _, Eq::trans(List::part_part(h.words, b.toNat(), n.toNat(), ws.len(), less), cong(λ(ys: List<u64>) => ys.take(n.toNat()), _, _, is)))
+        cong(f, _, _, Eq::trans(List::part_part(h.words, b.toNat(), n.toNat(), ws.len(), less), cong(λ (ys: List<u64>) => ys.take(n.toNat()), _, _, is)))
     },
     nothing := λ h b R f => {
         rw(Arena::see);

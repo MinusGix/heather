@@ -64,9 +64,9 @@ namespace Digits {
         match (ds, i) {
             ([], _) => Refl(),
             ([d, ..ds], 0) =>
-                Path::then(Path::along(λ(z: ℕ) => z % d.fst, std::num::nat::div_one(d.snd + d.fst * pack(ds))), low(d.fst, d.snd, pack(ds), ok.fst)),
+                Path::then(Path::along(λ (z: ℕ) => z % d.fst, std::num::nat::div_one(d.snd + d.fst * pack(ds))), low(d.fst, d.snd, pack(ds), ok.fst)),
             ([d, ..ds], i + 1) =>
-                Path::then(Path::along(λ(z: ℕ) => z % values(ds, i), Path::then(Path::back(Native::div_div_eq_div_mul(pack([d, ..ds]), d.fst, unit(ds, i))), Path::along(λ(z: ℕ) => z / unit(ds, i), rest(d.fst, d.snd, pack(ds), ok.fst)))), reads(ds, i, ok.snd)),
+                Path::then(Path::along(λ (z: ℕ) => z % values(ds, i), Path::then(Path::back(Native::div_div_eq_div_mul(pack([d, ..ds]), d.fst, unit(ds, i))), Path::along(λ (z: ℕ) => z / unit(ds, i), rest(d.fst, d.snd, pack(ds), ok.fst)))), reads(ds, i, ok.snd)),
         }
     }
 
@@ -107,7 +107,7 @@ namespace Digits {
                 let q := flip(ds).pack();
                 let ih := flips(ds, ok.snd);
                 have one: v + u + 1 = w := flip_one(w, v, ok.fst);
-                (Path::then(flip_sum(w, v, u, p, q), Path::then(Path::along(λ(z: ℕ) => z + w * (p + q), one), Path::then(flip_out(w, p, q), Path::along(λ(z: ℕ) => w * z, ih.fst)))), (flip_fit(w, v, ok.fst), ih.snd))
+                (Path::then(flip_sum(w, v, u, p, q), Path::then(Path::along(λ (z: ℕ) => z + w * (p + q), one), Path::then(flip_out(w, p, q), Path::along(λ (z: ℕ) => w * z, ih.fst)))), (flip_fit(w, v, ok.fst), ih.snd))
             },
         }
     }

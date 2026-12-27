@@ -12,7 +12,7 @@ namespace LetterPairs {
         there: i.toNat() + gap.toNat() + 64 <= xs.len(),
         small: i.toNat() + gap.toNat() < 2 ^ 64,
     ) → Lanes<Bool, 64> {
-        Lanes::both(λ(a, b: Bool) => a && b, Lanes::each(f, Lanes::load(xs, i.toNat(), 64, by omega)), Lanes::each(g, Lanes::load(xs, (i + gap).toNat(), 64, by omega)))
+        Lanes::both(λ (a, b: Bool) => a && b, Lanes::each(f, Lanes::load(xs, i.toNat(), 64, by omega)), Lanes::each(g, Lanes::load(xs, (i + gap).toNat(), 64, by omega)))
     }
 
     // Goes over the blocks without such a place.
@@ -53,11 +53,11 @@ namespace LetterPairs {
         have place: (i + gap).toNat() + j = i.toNat() + j + gap.toNat() := by omega;
         rw(place.symm) in two;
         have all: ∀ p: i.toNat() + 64 <= xs.len(), ∀ q: (i + gap).toNat() + 64 <= xs.len(),
-            Lanes::both(λ(a, b: Bool) => a && b, Lanes::each(f, Lanes::load(xs, i.toNat(), 64, p)), Lanes::each(g, Lanes::load(xs, (i + gap).toNat(), 64, q))).items.get(j) = Some(true) := λ p q => {
+            Lanes::both(λ (a, b: Bool) => a && b, Lanes::each(f, Lanes::load(xs, i.toNat(), 64, p)), Lanes::each(g, Lanes::load(xs, (i + gap).toNat(), 64, q))).items.get(j) = Some(true) := λ p q => {
                 have start := Lanes::nth_load(xs, i.toNat(), 64, p, j, less).trans(one);
                 have stop := Lanes::nth_load(xs, (i + gap).toNat(), 64, q, j, less).trans(two);
                 have both :=
-                    nth_pairwise(λ(a, b: Bool) => a && b, _, _, j, nth_map_some(_, f, j, _, start), nth_map_some(_, g, j, _, stop));
+                    nth_pairwise(λ (a, b: Bool) => a && b, _, _, j, nth_map_some(_, f, j, _, start), nth_map_some(_, g, j, _, stop));
                 rw(fx, gy) in both;
                 both
             };
@@ -92,7 +92,7 @@ namespace LetterPairs {
         xs: List<u8>, n: u64, f, g: u8 → Bool, gap, from: u64, fits: n.toNat() <= xs.len(),
     ): from.toNat() <= skip(xs, n, f, g, gap, from, fits).toNat() {
         rw(skip);
-        apply Loop::repeat_rule(skip::loop(xs, n, f, g, gap, from, fits), Refl(), λ(i: u64) => from.toNat() <= i.toNat(), λ(i: u64) => from.toNat() <= i.toNat(), start = le_refl(_), done = λ i _ h => h);
+        apply Loop::repeat_rule(skip::loop(xs, n, f, g, gap, from, fits), Refl(), λ (i: u64) => from.toNat() <= i.toNat(), λ (i: u64) => from.toNat() <= i.toNat(), start = le_refl(_), done = λ i _ h => h);
         ?keeps := λ i more h => {
             have there: i.toNat() + gap.toNat() + 64 <= n.toNat() :=
                 Condition::yes(Nat::le_decide, Condition::also_left(_, _, more));
@@ -108,7 +108,7 @@ namespace LetterPairs {
         shows: Shows(xs, f, g, gap.toNat(), k),
     ): skip(xs, n, f, g, gap, from, fits).toNat() <= k {
         rw(skip);
-        apply Loop::repeat_rule(skip::loop(xs, n, f, g, gap, from, fits), Refl(), λ(i: u64) => i.toNat() <= k, λ(i: u64) => i.toNat() <= k, start = on, done = λ i _ h => h);
+        apply Loop::repeat_rule(skip::loop(xs, n, f, g, gap, from, fits), Refl(), λ (i: u64) => i.toNat() <= k, λ (i: u64) => i.toNat() <= k, start = on, done = λ i _ h => h);
         ?keeps := λ i more so_far => {
             have there: i.toNat() + gap.toNat() + 64 <= n.toNat() :=
                 Condition::yes(Nat::le_decide, Condition::also_left(_, _, more));

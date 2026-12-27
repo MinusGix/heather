@@ -165,15 +165,13 @@ namespace VmxGuest {
     }
 }
 
-namespace VmxGuest {
-    namespace Operation {
-        fn position(x: VmxGuest::Operation) → ℕ {
-            match x {
-                basic => 0,
-                numeric => 1,
-                enter => 2,
-                other => 3,
-            }
+namespace VmxGuest::Operation {
+    fn position(x: VmxGuest::Operation) → ℕ {
+        match x {
+            basic => 0,
+            numeric => 1,
+            enter => 2,
+            other => 3,
         }
     }
 }

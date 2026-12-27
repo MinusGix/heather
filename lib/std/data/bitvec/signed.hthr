@@ -3,17 +3,17 @@ import self::bits;
 
 // Reduce the exact carry and borrow equations modulo the word size.
 theorem bv_reduce_weight(z, p, k: ℕ, h: 0 < p): mod(z + mul(p, k), p) = mod(z, p) {
-    nchain(nunder(λ(w: ℕ) => mod(z + w, p), mul_comm(p, k)), add_mul_mod(z, p, k, h))
+    nchain(nunder(λ (w: ℕ) => mod(z + w, p), mul_comm(p, k)), add_mul_mod(z, p, k, h))
 }
 
 theorem bv_reduce_one(z, p: ℕ, h: 0 < p): mod(z + p, p) = mod(z, p) {
-    nchain(nunder(λ(w: ℕ) => mod(z + w, p), nflip(mul_left_one(p))), add_mul_mod(z, p, 1, h))
+    nchain(nunder(λ (w: ℕ) => mod(z + w, p), nflip(mul_left_one(p))), add_mul_mod(z, p, 1, h))
 }
 
 theorem bv_pos(z, p: ℕ, h: z < p): 0 < p { by omega }
 
 theorem bv_add_eq(z, p, k, x: ℕ, h: z < p, g: z + mul(p, k) = x + 0): z = mod(x, p) {
-    nchain(nflip(mod_of_lt(z, p, h)), nchain(nflip(bv_reduce_weight(z, p, k, bv_pos(z, p, h))), nunder(λ(v: ℕ) => mod(v, p), nchain(g, plus_zero_right(x)))))
+    nchain(nflip(mod_of_lt(z, p, h)), nchain(nflip(bv_reduce_weight(z, p, k, bv_pos(z, p, h))), nunder(λ (v: ℕ) => mod(v, p), nchain(g, plus_zero_right(x)))))
 }
 
 theorem bv_sub_step(z, x, y, p, w, d: ℕ, a: z + y + 0 = x + w, b: d + y = x + p): z + p = d + w { by omega }
@@ -22,7 +22,7 @@ theorem bv_sub_eq(z, p, k, x, y: ℕ, h: z < p, g: z + y + 0 = x + mul(p, k), b:
     let d := sub(x + p, y);
     let pos := bv_pos(z, p, h);
     let e := sub_add_cancel(y, x + p, le_trans(y, p, x + p, le_of_lt(y, p, b), le_add_r(x, p)));
-    nchain(nflip(mod_of_lt(z, p, h)), nchain(nflip(bv_reduce_one(z, p, pos)), nchain(nunder(λ(v: ℕ) => mod(v, p), bv_sub_step(z, x, y, p, mul(p, k), d, g, e)), bv_reduce_weight(d, p, k, pos))))
+    nchain(nflip(mod_of_lt(z, p, h)), nchain(nflip(bv_reduce_one(z, p, pos)), nchain(nunder(λ (v: ℕ) => mod(v, p), bv_sub_step(z, x, y, p, mul(p, k), d, g, e)), bv_reduce_weight(d, p, k, pos))))
 }
 
 fn bv_diff(x, p, y: ℕ) → ℕ { sub(x + p, y) }
@@ -88,14 +88,14 @@ namespace BitVec {
     }
 
     theorem sign_cons(k: ℕ, x: BitVec(Succ(Succ(k)))): x.sign_bit() = x.tail_bits().sign_bit() {
-        map_eq(λ(v: BitVec(Succ(Succ(k)))) => v.sign_bit(), x, BCons(Succ(k), x.head_bit(), x.tail_bits()), cons_head_tail(x))
+        map_eq(λ (v: BitVec(Succ(Succ(k)))) => v.sign_bit(), x, BCons(Succ(k), x.head_bit(), x.tail_bits()), cons_head_tail(x))
     }
 
     theorem sign_single(x: BitVec(1)): x.sign_bit() = leb(1, x.toNat()) {
         let b := x.head_bit();
         let t := x.tail_bits();
-        let e := nchain(read_cons(0, x), nunder(λ(z: ℕ) => z + z + of_bit(b), read_nil(t)));
-        let r := map_eq(λ(v: BitVec(1)) => v.sign_bit(), BCons(0, b, t), x, cons_head_tail(x));
+        let e := nchain(read_cons(0, x), nunder(λ (z: ℕ) => z + z + of_bit(b), read_nil(t)));
+        let r := map_eq(λ (v: BitVec(1)) => v.sign_bit(), BCons(0, b, t), x, cons_head_tail(x));
         Eq::trans(r, bv_single_sign(b).trans(map_eq(leb(1), of_bit(b), x.toNat(), nflip(e))))
     }
 
@@ -127,11 +127,11 @@ namespace BitVec {
     }
 
     theorem toInt_eq_of_sign_false(n: ℕ, x: BitVec(n), h: x.sign_bit() = false): x.toInt() = OfNat(x.toNat()) {
-        map_eq(λ(b: Bool) => select(b, subNatNat(x.toNat(), bv_limit(n)), OfNat(x.toNat())), x.sign_bit(), false, h)
+        map_eq(λ (b: Bool) => select(b, subNatNat(x.toNat(), bv_limit(n)), OfNat(x.toNat())), x.sign_bit(), false, h)
     }
 
     theorem toInt_eq_of_sign_true(n: ℕ, x: BitVec(n), h: x.sign_bit()): x.toInt() = subNatNat(x.toNat(), bv_limit(n)) {
-        map_eq(λ(b: Bool) => select(b, subNatNat(x.toNat(), bv_limit(n)), OfNat(x.toNat())), x.sign_bit(), true, h)
+        map_eq(λ (b: Bool) => select(b, subNatNat(x.toNat(), bv_limit(n)), OfNat(x.toNat())), x.sign_bit(), true, h)
     }
 
     theorem reflects_signed_lt({ n: ℕ }, x, y: BitVec(n)): NatReflects::<x.signed_lt(y)>(x.signed_lt_bit(y)) {
@@ -142,8 +142,8 @@ namespace BitVec {
 // For a set sign bit the magnitude is p - x, strictly between 0 and p.
 theorem bv_sub_negative(x, p: ℕ): x < p → subNatNat(x, p) = negOfNat(sub(p, x)) {
     match p {
-        0 => λ(h: x < 0) => false_elim(nat_succ_not_le_zero(x, h)),
-        k + 1 => λ(h: x < Succ(k)) => ofNat_sub_of_le(x, Succ(k), le_of_lt(x, Succ(k), h)),
+        0 => λ (h: x < 0) => false_elim(nat_succ_not_le_zero(x, h)),
+        k + 1 => λ (h: x < Succ(k)) => ofNat_sub_of_le(x, Succ(k), le_of_lt(x, Succ(k), h)),
     }
 }
 
@@ -158,7 +158,7 @@ theorem bv_difference_pos(x, p: ℕ, hi: x < p): 0 < sub(p, x) {
 }
 
 theorem bv_negate_formula(z, x, d, p: ℕ, h: z = 0, e: d = sub(p, x), hi: x < p): mod(bv_diff(z, p, d), p) = x {
-    nchain(nunder(λ(v: ℕ) => mod(v, p), nchain(cong_args(sub, nunder(λ(t: ℕ) => t + p, h), e), sub_sub_self(p, x, le_of_lt(x, p, hi)))), mod_of_lt(x, p, hi))
+    nchain(nunder(λ (v: ℕ) => mod(v, p), nchain(cong_args(sub, nunder(λ (t: ℕ) => t + p, h), e), sub_sub_self(p, x, le_of_lt(x, p, hi)))), mod_of_lt(x, p, hi))
 }
 
 fn bv_magnitude(x, p: ℕ) → ℕ { sub(p, x) }
@@ -166,8 +166,8 @@ fn bv_magnitude(x, p: ℕ) → ℕ { sub(p, x) }
 namespace BitVec {
     theorem ofInt_negative(n, d: ℕ): 0 < d → ofInt(negOfNat(d), n := n) = ofNat(d, n := n).neg() {
         match d {
-            0 => λ(h: 0 < 0) => false_elim(nat_succ_not_le_zero(0, h)),
-            j + 1 => λ(h: 0 < Succ(j)) => Refl(),
+            0 => λ (h: 0 < 0) => false_elim(nat_succ_not_le_zero(0, h)),
+            j + 1 => λ (h: 0 < Succ(j)) => Refl(),
         }
     }
 
@@ -184,21 +184,21 @@ namespace BitVec {
         let v := ofInt(negOfNat(d), n := n);
         let e := toNat_ofNat(n, d, bv_difference_limit(a, p, lo, hi));
         let r := nchain(toNat_sub_mod(z, b), bv_negate_formula(z.toNat(), a, b.toNat(), p, toNat_zero(n), e, hi));
-        map_eq(λ(i: Int) => ofInt(i, n := n), subNatNat(a, p), negOfNat(d), bv_sub_negative(a, p, hi)).trans(ofInt_negative(n, d, bv_difference_pos(a, p, hi)).trans(toNat_inj(b.neg(), x, r)))
+        map_eq(λ (i: Int) => ofInt(i, n := n), subNatNat(a, p), negOfNat(d), bv_sub_negative(a, p, hi)).trans(ofInt_negative(n, d, bv_difference_pos(a, p, hi)).trans(toNat_inj(b.neg(), x, r)))
     }
 
     theorem ofInt_toInt(k: ℕ, x: BitVec(Succ(k))): ofInt(x.toInt(), n := Succ(k)) = x {
         let p := bv_limit(Succ(k));
         let u := ofInt(x.toInt(), n := Succ(k));
-        let f := λ(i: Int) => ofInt(i, n := Succ(k));
-        Bool::branch::<(u = x)>(x.sign_bit(), λ(h: x.sign_bit()) => map_eq(f, x.toInt(), subNatNat(x.toNat(), p), toInt_eq_of_sign_true(Succ(k), x, h)).trans(ofInt_negative_word(Succ(k), x, le_trans(1, bv_limit(k), x.toNat(), pow_two_pos(k), half_le_toNat_of_sign_true(k, x, h)))), λ(h: x.sign_bit() = false) => map_eq(f, x.toInt(), OfNat(x.toNat()), toInt_eq_of_sign_false(Succ(k), x, h)).trans(ofNat_toNat(x)), x.sign_bit(), Refl())
+        let f := λ (i: Int) => ofInt(i, n := Succ(k));
+        Bool::branch::<(u = x)>(x.sign_bit(), λ (h: x.sign_bit()) => map_eq(f, x.toInt(), subNatNat(x.toNat(), p), toInt_eq_of_sign_true(Succ(k), x, h)).trans(ofInt_negative_word(Succ(k), x, le_trans(1, bv_limit(k), x.toNat(), pow_two_pos(k), half_le_toNat_of_sign_true(k, x, h)))), λ (h: x.sign_bit() = false) => map_eq(f, x.toInt(), OfNat(x.toNat()), toInt_eq_of_sign_false(Succ(k), x, h)).trans(ofNat_toNat(x)), x.sign_bit(), Refl())
     }
 
     theorem toInt_inj(n: ℕ, { a, b: BitVec(n) }): a.toInt() = b.toInt() → a = b {
         match n {
-            0 => λ(h: a.toInt() = b.toInt()) => zero_width(a).trans(rebuild_eq(b)),
-            k + 1 => λ(h: a.toInt() = b.toInt()) => {
-                let f := λ(i: Int) => ofInt(i, n := Succ(k));
+            0 => λ (h: a.toInt() = b.toInt()) => zero_width(a).trans(rebuild_eq(b)),
+            k + 1 => λ (h: a.toInt() = b.toInt()) => {
+                let f := λ (i: Int) => ofInt(i, n := Succ(k));
                 Eq::trans(ofInt_toInt(k, a), map_eq(f, a.toInt(), b.toInt(), h).trans(ofInt_toInt(k, b)))
             },
         }
@@ -209,8 +209,8 @@ namespace BitVec {
 theorem word_not_lt(a, b: Int, t: Bool): NatReflects::<iLt(b, a)>(t) → NatReflects::<iLe(a, b)>(! t) {
     match t {
         true =>
-            λ(r: NatReflects::<iLt(b, a)>(true)) => negative::<iLe(a, b)>(λ(p: iLe(a, b)) => not_lt_of_ge(a, b, p, r.yes(Refl()))),
-        false => λ(r: NatReflects::<iLt(b, a)>(false)) => positive::<iLe(a, b)>(ile_of_not_lt(b, a, r.no(Refl()))),
+            λ (r: NatReflects::<iLt(b, a)>(true)) => negative::<iLe(a, b)>(λ (p: iLe(a, b)) => not_lt_of_ge(a, b, p, r.yes(Refl()))),
+        false => λ (r: NatReflects::<iLt(b, a)>(false)) => positive::<iLe(a, b)>(ile_of_not_lt(b, a, r.no(Refl()))),
     }
 }
 

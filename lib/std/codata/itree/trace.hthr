@@ -20,7 +20,7 @@ import std::core::logic;
 import std::num::nat;
 import self::core;
 
-theorem tree_trans<A>({ x, y, z: A }, p: x = y, q: y = z): x = z { J(λ(a: A, e: y = a) => x = a, p, q) }
+theorem tree_trans<A>({ x, y, z: A }, p: x = y, q: y = z): x = z { J(λ (a: A, e: y = a) => x = a, p, q) }
 
 // ---------------------------------------------------------------------------
 // Traces
@@ -135,7 +135,7 @@ theorem IsTrace::of_cut<R>(E: Events, t: ITree<R>(E), tr: Trace<R>(E)): IsCutTra
         Ret(_) => λ never => false_elim(never),
         Tau(s) with (rec) => λ cut => rec(tr, cut),
         Vis(c, k) with (rec) =>
-            λ(cut: AnsweredTrace<R>(E, c, tr, λ a rest => IsCutTrace(E, k(a), rest))) => Answered(cut.a, cut.rest, cut.at, rec(cut.a)(cut.rest, cut.sub)),
+            λ (cut: AnsweredTrace<R>(E, c, tr, λ a rest => IsCutTrace(E, k(a), rest))) => Answered(cut.a, cut.rest, cut.at, rec(cut.a)(cut.rest, cut.sub)),
         Cut => λ at => Ended(at),
     }
 }
@@ -387,7 +387,7 @@ theorem ITree::refuses_of_below<R>(
 // …and refusing where nothing stops is growing.
 theorem ITree::below_of_refuses<R>(
     E: Events, t: ITree<R>(E), u: ITree<R>(E),
-    h: ITree::Refuses(E, λ(_: R) => Empty, t, u),
+    h: ITree::Refuses(E, λ (_: R) => Empty, t, u),
 ): ITree::Below(E, t, u) {
     match t generalizing (u, h) {
         Ret(_) => match h {
@@ -395,11 +395,11 @@ theorem ITree::below_of_refuses<R>(
             Inr(e) => e,
         },
         Tau(s) with (rec) => {
-            let g: SameTau<R>(E, u, λ v => ITree::Refuses(E, λ(_: R) => Empty, s, v)) := h;
+            let g: SameTau<R>(E, u, λ v => ITree::Refuses(E, λ (_: R) => Empty, s, v)) := h;
             SameTau::mk(g.t, g.at, rec(g.t, g.sub))
         },
         Vis(c, k) with (rec) => {
-            let g: SameVis<R>(E, c, u, λ a v => ITree::Refuses(E, λ(_: R) => Empty, k(a), v)) := h;
+            let g: SameVis<R>(E, c, u, λ a v => ITree::Refuses(E, λ (_: R) => Empty, k(a), v)) := h;
             SameVis::mk(g.k, g.at, λ a => rec(a, g.k(a), g.sub(a)))
         },
         Cut => Triv,
@@ -718,7 +718,7 @@ theorem IsTrace::ret_unique<R>(E: Events, t: ITree<R>(E), r: R, s: R):
         Ret(x) => λ a b => tree_trans(tree_flip(RetTrace::returns(E, x, r, a)), RetTrace::returns(E, x, s, b)),
         Tau(u) with (rec) => λ h1 h2 => rec(h1, h2),
         Vis(c, k) => λ a h2 => false_elim(VisTrace::never_returns(E, c, r, λ x rest => IsTrace(E, k(x), rest), a)),
-        Cut => λ(w: CutTrace<R>(E, TRet(r))) h2 => match w {
+        Cut => λ (w: CutTrace<R>(E, TRet(r))) h2 => match w {
             Ended(e) => false_elim(tree_subst(e, λ tr _ => Trace::is_ret(E, tr), Triv)),
         },
     }
@@ -910,7 +910,7 @@ theorem IsTrace::split_bind<A, B>(E: Events, t: ITree<A>(E), h: A → ITree<B>(E
             };
             out
         },
-        Vis(c, k0) with (rec) => λ(it: VisTrace<B>(E, c, tr, λ a rest => IsTrace(E, ITree::bind(E, k0(a), h), rest))) => match it {
+        Vis(c, k0) with (rec) => λ (it: VisTrace<B>(E, c, tr, λ a rest => IsTrace(E, ITree::bind(E, k0(a), h), rest))) => match it {
             Prefix(e) => @BindInside(A, B, E, Vis(c, k0), h, tr, TEnd, Prefix(Refl()), λ n => n, e),
             TracePending(e) => @BindInside(A, B, E, Vis(c, k0), h, tr, TCall(c), TracePending(Refl()), λ n => n, e),
             Answered(a, rest, e, sub) => {
@@ -925,7 +925,7 @@ theorem IsTrace::split_bind<A, B>(E: Events, t: ITree<A>(E), h: A → ITree<B>(E
             },
         },
         Cut =>
-            λ(it: CutTrace<B>(E, tr)) => @BindInside(A, B, E, Cut, h, tr, TEnd, Ended(Refl()), λ n => n, CutTrace::ended(E, tr, it)),
+            λ (it: CutTrace<B>(E, tr)) => @BindInside(A, B, E, Cut, h, tr, TEnd, Ended(Refl()), λ n => n, CutTrace::ended(E, tr, it)),
     }
 }
 

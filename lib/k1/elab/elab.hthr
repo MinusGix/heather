@@ -32,14 +32,14 @@ fn lower_let(
         }) {
             None => None,
             Some(t) => {
-                let target := goal.map(λ(u: Expr) => shift(u, 1, 0));
+                let target := goal.map(λ (u: Expr) => shift(u, 1, 0));
                 match go(extend_scope(s, n, t), body, target) {
                     None => None,
                     Some(b) => {
                         let x := subst(b, v);
                         match goal {
                             Some(u) => Some(block_term(t, v, u, x)),
-                            None => term_type(env, s, x).map(λ(u: Expr) => block_term(t, v, u, x)),
+                            None => term_type(env, s, x).map(λ (u: Expr) => block_term(t, v, u, x)),
                         }
                     },
                 }
@@ -81,7 +81,7 @@ fn explicit_arg(env: ElabEnv, s: LocalScope, f, a: STerm, go: TermStep) → Opti
         _ => go(s, f, None),
     }) {
         None => None,
-        Some(g) => go(s, a, None).map(λ(x: Expr) => App(g, x)),
+        Some(g) => go(s, a, None).map(λ (x: Expr) => App(g, x)),
     }
 }
 
@@ -107,7 +107,7 @@ fn elab_at(env: ElabEnv, fuel: ℕ, s: LocalScope, e: STerm, goal: Option<Expr>)
             },
             SNullary(f) => go(s, f, goal),
             SLam(n, SEnd, b) => match goal.map(whnf(env.globals, 12)) {
-                Some(Pi(t, u)) => go(extend_scope(s, n, t), b, Some(u)).map(λ(x: Expr) => Lam(t, x)),
+                Some(Pi(t, u)) => go(extend_scope(s, n, t), b, Some(u)).map(λ (x: Expr) => Lam(t, x)),
                 _ => None,
             },
             SLam(n, a, b) => elab_binder(s, n, a, b, goal.map(whnf(env.globals, 12)), true, go),

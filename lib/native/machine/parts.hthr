@@ -72,7 +72,7 @@ namespace Native {
         }
     }
 
-    theorem some_same<A>(x, y: A, h: Some(x) = Some(y)): x = y { map_eq(λ(o: Option<A>) => if_there(o, x), _, _, h) }
+    theorem some_same<A>(x, y: A, h: Some(x) = Some(y)): x = y { map_eq(λ (o: Option<A>) => if_there(o, x), _, _, h) }
 
     theorem moved_part(
         name: ℕ, a, b: List<Ty>, u, w: Ways, p: Option<a = b>, q: Option<u = w>, c: Native::Code(u, Table::of_list(a)),
@@ -84,7 +84,7 @@ namespace Native {
             Some(p) => match q {
                 None => false_elim(none_is_some(_, h)),
                 Some(q) =>
-                    J(λ(b: List<Ty>) (p: a = b) => (d: Native::Code(w, Table::of_list(b))) → moved(a, b, u, w, Some(p), Some(q), c) = Some(d) → Part::mk(Routine::mk(name, a, u), c) = Part::mk(Routine::mk(name, b, w), d), J(λ(w: Ways) (q: u = w) => (d: Native::Code(w, Table::of_list(a))) → moved(a, a, u, w, Some(Refl()), Some(q), c) = Some(d) → Part::mk(Routine::mk(name, a, u), c) = Part::mk(Routine::mk(name, a, w), d), λ d h => map_eq(λ(o: Option<Native::Code(u, Table::of_list(a))>) => Part::mk(Routine::mk(name, a, u), if_there(o, c)), _, _, h), q), p)(d, h),
+                    J(λ (b: List<Ty>) (p: a = b) => (d: Native::Code(w, Table::of_list(b))) → moved(a, b, u, w, Some(p), Some(q), c) = Some(d) → Part::mk(Routine::mk(name, a, u), c) = Part::mk(Routine::mk(name, b, w), d), J(λ (w: Ways) (q: u = w) => (d: Native::Code(w, Table::of_list(a))) → moved(a, a, u, w, Some(Refl()), Some(q), c) = Some(d) → Part::mk(Routine::mk(name, a, u), c) = Part::mk(Routine::mk(name, a, w), d), λ d h => map_eq(λ (o: Option<Native::Code(u, Table::of_list(a))>) => Part::mk(Routine::mk(name, a, u), if_there(o, c)), _, _, h), q), p)(d, h),
             },
         }
     }
@@ -104,7 +104,7 @@ namespace Native {
                         }) = Some(c) → Part::mk(Routine::mk(name, a, u), code) = Part::mk(Routine::mk(name', b, w), c)) := λ z => match z {
                             false => λ _ h => false_elim(none_is_some(_, h)),
                             true =>
-                                λ p h => eq_subst_r(λ(n: ℕ) => Part::mk(Routine::mk(name, a, u), code) = Part::mk(Routine::mk(n, b, w), c), same_sound(name, name', p), moved_part(name, a, b, u, w, _, _, code, c, h)),
+                                λ p h => eq_subst_r(λ (n: ℕ) => Part::mk(Routine::mk(name, a, u), code) = Part::mk(Routine::mk(n, b, w), c), same_sound(name, name', p), moved_part(name, a, b, u, w, _, _, code, c, h)),
                         };
                         by_name(_, Refl(), h)
                     },
@@ -125,7 +125,7 @@ namespace Native {
                     Some(_) => 0,
                 }) = Some(Part::mk(f, c))) := λ o => match o {
                     None => λ _ h => ih(h),
-                    Some(d) => λ p h => map_eq(λ(x: Part) => Some(x), _, _, the_code_is(x, f, c, p.trans(h))),
+                    Some(d) => λ p h => map_eq(λ (x: Part) => Some(x), _, _, the_code_is(x, f, c, p.trans(h))),
                 };
                 by_code(_, Refl(), h)
             },
@@ -173,7 +173,7 @@ namespace Native {
         found: program_of(parts)(e.inside()) = Some(c),
     ): callees(parts)(f) = callees(parts)(e.inside()) {
         have mine: callees(parts)(f) = calls_behind(parts, entrance_of(f)) := map_eq(
-            λ(o: Option<Native::Code(f.ways, Table::of_list(f.params))>) => match o {
+            λ (o: Option<Native::Code(f.ways, Table::of_list(f.params))>) => match o {
                 None => calls_behind(parts, entrance_of(f)),
                 Some(c) => calls_in(c),
             },
@@ -182,7 +182,7 @@ namespace Native {
             none,
         );
         have here: calls_behind(parts, Some(e)) = calls_in(c) := map_eq(
-            λ(o: Option<Native::Code(e.inside().ways, Table::of_list(e.inside().params))>) => match o {
+            λ (o: Option<Native::Code(e.inside().ways, Table::of_list(e.inside().params))>) => match o {
                 None => [],
                 Some(c) => calls_in(c),
             },
@@ -191,7 +191,7 @@ namespace Native {
             found,
         );
         have there: callees(parts)(e.inside()) = calls_in(c) := map_eq(
-            λ(o: Option<Native::Code(e.inside().ways, Table::of_list(e.inside().params))>) => match o {
+            λ (o: Option<Native::Code(e.inside().ways, Table::of_list(e.inside().params))>) => match o {
                 None => calls_behind(parts, entrance_of(e.inside())),
                 Some(c) => calls_in(c),
             },
@@ -259,14 +259,14 @@ namespace Native {
     theorem most_right(fs: List<Routine>, room: Routine → ℕ, f: Routine, h: Member(f, fs)): room(f) <= most(fs, room) {
         match h {
             Member::head(fs) => match bool_dec(leb(most(fs, room), room(f))) {
-                Inl(p) => eq_subst_l(λ(b: Bool) => room(f) <= way(b, room(f), most(fs, room)), p, le_refl(room(f))),
+                Inl(p) => eq_subst_l(λ (b: Bool) => room(f) <= way(b, room(f), most(fs, room)), p, le_refl(room(f))),
                 Inr(p) =>
-                    eq_subst_l(λ(b: Bool) => room(f) <= way(b, room(f), most(fs, room)), p, le_of_not_le(_, _, λ e => impossible_ft(Eq::trans(p, leb_true(_, _, e))))),
+                    eq_subst_l(λ (b: Bool) => room(f) <= way(b, room(f), most(fs, room)), p, le_of_not_le(_, _, λ e => impossible_ft(Eq::trans(p, leb_true(_, _, e))))),
             },
             Member::tail(g, fs, _) with (ih) => match bool_dec(leb(most(fs, room), room(g))) {
                 Inl(p) =>
-                    eq_subst_l(λ(b: Bool) => room(f) <= way(b, room(g), most(fs, room)), p, le_trans(_, _, _, ih, le_of_leb(_, _, p))),
-                Inr(p) => eq_subst_l(λ(b: Bool) => room(f) <= way(b, room(g), most(fs, room)), p, ih),
+                    eq_subst_l(λ (b: Bool) => room(f) <= way(b, room(g), most(fs, room)), p, le_trans(_, _, _, ih, le_of_leb(_, _, p))),
+                Inr(p) => eq_subst_l(λ (b: Bool) => room(f) <= way(b, room(g), most(fs, room)), p, ih),
             },
         }
     }
@@ -310,9 +310,9 @@ namespace Native {
     theorem way_grows(a, b, c, d: ℕ, h: a <= c, g: b <= d): way(leb(b, a), a, b) <= way(leb(d, c), c, d) {
         have both: (c <= way(leb(d, c), c, d)) × (d <= way(leb(d, c), c, d)) := match bool_dec(leb(d, c)) {
             Inl(p) =>
-                eq_subst_l(λ(b: Bool) => (c <= way(b, c, d)) × (d <= way(b, c, d)), p, (le_refl(c), le_of_leb(_, _, p))),
+                eq_subst_l(λ (b: Bool) => (c <= way(b, c, d)) × (d <= way(b, c, d)), p, (le_refl(c), le_of_leb(_, _, p))),
             Inr(p) =>
-                eq_subst_l(λ(b: Bool) => (c <= way(b, c, d)) × (d <= way(b, c, d)), p, (le_of_not_le(_, _, λ e => impossible_ft(Eq::trans(p, leb_true(_, _, e)))), le_refl(d))),
+                eq_subst_l(λ (b: Bool) => (c <= way(b, c, d)) × (d <= way(b, c, d)), p, (le_of_not_le(_, _, λ e => impossible_ft(Eq::trans(p, leb_true(_, _, e)))), le_refl(d))),
         };
         way_most(_, leb(b, a), le_trans(_, _, _, h, both.fst), le_trans(_, _, _, g, both.snd))
     }

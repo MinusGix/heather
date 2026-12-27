@@ -198,5 +198,5 @@ fn Ex86Follows<π>(
     h: List<Agent<π> × MemEvent>,
 ) → Sort {
     let seen := List::filterMap(λ x => Option::map(λ e => (x.fst, e), MemEvent::within(shared, x.snd)), h);
-    (s: Ex86<π>, owed: Agent<π> → List<MemEvent>) → Trails(s, shared, initial, owed) → Sigma(λ(k: List<Agent<π> × MemEvent>) => Sigma(λ(last: Ex86<π>) => Sigma(λ(late: Agent<π> → List<MemEvent>) => Trace<_, _, _>(Ex86::ex86Memory(p), s, k, last) × Trails(last, shared, final, late) × ((i: Agent<π>) → Ex86::eventsOf(i, k) ++ late(i) = owed(i) ++ Ex86::eventsOf(i, seen)) × (List::filter(λ x => x.snd.immediate(), k) = List::filter(λ x => x.snd.immediate(), seen)))))
+    (s: Ex86<π>, owed: Agent<π> → List<MemEvent>) → Trails(s, shared, initial, owed) → Sigma(λ (k: List<Agent<π> × MemEvent>) => Sigma(λ (last: Ex86<π>) => Sigma(λ (late: Agent<π> → List<MemEvent>) => Trace<_, _, _>(Ex86::ex86Memory(p), s, k, last) × Trails(last, shared, final, late) × ((i: Agent<π>) → Ex86::eventsOf(i, k) ++ late(i) = owed(i) ++ Ex86::eventsOf(i, seen)) × (List::filter(λ x => x.snd.immediate(), k) = List::filter(λ x => x.snd.immediate(), seen)))))
 }

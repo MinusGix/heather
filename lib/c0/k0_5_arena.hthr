@@ -361,7 +361,7 @@ fn lowerWhile(s: Slot, body: Lower, p: Prog, n: ℕ) → Compiled {
 
 fn lowerCmd(c: Cmd) → Lower {
     match c {
-        CNop => λ(p: Prog, n: ℕ) => Compiled::mk(p, n),
+        CNop => λ (p: Prog, n: ℕ) => Compiled::mk(p, n),
         CSeq(a, b) with (l, r) => lowerSeq(l, r),
         CIfNz(s, a, b) with (l, r) => lowerIf(s, l, r),
         CWhileNz(s, a) with (body) => lowerWhile(s, body),
@@ -523,14 +523,14 @@ fn KeepsFills(f: Lower) → Sort { ∀ p: Prog, ∀ n: ℕ, noFills(f(p, n).prog
 theorem joinBool({ a, b, c: Bool }, h: a = b, k: b = c): a = c { by rw(h, k) }
 
 theorem seqFills(a, b: Lower, x: KeepsFills(a), y: KeepsFills(b)): KeepsFills(lowerSeq(a, b)) {
-    λ(p: Prog, n: ℕ) => {
+    λ (p: Prog, n: ℕ) => {
         let r := a(p, n);
         joinBool(y(r.prog, r.next_lbl), x(p, n))
     }
 }
 
 theorem ifFills(s: Slot, a, b: Lower, x: KeepsFills(a), y: KeepsFills(b)): KeepsFills(lowerIf(s, a, b)) {
-    λ(p: Prog, n: ℕ) => {
+    λ (p: Prog, n: ℕ) => {
         let q := Emit(p, None, BranchZero(s, n));
         let r := a(q, Succ(Succ(n)));
         let t := Emit(Emit(r.prog, None, JumpLabel(Succ(n))), Some(n), Mark);
@@ -539,32 +539,32 @@ theorem ifFills(s: Slot, a, b: Lower, x: KeepsFills(a), y: KeepsFills(b)): Keeps
 }
 
 theorem loopFills(s: Slot, a: Lower, x: KeepsFills(a)): KeepsFills(lowerWhile(s, a)) {
-    λ(p: Prog, n: ℕ) => x(Emit(Emit(p, Some(n), Mark), None, BranchZero(s, Succ(n))), Succ(Succ(n)))
+    λ (p: Prog, n: ℕ) => x(Emit(Emit(p, Some(n), Mark), None, BranchZero(s, Succ(n))), Succ(Succ(n)))
 }
 
 theorem lowerCmdFills(c: Cmd): KeepsFills(lowerCmd(c)) {
     match c {
-        CNop => λ(p: Prog, n: ℕ) => Refl(),
+        CNop => λ (p: Prog, n: ℕ) => Refl(),
         CSeq(a, b) with (l, r) => seqFills(lowerCmd(a), lowerCmd(b), l, r),
         CIfNz(s, a, b) with (l, r) => ifFills(s, lowerCmd(a), lowerCmd(b), l, r),
         CWhileNz(s, a) with (body) => loopFills(s, lowerCmd(a), body),
-        CStmt(x) => λ(p: Prog, n: ℕ) => Refl(),
-        CShiftImm(d, o, x, i) => λ(p: Prog, n: ℕ) => Refl(),
-        CShift(d, o, x, y) => λ(p: Prog, n: ℕ) => Refl(),
-        CLoad(d, b) => λ(p: Prog, n: ℕ) => Refl(),
-        CLoadByte(d, b) => λ(p: Prog, n: ℕ) => Refl(),
-        CIndexedLoad(d, b, i) => λ(p: Prog, n: ℕ) => Refl(),
-        CStore(b, x) => λ(p: Prog, n: ℕ) => Refl(),
-        CStoreByte(b, x) => λ(p: Prog, n: ℕ) => Refl(),
+        CStmt(x) => λ (p: Prog, n: ℕ) => Refl(),
+        CShiftImm(d, o, x, i) => λ (p: Prog, n: ℕ) => Refl(),
+        CShift(d, o, x, y) => λ (p: Prog, n: ℕ) => Refl(),
+        CLoad(d, b) => λ (p: Prog, n: ℕ) => Refl(),
+        CLoadByte(d, b) => λ (p: Prog, n: ℕ) => Refl(),
+        CIndexedLoad(d, b, i) => λ (p: Prog, n: ℕ) => Refl(),
+        CStore(b, x) => λ (p: Prog, n: ℕ) => Refl(),
+        CStoreByte(b, x) => λ (p: Prog, n: ℕ) => Refl(),
     }
 }
 
 theorem lowerFrameFills(c: FCmd): KeepsFills(lowerFrame(c)) {
     match c {
         FBase(b) => lowerCmdFills(b),
-        FSpill(s, k) => λ(p: Prog, n: ℕ) => Refl(),
-        FReload(s, k) => λ(p: Prog, n: ℕ) => Refl(),
-        FCall(t) => λ(p: Prog, n: ℕ) => Refl(),
+        FSpill(s, k) => λ (p: Prog, n: ℕ) => Refl(),
+        FReload(s, k) => λ (p: Prog, n: ℕ) => Refl(),
+        FCall(t) => λ (p: Prog, n: ℕ) => Refl(),
         FSeq(a, b) with (l, r) => seqFills(lowerFrame(a), lowerFrame(b), l, r),
         FIfNz(s, a, b) with (l, r) => ifFills(s, lowerFrame(a), lowerFrame(b), l, r),
         FWhileNz(s, a) with (body) => loopFills(s, lowerFrame(a), body),
@@ -608,7 +608,7 @@ theorem spanIf(x, y, p, q, t: ℕ, h: q = x + (9 + p), g: t = y + (0 + (5 + q)))
 theorem spanLoop(x, p, q: ℕ, h: q = x + (9 + (0 + p))): 0 + (5 + q) = (14 + x) + p { omega() }
 
 theorem seqBytes(a, b: Lower, x, y: ℕ, l: AddsBytes(a, x), r: AddsBytes(b, y)): AddsBytes(lowerSeq(a, b), x + y) {
-    λ(p: Prog, n: ℕ) => {
+    λ (p: Prog, n: ℕ) => {
         let q := a(p, n);
         spanSeq(x, y, prog_len(p), prog_len(q.prog), prog_len(b(q.prog, q.next_lbl).prog), l(p, n), r(q.prog, q.next_lbl))
     }
@@ -619,7 +619,7 @@ theorem ifBytes(
     l: AddsBytes(a, x),
     r: AddsBytes(b, y),
 ): AddsBytes(lowerIf(s, a, b), 14 + x + y) {
-    λ(p: Prog, n: ℕ) => {
+    λ (p: Prog, n: ℕ) => {
         let q := Emit(p, None, BranchZero(s, n));
         let u := a(q, Succ(Succ(n)));
         let t := Emit(Emit(u.prog, None, JumpLabel(Succ(n))), Some(n), Mark);
@@ -628,7 +628,7 @@ theorem ifBytes(
 }
 
 theorem loopBytes(s: Slot, a: Lower, x: ℕ, l: AddsBytes(a, x)): AddsBytes(lowerWhile(s, a), 14 + x) {
-    λ(p: Prog, n: ℕ) => {
+    λ (p: Prog, n: ℕ) => {
         let q := Emit(Emit(p, Some(n), Mark), None, BranchZero(s, Succ(n)));
         spanLoop(x, prog_len(p), prog_len(a(q, Succ(Succ(n))).prog), l(q, Succ(Succ(n))))
     }
@@ -638,27 +638,27 @@ theorem zeroBytes(n: ℕ): n = 0 + n { ring() }
 
 theorem lowerCmdBytes(c: Cmd): AddsBytes(lowerCmd(c), cmd_len(c)) {
     match c {
-        CNop => λ(p: Prog, n: ℕ) => zeroBytes(prog_len(p)),
+        CNop => λ (p: Prog, n: ℕ) => zeroBytes(prog_len(p)),
         CSeq(a, b) with (l, r) => seqBytes(lowerCmd(a), lowerCmd(b), cmd_len(a), cmd_len(b), l, r),
         CIfNz(s, a, b) with (l, r) => ifBytes(s, lowerCmd(a), lowerCmd(b), cmd_len(a), cmd_len(b), l, r),
         CWhileNz(s, a) with (body) => loopBytes(s, lowerCmd(a), cmd_len(a), body),
-        CStmt(x) => λ(p: Prog, n: ℕ) => Refl(),
-        CShiftImm(d, o, x, i) => λ(p: Prog, n: ℕ) => Refl(),
-        CShift(d, o, x, y) => λ(p: Prog, n: ℕ) => Refl(),
-        CLoad(d, b) => λ(p: Prog, n: ℕ) => Refl(),
-        CLoadByte(d, b) => λ(p: Prog, n: ℕ) => Refl(),
-        CIndexedLoad(d, b, i) => λ(p: Prog, n: ℕ) => Refl(),
-        CStore(b, x) => λ(p: Prog, n: ℕ) => Refl(),
-        CStoreByte(b, x) => λ(p: Prog, n: ℕ) => Refl(),
+        CStmt(x) => λ (p: Prog, n: ℕ) => Refl(),
+        CShiftImm(d, o, x, i) => λ (p: Prog, n: ℕ) => Refl(),
+        CShift(d, o, x, y) => λ (p: Prog, n: ℕ) => Refl(),
+        CLoad(d, b) => λ (p: Prog, n: ℕ) => Refl(),
+        CLoadByte(d, b) => λ (p: Prog, n: ℕ) => Refl(),
+        CIndexedLoad(d, b, i) => λ (p: Prog, n: ℕ) => Refl(),
+        CStore(b, x) => λ (p: Prog, n: ℕ) => Refl(),
+        CStoreByte(b, x) => λ (p: Prog, n: ℕ) => Refl(),
     }
 }
 
 theorem lowerFrameBytes(c: FCmd): AddsBytes(lowerFrame(c), fcmd_len(c)) {
     match c {
         FBase(b) => lowerCmdBytes(b),
-        FSpill(s, k) => λ(p: Prog, n: ℕ) => Refl(),
-        FReload(s, k) => λ(p: Prog, n: ℕ) => Refl(),
-        FCall(t) => λ(p: Prog, n: ℕ) => Refl(),
+        FSpill(s, k) => λ (p: Prog, n: ℕ) => Refl(),
+        FReload(s, k) => λ (p: Prog, n: ℕ) => Refl(),
+        FCall(t) => λ (p: Prog, n: ℕ) => Refl(),
         FSeq(a, b) with (l, r) => seqBytes(lowerFrame(a), lowerFrame(b), fcmd_len(a), fcmd_len(b), l, r),
         FIfNz(s, a, b) with (l, r) => ifBytes(s, lowerFrame(a), lowerFrame(b), fcmd_len(a), fcmd_len(b), l, r),
         FWhileNz(s, a) with (body) => loopBytes(s, lowerFrame(a), fcmd_len(a), body),
@@ -671,7 +671,7 @@ theorem frameBytes(p: Prog, l, n: ℕ, a, b: AsmOp, c: FCmd):
     prog_len(lowerFn(p, l, n, a, b, c).prog) = 1 + (asmWidth(b) + (fcmd_len(c) + (asmWidth(a) + prog_len(p))))
 {
     let h := lowerFrameBytes(c, Emit(p, Some(l), a), n);
-    let f := λ(x: ℕ) => 1 + (asmWidth(b) + x);
+    let f := λ (x: ℕ) => 1 + (asmWidth(b) + x);
     congBytes(f, h)
 }
 
@@ -895,7 +895,7 @@ fn k0_5_arena_fast_bytes → List<ℕ> { arenaEmit(k0_5_arena_prog, []) }
 theorem arenaAppend(a, b, c: List<ℕ>): append(a, append(b, c)) = append(append(a, b), c) {
     match a {
         [] => Refl(),
-        [x, ..xs] with (ih) => cong_fn<List<ℕ>, List<ℕ>>(λ(t: List<ℕ>) => [x, ..t], ih),
+        [x, ..xs] with (ih) => cong_fn<List<ℕ>, List<ℕ>>(λ (t: List<ℕ>) => [x, ..t], ih),
     }
 }
 
@@ -910,7 +910,7 @@ theorem arenaEmitSpec(p: Prog, t: List<ℕ>): arenaEmit(p, t) = append(arenaAsse
 theorem arenaAppendNil(a: List<ℕ>): append(a, []) = a {
     match a {
         [] => Refl(),
-        [x, ..xs] with (ih) => cong_fn<List<ℕ>, List<ℕ>>(λ(t: List<ℕ>) => [x, ..t], ih),
+        [x, ..xs] with (ih) => cong_fn<List<ℕ>, List<ℕ>>(λ (t: List<ℕ>) => [x, ..t], ih),
     }
 }
 
@@ -1066,11 +1066,11 @@ theorem sysvHighReturns<M>(
     step: high.step(fuel, 3, b, HVar(4), sysvEnterState(s), t, v),
     safe: SysvStackPost::<M>(s, t),
     ok: post(v, t.mem),
-): SysvReturns::<M>(sem, compile_hfn_body(3, b, HVar(4)), s, λ(r: Slot → ℕ) => post(r(S0))) {
+): SysvReturns::<M>(sem, compile_hfn_body(3, b, HVar(4)), s, λ (r: Slot → ℕ) => post(r(S0))) {
     let h := high.lower(fuel, 3, b, HVar(4), sysvEnterState(s), t, v, step);
     let eq := h.right;
-    let result: post(t.regs(S0), t.mem) := J(λ(x: ℕ, p: v = x) => post(x, t.mem), ok, eq);
-    sysvBodyReturns(sem, compile_hfn_body(3, b, HVar(4)), s, λ(r: Slot → ℕ) => post(r(S0)), fuel, t, h.left, safe, result, bound)
+    let result: post(t.regs(S0), t.mem) := J(λ (x: ℕ, p: v = x) => post(x, t.mem), ok, eq);
+    sysvBodyReturns(sem, compile_hfn_body(3, b, HVar(4)), s, λ (r: Slot → ℕ) => post(r(S0)), fuel, t, h.left, safe, result, bound)
 }
 
 theorem k0_5_arena_returns<M>(
@@ -1079,7 +1079,7 @@ theorem k0_5_arena_returns<M>(
     step: high.step(fuel, 3, k0_5_arena_hbody, HVar(4), sysvEnterState(s), t, v),
     safe: SysvStackPost::<M>(s, t),
     ok: post(v, t.mem),
-): SysvReturns::<M>(sem, compile_hfn_body(3, k0_5_arena_hbody, HVar(4)), s, λ(r: Slot → ℕ) => post(r(S0))) {
+): SysvReturns::<M>(sem, compile_hfn_body(3, k0_5_arena_hbody, HVar(4)), s, λ (r: Slot → ℕ) => post(r(S0))) {
     sysvHighReturns(k0_5_arena_hbody, k0_5_arena_prog_bound, sem, high, s, fuel, post, t, v, step, safe, ok)
 }
 

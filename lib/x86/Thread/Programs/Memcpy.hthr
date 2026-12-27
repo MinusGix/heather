@@ -75,7 +75,7 @@ namespace Memcpy {
         v: View, base: Linear, { x, y, r8: Bits(64) }, { m: Bytewise }, { f: Flags },
         e: x = y,
     ): head(v, base, x, r8, m, f) = head(v, base, y, r8, m, f) {
-        map_eq(λ(x: Bits(64)) => head(v, base, x, r8, m, f), _, _, e)
+        map_eq(λ (x: Bits(64)) => head(v, base, x, r8, m, f), _, _, e)
     }
 
     // `k` bytes are left, and the ones before are copied.
@@ -108,14 +108,14 @@ namespace Memcpy {
             λ end => {
                 have all: i = n := Bits::counted(i, v.gpr.rdx, within, Compare::equal(bv(i, 64), v.gpr.rdx, end));
                 have memory: (a: Linear) → m(a) = (v.mem.copy(v.gpr.rdi, v.gpr.rsi, n))(a) :=
-                    eq_subst_r(λ(n: ℕ) => (a: Linear) → m(a) = (v.mem.copy(v.gpr.rdi, v.gpr.rsi, n))(a), all, copied);
+                    eq_subst_r(λ (n: ℕ) => (a: Linear) → m(a) = (v.mem.copy(v.gpr.rdi, v.gpr.rsi, n))(a), all, copied);
                 have back: m.word(64, 8, v.gpr.rsp) = v.returnTo() :=
                     Bytewise::same_word(m, v.mem, 64, 8, v.gpr.rsp, λ a at => memory(a).trans(Bytewise::copy_outside(v.mem, v.gpr.rdi, v.gpr.rsi, n, a, g.below(a, at))));
-                (Rights::reading(v.gpr.rsp, 8, g.call.readable), (eq_subst_r(λ(x: Linear) => Lt(x.toNat(), pow(2, 47)), back, g.call.lands), Eventually::Around::left(Done(returned = HasReturned(rip = back, rsp = Refl(), saved = Refl(), kept = Refl(), up = up), result = Refl(), memory = memory))))
+                (Rights::reading(v.gpr.rsp, 8, g.call.readable), (eq_subst_r(λ (x: Linear) => Lt(x.toNat(), pow(2, 47)), back, g.call.lands), Eventually::Around::left(Done(returned = HasReturned(rip = back, rsp = Refl(), saved = Refl(), kept = Refl(), up = up), result = Refl(), memory = memory))))
             },
             λ more => {
                 have inside: Lt(i, n) :=
-                    turns_left(i, k, n, left, λ e => Compare::unequal(bv(i, 64), v.gpr.rdx, more, map_eq(λ(j: ℕ) => bv(j, 64), _, _, e).trans(BitVec::ofNat_toNat(v.gpr.rdx))));
+                    turns_left(i, k, n, left, λ e => Compare::unequal(bv(i, 64), v.gpr.rdx, more, map_eq(λ (j: ℕ) => bv(j, 64), _, _, e).trans(BitVec::ofNat_toNat(v.gpr.rdx))));
                 have byte: m.word(8, 1, from) = v.mem(from) :=
                     Bytewise::one_byte(m, from).trans(copied(from).trans(Bytewise::copy_outside(v.mem, v.gpr.rdi, v.gpr.rsi, i, from, λ in_ => g.apart(from, Range::at(v.gpr.rsi, n, i, inside), lt_of_lt_of_le(_, i, n, in_, within)))));
                 (Rights::reading(from, 1, λ a at => g.reads(a, Range::byte(v.gpr.rsi, n, i, inside, a, at))), (Rights::writing(to, 1, λ a at => g.writes(a, Range::byte(v.gpr.rdi, n, i, inside, a, at))), Eventually::Around::turned(k - 1, turn_down(i, k, n, left, inside), Copied(i = Succ(i), r8 = _, mem = _, flags = _, left = turn_kept(i, k, n, left, inside), copied = λ a => Bytewise::write_same(m, v.mem.copy(v.gpr.rdi, v.gpr.rsi, i), 1, to, Bits::low8(r8, m.word(8, 1, from)).trans(byte), a, copied(a)).trans(Bytewise::copy_next(v.mem, v.gpr.rdi, v.gpr.rsi, i, Bits::small(i, v.gpr.rdx, within), a)), at = head_at(v, base, Bits::count_up(i)), up = up))))

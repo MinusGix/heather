@@ -11,13 +11,13 @@ theorem taylor_tail(
     x: CReal, a, b: Rat, k: ℕ,
     h: (∀ i: ℕ, k <= i → rLe(rsub(x.at(i), a).abs(), b)),
 ): cLe(cabs(csub(x, ofRat(a))), ofRat(b)) {
-    series_eventual_le(cabs(csub(x, ofRat(a))), ofRat(b), k, λ(i: ℕ, hi: k <= i) => h(Succ(i), le_trans(k, i, Succ(i), hi, cnext(i))))
+    series_eventual_le(cabs(csub(x, ofRat(a))), ofRat(b), k, λ (i: ℕ, hi: k <= i) => h(Succ(i), le_trans(k, i, Succ(i), hi, cnext(i))))
 }
 
 theorem series_taylor_remainder(s: Series, k: ℕ, h: s.start <= k):
     cLe(cabs(csub(series_real(s), ofRat(series_sum(s, k)))), ofRat(series_err(s, k)))
 {
-    taylor_tail(series_real(s), series_sum(s, k), series_err(s, k), k, λ(i: ℕ, hi: k <= i) => series_sum_close(s, k, series_index(s, i), h, series_index_le(s, k, i, hi)))
+    taylor_tail(series_real(s), series_sum(s, k), series_err(s, k), k, λ (i: ℕ, hi: k <= i) => series_sum_close(s, k, series_index(s, i), h, series_index_le(s, k, i, hi)))
 }
 
 struct TaylorTail(s: Series, k: ℕ) {
@@ -39,7 +39,7 @@ theorem series_rational_remainder(s: Series, k: ℕ, b: Rat, h: s.start <= k):
 {
     let a := series_sum(s, k);
     let t := rsub(a, b).abs();
-    taylor_tail(series_real(s), b, radd(series_err(s, k), t), k, λ(i: ℕ, hi: k <= i) => {
+    taylor_tail(series_real(s), b, radd(series_err(s, k), t), k, λ (i: ℕ, hi: k <= i) => {
         let v := series_sample(s, i);
         rle_trans(rsub(v, b).abs(), radd(rsub(v, a).abs(), t), radd(series_err(s, k), t), dist_triangle(v, a, b), radd_le_mono_r(rsub(v, a).abs(), series_err(s, k), t, series_sum_close(s, k, series_index(s, i), h, series_index_le(s, k, i, hi))))
     })
@@ -63,13 +63,13 @@ theorem exp_rational_remainder(
 fn taylor_monomial(c: ℕ → Rat, x: Rat, i: ℕ) → Rat { rmul(c(i), npow(x, i)) }
 
 theorem taylor_polynomial_split(f: ℕ → Rat, n, j: ℕ):
-    rSame(rat_sum(j + n, f), radd(rat_sum(n, f), rat_sum(j, λ(i: ℕ) => f(i + n))))
+    rSame(rat_sum(j + n, f), radd(rat_sum(n, f), rat_sum(j, λ (i: ℕ) => f(i + n))))
 {
     let a := rat_sum(n, f);
     match j {
         0 => same_sym(radd(a, rzero()), a, radd_zero(a)),
         k + 1 with (ih) => {
-            let b := rat_sum(k, λ(i: ℕ) => f(i + n));
+            let b := rat_sum(k, λ (i: ℕ) => f(i + n));
             let u := f(k + n);
             same_trans(radd(rat_sum(k + n, f), u), radd(radd(a, b), u), radd(a, radd(b, u)), radd_respects(rat_sum(k + n, f), radd(a, b), u, u, ih, same_refl(u)), radd_assoc(a, b, u))
         },
@@ -78,15 +78,15 @@ theorem taylor_polynomial_split(f: ℕ → Rat, n, j: ℕ):
 
 // A polynomial with j terms beyond degree n has an exact finite tail.
 theorem taylor_polynomial_remainder(c: ℕ → Rat, x: Rat, n, j: ℕ):
-    rLe(rsub(rat_sum(j + Succ(n), taylor_monomial(c, x)), rat_sum(Succ(n), taylor_monomial(c, x))).abs(), rat_sum(j, λ(i: ℕ) => taylor_monomial(c, x, i + Succ(n)).abs()))
+    rLe(rsub(rat_sum(j + Succ(n), taylor_monomial(c, x)), rat_sum(Succ(n), taylor_monomial(c, x))).abs(), rat_sum(j, λ (i: ℕ) => taylor_monomial(c, x, i + Succ(n)).abs()))
 {
     let f := taylor_monomial(c, x);
     let k := Succ(n);
     let a := rat_sum(k, f);
-    let g := λ(i: ℕ) => f(i + k);
+    let g := λ (i: ℕ) => f(i + k);
     let b := rat_sum(j, g);
     let p := rat_sum(j + k, f);
-    le_of_same_of_le(rsub(p, a).abs(), b.abs(), rat_sum(j, λ(i: ℕ) => g(i).abs()), abs_respects(rsub(p, a), b, same_trans(rsub(p, a), rsub(radd(a, b), a), b, rsub_respects(p, radd(a, b), a, a, taylor_polynomial_split(f, k, j), same_refl(a)), add_sub_cancel_l(a, b))), sum_abs_le(j, g))
+    le_of_same_of_le(rsub(p, a).abs(), b.abs(), rat_sum(j, λ (i: ℕ) => g(i).abs()), abs_respects(rsub(p, a), b, same_trans(rsub(p, a), rsub(radd(a, b), a), b, rsub_respects(p, radd(a, b), a, a, taylor_polynomial_split(f, k, j), same_refl(a)), add_sub_cancel_l(a, b))), sum_abs_le(j, g))
 }
 
 // Finite geometric expansion. The identity is valid even outside

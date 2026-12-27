@@ -18,7 +18,7 @@ namespace BitVec {
         match lt_or_ge(0, x.toNat()) {
             Inl(h) => {
                 have small: x.toNat() < bv_limit(n) := toNat_lt_pow(x);
-                Inr(⟨cong_args(λ(a, b: ℕ) => a + b, neg_toNat(x, h), Refl()).trans(sub_add_cancel(_, _, by omega)), h⟩)
+                Inr(⟨cong_args(λ (a, b: ℕ) => a + b, neg_toNat(x, h), Refl()).trans(sub_add_cancel(_, _, by omega)), h⟩)
             },
             Inr(h) => {
                 have z: x.toNat() = 0 := by omega;
@@ -183,7 +183,7 @@ namespace BitVec {
     theorem magnitude_before_sresize({ n: ℕ }, x: BitVec(n), m: ℕ, le: n <= m):
         x.sign_bit().select(x.sresize(m).neg(), x.sresize(m)) = x.magnitude().resize(m)
     {
-        map_eq(λ(s: Bool) => s.select(x.sresize(m).neg(), x.sresize(m)), _, _, sign_bit_sresize(x, m, le).symm).trans(magnitude_sresize(x, m, le))
+        map_eq(λ (s: Bool) => s.select(x.sresize(m).neg(), x.sresize(m)), _, _, sign_bit_sresize(x, m, le).symm).trans(magnitude_sresize(x, m, le))
     }
 
     theorem repeat_bit_tabulate(w: ℕ, s: Bool): repeat_bit(s, n := w) = tabulate(w, λ i => s) {
@@ -205,12 +205,12 @@ namespace BitVec {
     theorem resize_neg_extra(n, k: ℕ, x: BitVec(n + k)): x.neg().resize(n) = x.resize(n).neg() {
         have z: truncate(n, k, zero) = zero(n := n) :=
             resize_truncate(n, k, zero).symm.trans(resize_zero_of_toNat(zero, n, toNat_zero(n + k)));
-        resize_truncate(n, k, x.neg()).trans(truncate_sub(n, k, zero, x).trans(cong_args(λ(a, b: BitVec(n)) => a.sub(b), z, resize_truncate(n, k, x).symm)))
+        resize_truncate(n, k, x.neg()).trans(truncate_sub(n, k, zero, x).trans(cong_args(λ (a, b: BitVec(n)) => a.sub(b), z, resize_truncate(n, k, x).symm)))
     }
 
     // The low bits of a negated word depend only on the low bits of the word.
     theorem resize_neg(n, m: ℕ, fits: n <= m, x: BitVec(m)): x.neg().resize(n) = x.resize(n).neg() {
-        (J(λ(v: ℕ, e: n + bv_extra(m, n) = v) => (y: BitVec(v)) → (y.neg().resize(n) = y.resize(n).neg()), λ y => resize_neg_extra(n, bv_extra(m, n), y), le_add(n, m, fits)))(x)
+        (J(λ (v: ℕ, e: n + bv_extra(m, n) = v) => (y: BitVec(v)) → (y.neg().resize(n) = y.resize(n).neg()), λ y => resize_neg_extra(n, bv_extra(m, n), y), le_add(n, m, fits)))(x)
     }
 
     // Copies of the sign change nothing about the number.
@@ -223,7 +223,7 @@ namespace BitVec {
             widen_bits_toNat(x, m, x.sign_bit(), le);
         match e: x.sign_bit() {
             false =>
-                toInt_eq_of_sign_false(m, y, same_).trans(cong_fn(λ(k: ℕ) => OfNat(k), (by omega: y.toNat() = x.toNat())).trans(toInt_eq_of_sign_false(n, x, e).symm)),
+                toInt_eq_of_sign_false(m, y, same_).trans(cong_fn(λ (k: ℕ) => OfNat(k), (by omega: y.toNat() = x.toNat())).trans(toInt_eq_of_sign_false(n, x, e).symm)),
             true => {
                 have known: y.toNat() + bv_limit(n) = x.toNat() + bv_limit(m) := sizes;
                 toInt_eq_of_sign_true(m, y, same_).trans(bv_sub_negative(_, _, small')).trans(cong_fn(negOfNat, (by omega: std::num::nat::sub(bv_limit(m), y.toNat()) = std::num::nat::sub(bv_limit(n), x.toNat()))).trans(toInt_eq_of_sign_true(n, x, e).trans(bv_sub_negative(_, _, small)).symm))

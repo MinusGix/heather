@@ -85,7 +85,7 @@ namespace Follows {
                     let u := h.fst;
                     let o := x(u)(v);
                     have after: (u': Undefined) → Meets(cx.own, y(r.fst, u')(o.view).needs) :=
-                        λ u' => eq_subst_r(λ(a: α) => Meets(cx.own, y(a, u')(o.view).needs), g.value, each_append(o.needs, _, needs(u, u')).snd);
+                        λ u' => eq_subst_r(λ (a: α) => Meets(cx.own, y(a, u')(o.view).needs), g.value, each_append(o.needs, _, needs(u, u')).snd);
                     Prog::runs_mono(
                         own := cx.own,
                         λ z' s'' m'' i => {
@@ -141,8 +141,8 @@ namespace Follows {
         Follows(cx, b, b, BitOps::setBitTestFlags(bit), λ u => Act::setFlags(Act::bitTested(u.flags, bit)))
     {
         let some := [Flag::pf, Flag::af, Flag::sf, Flag::of];
-        let first := λ(f: Flags) => f.set(bit, Flag::cf);
-        let zero := λ(u: Undefined) => Act::setFlags(λ f => if u.free { f.set(u.flags.zf, Flag::zf) } else { f });
+        let first := λ (f: Flags) => f.set(bit, Flag::cf);
+        let zero := λ (u: Undefined) => Act::setFlags(λ f => if u.free { f.set(u.flags.zf, Flag::zf) } else { f });
         let last := Sem::whenShown(Choice::bitTestFreesZero, Sem::anyBool.bind(λ c => Registers::setFlag(Flag::zf, c)));
         have either: Follows(cx, b, b, last, zero) := λ v => shown(cx := cx, a := b, b := b, Choice::bitTestFreesZero, λ c => Sem::when(c, Sem::anyBool.bind(λ c => Registers::setFlag(Flag::zf, c))), zero, v, λ c => match c {
             true => λ p s m w same clean met => λ n _ => {
@@ -154,14 +154,14 @@ namespace Follows {
         });
         λ v => {
             let v' := v with { flags = first(v.flags) };
-            let goal := λ(u: Undefined) => Act::setFlags(Act::bitTested(u.flags, bit));
-            let middle := λ(u: Undefined) => Act::setFlags(Act::undefined(u.flags, some));
+            let goal := λ (u: Undefined) => Act::setFlags(Act::bitTested(u.flags, bit));
+            let middle := λ (u: Undefined) => Act::setFlags(Act::undefined(u.flags, some));
             let rest := Registers::undefine(ChipResult::bitTest, [Bits::ofBool(1, bit)], some).bind(λ _ => last);
-            let long := λ(u, u': Undefined) => middle(u).bind(λ _ => zero(u'));
-            let reached := λ(u, u': Undefined) => (long(u, u'))(v').view.flags;
+            let long := λ (u, u': Undefined) => middle(u).bind(λ _ => zero(u'));
+            let reached := λ (u, u': Undefined) => (long(u, u'))(v').view.flags;
             have next: From(cx, b, b, v', rest, goal) :=
-                then_any(cx := cx, a := b, b := b, c := b, Registers::undefine(ChipResult::bitTest, [Bits::ofBool(1, bit)], some), λ _ => last, middle, λ _ u => zero(u), goal, v', λ u u' => Undefined(flags = reached(u, u'), free = false), λ u u' => covers(long(u, u')(v'), goal(Undefined(flags = reached(u, u'), free = false))(v'), Refl(), map_eq(λ(f: Flags) => v' with { flags = f }, _, _, tested_flags(u'.free, u.flags, u'.flags, bit, v.flags)), λ met => met), undefine(cx := cx, b := b, ChipResult::bitTest, [Bits::ofBool(1, bit)], some)(v'), λ _ => either);
-            let whole := λ(u: Undefined) => Act::setFlags(first).bind(λ _ => goal(u));
+                then_any(cx := cx, a := b, b := b, c := b, Registers::undefine(ChipResult::bitTest, [Bits::ofBool(1, bit)], some), λ _ => last, middle, λ _ u => zero(u), goal, v', λ u u' => Undefined(flags = reached(u, u'), free = false), λ u u' => covers(long(u, u')(v'), goal(Undefined(flags = reached(u, u'), free = false))(v'), Refl(), map_eq(λ (f: Flags) => v' with { flags = f }, _, _, tested_flags(u'.free, u.flags, u'.flags, bit, v.flags)), λ met => met), undefine(cx := cx, b := b, ChipResult::bitTest, [Bits::ofBool(1, bit)], some)(v'), λ _ => either);
+            let whole := λ (u: Undefined) => Act::setFlags(first).bind(λ _ => goal(u));
             covered_from(cx := cx, a := b, b := b, v, Registers::setFlag(Flag::cf, bit).bind(λ _ => rest), whole, goal, λ u => covers(whole(u)(v), goal(u)(v), Refl(), Refl(), λ met => met), step(cx := cx, a := b, b := b, c := b, Registers::setFlag(Flag::cf, bit), λ _ => rest, Act::setFlags(first), λ _ u => goal(u), v, set_flags(cx := cx, b := b, first)(v), next))
         }
     }

@@ -12,7 +12,7 @@ fn goal_view(i: ℕ) → EngineHead {
 }
 
 fn test_host() → Host {
-    Host::mk(λ(i: ℕ) => choose(same(i, 0), None, Some(i)), goal_view, λ(i: ℕ) => None, λ(i: ℕ) => None, λ(i: ℕ) => None, λ(law: ℕ) => EngineAccepted(law), λ(ls: List<ℕ>, g: ℕ) => EngineAccepted(ls.len()), λ(ls: List<ℕ>) => EngineAccepted(ls.len()))
+    Host::mk(λ (i: ℕ) => choose(same(i, 0), None, Some(i)), goal_view, λ (i: ℕ) => None, λ (i: ℕ) => None, λ (i: ℕ) => None, λ (law: ℕ) => EngineAccepted(law), λ (ls: List<ℕ>, g: ℕ) => EngineAccepted(ls.len()), λ (ls: List<ℕ>) => EngineAccepted(ls.len()))
 }
 
 fn defaults() → List<SimpSet> {
@@ -92,7 +92,7 @@ fn relaxed() → Bool {
     let p := CPoly::mk([], OfNat(1));
     let hs := [HypEntry::mk(CDvd(4, p), [154], [0]), HypEntry::mk(CLe(p), [81], [0])];
     let rows := cs_relax_bv_hyps_go(hs, [0], [0], 0, []);
-    let db := db_of_list(rows.map(λ(r: Row) => r.atom), 0, vacant());
+    let db := db_of_list(rows.map(λ (r: Row) => r.atom), 0, vacant());
     both(same(rows.len(), 1), check_proof(db, PFalseEq(0)))
 }
 
@@ -121,7 +121,7 @@ fn path_found() → Bool {
 }
 
 fn render_model() → Bool {
-    let s := EngineSnapInfo::mk([SnapLocal::mk(0, [120])], λ(i: ℕ) => Local(i), λ(i: ℕ) => []);
+    let s := EngineSnapInfo::mk([SnapLocal::mk(0, [120])], λ (i: ℕ) => Local(i), λ (i: ℕ) => []);
     let x := AtomEntry::mk(0, None, Some(0), 0);
     // "x = -2"
     nat_list_eq(cs_format_model(s, [x], [(0, NegSucc(1))]), [120, 32, 61, 32, 45, 50])
@@ -130,7 +130,7 @@ fn render_model() → Bool {
 // An untrusted native response is checked even on the direct path.
 fn native_test(n: ℕ) → Bool {
     let rows := [Row::mk(0, CLe(CPoly::mk([], OfNat(n))))];
-    let run := λ(v: ℕ, words: List<ℕ>) => choose(same(words.len(), 13), CSUnsat(1, 0, 0, []), CSFallback);
+    let run := λ (v: ℕ, words: List<ℕ>) => choose(same(words.len(), 13), CSUnsat(1, 0, 0, []), CSFallback);
     match cs_try_native(run, 0, rows, 1) {
         None => false,
         Some(p) => true,
@@ -152,9 +152,9 @@ fn engine_distribute() → Bool {
 // The response proposes an equality leaf which the checker validates.
 fn diagnose_wrap() → Bool {
     let hs := [HypEntry::mk(CDvd(4, CPoly::mk([], OfNat(4))), [154], [0])];
-    let s := EngineSnapInfo::mk([], λ(i: ℕ) => EngineGlobal(2, []), λ(i: ℕ) => []);
+    let s := EngineSnapInfo::mk([], λ (i: ℕ) => EngineGlobal(2, []), λ (i: ℕ) => []);
     let k :=
-        Solvers::mk(λ(n: ℕ, ws: List<ℕ>) => CSUnsat(2, 0, 0, []), λ(fuel: ℕ, budget: ℕ, rows: List<Row>, next: ℕ) => Unknown([]));
+        Solvers::mk(λ (n: ℕ, ws: List<ℕ>) => CSUnsat(2, 0, 0, []), λ (fuel: ℕ, budget: ℕ, rows: List<Row>, next: ℕ) => Unknown([]));
     let result := cs_diagnose_sat(k, s, [AtomEntry::mk(0, Some(0), None, 2)], hs, []);
     match result.snd {
         [] => false,
@@ -166,7 +166,7 @@ fn diagnose_wrap() → Bool {
 // Verify that failure retains the first unresolved law and its owning set.
 fn resolution_error() → Bool {
     let h := test_host();
-    let bad := h with { resolve = λ(law: ℕ) => choose(same(law, 18), EngineRefused(1, []), EngineAccepted(law)) };
+    let bad := h with { resolve = λ (law: ℕ) => choose(same(law, 18), EngineRefused(1, []), EngineAccepted(law)) };
     match simp_check(bad, [simp_nat_arith(), simp_list_shape()]) {
         Unresolved(s, l, w) => both(same(s, 5), same(l, 18)),
         EngineRefused(_, _) => false,
@@ -237,7 +237,7 @@ fn fallbackClash() → Bool { fallbackProof(3) }
 fn exhaustedSearch() → Bool { fallbackProof(0) }
 
 fn sharedApplications() → Bool {
-    let host := HGHost::mk(λ(x: ℕ) => HandleRef(x), λ(e: HGExpr) => None);
+    let host := HGHost::mk(λ (x: ℕ) => HandleRef(x), λ (e: HGExpr) => None);
     let ns :=
         [EngineSNode::mk(10, EngineSLocal(2), [], []), EngineSNode::mk(11, EngineSGlobal(7, []), [0], []), EngineSNode::mk(12, EngineSGlobal(7, []), [0], [])];
     let b := build_cc_nodes_go(host, ns, ns, 0, empty_build());
@@ -269,9 +269,9 @@ fn checkGiven(x: Option<HGExpr>) → Bool {
 
 // No host elaboration is needed for a path consisting of given equalities.
 fn givenPath(depth: ℕ) → Bool {
-    let r := hg_refs(λ(i: ℕ) => Some(i));
+    let r := hg_refs(λ (i: ℕ) => Some(i));
     let h :=
-        ReplayHost::mk(λ(i: ℕ) => HandleRef(i), λ(x, y: HGExpr) => false, λ(x: HGExpr) => None, λ(rs: HGRefs, t: ℕ) => None, λ(i: ℕ) => None, λ(i: ℕ, x: HGExpr) => EngineBlank, λ(i: ℕ) => None, λ(i: ℕ) => None, λ(p: HGExpr, i: ℕ) => None, None, λ(i: ℕ) => None, λ(i: ℕ) => None, λ(i, j: ℕ) => None, λ(ws: List<ℕ>) => None);
+        ReplayHost::mk(λ (i: ℕ) => HandleRef(i), λ (x, y: HGExpr) => false, λ (x: HGExpr) => None, λ (rs: HGRefs, t: ℕ) => None, λ (i: ℕ) => None, λ (i: ℕ, x: HGExpr) => EngineBlank, λ (i: ℕ) => None, λ (i: ℕ) => None, λ (p: HGExpr, i: ℕ) => None, None, λ (i: ℕ) => None, λ (i: ℕ) => None, λ (i, j: ℕ) => None, λ (ws: List<ℕ>) => None);
     let edges := [ProofEdge::mk(0, 1, 1, 0, 0, 0), ProofEdge::mk(2, 1, 1, 1, 0, 0)];
     let g := CCGraph::mk([], [], [HGEq::mk(0, 1, Some(7)), HGEq::mk(2, 1, Some(8))], [], [], [], []);
     checkGiven(replay_eq(h, r, [], g, edges, 0, 2, depth))
@@ -283,7 +283,7 @@ fn noReplayDepth() → Bool { givenPath(0) }
 
 fn scanSpines() → Bool {
     let h :=
-        OpHost::mk(λ(i: ℕ) => Some(SpineView::mk(7, [i, 2])), λ(i: ℕ) => Some([([65], 11)]), plus, same, λ(xs: List<ℕ>, a, b: ℕ) => None);
+        OpHost::mk(λ (i: ℕ) => Some(SpineView::mk(7, [i, 2])), λ (i: ℕ) => Some([([65], 11)]), plus, same, λ (xs: List<ℕ>, a, b: ℕ) => None);
     let x := EngineSNode::mk(4, EngineSOpaque, [], []);
     let y := EngineSNode::mk(5, EngineSOpaque, [], []);
     let b := scan_opaque_apps_go(h, [x, x, y], 0, ScanOps::mk([], [], [], [], []));

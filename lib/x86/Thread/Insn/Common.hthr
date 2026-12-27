@@ -63,7 +63,7 @@ namespace Follows {
     ): From(cx, a, c, v, Sem::regs.bind(λ r => code(r.flags)), λ u => Act::flags.bind(λ f => y(f, u))) {
         let whole := Sem::regs.bind(λ r => code(r.flags));
         have plain: From(cx, a, c, v, whole, y(v.flags)) :=
-            λ p s m w same clean => eq_subst_r(λ(f: Flags) => Attains(cx, c, v, y(v.flags), code(f, cx.env, p), s, m), w.regs.flags, next(p, s, m, w, same, clean));
+            λ p s m w same clean => eq_subst_r(λ (f: Flags) => Attains(cx, c, v, y(v.flags), code(f, cx.env, p), s, m), w.regs.flags, next(p, s, m, w, same, clean));
         covered_from(cx := cx, a := a, b := c, v, whole, y(v.flags), λ u => Act::flags.bind(λ f => y(f, u)), λ u => covers(y(v.flags, u)(v), Act::flags.bind(λ f => y(f, u))(v), Refl(), Refl(), λ met => met), plain)
     }
 

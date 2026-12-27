@@ -23,7 +23,7 @@ fn SavedWords<M>(data: ByteReadAccess<M>, m: M, base: BitVec(64), g: Gprs, rs: L
 theorem Loan::stable_saved<M>(
     { fetch: X86FetchAccess<M> }, { model: ByteReadAccess<M> }, s: Stack<M>(fetch, model), i: ℕ, spans: Spans,
     data: ByteReadAccess<M>, g: Gprs,
-    stable: (addr: BitVec(64)) → (r: Gpr) → TransitionInvariant<M>(Stack::Stores<M>(s, i, spans), λ(m: M) => read_word(data, m, addr) = Some(read_gpr(r, g))),
+    stable: (addr: BitVec(64)) → (r: Gpr) → TransitionInvariant<M>(Stack::Stores<M>(s, i, spans), λ (m: M) => read_word(data, m, addr) = Some(read_gpr(r, g))),
     rs: List<Gpr>, base: BitVec(64), a, b: M,
     step: s.Stores(i, spans, a, b),
 ): SavedWords(data, a, base, g, rs) → SavedWords(data, b, base, g, rs) {

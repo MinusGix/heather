@@ -75,7 +75,7 @@ fn Needing(own: Rights, ns: List<Need>, P: Sort) → Sort {
         [] => P,
         [n, ..ns] => match n {
             uses(f) => if own.features.contains(f) { Needing(own, ns, P) } else { Empty },
-            _ => Sigma(λ(met: Need::Met(own, n)) => Needing(own, ns, P)),
+            _ => Sigma(λ (met: Need::Met(own, n)) => Needing(own, ns, P)),
         },
     }
 }
@@ -128,7 +128,7 @@ namespace Path {
             on => Needing(own, o.needs, Onward(stops, base, Q, More, end, rest, o.view)),
             to(by') => Jump(own, code, stops, base, Q, More, target(end, by'), v),
             when(cond, by') =>
-                Sigma(λ(taken: Cond::holds(v.flags, cond) → Jump(own, code, stops, base, Q, More, target(end, by'), v)) => Cond::holds(v.flags, cond) = false → Onward(stops, base, Q, More, end, rest, v)),
+                Sigma(λ (taken: Cond::holds(v.flags, cond) → Jump(own, code, stops, base, Q, More, target(end, by'), v)) => Cond::holds(v.flags, cond) = false → Onward(stops, base, Q, More, end, rest, v)),
             call(by') => {
                 let o := Act::push(Size::b64, base + bv(end, 64))(v);
                 Needing(own, o.needs, Jump(own, code, stops, base, Q, More, target(end, by'), o.view))

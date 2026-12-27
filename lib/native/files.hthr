@@ -49,7 +49,7 @@ namespace Native {
         let After := u64 × LinuxDisk × List<BitVec(8)>;
         // Behind the disk and the three words.
         let page :=
-            λ(at, most: u64) => Passing::takes(List<BitVec(8)>, [Ty::buffer(Width::w8)], λ t => (t, ()), λ page => at.toNat() + most.toNat() <= page.len() → After, _, _, λ page => Passing::knows(at.toNat() + most.toNat() <= page.len(), λ _ => After, _, _, λ _ => Passing::gives(After, _, λ r => Inl((r.fst, (r.snd.fst.thing, (r.snd.snd, ())))))));
+            λ (at, most: u64) => Passing::takes(List<BitVec(8)>, [Ty::buffer(Width::w8)], λ t => (t, ()), λ page => at.toNat() + most.toNat() <= page.len() → After, _, _, λ page => Passing::knows(at.toNat() + most.toNat() <= page.len(), λ _ => After, _, _, λ _ => Passing::gives(After, _, λ r => Inl((r.fst, (r.snd.fst.thing, (r.snd.snd, ())))))));
         Passing::takes(LinuxDisk, [Ty::thing(Lent::disk)], λ disk => (disk.thing, ()), _, _, _, λ _ => Passing::takes(u64, word, λ n => (n, ()), _, _, _, λ _ => Passing::takes(u64, word, λ n => (n, ()), _, _, _, λ at => Passing::takes(u64, word, λ n => (n, ()), _, _, _, λ most => page(at, most)))))
     }
 

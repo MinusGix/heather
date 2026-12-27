@@ -196,7 +196,7 @@ namespace Native {
     {
         match item {
             w64 =>
-                λ there => eq_subst_r(λ(k: ℕ) => start.toNat() + n.toNat() <= k, in_whole_words(s.words.len()), there),
+                λ there => eq_subst_r(λ (k: ℕ) => start.toNat() + n.toNat() <= k, in_whole_words(s.words.len()), there),
             w8 => λ there => there,
             w16 => λ there => there,
             w32 => λ there => there,
@@ -221,7 +221,7 @@ namespace Native {
     {
         match item {
             w64 =>
-                λ xs there => cong(λ(ws: List<u64>) => Space { words: ws, linux: s.linux }, _, _, whole_put_items(s.words, start.toNat(), xs, eq_subst_l(λ(k: ℕ) => start.toNat() + xs.len() <= k, in_whole_words(s.words.len()), there)).symm),
+                λ xs there => cong(λ (ws: List<u64>) => Space { words: ws, linux: s.linux }, _, _, whole_put_items(s.words, start.toNat(), xs, eq_subst_l(λ (k: ℕ) => start.toNat() + xs.len() <= k, in_whole_words(s.words.len()), there)).symm),
             w8 => λ _ _ => Refl(),
             w16 => λ _ _ => Refl(),
             w32 => λ _ _ => Refl(),
@@ -246,7 +246,7 @@ namespace Native {
     fn outcome_out(s: Space, start: u64, ways: Ways) → Left(ways) → Left(ways_out(ways)) {
         match ways {
             [] => λ x => x,
-            [us, ..rest_] with (rest) => λ(x: Vals(us) ∨ Left(rest_)) => match x {
+            [us, ..rest_] with (rest) => λ (x: Vals(us) ∨ Left(rest_)) => match x {
                 Inl(v) => Inl(values_out(s, start, us)(v)),
                 Inr(y) => Inr(rest(y)),
             },
@@ -267,7 +267,7 @@ namespace Native {
     fn left_as_long(n: ℕ, ways: Ways) → Left(ways) → Sort {
         match ways {
             [] => λ _ => Unit,
-            [us, ..rest_] with (rest) => λ(x: Vals(us) ∨ Left(rest_)) => match x {
+            [us, ..rest_] with (rest) => λ (x: Vals(us) ∨ Left(rest_)) => match x {
                 Inl(v) => as_long(n, us)(v),
                 Inr(y) => rest(y),
             },

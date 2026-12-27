@@ -185,11 +185,11 @@ namespace Native {
             jump(_, _, _, _, _) => λ notes facts => Refl(),
             set(_, _, o, xs, _) with (rest) => λ notes facts => rest(_, _),
             branch(_, _, c, _, _) with (yes, no) =>
-                λ notes facts => cong_args(λ(a, b: Bool) => a && b, yes(_, _), no(_, _)),
+                λ notes facts => cong_args(λ (a, b: Bool) => a && b, yes(_, _), no(_, _)),
             block(_, ts, us, a, _) with (first, then) =>
-                λ notes facts => cong_args(λ(a, b: Bool) => a && b, first(_, _), then(_, _)),
+                λ notes facts => cong_args(λ (a, b: Bool) => a && b, first(_, _), then(_, _)),
             repeat(_, ts, us, start, b) with (body) =>
-                λ notes facts => cong_args(λ(a, b: Bool) => a && b, same_some(args, _, _, rounds_of_is(args, us, _, _, _)), body(_, _)),
+                λ notes facts => cong_args(λ (a, b: Bool) => a && b, same_some(args, _, _, rounds_of_is(args, us, _, _, _)), body(_, _)),
             call(_, _, _, _, _) => λ notes facts => Refl(),
         }
     }
@@ -339,7 +339,7 @@ namespace Native {
             repeat(outs, ts, us, start, b) with (body) => λ K k notes facts x => {
                 let most := same_or_zero(args, us, _, _, rounds_of_is(args, us, ts.size, _, _));
                 let rounds :=
-                    cong_args(λ(n: ℕ, w: Option<ℕ>) => rounds_worth(n, x.fst.once, w), most, body(K, k, _, _, x.fst.loops)).trans(rounds_priced_is(args, _, _, _).symm);
+                    cong_args(λ (n: ℕ, w: Option<ℕ>) => rounds_worth(n, x.fst.once, w), most, body(K, k, _, _, x.fst.loops)).trans(rounds_priced_is(args, _, _, _).symm);
                 cong_args(sum_of, rounds, body(K, k, _, _, x.snd)).trans(sum_top_is(args, _, _).symm)
             },
             call(_, _, _, _, _) => λ K k notes facts x => match x {

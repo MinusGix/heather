@@ -105,60 +105,60 @@ fn minus(n, m: ℕ) → ℕ {
 fn TacTruth(b: Bool) → Sort { Truth(b) }
 
 theorem tactic_impossible<A>(h: false = true): A {
-    ElimEmpty(λ(e: Empty) => A, J(λ(b: Bool, p: false = b) => Truth(b) → Empty, λ(e: Empty) => e, h)(Triv))
+    ElimEmpty(λ (e: Empty) => A, J(λ (b: Bool, p: false = b) => Truth(b) → Empty, λ (e: Empty) => e, h)(Triv))
 }
 
 theorem tactic_force_true(b: Bool): (b = false → Empty) → b = true {
     match b {
-        false => λ(bad: false = false → Empty) => ElimEmpty(λ(e: Empty) => false = true, bad(Refl())),
-        true => λ(bad: true = false → Empty) => Refl(),
+        false => λ (bad: false = false → Empty) => ElimEmpty(λ (e: Empty) => false = true, bad(Refl())),
+        true => λ (bad: true = false → Empty) => Refl(),
     }
 }
 
 theorem tactic_force_false(b: Bool): (b = true → Empty) → b = false {
     match b {
-        false => λ(bad: false = true → Empty) => Refl(),
-        true => λ(bad: true = true → Empty) => ElimEmpty(λ(e: Empty) => true = false, bad(Refl())),
+        false => λ (bad: false = true → Empty) => Refl(),
+        true => λ (bad: true = true → Empty) => ElimEmpty(λ (e: Empty) => true = false, bad(Refl())),
     }
 }
 
 theorem both_left(a, b: Bool): both(a, b) → a = true {
     match a {
-        false => λ(h: false = true) => h,
-        true => λ(h: b = true) => Refl(),
+        false => λ (h: false = true) => h,
+        true => λ (h: b = true) => Refl(),
     }
 }
 
 theorem both_right(a, b: Bool): both(a, b) → b = true {
     match a {
-        false => λ(h: false = true) => impossible(h),
-        true => λ(h: b = true) => h,
+        false => λ (h: false = true) => impossible(h),
+        true => λ (h: b = true) => h,
     }
 }
 
 theorem either_left(a, b: Bool): either(a, b) = false → a = false {
     match a {
-        false => λ(h: b = false) => Refl(),
-        true => λ(h: true = false) => h,
+        false => λ (h: b = false) => Refl(),
+        true => λ (h: true = false) => h,
     }
 }
 
 theorem either_right(a, b: Bool): either(a, b) = false → b = false {
     match a {
-        false => λ(h: b = false) => h,
-        true => λ(h: true = false) => impossible(h),
+        false => λ (h: b = false) => h,
+        true => λ (h: true = false) => impossible(h),
     }
 }
 
 theorem tactic_same_sound(i, k: ℕ): same(i, k) → i = k {
     match i generalizing (k) {
         0 => match k {
-            0 => λ(h: true = true) => Refl(),
-            j + 1 => λ(h: false = true) => impossible(h),
+            0 => λ (h: true = true) => Refl(),
+            j + 1 => λ (h: false = true) => impossible(h),
         },
         n + 1 with (ih) => match k {
-            0 => λ(h: false = true) => impossible(h),
-            j + 1 => λ(h: same(n, j)) => cong(λ(a: ℕ) => Succ(a), n, j, ih(j, h)),
+            0 => λ (h: false = true) => impossible(h),
+            j + 1 => λ (h: same(n, j)) => cong(λ (a: ℕ) => Succ(a), n, j, ih(j, h)),
         },
     }
 }
@@ -166,10 +166,10 @@ theorem tactic_same_sound(i, k: ℕ): same(i, k) → i = k {
 theorem equal_sound(a, b: Bool): equal(a, b) → a = b {
     match a {
         false => match b {
-            false => λ(h: true = true) => Refl(),
-            true => λ(h: false = true) => h,
+            false => λ (h: true = true) => Refl(),
+            true => λ (h: false = true) => h,
         },
-        true => λ(h: b = true) => h,
+        true => λ (h: b = true) => h,
     }
 }
 
@@ -190,8 +190,8 @@ theorem put_case<A>(
     i: ℕ, b: Bool,
 ): same(i, k) = b → Valid(p, i, choose(b, Some(x), m(i))) {
     match b {
-        false => λ(h: same(i, k) = false) => old(i),
-        true => λ(h: same(i, k)) => J(λ(j: ℕ, e: k = j) => p(j, x), ok, same_sound(i, k, h).symm),
+        false => λ (h: same(i, k) = false) => old(i),
+        true => λ (h: same(i, k)) => J(λ (j: ℕ, e: k = j) => p(j, x), ok, same_sound(i, k, h).symm),
     }
 }
 
@@ -200,7 +200,7 @@ theorem put_ok<A>(
     old: Invariant(p, m),
     ok: p(k, x),
 ): Invariant(p, put(m, k, x)) {
-    λ(i: ℕ) => put_case(p, m, k, x, old, ok, i, same(i, k), Refl())
+    λ (i: ℕ) => put_case(p, m, k, x, old, ok, i, same(i, k), Refl())
 }
 
 // Keep the engine API while sharing the implementations used by the tactics.
@@ -270,32 +270,32 @@ fn engine_minus(n, m: ℕ) → ℕ { minus(n, m) }
 fn EngineTruth(b: Bool) → Sort { Truth(b) }
 
 theorem engine_impossible<A>(h: false = true): A {
-    ElimEmpty(λ(e: Empty) => A, J(λ(b: Bool, p: false = b) => Truth(b) → Empty, λ(e: Empty) => e, h)(Triv))
+    ElimEmpty(λ (e: Empty) => A, J(λ (b: Bool, p: false = b) => Truth(b) → Empty, λ (e: Empty) => e, h)(Triv))
 }
 
 theorem engine_force_true(b: Bool): (b = false → Empty) → b = true {
     match b {
-        false => λ(bad: false = false → Empty) => ElimEmpty(λ(e: Empty) => false = true, bad(Refl())),
-        true => λ(bad: true = false → Empty) => Refl(),
+        false => λ (bad: false = false → Empty) => ElimEmpty(λ (e: Empty) => false = true, bad(Refl())),
+        true => λ (bad: true = false → Empty) => Refl(),
     }
 }
 
 theorem engine_force_false(b: Bool): (b = true → Empty) → b = false {
     match b {
-        false => λ(bad: false = true → Empty) => Refl(),
-        true => λ(bad: true = true → Empty) => ElimEmpty(λ(e: Empty) => true = false, bad(Refl())),
+        false => λ (bad: false = true → Empty) => Refl(),
+        true => λ (bad: true = true → Empty) => ElimEmpty(λ (e: Empty) => true = false, bad(Refl())),
     }
 }
 
 theorem engine_same_sound(i, k: ℕ): same(i, k) → i = k {
     match i generalizing (k) {
         0 => match k {
-            0 => λ(h: true = true) => Refl(),
-            j + 1 => λ(h: false = true) => impossible(h),
+            0 => λ (h: true = true) => Refl(),
+            j + 1 => λ (h: false = true) => impossible(h),
         },
         n + 1 with (ih) => match k {
-            0 => λ(h: false = true) => impossible(h),
-            j + 1 => λ(h: same(n, j)) => cong(λ(a: ℕ) => Succ(a), n, j, ih(j, h)),
+            0 => λ (h: false = true) => impossible(h),
+            j + 1 => λ (h: same(n, j)) => cong(λ (a: ℕ) => Succ(a), n, j, ih(j, h)),
         },
     }
 }
@@ -312,8 +312,8 @@ theorem engine_put_case<A>(
     i: ℕ, b: Bool,
 ): same(i, k) = b → Valid(p, i, choose(b, Some(x), m(i))) {
     match b {
-        false => λ(h: same(i, k) = false) => old(i),
-        true => λ(h: same(i, k)) => J(λ(j: ℕ, e: k = j) => p(j, x), ok, same_sound(i, k, h).symm),
+        false => λ (h: same(i, k) = false) => old(i),
+        true => λ (h: same(i, k)) => J(λ (j: ℕ, e: k = j) => p(j, x), ok, same_sound(i, k, h).symm),
     }
 }
 
@@ -322,7 +322,7 @@ theorem engine_put_ok<A>(
     old: Invariant(p, m),
     ok: p(k, x),
 ): Invariant(p, put(m, k, x)) {
-    λ(i: ℕ) => put_case(p, m, k, x, old, ok, i, same(i, k), Refl())
+    λ (i: ℕ) => put_case(p, m, k, x, old, ok, i, same(i, k), Refl())
 }
 
 inductive Choice<P, Q> {

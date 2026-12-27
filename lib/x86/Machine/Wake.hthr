@@ -90,5 +90,5 @@ namespace Label {
 // Since its last MONITOR before `now`, processor `i` loaded from the line, and then another
 // processor changed it. Other writes may be missed, against SDM 3A 11.10.4 and APM 3 MWAIT.
 fn MonitorTriggered({ n: ℕ }, state: ℕ → X86Machine(n), label: ℕ → Label(n), i: Fin(n), now: ℕ) → Sort {
-    Sigma(λ(line: Loc) => Sigma(λ(t: ℕ) => Sigma(λ(u: ℕ) => Sigma(λ(a: PAddr) => ((v: ℕ) → Le(t, v) → Le(v, now) → state(v).processors.get(i).regs.monitored = line) × Label::loads(state(t).mem, i, line, label(t)) × Le(t, u) × Lt(u, now) × Label::remoteWrite(state(u).mem, state(u + 1).mem, i, label(u)) × Member<_>(a, line) × ¬(state(u + 1).mem.contents.get(a) = state(u).mem.contents.get(a))))))
+    Sigma(λ (line: Loc) => Sigma(λ (t: ℕ) => Sigma(λ (u: ℕ) => Sigma(λ (a: PAddr) => ((v: ℕ) → Le(t, v) → Le(v, now) → state(v).processors.get(i).regs.monitored = line) × Label::loads(state(t).mem, i, line, label(t)) × Le(t, u) × Lt(u, now) × Label::remoteWrite(state(u).mem, state(u + 1).mem, i, label(u)) × Member<_>(a, line) × ¬(state(u + 1).mem.contents.get(a) = state(u).mem.contents.get(a))))))
 }

@@ -128,9 +128,9 @@ namespace Bits {
     theorem shr_bit({ n: ℕ }, x: Bits(n), c, i: ℕ): (x >> c).bit(i) = x.bit(c + i) {
         match le_total(c, n) {
             Inl(h) =>
-                BitVec::bit_at_shift_right(n, x, min(c, n), i).trans(map_eq(λ(k: ℕ) => x.bit_at(k + i), min(c, n), c, min_eq_l(c, n, h))),
+                BitVec::bit_at_shift_right(n, x, min(c, n), i).trans(map_eq(λ (k: ℕ) => x.bit_at(k + i), min(c, n), c, min_eq_l(c, n, h))),
             Inr(h) =>
-                BitVec::bit_at_shift_right(n, x, min(c, n), i).trans(map_eq(λ(k: ℕ) => x.bit_at(k + i), min(c, n), n, min_eq_r(c, n, h)).trans(BitVec::bit_at_ge(n, x, n + i, le_add_l(n, i)).trans(BitVec::bit_at_ge(n, x, c + i, beyond(n, c, i, h)).symm))),
+                BitVec::bit_at_shift_right(n, x, min(c, n), i).trans(map_eq(λ (k: ℕ) => x.bit_at(k + i), min(c, n), n, min_eq_r(c, n, h)).trans(BitVec::bit_at_ge(n, x, n + i, le_add_l(n, i)).trans(BitVec::bit_at_ge(n, x, c + i, beyond(n, c, i, h)).symm))),
         }
     }
 
@@ -147,7 +147,7 @@ namespace Bits {
     }
 
     theorem shl_high({ n: ℕ }, x: Bits(n), c, i: ℕ, h: Lt(c + i, n)): (x << c).bit(c + i) = x.bit(i) {
-        map_eq(λ(k: ℕ) => x.shift_left(k).bit_at(c + i), min(c, n), c, min_eq_l(c, n, le_of_lt(c, n, left_below(c, i, n, h)))).trans(BitVec::bit_at_shift_left_add(n, x, c, i, h))
+        map_eq(λ (k: ℕ) => x.shift_left(k).bit_at(c + i), min(c, n), c, min_eq_l(c, n, le_of_lt(c, n, left_below(c, i, n, h)))).trans(BitVec::bit_at_shift_left_add(n, x, c, i, h))
     }
 
     // The bytes `bs` placed at byte `k` of a word, as a load of one piece does.
@@ -192,7 +192,7 @@ namespace Bits {
         { n: ℕ }, i: ℕ, whole: Bool, ws: List<Bits(n)>, w: Bits(n),
         within: w.bit(i) → whole = true,
         each: (x: Bits(n)) → Member<_>(x, ws) → x.bit(i) → whole = true,
-        some: whole = true → w.bit(i) ∨ Sigma(λ(x: Bits(n)) => Member<_>(x, ws) × x.bit(i)),
+        some: whole = true → w.bit(i) ∨ Sigma(λ (x: Bits(n)) => Member<_>(x, ws) × x.bit(i)),
     ): List::foldl(λ a b => a | b, w, ws).bit(i) = whole {
         match ws {
             [] => match whole {

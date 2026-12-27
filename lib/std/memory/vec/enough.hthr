@@ -34,7 +34,7 @@ theorem pages_grow(step, more: ℕ): pages_until(step) <= pages_until(more + ste
             have ⟨first, is⟩ := next_asked_more(more + step);
             have next: pages_until(more + step) <= pages_until(Succ(more + step)) := {
                 have longer := new_pages_longer(λ _ => 0, in_pages(next_asked(more + step)), in_pages(first));
-                eq_subst_l(λ(log: List<Ask>) => pages_until(more + step) <= new_pages(λ _ => 0, in_pages(log)), is, eq_subst_l(λ(log: List<Ask>) => pages_until(more + step) <= new_pages(λ _ => 0, log), in_pages_both(_, _), longer))
+                eq_subst_l(λ (log: List<Ask>) => pages_until(more + step) <= new_pages(λ _ => 0, in_pages(log)), is, eq_subst_l(λ (log: List<Ask>) => pages_until(more + step) <= new_pages(λ _ => 0, log), in_pages_both(_, _), longer))
             };
             le_trans(_, _, _, ih, next)
         },
@@ -46,7 +46,7 @@ theorem large_stays(step, more: ℕ, yes: large(next_asked(step))): large(next_a
         0 => yes,
         more + 1 with (ih) => {
             have ⟨first, is⟩ := next_asked_more(more + step);
-            eq_subst_l(λ(log: List<Ask>) => large(log), is, large_longer(_, _, ih))
+            eq_subst_l(λ (log: List<Ask>) => large(log), is, large_longer(_, _, ih))
         },
     }
 }
@@ -75,10 +75,10 @@ theorem Enough::never_stuck(
     have last_is := up_to(low);
     match no {
         Inl(short) =>
-            no_more(short, less_need(eq_subst_r(λ(l: ℕ) => pages_until(step) <= pages_until(l), last_is, pages_grow(step, last - step)), e.pages)),
+            no_more(short, less_need(eq_subst_r(λ (l: ℕ) => pages_until(step) <= pages_until(l), last_is, pages_grow(step, last - step)), e.pages)),
         Inr(no) => {
             have yes: large(next_asked(last)) :=
-                eq_subst_r(λ(l: ℕ) => large(next_asked(l)), last_is, large_stays(step, last - step, no));
+                eq_subst_r(λ (l: ℕ) => large(next_asked(l)), last_is, large_stays(step, last - step, no));
             false_elim(by ground(yes, e.near))
         },
     }
@@ -102,7 +102,7 @@ theorem step_early(step: ℕ, small: room_at(step) < 512): step <= 7 {
             Inl(early) => early,
             Inr(late) => {
                 have large: 512 <= doubled(k) :=
-                    eq_subst_r(λ(k: ℕ) => 512 <= doubled(k), steps_left(late), doubled_from(7, k - 7));
+                    eq_subst_r(λ (k: ℕ) => 512 <= doubled(k), steps_left(late), doubled_from(7, k - 7));
                 false_elim(no_more(small, large))
             },
         },
@@ -112,7 +112,7 @@ theorem step_early(step: ℕ, small: room_at(step) < 512): step <= 7 {
 theorem next_small(step: ℕ, small: room_at(step) < 512, early: step <= 7): room_at(Succ(step)) <= 512 {
     have more := doubled_from(step, 7 - step);
     have last: (7 - step) + step = 7 := by omega;
-    eq_subst_r(λ(k: ℕ) => doubled(step) <= doubled(k), last, more)
+    eq_subst_r(λ (k: ℕ) => doubled(step) <= doubled(k), last, more)
 }
 
 // 16 pages are enough for 512 items.

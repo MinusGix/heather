@@ -102,7 +102,7 @@ fn LagObsLayers<R>(E: Events, t: CoTree<R>(E), o: Obs<t.State, R>(E), n: ℕ) �
     }
 }
 
-theorem lag_next_budget(a, b, c: ℕ, e: a + b = c): Succ(a) + b = Succ(c) { tree_cong(λ(x: ℕ) => Succ(x), a + b, c, e) }
+theorem lag_next_budget(a, b, c: ℕ, e: a + b = c): Succ(a) + b = Succ(c) { tree_cong(λ (x: ℕ) => Succ(x), a + b, c, e) }
 
 theorem Lag::split_step<A, B>(
     E: Events, t: CoTree<A>(E), h: A → CoTree<B>(E), n: ℕ,
@@ -118,7 +118,7 @@ theorem Lag::split_step<A, B>(
             let w := ih(CoTree::resume(E, t, s), tr, it);
             LagSplit::mk(Succ(w.k), w.m, lag_next_budget(w.k, w.m, n, w.budget), w.trace)
         },
-        OVis(c, k) => λ(it: VisTrace<B>(E, c, tr, λ a rest => IsTrace(E, ITree::bind_depth(E, CoTree::approx(E, n, CoTree::resume(E, t, k(a))), CoTree::layers(E, h), n), rest))) => match it {
+        OVis(c, k) => λ (it: VisTrace<B>(E, c, tr, λ a rest => IsTrace(E, ITree::bind_depth(E, CoTree::approx(E, n, CoTree::resume(E, t, k(a))), CoTree::layers(E, h), n), rest))) => match it {
             Prefix(e) => LagSplit::mk(1, n, Refl(), Prefix(e)),
             TracePending(e) => LagSplit::mk(1, n, Refl(), TracePending(e)),
             Answered(a, rest, e, sub) => {

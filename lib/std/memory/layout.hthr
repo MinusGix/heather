@@ -477,7 +477,7 @@ namespace List<P: Compare + Home, V> {
         p: P, t: List<Option<P × V>>, { i: ℕ },
         h: i < P.home(p),
     ): [None, ..t].seek(p, i) = Succ(t.seek(p, Succ(i))) {
-        Condition::skipped(λ(le: P.home(p) <= i) => by omega)
+        Condition::skipped(λ (le: P.home(p) <= i) => by omega)
     }
 
     theorem seek_past(
@@ -585,27 +585,27 @@ section<P: Compare + Home, V>(p: P, i: Nat, t: List<Option<Pair<P, V>>>) {
 // Reading, by the same cases.
 section<P: Compare + Home, V>(p: P, i: Nat, t: List<Option<Pair<P, V>>>) {
     theorem List::read_stop_gap(h: P.home(p) <= i): [None, ..t].read_at(p, i) = None {
-        cong(λ(k: ℕ) => [None, ..t].drop(k).read_here(p), _, _, List::seek_stop_gap(p, i, t, h))
+        cong(λ (k: ℕ) => [None, ..t].drop(k).read_here(p), _, _, List::seek_stop_gap(p, i, t, h))
     }
 
     theorem List::read_pass_gap(h: ¬(P.home(p) <= i)): [None, ..t].read_at(p, i) = t.read_at(p, Succ(i)) {
-        cong(λ(k: ℕ) => [None, ..t].drop(k).read_here(p), _, _, List::seek_pass_gap(p, i, t, h))
+        cong(λ (k: ℕ) => [None, ..t].drop(k).read_here(p), _, _, List::seek_pass_gap(p, i, t, h))
     }
 
     theorem List::read_stop(e: P × V, h: p <= e.fst):
         [Some(e), ..t].read_at(p, i) = (if p = e.fst { Some(e.snd) } else { None })
     {
-        cong(λ(k: ℕ) => [Some(e), ..t].drop(k).read_here(p), _, _, List::seek_stop(p, i, t, e, h))
+        cong(λ (k: ℕ) => [Some(e), ..t].drop(k).read_here(p), _, _, List::seek_stop(p, i, t, e, h))
     }
 
     theorem List::read_pass(e: P × V, h: ¬(p <= e.fst)): [Some(e), ..t].read_at(p, i) = t.read_at(p, Succ(i)) {
-        cong(λ(k: ℕ) => [Some(e), ..t].drop(k).read_here(p), _, _, List::seek_pass(p, i, t, e, h))
+        cong(λ (k: ℕ) => [Some(e), ..t].drop(k).read_here(p), _, _, List::seek_pass(p, i, t, e, h))
     }
 }
 
 section<P: Compare + Home, V>(p: P, i: Nat, f: Nat → List<Option<Pair<P, V>>> → List<Option<Pair<P, V>>>, t: List<Option<Pair<P, V>>>) {
     theorem List::stop_at_gap(h: P.home(p) <= i): [None, ..t].change_at(p, i, f) = f(i, [None, ..t]) {
-        cong(λ(k: ℕ) => [None, ..t].change_from(k, f(k + i)), _, _, List::seek_stop_gap(p, i, t, h))
+        cong(λ (k: ℕ) => [None, ..t].change_from(k, f(k + i)), _, _, List::seek_stop_gap(p, i, t, h))
     }
 
     theorem List::pass_slot(
@@ -613,7 +613,7 @@ section<P: Compare + Home, V>(p: P, i: Nat, f: Nat → List<Option<Pair<P, V>>> 
         h: [slot, ..t].seek(p, i) = Succ(t.seek(p, Succ(i))),
     ): [slot, ..t].change_at(p, i, f) = [slot, ..t.change_at(p, Succ(i), f)] {
         have place: Succ(t.seek(p, Succ(i))) + i = t.seek(p, Succ(i)) + Succ(i) := by omega;
-        cong(λ(k: ℕ) => [slot, ..t].change_from(k, f(k + i)), _, _, h).trans(cong(λ(j: ℕ) => [slot, ..t.change_from(t.seek(p, Succ(i)), f(j))], _, _, place))
+        cong(λ (k: ℕ) => [slot, ..t].change_from(k, f(k + i)), _, _, h).trans(cong(λ (j: ℕ) => [slot, ..t.change_from(t.seek(p, Succ(i)), f(j))], _, _, place))
     }
 
     theorem List::pass_gap(h: ¬(P.home(p) <= i)):
@@ -623,7 +623,7 @@ section<P: Compare + Home, V>(p: P, i: Nat, f: Nat → List<Option<Pair<P, V>>> 
     }
 
     theorem List::stop_at(e: P × V, h: p <= e.fst): [Some(e), ..t].change_at(p, i, f) = f(i, [Some(e), ..t]) {
-        cong(λ(k: ℕ) => [Some(e), ..t].change_from(k, f(k + i)), _, _, List::seek_stop(p, i, t, e, h))
+        cong(λ (k: ℕ) => [Some(e), ..t].change_from(k, f(k + i)), _, _, List::seek_stop(p, i, t, e, h))
     }
 
     theorem List::pass(e: P × V, h: ¬(p <= e.fst)):
@@ -743,7 +743,7 @@ namespace List<P: Compare + Home, V> {
             [f, ..u] => λ increasing => {
                 have later: P.home(e.fst) <= P.home(f.fst) :=
                     P.in_order(P.le_of_lt(increasing.fst(f.fst, Inl(Refl()))));
-                lay_gap(Entry::home, f, u, m, λ(le: P.home(f.fst) <= i) => by omega)
+                lay_gap(Entry::home, f, u, m, λ (le: P.home(f.fst) <= i) => by omega)
             },
         }
     }

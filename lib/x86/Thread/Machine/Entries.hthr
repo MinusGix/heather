@@ -23,7 +23,7 @@ theorem same_word({ n: ℕ }, { x, y: Bits(n) }, h: beq(x, y)): x = y {
 }
 
 theorem same_differs({ n: ℕ }, { x, y: Bits(n) }, h: x = y): bne(x, y) = false {
-    eq_subst_r(λ(y: Bits(n)) => bne(x, y) = false, h, same_image(λ(b: Bool) => ! b, self_nat(BitVec::toNat(x))))
+    eq_subst_r(λ (y: Bits(n)) => bne(x, y) = false, h, same_image(λ (b: Bool) => ! b, self_nat(BitVec::toNat(x))))
 }
 
 // Bytes at consecutive addresses from `a` on.
@@ -44,7 +44,7 @@ namespace Bytes {
             [v, ..rest] => match Member::cases(h) {
                 Inl(here) => {
                     have at_a: x = a := same_image(λ z => z.fst, here);
-                    (eq_subst_l(λ(x: PAddr) => Le(a, x), at_a, le_refl(a)), eq_subst_l(λ(x: PAddr) => Lt(x, a + Succ(rest.length())), at_a, run_first(a, rest.length())))
+                    (eq_subst_l(λ (x: PAddr) => Le(a, x), at_a, le_refl(a)), eq_subst_l(λ (x: PAddr) => Lt(x, a + Succ(rest.length())), at_a, run_first(a, rest.length())))
                 },
                 Inr(h) => {
                     let w := in_run(Succ(a), rest, h);
@@ -55,7 +55,7 @@ namespace Bytes {
     }
 
     theorem set_here(m: Contents, a: PAddr, v: Byte): m.set(a, v).get(a) = v {
-        same_image(λ(b: Bool) => if b { v } else { m.get(a) }, self_nat(a))
+        same_image(λ (b: Bool) => if b { v } else { m.get(a) }, self_nat(a))
     }
 
     theorem run_written(m: Contents, a: PAddr, vs: List<Byte>):

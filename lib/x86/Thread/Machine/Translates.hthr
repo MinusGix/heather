@@ -83,7 +83,7 @@ namespace Tlb {
                     have leads: Leads(cpu, r, t, last) :=
                         eq_subst_l(Leads(cpu, r, t), step, Below::leads(w, table, la, b, u, reached, e.setDirty(), PageEntry::agree_trans(PageEntry::dirty_agrees(e), Below::told_mark(w, table, la, b, e, PageEntry::setDirty, PageEntry::dirty_agrees(e), told))));
                     have covers: last.covers(r, la) :=
-                        eq_subst_l(λ(w: Walk) => w.covers(r, la), step, Walk::next_covers(w, cpu, r, la, e.setDirty(), table, page, reached, u.covers, eq_subst_r(λ(w: Walk) => w.result = WalkResult::page(page), step, leaf)));
+                        eq_subst_l(λ (w: Walk) => w.covers(r, la), step, Walk::next_covers(w, cpu, r, la, e.setDirty(), table, page, reached, u.covers, eq_subst_r(λ (w: Walk) => w.result = WalkResult::page(page), step, leaf)));
                     (Leads::Answer::found(mapped.pages(last, page, la, leads, leaf, covers, owned)), Cached::more(h, last, leads))
                 })
             },
@@ -104,7 +104,7 @@ namespace Tlb {
         held: Member<_>(w, tlb.changeHost(r, TlbOp::flush(x))),
     ): Member<_>(w, tlb) {
         have by_test: (r': Paging, b: Bool) → Member<_>(w, if b { tlb.change(r', TlbOp::flush(x)) } else { tlb }) → Member<_>(w, tlb) := λ r' b h => match b {
-            true => Member::of_filter(λ(w: Walk) => ! w.droppedBy(r', TlbOp::flush(x)), tlb, h).fst,
+            true => Member::of_filter(λ (w: Walk) => ! w.droppedBy(r', TlbOp::flush(x)), tlb, h).fst,
             false => h,
         };
         have by_space: (y: Option<GuestSpace>) → Member<_>(w, tlb.changeHost_match(r, TlbOp::flush(x), TlbOp::flush(x), y)) → Member<_>(w, tlb) := λ y h => match y {
@@ -189,7 +189,7 @@ namespace Mmu {
     ): Cached(cpu, r, t, m'.tlb) {
         match s {
             host(before, after, w, held) =>
-                Cached::fewer(h, λ x x' => eq_subst_l(λ(tlb: Tlb) => Member<_>(x, tlb), held, Member::insert(before, w, after, x'))),
+                Cached::fewer(h, λ x x' => eq_subst_l(λ (tlb: Tlb) => Member<_>(x, tlb), held, Member::insert(before, w, after, x'))),
             linear(_, _) => h,
             nested(_, _) => h,
         }
@@ -209,7 +209,7 @@ namespace Mmu {
         h: Cached(cpu, r, t, m.tlb),
         r': Paging, x: TlbFlush,
     ): Cached(cpu, r, t, sweep(r', m, x).tlb) {
-        Cached::fewer(h, λ w held => Member::of_filter(λ(w: Walk) => ! (w.stale && x.dropsHost(r', w)), m.tlb, held).fst)
+        Cached::fewer(h, λ w held => Member::of_filter(λ (w: Walk) => ! (w.stale && x.dropsHost(r', w)), m.tlb, held).fst)
     }
 
     // What stays of a dropped lookup until the invalidation ends.
@@ -219,16 +219,16 @@ namespace Mmu {
         is: w.lingering() = Some(w'),
     ): Leads(cpu, r, t, w') {
         have of_page: w with { stale = true } = w' → Leads(cpu, r, t, w') := λ same => {
-            have before: w.current(r) := eq_subst_l(λ(w: Walk) => w.current(r), same, current);
+            have before: w.current(r) := eq_subst_l(λ (w: Walk) => w.current(r), same, current);
             eq_subst_r(Leads(cpu, r, t), same, Leads::noted(w, w.dropped, true, w.failures, leads(before)))
         };
         have by_result: (x: WalkResult) → (match x {
             page(_) => Some(w with { stale = true }),
             _ => None,
         }) = Some(w') → Leads(cpu, r, t, w') := λ x is => match x {
-            page(_) => of_page(eq_subst_r(λ(o: Option<Walk>) => w with { stale = true } = o.getD(w), is, Refl())),
-            table(_) => impossible_ft(eq_subst_r(λ(o: Option<Walk>) => false = o.isSome(), is, Refl())),
-            failed(_) => impossible_ft(eq_subst_r(λ(o: Option<Walk>) => false = o.isSome(), is, Refl())),
+            page(_) => of_page(eq_subst_r(λ (o: Option<Walk>) => w with { stale = true } = o.getD(w), is, Refl())),
+            table(_) => impossible_ft(eq_subst_r(λ (o: Option<Walk>) => false = o.isSome(), is, Refl())),
+            failed(_) => impossible_ft(eq_subst_r(λ (o: Option<Walk>) => false = o.isSome(), is, Refl())),
         };
         by_result(w.result, is)
     }

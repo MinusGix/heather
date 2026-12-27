@@ -24,21 +24,21 @@ fn SetSame<E>(s, t: SetModel<E>) → Sort { (x: E) → s.has(x) = t.has(x) }
 fn BagSame<E>(s, t: BagModel<E>) → Sort { (x: E) → s.multiplicity(x) = t.multiplicity(x) }
 
 theorem MapModel::self<K>(d: DataDecEq<K>, k: K): d.eq_bit(k, k) {
-    force_true(d.eq_bit(k, k), λ(h: d.eq_bit(k, k) = false) => d.no(k, k, h, Refl()))
+    force_true(d.eq_bit(k, k), λ (h: d.eq_bit(k, k) = false) => d.no(k, k, h, Refl()))
 }
 
-fn MapModel::empty<K, V>() → MapModel<K, V> { MapModel::mk(λ(k: K) => None<V>) }
+fn MapModel::empty<K, V>() → MapModel<K, V> { MapModel::mk(λ (k: K) => None<V>) }
 
 fn MapModel::put<K, V>(d: DataDecEq<K>, m: MapModel<K, V>, k: K, v: V) → MapModel<K, V> {
-    MapModel::mk(λ(q: K) => choose(d.eq_bit(q, k), Some(v), m.lookup(q)))
+    MapModel::mk(λ (q: K) => choose(d.eq_bit(q, k), Some(v), m.lookup(q)))
 }
 
 fn MapModel::del<K, V>(d: DataDecEq<K>, m: MapModel<K, V>, k: K) → MapModel<K, V> {
-    MapModel::mk(λ(q: K) => choose(d.eq_bit(q, k), None<V>, m.lookup(q)))
+    MapModel::mk(λ (q: K) => choose(d.eq_bit(q, k), None<V>, m.lookup(q)))
 }
 
 theorem MapModel::hit<K, V>(d: DataDecEq<K>, k: K, a, b: V): choose(d.eq_bit(k, k), a, b) = a {
-    cong(λ(bit: Bool) => choose(bit, a, b), d.eq_bit(k, k), true, MapModel::self(d, k))
+    cong(λ (bit: Bool) => choose(bit, a, b), d.eq_bit(k, k), true, MapModel::self(d, k))
 }
 
 theorem MapModel::get_put<K, V>(
@@ -51,21 +51,21 @@ theorem MapModel::get_del<K, V>(d: DataDecEq<K>, m: MapModel<K, V>, k: K): MapMo
     MapModel::hit(d, k, None<V>, m.lookup(k))
 }
 
-fn SetModel::empty<E>() → SetModel<E> { SetModel::mk(λ(x: E) => false) }
+fn SetModel::empty<E>() → SetModel<E> { SetModel::mk(λ (x: E) => false) }
 
 fn SetModel::insert<E>(d: DataDecEq<E>, s: SetModel<E>, e: E) → SetModel<E> {
-    SetModel::mk(λ(x: E) => either(d.eq_bit(x, e), s.has(x)))
+    SetModel::mk(λ (x: E) => either(d.eq_bit(x, e), s.has(x)))
 }
 
 fn SetModel::remove<E>(d: DataDecEq<E>, s: SetModel<E>, e: E) → SetModel<E> {
-    SetModel::mk(λ(x: E) => choose(d.eq_bit(x, e), false, s.has(x)))
+    SetModel::mk(λ (x: E) => choose(d.eq_bit(x, e), false, s.has(x)))
 }
 
-fn SetModel::union<E>(s, t: SetModel<E>) → SetModel<E> { SetModel::mk(λ(x: E) => either(s.has(x), t.has(x))) }
+fn SetModel::union<E>(s, t: SetModel<E>) → SetModel<E> { SetModel::mk(λ (x: E) => either(s.has(x), t.has(x))) }
 
-fn SetModel::inter<E>(s, t: SetModel<E>) → SetModel<E> { SetModel::mk(λ(x: E) => both(s.has(x), t.has(x))) }
+fn SetModel::inter<E>(s, t: SetModel<E>) → SetModel<E> { SetModel::mk(λ (x: E) => both(s.has(x), t.has(x))) }
 
-fn SetModel::minus<E>(s, t: SetModel<E>) → SetModel<E> { SetModel::mk(λ(x: E) => both(s.has(x), neg(t.has(x)))) }
+fn SetModel::minus<E>(s, t: SetModel<E>) → SetModel<E> { SetModel::mk(λ (x: E) => both(s.has(x), neg(t.has(x)))) }
 
 theorem SetModel::has_insert<E>(d: DataDecEq<E>, s: SetModel<E>, e: E): SetModel::insert(d, s, e).has(e) {
     MapModel::hit(d, e, true, s.has(e))
@@ -75,18 +75,18 @@ theorem SetModel::has_remove<E>(d: DataDecEq<E>, s: SetModel<E>, e: E): SetModel
     MapModel::hit(d, e, false, s.has(e))
 }
 
-fn BagModel::empty<E>() → BagModel<E> { BagModel::mk(λ(x: E) => 0) }
+fn BagModel::empty<E>() → BagModel<E> { BagModel::mk(λ (x: E) => 0) }
 
 fn BagModel::add<E>(d: DataDecEq<E>, s: BagModel<E>, e: E) → BagModel<E> {
-    BagModel::mk(λ(x: E) => choose(d.eq_bit(x, e), Succ(s.multiplicity(x)), s.multiplicity(x)))
+    BagModel::mk(λ (x: E) => choose(d.eq_bit(x, e), Succ(s.multiplicity(x)), s.multiplicity(x)))
 }
 
 fn BagModel::del_one<E>(d: DataDecEq<E>, s: BagModel<E>, e: E) → BagModel<E> {
-    BagModel::mk(λ(x: E) => choose(d.eq_bit(x, e), s.multiplicity(x).pred(), s.multiplicity(x)))
+    BagModel::mk(λ (x: E) => choose(d.eq_bit(x, e), s.multiplicity(x).pred(), s.multiplicity(x)))
 }
 
 fn BagModel::union<E>(s, t: BagModel<E>) → BagModel<E> {
-    BagModel::mk(λ(x: E) => s.multiplicity(x) + t.multiplicity(x))
+    BagModel::mk(λ (x: E) => s.multiplicity(x) + t.multiplicity(x))
 }
 
 theorem BagModel::count_add<E>(d: DataDecEq<E>, s: BagModel<E>, e: E):

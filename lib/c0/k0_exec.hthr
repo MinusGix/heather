@@ -80,8 +80,8 @@ inductive K0RedStep(env: List<Option<K0Decl>>, R: K0Expr → K0Expr → Sort, e1
 
 fn K0RedN(n: ℕ, env: K0Env) → K0Expr → K0Expr → Sort {
     match n {
-        0 => λ(a, b: K0Expr) => Empty,
-        k + 1 with (ih) => λ(a, b: K0Expr) => K0RedStep(env, ih, a, b),
+        0 => λ (a, b: K0Expr) => Empty,
+        k + 1 with (ih) => λ (a, b: K0Expr) => K0RedStep(env, ih, a, b),
     }
 }
 
@@ -143,9 +143,9 @@ theorem k0_red_n_mono(env: K0Env, n1, n2: ℕ, h: n1 <= n2):
     ∀ a, b: K0Expr, K0RedN(n1, env, a, b) → K0RedN(n2, env, a, b)
 {
     match n1 generalizing (n2, h) {
-        0 => λ(a, b: K0Expr, p: Empty) => ElimEmpty(λ(z: Empty) => K0RedN(n2, env, a, b), p),
+        0 => λ (a, b: K0Expr, p: Empty) => ElimEmpty(λ (z: Empty) => K0RedN(n2, env, a, b), p),
         i + 1 with (ih) => match n2 {
-            0 => λ(a, b: K0Expr, p: K0RedN(Succ(i), env, a, b)) => impossible<Empty>(0, Succ(i), omega(), h),
+            0 => λ (a, b: K0Expr, p: K0RedN(Succ(i), env, a, b)) => impossible<Empty>(0, Succ(i), omega(), h),
             j + 1 => k0_red_step_mono(env, K0RedN(i, env), K0RedN(j, env), ih(j, lower(i, j, h))),
         },
     }

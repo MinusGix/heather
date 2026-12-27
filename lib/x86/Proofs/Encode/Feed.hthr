@@ -205,7 +205,7 @@ namespace Feed {
     theorem of_bind<α, β>(
         o: Option<α>, f: α → Option<β>, { y: β },
         h: o.bind(f) = Some(y),
-    ): Sigma(λ(x: α) => (o = Some(x)) × (f(x) = Some(y))) {
+    ): Sigma(λ (x: α) => (o = Some(x)) × (f(x) = Some(y))) {
         match o {
             None => none_ne(h),
             Some(x) => (x, (Refl(), h)),

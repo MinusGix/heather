@@ -83,7 +83,7 @@ fn can_copy<A>(c: Coded<A>) → Bool {
 theorem copies(): can_copy(coded()) { Refl() }
 
 fn copy_code<A>(c: Coded<A>, ok: can_copy(c)) → Copy<A>(ByCode(c)) {
-    Copy::mk(λ(a: A) => c.tys.zero.unpack(c.tys.zero.pack(a)), c.tys.zero.round)
+    Copy::mk(λ (a: A) => c.tys.zero.unpack(c.tys.zero.pack(a)), c.tys.zero.round)
 }
 
 fn key_copy() → Copy<Key>(rep()) { copy_code(coded(), copies) }
@@ -114,7 +114,7 @@ fn capacity<V>(s: SlotStore<V>) → ℕ { s.slots.len() }
 theorem free_length<V>(n: ℕ): capacity(frees<V>(n)) = n {
     match n {
         0 => Refl(),
-        k + 1 with (ih) => cong(λ(i: ℕ) => Succ(i), capacity(frees<V>(k)), k, ih),
+        k + 1 with (ih) => cong(λ (i: ℕ) => Succ(i), capacity(frees<V>(k)), k, ih),
     }
 }
 
@@ -147,8 +147,8 @@ fn shift(f: ℕ → ℕ, i: ℕ) → ℕ { f(Succ(i)) }
 
 theorem cover_next(f: ℕ → ℕ, n: ℕ, b: Bound(shift(f), n), i: ℕ): i <= Succ(n) → f(i) <= f(0) + b.high {
     match i {
-        0 => λ(h: 0 <= Succ(n)) => le_sum(f(0), b.high),
-        j + 1 => λ(h: Succ(j) <= Succ(n)) => le_more(f(Succ(j)), f(0), b.high, b.covers(j, data_lower(j, n, h))),
+        0 => λ (h: 0 <= Succ(n)) => le_sum(f(0), b.high),
+        j + 1 => λ (h: Succ(j) <= Succ(n)) => le_more(f(Succ(j)), f(0), b.high, b.covers(j, data_lower(j, n, h))),
     }
 }
 
@@ -184,7 +184,7 @@ fn clone_value<V>(c: DataExactClone<V>, s: Slot<V>) → Slot<V> {
 
 theorem clone_value_eq<V>(c: DataExactClone<V>, s: Slot<V>): clone_value(c, s) = s {
     match s {
-        Live(g, v) => cong(λ(w: V) => Live(g, w), c.clone(v), v, c.clone_same(v)),
+        Live(g, v) => cong(λ (w: V) => Live(g, w), c.clone(v), v, c.clone_same(v)),
         Free(g) => Refl(),
     }
 }
@@ -197,7 +197,7 @@ theorem clone_slots<V>(c: DataExactClone<V>, xs: List<Slot<V>>): xs.map(clone_va
     match xs {
         [] => Refl(),
         [x, ..t] with (ih) =>
-            binary(λ(v: Slot<V>, l: List<Slot<V>>) => [v, ..l], clone_value(c, x), x, t.map(clone_value(c)), t, clone_value_eq(c, x), ih),
+            binary(λ (v: Slot<V>, l: List<Slot<V>>) => [v, ..l], clone_value(c, x), x, t.map(clone_value(c)), t, clone_value_eq(c, x), ih),
     }
 }
 
@@ -206,7 +206,7 @@ fn clone_store<V>(c: DataExactClone<V>, s: SlotStore<V>) → SlotStore<V> { Slot
 theorem clone_store_eq<V>(c: DataExactClone<V>, s: SlotStore<V>): clone_store(c, s) = s {
     match s {
         SlotStore::mk(xs) =>
-            cong(λ(l: List<Slot<V>>) => SlotStore::mk(l), xs.map(clone_value(c)), xs, clone_slots(c, xs)),
+            cong(λ (l: List<Slot<V>>) => SlotStore::mk(l), xs.map(clone_value(c)), xs, clone_slots(c, xs)),
     }
 }
 

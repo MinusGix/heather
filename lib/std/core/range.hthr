@@ -110,7 +110,7 @@ theorem count_until_as<I, S, R>(
     Loop::count_until(c.number(x), body, result).run((c.number(i), s)) = Loop::count_by_until(c, x, λ i s h => body(c.number(i), s, h), result).run((i, s))
 {
     let l := Loop::count_until(c.number(x), body, result);
-    let next := λ(p: I × S, h: c.number(p.fst) < c.number(x)) => Range::next_count(c, x, p.fst, p.snd, h);
+    let next := λ (p: I × S, h: c.number(p.fst) < c.number(x)) => Range::next_count(c, x, p.fst, p.snd, h);
     Loop::repeat_until_is<I × S, R>(
         λ s => sub(c.number(x), c.number(s.fst)),
         λ s => c.number(s.fst) < c.number(x),

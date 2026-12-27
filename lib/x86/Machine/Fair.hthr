@@ -88,7 +88,7 @@ namespace Processor {
 
     // A promised interrupt can be taken now, under every profile.
     fn CanAccept(c: Processor, e: Accepted) → Sort {
-        c.status.accepts(e) × promises(c, e) × Sigma(λ(a: Apic) => Accept(Profile::strict, c.regs, c.apic, e, a))
+        c.status.accepts(e) × promises(c, e) × Sigma(λ (a: Apic) => Accept(Profile::strict, c.regs, c.apic, e, a))
     }
 }
 
@@ -124,30 +124,30 @@ namespace Processor {
 
     // Some interrupt is most urgent, and all that are so are of this kind.
     fn MostUrgentIs(c: Processor, kind: Accepted → Bool) → Sort {
-        Sigma(λ(e: Accepted) => MostUrgent(c, e)) × (e: Accepted) → MostUrgent(c, e) → kind(e)
+        Sigma(λ (e: Accepted) => MostUrgent(c, e)) × (e: Accepted) → MostUrgent(c, e) → kind(e)
     }
 
     // Processor `i`, in state `c`, takes an interrupt of this kind in its turn.
     fn Takes({ n: ℕ }, c: Processor, i: Fin(n), kind: Accepted → Bool, l: Label(n)) → Sort {
-        Sigma(λ(e: Accepted) => kind(e) × CanAccept(c, e) × (l = Label::processor(i, ProcessorEvent::interrupt(e))))
+        Sigma(λ (e: Accepted) => kind(e) × CanAccept(c, e) × (l = Label::processor(i, ProcessorEvent::interrupt(e))))
     }
 }
 
 // `P` holds again and again.
-fn Often(P: ℕ → Sort) → Sort { (t: ℕ) → Sigma(λ(u: ℕ) => Le(t, u) × P(u)) }
+fn Often(P: ℕ → Sort) → Sort { (t: ℕ) → Sigma(λ (u: ℕ) => Le(t, u) × P(u)) }
 
 // Processors that can run do run; `ordered` stores, messages, shootdowns, clocks and timers
 // advance; promised wake-ups and interrupts arrive. Stated for the machine states and labels of a
 // run, which may be a run of a larger system.
 record Fair(n: ℕ, state: ℕ → X86Machine(n), label: ℕ → Label(n)) {
-    executes: (i: Fin(n)) → Often(λ u => Sum<state(u).processors.get(i).status.runnable() = false, Sigma(λ(e: ProcessorEvent) => (label(u) = Label::processor(i, e)) × e.executes())>),
+    executes: (i: Fin(n)) → Often(λ u => Sum<state(u).processors.get(i).status.runnable() = false, Sigma(λ (e: ProcessorEvent) => (label(u) = Label::processor(i, e)) × e.executes())>),
     // The oldest `ordered` entry leaves, or there is none.
     drains: (a: Agent<Fin(n)>) → Often(λ u => state(u + 1).mem.ordered(a) = List::drop(1, state(u).mem.ordered(a))),
     receives: (i: Fin(n), m: ApicSignal) → Often(λ u => Sum<¬(Member<_>((i, m), state(u).platform.inFlight)), label(u) = Label::processor(i, ProcessorEvent::receive(m))>),
     shootdowns: (x: PendingShootdown(n)) → Often(λ u => Sum<¬(Member<_>(x, state(u).platform.shootdowns)), label(u) = Label::shootdown(x)>),
     ticks: (i: Fin(n)) → Often(λ u => label(u) = Label::tick(i)),
     timers: (i: Fin(n), which: TimerKind) → Often(λ u => label(u) = Label::timer(i, which)),
-    wakesOnStore: (t: ℕ, i: Fin(n)) → MonitorTriggered(state, label, i, t) → Sigma(λ(u: ℕ) => Le(t, u) × (state(u).processors.get(i).status.isWaiting() = false)),
+    wakesOnStore: (t: ℕ, i: Fin(n)) → MonitorTriggered(state, label, i, t) → Sigma(λ (u: ℕ) => Le(t, u) × (state(u).processors.get(i).status.isWaiting() = false)),
     wakesOnInterrupt: (i: Fin(n)) → Often(λ u => Processor::wakeDue(state(u).processors.get(i)) = false),
     // A kind is taken if from some time on it is most urgent whenever the processor rests.
     interrupts: (i: Fin(n), kind: Accepted → Bool) → Often(λ u => Sum<state(u).processors.get(i).status.atRest() × ¬Processor::MostUrgentIs(state(u).processors.get(i), kind), Processor::Takes(state(u).processors.get(i), i, kind, label(u))>),

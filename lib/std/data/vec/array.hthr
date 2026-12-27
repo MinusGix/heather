@@ -150,7 +150,7 @@ namespace Array<A, n: ℕ> {
             let b := lt_cast(i, i, v.value.len(), n, Refl(), v.len_value, h);
             let x := v.at(i, b);
             let y := w.at(i, b);
-            Eq::trans(v.nth_value(i, b), Eq::trans(cong(λ(a: A) => Some(a), x, y, same(i, b)), w.nth_value(i, b)))
+            Eq::trans(v.nth_value(i, b), Eq::trans(cong(λ (a: A) => Some(a), x, y, same(i, b)), w.nth_value(i, b)))
         }))
     }
 

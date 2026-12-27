@@ -57,7 +57,7 @@ fn EGraph::nats_same(xs, ys: List<ℕ>) → Bool {
 }
 
 fn EGraph::lookup<Op, R>(g: EGraph<Op, R>, eq: Op → Op → Bool, op: Op, kids: List<ℕ>) → Option<ℕ> {
-    g.node_ids().find(λ(i: ℕ) => match g.node(i) {
+    g.node_ids().find(λ (i: ℕ) => match g.node(i) {
         None => false,
         Some(n) => both(eq(n.op, op), EGraph::nats_same(n.kids, kids)),
     })
@@ -91,7 +91,7 @@ fn EGraph::congruent<Op, R>(g: EGraph<Op, R>, eq: Op → Op → Bool, u, v: ℕ)
 }
 
 fn EGraph::pending<Op, R>(g: EGraph<Op, R>, eq: Op → Op → Bool) → Option<ℕ × ℕ> {
-    g.node_ids().product(g.node_ids()).find(λ(p: ℕ × ℕ) => both(neg(g.same_class(p.fst, p.snd)), g.congruent(eq, p.fst, p.snd)))
+    g.node_ids().product(g.node_ids()).find(λ (p: ℕ × ℕ) => both(neg(g.same_class(p.fst, p.snd)), g.congruent(eq, p.fst, p.snd)))
 }
 
 fn EGraph::settle_some<Op, R>(g: EGraph<Op, R>, eq: Op → Op → Bool, fuel: ℕ) → EGraph<Op, R> {
@@ -137,8 +137,8 @@ theorem EGraph::pick_agrees<A>(
     b: Bool,
 ): (b = true → c = v) → den(choose(b, u, c)) = den(c) {
     match b {
-        false => λ(p: false = true → c = v) => Refl(),
-        true => λ(p: true = true → c = v) => h.trans(cong(den, v, c, p(Refl()))),
+        false => λ (p: false = true → c = v) => Refl(),
+        true => λ (p: true = true → c = v) => h.trans(cong(den, v, c, p(Refl()))),
     }
 }
 
@@ -154,7 +154,7 @@ theorem EGraph::relabel_agrees<A>(den: ℕ → A, u, v, i: ℕ, h: den(u) = den(
 theorem EGraph::relabelled_agrees<A>(den: ℕ → A, u, v, i: ℕ, h: den(u) = den(v), xs: List<ℕ>):
     den(or_pad(xs.map(EGraph::relabel(u, v)).get(i), i)) = den(or_pad(xs.get(i), i))
 {
-    cong(λ(o: Option<ℕ>) => den(or_pad(o, i)), xs.map(EGraph::relabel(u, v)).get(i), map_option(EGraph::relabel(u, v), xs.get(i)), nth_map(xs, EGraph::relabel(u, v), i)).trans(EGraph::relabel_agrees(den, u, v, i, h, xs.get(i)))
+    cong(λ (o: Option<ℕ>) => den(or_pad(o, i)), xs.map(EGraph::relabel(u, v)).get(i), map_option(EGraph::relabel(u, v), xs.get(i)), nth_map(xs, EGraph::relabel(u, v), i)).trans(EGraph::relabel_agrees(den, u, v, i, h, xs.get(i)))
 }
 
 theorem EGraph::choose_agrees<Op, R, A>(
@@ -177,7 +177,7 @@ theorem EGraph::merge_agrees<Op, R, A>(
     let cv := g.find(v);
     let sound := valid(u).trans(h.trans(valid(v).symm));
     let b := EGraph::mk(g.nodes, g.cls.map(EGraph::relabel(cu, cv)), g.edges ++ [EEdge::mk(u, v, w)]);
-    g.choose_agrees(b, den, g.same_class(u, v), valid, λ(i: ℕ) => EGraph::relabelled_agrees(den, cu, cv, i, sound, g.cls).trans(valid(i)))
+    g.choose_agrees(b, den, g.same_class(u, v), valid, λ (i: ℕ) => EGraph::relabelled_agrees(den, cu, cv, i, sound, g.cls).trans(valid(i)))
 }
 
 theorem EGraph::union_agrees<Op, R, A>(
@@ -190,20 +190,20 @@ theorem EGraph::union_agrees<Op, R, A>(
 
 theorem EGraph::both_parts(a, b: Bool): both(a, b) → (a = true) × (b = true) {
     match a {
-        false => λ(h: false = true) => impossible(h),
-        true => λ(h: b = true) => (Refl(), h),
+        false => λ (h: false = true) => impossible(h),
+        true => λ (h: b = true) => (Refl(), h),
     }
 }
 
 theorem EGraph::nats_same_sound(xs, ys: List<ℕ>): EGraph::nats_same(xs, ys) → xs = ys {
     match xs generalizing (ys) {
         [] => match ys {
-            [] => λ(h: true = true) => Refl(),
-            [y, ..yr] => λ(h: false = true) => impossible(h),
+            [] => λ (h: true = true) => Refl(),
+            [y, ..yr] => λ (h: false = true) => impossible(h),
         },
         [x, ..xr] with (ih) => match ys {
-            [] => λ(h: false = true) => impossible(h),
-            [y, ..yr] => λ(h: both(same(x, y), EGraph::nats_same(xr, yr))) => {
+            [] => λ (h: false = true) => impossible(h),
+            [y, ..yr] => λ (h: both(same(x, y), EGraph::nats_same(xr, yr))) => {
                 let p := EGraph::both_parts(same(x, y), EGraph::nats_same(xr, yr), h);
                 cong_cons(x, y, xr, yr, same_sound(x, y, p.fst), ih(yr, p.snd))
             },
@@ -255,14 +255,14 @@ theorem EGraph::congruent_opt_agrees<Op, R, A>(
     u, v: ℕ, x, y: Option<ENode<Op>>,
 ): EGraph::node_law<Op, A>(eq, den, u, v, x, y) → g.congruent_opt(eq, x, y) → den(u) = den(v) {
     match x {
-        None => λ(law: Unit, p: false = true) => impossible(p),
+        None => λ (law: Unit, p: false = true) => impossible(p),
         Some(a) => match y {
-            None => λ(law: Unit, p: false = true) => impossible(p),
-            Some(b) => λ(law: EGraph::node_law<Op, A>(eq, den, u, v, Some(a), Some(b)), p: g.congruent_opt(eq, Some(a), Some(b))) => {
+            None => λ (law: Unit, p: false = true) => impossible(p),
+            Some(b) => λ (law: EGraph::node_law<Op, A>(eq, den, u, v, Some(a), Some(b)), p: g.congruent_opt(eq, Some(a), Some(b))) => {
                 let xs := g.finds(a.kids);
                 let ys := g.finds(b.kids);
                 let bits := EGraph::both_parts(eq(a.op, b.op), EGraph::nats_same(xs, ys), p);
-                law(bits.fst, Eq::trans(g.kids_agree<Op, R, A>(den, valid, a.kids), cong(λ(ks: List<ℕ>) => ks.map(den), xs, ys, EGraph::nats_same_sound(xs, ys, bits.snd)).trans(g.kids_agree<Op, R, A>(den, valid, b.kids))))
+                law(bits.fst, Eq::trans(g.kids_agree<Op, R, A>(den, valid, a.kids), cong(λ (ks: List<ℕ>) => ks.map(den), xs, ys, EGraph::nats_same_sound(xs, ys, bits.snd)).trans(g.kids_agree<Op, R, A>(den, valid, b.kids))))
             },
         },
     }
@@ -276,7 +276,7 @@ theorem EGraph::pending_agrees<Op, R, A>(
     h: g.pending(eq) = Some(p),
 ): den(p.fst) = den(p.snd) {
     let hit :=
-        list_find_sound(g.node_ids().product(g.node_ids()), λ(q: ℕ × ℕ) => both(neg(g.same_class(q.fst, q.snd)), g.congruent(eq, q.fst, q.snd)), p, h);
+        list_find_sound(g.node_ids().product(g.node_ids()), λ (q: ℕ × ℕ) => both(neg(g.same_class(q.fst, q.snd)), g.congruent(eq, q.fst, q.snd)), p, h);
     g.congruent_opt_agrees<Op, R, A>(eq, den, valid, p.fst, p.snd, g.node(p.fst), g.node(p.snd), nodes(p.fst, p.snd), EGraph::both_parts(neg(g.same_class(p.fst, p.snd)), g.congruent(eq, p.fst, p.snd), hit.snd).snd)
 }
 
@@ -313,9 +313,9 @@ theorem EGraph::continue_agrees<Op, R, A>(
     o: Option<ℕ × ℕ>,
 ): g.pending(eq) = o → g.continue(eq, k, o).classes_agree<Op, R, A>(den) {
     match o {
-        None => λ(h: g.pending(eq) = None<ℕ × ℕ>) => valid,
+        None => λ (h: g.pending(eq) = None<ℕ × ℕ>) => valid,
         Some(p) =>
-            λ(h: g.pending(eq) = Some(p)) => ih(g.merge(p.fst, p.snd, ECong<R>), g.merge_agrees<Op, R, A>(den, p.fst, p.snd, ECong<R>, valid, g.pending_agrees<Op, R, A>(eq, den, valid, nodes, p, h)), g.merge_nodes_agree<Op, R, A>(eq, den, p.fst, p.snd, ECong<R>, nodes)),
+            λ (h: g.pending(eq) = Some(p)) => ih(g.merge(p.fst, p.snd, ECong<R>), g.merge_agrees<Op, R, A>(den, p.fst, p.snd, ECong<R>, valid, g.pending_agrees<Op, R, A>(eq, den, valid, nodes, p, h)), g.merge_nodes_agree<Op, R, A>(eq, den, p.fst, p.snd, ECong<R>, nodes)),
     }
 }
 

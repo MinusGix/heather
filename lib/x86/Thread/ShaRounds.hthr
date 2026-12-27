@@ -109,7 +109,7 @@ namespace Sha256 {
 
     // What SHA256RNDS2 leaves in its destination.
     fn twice(old, x, k: Bits(128)) → Bits(128) {
-        Made::by (λ(x: Words([128, 128, 128])) => ShaOp::apply(x.fst, x.snd.fst, x.snd.snd.fst, ShaOp::sha256rnds2), (old, (x, (k, ()))))
+        Made::by (λ (x: Words([128, 128, 128])) => ShaOp::apply(x.fst, x.snd.fst, x.snd.snd.fst, ShaOp::sha256rnds2), (old, (x, (k, ()))))
     }
 
     theorem in_registers(s: HashState(32)): Quad(s.abef(), s.f, s.e, s.b, s.a) {
@@ -119,9 +119,9 @@ namespace Sha256 {
     // workaround: [[k1-projection-against-a-slice]]. With `ShaOp::apply` in the place of `f` the kernel
     // would compute the rounds.
     theorem made_is(f: Bits(128) → Bits(128) → Bits(128) → ShaOp → Bits(128), op: ShaOp, a, b, c: Bits(128)):
-        Made::by (λ(x: Words([128, 128, 128])) => f(x.fst, x.snd.fst, x.snd.snd.fst, op), (a, (b, (c, ())))) = f(a, b, c, op)
+        Made::by (λ (x: Words([128, 128, 128])) => f(x.fst, x.snd.fst, x.snd.snd.fst, op), (a, (b, (c, ())))) = f(a, b, c, op)
     {
-        Made::is(λ(x: Words([128, 128, 128])) => f(x.fst, x.snd.fst, x.snd.snd.fst, op), (a, (b, (c, ()))))
+        Made::is(λ (x: Words([128, 128, 128])) => f(x.fst, x.snd.fst, x.snd.snd.fst, op), (a, (b, (c, ()))))
     }
 
     theorem twice_is(old, x, k: Bits(128)): twice(old, x, k) = Sha::sha256.twoRounds(old, x, k) {
@@ -161,10 +161,10 @@ namespace Sha256 {
         have made: twice(cdgh, abef, words) = two.abef() :=
             twice_is(cdgh, abef, words).trans(two_parts(32, Sha::sha256, cdgh, abef, words));
         have first: plain(one) = round(s, k0, w0) :=
-            round_is(start, _, k0, w0, q.first).trans(map_eq(λ(s: State) => round(s, k0, w0), _, _, held_is(s, abef, cdgh, h)));
+            round_is(start, _, k0, w0, q.first).trans(map_eq(λ (s: State) => round(s, k0, w0), _, _, held_is(s, abef, cdgh, h)));
         have second: plain(two) = round(round(s, k0, w0), k1, w1) :=
-            round_is(one, _, k1, w1, q.second).trans(map_eq(λ(s: State) => round(s, k1, w1), _, _, first));
-        Held(first = eq_subst_r(λ(t: State) => Quad(twice(cdgh, abef, words), t.f, t.e, t.b, t.a), second, of_plain(two, _, Quad::same(made, in_registers(two)))), second = older(s, k0, w0, k1, w1, abef, h.first))
+            round_is(one, _, k1, w1, q.second).trans(map_eq(λ (s: State) => round(s, k1, w1), _, _, first));
+        Held(first = eq_subst_r(λ (t: State) => Quad(twice(cdgh, abef, words), t.f, t.e, t.b, t.a), second, of_plain(two, _, Quad::same(made, in_registers(two)))), second = older(s, k0, w0, k1, w1, abef, h.first))
     }
 
     // The program in `std::crypto::sha2_lanes` has the state in the same two vectors. Its two rounds are
@@ -193,6 +193,6 @@ namespace Sha256 {
             two_rounds(state.state(), abef, cdgh, words, Held(first = first, second = second), x, zero, y, zero, z, u, sums).first;
         have same: round(round(state.state(), x, zero), y, zero) = with_sum(with_sum(state.state(), x), y) :=
             with_sum_is(_, y).trans(cong_fn(λ t => with_sum(t, y), with_sum_is(_, x)));
-        eq_subst_r(λ(t: State) => Quad(twice(cdgh, abef, words), t.f, t.e, t.b, t.a), same, after)
+        eq_subst_r(λ (t: State) => Quad(twice(cdgh, abef, words), t.f, t.e, t.b, t.a), same, after)
     }
 }

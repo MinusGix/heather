@@ -79,10 +79,10 @@ theorem stack_advance_add({ width: ℕ }, pc: BitVec(width), n: ℕ): pc.iterate
         k + 1 with (ih) => {
             let one := BitVec::ofNat(1, n := width);
             let delta := BitVec::ofNat(k, n := width);
-            let p := map_eq(λ(x: BitVec(width)) => x.add(one), pc.iterate_increment(k), pc.add(delta), ih);
+            let p := map_eq(λ (x: BitVec(width)) => x.add(one), pc.iterate_increment(k), pc.add(delta), ih);
             let q :=
-                map_eq(λ(i: ℕ) => BitVec::ofNat(i, n := width), Succ(k), k + 1, word_succ_eq(k)).trans(BitVec::ofNat_add(width, k, 1));
-            p.trans(BitVec::add_assoc(pc, delta, one).trans(map_eq(λ(x: BitVec(width)) => pc.add(x), delta.add(one), BitVec::ofNat(Succ(k)), q)))
+                map_eq(λ (i: ℕ) => BitVec::ofNat(i, n := width), Succ(k), k + 1, word_succ_eq(k)).trans(BitVec::ofNat_add(width, k, 1));
+            p.trans(BitVec::add_assoc(pc, delta, one).trans(map_eq(λ (x: BitVec(width)) => pc.add(x), delta.add(one), BitVec::ofNat(Succ(k)), q)))
         },
     }
 }

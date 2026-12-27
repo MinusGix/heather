@@ -169,14 +169,14 @@ namespace Elf {
     // ## Registers in memory
 
     theorem no_index(a, x: Bits(64)): (a + 0) + x = a + x {
-        map_eq(λ(a: Bits(64)) => a + x, _, _, Linear::plus_zero(a))
+        map_eq(λ (a: Bits(64)) => a + x, _, _, Linear::plus_zero(a))
     }
 
     // Where the store `k` bytes on goes.
     theorem kept_at(s: Native::Mach, home: Linear, base: s.at(9) = home, k: ℕ, small: k < 2147483648):
         Native::ref_address(s, Native::Ref::mk(9, None, BitVec::ofNat(k))) = home.add(BitVec::ofNat(k))
     {
-        no_index(s.at(9), _).trans(cong_args(λ(a: Linear) (d: Bits(64)) => a.add(d), base, Native::small_far(k, small)))
+        no_index(s.at(9), _).trans(cong_args(λ (a: Linear) (d: Bits(64)) => a.add(d), base, Native::small_far(k, small)))
     }
 
     theorem later_fits(k, n, m: ℕ, h: k + 8 * Succ(n) <= m): 8 + k + 8 * n <= m { by omega }
@@ -195,7 +195,7 @@ namespace Elf {
         match ps {
             [] => λ _ _ _ _ => Refl(),
             [p, ..ps] with (ih) =>
-                λ k low s base => map_eq(λ(a: Linear) => Native::after_all(keep_words(ps)(8 + k))(Native::Mach::mk(s.at, s.mem.write(8, a, s.at(p)))), _, _, kept_at(s, home, base, k, starts_below(k, _, _, low)).trans(Bytewise::spot_is(home, k).symm)).trans(ih(8 + k, later_fits(k, _, _, low), Native::Mach::mk(s.at, s.mem.write(8, Bytewise::spot(home, k), s.at(p))), base)),
+                λ k low s base => map_eq(λ (a: Linear) => Native::after_all(keep_words(ps)(8 + k))(Native::Mach::mk(s.at, s.mem.write(8, a, s.at(p)))), _, _, kept_at(s, home, base, k, starts_below(k, _, _, low)).trans(Bytewise::spot_is(home, k).symm)).trans(ih(8 + k, later_fits(k, _, _, low), Native::Mach::mk(s.at, s.mem.write(8, Bytewise::spot(home, k), s.at(p))), base)),
         }
     }
 }

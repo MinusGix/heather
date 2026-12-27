@@ -89,7 +89,7 @@ fn tree_operations<A> → SetOperations<SetTree<A>, A> {
 }
 
 fn tree_finite_sets<A> → FiniteSets<SetTree<A>, A>(tree_union<A>, tree_operations<A>) {
-    FiniteSets::mk(λ(a: A, h: Empty) => h, λ(a: A, x: SetTree<A>, y: SetTree<A>) => mem_append_iff(enumerate_tree(x), enumerate_tree(y), a), set_singleton_iff<A>, λ(f: A → A, x: SetTree<A>, b: A) => tree_image_source(x, f, b))
+    FiniteSets::mk(λ (a: A, h: Empty) => h, λ (a: A, x: SetTree<A>, y: SetTree<A>) => mem_append_iff(enumerate_tree(x), enumerate_tree(y), a), set_singleton_iff<A>, λ (f: A → A, x: SetTree<A>, b: A) => tree_image_source(x, f, b))
 }
 
 theorem tree_image_member<A, B>(
@@ -120,17 +120,17 @@ theorem tree_image_respects<A, B>(
     f: A → B, xs, ys: SetTree<A>,
     h: TreeSame(xs, ys),
 ): TreeSame(tree_image(f, xs), tree_image(f, ys)) {
-    λ(b: B) => Iff::mk(tree_image_transport(xs, ys, h, f, b), tree_image_transport(ys, xs, tree_same_sym(xs, ys, h), f, b))
+    λ (b: B) => Iff::mk(tree_image_transport(xs, ys, h, f, b), tree_image_transport(ys, xs, tree_same_sym(xs, ys, h), f, b))
 }
 
-theorem tree_image_identity<A>(xs: SetTree<A>): TreeSame(tree_image(λ(a: A) => a, xs), xs) {
+theorem tree_image_identity<A>(xs: SetTree<A>): TreeSame(tree_image(λ (a: A) => a, xs), xs) {
     finite_image_identity(tree_union<A>, tree_operations<A>, tree_finite_sets<A>, xs)
 }
 
 theorem tree_image_composition<A, B, C>(f: A → B, g: B → C, xs: SetTree<A>):
-    TreeSame(tree_image(g, tree_image(f, xs)), tree_image(λ(a: A) => g(f(a)), xs))
+    TreeSame(tree_image(g, tree_image(f, xs)), tree_image(λ (a: A) => g(f(a)), xs))
 {
     let l := enumerate_tree(xs);
-    let gf := λ(a: A) => g(f(a));
-    λ(c: C) => enumerate_image(tree_image(f, xs), g, c).trans(image_same_members(enumerate_tree(tree_image(f, xs)), l.map(f), enumerate_image(xs, f), g, c).trans(same_members_of_eq(l.map(f).map(g), l.map(gf), map_map(l, f, g), c).trans(enumerate_image(xs, gf, c).symm)))
+    let gf := λ (a: A) => g(f(a));
+    λ (c: C) => enumerate_image(tree_image(f, xs), g, c).trans(image_same_members(enumerate_tree(tree_image(f, xs)), l.map(f), enumerate_image(xs, f), g, c).trans(same_members_of_eq(l.map(f).map(g), l.map(gf), map_map(l, f, g), c).trans(enumerate_image(xs, gf, c).symm)))
 }

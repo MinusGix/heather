@@ -128,7 +128,7 @@ namespace Four({ w: Nat }) {
         next: Bits(4 * w) → Bits(w) → Bits(w), window, inputs: Bits(4 * w),
         whole: (4 * w) / w = 4,
     ): Words::recurrence(next, window, inputs) = {
-        let one := λ(x: Bits(4 * w)) (i: ℕ) => pushed(next(x, inputs.lane(w, i)), x);
+        let one := λ (x: Bits(4 * w)) (i: ℕ) => pushed(next(x, inputs.lane(w, i)), x);
         one(one(one(one(window, 0), 1), 2), 3)
     } {
         cong_fn(λ k => List::foldl(λ x i => pushed(next(x, inputs.lane(w, i)), x), window, List::range(k)), whole)
@@ -178,7 +178,7 @@ namespace Sha256 {
     // What they leave in their destination. Every SHA instruction of the model takes XMM0, and these two make no
     // use of it.
     fn scheduled(step: ScheduleStep, old, x, k: Bits(128)) → Bits(128) {
-        Made::by (λ(x: Words([128, 128, 128])) => ShaOp::apply(x.fst, x.snd.fst, x.snd.snd.fst, ShaOp::sha256msg(step)), (old, (x, (k, ()))))
+        Made::by (λ (x: Words([128, 128, 128])) => ShaOp::apply(x.fst, x.snd.fst, x.snd.snd.fst, ShaOp::sha256msg(step)), (old, (x, (k, ()))))
     }
 
     theorem scheduled_is(step: ScheduleStep, old, x, k: Bits(128)):
@@ -211,7 +211,7 @@ namespace Sha256 {
     ):
         Quad(scheduled(ScheduleStep::msg1, a, b, k), a0 + small0(a1), a1 + small0(a2), a2 + small0(a3), a3 + small0(b0))
     {
-        let f := λ(x, y: Bits(32)) => x + (Sha::sha256).smallSigma0(y);
+        let f := λ (x, y: Bits(32)) => x + (Sha::sha256).smallSigma0(y);
         have each: ∀ x, y: Bits(32), f(x, y) = x + small0(y) := λ x y => cong_fn(λ z => x + z, small0_is(y));
         let made := Four::zipped(f, Refl(), Four::of_quad(p), Four::joined(Four::of_quad(p), Four::of_quad(q)));
         let is :=

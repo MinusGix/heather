@@ -56,9 +56,9 @@ namespace Native {
         match n {
             0 => λ _ j h => false_elim(no_less(j, h)),
             n + 1 with (ih) => λ k j h => match j {
-                0 => map_eq(λ(i: ℕ) => Bits::lane(x, 8, i), _, _, plus_nothing(k)),
+                0 => map_eq(λ (i: ℕ) => Bits::lane(x, 8, i), _, _, plus_nothing(k)),
                 j + 1 =>
-                    ih(Succ(k), j, less_before(j, n, h)).trans(map_eq(λ(i: ℕ) => Bits::lane(x, 8, i), _, _, next_up(k, j))),
+                    ih(Succ(k), j, less_before(j, n, h)).trans(map_eq(λ (i: ℕ) => Bits::lane(x, 8, i), _, _, next_up(k, j))),
             },
         }
     }
@@ -66,7 +66,7 @@ namespace Native {
     theorem bytes_from_len({ w: ℕ }, x: BitVec(w), n: ℕ): (k: ℕ) → bytes_from(x)(n)(k).len() = n {
         match n {
             0 => λ _ => Refl(),
-            _ + 1 with (ih) => λ k => map_eq(λ(n: ℕ) => Succ(n), _, _, ih(Succ(k))),
+            _ + 1 with (ih) => λ k => map_eq(λ (n: ℕ) => Succ(n), _, _, ih(Succ(k))),
         }
     }
 
@@ -92,7 +92,7 @@ namespace Native {
     theorem len_append<A>(xs, ys: List<A>): (xs ++ ys).len() = xs.len() + ys.len() {
         match xs {
             [] => Refl(),
-            [_, .._] with (ih) => map_eq(λ(n: ℕ) => Succ(n), _, _, ih),
+            [_, .._] with (ih) => map_eq(λ (n: ℕ) => Succ(n), _, _, ih),
         }
     }
 
@@ -104,15 +104,15 @@ namespace Native {
         match xs {
             [] => times_none(bytes_of(w)),
             [x, ..rest] with (ih) =>
-                len_append(bytes_from(x)(bytes_of(w))(0), table_bytes(w, rest)).trans(cong_args(λ(a: ℕ) (b: ℕ) => a + b, bytes_from_len(x, bytes_of(w))(0), ih).trans(mul_succ(bytes_of(w), rest.len()).symm)),
+                len_append(bytes_from(x)(bytes_of(w))(0), table_bytes(w, rest)).trans(cong_args(λ (a: ℕ) (b: ℕ) => a + b, bytes_from_len(x, bytes_of(w))(0), ih).trans(mul_succ(bytes_of(w), rest.len()).symm)),
         }
     }
 
     theorem next_element(n, i, j: ℕ): mul(n, Succ(i)) + j = n + (mul(n, i) + j) {
-        map_eq(λ(a: ℕ) => a + j, _, _, mul_succ(n, i)).trans(add_assoc(n, mul(n, i), j))
+        map_eq(λ (a: ℕ) => a + j, _, _, mul_succ(n, i)).trans(add_assoc(n, mul(n, i), j))
     }
 
-    theorem first_element(n, j: ℕ): mul(n, 0) + j = j { map_eq(λ(a: ℕ) => a + j, _, _, times_none(n)).trans(Refl()) }
+    theorem first_element(n, j: ℕ): mul(n, 0) + j = j { map_eq(λ (a: ℕ) => a + j, _, _, times_none(n)).trans(Refl()) }
 
     theorem table_byte(w: Width, xs: List<BitVec(bits(w))>):
         (i, j: ℕ)
@@ -127,9 +127,9 @@ namespace Native {
                 let n := bytes_from_len(x, bytes_of(w))(0);
                 match i {
                     0 =>
-                        map_eq(λ(k: ℕ) => word_at(one ++ table_bytes(w, rest), k), _, _, first_element(bytes_of(w), j)).trans(at_first_list(one, table_bytes(w, rest))(j, eq_subst_l(λ(k: ℕ) => j < k, n, g)).trans(bytes_from_at(x, bytes_of(w))(0, j, g))),
+                        map_eq(λ (k: ℕ) => word_at(one ++ table_bytes(w, rest), k), _, _, first_element(bytes_of(w), j)).trans(at_first_list(one, table_bytes(w, rest))(j, eq_subst_l(λ (k: ℕ) => j < k, n, g)).trans(bytes_from_at(x, bytes_of(w))(0, j, g))),
                     i + 1 =>
-                        Eq::trans(map_eq(λ(k: ℕ) => word_at(one ++ table_bytes(w, rest), k), _, _, Eq::trans(next_element(bytes_of(w), i, j), map_eq(λ(m: ℕ) => m + (bytes_of(w) * i + j), _, _, n))), at_second_list(one, table_bytes(w, rest), bytes_of(w) * i + j).trans(ih(i, j, less_before(i, rest.len(), h), g))),
+                        Eq::trans(map_eq(λ (k: ℕ) => word_at(one ++ table_bytes(w, rest), k), _, _, Eq::trans(next_element(bytes_of(w), i, j), map_eq(λ (m: ℕ) => m + (bytes_of(w) * i + j), _, _, n))), at_second_list(one, table_bytes(w, rest), bytes_of(w) * i + j).trans(ih(i, j, less_before(i, rest.len(), h), g))),
                 }
             },
         }
@@ -143,14 +143,14 @@ namespace Native {
     ): m.word(w, n, la) = x {
         BitVec::ext_bit_at(w, _, _, λ i g => {
             let c := in_byte(i);
-            have fits: 8 * c.byte + c.bit < w := eq_subst_r(λ(k: ℕ) => k < w, c.is, g);
+            have fits: 8 * c.byte + c.bit < w := eq_subst_r(λ (k: ℕ) => k < w, c.is, g);
             have inside: c.byte < n :=
-                byte_in(c.byte, c.bit, n, eq_subst_r(λ(k: ℕ) => 8 * c.byte + c.bit < k, wide, fits));
+                byte_in(c.byte, c.bit, n, eq_subst_r(λ (k: ℕ) => 8 * c.byte + c.bit < k, wide, fits));
             have read: m.word(w, n, la).bit(8 * c.byte + c.bit) = m(la.add(BitVec::ofNat(c.byte))).bit(c.bit) :=
-                Bits::ofBytes_bit(w, List::map(m, la.span(n)), c.byte, c.bit, c.small, fits).trans(map_eq(λ(b: Byte) => b.bit(c.bit), _, _, Linear::span_get(m, bv(0, 8), la, n, c.byte, inside)));
+                Bits::ofBytes_bit(w, List::map(m, la.span(n)), c.byte, c.bit, c.small, fits).trans(map_eq(λ (b: Byte) => b.bit(c.bit), _, _, Linear::span_get(m, bv(0, 8), la, n, c.byte, inside)));
             have is_: m(la.add(BitVec::ofNat(c.byte))).bit(c.bit) = Bits::bit(x, 8 * c.byte + c.bit) :=
-                map_eq(λ(b: Byte) => b.bit(c.bit), _, _, h(c.byte, inside)).trans(Bits::lane_bit(x, c.byte, c.bit, c.small));
-            eq_subst_r(λ(k: ℕ) => m.word(w, n, la).bit(k) = Bits::bit(x, k), c.is, read.trans(is_))
+                map_eq(λ (b: Byte) => b.bit(c.bit), _, _, h(c.byte, inside)).trans(Bits::lane_bit(x, c.byte, c.bit, c.small));
+            eq_subst_r(λ (k: ℕ) => m.word(w, n, la).bit(k) = Bits::bit(x, k), c.is, read.trans(is_))
         })
     }
 
@@ -227,7 +227,7 @@ namespace Native {
             None => Option::none_ne_some(k, h, _),
             Some(j) => {
                 let more := ih(j, Refl());
-                eq_subst_r(λ(k: ℕ) => Part_of(xs, [y, ..ys], k), Option::some_inj(_, _, h), Part_of::mk(one_more_fits(j + xs.len(), ys.len(), more.fits), more.same_))
+                eq_subst_r(λ (k: ℕ) => Part_of(xs, [y, ..ys], k), Option::some_inj(_, _, h), Part_of::mk(one_more_fits(j + xs.len(), ys.len(), more.fits), more.same_))
             },
         }
     }
@@ -238,9 +238,9 @@ namespace Native {
             [y, ..ys] with (ih) => λ at_ k h => match at_ {
                 0 => match bool_dec(starts_with(xs)([y, ..ys])) {
                     Inl(yes) =>
-                        eq_subst_r(λ(k: ℕ) => Part_of(xs, [y, ..ys], k), Option::some_inj(_, _, map_eq(λ(b: Bool) => way(b, Some(0), one_on(search(xs, ys)(15))), _, _, yes).symm.trans(h)), starts_right(xs)([y, ..ys], yes)),
+                        eq_subst_r(λ (k: ℕ) => Part_of(xs, [y, ..ys], k), Option::some_inj(_, _, map_eq(λ (b: Bool) => way(b, Some(0), one_on(search(xs, ys)(15))), _, _, yes).symm.trans(h)), starts_right(xs)([y, ..ys], yes)),
                     Inr(no) =>
-                        one_on_right(xs, ys, y, search(xs, ys)(15), k, ih(15), map_eq(λ(b: Bool) => way(b, Some(0), one_on(search(xs, ys)(15))), _, _, no).symm.trans(h)),
+                        one_on_right(xs, ys, y, search(xs, ys)(15), k, ih(15), map_eq(λ (b: Bool) => way(b, Some(0), one_on(search(xs, ys)(15))), _, _, no).symm.trans(h)),
                 },
                 j + 1 => one_on_right(xs, ys, y, search(xs, ys)(j), k, ih(j), h),
             },
@@ -250,7 +250,7 @@ namespace Native {
     theorem find_right(xs, all: List<BitVec(8)>, k: ℕ, h: find_bytes(xs, all) = Some(k)): Part_of(xs, all, k) {
         match xs {
             [] =>
-                eq_subst_r(λ(k: ℕ) => Part_of([], all, k), Option::some_inj(_, _, h), Part_of::mk(none_fit(all.len()), λ i h => false_elim(no_less(i, h)))),
+                eq_subst_r(λ (k: ℕ) => Part_of([], all, k), Option::some_inj(_, _, h), Part_of::mk(none_fit(all.len()), λ i h => false_elim(no_less(i, h)))),
             [x, ..xs] => search_right([x, ..xs], all)(0, k, h),
         }
     }

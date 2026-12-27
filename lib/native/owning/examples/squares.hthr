@@ -7,84 +7,80 @@ import std::word;
 import std::memory::slots;
 import native::slots;
 
-namespace Native {
-    namespace Owning {
-        namespace Squares {
-            fn square(i: ℕ) → u64 {
-                let x: u64 := BitVec::ofNat(i);
-                x * x
-            }
+namespace Native::Owning::Squares {
+    fn square(i: ℕ) → u64 {
+        let x: u64 := BitVec::ofNat(i);
+        x * x
+    }
 
-            fn filled(n: u64) → Slots<u64, n.toNat()> {
-                let mut s := Slots::new<u64, n.toNat()>();
-                for i in n.toNat() {
-                    s[i] := square(i);
-                }
-                s
-            }
+    fn filled(n: u64) → Slots<u64, n.toNat()> {
+        let mut s := Slots::new<u64, n.toNat()>();
+        for i in n.toNat() {
+            s[i] := square(i);
+        }
+        s
+    }
 
-            theorem filled_look(n: u64, k: ℕ, low: k < n.toNat()): filled(n).look(k) = Some(square(k)) {
-                have all := Loop::keeps(
-                    filled::loop(n),
-                    λ i s => ∀ k < i, s.look(k) = Some(square(k)),
-                    (0, Slots::new<u64, n.toNat()>()),
-                    Q = λ s => ∀ k < n.toNat(), s.look(k) = Some(square(k)),
-                    start = λ k none => false_elim(by omega),
-                    round = λ i s more so_far k low => {
-                        rw(Slots::look_set(s, i, square(i), by omega, k));
-                        if last: k = i {
-                            rw(last);
-                            Refl()
-                        } else {
-                            so_far(k, by omega)
-                        }
-                    },
-                    end = λ s so_far => so_far,
-                );
-                all(k, low)
-            }
-
-            // New memory holds something, and nobody knows what. So to read a place takes a proof that it was written.
-            theorem filled_written(n: u64, k: ℕ, low: k < n.toNat()): filled(n).Written(k) {
-                have sure: Some(square(k)).is_some().IsTrue() := Bool::is_true_of_eq(true, Refl());
-                eq_subst_r(λ(place: Option<u64>) => place.is_some().IsTrue(), filled_look(n, k, low), sure)
-            }
-
-            fn square_of(n, k: u64) → Option<u64> {
-                let s := filled(n);
-                if low: k < n { Some(s.get(k.toNat(), filled_written(n, k.toNat(), by omega))) } else { None }
-            }
-
-            // What it says, without a block.
-            theorem square_of_right(n, k: u64): square_of(n, k) = if k < n { Some(k * k) } else { None } {
-                if low: k < n {
-                    have there := Slots::look_get(filled(n), k.toNat(), filled_written(n, k.toNat(), by omega));
-                    have same: square(k.toNat()) = k * k := mapped(λ(x: u64) => x * x, BitVec::ofNat_toNat(k));
-                    there.symm.trans(filled_look(n, k.toNat(), by omega)).trans(mapped(λ x => Some(x), same))
-                } else {
+    theorem filled_look(n: u64, k: ℕ, low: k < n.toNat()): filled(n).look(k) = Some(square(k)) {
+        have all := Loop::keeps(
+            filled::loop(n),
+            λ i s => ∀ k < i, s.look(k) = Some(square(k)),
+            (0, Slots::new<u64, n.toNat()>()),
+            Q = λ s => ∀ k < n.toNat(), s.look(k) = Some(square(k)),
+            start = λ k none => false_elim(by omega),
+            round = λ i s more so_far k low => {
+                rw(Slots::look_set(s, i, square(i), by omega, k));
+                if last: k = i {
+                    rw(last);
                     Refl()
+                } else {
+                    so_far(k, by omega)
                 }
-            }
+            },
+            end = λ s so_far => so_far,
+        );
+        all(k, low)
+    }
 
-            fn square_of::native → Native(square_of) { by read }
+    // New memory holds something, and nobody knows what. So to read a place takes a proof that it was written.
+    theorem filled_written(n: u64, k: ℕ, low: k < n.toNat()): filled(n).Written(k) {
+        have sure: Some(square(k)).is_some().IsTrue() := Bool::is_true_of_eq(true, Refl());
+        eq_subst_r(λ (place: Option<u64>) => place.is_some().IsTrue(), filled_look(n, k, low), sure)
+    }
 
-            // # The code, for the steps after it
+    fn square_of(n, k: u64) → Option<u64> {
+        let s := filled(n);
+        if low: k < n { Some(s.get(k.toNat(), filled_written(n, k.toNat(), by omega))) } else { None }
+    }
 
-            fn W → Ty { Ty::word(Width::w64) }
+    // What it says, without a block.
+    theorem square_of_right(n, k: u64): square_of(n, k) = if k < n { Some(k * k) } else { None } {
+        if low: k < n {
+            have there := Slots::look_get(filled(n), k.toNat(), filled_written(n, k.toNat(), by omega));
+            have same: square(k.toNat()) = k * k := mapped(λ (x: u64) => x * x, BitVec::ofNat_toNat(k));
+            there.symm.trans(filled_look(n, k.toNat(), by omega)).trans(mapped(λ x => Some(x), same))
+        } else {
+            Refl()
+        }
+    }
 
-            fn B → Ty { block_ty(Width::w64) }
+    fn square_of::native → Native(square_of) { by read }
 
-            fn square_is → Native::Routine { square_of::native.routine }
+    // # The code, for the steps after it
 
-            fn square_code → Code(square_is.ways, Table::of_list(square_is.params)) { square_of::native.code }
+    fn W → Ty { Ty::word(Width::w64) }
 
-            // How it returns.
-            fn found(r: Option<u64>) → Left(square_is.ways) {
-                match r {
-                    None => Inl(()),
-                    Some(x) => Inr(Inl((x, ()))),
-                }
-            }
+    fn B → Ty { block_ty(Width::w64) }
+
+    fn square_is → Native::Routine { square_of::native.routine }
+
+    fn square_code → Code(square_is.ways, Table::of_list(square_is.params)) { square_of::native.code }
+
+    // How it returns.
+    fn found(r: Option<u64>) → Left(square_is.ways) {
+        match r {
+            None => Inl(()),
+            Some(x) => Inr(Inl((x, ()))),
         }
     }
 }

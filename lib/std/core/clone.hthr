@@ -20,7 +20,7 @@ class ExactClone<A> {
 theorem ExactClone::clone_eq<A>(d: ExactClone<A>, x: A): d.clone(x) = x { d.clone_same(x) }
 
 theorem ExactClone::clone_clone<A>(d: ExactClone<A>, x: A): d.clone(d.clone(x)) = x {
-    J(λ(y: A, q: d.clone(x) = y) => d.clone(d.clone(x)) = y, d.clone_same(d.clone(x)), d.clone_same(x))
+    J(λ (y: A, q: d.clone(x) = y) => d.clone(d.clone(x)) = y, d.clone_same(d.clone(x)), d.clone_same(x))
 }
 
 fn ExactClone::of<A>(clone: A → A, exact: (x: A) → clone(x) = x) → ExactClone<A> { ExactClone::mk(clone, exact) }
@@ -53,7 +53,7 @@ fn Option::clone_some<A>(d: ExactClone<A>, o: Option<A>) → Option<A> {
 theorem Option::clone_some_eq<A>(d: ExactClone<A>, o: Option<A>): Option::clone_some(d, o) = o {
     match o {
         None => Refl(),
-        Some(x) => J(λ(y: A, q: d.clone(x) = y) => Some(d.clone(x)) = Some(y), Refl(), d.clone_same(x)),
+        Some(x) => J(λ (y: A, q: d.clone(x) = y) => Some(d.clone(x)) = Some(y), Refl(), d.clone_same(x)),
     }
 }
 

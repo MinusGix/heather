@@ -21,7 +21,7 @@ struct Spans {
 
 fn Spans::byte(spans: Spans, b, k: ℕ) → BitVec(64) { advance_rip(spans.at(b), k) }
 
-fn Spans::none() → Spans { Spans::mk(λ(b: ℕ) => BitVec::zero, λ(b: ℕ) => 0, λ(b: ℕ) => false, None) }
+fn Spans::none() → Spans { Spans::mk(λ (b: ℕ) => BitVec::zero, λ (b: ℕ) => 0, λ (b: ℕ) => false, None) }
 
 struct Loc {
     block: ℕ,
@@ -342,7 +342,7 @@ fn Heap::piece(heap: Heap, loc: Loc, n: ℕ) → Piece {
 
 fn Heap::placed(heap: Heap, loc: Loc, piece: Piece) → Heap {
     let n := piece.bytes.len();
-    Heap::mk(heap.blocks.update(loc.block, λ(xs: List<BitVec(8)>) => xs.put_window(loc.offset, piece.bytes)), pointers_of(piece.slots, loc.block, loc.offset) ++ cleared(heap.shadow, loc.block, loc.offset, n), mark(heap.flags.update(loc.block, λ(flags: List<Bool>) => clear_from(flags, 0, loc.offset, n)), loc.block, loc.offset, n, piece.undefined))
+    Heap::mk(heap.blocks.update(loc.block, λ (xs: List<BitVec(8)>) => xs.put_window(loc.offset, piece.bytes)), pointers_of(piece.slots, loc.block, loc.offset) ++ cleared(heap.shadow, loc.block, loc.offset, n), mark(heap.flags.update(loc.block, λ (flags: List<Bool>) => clear_from(flags, 0, loc.offset, n)), loc.block, loc.offset, n, piece.undefined))
 }
 
 // Only complete references may be moved. Taking the source before the
@@ -398,7 +398,7 @@ theorem Heap::placed_here(
     heap: Heap, loc: Loc, piece: Piece, old: List<BitVec(8)>,
     found: heap.blocks.get(loc.block) = Some(old),
 ): heap.placed(loc, piece).blocks.get(loc.block) = Some(old.put_window(loc.offset, piece.bytes)) {
-    nth_update_here(heap.blocks, loc.block, λ(xs: List<BitVec(8)>) => xs.put_window(loc.offset, piece.bytes), old, found)
+    nth_update_here(heap.blocks, loc.block, λ (xs: List<BitVec(8)>) => xs.put_window(loc.offset, piece.bytes), old, found)
 }
 
 theorem Heap::placed_window(
@@ -408,7 +408,7 @@ theorem Heap::placed_window(
 ): heap.placed(loc, piece).piece(loc, piece.bytes.len()).bytes = piece.bytes {
     let h := Heap::placed_here(heap, loc, piece, old, found);
     cong<Option<List<BitVec(8)>>, List<BitVec(8)>>(
-        λ(r: Option<List<BitVec(8)>>) => (match r {
+        λ (r: Option<List<BitVec(8)>>) => (match r {
             None => [],
             Some(bytes) => bytes,
         }).window(loc.offset, loc.offset + piece.bytes.len()),
@@ -466,7 +466,7 @@ theorem Loan::empty_reads<M>(
     loan: Loan<M>(fetch, data, stack, top, spans),
     m: M, a, x: BitVec(64),
 ): data.read(stack.writes.store(m, a, []), x) = data.read(m, x) {
-    cong(λ(s: M) => data.read(s, x), stack.writes.store(m, a, []), m, Loan::empty_store(loan, m, a))
+    cong(λ (s: M) => data.read(s, x), stack.writes.store(m, a, []), m, Loan::empty_store(loan, m, a))
 }
 
 theorem Loan::empty_keeps<M>(
@@ -477,7 +477,7 @@ theorem Loan::empty_keeps<M>(
 ):
     read_word(data, stack.writes.store(m, a, []), advance_rip(stack.low, j)) = read_word(data, m, advance_rip(stack.low, j))
 {
-    cong(λ(s: M) => read_word(data, s, advance_rip(stack.low, j)), stack.writes.store(m, a, []), m, Loan::empty_store(loan, m, a))
+    cong(λ (s: M) => read_word(data, s, advance_rip(stack.low, j)), stack.writes.store(m, a, []), m, Loan::empty_store(loan, m, a))
 }
 
 // Writable ranges need only be preserved up to their addresses.
@@ -551,5 +551,5 @@ theorem span_word_cong(
     r: g = o,
     s: h = p,
 ): word_of_reads(a, b, c, d, e, f, g, h) = word_of_reads(i, j, k, l, m, n, o, p) {
-    eq_subst_r(λ(t: Option<BitVec(8)>) => word_of_reads(a, b, c, d, e, f, g, h) = word_of_reads(i, j, k, l, m, n, o, t), s, eq_subst_r(λ(t: Option<BitVec(8)>) => word_of_reads(a, b, c, d, e, f, g, h) = word_of_reads(i, j, k, l, m, n, t, h), r, eq_subst_r(λ(t: Option<BitVec(8)>) => word_of_reads(a, b, c, d, e, f, g, h) = word_of_reads(i, j, k, l, m, t, g, h), z, eq_subst_r(λ(t: Option<BitVec(8)>) => word_of_reads(a, b, c, d, e, f, g, h) = word_of_reads(i, j, k, l, t, f, g, h), y, eq_subst_r(λ(t: Option<BitVec(8)>) => word_of_reads(a, b, c, d, e, f, g, h) = word_of_reads(i, j, k, t, e, f, g, h), x, eq_subst_r(λ(t: Option<BitVec(8)>) => word_of_reads(a, b, c, d, e, f, g, h) = word_of_reads(i, j, t, d, e, f, g, h), w, eq_subst_r(λ(t: Option<BitVec(8)>) => word_of_reads(a, b, c, d, e, f, g, h) = word_of_reads(i, t, c, d, e, f, g, h), v, eq_subst_r(λ(t: Option<BitVec(8)>) => word_of_reads(a, b, c, d, e, f, g, h) = word_of_reads(t, b, c, d, e, f, g, h), u, Refl()))))))))
+    eq_subst_r(λ (t: Option<BitVec(8)>) => word_of_reads(a, b, c, d, e, f, g, h) = word_of_reads(i, j, k, l, m, n, o, t), s, eq_subst_r(λ (t: Option<BitVec(8)>) => word_of_reads(a, b, c, d, e, f, g, h) = word_of_reads(i, j, k, l, m, n, t, h), r, eq_subst_r(λ (t: Option<BitVec(8)>) => word_of_reads(a, b, c, d, e, f, g, h) = word_of_reads(i, j, k, l, m, t, g, h), z, eq_subst_r(λ (t: Option<BitVec(8)>) => word_of_reads(a, b, c, d, e, f, g, h) = word_of_reads(i, j, k, l, t, f, g, h), y, eq_subst_r(λ (t: Option<BitVec(8)>) => word_of_reads(a, b, c, d, e, f, g, h) = word_of_reads(i, j, k, t, e, f, g, h), x, eq_subst_r(λ (t: Option<BitVec(8)>) => word_of_reads(a, b, c, d, e, f, g, h) = word_of_reads(i, j, t, d, e, f, g, h), w, eq_subst_r(λ (t: Option<BitVec(8)>) => word_of_reads(a, b, c, d, e, f, g, h) = word_of_reads(i, t, c, d, e, f, g, h), v, eq_subst_r(λ (t: Option<BitVec(8)>) => word_of_reads(a, b, c, d, e, f, g, h) = word_of_reads(t, b, c, d, e, f, g, h), u, Refl()))))))))
 }

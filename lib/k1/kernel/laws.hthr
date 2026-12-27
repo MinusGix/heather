@@ -16,7 +16,7 @@ namespace Kernel {
     theorem kernel_le_true(a, b: ℕ, h: a <= b): le(a, b) { by rw(kernel_le_leb(a, b), leb_true(a, b, h)) }
 
     theorem larger_max(a, b: ℕ): larger(a, b) = max(a, b) {
-        cong(λ(x: Bool) => select(x, b, a), le(a, b), leb(a, b), kernel_le_leb(a, b))
+        cong(λ (x: Bool) => select(x, b, a), le(a, b), leb(a, b), kernel_le_leb(a, b))
     }
 
     // The semantic preorder is pointwise in an arbitrary universe assignment,
@@ -30,11 +30,11 @@ namespace Kernel {
     }
 
     theorem level_max_left(a, b: LevelExpr, v: ℕ → ℕ): LevelLe(a, Max(a, b), v) {
-        eq_subst_l(λ(n: ℕ) => level_eval(a, v) <= n, larger_max(level_eval(a, v), level_eval(b, v)), le_max_l(level_eval(a, v), level_eval(b, v)))
+        eq_subst_l(λ (n: ℕ) => level_eval(a, v) <= n, larger_max(level_eval(a, v), level_eval(b, v)), le_max_l(level_eval(a, v), level_eval(b, v)))
     }
 
     theorem level_max_right(a, b: LevelExpr, v: ℕ → ℕ): LevelLe(b, Max(a, b), v) {
-        eq_subst_l(λ(n: ℕ) => level_eval(b, v) <= n, larger_max(level_eval(a, v), level_eval(b, v)), le_max_r(level_eval(a, v), level_eval(b, v)))
+        eq_subst_l(λ (n: ℕ) => level_eval(b, v) <= n, larger_max(level_eval(a, v), level_eval(b, v)), le_max_r(level_eval(a, v), level_eval(b, v)))
     }
 
     theorem level_max_le(
@@ -42,7 +42,7 @@ namespace Kernel {
         ac: LevelLe(a, c, v),
         bc: LevelLe(b, c, v),
     ): LevelLe(Max(a, b), c, v) {
-        eq_subst_l(λ(n: ℕ) => n <= level_eval(c, v), larger_max(level_eval(a, v), level_eval(b, v)), max_le(level_eval(a, v), level_eval(b, v), level_eval(c, v), ac, bc))
+        eq_subst_l(λ (n: ℕ) => n <= level_eval(c, v), larger_max(level_eval(a, v), level_eval(b, v)), max_le(level_eval(a, v), level_eval(b, v), level_eval(c, v), ac, bc))
     }
 
     theorem specialize_max(a, b: LevelExpr, ls: Levels):
@@ -56,17 +56,17 @@ namespace Kernel {
     }
 
     theorem specialize_arity(ls, args: Levels):
-        arity(map_levels(ls, λ(a: LevelExpr) => specialize(a, args))) = arity(ls)
+        arity(map_levels(ls, λ (a: LevelExpr) => specialize(a, args))) = arity(ls)
     {
         match ls {
             NoneL => Refl(),
             MoreL(_, rest) with (ih) =>
-                nat_cong(λ(n: ℕ) => Succ(n), arity(map_levels(rest, λ(a: LevelExpr) => specialize(a, args))), arity(rest), ih),
+                nat_cong(λ (n: ℕ) => Succ(n), arity(map_levels(rest, λ (a: LevelExpr) => specialize(a, args))), arity(rest), ih),
         }
     }
 
     theorem specialize_argument(ls, args: Levels, i: ℕ):
-        argument(map_levels(ls, λ(x: LevelExpr) => specialize(x, args)), i) = specialize(argument(ls, i), args)
+        argument(map_levels(ls, λ (x: LevelExpr) => specialize(x, args)), i) = specialize(argument(ls, i), args)
     {
         match ls generalizing (i) {
             NoneL => Refl(),
@@ -98,7 +98,7 @@ namespace Kernel {
     theorem digits_refl(x: Digits): compare_digits(x, x, true) {
         match x {
             Done => Refl(),
-            Digit(b, h) with (ih) => eq_subst_l(λ(z: Bool) => compare_digits(h, h, z), at_most_self(b), ih),
+            Digit(b, h) with (ih) => eq_subst_l(λ (z: Bool) => compare_digits(h, h, z), at_most_self(b), ih),
         }
     }
 
@@ -106,7 +106,7 @@ namespace Kernel {
 
     theorem either_from(a, b: Bool, side: Bool, h: choose(side, a, b)): either(a, b) {
         match side {
-            true => eq_subst_l(λ(z: Bool) => either(z, b), h, Refl()),
+            true => eq_subst_l(λ (z: Bool) => either(z, b), h, Refl()),
             false => match a {
                 false => h,
                 true => Refl(),
@@ -145,14 +145,14 @@ namespace Kernel {
     }
 
     // The traversal maps universe arguments even when the action is pure lifting.
-    theorem levels_id(ls: Levels): map_levels(ls, λ(l: LevelExpr) => l) = ls {
+    theorem levels_id(ls: Levels): map_levels(ls, λ (l: LevelExpr) => l) = ls {
         match ls {
             NoneL => Refl(),
-            MoreL(l, r) with (ih) => cong(λ(s: Levels) => MoreL(l, s), map_levels(r, λ(x: LevelExpr) => x), r, ih),
+            MoreL(l, r) with (ih) => cong(λ (s: Levels) => MoreL(l, s), map_levels(r, λ (x: LevelExpr) => x), r, ih),
         }
     }
 
-    theorem const_id(i: ℕ, ls: Levels): Const(i, map_levels(ls, λ(l: LevelExpr) => l)) = Const(i, ls) {
+    theorem const_id(i: ℕ, ls: Levels): Const(i, map_levels(ls, λ (l: LevelExpr) => l)) = Const(i, ls) {
         by rw(levels_id(ls))
     }
 
@@ -216,7 +216,7 @@ namespace Kernel {
     theorem kernel_plus_assoc(i, a, b: ℕ): plus(plus(i, a), b) = plus(i, plus(a, b)) {
         match b {
             0 => Refl(),
-            k + 1 with (ih) => nat_cong(λ(n: ℕ) => Succ(n), plus(plus(i, a), k), plus(i, plus(a, k)), ih),
+            k + 1 with (ih) => nat_cong(λ (n: ℕ) => Succ(n), plus(plus(i, a), k), plus(i, plus(a, k)), ih),
         }
     }
 
@@ -228,11 +228,11 @@ namespace Kernel {
     }
 
     theorem shift_above(d, i, a: ℕ, h: le(d, i)): shift_var(a, d, i) = Var(plus(i, a)) {
-        cong(λ(b: Bool) => choose(b, Var(plus(i, a)), Var(i)), le(d, i), true, h)
+        cong(λ (b: Bool) => choose(b, Var(plus(i, a)), Var(i)), le(d, i), true, h)
     }
 
     theorem shift_below(d, i, a: ℕ, h: le(d, i) = false): shift_var(a, d, i) = Var(i) {
-        cong(λ(b: Bool) => choose(b, Var(plus(i, a)), Var(i)), le(d, i), false, h)
+        cong(λ (b: Bool) => choose(b, Var(plus(i, a)), Var(i)), le(d, i), false, h)
     }
 
     theorem shift_above_add(d, i, a, b: ℕ, h: d <= i): shift(Var(plus(i, a)), b, d) = Var(plus(i, plus(a, b))) {
@@ -274,7 +274,7 @@ namespace Kernel {
             EUnsquashEmpty(_) with (f) => congr1(EUnsquashEmpty, f(d)),
             ESucc(_) with (f) => congr1(ESucc, f(d)),
             ElimNat(_, _, _, _) with (f, g, h, j) => congr4(ElimNat, f(d), g(d), h(d), j(d)),
-            Const(i, ls) => const_id(i, map_levels(ls, λ(l: LevelExpr) => l)),
+            Const(i, ls) => const_id(i, map_levels(ls, λ (l: LevelExpr) => l)),
             _ => Refl(),
         }
     }
@@ -311,7 +311,7 @@ namespace Kernel {
     }
 
     theorem subst_closed_at(e, arg: Expr, d: ℕ, h: ClosedAt(e, d)):
-        walk(e, λ(l: LevelExpr) => l, subst_var(arg), d) = e
+        walk(e, λ (l: LevelExpr) => l, subst_var(arg), d) = e
     {
         match e generalizing (d, h) {
             Var(i) => subst_bound(arg, d, i, h),

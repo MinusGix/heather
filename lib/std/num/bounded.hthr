@@ -49,7 +49,7 @@ theorem eq_iff_nat<C>(f: C → ℕ, F: ℕ → Sort, d: NatArith<C>(f, F), a, b:
 fn carrier_le<C>(f: C → ℕ, a, b: C) → Sort { Le(f(a), f(b)) }
 
 theorem le_iff_nat_le<C>(f: C → ℕ, F: ℕ → Sort, d: NatArith<C>(f, F), a, b: C): carrier_le(f, a, b) ↔ Le(f(a), f(b)) {
-    ⟨λ(h: carrier_le(f, a, b)) => h, λ(h: Le(f(a), f(b))) => h⟩
+    ⟨λ (h: carrier_le(f, a, b)) => h, λ (h: Le(f(a), f(b))) => h⟩
 }
 
 fn lt_bit<C>(f: C → ℕ, F: ℕ → Sort, d: NatArith<C>(f, F), a, b: C) → Bool { leb(Succ(f(a)), f(b)) }
@@ -69,11 +69,11 @@ fn mul_checked<C>(f: C → ℕ, F: ℕ → Sort, d: NatArith<C>(f, F), a, b: C, 
 fn all_nat(x: ℕ) → Sort { Unit }
 
 fn model_nat() → SubNat<ℕ>(id_nat, all_nat) {
-    SubNat::mk(SubRepr::mk(λ(x: ℕ) => Triv, λ(x: ℕ, h: Squash(all_nat(x))) => x, λ(x: ℕ, h: Squash(all_nat(x))) => Refl(x), λ(a, b: ℕ, e: a = b) => e), Triv, λ(a, b: ℕ, h: a <= b, q: Unit) => Triv)
+    SubNat::mk(SubRepr::mk(λ (x: ℕ) => Triv, λ (x: ℕ, h: Squash(all_nat(x))) => x, λ (x: ℕ, h: Squash(all_nat(x))) => Refl(x), λ (a, b: ℕ, e: a = b) => e), Triv, λ (a, b: ℕ, h: a <= b, q: Unit) => Triv)
 }
 
 fn arithmetic_nat() → NatArith<ℕ>(id_nat, all_nat) {
-    NatArith::mk(model_nat(), λ(a, b: ℕ, h: Squash(Unit)) => add(a, b), λ(a, b: ℕ, h: Squash(Unit)) => Refl(add(a, b)), λ(a, b: ℕ, h: Squash(b <= a)) => sub(a, b), λ(a, b: ℕ, h: Squash(b <= a)) => Refl(sub(a, b)), λ(a, b: ℕ, h: Squash(Unit)) => mul(a, b), λ(a, b: ℕ, h: Squash(Unit)) => Refl(mul(a, b)))
+    NatArith::mk(model_nat(), λ (a, b: ℕ, h: Squash(Unit)) => add(a, b), λ (a, b: ℕ, h: Squash(Unit)) => Refl(add(a, b)), λ (a, b: ℕ, h: Squash(b <= a)) => sub(a, b), λ (a, b: ℕ, h: Squash(b <= a)) => Refl(sub(a, b)), λ (a, b: ℕ, h: Squash(Unit)) => mul(a, b), λ (a, b: ℕ, h: Squash(Unit)) => Refl(mul(a, b)))
 }
 
 theorem fits_of_lt<C>(f: C → ℕ, F: ℕ → Sort, d: SubNat<C>(f, F), a, b: ℕ, h: a < b, q: F(b)): F(a) {
@@ -87,7 +87,7 @@ theorem fits_squash_mono<C>(
     h: a <= b,
     q: Squash(F(b)),
 ): Squash(F(a)) {
-    ElimSquash(λ(z: Squash(F(b))) => F(a), λ(x: F(b)) => Squash::mk(d.mono(a, b, h, x)), q)
+    ElimSquash(λ (z: Squash(F(b))) => F(a), λ (x: F(b)) => Squash::mk(d.mono(a, b, h, x)), q)
 }
 
 theorem fits_squash_of_lt<C>(
@@ -131,7 +131,7 @@ fn wrap_inc<C>(
 theorem to_nat_wrap_inc<C>(
     f: C → ℕ, F: ℕ → Sort, d: Pow2Index<C>(f, F), x: C, m: ℕ, one: Squash(F(1)), h: Squash(F(f(x) + 1)),
 ): f(wrap_inc(f, F, d, x, m, one, h)) = mod(f(x) + 1, pow(2, m)) {
-    d.reduce_law(d.arith.base.repr.of_model(f(x) + 1, h), m).trans(nat_cong(λ(v: ℕ) => mod(v, pow(2, m)), f(d.arith.base.repr.of_model(f(x) + 1, h)), f(x) + 1, d.arith.base.repr.section(f(x) + 1, h)))
+    d.reduce_law(d.arith.base.repr.of_model(f(x) + 1, h), m).trans(nat_cong(λ (v: ℕ) => mod(v, pow(2, m)), f(d.arith.base.repr.of_model(f(x) + 1, h)), f(x) + 1, d.arith.base.repr.section(f(x) + 1, h)))
 }
 
 theorem lt_reflects<C>(
@@ -154,7 +154,7 @@ theorem step_fits<C>(
     x, lim: C,
     h: Squash(f(x) < f(lim)),
 ): Squash(F(Succ(f(x)))) {
-    ElimSquash(λ(z: Squash(f(x) < f(lim))) => F(Succ(f(x))), λ(p: f(x) < f(lim)) => Squash::mk(d.base.mono(Succ(f(x)), f(lim), p, d.base.repr.self_fit(lim))), h)
+    ElimSquash(λ (z: Squash(f(x) < f(lim))) => F(Succ(f(x))), λ (p: f(x) < f(lim)) => Squash::mk(d.base.mono(Succ(f(x)), f(lim), p, d.base.repr.self_fit(lim))), h)
 }
 
 fn inc_below<C>(
@@ -191,19 +191,19 @@ theorem step_taken<C, P>(
 ): f(when_below(x, step, c)) = Succ(f(x)) {
     match c {
         Inl(p) => result(p),
-        Inr(bad) => ElimEmpty(λ(e: Empty) => f(x) = Succ(f(x)), bad(h)),
+        Inr(bad) => ElimEmpty(λ (e: Empty) => f(x) = Succ(f(x)), bad(h)),
     }
 }
 
 fn inc_if_lt<C>(f: C → ℕ, F: ℕ → Sort, d: NatArith<C>(f, F), x, lim, one: C, unit: f(one) = 1) → C {
-    when_below(x, λ(p: f(x) < f(lim)) => inc_below(f, F, d, x, lim, one, unit, Squash::mk(p)), nat_le_dec(Succ(f(x)), f(lim)))
+    when_below(x, λ (p: f(x) < f(lim)) => inc_below(f, F, d, x, lim, one, unit, Squash::mk(p)), nat_le_dec(Succ(f(x)), f(lim)))
 }
 
 theorem step_value<C>(
     f: C → ℕ, F: ℕ → Sort, d: NatArith<C>(f, F), x, lim, one: C, unit: f(one) = 1,
     h: f(x) < f(lim),
 ): f(inc_if_lt(f, F, d, x, lim, one, unit)) = Succ(f(x)) {
-    step_taken(f, x, λ(p: f(x) < f(lim)) => inc_below(f, F, d, x, lim, one, unit, Squash::mk(p)), λ(p: f(x) < f(lim)) => d.base.repr.section(Succ(f(x)), step_fits(f, F, d, x, lim, Squash::mk(p))), nat_le_dec(Succ(f(x)), f(lim)), h)
+    step_taken(f, x, λ (p: f(x) < f(lim)) => inc_below(f, F, d, x, lim, one, unit, Squash::mk(p)), λ (p: f(x) < f(lim)) => d.base.repr.section(Succ(f(x)), step_fits(f, F, d, x, lim, Squash::mk(p))), nat_le_dec(Succ(f(x)), f(lim)), h)
 }
 
 theorem inc_if_lt_to_nat<C>(
@@ -236,11 +236,11 @@ fn Fin(n: ℕ) → Sort { Restricted<ℕ>(below(n)) }
 fn Word(w: ℕ) → Sort { Fin(pow(2, w)) }
 
 fn finite_repr(n: ℕ) → SubRepr<Fin(n), ℕ>(project(below(n)), below(n)) {
-    range_repr(below(n), λ(x: ℕ) => nat_le_dec(Succ(x), n))
+    range_repr(below(n), λ (x: ℕ) => nat_le_dec(Succ(x), n))
 }
 
 fn finite_nat(n: ℕ, pos: 0 < n) → SubNat<Fin(n)>(project(below(n)), below(n)) {
-    SubNat::mk(finite_repr(n), pos, λ(a, b: ℕ, h: a <= b, p: b < n) => le_trans(Succ(a), Succ(b), n, nat_lift_le(a, b, h), p))
+    SubNat::mk(finite_repr(n), pos, λ (a, b: ℕ, h: a <= b, p: b < n) => le_trans(Succ(a), Succ(b), n, nat_lift_le(a, b, h), p))
 }
 
 // Downward closure suffices for subtraction, even with no extra fit premise.
@@ -249,7 +249,7 @@ theorem difference_fits<C>(f: C → ℕ, F: ℕ → Sort, d: SubNat<C>(f, F), a,
 }
 
 fn checked_nat<C>(f: C → ℕ, F: ℕ → Sort, d: SubNat<C>(f, F)) → NatArith<C>(f, F) {
-    NatArith::mk(d, λ(a, b: C, h: Squash(F(add(f(a), f(b))))) => d.repr.of_model(add(f(a), f(b)), h), λ(a, b: C, h: Squash(F(add(f(a), f(b))))) => d.repr.section(add(f(a), f(b)), h), λ(a, b: C, h: Squash(f(b) <= f(a))) => d.repr.of_model(sub(f(a), f(b)), difference_fits(f, F, d, a, b)), λ(a, b: C, h: Squash(f(b) <= f(a))) => d.repr.section(sub(f(a), f(b)), difference_fits(f, F, d, a, b)), λ(a, b: C, h: Squash(F(mul(f(a), f(b))))) => d.repr.of_model(mul(f(a), f(b)), h), λ(a, b: C, h: Squash(F(mul(f(a), f(b))))) => d.repr.section(mul(f(a), f(b)), h))
+    NatArith::mk(d, λ (a, b: C, h: Squash(F(add(f(a), f(b))))) => d.repr.of_model(add(f(a), f(b)), h), λ (a, b: C, h: Squash(F(add(f(a), f(b))))) => d.repr.section(add(f(a), f(b)), h), λ (a, b: C, h: Squash(f(b) <= f(a))) => d.repr.of_model(sub(f(a), f(b)), difference_fits(f, F, d, a, b)), λ (a, b: C, h: Squash(f(b) <= f(a))) => d.repr.section(sub(f(a), f(b)), difference_fits(f, F, d, a, b)), λ (a, b: C, h: Squash(F(mul(f(a), f(b))))) => d.repr.of_model(mul(f(a), f(b)), h), λ (a, b: C, h: Squash(F(mul(f(a), f(b))))) => d.repr.section(mul(f(a), f(b)), h))
 }
 
 theorem reduce_fits<C>(f: C → ℕ, F: ℕ → Sort, d: SubNat<C>(f, F), x: C, k: ℕ): Squash(F(mod(f(x), pow(2, k)))) {
@@ -261,7 +261,7 @@ theorem shift_fits<C>(f: C → ℕ, F: ℕ → Sort, d: SubNat<C>(f, F), x: C, k
 }
 
 fn index_ops<C>(f: C → ℕ, F: ℕ → Sort, d: SubNat<C>(f, F)) → Pow2Index<C>(f, F) {
-    Pow2Index::mk(checked_nat(f, F, d), λ(x: C, k: ℕ) => d.repr.of_model(mod(f(x), pow(2, k)), reduce_fits(f, F, d, x, k)), λ(x: C, k: ℕ) => d.repr.section(mod(f(x), pow(2, k)), reduce_fits(f, F, d, x, k)), λ(x: C, k: ℕ, h: Squash(F(mul(f(x), pow(2, k))))) => d.repr.of_model(mul(f(x), pow(2, k)), h), λ(x: C, k: ℕ, h: Squash(F(mul(f(x), pow(2, k))))) => d.repr.section(mul(f(x), pow(2, k)), h), λ(x: C, k: ℕ) => d.repr.of_model(div(f(x), pow(2, k)), shift_fits(f, F, d, x, k)), λ(x: C, k: ℕ) => d.repr.section(div(f(x), pow(2, k)), shift_fits(f, F, d, x, k)))
+    Pow2Index::mk(checked_nat(f, F, d), λ (x: C, k: ℕ) => d.repr.of_model(mod(f(x), pow(2, k)), reduce_fits(f, F, d, x, k)), λ (x: C, k: ℕ) => d.repr.section(mod(f(x), pow(2, k)), reduce_fits(f, F, d, x, k)), λ (x: C, k: ℕ, h: Squash(F(mul(f(x), pow(2, k))))) => d.repr.of_model(mul(f(x), pow(2, k)), h), λ (x: C, k: ℕ, h: Squash(F(mul(f(x), pow(2, k))))) => d.repr.section(mul(f(x), pow(2, k)), h), λ (x: C, k: ℕ) => d.repr.of_model(div(f(x), pow(2, k)), shift_fits(f, F, d, x, k)), λ (x: C, k: ℕ) => d.repr.section(div(f(x), pow(2, k)), shift_fits(f, F, d, x, k)))
 }
 
 fn word_ops(w: ℕ) → Pow2Index<Word(w)>(project(below(pow(2, w))), below(pow(2, w))) {

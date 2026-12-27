@@ -79,7 +79,7 @@ namespace Elf {
         h: BitVec::toNat(la) + n < pow(2, 47),
         le: k <= n,
     ): Native::Low(Native::after_bytes(la, k)) {
-        eq_subst_l(λ(m: ℕ) => m < pow(2, 47), place_number(la, k, small_part(_, _, _, _, h, le)), small_part(_, _, _, _, h, le))
+        eq_subst_l(λ (m: ℕ) => m < pow(2, 47), place_number(la, k, small_part(_, _, _, _, h, le)), small_part(_, _, _, _, h, le))
     }
 
     theorem back_in(n, m: ℕ): n + 5 <= n + (5 + m) { by omega }
@@ -91,7 +91,7 @@ namespace Elf {
     // ## Parts of a segment
 
     theorem part_self(xs: List<u8>): Native::Part_of(xs, xs, 0) {
-        Native::Part_of::mk(eq_subst_l(λ(n: ℕ) => n <= xs.len(), Native::zero_first(_), le_refl(_)), λ i _ => map_eq(Native::word_at(xs), _, _, Native::zero_first(i)))
+        Native::Part_of::mk(eq_subst_l(λ (n: ℕ) => n <= xs.len(), Native::zero_first(_), le_refl(_)), λ i _ => map_eq(Native::word_at(xs), _, _, Native::zero_first(i)))
     }
 
     theorem fits_after(a, n, m, t: ℕ, h: 0 + n <= m, g: t = a + m): a + n <= t { by omega }
@@ -117,7 +117,7 @@ namespace Elf {
     ): m(Native::constant_at(Native::after_bytes(s.start(), k), i)) = Native::word_at(xs, i) {
         have at_: Native::constant_at(Native::after_bytes(s.start(), k), i) = s.start().add(BitVec::ofNat(k + i)) :=
             Linear::plus_plus(s.start(), k, i);
-        map_eq(m, _, _, at_).trans(map_eq(λ(o: Option<u8>) => native::op::Native::or_zero(o), _, _, h.bytes(k + i, place_below(_, _, _, _, part.fits, small))).symm.trans(part.same_(i, small)))
+        map_eq(m, _, _, at_).trans(map_eq(λ (o: Option<u8>) => native::op::Native::or_zero(o), _, _, h.bytes(k + i, place_below(_, _, _, _, part.fits, small))).symm.trans(part.same_(i, small)))
     }
 
     theorem part_range(s: Segment, xs: List<u8>, k: ℕ, part: Native::Part_of(xs, s.content, k)):
@@ -155,9 +155,9 @@ namespace Elf {
     ): (x.rip = BitVec::ofNat(entry)) × Both(own, x.mem, Range::mk(s.low, 8 * room), d, t) {
         have is_: s.program = Program::mk(entry, [d, t]) := Option::some_inj(_, _, Eq::trans(s.says, reads));
         have in_text: Mem(t, s.program.segments) :=
-            eq_subst_l(λ(p: Program) => Mem(t, p.segments), is_, Inr(Inl(Refl())));
-        have in_data: Mem(d, s.program.segments) := eq_subst_l(λ(p: Program) => Mem(d, p.segments), is_, Inl(Refl()));
-        (s.at_.trans(map_eq(λ(p: Program) => BitVec::ofNat(p.entry), _, _, is_)), Both::mk(s.mapped(d, in_data), s.mapped(t, in_text), s.apart(d, in_data), s.apart(t, in_text)))
+            eq_subst_l(λ (p: Program) => Mem(t, p.segments), is_, Inr(Inl(Refl())));
+        have in_data: Mem(d, s.program.segments) := eq_subst_l(λ (p: Program) => Mem(d, p.segments), is_, Inl(Refl()));
+        (s.at_.trans(map_eq(λ (p: Program) => BitVec::ofNat(p.entry), _, _, is_)), Both::mk(s.mapped(d, in_data), s.mapped(t, in_text), s.apart(d, in_data), s.apart(t, in_text)))
     }
 
     theorem word_room(a, n: ℕ, h: a + n < pow(2, 47)): n < pow(2, 64) {
@@ -210,7 +210,7 @@ namespace Elf {
         let p := call_of(code, start, g, vs);
         let w := file_parts(can_call(start, o, g, vs), program_file(p), file, written);
         let can := when_written(can_start(p), program_bytes(p), file, w.snd);
-        Written::mk(can_be_called(start, o, g, vs, w.fst), eq_subst_l(λ(k: ℕ) => k < pow(2, 64), data_size(g, vs), first_low(p.entry, _, _, can.fst)), program_reads(p, file, w.snd))
+        Written::mk(can_be_called(start, o, g, vs, w.fst), eq_subst_l(λ (k: ℕ) => k < pow(2, 64), data_size(g, vs), first_low(p.entry, _, _, can.fst)), program_reads(p, file, w.snd))
     }
 
     // Where the code of the file is, and the start code before it.
@@ -227,13 +227,13 @@ namespace Elf {
         let two := loaded_parts(own, la, Native::bytes_of_lines(lines), code, h);
         have size: Native::bytes_of_lines(lines).len() = Native::code_size(lines) :=
             length_same(_).trans(Native::size_bytes(lines));
-        CodeLies::mk(two.fst, size, eq_subst_r(λ(k: ℕ) => Loaded(own, Native::after_bytes(la, k), code), size, two.snd))
+        CodeLies::mk(two.fst, size, eq_subst_r(λ (k: ℕ) => Loaded(own, Native::after_bytes(la, k), code), size, two.snd))
     }
 
     theorem sized(ws: List<Bits(64)>, size, start: ℕ):
         first_size(ws) + 5 <= Native::code_size(start_lines(ws, home, size, start))
     {
-        eq_subst_l(λ(k: ℕ) => first_size(ws) + 5 <= k, Native::size_append(ins_lines(give_words(ws)), _), back_in(_, _))
+        eq_subst_l(λ (k: ℕ) => first_size(ws) + 5 <= k, Native::size_append(ins_lines(give_words(ws)), _), back_in(_, _))
     }
 
     // Whatever the address `a` of the code is.
@@ -263,10 +263,10 @@ namespace Elf {
         let c := code_lies(own, la, lines, code, b.text.runs(Refl()));
         have all: room = sub(room, n) + n := all_stack(room, words, n, enough);
         have ready: Ready(own, tables, Native::after_bytes(la, first.len()), buffers, sub(room, n), n, x) :=
-            ready_there(first, buffers, a, sub(room, n), n, sound, c.first.offers, low, eq_subst_r(λ(k: ℕ) => x.gpr.rsp = low.add(BitVec::ofNat(8 * k)), all, top), eq_subst_r(λ(k: ℕ) => own.Writes(Range::mk(low, 8 * k)), all, stack), eq_subst_r(λ(k: ℕ) => 8 * k < pow(2, 31), all, small), front, word_room(_, _, small_part(_, _, _, _, c.then.low, front.fits)), few, eq_subst_r(λ(k: ℕ) => Both(own, x.mem, Range::mk(low, 8 * k), Segment::mk(data_at, May::write, data_of(g, vs)), Segment::mk(a, May::run, first ++ code)), all, b));
+            ready_there(first, buffers, a, sub(room, n), n, sound, c.first.offers, low, eq_subst_r(λ (k: ℕ) => x.gpr.rsp = low.add(BitVec::ofNat(8 * k)), all, top), eq_subst_r(λ (k: ℕ) => own.Writes(Range::mk(low, 8 * k)), all, stack), eq_subst_r(λ (k: ℕ) => 8 * k < pow(2, 31), all, small), front, word_room(_, _, small_part(_, _, _, _, c.then.low, front.fits)), few, eq_subst_r(λ (k: ℕ) => Both(own, x.mem, Range::mk(low, 8 * k), Segment::mk(data_at, May::write, data_of(g, vs)), Segment::mk(a, May::run, first ++ code)), all, b));
         have low_first: BitVec::toNat(la) + Native::code_size(lines) < pow(2, 47) :=
-            eq_subst_r(λ(k: ℕ) => BitVec::toNat(la) + k < pow(2, 47), c.size, c.first.low);
-        Begins::mk(eq_subst_r(λ(k: ℕ) => Ready(own, tables, Native::after_bytes(la, k), buffers, sub(room, n), n, x), c.size, ready), ok, at_, Native::code_there(own, Native::Target::usual, c.first.offers, la, lines, encoded_start(_, _, _, _), ok.encoded, c.first.there), eq_subst_l(Native::Low, Native::after_two(la, _, 5), low_within(la, _, _, low_first, sized(words_for(g, vs), data_of(g, vs).len(), start))), low_within(_, _, _, c.then.low, inside))
+            eq_subst_r(λ (k: ℕ) => BitVec::toNat(la) + k < pow(2, 47), c.size, c.first.low);
+        Begins::mk(eq_subst_r(λ (k: ℕ) => Ready(own, tables, Native::after_bytes(la, k), buffers, sub(room, n), n, x), c.size, ready), ok, at_, Native::code_there(own, Native::Target::usual, c.first.offers, la, lines, encoded_start(_, _, _, _), ok.encoded, c.first.there), eq_subst_l(Native::Low, Native::after_two(la, _, 5), low_within(la, _, _, low_first, sized(words_for(g, vs), data_of(g, vs).len(), start))), low_within(_, _, _, c.then.low, inside))
     }
 
     // The code of the file is in the program, right after the start code.

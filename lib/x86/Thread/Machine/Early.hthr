@@ -66,9 +66,9 @@ namespace WalkEvent {
     ): Holding(_, own, f, t, j, m', mem) {
         match h {
             reads(faults, a, x, entry, here, event) =>
-                eq_subst_r(λ(e: MemEvent) => Learned(_, own, f, t, j, m, mem, e, m'), event, learned).fst,
+                eq_subst_r(λ (e: MemEvent) => Learned(_, own, f, t, j, m, mem, e, m'), event, learned).fst,
             marks(a, old, new, entry, here, event, flags) =>
-                eq_subst_r(λ(e: MemEvent) => Learned(_, own, f, t, j, m, mem, e, m'), event, learned)(a, old, new, entry, Refl(), here, flags).fst,
+                eq_subst_r(λ (e: MemEvent) => Learned(_, own, f, t, j, m, mem, e, m'), event, learned)(a, old, new, entry, Refl(), here, flags).fst,
         }
     }
 
@@ -99,10 +99,10 @@ namespace Unasked {
     ): Holding(_, own, f, t, j, m', mem) {
         match h {
             walks(walk) => WalkEvent::holds(walk, learned),
-            loads(bytes, is) => eq_subst_r(λ(e: MemEvent) => Learned(_, own, f, t, j, m, mem, e, m'), is, learned).fst,
+            loads(bytes, is) => eq_subst_r(λ (e: MemEvent) => Learned(_, own, f, t, j, m, mem, e, m'), is, learned).fst,
             fetches(loc, v, is) =>
-                eq_subst_r(λ(e: MemEvent) => Learned(_, own, f, t, j, m, mem, e, m'), is, learned).after,
-            prefetches(a, is) => eq_subst_r(λ(e: MemEvent) => Learned(_, own, f, t, j, m, mem, e, m'), is, learned),
+                eq_subst_r(λ (e: MemEvent) => Learned(_, own, f, t, j, m, mem, e, m'), is, learned).after,
+            prefetches(a, is) => eq_subst_r(λ (e: MemEvent) => Learned(_, own, f, t, j, m, mem, e, m'), is, learned),
         }
     }
 }
@@ -161,7 +161,7 @@ namespace EarlyRight {
         a: PAddr, old, new: PageEntry, z: ByteUpdate,
         held: Member<_>(z, Loc::change(List::range'(a, 8), old, new)),
     ): Le(a, z.addr) × Lt(z.addr, a + 8) {
-        Bytes::in_run(a, bytesOf(new), eq_subst_r(λ(bs: Bytes) => Member<_>((z.addr, z.new), bs), mark_bytes(a, old, new), Member::map(λ(c: ByteUpdate) => (c.addr, c.new), Loc::change(List::range'(a, 8), old, new), held)))
+        Bytes::in_run(a, bytesOf(new), eq_subst_r(λ (bs: Bytes) => Member<_>((z.addr, z.new), bs), mark_bytes(a, old, new), Member::map(λ (c: ByteUpdate) => (c.addr, c.new), Loc::change(List::range'(a, 8), old, new), held)))
     }
 
     // Changes away from the thread's bytes may be added to the marks.
@@ -173,10 +173,10 @@ namespace EarlyRight {
     ): EarlyRight(own, f, mem, x with { marked = List::filter(λ y => bne(y.new, y.old), changes) ++ x.marked }) {
         of_reads(
             x with { marked = List::filter(λ y => bne(y.new, y.old), changes) ++ x.marked },
-            λ z la held owned at => match Member::split(List::filter(λ(y: ByteUpdate) => bne(y.new, y.old), changes), x.marked, held) {
+            λ z la held owned at => match Member::split(List::filter(λ (y: ByteUpdate) => bne(y.new, y.old), changes), x.marked, held) {
                 Inr(was) => h.marks(z, la, was, owned, at),
                 Inl(new') =>
-                    away(z, la, Member::of_filter(λ(y: ByteUpdate) => bne(y.new, y.old), changes, new').fst, owned, at),
+                    away(z, la, Member::of_filter(λ (y: ByteUpdate) => bne(y.new, y.old), changes, new').fst, owned, at),
             },
             λ y held => read(h, y, held),
         )
@@ -194,7 +194,7 @@ namespace EarlyRight {
         at: f.place(la) = z.addr,
     ): Empty {
         let place := mark_place(a, old, new, z, held);
-        placed.outside(la, a, owned, there, eq_subst_l(λ(p: PAddr) => Le(a, p), at, place.fst), eq_subst_l(λ(p: PAddr) => Lt(p, a + 8), at, place.snd))
+        placed.outside(la, a, owned, there, eq_subst_l(λ (p: PAddr) => Le(a, p), at, place.fst), eq_subst_l(λ (p: PAddr) => Lt(p, a + 8), at, place.snd))
     }
 
     // Flags that a walk sets aren't in the thread's bytes.
@@ -206,9 +206,9 @@ namespace EarlyRight {
     ): EarlyRight(own, f, mem, x.note(e)) {
         match walk {
             reads(faults, a, y, entry, here, event) =>
-                eq_subst_l(λ(e: MemEvent) => EarlyRight(own, f, mem, x.note(e)), event, h),
+                eq_subst_l(λ (e: MemEvent) => EarlyRight(own, f, mem, x.note(e)), event, h),
             marks(a, old, new, entry, here, event, flags) =>
-                eq_subst_l(λ(e: MemEvent) => EarlyRight(own, f, mem, x.note(e)), event, marked_more(h, Loc::change(List::range'(a, 8), old, new), mark_away(placed, a, old, new, (entry, here)))),
+                eq_subst_l(λ (e: MemEvent) => EarlyRight(own, f, mem, x.note(e)), event, marked_more(h, Loc::change(List::range'(a, 8), old, new), mark_away(placed, a, old, new, (entry, here)))),
         }
     }
 }

@@ -6,7 +6,7 @@ export import self::elab::pipeline;
 export import self::elab::examples;
 
 // Bridge the scalar stream to the validated std text representation.
-fn sourceCodes(s: String) → List<ℕ> { s.chars.map(λ(c: Char) => c.code) }
+fn sourceCodes(s: String) → List<ℕ> { s.chars.map(λ (c: Char) => c.code) }
 
 fn lexString(s: String) → List<Token> { lex(sourceCodes(s)) }
 
@@ -27,13 +27,13 @@ fn namespace_example() → Option<ElabEnv> {
 }
 
 theorem namespace_slots():
-    namespace_example().map(λ(env: ElabEnv) => global_index(env, [78, 58, 58, 98])) = Some(Some(1))
+    namespace_example().map(λ (env: ElabEnv) => global_index(env, [78, 58, 58, 98])) = Some(Some(1))
 {
     Refl()
 }
 
 theorem namespace_private_spelling():
-    namespace_example().map(λ(env: ElabEnv) => global_index(env, [98])) = Some(None<ℕ>)
+    namespace_example().map(λ (env: ElabEnv) => global_index(env, [98])) = Some(None<ℕ>)
 {
     Refl()
 }

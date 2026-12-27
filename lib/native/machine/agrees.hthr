@@ -34,7 +34,7 @@ namespace Native {
     fn Among_below(k: ℕ, xs, ys: List<ℕ>) → Sort { ∀ i < k, within(i, xs) → within(i, ys) }
 
     theorem in_rest(i, x: ℕ, xs: List<ℕ>, h: within(i, xs)): within(i, [x, ..xs]) {
-        map_eq(λ(b: Bool) => way(same(x, i), true, b), _, _, h).trans(either_way(same(x, i)))
+        map_eq(λ (b: Bool) => way(same(x, i), true, b), _, _, h).trans(either_way(same(x, i)))
     }
 
     theorem in_together_right(i: ℕ, xs, ys: List<ℕ>, h: within(i, ys)): within(i, together(xs, ys)) {
@@ -42,9 +42,9 @@ namespace Native {
             [] => h,
             [x, ..xs] with (ih) => match bool_dec(within(x, ys)) {
                 Inl(yes) =>
-                    eq_subst_l(λ(b: Bool) => within(i, way(b, together(xs, ys), [x, ..together(xs, ys)])), yes, ih),
+                    eq_subst_l(λ (b: Bool) => within(i, way(b, together(xs, ys), [x, ..together(xs, ys)])), yes, ih),
                 Inr(no) =>
-                    eq_subst_l(λ(b: Bool) => within(i, way(b, together(xs, ys), [x, ..together(xs, ys)])), no, in_rest(i, x, _, ih)),
+                    eq_subst_l(λ (b: Bool) => within(i, way(b, together(xs, ys), [x, ..together(xs, ys)])), no, in_rest(i, x, _, ih)),
             },
         }
     }
@@ -55,17 +55,17 @@ namespace Native {
             [x, ..xs] with (ih) => match bool_dec(same(x, i)) {
                 Inl(is_) => match bool_dec(within(x, ys)) {
                     Inl(yes) =>
-                        in_together_right(i, [x, ..xs], ys, eq_subst_r(λ(i: ℕ) => within(i, ys), same_sound(x, i, is_), yes)),
+                        in_together_right(i, [x, ..xs], ys, eq_subst_r(λ (i: ℕ) => within(i, ys), same_sound(x, i, is_), yes)),
                     Inr(no) =>
-                        eq_subst_l(λ(b: Bool) => within(i, way(b, together(xs, ys), [x, ..together(xs, ys)])), no, way_true(_, _, _, is_)),
+                        eq_subst_l(λ (b: Bool) => within(i, way(b, together(xs, ys), [x, ..together(xs, ys)])), no, way_true(_, _, _, is_)),
                 },
                 Inr(other) => {
                     let later := ih(way_false(_, _, _, other).symm.trans(h));
                     match bool_dec(within(x, ys)) {
                         Inl(yes) =>
-                            eq_subst_l(λ(b: Bool) => within(i, way(b, together(xs, ys), [x, ..together(xs, ys)])), yes, later),
+                            eq_subst_l(λ (b: Bool) => within(i, way(b, together(xs, ys), [x, ..together(xs, ys)])), yes, later),
                         Inr(no) =>
-                            eq_subst_l(λ(b: Bool) => within(i, way(b, together(xs, ys), [x, ..together(xs, ys)])), no, in_rest(i, x, _, later)),
+                            eq_subst_l(λ (b: Bool) => within(i, way(b, together(xs, ys), [x, ..together(xs, ys)])), no, in_rest(i, x, _, later)),
                     }
                 },
             },
@@ -87,7 +87,7 @@ namespace Native {
         h: within(i, [x, ..xs]),
     ): i < k {
         match bool_dec(same(x, i)) {
-            Inl(is_) => eq_subst_r(λ(i: ℕ) => i < k, same_sound(x, i, is_), low_),
+            Inl(is_) => eq_subst_r(λ (i: ℕ) => i < k, same_sound(x, i, is_), low_),
             Inr(no) => ih(way_false(_, _, _, no).symm.trans(h)),
         }
     }
@@ -104,7 +104,7 @@ namespace Native {
             [] => λ h => impossible_ft(h),
             [x, ..xs] with (ih) => {
                 let more := only_below(k, xs);
-                let is_ := λ(b: Bool) => within(i, way(b, more, [x, ..more])) = true;
+                let is_ := λ (b: Bool) => within(i, way(b, more, [x, ..more])) = true;
                 λ h => match bool_dec(leb(k, x)) {
                     Inl(large) => ih(eq_subst_r(is_, large, h)),
                     Inr(small) => kept_small(k, x, i, more, not_leb(k, x, small), ih, eq_subst_r(is_, small, h)),
@@ -121,7 +121,7 @@ namespace Native {
             k + 1 with (ih) => match bool_dec(same(k, i)) {
                 Inl(yes) => way_true(_, _, _, yes),
                 Inr(no) =>
-                    in_rest(i, k, _, ih(less_unless(i, k, h, λ e => impossible_tf(eq_subst_r(λ(i: ℕ) => same(k, i), e, same_self(k)).symm.trans(no))))),
+                    in_rest(i, k, _, ih(less_unless(i, k, h, λ e => impossible_tf(eq_subst_r(λ (i: ℕ) => same(k, i), e, same_self(k)).symm.trans(no))))),
             },
         }
     }
@@ -158,7 +158,7 @@ namespace Native {
                 [] => λ bad => impossible_ft(bad),
                 [y, ..ys] => λ h => {
                     let b := both_true(_, _, h);
-                    map_eq(λ(x: ℕ) => [x, ..xs], _, _, same_sound(x, y, b.fst)).trans(map_eq(λ(xs: List<ℕ>) => [y, ..xs], _, _, ih(ys, b.snd)))
+                    map_eq(λ (x: ℕ) => [x, ..xs], _, _, same_sound(x, y, b.fst)).trans(map_eq(λ (xs: List<ℕ>) => [y, ..xs], _, _, ih(ys, b.snd)))
                 },
             },
         }
@@ -176,8 +176,8 @@ namespace Native {
                     let p := both_true(_, _, h);
                     let q := both_true(_, _, p.fst);
                     have one: x = y :=
-                        map_eq(λ(near: List<ℕ>) => Maybe::mk(near, x.twins), _, _, same_nats_right(x.near)(y.near, q.fst)).trans(map_eq(λ(twins: List<ℕ>) => Maybe::mk(y.near, twins), _, _, same_nats_right(x.twins)(y.twins, q.snd)));
-                    map_eq(λ(x: Maybe) => [x, ..a], _, _, one).trans(map_eq(λ(a: Homes) => [y, ..a], _, _, ih(b, p.snd)))
+                        map_eq(λ (near: List<ℕ>) => Maybe::mk(near, x.twins), _, _, same_nats_right(x.near)(y.near, q.fst)).trans(map_eq(λ (twins: List<ℕ>) => Maybe::mk(y.near, twins), _, _, same_nats_right(x.twins)(y.twins, q.snd)));
+                    map_eq(λ (x: Maybe) => [x, ..a], _, _, one).trans(map_eq(λ (a: Homes) => [y, ..a], _, _, ih(b, p.snd)))
                 },
             },
         }
@@ -211,7 +211,7 @@ namespace Native {
 
     // Only the numbers below `k` matter.
     theorem less_below(k, k', m: ℕ, le: k <= k', a: Homes): Less(k, m, a, homes_below(k', a)) {
-        Less::mk(λ j _ i low_ on => eq_subst_l(λ(x: Maybe) => within(i, x.near), below_nth(k', a)(j), below_stays(k', i, _, lt_of_lt_of_le(_, _, _, low_, le), on)), λ j _ i _ on => eq_subst_l(λ(x: Maybe) => within(i, x.twins), below_nth(k', a)(j), on))
+        Less::mk(λ j _ i low_ on => eq_subst_l(λ (x: Maybe) => within(i, x.near), below_nth(k', a)(j), below_stays(k', i, _, lt_of_lt_of_le(_, _, _, low_, le), on)), λ j _ i _ on => eq_subst_l(λ (x: Maybe) => within(i, x.twins), below_nth(k', a)(j), on))
     }
 
     theorem joined_left(a: Homes):
@@ -262,16 +262,16 @@ namespace Native {
         match n {
             0 => λ _ j small => false_elim(below_zero(j, small)),
             n + 1 with (ih) => λ q j => match j {
-                0 => λ _ => map_eq(λ(i: ℕ) => Maybe::mk(numbers_below(k), numbers_below(i)), _, _, nothing_added(q)),
+                0 => λ _ => map_eq(λ (i: ℕ) => Maybe::mk(numbers_below(k), numbers_below(i)), _, _, nothing_added(q)),
                 j + 1 =>
-                    λ small => ih(Succ(q), j, below_pred(j, n, small)).trans(map_eq(λ(i: ℕ) => Maybe::mk(numbers_below(k), numbers_below(i)), _, _, place_after(q, j))),
+                    λ small => ih(Succ(q), j, below_pred(j, n, small)).trans(map_eq(λ (i: ℕ) => Maybe::mk(numbers_below(k), numbers_below(i)), _, _, place_after(q, j))),
             },
         }
     }
 
     // `any_homes` allows everything.
     theorem less_than_any(k, m: ℕ, a: Homes): Less(k, m, a, any_homes(k, m)) {
-        Less::mk(λ j small i low_ _ => eq_subst_l(λ(x: Maybe) => within(i, x.near), any_nth(k, m)(0, j, small), in_numbers(k, i, low_)), λ j small i low_ _ => eq_subst_l(λ(x: Maybe) => within(i, x.twins), any_nth(k, m)(0, j, small), in_numbers(0 + j, i, eq_subst_l(λ(j: ℕ) => i < j, nothing_before(j), low_))))
+        Less::mk(λ j small i low_ _ => eq_subst_l(λ (x: Maybe) => within(i, x.near), any_nth(k, m)(0, j, small), in_numbers(k, i, low_)), λ j small i low_ _ => eq_subst_l(λ (x: Maybe) => within(i, x.twins), any_nth(k, m)(0, j, small), in_numbers(0 + j, i, eq_subst_l(λ (j: ℕ) => i < j, nothing_before(j), low_))))
     }
 
     // ## Names that allow what is sent
@@ -290,7 +290,7 @@ namespace Native {
     }
 
     theorem meets_other(names: Names, i, j: ℕ, h: within(i, near_of(names, j))): meets(names, i, j) {
-        map_eq(λ(b: Bool) => way(same(i, j), true, way(within(j, near_of(names, i)), true, b)), _, _, h).trans(map_eq(λ(b: Bool) => way(same(i, j), true, b), _, _, either_way(within(j, near_of(names, i)))).trans(either_way(same(i, j))))
+        map_eq(λ (b: Bool) => way(same(i, j), true, way(within(j, near_of(names, i)), true, b)), _, _, h).trans(map_eq(λ (b: Bool) => way(same(i, j), true, b), _, _, either_way(within(j, near_of(names, i)))).trans(either_way(same(i, j))))
     }
 
     theorem le_pred(a, b: ℕ, h: Succ(a) <= Succ(b)): a <= b { by omega }
@@ -310,13 +310,13 @@ namespace Native {
         Allows::mk(
             λ j _ i low_ on => match below_or_ge(j, a.len()) {
                 Inl(small) =>
-                    eq_subst_l(λ(xs: List<ℕ>) => within(i, xs), named_new(k, a)(k, names, j, small), in_left(i, _, _, on)),
-                Inr(after) => impossible_ft(eq_subst_r(λ(x: Maybe) => within(i, x.near), beyond(a)(j, after), on)),
+                    eq_subst_l(λ (xs: List<ℕ>) => within(i, xs), named_new(k, a)(k, names, j, small), in_left(i, _, _, on)),
+                Inr(after) => impossible_ft(eq_subst_r(λ (x: Maybe) => within(i, x.near), beyond(a)(j, after), on)),
             },
             λ j _ p low_ on => match below_or_ge(j, a.len()) {
                 Inl(small) =>
-                    meets_other(names_with(names, k, a), k + p, k + j, eq_subst_l(λ(xs: List<ℕ>) => within(k + p, xs), named_new(k, a)(k, names, j, small), in_right(k + p, _, _, in_shifted(k, p, _, on)))),
-                Inr(after) => impossible_ft(eq_subst_r(λ(x: Maybe) => within(p, x.twins), beyond(a)(j, after), on)),
+                    meets_other(names_with(names, k, a), k + p, k + j, eq_subst_l(λ (xs: List<ℕ>) => within(k + p, xs), named_new(k, a)(k, names, j, small), in_right(k + p, _, _, in_shifted(k, p, _, on)))),
+                Inr(after) => impossible_ft(eq_subst_r(λ (x: Maybe) => within(p, x.twins), beyond(a)(j, after), on)),
             },
         )
     }
@@ -341,9 +341,9 @@ namespace Native {
             [] => λ _ j small => false_elim(below_zero(j, small)),
             [x, ..xs] with (ih) => λ q j => match j {
                 0 =>
-                    λ _ => map_eq(λ(i: ℕ) => Maybe::mk(contacts(names, x), twins_of(names, x, all)(0, i)), _, _, nothing_added(q)),
+                    λ _ => map_eq(λ (i: ℕ) => Maybe::mk(contacts(names, x), twins_of(names, x, all)(0, i)), _, _, nothing_added(q)),
                 j + 1 =>
-                    λ small => ih(Succ(q), j, below_pred(j, xs.len(), small)).trans(map_eq(λ(i: ℕ) => Maybe::mk(contacts(names, nth_place(xs)(j)), twins_of(names, nth_place(xs)(j), all)(0, i)), _, _, place_after(q, j))),
+                    λ small => ih(Succ(q), j, below_pred(j, xs.len(), small)).trans(map_eq(λ (i: ℕ) => Maybe::mk(contacts(names, nth_place(xs)(j)), twins_of(names, nth_place(xs)(j), all)(0, i)), _, _, place_after(q, j))),
             },
         }
     }
@@ -360,13 +360,13 @@ namespace Native {
                 0 => λ _ => Refl(),
                 n + 1 => λ h => {
                     let more := twins_of(names, x, all)(Succ(p), n);
-                    let on := λ(c: Bool) => (i: ℕ) → within(i, way(c, [p, ..more], more)) → meets(to, k + i, q);
+                    let on := λ (c: Bool) => (i: ℕ) → within(i, way(c, [p, ..more], more)) → meets(to, k + i, q);
                     have rest: twins_known(names, to, x, q, all)(Succ(k + p), n) = true :=
-                        eq_subst_r(λ(i: ℕ) => twins_known(names, to, x, q, all)(i, n) = true, one_up(k, p), ih(Succ(p), n, λ i is_ => h(i, in_either(i, p, more, meets(names, b, x), is_))));
+                        eq_subst_r(λ (i: ℕ) => twins_known(names, to, x, q, all)(i, n) = true, one_up(k, p), ih(Succ(p), n, λ i is_ => h(i, in_either(i, p, more, meets(names, b, x), is_))));
                     have first: way(meets(to, k + p, q), true, meets(names, b, x).not()) := match bool_dec(meets(names, b, x)) {
                         Inl(yes) => way_true(_, _, _, eq_subst_r(on, yes, h)(p, way_true(_, _, _, same_self(p)))),
                         Inr(no) =>
-                            map_eq(λ(c: Bool) => way(meets(to, k + p, q), true, c.not()), _, _, no).trans(either_way(_)),
+                            map_eq(λ (c: Bool) => way(meets(to, k + p, q), true, c.not()), _, _, no).trans(either_way(_)),
                     };
                     way_true(_, _, _, first).trans(rest)
                 },
@@ -383,10 +383,10 @@ namespace Native {
             [] => λ _ _ => Refl(),
             [x, ..xs] with (ih) => λ j h => {
                 let P :=
-                    λ(x, q: ℕ) => all_near(k, contacts(names, x), near_of(to, k + q)) × (twins_known(names, to, x, k + q, all)(k, q) = true);
-                have one: P(x, j) := eq_subst_r(λ(q: ℕ) => P(x, q), nothing_added(j), h(0, above_zero(xs.len())));
+                    λ (x, q: ℕ) => all_near(k, contacts(names, x), near_of(to, k + q)) × (twins_known(names, to, x, k + q, all)(k, q) = true);
+                have one: P(x, j) := eq_subst_r(λ (q: ℕ) => P(x, q), nothing_added(j), h(0, above_zero(xs.len())));
                 have rest: names_fit(names, to, k, all, xs)(Succ(j)) = true :=
-                    ih(Succ(j), λ a small => eq_subst_l(λ(q: ℕ) => P(nth_place(xs)(a), q), place_after(j, a), h(Succ(a), next_below(a, xs.len(), small))));
+                    ih(Succ(j), λ a small => eq_subst_l(λ (q: ℕ) => P(nth_place(xs)(a), q), place_after(j, a), h(Succ(a), next_below(a, xs.len(), small))));
                 way_true(_, _, _, way_true(_, _, _, one.fst).trans(one.snd)).trans(rest)
             },
         }
@@ -404,11 +404,11 @@ namespace Native {
                 n + 1 => {
                     let more := twins_of(names, x, all)(Succ(p), n);
                     have later: (within(i, more) → i < p + Succ(n)) :=
-                        λ on => eq_subst_r(λ(q: ℕ) => i < q, place_after(p, n), ih(Succ(p), n, i, on));
+                        λ on => eq_subst_r(λ (q: ℕ) => i < q, place_after(p, n), ih(Succ(p), n, i, on));
                     have either_: ((c: Bool) → within(i, way(c, [p, ..more], more)) → i < p + Succ(n)) := λ c => match c {
                         true => λ on => match bool_dec(same(p, i)) {
                             Inl(is_) =>
-                                eq_subst_r(λ(i: ℕ) => i < p + Succ(n), same_sound(p, i, is_), first_small(p, n)),
+                                eq_subst_r(λ (i: ℕ) => i < p + Succ(n), same_sound(p, i, is_), first_small(p, n)),
                             Inr(no) => later(way_false(_, _, _, no).symm.trans(on)),
                         },
                         false => later,
@@ -427,10 +427,10 @@ namespace Native {
         fit_from(names, to, k, sent, sent)(0, λ a small => {
             let x := nth_place(sent)(a);
             let is_ := sent_nth(names, sent, sent)(0, a, small);
-            let near := eq_subst_r(λ(y: Maybe) => Among_below(k, y.near, near_of(to, k + a)), is_, h.near(a, small));
+            let near := eq_subst_r(λ (y: Maybe) => Among_below(k, y.near, near_of(to, k + a)), is_, h.near(a, small));
             let P :=
-                λ(q: ℕ) => all_near(k, contacts(names, x), near_of(to, k + q)) × (twins_known(names, to, x, k + q, sent)(k, q) = true);
-            eq_subst_l(P, nothing_before(a), (all_near_of(k, _, _, near), eq_subst_r(λ(p: ℕ) => twins_known(names, to, x, k + a, sent)(p, a) = true, nothing_added(k), twins_known_of(names, to, x, k, k + a, sent)(0, a, λ i on => h.twins(a, small)(i, twin_small(names, x, sent)(0, a, i, on), eq_subst_l(λ(y: Maybe) => within(i, y.twins), is_, eq_subst_l(λ(q: ℕ) => within(i, twins_of(names, x, sent)(0, q)), nothing_before(a), on)))))))
+                λ (q: ℕ) => all_near(k, contacts(names, x), near_of(to, k + q)) × (twins_known(names, to, x, k + q, sent)(k, q) = true);
+            eq_subst_l(P, nothing_before(a), (all_near_of(k, _, _, near), eq_subst_r(λ (p: ℕ) => twins_known(names, to, x, k + a, sent)(p, a) = true, nothing_added(k), twins_known_of(names, to, x, k, k + a, sent)(0, a, λ i on => h.twins(a, small)(i, twin_small(names, x, sent)(0, a, i, on), eq_subst_l(λ (y: Maybe) => within(i, y.twins), is_, eq_subst_l(λ (q: ℕ) => within(i, twins_of(names, x, sent)(0, q)), nothing_before(a), on)))))))
         })
     }
 
@@ -679,7 +679,7 @@ namespace Native {
         ms: Marks, xs: Seen,
         g: All_told(k, ms, xs),
     ): All_told(k, marks_after(ws, ms), seen_after(vs, xs)) {
-        λ l => eq_subst_l(λ(o: Option<List<ℕ>>) => Told(k, o, exit_to(seen_after(vs, xs))(l)), at_after(ws, ms)(l), eq_subst_l(λ(x: Option<Exit>) => Told(k, mark_after(ws, mark_at(ms)(l)), x), exit_at_after(vs, xs)(l), told_after(k, ws, vs, h, _, _, g(l))))
+        λ l => eq_subst_l(λ (o: Option<List<ℕ>>) => Told(k, o, exit_to(seen_after(vs, xs))(l)), at_after(ws, ms)(l), eq_subst_l(λ (x: Option<Exit>) => Told(k, mark_after(ws, mark_at(ms)(l)), x), exit_at_after(vs, xs)(l), told_after(k, ws, vs, h, _, _, g(l))))
     }
 
     theorem all_told_below(
@@ -688,7 +688,7 @@ namespace Native {
         ms: Marks, xs: Seen,
         g: All_told(k', ms, xs),
     ): All_told(k, marks_below(k, ms), seen_below(k, xs)) {
-        λ l => eq_subst_l(λ(o: Option<List<ℕ>>) => Told(k, o, exit_to(seen_below(k, xs))(l)), at_below(k, ms)(l), eq_subst_l(λ(x: Option<Exit>) => Told(k, mark_below(k, mark_at(ms)(l)), x), exit_at_below(k, xs)(l), told_below(k, k', le, _, _, g(l))))
+        λ l => eq_subst_l(λ (o: Option<List<ℕ>>) => Told(k, o, exit_to(seen_below(k, xs))(l)), at_below(k, ms)(l), eq_subst_l(λ (x: Option<Exit>) => Told(k, mark_below(k, mark_at(ms)(l)), x), exit_at_below(k, xs)(l), told_below(k, k', le, _, _, g(l))))
     }
 
     theorem all_told_either(
@@ -696,18 +696,18 @@ namespace Native {
         h: All_told(k, as_, xs),
         g: All_told(k, bs, ys),
     ): All_told(k, marks_either(as_)(bs), seen_either(xs)(ys)) {
-        λ l => eq_subst_l(λ(o: Option<List<ℕ>>) => Told(k, o, exit_to(seen_either(xs)(ys))(l)), at_either(as_)(bs, l), eq_subst_l(λ(x: Option<Exit>) => Told(k, mark_either(mark_at(as_)(l), mark_at(bs)(l)), x), exit_at_either(xs)(ys, l), told_either(k, _, _, _, _, h(l), g(l))))
+        λ l => eq_subst_l(λ (o: Option<List<ℕ>>) => Told(k, o, exit_to(seen_either(xs)(ys))(l)), at_either(as_)(bs, l), eq_subst_l(λ (x: Option<Exit>) => Told(k, mark_either(mark_at(as_)(l), mark_at(bs)(l)), x), exit_at_either(xs)(ys, l), told_either(k, _, _, _, _, h(l), g(l))))
     }
 
     theorem all_told_out(k: ℕ, ms: Marks, xs: Seen, h: All_told(k, ms, xs)): All_told(k, marks_out(ms), seen_out(xs)) {
-        λ l => eq_subst_l(λ(o: Option<List<ℕ>>) => Told(k, o, exit_to(seen_out(xs))(l)), at_out(ms, l), eq_subst_l(λ(x: Option<Exit>) => Told(k, mark_at(ms)(Succ(l)), x), exit_at_out(xs, l), h(Succ(l))))
+        λ l => eq_subst_l(λ (o: Option<List<ℕ>>) => Told(k, o, exit_to(seen_out(xs))(l)), at_out(ms, l), eq_subst_l(λ (x: Option<Exit>) => Told(k, mark_at(ms)(Succ(l)), x), exit_at_out(xs, l), h(Succ(l))))
     }
 
     theorem all_welcome_after(
         outs: Ways, ways: ℕ → Way, ws: List<ℕ>, xs: Seen,
         h: All_welcome(outs, ways, seen_after(ws, xs)),
     ): All_welcome(outs, ways, xs) {
-        λ l => welcome_after(ways(l), _, ws, _, eq_subst_r(λ(x: Option<Exit>) => Welcome(ways(l), buffers_in(nth_way(outs)(l)), x), exit_at_after(ws, xs)(l), h(l)))
+        λ l => welcome_after(ways(l), _, ws, _, eq_subst_r(λ (x: Option<Exit>) => Welcome(ways(l), buffers_in(nth_way(outs)(l)), x), exit_at_after(ws, xs)(l), h(l)))
     }
 
     theorem all_welcome_below(
@@ -716,7 +716,7 @@ namespace Native {
         xs: Seen,
         h: All_welcome(outs, ways, seen_below(k, xs)),
     ): All_welcome(outs, ways, xs) {
-        λ l => welcome_below(ways(l), _, k, le(l), _, eq_subst_r(λ(x: Option<Exit>) => Welcome(ways(l), buffers_in(nth_way(outs)(l)), x), exit_at_below(k, xs)(l), h(l)))
+        λ l => welcome_below(ways(l), _, k, le(l), _, eq_subst_r(λ (x: Option<Exit>) => Welcome(ways(l), buffers_in(nth_way(outs)(l)), x), exit_at_below(k, xs)(l), h(l)))
     }
 
     theorem all_welcome_either(
@@ -724,7 +724,7 @@ namespace Native {
         h: All_welcome(outs, ways, seen_either(xs)(ys)),
     ): All_welcome(outs, ways, xs) × All_welcome(outs, ways, ys) {
         let both :=
-            λ(l: ℕ) => welcome_either(ways(l), _, _, _, eq_subst_r(λ(x: Option<Exit>) => Welcome(ways(l), buffers_in(nth_way(outs)(l)), x), exit_at_either(xs)(ys, l), h(l)));
+            λ (l: ℕ) => welcome_either(ways(l), _, _, _, eq_subst_r(λ (x: Option<Exit>) => Welcome(ways(l), buffers_in(nth_way(outs)(l)), x), exit_at_either(xs)(ys, l), h(l)));
         (λ l => both(l).fst, λ l => both(l).snd)
     }
 
@@ -737,7 +737,7 @@ namespace Native {
         λ l => match l {
             0 => h,
             l + 1 =>
-                eq_subst_r(λ(x: Option<Exit>) => Welcome(ways(l), buffers_in(nth_way(outs)(l)), x), exit_at_out(xs, l), g(l)),
+                eq_subst_r(λ (x: Option<Exit>) => Welcome(ways(l), buffers_in(nth_way(outs)(l)), x), exit_at_out(xs, l), g(l)),
         }
     }
 
@@ -774,9 +774,9 @@ namespace Native {
         let w := ways(label_number(l));
         let homes := homes_sent(names, sent, sent)(0);
         have there: Welcome(w, buffers_in(nth_way(outs)(label_number(l))), Some(Exit::mk(homes, []))) :=
-            eq_subst_r(λ(x: Option<Exit>) => Welcome(w, buffers_in(nth_way(outs)(label_number(l))), x), exit_there(homes, label_number(l)), h(label_number(l)));
+            eq_subst_r(λ (x: Option<Exit>) => Welcome(w, buffers_in(nth_way(outs)(label_number(l))), x), exit_there(homes, label_number(l)), h(label_number(l)));
         have room: Allows(w.next, w.names, sent.len(), homes) :=
-            eq_subst_l(λ(m: ℕ) => Allows(w.next, w.names, m, homes), sent_len(us)(at_), eq_subst_r(λ(us: List<Ty>) => Allows(w.next, w.names, buffers_in(us), homes), label_way(l), there));
+            eq_subst_l(λ (m: ℕ) => Allows(w.next, w.names, m, homes), sent_len(us)(at_), eq_subst_r(λ (us: List<Ty>) => Allows(w.next, w.names, buffers_in(us), homes), label_way(l), there));
         (allowed_fits(names, w.names, w.next, sent, room), only_told(k, homes, label_number(l)))
     }
 
@@ -806,14 +806,14 @@ namespace Native {
         ts: Scope, ds: Table<Desc>, size: ds.size = ts.size, d: Desc, k: ℕ,
         small: k < ts.size,
     ): area_at(ds.push(d), k) = area_at(ds, k) {
-        map_eq(λ(o: Option<Desc>) => buf_of(or_gone(o)).area, _, _, Table::get_older(ds, d, k, eq_subst_l(λ(n: ℕ) => k < n, size, small)))
+        map_eq(λ (o: Option<Desc>) => buf_of(or_gone(o)).area, _, _, Table::get_older(ds, d, k, eq_subst_l(λ (n: ℕ) => k < n, size, small)))
     }
 
     theorem area_newest(
         ts: Scope, ds: Table<Desc>, size: ds.size = ts.size, d: Desc, k: ℕ,
         is_: k = ts.size,
     ): area_at(ds.push(d), k) = buf_of(d).area {
-        map_eq(λ(k: ℕ) => area_at(ds.push(d), k), _, _, is_.trans(size.symm)).trans(map_eq(λ(o: Option<Desc>) => buf_of(or_gone(o)).area, _, _, Table::get_newest(ds, d)))
+        map_eq(λ (k: ℕ) => area_at(ds.push(d), k), _, _, is_.trans(size.symm)).trans(map_eq(λ (o: Option<Desc>) => buf_of(or_gone(o)).area, _, _, Table::get_newest(ds, d)))
     }
 
     theorem one_past_end(n, k: ℕ, h: n < k): n + 1 <= k { by omega }
@@ -824,7 +824,7 @@ namespace Native {
         ts: Scope, ds: Table<Desc>, size: ds.size = ts.size, d: Desc, k: ℕ,
         large: ts.size < k,
     ): area_at(ds.push(d), k) = 0 {
-        map_eq(λ(o: Option<Desc>) => buf_of(or_gone(o)).area, _, _, Table::get_above(ds.push(d), k, one_past_end(ds.size, k, eq_subst_l(λ(n: ℕ) => n < k, size, large))))
+        map_eq(λ (o: Option<Desc>) => buf_of(or_gone(o)).area, _, _, Table::get_above(ds.push(d), k, one_past_end(ds.size, k, eq_subst_l(λ (n: ℕ) => n < k, size, large))))
     }
 
     theorem same_push(
@@ -833,7 +833,7 @@ namespace Native {
         t: Ty, d, d': Desc,
         new: is_area(Some(t)) → buf_of(d).area = buf_of(d').area,
     ): SameAreas(ts.push(t), ds.push(d), ds'.push(d')) {
-        SameAreas::mk(map_eq(λ(n: ℕ) => n + 1, _, _, h.size), map_eq(λ(n: ℕ) => n + 1, _, _, h.size'), λ k is_ => match below_or_ge(k, ts.size) {
+        SameAreas::mk(map_eq(λ (n: ℕ) => n + 1, _, _, h.size), map_eq(λ (n: ℕ) => n + 1, _, _, h.size'), λ k is_ => match below_or_ge(k, ts.size) {
             Inl(small) =>
                 Eq::trans(area_older(ts, ds, h.size, d, k, small), Eq::trans(h.at_(k, map_eq(is_area, _, _, Table::get_older(ts, t, k, small)).symm.trans(is_)), area_older(ts, ds', h.size', d', k, small))),
             Inr(large) => match below_or_ge(ts.size, k) {
@@ -841,7 +841,7 @@ namespace Native {
                     Eq::trans(area_beyond(ts, ds, h.size, d, k, over), area_beyond(ts, ds', h.size', d', k, over)),
                 Inr(most) => {
                     let end_ := at_the_end(ts.size, k, large, most);
-                    Eq::trans(area_newest(ts, ds, h.size, d, k, end_), Eq::trans(new(Eq::trans(map_eq(λ(k: ℕ) => is_area(ts.push(t).get(k)), _, _, end_).trans(map_eq(is_area, _, _, Table::get_newest(ts, t))), is_)), area_newest(ts, ds', h.size', d', k, end_)))
+                    Eq::trans(area_newest(ts, ds, h.size, d, k, end_), Eq::trans(new(Eq::trans(map_eq(λ (k: ℕ) => is_area(ts.push(t).get(k)), _, _, end_).trans(map_eq(is_area, _, _, Table::get_newest(ts, t))), is_)), area_newest(ts, ds', h.size', d', k, end_)))
                 },
             },
         })
@@ -887,7 +887,7 @@ namespace Native {
         h: SameAreas(ts, ds, ds'),
         w: Width, x: Place(ts, Ty::buffer(w)),
     ): area_at(ds, x.n) = area_at(ds', x.n) {
-        Squash::recover_with(squash_map(x.ok, λ(is_: ts.get(x.n) = Some(Ty::buffer(w))) => h.at_(x.n, map_eq(is_area, _, _, is_))), eq_dec(area_at(ds, x.n), area_at(ds', x.n)))
+        Squash::recover_with(squash_map(x.ok, λ (is_: ts.get(x.n) = Some(Ty::buffer(w))) => h.at_(x.n, map_eq(is_area, _, _, is_))), eq_dec(area_at(ds, x.n), area_at(ds', x.n)))
     }
 
     theorem same_places(
@@ -904,7 +904,7 @@ namespace Native {
                 owning(_) => ih(xs.snd),
                 lanes(_, _) => ih(xs.snd),
                 buffer(w) =>
-                    map_eq(λ(a: ℕ) => [a, ..areas_of(us, ds)(xs.snd)], _, _, same_place(ds, ds', h, w, xs.fst)).trans(map_eq(λ(more: List<ℕ>) => [area_at(ds', xs.fst.n), ..more], _, _, ih(xs.snd))),
+                    map_eq(λ (a: ℕ) => [a, ..areas_of(us, ds)(xs.snd)], _, _, same_place(ds, ds', h, w, xs.fst)).trans(map_eq(λ (more: List<ℕ>) => [area_at(ds', xs.fst.n), ..more], _, _, ih(xs.snd))),
             },
         }
     }
@@ -913,10 +913,10 @@ namespace Native {
         (homes: Homes) → look_around(k, n, body, rounds)(homes) = look_around(k, n, body', rounds)(homes)
     {
         match rounds {
-            0 => λ _ => map_eq(λ(x: Seen) => (any_homes(k, n), x), _, _, e(any_homes(k, n))),
+            0 => λ _ => map_eq(λ (x: Seen) => (any_homes(k, n), x), _, _, e(any_homes(k, n))),
             rounds + 1 with (ih) => λ homes => {
-                let more := λ(seen: Seen) => joined_homes(homes_below(k, homes_of(exit_to(seen)(0))))(homes);
-                map_eq(λ(seen: Seen) => way(same_homes(more(seen))(homes), (homes, seen), look_around(k, n, body, rounds)(more(seen))), _, _, e(homes)).trans(map_eq(λ(x: Homes × Seen) => way(same_homes(more(body'(homes)))(homes), (homes, body'(homes)), x), _, _, ih(more(body'(homes)))))
+                let more := λ (seen: Seen) => joined_homes(homes_below(k, homes_of(exit_to(seen)(0))))(homes);
+                map_eq(λ (seen: Seen) => way(same_homes(more(seen))(homes), (homes, seen), look_around(k, n, body, rounds)(more(seen))), _, _, e(homes)).trans(map_eq(λ (x: Homes × Seen) => way(same_homes(more(body'(homes)))(homes), (homes, body'(homes)), x), _, _, ih(more(body'(homes)))))
             },
         }
     }
@@ -931,19 +931,19 @@ namespace Native {
     {
         match c {
             jump(outs, ts, us, l, xs) =>
-                λ g ds ds' h names k => map_eq(λ(sent: List<ℕ>) => seen_only(label_number(l), homes_sent(names, sent, sent)(0)), _, _, same_places(ds, ds', h, us)(xs)),
+                λ g ds ds' h names k => map_eq(λ (sent: List<ℕ>) => seen_only(label_number(l), homes_sent(names, sent, sent)(0)), _, _, same_places(ds, ds', h, us)(xs)),
             set(outs, ts, o, xs, rest) with (ih) => λ g ds ds' h names k => {
-                let D := λ(ds: Table<Desc>) (area: ℕ) => ds.push(Desc::buffer(Buf::mk(zero_arg, zero_arg, area, 0)));
+                let D := λ (ds: Table<Desc>) (area: ℕ) => ds.push(Desc::buffer(Buf::mk(zero_arg, zero_arg, area, 0)));
                 let a := op_area(o, first_area(areas_of(takes(o), ds)(xs)));
                 let a' := op_area(o, first_area(areas_of(takes(o), ds')(xs)));
                 let e :=
-                    map_eq(λ(areas: List<ℕ>) => op_area(o, first_area(areas)), _, _, same_places(ds, ds', h, takes(o))(xs));
-                map_eq(λ(r: Seen) => way(is_store(o), seen_changing(outs.len(), contacts(names, a), r), r), _, _, ih(g, D(ds, a), D(ds', a'), same_push(ts, ds, ds', h, gives(o), _, _, λ _ => e), names, k)).trans(map_eq(λ(a: ℕ) => way(is_store(o), seen_changing(outs.len(), contacts(names, a), see(sums', rest)(D(ds', a'), names, k)), see(sums', rest)(D(ds', a'), names, k)), _, _, e))
+                    map_eq(λ (areas: List<ℕ>) => op_area(o, first_area(areas)), _, _, same_places(ds, ds', h, takes(o))(xs));
+                map_eq(λ (r: Seen) => way(is_store(o), seen_changing(outs.len(), contacts(names, a), r), r), _, _, ih(g, D(ds, a), D(ds', a'), same_push(ts, ds, ds', h, gives(o), _, _, λ _ => e), names, k)).trans(map_eq(λ (a: ℕ) => way(is_store(o), seen_changing(outs.len(), contacts(names, a), see(sums', rest)(D(ds', a'), names, k)), see(sums', rest)(D(ds', a'), names, k)), _, _, e))
             },
             branch(outs, ts, _, one, two) with (ih, ih') =>
-                λ g ds ds' h names k => map_eq(λ(x: Seen) => seen_either(x)(see(sums, two)(ds, names, k)), _, _, ih(λ f on => g(f, member_first(f, calls_in(one), calls_in(two), on)), ds, ds', h, names, k)).trans(map_eq(λ(x: Seen) => seen_either(see(sums', one)(ds', names, k))(x), _, _, ih'(λ f on => g(f, member_second(f, calls_in(one), calls_in(two), on)), ds, ds', h, names, k))),
+                λ g ds ds' h names k => map_eq(λ (x: Seen) => seen_either(x)(see(sums, two)(ds, names, k)), _, _, ih(λ f on => g(f, member_first(f, calls_in(one), calls_in(two), on)), ds, ds', h, names, k)).trans(map_eq(λ (x: Seen) => seen_either(see(sums', one)(ds', names, k))(x), _, _, ih'(λ f on => g(f, member_second(f, calls_in(one), calls_in(two), on)), ds, ds', h, names, k))),
             block(outs, ts, us, first, then) with (ih, ih') => λ g ds ds' h names k => {
-                let after := λ(sums: Routine → Summary) (a: Seen) (x: Option<Exit>) (ds: Table<Desc>) => match x {
+                let after := λ (sums: Routine → Summary) (a: Seen) (x: Option<Exit>) (ds: Table<Desc>) => match x {
                     None => seen_out(a),
                     Some(x) =>
                         seen_either(seen_out(a))(seen_below(k, seen_after(x.wrote, see(sums, then)(push_params(us, [])(ds, 0, own_areas(us)(k)), names_with(names, k, x.homes), k + buffers_in(us))))),
@@ -952,22 +952,22 @@ namespace Native {
                 have by_: ((x: Option<Exit>) → after(sums, a, x, ds) = after(sums', a, x, ds')) := λ x => match x {
                     None => Refl(),
                     Some(x) =>
-                        map_eq(λ(r: Seen) => seen_either(seen_out(a))(seen_below(k, seen_after(x.wrote, r))), _, _, ih'(λ f on => g(f, member_second(f, calls_in(first), calls_in(then), on)), _, _, same_params([], [], us)(ts, ds, ds', 0, 0, own_areas(us)(k), h), names_with(names, k, x.homes), k + buffers_in(us))),
+                        map_eq(λ (r: Seen) => seen_either(seen_out(a))(seen_below(k, seen_after(x.wrote, r))), _, _, ih'(λ f on => g(f, member_second(f, calls_in(first), calls_in(then), on)), _, _, same_params([], [], us)(ts, ds, ds', 0, 0, own_areas(us)(k), h), names_with(names, k, x.homes), k + buffers_in(us))),
                 };
-                map_eq(λ(a: Seen) => after(sums, a, exit_to(a)(0), ds), _, _, ih(λ f on => g(f, member_first(f, calls_in(first), calls_in(then), on)), ds, ds', h, names, k)).trans(by_(exit_to(a)(0)))
+                map_eq(λ (a: Seen) => after(sums, a, exit_to(a)(0), ds), _, _, ih(λ f on => g(f, member_first(f, calls_in(first), calls_in(then), on)), ds, ds', h, names, k)).trans(by_(exit_to(a)(0)))
             },
             repeat(outs, ts, us, begin_, body) with (ih) => λ g ds ds' h names k => {
                 let round :=
-                    λ(sums: Routine → Summary) (ds: Table<Desc>) (homes: Homes) => see(sums, body)(push_params(us, [])(ds, 0, own_areas(us)(k)), names_with(names, k, homes), k + buffers_in(us));
+                    λ (sums: Routine → Summary) (ds: Table<Desc>) (homes: Homes) => see(sums, body)(push_params(us, [])(ds, 0, own_areas(us)(k)), names_with(names, k, homes), k + buffers_in(us));
                 let looks := most_looks(k, buffers_in(us));
                 let end_ :=
-                    λ(x: Homes × Seen) => seen_below(k, seen_after(wrote_of(exit_to(x.snd)(0)), seen_out(x.snd)));
-                map_eq(λ(sent: List<ℕ>) => end_(look_around(k, buffers_in(us), round(sums, ds), looks)(homes_sent(names, sent, sent)(0))), _, _, same_places(ds, ds', h, us)(begin_)).trans(map_eq(end_, _, _, look_same(k, buffers_in(us), round(sums, ds), round(sums', ds'), λ homes => ih(g, _, _, same_params([], [], us)(ts, ds, ds', 0, 0, own_areas(us)(k), h), names_with(names, k, homes), k + buffers_in(us)), looks)(_)))
+                    λ (x: Homes × Seen) => seen_below(k, seen_after(wrote_of(exit_to(x.snd)(0)), seen_out(x.snd)));
+                map_eq(λ (sent: List<ℕ>) => end_(look_around(k, buffers_in(us), round(sums, ds), looks)(homes_sent(names, sent, sent)(0))), _, _, same_places(ds, ds', h, us)(begin_)).trans(map_eq(end_, _, _, look_same(k, buffers_in(us), round(sums, ds), round(sums', ds'), λ homes => ih(g, _, _, same_params([], [], us)(ts, ds, ds', 0, 0, own_areas(us)(k), h), names_with(names, k, homes), k + buffers_in(us)), looks)(_)))
             },
             call(outs, ts, f, xs, ls) => λ g ds ds' h names k => {
                 let seen :=
-                    λ(it: Summary) (sent: List<ℕ>) => seen_changing(outs.len(), all_contacts(names, numbered(sent), it.wrote), see_routes(names, k, numbered(sent), f.ways)(ls, it.back));
-                map_eq(λ(it: Summary) => seen(it, areas_of(f.params, ds)(xs)), _, _, g(f, Member::head([]))).trans(map_eq(seen(sums'(f)), _, _, same_places(ds, ds', h, f.params)(xs)))
+                    λ (it: Summary) (sent: List<ℕ>) => seen_changing(outs.len(), all_contacts(names, numbered(sent), it.wrote), see_routes(names, k, numbered(sent), f.ways)(ls, it.back));
+                map_eq(λ (it: Summary) => seen(it, areas_of(f.params, ds)(xs)), _, _, g(f, Member::head([]))).trans(map_eq(seen(sums'(f)), _, _, same_places(ds, ds', h, f.params)(xs)))
             },
         }
     }
@@ -1003,7 +1003,7 @@ namespace Native {
                 either_(_, h)
             },
             thing(k, version) =>
-                way_same(λ(d: Desc) => buf_of(d).area, same(version, version_of(now, k.area())), _, _, 0, Refl(), Refl()),
+                way_same(λ (d: Desc) => buf_of(d).area, same(version, version_of(now, k.area())), _, _, 0, Refl(), Refl()),
             _ => Refl(),
         }
     }
@@ -1030,7 +1030,7 @@ namespace Native {
                 buffer(w) => λ ok => {
                     let b := both_true(_, _, ok);
                     let more := sent_areas(us)(place_descs(us, ds, now)(xs.snd));
-                    map_eq(λ(a: ℕ) => [a, ..more], _, _, still_area(now, or_gone(ds.get(xs.fst.n)), b.fst)).trans(map_eq(λ(more: List<ℕ>) => [area_at(ds, xs.fst.n), ..more], _, _, ih(xs.snd, base + 2, n, b.snd)))
+                    map_eq(λ (a: ℕ) => [a, ..more], _, _, still_area(now, or_gone(ds.get(xs.fst.n)), b.fst)).trans(map_eq(λ (more: List<ℕ>) => [area_at(ds, xs.fst.n), ..more], _, _, ih(xs.snd, base + 2, n, b.snd)))
                 },
             },
         }
@@ -1065,7 +1065,7 @@ namespace Native {
     ):
         OpAgrees(o, choose_op(ahead, can, touch, o, place_descs(takes(o), ds, now)(xs), now, n), op_area(o, first_area(areas_of(takes(o), ds)(xs))), touch)
     {
-        let wrote_ := λ(x: Chosen) => x.wrote;
+        let wrote_ := λ (x: Chosen) => x.wrote;
         match o {
             word(w, v) =>
                 OpAgrees::mk(constant_wrote(in_instruction(w, v), w, v.resize(64), n), λ bad => impossible_ft(bad)),
@@ -1177,29 +1177,29 @@ namespace Native {
         k: ℕ, ms: Marks, xs: Seen,
         h: All_told(k, ms, xs),
     ): All_told(k, marks_after([], ms), xs) {
-        λ l => eq_subst_l(λ(o: Option<List<ℕ>>) => Told(k, o, exit_to(xs)(l)), at_after([], ms)(l), told_nothing_new(k, _, _, h(l)))
+        λ l => eq_subst_l(λ (o: Option<List<ℕ>>) => Told(k, o, exit_to(xs)(l)), at_after([], ms)(l), told_nothing_new(k, _, _, h(l)))
     }
 
     theorem told_first(k: ℕ, o: Option<List<ℕ>>, x, y: Option<Exit>, h: Told(k, o, x)): Told(k, o, exit_either(x, y)) {
-        eq_subst_r(λ(o: Option<List<ℕ>>) => Told(k, o, exit_either(x, y)), either_none(o), told_either(k, o, None, x, y, h, ()))
+        eq_subst_r(λ (o: Option<List<ℕ>>) => Told(k, o, exit_either(x, y)), either_none(o), told_either(k, o, None, x, y, h, ()))
     }
 
     theorem all_told_first(
         k: ℕ, ms: Marks, xs, ys: Seen,
         h: All_told(k, ms, xs),
     ): All_told(k, ms, seen_either(xs)(ys)) {
-        λ l => eq_subst_l(λ(x: Option<Exit>) => Told(k, mark_at(ms)(l), x), exit_at_either(xs)(ys, l), told_first(k, _, _, _, h(l)))
+        λ l => eq_subst_l(λ (x: Option<Exit>) => Told(k, mark_at(ms)(l), x), exit_at_either(xs)(ys, l), told_first(k, _, _, _, h(l)))
     }
 
     theorem all_told_second(
         k: ℕ, ms: Marks, xs, ys: Seen,
         h: All_told(k, ms, ys),
     ): All_told(k, ms, seen_either(xs)(ys)) {
-        λ l => eq_subst_l(λ(x: Option<Exit>) => Told(k, mark_at(ms)(l), x), exit_at_either(xs)(ys, l), told_either(k, None, _, exit_to(xs)(l), _, (), h(l)))
+        λ l => eq_subst_l(λ (x: Option<Exit>) => Told(k, mark_at(ms)(l), x), exit_at_either(xs)(ys, l), told_either(k, None, _, exit_to(xs)(l), _, (), h(l)))
     }
 
     theorem all_told_alone(k: ℕ, ms: Marks, xs: Seen, h: All_told(k, ms, xs)): All_told(k, marks_either(ms)([]), xs) {
-        λ l => eq_subst_l(λ(o: Option<List<ℕ>>) => Told(k, o, exit_to(xs)(l)), at_either(ms)([], l).trans(either_none(_)), h(l))
+        λ l => eq_subst_l(λ (o: Option<List<ℕ>>) => Told(k, o, exit_to(xs)(l)), at_either(ms)([], l).trans(either_none(_)), h(l))
     }
 
     // First `ws` changes, and then something further in.
@@ -1232,7 +1232,7 @@ namespace Native {
         ms: Marks, xs: Seen,
         g: All_told(k', ms, xs),
     ): All_told(k, marks_after(ws, marks_below(k, ms)), seen_below(k, seen_after(vs, xs))) {
-        λ l => eq_subst_l(λ(o: Option<List<ℕ>>) => Told(k, o, exit_to(seen_below(k, seen_after(vs, xs)))(l)), at_after(ws, marks_below(k, ms))(l).trans(map_eq(λ(o: Option<List<ℕ>>) => mark_after(ws, o), _, _, at_below(k, ms)(l))), eq_subst_l(λ(x: Option<Exit>) => Told(k, mark_after(ws, mark_below(k, mark_at(ms)(l))), x), exit_at_below(k, seen_after(vs, xs))(l).trans(map_eq(λ(x: Option<Exit>) => exit_below(k, x), _, _, exit_at_after(vs, xs)(l))), told_inner(k, k', le, ws, vs, h, _, _, g(l))))
+        λ l => eq_subst_l(λ (o: Option<List<ℕ>>) => Told(k, o, exit_to(seen_below(k, seen_after(vs, xs)))(l)), at_after(ws, marks_below(k, ms))(l).trans(map_eq(λ (o: Option<List<ℕ>>) => mark_after(ws, o), _, _, at_below(k, ms)(l))), eq_subst_l(λ (x: Option<Exit>) => Told(k, mark_after(ws, mark_below(k, mark_at(ms)(l))), x), exit_at_below(k, seen_after(vs, xs))(l).trans(map_eq(λ (x: Option<Exit>) => exit_below(k, x), _, _, exit_at_after(vs, xs)(l))), told_inner(k, k', le, ws, vs, h, _, _, g(l))))
     }
 
     theorem two_ways_agree(
@@ -1282,12 +1282,12 @@ namespace Native {
                 let new := homes_of(exit_to(body(homes))(0));
                 let more := joined_homes(homes_below(k, new))(homes);
                 let out :=
-                    λ(b: Bool) => Looked(k, n, body, homes, way(b, (homes, body(homes)), look_around(k, n, body, rounds)(more)));
+                    λ (b: Bool) => Looked(k, n, body, homes, way(b, (homes, body(homes)), look_around(k, n, body, rounds)(more)));
                 have grows: Less(k, n, new, more) :=
                     less_then(k, n, _, _, _, less_below(k, k, n, le_refl(k), new), less_left(k, n, homes_below(k, new), homes));
                 match bool_dec(same_homes(more)(homes)) {
                     Inl(yes) =>
-                        eq_subst_l(out, yes, Looked::mk(Refl(), less_self(k, n, homes), eq_subst_r(λ(a: Homes) => Less(k, n, new, a), same_homes_right(more)(homes, yes), grows))),
+                        eq_subst_l(out, yes, Looked::mk(Refl(), less_self(k, n, homes), eq_subst_r(λ (a: Homes) => Less(k, n, new, a), same_homes_right(more)(homes, yes), grows))),
                     Inr(no) => {
                         let r := ih(more);
                         eq_subst_l(out, no, Looked::mk(r.seen, less_then(k, n, _, _, _, less_right(k, n, homes_below(k, new), homes), r.start), r.again))
@@ -1454,7 +1454,7 @@ namespace Native {
     {
         let out := all_told_out(k, a.wrote, seen, one.snd);
         have there: Told(k, mark_at(a.wrote)(0), x) :=
-            eq_subst_r(λ(x: Option<Exit>) => Told(k, mark_at(a.wrote)(0), x), is_, one.snd(0));
+            eq_subst_r(λ (x: Option<Exit>) => Told(k, mark_at(a.wrote)(0), x), is_, one.snd(0));
         have by_: ((o: Option<List<ℕ>>) → Told(k, o, x) → if_seen(x, o, b).ok → and_then(a.fits, if_seen(x, o, b).fits) × All_told(k, marks_either(marks_out(a.wrote))(marks_then(o, marks_below(k, if_seen(x, o, b).wrote))), block_seen(k, seen, s, x))) := match x {
             None => λ o => match o {
                 None => λ _ _ => (both_hold(_, _, one.fst, Refl()), all_told_alone(k, _, _, out)),
@@ -1493,7 +1493,7 @@ namespace Native {
         is_: x = Some(e),
         h: All_known_of(few, may, l, block_seen(k, a, s, x)),
     ): All_known_of(few, may, l, s(e.homes)) {
-        all_known_after(few, may, l, e.wrote, _, all_known_below(few, may, l, k, le, _, all_known_either(few, may, l, _, _, eq_subst_r(λ(x: Option<Exit>) => All_known_of(few, may, l, block_seen(k, a, s, x)), is_, h)).snd))
+        all_known_after(few, may, l, e.wrote, _, all_known_below(few, may, l, k, le, _, all_known_either(few, may, l, _, _, eq_subst_r(λ (x: Option<Exit>) => All_known_of(few, may, l, block_seen(k, a, s, x)), is_, h)).snd))
     }
 
     // ## Calls
@@ -1522,7 +1522,7 @@ namespace Native {
                 thing(_) => ih(base + 0, k),
                 owning(_) => ih(base + 1, k),
                 lanes(m, l) => ih(base + words_in(Ty::lanes(m, l)), k),
-                buffer(_) => map_eq(λ(more: List<ℕ>) => [k, ..more], _, _, ih(base + 2, Succ(k))),
+                buffer(_) => map_eq(λ (more: List<ℕ>) => [k, ..more], _, _, ih(base + 2, Succ(k))),
             },
         }
     }
@@ -1558,7 +1558,7 @@ namespace Native {
                 let at_ := descs_from(us)(base, own_areas(us)(k));
                 let e := back_areas(us)(base, k);
                 let go :=
-                    go_agrees(to, us, l, at_, ways, n, k, eq_subst_l(λ(sent: List<ℕ>) => All_welcome(outs, ways, seen_only(label_number(l), homes_sent(to, sent, sent)(0))), e, all_welcome_below(outs, ways, k, small, _, h)));
+                    go_agrees(to, us, l, at_, ways, n, k, eq_subst_l(λ (sent: List<ℕ>) => All_welcome(outs, ways, seen_only(label_number(l), homes_sent(to, sent, sent)(0))), e, all_welcome_below(outs, ways, k, small, _, h)));
                 (go.fst, only_told_below(k, _, label_number(l)))
             },
         }
@@ -1579,10 +1579,10 @@ namespace Native {
         match os {
             [] => λ _ _ _ _ _ => (Refl(), λ _ => ()),
             [us, ..rest] with (ih) => λ ls j back h ok => {
-                let later := λ(i: ℕ) => back(Succ(i));
+                let later := λ (i: ℕ) => back(Succ(i));
                 let others := take_routes(names, k, areas, rest)(ls.snd, Succ(j), later, tag, base, n, ways);
                 let more := see_routes(names, k, areas, rest)(ls.snd, later);
-                let seen := λ(o: Option<Homes>) => seen_either(route_seen(names, k, areas, us, ls.fst, o))(more);
+                let seen := λ (o: Option<Homes>) => seen_either(route_seen(names, k, areas, us, ls.fst, o))(more);
                 have e: see_routes(names, k, areas, [us, ..rest])(ls, back) = seen(back(0)) := {
                     have by_: ((o: Option<Homes>) → (match o {
                         None => more,
@@ -1595,7 +1595,7 @@ namespace Native {
                     by_(back(0))
                 };
                 let w :=
-                    all_welcome_either(outs, ways, _, _, eq_subst_r(λ(x: Seen) => All_welcome(outs, ways, x), e, h));
+                    all_welcome_either(outs, ways, _, _, eq_subst_r(λ (x: Seen) => All_welcome(outs, ways, x), e, h));
                 let one := one_route(names, k, areas, us, ls.fst, base, n, ways, back(0));
                 let q := Desc::asked(Ask::mk(Cond::equal, Size::b32, Arg::at_(tag), Arg::imm(way_number(j))));
                 let first := route_agrees(names, k, areas, us, ls.fst, base, n, ways, small, back(0), w.fst);
@@ -1604,7 +1604,7 @@ namespace Native {
                         λ ok => two_ways_agree(k, q, one, others, _, more, ok, λ _ => first, λ ok => ih(ls.snd, Succ(j), later, w.snd, ok)),
                     false => λ _ => (first.fst, all_told_first(k, _, _, more, first.snd)),
                 };
-                eq_subst_l(λ(x: Seen) => Agreed(k, take_routes(names, k, areas, [us, ..rest])(ls, j, back, tag, base, n, ways), x), e, pick(_, ok))
+                eq_subst_l(λ (x: Seen) => Agreed(k, take_routes(names, k, areas, [us, ..rest])(ls, j, back, tag, base, n, ways), x), e, pick(_, ok))
             },
         }
     }
@@ -1629,10 +1629,10 @@ namespace Native {
             [a, ..rest] with (ih) => {
                 let b := both_true(_, _, no);
                 have first: way(leb(few, a), true, may(a)) := match bool_dec(leb(few, a)) {
-                    Inl(yes) => map_eq(λ(c: Bool) => way(c, true, may(a)), _, _, yes),
+                    Inl(yes) => map_eq(λ (c: Bool) => way(c, true, may(a)), _, _, yes),
                     Inr(small) => {
-                        have table: not_table(a) := eq_subst_r(λ(c: Bool) => way(c, true, not_table(a)), small, b.fst);
-                        map_eq(λ(c: Bool) => way(c, true, may(a)), _, _, small).trans(h(a, not_leb(few, a, small), not_true(same(a, 0), λ yes => impossible_ft(eq_subst_r(λ(c: Bool) => c.not() = true, yes, table))), map_eq(λ(c: Bool) => way(c, true, within(a, rest)), _, _, same_self(a))))
+                        have table: not_table(a) := eq_subst_r(λ (c: Bool) => way(c, true, not_table(a)), small, b.fst);
+                        map_eq(λ (c: Bool) => way(c, true, may(a)), _, _, small).trans(h(a, not_leb(few, a, small), not_true(same(a, 0), λ yes => impossible_ft(eq_subst_r(λ (c: Bool) => c.not() = true, yes, table))), map_eq(λ (c: Bool) => way(c, true, within(a, rest)), _, _, same_self(a))))
                     },
                 };
                 both_hold(_, _, first, ih(b.snd, λ i small no on => h(i, small, no, in_rest(i, a, rest, on))))
@@ -1693,16 +1693,16 @@ namespace Native {
         let at_ := place_descs(takes(o), ds, now)(xs);
         let a := store_area(o, at_(0));
         match bool_dec(is_store(o)) {
-            Inr(no) => map_eq(λ(b: Bool) => way(b, may_through(few, may, names, a), true), _, _, no),
+            Inr(no) => map_eq(λ (b: Bool) => way(b, may_through(few, may, names, a), true), _, _, no),
             Inl(yes) => {
                 have plain: constant_of(o) = None := store_plain(o, yes);
                 have made: choose_op(ahead, may_through(few, not_table, names), contacts(names), o, at_, now, n).ok :=
-                    both_true(_, _, eq_subst_r(λ(c: Option<Constant>) => with_op(c, choose_op(ahead, may_through(few, not_table, names), contacts(names), o, at_, now, n), all, n, ds, now, then).ok, plain, ok)).fst;
+                    both_true(_, _, eq_subst_r(λ (c: Option<Constant>) => with_op(c, choose_op(ahead, may_through(few, not_table, names), contacts(names), o, at_, now, n), all, n, ds, now, then).ok, plain, ok)).fst;
                 have no: may_through(few, not_table, names, a) :=
-                    eq_subst_r(λ(b: Bool) => way(b, may_through(few, not_table, names, a), true), yes, store_can(ahead, may_through(few, not_table, names), contacts(names), o, at_, now, n, made));
+                    eq_subst_r(λ (b: Bool) => way(b, may_through(few, not_table, names, a), true), yes, store_can(ahead, may_through(few, not_table, names), contacts(names), o, at_, now, n, made));
                 have is_: a = op_area(o, first_area(areas_of(takes(o), ds)(xs))) :=
                     store_place(ahead, may_through(few, not_table, names), contacts(names), ds, now, n, o, xs, made, yes);
-                map_eq(λ(b: Bool) => way(b, may_through(few, may, names, a), true), _, _, yes).trans(may_through_of(few, may, names, a, no, eq_subst_l(λ(a: ℕ) => ∀ i < few, same(i, 0) = false → within(i, contacts(names, a)) → may(i), is_, h(yes))))
+                map_eq(λ (b: Bool) => way(b, may_through(few, may, names, a), true), _, _, yes).trans(may_through_of(few, may, names, a, no, eq_subst_l(λ (a: ℕ) => ∀ i < few, same(i, 0) = false → within(i, contacts(names, a)) → may(i), is_, h(yes))))
             },
         }
     }
@@ -1774,7 +1774,7 @@ namespace Native {
                 let it := op_agrees(ahead, can, contacts(names), ds, now, n, o, xs, b.fst);
                 let r :=
                     rest(x.next, ds.push(x.desc), bump_all(now, x.wrote), same_push(ts, ds, ds, same_table(ts, ds, size), gives(o), _, _, it.desc), b.snd);
-                (r.fst, eq_subst_l(λ(ws: List<ℕ>) => All_told(k, marks_after(ws, then(x.next, ds.push(x.desc), bump_all(now, x.wrote)).wrote), op_seen(l, o, contacts(names, a), s)), it.wrote, told_op(k, l, o, contacts(names, a), _, s, r.snd)))
+                (r.fst, eq_subst_l(λ (ws: List<ℕ>) => All_told(k, marks_after(ws, then(x.next, ds.push(x.desc), bump_all(now, x.wrote)).wrote), op_seen(l, o, contacts(names, a), s)), it.wrote, told_op(k, l, o, contacts(names, a), _, s, r.snd)))
             },
             Some(c) => λ is_ => {
                 have at_: ((p: Option<ℕ>) → at_constant(p, c, n, ds, now, then).ok → Agreed(k, at_constant(p, c, n, ds, now, then), op_seen(l, o, contacts(names, a), s))) := λ p => match p {
@@ -1782,7 +1782,7 @@ namespace Native {
                     Some(j) => λ ok => {
                         let r :=
                             rest(Succ(n), ds.push(constant_desc(c, now, n)), now, same_push(ts, ds, ds, same_table(ts, ds, size), gives(o), _, _, λ _ => constant_area(ds, o, c)(xs, is_)), ok);
-                        (r.fst, eq_subst_l(λ(b: Bool) => All_told(k, marks_after([], then(Succ(n), ds.push(constant_desc(c, now, n)), now).wrote), way(b, seen_changing(l, contacts(names, a), s), s)), no_store(o, c, is_), all_told_nothing_new(k, _, s, r.snd)))
+                        (r.fst, eq_subst_l(λ (b: Bool) => All_told(k, marks_after([], then(Succ(n), ds.push(constant_desc(c, now, n)), now).wrote), way(b, seen_changing(l, contacts(names, a), s), s)), no_store(o, c, is_), all_told_nothing_new(k, _, s, r.snd)))
                     },
                 };
                 at_(find_bytes(c.bytes, all))
@@ -1825,8 +1825,8 @@ namespace Native {
             jump(outs, ts, us, l, xs) => λ ahead n k names ds now ways size small first ok h mine => {
                 let at_ := place_descs(us, ds, now)(xs);
                 let e := sent_as_seen(ds, now, us)(xs, ways(label_number(l)).base, n, both_true(_, _, ok).fst);
-                let seen := λ(sent: List<ℕ>) => seen_only(label_number(l), homes_sent(names, sent, sent)(0));
-                eq_subst_r(λ(sent: List<ℕ>) => Agreed(k, go_to(names, us, l, at_, ways(label_number(l)), n), seen(sent)), e, go_agrees(names, us, l, at_, ways, n, k, eq_subst_l(λ(sent: List<ℕ>) => All_welcome(outs, ways, seen(sent)), e, h)))
+                let seen := λ (sent: List<ℕ>) => seen_only(label_number(l), homes_sent(names, sent, sent)(0));
+                eq_subst_r(λ (sent: List<ℕ>) => Agreed(k, go_to(names, us, l, at_, ways(label_number(l)), n), seen(sent)), e, go_agrees(names, us, l, at_, ways, n, k, eq_subst_l(λ (sent: List<ℕ>) => All_welcome(outs, ways, seen(sent)), e, h)))
             },
             set(outs, ts, o, xs, rest) with (ih) => λ ahead n k names ds now ways size small first ok h mine => {
                 let a := op_area(o, first_area(areas_of(takes(o), ds)(xs)));
@@ -1835,7 +1835,7 @@ namespace Native {
                 let w := welcome_op(outs, ways, outs.len(), o, contacts(names, a), s, h);
                 let own := known_op(few, may, outs.len(), o, contacts(names, a), s, mine);
                 let then :=
-                    λ(n: ℕ) (ds: Table<Desc>) (now: Versions) => select_code(sums, few, may, all, rest)(ahead, n, k, names, ds, now, ways);
+                    λ (n: ℕ) (ds: Table<Desc>) (now: Versions) => select_code(sums, few, may, all, rest)(ahead, n, k, names, ds, now, ways);
                 with_needs(k, _, _, _, known_store(is_ahead(ahead, o, spot_of(o)(xs)), few, may, names, ds, now, n, all, o, xs, then, own.fst, ok), set_agrees(
                     outs.len(),
                     is_ahead(ahead, o, spot_of(o)(xs)),
@@ -1853,7 +1853,7 @@ namespace Native {
                     s,
                     λ m ds' now' same_ ok => {
                         let e := see_same(sums, rest, ds', new, same_, names, k);
-                        eq_subst_r(λ(x: Seen) => Agreed(k, then(m, ds', now'), x), e, ih(ahead, m, k, names, ds', now', ways, same_.size, small, first, ok, eq_subst_l(λ(x: Seen) => All_welcome(outs, ways, x), e, w), eq_subst_l(λ(x: Seen) => All_known_of(few, may, outs.len(), x), e, own.snd)))
+                        eq_subst_r(λ (x: Seen) => Agreed(k, then(m, ds', now'), x), e, ih(ahead, m, k, names, ds', now', ways, same_.size, small, first, ok, eq_subst_l(λ (x: Seen) => All_welcome(outs, ways, x), e, w), eq_subst_l(λ (x: Seen) => All_known_of(few, may, outs.len(), x), e, own.snd)))
                     },
                     ok,
                 ))
@@ -1877,7 +1877,7 @@ namespace Native {
                 let later := bump_all(now, only_below(k, areas_in(mark_at(a.wrote)(0))));
                 let ds' := push_params(us, later)(ds, n, own);
                 let plain := push_params(us, [])(ds, 0, own);
-                let s := λ(homes: Homes) => see(sums, then)(plain, names_with(names, k, homes), next);
+                let s := λ (homes: Homes) => see(sums, then)(plain, names_with(names, k, homes), next);
                 let one := ih(
                     ahead,
                     m,
@@ -1899,8 +1899,8 @@ namespace Native {
                 let same_ := same_params(later, [], us)(ts, ds, ds, n, 0, own, same_table(ts, ds, size));
                 block_agrees(outs, ways, k, next, up, small, a, select_code(sums, few, may, all, then)(ahead, m, next, to, ds', later, ways), seen, s, x, Refl(), one, h, b.snd, λ e is_ ok w => {
                     have same_seen: see(sums, then)(ds', to, next) = s(e.homes) :=
-                        see_same(sums, then, ds', plain, same_, to, next).trans(map_eq(λ(x: Option<Exit>) => s(homes_of(x)), _, _, is_));
-                    eq_subst_r(λ(xs: Seen) => Agreed(next, select_code(sums, few, may, all, then)(ahead, m, next, to, ds', later, ways), xs), same_seen, ih'(ahead, m, next, to, ds', later, ways, same_.size, λ l => le_trans(_, _, _, small(l), up), le_trans(_, _, _, few_, up), ok, eq_subst_l(λ(xs: Seen) => All_welcome(outs, ways, xs), same_seen, w), eq_subst_l(λ(xs: Seen) => All_known_of(few, may, outs.len(), xs), same_seen, known_second(few, may, outs.len(), k, few_, seen, s, x, e, is_, mine))))
+                        see_same(sums, then, ds', plain, same_, to, next).trans(map_eq(λ (x: Option<Exit>) => s(homes_of(x)), _, _, is_));
+                    eq_subst_r(λ (xs: Seen) => Agreed(next, select_code(sums, few, may, all, then)(ahead, m, next, to, ds', later, ways), xs), same_seen, ih'(ahead, m, next, to, ds', later, ways, same_.size, λ l => le_trans(_, _, _, small(l), up), le_trans(_, _, _, few_, up), ok, eq_subst_l(λ (xs: Seen) => All_welcome(outs, ways, xs), same_seen, w), eq_subst_l(λ (xs: Seen) => All_known_of(few, may, outs.len(), xs), same_seen, known_second(few, may, outs.len(), k, few_, seen, s, x, e, is_, mine))))
                 })
             },
             repeat(outs, ts, us, begin_, body) with (ih) => λ ahead n k names ds now ways size small first ok h mine => {
@@ -1913,11 +1913,11 @@ namespace Native {
                 let sent := sent_areas(us)(at_);
                 let homes := homes_sent(names, sent, sent)(0);
                 let plain := push_params(us, [])(ds, 0, own);
-                let round := λ(homes: Homes) => see(sums, body)(plain, names_with(names, k, homes), next);
+                let round := λ (homes: Homes) => see(sums, body)(plain, names_with(names, k, homes), next);
                 let look_ :=
-                    λ(sent: List<ℕ>) => look_around(k, buffers_in(us), round, most_looks(k, buffers_in(us)))(homes_sent(names, sent, sent)(0));
+                    λ (sent: List<ℕ>) => look_around(k, buffers_in(us), round, most_looks(k, buffers_in(us)))(homes_sent(names, sent, sent)(0));
                 let seen :=
-                    λ(sent: List<ℕ>) => seen_below(k, seen_after(wrote_of(exit_to(look_(sent).snd)(0)), seen_out(look_(sent).snd)));
+                    λ (sent: List<ℕ>) => seen_below(k, seen_after(wrote_of(exit_to(look_(sent).snd)(0)), seen_out(look_(sent).snd)));
                 let e := sent_as_seen(ds, now, us)(begin_, n, m, b.fst);
                 let look := look_(sent);
                 let it := looked(k, buffers_in(us), round, most_looks(k, buffers_in(us)))(homes);
@@ -1934,8 +1934,8 @@ namespace Native {
                 have same_seen: see(sums, body)(ds', to, next) = look.snd :=
                     see_same(sums, body, ds', plain, same_, to, next).trans(it.seen.symm);
                 have inside: All_welcome([us, ..outs], ways', look.snd) :=
-                    all_welcome_in(outs, ways, us, w, look.snd, welcome_from(w, buffers_in(us), _, allows_less(k, to, buffers_in(us), _, _, it.again, room)), all_welcome_after(outs, ways, _, _, all_welcome_below(outs, ways, k, small, _, eq_subst_l(λ(sent: List<ℕ>) => All_welcome(outs, ways, seen(sent)), e, h))));
-                have done: Agreed(next, a, look.snd) := eq_subst_r(λ(xs: Seen) => Agreed(next, a, xs), same_seen, ih(
+                    all_welcome_in(outs, ways, us, w, look.snd, welcome_from(w, buffers_in(us), _, allows_less(k, to, buffers_in(us), _, _, it.again, room)), all_welcome_after(outs, ways, _, _, all_welcome_below(outs, ways, k, small, _, eq_subst_l(λ (sent: List<ℕ>) => All_welcome(outs, ways, seen(sent)), e, h))));
+                have done: Agreed(next, a, look.snd) := eq_subst_r(λ (xs: Seen) => Agreed(next, a, xs), same_seen, ih(
                     ahead_in(ts.size, body),
                     m,
                     next,
@@ -1950,16 +1950,16 @@ namespace Native {
                     },
                     le_trans(_, _, _, first, up),
                     b.snd,
-                    eq_subst_l(λ(xs: Seen) => All_welcome([us, ..outs], ways', xs), same_seen, inside),
-                    eq_subst_l(λ(xs: Seen) => All_known_of(few, may, Succ(outs.len()), xs), same_seen, all_known_out(few, may, outs.len(), look.snd, all_known_after(few, may, outs.len(), _, _, all_known_below(few, may, outs.len(), k, first, _, eq_subst_l(λ(sent: List<ℕ>) => All_known_of(few, may, outs.len(), seen(sent)), e, mine))))),
+                    eq_subst_l(λ (xs: Seen) => All_welcome([us, ..outs], ways', xs), same_seen, inside),
+                    eq_subst_l(λ (xs: Seen) => All_known_of(few, may, Succ(outs.len()), xs), same_seen, all_known_out(few, may, outs.len(), look.snd, all_known_after(few, may, outs.len(), _, _, all_known_below(few, may, outs.len(), k, first, _, eq_subst_l(λ (sent: List<ℕ>) => All_known_of(few, may, outs.len(), seen(sent)), e, mine))))),
                 ));
                 have fit: names_fit(names, to, k, sent, sent)(0) = true :=
-                    allowed_fits(names, to, k, sent, eq_subst_l(λ(m: ℕ) => Allows(k, to, m, homes), sent_len(us)(at_), allows_less(k, to, buffers_in(us), _, _, it.start, room)));
+                    allowed_fits(names, to, k, sent, eq_subst_l(λ (m: ℕ) => Allows(k, to, m, homes), sent_len(us)(at_), allows_less(k, to, buffers_in(us), _, _, it.start, room)));
                 have changed: all_within(only_below(k, areas_in(mark_at(a.wrote)(0))), wrote) := all_within_of(_, _, λ i on => {
                     let low_ := below_small(k, i, areas_in(mark_at(a.wrote)(0)))(on);
                     below_stays(k, i, _, low_, told_in(next, _, _, done.snd(0), i, lt_of_lt_of_le(_, _, _, low_, up), below_was(k, i, _, low_, on)))
                 });
-                eq_subst_r(λ(xs: List<ℕ>) => Agreed(k, select_code(sums, few, may, all, Native::Code::repeat(outs, ts, us, begin_, body))(ahead, n, k, names, ds, now, ways), seen(xs)), e, (both_hold(_, _, both_hold(_, _, fit, changed), done.fst), all_told_inner(k, next, up, wrote, _, λ i low_ on => below_was(k, i, _, low_, on), _, _, all_told_out(next, a.wrote, look.snd, done.snd))))
+                eq_subst_r(λ (xs: List<ℕ>) => Agreed(k, select_code(sums, few, may, all, Native::Code::repeat(outs, ts, us, begin_, body))(ahead, n, k, names, ds, now, ways), seen(xs)), e, (both_hold(_, _, both_hold(_, _, fit, changed), done.fst), all_told_inner(k, next, up, wrote, _, λ i low_ on => below_was(k, i, _, low_, on), _, _, all_told_out(next, a.wrote, look.snd, done.snd))))
             },
             call(outs, ts, f, xs, ls) => λ ahead n k names ds now ways size small first ok h mine => {
                 let us := f.params;
@@ -1972,14 +1972,14 @@ namespace Native {
                 let last := both_true(_, _, q.snd);
                 let e := sent_as_seen(ds, now, us)(xs, n, after_params(us)(n), b.fst);
                 let seen :=
-                    λ(sent: List<ℕ>) => seen_changing(outs.len(), all_contacts(names, numbered(sent), it.wrote), see_routes(names, k, numbered(sent), f.ways)(ls, it.back));
+                    λ (sent: List<ℕ>) => seen_changing(outs.len(), all_contacts(names, numbered(sent), it.wrote), see_routes(names, k, numbered(sent), f.ways)(ls, it.back));
                 let r :=
-                    routes_agree(names, k, numbered(sent), ways, small, x.next, x.next + results_from(f.ways), x.next + results_count(f), f.ways)(ls, 0, it.back, all_welcome_changing(outs, ways, outs.len(), _, _, eq_subst_l(λ(sent: List<ℕ>) => All_welcome(outs, ways, seen(sent)), e, h)), last.snd);
+                    routes_agree(names, k, numbered(sent), ways, small, x.next, x.next + results_from(f.ways), x.next + results_count(f), f.ways)(ls, 0, it.back, all_welcome_changing(outs, ways, outs.len(), _, _, eq_subst_l(λ (sent: List<ℕ>) => All_welcome(outs, ways, seen(sent)), e, h)), last.snd);
                 let own :=
-                    known_changing(few, may, outs.len(), _, _, eq_subst_l(λ(sent: List<ℕ>) => All_known_of(few, may, outs.len(), seen(sent)), e, mine));
+                    known_changing(few, may, outs.len(), _, _, eq_subst_l(λ (sent: List<ℕ>) => All_known_of(few, may, outs.len(), seen(sent)), e, mine));
                 have allowed: all_may_through(few, may, names, numbered(sent), it.wrote) :=
                     all_may_through_of(few, may, names, numbered(sent), it.wrote, both_true(_, _, q.fst).fst, own.fst);
-                eq_subst_r(λ(xs': List<ℕ>) => Agreed(k, select_code(sums, few, may, all, Native::Code::call(outs, ts, f, xs, ls))(ahead, n, k, names, ds, now, ways), seen(xs')), e, (both_hold(_, _, allowed, r.fst), all_told_changing(k, outs.len(), _, _, _, all_told_after(k, _, _, λ _ _ on => on, _, _, r.snd))))
+                eq_subst_r(λ (xs': List<ℕ>) => Agreed(k, select_code(sums, few, may, all, Native::Code::call(outs, ts, f, xs, ls))(ahead, n, k, names, ds, now, ways), seen(xs')), e, (both_hold(_, _, allowed, r.fst), all_told_changing(k, outs.len(), _, _, _, all_told_after(k, _, _, λ _ _ on => on, _, _, r.snd))))
             },
         }
     }

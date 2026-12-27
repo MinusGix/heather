@@ -42,7 +42,7 @@ theorem eg_optimal_improved<Op, R>(
     h: EgOptimal(g, w, a),
     p: EgImproves(b, a),
 ): EgOptimal(g, w, b) {
-    λ(r: ℕ, x: EChoice<Op>, e: EgTreeAt(g, w, x, g.find(r))) => p(g.find(r), x.cost, h(r, x, e))
+    λ (r: ℕ, x: EChoice<Op>, e: EgTreeAt(g, w, x, g.find(r))) => p(g.find(r), x.cost, h(r, x, e))
 }
 
 theorem eg_offer_bound_if<Op>(
@@ -51,8 +51,8 @@ theorem eg_offer_bound_if<Op>(
     b: Bool,
 ): leb(old.cost, x.cost) = b → EgAffordable(choose(b, t, nat_map_set(t, i, x)), i, x.cost) {
     match b {
-        true => λ(h: leb(old.cost, x.cost)) => ⟨old, (hit, le_of_leb(old.cost, x.cost, h))⟩,
-        false => λ(h: leb(old.cost, x.cost) = false) => ⟨x, (nat_map_get_set_same(t, i, x), le_refl(x.cost))⟩,
+        true => λ (h: leb(old.cost, x.cost)) => ⟨old, (hit, le_of_leb(old.cost, x.cost, h))⟩,
+        false => λ (h: leb(old.cost, x.cost) = false) => ⟨x, (nat_map_get_set_same(t, i, x), le_refl(x.cost))⟩,
     }
 }
 
@@ -60,9 +60,9 @@ theorem eg_offer_bound_at<Op>(
     t: DataNatMap<EChoice<Op>>, i: ℕ, x: EChoice<Op>, o: Option<EChoice<Op>>,
 ): nat_map_get(t, i) = o → EgAffordable(eg_offer_at(t, i, x, o), i, x.cost) {
     match o {
-        None => λ(h: nat_map_get(t, i) = None<EChoice<Op>>) => ⟨x, (nat_map_get_set_same(t, i, x), le_refl(x.cost))⟩,
+        None => λ (h: nat_map_get(t, i) = None<EChoice<Op>>) => ⟨x, (nat_map_get_set_same(t, i, x), le_refl(x.cost))⟩,
         Some(old) =>
-            λ(h: nat_map_get(t, i) = Some(old)) => eg_offer_bound_if(t, i, x, old, h, leb(old.cost, x.cost), Refl()),
+            λ (h: nat_map_get(t, i) = Some(old)) => eg_offer_bound_if(t, i, x, old, h, leb(old.cost, x.cost), Refl()),
     }
 }
 

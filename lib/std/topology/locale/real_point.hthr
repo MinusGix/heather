@@ -107,7 +107,7 @@ theorem CReal::in_respects(x, y: CReal, e: RealSame(x, y), a: QInterval, h: x.In
 theorem CReal::point_separates(x, y: CReal, h: cLt(x, y)): ∃ a: QInterval, x.In(a) ∧ (y.In(a) → Empty) {
     let q := point_between(x, y, h);
     let p := CReal::rat_below(x);
-    ⟨QInterval::mk(p.witness, q.witness), ⟨p.proof, q.proof.left⟩, λ(back: y.In(QInterval::mk(p.witness, q.witness))) => clt_irrefl(y, clt_trans(y, ofRat(q.witness), y, back.right, q.proof.right))⟩
+    ⟨QInterval::mk(p.witness, q.witness), ⟨p.proof, q.proof.left⟩, λ (back: y.In(QInterval::mk(p.witness, q.witness))) => clt_irrefl(y, clt_trans(y, ofRat(q.witness), y, back.right, q.proof.right))⟩
 }
 
 theorem CReal::in_neg(x: CReal, a: QInterval, h: real_neg(x).In(a)): x.In(a.neg()) {

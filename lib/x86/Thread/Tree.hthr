@@ -53,13 +53,13 @@ namespace Rights {
         match acc {
             read => own.Readable(la),
             write => own.writes(la),
-            execute => Sigma(λ(b: Byte) => own.code(la) = Some(b)),
+            execute => Sigma(λ (b: Byte) => own.code(la) = Some(b)),
             _ => Empty,
         }
     }
 
     // The byte belongs to the thread.
-    fn Owned(own: Rights, la: Linear) → Sort { own.Readable(la) ∨ Sigma(λ(b: Byte) => own.code(la) = Some(b)) }
+    fn Owned(own: Rights, la: Linear) → Sort { own.Readable(la) ∨ Sigma(λ (b: Byte) => own.code(la) = Some(b)) }
 }
 
 // Where each byte of the thread is in physical memory.
@@ -124,12 +124,12 @@ namespace Prog {
                 translate(la, acc) =>
                     ((acc = Access(kind = acc.kind, privilege = Privilege::user, width = Size32Up::b64)) × own.Permits(acc.kind, la)) × rec(Translation::ok(place(la)), r, m) × (c: PageFaultCause) → rec(Translation::pageFault(c), r, m),
                 fetch(loc) =>
-                    Sigma(λ(bytes: Stored) => ((loc = Stored::at(place, bytes).loc()) × Each(λ x => own.code(x.fst) = Some(x.snd), bytes)) × rec(Some(List::map(λ x => x.snd, bytes)), r, m)),
+                    Sigma(λ (bytes: Stored) => ((loc = Stored::at(place, bytes).loc()) × Each(λ x => own.code(x.fst) = Some(x.snd), bytes)) × rec(Some(List::map(λ x => x.snd, bytes)), r, m)),
                 load(loc) =>
-                    Sigma(λ(las: List<Linear>) => ((loc = List::map(place, las)) × Each(own.Readable(), las)) × rec(Bits::ofBytes(8 * loc.length(), List::map(m, las)), r, m)),
+                    Sigma(λ (las: List<Linear>) => ((loc = List::map(place, las)) × Each(own.Readable(), las)) × rec(Bits::ofBytes(8 * loc.length(), List::map(m, las)), r, m)),
                 // The thread sees its own stores in the order in which it made them, whatever their kind.
                 store(kind, bytes) =>
-                    Sigma(λ(s: Stored) => ((bytes = Stored::at(place, s)) × Each(λ x => own.writes(x.fst), s)) × rec((), r, s.after(m))),
+                    Sigma(λ (s: Stored) => ((bytes = Stored::at(place, s)) × Each(λ x => own.writes(x.fst), s)) × rec((), r, s.after(m))),
                 persist(f) => (Regs::switches(f(r)) = Regs::switches(r)) × rec((), f(r), m),
                 // A fence orders what other processors see. The thread sees no difference.
                 fence(f) => rec((), r, m),

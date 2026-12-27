@@ -285,7 +285,7 @@ namespace Elf {
                 let two := both(_, _, h);
                 match in_ {
                     Inl(same_) =>
-                        eq_subst_l(λ(f: Named) => f.start <= room, same_, le_trans(_, _, _, first_of(g.start, g.size), le_of_leb(_, _, both(_, _, two.fst).snd))),
+                        eq_subst_l(λ (f: Named) => f.start <= room, same_, le_trans(_, _, _, first_of(g.start, g.size), le_of_leb(_, _, both(_, _, two.fst).snd))),
                     Inr(later) => ih(two.snd, f, later),
                 }
             },
@@ -305,7 +305,7 @@ namespace Elf {
         i: Somewhere(code),
     ): Called(i.own, tables, i.base, Native::after_bytes(i.base, e.start), facts, A, f, n, tested, stack) {
         let l := linked_there(written, i.base, i.there);
-        same_claim(λ(a: Linear) => Called(i.own, tables, i.base, a, facts, A, f, n, tested, stack), Eq::trans(map_eq(address_in(i.base, symbols_of(fs)), _, _, named), l.symbols(symbol_of(e), mem_map(e, fs, symbol_of, in_))), shared(i.own, _, l))
+        same_claim(λ (a: Linear) => Called(i.own, tables, i.base, a, facts, A, f, n, tested, stack), Eq::trans(map_eq(address_in(i.base, symbols_of(fs)), _, _, named), l.symbols(symbol_of(e), mem_map(e, fs, symbol_of, in_))), shared(i.own, _, l))
     }
 
     // **A program that calls a function of an object file does what the function does.** `e` is the
@@ -326,9 +326,9 @@ namespace Elf {
             in_code(fs, code.len())(can_write_parts(code, inside, fs, when_written(_, _, _, written).fst).shared, e, in_);
         let there := called_there(written, n, shared, e, in_, named);
         let serves :=
-            Native::implements_all(n.how)(f, λ(i: Somewhere(code)) => ServesAt(tables, e.start, facts, g, stack, i.own, i.base), λ i => there(i).serves);
+            Native::implements_all(n.how)(f, λ (i: Somewhere(code)) => ServesAt(tables, e.start, facts, g, stack, i.own, i.base), λ i => there(i).serves);
         let stops :=
-            Native::fails_all(n.how)(tested, λ(i: Somewhere(code)) => StopsAt(tables, e.start, facts, g, stack, i.own, i.base), λ i => there(i).stops);
+            Native::fails_all(n.how)(tested, λ (i: Somewhere(code)) => StopsAt(tables, e.start, facts, g, stack, i.own, i.base), λ i => there(i).stops);
         Runs::mk(Native::implements_each(n.how)(f, _, _, writes_from(front, e.start, fits, facts, g, stack), serves), Native::fails_each(n.how)(tested, _, _, λ vs _ => stops_from(front, e.start, fits, facts, g, stack, vs), stops))
     }
 
@@ -339,7 +339,7 @@ namespace Elf {
     {
         have all: (((tables ++ padding) ++ others) ++ codes) ++ stubs = tables ++ padding ++ others ++ codes ++ stubs :=
             append_assoc((tables ++ padding) ++ others, codes, stubs).trans(append_assoc(tables ++ padding, others, codes ++ stubs).trans(append_assoc(tables, padding, others ++ codes ++ stubs)));
-        eq_subst_l(λ(bytes: List<u8>) => Native::Part_of(tables, bytes, 0), all, part_between([], tables, padding ++ others ++ codes ++ stubs))
+        eq_subst_l(λ (bytes: List<u8>) => Native::Part_of(tables, bytes, 0), all, part_between([], tables, padding ++ others ++ codes ++ stubs))
     }
 
     // The function's name in the file.

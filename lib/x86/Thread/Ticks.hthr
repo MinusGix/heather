@@ -35,7 +35,7 @@ namespace Ticks {
 
     // The seconds and then the nanoseconds, as Linux leaves them in the buffer.
     fn moment(a: Linux::Reply) → Moment {
-        let word := λ(from: ℕ) => Bits::ofBytes(64, a.text(16).drop(from).take(8)).toNat();
+        let word := λ (from: ℕ) => Bits::ofBytes(64, a.text(16).drop(from).take(8)).toNat();
         Moment { seconds: word(0), nanoseconds: word(8) }
     }
 
@@ -74,7 +74,7 @@ theorem Linux::Text::spans(
             [b, ..t] => {
                 have later: List::map(mem, Linear::span(start + bv(1, 64), n)) = t.take(n) :=
                     rest(start + bv(1, 64), t, h.snd, by omega);
-                map_eq(λ(x: Byte) => [x, ..List::map(mem, Linear::span(start + bv(1, 64), n))], _, _, h.fst.snd).trans(map_eq(Cons(b), _, _, later))
+                map_eq(λ (x: Byte) => [x, ..List::map(mem, Linear::span(start + bv(1, 64), n))], _, _, h.fst.snd).trans(map_eq(Cons(b), _, _, later))
             },
         },
     }
@@ -92,7 +92,7 @@ theorem Linux::Text::part(
         k + 1 with (rest) => match t {
             [] => (),
             [_, ..t] =>
-                eq_subst_r(λ(a: Linear) => Linux::Text(own, mem, a, t.drop(k)), Linear::step(start, k), rest(start + bv(1, 64), t, h.snd)),
+                eq_subst_r(λ (a: Linear) => Linux::Text(own, mem, a, t.drop(k)), Linear::step(start, k), rest(start + bv(1, 64), t, h.snd)),
         },
     }
 }
@@ -140,7 +140,7 @@ namespace Linux {
         have first := Text::word(v.gpr.rsi, t, 0, there, by omega);
         have second := Text::word(v.gpr.rsi, t, 8, there, by omega);
         rw(Linear::plus_zero(v.gpr.rsi)) in first;
-        ⟨map_eq(λ(x: Bits(64)) => x.toNat(), _, _, first), map_eq(λ(x: Bits(64)) => x.toNat(), _, _, second)⟩
+        ⟨map_eq(λ (x: Bits(64)) => x.toNat(), _, _, first), map_eq(λ (x: Bits(64)) => x.toNat(), _, _, second)⟩
     }
 }
 

@@ -132,7 +132,7 @@ fn lexFrom(source: List<ℕ>, state: LexState) → List<Token> {
 fn lex(source: List<ℕ>) → List<Token> { lexFrom(source, LexStart) }
 
 theorem lex_deterministic(s: List<ℕ>, a, b: List<Token>, p: lex(s) = a, q: lex(s) = b): a = b {
-    J(λ(v: List<Token>, e: lex(s) = v) => v = b, q, p)
+    J(λ (v: List<Token>, e: lex(s) = v) => v = b, q, p)
 }
 
 // "fn x// y\n->1_2"

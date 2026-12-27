@@ -258,7 +258,7 @@ theorem CallSystem::tree_is_trace<R>(E: Events, tr: Trace<R>(E)):
             let at := holds.witness;
             let here: IsTrace(E, at, TRet(r)) := (match at as λ u => ITree::returns(E, u, r) → IsTrace(E, u, TRet(r)) {
                 Ret(x) =>
-                    λ(same: x = r) => tree_subst(same, λ y _ => RetTrace<R>(E, x, Trace::returned(E, y)), TraceReturned(Refl())),
+                    λ (same: x = r) => tree_subst(same, λ y _ => RetTrace<R>(E, x, Trace::returned(E, y)), TraceReturned(Refl())),
                 Tau(_) => λ never => false_elim(never),
                 Vis(_, _) => λ never => false_elim(never),
                 Cut => λ never => false_elim(never),
@@ -270,7 +270,7 @@ theorem CallSystem::tree_is_trace<R>(E: Events, tr: Trace<R>(E)):
             let here: IsTrace(E, at, TCall(c)) := (match at as λ u => ITree::asks(E, u, c) → IsTrace(E, u, TCall(c)) {
                 Ret(_) => λ never => false_elim(never),
                 Tau(_) => λ never => false_elim(never),
-                Vis(d, _) => λ(same: c = d) => TracePending(call_cong(λ(e: E.Cmd) => Trace::calling<R>(E, e), same)),
+                Vis(d, _) => λ (same: c = d) => TracePending(call_cong(λ (e: E.Cmd) => Trace::calling<R>(E, e), same)),
                 Cut => λ never => false_elim(never),
             })(holds.proof.right.right);
             IsTrace::before(E, TCall(c), holds.proof.left.witness, t, at, holds.proof.left.proof, here)
@@ -281,7 +281,7 @@ theorem CallSystem::tree_is_trace<R>(E: Events, tr: Trace<R>(E)):
                 Ret(_) => λ never => false_elim(never),
                 Tau(_) => λ never => false_elim(never),
                 Vis(_, k) =>
-                    λ answer => Answered(answer.a, rest, call_cong(λ(u: Trace<R>(E)) => Trace::with_tail(E, u, rest), answer.at), tree_is_trace(E, rest, k(answer.a), answer.sub)),
+                    λ answer => Answered(answer.a, rest, call_cong(λ (u: Trace<R>(E)) => Trace::with_tail(E, u, rest), answer.at), tree_is_trace(E, rest, k(answer.a), answer.sub)),
                 Cut => λ never => false_elim(never),
             })(holds.proof.right.right);
             IsTrace::before(E, TAns(c, x, rest), holds.proof.left.witness, t, at, holds.proof.left.proof, here)
@@ -399,7 +399,7 @@ theorem CallSystem::equal_answer<A, R>(
         let b := answer.right.witness;
         let b2 := answer.right.proof.witness;
         let after := answer.right.proof.proof;
-        tree_trans(answer.left(rest), call_cong(λ(u: Trace<R>(E)) => TAns(d, y, u), ih(more, b, b2, after.left, after.right.left, after.right.right, agree)))
+        tree_trans(answer.left(rest), call_cong(λ (u: Trace<R>(E)) => TAns(d, y, u), ih(more, b, b2, after.left, after.right.left, after.right.right, agree)))
     }
 }
 
@@ -455,7 +455,7 @@ theorem CallSystem::determined<A, R>(
             TRet(r2) => λ a a2 same claim run agree => {
                 let met :=
                     Meets::meet<A, R>(E, C, D, Same, Alike, meets, claim.proof.left.witness, run.proof.left.witness, a, a2, claim.witness, run.witness, same, claim.proof.left.proof, run.proof.left.proof, claim.proof.right.left, run.proof.right.left);
-                call_cong(λ(x: R) => Trace::returned<R>(E, x), meets.returns(claim.witness, run.witness, r, r2, met, claim.proof.right.left, run.proof.right.left, claim.proof.right.right, run.proof.right.right))
+                call_cong(λ (x: R) => Trace::returned<R>(E, x), meets.returns(claim.witness, run.witness, r, r2, met, claim.proof.right.left, run.proof.right.left, claim.proof.right.right, run.proof.right.right))
             },
             TEnd => λ a a2 same claim run never => false_elim(never),
             TCall(_) => λ a a2 same claim run never => false_elim(never),
@@ -465,7 +465,7 @@ theorem CallSystem::determined<A, R>(
             TCall(d) => λ a a2 same claim run agree => {
                 let met :=
                     Meets::meet<A, R>(E, C, D, Same, Alike, meets, claim.proof.left.witness, run.proof.left.witness, a, a2, claim.witness, run.witness, same, claim.proof.left.proof, run.proof.left.proof, claim.proof.right.left, run.proof.right.left);
-                call_cong(λ(e: E.Cmd) => Trace::calling<R>(E, e), meets.asks(claim.witness, run.witness, c, d, met, claim.proof.right.left, run.proof.right.left, claim.proof.right.right, run.proof.right.right))
+                call_cong(λ (e: E.Cmd) => Trace::calling<R>(E, e), meets.asks(claim.witness, run.witness, c, d, met, claim.proof.right.left, run.proof.right.left, claim.proof.right.right, run.proof.right.right))
             },
             TEnd => λ a a2 same claim run never => false_elim(never),
             TRet(_) => λ a a2 same claim run never => false_elim(never),

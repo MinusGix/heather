@@ -62,12 +62,12 @@ namespace Marked<A, n: Nat> {
     theorem get_is_look(s: Marked<A, n>, i: ℕ): s.get(i) = s.slots.look(i) {
         Condition::if_rule(
             λ o => o = s.slots.look(i),
-            λ(h: i < n) => Bool::if_rule(
+            λ (h: i < n) => Bool::if_rule(
                 s.marks[i], _, _, λ o => o = s.slots.look(i),
                 λ marked => s.slots.look_get(i, s.written(i, h, marked)).symm,
                 λ unmarked => Option::not_some(_, s.mark_is_right(i, h).symm.trans(unmarked)).symm,
             ),
-            λ(past: ¬(i < n)) => s.slots.look_past(i, by omega).symm,
+            λ (past: ¬(i < n)) => s.slots.look_past(i, by omega).symm,
         )
     }
 
@@ -161,12 +161,12 @@ theorem Marked::get_take<A, n: ℕ>(s: Marked<A, n>, i: ℕ): {
 } {
     Condition::if_rule(
         s.Took(i),
-        λ(h: i < n) => Bool::if_rule(
+        λ (h: i < n) => Bool::if_rule(
             s.marks[i], _, _, s.Took(i),
             λ marked => s.took_out(i, s.written(i, h, marked)),
             λ unmarked => s.took_nothing(i, Option::not_some(_, s.mark_is_right(i, h).symm.trans(unmarked))),
         ),
-        λ(past: ¬(i < n)) => s.took_nothing(i, s.slots.look_past(i, by omega)),
+        λ (past: ¬(i < n)) => s.took_nothing(i, s.slots.look_past(i, by omega)),
     )
 }
 

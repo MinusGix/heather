@@ -70,7 +70,7 @@ namespace Native {
         part: r.Inside(space_word_range(i)),
     ): Later(own, f, m.world, r) {
         let far := A.clear(grows);
-        let inside := λ(a: Linear) (in_: r.Has(a)) => word_in(h, i, below, a, part(a, in_));
+        let inside := λ (a: Linear) (in_: r.Has(a)) => word_in(h, i, below, a, part(a, in_));
         Later::mk(λ a in_ => h.came(a, h.there.inside(i, below, a, part(a, in_))), part_sound(_, f.sound, λ a in_ => later_low(a, inside(a, in_)), λ a in_ => far.code(a, inside(a, in_))), λ a on in_ => far.frame(a, on, inside(a, in_)))
     }
 
@@ -79,7 +79,7 @@ namespace Native {
         p: arg_value(s, b) = later_start,
         q: arg_value(s, i) = k,
     ): Range::mk(at_address(s, place_in(w, b, i)), size_of(w).bytes()) = element(w, later_start, k.toNat()) {
-        same_range(w, b, i, s, k.toNat(), map_eq(λ(x: Bits(64)) => BitVec::toNat(x), _, _, q)).trans(map_eq(λ(a: Linear) => element(w, a, k.toNat()), _, _, p))
+        same_range(w, b, i, s, k.toNat(), map_eq(λ (x: Bits(64)) => BitVec::toNat(x), _, _, q)).trans(map_eq(λ (a: Linear) => element(w, a, k.toNat()), _, _, p))
     }
 
     theorem peek_right(
@@ -94,7 +94,7 @@ namespace Native {
         OpMem(f, WordOp::load(size_of(w), place_in(w, b, i)), s) × (low_part(w, op_value(WordOp::load(size_of(w), place_in(w, b, i)), s)) = item_at(w, v.words, k))
     {
         let e := space_place(w, b, i, s, k, p, q);
-        (Inr(eq_subst_l(λ(r: Range) => Later(own, f, s.mem.world, r), e, word_later(A, grows, h, word_of_item(w, k), below, _, item_inside(w, later_start, k)))), loaded(w, s.mem.bytes, _).trans(map_eq(λ(r: Range) => s.mem.bytes.word(bits(w), bytes_of(w), r.start), _, _, e).trans(item_there(w, h.there, k, below))))
+        (Inr(eq_subst_l(λ (r: Range) => Later(own, f, s.mem.world, r), e, word_later(A, grows, h, word_of_item(w, k), below, _, item_inside(w, later_start, k)))), loaded(w, s.mem.bytes, _).trans(map_eq(λ (r: Range) => s.mem.bytes.word(bits(w), bytes_of(w), r.start), _, _, e).trans(item_there(w, h.there, k, below))))
     }
 
     // Nothing else changes: no buffer, no other thing, and nothing on the stack.
@@ -109,16 +109,17 @@ namespace Native {
         let m' := m.write(n, la, x);
         have out_: ((a: Linear) → (later_range.Has(a) → Empty) → m'.bytes(a) = m.bytes(a)) :=
             λ a out => Bytewise::write_out(m.bytes, n, la, x, a, not_true(_, λ yes => out(in_(a, le_of_leb(_, _, yes)))));
-        have mine: may(six) := eq_subst_r(λ(i: ℕ) => may(i), common, can);
+        have mine: may(six) := eq_subst_r(λ (i: ℕ) => may(i), common, can);
         have other_: ((k: Lent) → (k = Lent::memory → Empty) → Kept_thing(A.at_, k, m, m')) :=
             λ k no => Kept_thing::mk(Refl(), λ is_ => false_elim(no(is_)), λ _ had => had);
         Wrote::mk(
             λ j _ _ a has => out_(a, λ bad => A.clear(grows).areas(who(j), a, has, bad)),
             λ k free => other_(k, λ is_ => {
-                have free: within(six, ws) = false := eq_subst_r(λ(k: Lent) => within(k.area(), ws) = false, is_, free);
+                have free: within(six, ws) = false :=
+                    eq_subst_r(λ (k: Lent) => within(k.area(), ws) = false, is_, free);
                 impossible_tf(Eq::trans(same_self(who(six)).symm, others(six, low, free)))
             }),
-            OnlyMay::mk(λ a _ out => out_(a, out(grows)), λ k no => other_(k, λ is_ => impossible_tf(Eq::trans(mine.symm, eq_subst_r(λ(k: Lent) => may(k.area()) = false, is_, no)))), λ _ _ => Refl()),
+            OnlyMay::mk(λ a _ out => out_(a, out(grows)), λ k no => other_(k, λ is_ => impossible_tf(Eq::trans(mine.symm, eq_subst_r(λ (k: Lent) => may(k.area()) = false, is_, no)))), λ _ _ => Refl()),
         )
     }
 
@@ -132,7 +133,7 @@ namespace Native {
     {
         let ws := put_item(w, v.words, k, x);
         have long: ws.len() = v.words.len() := length_replace(_, _, _);
-        SpaceLies::mk(h.grows, h.thing, eq_subst_l(λ(n: ℕ) => n <= Space::most, long, h.most), eq_subst_l(λ(n: ℕ) => Lies(Width::w64, m.bytes.write(bytes_of(w), element(w, later_start, k.toNat()).start, x), Range::mk(later_start, 8 * n), later_start, ws), long, item_put_there(w, h.there, k, x, below)), λ a in_ => h.came(a, eq_subst_r(λ(n: ℕ) => Range::mk(later_start, 8 * n).Has(a), long, in_)))
+        SpaceLies::mk(h.grows, h.thing, eq_subst_l(λ (n: ℕ) => n <= Space::most, long, h.most), eq_subst_l(λ (n: ℕ) => Lies(Width::w64, m.bytes.write(bytes_of(w), element(w, later_start, k.toNat()).start, x), Range::mk(later_start, 8 * n), later_start, ws), long, item_put_there(w, h.there, k, x, below)), λ a in_ => h.came(a, eq_subst_r(λ (n: ℕ) => Range::mk(later_start, 8 * n).Has(a), long, in_)))
     }
 
     // What a store leaves in memory, if it goes to this range.
@@ -143,7 +144,7 @@ namespace Native {
     ):
         s.mem.write(size_of(w).bytes(), at_address(s, r), Act::low(size_of(w), arg_value(s, x))) = s.mem.write(bytes_of(w), q.start, y)
     {
-        map_eq(λ(m: Bytewise) => Memory::mk(m, s.mem.world), _, _, stored(w, s.mem.bytes, _, arg_value(s, x)).trans(cong_args(λ(r: Range) (y: BitVec(bits(w))) => s.mem.bytes.write(bytes_of(w), r.start, y), e, new)))
+        map_eq(λ (m: Bytewise) => Memory::mk(m, s.mem.world), _, _, stored(w, s.mem.bytes, _, arg_value(s, x)).trans(cong_args(λ (r: Range) (y: BitVec(bits(w))) => s.mem.bytes.write(bytes_of(w), r.start, y), e, new)))
     }
 
     theorem poke_right(
@@ -160,12 +161,12 @@ namespace Native {
     ):
         ChosenRight(own, f, may, A, who, next, n, now, store_to(ok, w, place_in(w, b, i), x, memory_after(now, touch), n, touch(six)), Ty::thing(Lent::memory), Space { words: put_item(w, v.words, k, y), linux: v.linux }, s)
     {
-        have grows: Grows(A.at_) := map_eq(λ(i: ℕ) => A.at_(i).start, _, _, stores.common).symm.trans(h.grows);
+        have grows: Grows(A.at_) := map_eq(λ (i: ℕ) => A.at_(i).start, _, _, stores.common).symm.trans(h.grows);
         let e := space_place(w, b, i, s, k, p, q);
         let part := item_inside(w, later_start, k);
         have after: s.mem.write(size_of(w).bytes(), at_address(s, place_in(w, b, i)), Act::low(size_of(w), arg_value(s, x))) = s.mem.write(bytes_of(w), element(w, later_start, k.toNat()).start, y) :=
             written_as(w, s, _, x, _, y, e, new);
-        ChosenRight::mk(Ran::mk((Inr(eq_subst_l(λ(r: Range) => Later(own, f, s.mem.world, r), e, word_later(A, grows, h, word_of_item(w, k), below, _, part))), ()), le_refl(n), λ _ _ => Refl(), eq_subst_l(λ(m: Memory) => Wrote(own, f, may, A, who, next, touch(six), s.mem, m), after, poked(A, who, next, touch(six), grows, stores.common, stores.low, stores.allowed(six, stores.low, may_), λ j below free => stores.others(six, j, stores.low, below, free), s.mem, bytes_of(w), _, y, λ a in_ => word_in(h, word_of_item(w, k), below, a, part(a, in_))))), λ at' _ => (Refl(), eq_subst_l(λ(m: Memory) => SpaceLies(under(A, who), Space { words: put_item(w, v.words, k, y), linux: v.linux }, m), after, space_stored(h, w, k, y, below))), le_refl(_))
+        ChosenRight::mk(Ran::mk((Inr(eq_subst_l(λ (r: Range) => Later(own, f, s.mem.world, r), e, word_later(A, grows, h, word_of_item(w, k), below, _, part))), ()), le_refl(n), λ _ _ => Refl(), eq_subst_l(λ (m: Memory) => Wrote(own, f, may, A, who, next, touch(six), s.mem, m), after, poked(A, who, next, touch(six), grows, stores.common, stores.low, stores.allowed(six, stores.low, may_), λ j below free => stores.others(six, j, stores.low, below, free), s.mem, bytes_of(w), _, y, λ a in_ => word_in(h, word_of_item(w, k), below, a, part(a, in_))))), λ at' _ => (Refl(), eq_subst_l(λ (m: Memory) => SpaceLies(under(A, who), Space { words: put_item(w, v.words, k, y), linux: v.linux }, m), after, space_stored(h, w, k, y, below))), le_refl(_))
     }
 
     // ## The same in a buffer of words
@@ -179,10 +180,10 @@ namespace Native {
     ):
         OpMem(f, WordOp::load(size_of(w), place_in(w, b.ptr, i)), s) × (low_part(w, op_value(WordOp::load(size_of(w), place_in(w, b.ptr, i)), s)) = item_at(w, ws, k))
     {
-        let e := same_range(w, b.ptr, i, s, k.toNat(), map_eq(λ(x: Bits(64)) => BitVec::toNat(x), _, _, q));
+        let e := same_range(w, b.ptr, i, s, k.toNat(), map_eq(λ (x: Bits(64)) => BitVec::toNat(x), _, _, q));
         let inside :=
-            λ(a: Linear) (in_: element(w, arg_value(s, b.ptr), k.toNat()).Has(a)) => h.lies.inside(word_of_item(w, k), below, a, item_inside(w, _, k, a, in_));
-        (Inl(eq_subst_l(λ(r: Range) => CanRead(f, r), e, read_part(f, _, A.at_(who(b.area)), inside, A.reads(who(b.area))))), loaded(w, s.mem.bytes, _).trans(map_eq(λ(r: Range) => s.mem.bytes.word(bits(w), bytes_of(w), r.start), _, _, e).trans(item_there(w, h.lies, k, below))))
+            λ (a: Linear) (in_: element(w, arg_value(s, b.ptr), k.toNat()).Has(a)) => h.lies.inside(word_of_item(w, k), below, a, item_inside(w, _, k, a, in_));
+        (Inl(eq_subst_l(λ (r: Range) => CanRead(f, r), e, read_part(f, _, A.at_(who(b.area)), inside, A.reads(who(b.area))))), loaded(w, s.mem.bytes, _).trans(map_eq(λ (r: Range) => s.mem.bytes.word(bits(w), bytes_of(w), r.start), _, _, e).trans(item_there(w, h.lies, k, below))))
     }
 
     theorem store_item_right(
@@ -202,17 +203,17 @@ namespace Native {
     {
         let here := h(s.at, λ _ _ => Refl());
         let area := A.at_(who(b.area));
-        let e := same_range(w, b.ptr, i, s, k.toNat(), map_eq(λ(x: Bits(64)) => BitVec::toNat(x), _, _, q));
+        let e := same_range(w, b.ptr, i, s, k.toNat(), map_eq(λ (x: Bits(64)) => BitVec::toNat(x), _, _, q));
         let inside :=
-            λ(a: Linear) (in_: element(w, arg_value(s, b.ptr), k.toNat()).Has(a)) => here.lies.inside(word_of_item(w, k), below, a, item_inside(w, _, k, a, in_));
+            λ (a: Linear) (in_: element(w, arg_value(s, b.ptr), k.toNat()).Has(a)) => here.lies.inside(word_of_item(w, k), below, a, item_inside(w, _, k, a, in_));
         have after: s.mem.write(size_of(w).bytes(), at_address(s, place_in(w, b.ptr, i)), Act::low(size_of(w), arg_value(s, x))) = s.mem.write(bytes_of(w), element(w, arg_value(s, b.ptr), k.toNat()).start, y) :=
             written_as(w, s, _, x, _, y, e, new);
         ChosenRight::mk(
-            Ran::mk((Inl(eq_subst_l(λ(r: Range) => CanWrite(f, r), e, write_part(f, _, area, inside, A.writes(who(b.area), can)))), ()), le_refl(n), λ _ _ => Refl(), eq_subst_l(λ(m: Memory) => Wrote(own, f, may, A, who, next, ts, s.mem, m), after, written_there(A, who, next, b.area, ts, can, others, s.mem, w, _, k.toNat(), y, inside))),
+            Ran::mk((Inl(eq_subst_l(λ (r: Range) => CanWrite(f, r), e, write_part(f, _, area, inside, A.writes(who(b.area), can)))), ()), le_refl(n), λ _ _ => Refl(), eq_subst_l(λ (m: Memory) => Wrote(own, f, may, A, who, next, ts, s.mem, m), after, written_there(A, who, next, b.area, ts, can, others, s.mem, w, _, k.toNat(), y, inside))),
             λ at' g => {
                 let there := h(at', g);
                 have same_len: put_item(w, ws, k, y).len() = ws.len() := length_replace(_, _, _);
-                BufShows::mk(Eq::trans(there.size, map_eq(λ(k: ℕ) => BitVec::ofNat(k), _, _, same_len.symm)), eq_subst_l(λ(m: Memory) => Lies(Width::w64, m.bytes, area, arg_value(Mach::mk(at', m), b.ptr), put_item(w, ws, k, y)), after, eq_subst_l(λ(p: Bits(64)) => Lies(Width::w64, s.mem.bytes.write(bytes_of(w), element(w, arg_value(s, b.ptr), k.toNat()).start, y), area, p, put_item(w, ws, k, y)), arg_kept(b.ptr, n, ptr, s, at', _, g).symm, item_put_there(w, here.lies, k, y, below))))
+                BufShows::mk(Eq::trans(there.size, map_eq(λ (k: ℕ) => BitVec::ofNat(k), _, _, same_len.symm)), eq_subst_l(λ (m: Memory) => Lies(Width::w64, m.bytes, area, arg_value(Mach::mk(at', m), b.ptr), put_item(w, ws, k, y)), after, eq_subst_l(λ (p: Bits(64)) => Lies(Width::w64, s.mem.bytes.write(bytes_of(w), element(w, arg_value(s, b.ptr), k.toNat()).start, y), area, p, put_item(w, ws, k, y)), arg_kept(b.ptr, n, ptr, s, at', _, g).symm, item_put_there(w, here.lies, k, y, below))))
             },
             (le_refl(_), low),
         )

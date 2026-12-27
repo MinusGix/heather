@@ -708,18 +708,18 @@ fn flagCode(c: FCmd, frame, mem, r: ℕ → ℕ) → Option<ℕ → ℕ> {
 }
 
 fn loopFlag(done, pending, err: ℕ) → Bool {
-    let frame := λ(i: ℕ) => match k0_nat_eqb(i, 5) {
+    let frame := λ (i: ℕ) => match k0_nat_eqb(i, 5) {
         True => done,
         False => match k0_nat_eqb(i, 10) {
             True => pending,
             False => 0,
         },
     };
-    let mem := λ(i: ℕ) => match k0_nat_eqb(i, 7) {
+    let mem := λ (i: ℕ) => match k0_nat_eqb(i, 7) {
         True => err,
         False => 0,
     };
-    match flagCode(whnf_loop_cond, frame, mem, λ(i: ℕ) => 0) {
+    match flagCode(whnf_loop_cond, frame, mem, λ (i: ℕ) => 0) {
         None => False,
         Some(r) => k0_nat_eqb(r(7), 1),
     }

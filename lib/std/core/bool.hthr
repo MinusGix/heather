@@ -275,7 +275,7 @@ theorem Bool::is_true_unique(b: Bool): (p, q: Bool::IsTrue(b)) → p == q {
 
 fn Bool::is_true_dec(b: Bool) → Or<Bool::IsTrue(b), ¬Bool::IsTrue(b)> {
     match b {
-        false => Inr(λ(h: False) => h),
+        false => Inr(λ (h: False) => h),
         true => Inl(Triv),
     }
 }

@@ -80,23 +80,23 @@ fn LinuxCmd::Resp<Size>(c: LinuxCmd<Size>) → Sort {
 // descriptor below 2^31; a whole `struct stat`; or an errno.
 fn LinuxCmd::Answers(c: LinuxCmd<ℕ>) → c.Resp() → Sort {
     match c {
-        ReadCmd(_, max) => λ(r: ReadResult) => match r {
+        ReadCmd(_, max) => λ (r: ReadResult) => match r {
             ReadBytes(bytes) => bytes.len() <= max,
             ReadFailed(errno) => Errno(errno),
         },
-        WriteCmd(_, bytes) => λ(r: WriteResult) => match r {
+        WriteCmd(_, bytes) => λ (r: WriteResult) => match r {
             Wrote(count) => count <= bytes.len(),
             WriteFailed(errno) => Errno(errno),
         },
-        OpenCmd(_) => λ(r: OpenResult) => match r {
+        OpenCmd(_) => λ (r: OpenResult) => match r {
             Opened(fd) => fd < pow(2, 31),
             OpenFailed(errno) => Errno(errno),
         },
-        CloseCmd(_) => λ(r: CloseResult) => match r {
+        CloseCmd(_) => λ (r: CloseResult) => match r {
             Closed => Unit,
             CloseFailed(errno) => Errno(errno),
         },
-        StatCmd(_) => λ(r: StatResult) => match r {
+        StatCmd(_) => λ (r: StatResult) => match r {
             Stated(st) => st.len() = stat_length(),
             StatFailed(errno) => Errno(errno),
         },

@@ -167,7 +167,7 @@ record Line {
 
 namespace Line {
     fn given(conditions: List<When>, l: Line) → Line {
-        l with { variants = List::map(λ(v: Variant) => v with { conditions = conditions ++ v.conditions }, l.variants) }
+        l with { variants = List::map(λ (v: Variant) => v with { conditions = conditions ++ v.conditions }, l.variants) }
     }
 
     // A line that only some processors accept, or that the manuals leave open.
@@ -246,7 +246,7 @@ namespace Line {
     fn vexInt(bit: WBit) → Encodings { λ p => vex128([Feature::avx], bit, p) ++ vex256([Feature::avx2], bit, p) }
 
     fn needing(c: When, e: Encodings) → Encodings {
-        λ p => List::map(λ(v: Variant) => v with { conditions = v.conditions ++ [c] }, e(p))
+        λ p => List::map(λ (v: Variant) => v with { conditions = v.conditions ++ [c] }, e(p))
     }
 
     // A VEX instruction that APX also encodes with EVEX.

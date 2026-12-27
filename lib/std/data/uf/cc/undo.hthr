@@ -114,7 +114,7 @@ namespace IncrementalCC {
             true => {
                 let ⟨u, made_u, same⟩ := app_inside(s, a, b, inside);
                 have one: (u, s.uf().n) = (t, i) := Option::some_inj(_, _, Eq::trans(made_u, made));
-                have first: u = t := cong(λ(p: IncrementalCC<R> × ℕ) => p.fst, _, _, one);
+                have first: u = t := cong(λ (p: IncrementalCC<R> × ℕ) => p.fst, _, _, one);
                 rw(-first);
                 same
             },
@@ -133,9 +133,9 @@ namespace IncrementalCC {
             IncrementalCC::mk(forest, tables, saved) => match forest {
                 BacktrackUnionFind::mk(now, before) => {
                     have images: before = [s.forest.current, ..s.forest.saved] :=
-                        cong(λ(p: List<UfImage<R>> × List<CCTables>) => p.fst, _, _, h);
+                        cong(λ (p: List<UfImage<R>> × List<CCTables>) => p.fst, _, _, h);
                     have rows: saved = [s.tables, ..s.saved] :=
-                        cong(λ(p: List<UfImage<R>> × List<CCTables>) => p.snd, _, _, h);
+                        cong(λ (p: List<UfImage<R>> × List<CCTables>) => p.snd, _, _, h);
                     rw(images, rows);
                     Refl()
                 },

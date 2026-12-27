@@ -111,7 +111,7 @@ namespace Automaton {
     } {
         match chars {
             [] => {
-                have same: from.toNat() = n.toNat() := cong(λ(w: u64) => w.toNat(), _, _, left.over(fits));
+                have same: from.toNat() = n.toNat() := cong(λ (w: u64) => w.toNat(), _, _, left.over(fits));
                 false_elim(by omega)
             },
             [c, ..rest] => {

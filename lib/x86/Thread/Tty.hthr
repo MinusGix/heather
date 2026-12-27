@@ -201,7 +201,7 @@ namespace Tty {
     // The terminal takes half of the question first, and a signal comes while the program waits. The greeting is
     // in one call.
     fn answers → List<Linux::Reply> {
-        let took := λ(n: ℕ) => Linux::Reply { word: bv(n, 64), bytes: [] };
+        let took := λ (n: ℕ) => Linux::Reply { word: bv(n, 64), bytes: [] };
         [took(7), took(7), Linux::Reply { word: Asm::back(4), bytes: [] }, Linux::Reply { word: 4, bytes: b"Ada\n" }, took(11)]
     }
 

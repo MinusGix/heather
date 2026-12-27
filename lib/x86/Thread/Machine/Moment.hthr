@@ -169,7 +169,7 @@ namespace Label {
         h: l = Label::processor(j, e),
         k: l = Label::processor(j, e'),
     ): e = e' {
-        same_image(λ(l: Label(n)) => l.eventOf(e), h).symm.trans(same_image(λ(l: Label(n)) => l.eventOf(e), k))
+        same_image(λ (l: Label(n)) => l.eventOf(e), h).symm.trans(same_image(λ (l: Label(n)) => l.eventOf(e), k))
     }
 
     theorem known(
@@ -179,7 +179,7 @@ namespace Label {
         e': ProcessorEvent,
         is': l = Label::processor(j, e'),
     ): p(e') = false {
-        eq_subst_r(λ(e: ProcessorEvent) => p(e) = false, same_event(is, is'), no)
+        eq_subst_r(λ (e: ProcessorEvent) => p(e) = false, same_event(is, is'), no)
     }
 
     theorem idles_goes({ n: ℕ }, { l: Label(n) }, { j: Fin(n) }, h: Idles(j, l)): Goes(j, l) {
@@ -239,7 +239,7 @@ namespace Label {
         is: l = Label::processor(j, ProcessorEvent::commit(entry, r)),
         user: InUser(r),
     ): Remains(j, l) {
-        have ring: beq(r.cpl, Segment::ring3) := same_image(λ(r: Regs) => beq(r.cpl, Segment::ring3), user.switches);
+        have ring: beq(r.cpl, Segment::ring3) := same_image(λ (r: Regs) => beq(r.cpl, Segment::ring3), user.switches);
         (commit_no_visit(is), λ leaves => impossible_tf(Eq::trans(ring, same_image(atUser, same_event(is, leaves.snd.fst)).trans(leaves.snd.snd))))
     }
 }
@@ -251,7 +251,7 @@ namespace Running {
         { rest: Prog<Regs> }, h: Running(_, cpu, isRam, own, I, K, A, resumed, f, t, j, c, m, rest),
         i: Untroubled(_, cpu, isRam, own, f, t, j, c, h.mem, c', m'),
     ): Running(_, cpu, isRam, own, I, K, A, resumed, f, t, j, c', m', rest) {
-        Running(start = h.start, mem = h.mem, backed = i.backed, plain = eq_subst_l(λ(r: Regs) => Plain(Regs::paging(r)), i.regs, h.plain), status = i.status.trans(h.status), flag = h.flag, switches = same_image(Regs::switches, i.regs).trans(h.switches), runs = eq_subst_l(λ(r: Regs) => Prog::Runs(own, f.place(), λ r' _ m => SysCall::Comes(I, K, A, h.start, r', m), λ e r' m => Refused(own, I, h.start, e, r', m), rest, r, h.mem), i.regs, h.runs))
+        Running(start = h.start, mem = h.mem, backed = i.backed, plain = eq_subst_l(λ (r: Regs) => Plain(Regs::paging(r)), i.regs, h.plain), status = i.status.trans(h.status), flag = h.flag, switches = same_image(Regs::switches, i.regs).trans(h.switches), runs = eq_subst_l(λ (r: Regs) => Prog::Runs(own, f.place(), λ r' _ m => SysCall::Comes(I, K, A, h.start, r', m), λ e r' m => Refused(own, I, h.start, e, r', m), rest, r, h.mem), i.regs, h.runs))
     }
 }
 
@@ -284,7 +284,7 @@ namespace Undisturbed {
 
     theorem raised({ e, e': Exception }, h: ProcessorEvent::raise(e) = ProcessorEvent::raise(e')): e = e' {
         eq_subst_r(
-            λ(x: ProcessorEvent) => e = (match x {
+            λ (x: ProcessorEvent) => e = (match x {
                 raise(y) => y,
                 _ => e,
             }),
@@ -304,18 +304,18 @@ namespace Undisturbed {
             outside(same, not) => MidStep::idle(Running::untroubled(h, same), λ e is => false_elim(not(e, is))),
             mine(e, c', is, step, now, served) => match Running::steps(h, step, served) {
                 idle(next', quiet) =>
-                    MidStep::idle(eq_subst_l(λ(c: Processor) => Running(_, cfg.cpu(j.processor), cfg.isRam(), own, I, K, A, resumed, j.frames, j.tables, j.processor, c, run.state(x + 1).mem, rest), now, next'), Label::known(ProcessorEvent::executes, is, quiet)),
+                    MidStep::idle(eq_subst_l(λ (c: Processor) => Running(_, cfg.cpu(j.processor), cfg.isRam(), own, I, K, A, resumed, j.frames, j.tables, j.processor, c, run.state(x + 1).mem, rest), now, next'), Label::known(ProcessorEvent::executes, is, quiet)),
                 replied(q1, k1, a1, asked, next', goes) =>
-                    MidStep::replied(q1, k1, a1, asked, eq_subst_l(λ(c: Processor) => Running(_, cfg.cpu(j.processor), cfg.isRam(), own, I, K, A, resumed, j.frames, j.tables, j.processor, c, run.state(x + 1).mem, k1(a1)), now, next'), Label::known(ProcessorEvent::ends, is, goes)),
+                    MidStep::replied(q1, k1, a1, asked, eq_subst_l(λ (c: Processor) => Running(_, cfg.cpu(j.processor), cfg.isRam(), own, I, K, A, resumed, j.frames, j.tables, j.processor, c, run.state(x + 1).mem, k1(a1)), now, next'), Label::known(ProcessorEvent::ends, is, goes)),
                 finished(r1, what', next', ready', user') =>
-                    MidStep::finished(eq_subst_l(λ(c: Processor) => At(_, cfg.cpu(j.processor), cfg.isRam(), own, K, j.frames, j.tables, j.processor, c, run.state(x + 1).mem), now, next'), same_image(λ(c: Processor) => c.status, now).trans(ready'), Label::commit_stays(is.trans(same_image(λ(e: ProcessorEvent) => Label::processor(j.processor, e), what')), user')),
+                    MidStep::finished(eq_subst_l(λ (c: Processor) => At(_, cfg.cpu(j.processor), cfg.isRam(), own, K, j.frames, j.tables, j.processor, c, run.state(x + 1).mem), now, next'), same_image(λ (c: Processor) => c.status, now).trans(ready'), Label::commit_stays(is.trans(same_image(λ (e: ProcessorEvent) => Label::processor(j.processor, e), what')), user')),
                 stalled(r1, what', fresh', resumes', regs', next', ready', user') =>
-                    MidStep::stalled(r1, is.trans(same_image(λ(e: ProcessorEvent) => Label::processor(j.processor, e), what')), fresh', resumes', same_image(λ(c: Processor) => c.regs.systemFlags.rf, now).trans(same_image(λ(r: Regs) => r.systemFlags.rf, regs').trans(resumes')), eq_subst_l(λ(c: Processor) => At(_, cfg.cpu(j.processor), cfg.isRam(), own, I, j.frames, j.tables, j.processor, c, run.state(x + 1).mem), now, next'), same_image(λ(c: Processor) => c.status, now).trans(ready'), Label::commit_stays(is.trans(same_image(λ(e: ProcessorEvent) => Label::processor(j.processor, e), what')), user')),
+                    MidStep::stalled(r1, is.trans(same_image(λ (e: ProcessorEvent) => Label::processor(j.processor, e), what')), fresh', resumes', same_image(λ (c: Processor) => c.regs.systemFlags.rf, now).trans(same_image(λ (r: Regs) => r.systemFlags.rf, regs').trans(resumes')), eq_subst_l(λ (c: Processor) => At(_, cfg.cpu(j.processor), cfg.isRam(), own, I, j.frames, j.tables, j.processor, c, run.state(x + 1).mem), now, next'), same_image(λ (c: Processor) => c.status, now).trans(ready'), Label::commit_stays(is.trans(same_image(λ (e: ProcessorEvent) => Label::processor(j.processor, e), what')), user')),
                 asked(r1, what', asks') =>
-                    MidStep::asked(AsksAt(home = j, runs = runs, regs = r1, label = is.trans(same_image(λ(e: ProcessorEvent) => Label::processor(j.processor, e), what')), asks = asks')),
+                    MidStep::asked(AsksAt(home = j, runs = runs, regs = r1, label = is.trans(same_image(λ (e: ProcessorEvent) => Label::processor(j.processor, e), what')), asks = asks')),
                 refused(fault', what', la1, kind1, cause1, fault'', may1, was1) => {
                     have label: run.label(x) = Label::processor(j.processor, ProcessorEvent::raise(fault')) :=
-                        is.trans(same_image(λ(e: ProcessorEvent) => Label::processor(j.processor, e), what'));
+                        is.trans(same_image(λ (e: ProcessorEvent) => Label::processor(j.processor, e), what'));
                     MidStep::away(visits(calm, x, j, runs, was1, Inr((fault', label)), λ e' is' => (la1, (kind1, (cause1, (raised(Label::same_event(is', label)).trans(fault''), may1))))))
                 },
             },
@@ -339,15 +339,15 @@ namespace Undisturbed {
     ): FirstStep(_, isa, cfg, own, run, calm, I, K, A, x, j) {
         match Around::steps(h.backed, λ a e => calm.alone(x, j, a, e, runs), run.step(x)) {
             outside(same, not) =>
-                FirstStep::idle(At::untroubled(h, same), same.status.trans(ready), same_image(λ(r: Regs) => r.systemFlags.rf, same.regs), λ e is => false_elim(not(e, is))),
+                FirstStep::idle(At::untroubled(h, same), same.status.trans(ready), same_image(λ (r: Regs) => r.systemFlags.rf, same.regs), λ e is => false_elim(not(e, is))),
             mine(e, c', is, step, now, served) => match At::steps(leads, h, ready, step, served) {
                 idle(next', ready', regs', quiet) =>
-                    FirstStep::idle(eq_subst_l(λ(c: Processor) => At(_, cfg.cpu(j.processor), cfg.isRam(), own, I, j.frames, j.tables, j.processor, c, run.state(x + 1).mem), now, next'), same_image(λ(c: Processor) => c.status, now).trans(ready'), same_image(λ(c: Processor) => c.regs.systemFlags.rf, now).trans(same_image(λ(r: Regs) => r.systemFlags.rf, regs')), Label::known(ProcessorEvent::executes, is, quiet)),
+                    FirstStep::idle(eq_subst_l(λ (c: Processor) => At(_, cfg.cpu(j.processor), cfg.isRam(), own, I, j.frames, j.tables, j.processor, c, run.state(x + 1).mem), now, next'), same_image(λ (c: Processor) => c.status, now).trans(ready'), same_image(λ (c: Processor) => c.regs.systemFlags.rf, now).trans(same_image(λ (r: Regs) => r.systemFlags.rf, regs')), Label::known(ProcessorEvent::executes, is, quiet)),
                 begun(rest, next', goes) =>
-                    FirstStep::begun(rest, eq_subst_l(λ(c: Processor) => Running(_, cfg.cpu(j.processor), cfg.isRam(), own, I, K, A, resumeAt(run.state(x), j.processor), j.frames, j.tables, j.processor, c, run.state(x + 1).mem, rest), now, next'), Label::known(ProcessorEvent::ends, is, goes)),
+                    FirstStep::begun(rest, eq_subst_l(λ (c: Processor) => Running(_, cfg.cpu(j.processor), cfg.isRam(), own, I, K, A, resumeAt(run.state(x), j.processor), j.frames, j.tables, j.processor, c, run.state(x + 1).mem, rest), now, next'), Label::known(ProcessorEvent::ends, is, goes)),
                 interrupted(e', what') => {
                     have label: run.label(x) = Label::processor(j.processor, ProcessorEvent::interrupt(e')) :=
-                        is.trans(same_image(λ(e: ProcessorEvent) => Label::processor(j.processor, e), what'));
+                        is.trans(same_image(λ (e: ProcessorEvent) => Label::processor(j.processor, e), what'));
                     FirstStep::away(visits(calm, x, j, runs, h, Inl((e', label)), λ x' is' => impossible_ft(same_image(isRaise, Label::same_event(label, is')))))
                 },
             },

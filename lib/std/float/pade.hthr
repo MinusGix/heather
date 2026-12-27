@@ -201,5 +201,5 @@ theorem pade_sum_bound(x: Rat, n, k: ℕ, h: abs_ceil(x) + abs_ceil(x) <= k):
 }
 
 theorem pade_rem_coarse(x: Rat, n: ℕ): cLe(cabs(pade_rem(x, n)), ofRat(pade_K(x))) {
-    cle_of_terms(cabs(pade_rem(x, n)), ofRat(pade_K(x)), λ(i: ℕ) => pade_sum_bound(x, n, series_index(pade_rem_series(x, n), i), series_index_start(pade_rem_series(x, n), i)))
+    cle_of_terms(cabs(pade_rem(x, n)), ofRat(pade_K(x)), λ (i: ℕ) => pade_sum_bound(x, n, series_index(pade_rem_series(x, n), i), series_index_start(pade_rem_series(x, n), i)))
 }

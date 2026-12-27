@@ -42,6 +42,6 @@ namespace Eventually {
         e: v = w,
         h: Eventually(own, Q, v),
     ): Eventually(own, Q, w) {
-        J(λ(w: View, q: v = w) => Eventually(own, Q, w), h, e)
+        J(λ (w: View, q: v = w) => Eventually(own, Q, w), h, e)
     }
 }

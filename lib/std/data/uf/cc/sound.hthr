@@ -2,8 +2,8 @@ import self::core;
 
 theorem cc_both(a, b: Bool): both(a, b) → (a = true) × (b = true) {
     match a {
-        false => λ(h: false = true) => impossible(h),
-        true => λ(h: b = true) => (Refl(), h),
+        false => λ (h: false = true) => impossible(h),
+        true => λ (h: b = true) => (Refl(), h),
     }
 }
 
@@ -45,7 +45,7 @@ fn CCSemantics<R, A>(s: IncrementalCC<R>, den: ℕ → A, op: A → A → A) →
 }
 
 theorem cc_connected_sound<A>(f: UnionFind, den: ℕ → A, ok: UFParents<A>(f.parent, den)): CCRespects<A>(f, den) {
-    λ(a, b: ℕ, h: f.connected(a, b)) => f.find_den<A>(a, den, ok).trans(cong(den, f.find(a), f.find(b), uf_connected_sound(f, a, b, h)).trans(f.find_den<A>(b, den, ok).symm))
+    λ (a, b: ℕ, h: f.connected(a, b)) => f.find_den<A>(a, den, ok).trans(cong(den, f.find(a), f.find(b), uf_connected_sound(f, a, b, h)).trans(f.find_den<A>(b, den, ok).symm))
 }
 
 // A run preserves history unconditionally and preserves any input model.
@@ -57,7 +57,7 @@ struct CCEffect<R, A>(s, t: IncrementalCC<R>, den: ℕ → A, op: A → A → A)
 theorem cc_undo_self<R>(s: IncrementalCC<R>): CCUndo(s, s) { Refl() }
 
 theorem cc_unchanged<R, A>(s: IncrementalCC<R>, den: ℕ → A, op: A → A → A): CCEffect<R, A>(s, s, den, op) {
-    CCEffect::mk(cc_undo_self(s), λ(p: CCSemantics<R, A>(s, den, op)) => p)
+    CCEffect::mk(cc_undo_self(s), λ (p: CCSemantics<R, A>(s, den, op)) => p)
 }
 
 theorem cc_effect_compose<R, A>(
@@ -65,14 +65,14 @@ theorem cc_effect_compose<R, A>(
     p: CCEffect<R, A>(s, t, den, op),
     q: CCEffect<R, A>(t, u, den, op),
 ): CCEffect<R, A>(s, u, den, op) {
-    CCEffect::mk(cc_undo_compose(s, t, u, p.undo, q.undo), λ(ok: CCSemantics<R, A>(s, den, op)) => q.preserves(p.preserves(ok)))
+    CCEffect::mk(cc_undo_compose(s, t, u, p.undo, q.undo), λ (ok: CCSemantics<R, A>(s, den, op)) => q.preserves(p.preserves(ok)))
 }
 
 theorem cc_link_effect<R, A>(
     s: IncrementalCC<R>, a, b: ℕ, reason: R, den: ℕ → A, op: A → A → A,
     eq: CCSemantics<R, A>(s, den, op) → den(a) = den(b),
 ): CCEffect<R, A>(s, cc_join(s, a, b, reason), den, op) {
-    CCEffect::mk(cc_undo_self(s), λ(ok: CCSemantics<R, A>(s, den, op)) => (s.forest.current.forest.union_parents<A>(a, b, den, ok.fst, eq(ok)), ok.snd))
+    CCEffect::mk(cc_undo_self(s), λ (ok: CCSemantics<R, A>(s, den, op)) => (s.forest.current.forest.union_parents<A>(a, b, den, ok.fst, eq(ok)), ok.snd))
 }
 
 theorem cc_union_when<R, A>(
@@ -131,7 +131,7 @@ theorem cc_round_effect<R, A>(
     let t := s.tables;
     let fresh := t with { pending = [] };
     let start := s with { tables = fresh };
-    cc_effect_compose<R, A>(s, start, cc_batch_by(t.pending, step, start), den, op, CCEffect::mk(cc_undo_self(s), λ(ok: CCSemantics<R, A>(s, den, op)) => ok), cc_batch_effect<R, A>(t.pending, step, start, den, op, visit))
+    cc_effect_compose<R, A>(s, start, cc_batch_by(t.pending, step, start), den, op, CCEffect::mk(cc_undo_self(s), λ (ok: CCSemantics<R, A>(s, den, op)) => ok), cc_batch_effect<R, A>(t.pending, step, start, den, op, visit))
 }
 
 theorem cc_pending_effect<R, A>(

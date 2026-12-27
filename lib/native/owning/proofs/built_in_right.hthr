@@ -110,7 +110,7 @@ namespace Places {
                 [0],
                 λ x => on_side(x, on_side(leb(i, last), Cell::num(0), Cell::none), on_side(eq_path([i, ..c], [0]), Cell::node(last), Cell::none)) = built(last)([i, ..c]) → Built(last, at_, b, [i, ..c]),
                 λ e h => match told_bool(leb(i, last)) {
-                    Inl(yes) => Built::cell(i, le_of_leb(i, last, yes), mapped(λ(c: Path) => [i, ..c], e)),
+                    Inl(yes) => Built::cell(i, le_of_leb(i, last, yes), mapped(λ (c: Path) => [i, ..c], e)),
                     Inr(no) => Built::gone(h.symm.trans(side_false(_, _, _, no))),
                 },
                 λ _ => by_path([i, ..c], [0], λ x => on_side(x, Cell::node(last), Cell::none) = built(last)([i, ..c]) → Built(last, at_, b, [i, ..c]), λ e _ => Built::root(e), λ _ h => Built::gone(h)),
@@ -160,15 +160,15 @@ namespace Places {
         λ e => impossible_tf(Eq::trans(was, mapped(m.used, e).trans(new)))
     }
 
-    theorem same_block({ a, b: Adr }, h: a = b): a.block = b.block { mapped(λ(a: Adr) => a.block, h) }
+    theorem same_block({ a, b: Adr }, h: a = b): a.block = b.block { mapped(λ (a: Adr) => a.block, h) }
 
-    theorem same_index({ a, b: Adr }, h: a = b): a.index = b.index { mapped(λ(a: Adr) => a.index, h) }
+    theorem same_index({ a, b: Adr }, h: a = b): a.index = b.index { mapped(λ (a: Adr) => a.index, h) }
 
     theorem only_zero(j: ℕ, h: j < 1): j = 0 { by omega }
 
     theorem node_eq(a, b: ℕ, h: Cell::node(a) = Cell::node(b)): a = b {
         mapped(
-            λ(c: Cell) => match c {
+            λ (c: Cell) => match c {
                 node(n) => n,
                 _ => 0,
             },
@@ -198,25 +198,25 @@ namespace Places {
         };
         let at_node: (P: Path → ℕ → Sort) → P([0])(last) → (c: Path) → (n: ℕ) → T(c) = Cell::node(n) → P(c)(n) := λ P h c n g => {
             let two := node_root(c, n, g);
-            along(λ(c: Path) => P(c)(n), two.fst, along(P([0]), two.snd, h))
+            along(λ (c: Path) => P(c)(n), two.fst, along(P([0]), two.snd, h))
         };
         Lies::mk(
             λ c n h => match look_built(last, at_, b, c) {
                 root(e) => false_elim(no_num_node(n, last, Eq::trans(h, mapped(T, e)))),
                 cell(i, low, e) => {
                     let zero := same_num(mapped(T, e).trans(built_cell(last, i, low)).symm.trans(h));
-                    along(λ(c: Path) => mem.at(to(c)) = Word::num(n), e.symm, write_else(take(m, b), x, _, Adr::mk(b, i), λ h => far(Eq::trans(same_block(is_), same_block(h).symm))).trans(side_true(_, Word::num(0), m.at(Adr::mk(b, i)), same_self(b)).trans(mapped(λ(n: ℕ) => Word::num(n), zero))))
+                    along(λ (c: Path) => mem.at(to(c)) = Word::num(n), e.symm, write_else(take(m, b), x, _, Adr::mk(b, i), λ h => far(Eq::trans(same_block(is_), same_block(h).symm))).trans(side_true(_, Word::num(0), m.at(Adr::mk(b, i)), same_self(b)).trans(mapped(λ (n: ℕ) => Word::num(n), zero))))
                 },
                 gone(e) => false_elim(along(IsSome, h.symm.trans(e), ())),
             },
-            λ c n h => at_node(λ c _ => mem.at(to(c)) == Word::adr(to([0, ..c])), along(λ(y: Adr) => mem.at(y) = Word::adr(Adr::mk(b, 0)), is_, write_here(take(m, b), x, _)), c, n, h),
+            λ c n h => at_node(λ c _ => mem.at(to(c)) == Word::adr(to([0, ..c])), along(λ (y: Adr) => mem.at(y) = Word::adr(Adr::mk(b, 0)), is_, write_here(take(m, b), x, _)), c, n, h),
             λ c n h i => at_node(λ c _ => to([i, ..c]) == Adr::mk(to([0, ..c]).block, i), Refl(), c, n, h),
-            λ c h => built_there(last, at_, b, c, h, λ e => along(λ(c: Path) => taken(m, b)(to(c).block) = true, e.symm, or_other(_, _, here)), λ i _ e => along(λ(c: Path) => taken(m, b)(to(c).block) = true, e.symm, mapped(λ(y: Bool) => y || m.used(b), same_self(b)))),
-            λ c d h g e => built_there(last, at_, b, c, h, λ p => built_there(last, at_, b, d, g, λ q => Inl(Eq::trans(p, q)), λ j _ q => false_elim(far(same_block(mapped(to, p)).symm.trans(same_block(e).trans(same_block(mapped(to, q))))))), λ i _ p => built_there(last, at_, b, d, g, λ q => false_elim(far(same_block(mapped(to, q)).symm.trans(Eq::trans(same_block(e), same_block(mapped(to, p)))))), λ j _ q => Inl(Eq::trans(p, Eq::trans(mapped(λ(i: ℕ) => [i, 0], same_index(mapped(to, p)).symm.trans(same_index(e).trans(same_index(mapped(to, q))))), q))))),
+            λ c h => built_there(last, at_, b, c, h, λ e => along(λ (c: Path) => taken(m, b)(to(c).block) = true, e.symm, or_other(_, _, here)), λ i _ e => along(λ (c: Path) => taken(m, b)(to(c).block) = true, e.symm, mapped(λ (y: Bool) => y || m.used(b), same_self(b)))),
+            λ c d h g e => built_there(last, at_, b, c, h, λ p => built_there(last, at_, b, d, g, λ q => Inl(Eq::trans(p, q)), λ j _ q => false_elim(far(same_block(mapped(to, p)).symm.trans(same_block(e).trans(same_block(mapped(to, q))))))), λ i _ p => built_there(last, at_, b, d, g, λ q => false_elim(far(same_block(mapped(to, q)).symm.trans(Eq::trans(same_block(e), same_block(mapped(to, p)))))), λ j _ q => Inl(Eq::trans(p, Eq::trans(mapped(λ (i: ℕ) => [i, 0], same_index(mapped(to, p)).symm.trans(same_index(e).trans(same_index(mapped(to, q))))), q))))),
             λ c n h d g e => at_node(λ c _ => to(d).block = to([0, ..c]).block → (∃ i: ℕ, d = [i, ..c]) ∨ Both_fixed(loose(), c, d), λ e => built_there(last, at_, b, d, g, λ q => false_elim(far(Eq::trans(same_block(mapped(to, q)).symm, e))), λ i _ q => Inl(⟨i, q⟩)), c, n, h)(e),
             Refl(),
-            λ j h => built_there(last, at_, b, [j], h, λ e => along(λ(j: ℕ) => j < 1, same_head(e).symm, first_low(0)), λ _ _ e => false_elim(nil_ne_cons(0, [], same_tail(e)))),
-            λ i j c h => built_there(last, at_, b, _, h, λ e => false_elim(nil_ne_cons(j, c, same_tail(e).symm)), λ x low e => Inl(⟨last, (mapped(T, same_tail(e)), along(λ(i: ℕ) => i <= last, same_head(e).symm, low))⟩)),
+            λ j h => built_there(last, at_, b, [j], h, λ e => along(λ (j: ℕ) => j < 1, same_head(e).symm, first_low(0)), λ _ _ e => false_elim(nil_ne_cons(0, [], same_tail(e)))),
+            λ i j c h => built_there(last, at_, b, _, h, λ e => false_elim(nil_ne_cons(j, c, same_tail(e).symm)), λ x low e => Inl(⟨last, (mapped(T, same_tail(e)), along(λ (i: ℕ) => i <= last, same_head(e).symm, low))⟩)),
             λ c => built_is(last, Sits, no_part(()), no_part(()), no_part(()), c),
             λ c n h i low => at_node(λ c n => i <= n → There(T, [i, ..c]), λ low => there_(T, [i, 0], _, built_cell(last, i, low), ()), c, n, h)(low),
         )
@@ -238,19 +238,19 @@ namespace Places {
         let is_x := w.roots(0, zero);
         let lies := fresh_lies(m.mem, w.lies, zero, last, n, new, x, is_x);
         let m2 := Machine::mk(m.regs, m.roots, write(take(m.mem, n), x, Word::adr(Adr::mk(n, 0))));
-        along(λ(u: State) => Went(1, Start::mk(s, loose()), λ _ => false, starts(plain_facts()), s, m, at_, u, Builds_there(last)(m)), is_, Went::mk(m2, building(at_, n), ⟨n, (new, Refl())⟩, bare_world(lies, λ _ _ no _ => impossible_ft(no), λ j there => along(λ(j: ℕ) => m.roots(j) = building(at_, n)([j]), only_zero(j, lies.no_more(j, there)), is_x), λ j there => along(λ(j: ℕ) => There(s.tree, [j]), only_zero(j, lies.no_more(j, there)), zero), w.sits, w.words, built_bare(last), λ c => built_is(last, λ v => Leads(built(last), building(at_, n), v, m2.mem.at(building(at_, n)(c))), (), (), (), c), λ _ _ h => h), Kept::mk(
+        along(λ (u: State) => Went(1, Start::mk(s, loose()), λ _ => false, starts(plain_facts()), s, m, at_, u, Builds_there(last)(m)), is_, Went::mk(m2, building(at_, n), ⟨n, (new, Refl())⟩, bare_world(lies, λ _ _ no _ => impossible_ft(no), λ j there => along(λ (j: ℕ) => m.roots(j) = building(at_, n)([j]), only_zero(j, lies.no_more(j, there)), is_x), λ j there => along(λ (j: ℕ) => There(s.tree, [j]), only_zero(j, lies.no_more(j, there)), zero), w.sits, w.words, built_bare(last), λ c => built_is(last, λ v => Leads(built(last), building(at_, n), v, m2.mem.at(building(at_, n)(c))), (), (), (), c), λ _ _ h => h), Kept::mk(
             λ a was foreign => {
                 let no := unused(m.mem, n, new, a, was);
                 let root := foreign([0], not_fixed_, zero).fst;
                 (((or_other(_, _, was)), write_else(take(m.mem, n), x, _, a, λ e => root(Eq::trans(is_x, e.symm))).trans(side_false(_, Word::num(0), m.mem.at(a), by_reg(a.block, n, λ y => y = false, λ e => false_elim(no(e)), λ _ => Refl())))), λ c _ h => (λ e => built_there(last, at_, n, c, h, λ q => root(mapped(building(at_, n), q).symm.trans(e)), λ i _ q => no(Eq::trans(same_block(e), same_block(mapped(building(at_, n), q))))), λ k node e => match look_built(last, at_, n, c) {
-                    root(q) => no(Eq::trans(e, same_block(mapped(λ(c: Path) => building(at_, n)([0, ..c]), q)))),
+                    root(q) => no(Eq::trans(e, same_block(mapped(λ (c: Path) => building(at_, n)([0, ..c]), q)))),
                     cell(i, low, q) =>
                         no_num_node(0, k, Eq::trans(mapped(built(last), q).trans(built_cell(last, i, low)), node)),
                     gone(q) => h(q),
                 }))
             },
             λ _ _ _ no => impossible_ft(no),
-            λ i c there none_ => cell_alone(w.lies, λ j low => along(λ(j: ℕ) => There(s.tree, [j]), only_zero(j, low), zero), i, c, λ i c => Stays(s.tree, built(last), at_, building(at_, n), i, c), λ i low => along(λ(i: ℕ) => Stays(s.tree, built(last), at_, building(at_, n), i, []), only_zero(i, low).symm, Stays::mk(λ h => along(IsNode, h, ()), Refl(), Refl())), there, none_),
+            λ i c there none_ => cell_alone(w.lies, λ j low => along(λ (j: ℕ) => There(s.tree, [j]), only_zero(j, low), zero), i, c, λ i c => Stays(s.tree, built(last), at_, building(at_, n), i, c), λ i low => along(λ (i: ℕ) => Stays(s.tree, built(last), at_, building(at_, n), i, []), only_zero(i, low).symm, Stays::mk(λ h => along(IsNode, h, ()), Refl(), Refl())), there, none_),
             λ _ => Refl(),
         )))
     }
@@ -306,7 +306,7 @@ namespace Places {
                     },
                 },
                 [j, ..c] =>
-                    crossed_step(i, crossed([j, ..c]), crossed_some([j, ..c], λ h => nil_ne_cons(j, c, h))).trans(mapped(λ(c: Path) => [i, ..c], ih)),
+                    crossed_step(i, crossed([j, ..c]), crossed_some([j, ..c], λ h => nil_ne_cons(j, c, h))).trans(mapped(λ (c: Path) => [i, ..c], ih)),
             },
         }
     }
@@ -330,14 +330,14 @@ namespace Places {
     theorem one_or_other(j: ℕ, h: j < 2): j = 0 ∨ j = 1 {
         match j {
             0 => Inl(Refl()),
-            j + 1 => Inr(mapped(λ(n: ℕ) => Succ(n), only_zero(j, less_one(j, 1, h)))),
+            j + 1 => Inr(mapped(λ (n: ℕ) => Succ(n), only_zero(j, less_one(j, 1, h)))),
         }
     }
 
     theorem other_low(j: ℕ, h: j < 2): other(j) < 2 {
         match one_or_other(j, h) {
-            Inl(e) => along(λ(j: ℕ) => other(j) < 2, e.symm, less_two(1, Refl())),
-            Inr(e) => along(λ(j: ℕ) => other(j) < 2, e.symm, less_two(0, Refl())),
+            Inl(e) => along(λ (j: ℕ) => other(j) < 2, e.symm, less_two(1, Refl())),
+            Inr(e) => along(λ (j: ℕ) => other(j) < 2, e.symm, less_two(0, Refl())),
         }
     }
 
@@ -365,14 +365,14 @@ namespace Places {
 
     theorem high_stays(j: ℕ, over: 2 <= j, w: Path): crossed(w ++ [j]) = w ++ [j] {
         match w {
-            [] => crossed_root(j).trans(mapped(λ(i: ℕ) => [i], other_high(j, over))),
+            [] => crossed_root(j).trans(mapped(λ (i: ℕ) => [i], other_high(j, over))),
             [i, ..w] with (ih) =>
-                crossed_step(i, w ++ [j], λ e => append_some(w, [j], λ e => cons_ne_nil(j, [], e), e)).trans(mapped(λ(c: Path) => [i, ..c], ih)),
+                crossed_step(i, w ++ [j], λ e => append_some(w, [j], λ e => cons_ne_nil(j, [], e), e)).trans(mapped(λ (c: Path) => [i, ..c], ih)),
         }
     }
 
     theorem above_stays(c: Path, j: ℕ, over: 2 <= j, u: Under(c, [j])): crossed(c) = c {
-        along(λ(c: Path) => crossed(c) = c, u.proof, high_stays(j, over, u.witness))
+        along(λ (c: Path) => crossed(c) = c, u.proof, high_stays(j, over, u.witness))
     }
 
     // An owner of which this is known isn't one of the two.
@@ -408,7 +408,7 @@ namespace Places {
         low: j < 2,
         h: Fixed(fixed, [j]),
     ): Empty {
-        impossible_tf(Eq::trans(h.proof.fst, along(λ(i: ℕ) => fixed(i) = false, single(h.witness, j, h.proof.snd), T.open(j, low))))
+        impossible_tf(Eq::trans(h.proof.fst, along(λ (i: ℕ) => fixed(i) = false, single(h.witness, j, h.proof.snd), T.open(j, low))))
     }
 
     // No other place has the address of one of the two.
@@ -461,13 +461,13 @@ namespace Places {
                 [] => λ h => match below_or_ge(i, 2) {
                     Inl(low) => match one_or_other(i, low) {
                         Inl(e) =>
-                            along(λ(i: ℕ) => n.at(at_([i])) = m.at(at_(crossed([i]))), e, write_else(write(m, at_([0]), m.at(at_([1]))), at_([1]), m.at(at_([0])), at_([0]), ne).trans(write_here(m, at_([0]), m.at(at_([1]))))),
+                            along(λ (i: ℕ) => n.at(at_([i])) = m.at(at_(crossed([i]))), e, write_else(write(m, at_([0]), m.at(at_([1]))), at_([1]), m.at(at_([0])), at_([0]), ne).trans(write_here(m, at_([0]), m.at(at_([1]))))),
                         Inr(e) =>
-                            along(λ(i: ℕ) => n.at(at_([i])) = m.at(at_(crossed([i]))), e, write_here(write(m, at_([0]), m.at(at_([1]))), at_([1]), m.at(at_([0])))),
+                            along(λ (i: ℕ) => n.at(at_([i])) = m.at(at_(crossed([i]))), e, write_here(write(m, at_([0]), m.at(at_([1]))), at_([1]), m.at(at_([0])))),
                     },
                     Inr(over) => {
                         let is_ := above_stays([i], i, over, under_self([i]));
-                        rest([i], along(There(t), is_, h), λ e => absurd_high(i, over, along(λ(i: ℕ) => i < 2, same_head(e).symm, first)), λ e => absurd_high(i, over, along(λ(i: ℕ) => i < 2, same_head(e).symm, second))).trans(mapped(λ(c: Path) => m.at(at_(c)), is_.symm))
+                        rest([i], along(There(t), is_, h), λ e => absurd_high(i, over, along(λ (i: ℕ) => i < 2, same_head(e).symm, first)), λ e => absurd_high(i, over, along(λ (i: ℕ) => i < 2, same_head(e).symm, second))).trans(mapped(λ (c: Path) => m.at(at_(c)), is_.symm))
                     },
                 },
                 [j, ..c] => λ h => {
@@ -484,7 +484,7 @@ namespace Places {
         c: Path, n: ℕ,
         h: t(crossed(c)) = Cell::node(n),
     ): c = [] → Empty {
-        λ e => along(IsSome, h.symm.trans(mapped(λ(c: Path) => t(crossed(c)), e).trans(l.top)), ())
+        λ e => along(IsSome, h.symm.trans(mapped(λ (c: Path) => t(crossed(c)), e).trans(l.top)), ())
     }
 
     theorem swap_lies(
@@ -511,11 +511,11 @@ namespace Places {
         };
         Lies::mk(
             λ c n h => reads(c, there_(t, _, _, h, ())).trans(l.number(_, n, h)),
-            λ c n h => Eq::trans(reads(c, there_(t, _, _, h, ())), Eq::trans(l.points(_, n, h), mapped(λ(a: Adr) => Word::adr(a), cells(c, n, h, 0)))),
-            λ c n h i => Eq::trans(cells(c, n, h, i), Eq::trans(l.row(_, n, h, i), mapped(λ(a: Adr) => Adr::mk(a.block, i), cells(c, n, h, 0)))),
+            λ c n h => Eq::trans(reads(c, there_(t, _, _, h, ())), Eq::trans(l.points(_, n, h), mapped(λ (a: Adr) => Word::adr(a), cells(c, n, h, 0)))),
+            λ c n h i => Eq::trans(cells(c, n, h, i), Eq::trans(l.row(_, n, h, i), mapped(λ (a: Adr) => Adr::mk(a.block, i), cells(c, n, h, 0)))),
             λ c h => {
                 let ⟨d, two, _⟩ := was(c, h);
-                mapped(λ(a: Adr) => m.used(a.block), two.snd.symm).trans(l.used(d, two.fst))
+                mapped(λ (a: Adr) => m.used(a.block), two.snd.symm).trans(l.used(d, two.fst))
             },
             λ c d h g e => {
                 let ⟨x, one, cx⟩ := was(c, h);
@@ -546,7 +546,7 @@ namespace Places {
                             Inl(j) =>
                                 false_elim(crossed_some(c, node_some(l, c, n, h), same_tail(own.symm.trans(j.proof.snd)))),
                             Inr(q) =>
-                                Inl(⟨i, crossed_twice(d).symm.trans(mapped(crossed, q.fst.symm.trans(own)).trans(crossed_step(i, crossed(c), crossed_some(c, node_some(l, c, n, h))).trans(mapped(λ(c: Path) => [i, ..c], crossed_twice(c)))))⟩),
+                                Inl(⟨i, crossed_twice(d).symm.trans(mapped(crossed, q.fst.symm.trans(own)).trans(crossed_step(i, crossed(c), crossed_some(c, node_some(l, c, n, h))).trans(mapped(λ (c: Path) => [i, ..c], crossed_twice(c)))))⟩),
                         }
                     },
                 }
@@ -564,7 +564,7 @@ namespace Places {
                             // Another owner, of which only a slice was lent.
                             let is_: [j, ..c] = [o] :=
                                 Eq::trans(crossed_twice([j, ..c]).symm, Eq::trans(mapped(crossed, slice.proof.fst.fst), above_stays([o], o, over, under_self([o]))));
-                            Inr(((same_tail(is_), Eq::trans(mapped(λ(c: Path) => t(crossed([j, ..c])), same_tail(is_).symm), slice.proof.snd)), along(λ(i: ℕ) => i < k, same_head(is_).symm, slice.proof.fst.snd)))
+                            Inr(((same_tail(is_), Eq::trans(mapped(λ (c: Path) => t(crossed([j, ..c])), same_tail(is_).symm), slice.proof.snd)), along(λ (i: ℕ) => i < k, same_head(is_).symm, slice.proof.fst.snd)))
                         },
                     }
                 },
@@ -578,14 +578,14 @@ namespace Places {
 
     theorem crossed_under(i: ℕ, w: Path): Under(crossed(w ++ [i]), [other(i)]) {
         match w {
-            [] => along(λ(c: Path) => Under(c, [other(i)]), crossed_root(i), under_self([other(i)])),
+            [] => along(λ (c: Path) => Under(c, [other(i)]), crossed_root(i), under_self([other(i)])),
             [j, ..w] with (ih) =>
-                along(λ(c: Path) => Under(c, [other(i)]), crossed_step(j, w ++ [i], λ e => append_some(w, [i], λ e => cons_ne_nil(i, [], e), e)), under_child(_, _, j, ih)),
+                along(λ (c: Path) => Under(c, [other(i)]), crossed_step(j, w ++ [i], λ e => append_some(w, [i], λ e => cons_ne_nil(i, [], e), e)), under_child(_, _, j, ih)),
         }
     }
 
     theorem under_other(c: Path, i: ℕ, u: Under(c, [i])): Under(crossed(c), [other(i)]) {
-        along(λ(c: Path) => Under(crossed(c), [other(i)]), u.proof, crossed_under(i, u.witness))
+        along(λ (c: Path) => Under(crossed(c), [other(i)]), u.proof, crossed_under(i, u.witness))
     }
 
     theorem held_across(
@@ -622,8 +622,8 @@ namespace Places {
     ): Went(k, Start::mk(s, fixed), firm, crossed_facts(f), s, m, at_, u, Swaps_there()(m)) {
         let ⟨there, run⟩ := run;
         let T: Two(k, fixed, s.tree) := Two::mk(many, open, λ j low => match one_or_other(j, low) {
-            Inl(e) => along(λ(j: ℕ) => There(s.tree, [j]), e, there.fst),
-            Inr(e) => along(λ(j: ℕ) => There(s.tree, [j]), e, there.snd),
+            Inl(e) => along(λ (j: ℕ) => There(s.tree, [j]), e, there.fst),
+            Inr(e) => along(λ (j: ℕ) => There(s.tree, [j]), e, there.snd),
         });
         let to := crossing(at_);
         let v := State::mk(s.regs, λ c => s.tree(crossed(c)));
@@ -634,7 +634,7 @@ namespace Places {
             let ⟨i, _, under⟩ := under_root(w.lies, p, there);
             match below_or_ge(i, 2) {
                 Inl(low) =>
-                    false_elim(along(λ(k: Know) => Fact(k, p, [i]), elsewhere(x, i, u, low), w.known(x, Name::root(i), p, [i], h, Refl())).left(under)),
+                    false_elim(along(λ (k: Know) => Fact(k, p, [i]), elsewhere(x, i, u, low), w.known(x, Name::root(i), p, [i], h, Refl())).left(under)),
                 Inr(over) => stays(p, above_stays(p, i, over, under), there),
             }
         };
@@ -642,7 +642,7 @@ namespace Places {
         let one := w.roots(1, there.snd);
         let mem := write(write(m.mem, m.roots(0), m.mem.at(m.roots(1))), m.roots(1), m.mem.at(m.roots(0)));
         let mem_is: exchanged(m.mem, at_([0]), at_([1])) = mem :=
-            Eq::trans(mapped(λ(a: Adr) => exchanged(m.mem, a, at_([1])), zero), mapped(λ(b: Adr) => exchanged(m.mem, m.roots(0), b), one.symm));
+            Eq::trans(mapped(λ (a: Adr) => exchanged(m.mem, a, at_([1])), zero), mapped(λ (b: Adr) => exchanged(m.mem, m.roots(0), b), one.symm));
         let lies: Lies(k, fixed, v.tree, to, mem) :=
             along(Lies(k, fixed, v.tree, to), mem_is, swap_lies(m.mem, w.lies, T));
         let reads: Cross_reads(s.tree, at_, m.mem, mem) :=
@@ -667,7 +667,7 @@ namespace Places {
             },
             λ r u => w.holds(r, u),
         );
-        along(λ(u: State) => Went(k, Start::mk(s, fixed), firm, crossed_facts(f), s, m, at_, u, Swaps_there()(m)), run, Went::mk(Machine::mk(m.regs, m.roots, mem), to, Refl(), world, Kept::mk(
+        along(λ (u: State) => Went(k, Start::mk(s, fixed), firm, crossed_facts(f), s, m, at_, u, Swaps_there()(m)), run, Went::mk(Machine::mk(m.regs, m.roots, mem), to, Refl(), world, Kept::mk(
             λ a was foreign => {
                 let no0 := foreign([0], λ h => open_root(T, 0, less_two(0, Refl()), h), there.fst).fst;
                 let no1 := foreign([1], λ h => open_root(T, 1, less_two(1, Refl()), h), there.snd).fst;
@@ -700,7 +700,7 @@ namespace Places {
                         Inr(over) => {
                             // A slice of another owner. Nothing moves there.
                             let u: Under([j, ..c], [j]) :=
-                                along(λ(c: Path) => Under([j, ..c], [j]), slice.fst.fst, under_self([j]));
+                                along(λ (c: Path) => Under([j, ..c], [j]), slice.fst.fst, under_self([j]));
                             let two := stays([i, j, ..c], above_stays(_, j, over, under_child(_, _, i, u)), h);
                             Stays::mk(two.fst, mapped(s.tree, above_stays(_, j, over, u)).trans(none_), two.snd)
                         },

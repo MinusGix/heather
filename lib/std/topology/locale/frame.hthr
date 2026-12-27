@@ -398,11 +398,11 @@ inst fn Opens::frame<X>() → LocaleFrame<Opens<X>>(Opens::Le<X>, Opens::meet<X>
 fn Opens::point<X>(
     x: X,
 ) → LocaleMap<Omega, Opens<X>>(Omega::Le, Omega::meet, Omega::top(), Omega::sup, Opens::Le<X>, Opens::meet<X>, Opens::top<X>(), Opens::sup<X>) {
-    LocaleMap::mk(λ(u: Opens<X>) => Omega::mk(u.has(x)), FrameHom::mk(λ u v h hx => h(x, hx), λ u v h => h, λ t => t, λ I f e => e))
+    LocaleMap::mk(λ (u: Opens<X>) => Omega::mk(u.has(x)), FrameHom::mk(λ u v h hx => h(x, hx), λ u v h => h, λ t => t, λ I f e => e))
 }
 
 fn Opens::map<X, Y>(
     g: X → Y,
 ) → LocaleMap<Opens<X>, Opens<Y>>(Opens::Le<X>, Opens::meet<X>, Opens::top<X>(), Opens::sup<X>, Opens::Le<Y>, Opens::meet<Y>, Opens::top<Y>(), Opens::sup<Y>) {
-    LocaleMap::mk(λ(v: Opens<Y>) => Opens::mk(λ(x: X) => v.has(g(x))), FrameHom::mk(λ u v h x hx => h(g(x), hx), λ u v x h => h, λ x t => t, λ I f x e => e))
+    LocaleMap::mk(λ (v: Opens<Y>) => Opens::mk(λ (x: X) => v.has(g(x))), FrameHom::mk(λ u v h x hx => h(g(x), hx), λ u v x h => h, λ x t => t, λ I f x e => e))
 }

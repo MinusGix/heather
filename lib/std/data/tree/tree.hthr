@@ -105,21 +105,21 @@ fn combine_size(x, y: ℕ) → ℕ { Succ(total(x, y)) }
 theorem total_zero(x: ℕ): total(x, 0) = x {
     match x {
         0 => Refl(),
-        n + 1 with (ih) => cong(λ(v: ℕ) => Succ(v), total(n, 0), n, ih),
+        n + 1 with (ih) => cong(λ (v: ℕ) => Succ(v), total(n, 0), n, ih),
     }
 }
 
 theorem total_succ(x, y: ℕ): total(x, Succ(y)) = Succ(total(x, y)) {
     match x {
         0 => Refl(),
-        n + 1 with (ih) => cong(λ(v: ℕ) => Succ(v), total(n, Succ(y)), Succ(total(n, y)), ih),
+        n + 1 with (ih) => cong(λ (v: ℕ) => Succ(v), total(n, Succ(y)), Succ(total(n, y)), ih),
     }
 }
 
 theorem total_comm(x, y: ℕ): total(x, y) = total(y, x) {
     match x {
         0 => total_zero(y),
-        n + 1 with (ih) => cong(λ(v: ℕ) => Succ(v), total(n, y), total(y, n), ih).trans(total_succ(y, n).symm),
+        n + 1 with (ih) => cong(λ (v: ℕ) => Succ(v), total(n, y), total(y, n), ih).trans(total_succ(y, n).symm),
     }
 }
 
@@ -132,10 +132,10 @@ fn tree_size<A>(tree: Tree<A>) → ℕ {
 
 fn TreeSameSize<A>(source, result: Tree<A>) → Sort { tree_size(result) = tree_size(source) }
 
-fn mirror_alg<A>() → TreeAlg<A, Tree<A>> { TreeAlg::mk(λ(a: A) => Leaf(a), λ(l: Tree<A>, r: Tree<A>) => Node(r, l)) }
+fn mirror_alg<A>() → TreeAlg<A, Tree<A>> { TreeAlg::mk(λ (a: A) => Leaf(a), λ (l: Tree<A>, r: Tree<A>) => Node(r, l)) }
 
 theorem combine_swap(a, b, c, d: ℕ, h: a = b, k: c = d): combine_size(c, a) = combine_size(b, d) {
-    binary(combine_size, c, d, a, b, k, h).trans(cong(λ(v: ℕ) => Succ(v), total(d, b), total(b, d), total_comm(d, b)))
+    binary(combine_size, c, d, a, b, k, h).trans(cong(λ (v: ℕ) => Succ(v), total(d, b), total(b, d), total_comm(d, b)))
 }
 
 theorem mirror_node<A>(
@@ -148,7 +148,7 @@ theorem mirror_node<A>(
 }
 
 fn mirror_size_laws<A>() → TreePassLaws<A>(TreeSameSize<A>, mirror_alg<A>()) {
-    TreePassLaws::mk(λ(a: A) => Refl(), mirror_node<A>)
+    TreePassLaws::mk(λ (a: A) => Refl(), mirror_node<A>)
 }
 
 fn mirror_pass<A>() → CertifiedTreePass<A>(TreeSameSize<A>) {
@@ -162,13 +162,13 @@ theorem tree_mirror_size<A>(tree: Tree<A>): tree_size(tree_mirror(tree)) = tree_
 }
 
 fn tree_rebuild_alg<A>() → TreeAlg<A, Tree<A>> {
-    TreeAlg::mk(λ(a: A) => Leaf(a), λ(l: Tree<A>, r: Tree<A>) => Node(l, r))
+    TreeAlg::mk(λ (a: A) => Leaf(a), λ (l: Tree<A>, r: Tree<A>) => Node(l, r))
 }
 
 fn rebuilt<A>(t: Tree<A>) → Sort { tree_fold(tree_rebuild_alg<A>(), t) = t }
 
 fn tree_rebuild_elim<A>() → TreeElim<A>(rebuilt<A>) {
-    TreeElim::mk(λ(a: A) => Refl(), λ(l: Tree<A>, r: Tree<A>, h: rebuilt(l), k: rebuilt(r)) => binary(λ(x: Tree<A>, y: Tree<A>) => Node(x, y), tree_fold(tree_rebuild_alg<A>(), l), l, tree_fold(tree_rebuild_alg<A>(), r), r, h, k))
+    TreeElim::mk(λ (a: A) => Refl(), λ (l: Tree<A>, r: Tree<A>, h: rebuilt(l), k: rebuilt(r)) => binary(λ (x: Tree<A>, y: Tree<A>) => Node(x, y), tree_fold(tree_rebuild_alg<A>(), l), l, tree_fold(tree_rebuild_alg<A>(), r), r, h, k))
 }
 
 theorem tree_rebuild_id<A>(tree: Tree<A>): tree_fold(tree_rebuild_alg<A>(), tree) = tree {

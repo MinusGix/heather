@@ -38,7 +38,7 @@ theorem respects2_relid<A>(op as ⋄: A → A → A, x, x2: A, h: x = x2, y, y2:
 
 fn relid_respects2<A, B, C>(
     op: A → B → C,
-) → Respects2<A, B, C>(λ(x, y: A) => x = y, λ(x, y: B) => x = y, λ(x, y: C) => x = y, op) {
+) → Respects2<A, B, C>(λ (x, y: A) => x = y, λ (x, y: B) => x = y, λ (x, y: C) => x = y, op) {
     Respects2::mk(λ x x2 h y y2 k => binary(op, x, x2, y, y2, h, k))
 }
 
@@ -120,7 +120,7 @@ theorem CommMonoidRel::interchange<A>(
 theorem CommMonoidRel::fold_map_op<A, B>(
     rel as ≈: A → A → Sort, op as ⋄: A → A → A, c: CommMonoidRel<A>(rel, op), xs: List<B>, f, g: B → A,
 ):
-    MonoidRel::fold(rel, op, c.monoid, xs.map(λ(x: B) => f(x) ⋄ g(x))) ≈ MonoidRel::fold(rel, op, c.monoid, xs.map(f)) ⋄ MonoidRel::fold(rel, op, c.monoid, xs.map(g))
+    MonoidRel::fold(rel, op, c.monoid, xs.map(λ (x: B) => f(x) ⋄ g(x))) ≈ MonoidRel::fold(rel, op, c.monoid, xs.map(f)) ⋄ MonoidRel::fold(rel, op, c.monoid, xs.map(g))
 {
     let m := c.monoid;
     let fold := MonoidRel::fold(rel, op, m);
@@ -129,7 +129,7 @@ theorem CommMonoidRel::fold_map_op<A, B>(
         [x, ..t] with (ih) => {
             let a := fold(t.map(f));
             let b := fold(t.map(g));
-            let z := fold(t.map(λ(y: B) => f(y) ⋄ g(y)));
+            let z := fold(t.map(λ (y: B) => f(y) ⋄ g(y)));
             let h := f(x) ⋄ g(x);
             m.trans(h ⋄ z, h ⋄ (a ⋄ b), f(x) ⋄ a ⋄ (g(x) ⋄ b), m.cong(h, h, z, a ⋄ b, m.refl(h), ih), CommMonoidRel::interchange(rel, op, c, f(x), g(x), a, b))
         },

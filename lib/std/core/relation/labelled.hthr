@@ -559,7 +559,7 @@ theorem TraceStarDiagram::backward_event<A, B, E, I>(
                             Inl(same) => {
                                 let met :=
                                     det.event(at, b, emits.witness, b2, e, f, same.symm, emits.proof.left, target, agree(e, Refl()));
-                                ⟨index, Inl(⟨b3, j(met.right, λ x _ => Star<B>(Silent<B, E>(T), x, b3), emits.proof.right), reaction.right, rel_cong(λ(x: E) => Some(x), met.left)⟩)⟩
+                                ⟨index, Inl(⟨b3, j(met.right, λ x _ => Star<B>(Silent<B, E>(T), x, b3), emits.proof.right), reaction.right, rel_cong(λ (x: E) => Some(x), met.left)⟩)⟩
                             },
                             Inr(plus) =>
                                 false_elim(det.silent_first(b, b, plus.witness, b2, f, Refl(), plus.proof.left, target)),

@@ -69,7 +69,7 @@ namespace Does {
         first: Does(cx, see, want, r, mid, m, wrote),
         next: (a: α, wrote: List<Linear>) → mid(a, wrote) → Does(cx, see, want, r, done, f(a), wrote),
     ): Does(cx, see, want, r, done, m.bind(f), wrote) {
-        Prog::fills_then(λ x => f(x.fst, cx.env, x.snd), m(cx.env, r), wrote, first, λ p now k => eq_subst_r(λ(r': Regs) => Prog::Fills(Fill(own = cx.own, place = cx.frames.place(), see = see, want = want), PageFault(cx.own), λ p wrote => done(p.fst, wrote) × (p.snd = r), f(p.fst, cx.env, r'), now), k.snd, next(p.fst, now, k.fst)))
+        Prog::fills_then(λ x => f(x.fst, cx.env, x.snd), m(cx.env, r), wrote, first, λ p now k => eq_subst_r(λ (r': Regs) => Prog::Fills(Fill(own = cx.own, place = cx.frames.place(), see = see, want = want), PageFault(cx.own), λ p wrote => done(p.fst, wrote) × (p.snd = r), f(p.fst, cx.env, r'), now), k.snd, next(p.fst, now, k.fst)))
     }
 
     theorem look<α, β>(
@@ -78,7 +78,7 @@ namespace Does {
         first: Sees(cx, see, r, mid, m),
         next: (a: α) → mid(a) → Does(cx, see, want, r, done, f(a), wrote),
     ): Does(cx, see, want, r, done, m.bind(f), wrote) {
-        Prog::fills_look(λ x => f(x.fst, cx.env, x.snd), m(cx.env, r), wrote, first, λ p k => eq_subst_r(λ(r': Regs) => Prog::Fills(Fill(own = cx.own, place = cx.frames.place(), see = see, want = want), PageFault(cx.own), λ p wrote => done(p.fst, wrote) × (p.snd = r), f(p.fst, cx.env, r'), wrote), k.snd, next(p.fst, k.fst)))
+        Prog::fills_look(λ x => f(x.fst, cx.env, x.snd), m(cx.env, r), wrote, first, λ p k => eq_subst_r(λ (r': Regs) => Prog::Fills(Fill(own = cx.own, place = cx.frames.place(), see = see, want = want), PageFault(cx.own), λ p wrote => done(p.fst, wrote) × (p.snd = r), f(p.fst, cx.env, r'), wrote), k.snd, next(p.fst, k.fst)))
     }
 
     theorem pure<α>(
@@ -146,10 +146,10 @@ theorem one_back(n: ℕ, h: 0 < n): (n - 1) + 1 = n { one_back'(n, n - 1, le_add
 theorem at_most_plus(k, x: ℕ, h: k <= x): k + 1 <= x + 1 { by omega }
 
 theorem fewer_left(n, k: ℕ, h: 0 < n, g: k <= n - 1): 0 < n - k {
-    le_sub_of_add_le(1, k, n, eq_subst_r(λ(x: ℕ) => Le(k + 1, x), one_back(n, h), at_most_plus(k, _, g)))
+    le_sub_of_add_le(1, k, n, eq_subst_r(λ (x: ℕ) => Le(k + 1, x), one_back(n, h), at_most_plus(k, _, g)))
 }
 
-theorem none_left(n, k: ℕ, e: k = 0): n - k = n { eq_subst_r(λ(x: ℕ) => n - x = n, e.symm, Refl()) }
+theorem none_left(n, k: ℕ, e: k = 0): n - k = n { eq_subst_r(λ (x: ℕ) => n - x = n, e.symm, Refl()) }
 
 namespace List {
     theorem length_take<A>(n: ℕ, xs: List<A>, h: Le(n, xs.length())): take(n, xs).length() = n {
@@ -157,7 +157,7 @@ namespace List {
             0 => Refl(),
             n + 1 => match xs {
                 [] => false_elim(no_index(n, h)),
-                [x, ..rest] => map_eq(λ(n: ℕ) => Succ(n), _, _, length_take(n, rest, nat_lower_le(n, _, h))),
+                [x, ..rest] => map_eq(λ (n: ℕ) => Succ(n), _, _, length_take(n, rest, nat_lower_le(n, _, h))),
             },
         }
     }
@@ -168,7 +168,7 @@ namespace Strings {
     theorem uncounted({ cx: Running }, { see: Seen }, { r: Regs }, { n: ℕ }, moves: List<DataMove(n)>):
         Sees(cx, see, r, λ k => Le(k, moves.length()) × (cx.env.start.systemFlags.rf → Le(k, moves.length() - 1)), StringInstr::uncounted(moves))
     {
-        let D := λ(k: ℕ) => Le(k, moves.length()) × (cx.env.start.systemFlags.rf → Le(k, moves.length() - 1));
+        let D := λ (k: ℕ) => Le(k, moves.length()) × (cx.env.start.systemFlags.rf → Le(k, moves.length() - 1));
         have some: (rf: Bool) → cx.env.start.systemFlags.rf = rf → Sees(cx, see, r, D, Sem::anyUpTo(if rf { moves.length() - 1 } else { moves.length() })) := λ rf => match rf {
             true =>
                 λ _ => Sees::lift(Prog::anyUpTo(moves.length() - 1), Prog::looks_anyUpTo(done := D, moves.length() - 1, λ k le => (le_trans(k, _, _, le, sub_le(moves.length(), 1)), λ _ => le))),
@@ -179,7 +179,7 @@ namespace Strings {
             true => ((zero_at_most(_), λ _ => zero_at_most(_)), Refl()),
             false => some(cx.env.start.systemFlags.rf, Refl()),
         };
-        by_overlap(Address::overlap(List::flatMap(λ(m: DataMove(n)) => StringInstr::sourceBytes(m.src), moves), List::flatMap(λ(x: DataMove(n)) => x.dst, moves)))
+        by_overlap(Address::overlap(List::flatMap(λ (m: DataMove(n)) => StringInstr::sourceBytes(m.src), moves), List::flatMap(λ (x: DataMove(n)) => x.dst, moves)))
     }
 
     theorem redone(
@@ -243,13 +243,13 @@ namespace Strings {
         let user := Regs::asUser(q);
         let s := wide(op, sz);
         let many := found.length();
-        let D := λ(t: ℕ, wrote: List<Linear>) => Did(cx, q, sz, plan, t, wrote);
+        let D := λ (t: ℕ, wrote: List<Linear>) => Did(cx, q, sz, plan, t, wrote);
         Does::look(_, s.abandoned(plan, many), wrote, abandoned(s, plan, many), λ k le => {
             let moves := List::take(many - k, found);
             have long: moves.length() = many - k := List::length_take(many - k, found, sub_le(many, k));
-            have some: Lt(0, moves.length()) := eq_subst_r(λ(n: ℕ) => Lt(0, n), long, fewer_left(many, k, h.some, le));
+            have some: Lt(0, moves.length()) := eq_subst_r(λ (n: ℕ) => Lt(0, n), long, fewer_left(many, k, h.some, le));
             have most: Le(moves.length(), Succ(plan.ahead)) :=
-                eq_subst_r(λ(n: ℕ) => Le(n, Succ(plan.ahead)), long, le_trans(many - k, many, _, sub_le(many, k), h.most));
+                eq_subst_r(λ (n: ℕ) => Le(n, Succ(plan.ahead)), long, le_trans(many - k, many, _, sub_le(many, k), h.most));
             have inside: (i: ℕ) → Lt(i, moves.length()) → Lt(i, count) :=
                 λ i l => before_all(i, _, count, l, le_trans(_, _, _, most, within));
             let f := Fill(own = cx.own, place = cx.frames.place(), see = see, want = want);
@@ -257,7 +257,7 @@ namespace Strings {
                 Job::Lands(wide = eight_bytes(sz), writes = λ i l => row.to(i, inside(i, l)).each, wants = λ i l => row.wants(i, inside(i, l)));
             Does::look(_, s.atomicity(), wrote, atomic(s), λ atomicity _ => {
                 let Wrote :=
-                    λ(_: Unit, wrote: List<Linear>) => (i: ℕ) → Lt(i, moves.length()) → Prog::Written(at(q, sz, Gpr::rdi, i), sz.bytes(), wrote);
+                    λ (_: Unit, wrote: List<Linear>) => (i: ℕ) → Lt(i, moves.length()) → Prog::Written(at(q, sz, Gpr::rdi, i), sz.bytes(), wrote);
                 have transferred: Does(cx, see, want, user, Wrote, Access::transfer(atomicity, s.storeKind(), plan.order, moves), wrote) :=
                     Does::lift(_, wrote, Prog::fills_transfer(f := f, fault := PageFault(cx.own), cx.env.cpu, atomicity, s.storeKind(), plan.order, job(q, sz, word), moves, lands, moves_of(0, moves, Indexed::take(many - k, 0, found, h.each)), wrote));
                 Does::then(_, Access::transfer(atomicity, s.storeKind(), plan.order, moves), wrote, transferred, λ _ now did => Does::look(_, if plan.redo { StringInstr::uncounted(moves) } else { Sem::pure(0) }, now, redone(plan.redo, moves, some), λ x m => Does::pure(done := D, moves.length() - x, now, Did(most = le_trans(_, _, _, sub_le(moves.length(), x), most), moved = m, written = λ i l => did(i, before_all(i, _, _, l, sub_le(moves.length(), x)))))))
@@ -335,7 +335,7 @@ namespace Strings {
         Sees::then(_, s.copySource(seg, k), Sees::copy_source(op, sz, seg, zero, q, up, k, h.from), λ loc at => Sees::then(_, s.atomicity(), atomic(s), λ atomicity _ => {
             let t := Physical::load(cx.env.cpu, atomicity, sz.bits(), loc);
             have looked: Sees(cx, see, user, λ x => x = word(k), Sem::lift(t)) :=
-                Sees::lift(t, eq_subst_r(λ(l: Loc) => Prog::Looks(cx.own, cx.frames.place(), see, PageFault(cx.own), λ x => x = word(k), Physical::load(cx.env.cpu, atomicity, sz.bits(), l)), at.symm, Prog::looks_mono(λ _ e => e.trans(h.source.same), _, Prog::looks_loadAs(own := cx.own, place := cx.frames.place(), see := see, fault := PageFault(cx.own), cx.env.cpu, atomicity, sz.bits(), sz.bytes(), Strings::at(q, sz, Gpr::rsi, k), eight_bytes(sz), h.source.may))));
+                Sees::lift(t, eq_subst_r(λ (l: Loc) => Prog::Looks(cx.own, cx.frames.place(), see, PageFault(cx.own), λ x => x = word(k), Physical::load(cx.env.cpu, atomicity, sz.bits(), l)), at.symm, Prog::looks_mono(λ _ e => e.trans(h.source.same), _, Prog::looks_loadAs(own := cx.own, place := cx.frames.place(), see := see, fault := PageFault(cx.own), cx.env.cpu, atomicity, sz.bits(), sz.bytes(), Strings::at(q, sz, Gpr::rsi, k), eight_bytes(sz), h.source.may))));
             Sees::then(_, Sem::lift(t), looked, λ x e => Sees::pure(done := λ x => Loaded(cx, see, q, sz, word, k, x), (loc, x), Loaded(loc = at, value = e, again = h.source)))
         }))
     }
@@ -353,8 +353,8 @@ namespace Strings {
         let s := wide(op, sz);
         Sees::then(_, StringInstr::batch(plan, s.loadCopied(seg)), Sees::batched(λ k x => Loaded(cx, see, q, sz, word, k, x), plan, s.loadCopied(seg), λ k l => load_copied(op, sz, seg, zero, q, up, word, k, h(k, l))), λ loaded a => Sees::then(_, StringInstr::batch(plan, s.target(AccessKind::write)), Sees::batched(λ k l => l = store(q, sz, cx, k), plan, s.target(AccessKind::write), λ k l => Sees::target(op, sz, AccessKind::write, q, up, k, h(k, l).to)), λ targets b => {
             let again :=
-                Address::overlap(List::flatMap(λ(x: Loc × Bits(sz.bits())) => x.fst, loaded), targets.flatten());
-            let from_memory := λ(i: ℕ) => again && (plan.redo || bne(i, 0));
+                Address::overlap(List::flatMap(λ (x: Loc × Bits(sz.bits())) => x.fst, loaded), targets.flatten());
+            let from_memory := λ (i: ℕ) => again && (plan.redo || bne(i, 0));
             let z := zipped(from_memory, 0, loaded, targets, a.each, b.each);
             Sees::pure(done := λ ms => Batched(Mine(cx, see, q, sz, word), plan.ahead, ms), moved(_, loaded_from(_, from_memory, 0, loaded), targets), Batched(each = z.fst, some = some_moved(_, from_memory, loaded, targets, a.some, b.some), most = le_trans(_, _, _, z.snd, b.most)))
         }))

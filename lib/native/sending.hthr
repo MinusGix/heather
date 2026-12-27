@@ -131,7 +131,7 @@ theorem File::send_all_is<F: Send>(file: F, t: Text): File::send_all(file, t) = 
 
 theorem File::send_all_loops<F: Send>(file: F, t: Text): File::send_all(file, t) = Loop::run(File::sending, (file, t)) {
     measure_induction(
-        λ(t: Text) => t.len(),
+        λ (t: Text) => t.len(),
         λ t => ∀ file: F, File::send_all(file, t) = Loop::run(File::sending, (file, t)),
         λ t all file => {
             rw(File::send_all_is, Loop::run_unfold(File::sending, (file, t)), Loop::fix, File::sending);

@@ -73,7 +73,7 @@ namespace Follows {
     {
         let sz := size.size();
         let change :=
-            λ(x: Bits(sz.bits())) => FlagChange::leaving(λ(f: Flags) => f with { cf = beq(x.toNat(), 0), zf = beq(Half::zeros(x, start), 0) }, [Flag::pf, Flag::af, Flag::sf, Flag::of], Half::pick(ChipResult::tzcnt, ChipResult::lzcnt, start), _, [x]);
+            λ (x: Bits(sz.bits())) => FlagChange::leaving(λ (f: Flags) => f with { cf = beq(x.toNat(), 0), zf = beq(Half::zeros(x, start), 0) }, [Flag::pf, Flag::af, Flag::sf, Flag::of], Half::pick(ChipResult::tzcnt, ChipResult::lzcnt, start), _, [x]);
         then(cx := cx, a := false, b := false, c := false, src.read(), λ x => BitOps::writeNat(sz, dst, Half::zeros(x, start)).bind(λ _ => FlagEffect::write(change(x), e)), Act::readRegMem(src), λ x u => Act::writeGpr(sz, dst, Bits::ofNat(sz.bits(), Half::zeros(x, start))).bind(λ _ => Act::effect(u.flags, change(x), e)), read_reg_mem(cx, src), λ x => set_nat(cx, sz, dst, Half::zeros(x, start), change(x), e))
     }
 
@@ -81,8 +81,8 @@ namespace Follows {
         Follows(cx, false, false, BitOps::popcnt(size, dst, src, e).run(), λ u => Act::bitOps(u, BitOps::popcnt(size, dst, src, e)))
     {
         let sz := size.size();
-        let change := λ(x: Bits(sz.bits())) => FlagChange::exact(Flags::only(Flag::zf, beq(x.toNat(), 0)));
-        let count := λ(x: Bits(sz.bits())) => x.onePositions().length();
+        let change := λ (x: Bits(sz.bits())) => FlagChange::exact(Flags::only(Flag::zf, beq(x.toNat(), 0)));
+        let count := λ (x: Bits(sz.bits())) => x.onePositions().length();
         then(cx := cx, a := false, b := false, c := false, src.read(), λ x => BitOps::writeNat(sz, dst, count(x)).bind(λ _ => FlagEffect::write(change(x), e)), Act::readRegMem(src), λ x u => Act::writeGpr(sz, dst, Bits::ofNat(sz.bits(), count(x))).bind(λ _ => Act::effect(u.flags, change(x), e)), read_reg_mem(cx, src), λ x => set_nat(cx, sz, dst, count(x), change(x), e))
     }
 
@@ -104,7 +104,7 @@ namespace Follows {
                 let g := h.snd;
                 let k := h.fst.free;
                 have needs: (u: Undefined) → Meets(cx.own, y(r.fst, u.flags, x(k)(v).view).needs) :=
-                    λ u => eq_subst_r(λ(a: α) => Meets(cx.own, y(a, u.flags, x(k)(v).view).needs), g.value, each_append(x(k)(v).needs, _, met(Undefined(flags = u.flags, free = k))).snd);
+                    λ u => eq_subst_r(λ (a: α) => Meets(cx.own, y(a, u.flags, x(k)(v).view).needs), g.value, each_append(x(k)(v).needs, _, met(Undefined(flags = u.flags, free = k))).snd);
                 Prog::runs_mono(own := cx.own, λ z s'' m'' i => (Undefined(flags = i.fst.flags, free = k), joined(x(k), λ r u => y(r, u.flags), v, r.fst, g.value, i.fst, z, s'', m'', i.snd)), λ e s'' m'' i => i, f(r.fst, cx.env, r.snd), s', m', next(r.fst, x(k)(v).view, r.snd, s', m', g.regs, g.mem, g.clean, needs))
             },
             λ e s' m' h => h,
@@ -123,18 +123,18 @@ namespace Follows {
     {
         let e := beq(x.toNat(), 0);
         let some := [Flag::cf, Flag::pf, Flag::af, Flag::sf, Flag::of];
-        let first := λ(f: Flags) => f.set(e, Flag::zf);
+        let first := λ (f: Flags) => f.set(e, Flag::zf);
         let last := Registers::setOnlyFlag(Flag::zf, e).bind(λ _ => Registers::undefine(r, [x], [Flag::pf]));
         let rest :=
             Sem::quirk(Quirk::scanFreesFlags).bind(λ c => if c { Registers::undefine(r, [x], some) } else { Sem::unlessShown(Choice::scanKeepsFlags, last) });
         λ v => {
             let v' := v with { flags = first(v.flags) };
-            let goal := λ(u: Undefined) => scanned(e, u.flags);
+            let goal := λ (u: Undefined) => scanned(e, u.flags);
             have all: From(cx, b, b, v', Registers::undefine(r, [x], some), goal) :=
                 covered_from(cx := cx, a := b, b := b, v', Registers::undefine(r, [x], some), λ u => Act::setFlags(Act::undefined(u.flags, some)), goal, λ u => covers(Act::setFlags(Act::undefined(u.flags, some))(v'), scanned(e, u.flags)(v'), Refl(), Refl(), λ _ => ()), undefine(cx := cx, b := b, r, [x], some)(v'));
             have kept: From(cx, b, b, v', Sem::pure(()), goal) :=
                 picked(cx := cx, a := b, b := b, v', Sem::pure(()), λ _ => Act::pure(()), goal, λ _ => Undefined(flags = v'.flags, free = false), λ _ => covers(Act::pure(())(v'), scanned(e, v'.flags)(v'), Refl(), Refl(), λ _ => ()), pure(cx := cx, b := b, ())(v'));
-            let only := λ(u: Undefined, f: Flags) => Act::undefined(u.flags, [Flag::pf], Flags::only(Flag::zf, e, f));
+            let only := λ (u: Undefined, f: Flags) => Act::undefined(u.flags, [Flag::pf], Flags::only(Flag::zf, e, f));
             have cleared: From(cx, b, b, v', last, goal) :=
                 picked(cx := cx, a := b, b := b, v', last, λ u => Act::setFlags(only(u)), goal, λ u => Undefined(flags = only(u, v'.flags), free = false), λ u => covers(Act::setFlags(only(u))(v'), scanned(e, only(u, v'.flags))(v'), Refl(), Refl(), λ _ => ()), set_flags_twice(cx := cx, b := b, β := Unit, Registers::setOnlyFlag(Flag::zf, e), λ u => Act::undefined(u.flags, [Flag::pf]), Flags::only(Flag::zf, e), set_flags(cx := cx, b := b, Flags::only(Flag::zf, e)), Registers::undefine(r, [x], [Flag::pf]), undefine(cx := cx, b := b, r, [x], [Flag::pf]))(v'));
             have either: From(cx, b, b, v', Sem::unlessShown(Choice::scanKeepsFlags, last), goal) := shown(cx := cx, a := b, b := b, Choice::scanKeepsFlags, λ c => Sem::when(! c, last), goal, v', λ c => match c {
@@ -145,7 +145,7 @@ namespace Follows {
                 true => all,
                 false => either,
             });
-            let long := λ(u: Undefined) => Act::setFlags(first).bind(λ _ => goal(u));
+            let long := λ (u: Undefined) => Act::setFlags(first).bind(λ _ => goal(u));
             covered_from(cx := cx, a := b, b := b, v, Registers::setFlag(Flag::zf, e).bind(λ _ => rest), long, goal, λ u => covers(long(u)(v), goal(u)(v), Refl(), Refl(), λ _ => ()), step(cx := cx, a := b, b := b, c := b, Registers::setFlag(Flag::zf, e), λ _ => rest, Act::setFlags(first), λ _ u => goal(u), v, set_flags(cx := cx, b := b, first)(v), next))
         }
     }
@@ -159,9 +159,9 @@ namespace Follows {
         Follows(cx, false, false, Sem::whenShownIf(Choice::zeroScanClearsUpperHalf, c, ReadWrite::writeGpr(sz, dst, old)), λ u => if u.free && c { Act::writeGpr(sz, dst, old) } else { Act::pure(()) })
     {
         let write := ReadWrite::writeGpr(sz, dst, old);
-        let at := λ(free: Bool) => Undefined(flags = Undefined::some.flags, free = free);
+        let at := λ (free: Bool) => Undefined(flags = Undefined::some.flags, free = free);
         let does :=
-            λ(c: Bool) => λ(u: Undefined) => if u.free && c { Act::writeGpr(sz, dst, old) } else { Act::pure(()) };
+            λ (c: Bool) => λ (u: Undefined) => if u.free && c { Act::writeGpr(sz, dst, old) } else { Act::pure(()) };
         have not: (c: Bool) → Follows(cx, false, false, Sem::pure(()), does(c)) :=
             λ c v => picked(cx := cx, a := false, b := false, v, Sem::pure(()), λ _ => Act::pure(()), does(c), λ _ => at(false), λ _ => covers(Act::pure(())(v), does(c)(at(false))(v), Refl(), Refl(), λ met => met), pure(cx := cx, b := false, ())(v));
         match c {
@@ -179,9 +179,9 @@ namespace Follows {
     {
         let n := sz.bits();
         let clear :=
-            λ(old: Bits(n)) => Sem::whenShownIf(Choice::zeroScanClearsUpperHalf, beq(sz, Size::b32), ReadWrite::writeGpr(sz, dst, old));
+            λ (old: Bits(n)) => Sem::whenShownIf(Choice::zeroScanClearsUpperHalf, beq(sz, Size::b32), ReadWrite::writeGpr(sz, dst, old));
         let cleared :=
-            λ(old: Bits(n), u: Undefined) => if u.free && beq(sz, Size::b32) { Act::writeGpr(sz, dst, old) } else { Act::pure(()) };
+            λ (old: Bits(n), u: Undefined) => if u.free && beq(sz, Size::b32) { Act::writeGpr(sz, dst, old) } else { Act::pure(()) };
         match empty {
             true =>
                 then(cx := cx, a := false, b := false, c := false, ReadWrite::readGpr(sz, dst), clear, Act::readGpr(sz, dst), cleared, read_gpr(cx := cx, b := false, sz, dst), λ old => scan_clear(cx, sz, dst, beq(sz, Size::b32), old)),
@@ -201,11 +201,11 @@ namespace Follows {
         let sz := size.size();
         let n := sz.bits();
         let r := Half::pick(ChipResult::bsf, ChipResult::bsr, start);
-        let empty := λ(x: Bits(n)) => beq(x.toNat(), 0);
+        let empty := λ (x: Bits(n)) => beq(x.toNat(), 0);
         let does :=
-            λ(x: Bits(n), u: Undefined) => scanWrite(u.free, sz, dst, Half::firstSet(x, start), empty(x)).bind(λ _ => scanned(empty(x), u.flags));
-        let long := λ(u: Undefined) => Act::readRegMem(src).bind(λ x => does(x, u));
-        let goal := λ(u: Undefined) => Act::bitOps(u, BitOps::scan(start, size, dst, src));
+            λ (x: Bits(n), u: Undefined) => scanWrite(u.free, sz, dst, Half::firstSet(x, start), empty(x)).bind(λ _ => scanned(empty(x), u.flags));
+        let long := λ (u: Undefined) => Act::readRegMem(src).bind(λ x => does(x, u));
+        let goal := λ (u: Undefined) => Act::bitOps(u, BitOps::scan(start, size, dst, src));
         have h: Follows(cx, false, false, BitOps::scan(start, size, dst, src).run(), long) :=
             then(cx := cx, a := false, b := false, c := false, src.read(), λ x => BitOps::writeIndex(start, sz, dst, x).bind(λ _ => BitOps::setScanFlags(r, x)), Act::readRegMem(src), does, read_reg_mem(cx, src), λ x => then_two(cx := cx, a := false, b := false, c := false, BitOps::writeIndex(start, sz, dst, x), λ _ => BitOps::setScanFlags(r, x), λ free => scanWrite(free, sz, dst, Half::firstSet(x, start), empty(x)), λ _ own => scanned(empty(x), own), scan_write(cx, sz, dst, Half::firstSet(x, start), empty(x)), λ _ => scan_flags(cx := cx, b := false, r, x)));
         covered(

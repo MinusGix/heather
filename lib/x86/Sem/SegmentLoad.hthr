@@ -114,7 +114,7 @@ namespace SegmentLoad {
         let markByte: Sem(Bits(64)) := {
             let typeByte <- place(5, 1);
             <- Sem::when(split, BusLock::reportBusLock);
-            let old <- markDescriptor(typeByte, λ(b: Byte) => mark(known.splice(40, b)).slice(40, 8));
+            let old <- markDescriptor(typeByte, λ (b: Byte) => mark(known.splice(40, b)).slice(40, 8));
             Sem::pure(known.splice(40, old))
         };
         let checked :=

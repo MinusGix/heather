@@ -90,8 +90,8 @@ namespace Cached {
         held: Member<_>(w, tlb.lookup(r, la)),
     ): Usable(cpu, r, t, w, la) {
         have listed: Member<_>(w, List::filter(λ x => x.covers(r, la), [Walk::root(r), ..tlb])) :=
-            eq_subst_r(λ(b: Bool) => Member<_>(w, if b { List::filter(λ x => x.covers(r, la), [Walk::root(r), ..tlb]) } else { [] }), on, held);
-        let kept := Member::of_filter(λ(x: Walk) => x.covers(r, la), [Walk::root(r), ..tlb], listed);
+            eq_subst_r(λ (b: Bool) => Member<_>(w, if b { List::filter(λ x => x.covers(r, la), [Walk::root(r), ..tlb]) } else { [] }), on, held);
+        let kept := Member::of_filter(λ (x: Walk) => x.covers(r, la), [Walk::root(r), ..tlb], listed);
         Usable(leads = root_too(h, w, kept.fst, and_left(kept.snd)), covers = kept.snd)
     }
 
@@ -124,14 +124,14 @@ namespace Cached {
         let x := Walk::part(r, la, acc);
         λ w' held current => {
             let w :=
-                Member::of_map(λ(w: Walk) => if w.faultedBy(r, la, acc) { w with { failures = [x, ..w.failures.erase(x)] } } else { w }, tlb, held);
+                Member::of_map(λ (w: Walk) => if w.faultedBy(r, la, acc) { w with { failures = [x, ..w.failures.erase(x)] } } else { w }, tlb, held);
             have by_test: (b: Bool) → w' = (if b { w.from with { failures = [x, ..w.from.failures.erase(x)] } } else { w.from }) → Leads(cpu, r, t, w') := λ b is => match b {
                 true => {
-                    have still: w.from.current(r) := eq_subst_r(λ(w: Walk) => w.current(r), is, current);
+                    have still: w.from.current(r) := eq_subst_r(λ (w: Walk) => w.current(r), is, current);
                     eq_subst_l(Leads(cpu, r, t), is, Leads::noted(w.from, w.from.dropped, w.from.stale, [x, ..w.from.failures.erase(x)], h(w.from, w.held, still)))
                 },
                 false =>
-                    eq_subst_l(Leads(cpu, r, t), is, h(w.from, w.held, eq_subst_r(λ(w: Walk) => w.current(r), is, current))),
+                    eq_subst_l(Leads(cpu, r, t), is, h(w.from, w.held, eq_subst_r(λ (w: Walk) => w.current(r), is, current))),
             };
             by_test(w.from.faultedBy(r, la, acc), w.is)
         }

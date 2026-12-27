@@ -22,7 +22,7 @@ theorem eg_tree_move<Op, R>(
     e: i = j,
     h: EgTreeAt(g, w, x, i),
 ): EgTreeAt(g, w, x, j) {
-    J(λ(k: ℕ, p: i = k) => EgTreeAt(g, w, x, k), h, e)
+    J(λ (k: ℕ, p: i = k) => EgTreeAt(g, w, x, k), h, e)
 }
 
 theorem eg_affordable_hit<Op>(
@@ -31,7 +31,7 @@ theorem eg_affordable_hit<Op>(
     a: EgAffordable(t, i, n),
 ): x.cost <= n {
     let eq := lookup_some_injective(a.witness, x, Eq::trans(a.proof.fst, hit));
-    le_cast(a.witness.cost, x.cost, n, n, cong_fn(λ(y: EChoice<Op>) => y.cost, eq), Refl(), a.proof.snd)
+    le_cast(a.witness.cost, x.cost, n, n, cong_fn(λ (y: EChoice<Op>) => y.cost, eq), Refl(), a.proof.snd)
 }
 
 theorem eg_exact_minimum<Op, R>(
@@ -41,7 +41,7 @@ theorem eg_exact_minimum<Op, R>(
     i: ℕ, x: EChoice<Op>,
     hit: nat_map_get(t, g.find(i)) = Some(x),
 ): EgMinimum(g, w, i, x) {
-    (eg_tree_move(g, w, x, g.find(g.find(i)), g.find(i), canon(i), exact.witness(g.find(i), x, hit)), λ(y: EChoice<Op>, h: EgTreeAt(g, w, y, g.find(i))) => eg_affordable_hit(t, g.find(i), x, y.cost, hit, exact.optimal(i, y, h)))
+    (eg_tree_move(g, w, x, g.find(g.find(i)), g.find(i), canon(i), exact.witness(g.find(i), x, hit)), λ (y: EChoice<Op>, h: EgTreeAt(g, w, y, g.find(i))) => eg_affordable_hit(t, g.find(i), x, y.cost, hit, exact.optimal(i, y, h)))
 }
 
 theorem eg_minimum_unique_cost<Op, R>(

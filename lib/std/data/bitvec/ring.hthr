@@ -17,7 +17,7 @@ theorem word_rep_equal(
     q: WordRep(b, y),
     h: x = y,
 ): a = b {
-    BitVec::toNat_inj(a, b, nchain(p, nchain(nunder(λ(v: ℕ) => mod(v, pow(2, n)), h), nflip(q))))
+    BitVec::toNat_inj(a, b, nchain(p, nchain(nunder(λ (v: ℕ) => mod(v, pow(2, n)), h), nflip(q))))
 }
 
 theorem word_rep_mul(
@@ -25,7 +25,7 @@ theorem word_rep_mul(
     p: WordRep(a, x),
     q: WordRep(b, y),
 ): WordRep(a.mul(b), mul(x, y)) {
-    nchain(BitVec::toNat_ofNat_mod(n, mul(a.toNat(), b.toNat())), nchain(nunder(λ(v: ℕ) => mod(v, pow(2, n)), binary(mul, a.toNat(), mod(x, pow(2, n)), b.toNat(), mod(y, pow(2, n)), p, q)), nflip(mul_mod(x, y, pow(2, n), pow_two_pos(n)))))
+    nchain(BitVec::toNat_ofNat_mod(n, mul(a.toNat(), b.toNat())), nchain(nunder(λ (v: ℕ) => mod(v, pow(2, n)), binary(mul, a.toNat(), mod(x, pow(2, n)), b.toNat(), mod(y, pow(2, n)), p, q)), nflip(mul_mod(x, y, pow(2, n), pow_two_pos(n)))))
 }
 
 theorem word_rep_const(n, x: ℕ): WordRep(BitVec::ofNat(x, n := n), x) { BitVec::toNat_ofNat_mod(n, x) }
@@ -63,11 +63,11 @@ theorem word_rep_add(
     p: WordRep(a, x),
     q: WordRep(b, y),
 ): WordRep(a.add(b), x + y) {
-    nchain(BitVec::toNat_add_mod(a, b), nchain(nunder(λ(v: ℕ) => mod(v, pow(2, n)), binary(add, a.toNat(), mod(x, pow(2, n)), b.toNat(), mod(y, pow(2, n)), p, q)), nflip(add_mod(x, y, pow(2, n), pow_two_pos(n)))))
+    nchain(BitVec::toNat_add_mod(a, b), nchain(nunder(λ (v: ℕ) => mod(v, pow(2, n)), binary(add, a.toNat(), mod(x, pow(2, n)), b.toNat(), mod(y, pow(2, n)), p, q)), nflip(add_mod(x, y, pow(2, n), pow_two_pos(n)))))
 }
 
 theorem word_sub_add(a, b, p: ℕ, pos: 0 < p, h: b < p, l: a < p): mod(mod(bv_diff(a, p, b), p) + b, p) = a {
-    nchain(mod_add_mod(bv_diff(a, p, b), b, p, pos), nchain(nunder(λ(v: ℕ) => mod(v, p), sub_add_cancel(b, a + p, le_trans(b, p, a + p, le_of_lt(b, p, h), le_add_r(a, p)))), nchain(bv_reduce_one(a, p, pos), mod_of_lt(a, p, l))))
+    nchain(mod_add_mod(bv_diff(a, p, b), b, p, pos), nchain(nunder(λ (v: ℕ) => mod(v, p), sub_add_cancel(b, a + p, le_trans(b, p, a + p, le_of_lt(b, p, h), le_add_r(a, p)))), nchain(bv_reduce_one(a, p, pos), mod_of_lt(a, p, l))))
 }
 
 namespace BitVec {
@@ -86,7 +86,7 @@ namespace BitVec {
     theorem add_zero({ n: ℕ }, a: BitVec(n)): a.add(ofNat(0)) = a { add_comm(a, ofNat(0)).trans(zero_add(a)) }
 
     theorem sub_add_cancel({ n: ℕ }, a, b: BitVec(n)): a.sub(b).add(b) = a {
-        toNat_inj(a.sub(b).add(b), a, nchain(toNat_add_mod(a.sub(b), b), nchain(nunder(λ(v: ℕ) => mod(v + b.toNat(), bv_limit(n)), toNat_sub_mod(a, b)), word_sub_add(a.toNat(), b.toNat(), bv_limit(n), pow_two_pos(n), toNat_lt_pow(b), toNat_lt_pow(a)))))
+        toNat_inj(a.sub(b).add(b), a, nchain(toNat_add_mod(a.sub(b), b), nchain(nunder(λ (v: ℕ) => mod(v + b.toNat(), bv_limit(n)), toNat_sub_mod(a, b)), word_sub_add(a.toNat(), b.toNat(), bv_limit(n), pow_two_pos(n), toNat_lt_pow(b), toNat_lt_pow(a)))))
     }
 
     theorem neg_add({ n: ℕ }, a: BitVec(n)): a.neg().add(a) = ofNat(0) {
@@ -96,11 +96,11 @@ namespace BitVec {
     theorem add_neg({ n: ℕ }, a: BitVec(n)): a.add(a.neg()) = ofNat(0) { add_comm(a, a.neg()).trans(neg_add(a)) }
 
     theorem add_add_neg({ n: ℕ }, a, b: BitVec(n)): a.add(b).add(b.neg()) = a {
-        add_assoc(a, b, b.neg()).trans(map_eq(λ(x: BitVec(n)) => a.add(x), b.add(b.neg()), ofNat(0), add_neg(b)).trans(add_zero(a)))
+        add_assoc(a, b, b.neg()).trans(map_eq(λ (x: BitVec(n)) => a.add(x), b.add(b.neg()), ofNat(0), add_neg(b)).trans(add_zero(a)))
     }
 
     theorem sub_eq_add_neg({ n: ℕ }, a, b: BitVec(n)): a.sub(b) = a.add(b.neg()) {
-        add_add_neg(a.sub(b), b).symm.trans(map_eq(λ(x: BitVec(n)) => x.add(b.neg()), a.sub(b).add(b), a, sub_add_cancel(a, b)))
+        add_add_neg(a.sub(b), b).symm.trans(map_eq(λ (x: BitVec(n)) => x.add(b.neg()), a.sub(b).add(b), a, sub_add_cancel(a, b)))
     }
 
     theorem add_sub_cancel({ n: ℕ }, a, b: BitVec(n)): a.add(b).sub(b) = a {
@@ -130,7 +130,7 @@ namespace BitVec {
     }
 
     theorem ofNat_succ(n, k: ℕ): ofNat(Succ(k), n := n) = add(ofNat(k), ofNat(1)) {
-        map_eq(λ(j: ℕ) => ofNat(j, n := n), Succ(k), k + 1, word_succ_eq(k)).trans(ofNat_add(n, k, 1))
+        map_eq(λ (j: ℕ) => ofNat(j, n := n), Succ(k), k + 1, word_succ_eq(k)).trans(ofNat_add(n, k, 1))
     }
 
     inst fn comm_ring(implicit n: ℕ) → CommRing<BitVec(n)> {
@@ -167,7 +167,7 @@ namespace BitVec {
     inst fn add_group(implicit n: ℕ) → Group<BitVec(n)>(word_add(n)) {
         let m :=
             identity_monoid(word_add(n), ofNat(0), λ a b c => add_assoc(a, b, c), λ a => zero_add(a), λ a => add_zero(a));
-        Group::mk(GroupRel::mk(m.laws, λ a => a.neg(), λ a => neg_add(a), λ a => add_neg(a), λ a b h => map_eq(λ(x: BitVec(n)) => x.neg(), a, b, h)))
+        Group::mk(GroupRel::mk(m.laws, λ a => a.neg(), λ a => neg_add(a), λ a => add_neg(a), λ a b h => map_eq(λ (x: BitVec(n)) => x.neg(), a, b, h)))
     }
 }
 
@@ -196,15 +196,15 @@ namespace BitVec {
         let q :=
             word_rep_add(word_rep(x.complement()), p, n := n, a := x.complement(), b := y, x := x.complement().toNat(), y := x.toNat() + 1);
         let r :=
-            nchain(q, nchain(nunder(λ(a: ℕ) => mod(a, bv_limit(n)), complement_toNat_add(n, x)), mod_self(bv_limit(n), pow_two_pos(n))));
+            nchain(q, nchain(nunder(λ (a: ℕ) => mod(a, bv_limit(n)), complement_toNat_add(n, x)), mod_self(bv_limit(n), pow_two_pos(n))));
         eq_neg_of_add(x.complement(), y, toNat_inj(x.complement().add(y), ofNat(0), nchain(r, nflip(toNat_ofNat(n, 0, pow_two_pos(n))))))
     }
 
     theorem ofInt_negSucc(n, k: ℕ): ofInt(NegSucc(k), n := n) = complement(ofNat(k)) {
         let x := ofNat(k, n := n);
         let y := x.add(ofNat(1));
-        let h := map_eq(λ(j: ℕ) => ofNat(j, n := n), Succ(k), k + 1, word_succ_eq(k)).trans(ofNat_add(n, k, 1));
-        map_eq(λ(w: BitVec(n)) => w.neg(), ofNat(Succ(k)), y, h).trans(complement_eq_neg(x).symm)
+        let h := map_eq(λ (j: ℕ) => ofNat(j, n := n), Succ(k), k + 1, word_succ_eq(k)).trans(ofNat_add(n, k, 1));
+        map_eq(λ (w: BitVec(n)) => w.neg(), ofNat(Succ(k)), y, h).trans(complement_eq_neg(x).symm)
     }
 }
 
@@ -239,7 +239,7 @@ namespace BitVec {
         let x := ofInt(int_neg(a), n := n);
         let y := ofInt(a, n := n);
         let z := iadd(int_neg(a), a);
-        eq_neg_of_add(x, y, Eq::trans(ofInt_add(n, int_neg(a), a), map_eq(λ(v: Int) => ofInt(v, n := n), z, OfNat(0), neg_add_self(a))))
+        eq_neg_of_add(x, y, Eq::trans(ofInt_add(n, int_neg(a), a), map_eq(λ (v: Int) => ofInt(v, n := n), z, OfNat(0), neg_add_self(a))))
     }
 
     theorem ofInt_sub(n: ℕ, a, b: Int): ofInt(isub(a, b), n := n) = sub(ofInt(a), ofInt(b)) {
@@ -253,14 +253,14 @@ namespace BitVec {
     theorem truncate_zero(n, extra: ℕ): truncate(n, extra, zero) = zero {
         match n {
             0 => Refl(),
-            k + 1 with (ih) => map_eq(λ(v: BitVec(k)) => BCons(k, false, v), truncate(k, extra, zero), zero, ih),
+            k + 1 with (ih) => map_eq(λ (v: BitVec(k)) => BCons(k, false, v), truncate(k, extra, zero), zero, ih),
         }
     }
 
     theorem truncate_neg(n, extra: ℕ, x: BitVec(n + extra)): truncate(n, extra, x.neg()) = truncate(n, extra, x).neg() {
         let y := truncate(n, extra, x);
         let z := truncate(n, extra, zero);
-        truncate_sub(n, extra, zero, x).trans(map_eq(λ(w: BitVec(n)) => w.sub(y), z, zero, truncate_zero(n, extra)))
+        truncate_sub(n, extra, zero, x).trans(map_eq(λ (w: BitVec(n)) => w.sub(y), z, zero, truncate_zero(n, extra)))
     }
 }
 

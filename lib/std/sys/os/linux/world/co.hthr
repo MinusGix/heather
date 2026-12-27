@@ -115,12 +115,12 @@ theorem Io::replay_run<R>(
     t: ITree<R>(Events::linux()), io: Io, out: Trace<Mutated<Io, R>>(Events::none()), tr: Trace<R>(Events::linux()),
 ): IsTrace(Events::linux(), t, tr) → Io::outputs(tr, io, out) → IsTrace(Events::none(), Io::read_tree(t, io), out) {
     match t generalizing (io, tr) {
-        Ret(r) => λ(h: RetTrace<R>(Events::linux(), r, tr)) run => match h {
+        Ret(r) => λ (h: RetTrace<R>(Events::linux(), r, tr)) run => match h {
             Stopped(e) => Stopped(tree_subst(e, λ x _ => Io::outputs(x, io, out), run)),
             TraceReturned(e) => tree_subst(e, λ x _ => Io::outputs(x, io, out), run),
         },
         Tau(_) with (ih) => ih(io, tr),
-        Vis(c, k) with (ih) => λ(h: VisTrace<R>(Events::linux(), c, tr, λ a x => IsTrace(Events::linux(), k(a), x))) run => match h {
+        Vis(c, k) with (ih) => λ (h: VisTrace<R>(Events::linux(), c, tr, λ a x => IsTrace(Events::linux(), k(a), x))) run => match h {
             Prefix(e) =>
                 tree_subst(tree_flip::<Trace<Mutated<Io, R>>(Events::none())>(tree_subst(e, λ x _ => Io::outputs(x, io, out), run)), λ x _ => IsTrace(Events::none(), Io::read_tree<R>(Vis(c, k), io), x), IsTrace::nil(Events::none(), Io::read_tree<R>(Vis(c, k), io))),
             TracePending(e) => false_elim(tree_subst(e, λ x _ => Io::outputs(x, io, out), run)),
@@ -171,8 +171,9 @@ theorem Io::read_same<R>(
     e: ITree::Same(Events::linux(), t, u),
 ): Io::read_tree(t, io) = Io::read_tree(u, io) {
     match t generalizing (u, io, e) {
-        Ret(r) => tree_cong(λ(v: ITree<R>(Events::linux())) => Io::read_tree(v, io), Ret(r), u, tree_sym(u, Ret(r), e)),
-        Cut => tree_cong(λ(v: ITree<R>(Events::linux())) => Io::read_tree(v, io), Cut, u, tree_sym(u, Cut, e)),
+        Ret(r) =>
+            tree_cong(λ (v: ITree<R>(Events::linux())) => Io::read_tree(v, io), Ret(r), u, tree_sym(u, Ret(r), e)),
+        Cut => tree_cong(λ (v: ITree<R>(Events::linux())) => Io::read_tree(v, io), Cut, u, tree_sym(u, Cut, e)),
         Tau(s) with (ih) => {
             let p: SameTau<R>(Events::linux(), u, λ v => ITree::Same(Events::linux(), s, v)) := e;
             tree_subst(tree_flip(p.at), λ v _ => Io::read_tree<R>(Tau(s), io) = Io::read_tree(v, io), tree_cong::<ITree<Mutated<Io, R>>(Events::none()), ITree<Mutated<Io, R>>(Events::none())>(λ w => Tau(w), Io::read_tree(s, io), Io::read_tree(p.t, io), ih(p.t, io, p.sub)))
@@ -392,7 +393,7 @@ fn Io::pass_layer<A, B>(
     io: Io,
     o: Obs<body(p.arg).State, ITreeStep<A, B>>(Events::linux()),
 ) → Obs<Io::pass_reading(body(p.arg), io).State, ITreeStep<Mutated<Io, A>, Mutated<Io, B>>>(Events::none()) {
-    Obs::bind(Events::none(), Io::against_co_obs(Obs::map(Events::linux(), o, λ s => @CoPosition::mk(body(p.arg).State, ITreeStep<A, B>, Events::linux(), s, p.pos.machine.next)), io), Io::against_co(body(p.arg), io).clock.next, λ(m: Mutated<Io, ITreeStep<A, B>>) => CRet(Events::none(), Io::shift(m)))
+    Obs::bind(Events::none(), Io::against_co_obs(Obs::map(Events::linux(), o, λ s => @CoPosition::mk(body(p.arg).State, ITreeStep<A, B>, Events::linux(), s, p.pos.machine.next)), io), Io::against_co(body(p.arg), io).clock.next, λ (m: Mutated<Io, ITreeStep<A, B>>) => CRet(Events::none(), Io::shift(m)))
 }
 
 theorem Io::loop_layer<A, B>(
@@ -542,8 +543,8 @@ theorem Io::sync_refines<S, X>(
 {
     match n generalizing (s) {
         0 =>
-            λ(h: CutTrace<X>(Events::none(), tr)) => @Converges::mk(X, Events::none(), CoTree::program(Events::none(), r(s)).at, tr, 0, h),
-        m + 1 with (ih) => λ(h: IsTrace(Events::none(), CoTree::approx(Events::none(), Succ(m), l(s)), tr)) => match step(s) {
+            λ (h: CutTrace<X>(Events::none(), tr)) => @Converges::mk(X, Events::none(), CoTree::program(Events::none(), r(s)).at, tr, 0, h),
+        m + 1 with (ih) => λ (h: IsTrace(Events::none(), CoTree::approx(Events::none(), Succ(m), l(s)), tr)) => match step(s) {
             IoFinish(e) => e.forward(tr, Converges::mk(Succ(m), h)),
             IoAgain(q, a, b) => {
                 let c := ih(q, tree_subst(a(m), λ v _ => IsTrace(Events::none(), v, tr), h));

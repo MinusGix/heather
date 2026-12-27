@@ -4,7 +4,7 @@
 import self::session_sound;
 
 fn eg_full_prices<Op, R>(s: ESession<Op, R>) → EPrices<Op, R> {
-    EPrices::mk<Op, R>(eg_session_extract(s), λ(b: EGraph<Op, R>, i: ℕ) => eg_extract(b, s.weight, i))
+    EPrices::mk<Op, R>(eg_session_extract(s), λ (b: EGraph<Op, R>, i: ℕ) => eg_extract(b, s.weight, i))
 }
 
 fn eg_verified_advance<Op, R>(s: ESession<Op, R>, pick: Option<EWinner<Op, R>>) → ESession<Op, R> {

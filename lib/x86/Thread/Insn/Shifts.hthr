@@ -71,7 +71,7 @@ namespace Follows {
     theorem loose(cx: Running, { b: Bool }, n, k: ℕ, op: ShiftOp):
         Follows(cx, b, b, ShiftOp::loose(n, k, op), λ u => Act::pure(Act::loose(u, n, k, op)))
     {
-        let goal := λ(op: ShiftOp, u: Undefined) => Act::pure(Act::loose(u, n, k, op));
+        let goal := λ (op: ShiftOp, u: Undefined) => Act::pure(Act::loose(u, n, k, op));
         have value: (op: ShiftOp, v: View, c, free: Bool) → c = Act::loose(freed(free), n, k, op) → From(cx, b, b, v, Sem::pure(c), goal(op)) :=
             λ op v c free e => picked(cx := cx, a := b, b := b, v, Sem::pure(c), λ _ => Act::pure(c), goal(op), λ _ => freed(free), λ _ => covers(Act::pure(c)(v), goal(op, freed(free))(v), e, Refl(), λ met => met), pure(cx := cx, b := b, c)(v));
         have long: (op: ShiftOp, v: View) → ((free: Bool) → (ble(n, k) && free) = Act::loose(freed(free), n, k, op)) → From(cx, b, b, v, Sem::quirk(Quirk::longShiftFreesCarry).bind(λ q => Sem::pure(ble(n, k) && q)), goal(op)) :=
@@ -98,11 +98,11 @@ namespace Follows {
     {
         let code :=
             ShiftOp::loose(sz.bits(), k, op).bind(λ l => FlagEffect::write(shiftChange(sz, op, k, direct, a, x, l), e));
-        let first := λ(free: Bool) => Act::pure(Act::loose(freed(free), sz.bits(), k, op));
-        let next := λ(l: Bool, own: Flags) => Act::effect(own, shiftChange(sz, op, k, direct, a, x, l), e);
-        let long := λ(u: Undefined) => first(u.free).bind(λ l => next(l, u.flags));
+        let first := λ (free: Bool) => Act::pure(Act::loose(freed(free), sz.bits(), k, op));
+        let next := λ (l: Bool, own: Flags) => Act::effect(own, shiftChange(sz, op, k, direct, a, x, l), e);
+        let long := λ (u: Undefined) => first(u.free).bind(λ l => next(l, u.flags));
         let goal :=
-            λ(u: Undefined) => Act::effect(u.flags, shiftChange(sz, op, k, direct, a, x, Act::loose(u, sz.bits(), k, op)), e);
+            λ (u: Undefined) => Act::effect(u.flags, shiftChange(sz, op, k, direct, a, x, Act::loose(u, sz.bits(), k, op)), e);
         covered(cx := cx, a := b, b := b, code, long, goal, λ u v => covers(long(u)(v), goal(u)(v), Refl(), Refl(), λ met => met), then_two(cx := cx, a := b, b := b, c := b, ShiftOp::loose(sz.bits(), k, op), λ l => FlagEffect::write(shiftChange(sz, op, k, direct, a, x, l), e), first, next, loose(cx, b := b, sz.bits(), k, op), λ l => effect(cx := cx, b := b, shiftChange(sz, op, k, direct, a, x, l), e)))
     }
 
@@ -119,12 +119,12 @@ namespace Follows {
         cx: Running, op: ShiftOp, sz: Size, d: RegMem(sz), c: ShiftCount, e: FlagEffect, k: ℕ, v: View,
         keeps: (u: Undefined) → Persists(cx, shiftDoes(op, sz, d, c, e, k, u)(v).view.flags),
     ): From(cx, false, true, v, shiftBody(op, sz, d, c, e, k), shiftDoes(op, sz, d, c, e, k)) {
-        let f := λ(k: ℕ, a: Bits(sz.bits())) => ShiftOp::apply(a, k, op);
+        let f := λ (k: ℕ, a: Bits(sz.bits())) => ShiftOp::apply(a, k, op);
         let direct := c.isDirect(Ndd::inPlace(d));
         let flags :=
-            λ(k: ℕ, a, x: Bits(sz.bits())) => ShiftOp::loose(sz.bits(), k, op).bind(λ l => FlagEffect::write(shiftChange(sz, op, k, direct, a, x, l), e));
+            λ (k: ℕ, a, x: Bits(sz.bits())) => ShiftOp::loose(sz.bits(), k, op).bind(λ l => FlagEffect::write(shiftChange(sz, op, k, direct, a, x, l), e));
         let g :=
-            λ(k: ℕ, u: Undefined, a: Bits(sz.bits())) => Act::effected(u.flags, shiftChange(sz, op, k, direct, a, f(k, a), Act::loose(u, sz.bits(), k, op)), e);
+            λ (k: ℕ, u: Undefined, a: Bits(sz.bits())) => Act::effected(u.flags, shiftChange(sz, op, k, direct, a, f(k, a), Act::loose(u, sz.bits(), k, op)), e);
         shift_with_flags(cx, d, c, k, f, shift_none(sz, op), flags, g, λ b a => shift_flags(cx, b := b, sz, op, k, direct, a, f(k, a), e), v, keeps)
     }
 
@@ -134,10 +134,10 @@ namespace Follows {
     ):
         From(cx, false, true, v, Shift::shift(op, sz, Ndd::inPlace(d), c, e).run(), λ u => Act::shift(u, Shift::shift(op, sz, Ndd::inPlace(d), c, e)))
     {
-        let mask := λ(x: Bits(8)) => x.field(0, Scalar::countBits(sz));
+        let mask := λ (x: Bits(8)) => x.field(0, Scalar::countBits(sz));
         let masked := Act::count(c).bind(λ x => Act::pure(mask(x)));
-        let long := λ(u: Undefined) => masked.bind(λ k => shiftDoes(op, sz, d, c, e, k, u));
-        let goal := λ(u: Undefined) => Act::shift(u, Shift::shift(op, sz, Ndd::inPlace(d), c, e));
+        let long := λ (u: Undefined) => masked.bind(λ k => shiftDoes(op, sz, d, c, e, k, u));
+        let goal := λ (u: Undefined) => Act::shift(u, Shift::shift(op, sz, Ndd::inPlace(d), c, e));
         let k := masked(v).value;
         let v' := masked(v).view;
         have first: From(cx, false, false, v, c.masked(sz), λ _ => masked) :=
@@ -163,7 +163,7 @@ namespace Follows {
     {
         let sz := size.size();
         let value :=
-            λ(c: Bits(64), x: Bits(sz.bits())) => ShiftOp::apply(x, c.field(0, Scalar::countBits(sz)), plain.op());
+            λ (c: Bits(64), x: Bits(sz.bits())) => ShiftOp::apply(x, c.field(0, Scalar::countBits(sz)), plain.op());
         then(cx := cx, a := false, b := false, c := false, Registers::gpr(c), λ c => src.read().bind(λ x => ReadWrite::writeGpr(sz, dst, value(c, x))), Act::gpr(c), λ c _ => Act::readRegMem(src).bind(λ x => Act::writeGpr(sz, dst, value(c, x))), gpr(cx := cx, b := false, c), λ c => then(cx := cx, a := false, b := false, c := false, src.read(), λ x => ReadWrite::writeGpr(sz, dst, value(c, x)), Act::readRegMem(src), λ x _ => Act::writeGpr(sz, dst, value(c, x)), read_reg_mem(cx, src), λ x => write_gpr(cx := cx, b := false, sz, dst, value(c, x))))
     }
 
@@ -171,7 +171,7 @@ namespace Follows {
         Follows(cx, false, false, Shift::rorx(size, dst, src, c).run(), λ u => Act::shift(u, Shift::rorx(size, dst, src, c)))
     {
         let sz := size.size();
-        let value := λ(x: Bits(sz.bits())) => ShiftOp::apply(x, c.toNat(), ShiftOp::ror);
+        let value := λ (x: Bits(sz.bits())) => ShiftOp::apply(x, c.toNat(), ShiftOp::ror);
         then(cx := cx, a := false, b := false, c := false, src.read(), λ x => ReadWrite::writeGpr(sz, dst, value(x)), Act::readRegMem(src), λ x _ => Act::writeGpr(sz, dst, value(x)), read_reg_mem(cx, src), λ x => write_gpr(cx := cx, b := false, sz, dst, value(x)))
     }
 

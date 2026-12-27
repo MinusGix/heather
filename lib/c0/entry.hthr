@@ -132,7 +132,7 @@ class CheckedDecode<C> extends Decode<C> as decoder {
 }
 
 fn decodeId → CheckedDecode<ℕ> {
-    @CheckedDecode::mk(ℕ, Decode::mk(k0_decode_arena_node(3, idNodes)), λ(root: ℕ) => root < 3)
+    @CheckedDecode::mk(ℕ, Decode::mk(k0_decode_arena_node(3, idNodes)), λ (root: ℕ) => root < 3)
 }
 
 fn readChecked<C>(d: CheckedDecode<C>, root: C, h: d.valid(root)) → Option<K0Expr> { d.read(root) }

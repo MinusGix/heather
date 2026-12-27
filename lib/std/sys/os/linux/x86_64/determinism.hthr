@@ -4,24 +4,24 @@ import self::sim;
 // Requests are not compared; they are what is proved equal.
 fn SameAnswer(c: LinuxCmd<ℕ>) → c.Resp() → (d: LinuxCmd<ℕ>) → d.Resp() → Sort {
     match c {
-        ReadCmd(_, _) => λ(result: ReadResult) d => match d {
-            ReadCmd(_, _) => λ(other: ReadResult) => result = other,
+        ReadCmd(_, _) => λ (result: ReadResult) d => match d {
+            ReadCmd(_, _) => λ (other: ReadResult) => result = other,
             _ => λ _ => Empty,
         },
-        WriteCmd(_, _) => λ(result: WriteResult) d => match d {
-            WriteCmd(_, _) => λ(other: WriteResult) => result = other,
+        WriteCmd(_, _) => λ (result: WriteResult) d => match d {
+            WriteCmd(_, _) => λ (other: WriteResult) => result = other,
             _ => λ _ => Empty,
         },
-        OpenCmd(_) => λ(result: OpenResult) d => match d {
-            OpenCmd(_) => λ(other: OpenResult) => result = other,
+        OpenCmd(_) => λ (result: OpenResult) d => match d {
+            OpenCmd(_) => λ (other: OpenResult) => result = other,
             _ => λ _ => Empty,
         },
-        CloseCmd(_) => λ(result: CloseResult) d => match d {
-            CloseCmd(_) => λ(other: CloseResult) => result = other,
+        CloseCmd(_) => λ (result: CloseResult) d => match d {
+            CloseCmd(_) => λ (other: CloseResult) => result = other,
             _ => λ _ => Empty,
         },
-        StatCmd(_) => λ(result: StatResult) d => match d {
-            StatCmd(_) => λ(other: StatResult) => result = other,
+        StatCmd(_) => λ (result: StatResult) d => match d {
+            StatCmd(_) => λ (other: StatResult) => result = other,
             _ => λ _ => Empty,
         },
     }

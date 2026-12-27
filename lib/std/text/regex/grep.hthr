@@ -41,8 +41,8 @@ theorem count_lines_is<S>(
 ): count_lines(t.class, t.next, start, xs, n, fits).toNat() = d.wanted(xs.take(n.toNat())).len() {
     rw(count_lines);
     apply Loop::repeat_rule(count_lines::loop(t.class, t.next, start, xs, n, fits), Refl(),
-        λ(p: (from: u64, count: u64)) => p.from.toNat() <= n.toNat() ∧ p.count.toNat() <= p.from.toNat() ∧ p.count.toNat() + d.wanted(xs.window(p.from.toNat(), n.toNat())).len() = d.wanted(xs.take(n.toNat())).len(),
-        λ(p: (from: u64, count: u64)) => p.count.toNat() = d.wanted(xs.take(n.toNat())).len());
+        λ (p: (from: u64, count: u64)) => p.from.toNat() <= n.toNat() ∧ p.count.toNat() <= p.from.toNat() ∧ p.count.toNat() + d.wanted(xs.window(p.from.toNat(), n.toNat())).len() = d.wanted(xs.take(n.toNat())).len(),
+        λ (p: (from: u64, count: u64)) => p.count.toNat() = d.wanted(xs.take(n.toNat())).len());
     ?start := ⟨by omega, by omega, cong_fn(λ text => d.wanted(text).len(), window_from_start(xs, n.toNat()))⟩;
     ?keeps := λ p more so_far => {
         have ⟨inside, few, total⟩ := so_far;

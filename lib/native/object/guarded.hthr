@@ -66,10 +66,10 @@ namespace Native {
     fn separate_of(name: ℕ, f: Routine) → Routine { guard_of(name, raw(guard_words(f))) }
 
     fn separate_guard(f: Routine, name: Option<ℕ>) → Option<Routine> {
-        map_option(λ(name: ℕ) => separate_of(name, f))(name)
+        map_option(λ (name: ℕ) => separate_of(name, f))(name)
     }
 
-    fn asking_guard(e: Export) → Option<Routine> { map_option(λ(name: ℕ) => guard_of(name, e.f))(e.asks) }
+    fn asking_guard(e: Export) → Option<Routine> { map_option(λ (name: ℕ) => guard_of(name, e.f))(e.asks) }
 
     fn guard_part({ A: Sort }, { f: A }, { n: NativeCode(A, f) }, g: GuardCode(A, f, n)) → Part {
         Part::mk(guard_of(g.name, n.routine), g.code)
@@ -220,7 +220,7 @@ namespace Native {
             Some(made) => same_line(made)(file),
         }) = true → made = Some(file)) := λ made => match made {
             None => λ no => impossible_ft(no),
-            Some(made) => λ h => map_eq(λ(xs: List<u8>) => Some(xs), _, _, same_line_right(made)(file, h)),
+            Some(made) => λ h => map_eq(λ (xs: List<u8>) => Some(xs), _, _, same_line_right(made)(file, h)),
         };
         FileMade::mk(FileFits::mk(rules, all_made, a.fst, doors.fst), b.fst, written(_, b.snd))
     }
@@ -235,7 +235,7 @@ namespace Native {
         FileThere::mk(file_answers(own, base, all, ok, there), λ f c found => {
             let x := found_is(all, f, c, found);
             let at_ := placed_at(own, base, all, ok, there, _, x.x, x.is_);
-            low_at(_, _, map_eq(λ(p: Part) => after_bytes(base, file_layout(all).start(p.f)), _, _, x.part.symm), low_first(own, _, _, at_.there))
+            low_at(_, _, map_eq(λ (p: Part) => after_bytes(base, file_layout(all).start(p.f)), _, _, x.part.symm), low_first(own, _, _, at_.there))
         })
     }
 
@@ -283,7 +283,7 @@ namespace Native {
     theorem both_sums_same(a, b, c, d: ℕ, h: a = c, g: b = d): a + b = c + d { by omega }
 
     theorem export_size(o: Layout, e: Export, at_: ℕ): bytes_of_lines(e.lines(o, at_)).len() = e.size() {
-        map_eq(λ(xs: List<u8>) => xs.len(), _, _, bytes_append(_, _)).trans(len_append(_, _).trans(both_sums_same(_, _, _, _, lines_size(o, _, _, _), lines_size(o, _, _, _))))
+        map_eq(λ (xs: List<u8>) => xs.len(), _, _, bytes_append(_, _)).trans(len_append(_, _).trans(both_sums_same(_, _, _, _, lines_size(o, _, _, _), lines_size(o, _, _, _))))
     }
 
     // The code after `n` bytes, when those are `xs`.
@@ -292,7 +292,7 @@ namespace Native {
         size: xs.len() = n,
         h: Elf::Loaded(own, after_bytes(base, at_).add(BitVec::ofNat(xs.len())), ys),
     ): Elf::Loaded(own, after_bytes(base, at_ + n), ys) {
-        eq_subst_r(λ(a: Linear) => Elf::Loaded(own, a, ys), after_two(base, at_, xs.len()).trans(map_eq(λ(n: ℕ) => after_bytes(base, at_ + n), _, _, size)), h)
+        eq_subst_r(λ (a: Linear) => Elf::Loaded(own, a, ys), after_two(base, at_, xs.len()).trans(map_eq(λ (n: ℕ) => after_bytes(base, at_ + n), _, _, size)), h)
     }
 
     theorem export_there(own: Rights, base: Linear, all: Contents, es: List<Export>):
@@ -315,8 +315,8 @@ namespace Native {
                     0 => {
                         let enc := encoded_parts(_, _, ok.fst);
                         let parts :=
-                            Elf::loaded_parts(own, _, bytes_of_lines(lines_with(o, separate_guard(d.f, d.separate), at_, d.then(o, at_))), bytes_of_lines(lines_with(o, asking_guard(d), at_ + size_with(separate_guard(d.f, d.separate)), o.start(d.f))), eq_subst_r(λ(xs: List<u8>) => Elf::Loaded(own, after_bytes(base, at_), xs), bytes_append(_, _), two.fst));
-                        ⟨at_, eq_subst_r(λ(e: Export) => ExportThere(own, base, all, e, at_, functions_from(all, [d, ..es])(at_)), some_same(_, _, is_), ExportThere::mk(With::mk(enc.fst, parts.fst), With::mk(enc.snd, after_first(own, base, at_, _, _, _, lines_size(o, separate_guard(d.f, d.separate), at_, d.then(o, at_)), parts.snd)), Inl(Refl())))⟩
+                            Elf::loaded_parts(own, _, bytes_of_lines(lines_with(o, separate_guard(d.f, d.separate), at_, d.then(o, at_))), bytes_of_lines(lines_with(o, asking_guard(d), at_ + size_with(separate_guard(d.f, d.separate)), o.start(d.f))), eq_subst_r(λ (xs: List<u8>) => Elf::Loaded(own, after_bytes(base, at_), xs), bytes_append(_, _), two.fst));
+                        ⟨at_, eq_subst_r(λ (e: Export) => ExportThere(own, base, all, e, at_, functions_from(all, [d, ..es])(at_)), some_same(_, _, is_), ExportThere::mk(With::mk(enc.fst, parts.fst), With::mk(enc.snd, after_first(own, base, at_, _, _, _, lines_size(o, separate_guard(d.f, d.separate), at_, d.then(o, at_)), parts.snd)), Inl(Refl())))⟩
                     },
                     i + 1 => {
                         let found :=
@@ -399,7 +399,7 @@ namespace Native {
 
     theorem stack_given(k, over: ℕ, h: (k = 0) × (over = 0) ∨ over = Succ(k)): all_given(over, places_from(k)(16)) {
         match h {
-            Inl(h) => eq_subst_l(λ(k: ℕ) => all_given(over, places_from(k)(16)), h.fst, Refl()),
+            Inl(h) => eq_subst_l(λ (k: ℕ) => all_given(over, places_from(k)(16)), h.fst, Refl()),
             Inr(h) => given_from(over, k)(1, no_more_than(_, _, h)),
         }
     }
@@ -407,7 +407,7 @@ namespace Native {
     theorem guard_regs(words: ℕ): of_regs(looking(words, [[Ty::bit]])) {
         let k := sub(words, 6);
         let over := way(leb(words, 6), 0, sub(words, 5));
-        let reg := λ(p: ℕ) (h: is_reg(p)) => reg_in(over, p, h);
+        let reg := λ (p: ℕ) (h: is_reg(p)) => reg_in(over, p, h);
         have stack: all_given(over, places_from(over)(15)) := given_from(over, over)(0, whole_run(over));
         have args: all_given(over, looking(words, [[Ty::bit]]).args) :=
             both_hold(_, _, reg(4, Refl()), both_hold(_, _, reg(3, Refl()), both_hold(_, _, reg(2, Refl()), both_hold(_, _, reg(1, Refl()), both_hold(_, _, reg(5, Refl()), both_hold(_, _, reg(6, Refl()), stack_given(k, over, over_is(words))))))));
@@ -427,9 +427,10 @@ namespace Native {
             k + 1 with (ih) => λ m i small => match bool_dec(same(m, m + i)) {
                 Inl(yes) => way_true(_, _, _, yes),
                 Inr(no) => way_false(_, _, _, no).trans(match i {
-                    0 => impossible_tf(eq_subst_l(λ(p: ℕ) => same(m, p), first_of_all(m), same_self(m)).symm.trans(no)),
+                    0 =>
+                        impossible_tf(eq_subst_l(λ (p: ℕ) => same(m, p), first_of_all(m), same_self(m)).symm.trans(no)),
                     i + 1 =>
-                        eq_subst_l(λ(p: ℕ) => within(p, places_from(k)(Succ(m))), step_over(m, i), ih(Succ(m), i, below_pred(i, k, small))),
+                        eq_subst_l(λ (p: ℕ) => within(p, places_from(k)(Succ(m))), step_over(m, i), ih(Succ(m), i, below_pred(i, k, small))),
                 }),
             },
         }
@@ -447,7 +448,7 @@ namespace Native {
         match k {
             0 => λ _ => Refl(),
             k + 1 with (ih) =>
-                λ i => cong_args(λ(p: ℕ) (ps: List<ℕ>) => [p, ..ps], way_true(_, _, _, leb_true(_, _, slot_first(i))).trans(one_above(i)), ih(Succ(i))),
+                λ i => cong_args(λ (p: ℕ) (ps: List<ℕ>) => [p, ..ps], way_true(_, _, _, leb_true(_, _, slot_first(i))).trans(one_above(i)), ih(Succ(i))),
         }
     }
 
@@ -455,8 +456,8 @@ namespace Native {
         let v := system_v(words, ways);
         let k := sub(words, 6);
         have all: all_inside(0, v.args) = looking(words, [[Ty::bit]]).args :=
-            map_eq(λ(ps: List<ℕ>) => [4, 3, 2, 1, 5, 6].append(ps), _, _, places_before(k)(0));
-        λ i _ => (Eq::trans(map_eq(λ(ps: List<ℕ>) => nth_place(ps)(i), _, _, all), nth_inside(0, v.args)(i)), nth_given(v.over, v.args, both_true(_, _, usual_regs(words, ways)).fst)(i))
+            map_eq(λ (ps: List<ℕ>) => [4, 3, 2, 1, 5, 6].append(ps), _, _, places_before(k)(0));
+        λ i _ => (Eq::trans(map_eq(λ (ps: List<ℕ>) => nth_place(ps)(i), _, _, all), nth_inside(0, v.args)(i)), nth_given(v.over, v.args, both_true(_, _, usual_regs(words, ways)).fst)(i))
     }
 
     theorem back_from(v: Convention, k: ℕ): (i: ℕ) → each_is(gives_back(v), places_from(k)(15 + i)) {
@@ -477,13 +478,13 @@ namespace Native {
         h: (sub(words, 6) = 0) × (way(leb(words, 6), 0, sub(words, 5)) = 0) ∨ way(leb(words, 6), 0, sub(words, 5)) = Succ(sub(words, 6)),
     ): way(leb(words, 6), 0, sub(words, 5)) <= Succ(sub(words, 6)) {
         match h {
-            Inl(h) => eq_subst_l(λ(k: ℕ) => k <= Succ(sub(words, 6)), h.snd, nothing_less(_)),
+            Inl(h) => eq_subst_l(λ (k: ℕ) => k <= Succ(sub(words, 6)), h.snd, nothing_less(_)),
             Inr(h) => no_more_than(_, _, h.symm),
         }
     }
 
     theorem usual_words(m, n: ℕ, ways: Ways, h: sub(m, 6) = sub(n, 6)): system_v(m, ways) = system_v(n, ways) {
-        map_eq(λ(k: ℕ) => Convention::mk([4, 3, 2, 1, 5, 6].append(places_from(k)(15)), system_v(0, ways).results, [9, 10, 11, 12, 13, 14], larger_of(k, results_over(ways))), _, _, h)
+        map_eq(λ (k: ℕ) => Convention::mk([4, 3, 2, 1, 5, 6].append(places_from(k)(15)), system_v(0, ways).results, [9, 10, 11, 12, 13, 14], larger_of(k, results_over(ways))), _, _, h)
     }
 
     theorem and_one(k, a, b: ℕ, h: k <= Succ(a), g: a <= b): k <= Succ(b) { by omega }
@@ -496,8 +497,8 @@ namespace Native {
         changes: o.sums(g).wrote = [],
     ): Guards(o, g, system_v(words, ways)) {
         let n := args_count(g);
-        let at_ := λ(P: Convention → Sort) (h: P(looking(n, [[Ty::bit]]))) => eq_subst_l(P, conv, h);
-        eq_subst_r(λ(v: Convention) => Guards(o, g, v), usual_words(n, words, ways, same_), Guards::mk(Looks::mk(at_(λ v => of_regs(v), guard_regs(n)), at_(λ v => ∀ i < v.over, within(15 + i, v.kept), guard_stays(n)), changes), at_(λ v => v.over <= Succ(system_v(n, ways).over), and_one(_, _, _, over_fits(n, over_is(n)), larger_right(_, _, _, le_refl(system_v(n, ways).over)).fst)), at_(λ v => SameArgs(n, system_v(n, ways), v), usual_same(n, ways)), at_(λ v => nth_place(v.results)(0) = 0, Refl()), at_(λ v => each_is(gives_back(v), system_v(n, ways).kept ++ system_v(n, ways).args), usual_back(n, ways)), usual_regs(n, ways)))
+        let at_ := λ (P: Convention → Sort) (h: P(looking(n, [[Ty::bit]]))) => eq_subst_l(P, conv, h);
+        eq_subst_r(λ (v: Convention) => Guards(o, g, v), usual_words(n, words, ways, same_), Guards::mk(Looks::mk(at_(λ v => of_regs(v), guard_regs(n)), at_(λ v => ∀ i < v.over, within(15 + i, v.kept), guard_stays(n)), changes), at_(λ v => v.over <= Succ(system_v(n, ways).over), and_one(_, _, _, over_fits(n, over_is(n)), larger_right(_, _, _, le_refl(system_v(n, ways).over)).fst)), at_(λ v => SameArgs(n, system_v(n, ways), v), usual_same(n, ways)), at_(λ v => nth_place(v.results)(0) = 0, Refl()), at_(λ v => each_is(gives_back(v), system_v(n, ways).kept ++ system_v(n, ways).args), usual_back(n, ways)), usual_regs(n, ways)))
     }
 
     theorem enough_room(n, m, s, b: ℕ, h: sub(n + m, s) <= b): n + m <= b + s { by omega }
@@ -508,7 +509,7 @@ namespace Native {
     {
         have by_place: ((x: Option<Placed>) → is_guard(x) → conv_of(x, g) = looking(args_count(g), g.ways)) := λ x => match x {
             None => λ no => impossible_ft(no),
-            Some(x) => λ h => map_eq(λ(b: Bool) => convention_of(b, g), _, _, h),
+            Some(x) => λ h => map_eq(λ (b: Bool) => convention_of(b, g), _, _, h),
         };
         by_place(_, h)
     }
@@ -600,7 +601,7 @@ namespace Native {
     theorem same_beyond(n: ℕ): sub(6 + sub(n, 6), 6) = sub(n, 6) { by omega }
 
     theorem separate_fits(f: Routine): sub(args_count(raw(guard_words(f))), 6) = sub(args_count(f), 6) {
-        map_eq(λ(n: ℕ) => sub(n, 6), _, _, raw_count(guard_words(f))).trans(same_beyond(args_count(f)))
+        map_eq(λ (n: ℕ) => sub(n, 6), _, _, raw_count(guard_words(f))).trans(same_beyond(args_count(f)))
     }
 
     // The tests of a function's guards.
@@ -700,9 +701,9 @@ namespace Elf {
         let e := Native::stub(o, base, q, at_, next);
         let stub_at := Native::stub_there(own, base, o, q, at_, next, stub_, there.low(q, g.code, found), then.low);
         let guarded :=
-            λ(more: ℕ) (room: least <= more) => Native::guarded_at(all, facts, r, r, g.name, Refl(), ok, own, here, e, stub_at, more, room);
+            λ (more: ℕ) (room: least <= more) => Native::guarded_at(all, facts, r, r, g.name, Refl(), ok, own, here, e, stub_at, more, room);
         have says: ((vs: Native::Vals(r.params)) → Native::small_all(r.params)(vs) → (b: Bool) → g.asks(vs) = b → Native::Serves_alone(own, o, Native::room_in(o, Native::routines(all), Native::routines(all).len())(q), base, Native::after_bytes(base, o.start(q)), q, vs, Native::answered(b))) :=
-            λ vs small b is_ => Native::guard_serves(own, base, all, there, r, g.name, ok, ⟨_, found⟩, vs, b, eq_subst_r(λ(b: Bool) => Native::Returns(Native::program_of(Native::routines(all)))(q, vs, Native::answered(b)), is_, g.right(Native::program_of(Native::routines(all)), found, needs, vs, small)));
+            λ vs small b is_ => Native::guard_serves(own, base, all, there, r, g.name, ok, ⟨_, found⟩, vs, b, eq_subst_r(λ (b: Bool) => Native::Returns(Native::program_of(Native::routines(all)))(q, vs, Native::answered(b)), is_, g.right(Native::program_of(Native::routines(all)), found, needs, vs, small)));
         FromHere::mk(Starts::mk(Native::implements_two(n.how)(f, λ vs r_ => WithStack(stack, λ words => Native::Serves_alone(own, facts.layout(all.tables), words, base, Native::after_bytes(base, next), r, vs, r_)), λ v _ => g.asks(v), λ vs r_ => WithStack(Native::larger_stack(least, stack), λ words => Native::Serves_alone(own, facts.layout(all.tables), words, base, here, r, vs, r_)), λ vs r_ small goes yes => with_larger(least, λ words more enough room serves => Native::guarded_serves(own, facts.layout(all.tables), more, base, here, r, o, g.name, _, e, guarded(more, room), vs, r_, says(vs, small, true, yes), Native::more_alone(own, facts.layout(all.tables), words, more, _, _, r, vs, r_, enough, serves)), stack, goes), then.starts.serves, g.yes), Native::fails_each(n.how)(g.tested, λ v => g.asks(v) = false, λ vs => WithStack(Native::larger_stack(least, stack), λ words => Native::Stops(own, facts.layout(all.tables), words, base, here, r, vs)), λ vs small no => always_more(least, λ more room => Native::guarded_stops(own, facts.layout(all.tables), more, base, here, r, o, g.name, _, e, guarded(more, room), vs, says(vs, small, false, no)), stack), g.no)), Native::low_first(own, _, _, stub_.there))
     }
 
@@ -734,7 +735,7 @@ namespace Elf {
                 let e := Native::stub(o, base, q, at_, next);
                 let stub_at := Native::stub_there(own, base, o, q, at_, next, stub_, there.low(q, _, found), then.low);
                 let guarded :=
-                    λ(more: ℕ) (room: least <= more) => Native::guarded_at(all, facts, r, Native::raw(count), name, Native::separate_fits(r), ok, own, here, e, stub_at, more, room);
+                    λ (more: ℕ) (room: least <= more) => Native::guarded_at(all, facts, r, Native::raw(count), name, Native::separate_fits(r), ok, own, here, e, stub_at, more, room);
                 have tells: Native::Tells(own, facts.layout(all.tables), r, count, o, name, Native::room_in(o, Native::routines(all), Native::routines(all).len())(q), base, Native::after_bytes(base, o.start(q))) :=
                     λ words => Native::guard_serves(own, base, all, there, Native::raw(count), name, ok, ⟨_, found⟩, _, _, Native::separate_tells(all, facts, r, name, found, words));
                 Called::mk(Native::implements_each(n.how)(f, _, _, λ vs r_ => with_larger(least, λ words more enough room serves => Native::handles_tested(own, facts.layout(all.tables), more, base, here, r, count, o, name, _, e, guarded(more, room), tells, vs, r_, Native::more_alone(own, facts.layout(all.tables), words, more, _, _, r, vs, r_, enough, serves)), stack), then.starts.serves), Native::fails_each(n.how)(tested, _, _, λ vs _ => with_larger(least, λ words more enough room stops => Native::refuses_tested(own, facts.layout(all.tables), more, base, here, r, count, o, name, _, e, guarded(more, room), tells, vs, Native::stops_more(own, facts.layout(all.tables), words, more, _, _, r, vs, enough, stops)), stack), then.starts.stops))
@@ -778,7 +779,7 @@ namespace Elf {
             let h := found.proof;
             have there: Called(own, all.tables, base, Native::after_bytes(base, e.start(o, at_)), facts, A, f, n, tested, Native::export_stack(all, facts, e)) :=
                 called(n, all, facts, tested, own, base, there, _, at_, e.then(o, at_), then(own, base, _, there, h.asks), separate, right.separate, Native::both_true(_, _, right.tests).fst, h.separate);
-            same_claim(λ(stack: Option<ℕ>) => Called(own, all.tables, base, address(name), facts, A, f, n, tested, stack), right.stack_is, same_claim(λ(a: Linear) => Called(own, all.tables, base, a, facts, A, f, n, tested, Native::export_stack(all, facts, e)), c.at_(e.function(all, at_), h.named), there))
+            same_claim(λ (stack: Option<ℕ>) => Called(own, all.tables, base, address(name), facts, A, f, n, tested, stack), right.stack_is, same_claim(λ (a: Linear) => Called(own, all.tables, base, a, facts, A, f, n, tested, Native::export_stack(all, facts, e)), c.at_(e.function(all, at_), h.named), there))
         }
     }
 

@@ -183,10 +183,10 @@ namespace Yields {
         let claim: Bool → Bool → Sort :=
             λ x y => Q(if x { Size16Up::b64 } else if y { Size16Up::b16 } else { Size16Up::b32 }, p);
         let found: claim(wide, narrow) := Basics::by_cases(wide,
-            λ e => Path::carry(λ(x: Bool) => claim(x, narrow), Path::back(e), c(Basics::and_left(_, _, e), Basics::and_right(_, _, e))),
-            λ e => Path::carry(λ(x: Bool) => claim(x, narrow), Path::back(e), Basics::by_cases(narrow,
-                λ n => Path::carry(λ(y: Bool) => claim(false, y), Path::back(n), a(Gives::size(Size16To32::b16, opSize_narrow(_, _, n)))),
-                λ n => Path::carry(λ(y: Bool) => claim(false, y), Path::back(n), b(Gives::size(Size16To32::b32, opSize_plain(_, _, n)))))));
+            λ e => Path::carry(λ (x: Bool) => claim(x, narrow), Path::back(e), c(Basics::and_left(_, _, e), Basics::and_right(_, _, e))),
+            λ e => Path::carry(λ (x: Bool) => claim(x, narrow), Path::back(e), Basics::by_cases(narrow,
+                λ n => Path::carry(λ (y: Bool) => claim(false, y), Path::back(n), a(Gives::size(Size16To32::b16, opSize_narrow(_, _, n)))),
+                λ n => Path::carry(λ (y: Bool) => claim(false, y), Path::back(n), b(Gives::size(Size16To32::b32, opSize_plain(_, _, n)))))));
         Yields::bind(_, Yields::dialect(Yields::bind(_, Yields::head(λ _ => Yields::map(_, operand64(found))))))
     }
 
@@ -277,7 +277,7 @@ namespace Yields {
             (r.number() = n) × RegField::fits(d, h, r)
         };
         let found: claim(beq(m / 4, 1)) := Basics::by_cases(beq(m / 4, 1),
-            λ c => Path::carry(claim, Path::back(c), (q, ok(Path::then(Path::along(λ(z: ℕ) => beq(z / 4, 1), Path::back(q)), c)))),
+            λ c => Path::carry(claim, Path::back(c), (q, ok(Path::then(Path::along(λ (z: ℕ) => beq(z / 4, 1), Path::back(q)), c)))),
             λ c => Path::carry(claim, Path::back(c), (q, Refl())));
         found
     }
@@ -294,14 +294,14 @@ namespace Yields {
         let q: g.number() = n := Address::number_ofNumber(n, a);
         let choose: Bool → Option<HighByte> := λ b => if b { None } else { List::lookup(n, list) };
         let some: (x: HighByte) → List::lookup(n, list) = Some(x) → h.rex = false → claim(Some(x)) :=
-            λ x e c => (byteRegs_some(n, x, e), Path::along(λ(b: Bool) => ! b, c));
+            λ x e c => (byteRegs_some(n, x, e), Path::along(λ (b: Bool) => ! b, c));
         let none: List::lookup(n, list) = None → claim(None) :=
             λ e => byteRegs_low(d, h, g, n, q, λ k => false_elim(Ground::differ(Path::then(Path::back(byteRegs_none(n, e)), k))));
         let looked: h.rex = false → claim(List::lookup(n, list)) :=
             λ c => Basics::by_option(List::lookup(n, list), λ e => Path::carry(claim, Path::back(e), none(e)), λ x e => Path::carry(claim, Path::back(e), some(x, e, c)));
         let rexed: h.rex → claim(None) := λ c => byteRegs_low(d, h, g, n, q, λ _ => c);
         let found: claim(choose(h.rex)) :=
-            Basics::by_cases(h.rex, λ c => Path::carry(λ(b: Bool) => claim(choose(b)), Path::back(c), rexed(c)), λ c => Path::carry(λ(b: Bool) => claim(choose(b)), Path::back(c), looked(c)));
+            Basics::by_cases(h.rex, λ c => Path::carry(λ (b: Bool) => claim(choose(b)), Path::back(c), rexed(c)), λ c => Path::carry(λ (b: Bool) => claim(choose(b)), Path::back(c), looked(c)));
         found
     }
 
@@ -350,7 +350,7 @@ namespace Yields {
     theorem maskField_none(x: Bits(3), c: x.toNat() = 0):
         List::lookup(x.toNat(), [(1, Writemask::k1), (2, Writemask::k2), (3, Writemask::k3), (4, Writemask::k4), (5, Writemask::k5), (6, Writemask::k6), (7, Writemask::k7)]) = None
     {
-        Path::along(λ(n: ℕ) => List::lookup(n, [(1, Writemask::k1), (2, Writemask::k2), (3, Writemask::k3), (4, Writemask::k4), (5, Writemask::k5), (6, Writemask::k6), (7, Writemask::k7)]), c)
+        Path::along(λ (n: ℕ) => List::lookup(n, [(1, Writemask::k1), (2, Writemask::k2), (3, Writemask::k3), (4, Writemask::k4), (5, Writemask::k5), (6, Writemask::k6), (7, Writemask::k7)]), c)
     }
 
     theorem maskField(
@@ -388,7 +388,7 @@ namespace Yields {
 namespace GetsValue {
     theorem constant<α>(
         { w: Seen }, { p: Spot }, { Q: α → Spot → Sort }, m: Parser<α>,
-        k: (bs: List<Byte>, x: α × List<Byte>) → m.feed(bs) = Some(x) → Sigma(λ(n: ℕ) => (bs.length() = (n + x.snd.length())) × Q(x.fst, p.sawImm(n))),
+        k: (bs: List<Byte>, x: α × List<Byte>) → m.feed(bs) = Some(x) → Sigma(λ (n: ℕ) => (bs.length() = (n + x.snd.length())) × Q(x.fst, p.sawImm(n))),
     ): Yields<_>(w, DecodeM::parse(m), p, Q) {
         Yields(out = λ s bs a s' bs' t e => Basics::by_option(m.feed(bs), λ c => Feed::none_ne(Path::then(Path::back(by ground(c, Address::run_parse(s, bs, m), List::length)), e)), λ x c => {
             let pair := k(bs, x, c);
@@ -420,7 +420,7 @@ namespace Yields {
     )
     {
         Path::carry(
-            λ(o: Option<List<Byte>>) => Gives(
+            λ (o: Option<List<Byte>>) => Gives(
                 w,
                 Slots::immSlots,
                 match o {
@@ -480,7 +480,7 @@ namespace Seen {
 namespace GetsValue {
     // The address was read from `n` bytes.
     fn Found(w: Seen, A: ModrmAddress, n: ℕ) → Sort {
-        (¬OnRegister(w)) × Sigma(λ(u: List<PrefixField>) => Sigma(λ(s: DecodeState) => Sigma(λ(bs: List<Byte>) => Sigma(λ(rest: List<Byte>) => (Address::run(Address::addressParser(w.size()), w.state(u), bs) = Some(((A, s), rest))) × (n = (bs.length() - rest.length()))))))
+        (¬OnRegister(w)) × Sigma(λ (u: List<PrefixField>) => Sigma(λ (s: DecodeState) => Sigma(λ (bs: List<Byte>) => Sigma(λ (rest: List<Byte>) => (Address::run(Address::addressParser(w.size()), w.state(u), bs) = Some(((A, s), rest))) × (n = (bs.length() - rest.length()))))))
     }
 }
 
@@ -488,13 +488,13 @@ namespace Written {
     theorem short<e>(
         { o: Option<RmBytes> }, bs, rest: List<Byte>, { a, b: ℕ },
         x: Written(o, bs, rest, e, a, b),
-    ): Sigma(λ(rb: RmBytes) => (o = Some(rb)) × Le(rb.rest.length(), bs.length() - rest.length())) {
+    ): Sigma(λ (rb: RmBytes) => (o = Some(rb)) × Le(rb.rest.length(), bs.length() - rest.length())) {
         let pair := x;
         (pair.fst, (pair.snd.fst, by ground(List::length)))
     }
 
     theorem exact<e>({ o: Option<RmBytes> }, bs, rest: List<Byte>, { a, b: ℕ }, x: Written(o, bs, rest, e, a, b), k: e):
-        Sigma(λ(rb: RmBytes) => (o = Some(rb)) × Le(rb.rest.length(), bs.length() - rest.length()) × (rb.modBits = a) × (rb.rm = b))
+        Sigma(λ (rb: RmBytes) => (o = Some(rb)) × Le(rb.rest.length(), bs.length() - rest.length()) × (rb.modBits = a) × (rb.rm = b))
     {
         let pair := x;
         (pair.fst, (pair.snd.fst, (by ground(List::length), pair.snd.snd.snd(k))))
@@ -507,7 +507,7 @@ namespace Found {
 
     theorem mem_sib(sib: Bool, v: ℕ, k: sib = true → v = 4): (sib || beq(v, 4)) = beq(v, 4) {
         match sib {
-            true => Path::back(Path::along(λ(z: ℕ) => beq(z, 4), k(Refl()))),
+            true => Path::back(Path::along(λ (z: ℕ) => beq(z, 4), k(Refl()))),
             false => Refl(),
         }
     }
@@ -580,10 +580,10 @@ namespace Found {
         hv: Sum::<(v = 0), (v = 16)>, h: Sum::<(x = 0), (x = 8)>, k: Sum::<(y = 0), (y = 16)>,
     ): Within(Bits::ofNat(5, a + v).toNat() % 16, x + y) {
         let own: Within(a, x + y) :=
-            (vsib_wide(a, l), (Path::carry(λ(z: ℕ) => Prefixes::bit3(a) <= z, Path::back(vsib_bit3(x, y, h, k)), b.snd.fst), vsib_bit4(a, _, l)));
+            (vsib_wide(a, l), (Path::carry(λ (z: ℕ) => Prefixes::bit3(a) <= z, Path::back(vsib_bit3(x, y, h, k)), b.snd.fst), vsib_bit4(a, _, l)));
         let same: Bits::ofNat(5, a + v).toNat() % 16 = a :=
-            Path::then(Path::along(λ(z: ℕ) => z % 16, Native::toNat_ofNat(5, a + v)), vsib_low(a, v, l, hv));
-        Path::carry(λ(z: ℕ) => Within(z, x + y), Path::back(same), own)
+            Path::then(Path::along(λ (z: ℕ) => z % 16, Native::toNat_ofNat(5, a + v)), vsib_low(a, v, l, hv));
+        Path::carry(λ (z: ℕ) => Within(z, x + y), Path::back(same), own)
     }
 
     theorem vsib(
@@ -613,7 +613,7 @@ namespace Found {
             fits = Refl(),
             base = found.snd.fst,
             index = vsib_index(a, w.h.v4, w.h.x, w.h.x4, found.snd.snd.fst, found.snd.snd.snd.fst, t.v4, t.x, t.x4),
-            vector = GetsParts::the(λ(r: RegField) => VvvvOk(w, r), VvvvOk::index(w, a, found.snd.snd.fst)),
+            vector = GetsParts::the(λ (r: RegField) => VvvvOk(w, r), VvvvOk::index(w, a, found.snd.snd.fst)),
             short = Written::short(bs, rest, found.snd.snd.snd.snd(how, modest)),
             kind = λ _ _ => Basics::beq_false_of_ne(_, _, f.fst),
             exact = λ _ _ => Written::exact(bs, rest, found.snd.snd.snd.snd(same, modest'), Refl()),
@@ -641,10 +641,10 @@ namespace Yields {
         t: z.tuple = w.v.tuple,
         a: z.address = None,
     ): z = w.state(z.unused) {
-        Path::then(Path::along(λ(x: Dialect) => z with { dialect = x }, d),
-            Path::then(Path::along(λ(x: Head) => DecodeState(dialect = w.d, head = x, tuple = z.tuple, address = z.address, unused = z.unused), h),
-                Path::then(Path::along(λ(x: TupleType) => DecodeState(dialect = w.d, head = w.h with { modrm = Some(w.m) }, tuple = x, address = z.address, unused = z.unused), t),
-                    Path::along(λ(x: Option<ModrmAddress>) => DecodeState(dialect = w.d, head = w.h with { modrm = Some(w.m) }, tuple = w.v.tuple, address = x, unused = z.unused), a))))
+        Path::then(Path::along(λ (x: Dialect) => z with { dialect = x }, d),
+            Path::then(Path::along(λ (x: Head) => DecodeState(dialect = w.d, head = x, tuple = z.tuple, address = z.address, unused = z.unused), h),
+                Path::then(Path::along(λ (x: TupleType) => DecodeState(dialect = w.d, head = w.h with { modrm = Some(w.m) }, tuple = x, address = z.address, unused = z.unused), t),
+                    Path::along(λ (x: Option<ModrmAddress>) => DecodeState(dialect = w.d, head = w.h with { modrm = Some(w.m) }, tuple = w.v.tuple, address = x, unused = z.unused), a))))
     }
 
     theorem parseAddress_room(
@@ -656,7 +656,7 @@ namespace Yields {
     }
 
     theorem parseAddress_stage(n: ℕ): ¬(Spot(stage = Stage::modrm, spent = n).stage = Stage::address) {
-        λ c => Ground::differ(Path::along(λ(s: Stage) => beq(s, Stage::address), c))
+        λ c => Ground::differ(Path::along(λ (s: Stage) => beq(s, Stage::address), c))
     }
 
     theorem parseAddress(
@@ -668,10 +668,10 @@ namespace Yields {
             let u: List<PrefixField> := z.unused;
             let m: z.head.modrm = Some(w.m) := parseAddress_modrm(t.modrm);
             let h: z.head = (w.h with { modrm = Some(w.m) }) :=
-                Path::then(t.head, Path::along(λ(o: Option<Byte>) => w.h with { modrm = o }, m));
+                Path::then(t.head, Path::along(λ (o: Option<Byte>) => w.h with { modrm = o }, m));
             let same: z = w.state(u) := parseAddress_state(w, z, t.dialect, h, t.tuple, t.fresh(parseAddress_stage(n)));
             let e: Address::run(Address::addressParser(w.size()), w.state(u), bs) = Some(((A, s), rest)) :=
-                Path::carry(λ(y: DecodeState) => Address::run(Address::addressParser(w.size()), y, bs) = Some(((A, s), rest)), same, e');
+                Path::carry(λ (y: DecodeState) => Address::run(Address::addressParser(w.size()), y, bs) = Some(((A, s), rest)), same, e');
             let pair :=
                 Address::address_complete(w.state(u), bs, w.m, s, rest, A, Refl(), r, w.scale, w.size(), Seen::tidy(w, u), λ c => Yields::narrow(w, Address::short_of_b16(_, _, c)), e, false);
             let q: s = w.state(u) := pair.fst;
@@ -680,7 +680,7 @@ namespace Yields {
                 Modest(scale = Refl(), form = Found::mem_zero(_), sib = λ c => false_elim(Ground::differ(c)));
             let wrote := pair.snd.snd.snd.snd(how, modest);
             let before: Parsed::headLength(w.h) + 1 + n + bs.length() <= Head::maxLength :=
-                Path::carry(λ(o: Option<Byte>) => Parsed::headLength(w.h) + Prefixes::flag(o.isSome()) + n + bs.length() <= Head::maxLength, m, t.room);
+                Path::carry(λ (o: Option<Byte>) => Parsed::headLength(w.h) + Prefixes::flag(o.isSome()) + n + bs.length() <= Head::maxLength, m, t.room);
             let q': Spot := Spot(stage = Stage::modrm, spent = n + (bs.length() - rest.length()));
             let own: At(w.d, w.h, w.m, w.v.tuple, q', w.state(u), rest) := At(
                 dialect = Refl(),
@@ -690,7 +690,7 @@ namespace Yields {
                 modrm = Sum::inl(Refl()),
                 room = parseAddress_room(_, _, _, _, _, _, before, wrote.snd.snd.fst),
             );
-            (q', (Path::carry(λ(y: DecodeState) => At(w.d, w.h, w.m, w.v.tuple, q', y, rest), Path::back(q), own), k(A, _, (r, (u, (s, (bs, (rest, (e, Refl())))))))))
+            (q', (Path::carry(λ (y: DecodeState) => At(w.d, w.h, w.m, w.v.tuple, q', y, rest), Path::back(q), own), k(A, _, (r, (u, (s, (bs, (rest, (e, Refl())))))))))
         })
     }
 
@@ -721,7 +721,7 @@ namespace Yields {
                 modrm = Sum::inl(keepAddress_modrm(t.modrm)),
                 room = t.room,
             );
-            (q, Path::carry(λ(z: (Unit × DecodeState) × List<Byte>) => At(w.d, w.h, w.m, w.v.tuple, q, z.fst.snd, z.snd) × Q(z.fst.fst, q), same, (own, k)))
+            (q, Path::carry(λ (z: (Unit × DecodeState) × List<Byte>) => At(w.d, w.h, w.m, w.v.tuple, q, z.fst.snd, z.snd) × Q(z.fst.fst, q), same, (own, k)))
         })
     }
 
@@ -735,7 +735,7 @@ namespace Yields {
 
     // By hand.
     theorem modrmAddress_not(n: ℕ, r: (! beq(n, 3)) = true): ¬(n = 3) {
-        λ c => Ground::differ(Path::then(Path::back(Path::along(λ(z: ℕ) => ! beq(z, 3), c)), r))
+        λ c => Ground::differ(Path::then(Path::back(Path::along(λ (z: ℕ) => ! beq(z, 3), c)), r))
     }
 
     theorem modrmAddress_read(
@@ -764,7 +764,7 @@ namespace Yields {
         x: Stage,
         f: (beq(x, Stage::start) || beq(x, Stage::modrm)) = true,
     ): ¬(x = Stage::address) {
-        λ c => Ground::differ(Path::then(Path::back(Path::along(λ(x: Stage) => beq(x, Stage::start) || beq(x, Stage::modrm), c)), f))
+        λ c => Ground::differ(Path::then(Path::back(Path::along(λ (x: Stage) => beq(x, Stage::start) || beq(x, Stage::modrm), c)), f))
     }
 
     theorem modrmAddress(
@@ -781,8 +781,8 @@ namespace Yields {
         let read: Yields<_>(w, rest(beq(Head::modOf(w.m), 3)), Spot(stage = Stage::modrm, spent = p.spent), Q) :=
             modrmAddress_read(k);
         let open: Yields<_>(w, DecodeM::isRegister.bind(rest), p, Q) := Yields::bind(rest, Yields::map(_, Yields::modrm(Yields::Early_open(p, f),
-            Path::carry(λ(s: Stage) => Yields<_>(w, rest(beq(Head::modOf(w.m), 3)), Spot(stage = s, spent = p.spent), Q), Path::back(modrmAddress_stage(p.stage, f)), read))));
-        Yields::bind(λ(s: DecodeState) => body(s.address), fresh(modrmAddress_early(p.stage, f), λ s e => Path::carry(λ(o: Option<ModrmAddress>) => Yields<_>(w, body(o), p, Q), Path::back(e), open)))
+            Path::carry(λ (s: Stage) => Yields<_>(w, rest(beq(Head::modOf(w.m), 3)), Spot(stage = s, spent = p.spent), Q), Path::back(modrmAddress_stage(p.stage, f)), read))));
+        Yields::bind(λ (s: DecodeState) => body(s.address), fresh(modrmAddress_early(p.stage, f), λ s e => Path::carry(λ (o: Option<ModrmAddress>) => Yields<_>(w, body(o), p, Q), Path::back(e), open)))
     }
 
     // By hand.
@@ -797,7 +797,7 @@ namespace Yields {
         ), p.sawRm(n)),
     ): Yields<_>(w, DecodeM::mem, p, Q) {
         Yields::bind(_, modrmAddress(f, λ A n x => Yields::bind(_, Yields::head(λ _ => Yields::bind(_, segFor(A.base, Yields::map(_, addressSize(
-            Path::carry(λ(b: Option<Gpr>) => Q(Address(seg = w.h.seg.getD(DecodeM::usualSeg(b)), origin = Address::originOf(w.h.x4, A), disp = A.disp, addressSize = w.size()), p.sawRm(n)),
+            Path::carry(λ (b: Option<Gpr>) => Q(Address(seg = w.h.seg.getD(DecodeM::usualSeg(b)), origin = Address::originOf(w.h.x4, A), disp = A.disp, addressSize = w.size()), p.sawRm(n)),
                 Found::mem(w = w, sib = false, x, λ c => false_elim(Ground::differ(c))).fst, k(_, _, n, λ _ c => Found::mem(x, c).snd))
         ))))))))
     }

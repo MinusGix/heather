@@ -417,8 +417,8 @@ theorem walk_on_is<S>(
     rw(answers) in begin;
     rw(walk_on);
     apply Loop::repeat_rule(walk_on::loop(t.class, t.next, dead, start, xs, n, from, fits), Refl(),
-        λ(p: (row: u64, i: u64)) => p.i.toNat() <= n.toNat() ∧ Walking(right, p.row, Regex::byte_codes(xs.window(p.i.toNat(), n.toNat())), Answer::is(d.run_from(s, this_line(line)))),
-        λ(p: (row: u64, i: u64)) => walk_answer(t.class, t.next, dead, p.row) = d.run_from(s, this_line(line)));
+        λ (p: (row: u64, i: u64)) => p.i.toNat() <= n.toNat() ∧ Walking(right, p.row, Regex::byte_codes(xs.window(p.i.toNat(), n.toNat())), Answer::is(d.run_from(s, this_line(line)))),
+        λ (p: (row: u64, i: u64)) => walk_answer(t.class, t.next, dead, p.row) = d.run_from(s, this_line(line)));
     ?start := ⟨inside, begin⟩;
     ?keeps := λ p more so_far => {
         have ⟨inside, walking⟩ := so_far;
@@ -459,8 +459,8 @@ theorem walk_back_is<S>(
     rw(answers) in begin;
     rw(walk_back);
     apply Loop::repeat_rule(walk_back::loop(t.class, t.next, dead, start, xs, from, at, fits), Refl(),
-        λ(p: (row: u64, i: u64)) => from.toNat() <= p.i.toNat() ∧ p.i.toNat() <= at.toNat() ∧ Walking(right, p.row, Regex::byte_codes(xs.window(from.toNat(), p.i.toNat()).rev()), Answer::is(d.run_from(s, this_line(line)))),
-        λ(p: (row: u64, i: u64)) => walk_answer(t.class, t.next, dead, p.row) = d.run_from(s, this_line(line)));
+        λ (p: (row: u64, i: u64)) => from.toNat() <= p.i.toNat() ∧ p.i.toNat() <= at.toNat() ∧ Walking(right, p.row, Regex::byte_codes(xs.window(from.toNat(), p.i.toNat()).rev()), Answer::is(d.run_from(s, this_line(line)))),
+        λ (p: (row: u64, i: u64)) => walk_answer(t.class, t.next, dead, p.row) = d.run_from(s, this_line(line)));
     ?start := ⟨inside, le_refl(_), begin⟩;
     ?keeps := λ p more so_far => {
         have ⟨after, before, walking⟩ := so_far;

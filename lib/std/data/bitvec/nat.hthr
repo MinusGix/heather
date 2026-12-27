@@ -41,12 +41,12 @@ theorem bv_remainder(q, r, a, b: ℕ, h: q + q + a = r + r + b, x: a <= 1, y: b 
 theorem bv_bit_inj(a, b: Bool): of_bit(a) = of_bit(b) → a = b {
     match a {
         false => match b {
-            false => λ(h: 0 = 0) => Refl(),
-            true => λ(h: 0 = 1) => false_elim(zero_ne_succ(0, h)),
+            false => λ (h: 0 = 0) => Refl(),
+            true => λ (h: 0 = 1) => false_elim(zero_ne_succ(0, h)),
         },
         true => match b {
-            false => λ(h: 1 = 0) => false_elim(succ_ne_zero(0, h)),
-            true => λ(h: 1 = 1) => Refl(),
+            false => λ (h: 1 = 0) => false_elim(succ_ne_zero(0, h)),
+            true => λ (h: 1 = 1) => Refl(),
         },
     }
 }
@@ -55,7 +55,7 @@ namespace BitVec {
     theorem digit_parts(x: ℕ): high_bits(x) + high_bits(x) + of_bit(odd_bit(x)) = x {
         match x {
             0 => Refl(),
-            k + 1 with (ih) => nchain(bv_digit_pair(digit(k)), nunder(λ(t: ℕ) => Succ(t), ih)),
+            k + 1 with (ih) => nchain(bv_digit_pair(digit(k)), nunder(λ (t: ℕ) => Succ(t), ih)),
         }
     }
 
@@ -77,7 +77,7 @@ namespace BitVec {
         match n generalizing (x) {
             0 => nflip(mod_one(x)),
             k + 1 with (ih) =>
-                nchain(nunder(λ(q: ℕ) => q + q + of_bit(odd_bit(x)), ih(high_bits(x))), nchain(nflip(bv_digit_mod(high_bits(x), bv_limit(k), bv_limit(Succ(k)), odd_bit(x), pow_two_pos(k), bv_limit_step(k))), nunder(λ(v: ℕ) => mod(v, bv_limit(Succ(k))), digit_parts(x)))),
+                nchain(nunder(λ (q: ℕ) => q + q + of_bit(odd_bit(x)), ih(high_bits(x))), nchain(nflip(bv_digit_mod(high_bits(x), bv_limit(k), bv_limit(Succ(k)), odd_bit(x), pow_two_pos(k), bv_limit_step(k))), nunder(λ (v: ℕ) => mod(v, bv_limit(Succ(k))), digit_parts(x)))),
         }
     }
 
@@ -97,12 +97,12 @@ namespace BitVec {
         match x {
             BNil => Refl(),
             BCons(k, b, t) with (ih) =>
-                cong_args(BCons(k), odd_bit_cons(t.toNat(), b), map_eq(λ(v: ℕ) => ofNat(v, n := k), high_bits(BCons(k, b, t).toNat()), t.toNat(), high_bits_cons(t.toNat(), b)).trans(ih)),
+                cong_args(BCons(k), odd_bit_cons(t.toNat(), b), map_eq(λ (v: ℕ) => ofNat(v, n := k), high_bits(BCons(k, b, t).toNat()), t.toNat(), high_bits_cons(t.toNat(), b)).trans(ih)),
         }
     }
 
     theorem toNat_inj({ n: ℕ }, x, y: BitVec(n), h: x.toNat() = y.toNat()): x = y {
-        Eq::trans(ofNat_toNat(x), map_eq(λ(v: ℕ) => ofNat(v, n := n), x.toNat(), y.toNat(), h).trans(ofNat_toNat(y)))
+        Eq::trans(ofNat_toNat(x), map_eq(λ (v: ℕ) => ofNat(v, n := n), x.toNat(), y.toNat(), h).trans(ofNat_toNat(y)))
     }
 }
 
@@ -118,7 +118,7 @@ namespace BitVec {
     theorem toNat_zero(n: ℕ): zero(n := n).toNat() = 0 {
         match n {
             0 => Refl(),
-            k + 1 with (ih) => nunder(λ(a: ℕ) => a + a + 0, ih),
+            k + 1 with (ih) => nunder(λ (a: ℕ) => a + a + 0, ih),
         }
     }
 
@@ -137,7 +137,8 @@ namespace BitVec {
     fn eq_dec({ n: ℕ }, x, y: BitVec(n)) → x = y ∨ (x = y → Empty) {
         match bv_nat_dec(x.toNat(), y.toNat()) {
             Inl(h) => Inl(toNat_inj(x, y, h)),
-            Inr(h) => Inr::<(x = y), (x = y → Empty)>(λ(e: x = y) => h(map_eq(λ(v: BitVec(n)) => v.toNat(), x, y, e))),
+            Inr(h) =>
+                Inr::<(x = y), (x = y → Empty)>(λ (e: x = y) => h(map_eq(λ (v: BitVec(n)) => v.toNat(), x, y, e))),
         }
     }
 
@@ -186,7 +187,7 @@ namespace BitVec {
     }
 
     theorem ne_of_eq_bit(n: ℕ, a, b: BitVec(n), h: a.eq_bit(b) = false): ¬(a = b) {
-        λ(e: a = b) => ne_of_same(a.toNat(), b.toNat(), h, map_eq(λ(x: BitVec(n)) => x.toNat(), a, b, e))
+        λ (e: a = b) => ne_of_same(a.toNat(), b.toNat(), h, map_eq(λ (x: BitVec(n)) => x.toNat(), a, b, e))
     }
 
     inst fn eq_decide(implicit n: ℕ, implicit x: BitVec(n), implicit y: BitVec(n)) → Decide::<(x = y)> {
@@ -213,7 +214,7 @@ namespace BitVec {
         n, x, y: ℕ,
         h: ofNat(x, n := n) = ofNat(y, n := n),
     ): mod(x, bv_limit(n)) = mod(y, bv_limit(n)) {
-        nchain(nflip(toNat_ofNat_mod(n, x)), nchain(map_eq(λ(v: BitVec(n)) => v.toNat(), ofNat(x, n := n), ofNat(y, n := n), h), toNat_ofNat_mod(n, y)))
+        nchain(nflip(toNat_ofNat_mod(n, x)), nchain(map_eq(λ (v: BitVec(n)) => v.toNat(), ofNat(x, n := n), ofNat(y, n := n), h), toNat_ofNat_mod(n, y)))
     }
 
     theorem ofNat_mod(n, x: ℕ): ofNat(mod(x, bv_limit(n)), n := n) = ofNat(x, n := n) {

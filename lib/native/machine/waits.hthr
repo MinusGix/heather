@@ -38,7 +38,7 @@ namespace Native {
         λ i => {
             let a := h(i);
             let b := g(i);
-            ⟨a.witness ++ b.witness, b.proof.trans(map_eq(λ(l: List<Linux::Request>) => l ++ b.witness, _, _, a.proof).trans(append_assoc(_, _, _)))⟩
+            ⟨a.witness ++ b.witness, b.proof.trans(map_eq(λ (l: List<Linux::Request>) => l ++ b.witness, _, _, a.proof).trans(append_assoc(_, _, _)))⟩
         }
     }
 
@@ -72,7 +72,7 @@ namespace Native {
     ): Thing::ask(t, r).fst = a {
         match t {
             Thing::mk(answers, asked) =>
-                eq_subst_l(λ(l: List<Linux::Reply>) => Thing::ask(Thing::mk(l, asked), r).fst = a, h, Refl()),
+                eq_subst_l(λ (l: List<Linux::Reply>) => Thing::ask(Thing::mk(l, asked), r).fst = a, h, Refl()),
         }
     }
 
@@ -89,8 +89,8 @@ namespace Native {
                 let r := Linux::request(v);
                 let same := first_answer(o.thing(i), r, a, rest, has);
                 have still: Standing(o.ask(i, r)) :=
-                    stays(stand, eq_subst_l(λ(a: Linux::Reply) => o.numbers.Free(r, a), same, free));
-                J(λ(a: Linux::Reply) _ => Proceeds(own, λ o w => Standing(o) × Q(o)(w), On_the_way(Q), o.ask(i, r), Linux::behind(v, call.known.call, a, u)), later(u, still), same)
+                    stays(stand, eq_subst_l(λ (a: Linux::Reply) => o.numbers.Free(r, a), same, free));
+                J(λ (a: Linux::Reply) _ => Proceeds(own, λ o w => Standing(o) × Q(o)(w), On_the_way(Q), o.ask(i, r), Linux::behind(v, call.known.call, a, u)), later(u, still), same)
             }),
         }
     }

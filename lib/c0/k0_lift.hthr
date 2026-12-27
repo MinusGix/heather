@@ -11,9 +11,9 @@ theorem k0_traverse_square(
     h: ∀ d, i: ℕ, k0_traverse(f, g(d, i), d) = k0_traverse(r, s(d, i), d),
     e: K0Expr,
 ): k0_traverse(f, k0_traverse(g, e, 0), 0) = k0_traverse(r, k0_traverse(s, e, 0), 0) {
-    let both := λ(d, i: ℕ) => k0_traverse(r, s(d, i), d);
+    let both := λ (d, i: ℕ) => k0_traverse(r, s(d, i), d);
     let lhs := k0_traverse_comp(f, g, both, h, e, 0);
-    let rhs := k0_traverse_comp(r, s, both, λ(d, i: ℕ) => Refl(), e, 0);
+    let rhs := k0_traverse_comp(r, s, both, λ (d, i: ℕ) => Refl(), e, 0);
     by rw(lhs, rhs)
 }
 
@@ -32,7 +32,7 @@ theorem k0_lift_var_ge(k, c, d, i: ℕ, h: d + c <= i): lift_var(k, c, d, i) = K
 theorem k0_lift_comm_var(b, a, c: ℕ, ac: a <= c, d, i: ℕ):
     k0_traverse(lift_var(1, b + c), lift_var(b, a, d, i), d) = k0_traverse(lift_var(b, a), lift_var(1, c, d, i), d)
 {
-    let g := λ(x: K0Expr) => k0_traverse(lift_var(b, a), x, d);
+    let g := λ (x: K0Expr) => k0_traverse(lift_var(b, a), x, d);
     match lt_or_ge(i, d + a) {
         Inl(h) =>
             chain(k0_lift_var_lt(1, b + c, d, i, omega()), flip(chain(under(g, k0_lift_var_lt(1, c, d, i, omega())), k0_lift_var_lt(b, a, d, i, h)))),
@@ -83,7 +83,7 @@ theorem through(
     h: x = K0Var(i),
     q: f(d, i) = y,
 ): k0_traverse(f, x, d) = y {
-    chain(under(λ(a: K0Expr) => k0_traverse(f, a, d), h), q)
+    chain(under(λ (a: K0Expr) => k0_traverse(f, a, d), h), q)
 }
 
 theorem k0_lift_subst_var(v: K0Expr, c, s, d, i: ℕ):
@@ -122,32 +122,32 @@ theorem k0_lift_subst_at(e, v: K0Expr, c, s: ℕ):
 theorem k0_lift_subst2(e, a, b: K0Expr, c: ℕ):
     k0_lift(k0_subst2(e, a, b), 1, c) = k0_subst2(k0_lift(e, 1, 2 + c), k0_lift(a, 1, c), k0_lift(b, 1, c))
 {
-    chain(k0_lift_subst_at(k0_subst_at(e, a, 1), b, c, 0), under(λ(x: K0Expr) => k0_subst(x, k0_lift(b, 1, c)), k0_lift_subst_at(e, a, c, 1)))
+    chain(k0_lift_subst_at(k0_subst_at(e, a, 1), b, c, 0), under(λ (x: K0Expr) => k0_subst(x, k0_lift(b, 1, c)), k0_lift_subst_at(e, a, c, 1)))
 }
 
 theorem k0_lift_subst3(e, a, b, z: K0Expr, c: ℕ):
     k0_lift(k0_subst3(e, a, b, z), 1, c) = k0_subst3(k0_lift(e, 1, 3 + c), k0_lift(a, 1, c), k0_lift(b, 1, c), k0_lift(z, 1, c))
 {
-    chain(k0_lift_subst2(k0_subst_at(e, a, 2), b, z, c), under(λ(x: K0Expr) => k0_subst2(x, k0_lift(b, 1, c), k0_lift(z, 1, c)), k0_lift_subst_at(e, a, c, 2)))
+    chain(k0_lift_subst2(k0_subst_at(e, a, 2), b, z, c), under(λ (x: K0Expr) => k0_subst2(x, k0_lift(b, 1, c), k0_lift(z, 1, c)), k0_lift_subst_at(e, a, c, 2)))
 }
 
 // The derived Wf operations introduce local binders of their own.
 theorem k0_lift_vec(l: ℕ, e, n: K0Expr, c: ℕ):
     k0_lift(k0_mk_vec(l, e, n), 1, c) = k0_mk_vec(l, k0_lift(e, 1, c), k0_lift(n, 1, c))
 {
-    under(λ(x: K0Expr) => K0ElimNat(K0Sort(l), K0Unit(l), K0Sigma(x, K0Var(1)), k0_lift(n, 1, c)), k0_lift_comm(e, 2, 0, c, nn(c)))
+    under(λ (x: K0Expr) => K0ElimNat(K0Sort(l), K0Unit(l), K0Sigma(x, K0Var(1)), k0_lift(n, 1, c)), k0_lift_comm(e, 2, 0, c, nn(c)))
 }
 
 theorem k0_lift_nth(l: ℕ, e, n, cs, i: K0Expr, c: ℕ):
     k0_lift(k0_mk_nth(l, e, n, cs, i), 1, c) = k0_mk_nth(l, k0_lift(e, 1, c), k0_lift(n, 1, c), k0_lift(cs, 1, c), k0_lift(i, 1, c))
 {
     let v := k0_lift(e, 1, c);
-    let mot := λ(x, y: K0Expr) => K0Pi(x, K0Pi(k0_mk_fin(K0Var(1)), y));
-    let base := λ(x, y: K0Expr) => K0Lam(x, K0Lam(k0_mk_fin(K0Zero), K0ElimEmpty(y, K0Var(0))));
+    let mot := λ (x, y: K0Expr) => K0Pi(x, K0Pi(k0_mk_fin(K0Var(1)), y));
+    let base := λ (x, y: K0Expr) => K0Lam(x, K0Lam(k0_mk_fin(K0Zero), K0ElimEmpty(y, K0Var(0))));
     let step :=
-        λ(x, y: K0Expr) => K0Lam(x, K0Lam(k0_mk_fin(K0Succ(K0Var(2))), K0Case(y, K0Fst(K0Var(2)), K0App(K0App(K0Var(3), K0Snd(K0Var(2))), K0Var(0)), K0Var(0))));
+        λ (x, y: K0Expr) => K0Lam(x, K0Lam(k0_mk_fin(K0Succ(K0Var(2))), K0Case(y, K0Fst(K0Var(2)), K0App(K0App(K0Var(3), K0Snd(K0Var(2))), K0Var(0)), K0Var(0))));
     let build :=
-        λ(m, b, st: K0Expr) => K0App(K0App(K0ElimNat(m, b, st, k0_lift(n, 1, c)), k0_lift(cs, 1, c)), k0_lift(i, 1, c));
+        λ (m, b, st: K0Expr) => K0App(K0App(K0ElimNat(m, b, st, k0_lift(n, 1, c)), k0_lift(cs, 1, c)), k0_lift(i, 1, c));
     let a1 := k0_mk_vec(l, k0_lift(e, 1, 0), K0Var(0));
     let a2 := k0_mk_vec(l, k0_lift(e, 2, 0), K0Succ(K0Var(1)));
     let a3 := k0_lift(k0_lift(e, 3, 0), 1, 3 + c);
@@ -155,9 +155,9 @@ theorem k0_lift_nth(l: ℕ, e, n, cs, i: K0Expr, c: ℕ):
     let b1 := k0_mk_vec(l, k0_lift(v, 1, 0), K0Var(0));
     let b2 := k0_mk_vec(l, k0_lift(v, 2, 0), K0Succ(K0Var(1)));
     let h1 :=
-        chain(k0_lift_vec(l, k0_lift(e, 1, 0), K0Var(0), 1 + c), under(λ(x: K0Expr) => k0_mk_vec(l, x, K0Var(0)), k0_lift_comm(e, 1, 0, c, nn(c))));
+        chain(k0_lift_vec(l, k0_lift(e, 1, 0), K0Var(0), 1 + c), under(λ (x: K0Expr) => k0_mk_vec(l, x, K0Var(0)), k0_lift_comm(e, 1, 0, c, nn(c))));
     let h2 :=
-        chain(k0_lift_vec(l, k0_lift(e, 2, 0), K0Succ(K0Var(1)), 2 + c), under(λ(x: K0Expr) => k0_mk_vec(l, x, K0Succ(K0Var(1))), k0_lift_comm(e, 2, 0, c, nn(c))));
+        chain(k0_lift_vec(l, k0_lift(e, 2, 0), K0Succ(K0Var(1)), 2 + c), under(λ (x: K0Expr) => k0_mk_vec(l, x, K0Succ(K0Var(1))), k0_lift_comm(e, 2, 0, c, nn(c))));
     let h3 := k0_lift_comm(e, 3, 0, c, nn(c));
     k0_cong3(build, mot(k0_lift(a1, 1, 1 + c), a3), mot(b1, k0_lift(v, 3, 0)), base(k0_lift(k0_mk_vec(l, e, K0Zero), 1, c), a3), base(k0_mk_vec(l, v, K0Zero), k0_lift(v, 3, 0)), step(k0_lift(a2, 1, 2 + c), a5), step(b2, k0_lift(v, 5, 0)), k0_cong2(mot, k0_lift(a1, 1, 1 + c), b1, a3, k0_lift(v, 3, 0), h1, h3), k0_cong2(base, k0_lift(k0_mk_vec(l, e, K0Zero), 1, c), k0_mk_vec(l, v, K0Zero), a3, k0_lift(v, 3, 0), k0_lift_vec(l, e, K0Zero, c), h3), k0_cong2(step, k0_lift(a2, 1, 2 + c), b2, a5, k0_lift(v, 5, 0), h2, k0_lift_comm(e, 5, 0, c, nn(c))))
 }

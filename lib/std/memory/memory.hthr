@@ -45,14 +45,14 @@ fn Contents::with (bs: Contents, b: ℕ, now: Option<List<u64>>) → Contents {
 }
 
 theorem Contents::here(bs: Contents, b: ℕ, now: Option<List<u64>>): (bs.with (b, now))(b) = now {
-    cong(λ(t: Bool) => if t { now } else { bs(b) }, _, _, same_self(b))
+    cong(λ (t: Bool) => if t { now } else { bs(b) }, _, _, same_self(b))
 }
 
 theorem Contents::other(
     bs: Contents, b: ℕ, now: Option<List<u64>>, { c: ℕ },
     not: ¬(c = b),
 ): (bs.with (b, now))(c) = bs(c) {
-    cong(λ(t: Bool) => if t { now } else { bs(c) }, _, _, not_true(_, λ e => not(same_sound(c, b, e))))
+    cong(λ (t: Bool) => if t { now } else { bs(c) }, _, _, not_true(_, λ e => not(same_sound(c, b, e))))
 }
 
 // The answer to "may I have `n` words?". What a new block holds, nobody says.
@@ -142,7 +142,7 @@ theorem copied_next<M: Remembers>(
     in_new: i.toNat() < size,
 ): Copied(s, log, bs, to.toNat(), old, size, Succ(i.toNat()), M.set_word(m, to, i, M.word(m, from, i))) {
     let x := M.word(m, from, i);
-    have low: i.toNat() < c.ws.len() := eq_subst_l(λ(n: ℕ) => i.toNat() < n, c.long, in_new);
+    have low: i.toNat() < c.ws.len() := eq_subst_l(λ (n: ℕ) => i.toNat() < n, c.long, in_new);
     let ws := put_at(c.ws, i.toNat(), x, low);
     have read: old.get(i.toNat()) = Some(x) :=
         M.read(s, log, m, c.cs, c.now, from, i, old, c.others(_, apart).trans(had), in_old);

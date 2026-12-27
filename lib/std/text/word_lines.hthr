@@ -110,7 +110,7 @@ theorem first_kept<A>(
         rw(here);
         Refl()
     };
-    filter_append(before, [x, ..after], p).trans(cong_args(λ(a, b: List<A>) => a ++ b, none, kept))
+    filter_append(before, [x, ..after], p).trans(cong_args(λ (a, b: List<A>) => a ++ b, none, kept))
 }
 
 // The word is at place `i`, and `i` is `n` if no line from `from` on has it.
@@ -130,7 +130,7 @@ theorem next_line_with(
     }
 {
     let i := find_word(word, xs, m, n, from, some, all, fits);
-    let has := λ(line: Text) => line.contains(word);
+    let has := λ (line: Text) => line.contains(word);
     have some_word: 0 < word.len() := by omega;
     have ⟨before, here⟩ := find_word_finds(word, xs, m, n, from, some, all, fits);
     // Where nothing is found before `stop`, no line has the word.

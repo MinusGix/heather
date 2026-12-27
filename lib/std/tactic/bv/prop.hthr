@@ -41,7 +41,7 @@ namespace BvDecide {
     }
 
     theorem read_at(value: ℕ → ℕ → Bool, j: ℕ, f: ℕ → Bool, h: value(j) = f, i: ℕ): f(i) = value(j, i) {
-        map_eq(λ(g: ℕ → Bool) => g(i), value(j), f, h)
+        map_eq(λ (g: ℕ → Bool) => g(i), value(j), f, h)
     }
 
     theorem word_is(

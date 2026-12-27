@@ -689,7 +689,7 @@ namespace Act {
                 bind(if empty { if u.free && beq(size.size(), Size::b32) { writeGpr(size.size(), dst, old) } else { pure(()) } } else { writeGpr(size.size(), dst, Bits::ofNat(size.size().bits(), Half::firstSet(x, start))) }, λ _ => setFlags(λ f => u.flags with { zf = empty, df = f.df }))
             })),
             countZeros(start, size, dst, src, e) =>
-                readRegMem(src).bind(λ x => writeGpr(size.size(), dst, Bits::ofNat(size.size().bits(), Half::zeros(x, start))).bind(λ _ => effect(u.flags, FlagChange::leaving(λ(f: Flags) => f with { cf = beq(x.toNat(), 0), zf = beq(Half::zeros(x, start), 0) }, [Flag::pf, Flag::af, Flag::sf, Flag::of], Half::pick(ChipResult::tzcnt, ChipResult::lzcnt, start), _, [x]), e))),
+                readRegMem(src).bind(λ x => writeGpr(size.size(), dst, Bits::ofNat(size.size().bits(), Half::zeros(x, start))).bind(λ _ => effect(u.flags, FlagChange::leaving(λ (f: Flags) => f with { cf = beq(x.toNat(), 0), zf = beq(Half::zeros(x, start), 0) }, [Flag::pf, Flag::af, Flag::sf, Flag::of], Half::pick(ChipResult::tzcnt, ChipResult::lzcnt, start), _, [x]), e))),
             popcnt(size, dst, src, e) =>
                 readRegMem(src).bind(λ x => writeGpr(size.size(), dst, Bits::ofNat(size.size().bits(), x.onePositions().length())).bind(λ _ => effect(u.flags, FlagChange::exact(Flags::only(Flag::zf, beq(x.toNat(), 0))), e))),
             setcc(cond, dst) => flags.bind(λ f => writeRegMem(dst, Bits::ofBool(8, Cond::holds(f, cond)))),

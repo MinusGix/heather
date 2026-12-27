@@ -100,7 +100,7 @@ fn snapshot() → SnapInfo {
 
 fn reified_xor() → Bool {
     let kit := KitRefs::mk(14, 15, 16, 17);
-    match bool_taut(snapshot(), kit, bool_refs(symbols), λ(h: ℕ) => Some(SGlobal(0))) {
+    match bool_taut(snapshot(), kit, bool_refs(symbols), λ (h: ℕ) => Some(SGlobal(0))) {
         Proposed(_) => true,
         Counterexample(_) => false,
         NotEquation => false,
@@ -111,7 +111,7 @@ fn reified_xor() → Bool {
     }
 }
 
-fn host() → QuoteHost { QuoteHost::mk(λ(i: ℕ) => SNode::mk(SOpaque, [], i), vacant<Spine>, same, symbols) }
+fn host() → QuoteHost { QuoteHost::mk(λ (i: ℕ) => SNode::mk(SOpaque, [], i), vacant<Spine>, same, symbols) }
 
 fn captured_twice() → Bool {
     let pat := q_global(4, [q_bind(0), q_bind(0)]);
@@ -136,10 +136,10 @@ fn different_captures() → Bool {
 
 theorem no_requests_left(h: ℕ): within_requests(0, statement_view(0, h)) = fail<StatementView>(RequestLimit) { Refl() }
 
-theorem ordered_facts(): collect_facts([1, 2], λ(x: ℕ) => Pure([x, Succ(x)])) = Pure([1, 2, 2, 3]) { Refl() }
+theorem ordered_facts(): collect_facts([1, 2], λ (x: ℕ) => Pure([x, Succ(x)])) = Pure([1, 2, 2, 3]) { Refl() }
 
 theorem stop_early():
-    any_matches([0, 1], λ(i: ℕ) => choose(same(i, 0), Pure(true), fail<Bool>(InvalidProof))) = Pure(true)
+    any_matches([0, 1], λ (i: ℕ) => choose(same(i, 0), Pure(true), fail<Bool>(InvalidProof))) = Pure(true)
 {
     Refl()
 }

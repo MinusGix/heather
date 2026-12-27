@@ -30,7 +30,7 @@ import x86::Init::Basic::{ List::map };
 import x86::Std::List::{ List::filter, List::foldl };
 
 theorem same_key<A>({ n: ℕ }, t: Table<Agent<Fin(n)>, A>, a: Agent<Fin(n)>, q: A): t.set(a, q).get(a) = q {
-    eq_subst_l(λ(b: Bool) => (if b { q } else { t.get(a) }) = q, Agent::self(a), Refl())
+    eq_subst_l(λ (b: Bool) => (if b { q } else { t.get(a) }) = q, Agent::self(a), Refl())
 }
 
 namespace RightCopies {
@@ -51,7 +51,7 @@ namespace RightCopies {
     ): RightCopies(own, f, List::map(λ x => x.miss(loc), xs)) {
         λ x a b la c held byte code here => {
             let w := Member::of_map(λ x => x.miss(loc), xs, held);
-            h(w.from, a, b, la, c, w.held, eq_subst_r(λ(x: Prefetched) => Member<_>((a, b), x.bytes()), w.is, byte), code, here)
+            h(w.from, a, b, la, c, w.held, eq_subst_r(λ (x: Prefetched) => Member<_>((a, b), x.bytes()), w.is, byte), code, here)
         }
     }
 }
@@ -74,7 +74,7 @@ namespace Holding {
             λ la owned => {
                 let p := f.place(la);
                 let start :=
-                    λ(b: Byte, q: List<BufferEntry>) => List::foldl(Address::byteAfter(p), b, List::map(BufferEntry::bytes, q));
+                    λ (b: Byte, q: List<BufferEntry>) => List::foldl(Address::byteAfter(p), b, List::map(BufferEntry::bytes, q));
                 same_image(λ b => start(b, m'.buffer.get(Agent::processor(j))), change.bytes(la, owned)).trans(same_image(start(m.contents.get(p)), waiting))
             },
             others,
@@ -99,7 +99,7 @@ namespace Holding {
     ): AllAvoid(own, f, t, m.buffer.set(i, q).get(a)) {
         match beq(a, i).decide() {
             Inl(same) =>
-                eq_subst_l(λ(a: Agent<Fin(n)>) => AllAvoid(own, f, t, m.buffer.set(i, q).get(a)), Agent::same_agent(same), eq_subst_l(AllAvoid(own, f, t), same_key(m.buffer, i, q), new)),
+                eq_subst_l(λ (a: Agent<Fin(n)>) => AllAvoid(own, f, t, m.buffer.set(i, q).get(a)), Agent::same_agent(same), eq_subst_l(AllAvoid(own, f, t), same_key(m.buffer, i, q), new)),
             Inr(apart) => eq_subst_l(AllAvoid(own, f, t), other_key(m.buffer, i, q, a, apart), h.others(a, other)),
         }
     }
@@ -154,7 +154,7 @@ namespace Holding {
         have all: AllAvoid(own, f, t, m.buffer.get(i) ++ [e]) := λ x held => match Member::split(m.buffer.get(i), [e], held) {
             Inl(held) => h.others(i, other, x, held),
             Inr(held) => match Member::cases(held) {
-                Inl(here) => eq_subst_l(λ(x: BufferEntry) => Avoids(own, f, t, x.bytes()), here, avoid),
+                Inl(here) => eq_subst_l(λ (x: BufferEntry) => Avoids(own, f, t, x.bytes()), here, avoid),
                 Inr(held) => Member::none(held),
             },
         };

@@ -212,11 +212,11 @@ namespace Processor {
     ): Empty {
         have never: (p: Lease → Bool, x: Processor) → (if Processor::leases(c).any(p) { Some(x) } else { None }) = Some(c') → Empty := λ p x h => {
             have no: (if List::any([], p) { Some(x) } else { None }) = Some(c') :=
-                eq_subst_r(λ(ls: List<Lease>) => (if ls.any(p) { Some(x) } else { None }) = Some(c'), none, h);
-            impossible_ft(eq_subst_r(λ(o: Option<Processor>) => false = o.isSome(), no, Refl()))
+                eq_subst_r(λ (ls: List<Lease>) => (if ls.any(p) { Some(x) } else { None }) = Some(c'), none, h);
+            impossible_ft(eq_subst_r(λ (o: Option<Processor>) => false = o.isSome(), no, Refl()))
         };
         have nothing: None = Some(c') → Empty :=
-            λ h => impossible_ft(eq_subst_r(λ(o: Option<Processor>) => false = o.isSome(), h, Refl()));
+            λ h => impossible_ft(eq_subst_r(λ (o: Option<Processor>) => false = o.isSome(), h, Refl()));
         match e {
             load(bytes) =>
                 never(λ x => x.brokenBy(bytes), c with { status = Status::running(EntryPoint::instruction, Prog::exit(Exit::stuck(Unmodelled::controlBlock))) }, used),
@@ -240,7 +240,7 @@ namespace Processor {
         h: c.status = Status::running(entry, rest),
     ): Processor::leases(c) = [] {
         eq_subst_l(
-            λ(s: Status) => (match s {
+            λ (s: Status) => (match s {
                 running(_, _) => [],
                 _ =>
                     if c.regs.virt.inGuest() || (beq(c.regs.cpl, Segment::ring0) && (! c.regs.virt.isBare())) { c.regs.virt.leases } else { [] },
@@ -251,15 +251,15 @@ namespace Processor {
     }
 
     theorem user_leases(c: Processor, user: InUser(c.regs), h: c.status = Status::ready): Processor::leases(c) = [] {
-        have low: c.regs.cpl = Segment::ring3 := same_image(λ(r: Regs) => r.cpl, user.switches);
+        have low: c.regs.cpl = Segment::ring3 := same_image(λ (r: Regs) => r.cpl, user.switches);
         have outside: beq(c.regs.cpl, Segment::ring0) = false :=
-            eq_subst_l(λ(x: Bits(2)) => beq(x, Segment::ring0) = false, low, Refl());
+            eq_subst_l(λ (x: Bits(2)) => beq(x, Segment::ring0) = false, low, Refl());
         have no: (c.regs.virt.inGuest() || (beq(c.regs.cpl, Segment::ring0) && (! c.regs.virt.isBare()))) = false :=
             or_neither(user.host, and_first(outside));
         have open: (if c.regs.virt.inGuest() || (beq(c.regs.cpl, Segment::ring0) && (! c.regs.virt.isBare())) { c.regs.virt.leases } else { [] }) = [] :=
-            eq_subst_l(λ(b: Bool) => (if b { c.regs.virt.leases } else { [] }) = [], no, Refl());
+            eq_subst_l(λ (b: Bool) => (if b { c.regs.virt.leases } else { [] }) = [], no, Refl());
         eq_subst_l(
-            λ(s: Status) => (match s {
+            λ (s: Status) => (match s {
                 running(_, _) => [],
                 _ =>
                     if c.regs.virt.inGuest() || (beq(c.regs.cpl, Segment::ring0) && (! c.regs.virt.isBare())) { c.regs.virt.leases } else { [] },
@@ -271,5 +271,5 @@ namespace Processor {
 }
 
 theorem InUser::plain(r: Regs, user: InUser(r)): Plain(Regs::paging(r)) {
-    Plain(on = same_image(λ(r: Regs) => r.cr0.pg, user.switches), host = user.host)
+    Plain(on = same_image(λ (r: Regs) => r.cr0.pg, user.switches), host = user.host)
 }

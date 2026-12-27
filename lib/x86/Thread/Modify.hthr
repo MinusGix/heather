@@ -131,7 +131,7 @@ namespace Follows {
     ): Meets(own, xs ++ [w, r] ++ ys ++ [w']) {
         let s := each_append(xs, [r, w], h);
         have again: Meets(own, ys ++ [w']) :=
-            each_join(ys, [w'], eq_subst_r(λ(zs: List<Need>) => Each(Need::Met(own), zs), e, s.fst), (eq_subst_r(Need::Met(own), e', s.snd.snd.fst), ()));
+            each_join(ys, [w'], eq_subst_r(λ (zs: List<Need>) => Each(Need::Met(own), zs), e, s.fst), (eq_subst_r(Need::Met(own), e', s.snd.snd.fst), ()));
         each_join(xs, [w, r] ++ ys ++ [w'], s.fst, (s.snd.snd.fst, (s.snd.fst, again)))
     }
 
@@ -153,18 +153,18 @@ namespace Follows {
         let v' := Act::address(a)(v).view;
         have same: v' = v := address_view(a, v);
         let at := Act::address(a)(v).value;
-        let place := λ(la: Linear) => List::map(cx.frames.place(), la.span(n));
+        let place := λ (la: Linear) => List::map(cx.frames.place(), la.span(n));
         let late :=
-            λ(old: Bits(sz.bits())) => ReadWrite::faultLate(a, n, AccessKind::write, flags(old).bind(λ _ => ReadWrite::persistFlags));
-        let body := λ(loc: Loc) => Access::load(sz.bits(), loc).bind(late);
-        let does := λ(la: Linear) => Act::load(sz, la).bind(λ _ => writable(sz, a));
+            λ (old: Bits(sz.bits())) => ReadWrite::faultLate(a, n, AccessKind::write, flags(old).bind(λ _ => ReadWrite::persistFlags));
+        let body := λ (loc: Loc) => Access::load(sz.bits(), loc).bind(late);
+        let does := λ (la: Linear) => Act::load(sz, la).bind(λ _ => writable(sz, a));
         let old := v'.mem.word(sz.bits(), n, at);
         let long := Act::address(a).bind(λ la => Act::find(cx.frames, AccessKind::write, la, n).bind(λ _ => does(la)));
         have next: From(cx, false, false, v', body(place(at)), λ _ => does(at)) :=
             step(cx := cx, a := false, b := false, c := false, Access::load(sz.bits(), place(at)), late, Act::load(sz, at), λ _ _ => writable(sz, a), v', loaded(cx, sz, at)(v'), fault_late(cx, sz, a, v', flags(old), λ u => g(u, old), h(old), keeps));
         have h': From(cx, false, false, v, flagsFirstAt(n, sz.bits(), a, flags), λ _ => long) :=
-            at_operand_from(cx := cx, c := false, v, a, sz, AccessKind::write, body, does, λ la here => eq_subst_r(λ(la: Linear) => From(cx, false, false, v', body(place(la)), λ _ => does(la)), here, next));
-        covered_from(cx := cx, a := false, b := false, v, flagsFirstAt(n, sz.bits(), a, flags), λ _ => long, λ _ => Act::ready(RegMem::mem(a), f), λ _ => covers(long(v), Act::ready(RegMem::mem(a), f)(v), Refl(), address_view(a, v').trans(same), λ met => ready_needs(Act::address(a)(v).needs, Act::address(a)(v').needs, Need::reads(Act::address(a)(v).value, n), Need::writes(Act::address(a)(v).value, n), Need::writes(Act::address(a)(v').value, n), map_eq(λ(w: View) => Act::address(a)(w).needs, _, _, same), map_eq(λ(w: View) => Need::writes(Act::address(a)(w).value, n), _, _, same), met)), h')
+            at_operand_from(cx := cx, c := false, v, a, sz, AccessKind::write, body, does, λ la here => eq_subst_r(λ (la: Linear) => From(cx, false, false, v', body(place(la)), λ _ => does(la)), here, next));
+        covered_from(cx := cx, a := false, b := false, v, flagsFirstAt(n, sz.bits(), a, flags), λ _ => long, λ _ => Act::ready(RegMem::mem(a), f), λ _ => covers(long(v), Act::ready(RegMem::mem(a), f)(v), Refl(), address_view(a, v').trans(same), λ met => ready_needs(Act::address(a)(v).needs, Act::address(a)(v').needs, Need::reads(Act::address(a)(v).value, n), Need::writes(Act::address(a)(v).value, n), Need::writes(Act::address(a)(v').value, n), map_eq(λ (w: View) => Act::address(a)(w).needs, _, _, same), map_eq(λ (w: View) => Need::writes(Act::address(a)(w).value, n), _, _, same), met)), h')
     }
 
     theorem when_so(
@@ -204,7 +204,7 @@ namespace Follows {
         From(cx, false, false, v, Sem::whenShown(Choice::flagsBeforeStore, flagsFirstAt(bytes, sz.bits(), a, flags)), λ _ => Act::ready(RegMem::mem(a), f))
     {
         have first: From(cx, false, false, v, flagsFirstAt(bytes, sz.bits(), a, flags), λ _ => Act::ready(RegMem::mem(a), f)) :=
-            eq_subst_r(λ(k: ℕ) => From(cx, false, false, v, flagsFirstAt(k, sz.bits(), a, flags), λ _ => Act::ready(RegMem::mem(a), f)), e, mem_flags_first(cx, sz, a, f, flags, g, h, v, keeps));
+            eq_subst_r(λ (k: ℕ) => From(cx, false, false, v, flagsFirstAt(k, sz.bits(), a, flags), λ _ => Act::ready(RegMem::mem(a), f)), e, mem_flags_first(cx, sz, a, f, flags, g, h, v, keeps));
         when_shown(cx := cx, a := false, b := false, Choice::flagsBeforeStore, flagsFirstAt(bytes, sz.bits(), a, flags), λ _ => Act::ready(RegMem::mem(a), f), v, first, no_flags_first(RegMem::mem(a), f, v))
     }
 
@@ -240,7 +240,7 @@ namespace Follows {
         let first := Sem::when(early, save);
         let update := RegMem::rmwDest(Lock::unlocked, t).modify(f);
         let rest := update.bind(λ old => flags(old, f(old)));
-        let long := λ(u: Undefined) => Act::ready(t, f).bind(λ _ => Act::updateFlags(u, t, f, g));
+        let long := λ (u: Undefined) => Act::ready(t, f).bind(λ _ => Act::updateFlags(u, t, f, g));
         have then_flags: From(cx, false, true, v, rest, λ u => Act::updateFlags(u, t, f, g)) :=
             then(cx := cx, a := false, b := true, c := true, update, λ old => flags(old, f(old)), Act::update(t, f), λ old u => Act::setFlags(g(u, old)), modify(cx, t, f), λ old => h(true, old))(v);
         have both: From(cx, false, true, v, first.bind(λ _ => rest), long) :=

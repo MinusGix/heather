@@ -107,7 +107,7 @@ namespace UnionFind {
         j: ℕ,
         h: UFRoot(s.link(a, b), j),
     ): UFRoot(s, j) {
-        let good := λ(t: UnionFind) => UFRoot(t, j) → UFRoot(s, j);
+        let good := λ (t: UnionFind) => UFRoot(t, j) → UFRoot(s, j);
         have in_a: a < s.parent.len() := {
             rw(parents);
             top_a.fst
@@ -245,7 +245,7 @@ namespace UnionFind {
     ): UFRoot(s, j) {
         either_branch(
             both(s.inside(a), s.inside(b)),
-            λ(t: UnionFind) => UFRoot(t, j) → UFRoot(s, j),
+            λ (t: UnionFind) => UFRoot(t, j) → UFRoot(s, j),
             λ yes h => {
                 let in_a := leb_reflects(Succ(a), s.n).yes(both_left(_, _, yes));
                 let in_b := leb_reflects(Succ(b), s.n).yes(both_right(_, _, yes));

@@ -169,7 +169,7 @@ namespace Native {
         val: Val(ty),
     }
 
-    fn carry<A>(P: A → Sort, a, b: A, p: a = b, h: P(a)) → P(b) { J(λ(x: A, _: a = x) => P(x), h, p) }
+    fn carry<A>(P: A → Sort, a, b: A, p: a = b, h: P(a)) → P(b) { J(λ (x: A, _: a = x) => P(x), h, p) }
 
     fn carried(t: Ty, v: Value, p: Option<v.ty = t>) → Option<Val(t)> { p.map(λ p => carry(Val, v.ty, t, p, v.val)) }
 
@@ -182,7 +182,7 @@ namespace Native {
         }
 
         theorem inj(t: Ty, x, y: Val(t), p: Value::mk(t, x) = Value::mk(t, y)): x = y {
-            Option::some_inj(x, y, as_own(t, x).symm.trans(mapped(λ(v: Value) => v.as_ty(t), p)).trans(as_own(t, y)))
+            Option::some_inj(x, y, as_own(t, x).symm.trans(mapped(λ (v: Value) => v.as_ty(t), p)).trans(as_own(t, y)))
         }
     }
 

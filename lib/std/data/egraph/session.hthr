@@ -18,7 +18,7 @@ fn eg_advance<Op, R>(s: ESession<Op, R>, b: EGraph<Op, R>) → ESession<Op, R> {
 }
 
 fn eg_prices<Op, R>(s: ESession<Op, R>) → EPrices<Op, R> {
-    EPrices::mk<Op, R>(eg_session_extract(s), λ(b: EGraph<Op, R>, i: ℕ) => eg_session_extract(eg_advance(s, b), i))
+    EPrices::mk<Op, R>(eg_session_extract(s), λ (b: EGraph<Op, R>, i: ℕ) => eg_session_extract(eg_advance(s, b), i))
 }
 
 fn eg_session_search<Op, R, D>(

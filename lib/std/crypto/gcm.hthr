@@ -218,7 +218,7 @@ namespace Gcm {
     theorem gctr_gctr(
         ciph: BitVec(128) → BitVec(128), icb: BitVec(128), x: List<u8>,
     ): gctr(ciph, icb, gctr(ciph, icb, x)) = x {
-        let mask := λ(n: ℕ) => stream(ciph, icb, (n + 15) / 16);
+        let mask := λ (n: ℕ) => stream(ciph, icb, (n + 15) / 16);
         have again: gctr(ciph, icb, gctr(ciph, icb, x)) = xor(gctr(ciph, icb, x), mask(x.len())) :=
             gctr_is(ciph, icb, _).trans(cong_fn(λ n => xor(gctr(ciph, icb, x), mask(n)), len_gctr(ciph, icb, x)));
         again.trans(cong_fn(λ y => xor(y, mask(x.len())), gctr_is(ciph, icb, x)).trans(xor_twice(x, _, stream_covers(ciph, icb, x.len()))))
@@ -230,14 +230,14 @@ namespace Gcm {
     ):
         decrypt(ciph, t, iv, c, a, tag') = (if tag' == tag(ciph, t, iv, c, a) { Some(gctr(ciph, inc32(first_counter(ciph, iv)), c)) } else { None })
     {
-        cong_fn(λ(b: Bool) => if b { if tag' == tag(ciph, t, iv, c, a) { Some(gctr(ciph, inc32(first_counter(ciph, iv)), c)) } else { None } } else { None }, fits)
+        cong_fn(λ (b: Bool) => if b { if tag' == tag(ciph, t, iv, c, a) { Some(gctr(ciph, inc32(first_counter(ciph, iv)), c)) } else { None } } else { None }, fits)
     }
 
     theorem decrypt_too_long(
         ciph: BitVec(128) → BitVec(128), t: ℕ, iv, c, a, tag': List<u8>,
         far: supported(iv.len(), c.len(), a.len()) = false,
     ): decrypt(ciph, t, iv, c, a, tag') = None {
-        cong_fn(λ(b: Bool) => if b { if tag' == tag(ciph, t, iv, c, a) { Some(gctr(ciph, inc32(first_counter(ciph, iv)), c)) } else { None } } else { None }, far)
+        cong_fn(λ (b: Bool) => if b { if tag' == tag(ciph, t, iv, c, a) { Some(gctr(ciph, inc32(first_counter(ciph, iv)), c)) } else { None } } else { None }, far)
     }
 
     // Whoever has the key gets the message back.
@@ -321,7 +321,7 @@ namespace Gcm {
         have texts: gctr(f, inc32(first_counter(f, iv)), p) = gctr(g, inc32(first_counter(g, iv)), p) :=
             cong_fn(λ j => gctr(f, inc32(j), p), starts).trans(gctr_same(f, g, same, _, p));
         have tags: ∀ c: List<u8>, tag(f, t, iv, c, a) = tag(g, t, iv, c, a) := λ c => {
-            let sum := λ(h: BitVec(128)) => bytes(ghash(h, padded(a) ++ padded(c) ++ length(a) ++ length(c)));
+            let sum := λ (h: BitVec(128)) => bytes(ghash(h, padded(a) ++ padded(c) ++ length(a) ++ length(c)));
             cong_fn(λ x => x.take(t), eq_congr(cong_fn(gctr(f), starts), cong_fn(sum, same(0))).trans(gctr_same(f, g, same, _, _)))
         };
         cong_fn(λ c => (c, tag(f, t, iv, c, a)), texts).trans(cong_fn(λ t => (gctr(g, inc32(first_counter(g, iv)), p), t), tags(_)))

@@ -201,14 +201,12 @@ namespace Select {
     }
 }
 
-namespace Select {
-    namespace Shape {
-        fn position(x: Select::Shape) → ℕ {
-            match x {
-                bare => 0,
-                fixed => 1,
-                operand => 2,
-            }
+namespace Select::Shape {
+    fn position(x: Select::Shape) → ℕ {
+        match x {
+            bare => 0,
+            fixed => 1,
+            operand => 2,
         }
     }
 }
@@ -431,7 +429,7 @@ namespace Select {
         { r: ℕ × List<Line> }, { rows: List<ℕ × List<Line>> }, x: Member<_>(r, rows),
         h: rows.all(λ x => x.snd.all(inRow(x.fst))),
     ): r.snd.all(inRow(r.fst)) {
-        Members::all(λ(y: ℕ × List<Line>) => y.snd.all(inRow(y.fst)), x, h)
+        Members::all(λ (y: ℕ × List<Line>) => y.snd.all(inRow(y.fst)), x, h)
     }
 
     theorem row_of(
@@ -498,10 +496,10 @@ namespace Select {
                 let k: (key % 256) = c :=
                     by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Native::toNat_lt(h.opcode), Decoder::candidates, linesAt, Decoder::linesByByte, spans, List::filter, List::range, List::range', List::flatMap, List::flatten, Bits::toNat, Head::opcodeKey);
                 {
-                    let near := λ(l: Line) => beq(l.first / 256, key / 256);
+                    let near := λ (l: Line) => beq(l.first / 256, key / 256);
                     {
-                        let holds := λ(b: ℕ, l: Line) => ble(l.first % 256, b) && blt(b, (l.first % 256) + l.count);
-                        Path::along(List::flatMap(λ(l: Line) => List::map(λ v => (v, l.read), List::filter(λ x => beq(x.encoding, h.encoding), l.variants))), Path::then(Path::along(List::filter(near), getD_range(λ b => List::filter(holds(b), Decoder::lines), [], 256, 0, c, Native::toNat_lt(h.opcode))), Path::then(filter_swap(near, holds(0 + c), spans(key), Decoder::lines, λ l => within(l.first, l.count, key, c, k)), Path::then(filter_less(spans(key), near, Decoder::lines, same_map(key)), Path::back(rowsAt_eq(key))))))
+                        let holds := λ (b: ℕ, l: Line) => ble(l.first % 256, b) && blt(b, (l.first % 256) + l.count);
+                        Path::along(List::flatMap(λ (l: Line) => List::map(λ v => (v, l.read), List::filter(λ x => beq(x.encoding, h.encoding), l.variants))), Path::then(Path::along(List::filter(near), getD_range(λ b => List::filter(holds(b), Decoder::lines), [], 256, 0, c, Native::toNat_lt(h.opcode))), Path::then(filter_swap(near, holds(0 + c), spans(key), Decoder::lines, λ l => within(l.first, l.count, key, c, k)), Path::then(filter_less(spans(key), near, Decoder::lines, same_map(key)), Path::back(rowsAt_eq(key))))))
                     }
                 }
             }

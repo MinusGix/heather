@@ -303,7 +303,7 @@ namespace Automaton {
 
     theorem number_of_sign(i: u64, small: i < 19): (130 + i.resize(8): u8).toNat() = 130 + i.toNat() {
         have same: (130 + i.resize(8): u8).resize(64) = 130 + i := by bv_decide;
-        have numbers := cong(λ(w: u64) => w.toNat(), _, _, same);
+        have numbers := cong(λ (w: u64) => w.toNat(), _, _, same);
         by omega
     }
 

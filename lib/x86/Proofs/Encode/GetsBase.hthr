@@ -166,7 +166,7 @@ namespace Yields {
         b: Gives(w, [Slots::Slot::low, Slots::Slot::low2], Operands::blank with { low = 1 }, 0) → Yields<_>(w, DecodeM::opSize, p, λ s => Q(s.size())),
     ): Yields<_>(w, DecodeM::opSizeOrByte, p, Q) {
         let low :=
-            λ(x: Bool, e: w.h.opcode.bit(0) = x) => Path::carry(λ y => Gives(w, [Slots::Slot::low, Slots::Slot::low2], Operands::blank with { low = Prefixes::flag(y) }, 0), e, Gives::lowBit);
+            λ (x: Bool, e: w.h.opcode.bit(0) = x) => Path::carry(λ y => Gives(w, [Slots::Slot::low, Slots::Slot::low2], Operands::blank with { low = Prefixes::flag(y) }, 0), e, Gives::lowBit);
         Yields::bind(_, Yields::head(λ _ => Yields::ite(λ e => Yields::map(_, b(low(_, e))), λ e => Yields::bind(_, Yields::require(λ _ => Yields::pure(_, a(e, Gives::up(low(_, e), Refl()))))))))
     }
 }
@@ -195,7 +195,7 @@ namespace GetsBase {
     theorem guard_code(n: ℕ, a: Lt(n, 16)):
         GeneralField::sourceCode(List::lookup(n, [(10, SourceCond::always), (11, SourceCond::never)]).getD(SourceCond::cond(Field::condOf(n)))) = Some(n)
     {
-        Basics::eq_of_beq(_, _, Address::all_range(λ(k: ℕ) => beq(GeneralField::sourceCode(List::lookup(k, [(10, SourceCond::always), (11, SourceCond::never)]).getD(SourceCond::cond(Field::condOf(k)))), Some(k)), 16, 0, n, Refl(), by omega, a))
+        Basics::eq_of_beq(_, _, Address::all_range(λ (k: ℕ) => beq(GeneralField::sourceCode(List::lookup(k, [(10, SourceCond::always), (11, SourceCond::never)]).getD(SourceCond::cond(Field::condOf(k)))), Some(k)), 16, 0, n, Refl(), by omega, a))
     }
 
     // By hand.
@@ -207,11 +207,11 @@ namespace GetsBase {
         let test: ℕ → Bits(3) → Bool :=
             λ n y => (blt(((8 * Bits::field(Bits::ofNat(5, n).complement(), 4, 1)) + y.toNat()), 16) && (beq(Bits::ofNat(3, ((8 * Bits::field(Bits::ofNat(5, n).complement(), 4, 1)) + y.toNat())), y) && beq((31 - ((16 * (((8 * Bits::field(Bits::ofNat(5, n).complement(), 4, 1)) + y.toNat()) / 8)) + ((8 * Prefixes::flag(Bits::bit(Bits::ofNat(5, n).complement(), 3))) + (4 * Prefixes::flag(Bits::bit(Bits::ofNat(5, n).complement(), 2))) + (2 * Prefixes::flag(Bits::bit(Bits::ofNat(5, n).complement(), 1))) + Prefixes::flag(Bits::bit(Bits::ofNat(5, n).complement(), 0))))), n)));
         let rows: List::range'(0, 8).all(λ m => test(n, Bits::ofNat(3, m))) :=
-            Address::all_range(λ(n: ℕ) => List::range'(0, 8).all(λ m => test(n, Bits::ofNat(3, m))), 32, 0, n, Refl(), guard_bits_zero(n), a);
+            Address::all_range(λ (n: ℕ) => List::range'(0, 8).all(λ m => test(n, Bits::ofNat(3, m))), 32, 0, n, Refl(), guard_bits_zero(n), a);
         let at: test(n, Bits::ofNat(3, a'.toNat())) :=
-            Address::all_range(λ(m: ℕ) => test(n, Bits::ofNat(3, m)), 8, 0, a'.toNat(), rows, guard_bits_zero(_), Native::toNat_lt(a'));
+            Address::all_range(λ (m: ℕ) => test(n, Bits::ofNat(3, m)), 8, 0, a'.toNat(), rows, guard_bits_zero(_), Native::toNat_lt(a'));
         let word: Bits::ofNat(3, a'.toNat()) = a' := Address::zext_self(3, a');
-        let own: test(n, a') := Path::carry(λ(y: Bits(3)) => test(n, y), word, at);
+        let own: test(n, a') := Path::carry(λ (y: Bits(3)) => test(n, y), word, at);
         let rest := Basics::and_right(_, _, own);
         (Native::ltb_iff(_, _).fst(Basics::and_left(_, _, own)), (Basics::eq_of_beq(_, _, Basics::and_left(_, _, rest)), Basics::eq_of_beq(_, _, Basics::and_right(_, _, rest))))
     }
@@ -347,8 +347,8 @@ namespace Gets {
 
     // By hand.
     theorem noRounding_never(a: Bool, n: ℕ, e: (! (a && beq(n, 3))) = true, x: a = true, y: n = 3): Empty {
-        let f: (! (true && beq(n, 3))) = true := Path::carry(λ(b: Bool) => (! (b && beq(n, 3))) = true, x, e);
-        Ground::differ(Path::carry(λ(m: ℕ) => (! (true && beq(m, 3))) = true, y, f))
+        let f: (! (true && beq(n, 3))) = true := Path::carry(λ (b: Bool) => (! (b && beq(n, 3))) = true, x, e);
+        Ground::differ(Path::carry(λ (m: ℕ) => (! (true && beq(m, 3))) = true, y, f))
     }
 
     theorem noRounding<α>(
@@ -387,7 +387,7 @@ namespace Gets {
 
     theorem control(
         { w: Seen }, d: Choice, n: ℕ, { R: Byte → Operands → Sort },
-        k: (b: Byte) → Sigma(λ(c: Byte) => R(b, Field::imm8(c))),
+        k: (b: Byte) → Sigma(λ (c: Byte) => R(b, Field::imm8(c))),
     ): Gets<_>(w, Slots::immSlots, Field::controlByte(d, n), R) {
         Gets(out = λ _ _ => Yields::controlByte(d, n, λ b => Arrives::constant(R, b, k(b).snd, Gives::unsigned(_))))
     }
@@ -476,7 +476,7 @@ namespace Gets {
         a: (c: ControlReg) → R(c, SystemField::controlReg(c)),
         b: R(ControlReg::cr8, SystemField::lockedControlReg(ControlReg::cr8)),
     ): Gets<_>(w, [Slots::Slot::lock, ..Slots::regSlots], x86::Decode::SystemField::SystemField::controlReg, R) {
-        Gets(out = λ p a' => Yields::bind(_, Yields::bind(_, Yields::head(λ _ => Yields::bind(_, Yields::has(_, Yields::ite(λ e => Yields::bind(_, Yields::consume(_, Yields::bind(_, Yields::head(λ _ => Yields::bind(_, Yields::mayRejectUnless(_, λ _ => Yields::map(_, Yields::peek(a'.modrm(Refl()), Yields::orInvalid(λ c k => Arrives::same(p, R, c, Path::carry(λ(z: ControlReg) => R(z, SystemField::lockedControlReg(ControlReg::cr8)), Path::back(GetsBase::locked_control(_, Address::field_lt(w.m, 3), c, k)), b), Gives::needing(Need::holds(When::has(Feature::altMovCr8)), Gives::merge(Gives::lock(Lock::locked, λ _ => Basics::and_left(_, _, e)), Gives::reg(_, RegOk::small(w, 0, le_of_leb(1, 8, Refl()))), Refl()), (Refl(), Basics::and_right(w.h.lock, _, e)), Refl()), Refl())))))))))), λ _ => Yields::regNumber(a'.modrm(Refl()), λ n i => Yields::orInvalid(λ c k => Arrives::same(p, R, c, a(c), Gives::up(Gives::controlReg(n, i, k), Refl()), Refl()))))))))))
+        Gets(out = λ p a' => Yields::bind(_, Yields::bind(_, Yields::head(λ _ => Yields::bind(_, Yields::has(_, Yields::ite(λ e => Yields::bind(_, Yields::consume(_, Yields::bind(_, Yields::head(λ _ => Yields::bind(_, Yields::mayRejectUnless(_, λ _ => Yields::map(_, Yields::peek(a'.modrm(Refl()), Yields::orInvalid(λ c k => Arrives::same(p, R, c, Path::carry(λ (z: ControlReg) => R(z, SystemField::lockedControlReg(ControlReg::cr8)), Path::back(GetsBase::locked_control(_, Address::field_lt(w.m, 3), c, k)), b), Gives::needing(Need::holds(When::has(Feature::altMovCr8)), Gives::merge(Gives::lock(Lock::locked, λ _ => Basics::and_left(_, _, e)), Gives::reg(_, RegOk::small(w, 0, le_of_leb(1, 8, Refl()))), Refl()), (Refl(), Basics::and_right(w.h.lock, _, e)), Refl()), Refl())))))))))), λ _ => Yields::regNumber(a'.modrm(Refl()), λ n i => Yields::orInvalid(λ c k => Arrives::same(p, R, c, a(c), Gives::up(Gives::controlReg(n, i, k), Refl()), Refl()))))))))))
     }
 
     theorem checkComxLength(
@@ -879,10 +879,10 @@ namespace Undoes {
         };
         let T: Slots := [Slots::Slot::vvvv, Slots::Slot::mask];
         let one: Gives(w, T, Field::inVvvv(RegField::plain(n)) with { mask = Some(Bits::ofNat(3, code)) }, 0) :=
-            Path::carry(λ(b: Bits(3)) => Gives(w, T, Field::inVvvv(RegField::plain(n)) with { mask = Some(b) }, 0), Path::back(low), dfv_own(w, n, x));
+            Path::carry(λ (b: Bits(3)) => Gives(w, T, Field::inVvvv(RegField::plain(n)) with { mask = Some(b) }, 0), Path::back(low), dfv_own(w, n, x));
         let two: Gives(w, T, body(Some(code)), 0) :=
-            Path::carry(λ(m: ℕ) => Gives(w, T, Field::inVvvv(RegField::plain(m)) with { mask = Some(Bits::ofNat(3, code)) }, 0), Path::back(all), one);
-        Path::carry(λ(o: Option<ℕ>) => Gives(w, T, body(o), 0), Path::back(e), two)
+            Path::carry(λ (m: ℕ) => Gives(w, T, Field::inVvvv(RegField::plain(m)) with { mask = Some(Bits::ofNat(3, code)) }, 0), Path::back(all), one);
+        Path::carry(λ (o: Option<ℕ>) => Gives(w, T, body(o), 0), Path::back(e), two)
     }
 
     theorem dfv({ w: Seen }):
@@ -1073,7 +1073,7 @@ namespace Undoes {
         let wide: bne(w.size(), Size16Up::b16) := Basics::and_left(_, _, e);
         let four: w.m.field(0, 3) = 4 := Basics::eq_of_beq(_, 4, Basics::and_right(_, _, e));
         let not16: ¬(w.size() = Size16Up::b16) :=
-            λ q => Ground::differ(Path::carry(λ(s: Size16Up) => bne(s, Size16Up::b16), q, wide));
+            λ q => Ground::differ(Path::carry(λ (s: Size16Up) => bne(s, Size16Up::b16), q, wide));
         let v: Vsib :=
             Vsib(seg = w.h.seg.getD(DecodeM::usualSeg(A.base)), base = A.base, index = Bits::ofNat(5, A.index.getD(0) + w.h.v4), scale = A.scale, disp = A.disp, addressSize = w.size());
         GetsBase::indexed(w.size(), v, wide, Gives::address(T = [Slots::Slot::vsib, ..Slots::memSlots], s = w.size(), x = RmField::vsib(v.base, v.index.toNat(), v.scale, v.disp), b = false, Refl(), Found::vsib(x, not16, four), λ c => false_elim(Ground::differ(c)), Refl()))
@@ -1081,7 +1081,7 @@ namespace Undoes {
 
     theorem vsib({ w: Seen }): Undoes<_>(w, [Slots::Slot::vsib, ..Slots::memSlots], DecodeM::vsib, Field::vsib) {
         GetsBase::undo(λ p a => Yields::bind(_, Yields::addressSize(Yields::bind(_, Yields::peek(a.modrm(Refl()), Yields::bind(_, Yields::require(λ e => Yields::bind(_, Yields::modrmAddress(a.early(Refl(), Refl()), λ A n x => Yields::bind(_, Yields::consume(_, Yields::bind(_, Yields::head(λ _ => Yields::bind(_, Yields::segFor(_, Yields::map(_, Yields::addressSize(
-            Arrives::address(λ(v: Vsib, o: Operands) => o = Field::vsib(v), _, Refl(), vsib_gives(w, A, n, x, e), Refl())
+            Arrives::address(λ (v: Vsib, o: Operands) => o = Field::vsib(v), _, Refl(), vsib_gives(w, A, n, x, e), Refl())
         )))))))))))))))))
     }
 
@@ -1139,8 +1139,8 @@ namespace Undoes {
 
     // By hand.
     theorem bf16Sae_never(a: Bool, n: ℕ, e: (! (a && beq(n, 3))) = true, x: a = true, y: n = 3): Empty {
-        let f: (! (true && beq(n, 3))) = true := Path::carry(λ(b: Bool) => (! (b && beq(n, 3))) = true, x, e);
-        Ground::differ(Path::carry(λ(m: ℕ) => (! (true && beq(m, 3))) = true, y, f))
+        let f: (! (true && beq(n, 3))) = true := Path::carry(λ (b: Bool) => (! (b && beq(n, 3))) = true, x, e);
+        Ground::differ(Path::carry(λ (m: ℕ) => (! (true && beq(m, 3))) = true, y, f))
     }
 
     theorem bf16Sae({ w: Seen }):
@@ -1159,7 +1159,7 @@ namespace Undoes {
     theorem offset({ w: Seen }, n: ℕ, le: Le(n, 64)):
         Undoes<_>(w, Slots::immSlots, DecodeM::parse(Parser::signed(n)), Field::signed(n = 64, n))
     {
-        GetsBase::undo(λ p _ => Yields::signed(64, n, le, std::num::nat::le_refl(_), λ v j g => GetsBase::constant(Path::carry(λ(x: Bits(64)) => Gives(w, Slots::immSlots, Field::signed(n, x), j), Address::zext_self(64, v), g))))
+        GetsBase::undo(λ p _ => Yields::signed(64, n, le, std::num::nat::le_refl(_), λ v j g => GetsBase::constant(Path::carry(λ (x: Bits(64)) => Gives(w, Slots::immSlots, Field::signed(n, x), j), Address::zext_self(64, v), g))))
     }
 }
 
@@ -1226,7 +1226,7 @@ namespace Undoes {
 
     // By hand.
     theorem signedPredicate_at(n: ℕ):
-        Sigma(λ(c: Byte) => Field::imm8(c) = SimdField::signedPredicate([IntPredicate::equal, IntPredicate::less, IntPredicate::lessOrEqual, IntPredicate::never, IntPredicate::notEqual, IntPredicate::greaterOrEqual, IntPredicate::greater].getD(n, IntPredicate::always)))
+        Sigma(λ (c: Byte) => Field::imm8(c) = SimdField::signedPredicate([IntPredicate::equal, IntPredicate::less, IntPredicate::lessOrEqual, IntPredicate::never, IntPredicate::notEqual, IntPredicate::greaterOrEqual, IntPredicate::greater].getD(n, IntPredicate::always)))
     {
         match n {
             0 => (bv(0, 8), Refl()),
@@ -1260,7 +1260,7 @@ namespace Undoes {
 
     // By hand.
     theorem unsignedPredicate_at(n: ℕ):
-        Sigma(λ(c: Byte) => Field::imm8(c) = SimdField::unsignedPredicate([IntPredicate::equal, IntPredicate::below, IntPredicate::belowOrEqual, IntPredicate::never, IntPredicate::notEqual, IntPredicate::aboveOrEqual, IntPredicate::above].getD(n, IntPredicate::always)))
+        Sigma(λ (c: Byte) => Field::imm8(c) = SimdField::unsignedPredicate([IntPredicate::equal, IntPredicate::below, IntPredicate::belowOrEqual, IntPredicate::never, IntPredicate::notEqual, IntPredicate::aboveOrEqual, IntPredicate::above].getD(n, IntPredicate::always)))
     {
         match n {
             0 => (bv(0, 8), Refl()),

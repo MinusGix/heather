@@ -100,9 +100,9 @@ namespace Native {
 
     theorem clear_right(r, s: Range, h: clear_ranges(r, s)): r.Apart(s) {
         match clear_cases(_, _, _, _, h) {
-            Inl(none) => λ x l _ => below_zero(_, eq_subst_r(λ(n: ℕ) => x.sub(r.start).toNat() < n, none, l)),
+            Inl(none) => λ x l _ => below_zero(_, eq_subst_r(λ (n: ℕ) => x.sub(r.start).toNat() < n, none, l)),
             Inr(there) => match there {
-                Inl(none) => λ x _ l => below_zero(_, eq_subst_r(λ(n: ℕ) => x.sub(s.start).toNat() < n, none, l)),
+                Inl(none) => λ x _ l => below_zero(_, eq_subst_r(λ (n: ℕ) => x.sub(s.start).toNat() < n, none, l)),
                 Inr(both) => Range::apart(r, s, le_of_leb(_, _, both.fst), le_of_leb(_, _, both.snd)),
             },
         }
@@ -117,7 +117,7 @@ namespace Native {
         near: s.start.sub(r.start).toNat() < r.size,
         h: r.Apart(s),
     ): Empty {
-        h(s.start, near, eq_subst_l(λ(k: ℕ) => k < s.size, at_start(s.start), some))
+        h(s.start, near, eq_subst_l(λ (k: ℕ) => k < s.size, at_start(s.start), some))
     }
 
     theorem far_apart(r, s: Range, some: 0 < s.size, h: r.Apart(s)): leb(r.size, s.start.sub(r.start).toNat()) {
@@ -191,7 +191,7 @@ namespace Native {
         match ps {
             [] => Refl(),
             [p, ..ps] with (ih) =>
-                map_eq(λ(r: Bool) => if clear_ranges(span_range(words, p.fst), span_range(words, p.snd)) { r } else { false }, _, _, ih).trans(if_and(_, _, _)),
+                map_eq(λ (r: Bool) => if clear_ranges(span_range(words, p.fst), span_range(words, p.snd)) { r } else { false }, _, _, ih).trans(if_and(_, _, _)),
         }
     }
 
@@ -215,7 +215,7 @@ namespace Native {
         more: pairs_apart(words, ps),
     ): pairs_apart(words, if c { [p, ..ps] } else { ps }) {
         match c {
-            true => cong_args(λ(b, c: Bool) => if b { c } else { false }, clear_needed(_, _, here(Refl())), more),
+            true => cong_args(λ (b, c: Bool) => if b { c } else { false }, clear_needed(_, _, here(Refl())), more),
             false => more,
         }
     }
@@ -315,9 +315,9 @@ namespace Native {
                 last(p) => newest_ty(ts, _, i, p),
             },
             λ i small => match split(i, ts.size, small) {
-                before(g) => Table::get_older(e.vals, _, i, eq_subst_l(λ(k: ℕ) => i < k, size, g)).trans(h.vals(i, g)),
+                before(g) => Table::get_older(e.vals, _, i, eq_subst_l(λ (k: ℕ) => i < k, size, g)).trans(h.vals(i, g)),
                 last(p) =>
-                    Eq::trans(map_eq(push::<ts, Ty::word(Width::w64)>(e, value(ts.size)).vals.get(), _, _, p), Eq::trans(get_pushed(e, value(ts.size)), map_eq(λ(k: ℕ) => Some(Value::mk(Ty::word(Width::w64), value(k))), _, _, p))),
+                    Eq::trans(map_eq(push::<ts, Ty::word(Width::w64)>(e, value(ts.size)).vals.get(), _, _, p), Eq::trans(get_pushed(e, value(ts.size)), map_eq(λ (k: ℕ) => Some(Value::mk(Ty::word(Width::w64), value(k))), _, _, p))),
             },
         )
     }
@@ -347,7 +347,7 @@ namespace Native {
             n + 1 with (ih) => λ ts e value at_ same_ h => {
                 have here: value(ts.size) = at_(0) :=
                     Eq::trans(map_eq(value, _, _, no_step(ts.size)), same_(0, zero_below(n)).symm);
-                ih(_, push::<ts, Ty::word(Width::w64)>(e, at_(0)), value, λ i => at_(Succ(i)), λ i small => same_(Succ(i), up_below(i, n, small)).trans(map_eq(value, _, _, later_first(ts.size, i))), eq_subst_r(λ(x: Bits(64)) => Holding(ts.push(Ty::word(Width::w64)), push::<ts, Ty::word(Width::w64)>(e, x), value), here, holding_more(e, value, h)))
+                ih(_, push::<ts, Ty::word(Width::w64)>(e, at_(0)), value, λ i => at_(Succ(i)), λ i small => same_(Succ(i), up_below(i, n, small)).trans(map_eq(value, _, _, later_first(ts.size, i))), eq_subst_r(λ (x: Bits(64)) => Holding(ts.push(Ty::word(Width::w64)), push::<ts, Ty::word(Width::w64)>(e, x), value), here, holding_more(e, value, h)))
             },
         }
     }
@@ -402,11 +402,11 @@ namespace Native {
     theorem after_words(n, k: ℕ): sub(n + k, n) = k { by omega }
 
     theorem size_there(n: ℕ, words: ℕ → Bits(64), k: ℕ): tested_word(n, words, n + k) = size_word(k) {
-        map_eq(λ(b: Bool) => if b { size_word(sub(n + k, n)) } else { words(n + k) }, _, _, leb_true(n, n + k, not_before(n, k))).trans(map_eq(size_word, _, _, after_words(n, k)))
+        map_eq(λ (b: Bool) => if b { size_word(sub(n + k, n)) } else { words(n + k) }, _, _, leb_true(n, n + k, not_before(n, k))).trans(map_eq(size_word, _, _, after_words(n, k)))
     }
 
     theorem word_there(n: ℕ, words: ℕ → Bits(64), i: ℕ, h: i < n): tested_word(n, words, i) = words(i) {
-        map_eq(λ(b: Bool) => if b { size_word(sub(i, n)) } else { words(i) }, _, _, leb_false(n, i, h))
+        map_eq(λ (b: Bool) => if b { size_word(sub(i, n)) } else { words(i) }, _, _, leb_false(n, i, h))
     }
 
     fn with_size(ts: Scope) → Scope { ts.push(Ty::word(Width::w64)) }
@@ -436,7 +436,7 @@ namespace Native {
         size: ts.size = n + k,
         h: Holding(ts, e, tested_word(n, at_)),
     ): Holding(with_size(ts), push::<ts, Ty::word(Width::w64)>(e, size_word(k)), tested_word(n, at_)) {
-        eq_subst_r(λ(x: Bits(64)) => Holding(with_size(ts), push::<ts, Ty::word(Width::w64)>(e, x), tested_word(n, at_)), map_eq(tested_word(n, at_), _, _, size).trans(size_there(n, at_, k)), holding_more(e, tested_word(n, at_), h))
+        eq_subst_r(λ (x: Bits(64)) => Holding(with_size(ts), push::<ts, Ty::word(Width::w64)>(e, x), tested_word(n, at_)), map_eq(tested_word(n, at_), _, _, size).trans(size_there(n, at_, k)), holding_more(e, tested_word(n, at_), h))
     }
 
     theorem one_size_more(s, n, k: ℕ, h: s = n + k): s + 1 = n + Succ(k) { by omega }
@@ -486,7 +486,7 @@ namespace Native {
     theorem tested_there(n: ℕ, at_: ℕ → Bits(64), i: ℕ, h: i < n + 4):
         look(tested_env(n, at_), tested_place(n, i)) = tested_word(n, at_, i)
     {
-        place_there(n, at_, i, eq_subst_l(λ(k: ℕ) => i < k, tested_size(n), h), below_or_ge(i, tested_scope(n).size))
+        place_there(n, at_, i, eq_subst_l(λ (k: ℕ) => i < k, tested_size(n), h), below_or_ge(i, tested_scope(n).size))
     }
 
     // ## The words of a buffer are among the arguments
@@ -615,7 +615,7 @@ namespace Native {
         match ps {
             [] => Refl(),
             [p, ..ps] with (ih) =>
-                cong_args(λ(b, c: Bool) => if b { c } else { false }, pair_cleared(n, at_, p, ok.fst), ih(ok.snd)),
+                cong_args(λ (b, c: Bool) => if b { c } else { false }, pair_cleared(n, at_, p, ok.fst), ih(ok.snd)),
         }
     }
 
@@ -627,6 +627,6 @@ namespace Native {
     theorem separate_goes(D: Does, n: ℕ, at_: ℕ → Bits(64), ps: List<Span × Span>, ok: PairsOk(n, ps)):
         Goes(D, [[Ty::bit]], Table::of_list(words(n)), separate_code(n, ps))(start(words(n), given_words(n)(at_)), answered(pairs_apart(at_, ps)))
     {
-        ((), ((), ((), ((), eq_subst_r(λ(b: Bool) => Goes(D, [[Ty::bit]], tested_scope(n), all_clear_code(places_of(n, ps)))(tested_env(n, at_), answered(b)), pairs_cleared(n, at_, ps, ok), all_clear_goes(D, tested_env(n, at_), places_of(n, ps)))))))
+        ((), ((), ((), ((), eq_subst_r(λ (b: Bool) => Goes(D, [[Ty::bit]], tested_scope(n), all_clear_code(places_of(n, ps)))(tested_env(n, at_), answered(b)), pairs_cleared(n, at_, ps, ok), all_clear_goes(D, tested_env(n, at_), places_of(n, ps)))))))
     }
 }

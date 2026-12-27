@@ -77,8 +77,8 @@ namespace BitVec {
             BNil => λ e => Refl(),
             BCons(k, b, t) with (ih) => λ e => {
                 let z := zero(n := Succ(k));
-                let h := map_eq(λ(v: BitVec(Succ(k))) => v.head_bit(), BCons(k, b, t).bor(y), z, e);
-                let p := map_eq(λ(v: BitVec(Succ(k))) => v.tail_bits(), BCons(k, b, t).bor(y), z, e);
+                let h := map_eq(λ (v: BitVec(Succ(k))) => v.head_bit(), BCons(k, b, t).bor(y), z, e);
+                let p := map_eq(λ (v: BitVec(Succ(k))) => v.tail_bits(), BCons(k, b, t).bor(y), z, e);
                 cong_args(BCons(k), Bool::or_false_split(b, y.head_bit(), h).left, ih(y.tail_bits(), p))
             },
         }
@@ -94,7 +94,7 @@ theorem guarded_nonzero(k: ℕ, y: BitVec(Succ(k)), h: y.bor(zero_bit_for(k, y))
     let bz := BitVec::zero_of_bor_zero(Succ(k), b, y, BitVec::bor_comm(b, y).trans(h));
     let v := zero_bit_for(k, z);
     let p := map_eq(zero_bit_for(k), z, y, yz).trans(bz);
-    impossible_tf(Eq::trans(zero_bit_at_zero(k), map_eq(λ(x: BitVec(Succ(k))) => x.bit_at(0), v, z, p)))
+    impossible_tf(Eq::trans(zero_bit_at_zero(k), map_eq(λ (x: BitVec(Succ(k))) => x.bit_at(0), v, z, p)))
 }
 
 theorem zero_width_forced(n: ℕ, x: BitVec(n)): n = 0 → x = BitVec::zero(n := n) {
@@ -152,5 +152,5 @@ theorem guarded_unchanged(
     nz: ¬(y = BitVec::zero(n := Succ(k))),
 ): y.bor(zero_bit_for(k, y)) = y {
     let z := BitVec::zero(n := Succ(k));
-    map_eq(λ(v: BitVec(Succ(k))) => y.bor(v), zero_bit_for(k, y), z, zero_bit_of_nz(k, y, nz)).trans(BitVec::bor_zero_r(Succ(k), y))
+    map_eq(λ (v: BitVec(Succ(k))) => y.bor(v), zero_bit_for(k, y), z, zero_bit_of_nz(k, y, nz)).trans(BitVec::bor_zero_r(Succ(k), y))
 }

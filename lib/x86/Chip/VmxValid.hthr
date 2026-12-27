@@ -77,7 +77,7 @@ namespace CpuModel {
     record ValidVmx(c: CpuModel) {
         coherent: c.vmxCoherent(),
         listed: (field: ℕ) → c.vmx.hasField(field) → Member<_>((field, true), c.listedFields()),
-        onlyCleared: (image: VmcsImage) → c.vmx.read(image).launched = false → Sigma(λ(v: Vmcs) => Sigma(λ(old: VmcsImage) => c.vmx.inRegion(image) = c.vmx.inRegion(c.vmx.write(v, old)))),
+        onlyCleared: (image: VmcsImage) → c.vmx.read(image).launched = false → Sigma(λ (v: Vmcs) => Sigma(λ (old: VmcsImage) => c.vmx.inRegion(image) = c.vmx.inRegion(c.vmx.write(v, old)))),
         onlyKept: (image: VmcsImage, field: ℕ) → c.vmx.read(image).get(field).subsetOf(c.vmx.kept(field)),
     }
 }

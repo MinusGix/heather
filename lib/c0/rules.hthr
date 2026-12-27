@@ -361,7 +361,7 @@ fn k0_decode_b3(r, x: ℕ, d0, d1, d2, d3: Option<K0Expr>) → Option<K0Expr> {
 }
 
 fn k0_decode_node_step(nd: K0ArenaNode, d0, d1, d2, d3: Option<K0Expr>) → Option<K0Expr> {
-    k0_decode_b0(nd.tag, nd.aux, λ(r1: ℕ) => k0_decode_b1(r1, d0, d1, λ(r2: ℕ) => k0_decode_b2(r2, nd.aux, d0, d1, d2, λ(r3: ℕ) => k0_decode_b3(r3, nd.aux, d0, d1, d2, d3))))
+    k0_decode_b0(nd.tag, nd.aux, λ (r1: ℕ) => k0_decode_b1(r1, d0, d1, λ (r2: ℕ) => k0_decode_b2(r2, nd.aux, d0, d1, d2, λ (r3: ℕ) => k0_decode_b3(r3, nd.aux, d0, d1, d2, d3))))
 }
 
 // Recursion decreases on decoder fuel, even for a cyclic input.

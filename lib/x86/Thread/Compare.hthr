@@ -16,13 +16,13 @@ namespace Compare {
 
     // JE and JNE, in the words that a path through a program asks with.
     theorem equal({ n: ℕ }, a, b: Bits(n), h: beq(a - b, bv(0, n))): a = b {
-        BitVec::sub_add_cancel(a, b).symm.trans(map_eq(λ(x: Bits(n)) => x + b, _, _, BitVec::toNat_inj(a - b, bv(0, n), same_sound(_, _, h))).trans(BitVec::zero_add(b)))
+        BitVec::sub_add_cancel(a, b).symm.trans(map_eq(λ (x: Bits(n)) => x + b, _, _, BitVec::toNat_inj(a - b, bv(0, n), same_sound(_, _, h))).trans(BitVec::zero_add(b)))
     }
 
     theorem unequal({ n: ℕ }, a, b: Bits(n), h: beq(a - b, bv(0, n)) = false, e: a = b): Empty {
         have none: a - b = bv(0, n) :=
-            Eq::trans(map_eq(λ(x: Bits(n)) => a - x, _, _, e), BitVec::sub_eq_add_neg(a, a).trans(BitVec::add_neg(a)));
-        impossible_ft(Eq::trans(h, eq_subst_r(λ(x: Bits(n)) => beq(x, bv(0, n)), none.symm, same_zero(n))))
+            Eq::trans(map_eq(λ (x: Bits(n)) => a - x, _, _, e), BitVec::sub_eq_add_neg(a, a).trans(BitVec::add_neg(a)));
+        impossible_ft(Eq::trans(h, eq_subst_r(λ (x: Bits(n)) => beq(x, bv(0, n)), none.symm, same_zero(n))))
     }
 
     // JNE jumps if the flag is clear.

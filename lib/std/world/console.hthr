@@ -213,11 +213,11 @@ namespace Screen {
         ∀ line, held: Text, Gathers(from, line, held, Lines::gather(from, line, held))
     {
         Read::induct(
-            λ(from: Input<F>) => ∀ line, held: Text, Gathers(from, line, held, Lines::gather(from, line, held)),
+            λ (from: Input<F>) => ∀ line, held: Text, Gathers(from, line, held, Lines::gather(from, line, held)),
             λ from later line held => {
                 have parts := cut_parts(held);
                 have pulls: Pulls(from, Input::next(from)) := pulls(from);
-                have later: Then(λ(from: Input<F>) => ∀ line, held: Text, Gathers(from, line, held, Lines::gather(from, line, held)), Input::next(from)) :=
+                have later: Then(λ (from: Input<F>) => ∀ line, held: Text, Gathers(from, line, held, Lines::gather(from, line, held)), Input::next(from)) :=
                     later;
                 rw(Lines::gather_next(from, line, held));
                 match held.cut() {
@@ -450,11 +450,11 @@ namespace Screen {
         ∀ line, held: Text, F.text(Lines::gather(from, line, held).snd.inner.inner) = F.text(from.inner)
     {
         Read::induct(
-            λ(from: Input<F>) => ∀ line, held: Text, F.text(Lines::gather(from, line, held).snd.inner.inner) = F.text(from.inner),
+            λ (from: Input<F>) => ∀ line, held: Text, F.text(Lines::gather(from, line, held).snd.inner.inner) = F.text(from.inner),
             λ from later line held => {
                 have apart: F.text(Input::next(from).snd.inner) = F.text(from.inner) :=
                     by ground(Input::next, F.apart(from.inner));
-                have later: Then(λ(from: Input<F>) => ∀ line, held: Text, F.text(Lines::gather(from, line, held).snd.inner.inner) = F.text(from.inner), Input::next(from)) :=
+                have later: Then(λ (from: Input<F>) => ∀ line, held: Text, F.text(Lines::gather(from, line, held).snd.inner.inner) = F.text(from.inner), Input::next(from)) :=
                     later;
                 rw(Lines::gather_next(from, line, held));
                 match held.cut() {

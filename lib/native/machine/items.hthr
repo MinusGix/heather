@@ -5,15 +5,15 @@ import self::shows;
 
 namespace Native {
     theorem byte_place(k, b, n: ℕ, h: k < n * b): div(k, b) < n {
-        div_lt_of_lt_mul(k, b, n, eq_subst_r(λ(m: ℕ) => k < m, mul_comm(n, b), h))
+        div_lt_of_lt_mul(k, b, n, eq_subst_r(λ (m: ℕ) => k < m, mul_comm(n, b), h))
     }
 
     theorem byte_parts(k, b: ℕ): b * div(k, b) + mod(k, b) = k {
-        map_eq(λ(m: ℕ) => m + mod(k, b), _, _, mul_comm(b, div(k, b))).trans(div_mul_add_mod(k, b))
+        map_eq(λ (m: ℕ) => m + mod(k, b), _, _, mul_comm(b, div(k, b))).trans(div_mul_add_mod(k, b))
     }
 
     theorem item_end(b, n, i: ℕ, h: i < n): b * i + b <= n * b {
-        eq_subst_r(λ(m: ℕ) => m <= n * b, mul_comm(Succ(i), b).trans(mul_succ(b, i).trans(add_comm(b, b * i))), mul_le_mono_r(b, Succ(i), n, h))
+        eq_subst_r(λ (m: ℕ) => m <= n * b, mul_comm(Succ(i), b).trans(mul_succ(b, i).trans(add_comm(b, b * i))), mul_le_mono_r(b, Succ(i), n, h))
     }
 
     theorem some_bytes(w: Width): 0 < bytes_of(w) {
@@ -34,8 +34,8 @@ namespace Native {
         let k := a.sub(p).toNat();
         let start_ := p.add(BitVec::ofNat(b * div(k, b)));
         have there: start_.add(BitVec::ofNat(mod(k, b))) = a :=
-            Linear::plus_plus(p, b * div(k, b), mod(k, b)).trans(map_eq(λ(m: ℕ) => p.add(BitVec::ofNat(m)), _, _, byte_parts(k, b)).trans(Linear::reach(p, a)));
-        eq_subst_r(λ(a: Linear) => element(w, p, div(k, b)).Has(a), there, Range::at(start_, b, mod(k, b), mod_lt(k, b, some_bytes(w))))
+            Linear::plus_plus(p, b * div(k, b), mod(k, b)).trans(map_eq(λ (m: ℕ) => p.add(BitVec::ofNat(m)), _, _, byte_parts(k, b)).trans(Linear::reach(p, a)));
+        eq_subst_r(λ (a: Linear) => element(w, p, div(k, b)).Has(a), there, Range::at(start_, b, mod(k, b), mod_lt(k, b, some_bytes(w))))
     }
 
     // And every item is among them.

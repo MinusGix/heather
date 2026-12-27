@@ -22,7 +22,7 @@ theorem copied_length<A>(to, from: List<A>): copied(to, from).len() = to.len() {
         [] => Refl(),
         [_, .._] with (rest) => match from {
             [] => Refl(),
-            [_, ..from] => map_eq(λ(n: ℕ) => Succ(n), _, _, rest(from)),
+            [_, ..from] => map_eq(λ (n: ℕ) => Succ(n), _, _, rest(from)),
         },
     }
 }
@@ -53,7 +53,7 @@ theorem copied_whole<A>(to, from: List<A>, same: to.len() = from.len()): copied(
         },
         [_, ..to] with (rest) => match from {
             [] => false_elim(by omega),
-            [x, ..from] => map_eq(λ(t: List<A>) => [x, ..t], _, _, rest(from, by omega)),
+            [x, ..from] => map_eq(λ (t: List<A>) => [x, ..t], _, _, rest(from, by omega)),
         },
     }
 }

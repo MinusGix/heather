@@ -60,7 +60,7 @@ fn eval_model_lookup(m: List<ℕ × Int>, v: ℕ) → Int {
     }
 }
 
-fn eval_poly_model(p: CPoly, m: List<ℕ × Int>) → Int { linear_eval(p, λ(v: ℕ) => eval_model_lookup(m, v)) }
+fn eval_poly_model(p: CPoly, m: List<ℕ × Int>) → Int { linear_eval(p, λ (v: ℕ) => eval_model_lookup(m, v)) }
 
 // Positive divisors. The K1 implementation uses structural recursion.
 fn fast_int_div_pos(a: Int, d: ℕ) → Int {
@@ -2341,7 +2341,7 @@ fn derive_upper_from_sum_step(scan: List<Row>, unit_les: List<Row>, nid: ℕ) �
                     false => ih(unit_les, nid),
                     true => {
                         let new_ub := ineg(p.const);
-                        let try_one := λ(xv: ℕ, yv: ℕ) => match find_unit_nonneg(yv, unit_les) {
+                        let try_one := λ (xv: ℕ, yv: ℕ) => match find_unit_nonneg(yv, unit_les) {
                             None => None,
                             Some(nn_y_id) => {
                                 let improves: Bool := match find_unit_ub(xv, unit_les, None) {

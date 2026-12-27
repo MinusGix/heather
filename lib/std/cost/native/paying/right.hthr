@@ -502,7 +502,7 @@ namespace Native {
             block(outs, ts, us, a, b) with (first, then) => λ n known seen k Q env e t stands works none r h => {
                 // What is claimed of the end, once the second part has run too.
                 let Both :=
-                    λ(x: Vals(us) ∨ Left(outs)) (t: ℕ) => ∀ h2: After(x, λ v => Goes(D, outs, _, b)(push_vals(us)(ts, e, v), r), r), Q(r, t + after_time(x, λ v => time(p, D, clock, outs, _, b)(push_vals(us)(ts, e, v), r))(h2));
+                    λ (x: Vals(us) ∨ Left(outs)) (t: ℕ) => ∀ h2: After(x, λ v => Goes(D, outs, _, b)(push_vals(us)(ts, e, v), r), r), Q(r, t + after_time(x, λ v => time(p, D, clock, outs, _, b)(push_vals(us)(ts, e, v), r))(h2));
                 have after: Works(ok, env, seen.next, [us, ..outs])((λ ks later => walk(p, rules, None, outs, _, b)(n + loops_in([us, ..outs], ts, a), push_known(us)(known, ks), later, k), k), Both) := ⟨
                     λ ks v later m t2 agree more arrived none => λ h2 => then(
                         n + loops_in([us, ..outs], ts, a),
@@ -548,8 +548,8 @@ namespace Native {
                 let next := seen.next;
                 let last := next + us.len();
                 let value := values_at(us, us, e, t, v0);
-                let Kept := λ(s: Vals(us)) (t: ℕ) => All_kept(value(s, t), mine);
-                let Then := λ(x: Vals(us) ∨ Left(outs)) (t: ℕ) => match x {
+                let Kept := λ (s: Vals(us)) (t: ℕ) => All_kept(value(s, t), mine);
+                let Then := λ (x: Vals(us) ∨ Left(outs)) (t: ℕ) => match x {
                     Inl(w) => Kept(w, t),
                     Inr(y) => Q(y, t),
                 };

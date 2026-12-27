@@ -11,7 +11,7 @@ theorem hg_trans<A>(x, y, z: A, h: x = y, g: y = z): x = z { h.trans(g) }
 
 theorem hg_congr_arg<A, B>(f: A → B, a, b: A, h: a = b): f(a) = f(b) { cong(f, a, b, h) }
 
-theorem hg_congr_fun<A, B>(f, g: A → B, a: A, h: f = g): f(a) = g(a) { cong(λ(u: A → B) => u(a), f, g, h) }
+theorem hg_congr_fun<A, B>(f, g: A → B, a: A, h: f = g): f(a) = g(a) { cong(λ (u: A → B) => u(a), f, g, h) }
 
 theorem hg_congr<A, B>(f, g: A → B, a, b: A, hf: f = g, ha: a = b): f(a) = g(b) {
     hg_congr_fun(f, g, a, hf).trans(hg_congr_arg(g, a, b, ha))
@@ -23,16 +23,16 @@ theorem hg_congr_irrel<A, C>(
     f: (a: A) → Q(a) → C, a, b: A, pa: Q(a), pb: Q(b),
     h: a = b,
 ): f(a, pa) = f(b, pb) {
-    J(λ(y: A, e: a = y) => (py: Q(y)) → f(a, pa) = f(y, py), λ(py: Q(a)) => cong(f(a), pa, py, irrel(a, pa, py)), h)(pb)
+    J(λ (y: A, e: a = y) => (py: Q(y)) → f(a, pa) = f(y, py), λ (py: Q(a)) => cong(f(a), pa, py, irrel(a, pa, py)), h)(pb)
 }
 
 theorem hg_defeq_eq<A>(x, y: A, h: x = y): x = y { h }
 
 theorem hg_absurd<A>(a, b: A, eq: a = b, neq: a = b → Empty): Empty { neq(eq) }
 
-theorem hg_false_elim<G>(h: Empty): G { ElimEmpty(λ(e: Empty) => G, h) }
+theorem hg_false_elim<G>(h: Empty): G { ElimEmpty(λ (e: Empty) => G, h) }
 
-theorem hg_ne_symm<A>(a, b: A, h: a = b → Empty): b = a → Empty { λ(e: b = a) => h(e) }
+theorem hg_ne_symm<A>(a, b: A, h: a = b → Empty): b = a → Empty { λ (e: b = a) => h(e) }
 
 theorem hg_same_true(a, b: ℕ, h: a = b): same(a, b) {
     rw(-h);
@@ -40,7 +40,7 @@ theorem hg_same_true(a, b: ℕ, h: a = b): same(a, b) {
 }
 
 theorem hg_same_false(a, b: ℕ, h: a = b → Empty): same(a, b) = false {
-    force_false(same(a, b), λ(e: same(a, b)) => h(same_sound(a, b, e)))
+    force_false(same(a, b), λ (e: same(a, b)) => h(same_sound(a, b, e)))
 }
 
 fn hg_empty_ty() → Sort { Empty }
@@ -51,47 +51,47 @@ theorem hg_pin_false<G>(h: true = false): G { impossible(h) }
 
 theorem hg_not_true(b: Bool): neg(b) → b = false {
     match b {
-        true => λ(h: false = true) => impossible(h),
-        false => λ(h: true = true) => Refl(),
+        true => λ (h: false = true) => impossible(h),
+        false => λ (h: true = true) => Refl(),
     }
 }
 
 theorem hg_not_false(b: Bool): neg(b) = false → b = true {
     match b {
-        true => λ(h: false = false) => Refl(),
-        false => λ(h: true = false) => hg_pin_false(h),
+        true => λ (h: false = false) => Refl(),
+        false => λ (h: true = false) => hg_pin_false(h),
     }
 }
 
 theorem hg_ne_transport<A>(a, b, c, d: A, h: a = b → Empty, ha: a = c, hb: d = b): c = d → Empty {
-    λ(e: c = d) => h(ha.trans(e.trans(hb)))
+    λ (e: c = d) => h(ha.trans(e.trans(hb)))
 }
 
 theorem hg_and_left(a, b: Bool): both(a, b) → a = true {
     match a {
-        false => λ(h: false = true) => h,
-        true => λ(h: b = true) => Refl(),
+        false => λ (h: false = true) => h,
+        true => λ (h: b = true) => Refl(),
     }
 }
 
 theorem hg_and_right(a, b: Bool): both(a, b) → b = true {
     match a {
-        false => λ(h: false = true) => impossible(h),
-        true => λ(h: b = true) => h,
+        false => λ (h: false = true) => impossible(h),
+        true => λ (h: b = true) => h,
     }
 }
 
 theorem hg_or_left(a, b: Bool): either(a, b) = false → a = false {
     match a {
-        false => λ(h: b = false) => Refl(),
-        true => λ(h: true = false) => h,
+        false => λ (h: b = false) => Refl(),
+        true => λ (h: true = false) => h,
     }
 }
 
 theorem hg_or_right(a, b: Bool): either(a, b) = false → b = false {
     match a {
-        false => λ(h: b = false) => h,
-        true => λ(h: true = false) => impossible(h),
+        false => λ (h: b = false) => h,
+        true => λ (h: true = false) => impossible(h),
     }
 }
 
@@ -522,7 +522,7 @@ theorem hg_bool_dec(b: Bool): Choice<(b = true), (b = false)> {
 theorem hg_nat_eq_dec(a, b: ℕ): Choice<(a = b), (a = b → Empty)> {
     match hg_bool_dec(same(a, b)) {
         Left(h) => Left(same_sound(a, b, h)),
-        Right(h) => Right(λ(p: a = b) => impossible(Eq::trans(h, hg_same_true(a, b, p)))),
+        Right(h) => Right(λ (p: a = b) => impossible(Eq::trans(h, hg_same_true(a, b, p)))),
     }
 }
 
@@ -721,7 +721,7 @@ fn norm_hidden_snap(s: ℕ → EngineSHead, has_args: Bool, hid: List<ℕ>) → 
         false => hid,
         true => match hid {
             [] => [],
-            [_, .._] => List::map<ℕ, ℕ>(hid, λ(h: ℕ) => norm_hidden_elem(s(h))),
+            [_, .._] => List::map<ℕ, ℕ>(hid, λ (h: ℕ) => norm_hidden_elem(s(h))),
         },
     }
 }
@@ -738,7 +738,7 @@ fn norm_hidden_rev(nodes_rev: List<EngineSNode>, total_len: ℕ, has_args: Bool,
         false => hid,
         true => match hid {
             [] => [],
-            [_, .._] => List::map<ℕ, ℕ>(hid, λ(h: ℕ) => norm_hidden_rev_elem(nodes_rev, total_len, h)),
+            [_, .._] => List::map<ℕ, ℕ>(hid, λ (h: ℕ) => norm_hidden_rev_elem(nodes_rev, total_len, h)),
         },
     }
 }
@@ -850,7 +850,7 @@ fn find_snap_structural_rev(
         [] => false,
         [_, .._] => true,
     };
-    hg_shared(norm_hidden_rev(nodes_rev, total_len, has_args, hid), λ(nhid: List<ℕ>) => find_snap_structural_scan(nodes_rev, total_len, nodes_rev, hd, args, hid, nhid, has_args, rev_idx))
+    hg_shared(norm_hidden_rev(nodes_rev, total_len, has_args, hid), λ (nhid: List<ℕ>) => find_snap_structural_scan(nodes_rev, total_len, nodes_rev, hd, args, hid, nhid, has_args, rev_idx))
 }
 
 fn merge_snap_go(new_nodes: List<EngineSNode>, acc: MergeAcc) → MergeAcc {
@@ -885,12 +885,12 @@ fn drop_snode_prefix(n: ℕ, xs: List<EngineSNode>) → List<EngineSNode> { engi
 
 // Squash elimination is restricted to contradiction.
 theorem hg_unsquash_false<A>(q: Squash(A), k: A → Empty): Empty {
-    UnsquashEmpty(ElimSquash(λ(z: Squash(A)) => Empty, λ(x: A) => Squash::mk(k(x)), q))
+    UnsquashEmpty(ElimSquash(λ (z: Squash(A)) => Empty, λ (x: A) => Squash::mk(k(x)), q))
 }
 
 theorem hg_squash_intro<A>(a: A): Squash(A) { Squash::mk(a) }
 
-theorem hg_squash_probe<A>(q: Squash(A)): A → true = true { λ(x: A) => Refl() }
+theorem hg_squash_probe<A>(q: Squash(A)): A → true = true { λ (x: A) => Refl() }
 
 // The snapshot adapter interns terms and supplies a read-only equality test.
 fn hg_expr_in(eq: ℕ → ℕ → Bool, xs: List<ℕ>, e: ℕ) → Bool {
@@ -957,7 +957,7 @@ fn intern_op_head(eq: ℕ → ℕ → Bool, heads: List<List<ℕ> × ℕ>, h: �
 }
 
 fn find_matching_field_proj_name(eq: ℕ → ℕ → Bool, term: ℕ, fields: List<List<ℕ> × ℕ>) → Option<List<ℕ>> {
-    find_op_head_name(λ(a, b: ℕ) => eq(b, a), fields, term)
+    find_op_head_name(λ (a, b: ℕ) => eq(b, a), fields, term)
 }
 
 fn find_field_proj(fields: List<List<ℕ> × ℕ>, name: List<ℕ>) → Option<ℕ> {
@@ -1660,9 +1660,9 @@ fn append_op_nodes_go(
 // Natural order is reflected by leb. Strict order uses a successor on the left.
 theorem hg_nat_not_le_of_lt(a, b: ℕ): leb(Succ(b), a) → leb(a, b) → Empty {
     match a generalizing (b) {
-        0 => λ(h: false = true, g: true = true) => impossible(h),
+        0 => λ (h: false = true, g: true = true) => impossible(h),
         i + 1 with (ih) => match b {
-            0 => λ(h: true = true, g: false = true) => impossible(g),
+            0 => λ (h: true = true, g: false = true) => impossible(g),
             j + 1 => ih(j),
         },
     }
@@ -1671,11 +1671,11 @@ theorem hg_nat_not_le_of_lt(a, b: ℕ): leb(Succ(b), a) → leb(a, b) → Empty 
 theorem hg_le_of_not_succ_le(s, b: ℕ): (leb(Succ(s), b) → Empty) → leb(b, s) {
     match s generalizing (b) {
         0 => match b {
-            0 => λ(h: false = true → Empty) => Refl(),
-            j + 1 => λ(h: true = true → Empty) => hg_false_elim(h(Refl())),
+            0 => λ (h: false = true → Empty) => Refl(),
+            j + 1 => λ (h: true = true → Empty) => hg_false_elim(h(Refl())),
         },
         i + 1 with (ih) => match b {
-            0 => λ(h: false = true → Empty) => Refl(),
+            0 => λ (h: false = true → Empty) => Refl(),
             j + 1 => ih(j),
         },
     }
@@ -1684,29 +1684,29 @@ theorem hg_le_of_not_succ_le(s, b: ℕ): (leb(Succ(s), b) → Empty) → leb(b, 
 theorem plusNext(i, j: ℕ): plus(i, Succ(j)) = Succ(plus(i, j)) {
     match i {
         0 => Refl(),
-        k + 1 with (ih) => cong(λ(x: ℕ) => Succ(x), plus(k, Succ(j)), Succ(plus(k, j)), ih),
+        k + 1 with (ih) => cong(λ (x: ℕ) => Succ(x), plus(k, Succ(j)), Succ(plus(k, j)), ih),
     }
 }
 
 theorem hg_sub_add_cancel_of_nle_succ(s, b: ℕ): (leb(Succ(s), b) → Empty) → plus(minus(s, b), b) = s {
     match b generalizing (s) {
-        0 => λ(h: false = true → Empty) => engine_plus_zero(s),
+        0 => λ (h: false = true → Empty) => engine_plus_zero(s),
         j + 1 with (ih) => match s {
-            0 => λ(h: true = true → Empty) => hg_false_elim(h(Refl())),
-            i + 1 => λ(h: leb(Succ(i), j) → Empty) => {
+            0 => λ (h: true = true → Empty) => hg_false_elim(h(Refl())),
+            i + 1 => λ (h: leb(Succ(i), j) → Empty) => {
                 let d := minus(i, j);
-                plusNext(d, j).trans(cong(λ(x: ℕ) => Succ(x), plus(d, j), i, ih(i, h)))
+                plusNext(d, j).trans(cong(λ (x: ℕ) => Succ(x), plus(d, j), i, ih(i, h)))
             },
         },
     }
 }
 
 theorem hg_le_dec_match_inl<A>(a, b: ℕ, t, e: A, h: leb(a, b)): choose(leb(a, b), t, e) = t {
-    cong(λ(p: Bool) => choose(p, t, e), leb(a, b), true, h)
+    cong(λ (p: Bool) => choose(p, t, e), leb(a, b), true, h)
 }
 
 theorem hg_le_dec_match_inr_nle<A>(a, b: ℕ, t, e: A, h: leb(a, b) → Empty): choose(leb(a, b), t, e) = e {
-    cong(λ(p: Bool) => choose(p, t, e), leb(a, b), false, force_false(leb(a, b), h))
+    cong(λ (p: Bool) => choose(p, t, e), leb(a, b), false, force_false(leb(a, b), h))
 }
 
 theorem hg_le_dec_match_inr<A>(a, b: ℕ, t, e: A, h: leb(Succ(b), a)): choose(leb(a, b), t, e) = e {
@@ -2026,14 +2026,14 @@ fn expand_opaque_spines(
         k + 1 with (ih) => {
             let b := scan_opaque_apps_go(h, state.s, 0, ScanOps::mk(state.seen_op_hids, state.op_heads, [], [], []));
             let finish :=
-                λ(s: List<EngineSNode>, g: CCGraph) => OpExpandRes::mk(s, mergeUnexpanded(host, r, s, g, b.unresolved, eq), b.heads, b.seen);
+                λ (s: List<EngineSNode>, g: CCGraph) => OpExpandRes::mk(s, mergeUnexpanded(host, r, s, g, b.unresolved, eq), b.heads, b.seen);
             match b.items {
                 [] => finish(state.s, state.g),
                 [_, .._] => match h.snapshot(b.args, 16, 256) {
                     None => finish(state.s, state.g),
                     Some(fresh) => {
                         let m := merge_snapshot_into(host, state.s, state.g, fresh.fst, gen);
-                        let roots := fresh.snd.map(λ(i: ℕ) => unwrap(m.idx_map.get(i), 0));
+                        let roots := fresh.snd.map(λ (i: ℕ) => unwrap(m.idx_map.get(i), 0));
                         let ap := append_op_nodes_go(host, r, b.items, roots, m.s, m.g, gen);
                         ih(finish(ap.fst, ap.snd))
                     },
@@ -2137,7 +2137,7 @@ fn collect_local_facts(
             None => ih(b),
             Some(n) => {
                 let x := host.local(l.fst);
-                let cc := λ(i: ℕ) => unwrap(ids.get(i), 0);
+                let cc := λ (i: ℕ) => unwrap(ids.get(i), 0);
                 let contradiction := match n.head {
                     EngineSGlobal(j, _) => sameGlobal(Some(j), r.false_ty),
                     _ => false,
@@ -2245,7 +2245,7 @@ fn replaySpines(
     u, v: SpineView,
 ) → Option<HGExpr> {
     let run :=
-        λ(xs, ys: List<ℕ>, p: Option<HGExpr>) => replay_cong_spine_args(r, s, g, step, xs, ys, u.args, v.args, HandleRef(u.head), p, h.eq);
+        λ (xs, ys: List<ℕ>, p: Option<HGExpr>) => replay_cong_spine_args(r, s, g, step, xs, ys, u.args, v.args, HandleRef(u.head), p, h.eq);
     match a.head {
         SField(name) => match a.args {
             [] => None,

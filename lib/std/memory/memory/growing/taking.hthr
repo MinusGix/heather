@@ -73,14 +73,14 @@ theorem piece_written({ words, ws: List<u64> }, { at, size: ℕ }, long: ws.len(
     words.put_window(at, ws).part(at, size) = ws
         ∧ (∀ k: ℕ, k < at ∨ at + size <= k → words.put_window(at, ws).get(k) = words.get(k))
 {
-    ⟨Eq::trans(cong(λ(n: ℕ) => words.put_window(at, ws).part(at, n), _, _, long), List::written_here(words, ws, at, by omega)), λ k out => List::written_other(words, ws, at, k, by omega, match out {
+    ⟨Eq::trans(cong(λ (n: ℕ) => words.put_window(at, ws).part(at, n), _, _, long), List::written_here(words, ws, at, by omega)), λ k out => List::written_other(words, ws, at, k, by omega, match out {
         Inl(before) => Inl(before),
         Inr(after) => Inr(by omega),
     })⟩
 }
 
 theorem put_same_part(words: List<u64>, at, size: ℕ): words.put_window(at, words.part(at, size)) = words {
-    Eq::trans(cong(λ(n: ℕ) => words.put_window(at, words.drop(at).take(n)), _, _, window_width(at, size)), put_window_window(words, at, at + size))
+    Eq::trans(cong(λ (n: ℕ) => words.put_window(at, words.drop(at).take(n)), _, _, window_width(at, size)), put_window_window(words, at, at + size))
 }
 
 theorem took_piece(
@@ -105,7 +105,7 @@ theorem took_piece(
                     have low := nth_some_below(ps, i, p, at);
                     by omega
                 });
-                (Untouched::mk(words.trans(cong(λ(r: Room<Alone(p.count), p.count>) => h.space.words.put_window(p.start, r.pages.words), _, _, says.left).trans(Eq::trans(cong(λ(ws: List<u64>) => h.space.words.put_window(p.start, ws), _, _, mine.here), put_same_part(h.space.words, p.start, p.size())))), long, linux), says.right.right)
+                (Untouched::mk(words.trans(cong(λ (r: Room<Alone(p.count), p.count>) => h.space.words.put_window(p.start, r.pages.words), _, _, says.left).trans(Eq::trans(cong(λ (ws: List<u64>) => h.space.words.put_window(p.start, ws), _, _, mine.here), put_same_part(h.space.words, p.start, p.size())))), long, linux), says.right.right)
             },
             Some(b) => {
                 let f: Fresh(p.count, p.heap, n.toNat(), b.toNat(), room) := says;
@@ -131,7 +131,7 @@ theorem took_piece(
                     },
                     held: {
                         rw(words, long);
-                        held.changed(i, p, q, at, Refl(), Refl(), _, here.trans(cong(λ(r: Room<Alone(p.count), p.count>) => r.pages.words, _, _, f.same.symm)), others)
+                        held.changed(i, p, q, at, Refl(), Refl(), _, here.trans(cong(λ (r: Room<Alone(p.count), p.count>) => r.pages.words, _, _, f.same.symm)), others)
                     },
                     long: long,
                     linux: linux
@@ -154,7 +154,7 @@ theorem Growing::on_piece_right(
     TookFrom(h, ps, i, p, n.toNat(), placed(start, Growing::on_piece(h, start, p.count, n, t)).fst, placed(start, Growing::on_piece(h, start, p.count, n, t)).snd)
 {
     let size := 512 * p.count;
-    let f := λ(ws: List<u64>) (long: ws.len() = size.toNat()) => piece_take(ws, p.count, n, t.region, long);
+    let f := λ (ws: List<u64>) (long: ws.len() = size.toNat()) => piece_take(ws, p.count, n, t.region, long);
     let keeps: (∀ ws: List<u64>, ∀ long: ws.len() = size.toNat(), f(ws, long).snd.len() = size.toNat()) :=
         λ ws long => piece_take_long(ws, p.count, n, t.region, long);
     have big: size.toNat() = p.size() := as_words(few_pages(fits, h.small));
@@ -173,11 +173,11 @@ theorem Growing::on_piece_right(
     have ⟨first, linux⟩ := Space::on_first(h.space, start, size, h.has(t.there), f);
     have after := h.on_words(start, size, t.there, f, keeps);
     have both: f(part, Space::part_len(h.space, start, size, h.has(t.there))) = (took.fst, took.snd.pages.words) :=
-        piece_take_is(part, p.count, n, t.region, _).trans(cong(λ(r: Room<Alone(p.count), p.count>) => (Room::take(r, n).fst, Room::take(r, n).snd.pages.words), _, _, piece_is(p.heap.room, part, t.region, _, words)));
-    have same_first: got.fst = took.fst := first.trans(cong(λ(x: Option<u64> × List<u64>) => x.fst, _, _, both));
+        piece_take_is(part, p.count, n, t.region, _).trans(cong(λ (r: Room<Alone(p.count), p.count>) => (Room::take(r, n).fst, Room::take(r, n).snd.pages.words), _, _, piece_is(p.heap.room, part, t.region, _, words)));
+    have same_first: got.fst = took.fst := first.trans(cong(λ (x: Option<u64> × List<u64>) => x.fst, _, _, both));
     have same_words: got.snd.space.words = h.space.words.put_window(p.start, took.snd.pages.words) :=
-        after.trans(cong(λ(x: Option<u64> × List<u64>) => h.space.words.put_window(start.toNat(), x.snd), _, _, both).trans(cong(λ(k: ℕ) => h.space.words.put_window(k, took.snd.pages.words), _, _, is)));
-    took_piece(held, i, p, at, start, is, fits, n, got, took.snd, eq_subst_l(λ(r: Option<u64>) => TakeSays(p.count, p.heap, n, r, took.snd), same_first, State::take_says(p.heap, n)), same_words, Refl(), linux, Room::take_long(p.heap.room, n).trans(Eq::trans(cong(λ(ws: List<u64>) => ws.len(), _, _, words), part_long.trans(big))))
+        after.trans(cong(λ (x: Option<u64> × List<u64>) => h.space.words.put_window(start.toNat(), x.snd), _, _, both).trans(cong(λ (k: ℕ) => h.space.words.put_window(k, took.snd.pages.words), _, _, is)));
+    took_piece(held, i, p, at, start, is, fits, n, got, took.snd, eq_subst_l(λ (r: Option<u64>) => TakeSays(p.count, p.heap, n, r, took.snd), same_first, State::take_says(p.heap, n)), same_words, Refl(), linux, Room::take_long(p.heap.room, n).trans(Eq::trans(cong(λ (ws: List<u64>) => ws.len(), _, _, words), part_long.trans(big))))
 }
 
 theorem Growing::take_from_right(
@@ -265,7 +265,7 @@ fn Gave::block(
     g: Gave(h, ps, i, p, n, b, after),
 ) → Block(h, ps, n, b, after) {
     have same_len: ps.replace(i, g.q).len() = ps.len() := length_replace(_, _, _);
-    have same_long: after.long.toNat() = h.long.toNat() := cong(λ(x: u64) => x.toNat(), _, _, g.long);
+    have same_long: after.long.toNat() = h.long.toNat() := cong(λ (x: u64) => x.toNat(), _, _, g.long);
     Block {
         qs: ps.replace(i, g.q),
         held: g.held,
@@ -285,7 +285,7 @@ fn Gave::block(
         grew: Grew_from::same(g.long, g.linux),
         keeps_bound: λ d gb => {
             have gb': Growth_bound(after.long.toNat(), ps.len(), d + 0) := gb.mono(by omega, by omega);
-            eq_subst_r(λ(m: ℕ) => Growth_bound(after.long.toNat(), m, d + 0), same_len, gb')
+            eq_subst_r(λ (m: ℕ) => Growth_bound(after.long.toNat(), m, d + 0), same_len, gb')
         },
     }
 }
@@ -344,7 +344,7 @@ theorem Has_pieces::some(
 ): Held(h.space.words, h.long.toNat(), ps) {
     match holds {
         Inl(none) =>
-            false_elim(nat_succ_not_le_zero(i, eq_subst_r(λ(ps: List<Piece>) => i < ps.len(), none.none, low))),
+            false_elim(nat_succ_not_le_zero(i, eq_subst_r(λ (ps: List<Piece>) => i < ps.len(), none.none, low))),
         Inr(held) => held,
     }
 }
@@ -369,8 +369,8 @@ theorem refuse_next(
         Inr(from) => {
             have is: i = k := by omega;
             have same: p = q :=
-                Option::some_inj(_, _, at.symm.trans(cong(λ(i: ℕ) => ps.get(i), _, _, is.symm).trans(there)));
-            eq_subst_r(λ(q: Piece) => Nowhere(q.count, q.heap, n), same, no)
+                Option::some_inj(_, _, at.symm.trans(cong(λ (i: ℕ) => ps.get(i), _, _, is.symm).trans(there)));
+            eq_subst_r(λ (q: Piece) => Nowhere(q.count, q.heap, n), same, no)
         },
     }
 }
@@ -406,7 +406,7 @@ theorem any_round_right(
         true => so_far,
         false => {
             have ⟨alike, refuse⟩ := so_far;
-            have inside: i.toNat() < ps.len() := eq_subst_r(λ(m: ℕ) => i.toNat() < m, size, low);
+            have inside: i.toNat() < ps.len() := eq_subst_r(λ (m: ℕ) => i.toNat() < m, size, low);
             have held := alike.held(holds.some(i.toNat(), inside));
             have at: ps.get(i.toNat()) = Some(at(ps, i.toNat(), inside)) := at_nth(ps, i.toNat(), inside);
             have says := g.take_in_right(ps, held, i.toNat(), k - 1 - i, _, at, from_newest(low, size), n);

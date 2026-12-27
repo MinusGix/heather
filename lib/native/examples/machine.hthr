@@ -230,10 +230,10 @@ namespace Native {
         match depth {
             0 => Refl(),
             depth + 1 with (ih) => {
-                let each := λ(g: Routine) => Succ(slots(g)) + room_below(calls, slots, depth)(g);
+                let each := λ (g: Routine) => Succ(slots(g)) + room_below(calls, slots, depth)(g);
                 have here: each(f) = 3 + 3 * depth :=
-                    map_eq(λ(n: ℕ) => Succ(n) + room_below(calls, slots, depth)(f), _, _, two).trans(map_eq(λ(n: ℕ) => 3 + n, _, _, ih));
-                map_eq(λ(gs: List<Routine>) => most(gs, each), _, _, once).trans(here.trans(three_more(depth)))
+                    map_eq(λ (n: ℕ) => Succ(n) + room_below(calls, slots, depth)(f), _, _, two).trans(map_eq(λ (n: ℕ) => 3 + n, _, _, ih));
+                map_eq(λ (gs: List<Routine>) => most(gs, each), _, _, once).trans(here.trans(three_more(depth)))
             },
         }
     }

@@ -39,7 +39,7 @@ namespace Sha256 {
     theorem ordered_byte(x: Bits(128), i: ℕ, h: i < 16):
         Shuffle::shuffleBytes(x, order).lane(8, i) = x.lane(8, source(i))
     {
-        let from := λ(i: ℕ) => mod(order.lane(8, i).toNat(), 16);
+        let from := λ (i: ℕ) => mod(order.lane(8, i).toNat(), 16);
         have clear: ! Shuffle::laneSign(8, order, i) = true :=
             BigEndian::every_is(16, λ i => Shuffle::laneSign(8, order, i).not(), Refl(), i, h);
         have index: from(i) = source(i) :=
@@ -157,7 +157,7 @@ namespace Sha256 {
             0 => Refl(),
             n + 1 with (ih) => {
                 let next := la + bv(64, 64);
-                let words := λ(la: Linear) (n: ℕ) => spec.words(BigEndian::bytes(m, la, mul(64, n)));
+                let words := λ (la: Linear) (n: ℕ) => spec.words(BigEndian::bytes(m, la, mul(64, n)));
                 have parts: BigEndian::bytes(m, la, mul(64, Succ(n))) = block_bytes(m, la) ++ BigEndian::bytes(m, next, mul(64, n)) :=
                     cong_fn(BigEndian::bytes(m, la), mul_succ(64, n)).trans(BigEndian::bytes_add(m, la, 64, mul(64, n)));
                 have split: words(la, Succ(n)) = block(m, la).items ++ words(next, n) :=

@@ -63,7 +63,7 @@ record Ctx(f: Form) {
     recorded: f.rm().bare() = false → (x: Bits(11)) → f.operands.recorded = Some(x) → Bits::zext(3, Form::head(d, f).opcode).append(m) = x,
     notMem: f.rm().isMemory() = false → (m.field(6, 2) = 3) × (m.field(0, 3) = (f.rm().register().number() % 8)) × (rest = []) × (found = None),
     notReg: f.rm().isMemory() → ¬(m.field(6, 2) = 3),
-    mem: (origin: AddrOrigin, disp: Bits(0x40), sib: Bool) → f.rm() = RmField::mem(origin, disp, sib) → (¬(f.operands.addressSize.getD(d.mode.codeSize()) = Size16Up::b16) → sib = true → m.field(0, 3) = 4) × Sigma(λ(A: ModrmAddress) => (found = Some(A)) × (Address::originOf(Form::head(d, f).x4, A) = origin) × (A.base = Address::baseOf(origin)) × (A.disp = disp) × Parses(d, Form::head(d, f) with { modrm = Some(m) }, f.variant.tuple, f.operands.addressSize.getD(d.mode.codeSize()), rest, A)),
+    mem: (origin: AddrOrigin, disp: Bits(0x40), sib: Bool) → f.rm() = RmField::mem(origin, disp, sib) → (¬(f.operands.addressSize.getD(d.mode.codeSize()) = Size16Up::b16) → sib = true → m.field(0, 3) = 4) × Sigma(λ (A: ModrmAddress) => (found = Some(A)) × (Address::originOf(Form::head(d, f).x4, A) = origin) × (A.base = Address::baseOf(origin)) × (A.disp = disp) × Parses(d, Form::head(d, f) with { modrm = Some(m) }, f.variant.tuple, f.operands.addressSize.getD(d.mode.codeSize()), rest, A)),
     vsib: (base: Option<Gpr>, index: ℕ, scale: Scale, disp1: Bits(0x40)) → f.rm() = RmField::vsib(base, index, scale, disp1) → (m.field(0, 3) = 4) × (found = Some(ModrmAddress(
         ripRelative = false,
         base = base,
@@ -290,9 +290,9 @@ namespace Reads {
         e: ¬(Member<_>(g, c.h().setFields())),
     ): Reads<_>(_, c, m, p, a, q.use(g)) {
         let same: (y: PrefixField) → Member<_>(y, c.h().setFields()) → (! q.uses(y)) = (! q.use(g).uses(y)) := λ y m =>
-            Path::along(λ(b: Bool) => ! ((b || q.used.contains(y)) || (beq(q.phase, Phase::address) && beq(y, PrefixField::x4))),
-                Path::back(Basics::beq_false_of_ne(y, g, λ k => e(Path::carry(λ(z: PrefixField) => Member<_>(z, c.h().setFields()), k, m)))));
-        Reads(out = Path::then(x.out, Path::along(λ(u: List<PrefixField>) => Some(((a, c.state(q) with { unused = u }), c.bytes(q))),
+            Path::along(λ (b: Bool) => ! ((b || q.used.contains(y)) || (beq(q.phase, Phase::address) && beq(y, PrefixField::x4))),
+                Path::back(Basics::beq_false_of_ne(y, g, λ k => e(Path::carry(λ (z: PrefixField) => Member<_>(z, c.h().setFields()), k, m)))));
+        Reads(out = Path::then(x.out, Path::along(λ (u: List<PrefixField>) => Some(((a, c.state(q) with { unused = u }), c.bytes(q))),
             filter_congr(λ y => ! q.uses(y), λ y => ! q.use(g).uses(y), c.h().setFields(), same))))
     }
 }
@@ -364,7 +364,7 @@ record Passes(T: Slots, o: Operands, p, q: Pos, rest: List<Byte>) {
 
 // In a form that holds `o`, the reader finds a value of which `P` holds.
 fn Finds<α>(T: Slots, m: DecodeM(α), P: α → Sort, o: Operands) → Sort {
-    (f: Form, c: Ctx(f), p: Pos, rest: List<Byte>) → Carries(_, c, T, o) → (T.contains(Slots::Slot::immFirst) → Ready(f, p)) → p.imm = o.imm ++ rest → Sigma(λ(a: α) => Sigma(λ(q: Pos) => P(a) × Reads<_>(_, c, m, p, a, q) × Passes(T, o, p, q, rest)))
+    (f: Form, c: Ctx(f), p: Pos, rest: List<Byte>) → Carries(_, c, T, o) → (T.contains(Slots::Slot::immFirst) → Ready(f, p)) → p.imm = o.imm ++ rest → Sigma(λ (a: α) => Sigma(λ (q: Pos) => P(a) × Reads<_>(_, c, m, p, a, q) × Passes(T, o, p, q, rest)))
 }
 
 record Puts<α>(T: Slots, m: DecodeM(α), a: α, o: Operands) {
@@ -493,9 +493,9 @@ namespace Carries {
         k: T.apart(U),
         h: Carries(_, c, T.seq(U), a.merge(b)),
     ): Carries(_, c, T, a) × Carries(_, c, U, b) {
-        let left := λ(n: Need) => Reads::mem_left(a = n, xs = a.needs, b.needs);
+        let left := λ (n: Need) => Reads::mem_left(a = n, xs = a.needs, b.needs);
         {
-            let right := λ(n: Need) => Reads::mem_right(a = n, a.needs, ys = b.needs);
+            let right := λ (n: Need) => Reads::mem_right(a = n, a.needs, ys = b.needs);
             {
                 let low: (T.contains(Slots::Slot::low) && U.contains(Slots::Slot::low)) = false :=
                     by ground(Operands::merge, Option::or, List::contains, Slots::one, List::any, Slots::apart, Slots::fieldSlots, List::all);
@@ -569,7 +569,7 @@ namespace Finds {
         first: T.seq(U).contains(Slots::Slot::immFirst) → Ready(f, p),
         e: p.imm = o.merge(o').imm ++ rest,
     ):
-        Sigma(λ(a: β) => Sigma(λ(q: Pos) => Q(a) × Reads<_>(_, c, m.bind(k), p, a, q) × Passes(T.seq(U), o.merge(o'), p, q, rest)))
+        Sigma(λ (a: β) => Sigma(λ (q: Pos) => Q(a) × Reads<_>(_, c, m.bind(k), p, a, q) × Passes(T.seq(U), o.merge(o'), p, q, rest)))
     {
         let parts := Carries::split(l, l', ok, x);
         let e': p.imm = o.imm ++ o'.imm ++ rest := Path::then(e, Native::append_assoc(o.imm, o'.imm, rest));
@@ -617,7 +617,7 @@ namespace Finds {
         x: Carries(_, c, U, o),
         first: U.contains(Slots::Slot::immFirst) → Ready(f, p),
         i: p.imm = o.imm ++ rest,
-    ): Sigma(λ(a: α) => Sigma(λ(q: Pos) => P(a) × Reads<_>(_, c, m, p, a, q) × Passes(U, o, p, q, rest))) {
+    ): Sigma(λ (a: α) => Sigma(λ (q: Pos) => P(a) × Reads<_>(_, c, m, p, a, q) × Passes(U, o, p, q, rest))) {
         let known: Bool := beq(e, Some(Encoding::vex));
         let sub: (s: Slots::Slot) → Reads::lost(s) = false → T.contains(s) → U.contains(s) :=
             λ s l g => widen_has(s, _, known, l, Slots::widens_has(e, T, U, s, k, g));
@@ -628,7 +628,7 @@ namespace Finds {
         let pair := h(f, c, p, rest, part, start, i);
         let s: Passes(T, o, p, pair.snd.fst, rest) := pair.snd.snd.snd.snd;
         let phase: (beq(p.phase, Phase::address) || U.contains(Slots::Slot::operand)) = true → pair.snd.fst.phase = Phase::address :=
-            Path::carry(λ(b: Bool) => (beq(p.phase, Phase::address) || b) = true → pair.snd.fst.phase = Phase::address, Path::back(Slots::widens_same(e, T, U, Slots::Slot::operand, k, Refl())), s.phase);
+            Path::carry(λ (b: Bool) => (beq(p.phase, Phase::address) || b) = true → pair.snd.fst.phase = Phase::address, Path::back(Slots::widens_same(e, T, U, Slots::Slot::operand, k, Refl())), s.phase);
         (pair.fst, (pair.snd.fst, (pair.snd.snd.fst, (pair.snd.snd.snd.fst, Passes(imm = s.imm, uses = s.uses, phase = phase)))))
     }
 
@@ -639,7 +639,7 @@ namespace Finds {
         y: T.contains(Slots::Slot::immFirst) → Ready(f, p),
         z: p.imm = o.imm ++ rest,
     ):
-        Sigma(λ(a: β) => Sigma(λ(q: Pos) => P(a) × Reads<_>(_, c, m.bind(λ x => DecodeM::pure(g(x))), p, a, q) × Passes(T, o, p, q, rest)))
+        Sigma(λ (a: β) => Sigma(λ (q: Pos) => P(a) × Reads<_>(_, c, m.bind(λ x => DecodeM::pure(g(x))), p, a, q) × Passes(T, o, p, q, rest)))
     {
         let pair := h(f, c, p, rest, x, y, z);
         (g(pair.fst), (pair.snd.fst, (pair.snd.snd.fst, (Reads::map(g, pair.snd.snd.snd.fst), pair.snd.snd.snd.snd))))
@@ -653,7 +653,7 @@ namespace Finds {
         x: Carries(_, c, T, o),
         y: T.contains(Slots::Slot::immFirst) → Ready(f, p),
         z: p.imm = o.imm ++ rest,
-    ): Sigma(λ(a: α) => Sigma(λ(q: Pos) => Q(a) × Reads<_>(_, c, m, p, a, q) × Passes(T, o, p, q, rest))) {
+    ): Sigma(λ (a: α) => Sigma(λ (q: Pos) => Q(a) × Reads<_>(_, c, m, p, a, q) × Passes(T, o, p, q, rest))) {
         let pair := h(f, c, p, rest, x, y, z);
         (pair.fst, (pair.snd.fst, (k(pair.fst, pair.snd.snd.fst), pair.snd.snd.snd)))
     }
@@ -704,7 +704,7 @@ namespace Puts {
         r: Puts<_>(U, k(a), b, o'),
         ok: T.apart(U),
     ): Puts<_>(T.seq(U), m.bind(k), b, o.merge(o')) {
-        Puts(only = Only::both(h.only, r.only, ok), finds = Finds::bind(k, _, _, h.finds, λ x e => Path::carry(λ(x: α) => Finds(U, k(x), λ y => y = b, o'), Path::back(e), r.finds), h.only, r.only, ok))
+        Puts(only = Only::both(h.only, r.only, ok), finds = Finds::bind(k, _, _, h.finds, λ x e => Path::carry(λ (x: α) => Finds(U, k(x), λ y => y = b, o'), Path::back(e), r.finds), h.only, r.only, ok))
     }
 
     // A reader for which nothing is written.
@@ -731,7 +731,7 @@ namespace Puts {
         h: Puts<_>(T, m, a, o),
         e: a = b,
     ): Puts<_>(T, m, b, o) {
-        Path::carry(λ(x: α) => Puts<_>(T, m, x, o), e, h)
+        Path::carry(λ (x: α) => Puts<_>(T, m, x, o), e, h)
     }
 
     // A reader that ends the line.

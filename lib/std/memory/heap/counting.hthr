@@ -23,7 +23,7 @@ theorem sum_first(m: ℕ, f: ℕ → ℕ): sum(Succ(m), f) = f(0) + sum(m, λ i 
 theorem sum_more(n: ℕ, f: ℕ → ℕ): ∀ m: ℕ, sum(m, λ i => f(i + n)) + sum(n, f) = sum(m + n, f) {
     λ m => match m {
         0 => Refl(),
-        m + 1 with (ih) => add_assoc(f(m + n), _, _).trans(cong(λ(k: ℕ) => f(m + n) + k, _, _, ih)),
+        m + 1 with (ih) => add_assoc(f(m + n), _, _).trans(cong(λ (k: ℕ) => f(m + n) + k, _, _, ih)),
     }
 }
 
@@ -31,7 +31,7 @@ theorem ones_are(n: ℕ, x: BitVec(n)): x.count_ones() = sum(n, λ j => one(x.bi
     match x {
         BNil => Refl(),
         BCons(k, b, t) with (ih) =>
-            cong(λ(m: ℕ) => of_bit(b) + m, _, _, ih).trans(sum_first(k, λ j => one(BCons(k, b, t).bit_at(j))).symm),
+            cong(λ (m: ℕ) => of_bit(b) + m, _, _, ih).trans(sum_first(k, λ j => one(BCons(k, b, t).bit_at(j))).symm),
     }
 }
 
@@ -70,7 +70,7 @@ theorem word_counts(
 ): x.popcount().toNat() = sum(64, λ j => one(ask(j + 64 * i))) {
     Eq::trans(BitVec::popcount_toNat(x), Eq::trans(ones_are(64, x), sum_same(64, _, _, λ j low => {
         have ⟨row, bit⟩ := place_in_word(i, j, low);
-        cong(one, _, _, Eq::trans(cong(λ(k: ℕ) => x.bit_at(k), _, _, bit), same(j + 64 * i, row)))
+        cong(one, _, _, Eq::trans(cong(λ (k: ℕ) => x.bit_at(k), _, _, bit), same(j + 64 * i, row)))
     })))
 }
 

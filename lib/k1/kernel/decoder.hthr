@@ -613,7 +613,7 @@ fn decode_wire(finish: Dag → ℕ → Cursor → ℕ, xs: Cursor) → ℕ {
         // On small files a flat spine avoids rebuilding the tree at
         // each reference under the kernel's substitution-based reducer.
         WireRead(n, tail) => match (match at_most(n, 512) {
-            true => nodes(n, 0, NoNodes, tail, λ(i: ℕ, e: Expr, depth: ℕ, t: Dag) => Single(i, e, depth, t)),
+            true => nodes(n, 0, NoNodes, tail, λ (i: ℕ, e: Expr, depth: ℕ, t: Dag) => Single(i, e, depth, t)),
             false => nodes(n, 0, NoNodes, tail, store_node),
         }) {
             Invalid => 0,
@@ -634,12 +634,12 @@ theorem wire_sort():
 theorem wire_short(): node(NoNodes, Input([2, 1], 0, 0)) = BadNode { Refl() }
 
 fn decode_and_check(xs: List<ℕ>) → ℕ {
-    decode_wire(λ(tab: Dag, count: ℕ, rest: Cursor) => declarations(count, tab, Vacant, 0, rest), Input(xs, 2000000, 1000000))
+    decode_wire(λ (tab: Dag, count: ℕ, rest: Cursor) => declarations(count, tab, Vacant, 0, rest), Input(xs, 2000000, 1000000))
 }
 
 // Preserve the Nat interface for untrusted input. Callers with typed
 // bytes can skip constructing their own numeric list.
-fn check_bytes(xs: List<BitVec(8)>) → ℕ { decode_and_check(xs.map(λ(b: BitVec(8)) => b.toNat())) }
+fn check_bytes(xs: List<BitVec(8)>) → ℕ { decode_and_check(xs.map(λ (b: BitVec(8)) => b.toNat())) }
 
 // Small executable profile: one closed Nat definition built from literals, Zero and Succ.
 fn numeral(e: Expr) → ℕ {
@@ -669,7 +669,7 @@ fn nat_body(tab: Dag, xs: Cursor) → ℕ {
 
 fn check_numeral(xs: List<ℕ>) → ℕ {
     decode_wire(
-        λ(tab: Dag, count: ℕ, rest: Cursor) => match uncons(rest) {
+        λ (tab: Dag, count: ℕ, rest: Cursor) => match uncons(rest) {
             End => 0,
             More(tag, body) => match short_word(body) {
                 Invalid => 0,

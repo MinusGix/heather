@@ -51,8 +51,8 @@ namespace Native {
         next: Eventually(own, Q, v.at(past_lines(la, lines_of([Asm::movImm(sz, g, n)]))) with { gpr = after }),
     ): Eventually(own, Q, v) {
         let bytes := or_none(encoded(Asm::movImm(sz, g, n)));
-        let to := λ(a: Linear) => v.at(past_line(a, bytes)) with { gpr = after };
-        Eventually::then(line_does(own, sound, λ w => to(v.rip) = w, v, la, _, Asm::movImm(sz, g, n), Refl(), at_, there, does), λ w h => J(λ(w: View) _ => Eventually(own, Q, w), J(λ(a: Linear) _ => Eventually(own, Q, to(a)), next, at_.symm), h.fst))
+        let to := λ (a: Linear) => v.at(past_line(a, bytes)) with { gpr = after };
+        Eventually::then(line_does(own, sound, λ w => to(v.rip) = w, v, la, _, Asm::movImm(sz, g, n), Refl(), at_, there, does), λ w h => J(λ (w: View) _ => Eventually(own, Q, w), J(λ (a: Linear) _ => Eventually(own, Q, to(a)), next, at_.symm), h.fst))
     }
 
     // ## The comparison
@@ -84,20 +84,20 @@ namespace Native {
         there: Lines(own, la, lines_of([Asm::cmpImm(Size::b64, g, n)])),
     ): Eventually(own, λ w => Compared(v, w, x, n, past_lines(la, lines_of([Asm::cmpImm(Size::b64, g, n)]))), v) {
         let Goal :=
-            λ(g: Gpr) => v.gpr.get(g) = Some(x) → Lines(own, la, lines_of([Asm::cmpImm(Size::b64, g, n)])) → Eventually(own, λ w => Compared(v, w, x, n, past_lines(la, lines_of([Asm::cmpImm(Size::b64, g, n)]))), v);
+            λ (g: Gpr) => v.gpr.get(g) = Some(x) → Lines(own, la, lines_of([Asm::cmpImm(Size::b64, g, n)])) → Eventually(own, λ w => Compared(v, w, x, n, past_lines(la, lines_of([Asm::cmpImm(Size::b64, g, n)]))), v);
         have rdi: Goal(Gpr::rdi) := λ is_ there => {
             let done :=
-                λ(w: View) => OnlyFlags(v, w) × (Cond::holds(w.flags, Cond::below) = blt(v.gpr.rdi.toNat(), Bits::toNat(BitVec::ofNat(n, n := 64))));
-            Eventually::weaken(line_does(own, sound, done, v, la, _, Asm::cmpImm(Size::b64, Gpr::rdi, n), Refl(), at_, there, λ u => ((), (OnlyFlags::mk(Refl(), Refl(), Refl(), Refl(), Refl()), Compare::below64(v.gpr.rdi, BitVec::ofNat(n))))), λ w h => Compared::mk(h.fst.fst, h.fst.snd.trans(map_eq(λ(x: Bits(64)) => blt(x.toNat(), Bits::toNat(BitVec::ofNat(n, n := 64))), _, _, some_same(_, _, is_))), h.snd))
+                λ (w: View) => OnlyFlags(v, w) × (Cond::holds(w.flags, Cond::below) = blt(v.gpr.rdi.toNat(), Bits::toNat(BitVec::ofNat(n, n := 64))));
+            Eventually::weaken(line_does(own, sound, done, v, la, _, Asm::cmpImm(Size::b64, Gpr::rdi, n), Refl(), at_, there, λ u => ((), (OnlyFlags::mk(Refl(), Refl(), Refl(), Refl(), Refl()), Compare::below64(v.gpr.rdi, BitVec::ofNat(n))))), λ w h => Compared::mk(h.fst.fst, h.fst.snd.trans(map_eq(λ (x: Bits(64)) => blt(x.toNat(), Bits::toNat(BitVec::ofNat(n, n := 64))), _, _, some_same(_, _, is_))), h.snd))
         };
         have rdx: Goal(Gpr::rdx) := λ is_ there => {
             let done :=
-                λ(w: View) => OnlyFlags(v, w) × (Cond::holds(w.flags, Cond::below) = blt(v.gpr.rdx.toNat(), Bits::toNat(BitVec::ofNat(n, n := 64))));
-            Eventually::weaken(line_does(own, sound, done, v, la, _, Asm::cmpImm(Size::b64, Gpr::rdx, n), Refl(), at_, there, λ u => ((), (OnlyFlags::mk(Refl(), Refl(), Refl(), Refl(), Refl()), Compare::below64(v.gpr.rdx, BitVec::ofNat(n))))), λ w h => Compared::mk(h.fst.fst, h.fst.snd.trans(map_eq(λ(x: Bits(64)) => blt(x.toNat(), Bits::toNat(BitVec::ofNat(n, n := 64))), _, _, some_same(_, _, is_))), h.snd))
+                λ (w: View) => OnlyFlags(v, w) × (Cond::holds(w.flags, Cond::below) = blt(v.gpr.rdx.toNat(), Bits::toNat(BitVec::ofNat(n, n := 64))));
+            Eventually::weaken(line_does(own, sound, done, v, la, _, Asm::cmpImm(Size::b64, Gpr::rdx, n), Refl(), at_, there, λ u => ((), (OnlyFlags::mk(Refl(), Refl(), Refl(), Refl(), Refl()), Compare::below64(v.gpr.rdx, BitVec::ofNat(n))))), λ w h => Compared::mk(h.fst.fst, h.fst.snd.trans(map_eq(λ (x: Bits(64)) => blt(x.toNat(), Bits::toNat(BitVec::ofNat(n, n := 64))), _, _, some_same(_, _, is_))), h.snd))
         };
         match one {
-            Inl(e) => (J(λ(g: Gpr) _ => Goal(g), rdi, e.symm))(is_, there),
-            Inr(e) => (J(λ(g: Gpr) _ => Goal(g), rdx, e.symm))(is_, there),
+            Inl(e) => (J(λ (g: Gpr) _ => Goal(g), rdi, e.symm))(is_, there),
+            Inr(e) => (J(λ (g: Gpr) _ => Goal(g), rdx, e.symm))(is_, there),
         }
     }
 
@@ -115,13 +115,13 @@ namespace Native {
     ): Eventually(own, Q, v) {
         let line := line_of(Asm::jcc(c, by_));
         let pc := past_line(v.rip, line.bytes);
-        have after: pc = past_lines(la, [line]) := map_eq(λ(a: Linear) => past_line(a, line.bytes), _, _, at_);
-        have goes: pc.add(by_) = yes := map_eq(λ(a: Linear) => a.add(by_), _, _, after).trans(goes);
-        let o := λ(b: Bool) => (Act::flags.bind(λ _ => Path::turn(by_, b)))(v.at(pc));
+        have after: pc = past_lines(la, [line]) := map_eq(λ (a: Linear) => past_line(a, line.bytes), _, _, at_);
+        have goes: pc.add(by_) = yes := map_eq(λ (a: Linear) => a.add(by_), _, _, after).trans(goes);
+        let o := λ (b: Bool) => (Act::flags.bind(λ _ => Path::turn(by_, b)))(v.at(pc));
         have either: (b: Bool) → Eventually(own, Q, v.at(way(b, yes, past_lines(la, [line])))) → Meets(own, o(b).needs) × Eventually(own, Q, o(b).view) := λ b => match b {
             true =>
-                λ next => ((low_at(_, _, goes, low), ()), J(λ(a: Linear) _ => Eventually(own, Q, v.at(a)), next, goes.symm)),
-            false => λ next => ((), J(λ(a: Linear) _ => Eventually(own, Q, v.at(a)), next, after.symm)),
+                λ next => ((low_at(_, _, goes, low), ()), J(λ (a: Linear) _ => Eventually(own, Q, v.at(a)), next, goes.symm)),
+            false => λ next => ((), J(λ (a: Linear) _ => Eventually(own, Q, v.at(a)), next, after.symm)),
         };
         step_lines(own, sound, Q, v, la, line.bytes, Asm::jcc(c, by_), at_, there, λ u => either(Cond::holds(v.flags, c), next))
     }
@@ -144,6 +144,6 @@ namespace Native {
     {
         let next := past_lines(la, lines_of([Asm::cmpImm(Size::b64, g.fst, g.snd)]));
         let behind := past_lines(next, lines_of([Asm::jcc(Cond::below, by_)]));
-        Eventually::then(compares(own, sound, v, la, g.fst, x, one, is_, g.snd, at_, there), λ w h => jumps(own, sound, w, next, by_, yes, Cond::below, h.rip, then, goes, low, Eventually::now(_, (OnlyFlags::mk(h.same.regs, h.same.mem, h.same.kept, h.same.vec, h.same.up), map_eq(λ(b: Bool) => way(b, yes, behind), _, _, h.below)))))
+        Eventually::then(compares(own, sound, v, la, g.fst, x, one, is_, g.snd, at_, there), λ w h => jumps(own, sound, w, next, by_, yes, Cond::below, h.rip, then, goes, low, Eventually::now(_, (OnlyFlags::mk(h.same.regs, h.same.mem, h.same.kept, h.same.vec, h.same.up), map_eq(λ (b: Bool) => way(b, yes, behind), _, _, h.below)))))
     }
 }

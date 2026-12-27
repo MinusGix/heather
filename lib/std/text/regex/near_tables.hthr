@@ -137,11 +137,11 @@ theorem lines_near_is(
     t: p.Tables(tables),
     xs: Text, n: u64, fits: n.toNat() <= xs.len(),
 ): lines_near(tables, xs, n, fits).toNat() = p.pattern().grep(xs.take(n.toNat())).len() {
-    let found := λ(text: Text) => p.pattern().grep(text).len();
+    let found := λ (text: Text) => p.pattern().grep(text).len();
     rw(lines_near);
     apply Loop::repeat_rule(lines_near::loop(tables, xs, n, fits), Refl(),
-        λ(s: (from: u64, count: u64)) => s.from.toNat() <= n.toNat() ∧ s.count.toNat() <= s.from.toNat() ∧ s.count.toNat() + found(xs.window(s.from.toNat(), n.toNat())) = found(xs.take(n.toNat())),
-        λ(s: (from: u64, count: u64)) => s.count.toNat() = found(xs.take(n.toNat())));
+        λ (s: (from: u64, count: u64)) => s.from.toNat() <= n.toNat() ∧ s.count.toNat() <= s.from.toNat() ∧ s.count.toNat() + found(xs.window(s.from.toNat(), n.toNat())) = found(xs.take(n.toNat())),
+        λ (s: (from: u64, count: u64)) => s.count.toNat() = found(xs.take(n.toNat())));
     ?start := ⟨by omega, by omega, cong_fn(found, window_from_start(xs, n.toNat()))⟩;
     ?keeps := λ s more so_far => {
         have ⟨inside, few, total⟩ := so_far;

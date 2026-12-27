@@ -272,7 +272,7 @@ namespace Form {
         encodings: List<Encodings>,
         parts: List<Operands>,
     ) → List<Form> {
-        List::map(λ(v: Variant) => Form(opcode = code, variant = v with { conditions = conditions ++ v.conditions }, operands = Operands::join(parts)), List::flatMap(λ e => e(p), encodings))
+        List::map(λ (v: Variant) => Form(opcode = code, variant = v with { conditions = conditions ++ v.conditions }, operands = Operands::join(parts)), List::flatMap(λ e => e(p), encodings))
     }
 
     fn vector → MandatoryPrefix → ℕ → List<Encodings> → List<Operands> → List<Form> { vectorIf([]) }

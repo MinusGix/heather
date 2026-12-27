@@ -271,7 +271,7 @@ theorem lines_end_full(t: Text): lines_end(t) != 0 → Text::Full(t.take(lines_e
     let all: u64 := BitVec::ofNat(t.len());
     have small := BitVec::toNat_ofNat_le(64, t.len());
     rw(lines_end);
-    apply Loop::repeat_rule(lines_end::loop(t), Refl(), λ(i: u64) => i.toNat() <= all.toNat(), λ(i: u64) => i != 0 → Text::Full(t.take(i.toNat())));
+    apply Loop::repeat_rule(lines_end::loop(t), Refl(), λ (i: u64) => i.toNat() <= all.toNat(), λ (i: u64) => i != 0 → Text::Full(t.take(i.toNat())));
     ?start := le_refl(_);
     ?keeps := λ i more so_far => {
         have ⟨some, _⟩ := Bool::and_true_iff(_, _).mp(Condition::also_left(_, _, more));
@@ -348,7 +348,7 @@ theorem next_shows(file: Input<File<Filling>>): match Input::next(file) {
     },
 } {
     let signals :=
-        λ(file: Filling) => Received::signals(Filling::left, file, Filling::receive(file), Filling::less(file));
+        λ (file: Filling) => Received::signals(Filling::left, file, Filling::receive(file), Filling::less(file));
     have shows :=
         insist_rule(Filling::left, Filling::receive, signals, Filling::Shows, Filling::receive_shows, file.inner.raw);
     let all := Got::of(insist(Filling::left, Filling::receive, signals, file.inner.raw));
@@ -398,7 +398,7 @@ theorem lines_end_inside(t: Text): lines_end(t).toNat() <= t.len() {
     let all: u64 := BitVec::ofNat(t.len());
     have small := BitVec::toNat_ofNat_le(64, t.len());
     rw(lines_end);
-    apply Loop::repeat_rule(lines_end::loop(t), Refl(), λ(i: u64) => i.toNat() <= all.toNat(), λ(i: u64) => i.toNat() <= t.len());
+    apply Loop::repeat_rule(lines_end::loop(t), Refl(), λ (i: u64) => i.toNat() <= all.toNat(), λ (i: u64) => i.toNat() <= t.len());
     ?start := le_refl(_);
     ?keeps := λ i more so_far => {
         have ⟨some, _⟩ := Bool::and_true_iff(_, _).mp(Condition::also_left(_, _, more));
@@ -412,7 +412,7 @@ theorem lines_end_inside(t: Text): lines_end(t).toNat() <= t.len() {
 
 theorem next_end_finds(file: Input<File<Filling>>): FoundEnd(file.left(), next_end(file)) {
     Read::induct(
-        λ(file: Input<File<Filling>>) => FoundEnd(file.left(), next_end(file)),
+        λ (file: Input<File<Filling>>) => FoundEnd(file.left(), next_end(file)),
         λ file later => {
             have shows := next_shows(file);
             have less := Input::less(file);
@@ -449,7 +449,7 @@ namespace LineFile {
 
     // A piece ends where a line does, or it is the last one. And something is used up.
     fn Fine(before: ℕ, got: Option<Result<Text, Error>> × LineFile) → Sort {
-        Text::EndsWell(got, λ(after: LineFile) => after.file.stopped) ∧ match got {
+        Text::EndsWell(got, λ (after: LineFile) => after.file.stopped) ∧ match got {
             (None, _) => Unit,
             (Some(_), after) => after.left() < before,
         }

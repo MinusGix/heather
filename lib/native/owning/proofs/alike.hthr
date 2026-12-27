@@ -52,10 +52,10 @@ namespace Places {
 
     theorem alike_holds({ s, t: State }, a: Alike(s, t), x: Name, p: Path): Holds(t, x, p) → Holds(s, x, p) {
         match x {
-            reg(r) => λ h => along(λ(v: Cell) => Points(v, p), a.regs_(r), h),
+            reg(r) => λ h => along(λ (v: Cell) => Points(v, p), a.regs_(r), h),
             root(_) => λ h => {
                 let ⟨c, under, is_⟩ := h;
-                ⟨c, (under, along(λ(v: Cell) => Points(v, p), a.tree_(c), is_))⟩
+                ⟨c, (under, along(λ (v: Cell) => Points(v, p), a.tree_(c), is_))⟩
             },
         }
     }
@@ -115,12 +115,12 @@ namespace Places {
                 Also::mk(_, Does::same_none(d, r, reads, t, Eq::trans(a.regs_(r), is_)), alike_set(a, d, _)),
             step(d, r, i, n, x, len, m, cut, q, s, of, index, long, fits, far, far_) => {
                 let b := alike_set(a, d, cut_at(cut.long, q, x + n, m));
-                Also::mk(_, Does::step(d, r, i, n, x, len, m, cut, q, t, along(λ(v: Cell) => Row(t.tree, cut.slice, v, q, x, len), a.regs_(r), alike_row(a, cut.slice, _, q, x, len, of)), Eq::trans(a.regs_(i), index), alike_long(a, cut.long, m, long), fits, far, λ p h => alike_far(b, far, p, far_(p, h))), b)
+                Also::mk(_, Does::step(d, r, i, n, x, len, m, cut, q, t, along(λ (v: Cell) => Row(t.tree, cut.slice, v, q, x, len), a.regs_(r), alike_row(a, cut.slice, _, q, x, len, of)), Eq::trans(a.regs_(i), index), alike_long(a, cut.long, m, long), fits, far, λ p h => alike_far(b, far, p, far_(p, h))), b)
             },
             full(d, r, b, p, s, at_, is_) =>
-                Also::mk(_, Does::full(d, r, b, p, t, Eq::trans(a.regs_(r), at_), along(λ(c: Cell) => Fullness(c)(b), a.tree_(p), is_)), alike_set(a, d, _)),
+                Also::mk(_, Does::full(d, r, b, p, t, Eq::trans(a.regs_(r), at_), along(λ (c: Cell) => Fullness(c)(b), a.tree_(p), is_)), alike_set(a, d, _)),
             filled(d, r, b, s, is_) =>
-                Also::mk(_, Does::filled(d, r, b, t, along(λ(c: Cell) => Filled(c)(b), a.regs_(r), is_)), alike_set(a, d, _)),
+                Also::mk(_, Does::filled(d, r, b, t, along(λ (c: Cell) => Filled(c)(b), a.regs_(r), is_)), alike_set(a, d, _)),
             load_word(d, r, n, p, s, at_, is_) =>
                 Also::mk(_, Does::load_word(d, r, n, p, t, Eq::trans(a.regs_(r), at_), Eq::trans(a.tree_(p), is_)), alike_set(a, d, _)),
             load_ref(d, r, p, v, s, at_, is_, place, far, far_) =>
@@ -167,8 +167,8 @@ namespace Places {
 
     theorem code_alike(L: Language(State), S: Alike_steps(L), c: Code): Runs_alike(Runs(L, c)) {
         match c {
-            skip => λ _ s t a u h => Also::mk(t, (h.fst, Refl()), along(λ(s: State) => Alike(s, t), h.snd, a)),
-            only(_) => λ _ s t a u h => Also::mk(t, (h.fst, Refl()), along(λ(s: State) => Alike(s, t), h.snd, a)),
+            skip => λ _ s t a u h => Also::mk(t, (h.fst, Refl()), along(λ (s: State) => Alike(s, t), h.snd, a)),
+            only(_) => λ _ s t a u h => Also::mk(t, (h.fst, Refl()), along(λ (s: State) => Alike(s, t), h.snd, a)),
             op(o) => λ _ s t a u h => {
                 let U := S.op(o)(s, t, a, u, h.snd);
                 Also::mk(U.end, (h.fst, U.does), U.alike)
@@ -223,7 +223,7 @@ namespace Places {
                     Also::mk(U.end, Inr(⟨l, (h.proof.fst, U.does)⟩), U.alike)
                 },
             },
-            leave(l) => λ _ s t a u h => Also::mk(t, (h.fst, Refl()), along(λ(s: State) => Alike(s, t), h.snd, a)),
+            leave(l) => λ _ s t a u h => Also::mk(t, (h.fst, Refl()), along(λ (s: State) => Alike(s, t), h.snd, a)),
             repeat(body) with (one) => λ _ s t a u h => turns_alike(Runs(L, body), one, h, t, a),
         }
     }
@@ -246,7 +246,7 @@ namespace Places {
             [] => Refl(),
             [i, ..c] with (ih) => match c {
                 [] => mapped(place_of, h(i)),
-                [_, .._] => mapped(λ(p: Path) => [i, ..p], ih),
+                [_, .._] => mapped(λ (p: Path) => [i, ..p], ih),
             },
         }
     }
@@ -265,7 +265,7 @@ namespace Places {
                 [] => h(i).fst,
                 [j, ..c] => match c {
                     [] =>
-                        mapped(λ(b: Bool) => b || has_cell(ps(j), i), ih).trans(mapped(was_lent(qs)([j]).or(), h(j).snd(i))),
+                        mapped(λ (b: Bool) => b || has_cell(ps(j), i), ih).trans(mapped(was_lent(qs)([j]).or(), h(j).snd(i))),
                     [_, .._] => ih,
                 },
             },
@@ -273,7 +273,7 @@ namespace Places {
     }
 
     theorem was_lent_alike({ ps, qs: ℕ → Cell }, h: Same_places(ps, qs), c: Path): was_lent(ps)(c) = was_lent(qs)(c) {
-        was_lent_shape(λ j => (mapped(is_ref, h(j)), λ i => mapped(λ(v: Cell) => has_cell(v, i), h(j))), c)
+        was_lent_shape(λ j => (mapped(is_ref, h(j)), λ i => mapped(λ (v: Cell) => has_cell(v, i), h(j))), c)
     }
 
     theorem inner_alike(
@@ -297,9 +297,9 @@ namespace Places {
                 } := λ x => match x {
                     None => Refl(),
                     Some(rest) =>
-                        mapped(λ(b: Bool) => on_side(b, Some(rest ++ [j]), inner(j, qs, q)), was_lent_alike(h, rest ++ [j])),
+                        mapped(λ (b: Bool) => on_side(b, Some(rest ++ [j]), inner(j, qs, q)), was_lent_alike(h, rest ++ [j])),
                 };
-                mapped(λ(v: Cell) => step_(ps, v, inner(j, ps, q)), h(j)).trans(mapped(step_(ps, qs(j)), ih).trans(lent_(_)))
+                mapped(λ (v: Cell) => step_(ps, v, inner(j, ps, q)), h(j)).trans(mapped(step_(ps, qs(j)), ih).trans(lent_(_)))
             },
         }
     }
@@ -312,7 +312,7 @@ namespace Places {
         match n {
             0 => Refl(),
             j + 1 with (ih) =>
-                mapped(λ(v: Cell) => on_side(is_part(v, q, a, m), Cell::part([j], a, m), inner_part(j, ps, q, a, m)), h(j)).trans(mapped(on_side(is_part(qs(j), q, a, m), Cell::part([j], a, m)), ih)),
+                mapped(λ (v: Cell) => on_side(is_part(v, q, a, m), Cell::part([j], a, m), inner_part(j, ps, q, a, m)), h(j)).trans(mapped(on_side(is_part(qs(j), q, a, m), Cell::part([j], a, m)), ih)),
         }
     }
 
@@ -321,7 +321,7 @@ namespace Places {
         h: Same_places(ps, qs),
         n: ℕ, q: Path, a, m: ℕ,
     ): into_part(n, ps, q, a, m) = into_part(n, qs, q, a, m) {
-        mapped(on_side(same(m, 0), Cell::part(q, a, m)), mapped(λ(v: Cell) => or_else(v, node_part(inner(n, ps, q), a, m)), inner_part_alike(h, n, q, a, m)).trans(mapped(λ(o: Option<Path>) => or_else(inner_part(n, qs, q, a, m), node_part(o, a, m)), inner_alike(h, n, q))))
+        mapped(on_side(same(m, 0), Cell::part(q, a, m)), mapped(λ (v: Cell) => or_else(v, node_part(inner(n, ps, q), a, m)), inner_part_alike(h, n, q, a, m)).trans(mapped(λ (o: Option<Path>) => or_else(inner_part(n, qs, q, a, m), node_part(o, a, m)), inner_alike(h, n, q))))
     }
 
     theorem into_alike({ ps, qs: ℕ → Cell }, h: Same_places(ps, qs), n: ℕ, v: Cell): into(n, ps, v) = into(n, qs, v) {
@@ -334,9 +334,9 @@ namespace Places {
 
     theorem outward_alike({ ps, qs: ℕ → Cell }, h: Same_places(ps, qs), v: Cell): outward(ps, v) = outward(qs, v) {
         match v {
-            ref(p) => mapped(λ(p: Path) => Cell::ref(p), outer_alike(h, p)),
+            ref(p) => mapped(λ (p: Path) => Cell::ref(p), outer_alike(h, p)),
             part(q, a, m) =>
-                mapped(λ(p: Path) => on_side(same(m, 0), Cell::part(q, a, m), Cell::part(p, a, m)), outer_alike(h, q)),
+                mapped(λ (p: Path) => on_side(same(m, 0), Cell::part(q, a, m), Cell::part(p, a, m)), outer_alike(h, q)),
             _ => Refl(),
         }
     }
@@ -362,7 +362,7 @@ namespace Places {
             None => Refl(),
             Some(r) => mapped(into(n, spots(s, c)), a.regs_(r)).trans(into_alike(h, n, _)),
         };
-        Alike::mk(λ r => go(arg(c.passed, r)), λ z => on_sides(rooted(n, z) && was_lent(spots(s, c))(z), mapped(into(n, spots(s, c)), mapped(s.tree, outer_alike(h, z)).trans(a.tree_(_))).trans(into_alike(h, n, _)), Refl()).trans(mapped(λ(b: Bool) => on_side(rooted(n, z) && b, into(n, spots(t, c), t.tree(outer(spots(t, c))(z))), Cell::none), was_lent_alike(h, z))))
+        Alike::mk(λ r => go(arg(c.passed, r)), λ z => on_sides(rooted(n, z) && was_lent(spots(s, c))(z), mapped(into(n, spots(s, c)), mapped(s.tree, outer_alike(h, z)).trans(a.tree_(_))).trans(into_alike(h, n, _)), Refl()).trans(mapped(λ (b: Bool) => on_side(rooted(n, z) && b, into(n, spots(t, c), t.tree(outer(spots(t, c))(z))), Cell::none), was_lent_alike(h, z))))
     }
 
     theorem leave_alike(
@@ -383,7 +383,7 @@ namespace Places {
             None => a.tree_(z),
             Some(q) => out(_, _, b.tree_(q)),
         };
-        Alike::mk(λ r => regs(pick(c.back, r), r), λ z => mapped(λ(o: Option<Path>) => from_path(o, s.tree(z), λ c2 => outward(spots(s, c), u.tree(c2))), inner_alike(h, n, z)).trans(tree(_, z)))
+        Alike::mk(λ r => regs(pick(c.back, r), r), λ z => mapped(λ (o: Option<Path>) => from_path(o, s.tree(z), λ c2 => outward(spots(s, c), u.tree(c2))), inner_alike(h, n, z)).trans(tree(_, z)))
     }
 
     theorem sent_alike({ s, t: State }, a: Alike(s, t), c: Call, empty: Bool): Sent(empty, c, s) → Sent(empty, c, t) {
@@ -407,13 +407,13 @@ namespace Places {
                 let n := r.count;
                 let V :=
                     code_alike(L, S, c)(None, with_own(n, own, s), with_own(n, own, t), Alike::mk(a.regs_, λ c => on_sides(is_own_cell(n, own, c), Refl(), a.tree_(c))), v, run);
-                Also::mk(without_own(n, V.end), ⟨V.end, (V.does, Refl())⟩, along(λ(u: State) => Alike(u, without_own(n, V.end)), is_, Alike::mk(λ r => mapped(still_ours(n), V.alike.regs_(r)), λ c => on_sides(rooted(n, c), V.alike.tree_(c), Refl()))))
+                Also::mk(without_own(n, V.end), ⟨V.end, (V.does, Refl())⟩, along(λ (u: State) => Alike(u, without_own(n, V.end)), is_, Alike::mk(λ r => mapped(still_ours(n), V.alike.regs_(r)), λ c => on_sides(rooted(n, c), V.alike.tree_(c), Refl()))))
             },
             fresh(last) =>
-                λ s t a u h => Also::mk(State::mk(t.regs, built(last)), (along(Plain, a.tree_([0]), h.fst), Refl()), along(λ(u: State) => Alike(u, State::mk(t.regs, built(last))), h.snd.symm, Alike::mk(a.regs_, λ _ => Refl()))),
+                λ s t a u h => Also::mk(State::mk(t.regs, built(last)), (along(Plain, a.tree_([0]), h.fst), Refl()), along(λ (u: State) => Alike(u, State::mk(t.regs, built(last))), h.snd.symm, Alike::mk(a.regs_, λ _ => Refl()))),
             swap => λ s t a u h => {
                 let there: (j: ℕ) → There(s.tree, [j]) → There(t.tree, [j]) := λ j h e => h(a.tree_([j]).trans(e));
-                Also::mk(State::mk(t.regs, λ c => t.tree(crossed(c))), ((there(0, h.fst.fst), there(1, h.fst.snd)), Refl()), along(λ(u: State) => Alike(u, State::mk(t.regs, λ c => t.tree(crossed(c)))), h.snd.symm, Alike::mk(a.regs_, λ c => a.tree_(crossed(c)))))
+                Also::mk(State::mk(t.regs, λ c => t.tree(crossed(c))), ((there(0, h.fst.fst), there(1, h.fst.snd)), Refl()), along(λ (u: State) => Alike(u, State::mk(t.regs, λ c => t.tree(crossed(c)))), h.snd.symm, Alike::mk(a.regs_, λ c => a.tree_(crossed(c)))))
             },
         };
         g(r.body)
@@ -430,7 +430,7 @@ namespace Places {
                     let ⟨sent, v, does, is_⟩ := h;
                     let r := G(c.routine);
                     let V := routine_alike(Meaning(G, d), deeper, r)(_, _, enter_alike(a, c), v, does);
-                    Also::mk(leave(c, t, V.end), (sent_alike(a, c, r.empty, sent), ⟨V.end, (V.does, Refl())⟩), along(λ(u: State) => Alike(u, leave(c, t, V.end)), is_, leave_alike(a, V.alike, c)))
+                    Also::mk(leave(c, t, V.end), (sent_alike(a, c, r.empty, sent), ⟨V.end, (V.does, Refl())⟩), along(λ (u: State) => Alike(u, leave(c, t, V.end)), is_, leave_alike(a, V.alike, c)))
                 },
                 number,
             ),
@@ -444,9 +444,9 @@ namespace Places {
     theorem empty_is(c: Cell, b: ℕ): Filled(c)(b) → same(b, 0) → c = Cell::num(0) {
         match c {
             none => λ h _ => false_elim(h),
-            part(_, _, _) => λ h e => impossible_ft(mapped(λ(b: ℕ) => same(b, 0), Eq::symm(h)).trans(e)),
-            num(_) => λ h _ => mapped(λ(n: ℕ) => Cell::num(n), h.fst),
-            ref(_) => λ h e => impossible_ft(mapped(λ(b: ℕ) => same(b, 0), Eq::symm(h)).trans(e)),
+            part(_, _, _) => λ h e => impossible_ft(mapped(λ (b: ℕ) => same(b, 0), Eq::symm(h)).trans(e)),
+            num(_) => λ h _ => mapped(λ (n: ℕ) => Cell::num(n), h.fst),
+            ref(_) => λ h e => impossible_ft(mapped(λ (b: ℕ) => same(b, 0), Eq::symm(h)).trans(e)),
             node(_) => λ h _ => false_elim(h),
         }
     }

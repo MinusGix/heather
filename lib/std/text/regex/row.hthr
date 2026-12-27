@@ -83,7 +83,7 @@ namespace Up {
 
     fn step(behind, ahead: Side, u: Up, n: (node: Node, read: Bool)) → Up {
         let says :=
-            λ(h, first: Here, stack: List<Here>) => Up { stack: [h, ..stack], noted: u.noted ++ [(n.node, first)] };
+            λ (h, first: Here, stack: List<Here>) => Up { stack: [h, ..stack], noted: u.noted ++ [(n.node, first)] };
         match n.node {
             NoMatch => says(Here::none, Here::none, u.stack),
             Eps => says(Here { stays: true, ends: false }, Here::none, u.stack),

@@ -101,7 +101,7 @@ namespace EachPiece {
         let answer := loop.run(&mut from, &mut to);
         Outcome(first_error(pieces), texts_of(pieces).flat_map(loop.shown), was, to, answer)
     } {
-        let Tells := λ(from: R) => ∀ to: W, {
+        let Tells := λ (from: R) => ∀ to: W, {
             let (answer, (_, after)) := loop.run(from, to);
             Outcome(first_error(coming(from)), texts_of(coming(from)).flat_map(loop.shown), to, after, answer)
         };
@@ -135,7 +135,7 @@ namespace EachPiece {
             _ => from = read,
         }
     } {
-        let Drains := λ(from: R) => ∀ to: W, match loop.run(from, to).fst {
+        let Drains := λ (from: R) => ∀ to: W, match loop.run(from, to).fst {
             Err(CopyError::writing(_)) => Unit,
             _ => loop.run(from, to).snd.fst = Read::all(from).snd,
         };
@@ -165,7 +165,7 @@ namespace EachPiece {
         from: R, to: W,
     ): seen(loop.run(from, to).snd.snd) = seen(to) {
         (Read::induct(
-            λ(from: R) => ∀ to: W, seen(loop.run(from, to).snd.snd) = seen(to),
+            λ (from: R) => ∀ to: W, seen(loop.run(from, to).snd.snd) = seen(to),
             λ from later to => {
                 rw(loop.round(from, to));
                 match R.next(from) {

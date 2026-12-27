@@ -121,7 +121,7 @@ namespace SendAll {
                         λ t' => later(t', asked ++ [write]).trans(append_assoc(asked, [write], calls(number, rest, t')));
                     have each: (answer: Answer<Bits(64)>) → goes_on(Cons(b, t), settled((answer, after), λ after => File::send_some(after, Cons(b, t)))).snd.thing.asked = asked ++ Cons(write, calls(number, rest, SendAll::rest(answer, Cons(b, t)))) := λ answer => match answer {
                         Answer::interrupted =>
-                            map_eq(λ(r: Pair<Result<Unit, Error>, Out>) => r.snd.thing.asked, _, _, all_once(after, b, t).symm).trans(goes(Cons(b, t))),
+                            map_eq(λ (r: Pair<Result<Unit, Error>, Out>) => r.snd.thing.asked, _, _, all_once(after, b, t).symm).trans(goes(Cons(b, t))),
                         Answer::failed(_) => stops,
                         Answer::did(n) =>
                             if 0 < n { if n.toNat() <= Cons(b, t).len() { goes(Cons(b, t).drop(n.toNat())) } else { stops } } else { stops },
@@ -138,7 +138,7 @@ namespace SendAll {
     theorem len_is(t: List<Byte>): t.len() = t.length() {
         match t {
             Nil => Refl(),
-            Cons(_, t) with (same) => map_eq(λ(n: Nat) => Succ(n), _, _, same),
+            Cons(_, t) with (same) => map_eq(λ (n: Nat) => Succ(n), _, _, same),
         }
     }
 
@@ -154,9 +154,9 @@ namespace SendAll {
         match t generalizing (start, n, h) {
             Nil => (),
             Cons(b, t) with (later) => match n {
-                Zero => eq_subst_l(λ(a: Linear) => Linux::Text(own, mem, a, Cons(b, t)), Linear::plus_zero(start), h),
+                Zero => eq_subst_l(λ (a: Linear) => Linux::Text(own, mem, a, Cons(b, t)), Linear::plus_zero(start), h),
                 Succ(n) =>
-                    eq_subst_r(λ(a: Linear) => Linux::Text(own, mem, a, t.drop(n)), Linear::plus_plus(start, 1, n), later(start + bv(1, 64), n, h.snd)),
+                    eq_subst_r(λ (a: Linear) => Linux::Text(own, mem, a, t.drop(n)), Linear::plus_plus(start, 1, n), later(start + bv(1, 64), n, h.snd)),
             },
         }
     }
@@ -248,7 +248,7 @@ namespace SendAll {
     }
 
     theorem is_four(x: Bits(64), four: x.neg() = bv(4, 64)): x = bv(4, 64).neg() {
-        Eq::trans(BitVec::neg_neg(x), map_eq(λ(y: Bits(64)) => y.neg(), _, _, four))
+        Eq::trans(BitVec::neg_neg(x), map_eq(λ (y: Bits(64)) => y.neg(), _, _, four))
     }
 
     // After an answer that is as large as the text, or is 0, there is nothing left to do.

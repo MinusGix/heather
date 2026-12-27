@@ -66,7 +66,7 @@ namespace Elf {
     theorem bound<A, B>(
         o: Option<A>, next: A → Option<B>, x: B,
         h: bind(o, next) = Some(x),
-    ): Sigma(λ(a: A) => (o = Some(a)) × (next(a) = Some(x))) {
+    ): Sigma(λ (a: A) => (o = Some(a)) × (next(a) = Some(x))) {
         match o {
             Some(a) => (a, (Refl(), h)),
             None => false_elim(none_some(h)),
@@ -103,11 +103,11 @@ namespace Elf {
         let ⟨fits, is⟩ := checked(_, _, content, h);
         have enough: size <= file.drop(at_).len() :=
             by ground(le_of_leb(_, _, fits), len_drop(file, at_), std::data::list::window::index_sub_is(file.len(), at_));
-        Eq::trans(map_eq(λ(t: List<u8>) => t.len(), _, _, some_is(_, _, is)), len_take(file.drop(at_), size, enough))
+        Eq::trans(map_eq(λ (t: List<u8>) => t.len(), _, _, some_is(_, _, is)), len_take(file.drop(at_), size, enough))
     }
 
     theorem all_of_it(n, size, room: ℕ, is: n = size, fits: size <= room): n + (room - size) = room {
-        map_eq(λ(n: ℕ) => n + (room - size), _, _, is).trans(le_add(size, room, fits))
+        map_eq(λ (n: ℕ) => n + (room - size), _, _, is).trans(le_add(size, room, fits))
     }
 
     theorem segment_behind(
@@ -128,7 +128,7 @@ namespace Elf {
         let ⟨_, after⟩ := Bool::and_true_split(_, _, there);
         have after := pages(_, _, le_of_leb(_, _, after));
         have low := le_of_leb(_, _, low);
-        eq_subst_r(λ(s: Segment) => Behind(end, s), some_is(_, _, content.snd.snd), Behind(after = after, low = eq_subst_l(λ(n: ℕ) => address + n + 4096 <= pow(2, 47), long, low)))
+        eq_subst_r(λ (s: Segment) => Behind(end, s), some_is(_, _, content.snd.snd), Behind(after = after, low = eq_subst_l(λ (n: ℕ) => address + n + 4096 <= pow(2, 47), long, low)))
     }
 
     // The parts of the image come one after another, as the segments do.
@@ -137,7 +137,7 @@ namespace Elf {
     {
         match rows {
             [] =>
-                λ end low segments h => eq_subst_r(λ(segments: List<Segment>) => Parts::ordered(segments.map(Part::of), end), some_is(_, _, h), leb_true(_, _, low)),
+                λ end low segments h => eq_subst_r(λ (segments: List<Segment>) => Parts::ordered(segments.map(Part::of), end), some_is(_, _, h), leb_true(_, _, low)),
             [row, ..rows] with (ih) => λ end low segments h => {
                 let first := bound(_, _, segments, h);
                 let later := bound(_, _, segments, first.snd.snd);
@@ -145,8 +145,8 @@ namespace Elf {
                 have behind := segment_behind(file, end, row, s, first.snd.fst);
                 have more := ih(s.address + s.content.len(), room_after(_, _, _, behind.low), later.fst, later.snd.fst);
                 have made: Parts::ordered(Cons(s, later.fst).map(Part::of), end) :=
-                    both_true(leb_true(_, _, behind.after), eq_subst_l(λ(n: ℕ) => Parts::ordered(later.fst.map(Part::of), s.address + n), length_same(s.content), more));
-                eq_subst_r(λ(segments: List<Segment>) => Parts::ordered(segments.map(Part::of), end), some_is(_, _, later.snd.snd), made)
+                    both_true(leb_true(_, _, behind.after), eq_subst_l(λ (n: ℕ) => Parts::ordered(later.fst.map(Part::of), s.address + n), length_same(s.content), more));
+                eq_subst_r(λ (segments: List<Segment>) => Parts::ordered(segments.map(Part::of), end), some_is(_, _, later.snd.snd), made)
             },
         }
     }
@@ -162,7 +162,7 @@ namespace Elf {
         let segments := bound(_, _, program, rows.snd.snd);
         have ordered :=
             segments_behind(file, rows.fst, 0, le_of_leb(0, pow(2, 47), Refl()), segments.fst, segments.snd.fst);
-        eq_subst_r(λ(program: Program) => Image::of(program).ordered(), some_is(_, _, segments.snd.snd), ordered)
+        eq_subst_r(λ (program: Program) => Image::of(program).ordered(), some_is(_, _, segments.snd.snd), ordered)
     }
 
     // Each segment ends more than a page before the upper half.
@@ -176,17 +176,17 @@ namespace Elf {
     {
         match rows {
             [] =>
-                λ end segments h => eq_subst_r(λ(segments: List<Segment>) => (s: Segment) → Mem(s, segments) → s.address + s.content.len() + 4096 <= pow(2, 47), some_is(_, _, h), λ s one => false_elim(one)),
+                λ end segments h => eq_subst_r(λ (segments: List<Segment>) => (s: Segment) → Mem(s, segments) → s.address + s.content.len() + 4096 <= pow(2, 47), some_is(_, _, h), λ s one => false_elim(one)),
             [row, ..rows] with (ih) => λ end segments h => {
                 let first := bound(_, _, segments, h);
                 let later := bound(_, _, segments, first.snd.snd);
                 have behind := segment_behind(file, end, row, first.fst, first.snd.fst);
                 have all: (s: Segment) → Mem(s, [first.fst, ..later.fst]) → s.address + s.content.len() + 4096 <= pow(2, 47) := λ s one => match one {
                     Inl(first) =>
-                        eq_subst_l(λ(s: Segment) => s.address + s.content.len() + 4096 <= pow(2, 47), first, behind.low),
+                        eq_subst_l(λ (s: Segment) => s.address + s.content.len() + 4096 <= pow(2, 47), first, behind.low),
                     Inr(further) => ih(_, later.fst, later.snd.fst, s, further),
                 };
-                eq_subst_r(λ(segments: List<Segment>) => (s: Segment) → Mem(s, segments) → s.address + s.content.len() + 4096 <= pow(2, 47), some_is(_, _, later.snd.snd), all)
+                eq_subst_r(λ (segments: List<Segment>) => (s: Segment) → Mem(s, segments) → s.address + s.content.len() + 4096 <= pow(2, 47), some_is(_, _, later.snd.snd), all)
             },
         }
     }
@@ -203,7 +203,7 @@ namespace Elf {
         let rows := bound(_, _, program, rows.snd.snd);
         let segments := bound(_, _, program, rows.snd.snd);
         have low := segments_low(file, rows.fst, 0, segments.fst, segments.snd.fst);
-        eq_subst_r(λ(program: Program) => (s: Segment) → Mem(s, program.segments) → s.address + s.content.len() + 4096 <= pow(2, 47), some_is(_, _, segments.snd.snd), low, s, one)
+        eq_subst_r(λ (program: Program) => (s: Segment) → Mem(s, program.segments) → s.address + s.content.len() + 4096 <= pow(2, 47), some_is(_, _, segments.snd.snd), low, s, one)
     }
 
     theorem same_nth<A>(xs: List<A>, i: ℕ): xs.get_opt(i) = xs.get(i) {
@@ -216,7 +216,7 @@ namespace Elf {
         }
     }
 
-    theorem has_nth<A>(xs: List<A>, i: ℕ, h: i < xs.len()): Sigma(λ(x: A) => xs.get(i) = Some(x)) {
+    theorem has_nth<A>(xs: List<A>, i: ℕ, h: i < xs.len()): Sigma(λ (x: A) => xs.get(i) = Some(x)) {
         match xs generalizing (i, h) {
             [] => false_elim(below_none(h)),
             [x, ..xs] with (ih) => match i {
@@ -245,7 +245,7 @@ namespace Elf {
         let (b, is) := has_nth(s.content, i, inside);
         have there :=
             Image::of(program).byte_at(ordered, Part::of(s), mem_map(s, program.segments, Part::of, one), i, b, same_nth(s.content, i).trans(is));
-        Here(byte = b, is = is, there = eq_subst_r(λ(a: Linear) => Image::of(program).at(a) = Some((Use::of(s.may), b)), Linear::reach(s.start(), a), there))
+        Here(byte = b, is = is, there = eq_subst_r(λ (a: Linear) => Image::of(program).at(a) = Some((Use::of(s.may), b)), Linear::reach(s.start(), a), there))
     }
 
     theorem mapped(
@@ -270,12 +270,12 @@ namespace Elf {
             λ a inside => image.reads(stack, features, a, _, here(program, ordered, s, one, a, inside).there),
             λ i before => {
                 let (b, is) := has_nth(s.content, i, before);
-                Eq::trans(is, map_eq(λ(b: Byte) => Some(b), _, _, there(_, _, b, image.byte_at(ordered, part, one', i, b, same_nth(s.content, i).trans(is)))))
+                Eq::trans(is, map_eq(λ (b: Byte) => Some(b), _, _, there(_, _, b, image.byte_at(ordered, part, one', i, b, same_nth(s.content, i).trans(is)))))
             },
-            λ run => Loaded::mk(offers, image.runs(stack, features, ordered, apart, part, one', map_eq(Use::of, _, _, run)), eq_subst_l(λ(n: ℕ) => n + s.content.len() < pow(2, 47), number, page_below(_, _, _, low))),
+            λ run => Loaded::mk(offers, image.runs(stack, features, ordered, apart, part, one', map_eq(Use::of, _, _, run)), eq_subst_l(λ (n: ℕ) => n + s.content.len() < pow(2, 47), number, page_below(_, _, _, low))),
             λ write => λ a inside => {
                 let h := here(program, ordered, s, one, a, inside);
-                image.writes(stack, features, a, h.byte, h.there.trans(map_eq(λ(m: May) => Some((Use::of(m), h.byte)), _, _, write)))
+                image.writes(stack, features, a, h.byte, h.there.trans(map_eq(λ (m: May) => Some((Use::of(m), h.byte)), _, _, write)))
             },
             λ no a inside writes => {
                 let h := here(program, ordered, s, one, a, inside);
@@ -316,7 +316,7 @@ namespace Elf {
             begins.entry,
             λ s one => mapped(program, ordered, features, offers, stack, begins.apart, v.mem, begins.parts, s, one, program_low(file, program, says, s, one)),
             low,
-            map_eq(λ(a: Linear) => a.add(bv(8 * room, 64)), _, _, BitVec::sub_eq_add_neg(v.gpr.rsp, bv(8 * room, 64)).symm).trans(BitVec::sub_add_cancel(v.gpr.rsp, bv(8 * room, 64))),
+            map_eq(λ (a: Linear) => a.add(bv(8 * room, 64)), _, _, BitVec::sub_eq_add_neg(v.gpr.rsp, bv(8 * room, 64)).symm).trans(BitVec::sub_add_cancel(v.gpr.rsp, bv(8 * room, 64))),
             begins.room(8 * room, le_refl(_)),
             λ s one a below inside => none_some(Eq::trans(begins.apart(a, stack.under(a, begins.below(8 * room, le_refl(_), a, below))), here(program, ordered, s, one, a, inside).there)),
         )

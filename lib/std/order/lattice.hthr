@@ -110,7 +110,7 @@ theorem Relation::MeetSemilattice::le_meet_iff<A>(
     d: Relation::MeetSemilattice<A>(same, le, meet),
     x, y, z: A,
 ): le(z, meet(x, y)) ↔ le(z, x) ∧ le(z, y) {
-    Iff::mk(mp = λ(h: le(z, meet(x, y))) => ⟨PartialOrderRel::le_trans(same, le, d.order, z, meet(x, y), x, h, d.meet_le_l(x, y)), PartialOrderRel::le_trans(same, le, d.order, z, meet(x, y), y, h, d.meet_le_r(x, y))⟩, mpr = λ(h: le(z, x) ∧ le(z, y)) => d.le_meet(x, y, z, h.left, h.right))
+    Iff::mk(mp = λ (h: le(z, meet(x, y))) => ⟨PartialOrderRel::le_trans(same, le, d.order, z, meet(x, y), x, h, d.meet_le_l(x, y)), PartialOrderRel::le_trans(same, le, d.order, z, meet(x, y), y, h, d.meet_le_r(x, y))⟩, mpr = λ (h: le(z, x) ∧ le(z, y)) => d.le_meet(x, y, z, h.left, h.right))
 }
 
 theorem Relation::MeetSemilattice::meet_le_mono<A>(
@@ -182,7 +182,7 @@ theorem Relation::MeetSemilattice::le_iff_meet<A>(
     d: Relation::MeetSemilattice<A>(same, le, meet),
     x, y: A,
 ): le(x, y) ↔ same(meet(x, y), x) {
-    Iff::mk(mp = λ(h: le(x, y)) => Relation::MeetSemilattice::meet_same_of_le(same, le, meet, d, x, y, h), mpr = λ(h: same(meet(x, y), x)) => Relation::MeetSemilattice::le_of_meet_same(same, le, meet, d, x, y, h))
+    Iff::mk(mp = λ (h: le(x, y)) => Relation::MeetSemilattice::meet_same_of_le(same, le, meet, d, x, y, h), mpr = λ (h: same(meet(x, y), x)) => Relation::MeetSemilattice::le_of_meet_same(same, le, meet, d, x, y, h))
 }
 
 fn Relation::MeetSemilattice::mergeable<A>(
@@ -199,7 +199,7 @@ theorem Relation::JoinSemilattice::join_le_iff<A>(
     d: Relation::JoinSemilattice<A>(same, le, join),
     x, y, z: A,
 ): le(join(x, y), z) ↔ le(x, z) ∧ le(y, z) {
-    Iff::mk(mp = λ(h: le(join(x, y), z)) => ⟨PartialOrderRel::le_trans(same, le, d.order, x, join(x, y), z, d.le_join_l(x, y), h), PartialOrderRel::le_trans(same, le, d.order, y, join(x, y), z, d.le_join_r(x, y), h)⟩, mpr = λ(h: le(x, z) ∧ le(y, z)) => d.join_le(x, y, z, h.left, h.right))
+    Iff::mk(mp = λ (h: le(join(x, y), z)) => ⟨PartialOrderRel::le_trans(same, le, d.order, x, join(x, y), z, d.le_join_l(x, y), h), PartialOrderRel::le_trans(same, le, d.order, y, join(x, y), z, d.le_join_r(x, y), h)⟩, mpr = λ (h: le(x, z) ∧ le(y, z)) => d.join_le(x, y, z, h.left, h.right))
 }
 
 theorem Relation::JoinSemilattice::join_le_mono<A>(
@@ -271,7 +271,7 @@ theorem Relation::JoinSemilattice::le_iff_join<A>(
     d: Relation::JoinSemilattice<A>(same, le, join),
     x, y: A,
 ): le(x, y) ↔ same(join(x, y), y) {
-    Iff::mk(mp = λ(h: le(x, y)) => Relation::JoinSemilattice::join_same_of_le(same, le, join, d, x, y, h), mpr = λ(h: same(join(x, y), y)) => Relation::JoinSemilattice::le_of_join_same(same, le, join, d, x, y, h))
+    Iff::mk(mp = λ (h: le(x, y)) => Relation::JoinSemilattice::join_same_of_le(same, le, join, d, x, y, h), mpr = λ (h: same(join(x, y), y)) => Relation::JoinSemilattice::le_of_join_same(same, le, join, d, x, y, h))
 }
 
 fn Relation::JoinSemilattice::mergeable<A>(
@@ -312,7 +312,7 @@ theorem Relation::Lattice::meet_same_iff_join_same<A>(
     d: Relation::Lattice<A>(same, le, meet, join),
     x, y: A,
 ): same(meet(x, y), x) ↔ same(join(x, y), y) {
-    Iff::mk(mp = λ(h: same(meet(x, y), x)) => Relation::JoinSemilattice::join_same_of_le(same, le, join, d.upper, x, y, Relation::MeetSemilattice::le_of_meet_same(same, le, meet, d.lower, x, y, h)), mpr = λ(h: same(join(x, y), y)) => Relation::MeetSemilattice::meet_same_of_le(same, le, meet, d.lower, x, y, Relation::JoinSemilattice::le_of_join_same(same, le, join, d.upper, x, y, h)))
+    Iff::mk(mp = λ (h: same(meet(x, y), x)) => Relation::JoinSemilattice::join_same_of_le(same, le, join, d.upper, x, y, Relation::MeetSemilattice::le_of_meet_same(same, le, meet, d.lower, x, y, h)), mpr = λ (h: same(join(x, y), y)) => Relation::MeetSemilattice::meet_same_of_le(same, le, meet, d.lower, x, y, Relation::JoinSemilattice::le_of_join_same(same, le, join, d.upper, x, y, h)))
 }
 
 theorem Relation::OrderBot::bot_meet<A>(

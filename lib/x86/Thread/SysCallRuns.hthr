@@ -276,7 +276,7 @@ namespace SysCall {
         Some(t) => Regs::withTracker(landed(p, cs, ss, watched, ssp), t),
     }) {
         have others: (g: Gpr) → (beq(g, Gpr::rcx) = false) → (beq(g, Gpr::r11) = false) → (p.gpr.set(Gpr::rcx, p.rip).set(Gpr::r11, Regs::rflags(p)).get(g) = p.gpr.get(g)) :=
-            λ g c r => map_eq(λ(b: Bool) => if b { Regs::rflags(p) } else { if beq(g, Gpr::rcx) { p.rip } else { p.gpr.get(g) } }, _, _, r).trans(map_eq(λ(b: Bool) => if b { p.rip } else { p.gpr.get(g) }, _, _, c));
+            λ g c r => map_eq(λ (b: Bool) => if b { Regs::rflags(p) } else { if beq(g, Gpr::rcx) { p.rip } else { p.gpr.get(g) } }, _, _, r).trans(map_eq(λ (b: Bool) => if b { p.rip } else { p.gpr.get(g) }, _, _, c));
         match t {
             None => Enters(ring = Refl(), gpr = others, back = Refl(), vec = Refl(), kept = Refl(), trap = trap),
             Some(_) => Enters(ring = Refl(), gpr = others, back = Refl(), vec = Refl(), kept = Refl(), trap = trap),
@@ -291,7 +291,7 @@ namespace SysCall {
             Bits::flags_leave(8, by omega, _, bv(0, 64), Refl(), Refl());
         have all: Regs::rflags(r).bit(8) = false :=
             Eq::trans(BitVec::bit_at_bor(64, r.flags.toBits(), r.systemFlags.toBits(), 8), by ground(flags, others));
-        BitVec::bit_at_band(64, Regs::rflags(r), q.fmask.complement(), 8).trans(map_eq(λ(b: Bool) => b && Bits::bit(q.fmask.complement(), 8), _, _, all))
+        BitVec::bit_at_band(64, Regs::rflags(r), q.fmask.complement(), 8).trans(map_eq(λ (b: Bool) => b && Bits::bit(q.fmask.complement(), 8), _, _, all))
     }
 
     fn last(p: Regs, ss: Segment) → Sem(Unit) {
@@ -319,10 +319,10 @@ namespace SysCall {
     ): Stack::checkTarget(la)(env, Regs::asUser(q)) = Prog::ret(((), Regs::asUser(q))) {
         let r := Regs::asUser(q);
         have all: Segmentation::canonicalRange(r, la, 1) :=
-            map_eq(λ(b: Bool) => b && Segmentation::canonical(r, Segmentation::lastByte(la, 1)), _, _, fits).trans(eq_subst_r(λ(a: Linear) => Segmentation::canonical(r, a), Linear::plus_zero(la), fits));
+            map_eq(λ (b: Bool) => b && Segmentation::canonical(r, Segmentation::lastByte(la, 1)), _, _, fits).trans(eq_subst_r(λ (a: Linear) => Segmentation::canonical(r, a), Linear::plus_zero(la), fits));
         have linear: Segmentation::linear(r, Seg::cs, la, 1, AccessKind::execute) = Prog::ret(la) :=
-            map_eq(λ(a: Linear) => Segmentation::checked(r, Seg::cs, a, 1), _, _, InHalf::start(q, Seg::cs, Refl(), la)).trans(map_eq(λ(b: Bool) => if b { Prog::ret(la) } else { Segmentation::refuse(Seg::cs) }, _, _, all));
-        map_eq(λ(t: Prog<Linear>) => Prog::bind(t.bind(λ a => Prog::ret((a, r))), λ x => InHalf::rest(r, Seg::cs, la, 1, AccessKind::execute, x.fst)(env, x.snd)).bind(λ x => Prog::ret(((), x.snd))), _, _, linear)
+            map_eq(λ (a: Linear) => Segmentation::checked(r, Seg::cs, a, 1), _, _, InHalf::start(q, Seg::cs, Refl(), la)).trans(map_eq(λ (b: Bool) => if b { Prog::ret(la) } else { Segmentation::refuse(Seg::cs) }, _, _, all));
+        map_eq(λ (t: Prog<Linear>) => Prog::bind(t.bind(λ a => Prog::ret((a, r))), λ x => InHalf::rest(r, Seg::cs, la, 1, AccessKind::execute, x.fst)(env, x.snd)).bind(λ x => Prog::ret(((), x.snd))), _, _, linear)
     }
 
     theorem fast_target(
@@ -330,7 +330,7 @@ namespace SysCall {
         fits: Segmentation::canonical(Regs::asUser(q), la),
         then: P(Regs::asUser(q)),
     ): Sets(env, KernelEntry::checkFastTarget(la), Regs::asUser(q), P) {
-        usually(P := P, env, Quirk::syscallChecksTarget, Stack::checkTarget(la), Regs::asUser(q), eq_subst_r(λ(t: Prog<Unit × Regs>) => Prog::Only(λ x => P(x.snd), t), passes(env, q, la, fits).symm, then), then)
+        usually(P := P, env, Quirk::syscallChecksTarget, Stack::checkTarget(la), Regs::asUser(q), eq_subst_r(λ (t: Prog<Unit × Regs>) => Prog::Only(λ x => P(x.snd), t), passes(env, q, la, fits).symm, then), then)
     }
 
     // SYSCALL once its target is checked, where `bad` says whether the target is out of range.
@@ -360,9 +360,9 @@ namespace SysCall {
         Sets(env, KernelEntry::syscallLongMode, Regs::asUser(q), Enters(Regs::asUser(q)))
     {
         let p := Regs::asUser(q);
-        have fine: (! Segmentation::canonical(p, q.lstar)) = false := map_eq(λ(b: Bool) => ! b, _, _, fits);
+        have fine: (! Segmentation::canonical(p, q.lstar)) = false := map_eq(λ (b: Bool) => ! b, _, _, fits);
         have rest: Sets(env, onward(p, ! Segmentation::canonical(p, q.lstar)), p, Enters(p)) :=
-            eq_subst_r(λ(bad: Bool) => Sets(env, onward(p, bad), p, Enters(p)), fine, runs_onward(env, q));
+            eq_subst_r(λ (bad: Bool) => Sets(env, onward(p, bad), p, Enters(p)), fine, runs_onward(env, q));
         and_then(P := Enters(p), env, KernelEntry::checkFastTarget(q.lstar), λ _ => onward(p, ! Segmentation::canonical(p, q.lstar)), p, fast_target(P := λ r => Sets(env, onward(p, ! Segmentation::canonical(p, q.lstar)), r, Enters(p)), env, q, q.lstar, fits, rest))
     }
 
@@ -370,7 +370,7 @@ namespace SysCall {
     theorem runs(env: Env, q: Regs, on: Regs::switches(q).calls()):
         Sets(env, KernelEntry::execSyscall, Regs::asUser(q), Enters(Regs::asUser(q)))
     {
-        let p := λ(sce, fred: Bool) => q with { efer = q.efer with { sce = sce }, cr4 = q.cr4 with { fred = fred } };
+        let p := λ (sce, fred: Bool) => q with { efer = q.efer with { sce = sce }, cr4 = q.cr4 with { fred = fred } };
         have each: (sce, fred: Bool) → Regs::switches(p(sce, fred)).calls() → Sets(env, KernelEntry::execSyscall, Regs::asUser(p(sce, fred)), Enters(Regs::asUser(p(sce, fred)))) := λ sce fred on => match sce {
             true => match fred {
                 true => impossible_ft(on),
@@ -393,7 +393,7 @@ namespace SysCall {
         let p := Regs::asUser(q);
         have here: Sets(env, instr.dispatch(), p, Enters(p)) := runs(env, q, on);
         have ready: Sets(env, ControlFlow::checkEndbranch, p, λ r => Sets(env, instr.dispatch(), r, Enters(p))) :=
-            eq_subst_r(λ(t: Prog<Unit × Regs>) => Prog::Only(λ x => Sets(env, instr.dispatch(), x.snd, Enters(p)), t), Follows::no_endbranch_at(env, user, p).symm, here);
+            eq_subst_r(λ (t: Prog<Unit × Regs>) => Prog::Only(λ x => Sets(env, instr.dispatch(), x.snd, Enters(p)), t), Follows::no_endbranch_at(env, user, p).symm, here);
         let waits := ! Instr::isBranchTarget(p, instr);
         and_then(P := Enters(p), env, Sem::when(waits, ControlFlow::checkEndbranch), λ _ => instr.dispatch(), p, if_so(P := λ r => Sets(env, instr.dispatch(), r, Enters(p)), env, waits, ControlFlow::checkEndbranch, p, ready, here))
     }
@@ -402,8 +402,8 @@ namespace SysCall {
     theorem no_trap(env: Env, start, r: Regs, plain: r.systemFlags.tf = false):
         Cycle::singleStep(instr, Regs::asUser(start))(env, r) = Prog::ret(((), r))
     {
-        let with_flag := λ(tf: Bool) => r with { systemFlags = r.systemFlags with { tf = tf } };
-        eq_subst_l(λ(tf: Bool) => Cycle::singleStep(instr, Regs::asUser(start))(env, with_flag(tf)) = Prog::ret(((), with_flag(tf))), plain, Refl())
+        let with_flag := λ (tf: Bool) => r with { systemFlags = r.systemFlags with { tf = tf } };
+        eq_subst_l(λ (tf: Bool) => Cycle::singleStep(instr, Regs::asUser(start))(env, with_flag(tf)) = Prog::ret(((), with_flag(tf))), plain, Refl())
     }
 
     // What a SYSCALL does to `p'` it does to registers `p` that hold the same.
@@ -415,7 +415,7 @@ namespace SysCall {
         kept: Regs::kept(p') = Regs::kept(p),
         h: Enters(p', r),
     ): Enters(p, r) {
-        Enters(trap = h.trap, p := p, r := r, ring = h.ring, gpr = λ g c d => h.gpr(g, c, d).trans(map_eq(λ(t: Table<Gpr, Bits(64)>) => t.get(g), _, _, gpr)), back = h.back.trans(rip), vec = h.vec.trans(vec), kept = h.kept.trans(kept))
+        Enters(trap = h.trap, p := p, r := r, ring = h.ring, gpr = λ g c d => h.gpr(g, c, d).trans(map_eq(λ (t: Table<Gpr, Bits(64)>) => t.get(g), _, _, gpr)), back = h.back.trans(rip), vec = h.vec.trans(vec), kept = h.kept.trans(kept))
     }
 
     // The instruction once it is fetched, from a user's registers. No debugger watches it, no jump is
@@ -429,9 +429,9 @@ namespace SysCall {
             Prog::only_mono(λ x h => begun(p, p', x.snd, Refl(), Linear::wrap(p.rip), Refl(), Refl(), h), instr.run()(env, p'), runs_instr(env, user, p', on));
         let watched := Breakpoint::watchingAccesses(instr.trapChoice(), instr.run());
         have watches: Sets(env, watched, p', Enters(p)) :=
-            eq_subst_r(λ(t: Prog<Unit × Regs>) => Prog::Only(λ x => Enters(p, x.snd), t), Follows::unwatched_tree(instr.trapChoice(), instr.run(), env, p'), ran);
-        let last := λ(_: Unit) => Cycle::singleStep(instr, Regs::asUser(start));
-        and_then(P := Enters(p), env, watched, last, p', Prog::only_mono(λ x h => eq_subst_r(λ(t: Prog<Unit × Regs>) => Prog::Only(λ y => Enters(p, y.snd), t), no_trap(env, start, x.snd, h.trap).symm, h), watched(env, p'), watches))
+            eq_subst_r(λ (t: Prog<Unit × Regs>) => Prog::Only(λ x => Enters(p, x.snd), t), Follows::unwatched_tree(instr.trapChoice(), instr.run(), env, p'), ran);
+        let last := λ (_: Unit) => Cycle::singleStep(instr, Regs::asUser(start));
+        and_then(P := Enters(p), env, watched, last, p', Prog::only_mono(λ x h => eq_subst_r(λ (t: Prog<Unit × Regs>) => Prog::Only(λ y => Enters(p, y.snd), t), no_trap(env, start, x.snd, h.trap).symm, h), watched(env, p'), watches))
     }
 
     // Whatever a user's registers `p` show of a view, the kernel finds.
@@ -444,7 +444,7 @@ namespace SysCall {
             have neither: (beq(g, Gpr::rcx) = false) ∧ (beq(g, Gpr::r11) = false) := by ground(other);
             h.gpr(g, neither.left, neither.right).trans(w.regs.gpr(g, x, at))
         };
-        Entered(v := v, r := r, ring = h.ring, gpr = gpr, back = h.back.trans(w.regs.rip), vec = eq_subst_r(λ(x: Table<VReg, Bits(512)>) => Vecs::Are(x, v.vec), h.vec, w.regs.vec), kept = h.kept.trans(w.regs.kept))
+        Entered(v := v, r := r, ring = h.ring, gpr = gpr, back = h.back.trans(w.regs.rip), vec = eq_subst_r(λ (x: Table<VReg, Bits(512)>) => Vecs::Are(x, v.vec), h.vec, w.regs.vec), kept = h.kept.trans(w.regs.kept))
     }
 
     // Code whose outcome is known, then code that ends anyhow.
@@ -464,7 +464,7 @@ namespace SysCall {
             own := cx.own,
             λ r s' m' h => {
                 let g := h.snd;
-                eq_subst_r(λ(a: α) => Prog::Runs(cx.own, cx.frames.place(), done, λ e s m => Refused(cx.own, cx.again, cx.env.start, e, s, m), f(a)(cx.env, r.snd), s', m'), g.value, next(r.snd, s', m', g.regs, g.mem, g.clean(Refl())))
+                eq_subst_r(λ (a: α) => Prog::Runs(cx.own, cx.frames.place(), done, λ e s m => Refused(cx.own, cx.again, cx.env.start, e, s, m), f(a)(cx.env, r.snd), s', m'), g.value, next(r.snd, s', m', g.regs, g.mem, g.clean(Refl())))
             },
             λ _ _ _ h => h,
             code(cx.env, p),
@@ -492,18 +492,18 @@ namespace SysCall {
             let q := Regs::asUser(r);
             have user: r = q := regs.user.switches;
             have on: Regs::switches(r).calls() := offers.calls(uses);
-            let done := λ(x: Unit × Regs) (_: Regs) (m: Bytewise) => Asked(I, x.snd, m);
-            let bad := λ(e: Exception) (s: Regs) (m: Bytewise) => Refused(own, I, r, e, s, m);
+            let done := λ (x: Unit × Regs) (_: Regs) (m: Bytewise) => Asked(I, x.snd, m);
+            let bad := λ (e: Exception) (s: Regs) (m: Bytewise) => Refused(own, I, r, e, s, m);
             let w := v with { rip = v.rip + bv(2, 64) };
             let d := Follows::dialect(cx, r);
             have start: Working(cx, v, q) :=
-                eq_subst_r(λ(q: Regs) => Working(cx, v, q), user, Follows::working_at(cx := cx, v, r, Refl(), regs));
+                eq_subst_r(λ (q: Regs) => Working(cx, v, q), user, Follows::working_at(cx := cx, v, r, Refl(), regs));
             have clean: Clean(cx, r, v.mem) := Follows::ends_at(I, r, r, v.mem, v, Refl(), regs, λ _ => Refl(), Refl());
             have last: (p, s: Regs, m: Bytewise) → Working(cx, w, p) → SameBytes(m, v.mem) → Clean(cx, s, m) → Prog::Runs(own, f.place(), done, bad, Cycle::runFetched(q, Some(instr))(cx.env, p), s, m) := λ p s m works same _ => {
                 have at: p = Regs::asUser(p) := works.regs.user.switches;
-                have on': Regs::switches(p).calls() := eq_subst_l(λ(s: Switches) => s.calls(), works.switches, on);
+                have on': Regs::switches(p).calls() := eq_subst_l(λ (s: Switches) => s.calls(), works.switches, on);
                 have sets: Sets(cx.env, Cycle::runFetched(q, Some(instr)), p, Enters(p)) :=
-                    eq_subst_l(λ(p: Regs) => Sets(cx.env, Cycle::runFetched(q, Some(instr)), p, Enters(p)), at, runs_fetched(cx.env, regs.user, r, p, on'));
+                    eq_subst_l(λ (p: Regs) => Sets(cx.env, Cycle::runFetched(q, Some(instr)), p, Enters(p)), at, runs_fetched(cx.env, regs.user, r, p, on'));
                 Prog::only_runs(own := own, place := f.place(), P := λ x => Enters(p, x.snd), done := done, fault := bad, Cycle::runFetched(q, Some(instr))(cx.env, p), s, m, λ x h => Asked(view = v, entered = finds(cx, v, p, x.snd, works, h), mem = same, holds = Refl()), sets)
             };
             // The three steps before it: nothing is due, the mode is 64-bit, and the bytes are fetched.
@@ -511,15 +511,15 @@ namespace SysCall {
             let after := Cycle::runFetched(q);
             have three: (p, s: Regs, m: Bytewise) → Working(cx, v, p) → SameBytes(m, v.mem) → Clean(cx, s, m) → Prog::Runs(own, f.place(), done, bad, fetches.bind(after)(cx.env, p), s, m) :=
                 then_runs(cx := cx, v, fetches, after, Follows::fetched(instr, 2), done := done, Follows::fetch_all(cx, instr, bytes, Decoder::decode(d), encoded(cpu, r.cr4.osxsave && r.xcr0.apx), v, here, [], [], ()), (), last);
-            let fetching := λ(d: Dialect) => Follows::fetchFrom(q, d).bind(after);
+            let fetching := λ (d: Dialect) => Follows::fetchFrom(q, d).bind(after);
             have two: (p, s: Regs, m: Bytewise) → Working(cx, v, p) → SameBytes(m, v.mem) → Clean(cx, s, m) → Prog::Runs(own, f.place(), done, bad, Fetch::dialectOf(q).bind(fetching)(cx.env, p), s, m) :=
                 then_runs(cx := cx, v, Fetch::dialectOf(q), fetching, Act::pure(d), done := done, Follows::dialect_of(cx, r)(v), (), three);
-            let choosing := λ(_: Unit) => Fetch::dialectOf(q).bind(fetching);
+            let choosing := λ (_: Unit) => Fetch::dialectOf(q).bind(fetching);
             have ran: Prog::Runs(own, f.place(), done, bad, Follows::cycleFrom(q)(cx.env, q), r, v.mem) :=
                 then_runs(cx := cx, v, Cycle::beforeFetch(q), choosing, Act::pure(()), done := done, Follows::before_fetch(cx, r)(v), (), two, q, r, v.mem, start, λ _ => Refl(), clean);
             have ran': Prog::Runs(own, f.place(), done, bad, Cycle::cycleWithin(Follows::every)(cx.env, r), r, v.mem) :=
-                eq_subst_l(λ(q: Regs) => Prog::Runs(own, f.place(), done, bad, Follows::cycleFrom(q)(cx.env, q), r, v.mem), user, ran);
-            eq_subst_r(λ(t: Prog<Regs>) => Prog::Runs(own, f.place(), λ r' _ m => Asked(I, r', m), bad, t, r, v.mem), InstrAt::plain_isa(cpu, r, regs.user), Prog::runs_bind(λ(x: Unit × Regs) => Prog::ret(x.snd), Cycle::cycleWithin(Follows::every)(cx.env, r), r, v.mem, ran'))
+                eq_subst_l(λ (q: Regs) => Prog::Runs(own, f.place(), done, bad, Follows::cycleFrom(q)(cx.env, q), r, v.mem), user, ran);
+            eq_subst_r(λ (t: Prog<Regs>) => Prog::Runs(own, f.place(), λ r' _ m => Asked(I, r', m), bad, t, r, v.mem), InstrAt::plain_isa(cpu, r, regs.user), Prog::runs_bind(λ (x: Unit × Regs) => Prog::ret(x.snd), Cycle::cycleWithin(Follows::every)(cx.env, r), r, v.mem, ran'))
         }
     }
 }

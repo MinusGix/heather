@@ -58,7 +58,7 @@ namespace Native {
                 [] => impossible_ft(h),
                 [y, ..ys] => {
                     let b := both_true(_, _, h);
-                    cong_args(λ(x: Byte) (xs: List<Byte>) => [x, ..xs], BitVec::toNat_inj(x, y, same_sound(_, _, b.fst)), ih(ys, b.snd))
+                    cong_args(λ (x: Byte) (xs: List<Byte>) => [x, ..xs], BitVec::toNat_inj(x, y, same_sound(_, _, b.fst)), ih(ys, b.snd))
                 },
             },
         }
@@ -76,9 +76,9 @@ namespace Native {
             [] => impossible_ft(h),
             [xs, ..all] with (ih) => match bool_dec(same_line(bytes)(xs)) {
                 Inl(p) =>
-                    eq_subst_l(λ(b: List<Byte>) => Member(b, [xs, ..all]), same_line_right(bytes)(xs, p), Member::head(all)),
+                    eq_subst_l(λ (b: List<Byte>) => Member(b, [xs, ..all]), same_line_right(bytes)(xs, p), Member::head(all)),
                 Inr(p) =>
-                    Member::tail(xs, all, ih(map_eq(λ(b: Bool) => way(b, true, one_of(bytes, all)), _, _, p).symm.trans(h))),
+                    Member::tail(xs, all, ih(map_eq(λ (b: Bool) => way(b, true, one_of(bytes, all)), _, _, p).symm.trans(h))),
             },
         }
     }
@@ -270,7 +270,7 @@ namespace Native {
                 [y, ..ys] => {
                     let b := both_true(_, _, h);
                     let g := ih(ys, b.snd);
-                    Taken::mk(g.left_, cong_args(λ(x: Byte) (xs: List<Byte>) => [x, ..xs], BitVec::toNat_inj(x, y, same_sound(_, _, b.fst)), g.is_), g.on)
+                    Taken::mk(g.left_, cong_args(λ (x: Byte) (xs: List<Byte>) => [x, ..xs], BitVec::toNat_inj(x, y, same_sound(_, _, b.fst)), g.is_), g.on)
                 },
             },
         }
@@ -308,7 +308,7 @@ namespace Native {
     ): encoded(i) = Some(bytes) {
         match encoded(i) {
             None => impossible_ft(map_eq(has_bytes, _, _, is_).symm.trans(h)),
-            Some(ys) => map_eq(λ(b: List<Byte>) => Some(b), _, _, is_),
+            Some(ys) => map_eq(λ (b: List<Byte>) => Some(b), _, _, is_),
         }
     }
 
@@ -378,10 +378,10 @@ namespace Native {
         (la: Linear) → own.Holds(la, xs ++ ys) → own.Holds(la, xs) × own.Holds(la.add(BitVec::ofNat(xs.length())), ys)
     {
         match xs {
-            [] => λ la h => ((), eq_subst_l(λ(a: Linear) => own.Holds(a, ys), Linear::plus_zero(la), h)),
+            [] => λ la h => ((), eq_subst_l(λ (a: Linear) => own.Holds(a, ys), Linear::plus_zero(la), h)),
             [_, ..xs] with (ih) => λ la h => {
                 let two := ih(_, h.snd);
-                ((h.fst, two.fst), eq_subst_r(λ(a: Linear) => own.Holds(a, ys), Linear::plus_plus(la, 1, xs.length()).trans(map_eq(λ(n: ℕ) => la.add(BitVec::ofNat(n)), _, _, one_more(xs.length()))), two.snd))
+                ((h.fst, two.fst), eq_subst_r(λ (a: Linear) => own.Holds(a, ys), Linear::plus_plus(la, 1, xs.length()).trans(map_eq(λ (n: ℕ) => la.add(BitVec::ofNat(n)), _, _, one_more(xs.length()))), two.snd))
             },
         }
     }

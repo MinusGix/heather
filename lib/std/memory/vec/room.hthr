@@ -140,7 +140,7 @@ theorem still_written<A, m: ℕ, n: ℕ>(
     same: new.look(j) = old.look(j),
     was: old.Written(j),
 ): new.Written(j) {
-    eq_subst_r(λ(place: Option<A>) => place.is_some().IsTrue(), same, was)
+    eq_subst_r(λ (place: Option<A>) => place.is_some().IsTrue(), same, was)
 }
 
 // What is written stays written, and so is what comes to place `i`.
@@ -152,7 +152,7 @@ theorem set_written<A, room: ℕ>(
     if same: j = i {
         have here: Slots::set(old, i, x, low).look(j) = Some(x) := look.trans(Condition::taken(same));
         have sure: Some(x).is_some().IsTrue() := Bool::is_true_of_eq(true, Refl());
-        eq_subst_r(λ(place: Option<A>) => place.is_some().IsTrue(), here, sure)
+        eq_subst_r(λ (place: Option<A>) => place.is_some().IsTrue(), here, sure)
     } else {
         still_written(look.trans(Condition::skipped(same)), was(same))
     }
@@ -218,7 +218,7 @@ theorem RoomVec::has_more<A>(
 ): v.len < more_room(v.room) {
     have fits := v.fits;
     have same: v.len = v.room := BitVec::toNat_inj(_, _, by omega);
-    eq_subst_r(λ(n: u64) => n < more_room(v.room), same, more_is_more(v.room, eq_subst_l(λ(n: u64) => n < 18446744073709551615, same, some)))
+    eq_subst_r(λ (n: u64) => n < more_room(v.room), same, more_is_more(v.room, eq_subst_l(λ (n: u64) => n < 18446744073709551615, same, some)))
 }
 
 theorem at_most({ a, b: u64 }, low: a < b): a <= b { by omega }
@@ -379,7 +379,7 @@ theorem set_there<A>(v: RoomVec<A>, i: u64, x: A, low: i < v.len, j: ℕ):
     } else {
         have not: ¬(j = i.toNat()) := λ same => by omega;
         have none: RoomVec::set(v, i, x, low).items().get(j) = None :=
-            list_nth_past_none(_, _, eq_subst_l(λ(n: ℕ) => n <= j, long.symm, not_below(inside)));
+            list_nth_past_none(_, _, eq_subst_l(λ (n: ℕ) => n <= j, long.symm, not_below(inside)));
         have none_before: v.items().get(j) = None := list_nth_past_none(_, _, by omega);
         none.trans(Condition::skipped(not).trans(none_before).symm)
     }⟩

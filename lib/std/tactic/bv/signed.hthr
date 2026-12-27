@@ -64,11 +64,11 @@ namespace BvDecide {
                 false =>
                     cong_args(int_less, BitVec::toInt_eq_of_sign_false(Succ(k), x, hs), BitVec::toInt_eq_of_sign_false(Succ(k), y, ht)).trans(xor_nothing(leb(Succ(a), b))),
                 true =>
-                    Eq::trans(cong_args(int_less, BitVec::toInt_eq_of_sign_false(Succ(k), x, hs), negative_word(k, y, ht)), map_eq(λ(v: Bool) => v.xor(true), leb(Succ(a), b), true, leb_true(Succ(a), b, lt_of_lt_of_le(a, bv_limit(k), b, BitVec::toNat_lt_half_of_sign_false(k, x, hs), BitVec::half_le_toNat_of_sign_true(k, y, ht))))),
+                    Eq::trans(cong_args(int_less, BitVec::toInt_eq_of_sign_false(Succ(k), x, hs), negative_word(k, y, ht)), map_eq(λ (v: Bool) => v.xor(true), leb(Succ(a), b), true, leb_true(Succ(a), b, lt_of_lt_of_le(a, bv_limit(k), b, BitVec::toNat_lt_half_of_sign_false(k, x, hs), BitVec::half_le_toNat_of_sign_true(k, y, ht))))),
             },
             true => match t {
                 false =>
-                    Eq::trans(cong_args(int_less, negative_word(k, x, hs), BitVec::toInt_eq_of_sign_false(Succ(k), y, ht)), Eq::trans(negative_first(sub(p, Succ(a)), b), map_eq(λ(v: Bool) => v.xor(true), leb(Succ(a), b), false, leb_false(Succ(a), b, nat_lift_le(b, a, le_of_lt(b, a, lt_of_lt_of_le(b, bv_limit(k), a, BitVec::toNat_lt_half_of_sign_false(k, y, ht), BitVec::half_le_toNat_of_sign_true(k, x, hs)))))))),
+                    Eq::trans(cong_args(int_less, negative_word(k, x, hs), BitVec::toInt_eq_of_sign_false(Succ(k), y, ht)), Eq::trans(negative_first(sub(p, Succ(a)), b), map_eq(λ (v: Bool) => v.xor(true), leb(Succ(a), b), false, leb_false(Succ(a), b, nat_lift_le(b, a, le_of_lt(b, a, lt_of_lt_of_le(b, bv_limit(k), a, BitVec::toNat_lt_half_of_sign_false(k, y, ht), BitVec::half_le_toNat_of_sign_true(k, x, hs)))))))),
                 true =>
                     cong_args(int_less, negative_word(k, x, hs), negative_word(k, y, ht)).trans(both_negative(sub(p, Succ(a)), sub(p, Succ(b))).trans(flipped_less(sub(p, Succ(a)), sub(p, Succ(b)), a, b, p, sub_add_cancel(Succ(a), p, BitVec::toNat_lt_pow(x)), sub_add_cancel(Succ(b), p, BitVec::toNat_lt_pow(y)))).trans(xor_nothing(leb(Succ(a), b)))),
             },

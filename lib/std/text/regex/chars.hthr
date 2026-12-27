@@ -44,7 +44,7 @@ namespace Utf8 {
         if x < 0x80 {
             have same: first(x, 0, 0) = x.resize(8) := by bv_decide;
             have a: first(x, 0, 0).toNat() = 0 + x.toNat() := by omega;
-            cong_fn(λ(a: ℕ) => [a], a)
+            cong_fn(λ (a: ℕ) => [a], a)
         } else {
             false_elim(by omega)
         }
@@ -62,7 +62,7 @@ namespace Utf8 {
             have same: first(x, 6, 0xc0) = 0xc0 + (x >> 6).resize(8) := by bv_decide;
             have a: first(x, 6, 0xc0).toNat() = 0xc0 + x.toNat() / 64 := by omega;
             have b: later(x, 0).toNat() = 128 + x.toNat() % 64 := by omega;
-            cong_args(λ(a, b: ℕ) => [a, b], a, b)
+            cong_args(λ (a, b: ℕ) => [a, b], a, b)
         } else {
             false_elim(by omega)
         }
@@ -84,7 +84,7 @@ namespace Utf8 {
             have a: first(x, 12, 0xe0).toNat() = 0xe0 + x.toNat() / 64 / 64 := by omega;
             have b: later(x, 6).toNat() = 128 + x.toNat() / 64 % 64 := by omega;
             have c: later(x, 0).toNat() = 128 + x.toNat() % 64 := by omega;
-            cong_args(λ(a: ℕ, bc: List<ℕ>) => [a, ..bc], a, cong_args(λ(b, c: ℕ) => [b, c], b, c))
+            cong_args(λ (a: ℕ, bc: List<ℕ>) => [a, ..bc], a, cong_args(λ (b, c: ℕ) => [b, c], b, c))
         } else {
             false_elim(by omega)
         }
@@ -110,7 +110,7 @@ namespace Utf8 {
             have b: later(x, 12).toNat() = 128 + x.toNat() / 64 / 64 % 64 := by omega;
             have c: later(x, 6).toNat() = 128 + x.toNat() / 64 % 64 := by omega;
             have d: later(x, 0).toNat() = 128 + x.toNat() % 64 := by omega;
-            cong_args(λ(ab, cd: List<ℕ>) => ab ++ cd, cong_args(λ(a, b: ℕ) => [a, b], a, b), cong_args(λ(c, d: ℕ) => [c, d], c, d))
+            cong_args(λ (ab, cd: List<ℕ>) => ab ++ cd, cong_args(λ (a, b: ℕ) => [a, b], a, b), cong_args(λ (c, d: ℕ) => [c, d], c, d))
         }
     }
 }
@@ -132,7 +132,7 @@ namespace Regex {
             0 => Range(mark + lo, mark + hi),
             n + 1 => {
                 let block :=
-                    λ(from, to, first, last: ℕ) => written_range(n, mark, from, to).seq(Range(128 + first, 128 + last));
+                    λ (from, to, first, last: ℕ) => written_range(n, mark, from, to).seq(Range(128 + first, 128 + last));
                 if lo / 64 = hi / 64 {
                     block(lo / 64, lo / 64, lo % 64, hi % 64)
                 } else {
@@ -187,7 +187,7 @@ namespace Regex {
                     have begins := block_iff(ih(lo / 64, lo / 64, le_refl(_)), lo % 64, 63, by omega, w);
                     have ends := block_iff(ih(hi / 64, hi / 64, le_refl(_)), 0, hi % 64, by omega, w);
                     have three :=
-                        λ(a, b, c: Regex) => Iff::trans(alt_same(a, b.alt(c), w), iff_or_congr(Iff::refl, alt_same(b, c, w)));
+                        λ (a, b, c: Regex) => Iff::trans(alt_same(a, b.alt(c), w), iff_or_congr(Iff::refl, alt_same(b, c, w)));
                     three(_, _, _).trans(⟨
                         λ h => match h {
                             Inl(h) => {

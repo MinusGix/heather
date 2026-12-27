@@ -64,8 +64,8 @@ theorem Loop::watched_rule<S, R, M>(
     s: S, seen: M,
     start: I(s, seen),
 ): Q(l.watched(watch).run((s, seen)).fst, l.watched(watch).run((s, seen)).snd) {
-    let before := λ(p: S × M) => I(p.fst, p.snd);
-    let after := λ(p: R × M) => Q(p.fst, p.snd);
+    let before := λ (p: S × M) => I(p.fst, p.snd);
+    let after := λ (p: R × M) => Q(p.fst, p.snd);
     Loop::rule(
         l.watched(watch),
         before,
@@ -269,7 +269,7 @@ theorem Loop::count_work_le<S, K: OrderedRing>(
     s: S,
     start: I(0, s),
 ): l.work(price, (0, s)) <= ∑ i < n, f(i) {
-    let left := λ(p: ℕ × S) => (∑ i < n, f(i)) - ∑ i < p.fst, f(i);
+    let left := λ (p: ℕ × S) => (∑ i < n, f(i)) - ∑ i < p.fst, f(i);
     let bound := @Loop::work_le(
         ℕ × S,
         S,

@@ -8,7 +8,7 @@ fn Sorted<A>(xs: List<A>, r: A → A → Sort) → Sort { Chain(xs, r) }
 theorem sorted_tail<A>(r: A → A → Sort, x: A, t: List<A>, h: Sorted([x, ..t], r)): Sorted(t, r) { h.snd }
 
 theorem rel_of_eq<A>(r: A → A → Sort, d: Relation::Preorder<A>(r), a, b: A, e: b = a): r(a, b) {
-    J(λ(x: A, p: a = x) => r(a, x), d.rel_refl(a), e.symm)
+    J(λ (x: A, p: a = x) => r(a, x), d.rel_refl(a), e.symm)
 }
 
 theorem sorted_below<A>(
@@ -352,7 +352,7 @@ fn Lex<A>(r: A → A → Sort, xs, ys: List<A>) → Sort {
 theorem lex_refl<A>(r: A → A → Sort, d: Relation::Preorder<A>(r), xs: List<A>): Lex(r, xs, xs) {
     match xs {
         [] => Triv,
-        [x, ..t] with (ih) => (d.rel_refl(x), λ(e: r(x, x)) => ih),
+        [x, ..t] with (ih) => (d.rel_refl(x), λ (e: r(x, x)) => ih),
     }
 }
 
@@ -368,7 +368,7 @@ theorem lex_trans<A>(
             [y, ..u] => match zs {
                 [] => λ p q => q,
                 [z, ..v] =>
-                    λ p q => (d.rel_trans(x, y, z, p.fst, q.fst), λ(zx: r(z, x)) => ih(u, v, p.snd(d.rel_trans(y, z, x, q.fst, zx)), q.snd(d.rel_trans(z, x, y, zx, p.fst)))),
+                    λ p q => (d.rel_trans(x, y, z, p.fst, q.fst), λ (zx: r(z, x)) => ih(u, v, p.snd(d.rel_trans(y, z, x, q.fst, zx)), q.snd(d.rel_trans(z, x, y, zx, p.fst)))),
             },
         },
     }
@@ -396,14 +396,14 @@ fn lex_dec<A>(r: A → A → Sort, d: Decidable<A>(r), xs, ys: List<A>) → Lex(
     match xs generalizing (ys) {
         [] => Inl(Triv),
         [x, ..t] with (ih) => match ys {
-            [] => Inr(λ(p: Empty) => p),
+            [] => Inr(λ (p: Empty) => p),
             [y, ..u] => match d(x, y).dec {
-                Inr(n) => Inr(λ(p: Lex(r, [x, ..t], [y, ..u])) => n(p.fst)),
+                Inr(n) => Inr(λ (p: Lex(r, [x, ..t], [y, ..u])) => n(p.fst)),
                 Inl(xy) => match d(y, x).dec {
-                    Inr(n) => Inl((xy, λ(yx: r(y, x)) => false_elim<Lex(r, t, u)>(n(yx)))),
+                    Inr(n) => Inl((xy, λ (yx: r(y, x)) => false_elim<Lex(r, t, u)>(n(yx)))),
                     Inl(yx) => match ih(u) {
-                        Inl(g) => Inl((xy, λ(e: r(y, x)) => g)),
-                        Inr(n) => Inr(λ(p: Lex(r, [x, ..t], [y, ..u])) => n(p.snd(yx))),
+                        Inl(g) => Inl((xy, λ (e: r(y, x)) => g)),
+                        Inr(n) => Inr(λ (p: Lex(r, [x, ..t], [y, ..u])) => n(p.snd(yx))),
                     },
                 },
             },
@@ -421,12 +421,12 @@ theorem lex_total<A>(
         [x, ..t] with (ih) => match ys {
             [] => Inr(Triv),
             [y, ..u] => match d(x, y).dec {
-                Inr(n) => Inr((rel_of_not(r, tot, x, y, n), λ(e: r(x, y)) => false_elim<Lex(r, u, t)>(n(e)))),
+                Inr(n) => Inr((rel_of_not(r, tot, x, y, n), λ (e: r(x, y)) => false_elim<Lex(r, u, t)>(n(e)))),
                 Inl(xy) => match d(y, x).dec {
-                    Inr(n) => Inl((xy, λ(e: r(y, x)) => false_elim<Lex(r, t, u)>(n(e)))),
+                    Inr(n) => Inl((xy, λ (e: r(y, x)) => false_elim<Lex(r, t, u)>(n(e)))),
                     Inl(yx) => match ih(u) {
-                        Inl(p) => Inl((xy, λ(e: r(y, x)) => p)),
-                        Inr(q) => Inr((yx, λ(e: r(x, y)) => q)),
+                        Inl(p) => Inl((xy, λ (e: r(y, x)) => p)),
+                        Inr(q) => Inr((yx, λ (e: r(x, y)) => q)),
                     },
                 },
             },

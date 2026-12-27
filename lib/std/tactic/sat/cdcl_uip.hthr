@@ -24,7 +24,7 @@ fn cd_prefer(xs: List<ℕ>, levels: NatMap<ℕ>) → List<ℕ> {
         [] => [],
         [l, ..t] => {
             let x := cd_highest(t, levels, l);
-            [x, ..xs.filter(λ(a: ℕ) => neg(same(a, x)))]
+            [x, ..xs.filter(λ (a: ℕ) => neg(same(a, x)))]
         },
     }
 }
@@ -37,7 +37,9 @@ fn cd_order(c: List<ℕ>, levels: NatMap<ℕ>) → List<ℕ> {
     }
 }
 
-fn cd_width(c: List<ℕ>, levels: NatMap<ℕ>, level: ℕ) → ℕ { c.filter(λ(l: ℕ) => same(cd_level(levels, l), level)).len() }
+fn cd_width(c: List<ℕ>, levels: NatMap<ℕ>, level: ℕ) → ℕ {
+    c.filter(λ (l: ℕ) => same(cd_level(levels, l), level)).len()
+}
 
 fn resolve_cut(q: CDCut, point: CDPoint, w: CDWatch) → Option<CDCut> {
     let pivot := cd_flip(point.lit);
@@ -48,8 +50,8 @@ fn resolve_cut(q: CDCut, point: CDPoint, w: CDWatch) → Option<CDCut> {
             Some(r) => match member(r.lits, point.lit) {
                 false => None,
                 true => {
-                    let left := q.lits.filter(λ(l: ℕ) => neg(same(l, pivot)));
-                    let right := r.lits.filter(λ(l: ℕ) => neg(same(l, point.lit)));
+                    let left := q.lits.filter(λ (l: ℕ) => neg(same(l, pivot)));
+                    let right := r.lits.filter(λ (l: ℕ) => neg(same(l, point.lit)));
                     Some(CDCut::mk(cd_unique(tactic_append(left, right), vacant<Bool>), [point.reason, ..q.hints]))
                 },
             },

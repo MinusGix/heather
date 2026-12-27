@@ -109,7 +109,7 @@ fn cc_join<R>(s: IncrementalCC<R>, a, b: ℕ, reason: R) → IncrementalCC<R> {
     let v := s.forest.current;
     let g := v.forest.union(a, b);
     let tree := UfBridge(buf_proof(v, a), UfEdge::mk(a, b, reason), buf_proof(v, b));
-    let trees := v.trees.update(g.find(a), λ(old: ProofTree<R>) => tree);
+    let trees := v.trees.update(g.find(a), λ (old: ProofTree<R>) => tree);
     cc_after_union(s, a, b, BacktrackUnionFind::mk(UfImage::mk(g, trees), s.forest.saved))
 }
 
@@ -214,7 +214,7 @@ fn cc_close<R>(s: IncrementalCC<R>, derive: CCCong → R) → IncrementalCC<R> {
 theorem cc_restore_atom<R>(s: IncrementalCC<R>): cc_rollback(cc_push_atom(cc_checkpoint(s)).fst) = s {
     match s {
         IncrementalCC::mk(f, t, saved) =>
-            cong(λ(g: BacktrackUnionFind<R>) => IncrementalCC::mk(g, t, saved), buf_rollback(buf_push(buf_checkpoint(f))), f, buf_restore_push(f)),
+            cong(λ (g: BacktrackUnionFind<R>) => IncrementalCC::mk(g, t, saved), buf_rollback(buf_push(buf_checkpoint(f))), f, buf_restore_push(f)),
     }
 }
 
@@ -232,7 +232,7 @@ theorem cc_atom_undo<R>(s: IncrementalCC<R>): CCUndo(s, cc_push_atom(s).fst) { R
 theorem cc_checkpoint_rollback<R>(s: IncrementalCC<R>): cc_rollback(cc_checkpoint(s)) = s {
     match s {
         IncrementalCC::mk(f, t, saved) =>
-            cong(λ(g: BacktrackUnionFind<R>) => IncrementalCC::mk(g, t, saved), buf_rollback(buf_checkpoint(f)), f, buf_restore(f)),
+            cong(λ (g: BacktrackUnionFind<R>) => IncrementalCC::mk(g, t, saved), buf_rollback(buf_checkpoint(f)), f, buf_restore(f)),
     }
 }
 
@@ -243,5 +243,5 @@ fn cc_restack<R>(s: IncrementalCC<R>, h: List<UfImage<R>> × List<CCTables>) →
 theorem cc_restack_self<R>(s: IncrementalCC<R>): cc_restack(s, cc_history(s)) = s { Refl() }
 
 theorem cc_undo_restore<R>(s, t: IncrementalCC<R>, p: CCUndo(cc_checkpoint(s), t)): cc_rollback(t) = s {
-    cong(cc_rollback<R>, t, cc_restack(t, cc_history(t)), cc_restack_self(t)).trans(cong(λ(h: List<UfImage<R>> × List<CCTables>) => cc_rollback(cc_restack(t, h)), cc_history(t), cc_history(cc_checkpoint(s)), p).trans(cc_checkpoint_rollback(s)))
+    cong(cc_rollback<R>, t, cc_restack(t, cc_history(t)), cc_restack_self(t)).trans(cong(λ (h: List<UfImage<R>> × List<CCTables>) => cc_rollback(cc_restack(t, h)), cc_history(t), cc_history(cc_checkpoint(s)), p).trans(cc_checkpoint_rollback(s)))
 }

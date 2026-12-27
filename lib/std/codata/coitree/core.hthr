@@ -27,12 +27,12 @@ fn CoTree::obs<R>(E: Events, t: CoTree<R>(E)) → Obs<t.State, R>(E) { t.clock.o
 fn CoTree::resume<R>(E: Events, t: CoTree<R>(E), s: t.State) → CoTree<R>(E) { CoTree::mk(t.State, s, t.clock.next) }
 
 fn CoTree::unfold<S, R>(E: Events, f: S → Obs<S, R>(E), s: S) → CoTree<R>(E) {
-    CoTree::mk(S, s, corec CoITree Triv { observe => λ(_: Unit) => f, next => λ(u: Unit) => u })
+    CoTree::mk(S, s, corec CoITree Triv { observe => λ (_: Unit) => f, next => λ (u: Unit) => u })
 }
 
-fn CRet<R>(E: Events, r: R) → CoTree<R>(E) { CoTree::unfold(E, λ(x: R) => ORet(x), r) }
+fn CRet<R>(E: Events, r: R) → CoTree<R>(E) { CoTree::unfold(E, λ (x: R) => ORet(x), r) }
 
-fn CoTree::spin<R>(E: Events) → CoTree<R>(E) { CoTree::unfold(E, λ(u: Unit) => OTau(u), Triv) }
+fn CoTree::spin<R>(E: Events) → CoTree<R>(E) { CoTree::unfold(E, λ (u: Unit) => OTau(u), Triv) }
 
 theorem CoTree::obs_spin<R>(E: Events): CoTree::obs(E, CoTree::spin<R>(E)) = OTau(Triv) { Refl() }
 
@@ -141,7 +141,7 @@ fn CoTree::map<A, B>(E: Events, t: CoTree<A>(E), f: A → B) → CoTree<B>(E) { 
 fn CoTree::translate<R>(E: Events, F: Events, m: EventMap(E, F), t: CoTree<R>(E)) → CoTree<R>(F) {
     CoTree::unfold(
         F,
-        λ(p: CoPosition<t.State, R>(E)) => match CoPosition::step(E, p) {
+        λ (p: CoPosition<t.State, R>(E)) => match CoPosition::step(E, p) {
             ORet(r) => ORet(r),
             OTau(s) => OTau(s),
             OVis(c, k) => OVis(m.cmd(c), λ b => k(m.back(c, b))),
@@ -173,7 +173,7 @@ fn CoTree::iter_cursor<A, B>(
     body: A → CoTree<ITreeStep<A, B>>(E),
     p: IterState<A, B>(E, body),
 ) → CoTree<B>(E) {
-    CoTree::unfold(E, λ(q: IterState<A, B>(E, body)) => CoTree::iter_obs(E, body, Continuation::step(E, body, q)), p)
+    CoTree::unfold(E, λ (q: IterState<A, B>(E, body)) => CoTree::iter_obs(E, body, Continuation::step(E, body, q)), p)
 }
 
 fn CoTree::iter<A, B>(E: Events, body: A → CoTree<ITreeStep<A, B>>(E), a: A) → CoTree<B>(E) {
@@ -601,7 +601,7 @@ struct ObsSeed<S, R>(E: Events) {
 }
 
 fn Obs::clock<S, R>(E: Events, seed: ObsSeed<S, R>(E)) → CoITree(S, R, E) {
-    corec CoITree seed { observe => λ(p: ObsSeed<S, R>(E)) => p.now, next => λ(p: ObsSeed<S, R>(E)) => ObsSeed::mk(p.later.observe, p.later.next) }
+    corec CoITree seed { observe => λ (p: ObsSeed<S, R>(E)) => p.now, next => λ (p: ObsSeed<S, R>(E)) => ObsSeed::mk(p.later.observe, p.later.next) }
 }
 
 fn Obs::tree<S, R>(E: Events, o: Obs<S, R>(E), root: S, next: CoITree(S, R, E)) → CoTree<R>(E) {

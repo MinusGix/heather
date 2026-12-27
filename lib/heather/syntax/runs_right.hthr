@@ -330,7 +330,7 @@ namespace Automaton {
         short_too: count.toNat() < n.toNat() + 1,
     ): {
         let go :=
-            λ(now: (out: Buffer(u64, n.toNat() + 1), from: u64, count: u64, state: u8, at: u64)) => Loop::run(run::loop(text, n, first_from, first_count, old, fits), now);
+            λ (now: (out: Buffer(u64, n.toNat() + 1), from: u64, count: u64, state: u8, at: u64)) => Loop::run(run::loop(text, n, first_from, first_count, old, fits), now);
         let next := run_step(state, byte);
         go((out, from, count, state, at)) = if next = 0 { (out, from, count, state, at) } else { go((Buffer::set(n.toNat() + 1, out, count.toNat(), from << 8 | run_last_table[state].resize(64), short_too), Bool::select(next <= 66, at, from), count + Bool::select(next <= 66, 1, 0), next, at + 1)) }
     } {
@@ -558,7 +558,7 @@ namespace Automaton {
                 have over := here.over(fits);
                 rw(run::loop_eq(text, n, first_from, first_count, old, fits, out, from, count, state, at));
                 if more: _ {
-                    have same: at.toNat() = n.toNat() := cong(λ(w: u64) => w.toNat(), _, _, over);
+                    have same: at.toNat() = n.toNat() := cong(λ (w: u64) => w.toNat(), _, _, over);
                     have never: Empty := by omega;
                     false_elim(never)
                 } else {
@@ -623,7 +623,7 @@ namespace Automaton {
                             have fewer: count + 1 <= at := by omega;
                             have low_from: from.toNat() < 2 ^ 56 := by omega;
                             have its_kind: kind_at(run_last_table[state].toNat()) = kind_at(last_table[base(state)].toNat()) :=
-                                cong(λ(r: u8) => kind_at(r.toNat()), _, _, same_rule);
+                                cong(λ (r: u8) => kind_at(r.toNat()), _, _, same_rule);
                             Ends_at::with_one(cut, nothing_opens(last_table[base(state)], no_format), length_before, λ done => one_entry(out, count, from, at, run_last_table[state], done, short_too, low_from, its_kind, length_before, by omega), ih(d, [], _, at, count + 1, run_step(state, byte), at + 1, here, later, length, few_now, now, fewer))
                         },
                     }
@@ -697,7 +697,7 @@ namespace Automaton {
         match chars {
             [] => {
                 have over := left.over(fits);
-                have same: from.toNat() = n.toNat() := cong(λ(w: u64) => w.toNat(), _, _, over);
+                have same: from.toNat() = n.toNat() := cong(λ (w: u64) => w.toNat(), _, _, over);
                 have never: Empty := by omega;
                 false_elim(never)
             },

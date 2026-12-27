@@ -56,7 +56,7 @@ struct BacktrackUnionFind<R> {
 }
 
 fn buf_new<R>(n: ℕ) → BacktrackUnionFind<R> {
-    BacktrackUnionFind::mk(UfImage::mk(UnionFind::new(n), count_from(0, n).map(λ(x: ℕ) => UfLeaf<R>(x))), [])
+    BacktrackUnionFind::mk(UfImage::mk(UnionFind::new(n), count_from(0, n).map(λ (x: ℕ) => UfLeaf<R>(x))), [])
 }
 
 // One more element, which is alone. Its number is the size from before.
@@ -81,7 +81,7 @@ fn buf_explain<R>(u: BacktrackUnionFind<R>, a, b: ℕ) → Option<List<UfStep<R>
 fn UfImage::join<R>(v: UfImage<R>, a, b: ℕ, reason: R) → UfImage<R> {
     let g := v.forest.union(a, b);
     let tree := UfBridge(buf_proof(v, a), UfEdge::mk(a, b, reason), buf_proof(v, b));
-    UfImage::mk(g, v.trees.update(g.find(a), λ(old: ProofTree<R>) => tree))
+    UfImage::mk(g, v.trees.update(g.find(a), λ (old: ProofTree<R>) => tree))
 }
 
 fn buf_union<R>(u: BacktrackUnionFind<R>, a, b: ℕ, reason: R) → BacktrackUnionFind<R> {

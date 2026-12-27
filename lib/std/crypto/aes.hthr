@@ -62,7 +62,7 @@ namespace Aes {
     fn State::at(s: State, r, c: ℕ) → u8 { s.word(c).byte(r) }
 
     fn State::of(byte: (r, c: ℕ) → u8) → State {
-        let column := λ(c: ℕ) => Word::mk(byte(0, c), byte(1, c), byte(2, c), byte(3, c));
+        let column := λ (c: ℕ) => Word::mk(byte(0, c), byte(1, c), byte(2, c), byte(3, c));
         State::mk(column(0), column(1), column(2), column(3))
     }
 
@@ -111,7 +111,7 @@ namespace Aes {
 
     // 5.1.1. (5.3) says what bit `i` of the result is.
     fn affine(b: u8) → u8 {
-        let bit := λ(i: ℕ) => b.bit_at(i % 8);
+        let bit := λ (i: ℕ) => b.bit_at(i % 8);
         BitVec::tabulate(8, λ i => bit(i).xor(bit(i + 4).xor(bit(i + 5).xor(bit(i + 6).xor(bit(i + 7)))))) ⊕ 0b01100011
     }
 
@@ -191,7 +191,7 @@ namespace Aes {
 
     // 5.3.2. The standard has only the table. This is `affine` turned round.
     fn inv_affine(b: u8) → u8 {
-        let bit := λ(i: ℕ) => (b ⊕ 0b01100011).bit_at(i % 8);
+        let bit := λ (i: ℕ) => (b ⊕ 0b01100011).bit_at(i % 8);
         BitVec::tabulate(8, λ i => bit(i + 2).xor(bit(i + 5).xor(bit(i + 7))))
     }
 
@@ -360,7 +360,7 @@ namespace Aes {
     // What holds for each of the 256 bytes holds for all.
     theorem each_byte(
         { f, g: u8 → u8 },
-        same: agree((BitVec::finite: Fintype<u8>), DataDecEq::mk(λ(x, y: u8) => x.eq_bit(y), BitVec::eq_of_eq_bit(8), BitVec::ne_of_eq_bit(8)), f, g),
+        same: agree((BitVec::finite: Fintype<u8>), DataDecEq::mk(λ (x, y: u8) => x.eq_bit(y), BitVec::eq_of_eq_bit(8), BitVec::ne_of_eq_bit(8)), f, g),
     ): ∀ b: u8, f(b) = g(b) {
         agree_sound(_, _, f, g, same)
     }
@@ -415,7 +415,7 @@ namespace Aes {
 
     // (4.10)
     theorem inverse_works(b: u8, some: b.eq_bit(0) = false): times(b, inverse(b)) = 1 {
-        times_inverse(b).trans(cong_fn(λ(z: Bool) => if z { (0: u8) } else { 1 }, some))
+        times_inverse(b).trans(cong_fn(λ (z: Bool) => if z { (0: u8) } else { 1 }, some))
     }
 
     // The inverse is the only byte that does this.
@@ -491,7 +491,7 @@ namespace Aes {
     theorem matrix_matrix(a, b, c: Word): matrix(a, matrix(b, c)) = matrix(matrix(a, b), c) {
         // Each byte is the first one for an `a` that is turned.
         let row :=
-            λ(x0, x1, x2, x3: u8) => @regroup(u8, field, x0, x1, x2, x3, b.a0, b.a1, b.a2, b.a3, c.a0, c.a1, c.a2, c.a3);
+            λ (x0, x1, x2, x3: u8) => @regroup(u8, field, x0, x1, x2, x3, b.a0, b.a1, b.a2, b.a3, c.a0, c.a1, c.a2, c.a3);
         Word::ext(row(a.a0, a.a1, a.a2, a.a3), row(a.a1, a.a2, a.a3, a.a0), row(a.a2, a.a3, a.a0, a.a1), row(a.a3, a.a0, a.a1, a.a2))
     }
 
@@ -598,7 +598,7 @@ namespace Aes {
 
     theorem matrix_add(a, b, c: Word): matrix(a, b.add(c)) = matrix(a, b).add(matrix(a, c)) {
         let row :=
-            λ(x0, x1, x2, x3: u8) => @distribute(u8, field, x0, x3, x2, x1, b.a0, b.a1, b.a2, b.a3, c.a0, c.a1, c.a2, c.a3);
+            λ (x0, x1, x2, x3: u8) => @distribute(u8, field, x0, x3, x2, x1, b.a0, b.a1, b.a2, b.a3, c.a0, c.a1, c.a2, c.a3);
         Word::ext(row(a.a0, a.a1, a.a2, a.a3), row(a.a1, a.a2, a.a3, a.a0), row(a.a2, a.a3, a.a0, a.a1), row(a.a3, a.a0, a.a1, a.a2))
     }
 
@@ -735,7 +735,7 @@ namespace Aes {
                 let i := j + nk;
                 let before := w[i - 1];
                 // A round, given the two words that come from the S-box.
-                let next := λ(turned, plain: Word) => {
+                let next := λ (turned, plain: Word) => {
                     let mut w := w;
                     let mut temp := before;
                     if i % nk == 0 {
@@ -805,7 +805,7 @@ namespace Aes {
         let start := add_round_key(input, round_key(w, 0, by omega));
         have rounds: table_cipher::loop(w).run((0, start)) = cipher::loop(w).run((0, start)) :=
             Loop::count_same(table_cipher::loop(w), cipher::loop(w), Refl(), Refl(), λ i s h => table_round_is(s, _), start);
-        let last := λ(s: State) => add_round_key(shift_rows(s), round_key(w, nr, by omega));
+        let last := λ (s: State) => add_round_key(shift_rows(s), round_key(w, nr, by omega));
         cong_fn(λ s => last(s.map(table_word)), rounds).trans(cong_fn(last, table_bytes_is(_)))
     }
 

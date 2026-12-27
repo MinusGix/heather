@@ -437,7 +437,7 @@ theorem map_cong_mem<A, B>(xs: List<A>, f, g: A → B, same: ∀ x ∈ xs, f(x) 
     match xs {
         [] => Refl(),
         [x, .._] with (ih) =>
-            cong_args(λ(y: B, ys: List<B>) => [y, ..ys], same(x, Inl(Refl())), ih(λ y m => same(y, Inr(m)))),
+            cong_args(λ (y: B, ys: List<B>) => [y, ..ys], same(x, Inl(Refl())), ih(λ y m => same(y, Inr(m)))),
     }
 }
 
@@ -731,7 +731,7 @@ namespace Pattern {
         match xs {
             [] => Refl(),
             [x, .._] with (ih) =>
-                cong_args(λ(a, b: Bool) => a || b, each(x, Inl(Refl())), ih(λ y m => each(y, Inr(m)))),
+                cong_args(λ (a, b: Bool) => a || b, each(x, Inl(Refl())), ih(λ y m => each(y, Inr(m)))),
         }
     }
 

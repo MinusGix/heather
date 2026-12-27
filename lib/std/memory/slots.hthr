@@ -75,7 +75,7 @@ theorem Slots::written_below<A, n: ℕ>(s: Slots<A, n>, i: ℕ, h: s.Written(i))
 // A slot is written if one can say what is in it.
 theorem Slots::written_of<A, n: ℕ>(s: Slots<A, n>, i: ℕ, x: A, is: s.look(i) = Some(x)): s.Written(i) {
     have sure: Some(x).is_some().IsTrue() := Bool::is_true_of_eq(true, Refl());
-    eq_subst_r(λ(o: Option<A>) => o.is_some().IsTrue(), is, sure)
+    eq_subst_r(λ (o: Option<A>) => o.is_some().IsTrue(), is, sure)
 }
 
 theorem Slots::written_set<A, n: ℕ>(s: Slots<A, n>, i: ℕ, x: A, h: i < n): Slots::set(s, i, x, h).Written(i) {

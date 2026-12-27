@@ -60,7 +60,7 @@ namespace Prog {
                 translate(la, acc) =>
                     ((acc = Access(kind = acc.kind, privilege = Privilege::user, width = Size32Up::b64)) × own.Permits(acc.kind, la)) × rec(Translation::ok(place(la))) × (c: PageFaultCause) → rec(Translation::pageFault(c)),
                 load(loc) =>
-                    Sigma(λ(las: List<Linear>) => ((loc = List::map(place, las)) × Each(λ la => own.Readable(la) × see.sure(la), las)) × rec(Bits::ofBytes(8 * loc.length(), List::map(see.mem, las)))),
+                    Sigma(λ (las: List<Linear>) => ((loc = List::map(place, las)) × Each(λ la => own.Readable(la) × see.sure(la), las)) × rec(Bits::ofBytes(8 * loc.length(), List::map(see.mem, las)))),
                 _ => Empty,
             },
         }
@@ -142,7 +142,7 @@ namespace Prog {
                     let las := h.fst;
                     have same: List::map(see.mem, las) = List::map(see'.mem, las) :=
                         each_same(see.mem, see'.mem, las, each_mono(λ la k => more(la, k.snd).snd, _, h.snd.fst.snd));
-                    (las, ((h.snd.fst.fst, each_mono(λ la k => (k.fst, more(la, k.snd).fst), _, h.snd.fst.snd)), eq_subst_r(λ(bs: List<Byte>) => Looks(own, place, see', fault, done, k(Bits::ofBytes(8 * loc.length(), bs))), same, rec(_, h.snd.snd))))
+                    (las, ((h.snd.fst.fst, each_mono(λ la k => (k.fst, more(la, k.snd).fst), _, h.snd.fst.snd)), eq_subst_r(λ (bs: List<Byte>) => Looks(own, place, see', fault, done, k(Bits::ofBytes(8 * loc.length(), bs))), same, rec(_, h.snd.snd))))
                 },
                 _ => h,
             },
@@ -379,7 +379,7 @@ namespace Prog {
         { own: Rights }, { place: Placement }, { see: Seen }, { fault: Exception → Sort }, d: Choice, xs: List<α>,
     ): Looks(own, place, see, fault, λ ys => SameMembers(ys, xs), shuffle(d, xs)) {
         have mixed: Looks(own, place, see, fault, λ ys => SameMembers(ys, xs), permute(xs)) :=
-            looks_reorder(own := own, place := place, see := see, fault := fault, λ(later: α, earlier: α) => true, xs);
+            looks_reorder(own := own, place := place, see := see, fault := fault, λ (later: α, earlier: α) => true, xs);
         have pick: (b: Bool) → Looks(own, place, see, fault, λ ys => SameMembers(ys, xs), if b { permute(xs) } else { pure(xs) }) := λ b => match b {
             true => mixed,
             false => λ x => ⟨λ h => h, λ h => h⟩,

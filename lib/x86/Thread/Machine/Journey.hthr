@@ -96,7 +96,7 @@ namespace Undisturbed {
         back: Back(_, isa, cfg, own, run, calm, I, until),
     ): Where(_, isa, cfg, own, run, calm, I, K, A, x + 1) {
         match soon_or_later(x, until, later) {
-            Inl(soon) => Where::between(eq_subst_l(λ(x: ℕ) => Back(_, isa, cfg, own, run, calm, I, x), soon, back)),
+            Inl(soon) => Where::between(eq_subst_l(λ (x: ℕ) => Back(_, isa, cfg, own, run, calm, I, x), soon, back)),
             Inr(later) => Where::gone(until, later, λ w from before => none(w, past(from), before), back),
         }
     }
@@ -107,7 +107,7 @@ namespace Undisturbed {
         none: calm.runs(x) = None,
         runs: calm.runs(x) = Some(k),
     ): B {
-        impossible_ft(same_image(λ(o: Option<Home(n)>) => o.isSome(), none).symm.trans(same_image(λ(o: Option<Home(n)>) => o.isSome(), runs)))
+        impossible_ft(same_image(λ (o: Option<Home(n)>) => o.isSome(), none).symm.trans(same_image(λ (o: Option<Home(n)>) => o.isSome(), runs)))
     }
 
     theorem travels_one(
@@ -165,7 +165,7 @@ namespace Undisturbed {
         h: Place(_, isa, cfg, own, run, calm, I, K, A, t, x),
     ): Place(_, isa, cfg, own, run, calm, I, K, A, t, u) ∨ Gets(_, isa, cfg, own, run, calm, K, A, t) {
         match d {
-            0 => Inl(eq_subst_r(λ(x: ℕ) => Place(_, isa, cfg, own, run, calm, I, K, A, t, x), no_later(at), h)),
+            0 => Inl(eq_subst_r(λ (x: ℕ) => Place(_, isa, cfg, own, run, calm, I, K, A, t, x), no_later(at), h)),
             d + 1 => match travels_one(calm, I, K, A, leads, t, x, h) {
                 Inl(h) => travels(calm, I, K, A, leads, t, d, x + 1, u, one_later(x, d).trans(at), h),
                 Inr(done) => Inr(done),

@@ -80,7 +80,7 @@ fn sets_check(n: ℕ, v: ℕ → Bool, fs: List<SetClaim>, g: SetClaim) → Bool
 }
 
 theorem sets_mp(a, b: Bool, h: a = true, step: either(neg(a), b)): b = true {
-    cong(λ(z: Bool) => either(neg(z), b), a, true, h).symm.trans(step)
+    cong(λ (z: Bool) => either(neg(z), b), a, true, h).symm.trans(step)
 }
 
 theorem sets_prove(
@@ -94,8 +94,8 @@ theorem sets_prove(
 theorem sets_unsigned(e: BExpr, v: ℕ → Bool, b: Bool): eval(sets_signed(e, b), v) → eval(e, v) = b {
     let a := eval(e, v);
     match b {
-        true => λ(h: a = true) => h,
-        false => λ(h: neg(a)) => equal_sound(false, a, h),
+        true => λ (h: a = true) => h,
+        false => λ (h: neg(a)) => equal_sound(false, a, h),
     }
 }
 
@@ -334,7 +334,7 @@ fn sets(s: SnapInfo, h: SetHeads) → SetResult {
 theorem sets_apart(a, b: Bool, ha: a = true, hd: either(neg(a), neg(b))): b = false {
     let v := bool_env([a, b]);
     let fs := [SetLiteral(BAtom(0), true), SetImplication(BAtom(0), BAtom(1), false)];
-    let right := cong(λ(z: Bool) => both(z, true), either(neg(a), neg(b)), true, hd);
+    let right := cong(λ (z: Bool) => both(z, true), either(neg(a), neg(b)), true, hd);
     let facts := cong_binary(both, a, both(either(neg(a), neg(b)), true), true, true, ha, right);
     let step := sets_prove(2, v, fs, SetLiteral(BAtom(1), false), facts, Refl());
     sets_unsigned(BAtom(1), v, false, step)
@@ -346,7 +346,7 @@ fn sets_sample(target: ℕ) → SetResult {
     let nodes := [SNode::mk(SLocal(0), [], 10), SNode::mk(SLocal(1), [], 11), SNode::mk(SGlobal(2), [0, 1], 12)];
     let snap := SnapInfo::mk(nodes, [LocalInfo::mk(7, 0)], target);
     let h :=
-        SetHeads::mk(3, λ(head: SHead) => choose(is_global(head, Some(2)), SetsBin(COr), SetsOpaque), λ(i: ℕ) => Some(WMem(i, true)));
+        SetHeads::mk(3, λ (head: SHead) => choose(is_global(head, Some(2)), SetsBin(COr), SetsOpaque), λ (i: ℕ) => Some(WMem(i, true)));
     sets(snap, h)
 }
 

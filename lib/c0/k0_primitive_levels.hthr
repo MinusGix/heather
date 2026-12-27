@@ -18,7 +18,7 @@ struct BoundProof(e: K0Expr) {
 }
 
 theorem primitiveAt(e, x: K0Expr, p: e = x, h: K0PrimitiveBound(x)): BoundProof(e) {
-    BoundProof::mk(J(λ(a: K0Expr, q: x = a) => K0PrimitiveBound(a), h, flip(p)))
+    BoundProof::mk(J(λ (a: K0Expr, q: x = a) => K0PrimitiveBound(a), h, flip(p)))
 }
 
 theorem boundHTBase(
@@ -113,8 +113,8 @@ theorem primAt(env: K0Env, ctx: K0Ctx, e: K0Expr, n: ℕ, t: K0Expr):
     K0Valid(n, env, ctx, JHasType(e, t)) → BoundProof(e)
 {
     match n generalizing (t) {
-        0 => λ(h: Empty) => ElimEmpty(λ(z: Empty) => BoundProof(e), h),
-        k + 1 with (ih) => λ(h: HasTypeStep(env, K0Valid(k, env), ctx, e, t)) => match h {
+        0 => λ (h: Empty) => ElimEmpty(λ (z: Empty) => BoundProof(e), h),
+        k + 1 with (ih) => λ (h: HasTypeStep(env, K0Valid(k, env), ctx, e, t)) => match h {
             HTBase(step1) => boundHTBase(env, K0Valid(k, env), ctx, e, t, step1),
             HTPairUnit(step1) => boundHTPairUnit(env, K0Valid(k, env), ctx, e, t, step1),
             HTSumGroup(step1) => boundHTSumGroup(env, K0Valid(k, env), ctx, e, t, step1),
@@ -196,5 +196,5 @@ theorem k0_primitive_overflow(env: K0Env, ctx: K0Ctx, t: K0Expr):
 {
     let l := k0_max_level;
     let no := noHigher(l);
-    ⟨λ(h: K0HasType(env, ctx, K0Sort(l), t)) => no(k0_primitive_bound(env, ctx, K0Sort(l), t, h)), λ(h: K0HasType(env, ctx, K0Unit(Succ(l)), t)) => no(k0_primitive_bound(env, ctx, K0Unit(Succ(l)), t, h)), λ(h: K0HasType(env, ctx, K0Triv(Succ(l)), t)) => no(k0_primitive_bound(env, ctx, K0Triv(Succ(l)), t, h)), λ(h: K0HasType(env, ctx, K0Empty(Succ(l)), t)) => no(k0_primitive_bound(env, ctx, K0Empty(Succ(l)), t, h)), λ(h: K0HasType(env, ctx, K0SEmpty(Succ(l)), t)) => no(k0_primitive_bound(env, ctx, K0SEmpty(Succ(l)), t, h))⟩
+    ⟨λ (h: K0HasType(env, ctx, K0Sort(l), t)) => no(k0_primitive_bound(env, ctx, K0Sort(l), t, h)), λ (h: K0HasType(env, ctx, K0Unit(Succ(l)), t)) => no(k0_primitive_bound(env, ctx, K0Unit(Succ(l)), t, h)), λ (h: K0HasType(env, ctx, K0Triv(Succ(l)), t)) => no(k0_primitive_bound(env, ctx, K0Triv(Succ(l)), t, h)), λ (h: K0HasType(env, ctx, K0Empty(Succ(l)), t)) => no(k0_primitive_bound(env, ctx, K0Empty(Succ(l)), t, h)), λ (h: K0HasType(env, ctx, K0SEmpty(Succ(l)), t)) => no(k0_primitive_bound(env, ctx, K0SEmpty(Succ(l)), t, h))⟩
 }

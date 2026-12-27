@@ -30,7 +30,7 @@ theorem some_of_same<A>(n: ℕ, f, g: ℕ → Option<A>): (∀ i < n, f(i) = g(i
     match n {
         0 => λ _ => Refl(),
         m + 1 with (ih) =>
-            λ same => cong(λ(o: Option<A>) => or_else(o, some_of(m, f)), _, _, same(m, by omega)).trans(cong(or_else(g(m)), _, _, ih(λ i low => same(i, by omega)))),
+            λ same => cong(λ (o: Option<A>) => or_else(o, some_of(m, f)), _, _, same(m, by omega)).trans(cong(or_else(g(m)), _, _, ih(λ i low => same(i, by omega)))),
     }
 }
 
@@ -38,7 +38,7 @@ theorem some_of_none<A>(n: ℕ, f: ℕ → Option<A>): (∀ i < n, f(i) = None) 
     match n {
         0 => λ _ => Refl(),
         m + 1 with (ih) =>
-            λ none => cong(λ(o: Option<A>) => or_else(o, some_of(m, f)), _, _, none(m, by omega)).trans(ih(λ i low => none(i, by omega))),
+            λ none => cong(λ (o: Option<A>) => or_else(o, some_of(m, f)), _, _, none(m, by omega)).trans(ih(λ i low => none(i, by omega))),
     }
 }
 
@@ -58,10 +58,10 @@ theorem some_of_is<A>(n: ℕ, f: ℕ → Option<A>): (some_of(n, f) = None ∧ N
         m + 1 with (ih) => {
             have at: (∀ o: Option<A>, f(m) = o → (some_of(Succ(m), f) = None ∧ NoneOf(Succ(m), f)) ∨ OneOf(Succ(m), f)) := λ o => match o {
                 Some(a) =>
-                    λ is => Inr(OneOf::mk(m, a, by omega, is, cong(λ(o: Option<A>) => or_else(o, some_of(m, f)), _, _, is))),
+                    λ is => Inr(OneOf::mk(m, a, by omega, is, cong(λ (o: Option<A>) => or_else(o, some_of(m, f)), _, _, is))),
                 None => λ is => {
                     have skip: some_of(Succ(m), f) = some_of(m, f) :=
-                        cong(λ(o: Option<A>) => or_else(o, some_of(m, f)), _, _, is);
+                        cong(λ (o: Option<A>) => or_else(o, some_of(m, f)), _, _, is);
                     match ih {
                         Inl(all) => Inl(⟨skip.trans(all.left), λ i low => match eq_dec(i, m) {
                             Inl(here) => cong(f, _, _, here).trans(is),
@@ -92,7 +92,7 @@ theorem some_of_one<A>(
 ): some_of(n, f) = Some(a) {
     match some_of_is(n, f) {
         Inl(all) => none_or_some(Eq::trans(all.right(i, low), is)),
-        Inr(o) => o.is.trans(cong(λ(a: A) => Some(a), _, _, alike(o.at, o.value, o.low, o.there))),
+        Inr(o) => o.is.trans(cong(λ (a: A) => Some(a), _, _, alike(o.at, o.value, o.low, o.there))),
     }
 }
 
@@ -118,8 +118,8 @@ theorem same_page(live, after: Blocks, p: ℕ, same: ∀ x: ℕ, x / 512 = p →
 {
     have at: (∀ j < 512, after(512 * p + j) = live(512 * p + j)) := λ j low => same(_, parts_512(p, j, low).left);
     ⟨
-        some_of_same(512, _, _, λ j low => cong(λ(o: Option<u64>) => o.map(kind_of), _, _, at(j, low))),
-        λ c => sum_same(512, _, _, λ j low => cong(λ(o: Option<u64>) => one(begins(c, j) && o.is_none()), _, _, at(j, low))),
+        some_of_same(512, _, _, λ j low => cong(λ (o: Option<u64>) => o.map(kind_of), _, _, at(j, low))),
+        λ c => sum_same(512, _, _, λ j low => cong(λ (o: Option<u64>) => one(begins(c, j) && o.is_none()), _, _, at(j, low))),
     ⟩
 }
 
@@ -167,14 +167,14 @@ theorem kind_here(
 ): kind(live, x / 512) = Some(kind_of(n)) {
     have ⟨parts, low⟩ := split_512(x);
     have at: 512 * (x / 512) + x % 512 = x := by omega;
-    some_of_one(512, _, x % 512, kind_of(n), low, cong(λ(o: Option<u64>) => o.map(kind_of), _, _, cong(live, _, _, at).trans(there)), λ j k under is => {
+    some_of_one(512, _, x % 512, kind_of(n), low, cong(λ (o: Option<u64>) => o.map(kind_of), _, _, cong(live, _, _, at).trans(there)), λ j k under is => {
         have ⟨m, here, same⟩ := mapped_some(_, _, is);
         Eq::trans(same, alike(_, m, parts_512(x / 512, j, under).left, here))
     })
 }
 
 theorem places_whole(live: Blocks, c, p: ℕ, none: kind(live, p) = None): places(live, c, p) = per_page(c) {
-    sum_same(512, _, _, λ j low => cong(λ(o: Option<u64>) => one(begins(c, j) && o.is_none()), _, _, kind_none(live, p, none, 512 * p + j, parts_512(p, j, low).left)).trans(cong(one, _, _, Bool::and_true_r(begins(c, j)))))
+    sum_same(512, _, _, λ j low => cong(λ (o: Option<u64>) => one(begins(c, j) && o.is_none()), _, _, kind_none(live, p, none, 512 * p + j, parts_512(p, j, low).left)).trans(cong(one, _, _, Bool::and_true_r(begins(c, j)))))
 }
 
 // One more block: `live` and then also `n` words at `b`.
@@ -216,7 +216,7 @@ namespace Added({ count, first: Nat }, { live, after: Blocks }, { b: Nat }, { n:
     theorem elsewhere(a: Added(count, first, live, after, b, n), p: ℕ, other: ¬(p = b / 512)):
         kind(after, p) = kind(live, p) ∧ (∀ c: ℕ, places(after, c, p) = places(live, c, p))
     {
-        same_page(live, after, p, λ x here => a.others(x, λ is => other(Eq::trans(here, cong(λ(x: ℕ) => x / 512, _, _, is)))))
+        same_page(live, after, p, λ x here => a.others(x, λ is => other(Eq::trans(here, cong(λ (x: ℕ) => x / 512, _, _, is)))))
     }
 
     theorem kind_now(a: Added(count, first, live, after, b, n)): kind(after, b / 512) = Some(kind_of(n)) {
@@ -236,7 +236,7 @@ namespace Added({ count, first: Nat }, { live, after: Blocks }, { b: Nat }, { n:
                 have ⟨m, there, is⟩ := mapped_some(_, _, o.there);
                 have same: o.value = kind_of(n) :=
                     Eq::trans(is, a.alike(_, m, parts_512(b / 512, o.at, o.low).left, there));
-                Inr(o.is.trans(cong(λ(k: ℕ) => Some(k), _, _, same)))
+                Inr(o.is.trans(cong(λ (k: ℕ) => Some(k), _, _, same)))
             },
         }
     }
@@ -249,14 +249,14 @@ namespace Added({ count, first: Nat }, { live, after: Blocks }, { b: Nat }, { n:
         let j := b % 512;
         have ⟨parts, low⟩ := split_512(b);
         have at: 512 * p + j = b := by omega;
-        let before := λ(i: ℕ) => one(begins(c, i) && live(512 * p + i).is_none());
-        let now := λ(i: ℕ) => one(begins(c, i) && after(512 * p + i).is_none());
+        let before := λ (i: ℕ) => one(begins(c, i) && live(512 * p + i).is_none());
+        let now := λ (i: ℕ) => one(begins(c, i) && after(512 * p + i).is_none());
         have was: before(j) = 1 :=
-            cong(λ(o: Option<u64>) => one(begins(c, j) && o.is_none()), _, _, cong(live, _, _, at).trans(a.was)).trans(cong(λ(b: Bool) => one(b && true), _, _, a.begins));
+            cong(λ (o: Option<u64>) => one(begins(c, j) && o.is_none()), _, _, cong(live, _, _, at).trans(a.was)).trans(cong(λ (b: Bool) => one(b && true), _, _, a.begins));
         have is: now(j) = 0 :=
-            cong(λ(o: Option<u64>) => one(begins(c, j) && o.is_none()), _, _, cong(after, _, _, at).trans(a.now)).trans(cong(one, _, _, Bool::and_false_r(begins(c, j))));
+            cong(λ (o: Option<u64>) => one(begins(c, j) && o.is_none()), _, _, cong(after, _, _, at).trans(a.now)).trans(cong(one, _, _, Bool::and_false_r(begins(c, j))));
         have change: sum(512, before) + now(j) = sum(512, now) + before(j) :=
-            sum_change(512, before, now, j, low, λ i under not => cong(λ(o: Option<u64>) => one(begins(c, i) && o.is_none()), _, _, a.others(512 * p + i, λ same => not(by omega))));
+            sum_change(512, before, now, j, low, λ i under not => cong(λ (o: Option<u64>) => one(begins(c, i) && o.is_none()), _, _, a.others(512 * p + i, λ same => not(by omega))));
         one_less(_, _, _, _, change, was, is)
     }
 }
@@ -297,18 +297,18 @@ theorem is_other(c, k: ℕ, other: ¬(k = c)): is_class(Some(c), k) = false {
 
 // What is counted for a page, once its kind is known.
 theorem place_no(live: Blocks, k, p: ℕ, not: is_class(kind(live, p), k) = false): places_in(live, k, p) = 0 {
-    cong(λ(b: Bool) => if b { places(live, k, p) } else { 0 }, _, _, not)
+    cong(λ (b: Bool) => if b { places(live, k, p) } else { 0 }, _, _, not)
 }
 
 theorem place_yes(live: Blocks, k, p: ℕ, is: is_class(kind(live, p), k)): places_in(live, k, p) = places(live, k, p) {
-    cong(λ(b: Bool) => if b { places(live, k, p) } else { 0 }, _, _, is)
+    cong(λ (b: Bool) => if b { places(live, k, p) } else { 0 }, _, _, is)
 }
 
 theorem class_at(
     live: Blocks, k, p: ℕ, o: Option<ℕ>,
     is: kind(live, p) = o,
 ): is_class(kind(live, p), k) = is_class(o, k) {
-    cong(λ(o: Option<ℕ>) => is_class(o, k), _, _, is)
+    cong(λ (o: Option<ℕ>) => is_class(o, k), _, _, is)
 }
 
 theorem free_at(
@@ -317,7 +317,7 @@ theorem free_at(
     o: Option<ℕ>,
     is: kind(live, p) = o,
 ): is_free(first, live, p) = o.is_none() {
-    cong(λ(b: Bool) => b && kind(live, p).is_none(), _, _, leb_true(first, p, low)).trans(cong(λ(o: Option<ℕ>) => o.is_none(), _, _, is))
+    cong(λ (b: Bool) => b && kind(live, p).is_none(), _, _, leb_true(first, p, low)).trans(cong(λ (o: Option<ℕ>) => o.is_none(), _, _, is))
 }
 
 theorem places_same(
@@ -325,7 +325,7 @@ theorem places_same(
     kinds: kind(after, p) = kind(live, p),
     all: ∀ c: ℕ, places(after, c, p) = places(live, c, p),
 ): places_in(after, k, p) = places_in(live, k, p) {
-    cong(λ(o: Option<ℕ>) => if is_class(o, k) { places(after, k, p) } else { 0 }, _, _, kinds).trans(cong(λ(n: ℕ) => if is_class(kind(live, p), k) { n } else { 0 }, _, _, all(k)))
+    cong(λ (o: Option<ℕ>) => if is_class(o, k) { places(after, k, p) } else { 0 }, _, _, kinds).trans(cong(λ (n: ℕ) => if is_class(kind(live, p), k) { n } else { 0 }, _, _, all(k)))
 }
 
 namespace Added({ count, first: Nat }, { live, after: Blocks }, { b: Nat }, { n: u64 }) {
@@ -344,13 +344,13 @@ namespace Added({ count, first: Nat }, { live, after: Blocks }, { b: Nat }, { n:
     theorem free_sum(a: Added(count, first, live, after, b, n)):
         free_pages(count, first, live) + one(is_free(first, after, b / 512)) = free_pages(count, first, after) + one(is_free(first, live, b / 512))
     {
-        a.page_sum(λ p => one(is_free(first, live, p)), λ p => one(is_free(first, after, p)), λ p kinds _ => cong(λ(o: Option<ℕ>) => one(leb(first, p) && o.is_none()), _, _, kinds))
+        a.page_sum(λ p => one(is_free(first, live, p)), λ p => one(is_free(first, after, p)), λ p kinds _ => cong(λ (o: Option<ℕ>) => one(leb(first, p) && o.is_none()), _, _, kinds))
     }
 
     theorem pages_sum(a: Added(count, first, live, after, b, n), k: ℕ):
         pages_of(count, live, k) + one(is_class(kind(after, b / 512), k)) = pages_of(count, after, k) + one(is_class(kind(live, b / 512), k))
     {
-        a.page_sum(λ p => one(is_class(kind(live, p), k)), λ p => one(is_class(kind(after, p), k)), λ p kinds _ => cong(λ(o: Option<ℕ>) => one(is_class(o, k)), _, _, kinds))
+        a.page_sum(λ p => one(is_class(kind(live, p), k)), λ p => one(is_class(kind(after, p), k)), λ p kinds _ => cong(λ (o: Option<ℕ>) => one(is_class(o, k)), _, _, kinds))
     }
 
     theorem places_sum(a: Added(count, first, live, after, b, n), k: ℕ):
@@ -424,11 +424,11 @@ theorem Lie::nothing(count, first: ℕ): Lie(count, first, λ _ => None) {
 fn with (live: Blocks, b: ℕ, now: Option<u64>) → Blocks { λ x => if same(x, b) { now } else { live(x) } }
 
 theorem with_here(live: Blocks, b: ℕ, now: Option<u64>): with (live, b, now)(b) = now {
-    cong(λ(t: Bool) => if t { now } else { live(b) }, _, _, same_self(b))
+    cong(λ (t: Bool) => if t { now } else { live(b) }, _, _, same_self(b))
 }
 
 theorem with_other(live: Blocks, b: ℕ, now: Option<u64>, x: ℕ, other: ¬(x = b)): with (live, b, now)(x) = live(x) {
-    cong(λ(t: Bool) => if t { now } else { live(x) }, _, _, not_true(_, λ e => other(same_sound(x, b, e))))
+    cong(λ (t: Bool) => if t { now } else { live(x) }, _, _, not_true(_, λ e => other(same_sound(x, b, e))))
 }
 
 namespace Added({ count, first: Nat }, { live, after: Blocks }, { b: Nat }, { n: u64 }) {
@@ -449,11 +449,11 @@ namespace Added({ count, first: Nat }, { live, after: Blocks }, { b: Nat }, { n:
                 Inl(is) => match eq_dec(y, b) {
                     Inl(too) => cong(kind_of, _, _, Eq::trans(new(x, m, is, here), new(y, k, too, there))),
                     Inr(not) =>
-                        Eq::trans(cong(kind_of, _, _, new(x, m, is, here)), a.alike(y, k, Eq::trans(page, cong(λ(x: ℕ) => x / 512, _, _, is)), old(y, k, not, there))),
+                        Eq::trans(cong(kind_of, _, _, new(x, m, is, here)), a.alike(y, k, Eq::trans(page, cong(λ (x: ℕ) => x / 512, _, _, is)), old(y, k, not, there))),
                 },
                 Inr(not) => match eq_dec(y, b) {
                     Inl(is) =>
-                        Eq::trans(a.alike(x, m, page.trans(cong(λ(x: ℕ) => x / 512, _, _, is)), old(x, m, not, here)), cong(kind_of, _, _, new(y, k, is, there))),
+                        Eq::trans(a.alike(x, m, page.trans(cong(λ (x: ℕ) => x / 512, _, _, is)), old(x, m, not, here)), cong(kind_of, _, _, new(y, k, is, there))),
                     Inr(nor) => l.alike(x, y, m, k, page, old(x, m, not, here), old(y, k, nor, there)),
                 },
             }
@@ -588,7 +588,7 @@ theorem Lie::apart(
     order_apart(x, y, m.toNat(), size(kind_of(m)), size_enough(m, small), room, less, λ page before => {
         have right: y % 512 % size(kind_of(n)) = 0 := begins_parts(_, _, too).left;
         have right: y % 512 % size(kind_of(m)) = 0 :=
-            cong(λ(k: ℕ) => y % 512 % size(k), _, _, l.alike(x, y, m, n, page, here, there)).trans(right);
+            cong(λ (k: ℕ) => y % 512 % size(k), _, _, l.alike(x, y, m, n, page, here, there)).trans(right);
         steps_apart(size(kind_of(m)), x % 512, y % 512, left, right, before)
     })
 }

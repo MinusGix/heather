@@ -533,7 +533,7 @@ theorem memory_same<M>(
     right_step: MemoryStep<M>(access, form, right, before, second),
 ): first = second {
     let eq := Option::some_inj(left, right, Eq::trans(left_step.present, right_step.present));
-    memory_effect_unique<BitVec(8), MachineState<M>>(λ(v: BitVec(8)) => memory_after(form, v, before), left, right, first, second, eq, left_step.execution, right_step.execution)
+    memory_effect_unique<BitVec(8), MachineState<M>>(λ (v: BitVec(8)) => memory_after(form, v, before), left, right, first, second, eq, left_step.execution, right_step.execution)
 }
 
 // Reassembling a displacement is independent of all following bytes.
@@ -551,7 +551,7 @@ theorem operand_imm32_roundtrip(d: BitVec(32)):
 theorem disp32_back(make: BitVec(32) → MemAddress, d: BitVec(32), rest: List<BitVec(8)>):
     read_disp32(make, imm32_list(d) ++ rest) = Some(MemFound::mk(make(d), rest))
 {
-    cong(λ(v: BitVec(32)) => Some(MemFound::mk(make(v), rest)), imm32_from_bytes(imm32_byte0(d), imm32_byte1(d), imm32_byte2(d), imm32_byte3(d)), d, operand_imm32_roundtrip(d))
+    cong(λ (v: BitVec(32)) => Some(MemFound::mk(make(v), rest)), imm32_from_bytes(imm32_byte0(d), imm32_byte1(d), imm32_byte2(d), imm32_byte3(d)), d, operand_imm32_roundtrip(d))
 }
 
 theorem step_gpr_fields(a: Gpr): gpr_from_fields(gpr_bit0(a), gpr_bit1(a), gpr_bit2(a), gpr_extended(a)) = a {
@@ -645,20 +645,20 @@ theorem read_base32_complete(
     r0, r1, r2: Bool, base: RmBase, d: BitVec(32), rest: List<BitVec(8)>,
 ): OperandRoundTrip(r0, r1, r2, AtLea(BaseDisp32(base, d)), rest) {
     match base {
-        MRax => disp32_back(λ(v: BitVec(32)) => AtLea(BaseDisp32(MRax, v)), d, rest),
-        MRcx => disp32_back(λ(v: BitVec(32)) => AtLea(BaseDisp32(MRcx, v)), d, rest),
-        MRdx => disp32_back(λ(v: BitVec(32)) => AtLea(BaseDisp32(MRdx, v)), d, rest),
-        MRbx => disp32_back(λ(v: BitVec(32)) => AtLea(BaseDisp32(MRbx, v)), d, rest),
-        MRbp => disp32_back(λ(v: BitVec(32)) => AtLea(BaseDisp32(MRbp, v)), d, rest),
-        MRsi => disp32_back(λ(v: BitVec(32)) => AtLea(BaseDisp32(MRsi, v)), d, rest),
-        MRdi => disp32_back(λ(v: BitVec(32)) => AtLea(BaseDisp32(MRdi, v)), d, rest),
-        MR8 => disp32_back(λ(v: BitVec(32)) => AtLea(BaseDisp32(MR8, v)), d, rest),
-        MR9 => disp32_back(λ(v: BitVec(32)) => AtLea(BaseDisp32(MR9, v)), d, rest),
-        MR10 => disp32_back(λ(v: BitVec(32)) => AtLea(BaseDisp32(MR10, v)), d, rest),
-        MR11 => disp32_back(λ(v: BitVec(32)) => AtLea(BaseDisp32(MR11, v)), d, rest),
-        MR13 => disp32_back(λ(v: BitVec(32)) => AtLea(BaseDisp32(MR13, v)), d, rest),
-        MR14 => disp32_back(λ(v: BitVec(32)) => AtLea(BaseDisp32(MR14, v)), d, rest),
-        MR15 => disp32_back(λ(v: BitVec(32)) => AtLea(BaseDisp32(MR15, v)), d, rest),
+        MRax => disp32_back(λ (v: BitVec(32)) => AtLea(BaseDisp32(MRax, v)), d, rest),
+        MRcx => disp32_back(λ (v: BitVec(32)) => AtLea(BaseDisp32(MRcx, v)), d, rest),
+        MRdx => disp32_back(λ (v: BitVec(32)) => AtLea(BaseDisp32(MRdx, v)), d, rest),
+        MRbx => disp32_back(λ (v: BitVec(32)) => AtLea(BaseDisp32(MRbx, v)), d, rest),
+        MRbp => disp32_back(λ (v: BitVec(32)) => AtLea(BaseDisp32(MRbp, v)), d, rest),
+        MRsi => disp32_back(λ (v: BitVec(32)) => AtLea(BaseDisp32(MRsi, v)), d, rest),
+        MRdi => disp32_back(λ (v: BitVec(32)) => AtLea(BaseDisp32(MRdi, v)), d, rest),
+        MR8 => disp32_back(λ (v: BitVec(32)) => AtLea(BaseDisp32(MR8, v)), d, rest),
+        MR9 => disp32_back(λ (v: BitVec(32)) => AtLea(BaseDisp32(MR9, v)), d, rest),
+        MR10 => disp32_back(λ (v: BitVec(32)) => AtLea(BaseDisp32(MR10, v)), d, rest),
+        MR11 => disp32_back(λ (v: BitVec(32)) => AtLea(BaseDisp32(MR11, v)), d, rest),
+        MR13 => disp32_back(λ (v: BitVec(32)) => AtLea(BaseDisp32(MR13, v)), d, rest),
+        MR14 => disp32_back(λ (v: BitVec(32)) => AtLea(BaseDisp32(MR14, v)), d, rest),
+        MR15 => disp32_back(λ (v: BitVec(32)) => AtLea(BaseDisp32(MR15, v)), d, rest),
     }
 }
 
@@ -666,20 +666,20 @@ theorem read_sib_complete(
     r0, r1, r2: Bool, base: SibBase, i: Gpr, s: Scale, rest: List<BitVec(8)>,
 ): OperandRoundTrip(r0, r1, r2, AtLea(SibPlain(base, i, s)), rest) {
     match base {
-        BRax => found_back(λ(b: Gpr, y: Gpr, t: Scale) => AtLea(SibPlain(BRax, y, t)), BRax.gpr(), i, s, rest),
-        BRcx => found_back(λ(b: Gpr, y: Gpr, t: Scale) => AtLea(SibPlain(BRcx, y, t)), BRcx.gpr(), i, s, rest),
-        BRdx => found_back(λ(b: Gpr, y: Gpr, t: Scale) => AtLea(SibPlain(BRdx, y, t)), BRdx.gpr(), i, s, rest),
-        BRbx => found_back(λ(b: Gpr, y: Gpr, t: Scale) => AtLea(SibPlain(BRbx, y, t)), BRbx.gpr(), i, s, rest),
-        BRsp => found_back(λ(b: Gpr, y: Gpr, t: Scale) => AtLea(SibPlain(BRsp, y, t)), BRsp.gpr(), i, s, rest),
-        BRsi => found_back(λ(b: Gpr, y: Gpr, t: Scale) => AtLea(SibPlain(BRsi, y, t)), BRsi.gpr(), i, s, rest),
-        BRdi => found_back(λ(b: Gpr, y: Gpr, t: Scale) => AtLea(SibPlain(BRdi, y, t)), BRdi.gpr(), i, s, rest),
-        BR8 => found_back(λ(b: Gpr, y: Gpr, t: Scale) => AtLea(SibPlain(BR8, y, t)), BR8.gpr(), i, s, rest),
-        BR9 => found_back(λ(b: Gpr, y: Gpr, t: Scale) => AtLea(SibPlain(BR9, y, t)), BR9.gpr(), i, s, rest),
-        BR10 => found_back(λ(b: Gpr, y: Gpr, t: Scale) => AtLea(SibPlain(BR10, y, t)), BR10.gpr(), i, s, rest),
-        BR11 => found_back(λ(b: Gpr, y: Gpr, t: Scale) => AtLea(SibPlain(BR11, y, t)), BR11.gpr(), i, s, rest),
-        BR12 => found_back(λ(b: Gpr, y: Gpr, t: Scale) => AtLea(SibPlain(BR12, y, t)), BR12.gpr(), i, s, rest),
-        BR14 => found_back(λ(b: Gpr, y: Gpr, t: Scale) => AtLea(SibPlain(BR14, y, t)), BR14.gpr(), i, s, rest),
-        BR15 => found_back(λ(b: Gpr, y: Gpr, t: Scale) => AtLea(SibPlain(BR15, y, t)), BR15.gpr(), i, s, rest),
+        BRax => found_back(λ (b: Gpr, y: Gpr, t: Scale) => AtLea(SibPlain(BRax, y, t)), BRax.gpr(), i, s, rest),
+        BRcx => found_back(λ (b: Gpr, y: Gpr, t: Scale) => AtLea(SibPlain(BRcx, y, t)), BRcx.gpr(), i, s, rest),
+        BRdx => found_back(λ (b: Gpr, y: Gpr, t: Scale) => AtLea(SibPlain(BRdx, y, t)), BRdx.gpr(), i, s, rest),
+        BRbx => found_back(λ (b: Gpr, y: Gpr, t: Scale) => AtLea(SibPlain(BRbx, y, t)), BRbx.gpr(), i, s, rest),
+        BRsp => found_back(λ (b: Gpr, y: Gpr, t: Scale) => AtLea(SibPlain(BRsp, y, t)), BRsp.gpr(), i, s, rest),
+        BRsi => found_back(λ (b: Gpr, y: Gpr, t: Scale) => AtLea(SibPlain(BRsi, y, t)), BRsi.gpr(), i, s, rest),
+        BRdi => found_back(λ (b: Gpr, y: Gpr, t: Scale) => AtLea(SibPlain(BRdi, y, t)), BRdi.gpr(), i, s, rest),
+        BR8 => found_back(λ (b: Gpr, y: Gpr, t: Scale) => AtLea(SibPlain(BR8, y, t)), BR8.gpr(), i, s, rest),
+        BR9 => found_back(λ (b: Gpr, y: Gpr, t: Scale) => AtLea(SibPlain(BR9, y, t)), BR9.gpr(), i, s, rest),
+        BR10 => found_back(λ (b: Gpr, y: Gpr, t: Scale) => AtLea(SibPlain(BR10, y, t)), BR10.gpr(), i, s, rest),
+        BR11 => found_back(λ (b: Gpr, y: Gpr, t: Scale) => AtLea(SibPlain(BR11, y, t)), BR11.gpr(), i, s, rest),
+        BR12 => found_back(λ (b: Gpr, y: Gpr, t: Scale) => AtLea(SibPlain(BR12, y, t)), BR12.gpr(), i, s, rest),
+        BR14 => found_back(λ (b: Gpr, y: Gpr, t: Scale) => AtLea(SibPlain(BR14, y, t)), BR14.gpr(), i, s, rest),
+        BR15 => found_back(λ (b: Gpr, y: Gpr, t: Scale) => AtLea(SibPlain(BR15, y, t)), BR15.gpr(), i, s, rest),
     }
 }
 
@@ -693,9 +693,9 @@ theorem read_address_complete(
             BaseDisp32(b, d) => read_base32_complete(r0, r1, r2, b, d, rest),
             SibPlain(b, i, s) => read_sib_complete(r0, r1, r2, b, i, s, rest),
             SibDisp8(b, i, s, d) =>
-                found_back(λ(x: Gpr, y: Gpr, t: Scale) => AtLea(SibDisp8(x, y, t, d)), b, i, s, rest),
+                found_back(λ (x: Gpr, y: Gpr, t: Scale) => AtLea(SibDisp8(x, y, t, d)), b, i, s, rest),
             SibDisp32(b, i, s, d) =>
-                disp32_back(λ(v: BitVec(32)) => AtLea(SibDisp32(operand_gpr(b), operand_gpr(i), operand_scale(s), v)), d, rest).trans(found_back(λ(x: Gpr, y: Gpr, t: Scale) => AtLea(SibDisp32(x, y, t, d)), b, i, s, rest)),
+                disp32_back(λ (v: BitVec(32)) => AtLea(SibDisp32(operand_gpr(b), operand_gpr(i), operand_scale(s), v)), d, rest).trans(found_back(λ (x: Gpr, y: Gpr, t: Scale) => AtLea(SibDisp32(x, y, t, d)), b, i, s, rest)),
         },
     }
 }

@@ -65,11 +65,11 @@ theorem enumerate_image_backward<A, B>(
 theorem tree_of_list_image<A, B>(xs: List<A>, f: A → B):
     TreeSame(tree_of_list(xs.map(f)), tree_image(f, tree_of_list(xs)))
 {
-    λ(b: B) => tree_of_list_members(xs.map(f), b).trans(image_same_members(enumerate_tree(tree_of_list(xs)), xs, list_round_trip(xs), f, b).symm.trans(enumerate_image(tree_of_list(xs), f, b).symm))
+    λ (b: B) => tree_of_list_members(xs.map(f), b).trans(image_same_members(enumerate_tree(tree_of_list(xs)), xs, list_round_trip(xs), f, b).symm.trans(enumerate_image(tree_of_list(xs), f, b).symm))
 }
 
 theorem tree_of_list_union<A>(xs, ys: List<A>):
     TreeSame(tree_of_list(xs ++ ys), tree_union(tree_of_list(xs), tree_of_list(ys)))
 {
-    λ(a: A) => tree_of_list_members(xs ++ ys, a).trans(append_same_members(enumerate_tree(tree_of_list(xs)), xs, list_round_trip(xs), enumerate_tree(tree_of_list(ys)), ys, list_round_trip(ys), a).symm)
+    λ (a: A) => tree_of_list_members(xs ++ ys, a).trans(append_same_members(enumerate_tree(tree_of_list(xs)), xs, list_round_trip(xs), enumerate_tree(tree_of_list(ys)), ys, list_round_trip(ys), a).symm)
 }

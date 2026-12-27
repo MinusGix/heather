@@ -5,7 +5,7 @@ struct RobinHoodMap<V> {
     slots: ℕ → Option<ℕ × V>,
 }
 
-fn RobinHoodMap::empty<V>(cap: ℕ) → RobinHoodMap<V> { RobinHoodMap::mk(cap, λ(i: ℕ) => None<ℕ × V>) }
+fn RobinHoodMap::empty<V>(cap: ℕ) → RobinHoodMap<V> { RobinHoodMap::mk(cap, λ (i: ℕ) => None<ℕ × V>) }
 
 fn RobinHoodMap::home(cap, k: ℕ) → ℕ { mod(k, cap) }
 
@@ -41,7 +41,7 @@ fn RobinHoodMap::find<V>(m: RobinHoodMap<V>, k: ℕ) → Option<ℕ> { m.search(
 fn RobinHoodMap::lookup<V>(m: RobinHoodMap<V>, k: ℕ) → Option<V> {
     match m.find(k) {
         None => None,
-        Some(i) => m.slots(i).map(λ(e: ℕ × V) => e.snd),
+        Some(i) => m.slots(i).map(λ (e: ℕ × V) => e.snd),
     }
 }
 
@@ -111,23 +111,23 @@ theorem RobinHoodMap::set_empty<V>(n, k: ℕ, v: V):
 theorem RobinHoodMap::set_zero<V>(k: ℕ, v: V): RobinHoodMap::empty<V>(0).set(k, v) = None<RobinHoodMap<V>> { Refl() }
 
 fn RobinHoodMap::collision<V>(a, b, c: V) → Option<RobinHoodMap<V>> {
-    RobinHoodMap::empty<V>(3).set(0, a).bind(λ(m: RobinHoodMap<V>) => m.set(1, b).bind(λ(t: RobinHoodMap<V>) => t.set(3, c)))
+    RobinHoodMap::empty<V>(3).set(0, a).bind(λ (m: RobinHoodMap<V>) => m.set(1, b).bind(λ (t: RobinHoodMap<V>) => t.set(3, c)))
 }
 
 theorem RobinHoodMap::displaced<V>(a, b, c: V):
-    RobinHoodMap::collision(a, b, c).bind(λ(m: RobinHoodMap<V>) => m.slots(2)) = Some((1, b))
+    RobinHoodMap::collision(a, b, c).bind(λ (m: RobinHoodMap<V>) => m.slots(2)) = Some((1, b))
 {
     Refl()
 }
 
 theorem RobinHoodMap::backshift<V>(a, b, c: V):
-    RobinHoodMap::collision(a, b, c).bind(λ(m: RobinHoodMap<V>) => m.remove(0).lookup(1)) = Some(b)
+    RobinHoodMap::collision(a, b, c).bind(λ (m: RobinHoodMap<V>) => m.remove(0).lookup(1)) = Some(b)
 {
     Refl()
 }
 
 theorem RobinHoodMap::full<V>(a, b, c, d: V):
-    RobinHoodMap::collision(a, b, c).bind(λ(m: RobinHoodMap<V>) => m.set(4, d)) = None<RobinHoodMap<V>>
+    RobinHoodMap::collision(a, b, c).bind(λ (m: RobinHoodMap<V>) => m.set(4, d)) = None<RobinHoodMap<V>>
 {
     Refl()
 }
@@ -136,7 +136,7 @@ theorem RobinHoodMap::full<V>(a, b, c, d: V):
 fn RobinHoodMap::Hit<V>(m: RobinHoodMap<V>, k: ℕ, result: Option<ℕ>) → Sort {
     match result {
         None => Unit,
-        Some(j) => (j < m.cap) × (m.slots(j).map(λ(e: ℕ × V) => e.fst) = Some(k)),
+        Some(j) => (j < m.cap) × (m.slots(j).map(λ (e: ℕ × V) => e.fst) = Some(k)),
     }
 }
 
@@ -171,7 +171,7 @@ theorem RobinHoodMap::probe_some<V>(
         None => Triv,
         Some(e) => {
             let b := leb(RobinHoodMap::distance(m.cap, k, i), RobinHoodMap::distance(m.cap, e.fst, i));
-            m.hit_choose(k, i, same(k, e.fst), choose(b, rest, None), λ(p: same(k, e.fst)) => (bound, Eq::trans(cong_fn(λ(s: Option<ℕ × V>) => s.map(λ(a: ℕ × V) => a.fst), eq), cong_fn(λ(x: ℕ) => Some(x), same_sound(k, e.fst, p)))), m.hit_guard(k, b, rest, later))
+            m.hit_choose(k, i, same(k, e.fst), choose(b, rest, None), λ (p: same(k, e.fst)) => (bound, Eq::trans(cong_fn(λ (s: Option<ℕ × V>) => s.map(λ (a: ℕ × V) => a.fst), eq), cong_fn(λ (x: ℕ) => Some(x), same_sound(k, e.fst, p)))), m.hit_guard(k, b, rest, later))
         },
     }
 }
@@ -192,8 +192,8 @@ theorem RobinHoodMap::find_some<V>(
     m: RobinHoodMap<V>, k, i: ℕ,
     pos: 0 < m.cap,
     eq: m.find(k) = Some(i),
-): (i < m.cap) × (m.slots(i).map(λ(e: ℕ × V) => e.fst) = Some(k)) {
-    J(λ(s: Option<ℕ>, p: m.find(k) = s) => m.Hit(k, s), m.find_loop_some(k, RobinHoodMap::home(m.cap, k), m.cap, pos, RobinHoodMap::home_lt(m.cap, k, pos)), eq)
+): (i < m.cap) × (m.slots(i).map(λ (e: ℕ × V) => e.fst) = Some(k)) {
+    J(λ (s: Option<ℕ>, p: m.find(k) = s) => m.Hit(k, s), m.find_loop_some(k, RobinHoodMap::home(m.cap, k), m.cap, pos, RobinHoodMap::home_lt(m.cap, k, pos)), eq)
 }
 
 // A probe path to j has no hole, duplicate key or shorter-distance barrier before j.
@@ -222,12 +222,12 @@ theorem RobinHoodMap::probe_complete<V>(
         Some(e) => {
             let d := RobinHoodMap::distance(cap, k, i);
             let u := RobinHoodMap::distance(cap, e.fst, i);
-            let f := λ(b: Bool) => choose(b, Some(i), choose(leb(d, u), rest, None));
+            let f := λ (b: Bool) => choose(b, Some(i), choose(leb(d, u), rest, None));
             match path {
                 Inl(h) =>
-                    cong(f, same(k, e.fst), true, Eq::trans(cong_fn(same(k), h.fst), same_self(k))).trans(cong_fn(λ(x: ℕ) => Some(x), h.snd)),
+                    cong(f, same(k, e.fst), true, Eq::trans(cong_fn(same(k), h.fst), same_self(k))).trans(cong_fn(λ (x: ℕ) => Some(x), h.snd)),
                 Inr(h) =>
-                    cong(f, same(k, e.fst), false, force_false(same(k, e.fst), λ(p: same(k, e.fst)) => h.fst(same_sound(k, e.fst, p)))).trans(cong_fn(λ(b: Bool) => choose(b, rest, None), leb_true(d, u, h.snd.fst)).trans(later(h.snd.snd))),
+                    cong(f, same(k, e.fst), false, force_false(same(k, e.fst), λ (p: same(k, e.fst)) => h.fst(same_sound(k, e.fst, p)))).trans(cong_fn(λ (b: Bool) => choose(b, rest, None), leb_true(d, u, h.snd.fst)).trans(later(h.snd.snd))),
             }
         },
     }
@@ -237,22 +237,22 @@ theorem RobinHoodMap::find_loop_of_present<V>(m: RobinHoodMap<V>, k, i, j, fuel:
     m.Path(k, i, j, fuel) → m.search(k, i, fuel) = Some(j)
 {
     match fuel generalizing (i) {
-        0 => λ(p: Empty) => false_elim(p),
+        0 => λ (p: Empty) => false_elim(p),
         n + 1 with (ih) =>
-            λ(p: m.Path(k, i, j, Succ(n))) => RobinHoodMap::probe_complete(m.cap, k, i, j, m.slots(i), m.search(k, RobinHoodMap::next(m.cap, i), n), m.Path(k, RobinHoodMap::next(m.cap, i), j, n), ih(RobinHoodMap::next(m.cap, i)), p),
+            λ (p: m.Path(k, i, j, Succ(n))) => RobinHoodMap::probe_complete(m.cap, k, i, j, m.slots(i), m.search(k, RobinHoodMap::next(m.cap, i), n), m.Path(k, RobinHoodMap::next(m.cap, i), j, n), ih(RobinHoodMap::next(m.cap, i)), p),
     }
 }
 
 fn RobinHoodMap::Stored<V>(m: RobinHoodMap<V>, k: ℕ, v: V) → Sort {
-    ∃ i: ℕ, (i < m.cap) × (m.slots(i).map(λ(e: ℕ × V) => e.fst) = Some(k)) × (m.slots(i).map(λ(e: ℕ × V) => e.snd) = Some(v))
+    ∃ i: ℕ, (i < m.cap) × (m.slots(i).map(λ (e: ℕ × V) => e.fst) = Some(k)) × (m.slots(i).map(λ (e: ℕ × V) => e.snd) = Some(v))
 }
 
 fn RobinHoodMap::Invariant<V>(m: RobinHoodMap<V>) → Sort {
-    (k: ℕ) → (j: ℕ) → j < m.cap → m.slots(j).map(λ(e: ℕ × V) => e.fst) = Some(k) → m.Path(k, RobinHoodMap::home(m.cap, k), j, m.cap)
+    (k: ℕ) → (j: ℕ) → j < m.cap → m.slots(j).map(λ (e: ℕ × V) => e.fst) = Some(k) → m.Path(k, RobinHoodMap::home(m.cap, k), j, m.cap)
 }
 
 theorem RobinHoodMap::inv_empty<V>(cap: ℕ): RobinHoodMap::empty<V>(cap).Invariant() {
-    λ(k, j: ℕ, bound: j < cap, h: None<ℕ> = Some(k)) => Option::none_ne_some(k, h, RobinHoodMap::empty<V>(cap).Path(k, RobinHoodMap::home(cap, k), j, cap))
+    λ (k, j: ℕ, bound: j < cap, h: None<ℕ> = Some(k)) => Option::none_ne_some(k, h, RobinHoodMap::empty<V>(cap).Path(k, RobinHoodMap::home(cap, k), j, cap))
 }
 
 theorem RobinHoodMap::lookup_of_stored<V>(
@@ -263,9 +263,9 @@ theorem RobinHoodMap::lookup_of_stored<V>(
     let j := h.witness;
     let p := m.find_loop_of_present(k, RobinHoodMap::home(m.cap, k), j, m.cap, inv(k, j, h.proof.fst, h.proof.snd.fst));
     cong_fn(
-        λ(s: Option<ℕ>) => match s {
+        λ (s: Option<ℕ>) => match s {
             None => None<V>,
-            Some(i) => m.slots(i).map(λ(e: ℕ × V) => e.snd),
+            Some(i) => m.slots(i).map(λ (e: ℕ × V) => e.snd),
         },
         p,
     ).trans(h.proof.snd.snd)
@@ -279,7 +279,7 @@ theorem RobinHoodMap::search_from_home<V>(m: RobinHoodMap<V>, k, cap: ℕ, eq: c
     match cap {
         0 => Triv,
         n + 1 => {
-            let pos := J(λ(x: ℕ, e: Succ(n) = x) => 0 < x, RobinHoodMap::succ_pos(n), eq);
+            let pos := J(λ (x: ℕ, e: Succ(n) = x) => 0 < x, RobinHoodMap::succ_pos(n), eq);
             m.find_loop_some(k, RobinHoodMap::home(m.cap, k), Succ(n), pos, RobinHoodMap::home_lt(m.cap, k, pos))
         },
     }
@@ -290,7 +290,7 @@ theorem RobinHoodMap::stored_of_hit<V>(
     hit: m.Hit(k, result),
     value: (match result {
         None => None<V>,
-        Some(i) => m.slots(i).map(λ(e: ℕ × V) => e.snd),
+        Some(i) => m.slots(i).map(λ (e: ℕ × V) => e.snd),
     }) = Some(v),
 ): m.Stored(k, v) {
     match result {
@@ -303,9 +303,9 @@ theorem RobinHoodMap::lookup_some_iff<V>(
     m: RobinHoodMap<V>, k: ℕ, v: V,
     inv: m.Invariant(),
 ): m.lookup(k) = Some(v) ↔ m.Stored(k, v) {
-    ⟨λ(h: m.lookup(k) = Some(v)) => m.stored_of_hit(k, v, m.find(k), m.search_from_home(k, m.cap, Refl()), h), λ(h: m.Stored(k, v)) => m.lookup_of_stored(k, v, inv, h)⟩
+    ⟨λ (h: m.lookup(k) = Some(v)) => m.stored_of_hit(k, v, m.find(k), m.search_from_home(k, m.cap, Refl()), h), λ (h: m.Stored(k, v)) => m.lookup_of_stored(k, v, inv, h)⟩
 }
 
 theorem psl_dist_self(cap, h: ℕ): psl_dist(cap, h, h) = 0 {
-    cong_fn(λ(b: Bool) => choose(b, sub(h, h), sub(cap + h, h)), leb_refl(h)).trans(sub_self(h))
+    cong_fn(λ (b: Bool) => choose(b, sub(h, h), sub(cap + h, h)), leb_refl(h)).trans(sub_self(h))
 }

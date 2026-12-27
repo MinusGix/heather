@@ -8,37 +8,35 @@ import std::data::bitvec::order;
 import native::value;
 import native::op;
 
-namespace Native {
-    namespace Optimize {
-        // About the time until the result is there, on a processor of the last years.
-        fn usual_price(o: Op) → ℕ {
-            match o {
-                // Most are part of the instruction that uses them.
-                word(w, v) => match in_instruction(w, v) {
-                    true => 0,
-                    false => 1,
-                },
-                flag(_) => 0,
-                arith(k, _) => match k {
-                    times => 3,
-                    _ => 1,
-                },
-                divide(_, _) => 25,
-                high_product => 4,
-                select(_) => 3,
-                unary(k, _) => match k {
-                    count_ones => 3,
-                    leading_zeros => 3,
-                    trailing_zeros => 3,
-                    _ => 1,
-                },
-                load(_) => 4,
-                load_item(_) => 4,
-                peek(_) => 4,
-                size(_) => 0,
-                prefix(_) => 0,
+namespace Native::Optimize {
+    // About the time until the result is there, on a processor of the last years.
+    fn usual_price(o: Op) → ℕ {
+        match o {
+            // Most are part of the instruction that uses them.
+            word(w, v) => match in_instruction(w, v) {
+                true => 0,
+                false => 1,
+            },
+            flag(_) => 0,
+            arith(k, _) => match k {
+                times => 3,
                 _ => 1,
-            }
+            },
+            divide(_, _) => 25,
+            high_product => 4,
+            select(_) => 3,
+            unary(k, _) => match k {
+                count_ones => 3,
+                leading_zeros => 3,
+                trailing_zeros => 3,
+                _ => 1,
+            },
+            load(_) => 4,
+            load_item(_) => 4,
+            peek(_) => 4,
+            size(_) => 0,
+            prefix(_) => 0,
+            _ => 1,
         }
     }
 }

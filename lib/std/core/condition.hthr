@@ -16,7 +16,7 @@ inst fn Nat::dec_eq() → DecEq<ℕ> { DecEq::mk(eq_dec, same, λ m n => ⟨same
 namespace Condition {
     // A `Bool` condition says that the bit is true.
     fn bit(b: Bool) → Decide::<(b = true)> {
-        Decide::mk(b.eq_dec(true), b, ⟨λ e => e, λ e h => impossible_tf(J(λ(x: Bool, q: b = x) => x = false, e, h))⟩)
+        Decide::mk(b.eq_dec(true), b, ⟨λ e => e, λ e h => impossible_tf(J(λ (x: Bool, q: b = x) => x = false, e, h))⟩)
     }
 
     fn not<P>(d: Decide<P>) → Decide<¬P> { @Decide::not_dec(P, d) }
@@ -31,11 +31,11 @@ namespace Condition {
 
     // An `if` takes the branch that a proof says.
     theorem taken<P, A>(inst d: Decide<P>, h: P, { x, y: A }): (if P { x } else { y }) = x {
-        J(λ(b: Bool, q: true = b) => b.select(x, y) = x, Refl(), decide_bit_of(d, h).symm)
+        J(λ (b: Bool, q: true = b) => b.select(x, y) = x, Refl(), decide_bit_of(d, h).symm)
     }
 
     theorem skipped<P, A>(inst d: Decide<P>, n: ¬P, { x, y: A }): (if P { x } else { y }) = y {
-        J(λ(b: Bool, q: false = b) => b.select(x, y) = y, Refl(), decide_bit_of_not(d, n).symm)
+        J(λ (b: Bool, q: false = b) => b.select(x, y) = y, Refl(), decide_bit_of_not(d, n).symm)
     }
 
     // The facts that a branch gets from a compound condition.
@@ -162,14 +162,14 @@ namespace Condition {
     // A measure is positive where the condition differs from what it is at zero.
     theorem positive_if(f: ℕ → Bool, n: ℕ, zero: f(0) = false): f(n) → 0 < n {
         match n {
-            0 => λ h => impossible_ft(J(λ(x: Bool, q: f(0) = x) => x = true, h, zero)),
+            0 => λ h => impossible_ft(J(λ (x: Bool, q: f(0) = x) => x = true, h, zero)),
             k + 1 => λ h => nat_lift_le(0, k, nonneg(k)),
         }
     }
 
     theorem positive_unless(f: ℕ → Bool, n: ℕ, zero: f(0)): f(n) = false → 0 < n {
         match n {
-            0 => λ h => impossible_tf(J(λ(x: Bool, q: f(0) = x) => x = false, h, zero)),
+            0 => λ h => impossible_tf(J(λ (x: Bool, q: f(0) = x) => x = false, h, zero)),
             k + 1 => λ h => nat_lift_le(0, k, nonneg(k)),
         }
     }

@@ -833,7 +833,7 @@ theorem mem_append<A>(xs, ys: List<A>, a: A): Mem(a, xs ++ ys) → Or<Mem(a, xs)
 }
 
 theorem mem_append_iff<A>(xs, ys: List<A>, a: A): Iff<Mem(a, xs ++ ys), Or<Mem(a, xs), Mem(a, ys)>> {
-    ⟨mem_append(xs, ys, a), λ(p: Or<Mem(a, xs), Mem(a, ys)>) => match p {
+    ⟨mem_append(xs, ys, a), λ (p: Or<Mem(a, xs), Mem(a, ys)>) => match p {
         Inl(l) => mem_append_l(a, xs, ys, l),
         Inr(r) => mem_append_r(a, xs, ys, r),
     }⟩
@@ -1684,11 +1684,11 @@ theorem force_true(b: Bool): ((b == false) → Empty) → b == true {
 }
 
 theorem data_reflected_true<P>(b: Bool, r: DataReflects<P>(b)): Iff<b == true, P> {
-    ⟨r.yes, λ(p: P) => force_true(b, |e: b == false| r.no(e, p))⟩
+    ⟨r.yes, λ (p: P) => force_true(b, |e: b == false| r.no(e, p))⟩
 }
 
 theorem data_reflected_false<P>(b: Bool, r: DataReflects<P>(b)): Iff<b == false, P → Empty> {
-    ⟨r.no, λ(q: P → Empty) => force_false(b, |e: b == true| q(r.yes(e)))⟩
+    ⟨r.no, λ (q: P → Empty) => force_false(b, |e: b == true| q(r.yes(e)))⟩
 }
 
 theorem all_bit_true_by<A>(
@@ -1737,22 +1737,22 @@ theorem any_bit_reflects<A>(
 theorem bool_clash(b: Bool, f: b == false, t: b == true): Empty { impossible(Eq::trans(f, t)) }
 
 theorem all_bit_true_iff<A>(xs: List<A>, p: A → Bool): Iff<list_all_bit(xs, p) == true, Everywhere(xs, p, true)> {
-    ⟨all_bit_sound(xs, p), λ(u: Everywhere(xs, p, true)) => force_true(list_all_bit(xs, p), |e: list_all_bit(xs, p) == false| {
+    ⟨all_bit_sound(xs, p), λ (u: Everywhere(xs, p, true)) => force_true(list_all_bit(xs, p), |e: list_all_bit(xs, p) == false| {
         let w = all_bit_refute(xs, p, e);
         bool_clash(p(w.witness), w.proof.snd, u(w.witness, w.proof.fst))
     })⟩
 }
 
 theorem all_bit_false_iff<A>(xs: List<A>, p: A → Bool): Iff<list_all_bit(xs, p) == false, Evidence(xs, p, false)> {
-    ⟨all_bit_refute(xs, p), λ(w: Evidence(xs, p, false)) => force_false(list_all_bit(xs, p), |e: list_all_bit(xs, p) == true| bool_clash(p(w.witness), w.proof.snd, all_bit_sound(xs, p, e, w.witness, w.proof.fst)))⟩
+    ⟨all_bit_refute(xs, p), λ (w: Evidence(xs, p, false)) => force_false(list_all_bit(xs, p), |e: list_all_bit(xs, p) == true| bool_clash(p(w.witness), w.proof.snd, all_bit_sound(xs, p, e, w.witness, w.proof.fst)))⟩
 }
 
 theorem any_bit_true_iff<A>(xs: List<A>, p: A → Bool): Iff<list_any_bit(xs, p) == true, Evidence(xs, p, true)> {
-    ⟨any_bit_sound(xs, p), λ(w: Evidence(xs, p, true)) => force_true(list_any_bit(xs, p), |e: list_any_bit(xs, p) == false| bool_clash(p(w.witness), any_bit_refute(xs, p, e, w.witness, w.proof.fst), w.proof.snd))⟩
+    ⟨any_bit_sound(xs, p), λ (w: Evidence(xs, p, true)) => force_true(list_any_bit(xs, p), |e: list_any_bit(xs, p) == false| bool_clash(p(w.witness), any_bit_refute(xs, p, e, w.witness, w.proof.fst), w.proof.snd))⟩
 }
 
 theorem any_bit_false_iff<A>(xs: List<A>, p: A → Bool): Iff<list_any_bit(xs, p) == false, Everywhere(xs, p, false)> {
-    ⟨any_bit_refute(xs, p), λ(u: Everywhere(xs, p, false)) => force_false(list_any_bit(xs, p), |e: list_any_bit(xs, p) == true| {
+    ⟨any_bit_refute(xs, p), λ (u: Everywhere(xs, p, false)) => force_false(list_any_bit(xs, p), |e: list_any_bit(xs, p) == true| {
         let w = any_bit_sound(xs, p, e);
         bool_clash(p(w.witness), u(w.witness, w.proof.fst), w.proof.snd)
     })⟩
@@ -1967,7 +1967,7 @@ theorem len_product<A, B>(xs: List<A>, ys: List<B>): xs.product(ys).len() == lis
 }
 
 theorem list_mem_iff<A>(a: A, xs: List<A>): Iff<list_Mem(a, xs), Mem(a, xs)> {
-    ⟨λ(w: list_Mem(a, xs)) => nth_mem(xs, w.witness, a, w.proof), λ(m: Mem(a, xs)) => ⟨mem_to_nth(xs, a, m).witness, mem_to_nth(xs, a, m).proof.snd⟩⟩
+    ⟨λ (w: list_Mem(a, xs)) => nth_mem(xs, w.witness, a, w.proof), λ (m: Mem(a, xs)) => ⟨mem_to_nth(xs, a, m).witness, mem_to_nth(xs, a, m).proof.snd⟩⟩
 }
 
 theorem list_distinct<A>(xs: List<A>): NoDup(xs) → list_NoDup(xs) {

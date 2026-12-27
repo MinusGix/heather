@@ -19,11 +19,11 @@ theorem forest_direction_sound<A>(
     eq: den(a) = den(b),
 ): forest_direction(e, a, b, forward) → den(e.u) = den(e.v) {
     match forward {
-        true => λ(h: both(same(e.u, a), same(e.v, b))) => {
+        true => λ (h: both(same(e.u, a), same(e.v, b))) => {
             let p := cc_both(same(e.u, a), same(e.v, b), h);
             Eq::trans(cong(den, e.u, a, same_sound(e.u, a, p.fst)), Eq::trans(eq, cong(den, e.v, b, same_sound(e.v, b, p.snd))))
         },
-        false => λ(h: both(same(e.dir, 1), both(same(e.u, b), same(e.v, a)))) => {
+        false => λ (h: both(same(e.dir, 1), both(same(e.u, b), same(e.v, a)))) => {
             let p :=
                 cc_both(same(e.u, b), same(e.v, a), cc_both(same(e.dir, 1), both(same(e.u, b), same(e.v, a)), h).snd);
             Eq::trans(cong(den, e.u, b, same_sound(e.u, b, p.fst)), Eq::trans(eq.symm, cong(den, e.v, a, same_sound(e.v, a, p.snd))))
@@ -59,12 +59,12 @@ theorem forest_explain_sound<A>(
 ): ForestAnswer<A>(den, a, b, buf_explain(f, a, b)) {
     forest_cases<den(a) = den(b)>(
         f.current.forest.connected(a, b),
-        λ(x: Bool) => ForestAnswer<A>(den, a, b, match x {
+        λ (x: Bool) => ForestAnswer<A>(den, a, b, match x {
             false => None,
             true => Some(uf_path(buf_proof(f.current, a), a, b, [])),
         }),
         Refl(),
-        λ(p: den(a) = den(b)) => p,
+        λ (p: den(a) = den(b)) => p,
         ok(a, b),
     )
 }
@@ -85,7 +85,7 @@ theorem forest_conflict_refutes<A>(
     let b := d.rhs;
     forest_cases<den(a) = den(b)>(
         f.current.forest.connected(a, b),
-        λ(x: Bool) => ForestRefutation<A>(den, match (match x {
+        λ (x: Bool) => ForestRefutation<A>(den, match (match x {
             false => None,
             true => Some(uf_path(buf_proof(f.current, a), a, b, [])),
         }) {
@@ -93,7 +93,7 @@ theorem forest_conflict_refutes<A>(
             Some(ss) => Some(UfConflict::mk(UfEdge::mk(a, b, d), ss)),
         }),
         Refl(),
-        λ(p: den(a) = den(b)) => λ(ne: den(a) = den(b) → Empty) => ne(p),
+        λ (p: den(a) = den(b)) => λ (ne: den(a) = den(b) → Empty) => ne(p),
         ok(a, b),
     )
 }

@@ -95,7 +95,7 @@ namespace Follows {
         cx: Running, { b: Bool }, code: Sem(Unit),
         h: Tidy(code),
     ): Follows(cx, b, b, code, λ _ => Act::pure(())) {
-        at_user(cx := cx, a := b, b := b, code, λ _ => Act::pure(()), λ v q s m w same clean => eq_subst_r(λ(t: Prog<Unit × Regs>) => Attains(cx, b, v, λ _ => Act::pure(()), t, s, m), h(cx.env, q), pure(cx := cx, b := b, ())(v)(Regs::asUser(q), s, m, w, same, clean)))
+        at_user(cx := cx, a := b, b := b, code, λ _ => Act::pure(()), λ v q s m w same clean => eq_subst_r(λ (t: Prog<Unit × Regs>) => Attains(cx, b, v, λ _ => Act::pure(()), t, s, m), h(cx.env, q), pure(cx := cx, b := b, ())(v)(Regs::asUser(q), s, m, w, same, clean)))
     }
 
     theorem target_ok(la: Linear, h: Lt(la.toNat(), pow(2, 47)), env: Env, q: Regs):
@@ -103,8 +103,8 @@ namespace Follows {
     {
         have low: Low(la) := Low::of_nat(la, h);
         have half: InHalf(la, 1) :=
-            InHalf(first = low, last = eq_subst_r(λ(a: Linear) => Low(a), Linear::plus_zero(la), low));
-        map_eq(λ(t: Prog<Linear × Regs>) => t.bind(λ x => Prog::ret(((), x.snd))), _, _, InHalf::address(env, q, Seg::cs, Refl(), la, 1, AccessKind::execute, half))
+            InHalf(first = low, last = eq_subst_r(λ (a: Linear) => Low(a), Linear::plus_zero(la), low));
+        map_eq(λ (t: Prog<Linear × Regs>) => t.bind(λ x => Prog::ret(((), x.snd))), _, _, InHalf::address(env, q, Seg::cs, Refl(), la, 1, AccessKind::execute, half))
     }
 
     theorem from_target(
@@ -128,7 +128,7 @@ namespace Follows {
     theorem set_rip(cx: Running, { b: Bool }, la: Linear):
         Follows(cx, b, b, Sem::modifyRegs(λ r => r with { rip = la }), λ _ => setRip(la))
     {
-        λ v p s m w same clean _ => (Undefined::some, Good(value = Refl(), regs = working_at(v with { rip = la }, p with { rip = la }, w.switches, registers_at(v with { rip = la }, p with { rip = la }, user_at(p with { rip = la }, map_eq(λ(q: Regs) => q with { rip = la }, p, Regs::asUser(p), w.regs.user.switches), w.regs.user.host), w.regs.gpr, w.regs.flags, Refl(), w.regs.vec, w.regs.kept)), mem = same, clean = clean))
+        λ v p s m w same clean _ => (Undefined::some, Good(value = Refl(), regs = working_at(v with { rip = la }, p with { rip = la }, w.switches, registers_at(v with { rip = la }, p with { rip = la }, user_at(p with { rip = la }, map_eq(λ (q: Regs) => q with { rip = la }, p, Regs::asUser(p), w.regs.user.switches), w.regs.user.host), w.regs.gpr, w.regs.flags, Refl(), w.regs.vec, w.regs.kept)), mem = same, clean = clean))
     }
 
     theorem fence(cx: Running, { b: Bool }, f: Fence): Follows(cx, b, b, Access::fence(f), λ _ => Act::pure(())) {
@@ -147,7 +147,7 @@ namespace Follows {
     ): From(cx, a, c, v, Sem::regs.bind(λ r => code(r.rip)), λ u => Act::rip.bind(λ pc => y(pc, u))) {
         let whole := Sem::regs.bind(λ r => code(r.rip));
         have plain: From(cx, a, c, v, whole, y(v.rip)) :=
-            λ p s m w same clean => eq_subst_r(λ(f: Linear) => Attains(cx, c, v, y(v.rip), code(f, cx.env, p), s, m), w.regs.rip, next(p, s, m, w, same, clean));
+            λ p s m w same clean => eq_subst_r(λ (f: Linear) => Attains(cx, c, v, y(v.rip), code(f, cx.env, p), s, m), w.regs.rip, next(p, s, m, w, same, clean));
         covered_from(cx := cx, a := a, b := c, v, whole, y(v.rip), λ u => Act::rip.bind(λ pc => y(pc, u)), λ u => covers(y(v.rip, u)(v), Act::rip.bind(λ pc => y(pc, u))(v), Refl(), Refl(), λ met => met), plain)
     }
 
@@ -155,7 +155,7 @@ namespace Follows {
     theorem jump_by(cx: Running, { b: Bool }, by': Bits(64)):
         Follows(cx, b, b, Branch::relativeTarget(Size::b64, by').bind(λ t => Branch::jumpTo(Size::b64, t)), λ _ => Act::rip.bind(λ pc => Act::jump(pc + by')))
     {
-        λ v => with_rip(cx := cx, a := b, c := b, λ pc => Stack::jump(Bits::zext(64, Bits::zext(64, pc + by'))), λ pc _ => Act::jump(pc + by'), v, eq_subst_r(λ(la: Linear) => From(cx, b, b, v, Stack::jump(la), λ _ => Act::jump(v.rip + by')), same_width_twice(v.rip + by'), jump(cx, b := b, v.rip + by')(v)))
+        λ v => with_rip(cx := cx, a := b, c := b, λ pc => Stack::jump(Bits::zext(64, Bits::zext(64, pc + by'))), λ pc _ => Act::jump(pc + by'), v, eq_subst_r(λ (la: Linear) => From(cx, b, b, v, Stack::jump(la), λ _ => Act::jump(v.rip + by')), same_width_twice(v.rip + by'), jump(cx, b := b, v.rip + by')(v)))
     }
 
     theorem jump_if(cx: Running, taken: Bool, by': Bits(64)):
@@ -201,7 +201,7 @@ namespace Follows {
         let first := Sem::whenShown(Choice::badCallChecksStack, Stack::stackSlot(64, 1).void());
         let early := Stack::checkTarget(la).beforeFault(first);
         have checks: Follows(cx, false, false, early, λ _ => Act::need(Need::lands(la))) :=
-            from_target(cx := cx, b := false, early, la, λ low env q => map_eq(λ(t: Prog<Unit × Regs>) => Sem::beforeFault(λ _ _ => t, first)(env, Regs::asUser(q)), _, Prog::ret(((), Regs::asUser(q))), target_ok(la, low, env, q)));
+            from_target(cx := cx, b := false, early, la, λ low env q => map_eq(λ (t: Prog<Unit × Regs>) => Sem::beforeFault(λ _ _ => t, first)(env, Regs::asUser(q)), _, Prog::ret(((), Regs::asUser(q))), target_ok(la, low, env, q)));
         have skips: Follows(cx, false, false, Sem::pure(()), λ _ => Act::need(Need::lands(la))) :=
             from_target(cx := cx, b := false, Sem::pure(()), la, λ _ _ _ => Refl());
         λ v => shown(cx := cx, a := false, b := false, Choice::badCallPushes, λ c => Sem::when(! c, early), λ _ => Act::need(Need::lands(la)), v, λ c => match c {
@@ -214,7 +214,7 @@ namespace Follows {
         Follows(cx, false, true, Branch::pushReturn(Size::b64, shadowed, guard(la)), λ _ => Act::need(Need::lands(la)).bind(λ _ => Act::rip.bind(λ pc => Act::push(Size::b64, pc))))
     {
         let long := Act::need(Need::lands(la)).bind(λ _ => Act::rip.bind(λ pc => Act::push(Size::b64, pc)));
-        let plain := λ(pc: Linear) => guard(la).bind(λ _ => Stack::pushValue(pc));
+        let plain := λ (pc: Linear) => guard(la).bind(λ _ => Stack::pushValue(pc));
         have no_shadow: (s: Bool, env: Env, q: Regs) → Branch::pushReturn(Size::b64, s, guard(la))(env, Regs::asUser(q)) = plain(Bits::zext(64, q.rip))(env, Regs::asUser(q)) := λ s env => match s {
             true => by_cet(λ r => Branch::pushReturn(Size::b64, true, guard(la))(env, r) = plain(Bits::zext(64, r.rip))(env, r), λ c q => match c {
                 true => Refl(),
@@ -227,8 +227,8 @@ namespace Follows {
             have pushes: From(cx, false, true, v, plain(v.rip), λ _ => long) :=
                 then(cx := cx, a := false, b := false, c := true, guard(la), λ _ => Stack::pushValue(v.rip), Act::need(Need::lands(la)), λ _ _ => Act::push(Size::b64, v.rip), guarded(cx, la), λ _ => push_value(cx, Size::b64, v.rip))(v);
             have tree: Branch::pushReturn(Size::b64, shadowed, guard(la))(cx.env, Regs::asUser(q)) = plain(v.rip)(cx.env, Regs::asUser(q)) :=
-                no_shadow(shadowed, cx.env, q).trans(map_eq(λ(pc: Linear) => plain(pc)(cx.env, Regs::asUser(q)), _, _, here));
-            eq_subst_r(λ(t: Prog<Unit × Regs>) => Attains(cx, true, v, λ _ => long, t, s, m), tree, pushes(Regs::asUser(q), s, m, w, same, clean))
+                no_shadow(shadowed, cx.env, q).trans(map_eq(λ (pc: Linear) => plain(pc)(cx.env, Regs::asUser(q)), _, _, here));
+            eq_subst_r(λ (t: Prog<Unit × Regs>) => Attains(cx, true, v, λ _ => long, t, s, m), tree, pushes(Regs::asUser(q), s, m, w, same, clean))
         })
     }
 
@@ -244,7 +244,7 @@ namespace Follows {
     theorem jump_to(cx: Running, { b: Bool }, la: Linear):
         Follows(cx, b, b, Branch::jumpTo(Size::b64, la), λ _ => Act::jump(la))
     {
-        eq_subst_r(λ(a: Linear) => Follows(cx, b, b, Stack::jump(a), λ _ => Act::jump(la)), same_width(la), jump(cx, b := b, la))
+        eq_subst_r(λ (a: Linear) => Follows(cx, b, b, Stack::jump(a), λ _ => Act::jump(la)), same_width(la), jump(cx, b := b, la))
     }
 
     fn callAct(la: Linear) → Act(Unit) { Act::rip.bind(λ pc => Act::push(Size::b64, pc).bind(λ _ => Act::jump(la))) }
@@ -258,7 +258,7 @@ namespace Follows {
         let long := push.bind(λ _ => Act::pure(()).bind(λ _ => Act::jump(la)));
         let rest := Branch::popAtFault(Size::b64, check).bind(λ _ => Branch::jumpTo(Size::b64, la));
         have pushes: Follows(cx, false, true, Branch::pushReturn(Size::b64, shadowed, guard(Bits::zext(64, la))), λ _ => push) :=
-            eq_subst_r(λ(a: Linear) => Follows(cx, false, true, Branch::pushReturn(Size::b64, shadowed, guard(a)), λ _ => push), there, push_return(cx, shadowed, la));
+            eq_subst_r(λ (a: Linear) => Follows(cx, false, true, Branch::pushReturn(Size::b64, shadowed, guard(a)), λ _ => push), there, push_return(cx, shadowed, la));
         covered(cx := cx, a := false, b := true, Branch::callTo(Size::b64, la, shadowed), λ _ => long, λ _ => callAct(la), λ _ v => covers(long(v), callAct(la)(v), Refl(), Refl(), λ met => (met.snd.fst, met)), then(cx := cx, a := false, b := true, c := true, Branch::pushReturn(Size::b64, shadowed, guard(Bits::zext(64, la))), λ _ => rest, push, λ _ _ => Act::pure(()).bind(λ _ => Act::jump(la)), pushes, λ _ => then(cx := cx, a := true, b := true, c := true, Branch::popAtFault(Size::b64, check), λ _ => Branch::jumpTo(Size::b64, la), Act::pure(()), λ _ _ => Act::jump(la), no_pop_at_fault(cx, b := true, check), λ _ => jump_to(cx, b := true, la))))
     }
 
@@ -269,7 +269,7 @@ namespace Follows {
             let shadowed := bne(by', bv(0, 64));
             let long := Act::rip.bind(λ pc => callAct(pc + by'));
             let code := Branch::call(Size16Up::b64, by').run();
-            covered_from(cx := cx, a := false, b := true, v, code, λ _ => long, λ _ => Act::branch(Branch::call(Size16Up::b64, by')), λ _ => covers(long(v), Act::branch(Branch::call(Size16Up::b64, by'))(v), Refl(), Refl(), λ met => met), with_rip(cx := cx, a := false, c := true, λ pc => Branch::callTo(Size::b64, Bits::zext(64, pc + by'), shadowed), λ pc _ => callAct(pc + by'), v, eq_subst_r(λ(la: Linear) => From(cx, false, true, v, Branch::callTo(Size::b64, la, shadowed), λ _ => callAct(v.rip + by')), same_width(v.rip + by'), call_to(cx, shadowed, v.rip + by')(v))))
+            covered_from(cx := cx, a := false, b := true, v, code, λ _ => long, λ _ => Act::branch(Branch::call(Size16Up::b64, by')), λ _ => covers(long(v), Act::branch(Branch::call(Size16Up::b64, by'))(v), Refl(), Refl(), λ met => met), with_rip(cx := cx, a := false, c := true, λ pc => Branch::callTo(Size::b64, Bits::zext(64, pc + by'), shadowed), λ pc _ => callAct(pc + by'), v, eq_subst_r(λ (la: Linear) => From(cx, false, true, v, Branch::callTo(Size::b64, la, shadowed), λ _ => callAct(v.rip + by')), same_width(v.rip + by'), call_to(cx, shadowed, v.rip + by')(v))))
         }
     }
 
@@ -300,7 +300,7 @@ namespace Follows {
             true => Refl(),
             false => Refl(),
         });
-        at_user(cx := cx, a := false, b := false, Branch::popReturn(Size::b64), λ _ => Act::pop(Size::b64), λ v q s m w same clean => eq_subst_r(λ(t: Prog<Bits(64) × Regs>) => Attains(cx, false, v, λ _ => Act::pop(Size::b64), t, s, m), no_shadow(cx.env, q), pop_value(cx, Size::b64)(v)(Regs::asUser(q), s, m, w, same, clean)))
+        at_user(cx := cx, a := false, b := false, Branch::popReturn(Size::b64), λ _ => Act::pop(Size::b64), λ v q s m w same clean => eq_subst_r(λ (t: Prog<Bits(64) × Regs>) => Attains(cx, false, v, λ _ => Act::pop(Size::b64), t, s, m), no_shadow(cx.env, q), pop_value(cx, Size::b64)(v)(Regs::asUser(q), s, m, w, same, clean)))
     }
 
     theorem ret(cx: Running, extra: Bits(16)):

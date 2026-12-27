@@ -227,7 +227,7 @@ namespace SimdMove {
                 VecOperand::writeLanes(shape, v.dst(), Lanes::setLanes(x, List::map(λ i => (i, bv(0, 32)), zeroed.onePositions())))
             },
             vinsert(lane, block, v, index) =>
-                Operands::run(Packed::operands(VecMem::source, lane.size(), v), λ(s: VecShape::Shape) => Shape::noFaultSuppression(s) with { length = block.length() }, λ _ _ left x => Lanes::setLaneAt(index.toNat(), left, Bits::zext(block.length().bits(), x))),
+                Operands::run(Packed::operands(VecMem::source, lane.size(), v), λ (s: VecShape::Shape) => Shape::noFaultSuppression(s) with { length = block.length() }, λ _ _ left x => Lanes::setLaneAt(index.toNat(), left, Bits::zext(block.length().bits(), x))),
             vextract(_, block, v, index) =>
                 { VecDest::writeCheckingAll(shape, Lanes::laneAt(block.length().bits(), index.toNat(), (<- VecOperand::readVec(Shape::bits(shape), v.src()))), v) },
             extrq(dst, control) => {

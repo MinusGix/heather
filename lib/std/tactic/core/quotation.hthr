@@ -46,7 +46,9 @@ fn capture_get(m: Captures, name: ℕ) → Checked<ℕ> {
     }
 }
 
-fn capture_expr(m: Captures, name: ℕ) → Checked<Expr> { then_checked(capture_get(m, name), λ(h: ℕ) => Accepted(Hd(h))) }
+fn capture_expr(m: Captures, name: ℕ) → Checked<Expr> {
+    then_checked(capture_get(m, name), λ (h: ℕ) => Accepted(Hd(h)))
+}
 
 struct Spine {
     head: ℕ,
@@ -93,7 +95,7 @@ struct QuoteShape {
     args: List<QuoteSubject>,
 }
 
-fn live_args(xs: List<ℕ>) → List<QuoteSubject> { xs.map(λ(h: ℕ) => QuoteLive(h)) }
+fn live_args(xs: List<ℕ>) → List<QuoteSubject> { xs.map(λ (h: ℕ) => QuoteLive(h)) }
 
 fn live_shape(host: QuoteHost, h: ℕ) → QuoteShape {
     let n := host.view(h);
@@ -157,7 +159,7 @@ fn match_node(p: QuotedPattern, host: QuoteHost, s: SnapInfo, i: ℕ) → Checke
 }
 
 fn match_pat(h: ℕ, host: QuoteHost, plan: Checked<QuotedPattern>) → Checked<Option<Captures>> {
-    then_checked(plan, λ(p: QuotedPattern) => match_at(p, host, h))
+    then_checked(plan, λ (p: QuotedPattern) => match_at(p, host, h))
 }
 
 fn first_local(p: QuotedPattern, host: QuoteHost, ls: List<LocalInfo>) → Checked<Option<ℕ × Captures>> {
@@ -173,10 +175,10 @@ fn first_local(p: QuotedPattern, host: QuoteHost, ls: List<LocalInfo>) → Check
     }
 }
 
-fn q_any() → QuotedPattern { QuotedPattern::mk(λ(host: QuoteHost, x: QuoteSubject, m: Captures) => Accepted(Some(m))) }
+fn q_any() → QuotedPattern { QuotedPattern::mk(λ (host: QuoteHost, x: QuoteSubject, m: Captures) => Accepted(Some(m))) }
 
 fn q_bind(name: ℕ) → QuotedPattern {
-    QuotedPattern::mk(λ(host: QuoteHost, x: QuoteSubject, m: Captures) => Accepted(capture_at(host, m, name, x)))
+    QuotedPattern::mk(λ (host: QuoteHost, x: QuoteSubject, m: Captures) => Accepted(capture_at(host, m, name, x)))
 }
 
 fn literal_is(h: SHead, n: ℕ) → Bool {
@@ -192,13 +194,13 @@ fn literal_is(h: SHead, n: ℕ) → Bool {
 }
 
 fn q_nat(n: ℕ) → QuotedPattern {
-    QuotedPattern::mk(λ(host: QuoteHost, x: QuoteSubject, m: Captures) => then_checked(shape(host, x), λ(v: QuoteShape) => Accepted(choose(literal_is(v.head, n), Some(m), None<Captures>))))
+    QuotedPattern::mk(λ (host: QuoteHost, x: QuoteSubject, m: Captures) => then_checked(shape(host, x), λ (v: QuoteShape) => Accepted(choose(literal_is(v.head, n), Some(m), None<Captures>))))
 }
 
 fn q_sequence<A>(xs: List<Checked<A>>) → Checked<List<A>> {
     match xs {
         [] => Accepted(Nil<A>),
-        [x, ..t] with (ih) => then_checked(x, λ(a: A) => then_checked(ih, λ(more: List<A>) => Accepted([a, ..more]))),
+        [x, ..t] with (ih) => then_checked(x, λ (a: A) => then_checked(ih, λ (more: List<A>) => Accepted([a, ..more]))),
     }
 }
 
@@ -223,7 +225,7 @@ fn q_args(host: QuoteHost, ps: List<QuotedPattern>, args: List<QuoteSubject>, m:
 }
 
 fn q_shape(test: SHead → Bool, ps: List<QuotedPattern>) → QuotedPattern {
-    QuotedPattern::mk(λ(host: QuoteHost, x: QuoteSubject, m: Captures) => then_checked(shape(host, x), λ(v: QuoteShape) => choose(test(v.head), q_args(host, ps, v.args, m), Accepted(None<Captures>))))
+    QuotedPattern::mk(λ (host: QuoteHost, x: QuoteSubject, m: Captures) => then_checked(shape(host, x), λ (v: QuoteShape) => choose(test(v.head), q_args(host, ps, v.args, m), Accepted(None<Captures>))))
 }
 
 fn q_eq(left, right: QuotedPattern) → QuotedPattern { q_shape(is_equation, [left, right]) }
@@ -236,11 +238,11 @@ fn live_spine(host: QuoteHost, x: QuoteSubject) → Checked<Option<Spine>> {
 }
 
 fn q_named(name: ℕ, ps: List<QuotedPattern>, explicit: Bool) → QuotedPattern {
-    QuotedPattern::mk(λ(host: QuoteHost, x: QuoteSubject, m: Captures) => then_checked(shape(host, x), λ(v: QuoteShape) => match is_global(v.head, host.lookup(name)) {
+    QuotedPattern::mk(λ (host: QuoteHost, x: QuoteSubject, m: Captures) => then_checked(shape(host, x), λ (v: QuoteShape) => match is_global(v.head, host.lookup(name)) {
         false => Accepted(None<Captures>),
         true => match explicit {
             false => q_args(host, ps, v.args, m),
-            true => then_checked(live_spine(host, x), λ(o: Option<Spine>) => match o {
+            true => then_checked(live_spine(host, x), λ (o: Option<Spine>) => match o {
                 None => Accepted(None<Captures>),
                 Some(sp) => q_args(host, ps, live_args(sp.args), m),
             }),
@@ -253,7 +255,7 @@ fn q_global(name: ℕ, args: List<QuotedPattern>) → QuotedPattern { q_named(na
 fn q_explicit(name: ℕ, args: List<QuotedPattern>) → QuotedPattern { q_named(name, args, true) }
 
 fn q_ctor(owner, index: ℕ, args: List<QuotedPattern>) → QuotedPattern {
-    QuotedPattern::mk(λ(host: QuoteHost, x: QuoteSubject, m: Captures) => q_shape(λ(h: SHead) => is_ctor(h, host.lookup(owner), index), args).run(host, x, m))
+    QuotedPattern::mk(λ (host: QuoteHost, x: QuoteSubject, m: Captures) => q_shape(λ (h: SHead) => is_ctor(h, host.lookup(owner), index), args).run(host, x, m))
 }
 
 fn callable(h: SHead) → Bool {
@@ -269,9 +271,9 @@ fn callable(h: SHead) → Bool {
 }
 
 fn q_head(name: ℕ, ps: List<QuotedPattern>) → QuotedPattern {
-    QuotedPattern::mk(λ(host: QuoteHost, x: QuoteSubject, m: Captures) => then_checked(shape(host, x), λ(v: QuoteShape) => match both(callable(v.head), same(v.args.len(), ps.len())) {
+    QuotedPattern::mk(λ (host: QuoteHost, x: QuoteSubject, m: Captures) => then_checked(shape(host, x), λ (v: QuoteShape) => match both(callable(v.head), same(v.args.len(), ps.len())) {
         false => Accepted(None<Captures>),
-        true => then_checked(live_spine(host, x), λ(o: Option<Spine>) => match o {
+        true => then_checked(live_spine(host, x), λ (o: Option<Spine>) => match o {
             None => Accepted(None<Captures>),
             Some(sp) => match capture_at(host, m, name, QuoteLive(sp.head)) {
                 None => Accepted(None<Captures>),
@@ -290,15 +292,15 @@ fn term_blank() → Checked<Expr> { Accepted(Blank) }
 fn term_nat(n: ℕ) → Checked<Expr> { Accepted(NatLit(n)) }
 
 fn term_eq(left, right: Checked<Expr>) → Checked<Expr> {
-    then_checked(left, λ(a: Expr) => then_checked(right, λ(b: Expr) => Accepted(Equation(a, b))))
+    then_checked(left, λ (a: Expr) => then_checked(right, λ (b: Expr) => Accepted(Equation(a, b))))
 }
 
 fn term_apply(f: Expr, args: List<Checked<Expr>>) → Checked<Expr> {
-    then_checked(q_sequence(args), λ(xs: List<Expr>) => Accepted(apply_all(f, xs)))
+    then_checked(q_sequence(args), λ (xs: List<Expr>) => Accepted(apply_all(f, xs)))
 }
 
 fn term_call(head: Checked<Expr>, args: List<Checked<Expr>>) → Checked<Expr> {
-    then_checked(head, λ(f: Expr) => term_apply(f, args))
+    then_checked(head, λ (f: Expr) => term_apply(f, args))
 }
 
 fn term_global(host: QuoteHost, name: ℕ, args: List<Checked<Expr>>) → Checked<Expr> {

@@ -189,7 +189,7 @@ theorem execute_block_append<M>(step: Instruction → M → M, xs, ys: List<Inst
 }
 
 fn execute_block_normal<M>(instructions: List<Instruction>, before: MachineState<M>) → MachineState<M> {
-    execute_block_with(λ(i: Instruction, s: MachineState<M>) => execute_normal(decoded_canonical(i), s), instructions, before)
+    execute_block_with(λ (i: Instruction, s: MachineState<M>) => execute_normal(decoded_canonical(i), s), instructions, before)
 }
 
 fn ExecuteBlock<M>(instructions: List<Instruction>, before, after: MachineState<M>) → Sort {

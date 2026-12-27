@@ -102,7 +102,7 @@ theorem nothing_more(n: ℕ): n + 0 = n { by omega }
 // What comes after `n` doesn't count.
 theorem sum_rest(n: ℕ, f: ℕ → ℕ): ∀ m: ℕ, (∀ j: ℕ, n <= j → j < n + m → f(j) = 0) → sum(n + m, f) = sum(n, f) {
     λ m => match m {
-        0 => λ _ => cong(λ(k: ℕ) => sum(k, f), _, _, nothing_more(n)),
+        0 => λ _ => cong(λ (k: ℕ) => sum(k, f), _, _, nothing_more(n)),
         m + 1 with (ih) => λ none => {
             have next: n + Succ(m) = Succ(n + m) := by omega;
             have last: f(n + m) = 0 := none(n + m, by omega, by omega);

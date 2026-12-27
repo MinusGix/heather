@@ -213,7 +213,7 @@ namespace Spelling {
         match cs {
             [] => None,
             [c, ..rest] => {
-                let is := λ(m: Mark) => (Read { got: m, rest: rest, shorter: by omega }
+                let is := λ (m: Mark) => (Read { got: m, rest: rest, shorter: by omega }
                 : Read<Mark>([c, ..rest]));
                 if c == '\\'.code {
                     match rest {

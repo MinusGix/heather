@@ -37,7 +37,7 @@ namespace Regex {
     }
 
     theorem spelled_letter({ p: ℕ → Sort }):
-        Language::letter(p).through(λ(c: Char) => c.code).image(spelled) ≈ Spelled(λ c => p(c.code))
+        Language::letter(p).through(λ (c: Char) => c.code).image(spelled) ≈ Spelled(λ c => p(c.code))
     {
         λ _ => ⟨
             λ ⟨cs, is, _, one, h⟩ => match cs {
@@ -50,7 +50,7 @@ namespace Regex {
     }
 
     // What `r.utf8` matches are the characters that `r` matches, as bytes.
-    theorem utf8_same(r: Regex): r.utf8().Denotes() ≈ r.Denotes().through(λ(c: Char) => c.code).image(spelled) {
+    theorem utf8_same(r: Regex): r.utf8().Denotes() ≈ r.Denotes().through(λ (c: Char) => c.code).image(spelled) {
         match r {
             NoMatch => λ _ => ⟨λ h => match h {}, λ ⟨_, _, h⟩ => match h {}⟩,
             Eps => λ _ => ⟨λ h => ⟨[], h, Refl()⟩, λ ⟨cs, is, none⟩ => match cs {

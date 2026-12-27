@@ -181,7 +181,7 @@ theorem line_start_is(
     fresh: before = [] ∨ ∃ b: Text, before = b ++ [10],
 ): line_start(xs, from, stop, fits).toNat() = from.toNat() + before.len() {
     rw(line_start);
-    apply Loop::repeat_rule(line_start::loop(xs, from, stop, fits), Refl(), λ(i: u64) => from.toNat() + before.len() <= i.toNat() ∧ i.toNat() < stop.toNat(), λ(i: u64) => i.toNat() = from.toNat() + before.len());
+    apply Loop::repeat_rule(line_start::loop(xs, from, stop, fits), Refl(), λ (i: u64) => from.toNat() + before.len() <= i.toNat() ∧ i.toNat() < stop.toNat(), λ (i: u64) => i.toNat() = from.toNat() + before.len());
     ?start := ⟨by omega, by omega⟩;
     ?keeps := λ i more so_far => {
         have ⟨after, _⟩ := Bool::and_true_iff(_, _).mp(Condition::also_left(_, _, more));
@@ -277,7 +277,7 @@ theorem line_stop_is(
 ): line_stop(xs, n, i, fits).toNat() = from.toNat() + before.len() + line.len() {
     let stop := from.toNat() + before.len() + line.len();
     rw(line_stop);
-    apply Loop::repeat_rule(line_stop::loop(xs, n, i, fits), Refl(), λ(j: u64) => from.toNat() + before.len() <= j.toNat() ∧ (j.toNat() < stop ∨ j.toNat() = n.toNat() ∧ stop = n.toNat()), λ(j: u64) => (if j < n { j + 1 } else { n }).toNat() = stop);
+    apply Loop::repeat_rule(line_stop::loop(xs, n, i, fits), Refl(), λ (j: u64) => from.toNat() + before.len() <= j.toNat() ∧ (j.toNat() < stop ∨ j.toNat() = n.toNat() ∧ stop = n.toNat()), λ (j: u64) => (if j < n { j + 1 } else { n }).toNat() = stop);
     ?start := ⟨on, Inl(less)⟩;
     ?keeps := λ j more so_far => {
         have ⟨after, inside⟩ := so_far;

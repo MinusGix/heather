@@ -101,7 +101,7 @@ namespace FloatOrder {
     }
 
     theorem same_as(p: SsePrecision, c: Mxcsr):
-        Sigma(λ(g: (x, y: Bits(p.precision().lane().bits())) → FloatOrder) => (x, y: Bits(p.precision().lane().bits())) → g(x, y) = compared(p, c, x, y))
+        Sigma(λ (g: (x, y: Bits(p.precision().lane().bits())) → FloatOrder) => (x, y: Bits(p.precision().lane().bits())) → g(x, y) = compared(p, c, x, y))
     {
         (compared(p, c), λ _ _ => Refl())
     }

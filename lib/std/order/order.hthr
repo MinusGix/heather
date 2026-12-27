@@ -32,11 +32,11 @@ inst fn int_linear_order() → Relation::LinearOrder<Int>(iLe) {
 }
 
 fn eq_then_rel<A>(r: A → A → Sort) → Trans<A>(RelId<A>, r, r) {
-    Trans::mk(λ x y z h p => J(λ(a: A, e: y = a) => r(a, z), p, h.symm))
+    Trans::mk(λ x y z h p => J(λ (a: A, e: y = a) => r(a, z), p, h.symm))
 }
 
 fn rel_then_eq<A>(r: A → A → Sort) → Trans<A>(r, RelId<A>, r) {
-    Trans::mk(λ x y z h p => J(λ(a: A, e: y = a) => r(x, a), h, p))
+    Trans::mk(λ x y z h p => J(λ (a: A, e: y = a) => r(x, a), h, p))
 }
 
 fn ProductOrder<A, B>(ra: A → A → Sort, rb: B → B → Sort, x, y: A × B) → Sort { ra(x.fst, y.fst) ∧ rb(x.snd, y.snd) }

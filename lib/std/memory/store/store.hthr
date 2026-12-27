@@ -110,9 +110,9 @@ namespace Store<S>({ H: Heap<S> }, { s0: S }) {
             level: s.good.level,
             words: r.words,
             map: map,
-            here: H.stored(s.heap, s.block, s.good.words, r.words, s.good.here, s.as_long(r), s.block).trans(cong(λ(b: Bool) => if b { Some(r.words) } else { H.block(s.heap, s.block) }, _, _, same_self(s.block))),
+            here: H.stored(s.heap, s.block, s.good.words, r.words, s.good.here, s.as_long(r), s.block).trans(cong(λ (b: Bool) => if b { Some(r.words) } else { H.block(s.heap, s.block) }, _, _, same_self(s.block))),
             free: s.good.free,
-            others: λ c not => H.stored(s.heap, s.block, s.good.words, r.words, s.good.here, s.as_long(r), c).trans(cong(λ(b: Bool) => if b { Some(r.words) } else { H.block(s.heap, c) }, _, _, not).trans(s.good.others(c, not))),
+            others: λ c not => H.stored(s.heap, s.block, s.good.words, r.words, s.good.here, s.as_long(r), c).trans(cong(λ (b: Bool) => if b { Some(r.words) } else { H.block(s.heap, c) }, _, _, not).trans(s.good.others(c, not))),
             size: s.good.size,
             some: s.good.some,
             fits: s.good.fits,
@@ -136,8 +136,8 @@ namespace Store<S>({ H: Heap<S> }, { s0: S }) {
         s.map().size() < (3 * s.q).toNat() ∨ s.map().get(k).is_some()
     {
         match room_or_there(yes) {
-            Inl(less) => Inl(eq_subst_l(λ(c: ℕ) => c < (3 * s.q).toNat(), s.good.counted, less)),
-            Inr(there) => Inr(cong(λ(o: Option<u64>) => o.is_some(), _, _, s.get_right(k).symm).trans(there)),
+            Inl(less) => Inl(eq_subst_l(λ (c: ℕ) => c < (3 * s.q).toNat(), s.good.counted, less)),
+            Inr(there) => Inr(cong(λ (o: Option<u64>) => o.is_some(), _, _, s.get_right(k).symm).trans(there)),
         }
     }
 
@@ -148,7 +148,7 @@ namespace Store<S>({ H: Heap<S> }, { s0: S }) {
         have old: Rows::set(s.rows(), 4 * s.q, k, v).fst = s.map().get(k) := s.get_right(k);
         rw(old, s.holds.size_set(k, v, s.room_says(k, room)));
         count_more(_, s.good.counted, match s.room_says(k, room) {
-            Inl(less) => Inl(eq_subst_l(λ(c: ℕ) => c < (3 * s.q).toNat(), s.good.counted, less)),
+            Inl(less) => Inl(eq_subst_l(λ (c: ℕ) => c < (3 * s.q).toNat(), s.good.counted, less)),
             Inr(there) => Inr(there),
         })
     }

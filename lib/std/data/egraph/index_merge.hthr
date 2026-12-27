@@ -28,12 +28,12 @@ theorem eg_merge_size<Op, R>(g: EGraph<Op, R>, u, v: ℕ, w: EWhy<R>): g.merge(u
 }
 
 theorem eg_relabel_loser(cu, cv: ℕ): EGraph::relabel(cu, cv, cv) = cu {
-    cong(λ(b: Bool) => choose(b, cu, cv), same(cv, cv), true, same_self(cv))
+    cong(λ (b: Bool) => choose(b, cu, cv), same(cv, cv), true, same_self(cv))
 }
 
 theorem eg_map_loser(
     cs: List<ℕ>, cu, cv, i: ℕ,
     h: cs.get(i) = Some(cv),
 ): cs.map(EGraph::relabel(cu, cv)).get(i) = Some(cu) {
-    nth_map_some(cs, EGraph::relabel(cu, cv), i, cv, h).trans(cong(λ(n: ℕ) => Some(n), EGraph::relabel(cu, cv, cv), cu, eg_relabel_loser(cu, cv)))
+    nth_map_some(cs, EGraph::relabel(cu, cv), i, cv, h).trans(cong(λ (n: ℕ) => Some(n), EGraph::relabel(cu, cv, cv), cu, eg_relabel_loser(cu, cv)))
 }

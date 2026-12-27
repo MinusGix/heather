@@ -145,6 +145,6 @@ namespace Config {
     // assumes this, since a valid profile may be larger.
     record Exact(n: ℕ, cfg: Config(n), e: Evidence) {
         valid: Valid(_, cfg, e),
-        least: (d: Choice, shown: Bool) → cfg.profile(d).admits(shown) → Sigma(λ(i: Fin(n)) => cfg.cpu(i).profile(e, d).admits(shown)),
+        least: (d: Choice, shown: Bool) → cfg.profile(d).admits(shown) → Sigma(λ (i: Fin(n)) => cfg.cpu(i).profile(e, d).admits(shown)),
     }
 }

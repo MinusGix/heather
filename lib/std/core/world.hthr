@@ -12,7 +12,7 @@ inst fn bind_dne() → Bind(λ A => Dne<A>) { Bind::mk(λ A B m f => m.bind(f)) 
 
 inst fn pointed_dne() → Pointed(λ A => Dne<A>) { Pointed::mk(λ A a => Dne::pure(a)) }
 
-theorem Dne::em(P: Sort): Dne<P ∨ ¬P> { Dne::mk<P ∨ ¬P>(λ k => k(Inr<P, ¬P>(λ(p: P) => k(Inl<P, ¬P>(p))))) }
+theorem Dne::em(P: Sort): Dne<P ∨ ¬P> { Dne::mk<P ∨ ¬P>(λ k => k(Inr<P, ¬P>(λ (p: P) => k(Inl<P, ¬P>(p))))) }
 
 theorem Dne::by_contradiction<P>(f: ¬P → Empty): Dne<P> { Dne::mk<P>(f) }
 
@@ -185,7 +185,7 @@ fn lift_dec(n, m: ℕ, d: n <= m ∨ ((n <= m) → Empty)) → Succ(n) <= Succ(m
     match d {
         Inl(p) => Inl(lift_le(n, m, p)),
         Inr(q) =>
-            Inr::<Succ(n) <= Succ(m), (Succ(n) <= Succ(m)) → Empty>(λ(h: Succ(n) <= Succ(m)) => q(lower_le(n, m, h))),
+            Inr::<Succ(n) <= Succ(m), (Succ(n) <= Succ(m)) → Empty>(λ (h: Succ(n) <= Succ(m)) => q(lower_le(n, m, h))),
     }
 }
 

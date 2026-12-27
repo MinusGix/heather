@@ -63,7 +63,7 @@ namespace Strings {
         at': q.gpr.get(g) = la + bv(d * sz.bytes(), 64),
         k, j: ℕ,
     ): at(q, sz, g, k) + bv(j, 64) = la + bv((d + k) * sz.bytes() + j, 64) {
-        map_eq(λ(x: Linear) => (x + bv(k * sz.bytes(), 64)) + bv(j, 64), _, _, at').trans(Linear::in_element(la, d, k, j, sz.bytes()))
+        map_eq(λ (x: Linear) => (x + bv(k * sz.bytes(), 64)) + bv(j, 64), _, _, at').trans(Linear::in_element(la, d, k, j, sz.bytes()))
     }
 
     // An access to it stays in the lower half.
@@ -71,12 +71,12 @@ namespace Strings {
         cx: Running, kind: AccessKind, la: Linear, sz: Size,
         h: (j: ℕ) → Lt(j, sz.bytes()) → cx.own.Permits(kind, la + bv(j, 64)),
     ): Allows(cx.own, kind, la, sz.bytes()) {
-        Allows(fits = fits_above(_, sz.bytes(), cx.low(kind, la, eq_subst_r(λ(a: Linear) => cx.own.Permits(kind, a), Linear::plus_zero(la), h(0, some_bytes(sz)))), few_bytes(sz)), each = h)
+        Allows(fits = fits_above(_, sz.bytes(), cx.low(kind, la, eq_subst_r(λ (a: Linear) => cx.own.Permits(kind, a), Linear::plus_zero(la), h(0, some_bytes(sz)))), few_bytes(sz)), each = h)
     }
 
     // The bytes that it may load: those of the source.
     fn sources(op: StringOp, sz: Size, v: View, m: Bytewise) → Seen {
-        Seen(mem = m, sure = λ a => loads(op) × Sigma(λ(i: ℕ) => Lt(i, total(op, v) * sz.bytes()) × (a = v.gpr.rsi + bv(i, 64))))
+        Seen(mem = m, sure = λ a => loads(op) × Sigma(λ (i: ℕ) => Lt(i, total(op, v) * sz.bytes()) × (a = v.gpr.rsi + bv(i, 64))))
     }
 
     // No byte of the source changes.
@@ -122,7 +122,7 @@ namespace Strings {
         a: Linear,
         h: sources(op, sz, v, m).sure(a),
     ): m(a) = want(op, sz, v)(a) {
-        eq_subst_r(λ(a: Linear) => m(a) = want(op, sz, v)(a), h.snd.snd.snd, source_same(ready, torn, h.fst, h.snd.fst, h.snd.snd.fst).trans(source_kept(ready, h.fst, h.snd.fst, h.snd.snd.fst).symm))
+        eq_subst_r(λ (a: Linear) => m(a) = want(op, sz, v)(a), h.snd.snd.snd, source_same(ready, torn, h.fst, h.snd.fst, h.snd.snd.fst).trans(source_kept(ready, h.fst, h.snd.fst, h.snd.snd.fst).symm))
     }
 }
 
@@ -132,8 +132,8 @@ theorem moved_back(la, dst, x: Bits(64)): la + x = dst + ((la - dst) + x) { by b
 
 theorem from_there(la, x, r, y: Bits(64), h: la + x = (r + x) + y): la = r + y {
     have turned: (r + x) + y = (r + y) + x :=
-        Eq::trans(BitVec::add_assoc(r, x, y), Eq::trans(map_eq(λ(z: Bits(64)) => r + z, _, _, BitVec::add_comm(x, y)), BitVec::add_assoc(r, y, x)));
-    BitVec::add_sub_cancel(la, x).symm.trans(map_eq(λ(z: Bits(64)) => z - x, _, _, h.trans(turned)).trans(BitVec::add_sub_cancel(r + y, x)))
+        Eq::trans(BitVec::add_assoc(r, x, y), Eq::trans(map_eq(λ (z: Bits(64)) => r + z, _, _, BitVec::add_comm(x, y)), BitVec::add_assoc(r, y, x)));
+    BitVec::add_sub_cancel(la, x).symm.trans(map_eq(λ (z: Bits(64)) => z - x, _, _, h.trans(turned)).trans(BitVec::add_sub_cancel(r + y, x)))
 }
 
 theorem rest_is'(a, b, c, s: ℕ, h: a + b = c, g: a + s = c): s = b { by omega }
@@ -155,8 +155,8 @@ theorem in_window(
     h: Bits::ult((la - dst) + bv(x, 64), bv(x, 64) + bv(y, 64)),
 ): Lt(Bits::toNat((la - dst) + bv(x, 64)), x + y) {
     have sum: Bits::toNat(bv(x, 64) + bv(y, 64)) = x + y :=
-        map_eq(λ(z: Bits(64)) => z.toNat(), _, _, BitVec::ofNat_add(64, x, y).symm).trans(BitVec::toNat_ofNat(64, x + y, short_sum(x, y, hx, hy)));
-    eq_subst_r(λ(n: ℕ) => Lt(Bits::toNat((la - dst) + bv(x, 64)), n), sum, le_of_leb(_, _, h))
+        map_eq(λ (z: Bits(64)) => z.toNat(), _, _, BitVec::ofNat_add(64, x, y).symm).trans(BitVec::toNat_ofNat(64, x + y, short_sum(x, y, hx, hy)));
+    eq_subst_r(λ (n: ℕ) => Lt(Bits::toNat((la - dst) + bv(x, 64)), n), sum, le_of_leb(_, _, h))
 }
 
 // Such an address is one of the operand's, where the spans stay in the operand.
@@ -167,15 +167,15 @@ theorem window_index(
     hy: y <= r,
     whole: e + r = n,
     h: Lt(Bits::toNat((la - dst) + bv(x, 64)), x + y),
-): Sigma(λ(i: ℕ) => Lt(i, n) × (la = base + bv(i, 64))) {
+): Sigma(λ (i: ℕ) => Lt(i, n) × (la = base + bv(i, 64))) {
     let u := (la - dst) + bv(x, 64);
     let f := e - x;
     have split: f + x = e := sub_add_cancel(x, e, hx);
     have start: dst = (base + bv(f, 64)) + bv(x, 64) :=
-        at.trans(Linear::plus_plus(base, f, x).trans(map_eq(λ(i: ℕ) => base + bv(i, 64), _, _, split)).symm);
+        at.trans(Linear::plus_plus(base, f, x).trans(map_eq(λ (i: ℕ) => base + bv(i, 64), _, _, split)).symm);
     have moved: la + bv(x, 64) = ((base + bv(f, 64)) + bv(x, 64)) + u :=
-        moved_back(la, dst, bv(x, 64)).trans(map_eq(λ(z: Bits(64)) => z + u, _, _, start));
-    (f + Bits::toNat(u), (last_index(f, _, x, y, e, r, n, h, split, hy, whole), from_there(la, bv(x, 64), base + bv(f, 64), u, moved).trans(Eq::trans(map_eq(λ(z: Bits(64)) => (base + bv(f, 64)) + z, _, _, BitVec::ofNat_toNat(u)), Linear::plus_plus(base, f, Bits::toNat(u))))))
+        moved_back(la, dst, bv(x, 64)).trans(map_eq(λ (z: Bits(64)) => z + u, _, _, start));
+    (f + Bits::toNat(u), (last_index(f, _, x, y, e, r, n, h, split, hy, whole), from_there(la, bv(x, 64), base + bv(f, 64), u, moved).trans(Eq::trans(map_eq(λ (z: Bits(64)) => (base + bv(f, 64)) + z, _, _, BitVec::ofNat_toNat(u)), Linear::plus_plus(base, f, Bits::toNat(u))))))
 }
 
 theorem count_before(g, k, r, all: ℕ, h: all = g + (k + r)): r + (g + k) = all { by omega }
@@ -200,20 +200,20 @@ namespace Strings {
         now: count(q) = k + r,
         at: dst = base + bv((d + k) * sz.bytes(), 64),
         h: reaches(start, q, sz, k, la - dst),
-    ): Sigma(λ(i: ℕ) => Lt(i, c * sz.bytes()) × (la = base + bv(i, 64))) {
+    ): Sigma(λ (i: ℕ) => Lt(i, c * sz.bytes()) × (la = base + bv(i, 64))) {
         let b := sz.bytes();
         have left: count(q) - k = r := rest_is(k, r, count(q), now);
         have below: count(start) - (count(q) - k) = g + k :=
-            map_eq(λ(x: ℕ) => count(start) - x, _, _, left).trans(rest_is(r, g + k, count(start), count_before(g, k, r, count(start), first)));
+            map_eq(λ (x: ℕ) => count(start) - x, _, _, left).trans(rest_is(r, g + k, count(start), count_before(g, k, r, count(start), first)));
         have rest: count(start) - (count(start) - (count(q) - k)) = r :=
-            map_eq(λ(x: ℕ) => count(start) - x, _, _, below).trans(rest_is(g + k, r, count(start), Eq::trans(add_assoc(g, k, r), first)));
+            map_eq(λ (x: ℕ) => count(start) - x, _, _, below).trans(rest_is(g + k, r, count(start), Eq::trans(add_assoc(g, k, r), first)));
         have test: tested(sz, la - dst, g + k, r) :=
-            Eq::trans(Eq::trans(map_eq(λ(x: ℕ) => tested(sz, la - dst, x, r), _, _, below), map_eq(λ(x: ℕ) => tested(sz, la - dst, count(start) - (count(q) - k), x), _, _, rest.symm)), h);
+            Eq::trans(Eq::trans(map_eq(λ (x: ℕ) => tested(sz, la - dst, x, r), _, _, below), map_eq(λ (x: ℕ) => tested(sz, la - dst, count(start) - (count(q) - k), x), _, _, rest.symm)), h);
         let x := min(128, (g + k) * b);
         let y := min(128, r * b);
         have hx: x <= (d + k) * b :=
             le_trans(x, (g + k) * b, _, min_le_r(128, (g + k) * b), mul_le_mono_r(b, g + k, d + k, count_since(d0, g, d, k, since)));
-        window_index(base, la, dst, x, y, (d + k) * b, r * b, c * b, at, hx, min_le_r(128, r * b), Eq::trans(add_mul_distr(d + k, r, b), map_eq(λ(x: ℕ) => x * b, _, _, count_whole(d, k, r, c, whole))), in_window(la, dst, x, y, min_le_l(128, (g + k) * b), min_le_l(128, r * b), test))
+        window_index(base, la, dst, x, y, (d + k) * b, r * b, c * b, at, hx, min_le_r(128, r * b), Eq::trans(add_mul_distr(d + k, r, b), map_eq(λ (x: ℕ) => x * b, _, _, count_whole(d, k, r, c, whole))), in_window(la, dst, x, y, min_le_l(128, (g + k) * b), min_le_l(128, r * b), test))
     }
 }
 
@@ -253,8 +253,8 @@ namespace Strings {
                 let op := StringOp::stos(t);
                 have in_: Lt(i, total(op, v) * sz.bytes()) := row_index(d + k, total(op, v), j, sz.bytes(), l, l');
                 have same: Act::low(sz, v.gpr.rax) = Bits::zext(sz.bits(), q.gpr.get(Gpr::rax)) :=
-                    Eq::trans(Follows::low_part(sz, v.gpr.rax), map_eq(λ(x: Bits(64)) => Bits::zext(sz.bits(), x), _, _, r.rax.symm));
-                tiled_at(sz, Act::low(sz, v.gpr.rax), d + k, j, l', lt_of_lt_of_le(_, _, _, in_, ready.small)).trans(map_eq(λ(x: Bits(sz.bits())) => x.lane(8, j), _, _, same))
+                    Eq::trans(Follows::low_part(sz, v.gpr.rax), map_eq(λ (x: Bits(64)) => Bits::zext(sz.bits(), x), _, _, r.rax.symm));
+                tiled_at(sz, Act::low(sz, v.gpr.rax), d + k, j, l', lt_of_lt_of_le(_, _, _, in_, ready.small)).trans(map_eq(λ (x: Bits(sz.bits())) => x.lane(8, j), _, _, same))
             },
             lods(_, _) => false_elim(ready.from),
             cmps(_, _) => false_elim(ready.from),
@@ -271,7 +271,7 @@ namespace Strings {
         whole: d + left = total(op, v),
     ): Row(cx, sources(op, sz, v, m), want(op, sz, v), q, sz, word(op, sz, q, m), left) {
         let b := sz.bytes();
-        Row(up = r.up, to = λ k l => element_allows(cx, AccessKind::write, at(q, sz, Gpr::rdi, k), sz, λ j l' => eq_subst_r(λ(a: Linear) => cx.own.writes(a), element_at(sz, q, Gpr::rdi, v.gpr.rdi, d, r.rdi, k, j), ready.to((d + k) * b + j, row_index(d + k, total(op, v), j, b, left_index(d, k, _, left, whole, l), l')))), wants = λ k l j l' => {
+        Row(up = r.up, to = λ k l => element_allows(cx, AccessKind::write, at(q, sz, Gpr::rdi, k), sz, λ j l' => eq_subst_r(λ (a: Linear) => cx.own.writes(a), element_at(sz, q, Gpr::rdi, v.gpr.rdi, d, r.rdi, k, j), ready.to((d + k) * b + j, row_index(d + k, total(op, v), j, b, left_index(d, k, _, left, whole, l), l')))), wants = λ k l j l' => {
             have l'': Lt(d + k, total(op, v)) := left_index(d, k, _, left, whole, l);
             map_eq(want(op, sz, v), _, _, element_at(sz, q, Gpr::rdi, v.gpr.rdi, d, r.rdi, k, j)).trans(Bytewise::spread_in(v.mem, v.gpr.rdi, total(op, v) * b, content(op, sz, v), ready.small, (d + k) * b + j, row_index(d + k, total(op, v), j, b, l'', l')).trans(element_wants(op, sz, v, d, m, q, ready, torn, r, k, l'', j, l')))
         })
@@ -295,15 +295,15 @@ namespace Strings {
                     have from: (j: ℕ) → Strings::at(q, sz, Gpr::rsi, k) + bv(j, 64) = v.gpr.rsi + bv((d + k) * b + j, 64) :=
                         λ j => element_at(sz, q, Gpr::rsi, v.gpr.rsi, d, r.rsi(Refl()), k, j);
                     have reads: (j: ℕ) → Lt(j, b) → cx.own.Readable(Strings::at(q, sz, Gpr::rsi, k) + bv(j, 64)) :=
-                        λ j l' => eq_subst_r(λ(a: Linear) => cx.own.Readable(a), from(j), ready.from.snd.fst((d + k) * b + j, row_index(d + k, c, j, b, l'', l')));
-                    Copies(source = Job::Reads(same = Refl(), may = λ j l' => (reads(j, l'), (Refl(), ((d + k) * b + j, (row_index(d + k, c, j, b, l'', l'), from(j)))))), from = element_allows(cx, AccessKind::read, Strings::at(q, sz, Gpr::rsi, k), sz, reads), to = element_allows(cx, AccessKind::write, Strings::at(q, sz, Gpr::rdi, k), sz, λ j l' => eq_subst_r(λ(a: Linear) => cx.own.writes(a), element_at(sz, q, Gpr::rdi, v.gpr.rdi, d, r.rdi, k, j), ready.to((d + k) * b + j, row_index(d + k, c, j, b, l'', l')))), alone = λ twice la h => {
+                        λ j l' => eq_subst_r(λ (a: Linear) => cx.own.Readable(a), from(j), ready.from.snd.fst((d + k) * b + j, row_index(d + k, c, j, b, l'', l')));
+                    Copies(source = Job::Reads(same = Refl(), may = λ j l' => (reads(j, l'), (Refl(), ((d + k) * b + j, (row_index(d + k, c, j, b, l'', l'), from(j)))))), from = element_allows(cx, AccessKind::read, Strings::at(q, sz, Gpr::rsi, k), sz, reads), to = element_allows(cx, AccessKind::write, Strings::at(q, sz, Gpr::rdi, k), sz, λ j l' => eq_subst_r(λ (a: Linear) => cx.own.writes(a), element_at(sz, q, Gpr::rdi, v.gpr.rdi, d, r.rdi, k, j), ready.to((d + k) * b + j, row_index(d + k, c, j, b, l'', l')))), alone = λ twice la h => {
                         let s := counts(twice);
                         have rest: k + (left - k) = left := le_add(k, left, le_of_lt(k, left, l));
                         have dst: Strings::at(q, sz, Gpr::rdi, k) = v.gpr.rdi + bv((d + k) * b, 64) :=
-                            Eq::trans(map_eq(λ(x: Linear) => x + bv(k * b, 64), _, _, r.rdi), Eq::trans(Linear::plus_plus(v.gpr.rdi, d * b, k * b), map_eq(λ(i: ℕ) => v.gpr.rdi + bv(i, 64), _, _, add_mul_distr(d, k, b))));
+                            Eq::trans(map_eq(λ (x: Linear) => x + bv(k * b, 64), _, _, r.rdi), Eq::trans(Linear::plus_plus(v.gpr.rdi, d * b, k * b), map_eq(λ (i: ℕ) => v.gpr.rdi + bv(i, 64), _, _, add_mul_distr(d, k, b))));
                         let i :=
-                            reaches_only(cx.env.start, q, sz, v.gpr.rdi, la, Strings::at(q, sz, Gpr::rdi, k), s.d0, s.g, d, k, left - k, c, s.since, map_eq(λ(x: ℕ) => d + x, _, _, rest).trans(whole), Eq::trans(s.first, map_eq(λ(x: ℕ) => s.g + x, _, _, rest)), Eq::trans(s.now, rest), dst, h);
-                        (eq_subst_r(λ(a: Linear) => cx.own.writes(a), i.snd.snd, ready.to(i.fst, i.snd.fst)), λ j l' e => ready.from.snd.snd((d + k) * b + j, i.fst, row_index(d + k, c, j, b, l'', l'), i.snd.fst, Eq::trans(from(j), e.symm.trans(i.snd.snd))))
+                            reaches_only(cx.env.start, q, sz, v.gpr.rdi, la, Strings::at(q, sz, Gpr::rdi, k), s.d0, s.g, d, k, left - k, c, s.since, map_eq(λ (x: ℕ) => d + x, _, _, rest).trans(whole), Eq::trans(s.first, map_eq(λ (x: ℕ) => s.g + x, _, _, rest)), Eq::trans(s.now, rest), dst, h);
+                        (eq_subst_r(λ (a: Linear) => cx.own.writes(a), i.snd.snd, ready.to(i.fst, i.snd.fst)), λ j l' e => ready.from.snd.snd((d + k) * b + j, i.fst, row_index(d + k, c, j, b, l'', l'), i.snd.fst, Eq::trans(from(j), e.symm.trans(i.snd.snd))))
                     })
                 })
             },

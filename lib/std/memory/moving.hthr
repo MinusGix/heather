@@ -26,7 +26,7 @@ namespace List<A> {
                     [] => Refl(),
                     [_, .._] => Refl(),
                 },
-                j + 1 => cong(λ(r: List<A>) => [x, ..r], _, _, contents_first(t, j)),
+                j + 1 => cong(λ (r: List<A>) => [x, ..r], _, _, contents_first(t, j)),
             },
         }
     }
@@ -42,7 +42,7 @@ namespace List<A> {
             [] => λ _ => Refl(),
             [y, ..t] => λ k => match k {
                 0 => Refl(),
-                j + 1 => cong(λ(r: List<A>) => [y, ..r], _, _, take_replace(x, t, j)),
+                j + 1 => cong(λ (r: List<A>) => [y, ..r], _, _, take_replace(x, t, j)),
             },
         }
     }

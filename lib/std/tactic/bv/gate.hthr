@@ -117,7 +117,7 @@ namespace BvDecide {
         match w {
             Num(n, c) => λ i => Refl(),
             Family(j) =>
-                λ i => selected(leb(Succ(i), P.stride), leb_reflects(Succ(i), P.stride), Reads(false, mul(j, P.stride) + i), Outside, λ(s: Origin) => Means(P, value, s, value(j, i)), λ(h: i < P.stride) => family_variable(P, value, j, i, h), λ(h: i < P.stride → Empty) => Triv),
+                λ i => selected(leb(Succ(i), P.stride), leb_reflects(Succ(i), P.stride), Reads(false, mul(j, P.stride) + i), Outside, λ (s: Origin) => Means(P, value, s, value(j, i)), λ (h: i < P.stride) => family_variable(P, value, j, i, h), λ (h: i < P.stride → Empty) => Triv),
             Inverted(u) with (ih) =>
                 λ i => flipped_means(P, value, source(P.stride, u, i), carried(value, u, i), ih(i)),
             Join(n, lo, hi) with (l, r) =>
@@ -157,7 +157,7 @@ namespace BvDecide {
 
     // The problem of finding bits that make every line true.
     fn problem(vars, stride: ℕ, lines: Circuit) → Problem {
-        Problem::mk(vars = vars, stride = stride, world = λ(value: ℕ → ℕ → Bool) => All(value, lines))
+        Problem::mk(vars = vars, stride = stride, world = λ (value: ℕ → ℕ → Bool) => All(value, lines))
     }
 
     // A line that is known to be true.
@@ -209,7 +209,7 @@ namespace BvDecide {
     }
 
     fn rule_holds(gate: Bool → Bool → Bool → Bool → Bool, p, q, r, s: Use) → Bool {
-        both_ways(λ(a: Bool) => both_ways(λ(b: Bool) => both_ways(λ(c: Bool) => both_ways(λ(d: Bool) => rule_case(gate, p, q, r, s, a, b, c, d)))))
+        both_ways(λ (a: Bool) => both_ways(λ (b: Bool) => both_ways(λ (c: Bool) => both_ways(λ (d: Bool) => rule_case(gate, p, q, r, s, a, b, c, d)))))
     }
 
     theorem rule_case_use(
@@ -242,11 +242,11 @@ namespace BvDecide {
         w: hit(u.s, d) = false,
     ): Empty {
         let f1 :=
-            λ(a: Bool) => both_ways(λ(b: Bool) => both_ways(λ(c: Bool) => both_ways(λ(d: Bool) => rule_case(gate, u.p, u.q, u.r, u.s, a, b, c, d))));
+            λ (a: Bool) => both_ways(λ (b: Bool) => both_ways(λ (c: Bool) => both_ways(λ (d: Bool) => rule_case(gate, u.p, u.q, u.r, u.s, a, b, c, d))));
         let f2 :=
-            λ(b: Bool) => both_ways(λ(c: Bool) => both_ways(λ(d: Bool) => rule_case(gate, u.p, u.q, u.r, u.s, a, b, c, d)));
-        let f3 := λ(c: Bool) => both_ways(λ(d: Bool) => rule_case(gate, u.p, u.q, u.r, u.s, a, b, c, d));
-        let f4 := λ(d: Bool) => rule_case(gate, u.p, u.q, u.r, u.s, a, b, c, d);
+            λ (b: Bool) => both_ways(λ (c: Bool) => both_ways(λ (d: Bool) => rule_case(gate, u.p, u.q, u.r, u.s, a, b, c, d)));
+        let f3 := λ (c: Bool) => both_ways(λ (d: Bool) => rule_case(gate, u.p, u.q, u.r, u.s, a, b, c, d));
+        let f4 := λ (d: Bool) => rule_case(gate, u.p, u.q, u.r, u.s, a, b, c, d);
         rule_case_use(gate(a, b, c, d), hit(u.p, a), hit(u.q, b), hit(u.r, c), hit(u.s, d), both_ways_use(f4, both_ways_use(f3, both_ways_use(f2, both_ways_use(f1, u.sound, a), b), c), d), on, x, y, z, w)
     }
 
@@ -361,7 +361,7 @@ namespace BvDecide {
         P: Problem, value: ℕ → ℕ → Bool, s, t: Literals(P),
         r: AllFalse(P, value, s.bor(t)),
     ): AllFalse(P, value, s) {
-        λ i h => r(i, BitVec::bit_at_bor(P.vars + P.vars, s, t, i).trans(map_eq(λ(b: Bool) => b || t.bit_at(i), s.bit_at(i), true, h)))
+        λ i h => r(i, BitVec::bit_at_bor(P.vars + P.vars, s, t, i).trans(map_eq(λ (b: Bool) => b || t.bit_at(i), s.bit_at(i), true, h)))
     }
 
     theorem right_part(

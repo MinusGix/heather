@@ -245,7 +245,7 @@ theorem File::sends_all<F: TakesPart>(t: Text, file: F):
     Told(F.sent(File::send_all(file, t).snd), F.sent(file) ++ t, File::send_all(file, t).fst)
 {
     measure_induction(
-        λ(t: Text) => t.len(),
+        λ (t: Text) => t.len(),
         λ t => ∀ file: F, Told(F.sent(File::send_all(file, t).snd), F.sent(file) ++ t, File::send_all(file, t).fst),
         λ t shorter file => {
             have asked := File::sends_some(file, t);
@@ -544,7 +544,7 @@ namespace File {
 
     theorem send_all_quiet<F: Talk>(t: Text, file: F): F.size(send_all(file, t).snd) <= F.size(file) {
         measure_induction(
-            λ(t: Text) => t.len(),
+            λ (t: Text) => t.len(),
             λ t => ∀ file: F, F.size(send_all(file, t).snd) <= F.size(file),
             λ t shorter file => {
                 have quiet := send_some_quiet(file, t);

@@ -59,7 +59,7 @@ namespace Among {
 namespace Stored {
     fn addresses(s: Stored) → List<Linear> { List::map(λ x => x.fst, s) }
 
-    theorem has_byte(s: Stored, a: Linear, h: Member<_>(a, s.addresses())): Sigma(λ(y: Byte) => Member<_>((a, y), s)) {
+    theorem has_byte(s: Stored, a: Linear, h: Member<_>(a, s.addresses())): Sigma(λ (y: Byte) => Member<_>((a, y), s)) {
         match s {
             [] => Member::none(h),
             [x, ..rest] => match Member::cases(h) {
@@ -96,9 +96,9 @@ namespace Prog {
                 translate(la, acc) =>
                     ((acc = Access(kind = acc.kind, privilege = Privilege::user, width = Size32Up::b64)) × f.own.Permits(acc.kind, la)) × rec(Translation::ok(f.place(la)), wrote) × (c: PageFaultCause) → rec(Translation::pageFault(c), wrote),
                 load(loc) =>
-                    Sigma(λ(las: List<Linear>) => ((loc = List::map(f.place, las)) × Each(λ la => f.own.Readable(la) × f.see.sure(la), las)) × rec(Bits::ofBytes(8 * loc.length(), List::map(f.see.mem, las)), wrote)),
+                    Sigma(λ (las: List<Linear>) => ((loc = List::map(f.place, las)) × Each(λ la => f.own.Readable(la) × f.see.sure(la), las)) × rec(Bits::ofBytes(8 * loc.length(), List::map(f.see.mem, las)), wrote)),
                 store(kind, bytes) =>
-                    Sigma(λ(s: Stored) => ((bytes = Stored::at(f.place, s)) × Each(λ x => f.own.writes(x.fst), s) × Stored::Agrees(f.want, s)) × rec((), s.addresses() ++ wrote)),
+                    Sigma(λ (s: Stored) => ((bytes = Stored::at(f.place, s)) × Each(λ x => f.own.writes(x.fst), s) × Stored::Agrees(f.want, s)) × rec((), s.addresses() ++ wrote)),
                 _ => Empty,
             },
         }
@@ -362,7 +362,7 @@ namespace Prog {
             [] => λ _ i => Member::none(i),
             [x, ..rest] => fills_then(λ _ => forM(g, rest), g(x), wrote, each(x, Member::head(rest), wrote), λ _ now did => fills_mono(
                 λ _ end k => λ y i => match Member::cases(i) {
-                    Inl(e) => eq_subst_r(λ(z: α) => Did(z, end), e, rises(x, now, end, k.snd, did)),
+                    Inl(e) => eq_subst_r(λ (z: α) => Did(z, end), e, rises(x, now, end, k.snd, did)),
                     Inr(i) => k.fst(y, i),
                 },
                 λ _ h => h,
@@ -479,7 +479,7 @@ namespace Prog {
                     let las := h.fst;
                     have same: List::map(see.mem, las) = List::map(m, las) :=
                         each_same(see.mem, m, las, each_mono(λ la k => Filling::seen(steady, now, la, k.snd), _, h.snd.fst.snd));
-                    (las, ((h.snd.fst.fst, each_mono(λ _ k => k.fst, _, h.snd.fst.snd)), eq_subst_r(λ(bs: List<Byte>) => Runs(own, place, done', fault', k(Bits::ofBytes(8 * loc.length(), bs)), r, m), same, rec(_, wrote, m, now, h.snd.snd))))
+                    (las, ((h.snd.fst.fst, each_mono(λ _ k => k.fst, _, h.snd.fst.snd)), eq_subst_r(λ (bs: List<Byte>) => Runs(own, place, done', fault', k(Bits::ofBytes(8 * loc.length(), bs)), r, m), same, rec(_, wrote, m, now, h.snd.snd))))
                 },
                 store(kind, bytes) => {
                     let s := h.fst;

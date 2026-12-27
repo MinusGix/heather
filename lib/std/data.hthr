@@ -21,9 +21,9 @@ export import self::data::store::graph;
 // Closed observations force the requested position or the whole count.
 fn decide_by(x, y: ℕ, b: Bool) → (same(x, y) = b) → Decision(x, y) {
     match b {
-        true => λ(h: same(x, y)) => Inl(same_sound(x, y, h)),
+        true => λ (h: same(x, y)) => Inl(same_sound(x, y, h)),
         false =>
-            λ(h: same(x, y) = false) => Inr(λ(p: x = y) => impossible(Eq::trans(h, J(λ(z: ℕ, e: x = z) => same(x, z), same_self(x), p)))),
+            λ (h: same(x, y) = false) => Inr(λ (p: x = y) => impossible(Eq::trans(h, J(λ (z: ℕ, e: x = z) => same(x, z), same_self(x), p)))),
     }
 }
 
@@ -48,13 +48,13 @@ fn lookup_hit() → Bool { observed(lookup(IdentityRow, data_decide, 8, rows()),
 
 fn insert_hit() → Bool { observed(lookup(IdentityRow, data_decide, 9, [row(9), ..rows()]), 9) }
 
-fn update_hit() → Bool { observed(numbers().update(6, λ(x: ℕ) => Succ(x)).get(6), 8) }
+fn update_hit() → Bool { observed(numbers().update(6, λ (x: ℕ) => Succ(x)).get(6), 8) }
 
 fn membership() → Bool { member(numbers(), 9) }
 
-fn count_matches() → Bool { same(numbers().count_if(λ(i: ℕ) => neg(same(i, 4))), 7) }
+fn count_matches() → Bool { same(numbers().count_if(λ (i: ℕ) => neg(same(i, 4))), 7) }
 
-fn sample_graph() → Store<GraphNode> { Store::mk(λ(i: ℕ) => Some(2), λ(i: ℕ) => GraphNode::mk(i, [Key::mk(3, 2)])) }
+fn sample_graph() → Store<GraphNode> { Store::mk(λ (i: ℕ) => Some(2), λ (i: ℕ) => GraphNode::mk(i, [Key::mk(3, 2)])) }
 
 fn after_write(g: ℕ) → Bool {
     match follow(bump_checked(sample_graph(), Key::mk(3, g)), Key::mk(1, 2), 0) {
@@ -70,7 +70,7 @@ fn stale_write() → Bool { after_write(1) }
 fn mirror_size() → Bool { same(tree_size(tree_mirror(Node(Leaf(0), Node(Leaf(1), Leaf(2))))), 5) }
 
 fn annotation() → Bool {
-    match annotate(numbers(), λ(x: ℕ) => Some(Succ(x))) {
+    match annotate(numbers(), λ (x: ℕ) => Some(Succ(x))) {
         None => false,
         Some(ys) => same(ys.len(), 8),
     }
@@ -88,24 +88,24 @@ fn cloned() → Bool { same(capacity(store_clone(key_clone()).clone(frees<Key>(4
 
 fn cardinality() → Bool { same(card(finite_option(finite_option(finite_bool()))), 4) }
 
-fn finite_search() → Bool { present(finite_find(finite_bool(), λ(b: Bool) => b)) }
+fn finite_search() → Bool { present(finite_find(finite_bool(), λ (b: Bool) => b)) }
 
-fn finite_all() → Bool { all(finite_bool(), λ(b: Bool) => either(b, neg(b))) }
+fn finite_all() → Bool { all(finite_bool(), λ (b: Bool) => either(b, neg(b))) }
 
 fn combined_card() → Bool { same(card(finite_pair(finite_fin(3), finite_or(finite_bool(), finite_unit()))), 9) }
 
 theorem true_equal(a, b: ℕ, e: same(a, b) = false, h: a = b): Empty {
-    conflict(same(a, b), e, J(λ(x: ℕ, q: a = x) => same(a, x), same_self(a), h))
+    conflict(same(a, b), e, J(λ (x: ℕ, q: a = x) => same(a, x), same_self(a), h))
 }
 
 fn agreement() → Bool {
-    agree(finite_bool(), DataDecEq::mk(same, same_sound, true_equal), λ(b: Bool) => choose(b, 1, 0), λ(b: Bool) => choose(neg(b), 0, 1))
+    agree(finite_bool(), DataDecEq::mk(same, same_sound, true_equal), λ (b: Bool) => choose(b, 1, 0), λ (b: Bool) => choose(neg(b), 0, 1))
 }
 
 fn list_reverse() → Bool { same(rev_fast([1, 2]).head_or(0), 2) }
 
 fn duplicate_image() → Bool {
-    present(finite_collision(finite_bool(), DataDecEq::mk(same, same_sound, true_equal), λ(b: Bool) => 1))
+    present(finite_collision(finite_bool(), DataDecEq::mk(same, same_sound, true_equal), λ (b: Bool) => 1))
 }
 
 fn bit_count() → Bool { same(count_lt(bit_remove(bit_insert(bit_insert(bit_empty(), 2), 4), 2), 6), 1) }
@@ -148,13 +148,13 @@ fn table_walk() → Bool { same(triangular_group(4, 3, 3), 1) }
 theorem single_group(g: ℕ, h: g < 1): 0 = g { by omega }
 
 fn single_probe() → Probe(0) {
-    Probe::mk(λ(k: ℕ) => 2, λ(k, i: ℕ) => 0, λ(k, i: ℕ) => small_zero(0), λ(k, g: ℕ, h: g < 1) => ⟨0, (small_zero(0), single_group(g, h))⟩)
+    Probe::mk(λ (k: ℕ) => 2, λ (k, i: ℕ) => 0, λ (k, i: ℕ) => small_zero(0), λ (k, g: ℕ, h: g < 1) => ⟨0, (small_zero(0), single_group(g, h))⟩)
 }
 
 theorem small_tag(): 2 < 128 { by omega }
 
 theorem single_laws(): ProbeLaws(0, single_probe()) {
-    ProbeLaws::mk(λ(k: ℕ) => small_tag, λ(k, i, j: ℕ, h: i < 1, q: j < 1, eq: 0 = 0) => data_chain(backward(single_group(i, h)), single_group(j, q)))
+    ProbeLaws::mk(λ (k: ℕ) => small_tag, λ (k, i, j: ℕ, h: i < 1, q: j < 1, eq: 0 = 0) => data_chain(backward(single_group(i, h)), single_group(j, q)))
 }
 
 fn table_physical() → Bool {

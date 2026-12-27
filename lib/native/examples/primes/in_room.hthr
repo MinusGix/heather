@@ -86,7 +86,7 @@ theorem ended_right(
 ): ended(r, errors) = (0, (all, errors)) {
     match r {
         (b, (h, out)) => match b {
-            true => cong(λ(o: Output) => (0, (o, errors)), _, _, is),
+            true => cong(λ (o: Output) => (0, (o, errors)), _, _, is),
             false => impossible_ft(fine),
         },
     }

@@ -683,7 +683,7 @@ namespace Eager {
                 bind(if empty { if u.free && beq(size.size(), Size::b32) { writeGpr(size.size(), dst, old) } else { pure(()) } } else { writeGpr(size.size(), dst, Bits::ofNat(size.size().bits(), Half::firstSet(x, start))) }, λ _ => setFlags(λ f => u.flags with { zf = empty, df = f.df }))
             })),
             countZeros(start, size, dst, src, e) =>
-                readRegMem(src).bind(λ x => writeGpr(size.size(), dst, Bits::ofNat(size.size().bits(), Half::zeros(x, start))).bind(λ _ => effect(u.flags, FlagChange::leaving(λ(f: Flags) => f with { cf = beq(x.toNat(), 0), zf = beq(Half::zeros(x, start), 0) }, [Flag::pf, Flag::af, Flag::sf, Flag::of], Half::pick(ChipResult::tzcnt, ChipResult::lzcnt, start), _, [x]), e))),
+                readRegMem(src).bind(λ x => writeGpr(size.size(), dst, Bits::ofNat(size.size().bits(), Half::zeros(x, start))).bind(λ _ => effect(u.flags, FlagChange::leaving(λ (f: Flags) => f with { cf = beq(x.toNat(), 0), zf = beq(Half::zeros(x, start), 0) }, [Flag::pf, Flag::af, Flag::sf, Flag::of], Half::pick(ChipResult::tzcnt, ChipResult::lzcnt, start), _, [x]), e))),
             popcnt(size, dst, src, e) =>
                 readRegMem(src).bind(λ x => writeGpr(size.size(), dst, Bits::ofNat(size.size().bits(), x.onePositions().length())).bind(λ _ => effect(u.flags, FlagChange::exact(Flags::only(Flag::zf, beq(x.toNat(), 0))), e))),
             setcc(cond, dst) => flags.bind(λ f => writeRegMem(dst, Bits::ofBool(8, Cond::holds(f, cond)))),
@@ -800,13 +800,13 @@ namespace Mirrors {
         h: Mirrors(_, x, x'),
         k: (a: α) → Mirrors(_, f(a), f'(a)),
     ): Mirrors(_, x.bind(f), x'.bind(f')) {
-        let go := λ(o: Outcome<α>) => {
+        let go := λ (o: Outcome<α>) => {
             let b := f'(o.value, o.view);
             Outcome(value = b.value, view = b.view, needs = o.needs ++ b.needs)
         };
         have rest: (r: Result<α>) → r.then(λ a s => f(a)(s)).plain() = go(r.plain()) := λ r => match r {
             Result::mk(a, s, ns) =>
-                Result::plain_after(ns, f(a)(s)).trans(map_eq(λ(b: Outcome<β>) => Outcome(value = b.value, view = b.view, needs = ns ++ b.needs), _, _, k(a).at(s))),
+                Result::plain_after(ns, f(a)(s)).trans(map_eq(λ (b: Outcome<β>) => Outcome(value = b.value, view = b.view, needs = ns ++ b.needs), _, _, k(a).at(s))),
         };
         Mirrors(at = λ s => rest(x(s)).trans(map_eq(go, _, _, h.at(s))))
     }
@@ -906,19 +906,19 @@ namespace Mirrors {
     {
         match sz {
             b8 => {
-                let value := λ(old: Bits(64)) => Act::merged(Size::b8, old, x);
+                let value := λ (old: Bits(64)) => Act::merged(Size::b8, old, x);
                 bind(gpr(g), λ old => setGpr(g, value(old)))
             },
             b16 => {
-                let value := λ(old: Bits(64)) => Act::merged(Size::b16, old, x);
+                let value := λ (old: Bits(64)) => Act::merged(Size::b16, old, x);
                 bind(gpr(g), λ old => setGpr(g, value(old)))
             },
             b32 => {
-                let value := λ(old: Bits(64)) => Act::merged(Size::b32, old, x);
+                let value := λ (old: Bits(64)) => Act::merged(Size::b32, old, x);
                 bind(gpr(g), λ old => setGpr(g, value(old)))
             },
             b64 => {
-                let value := λ(old: Bits(64)) => Act::merged(Size::b64, old, x);
+                let value := λ (old: Bits(64)) => Act::merged(Size::b64, old, x);
                 bind(gpr(g), λ old => setGpr(g, value(old)))
             },
         }
@@ -1040,7 +1040,7 @@ namespace Mirrors {
         Mirrors(at = λ s => match s {
             State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, vec, kept) => match x {
                 Some(x) =>
-                    map_eq(λ(y: Ymm) => Outcome(value = Ymm::part(w, y), view = State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, vec, kept).view(), needs = Act::known(w.known())), _, _, VecState::get_of(vec, x)),
+                    map_eq(λ (y: Ymm) => Outcome(value = Ymm::part(w, y), view = State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, vec, kept).view(), needs = Act::known(w.known())), _, _, VecState::get_of(vec, x)),
                 None => Refl(),
             },
         })
@@ -1055,8 +1055,8 @@ namespace Mirrors {
             State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, vec, kept) => match x {
                 Some(x) => {
                     let now :=
-                        λ(z: Vecs) => Outcome(value = (), view = State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, vec, kept).view() with { vec = z }, needs = Act::known(l.known()));
-                    map_eq(now, _, _, VecState::set_of(vec, x, Ymm::written(e, l, vec.get(x), y)).trans(map_eq(λ(old: Ymm) => vec.vecs().set(x, Ymm::written(e, l, old, y)), _, _, VecState::get_of(vec, x))))
+                        λ (z: Vecs) => Outcome(value = (), view = State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, vec, kept).view() with { vec = z }, needs = Act::known(l.known()));
+                    map_eq(now, _, _, VecState::set_of(vec, x, Ymm::written(e, l, vec.get(x), y)).trans(map_eq(λ (old: Ymm) => vec.vecs().set(x, Ymm::written(e, l, old, y)), _, _, VecState::get_of(vec, x))))
                 },
                 None => Refl(),
             },
@@ -1266,7 +1266,7 @@ namespace Mirrors {
                 bind(update(sz := sz, RegMem::mem(BitString::word(sz, x, a)), λ w => BtOp::apply(w, BitString::place(sz, x), op)), λ w => setFlags(Act::bitTested(u.flags, w.bit(BitString::place(sz, x))))),
             shiftIn(direction, size, d, _, e) => {
                 let flags :=
-                    λ(a: Bits(size.bits())) => Shift::shiftFlags(Direction::pick(ChipResult::shld, ChipResult::shrd, direction), a, Direction::shiftIn(a, x.snd, x.fst, direction), x.fst, Direction::lastOut(a, x.fst, direction), false, true);
+                    λ (a: Bits(size.bits())) => Shift::shiftFlags(Direction::pick(ChipResult::shld, ChipResult::shrd, direction), a, Direction::shiftIn(a, x.snd, x.fst, direction), x.fst, Direction::lastOut(a, x.fst, direction), false, true);
                 have ends: (a: Bits(size.bits()), none: Bool) → Mirrors(_, if none { Eager::pure(()) } else { Eager::effect(u.flags, flags(a), e) }, if none { Act::pure(()) } else { Act::effect(u.flags, flags(a), e) }) := λ a none => match none {
                     true => pure(()),
                     false => effect(u.flags, flags(a), e),
@@ -1374,7 +1374,7 @@ namespace Mirrors {
             unary(op, sz, d, e) => match d {
                 inPlace(d) => {
                     let change :=
-                        λ(a: Bits(sz.bits())) => FlagChange::exact(λ f => UnaryOp::flags(a, UnaryOp::apply(a, op), f, op));
+                        λ (a: Bits(sz.bits())) => FlagChange::exact(λ f => UnaryOp::flags(a, UnaryOp::apply(a, op), f, op));
                     let both :=
                         bind(unlocked(d), λ d => bind(update(d, λ a => UnaryOp::apply(a, op)), λ a => effect(u.flags, change(a), e)));
                     both
@@ -1435,13 +1435,13 @@ namespace Mirrors {
             shiftx(plain, size, dst, src, c) => {
                 let sz := size.size();
                 let value :=
-                    λ(c: Bits(64), x: Bits(sz.bits())) => ShiftOp::apply(x, c.field(0, Scalar::countBits(sz)), plain.op());
+                    λ (c: Bits(64), x: Bits(sz.bits())) => ShiftOp::apply(x, c.field(0, Scalar::countBits(sz)), plain.op());
                 let both := bind(gpr(c), λ c => bind(readRegMem(src), λ x => writeGpr(sz, dst, value(c, x))));
                 both
             },
             rorx(size, dst, src, c) => {
                 let sz := size.size();
-                let value := λ(x: Bits(sz.bits())) => ShiftOp::apply(x, c.toNat(), ShiftOp::ror);
+                let value := λ (x: Bits(sz.bits())) => ShiftOp::apply(x, c.toNat(), ShiftOp::ror);
                 let both := bind(readRegMem(src), λ x => writeGpr(sz, dst, value(x)));
                 both
             },
@@ -1466,21 +1466,21 @@ namespace Mirrors {
         match i {
             scan(start, size, dst, src) => {
                 let sz := size.size();
-                let zero := λ(x: Bits(sz.bits())) => beq(x.toNat(), 0);
+                let zero := λ (x: Bits(sz.bits())) => beq(x.toNat(), 0);
                 let both :=
                     bind(readRegMem(src), λ x => bind(readGpr(sz, dst), λ old => bind(scan_write(u, sz, dst, old, Bits::ofNat(sz.bits(), Half::firstSet(x, start)), zero(x)), λ _ => setFlags(λ f => u.flags with { zf = zero(x), df = f.df }))));
                 both
             },
             countZeros(start, size, dst, src, e) => {
                 let sz := size.size();
-                let value := λ(x: Bits(sz.bits())) => Bits::ofNat(sz.bits(), Half::zeros(x, start));
+                let value := λ (x: Bits(sz.bits())) => Bits::ofNat(sz.bits(), Half::zeros(x, start));
                 let both :=
-                    bind(readRegMem(src), λ x => bind(writeGpr(sz, dst, value(x)), λ _ => effect(u.flags, FlagChange::leaving(λ(f: Flags) => f with { cf = beq(x.toNat(), 0), zf = beq(Half::zeros(x, start), 0) }, [Flag::pf, Flag::af, Flag::sf, Flag::of], Half::pick(ChipResult::tzcnt, ChipResult::lzcnt, start), _, [x]), e)));
+                    bind(readRegMem(src), λ x => bind(writeGpr(sz, dst, value(x)), λ _ => effect(u.flags, FlagChange::leaving(λ (f: Flags) => f with { cf = beq(x.toNat(), 0), zf = beq(Half::zeros(x, start), 0) }, [Flag::pf, Flag::af, Flag::sf, Flag::of], Half::pick(ChipResult::tzcnt, ChipResult::lzcnt, start), _, [x]), e)));
                 both
             },
             popcnt(size, dst, src, e) => {
                 let sz := size.size();
-                let value := λ(x: Bits(sz.bits())) => Bits::ofNat(sz.bits(), x.onePositions().length());
+                let value := λ (x: Bits(sz.bits())) => Bits::ofNat(sz.bits(), x.onePositions().length());
                 let both :=
                     bind(readRegMem(src), λ x => bind(writeGpr(sz, dst, value(x)), λ _ => effect(u.flags, FlagChange::exact(Flags::only(Flag::zf, beq(x.toNat(), 0))), e)));
                 both
@@ -1494,7 +1494,7 @@ namespace Mirrors {
     }
 
     theorem push(sz: Size, x: Bits(sz.bits())): Mirrors(_, Eager::push(sz, x), Act::push(sz, x)) {
-        let to := λ(sp: Bits(64)) => sp + Bits::ofNat(64, sz.bytes()).neg();
+        let to := λ (sp: Bits(64)) => sp + Bits::ofNat(64, sz.bytes()).neg();
         let both := bind(gpr(Gpr::rsp), λ sp => bind(store(sz, to(sp), x), λ _ => setGpr(Gpr::rsp, to(sp))));
         both
     }
@@ -1579,9 +1579,9 @@ namespace Mirrors {
                 b64 => match op {
                     movs(seg, t) => match Act::flat(seg).decide() {
                         Inl(e) =>
-                            eq_subst_r(λ(b: Bool) => Mirrors(_, if b { Eager::copyString(sz, t) } else { Eager::never(()) }, if b { Act::copyString(sz, t) } else { Act::never(()) }), e.symm, copyString(sz, t)),
+                            eq_subst_r(λ (b: Bool) => Mirrors(_, if b { Eager::copyString(sz, t) } else { Eager::never(()) }, if b { Act::copyString(sz, t) } else { Act::never(()) }), e.symm, copyString(sz, t)),
                         Inr(e) =>
-                            eq_subst_r(λ(b: Bool) => Mirrors(_, if b { Eager::copyString(sz, t) } else { Eager::never(()) }, if b { Act::copyString(sz, t) } else { Act::never(()) }), e.symm, never(())),
+                            eq_subst_r(λ (b: Bool) => Mirrors(_, if b { Eager::copyString(sz, t) } else { Eager::never(()) }, if b { Act::copyString(sz, t) } else { Act::never(()) }), e.symm, never(())),
                     },
                     stos(t) => fillString(sz, t),
                     _ => never(()),

@@ -137,7 +137,7 @@ namespace Native {
     fn way(outs: Ways) → Left(outs) → ℕ {
         match outs {
             [] => λ _ => 0,
-            [us, ..rest] with (ih) => λ(x: Vals(us) ∨ Left(rest)) => match x {
+            [us, ..rest] with (ih) => λ (x: Vals(us) ∨ Left(rest)) => match x {
                 Inl(_) => 0,
                 Inr(y) => Succ(ih(y)),
             },
@@ -284,7 +284,7 @@ namespace Native {
                         (by omega: t <= (∑ j < most, total(x.once, value(j)(x.loops))) + y.once)
                     },
                     false => {
-                        let dearer := λ(j: ℕ) => total(x.once, value(j)(more(x.loops, y.loops)));
+                        let dearer := λ (j: ℕ) => total(x.once, value(j)(more(x.loops, y.loops)));
                         have each: ∀ j: ℕ, paid(λ x => amount(value(j)(x)), again) <= dearer(j) :=
                             λ j => le_trans(_, _, _, dear(j), total_mono(_, _, _, _, grows(j)(x.loops, y.loops).left, le_refl(_)));
                         let one := sum_up(each, i);
@@ -350,7 +350,7 @@ namespace Native {
                     cheap
                 };
                 along(
-                    λ(r: Left(outs)) => Q(r) ∧ AtMost(w, t + 0, dearer(more, both_bills(first(Succ(way(outs)(r))), Some(Bill { once: 0, loops: nothing })), both_bills(first(0), rest))), h,
+                    λ (r: Left(outs)) => Q(r) ∧ AtMost(w, t + 0, dearer(more, both_bills(first(Succ(way(outs)(r))), Some(Bill { once: 0, loops: nothing })), both_bills(first(0), rest))), h,
                     ⟨so, at_most_left(w, grows, _, _, _, at_most_first(w, u, v, adds, nothing, t + 0, _, cheap))⟩,
                 )
             },
@@ -359,7 +359,7 @@ namespace Native {
 
     theorem at_most_here(
         outs: Ways, us: List<Ty>, l: In<List<Ty>>(outs, us), v: Vals(us),
-    ): AtMost(λ(_: Unit) => 0, 0, match same(label(l), way(outs)(leave(outs, us, l)(v))) {
+    ): AtMost(λ (_: Unit) => 0, 0, match same(label(l), way(outs)(leave(outs, us, l)(v))) {
         true => Some(Bill { once: 0, loops: () }),
         false => None,
     }) {
@@ -424,15 +424,15 @@ namespace Native {
             },
             repeat(outs, ts, us, start, b) with (body) => λ K m e Q r h so => {
                 let inner := Table::push_all(us)(ts);
-                let round := λ(s: Vals(us)) => push_vals(us)(ts, e, s);
+                let round := λ (s: Vals(us)) => push_vals(us)(ts, e, s);
                 let cost :=
-                    λ(s: Vals(us)) => λ(x: Left([us, ..outs])) => time(p, D, clock, [us, ..outs], inner, b)(round(s), x);
+                    λ (s: Vals(us)) => λ (x: Left([us, ..outs])) => time(p, D, clock, [us, ..outs], inner, b)(round(s), x);
                 let price := dearest(p, [us, ..outs], inner, b);
                 match m {
                     rounds(most, l, m) => {
                         let to_go := at(us)(l);
                         let worth_of := loops_amount([us, ..outs], inner, b, K, m);
-                        let Q_round := λ(s: Vals(us)) => Advances(outs, us, λ t => to_go(t) < to_go(s), Q);
+                        let Q_round := λ (s: Vals(us)) => Advances(outs, us, λ t => to_go(t) < to_go(s), Q);
                         have shown: ∀ s: Vals(us), Ensures(D, clock, [us, ..outs], inner, b)(K, m, round(s), Q_round(s)) :=
                             every(us)(_, so.right);
                         let ⟨done, ⟨last, ⟨fits, all⟩⟩⟩ := rounds_bound(
@@ -454,9 +454,9 @@ namespace Native {
                     },
                     each(most, number, m, _) => {
                         let number := at(us)(number);
-                        let worth_of := λ(i: ℕ) => loops_amount([us, ..outs], inner, b, End, m(i));
+                        let worth_of := λ (i: ℕ) => loops_amount([us, ..outs], inner, b, End, m(i));
                         let Q_round :=
-                            λ(s: Vals(us)) => Advances(outs, us, λ t => number(s) < number(t) ∧ number(t) <= most, Q);
+                            λ (s: Vals(us)) => Advances(outs, us, λ t => number(s) < number(t) ∧ number(t) <= most, Q);
                         have shown: ∀ s: Vals(us), Ensures(D, clock, [us, ..outs], inner, b)(End, m(number(s)), round(s), Q_round(s)) :=
                             every(us)(_, so.right);
                         let ⟨done, ⟨i, ⟨last, ⟨early, ⟨fits, all⟩⟩⟩⟩⟩ := numbered_bound(
@@ -494,7 +494,7 @@ namespace Native {
     theorem way_below(outs: Ways): ∀ x: Left(outs), way(outs)(x) < outs.len() {
         match outs {
             [] => λ x => match x {},
-            [us, ..rest] with (ih) => λ(x: Vals(us) ∨ Left(rest)) => match x {
+            [us, ..rest] with (ih) => λ (x: Vals(us) ∨ Left(rest)) => match x {
                 Inl(_) => (by omega: 0 < Succ(rest.len())),
                 Inr(y) => {
                     let below := ih(y);

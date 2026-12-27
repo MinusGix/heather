@@ -87,7 +87,7 @@ fn handle_of(s: SnapInfo, i: ℕ) → ℕ {
     }
 }
 
-fn local_types(s: SnapInfo) → List<ℕ> { s.locals.map(λ(l: LocalInfo) => l.ty) }
+fn local_types(s: SnapInfo) → List<ℕ> { s.locals.map(λ (l: LocalInfo) => l.ty) }
 
 fn id_matches(i: ℕ, g: Option<ℕ>) → Bool {
     match g {
@@ -196,7 +196,7 @@ fn intern(t: AtomTable, s: SnapInfo, i: ℕ) → Interned { intern_at(t, s, i, a
 
 theorem index_head(i: ℕ, t: List<ℕ>): atom_index_of([i, ..t], i) = Some(0) {
     J(
-        λ(b: Bool, e: true = b) => (match b {
+        λ (b: Bool, e: true = b) => (match b {
             true => Some(0),
             false => match atom_index_of(t, i) {
                 Some(k) => Some(Succ(k)),
@@ -212,7 +212,7 @@ theorem first_atom(s: SnapInfo, i: ℕ): intern(empty_atoms(), s, i).id = 0 { Re
 
 theorem repeated_atom(s: SnapInfo, i: ℕ): intern(intern(empty_atoms(), s, i).table, s, i).id = 0 {
     let t := AtomTable::mk([i], [handle_of(s, i)], 1);
-    cong(λ(o: Option<ℕ>) => intern_at(t, s, i, o).id, atom_index_of([i], i), Some(0), index_head(i, []))
+    cong(λ (o: Option<ℕ>) => intern_at(t, s, i, o).id, atom_index_of([i], i), Some(0), index_head(i, []))
 }
 
 fn atoms_expr(hs: List<ℕ>, ty: Expr, cons, nil: ℕ, triv: Expr) → Expr {

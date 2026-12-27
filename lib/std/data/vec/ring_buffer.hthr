@@ -13,7 +13,7 @@ namespace RingBuffer {
     theorem zero_bound(c: ℕ): 0 <= c { by omega }
 
     fn new<A>(v: A, c: ℕ) → RingBuffer<A> {
-        RingBuffer { read: λ(i: ℕ) => v, capacity: c, size: 0, bound: zero_bound(c) }
+        RingBuffer { read: λ (i: ℕ) => v, capacity: c, size: 0, bound: zero_bound(c) }
     }
 
     fn len<A>(r: RingBuffer<A>) → ℕ { r.size }
@@ -31,7 +31,7 @@ namespace RingBuffer {
     theorem pop_bound(n, c: ℕ, h: n <= c): n.pred() <= c { le_trans(n.pred(), n, c, pred_le(n), h) }
 
     fn pop_front<A>(r: RingBuffer<A>, h: 0 < r.size) → RingBuffer<A> {
-        RingBuffer { read: λ(i: ℕ) => r.read(Succ(i)), capacity: r.capacity, size: r.size.pred(), bound: pop_bound(r.size, r.capacity, r.bound) }
+        RingBuffer { read: λ (i: ℕ) => r.read(Succ(i)), capacity: r.capacity, size: r.size.pred(), bound: pop_bound(r.size, r.capacity, r.bound) }
     }
 
     fn put<A>(r: RingBuffer<A>, i: ℕ, v: A, h: i < r.size) → RingBuffer<A> {
@@ -84,8 +84,8 @@ namespace RingBuffer {
 
     theorem strict_pop(n, c: ℕ): 0 < n → n <= c → n.pred() < c {
         match n {
-            0 => λ(h: 0 < 0, p: 0 <= c) => zero_bad(c, h),
-            k + 1 => λ(h: 0 < Succ(k), p: Succ(k) <= c) => lt_bound(k, c, p),
+            0 => λ (h: 0 < 0, p: 0 <= c) => zero_bad(c, h),
+            k + 1 => λ (h: 0 < Succ(k), p: Succ(k) <= c) => lt_bound(k, c, p),
         }
     }
 

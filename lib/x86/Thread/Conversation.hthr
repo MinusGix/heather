@@ -192,7 +192,7 @@ namespace Undisturbed {
         have start: Back(n, Isa::x86Isa, cfg, own, run, calm, I, u) :=
             Back(home = at.home, runs = at.runs, at = At(view = v, backed = at.shows.backed, regs = at.shows.regs, holds = Refl()), ready = at.ready);
         have all: (w: View) → w = v → Calls(own, w, I, I) :=
-            λ w is => eq_subst_l(λ(w: View) => Calls(own, w, I, I), is, SysCall::calls(own, sound, uses, v, here));
+            λ w is => eq_subst_l(λ (w: View) => Calls(own, w, I, I), is, SysCall::calls(own, sound, uses, v, here));
         match instruction(calm, I, λ _ => Empty, I, λ j w f r is regs offers apart => Prog::runs_mono(own := own, λ _ _ _ asks => SysCall::Comes::asks(asks), λ _ _ _ h => h, Isa::x86Isa(cfg.cpu(j.processor), r, EntryPoint::instruction), r, w.mem, all(w, is)(cfg.cpu(j.processor), f, r, regs, offers, apart)), u, start) {
             Inl(there) => false_elim(there.back.at.holds),
             Inr(a) => {
@@ -201,9 +201,9 @@ namespace Undisturbed {
                     sight_of(calm, at);
                 have same: at.asks.view = v := at.asks.holds;
                 have entered: SysCall::Entered(v, at.regs) :=
-                    eq_subst_r(λ(w: View) => SysCall::Entered(w, at.regs), same, at.asks.entered);
+                    eq_subst_r(λ (w: View) => SysCall::Entered(w, at.regs), same, at.asks.entered);
                 have sight: Sight::Of(own, v, Sight::asked(run, a.until, at.home, at.regs)) :=
-                    eq_subst_r(λ(w: View) => Sight::Of(own, w, Sight::asked(run, a.until, at.home, at.regs)), same, sees);
+                    eq_subst_r(λ (w: View) => Sight::Of(own, w, Sight::asked(run, a.until, at.home, at.regs)), same, sees);
                 let call :=
                     NextCall(later = a.from, first = λ z k after before runs => a.safe(z, k, after, before, runs).snd, runs = at.runs, asks = at.label, leaves = entered.ring);
                 CallsNext(time = a.until, home = at.home, regs = at.regs, call = call, entered = entered, sight = sight, going = λ z k after before runs => a.safe(z, k, after, before, runs).fst)
@@ -227,11 +227,11 @@ namespace Undisturbed {
                 Inr(k) => by omega,
             },
         };
-        have home: j = j' := same_runs(calm, c.runs, eq_subst_l(λ(x: ℕ) => calm.runs(x) = Some(j'), time, d.runs));
+        have home: j = j' := same_runs(calm, c.runs, eq_subst_l(λ (x: ℕ) => calm.runs(x) = Some(j'), time, d.runs));
         have event: ProcessorEvent::commit(EntryPoint::instruction, r) = ProcessorEvent::commit(EntryPoint::instruction, r') :=
-            Label::same_event(c.asks, eq_subst_l(λ(j: Home(n)) => run.label(x) = Label::processor(j.processor, ProcessorEvent::commit(EntryPoint::instruction, r')), home, eq_subst_l(λ(x: ℕ) => run.label(x) = Label::processor(j'.processor, ProcessorEvent::commit(EntryPoint::instruction, r')), time, d.asks)));
+            Label::same_event(c.asks, eq_subst_l(λ (j: Home(n)) => run.label(x) = Label::processor(j.processor, ProcessorEvent::commit(EntryPoint::instruction, r')), home, eq_subst_l(λ (x: ℕ) => run.label(x) = Label::processor(j'.processor, ProcessorEvent::commit(EntryPoint::instruction, r')), time, d.asks)));
         have regs: r = r' := same_image(
-            λ(e: ProcessorEvent) => match e {
+            λ (e: ProcessorEvent) => match e {
                 commit(_, r) => r,
                 _ => r,
             },
@@ -250,6 +250,6 @@ namespace Undisturbed {
     ): Sight::Of(own, w, Sight::back(run, y, k)) {
         have here: Sight::Of(own, w, Sight::back(run, y, at.home)) :=
             Sight::Of(gpr = λ g x _ => at.shows.regs.gpr(g, x), mem = at.shows.backed.holding.data);
-        eq_subst_r(λ(k: Home(n)) => Sight::Of(own, w, Sight::back(run, y, k)), same_runs(calm, at.runs, runs), here)
+        eq_subst_r(λ (k: Home(n)) => Sight::Of(own, w, Sight::back(run, y, k)), same_runs(calm, at.runs, runs), here)
     }
 }

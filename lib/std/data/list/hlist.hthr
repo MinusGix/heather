@@ -129,7 +129,7 @@ namespace HList {
 
     // Computational list equalities so `cast` reduces definitionally on `Refl()`.
     fn cons_eq<A>(t: A, { ts, us: List<A> }, p: ts = us) → [t, ..ts] = [t, ..us] {
-        J(λ(vs: List<A>, _: ts = vs) => [t, ..ts] = [t, ..vs], Refl(), p)
+        J(λ (vs: List<A>, _: ts = vs) => [t, ..ts] = [t, ..vs], Refl(), p)
     }
 
     fn append_nil_eq<A>(ts: List<A>) → ts ++ [] = ts {
@@ -149,7 +149,7 @@ namespace HList {
     // Transport an `HList` along an equality of its index lists. Uses `J` directly
     // so `cast(Refl(), xs)` computes to `xs` definitionally.
     fn cast<A>({ F: A → Sort }, { ts, us: List<A> }, p: ts = us, xs: HList(F, ts)) → HList(F, us) {
-        J(λ(vs: List<A>, _: ts = vs) => HList(F, vs), xs, p)
+        J(λ (vs: List<A>, _: ts = vs) => HList(F, vs), xs, p)
     }
 
     theorem cast_refl<A>({ F: A → Sort }, { ts: List<A> }, xs: HList(F, ts)): cast(Refl(), xs) = xs { Refl() }
@@ -157,15 +157,15 @@ namespace HList {
     theorem cast_cons<A>(
         { F: A → Sort }, { t: A }, { ts, us: List<A> }, p: ts = us, x: F(t), xs: HList(F, ts),
     ): cast(cons_eq(t, p), (x, xs)) = (x, cast(p, xs)) {
-        J(λ(vs: List<A>, q: ts = vs) => cast(cons_eq(t, q), (x, xs)) = (x, cast(q, xs)), Refl(), p)
+        J(λ (vs: List<A>, q: ts = vs) => cast(cons_eq(t, q), (x, xs)) = (x, cast(q, xs)), Refl(), p)
     }
 
     theorem cast_trans<A>(
         { F: A → Sort }, { ts, us, vs: List<A> }, p: ts = us, q: us = vs, xs: HList(F, ts),
     ): cast(q, cast(p, xs)) = cast(p.trans(q), xs) {
         J(
-            λ(ws: List<A>, r: us = ws) => cast(r, cast(p, xs)) = cast(p.trans(r), xs),
-            J(λ(us0: List<A>, p0: ts = us0) => cast(Refl(), cast(p0, xs)) = cast(p0.trans(Refl()), xs), Refl(), p),
+            λ (ws: List<A>, r: us = ws) => cast(r, cast(p, xs)) = cast(p.trans(r), xs),
+            J(λ (us0: List<A>, p0: ts = us0) => cast(Refl(), cast(p0, xs)) = cast(p0.trans(Refl()), xs), Refl(), p),
             q,
         )
     }
@@ -505,7 +505,7 @@ namespace HList {
         match xs {
             [] => λ _ => Unit,
             [a, ..rest] => λ j => (vs: HList(F, [a, ..rest])) → (v: In::View(a, rest, u)) → In::view(j) = v → get(j, vs) = match v {
-                is_here(eq) => J(λ(b: A, _: a = b) => F(b), vs.fst, eq),
+                is_here(eq) => J(λ (b: A, _: a = b) => F(b), vs.fst, eq),
                 is_there(j2) => get(j2, vs.snd),
             },
         }

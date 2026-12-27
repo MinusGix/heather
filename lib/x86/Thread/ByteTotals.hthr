@@ -41,13 +41,13 @@ namespace ByteTotals {
     // workaround: [[k1-projection-against-a-slice]]. With real bytes in the place of `g` the kernel
     // would compute them.
     theorem eight(g: ℕ → Int):
-        List::foldl(λ(total: Int, i: ℕ) => total + g(i), OfNat(0), List::range(64 / 8)) = OfNat(0) + g(0) + g(1) + g(2) + g(3) + g(4) + g(5) + g(6) + g(7)
+        List::foldl(λ (total: Int, i: ℕ) => total + g(i), OfNat(0), List::range(64 / 8)) = OfNat(0) + g(0) + g(1) + g(2) + g(3) + g(4) + g(5) + g(6) + g(7)
     {
         Refl()
     }
 
     fn first_eight(f: ℕ → ℕ) → Int {
-        List::foldl(λ(total: Int, i: ℕ) => total + OfNat(f(i)), OfNat(0), List::range(64 / 8))
+        List::foldl(λ (total: Int, i: ℕ) => total + OfNat(f(i)), OfNat(0), List::range(64 / 8))
     }
 
     fn apart(x, y: Bits(64), i: ℕ) → ℕ { max(part(x, i), part(y, i)) - min(part(x, i), part(y, i)) }

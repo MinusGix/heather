@@ -39,7 +39,7 @@ fn resolve(tab: Table, i: ℕ, ls: Levels, u: ℕ) → Result<Expr, CheckErr> {
             false => previous,
             true => match both(byte_eq(arity(ls), n), levels_ok(ls, u)) {
                 false => Err(BadLevel),
-                true => match scoped(instantiate(t, ls), u, λ(a: ℕ) => true) {
+                true => match scoped(instantiate(t, ls), u, λ (a: ℕ) => true) {
                     false => Err(BadLevel),
                     true => Ok(instantiate(t, ls)),
                 },
@@ -97,8 +97,8 @@ fn fire(g: Table, rec: ℕ, ls: Levels, args: Ctx, indices: ℕ, major: Spine) �
                     false => Err(Unknown),
                     true => Ok(walk(
                         rhs,
-                        λ(l: LevelExpr) => specialize(l, ls),
-                        λ(d: ℕ, j: ℕ) => match le(d, j) {
+                        λ (l: LevelExpr) => specialize(l, ls),
+                        λ (d: ℕ, j: ℕ) => match le(d, j) {
                             false => Var(j),
                             true => shift(
                                 match le(Succ(subtract(j, d)), k) {
@@ -128,8 +128,8 @@ fn observe(builder: ℕ, rhs: Expr, major: Spine) → Result<Expr, CheckErr> {
                 false => Err(Unknown),
                 true => Ok(walk(
                     rhs,
-                    λ(l: LevelExpr) => specialize(l, ls),
-                    λ(d: ℕ, j: ℕ) => match le(d, j) {
+                    λ (l: LevelExpr) => specialize(l, ls),
+                    λ (d: ℕ, j: ℕ) => match le(d, j) {
                         false => Var(j),
                         true => shift(slot(args, subtract(j, d)), d, 0),
                     },
@@ -855,8 +855,8 @@ fn raw(ts: Ctx, fs: Fields, base, u, depth: ℕ, tele: Bool) → Bool {
         CBind(t, prev) with (ok) => both(ok, scoped(
             walk(
                 t,
-                λ(l: LevelExpr) => l,
-                λ(d: ℕ, i: ℕ) => match le(d, i) {
+                λ (l: LevelExpr) => l,
+                λ (d: ℕ, i: ℕ) => match le(d, i) {
                     false => Var(i),
                     true => match allowed(fs, subtract(i, d)) {
                         true => Var(i),
@@ -869,7 +869,7 @@ fn raw(ts: Ctx, fs: Fields, base, u, depth: ℕ, tele: Bool) → Bool {
                 },
             ),
             u,
-            λ(i: ℕ) => at_most(Succ(i), base),
+            λ (i: ℕ) => at_most(Succ(i), base),
         )),
     }
 }
@@ -1201,8 +1201,8 @@ fn struct_fields(fs: Fields, initial: Build, params: Ctx, base, u, count: ℕ) �
                 plus(Succ(Succ(base)), size(values)),
                 close_pi(params, Pi(variables(Const(base, params_ls(u, 0)), size(params), 0), walk(
                     t,
-                    λ(l: LevelExpr) => l,
-                    λ(d: ℕ, j: ℕ) => match le(d, j) {
+                    λ (l: LevelExpr) => l,
+                    λ (d: ℕ, j: ℕ) => match le(d, j) {
                         false => Var(j),
                         true => match le(size(values), subtract(j, d)) {
                             true => Var(Succ(subtract(j, size(values)))),

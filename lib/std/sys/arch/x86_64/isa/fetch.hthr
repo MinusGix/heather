@@ -94,7 +94,7 @@ theorem fetch_one_byte<M>(
     permission: access.executable(memory, start),
     present: access.read_byte(memory, start) = Some(byte),
 ): fetch_instruction_bytes(access, memory, 1, start) = FetchedBytes([byte]) {
-    fetch_with_byte_success(start, access.executable(memory, start), access.read_byte(memory, start), λ(b: BitVec(8)) => FetchedBytes([b]), byte, permission, present)
+    fetch_with_byte_success(start, access.executable(memory, start), access.read_byte(memory, start), λ (b: BitVec(8)) => FetchedBytes([b]), byte, permission, present)
 }
 
 theorem fetch_more_success(
@@ -104,7 +104,7 @@ theorem fetch_more_success(
     present: read = Some(byte),
     no_wrap: carry = false,
     tail: more = FetchedBytes(rest),
-): fetch_with_byte(start, allowed, read, λ(found: BitVec(8)) => match carry {
+): fetch_with_byte(start, allowed, read, λ (found: BitVec(8)) => match carry {
     true => FetchAddressWrap,
     false => prepend_fetched(found, more),
 }) = FetchedBytes([byte, ..rest]) {
@@ -163,9 +163,9 @@ theorem fetched_bytes_same_length<M>(
     let first := fetched_result(access, memory, X86InstructionBytes::mk(start, left), left_read);
     let second := fetched_result(access, memory, X86InstructionBytes::mk(start, right), right_read);
     let same :=
-        first.symm.trans(cong_fn(λ(n: ℕ) => fetch_instruction_bytes(access, memory, n, start), length).trans(second));
+        first.symm.trans(cong_fn(λ (n: ℕ) => fetch_instruction_bytes(access, memory, n, start), length).trans(second));
     Option::some_inj(left, right, cong_fn(
-        λ(result: InstructionFetch) => match result {
+        λ (result: InstructionFetch) => match result {
             FetchedBytes(bytes) => Some(bytes),
             FetchDenied(_) => None<List<BitVec(8)>>,
             FetchMissing(_) => None<List<BitVec(8)>>,
@@ -176,7 +176,7 @@ theorem fetched_bytes_same_length<M>(
 }
 
 theorem keep_defined_true(d, v, other: Bool, h: d = true): keep_defined(d, v, other) = v {
-    cong_fn(λ(x: Bool) => keep_defined(x, v, other), h)
+    cong_fn(λ (x: Bool) => keep_defined(x, v, other), h)
 }
 
 // A condition observes only the bits selected by cc_reads.
@@ -189,15 +189,15 @@ theorem cc_holds_fill(cc: ConditionCode, f, other: Flags):
     let zf_ok := keep_defined_true(d.zf, f.zf, other.zf);
     let sf_ok := keep_defined_true(d.sf, f.sf, other.sf);
     let pf_ok := keep_defined_true(d.pf, f.pf, other.pf);
-    let below := λ(h: (d.cf && d.zf) = true) => {
+    let below := λ (h: (d.cf && d.zf) = true) => {
         let p := Bool::and_true_split(d.cf, d.zf, h);
         Bool::or_cong(cf_ok(p.left), zf_ok(p.right))
     };
-    let less := λ(h: (d.sf && d.of) = true) => {
+    let less := λ (h: (d.sf && d.of) = true) => {
         let p := Bool::and_true_split(d.sf, d.of, h);
         Bool::apply_cong(Bool::xor, sf_ok(p.left), of_ok(p.right))
     };
-    let le := λ(h: (d.zf && (d.sf && d.of)) = true) => {
+    let le := λ (h: (d.zf && (d.sf && d.of)) = true) => {
         let p := Bool::and_true_split(d.zf, d.sf && d.of, h);
         Bool::or_cong(zf_ok(p.left), less(p.right))
     };

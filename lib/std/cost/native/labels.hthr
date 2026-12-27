@@ -147,7 +147,7 @@ namespace Native {
     fn Reached(V: View, outs: Ways) → Exits(outs) → Left(outs) → Sort {
         match outs {
             [] => λ _ _ => Empty,
-            [us, ..outs] with (rest) => λ(x: Exits([us, ..outs])) => λ(r: Vals(us) ∨ Left(outs)) => match r {
+            [us, ..outs] with (rest) => λ (x: Exits([us, ..outs])) => λ (r: Vals(us) ∨ Left(outs)) => match r {
                 Inl(v) => Arrives(V, x.fst, v),
                 Inr(y) => rest(x.snd, y),
             },

@@ -9,8 +9,8 @@ theorem lowerPred(b, d: ℕ, h: Succ(b) <= d): b <= pred(d) { omega() }
 
 theorem reserveBytes(d, n, b: ℕ): b + n <= d → b <= subN(d, n) {
     match n generalizing (b) {
-        0 => λ(h: b + 0 <= d) => subBottom(b, d, h),
-        k + 1 with (ih) => λ(h: b + Succ(k) <= d) => lowerPred(b, subN(d, k), ih(Succ(b), reserveStep(b, k, d, h))),
+        0 => λ (h: b + 0 <= d) => subBottom(b, d, h),
+        k + 1 with (ih) => λ (h: b + Succ(k) <= d) => lowerPred(b, subN(d, k), ih(Succ(b), reserveStep(b, k, d, h))),
     }
 }
 
@@ -155,8 +155,8 @@ theorem hostSkip(
     eq: Bool,
 ): k0_nat_eqb(i, m) = eq → eq = False {
     match eq {
-        False => λ(e: k0_nat_eqb(i, m) = False) => Refl(),
-        True => λ(e: k0_nat_eqb(i, m) = True) => {
+        False => λ (e: k0_nat_eqb(i, m) = False) => Refl(),
+        True => λ (e: k0_nat_eqb(i, m) = True) => {
             let same := k0_batch_eq_of_eqb(i, m, e);
             match h {
                 Inl(low) => impossible(m, a, low, below(a, i, m, l, hostEqual(i, m, same))),
@@ -475,7 +475,7 @@ fn mk_conv_callee_core_lifted<X>(
     h: (d: ℕ, x: X) → sp(target, d, x) → core(target, d, x),
     c: C0Callee::<X>(full, core, runs, target, dmax),
 ) → C0Callee::<X>(full, sp, runs, target, dmax) {
-    λ(d: ℕ, x: X, ge: 8 <= d, le: d <= dmax, p: sp(target, d, x)) => c(d, x, ge, le, h(d, x, p))
+    λ (d: ℕ, x: X, ge: 8 <= d, le: d <= dmax, p: sp(target, d, x)) => c(d, x, ge, le, h(d, x, p))
 }
 
 // The external body and compiler lemmas meet at a high-level step
@@ -531,11 +531,11 @@ fn liftBody<X>(
     ih: AllCallees::<X>(full, sp, runs, d0),
     proof: BodyProof::<X>(full, sp, runs, id, locals, args, body, ret, base),
 ) → C0Callee::<X>(full, sp, runs, id, Succ(d0)) {
-    λ(d: ℕ, x: X, ge: 8 <= d, le: d <= Succ(d0), p: sp(id, d, x)) => {
+    λ (d: ℕ, x: X, ge: 8 <= d, le: d <= Succ(d0), p: sp(id, d, x)) => {
         let hd := d_sub_ge_conv(d, locals, base, proof.rem(x), proof.budget(d, x, p));
         let run :=
             proof.compile(prev, lo, id, locals, args, body, ret, d, d0, x, loc, ge, hd.left, hostSmaller(d, 8 * locals, d0, le), ih, proof.execute(d, x, p, hd.right));
-        J(λ(i: ℕ, q: prog_len(prev) = i) => runs(i, d, x), run, sym(loc.lbl_eq))
+        J(λ (i: ℕ, q: prog_len(prev) = i) => runs(i, d, x), run, sym(loc.lbl_eq))
     }
 }
 
@@ -644,8 +644,8 @@ struct HostSpan(q, p: Prog, a, b: ℕ) {
 }
 
 fn spanAppend(q, p, r: Prog, a, b: ℕ, x: HostSpan(q, p, a, b), y: HostSpan(p, r, a, b)) → HostSpan(q, r, a, b) {
-    let h := J(λ(s: Prog, e: p = s) => Outside(y.count, s, a, b), y.out, sym(x.back));
-    HostSpan::mk(x.count + y.count, trans(hostBack(x.count, y.count, q), trans(cong_fn(λ(s: Prog) => asm_back(s, y.count), x.back), y.back)), hostJoin(x.count, y.count, q, a, b, x.out, h))
+    let h := J(λ (s: Prog, e: p = s) => Outside(y.count, s, a, b), y.out, sym(x.back));
+    HostSpan::mk(x.count + y.count, trans(hostBack(x.count, y.count, q), trans(cong_fn(λ (s: Prog) => asm_back(s, y.count), x.back), y.back)), hostJoin(x.count, y.count, q, a, b, x.out, h))
 }
 
 theorem spanPlain(p: Prog, o: AsmOp, a, b: ℕ): HostSpan(Emit(p, None, o), p, a, b) { HostSpan::mk(1, Refl(), Refl()) }
@@ -664,11 +664,11 @@ struct HostExtension(r: Compiled, p: Prog, n, a, b: ℕ) {
 fn ExtendsHost(f: Lower) → Sort { (p: Prog, n, a, b: ℕ) → b <= n → HostExtension(f(p, n), p, n, a, b) }
 
 theorem hostEmit(op: AsmOp): ExtendsHost(emitOp(op)) {
-    λ(p: Prog, n, a, b: ℕ, h: b <= n) => @HostExtension::mk(emitOp(op)(p, n), p, n, a, b, sameLe(n), spanPlain(p, op, a, b))
+    λ (p: Prog, n, a, b: ℕ, h: b <= n) => @HostExtension::mk(emitOp(op)(p, n), p, n, a, b, sameLe(n), spanPlain(p, op, a, b))
 }
 
 theorem hostSeq(l, r: Lower, x: ExtendsHost(l), y: ExtendsHost(r)): ExtendsHost(lowerSeq(l, r)) {
-    λ(p: Prog, n, a, b: ℕ, h: b <= n) => {
+    λ (p: Prog, n, a, b: ℕ, h: b <= n) => {
         let q := l(p, n);
         let t := r(q.prog, q.next_lbl);
         let u := x(p, n, a, b, h);
@@ -678,7 +678,7 @@ theorem hostSeq(l, r: Lower, x: ExtendsHost(l), y: ExtendsHost(r)): ExtendsHost(
 }
 
 theorem hostIf(s: Slot, l, r: Lower, x: ExtendsHost(l), y: ExtendsHost(r)): ExtendsHost(lowerIf(s, l, r)) {
-    λ(p: Prog, n, a, b: ℕ, h: b <= n) => {
+    λ (p: Prog, n, a, b: ℕ, h: b <= n) => {
         let m := Succ(Succ(n));
         let q := Emit(p, None, BranchZero(s, n));
         let t := l(q, m);
@@ -696,7 +696,7 @@ theorem hostIf(s: Slot, l, r: Lower, x: ExtendsHost(l), y: ExtendsHost(r)): Exte
 }
 
 theorem hostLoop(s: Slot, l: Lower, x: ExtendsHost(l)): ExtendsHost(lowerWhile(s, l)) {
-    λ(p: Prog, n, a, b: ℕ, h: b <= n) => {
+    λ (p: Prog, n, a, b: ℕ, h: b <= n) => {
         let m := Succ(Succ(n));
         let q := Emit(p, Some(n), Mark);
         let t := Emit(q, None, BranchZero(s, Succ(n)));
@@ -713,7 +713,7 @@ theorem hostLoop(s: Slot, l: Lower, x: ExtendsHost(l)): ExtendsHost(lowerWhile(s
 theorem hostCmd(c: Cmd): ExtendsHost(lowerCmd(c)) {
     match c {
         CNop =>
-            λ(p: Prog, n, a, b: ℕ, h: b <= n) => @HostExtension::mk(lowerCmd(CNop)(p, n), p, n, a, b, sameLe(n), HostSpan::mk(0, Refl(), Refl())),
+            λ (p: Prog, n, a, b: ℕ, h: b <= n) => @HostExtension::mk(lowerCmd(CNop)(p, n), p, n, a, b, sameLe(n), HostSpan::mk(0, Refl(), Refl())),
         CSeq(a, b) with (l, r) => hostSeq(lowerCmd(a), lowerCmd(b), l, r),
         CIfNz(s, a, b) with (l, r) => hostIf(s, lowerCmd(a), lowerCmd(b), l, r),
         CWhileNz(s, a) with (body) => hostLoop(s, lowerCmd(a), body),
@@ -847,7 +847,7 @@ theorem hostEntry(
     full, p: Prog, k, id: ℕ, op: AsmOp,
     h: asm_back(full, k) = Emit(p, Some(id), op),
 ): prog_len(p) <= prog_len(full) {
-    let le := J(λ(s: Prog, e: asm_back(full, k) = s) => prog_len(s) <= prog_len(full), hostLength(k, full), h);
+    let le := J(λ (s: Prog, e: asm_back(full, k) = s) => prog_len(s) <= prog_len(full), hostLength(k, full), h);
     below(prog_len(p), asmWidth(op) + prog_len(p), prog_len(full), hostAdds(asmWidth(op), prog_len(p)), le)
 }
 
@@ -871,12 +871,12 @@ fn host_extract_ge(
     let op := AllocFrame(byteOffset(locals));
     let w := hostPeel(full, c, base, a, b, id, locals, f, bb, lo.valid, v);
     let off :=
-        hostTrans(hostOffset(w.k, full, a, b, id, ab, ib, w.out_lbl), hostTrans(cong_fn(λ(p: Prog) => labelOffset(p, id), w.at_sub), hostSelf(c.prog, id, op)));
+        hostTrans(hostOffset(w.k, full, a, b, id, ab, ib, w.out_lbl), hostTrans(cong_fn(λ (p: Prog) => labelOffset(p, id), w.at_sub), hostSelf(c.prog, id, op)));
     let le := hostEntry(full, c.prog, w.k, id, op, w.at_sub);
     let t := c.next_lbl;
     let end := q.next_lbl;
     let u := hostNarrow(v.k, full, base, end, t, end, lo.valid, sameLe(end), v.out_int);
-    let z := J(λ(s: Prog, e: q.prog = s) => Outside(2, s, t, end), hostZero, sym(v.at_sub));
+    let z := J(λ (s: Prog, e: q.prog = s) => Outside(2, s, t, end), hostZero, sym(v.at_sub));
     @CoreFnLoc::mk(full, c.prog, id, t, locals, args, body, ret, v.k, below(1, b, t, hostPos(id, b, ib), below(b, base, t, bb, lo.valid)), v.at_sub, hostJoin(v.k, 2, full, t, end, u, z), off, hostBoundPow(prog_len(c.prog), prog_len(full), 31, le, bound))
 }
 
@@ -888,7 +888,7 @@ struct HostBuilder {
 }
 
 fn hostBuilder → HostBuilder {
-    HostBuilder::mk(λ(c: Compiled, id, n, k: ℕ, b: HCmd, r: HExpr) => hostNext(c, id, n, compile_hfn_body(k, b, r)), λ(c: Compiled, id, n, k: ℕ, b: HCmd, r: HExpr) => Refl())
+    HostBuilder::mk(λ (c: Compiled, id, n, k: ℕ, b: HCmd, r: HExpr) => hostNext(c, id, n, compile_hfn_body(k, b, r)), λ (c: Compiled, id, n, k: ℕ, b: HCmd, r: HExpr) => Refl())
 }
 
 fn buildMono(
@@ -901,7 +901,7 @@ fn buildMono(
     h: HostSupply(c, base),
 ) → HostSupply(m.build(c, id, n, k, b, r), base) {
     let f := compile_hfn_body(k, b, r);
-    J(λ(s: Compiled, q: hostNext(c, id, n, f) = s) => HostSupply(s, base), hostMono(c, id, n, f, base, h), sym(m.eq(c, id, n, k, b, r)))
+    J(λ (s: Compiled, q: hostNext(c, id, n, f) = s) => HostSupply(s, base), hostMono(c, id, n, f, base, h), sym(m.eq(c, id, n, k, b, r)))
 }
 
 fn buildSite(
@@ -919,7 +919,7 @@ fn buildSite(
     v: CoreHostView(full, m.build(c, id, n, k, b, r), base, a, hi),
 ) → CoreFnSite(full, id, n, k, b, r) {
     let u :=
-        J(λ(s: Compiled, h: m.build(c, id, n, k, b, r) = s) => CoreHostView(full, s, base, a, hi), v, m.eq(c, id, n, k, b, r));
+        J(λ (s: Compiled, h: m.build(c, id, n, k, b, r) = s) => CoreHostView(full, s, base, a, hi), v, m.eq(c, id, n, k, b, r));
     @CoreFnSite::mk(full, id, n, k, b, r, c.prog, c.next_lbl, host_extract_ge(full, c, base, a, hi, id, n, k, b, r, bound, ab, ib, bb, lo, u))
 }
 
@@ -938,7 +938,7 @@ fn buildStep(
     v: CoreHostView(full, m.build(c, id, n, k, b, r), base, a, hi),
 ) → CoreHostView(full, c, base, a, id) {
     let u :=
-        J(λ(s: Compiled, h: m.build(c, id, n, k, b, r) = s) => CoreHostView(full, s, base, a, hi), v, m.eq(c, id, n, k, b, r));
+        J(λ (s: Compiled, h: m.build(c, id, n, k, b, r) = s) => CoreHostView(full, s, base, a, hi), v, m.eq(c, id, n, k, b, r));
     host_step_ge(full, c, base, a, hi, id, n, compile_hfn_body(k, b, r), ib, bb, lo, u)
 }
 
@@ -1100,7 +1100,7 @@ fn convLocations(
     let loc21 :=
         buildSite(m, full, c21, lo, 21, 22, 21, 11, 3, same_leaf_hbody, HVar(3), bound, hostSlack(21, 0), hostSlack(22, 0), below(22, 30, lo, hostSlack(22, 8), ge), le21, v21);
     let q: c26 = m.build(Compiled::mk(loc24.prev, loc24.lo), 24, 11, 4, reduce_eq_hbody, HVar(4)) := Refl();
-    let last := J(λ(c: Compiled, u: c26 = c) => ConvTail(m, full, lo, c), tail, q);
+    let last := J(λ (c: Compiled, u: c26 = c) => ConvTail(m, full, lo, c), tail, q);
     convAssemble(m, full, start, lo, loc21, loc22, loc23, loc24, Refl(), Refl(), Refl(), Refl(), last)
 }
 

@@ -31,7 +31,7 @@ import x86::Init::Basic::{ List::map };
 import x86::Std::List::{ List::filter };
 
 theorem same_key<A>({ n: ℕ }, t: Table<Agent<Fin(n)>, A>, a: Agent<Fin(n)>, q: A): t.set(a, q).get(a) = q {
-    eq_subst_l(λ(b: Bool) => (if b { q } else { t.get(a) }) = q, Agent::self(a), Refl())
+    eq_subst_l(λ (b: Bool) => (if b { q } else { t.get(a) }) = q, Agent::self(a), Refl())
 }
 
 fn MemEvent::marking(e: MemEvent) → Bool {
@@ -85,8 +85,8 @@ namespace Harmless {
                 have old_run: Address::oldBytes(changes) = Bytes::run(a, bytesOf(old)) :=
                     same_image(olds, event).trans(marked_bytes(a, old, new));
                 have found: m.holds(Bytes::run(a, bytesOf(old))) :=
-                    eq_subst_r(λ(b: Bytes) => m.holds(b), old_run, current);
-                eq_subst_l(λ(b: Bytes) => Change(own, f, t, m, m.write(b)), new_run, Change::mark(placed, m, a, holds, old, new, flags, found))
+                    eq_subst_r(λ (b: Bytes) => m.holds(b), old_run, current);
+                eq_subst_l(λ (b: Bytes) => Change(own, f, t, m, m.write(b)), new_run, Change::mark(placed, m, a, holds, old, new, flags, found))
             },
         }
     }

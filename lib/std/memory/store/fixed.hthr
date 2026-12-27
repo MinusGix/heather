@@ -30,7 +30,7 @@ theorem pages_on(level, more: ℕ): pages_at(level) <= pages_at(more + level) {
         more + 1 with (ih) => le_trans(_, _, _, ih, {
             have longer :=
                 new_pages_longer(λ _ => 0, in_pages(growing(more + level)), in_pages([Ask::took(words_at(Succ(Succ(more + level)))), Ask::gave(words_at(more + level))]));
-            eq_subst_r(λ(log: List<Ask>) => pages_at(more + level) <= new_pages(λ _ => 0, log), in_pages_both(growing(more + level), [Ask::took(words_at(Succ(Succ(more + level)))), Ask::gave(words_at(more + level))]), longer)
+            eq_subst_r(λ (log: List<Ask>) => pages_at(more + level) <= new_pages(λ _ => 0, log), in_pages_both(growing(more + level), [Ask::took(words_at(Succ(Succ(more + level)))), Ask::gave(words_at(more + level))]), longer)
         }),
     }
 }
@@ -42,7 +42,7 @@ theorem last_step: pages_at(10) <= 130 { le_of_leb(_, _, Refl()) }
 theorem up_to({ level: ℕ }, low: level < 11): (10 - level) + level = 10 { by omega }
 
 theorem small_enough(level: ℕ, low: level < 11): pages_at(level) <= 130 {
-    le_trans(_, _, _, pages_on(level, 10 - level), eq_subst_l(λ(l: ℕ) => pages_at(l) <= 130, up_to(low), last_step))
+    le_trans(_, _, _, pages_on(level, 10 - level), eq_subst_l(λ (l: ℕ) => pages_at(l) <= 130, up_to(low), last_step))
 }
 
 theorem own_pages: table_pages(256) = 5 { by omega }
@@ -68,11 +68,11 @@ theorem power_from(level, more: ℕ): power(level) <= power(more + level) {
 theorem above({ level: ℕ }, not: ¬(level < 11)): (level - 11) + 11 = level { by omega }
 
 theorem power_large({ level: ℕ }, not: ¬(level < 11)): 2048 <= power(level) {
-    eq_subst_r(λ(l: ℕ) => 2048 <= power(l), above(not), power_from(11, level - 11))
+    eq_subst_r(λ (l: ℕ) => 2048 <= power(l), above(not), power_from(11, level - 11))
 }
 
 theorem power_small({ level: ℕ }, low: level < 11): power(level) <= 1024 {
-    le_trans(_, _, _, power_from(level, 10 - level), eq_subst_l(λ(l: ℕ) => power(l) <= 1024, up_to(low), le_of_leb(_, _, Refl())))
+    le_trans(_, _, _, power_from(level, 10 - level), eq_subst_l(λ (l: ℕ) => power(l) <= 1024, up_to(low), le_of_leb(_, _, Refl())))
 }
 
 theorem entries(
@@ -94,7 +94,7 @@ theorem words256({ n: ℕ }, is: n = 256): 131072 = 512 * n { by omega }
 theorem region256: Region(256) {
     have product: (512 * 256: u64) = 131072 := Refl();
     have number: (131072: u64).toNat() = 131072 := by omega;
-    Region::mk(by omega, cong(λ(x: u64) => x.toNat(), _, _, product).trans(number.trans(words256(pages256))))
+    Region::mk(by omega, cong(λ (x: u64) => x.toNat(), _, _, product).trans(number.trans(words256(pages256))))
 }
 
 namespace Store<M: Moves>({ s0: State<M, 256> }) {
@@ -107,7 +107,7 @@ namespace Store<M: Moves>({ s0: State<M, 256> }) {
     ): 6144 <= s.map().size() {
         if low: s.good.level < 11 {
             false_elim(match s.stuck_little(limit(256), stuck) {
-                Inl(long) => long(small_fits(eq_subst_l(λ(n: ℕ) => n <= 1024, s.good.size, power_small(low)))),
+                Inl(long) => long(small_fits(eq_subst_l(λ (n: ℕ) => n <= 1024, s.good.size, power_small(low)))),
                 Inr(little) => {
                     have short: s0.Short(growing(s.good.level)) := s0.short_of(enough, little);
                     have less: 256 < table_pages(256) + pages_at(s.good.level) := new(growing(s.good.level), short);
@@ -192,7 +192,7 @@ theorem served_from<M: Moves>(
     enough: 256 <= M.most,
     requests: List<Request>,
 ): Served(6144, FinMap::empty, requests, Store::serve(s, requests).fst, Store::serve(s, requests).snd.map()) {
-    eq_subst_r(λ(m: FinMap<u64, u64>) => Served(6144, m, requests, Store::serve(s, requests).fst, Store::serve(s, requests).snd.map()), empty, Store::serve_right(6144, λ t stuck => t.full_only(new, enough, stuck), requests, s))
+    eq_subst_r(λ (m: FinMap<u64, u64>) => Served(6144, m, requests, Store::serve(s, requests).fst, Store::serve(s, requests).snd.map()), empty, Store::serve_right(6144, λ t stuck => t.full_only(new, enough, stuck), requests, s))
 }
 
 // Every reply is what a finite map says. A new key is refused only when there are 6144 entries

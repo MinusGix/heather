@@ -218,7 +218,7 @@ namespace Native {
         };
         let listed_tables := tables_of(parts);
         let trial :=
-            λ(facts: Facts) => file_layout(Contents::mk(tables, given, before ++ [Placed::mk([], x, guard, 0, alone, facts, [])], doors));
+            λ (facts: Facts) => file_layout(Contents::mk(tables, given, before ++ [Placed::mk([], x, guard, 0, alone, facts, [])], doors));
         let own :=
             own_summary(trial(Facts::mk([], [], 0)).conv, file_layout(Contents::mk(tables, given, before, doors)).sums, better);
         let facts := Facts::mk(own.wrote, listed(x.f.ways.len())(own.back), 0);

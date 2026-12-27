@@ -50,7 +50,7 @@ theorem Added::whole_page(
         Inr(had) => {
             have closed: is_open(live, 16, b / 512) = false := no_open(count, first, live, l)(b / 512, a.page.right);
             have room: 1 <= places(live, 16, b / 512) := one_after(a.places_before);
-            false_elim(clash(Eq::trans(closed, cong(λ(o: Option<ℕ>) => is_class(o, 16) && leb(1, places(live, 16, b / 512)), _, _, had).trans(leb_true(1, _, room)))))
+            false_elim(clash(Eq::trans(closed, cong(λ (o: Option<ℕ>) => is_class(o, 16) && leb(1, places(live, 16, b / 512)), _, _, had).trans(leb_true(1, _, room)))))
         },
     };
     ⟨at_zero(some, more), none, a.opened(none).room⟩
@@ -102,7 +102,7 @@ theorem over_at({ count: u64 }, s: Pages(count), live: Blocks, b: ℕ, not: NotA
             over_none(s, live, b / 512, not(start))
         },
         Inr(other) =>
-            cong(λ(t: Bool) => if t && s.away(b / 512) { Some(512) } else { live(b) }, _, _, not_true(begins_page(b), λ e => other(same_sound(_, _, e)))),
+            cong(λ (t: Bool) => if t && s.away(b / 512) { Some(512) } else { live(b) }, _, _, not_true(begins_page(b), λ e => other(same_sound(_, _, e)))),
     }
 }
 
@@ -231,8 +231,8 @@ theorem same_counts({ live, after: Blocks }, same: Alike(live, after), count, fi
     have at: (∀ p: ℕ, kind(after, p) = kind(live, p) ∧ (∀ c: ℕ, places(after, c, p) = places(live, c, p))) :=
         λ p => same_page(live, after, p, λ x _ => same(x));
     ⟨
-        sum_same(count, _, _, λ p _ => cong(λ(o: Option<ℕ>) => one(leb(first, p) && o.is_none()), _, _, at(p).left)),
-        λ c => sum_same(count, _, _, λ p _ => cong(λ(o: Option<ℕ>) => one(is_class(o, c)), _, _, at(p).left)),
+        sum_same(count, _, _, λ p _ => cong(λ (o: Option<ℕ>) => one(leb(first, p) && o.is_none()), _, _, at(p).left)),
+        λ c => sum_same(count, _, _, λ p _ => cong(λ (o: Option<ℕ>) => one(is_class(o, c)), _, _, at(p).left)),
         λ c => sum_same(count, _, _, λ p _ => places_same(c, p, at(p).left, at(p).right)),
     ⟩
 }
@@ -252,7 +252,7 @@ theorem Tally::alike(
             rw(pages(c));
             t.most(c, h)
         },
-        all: cong(λ(n: ℕ) => n + sum(17, pages_of(count, after)), _, _, room).trans(cong(λ(n: ℕ) => free_pages(count, first, live) + n, _, _, sum_same(17, _, _, λ c _ => pages(c)))).trans(t.all)
+        all: cong(λ (n: ℕ) => n + sum(17, pages_of(count, after)), _, _, room).trans(cong(λ (n: ℕ) => free_pages(count, first, live) + n, _, _, sum_same(17, _, _, λ c _ => pages(c)))).trans(t.all)
     }
 }
 
@@ -280,7 +280,7 @@ namespace Pages({ count: u64 }) {
     ): after.away(p) = s.away(p) {
         match lt_or_ge(p, 64 * rows(count).toNat()) {
             Inl(low) =>
-                cong(λ(b: Bool) => leb(Succ(p), 64 * rows(count).toNat()) && b, _, _, front(_, _, away_in_table(p, _, count.toNat(), s.region.rows_is, low))),
+                cong(λ (b: Bool) => leb(Succ(p), 64 * rows(count).toNat()) && b, _, _, front(_, _, away_in_table(p, _, count.toNat(), s.region.rows_is, low))),
             Inr(past) => after.away_past(p, past).trans(s.away_past(p, past).symm),
         }
     }
@@ -321,7 +321,7 @@ theorem Tidy::changed(
     have there: over(s, mine)(512 * p) = Some(512) := over_here(s, mine, p, on);
     have ⟨page, _⟩ := t.fits.inside(512 * p, 512, there);
     have front: (∀ i, k: ℕ, i < table_size(count.toNat()) → after.has(i, k) = s.has(i, k)) := λ i k low => cong(
-        λ(o: Option<u64>) => match o {
+        λ (o: Option<u64>) => match o {
             None => false,
             Some(w) => w.bit_at(k),
         },
@@ -379,7 +379,7 @@ theorem Pages::marked(
     have page: (at >> 9).toNat() = p := page_of_word(at);
     have low: p < count.toNat() := r.added.page.right;
     have bit: AwayBit(count, taken, Pages::put_away(taken, at >> 9, true), p, true) :=
-        eq_subst_r(λ(p: ℕ) => AwayBit(count, taken, Pages::put_away(taken, at >> 9, true), p, true), page, taken.put_away_is(at >> 9, true, by omega));
+        eq_subst_r(λ (p: ℕ) => AwayBit(count, taken, Pages::put_away(taken, at >> 9, true), p, true), page, taken.put_away_is(at >> 9, true, by omega));
     have same: (∀ q: ℕ, taken.away(q) = s.away(q)) := away_kept(kept);
     have was: over(s, live)(512 * p) = None := Eq::trans(cong(over(s, live), _, _, place), r.added.was);
     have ⟨off, no_live, no_mine⟩ := t.here(p, was);
@@ -425,7 +425,7 @@ theorem Marked::then(
         kept: still_both(m.kept, c.kept),
         counts: counts_alike(m.counts, c.same),
         away: away.trans(m.away),
-        free: Eq::trans(m.free, cong(λ(n: ℕ) => n + 1, _, _, free))
+        free: Eq::trans(m.free, cong(λ (n: ℕ) => n + 1, _, _, free))
     }
 }
 
@@ -475,9 +475,9 @@ namespace Room<M: Moves, count: u64> {
                 have first := Pages::marked(now.pages, taken, so_far.tidy, at, r, kept);
                 have page: (at >> 9).toNat() = at.toNat() / 512 := page_of_word(at);
                 have ⟨went, only⟩ :=
-                    M.went(now.mover, Pages::put_away(taken, at >> 9, true).words, at >> 9, b, i, eq_subst_l(λ(p: ℕ) => 512 * p < elsewhere(now).begin, page, in_begin(first.low, room, so_far.outside.besides.begin)), still_low(so_far.outside.here, held, low));
+                    M.went(now.mover, Pages::put_away(taken, at >> 9, true).words, at >> 9, b, i, eq_subst_l(λ (p: ℕ) => 512 * p < elsewhere(now).begin, page, in_begin(first.low, room, so_far.outside.besides.begin)), still_low(so_far.outside.here, held, low));
                 have m :=
-                    first.then(first.tidy.changed(at.toNat() / 512, now.pages.region.in_rows(_, first.low), first.on, Pages::become(Pages::put_away(taken, at >> 9, true), _, M.long_out(_, _, _, _, _)), eq_subst_r(λ(p: ℕ) => OnlyPages(Pages::put_away(taken, at >> 9, true).words, M.out(now.mover, Pages::put_away(taken, at >> 9, true).words, at >> 9, b, i).snd, p, 1), page, only)));
+                    first.then(first.tidy.changed(at.toNat() / 512, now.pages.region.in_rows(_, first.low), first.on, Pages::become(Pages::put_away(taken, at >> 9, true), _, M.long_out(_, _, _, _, _)), eq_subst_r(λ (p: ℕ) => OnlyPages(Pages::put_away(taken, at >> 9, true).words, M.out(now.mover, Pages::put_away(taken, at >> 9, true).words, at >> 9, b, i).snd, p, 1), page, only)));
                 Sent {
                     tidy: m.tidy,
                     kept: still_both(so_far.kept, m.kept),

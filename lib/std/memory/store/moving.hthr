@@ -32,13 +32,13 @@ namespace Rows({ n: u64 }, { homes: u64 }, { room: Nat }) {
         match zero_or_not(from.home(i, low)) {
             Inl(none) => {
                 rw(is.trans(entry_none(_, _, none)));
-                λ _ => eq_subst_l(λ(after: Rows(n)) => after.Shows(t), r.moves_none(homes, from, i, low, none), same)
+                λ _ => eq_subst_l(λ (after: Rows(n)) => after.Shows(t), r.moves_none(homes, from, i, low, none), same)
             },
             Inr(some) => {
                 rw(is.trans(entry_some(_, _, _, some)));
                 λ fits => {
                     let e := ((from.home(i, low).toNat() - 1, from.key(i, low)), from.value(i, low));
-                    eq_subst_l(λ(after: Rows(n)) => after.Shows(Table::insert(t, from.key(i, low), from.value(i, low), t.has_room(e, fits)).snd), r.moves_some(homes, from, i, low, some), r.same_set(t, same, from.key(i, low), from.value(i, low), t.fits_put(from.key(i, low), t.has_room(e, fits))))
+                    eq_subst_l(λ (after: Rows(n)) => after.Shows(Table::insert(t, from.key(i, low), from.value(i, low), t.has_room(e, fits)).snd), r.moves_some(homes, from, i, low, some), r.same_set(t, same, from.key(i, low), from.value(i, low), t.fits_put(from.key(i, low), t.has_room(e, fits))))
                 }
             },
         }
@@ -106,8 +106,8 @@ namespace Rows({ n: u64 }, { homes: u64 }, { room: Nat }) {
         Pouring(n, homes, room, from.slots(), goal, m.toNat() - Succ(i.toNat()), Rows::move_one(r, homes, from, m - 1 - i, there))
     {
         have before: Pouring(n, homes, room, from.slots(), goal, Succ((m - 1 - i).toNat()), r) :=
-            eq_subst_l(λ(left: ℕ) => Pouring(n, homes, room, from.slots(), goal, left, r), left_before(low), p);
-        eq_subst_l(λ(left: ℕ) => Pouring(n, homes, room, from.slots(), goal, left, Rows::move_one(r, homes, from, m - 1 - i, there)), left_after(low), r.pour_round(from, goal, m - 1 - i, there, before))
+            eq_subst_l(λ (left: ℕ) => Pouring(n, homes, room, from.slots(), goal, left, r), left_before(low), p);
+        eq_subst_l(λ (left: ℕ) => Pouring(n, homes, room, from.slots(), goal, left, Rows::move_one(r, homes, from, m - 1 - i, there)), left_after(low), r.pour_round(from, goal, m - 1 - i, there, before))
     }
 
     theorem poured(
@@ -118,9 +118,9 @@ namespace Rows({ n: u64 }, { homes: u64 }, { room: Nat }) {
             Rows::pour::loop(n := n, homes, from), Refl(),
             λ j s => Pouring(n, homes, room, from.slots(), goal, m.toNat() - j, s),
             λ i s low so_far => s.pour_step(from, goal, i, low, _, so_far),
-            r, eq_subst_l(λ(left: ℕ) => Pouring(n, homes, room, from.slots(), goal, left, r), less_nothing(m.toNat()), p),
+            r, eq_subst_l(λ (left: ℕ) => Pouring(n, homes, room, from.slots(), goal, left, r), less_nothing(m.toNat()), p),
         );
-        eq_subst_r(λ(left: ℕ) => Pouring(n, homes, room, from.slots(), goal, left, Rows::pour(r, homes, from)), less_all(m.toNat()), all)
+        eq_subst_r(λ (left: ℕ) => Pouring(n, homes, room, from.slots(), goal, left, Rows::pour(r, homes, from)), less_all(m.toNat()), all)
     }
 }
 
@@ -134,7 +134,7 @@ namespace Holds({ n, homes: u64 }, { room: Nat }, { r: Rows(n) }) {
     ): Holds(n, homes, room, Rows::pour(r, homes, from), map) {
         have size: from.slots().len() = m.toNat() := from.has_slots;
         have whole: from.slots().take(m.toNat()) = from.slots() :=
-            Eq::trans(cong(λ(k: ℕ) => from.slots().take(k), _, _, size), take_len(from.slots()));
+            Eq::trans(cong(λ (k: ℕ) => from.slots().take(k), _, _, size), take_len(from.slots()));
         have entries: from.slots().contents() = old.table.entries() := cong(List::contents, _, _, old.shows);
         have used: from.slots().used() = map.size() :=
             cong(List::len, _, _, entries).trans(old.table.size.trans(old.count));
@@ -148,7 +148,7 @@ namespace Holds({ n, homes: u64 }, { room: Nat }, { r: Rows(n) }) {
             },
             λ a => {
                 rw(whole, entries, h.means, FinMap::get_empty(a), std::memory::moving::Option::or_none(_));
-                FinMap::get_of(old.table.entries().plain(), a).symm.trans(cong(λ(m: FinMap<u64, u64>) => m.get(a), _, _, old.means))
+                FinMap::get_of(old.table.entries().plain(), a).symm.trans(cong(λ (m: FinMap<u64, u64>) => m.get(a), _, _, old.means))
             },
         );
         have done: Pouring(n, homes, room, from.slots(), λ a => map.get(a), 0, Rows::pour(r, homes, from)) :=

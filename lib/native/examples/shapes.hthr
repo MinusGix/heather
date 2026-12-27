@@ -98,7 +98,7 @@ fn tested_twice::native → Native(tested_twice) { by read }
 
 fn twice_over({ A: Sort }, f: A → A, x: A) → A { f(f(x)) }
 
-fn add_four_times(x, y: u32) → u32 { twice_over(λ(a: u32) => twice_over(λ(b: u32) => b + y, a), x) }
+fn add_four_times(x, y: u32) → u32 { twice_over(λ (a: u32) => twice_over(λ (b: u32) => b + y, a), x) }
 
 fn add_four_times::native → Native(add_four_times) { by read }
 

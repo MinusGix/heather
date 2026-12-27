@@ -168,7 +168,7 @@ namespace Prog {
     {
         have tried: Fills(f, fault, λ p wrote => Tried(fault, λ b => right(b, wrote), p.fst), y.attempt()(env, r), wrote) :=
             fills_then(λ s => Prog::ret((s, r)), y(env, r).bind(λ p => Prog::ret(p.fst)).attempt(), wrote, fills_attempt(done := right, _, wrote, fills_detached(done := right, y, env, r, wrote, g)), λ _ _ k => k);
-        have rises_tried: Rising(λ(s: Sum<Exception, β>, wrote: List<Linear>) => Tried(fault, λ b => right(b, wrote), s)) := λ s xs ys more k => match s {
+        have rises_tried: Rising(λ (s: Sum<Exception, β>, wrote: List<Linear>) => Tried(fault, λ b => right(b, wrote), s)) := λ s xs ys more k => match s {
             inl(e) => k,
             inr(b) => rises'(b, xs, ys, more, k),
         };

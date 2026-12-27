@@ -108,7 +108,7 @@ fn Settled(
     calm: Undisturbed(_, isa, cfg, own, run),
     u: ℕ,
 ) → Sort {
-    (w: ℕ, j: Home(n)) → Le(u, w) → calm.runs(w) = Some(j) → EntersKernel(j.processor, run.label(w)) → Sigma(λ(x: ℕ) => (Le(u, x) × Lt(x, w)) × Sigma(λ(k: Home(n)) => (calm.runs(x) = Some(k)) × Completes(k.processor, run.label(x))))
+    (w: ℕ, j: Home(n)) → Le(u, w) → calm.runs(w) = Some(j) → EntersKernel(j.processor, run.label(w)) → Sigma(λ (x: ℕ) => (Le(u, x) × Lt(x, w)) × Sigma(λ (k: Home(n)) => (calm.runs(x) = Some(k)) × Completes(k.processor, run.label(x))))
 }
 
 // At some time from `t` on, the thread is between instructions at a view in `V`, and it is never stuck
@@ -228,7 +228,7 @@ namespace Undisturbed {
         λ y k from before runs => match last_or_before(y, x, before) {
             Inl(before) => h(y, k, from, before, runs),
             Inr(last) =>
-                eq_subst_l(λ(y: ℕ) => statusAt(run.state(y), k.processor).runnable() × ¬LeavesUser(k.processor, run.label(y)), last, here(k, eq_subst_r(λ(y: ℕ) => calm.runs(y) = Some(k), last, runs))),
+                eq_subst_l(λ (y: ℕ) => statusAt(run.state(y), k.processor).runnable() × ¬LeavesUser(k.processor, run.label(y)), last, here(k, eq_subst_r(λ (y: ℕ) => calm.runs(y) = Some(k), last, runs))),
         }
     }
 
@@ -249,7 +249,7 @@ namespace Undisturbed {
         k: Home(n),
         g: calm.runs(x) = Some(k),
     ): statusAt(run.state(x), k.processor).runnable() × ¬LeavesUser(k.processor, run.label(x)) {
-        eq_subst_r(λ(k: Home(n)) => statusAt(run.state(x), k.processor).runnable() × ¬LeavesUser(k.processor, run.label(x)), same_runs(calm, runs, g), (h, stays))
+        eq_subst_r(λ (k: Home(n)) => statusAt(run.state(x), k.processor).runnable() × ¬LeavesUser(k.processor, run.label(x)), same_runs(calm, runs, g), (h, stays))
     }
 
     theorem onward(
@@ -267,9 +267,9 @@ namespace Undisturbed {
                 Inl(before) => o.quiet(y, k, from, before, runs, completes),
                 Inr(last) => {
                     have who: j = k :=
-                        same_runs(calm, o.runs, eq_subst_r(λ(y: ℕ) => calm.runs(y) = Some(k), last, runs));
+                        same_runs(calm, o.runs, eq_subst_r(λ (y: ℕ) => calm.runs(y) = Some(k), last, runs));
                     have done: Completes(j.processor, run.label(x)) :=
-                        eq_subst_l(λ(k: Home(n)) => Completes(k.processor, run.label(x)), who, eq_subst_r(λ(y: ℕ) => Completes(k.processor, run.label(y)), last, completes));
+                        eq_subst_l(λ (k: Home(n)) => Completes(k.processor, run.label(x)), who, eq_subst_r(λ (y: ℕ) => Completes(k.processor, run.label(y)), last, completes));
                     false_elim(on(done))
                 },
             },
@@ -298,7 +298,7 @@ namespace Undisturbed {
         move: (x: ℕ) → Here(x) → Here(x + 1) × Idles(j.processor, run.label(x)) ∨ D,
         d, x, u: ℕ,
         at: x + d = u,
-        acts: Sum<statusAt(run.state(u), j.processor).runnable() = false, Sigma(λ(e: ProcessorEvent) => (run.label(u) = Label::processor(j.processor, e)) × e.executes())>,
+        acts: Sum<statusAt(run.state(u), j.processor).runnable() = false, Sigma(λ (e: ProcessorEvent) => (run.label(u) = Label::processor(j.processor, e)) × e.executes())>,
         h: Here(x),
     ): D {
         match d {
@@ -307,7 +307,7 @@ namespace Undisturbed {
                 Inl(more) => {
                     have here: Here(u) := eq_subst_r(Here, no_later(at), h);
                     have idles: Idles(j.processor, run.label(u)) :=
-                        eq_subst_r(λ(x: ℕ) => Idles(j.processor, run.label(x)), no_later(at), more.snd);
+                        eq_subst_r(λ (x: ℕ) => Idles(j.processor, run.label(x)), no_later(at), more.snd);
                     match acts {
                         inl(no) => impossible_tf(Eq::trans(able(u, here), no)),
                         inr(w) => impossible_tf(Eq::trans(w.snd.snd, idles(w.fst, w.snd.fst))),
@@ -462,7 +462,7 @@ namespace Undisturbed {
                     idle(now, ready', same, idles) =>
                         Inl(((goes_onward(calm, x, j, o, Label::idles_goes(idles), able'), (now, (ready', same.trans(h.snd.snd.snd)))), idles)),
                     begun(rest, now, goes) =>
-                        Inr(finishes(calm, I, K, A, resumed, t, u, settled, j, rest)(x + 1, goes_onward(calm, x, j, o, goes, able'), eq_subst_r(λ(b: Bool) => RunningTime(_, isa, cfg, own, run, I, K, A, b, x + 1, j, rest), h.snd.snd.snd, now))),
+                        Inr(finishes(calm, I, K, A, resumed, t, u, settled, j, rest)(x + 1, goes_onward(calm, x, j, o, goes, able'), eq_subst_r(λ (b: Bool) => RunningTime(_, isa, cfg, own, run, I, K, A, b, x + 1, j, rest), h.snd.snd.snd, now))),
                     away(w) => false_elim(too_early(calm, settled, x, j, o, w.enters)),
                 }
             },

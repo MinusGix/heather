@@ -59,7 +59,7 @@ namespace Pages({ count: u64 }) {
         let word := s.row(0, p >> 6, by omega, s.region.row_of(p, k));
         have ⟨row, bit⟩ := same_row(up, near);
         have at: q / 64 = (p >> 6).toNat() := row.trans(used_at(p).symm);
-        BitVec::bit_at_shift_right(64, word, (p & 63).toNat(), q - p.toNat()).trans(cong(λ(n: ℕ) => word.bit_at(n + (q - p.toNat())), _, _, low_six(p)).trans(Eq::trans(cong(word.bit_at(), _, _, bit), s.row_word_is(0, p >> 6, by omega, s.region.row_of(p, k), q, at))))
+        BitVec::bit_at_shift_right(64, word, (p & 63).toNat(), q - p.toNat()).trans(cong(λ (n: ℕ) => word.bit_at(n + (q - p.toNat())), _, _, low_six(p)).trans(Eq::trans(cong(word.bit_at(), _, _, bit), s.row_word_is(0, p >> 6, by omega, s.region.row_of(p, k), q, at))))
     }
 
     // A free page is counted.
@@ -68,7 +68,7 @@ namespace Pages({ count: u64 }) {
             have near: p.toNat() % 64 + (p.toNat() - p.toNat()) < 64 := by omega;
             have on := s.free_word_bit(p, k, p.toNat(), le_refl(_), near);
             rw((by omega: p.toNat() - p.toNat() = 0), free) in on;
-            no_ones(s.free_word(p, k), on)(BitVec::ctz_toNat(_).symm.trans(cong(λ(x: u64) => x.toNat(), _, _, none)))
+            no_ones(s.free_word(p, k), on)(BitVec::ctz_toNat(_).symm.trans(cong(λ (x: u64) => x.toNat(), _, _, none)))
         }
     }
 
@@ -105,7 +105,7 @@ namespace Pages({ count: u64 }) {
                     have size: rest.ctz().toNat() = rest.trailing_zeros() := BitVec::ctz_toNat(rest);
                     let row := s.row(0, p >> 6, by omega, s.region.row_of(p, k));
                     have there: row.bit_at(p.toNat() % 64 + (1 + rest.trailing_zeros())) :=
-                        Eq::trans(shifted(rest.trailing_zeros()).trans(BitVec::bit_at_shift_right(64, row, (p & 63).toNat(), 1 + rest.trailing_zeros()).trans(cong(λ(n: ℕ) => row.bit_at(n + (1 + rest.trailing_zeros())), _, _, low_six(p)))), bit);
+                        Eq::trans(shifted(rest.trailing_zeros()).trans(BitVec::bit_at_shift_right(64, row, (p & 63).toNat(), 1 + rest.trailing_zeros()).trans(cong(λ (n: ℕ) => row.bit_at(n + (1 + rest.trailing_zeros())), _, _, low_six(p)))), bit);
                     match lt_or_ge(p.toNat() % 64 + (1 + rest.trailing_zeros()), 64) {
                         Inl(inside) => by omega,
                         Inr(past) => false_elim(clash(Eq::trans(BitVec::bit_at_ge(64, row, _, past), there))),

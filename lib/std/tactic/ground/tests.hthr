@@ -162,18 +162,18 @@ theorem field_beside_a_claim(b: Bool, s: (b = true) × Bool, h: (if b { s.snd } 
     by ground(h)
 }
 
-theorem field_with_a_claim(b: Bool, s: (b = true) × Sigma(λ(c: Bool) => c = b)): s.snd.fst { by ground() }
+theorem field_with_a_claim(b: Bool, s: (b = true) × Sigma(λ (c: Bool) => c = b)): s.snd.fst { by ground() }
 
 // The second part is a claim about the first one, also if a theorem gives both.
 // So the first one stays there when an equation says what it is.
 record Choice(Q: Dot → Sort, P: ℕ → ℕ → Sort) {
-    choose: (d: Dot) → Q(d) → Sigma(λ(m: ℕ) => P(m, d.at)),
+    choose: (d: Dot) → Q(d) → Sigma(λ (m: ℕ) => P(m, d.at)),
 }
 
-theorem same_dot(Q: Dot → Sort, p: Sigma(λ(d: Dot) => Q(d))): Sigma(λ(d: Dot) => Q(d)) { p }
+theorem same_dot(Q: Dot → Sort, p: Sigma(λ (d: Dot) => Q(d))): Sigma(λ (d: Dot) => Q(d)) { p }
 
 theorem claim_about_a_part(
-    P: ℕ → ℕ → Sort, Q: Dot → Sort, p: Sigma(λ(d: Dot) => Q(d)), a: ℕ, c: Color, y: Choice(Q, P),
+    P: ℕ → ℕ → Sort, Q: Dot → Sort, p: Sigma(λ (d: Dot) => Q(d)), a: ℕ, c: Color, y: Choice(Q, P),
     s: same_dot(Q, p).fst = Dot(at = a, color = c, name = None),
 ): P(y.choose(same_dot(Q, p).fst, same_dot(Q, p).snd).fst, a) {
     by ground(s, y.choose(same_dot(Q, p).fst, same_dot(Q, p).snd).snd)

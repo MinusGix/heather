@@ -59,7 +59,7 @@ fn watch_insert(w: CDWatch, id: ℕ, c: List<ℕ>) → CDWatch {
 }
 
 fn replacement(r: CDRow, other: ℕ, a: NatMap<Bool>) → Option<ℕ> {
-    r.lits.find(λ(l: ℕ) => both(neg(same(l, other)), neg(cd_false(l, a))))
+    r.lits.find(λ (l: ℕ) => both(neg(same(l, other)), neg(cd_false(l, a))))
 }
 
 fn visit(w: CDWatch, a: NatMap<Bool>, dead, id: ℕ) → CDWatch {

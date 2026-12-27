@@ -60,8 +60,8 @@ theorem k0_ctx_wf_of_def_eq_ty(
     ctx: K0Ctx, n: ℕ, a, b: K0Expr,
 ): K0Valid(n, env, ctx, JDefEqTy(a, b)) → Derivation(env, ctx, JCtxWF) {
     match n generalizing (a, b) {
-        0 => λ(h: Empty) => ElimEmpty(λ(z: Empty) => Derivation(env, ctx, JCtxWF), h),
-        k + 1 with (ih) => λ(h: DefEqTyStep(env, K0Valid(k, env), ctx, a, b)) => match h {
+        0 => λ (h: Empty) => ElimEmpty(λ (z: Empty) => Derivation(env, ctx, JCtxWF), h),
+        k + 1 with (ih) => λ (h: DefEqTyStep(env, K0Valid(k, env), ctx, a, b)) => match h {
             DETyOfSort(l, h1) =>
                 k0_ctx_wf_of_has_type(env, ctx, a, K0Sort(l), reg(ctx, K0Sort(l), a, b, Derivation::mk(k, h1)).left),
             DETyTopSort(_, _, wf) => Derivation::mk(k, wf),
@@ -85,10 +85,10 @@ theorem k0_ctx_domain_at(env: K0Env, ctx: K0Ctx, d: K0Expr, n: ℕ):
     K0Valid(n, env, k0_ctx_push(ctx, d), JCtxWF) → SortedType(env, ctx, d)
 {
     match n {
-        0 => λ(h: Empty) => ElimEmpty(λ(z: Empty) => SortedType(env, ctx, d), h),
-        k + 1 => λ(h: K0Valid(Succ(k), env, k0_ctx_push(ctx, d), JCtxWF)) => match h {
-            CWNil(eq) => ElimEmpty(λ(z: Empty) => SortedType(env, ctx, d), J(
-                λ(t: K0Ctx, p: k0_ctx_push(ctx, d) = t) => match t {
+        0 => λ (h: Empty) => ElimEmpty(λ (z: Empty) => SortedType(env, ctx, d), h),
+        k + 1 => λ (h: K0Valid(Succ(k), env, k0_ctx_push(ctx, d), JCtxWF)) => match h {
+            CWNil(eq) => ElimEmpty(λ (z: Empty) => SortedType(env, ctx, d), J(
+                λ (t: K0Ctx, p: k0_ctx_push(ctx, d) = t) => match t {
                     [] => Empty,
                     [_, .._] => Unit,
                 },
@@ -97,7 +97,7 @@ theorem k0_ctx_domain_at(env: K0Env, ctx: K0Ctx, d: K0Expr, n: ℕ):
             )),
             CWCons(base, a, l, eq, wf, ht) => {
                 let s: SortedType(env, base, a) := SortedType::mk(l, Derivation::mk(k, ht));
-                J(λ(t: K0Ctx, p: k0_ctx_push(base, a) = t) => domainEvidence(env, t), s, sym<K0Ctx>(eq))
+                J(λ (t: K0Ctx, p: k0_ctx_push(base, a) = t) => domainEvidence(env, t), s, sym<K0Ctx>(eq))
             },
         },
     }
@@ -107,8 +107,8 @@ theorem etaIndex(d: ℕ): d + 1 = Succ(d) { omega() }
 
 theorem etaAt(e: K0Expr, d: ℕ): k0_subst_at(k0_lift(e, 1, Succ(d)), K0Var(0), d) = e {
     let h := k0_eta_cancel_at(e, d);
-    let f := λ(i: ℕ) => k0_subst_at(k0_lift(e, 1, i), K0Var(0), d);
-    let g := λ(i: ℕ) => k0_subst_at(k0_lift(e, 1, d + 1), K0Var(0), i);
+    let f := λ (i: ℕ) => k0_subst_at(k0_lift(e, 1, i), K0Var(0), d);
+    let g := λ (i: ℕ) => k0_subst_at(k0_lift(e, 1, d + 1), K0Var(0), i);
     chain(flip(cong_fn<ℕ, K0Expr>(f, etaIndex(d))), chain(flip(cong_fn<ℕ, K0Expr>(g, addZero(d))), h))
 }
 
@@ -158,13 +158,13 @@ theorem k0_pair_zero(
     env: K0Env, ctx: K0Ctx, d, v, w: K0Expr, hv: K0HasType(env, ctx, v, d), hw: K0HasType(env, ctx, w, d),
     eq: K0DefEq(env, ctx, d, v, w),
 ): K0SubPair(env, k0_ctx_push(ctx, d), v, w, hv.witness, hw.witness, 0) {
-    K0SubPair::mk(hv.proof, hw.proof, λ(xs: K0Ctx, e, t: K0Expr, h: K0HasType(env, append<K0Expr>(xs, ctx), e, t)) => h, λ(e, t: K0Expr) => k0_subst_val_cong(env, ctx, d, e, t, v, w, hv, hw, eq))
+    K0SubPair::mk(hv.proof, hw.proof, λ (xs: K0Ctx, e, t: K0Expr, h: K0HasType(env, append<K0Expr>(xs, ctx), e, t)) => h, λ (e, t: K0Expr) => k0_subst_val_cong(env, ctx, d, e, t, v, w, hv, hw, eq))
 }
 
 theorem moveSnoc(xs, ctx: K0Ctx, a: K0Expr): append(append(xs, [a]), ctx) = append(xs, k0_ctx_push(ctx, a)) {
     match xs {
         [] => Refl(),
-        [y, ..t] with (ih) => cong_fn<K0Ctx, K0Ctx>(λ(z: K0Ctx) => [y, ..z], ih),
+        [y, ..t] with (ih) => cong_fn<K0Ctx, K0Ctx>(λ (z: K0Ctx) => [y, ..z], ih),
     }
 }
 
@@ -185,7 +185,7 @@ theorem k0_move_push(
     wf: K0CtxWF(env, k0_ctx_push(dst, b)),
     eq: K0DefEqTy(env, dst, a, b),
 ): K0MoveTyping(env, k0_ctx_push(src, a), k0_ctx_push(dst, b)) {
-    λ(xs: K0Ctx, e, t: K0Expr, h: K0HasType(env, append(xs, k0_ctx_push(src, a)), e, t)) => {
+    λ (xs: K0Ctx, e, t: K0Expr, h: K0HasType(env, append(xs, k0_ctx_push(src, a)), e, t)) => {
         let ys := append(xs, [a]);
         let c := append(xs, k0_ctx_push(dst, a));
         let k := len(xs);
@@ -254,7 +254,7 @@ theorem k0_open_beta(
     let h :=
         k0_def_eq_beta_app(env, dst, k0_lift(a, 1, 0), k0_lift(e, 1, 1), K0Var(0), k0_lift(t, 1, 1), l, hw, hb, hv);
     let z := k0_subst(k0_lift(e, 1, 1), K0Var(0));
-    J(λ(q: K0Expr, p: z = q) => K0DefEq(env, dst, t, app, q), J(λ(y: K0Expr, p: k0_subst(k0_lift(t, 1, 1), K0Var(0)) = y) => K0DefEq(env, dst, y, app, z), h, k0_eta_cancel(t)), k0_eta_cancel(e))
+    J(λ (q: K0Expr, p: z = q) => K0DefEq(env, dst, t, app, q), J(λ (y: K0Expr, p: k0_subst(k0_lift(t, 1, 1), K0Var(0)) = y) => K0DefEq(env, dst, y, app, z), h, k0_eta_cancel(t)), k0_eta_cancel(e))
 }
 
 theorem k0_open_cong(
@@ -283,10 +283,10 @@ theorem k0_open_cong(
     let right := k0_open_beta(env, closed, ctx, a, b, f, u, l, wf, hb, hf, hw);
     let lifted := k0_weaken_eq(env, closed, ctx, a, K0Pi(a, t), K0Lam(a, e), K0Lam(b, f), wf, eq);
     let ok :=
-        J(λ(y: K0Expr, p: t = y) => K0IsType(env, dst, y), k0_is_type_right(env, dst, u, t, ht), flip(k0_eta_cancel(t)));
+        J(λ (y: K0Expr, p: t = y) => K0IsType(env, dst, y), k0_is_type_right(env, dst, u, t, ht), flip(k0_eta_cancel(t)));
     let mid :=
         k0_app_cong(env, dst, K0CongAppData::mk(g, h, x, x, d, c), lifted, k0_def_eq_refl(env, dst, x, d, hv), ok);
-    k0_def_eq_trans(env, dst, t, e, K0App(g, x), f, k0_def_eq_symm(env, dst, t, K0App(g, x), e, left), k0_def_eq_trans(env, dst, t, K0App(g, x), K0App(h, x), f, J(λ(y: K0Expr, p: k0_subst(c, x) = y) => K0DefEq(env, dst, y, K0App(g, x), K0App(h, x)), mid, k0_eta_cancel(t)), k0_def_eq_conv(env, dst, u, t, K0App(h, x), f, right, ht)))
+    k0_def_eq_trans(env, dst, t, e, K0App(g, x), f, k0_def_eq_symm(env, dst, t, K0App(g, x), e, left), k0_def_eq_trans(env, dst, t, K0App(g, x), K0App(h, x), f, J(λ (y: K0Expr, p: k0_subst(c, x) = y) => K0DefEq(env, dst, y, K0App(g, x), K0App(h, x)), mid, k0_eta_cancel(t)), k0_def_eq_conv(env, dst, u, t, K0App(h, x), f, right, ht)))
 }
 
 theorem k0_subst_has_type_at(
@@ -403,8 +403,8 @@ theorem k0_sub_pair_types(
 {
     match n generalizing (src, k) {
         0 =>
-            λ(p: K0SubPair(env, src, v, w, i, jx, k), a, b: K0Expr, h: Empty) => ElimEmpty(λ(z: Empty) => And::<K0VariedType(env, src, v, w, k, a), K0VariedType(env, src, v, w, k, b)>, h),
-        m + 1 with (ih) => λ(p: K0SubPair(env, src, v, w, i, jx, k), a, b: K0Expr, h: DefEqTyStep(env, K0Valid(m, env), src, a, b)) => {
+            λ (p: K0SubPair(env, src, v, w, i, jx, k), a, b: K0Expr, h: Empty) => ElimEmpty(λ (z: Empty) => And::<K0VariedType(env, src, v, w, k, a), K0VariedType(env, src, v, w, k, b)>, h),
+        m + 1 with (ih) => λ (p: K0SubPair(env, src, v, w, i, jx, k), a, b: K0Expr, h: DefEqTyStep(env, K0Valid(m, env), src, a, b)) => {
             let dst := k0_drop_binder(v, k, src);
             match h {
                 DETyOfSort(l, h1) => {

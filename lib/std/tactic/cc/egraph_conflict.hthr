@@ -188,8 +188,8 @@ theorem ecore_accept_sound<A>(check: A → Bool, candidate, c: A, v: Bool):
     check(candidate) = v → choose(v, Some(candidate), None) = Some(c) → check(c)
 {
     match v {
-        false => λ(b: check(candidate) = false, bad: None<A> = Some(c)) => false_elim(lookup_none_ne_some(c, bad)),
-        true => λ(b: check(candidate), hit: Some(candidate) = Some(c)) => {
+        false => λ (b: check(candidate) = false, bad: None<A> = Some(c)) => false_elim(lookup_none_ne_some(c, bad)),
+        true => λ (b: check(candidate), hit: Some(candidate) = Some(c)) => {
             let e := lookup_some_injective(candidate, c, hit);
             cong(check, c, candidate, e).trans(b)
         },
@@ -206,7 +206,7 @@ theorem minimal_conflict_sound<R, D>(candidate: Option<ECore<R, D>>, c: ECore<R,
     ecore_validate(candidate) = Some(c) → ecore_check(c)
 {
     match candidate {
-        None => λ(bad: None<ECore<R, D>> = Some(c)) => false_elim(lookup_none_ne_some(c, bad)),
+        None => λ (bad: None<ECore<R, D>> = Some(c)) => false_elim(lookup_none_ne_some(c, bad)),
         Some(k) => eproblem_solve_sound(k, c),
     }
 }

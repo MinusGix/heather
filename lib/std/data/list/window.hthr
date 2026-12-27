@@ -120,7 +120,7 @@ theorem window_empty<A>(xs: List<A>, i: ℕ): xs.window(i, i) = [] {
 }
 
 theorem window_from_start<A>(xs: List<A>, n: ℕ): xs.window(0, n) = xs.take(n) {
-    cong_args(λ(ys: List<A>, k: ℕ) => ys.take(k), drop_zero(xs), index_sub_zero(n))
+    cong_args(λ (ys: List<A>, k: ℕ) => ys.take(k), drop_zero(xs), index_sub_zero(n))
 }
 
 theorem nth_window<A>(

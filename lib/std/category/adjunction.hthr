@@ -136,8 +136,8 @@ fn hom_to_adj.[u, v](
     let dd := D.comp;
     let phi := H.forth;
     let psi := H.back;
-    let eta := λ(x: C.obj) => phi(x, l(x), D.ident(l(x)));
-    let eps := λ(y: D.obj) => psi(r(y), y, C.ident(r(y)));
+    let eta := λ (x: C.obj) => phi(x, l(x), D.ident(l(x)));
+    let eps := λ (y: D.obj) => psi(r(y), y, C.ident(r(y)));
     Adjunction::mk(
         NatTrans::mk(eta, λ x z f => {
             let id_lf := dd(l(x), l(x), l(z), D.ident(l(x)), lf(x, z, f));

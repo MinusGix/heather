@@ -75,7 +75,7 @@ import x86::Virt::Svm::Branch;
 
 theorem runs_plainly(q: Regs, host: q.virt.inGuest() = false): Regs::runsPlainly(Regs::asUser(q)) {
     let off := q.virt.isBare() && q.virt.gif && (! q.cr4.vmxe) && (! q.efer.svme);
-    map_eq(λ(g: Bool) => (off || ((! g) && true)) && (! ((! q.virt.gif) && false)), _, _, host).trans(map_eq(λ(b: Bool) => b && (! ((! q.virt.gif) && false)), _, _, or_true(off)).trans(map_eq(λ(b: Bool) => ! b, _, _, and_false(! q.virt.gif))))
+    map_eq(λ (g: Bool) => (off || ((! g) && true)) && (! ((! q.virt.gif) && false)), _, _, host).trans(map_eq(λ (b: Bool) => b && (! ((! q.virt.gif) && false)), _, _, or_true(off)).trans(map_eq(λ (b: Bool) => ! b, _, _, and_false(! q.virt.gif))))
 }
 
 namespace Follows {
@@ -106,9 +106,9 @@ namespace Follows {
         let start := Regs::asUser(q);
         let n := bytes.length();
         let d := dialect(cx, q);
-        let ran := λ(u: Undefined) => Act::run(u, i);
-        let fetches := λ(u: Undefined) => fetched(i, n).bind(λ _ => ran(u));
-        let long := λ(u: Undefined) => Act::pure(()).bind(λ _ => Act::pure(d).bind(λ _ => fetches(u)));
+        let ran := λ (u: Undefined) => Act::run(u, i);
+        let fetches := λ (u: Undefined) => fetched(i, n).bind(λ _ => ran(u));
+        let long := λ (u: Undefined) => Act::pure(()).bind(λ _ => Act::pure(d).bind(λ _ => fetches(u)));
         let w := v with { rip = v.rip + bv(n, 64) };
         have runs: From(cx, false, true, w, Cycle::runFetched(start, Some(i)), ran) :=
             with_traps(cx, user, i, q, w, whole, Stays(flags = keeps.flags, mem = keeps.mem));
@@ -129,7 +129,7 @@ namespace Follows {
         tree: (env: Env, r: Regs) → code(env, r) = code'(r)(env, r),
         h: (q: Regs) → From(cx, false, true, v, code'(Regs::asUser(q)), x),
     ): From(cx, false, true, v, code, x) {
-        at_user_from(cx := cx, a := false, b := true, v, code, x, λ q s m w same clean => eq_subst_r(λ(t: Prog<Unit × Regs>) => Attains(cx, true, v, x, t, s, m), tree(cx.env, Regs::asUser(q)), h(q)(Regs::asUser(q), s, m, w, same, clean)))
+        at_user_from(cx := cx, a := false, b := true, v, code, x, λ q s m w same clean => eq_subst_r(λ (t: Prog<Unit × Regs>) => Attains(cx, true, v, x, t, s, m), tree(cx.env, Regs::asUser(q)), h(q)(Regs::asUser(q), s, m, w, same, clean)))
     }
 
     theorem cycle(
@@ -187,8 +187,8 @@ namespace View {
         let f := Act::next(u, i, n)(w).view.flags;
         have now: Act::next(u, i, n)(w').view.flags = f := Eq::trans(h'.same(u).flags, h.same(u).flags);
         have same: (u': Undefined) → Act::next(u', i, n)(w' with { flags = f }) = Act::next(u', i, n)(w') :=
-            λ u' => eq_subst_r(λ(f: Flags) => Act::next(u', i, n)(w' with { flags = f }) = Act::next(u', i, n)(w'), now, Again::instr(i, saves)(u, u', w' with { rip = w'.rip + bv(n, 64) }));
-        Restarts(rip = h'.rip, same = λ u' => eq_subst_r(λ(o: Outcome<Unit>) => View::Alike(o.view, Act::next(u', i, n)(v).view), same(u').symm, h'.same(u')), needs = λ u' met => eq_subst_r(λ(o: Outcome<Unit>) => Meets(own, o.needs), same(u').symm, h'.needs(u', met)))
+            λ u' => eq_subst_r(λ (f: Flags) => Act::next(u', i, n)(w' with { flags = f }) = Act::next(u', i, n)(w'), now, Again::instr(i, saves)(u, u', w' with { rip = w'.rip + bv(n, 64) }));
+        Restarts(rip = h'.rip, same = λ u' => eq_subst_r(λ (o: Outcome<Unit>) => View::Alike(o.view, Act::next(u', i, n)(v).view), same(u').symm, h'.same(u')), needs = λ u' met => eq_subst_r(λ (o: Outcome<Unit>) => Meets(own, o.needs), same(u').symm, h'.needs(u', met)))
     }
 
     // It may start again from a view in which some of its store is done.
@@ -208,7 +208,7 @@ namespace View {
         };
         have same: (u': Undefined) → Outcome::Alike(Act::next(u', i, n)(w' with { mem = m }), Act::next(u', i, n)(w')) :=
             λ u' => Mends::instr(i, tears)(u, u', w' with { rip = w'.rip + bv(n, 64) }, m, either);
-        Restarts(rip = h'.rip, same = λ u' => View::Alike::then(same(u').view, h'.same(u')), needs = λ u' met => eq_subst_r(λ(ns: List<Need>) => Meets(own, ns), same(u').needs, h'.needs(u', met)))
+        Restarts(rip = h'.rip, same = λ u' => View::Alike::then(same(u').view, h'.same(u')), needs = λ u' met => eq_subst_r(λ (ns: List<Need>) => Meets(own, ns), same(u').needs, h'.needs(u', met)))
     }
 
     theorem registers_alike(
@@ -216,7 +216,7 @@ namespace View {
         h: View::Alike(a, b),
         regs: View::Registers(a, r),
     ): View::Registers(b, r) {
-        Follows::registers_at(b, r, regs.user, λ g x at => regs.gpr(g, x, map_eq(λ(v: Gprs) => v.get(g), _, _, h.gpr).trans(at)), regs.flags.trans(h.flags), regs.rip.trans(h.rip), eq_subst_r(λ(w: Vecs) => Vecs::Are(r.vec, w), h.vec, regs.vec), regs.kept.trans(h.kept))
+        Follows::registers_at(b, r, regs.user, λ g x at => regs.gpr(g, x, map_eq(λ (v: Gprs) => v.get(g), _, _, h.gpr).trans(at)), regs.flags.trans(h.flags), regs.rip.trans(h.rip), eq_subst_r(λ (w: Vecs) => Vecs::Are(r.vec, w), h.vec, regs.vec), regs.kept.trans(h.kept))
     }
 }
 
@@ -233,8 +233,8 @@ namespace InstrAt {
         Isa::x86Isa(cpu, r, EntryPoint::instruction) = Cycle::cycleWithin(Follows::every).run(cpu, r)
     {
         have plainly: Regs::runsPlainly(r) :=
-            eq_subst_r(λ(r: Regs) => Regs::runsPlainly(r), user.switches, runs_plainly(r, user.host));
-        map_eq(λ(b: Bool) => if b { Cycle::cycleWithin(Follows::every).run(cpu, r) } else { guestCase(cpu, r) }, _, _, plainly)
+            eq_subst_r(λ (r: Regs) => Regs::runsPlainly(r), user.switches, runs_plainly(r, user.host));
+        map_eq(λ (b: Bool) => if b { Cycle::cycleWithin(Follows::every).run(cpu, r) } else { guestCase(cpu, r) }, _, _, plainly)
     }
 
     theorem runs(
@@ -255,16 +255,16 @@ namespace InstrAt {
         Prog::Runs(own, f.place(), λ r' _ m => Ends(v.Next(i, bytes.length()), r, r', m), λ e r' m => Refused(own, λ w => View::Restarts(own, v, i, bytes.length(), w), r, e, r', m), Cycle::cycleWithin(Follows::every).run(cpu, r), r, w.mem)
     {
         let n := bytes.length();
-        let I := λ(w: View) => View::Restarts(own, v, i, n, w);
+        let I := λ (w: View) => View::Restarts(own, v, i, n, w);
         let K := v.Next(i, n);
         let cx := View::running(own, sound, cpu, r, f, I, offers);
-        let y := λ(u: Undefined) => Act::next(u, i, n);
-        have at: own.Holds(w.rip, bytes) := eq_subst_r(λ(la: Linear) => own.Holds(la, bytes), again.rip, here);
+        let y := λ (u: Undefined) => Act::next(u, i, n);
+        have at: own.Holds(w.rip, bytes) := eq_subst_r(λ (la: Linear) => own.Holds(la, bytes), again.rip, here);
         have keeps: Stays(cx, i.savesFlags(), i.tears(), y, w) :=
             Stays(flags = λ saves u w' h => View::restarts_flags(own, v, i, n, w, w', again, h, saves, u), mem = λ tears u w' h m between => View::restarts_mem(own, v, i, n, w, w', again, h, tears, u, m, between));
         have needed: (u: Undefined) → Meets(own, y(u)(w).needs) := λ u => again.needs(u, met(u));
         have start: Clean(cx, r, w.mem) := Follows::ends_at(I, r, r, w.mem, w, Refl(), regs, λ _ => Refl(), again);
-        Prog::runs_bind(λ(x: Unit × Regs) => Prog::ret(x.snd), Cycle::cycleWithin(Follows::every)(cx.env, r), r, w.mem, Prog::runs_mono(
+        Prog::runs_bind(λ (x: Unit × Regs) => Prog::ret(x.snd), Cycle::cycleWithin(Follows::every)(cx.env, r), r, w.mem, Prog::runs_mono(
             own := own,
             λ x s m h => {
                 let g := h.snd;
@@ -293,11 +293,11 @@ namespace InstrAt {
         again: View::Restarts(own, v, i, bytes.length(), w),
     ): Steps(own, w, λ w => View::Restarts(own, v, i, bytes.length(), w), v.Next(i, bytes.length())) {
         λ cpu f r regs offers _ => {
-            let I := λ(w: View) => View::Restarts(own, v, i, bytes.length(), w);
+            let I := λ (w: View) => View::Restarts(own, v, i, bytes.length(), w);
             let K := v.Next(i, bytes.length());
             let code := Cycle::cycleWithin(Follows::every).run(cpu, r);
-            let bad := λ(e: Exception, r': Regs, m: Bytewise) => Refused(own, I, r, e, r', m);
-            eq_subst_r(λ(t: Prog<Regs>) => Prog::Runs(own, f.place(), λ r' _ m => Stops(I, K, r, r', m), bad, t, r, w.mem), plain_isa(cpu, r, regs.user), Prog::runs_mono(own := own, λ _ _ _ h => Stops::ends(h), λ _ _ _ h => h, code, r, w.mem, runs(own, sound, v, i, whole, bytes, decodes, here, met, w, again, cpu, f, r, regs, offers)))
+            let bad := λ (e: Exception, r': Regs, m: Bytewise) => Refused(own, I, r, e, r', m);
+            eq_subst_r(λ (t: Prog<Regs>) => Prog::Runs(own, f.place(), λ r' _ m => Stops(I, K, r, r', m), bad, t, r, w.mem), plain_isa(cpu, r, regs.user), Prog::runs_mono(own := own, λ _ _ _ h => Stops::ends(h), λ _ _ _ h => h, code, r, w.mem, runs(own, sound, v, i, whole, bytes, decodes, here, met, w, again, cpu, f, r, regs, offers)))
         }
     }
 }

@@ -81,20 +81,20 @@ inductive Around(n: ℕ, cfg: Config(n), isa: Isa, own: Rights, f: Frames, t: Ta
 }
 
 theorem mine_key<A>({ n: ℕ }, t: Table<Fin(n), A>, j: Fin(n), a: A): t.set(j, a).get(j) = a {
-    eq_subst_l(λ(b: Bool) => (if b { a } else { t.get(j) }) = a, self_fin(j), Refl())
+    eq_subst_l(λ (b: Bool) => (if b { a } else { t.get(j) }) = a, self_fin(j), Refl())
 }
 
 theorem others_key<A>(
     { n: ℕ }, t: Table<Fin(n), A>, i: Fin(n), a: A, j: Fin(n),
     h: beq(j, i) = false,
 ): t.set(i, a).get(j) = t.get(j) {
-    eq_subst_l(λ(b: Bool) => (if b { a } else { t.get(j) }) = t.get(j), h, Refl())
+    eq_subst_l(λ (b: Bool) => (if b { a } else { t.get(j) }) = t.get(j), h, Refl())
 }
 
 theorem turned_fin({ n: ℕ }, i, j: Fin(n), h: beq(j, i) = false): beq(i, j) = false {
     match beq(i, j).decide() {
         Inr(e) => e,
-        Inl(e) => impossible_tf(Eq::trans(self_fin(j), eq_subst_r(λ(i: Fin(n)) => beq(j, i) = false, same_fin(e), h))),
+        Inl(e) => impossible_tf(Eq::trans(self_fin(j), eq_subst_r(λ (i: Fin(n)) => beq(j, i) = false, same_fin(e), h))),
     }
 }
 
@@ -107,7 +107,7 @@ namespace Untroubled {
         regs: c'.regs = c.regs,
         status: c'.status = c.status,
     ): Untroubled(_, cpu, isRam, own, f, t, j, c, mem, c'', m') {
-        eq_subst_l(λ(x: Processor) => Untroubled(_, cpu, isRam, own, f, t, j, c, mem, x, m'), now, Untroubled(backed = backed, regs = regs, status = status))
+        eq_subst_l(λ (x: Processor) => Untroubled(_, cpu, isRam, own, f, t, j, c, mem, x, m'), now, Untroubled(backed = backed, regs = regs, status = status))
     }
 
     // Only memory changed.
@@ -160,7 +160,7 @@ namespace Holding {
     ): Holding(_, own, f, t, j, m', mem) {
         match beq(i, j).decide() {
             Inl(same) =>
-                learned(p, placed, h, MemEvent::fence(Fence::discardPrefetch), eq_subst_r(λ(i: Fin(n)) => Memory::Serve<_>(p, m, Agent::processor(i), MemEvent::fence(Fence::discardPrefetch), m'), same_fin(same), s)),
+                learned(p, placed, h, MemEvent::fence(Fence::discardPrefetch), eq_subst_r(λ (i: Fin(n)) => Memory::Serve<_>(p, m, Agent::processor(i), MemEvent::fence(Fence::discardPrefetch), m'), same_fin(same), s)),
             Inr(other) =>
                 served(p, placed, h, Agent::processor(i), other, MemEvent::fence(Fence::discardPrefetch), Harmless::elsewhere(avoid_nothing(own, f, t)), s),
         }
@@ -200,7 +200,7 @@ namespace Around {
                 have learned: Learned(_, own, f, t, j, s.mem, mem, x, m) :=
                     Holding::learned(cfg.profile, placed, h, x, served);
                 eq_subst_l(
-                    λ(o: Option<MemEvent>) => match o {
+                    λ (o: Option<MemEvent>) => match o {
                         Some(x) => Learned(_, own, f, t, j, s.mem, mem, x, m),
                         None => m = s.mem,
                     },

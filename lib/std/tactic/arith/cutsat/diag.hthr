@@ -334,7 +334,7 @@ fn cs_pp_node(s: EngineSnapInfo, fuel, node: ℕ) → List<ℕ> {
     match fuel generalizing (node) {
         0 => text_unknown(),
         f + 1 with (pp) => {
-            let arg := λ(n: ℕ) => choose(cs_is_compound_node(s, n), concat([text_open(), pp(n), text_close()]), pp(n));
+            let arg := λ (n: ℕ) => choose(cs_is_compound_node(s, n), concat([text_open(), pp(n), text_close()]), pp(n));
             let args := s.argsOf(node);
             match s.headOf(node) {
                 Local(i) => unwrap(cs_lookup_local_name(s.locals, i), [118, ..cs_nat_dec_str(i)]),

@@ -69,11 +69,11 @@ namespace Blind {
         h: Blind<_>(x),
         g: (a: α) → Blind<_>(y(a)),
     ): Blind<_>(x.bind(y)) {
-        let after := λ(o: Outcome<α>) => {
+        let after := λ (o: Outcome<α>) => {
             let b := y(o.value, o.view);
             Outcome(value = b.value, view = b.view, needs = o.needs ++ b.needs)
         };
-        λ v f => map_eq(after, _, _, h(v, f)).trans(map_eq(λ(b: Outcome<β>) => Outcome(value = b.value, view = b.view, needs = x(v).needs ++ b.needs), _, _, g(x(v).value, x(v).view, f)))
+        λ v f => map_eq(after, _, _, h(v, f)).trans(map_eq(λ (b: Outcome<β>) => Outcome(value = b.value, view = b.view, needs = x(v).needs ++ b.needs), _, _, g(x(v).value, x(v).view, f)))
     }
 
     theorem gpr(g: Gpr): Blind<_>(Act::gpr(g)) {
@@ -132,7 +132,7 @@ namespace Blind {
     theorem writeReg({ sz: Size }, r: Reg(sz), x: Bits(sz.bits())): Blind<_>(Act::writeReg(r, x)) {
         match r generalizing (x) {
             low(sz', g) => {
-                let value := λ(old: Bits(64)) => Act::merged(sz', old, x);
+                let value := λ (old: Bits(64)) => Act::merged(sz', old, x);
                 bind(Act::gpr(g), λ old => Act::setGpr(g, value(old)), gpr(g), λ old => setGpr(g, value(old)))
             },
             high(h) =>
@@ -232,7 +232,7 @@ namespace Blind {
             [] => pure(()),
             [r, ..rest] => {
                 let w := Span::vec(Length::v128);
-                let set := λ(x: Bits(128)) => Act::setVec(Encoding::vex, Length::v128, r, x);
+                let set := λ (x: Bits(128)) => Act::setVec(Encoding::vex, Length::v128, r, x);
                 bind(Act::part(w, r), λ x => set(x).bind(λ _ => Act::clearUpper(rest)), part(w, r), λ x => bind(set(x), λ _ => Act::clearUpper(rest), setVec(Encoding::vex, Length::v128, r, x), λ _ => clearUpper(rest)))
             },
         }
@@ -273,7 +273,7 @@ namespace Blind {
             reg(r) => part(w, r),
             mem(a) => {
                 let b := beq(s.encoding, Encoding::legacy) && beq(w.bits(), 128);
-                let last := λ(_: Unit) => Act::address(a).bind(Act::loadSpan(w));
+                let last := λ (_: Unit) => Act::address(a).bind(Act::loadSpan(w));
                 unmasked(s.masking, bv(0, w.bits()), Act::sseAligned(b, a).bind(last), bind(Act::sseAligned(b, a), last, sseAligned(b, a), λ _ => bind(Act::address(a), Act::loadSpan(w), address(a), loadSpan(w))))
             },
             broadcast(_) => never(bv(0, w.bits())),
@@ -312,14 +312,14 @@ namespace Blind {
     }
 
     theorem float(a: FloatAsk, x: Words(a.widths)): Blind<_>(Act::float(a, x)) {
-        let last := λ(y: Bits(a.from.bits()), c: Mxcsr) => Act::pure(a.value(c, y, x));
+        let last := λ (y: Bits(a.from.bits()), c: Mxcsr) => Act::pure(a.value(c, y, x));
         bind(Act::readFloat(a.from), λ y => Act::settings.bind(last(y)), readFloat(a.from), λ y => bind(Act::settings, last(y), settings, λ c => pure(a.value(c, y, x))))
     }
 
     theorem order(p: SsePrecision, e: Encoding, left: VReg, right: VecMem): Blind<_>(Act::order(p, e, left, right)) {
         let lane := p.precision().lane();
         let from := Act::readScalar(Shape::whole(e, Length::v128, lane), right.source());
-        let last := λ(c: Mxcsr, x, y: Bits(lane.bits())) => Act::pure(FloatOrder::seen(p, c, x, y));
+        let last := λ (c: Mxcsr, x, y: Bits(lane.bits())) => Act::pure(FloatOrder::seen(p, c, x, y));
         bind(Act::settings, λ c => Act::part(Span::low(lane), left).bind(λ x => from.bind(last(c, x))), settings, λ c => bind(Act::part(Span::low(lane), left), λ x => from.bind(last(c, x)), part(Span::low(lane), left), λ x => bind(from, last(c, x), readScalar(Shape::whole(e, Length::v128, lane), right.source()), λ y => pure(FloatOrder::seen(p, c, x, y)))))
     }
 
@@ -412,7 +412,7 @@ namespace Again {
     fn Overrides(g: Undefined → Flags → Flags) → Sort { (u, u': Undefined, f: Flags) → g(u', g(u, f)) = g(u', f) }
 
     theorem setFlags(g: Undefined → Flags → Flags, h: Overrides(g)): Again(λ u => Act::setFlags(g(u))) {
-        λ u u' v => map_eq(λ(f: Flags) => Outcome(value = (), view = v with { flags = f }, needs = []), _, _, h(u, u', v.flags))
+        λ u u' v => map_eq(λ (f: Flags) => Outcome(value = (), view = v with { flags = f }, needs = []), _, _, h(u, u', v.flags))
     }
 
     theorem pure: Again(λ _ => Act::pure(())) {
@@ -428,11 +428,11 @@ namespace Again {
     ): Again(λ u => x.bind(λ a => y(a, u))) {
         λ u u' v => {
             let f := y(x(v).value, u, x(v).view).view.flags;
-            let after := λ(o: Outcome<α>) => {
+            let after := λ (o: Outcome<α>) => {
                 let b := y(o.value, u', o.view);
                 Outcome(value = b.value, view = b.view, needs = o.needs ++ b.needs)
             };
-            map_eq(after, _, _, h(v, f)).trans(map_eq(λ(b: Outcome<Unit>) => Outcome(value = b.value, view = b.view, needs = x(v).needs ++ b.needs), _, _, g(x(v).value, u, u', x(v).view)))
+            map_eq(after, _, _, h(v, f)).trans(map_eq(λ (b: Outcome<Unit>) => Outcome(value = b.value, view = b.view, needs = x(v).needs ++ b.needs), _, _, g(x(v).value, u, u', x(v).view)))
         }
     }
 
@@ -467,7 +467,7 @@ namespace Again {
     {
         let set := Shift::movedFlags(a, x, carry);
         let change :=
-            λ(one: Bool) => if one { FlagChange::exact(set) } else { FlagChange::leaving(set, [Flag::of], r, _, [a, x, Bits::ofNat(n, k)]) };
+            λ (one: Bool) => if one { FlagChange::exact(set) } else { FlagChange::leaving(set, [Flag::of], r, _, [a, x, Bits::ofNat(n, k)]) };
         have either: (one: Bool) → Overrides(λ u => Act::changed(u.flags, change(one))) := λ one => match one {
             true => λ _ _ _ => Refl(),
             false => λ _ _ _ => Refl(),
@@ -479,10 +479,10 @@ namespace Again {
     theorem shift_flags(
         { n: ℕ }, r: ChipResult, a, x: Bits(n), k: ℕ, carry: Bool, freeCarry, freeOverflow: Undefined → Bool,
     ): Overrides(λ u => Act::changed(u.flags, Shift::shiftFlags(r, a, x, k, carry, freeCarry(u), freeOverflow(u)))) {
-        let change := λ(c, o: Bool) => {
+        let change := λ (c, o: Bool) => {
             let cf: List<Flag> := if c { [Flag::cf] } else { [] };
             let of: List<Flag> := if o { [Flag::of] } else { [] };
-            λ(own: Flags, f: Flags) => Act::undefined(own, [Flag::af, ..cf ++ of], Scalar::resultFlags(x, Shift::movedFlags(a, x, carry, f)))
+            λ (own: Flags, f: Flags) => Act::undefined(own, [Flag::af, ..cf ++ of], Scalar::resultFlags(x, Shift::movedFlags(a, x, carry, f)))
         };
         have every: (c, o, c', o': Bool, own, own', f: Flags) → change(c', o')(own', change(c, o)(own, f)) = change(c', o')(own', f) := λ c o c' o' own own' f => match c {
             true => match o {
@@ -570,7 +570,7 @@ namespace Again {
         Again(λ u => Act::arithmetic(u, Arithmetic::unary(op, sz, Ndd::inPlace(d), e)))
     {
         let change :=
-            λ(a: Bits(sz.bits())) => FlagChange::exact(λ f => UnaryOp::flags(a, UnaryOp::apply(a, op), f, op));
+            λ (a: Bits(sz.bits())) => FlagChange::exact(λ f => UnaryOp::flags(a, UnaryOp::apply(a, op), f, op));
         bind(Act::unlocked(d), λ d u => Act::update(d, λ a => UnaryOp::apply(a, op)).bind(λ a => Act::effect(u.flags, change(a), e)), Blind::unlocked(d), λ d => bind(Act::update(d, λ a => UnaryOp::apply(a, op)), λ a u => Act::effect(u.flags, change(a), e), Blind::update(d, λ a => UnaryOp::apply(a, op)), λ a => effect(λ _ => change(a), e, unary_flags(a, UnaryOp::apply(a, op), op))))
     }
 
@@ -632,16 +632,16 @@ namespace Again {
     theorem told(t: Tell, x: t.In(), saves: t.savesFlags()): Again(λ u => Act::told(u, t, x)) {
         match t {
             bitChange(op, sz, a) => {
-                let bit := λ(w: Bits(sz.bits())) => w.bit(BitString::place(sz, x));
+                let bit := λ (w: Bits(sz.bits())) => w.bit(BitString::place(sz, x));
                 update(sz := sz, RegMem::mem(BitString::word(sz, x, a)), λ w => BtOp::apply(w, BitString::place(sz, x), op), λ w u => Act::setFlags(Act::bitTested(u.flags, bit(w))), λ w => setFlags(λ u => Act::bitTested(u.flags, bit(w)), λ _ _ _ => Refl()))
             },
             shiftIn(direction, size, d, _, e) => {
                 let sz := size.size();
-                let f := λ(a: Bits(sz.bits())) => Direction::shiftIn(a, x.snd, x.fst, direction);
+                let f := λ (a: Bits(sz.bits())) => Direction::shiftIn(a, x.snd, x.fst, direction);
                 let change :=
-                    λ(a: Bits(sz.bits())) => Shift::shiftFlags(Direction::pick(ChipResult::shld, ChipResult::shrd, direction), a, f(a), x.fst, Direction::lastOut(a, x.fst, direction), false, true);
+                    λ (a: Bits(sz.bits())) => Shift::shiftFlags(Direction::pick(ChipResult::shld, ChipResult::shrd, direction), a, f(a), x.fst, Direction::lastOut(a, x.fst, direction), false, true);
                 let last :=
-                    λ(none: Bool, a: Bits(sz.bits()), u: Undefined) => if none { Act::pure(()) } else { Act::effect(u.flags, change(a), e) };
+                    λ (none: Bool, a: Bits(sz.bits()), u: Undefined) => if none { Act::pure(()) } else { Act::effect(u.flags, change(a), e) };
                 have ends: (none: Bool, a: Bits(sz.bits())) → Again(last(none, a)) := λ none a => match none {
                     true => pure,
                     false =>
@@ -679,7 +679,7 @@ theorem Fits::first(
         Bool::and_true_split(! (stored && s.faults()), ! (Steps::savesFlags(rest) && s.looks()) && (untorn && later), h);
     let l := Bool::and_true_split(! (Steps::savesFlags(rest) && s.looks()), untorn && later, k.right);
     let j := Bool::and_true_split(untorn, later, l.right);
-    Fits(early = not_true(_, k.left), unseen = λ saves => eq_subst_r(λ(b: Bool) => (b && s.looks()) = false, saves, not_true(_, l.left)), unread = λ tears => eq_subst_r(λ(b: Bool) => (b && s.reads()) = false, tears, not_true(_, j.left)), rest = j.right)
+    Fits(early = not_true(_, k.left), unseen = λ saves => eq_subst_r(λ (b: Bool) => (b && s.looks()) = false, saves, not_true(_, l.left)), unread = λ tears => eq_subst_r(λ (b: Bool) => (b && s.reads()) = false, tears, not_true(_, j.left)), rest = j.right)
 }
 
 theorem Tell::saves_last(t: Tell, h: t.leaves() = false): t.savesFlags() = false {
@@ -696,7 +696,7 @@ theorem Steps::saves_later(
     h: t.leaves() = false,
     saves: Steps::savesFlags([Step::tell(t), ..rest]),
 ): Steps::savesFlags(rest) {
-    eq_subst_r(λ(b: Bool) => (b || Steps::savesFlags(rest)) = true, Tell::saves_last(t, h), saves)
+    eq_subst_r(λ (b: Bool) => (b || Steps::savesFlags(rest)) = true, Tell::saves_last(t, h), saves)
 }
 
 theorem Steps::saves_last(t: Tell, saves: Steps::savesFlags([Step::tell(t)])): t.savesFlags() {

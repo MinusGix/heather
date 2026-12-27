@@ -25,8 +25,8 @@ theorem Loop::words_rule<S>(
     Loop::repeat_rule(l, same,
         λ p => p.fst.toNat() <= n.toNat() ∧ Holds(p.fst.toNat(), p.snd),
         Holds(n.toNat()),
-        λ p low inv => ⟨round_low(p.fst, n, low), eq_subst_l(λ(k: ℕ) => Holds(k, body(p.fst, p.snd, low)), round_number(p.fst, n, low), keeps(p.fst, p.snd, low, inv.right))⟩,
-        λ p stop inv => eq_subst_l(λ(k: ℕ) => Holds(k, p.snd), round_last(_, _, stop, inv.left), inv.right),
+        λ p low inv => ⟨round_low(p.fst, n, low), eq_subst_l(λ (k: ℕ) => Holds(k, body(p.fst, p.snd, low)), round_number(p.fst, n, low), keeps(p.fst, p.snd, low, inv.right))⟩,
+        λ p stop inv => eq_subst_l(λ (k: ℕ) => Holds(k, p.snd), round_last(_, _, stop, inv.left), inv.right),
         (0, s), ⟨round_first(n), start⟩)
 }
 
@@ -38,7 +38,7 @@ theorem Loop::words_next<S>(
 ): l.run((i, s)) = l.run((i + 1, body(i, s, low))) {
     have at :=
         Loop::count_by_next(BitVec::op_count(n := 64), n, body, l, same, i, s, (i + 1, body(i, s, low)), λ h => cong(λ h => (i + 1, body(i, s, h)), _, _, le_unique(_, _, h, low)));
-    at.trans(cong(λ(b: Bool) => b.select(l.run((i + 1, body(i, s, low))), s), _, _, decide_bit_of(Range::under(BitVec::op_count(n := 64), n, i), low)))
+    at.trans(cong(λ (b: Bool) => b.select(l.run((i + 1, body(i, s, low))), s), _, _, decide_bit_of(Range::under(BitVec::op_count(n := 64), n, i), low)))
 }
 
 theorem Loop::words_done<S>(
@@ -49,7 +49,7 @@ theorem Loop::words_done<S>(
 ): l.run((i, s)) = s {
     have at :=
         Loop::count_by_next(BitVec::op_count(n := 64), n, body, l, same, i, s, (i, s), λ h => false_elim(stop(h)));
-    at.trans(cong(λ(b: Bool) => b.select(l.run((i, s)), s), _, _, decide_bit_of_not(Range::under(BitVec::op_count(n := 64), n, i), stop)))
+    at.trans(cong(λ (b: Bool) => b.select(l.run((i, s)), s), _, _, decide_bit_of_not(Range::under(BitVec::op_count(n := 64), n, i), stop)))
 }
 
 // What each round keeps, all rounds from the `i`-th on keep.
@@ -88,7 +88,7 @@ theorem Loop::words_both<S, T>(
             have low: i < n := by omega;
             have next: (i + 1).toNat() = Succ(i.toNat()) := by omega;
             rw(Loop::words_next(l, is_f, i, s, low), Loop::words_next(m, is_g, i, t, low));
-            ih(i + 1, _, _, by omega, eq_subst_l(λ(k: ℕ) => Both(k, f(i, s, low), g(i, t, low)), next.symm, round(i, s, t, low, both)))
+            ih(i + 1, _, _, by omega, eq_subst_l(λ (k: ℕ) => Both(k, f(i, s, low), g(i, t, low)), next.symm, round(i, s, t, low, both)))
         },
     }
 }

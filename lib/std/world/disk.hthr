@@ -149,7 +149,7 @@ namespace StandardDisk {
         rw(ask, LinuxDisk::open);
         match leb(4096, disk.page.len()) {
             true =>
-                Answer::less_inside(thing = λ(disk: StandardDisk) => disk.raw.thing, from = disk, _, _, Thing::asked_less(disk.raw.thing, _)),
+                Answer::less_inside(thing = λ (disk: StandardDisk) => disk.raw.thing, from = disk, _, _, Thing::asked_less(disk.raw.thing, _)),
             false => (),
         }
     }
@@ -337,7 +337,7 @@ theorem StandardDisk::opened_by(
             let ⟨n, first⟩ := only;
             let ⟨page', k, more⟩ := later;
             have same: after.opens() = before.opens() :=
-                map_eq(λ(page: Text) => Linux::Request::open(Linux::name_in(page)), _, _, page);
+                map_eq(λ (page: Text) => Linux::Request::open(Linux::name_in(page)), _, _, page);
             ⟨page'.trans(page), n + k, {
                 rw(more, first, same, replicate_add);
                 append_assoc(_, _, _)

@@ -664,7 +664,7 @@ theorem buf_right_union<R>(
     have there_a: f.inside(a) := leb_true(Succ(a), f.n, low_a);
     have there_b: f.inside(b) := leb_true(Succ(b), f.n, low_b);
     let one := UnionFind::connected_iff(f, low_a, low_b);
-    let good := λ(t: BacktrackUnionFind<R>) => UfImage::Right(n, t.current, [UfEdge::mk(a, b, reason), ..given]);
+    let good := λ (t: BacktrackUnionFind<R>) => UfImage::Right(n, t.current, [UfEdge::mk(a, b, reason), ..given]);
     either_branch(
         both(both(f.inside(a), f.inside(b)), neg(f.connected(a, b))),
         good,

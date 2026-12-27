@@ -17,7 +17,7 @@ struct ERewrite<Op, R> {
 fn eg_live<Op>(r: ERight<Op>, size: ℕ) → Bool {
     match r {
         EReuse(i) => leb(Succ(i), size),
-        EMakeNode(op, ids) => list_all_bit(ids, λ(i: ℕ) => leb(Succ(i), size)),
+        EMakeNode(op, ids) => list_all_bit(ids, λ (i: ℕ) => leb(Succ(i), size)),
     }
 }
 
@@ -182,9 +182,9 @@ theorem eg_compare_cost_spec<Op, R, D>(
 {
     match cheap {
         true =>
-            λ(h: leb(Succ(y.cost), x.cost)) => (eg_identity(b), (safe, (le_of_leb(Succ(y.cost), x.cost, h), Pair::mk<Some(x) = Some(x), Some(y) = Some(y)>(Refl(), Refl())))),
+            λ (h: leb(Succ(y.cost), x.cost)) => (eg_identity(b), (safe, (le_of_leb(Succ(y.cost), x.cost, h), Pair::mk<Some(x) = Some(x), Some(y) = Some(y)>(Refl(), Refl())))),
         false =>
-            λ(h: leb(Succ(y.cost), x.cost) = false) => (le_of_not_lt(y.cost, x.cost, leb_reflects(Succ(y.cost), x.cost).no(h)), Pair::mk<Some(x) = Some(x), Some(y) = Some(y)>(Refl(), Refl())),
+            λ (h: leb(Succ(y.cost), x.cost) = false) => (le_of_not_lt(y.cost, x.cost, leb_reflects(Succ(y.cost), x.cost).no(h)), Pair::mk<Some(x) = Some(x), Some(y) = Some(y)>(Refl(), Refl())),
     }
 }
 
@@ -206,8 +206,8 @@ theorem eg_judge_spec<Op, R, D>(
 ): eg_violated(b, guards) = hit → eg_decision_spec(b, guards, old, next, eg_judge(b, hit, old, next)) {
     match hit {
         None =>
-            λ(p: eg_violated(b, guards) = None<UfEdge<D>>) => eg_compare_terms_spec(b, guards, old, next, eg_clear_guards(b, guards, p)),
-        Some(h) => λ(p: eg_violated(b, guards) = Some(h)) => (eg_identity(b), eg_violated_sound(b, guards, h, p)),
+            λ (p: eg_violated(b, guards) = None<UfEdge<D>>) => eg_compare_terms_spec(b, guards, old, next, eg_clear_guards(b, guards, p)),
+        Some(h) => λ (p: eg_violated(b, guards) = Some(h)) => (eg_identity(b), eg_violated_sound(b, guards, h, p)),
     }
 }
 
@@ -271,6 +271,6 @@ theorem eg_finish_agrees<Op, R, D, A>(
         EBlocked(t, h) => base,
         EUnhelpful(x, y) => base,
         EImproved(t, x, y) =>
-            J(λ(v: EGraph<Op, R>, h: b = v) => v.classes_agree<Op, R, A>(den), branch, spec.fst.symm),
+            J(λ (v: EGraph<Op, R>, h: b = v) => v.classes_agree<Op, R, A>(den), branch, spec.fst.symm),
     }
 }

@@ -110,17 +110,17 @@ namespace Follows {
     {
         let n := sz.bytes();
         let loc := List::map(cx.frames.place(), la.span(n));
-        let put := λ(la: Linear) => Act::store(sz, la, x).bind(λ _ => Act::pure(old));
-        let code := λ(target: Loc) => Access::store(target, x).bind(λ _ => Sem::pure(old));
+        let put := λ (la: Linear) => Act::store(sz, la, x).bind(λ _ => Act::pure(old));
+        let code := λ (target: Loc) => Access::store(target, x).bind(λ _ => Sem::pure(old));
         have store: (la: Linear) → Follows(cx, false, true, code(List::map(cx.frames.place(), la.span(n))), λ _ => put(la)) :=
             λ la => then(cx := cx, a := false, b := true, c := true, Access::store(List::map(cx.frames.place(), la.span(n)), x), λ _ => Sem::pure(old), Act::store(sz, la, x), λ _ _ => Act::pure(old), stored(cx, b := false, sz, la, x), λ _ => pure(cx := cx, b := true, old));
         have again: From(cx, false, true, v, ReadWrite::locateMem(a, n, AccessKind::write).bind(code), λ _ => Act::storeBack(sz, a, la, x, old)) := {
             let long :=
                 Act::address(a).bind(λ la' => Act::find(cx.frames, AccessKind::write, la', n).bind(λ _ => put(la)));
-            covered_from(cx := cx, a := false, b := true, v, ReadWrite::locateMem(a, n, AccessKind::write).bind(code), λ _ => long, λ _ => Act::storeBack(sz, a, la, x, old), λ _ => covers(long(v), Act::storeBack(sz, a, la, x, old)(v), Refl(), Refl(), λ met => eq_subst_r(λ(at: Linear) => Meets(cx.own, Act::address(a)(v).needs ++ [Need::writes(at, n), Need::writes(la, n)]), here, twice(Act::address(a)(v).needs, Need::writes(la, n), met))), at_operand_from(cx := cx, c := true, v, a, sz, AccessKind::write, code, λ _ => put(la), λ la' e => eq_subst_r(λ(at: Linear) => From(cx, false, true, Act::address(a)(v).view, code(List::map(cx.frames.place(), at.span(n))), λ _ => put(la)), here.trans(e.symm), store(la)(Act::address(a)(v).view))))
+            covered_from(cx := cx, a := false, b := true, v, ReadWrite::locateMem(a, n, AccessKind::write).bind(code), λ _ => long, λ _ => Act::storeBack(sz, a, la, x, old), λ _ => covers(long(v), Act::storeBack(sz, a, la, x, old)(v), Refl(), Refl(), λ met => eq_subst_r(λ (at: Linear) => Meets(cx.own, Act::address(a)(v).needs ++ [Need::writes(at, n), Need::writes(la, n)]), here, twice(Act::address(a)(v).needs, Need::writes(la, n), met))), at_operand_from(cx := cx, c := true, v, a, sz, AccessKind::write, code, λ _ => put(la), λ la' e => eq_subst_r(λ (at: Linear) => From(cx, false, true, Act::address(a)(v).view, code(List::map(cx.frames.place(), at.span(n))), λ _ => put(la)), here.trans(e.symm), store(la)(Act::address(a)(v).view))))
         };
         have once: From(cx, false, true, v, code(loc), λ _ => Act::storeBack(sz, a, la, x, old)) :=
-            covered_from(cx := cx, a := false, b := true, v, code(loc), λ _ => put(la), λ _ => Act::storeBack(sz, a, la, x, old), λ _ => covers(put(la)(v), Act::storeBack(sz, a, la, x, old)(v), Refl(), map_eq(λ(w: View) => put(la)(w).view, _, _, address_view(a, v)), λ met => each_append(Act::address(a)(v).needs, _, met).snd), store(la)(v));
+            covered_from(cx := cx, a := false, b := true, v, code(loc), λ _ => put(la), λ _ => Act::storeBack(sz, a, la, x, old), λ _ => covers(put(la)(v), Act::storeBack(sz, a, la, x, old)(v), Refl(), map_eq(λ (w: View) => put(la)(w).view, _, _, address_view(a, v)), λ met => each_append(Act::address(a)(v).needs, _, met).snd), store(la)(v));
         shown(cx := cx, a := false, b := true, Choice::rmwTranslatesTwice, λ b => Sem::bind(if b { ReadWrite::locateMem(a, n, AccessKind::write) } else { Sem::pure(loc) }, code), λ _ => Act::storeBack(sz, a, la, x, old), v, λ b => match b {
             true => again,
             false => once,
@@ -149,7 +149,7 @@ namespace Follows {
     ): Meets(own, xs ++ [w] ++ [r] ++ ys ++ [w]) {
         let s := each_append(xs, [r, w], h);
         have again: Each(Need::Met(own), ys ++ [w]) :=
-            each_join(ys, [w], eq_subst_r(λ(zs: List<Need>) => Each(Need::Met(own), zs), e, s.fst), s.snd.snd);
+            each_join(ys, [w], eq_subst_r(λ (zs: List<Need>) => Each(Need::Met(own), zs), e, s.fst), s.snd.snd);
         each_join(xs, [w] ++ [r] ++ ys ++ [w], s.fst, (s.snd.snd.fst, (s.snd.fst, again)))
     }
 
@@ -160,22 +160,22 @@ namespace Follows {
         let bits := sz.bits();
         let place := cx.frames.place();
         let write :=
-            λ(loc: Loc, old: Bits(bits)) => Sem::shows(Choice::rmwTranslatesTwice).bind(λ b => Sem::bind(if b { ReadWrite::locateMem(a, n, AccessKind::write) } else { Sem::pure(loc) }, λ target => Access::store(target, f(old)).bind(λ _ => Sem::pure(old))));
-        let body := λ(loc: Loc) => Access::load(bits, loc).bind(write(loc));
-        let does := λ(la: Linear) => Act::load(sz, la).bind(λ old => Act::storeBack(sz, a, la, f(old), old));
+            λ (loc: Loc, old: Bits(bits)) => Sem::shows(Choice::rmwTranslatesTwice).bind(λ b => Sem::bind(if b { ReadWrite::locateMem(a, n, AccessKind::write) } else { Sem::pure(loc) }, λ target => Access::store(target, f(old)).bind(λ _ => Sem::pure(old))));
+        let body := λ (loc: Loc) => Access::load(bits, loc).bind(write(loc));
+        let does := λ (la: Linear) => Act::load(sz, la).bind(λ old => Act::storeBack(sz, a, la, f(old), old));
         let long := Act::address(a).bind(λ la => Act::find(cx.frames, AccessKind::write, la, n).bind(λ _ => does(la)));
         have split: Follows(cx, false, true, loadThenStoreAt(n, bits, a, f), λ _ => Act::updateMem(sz, a, f)) := λ v => {
             let v' := Act::address(a)(v).view;
             let at := Act::address(a)(v).value;
             have same: v' = v := address_view(a, v);
-            covered_from(cx := cx, a := false, b := true, v, loadThenStoreAt(n, bits, a, f), λ _ => long, λ _ => Act::updateMem(sz, a, f), λ _ => covers(long(v), Act::updateMem(sz, a, f)(v), Refl(), map_eq(λ(w: View) => Act::store(sz, at, f(v'.mem.word(bits, n, at)))(w).view, _, _, address_view(a, v')), λ met => again_needs(Act::address(a)(v).needs, Act::address(a)(v').needs, Need::reads(at, n), Need::writes(at, n), map_eq(λ(w: View) => Act::address(a)(w).needs, _, _, same), met)), at_operand_from(cx := cx, c := true, v, a, sz, AccessKind::write, body, does, λ la here => {
+            covered_from(cx := cx, a := false, b := true, v, loadThenStoreAt(n, bits, a, f), λ _ => long, λ _ => Act::updateMem(sz, a, f), λ _ => covers(long(v), Act::updateMem(sz, a, f)(v), Refl(), map_eq(λ (w: View) => Act::store(sz, at, f(v'.mem.word(bits, n, at)))(w).view, _, _, address_view(a, v')), λ met => again_needs(Act::address(a)(v).needs, Act::address(a)(v').needs, Need::reads(at, n), Need::writes(at, n), map_eq(λ (w: View) => Act::address(a)(w).needs, _, _, same), met)), at_operand_from(cx := cx, c := true, v, a, sz, AccessKind::write, body, does, λ la here => {
                 have again: la = Act::address(a)(v').value :=
-                    Eq::trans(here, map_eq(λ(w: View) => Act::address(a)(w).value, _, _, same));
+                    Eq::trans(here, map_eq(λ (w: View) => Act::address(a)(w).value, _, _, same));
                 let loc := List::map(place, la.span(n));
                 then_from(cx := cx, a := false, b := false, c := true, Access::load(bits, loc), write(loc), Act::load(sz, la), λ old _ => Act::storeBack(sz, a, la, f(old), old), v', loaded(cx, sz, la)(v'), λ old _ => store_back(cx, sz, a, v', la, again, f(old), old))
             }))
         };
-        eq_subst_r(λ(k: ℕ) => Follows(cx, false, true, loadThenStoreAt(k, bits, a, f), λ _ => Act::updateMem(sz, a, f)), whole_bytes(sz), split)
+        eq_subst_r(λ (k: ℕ) => Follows(cx, false, true, loadThenStoreAt(k, bits, a, f), λ _ => Act::updateMem(sz, a, f)), whole_bytes(sz), split)
     }
 
     // Whether an operand can be written, without writing it.
@@ -229,17 +229,17 @@ namespace Follows {
         Prog::Runs(cx.own, cx.frames.place(), done, λ e s m => Refused(cx.own, cx.again, cx.env.start, e, s, m), flags.bind(λ _ => ReadWrite::persistFlags).bind(λ _ => Sem::raise(α := Unit, e))(cx.env, p), s, m)
     {
         let place := cx.frames.place();
-        let bad := λ(e: Exception, s: Regs, m: Bytewise) => Refused(cx.own, cx.again, cx.env.start, e, s, m);
-        let back := λ(x: Unit × Regs) => Sem::raise(α := Unit, e)(cx.env, x.snd);
-        let keep := λ(x: Unit × Regs) => ReadWrite::persistFlags(cx.env, x.snd);
-        have saved: (x: Unit × Regs, s': Regs, m': Bytewise) → Sigma(λ(u: Undefined) => Good<_>(cx, false, Act::setFlags(g(u))(v with { mem = m }), x, s', m')) → Prog::Runs(cx.own, place, λ x s m => Prog::Runs(cx.own, place, done, bad, back(x), s, m), bad, keep(x), s', m') := λ x s' m' k => {
+        let bad := λ (e: Exception, s: Regs, m: Bytewise) => Refused(cx.own, cx.again, cx.env.start, e, s, m);
+        let back := λ (x: Unit × Regs) => Sem::raise(α := Unit, e)(cx.env, x.snd);
+        let keep := λ (x: Unit × Regs) => ReadWrite::persistFlags(cx.env, x.snd);
+        have saved: (x: Unit × Regs, s': Regs, m': Bytewise) → Sigma(λ (u: Undefined) => Good<_>(cx, false, Act::setFlags(g(u))(v with { mem = m }), x, s', m')) → Prog::Runs(cx.own, place, λ x s m => Prog::Runs(cx.own, place, done, bad, back(x), s, m), bad, keep(x), s', m') := λ x s' m' k => {
             let c := k.snd.clean(Refl());
             let f := x.snd.flags;
             have now: g(k.fst, v.flags) = f := k.snd.regs.regs.flags;
             have post: cx.again(c.view with { flags = f }) :=
-                eq_subst_r(λ(f: Flags) => cx.again(c.view with { flags = f }), now, keeps(k.fst, c.view, c.post));
+                eq_subst_r(λ (f: Flags) => cx.again(c.view with { flags = f }), now, keeps(k.fst, c.view, c.post));
             have regs: View::Registers(c.view with { flags = f }, s' with { flags = f }) :=
-                registers_at(c.view with { flags = f }, s' with { flags = f }, user_at(s' with { flags = f }, map_eq(λ(q: Regs) => q with { flags = f }, s', Regs::asUser(s'), c.regs.user.switches), c.regs.user.host), c.regs.gpr, Refl(), c.regs.rip, c.regs.vec, c.regs.kept);
+                registers_at(c.view with { flags = f }, s' with { flags = f }, user_at(s' with { flags = f }, map_eq(λ (q: Regs) => q with { flags = f }, s', Regs::asUser(s'), c.regs.user.switches), c.regs.user.host), c.regs.gpr, Refl(), c.regs.rip, c.regs.vec, c.regs.kept);
             have again: Ends(cx.again, cx.env.start, s' with { flags = f }, m') :=
                 ends_at(cx.again, cx.env.start, s' with { flags = f }, m', c.view with { flags = f }, c.switches, regs, c.mem, post);
             (Refl(), Refused(la = refused.la, kind = refused.kind, cause = refused.cause, what = refused.what, may = refused.may, again = again))
@@ -260,24 +260,24 @@ namespace Follows {
         λ p s m w same clean met => {
             let look := ReadWrite::locateMem(a, sz.bytes(), AccessKind::write).void();
             let place := cx.frames.place();
-            let bad := λ(e: Exception, s: Regs, m: Bytewise) => Refused(cx.own, cx.again, cx.env.start, e, s, m);
+            let bad := λ (e: Exception, s: Regs, m: Bytewise) => Refused(cx.own, cx.again, cx.env.start, e, s, m);
             let Done :=
-                λ(x: Unit × Regs, s: Regs, m: Bytewise) => Sigma(λ(u: Undefined) => Good<_>(cx, false, writable(sz, a)(v), x, s, m));
+                λ (x: Unit × Regs, s: Regs, m: Bytewise) => Sigma(λ (u: Undefined) => Good<_>(cx, false, writable(sz, a)(v), x, s, m));
             let first := flags.bind(λ _ => ReadWrite::persistFlags);
-            let handle := λ(x: Sum<Exception, Unit × Regs> × Regs) => (match x.fst {
+            let handle := λ (x: Sum<Exception, Unit × Regs> × Regs) => (match x.fst {
                 inl(e) => first.bind(λ _ => Sem::raise(α := Unit, e)),
                 inr(y) => Sem::modifyRegs(λ _ => y.snd).bind(λ _ => Sem::pure(y.fst)),
             })(cx.env, x.snd);
-            let pack := λ(x: Unit × Regs) => Prog::ret(((x.fst, x.snd), x.snd));
-            let drop := λ(x: (Unit × Regs) × Regs) => Prog::ret(x.fst);
-            let mark := λ(x: Sum<Exception, Unit × Regs>) => Prog::ret((x, p));
+            let pack := λ (x: Unit × Regs) => Prog::ret(((x.fst, x.snd), x.snd));
+            let drop := λ (x: (Unit × Regs) × Regs) => Prog::ret(x.fst);
+            let mark := λ (x: Sum<Exception, Unit × Regs>) => Prog::ret((x, p));
             let tree := look(cx.env, p);
             have looked: Prog::Runs(cx.own, place, λ x s m => Prog::Runs(cx.own, place, Done, bad, handle((Sum::inr(x), p)), s, m), λ e s m => Prog::Runs(cx.own, place, Done, bad, handle((Sum::inl(e), p)), s, m), tree, s, m) :=
                 Prog::runs_mono(own := cx.own, λ x s' m' k => (k.fst, rebuilt(x, k.snd)), λ e s' m' k => fault_with_flags(cx, v, flags, g, h, keeps, p, w, s', m', done := Done, e, k), tree, s, m, locate_void(cx, sz, a)(v, p, s, m, w, same, clean, met));
             let next :=
-                λ(x: Sum<Exception, Unit × Regs> × Regs, s: Regs, m: Bytewise) => Prog::Runs(cx.own, place, Done, bad, handle(x), s, m);
+                λ (x: Sum<Exception, Unit × Regs> × Regs, s: Regs, m: Bytewise) => Prog::Runs(cx.own, place, Done, bad, handle(x), s, m);
             let caught :=
-                λ(x: Sum<Exception, Unit × Regs>, s: Regs, m: Bytewise) => Prog::Runs(cx.own, place, next, bad, mark(x), s, m);
+                λ (x: Sum<Exception, Unit × Regs>, s: Regs, m: Bytewise) => Prog::Runs(cx.own, place, next, bad, mark(x), s, m);
             let inner := tree.bind(pack);
             have packed: Prog::Runs(cx.own, place, λ x s m => caught(Sum::inr(x), s, m), λ e s m => caught(Sum::inl(e), s, m), inner.bind(drop), s, m) :=
                 Prog::runs_bind(drop, inner, s, m, Prog::runs_bind(pack, tree, s, m, looked));

@@ -20,10 +20,10 @@ namespace WordRepr {
         Eq::trans(r.roundtrip(x), cong_fn(r.decode, same).trans(r.roundtrip(y)))
     }
 
-    fn bits(w: ℕ) → WordRepr<BitVec(w)>(w) { WordRepr::mk(λ(b: BitVec(w)) => b, λ(b: BitVec(w)) => b, λ b => Refl()) }
+    fn bits(w: ℕ) → WordRepr<BitVec(w)>(w) { WordRepr::mk(λ (b: BitVec(w)) => b, λ (b: BitVec(w)) => b, λ b => Refl()) }
 
     fn map<A, B>({ w: ℕ }, r: WordRepr<A>(w), to: A → B, from: B → A, back: (b: B) → to(from(b)) = b) → WordRepr<B>(w) {
-        WordRepr::mk(λ(b: B) => r.encode(from(b)), λ(bits: BitVec(w)) => to(r.decode(bits)), λ b => cong_fn(to, r.roundtrip(from(b))).trans(back(b)))
+        WordRepr::mk(λ (b: B) => r.encode(from(b)), λ (bits: BitVec(w)) => to(r.decode(bits)), λ b => cong_fn(to, r.roundtrip(from(b))).trans(back(b)))
     }
 }
 
@@ -38,7 +38,7 @@ struct PackedRepr<T>(w: ℕ) {
 
 namespace WordRepr {
     fn to_packed<T>({ w: ℕ }, r: WordRepr<T>(w)) → PackedRepr<T>(w) {
-        PackedRepr::mk(λ(b: BitVec(w)) => Unit, λ b ok => r.decode(b), r.encode, λ x => Triv, r.roundtrip)
+        PackedRepr::mk(λ (b: BitVec(w)) => Unit, λ b ok => r.decode(b), r.encode, λ x => Triv, r.roundtrip)
     }
 }
 
@@ -99,7 +99,7 @@ namespace PackedRepr {
         dec: (b: BitVec(w)) → Decision(p.inv(b)),
         fallback: T,
     ) → WordRepr<T>(w) {
-        WordRepr::mk(p.encode, λ(b: BitVec(w)) => p.decode(dec, fallback, b), λ x => decode_encode(p, dec, fallback, x))
+        WordRepr::mk(p.encode, λ (b: BitVec(w)) => p.decode(dec, fallback, b), λ x => decode_encode(p, dec, fallback, x))
     }
 
     // Reserve a word outside the invariant for None, with no extra tag.
@@ -114,7 +114,7 @@ namespace PackedRepr {
     ) → Option<T> {
         match d {
             Inl(_) => None,
-            Inr(apart) => Some(p.abs(b, squash_map(ok, λ(e: p.Niche(niche, b)) => match e {
+            Inr(apart) => Some(p.abs(b, squash_map(ok, λ (e: p.Niche(niche, b)) => match e {
                 Inl(at) => false_elim(apart(at)),
                 Inr(kept) => kept,
             }))),
@@ -153,8 +153,8 @@ namespace PackedRepr {
         x: T, ok: Squash(p.Niche(niche, p.encode(x))), d: Decision(p.encode(x) = niche),
     ): p.niche_abs(niche, p.encode(x), ok, d) = Some(x) {
         match d {
-            Inl(at) => false_elim(outside(J(λ(b: BitVec(w), e: p.encode(x) = b) => p.inv(b), p.encode_ok(x), at))),
-            Inr(apart) => cong_fn(λ(y: T) => Some(y), abs_encode(p, x, squash_map(ok, λ(e: p.Niche(niche, p.encode(x))) => match e {
+            Inl(at) => false_elim(outside(J(λ (b: BitVec(w), e: p.encode(x) = b) => p.inv(b), p.encode_ok(x), at))),
+            Inr(apart) => cong_fn(λ (y: T) => Some(y), abs_encode(p, x, squash_map(ok, λ (e: p.Niche(niche, p.encode(x))) => match e {
                 Inl(at) => false_elim(apart(at)),
                 Inr(kept) => kept,
             }))),
@@ -191,7 +191,7 @@ namespace PackedRepr {
             Inl(at) => Inl(Inl(at)),
             Inr(apart) => match dec(b) {
                 Inl(kept) => Inl(Inr(kept)),
-                Inr(no) => Inr(λ(e: p.Niche(niche, b)) => match e {
+                Inr(no) => Inr(λ (e: p.Niche(niche, b)) => match e {
                     Inl(at) => apart(at),
                     Inr(kept) => no(kept),
                 }),
@@ -212,10 +212,10 @@ namespace WordReprEntry {
     fn of<T>({ w: ℕ }, r: WordRepr<T>(w), carrier, repr: String) → WordReprEntry { WordReprEntry::mk(carrier, w, repr) }
 
     fn of_carrier(es: List<WordReprEntry>, carrier: String) → List<WordReprEntry> {
-        es.filter(λ(e: WordReprEntry) => e.carrier = carrier)
+        es.filter(λ (e: WordReprEntry) => e.carrier = carrier)
     }
 
-    fn names(es: List<WordReprEntry>) → List<String> { es.map(λ(e: WordReprEntry) => e.repr) }
+    fn names(es: List<WordReprEntry>) → List<String> { es.map(λ (e: WordReprEntry) => e.repr) }
 }
 
 struct PackedReprEntry {
@@ -230,10 +230,10 @@ namespace PackedReprEntry {
     }
 
     fn of_carrier(es: List<PackedReprEntry>, carrier: String) → List<PackedReprEntry> {
-        es.filter(λ(e: PackedReprEntry) => e.carrier = carrier)
+        es.filter(λ (e: PackedReprEntry) => e.carrier = carrier)
     }
 
-    fn names(es: List<PackedReprEntry>) → List<String> { es.map(λ(e: PackedReprEntry) => e.repr) }
+    fn names(es: List<PackedReprEntry>) → List<String> { es.map(λ (e: PackedReprEntry) => e.repr) }
 }
 
 namespace Stored {

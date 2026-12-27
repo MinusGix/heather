@@ -565,7 +565,7 @@ namespace Native {
         { w, n: ℕ }, xs: List<BitVec(w)>, i: ℕ, x: Lanes<BitVec(w), n>,
         there: i + n <= xs.len(),
     ): stored(xs, i, x.items).len() = xs.len() {
-        len_stored(xs, i, x.items, carry(λ(m: ℕ) => i + m <= xs.len(), n, _, x.full, there))
+        len_stored(xs, i, x.items, carry(λ (m: ℕ) => i + m <= xs.len(), n, _, x.full, there))
     }
 
     // This is what the library loads.
@@ -574,7 +574,7 @@ namespace Native {
     ): neighbours(n, xs, i) = Lanes::load(xs, i, n, there) {
         Lanes::of_is(_, _, λ j less => {
             have inside: i + j < xs.len() := by omega;
-            Eq::trans(Lanes::nth_load(xs, i, n, there, j, less), Eq::trans(read_index(xs, i + j, inside).found, cong(λ(x: BitVec(w)) => Some(x), _, _, word_at_right(xs, i + j, inside))))
+            Eq::trans(Lanes::nth_load(xs, i, n, there, j, less), Eq::trans(read_index(xs, i + j, inside).found, cong(λ (x: BitVec(w)) => Some(x), _, _, word_at_right(xs, i + j, inside))))
         })
     }
 }

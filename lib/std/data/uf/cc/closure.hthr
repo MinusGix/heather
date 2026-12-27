@@ -474,7 +474,7 @@ namespace IncrementalCC {
     ): CCIndexed(s.tables, s.uf()) {
         λ i x is_x => {
             let ⟨j, hit, one⟩ := all_settled(right, none, is_x);
-            let read := λ(o: Option<ℕ>) => match o {
+            let read := λ (o: Option<ℕ>) => match o {
                 None => 0,
                 Some(k) => s.uf().find(k),
             };
@@ -518,7 +518,7 @@ namespace IncrementalCC {
     theorem right_new<R>(atoms: ℕ): Right(atoms, cc_new<R>(atoms), [], []) {
         have none: (∀ i: ℕ, nat_map_get(MEmpty<CCApp>, i) = None) := λ i => nat_map_get_empty<CCApp>(i);
         have free: (∀ l, r: ℕ, cc_new<R>(atoms).tables.lookup(l, r) = None) := λ l r => {
-            cong(λ(o: Option<DataNatMap<ℕ>>) => nat_map_get(o.unwrap_or(MEmpty), r), _, _, nat_map_get_empty<DataNatMap<ℕ>>(l)).trans(nat_map_get_empty<ℕ>(r))
+            cong(λ (o: Option<DataNatMap<ℕ>>) => nat_map_get(o.unwrap_or(MEmpty), r), _, _, nat_map_get_empty<DataNatMap<ℕ>>(l)).trans(nat_map_get_empty<ℕ>(r))
         };
         have no_app: (∀ i: ℕ, ∀ x: CCApp, cc_new<R>(atoms).tables.app(i) = Some(x) → Empty) :=
             λ i x is_x => Option::none_ne_some(x, Eq::trans(none(i), is_x), Empty);

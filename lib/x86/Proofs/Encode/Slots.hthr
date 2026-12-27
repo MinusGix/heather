@@ -161,50 +161,48 @@ namespace Slot {
     }
 }
 
-namespace Slots {
-    namespace Slot {
-        // Numbers keep the terms small.
-        fn position(x: Slots::Slot) → ℕ {
-            match x {
-                size => 0,
-                addr => 1,
-                seg => 2,
-                rep => 3,
-                low => 4,
-                reg => 5,
-                vvvv => 6,
-                rm => 7,
-                length => 8,
-                rounding => 9,
-                mask => 10,
-                w => 11,
-                lock => 12,
-                noTrack => 13,
-                zeroing => 14,
-                broadcast => 15,
-                nd => 16,
-                recorded => 17,
-                imm => 18,
-                immFirst => 19,
-                modrm => 20,
-                operand => 21,
-                memory => 22,
-                notReg => 23,
-                vsib => 24,
-                loose => 25,
-                low2 => 26,
-                even => 27,
-                odd => 28,
-                low8 => 29,
-                low16 => 30,
-                static => 31,
-                noLength => 32,
-                vexOnly => 33,
-                split => 34,
-                isReg => 35,
-                long => 36,
-                fails => 37,
-            }
+namespace Slots::Slot {
+    // Numbers keep the terms small.
+    fn position(x: Slots::Slot) → ℕ {
+        match x {
+            size => 0,
+            addr => 1,
+            seg => 2,
+            rep => 3,
+            low => 4,
+            reg => 5,
+            vvvv => 6,
+            rm => 7,
+            length => 8,
+            rounding => 9,
+            mask => 10,
+            w => 11,
+            lock => 12,
+            noTrack => 13,
+            zeroing => 14,
+            broadcast => 15,
+            nd => 16,
+            recorded => 17,
+            imm => 18,
+            immFirst => 19,
+            modrm => 20,
+            operand => 21,
+            memory => 22,
+            notReg => 23,
+            vsib => 24,
+            loose => 25,
+            low2 => 26,
+            even => 27,
+            odd => 28,
+            low8 => 29,
+            low16 => 30,
+            static => 31,
+            noLength => 32,
+            vexOnly => 33,
+            split => 34,
+            isReg => 35,
+            long => 36,
+            fails => 37,
         }
     }
 }
@@ -557,7 +555,7 @@ namespace Slots {
         h: (s: Slot) → T.contains(s) = false → one(s, a) = Operands::blank,
         k: T.contains(Slot::imm) = false → a.imm = [],
     ): (T.fields(a) with { imm = T.keep(Slot::imm, a.imm, []), needs = a.needs }) = a {
-        by_slots(λ s => by ground(one_fields(T, s, a), λ(e: T.contains(s)) => e, λ(e: T.contains(s) = false) => e, λ(e: T.contains(s) = false) => h(s, e), fields, keep, List::contains, List::any, one), by ground(fields, keep, List::contains, List::any, one), Refl())
+        by_slots(λ s => by ground(one_fields(T, s, a), λ (e: T.contains(s)) => e, λ (e: T.contains(s) = false) => e, λ (e: T.contains(s) = false) => h(s, e), fields, keep, List::contains, List::any, one), by ground(fields, keep, List::contains, List::any, one), Refl())
     }
 }
 
@@ -584,7 +582,7 @@ namespace Slots {
         match l {
             [] => Refl(),
             [x, ..l] =>
-                by ground(λ(z: l.any(no) = false, z': (l.all(p) || l.all(q)) = true) => all_either(p, q, v, no, l, f, g, z, z'), f(x), g(x), List::any, List::all),
+                by ground(λ (z: l.any(no) = false, z': (l.all(p) || l.all(q)) = true) => all_either(p, q, v, no, l, f, g, z, z'), f(x), g(x), List::any, List::all),
         }
     }
 
@@ -610,7 +608,7 @@ namespace Slots {
         match l {
             [] => by ground(List::all, List::contains, List::any),
             [x, ..l] =>
-                by ground(λ(z: l.all(p), z': l.contains(a)) => all_has(l, p, a, z, z'), Basics::eq_of_beq(a, x), List::all, List::contains, List::any),
+                by ground(λ (z: l.all(p), z': l.contains(a)) => all_has(l, p, a, z, z'), Basics::eq_of_beq(a, x), List::all, List::contains, List::any),
         }
     }
 
@@ -659,7 +657,7 @@ namespace Slots {
     theorem lows_out(T, U: Slots, y: U.wellFormed(), e: U.contains(Slot::low) = false):
         (T.seq(U).lows() = T.lows()) × (U.seq(T).lows() = T.lows()) × (T.seq(U).align() = T.align()) × (U.seq(T).align() = T.align()) × (U.align() = 1)
     {
-        let n := λ(s: Slot) => no_low(U, s, y, e);
+        let n := λ (s: Slot) => no_low(U, s, y, e);
         {
             let a :=
                 same_lows(T, T.seq(U), λ s k => by ground(has_seq(T, U, s), n(s, k).fst, n(s, k).snd, or_false(_), align, List::contains, List::any));
@@ -789,9 +787,9 @@ namespace Only {
             within = Slots::within_of(_, _, both_out(T, U, a, b, x, y), λ e => {
                 let left: a.imm = [] := imm(x, both_left(T, U, Slots::Slot::imm, e));
                 let right: b.imm = [] := imm(y, both_right(T, U, Slots::Slot::imm, Refl(), e));
-                Path::then(Path::along(λ(l: List<Byte>) => l ++ b.imm, left), right)
+                Path::then(Path::along(λ (l: List<Byte>) => l ++ b.imm, left), right)
             }),
-            marked = Path::carry(λ(s: Bool) => (s || T.seq(U).marked(a.merge(b))) = true, Path::back(Slots::any_append(a.needs, b.needs, Need::never)), marked),
+            marked = Path::carry(λ (s: Bool) => (s || T.seq(U).marked(a.merge(b))) = true, Path::back(Slots::any_append(a.needs, b.needs, Need::never)), marked),
         )
     }
 
@@ -843,11 +841,11 @@ namespace Slots {
         k: widens(e, T, U),
         l: beq(e, Some(Encoding::legacy)) → a.needs.any(Need::legacy),
     ): T.marked(a) → T.marked(a) → U.marked(a) {
-        let h := λ(s: Slot) => widens_has(e, T, U, s, k);
+        let h := λ (s: Slot) => widens_has(e, T, U, s, k);
         {
             let back := widens_back(e, T, U, k);
             {
-                let first := λ(_: T.lows().contains(a.low), x: T.lows().contains(a.low)) => x;
+                let first := λ (_: T.lows().contains(a.low), x: T.lows().contains(a.low)) => x;
                 by ground(widens_lows(e, T, U, k).fst, widens_same(e, T, U, Slot::operand, k, Refl()), marked, List::contains, Option::any, Option::all, Option::isNone, Option::isSome, List::any, List::all, then = zip(_, _, _, _, _, _, zip(_, _, _, _, _, _, zip(_, _, _, _, _, _, zip(_, _, _, _, _, _, zip(_, _, _, _, _, _, zip(_, _, _, _, _, _, zip(_, _, _, _, _, _, zip(_, _, _, _, _, _, first, by ground(marked, List::contains, Option::any, Option::all, Option::isNone, Option::isSome, List::any, List::all)), by ground(h(Slot::memory), marked, List::contains, Option::any, Option::all, Option::isNone, Option::isSome, List::any, List::all)), by ground(back.fst, marked, List::contains, Option::any, Option::all, Option::isNone, Option::isSome, List::any, List::all)), by ground(h(Slot::vsib), marked, List::contains, Option::any, Option::all, Option::isNone, Option::isSome, List::any, List::all)), by ground(h(Slot::static), marked, List::contains, Option::any, Option::all, Option::isNone, Option::isSome, List::any, List::all)), by ground(back.snd, marked, List::contains, Option::any, Option::all, Option::isNone, Option::isSome, List::any, List::all)), λ _ => steady_more(T, U, a.needs, by ground(h(Slot::split), marked, List::contains, Option::any, Option::all, Option::isNone, Option::isSome, List::any, List::all), by ground(h(Slot::fails), marked, List::contains, Option::any, Option::all, Option::isNone, Option::isSome, List::any, List::all))), by ground(marked, List::contains, Option::any, Option::all, Option::isNone, Option::isSome, List::any, List::all)))
             }
         }
@@ -908,7 +906,7 @@ namespace Only {
     ): ((never || nevers) || (p && (c || (old || olds)) && (ok && oks) && q)) = true {
         match nevers {
             true =>
-                Path::carry(λ(b: Bool) => (b || (p && (c || (old || olds)) && (ok && oks) && q)) = true, Path::back(Basics::or_true(never)), Refl()),
+                Path::carry(λ (b: Bool) => (b || (p && (c || (old || olds)) && (ok && oks) && q)) = true, Path::back(Basics::or_true(never)), Refl()),
             false => by ground(x, k),
         }
     }
@@ -920,7 +918,7 @@ namespace Only {
     ): Only(T, Field::needing(n).merge(a)) {
         let after: Only(T, a with { needs = [n, ..a.needs] }) := Only(
             formed = x.formed,
-            within = Path::along(λ(o: Operands) => o with { needs = [n, ..a.needs] }, x.within),
+            within = Path::along(λ (o: Operands) => o with { needs = [n, ..a.needs] }, x.within),
             marked = need_marks(_, _, _, _, _, _, _, _, _, x.marked, k),
         );
         Path::carry(Only(T), Path::back(Slots::need_merge(n, a)), after)

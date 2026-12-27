@@ -155,7 +155,7 @@ namespace Gprs {
     }
 
     theorem first(r: Gpr, rest: List<Gpr>): among([r, ..rest], r.position()) {
-        eq_subst_r(λ(b: Bool) => (if b { true } else { among(rest, r.position()) }) = true, self_nat(r.position()).symm, Refl())
+        eq_subst_r(λ (b: Bool) => (if b { true } else { among(rest, r.position()) }) = true, self_nat(r.position()).symm, Refl())
     }
 
     theorem later(first, r: Gpr, rest: List<Gpr>, h: among(rest, r.position())): among([first, ..rest], r.position()) {
@@ -205,7 +205,7 @@ namespace Vecs {
     }
 
     theorem first(n: ℕ, rest: List<ℕ>): among([n, ..rest], n) {
-        map_eq(λ(b: Bool) => if b { true } else { among(rest, n) }, _, _, self_nat(n))
+        map_eq(λ (b: Bool) => if b { true } else { among(rest, n) }, _, _, self_nat(n))
     }
 
     theorem among_left(xs, ys: List<ℕ>, k: ℕ, h: among(xs ++ ys, k) = false): among(xs, k) = false {
@@ -638,7 +638,7 @@ namespace Keeps {
     ): Keeps(t, Act::writeReg(r, x)) {
         match r generalizing (x, h) {
             low(sz', g) => {
-                let value := λ(old: Bits(64)) => Act::merged(sz', old, x);
+                let value := λ (old: Bits(64)) => Act::merged(sz', old, x);
                 bind(Act::gpr(g), λ old => Act::setGpr(g, value(old)), gpr(g), λ old => setGpr(g, value(old), h))
             },
             high(h') =>
@@ -719,7 +719,7 @@ namespace Keeps {
         { t: Touched }, sz: Size, g: Gpr, x: Bits(sz.bits()),
         h: t.Writes(g),
     ): Keeps(t, Act::writeGpr(sz, g, x)) {
-        let value := λ(old: Bits(64)) => Act::merged(sz, old, x);
+        let value := λ (old: Bits(64)) => Act::merged(sz, old, x);
         bind(Act::gpr(g), λ old => Act::setGpr(g, value(old)), gpr(g), λ old => setGpr(g, value(old), h))
     }
 
@@ -785,7 +785,7 @@ namespace Keeps {
                     let new := Ymm::written(e, l, v.vec.get(x), y);
                     have there: Vecs::among(t.vecs, x.number()) :=
                         map_eq(Vecs::among(t.vecs), _, _, Xmm::number_of(r, x, at)).trans(h);
-                    Held(gpr = λ _ _ => Refl(), flags = λ _ => Refl(), rip = Refl(), mem = λ _ => Refl(), vec = λ k other => Vecs::get_set(v.vec, x, new, k).trans(map_eq(λ(b: Bool) => if b { new } else { v.vec.get(k) }, _, _, Vecs::apart_from(t.vecs, x.number(), k.number(), there, other))), kept = Refl())
+                    Held(gpr = λ _ _ => Refl(), flags = λ _ => Refl(), rip = Refl(), mem = λ _ => Refl(), vec = λ k other => Vecs::get_set(v.vec, x, new, k).trans(map_eq(λ (b: Bool) => if b { new } else { v.vec.get(k) }, _, _, Vecs::apart_from(t.vecs, x.number(), k.number(), there, other))), kept = Refl())
                 },
                 None => λ _ => Held::same(t, v),
             };
@@ -805,7 +805,7 @@ namespace Keeps {
             [] => pure(()),
             [r, ..rest] => {
                 let w := Span::vec(Length::v128);
-                let set := λ(x: Bits(128)) => Act::setVec(Encoding::vex, Length::v128, r, x);
+                let set := λ (x: Bits(128)) => Act::setVec(Encoding::vex, Length::v128, r, x);
                 bind(Act::part(w, r), λ x => set(x).bind(λ _ => Act::clearUpper(rest)), part(w, r), λ x => bind(set(x), λ _ => Act::clearUpper(rest), setVec(Encoding::vex, Length::v128, r, x, h.fst), λ _ => clearUpper(rest, h.snd)))
             },
         }
@@ -831,7 +831,7 @@ namespace Keeps {
     }
 
     theorem multiple({ t: Touched }, n: ℕ, a: Address): Keeps(t, Act::multiple(n, a)) {
-        let last := λ(la: Linear) => Act::need(Need::holds(beq(la.toNat() % n, 0)));
+        let last := λ (la: Linear) => Act::need(Need::holds(beq(la.toNat() % n, 0)));
         bind(Act::address(a), last, address(a), λ la => need(Need::holds(beq(la.toNat() % n, 0))))
     }
 
@@ -847,7 +847,7 @@ namespace Keeps {
             reg(r) => part(w, r),
             mem(a) => {
                 let b := beq(s.encoding, Encoding::legacy) && beq(w.bits(), 128);
-                let last := λ(_: Unit) => Act::address(a).bind(Act::loadSpan(w));
+                let last := λ (_: Unit) => Act::address(a).bind(Act::loadSpan(w));
                 unmasked(s.masking, bv(0, w.bits()), Act::sseAligned(b, a).bind(last), bind(Act::sseAligned(b, a), last, sseAligned(b, a), λ _ => bind(Act::address(a), Act::loadSpan(w), address(a), loadSpan(w))))
             },
             broadcast(_) => never(bv(0, w.bits())),
@@ -896,7 +896,7 @@ namespace Keeps {
     }
 
     theorem float({ t: Touched }, a: FloatAsk, x: Words(a.widths)): Keeps(t, Act::float(a, x)) {
-        let last := λ(y: Bits(a.from.bits()), c: Mxcsr) => Act::pure(a.value(c, y, x));
+        let last := λ (y: Bits(a.from.bits()), c: Mxcsr) => Act::pure(a.value(c, y, x));
         bind(Act::readFloat(a.from), λ y => Act::settings.bind(last(y)), readFloat(a.from), λ y => bind(Act::settings, last(y), settings, λ c => pure(a.value(c, y, x))))
     }
 
@@ -905,7 +905,7 @@ namespace Keeps {
     ): Keeps(t, Act::order(p, e, left, right)) {
         let lane := p.precision().lane();
         let from := Act::readScalar(Shape::whole(e, Length::v128, lane), right.source());
-        let last := λ(c: Mxcsr, x, y: Bits(lane.bits())) => Act::pure(FloatOrder::seen(p, c, x, y));
+        let last := λ (c: Mxcsr, x, y: Bits(lane.bits())) => Act::pure(FloatOrder::seen(p, c, x, y));
         bind(Act::settings, λ c => Act::part(Span::low(lane), left).bind(λ x => from.bind(last(c, x))), settings, λ c => bind(Act::part(Span::low(lane), left), λ x => from.bind(last(c, x)), part(Span::low(lane), left), λ x => bind(from, last(c, x), readScalar(Shape::whole(e, Length::v128, lane), right.source()), λ y => pure(FloatOrder::seen(p, c, x, y)))))
     }
 
@@ -993,16 +993,16 @@ namespace Keeps {
             bitTest => setFlags(Act::bitTested(u.flags, x), Refl()),
             bitChange(op, sz, a) => {
                 let at: RegMem(sz) := RegMem::mem(BitString::word(sz, x, a));
-                let f := λ(w: Bits(sz.bits())) => BtOp::apply(w, BitString::place(sz, x), op);
+                let f := λ (w: Bits(sz.bits())) => BtOp::apply(w, BitString::place(sz, x), op);
                 let last :=
-                    λ(w: Bits(sz.bits())) => Act::setFlags(Act::bitTested(u.flags, w.bit(BitString::place(sz, x))));
+                    λ (w: Bits(sz.bits())) => Act::setFlags(Act::bitTested(u.flags, w.bit(BitString::place(sz, x))));
                 bind(Act::update(at, f), last, update(at, f, Refl()), λ w => setFlags(Act::bitTested(u.flags, w.bit(BitString::place(sz, x))), Refl()))
             },
             shiftIn(direction, size, d, _, e) => {
                 let sz := size.size();
-                let f := λ(a: Bits(sz.bits())) => Direction::shiftIn(a, x.snd, x.fst, direction);
+                let f := λ (a: Bits(sz.bits())) => Direction::shiftIn(a, x.snd, x.fst, direction);
                 let last :=
-                    λ(a: Bits(sz.bits()), none: Bool) => if none { Act::pure(()) } else { Act::effect(u.flags, Shift::shiftFlags(Direction::pick(ChipResult::shld, ChipResult::shrd, direction), a, f(a), x.fst, Direction::lastOut(a, x.fst, direction), false, true), e) };
+                    λ (a: Bits(sz.bits()), none: Bool) => if none { Act::pure(()) } else { Act::effect(u.flags, Shift::shiftFlags(Direction::pick(ChipResult::shld, ChipResult::shrd, direction), a, f(a), x.fst, Direction::lastOut(a, x.fst, direction), false, true), e) };
                 let t := Touched::dest(d, true);
                 have ends: (a: Bits(sz.bits()), none: Bool) → Keeps(t, last(a, none)) := λ a none => match none {
                     true => pure(()),
@@ -1054,7 +1054,7 @@ namespace Keeps {
                 inPlace(dst) => {
                     let sz := size.size();
                     let last :=
-                        λ(f: Flags, old, new: Bits(sz.bits())) => Act::writeGpr(sz, dst, if Cond::holds(f, cond) { new } else { old });
+                        λ (f: Flags, old, new: Bits(sz.bits())) => Act::writeGpr(sz, dst, if Cond::holds(f, cond) { new } else { old });
                     bind(Act::flags, λ f => Act::readGpr(sz, dst).bind(λ old => Act::readRegMem(src).bind(last(f, old))), flags, λ f => bind(Act::readGpr(sz, dst), λ old => Act::readRegMem(src).bind(last(f, old)), readGpr(sz, dst), λ old => bind(Act::readRegMem(src), last(f, old), readRegMem(src), λ new => writeGpr(sz, dst, if Cond::holds(f, cond) { new } else { old }, Gprs::first(dst, [])))))
                 },
                 _ => never(()),
@@ -1092,7 +1092,7 @@ namespace Keeps {
         h': t.Writes(Touched::reg(Arithmetic::upperHalf(sz))),
         k: t.flags,
     ): Keeps(t, Act::arithmetic(u, Arithmetic::mul(sign, sz, src, e))) {
-        let last := λ(a, b: Bits(sz.bits())) => {
+        let last := λ (a, b: Bits(sz.bits())) => {
             let product := sign.product(a, b);
             Act::writeGpr(sz, Gpr::rax, product.slice(0, sz.bits())).bind(λ _ => Act::writeReg(Arithmetic::upperHalf(sz), product.slice(sz.bits(), sz.bits())).bind(λ _ => Act::effect(u.flags, Arithmetic::productFlags(Sign::pick(ChipResult::mul, ChipResult::imul, sign), a, b, sign.overflows(sz.bits(), product)), e)))
         };
@@ -1138,8 +1138,8 @@ namespace Keeps {
         Keeps(Touched::dest(Touched::unlocked(d), true), Act::arithmetic(u, Arithmetic::unary(op, sz, Ndd::inPlace(d), e)))
     {
         let change :=
-            λ(a: Bits(sz.bits())) => FlagChange::exact(λ f => UnaryOp::flags(a, UnaryOp::apply(a, op), f, op));
-        let f := λ(a: Bits(sz.bits())) => UnaryOp::apply(a, op);
+            λ (a: Bits(sz.bits())) => FlagChange::exact(λ f => UnaryOp::flags(a, UnaryOp::apply(a, op), f, op));
+        let f := λ (a: Bits(sz.bits())) => UnaryOp::apply(a, op);
         have rest: (x: RegMem(sz)) → Keeps(Touched::dest(x, true), Act::update(x, f).bind(λ a => Act::effect(u.flags, change(a), e))) :=
             λ x => bind(Act::update(x, f), λ a => Act::effect(u.flags, change(a), e), update(x, f, Touched::dest_reaches(x, true)), λ a => effect(u.flags, change(a), e, Touched::dest_flags(x, true)));
         match d {
@@ -1171,7 +1171,7 @@ namespace Keeps {
             alu(op, sz, d, e) => match d {
                 inPlace(p) => {
                     let last :=
-                        λ(b, a: Bits(sz.bits())) => Act::effect(u.flags, AluOp::flags(a, b, AluOp::apply(a, b, op), op), e);
+                        λ (b, a: Bits(sz.bits())) => Act::effect(u.flags, AluOp::flags(a, b, AluOp::apply(a, b, op), op), e);
                     bind(Act::source(p), λ b => Act::update(Act::target(p), λ a => AluOp::apply(a, b, op)).bind(last(b)), source(p), λ b => bind(Act::update(Act::target(p), λ a => AluOp::apply(a, b, op)), last(b), update(Act::target(p), λ a => AluOp::apply(a, b, op), Touched::dest_reaches(Act::target(p), true)), λ a => effect(u.flags, AluOp::flags(a, b, AluOp::apply(a, b, op), op), e, Touched::dest_flags(Act::target(p), true))))
                 },
                 _ => never(()),
@@ -1179,9 +1179,9 @@ namespace Keeps {
             withCarry(op, sz, d) => match d {
                 inPlace(p) => {
                     let last :=
-                        λ(f: Flags, b, a: Bits(sz.bits())) => Act::setFlags(λ f' => CarryOp::flags(a, b, CarryOp::apply(f.cf, a, b, op), f', op));
+                        λ (f: Flags, b, a: Bits(sz.bits())) => Act::setFlags(λ f' => CarryOp::flags(a, b, CarryOp::apply(f.cf, a, b, op), f', op));
                     let rest :=
-                        λ(f: Flags, b: Bits(sz.bits())) => Act::update(Act::target(p), λ a => CarryOp::apply(f.cf, a, b, op)).bind(last(f, b));
+                        λ (f: Flags, b: Bits(sz.bits())) => Act::update(Act::target(p), λ a => CarryOp::apply(f.cf, a, b, op)).bind(last(f, b));
                     bind(Act::flags, λ f => Act::source(p).bind(rest(f)), flags, λ f => bind(Act::source(p), rest(f), source(p), λ b => bind(Act::update(Act::target(p), λ a => CarryOp::apply(f.cf, a, b, op)), last(f, b), update(Act::target(p), λ a => CarryOp::apply(f.cf, a, b, op), Touched::dest_reaches(Act::target(p), true)), λ a => setFlags(λ f' => CarryOp::flags(a, b, CarryOp::apply(f.cf, a, b, op), f', op), Touched::dest_flags(Act::target(p), true)))))
                 },
                 _ => never(()),
@@ -1195,12 +1195,12 @@ namespace Keeps {
                 _ => never(()),
             },
             cmp(sz, p) => {
-                let last := λ(a, b: Bits(sz.bits())) => Act::setFlags(Scalar::compareFlags(a, b));
+                let last := λ (a, b: Bits(sz.bits())) => Act::setFlags(Scalar::compareFlags(a, b));
                 bind(Act::readRegMem(p.left()), λ a => Act::readRight(p).bind(last(a)), readRegMem(p.left()), λ a => bind(Act::readRight(p), last(a), readRight(p), λ b => setFlags(Scalar::compareFlags(a, b), Refl())))
             },
             test(sz, left, right) => {
                 let last :=
-                    λ(a, b: Bits(sz.bits())) => Act::setFlags(Act::changed(u.flags, Arithmetic::logicFlags(a & b)));
+                    λ (a, b: Bits(sz.bits())) => Act::setFlags(Act::changed(u.flags, Arithmetic::logicFlags(a & b)));
                 bind(Act::readRegMem(left), λ a => Act::readRegImm(right).bind(last(a)), readRegMem(left), λ a => bind(Act::readRegImm(right), last(a), readRegImm(right), λ b => setFlags(Act::changed(u.flags, Arithmetic::logicFlags(a & b)), Refl())))
             },
             mul(sign, sz, src, e) =>
@@ -1208,7 +1208,7 @@ namespace Keeps {
             imul(size, d, src, e) => match d {
                 inPlace(dst) => {
                     let sz := size.size();
-                    let last := λ(a, b: Bits(sz.bits())) => Act::lowProduct(u, sz, dst, a, b, e);
+                    let last := λ (a, b: Bits(sz.bits())) => Act::lowProduct(u, sz, dst, a, b, e);
                     bind(Act::readGpr(sz, dst), λ a => Act::readRegMem(src).bind(last(a)), readGpr(sz, dst), λ a => bind(Act::readRegMem(src), last(a), readRegMem(src), λ b => lowProduct(u, sz, dst, a, b, e, Gprs::first(dst, []), Refl())))
                 },
                 _ => never(()),
@@ -1225,15 +1225,15 @@ namespace Keeps {
         match i {
             shift(op, sz, d, c, e) => match d {
                 inPlace(d) => {
-                    let mask := λ(c': Bits(8)) => c'.field(0, Scalar::countBits(sz));
-                    let last := λ(k: ℕ, a: Bits(sz.bits()), none: Bool) => if none {
+                    let mask := λ (c': Bits(8)) => c'.field(0, Scalar::countBits(sz));
+                    let last := λ (k: ℕ, a: Bits(sz.bits()), none: Bool) => if none {
                         Act::pure(())
                     } else {
                         let x := ShiftOp::apply(a, k, op);
                         Act::effect(u.flags, ShiftOp::flags(a, x, k, ShiftOp::carry(a, x, k, op), c.isDirect(Ndd::inPlace(d)), Act::loose(u, sz.bits(), k, op), op), e)
                     };
                     let rest :=
-                        λ(k: ℕ) => Act::update(d, λ a => ShiftOp::apply(a, k, op)).bind(λ a => last(k, a, beq(k, 0)));
+                        λ (k: ℕ) => Act::update(d, λ a => ShiftOp::apply(a, k, op)).bind(λ a => last(k, a, beq(k, 0)));
                     let t := Touched::dest(d, true);
                     have ends: (k: ℕ, a: Bits(sz.bits()), none: Bool) → Keeps(t, last(k, a, none)) := λ k a none => match none {
                         true => pure(()),
@@ -1248,12 +1248,12 @@ namespace Keeps {
             shiftx(plain, size, dst, src, c) => {
                 let sz := size.size();
                 let value :=
-                    λ(c: Bits(64), x: Bits(sz.bits())) => ShiftOp::apply(x, c.field(0, Scalar::countBits(sz)), plain.op());
+                    λ (c: Bits(64), x: Bits(sz.bits())) => ShiftOp::apply(x, c.field(0, Scalar::countBits(sz)), plain.op());
                 bind(Act::gpr(c), λ c => Act::readRegMem(src).bind(λ x => Act::writeGpr(sz, dst, value(c, x))), gpr(c), λ c => bind(Act::readRegMem(src), λ x => Act::writeGpr(sz, dst, value(c, x)), readRegMem(src), λ x => writeGpr(sz, dst, value(c, x), Gprs::first(dst, []))))
             },
             rorx(size, dst, src, c) => {
                 let sz := size.size();
-                let value := λ(x: Bits(sz.bits())) => ShiftOp::apply(x, c.toNat(), ShiftOp::ror);
+                let value := λ (x: Bits(sz.bits())) => ShiftOp::apply(x, c.toNat(), ShiftOp::ror);
                 bind(Act::readRegMem(src), λ x => Act::writeGpr(sz, dst, value(x)), readRegMem(src), λ x => writeGpr(sz, dst, value(x), Gprs::first(dst, [])))
             },
             _ => described(u, i.recipe()),
@@ -1282,25 +1282,25 @@ namespace Keeps {
         match i {
             scan(start, size, dst, src) => {
                 let sz := size.size();
-                let zero := λ(x: Bits(sz.bits())) => beq(x.toNat(), 0);
-                let flags := λ(x: Bits(sz.bits())) => Act::setFlags(λ f => u.flags with { zf = zero(x), df = f.df });
+                let zero := λ (x: Bits(sz.bits())) => beq(x.toNat(), 0);
+                let flags := λ (x: Bits(sz.bits())) => Act::setFlags(λ f => u.flags with { zf = zero(x), df = f.df });
                 let rest :=
-                    λ(x, old: Bits(sz.bits())) => scanWrite(u, start, sz, dst, x, old, zero(x)).bind(λ _ => flags(x));
+                    λ (x, old: Bits(sz.bits())) => scanWrite(u, start, sz, dst, x, old, zero(x)).bind(λ _ => flags(x));
                 bind(Act::readRegMem(src), λ x => Act::readGpr(sz, dst).bind(rest(x)), readRegMem(src), λ x => bind(Act::readGpr(sz, dst), rest(x), readGpr(sz, dst), λ old => bind(scanWrite(u, start, sz, dst, x, old, zero(x)), λ _ => flags(x), scan_write(u, start, sz, dst, x, old, zero(x), Gprs::first(dst, [])), λ _ => setFlags(λ f => u.flags with { zf = zero(x), df = f.df }, Refl()))))
             },
             countZeros(start, size, dst, src, e) => {
                 let sz := size.size();
-                let value := λ(x: Bits(sz.bits())) => Bits::ofNat(sz.bits(), Half::zeros(x, start));
+                let value := λ (x: Bits(sz.bits())) => Bits::ofNat(sz.bits(), Half::zeros(x, start));
                 let change :=
-                    λ(x: Bits(sz.bits())) => FlagChange::leaving(λ(f: Flags) => f with { cf = beq(x.toNat(), 0), zf = beq(Half::zeros(x, start), 0) }, [Flag::pf, Flag::af, Flag::sf, Flag::of], Half::pick(ChipResult::tzcnt, ChipResult::lzcnt, start), _, [x]);
-                let last := λ(x: Bits(sz.bits())) => Act::effect(u.flags, change(x), e);
+                    λ (x: Bits(sz.bits())) => FlagChange::leaving(λ (f: Flags) => f with { cf = beq(x.toNat(), 0), zf = beq(Half::zeros(x, start), 0) }, [Flag::pf, Flag::af, Flag::sf, Flag::of], Half::pick(ChipResult::tzcnt, ChipResult::lzcnt, start), _, [x]);
+                let last := λ (x: Bits(sz.bits())) => Act::effect(u.flags, change(x), e);
                 bind(Act::readRegMem(src), λ x => Act::writeGpr(sz, dst, value(x)).bind(λ _ => last(x)), readRegMem(src), λ x => bind(Act::writeGpr(sz, dst, value(x)), λ _ => last(x), writeGpr(sz, dst, value(x), Gprs::first(dst, [])), λ _ => effect(u.flags, change(x), e, Refl())))
             },
             popcnt(size, dst, src, e) => {
                 let sz := size.size();
-                let value := λ(x: Bits(sz.bits())) => Bits::ofNat(sz.bits(), x.onePositions().length());
-                let change := λ(x: Bits(sz.bits())) => FlagChange::exact(Flags::only(Flag::zf, beq(x.toNat(), 0)));
-                let last := λ(x: Bits(sz.bits())) => Act::effect(u.flags, change(x), e);
+                let value := λ (x: Bits(sz.bits())) => Bits::ofNat(sz.bits(), x.onePositions().length());
+                let change := λ (x: Bits(sz.bits())) => FlagChange::exact(Flags::only(Flag::zf, beq(x.toNat(), 0)));
+                let last := λ (x: Bits(sz.bits())) => Act::effect(u.flags, change(x), e);
                 bind(Act::readRegMem(src), λ x => Act::writeGpr(sz, dst, value(x)).bind(λ _ => last(x)), readRegMem(src), λ x => bind(Act::writeGpr(sz, dst, value(x)), λ _ => last(x), writeGpr(sz, dst, value(x), Gprs::first(dst, [])), λ _ => effect(u.flags, change(x), e, Refl())))
             },
             setcc(cond, dst) =>
@@ -1313,13 +1313,13 @@ namespace Keeps {
         { t: Touched }, sz: Size, x: Bits(sz.bits()),
         h: t.Writes(Gpr::rsp), k: t.mem,
     ): Keeps(t, Act::push(sz, x)) {
-        let to := λ(sp: Bits(64)) => sp + Bits::ofNat(64, sz.bytes()).neg();
+        let to := λ (sp: Bits(64)) => sp + Bits::ofNat(64, sz.bytes()).neg();
         bind(Act::gpr(Gpr::rsp), λ sp => Act::store(sz, to(sp), x).bind(λ _ => Act::setGpr(Gpr::rsp, to(sp))), gpr(Gpr::rsp), λ sp => bind(Act::store(sz, to(sp), x), λ _ => Act::setGpr(Gpr::rsp, to(sp)), store(sz, to(sp), x, k), λ _ => setGpr(Gpr::rsp, to(sp), h)))
     }
 
     theorem pop({ t: Touched }, sz: Size, h: t.Writes(Gpr::rsp)): Keeps(t, Act::pop(sz)) {
-        let up := λ(sp: Bits(64)) => sp + Bits::ofNat(64, sz.bytes());
-        let rest := λ(sp: Bits(64), x: Bits(sz.bits())) => Act::setGpr(Gpr::rsp, up(sp)).bind(λ _ => Act::pure(x));
+        let up := λ (sp: Bits(64)) => sp + Bits::ofNat(64, sz.bytes());
+        let rest := λ (sp: Bits(64), x: Bits(sz.bits())) => Act::setGpr(Gpr::rsp, up(sp)).bind(λ _ => Act::pure(x));
         bind(Act::gpr(Gpr::rsp), λ sp => Act::load(sz, sp).bind(rest(sp)), gpr(Gpr::rsp), λ sp => bind(Act::load(sz, sp), rest(sp), load(sz, sp), λ x => bind(Act::setGpr(Gpr::rsp, up(sp)), λ _ => Act::pure(x), setGpr(Gpr::rsp, up(sp), h), λ _ => pure(x))))
     }
 
@@ -1385,9 +1385,9 @@ namespace Keeps {
                 b64 => match op {
                     movs(seg, t) => match Act::flat(seg).decide() {
                         Inl(e) =>
-                            eq_subst_r(λ(b: Bool) => Keeps(Touched::string, if b { Act::copyString(sz, t) } else { Act::never(()) }), e.symm, copyString(sz, t)),
+                            eq_subst_r(λ (b: Bool) => Keeps(Touched::string, if b { Act::copyString(sz, t) } else { Act::never(()) }), e.symm, copyString(sz, t)),
                         Inr(e) =>
-                            eq_subst_r(λ(b: Bool) => Keeps(Touched::string, if b { Act::copyString(sz, t) } else { Act::never(()) }), e.symm, never(())),
+                            eq_subst_r(λ (b: Bool) => Keeps(Touched::string, if b { Act::copyString(sz, t) } else { Act::never(()) }), e.symm, never(())),
                     },
                     stos(t) => fillString(sz, t),
                     _ => never(()),

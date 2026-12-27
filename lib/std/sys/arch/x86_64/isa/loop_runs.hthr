@@ -9,7 +9,7 @@ fn RunFinishes<A>(run: A → A → Sort, at: ℕ → A → Sort, from: ℕ, pre,
 }
 
 fn LoopPass<A>(run: A → A → Sort, at: ℕ → A → Sort, head: ℕ, pre, post: A → Sort) → Sort {
-    (s: A) → at(head, s) → pre(s) → LoopGoal(run, s, λ(t: A) => at(head, t) ∧ post(t))
+    (s: A) → at(head, s) → pre(s) → LoopGoal(run, s, λ (t: A) => at(head, t) ∧ post(t))
 }
 
 theorem run_finishes_after<A>(

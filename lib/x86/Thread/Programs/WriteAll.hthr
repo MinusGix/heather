@@ -93,7 +93,7 @@ namespace WriteAll {
     theorem owes_all(init: InitialFds, answers: About → List<Linux::Reply>):
         Owes(answers, World::start_with(init, About::apart, answers), answers(About::output), text)
     {
-        eq_subst_r(λ(left: List<Linux::Request>) => World::Owes(plan, answers, World::start_with(init, About::apart, answers), World::to_output(left)), SendAll::asks(bv(1, 64), answers(About::output), text, []), World::Owes::begins_with(init, plan, answers))
+        eq_subst_r(λ (left: List<Linux::Request>) => World::Owes(plan, answers, World::start_with(init, About::apart, answers), World::to_output(left)), SendAll::asks(bv(1, 64), answers(About::output), text, []), World::Owes::begins_with(init, plan, answers))
     }
 
     // `r` is left to be written, and there is some. `start` and `size` say where it is.
@@ -131,8 +131,8 @@ namespace WriteAll {
         there: Linux::Text(own, v.mem, base + bv(57, 64), text),
     ): Eventually(own.using(features), Asking(own, base, text), v) {
         have starts: ((base + bv(5, 64)) + bv(7, 64)) + bv(45, 64) = base + bv(57, 64) :=
-            map_eq(λ(a: Linear) => a + bv(45, 64), _, _, Linear::plus_plus(base, 5, 7)).trans(Linear::plus_plus(base, 12, 45));
-        Program::run(own := own.using(features), base := base, lines := code, p, [22], Asking(own, base, text), 0, v, at.trans(Linear::plus_zero(base).symm), λ us => Asking(rip = Refl(), rax = Refl(), left = Left(output = Refl(), sized = Refl(), there = eq_subst_l(λ(a: Linear) => Linux::Text(own, v.mem, a, text), starts, there), some = λ none => impossible_ft(map_eq(λ(t: List<Byte>) => t.isEmpty(), _, _, none)), small = by ground)))
+            map_eq(λ (a: Linear) => a + bv(45, 64), _, _, Linear::plus_plus(base, 5, 7)).trans(Linear::plus_plus(base, 12, 45));
+        Program::run(own := own.using(features), base := base, lines := code, p, [22], Asking(own, base, text), 0, v, at.trans(Linear::plus_zero(base).symm), λ us => Asking(rip = Refl(), rax = Refl(), left = Left(output = Refl(), sized = Refl(), there = eq_subst_l(λ (a: Linear) => Linux::Text(own, v.mem, a, text), starts, there), some = λ none => impossible_ft(map_eq(λ (t: List<Byte>) => t.isEmpty(), _, _, none)), small = by ground)))
     }
 
     record Ending(base: Linear, w: View) {
@@ -152,7 +152,7 @@ namespace WriteAll {
     theorem not_zero(x: Bits(64), h: beq(x & x, bv(0, 64)) = false): 0 < x.toNat() {
         have real: ¬(x.toNat() = 0) := λ zero => {
             have zero: x = bv(0, 64) := BitVec::toNat_inj(x, bv(0, 64), zero);
-            impossible_tf(map_eq(λ(x: Bits(64)) => beq(x & x, bv(0, 64)), _, _, zero).symm.trans(h))
+            impossible_tf(map_eq(λ (x: Bits(64)) => beq(x & x, bv(0, 64)), _, _, zero).symm.trans(h))
         };
         by omega
     }
@@ -176,38 +176,38 @@ namespace WriteAll {
         Program::run(own := own.using(features), base := base, lines := code, p, [17, 55], After, 24, v, rip, λ us => (
             λ signal => {
                 have same: SendAll::left(x, r) = r :=
-                    map_eq(λ(x: Bits(64)) => SendAll::left(x, r), _, _, Compare::equal(x, Asm::back(4), signal));
-                Next::again(Refl(), eq_subst_l(λ(r: List<Byte>) => Left(own, r, v.gpr.rdi, v.gpr.rsi, size, v.mem), same, b))
+                    map_eq(λ (x: Bits(64)) => SendAll::left(x, r), _, _, Compare::equal(x, Asm::back(4), signal));
+                Next::again(Refl(), eq_subst_l(λ (r: List<Byte>) => Left(own, r, v.gpr.rdi, v.gpr.rsi, size, v.mem), same, b))
             },
             λ real => {
                 have real: ¬(x = bv(4, 64).neg()) := Compare::unequal(x, Asm::back(4), real);
                 (
                     λ zero => {
-                        have zero: n = 0 := map_eq(λ(x: Bits(64)) => x.toNat(), _, _, is_zero(x, zero));
+                        have zero: n = 0 := map_eq(λ (x: Bits(64)) => x.toNat(), _, _, is_zero(x, zero));
                         Next::ends(Ending(rip = Refl(), rax = Refl(), rdi = Bits::cleared(_)), SendAll::gives_up(x, r, real, Inl(zero)))
                     },
                     λ some => (
                         λ all => {
                             have all: (! blt(n, size.toNat())) = true :=
-                                map_eq(λ(b: Bool) => ! b, _, _, Compare::below64(x, size).symm).trans(all);
+                                map_eq(λ (b: Bool) => ! b, _, _, Compare::below64(x, size).symm).trans(all);
                             have all: r.len() <= n := all_of_it(n, size.toNat(), r.len(), all, b.sized);
                             Next::ends(Ending(rip = Refl(), rax = Refl(), rdi = Bits::cleared(_)), SendAll::gives_up(x, r, real, Inr(all)))
                         },
                         λ part => {
                             have some: 0 < n := not_zero(x, some);
                             have part: (! blt(n, size.toNat())) = false :=
-                                map_eq(λ(b: Bool) => ! b, _, _, Compare::below64(x, size).symm).trans(part);
+                                map_eq(λ (b: Bool) => ! b, _, _, Compare::below64(x, size).symm).trans(part);
                             have part: n < r.len() := only_a_part(n, size.toNat(), r.len(), part, b.sized);
                             have small: r.len() < 140737488355329 := b.small;
                             have less := SendAll::len_left(r, n, by omega);
                             have word: bv(n, 64) = x := BitVec::ofNat_toNat(x);
                             have some': ¬(r.drop(n) = []) := λ none => {
-                                have none: r.drop(n).len() = 0 := map_eq(λ(t: List<Byte>) => t.len(), _, _, none);
+                                have none: r.drop(n).len() = 0 := map_eq(λ (t: List<Byte>) => t.len(), _, _, none);
                                 by omega
                             };
                             have rest: Left(own, r.drop(n), v.gpr.rdi, v.gpr.rsi + x, size - x, v.mem) :=
-                                Left(output = b.output, sized = SendAll::count_left(size, x, r, b.sized, by omega), there = eq_subst_r(λ(x: Bits(64)) => Linux::Text(own, v.mem, v.gpr.rsi + x, r.drop(n)), word, SendAll::rest_there(r, v.gpr.rsi, n, b.there)), some = some', small = by omega);
-                            Next::again(Refl(), eq_subst_l(λ(r: List<Byte>) => Left(own, r, v.gpr.rdi, v.gpr.rsi + x, size - x, v.mem), SendAll::took(x, r, some, part, b.small), rest))
+                                Left(output = b.output, sized = SendAll::count_left(size, x, r, b.sized, by omega), there = eq_subst_r(λ (x: Bits(64)) => Linux::Text(own, v.mem, v.gpr.rsi + x, r.drop(n)), word, SendAll::rest_there(r, v.gpr.rsi, n, b.there)), some = some', small = by omega);
+                            Next::again(Refl(), eq_subst_l(λ (r: List<Byte>) => Left(own, r, v.gpr.rdi, v.gpr.rsi + x, size - x, v.mem), SendAll::took(x, r, some, part, b.small), rest))
                         },
                     ),
                 )
@@ -225,9 +225,9 @@ namespace WriteAll {
         let mine := own.using(features);
         match at {
             Inl(at) =>
-                eq_subst_l(λ(a: Linear) => mine.Holds(a, SysCall::bytes), at, Code::placed_from(mine, base, code, 22, p.placed).fst),
+                eq_subst_l(λ (a: Linear) => mine.Holds(a, SysCall::bytes), at, Code::placed_from(mine, base, code, 22, p.placed).fst),
             Inr(at) =>
-                eq_subst_l(λ(a: Linear) => mine.Holds(a, SysCall::bytes), at, Code::placed_from(mine, base, code, 55, p.placed).fst),
+                eq_subst_l(λ (a: Linear) => mine.Holds(a, SysCall::bytes), at, Code::placed_from(mine, base, code, 55, p.placed).fst),
         }
     }
 
@@ -261,7 +261,7 @@ namespace WriteAll {
         owes: Owes(answers, o, left, []),
     ): World::Within(plan, answers, o.ask(About::process, Linux::Request::exit(bv(0, 64))).all_asked()) {
         have owes: World::Owes(plan, answers, o, World::to_output([])) :=
-            eq_subst_r(λ(left: List<Linux::Request>) => World::Owes(plan, answers, o, World::to_output(left)), SendAll::no_calls(bv(1, 64), left), owes);
+            eq_subst_r(λ (left: List<Linux::Request>) => World::Owes(plan, answers, o, World::to_output(left)), SendAll::no_calls(bv(1, 64), left), owes);
         owes.ends(_, World::last_to_output)
     }
 
@@ -280,7 +280,7 @@ namespace WriteAll {
         have writing: (r: List<Byte>, w: View) → Asking(own, base, r, w) → Linux::Writing(own.using(features), w, bv(1, 64), r) :=
             λ r w a => Linux::Writing(here = call_at(p, w, Inl(a.rip)), number = a.rax, file = a.left.output, size = a.left.sized.trans(SendAll::len_is(r)), text = a.left.there);
         have about: (o: World) → (o.numbers = Numbers::start_with(init, About::apart)) → (r: List<Byte>) → (o.numbers.about(Linux::Request::write(bv(1, 64), r)) = About::output) :=
-            λ o same r => map_eq(λ(n: Numbers) => n.about(Linux::Request::write(bv(1, 64), r)), _, _, same).trans(Numbers::Same_slot::from_start(init, About::apart).about(Linux::Request::write(bv(1, 64), r)));
+            λ o same r => map_eq(λ (n: Numbers) => n.about(Linux::Request::write(bv(1, 64), r)), _, _, same).trans(Numbers::Same_slot::from_start(init, About::apart).about(Linux::Request::write(bv(1, 64), r)));
         match left generalizing (o, numbers, is, r, owes, w, a) {
             [] =>
                 Proceeds::writes(writing(r, w, a), about(o, numbers, r), λ _ => writes_next(answers, o, r, owes, a.left.some), λ _ _ some _ => false_elim(nil_cons(Eq::trans(is, some)))),
@@ -291,14 +291,14 @@ namespace WriteAll {
                 let r' := SendAll::left(x.word, r);
                 have same: answer = x := cons_inj(_, _, _, _, is.symm.trans(got)).fst;
                 have owes: Owes(answers, after, left, r') :=
-                    goes_on(answers, o, x, left, r, eq_subst_r(λ(x: Linux::Reply) => Owes(answers, o, [x, ..left], r), same, owes), a.left.some);
+                    goes_on(answers, o, x, left, r, eq_subst_r(λ (x: Linux::Reply) => Owes(answers, o, [x, ..left], r), same, owes), a.left.some);
                 have rip: w'.rip = base + bv(24, 64) :=
-                    map_eq(λ(a: Linear) => a + bv(2, 64), _, _, a.rip).trans(Linear::plus_plus(base, 22, 2));
+                    map_eq(λ (a: Linear) => a + bv(2, 64), _, _, a.rip).trans(Linear::plus_plus(base, 22, 2));
                 Proceeds::runs(after, w', Next(own, base, r'), on(p, r, w', rip, a.left), λ w next => match next {
                     again(at, l) =>
                         Proceeds::runs(after, w, Asking(own, base, r'), to_ask(p, r', w, at, l), later(after, numbers, World::takes_one(o.thing(About::output), write, answer, left, is), r', owes)),
                     ends(e, none) =>
-                        Proceeds::exits(Linux::Exiting(here = call_at(p, w, Inr(e.rip)), number = e.rax, status = e.rdi), λ _ => exits_next(answers, after, left, eq_subst_r(λ(r: List<Byte>) => Owes(answers, after, left, r), none, owes))),
+                        Proceeds::exits(Linux::Exiting(here = call_at(p, w, Inr(e.rip)), number = e.rax, status = e.rdi), λ _ => exits_next(answers, after, left, eq_subst_r(λ (r: List<Byte>) => Owes(answers, after, left, r), none, owes))),
                 })
             }),
         }

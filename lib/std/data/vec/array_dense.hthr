@@ -31,7 +31,7 @@ theorem swap_step<A>(xs, ys: List<A>, x: A): interleave([x, ..xs], ys) = [x, ..i
         [] => Refl(),
         [y, ..r] with (ih) => match xs {
             [] => Refl(),
-            [a, ..t] => cong(λ(l: List<A>) => [x, y, ..l], interleave([a, ..t], r), [a, ..interleave(r, t)], ih(t, a)),
+            [a, ..t] => cong(λ (l: List<A>) => [x, y, ..l], interleave([a, ..t], r), [a, ..interleave(r, t)], ih(t, a)),
         },
     }
 }
@@ -40,7 +40,7 @@ theorem join_halves<A>(xs: List<A>): interleave(halves(xs).fst, halves(xs).snd) 
     match xs {
         [] => Refl(),
         [x, ..t] with (ih) =>
-            swap_step(halves(t).snd, halves(t).fst, x).trans(cong(λ(l: List<A>) => [x, ..l], interleave(halves(t).fst, halves(t).snd), t, ih)),
+            swap_step(halves(t).snd, halves(t).fst, x).trans(cong(λ (l: List<A>) => [x, ..l], interleave(halves(t).fst, halves(t).snd), t, ih)),
     }
 }
 
@@ -79,7 +79,7 @@ theorem even_step<A>(
 
 theorem alternating<A>(xs: List<A>): Alternating(xs) {
     match xs {
-        [] => (λ(i: ℕ) => Refl(), λ(i: ℕ) => Refl()),
+        [] => (λ (i: ℕ) => Refl(), λ (i: ℕ) => Refl()),
         [x, ..t] with (ih) => (even_step(x, t, ih.snd), ih.fst),
     }
 }
@@ -113,7 +113,7 @@ fn data_bits(n: ℕ) → ℕ × ℕ {
 theorem even_bits(i: ℕ): data_bits(twice(i)) = (0, i) {
     match i {
         0 => Refl(),
-        k + 1 with (ih) => cong(λ(p: ℕ × ℕ) => advance(advance(p)), data_bits(twice(k)), (0, k), ih),
+        k + 1 with (ih) => cong(λ (p: ℕ × ℕ) => advance(advance(p)), data_bits(twice(k)), (0, k), ih),
     }
 }
 
@@ -122,7 +122,7 @@ theorem odd_bits(i: ℕ): data_bits(Succ(twice(i))) = (1, i) { cong(advance, dat
 theorem array_bits(i: ℕ):
     (data_bits(twice(i)).fst = 0) × (data_bits(Succ(twice(i))).fst = 1) × (data_bits(Succ(twice(i))).snd = i)
 {
-    (cong(λ(p: ℕ × ℕ) => p.fst, data_bits(twice(i)), (0, i), even_bits(i)), (cong(λ(p: ℕ × ℕ) => p.fst, data_bits(Succ(twice(i))), (1, i), odd_bits(i)), cong(λ(p: ℕ × ℕ) => p.snd, data_bits(Succ(twice(i))), (1, i), odd_bits(i))))
+    (cong(λ (p: ℕ × ℕ) => p.fst, data_bits(twice(i)), (0, i), even_bits(i)), (cong(λ (p: ℕ × ℕ) => p.fst, data_bits(Succ(twice(i))), (1, i), odd_bits(i)), cong(λ (p: ℕ × ℕ) => p.snd, data_bits(Succ(twice(i))), (1, i), odd_bits(i))))
 }
 
 inductive DataNatMap<A> {
@@ -183,9 +183,9 @@ theorem nonempty_exact<A>(
     xs: List<A>,
 ): Exact(MNode(Some(x), l, r), xs) → dense(MNode(Some(x), l, r)) = xs {
     match xs {
-        [] => λ(h: Exact(MNode(Some(x), l, r), [])) => false_elim(lookup_none_ne_some(x, h(0))),
+        [] => λ (h: Exact(MNode(Some(x), l, r), [])) => false_elim(lookup_none_ne_some(x, h(0))),
         [y, ..t] =>
-            λ(h: Exact(MNode(Some(x), l, r), [y, ..t])) => binary(λ(a: A, v: List<A>) => [a, ..v], x, y, interleave(dense(l), dense(r)), t, lookup_some_injective(x, y, h(0)), binary(interleave<A>, dense(l), array_alternate(t), dense(r), array_alternate(tail(t)), il(array_alternate(t), left_exact(x, y, l, r, t, h)), ir(array_alternate(tail(t)), right_exact(x, y, l, r, t, h))).trans(array_interleave(t))),
+            λ (h: Exact(MNode(Some(x), l, r), [y, ..t])) => binary(λ (a: A, v: List<A>) => [a, ..v], x, y, interleave(dense(l), dense(r)), t, lookup_some_injective(x, y, h(0)), binary(interleave<A>, dense(l), array_alternate(t), dense(r), array_alternate(tail(t)), il(array_alternate(t), left_exact(x, y, l, r, t, h)), ir(array_alternate(tail(t)), right_exact(x, y, l, r, t, h))).trans(array_interleave(t))),
     }
 }
 
@@ -195,8 +195,8 @@ theorem missing_root<A>(
     xs: List<A>,
 ): Exact(m, xs) → dense(m) = xs {
     match xs {
-        [] => λ(h: Exact(m, [])) => empty,
-        [y, ..t] => λ(h: Exact(m, [y, ..t])) => false_elim(lookup_none_ne_some(y, Eq::trans(absent, h(0)))),
+        [] => λ (h: Exact(m, [])) => empty,
+        [y, ..t] => λ (h: Exact(m, [y, ..t])) => false_elim(lookup_none_ne_some(y, Eq::trans(absent, h(0)))),
     }
 }
 

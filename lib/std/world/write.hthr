@@ -476,11 +476,11 @@ namespace Buffered {
         let answer := after.write(texts.snd);
         Holds(was, (sent ++ texts.fst) ++ texts.snd, after) ∧ answer.err() = after.trouble
     } {
-        let Goes := λ(texts: Text × Text) => ∀ inner: W, ∀ sent: Text, Given(was, sent, inner, Ok(())) → {
+        let Goes := λ (texts: Text × Text) => ∀ inner: W, ∀ sent: Text, Given(was, sent, inner, Ok(())) → {
             let (answer, after) := write(Buffered { inner: inner, waiting: texts.fst, trouble: None }, texts.snd);
             Holds(was, (sent ++ texts.fst) ++ texts.snd, after) ∧ answer.err() = after.trouble
         };
-        let size := λ(texts: Text × Text) => texts.fst.len() + texts.snd.len();
+        let size := λ (texts: Text × Text) => texts.fst.len() + texts.snd.len();
         measure_induction(
             size,
             Goes,
@@ -592,8 +592,8 @@ namespace Buffered {
         ∀ inner: W, write(Buffered { inner: inner, waiting: texts.fst, trouble: None }, texts.snd ++ t) = write(write(Buffered { inner: inner, waiting: texts.fst, trouble: None }, texts.snd).snd, t)
     {
         let Same :=
-            λ(texts: Text × Text) => ∀ inner: W, write(Buffered { inner: inner, waiting: texts.fst, trouble: None }, texts.snd ++ t) = write(write(Buffered { inner: inner, waiting: texts.fst, trouble: None }, texts.snd).snd, t);
-        let size := λ(texts: Text × Text) => texts.fst.len() + texts.snd.len();
+            λ (texts: Text × Text) => ∀ inner: W, write(Buffered { inner: inner, waiting: texts.fst, trouble: None }, texts.snd ++ t) = write(write(Buffered { inner: inner, waiting: texts.fst, trouble: None }, texts.snd).snd, t);
+        let size := λ (texts: Text × Text) => texts.fst.len() + texts.snd.len();
         measure_induction(
             size,
             Same,

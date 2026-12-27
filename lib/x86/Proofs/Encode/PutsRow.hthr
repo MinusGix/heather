@@ -107,7 +107,7 @@ namespace Twin {
         Twin(
             only = Path::carry(Only(U), Path::back(relaxed), Only::both(Puts::noRounding.only, h.only, Refl())),
             finds = Path::carry(Finds(U, DecodeM::hasEmbeddedRounding.bind(reader), λ _ => Unit), Path::back(relaxed),
-                Finds::bind(T = [], reader, λ x => x = false, λ _ => Unit, Puts::noRounding.finds, λ b e => Path::carry(λ(b: Bool) => Finds(U, reader(b), λ _ => Unit, Reads::relax(o)), Path::back(e), h.finds), Puts::noRounding.only, h.only, Refl())),
+                Finds::bind(T = [], reader, λ x => x = false, λ _ => Unit, Puts::noRounding.finds, λ b e => Path::carry(λ (b: Bool) => Finds(U, reader(b), λ _ => Unit, Reads::relax(o)), Path::back(e), h.finds), Puts::noRounding.only, h.only, Refl())),
         )
     }
 }
@@ -161,7 +161,7 @@ namespace Puts {
         let lt: m.toNat() < 256 := Native::toNat_lt(m);
         let number: m.toNat() = 192 := by ground(top, low, mid, lt);
         let same: m = bv(0xC0, 8) := Native::word_ext(_, _, number);
-        Path::carry(λ(x: Byte) => beq(x, bv(0xC0, 8)), Path::back(same), Refl())
+        Path::carry(λ (x: Byte) => beq(x, bv(0xC0, 8)), Path::back(same), Refl())
     }
 
     theorem Row_hreset_twice(x: Phase): PutsRule::afterModrm(x) = PutsRule::afterModrm(PutsRule::afterModrm(x)) {
@@ -184,15 +184,15 @@ namespace Puts {
             Puts::bind(λ _ => m, Puts::bind(λ _ => DecodeM::skipOperand, reg, Puts::skipOperand_register, Refl()), h, k);
         Path::carry(Puts<_>(Slots::seq([Slots::Slot::reg, ..Slots::inRmSlots], U), _, a), Slots::merge_assoc(Field::inReg(RegField::plain(0)), Field::anyRegister, o), PutsRow::like(both, λ f c p q b x r => {
             let e: f.operands.rm = Some(RmField::reg(RegField::plain(0))) :=
-                Path::along(λ(o: Operands) => o.rm, x.same);
+                Path::along(λ (o: Operands) => o.rm, x.same);
             let reg: f.reg() = RegField::plain(0) :=
-                PutsOperand::form_reg(f, _, Path::along(λ(o: Operands) => o.reg, x.same));
+                PutsOperand::form_reg(f, _, Path::along(λ (o: Operands) => o.reg, x.same));
             let zero := PutsRow::zero_rm(c, e);
-            let digit: c.m.field(3, 3) = 0 := Path::then(c.digit, Path::along(λ(r: RegField) => r.number() % 8, reg));
+            let digit: c.m.field(3, 3) = 0 := Path::then(c.digit, Path::along(λ (r: RegField) => r.number() % 8, reg));
             let twice: p.sawModrm() = p.sawModrm().sawModrm() :=
-                Path::along(λ(x: Phase) => p with { phase = x }, Row_hreset_twice(p.phase));
+                Path::along(λ (x: Phase) => p with { phase = x }, Row_hreset_twice(p.phase));
             Reads::bind(_, Reads::modrm(x.modrm(Refl())), Reads::bind(_, PutsOperand::reads_unless(_, Row_hreset_byte(c.m, zero.fst, zero.snd, digit)),
-                Reads::bind(_, PutsRow::skips(c, e, _), Path::carry(λ(t: Pos) => Reads<_>(f, c, m, t, b, q), twice, PutsRow::skipped(c, e, p = p, q = q, m, a = b, r)))))
+                Reads::bind(_, PutsRow::skips(c, e, _), Path::carry(λ (t: Pos) => Reads<_>(f, c, m, t, b, q), twice, PutsRow::skipped(c, e, p = p, q = q, m, a = b, r)))))
         }))
     }
 
@@ -268,9 +268,9 @@ namespace Puts {
         let parts := Row_insertps_parts(src, dst, zeroed);
         let c: Byte := src.append(dst).append(zeroed);
         let same: Instr::simdMove(SimdMove::insertps(x, c.slice(6, 2), c.slice(4, 2), c.slice(0, 4))) = Instr::simdMove(SimdMove::insertps(x, src, dst, zeroed)) :=
-            Path::then(Path::along(λ(s: Bits(2)) => Instr::simdMove(SimdMove::insertps(x, s, c.slice(4, 2), c.slice(0, 4))), parts.fst),
-                Path::then(Path::along(λ(d: Bits(2)) => Instr::simdMove(SimdMove::insertps(x, src, d, c.slice(0, 4))), parts.snd.fst), Path::along(λ(z: Bits(4)) => Instr::simdMove(SimdMove::insertps(x, src, dst, z)), parts.snd.snd)));
-        Puts::last(Puts::to(Puts::map(λ(c: Byte) => Instr::simdMove(SimdMove::insertps(x, c.slice(6, 2), c.slice(4, 2), c.slice(0, 4))), Puts::imm8), same))
+            Path::then(Path::along(λ (s: Bits(2)) => Instr::simdMove(SimdMove::insertps(x, s, c.slice(4, 2), c.slice(0, 4))), parts.fst),
+                Path::then(Path::along(λ (d: Bits(2)) => Instr::simdMove(SimdMove::insertps(x, src, d, c.slice(0, 4))), parts.snd.fst), Path::along(λ (z: Bits(4)) => Instr::simdMove(SimdMove::insertps(x, src, dst, z)), parts.snd.snd)));
+        Puts::last(Puts::to(Puts::map(λ (c: Byte) => Instr::simdMove(SimdMove::insertps(x, c.slice(6, 2), c.slice(4, 2), c.slice(0, 4))), Puts::imm8), same))
     }
 
     // By hand.
@@ -299,8 +299,8 @@ namespace Puts {
         let parts := Row_dpp_parts(a, b);
         let c: Byte := a.append(b);
         let same: Instr::simdFloat(x86::Syntax::Simd::SimdFloat::dpp(p, x, c.slice(4, 4), c.slice(0, 4))) = Instr::simdFloat(x86::Syntax::Simd::SimdFloat::dpp(p, x, a, b)) :=
-            Path::then(Path::along(λ(a: Bits(4)) => Instr::simdFloat(x86::Syntax::Simd::SimdFloat::dpp(p, x, a, c.slice(0, 4))), parts.fst), Path::along(λ(b: Bits(4)) => Instr::simdFloat(x86::Syntax::Simd::SimdFloat::dpp(p, x, a, b)), parts.snd));
-        Puts::last(Puts::to(Puts::map(λ(c: Byte) => Instr::simdFloat(x86::Syntax::Simd::SimdFloat::dpp(p, x, c.slice(4, 4), c.slice(0, 4))), Puts::imm8), same))
+            Path::then(Path::along(λ (a: Bits(4)) => Instr::simdFloat(x86::Syntax::Simd::SimdFloat::dpp(p, x, a, c.slice(0, 4))), parts.fst), Path::along(λ (b: Bits(4)) => Instr::simdFloat(x86::Syntax::Simd::SimdFloat::dpp(p, x, a, b)), parts.snd));
+        Puts::last(Puts::to(Puts::map(λ (c: Byte) => Instr::simdFloat(x86::Syntax::Simd::SimdFloat::dpp(p, x, c.slice(4, 4), c.slice(0, 4))), Puts::imm8), same))
     }
 
     theorem Row_pclmulqdq({ x: Unmasked }, { l, r: Half }):
@@ -324,7 +324,7 @@ namespace PutsRow {
         y: (l: Length) → Puts<_>(U, k(a(l)), b, o'),
         ok: T.apart(U),
     ): Puts<_>(T.seq(U), DecodeM::length.bind(m).bind(k), b, o.merge(o')) {
-        let first: Finds(T, DecodeM::length.bind(m), λ v => Sigma(λ(l: Length) => v = a(l)), o) :=
+        let first: Finds(T, DecodeM::length.bind(m), λ v => Sigma(λ (l: Length) => v = a(l)), o) :=
             by ground(-Slots::blank_merge(o), PutsRule::seqs, PutsRule::chain, PutsRule::fit, PutsRule::fitReg, PutsRule::fitMem, Slots::seq, Slots::apart, Slots::widens, Slots::wellFormed, Slots::implies, Slots::fieldSlots, Operands::join, DecodeM::regOrMem, List::contains, List::all, List::any, Option::any, List::filter, then = Finds::bind(m, _, _, Finds::length, λ l _ => Finds::mono(_, _, x(l).finds, λ v e => (l, e)), Only::blank, x(Length::v128).only, Refl()));
         Puts(only = Only::both(x(Length::v128).only, y(Length::v128).only, ok), finds = Finds::bind(k, _, _, first, λ v e => by ground(e.snd, y(e.fst).finds, PutsRule::seqs, PutsRule::chain, PutsRule::fit, PutsRule::fitReg, PutsRule::fitMem, Slots::seq, Slots::apart, Slots::widens, Slots::wellFormed, Slots::implies, Slots::fieldSlots, Operands::join, DecodeM::regOrMem, List::contains, List::all, List::any, Option::any, List::filter), x(Length::v128).only, y(Length::v128).only, ok))
     }
@@ -355,7 +355,7 @@ namespace Puts {
         Path::carry(Puts<_>([Slots::Slot::imm, ..PutsVector::scalarSlots([Slots::Slot::rounding, ..Slots::rmSlots])], DecodeM::length.bind(read).bind(next), Instr::simdFloat(x86::Syntax::Simd::SimdFloat::cmpScalarToMask(q, p, k, dst, left, right))), Path::back(Slots::merge_join(parts, last)),
             Puts::widen(PutsRow::any_length(o = Operands::join(parts), o' = last, U = Slots::immSlots, read, next, found,
                 λ l => Puts::next(_, Puts::mergeMask, Puts::next(_, Puts::maskReg, Puts::next(_, Puts::vvvvVec, Puts::next(_, Puts::floatScalar(_, λ _ => Puts::sae, Refl(), Refl()), Steps::done)))).out(Refl()),
-                λ l => Puts::last(Puts::map(λ(x: FloatPredicate) => Instr::simdFloat(x86::Syntax::Simd::SimdFloat::cmpScalarToMask(x, p, k, dst, left, right)), Puts::floatPredicate)), Refl()), Refl()))
+                λ l => Puts::last(Puts::map(λ (x: FloatPredicate) => Instr::simdFloat(x86::Syntax::Simd::SimdFloat::cmpScalarToMask(x, p, k, dst, left, right)), Puts::floatPredicate)), Refl()), Refl()))
     }
 }
 

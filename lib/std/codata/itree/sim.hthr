@@ -245,10 +245,10 @@ theorem ITree::sim_next<A, B>(
     e: ITree::next(F, s) = ITree::next(F, s2),
 ): ITree::Sim(E, F, m, ct, Q, t, s) → ITree::Sim(E, F, m, ct, Q, t, s2) {
     match t {
-        Ret(x) => λ(h: SimRet<B>(F, s, λ y => Q(x, y))) => SimRet::moved<B>(F, s, s2, λ y => Q(x, y), e, h),
+        Ret(x) => λ (h: SimRet<B>(F, s, λ y => Q(x, y))) => SimRet::moved<B>(F, s, s2, λ y => Q(x, y), e, h),
         Tau(t2) => sim_next(E, F, m, ct, Q, t2, s, s2, e),
         Vis(c, k) =>
-            λ(h: SimVis<B>(E, F, m, ct, c, s, λ a v => ITree::Sim(E, F, m, ct, Q, k(a), v))) => SimVis::moved<B>(E, F, m, ct, c, s, s2, λ a v => ITree::Sim(E, F, m, ct, Q, k(a), v), e, h),
+            λ (h: SimVis<B>(E, F, m, ct, c, s, λ a v => ITree::Sim(E, F, m, ct, Q, k(a), v))) => SimVis::moved<B>(E, F, m, ct, c, s, s2, λ a v => ITree::Sim(E, F, m, ct, Q, k(a), v), e, h),
         Cut => λ h => Triv,
     }
 }
@@ -270,9 +270,9 @@ theorem ITree::sim_below<A, B>(
     b: ITree::Below(F, s, s2),
 ): ITree::Sim(E, F, m, ct, Q, t, s) → ITree::Sim(E, F, m, ct, Q, t, s2) {
     match t generalizing (s, s2, b) {
-        Ret(x) => λ(h: SimRet<B>(F, s, λ y => Q(x, y))) => SimRet::below<B>(F, s, s2, λ y => Q(x, y), b, h),
+        Ret(x) => λ (h: SimRet<B>(F, s, λ y => Q(x, y))) => SimRet::below<B>(F, s, s2, λ y => Q(x, y), b, h),
         Tau(t2) with (rec) => rec(s, s2, b),
-        Vis(c, k) with (rec) => λ(g: SimVis<B>(E, F, m, ct, c, s, λ a v => ITree::Sim(E, F, m, ct, Q, k(a), v))) => {
+        Vis(c, k) with (rec) => λ (g: SimVis<B>(E, F, m, ct, c, s, λ a v => ITree::Sim(E, F, m, ct, Q, k(a), v))) => {
             let nb: CallsBelow<B>(F, m.cmd(c), g.k2, ITree::next(F, s2)) :=
                 tree_subst(g.at, λ z q => TreeNext::Below(F, z, ITree::next(F, s2)), ITree::below_next(F, s, s2, b));
             let out: SimVis<B>(E, F, m, ct, c, s2, λ a v => ITree::Sim(E, F, m, ct, Q, k(a), v)) :=
@@ -291,13 +291,13 @@ theorem ITree::sim_bind<A, B, C, D>(
     sh: (x: A) → (y: B) → Q(x, y) → ITree::Sim(E, F, m, ct, P, h(x), h2(y)),
 ): ITree::Sim(E, F, m, ct, Q, t, s) → ITree::Sim(E, F, m, ct, P, ITree::bind(E, t, h), ITree::bind(F, s, h2)) {
     match t generalizing (s) {
-        Ret(x) => λ(g: SimRet<B>(F, s, λ y => Q(x, y))) => {
+        Ret(x) => λ (g: SimRet<B>(F, s, λ y => Q(x, y))) => {
             let e: (ITree::next(F, h2(g.y)) = ITree::next(F, ITree::bind(F, s, h2))) :=
                 tree_flip(tree_trans(ITree::next_bind(F, s, h2), tree_cong<TreeNext<B>(F), TreeNext<D>(F)>(λ z => TreeNext::bind(F, z, h2), ITree::next(F, s), Exits(g.y), g.at)));
             ITree::sim_next(E, F, m, ct, P, h(x), h2(g.y), ITree::bind(F, s, h2), e, sh(x, g.y, g.ok))
         },
         Tau(t2) with (rec) => rec(s),
-        Vis(c, k) with (rec) => λ(g: SimVis<B>(E, F, m, ct, c, s, λ a v => ITree::Sim(E, F, m, ct, Q, k(a), v))) => {
+        Vis(c, k) with (rec) => λ (g: SimVis<B>(E, F, m, ct, c, s, λ a v => ITree::Sim(E, F, m, ct, Q, k(a), v))) => {
             let out: SimVis<D>(E, F, m, ct, c, ITree::bind(F, s, h2), λ a v => ITree::Sim(E, F, m, ct, P, ITree::bind(E, k(a), h), v)) :=
                 SimVis::mk(g.owes, λ b => ITree::bind(F, g.k2(b), h2), tree_trans(ITree::next_bind(F, s, h2), tree_cong<TreeNext<B>(F), TreeNext<D>(F)>(λ z => TreeNext::bind(F, z, h2), ITree::next(F, s), Calls(m.cmd(c), g.k2), g.at)), λ a v => rec(a, g.k2(m.ans(c, a)), g.sub(a, v)));
             out
@@ -317,8 +317,8 @@ theorem ITree::sim_trace_vis<R>(
     w: VisTrace<R>(E, c, tr, λ a rest => IsTrace(E, k(a), rest)),
     valid: Trace::Valid(E, ct, tr),
 ): Trace::Owes(E, ct, tr) ∧ IsTrace(F, s, Trace::along(E, F, m, tr)) {
-    let goal := λ(y: Trace<R>(E)) => Trace::Owes(E, ct, y) ∧ IsTrace(F, s, Trace::along(E, F, m, y));
-    let spec := λ(z: Trace<R>(F)) (n: TreeNext<R>(F)) => NextTrace(F, n, z);
+    let goal := λ (y: Trace<R>(E)) => Trace::Owes(E, ct, y) ∧ IsTrace(F, s, Trace::along(E, F, m, y));
+    let spec := λ (z: Trace<R>(F)) (n: TreeNext<R>(F)) => NextTrace(F, n, z);
     match w {
         Prefix(e) => tree_subst(tree_flip(e), λ y q => goal(y), ⟨Triv, IsTrace::nil(F, s)⟩),
         TracePending(e) =>
@@ -340,7 +340,7 @@ theorem ITree::sim_trace_ret<R>(
     tr: Trace<R>(E),
     w: RetTrace<R>(E, x, tr),
 ): Trace::Owes(E, ct, tr) ∧ IsTrace(F, s, Trace::along(E, F, m, tr)) {
-    let goal := λ(y: Trace<R>(E)) => Trace::Owes(E, ct, y) ∧ IsTrace(F, s, Trace::along(E, F, m, y));
+    let goal := λ (y: Trace<R>(E)) => Trace::Owes(E, ct, y) ∧ IsTrace(F, s, Trace::along(E, F, m, y));
     match w {
         Stopped(e) => tree_subst(tree_flip(e), λ y q => goal(y), ⟨Triv, IsTrace::nil(F, s)⟩),
         TraceReturned(e) => {
@@ -361,10 +361,11 @@ theorem ITree::sim_trace<R>(E: Events, F: Events, m: TraceMap(E, F), ct: Contrac
         → Trace::Owes(E, ct, tr) ∧ IsTrace(F, s, Trace::along(E, F, m, tr))
 {
     match t generalizing (s) {
-        Ret(x) => λ(h: SimRet<R>(F, s, λ y => x = y)) tr it valid => ITree::sim_trace_ret(E, F, m, ct, x, s, h, tr, it),
+        Ret(x) =>
+            λ (h: SimRet<R>(F, s, λ y => x = y)) tr it valid => ITree::sim_trace_ret(E, F, m, ct, x, s, h, tr, it),
         Tau(t2) with (rec) => rec(s),
         Vis(c, k) with (rec) =>
-            λ(h: SimVis<R>(E, F, m, ct, c, s, λ a v => ITree::Sim(E, F, m, ct, λ x y => x = y, k(a), v))) tr it valid => ITree::sim_trace_vis(E, F, m, ct, c, k, s, h, λ a v sub => rec(a, v, sub), tr, it, valid),
+            λ (h: SimVis<R>(E, F, m, ct, c, s, λ a v => ITree::Sim(E, F, m, ct, λ x y => x = y, k(a), v))) tr it valid => ITree::sim_trace_vis(E, F, m, ct, c, k, s, h, λ a v sub => rec(a, v, sub), tr, it, valid),
         Cut =>
             λ h tr (it: CutTrace<R>(E, tr)) valid => tree_subst(tree_flip(CutTrace::ended(E, tr, it)), λ y q => Trace::Owes(E, ct, y) ∧ IsTrace(F, s, Trace::along(E, F, m, y)), ⟨Triv, IsTrace::nil(F, s)⟩),
     }
@@ -456,12 +457,12 @@ theorem ITree::sim_iter_next<A, A2, B>(
     match x {
         Continue(a) => match y {
             Continue(a2) =>
-                λ(r: R(a, a2)) => ITree::sim_next(E, F, m, ct, λ x y => x = y, ITree::iter(E, n, body, a), ITree::iter(F, n, body2, a2), Tau(ITree::iter(F, n, body2, a2)), Refl(), ih(a, a2, r)),
-            TreeBreak(_) => λ(r: Empty) => false_elim(r),
+                λ (r: R(a, a2)) => ITree::sim_next(E, F, m, ct, λ x y => x = y, ITree::iter(E, n, body, a), ITree::iter(F, n, body2, a2), Tau(ITree::iter(F, n, body2, a2)), Refl(), ih(a, a2, r)),
+            TreeBreak(_) => λ (r: Empty) => false_elim(r),
         },
         TreeBreak(b) => match y {
-            Continue(_) => λ(r: Empty) => false_elim(r),
-            TreeBreak(b2) => λ(r: b = b2) => SimRet::mk(b2, Refl(), r),
+            Continue(_) => λ (r: Empty) => false_elim(r),
+            TreeBreak(b2) => λ (r: b = b2) => SimRet::mk(b2, Refl(), r),
         },
     }
 }
@@ -484,7 +485,7 @@ theorem ITree::sim_iter<A, A2, B>(
         k + 1 => λ a a2 r => {
             let ih := sim_iter(E, F, m, ct, R, body, body2, pass, k);
             let cont :=
-                λ(x: ITreeStep<A, B>) (y: ITreeStep<A2, B>) (q: ITreeStep::Rel(R, x, y)) => ITree::sim_iter_next(E, F, m, ct, R, body, body2, k, ih, x, y, q);
+                λ (x: ITreeStep<A, B>) (y: ITreeStep<A2, B>) (q: ITreeStep::Rel(R, x, y)) => ITree::sim_iter_next(E, F, m, ct, R, body, body2, k, ih, x, y, q);
             match pass(a, a2, r) {
                 Inl(moves) =>
                     ITree::sim_bind<ITreeStep<A, B>, ITreeStep<A2, B>, B, B>(E, F, m, ct, λ x y => ITreeStep::Rel(R, x, y), λ x y => x = y, body(a), body2(a2), λ x => ITree::iter_next(E, k, body, x), λ y => ITree::iter_next(F, k, body2, y), cont, moves),
@@ -515,9 +516,9 @@ theorem ITree::simk_bind<A, B, C>(
     sh: (x: A) → (v: ITree<C>(F)) → K(x, v) → ITree::SimK(E, F, m, ct, P, h(x), v),
 ): ITree::SimK(E, F, m, ct, K, t, s) → ITree::SimK(E, F, m, ct, P, ITree::bind(E, t, h), s) {
     match t generalizing (s) {
-        Ret(x) => λ(g: K(x, s)) => sh(x, s, g),
+        Ret(x) => λ (g: K(x, s)) => sh(x, s, g),
         Tau(t2) with (rec) => rec(s),
-        Vis(c, k) with (rec) => λ(g: SimVis<C>(E, F, m, ct, c, s, λ a v => ITree::SimK(E, F, m, ct, K, k(a), v))) => {
+        Vis(c, k) with (rec) => λ (g: SimVis<C>(E, F, m, ct, c, s, λ a v => ITree::SimK(E, F, m, ct, K, k(a), v))) => {
             let out: SimVis<C>(E, F, m, ct, c, s, λ a v => ITree::SimK(E, F, m, ct, P, ITree::bind(E, k(a), h), v)) :=
                 SimVis::mk(g.owes, g.k2, g.at, λ a v => rec(a, g.k2(m.ans(c, a)), g.sub(a, v)));
             out
@@ -548,8 +549,8 @@ theorem ITree::simk_iter_next<A, B, C>(
     x: ITreeStep<A, B>, v: ITree<C>(F),
 ): ITree::StepK(F, I, K, x, v) → ITree::SimK(E, F, m, ct, K, ITree::iter_next(E, n, body, x), v) {
     match x {
-        Continue(a) => λ(i: I(a, v)) => ih(a, v, i),
-        TreeBreak(b) => λ(q: K(b, v)) => q,
+        Continue(a) => λ (i: I(a, v)) => ih(a, v, i),
+        TreeBreak(b) => λ (q: K(b, v)) => q,
     }
 }
 

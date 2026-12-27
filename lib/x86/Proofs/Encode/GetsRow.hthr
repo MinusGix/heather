@@ -142,7 +142,7 @@ namespace Gets {
     ):
         Gets<_>(w, Slots::immSlots, Field::unsigned(32).bind(λ x => DecodeM::pure(Instr::system(SystemInstr::uwrmsr(RegImm::imm(Bits::zext(64, x)), g)))), R)
     {
-        GetsField::final(λ(x: Bits(32)) => Instr::system(SystemInstr::uwrmsr(RegImm::imm(Bits::zext(64, x)), g)), Undoes::widened(64, Native::leb_iff(32, 64).fst(Refl())), λ x => k(Bits::zext(64, x)))
+        GetsField::final(λ (x: Bits(32)) => Instr::system(SystemInstr::uwrmsr(RegImm::imm(Bits::zext(64, x)), g)), Undoes::widened(64, Native::leb_iff(32, 64).fst(Refl())), λ x => k(Bits::zext(64, x)))
     }
 
     // By hand.
@@ -152,7 +152,7 @@ namespace Gets {
     ):
         Gets<_>(w, Slots::immSlots, Field::unsigned(32).bind(λ x => DecodeM::pure(Instr::system(SystemInstr::urdmsr(g, RegImm::imm(Bits::zext(64, x)))))), R)
     {
-        GetsField::final(λ(x: Bits(32)) => Instr::system(SystemInstr::urdmsr(g, RegImm::imm(Bits::zext(64, x)))), Undoes::widened(64, Native::leb_iff(32, 64).fst(Refl())), λ x => k(Bits::zext(64, x)))
+        GetsField::final(λ (x: Bits(32)) => Instr::system(SystemInstr::urdmsr(g, RegImm::imm(Bits::zext(64, x)))), Undoes::widened(64, Native::leb_iff(32, 64).fst(Refl())), λ x => k(Bits::zext(64, x)))
     }
 
     theorem Row_insertps(

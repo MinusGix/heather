@@ -31,7 +31,7 @@ namespace Native {
     }
 
     theorem has_type(v: Value, t: Ty, p: v.ty = t): Has(v.as_ty(t)) {
-        J(λ(t: Ty, _: v.ty = t) => Has(v.as_ty(t)), has_some(v.as_ty(v.ty), v.val, Value::as_own(v.ty, v.val)), p)
+        J(λ (t: Ty, _: v.ty = t) => Has(v.as_ty(t)), has_some(v.as_ty(v.ty), v.val, Value::as_own(v.ty, v.val)), p)
     }
 
     theorem has_val(v: Option<Value>, t: Ty): ty_of(v) = Some(t) → Has(val_of(v, t)) {
@@ -68,7 +68,7 @@ namespace Native {
         { ts: Scope }, { t: Ty }, e: Env(ts), x: Place(ts, t), v: Val(t),
         p: e.vals.get(x.n) = Some(Value::mk(t, v)),
     ): look(e, x) = v {
-        known_is(_, _, v, cong(λ(v: Option<Value>) => val_of(v, t), _, _, p).trans(Value::as_own(t, v)))
+        known_is(_, _, v, cong(λ (v: Option<Value>) => val_of(v, t), _, _, p).trans(Value::as_own(t, v)))
     }
 
     theorem known_same<A>(
@@ -83,7 +83,7 @@ namespace Native {
         { ts, us: Scope }, { t: Ty }, e: Env(ts), d: Env(us), x: Place(ts, t), y: Place(us, t),
         p: e.vals.get(x.n) = d.vals.get(y.n),
     ): look(e, x) = look(d, y) {
-        known_same(_, _, mapped(λ(v: Option<Value>) => val_of(v, t), p))
+        known_same(_, _, mapped(λ (v: Option<Value>) => val_of(v, t), p))
     }
 
     // ## One more value
@@ -129,12 +129,12 @@ namespace Native {
     ): Fits(ts.push(t), vals.push(Value::mk(t, v))) {
         let sizes := h.size;
         let new := Value::mk(t, v);
-        Fits::mk(mapped(λ(n: ℕ) => n + 1, sizes), λ n => match below_or_ge(n, ts.size + 1) {
+        Fits::mk(mapped(λ (n: ℕ) => n + 1, sizes), λ n => match below_or_ge(n, ts.size + 1) {
             Inr(over) =>
-                Eq::trans(mapped(ty_of, Table::get_above(vals.push(new), n, carry(λ(k: ℕ) => k + 1 <= n, ts.size, vals.size, sizes, over))), Table::get_above(ts.push(t), n, over)),
+                Eq::trans(mapped(ty_of, Table::get_above(vals.push(new), n, carry(λ (k: ℕ) => k + 1 <= n, ts.size, vals.size, sizes, over))), Table::get_above(ts.push(t), n, over)),
             Inl(low) => match split(n, ts.size, low) {
                 before(low) =>
-                    Eq::trans(mapped(ty_of, Table::get_older(vals, new, n, carry(λ(k: ℕ) => n < k, ts.size, vals.size, sizes, low))), Eq::trans(h.types(n), Table::get_older(ts, t, n, low))),
+                    Eq::trans(mapped(ty_of, Table::get_older(vals, new, n, carry(λ (k: ℕ) => n < k, ts.size, vals.size, sizes, low))), Eq::trans(h.types(n), Table::get_older(ts, t, n, low))),
                 last(p) =>
                     Eq::trans(mapped(ty_of, Eq::trans(mapped(vals.push(new).get(), Eq::trans(p, sizes)), Table::get_newest(vals, new))), newest_ty(ts, t, n, p)),
             },
@@ -152,7 +152,7 @@ namespace Native {
     fn found_nat(n, m: ℕ, q: Squash(n == m)) → n = m { Squash::recover_with(q, eq_dec(n, m)) }
 
     theorem env_size({ ts: Scope }, e: Env(ts)): e.vals.size = ts.size {
-        found_nat(_, _, squash_map(e.fits, λ(h: Fits(ts, e.vals)) => h.size))
+        found_nat(_, _, squash_map(e.fits, λ (h: Fits(ts, e.vals)) => h.size))
     }
 
     theorem place_below({ ts: Scope }, { t: Ty }, x: Place(ts, t)): x.n < ts.size {
@@ -172,7 +172,7 @@ namespace Native {
     theorem look_older(
         { ts: Scope }, { a, t: Ty }, e: Env(ts), v: Val(a), x: Place(ts, t),
     ): look(push(e, v), older(x)) = look(e, x) {
-        look_same(push(e, v), e, older(x), x, Table::get_older(e.vals, Value::mk(a, v), x.n, carry(λ(k: ℕ) => x.n < k, ts.size, e.vals.size, env_size(e), place_below(x))))
+        look_same(push(e, v), e, older(x), x, Table::get_older(e.vals, Value::mk(a, v), x.n, carry(λ (k: ℕ) => x.n < k, ts.size, e.vals.size, env_size(e), place_below(x))))
     }
 
     // ## Several places and several values
@@ -233,7 +233,7 @@ namespace Native {
 
     theorem number_of(to: Table<ℕ>, n, k: ℕ, p: to.get(n) = Some(k)): number_in(to, n) = k {
         mapped(
-            λ(o: Option<ℕ>) => match o {
+            λ (o: Option<ℕ>) => match o {
                 None => 0,
                 Some(m) => m,
             },
@@ -243,7 +243,7 @@ namespace Native {
 
     theorem number_older(to: Table<ℕ>, k, n: ℕ, h: n < to.size): number_in(to.push(k), n) = number_in(to, n) {
         mapped(
-            λ(o: Option<ℕ>) => match o {
+            λ (o: Option<ℕ>) => match o {
                 None => 0,
                 Some(m) => m,
             },
@@ -264,9 +264,9 @@ namespace Native {
         g: ts.get(k) = Some(a),
         h: Leads(us, ts, to),
     ): Leads(us.push(a), ts, to.push(k)) {
-        Leads::mk(mapped(λ(n: ℕ) => n + 1, h.size), λ n t p => match split(n, us.size, Table::get_below(us.push(a), n, t, p)) {
+        Leads::mk(mapped(λ (n: ℕ) => n + 1, h.size), λ n t p => match split(n, us.size, Table::get_below(us.push(a), n, t, p)) {
             before(low) =>
-                mapped(ts.get(), number_older(to, k, n, carry(λ(m: ℕ) => n < m, us.size, to.size, h.size, low))).trans(h.types(n, t, Table::get_older(us, a, n, low).symm.trans(p))),
+                mapped(ts.get(), number_older(to, k, n, carry(λ (m: ℕ) => n < m, us.size, to.size, h.size, low))).trans(h.types(n, t, Table::get_older(us, a, n, low).symm.trans(p))),
             last(q) =>
                 mapped(ts.get(), number_newest(to, k, n, Eq::trans(q, h.size))).trans(g.trans(Eq::trans(newest_ty(us, a, n, q), p))),
         })
@@ -316,7 +316,7 @@ namespace Native {
     }
 
     theorem move_size({ us, ts: Scope }, m: Moves(us, ts)): m.to.size = us.size {
-        found_nat(_, _, squash_map(m.ok, λ(h: Leads(us, ts, m.to)) => h.size))
+        found_nat(_, _, squash_map(m.ok, λ (h: Leads(us, ts, m.to)) => h.size))
     }
 
     theorem same_last(
@@ -333,7 +333,7 @@ namespace Native {
             → (yes: Squash(us.get(n) == Some(t)))
             → look(e, Place::mk(k, ok)) = look(d, Place::mk(n, yes))
     {
-        J(λ(t: Ty, _: a = t) => (ok: Squash(ts.get(k) == Some(t))) → (yes: Squash(us.get(n) == Some(t))) → look(e, Place::mk(k, ok)) = look(d, Place::mk(n, yes)), λ ok yes => look_same(e, e, Place::mk(k, ok), x, mapped(e.vals.get(), to)).trans(p.trans(look_is(d, Place::mk(n, yes), v, held).symm)), kind)
+        J(λ (t: Ty, _: a = t) => (ok: Squash(ts.get(k) == Some(t))) → (yes: Squash(us.get(n) == Some(t))) → look(e, Place::mk(k, ok)) = look(d, Place::mk(n, yes)), λ ok yes => look_same(e, e, Place::mk(k, ok), x, mapped(e.vals.get(), to)).trans(p.trans(look_is(d, Place::mk(n, yes), v, held).symm)), kind)
     }
 
     // A place that holds this value stands for the new one.
@@ -348,8 +348,8 @@ namespace Native {
                 let old: Place(us, t) :=
                     Place::mk(y.n, squash_map(y.ok, λ g => Table::get_older(us, a, y.n, low).symm.trans(g)));
                 let to: move_place(extend(m, x), y).n = move_place(m, old).n :=
-                    number_older(m.to, x.n, y.n, carry(λ(k: ℕ) => y.n < k, us.size, m.to.size, move_size(m), low));
-                look_same(e, e, move_place(extend(m, x), y), move_place(m, old), mapped(e.vals.get(), to)).trans(h(t, old).trans(look_same(d, push(d, v), old, y, Table::get_older(d.vals, Value::mk(a, v), y.n, carry(λ(k: ℕ) => y.n < k, us.size, d.vals.size, env_size(d), low)))))
+                    number_older(m.to, x.n, y.n, carry(λ (k: ℕ) => y.n < k, us.size, m.to.size, move_size(m), low));
+                look_same(e, e, move_place(extend(m, x), y), move_place(m, old), mapped(e.vals.get(), to)).trans(h(t, old).trans(look_same(d, push(d, v), old, y, Table::get_older(d.vals, Value::mk(a, v), y.n, carry(λ (k: ℕ) => y.n < k, us.size, d.vals.size, env_size(d), low)))))
             },
             last(q) => {
                 let held: push(d, v).vals.get(y.n) = Some(Value::mk(a, v)) :=
@@ -463,7 +463,7 @@ namespace Native {
     theorem count_size(n: ℕ): count_up(n).size = n {
         match n {
             0 => Refl(),
-            k + 1 with (ih) => mapped(λ(m: ℕ) => m + 1, ih).trans(one_more(k)),
+            k + 1 with (ih) => mapped(λ (m: ℕ) => m + 1, ih).trans(one_more(k)),
         }
     }
 
@@ -474,7 +474,7 @@ namespace Native {
             0 => λ h => false_elim(below_zero(k, h)),
             n + 1 with (ih) => λ h => match split(k, n, as_sum(k, n, h)) {
                 before(low) =>
-                    number_older(count_up(n), n, k, carry(λ(m: ℕ) => k < m, n, count_up(n).size, count_size(n), low)).trans(ih(low)),
+                    number_older(count_up(n), n, k, carry(λ (m: ℕ) => k < m, n, count_up(n).size, count_size(n), low)).trans(ih(low)),
                 last(p) => number_newest(count_up(n), n, k, p.trans(count_size(n).symm)).trans(p.symm),
             },
         }

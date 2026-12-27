@@ -168,7 +168,7 @@ namespace Members {
     }
 
     // Where in the list it is.
-    theorem position<A>({ x: A }, { xs: List<A> }, m: Member<_>(x, xs)): Sigma(λ(k: ℕ) => xs.get_opt(k) = Some(x)) {
+    theorem position<A>({ x: A }, { xs: List<A> }, m: Member<_>(x, xs)): Sigma(λ (k: ℕ) => xs.get_opt(k) = Some(x)) {
         match xs {
             [] => match parts(m) {},
             [y, ..ys] with (ih) => match parts(m) {

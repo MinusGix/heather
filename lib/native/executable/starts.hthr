@@ -76,8 +76,8 @@ namespace Elf {
     ): BitVec::toNat(a) = from + a.sub(r.start).toNat() {
         let k := a.sub(r.start).toNat();
         have small: BitVec::toNat(r.start) + k < pow(2, 47) :=
-            eq_subst_l(λ(n: ℕ) => n + k < pow(2, 47), w.start, inside_end(_, _, _, _, _, h, w.size, w.low));
-        Eq::trans(map_eq(λ(x: Linear) => BitVec::toNat(x), _, _, Linear::reach(r.start, a)), place_number(r.start, k, small).trans(map_eq(λ(n: ℕ) => n + k, _, _, w.start)))
+            eq_subst_l(λ (n: ℕ) => n + k < pow(2, 47), w.start, inside_end(_, _, _, _, _, h, w.size, w.low));
+        Eq::trans(map_eq(λ (x: Linear) => BitVec::toNat(x), _, _, Linear::reach(r.start, a)), place_number(r.start, k, small).trans(map_eq(λ (n: ℕ) => n + k, _, _, w.start)))
     }
 
     theorem below_all(
@@ -86,7 +86,7 @@ namespace Elf {
         a: Linear,
         h: r.Has(a),
     ): BitVec::toNat(a) < pow(2, 47) {
-        eq_subst_l(λ(n: ℕ) => n < pow(2, 47), numbers(w, a, h), inside_end(_, _, _, _, _, h, w.size, w.low))
+        eq_subst_l(λ (n: ℕ) => n < pow(2, 47), numbers(w, a, h), inside_end(_, _, _, _, _, h, w.size, w.low))
     }
 
     theorem no_place(
@@ -136,7 +136,7 @@ namespace Elf {
     theorem item_at(s: Segment, i: ℕ, small: i < pow(2, 64)):
         item(s, s.start().add(BitVec::ofNat(i))) = s.content.get(i)
     {
-        map_eq(λ(n: ℕ) => s.content.get(n), _, _, Linear::between(s.start(), i, small))
+        map_eq(λ (n: ℕ) => s.content.get(n), _, _, Linear::between(s.start(), i, small))
     }
 
     theorem not_in(r: Range, a: Linear, out: r.Has(a) → Empty): is_in(r, a) = false {
@@ -258,7 +258,7 @@ namespace Elf {
                     is_in_true(d.range(), a, Range::at(d.start(), d.content.len(), i, small));
                 have is_: item(d, a) = d.content.get(i) :=
                     item_at(d, i, size_low(_, _, _, _, p.d_low.size, p.d_low.low, small));
-                Eq::trans(not_past(d.content)(i, small), map_eq(λ(o: Option<u8>) => Some(native::op::Native::or_zero(o)), _, _, map_eq(λ(b: Bool) => if b { item(d, a) } else { item(t, a) }, _, _, in_).trans(is_)))
+                Eq::trans(not_past(d.content)(i, small), map_eq(λ (o: Option<u8>) => Some(native::op::Native::or_zero(o)), _, _, map_eq(λ (b: Bool) => if b { item(d, a) } else { item(t, a) }, _, _, in_).trans(is_)))
             },
             λ no => false_elim(not_same(_, may, no)),
             λ _ => can,
@@ -281,9 +281,9 @@ namespace Elf {
                 let a := t.start().add(BitVec::ofNat(i));
                 have out: is_in(d.range(), a) = false :=
                     not_in(d.range(), a, λ h => p.d_t(a, h, Range::at(t.start(), t.content.len(), i, small)));
-                Eq::trans(not_past(t.content)(i, small), map_eq(λ(o: Option<u8>) => Some(native::op::Native::or_zero(o)), _, _, map_eq(λ(b: Bool) => if b { item(d, a) } else { item(t, a) }, _, _, out).trans(each(i, small))))
+                Eq::trans(not_past(t.content)(i, small), map_eq(λ (o: Option<u8>) => Some(native::op::Native::or_zero(o)), _, _, map_eq(λ (b: Bool) => if b { item(d, a) } else { item(t, a) }, _, _, out).trans(each(i, small))))
             },
-            λ _ => Loaded::mk(offers, eq_subst_r(λ(a: Linear) => own.Holds(a, t.content), Linear::plus_zero(t.start()), holds_from(own, t.start(), t.content)(0, λ i below => map_eq(λ(n: ℕ) => item(t, t.start().add(BitVec::ofNat(n))), _, _, Native::zero_first(i)).trans(each(i, below)))), eq_subst_l(λ(n: ℕ) => n + t.content.len() < pow(2, 47), p.t_low.start, low)),
+            λ _ => Loaded::mk(offers, eq_subst_r(λ (a: Linear) => own.Holds(a, t.content), Linear::plus_zero(t.start()), holds_from(own, t.start(), t.content)(0, λ i below => map_eq(λ (n: ℕ) => item(t, t.start().add(BitVec::ofNat(n))), _, _, Native::zero_first(i)).trans(each(i, below)))), eq_subst_l(λ (n: ℕ) => n + t.content.len() < pow(2, 47), p.t_low.start, low)),
             λ no => false_elim(not_same(_, no, may)),
             λ _ a h can => writes_out(features, d, t, stack, p, a, can, h),
         )
@@ -325,8 +325,8 @@ namespace Elf {
             Refl(),
             λ a h => or_true(_, _, is_in_true(_, _, h)),
             λ s in_ => match in_ {
-                Inl(same_) => eq_subst_l(λ(s: Segment) => stack.Apart(s.range()), same_, p.stack_d),
-                Inr(Inl(same_)) => eq_subst_l(λ(s: Segment) => stack.Apart(s.range()), same_, p.stack_t),
+                Inl(same_) => eq_subst_l(λ (s: Segment) => stack.Apart(s.range()), same_, p.stack_d),
+                Inr(Inl(same_)) => eq_subst_l(λ (s: Segment) => stack.Apart(s.range()), same_, p.stack_t),
                 Inr(Inr(no)) => false_elim(no),
             },
         )

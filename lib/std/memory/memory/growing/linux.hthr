@@ -82,7 +82,7 @@ theorem Thing::ask_all_asked(t: Thing, reqs: List<Linux::Request>): t.ask_all(re
     match reqs generalizing (t) {
         [] => append_nil(t.asked).symm,
         [r, ..rest] with (ih) =>
-            ih(Thing::ask(t, r).snd).trans(cong(λ(l: List<Linux::Request>) => l ++ rest, _, _, Thing::ask_asked(t, r)).trans(append_assoc(t.asked, [r], rest))),
+            ih(Thing::ask(t, r).snd).trans(cong(λ (l: List<Linux::Request>) => l ++ rest, _, _, Thing::ask_asked(t, r)).trans(append_assoc(t.asked, [r], rest))),
     }
 }
 
@@ -98,7 +98,7 @@ theorem later_is_ask_all({ a, b: Thing }, h: Later(a, b)): ∃ reqs: List<Linux:
         now => ⟨[], Refl()⟩,
         asked(before, r, _) with (ih) => {
             have ⟨reqs, is⟩ := ih;
-            ⟨reqs ++ [r], cong(λ(t: Thing) => Thing::ask(t, r).snd, _, _, is).trans(Thing::ask_all_append(a, reqs, [r]).symm)⟩
+            ⟨reqs ++ [r], cong(λ (t: Thing) => Thing::ask(t, r).snd, _, _, is).trans(Thing::ask_all_append(a, reqs, [r]).symm)⟩
         },
     }
 }
@@ -106,9 +106,9 @@ theorem later_is_ask_all({ a, b: Thing }, h: Later(a, b)): ∃ reqs: List<Linux:
 theorem Later::asked_len({ a, b: Thing }, h: Later(a, b)): a.asked.len() <= b.asked.len() {
     have ⟨reqs, is⟩ := later_is_ask_all(h);
     have asked: b.asked = a.asked ++ reqs :=
-        cong(λ(t: Thing) => t.asked, _, _, is).trans(Thing::ask_all_asked(a, reqs));
+        cong(λ (t: Thing) => t.asked, _, _, is).trans(Thing::ask_all_asked(a, reqs));
     have long: b.asked.len() = a.asked.len() + reqs.len() :=
-        cong(λ(l: List<Linux::Request>) => l.len(), _, _, asked).trans(len_append(a.asked, reqs));
+        cong(λ (l: List<Linux::Request>) => l.len(), _, _, asked).trans(len_append(a.asked, reqs));
     by omega
 }
 
@@ -305,15 +305,15 @@ theorem frontier_requests_append(
             have ⟨head, tail⟩ := fx;
             let rw0 := reply_words(next_reply(t.answers), r);
             have tail': Frontier_requests(Thing::ask(t, r).snd.answers, base + rw0, rest) :=
-                eq_subst_l(λ(as_: List<Linux::Reply>) => Frontier_requests(as_, base + rw0, rest), Thing::ask_answers(t, r), tail);
+                eq_subst_l(λ (as_: List<Linux::Reply>) => Frontier_requests(as_, base + rw0, rest), Thing::ask_answers(t, r), tail);
             have assoc: base + (rw0 + granted_words(rest_answers(t.answers), rest)) = (base + rw0) + granted_words(Thing::ask(t, r).snd.answers, rest) := {
                 rw(Thing::ask_answers(t, r));
                 by omega
             };
             have fy': Frontier_requests(Thing::ask(t, r).snd.ask_all(rest).answers, (base + rw0) + granted_words(Thing::ask(t, r).snd.answers, rest), ys) :=
-                eq_subst_r(λ(b: ℕ) => Frontier_requests(Thing::ask(t, r).snd.ask_all(rest).answers, b, ys), assoc, fy);
+                eq_subst_r(λ (b: ℕ) => Frontier_requests(Thing::ask(t, r).snd.ask_all(rest).answers, b, ys), assoc, fy);
             have rest_ok := ih(Thing::ask(t, r).snd, base + rw0, tail', fy');
-            ⟨head, eq_subst_r(λ(as_: List<Linux::Reply>) => Frontier_requests(as_, base + rw0, rest ++ ys), Thing::ask_answers(t, r), rest_ok)⟩
+            ⟨head, eq_subst_r(λ (as_: List<Linux::Reply>) => Frontier_requests(as_, base + rw0, rest ++ ys), Thing::ask_answers(t, r), rest_ok)⟩
         },
     }
 }
@@ -488,7 +488,7 @@ theorem Grew_from::then(
     have gc := granted_calls_append(a.space.linux, x.reqs, y.reqs);
     have rd := refused_doublings_append(a.space.linux, a.long.toNat(), x.reqs, y.reqs);
     have ans: b.space.linux.answers = a.space.linux.ask_all(x.reqs).answers :=
-        cong(λ(t: Thing) => t.answers, _, _, x.went);
+        cong(λ (t: Thing) => t.answers, _, _, x.went);
     have xw := x.words;
     have yw := y.words;
     have xc := x.calls;
@@ -502,7 +502,7 @@ theorem Grew_from::then(
     rw(ans, xw) in yf;
     Grew_from::mk(
         x.reqs ++ y.reqs,
-        y.went.trans(cong(λ(t: Thing) => t.ask_all(y.reqs), _, _, x.went).trans(Thing::ask_all_append(a.space.linux, x.reqs, y.reqs).symm)),
+        y.went.trans(cong(λ (t: Thing) => t.ask_all(y.reqs), _, _, x.went).trans(Thing::ask_all_append(a.space.linux, x.reqs, y.reqs).symm)),
         by omega,
         by omega,
         by omega,
@@ -523,13 +523,13 @@ theorem Grew_from::later(
     { a, b: Growing }, { k, d: ℕ },
     g: Grew_from(a, b, k, d),
 ): Later(a.space.linux, b.space.linux) {
-    eq_subst_l(λ(t: Thing) => Later(a.space.linux, t), g.went, Thing::ask_all_later(a.space.linux, g.reqs))
+    eq_subst_l(λ (t: Thing) => Later(a.space.linux, t), g.went, Thing::ask_all_later(a.space.linux, g.reqs))
 }
 
 theorem Grew_from::asked(
     { a, b: Growing }, { k, d: ℕ }, g: Grew_from(a, b, k, d),
 ): b.space.linux.asked = a.space.linux.asked ++ g.reqs {
-    cong(λ(t: Thing) => t.asked, _, _, g.went).trans(Thing::ask_all_asked(a.space.linux, g.reqs))
+    cong(λ (t: Thing) => t.asked, _, _, g.went).trans(Thing::ask_all_asked(a.space.linux, g.reqs))
 }
 
 // Between `before` (when `base` words were already mapped) and `after`, after some prefix `prefix` of valid
@@ -554,13 +554,13 @@ theorem Refused::grew(
     have ⟨prefix, pref_front, some, aligned, fits, frontier, post, said⟩ := no;
     have gw := granted_words_append(a.space.linux, pre.reqs, prefix);
     have ans: b.space.linux.answers = a.space.linux.ask_all(pre.reqs).answers :=
-        cong(λ(t: Thing) => t.answers, _, _, pre.went);
+        cong(λ (t: Thing) => t.answers, _, _, pre.went);
     have pw := pre.words;
     rw(ans) in frontier;
     rw(ans, pw) in pref_front;
     have same_then: b.space.linux.ask_all(prefix) = a.space.linux.ask_all(pre.reqs ++ prefix) :=
-        cong(λ(t: Thing) => t.ask_all(prefix), _, _, pre.went).trans(Thing::ask_all_append(a.space.linux, pre.reqs, prefix).symm);
-    ⟨pre.reqs ++ prefix, frontier_requests_append(a.space.linux, a.long.toNat(), pre.reqs, prefix, pre.frontier, pref_front), some, aligned, fits, by omega, eq_subst_r(λ(t: Thing) => Later(Thing::ask(t, Space::request(at, pages)).snd, after), same_then, post), eq_subst_r(λ(t: Thing) => ¬(Thing::ask(t, Space::request(at, pages)).fst.word = Space::address(at)), same_then, said)⟩
+        cong(λ (t: Thing) => t.ask_all(prefix), _, _, pre.went).trans(Thing::ask_all_append(a.space.linux, pre.reqs, prefix).symm);
+    ⟨pre.reqs ++ prefix, frontier_requests_append(a.space.linux, a.long.toNat(), pre.reqs, prefix, pre.frontier, pref_front), some, aligned, fits, by omega, eq_subst_r(λ (t: Thing) => Later(Thing::ask(t, Space::request(at, pages)).snd, after), same_then, post), eq_subst_r(λ (t: Thing) => ¬(Thing::ask(t, Space::request(at, pages)).fst.word = Space::address(at)), same_then, said)⟩
 }
 
 theorem Refused::later(
@@ -591,9 +591,9 @@ theorem not_refused_same_asked(
         have l1 := Later::asked_len(Thing::ask_all_later(before, prefix));
         have l2 := Later::asked_len(post);
         have step_len: Thing::ask(before.ask_all(prefix), Space::request(at, pages)).snd.asked.len() = before.ask_all(prefix).asked.len() + 1 :=
-            cong(λ(l: List<Linux::Request>) => l.len(), _, _, Thing::ask_asked(before.ask_all(prefix), Space::request(at, pages))).trans(len_append(before.ask_all(prefix).asked, [Space::request(at, pages)]));
+            cong(λ (l: List<Linux::Request>) => l.len(), _, _, Thing::ask_asked(before.ask_all(prefix), Space::request(at, pages))).trans(len_append(before.ask_all(prefix).asked, [Space::request(at, pages)]));
         have same_len: after.asked.len() = before.asked.len() :=
-            cong(λ(l: List<Linux::Request>) => l.len(), _, _, same);
+            cong(λ (l: List<Linux::Request>) => l.len(), _, _, same);
         by omega
     }
 }
@@ -615,9 +615,9 @@ theorem all_granted_append(
         [r, ..rest] with (ih) => {
             have ⟨first, rest_all⟩ := all;
             have rest_all': All_granted(Thing::ask(t, r).snd.answers, rest ++ ys) :=
-                eq_subst_l(λ(as_: List<Linux::Reply>) => All_granted(as_, rest ++ ys), Thing::ask_answers(t, r), rest_all);
+                eq_subst_l(λ (as_: List<Linux::Reply>) => All_granted(as_, rest ++ ys), Thing::ask_answers(t, r), rest_all);
             have ⟨left, right⟩ := ih(Thing::ask(t, r).snd, rest_all');
-            ⟨⟨first, eq_subst_r(λ(as_: List<Linux::Reply>) => All_granted(as_, rest), Thing::ask_answers(t, r), left)⟩, right⟩
+            ⟨⟨first, eq_subst_r(λ (as_: List<Linux::Reply>) => All_granted(as_, rest), Thing::ask_answers(t, r), left)⟩, right⟩
         },
     }
 }
@@ -635,9 +635,9 @@ theorem all_granted_not_refused(
         have mid: Thing::ask(before.ask_all(xs), req).snd = before.ask_all(xs ++ [req]) :=
             Thing::ask_all_append(before, xs, [req]).symm;
         have full: after = before.ask_all((xs ++ [req]) ++ ys) :=
-            after_is.trans(cong(λ(t: Thing) => t.ask_all(ys), _, _, mid).trans(Thing::ask_all_append(before, xs ++ [req], ys).symm));
+            after_is.trans(cong(λ (t: Thing) => t.ask_all(ys), _, _, mid).trans(Thing::ask_all_append(before, xs ++ [req], ys).symm));
         have asked2: after.asked = before.asked ++ ((xs ++ [req]) ++ ys) :=
-            cong(λ(t: Thing) => t.asked, _, _, full).trans(Thing::ask_all_asked(before, (xs ++ [req]) ++ ys));
+            cong(λ (t: Thing) => t.asked, _, _, full).trans(Thing::ask_all_asked(before, (xs ++ [req]) ++ ys));
         have reqs_is: reqs = (xs ++ [req]) ++ ys :=
             append_cancel_left(before.asked, reqs, (xs ++ [req]) ++ ys, asked.symm.trans(asked2));
         have reqs_is': reqs = xs ++ [req, ..ys] := reqs_is.trans(append_assoc(xs, [req], ys));
@@ -645,7 +645,7 @@ theorem all_granted_not_refused(
         have ⟨_, tail_ok⟩ := all_granted_append(before, xs, [req, ..ys], all);
         have ⟨head_ok, _⟩ := tail_ok;
         have no_grant: reply_granted(next_reply(before.ask_all(xs).answers), req) = 0 :=
-            reply_granted_no(next_reply(before.ask_all(xs).answers), at, pages, eq_subst_r(λ(rep: Linux::Reply) => ¬(rep.word = Space::address(at)), Thing::ask_fst(before.ask_all(xs), req), said));
+            reply_granted_no(next_reply(before.ask_all(xs).answers), at, pages, eq_subst_r(λ (rep: Linux::Reply) => ¬(rep.word = Space::address(at)), Thing::ask_fst(before.ask_all(xs), req), said));
         by omega
     }
 }

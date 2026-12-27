@@ -97,11 +97,11 @@ theorem series_constant(
 ): rSame(series_real(s).at(n), s.first) {
     let i := series_index(s, n);
     let p := le_trans(1, s.start, i, g, le_add_r(n + series_scale(s), s.start));
-    J(λ(v: ℕ, e: sub(i, 1) + 1 = v) => rSame(series_sum(s, v), s.first), J(λ(v: ℕ, e: Succ(sub(i, 1)) = v) => rSame(series_sum(s, v), s.first), series_constant_sum(s, h, sub(i, 1)), nflip(rat_step(sub(i, 1)))), sub_add_cancel(1, i, p))
+    J(λ (v: ℕ, e: sub(i, 1) + 1 = v) => rSame(series_sum(s, v), s.first), J(λ (v: ℕ, e: Succ(sub(i, 1)) = v) => rSame(series_sum(s, v), s.first), series_constant_sum(s, h, sub(i, 1)), nflip(rat_step(sub(i, 1)))), sub_add_cancel(1, i, p))
 }
 
 theorem exp_rat_zero(): RealSame(exp_rat(rzero()), cone()) {
-    csame_of_terms(exp_rat(rzero()), cone(), series_constant(exp_series(rzero()), λ(k: ℕ) => rzero_mul(inv_succ(k)), le_add_l(1, 1)))
+    csame_of_terms(exp_rat(rzero()), cone(), series_constant(exp_series(rzero()), λ (k: ℕ) => rzero_mul(inv_succ(k)), le_add_l(1, 1)))
 }
 
 fn atanh_gap(a, b: ℕ) → ℕ { sub(a, b) + sub(b, a) }
@@ -127,7 +127,7 @@ theorem atanh_small(x, m, k: ℕ, h: x + x <= Succ(m)): rLe(atanh_ratio(x, m, k)
     let q := mul_le_mono_r(k, x + x, Succ(m), h);
     let u := mul(x, k);
     let e := add_mul_distr(x, x, k);
-    let g := J(λ(v: ℕ, r: mul(x + x, k) = v) => v <= k + mul(m, k), q, e);
+    let g := J(λ (v: ℕ, r: mul(x + x, k) = v) => v <= k + mul(m, k), q, e);
     ratio_bound(a, atanh_num(x, k), atanh_den(m, k), le_of_same(a.abs(), a, rabs_of_nonneg(a, ofNat_nonneg(atanh_num(x, k)))), atanh_arith(x, m, k, u, mul(m, k), h, g))
 }
 
@@ -135,7 +135,7 @@ fn atanh2(a, b: ℕ, small: atanh_X(a, b) + atanh_X(a, b) <= Succ(atanh_m(a, b))
     let z := isub(OfNat(a), OfNat(b));
     let x := atanh_X(a, b);
     let m := atanh_m(a, b);
-    Series::mk(rmul(ofInt(iadd(z, z)), inv_succ((a + b).pred())), atanh_ratio(x, m), 0, λ(k: ℕ, h: 0 <= k) => atanh_small(x, m, k, small))
+    Series::mk(rmul(ofInt(iadd(z, z)), inv_succ((a + b).pred())), atanh_ratio(x, m), 0, λ (k: ℕ, h: 0 <= k) => atanh_small(x, m, k, small))
 }
 
 struct Binade {

@@ -131,7 +131,7 @@ namespace Native {
             have same: Owning::place_at(xs, k.toNat()) = xs.slot(i) :=
                 slot_is_place(xs, _).trans(mapped(λ i => xs.slot(i), p));
             have there: Owning::place_at(xs, k.toNat()).IsSome() :=
-                eq_subst_r(λ(o: Option<BitVec(bits(w))>) => o.IsSome(), same, is_there(_, h));
+                eq_subst_r(λ (o: Option<BitVec(bits(w))>) => o.IsSome(), same, is_there(_, h));
             (there, mapped(λ o => Owning::or_zero(o), same).trans(or_zero_get(_, h)))
         }
     }

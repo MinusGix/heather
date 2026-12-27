@@ -50,7 +50,7 @@ fn LookupOptionNonempty<A>(value: Option<A>) → Sort {
 }
 
 theorem lookup_none_ne_some<A>(x: A, h: None<A> = Some(x)): Empty {
-    J(λ(o: Option<A>, p: Some(x) = o) => LookupOptionNonempty(o), Triv, h.symm)
+    J(λ (o: Option<A>, p: Some(x) = o) => LookupOptionNonempty(o), Triv, h.symm)
 }
 
 theorem select_sound<K, V>(
@@ -60,7 +60,7 @@ theorem select_sound<K, V>(
 ): (select_row(Valid, q, e, d, rest) = Some(v)) → Valid(q, v) {
     match d {
         Inl(h) =>
-            λ(ok: Some(e.value) = Some(v)) => J(λ(u: V, p: e.value = u) => Valid(q, u), J(λ(k: K, p: e.key = k) => Valid(k, e.value), e.valid, h.symm), lookup_some_injective(e.value, v, ok)),
+            λ (ok: Some(e.value) = Some(v)) => J(λ (u: V, p: e.value = u) => Valid(q, u), J(λ (k: K, p: e.key = k) => Valid(k, e.value), e.valid, h.symm), lookup_some_injective(e.value, v, ok)),
         Inr(n) => ih,
     }
 }
@@ -70,7 +70,7 @@ theorem lookup_sound<K, V>(
     v: V,
 ): (lookup(Valid, equal, q, entries) = Some(v)) → Valid(q, v) {
     match entries {
-        [] => λ(ok: None<V> = Some(v)) => false_elim(lookup_none_ne_some(v, ok)),
+        [] => λ (ok: None<V> = Some(v)) => false_elim(lookup_none_ne_some(v, ok)),
         [e, ..t] with (ih) => select_sound(Valid, q, e, equal(q, e.key), lookup(Valid, equal, q, t), v, ih),
     }
 }

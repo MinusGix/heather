@@ -64,7 +64,7 @@ theorem Loop::each_amortized<X, S>(
     xs: List<X>, s: S,
 ): l.work(λ now => price(now.snd), (xs, s)) + saved(l.run((xs, s))) <= saved(s) + xs.len() * most {
     let all := saved(s) + xs.len() * most;
-    let watch := λ(now: List<X> × S) => λ(spent: ℕ) => spent + price(now.snd);
+    let watch := λ (now: List<X> × S) => λ (spent: ℕ) => spent + price(now.snd);
     rw(same);
     let kept := Loop::watched_rule(
         Loop::each(body),

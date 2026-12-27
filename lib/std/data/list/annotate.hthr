@@ -35,7 +35,7 @@ theorem annotate_cons<A, B>(x: A, xs: List<A>, read: A → Option<B>):
     Refl()
 }
 
-fn inputs<A, B>(ys: List<A × B>) → List<A> { ys.map(λ(p: A × B) => p.fst) }
+fn inputs<A, B>(ys: List<A × B>) → List<A> { ys.map(λ (p: A × B) => p.fst) }
 
 fn Facts<A, B>(xs: List<A>, read: A → Option<B>, ys: List<A × B>) → Sort { (xs = inputs(ys)) × annotations(ys, read) }
 
@@ -55,7 +55,7 @@ theorem add_fact<A, B>(
     m: p = (x, y) ∨ Mem(p, ys),
 ): read(p.fst) = Some(p.snd) {
     match m {
-        Inl(h) => J(λ(v: A × B, e: (x, y) = v) => read(v.fst) = Some(v.snd), ok, h.symm),
+        Inl(h) => J(λ (v: A × B, e: (x, y) = v) => read(v.fst) = Some(v.snd), ok, h.symm),
         Inr(h) => tail(p, h),
     }
 }
@@ -66,9 +66,9 @@ theorem attach_tail<A, B>(
     rest: Option<List<A × B>>,
 ): ResultFacts(xs, read, rest) → ResultFacts([x, ..xs], read, attach(x, Some(y), rest)) {
     match rest {
-        None => λ(u: Unit) => Triv,
+        None => λ (u: Unit) => Triv,
         Some(ys) =>
-            λ(f: (xs = inputs(ys)) × annotations(ys, read)) => (cong(λ(t: List<A>) => [x, ..t], xs, inputs(ys), f.fst), add_fact(x, y, read, ok, ys, f.snd)),
+            λ (f: (xs = inputs(ys)) × annotations(ys, read)) => (cong(λ (t: List<A>) => [x, ..t], xs, inputs(ys), f.fst), add_fact(x, y, read, ok, ys, f.snd)),
     }
 }
 
@@ -78,14 +78,14 @@ theorem attach_facts<A, B>(
     first: Option<B>,
 ): (read(x) = first) → ResultFacts([x, ..xs], read, attach(x, first, rest)) {
     match first {
-        None => λ(h: read(x) = None<B>) => Triv,
-        Some(y) => λ(h: read(x) = Some(y)) => attach_tail(x, y, xs, read, h, rest, ih),
+        None => λ (h: read(x) = None<B>) => Triv,
+        Some(y) => λ (h: read(x) = Some(y)) => attach_tail(x, y, xs, read, h, rest, ih),
     }
 }
 
 theorem annotation_facts<A, B>(xs: List<A>, read: A → Option<B>): ResultFacts(xs, read, annotate(xs, read)) {
     match xs {
-        [] => (Refl(), λ(p: A × B, m: Empty) => false_elim(m)),
+        [] => (Refl(), λ (p: A × B, m: Empty) => false_elim(m)),
         [x, ..t] with (ih) => attach_facts(x, t, read, annotate(t, read), ih, read(x), Refl()),
     }
 }
@@ -94,7 +94,7 @@ theorem annotate_success<A, B>(
     xs: List<A>, read: A → Option<B>, ys: List<A × B>,
     h: annotate(xs, read) = Some(ys),
 ): Facts(xs, read, ys) {
-    J(λ(o: Option<List<A × B>>, e: annotate(xs, read) = o) => ResultFacts(xs, read, o), annotation_facts(xs, read), h)
+    J(λ (o: Option<List<A × B>>, e: annotate(xs, read) = o) => ResultFacts(xs, read, o), annotation_facts(xs, read), h)
 }
 
 theorem pair_eta<A, B>(p: A × B): (p.fst, p.snd) = p { Refl() }
@@ -104,16 +104,16 @@ theorem attach_ok<A, B>(
     h: first = Some(p.snd),
     k: rest = Some(t),
 ): attach(p.fst, first, rest) = Some([p, ..t]) {
-    binary(attach<A, B>(p.fst), first, Some(p.snd), rest, Some(t), h, k).trans(cong(λ(v: A × B) => Some([v, ..t]), (p.fst, p.snd), p, pair_eta(p)))
+    binary(attach<A, B>(p.fst), first, Some(p.snd), rest, Some(t), h, k).trans(cong(λ (v: A × B) => Some([v, ..t]), (p.fst, p.snd), p, pair_eta(p)))
 }
 
 theorem annotate_complete<A, B>(ys: List<A × B>, read: A → Option<B>):
     annotations(ys, read) → annotate(inputs(ys), read) = Some(ys)
 {
     match ys {
-        [] => λ(f: annotations(Nil<A × B>, read)) => Refl(),
+        [] => λ (f: annotations(Nil<A × B>, read)) => Refl(),
         [p, ..t] with (ih) =>
-            λ(f: annotations([p, ..t], read)) => attach_ok(p, t, read(p.fst), annotate(inputs(t), read), f(p, Inl<(p = p), Mem(p, t)>(Refl())), ih(λ(q: A × B, m: Mem(q, t)) => f(q, Inr<(q = p), Mem(q, t)>(m)))),
+            λ (f: annotations([p, ..t], read)) => attach_ok(p, t, read(p.fst), annotate(inputs(t), read), f(p, Inl<(p = p), Mem(p, t)>(Refl())), ih(λ (q: A × B, m: Mem(q, t)) => f(q, Inr<(q = p), Mem(q, t)>(m)))),
     }
 }
 
@@ -133,7 +133,7 @@ theorem refused_step<A, B>(
 ): annotate([y, ..t], read) = None<List<A × B>> {
     match m {
         Inl(h) =>
-            cong(λ(o: Option<B>) => attach(y, o, annotate(t, read)), read(y), None<B>, J(λ(v: A, e: x = v) => read(v) = None<B>, bad, h)),
+            cong(λ (o: Option<B>) => attach(y, o, annotate(t, read)), read(y), None<B>, J(λ (v: A, e: x = v) => read(v) = None<B>, bad, h)),
         Inr(k) => cong(attach(y, read(y)), annotate(t, read), None<List<A × B>>, ih(k)).trans(attach_none(y, read(y))),
     }
 }
@@ -143,7 +143,7 @@ theorem annotate_refused<A, B>(
     bad: read(x) = None<B>,
 ): Mem(x, xs) → annotate(xs, read) = None<List<A × B>> {
     match xs {
-        [] => λ(m: Empty) => false_elim(m),
+        [] => λ (m: Empty) => false_elim(m),
         [y, ..t] with (ih) => refused_step(x, y, read, bad, t, ih),
     }
 }

@@ -32,7 +32,7 @@ import x86::Init::Basic::{ List::map };
 import x86::Std::List::{ List::foldl };
 
 theorem same_key<A>({ n: ℕ }, t: Table<Agent<Fin(n)>, A>, a: Agent<Fin(n)>, q: A): t.set(a, q).get(a) = q {
-    eq_subst_l(λ(b: Bool) => (if b { q } else { t.get(a) }) = q, Agent::self(a), Refl())
+    eq_subst_l(λ (b: Bool) => (if b { q } else { t.get(a) }) = q, Agent::self(a), Refl())
 }
 
 namespace Holding {
@@ -46,7 +46,7 @@ namespace Holding {
         let w := Member::of_map(BufferEntry::bytes, older, held);
         have apart: Address::overlap(e.bytes().loc(), w.from.bytes().loc()) = false :=
             not_true(and_right(Member::of_all(BufferEntry::passes(p, e), older, ready, w.held)));
-        eq_subst_l(λ(s: Bytes) => Address::overlap(e.bytes().loc(), s.loc()) = false, w.is, apart)
+        eq_subst_l(λ (s: Bytes) => Address::overlap(e.bytes().loc(), s.loc()) = false, w.is, apart)
     }
 
     // Somebody else's store leaves the buffer.
@@ -90,7 +90,7 @@ namespace Holding {
         have avoid: Avoids(own.fixed(), f, t, e.bytes()) := h.pending(e, held);
         kept(
             h,
-            λ a e' here says => eq_subst_l(λ(c: Contents) => Memory::Says(c, a, e'), written, Change::elsewhere(m.contents, avoid).entries(a, e', here, says)),
+            λ a e' here says => eq_subst_l(λ (c: Contents) => Memory::Says(c, a, e'), written, Change::elsewhere(m.contents, avoid).entries(a, e', here, says)),
             λ la owned => {
                 let p := f.place(la);
                 same_image(λ q => through(m'.contents, q, p), left).trans(same_image(λ c => through(c, q, p), written).trans(same(p)))
@@ -142,9 +142,9 @@ namespace Holding {
         let me := Agent::processor(j);
         match s {
             propagate(older, e, newer, held, ready) =>
-                own_landed(h, m.land(true, e.bytes()).setBuffer(me, older ++ newer), older ++ newer, e, eq_subst_l(λ(q: List<BufferEntry>) => Member<_>(e, q), held, Member::middle(older, e, newer)), Refl(), λ a => through_gone(p, m.contents, older, e, newer, ready, a).trans(same_image(λ q => through(m.contents, q, a), held.symm)), λ x x' => eq_subst_l(λ(q: List<BufferEntry>) => Member<_>(x, q), held, Member::insert(older, e, newer, x')), same_key(m.buffer, me, older ++ newer), λ a other => other_key(m.buffer, me, older ++ newer, a, other), h.copies),
+                own_landed(h, m.land(true, e.bytes()).setBuffer(me, older ++ newer), older ++ newer, e, eq_subst_l(λ (q: List<BufferEntry>) => Member<_>(e, q), held, Member::middle(older, e, newer)), Refl(), λ a => through_gone(p, m.contents, older, e, newer, ready, a).trans(same_image(λ q => through(m.contents, q, a), held.symm)), λ x x' => eq_subst_l(λ (q: List<BufferEntry>) => Member<_>(x, q), held, Member::insert(older, e, newer, x')), same_key(m.buffer, me, older ++ newer), λ a other => other_key(m.buffer, me, older ++ newer, a, other), h.copies),
             repeatStore(older, e, newer, held, ready, _, _) =>
-                own_landed(h, m.land(true, e.bytes()), m.buffer.get(me), e, eq_subst_l(λ(q: List<BufferEntry>) => Member<_>(e, q), held, Member::middle(older, e, newer)), Refl(), λ a => same_image(λ q => through(m.contents.write(e.bytes()), q, a), held).trans(through_kept(p, m.contents, older, e, newer, ready, a).trans(same_image(λ q => through(m.contents, q, a), held.symm))), λ x x' => x', Refl(), λ a other => Refl(), h.copies),
+                own_landed(h, m.land(true, e.bytes()), m.buffer.get(me), e, eq_subst_l(λ (q: List<BufferEntry>) => Member<_>(e, q), held, Member::middle(older, e, newer)), Refl(), λ a => same_image(λ q => through(m.contents.write(e.bytes()), q, a), held).trans(through_kept(p, m.contents, older, e, newer, ready, a).trans(same_image(λ q => through(m.contents, q, a), held.symm))), λ x x' => x', Refl(), λ a other => Refl(), h.copies),
         }
     }
 
@@ -158,7 +158,7 @@ namespace Holding {
     ): Holding(_, own, f, t, j, m', mem) {
         match beq(i, Agent::processor(j)).decide() {
             Inl(me) =>
-                own_internal(p, h, eq_subst_r(λ(i: Agent<Fin(n)>) => Memory::Internal<_>(p, m, i, m'), Agent::same_agent(me), s)),
+                own_internal(p, h, eq_subst_r(λ (i: Agent<Fin(n)>) => Memory::Internal<_>(p, m, i, m'), Agent::same_agent(me), s)),
             Inr(other) => match s {
                 propagate(older, e, newer, held, ready) =>
                     others_propagate(h, i, other, i.isProcessor(), older, e, newer, held).snd,

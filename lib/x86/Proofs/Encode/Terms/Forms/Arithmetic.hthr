@@ -108,7 +108,7 @@ namespace Arithmetic {
                 reg(_) => Good::nil,
                 mem(_) => Good::nil,
                 imm(v) =>
-                    Tactic::when(r, Gpr::rax, λ e => Path::carry(λ(r: Gpr) => Good(i(RmwOperands::reg(Reg::low(z, r), RegMemImm::imm(v))), Form::op(code, [], [Field::opSizeOrByte(z), x86::Encode::Field::Field::imm(z, v)])), Path::back(e), h(v))),
+                    Tactic::when(r, Gpr::rax, λ e => Path::carry(λ (r: Gpr) => Good(i(RmwOperands::reg(Reg::low(z, r), RegMemImm::imm(v))), Form::op(code, [], [Field::opSizeOrByte(z), x86::Encode::Field::Field::imm(z, v)])), Path::back(e), h(v))),
             },
             high(_) => Good::nil,
         }
@@ -129,7 +129,7 @@ namespace Arithmetic {
         Good(Instr::arithmetic(Arithmetic::alu(op, size, Ndd::inPlace(x), FlagEffect::set)), Arithmetic::alu(op, size, Ndd::inPlace(x), FlagEffect::set).legacyArithmetic())
     {
         let i :=
-            λ(s: Size, x: RmwOperands(s)) => Instr::arithmetic(Arithmetic::alu(op, s, Ndd::inPlace(x), FlagEffect::set));
+            λ (s: Size, x: RmwOperands(s)) => Instr::arithmetic(Arithmetic::alu(op, s, Ndd::inPlace(x), FlagEffect::set));
         Tactic::joined(
             Tactic::joined(
                 Tactic::joined(
@@ -194,8 +194,8 @@ namespace Arithmetic {
     ):
         Good(Instr::arithmetic(Arithmetic::alu(op, size, operands, effect)), Arithmetic::alu(op, size, operands, effect).promotedArithmetic())
     {
-        let X := λ(s: Size) => Ndd<RmwOperands(s), TwoOperands(s)>;
-        let i := λ(s: Size, x: X(s)) => Instr::arithmetic(Arithmetic::alu(op, s, x, effect));
+        let X := λ (s: Size) => Ndd<RmwOperands(s), TwoOperands(s)>;
+        let i := λ (s: Size, x: X(s)) => Instr::arithmetic(Arithmetic::alu(op, s, x, effect));
         Tactic::joined(
             Tactic::joined(
                 Tactic::joined(
@@ -768,7 +768,7 @@ namespace Arithmetic {
     theorem carry_legacy(op: CarryOp, size: Size, x: RmwOperands(size)):
         Good(Instr::arithmetic(Arithmetic::withCarry(op, size, Ndd::inPlace(x))), Arithmetic::withCarry(op, size, Ndd::inPlace(x)).legacyArithmetic())
     {
-        let i := λ(s: Size, x: RmwOperands(s)) => Instr::arithmetic(Arithmetic::withCarry(op, s, Ndd::inPlace(x)));
+        let i := λ (s: Size, x: RmwOperands(s)) => Instr::arithmetic(Arithmetic::withCarry(op, s, Ndd::inPlace(x)));
         Tactic::joined(
             Tactic::joined(
                 Tactic::joined(
@@ -831,8 +831,8 @@ namespace Arithmetic {
     theorem carry_promoted(op: CarryOp, size: Size, operands: Ndd<RmwOperands(size), TwoOperands(size)>):
         Good(Instr::arithmetic(Arithmetic::withCarry(op, size, operands)), Arithmetic::withCarry(op, size, operands).promotedArithmetic())
     {
-        let X := λ(s: Size) => Ndd<RmwOperands(s), TwoOperands(s)>;
-        let i := λ(s: Size, x: X(s)) => Instr::arithmetic(Arithmetic::withCarry(op, s, x));
+        let X := λ (s: Size) => Ndd<RmwOperands(s), TwoOperands(s)>;
+        let i := λ (s: Size, x: X(s)) => Instr::arithmetic(Arithmetic::withCarry(op, s, x));
         Tactic::joined(
             Tactic::joined(
                 Tactic::joined(

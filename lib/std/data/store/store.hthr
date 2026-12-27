@@ -31,7 +31,7 @@ theorem store_reads<A>(
     s: SlotMap<A>, k: SlotKey, v: A,
     h: s.entries.get(k.idx) = Some(Occupied(k.generation, v)),
 ): store_get(s, k) = Some(v) {
-    cong_fn(store_read_slot<A>(k), h).trans(cong_fn(λ(b: Bool) => choose(b, Some(v), None<A>), same_self(k.generation)))
+    cong_fn(store_read_slot<A>(k), h).trans(cong_fn(λ (b: Bool) => choose(b, Some(v), None<A>), same_self(k.generation)))
 }
 
 theorem store_alloc_reads<A>(s: SlotMap<A>, v: A): store_get(s.alloc(v).fst, s.alloc(v).snd) = Some(v) {
@@ -41,7 +41,7 @@ theorem store_alloc_reads<A>(s: SlotMap<A>, v: A): store_get(s.alloc(v).fst, s.a
 theorem store_put_valid<A>(s: SlotMap<A>, k: SlotKey, v: A, h: s.Has(k)):
     store_put(s, k, v).entries.get(k.idx) = Some(Occupied(k.generation, v))
 {
-    nth_update_here(s.entries, k.idx, store_replace(k, v), Occupied(k.generation, h.witness), h.proof).trans(cong_fn(λ(b: Bool) => Some(Occupied(k.generation, choose(b, v, h.witness))), same_self(k.generation)))
+    nth_update_here(s.entries, k.idx, store_replace(k, v), Occupied(k.generation, h.witness), h.proof).trans(cong_fn(λ (b: Bool) => Some(Occupied(k.generation, choose(b, v, h.witness))), same_self(k.generation)))
 }
 
 theorem store_put_reads<A>(s: SlotMap<A>, k: SlotKey, v: A, h: s.Has(k)): store_get(store_put(s, k, v), k) = Some(v) {

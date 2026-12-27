@@ -37,7 +37,7 @@ fn DecEq::of<A>(
 
 /// Two values are equal if this function gives equal answers for them.
 fn DecEq::along<A, B: DecEq>(f: A → B, inj: (x, y: A) → f(x) = f(y) → x = y) → DecEq<A> {
-    DecEq::of(λ x y => B.eq_bit(f(x), f(y)), λ x y R yes no => DecEq::cases(f(x), f(y), R, λ e => yes(inj(x, y, e)), λ n => no(λ e => n(J(λ(z: A, q: x = z) => f(x) = f(z), Refl(), e)))))
+    DecEq::of(λ x y => B.eq_bit(f(x), f(y)), λ x y R yes no => DecEq::cases(f(x), f(y), R, λ e => yes(inj(x, y, e)), λ n => no(λ e => n(J(λ (z: A, q: x = z) => f(x) = f(z), Refl(), e)))))
 }
 
 /// `if a = b` for the values of any type that has `DecEq`.

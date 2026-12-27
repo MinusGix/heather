@@ -42,7 +42,7 @@ fn eg_search<Op, R, D>(
 }
 
 fn eg_trial<Op, R, D>(s: ESearch<Op, R, D>, i: ℕ) → Option<ETrial<Op, R, D>> {
-    map_option(λ(e: EEntry<Op, R, D>) => ETrial::mk(s.base, e.decision), s.entries.get(i))
+    map_option(λ (e: EEntry<Op, R, D>) => ETrial::mk(s.base, e.decision), s.entries.get(i))
 }
 
 fn eg_offers<Op, R, D>(xs: List<EEntry<Op, R, D>>) → List<EWinner<Op, R>> {
@@ -84,5 +84,5 @@ theorem eg_search_len<Op, R, D>(
 }
 
 theorem eg_first_best<Op, R>(x, y: EWinner<Op, R>, h: x.after.cost <= y.after.cost): eg_best_offer([x, y]) = Some(x) {
-    cong(λ(b: Bool) => choose(b, Some(x), Some(y)), leb(x.after.cost, y.after.cost), true, leb_true(x.after.cost, y.after.cost, h))
+    cong(λ (b: Bool) => choose(b, Some(x), Some(y)), leb(x.after.cost, y.after.cost), true, leb_true(x.after.cost, y.after.cost, h))
 }

@@ -91,12 +91,12 @@ namespace Finds {
     theorem of<α>(
         { T: Slots }, { m: DecodeM(α) }, { o: Operands }, P: α → Sort, gs: List<PrefixField>,
         k: PutsRule::setsOnly(o, gs),
-        h: (f: Form, c: Ctx(f), p: Pos) → Carries(_, c, T, o) → Sigma(λ(a: α) => Sigma(λ(ph: Phase) => P(a) × Reads<_>(_, c, m, p, a, Pos(phase = ph, used = gs ++ p.used, imm = p.imm)) × ((beq(p.phase, Phase::address) || T.contains(Slots::Slot::operand)) = true → ph = Phase::address))),
+        h: (f: Form, c: Ctx(f), p: Pos) → Carries(_, c, T, o) → Sigma(λ (a: α) => Sigma(λ (ph: Phase) => P(a) × Reads<_>(_, c, m, p, a, Pos(phase = ph, used = gs ++ p.used, imm = p.imm)) × ((beq(p.phase, Phase::address) || T.contains(Slots::Slot::operand)) = true → ph = Phase::address))),
         f: Form, c: Ctx(f), p: Pos, rest: List<Byte>,
         x: Carries(_, c, T, o),
         u: T.contains(Slots::Slot::immFirst) → Ready(f, p),
         i: p.imm = o.imm ++ rest,
-    ): Sigma(λ(a: α) => Sigma(λ(q: Pos) => P(a) × Reads<_>(_, c, m, p, a, q) × Passes(T, o, p, q, rest))) {
+    ): Sigma(λ (a: α) => Sigma(λ (q: Pos) => P(a) × Reads<_>(_, c, m, p, a, q) × Passes(T, o, p, q, rest))) {
         let pair := h(f, c, p, x);
         (pair.fst, (_, (pair.snd.snd.fst, (pair.snd.snd.snd.fst, Passes(imm = by ground(Pos::uses, List::contains, List::any, PutsRule::setsOnly, List::isEmpty, List::all), uses = λ g => by ground(pair.snd.snd.snd.snd, PutsRule::sets(o, gs, g, k), Slots::any_append(gs, p.used, λ x' => beq(g, x')), Pos::uses, List::contains, List::any), phase = pair.snd.snd.snd.snd)))))
     }
@@ -158,13 +158,13 @@ namespace Finds {
         ready: T.contains(Slots::Slot::immFirst) → Ready(f, p),
         i: p.imm = o.imm ++ rest,
     ):
-        Sigma(λ(a: α) => Sigma(λ(q: Pos) => P(a) × Reads<_>(_, c, DecodeM::isRegister.bind(k), p, a, q) × Passes(T, o, p, q, rest)))
+        Sigma(λ (a: α) => Sigma(λ (q: Pos) => P(a) × Reads<_>(_, c, DecodeM::isRegister.bind(k), p, a, q) × Passes(T, o, p, q, rest)))
     {
         let n: T.marked(o) :=
             by ground(Reads::granted(c.d, f, _, x.needs), l.marked, Pos::sawModrm, Pos::uses, Form::rm, Slots::fields, Slots::keep, List::contains, List::any, Option::or, List::findSome_opt, Option::any);
         {
             let rm :=
-                λ(y: T.contains(Slots::Slot::operand)) => Path::along(λ v => v.rm, Carries::at(x, Slots::Slot::rm, PutsRule::operand_at(T, l.formed).fst(y).fst));
+                λ (y: T.contains(Slots::Slot::operand)) => Path::along(λ v => v.rm, Carries::at(x, Slots::Slot::rm, PutsRule::operand_at(T, l.formed).fst(y).fst));
             {
                 let pair :=
                     h(! f.rm().isMemory(), n, λ y => by ground(rm(y), PutsRule::memory_at(T, o, n).fst(y), Pos::sawModrm, Pos::uses, Form::rm, Slots::fields, Slots::keep, List::contains, List::any, Option::or, List::findSome_opt, Option::any), f, c, p.sawModrm(), rest, x, by ground(Pos::sawModrm, Pos::uses, Form::rm, Slots::fields, Slots::keep, List::contains, List::any, Option::or, List::findSome_opt, Option::any), i);
@@ -182,7 +182,7 @@ namespace Finds {
     ): Finds(T, DecodeM::isRegister.bind(λ b => if b { x } else { y }), P, o) {
         Finds::test(_, P, l, by ground(PutsRule::operand_at(T, l.formed), List::contains, List::any), λ b n r => {
             let e: b = true := by ground(PutsRule::memory_at(T, o, n), r, k);
-            Path::carry(λ(b: Bool) => Finds(T, if b { x } else { y }, P, o), Path::back(e), h)
+            Path::carry(λ (b: Bool) => Finds(T, if b { x } else { y }, P, o), Path::back(e), h)
         })
     }
 
@@ -380,7 +380,7 @@ namespace Steps {
     ): PutsRule::Steps<_>([[Slots::Slot::modrm], ..Ts], DecodeM::isRegister.bind(k), a, o) {
         PutsRule::Steps(out = λ e => {
             let x :=
-                λ(b: Bool) => Puts::skip(k, Puts::widen(U = [Slots::Slot::modrm], Puts::pure(a = b, Refl()), Refl()), h(b).out(e), Refl());
+                λ (b: Bool) => Puts::skip(k, Puts::widen(U = [Slots::Slot::modrm], Puts::pure(a = b, Refl()), Refl()), h(b).out(e), Refl());
             Puts(only = x(true).only, finds = Finds::test(k, _, x(true).only, Refl(), λ b _ _ => x(b).finds))
         })
     }
@@ -515,7 +515,7 @@ namespace Puts {
         x: Carries(_, c, T, o),
         u: T.contains(Slots::Slot::immFirst) → Ready(f, p),
         i: p.imm = o.imm ++ rest,
-    ): Sigma(λ(y: β) => Sigma(λ(q: Pos) => (y = b) × Reads<_>(_, c, m.bind(k), p, y, q) × Passes(T, o, p, q, rest))) {
+    ): Sigma(λ (y: β) => Sigma(λ (q: Pos) => (y = b) × Reads<_>(_, c, m.bind(k), p, y, q) × Passes(T, o, p, q, rest))) {
         let r := h.finds(f, c, p, rest, x, u, i);
         (b, (r.snd.fst, (Refl(), (Reads::bind(k, Reads::to(r.snd.snd.snd.fst, r.snd.snd.fst), g(f, c, r.snd.fst, x)), r.snd.snd.snd.snd))))
     }
@@ -592,13 +592,13 @@ namespace PutsRule {
         s: Seg, n, a: Bool, o: Option<Seg>, b, base: Option<Gpr>,
         e: o = Some(s),
         k: b = base,
-        h: ((! n) || Option::all(λ(s: Seg) => Option::all(λ(x: Seg) => beq(x, s), if n && a { Some(Seg::ds) } else { Option::filter(λ(x: Seg) => bne(x, DecodeM::usualSeg(b)), o) }) && Option::all(λ(x: Seg) => beq(x, Seg::ds), Option::filter(λ(x: Seg) => bne(x, DecodeM::usualSeg(b)), o)), o)) = true,
+        h: ((! n) || Option::all(λ (s: Seg) => Option::all(λ (x: Seg) => beq(x, s), if n && a { Some(Seg::ds) } else { Option::filter(λ (x: Seg) => bne(x, DecodeM::usualSeg(b)), o) }) && Option::all(λ (x: Seg) => beq(x, Seg::ds), Option::filter(λ (x: Seg) => bne(x, DecodeM::usualSeg(b)), o)), o)) = true,
     ):
-        Option::getD(if n && a { Some(Seg::ds) } else { Option::filter(λ(x: Seg) => bne(x, DecodeM::usualSeg(b)), o) }, DecodeM::usualSeg(base)) = s
+        Option::getD(if n && a { Some(Seg::ds) } else { Option::filter(λ (x: Seg) => bne(x, DecodeM::usualSeg(b)), o) }, DecodeM::usualSeg(base)) = s
     {
         match o {
             None => by ground(e),
-            Some(t) => Path::carry(λ(y: Option<Gpr>) => Option::getD(if n && a { Some(Seg::ds) } else { Option::filter(λ(x: Seg) => bne(x, DecodeM::usualSeg(b)), Some(t)) }, DecodeM::usualSeg(y)) = s, k, {
+            Some(t) => Path::carry(λ (y: Option<Gpr>) => Option::getD(if n && a { Some(Seg::ds) } else { Option::filter(λ (x: Seg) => bne(x, DecodeM::usualSeg(b)), Some(t)) }, DecodeM::usualSeg(y)) = s, k, {
                 let q: t = s := by ground(e);
                 Path::then(seg_is_go(t, n, a, DecodeM::usualSeg(b), h), q)
             }),

@@ -49,7 +49,7 @@ namespace Agent {
         match beq(b, a).decide() {
             Inr(e) => e,
             Inl(e) =>
-                impossible_tf(Eq::trans(self(b), eq_subst_l(λ(c: Agent<Fin(n)>) => beq(c, b) = false, same_agent(e), h))),
+                impossible_tf(Eq::trans(self(b), eq_subst_l(λ (c: Agent<Fin(n)>) => beq(c, b) = false, same_agent(e), h))),
         }
     }
 }
@@ -62,7 +62,7 @@ namespace PageEntry {
     theorem agree_turn({ d, e: PageEntry }, h: Agree(d, e)): Agree(e, d) { Agree(flagged = h.flagged) }
 
     theorem agree_same({ d, e: PageEntry }, h: d = e): Agree(d, e) {
-        eq_subst_r(λ(x: PageEntry) => Agree(d, x), h, Agree(flagged = Refl()))
+        eq_subst_r(λ (x: PageEntry) => Agree(d, x), h, Agree(flagged = Refl()))
     }
 }
 
@@ -130,7 +130,7 @@ namespace Holding {
     ): m.view(Agent::processor(j)).get(x) = m.contents.get(x) {
         Bytes::all_missed(m.pending(Agent::processor(j)), x, m.contents.get(x), λ s held => {
             let w := Member::of_map(BufferEntry::bytes, m.buffer.get(Agent::processor(j)), held);
-            eq_subst_l(λ(s: Bytes) => s.Miss(x), w.is, avoid_entry(h.pending(w.from, w.held), a, holds, x, low, high))
+            eq_subst_l(λ (s: Bytes) => s.Miss(x), w.is, avoid_entry(h.pending(w.from, w.held), a, holds, x, low, high))
         })
     }
 }

@@ -329,7 +329,7 @@ namespace Gcm {
         let low := product(a0, k0);
         let middle := product(a1, k0) ⊕ product(a0, k1);
         let high := product(a1, k1);
-        let at := λ(l, m, n, h: BitVec(128)) => h ⊕ folded((m ⊕ n) ⊕ folded(l));
+        let at := λ (l, m, n, h: BitVec(128)) => h ⊕ folded((m ⊕ n) ⊕ folded(l));
         have wides: reduced(a, k) = high ⊕ folded(middle ⊕ folded(low)) :=
             eq_congr(eq_congr(eq_congr(cong_fn(at, carryless_is(_, _)), carryless_is(_, _)), carryless_is(_, _)), carryless_is(_, _));
         let power := product(x64, x64);

@@ -285,7 +285,7 @@ theorem Loop::word_is_count<S>({ w: ℕ }, x: BitVec(w), body: (i: BitVec(w)) �
     Loop::count_by(BitVec::op_count(n := w), x, body).run((BitVec::ofNat(0), s)) = Loop::count(x.toNat(), λ i s h => body(BitVec::ofNat(i), s, eq_subst_l(λ k => k < x.toNat(), Lanes::word_number(x, i, h), h))).run((0, s))
 {
     let numbered :=
-        λ(i: ℕ) (s: S) (h: i < x.toNat()) => body(BitVec::ofNat(i), s, eq_subst_l(λ k => k < x.toNat(), Lanes::word_number(x, i, h), h));
+        λ (i: ℕ) (s: S) (h: i < x.toNat()) => body(BitVec::ofNat(i), s, eq_subst_l(λ k => k < x.toNat(), Lanes::word_number(x, i, h), h));
     Loop::count_by_same(
         BitVec::op_count(n := w),
         x,

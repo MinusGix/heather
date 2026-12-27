@@ -59,7 +59,7 @@ namespace Native {
     // Answers of a comparison take lanes as wide as what was compared. Where two ways meet they are all in
     // lanes of this width, the least one that fills whole registers.
     fn answer_width(n: ℕ) → Width {
-        let fills := λ(w: Width) => same(mul(registers_for(n, w), lanes_in(w)), n);
+        let fills := λ (w: Width) => same(mul(registers_for(n, w), lanes_in(w)), n);
         way(fills(Width::w8), Width::w8, way(fills(Width::w16), Width::w16, way(fills(Width::w32), Width::w32, Width::w64)))
     }
 

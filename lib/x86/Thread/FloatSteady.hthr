@@ -110,7 +110,7 @@ namespace Convert {
     theorem float_steady({ n: ℕ }, src, dst: Precision, c: Mxcsr, x: Bits(n)):
         convertFloat(src, dst, c.settings(), x) = convertFloat(src, dst, c, x)
     {
-        let of := λ(d: Mxcsr) => Ieee::convert(src.format(), dst.format(), d, Bits::zext(src.format().width(), x));
+        let of := λ (d: Mxcsr) => Ieee::convert(src.format(), dst.format(), d, Bits::zext(src.format().width(), x));
         map_eq(of, _, _, between_steady(src, dst, c)).trans(Ieee::convert_steady(src.format(), dst.format(), between(src, dst, c), Bits::zext(src.format().width(), x)))
     }
 
@@ -125,7 +125,7 @@ namespace Convert {
     theorem saturated_steady({ n: ℕ }, t: FloatFormat, c: Mxcsr, m: ℕ, x: Bits(n), sign: Sign):
         floatToSaturated(t, c.settings(), m, x, sign) = floatToSaturated(t, c, m, x, sign)
     {
-        map_eq(λ(r: FloatResult(m)) => FloatResult(value = if r.raised.contains(FloatException::invalid) { sign.limit(m, Ieee::unpack(t, c, Bits::zext(t.width(), x))) } else { r.value }, raised = r.raised), _, _, int_steady(t, c, m, x, sign))
+        map_eq(λ (r: FloatResult(m)) => FloatResult(value = if r.raised.contains(FloatException::invalid) { sign.limit(m, Ieee::unpack(t, c, Bits::zext(t.width(), x))) } else { r.value }, raised = r.raised), _, _, int_steady(t, c, m, x, sign))
     }
 }
 
@@ -133,26 +133,26 @@ theorem Conversion::steady({ n: ℕ }, k: Conversion, c: Mxcsr, m: ℕ, x: Bits(
     Conversion::apply(c.settings(), m, x, k) = Conversion::apply(c, m, x, k)
 {
     let whole :=
-        λ(src: Precision, fraction: Fraction, c: Mxcsr) => Fraction::control(Precision::control(c, src), fraction);
+        λ (src: Precision, fraction: Fraction, c: Mxcsr) => Fraction::control(Precision::control(c, src), fraction);
     have whole_steady: (src: Precision, fraction: Fraction) → whole(src, fraction, c.settings()) = whole(src, fraction, c).settings() :=
-        λ src fraction => map_eq(λ(c: Mxcsr) => Fraction::control(c, fraction), _, _, Precision::steady(c, src)).trans(Fraction::steady(Precision::control(c, src), fraction));
+        λ src fraction => map_eq(λ (c: Mxcsr) => Fraction::control(c, fraction), _, _, Precision::steady(c, src)).trans(Fraction::steady(Precision::control(c, src), fraction));
     match k {
         float(src, dst) =>
             map_eq(FloatResult::resize(m), _, _, Convert::float_steady(src.precision(), dst.precision(), c, x)),
         fromInt(sign, _, dst) => {
             let last :=
-                λ(r: FloatResult(_)) => if List::contains(FloatResult::resize(m, r).raised, FloatException::overflow) { (FloatResult::resize(m, r)) with { raised = [FloatException::inexact, ..FloatResult::resize(m, r).raised] } } else { FloatResult::resize(m, r) };
+                λ (r: FloatResult(_)) => if List::contains(FloatResult::resize(m, r).raised, FloatException::overflow) { (FloatResult::resize(m, r)) with { raised = [FloatException::inexact, ..FloatResult::resize(m, r).raised] } } else { FloatResult::resize(m, r) };
             map_eq(last, _, _, Ieee::of_int_steady(dst.precision().format(), c, Sign::toInt(x, sign)))
         },
         toInt(fraction, src, sign, _) => {
             let p := src.precision();
-            map_eq(λ(d: Mxcsr) => Convert::floatToInt(p.format(), d, m, x, sign), _, _, whole_steady(p, fraction)).trans(Convert::int_steady(p.format(), whole(p, fraction, c), m, x, sign))
+            map_eq(λ (d: Mxcsr) => Convert::floatToInt(p.format(), d, m, x, sign), _, _, whole_steady(p, fraction)).trans(Convert::int_steady(p.format(), whole(p, fraction, c), m, x, sign))
         },
         toSaturated(src, sign, _) => {
             let p := src.precision();
-            map_eq(λ(d: Mxcsr) => Convert::floatToSaturated(p.format(), d, m, x, sign), _, _, Fraction::steady(c, Fraction::truncated)).trans(Convert::saturated_steady(p.format(), Fraction::control(c, Fraction::truncated), m, x, sign))
+            map_eq(λ (d: Mxcsr) => Convert::floatToSaturated(p.format(), d, m, x, sign), _, _, Fraction::steady(c, Fraction::truncated)).trans(Convert::saturated_steady(p.format(), Fraction::control(c, Fraction::truncated), m, x, sign))
         },
         toByte(fraction, p, sign) =>
-            map_eq(FloatResult::resize(m), _, _, map_eq(λ(d: Mxcsr) => Convert::floatToSaturated(p.format(), d, 8, x, sign), _, _, whole_steady(p, fraction)).trans(Convert::saturated_steady(p.format(), whole(p, fraction, c), 8, x, sign))),
+            map_eq(FloatResult::resize(m), _, _, map_eq(λ (d: Mxcsr) => Convert::floatToSaturated(p.format(), d, 8, x, sign), _, _, whole_steady(p, fraction)).trans(Convert::saturated_steady(p.format(), whole(p, fraction, c), 8, x, sign))),
     }
 }

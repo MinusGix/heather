@@ -19,7 +19,7 @@ fn Words(widths: List<ℕ>) → Sort {
 }
 
 theorem Made::same_as(widths: List<ℕ>, n: ℕ, f: Words(widths) → Bits(n)):
-    Sigma(λ(g: Words(widths) → Bits(n)) => (x: Words(widths)) → g(x) = f(x))
+    Sigma(λ (g: Words(widths) → Bits(n)) => (x: Words(widths)) → g(x) = f(x))
 {
     (f, λ _ => Refl())
 }
@@ -36,7 +36,7 @@ namespace Made {
 
     // For a function of one word. workaround: [[k1-projection-against-a-slice]]. `is` gives `f((x, ()))`, and the
     // kernel computes the word in it instead of seeing that it is `x`.
-    theorem one({ k, n: ℕ }, g: Bits(k) → Bits(n), x: Bits(k)): by (λ(x: Words([k])) => g(x.fst), (x, ())) = g(x) {
-        is(λ(x: Words([k])) => g(x.fst), (x, ()))
+    theorem one({ k, n: ℕ }, g: Bits(k) → Bits(n), x: Bits(k)): by (λ (x: Words([k])) => g(x.fst), (x, ())) = g(x) {
+        is(λ (x: Words([k])) => g(x.fst), (x, ()))
     }
 }

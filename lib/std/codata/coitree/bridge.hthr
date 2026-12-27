@@ -5,7 +5,7 @@ import self::eutt;
 fn CoTree::of_tree<R>(E: Events, t: ITree<R>(E)) → CoTree<R>(E) {
     CoTree::unfold(
         E,
-        λ(s: ITree<R>(E)) => match s {
+        λ (s: ITree<R>(E)) => match s {
             Ret(r) => ORet(r),
             Tau(u) => OTau(u),
             Vis(c, k) => OVis(c, k),
@@ -41,7 +41,7 @@ theorem CoTree::of_tree_traces<R>(E: Events, n: ℕ, t: ITree<R>(E), tr: Trace<R
 {
     match n generalizing (t, tr) {
         0 =>
-            λ(it: CutTrace<R>(E, tr)) => tree_subst(tree_sym<Trace<R>(E)>(tr, TEnd, CutTrace::ended(E, tr, it)), λ y q => IsTrace(E, t, y), IsTrace::nil(E, t)),
+            λ (it: CutTrace<R>(E, tr)) => tree_subst(tree_sym<Trace<R>(E)>(tr, TEnd, CutTrace::ended(E, tr, it)), λ y q => IsTrace(E, t, y), IsTrace::nil(E, t)),
         m + 1 with (ih) => match t {
             Ret(_) => λ it => it,
             Tau(s) => λ it => ih(s, tr, it),
@@ -62,7 +62,7 @@ theorem CoTree::of_tree_converges<R>(E: Events, t: ITree<R>(E), tr: Trace<R>(E))
             let c: Converges<R>(E, λ n => CoTree::approx(E, n, CoTree::of_tree(E, s)), tr) := ih(tr, it);
             Converges::mk(Succ(c.n), c.h)
         },
-        Vis(c, k) with (ih) => λ(it: VisTrace<R>(E, c, tr, λ a rest => IsTrace(E, k(a), rest))) => match it {
+        Vis(c, k) with (ih) => λ (it: VisTrace<R>(E, c, tr, λ a rest => IsTrace(E, k(a), rest))) => match it {
             Prefix(at) => CoTree::converges_nil(E, CoTree::of_tree(E, Vis(c, k)), tr, at),
             TracePending(at) =>
                 Converges::mk(1, @TracePending(R, E, c, tr, λ a rest => IsTrace(E, CoTree::approx(E, 0, CoTree::of_tree(E, k(a))), rest), at)),
@@ -73,7 +73,7 @@ theorem CoTree::of_tree_converges<R>(E: Events, t: ITree<R>(E), tr: Trace<R>(E))
             },
         },
         Cut =>
-            λ(it: CutTrace<R>(E, tr)) => CoTree::converges_nil(E, CoTree::of_tree<R>(E, Cut), tr, CutTrace::ended(E, tr, it)),
+            λ (it: CutTrace<R>(E, tr)) => CoTree::converges_nil(E, CoTree::of_tree<R>(E, Cut), tr, CutTrace::ended(E, tr, it)),
     }
 }
 

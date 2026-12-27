@@ -46,14 +46,14 @@ theorem wrap_le(m, n: ℕ): wrap(m, n) <= n {
 }
 
 theorem increment_exact(m, x: ℕ, h: Succ(x) < m): increment(m, x) = Succ(x) {
-    cong(λ(b: Bool) => choose(b, 0, Succ(x)), same(Succ(x), m), false, force_false(same(Succ(x), m), λ(e: same(Succ(x), m)) => below_distinct(Succ(x), m, h, same_sound(Succ(x), m, e))))
+    cong(λ (b: Bool) => choose(b, 0, Succ(x)), same(Succ(x), m), false, force_false(same(Succ(x), m), λ (e: same(Succ(x), m)) => below_distinct(Succ(x), m, h, same_sound(Succ(x), m, e))))
 }
 
 theorem wrap_exact(m, n: ℕ): n < m → wrap(m, n) = n {
     match n {
-        0 => λ(h: 0 < m) => Refl(),
+        0 => λ (h: 0 < m) => Refl(),
         k + 1 with (ih) =>
-            λ(h: Succ(k) < m) => cong(increment(m), wrap(m, k), k, ih(below_prev(k, m, h))).trans(increment_exact(m, k, h)),
+            λ (h: Succ(k) < m) => cong(increment(m), wrap(m, k), k, ih(below_prev(k, m, h))).trans(increment_exact(m, k, h)),
     }
 }
 
@@ -67,12 +67,12 @@ theorem len_u64_toNat<A>(xs: List<A>, h: xs.len() < modulus()): len_u64(xs) = xs
     wrap_exact(modulus(), xs.len(), h)
 }
 
-fn List::replace<A>(xs: List<A>, i: ℕ, v: A) → List<A> { xs.update(i, λ(x: A) => v) }
+fn List::replace<A>(xs: List<A>, i: ℕ, v: A) → List<A> { xs.update(i, λ (x: A) => v) }
 
 fn put_at<A>(xs: List<A>, i: ℕ, v: A, h: ∥i < xs.len()∥) → List<A> { xs.replace(i, v) }
 
 theorem put_at_eq_update<A>(xs: List<A>, i: ℕ, v: A, h: ∥i < xs.len()∥):
-    put_at(xs, i, v, h) = xs.update(i, λ(x: A) => v)
+    put_at(xs, i, v, h) = xs.update(i, λ (x: A) => v)
 {
     Refl()
 }
@@ -82,7 +82,7 @@ theorem length_replace<A>(xs: List<A>, i: ℕ, v: A): xs.replace(i, v).len() = x
         [] => Refl(),
         [x, ..t] with (ih) => match i {
             0 => Refl(),
-            j + 1 => cong(λ(n: ℕ) => Succ(n), t.replace(j, v).len(), t.len(), ih(j)),
+            j + 1 => cong(λ (n: ℕ) => Succ(n), t.replace(j, v).len(), t.len(), ih(j)),
         },
     }
 }
@@ -114,16 +114,16 @@ theorem nth_put_at_same<A>(xs: List<A>, i: ℕ, v: A, h: ∥i < xs.len()∥): pu
 
 theorem unchanged<A>(xs: List<A>, i, k: ℕ, v: A): ((k = i) → Empty) → xs.replace(i, v).get(k) = xs.get(k) {
     match xs generalizing (i, k) {
-        [] => λ(ne: (k = i) → Empty) => Refl(),
+        [] => λ (ne: (k = i) → Empty) => Refl(),
         [x, ..t] with (ih) => match i {
             0 => match k {
-                0 => λ(ne: (0 = 0) → Empty) => false_elim(ne(Refl())),
-                j + 1 => λ(ne: (Succ(j) = 0) → Empty) => Refl(),
+                0 => λ (ne: (0 = 0) → Empty) => false_elim(ne(Refl())),
+                j + 1 => λ (ne: (Succ(j) = 0) → Empty) => Refl(),
             },
             a + 1 => match k {
-                0 => λ(ne: (0 = Succ(a)) → Empty) => Refl(),
+                0 => λ (ne: (0 = Succ(a)) → Empty) => Refl(),
                 j + 1 =>
-                    λ(ne: (Succ(j) = Succ(a)) → Empty) => ih(a, j, λ(e: j = a) => ne(cong(λ(n: ℕ) => Succ(n), j, a, e))),
+                    λ (ne: (Succ(j) = Succ(a)) → Empty) => ih(a, j, λ (e: j = a) => ne(cong(λ (n: ℕ) => Succ(n), j, a, e))),
             },
         },
     }

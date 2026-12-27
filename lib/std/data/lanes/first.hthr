@@ -95,7 +95,7 @@ namespace Lanes {
         n, m: ℕ, { test: (i: ℕ) → i < m → Bool }, { block: (i: ℕ) → i + n <= m → Lanes<Bool, n> },
         gives: Gives(n, m, test, block),
     ): first(n, m, test, block) = first_from(m, test, 0) {
-        let passes := λ(k: ℕ) (h: k < m / n) => block(n * k, round_there(n, m, k, h)).any();
+        let passes := λ (k: ℕ) (h: k < m / n) => block(n * k, round_there(n, m, k, h)).any();
         let k := first_from(m / n, passes, 0);
         have found: First(m / n, passes, 0, k) := First::of_loop(m / n, passes, 0, by omega);
         have in_all: k <= m / n := found.within;

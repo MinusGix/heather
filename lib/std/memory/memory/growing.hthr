@@ -194,7 +194,7 @@ theorem Space::on_long<R>(
 ): Space::on(s, start, n, there, f).snd.words.len() = s.words.len() {
     have fits: start.toNat() + n.toNat() <= s.words.len() := there;
     have long := keeps(s.part(start, n), Space::part_len(s, start, n, there));
-    List::len_written(s.words, _, start.toNat(), eq_subst_l(λ(k: ℕ) => start.toNat() + k <= s.words.len(), long, fits))
+    List::len_written(s.words, _, start.toNat(), eq_subst_l(λ (k: ℕ) => start.toNat() + k <= s.words.len(), long, fits))
 }
 
 theorem piece_take_is(ws: List<u64>, count, n: u64, region: Region(count), long: ws.len() = (512 * count).toNat()):
@@ -288,7 +288,7 @@ theorem Growing::has(
     h: Growing, { start, n: u64 },
     there: start.toNat() + n.toNat() <= h.long.toNat(),
 ): h.space.Has(start, n) {
-    eq_subst_r(λ(k: ℕ) => start.toNat() + n.toNat() <= k, h.known, there)
+    eq_subst_r(λ (k: ℕ) => start.toNat() + n.toNat() <= k, h.known, there)
 }
 
 namespace Growing {
@@ -459,7 +459,7 @@ namespace Growing {
             true =>
                 (true, Growing::mk(space, h.long + 512 * count, grown_long(h.known, longer(h.small, few, low).left, says), longer(h.small, few, low).right)),
             false =>
-                (false, Growing::mk(space, h.long, Eq::trans(h.known, cong(λ(ws: List<u64>) => ws.len(), _, _, says.left)), h.small)),
+                (false, Growing::mk(space, h.long, Eq::trans(h.known, cong(λ (ws: List<u64>) => ws.len(), _, _, says.left)), h.small)),
         }
     }
 

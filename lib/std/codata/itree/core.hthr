@@ -28,11 +28,11 @@
 import std::core::logic;
 import std::num::nat;
 
-theorem tree_sym<A>(x, y: A, h: x = y): y = x { J(λ(z: A, p: x = z) => z = x, Refl(), h) }
+theorem tree_sym<A>(x, y: A, h: x = y): y = x { J(λ (z: A, p: x = z) => z = x, Refl(), h) }
 
 theorem tree_flip<A>({ x, y: A }, h: x = y): y = x { tree_sym(x, y, h) }
 
-theorem tree_cong<A, B>(f: A → B, x, y: A, h: x = y): f(x) = f(y) { J(λ(z: A, p: x = z) => f(x) = f(z), Refl(), h) }
+theorem tree_cong<A, B>(f: A → B, x, y: A, h: x = y): f(x) = f(y) { J(λ (z: A, p: x = z) => f(x) = f(z), Refl(), h) }
 
 theorem tree_subst<A>({ x, y: A }, h: x = y, P: (z: A) → x = z → Sort, p: P(x, Refl())): P(y, h) { J(P, p, h) }
 

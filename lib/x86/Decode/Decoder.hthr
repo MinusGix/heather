@@ -193,7 +193,7 @@ namespace Decoder {
 
 namespace Head {
     fn setFields(h: Head) → List<PrefixField> {
-        List::filterMap(λ(x: PrefixField × Bool) => if x.snd { Some(x.fst) } else { None }, [(PrefixField::lock, h.lock), (PrefixField::x4, bne(h.x4, 0) && (! h.rex2)), (PrefixField::vvvv, bne(h.vvvv, 0)), (PrefixField::v4, bne(h.v4, 0)), (PrefixField::aaa, bne(h.aaa, bv(0, 3))), (PrefixField::z, h.z), (PrefixField::evexB, h.evexB), (PrefixField::nd, h.nd)])
+        List::filterMap(λ (x: PrefixField × Bool) => if x.snd { Some(x.fst) } else { None }, [(PrefixField::lock, h.lock), (PrefixField::x4, bne(h.x4, 0) && (! h.rex2)), (PrefixField::vvvv, bne(h.vvvv, 0)), (PrefixField::v4, bne(h.v4, 0)), (PrefixField::aaa, bne(h.aaa, bv(0, 3))), (PrefixField::z, h.z), (PrefixField::evexB, h.evexB), (PrefixField::nd, h.nd)])
     }
 
     // UD1 and UD0 act as UD2 with an operand.

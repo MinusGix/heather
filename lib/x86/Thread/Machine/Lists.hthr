@@ -84,15 +84,15 @@ theorem same_image<A, B>(f: A → B, { x, y: A }, h: x = y): f(x) = f(y) { eq_su
 theorem same_cons<A>({ x, y: A }, { xs, ys: List<A> }, h: x = y, k: xs = ys): [x, ..xs] = [y, ..ys] { by rw(h, k) }
 
 theorem cons_head<A>({ x, y: A }, { xs, ys: List<A> }, h: [x, ..xs] = [y, ..ys]): x = y {
-    eq_subst_r(λ(l: List<A>) => x = l.headD(x), h, Refl())
+    eq_subst_r(λ (l: List<A>) => x = l.headD(x), h, Refl())
 }
 
 theorem cons_tail<A>({ x, y: A }, { xs, ys: List<A> }, h: [x, ..xs] = [y, ..ys]): xs = ys {
-    eq_subst_r(λ(l: List<A>) => xs = List::drop(1, l), h, Refl())
+    eq_subst_r(λ (l: List<A>) => xs = List::drop(1, l), h, Refl())
 }
 
 theorem nil_cons<A>({ y: A }, { ys: List<A> }, h: [] = [y, ..ys]): Empty {
-    impossible_tf(eq_subst_r(λ(l: List<A>) => true = l.isEmpty(), h, Refl()))
+    impossible_tf(eq_subst_r(λ (l: List<A>) => true = l.isEmpty(), h, Refl()))
 }
 
 theorem same_parts<A, B>({ a, c: A }, { b, d: B }, h: a = c, k: b = d): (a, b) = (c, d) { by rw(h, k) }
@@ -247,7 +247,7 @@ namespace Member {
         match xs {
             [] => none(h),
             [y, ..rest] => match cases(h) {
-                Inl(h) => here(List::map(f, rest), eq_subst_r(λ(z: A) => f(x) = f(z), h, Refl())),
+                Inl(h) => here(List::map(f, rest), eq_subst_r(λ (z: A) => f(x) = f(z), h, Refl())),
                 Inr(h) => Member::tail(f(y), List::map(f, rest), map(f, rest, h)),
             },
         }
@@ -303,7 +303,7 @@ namespace Member {
                     None => Kept::later(x, of_filterMap(f, rest, h)),
                     Some(z) => match cases(h) {
                         Inl(h) =>
-                            Kept(from = x, held = Member::head(rest), is = eq_subst_l(λ(v: B) => f(x) = Some(v), h, e)),
+                            Kept(from = x, held = Member::head(rest), is = eq_subst_l(λ (v: B) => f(x) = Some(v), h, e)),
                         Inr(h) => Kept::later(x, of_filterMap(f, rest, h)),
                     },
                 };
@@ -371,7 +371,7 @@ namespace List {
             [] => Refl(),
             [x, ..rest] => {
                 have skip: List::filter(p, [x, ..rest]) = List::filter(p, rest) := eq_subst_l(
-                    λ(b: Bool) => match b {
+                    λ (b: Bool) => match b {
                         true => [x, ..List::filter(p, rest)],
                         false => List::filter(p, rest),
                     } = List::filter(p, rest),
@@ -397,7 +397,7 @@ namespace List {
         match xs {
             [] => Refl(),
             [x, ..rest] =>
-                eq_subst_l(λ(r: List<B>) => [f(x), ..r] = [f(x), ..List::map(f, rest) ++ List::map(f, ys)], map_append(f, rest, ys), Refl()),
+                eq_subst_l(λ (r: List<B>) => [f(x), ..r] = [f(x), ..List::map(f, rest) ++ List::map(f, ys)], map_append(f, rest, ys), Refl()),
         }
     }
 

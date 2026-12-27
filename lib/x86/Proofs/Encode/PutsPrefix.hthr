@@ -98,10 +98,10 @@ namespace Carries {
     theorem byte_size(
         s: Size16Up, i, b, w, q: Bool,
         hw: w = Field::opSize(s).w,
-        hq: q = Option::any(λ(x: Size16To32) => bne(beq(x, Size16To32::b16), b), Field::opSize(s).size),
+        hq: q = Option::any(λ (x: Size16To32) => bne(beq(x, Size16To32::b16), b), Field::opSize(s).size),
         hi: beq(s, Size16Up::b64) → i = true,
     ): (if i && w { Size16Up::b64 } else if bne(b, q) { Size16Up::b16 } else { Size16Up::b32 }) = s {
-        Path::carry(λ(w: Bool) => (if i && w { Size16Up::b64 } else if bne(b, q) { Size16Up::b16 } else { Size16Up::b32 }) = s, Path::back(hw), Path::carry(λ(q: Bool) => (if i && Field::opSize(s).w { Size16Up::b64 } else if bne(b, q) { Size16Up::b16 } else { Size16Up::b32 }) = s, Path::back(hq),
+        Path::carry(λ (w: Bool) => (if i && w { Size16Up::b64 } else if bne(b, q) { Size16Up::b16 } else { Size16Up::b32 }) = s, Path::back(hw), Path::carry(λ (q: Bool) => (if i && Field::opSize(s).w { Size16Up::b64 } else if bne(b, q) { Size16Up::b16 } else { Size16Up::b32 }) = s, Path::back(hq),
             match s {
                 b16 => match i {
                     true => match b {
@@ -124,7 +124,7 @@ namespace Carries {
                     },
                 },
                 b64 =>
-                    Path::carry(λ(i: Bool) => (if i && true { Size16Up::b64 } else if bne(b, false) { Size16Up::b16 } else { Size16Up::b32 }) = Size16Up::b64, Path::back(hi(Refl())), Refl()),
+                    Path::carry(λ (i: Bool) => (if i && true { Size16Up::b64 } else if bne(b, false) { Size16Up::b16 } else { Size16Up::b32 }) = Size16Up::b64, Path::back(hi(Refl())), Refl()),
             }))
     }
 
@@ -136,7 +136,7 @@ namespace Carries {
 
     theorem byte_even(n: ℕ, e: n % 2 = 0): (Prefixes::byte(n + 0).bit(0) = false) × Prefixes::byte(n + 1).bit(0) {
         let at :=
-            λ(m: ℕ) => Path::then(Native::bit_number(Prefixes::byte(m), 0), Path::along(λ(x: ℕ) => beq((x / 1) % 2, 1), Native::toNat_ofNat(8, m)));
+            λ (m: ℕ) => Path::then(Native::bit_number(Prefixes::byte(m), 0), Path::along(λ (x: ℕ) => beq((x / 1) % 2, 1), Native::toNat_ofNat(8, m)));
         (Path::then(at(n + 0), byte_low(n, e).fst), Path::then(at(n + 1), byte_low(n, e).snd))
     }
 
@@ -144,10 +144,10 @@ namespace Carries {
         { f: Form }, { c: Ctx(f) }, { p: Pos }, s: Size16Up,
         odd: c.h().opcode.bit(0),
         hw: c.h().w = Field::opSize(s).w,
-        hq: c.h().prefix66 = Option::any(λ(x: Size16To32) => bne(beq(x, Size16To32::b16), beq(c.d.mode.codeSize(), Size16Up::b16)), Field::opSize(s).size),
+        hq: c.h().prefix66 = Option::any(λ (x: Size16To32) => bne(beq(x, Size16To32::b16), beq(c.d.mode.codeSize(), Size16Up::b16)), Field::opSize(s).size),
         hi: beq(s, Size16Up::b64) → c.d.is64Bit(),
     ): Reads<_>(_, c, DecodeM::opSizeOrByte, p, s.size(), p) {
-        Reads::bind(_, Reads::head, Reads::yes(_, odd, Reads::map(λ(x: Size16Up) => x.size(), Reads::to(byte_reads, byte_size(s, _, _, _, _, hw, hq, hi)))))
+        Reads::bind(_, Reads::head, Reads::yes(_, odd, Reads::map(λ (x: Size16Up) => x.size(), Reads::to(byte_reads, byte_size(s, _, _, _, _, hw, hq, hi)))))
     }
 
     theorem byte_case(
@@ -159,7 +159,7 @@ namespace Carries {
     ): Reads<_>(_, c, DecodeM::opSizeOrByte, p, sz, p) {
         match sz {
             b8 =>
-                Reads::bind(_, Reads::head, Reads::no(_, Path::then(o, bits.fst), Reads::bind(_, Reads::require(Path::then(Path::along(λ(q: Bool) => beq(f.variant.encoding, Encoding::legacy) || (! q), t.snd), Basics::or_true(_))), Reads::pure))),
+                Reads::bind(_, Reads::head, Reads::no(_, Path::then(o, bits.fst), Reads::bind(_, Reads::require(Path::then(Path::along(λ (q: Bool) => beq(f.variant.encoding, Encoding::legacy) || (! q), t.snd), Basics::or_true(_))), Reads::pure))),
             b16 =>
                 byte_wide(Size16Up::b16, Path::then(o, bits.snd), t.fst, t.snd, λ u => false_elim(Ground::differ(u))),
             b32 =>
@@ -174,8 +174,8 @@ namespace Carries {
         a: T.align() = 2, e: [Slots::Slot::size, Slots::Slot::w, Slots::Slot::low].all(T.contains()),
     ): Reads<_>(_, c, DecodeM::opSizeOrByte, p, sz, p) {
         let has :=
-            λ(s: Slots::Slot, i: [Slots::Slot::size, Slots::Slot::w, Slots::Slot::low].contains(s)) => Slots::all_has([Slots::Slot::size, Slots::Slot::w, Slots::Slot::low], T.contains(), s, e, i);
-        byte_case(sz, byte_even(f.opcode, Path::carry(λ(n: ℕ) => f.opcode % n = 0, a, k.low)), sized(k, has(Slots::Slot::size, Refl()), has(Slots::Slot::w, Refl())), Path::along(λ(b: Byte) => b.bit(0), opcode(k, has(Slots::Slot::low, Refl()))), k.needs)
+            λ (s: Slots::Slot, i: [Slots::Slot::size, Slots::Slot::w, Slots::Slot::low].contains(s)) => Slots::all_has([Slots::Slot::size, Slots::Slot::w, Slots::Slot::low], T.contains(), s, e, i);
+        byte_case(sz, byte_even(f.opcode, Path::carry(λ (n: ℕ) => f.opcode % n = 0, a, k.low)), sized(k, has(Slots::Slot::size, Refl()), has(Slots::Slot::w, Refl())), Path::along(λ (b: Byte) => b.bit(0), opcode(k, has(Slots::Slot::low, Refl()))), k.needs)
     }
 }
 
@@ -201,7 +201,7 @@ namespace Reads {
     {
         let v := Ctx::facts(c);
         let P :=
-            λ(b: Bool) => Reads<_>(_, c, if b { DecodeM::isRegister } else { DecodeM::pure(false) }, p, f.operands.rounding.isSome(), p with { phase = if b { PutsRule::afterModrm(p.phase) } else { p.phase } });
+            λ (b: Bool) => Reads<_>(_, c, if b { DecodeM::isRegister } else { DecodeM::pure(false) }, p, f.operands.rounding.isSome(), p with { phase = if b { PutsRule::afterModrm(p.phase) } else { p.phase } });
         Reads::bind(_, Reads::head, Basics::by_cases(
             f.operands.broadcast || f.operands.rounding.isSome(),
             λ e => {
@@ -230,10 +230,10 @@ namespace Reads {
         Reads<_>(_, c, DecodeM::lengthCode, p, if f.operands.rounding.isSome() { 2 } else { f.length().code() }, p with { phase = PutsPrefix::afterLength(f, p.phase) })
     {
         let P :=
-            λ(b: Bool) => Reads<_>(_, c, if b { DecodeM::pure(2) } else { DecodeM::head.bind(λ(h: Head) => DecodeM::pure(h.ll.toNat())) }, p with { phase = PutsPrefix::afterLength(f, p.phase) }, if b { 2 } else { f.length().code() }, p with { phase = PutsPrefix::afterLength(f, p.phase) });
+            λ (b: Bool) => Reads<_>(_, c, if b { DecodeM::pure(2) } else { DecodeM::head.bind(λ (h: Head) => DecodeM::pure(h.ll.toNat())) }, p with { phase = PutsPrefix::afterLength(f, p.phase) }, if b { 2 } else { f.length().code() }, p with { phase = PutsPrefix::afterLength(f, p.phase) });
         Reads::bind(_, Reads::hasRounding, Basics::by_option(f.operands.rounding,
-            λ e => Path::carry(P, Path::back(Path::along(λ(r: Option<Rounding>) => r.isSome(), e)), Reads::to(Reads::map(λ(h: Head) => h.ll.toNat(), Reads::head), lengthCode_none(f, e))),
-            λ r e => Path::carry(P, Path::back(Path::along(λ(r: Option<Rounding>) => r.isSome(), e)), Reads::pure)))
+            λ e => Path::carry(P, Path::back(Path::along(λ (r: Option<Rounding>) => r.isSome(), e)), Reads::to(Reads::map(λ (h: Head) => h.ll.toNat(), Reads::head), lengthCode_none(f, e))),
+            λ r e => Path::carry(P, Path::back(Path::along(λ (r: Option<Rounding>) => r.isSome(), e)), Reads::pure)))
     }
 
     theorem maskField(
@@ -322,7 +322,7 @@ namespace Puts {
     theorem branchOpSize_value(
         s: Size16Up, i, m, b, w, q: Bool,
         hw: w = Field::branchOpSize(s).w,
-        hq: q = Option::any(λ(x: Size16To32) => bne(beq(x, Size16To32::b16), b), Field::branchOpSize(s).size),
+        hq: q = Option::any(λ (x: Size16To32) => bne(beq(x, Size16To32::b16), b), Field::branchOpSize(s).size),
         hi: (if beq(s, Size16Up::b16) { (! i) || m } else if beq(s, Size16Up::b32) { ! i } else { i }) = true,
         hb: i = true → b = false,
     ): (if i && (! m) {
@@ -332,7 +332,7 @@ namespace Puts {
         if i && beq(z, Size16Up::b32) { Size16Up::b64 } else { z }
     }) = s {
         Path::carry(
-            λ(w: Bool) => (if i && (! m) {
+            λ (w: Bool) => (if i && (! m) {
                 Size16Up::b64
             } else {
                 let z := if i && w { Size16Up::b64 } else if bne(b, q) { Size16Up::b16 } else { Size16Up::b32 };
@@ -340,7 +340,7 @@ namespace Puts {
             }) = s,
             Path::back(hw),
             Path::carry(
-                λ(q: Bool) => (if i && (! m) {
+                λ (q: Bool) => (if i && (! m) {
                     Size16Up::b64
                 } else {
                     let z :=
@@ -413,12 +413,12 @@ namespace Puts {
     theorem tableOpSize_value(
         s: Size16Up, i, b, w, q: Bool,
         hw: w = Field::tableOpSize(s).w,
-        hq: q = Option::any(λ(x: Size16To32) => bne(beq(x, Size16To32::b16), b), Field::tableOpSize(s).size),
+        hq: q = Option::any(λ (x: Size16To32) => bne(beq(x, Size16To32::b16), b), Field::tableOpSize(s).size),
         hi: (if beq(s, Size16Up::b64) { i } else { ! i }) = true,
     ):
         (if i { Size16Up::b64 } else if i && w { Size16Up::b64 } else if bne(b, q) { Size16Up::b16 } else { Size16Up::b32 }) = s
     {
-        Path::carry(λ(q: Bool) => (if i { Size16Up::b64 } else if i && w { Size16Up::b64 } else if bne(b, q) { Size16Up::b16 } else { Size16Up::b32 }) = s, Path::back(hq), match s {
+        Path::carry(λ (q: Bool) => (if i { Size16Up::b64 } else if i && w { Size16Up::b64 } else if bne(b, q) { Size16Up::b16 } else { Size16Up::b32 }) = s, Path::back(hq), match s {
             b16 => match i {
                 false => match b {
                     true => Refl(),
@@ -470,9 +470,9 @@ namespace Puts {
         o: Option<Size16Up>,
         e: o = Some(s),
     ):
-        (if Option::any(λ(x: Size16Up) => bne(x, Mode::codeSize(m)), o) { if beq(Mode::codeSize(m), Size16Up::b32) { Size16Up::b16 } else { Size16Up::b32 } } else { Mode::codeSize(m) }) = s
+        (if Option::any(λ (x: Size16Up) => bne(x, Mode::codeSize(m)), o) { if beq(Mode::codeSize(m), Size16Up::b32) { Size16Up::b16 } else { Size16Up::b32 } } else { Mode::codeSize(m) }) = s
     {
-        Path::carry(λ(o: Option<Size16Up>) => (if Option::any(λ(x: Size16Up) => bne(x, Mode::codeSize(m)), o) { if beq(Mode::codeSize(m), Size16Up::b32) { Size16Up::b16 } else { Size16Up::b32 } } else { Mode::codeSize(m) }) = s, Path::back(e), match s {
+        Path::carry(λ (o: Option<Size16Up>) => (if Option::any(λ (x: Size16Up) => bne(x, Mode::codeSize(m)), o) { if beq(Mode::codeSize(m), Size16Up::b32) { Size16Up::b16 } else { Size16Up::b32 } } else { Mode::codeSize(m) }) = s, Path::back(e), match s {
             b16 => by ground(h, Mode::is64Bit, Mode::codeSize),
             b32 => by ground(h, Mode::is64Bit, Mode::codeSize),
             b64 => by ground(h, Mode::is64Bit, Mode::codeSize),
@@ -480,7 +480,7 @@ namespace Puts {
     }
 
     theorem addressSize_reads({ f: Form }, { c: Ctx(f) }, { p: Pos }):
-        Reads<_>(_, c, DecodeM::addressSize, p, Address::addressSizeOf(c.d, Option::any(λ(x: Size16Up) => bne(x, c.d.mode.codeSize()), f.operands.addressSize)), p)
+        Reads<_>(_, c, DecodeM::addressSize, p, Address::addressSizeOf(c.d, Option::any(λ (x: Size16Up) => bne(x, c.d.mode.codeSize()), f.operands.addressSize)), p)
     {
         Reads(out = Address::run_addressSize(c.state(p), _))
     }
@@ -488,11 +488,11 @@ namespace Puts {
     theorem addressSize({ s: Size16Up }): Puts<_>([Slots::Slot::addr], DecodeM::addressSize, s, Field::addressSize(s)) {
         match s {
             b16 =>
-                of(λ x => x, [], Only(formed = Refl(), within = Refl(), marked = Refl()), Refl(), λ f c p k => Reads::to(addressSize_reads, addressSize_value(Size16Up::b16, c.d.mode, k.needs(_, Member::head(_)), _, Path::along(λ(y: Operands) => y.addressSize, k.same)))),
+                of(λ x => x, [], Only(formed = Refl(), within = Refl(), marked = Refl()), Refl(), λ f c p k => Reads::to(addressSize_reads, addressSize_value(Size16Up::b16, c.d.mode, k.needs(_, Member::head(_)), _, Path::along(λ (y: Operands) => y.addressSize, k.same)))),
             b32 =>
-                of(λ x => x, [], Only(formed = Refl(), within = Refl(), marked = Refl()), Refl(), λ f c p k => Reads::to(addressSize_reads, addressSize_value(Size16Up::b32, c.d.mode, Refl(), _, Path::along(λ(y: Operands) => y.addressSize, k.same)))),
+                of(λ x => x, [], Only(formed = Refl(), within = Refl(), marked = Refl()), Refl(), λ f c p k => Reads::to(addressSize_reads, addressSize_value(Size16Up::b32, c.d.mode, Refl(), _, Path::along(λ (y: Operands) => y.addressSize, k.same)))),
             b64 =>
-                of(λ x => x, [], Only(formed = Refl(), within = Refl(), marked = Refl()), Refl(), λ f c p k => Reads::to(addressSize_reads, addressSize_value(Size16Up::b64, c.d.mode, k.needs(_, Member::head(_)), _, Path::along(λ(y: Operands) => y.addressSize, k.same)))),
+                of(λ x => x, [], Only(formed = Refl(), within = Refl(), marked = Refl()), Refl(), λ f c p k => Reads::to(addressSize_reads, addressSize_value(Size16Up::b64, c.d.mode, k.needs(_, Member::head(_)), _, Path::along(λ (y: Operands) => y.addressSize, k.same)))),
         }
     }
 
@@ -504,13 +504,13 @@ namespace Puts {
     theorem lengthCode_value(
         r: Option<Rounding>, i: Bool, o: Option<Length>, x: Option<Length>, l: Length,
         e: o = Some(l),
-        h: (r.isNone() || (i && Option::all(λ(x: Length) => beq(x, Length::v512), o))) = true,
+        h: (r.isNone() || (i && Option::all(λ (x: Length) => beq(x, Length::v512), o))) = true,
     ): (if r.isSome() { 2 } else { o.or(x).getD(Length::v128).code() }) = l.code() {
         by ground(e, h, Option::isSome, Option::isNone, Option::all, Option::or, Length::code)
     }
 
     theorem lengthCode(l: Length): Puts<_>([Slots::Slot::length], DecodeM::lengthCode, l.code(), Field::length(l)) {
-        rounding([], Only(formed = Refl(), within = Refl(), marked = Refl()), Refl(), Refl(), λ f c p k => Reads::to(Reads::lengthCode, lengthCode_value(f.operands.rounding, f.rm().isRegister(), f.operands.length, _, l, Path::along(λ(y: Operands) => y.length, k.same), Ctx::facts(c).rounding)))
+        rounding([], Only(formed = Refl(), within = Refl(), marked = Refl()), Refl(), Refl(), λ f c p k => Reads::to(Reads::lengthCode, lengthCode_value(f.operands.rounding, f.rm().isRegister(), f.operands.length, _, l, Path::along(λ (y: Operands) => y.length, k.same), Ctx::facts(c).rounding)))
     }
 
     theorem length({ l: Length }): Puts<_>([Slots::Slot::length], DecodeM::length, l, Field::length(l)) {
@@ -527,14 +527,14 @@ namespace Puts {
     {
         match l {
             locked =>
-                Path::carry(λ(b: Bool) => (if b { Lock::locked } else { Lock::unlocked }) = Lock::locked, Path::back(e), Refl()),
+                Path::carry(λ (b: Bool) => (if b { Lock::locked } else { Lock::unlocked }) = Lock::locked, Path::back(e), Refl()),
             unlocked =>
-                Path::carry(λ(b: Bool) => (if b { Lock::locked } else { Lock::unlocked }) = Lock::unlocked, Path::back(e), Refl()),
+                Path::carry(λ (b: Bool) => (if b { Lock::locked } else { Lock::unlocked }) = Lock::unlocked, Path::back(e), Refl()),
         }
     }
 
     theorem lock({ l: Lock }): Puts<_>([Slots::Slot::lock], Field::lock, l, x86::Encode::Field::Field::lock(l)) {
-        of(λ x => x, [PrefixField::lock], Only(formed = Refl(), within = Refl(), marked = Refl()), Refl(), λ f c p k => Reads::bind(_, Reads::consume(PrefixField::lock), Reads::to(Reads::map(λ(h: Head) => if h.lock { Lock::locked } else { Lock::unlocked }, Reads::head), lock_value(l, _, Path::along(λ(y: Operands) => y.lock, k.same)))))
+        of(λ x => x, [PrefixField::lock], Only(formed = Refl(), within = Refl(), marked = Refl()), Refl(), λ f c p k => Reads::bind(_, Reads::consume(PrefixField::lock), Reads::to(Reads::map(λ (h: Head) => if h.lock { Lock::locked } else { Lock::unlocked }, Reads::head), lock_value(l, _, Path::along(λ (y: Operands) => y.lock, k.same)))))
     }
 
     theorem cond({ x: Cond }):
@@ -618,7 +618,7 @@ namespace Puts {
         e: f.operands.rounding = Some(Rounding::static(m)),
     ): Rounding::static(RoundMode::ofBits(f.lengthBits())) = Rounding::static(m) {
         let b: f.lengthBits() = m.toBits() := by ground(e, Form::lengthBits);
-        Path::along(λ(x: RoundMode) => Rounding::static(x), Path::then(Path::along(λ(x: Bits(2)) => RoundMode::ofBits(x), b), er_mode(m)))
+        Path::along(λ (x: RoundMode) => Rounding::static(x), Path::then(Path::along(λ (x: Bits(2)) => RoundMode::ofBits(x), b), er_mode(m)))
     }
 
     theorem er({ r: Rounding }):
@@ -628,8 +628,8 @@ namespace Puts {
             mxcsr => Puts::widen(embedded(Rounding::static), Refl()),
             static(m) => rounding([PrefixField::evexB], Only(formed = Refl(), within = Refl(), marked = Refl()), Refl(), Refl(), λ f c p k => {
                 let e: f.operands.rounding = Some(Rounding::static(m)) :=
-                    Path::along(λ(y: Operands) => y.rounding, k.same);
-                Reads::bind(_, Reads::to(Reads::hasRounding, Path::along(λ(y: Option<Rounding>) => y.isSome(), e)), Reads::bind(_, Reads::consume(PrefixField::evexB), Reads::to(Reads::map(λ(h: Head) => Rounding::static(RoundMode::ofBits(h.ll)), Reads::head), er_value(f, m, e))))
+                    Path::along(λ (y: Operands) => y.rounding, k.same);
+                Reads::bind(_, Reads::to(Reads::hasRounding, Path::along(λ (y: Option<Rounding>) => y.isSome(), e)), Reads::bind(_, Reads::consume(PrefixField::evexB), Reads::to(Reads::map(λ (h: Head) => Rounding::static(RoundMode::ofBits(h.ll)), Reads::head), er_value(f, m, e))))
             }),
             _ => Puts::impossible(Refl()),
         }
@@ -658,17 +658,17 @@ namespace Puts {
         PutsPrefix::afterLength(f, PutsPrefix::afterLength(f, x)) = Phase::address
     {
         let e: x = Phase::address := by ground(u);
-        Path::carry(λ(x: Phase) => PutsPrefix::afterLength(f, PutsPrefix::afterLength(f, x)) = Phase::address, Path::back(e), by ground(PutsPrefix::afterLength, PutsRule::afterModrm))
+        Path::carry(λ (x: Phase) => PutsPrefix::afterLength(f, PutsPrefix::afterLength(f, x)) = Phase::address, Path::back(e), by ground(PutsPrefix::afterLength, PutsRule::afterModrm))
     }
 
     theorem bf16Sae({ r: Rounding }):
         Puts<_>([Slots::Slot::rounding], SimdField::bf16Sae, r, x86::Encode::SimdField::SimdField::bf16Sae(r))
     {
         match r {
-            mxcsr => Puts(only = Only(formed = Refl(), within = Refl(), marked = Refl()), finds = Finds::of(λ(y: Rounding) => y = Rounding::mxcsr, [], Refl(), λ f c p k => {
+            mxcsr => Puts(only = Only(formed = Refl(), within = Refl(), marked = Refl()), finds = Finds::of(λ (y: Rounding) => y = Rounding::mxcsr, [], Refl(), λ f c p k => {
                 let n: f.operands.rounding.isSome() = false :=
-                    Path::along(λ(y: Operands) => y.rounding.isSome(), k.same);
-                let e := λ(q: Pos) => Reads::to(Reads::hasRounding(c = c, p = q), n);
+                    Path::along(λ (y: Operands) => y.rounding.isSome(), k.same);
+                let e := λ (q: Pos) => Reads::to(Reads::hasRounding(c = c, p = q), n);
                 (Rounding::mxcsr, (PutsPrefix::afterLength(f, PutsPrefix::afterLength(f, p.phase)), (Refl(), (Reads::bind(_, e(p), Reads::bind(_, Reads::pure, Reads::bind(_, e(p with { phase = PutsPrefix::afterLength(f, p.phase) }), Reads::pure))), λ u => bf16Sae_phase(f, p.phase, u)))))
             })),
             _ => Puts::impossible(Refl()),

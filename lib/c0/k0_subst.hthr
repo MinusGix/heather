@@ -22,7 +22,7 @@ theorem belowSlot(v: K0Expr, d, i: ℕ, h: i < d): sa_var(v, 0, d, i) = K0Var(i)
 theorem addZero(c: ℕ): c + 0 = c { omega() }
 
 theorem k0_sa_closed(e, v: K0Expr, c: ℕ, h: k0_loose_bvars(e) = 0): k0_subst_at(e, v, c) = e {
-    let le: k0_loose_bvars(e) <= c := J(λ(n: ℕ, p: 0 = n) => n <= c, nn(c), sym<ℕ>(h));
+    let le: k0_loose_bvars(e) <= c := J(λ (n: ℕ, p: 0 = n) => n <= c, nn(c), sym<ℕ>(h));
     let eq := addZero(c);
     by rw(-eq, k0_subst_at_eq_traverse(e, v, 0, c), k0_traverse_noop_of_loose_le(sa_var(v, 0), belowSlot(v), e, c, le))
 }
@@ -35,8 +35,8 @@ theorem cancelVar(v: K0Expr, c, d, i: ℕ): k0_traverse(sa_var(v, c), lift_var(1
 }
 
 theorem k0_sa_cancel(e, v: K0Expr, c: ℕ): k0_subst_at(k0_lift(e, 1, c), v, c) = e {
-    let id := λ(d, i: ℕ) => K0Var(i);
-    by rw(k0_sa_traverse(k0_lift(e, 1, c), v, c), k0_lift_traverse(e, 1, c), k0_traverse_comp(sa_var(v, c), lift_var(1, c), id, cancelVar(v, c), e, 0), k0_traverse_id(id, λ(d, i: ℕ) => Refl(), e, 0))
+    let id := λ (d, i: ℕ) => K0Var(i);
+    by rw(k0_sa_traverse(k0_lift(e, 1, c), v, c), k0_lift_traverse(e, 1, c), k0_traverse_comp(sa_var(v, c), lift_var(1, c), id, cancelVar(v, c), e, 0), k0_traverse_id(id, λ (d, i: ℕ) => Refl(), e, 0))
 }
 
 theorem predPlus(b, i: ℕ, h: 0 < i): pred(b + i) = b + pred(i) {
@@ -139,7 +139,7 @@ theorem k0_sa_subst3(e, a, b, z, v: K0Expr, c: ℕ):
 theorem k0_sa_vec(l: ℕ, e, n, v: K0Expr, c: ℕ):
     k0_subst_at(k0_mk_vec(l, e, n), v, c) = k0_mk_vec(l, k0_subst_at(e, v, c), k0_subst_at(n, v, c))
 {
-    under(λ(x: K0Expr) => K0ElimNat(K0Sort(l), K0Unit(l), K0Sigma(x, K0Var(1)), k0_subst_at(n, v, c)), k0_sa_lift(e, v, 2, 0, c, nn(c)))
+    under(λ (x: K0Expr) => K0ElimNat(K0Sort(l), K0Unit(l), K0Sigma(x, K0Var(1)), k0_subst_at(n, v, c)), k0_sa_lift(e, v, 2, 0, c, nn(c)))
 }
 
 fn assembleNth(x, y, z, u, r, n, cs, i: K0Expr) → K0Expr {

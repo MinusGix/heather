@@ -26,7 +26,7 @@ fn load(t: Table<Gpr, Bits(64)>, xs: List<Gpr>, vs: List<ℕ>) → Table<Gpr, Bi
 }
 
 fn flagsOf(n: ℕ) → Flags {
-    let bit := λ(i: ℕ) => bv(n, 7).getLsbD(i);
+    let bit := λ (i: ℕ) => bv(n, 7).getLsbD(i);
     Flags(cf = bit(0), pf = bit(1), af = bit(2), zf = bit(3), sf = bit(4), of = bit(5), df = bit(6))
 }
 

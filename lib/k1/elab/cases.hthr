@@ -50,7 +50,7 @@ fn family_cases(
                     Ok(sig) => match apply_prefix(sig, prefix) {
                         None => None,
                         Some(t) =>
-                            lower_minors(env, s, gens, go, subtract(rec, first), first, arms, apply_terms(Const(rec, levels), prefix), t).map(λ(f: Expr) => App(f, major)),
+                            lower_minors(env, s, gens, go, subtract(rec, first), first, arms, apply_terms(Const(rec, levels), prefix), t).map(λ (f: Expr) => App(f, major)),
                     },
                 }
             },

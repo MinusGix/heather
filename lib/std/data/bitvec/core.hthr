@@ -85,7 +85,7 @@ namespace BitVec {
     fn tabulate(n: ℕ, f: ℕ → Bool) → BitVec(n) {
         match n generalizing (f) {
             0 => BNil,
-            k + 1 with (ih) => BCons(k, f(0), ih(λ(i: ℕ) => f(Succ(i)))),
+            k + 1 with (ih) => BCons(k, f(0), ih(λ (i: ℕ) => f(Succ(i)))),
         }
     }
 
@@ -144,7 +144,7 @@ namespace BitVec {
     }
 
     fn widen_bits(w, n: ℕ, x: BitVec(n), s: Bool) → BitVec(w) {
-        tabulate(w, λ(i: ℕ) => select(leb(n, i), s, x.bit_at(i)))
+        tabulate(w, λ (i: ℕ) => select(leb(n, i), s, x.bit_at(i)))
     }
 
     fn sign_bit({ n: ℕ }, x: BitVec(n)) → Bool { x.bit_at(n.pred()) }
@@ -172,16 +172,16 @@ namespace BitVec {
     fn umin({ n: ℕ }, a, b: BitVec(n)) → BitVec(n) { select(a.unsigned_le_bit(b), a, b) }
 
     fn shift_left_one({ n: ℕ }, x: BitVec(n)) → BitVec(n) {
-        tabulate(n, λ(i: ℕ) => match i {
+        tabulate(n, λ (i: ℕ) => match i {
             0 => false,
             k + 1 => x.bit_at(k),
         })
     }
 
-    fn shift_right_one({ n: ℕ }, x: BitVec(n)) → BitVec(n) { tabulate(n, λ(i: ℕ) => x.bit_at(Succ(i))) }
+    fn shift_right_one({ n: ℕ }, x: BitVec(n)) → BitVec(n) { tabulate(n, λ (i: ℕ) => x.bit_at(Succ(i))) }
 
     fn arithmetic_shift_right_one({ n: ℕ }, x: BitVec(n)) → BitVec(n) {
-        tabulate(n, λ(i: ℕ) => select(leb(n, Succ(i)), x.sign_bit(), x.bit_at(Succ(i))))
+        tabulate(n, λ (i: ℕ) => select(leb(n, Succ(i)), x.sign_bit(), x.bit_at(Succ(i))))
     }
 
     fn shift_left({ n: ℕ }, x: BitVec(n), count: ℕ) → BitVec(n) {
@@ -338,12 +338,12 @@ namespace BitVec {
         match x generalizing (y) {
             BNil => Refl(),
             BCons(k, b, t) with (ih) =>
-                cong_args(BCons(k), Bool::or_comm(b, y.head_bit()), ih(y.tail_bits()).trans(map_eq(λ(z: BitVec(k)) => z.bor(t), y.tail_bits().rebuild(), y.tail_bits(), rebuild_eq(y.tail_bits())))),
+                cong_args(BCons(k), Bool::or_comm(b, y.head_bit()), ih(y.tail_bits()).trans(map_eq(λ (z: BitVec(k)) => z.bor(t), y.tail_bits().rebuild(), y.tail_bits(), rebuild_eq(y.tail_bits())))),
         }
     }
 
     theorem bor_comm({ n: ℕ }, x, y: BitVec(n)): x.bor(y) = y.bor(x) {
-        bor_comm_rebuild(x, y).trans(map_eq(λ(z: BitVec(n)) => z.bor(x), y.rebuild(), y, rebuild_eq(y)))
+        bor_comm_rebuild(x, y).trans(map_eq(λ (z: BitVec(n)) => z.bor(x), y.rebuild(), y, rebuild_eq(y)))
     }
 }
 
@@ -393,12 +393,12 @@ namespace BitVec {
             0 => λ h => false_elim(nat_succ_not_le_zero(i, h)),
             k + 1 with (ih) => match i {
                 0 => λ h => Refl(),
-                j + 1 => λ h => ih(λ(p: ℕ) => f(Succ(p)), j, nat_lower_le(Succ(j), k, h)),
+                j + 1 => λ h => ih(λ (p: ℕ) => f(Succ(p)), j, nat_lower_le(Succ(j), k, h)),
             },
         }
     }
 
-    fn from_bits({ n: ℕ }, bits: [Bool; n]) → BitVec(n) { tabulate(n, λ(j: ℕ) => bits.get_or(j, false)) }
+    fn from_bits({ n: ℕ }, bits: [Bool; n]) → BitVec(n) { tabulate(n, λ (j: ℕ) => bits.get_or(j, false)) }
 
     theorem nil_eq_from_bits(): BNil = from_bits(Array::empty) { Refl() }
 
@@ -419,12 +419,12 @@ namespace BitVec {
     }
 
     fn set({ n: ℕ }, x: BitVec(n), i: DataFin(n), b: Bool) → BitVec(n) {
-        tabulate(n, λ(j: ℕ) => set_digit(j, fin_to_nat(n, i), b, x.bit_at(j)))
+        tabulate(n, λ (j: ℕ) => set_digit(j, fin_to_nat(n, i), b, x.bit_at(j)))
     }
 
     theorem set_digit_self(k: ℕ, b, old: Bool): set_digit(k, k, b, old) = b {
         J(
-            λ(v: Bool, e: true = v) => (match v {
+            λ (v: Bool, e: true = v) => (match v {
                 true => b,
                 false => old,
             }) = b,
@@ -435,7 +435,7 @@ namespace BitVec {
 
     theorem get_set_same({ n: ℕ }, x: BitVec(n), i: DataFin(n), b: Bool): x.set(i, b).get(i) = b {
         let k := fin_to_nat(n, i);
-        bit_at_tabulate(n, λ(j: ℕ) => set_digit(j, k, b, x.bit_at(j)), k, fin_to_nat_lt(n, i)).trans(set_digit_self(k, b, x.bit_at(k)))
+        bit_at_tabulate(n, λ (j: ℕ) => set_digit(j, k, b, x.bit_at(j)), k, fin_to_nat_lt(n, i)).trans(set_digit_self(k, b, x.bit_at(k)))
     }
 
     fn init({ n: ℕ }, x: BitVec(Succ(n))) → BitVec(n) {

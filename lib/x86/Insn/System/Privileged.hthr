@@ -252,10 +252,10 @@ namespace Privileged {
             lmsw(src) => {
                 let v <- src.read();
                 // LMSW can set PE but not clear it.
-                <- via.changeCr0(λ(x: Cr0) => x with { pe = x.pe || v.bit(0), mp = v.bit(1), em = v.bit(2), ts = v.bit(3) }, v);
+                <- via.changeCr0(λ (x: Cr0) => x with { pe = x.pe || v.bit(0), mp = v.bit(1), em = v.bit(2), ts = v.bit(3) }, v);
                 Sem::unlessShown(Choice::lmswKeepsBuffer, Access::serialize)
             },
-            clts => via.changeCr0(λ(x: Cr0) => x with { ts = false }, bv(0, 16)),
+            clts => via.changeCr0(λ (x: Cr0) => x with { ts = false }, bv(0, 16)),
             rdmsr => { ReadWrite::writeEdxEax((<- via.readMsr((<- ReadWrite::readGpr(Size::b32, Gpr::rcx))))) },
             wrmsr => {
                 let index <- ReadWrite::readGpr(Size::b32, Gpr::rcx);

@@ -71,7 +71,7 @@ namespace Native {
         match same {
             None => λ h => Option::none_ne_some(x, h, _),
             Some(p) => J(
-                λ(t: Ty) => λ(p: v.ty = t) => ∀ x: Val(t), carried(t, v, Some(p)) = Some(x) → Some(number(v.ty, v.val)) = Some(number(t, x)),
+                λ (t: Ty) => λ (p: v.ty = t) => ∀ x: Val(t), carried(t, v, Some(p)) = Some(x) → Some(number(v.ty, v.val)) = Some(number(t, x)),
                 λ x h => {
                     have is: v.val = x := Option::some_inj(_, _, h);
                     rw(is);

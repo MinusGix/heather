@@ -15,10 +15,10 @@ theorem Stored::codec_entries<A>(s: Stored<A>, a: A):
 
 theorem Stored::codec_laws<A>(s: Stored<A>, exact: s.Exact()): PathLaws<[BitVec(8); s.layout.size], A>(s.codec_path()) {
     PathLaws::mk(
-        λ v c a h => cong_fn(λ(x: A) => Some(x), cong_fn(s.read, Stored::codec_entries(s, a)).trans(s.round(a))),
+        λ v c a h => cong_fn(λ (x: A) => Some(x), cong_fn(s.read, Stored::codec_entries(s, a)).trans(s.round(a))),
         λ v c h => {
             let read := Option::some_inj(s.read(v.value), c, h);
-            Eq::trans(cong_fn(λ(x: A) => Array::padded(s.write(x), s.layout.size, BitVec::zero), read), cong_fn(λ(bs: List<BitVec(8)>) => Array::padded(bs, s.layout.size, BitVec::zero), exact(v.value, v.len_value)).trans(v.padded_value(BitVec::zero)))
+            Eq::trans(cong_fn(λ (x: A) => Array::padded(s.write(x), s.layout.size, BitVec::zero), read), cong_fn(λ (bs: List<BitVec(8)>) => Array::padded(bs, s.layout.size, BitVec::zero), exact(v.value, v.len_value)).trans(v.padded_value(BitVec::zero)))
         },
         λ v a b => Refl(),
         λ v a h => Option::none_ne_some(s.read(v.value), h, s.codec_path().set(v, a) = v),
@@ -45,7 +45,7 @@ theorem Stored::path_get<A>(
     let n := s.layout.size;
     let w := Path::window_valid(at, n, bytes, fits);
     let e := Path::window_entries(at, n, bytes, w.witness, w.proof);
-    Path::then_get_at(Path::window<BitVec(8)>(at, n), s.codec_path(), bytes, w.witness, w.proof).trans(cong_fn(λ(bs: List<BitVec(8)>) => Some(s.read(bs)), e.trans(cong_fn(bytes.drop(at).take(), window_width(at, n)))))
+    Path::then_get_at(Path::window<BitVec(8)>(at, n), s.codec_path(), bytes, w.witness, w.proof).trans(cong_fn(λ (bs: List<BitVec(8)>) => Some(s.read(bs)), e.trans(cong_fn(bytes.drop(at).take(), window_width(at, n)))))
 }
 
 theorem Stored::path_set<A>(
@@ -97,7 +97,7 @@ theorem Part::path_reads<A, B>(
     fits: at + whole.layout.size <= bytes.len(),
 ): p.path(at).get(bytes) = Some(p.of(whole.get(bytes, at))) {
     let room := part_fits(at, p.offset, p.codec.layout.size, whole.layout.size, bytes.len(), p.within, fits);
-    Stored::path_get(p.codec, at + p.offset, bytes, room).trans(cong_fn(λ(b: B) => Some(b), p.reads(bytes, at)))
+    Stored::path_get(p.codec, at + p.offset, bytes, room).trans(cong_fn(λ (b: B) => Some(b), p.reads(bytes, at)))
 }
 
 theorem Part::path_writes<A, B>(
@@ -106,7 +106,7 @@ theorem Part::path_writes<A, B>(
     b: B,
 ): whole.get(p.path(at).set(bytes, b), at) = p.with (whole.get(bytes, at), b) {
     let room := part_fits(at, p.offset, p.codec.layout.size, whole.layout.size, bytes.len(), p.within, fits);
-    cong_fn(λ(bs: List<BitVec(8)>) => whole.get(bs, at), Stored::path_set(p.codec, at + p.offset, bytes, room, b)).trans(Part::get_put(p, bytes, at, b, fits))
+    cong_fn(λ (bs: List<BitVec(8)>) => whole.get(bs, at), Stored::path_set(p.codec, at + p.offset, bytes, room, b)).trans(Part::get_put(p, bytes, at, b, fits))
 }
 
 theorem Part::paths_apart<A, B, C>(

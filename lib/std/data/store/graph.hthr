@@ -24,7 +24,7 @@ fn data_check<V>(s: Store<V>, k: Key) → Bool { holds(s.generation(k.index), k.
 fn get<V>(s: Store<V>, k: Key) → Option<V> { choose(data_check(s, k), Some(s.values(k.index)), None) }
 
 fn write<V>(s: Store<V>, k: Key, v: V) → Store<V> {
-    Store::mk(s.generation, λ(i: ℕ) => choose(same(i, k.index), v, s.values(i)))
+    Store::mk(s.generation, λ (i: ℕ) => choose(same(i, k.index), v, s.values(i)))
 }
 
 struct GraphNode {
@@ -62,13 +62,13 @@ theorem bump_edge(
     s: Store<GraphNode>, a, c: Key, i: ℕ, vc: data_check(s, c),
     other: (a.index = c.index) → Empty,
 ): edge(bump(s, c, vc), a, i) = edge(s, a, i) {
-    cong(λ(b: Bool) => successor(i, choose(data_check(s, a), Some(choose(b, bumped(s.values(c.index)), s.values(a.index))), None)), same(a.index, c.index), false, force_false(same(a.index, c.index), λ(h: same(a.index, c.index)) => other(same_sound(a.index, c.index, h))))
+    cong(λ (b: Bool) => successor(i, choose(data_check(s, a), Some(choose(b, bumped(s.values(c.index)), s.values(a.index))), None)), same(a.index, c.index), false, force_false(same(a.index, c.index), λ (h: same(a.index, c.index)) => other(same_sound(a.index, c.index, h))))
 }
 
 theorem bump_reads(s: Store<GraphNode>, c: Key, vc: data_check(s, c)):
     get(bump(s, c, vc), c) = Some(bumped(s.values(c.index)))
 {
-    binary(λ(b: Bool, d: Bool) => choose(b, Some(choose(d, bumped(s.values(c.index)), s.values(c.index))), None), data_check(s, c), true, same(c.index, c.index), true, vc, same_self(c.index))
+    binary(λ (b: Bool, d: Bool) => choose(b, Some(choose(d, bumped(s.values(c.index)), s.values(c.index))), None), data_check(s, c), true, same(c.index, c.index), true, vc, same_self(c.index))
 }
 
 theorem bump_follow(
@@ -109,7 +109,7 @@ fn bump_checked(s: Store<GraphNode>, k: Key) → Store<GraphNode> { bump_checked
 theorem bump_checked_by_valid(
     s: Store<GraphNode>, k: Key, valid: data_check(s, k), c: Bool, e: data_check(s, k) = c,
 ): bump_checked_by(s, k, c, e) = bump(s, k, valid) {
-    cong(λ(b: Bool) => choose(b, bump(s, k, valid), s), c, true, Eq::trans(e, valid))
+    cong(λ (b: Bool) => choose(b, bump(s, k, valid), s), c, true, Eq::trans(e, valid))
 }
 
 theorem bump_checked_valid(
@@ -123,7 +123,7 @@ theorem bump_checked_by_invalid(
     invalid: (data_check(s, k)) → Empty,
     c: Bool, e: data_check(s, k) = c,
 ): bump_checked_by(s, k, c, e) = s {
-    cong(λ(b: Bool) => choose(b, write(s, k, bumped(s.values(k.index))), s), c, false, Eq::trans(e, force_false(data_check(s, k), invalid)))
+    cong(λ (b: Bool) => choose(b, write(s, k, bumped(s.values(k.index))), s), c, false, Eq::trans(e, force_false(data_check(s, k), invalid)))
 }
 
 theorem bump_checked_invalid(s: Store<GraphNode>, k: Key, invalid: (data_check(s, k)) → Empty): bump_checked(s, k) = s {
@@ -138,5 +138,5 @@ theorem bump_checked_shared(
     na: (a.index = c.index) → Empty,
     nb: (b.index = c.index) → Empty,
 ): Shared(bump_checked(s, c), a, b, i, j, bumped(s.values(c.index))) {
-    J(λ(t: Store<GraphNode>, e: bump(s, c, vc) = t) => Shared(t, a, b, i, j, bumped(s.values(c.index))), bump_shared(s, a, b, c, i, j, vc, ea, eb, na, nb), bump_checked_valid(s, c, vc).symm)
+    J(λ (t: Store<GraphNode>, e: bump(s, c, vc) = t) => Shared(t, a, b, i, j, bumped(s.values(c.index))), bump_shared(s, a, b, c, i, j, vc, ea, eb, na, nb), bump_checked_valid(s, c, vc).symm)
 }

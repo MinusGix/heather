@@ -173,12 +173,12 @@ theorem Now::moved<M: Remembers>(
         })
     } else {
         have none: v.room = 0 := if none: v.room = 0 { none } else { false_elim(some(none)) };
-        have room: v.room.toNat() = 0 := cong(λ(x: u64) => x.toNat(), _, _, none);
+        have room: v.room.toNat() = 0 := cong(λ (x: u64) => x.toNat(), _, _, none);
         have items := l.items;
         rw(room) in items;
         have empty: xs = [] := items;
         have size := l.size;
-        have no_items: v.len.toNat() = 0 := size.trans(cong(λ(xs: List<u64>) => xs.len(), _, _, empty));
+        have no_items: v.len.toNat() = 0 := size.trans(cong(λ (xs: List<u64>) => xs.len(), _, _, empty));
         rw(copy_none(h1, v.start, b, v.len, no_items));
         have first: InBlock(ds, b.toNat(), n.toNat(), xs) := InBlock::mk(
             f.found,
@@ -213,7 +213,7 @@ fn Now::Result<M: Remembers>(
 theorem VecAt::more_room(v: VecAt, small: v.room.toNat() + v.room.toNat() < pow(2, 64)): v.room < v.next_room() {
     rw(VecAt::next_room);
     if none: v.room = 0 {
-        have zero: v.room.toNat() = 0 := cong(λ(x: u64) => x.toNat(), _, _, none);
+        have zero: v.room.toNat() = 0 := cong(λ (x: u64) => x.toNat(), _, _, none);
         by omega
     } else {
         have some: ¬(v.room.toNat() = 0) := λ is => none(BitVec::toNat_inj(_, _, is));
@@ -228,11 +228,11 @@ theorem In::small<M: Remembers>(
     l: In(bs, v, xs),
 ): v.room.toNat() + v.room.toNat() < pow(2, 64) {
     if none: v.room = 0 {
-        have zero: v.room.toNat() = 0 := cong(λ(x: u64) => x.toNat(), _, _, none);
+        have zero: v.room.toNat() = 0 := cong(λ (x: u64) => x.toNat(), _, _, none);
         by omega
     } else {
         let old := l.items.block(λ is => none(BitVec::toNat_inj(_, _, is)));
-        eq_subst_l(λ(n: ℕ) => n + n < pow(2, 64), old.long, M.bound(s, _, h, bs, now, _, _, old.here))
+        eq_subst_l(λ (n: ℕ) => n + n < pow(2, 64), old.long, M.bound(s, _, h, bs, now, _, _, old.here))
     }
 }
 
@@ -242,7 +242,7 @@ theorem In::fits({ bs: Contents }, { v: VecAt }, { xs: List<u64> }, l: In(bs, v,
         have items := l.items;
         rw(none) in items;
         have empty: xs = [] := items;
-        have zero: xs.len() = 0 := cong(λ(xs: List<u64>) => xs.len(), _, _, empty);
+        have zero: xs.len() = 0 := cong(λ (xs: List<u64>) => xs.len(), _, _, empty);
         by omega
     } else {
         have fits := l.items.block(none).fits;
@@ -299,9 +299,9 @@ theorem Now::give_back<M: Remembers>(
     if some: v.room != 0 {
         have room: ¬(v.room.toNat() = 0) := λ none => some(BitVec::toNat_inj(_, _, none));
         let old := l.items.block(room);
-        Given_back::mk(_, bs.with (v.start.toNat(), None), M.given(s, _, _, _, now, v.start, v.room, old.ws, old.here, old.long), λ b mine => eq_subst_r(λ(b: ℕ) => (bs.with (v.start.toNat(), None))(b) = None, mine.right, bs.here(v.start.toNat(), None)), λ b not => bs.other(v.start.toNat(), _, λ is => not(⟨room, is⟩)))
+        Given_back::mk(_, bs.with (v.start.toNat(), None), M.given(s, _, _, _, now, v.start, v.room, old.ws, old.here, old.long), λ b mine => eq_subst_r(λ (b: ℕ) => (bs.with (v.start.toNat(), None))(b) = None, mine.right, bs.here(v.start.toNat(), None)), λ b not => bs.other(v.start.toNat(), _, λ is => not(⟨room, is⟩)))
     } else {
-        Given_back::mk(log, bs, now, λ b mine => false_elim(some(λ none => mine.left(cong(λ(x: u64) => x.toNat(), _, _, none)))), λ _ _ => Refl())
+        Given_back::mk(log, bs, now, λ b mine => false_elim(some(λ none => mine.left(cong(λ (x: u64) => x.toNat(), _, _, none)))), λ _ _ => Refl())
     }
 }
 
@@ -320,7 +320,7 @@ theorem Now::at<M: Remembers>(
     let b := l.items.block(λ none => by omega);
     have long := b.long;
     have first: xs.get(i.toNat()) = b.ws.get(i.toNat()) :=
-        Eq::trans(cong(λ(ys: List<u64>) => ys.get(i.toNat()), _, _, b.items), List::nth_start(b.ws, _, _, low));
+        Eq::trans(cong(λ (ys: List<u64>) => ys.get(i.toNat()), _, _, b.items), List::nth_start(b.ws, _, _, low));
     first.trans(M.read(s, _, h, bs, now, v.start, i, b.ws, b.here, by omega))
 }
 
@@ -341,7 +341,7 @@ theorem Pushed::other<M: Remembers>(
     apart: v.Apart(w),
 ): Still<M>(p.cs, after, w, ys) {
     have not_new: ∀ b: ℕ, w.Owns(b) → ¬(b = after.start.toNat()) := λ b mine is => match p.own {
-        Inl(his) => apart(b, mine, eq_subst_r(λ(b: ℕ) => v.Owns(b), is, his)),
+        Inl(his) => apart(b, mine, eq_subst_r(λ (b: ℕ) => v.Owns(b), is, his)),
         Inr(free) =>
             none_or_some(free.symm.trans(cong(bs, _, _, is.symm.trans(mine.right)).trans(l.items.block(mine.left).here))),
     };

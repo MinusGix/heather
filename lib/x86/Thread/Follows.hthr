@@ -70,7 +70,7 @@ fn Attains<α>(
     s: Regs,
     m: Bytewise,
 ) → Sort {
-    ((u: Undefined) → Meets(cx.own, x(u, v).needs)) → Prog::Runs(cx.own, cx.frames.place(), λ a s m => Sigma(λ(u: Undefined) => Good<_>(cx, stored, x(u, v), a, s, m)), λ e s m => Refused(cx.own, cx.again, cx.env.start, e, s, m), t, s, m)
+    ((u: Undefined) → Meets(cx.own, x(u, v).needs)) → Prog::Runs(cx.own, cx.frames.place(), λ a s m => Sigma(λ (u: Undefined) => Good<_>(cx, stored, x(u, v), a, s, m)), λ e s m => Refused(cx.own, cx.again, cx.env.start, e, s, m), t, s, m)
 }
 
 // From view `v`, `code` does what `x` says. `before` and `after` tell whether it may already have
@@ -115,7 +115,7 @@ namespace Follows {
         { z: α × Regs }, { s: Regs }, { m: Bytewise },
         g: Good<_>(cx, c, o, z, s, m),
     ): Good<_>(cx, c, o', z, s, m) {
-        Good(value = g.value.trans(value), regs = eq_subst_r(λ(w: View) => Working(cx, w, z.snd), view, g.regs), mem = eq_subst_r(λ(w: View) => SameBytes(m, w.mem), view, g.mem), clean = g.clean)
+        Good(value = g.value.trans(value), regs = eq_subst_r(λ (w: View) => Working(cx, w, z.snd), view, g.regs), mem = eq_subst_r(λ (w: View) => SameBytes(m, w.mem), view, g.mem), clean = g.clean)
     }
 
     // The same code follows any function that says no less, where `pick` says which undefined values
@@ -152,7 +152,7 @@ namespace Follows {
         g: Good<_>(cx, c, y(r, u, x(v).view), z, s, m),
     ): Good<_>(cx, c, x.bind(λ r => y(r, u))(v), z, s, m) {
         have g': Good<_>(cx, c, y(x(v).value, u, x(v).view), z, s, m) :=
-            eq_subst_r(λ(a: α) => Good<_>(cx, c, y(a, u, x(v).view), z, s, m), e, g);
+            eq_subst_r(λ (a: α) => Good<_>(cx, c, y(a, u, x(v).view), z, s, m), e, g);
         relabel(y(x(v).value, u, x(v).view), x.bind(λ r => y(r, u))(v), Refl(), Refl(), g')
     }
 
@@ -169,7 +169,7 @@ namespace Follows {
             λ r s' m' h => {
                 let g := h.snd;
                 have needs: (u: Undefined) → Meets(cx.own, y(r.fst, u, x(v).view).needs) :=
-                    λ u => eq_subst_r(λ(a: α) => Meets(cx.own, y(a, u, x(v).view).needs), g.value, each_append(x(v).needs, _, met(u)).snd);
+                    λ u => eq_subst_r(λ (a: α) => Meets(cx.own, y(a, u, x(v).view).needs), g.value, each_append(x(v).needs, _, met(u)).snd);
                 Prog::runs_mono(own := cx.own, λ z s'' m'' k => (k.fst, joined(x, y, v, r.fst, g.value, k.fst, z, s'', m'', k.snd)), λ e s'' m'' k => k, f(r.fst, cx.env, r.snd), s', m', next(r.fst, g.value, r.snd, s', m', g.regs, g.mem, g.clean, needs))
             },
             λ e s' m' h => h,
@@ -186,7 +186,7 @@ namespace Follows {
         first: From(cx, a, b, v, code, λ _ => x),
         next: From(cx, b, c, x(v).view, f(x(v).value), y(x(v).value)),
     ): From(cx, a, c, v, code.bind(f), λ u => x.bind(λ r => y(r, u))) {
-        then_from(cx := cx, a := a, b := b, c := c, code, f, x, y, v, first, λ r e => eq_subst_r(λ(r: α) => From(cx, b, c, x(v).view, f(r), y(r)), e, next))
+        then_from(cx := cx, a := a, b := b, c := c, code, f, x, y, v, first, λ r e => eq_subst_r(λ (r: α) => From(cx, b, c, x(v).view, f(r), y(r)), e, next))
     }
 
     theorem then_for<α, β>(
@@ -225,7 +225,7 @@ namespace Follows {
                 let g := h.snd;
                 let u := h.fst;
                 have needs: (_: Undefined) → Meets(cx.own, y(r.fst, x(u, v).view).needs) :=
-                    λ _ => eq_subst_r(λ(a: α) => Meets(cx.own, y(a, x(u, v).view).needs), g.value, each_append(x(u, v).needs, _, met(u)).snd);
+                    λ _ => eq_subst_r(λ (a: α) => Meets(cx.own, y(a, x(u, v).view).needs), g.value, each_append(x(u, v).needs, _, met(u)).snd);
                 Prog::runs_mono(own := cx.own, λ z s'' m'' k => (u, joined(x(u), λ r _ => y(r), v, r.fst, g.value, k.fst, z, s'', m'', k.snd)), λ e s'' m'' k => k, f(r.fst, cx.env, r.snd), s', m', next(r.fst, x(u, v).view, r.snd, s', m', g.regs, g.mem, g.clean, needs))
             },
             λ e s' m' h => h,
@@ -251,9 +251,9 @@ namespace Follows {
     ): Follows(cx, a, b, code, x) {
         λ v p s m w same clean => {
             have at: (q: Regs) → p = q → Working(cx, v, q) → Attains(cx, b, v, x, code(cx.env, q), s, m) → Attains(cx, b, v, x, code(cx.env, p), s, m) :=
-                λ q e _ h => eq_subst_r(λ(q: Regs) => Attains(cx, b, v, x, code(cx.env, q), s, m), e, h);
+                λ q e _ h => eq_subst_r(λ (q: Regs) => Attains(cx, b, v, x, code(cx.env, q), s, m), e, h);
             have w': Working(cx, v, Regs::asUser(p)) :=
-                eq_subst_r(λ(q: Regs) => Working(cx, v, q), w.regs.user.switches, w);
+                eq_subst_r(λ (q: Regs) => Working(cx, v, q), w.regs.user.switches, w);
             at(Regs::asUser(p), w.regs.user.switches, w', h(v, p, s, m, w', same, clean))
         }
     }

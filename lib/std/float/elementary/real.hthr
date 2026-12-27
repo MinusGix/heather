@@ -55,11 +55,11 @@ theorem interval_span_has(I, J: DyadicInterval, x, y, z: CReal, h: cLe(x, y), g:
     interval_has_real(I, x) → interval_has_real(J, z) → interval_has_real(interval_span(I, J), y)
 {
     match I {
-        Whole => λ(p: Unit, q: interval_has_real(J, z)) => Triv,
+        Whole => λ (p: Unit, q: interval_has_real(J, z)) => Triv,
         Bnd(a, b) => match J {
-            Whole => λ(p: interval_has_real(Bnd(a, b), x), q: Unit) => Triv,
+            Whole => λ (p: interval_has_real(Bnd(a, b), x), q: Unit) => Triv,
             Bnd(c, d) =>
-                λ(p: interval_has_real(Bnd(a, b), x), q: interval_has_real(Bnd(c, d), z)) => ⟨cle_trans(ofRat(drat(a)), x, y, p.left, h), cle_trans(y, z, ofRat(drat(d)), g, q.right)⟩,
+                λ (p: interval_has_real(Bnd(a, b), x), q: interval_has_real(Bnd(c, d), z)) => ⟨cle_trans(ofRat(drat(a)), x, y, p.left, h), cle_trans(y, z, ofRat(drat(d)), g, q.right)⟩,
         },
     }
 }
@@ -94,9 +94,9 @@ theorem interval_pad_has(
     g: cLe(y, cadd(x, ofRat(drat(w)))),
 ): interval_has_real(I, x) → interval_has_real(interval_pad(I, w), y) {
     match I {
-        Whole => λ(p: Unit) => Triv,
+        Whole => λ (p: Unit) => Triv,
         Bnd(a, b) =>
-            λ(p: interval_has_real(Bnd(a, b), x)) => ⟨cle_trans(ofRat(drat(dsub(a, w))), csub(x, ofRat(drat(w))), y, shifted_lower(a, w, x, p.left), h), cle_trans(y, cadd(x, ofRat(drat(w))), ofRat(drat(dadd(b, w))), g, shifted_upper(b, w, x, p.right))⟩,
+            λ (p: interval_has_real(Bnd(a, b), x)) => ⟨cle_trans(ofRat(drat(dsub(a, w))), csub(x, ofRat(drat(w))), y, shifted_lower(a, w, x, p.left), h), cle_trans(y, cadd(x, ofRat(drat(w))), ofRat(drat(dadd(b, w))), g, shifted_upper(b, w, x, p.right))⟩,
     }
 }
 

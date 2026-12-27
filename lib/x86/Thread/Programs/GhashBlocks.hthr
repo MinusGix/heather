@@ -258,7 +258,7 @@ namespace GhashBlocks {
         let i := h.i;
         have left: Succ(i) + k = blocks(v) := h.left;
         have readable: own.Reads(Range::mk(s.rdx, 16)) :=
-            eq_subst_r(λ(p: Linear) => own.Reads(Range::mk(p, 16)), h.place, g.blocks(i, by omega));
+            eq_subst_r(λ (p: Linear) => own.Reads(Range::mk(p, 16)), h.place, g.blocks(i, by omega));
         have counted: s.rax + bv(1, 64) = bv(Succ(i), 64) :=
             cong_fn(λ x => x + bv(1, 64), h.count).trans(Bits::count_up(i));
         let b := load(v.mem, s.rdx);
@@ -285,8 +285,8 @@ namespace GhashBlocks {
                 have none: k = 0 := by omega;
                 have value: load(after(v, x), v.gpr.rdi) = hash(v, v.gpr.rdx, blocks(v), load(v.mem, v.gpr.rdi)) :=
                     stored.trans(cong_fn(λ n => hash(v, s.rdx + bv(16, 64), n, x), none).symm.trans(on));
-                (Rights::writing(v.gpr.rdi, 16, λ a at => g.state(a, at)), (Rights::reading(v.gpr.rsp, 8, g.call.readable), (eq_subst_r(λ(a: Linear) => Lt(a.toNat(), pow(2, 47)), back, g.call.lands),
-                    Eventually::Around::left(Done(returned = HasReturned(rip = back, rsp = Refl(), saved = Refl(), kept = Refl(), up = Eq::trans(Refl(), h.up)), hash = value, rest = λ a no => Bytewise::write_elsewhere(v.mem, 16, v.gpr.rdi, x, Range::mk(a, 1), λ b at here => no(eq_subst_r(λ(b: Linear) => target(v).Has(b), Range::only(a, b, here), at)), a, Range::itself(a)))))))
+                (Rights::writing(v.gpr.rdi, 16, λ a at => g.state(a, at)), (Rights::reading(v.gpr.rsp, 8, g.call.readable), (eq_subst_r(λ (a: Linear) => Lt(a.toNat(), pow(2, 47)), back, g.call.lands),
+                    Eventually::Around::left(Done(returned = HasReturned(rip = back, rsp = Refl(), saved = Refl(), kept = Refl(), up = Eq::trans(Refl(), h.up)), hash = value, rest = λ a no => Bytewise::write_elsewhere(v.mem, 16, v.gpr.rdi, x, Range::mk(a, 1), λ b at here => no(eq_subst_r(λ (b: Linear) => target(v).Has(b), Range::only(a, b, here), at)), a, Range::itself(a)))))))
             },
         )))
     }

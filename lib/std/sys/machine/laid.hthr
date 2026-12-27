@@ -62,7 +62,7 @@ struct LaidFields<A, I> {
     part: (i: I) → Part<A, ty(i)>(codec),
 }
 
-fn laid_first<A>(s: Stored<A>) → LaidFields<A, Unit> { LaidFields::mk(s, λ(i: Unit) => A, λ i => Part::all(s)) }
+fn laid_first<A>(s: Stored<A>) → LaidFields<A, Unit> { LaidFields::mk(s, λ (i: Unit) => A, λ i => Part::all(s)) }
 
 fn laid_type<A, B, I>(fs: LaidFields<A, I>, t: Stored<B>, i: LaidIndex<I>) → Sort {
     match i {

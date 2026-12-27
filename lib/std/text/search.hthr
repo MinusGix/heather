@@ -77,7 +77,7 @@ theorem Finds::coming_is({ search: LineSearch }, from: Finds(search)): coming(fr
 // **What comes are the lines that fit,** in the order of the text.
 theorem Finds::come({ search: LineSearch }, from: Finds(search)): coming(from) = from.text.fitting(search.fits) {
     Source::induct(
-        λ(from: Finds(search)) => coming(from) = from.text.fitting(search.fits),
+        λ (from: Finds(search)) => coming(from) = from.text.fitting(search.fits),
         λ from later => {
             have right := search.right(from.text);
             have next := Finds::next_is(from);

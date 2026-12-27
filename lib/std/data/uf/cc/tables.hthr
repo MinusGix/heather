@@ -22,7 +22,7 @@ namespace CCTables {
         other: ¬(k = l ∧ q = r),
     ): cc_index(t, l, r, id).lookup(k, q) = t.lookup(k, q) {
         let row := nat_map_set(cc_sig_row(t, l), r, id);
-        let read := λ(o: Option<DataNatMap<ℕ>>) => nat_map_get(o.unwrap_or(MEmpty), q);
+        let read := λ (o: Option<DataNatMap<ℕ>>) => nat_map_get(o.unwrap_or(MEmpty), q);
         if one: k = l {
             rw(one);
             cong(read, _, _, nat_map_get_set_same(t.signatures, l, row)).trans(nat_map_get_set_other(cc_sig_row(t, l), r, id, q, λ e => other(⟨one, e⟩)))
@@ -36,7 +36,7 @@ namespace CCTables {
         not_l: ¬(i = loser),
         not_w: ¬(i = winner),
     ): cc_row(cc_move_rows(m, loser, winner), i) = cc_row(m, i) {
-        cong(λ(o: Option<List<ℕ>>) => o.unwrap_or([]), _, _, nat_map_get_set_other(nat_map_set(m, loser, []), winner, _, i, λ e => not_w(e)).trans(nat_map_get_set_other(m, loser, [], i, λ e => not_l(e))))
+        cong(λ (o: Option<List<ℕ>>) => o.unwrap_or([]), _, _, nat_map_get_set_other(nat_map_set(m, loser, []), winner, _, i, λ e => not_w(e)).trans(nat_map_get_set_other(m, loser, [], i, λ e => not_l(e))))
     }
 }
 
@@ -448,7 +448,7 @@ namespace Moved {
 namespace CCTables {
     theorem row_added(m: DataNatMap<List<ℕ>>, i, id: ℕ): Mem(id, cc_row(cc_add(m, i, id), i)) {
         have here: cc_row(cc_add(m, i, id), i) = [id, ..cc_row(m, i)] :=
-            cong(λ(o: Option<List<ℕ>>) => o.unwrap_or([]), _, _, nat_map_get_set_same(m, i, [id, ..cc_row(m, i)]));
+            cong(λ (o: Option<List<ℕ>>) => o.unwrap_or([]), _, _, nat_map_get_set_same(m, i, [id, ..cc_row(m, i)]));
         rw(here);
         Inl(Refl())
     }
@@ -457,7 +457,7 @@ namespace CCTables {
         m: DataNatMap<List<ℕ>>, i, id, k: ℕ, { x: ℕ },
         h: Mem(x, cc_row(m, k)),
     ): Mem(x, cc_row(cc_add(m, i, id), k)) {
-        let read := λ(o: Option<List<ℕ>>) => o.unwrap_or([]);
+        let read := λ (o: Option<List<ℕ>>) => o.unwrap_or([]);
         if one: i = k {
             have here: cc_row(cc_add(m, i, id), i) = [id, ..cc_row(m, i)] :=
                 cong(read, _, _, nat_map_get_set_same(m, i, [id, ..cc_row(m, i)]));

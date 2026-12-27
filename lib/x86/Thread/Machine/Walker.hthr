@@ -57,7 +57,7 @@ namespace PageEntry {
                     None => Refl(),
                     Some(lower) => match large {
                         true => Refl(),
-                        false => impossible_ft(eq_subst_l(λ(x: WalkResult) => x.isPage(), h, Refl())),
+                        false => impossible_ft(eq_subst_l(λ (x: WalkResult) => x.isPage(), h, Refl())),
                     },
                 },
             },
@@ -73,7 +73,7 @@ namespace Walk {
         current: w.current(r),
     ): beq(w.pcid, r.pcid()) {
         have local: w.global() = false := same_image(
-            λ(x: WalkResult) => match x {
+            λ (x: WalkResult) => match x {
                 page(leaf) => leaf.global,
                 _ => false,
             },
@@ -97,14 +97,14 @@ namespace Walk {
         have level: w'.level = w.level :=
             PageEntry::page_level(! x.present(), x.hasReservedBit(cpu, r, w.level), x, r, w.level, w.level.below(), x.isLarge(r, w.level), page, leaf);
         have at_page: w'.shift() = w'.level.shift() := same_image(
-            λ(y: WalkResult) => match y {
+            λ (y: WalkResult) => match y {
                 table(_) => w'.level.shift() + w'.level.indexBits(),
                 _ => w'.level.shift(),
             },
             leaf,
         );
         have tag: beq(Walk::tagOf(r, la, w.level.shift()), Walk::tagOf(r, la, w'.shift())) :=
-            eq_subst_l(λ(k: ℕ) => beq(Walk::tagOf(r, la, w.level.shift()), Walk::tagOf(r, la, k)), at_page.trans(same_image(PageLevel::shift, level)), self_nat(Walk::tagOf(r, la, w.level.shift())));
+            eq_subst_l(λ (k: ℕ) => beq(Walk::tagOf(r, la, w.level.shift()), Walk::tagOf(r, la, k)), at_page.trans(same_image(PageLevel::shift, level)), self_nat(Walk::tagOf(r, la, w.level.shift())));
         both_true(or_second(w'.global(), table_current(w, r, table, reached, and_left(covers))), tag)
     }
 }
@@ -125,7 +125,7 @@ namespace Mapped {
         reached: w.result = WalkResult::table(table),
     ): Below(t, w, w.entryAddress(table, la)) {
         let at := mapped.entries(w, table, la, u.leads, reached, u.covers);
-        Below(entry = at.fst.fst, here = at.fst.snd, eight = same_image(λ(b: Bool) => if b { 4 } else { 8 }, at.snd))
+        Below(entry = at.fst.fst, here = at.fst.snd, eight = same_image(λ (b: Bool) => if b { 4 } else { 8 }, at.snd))
     }
 }
 
@@ -137,7 +137,7 @@ namespace Below {
     ):
         Tlb::read(faults, w.entry(table, la), e) = MemEvent::walkRead(faults, Bytes::run(w.entryAddress(table, la), bytesOf(e)))
     {
-        same_image(λ(k: ℕ) => Tlb::read(faults, List::range'(w.entryAddress(table, la), k), e), h.eight).trans(same_image(λ(b: Bytes) => MemEvent::walkRead(faults, b), entry_bytes(w.entryAddress(table, la), e)))
+        same_image(λ (k: ℕ) => Tlb::read(faults, List::range'(w.entryAddress(table, la), k), e), h.eight).trans(same_image(λ (b: Bytes) => MemEvent::walkRead(faults, b), entry_bytes(w.entryAddress(table, la), e)))
     }
 
     theorem mark_shape(
@@ -147,7 +147,7 @@ namespace Below {
     ):
         Tlb::markEvent(w.entry(table, la), e, f) = MemEvent::walkUpdate(Loc::change(List::range'(w.entryAddress(table, la), 8), e, f(e)))
     {
-        same_image(λ(k: ℕ) => Tlb::markEvent(List::range'(w.entryAddress(table, la), k), e, f), h.eight)
+        same_image(λ (k: ℕ) => Tlb::markEvent(List::range'(w.entryAddress(table, la), k), e, f), h.eight)
     }
 
     theorem told_read(
@@ -155,7 +155,7 @@ namespace Below {
         e: PageEntry,
         told: Told(t, Tlb::read(faults, w.entry(table, la), e)),
     ): PageEntry::Agree(e, h.entry) {
-        told(w.entryAddress(table, la), e, h.entry, same_image(λ(k: ℕ) => Loc::place(List::range'(w.entryAddress(table, la), k), e), h.eight).trans(entry_bytes(w.entryAddress(table, la), e)), h.here)
+        told(w.entryAddress(table, la), e, h.entry, same_image(λ (k: ℕ) => Loc::place(List::range'(w.entryAddress(table, la), k), e), h.eight).trans(entry_bytes(w.entryAddress(table, la), e)), h.here)
     }
 
     theorem told_mark(
@@ -164,7 +164,7 @@ namespace Below {
         flags: PageEntry::Agree(g(e), e),
         told: Told(t, Tlb::markEvent(w.entry(table, la), e, g)),
     ): PageEntry::Agree(e, h.entry) {
-        told(w.entryAddress(table, la), e, g(e), h.entry, same_image(λ(k: ℕ) => Loc::change(List::range'(w.entryAddress(table, la), k), e, g(e)), h.eight), h.here, flags)
+        told(w.entryAddress(table, la), e, g(e), h.entry, same_image(λ (k: ℕ) => Loc::change(List::range'(w.entryAddress(table, la), k), e, g(e)), h.eight), h.here, flags)
     }
 
     theorem read_event(

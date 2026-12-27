@@ -48,7 +48,7 @@ namespace Elf {
     theorem program_is(o: Option<List<u8>>, file: List<u8>, h: is_program(o, file)): o = Some(file) {
         match o {
             None => impossible_ft(h),
-            Some(made) => map_eq(λ(xs: List<u8>) => Some(xs), _, _, Native::same_line_right(made)(file, h)),
+            Some(made) => map_eq(λ (xs: List<u8>) => Some(xs), _, _, Native::same_line_right(made)(file, h)),
         }
     }
 }

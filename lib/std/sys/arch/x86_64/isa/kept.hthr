@@ -139,7 +139,7 @@ theorem write_spares(
     h: register.beq(query) = false,
 ): read_gpr(query, write_gpr(register, value, g)) = read_gpr(query, g) {
     read_gpr_write(register, query, value, g).trans(cong_fn(
-        λ(b: Bool) => match b {
+        λ (b: Bool) => match b {
             false => read_gpr(query, g),
             true => value,
         },
@@ -182,16 +182,16 @@ theorem execute_block_memory<M>(
     instructions: List<Instruction>, s: MachineState<M>, step: Instruction → MachineState<M> → MachineState<M>,
     same_memory: (i: Instruction) → (b: MachineState<M>) → step(i, b).memory = b.memory,
 ): execute_block_with(step, instructions, s).memory = s.memory {
-    block_unchanged<MachineState<M>, M>(step, λ(b: MachineState<M>) => b.memory, same_memory, instructions, s)
+    block_unchanged<MachineState<M>, M>(step, λ (b: MachineState<M>) => b.memory, same_memory, instructions, s)
 }
 
 theorem execute_block_rip<M>(
     instructions: List<Instruction>, s: MachineState<M>, step: Instruction → MachineState<M> → MachineState<M>,
     next: (i: Instruction) → (b: MachineState<M>) → step(i, b).rip = advance_rip(b.rip, canonical_length(i)),
 ):
-    execute_block_with(step, instructions, s).rip = execute_block_with<BitVec(64)>(λ(i: Instruction, p: BitVec(64)) => advance_rip(p, canonical_length(i)), instructions, s.rip)
+    execute_block_with(step, instructions, s).rip = execute_block_with<BitVec(64)>(λ (i: Instruction, p: BitVec(64)) => advance_rip(p, canonical_length(i)), instructions, s.rip)
 {
-    block_projection<MachineState<M>, BitVec(64)>(step, λ(b: MachineState<M>) => b.rip, λ(i: Instruction, p: BitVec(64)) => advance_rip(p, canonical_length(i)), next, instructions, s)
+    block_projection<MachineState<M>, BitVec(64)>(step, λ (b: MachineState<M>) => b.rip, λ (i: Instruction, p: BitVec(64)) => advance_rip(p, canonical_length(i)), next, instructions, s)
 }
 
 // Separating the per-instruction preservation law from the list induction

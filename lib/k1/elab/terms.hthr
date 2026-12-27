@@ -119,12 +119,12 @@ fn elab_apply(env: ElabEnv, s: LocalScope, f, a: STerm, go: TermStep) → Option
 
 fn elab_squash_op(env: ElabEnv, s: LocalScope, n: List<ℕ>, x: STerm, go: TermStep) → Option<Expr> {
     match is_primitive(env, s, n, spellingSquash()) {
-        true => go(s, x, None).map(λ(t: Expr) => ESquash(t)),
+        true => go(s, x, None).map(λ (t: Expr) => ESquash(t)),
         false => match is_primitive(env, s, n, spellingUnsquashEmpty()) {
-            true => go(s, x, None).map(λ(a: Expr) => EUnsquashEmpty(a)),
+            true => go(s, x, None).map(λ (a: Expr) => EUnsquashEmpty(a)),
             false => match is_primitive(env, s, n, spellingSquashMk()) {
                 true => match go(s, x, None) {
-                    Some(a) => term_type(env, s, a).map(λ(t: Expr) => EMkSquash(t, a)),
+                    Some(a) => term_type(env, s, a).map(λ (t: Expr) => EMkSquash(t, a)),
                     None => None,
                 },
                 false => elab_apply(env, s, SName(n), x, go),
@@ -135,10 +135,10 @@ fn elab_squash_op(env: ElabEnv, s: LocalScope, n: List<ℕ>, x: STerm, go: TermS
 
 fn elab_unary(env: ElabEnv, s: LocalScope, n: List<ℕ>, x: STerm, go: TermStep) → Option<Expr> {
     match is_primitive(env, s, n, spellingSucc()) {
-        true => go(s, x, Some(ENat)).map(λ(a: Expr) => ESucc(a)),
+        true => go(s, x, Some(ENat)).map(λ (a: Expr) => ESucc(a)),
         false => match is_primitive(env, s, n, spellingRefl()) {
             true => match go(s, x, None) {
-                Some(a) => term_type(env, s, a).map(λ(t: Expr) => ERefl(t, a)),
+                Some(a) => term_type(env, s, a).map(λ (t: Expr) => ERefl(t, a)),
                 None => None,
             },
             false => match either(is_primitive(env, s, n, spellingPi()), is_primitive(env, s, n, spellingSigma())) {
@@ -163,7 +163,7 @@ fn elab_call(env: ElabEnv, s: LocalScope, f, a: STerm, go: TermStep) → Option<
         },
         SCall(SName(n), m) => match is_primitive(env, s, n, spellingElimEmpty()) {
             true => match go(s, m, None) {
-                Some(motive) => go(s, a, None).map(λ(p: Expr) => EElimEmpty(motive, p)),
+                Some(motive) => go(s, a, None).map(λ (p: Expr) => EElimEmpty(motive, p)),
                 None => None,
             },
             false => elab_apply(env, s, f, a, go),
@@ -173,7 +173,7 @@ fn elab_call(env: ElabEnv, s: LocalScope, f, a: STerm, go: TermStep) → Option<
             false => match is_primitive(env, s, n, spellingElimSquash()) {
                 true => match go(s, m, None) {
                     Some(motive) => match go(s, b, None) {
-                        Some(branch) => go(s, a, None).map(λ(p: Expr) => EElimSquash(motive, branch, p)),
+                        Some(branch) => go(s, a, None).map(λ (p: Expr) => EElimSquash(motive, branch, p)),
                         None => None,
                     },
                     None => None,
@@ -203,12 +203,12 @@ fn elab_binder(s: LocalScope, n: List<ℕ>, a, b: STerm, goal: Option<Expr>, lam
 fn elab_eq(env: ElabEnv, s: LocalScope, a, b: STerm, go: TermStep) → Option<Expr> {
     match go(s, a, None) {
         Some(x) => match term_type(env, s, x) {
-            Some(t) => go(s, b, Some(t)).map(λ(y: Expr) => EId(t, x, y)),
+            Some(t) => go(s, b, Some(t)).map(λ (y: Expr) => EId(t, x, y)),
             None => None,
         },
         None => match go(s, b, None) {
             Some(y) => match term_type(env, s, y) {
-                Some(t) => go(s, a, Some(t)).map(λ(x: Expr) => EId(t, x, y)),
+                Some(t) => go(s, a, Some(t)).map(λ (x: Expr) => EId(t, x, y)),
                 None => None,
             },
             None => None,

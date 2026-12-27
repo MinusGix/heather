@@ -47,13 +47,13 @@ theorem Kept::with_numbers<M: Remembers>(
     is_: read_all(text) = Lines_read::mk(xs, n),
     lies: Lies(s, h, all, xs),
 ): Kept(s, h, text, all, n) {
-    Kept::mk(eq_subst_l(λ(r: Lines_read) => Lies(s, h, all, r.numbers), is_, lies), cong(λ(r: Lines_read) => r.now, _, _, is_).symm)
+    Kept::mk(eq_subst_l(λ (r: Lines_read) => Lies(s, h, all, r.numbers), is_, lies), cong(λ (r: Lines_read) => r.now, _, _, is_).symm)
 }
 
 theorem numbers_byte_le(text: List<u8>, b: u8): numbers(text).len() <= numbers(text ++ [b]).len() {
     have more := read_more(text, b);
     have is: numbers(text ++ [b]) = read_byte(read_all(text), b).numbers :=
-        cong(λ(r: Lines_read) => r.numbers, _, _, more);
+        cong(λ (r: Lines_read) => r.numbers, _, _, more);
     rw(is, read_byte);
     if line: b = 10 {
         have one := len_one_more(read_all(text).numbers, read_all(text).now);
@@ -97,21 +97,21 @@ theorem Keeping::byte<M: Remembers>(
                 match did: VecAt::push(all, h, n).fst {
                     true => {
                         have now: read_all(text ++ [b]) = Lines_read::mk(numbers(text) ++ [n], 0) :=
-                            more.trans(read_line(_, b, line)).trans(cong(λ(n: u64) => Lines_read::mk(numbers(text) ++ [n], 0), _, _, k.now.symm));
+                            more.trans(read_line(_, b, line)).trans(cong(λ (n: u64) => Lines_read::mk(numbers(text) ++ [n], 0), _, _, k.now.symm));
                         Kept::with_numbers(text ++ [b], _, _, now, pushed)
                     },
                     false => {
                         have now: numbers(text ++ [b]) = numbers(text) ++ [n] :=
-                            cong(λ(r: Lines_read) => r.numbers, _, _, more.trans(read_line(_, b, line)).trans(cong(λ(n: u64) => Lines_read::mk(numbers(text) ++ [n], 0), _, _, k.now.symm)));
+                            cong(λ (r: Lines_read) => r.numbers, _, _, more.trans(read_line(_, b, line)).trans(cong(λ (n: u64) => Lines_read::mk(numbers(text) ++ [n], 0), _, _, k.now.symm)));
                         have count_up: numbers(text ++ [b]).len() = numbers(text).len() + 1 :=
-                            cong(λ(xs: List<u64>) => xs.len(), _, _, now).trans(len_one_more(numbers(text), n));
+                            cong(λ (xs: List<u64>) => xs.len(), _, _, now).trans(len_one_more(numbers(text), n));
                         have full := pushed.full;
                         ⟨k.lies.step, by omega, pushed.why⟩
                     },
                 }
             } else {
                 have now: read_all(text ++ [b]) = Lines_read::mk(numbers(text), with_digit(n, b)) :=
-                    more.trans(read_digit(_, b, line)).trans(cong(λ(n: u64) => Lines_read::mk(numbers(text), with_digit(n, b)), _, _, k.now.symm));
+                    more.trans(read_digit(_, b, line)).trans(cong(λ (n: u64) => Lines_read::mk(numbers(text), with_digit(n, b)), _, _, k.now.symm));
                 Kept::with_numbers(text ++ [b], _, _, now, k.lies)
             }
         },
@@ -122,9 +122,9 @@ theorem keep_piece_right<M: Remembers>(
     { s: M }, { text: List<u8> }, all: VecAt, n: u64, h: M, fine: Bool, piece: List<u8>,
     k: Keeping(s, text, (all, (n, (h, fine)))),
 ): Keeping(s, text ++ piece, keep_piece(all, n, h, fine, piece)) {
-    Loop::each_keeps(λ done t => Keeping(s, text ++ done, t), piece, (all, (n, (h, fine))), eq_subst_r(λ(text: List<u8>) => Keeping(s, text, (all, (n, (h, fine)))), append_nil(text).symm, k), λ done b now k => {
+    Loop::each_keeps(λ done t => Keeping(s, text ++ done, t), piece, (all, (n, (h, fine))), eq_subst_r(λ (text: List<u8>) => Keeping(s, text, (all, (n, (h, fine)))), append_nil(text).symm, k), λ done b now k => {
         let (all, (n, (h, fine))) := now;
-        eq_subst_r(λ(text: List<u8>) => Keeping(s, text, keep_byte(all, n, h, fine, b)), append_assoc(text, done, [b]), Keeping::byte(all, n, h, fine, b, k))
+        eq_subst_r(λ (text: List<u8>) => Keeping(s, text, keep_byte(all, n, h, fine, b)), append_assoc(text, done, [b]), Keeping::byte(all, n, h, fine, b, k))
     })
 }
 
@@ -159,14 +159,14 @@ theorem keep_all_right<M: Remembers, R: Read>({ s: M }, from: R):
     ∀ text: List<u8>, ∀ all: VecAt, ∀ n: u64, ∀ h: M, ∀ fine: Bool, Keeping(s, text, (all, (n, (h, fine)))) → Kept_all(s, text, Read::all(from).fst, keep_all(all, n, h, fine, from))
 {
     let Right :=
-        λ(from: R) => ∀ text: List<u8>, ∀ all: VecAt, ∀ n: u64, ∀ h: M, ∀ fine: Bool, Keeping(s, text, (all, (n, (h, fine)))) → Kept_all(s, text, Read::all(from).fst, keep_all(all, n, h, fine, from));
+        λ (from: R) => ∀ text: List<u8>, ∀ all: VecAt, ∀ n: u64, ∀ h: M, ∀ fine: Bool, Keeping(s, text, (all, (n, (h, fine)))) → Kept_all(s, text, Read::all(from).fst, keep_all(all, n, h, fine, from));
     Source::induct(
         Right,
         λ from later text all n h fine k => {
             rw(keep_next(all, n, h, fine, from), Read::all_next(from));
             match R.next(from) {
                 (None, _) =>
-                    (Refl(), eq_subst_l(λ(text: List<u8>) => Keeping(s, text, (all, (n, (h, fine)))), append_nil(text).symm, k)),
+                    (Refl(), eq_subst_l(λ (text: List<u8>) => Keeping(s, text, (all, (n, (h, fine)))), append_nil(text).symm, k)),
                 (Some(piece), after) => match piece {
                     Err(_) => Refl(),
                     Ok(t) => {
@@ -175,7 +175,7 @@ theorem keep_all_right<M: Remembers, R: Read>({ s: M }, from: R):
                             later(text ++ t, next.fst, next.snd.fst, next.snd.snd.fst, next.snd.snd.snd, keep_piece_right(all, n, h, fine, t, k));
                         match keep_all(next.fst, next.snd.fst, next.snd.snd.fst, next.snd.snd.snd, after) {
                             (Ok(_), (v, (n, (h, (fine, _))))) =>
-                                (rest.fst, eq_subst_l(λ(text: List<u8>) => Keeping(s, text, (v, (n, (h, fine)))), append_assoc(text, t, _), rest.snd)),
+                                (rest.fst, eq_subst_l(λ (text: List<u8>) => Keeping(s, text, (v, (n, (h, fine)))), append_assoc(text, t, _), rest.snd)),
                             (Err(_), _) => rest,
                         }
                     },
@@ -217,12 +217,12 @@ theorem say_all_right<M: Remembers>(
             have place: (all.len - 1 - i).toNat() = k := by omega;
             have one_more: xs.len() - i.toNat() = k + 1 := by omega;
             have there: xs.get(k) = Some(all.at(h, all.len - 1 - i)) :=
-                eq_subst_r(λ(k: ℕ) => xs.get(k) = Some(all.at(h, all.len - 1 - i)), place, l.at(all.len - 1 - i, by omega));
+                eq_subst_r(λ (k: ℕ) => xs.get(k) = Some(all.at(h, all.len - 1 - i)), place, l.at(all.len - 1 - i, by omega));
             rw(one_more, last_first(xs, k, there), print_first) in so_far;
             so_far
         },
         out,
-        cong(λ(ns: List<u64>) => print_all(out, ns.rev()), _, _, take_len(xs)),
+        cong(λ (ns: List<u64>) => print_all(out, ns.rev()), _, _, take_len(xs)),
     );
     have none: xs.len() - all.len.toNat() = 0 := by omega;
     rw(none, take_zero(xs)) in end;

@@ -74,7 +74,7 @@ theorem Answered::as (
     means: after2 = after,
     a: Answered(full, m, r, reply, after),
 ): Answered(full, m, r, reply2, after2) {
-    eq_subst_l(λ(o: Reply) => Answered(full, m, r, o, after2), same, eq_subst_l(λ(t: FinMap<u64, u64>) => Answered(full, m, r, reply, t), means, a))
+    eq_subst_l(λ (o: Reply) => Answered(full, m, r, o, after2), same, eq_subst_l(λ (t: FinMap<u64, u64>) => Answered(full, m, r, reply, t), means, a))
 }
 
 namespace Store<S>({ H: Heap<S> }, { s0: S }) {

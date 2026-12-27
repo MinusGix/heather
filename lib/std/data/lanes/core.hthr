@@ -24,7 +24,7 @@ namespace Lanes {
 
     // Lane by lane, the one from `yes` where the answer is yes, and else the one from `no`.
     fn pick<A>({ n: ℕ }, answers: Lanes<Bool, n>, yes, no: Lanes<A, n>) → Lanes<A, n> {
-        both(λ(choose: A → A) b => choose(b), both(λ c a b => c.select(a, b), answers, yes), no)
+        both(λ (choose: A → A) b => choose(b), both(λ c a b => c.select(a, b), answers, yes), no)
     }
 
     fn all<A>(n: ℕ, x: A) → Lanes<A, n> { Lanes::mk(List::replicate(n, x), len_replicate(n, x)) }
@@ -83,7 +83,7 @@ theorem Lanes::lane_all<A>(n: ℕ, x: A, j: ℕ, less: j < n): Lanes::all(n, x).
 theorem Lanes::lane_pick<A>({ n: ℕ }, c: Lanes<Bool, n>, yes, no: Lanes<A, n>, j: ℕ, less: j < n):
     c.pick(yes, no).lane(j, less) = c.lane(j, less).select(yes.lane(j, less), no.lane(j, less))
 {
-    Lanes::lane_both(_, _, no, j, less).trans(cong_fn(λ(choose: A → A) => choose(no.lane(j, less)), Lanes::lane_both(_, c, yes, j, less)))
+    Lanes::lane_both(_, _, no, j, less).trans(cong_fn(λ (choose: A → A) => choose(no.lane(j, less)), Lanes::lane_both(_, c, yes, j, less)))
 }
 
 // # Values from a rule

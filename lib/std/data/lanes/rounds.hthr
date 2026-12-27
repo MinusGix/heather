@@ -112,7 +112,7 @@ theorem one_by_one_both<S, S'>(n: ℕ, one: (j: ℕ) → j < n → S → S, one'
         0 => Refl(),
         n + 1 with (before) => {
             let so_far := before(λ j less => one(j, earlier(less)), λ j less => one'(j, earlier(less)));
-            cong_fn(λ(s: S × S') => ((one(n, below_next(n), s.fst), one'(n, below_next(n), s.snd)): S × S'), so_far)
+            cong_fn(λ (s: S × S') => ((one(n, below_next(n), s.fst), one'(n, below_next(n), s.snd)): S × S'), so_far)
         },
     }
 }
@@ -180,7 +180,7 @@ namespace Rounds({ n, m: Nat }) {
         { value: (i: ℕ) → i < m → A → A }, { block: (i: ℕ) → i + n <= m → Lanes<A, n> → Lanes<A, n> },
         gives: Lanes::GivesNew(n, m, value, block),
     ):
-        Rounds(n, m, λ i out h => Buffer::set(m, out, i, value(i, h, Buffer::get(m, out, i, h)), h), λ i there out => Lanes::store(out, i, block(i, there, Lanes::present(n, out, i, there)), there), λ(out: Buffer(A, m)) => out)
+        Rounds(n, m, λ i out h => Buffer::set(m, out, i, value(i, h, Buffer::get(m, out, i, h)), h), λ i there out => Lanes::store(out, i, block(i, there, Lanes::present(n, out, i, there)), there), λ (out: Buffer(A, m)) => out)
     {
         λ i there out => Written::unique(there, Lanes::write_round(gives, out, i, there), one_by_one_rule(n, _, λ j b => Written(m, value, i, i + j, out, b), λ j less b so_far => Written::up_to(by omega, Written::then(by omega, by omega, so_far, Written::one(b, i + j))), out, Written::up_to(by omega, Written::none(i, out))))
     }
@@ -262,7 +262,7 @@ namespace Loop {
     ):
         Loop::count(m, one).run((t.i.toNat(), finish(t.wide))) = Loop::count(m, one).run((Lanes::rounds::loop(n, m, some, fits, round).run(t).i.toNat(), finish(Lanes::rounds::loop(n, m, some, fits, round).run(t).wide)))
     {
-        let from := λ(i: ℕ) (s: S) => Loop::count(m, one).run((i, s));
+        let from := λ (i: ℕ) (s: S) => Loop::count(m, one).run((i, s));
         Loop::keeps_value(
             Lanes::rounds::loop(n, m, some, fits, round),
             Refl(),
@@ -281,7 +281,7 @@ namespace Loop {
     theorem rest_same<S>(m: ℕ, fits: m < pow(2, 64), { one: (i: ℕ) → S → i < m → S }, i: u64, s: S):
         Loop::count(m, one).run((i.toNat(), s)) = Lanes::rounds::loop2(m, fits, one).run((i, s)).snd
     {
-        let from := λ(i: ℕ) (s: S) => Loop::count(m, one).run((i, s));
+        let from := λ (i: ℕ) (s: S) => Loop::count(m, one).run((i, s));
         Loop::repeat_rule(
             Lanes::rounds::loop2(m, fits, one),
             Refl(),
@@ -336,7 +336,7 @@ namespace Loop {
     ):
         l.run(state(i, finish(t))) = l.run(state(Lanes::rounds_while(n, m, some, fits, go, round, i, t).fst, finish(Lanes::rounds_while(n, m, some, fits, go, round, i, t).snd)))
     {
-        let from := λ(i: u64) (v: V) => l.run(state(i, v));
+        let from := λ (i: u64) (v: V) => l.run(state(i, v));
         Loop::keeps_value(
             Lanes::rounds_while::loop(n, m, some, fits, go, round),
             Refl(),
@@ -531,7 +531,7 @@ theorem small_block_same<S>(
 ):
     Loop::count(m, one).run((i.toNat(), s)) = Loop::count(m, one).run((small_block(k, small, i, s).i.toNat(), small_block(k, small, i, s).s))
 {
-    let from := λ(i: ℕ) (s: S) => Loop::count(m, one).run((i, s));
+    let from := λ (i: ℕ) (s: S) => Loop::count(m, one).run((i, s));
     match k {
         0 => Refl(),
         k + 1 => {

@@ -66,13 +66,13 @@ theorem fin_to_nat_inj(n: ℕ, a, b: DataFin(n)): fin_to_nat(n, a) = fin_to_nat(
         0 => false_elim(a),
         k + 1 with (ih) => match a {
             None => match b {
-                None => λ(p: 0 = 0) => Refl(),
-                Some(j) => λ(p: 0 = Succ(fin_to_nat(k, j))) => false_elim(impossible_size(fin_to_nat(k, j), p)),
+                None => λ (p: 0 = 0) => Refl(),
+                Some(j) => λ (p: 0 = Succ(fin_to_nat(k, j))) => false_elim(impossible_size(fin_to_nat(k, j), p)),
             },
             Some(i) => match b {
-                None => λ(p: Succ(fin_to_nat(k, i)) = 0) => false_elim(impossible_size(fin_to_nat(k, i), p)),
+                None => λ (p: Succ(fin_to_nat(k, i)) = 0) => false_elim(impossible_size(fin_to_nat(k, i), p)),
                 Some(j) =>
-                    λ(p: Succ(fin_to_nat(k, i)) = Succ(fin_to_nat(k, j))) => cong(fin_succ(k), i, j, ih(i, j, list_succ_inj(fin_to_nat(k, i), fin_to_nat(k, j), p))),
+                    λ (p: Succ(fin_to_nat(k, i)) = Succ(fin_to_nat(k, j))) => cong(fin_succ(k), i, j, ih(i, j, list_succ_inj(fin_to_nat(k, i), fin_to_nat(k, j), p))),
             },
         },
     }
@@ -89,7 +89,7 @@ fn fin_eq_dec(n: ℕ, a, b: DataFin(n)) → a = b ∨ ((a = b) → Empty) {
 }
 
 fn fin_dec_eq(n: ℕ) → DataDecEq<DataFin(n)> {
-    DataDecEq::mk(fin_eq_bit(n), λ(x: DataFin(n), y: DataFin(n)) => fin_eq_bit_reflects(n, x, y).yes, λ(x: DataFin(n), y: DataFin(n)) => fin_eq_bit_reflects(n, x, y).no)
+    DataDecEq::mk(fin_eq_bit(n), λ (x: DataFin(n), y: DataFin(n)) => fin_eq_bit_reflects(n, x, y).yes, λ (x: DataFin(n), y: DataFin(n)) => fin_eq_bit_reflects(n, x, y).no)
 }
 
 fn fin_le(n: ℕ, a, b: DataFin(n)) → Sort { fin_to_nat(n, a) <= fin_to_nat(n, b) }
@@ -139,7 +139,7 @@ theorem fin_nat_inj_surj(
     let v := fin_to_nat(n);
     let eq := fin_lift_eq(n, f, bound);
     let w :=
-        fin_inj_surj(n, g, λ(a: DataFin(n), b: DataFin(n), e: g(a) = g(b)) => fin_to_nat_inj(n, a, b, inj(v(a), v(b), fin_to_nat_lt(n, a), fin_to_nat_lt(n, b), Eq::trans(eq(a), cong(v, g(a), g(b), e).trans(eq(b))))), fin_of_nat(n, y, h));
+        fin_inj_surj(n, g, λ (a: DataFin(n), b: DataFin(n), e: g(a) = g(b)) => fin_to_nat_inj(n, a, b, inj(v(a), v(b), fin_to_nat_lt(n, a), fin_to_nat_lt(n, b), Eq::trans(eq(a), cong(v, g(a), g(b), e).trans(eq(b))))), fin_of_nat(n, y, h));
     let x := w.witness;
     ⟨v(x), (fin_to_nat_lt(n, x), Eq::trans(eq(x), cong(v, g(x), fin_of_nat(n, y, h), w.proof).trans(fin_to_nat_of_nat(n, y, h))))⟩
 }

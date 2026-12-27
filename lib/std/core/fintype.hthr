@@ -60,8 +60,8 @@ theorem skipped<A>(
     o: Option<A>,
 ): Search(t, p, o) → Search([x, ..t], p, o) {
     match o {
-        None => λ(rest: (a: A) → Mem(a, t) → p(a) = false) => skip_head(x, t, p, bad, rest),
-        Some(y) => λ(h: p(y)) => h,
+        None => λ (rest: (a: A) → Mem(a, t) → p(a) = false) => skip_head(x, t, p, bad, rest),
+        Some(y) => λ (h: p(y)) => h,
     }
 }
 
@@ -71,20 +71,20 @@ theorem search_step<A>(
     b: Bool,
 ): (p(x) = b) → Search([x, ..t], p, choose(b, Some(x), t.find(p))) {
     match b {
-        true => λ(h: p(x)) => h,
-        false => λ(h: p(x) = false) => skipped(x, t, p, h, t.find(p), ih),
+        true => λ (h: p(x)) => h,
+        false => λ (h: p(x) = false) => skipped(x, t, p, h, t.find(p), ih),
     }
 }
 
 theorem searched<A>(xs: List<A>, p: A → Bool): Search(xs, p, xs.find(p)) {
     match xs {
-        [] => λ(a: A, h: Empty) => false_elim(h),
+        [] => λ (a: A, h: Empty) => false_elim(h),
         [x, ..t] with (ih) => search_step(x, t, p, ih, p(x), Refl()),
     }
 }
 
 theorem observed_search<A>(d: Fintype<A>, p: A → Bool, o: Option<A>, h: finite_find(d, p) = o): Search(d.elems, p, o) {
-    J(λ(v: Option<A>, e: finite_find(d, p) = v) => Search(d.elems, p, v), searched(d.elems, p), h)
+    J(λ (v: Option<A>, e: finite_find(d, p) = v) => Search(d.elems, p, v), searched(d.elems, p), h)
 }
 
 theorem find_sound<A>(d: Fintype<A>, p: A → Bool, a: A, h: finite_find(d, p) = Some(a)): p(a) {
@@ -114,15 +114,15 @@ fn Any<A>(p: A → Bool) → Sort { ∃ a: A, p(a) }
 
 theorem present_hit<A>(xs: List<A>, p: A → Bool, o: Option<A>): Search(xs, p, o) → (present(o)) → Any(p) {
     match o {
-        None => λ(s: Search(xs, p, None<A>), h: false = true) => impossible(h),
-        Some(x) => λ(s: p(x), h: true = true) => ⟨x, s⟩,
+        None => λ (s: Search(xs, p, None<A>), h: false = true) => impossible(h),
+        Some(x) => λ (s: p(x), h: true = true) => ⟨x, s⟩,
     }
 }
 
 theorem absent<A>(o: Option<A>): (present(o) = false) → o = None<A> {
     match o {
-        None => λ(e: false = false) => Refl(),
-        Some(x) => λ(e: true = false) => impossible(e),
+        None => λ (e: false = false) => Refl(),
+        Some(x) => λ (e: true = false) => impossible(e),
     }
 }
 
@@ -136,15 +136,15 @@ theorem any_refute<A>(d: Fintype<A>, p: A → Bool, h: any(d, p) = false, a: A):
 
 theorem data_flip_yes(b: Bool): (neg(b)) → b = false {
     match b {
-        false => λ(h: true = true) => Refl(),
-        true => λ(h: false = true) => impossible(h),
+        false => λ (h: true = true) => Refl(),
+        true => λ (h: false = true) => impossible(h),
     }
 }
 
 theorem data_flip_no(b: Bool): (neg(b) = false) → b = true {
     match b {
-        false => λ(h: true = false) => impossible(h),
-        true => λ(h: false = false) => Refl(),
+        false => λ (h: true = false) => impossible(h),
+        true => λ (h: false = false) => Refl(),
     }
 }
 
@@ -178,11 +178,11 @@ theorem not_any<A>(p: A → Bool, f: (a: A) → p(a) = false, w: ∃ a: A, p(a))
 }
 
 fn all_dec<A>(d: Fintype<A>, p: A → Bool) → All(p) ∨ (All(p) → Empty) {
-    data_decide_bit<All(p)>(all(d, p), all_sound(d, p), λ(e: all(d, p) = false) => not_all(p, all_refute(d, p, e)))
+    data_decide_bit<All(p)>(all(d, p), all_sound(d, p), λ (e: all(d, p) = false) => not_all(p, all_refute(d, p, e)))
 }
 
 fn any_dec<A>(d: Fintype<A>, p: A → Bool) → Any(p) ∨ (Any(p) → Empty) {
-    data_decide_bit<Any(p)>(any(d, p), any_sound(d, p), λ(e: any(d, p) = false) => not_any(p, any_refute(d, p, e)))
+    data_decide_bit<Any(p)>(any(d, p), any_sound(d, p), λ (e: any(d, p) = false) => not_any(p, any_refute(d, p, e)))
 }
 
 fn point_eq<A, B>(eq: DataDecEq<B>, f, g: A → B, x: A) → Bool { eq.eq_bit(f(x), g(x)) }
@@ -214,7 +214,7 @@ theorem disagree<A, B>(f, g: A → B, w: ∃ a: A, (f(a) = g(a)) → Empty, e: (
 }
 
 fn agree_dec<A, B>(d: Fintype<A>, eq: DataDecEq<B>, f, g: A → B) → Agree(f, g) ∨ (Agree(f, g) → Empty) {
-    data_decide_bit<Agree(f, g)>(agree(d, eq, f, g), agree_sound(d, eq, f, g), λ(e: agree(d, eq, f, g) = false) => disagree(f, g, agree_refute(d, eq, f, g, e)))
+    data_decide_bit<Agree(f, g)>(agree(d, eq, f, g), agree_sound(d, eq, f, g), λ (e: agree(d, eq, f, g) = false) => disagree(f, g, agree_refute(d, eq, f, g, e)))
 }
 
 // Explicit dictionaries for the closed domains and option lifting.
@@ -234,20 +234,20 @@ theorem distinct_bits(m: false = true ∨ Empty): Empty {
     }
 }
 
-fn finite_bool() → Fintype<Bool> { Fintype::mk(booleans(), bool_complete, (distinct_bits, (λ(m: Empty) => m, Triv))) }
+fn finite_bool() → Fintype<Bool> { Fintype::mk(booleans(), bool_complete, (distinct_bits, (λ (m: Empty) => m, Triv))) }
 
 theorem unit_complete(u: Unit): Mem(u, [Triv]) { Inl<(u = Triv), Empty>(Refl()) }
 
-fn finite_unit() → Fintype<Unit> { Fintype::mk([Triv], unit_complete, (λ(m: Empty) => m, Triv)) }
+fn finite_unit() → Fintype<Unit> { Fintype::mk([Triv], unit_complete, (λ (m: Empty) => m, Triv)) }
 
-fn finite_empty() → Fintype<Empty> { Fintype::mk([], λ(m: Empty) => m, Triv) }
+fn finite_empty() → Fintype<Empty> { Fintype::mk([], λ (m: Empty) => m, Triv) }
 
-fn somes<A>(xs: List<A>) → List<Option<A>> { xs.map(λ(x: A) => Some(x)) }
+fn somes<A>(xs: List<A>) → List<Option<A>> { xs.map(λ (x: A) => Some(x)) }
 
 theorem not_none<A>(xs: List<A>): Mem(None<A>, somes(xs)) → Empty {
     match xs {
-        [] => λ(m: Empty) => m,
-        [x, ..t] with (ih) => λ(m: None<A> = Some(x) ∨ Mem(None<A>, somes(t))) => match m {
+        [] => λ (m: Empty) => m,
+        [x, ..t] with (ih) => λ (m: None<A> = Some(x) ∨ Mem(None<A>, somes(t))) => match m {
             Inl(h) => lookup_none_ne_some(x, h),
             Inr(k) => ih(k),
         },
@@ -256,9 +256,9 @@ theorem not_none<A>(xs: List<A>): Mem(None<A>, somes(xs)) → Empty {
 
 theorem lift_mem<A>(a: A, xs: List<A>): Mem(a, xs) → Mem(Some(a), somes(xs)) {
     match xs {
-        [] => λ(m: Empty) => m,
-        [x, ..t] with (ih) => λ(m: a = x ∨ Mem(a, t)) => match m {
-            Inl(h) => Inl<Some(a) = Some(x), Mem(Some(a), somes(t))>(cong(λ(v: A) => Some(v), a, x, h)),
+        [] => λ (m: Empty) => m,
+        [x, ..t] with (ih) => λ (m: a = x ∨ Mem(a, t)) => match m {
+            Inl(h) => Inl<Some(a) = Some(x), Mem(Some(a), somes(t))>(cong(λ (v: A) => Some(v), a, x, h)),
             Inr(k) => Inr<Some(a) = Some(x), Mem(Some(a), somes(t))>(ih(k)),
         },
     }
@@ -266,8 +266,8 @@ theorem lift_mem<A>(a: A, xs: List<A>): Mem(a, xs) → Mem(Some(a), somes(xs)) {
 
 theorem lower_mem<A>(a: A, xs: List<A>): Mem(Some(a), somes(xs)) → Mem(a, xs) {
     match xs {
-        [] => λ(m: Empty) => m,
-        [x, ..t] with (ih) => λ(m: Some(a) = Some(x) ∨ Mem(Some(a), somes(t))) => match m {
+        [] => λ (m: Empty) => m,
+        [x, ..t] with (ih) => λ (m: Some(a) = Some(x) ∨ Mem(Some(a), somes(t))) => match m {
             Inl(h) => Inl<(a = x), Mem(a, t)>(lookup_some_injective(a, x, h)),
             Inr(k) => Inr<(a = x), Mem(a, t)>(ih(k)),
         },
@@ -276,9 +276,9 @@ theorem lower_mem<A>(a: A, xs: List<A>): Mem(Some(a), somes(xs)) → Mem(a, xs) 
 
 theorem distinct_somes<A>(xs: List<A>): NoDup(xs) → NoDup(somes(xs)) {
     match xs {
-        [] => λ(u: Unit) => Triv,
+        [] => λ (u: Unit) => Triv,
         [x, ..t] with (ih) =>
-            λ(d: (Mem(x, t) → Empty) × NoDup(t)) => (λ(m: Mem(Some(x), somes(t))) => d.fst(lower_mem(x, t, m)), ih(d.snd)),
+            λ (d: (Mem(x, t) → Empty) × NoDup(t)) => (λ (m: Mem(Some(x), somes(t))) => d.fst(lower_mem(x, t, m)), ih(d.snd)),
     }
 }
 
@@ -318,8 +318,8 @@ fn prepend<A, B>(xs: List<A>, f: A → B, rest: List<B>) → List<B> {
 
 theorem before<A, B>(xs: List<A>, f: A → B, rest: List<B>, a: A): Mem(a, xs) → Mem(f(a), prepend(xs, f, rest)) {
     match xs {
-        [] => λ(m: Empty) => false_elim(m),
-        [x, ..t] with (ih) => λ(m: a = x ∨ Mem(a, t)) => match m {
+        [] => λ (m: Empty) => false_elim(m),
+        [x, ..t] with (ih) => λ (m: a = x ∨ Mem(a, t)) => match m {
             Inl(e) => Inl<f(a) = f(x), Mem(f(a), prepend(t, f, rest))>(cong(f, a, x, e)),
             Inr(k) => Inr<f(a) = f(x), Mem(f(a), prepend(t, f, rest))>(ih(k)),
         },
@@ -337,10 +337,10 @@ theorem exclude<A, B>(xs: List<A>, f: A → B, rest: List<B>, b: B, miss: Mem(b,
     ((a: A) → Mem(a, xs) → (b = f(a)) → Empty) → Mem(b, prepend(xs, f, rest)) → Empty
 {
     match xs {
-        [] => λ(h: (a: A) → Empty → (b = f(a)) → Empty) => miss,
-        [x, ..t] with (ih) => λ(h: (a: A) → Mem(a, [x, ..t]) → (b = f(a)) → Empty, m: b = f(x) ∨ Mem(b, prepend(t, f, rest))) => match m {
+        [] => λ (h: (a: A) → Empty → (b = f(a)) → Empty) => miss,
+        [x, ..t] with (ih) => λ (h: (a: A) → Mem(a, [x, ..t]) → (b = f(a)) → Empty, m: b = f(x) ∨ Mem(b, prepend(t, f, rest))) => match m {
             Inl(e) => h(x, Inl<(x = x), Mem(x, t)>(Refl()), e),
-            Inr(k) => ih(λ(a: A, p: Mem(a, t)) => h(a, Inr<(a = x), Mem(a, t)>(p)), k),
+            Inr(k) => ih(λ (a: A, p: Mem(a, t)) => h(a, Inr<(a = x), Mem(a, t)>(p)), k),
         },
     }
 }
@@ -351,9 +351,9 @@ theorem fresh<A, B>(
     inj: (a: A) → (b: A) → (f(a) = f(b)) → a = b,
 ): NoDup(xs) → ((a: A) → Mem(a, xs) → Mem(f(a), rest) → Empty) → NoDup(prepend(xs, f, rest)) {
     match xs {
-        [] => λ(u: Unit, h: (a: A) → Empty → Mem(f(a), rest) → Empty) => dr,
+        [] => λ (u: Unit, h: (a: A) → Empty → Mem(f(a), rest) → Empty) => dr,
         [x, ..t] with (ih) =>
-            λ(d: (Mem(x, t) → Empty) × NoDup(t), h: (a: A) → Mem(a, [x, ..t]) → Mem(f(a), rest) → Empty) => (exclude(t, f, rest, f(x), h(x, Inl<(x = x), Mem(x, t)>(Refl())), λ(a: A, p: Mem(a, t), e: f(x) = f(a)) => d.fst(J(λ(v: A, q: a = v) => Mem(v, t), p, inj(x, a, e).symm))), ih(d.snd, λ(a: A, p: Mem(a, t)) => h(a, Inr<(a = x), Mem(a, t)>(p)))),
+            λ (d: (Mem(x, t) → Empty) × NoDup(t), h: (a: A) → Mem(a, [x, ..t]) → Mem(f(a), rest) → Empty) => (exclude(t, f, rest, f(x), h(x, Inl<(x = x), Mem(x, t)>(Refl())), λ (a: A, p: Mem(a, t), e: f(x) = f(a)) => d.fst(J(λ (v: A, q: a = v) => Mem(v, t), p, inj(x, a, e).symm))), ih(d.snd, λ (a: A, p: Mem(a, t)) => h(a, Inr<(a = x), Mem(a, t)>(p)))),
     }
 }
 
@@ -393,7 +393,7 @@ theorem right_inj<A, B>(x, y: B, e: right_tag<A, B>(x) = right_tag<A, B>(y)): x 
 fn rights<A, B>(ys: List<B>) → List<A ∨ B> { prepend(ys, right_tag<A, B>, []) }
 
 theorem separate<A, B>(a: A, ys: List<B>): Mem(left_tag<A, B>(a), rights<A, B>(ys)) → Empty {
-    exclude(ys, right_tag<A, B>, [], left_tag<A, B>(a), λ(m: Empty) => m, λ(b: B, p: Mem(b, ys), e: left_tag<A, B>(a) = right_tag<A, B>(b)) => impossible(cong(tag<A, B>, left_tag<A, B>(a), right_tag<A, B>(b), e)))
+    exclude(ys, right_tag<A, B>, [], left_tag<A, B>(a), λ (m: Empty) => m, λ (b: B, p: Mem(b, ys), e: left_tag<A, B>(a) = right_tag<A, B>(b)) => impossible(cong(tag<A, B>, left_tag<A, B>(a), right_tag<A, B>(b), e)))
 }
 
 theorem sum_complete<A, B>(d: Fintype<A>, e: Fintype<B>, s: A ∨ B):
@@ -407,7 +407,7 @@ theorem sum_complete<A, B>(d: Fintype<A>, e: Fintype<B>, s: A ∨ B):
 }
 
 fn finite_or<A, B>(d: Fintype<A>, e: Fintype<B>) → Fintype<A ∨ B> {
-    Fintype::mk(prepend(d.elems, left_tag<A, B>, rights<A, B>(e.elems)), sum_complete(d, e), fresh(d.elems, left_tag<A, B>, rights<A, B>(e.elems), fresh(e.elems, right_tag<A, B>, [], Triv, right_inj<A, B>, e.nodup, λ(y: B, p: Mem(y, e.elems), m: Empty) => m), left_inj<A, B>, d.nodup, λ(x: A, p: Mem(x, d.elems)) => separate(x, e.elems)))
+    Fintype::mk(prepend(d.elems, left_tag<A, B>, rights<A, B>(e.elems)), sum_complete(d, e), fresh(d.elems, left_tag<A, B>, rights<A, B>(e.elems), fresh(e.elems, right_tag<A, B>, [], Triv, right_inj<A, B>, e.nodup, λ (y: B, p: Mem(y, e.elems), m: Empty) => m), left_inj<A, B>, d.nodup, λ (x: A, p: Mem(x, d.elems)) => separate(x, e.elems)))
 }
 
 fn pair_with<A, B>(x: A, y: B) → A × B { (x, y) }
@@ -419,23 +419,23 @@ fn product<A, B>(xs: List<A>, ys: List<B>) → List<A × B> {
     }
 }
 
-theorem pair_inj<A, B>(x: A, a, b: B, e: (x, a) = (x, b)): a = b { cong(λ(p: A × B) => p.snd, (x, a), (x, b), e) }
+theorem pair_inj<A, B>(x: A, a, b: B, e: (x, a) = (x, b)): a = b { cong(λ (p: A × B) => p.snd, (x, a), (x, b), e) }
 
 theorem outside<A, B>(xs: List<A>, ys: List<B>, x: A, y: B):
     (Mem(x, xs) → Empty) → Mem((x, y), product(xs, ys)) → Empty
 {
     match xs {
-        [] => λ(n: Empty → Empty) => n,
+        [] => λ (n: Empty → Empty) => n,
         [a, ..t] with (ih) =>
-            λ(n: Mem(x, [a, ..t]) → Empty) => exclude(ys, pair_with<A, B>(a), product(t, ys), (x, y), ih(λ(m: Mem(x, t)) => n(Inr<(x = a), Mem(x, t)>(m))), λ(b: B, p: Mem(b, ys), e: (x, y) = (a, b)) => n(Inl<(x = a), Mem(x, t)>(cong(λ(q: A × B) => q.fst, (x, y), (a, b), e)))),
+            λ (n: Mem(x, [a, ..t]) → Empty) => exclude(ys, pair_with<A, B>(a), product(t, ys), (x, y), ih(λ (m: Mem(x, t)) => n(Inr<(x = a), Mem(x, t)>(m))), λ (b: B, p: Mem(b, ys), e: (x, y) = (a, b)) => n(Inl<(x = a), Mem(x, t)>(cong(λ (q: A × B) => q.fst, (x, y), (a, b), e)))),
     }
 }
 
 theorem product_nodup<A, B>(xs: List<A>, ys: List<B>, dy: NoDup(ys)): NoDup(xs) → NoDup(product(xs, ys)) {
     match xs {
-        [] => λ(u: Unit) => Triv,
+        [] => λ (u: Unit) => Triv,
         [x, ..t] with (ih) =>
-            λ(d: (Mem(x, t) → Empty) × NoDup(t)) => fresh(ys, pair_with<A, B>(x), product(t, ys), ih(d.snd), pair_inj<A, B>(x), dy, λ(y: B, p: Mem(y, ys)) => outside(t, ys, x, y, d.fst)),
+            λ (d: (Mem(x, t) → Empty) × NoDup(t)) => fresh(ys, pair_with<A, B>(x), product(t, ys), ih(d.snd), pair_inj<A, B>(x), dy, λ (y: B, p: Mem(y, ys)) => outside(t, ys, x, y, d.fst)),
     }
 }
 
@@ -444,10 +444,10 @@ theorem product_mem<A, B>(
     my: Mem(y, ys),
 ): Mem(x, xs) → Mem((x, y), product(xs, ys)) {
     match xs {
-        [] => λ(m: Empty) => m,
-        [a, ..t] with (ih) => λ(m: x = a ∨ Mem(x, t)) => match m {
+        [] => λ (m: Empty) => m,
+        [a, ..t] with (ih) => λ (m: x = a ∨ Mem(x, t)) => match m {
             Inl(e) =>
-                J(λ(v: A, h: a = v) => Mem((v, y), product([a, ..t], ys)), before(ys, pair_with<A, B>(a), product(t, ys), y, my), e.symm),
+                J(λ (v: A, h: a = v) => Mem((v, y), product([a, ..t], ys)), before(ys, pair_with<A, B>(a), product(t, ys), y, my), e.symm),
             Inr(k) => after(ys, pair_with<A, B>(a), product(t, ys), (x, y), ih(k)),
         },
     }

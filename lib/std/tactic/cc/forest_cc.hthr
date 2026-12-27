@@ -145,7 +145,7 @@ fn forest_index(g: CCGraph, words: List<ℕ>) → Option<BacktrackUnionFind<Proo
 }
 
 fn forest_steps(ss: List<UfStep<ProofEdge>>) → List<PathStep> {
-    ss.map(λ(st: UfStep<ProofEdge>) => PathStep::mk(st.edge.reason, st.forward))
+    ss.map(λ (st: UfStep<ProofEdge>) => PathStep::mk(st.edge.reason, st.forward))
 }
 
 fn forest_conflict(f: BacktrackUnionFind<ProofEdge>, neq: HGNeq) → Option<UfConflict<ProofEdge, HGNeq>> {

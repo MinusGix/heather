@@ -38,10 +38,10 @@ namespace Places {
                     true => λ h => {
                         let two := and_parts_(_, _, h);
                         let low := and_parts_(_, _, two.snd);
-                        Own_or::mine(j, le_of_leb(_, _, low.fst), le_of_leb(_, _, low.snd), mapped(λ(c: Path) => [j, ..c], eq_path_sound(c, [], two.fst)))
+                        Own_or::mine(j, le_of_leb(_, _, low.fst), le_of_leb(_, _, low.snd), mapped(λ (c: Path) => [j, ..c], eq_path_sound(c, [], two.fst)))
                     },
                     false =>
-                        λ h => Own_or::other(λ i over low e => impossible_tf(along(λ(c: Path) => is_own_cell(n, own, c), e.symm, and_true(_, _, leb_true(_, _, over), leb_true(_, _, low))).symm.trans(h))),
+                        λ h => Own_or::other(λ i over low e => impossible_tf(along(λ (c: Path) => is_own_cell(n, own, c), e.symm, and_true(_, _, leb_true(_, _, over), leb_true(_, _, low))).symm.trans(h))),
                 };
                 go(_, Refl())
             },
@@ -93,7 +93,7 @@ namespace Places {
     ): Seen_own(n, own, b, t, at_, c) {
         let go: (x: Bool) → is_own_cell(n, own, c) = x → Own_or(n, own, c, x) → Seen_own(n, own, b, t, at_, c) := λ x e o => match o generalizing (e) {
             mine(j, over, low, is_) =>
-                Seen_own::mine(j, over, low, is_, side_true(_, _, _, e), side_true(_, _, _, e).trans(mapped(λ(c: Path) => Adr::mk(b, first_step(c)), is_))),
+                Seen_own::mine(j, over, low, is_, side_true(_, _, _, e), side_true(_, _, _, e).trans(mapped(λ (c: Path) => Adr::mk(b, first_step(c)), is_))),
             other(_) => {
                 let holds := side_false(_, Cell::num(0), t(c), e);
                 Seen_own::other(λ g => h(holds.trans(g)), holds, side_false(_, _, _, e))
@@ -147,29 +147,29 @@ namespace Places {
         Lies::mk(
             λ c i h => match see(c, there_(T, c, _, h, ())) {
                 mine(j, _, _, _, holds, lies) =>
-                    along(λ(a: Adr) => take(m, b).at(a) = Word::num(i), lies.symm, side_true(_, Word::num(0), m.at(Adr::mk(b, j)), same_self(b)).trans(mapped(λ(n: ℕ) => Word::num(n), same_num(Eq::trans(holds, h))))),
+                    along(λ (a: Adr) => take(m, b).at(a) = Word::num(i), lies.symm, side_true(_, Word::num(0), m.at(Adr::mk(b, j)), same_self(b)).trans(mapped(λ (n: ℕ) => Word::num(n), same_num(Eq::trans(holds, h))))),
                 other(there, holds, lies) =>
                     mapped(take(m, b).at, lies).trans(clear_at(m, b, _, far(c, there)).trans(l.number(c, i, Eq::trans(holds, h)))),
             },
             λ c i h => {
                 let h := node(c, i, h);
                 let there := there_(t, c, _, h, ());
-                Eq::trans(mapped(take(m, b).at, was(own, b, l, c, there).lies), Eq::trans(clear_at(m, b, _, far(c, there)), Eq::trans(l.points(c, i, h), mapped(λ(a: Adr) => Word::adr(a), child(c, i, h, 0)))))
+                Eq::trans(mapped(take(m, b).at, was(own, b, l, c, there).lies), Eq::trans(clear_at(m, b, _, far(c, there)), Eq::trans(l.points(c, i, h), mapped(λ (a: Adr) => Word::adr(a), child(c, i, h, 0)))))
             },
             λ c i h j => {
                 let h := node(c, i, h);
-                child(c, i, h, j).trans(l.row(c, i, h, j).trans(mapped(λ(a: Adr) => Adr::mk(a.block, j), child(c, i, h, 0).symm)))
+                child(c, i, h, j).trans(l.row(c, i, h, j).trans(mapped(λ (a: Adr) => Adr::mk(a.block, j), child(c, i, h, 0).symm)))
             },
             λ c h => match see(c, h) {
                 mine(_, _, _, _, _, lies) =>
-                    along(λ(a: Adr) => taken(m, b)(a.block) = true, lies.symm, mapped(λ(x: Bool) => x || m.used(b), same_self(b))),
+                    along(λ (a: Adr) => taken(m, b)(a.block) = true, lies.symm, mapped(λ (x: Bool) => x || m.used(b), same_self(b))),
                 other(there, _, lies) =>
-                    along(λ(a: Adr) => taken(m, b)(a.block) = true, lies.symm, or_other(_, _, l.used(c, there))),
+                    along(λ (a: Adr) => taken(m, b)(a.block) = true, lies.symm, or_other(_, _, l.used(c, there))),
             },
             λ c d h g e => match see(c, h) {
                 mine(i, _, _, is_, _, lies) => match see(d, g) {
                     mine(j, _, _, is2, _, lies2) =>
-                        Inl(Eq::trans(is_, Eq::trans(mapped(λ(i: ℕ) => [i], same_index(lies.symm.trans(e.trans(lies2)))), is2))),
+                        Inl(Eq::trans(is_, Eq::trans(mapped(λ (i: ℕ) => [i], same_index(lies.symm.trans(e.trans(lies2)))), is2))),
                     other(there, _, lies2) =>
                         false_elim(far(d, there, same_block(Eq::trans(lies2, e.symm.trans(lies))))),
                 },
@@ -190,7 +190,7 @@ namespace Places {
             },
             l.top,
             λ j h => match see([j], h) {
-                mine(_, _, low, is_, _, _) => along(λ(j: ℕ) => j < n + own, same_head(is_).symm, low),
+                mine(_, _, low, is_, _, _) => along(λ (j: ℕ) => j < n + own, same_head(is_).symm, low),
                 other(there, _, _) => below_more(j, n, own, l.no_more(j, there)),
             },
             λ i j c h => match see([i, j, ..c], h) {
@@ -241,7 +241,7 @@ namespace Places {
     }
 
     theorem in_apart({ n: ℕ }, { p: Path }, j: ℕ, h: In(n, p), over: n <= j): Apart(p, [j]) {
-        let no: h.j = j → Empty := λ e => past(n, j, over, along(λ(i: ℕ) => i < n, e, h.low));
+        let no: h.j = j → Empty := λ e => past(n, j, over, along(λ (i: ℕ) => i < n, e, h.low));
         Apart::mk(λ u => no(root_of(p, h.j, j, under_in(h), u)), λ u => no(single(h.j, j, under_trans(_, _, _, u, under_in(h)))))
     }
 
@@ -253,7 +253,7 @@ namespace Places {
         u: Under(c, [j]),
     ): j < n {
         let ⟨i, low, v⟩ := under_root(l, c, h);
-        along(λ(i: ℕ) => i < n, root_of(c, i, j, v, u), low)
+        along(λ (i: ℕ) => i < n, root_of(c, i, j, v, u), low)
     }
 
     theorem held_before(
@@ -267,9 +267,9 @@ namespace Places {
             root(j) => {
                 let ⟨c, u, h⟩ := h;
                 match seen_own(n, own, 0, s.tree, at_, c, points_there(_, _, h)) {
-                    mine(_, _, _, _, holds, _) => false_elim(along(λ(v: Cell) => Points(v, p), holds, h)),
+                    mine(_, _, _, _, holds, _) => false_elim(along(λ (v: Cell) => Points(v, p), holds, h)),
                     other(there, holds, _) =>
-                        (⟨c, (u, along(λ(v: Cell) => Points(v, p), holds, h))⟩, old_owner(l, c, j, there, u)),
+                        (⟨c, (u, along(λ (v: Cell) => Points(v, p), holds, h))⟩, old_owner(l, c, j, there, u)),
                 }
             },
         }
@@ -285,7 +285,7 @@ namespace Places {
             reg(_) => h,
             root(_) => {
                 let ⟨c, u, h⟩ := h;
-                ⟨c, (u, along(λ(v: Cell) => Points(v, p), was(own, 0, l, c, points_there(_, _, h)).holds, h))⟩
+                ⟨c, (u, along(λ (v: Cell) => Points(v, p), was(own, 0, l, c, points_there(_, _, h)).holds, h))⟩
             },
         }
     }
@@ -325,7 +325,7 @@ namespace Places {
                     Eq::trans(side_true(_, _, _, leb_true(_, _, l.no_more(j, there))), Eq::trans(w.roots(j, there), lies)),
                 mine(i, over, _, is_, _, lies) => {
                     let e := same_head(is_);
-                    Eq::trans(side_false(_, _, _, not_true(_, λ yes => past(n, j, along(λ(i: ℕ) => n <= i, e, over), le_of_leb(_, _, yes)))), Eq::trans(mapped(λ(i: ℕ) => Adr::mk(b, i), e), lies))
+                    Eq::trans(side_false(_, _, _, not_true(_, λ yes => past(n, j, along(λ (i: ℕ) => n <= i, e, over), le_of_leb(_, _, yes)))), Eq::trans(mapped(λ (i: ℕ) => Adr::mk(b, i), e), lies))
                 },
             },
             λ _ h => h,
@@ -334,9 +334,9 @@ namespace Places {
             λ r u => leads_move(s.tree, Tree_own(n, own, s.tree), at_, to, _, _, λ p _ => move(p), w.live(r, O.use_(Name::reg(r), (), u))),
             λ j c may u => leads_if(_, _, _, _, λ there => match seen_own(n, own, b, s.tree, at_, c, there) {
                 mine(_, _, _, _, holds, _) =>
-                    along(λ(v: Cell) => Leads(Tree_own(n, own, s.tree), to, v, take(m.mem, b).at(to(c))), holds.symm, ()),
+                    along(λ (v: Cell) => Leads(Tree_own(n, own, s.tree), to, v, take(m.mem, b).at(to(c))), holds.symm, ()),
                 other(there, holds, lies) =>
-                    along(λ(v: Cell) => Leads(Tree_own(n, own, s.tree), to, v, take(m.mem, b).at(to(c))), holds, along(λ(x: Word) => Leads(Tree_own(n, own, s.tree), to, s.tree(c), x), mapped(take(m.mem, b).at, lies).trans(clear_at(m.mem, b, _, unused(m.mem, b, new, _, l.used(c, there)))), leads_move(s.tree, Tree_own(n, own, s.tree), at_, to, _, _, λ p _ => move(p), w.stored(j, c, O.use_(Name::root(j), old_owner(l, c, j, there, u), may), u)))),
+                    along(λ (v: Cell) => Leads(Tree_own(n, own, s.tree), to, v, take(m.mem, b).at(to(c))), holds, along(λ (x: Word) => Leads(Tree_own(n, own, s.tree), to, s.tree(c), x), mapped(take(m.mem, b).at, lies).trans(clear_at(m.mem, b, _, unused(m.mem, b, new, _, l.used(c, there)))), leads_move(s.tree, Tree_own(n, own, s.tree), at_, to, _, _, λ p _ => move(p), w.stored(j, c, O.use_(Name::root(j), old_owner(l, c, j, there, u), may), u)))),
             }),
             λ x y p q h e => {
                 let ⟨h, old⟩ := held_before(own, l, x, p, h);
@@ -345,15 +345,15 @@ namespace Places {
                     root(j) => match below_or_ge(j, n) {
                         Inl(low) => O.know(x, Name::root(j), p, q, old, low, w.known(x, Name::root(j), p, q, h, e)),
                         Inr(over) =>
-                            along(λ(q: Path) => Fact(g.know(x, Name::root(j)), p, q), e, apart_fact(_, p, [j], in_apart(j, held(x, p, h), over))),
+                            along(λ (q: Path) => Fact(g.know(x, Name::root(j)), p, q), e, apart_fact(_, p, [j], in_apart(j, held(x, p, h), over))),
                     },
                 }
             },
             λ i j c d p q yes no u v h e => {
                 let see: (c: Path) → (j: ℕ) → (p: Path) → Under(c, [j]) → Points(Tree_own(n, own, s.tree)(c), p) → Points(s.tree(c), p) × (j < n) := λ c j p u h => match seen_own(n, own, b, s.tree, at_, c, points_there(_, _, h)) {
-                    mine(_, _, _, _, holds, _) => false_elim(along(λ(v: Cell) => Points(v, p), holds, h)),
+                    mine(_, _, _, _, holds, _) => false_elim(along(λ (v: Cell) => Points(v, p), holds, h)),
                     other(there, holds, _) =>
-                        (along(λ(v: Cell) => Points(v, p), holds, h), old_owner(l, c, j, there, u)),
+                        (along(λ (v: Cell) => Points(v, p), holds, h), old_owner(l, c, j, there, u)),
                 };
                 let one := see(c, i, p, u, h);
                 let two := see(d, j, q, v, e);
@@ -461,7 +461,7 @@ namespace Places {
                     }),
                 };
                 let used_: taken(m.mem, b)(a.block) = true :=
-                    along(λ(x: ℕ) => taken(m.mem, b)(x) = true, e, mapped(λ(x: Bool) => x || m.mem.used(b), same_self(b)));
+                    along(λ (x: ℕ) => taken(m.mem, b)(x) = true, e, mapped(λ (x: Bool) => x || m.mem.used(b), same_self(b)));
                 K.others(a, used_, away).snd(c, free_, h).fst(Refl())
             },
         }
@@ -528,7 +528,7 @@ namespace Places {
                         Inl(⟨last, (caller_in(t, _, in_).holds.trans(up), fits)⟩)
                     },
                     Inr(slice) => {
-                        let in_ := along(λ(c: Path) => In(n, [j, ..c]), slice.fst.fst, in_);
+                        let in_ := along(λ (c: Path) => In(n, [j, ..c]), slice.fst.fst, in_);
                         Inr(((slice.fst.fst, caller_in(t, _, in_).holds.trans(slice.fst.snd)), in_single(j, in_)))
                     },
                 }
@@ -662,8 +662,8 @@ namespace Places {
             c.q,
             not_true(_, λ yes => impossible_tf(Eq::trans(less.not_from(x, c.z, yes), c.maybe))),
             from_after(l, c.z, c.q, c.from_, λ j e _ => {
-                let is_ := along(λ(z: Source) => From(n + own, with_own(n, own, s), z, c.q), e, c.from_).snd;
-                along(λ(i: ℕ) => i < n, root_of(p, in_.j, j, under_in(in_), along(λ(q: Path) => Under(p, q), is_, c.under)), in_.low)
+                let is_ := along(λ (z: Source) => From(n + own, with_own(n, own, s), z, c.q), e, c.from_).snd;
+                along(λ (i: ℕ) => i < n, root_of(p, in_.j, j, under_in(in_), along(λ (q: Path) => Under(p, q), is_, c.under)), in_.low)
             }),
             c.under,
         )
@@ -687,13 +687,13 @@ namespace Places {
             let from_ := from_after(l, c.z, c.q, c.from_, λ j e low => match below_or_ge(j, n) {
                 Inl(low) => low,
                 Inr(over) =>
-                    impossible_tf(Eq::trans(test(j, over, low), along(λ(z: Source) => f.not_from(x, z) = false, e, c.maybe))),
+                    impossible_tf(Eq::trans(test(j, over, low), along(λ (z: Source) => f.not_from(x, z) = false, e, c.maybe))),
             });
             (Born::mk(c.z, c.q, not_true(_, λ yes => impossible_tf(Eq::trans(E.less.not_from(x, c.z, yes), c.maybe))), from_, c.under), in_below(from_in(held, c.z, c.q, from_), c.under))
         };
         let see: (c, p: Path) → Points(Tree_ours(n, v.tree)(c), p) → In(n, c) × Points(v.tree(c), p) := λ c p h => {
             let o := callers(v.tree, c, points_there(_, _, h));
-            (o.in_, along(λ(v: Cell) => Points(v, p), o.holds, h))
+            (o.in_, along(λ (v: Cell) => Points(v, p), o.holds, h))
         };
         let holds: (x: Name) → (p: Path) → Holds(without_own(n, v), x, p) → Holds(v, x, p) := λ x p => match x {
             reg(r) => λ h => still_points(n, _, p, h),
@@ -704,7 +704,7 @@ namespace Places {
         };
         let owner: (j: ℕ) → (c, p: Path) → Under(c, [j]) → Points(Tree_ours(n, v.tree)(c), p) → j < n := λ j c p u h => {
             let i := see(c, p, h).fst;
-            along(λ(i: ℕ) => i < n, root_of(c, i.j, j, under_in(i), u), i.low)
+            along(λ (i: ℕ) => i < n, root_of(c, i.j, j, under_in(i), u), i.low)
         };
         let stored: (j: ℕ) → (c, p: Path) → Under(c, [j]) → Points(Tree_ours(n, v.tree)(c), p) → Born(n, s, g.not_from(Name::root(j)), p) × In(n, p) :=
             λ j c p u h => traced(Name::root(j), p, ⟨c, (u, see(c, p, h).snd)⟩, λ i => E.roots(j, i, owner(j, c, p, u, h)));
@@ -737,7 +737,7 @@ namespace Places {
             λ j c may u => leads_if(_, _, _, _, λ there => {
                 let o := callers(v.tree, c, there);
                 let live :=
-                    along(λ(x: Cell) => Leads(v.tree, to, x, mv.mem.at(to(c))), o.holds.symm, w.stored(j, c, E.less.use_(_, may), u));
+                    along(λ (x: Cell) => Leads(v.tree, to, x, mv.mem.at(to(c))), o.holds.symm, w.stored(j, c, E.less.use_(_, may), u));
                 leads_move(v.tree, Tree_ours(n, v.tree), to, to, _, _, λ p h there => (caller_there(stored(j, c, p, u, h).snd, there), Refl()), live)
             }),
             λ x y p q h e => E.less.know(x, y, p, q, w.known(x, y, p, q, holds(x, p, h), match y {
@@ -800,7 +800,7 @@ namespace Places {
             λ j c p yes above below there => {
                 let ⟨i, low, u⟩ := under_root(l, p, there);
                 let not_own: is_own_cell(n, own, c) = false :=
-                    by_own(λ x => x = false, λ j over _ is_ => false_elim(past(n, j, over, along(λ(i: ℕ) => i < n, single(i, j, along(λ(c: Path) => Under(c, [i]), is_, under_trans(c, p, [i], above, u))).symm, low))), λ _ => Refl());
+                    by_own(λ x => x = false, λ j over _ is_ => false_elim(past(n, j, over, along(λ (i: ℕ) => i < n, single(i, j, along(λ (c: Path) => Under(c, [i]), is_, under_trans(c, p, [i], above, u))).symm, low))), λ _ => Refl());
                 let k := K.firm_(j, c, p, yes, above, below, was(own, b, l, p, there).there);
                 (λ h => caller_there(in_under(i, low, under_trans(c, p, [i], above, u)), k.fst(was(own, b, l, c, h).there)), k.snd.trans(side_false(_, _, _, not_own)))
             },
@@ -809,7 +809,7 @@ namespace Places {
                 let o := was(own, b, l, [i, ..c], there);
                 // It isn't below a variable of the routine's own: those have no cells.
                 let not_own: is_own_cell(n, own, c) = false :=
-                    by_own(λ x => x = false, λ x over _ is_ => false_elim(past(n, x, over, along(λ(j: ℕ) => j < n, root_of([i, ..c], j, x, u, along(λ(c: Path) => Under([i, ..c], [x]), is_.symm, under_child(_, _, i, under_self([x])))), low))), λ _ => Refl());
+                    by_own(λ x => x = false, λ x over _ is_ => false_elim(past(n, x, over, along(λ (j: ℕ) => j < n, root_of([i, ..c], j, x, u, along(λ (c: Path) => Under([i, ..c], [x]), is_.symm, under_child(_, _, i, under_self([x])))), low))), λ _ => Refl());
                 let k := K.cells(i, c, o.there, side_false(_, _, _, not_own).trans(none_));
                 Stays::mk(caller_there(in_under(j, low, u), k.there), on_sides_none(rooted(n, c), _, k.alone), k.same_.trans(o.lies))
             },

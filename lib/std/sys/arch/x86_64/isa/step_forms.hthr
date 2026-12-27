@@ -1563,7 +1563,7 @@ struct ByteDecode(bytes: List<BitVec(8)>) {
 
 fn byte_list_eq_dec(left, right: List<BitVec(8)>) → left = right ∨ ((left = right) → Empty) {
     let d: DataDecEq<BitVec(8)> :=
-        DataDecEq::mk(λ(x, y: BitVec(8)) => x.eq_bit(y), BitVec::eq_of_eq_bit(8), BitVec::ne_of_eq_bit(8));
+        DataDecEq::mk(λ (x, y: BitVec(8)) => x.eq_bit(y), BitVec::eq_of_eq_bit(8), BitVec::ne_of_eq_bit(8));
     list_eq_dec(d, left, right)
 }
 
@@ -2038,7 +2038,7 @@ theorem rr_check_complete(
     x: u = true, y: v = true,
     c: classified = Some(form),
 ): finish_rr_decode(u && v, classified, rm, reg) = Some(decoded_canonical(rr_opcode_instruction(form, rm, reg))) {
-    cong_fn(λ(valid: Bool) => finish_rr_decode(valid, classified, rm, reg), Bool::and_cong(x, y)).trans(cong_fn(λ(op: Option<RrOpcode>) => finish_rr_decode(true, op, rm, reg), c))
+    cong_fn(λ (valid: Bool) => finish_rr_decode(valid, classified, rm, reg), Bool::and_cong(x, y)).trans(cong_fn(λ (op: Option<RrOpcode>) => finish_rr_decode(true, op, rm, reg), c))
 }
 
 theorem rr_fields_decode(
@@ -2047,7 +2047,7 @@ theorem rr_fields_decode(
     b: y0 = reg,
     done: check_rr_fields(rex, opcode, modrm, rm, reg) = Some(decoded_canonical(rr_opcode_instruction(form, rm, reg))),
 ): check_rr_fields(rex, opcode, modrm, x0, y0) = Some(decoded_canonical(rr_opcode_instruction(form, rm, reg))) {
-    cong_fn(λ(x: Gpr) => check_rr_fields(rex, opcode, modrm, x, y0), a).trans(cong_fn(λ(y: Gpr) => check_rr_fields(rex, opcode, modrm, rm, y), b).trans(done))
+    cong_fn(λ (x: Gpr) => check_rr_fields(rex, opcode, modrm, x, y0), a).trans(cong_fn(λ (y: Gpr) => check_rr_fields(rex, opcode, modrm, rm, y), b).trans(done))
 }
 
 theorem decode_rr_complete(

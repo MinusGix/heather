@@ -105,46 +105,42 @@ fn growing_write_32(h: &mut Growing, b, i: u64, x: u32) {
 
 fn growing_write_32::native → Native(growing_write_32) { by read }
 
-namespace Native {
-    namespace Owning {
-        namespace InHeap {
-            // Blocks of `u64`, and those of the other widths that a program uses.
-            fn growing_item_names → WidthMap(Item_names) {
-                ByWidth {
-                    w8: Item_names::mk(growing_take_8::native.routine.name, growing_give_8::native.routine.name, growing_read_8::native.routine.name, growing_write_8::native.routine.name),
-                    w16: Item_names::mk(growing_take_16::native.routine.name, growing_give_16::native.routine.name, growing_read_16::native.routine.name, growing_write_16::native.routine.name),
-                    w32: Item_names::mk(growing_take_32::native.routine.name, growing_give_32::native.routine.name, growing_read_32::native.routine.name, growing_write_32::native.routine.name),
-                    w64: Item_names::mk(growing_block_take::native.routine.name, growing_block_give::native.routine.name, growing_word::native.routine.name, growing_set_word::native.routine.name),
-                }
-            }
-
-            fn growing_items(use8, use16, use32: Bool, w: Width) → Option<Item_names> {
-                Uses::mk(use8, use16, use32).item_names(growing_item_names, w)
-            }
-
-            fn growing_code_for(use8, use16, use32: Bool) → Heap_code {
-                Heap_code::mk([], [Ty::thing(Lent::memory), w64_], growing_items(use8, use16, use32))
-            }
-
-            fn growing_code → Heap_code { growing_code_for(false, false, false) }
-
-            fn growing_code_of(u: Uses) → Heap_code { growing_code_for(u.use8, u.use16, u.use32) }
-
-            // They have the types that the step expects.
-            theorem growing_take_is: take_routine(growing_code, Width::w64) = growing_block_take::native.routine {
-                Refl()
-            }
-
-            theorem growing_give_is: give_routine(growing_code, Width::w64) = growing_block_give::native.routine {
-                Refl()
-            }
-
-            theorem growing_word_is: read_routine(growing_code, Width::w64) = growing_word::native.routine { Refl() }
-
-            theorem growing_set_word_is: write_routine(growing_code, Width::w64) = growing_set_word::native.routine {
-                Refl()
-            }
+namespace Native::Owning::InHeap {
+    // Blocks of `u64`, and those of the other widths that a program uses.
+    fn growing_item_names → WidthMap(Item_names) {
+        ByWidth {
+            w8: Item_names::mk(growing_take_8::native.routine.name, growing_give_8::native.routine.name, growing_read_8::native.routine.name, growing_write_8::native.routine.name),
+            w16: Item_names::mk(growing_take_16::native.routine.name, growing_give_16::native.routine.name, growing_read_16::native.routine.name, growing_write_16::native.routine.name),
+            w32: Item_names::mk(growing_take_32::native.routine.name, growing_give_32::native.routine.name, growing_read_32::native.routine.name, growing_write_32::native.routine.name),
+            w64: Item_names::mk(growing_block_take::native.routine.name, growing_block_give::native.routine.name, growing_word::native.routine.name, growing_set_word::native.routine.name),
         }
+    }
+
+    fn growing_items(use8, use16, use32: Bool, w: Width) → Option<Item_names> {
+        Uses::mk(use8, use16, use32).item_names(growing_item_names, w)
+    }
+
+    fn growing_code_for(use8, use16, use32: Bool) → Heap_code {
+        Heap_code::mk([], [Ty::thing(Lent::memory), w64_], growing_items(use8, use16, use32))
+    }
+
+    fn growing_code → Heap_code { growing_code_for(false, false, false) }
+
+    fn growing_code_of(u: Uses) → Heap_code { growing_code_for(u.use8, u.use16, u.use32) }
+
+    // They have the types that the step expects.
+    theorem growing_take_is: take_routine(growing_code, Width::w64) = growing_block_take::native.routine {
+        Refl()
+    }
+
+    theorem growing_give_is: give_routine(growing_code, Width::w64) = growing_block_give::native.routine {
+        Refl()
+    }
+
+    theorem growing_word_is: read_routine(growing_code, Width::w64) = growing_word::native.routine { Refl() }
+
+    theorem growing_set_word_is: write_routine(growing_code, Width::w64) = growing_set_word::native.routine {
+        Refl()
     }
 }
 
@@ -160,7 +156,7 @@ fn growing_do(
     give_: Linked(growing_block_give::native, q),
     word_: Linked(growing_word::native, q),
     set_: Linked(growing_set_word::native, q),
-) → WordsDo(Native::Owning::InHeap::growing_code_for(use8, use16, use32), Native::Returns(q), [], growing_moving, λ(_: Growing) => Unit) {
+) → WordsDo(Native::Owning::InHeap::growing_code_for(use8, use16, use32), Native::Returns(q), [], growing_moving, λ (_: Growing) => Unit) {
     WordsDo::mk(
         λ h a b _ => ⟨(), ⟨_, ⟨_, ((Refl(), Refl()), Native::runs(growing_block_take::native, q, take_)(h, ((), ((), ())))(a, ((), ()))(b, ((), ())))⟩⟩⟩,
         λ h b n _ => ⟨(), ⟨_, ⟨_, ((Refl(), Refl()), Native::runs(growing_block_give::native, q, give_)(h, ((), ((), ())))(b, ((), ()))(n, ((), ())))⟩⟩⟩,
@@ -190,7 +186,7 @@ priv fn growing_do_items(
     give_runs: ∀ h: Growing, ∀ b, n: u64, Native::Returns(q)(Native::Owning::InHeap::give_routine(Native::Owning::InHeap::growing_code_of(u), w), (h.space, (h.long, (b, (n, ())))), Inl((items_give(w, h, b, n).space, (items_give(w, h, b, n).long, ())))),
     read_runs: ∀ h: Growing, ∀ b, i: u64, Native::Returns(q)(Native::Owning::InHeap::read_routine(Native::Owning::InHeap::growing_code_of(u), w), (h.space, (h.long, (b, (i, ())))), Inl((item_read(w, h, b, i), ()))),
     write_runs: ∀ h: Growing, ∀ b, i: u64, ∀ x: BitVec(Native::bits(w)), Native::Returns(q)(Native::Owning::InHeap::write_routine(Native::Owning::InHeap::growing_code_of(u), w), (h.space, (h.long, (b, (i, (x, ()))))), Inl((item_write(w, h, b, i, x).space, (item_write(w, h, b, i, x).long, ())))),
-) → RoutinesDo(Native::Owning::InHeap::growing_code_of(u), Native::Returns(q), w, [], growing_moving, λ(_: Growing) => Unit) {
+) → RoutinesDo(Native::Owning::InHeap::growing_code_of(u), Native::Returns(q), w, [], growing_moving, λ (_: Growing) => Unit) {
     RoutinesDo::mk(
         λ h a b _ => ⟨(), ⟨_, ⟨_, ((Refl(), Refl()), take_runs(h, a, b))⟩⟩⟩,
         λ h b n _ => ⟨(), ⟨_, ⟨_, ((Refl(), Refl()), give_runs(h, b, n))⟩⟩⟩,
@@ -212,7 +208,7 @@ fn growing_in_code_for(
 ) → Native::Owning::InHeap::In_code::<Growing>(Native::Owning::InHeap::growing_code_of(u), Native::Returns(q)) {
     match u generalizing (items) {
         mk(use8, use16, use32) =>
-            remembers_in_code(s, Native::Owning::InHeap::growing_code_for(use8, use16, use32), Native::Returns(q), [], growing_moving, Refl(), λ _ => Refl(), λ(_: Growing) => Unit, λ w => match w {
+            remembers_in_code(s, Native::Owning::InHeap::growing_code_for(use8, use16, use32), Native::Returns(q), [], growing_moving, Refl(), λ _ => Refl(), λ (_: Growing) => Unit, λ w => match w {
                 w8 => match use8 generalizing (items) {
                     true => λ _ => {
                         let l := items.w8(Refl());
@@ -256,7 +252,7 @@ fn growing_in_code_for(
                     false => λ no => impossible_ft(no),
                 },
                 w64 =>
-                    λ _ => whole_words(Native::Owning::InHeap::growing_code_for(use8, use16, use32), Native::Returns(q), [], growing_moving, λ(_: Growing) => Unit, growing_do(use8, use16, use32, q, take_, give_, word_, set_)),
+                    λ _ => whole_words(Native::Owning::InHeap::growing_code_for(use8, use16, use32), Native::Returns(q), [], growing_moving, λ (_: Growing) => Unit, growing_do(use8, use16, use32, q, take_, give_, word_, set_)),
             }),
     }
 }

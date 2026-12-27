@@ -45,7 +45,7 @@ namespace Native {
         h: IsPart(parts, f),
     ): IsPart(Optimize::improved_parts(rules, parts), f) {
         let t := Optimize::in_program(rules, parts);
-        ⟨Optimize::improved_code(t, f)(h.witness), Optimize::program_improved(t, f, parts).trans(mapped(λ(x: Option<Code(f.ways, Table::of_list(f.params))>) => Optimize::then_some(Optimize::improved_code(t, f), x), h.proof))⟩
+        ⟨Optimize::improved_code(t, f)(h.witness), Optimize::program_improved(t, f, parts).trans(mapped(λ (x: Option<Code(f.ways, Table::of_list(f.params))>) => Optimize::then_some(Optimize::improved_code(t, f), x), h.proof))⟩
     }
 
     // The bytes return what the program returns, when calls go at most `depth` levels deep.
@@ -91,8 +91,8 @@ namespace Native {
         let c := compile_native(target, rules, parts);
         let better := Optimize::improved_parts(rules, parts);
         let plans := choose_plan(usual_convention);
-        have as_many: levels(better) = levels(parts) := mapped(λ(n: ℕ) => Succ(n), len_map(parts, _));
-        λ own base sound l => serves_more(own, c.layout, _, _, _, _, f, vs, r, le_same(_, _, chain(mapped(λ(k: ℕ) => room(c, k)(f), as_many), need)), answers_there(own, base, c.layout, better, parts_answer(own, base, c.layout, plans, better, compiled_there(target, usual_convention, plans, better, usual_known, ok, own, base, sound, l)), f, better_part(rules, parts, f, found), chain(mapped(λ(k: ℕ) => calls_end(c.calls, k)(f), as_many), none), vs, r, Optimize::improved_returns(rules, parts)(f, vs, r, h)))
+        have as_many: levels(better) = levels(parts) := mapped(λ (n: ℕ) => Succ(n), len_map(parts, _));
+        λ own base sound l => serves_more(own, c.layout, _, _, _, _, f, vs, r, le_same(_, _, chain(mapped(λ (k: ℕ) => room(c, k)(f), as_many), need)), answers_there(own, base, c.layout, better, parts_answer(own, base, c.layout, plans, better, compiled_there(target, usual_convention, plans, better, usual_known, ok, own, base, sound, l)), f, better_part(rules, parts, f, found), chain(mapped(λ (k: ℕ) => calls_end(c.calls, k)(f), as_many), none), vs, r, Optimize::improved_returns(rules, parts)(f, vs, r, h)))
     }
 
     theorem native_compiles(
@@ -128,7 +128,7 @@ namespace Native {
         have by_code: (x: Option<Code(f.ways, Table::of_list(f.params))>) → program_of(parts)(f) = x → Optimize::then_some(Optimize::improved_code(t, f), x) = Some(c) → Before(t, parts, f, c) := λ x => match x {
             None => λ _ no => false_elim(none_is_some(_, no)),
             Some(before) =>
-                λ is h => Before::mk(before, is, mapped(λ(x: Option<Code(f.ways, Table::of_list(f.params))>) => if_there(x, c), h)),
+                λ is h => Before::mk(before, is, mapped(λ (x: Option<Code(f.ways, Table::of_list(f.params))>) => if_there(x, c), h)),
         };
         by_code(program_of(parts)(f), Refl(), Eq::trans(Optimize::program_improved(t, f, parts), found))
     }

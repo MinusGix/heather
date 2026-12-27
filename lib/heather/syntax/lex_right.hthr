@@ -98,7 +98,7 @@ namespace Automaton {
     {
         rw(go_on);
         if quiet: _ {
-            have nothing: values = [] := IsNest::none(is, cong(λ(w: u64) => w.toNat(), _, _, quiet.right));
+            have nothing: values = [] := IsNest::none(is, cong(λ (w: u64) => w.toNat(), _, _, quiet.right));
             rw(nothing);
             have ⟨done, later, are, there, written, few', ends, kept, zero⟩ :=
                 run::is_right(text, n, from, count, out, fits, quiet.left, small, chars, left, few);
@@ -194,7 +194,7 @@ namespace Automaton {
     } {
         match chars {
             [] => {
-                have same: now.from.toNat() = n.toNat() := cong(λ(w: u64) => w.toNat(), _, _, left.over(fits));
+                have same: now.from.toNat() = n.toNat() := cong(λ (w: u64) => w.toNat(), _, _, left.over(fits));
                 have never: Empty := by omega;
                 false_elim(never)
             },

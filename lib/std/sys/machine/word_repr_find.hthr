@@ -40,9 +40,9 @@ fn registered_hit_in<E, H>(
         [] => Pure(None),
         [en, ..rest] with (more) => match host.lookup(repr(en)) {
             None => more,
-            Some(g) => Ask<Option<H>>(Infer(Global(g)), λ(reply: Option<ℕ>) => match reply {
+            Some(g) => Ask<Option<H>>(Infer(Global(g)), λ (reply: Option<ℕ>) => match reply {
                 None => more,
-                Some(t) => Ask<Option<H>>(View(t), λ(head: Head) => match head {
+                Some(t) => Ask<Option<H>>(View(t), λ (head: Head) => match head {
                     HPi => more,
                     HOther => more,
                     HGlobal(_, args) => match args {
@@ -68,12 +68,12 @@ fn registered_hit<E, H>(
 ) → Tac<Option<H>> {
     match es {
         [] => Pure(None),
-        [_, .._] => Ask<Option<H>>(Whnf(th), λ(reply: Option<ℕ>) => match reply {
+        [_, .._] => Ask<Option<H>>(Whnf(th), λ (reply: Option<ℕ>) => match reply {
             None => Pure(None),
-            Some(hw) => Ask<Option<H>>(View(hw), λ(head: Head) => match head {
+            Some(hw) => Ask<Option<H>>(View(hw), λ (head: Head) => match head {
                 HPi => Pure(None),
                 HOther => Pure(None),
-                HGlobal(tg, _) => bind(carried(es, tg), λ(matches: List<E>) => search(matches, hw)),
+                HGlobal(tg, _) => bind(carried(es, tg), λ (matches: List<E>) => search(matches, hw)),
             }),
         }),
     }
@@ -82,7 +82,7 @@ fn registered_hit<E, H>(
 fn term_registered<E, H>(es: List<E>, h: ℕ, find_type: List<E> → ℕ → Tac<Option<H>>) → Tac<Option<H>> {
     match es {
         [] => Pure(None),
-        [_, .._] => Ask<Option<H>>(Infer(Hd(h)), λ(reply: Option<ℕ>) => match reply {
+        [_, .._] => Ask<Option<H>>(Infer(Hd(h)), λ (reply: Option<ℕ>) => match reply {
             None => Pure(None),
             Some(th) => find_type(es, th),
         }),
@@ -94,7 +94,7 @@ fn repr_hit_in(host: ReprResolver, es: List<WordReprEntry>, hw: ℕ) → Tac<Opt
 }
 
 fn repr_carried(host: ReprResolver, es: List<WordReprEntry>, tg: ℕ) → Tac<List<WordReprEntry>> {
-    Pure(es.filter(λ(e: WordReprEntry) => id_matches(tg, host.lookup(e.carrier))))
+    Pure(es.filter(λ (e: WordReprEntry) => id_matches(tg, host.lookup(e.carrier))))
 }
 
 fn repr_hit(host: ReprResolver, es: List<WordReprEntry>, th: ℕ) → Tac<Option<ReprHit>> {
@@ -110,7 +110,7 @@ fn packed_hit_in(host: ReprResolver, es: List<PackedReprEntry>, hw: ℕ) → Tac
 }
 
 fn packed_carried(host: ReprResolver, es: List<PackedReprEntry>, tg: ℕ) → Tac<List<PackedReprEntry>> {
-    Pure(es.filter(λ(e: PackedReprEntry) => id_matches(tg, host.lookup(e.carrier))))
+    Pure(es.filter(λ (e: PackedReprEntry) => id_matches(tg, host.lookup(e.carrier))))
 }
 
 fn packed_hit(host: ReprResolver, es: List<PackedReprEntry>, th: ℕ) → Tac<Option<PackedHit>> {

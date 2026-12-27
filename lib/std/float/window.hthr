@@ -61,7 +61,7 @@ theorem window_qmin(F: Format, j, c: ℕ): qmin(fwindow(F, j, c)) = iadd(qmin(F)
 }
 
 theorem window_q(F: Format, j, c, b: ℕ): iadd(qmin(fwindow(F, j, c)), OfNat(b)) = iadd(qmin(F), OfNat(b + j)) {
-    under(λ(v: Int) => iadd(v, OfNat(b)), window_qmin(F, j, c)).trans(win_add_swap(qmin(F), OfNat(j), OfNat(b)).trans(iadd_assoc(qmin(F), OfNat(b), OfNat(j))))
+    under(λ (v: Int) => iadd(v, OfNat(b)), window_qmin(F, j, c)).trans(win_add_swap(qmin(F), OfNat(j), OfNat(b)).trans(iadd_assoc(qmin(F), OfNat(b), OfNat(j))))
 }
 
 theorem win_same(m, e, k: Int, h: e = k): rSame(drat(Dyadic::mk(m, e)), drat(Dyadic::mk(m, k))) {
@@ -119,7 +119,7 @@ theorem win_grid(F: Format, j, c: ℕ, n: Int): rSame(fgrid(fwindow(F, j, c), n)
     let q := isub(qmin(F), OfNat(1));
     let w := isub(qmin(fwindow(F, j, c)), OfNat(1));
     let eq :=
-        win_add_swap(qmin(F), int_neg(OfNat(1)), OfNat(j)).trans(under(λ(v: Int) => isub(v, OfNat(1)), window_qmin(F, j, c).symm));
+        win_add_swap(qmin(F), int_neg(OfNat(1)), OfNat(j)).trans(under(λ (v: Int) => isub(v, OfNat(1)), window_qmin(F, j, c).symm));
     same_sym(fgrid(F, dscale(n, j)), fgrid(fwindow(F, j, c), n), dalign_at(n, q, j, w, eq))
 }
 
@@ -130,7 +130,7 @@ theorem win_ovf_units(m, j, c: ℕ): mul(mul(m, pow(2, c)), pow(2, j)) = mul(m, 
 }
 
 theorem win_ovf_parts(F: Format, j, c: ℕ): rSame(ovf(fwindow(F, j, c)), fgrid(F, OfNat(win_threshold(F, c + j)))) {
-    eq_subst_r(λ(v: ℕ) => rSame(ovf(fwindow(F, j, c)), fgrid(F, OfNat(v))), win_ovf_units(Succ(max_mag(F) + max_mag(F)), j, c), win_grid(F, j, c, OfNat(win_threshold(F, c))))
+    eq_subst_r(λ (v: ℕ) => rSame(ovf(fwindow(F, j, c)), fgrid(F, OfNat(v))), win_ovf_units(Succ(max_mag(F) + max_mag(F)), j, c), win_grid(F, j, c, OfNat(win_threshold(F, c))))
 }
 
 theorem win_ovf_le(F: Format, j, c: ℕ, jc: j + c <= F.span): rLe(ovf(fwindow(F, j, c)), ovf(F)) {
@@ -138,7 +138,7 @@ theorem win_ovf_le(F: Format, j, c: ℕ, jc: j + c <= F.span): rLe(ovf(fwindow(F
 }
 
 theorem win_ovf_same(F: Format, j, c: ℕ, top: j + c = F.span): rSame(ovf(fwindow(F, j, c)), ovf(F)) {
-    eq_subst_r(λ(b: ℕ) => rSame(ovf(fwindow(F, j, c)), fgrid(F, OfNat(win_threshold(F, b)))), nchain(add_comm(c, j), top), win_ovf_parts(F, j, c))
+    eq_subst_r(λ (b: ℕ) => rSame(ovf(fwindow(F, j, c)), fgrid(F, OfNat(win_threshold(F, b)))), nchain(add_comm(c, j), top), win_ovf_parts(F, j, c))
 }
 
 theorem win_ovf_top(F: Format, j, c: ℕ, top: j + c = F.span): rLe(ovf(F), ovf(fwindow(F, j, c))) {
@@ -155,8 +155,8 @@ theorem win_max_even(F: Format, j, c: ℕ, top: j + c = F.span, par: 1 <= F.frac
     (MaxEven(fwindow(F, j, c)) → MaxEven(F)) ∧ (MaxEven(F) → MaxEven(fwindow(F, j, c)))
 {
     let sh := lsb_shift(F.frac, max_mag(F), c, j, par);
-    let e := nchain(nunder(λ(b: ℕ) => low_bit(lsb(F, max_mag(F), b)), nflip(nchain(add_comm(c, j), top))), sh);
-    ⟨λ(w: MaxEven(fwindow(F, j, c))) => nchain(e, w), λ(f: MaxEven(F)) => nchain(nflip(e), f)⟩
+    let e := nchain(nunder(λ (b: ℕ) => low_bit(lsb(F, max_mag(F), b)), nflip(nchain(add_comm(c, j), top))), sh);
+    ⟨λ (w: MaxEven(fwindow(F, j, c))) => nchain(e, w), λ (f: MaxEven(F)) => nchain(nflip(e), f)⟩
 }
 
 theorem win_fits(

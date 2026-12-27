@@ -27,12 +27,12 @@ theorem functor_preserves_inverse.[u, v](
 
 // Compose by induction on the second path. Thus the right unit computes
 // and the other laws are higher paths obtained by ordinary based induction.
-fn path_sym<A>(x, y: A, p: x = y) → y = x { J(λ(z: A, q: x = z) => z = x, Refl(), p) }
+fn path_sym<A>(x, y: A, p: x = y) → y = x { J(λ (z: A, q: x = z) => z = x, Refl(), p) }
 
-fn path_trans<A>(x, y, z: A, p: x = y, q: y = z) → x = z { J(λ(t: A, r: y = t) => x = t, p, q) }
+fn path_trans<A>(x, y, z: A, p: x = y, q: y = z) → x = z { J(λ (t: A, r: y = t) => x = t, p, q) }
 
 theorem path_lid<A>(x, y: A, p: x = y): path_trans(x, x, y, Refl(), p) = p {
-    J(λ(t: A, q: x = t) => path_trans(x, x, t, Refl(), q) = q, Refl(), p)
+    J(λ (t: A, q: x = t) => path_trans(x, x, t, Refl(), q) = q, Refl(), p)
 }
 
 theorem path_rid<A>(x, y: A, p: x = y): path_trans(x, y, y, p, Refl()) = p { Refl() }
@@ -40,19 +40,19 @@ theorem path_rid<A>(x, y: A, p: x = y): path_trans(x, y, y, p, Refl()) = p { Ref
 theorem path_assoc<A>(w, x, y, z: A, p: w = x, q: x = y, r: y = z):
     path_trans(w, y, z, path_trans(w, x, y, p, q), r) = path_trans(w, x, z, p, path_trans(x, y, z, q, r))
 {
-    J(λ(t: A, s: y = t) => path_trans(w, y, t, path_trans(w, x, y, p, q), s) = path_trans(w, x, t, p, path_trans(x, y, t, q, s)), Refl(), r)
+    J(λ (t: A, s: y = t) => path_trans(w, y, t, path_trans(w, x, y, p, q), s) = path_trans(w, x, t, p, path_trans(x, y, t, q, s)), Refl(), r)
 }
 
 theorem path_retr<A>(x, y: A, p: x = y): path_trans(x, y, x, p, path_sym(x, y, p)) = Refl() {
-    J(λ(t: A, q: x = t) => path_trans(x, t, x, q, path_sym(x, t, q)) = Refl(), Refl(), p)
+    J(λ (t: A, q: x = t) => path_trans(x, t, x, q, path_sym(x, t, q)) = Refl(), Refl(), p)
 }
 
 theorem path_sect<A>(x, y: A, p: x = y): path_trans(y, x, y, path_sym(x, y, p), p) = Refl() {
-    J(λ(t: A, q: x = t) => path_trans(t, x, t, path_sym(x, t, q), q) = Refl(), Refl(), p)
+    J(λ (t: A, q: x = t) => path_trans(t, x, t, path_sym(x, t, q), q) = Refl(), Refl(), p)
 }
 
 theorem composition_congr<A, B, T>(m: A → B → T, f, f2: A, g, g2: B, p: f = f2, q: g = g2): m(f, g) = m(f2, g2) {
-    J(λ(t: A, s: f = t) => m(f, g) = m(t, g2), J(λ(b: B, r: g = b) => m(f, g) = m(f, b), Refl(), q), p)
+    J(λ (t: A, s: f = t) => m(f, g) = m(t, g2), J(λ (b: B, r: g = b) => m(f, g) = m(f, b), Refl(), q), p)
 }
 
 fn path_category(A: Sort) → Category.[0] {

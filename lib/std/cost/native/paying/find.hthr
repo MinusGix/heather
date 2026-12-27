@@ -185,7 +185,7 @@ namespace Native {
         match gain {
             None => w,
             Some(g) => {
-                let enough := λ(w: ℕ) => follows(facts, cost, times_sum(w, g));
+                let enough := λ (w: ℕ) => follows(facts, cost, times_sum(w, g));
                 // Most are small, so this asks first whether the large steps are needed.
                 let steps :=
                     if enough(w + 64) { [32, 16, 8, 4, 2, 1] } else { [2048, 1024, 512, 256, 128, 64, 32, 16, 8, 4, 2, 1] };

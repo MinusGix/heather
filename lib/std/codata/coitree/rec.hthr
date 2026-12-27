@@ -134,9 +134,9 @@ theorem Obs::compare<S, T, R>(
         ORet(r) =>
             λ h => Obs::describe(E, g, p, P(ORet(r)), tree_subst(tree_sym<ITree<R>(E)>(Obs::fold(E, p, g), Ret(r), h), λ y _ => ITree::describe(E, g, y, P(ORet(r))), ret(r))),
         OTau(s) =>
-            λ(h: SameTau<R>(E, Obs::fold(E, p, g), λ y => ITree::Same(E, f(s), y))) => Obs::describe(E, g, p, P(OTau(s)), tree_subst(tree_flip(h.at), λ y _ => ITree::describe(E, g, y, P(OTau(s))), λ t e => tau(s, t, tree_subst(e, λ z _ => ITree::Same(E, f(s), z), h.sub)))),
+            λ (h: SameTau<R>(E, Obs::fold(E, p, g), λ y => ITree::Same(E, f(s), y))) => Obs::describe(E, g, p, P(OTau(s)), tree_subst(tree_flip(h.at), λ y _ => ITree::describe(E, g, y, P(OTau(s))), λ t e => tau(s, t, tree_subst(e, λ z _ => ITree::Same(E, f(s), z), h.sub)))),
         OVis(c, k) =>
-            λ(h: SameVis<R>(E, c, Obs::fold(E, p, g), λ a y => ITree::Same(E, f(k(a)), y))) => Obs::describe(E, g, p, P(OVis(c, k)), tree_subst(tree_flip(h.at), λ y _ => ITree::describe(E, g, y, P(OVis(c, k))), λ l e => vis(c, k, l, λ a => tree_subst(e, λ z _ => ITree::Same(E, f(k(a)), z(a)), h.sub(a))))),
+            λ (h: SameVis<R>(E, c, Obs::fold(E, p, g), λ a y => ITree::Same(E, f(k(a)), y))) => Obs::describe(E, g, p, P(OVis(c, k)), tree_subst(tree_flip(h.at), λ y _ => ITree::describe(E, g, y, P(OVis(c, k))), λ l e => vis(c, k, l, λ a => tree_subst(e, λ z _ => ITree::Same(E, f(k(a)), z(a)), h.sub(a))))),
     }
 }
 
@@ -615,7 +615,7 @@ theorem Bisim::mrec_bind_post<A, R>(
     post: (a: A) → Bisim(E, CoTree::mrec(D, E, b, h(a)), k(a)),
 ): Bisim(E, CoTree::mrec(D, E, b, CoTree::bind(D.sum(E), t, h)), CoTree::bind(E, CoTree::mrec(D, E, b, t), k)) {
     let u := CoTree::mrec(D, E, b, t);
-    let v := λ(a: A) => CoTree::mrec(D, E, b, h(a));
+    let v := λ (a: A) => CoTree::mrec(D, E, b, h(a));
     Bisim::trans(E, CoTree::mrec(D, E, b, CoTree::bind(D.sum(E), t, h)), CoTree::bind(E, u, v), CoTree::bind(E, u, k), Bisim::mrec_bind(D, E, b, t, h), CoTree::bind_cong(E, u, u, v, k, Bisim::refl(E, u), post))
 }
 
@@ -1008,7 +1008,7 @@ theorem CoTree::unfold_safe<S, R>(
     match n {
         0 => λ s i h => false_elim(no_cut_return(E, r, h)),
         m + 1 with (ih) => {
-            let k := λ(s: S) => CoTree::approx(E, m, CoTree::unfold(E, f, s));
+            let k := λ (s: S) => CoTree::approx(E, m, CoTree::unfold(E, f, s));
             let handle: (o: Obs<S, R>(E)) → Obs::preserves(E, I, Q, o) → IsTrace(E, Obs::fold(E, o, k), TRet(r)) → Q(r) := λ o => match o {
                 ORet(x) => λ q w => tree_subst(RetTrace::returns(E, x, r, w), λ y _ => Q(y), q),
                 OTau(s) => ih(s),

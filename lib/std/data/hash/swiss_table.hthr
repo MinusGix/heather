@@ -26,7 +26,7 @@ struct SwissTable {
 
 namespace SwissTable {
     fn with_log_groups(m: ℕ) → SwissTable {
-        SwissTable { log_groups: m, view: λ(k: ℕ) => None<ℕ>, size: 0, bound: le_base(lanes(m).pred()) }
+        SwissTable { log_groups: m, view: λ (k: ℕ) => None<ℕ>, size: 0, bound: le_base(lanes(m).pred()) }
     }
 
     fn has(t: SwissTable, k: ℕ) → Bool { t.view(k).is_some() }
@@ -87,7 +87,7 @@ namespace SwissTable {
         s, t: SwissTable, k: ℕ,
         e: s.view(k) = t.view(k),
     ): (s.Has(k) → t.Has(k)) × (t.Has(k) → s.Has(k)) {
-        (λ(h: s.Has(k)) => J(λ(o: Option<ℕ>, p: s.view(k) = o) => o.is_some(), h, e), λ(h: t.Has(k)) => J(λ(o: Option<ℕ>, p: t.view(k) = o) => o.is_some(), h, e.symm))
+        (λ (h: s.Has(k)) => J(λ (o: Option<ℕ>, p: s.view(k) = o) => o.is_some(), h, e), λ (h: t.Has(k)) => J(λ (o: Option<ℕ>, p: t.view(k) = o) => o.is_some(), h, e.symm))
     }
 
     theorem at_val_of_view_eq(
@@ -104,8 +104,8 @@ namespace SwissTable {
 
     theorem room_bound(n, c: ℕ, b: Bool, p: n <= c): b = true ∨ n < c → new_size(n, b) <= c {
         match b {
-            true => λ(h: true = true ∨ n < c) => p,
-            false => λ(h: false = true ∨ n < c) => match h {
+            true => λ (h: true = true ∨ n < c) => p,
+            false => λ (h: false = true ∨ n < c) => match h {
                 Inl(e) => impossible(e),
                 Inr(g) => g,
             },
@@ -188,7 +188,7 @@ struct CtrlWord {
 }
 
 namespace CtrlWord {
-    fn empty() → CtrlWord { CtrlWord { byte: λ(l: ℕ) => 128 } }
+    fn empty() → CtrlWord { CtrlWord { byte: λ (l: ℕ) => 128 } }
 
     fn set_byte(w: CtrlWord, l, b: ℕ) → CtrlWord { CtrlWord { byte: override(w.byte, l, b) } }
 
@@ -211,7 +211,7 @@ theorem ctrl_at_put_other(
     c: List<CtrlWord>, g: ℕ, w: CtrlWord, j: ℕ,
     ne: (j = g) → False,
 ): CtrlWord::at(c.replace(g, w), j) = CtrlWord::at(c, j) {
-    cong_fn(lookup_option_payload(CtrlWord::empty()), nth_update_other(c, g, λ(x: CtrlWord) => w, j, ne))
+    cong_fn(lookup_option_payload(CtrlWord::empty()), nth_update_other(c, g, λ (x: CtrlWord) => w, j, ne))
 }
 
 theorem slot_at_put_same(
@@ -225,7 +225,7 @@ theorem slot_at_put_other(
     s: List<SwissEntry>, i: ℕ, e: SwissEntry, j: ℕ,
     ne: (j = i) → False,
 ): SwissTable::slot_at(s.replace(i, e), j) = SwissTable::slot_at(s, j) {
-    cong_fn(lookup_option_payload(SwissEntry { key: 0, val: 0 }), nth_update_other(s, i, λ(x: SwissEntry) => e, j, ne))
+    cong_fn(lookup_option_payload(SwissEntry { key: 0, val: 0 }), nth_update_other(s, i, λ (x: SwissEntry) => e, j, ne))
 }
 
 fn eight_times(g: ℕ) → ℕ { g + g + g + g + g + g + g + g }
@@ -256,9 +256,9 @@ theorem slot_idx_ne(
 
 fn dec_slot_pair(g, l, j, k: ℕ) → (g = j) × (l = k) ∨ ((g = j) × (l = k) → False) {
     match nat_dec(g, j) {
-        Inr(ne) => Inr(λ(p: (g = j) × (l = k)) => ne(p.fst)),
+        Inr(ne) => Inr(λ (p: (g = j) × (l = k)) => ne(p.fst)),
         Inl(e) => match nat_dec(l, k) {
-            Inr(ne) => Inr(λ(p: (g = j) × (l = k)) => ne(p.snd)),
+            Inr(ne) => Inr(λ (p: (g = j) × (l = k)) => ne(p.snd)),
             Inl(f) => Inl((e, f)),
         },
     }
@@ -272,14 +272,14 @@ theorem ctrl_byte_at_put_same(c: List<CtrlWord>, g, l, b: ℕ, p: g < c.len()):
     CtrlWord::byte_at(CtrlWord::put_byte(c, g, l, b), g, l) = b
 {
     let w := CtrlWord::at(c, g).set_byte(l, b);
-    cong_fn(λ(u: CtrlWord) => u.byte(l), ctrl_at_put_same(c, g, w, p)).trans(override_same(CtrlWord::at(c, g).byte, l, b))
+    cong_fn(λ (u: CtrlWord) => u.byte(l), ctrl_at_put_same(c, g, w, p)).trans(override_same(CtrlWord::at(c, g).byte, l, b))
 }
 
 theorem byte_other_lane(c: List<CtrlWord>, g, l, b, k: ℕ, p: g < c.len(), ne: (k = l) → False):
     CtrlWord::byte_at(CtrlWord::put_byte(c, g, l, b), g, k) = CtrlWord::byte_at(c, g, k)
 {
     let w := CtrlWord::at(c, g).set_byte(l, b);
-    cong_fn(λ(u: CtrlWord) => u.byte(k), ctrl_at_put_same(c, g, w, p)).trans(override_other(CtrlWord::at(c, g).byte, l, b, k, ne))
+    cong_fn(λ (u: CtrlWord) => u.byte(k), ctrl_at_put_same(c, g, w, p)).trans(override_other(CtrlWord::at(c, g).byte, l, b, k, ne))
 }
 
 theorem ctrl_byte_at_put_other(c: List<CtrlWord>, g, l, b, j, k: ℕ, p: g < c.len(), ne: (j = g) × (k = l) → False):
@@ -287,9 +287,9 @@ theorem ctrl_byte_at_put_other(c: List<CtrlWord>, g, l, b, j, k: ℕ, p: g < c.l
 {
     match nat_dec(j, g) {
         Inr(diff) =>
-            cong_fn(λ(u: CtrlWord) => u.byte(k), ctrl_at_put_other(c, g, CtrlWord::at(c, g).set_byte(l, b), j, diff)),
+            cong_fn(λ (u: CtrlWord) => u.byte(k), ctrl_at_put_other(c, g, CtrlWord::at(c, g).set_byte(l, b), j, diff)),
         Inl(eq) =>
-            J(λ(x: ℕ, e: g = x) => CtrlWord::byte_at(CtrlWord::put_byte(c, g, l, b), x, k) = CtrlWord::byte_at(c, x, k), byte_other_lane(c, g, l, b, k, p, λ(f: k = l) => ne((eq, f))), eq.symm),
+            J(λ (x: ℕ, e: g = x) => CtrlWord::byte_at(CtrlWord::put_byte(c, g, l, b), x, k) = CtrlWord::byte_at(c, x, k), byte_other_lane(c, g, l, b, k, p, λ (f: k = l) => ne((eq, f))), eq.symm),
     }
 }
 
@@ -306,15 +306,15 @@ theorem valid_ctrl_put_byte(
     h: j < CtrlWord::put_byte(c, g, l, b).len(),
 ): ValidCtrlWord(CtrlWord::at(CtrlWord::put_byte(c, g, l, b), j)) {
     let w := CtrlWord::at(c, g).set_byte(l, b);
-    let q := J(λ(n: ℕ, e: CtrlWord::put_byte(c, g, l, b).len() = n) => j < n, h, length_replace(c, g, w));
-    λ(k: ℕ, r: k < 8) => match dec_slot_pair(j, k, g, l) {
+    let q := J(λ (n: ℕ, e: CtrlWord::put_byte(c, g, l, b).len() = n) => j < n, h, length_replace(c, g, w));
+    λ (k: ℕ, r: k < 8) => match dec_slot_pair(j, k, g, l) {
         Inl(a) => {
-            let f := λ(x, y: ℕ) => CtrlWord::byte_at(CtrlWord::put_byte(c, g, l, b), x, y);
+            let f := λ (x, y: ℕ) => CtrlWord::byte_at(CtrlWord::put_byte(c, g, l, b), x, y);
             let e := binary(f, j, g, k, l, a.fst, a.snd).trans(ctrl_byte_at_put_same(c, g, l, b, p));
-            J(λ(x: ℕ, u: b = x) => ValidCtrlByte(x), vb, e.symm)
+            J(λ (x: ℕ, u: b = x) => ValidCtrlByte(x), vb, e.symm)
         },
         Inr(ne) =>
-            J(λ(x: ℕ, u: CtrlWord::byte_at(c, j, k) = x) => ValidCtrlByte(x), vc(j, q, k, r), ctrl_byte_at_put_other(c, g, l, b, j, k, p, ne).symm),
+            J(λ (x: ℕ, u: CtrlWord::byte_at(c, j, k) = x) => ValidCtrlByte(x), vc(j, q, k, r), ctrl_byte_at_put_other(c, g, l, b, j, k, p, ne).symm),
     }
 }
 
@@ -380,8 +380,8 @@ theorem compare_count(a, b: ℕ, v: Bool):
     Comparison(a, b, v) → (a < b → choose(v, 1, 0) = 1) × (b <= a → choose(v, 1, 0) = 0)
 {
     match v {
-        true => λ(h: a < b) => (λ(p: a < b) => Refl(), λ(q: b <= a) => false_elim(bad_compare(a, b, h, q))),
-        false => λ(h: b <= a) => (λ(p: a < b) => false_elim(bad_compare(a, b, p, h)), λ(q: b <= a) => Refl()),
+        true => λ (h: a < b) => (λ (p: a < b) => Refl(), λ (q: b <= a) => false_elim(bad_compare(a, b, h, q))),
+        false => λ (h: b <= a) => (λ (p: a < b) => false_elim(bad_compare(a, b, p, h)), λ (q: b <= a) => Refl()),
     }
 }
 
@@ -394,26 +394,26 @@ theorem byte_is_full_of_ge(b: ℕ, h: 128 <= b): byte_is_full(b) = 0 {
 }
 
 theorem byte_is_empty_of_eq(b: ℕ, h: b = 128): byte_is_empty(b) = 1 {
-    cong_fn(λ(v: Bool) => choose(v, 1, 0), J(λ(x: ℕ, e: 128 = x) => same(x, 128), same_self(128), h.symm))
+    cong_fn(λ (v: Bool) => choose(v, 1, 0), J(λ (x: ℕ, e: 128 = x) => same(x, 128), same_self(128), h.symm))
 }
 
 theorem byte_is_empty_of_ne(b: ℕ, ne: (b = 128) → False): byte_is_empty(b) = 0 {
-    cong_fn(λ(v: Bool) => choose(v, 1, 0), force_false(same(b, 128), λ(e: same(b, 128)) => ne(same_sound(b, 128, e))))
+    cong_fn(λ (v: Bool) => choose(v, 1, 0), force_false(same(b, 128), λ (e: same(b, 128)) => ne(same_sound(b, 128, e))))
 }
 
 theorem byte_sum_hit(a, b: ℕ, h: a = 0, p: b = 1): a + b <= 1 { by omega }
 
 theorem byte_sum_miss(v: Bool, b: ℕ, h: b = 0): choose(v, 1, 0) + b <= 1 {
     match v {
-        true => lift_bound(b, 0, J(λ(x: ℕ, e: 0 = x) => x <= 0, bottom, h.symm)),
-        false => widen(b, 0, J(λ(x: ℕ, e: 0 = x) => x <= 0, bottom, h.symm)),
+        true => lift_bound(b, 0, J(λ (x: ℕ, e: 0 = x) => x <= 0, bottom, h.symm)),
+        false => widen(b, 0, J(λ (x: ℕ, e: 0 = x) => x <= 0, bottom, h.symm)),
     }
 }
 
 theorem byte_full_add_empty_le(b: ℕ): byte_is_full(b) + byte_is_empty(b) <= 1 {
     match nat_dec(b, 128) {
         Inl(e) =>
-            byte_sum_hit(byte_is_full(b), byte_is_empty(b), byte_is_full_of_ge(b, J(λ(x: ℕ, p: 128 = x) => 128 <= x, same_limit(128), e.symm)), byte_is_empty_of_eq(b, e)),
+            byte_sum_hit(byte_is_full(b), byte_is_empty(b), byte_is_full_of_ge(b, J(λ (x: ℕ, p: 128 = x) => 128 <= x, same_limit(128), e.symm)), byte_is_empty_of_eq(b, e)),
         Inr(ne) => byte_sum_miss(smaller_bit(b, 128), byte_is_empty(b), byte_is_empty_of_ne(b, ne)),
     }
 }
@@ -477,9 +477,9 @@ theorem outside_change(p: ℕ → ℕ, w: CtrlWord, b, l, n: ℕ):
     n <= l → CtrlWord::count_below(p, w.set_byte(l, b), n) = CtrlWord::count_below(p, w, n)
 {
     match n {
-        0 => λ(h: 0 <= l) => Refl(),
+        0 => λ (h: 0 <= l) => Refl(),
         i + 1 with (ih) =>
-            λ(h: Succ(i) <= l) => binary(λ(x, y: ℕ) => x + y, CtrlWord::count_below(p, w.set_byte(l, b), i), CtrlWord::count_below(p, w, i), p(w.set_byte(l, b).byte(i)), p(w.byte(i)), ih(outside_prior(l, i, h)), cong_fn(p, override_other(w.byte, l, b, i, bit_lt_ne(i, l, h)))),
+            λ (h: Succ(i) <= l) => binary(λ (x, y: ℕ) => x + y, CtrlWord::count_below(p, w.set_byte(l, b), i), CtrlWord::count_below(p, w, i), p(w.set_byte(l, b).byte(i)), p(w.byte(i)), ih(outside_prior(l, i, h)), cong_fn(p, override_other(w.byte, l, b, i, bit_lt_ne(i, l, h)))),
     }
 }
 
@@ -491,12 +491,12 @@ theorem inside_change(p: ℕ → ℕ, w: CtrlWord, b, l, n: ℕ):
     l < n → CtrlWord::count_below(p, w.set_byte(l, b), n) + p(w.byte(l)) = CtrlWord::count_below(p, w, n) + p(b)
 {
     match n {
-        0 => λ(h: l < 0) => false_elim(bad_compare(l, 0, h, le_base(l))),
-        i + 1 with (ih) => λ(h: l < Succ(i)) => match nat_dec(l, i) {
+        0 => λ (h: l < 0) => false_elim(bad_compare(l, 0, h, le_base(l))),
+        i + 1 with (ih) => λ (h: l < Succ(i)) => match nat_dec(l, i) {
             Inl(e) =>
-                J(λ(j: ℕ, q: l = j) => CtrlWord::count_below(p, w.set_byte(l, b), Succ(j)) + p(w.byte(l)) = CtrlWord::count_below(p, w, Succ(j)) + p(b), byte_delta_head(CtrlWord::count_below(p, w.set_byte(l, b), l), CtrlWord::count_below(p, w, l), p(w.set_byte(l, b).byte(l)), p(w.byte(l)), p(b), outside_change(p, w, b, l, l, same_limit(l)), cong_fn(p, override_same(w.byte, l, b))), e),
+                J(λ (j: ℕ, q: l = j) => CtrlWord::count_below(p, w.set_byte(l, b), Succ(j)) + p(w.byte(l)) = CtrlWord::count_below(p, w, Succ(j)) + p(b), byte_delta_head(CtrlWord::count_below(p, w.set_byte(l, b), l), CtrlWord::count_below(p, w, l), p(w.set_byte(l, b).byte(l)), p(w.byte(l)), p(b), outside_change(p, w, b, l, l, same_limit(l)), cong_fn(p, override_same(w.byte, l, b))), e),
             Inr(ne) =>
-                byte_delta_tail(CtrlWord::count_below(p, w.set_byte(l, b), i), CtrlWord::count_below(p, w, i), p(w.set_byte(l, b).byte(i)), p(w.byte(l)), p(b), p(w.byte(i)), ih(below_prior(l, i, h, ne)), cong_fn(p, override_other(w.byte, l, b, i, λ(e: i = l) => ne(e)))),
+                byte_delta_tail(CtrlWord::count_below(p, w.set_byte(l, b), i), CtrlWord::count_below(p, w, i), p(w.set_byte(l, b).byte(i)), p(w.byte(l)), p(b), p(w.byte(i)), ih(below_prior(l, i, h, ne)), cong_fn(p, override_other(w.byte, l, b, i, λ (e: i = l) => ne(e)))),
         },
     }
 }
@@ -529,8 +529,8 @@ theorem word_count_empty_below_pos(w: CtrlWord, n: ℕ):
     0 < CtrlWord::count_below(byte_is_empty, w, n) → ∃ l: ℕ, (l < n) × (w.byte(l) = 128)
 {
     match n {
-        0 => λ(h: 0 < 0) => false_elim(too_small(0, h)),
-        i + 1 with (ih) => λ(h: 0 < CtrlWord::count_below(byte_is_empty, w, Succ(i))) => match nat_dec(w.byte(i), 128) {
+        0 => λ (h: 0 < 0) => false_elim(too_small(0, h)),
+        i + 1 with (ih) => λ (h: 0 < CtrlWord::count_below(byte_is_empty, w, Succ(i))) => match nat_dec(w.byte(i), 128) {
             Inl(e) => ⟨i, (same_limit(Succ(i)), e)⟩,
             Inr(ne) => {
                 let z :=
@@ -545,8 +545,8 @@ theorem list_count_empty_pos_exists(c: List<CtrlWord>):
     0 < list_count_empty(c) → ∃ g: ℕ, (g < c.len()) × GroupHasEmpty(c, g)
 {
     match c {
-        [] => λ(h: 0 < 0) => false_elim(too_small(0, h)),
-        [w, ..t] with (ih) => λ(h: 0 < list_count_empty([w, ..t])) => match nat_dec(w.count_empty(), 0) {
+        [] => λ (h: 0 < 0) => false_elim(too_small(0, h)),
+        [w, ..t] with (ih) => λ (h: 0 < list_count_empty([w, ..t])) => match nat_dec(w.count_empty(), 0) {
             Inr(ne) =>
                 ⟨0, (small_zero(t.len()), word_count_empty_below_pos(w, 8, positive_ne_zero(w.count_empty(), ne)))⟩,
             Inl(e) => {
@@ -618,7 +618,7 @@ theorem swiss_valid_geom(
     m: ℕ, p: Probe(m), c: List<CtrlWord>, s: List<SwissEntry>, n, e: ℕ,
     v: SwissValid(m, p, c, s, n, e),
 ): SwissGeom(m, c) {
-    SwissGeom::mk(v.ctrl_len, cong_fn(eight_times, v.ctrl_len), groups_positive(m), λ(eq: c.len() = 0) => bit_lt_ne(0, group_count(m), groups_positive(m), Eq::trans(eq, v.ctrl_len)), cong_fn(Nat::pred, v.ctrl_len))
+    SwissGeom::mk(v.ctrl_len, cong_fn(eight_times, v.ctrl_len), groups_positive(m), λ (eq: c.len() = 0) => bit_lt_ne(0, group_count(m), groups_positive(m), Eq::trans(eq, v.ctrl_len)), cong_fn(Nat::pred, v.ctrl_len))
 }
 
 struct FindSlotSpec(c: List<CtrlWord>, s: List<SwissEntry>, k, cap, r: ℕ) {
@@ -633,14 +633,14 @@ theorem find_slot_spec_hit(
     q: r = eight_times(g) + l,
     a: HasKeyAt(c, s, g, l, k),
 ): FindSlotSpec(c, s, k, cap, r) {
-    FindSlotSpec::mk(λ(u: r < cap) => ⟨g, l, (q, a)⟩, Inr(h), λ(e: r = cap, b: PhysicalHas(c, s, k)) => bit_lt_ne(r, cap, h, e))
+    FindSlotSpec::mk(λ (u: r < cap) => ⟨g, l, (q, a)⟩, Inr(h), λ (e: r = cap, b: PhysicalHas(c, s, k)) => bit_lt_ne(r, cap, h, e))
 }
 
 theorem find_slot_spec_absent(
     c: List<CtrlWord>, s: List<SwissEntry>, k, cap: ℕ,
     no: PhysicalHas(c, s, k) → False,
 ): FindSlotSpec(c, s, k, cap, cap) {
-    FindSlotSpec::mk(λ(u: cap < cap) => false_elim(too_small(cap, u)), Inl<(cap = cap), cap < cap>(Refl()), λ(e: cap = cap) => no)
+    FindSlotSpec::mk(λ (u: cap < cap) => false_elim(too_small(cap, u)), Inl<(cap = cap), cap < cap>(Refl()), λ (e: cap = cap) => no)
 }
 
 theorem probe_lt(a, b, d, i: ℕ, h: a < b, q: b = d, v: d <= i): a < i { by omega }
@@ -657,7 +657,7 @@ theorem absent_of_full_probe(
     let h := a.proof.proof;
     let w :=
         p.covers(k, g, probe_lt(g, c.len(), group_count(m), group_count(m), h.group_lt, size, same_limit(group_count(m))));
-    prev(w.witness, probe_lt(w.witness, group_count(m), group_count(m), n, w.proof.fst, Refl(), covered), l, h.lane_lt, J(λ(j: ℕ, q: g = j) => HasKeyAt(c, s, j, l, k), h, w.proof.snd.symm))
+    prev(w.witness, probe_lt(w.witness, group_count(m), group_count(m), n, w.proof.fst, Refl(), covered), l, h.lane_lt, J(λ (j: ℕ, q: g = j) => HasKeyAt(c, s, j, l, k), h, w.proof.snd.symm))
 }
 
 theorem full_probe_has_empty(
@@ -666,11 +666,11 @@ theorem full_probe_has_empty(
     covered: group_count(m) <= n,
     prev: ∀ i < n, GroupHasEmpty(c, p.group(k, i)) → False,
 ): False {
-    let z := list_count_empty_pos_exists(c, J(λ(x: ℕ, e: b = x) => 0 < x, v.empties_pos, v.empties_eq));
+    let z := list_count_empty_pos_exists(c, J(λ (x: ℕ, e: b = x) => 0 < x, v.empties_pos, v.empties_eq));
     let g := z.witness;
     let w :=
         p.covers(k, g, probe_lt(g, c.len(), group_count(m), group_count(m), z.proof.fst, v.ctrl_len, same_limit(group_count(m))));
-    prev(w.witness, probe_lt(w.witness, group_count(m), group_count(m), n, w.proof.fst, Refl(), covered), J(λ(j: ℕ, q: g = j) => GroupHasEmpty(c, j), z.proof.snd, w.proof.snd.symm))
+    prev(w.witness, probe_lt(w.witness, group_count(m), group_count(m), n, w.proof.fst, Refl(), covered), J(λ (j: ℕ, q: g = j) => GroupHasEmpty(c, j), z.proof.snd, w.proof.snd.symm))
 }
 
 theorem has_of_binding(
@@ -695,7 +695,7 @@ theorem swiss_has_iff_of_maps_iff(
     c, d: List<CtrlWord>, s, t: List<SwissEntry>, k: ℕ,
     h: ∀ v: ℕ, SwissMaps(d, t, k, v) ↔ SwissMaps(c, s, k, v),
 ): PhysicalHas(d, t, k) ↔ PhysicalHas(c, s, k) {
-    ⟨physical_move(d, c, t, s, k, λ(v: ℕ) => h(v).mp), physical_move(c, d, s, t, k, λ(v: ℕ) => h(v).mpr)⟩
+    ⟨physical_move(d, c, t, s, k, λ (v: ℕ) => h(v).mp), physical_move(c, d, s, t, k, λ (v: ℕ) => h(v).mpr)⟩
 }
 
 theorem other_slot_of_key(
@@ -707,7 +707,7 @@ theorem other_slot_of_key(
     h: SwissTable::slot_at(s, i).key = k,
     e: i = j,
 ): False {
-    ne(Eq::trans(h, J(λ(x: ℕ, r: j = x) => SwissTable::slot_at(s, x).key = key, q, e.symm)))
+    ne(Eq::trans(h, J(λ (x: ℕ, r: j = x) => SwissTable::slot_at(s, x).key = key, q, e.symm)))
 }
 
 theorem other_lane_of_key(
@@ -719,7 +719,7 @@ theorem other_lane_of_key(
     h: lane_key(s, g, l) = k,
     e: (g = j) × (l = a),
 ): False {
-    other_slot_of_key(s, eight_times(j) + a, key, q, k, ne, eight_times(g) + l, h, binary(λ(x, y: ℕ) => eight_times(x) + y, g, j, l, a, e.fst, e.snd))
+    other_slot_of_key(s, eight_times(j) + a, key, q, k, ne, eight_times(g) + l, h, binary(λ (x, y: ℕ) => eight_times(x) + y, g, j, l, a, e.fst, e.snd))
 }
 
 theorem other_lane_of_full(
@@ -729,7 +729,7 @@ theorem other_lane_of_full(
     full: SlotFull(c, g, l),
     e: (g = j) × (l = a),
 ): False {
-    no(J(λ(x: ℕ, q: CtrlWord::byte_at(c, g, l) = x) => x < 128, full, binary(CtrlWord::byte_at(c), g, j, l, a, e.fst, e.snd)))
+    no(J(λ (x: ℕ, q: CtrlWord::byte_at(c, g, l) = x) => x < 128, full, binary(CtrlWord::byte_at(c), g, j, l, a, e.fst, e.snd)))
 }
 
 theorem slot_at_put_other_lane(
@@ -750,7 +750,7 @@ theorem vacant_after_write(
     q: 128 <= b,
     f: SlotFull(CtrlWord::put_byte(c, g, l, b), g, l),
 ): False {
-    bad_compare(b, 128, J(λ(x: ℕ, e: CtrlWord::byte_at(CtrlWord::put_byte(c, g, l, b), g, l) = x) => x < 128, f, ctrl_byte_at_put_same(c, g, l, b, h)), q)
+    bad_compare(b, 128, J(λ (x: ℕ, e: CtrlWord::byte_at(CtrlWord::put_byte(c, g, l, b), g, l) = x) => x < 128, f, ctrl_byte_at_put_same(c, g, l, b, h)), q)
 }
 
 // Read and counter laws for physical writes.
@@ -758,13 +758,13 @@ theorem vacant_after_write(
 theorem slot_value_written(s: List<SwissEntry>, i, k, v: ℕ, h: i < s.len()):
     SwissTable::slot_at(s.replace(i, SwissEntry { key: k, val: v }), i).val = v
 {
-    cong_fn(λ(x: SwissEntry) => x.val, slot_at_put_same(s, i, SwissEntry { key: k, val: v }, h))
+    cong_fn(λ (x: SwissEntry) => x.val, slot_at_put_same(s, i, SwissEntry { key: k, val: v }, h))
 }
 
 theorem slot_key_written(s: List<SwissEntry>, i, k, v: ℕ, h: i < s.len()):
     SwissTable::slot_at(s.replace(i, SwissEntry { key: k, val: v }), i).key = k
 {
-    cong_fn(λ(x: SwissEntry) => x.key, slot_at_put_same(s, i, SwissEntry { key: k, val: v }, h))
+    cong_fn(λ (x: SwissEntry) => x.key, slot_at_put_same(s, i, SwissEntry { key: k, val: v }, h))
 }
 
 theorem slot_key_preserved(s: List<SwissEntry>, i, k, v: ℕ, h: i < s.len(), p: SwissTable::slot_at(s, i).key = k, j: ℕ):
@@ -772,9 +772,9 @@ theorem slot_key_preserved(s: List<SwissEntry>, i, k, v: ℕ, h: i < s.len(), p:
 {
     let t := s.replace(i, SwissEntry { key: k, val: v });
     match nat_dec(j, i) {
-        Inr(ne) => cong_fn(λ(x: SwissEntry) => x.key, slot_at_put_other(s, i, SwissEntry { key: k, val: v }, j, ne)),
+        Inr(ne) => cong_fn(λ (x: SwissEntry) => x.key, slot_at_put_other(s, i, SwissEntry { key: k, val: v }, j, ne)),
         Inl(eq) =>
-            J(λ(x: ℕ, e: i = x) => SwissTable::slot_at(t, x).key = SwissTable::slot_at(s, x).key, Eq::trans(slot_key_written(s, i, k, v, h), p), eq.symm),
+            J(λ (x: ℕ, e: i = x) => SwissTable::slot_at(t, x).key = SwissTable::slot_at(s, x).key, Eq::trans(slot_key_written(s, i, k, v, h), p), eq.symm),
     }
 }
 
@@ -800,7 +800,7 @@ theorem key_at_write(
     tag: CtrlWord::byte_at(c.replace(g, w), g, l) < 128,
     p: lane_key(s, g, l) = key,
 ): HasKeyAt(c.replace(g, w), s, g, l, key) {
-    HasKeyAt::mk(J(λ(n: ℕ, e: c.len() = n) => g < n, h, length_replace(c, g, w).symm), q, tag, p)
+    HasKeyAt::mk(J(λ (n: ℕ, e: c.len() = n) => g < n, h, length_replace(c, g, w).symm), q, tag, p)
 }
 
 theorem ctrl_byte_away(
@@ -837,7 +837,7 @@ theorem group_empty_before_write(
     match dec_slot_pair(i, j, g, l) {
         Inr(ne) => ⟨j, (z.proof.fst, Eq::trans(other(i, j, ne), z.proof.snd))⟩,
         Inl(p) =>
-            J(λ(x: ℕ, e: g = x) => GroupHasEmpty(c, x), here(J(λ(y: ℕ, e: CtrlWord::byte_at(d, i, j) = y) => y = 128, z.proof.snd, binary(CtrlWord::byte_at(d), i, g, j, l, p.fst, p.snd))), p.fst.symm),
+            J(λ (x: ℕ, e: g = x) => GroupHasEmpty(c, x), here(J(λ (y: ℕ, e: CtrlWord::byte_at(d, i, j) = y) => y = 128, z.proof.snd, binary(CtrlWord::byte_at(d), i, g, j, l, p.fst, p.snd))), p.fst.symm),
     }
 }
 
@@ -861,7 +861,7 @@ theorem insert_has_other(
     j: ℕ,
     ne: (j = k) → False,
 ): PhysicalHas(d, t, j) ↔ PhysicalHas(c, s, j) {
-    swiss_has_iff_of_maps_iff(c, d, s, t, j, λ(a: ℕ) => r.maps_other(j, a, ne))
+    swiss_has_iff_of_maps_iff(c, d, s, t, j, λ (a: ℕ) => r.maps_other(j, a, ne))
 }
 
 struct CommitInsertSpec(m: ℕ, p: Probe(m), c: List<CtrlWord>, s: List<SwissEntry>, n, e, k, v: ℕ, d: List<CtrlWord>, t: List<SwissEntry>, code: ℕ) {
@@ -884,7 +884,7 @@ theorem remove_has_other(
     j: ℕ,
     ne: (j = k) → False,
 ): PhysicalHas(d, s, j) ↔ PhysicalHas(c, s, j) {
-    swiss_has_iff_of_maps_iff(c, d, s, s, j, λ(a: ℕ) => r.maps_other(j, a, ne))
+    swiss_has_iff_of_maps_iff(c, d, s, s, j, λ (a: ℕ) => r.maps_other(j, a, ne))
 }
 
 struct FreshCommit(n, e, b, code: ℕ) {
@@ -898,27 +898,27 @@ fn remaining(n, e, b, code: ℕ, r: FreshCommit(n, e, b, code)) → ℕ { commit
 
 theorem room_pred(e: ℕ): 1 < e → (Succ(e.pred()) = e) × (0 < e.pred()) {
     match e {
-        0 => λ(h: 1 < 0) => false_elim(below_empty(1, h)),
-        i + 1 => λ(h: 1 < Succ(i)) => (Refl(), below_tail(0, i, h)),
+        0 => λ (h: 1 < 0) => false_elim(below_empty(1, h)),
+        i + 1 => λ (h: 1 < Succ(i)) => (Refl(), below_tail(0, i, h)),
     }
 }
 
 theorem tag_conflict(b: ℕ, p: b = 128, q: b = 254): False { by omega }
 
 theorem commit_case_eq(n, e, b: ℕ, room: 1 < e, eq: b = 128): FreshCommit(n, e, b, 2) {
-    FreshCommit::mk(Refl(), Refl(), λ(u: b = 128) => room_pred(e, room), λ(u: b = 254) => false_elim(tag_conflict(b, eq, u)))
+    FreshCommit::mk(Refl(), Refl(), λ (u: b = 128) => room_pred(e, room), λ (u: b = 254) => false_elim(tag_conflict(b, eq, u)))
 }
 
 theorem commit_case_ne(n, e, b: ℕ, room: 1 < e, ne: (b = 128) → False): FreshCommit(n, e, b, 1) {
-    FreshCommit::mk(Refl(), Refl(), λ(u: b = 128) => false_elim(ne(u)), λ(u: b = 254) => Refl())
+    FreshCommit::mk(Refl(), Refl(), λ (u: b = 128) => false_elim(ne(u)), λ (u: b = 254) => Refl())
 }
 
 theorem fresh_commit(n, e, b: ℕ, room: 1 < e): FreshCommit(n, e, b, choose(same(b, 128), 2, 1)) {
     match nat_dec(b, 128) {
         Inl(eq) =>
-            J(λ(v: Bool, h: true = v) => FreshCommit(n, e, b, choose(v, 2, 1)), commit_case_eq(n, e, b, room, eq), Eq::symm(J(λ(x: ℕ, t: 128 = x) => same(x, 128), same_self(128), eq.symm))),
+            J(λ (v: Bool, h: true = v) => FreshCommit(n, e, b, choose(v, 2, 1)), commit_case_eq(n, e, b, room, eq), Eq::symm(J(λ (x: ℕ, t: 128 = x) => same(x, 128), same_self(128), eq.symm))),
         Inr(ne) =>
-            J(λ(v: Bool, h: false = v) => FreshCommit(n, e, b, choose(v, 2, 1)), commit_case_ne(n, e, b, room, ne), force_false(same(b, 128), λ(h: same(b, 128)) => ne(same_sound(b, 128, h))).symm),
+            J(λ (v: Bool, h: false = v) => FreshCommit(n, e, b, choose(v, 2, 1)), commit_case_ne(n, e, b, room, ne), force_false(same(b, 128), λ (h: same(b, 128)) => ne(same_sound(b, 128, h))).symm),
     }
 }
 
@@ -926,7 +926,7 @@ theorem fresh_commit(n, e, b: ℕ, room: 1 < e): FreshCommit(n, e, b, choose(sam
 fn AllEmptyCtrl(c: List<CtrlWord>) → Sort { ∀ g < c.len(), CtrlWord::at(c, g) = CtrlWord::empty() }
 
 theorem all_empty_replicate(n: ℕ): AllEmptyCtrl(List::replicate(n, CtrlWord::empty())) {
-    λ(g: ℕ, h: g < List::replicate(n, CtrlWord::empty()).len()) => cong_fn(lookup_option_payload(CtrlWord::empty()), nth_replicate(CtrlWord::empty(), n, g, J(λ(i: ℕ, e: List::replicate(n, CtrlWord::empty()).len() = i) => g < i, h, len_replicate(n, CtrlWord::empty()))))
+    λ (g: ℕ, h: g < List::replicate(n, CtrlWord::empty()).len()) => cong_fn(lookup_option_payload(CtrlWord::empty()), nth_replicate(CtrlWord::empty(), n, g, J(λ (i: ℕ, e: List::replicate(n, CtrlWord::empty()).len() = i) => g < i, h, len_replicate(n, CtrlWord::empty()))))
 }
 
 theorem empty_tally(n: ℕ):
@@ -935,7 +935,7 @@ theorem empty_tally(n: ℕ):
     match n {
         0 => (Refl(), Refl()),
         i + 1 with (ih) =>
-            (binary(λ(x, y: ℕ) => x + y, CtrlWord::count_below(byte_is_full, CtrlWord::empty(), i), 0, byte_is_full(128), 0, ih.fst, byte_is_full_of_ge(128, same_limit(128))), reverse_size(CtrlWord::count_below(byte_is_empty, CtrlWord::empty(), Succ(i)), CtrlWord::count_below(byte_is_empty, CtrlWord::empty(), i), i, cong_fn(λ(x: ℕ) => CtrlWord::count_below(byte_is_empty, CtrlWord::empty(), i) + x, byte_is_empty_of_eq(128, Refl())), ih.snd)),
+            (binary(λ (x, y: ℕ) => x + y, CtrlWord::count_below(byte_is_full, CtrlWord::empty(), i), 0, byte_is_full(128), 0, ih.fst, byte_is_full_of_ge(128, same_limit(128))), reverse_size(CtrlWord::count_below(byte_is_empty, CtrlWord::empty(), Succ(i)), CtrlWord::count_below(byte_is_empty, CtrlWord::empty(), i), i, cong_fn(λ (x: ℕ) => CtrlWord::count_below(byte_is_empty, CtrlWord::empty(), i) + x, byte_is_empty_of_eq(128, Refl())), ih.snd)),
     }
 }
 
@@ -949,23 +949,23 @@ theorem all_empty_counts(c: List<CtrlWord>):
     AllEmptyCtrl(c) → (list_count_full(c) = 0) × (list_count_empty(c) = eight_times(c.len()))
 {
     match c {
-        [] => λ(u: AllEmptyCtrl([])) => (Refl(), Refl()),
-        [w, ..t] with (ih) => λ(u: AllEmptyCtrl([w, ..t])) => {
+        [] => λ (u: AllEmptyCtrl([])) => (Refl(), Refl()),
+        [w, ..t] with (ih) => λ (u: AllEmptyCtrl([w, ..t])) => {
             let e := u(0, list_zero_lt(t.len()));
-            let z := ih(λ(g: ℕ, h: g < t.len()) => u(Succ(g), list_lt_succ(g, t.len(), h)));
+            let z := ih(λ (g: ℕ, h: g < t.len()) => u(Succ(g), list_lt_succ(g, t.len(), h)));
             let f := cong_fn(CtrlWord::count_full, e).trans(empty_tally(8).fst);
             let a := cong_fn(CtrlWord::count_empty, e).trans(empty_tally(8).snd);
-            (binary(λ(x, y: ℕ) => x + y, w.count_full(), 0, list_count_full(t), 0, f, z.fst), cong_fn(λ(n: ℕ) => n + list_count_empty(t), a).trans(empty_total(list_count_empty(t), t.len(), z.snd)))
+            (binary(λ (x, y: ℕ) => x + y, w.count_full(), 0, list_count_full(t), 0, f, z.fst), cong_fn(λ (n: ℕ) => n + list_count_empty(t), a).trans(empty_total(list_count_empty(t), t.len(), z.snd)))
         },
     }
 }
 
 theorem no_full_empty(c: List<CtrlWord>, u: AllEmptyCtrl(c), g, l: ℕ, h: g < c.len(), f: SlotFull(c, g, l)): False {
-    too_small(128, J(λ(w: CtrlWord, e: CtrlWord::at(c, g) = w) => w.byte(l) < 128, f, u(g, h)))
+    too_small(128, J(λ (w: CtrlWord, e: CtrlWord::at(c, g) = w) => w.byte(l) < 128, f, u(g, h)))
 }
 
 theorem empty_valid_word(w: CtrlWord, p: w = CtrlWord::empty()): ValidCtrlWord(w) {
-    J(λ(x: CtrlWord, q: CtrlWord::empty() = x) => ValidCtrlWord(x), λ(l: ℕ, h: l < 8) => Inr(Inl<128 = 128, 128 = 254>(Refl())), p.symm)
+    J(λ (x: CtrlWord, q: CtrlWord::empty() = x) => ValidCtrlWord(x), λ (l: ℕ, h: l < 8) => Inr(Inl<128 = 128, 128 = 254>(Refl())), p.symm)
 }
 
 theorem eight_pos(n: ℕ, h: 0 < n): 0 < n + n + n + n + n + n + n + n { by omega }
@@ -982,7 +982,7 @@ theorem swiss_all_empty_valid(
     u: AllEmptyCtrl(c),
 ): Clears(m, p, c, s) {
     let a := all_empty_counts(c, u);
-    (SwissValid::mk(fits, hc, hs, λ(g: ℕ, h: g < c.len()) => empty_valid_word(CtrlWord::at(c, g), u(g, h)), a.fst, a.snd.trans(cong_fn(eight_times, hc)), eight_pos(group_count(m), groups_positive(m)), λ(g, l: ℕ, h: g < c.len(), q: l < 8, f: SlotFull(c, g, l)) => false_elim(no_full_empty(c, u, g, l, h, f)), λ(g, l, j, k: ℕ, h: g < c.len(), q: l < 8, r: j < c.len(), z: k < 8, f: SlotFull(c, g, l)) => false_elim(no_full_empty(c, u, g, l, h, f)), λ(g, l, i, j: ℕ, h: g < c.len(), q: l < 8, f: SlotFull(c, g, l)) => false_elim(no_full_empty(c, u, g, l, h, f))), λ(k: ℕ, w: PhysicalHas(c, s, k)) => no_full_empty(c, u, w.witness, w.proof.witness, w.proof.proof.group_lt, w.proof.proof.full))
+    (SwissValid::mk(fits, hc, hs, λ (g: ℕ, h: g < c.len()) => empty_valid_word(CtrlWord::at(c, g), u(g, h)), a.fst, a.snd.trans(cong_fn(eight_times, hc)), eight_pos(group_count(m), groups_positive(m)), λ (g, l: ℕ, h: g < c.len(), q: l < 8, f: SlotFull(c, g, l)) => false_elim(no_full_empty(c, u, g, l, h, f)), λ (g, l, j, k: ℕ, h: g < c.len(), q: l < 8, r: j < c.len(), z: k < 8, f: SlotFull(c, g, l)) => false_elim(no_full_empty(c, u, g, l, h, f)), λ (g, l, i, j: ℕ, h: g < c.len(), q: l < 8, f: SlotFull(c, g, l)) => false_elim(no_full_empty(c, u, g, l, h, f))), λ (k: ℕ, w: PhysicalHas(c, s, k)) => no_full_empty(c, u, w.witness, w.proof.witness, w.proof.proof.group_lt, w.proof.proof.full))
 }
 
 fn owned_swiss_clear(c: List<CtrlWord>) → List<CtrlWord> { List::replicate(c.len(), CtrlWord::empty()) }
@@ -1003,12 +1003,12 @@ namespace SwissTable {
     fn at_of_bit(t: SwissTable, k: ℕ, b: Bool, h: t.has(k) = b) → t.Has(k) ∨ (t.Has(k) → False) {
         match b generalizing (h) {
             true => Inl(h),
-            false => Inr(λ(u: t.Has(k)) => bool_clash(t.has(k), h, u)),
+            false => Inr(λ (u: t.Has(k)) => bool_clash(t.has(k), h, u)),
         }
     }
 }
 
-theorem swiss_has_iff_Has(t: SwissTable, k: ℕ): t.has(k) ↔ t.Has(k) { ⟨λ(h: t.has(k)) => h, λ(h: t.Has(k)) => h⟩ }
+theorem swiss_has_iff_Has(t: SwissTable, k: ℕ): t.has(k) ↔ t.Has(k) { ⟨λ (h: t.has(k)) => h, λ (h: t.Has(k)) => h⟩ }
 
 theorem empties_with_log_groups(m: ℕ): SwissTable::with_log_groups(m).empties() = lanes(m) { index_sub_zero(lanes(m)) }
 
@@ -1023,7 +1023,7 @@ theorem sub_more(a, b: ℕ):
         0 => (le_base(0), le_base(1)),
         i + 1 with (ih) => match b {
             0 =>
-                J(λ(n: ℕ, e: i = n) => (n <= Succ(i)) × (Succ(i) <= Succ(n)), (widen(i, i, same_limit(i)), same_limit(Succ(i))), index_sub_zero(i).symm),
+                J(λ (n: ℕ, e: i = n) => (n <= Succ(i)) × (Succ(i) <= Succ(n)), (widen(i, i, same_limit(i)), same_limit(Succ(i))), index_sub_zero(i).symm),
             j + 1 => ih(j),
         },
     }
@@ -1064,8 +1064,8 @@ fn scan_extend(q: ℕ → Sort, n: ℕ, prev: ScanResult(q, n), d: q(n) ∨ (q(n
         Inl(w) => Inl(⟨w.witness, (widen(Succ(w.witness), n, w.proof.fst), w.proof.snd)⟩),
         Inr(no) => match d {
             Inl(yes) => Inl(⟨n, (same_limit(Succ(n)), yes)⟩),
-            Inr(none) => Inr(λ(i: ℕ, h: i < Succ(n), a: q(i)) => match nat_dec(i, n) {
-                Inl(e) => none(J(λ(x: ℕ, p: i = x) => q(x), a, e)),
+            Inr(none) => Inr(λ (i: ℕ, h: i < Succ(n), a: q(i)) => match nat_dec(i, n) {
+                Inl(e) => none(J(λ (x: ℕ, p: i = x) => q(x), a, e)),
                 Inr(ne) => no(i, below_prior(i, n, h, ne), a),
             }),
         },
@@ -1074,7 +1074,7 @@ fn scan_extend(q: ℕ → Sort, n: ℕ, prev: ScanResult(q, n), d: q(n) ∨ (q(n
 
 fn scan_below(q: ℕ → Sort, n: ℕ, d: ∀ i: ℕ, q(i) ∨ (q(i) → False)) → ScanResult(q, n) {
     match n {
-        0 => Inr(λ(i: ℕ, h: i < 0, a: q(i)) => below_empty(i, h)),
+        0 => Inr(λ (i: ℕ, h: i < 0, a: q(i)) => below_empty(i, h)),
         j + 1 with (ih) => scan_extend(q, j, ih, d(j)),
     }
 }
@@ -1095,9 +1095,9 @@ fn mask_dec(
     l: ℕ,
 ) → MaskHit(s, g, k, mask, l) ∨ (MaskHit(s, g, k, mask, l) → False) {
     match data_decide_true(mask(l)) {
-        Inr(no) => Inr(λ(a: MaskHit(s, g, k, mask, l)) => no(a.fst)),
+        Inr(no) => Inr(λ (a: MaskHit(s, g, k, mask, l)) => no(a.fst)),
         Inl(h) => match nat_dec(lane_key(s, g, l), k) {
-            Inr(ne) => Inr(λ(a: MaskHit(s, g, k, mask, l)) => ne(a.snd)),
+            Inr(ne) => Inr(λ (a: MaskHit(s, g, k, mask, l)) => ne(a.snd)),
             Inl(e) => Inl((h, e)),
         },
     }
@@ -1126,7 +1126,7 @@ theorem scan_mask_spec_zero(
     s: List<SwissEntry>, g, k, cap: ℕ, mask: ℕ → Bool,
     z: ∀ l < 8, mask(l) = false,
 ): ScanMaskSpec(s, g, k, cap, mask, cap) {
-    ScanMaskSpec::mk(λ(h: cap < cap) => false_elim(too_small(cap, h)), Inl<(cap = cap), cap < cap>(Refl()), λ(e: cap = cap, l: ℕ, h: l < 8, b: mask(l), p: lane_key(s, g, l) = k) => bool_clash(mask(l), z(l, h), b))
+    ScanMaskSpec::mk(λ (h: cap < cap) => false_elim(too_small(cap, h)), Inl<(cap = cap), cap < cap>(Refl()), λ (e: cap = cap, l: ℕ, h: l < 8, b: mask(l), p: lane_key(s, g, l) = k) => bool_clash(mask(l), z(l, h), b))
 }
 
 theorem scan_mask_spec_hit(
@@ -1137,7 +1137,7 @@ theorem scan_mask_spec_hit(
     lt: r < cap,
     key: lane_key(s, g, l) = k,
 ): ScanMaskSpec(s, g, k, cap, mask, r) {
-    ScanMaskSpec::mk(λ(u: r < cap) => ⟨l, (h, (b, (eq, key)))⟩, Inr(lt), λ(p: r = cap) => false_elim(bit_lt_ne(r, cap, lt, p)))
+    ScanMaskSpec::mk(λ (u: r < cap) => ⟨l, (h, (b, (eq, key)))⟩, Inr(lt), λ (p: r = cap) => false_elim(bit_lt_ne(r, cap, lt, p)))
 }
 
 theorem scan_mask_spec_miss(
@@ -1146,14 +1146,14 @@ theorem scan_mask_spec_miss(
     sub: ScanMaskSpec(s, g, k, cap, override(mask, i, false), r),
 ): ScanMaskSpec(s, g, k, cap, mask, r) {
     ScanMaskSpec::mk(
-        λ(h: r < cap) => {
+        λ (h: r < cap) => {
             let w := sub.on_hit(h);
             let l := w.witness;
-            let diff := λ(e: l = i) => ne(J(λ(x: ℕ, t: l = x) => lane_key(s, g, x) = k, w.proof.snd.snd.snd, e));
-            ⟨l, (w.proof.fst, (J(λ(x: Bool, t: override(mask, i, false, l) = x) => x = true, w.proof.snd.fst, override_other(mask, i, false, l, diff)), w.proof.snd.snd))⟩
+            let diff := λ (e: l = i) => ne(J(λ (x: ℕ, t: l = x) => lane_key(s, g, x) = k, w.proof.snd.snd.snd, e));
+            ⟨l, (w.proof.fst, (J(λ (x: Bool, t: override(mask, i, false, l) = x) => x = true, w.proof.snd.fst, override_other(mask, i, false, l, diff)), w.proof.snd.snd))⟩
         },
         sub.bound,
-        λ(p: r = cap, l: ℕ, h: l < 8, b: mask(l), a: lane_key(s, g, l) = k) => sub.on_miss(p, l, h, override_other(mask, i, false, l, λ(e: l = i) => ne(J(λ(x: ℕ, t: l = x) => lane_key(s, g, x) = k, a, e))).trans(b), a),
+        λ (p: r = cap, l: ℕ, h: l < 8, b: mask(l), a: lane_key(s, g, l) = k) => sub.on_miss(p, l, h, override_other(mask, i, false, l, λ (e: l = i) => ne(J(λ (x: ℕ, t: l = x) => lane_key(s, g, x) = k, a, e))).trans(b), a),
     )
 }
 
@@ -1168,7 +1168,7 @@ theorem mask_result(
         Inl(w) =>
             scan_mask_spec_hit(s, g, k, cap, mask, eight_times(g) + w.witness, w.witness, w.proof.fst, w.proof.snd.fst, Refl(), scan_fits(eight_times(g), w.witness, cap, h, w.proof.fst), w.proof.snd.snd),
         Inr(no) =>
-            ScanMaskSpec::mk(λ(u: cap < cap) => false_elim(too_small(cap, u)), Inl<(cap = cap), cap < cap>(Refl()), λ(e: cap = cap, l: ℕ, q: l < 8, b: mask(l), a: lane_key(s, g, l) = k) => no(l, q, (b, a))),
+            ScanMaskSpec::mk(λ (u: cap < cap) => false_elim(too_small(cap, u)), Inl<(cap = cap), cap < cap>(Refl()), λ (e: cap = cap, l: ℕ, q: l < 8, b: mask(l), a: lane_key(s, g, l) = k) => no(l, q, (b, a))),
     }
 }
 
@@ -1195,12 +1195,12 @@ theorem mask_to_group(
     u: ScanMaskSpec(s, g, k, cap, tag_mask(w, tag), r),
 ): ScanGroupSpec(s, g, w, tag, k, cap, r) {
     ScanGroupSpec::mk(
-        λ(h: r < cap) => {
+        λ (h: r < cap) => {
             let z := u.on_hit(h);
             ⟨z.witness, (z.proof.fst, (same_sound(w.byte(z.witness), tag, z.proof.snd.fst), z.proof.snd.snd))⟩
         },
         u.bound,
-        λ(e: r = cap, l: ℕ, h: l < 8, a: w.byte(l) = tag) => u.on_miss(e, l, h, equal_bits(w.byte(l), tag, a)),
+        λ (e: r = cap, l: ℕ, h: l < 8, a: w.byte(l) = tag) => u.on_miss(e, l, h, equal_bits(w.byte(l), tag, a)),
     )
 }
 
@@ -1228,8 +1228,8 @@ fn LaneMatch(c: List<CtrlWord>, s: List<SwissEntry>, g, k, l: ℕ) → Sort { Sl
 
 fn less_dec_case(a, b: ℕ, v: Bool) → Comparison(a, b, v) → a < b ∨ ((a < b) → False) {
     match v {
-        true => λ(h: a < b) => Inl(h),
-        false => λ(h: b <= a) => Inr(λ(q: a < b) => bad_compare(a, b, q, h)),
+        true => λ (h: a < b) => Inl(h),
+        false => λ (h: b <= a) => Inr(λ (q: a < b) => bad_compare(a, b, q, h)),
     }
 }
 
@@ -1241,9 +1241,9 @@ fn lane_dec(
     g, k, l: ℕ,
 ) → LaneMatch(c, s, g, k, l) ∨ (LaneMatch(c, s, g, k, l) → False) {
     match less_dec(CtrlWord::byte_at(c, g, l), 128) {
-        Inr(no) => Inr(λ(a: LaneMatch(c, s, g, k, l)) => no(a.fst)),
+        Inr(no) => Inr(λ (a: LaneMatch(c, s, g, k, l)) => no(a.fst)),
         Inl(f) => match nat_dec(lane_key(s, g, l), k) {
-            Inr(ne) => Inr(λ(a: LaneMatch(c, s, g, k, l)) => ne(a.snd)),
+            Inr(ne) => Inr(λ (a: LaneMatch(c, s, g, k, l)) => ne(a.snd)),
             Inl(h) => Inl((f, h)),
         },
     }
@@ -1258,7 +1258,7 @@ fn group_dec(
 ) → group_match(c, s, g, k) ∨ (group_match(c, s, g, k) → False) {
     match scan_below(LaneMatch(c, s, g, k), 8, lane_dec(c, s, g, k)) {
         Inl(w) => Inl(w),
-        Inr(no) => Inr(λ(w: group_match(c, s, g, k)) => no(w.witness, w.proof.fst, w.proof.snd)),
+        Inr(no) => Inr(λ (w: group_match(c, s, g, k)) => no(w.witness, w.proof.fst, w.proof.snd)),
     }
 }
 
@@ -1274,16 +1274,16 @@ fn probe_key(
     k: ℕ,
     size: c.len() = group_count(m),
 ) → KeyDecision(c, s, k) {
-    let q := λ(i: ℕ) => group_match(c, s, p.group(k, i), k);
-    match scan_below(q, group_count(m), λ(i: ℕ) => group_dec(c, s, p.group(k, i), k)) {
+    let q := λ (i: ℕ) => group_match(c, s, p.group(k, i), k);
+    match scan_below(q, group_count(m), λ (i: ℕ) => group_dec(c, s, p.group(k, i), k)) {
         Inl(w) => {
             let i := w.witness;
             let z := w.proof.snd;
-            let h := J(λ(x: ℕ, e: group_count(m) = x) => p.group(k, i) < x, p.bounded(k, i), size.symm);
+            let h := J(λ (x: ℕ, e: group_count(m) = x) => p.group(k, i) < x, p.bounded(k, i), size.symm);
             Inl(⟨p.group(k, i), z.witness, HasKeyAt::mk(h, z.proof.fst, z.proof.snd.fst, z.proof.snd.snd)⟩)
         },
         Inr(no) =>
-            Inr(absent_of_full_probe(m, p, c, s, k, group_count(m), size, same_limit(group_count(m)), λ(i: ℕ, h: i < group_count(m), l: ℕ, b: l < 8, a: HasKeyAt(c, s, p.group(k, i), l, k)) => no(i, h, ⟨l, (b, (a.full, a.key_eq))⟩))),
+            Inr(absent_of_full_probe(m, p, c, s, k, group_count(m), size, same_limit(group_count(m)), λ (i: ℕ, h: i < group_count(m), l: ℕ, b: l < 8, a: HasKeyAt(c, s, p.group(k, i), l, k)) => no(i, h, ⟨l, (b, (a.full, a.key_eq))⟩))),
     }
 }
 
@@ -1349,9 +1349,9 @@ theorem has_code_spec(
 ): HasCodeSpec(c, s, k, has_code(c, s, k, d)) {
     match d {
         Inl(w) =>
-            (⟨λ(e: 1 = 1) => w, λ(a: PhysicalHas(c, s, k)) => Refl()⟩, ⟨λ(e: 1 = 0) => false_elim(list_succ_bad(0, e)), λ(no: PhysicalHas(c, s, k) → False) => false_elim(no(w))⟩),
+            (⟨λ (e: 1 = 1) => w, λ (a: PhysicalHas(c, s, k)) => Refl()⟩, ⟨λ (e: 1 = 0) => false_elim(list_succ_bad(0, e)), λ (no: PhysicalHas(c, s, k) → False) => false_elim(no(w))⟩),
         Inr(no) =>
-            (⟨λ(e: 0 = 1) => false_elim(list_succ_bad(0, e)), λ(a: PhysicalHas(c, s, k)) => false_elim(no(a))⟩, ⟨λ(e: 0 = 0) => no, λ(a: PhysicalHas(c, s, k) → False) => Refl()⟩),
+            (⟨λ (e: 0 = 1) => false_elim(list_succ_bad(0, e)), λ (a: PhysicalHas(c, s, k)) => false_elim(no(a))⟩, ⟨λ (e: 0 = 0) => no, λ (a: PhysicalHas(c, s, k) → False) => Refl()⟩),
     }
 }
 
@@ -1422,7 +1422,7 @@ theorem binding_unique(
     let y := w.proof.proof.key_at;
     let h :=
         v.no_dup(g, l, i, j, x.group_lt, x.lane_lt, y.group_lt, y.lane_lt, x.full, y.full, x.key_eq.trans(y.key_eq.symm));
-    let val := λ(r, t: ℕ) => SwissTable::slot_at(s, eight_times(r) + t).val;
+    let val := λ (r, t: ℕ) => SwissTable::slot_at(s, eight_times(r) + t).val;
     Eq::trans(u.proof.proof.val_eq, binary(val, g, i, l, j, h.fst, h.snd).trans(w.proof.proof.val_eq))
 }
 
@@ -1495,8 +1495,8 @@ fn first_step(q: ℕ → Sort, n: ℕ, prev: FirstResult(q, n), d: q(n) ∨ (q(n
         Inl(w) => Inl(FirstHit::mk(w.index, widen(Succ(w.index), n, w.below), w.found, w.earlier)),
         Inr(no) => match d {
             Inl(yes) => Inl(FirstHit::mk(n, same_limit(Succ(n)), yes, no)),
-            Inr(none) => Inr(λ(i: ℕ, h: i < Succ(n), a: q(i)) => match nat_dec(i, n) {
-                Inl(e) => none(J(λ(x: ℕ, p: i = x) => q(x), a, e)),
+            Inr(none) => Inr(λ (i: ℕ, h: i < Succ(n), a: q(i)) => match nat_dec(i, n) {
+                Inl(e) => none(J(λ (x: ℕ, p: i = x) => q(x), a, e)),
                 Inr(ne) => no(i, below_prior(i, n, h, ne), a),
             }),
         },
@@ -1505,7 +1505,7 @@ fn first_step(q: ℕ → Sort, n: ℕ, prev: FirstResult(q, n), d: q(n) ∨ (q(n
 
 fn first_below(q: ℕ → Sort, n: ℕ, d: ∀ i: ℕ, q(i) ∨ (q(i) → False)) → FirstResult(q, n) {
     match n {
-        0 => Inr(λ(i: ℕ, h: i < 0, a: q(i)) => below_empty(i, h)),
+        0 => Inr(λ (i: ℕ, h: i < 0, a: q(i)) => below_empty(i, h)),
         j + 1 with (ih) => first_step(q, j, ih, d(j)),
     }
 }
@@ -1515,7 +1515,7 @@ fn avail_dec(c: List<CtrlWord>, g, l: ℕ) → SlotAvail(c, g, l) ∨ (SlotAvail
         Inl(h) => Inl(Inl(h)),
         Inr(no) => match nat_dec(CtrlWord::byte_at(c, g, l), 254) {
             Inl(d) => Inl(Inr(d)),
-            Inr(ne) => Inr(λ(a: SlotAvail(c, g, l)) => match a {
+            Inr(ne) => Inr(λ (a: SlotAvail(c, g, l)) => match a {
                 Inl(h) => no(h),
                 Inr(e) => ne(e),
             }),
@@ -1528,7 +1528,7 @@ fn AvailGroup(c: List<CtrlWord>, g: ℕ) → Sort { FirstHit(SlotAvail(c, g), 8)
 fn avail_group_dec(c: List<CtrlWord>, g: ℕ) → AvailGroup(c, g) ∨ (AvailGroup(c, g) → False) {
     match first_below(SlotAvail(c, g), 8, avail_dec(c, g)) {
         Inl(w) => Inl(w),
-        Inr(no) => Inr(λ(w: AvailGroup(c, g)) => no(w.index, w.below, w.found)),
+        Inr(no) => Inr(λ (w: AvailGroup(c, g)) => no(w.index, w.below, w.found)),
     }
 }
 
@@ -1542,7 +1542,7 @@ theorem avail_empty(c: List<CtrlWord>, g: ℕ, w: GroupHasEmpty(c, g)): AvailGro
 fn avail_steps(m: ℕ, p: Probe(m), c: List<CtrlWord>, k, i: ℕ) → Sort { AvailGroup(c, p.group(k, i)) }
 
 fn seek_avail(m: ℕ, p: Probe(m), c: List<CtrlWord>, k: ℕ) → FirstResult(avail_steps(m, p, c, k), group_count(m)) {
-    first_below(avail_steps(m, p, c, k), group_count(m), λ(i: ℕ) => avail_group_dec(c, p.group(k, i)))
+    first_below(avail_steps(m, p, c, k), group_count(m), λ (i: ℕ) => avail_group_dec(c, p.group(k, i)))
 }
 
 fn avail_index(m: ℕ, p: Probe(m), c: List<CtrlWord>, k: ℕ, w: FirstHit(avail_steps(m, p, c, k), group_count(m))) → ℕ {
@@ -1583,11 +1583,11 @@ theorem avail_spec(
     match r {
         Inl(w) => {
             let g := p.group(k, w.index);
-            let h := J(λ(a: ℕ, q: group_count(m) = a) => g < a, p.bounded(k, w.index), v.ctrl_len.symm);
-            ValidAvailSlot::mk(scan_fits(eight_times(g), w.found.index, eight_times(c.len()), group_fits(g, c.len(), h), w.found.below), w.index, w.below, w.found, Refl(), λ(i: ℕ, q: i < w.index, z: GroupHasEmpty(c, p.group(k, i))) => w.earlier(i, q, avail_empty(c, p.group(k, i), z)))
+            let h := J(λ (a: ℕ, q: group_count(m) = a) => g < a, p.bounded(k, w.index), v.ctrl_len.symm);
+            ValidAvailSlot::mk(scan_fits(eight_times(g), w.found.index, eight_times(c.len()), group_fits(g, c.len(), h), w.found.below), w.index, w.below, w.found, Refl(), λ (i: ℕ, q: i < w.index, z: GroupHasEmpty(c, p.group(k, i))) => w.earlier(i, q, avail_empty(c, p.group(k, i), z)))
         },
         Inr(no) =>
-            false_elim(full_probe_has_empty(m, p, c, s, n, e, k, group_count(m), v, same_limit(group_count(m)), λ(i: ℕ, h: i < group_count(m), z: GroupHasEmpty(c, p.group(k, i))) => no(i, h, avail_empty(c, p.group(k, i), z)))),
+            false_elim(full_probe_has_empty(m, p, c, s, n, e, k, group_count(m), v, same_limit(group_count(m)), λ (i: ℕ, h: i < group_count(m), z: GroupHasEmpty(c, p.group(k, i))) => no(i, h, avail_empty(c, p.group(k, i), z)))),
     }
 }
 
@@ -1725,7 +1725,7 @@ fn physical_table(
     n, e: ℕ,
     v: SwissValid(m, p, c, s, n, e),
 ) → PhysicalTable {
-    PhysicalTable::mk(m, p, c, s, n, e, v, λ(k: ℕ) => probe_key(m, p, c, s, k, v.ctrl_len))
+    PhysicalTable::mk(m, p, c, s, n, e, v, λ (k: ℕ) => probe_key(m, p, c, s, k, v.ctrl_len))
 }
 
 fn table_present(t: PhysicalTable, k: ℕ) → Sort { has_code(t.ctrl, t.slots, k, t.lookup(k)) = 1 }
@@ -1796,14 +1796,14 @@ fn physical_view(t: PhysicalTable, k: ℕ) → Option<ℕ> {
 theorem view_of_maps(t: PhysicalTable, k, v: ℕ, a: SwissMaps(t.ctrl, t.slots, k, v)): physical_view(t, k) = Some(v) {
     let b := has_code(t.ctrl, t.slots, k, t.lookup(k));
     let h := has_code_spec(t.ctrl, t.slots, k, t.lookup(k)).fst.mpr(has_of_binding(t.ctrl, t.slots, k, v, a));
-    binary(λ(x: Bool, y: ℕ) => choose(x, Some(y), None), same(b, 1), true, table_get(t, k), v, equal_bits(b, 1, h), table_get_hit(t, k, v, a))
+    binary(λ (x: Bool, y: ℕ) => choose(x, Some(y), None), same(b, 1), true, table_get(t, k), v, equal_bits(b, 1, h), table_get_hit(t, k, v, a))
 }
 
 theorem view_of_absent(
     t: PhysicalTable, k: ℕ,
     no: PhysicalHas(t.ctrl, t.slots, k) → False,
 ): physical_view(t, k) = None<ℕ> {
-    cong_fn(λ(b: ℕ) => choose(same(b, 1), Some(table_get(t, k)), None<ℕ>), has_code_spec(t.ctrl, t.slots, k, t.lookup(k)).snd.mpr(no))
+    cong_fn(λ (b: ℕ) => choose(same(b, 1), Some(table_get(t, k)), None<ℕ>), has_code_spec(t.ctrl, t.slots, k, t.lookup(k)).snd.mpr(no))
 }
 
 theorem view_get_eq_of_sem(
@@ -1818,7 +1818,7 @@ theorem view_get_eq_of_sem(
             view_of_maps(u, k, v, maps(v).mpr(a)).trans(view_of_maps(t, k, v, a).symm)
         },
         Inr(no) =>
-            view_of_absent(u, k, λ(w: PhysicalHas(u.ctrl, u.slots, k)) => no(swiss_has_iff_of_maps_iff(t.ctrl, u.ctrl, t.slots, u.slots, k, maps).mp(w))).trans(view_of_absent(t, k, no).symm),
+            view_of_absent(u, k, λ (w: PhysicalHas(u.ctrl, u.slots, k)) => no(swiss_has_iff_of_maps_iff(t.ctrl, u.ctrl, t.slots, u.slots, k, maps).mp(w))).trans(view_of_absent(t, k, no).symm),
     }
 }
 
@@ -1850,12 +1850,12 @@ theorem suffix_len(c: List<CtrlWord>, i: ℕ): clear_suffix(c, i).len() = c.len(
 
 theorem suffix_before(c: List<CtrlWord>, i, j: ℕ): j < i → CtrlWord::at(clear_suffix(c, i), j) = CtrlWord::at(c, j) {
     match c generalizing (i, j) {
-        [] => λ(p: j < i) => Refl(),
+        [] => λ (p: j < i) => Refl(),
         [w, ..t] with (ih) => match i {
-            0 => λ(h: j < 0) => false_elim(below_empty(j, h)),
+            0 => λ (h: j < 0) => false_elim(below_empty(j, h)),
             a + 1 => match j {
-                0 => λ(p: 0 < Succ(a)) => Refl(),
-                b + 1 => λ(p: Succ(b) < Succ(a)) => ih(a, b, below_tail(b, a, p)),
+                0 => λ (p: 0 < Succ(a)) => Refl(),
+                b + 1 => λ (p: Succ(b) < Succ(a)) => ih(a, b, below_tail(b, a, p)),
             },
         },
     }
@@ -1865,17 +1865,17 @@ theorem suffix_after(c: List<CtrlWord>, i, j: ℕ):
     i <= j → j < c.len() → CtrlWord::at(clear_suffix(c, i), j) = CtrlWord::empty()
 {
     match c generalizing (i, j) {
-        [] => λ(p: i <= j, h: j < 0) => false_elim(below_empty(j, h)),
+        [] => λ (p: i <= j, h: j < 0) => false_elim(below_empty(j, h)),
         [w, ..t] with (ih) => match i {
             0 => match j {
-                0 => λ(p: 0 <= 0, h: 0 < Succ(t.len())) => Refl(),
+                0 => λ (p: 0 <= 0, h: 0 < Succ(t.len())) => Refl(),
                 b + 1 =>
-                    λ(p: 0 <= Succ(b), h: Succ(b) < Succ(t.len())) => ih(0, b, le_base(b), below_tail(b, t.len(), h)),
+                    λ (p: 0 <= Succ(b), h: Succ(b) < Succ(t.len())) => ih(0, b, le_base(b), below_tail(b, t.len(), h)),
             },
             a + 1 => match j {
-                0 => λ(p: Succ(a) <= 0) => false_elim(list_bad_zero(a, p)),
+                0 => λ (p: Succ(a) <= 0) => false_elim(list_bad_zero(a, p)),
                 b + 1 =>
-                    λ(p: Succ(a) <= Succ(b), h: Succ(b) < Succ(t.len())) => ih(a, b, list_le_pred(a, b, p), below_tail(b, t.len(), h)),
+                    λ (p: Succ(a) <= Succ(b), h: Succ(b) < Succ(t.len())) => ih(a, b, list_le_pred(a, b, p), below_tail(b, t.len(), h)),
             },
         },
     }
@@ -1895,8 +1895,8 @@ theorem group_slot_toNat(g, l: ℕ, h: eight_times(g) + 8 < modulus(), q: l < 8)
 
 theorem step_order(a, b: ℕ, no: (b < a) → False, v: Bool): Comparison(b, a, v) → a <= b {
     match v {
-        true => λ(h: b < a) => false_elim(no(h)),
-        false => λ(h: a <= b) => h,
+        true => λ (h: b < a) => false_elim(no(h)),
+        false => λ (h: a <= b) => h,
     }
 }
 
@@ -1918,15 +1918,15 @@ theorem absent_of_empty_stop(
     let a :=
         p.covers(k, g, probe_lt(g, c.len(), group_count(m), group_count(m), h.group_lt, v.ctrl_len, same_limit(group_count(m))));
     let i := a.witness;
-    let q := J(λ(j: ℕ, r: g = j) => HasKeyAt(c, s, j, l, k), h, a.proof.snd.symm);
+    let q := J(λ (j: ℕ, r: g = j) => HasKeyAt(c, s, j, l, k), h, a.proof.snd.symm);
     match less_dec(step, i) {
         Inl(lt) => {
             let key := lane_key(s, g, l);
             let r := h.key_eq.symm;
-            v.closed(g, l, i, step, h.group_lt, h.lane_lt, h.full, a.proof.fst, J(λ(x: ℕ, u: k = x) => p.group(x, i) = g, a.proof.snd, r), lt, J(λ(x: ℕ, u: k = x) => GroupHasEmpty(c, p.group(x, step)), empty, r))
+            v.closed(g, l, i, step, h.group_lt, h.lane_lt, h.full, a.proof.fst, J(λ (x: ℕ, u: k = x) => p.group(x, i) = g, a.proof.snd, r), lt, J(λ (x: ℕ, u: k = x) => GroupHasEmpty(c, p.group(x, step)), empty, r))
         },
         Inr(no) => match nat_dec(i, step) {
-            Inl(eq) => here(l, J(λ(x: ℕ, u: i = x) => HasKeyAt(c, s, p.group(k, x), l, k), q, eq)),
+            Inl(eq) => here(l, J(λ (x: ℕ, u: i = x) => HasKeyAt(c, s, p.group(k, x), l, k), q, eq)),
             Inr(ne) => prev(i, step_at_or_before(i, step, no, ne), l, q),
         },
     }
@@ -1947,10 +1947,10 @@ theorem tally_of_empty(w: CtrlWord, n, l: ℕ, eq: w.byte(l) = 128):
     l < n → 0 < CtrlWord::count_below(byte_is_empty, w, n)
 {
     match n {
-        0 => λ(q: l < 0) => false_elim(below_empty(l, q)),
-        i + 1 with (ih) => λ(q: l < Succ(i)) => match nat_dec(l, i) {
+        0 => λ (q: l < 0) => false_elim(below_empty(l, q)),
+        i + 1 with (ih) => λ (q: l < Succ(i)) => match nat_dec(l, i) {
             Inl(e) =>
-                tally_last(CtrlWord::count_below(byte_is_empty, w, i), byte_is_empty(w.byte(i)), byte_is_empty_of_eq(w.byte(i), J(λ(x: ℕ, u: l = x) => w.byte(x) = 128, eq, e))),
+                tally_last(CtrlWord::count_below(byte_is_empty, w, i), byte_is_empty(w.byte(i)), byte_is_empty_of_eq(w.byte(i), J(λ (x: ℕ, u: l = x) => w.byte(x) = 128, eq, e))),
             Inr(ne) =>
                 tally_positive(CtrlWord::count_below(byte_is_empty, w, i), byte_is_empty(w.byte(i)), ih(below_prior(l, i, q, ne))),
         },
@@ -1965,15 +1965,15 @@ theorem probe_scan_spec(
     scan: ScanGroupSpec(s, g, CtrlWord::at(c, g), p.tag(k), k, cap, hit),
 ): ProbeScan(c, s, k, cap, hit, g) {
     ProbeScan::mk(
-        ⟨word_count_empty_below_pos(CtrlWord::at(c, g), 8), λ(w: GroupHasEmpty(c, g)) => tally_of_empty(CtrlWord::at(c, g), 8, w.witness, w.proof.snd, w.proof.fst)⟩,
+        ⟨word_count_empty_below_pos(CtrlWord::at(c, g), 8), λ (w: GroupHasEmpty(c, g)) => tally_of_empty(CtrlWord::at(c, g), 8, w.witness, w.proof.snd, w.proof.fst)⟩,
         avail_empty(c, g),
-        λ(lt: hit < cap) => {
+        λ (lt: hit < cap) => {
             let a := scan.on_hit(lt);
             let l := a.witness;
-            let f := J(λ(x: ℕ, u: p.tag(k) = x) => x < 128, tag, a.proof.snd.fst.symm);
+            let f := J(λ (x: ℕ, u: p.tag(k) = x) => x < 128, tag, a.proof.snd.fst.symm);
             find_slot_spec_hit(c, s, k, cap, hit, g, l, lt, a.proof.snd.snd.fst, HasKeyAt::mk(gl, a.proof.fst, f, a.proof.snd.snd.snd))
         },
-        λ(no: (hit < cap) → False, l: ℕ, a: HasKeyAt(c, s, g, l, k)) => match scan.bound {
+        λ (no: (hit < cap) → False, l: ℕ, a: HasKeyAt(c, s, g, l, k)) => match scan.bound {
             Inr(h) => no(h),
             Inl(eq) =>
                 scan.on_miss(eq, l, a.lane_lt, v.tag_sound(g, l, gl, a.lane_lt, a.full).trans(cong_fn(p.tag, a.key_eq)), a.key_eq),
@@ -2017,10 +2017,10 @@ theorem next_empty(
     match d {
         Inl(w) => {
             let g := p.group(k, i);
-            let gl := J(λ(n: ℕ, e: group_count(m) = n) => g < n, p.bounded(k, i), size.symm);
-            (ValidAvailSlot::mk(scan_fits(eight_times(g), w.index, eight_times(c.len()), group_fits(g, c.len(), gl), w.below), i, h, w, Refl(), prev), λ(a: AvailGroup(c, g)) => Refl())
+            let gl := J(λ (n: ℕ, e: group_count(m) = n) => g < n, p.bounded(k, i), size.symm);
+            (ValidAvailSlot::mk(scan_fits(eight_times(g), w.index, eight_times(c.len()), group_fits(g, c.len(), gl), w.below), i, h, w, Refl(), prev), λ (a: AvailGroup(c, g)) => Refl())
         },
-        Inr(no) => (Triv, λ(a: AvailGroup(c, p.group(k, i))) => false_elim(no(a))),
+        Inr(no) => (Triv, λ (a: AvailGroup(c, p.group(k, i))) => false_elim(no(a))),
     }
 }
 
@@ -2034,7 +2034,7 @@ theorem next_res_valid(
 ): NextValid(m, p, c, k, p.group(k, i), pick_next_res(c, p.group(k, i), o)) {
     match o {
         Some(a) =>
-            Pair::mk<Candidate(m, p, c, k, Some(a)), AvailGroup(c, p.group(k, i)) → true = true>(u, λ(w: AvailGroup(c, p.group(k, i))) => Refl()),
+            Pair::mk<Candidate(m, p, c, k, Some(a)), AvailGroup(c, p.group(k, i)) → true = true>(u, λ (w: AvailGroup(c, p.group(k, i))) => Refl()),
         None => next_empty(m, p, c, k, i, size, h, prev, avail_group_dec(c, p.group(k, i))),
     }
 }
@@ -2055,19 +2055,19 @@ fn probe_from(
     start: ℕ,
     prev: Skipped(m, p, c, s, k, start),
 ) → KeyDecision(c, s, k) {
-    let q := λ(i: ℕ) => group_match(c, s, p.group(k, i), k);
-    match scan_below(q, group_count(m), λ(i: ℕ) => match less_dec(i, start) {
+    let q := λ (i: ℕ) => group_match(c, s, p.group(k, i), k);
+    match scan_below(q, group_count(m), λ (i: ℕ) => match less_dec(i, start) {
         Inl(h) => Inr(prev(i, h)),
         Inr(no) => group_dec(c, s, p.group(k, i), k),
     }) {
         Inl(w) => {
             let i := w.witness;
             let z := w.proof.snd;
-            let h := J(λ(x: ℕ, e: group_count(m) = x) => p.group(k, i) < x, p.bounded(k, i), size.symm);
+            let h := J(λ (x: ℕ, e: group_count(m) = x) => p.group(k, i) < x, p.bounded(k, i), size.symm);
             Inl(⟨p.group(k, i), z.witness, HasKeyAt::mk(h, z.proof.fst, z.proof.snd.fst, z.proof.snd.snd)⟩)
         },
         Inr(no) =>
-            Inr(absent_of_full_probe(m, p, c, s, k, group_count(m), size, same_limit(group_count(m)), λ(i: ℕ, h: i < group_count(m), l: ℕ, b: l < 8, a: HasKeyAt(c, s, p.group(k, i), l, k)) => no(i, h, ⟨l, (b, (a.full, a.key_eq))⟩))),
+            Inr(absent_of_full_probe(m, p, c, s, k, group_count(m), size, same_limit(group_count(m)), λ (i: ℕ, h: i < group_count(m), l: ℕ, b: l < 8, a: HasKeyAt(c, s, p.group(k, i), l, k)) => no(i, h, ⟨l, (b, (a.full, a.key_eq))⟩))),
     }
 }
 
@@ -2090,7 +2090,7 @@ theorem probe_advance_next(
     (increment(modulus(), step) = Succ(step)) × (wrap_add(g, increment(modulus(), step), groups) = triangular_group(groups, start, Succ(step)))
 {
     let h := increment_exact(modulus(), step, data_step_fits(step, groups, modulus(), hstep, fits));
-    (h, binary(λ(a, b: ℕ) => wrap_add(a, b, groups), g, triangular_group(groups, start, step), increment(modulus(), step), Succ(step), eq, h))
+    (h, binary(λ (a, b: ℕ) => wrap_add(a, b, groups), g, triangular_group(groups, start, step), increment(modulus(), step), Succ(step), eq, h))
 }
 
 theorem swiss_find_slot_run_spec(
@@ -2161,9 +2161,9 @@ theorem frame_maps(
     let b := w.proof.proof;
     let h := b.key_at;
     let diff :=
-        λ(e: (i = g) × (j = l)) => other_lane_of_key(t, g, l, k, r.new(carry(λ(z: ℕ) => z < 128, binary(CtrlWord::byte_at(d), i, g, j, l, e.fst, e.snd), h.full)), x, ne, i, j, h.key_eq, e);
+        λ (e: (i = g) × (j = l)) => other_lane_of_key(t, g, l, k, r.new(carry(λ (z: ℕ) => z < 128, binary(CtrlWord::byte_at(d), i, g, j, l, e.fst, e.snd), h.full)), x, ne, i, j, h.key_eq, e);
     let eq := r.slots(i, j, h.lane_lt, diff);
-    ⟨i, j, HasBindingAt::mk(HasKeyAt::mk(carry(λ(z: ℕ) => i < z, r.size, h.group_lt), h.lane_lt, slot_full_of_eq(d, c, i, j, r.bytes(i, j, diff), h.full), data_chain(backward(cong_fn(λ(u: SwissEntry) => u.key, eq)), h.key_eq)), data_chain(backward(cong_fn(λ(u: SwissEntry) => u.val, eq)), b.val_eq))⟩
+    ⟨i, j, HasBindingAt::mk(HasKeyAt::mk(carry(λ (z: ℕ) => i < z, r.size, h.group_lt), h.lane_lt, slot_full_of_eq(d, c, i, j, r.bytes(i, j, diff), h.full), data_chain(backward(cong_fn(λ (u: SwissEntry) => u.key, eq)), h.key_eq)), data_chain(backward(cong_fn(λ (u: SwissEntry) => u.val, eq)), b.val_eq))⟩
 }
 
 theorem frame_iff(
@@ -2172,7 +2172,7 @@ theorem frame_iff(
     x, a: ℕ,
     ne: (x = k) → False,
 ): SwissMaps(d, t, x, a) ↔ SwissMaps(c, s, x, a) {
-    ⟨frame_maps(c, d, s, t, g, l, k, r, x, a, ne), frame_maps(d, c, t, s, g, l, k, Frame::mk(backward(r.size), λ(i, j: ℕ, u: Away(i, j, g, l)) => backward(r.bytes(i, j, u)), λ(i, j: ℕ, h: j < 8, u: Away(i, j, g, l)) => backward(r.slots(i, j, h, u)), r.new, r.old), x, a, ne)⟩
+    ⟨frame_maps(c, d, s, t, g, l, k, r, x, a, ne), frame_maps(d, c, t, s, g, l, k, Frame::mk(backward(r.size), λ (i, j: ℕ, u: Away(i, j, g, l)) => backward(r.bytes(i, j, u)), λ (i, j: ℕ, h: j < 8, u: Away(i, j, g, l)) => backward(r.slots(i, j, h, u)), r.new, r.old), x, a, ne)⟩
 }
 
 fn UniqueAt(c: List<CtrlWord>, s: List<SwissEntry>, g, l, k: ℕ) → Sort {
@@ -2184,7 +2184,7 @@ theorem same_key_lane(
     v: SwissValid(m, p, c, s, n, e),
     a: HasKeyAt(c, s, g, l, k),
 ): UniqueAt(c, s, g, l, k) {
-    λ(i, j: ℕ, b: HasKeyAt(c, s, i, j, k)) => v.no_dup(i, j, g, l, b.group_lt, b.lane_lt, a.group_lt, a.lane_lt, b.full, a.full, data_chain(b.key_eq, backward(a.key_eq)))
+    λ (i, j: ℕ, b: HasKeyAt(c, s, i, j, k)) => v.no_dup(i, j, g, l, b.group_lt, b.lane_lt, a.group_lt, a.lane_lt, b.full, a.full, data_chain(b.key_eq, backward(a.key_eq)))
 }
 
 // A live post-write key is either at the target or inherited unchanged.
@@ -2201,9 +2201,9 @@ theorem origin_of(
 ): Origin(c, s, g, l, k, i, j, x) {
     match dec_slot_pair(i, j, g, l) {
         Inl(a) =>
-            Inl((a, data_chain(backward(h.key_eq), data_chain(binary(lane_key(t), i, g, j, l, a.fst, a.snd), r.new(carry(λ(b: ℕ) => b < 128, binary(CtrlWord::byte_at(d), i, g, j, l, a.fst, a.snd), h.full)))))),
+            Inl((a, data_chain(backward(h.key_eq), data_chain(binary(lane_key(t), i, g, j, l, a.fst, a.snd), r.new(carry(λ (b: ℕ) => b < 128, binary(CtrlWord::byte_at(d), i, g, j, l, a.fst, a.snd), h.full)))))),
         Inr(u) =>
-            Inr((HasKeyAt::mk(carry(λ(b: ℕ) => i < b, r.size, h.group_lt), h.lane_lt, slot_full_of_eq(d, c, i, j, r.bytes(i, j, u), h.full), data_chain(backward(cong_fn(λ(a: SwissEntry) => a.key, r.slots(i, j, h.lane_lt, u))), h.key_eq)), u)),
+            Inr((HasKeyAt::mk(carry(λ (b: ℕ) => i < b, r.size, h.group_lt), h.lane_lt, slot_full_of_eq(d, c, i, j, r.bytes(i, j, u), h.full), data_chain(backward(cong_fn(λ (a: SwissEntry) => a.key, r.slots(i, j, h.lane_lt, u))), h.key_eq)), u)),
     }
 }
 
@@ -2236,7 +2236,7 @@ theorem old_closed(
     v: SwissValid(m, p, c, s, n, e),
     a: HasKeyAt(c, s, g, l, k),
 ): ClosedAt(m, p, c, g, k) {
-    carry(ClosedAt(m, p, c, g), a.key_eq, λ(i, j: ℕ) => v.closed(g, l, i, j, a.group_lt, a.lane_lt, a.full))
+    carry(ClosedAt(m, p, c, g), a.key_eq, λ (i, j: ℕ) => v.closed(g, l, i, j, a.group_lt, a.lane_lt, a.full))
 }
 
 fn SoundAt(m: ℕ, p: Probe(m), c: List<CtrlWord>, g, l, k: ℕ) → Sort {
@@ -2256,15 +2256,15 @@ theorem frame_sound(
     match origin_of(c, d, s, t, g, l, k, r, i, j, x, h) {
         Inl(y) => {
             let eq := binary(CtrlWord::byte_at(d), i, g, j, l, y.fst.fst, y.fst.snd);
-            let z := here(carry(λ(b: ℕ) => b < 128, eq, h.full));
+            let z := here(carry(λ (b: ℕ) => b < 128, eq, h.full));
             let a :=
-                carry(ClosedAt(m, p, c, i), backward(y.snd), carry(λ(b: ℕ) => ClosedAt(m, p, c, b, k), backward(y.fst.fst), z.snd));
-            (data_chain(eq, data_chain(z.fst, cong_fn(p.tag, backward(y.snd)))), λ(u, w: ℕ, lt: u < group_count(m), q: p.group(x, u) = i, b: w < u, o: GroupHasEmpty(d, p.group(x, w))) => a(u, w, lt, q, b, back(p.group(x, w), o)))
+                carry(ClosedAt(m, p, c, i), backward(y.snd), carry(λ (b: ℕ) => ClosedAt(m, p, c, b, k), backward(y.fst.fst), z.snd));
+            (data_chain(eq, data_chain(z.fst, cong_fn(p.tag, backward(y.snd)))), λ (u, w: ℕ, lt: u < group_count(m), q: p.group(x, u) = i, b: w < u, o: GroupHasEmpty(d, p.group(x, w))) => a(u, w, lt, q, b, back(p.group(x, w), o)))
         },
         Inr(y) => {
             let z := y.fst;
             let a := old_closed(m, p, c, s, n, e, i, j, x, v, z);
-            (data_chain(r.bytes(i, j, y.snd), data_chain(v.tag_sound(i, j, z.group_lt, z.lane_lt, z.full), cong_fn(p.tag, z.key_eq))), λ(u, w: ℕ, lt: u < group_count(m), q: p.group(x, u) = i, b: w < u, o: GroupHasEmpty(d, p.group(x, w))) => a(u, w, lt, q, b, back(p.group(x, w), o)))
+            (data_chain(r.bytes(i, j, y.snd), data_chain(v.tag_sound(i, j, z.group_lt, z.lane_lt, z.full), cong_fn(p.tag, z.key_eq))), λ (u, w: ℕ, lt: u < group_count(m), q: p.group(x, u) = i, b: w < u, o: GroupHasEmpty(d, p.group(x, w))) => a(u, w, lt, q, b, back(p.group(x, w), o)))
         },
     }
 }
@@ -2285,7 +2285,7 @@ theorem frame_valid(
 ): SwissValid(m, p, d, t, a, b) {
     let sound := frame_sound(m, p, c, d, s, t, n, e, g, l, k, v, r, empty, here);
     let src := origin_of(c, d, s, t, g, l, k, r);
-    SwissValid::mk(v.fits, data_chain(r.size, v.ctrl_len), data_chain(size, v.slots_len), valid, count, emp, pos, λ(i, j: ℕ, h: i < d.len(), q: j < 8, f: SlotFull(d, i, j)) => sound(i, j, lane_key(t, i, j), HasKeyAt::mk(h, q, f, Refl())).fst, λ(i, j, u, w: ℕ, h: i < d.len(), q: j < 8, y: u < d.len(), z: w < 8, f: SlotFull(d, i, j), o: SlotFull(d, u, w), eq: lane_key(t, i, j) = lane_key(t, u, w)) => origin_unique(m, p, c, s, n, e, g, l, k, v, only, i, j, u, w, lane_key(t, u, w), src(i, j, lane_key(t, u, w), HasKeyAt::mk(h, q, f, eq)), src(u, w, lane_key(t, u, w), HasKeyAt::mk(y, z, o, Refl()))), λ(i, j, u, w: ℕ, h: i < d.len(), q: j < 8, f: SlotFull(d, i, j)) => sound(i, j, lane_key(t, i, j), HasKeyAt::mk(h, q, f, Refl())).snd(u, w))
+    SwissValid::mk(v.fits, data_chain(r.size, v.ctrl_len), data_chain(size, v.slots_len), valid, count, emp, pos, λ (i, j: ℕ, h: i < d.len(), q: j < 8, f: SlotFull(d, i, j)) => sound(i, j, lane_key(t, i, j), HasKeyAt::mk(h, q, f, Refl())).fst, λ (i, j, u, w: ℕ, h: i < d.len(), q: j < 8, y: u < d.len(), z: w < 8, f: SlotFull(d, i, j), o: SlotFull(d, u, w), eq: lane_key(t, i, j) = lane_key(t, u, w)) => origin_unique(m, p, c, s, n, e, g, l, k, v, only, i, j, u, w, lane_key(t, u, w), src(i, j, lane_key(t, u, w), HasKeyAt::mk(h, q, f, eq)), src(u, w, lane_key(t, u, w), HasKeyAt::mk(y, z, o, Refl()))), λ (i, j, u, w: ℕ, h: i < d.len(), q: j < 8, f: SlotFull(d, i, j)) => sound(i, j, lane_key(t, i, j), HasKeyAt::mk(h, q, f, Refl())).snd(u, w))
 }
 
 theorem write_bound(
@@ -2294,7 +2294,7 @@ theorem write_bound(
     h: g < c.len(),
     q: l < 8,
 ): eight_times(g) + l < s.len() {
-    carry(λ(z: ℕ) => eight_times(g) + l < z, data_chain(cong_fn(eight_times, v.ctrl_len), backward(v.slots_len)), scan_fits(eight_times(g), l, eight_times(c.len()), group_fits(g, c.len(), h), q))
+    carry(λ (z: ℕ) => eight_times(g) + l < z, data_chain(cong_fn(eight_times, v.ctrl_len), backward(v.slots_len)), scan_fits(eight_times(g), l, eight_times(c.len()), group_fits(g, c.len(), h), q))
 }
 
 theorem swiss_update_valid(
@@ -2308,16 +2308,16 @@ theorem swiss_update_valid(
     let t := s.replace(i, w);
     let key := slot_key_written(s, i, k, a, b);
     let r: Frame(c, c, s, t, g, l, k) :=
-        Frame::mk(Refl(), λ(u, j: ℕ, ne: Away(u, j, g, l)) => Refl(), slot_at_put_other_lane(s, g, l, w, h.lane_lt), λ(f: SlotFull(c, g, l)) => h.key_eq, λ(f: SlotFull(c, g, l)) => key);
-    InsertResultSpec::mk(frame_valid(m, p, c, c, s, t, n, e, g, l, k, v, r, same_key_lane(m, p, c, s, n, e, k, g, l, v, h), λ(z: SlotEmpty(c, g, l)) => ⟨l, (h.lane_lt, z)⟩, λ(f: SlotFull(c, g, l)) => (data_chain(v.tag_sound(g, l, h.group_lt, h.lane_lt, f), cong_fn(p.tag, h.key_eq)), old_closed(m, p, c, s, n, e, g, l, k, v, h)), length_replace(s, i, w), v.valid_ctrl, n, e, v.len_eq, v.empties_eq, v.empties_pos), ⟨g, l, HasBindingAt::mk(HasKeyAt::mk(h.group_lt, h.lane_lt, h.full, key), slot_value_written(s, i, k, a, b))⟩, frame_iff(c, c, s, t, g, l, k, r))
+        Frame::mk(Refl(), λ (u, j: ℕ, ne: Away(u, j, g, l)) => Refl(), slot_at_put_other_lane(s, g, l, w, h.lane_lt), λ (f: SlotFull(c, g, l)) => h.key_eq, λ (f: SlotFull(c, g, l)) => key);
+    InsertResultSpec::mk(frame_valid(m, p, c, c, s, t, n, e, g, l, k, v, r, same_key_lane(m, p, c, s, n, e, k, g, l, v, h), λ (z: SlotEmpty(c, g, l)) => ⟨l, (h.lane_lt, z)⟩, λ (f: SlotFull(c, g, l)) => (data_chain(v.tag_sound(g, l, h.group_lt, h.lane_lt, f), cong_fn(p.tag, h.key_eq)), old_closed(m, p, c, s, n, e, g, l, k, v, h)), length_replace(s, i, w), v.valid_ctrl, n, e, v.len_eq, v.empties_eq, v.empties_pos), ⟨g, l, HasBindingAt::mk(HasKeyAt::mk(h.group_lt, h.lane_lt, h.full, key), slot_value_written(s, i, k, a, b))⟩, frame_iff(c, c, s, t, g, l, k, r))
 }
 
 theorem deleted_bound(): 128 <= 254 { by omega }
 
 theorem vacant_bound(b: ℕ, h: b = 128 ∨ b = 254): 128 <= b {
     match h {
-        Inl(z) => carry(λ(x: ℕ) => 128 <= x, backward(z), same_limit(128)),
-        Inr(z) => carry(λ(x: ℕ) => 128 <= x, backward(z), deleted_bound),
+        Inl(z) => carry(λ (x: ℕ) => 128 <= x, backward(z), same_limit(128)),
+        Inr(z) => carry(λ (x: ℕ) => 128 <= x, backward(z), deleted_bound),
     }
 }
 
@@ -2345,7 +2345,7 @@ theorem fresh_counts(
         Inl(q) =>
             (list_succ_inj(commit_next_emp(e, code), list_count_empty(d), data_chain(f.empty(q).fst, backward(tally_down(e, list_count_empty(c), list_count_empty(d), byte_is_empty(x), byte_is_empty(tag), b, delta.snd, byte_is_empty_of_eq(x, q), z)))), f.empty(q).snd),
         Inr(q) =>
-            (data_chain(f.deleted(q), tally_same(e, list_count_empty(c), list_count_empty(d), byte_is_empty(x), byte_is_empty(tag), b, delta.snd, byte_is_empty_of_ne(x, λ(eq: x = 128) => tag_conflict(x, eq, q)), z)), carry(λ(u: ℕ) => 0 < u, backward(f.deleted(q)), pos)),
+            (data_chain(f.deleted(q), tally_same(e, list_count_empty(c), list_count_empty(d), byte_is_empty(x), byte_is_empty(tag), b, delta.snd, byte_is_empty_of_ne(x, λ (eq: x = 128) => tag_conflict(x, eq, q)), z)), carry(λ (u: ℕ) => 0 < u, backward(f.deleted(q)), pos)),
     })
 }
 
@@ -2357,7 +2357,7 @@ theorem fresh_closed(
     at_step: p.group(k, step) = g,
     before: ∀ j < step, GroupHasEmpty(c, p.group(k, j)) → False,
 ): ClosedAt(m, p, c, g, k) {
-    λ(i, j: ℕ, q: i < group_count(m), eq: p.group(k, i) = g, b: j < i) => before(j, carry(λ(z: ℕ) => j < z, laws.injective(k, i, step, q, h, data_chain(eq, backward(at_step))), b))
+    λ (i, j: ℕ, q: i < group_count(m), eq: p.group(k, i) = g, b: j < i) => before(j, carry(λ (z: ℕ) => j < z, laws.injective(k, i, step, q, h, data_chain(eq, backward(at_step))), b))
 }
 
 theorem swiss_insert_fresh_valid(
@@ -2384,10 +2384,10 @@ theorem swiss_insert_fresh_valid(
     let key := slot_key_written(s, i, k, a, b);
     let size := length_replace(c, g, CtrlWord::at(c, g).set_byte(l, tag));
     let r: Frame(c, d, s, t, g, l, k) :=
-        Frame::mk(size, z.other, slot_at_put_other_lane(s, g, l, w, q), λ(u: SlotFull(c, g, l)) => false_elim(bad_compare(CtrlWord::byte_at(c, g, l), 128, u, vacant_bound(CtrlWord::byte_at(c, g, l), av))), λ(u: SlotFull(d, g, l)) => key);
+        Frame::mk(size, z.other, slot_at_put_other_lane(s, g, l, w, q), λ (u: SlotFull(c, g, l)) => false_elim(bad_compare(CtrlWord::byte_at(c, g, l), 128, u, vacant_bound(CtrlWord::byte_at(c, g, l), av))), λ (u: SlotFull(d, g, l)) => key);
     let lt := laws.tag_lt(k);
     let counts := fresh_counts(c, d, g, l, tag, n, e, code, av, lt, v.len_eq, v.empties_eq, v.empties_pos, z.counts, f);
-    InsertResultSpec::mk(frame_valid(m, p, c, d, s, t, n, e, g, l, k, v, r, λ(u, j: ℕ, y: HasKeyAt(c, s, u, j, k)) => false_elim(no(⟨u, j, y⟩)), λ(y: SlotEmpty(d, g, l)) => false_elim(bit_lt_ne(tag, 128, lt, data_chain(backward(z.here), y))), λ(y: SlotFull(d, g, l)) => (z.here, path), length_replace(s, i, w), valid_ctrl_put_byte(c, g, l, tag, v.valid_ctrl, h, Inl(lt)), commit_next_len(n, code), commit_next_emp(e, code), counts.fst, counts.snd.fst, counts.snd.snd), ⟨g, l, HasBindingAt::mk(HasKeyAt::mk(carry(λ(x: ℕ) => g < x, backward(size), h), q, carry(λ(x: ℕ) => x < 128, backward(z.here), lt), key), slot_value_written(s, i, k, a, b))⟩, frame_iff(c, d, s, t, g, l, k, r))
+    InsertResultSpec::mk(frame_valid(m, p, c, d, s, t, n, e, g, l, k, v, r, λ (u, j: ℕ, y: HasKeyAt(c, s, u, j, k)) => false_elim(no(⟨u, j, y⟩)), λ (y: SlotEmpty(d, g, l)) => false_elim(bit_lt_ne(tag, 128, lt, data_chain(backward(z.here), y))), λ (y: SlotFull(d, g, l)) => (z.here, path), length_replace(s, i, w), valid_ctrl_put_byte(c, g, l, tag, v.valid_ctrl, h, Inl(lt)), commit_next_len(n, code), commit_next_emp(e, code), counts.fst, counts.snd.fst, counts.snd.snd), ⟨g, l, HasBindingAt::mk(HasKeyAt::mk(carry(λ (x: ℕ) => g < x, backward(size), h), q, carry(λ (x: ℕ) => x < 128, backward(z.here), lt), key), slot_value_written(s, i, k, a, b))⟩, frame_iff(c, d, s, t, g, l, k, r))
 }
 
 fn CommitOK(m: ℕ, p: Probe(m), c: List<CtrlWord>, s: List<SwissEntry>, n, e, k, a: ℕ, w: SwissWrite) → Sort {
@@ -2396,8 +2396,8 @@ fn CommitOK(m: ℕ, p: Probe(m), c: List<CtrlWord>, s: List<SwissEntry>, n, e, k
 
 theorem compare_true(a, b: ℕ, h: a < b, v: Bool): Comparison(a, b, v) → v = true {
     match v {
-        true => λ(q: a < b) => Refl(),
-        false => λ(q: b <= a) => false_elim(bad_compare(a, b, h, q)),
+        true => λ (q: a < b) => Refl(),
+        false => λ (q: b <= a) => false_elim(bad_compare(a, b, h, q)),
     }
 }
 
@@ -2413,7 +2413,7 @@ theorem guarded_write(
 theorem commit_code(n, e, b: ℕ, room: 1 < e):
     FreshCommit(n, e, b, choose(same(b, 128), choose(smaller_bit(1, e), 2, 3), 1))
 {
-    carry(λ(x: Bool) => FreshCommit(n, e, b, choose(same(b, 128), choose(x, 2, 3), 1)), backward(smaller_true(1, e, room)), fresh_commit(n, e, b, room))
+    carry(λ (x: Bool) => FreshCommit(n, e, b, choose(same(b, 128), choose(x, 2, 3), 1)), backward(smaller_true(1, e, room)), fresh_commit(n, e, b, room))
 }
 
 theorem commit_at(
@@ -2435,7 +2435,7 @@ theorem commit_at(
     let w := SwissWrite::mk(CtrlWord::put_byte(c, g, l, p.tag(k)), s.replace(i, SwissEntry { key: k, val: a }), code);
     let cap := eight_times(c.len());
     let bound := scan_fits(eight_times(g), l, cap, group_fits(g, c.len(), h), q);
-    carry(CommitOK(m, p, c, s, n, e, k, a), guarded_write(w, SwissWrite::mk(c, s, 3), smaller_bit(i, cap), same(code, 3), smaller_true(i, cap, bound), f.writes), CommitInsertSpec::mk(swiss_insert_fresh_valid(m, p, laws, c, s, n, e, k, a, g, l, code, v, no, h, q, av, path, f), λ(u: PhysicalHas(c, s, k)) => false_elim(no(u)), λ(u: PhysicalHas(c, s, k) → False) => f.grows))
+    carry(CommitOK(m, p, c, s, n, e, k, a), guarded_write(w, SwissWrite::mk(c, s, 3), smaller_bit(i, cap), same(code, 3), smaller_true(i, cap, bound), f.writes), CommitInsertSpec::mk(swiss_insert_fresh_valid(m, p, laws, c, s, n, e, k, a, g, l, code, v, no, h, q, av, path, f), λ (u: PhysicalHas(c, s, k)) => false_elim(no(u)), λ (u: PhysicalHas(c, s, k) → False) => f.grows))
 }
 
 theorem commit_fresh(
@@ -2453,8 +2453,8 @@ theorem commit_fresh(
     let z := slot_div8_mod8(i, g, l, w.flat, w.lane.below);
     let run := fresh_write(m, p, c, s, e, k, a);
     let eq :=
-        data_chain(cong_fn(λ(j: ℕ) => run(j, g, l), backward(w.flat)), binary(run(i), g, pos.group, l, pos.lane, backward(z.fst), backward(z.snd)));
-    carry(CommitOK(m, p, c, s, n, e, k, a), eq, commit_at(m, p, laws, c, s, n, e, k, a, g, l, v, no, room, carry(λ(x: ℕ) => g < x, backward(v.ctrl_len), p.bounded(k, w.step)), w.lane.below, w.lane.found, fresh_closed(m, p, laws, c, k, g, w.step, w.step_lt, Refl(), w.before)))
+        data_chain(cong_fn(λ (j: ℕ) => run(j, g, l), backward(w.flat)), binary(run(i), g, pos.group, l, pos.lane, backward(z.fst), backward(z.snd)));
+    carry(CommitOK(m, p, c, s, n, e, k, a), eq, commit_at(m, p, laws, c, s, n, e, k, a, g, l, v, no, room, carry(λ (x: ℕ) => g < x, backward(v.ctrl_len), p.bounded(k, w.step)), w.lane.below, w.lane.found, fresh_closed(m, p, laws, c, k, g, w.step, w.step_lt, Refl(), w.before)))
 }
 
 theorem commit_update(
@@ -2464,8 +2464,8 @@ theorem commit_update(
     h: HasKeyAt(c, s, g, l, k),
 ): CommitOK(m, p, c, s, n, e, k, a, SwissTable::commit_insert(m, p, c, s, UpdateAt(i), e, k, a)) {
     let result: CommitInsertSpec(m, p, c, s, n, e, k, a, c, s.replace(eight_times(g) + l, SwissEntry { key: k, val: a }), 0) :=
-        CommitInsertSpec::mk(swiss_update_valid(m, p, c, s, n, e, k, a, g, l, v, h), λ(u: PhysicalHas(c, s, k)) => Refl(), λ(u: PhysicalHas(c, s, k) → False) => false_elim(u(⟨g, l, h⟩)));
-    carry(λ(j: ℕ) => CommitInsertSpec(m, p, c, s, n, e, k, a, c, s.replace(j, SwissEntry { key: k, val: a }), 0), backward(eq), result)
+        CommitInsertSpec::mk(swiss_update_valid(m, p, c, s, n, e, k, a, g, l, v, h), λ (u: PhysicalHas(c, s, k)) => Refl(), λ (u: PhysicalHas(c, s, k) → False) => false_elim(u(⟨g, l, h⟩)));
+    carry(λ (j: ℕ) => CommitInsertSpec(m, p, c, s, n, e, k, a, c, s.replace(j, SwissEntry { key: k, val: a }), 0), backward(eq), result)
 }
 
 // Infer the selected slot from its proof so conversion need not unfold the probe.
@@ -2541,9 +2541,9 @@ theorem removal_choice(c: List<CtrlWord>, g, n, e: ℕ, pos: 0 < e, bit: Bool):
 {
     match bit {
         true =>
-            λ(h: 0 < CtrlWord::at(c, g).count_empty()) => SwissRemoval::mk(valid_empty, same_limit(128), λ(q: 128 = 128) => word_count_empty_below_pos(CtrlWord::at(c, g), 8, h), Refl(), add_empty(e, byte_is_empty(128), byte_is_empty_of_eq(128, Refl())), small_zero(e)),
+            λ (h: 0 < CtrlWord::at(c, g).count_empty()) => SwissRemoval::mk(valid_empty, same_limit(128), λ (q: 128 = 128) => word_count_empty_below_pos(CtrlWord::at(c, g), 8, h), Refl(), add_empty(e, byte_is_empty(128), byte_is_empty_of_eq(128, Refl())), small_zero(e)),
         false =>
-            λ(h: CtrlWord::at(c, g).count_empty() <= 0) => SwissRemoval::mk(valid_deleted, deleted_bound, λ(q: 254 = 128) => false_elim(deleted_ne(q)), Refl(), add_deleted(e, byte_is_empty(254), byte_is_empty_of_ne(254, deleted_ne)), pos),
+            λ (h: CtrlWord::at(c, g).count_empty() <= 0) => SwissRemoval::mk(valid_deleted, deleted_bound, λ (q: 254 = 128) => false_elim(deleted_ne(q)), Refl(), add_deleted(e, byte_is_empty(254), byte_is_empty_of_ne(254, deleted_ne)), pos),
     }
 }
 
@@ -2561,7 +2561,7 @@ theorem remove_missing(
     let h := w.proof.proof;
     match origin_of(c, d, s, s, g, l, k, r, i, j, k, h) {
         Inl(y) =>
-            vacant(carry(λ(x: ℕ) => x < 128, binary(CtrlWord::byte_at(d), i, g, j, l, y.fst.fst, y.fst.snd), h.full)),
+            vacant(carry(λ (x: ℕ) => x < 128, binary(CtrlWord::byte_at(d), i, g, j, l, y.fst.fst, y.fst.snd), h.full)),
         Inr(y) => y.snd(only(i, j, y.fst)),
     }
 }
@@ -2578,13 +2578,13 @@ theorem remove_at(
     let only := same_key_lane(m, p, c, s, n, e, k, g, l, v, h);
     let vacant := vacant_after_write(c, g, l, b, h.group_lt, u.vacant);
     let r: Frame(c, d, s, s, g, l, k) :=
-        Frame::mk(length_replace(c, g, CtrlWord::at(c, g).set_byte(l, b)), z.other, λ(i, j: ℕ, q: j < 8, ne: Away(i, j, g, l)) => Refl(), λ(f: SlotFull(c, g, l)) => h.key_eq, λ(f: SlotFull(d, g, l)) => h.key_eq);
+        Frame::mk(length_replace(c, g, CtrlWord::at(c, g).set_byte(l, b)), z.other, λ (i, j: ℕ, q: j < 8, ne: Away(i, j, g, l)) => Refl(), λ (f: SlotFull(c, g, l)) => h.key_eq, λ (f: SlotFull(d, g, l)) => h.key_eq);
     let down :=
         tally_down(n, list_count_full(c), list_count_full(d), byte_is_full(x), byte_is_full(b), v.len_eq, z.counts.fst, byte_is_full_of_lt(x, h.full), byte_is_full_of_ge(b, u.vacant));
     let count := data_chain(u.shrink, cong_fn(Nat::pred, backward(down)));
     let emp :=
         data_chain(u.count, removal_tally(e, list_count_empty(c), list_count_empty(d), byte_is_empty(x), byte_is_empty(b), v.empties_eq, z.counts.snd, byte_is_empty_of_ne(x, bit_lt_ne(x, 128, h.full))));
-    RemoveResultSpec::mk(frame_valid(m, p, c, d, s, s, n, e, g, l, k, v, r, only, λ(a: SlotEmpty(d, g, l)) => u.stop(data_chain(backward(z.here), a)), λ(f: SlotFull(d, g, l)) => false_elim(vacant(f)), Refl(), valid_ctrl_put_byte(c, g, l, b, v.valid_ctrl, h.group_lt, u.valid), remove_next_len(n, code), remove_next_emp(e, code), count, emp, u.pos), remove_missing(c, d, s, g, l, k, r, only, vacant), frame_iff(c, d, s, s, g, l, k, r), λ(a: PhysicalHas(c, s, k)) => data_chain(next_eq(count), down), λ(no: PhysicalHas(c, s, k) → False) => false_elim(no(⟨g, l, h⟩)))
+    RemoveResultSpec::mk(frame_valid(m, p, c, d, s, s, n, e, g, l, k, v, r, only, λ (a: SlotEmpty(d, g, l)) => u.stop(data_chain(backward(z.here), a)), λ (f: SlotFull(d, g, l)) => false_elim(vacant(f)), Refl(), valid_ctrl_put_byte(c, g, l, b, v.valid_ctrl, h.group_lt, u.valid), remove_next_len(n, code), remove_next_emp(e, code), count, emp, u.pos), remove_missing(c, d, s, g, l, k, r, only, vacant), frame_iff(c, d, s, s, g, l, k, r), λ (a: PhysicalHas(c, s, k)) => data_chain(next_eq(count), down), λ (no: PhysicalHas(c, s, k) → False) => false_elim(no(⟨g, l, h⟩)))
 }
 
 theorem swiss_remove_present_valid(
@@ -2611,7 +2611,7 @@ theorem remove_cases(
     match d {
         Inl(w) => swiss_remove_present_valid(m, p, c, s, n, e, k, w.witness, w.proof.witness, v, w.proof.proof),
         Inr(no) =>
-            RemoveResultSpec::mk(v, no, λ(j, a: ℕ, ne: (j = k) → False) => ⟨λ(b: SwissMaps(c, s, j, a)) => b, λ(b: SwissMaps(c, s, j, a)) => b⟩, λ(w: PhysicalHas(c, s, k)) => false_elim(no(w)), λ(u: PhysicalHas(c, s, k) → False) => Refl()),
+            RemoveResultSpec::mk(v, no, λ (j, a: ℕ, ne: (j = k) → False) => ⟨λ (b: SwissMaps(c, s, j, a)) => b, λ (b: SwissMaps(c, s, j, a)) => b⟩, λ (w: PhysicalHas(c, s, k)) => false_elim(no(w)), λ (u: PhysicalHas(c, s, k) → False) => Refl()),
     }
 }
 

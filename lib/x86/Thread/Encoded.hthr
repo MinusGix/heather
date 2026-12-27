@@ -33,7 +33,8 @@ theorem List::member_of<A>(
         [] => impossible_ft(h),
         [y, ..rest] => {
             have either: (c: Bool) → beq(x, y) = c → (c || rest.any(λ y => beq(x, y))) = true → Member<_>(x, [y, ..rest]) := λ c => match c {
-                true => λ e _ => eq_subst_r(λ(z: A) => Member<_>(x, [z, ..rest]), l.sound(x, y, e), Member::head(rest)),
+                true =>
+                    λ e _ => eq_subst_r(λ (z: A) => Member<_>(x, [z, ..rest]), l.sound(x, y, e), Member::head(rest)),
                 false => λ _ h => Member::tail(y, rest, member_of(x, rest, h)),
             };
             either(beq(x, y), Refl(), h)
@@ -57,7 +58,7 @@ namespace AsmLine {
         match a {
             true => match b {
                 true =>
-                    eq_subst_r(λ(c: Bool) => Le(2, version(x, c, d)), first(Refl()), eq_subst_r(λ(d: Bool) => Le(2, version(x, true, d)), more(Refl()).symm, le_max_r(x, 2))),
+                    eq_subst_r(λ (c: Bool) => Le(2, version(x, c, d)), first(Refl()), eq_subst_r(λ (d: Bool) => Le(2, version(x, true, d)), more(Refl()).symm, le_max_r(x, 2))),
                 false => le_of_leb(0, version(x, c, d), Refl()),
             },
             false => le_of_leb(0, version(x, c, d), Refl()),

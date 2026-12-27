@@ -194,7 +194,7 @@ namespace Marked {
                             [c, ..rest] => match on {
                                 Inl(same) => {
                                     have same: Succ(rest.len()) = rest.len() :=
-                                        cong_fn(λ(x: Place) => x.ahead.len(), same);
+                                        cong_fn(λ (x: Place) => x.ahead.len(), same);
                                     false_elim(by omega)
                                 },
                                 Inr(less) => {
@@ -604,11 +604,11 @@ namespace Marked {
             },
             Seq(p, q) with (f, g) => λ h => {
                 have ⟨h, k⟩ := Bool::or_false_iff(_, _).mp(h);
-                cong_args(λ(a, b: Bool) => a && b, f(h), g(k))
+                cong_args(λ (a, b: Bool) => a && b, f(h), g(k))
             },
             Alt(p, q) with (f, g) => λ h => {
                 have ⟨h, k⟩ := Bool::or_false_iff(_, _).mp(h);
-                cong_args(λ(a, b: Bool) => a || b, f(h), g(k))
+                cong_args(λ (a, b: Bool) => a || b, f(h), g(k))
             },
             _ => λ _ => Refl(),
         }
@@ -690,7 +690,7 @@ namespace Marks {
         if looks: marks.looks() {
             Refl()
         } else {
-            cong_args(λ(a, b: Bool) => a || b, marks.ends_same(looks), marks.stays_same(looks))
+            cong_args(λ (a, b: Bool) => a || b, marks.ends_same(looks), marks.stays_same(looks))
         }
     }
 

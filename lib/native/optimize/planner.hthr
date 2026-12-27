@@ -19,1207 +19,1205 @@ import self::price;
 import self::steps;
 import self::guesses;
 
-namespace Native {
-    namespace Optimize {
-        // ## Jumps
+namespace Native::Optimize {
+    // ## Jumps
 
-        // What goes to each label, the nearest first. Nothing, where it says nothing.
-        fn added(xs: List<List<Arrival>>) → List<List<Arrival>> → List<List<Arrival>> {
-            match xs {
-                [] => λ ys => ys,
-                [x, ..xs] with (ih) => λ ys => match ys {
-                    [] => [x, ..xs],
-                    [y, ..ys] => [x ++ y, ..ih(ys)],
-                },
-            }
+    // What goes to each label, the nearest first. Nothing, where it says nothing.
+    fn added(xs: List<List<Arrival>>) → List<List<Arrival>> → List<List<Arrival>> {
+        match xs {
+            [] => λ ys => ys,
+            [x, ..xs] with (ih) => λ ys => match ys {
+                [] => [x, ..xs],
+                [y, ..ys] => [x ++ y, ..ih(ys)],
+            },
         }
+    }
 
-        fn times(n: ℕ, xs: List<List<Arrival>>) → List<List<Arrival>> {
-            match n {
-                0 => xs.map(λ _ => []),
-                n + 1 with (ih) => one_of(same(n, 0), xs, added(xs)(ih)),
-            }
+    fn times(n: ℕ, xs: List<List<Arrival>>) → List<List<Arrival>> {
+        match n {
+            0 => xs.map(λ _ => []),
+            n + 1 with (ih) => one_of(same(n, 0), xs, added(xs)(ih)),
         }
+    }
 
-        fn to_first(xs: List<List<Arrival>>) → List<Arrival> {
-            match xs {
-                [] => [],
-                [x, .._] => x,
-            }
+    fn to_first(xs: List<List<Arrival>>) → List<Arrival> {
+        match xs {
+            [] => [],
+            [x, .._] => x,
         }
+    }
 
-        fn to_others(xs: List<List<Arrival>>) → List<List<Arrival>> {
-            match xs {
-                [] => [],
-                [_, ..xs] => xs,
-            }
+    fn to_others(xs: List<List<Arrival>>) → List<List<Arrival>> {
+        match xs {
+            [] => [],
+            [_, ..xs] => xs,
         }
+    }
 
-        fn one_jump(outs: Ways, us: List<Ty>, l: In<List<Ty>>(outs, us), a: Arrival) → List<List<Arrival>> {
-            match l {
-                here(_, _) => [[a]],
-                there(_, _, _, _) with (ih) => [[], ..ih],
-            }
+    fn one_jump(outs: Ways, us: List<Ty>, l: In<List<Ty>>(outs, us), a: Arrival) → List<List<Arrival>> {
+        match l {
+            here(_, _) => [[a]],
+            there(_, _, _, _) with (ih) => [[], ..ih],
         }
+    }
 
-        fn call_jumps(outs, ws: Ways) → Routes(outs, ws) → List<List<Arrival>> {
-            match ws {
-                [] => λ _ => [],
-                [w, .._] with (ih) =>
-                    λ ls => added(one_jump(outs, w, ls.fst, Arrival::mk(w.map(λ _ => Coming::anything))))(ih(ls.snd)),
-            }
+    fn call_jumps(outs, ws: Ways) → Routes(outs, ws) → List<List<Arrival>> {
+        match ws {
+            [] => λ _ => [],
+            [w, .._] with (ih) =>
+                λ ls => added(one_jump(outs, w, ls.fst, Arrival::mk(w.map(λ _ => Coming::anything))))(ih(ls.snd)),
         }
+    }
 
-        // ## What is the same in every round
+    // ## What is the same in every round
 
-        // While a loop is searched: the numbers under which its places can be used before it, for
-        // those that can.
-        struct Same {
-            found: List<Early>,
-            next: ℕ,
-            // The tests of branches.
-            tests: List<ℕ>,
-            // Nothing was tested so far, so every loop that begins does this in its first round.
-            certain: Bool,
+    // While a loop is searched: the numbers under which its places can be used before it, for
+    // those that can.
+    struct Same {
+        found: List<Early>,
+        next: ℕ,
+        // The tests of branches.
+        tests: List<ℕ>,
+        // Nothing was tested so far, so every loop that begins does this in its first round.
+        certain: Bool,
+    }
+
+    // Worth computing before a loop: a word that takes an instruction, lanes, or the place of a table. A constant or a test is
+    // found too, since others need it, but only a large constant is kept in a register for that.
+    fn moves_out(o: Op) → Bool {
+        match o {
+            word(_, _) => true,
+            arith(_, _) => true,
+            unary(_, _) => true,
+            shift(_, _) => true,
+            divide(_, _) => true,
+            high_product => true,
+            resize(_, _) => true,
+            signed_resize(_, _) => true,
+            flag(_) => true,
+            data(_, _) => true,
+            compare(_, _) => true,
+            logic(_) => true,
+            invert => true,
+            bit_of_word(_) => true,
+            word_of_bit(_) => true,
+            select(_) => true,
+            lanes(_, o) => match o {
+                // The buffer may change.
+                load_lanes(_) => false,
+                store_lanes(_) => false,
+                _ => true,
+            },
+            _ => false,
         }
+    }
 
-        // Worth computing before a loop: a word that takes an instruction, lanes, or the place of a table. A constant or a test is
-        // found too, since others need it, but only a large constant is kept in a register for that.
-        fn moves_out(o: Op) → Bool {
-            match o {
-                word(_, _) => true,
-                arith(_, _) => true,
-                unary(_, _) => true,
-                shift(_, _) => true,
-                divide(_, _) => true,
-                high_product => true,
-                resize(_, _) => true,
-                signed_resize(_, _) => true,
-                flag(_) => true,
-                data(_, _) => true,
-                compare(_, _) => true,
-                logic(_) => true,
-                invert => true,
-                bit_of_word(_) => true,
-                word_of_bit(_) => true,
-                select(_) => true,
-                lanes(_, o) => match o {
-                    // The buffer may change.
-                    load_lanes(_) => false,
-                    store_lanes(_) => false,
-                    _ => true,
-                },
-                _ => false,
-            }
+    fn after_test(s: Same) → Same { s with { certain = false } }
+
+    // What the search knows of a place in the loop.
+    inductive Holding {
+        changes,
+        // It can be used before the loop, under this number.
+        before(n: ℕ),
+        // It changes, but it is `n - y`, with an `n` from before the loop.
+        less(n: ℕ),
+    }
+
+    fn is_before(h: Option<Holding>) → Option<ℕ> {
+        match h {
+            None => None,
+            Some(h) => match h {
+                before(n) => Some(n),
+                _ => None,
+            },
         }
+    }
 
-        fn after_test(s: Same) → Same { s with { certain = false } }
-
-        // What the search knows of a place in the loop.
-        inductive Holding {
-            changes,
-            // It can be used before the loop, under this number.
-            before(n: ℕ),
-            // It changes, but it is `n - y`, with an `n` from before the loop.
-            less(n: ℕ),
-        }
-
-        fn is_before(h: Option<Holding>) → Option<ℕ> {
-            match h {
+    fn joined_number(x: Option<ℕ>, xs: Option<List<ℕ>>) → Option<List<ℕ>> {
+        match x {
+            None => None,
+            Some(x) => match xs {
                 None => None,
-                Some(h) => match h {
-                    before(n) => Some(n),
-                    _ => None,
-                },
-            }
+                Some(xs) => Some([x, ..xs]),
+            },
         }
+    }
 
-        fn joined_number(x: Option<ℕ>, xs: Option<List<ℕ>>) → Option<List<ℕ>> {
-            match x {
-                None => None,
-                Some(x) => match xs {
-                    None => None,
-                    Some(xs) => Some([x, ..xs]),
-                },
-            }
+    // `base` is the number of places before the loop, and `inside` is about the others.
+    fn holding_at(base: ℕ, inside: Table<Holding>, x: ℕ) → Option<Holding> {
+        match leb(Succ(x), base) {
+            true => Some(Holding::before(x)),
+            false => inside.get(sub(x, base)),
         }
+    }
 
-        // `base` is the number of places before the loop, and `inside` is about the others.
-        fn holding_at(base: ℕ, inside: Table<Holding>, x: ℕ) → Option<Holding> {
-            match leb(Succ(x), base) {
-                true => Some(Holding::before(x)),
-                false => inside.get(sub(x, base)),
-            }
+    fn all_before(base: ℕ, inside: Table<Holding>, xs: List<ℕ>) → Option<List<ℕ>> {
+        match xs {
+            [] => Some([]),
+            [x, .._] with (ih) => joined_number(is_before(holding_at(base, inside, x)), ih),
         }
+    }
 
-        fn all_before(base: ℕ, inside: Table<Holding>, xs: List<ℕ>) → Option<List<ℕ>> {
-            match xs {
-                [] => Some([]),
-                [x, .._] with (ih) => joined_number(is_before(holding_at(base, inside, x)), ih),
-            }
+    fn changing(us: List<Ty>) → Table<Holding> → Table<Holding> {
+        match us {
+            [] => λ inside => inside,
+            [_, .._] with (ih) => λ inside => ih(inside.push(Holding::changes)),
         }
+    }
 
-        fn changing(us: List<Ty>) → Table<Holding> → Table<Holding> {
-            match us {
-                [] => λ inside => inside,
-                [_, .._] with (ih) => λ inside => ih(inside.push(Holding::changes)),
-            }
-        }
-
-        // What it holds if it can't be computed before the loop.
-        fn still_holds(o: Op, xs: List<Option<Holding>>) → Holding {
-            match o {
-                arith(k, _) => match k {
-                    minus => match xs {
-                        [] => Holding::changes,
-                        [x, .._] => match is_before(x) {
-                            None => Holding::changes,
-                            Some(n) => Holding::less(n),
-                        },
+    // What it holds if it can't be computed before the loop.
+    fn still_holds(o: Op, xs: List<Option<Holding>>) → Holding {
+        match o {
+            arith(k, _) => match k {
+                minus => match xs {
+                    [] => Holding::changes,
+                    [x, .._] => match is_before(x) {
+                        None => Holding::changes,
+                        Some(n) => Holding::less(n),
                     },
-                    _ => Holding::changes,
                 },
                 _ => Holding::changes,
-            }
+            },
+            _ => Holding::changes,
         }
+    }
 
-        // `x < n - y` asks the same as `y < n - x`, and there the right side can be computed before
-        // the loop.
-        fn other_way_round(w: Width, x, y: Option<Holding>, s: Same) → Same {
-            match is_before(x) {
+    // `x < n - y` asks the same as `y < n - x`, and there the right side can be computed before
+    // the loop.
+    fn other_way_round(w: Width, x, y: Option<Holding>, s: Same) → Same {
+        match is_before(x) {
+            None => s,
+            Some(x) => match y {
                 None => s,
-                Some(x) => match y {
-                    None => s,
-                    Some(y) => match y {
-                        less(n) =>
-                            s with { found = [Early::mk(Op::arith(Arith::minus, w), [n, x]), ..s.found], next = s.next + 1 },
-                        _ => s,
-                    },
+                Some(y) => match y {
+                    less(n) =>
+                        s with { found = [Early::mk(Op::arith(Arith::minus, w), [n, x]), ..s.found], next = s.next + 1 },
+                    _ => s,
                 },
-            }
+            },
         }
+    }
 
-        fn those_before(xs: List<Option<Holding>>) → List<ℕ> {
-            match xs {
-                [] => [],
-                [x, .._] with (ih) => match is_before(x) {
-                    None => ih,
-                    Some(n) => [n, ..ih],
-                },
-            }
+    fn those_before(xs: List<Option<Holding>>) → List<ℕ> {
+        match xs {
+            [] => [],
+            [x, .._] with (ih) => match is_before(x) {
+                None => ih,
+                Some(n) => [n, ..ih],
+            },
         }
+    }
 
-        // In `a && b`, `a` may be the same in every round. That is a test of its own.
-        fn asks_before(o: Op, xs: List<Option<Holding>>, s: Same) → Same {
-            match o {
-                compare(k, w) => match k {
-                    signed_below => s,
-                    equal => s,
-                    _ => match xs {
+    // In `a && b`, `a` may be the same in every round. That is a test of its own.
+    fn asks_before(o: Op, xs: List<Option<Holding>>, s: Same) → Same {
+        match o {
+            compare(k, w) => match k {
+                signed_below => s,
+                equal => s,
+                _ => match xs {
+                    [] => s,
+                    [x, ..xs] => match xs {
                         [] => s,
-                        [x, ..xs] => match xs {
-                            [] => s,
-                            [y, .._] => other_way_round(w, x, y, s),
-                        },
+                        [y, .._] => other_way_round(w, x, y, s),
                     },
                 },
-                logic(_) => s with { tests = those_before(xs) ++ s.tests },
-                _ => s,
-            }
+            },
+            logic(_) => s with { tests = those_before(xs) ++ s.tests },
+            _ => s,
         }
+    }
 
-        fn same_set(
-            o: Op,
-            xs: Option<List<ℕ>>,
-            hs: List<Option<Holding>>,
-            rest: Table<Holding> → Same → Same,
-            inside: Table<Holding>,
-            s: Same,
-        ) → Same {
-            match one_of(moves_out(o) || s.certain && is_length(o), xs, None) {
-                None => rest(inside.push(still_holds(o, hs)), asks_before(o, hs, s)),
-                Some(xs) =>
-                    rest(inside.push(Holding::before(s.next)), s with { found = [Early::mk(o, xs), ..s.found], next = s.next + 1 }),
-            }
+    fn same_set(
+        o: Op,
+        xs: Option<List<ℕ>>,
+        hs: List<Option<Holding>>,
+        rest: Table<Holding> → Same → Same,
+        inside: Table<Holding>,
+        s: Same,
+    ) → Same {
+        match one_of(moves_out(o) || s.certain && is_length(o), xs, None) {
+            None => rest(inside.push(still_holds(o, hs)), asks_before(o, hs, s)),
+            Some(xs) =>
+                rest(inside.push(Holding::before(s.next)), s with { found = [Early::mk(o, xs), ..s.found], next = s.next + 1 }),
         }
+    }
 
-        fn same_test(c: Option<List<ℕ>>, s: Same) → Same {
-            match c {
-                None => s,
-                Some(cs) => s with { tests = cs ++ s.tests },
-            }
+    fn same_test(c: Option<List<ℕ>>, s: Same) → Same {
+        match c {
+            None => s,
+            Some(cs) => s with { tests = cs ++ s.tests },
         }
+    }
 
-        fn same_in(outs: Ways, us: Scope, c: Code(outs, us)) → ℕ → Table<Holding> → Same → Same {
-            match c {
-                jump(_, _, _, _, _) => λ _ _ s => s,
-                set(_, us, o, xs, _) with (rest) => λ base inside s => {
-                    let xs := numbers(us, takes(o))(xs);
-                    same_set(o, all_before(base, inside, xs), xs.map(holding_at(base, inside)), rest(base), inside, s)
-                },
-                branch(_, _, c, _, _) with (yes, no) =>
-                    λ base inside s => no(base, inside, yes(base, inside, after_test(same_test(all_before(base, inside, [c.n]), s)))),
-                block(_, _, vs, _, _) with (first, then) =>
-                    λ base inside s => then(base, changing(vs)(inside), after_test(first(base, inside, s))),
-                repeat(_, _, vs, _, _) with (body) =>
-                    λ base inside s => body(base, changing(vs)(inside), after_test(s)),
-                call(_, _, _, _, _) => λ _ _ s => s,
-            }
+    fn same_in(outs: Ways, us: Scope, c: Code(outs, us)) → ℕ → Table<Holding> → Same → Same {
+        match c {
+            jump(_, _, _, _, _) => λ _ _ s => s,
+            set(_, us, o, xs, _) with (rest) => λ base inside s => {
+                let xs := numbers(us, takes(o))(xs);
+                same_set(o, all_before(base, inside, xs), xs.map(holding_at(base, inside)), rest(base), inside, s)
+            },
+            branch(_, _, c, _, _) with (yes, no) =>
+                λ base inside s => no(base, inside, yes(base, inside, after_test(same_test(all_before(base, inside, [c.n]), s)))),
+            block(_, _, vs, _, _) with (first, then) =>
+                λ base inside s => then(base, changing(vs)(inside), after_test(first(base, inside, s))),
+            repeat(_, _, vs, _, _) with (body) =>
+                λ base inside s => body(base, changing(vs)(inside), after_test(s)),
+            call(_, _, _, _, _) => λ _ _ s => s,
         }
+    }
 
-        // The operations of a loop's body that compute the same in every round, and the tests, both
-        // in the order of the program.
-        fn same_each_round(outs: Ways, us: Scope, vs: List<Ty>, body: Code(outs, Table::push_all(vs)(us))) → Same {
-            let s := same_in(outs, _, body)(us.size, changing(vs)(Table::empty), Same::mk([], us.size, [], true));
-            s with { found = rev_acc(s.found, []), tests = rev_acc(s.tests, []) }
+    // The operations of a loop's body that compute the same in every round, and the tests, both
+    // in the order of the program.
+    fn same_each_round(outs: Ways, us: Scope, vs: List<Ty>, body: Code(outs, Table::push_all(vs)(us))) → Same {
+        let s := same_in(outs, _, body)(us.size, changing(vs)(Table::empty), Same::mk([], us.size, [], true));
+        s with { found = rev_acc(s.found, []), tests = rev_acc(s.tests, []) }
+    }
+
+    // How many operations may stand in place of a loop, when it is split or its rounds are written
+    // one after the other.
+    fn copies_enough → ℕ { 48 }
+
+    // The tests on which a loop of this size is split: the first ones, while there is room.
+    fn chosen(ks: List<ℕ>) → ℕ → List<ℕ> {
+        match ks {
+            [] => λ _ => [],
+            [k, .._] with (ih) => λ size => match leb(size + size, copies_enough) {
+                true => [k, ..ih(size + size)],
+                false => [],
+            },
         }
+    }
 
-        // How many operations may stand in place of a loop, when it is split or its rounds are written
-        // one after the other.
-        fn copies_enough → ℕ { 48 }
+    // ## What a place holds
 
-        // The tests on which a loop of this size is split: the first ones, while there is room.
-        fn chosen(ks: List<ℕ>) → ℕ → List<ℕ> {
-            match ks {
-                [] => λ _ => [],
-                [k, .._] with (ih) => λ size => match leb(size + size, copies_enough) {
-                    true => [k, ..ih(size + size)],
-                    false => [],
-                },
-            }
+    // What is known of the parts of a test. `alone` is the answer that either of two parts gives
+    // alone: `false` for `a && b`.
+    inductive Halves {
+        one,
+        // They are at these places.
+        two(first, second: ℕ, alone: Bool),
+        // Each should get a jump. A test that comes to a label has parts that aren't in scope there.
+        apart(alone: Bool),
+        // One test that nobody can guess. Parts of it, or a part next to it, would be guessed wrong too.
+        random,
+    }
+
+    fn Halves::opposite(h: Halves) → Halves {
+        match h {
+            one => Halves::one,
+            two(a, b, alone) => Halves::two(a, b, ! alone),
+            apart(alone) => Halves::apart(! alone),
+            random => Halves::random,
         }
+    }
 
-        // ## What a place holds
+    // A test that asks which of these numbers a word is, such as `x == 32 || x == 10`. The answer
+    // for all other numbers is the same. `once` is for `x == 32`. The numbers are in order.
+    struct Asks {
+        word: ℕ,
+        width: Width,
+        points: List<ℕ>,
+        once: Bool,
+    }
 
-        // What is known of the parts of a test. `alone` is the answer that either of two parts gives
-        // alone: `false` for `a && b`.
-        inductive Halves {
-            one,
-            // They are at these places.
-            two(first, second: ℕ, alone: Bool),
-            // Each should get a jump. A test that comes to a label has parts that aren't in scope there.
-            apart(alone: Bool),
-            // One test that nobody can guess. Parts of it, or a part next to it, would be guessed wrong too.
-            random,
+    // Its value if it is a constant, and how many tests it takes to know it if it is a test: a
+    // branch on `a && b` can be one on `a` and one on `b`. Then what it is computed from, and what
+    // the last step costs.
+    struct Made {
+        value: Option<ℕ>,
+        ands: ℕ,
+        ors: ℕ,
+        halves: Halves,
+        args: List<ℕ>,
+        price: ℕ,
+        asks: Option<Asks>,
+    }
+
+    fn made_as(v: Option<ℕ>) → Made { Made::mk(v, 1, 1, Halves::one, [], 0, None) }
+
+    fn unknown_made → Made { made_as(None) }
+
+    // A bit as a number, which is 1 for `true`.
+    fn bit_number(b: Bool) → ℕ { one_of(b, 1, 0) }
+
+    fn compared(k: Compare, a, b: ℕ) → Option<ℕ> {
+        match k {
+            equal => Some(bit_number(same(a, b))),
+            below => Some(bit_number(leb(Succ(a), b))),
+            at_most => Some(bit_number(leb(a, b))),
+            signed_below => None,
         }
+    }
 
-        fn Halves::opposite(h: Halves) → Halves {
-            match h {
-                one => Halves::one,
-                two(a, b, alone) => Halves::two(a, b, ! alone),
-                apart(alone) => Halves::apart(! alone),
-                random => Halves::random,
-            }
+    // `a && b`, where `a` or `b` may be known. For `a || b`, `ends` is 1.
+    fn joined_bits(ends: ℕ, a, b: Option<ℕ>) → Option<ℕ> {
+        match a {
+            None => match b {
+                None => None,
+                Some(b) => one_of(same(b, ends), Some(ends), None),
+            },
+            Some(a) => one_of(same(a, ends), Some(ends), b),
         }
+    }
 
-        // A test that asks which of these numbers a word is, such as `x == 32 || x == 10`. The answer
-        // for all other numbers is the same. `once` is for `x == 32`. The numbers are in order.
-        struct Asks {
-            word: ℕ,
-            width: Width,
-            points: List<ℕ>,
-            once: Bool,
+    // What is known takes no test.
+    fn tests_in(a: Made, count: Made → ℕ) → ℕ {
+        match a.value {
+            None => count(a),
+            Some(_) => 0,
         }
+    }
 
-        // Its value if it is a constant, and how many tests it takes to know it if it is a test: a
-        // branch on `a && b` can be one on `a` and one on `b`. Then what it is computed from, and what
-        // the last step costs.
-        struct Made {
-            value: Option<ℕ>,
-            ands: ℕ,
-            ors: ℕ,
-            halves: Halves,
-            args: List<ℕ>,
-            price: ℕ,
-            asks: Option<Asks>,
+    // A first part that nobody can guess gets no jump of its own.
+    fn joined_tests(a, b: Made, count: Made → ℕ) → ℕ {
+        match a.halves {
+            random => 1,
+            _ => tests_in(a, count) + tests_in(b, count),
         }
+    }
 
-        fn made_as(v: Option<ℕ>) → Made { Made::mk(v, 1, 1, Halves::one, [], 0, None) }
-
-        fn unknown_made → Made { made_as(None) }
-
-        // A bit as a number, which is 1 for `true`.
-        fn bit_number(b: Bool) → ℕ { one_of(b, 1, 0) }
-
-        fn compared(k: Compare, a, b: ℕ) → Option<ℕ> {
-            match k {
-                equal => Some(bit_number(same(a, b))),
-                below => Some(bit_number(leb(Succ(a), b))),
-                at_most => Some(bit_number(leb(a, b))),
-                signed_below => None,
-            }
-        }
-
-        // `a && b`, where `a` or `b` may be known. For `a || b`, `ends` is 1.
-        fn joined_bits(ends: ℕ, a, b: Option<ℕ>) → Option<ℕ> {
-            match a {
-                None => match b {
-                    None => None,
-                    Some(b) => one_of(same(b, ends), Some(ends), None),
-                },
-                Some(a) => one_of(same(a, ends), Some(ends), b),
-            }
-        }
-
-        // What is known takes no test.
-        fn tests_in(a: Made, count: Made → ℕ) → ℕ {
-            match a.value {
-                None => count(a),
-                Some(_) => 0,
-            }
-        }
-
-        // A first part that nobody can guess gets no jump of its own.
-        fn joined_tests(a, b: Made, count: Made → ℕ) → ℕ {
-            match a.halves {
-                random => 1,
-                _ => tests_in(a, count) + tests_in(b, count),
-            }
-        }
-
-        fn made_by_two(o: Op, a, b: Made) → Made {
-            match o {
-                logic(k) => match k {
-                    and =>
-                        Made::mk(joined_bits(0, a.value, b.value), joined_tests(a, b, λ a => a.ands), 1, Halves::one, [], 0, None),
-                    or =>
-                        Made::mk(joined_bits(1, a.value, b.value), 1, joined_tests(a, b, λ a => a.ors), Halves::one, [], 0, None),
-                    xor => unknown_made,
-                },
-                compare(k, _) => match a.value {
+    fn made_by_two(o: Op, a, b: Made) → Made {
+        match o {
+            logic(k) => match k {
+                and =>
+                    Made::mk(joined_bits(0, a.value, b.value), joined_tests(a, b, λ a => a.ands), 1, Halves::one, [], 0, None),
+                or =>
+                    Made::mk(joined_bits(1, a.value, b.value), 1, joined_tests(a, b, λ a => a.ors), Halves::one, [], 0, None),
+                xor => unknown_made,
+            },
+            compare(k, _) => match a.value {
+                None => unknown_made,
+                Some(x) => match b.value {
                     None => unknown_made,
-                    Some(x) => match b.value {
-                        None => unknown_made,
-                        Some(y) => made_as(compared(k, x, y)),
-                    },
+                    Some(y) => made_as(compared(k, x, y)),
                 },
-                _ => unknown_made,
-            }
+            },
+            _ => unknown_made,
         }
+    }
 
-        fn made_by(o: Op, xs: List<Made>) → Made {
-            match xs {
+    fn made_by(o: Op, xs: List<Made>) → Made {
+        match xs {
+            [] => match o {
+                word(_, v) => made_as(Some(v.toNat())),
+                flag(b) => made_as(Some(bit_number(b))),
+                _ => unknown_made,
+            },
+            [a, ..xs] => match xs {
                 [] => match o {
-                    word(_, v) => made_as(Some(v.toNat())),
-                    flag(b) => made_as(Some(bit_number(b))),
+                    invert =>
+                        Made::mk(a.value.map(λ (v: ℕ) => sub(1, v)), a.ors, a.ands, a.halves.opposite(), [], 0, None),
+                    random => Made::mk(a.value, 1, 1, Halves::random, [], 0, None),
                     _ => unknown_made,
                 },
-                [a, ..xs] => match xs {
-                    [] => match o {
-                        invert =>
-                            Made::mk(a.value.map(λ(v: ℕ) => sub(1, v)), a.ors, a.ands, a.halves.opposite(), [], 0, None),
-                        random => Made::mk(a.value, 1, 1, Halves::random, [], 0, None),
-                        _ => unknown_made,
-                    },
-                    [b, .._] => made_by_two(o, a, b),
-                },
-            }
+                [b, .._] => made_by_two(o, a, b),
+            },
         }
+    }
 
-        fn made_of(x: Coming) → Made {
-            match x {
-                anything => unknown_made,
-                constant(v) => made_as(Some(v)),
-                test(alone) => Made::mk(None, 1, 1, Halves::apart(alone), [], 0, None),
-            }
+    fn made_of(x: Coming) → Made {
+        match x {
+            anything => unknown_made,
+            constant(v) => made_as(Some(v)),
+            test(alone) => Made::mk(None, 1, 1, Halves::apart(alone), [], 0, None),
         }
+    }
 
-        fn made_at(known: Table<Made>, n: ℕ) → Made {
-            match known.get(n) {
-                None => unknown_made,
-                Some(x) => x,
-            }
+    fn made_at(known: Table<Made>, n: ℕ) → Made {
+        match known.get(n) {
+            None => unknown_made,
+            Some(x) => x,
         }
+    }
 
-        // Of these places, those of which the value isn't known.
-        fn not_known(known: Table<Made>, xs: List<ℕ>) → List<ℕ> {
-            match xs {
-                [] => [],
-                [x, .._] with (ih) => match made_at(known, x).value {
-                    None => [x, ..ih],
-                    Some(_) => ih,
-                },
-            }
+    // Of these places, those of which the value isn't known.
+    fn not_known(known: Table<Made>, xs: List<ℕ>) → List<ℕ> {
+        match xs {
+            [] => [],
+            [x, .._] with (ih) => match made_at(known, x).value {
+                None => [x, ..ih],
+                Some(_) => ih,
+            },
         }
+    }
 
-        // The parts of a test with these places.
-        fn halves_of(o: Op, known: Table<Made>, xs: List<ℕ>) → Halves {
-            match o {
-                logic(k) => match not_known(known, xs) {
-                    [a, b] => match k {
-                        and => Halves::two(a, b, false),
-                        or => Halves::two(a, b, true),
-                        xor => Halves::one,
-                    },
-                    _ => Halves::one,
+    // The parts of a test with these places.
+    fn halves_of(o: Op, known: Table<Made>, xs: List<ℕ>) → Halves {
+        match o {
+            logic(k) => match not_known(known, xs) {
+                [a, b] => match k {
+                    and => Halves::two(a, b, false),
+                    or => Halves::two(a, b, true),
+                    xor => Halves::one,
                 },
                 _ => Halves::one,
-            }
+            },
+            _ => Halves::one,
         }
+    }
 
-        fn put_number(n: ℕ, ns: List<ℕ>) → List<ℕ> {
-            match ns {
-                [] => [n],
-                [m, ..rest] with (ih) => one_of(same(n, m), [m, ..rest], one_of(leb(n, m), [n, m, ..rest], [m, ..ih])),
-            }
+    fn put_number(n: ℕ, ns: List<ℕ>) → List<ℕ> {
+        match ns {
+            [] => [n],
+            [m, ..rest] with (ih) => one_of(same(n, m), [m, ..rest], one_of(leb(n, m), [n, m, ..rest], [m, ..ih])),
         }
+    }
 
-        fn all_numbers(ms: List<ℕ>) → List<ℕ> → List<ℕ> {
-            match ms {
-                [] => λ ns => ns,
-                [m, .._] with (ih) => λ ns => put_number(m, ih(ns)),
-            }
+    fn all_numbers(ms: List<ℕ>) → List<ℕ> → List<ℕ> {
+        match ms {
+            [] => λ ns => ns,
+            [m, .._] with (ih) => λ ns => put_number(m, ih(ns)),
         }
+    }
 
-        fn asks_two(a, b: Option<Asks>) → Option<Asks> {
-            match a {
+    fn asks_two(a, b: Option<Asks>) → Option<Asks> {
+        match a {
+            None => None,
+            Some(a) => match b {
                 None => None,
-                Some(a) => match b {
-                    None => None,
-                    Some(b) =>
-                        one_of(same(a.word, b.word), Some(Asks::mk(a.word, a.width, all_numbers(a.points)(b.points), false)), None),
-                },
-            }
+                Some(b) =>
+                    one_of(same(a.word, b.word), Some(Asks::mk(a.word, a.width, all_numbers(a.points)(b.points), false)), None),
+            },
         }
+    }
 
-        fn asks_number(x: ℕ, w: Width, v: Option<ℕ>) → Option<Asks> { v.map(λ(v: ℕ) => Asks::mk(x, w, [v], true)) }
+    fn asks_number(x: ℕ, w: Width, v: Option<ℕ>) → Option<Asks> { v.map(λ (v: ℕ) => Asks::mk(x, w, [v], true)) }
 
-        fn asks_of(o: Op, ms: List<Made>, xs: List<ℕ>) → Option<Asks> {
-            match ms {
-                [a, b] => match xs {
-                    [x, y] => match o {
-                        compare(k, w) => match k {
-                            equal => match b.value {
-                                Some(v) => asks_number(x, w, Some(v)),
-                                None => asks_number(y, w, a.value),
-                            },
-                            _ => None,
+    fn asks_of(o: Op, ms: List<Made>, xs: List<ℕ>) → Option<Asks> {
+        match ms {
+            [a, b] => match xs {
+                [x, y] => match o {
+                    compare(k, w) => match k {
+                        equal => match b.value {
+                            Some(v) => asks_number(x, w, Some(v)),
+                            None => asks_number(y, w, a.value),
                         },
-                        logic(_) => asks_two(a.asks, b.asks),
                         _ => None,
                     },
-                    _ => None,
-                },
-                [a] => match o {
-                    invert => a.asks.map(λ(a: Asks) => a with { once = false }),
+                    logic(_) => asks_two(a.asks, b.asks),
                     _ => None,
                 },
                 _ => None,
-            }
+            },
+            [a] => match o {
+                invert => a.asks.map(λ (a: Asks) => a with { once = false }),
+                _ => None,
+            },
+            _ => None,
         }
+    }
 
-        // What the operation gives, and how it is computed.
-        fn made_here(o: Op, known: Table<Made>, xs: List<ℕ>) → Made {
-            let m := made_by(o, xs.map(made_at(known)));
-            Made::mk(
-                m.value,
-                m.ands,
-                m.ors,
-                match m.halves {
-                    one => halves_of(o, known, xs),
-                    h => h,
-                },
-                xs,
-                usual_price(o),
-                asks_of(o, xs.map(made_at(known)), xs),
-            )
+    // What the operation gives, and how it is computed.
+    fn made_here(o: Op, known: Table<Made>, xs: List<ℕ>) → Made {
+        let m := made_by(o, xs.map(made_at(known)));
+        Made::mk(
+            m.value,
+            m.ands,
+            m.ors,
+            match m.halves {
+                one => halves_of(o, known, xs),
+                h => h,
+            },
+            xs,
+            usual_price(o),
+            asks_of(o, xs.map(made_at(known)), xs),
+        )
+    }
+
+    fn push_made(known: Table<Made>, o: Op, xs: List<ℕ>) → Table<Made> {
+        known.push(made_by(o, xs.map(made_at(known))))
+    }
+
+    fn all_made(xs: List<Made>) → Table<Made> → Table<Made> {
+        match xs {
+            [] => λ known => known,
+            [x, .._] with (ih) => λ known => ih(known.push(x)),
         }
+    }
 
-        fn push_made(known: Table<Made>, o: Op, xs: List<ℕ>) → Table<Made> {
-            known.push(made_by(o, xs.map(made_at(known))))
-        }
+    fn unknown_as(vs: List<Ty>) → List<Made> { vs.map(λ _ => unknown_made) }
 
-        fn all_made(xs: List<Made>) → Table<Made> → Table<Made> {
-            match xs {
-                [] => λ known => known,
-                [x, .._] with (ih) => λ known => ih(known.push(x)),
-            }
-        }
+    // ## Notes about a part of a program
 
-        fn unknown_as(vs: List<Ty>) → List<Made> { vs.map(λ _ => unknown_made) }
+    // A chain of tests that all ask which number a word is. `size` and `jumps` are those of what can
+    // be reached with several numbers, such as the last `else`. If the chain becomes a tree, there may be
+    // more of that.
+    struct Cases {
+        word: ℕ,
+        width: Width,
+        points: List<ℕ>,
+        tests: ℕ,
+        size: ℕ,
+        jumps: List<List<Arrival>>,
+        // Whether each other part is reached with one number.
+        exact: Bool,
+    }
 
-        // ## Notes about a part of a program
+    struct Notes {
+        // The places from outside that it uses.
+        live: List<ℕ>,
+        jumps: List<List<Arrival>>,
+        // How many operations it is.
+        size: ℕ,
+        // Whether it has a test before any loop.
+        tests: Bool,
+        // Given the places from outside that are still used after it.
+        plan: List<ℕ> → Plan,
+        // If it begins with tests of one word.
+        cases: Option<Cases>,
+    }
 
-        // A chain of tests that all ask which number a word is. `size` and `jumps` are those of what can
-        // be reached with several numbers, such as the last `else`. If the chain becomes a tree, there may be
-        // more of that.
-        struct Cases {
-            word: ℕ,
-            width: Width,
-            points: List<ℕ>,
-            tests: ℕ,
-            size: ℕ,
-            jumps: List<List<Arrival>>,
-            // Whether each other part is reached with one number.
-            exact: Bool,
-        }
+    // What an operation needs, and what it costs.
+    struct Price {
+        needs: List<ℕ>,
+        size: ℕ,
+    }
 
-        struct Notes {
-            // The places from outside that it uses.
-            live: List<ℕ>,
-            jumps: List<List<Arrival>>,
-            // How many operations it is.
-            size: ℕ,
-            // Whether it has a test before any loop.
-            tests: Bool,
-            // Given the places from outside that are still used after it.
-            plan: List<ℕ> → Plan,
-            // If it begins with tests of one word.
-            cases: Option<Cases>,
-        }
-
-        // What an operation needs, and what it costs.
-        struct Price {
-            needs: List<ℕ>,
-            size: ℕ,
-        }
-
-        // A known answer needs nothing. If one side of `a && b` is known and the answer isn't, the
-        // answer is the other side.
-        fn priced(o: Op, known: Table<Made>, answer: Option<ℕ>, xs: List<ℕ>) → Price {
-            match answer {
-                Some(_) => Price::mk([], 1),
-                None => match o {
-                    logic(k) => match k {
-                        xor => Price::mk(xs, 1),
-                        _ => {
-                            let ns := not_known(known, xs);
-                            Price::mk(ns, one_of(same(ns.len(), 1), 0, 1))
-                        },
-                    },
-                    _ => Price::mk(xs, 1),
-                },
-            }
-        }
-
-        // ## Tests of two parts
-
-        // How deep to look into how a test is computed. A test costs little more, so this is enough
-        // to see that it costs something.
-        fn enough_steps → ℕ { 4 }
-
-        fn all_merged(xs: List<List<ℕ>>) → List<ℕ> {
-            match xs {
-                [] => [],
-                [x, .._] with (ih) => Places::merge(x)(ih),
-            }
-        }
-
-        // The places from number `run` on from which place `n` is computed, and itself.
-        fn used_by(known: Table<Made>, run: ℕ, steps: ℕ) → ℕ → List<ℕ> {
-            match steps {
-                0 => λ _ => [],
-                _ + 1 with (ih) =>
-                    λ n => one_of(leb(run, n), Places::merge([n])(all_merged(made_at(known, n).args.map(ih))), []),
-            }
-        }
-
-        // What it costs to compute place `n` without those of `had`.
-        fn price_without(known: Table<Made>, had: List<ℕ>, ns: List<ℕ>) → ℕ {
-            match ns {
-                [] => 0,
-                [n, .._] with (ih) => one_of(Places::has(n, had), 0, made_at(known, n).price) + ih,
-            }
-        }
-
-        // Two jumps are better than one if this much isn't computed when the first one is taken.
-        fn apart_enough → ℕ { 3 }
-
-        // The answer that either part gives alone, if the second one is worth a jump of its own, or
-        // that of a test in the first one. `after` are the places that are needed behind the test.
-        fn apart_at(known: Table<Made>, run: ℕ, after: List<ℕ>, steps: ℕ) → Halves → Option<Bool> {
-            match steps {
-                0 => λ _ => None,
-                _ + 1 with (ih) => λ h => match h {
-                    one => None,
-                    apart(alone) => Some(alone),
-                    random => None,
-                    two(a, b, alone) => {
-                        let first := used_by(known, run, enough_steps)(a);
-                        let second := used_by(known, run, enough_steps)(b);
-                        match made_at(known, a).halves {
-                            random => None,
-                            _ => one_of(leb(apart_enough, price_without(known, Places::merge(first)(after), second)), Some(alone), match ih(made_at(known, a).halves) {
-                                None => None,
-                                Some(inner) => one_of(inner.xor(alone), None, Some(alone)),
-                            }),
-                        }
+    // A known answer needs nothing. If one side of `a && b` is known and the answer isn't, the
+    // answer is the other side.
+    fn priced(o: Op, known: Table<Made>, answer: Option<ℕ>, xs: List<ℕ>) → Price {
+        match answer {
+            Some(_) => Price::mk([], 1),
+            None => match o {
+                logic(k) => match k {
+                    xor => Price::mk(xs, 1),
+                    _ => {
+                        let ns := not_known(known, xs);
+                        Price::mk(ns, one_of(same(ns.len(), 1), 0, 1))
                     },
                 },
-            }
+                _ => Price::mk(xs, 1),
+            },
         }
+    }
 
-        // What a jump brings with place `n`, if it brings the places `all`.
-        fn coming(known: Table<Made>, run: ℕ, all: List<ℕ>, n: ℕ) → Coming {
-            let m := made_at(known, n);
-            match m.value {
-                Some(v) => Coming::constant(v),
-                None => match apart_at(known, run, all, enough_steps)(m.halves) {
-                    None => Coming::anything,
-                    Some(alone) => Coming::test(alone),
-                },
-            }
+    // ## Tests of two parts
+
+    // How deep to look into how a test is computed. A test costs little more, so this is enough
+    // to see that it costs something.
+    fn enough_steps → ℕ { 4 }
+
+    fn all_merged(xs: List<List<ℕ>>) → List<ℕ> {
+        match xs {
+            [] => [],
+            [x, .._] with (ih) => Places::merge(x)(ih),
         }
+    }
 
-        // The chain begins after an operation, which gives place `k`.
-        fn cases_before(k: ℕ, c: Option<Cases>) → Option<Cases> {
-            match c {
-                None => None,
-                Some(c) => one_of(leb(Succ(c.word), k), Some(c), None),
-            }
+    // The places from number `run` on from which place `n` is computed, and itself.
+    fn used_by(known: Table<Made>, run: ℕ, steps: ℕ) → ℕ → List<ℕ> {
+        match steps {
+            0 => λ _ => [],
+            _ + 1 with (ih) =>
+                λ n => one_of(leb(run, n), Places::merge([n])(all_merged(made_at(known, n).args.map(ih))), []),
         }
+    }
 
-        // What only `known` uses is never written.
-        fn noted_set(k: ℕ, ordered: Bool, x: Price, rest: Notes) → Notes {
-            let used := Places::has(k, rest.live);
-            let live := Places::below(k, rest.live);
-            Notes::mk(one_of(used, Places::merge(Places::all_of(x.needs))(live), live), rest.jumps, one_of(used, rest.size + x.size, rest.size), rest.tests, λ after => Plan::step(rest.plan(after)), one_of(ordered, None, cases_before(k, rest.cases)))
+    // What it costs to compute place `n` without those of `had`.
+    fn price_without(known: Table<Made>, had: List<ℕ>, ns: List<ℕ>) → ℕ {
+        match ns {
+            [] => 0,
+            [n, .._] with (ih) => one_of(Places::has(n, had), 0, made_at(known, n).price) + ih,
         }
+    }
 
-        fn noted_op(k: ℕ, o: Op, xs: List<ℕ>, known: Table<Made>, answer: Made, rest: Table<Made> → Notes) → Notes {
-            noted_set(k, in_order(o), priced(o, known, answer.value, xs), rest(known.push(answer)))
-        }
+    // Two jumps are better than one if this much isn't computed when the first one is taken.
+    fn apart_enough → ℕ { 3 }
 
-        // A label goes away if there is one jump, or if the code behind it is this small for all
-        // other jumps together. When a jump brings a constant, a test behind the label often goes
-        // away with it, and more may be copied if that is so for each jump. Without a test it is a
-        // copy that saves a jump and nothing else.
-        fn small_enough(tests, shorter: Bool) → ℕ { one_of(tests, one_of(shorter, 16, 8), 2) }
-
-        // ## A chain of tests as a tree
-
-        // `if x == 0 { … } else if x == 1 { … } …` asks once for each number. Asking `x < 5` first, and so on
-        // in each half, takes as many questions as the number of tests has binary digits. All that follows is
-        // written for each answer, and there the walk knows the answer to every other question. So the plan
-        // only has to say which questions to ask first.
-        //
-        // Four tests or more, each with a jump, become a tree. Six numbers or more in one test, such as
-        // `x == 32 || x == 10 || …`, are computed without a jump, and a question first leaves four of them.
-        fn tree_enough → ℕ { 4 }
-
-        fn numbers_enough → ℕ { 6 }
-
-        // The proof about a program goes through all of it, so there is an end.
-        fn tree_most → ℕ { 15 }
-
-        // Every fourth number.
-        fn fourths(ps: List<ℕ>) → ℕ → List<ℕ> {
-            match ps {
-                [] => λ _ => [],
-                [p, .._] with (ih) => λ n => match n {
-                    0 => [p, ..ih(3)],
-                    n + 1 => ih(n),
-                },
-            }
-        }
-
-        fn some_fourths(ps: List<ℕ>) → List<ℕ> { one_of(leb(numbers_enough, ps.len()), fourths(ps)(4), []) }
-
-        fn taken(ps: List<ℕ>) → ℕ → List<ℕ> × List<ℕ> {
-            match ps {
-                [] => λ _ => ([], []),
-                [p, ..ps] with (ih) => λ n => match n {
-                    0 => ([], [p, ..ps]),
-                    n + 1 => ([p, ..ih(n).fst], ih(n).snd),
-                },
-            }
-        }
-
-        // The one in the middle first, and then each half in the same way.
-        fn middle_first(steps: ℕ) → List<ℕ> → List<ℕ> {
-            match steps {
-                0 => λ ps => ps,
-                _ + 1 with (ih) => λ ps => {
-                    let halves := taken(ps)(ps.len() / 2);
-                    match halves.snd {
-                        [] => [],
-                        [m, ..high] => [m, ..ih(halves.fst) ++ ih(high)],
+    // The answer that either part gives alone, if the second one is worth a jump of its own, or
+    // that of a test in the first one. `after` are the places that are needed behind the test.
+    fn apart_at(known: Table<Made>, run: ℕ, after: List<ℕ>, steps: ℕ) → Halves → Option<Bool> {
+        match steps {
+            0 => λ _ => None,
+            _ + 1 with (ih) => λ h => match h {
+                one => None,
+                apart(alone) => Some(alone),
+                random => None,
+                two(a, b, alone) => {
+                    let first := used_by(known, run, enough_steps)(a);
+                    let second := used_by(known, run, enough_steps)(b);
+                    match made_at(known, a).halves {
+                        random => None,
+                        _ => one_of(leb(apart_enough, price_without(known, Places::merge(first)(after), second)), Some(alone), match ih(made_at(known, a).halves) {
+                            None => None,
+                            Some(inner) => one_of(inner.xor(alone), None, Some(alone)),
+                        }),
                     }
                 },
-            }
+            },
         }
+    }
 
-        // How often the last `else` is written, if there is a leaf for each number: from this one, or 0 at
-        // the start, up to the next. In a leaf with a single number the test has an answer.
-        fn open_leaves(ps: List<ℕ>) → (from: ℕ) → ℕ {
-            match ps {
-                [] => λ _ => 0,
-                [p, ..ps] with (ih) => λ from => match ps {
-                    [] => 1,
-                    [q, .._] => one_of(same(from, p) && same(q, p + 1), 0, 1) + ih(q),
-                },
-            }
+    // What a jump brings with place `n`, if it brings the places `all`.
+    fn coming(known: Table<Made>, run: ℕ, all: List<ℕ>, n: ℕ) → Coming {
+        let m := made_at(known, n);
+        match m.value {
+            Some(v) => Coming::constant(v),
+            None => match apart_at(known, run, all, enough_steps)(m.halves) {
+                None => Coming::anything,
+                Some(alone) => Coming::test(alone),
+            },
         }
+    }
 
-        // `x < p` for each of these, as operations behind place `k`.
-        fn questions(w: Width, x: ℕ, ps: List<ℕ>) → ℕ → List<Early> {
-            match ps {
-                [] => λ _ => [],
-                [p, .._] with (ih) =>
-                    λ k => [Early::mk(Op::word(w, BitVec::ofNat(p)), []), Early::mk(Op::compare(Compare::below, w), [x, k]), ..ih(k + 2)],
-            }
+    // The chain begins after an operation, which gives place `k`.
+    fn cases_before(k: ℕ, c: Option<Cases>) → Option<Cases> {
+        match c {
+            None => None,
+            Some(c) => one_of(leb(Succ(c.word), k), Some(c), None),
         }
+    }
 
-        fn answers(ps: List<ℕ>) → ℕ → List<ℕ> {
-            match ps {
-                [] => λ _ => [],
-                [_, .._] with (ih) => λ k => [k + 1, ..ih(k + 2)],
-            }
+    // What only `known` uses is never written.
+    fn noted_set(k: ℕ, ordered: Bool, x: Price, rest: Notes) → Notes {
+        let used := Places::has(k, rest.live);
+        let live := Places::below(k, rest.live);
+        Notes::mk(one_of(used, Places::merge(Places::all_of(x.needs))(live), live), rest.jumps, one_of(used, rest.size + x.size, rest.size), rest.tests, λ after => Plan::step(rest.plan(after)), one_of(ordered, None, cases_before(k, rest.cases)))
+    }
+
+    fn noted_op(k: ℕ, o: Op, xs: List<ℕ>, known: Table<Made>, answer: Made, rest: Table<Made> → Notes) → Notes {
+        noted_set(k, in_order(o), priced(o, known, answer.value, xs), rest(known.push(answer)))
+    }
+
+    // A label goes away if there is one jump, or if the code behind it is this small for all
+    // other jumps together. When a jump brings a constant, a test behind the label often goes
+    // away with it, and more may be copied if that is so for each jump. Without a test it is a
+    // copy that saves a jump and nothing else.
+    fn small_enough(tests, shorter: Bool) → ℕ { one_of(tests, one_of(shorter, 16, 8), 2) }
+
+    // ## A chain of tests as a tree
+
+    // `if x == 0 { … } else if x == 1 { … } …` asks once for each number. Asking `x < 5` first, and so on
+    // in each half, takes as many questions as the number of tests has binary digits. All that follows is
+    // written for each answer, and there the walk knows the answer to every other question. So the plan
+    // only has to say which questions to ask first.
+    //
+    // Four tests or more, each with a jump, become a tree. Six numbers or more in one test, such as
+    // `x == 32 || x == 10 || …`, are computed without a jump, and a question first leaves four of them.
+    fn tree_enough → ℕ { 4 }
+
+    fn numbers_enough → ℕ { 6 }
+
+    // The proof about a program goes through all of it, so there is an end.
+    fn tree_most → ℕ { 15 }
+
+    // Every fourth number.
+    fn fourths(ps: List<ℕ>) → ℕ → List<ℕ> {
+        match ps {
+            [] => λ _ => [],
+            [p, .._] with (ih) => λ n => match n {
+                0 => [p, ..ih(3)],
+                n + 1 => ih(n),
+            },
         }
+    }
 
-        fn asking(xs: List<Early>, ks: List<ℕ>, label: Option<Bool>, p: Plan) → Plan {
-            match p {
-                sides(ns, _, _, how, a, b) => Plan::sides(
-                    ns,
-                    xs,
-                    ks,
-                    match label {
-                        None => how,
-                        Some(shared) => Apart::label(shared, false),
-                    },
-                    a,
-                    b,
-                ),
-                _ => Plan::sides([], xs, ks, Apart::copies(false, false), Plan::simple, Plan::simple),
-            }
+    fn some_fourths(ps: List<ℕ>) → List<ℕ> { one_of(leb(numbers_enough, ps.len()), fourths(ps)(4), []) }
+
+    fn taken(ps: List<ℕ>) → ℕ → List<ℕ> × List<ℕ> {
+        match ps {
+            [] => λ _ => ([], []),
+            [p, ..ps] with (ih) => λ n => match n {
+                0 => ([], [p, ..ps]),
+                n + 1 => ([p, ..ih(n).fst], ih(n).snd),
+            },
         }
+    }
 
-        fn without_first(ps: List<ℕ>) → List<ℕ> {
-            match ps {
-                [] => [],
-                [_, ..ps] => ps,
-            }
-        }
-
-        // The test at place number `k`, with the questions of its tree before it if that is worth it.
-        fn as_tree(k: ℕ, n: Notes, c: Cases, or_else: Notes) → Notes {
-            let each := leb(tree_enough, c.tests);
-            let ps := one_of(each, without_first(c.points), some_fourths(c.points));
-            let more := one_of(each && c.exact, sub(open_leaves(c.points)(0), 1), ps.len());
-            let asked := middle_first(tree_most)(ps);
-            one_of(leb(1, ps.len()) && leb(ps.len(), tree_most) && leb(std::num::nat::mul(more, c.size), small_enough(true, false)), Notes::mk(Places::merge([c.word])(n.live), added(n.jumps)(times(more, c.jumps)), n.size + std::num::nat::mul(more, c.size) + ps.len(), true, λ after => asking(questions(c.width, c.word, asked)(k), answers(asked)(k), None, n.plan(after)), n.cases), or_else)
-        }
-
-        // The first of these places with a test of one word.
-        fn first_asks(known: Table<Made>, xs: List<ℕ>) → Option<Asks> {
-            match xs {
-                [] => None,
-                [x, .._] with (ih) => match made_at(known, x).asks {
-                    None => ih,
-                    Some(a) => Some(a),
-                },
-            }
-        }
-
-        // A jump that brings the answer of such a test can ask before it, too.
-        fn jump_tree(k: ℕ, known: Table<Made>, xs: List<ℕ>, n: Notes) → Notes {
-            match first_asks(known, xs) {
-                None => n,
-                Some(a) => as_tree(k, n, Cases::mk(a.word, a.width, a.points, 1, 0, n.jumps, false), n),
-            }
-        }
-
-        fn same_word(x: ℕ, c: Option<Cases>) → Option<Cases> {
-            match c {
-                None => None,
-                Some(c) => one_of(same(x, c.word), Some(c), None),
-            }
-        }
-
-        fn cases_of(a: Option<Asks>, yes, no: Notes) → Option<Cases> {
-            match a {
-                None => None,
-                Some(a) => {
-                    let own := one_of(a.once, 0, yes.size);
-                    let jumps := one_of(a.once, [], yes.jumps);
-                    Some(match same_word(a.word, no.cases) {
-                        None => Cases::mk(a.word, a.width, a.points, 1, own + no.size, added(jumps)(no.jumps), a.once),
-                        Some(c) =>
-                            Cases::mk(a.word, a.width, all_numbers(a.points)(c.points), c.tests + 1, own + c.size, added(jumps)(c.jumps), a.once && c.exact),
-                    })
-                },
-            }
-        }
-
-        fn is_word(x: ℕ, chain: Option<ℕ>) → Bool {
-            match chain {
-                None => false,
-                Some(y) => same(x, y),
-            }
-        }
-
-        fn asked_word(a: Option<Asks>) → Option<ℕ> { a.map(λ(a: Asks) => a.word) }
-
-        // One test for six numbers or more, where one side is too large to be written twice. That side gets a label,
-        // and the questions stand before the test. If the test is an `||`, only the side for `false` can have the
-        // label, as the other one would get a jump from each part.
-        fn labelled_tree(k: ℕ, test: Made, yes, no, n: Notes) → Notes {
-            match test.asks {
-                None => n,
-                Some(a) => {
-                    let shared := leb(no.size, yes.size);
-                    let other := one_of(shared, no, yes);
-                    let ps := some_fourths(a.points);
-                    let more := ps.len();
-                    let asked := middle_first(tree_most)(ps);
-                    one_of(leb(1, more) && leb(more, tree_most) && (leb(std::num::nat::mul(more, other.size), 2) && same(one_of(shared, test.ors, test.ands), 1)), n with { live = Places::merge([a.word])(n.live), size = n.size + std::num::nat::mul(more, other.size) + more, jumps = added(n.jumps)(times(more, other.jumps)), plan = λ after => asking(questions(a.width, a.word, asked)(k), answers(asked)(k), Some(shared), n.plan(after)) }, n)
-                },
-            }
-        }
-
-        // Only the first test of a chain asks for all of it.
-        fn with_tree(k: ℕ, chain: Option<ℕ>, test: Made, yes, no, n: Notes) → Notes {
-            match n.cases {
-                None => n,
-                Some(c) => one_of(is_word(c.word, chain), n, as_tree(k, n, c, labelled_tree(k, test, yes, no, n))),
-            }
-        }
-
-        // For a test `a && b`, the side for `false` is written twice if it is small: a jump, or little
-        // more. For `a || b` it is the other side.
-        fn may_repeat(parts: ℕ, side: Notes) → Bool { leb(2, parts) && (leb(side.size, 2) && ! side.tests) }
-
-        fn copied_sides(c: ℕ, test: Made, yes, no: Notes) → Notes {
-            let twice := (may_repeat(test.ors, yes), may_repeat(test.ands, no));
-            let yeses := one_of(twice.fst, test.ors, 1);
-            let noes := one_of(twice.snd, test.ands, 1);
-            Notes::mk(Places::merge([c])(Places::merge(yes.live)(no.live)), added(times(yeses, yes.jumps))(times(noes, no.jumps)), std::num::nat::mul(yeses, yes.size) + std::num::nat::mul(noes, no.size) + sub(yeses + noes, 1), true, λ after => Plan::sides(Places::shared(yes.live)(no.live), [], [], Apart::copies(twice.fst, twice.snd), yes.plan(after), no.plan(after)), cases_of(test.asks, yes, no))
-        }
-
-        // If that side is too large for it, it gets a label, where the second part costs enough.
-        fn both_sides(known: Table<Made>, run: ℕ, c: ℕ, test: Made, yes, no: Notes) → Notes {
-            let live := Places::merge(yes.live)(no.live);
-            match one_of(may_repeat(test.ors, yes) || may_repeat(test.ands, no), None, apart_at(known, run, live, enough_steps)(test.halves)) {
-                None => copied_sides(c, test, yes, no),
-                Some(shared) =>
-                    Notes::mk(Places::merge([c])(live), added(yes.jumps)(no.jumps), yes.size + no.size + 2, true, λ after => Plan::sides(Places::shared(yes.live)(no.live), [], [], Apart::label(shared, may_repeat(2, one_of(shared, no, yes))), yes.plan(after), no.plan(after)), cases_of(test.asks, yes, no)),
-            }
-        }
-
-        // If the test is known, one side is all that is left.
-        fn noted_branch(known: Table<Made>, run: ℕ, c: ℕ, yes, no: Notes) → Notes {
-            let test := made_at(known, c);
-            match test.value {
-                None => both_sides(known, run, c, test, yes, no),
-                Some(v) => {
-                    let side := one_of(same(v, 0), no, yes);
-                    Notes::mk(side.live, side.jumps, side.size, side.tests, λ after => Plan::sides([], [], [], Apart::copies(false, false), yes.plan(after), no.plan(after)), None)
-                },
-            }
-        }
-
-        // How to look at a part. `twice` says whether to look at the second part of a block once more
-        // for each jump that brings something known. Then those looks don't do it again, or the work
-        // would double with each block after another. The places from number `run` on are computed
-        // since the last test. What only one arm uses is computed in it, so whatever only the next
-        // test needs is among these.
-        struct Look {
-            twice: Bool,
-            run: ℕ,
-            // Behind a test of this word, which can be the start of a chain.
-            chain: Option<ℕ>,
-        }
-
-        // ## Labels
-
-        // The second part of a block, for a jump that brings what `from` says.
-        struct Copy {
-            from: Arrival,
-            then: Notes,
-        }
-
-        fn some_known(vs: List<Coming>) → Bool {
-            match vs {
-                [] => false,
-                [v, .._] with (ih) => match v {
-                    constant(_) => true,
-                    _ => ih,
-                },
-            }
-        }
-
-        fn copies_of(
-            twice: Bool,
-            then: Table<Made> → Notes,
-            known: Table<Made>,
-            usual: Notes,
-            xs: List<Arrival>,
-        ) → List<Copy> {
-            xs.map(λ a => Copy::mk(a, one_of(twice && some_known(a.values), then(all_made(a.values.map(made_of))(known)), usual)))
-        }
-
-        fn all_shorter(size: ℕ, xs: List<Copy>) → Bool {
-            match xs {
-                [] => true,
-                [x, .._] with (ih) => leb(Succ(x.then.size), size) && ih,
-            }
-        }
-
-        // A jump that needs no label: what it brings leaves a jump, or little more.
-        fn stays_small(c: Copy) → Bool { some_known(c.from.values) && leb(c.then.size, 2) }
-
-        // The jumps that stay small, and the others.
-        fn sorted(xs: List<Copy>) → List<Copy> × List<Copy> {
-            match xs {
-                [] => ([], []),
-                [x, .._] with (ih) => one_of(stays_small(x), ([x, ..ih.fst], ih.snd), (ih.fst, [x, ..ih.snd])),
-            }
-        }
-
-        fn sizes(xs: List<Copy>) → ℕ {
-            match xs {
-                [] => 0,
-                [x, .._] with (ih) => x.then.size + ih,
-            }
-        }
-
-        fn jumps_after(xs: List<Copy>) → List<List<Arrival>> {
-            match xs {
-                [] => [],
-                [x, .._] with (ih) => added(x.then.jumps)(ih),
-            }
-        }
-
-        fn after_first(xs: List<Copy>) → List<Copy> {
-            match xs {
-                [] => [],
-                [_, ..xs] => xs,
-            }
-        }
-
-        fn several(xs: List<Arrival>) → Bool {
-            match xs {
-                [] => false,
-                [_, ..xs] => match xs {
-                    [] => false,
-                    [_, .._] => true,
-                },
-            }
-        }
-
-        // What comes from both jumps. If one brings a constant, a test comes from the other one alone.
-        fn from_both(x, y: Coming) → Coming {
-            match x {
-                anything => Coming::anything,
-                constant(_) => match y {
-                    test(alone) => Coming::test(alone),
-                    _ => Coming::anything,
-                },
-                test(alone) => match y {
-                    constant(_) => Coming::test(alone),
-                    _ => Coming::anything,
-                },
-            }
-        }
-
-        fn both_arrive(xs: List<Coming>) → List<Coming> → List<Coming> {
-            match xs {
-                [] => λ _ => [],
-                [x, .._] with (ih) => λ ys => match ys {
+    // The one in the middle first, and then each half in the same way.
+    fn middle_first(steps: ℕ) → List<ℕ> → List<ℕ> {
+        match steps {
+            0 => λ ps => ps,
+            _ + 1 with (ih) => λ ps => {
+                let halves := taken(ps)(ps.len() / 2);
+                match halves.snd {
                     [] => [],
-                    [y, ..ys] => [from_both(x, y), ..ih(ys)],
-                },
-            }
+                    [m, ..high] => [m, ..ih(halves.fst) ++ ih(high)],
+                }
+            },
         }
+    }
 
-        // What is known behind a label.
-        fn arriving(xs: List<Arrival>) → List<Coming> {
-            match xs {
+    // How often the last `else` is written, if there is a leaf for each number: from this one, or 0 at
+    // the start, up to the next. In a leaf with a single number the test has an answer.
+    fn open_leaves(ps: List<ℕ>) → (from: ℕ) → ℕ {
+        match ps {
+            [] => λ _ => 0,
+            [p, ..ps] with (ih) => λ from => match ps {
+                [] => 1,
+                [q, .._] => one_of(same(from, p) && same(q, p + 1), 0, 1) + ih(q),
+            },
+        }
+    }
+
+    // `x < p` for each of these, as operations behind place `k`.
+    fn questions(w: Width, x: ℕ, ps: List<ℕ>) → ℕ → List<Early> {
+        match ps {
+            [] => λ _ => [],
+            [p, .._] with (ih) =>
+                λ k => [Early::mk(Op::word(w, BitVec::ofNat(p)), []), Early::mk(Op::compare(Compare::below, w), [x, k]), ..ih(k + 2)],
+        }
+    }
+
+    fn answers(ps: List<ℕ>) → ℕ → List<ℕ> {
+        match ps {
+            [] => λ _ => [],
+            [_, .._] with (ih) => λ k => [k + 1, ..ih(k + 2)],
+        }
+    }
+
+    fn asking(xs: List<Early>, ks: List<ℕ>, label: Option<Bool>, p: Plan) → Plan {
+        match p {
+            sides(ns, _, _, how, a, b) => Plan::sides(
+                ns,
+                xs,
+                ks,
+                match label {
+                    None => how,
+                    Some(shared) => Apart::label(shared, false),
+                },
+                a,
+                b,
+            ),
+            _ => Plan::sides([], xs, ks, Apart::copies(false, false), Plan::simple, Plan::simple),
+        }
+    }
+
+    fn without_first(ps: List<ℕ>) → List<ℕ> {
+        match ps {
+            [] => [],
+            [_, ..ps] => ps,
+        }
+    }
+
+    // The test at place number `k`, with the questions of its tree before it if that is worth it.
+    fn as_tree(k: ℕ, n: Notes, c: Cases, or_else: Notes) → Notes {
+        let each := leb(tree_enough, c.tests);
+        let ps := one_of(each, without_first(c.points), some_fourths(c.points));
+        let more := one_of(each && c.exact, sub(open_leaves(c.points)(0), 1), ps.len());
+        let asked := middle_first(tree_most)(ps);
+        one_of(leb(1, ps.len()) && leb(ps.len(), tree_most) && leb(std::num::nat::mul(more, c.size), small_enough(true, false)), Notes::mk(Places::merge([c.word])(n.live), added(n.jumps)(times(more, c.jumps)), n.size + std::num::nat::mul(more, c.size) + ps.len(), true, λ after => asking(questions(c.width, c.word, asked)(k), answers(asked)(k), None, n.plan(after)), n.cases), or_else)
+    }
+
+    // The first of these places with a test of one word.
+    fn first_asks(known: Table<Made>, xs: List<ℕ>) → Option<Asks> {
+        match xs {
+            [] => None,
+            [x, .._] with (ih) => match made_at(known, x).asks {
+                None => ih,
+                Some(a) => Some(a),
+            },
+        }
+    }
+
+    // A jump that brings the answer of such a test can ask before it, too.
+    fn jump_tree(k: ℕ, known: Table<Made>, xs: List<ℕ>, n: Notes) → Notes {
+        match first_asks(known, xs) {
+            None => n,
+            Some(a) => as_tree(k, n, Cases::mk(a.word, a.width, a.points, 1, 0, n.jumps, false), n),
+        }
+    }
+
+    fn same_word(x: ℕ, c: Option<Cases>) → Option<Cases> {
+        match c {
+            None => None,
+            Some(c) => one_of(same(x, c.word), Some(c), None),
+        }
+    }
+
+    fn cases_of(a: Option<Asks>, yes, no: Notes) → Option<Cases> {
+        match a {
+            None => None,
+            Some(a) => {
+                let own := one_of(a.once, 0, yes.size);
+                let jumps := one_of(a.once, [], yes.jumps);
+                Some(match same_word(a.word, no.cases) {
+                    None => Cases::mk(a.word, a.width, a.points, 1, own + no.size, added(jumps)(no.jumps), a.once),
+                    Some(c) =>
+                        Cases::mk(a.word, a.width, all_numbers(a.points)(c.points), c.tests + 1, own + c.size, added(jumps)(c.jumps), a.once && c.exact),
+                })
+            },
+        }
+    }
+
+    fn is_word(x: ℕ, chain: Option<ℕ>) → Bool {
+        match chain {
+            None => false,
+            Some(y) => same(x, y),
+        }
+    }
+
+    fn asked_word(a: Option<Asks>) → Option<ℕ> { a.map(λ (a: Asks) => a.word) }
+
+    // One test for six numbers or more, where one side is too large to be written twice. That side gets a label,
+    // and the questions stand before the test. If the test is an `||`, only the side for `false` can have the
+    // label, as the other one would get a jump from each part.
+    fn labelled_tree(k: ℕ, test: Made, yes, no, n: Notes) → Notes {
+        match test.asks {
+            None => n,
+            Some(a) => {
+                let shared := leb(no.size, yes.size);
+                let other := one_of(shared, no, yes);
+                let ps := some_fourths(a.points);
+                let more := ps.len();
+                let asked := middle_first(tree_most)(ps);
+                one_of(leb(1, more) && leb(more, tree_most) && (leb(std::num::nat::mul(more, other.size), 2) && same(one_of(shared, test.ors, test.ands), 1)), n with { live = Places::merge([a.word])(n.live), size = n.size + std::num::nat::mul(more, other.size) + more, jumps = added(n.jumps)(times(more, other.jumps)), plan = λ after => asking(questions(a.width, a.word, asked)(k), answers(asked)(k), Some(shared), n.plan(after)) }, n)
+            },
+        }
+    }
+
+    // Only the first test of a chain asks for all of it.
+    fn with_tree(k: ℕ, chain: Option<ℕ>, test: Made, yes, no, n: Notes) → Notes {
+        match n.cases {
+            None => n,
+            Some(c) => one_of(is_word(c.word, chain), n, as_tree(k, n, c, labelled_tree(k, test, yes, no, n))),
+        }
+    }
+
+    // For a test `a && b`, the side for `false` is written twice if it is small: a jump, or little
+    // more. For `a || b` it is the other side.
+    fn may_repeat(parts: ℕ, side: Notes) → Bool { leb(2, parts) && (leb(side.size, 2) && ! side.tests) }
+
+    fn copied_sides(c: ℕ, test: Made, yes, no: Notes) → Notes {
+        let twice := (may_repeat(test.ors, yes), may_repeat(test.ands, no));
+        let yeses := one_of(twice.fst, test.ors, 1);
+        let noes := one_of(twice.snd, test.ands, 1);
+        Notes::mk(Places::merge([c])(Places::merge(yes.live)(no.live)), added(times(yeses, yes.jumps))(times(noes, no.jumps)), std::num::nat::mul(yeses, yes.size) + std::num::nat::mul(noes, no.size) + sub(yeses + noes, 1), true, λ after => Plan::sides(Places::shared(yes.live)(no.live), [], [], Apart::copies(twice.fst, twice.snd), yes.plan(after), no.plan(after)), cases_of(test.asks, yes, no))
+    }
+
+    // If that side is too large for it, it gets a label, where the second part costs enough.
+    fn both_sides(known: Table<Made>, run: ℕ, c: ℕ, test: Made, yes, no: Notes) → Notes {
+        let live := Places::merge(yes.live)(no.live);
+        match one_of(may_repeat(test.ors, yes) || may_repeat(test.ands, no), None, apart_at(known, run, live, enough_steps)(test.halves)) {
+            None => copied_sides(c, test, yes, no),
+            Some(shared) =>
+                Notes::mk(Places::merge([c])(live), added(yes.jumps)(no.jumps), yes.size + no.size + 2, true, λ after => Plan::sides(Places::shared(yes.live)(no.live), [], [], Apart::label(shared, may_repeat(2, one_of(shared, no, yes))), yes.plan(after), no.plan(after)), cases_of(test.asks, yes, no)),
+        }
+    }
+
+    // If the test is known, one side is all that is left.
+    fn noted_branch(known: Table<Made>, run: ℕ, c: ℕ, yes, no: Notes) → Notes {
+        let test := made_at(known, c);
+        match test.value {
+            None => both_sides(known, run, c, test, yes, no),
+            Some(v) => {
+                let side := one_of(same(v, 0), no, yes);
+                Notes::mk(side.live, side.jumps, side.size, side.tests, λ after => Plan::sides([], [], [], Apart::copies(false, false), yes.plan(after), no.plan(after)), None)
+            },
+        }
+    }
+
+    // How to look at a part. `twice` says whether to look at the second part of a block once more
+    // for each jump that brings something known. Then those looks don't do it again, or the work
+    // would double with each block after another. The places from number `run` on are computed
+    // since the last test. What only one arm uses is computed in it, so whatever only the next
+    // test needs is among these.
+    struct Look {
+        twice: Bool,
+        run: ℕ,
+        // Behind a test of this word, which can be the start of a chain.
+        chain: Option<ℕ>,
+    }
+
+    // ## Labels
+
+    // The second part of a block, for a jump that brings what `from` says.
+    struct Copy {
+        from: Arrival,
+        then: Notes,
+    }
+
+    fn some_known(vs: List<Coming>) → Bool {
+        match vs {
+            [] => false,
+            [v, .._] with (ih) => match v {
+                constant(_) => true,
+                _ => ih,
+            },
+        }
+    }
+
+    fn copies_of(
+        twice: Bool,
+        then: Table<Made> → Notes,
+        known: Table<Made>,
+        usual: Notes,
+        xs: List<Arrival>,
+    ) → List<Copy> {
+        xs.map(λ a => Copy::mk(a, one_of(twice && some_known(a.values), then(all_made(a.values.map(made_of))(known)), usual)))
+    }
+
+    fn all_shorter(size: ℕ, xs: List<Copy>) → Bool {
+        match xs {
+            [] => true,
+            [x, .._] with (ih) => leb(Succ(x.then.size), size) && ih,
+        }
+    }
+
+    // A jump that needs no label: what it brings leaves a jump, or little more.
+    fn stays_small(c: Copy) → Bool { some_known(c.from.values) && leb(c.then.size, 2) }
+
+    // The jumps that stay small, and the others.
+    fn sorted(xs: List<Copy>) → List<Copy> × List<Copy> {
+        match xs {
+            [] => ([], []),
+            [x, .._] with (ih) => one_of(stays_small(x), ([x, ..ih.fst], ih.snd), (ih.fst, [x, ..ih.snd])),
+        }
+    }
+
+    fn sizes(xs: List<Copy>) → ℕ {
+        match xs {
+            [] => 0,
+            [x, .._] with (ih) => x.then.size + ih,
+        }
+    }
+
+    fn jumps_after(xs: List<Copy>) → List<List<Arrival>> {
+        match xs {
+            [] => [],
+            [x, .._] with (ih) => added(x.then.jumps)(ih),
+        }
+    }
+
+    fn after_first(xs: List<Copy>) → List<Copy> {
+        match xs {
+            [] => [],
+            [_, ..xs] => xs,
+        }
+    }
+
+    fn several(xs: List<Arrival>) → Bool {
+        match xs {
+            [] => false,
+            [_, ..xs] => match xs {
+                [] => false,
+                [_, .._] => true,
+            },
+        }
+    }
+
+    // What comes from both jumps. If one brings a constant, a test comes from the other one alone.
+    fn from_both(x, y: Coming) → Coming {
+        match x {
+            anything => Coming::anything,
+            constant(_) => match y {
+                test(alone) => Coming::test(alone),
+                _ => Coming::anything,
+            },
+            test(alone) => match y {
+                constant(_) => Coming::test(alone),
+                _ => Coming::anything,
+            },
+        }
+    }
+
+    fn both_arrive(xs: List<Coming>) → List<Coming> → List<Coming> {
+        match xs {
+            [] => λ _ => [],
+            [x, .._] with (ih) => λ ys => match ys {
                 [] => [],
-                [x, ..xs] with (ih) => match xs {
-                    [] => x.values,
-                    [_, .._] => both_arrive(x.values)(ih),
-                },
-            }
+                [y, ..ys] => [from_both(x, y), ..ih(ys)],
+            },
         }
+    }
 
-        // The parameters of a label, if these come.
-        fn made_arriving(vs: List<Ty>) → List<Coming> → List<Made> {
-            match vs {
-                [] => λ _ => [],
-                [_, .._] with (ih) => λ xs => match xs {
-                    [] => [unknown_made, ..ih([])],
-                    [x, ..xs] => [made_of(x), ..ih(xs)],
-                },
-            }
+    // What is known behind a label.
+    fn arriving(xs: List<Arrival>) → List<Coming> {
+        match xs {
+            [] => [],
+            [x, ..xs] with (ih) => match xs {
+                [] => x.values,
+                [_, .._] => both_arrive(x.values)(ih),
+            },
         }
+    }
 
-        // The second part of a block belongs to every way that leads there.
-        fn cases_in_block(c: Option<Cases>, then: Notes, inline_: Bool) → Option<Cases> {
-            c.map(λ(c: Cases) => {
-                let n := one_of(inline_, to_first(c.jumps).len(), 1);
-                c with { size = c.size + std::num::nat::mul(n, then.size), jumps = added(to_others(c.jumps))(times(n, then.jumps)), exact = c.exact && (inline_ || same(then.size, 0)) }
-            })
+    // The parameters of a label, if these come.
+    fn made_arriving(vs: List<Ty>) → List<Coming> → List<Made> {
+        match vs {
+            [] => λ _ => [],
+            [_, .._] with (ih) => λ xs => match xs {
+                [] => [unknown_made, ..ih([])],
+                [x, ..xs] => [made_of(x), ..ih(xs)],
+            },
         }
+    }
 
-        fn noted_block(
-            k: ℕ,
-            twice: Bool,
-            known: Table<Made>,
-            first: Notes,
-            then: Look → Table<Made> → Notes,
-            vs: List<Ty>,
-        ) → Notes {
-            let usual :=
-                then(Look::mk(twice, k, None), all_made(made_arriving(vs)(arriving(to_first(first.jumps))))(known));
-            let copies :=
-                copies_of(twice && several(to_first(first.jumps)), then(Look::mk(false, k, None)), known, usual, to_first(first.jumps));
-            let parts := sorted(copies);
-            let live := Places::below(k, usual.live);
-            let all := Places::merge(first.live)(live);
-            let jumps := to_others(first.jumps);
-            match leb(sizes(after_first(parts.snd)), small_enough(usual.tests, all_shorter(usual.size, parts.snd))) {
-                true =>
-                    Notes::mk(all, added(jumps)(jumps_after(copies)), first.size + sizes(copies), first.tests || usual.tests, λ after => Plan::inline(first.plan(Places::merge(after)(live)), usual.plan(after)), cases_in_block(first.cases, usual, true)),
-                false =>
-                    Notes::mk(all, added(jumps)(added(jumps_after(parts.fst))(usual.jumps)), first.size + sizes(parts.fst) + usual.size, first.tests || usual.tests, λ after => Plan::label(Places::shared(first.live)(live), parts.fst.map(λ c => c.from), first.plan(Places::merge(after)(live)), usual.plan(after)), cases_in_block(first.cases, usual, false)),
-            }
+    // The second part of a block belongs to every way that leads there.
+    fn cases_in_block(c: Option<Cases>, then: Notes, inline_: Bool) → Option<Cases> {
+        c.map(λ (c: Cases) => {
+            let n := one_of(inline_, to_first(c.jumps).len(), 1);
+            c with { size = c.size + std::num::nat::mul(n, then.size), jumps = added(to_others(c.jumps))(times(n, then.jumps)), exact = c.exact && (inline_ || same(then.size, 0)) }
+        })
+    }
+
+    fn noted_block(
+        k: ℕ,
+        twice: Bool,
+        known: Table<Made>,
+        first: Notes,
+        then: Look → Table<Made> → Notes,
+        vs: List<Ty>,
+    ) → Notes {
+        let usual :=
+            then(Look::mk(twice, k, None), all_made(made_arriving(vs)(arriving(to_first(first.jumps))))(known));
+        let copies :=
+            copies_of(twice && several(to_first(first.jumps)), then(Look::mk(false, k, None)), known, usual, to_first(first.jumps));
+        let parts := sorted(copies);
+        let live := Places::below(k, usual.live);
+        let all := Places::merge(first.live)(live);
+        let jumps := to_others(first.jumps);
+        match leb(sizes(after_first(parts.snd)), small_enough(usual.tests, all_shorter(usual.size, parts.snd))) {
+            true =>
+                Notes::mk(all, added(jumps)(jumps_after(copies)), first.size + sizes(copies), first.tests || usual.tests, λ after => Plan::inline(first.plan(Places::merge(after)(live)), usual.plan(after)), cases_in_block(first.cases, usual, true)),
+            false =>
+                Notes::mk(all, added(jumps)(added(jumps_after(parts.fst))(usual.jumps)), first.size + sizes(parts.fst) + usual.size, first.tests || usual.tests, λ after => Plan::label(Places::shared(first.live)(live), parts.fst.map(λ c => c.from), first.plan(Places::merge(after)(live)), usual.plan(after)), cases_in_block(first.cases, usual, false)),
         }
+    }
 
-        // ## A known number of rounds
+    // ## A known number of rounds
 
-        fn steps_between(xs: List<Option<ℕ>>) → Option<ℕ> {
-            match xs {
-                [Some(a), Some(b)] => Some(sub(b, a)),
-                _ => None,
-            }
+    fn steps_between(xs: List<Option<ℕ>>) → Option<ℕ> {
+        match xs {
+            [Some(a), Some(b)] => Some(sub(b, a)),
+            _ => None,
         }
+    }
 
-        fn below_test(o: Op) → Bool {
-            match o {
-                compare(k, _) => match k {
-                    below => true,
-                    _ => false,
-                },
+    fn below_test(o: Op) → Bool {
+        match o {
+            compare(k, _) => match k {
+                below => true,
                 _ => false,
-            }
+            },
+            _ => false,
         }
+    }
 
-        // How far it is to the end, in the first test `i < n` of a round for which both are known.
-        fn rounds_left(outs: Ways, us: Scope, c: Code(outs, us)) → Table<Made> → Option<ℕ> {
-            match c {
-                set(_, us, o, xs, _) with (rest) => λ known => match one_of(below_test(o), steps_between(numbers(us, takes(o))(xs).map(λ x => made_at(known, x).value)), None) {
-                    None => rest(push_made(known, o, numbers(us, takes(o))(xs))),
-                    Some(n) => Some(n),
-                },
-                block(_, _, _, _, _) with (first, _) => first,
-                _ => λ _ => None,
-            }
+    // How far it is to the end, in the first test `i < n` of a round for which both are known.
+    fn rounds_left(outs: Ways, us: Scope, c: Code(outs, us)) → Table<Made> → Option<ℕ> {
+        match c {
+            set(_, us, o, xs, _) with (rest) => λ known => match one_of(below_test(o), steps_between(numbers(us, takes(o))(xs).map(λ x => made_at(known, x).value)), None) {
+                None => rest(push_made(known, o, numbers(us, takes(o))(xs))),
+                Some(n) => Some(n),
+            },
+            block(_, _, _, _, _) with (first, _) => first,
+            _ => λ _ => None,
         }
+    }
 
-        // A loop that counts so few rounds is written as its rounds, and one test more, which ends
-        // it. For that, a round has to lead to the next in one place.
-        fn rounds_written(jumps, size: ℕ, n: Option<ℕ>) → Option<ℕ> {
-            match n {
-                None => None,
-                Some(n) =>
-                    one_of(same(jumps, 1) && (leb(1, n) && leb(std::num::nat::mul(n, size), copies_enough)), Some(n), None),
-            }
+    // A loop that counts so few rounds is written as its rounds, and one test more, which ends
+    // it. For that, a round has to lead to the next in one place.
+    fn rounds_written(jumps, size: ℕ, n: Option<ℕ>) → Option<ℕ> {
+        match n {
+            None => None,
+            Some(n) =>
+                one_of(same(jumps, 1) && (leb(1, n) && leb(std::num::nat::mul(n, size), copies_enough)), Some(n), None),
         }
+    }
 
-        // How many of these are kept in a register during the loop.
-        fn words_kept(xs: List<Early>) → ℕ {
-            match xs {
-                [] => 0,
-                [x, .._] with (ih) => match x.op {
-                    word(w, v) => one_of(in_instruction(w, v), ih, ih + 1),
-                    arith(_, _) => ih + 1,
-                    unary(_, _) => ih + 1,
-                    shift(_, _) => ih + 1,
-                    divide(_, _) => ih + 1,
-                    high_product => ih + 1,
-                    data(_, _) => ih + 1,
-                    _ => ih,
-                },
-            }
+    // How many of these are kept in a register during the loop.
+    fn words_kept(xs: List<Early>) → ℕ {
+        match xs {
+            [] => 0,
+            [x, .._] with (ih) => match x.op {
+                word(w, v) => one_of(in_instruction(w, v), ih, ih + 1),
+                arith(_, _) => ih + 1,
+                unary(_, _) => ih + 1,
+                shift(_, _) => ih + 1,
+                divide(_, _) => ih + 1,
+                high_product => ih + 1,
+                data(_, _) => ih + 1,
+                _ => ih,
+            },
         }
+    }
 
-        // And of these places. Constants are written where they are used.
-        fn places_kept(known: Table<Made>, xs: List<ℕ>) → ℕ {
-            match xs {
-                [] => 0,
-                [x, .._] with (ih) => match made_at(known, x).value {
-                    None => ih + 1,
-                    Some(_) => ih,
-                },
-            }
+    // And of these places. Constants are written where they are used.
+    fn places_kept(known: Table<Made>, xs: List<ℕ>) → ℕ {
+        match xs {
+            [] => 0,
+            [x, .._] with (ih) => match made_at(known, x).value {
+                None => ih + 1,
+                Some(_) => ih,
+            },
         }
+    }
 
-        fn before_loop(known: Table<Made>, n: ℕ) → Shape {
-            match made_at(known, n).value {
-                None => Shape::before(n),
-                Some(v) => Shape::constant(v),
-            }
+    fn before_loop(known: Table<Made>, n: ℕ) → Shape {
+        match made_at(known, n).value {
+            None => Shape::before(n),
+            Some(v) => Shape::constant(v),
         }
+    }
 
-        // A loop of which no round leads to another is one round.
-        fn noted_loop(
-            k: ℕ,
-            us: List<Ty>,
-            starts: List<ℕ>,
-            s: Same,
-            n: Option<ℕ>,
-            more: List<ℕ> → List<Early> → More(us),
-            guesses: List<Guess(us)>,
-            body: Notes,
-        ) → Notes {
-            let outer := Places::below(k, body.live);
-            let live := Places::merge(Places::all_of(starts))(outer);
-            let jumps := to_others(body.jumps);
-            let again := to_first(body.jumps).len();
-            match rounds_written(again, body.size, n) {
-                Some(n) =>
-                    Notes::mk(live, times(n + 1, jumps), std::num::nat::mul(n, body.size), body.tests, λ after => Plan::loop(us, outer, s.found, [], no_more(us), [], n + 1, 0, body.plan(after)), None),
-                None => {
-                    let splits := chosen(s.tests)(body.size);
-                    let copies := pow(2, splits.len());
-                    Notes::mk(
-                        live,
-                        times(copies, jumps),
-                        std::num::nat::mul(copies, body.size),
-                        false,
-                        λ after => {
-                            let around := Places::merge(after)(outer);
-                            Plan::loop(us, outer, s.found, splits, more(around, s.found), guesses, one_of(same(again, 0), 1, 0), 0, body.plan(around))
-                        },
-                        None,
-                    )
-                },
-            }
+    // A loop of which no round leads to another is one round.
+    fn noted_loop(
+        k: ℕ,
+        us: List<Ty>,
+        starts: List<ℕ>,
+        s: Same,
+        n: Option<ℕ>,
+        more: List<ℕ> → List<Early> → More(us),
+        guesses: List<Guess(us)>,
+        body: Notes,
+    ) → Notes {
+        let outer := Places::below(k, body.live);
+        let live := Places::merge(Places::all_of(starts))(outer);
+        let jumps := to_others(body.jumps);
+        let again := to_first(body.jumps).len();
+        match rounds_written(again, body.size, n) {
+            Some(n) =>
+                Notes::mk(live, times(n + 1, jumps), std::num::nat::mul(n, body.size), body.tests, λ after => Plan::loop(us, outer, s.found, [], no_more(us), [], n + 1, 0, body.plan(after)), None),
+            None => {
+                let splits := chosen(s.tests)(body.size);
+                let copies := pow(2, splits.len());
+                Notes::mk(
+                    live,
+                    times(copies, jumps),
+                    std::num::nat::mul(copies, body.size),
+                    false,
+                    λ after => {
+                        let around := Places::merge(after)(outer);
+                        Plan::loop(us, outer, s.found, splits, more(around, s.found), guesses, one_of(same(again, 0), 1, 0), 0, body.plan(around))
+                    },
+                    None,
+                )
+            },
         }
+    }
 
-        // `known` says what the places hold.
-        fn noted(outs: Ways, us: Scope, c: Code(outs, us)) → Look → Table<Made> → Notes {
-            match c {
-                jump(outs, us, vs, l, xs) => λ look known => {
-                    let xs := numbers(us, vs)(xs);
-                    jump_tree(us.size, known, xs, Notes::mk(Places::all_of(xs), one_jump(outs, vs, l, Arrival::mk(xs.map(coming(known, look.run, Places::all_of(xs))))), 0, false, λ _ => Plan::simple, None))
-                },
-                set(_, us, o, xs, _) with (rest) => λ look known => {
-                    let xs := numbers(us, takes(o))(xs);
-                    noted_op(us.size, o, xs, known, made_here(o, known, xs), rest(look with { chain = one_of(in_order(o), None, look.chain) }))
-                },
-                branch(_, us, c, _, _) with (yes, no) => λ look known => {
-                    let next := Look::mk(look.twice, us.size, None);
-                    let more := next with { chain = asked_word(made_at(known, c.n).asks) };
-                    let a := yes(next, known.put(c.n, made_as(Some(1))));
-                    let b := no(more, known.put(c.n, made_as(Some(0))));
-                    with_tree(us.size, look.chain, made_at(known, c.n), a, b, noted_branch(known, look.run, c.n, a, b))
-                },
-                block(_, us, vs, _, _) with (first, then) =>
-                    λ look known => noted_block(us.size, look.twice, known, first(look, known), then, vs),
-                repeat(outs, us, vs, start, c) with (body) => λ look known => {
-                    let starts := numbers(us, vs)(start);
-                    noted_loop(us.size, vs, starts, same_each_round(_, us, vs, c), rounds_left(_, _, c)(all_made(starts.map(made_at(known)))(known)), λ around found => steps_of(before_loop(known), places_kept(known, around) + words_kept(found), outs, us, vs, c), guesses_for(_, us, vs, c), body(Look::mk(look.twice, us.size, None), all_made(unknown_as(vs))(known)))
-                },
-                call(outs, us, f, xs, ls) =>
-                    λ _ _ => Notes::mk(Places::all_of(numbers(us, f.params)(xs)), call_jumps(outs, f.ways)(ls), 1, false, λ _ => Plan::simple, None),
-            }
+    // `known` says what the places hold.
+    fn noted(outs: Ways, us: Scope, c: Code(outs, us)) → Look → Table<Made> → Notes {
+        match c {
+            jump(outs, us, vs, l, xs) => λ look known => {
+                let xs := numbers(us, vs)(xs);
+                jump_tree(us.size, known, xs, Notes::mk(Places::all_of(xs), one_jump(outs, vs, l, Arrival::mk(xs.map(coming(known, look.run, Places::all_of(xs))))), 0, false, λ _ => Plan::simple, None))
+            },
+            set(_, us, o, xs, _) with (rest) => λ look known => {
+                let xs := numbers(us, takes(o))(xs);
+                noted_op(us.size, o, xs, known, made_here(o, known, xs), rest(look with { chain = one_of(in_order(o), None, look.chain) }))
+            },
+            branch(_, us, c, _, _) with (yes, no) => λ look known => {
+                let next := Look::mk(look.twice, us.size, None);
+                let more := next with { chain = asked_word(made_at(known, c.n).asks) };
+                let a := yes(next, known.put(c.n, made_as(Some(1))));
+                let b := no(more, known.put(c.n, made_as(Some(0))));
+                with_tree(us.size, look.chain, made_at(known, c.n), a, b, noted_branch(known, look.run, c.n, a, b))
+            },
+            block(_, us, vs, _, _) with (first, then) =>
+                λ look known => noted_block(us.size, look.twice, known, first(look, known), then, vs),
+            repeat(outs, us, vs, start, c) with (body) => λ look known => {
+                let starts := numbers(us, vs)(start);
+                noted_loop(us.size, vs, starts, same_each_round(_, us, vs, c), rounds_left(_, _, c)(all_made(starts.map(made_at(known)))(known)), λ around found => steps_of(before_loop(known), places_kept(known, around) + words_kept(found), outs, us, vs, c), guesses_for(_, us, vs, c), body(Look::mk(look.twice, us.size, None), all_made(unknown_as(vs))(known)))
+            },
+            call(outs, us, f, xs, ls) =>
+                λ _ _ => Notes::mk(Places::all_of(numbers(us, f.params)(xs)), call_jumps(outs, f.ways)(ls), 1, false, λ _ => Plan::simple, None),
         }
+    }
 
-        // The plan for a program with these parameters.
-        fn planned(outs: Ways, vs: List<Ty>, c: Code(outs, Table::of_list(vs))) → Plan {
-            noted(outs, _, c)(Look::mk(true, 0, None), all_made(unknown_as(vs))(Table::empty)).plan([])
-        }
+    // The plan for a program with these parameters.
+    fn planned(outs: Ways, vs: List<Ty>, c: Code(outs, Table::of_list(vs))) → Plan {
+        noted(outs, _, c)(Look::mk(true, 0, None), all_made(unknown_as(vs))(Table::empty)).plan([])
     }
 }

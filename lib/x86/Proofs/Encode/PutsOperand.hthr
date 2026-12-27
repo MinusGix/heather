@@ -96,7 +96,7 @@ namespace PutsOperand {
             _ => Refl(),
         };
         let zero: c.h().x4 = 0 :=
-            Path::then(Path::along(λ(y: RmField) => 16 * Prefixes::bit4(y.indexNumber()), e), small);
+            Path::then(Path::along(λ (y: RmField) => 16 * Prefixes::bit4(y.indexNumber()), e), small);
         by ground(has_mem(m), no_x4(c.h(), zero))
     }
 
@@ -210,8 +210,8 @@ namespace PutsOperand {
                 let number: Field::register(Reg::low(Size::b8, r)).number() = r.number() :=
                     by ground(Field::register, RegField::number);
                 let none := reads_register_low(c.h().rex, r.number(), by ground(k, Field::register, RegField::fits));
-                reads_register_byte(_, x, Path::carry(λ(n: ℕ) => Option::map(Reg::high, if c.h().rex { None } else { List::lookup(n, [(4, HighByte::ah), (5, HighByte::ch), (6, HighByte::dh), (7, HighByte::bh)]) }).getD(Reg::low(Size::b8, Gpr::ofNumber(n))) = Reg::low(Size::b8, r), Path::back(number),
-                    Path::then(Path::along(λ(o: Option<HighByte>) => Option::map(Reg::high, o).getD(Reg::low(Size::b8, Gpr::ofNumber(r.number()))), none), Path::along(Reg::low(Size::b8), Address::ofNumber_number(r)))))
+                reads_register_byte(_, x, Path::carry(λ (n: ℕ) => Option::map(Reg::high, if c.h().rex { None } else { List::lookup(n, [(4, HighByte::ah), (5, HighByte::ch), (6, HighByte::dh), (7, HighByte::bh)]) }).getD(Reg::low(Size::b8, Gpr::ofNumber(n))) = Reg::low(Size::b8, r), Path::back(number),
+                    Path::then(Path::along(λ (o: Option<HighByte>) => Option::map(Reg::high, o).getD(Reg::low(Size::b8, Gpr::ofNumber(r.number()))), none), Path::along(Reg::low(Size::b8), Address::ofNumber_number(r)))))
             },
             (_, low(sz', r)) => Reads::map(_, reads_gpr(r, k, x)),
         }
@@ -416,9 +416,9 @@ namespace Puts {
         let lt: Lt(BitVec::toNat(v), 32) := Native::toNat_lt(v);
         PutsOperand::in_rm(_, λ f c p e => {
             let fits: RegField::fits(c.d, c.h(), RegField::vec(BitVec::toNat(v))) :=
-                Path::carry(λ(y: RmField) => RegField::fits(c.d, c.h(), y.register()), e, Ctx::facts(c).rm);
+                Path::carry(λ (y: RmField) => RegField::fits(c.d, c.h(), y.register()), e, Ctx::facts(c).rm);
             let number: ((BitVec::toNat(v) % 16) % 16) + (if beq(c.h().encoding, Encoding::evex) { 2 * c.h().x } else { 0 }) = BitVec::toNat(v) :=
-                vecRm_number(_, _, _, lt, fits, Path::along(λ(y: RmField) => 8 * Prefixes::bit3(y.indexNumber()), e));
+                vecRm_number(_, _, _, lt, fits, Path::along(λ (y: RmField) => 8 * Prefixes::bit3(y.indexNumber()), e));
             Reads::to(Reads::map(_, PutsOperand::reads_only(_, e, lt, Reads::bind(_, Reads::head, Reads::map(_, PutsOperand::reads_rm(_, e, lt))))), Path::then(Path::along(Bits::ofNat(5), number), PutsOperand::ofNat_toNat(v)))
         })
     }
@@ -468,8 +468,8 @@ namespace Puts {
             Path::then(Native::toNat_ofNat(3, 2 * v.toNat()), e);
         let half: Bits::ofNat(3, 2 * v.toNat()).slice(1, 2) = v :=
             Native::word_ext(_, _, by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Bits::zext, Bits::slice, Bits::field, Bits::bit, Bits::toNat, Bits::ofNat));
-        Path::carry(λ(n: ℕ) => Puts<_>(Slots::regSlots, SimdField::maskPair, v, Field::inReg(RegField::plain(n))), number,
-            Puts::to(Puts::map(λ(k: KReg) => k.number.slice(1, 2), Puts::map(λ(n: Bits(3)) => KReg(number = n), maskOrTileReg(v = Bits::ofNat(3, 2 * v.toNat())))), half))
+        Path::carry(λ (n: ℕ) => Puts<_>(Slots::regSlots, SimdField::maskPair, v, Field::inReg(RegField::plain(n))), number,
+            Puts::to(Puts::map(λ (k: KReg) => k.number.slice(1, 2), Puts::map(λ (n: Bits(3)) => KReg(number = n), maskOrTileReg(v = Bits::ofNat(3, 2 * v.toNat())))), half))
     }
 
     theorem tileRm({ v: TReg }):
@@ -502,14 +502,14 @@ namespace Puts {
     {
         Puts::of(λ _ => Phase::address, [PrefixField::v4, PrefixField::vvvv, PrefixField::nd], Only(formed = Refl(), within = Refl(), marked = Refl()), Refl(), λ f c p x => {
             let v: f.vvvv() = Field::gpr(a) :=
-                PutsOperand::form_vvvv(f, _, Path::along(λ(o: Operands) => o.vvvv, x.same));
+                PutsOperand::form_vvvv(f, _, Path::along(λ (o: Operands) => o.vvvv, x.same));
             let e: f.rm() = RmField::reg(Field::gpr(b)) :=
-                PutsOperand::form_rm(f, _, Path::along(λ(o: Operands) => o.rm, x.same));
-            let on: f.operands.nd := Path::along(λ(o: Operands) => o.nd, x.same);
+                PutsOperand::form_rm(f, _, Path::along(λ (o: Operands) => o.rm, x.same));
+            let on: f.operands.nd := Path::along(λ (o: Operands) => o.nd, x.same);
             let first: RegField::fits(c.d, c.h(), Field::gpr(a)) :=
-                Path::carry(λ(y: RegField) => RegField::fits(c.d, c.h(), y), v, Ctx::facts(c).vvvv);
+                Path::carry(λ (y: RegField) => RegField::fits(c.d, c.h(), y), v, Ctx::facts(c).vvvv);
             let second: RegField::fits(c.d, c.h(), Field::gpr(b)) :=
-                Path::carry(λ(y: RmField) => RegField::fits(c.d, c.h(), y.register()), e, Ctx::facts(c).rm);
+                Path::carry(λ (y: RmField) => RegField::fits(c.d, c.h(), y.register()), e, Ctx::facts(c).rm);
             let good: (f.operands.nd && bne(a, Gpr::rsp) && bne(b, Gpr::rsp)) = true := by ground(on, k);
             Reads::bind(_, Reads::consume(PrefixField::nd), Reads::bind(_, PutsOperand::reads_gpr(a, first, PutsOperand::reads_vvvv(_, v, Address::gpr_lt(a))),
                 Reads::bind(_, PutsOperand::reads_gpr(b, second, PutsOperand::reads_rm(_, e, Address::gpr_lt(b))),
@@ -605,7 +605,7 @@ namespace Puts {
         } = g
     {
         let cond :=
-            Path::then(Path::along(λ(code: ℕ) => List::lookup(code, [(10, SourceCond::always), (11, SourceCond::never)]).getD(SourceCond::cond(Field::condOf(code))), sum), back);
+            Path::then(Path::along(λ (code: ℕ) => List::lookup(code, [(10, SourceCond::always), (11, SourceCond::never)]).getD(SourceCond::cond(Field::condOf(code))), sum), back);
         by ground(cond, eo, es, ez, ec)
     }
 
@@ -620,11 +620,11 @@ namespace Puts {
         let sum: (8 * (code / 8)) + Bits::ofNat(3, code).toNat() = code :=
             by ground(Native::toNat_ofNat(3, code), Bits::toNat, Bits::ofNat);
         Puts::of(λ x => x, [PrefixField::v4, PrefixField::vvvv, PrefixField::aaa], Only(formed = Refl(), within = Refl(), marked = Refl()), Refl(), λ f c p x => {
-            let mask: f.operands.mask = Some(Bits::ofNat(3, code)) := Path::along(λ(o: Operands) => o.mask, x.same);
-            let held: c.h().aaa = Bits::ofNat(3, code) := Path::along(λ(o: Option<Bits(3)>) => o.getD(bv(0, 3)), mask);
+            let mask: f.operands.mask = Some(Bits::ofNat(3, code)) := Path::along(λ (o: Operands) => o.mask, x.same);
+            let held: c.h().aaa = Bits::ofNat(3, code) := Path::along(λ (o: Option<Bits(3)>) => o.getD(bv(0, 3)), mask);
             let total :=
-                Path::then(Path::along(λ(n: ℕ) => (8 * n) + c.h().aaa.toNat(), parts.fst), Path::then(Path::along(λ(m: Bits(3)) => (8 * (code / 8)) + m.toNat(), held), sum));
-            Reads::bind(_, Reads::consume(PrefixField::aaa), Reads::bind(_, PutsOperand::reads_vvvv(_, PutsOperand::form_vvvv(f, _, Path::along(λ(o: Operands) => o.vvvv, x.same)), by ground(RegField::number)),
+                Path::then(Path::along(λ (n: ℕ) => (8 * n) + c.h().aaa.toNat(), parts.fst), Path::then(Path::along(λ (m: Bits(3)) => (8 * (code / 8)) + m.toNat(), held), sum));
+            Reads::bind(_, Reads::consume(PrefixField::aaa), Reads::bind(_, PutsOperand::reads_vvvv(_, PutsOperand::form_vvvv(f, _, Path::along(λ (o: Operands) => o.vvvv, x.same)), by ground(RegField::number)),
                 Reads::to(Reads::map(_, Reads::head), dfv_guard(g, code, _, _, _, _, _, _, total, back, parts.snd.fst, parts.snd.snd.fst, parts.snd.snd.snd.fst, parts.snd.snd.snd.snd))))
         })
     }
@@ -684,8 +684,8 @@ namespace PutsOperand {
     {
         Puts::of(PutsRule::afterModrm, [], Only(formed = Refl(), within = Refl(), marked = Refl()), Refl(), λ f c p x => {
             let off: (f.operands.lock && c.d.cpu.has(Feature::altMovCr8)) = false :=
-                Path::along(λ(o: Operands) => o.lock && c.d.cpu.has(Feature::altMovCr8), x.same);
-            let number: f.reg() = RegField::plain(n) := form_reg(f, _, Path::along(λ(o: Operands) => o.reg, x.same));
+                Path::along(λ (o: Operands) => o.lock && c.d.cpu.has(Feature::altMovCr8), x.same);
+            let number: f.reg() = RegField::plain(n) := form_reg(f, _, Path::along(λ (o: Operands) => o.reg, x.same));
             Reads::bind(_, Reads::head, Reads::bind(_, Reads::map(_, Reads::dialect), Reads::no(_, off, reads_reg(_, number, by ground(lt, RegField::number), x.modrm(Refl())))))
         })
     }
@@ -707,16 +707,16 @@ namespace Puts {
     {
         match r {
             cr8 => Puts::of(PutsRule::afterModrm, [PrefixField::lock], Only(formed = Refl(), within = Refl(), marked = Refl()), Refl(), λ f c p x => {
-                let on: f.operands.lock := Path::along(λ(o: Operands) => o.lock, x.same);
+                let on: f.operands.lock := Path::along(λ (o: Operands) => o.lock, x.same);
                 let has: c.d.cpu.has(Feature::altMovCr8) := x.needs(_, Member::head(_));
                 let zero: f.reg() = RegField::plain(0) :=
-                    PutsOperand::form_reg(f, _, Path::along(λ(o: Operands) => o.reg, x.same));
+                    PutsOperand::form_reg(f, _, Path::along(λ (o: Operands) => o.reg, x.same));
                 let r0: beq(c.state(p).head.r, 0) :=
-                    Path::along(λ(r: RegField) => beq(Form::upper(r.number()), 0), zero);
+                    Path::along(λ (r: RegField) => beq(Form::upper(r.number()), 0), zero);
                 let digit: c.m.field(3, 3) = 0 := by ground(c.digit, zero, RegField::number);
                 Reads::bind(_, Reads::bind(_, Reads::head, Reads::bind(_, Reads::map(_, Reads::dialect), Reads::yes(_, by ground(on, has, Ctx::stateWith, Ctx::h, Form::head),
                     Reads::bind(_, Reads::consume(PrefixField::lock), Reads::bind(_, Reads::head, Reads::bind(_, PutsOperand::reads_unless(_, r0), Reads::map(_, Reads::modrm(x.modrm(Refl()))))))))),
-                    Path::carry(λ(n: ℕ) => Reads<_>(f, c, DecodeM::orInvalid(List::lookup(n + 8, [(0, ControlReg::cr0), (2, ControlReg::cr2), (3, ControlReg::cr3), (4, ControlReg::cr4), (8, ControlReg::cr8)])), p.use(PrefixField::lock).sawModrm(), ControlReg::cr8, p.use(PrefixField::lock).sawModrm()), Path::back(digit), Reads::pure))
+                    Path::carry(λ (n: ℕ) => Reads<_>(f, c, DecodeM::orInvalid(List::lookup(n + 8, [(0, ControlReg::cr0), (2, ControlReg::cr2), (3, ControlReg::cr3), (4, ControlReg::cr4), (8, ControlReg::cr8)])), p.use(PrefixField::lock).sawModrm(), ControlReg::cr8, p.use(PrefixField::lock).sawModrm()), Path::back(digit), Reads::pure))
             }),
             _ => Puts::impossible(Refl()),
         }

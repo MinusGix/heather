@@ -151,7 +151,7 @@ theorem Finds::prints<W: Write>({ search: LineSearch }, found: Finds(search), la
     let answer := found.print(label, &mut out);
     Given(was, lines.map(label.says).flatten(), out, answer)
 } {
-    let Prints := λ(found: Finds(search)) => ∀ out: W, {
+    let Prints := λ (found: Finds(search)) => ∀ out: W, {
         let lines := coming(found);
         let (answer, (_, after)) := Finds::print(found, label, out);
         Given(out, lines.map(label.says).flatten(), after, answer)

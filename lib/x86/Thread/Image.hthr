@@ -112,7 +112,7 @@ theorem crossed({ a, b: ℕ }, h: a <= b, g: b < a): Empty { by omega }
 
 theorem from_start(a, i: ℕ): a <= a + i { by omega }
 
-theorem back(a, i: ℕ): (a + i) - a = i { map_eq(λ(n: ℕ) => n - a, _, _, add_comm(a, i)).trans(add_sub_cancel(i, a)) }
+theorem back(a, i: ℕ): (a + i) - a = i { map_eq(λ (n: ℕ) => n - a, _, _, add_comm(a, i)).trans(add_sub_cancel(i, a)) }
 
 theorem before_end({ a, start, n: ℕ }, h: start <= a, g: a - start < n): a < start + n {
     have whole: start + (a - start) = a := le_add(start, a, h);
@@ -157,7 +157,7 @@ theorem Part::inside(p: Part, a: ℕ, b: Byte, h: p.at(a) = Some(b)): p.start <=
 theorem Part::byte_at(p: Part, i: ℕ): p.at(p.start + i) = p.bytes.get_opt(i) {
     rw(Part::at);
     if from: ble(p.start, p.start + i) {
-        map_eq(λ(i: ℕ) => p.bytes.get_opt(i), _, _, back(p.start, i))
+        map_eq(λ (i: ℕ) => p.bytes.get_opt(i), _, _, back(p.start, i))
     } else {
         impossible_tf(Eq::trans(leb_true(_, _, from_start(p.start, i)), from))
     }
@@ -210,7 +210,7 @@ theorem Parts::has(
             let ⟨_, more⟩ := Bool::and_true_split(_, _, ordered);
             match one {
                 Inl(same) =>
-                    eq_subst_r(λ(q: Part) => Parts::at([q, ..parts], p.start + i) = Some((p.use, b)), same, first_has(p, parts, i, b, h)),
+                    eq_subst_r(λ (q: Part) => Parts::at([q, ..parts], p.start + i) = Some((p.use, b)), same, first_has(p, parts, i, b, h)),
                 Inr(later) => {
                     have there := ih(q.start + q.bytes.length(), more, later);
                     rw(Parts::at);
@@ -247,8 +247,8 @@ theorem Range::place(
     have inside: i < n := inside;
     have before: first + i < end := before_top(inside, to);
     have here: la.toNat() = first + i :=
-        Eq::trans(map_eq(λ(a: Linear) => a.toNat(), _, _, Eq::trans(Linear::reach(bv(first, 64), la), BitVec::ofNat_add(64, first, i).symm)), small_address(lt_of_lt_of_le(_, _, _, before, ends)));
-    ⟨eq_subst_l(λ(a: ℕ) => first <= a, here, from_start(first, i)), eq_subst_l(λ(a: ℕ) => a < end, here, before)⟩
+        Eq::trans(map_eq(λ (a: Linear) => a.toNat(), _, _, Eq::trans(Linear::reach(bv(first, 64), la), BitVec::ofNat_add(64, first, i).symm)), small_address(lt_of_lt_of_le(_, _, _, before, ends)));
+    ⟨eq_subst_l(λ (a: ℕ) => first <= a, here, from_start(first, i)), eq_subst_l(λ (a: ℕ) => a < end, here, before)⟩
 }
 
 theorem Image::byte_at(
@@ -262,7 +262,7 @@ theorem Image::byte_at(
     have here := Parts::has(image.parts, 0, ordered, p, one, i, b, h);
     let ⟨_, before⟩ := Parts::between(image.parts, 0, _, _, ordered, here);
     have sum: Bits::toNat(bv(p.start, 64) + bv(i, 64)) = p.start + i :=
-        Eq::trans(map_eq(λ(x: Bits(64)) => x.toNat(), _, _, BitVec::ofNat_add(64, p.start, i)), small_address(before));
+        Eq::trans(map_eq(λ (x: Bits(64)) => x.toNat(), _, _, BitVec::ofNat_add(64, p.start, i)), small_address(before));
     map_eq(Parts::at(image.parts), _, _, sum).trans(here)
 }
 
@@ -402,8 +402,8 @@ theorem Linux::Text::made(
     match bytes generalizing (la, h) {
         [] => (),
         [b, ..bytes] with (ih) => {
-            let ⟨may, is⟩ := eq_subst_r(λ(a: Linear) => own.Readable(a) ∧ mem(a) = b, Linear::plus_zero(la), h(0, b, Refl()));
-            ((may, is), ih(la + bv(1, 64), λ i c is => eq_subst_r(λ(a: Linear) => own.Readable(a) ∧ mem(a) = c, Linear::step(la, i), h(Succ(i), c, is))))
+            let ⟨may, is⟩ := eq_subst_r(λ (a: Linear) => own.Readable(a) ∧ mem(a) = b, Linear::plus_zero(la), h(0, b, Refl()));
+            ((may, is), ih(la + bv(1, 64), λ i c is => eq_subst_r(λ (a: Linear) => own.Readable(a) ∧ mem(a) = c, Linear::step(la, i), h(Succ(i), c, is))))
         },
     }
 }
@@ -471,10 +471,10 @@ theorem Rights::holds_both(
     h: own.Holds(la, xs ++ ys),
 ): own.Holds(la, xs) × own.Holds(la + bv(xs.length(), 64), ys) {
     match xs generalizing (la, h) {
-        [] => ((), eq_subst_l(λ(a: Linear) => own.Holds(a, ys), Linear::plus_zero(la), h)),
+        [] => ((), eq_subst_l(λ (a: Linear) => own.Holds(a, ys), Linear::plus_zero(la), h)),
         [_, ..xs] with (ih) => {
             let both := ih(la + bv(1, 64), h.snd);
-            ((h.fst, both.fst), eq_subst_r(λ(a: Linear) => own.Holds(a, ys), Linear::step(la, xs.length()), both.snd))
+            ((h.fst, both.fst), eq_subst_r(λ (a: Linear) => own.Holds(a, ys), Linear::step(la, xs.length()), both.snd))
         },
     }
 }
@@ -487,7 +487,7 @@ theorem Code::placed_in(
         [] => (),
         [l, ..lines] with (ih) => {
             let both :=
-                Rights::holds_both(own, la, l.bytes, Code::bytes(lines) ++ more, eq_subst_r(λ(bytes: List<Byte>) => own.Holds(la, bytes), append_assoc(l.bytes, Code::bytes(lines), more), h));
+                Rights::holds_both(own, la, l.bytes, Code::bytes(lines) ++ more, eq_subst_r(λ (bytes: List<Byte>) => own.Holds(la, bytes), append_assoc(l.bytes, Code::bytes(lines), more), h));
             (both.fst, ih(la + bv(l.size(), 64), both.snd))
         },
     }

@@ -67,11 +67,11 @@ namespace Bits {
     }
 
     theorem counted(i: ℕ, x: Bits(64), h: Le(i, x.toNat()), e: bv(i, 64) = x): i = x.toNat() {
-        Eq::trans(small(i, x, h), map_eq(λ(y: Bits(64)) => y.toNat(), _, _, e))
+        Eq::trans(small(i, x, h), map_eq(λ (y: Bits(64)) => y.toNat(), _, _, e))
     }
 
     theorem count_up(i: ℕ): bv(i, 64) + bv(1, 64) = bv(Succ(i), 64) {
-        Eq::trans(BitVec::ofNat_add(64, i, 1), map_eq(λ(k: ℕ) => bv(k, 64), _, _, plus_one(i)))
+        Eq::trans(BitVec::ofNat_add(64, i, 1), map_eq(λ (k: ℕ) => bv(k, 64), _, _, plus_one(i)))
     }
 }
 
@@ -131,7 +131,7 @@ namespace View {
         room: own.Writes(Range::mk(v.down(), 8)),
         lands: Lt(back.toNat(), pow(2, 47)), up: v.flags.df = false,
     ): Called(own, v.called(back, to)) {
-        Called(readable = λ a at => Inr(room(a, at)), lands = eq_subst_r(λ(a: Linear) => Lt(a.toNat(), pow(2, 47)), called_returns(v, back, to), lands), up = up)
+        Called(readable = λ a at => Inr(room(a, at)), lands = eq_subst_r(λ (a: Linear) => Lt(a.toNat(), pow(2, 47)), called_returns(v, back, to), lands), up = up)
     }
 
     theorem resumes(v: View, back, to: Linear, w: View, h: HasReturned(v.called(back, to), w)): Resumed(v, back, w) {

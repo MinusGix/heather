@@ -172,7 +172,7 @@ namespace AesBlock {
     ): Eventually(own.using(features), Turning(middle, v, base, sub(rounds(v), 1)), v) {
         let here := Linear::plus_zero(v.gpr.rsi);
         have key0: own.Reads(Range::mk(v.gpr.rsi, 16)) :=
-            eq_subst_r(λ(p: Linear) => own.Reads(Range::mk(p, 16)), here, g.keys(0, by omega));
+            eq_subst_r(λ (p: Linear) => own.Reads(Range::mk(p, 16)), here, g.keys(0, by omega));
         have some: 0 < rounds(v) := g.some;
         have all: Succ(0) + sub(rounds(v), 1) = rounds(v) := by omega;
         Program::run(own := own.using(features), base := base, lines := code(middle, last), p, [14], Turning(middle, v, base, sub(rounds(v), 1)), 0, v, Eq::trans(start, Linear::plus_zero(base)), λ us => (Rights::reading(v.gpr.rdi, 16, λ a at => Inr(g.block(a, at))), (Rights::reading(v.gpr.rsi, 16, key0), Turning(i = 0, s = _, left = all, count = Bits::cleared(v.gpr.rcx), keys = here, block = Quad::xored_is(load(v.mem, v.gpr.rdi), load(v.mem, v.gpr.rsi)).trans(cong_fn(λ p => load(v.mem, v.gpr.rdi) ⊕ load(v.mem, p), here.symm)), at = Refl(), up = Eq::trans(Refl(), g.call.up)))))
@@ -207,7 +207,7 @@ namespace AesBlock {
         have counted: s.rcx + bv(1, 64) = bv(Succ(i), 64) :=
             cong_fn(λ x => x + bv(1, 64), count).trans(Bits::count_up(i));
         have key1: own.Reads(Range::mk(s.rsi + bv(16, 64), 16)) :=
-            eq_subst_r(λ(p: Linear) => own.Reads(Range::mk(p, 16)), place, g.keys(Succ(i), by omega));
+            eq_subst_r(λ (p: Linear) => own.Reads(Range::mk(p, 16)), place, g.keys(Succ(i), by omega));
         let fetched := load(v.mem, s.rsi + bv(16, 64));
         have key_is: fetched = key(v, Succ(i)) := cong_fn(load(v.mem), place);
         let x := stepped(last, s.low0, fetched);
@@ -221,7 +221,7 @@ namespace AesBlock {
                     Bits::counted(Succ(i), v.gpr.rdx, by omega, counted.symm.trans(Compare::equal(s.rcx + bv(1, 64), v.gpr.rdx, end)));
                 have value: load(after(v, x), v.gpr.rdi) = done(middle, last, v, rounds(v)) :=
                     stored.trans(stepped_is(last, s.low0, fetched).trans(eq_congr(cong_fn(λ x k => AesRound::apply(x, last) ⊕ k, block), key_is).trans(cong_fn(done(middle, last, v), all))));
-                (Rights::writing(v.gpr.rdi, 16, λ a at => g.block(a, at)), (Rights::reading(v.gpr.rsp, 8, g.call.readable), (eq_subst_r(λ(a: Linear) => Lt(a.toNat(), pow(2, 47)), back, g.call.lands), Eventually::Around::left(Done(returned = HasReturned(rip = back, rsp = Refl(), saved = Refl(), kept = Refl(), up = Eq::trans(Refl(), up)), block = value, rest = λ a no => elsewhere(v, x, Range::mk(a, 1), λ b at here => no(eq_subst_r(λ(b: Linear) => target(v).Has(b), Range::only(a, b, here), at)), a, Range::itself(a)))))))
+                (Rights::writing(v.gpr.rdi, 16, λ a at => g.block(a, at)), (Rights::reading(v.gpr.rsp, 8, g.call.readable), (eq_subst_r(λ (a: Linear) => Lt(a.toNat(), pow(2, 47)), back, g.call.lands), Eventually::Around::left(Done(returned = HasReturned(rip = back, rsp = Refl(), saved = Refl(), kept = Refl(), up = Eq::trans(Refl(), up)), block = value, rest = λ a no => elsewhere(v, x, Range::mk(a, 1), λ b at here => no(eq_subst_r(λ (b: Linear) => target(v).Has(b), Range::only(a, b, here), at)), a, Range::itself(a)))))))
             },
             λ more => {
                 have some: Succ(i) < rounds(v) :=

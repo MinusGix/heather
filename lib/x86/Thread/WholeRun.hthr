@@ -104,7 +104,7 @@ namespace World {
         match h {
             [] => Refl(),
             [c, .._] with (before) =>
-                map_eq(λ(n: Numbers) => n.after(Linux::Sight::request(c.asked), Linux::reply(c)), _, _, before).trans(Numbers::after_sorted(_, sorts, _, _)),
+                map_eq(λ (n: Numbers) => n.after(Linux::Sight::request(c.asked), Linux::reply(c)), _, _, before).trans(Numbers::after_sorted(_, sorts, _, _)),
         }
     }
 
@@ -118,7 +118,7 @@ namespace World {
         init: InitialFds, sorts: Option<ℕ> → About, h: History, r: Linux::Request, a: Linux::Reply,
         free: numbers_from(init, About::apart, h).Free(r, a),
     ): numbers_from(init, sorts, h).Free(r, a) {
-        eq_subst_r(λ(n: Numbers) => n.Free(r, a), numbers_from_sorted(init, sorts, h), Numbers::free_as_before(_, sorts, r, a, free))
+        eq_subst_r(λ (n: Numbers) => n.Free(r, a), numbers_from_sorted(init, sorts, h), Numbers::free_as_before(_, sorts, r, a, free))
     }
 
     theorem free_sorted(
@@ -184,7 +184,7 @@ namespace World {
     ): Thing::ask(t, r).snd.answers = rest {
         match t {
             Thing::mk(answers, asked) => match answers {
-                [] => none_some(map_eq(λ(l: List<Linux::Reply>) => l.get_opt(0), _, _, h)),
+                [] => none_some(map_eq(λ (l: List<Linux::Reply>) => l.get_opt(0), _, _, h)),
                 [_, .._] => cons_inj(_, _, _, _, h).snd,
             },
         }
@@ -196,7 +196,7 @@ namespace World {
     ): Thing::ask(t, r).fst = a {
         match t {
             Thing::mk(answers, asked) => match answers {
-                [] => none_some(map_eq(λ(l: List<Linux::Reply>) => l.get_opt(0), _, _, h)),
+                [] => none_some(map_eq(λ (l: List<Linux::Reply>) => l.get_opt(0), _, _, h)),
                 [_, .._] => cons_inj(_, _, _, _, h).fst,
             },
         }
@@ -220,7 +220,7 @@ namespace World {
         match t {
             Thing::mk(answers, asked) => match answers {
                 [] => Refl(),
-                [_, .._] => none_some(map_eq(λ(l: List<Linux::Reply>) => l.get_opt(0), _, _, h.symm)),
+                [_, .._] => none_some(map_eq(λ (l: List<Linux::Reply>) => l.get_opt(0), _, _, h.symm)),
             },
         }
     }
@@ -244,12 +244,12 @@ namespace World {
             true => {
                 have it: i = j := About::same_is(_, _, is);
                 have first: o.thing(j).answers = [a, ..more(j)] :=
-                    had(j).trans(map_eq(λ(l: List<Linux::Reply>) => l ++ more(j), _, _, mine_same(j, a)));
+                    had(j).trans(map_eq(λ (l: List<Linux::Reply>) => l ++ more(j), _, _, mine_same(j, a)));
                 Eq::trans(takes_one(o.thing(j), r, a, _, first), map_eq(more, _, _, it))
             },
             false => {
-                have none: mine(j, i, a) = [] := map_eq(λ(b: Bool) => if b { [a] } else { [] }, _, _, is);
-                had(i).trans(map_eq(λ(l: List<Linux::Reply>) => l ++ more(i), _, _, none))
+                have none: mine(j, i, a) = [] := map_eq(λ (b: Bool) => if b { [a] } else { [] }, _, _, is);
+                had(i).trans(map_eq(λ (l: List<Linux::Reply>) => l ++ more(i), _, _, none))
             },
         };
         each(_, Refl())
@@ -261,7 +261,7 @@ namespace World {
     {
         have each: (b: Bool) → (i.same(j) = b) → ((if b { Thing::ask(o.thing(j), r).snd } else { o.thing(i) }).asked = o.thing(i).asked ++ (if b { [r] } else { [] })) := λ b is => match b {
             true =>
-                Eq::trans(asks_one(o.thing(j), r), map_eq(λ(i: About) => o.thing(i).asked ++ [r], _, _, About::same_is(_, _, is))),
+                Eq::trans(asks_one(o.thing(j), r), map_eq(λ (i: About) => o.thing(i).asked ++ [r], _, _, About::same_is(_, _, is))),
             false => append_nil(o.thing(i).asked),
         };
         each(_, Refl())
@@ -281,7 +281,7 @@ namespace World {
                 let r := Linux::Sight::request(c.asked);
                 let i := now.numbers.about(r);
                 have one: Thing::ask(now.thing(i), r).fst = Linux::reply(c) := first_given(_, r, _, along.snd.fst);
-                cong_args(λ(a: Linux::Reply) (before: List<Range>) => Linux::gained(r, a.word) ++ before, one, before(along.fst))
+                cong_args(λ (a: Linux::Reply) (before: List<Range>) => Linux::gained(r, a.word) ++ before, one, before(along.fst))
             },
         }
     }
@@ -316,21 +316,21 @@ namespace World {
                 let r := Linux::Sight::request(c.asked);
                 let a := Linux::reply(c);
                 let j := numbers(sorts, h).about(r);
-                let one := λ(i: About) => mine(j, i, a);
+                let one := λ (i: About) => mine(j, i, a);
                 let had :=
                     before(fresh.fst, λ i => one(i) ++ more(i), λ i => starts(i).trans(append_assoc(answers(sorts, h, i), one(i), more(i))));
                 let now := o.after(h);
                 have about: now.numbers.about(r) = j :=
-                    map_eq(λ(n: Numbers) => n.about(r), _, _, had.numbers).trans(numbers_from_about(init, sorts, h, r));
+                    map_eq(λ (n: Numbers) => n.about(r), _, _, had.numbers).trans(numbers_from_about(init, sorts, h, r));
                 have next: now.thing(j).answers = [a, ..more(j)] :=
-                    had.left(j).trans(map_eq(λ(l: List<Linux::Reply>) => l ++ more(j), _, _, mine_same(j, a)));
+                    had.left(j).trans(map_eq(λ (l: List<Linux::Reply>) => l ++ more(j), _, _, mine_same(j, a)));
                 have given: Thing::ask(now.thing(j), r).fst = a := gives_one(_, r, a, _, next);
                 Went_from(
-                    along = (had.along, (eq_subst_l(λ(j: About) => now.thing(j).answers.get_opt(0) = Some(a), about, map_eq(λ(l: List<Linux::Reply>) => l.get_opt(0), _, _, next)), eq_subst_l(λ(n: Numbers) => n.Free(r, a), had.numbers, free_from_sorted(init, sorts, h, r, a, fresh.snd)))),
-                    left = λ i => eq_subst_l(λ(j: About) => now.ask(j, r).thing(i).answers = more(i), about, one_less(now, j, r, a, more, had.left, i)),
-                    numbers = eq_subst_l(λ(j: About) => now.ask(j, r).numbers = numbers_from(init, sorts, h).after(r, a), about, map_eq(λ(n: Numbers) => n.after(r, Thing::ask(now.thing(j), r).fst), _, _, had.numbers).trans(map_eq(numbers_from(init, sorts, h).after(r), _, _, given))),
-                    given = eq_subst_l(λ(j: About) => now.ask(j, r).given = Linux::gained(r, a.word) ++ World::given(h), about, cong_args(λ(a: Linux::Reply) (before: List<Range>) => Linux::gained(r, a.word) ++ before, given, had.given)),
-                    asked = λ i => eq_subst_l(λ(j': About) => now.ask(j', r).thing(i).asked = o.thing(i).asked ++ (requests(sorts, h, i) ++ mine(j, i, r)), about, one_more(now, j, r, i).trans(map_eq(λ(l: List<Linux::Request>) => l ++ mine(j, i, r), _, _, had.asked(i)).trans(append_assoc(o.thing(i).asked, requests(sorts, h, i), mine(j, i, r))))),
+                    along = (had.along, (eq_subst_l(λ (j: About) => now.thing(j).answers.get_opt(0) = Some(a), about, map_eq(λ (l: List<Linux::Reply>) => l.get_opt(0), _, _, next)), eq_subst_l(λ (n: Numbers) => n.Free(r, a), had.numbers, free_from_sorted(init, sorts, h, r, a, fresh.snd)))),
+                    left = λ i => eq_subst_l(λ (j: About) => now.ask(j, r).thing(i).answers = more(i), about, one_less(now, j, r, a, more, had.left, i)),
+                    numbers = eq_subst_l(λ (j: About) => now.ask(j, r).numbers = numbers_from(init, sorts, h).after(r, a), about, map_eq(λ (n: Numbers) => n.after(r, Thing::ask(now.thing(j), r).fst), _, _, had.numbers).trans(map_eq(numbers_from(init, sorts, h).after(r), _, _, given))),
+                    given = eq_subst_l(λ (j: About) => now.ask(j, r).given = Linux::gained(r, a.word) ++ World::given(h), about, cong_args(λ (a: Linux::Reply) (before: List<Range>) => Linux::gained(r, a.word) ++ before, given, had.given)),
+                    asked = λ i => eq_subst_l(λ (j': About) => now.ask(j', r).thing(i).asked = o.thing(i).asked ++ (requests(sorts, h, i) ++ mine(j, i, r)), about, one_more(now, j, r, i).trans(map_eq(λ (l: List<Linux::Request>) => l ++ mine(j, i, r), _, _, had.asked(i)).trans(append_assoc(o.thing(i).asked, requests(sorts, h, i), mine(j, i, r))))),
                 )
             },
         }
@@ -390,7 +390,7 @@ namespace World {
     ) → Sort {
         let r := Linux::Sight::request(s);
         (more: About → List<Linux::Reply>) → more(numbers(sorts, h).about(r)) = [] → {
-            let lists := λ(i: About) => answers(sorts, h, i) ++ more(i);
+            let lists := λ (i: About) => answers(sorts, h, i) ++ more(i);
             Stopped(lists, start_with(init, sorts, lists).after(h).ask(numbers(sorts, h).about(r), r))
         }
     }
@@ -414,7 +414,7 @@ namespace World {
     {
         let start := start_with(init, sorts, λ i => answers(sorts, h, i) ++ more(i));
         let went := goes_along_from(init, sorts, start, Refl(), Refl(), h, fresh, more, λ _ => Refl());
-        one_more(start.after(h), j, r, i).trans(map_eq(λ(l: List<Linux::Request>) => l ++ mine(j, i, r), _, _, went.asked(i)))
+        one_more(start.after(h), j, r, i).trans(map_eq(λ (l: List<Linux::Request>) => l ++ mine(j, i, r), _, _, went.asked(i)))
     }
 
     theorem so_far(
@@ -459,10 +459,10 @@ namespace World {
         λ more none => {
             let r := Linux::Sight::request(s);
             let j := numbers(plan.sorts, h).about(r);
-            let lists := λ(i: About) => answers(plan.sorts, h, i) ++ more(i);
+            let lists := λ (i: About) => answers(plan.sorts, h, i) ++ more(i);
             have w := follows(more, none);
             Within(
-                first = λ i => eq_subst_r(λ(l: List<Linux::Request>) => Begins(l, plan.asks(lists, i)), so_far_from(init, plan.sorts, h, fresh, more, j, r, i), w.first(i)),
+                first = λ i => eq_subst_r(λ (l: List<Linux::Request>) => Begins(l, plan.asks(lists, i)), so_far_from(init, plan.sorts, h, fresh, more, j, r, i), w.first(i)),
                 whole = λ some i => Eq::trans(so_far_from(init, plan.sorts, h, fresh, more, j, r, i), w.whole(λ nothing => some(Eq::trans(so_far_from(init, plan.sorts, h, fresh, more, j, r, plan.last), nothing)), i)),
             )
         }
@@ -493,7 +493,7 @@ theorem AsksNext::allow(
 theorem one_later(u, t: ℕ): (u + t) + 1 = u + (t + 1) { by omega }
 
 fn Lts::Run::from<L, M>({ S: Lts(L, M) }, run: Lts::Run<L, M>(S), u: ℕ) → Lts::Run<L, M>(S) {
-    Lts::Run(S := S, state = λ t => run.state(u + t), label = λ t => run.label(u + t), step = λ t => eq_subst_l(λ(x: ℕ) => S(run.state(u + t), run.label(u + t), run.state(x)), one_later(u, t), run.step(u + t)))
+    Lts::Run(S := S, state = λ t => run.state(u + t), label = λ t => run.label(u + t), step = λ t => eq_subst_l(λ (x: ℕ) => S(run.state(u + t), run.label(u + t), run.state(x)), one_later(u, t), run.step(u + t)))
 }
 
 // **What is assumed of Linux** for a thread that it has from time `t` on: it answers the calls in `services`, as
@@ -507,7 +507,7 @@ record Heeds(n: ℕ, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::mach
         → (v: View) → SysCall::Entered(v, r) → Sight::Of(own.having(World::given(h)), v, Sight::asked(run, x, j, r)) → (known: Linux::Known(own.having(World::given(h)), v))
         → (y: ℕ) → (k: Home(n)) → (back: GivenBack(n, cfg, own, run, calm, x, y, k)) → {
             let h' := [Answered(asked = Sight::asked(run, x, j, r), answer = Sight::back(run, y, k)), ..h];
-            Sigma(λ(w: View) => Linux::Returned(known.call, v, w) × Stands(n, cfg, own.having(World::given(h')), run.from(y), alone(h', y, Made::more(h, u, made, x, j, r, call, y, k, back)), 0, w))
+            Sigma(λ (w: View) => Linux::Returned(known.call, v, w) × Stands(n, cfg, own.having(World::given(h')), run.from(y), alone(h', y, Made::more(h, u, made, x, j, r, call, y, k, back)), 0, w))
         },
 }
 
@@ -565,7 +565,7 @@ namespace Undisturbed {
                 0 => false_elim(by omega),
                 z + 1 => {
                     let p := rest(x, z, by omega, by omega);
-                    Past::mk(p.time, map_eq(λ(n: ℕ) => Succ(n), _, _, p.is_), p.small)
+                    Past::mk(p.time, map_eq(λ (n: ℕ) => Succ(n), _, _, p.is_), p.small)
                 },
             },
         }
@@ -586,7 +586,7 @@ namespace Undisturbed {
                 let p := past(u)(x, z, later, before);
                 have runs: rest.runs(p.time) = Some(k) :=
                     same(p.time).trans(map_eq(calm.runs, _, _, p.is_).trans(runs));
-                eq_subst_l(λ(z: ℕ) => ¬LeavesUser(k.processor, run.label(z)), p.is_, c.first(p.time, k, by omega, p.small, runs))
+                eq_subst_l(λ (z: ℕ) => ¬LeavesUser(k.processor, run.label(z)), p.is_, c.first(p.time, k, by omega, p.small, runs))
             },
             runs = same(x).symm.trans(c.runs),
             asks = c.asks,
@@ -605,7 +605,7 @@ namespace Undisturbed {
         λ z k later before runs => {
             let p := past(u)(x, z, later, before);
             have runs: rest.runs(p.time) = Some(k) := same(p.time).trans(map_eq(calm.runs, _, _, p.is_).trans(runs));
-            eq_subst_l(λ(z: ℕ) => statusAt(run.state(z), k.processor).runnable(), p.is_, going(p.time, k, by omega, p.small, runs))
+            eq_subst_l(λ (z: ℕ) => statusAt(run.state(z), k.processor).runnable(), p.is_, going(p.time, k, by omega, p.small, runs))
         }
     }
 
@@ -614,7 +614,7 @@ namespace Undisturbed {
         { n: ℕ }, { cfg: Config(n) }, run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)), u, x: ℕ, j: Home(n),
         r: Regs,
     ): Sight::asked(run.from(u), x, j, r) = Sight::asked(run, u + x, j, r) {
-        map_eq(λ(t: ℕ) => Sight::at(run.state(t).mem, j, r.gpr), _, _, one_later(u, x))
+        map_eq(λ (t: ℕ) => Sight::at(run.state(t).mem, j, r.gpr), _, _, one_later(u, x))
     }
 }
 
@@ -630,7 +630,7 @@ namespace Linux {
                 have h: (if beq(number, bv(s.number, 64)) { Some(s) } else { find(number, rest) }) = Some(call) := h;
                 match is: beq(number, bv(s.number, 64)) {
                     true =>
-                        eq_subst_r(λ(s: Service) => number = bv(s.number, 64), some_same(h), x86::Thread::Machine::Entries::same_word(is)),
+                        eq_subst_r(λ (s: Service) => number = bv(s.number, 64), some_same(h), x86::Thread::Machine::Entries::same_word(is)),
                     false => later(h),
                 }
             },
@@ -730,7 +730,7 @@ namespace Now {
         given: start.after(h).given = World::given(h),
     ): Asking(n, cfg, own, start.after(h), World::given(h), run.from(u), linux.alone(h, u, made), Stopped, 0) {
         let rest := run.from(u);
-        J(λ(more: List<Range>) _ => (calm: Undisturbed(_, Isa::x86Isa, cfg, own.having(more), rest)) → Stands(n, cfg, own.having(more), rest, calm, 0, now.view) → Asking(n, cfg, own, start.after(h), more, rest, calm, Stopped, 0), λ calm at => Undisturbed::next_ask(calm, at.shows.backed.placed.sound, still_calls(_, uses), now.goes, 0, at), given)(linux.alone(h, u, made), now.at)
+        J(λ (more: List<Range>) _ => (calm: Undisturbed(_, Isa::x86Isa, cfg, own.having(more), rest)) → Stands(n, cfg, own.having(more), rest, calm, 0, now.view) → Asking(n, cfg, own, start.after(h), more, rest, calm, Stopped, 0), λ calm at => Undisturbed::next_ask(calm, at.shows.backed.placed.sound, still_calls(_, uses), now.goes, 0, at), given)(linux.alone(h, u, made), now.at)
     }
 
     // At the start it has what it was started with.
@@ -743,9 +743,9 @@ namespace Now {
     ): Now(n, cfg, own, run, calm, t, linux, start, Stopped, [], t, Made::none) {
         have there: Stands(n, cfg, own, run.from(t), linux.alone([], t, Made::none), 0, v) := Stands(
             home = at.home,
-            runs = linux.same([], t, Made::none, 0).trans(eq_subst_l(λ(x: ℕ) => calm.runs(x) = Some(at.home), from_now(t), at.runs)),
-            ready = eq_subst_l(λ(x: ℕ) => run.state(x).processors.get(at.home.processor).status = Status::ready, from_now(t), at.ready),
-            shows = eq_subst_l(λ(x: ℕ) => Shows(_, cfg, own, run.state(x), at.home, v), from_now(t), at.shows),
+            runs = linux.same([], t, Made::none, 0).trans(eq_subst_l(λ (x: ℕ) => calm.runs(x) = Some(at.home), from_now(t), at.runs)),
+            ready = eq_subst_l(λ (x: ℕ) => run.state(x).processors.get(at.home.processor).status = Status::ready, from_now(t), at.ready),
+            shows = eq_subst_l(λ (x: ℕ) => Shows(_, cfg, own, run.state(x), at.home, v), from_now(t), at.shows),
         );
         Now(view = v, at = there, goes = goes)
     }
@@ -759,7 +759,7 @@ namespace Now {
     ): ∃ rest: List<Linux::Reply>, l = [a, ..rest] {
         match l {
             [] => none_some(h),
-            [b, ..rest] => ⟨rest, map_eq(λ(b: Linux::Reply) => [b, ..rest], _, _, some_same(h))⟩,
+            [b, ..rest] => ⟨rest, map_eq(λ (b: Linux::Reply) => [b, ..rest], _, _, some_same(h))⟩,
         }
     }
 
@@ -786,15 +786,15 @@ namespace Now {
         // It is the same call.
         let same := Undisturbed::one_call(calm, Undisturbed::call_in_run(linux.same(h, u, made), a.call.call), call);
         have entered: SysCall::Entered(v, r) :=
-            eq_subst_r(λ(r: Regs) => SysCall::Entered(v, r), same.right.right, a.call.entered);
-        let Sees := λ(x: ℕ) (j: Home(n)) (r: Regs) => Sight::Of(had, v, Sight::asked(run, x, j, r));
+            eq_subst_r(λ (r: Regs) => SysCall::Entered(v, r), same.right.right, a.call.entered);
+        let Sees := λ (x: ℕ) (j: Home(n)) (r: Regs) => Sight::Of(had, v, Sight::asked(run, x, j, r));
         have there: Sees(u + a.call.time, a.call.home, a.call.regs) :=
-            eq_subst_r(λ(s: Sight) => Sight::Of(had, v, s), Undisturbed::asked_in_run(run, u, a.call.time, a.call.home, a.call.regs), a.call.sight);
+            eq_subst_r(λ (s: Sight) => Sight::Of(had, v, s), Undisturbed::asked_in_run(run, u, a.call.time, a.call.home, a.call.regs), a.call.sight);
         have time: Sees(x, a.call.home, a.call.regs) :=
-            eq_subst_r(λ(x: ℕ) => Sees(x, a.call.home, a.call.regs), same.left, there);
+            eq_subst_r(λ (x: ℕ) => Sees(x, a.call.home, a.call.regs), same.left, there);
         have home: Sees(x, j, a.call.regs) :=
-            eq_subst_r(λ(j: Home(n)) => Sees(x, j, a.call.regs), same.right.left, time);
-        have sees: Sees(x, j, r) := eq_subst_r(λ(r: Regs) => Sees(x, j, r), same.right.right, home);
+            eq_subst_r(λ (j: Home(n)) => Sees(x, j, a.call.regs), same.right.left, time);
+        have sees: Sees(x, j, r) := eq_subst_r(λ (r: Regs) => Sees(x, j, r), same.right.right, home);
         // Linux answers it.
         let got := linux.answers(h, u, made, x, j, r, call, v, entered, sees, a.asks.known, y, k, back);
         let w := got.fst;
@@ -803,13 +803,13 @@ namespace Now {
         let all := own.having(World::given([c, ..h]));
         have shows: Sight::Of(all, w, Sight::back(run, y, k)) := {
             have runs: linux.alone([c, ..h], y, more).runs(0) = Some(k) :=
-                linux.same([c, ..h], y, more, 0).trans(eq_subst_l(λ(x: ℕ) => calm.runs(x) = Some(k), from_now(y), back.runs));
-            eq_subst_r(λ(x: ℕ) => Sight::Of(all, w, Sight::back(run, x, k)), from_now(y), Undisturbed::back_sight(linux.alone([c, ..h], y, more), at, k, runs))
+                linux.same([c, ..h], y, more, 0).trans(eq_subst_l(λ (x: ℕ) => calm.runs(x) = Some(k), from_now(y), back.runs));
+            eq_subst_r(λ (x: ℕ) => Sight::Of(all, w, Sight::back(run, x, k)), from_now(y), Undisturbed::back_sight(linux.alone([c, ..h], y, more), at, k, runs))
         };
         have asked: Linux::Sight::request(c.asked) = Linux::request(v) := Linux::same_request(sees, a.asks);
         have word: Linux::reply(c).word = w.gpr.rax := shows.gpr(Gpr::rax, _, Refl(), Refl());
         have mine: (la: Linear) → a.asks.known.call.fills.changes(v.gpr, w.gpr.rax, la) → all.Readable(la) :=
-            λ la at => eq_subst_l(λ(g: List<Range>) => own.having(g).Readable(la), cong_args(λ(q: Linux::Request) (x: Bits(64)) => Linux::gained(q, x) ++ World::given(h), asked, word), Linux::brings(a.asks.known, w.gpr.rax, la, at));
+            λ la at => eq_subst_l(λ (g: List<Range>) => own.having(g).Readable(la), cong_args(λ (q: Linux::Request) (x: Bits(64)) => Linux::gained(q, x) ++ World::given(h), asked, word), Linux::brings(a.asks.known, w.gpr.rax, la, at));
         have reply: Linux::reply(c) = Linux::between(a.asks.known.call, v, w) :=
             Linux::same_reply(a.asks.known, sees, shows, mine);
         // The lists say the same.
@@ -823,8 +823,8 @@ namespace Now {
             Refl()
         };
         have goes: Proceeds(own, λ _ _ => Empty, Stopped, now.ask(a.about, Linux::request(v)), exact) :=
-            J(λ(q: Linux::Reply) _ => Proceeds(own, λ _ _ => Empty, Stopped, now.ask(a.about, Linux::request(v)), Linux::behind(v, a.asks.known.call, q, Linux::spoilt(w))), goes, reply);
-        Now(view = exact, at = Stands(home = at.home, runs = at.runs, ready = at.ready, shows = Shows::alike(Linux::is_behind(a.asks.known.call, returned), at.shows)), goes = J(λ(o: World) _ => Proceeds(own, λ _ _ => Empty, Stopped, o, exact), goes, then.symm))
+            J(λ (q: Linux::Reply) _ => Proceeds(own, λ _ _ => Empty, Stopped, now.ask(a.about, Linux::request(v)), Linux::behind(v, a.asks.known.call, q, Linux::spoilt(w))), goes, reply);
+        Now(view = exact, at = Stands(home = at.home, runs = at.runs, ready = at.ready, shows = Shows::alike(Linux::is_behind(a.asks.known.call, returned), at.shows)), goes = J(λ (o: World) _ => Proceeds(own, λ _ _ => Empty, Stopped, o, exact), goes, then.symm))
     }
 
     // After any number of calls, if the lists begin with the answers to them.
@@ -863,9 +863,9 @@ theorem calls_of_a_program_from(
     u: ℕ,
     made: Made(n, cfg, own, run, calm, t, calls, u),
 ): AsksNext(n, cfg, own, run, calm, World::Follows_from(init, sorts, Stopped), calls, u) {
-    let lists := λ(more: About → List<Linux::Reply>) (i: About) => World::answers(sorts, calls, i) ++ more(i);
+    let lists := λ (more: About → List<Linux::Reply>) (i: About) => World::answers(sorts, calls, i) ++ more(i);
     let Says :=
-        λ(more: About → List<Linux::Reply>) => World::Says(Stopped(lists(more)), World::start_with(init, sorts, lists(more)));
+        λ (more: About → List<Linux::Reply>) => World::Says(Stopped(lists(more)), World::start_with(init, sorts, lists(more)));
     have with_more: (more: About → List<Linux::Reply>) → AsksNext(n, cfg, own, run, calm, Says(more), calls, u) := λ more => {
         let start := World::start_with(init, sorts, lists(more));
         let along := World::goes_along_from(init, sorts, start, Refl(), Refl(), calls, fresh, more, λ _ => Refl());
@@ -874,7 +874,7 @@ theorem calls_of_a_program_from(
         let same := linux.same(calls, u, made);
         have says: Says(more)(calls, Sight::asked(run, u + a.call.time, a.call.home, a.call.regs)) := {
             have sees :=
-                eq_subst_r(λ(s: Sight) => Sight::Of(own.having(World::given(calls)), a.view, s), Undisturbed::asked_in_run(run, u, a.call.time, a.call.home, a.call.regs), a.call.sight);
+                eq_subst_r(λ (s: Sight) => Sight::Of(own.having(World::given(calls)), a.view, s), Undisturbed::asked_in_run(run, u, a.call.time, a.call.home, a.call.regs), a.call.sight);
             have asked := Linux::same_request(sees, a.asks);
             λ _ none => {
                 rw(asked, a.is) in none;
@@ -890,19 +890,19 @@ theorem calls_of_a_program_from(
         let other := with_more(more);
         let same := Undisturbed::one_call(calm, other.call, next.call);
         let P :=
-            λ(x: ℕ) (j: Home(n)) (r: Regs) => World::Says(Stopped(lists(more)), World::start_with(init, sorts, lists(more)), calls, Sight::asked(run, x, j, r));
+            λ (x: ℕ) (j: Home(n)) (r: Regs) => World::Says(Stopped(lists(more)), World::start_with(init, sorts, lists(more)), calls, Sight::asked(run, x, j, r));
         have time: P(next.time, other.home, other.regs) :=
-            J(λ(x: ℕ) _ => P(x, other.home, other.regs), other.says, same.left);
+            J(λ (x: ℕ) _ => P(x, other.home, other.regs), other.says, same.left);
         have home: P(next.time, next.home, other.regs) :=
-            J(λ(j: Home(n)) _ => P(next.time, j, other.regs), time, same.right.left);
+            J(λ (j: Home(n)) _ => P(next.time, j, other.regs), time, same.right.left);
         have says: P(next.time, next.home, next.regs) :=
-            J(λ(r: Regs) _ => P(next.time, next.home, r), home, same.right.right);
+            J(λ (r: Regs) _ => P(next.time, next.home, r), home, same.right.right);
         λ none => {
             let r := Linux::Sight::request(Sight::asked(run, next.time, next.home, next.regs));
             let along :=
                 World::goes_along_from(init, sorts, World::start_with(init, sorts, lists(more)), Refl(), Refl(), calls, fresh, more, λ _ => Refl());
             have about_eq: World::start_with(init, sorts, lists(more)).after(calls).numbers.about(r) = World::numbers(sorts, calls).about(r) :=
-                map_eq(λ(n: Numbers) => n.about(r), _, _, along.numbers).trans(World::numbers_from_about(init, sorts, calls, r));
+                map_eq(λ (n: Numbers) => n.about(r), _, _, along.numbers).trans(World::numbers_from_about(init, sorts, calls, r));
             {
                 have it := says(along.along);
                 rw(about_eq) in it;

@@ -55,7 +55,7 @@ theorem List::put_in_window<A>(
                     have here: xs.put_window(b, ys).get(b + (j - b)) = ys.get(j - b) :=
                         nth_put_window(xs, b, ys, j - b, by omega, by omega);
                     have here: xs.put_window(b, ys).get(j) = ys.get(j - b) :=
-                        cong(λ(k: ℕ) => xs.put_window(b, ys).get(k), _, _, at).trans(here);
+                        cong(λ (k: ℕ) => xs.put_window(b, ys).get(k), _, _, at).trans(here);
                     rw(here, List::nth_put(xs.part(b, n), i, x, inside, j - b));
                     if is: j - b = i {
                         have is: j = b + i := by omega;
@@ -64,7 +64,7 @@ theorem List::put_in_window<A>(
                     } else {
                         have not: ¬(j = b + i) := λ is2 => is(by omega);
                         rw(Condition::skipped(not));
-                        Eq::trans(List::nth_start(_, n, j - b, by omega), Eq::trans(List::nth_from(xs, b, j - b), cong(λ(k: ℕ) => xs.get(k), _, _, at)))
+                        Eq::trans(List::nth_start(_, n, j - b, by omega), Eq::trans(List::nth_from(xs, b, j - b), cong(λ (k: ℕ) => xs.get(k), _, _, at)))
                     }
                 },
             },
@@ -81,9 +81,9 @@ theorem List::put_there<A>(
     there: k < xs.len(),
 ): xs.put_window(b, put_at(ws, i, x, low)) = put_at(xs, k, x, there) {
     have long: xs.part(b, m).len() = m := List::len_part(xs, b, m, room);
-    have less: i < m := eq_subst_r(λ(n: ℕ) => i < n, cong(λ(ys: List<A>) => ys.len(), _, _, is).trans(long), low);
-    have inside: i < xs.part(b, m).len() := eq_subst_l(λ(n: ℕ) => i < n, long, less);
-    Eq::trans(cong(λ(ys: List<A>) => xs.put_window(b, ys.replace(i, x)), _, _, is), Eq::trans(List::put_in_window(xs, b, m, i, x, room, less, inside, by omega), cong(λ(k: ℕ) => xs.replace(k, x), _, _, at)))
+    have less: i < m := eq_subst_r(λ (n: ℕ) => i < n, cong(λ (ys: List<A>) => ys.len(), _, _, is).trans(long), low);
+    have inside: i < xs.part(b, m).len() := eq_subst_l(λ (n: ℕ) => i < n, long, less);
+    Eq::trans(cong(λ (ys: List<A>) => xs.put_window(b, ys.replace(i, x)), _, _, is), Eq::trans(List::put_in_window(xs, b, m, i, x, room, less, inside, by omega), cong(λ (k: ℕ) => xs.replace(k, x), _, _, at)))
 }
 
 theorem List::take_put<A>(ws: List<A>, i: ℕ, x: A, low: i < ws.len()): put_at(ws, i, x, low).take(i) = ws.take(i) {
@@ -99,7 +99,7 @@ theorem List::one_more<A>(
     first: ws.take(i) = old.take(i),
     is: old.get(i) = Some(x),
 ): put_at(ws, i, x, low).take(i + 1) = old.take(i + 1) {
-    take_next(_, i, nth_put_at_same(ws, i, x, low)).trans(cong(λ(xs: List<A>) => xs ++ [x], _, _, List::take_put(ws, i, x, low).trans(first)).trans(take_next(old, i, is).symm))
+    take_next(_, i, nth_put_at_same(ws, i, x, low)).trans(cong(λ (xs: List<A>) => xs ++ [x], _, _, List::take_put(ws, i, x, low).trans(first)).trans(take_next(old, i, is).symm))
 }
 
 // Seen from the other side: a part is changed where the list is.
@@ -112,7 +112,7 @@ theorem List::part_put<A>(
 ): put_at(xs, k, x, there).part(b, m) = put_at(xs.part(b, m), i, x, low) {
     have long: xs.part(b, m).len() = m := List::len_part(xs, b, m, room);
     have size: put_at(xs.part(b, m), i, x, low).len() = m := length_replace(_, _, _).trans(long);
-    Eq::trans(cong(λ(ys: List<A>) => ys.part(b, m), _, _, List::put_there(xs, xs.part(b, m), b, m, i, k, x, Refl(), room, low, at, there).symm), Eq::trans(cong(λ(n: ℕ) => xs.put_window(b, put_at(xs.part(b, m), i, x, low)).part(b, n), _, _, size), List::written_here(xs, _, b, by omega)))
+    Eq::trans(cong(λ (ys: List<A>) => ys.part(b, m), _, _, List::put_there(xs, xs.part(b, m), b, m, i, k, x, Refl(), room, low, at, there).symm), Eq::trans(cong(λ (n: ℕ) => xs.put_window(b, put_at(xs.part(b, m), i, x, low)).part(b, n), _, _, size), List::written_here(xs, _, b, by omega)))
 }
 
 theorem List::part_put_other<A>(

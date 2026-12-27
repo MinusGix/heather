@@ -26,7 +26,7 @@ fn CReal::cauchy_regular_seq(xs: ℕ → CReal, hc: CReal::CauchySeq(xs), k: ℕ
 // The modulus need not be monotone. The sum of the indices belongs
 // to both tails and serves as an intermediate point.
 theorem CReal::cauchy_regular(xs: ℕ → CReal, hc: CReal::CauchySeq(xs)): cRegular(CReal::cauchy_regular_seq(xs, hc)) {
-    λ(m, n: ℕ) => {
+    λ (m, n: ℕ) => {
         let i := CReal::cauchy_index(xs, hc, m);
         let j := CReal::cauchy_index(xs, hc, n);
         near_join(xs(i), xs(i + j), xs(j), inv_pow2(m), inv_pow2(n), hc(m).proof(i, i + j, le_refl(i), le_add_l(i, j)), hc(n).proof(i + j, j, le_add_r(i, j), le_refl(j)))
@@ -37,11 +37,11 @@ theorem CReal::cauchy_complete(xs: ℕ → CReal, hc: CReal::CauchySeq(xs)): Exi
     let a := CReal::cauchy_regular_seq(xs, hc);
     let r := CReal::cauchy_regular(xs, hc);
     let x := clim(a, r);
-    ⟨x, λ(k: ℕ) => {
+    ⟨x, λ (k: ℕ) => {
         let j := k + 1;
         let i := CReal::cauchy_index(xs, hc, j);
         let d := inv_pow2(j);
-        ⟨i, λ(n: ℕ, hn: i <= n) => near_widen(xs(n), x, radd(d, d), inv_pow2(k), near_join(xs(n), xs(i), x, d, d, hc(j).proof(n, i, hn, le_refl(i)), near_flip(x, a(j), d, clim_near(a, r, j))), le_of_le_of_same(radd(d, d), radd(d, d), inv_pow2(k), rle_refl(radd(d, d)), inv_pow2_half(k)))⟩
+        ⟨i, λ (n: ℕ, hn: i <= n) => near_widen(xs(n), x, radd(d, d), inv_pow2(k), near_join(xs(n), xs(i), x, d, d, hc(j).proof(n, i, hn, le_refl(i)), near_flip(x, a(j), d, clim_near(a, r, j))), le_of_le_of_same(radd(d, d), radd(d, d), inv_pow2(k), rle_refl(radd(d, d)), inv_pow2_half(k)))⟩
     }⟩
 }
 
@@ -50,7 +50,7 @@ theorem CReal::converges_unique(
     hx: CReal::Converges(xs, x),
     hy: CReal::Converges(xs, y),
 ): RealSame(x, y) {
-    real_equal(x, y, near_closed(x, y, rzero(), λ(k: ℕ) => {
+    real_equal(x, y, near_closed(x, y, rzero(), λ (k: ℕ) => {
         let j := finer(k);
         let a := hx(j);
         let b := hy(j);

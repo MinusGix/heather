@@ -15,7 +15,7 @@ theorem copy_empty_impossible(i: ℕ, h: i < 0): Empty { nat_succ_not_le_zero(i,
 theorem copy_empty_reads<M>(data: ByteReadAccess<M>, spans: Spans, h: Heap, m: M, src: Loc):
     CopyGaps(data, spans, h, m, src, 0) ∧ CopyReadable(data, spans, m, src, 0)
 {
-    ⟨λ(i: ℕ, k: i < 0) => false_elim(copy_empty_impossible(i, k)), λ(i: ℕ, k: i < 0) => false_elim(copy_empty_impossible(i, k))⟩
+    ⟨λ (i: ℕ, k: i < 0) => false_elim(copy_empty_impossible(i, k)), λ (i: ℕ, k: i < 0) => false_elim(copy_empty_impossible(i, k))⟩
 }
 
 theorem copy_defined<M>(

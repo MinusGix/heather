@@ -57,7 +57,7 @@ namespace AesRounds {
 
     theorem read_same(f, g: ℕ → Byte, same: ∀ i < 16, f(i) = g(i)): Aes::State::read(f) = Aes::State::read(g) {
         let word :=
-            λ(c: ℕ, h: c < 4) => Aes::Word::ext(same(0 + mul(4, c), by omega), same(1 + mul(4, c), by omega), same(2 + mul(4, c), by omega), same(3 + mul(4, c), by omega));
+            λ (c: ℕ, h: c < 4) => Aes::Word::ext(same(0 + mul(4, c), by omega), same(1 + mul(4, c), by omega), same(2 + mul(4, c), by omega), same(3 + mul(4, c), by omega));
         Aes::State::ext(word(0, by omega), word(1, by omega), word(2, by omega), word(3, by omega))
     }
 
@@ -154,7 +154,7 @@ namespace AesRounds {
         same: ∀ b: Byte, f(b) = g(b),
         x: Bits(32),
     ): column(Lanes::mapLanes(8, f, x)) = column(x).map(g) {
-        let byte := λ(j: ℕ, h: Lt(j, 32 / 8)) => Lanes::map(8, f, x, j, h).trans(same(x.lane(8, j)));
+        let byte := λ (j: ℕ, h: Lt(j, 32 / 8)) => Lanes::map(8, f, x, j, h).trans(same(x.lane(8, j)));
         Aes::Word::ext(byte(0, by omega), byte(1, by omega), byte(2, by omega), byte(3, by omega))
     }
 
@@ -175,11 +175,11 @@ namespace AesRounds {
     theorem circulant_is(r0, r1, r2, r3: Byte, x: Bits(32)):
         column(Aes::circulant([r0, r1, r2, r3], x)) = Aes::matrix(Aes::Word::mk(r0, r3, r2, r1), column(x))
     {
-        let part := λ(r: Byte, i: ℕ) => Lanes::mapLanes(8, Aes::mul(r), Words::rotateRight(8 * i, x));
+        let part := λ (r: Byte, i: ℕ) => Lanes::mapLanes(8, Aes::mul(r), Words::rotateRight(8 * i, x));
         have parts: Aes::circulant([r0, r1, r2, r3], x) = 0 ⊕ part(r0, 0) ⊕ part(r1, 1) ⊕ part(r2, 2) ⊕ part(r3, 3) :=
             Refl();
         let each :=
-            λ(r: Byte, i: ℕ, h: i < 4) => column_times(r, Words::rotateRight(8 * i, x)).trans(cong_fn(λ w => w.map(Aes::times(r)), turned(x, i, h)));
+            λ (r: Byte, i: ℕ, h: i < 4) => column_times(r, Words::rotateRight(8 * i, x)).trans(cong_fn(λ w => w.map(Aes::times(r)), turned(x, i, h)));
         let first := cong_fn(column, Poly2::zero_add(part(r0, 0))).trans(each(r0, 0, by omega));
         cong_fn(column, parts).trans(columns_add(columns_add(columns_add(first, each(r1, 1, by omega)), each(r2, 2, by omega)), each(r3, 3, by omega)).trans(four_turns(r0, r1, r2, r3, x.lane(8, 0), x.lane(8, 1), x.lane(8, 2), x.lane(8, 3))))
     }
@@ -189,8 +189,8 @@ namespace AesRounds {
     }
 
     theorem column_at(x: Bits(128), c: ℕ): column(x.lane(32, c)) = word_at(x.lane(8), c) {
-        let byte := λ(r: ℕ, h: Lt(r, 4)) => Lanes::inner(x, 32, 8, 4, c, r, Refl(), h);
-        let place := λ(i, j: ℕ, e: i = j) => cong_fn(x.lane(8), e);
+        let byte := λ (r: ℕ, h: Lt(r, 4)) => Lanes::inner(x, 32, 8, 4, c, r, Refl(), h);
+        let place := λ (i, j: ℕ, e: i = j) => cong_fn(x.lane(8), e);
         Aes::Word::ext(Eq::trans(byte(0, by omega), place(_, _, by omega)), Eq::trans(byte(1, by omega), place(_, _, by omega)), Eq::trans(byte(2, by omega), place(_, _, by omega)), Eq::trans(byte(3, by omega), place(_, _, by omega)))
     }
 
@@ -318,9 +318,9 @@ namespace AesRounds {
         have taken: ∀ i, c: ℕ, 2 * i + 1 = c → column(x.lane(64, i).lane(32, 1)) = word_at(x.lane(8), c) :=
             λ i c e => cong_fn(column, Lanes::inner(x, 64, 32, 2, i, 1, Refl(), by omega).trans(cong_fn(x.lane(32), e))).trans(column_at(x, c));
         let low :=
-            λ(i, c, d: ℕ, h: i < 2, e: 2 * i + 0 = c, e': 2 * i + 1 = d) => made(i, 0, c, h, by omega, e).trans(key_words_low(rcon, x.lane(64, i)).trans(cong_fn(Aes::sub_word, taken(i, d, e'))));
+            λ (i, c, d: ℕ, h: i < 2, e: 2 * i + 0 = c, e': 2 * i + 1 = d) => made(i, 0, c, h, by omega, e).trans(key_words_low(rcon, x.lane(64, i)).trans(cong_fn(Aes::sub_word, taken(i, d, e'))));
         let high :=
-            λ(i, d: ℕ, h: i < 2, e: 2 * i + 1 = d) => made(i, 1, d, h, by omega, e).trans(key_words_high(rcon, x.lane(64, i)).trans(cong_fn(λ w => Aes::sub_word(Aes::rot_word(w)).add(Aes::Word::mk(rcon, 0, 0, 0)), taken(i, d, e))));
+            λ (i, d: ℕ, h: i < 2, e: 2 * i + 1 = d) => made(i, 1, d, h, by omega, e).trans(key_words_high(rcon, x.lane(64, i)).trans(cong_fn(λ w => Aes::sub_word(Aes::rot_word(w)).add(Aes::Word::mk(rcon, 0, 0, 0)), taken(i, d, e))));
         assisted_is(y.lane(8), x.lane(8), _, low(0, 0, 1, by omega, by omega, by omega), high(0, 1, by omega, by omega), low(1, 2, 3, by omega, by omega, by omega), high(1, 3, by omega, by omega))
     }
 }

@@ -170,7 +170,7 @@ namespace Native {
     }
 
     theorem small_word(n: ℕ, small: n < pow(2, 32)): Bits::zext(64, BitVec::ofNat(n, n := 32)) = BitVec::ofNat(n) {
-        map_eq(λ(n: ℕ) => BitVec::ofNat(n, n := 64), _, _, BitVec::toNat_ofNat(32, n, small))
+        map_eq(λ (n: ℕ) => BitVec::ofNat(n, n := 64), _, _, BitVec::toNat_ofNat(32, n, small))
     }
 
     // The registers of what comes behind the first row, and of the arguments behind both.
@@ -211,7 +211,7 @@ namespace Native {
         let i := Asm::movImm(Size::b32, Gpr::rdi, room_at);
         let j := Asm::movImm(Size::b32, Gpr::rsi, count);
         let one := two_parts(own, la, [i], [j], there);
-        let P1 := λ(w: View) => FirstSet(count, v, w with { gpr = w.gpr with { rsi = BitVec::ofNat(count) } });
+        let P1 := λ (w: View) => FirstSet(count, v, w with { gpr = w.gpr with { rsi = BitVec::ofNat(count) } });
         Eventually::then(line_does(own, sound, P1, v, la, _, i, Refl(), at_, one.fst, λ u => ((), FirstSet::mk(SameBehind::mk(Refl(), Refl(), Refl(), Refl()), small_word(room_at, le_of_leb(_, _, Refl())), Refl(), Refl(), Refl()))), λ x h => line_does(own, sound, λ w => FirstSet(count, v, w), x, _, _, j, Refl(), h.snd, one.snd, λ u => ((), FirstSet::mk(SameBehind::mk(h.fst.same.sp, h.fst.same.mem, h.fst.same.r8, h.fst.same.r9), h.fst.rdi, small_word(count, small), h.fst.rdx, h.fst.rcx))))
     }
 
@@ -229,7 +229,7 @@ namespace Native {
         let i := Asm::movImm(Size::b32, Gpr::rdx, start);
         let j := Asm::movImm(Size::b32, Gpr::rcx, n);
         let one := two_parts(own, la, [i], [j], there);
-        let P1 := λ(w: View) => SecondSet(start, n, v, w with { gpr = w.gpr with { rcx = BitVec::ofNat(n) } });
+        let P1 := λ (w: View) => SecondSet(start, n, v, w with { gpr = w.gpr with { rcx = BitVec::ofNat(n) } });
         Eventually::then(line_does(own, sound, P1, v, la, _, i, Refl(), at_, one.fst, λ u => ((), SecondSet::mk(SameBehind::mk(Refl(), Refl(), Refl(), Refl()), Refl(), Refl(), small_word(start, at_most), Refl()))), λ x h => line_does(own, sound, λ w => SecondSet(start, n, v, w), x, _, _, j, Refl(), h.snd, one.snd, λ u => ((), SecondSet::mk(SameBehind::mk(h.fst.same.sp, h.fst.same.mem, h.fst.same.r8, h.fst.same.r9), h.fst.rdi, h.fst.rsi, h.fst.rdx, small_word(n, small)))))
     }
 
@@ -303,7 +303,7 @@ namespace Native {
     theorem items_count(w: Width, m: Bytewise, p: Linear, n: ℕ): items_at(w, m, p, n).len() = n {
         match n generalizing (p) {
             0 => Refl(),
-            _ + 1 with (ih) => map_eq(λ(n: ℕ) => Succ(n), _, _, ih(_)),
+            _ + 1 with (ih) => map_eq(λ (n: ℕ) => Succ(n), _, _, ih(_)),
         }
     }
 
@@ -320,9 +320,9 @@ namespace Native {
             0 => λ _ i low => false_elim(none_there(i, low)),
             n + 1 with (ih) => λ p i low => match i {
                 0 =>
-                    map_eq(λ(a: Linear) => m.word(bits(w), bytes_of(w), a), _, _, map_eq(λ(k: ℕ) => p.add(BitVec::ofNat(k)), _, _, mul_zero(bytes_of(w))).trans(Linear::plus_zero(p))),
+                    map_eq(λ (a: Linear) => m.word(bits(w), bytes_of(w), a), _, _, map_eq(λ (k: ℕ) => p.add(BitVec::ofNat(k)), _, _, mul_zero(bytes_of(w))).trans(Linear::plus_zero(p))),
                 i + 1 =>
-                    Eq::trans(map_eq(λ(a: Linear) => m.word(bits(w), bytes_of(w), a), _, _, Linear::plus_plus(p, bytes_of(w), bytes_of(w) * i).trans(map_eq(λ(k: ℕ) => p.add(BitVec::ofNat(k)), _, _, times_next(bytes_of(w), i)))), ih(_, i, one_down(low))),
+                    Eq::trans(map_eq(λ (a: Linear) => m.word(bits(w), bytes_of(w), a), _, _, Linear::plus_plus(p, bytes_of(w), bytes_of(w) * i).trans(map_eq(λ (k: ℕ) => p.add(BitVec::ofNat(k)), _, _, times_next(bytes_of(w), i)))), ih(_, i, one_down(low))),
             },
         }
     }
@@ -338,8 +338,8 @@ namespace Native {
                 rw(long, swap);
                 small
             },
-            λ i low => item_in(w, p, n, i, eq_subst_r(λ(k: ℕ) => i < k, long, low)),
-            λ i low => item_there(w, m, n)(p, i, eq_subst_r(λ(k: ℕ) => i < k, long, low)),
+            λ i low => item_in(w, p, n, i, eq_subst_r(λ (k: ℕ) => i < k, long, low)),
+            λ i low => item_there(w, m, n)(p, i, eq_subst_r(λ (k: ℕ) => i < k, long, low)),
         )
     }
 }

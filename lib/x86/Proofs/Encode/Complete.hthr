@@ -122,7 +122,7 @@ record Picks(w: Seen, first, count: ℕ, us: List<Variant>) {
 
 // One of the forms can be written, given the room that reading left.
 record Done(w: Seen, E: Slots, fs: List<Form>, o: Operands) {
-    out: (n: ℕ, seen: Bool) → Only(E, o) → Ok(w, E, o, n) → ((E.contains(Slots::Slot::operand) || w.v.conditions.any(Select::readsModrm(false))) = true → seen = true) → Le(Parsed::headLength(w.h) + Prefixes::flag(seen) + n, Head::maxLength) → Sigma(λ(f: Form) => Member<_>(f, fs) × Form::bytes(0, w.d, f).isSome()),
+    out: (n: ℕ, seen: Bool) → Only(E, o) → Ok(w, E, o, n) → ((E.contains(Slots::Slot::operand) || w.v.conditions.any(Select::readsModrm(false))) = true → seen = true) → Le(Parsed::headLength(w.h) + Prefixes::flag(seen) + n, Head::maxLength) → Sigma(λ (f: Form) => Member<_>(f, fs) × Form::bytes(0, w.d, f).isSome()),
 }
 
 namespace Complete {
@@ -139,7 +139,7 @@ namespace Complete {
         }
     }
 
-    theorem any_mem<α>(p: α → Bool, xs: List<α>, e: xs.any(p)): Sigma(λ(x: α) => Member<_>(x, xs) × p(x)) {
+    theorem any_mem<α>(p: α → Bool, xs: List<α>, e: xs.any(p)): Sigma(λ (x: α) => Member<_>(x, xs) × p(x)) {
         match xs {
             [] => by ground(List::any),
             [x, ..xs] => Basics::by_cases(p(x), λ a => (x, (Member::head(_), a)), λ a => {
@@ -230,7 +230,7 @@ namespace Complete {
             [] => Feed::none_ne(e),
             [y, ..ys] with (ih) => match find_mem_pick(p(y), Some(y), List::find_opt(p, ys), Some(x), e) {
                 inl(a) =>
-                    Path::carry(λ(z: α) => Member<_>(z, [y, ..ys]) × p(z), Feed::some_inj(a.snd), (Member::head(_), a.fst)),
+                    Path::carry(λ (z: α) => Member<_>(z, [y, ..ys]) × p(z), Feed::some_inj(a.snd), (Member::head(_), a.fst)),
                 inr(a) => {
                     let r := ih(a.snd);
                     (Member::tail(_, _, r.fst), r.snd)
@@ -247,7 +247,7 @@ namespace Complete {
     theorem of_map<α, β>(
         g: α → β, xs: List<α>, { y: β },
         m: Member<_>(y, List::map(g, xs)),
-    ): Sigma(λ(x: α) => Member<_>(x, xs) × (y = g(x))) {
+    ): Sigma(λ (x: α) => Member<_>(x, xs) × (y = g(x))) {
         match xs {
             [] => by ground(m),
             [x, ..xs] => match mem_cons(m) {
@@ -263,7 +263,7 @@ namespace Complete {
     theorem of_flatMap<α, β>(
         g: α → List<β>, xs: List<α>, { y: β },
         m: Member<_>(y, List::flatMap(g, xs)),
-    ): Sigma(λ(x: α) => Member<_>(x, xs) × Member<_>(y, g(x))) {
+    ): Sigma(λ (x: α) => Member<_>(x, xs) × Member<_>(y, g(x))) {
         match xs {
             [] => by ground(m, List::flatMap, List::flatten),
             [x, ..xs] => match mem_append(g(x), _, m) {
@@ -279,7 +279,7 @@ namespace Complete {
     theorem found<α, β>(
         g: α → Option<β>, xs: List<α>, { y: β },
         e: List::findSome_opt(g, xs) = Some(y),
-    ): Sigma(λ(x: α) => Member<_>(x, xs) × (g(x) = Some(y))) {
+    ): Sigma(λ (x: α) => Member<_>(x, xs) × (g(x) = Some(y))) {
         match xs {
             [] => Feed::none_ne(e),
             [x, ..xs] => Basics::by_option(
@@ -355,7 +355,7 @@ namespace Complete {
     theorem code_lt(l: Length): Lt(l.code(), 3) { by ground(Length::code) }
 
     theorem rmOf_eq_go(x: RmField, c: When, a: Form::rmBits(c) = Some(x)):
-        Sigma(λ(n: ℕ) => Lt(n, 8) × (x = RmField::reg(RegField::plain(n))))
+        Sigma(λ (n: ℕ) => Lt(n, 8) × (x = RmField::reg(RegField::plain(n))))
     {
         match c {
             modrm(n) =>
@@ -367,7 +367,7 @@ namespace Complete {
     }
 
     theorem rmOf_eq(v: Variant, { x: RmField }, e: rmOf(v) = Some(x)):
-        Sigma(λ(n: ℕ) => Lt(n, 8) × (x = RmField::reg(RegField::plain(n))))
+        Sigma(λ (n: ℕ) => Lt(n, 8) × (x = RmField::reg(RegField::plain(n))))
     {
         rmOf_eq_go(x, _, found(Form::rmBits, v.conditions, e).snd.snd)
     }
@@ -414,7 +414,7 @@ namespace Complete {
         (Bits::field(a.append(m), 6, 2) = m.field(6, 2)) × (Bits::field(a.append(m), 0, 3) = m.field(0, 3))
     {
         let h := recorded_fields_whole(a, m);
-        let step := λ(lo, len: ℕ, e: ((BitVec::toNat(a) * 256 + BitVec::toNat(m)) / pow(2, lo)) % pow(2, len) = (BitVec::toNat(m) / pow(2, lo)) % pow(2, len)) =>
+        let step := λ (lo, len: ℕ, e: ((BitVec::toNat(a) * 256 + BitVec::toNat(m)) / pow(2, lo)) % pow(2, len) = (BitVec::toNat(m) / pow(2, lo)) % pow(2, len)) =>
             Path::then(recorded_fields_number(a.append(m), lo, len), Path::then(Path::along(λ z => (z / pow(2, lo)) % pow(2, len), h), Path::then(e, Path::back(recorded_fields_number(m, lo, len)))));
         (step(6, 2, recorded_fields_high(BitVec::toNat(a), BitVec::toNat(m))), step(0, 3, recorded_fields_low(BitVec::toNat(a), BitVec::toNat(m))))
     }
@@ -751,7 +751,7 @@ namespace Complete {
 
 namespace Fits {
     theorem rm_cases(f: Form):
-        Sum::<f.operands.rm = Some(f.rm()), (f.operands.rm = None) × Sum::<f.rm() = RmField::inOpcode(RegField::plain(0)), (Complete::rmOf(f.variant) = Some(f.rm())) × Sigma(λ(n: ℕ) => Lt(n, 8) × (f.rm() = RmField::reg(RegField::plain(n))))>>
+        Sum::<f.operands.rm = Some(f.rm()), (f.operands.rm = None) × Sum::<f.rm() = RmField::inOpcode(RegField::plain(0)), (Complete::rmOf(f.variant) = Some(f.rm())) × Sigma(λ (n: ℕ) => Lt(n, 8) × (f.rm() = RmField::reg(RegField::plain(n))))>>
     {
         Basics::by_option(
             f.operands.rm,
@@ -875,7 +875,7 @@ namespace Fits {
         l, m, other: Bool, o: Option<Rep>, p: MandatoryPrefix,
         h: ¬((if l { o.getD(p.rep()) } else if m { MandatoryPrefix::rep(if l { MandatoryPrefix::np } else if other { MandatoryPrefix::p66 } else { p }) } else { Rep::none }) = Rep::none),
     ):
-        Sum::<Sigma(λ(r: Rep) => (o = Some(r)) × ¬(r = Rep::none)), Sum::<(l = true), (m = true)> × ¬(p.rep() = Rep::none)>
+        Sum::<Sigma(λ (r: Rep) => (o = Some(r)) × ¬(r = Rep::none)), Sum::<(l = true), (m = true)> × ¬(p.rep() = Rep::none)>
     {
         match o {
             Some(r) =>
@@ -969,18 +969,18 @@ namespace Fits {
         RegField::fits(w.d, w.h, f.rm().register()) × Within(f.rm().baseNumber(), w.h.b) × Within(f.rm().indexNumber(), w.h.x + w.h.x4) × ((r: RegField) → f.rm().vectorIndex() = Some(r) → VvvvOk(w, r)) × (f.rm().base() = f.operands.rm.bind(RmField::base)) × (f.rm().isMemory() = Option::any(RmField::isMemory, f.operands.rm))
     {
         let Fine :=
-            λ(y: RmField, o: Option<RmField>) => RegField::fits(w.d, w.h, y.register()) × Within(y.baseNumber(), w.h.b) × Within(y.indexNumber(), w.h.x + w.h.x4) × ((r: RegField) → y.vectorIndex() = Some(r) → VvvvOk(w, r)) × (y.base() = o.bind(RmField::base)) × (y.isMemory() = Option::any(RmField::isMemory, o));
+            λ (y: RmField, o: Option<RmField>) => RegField::fits(w.d, w.h, y.register()) × Within(y.baseNumber(), w.h.b) × Within(y.indexNumber(), w.h.x + w.h.x4) × ((r: RegField) → y.vectorIndex() = Some(r) → VvvvOk(w, r)) × (y.base() = o.bind(RmField::base)) × (y.isMemory() = Option::any(RmField::isMemory, o));
         let low := Address::within_low(0, le_of_leb(1, 8, Refl()));
         match rm_cases(f) {
             inl(e) => {
                 let x := k.ok.rm.snd.snd(_, e);
-                Path::carry(λ(o: Option<RmField>) => Fine(f.rm(), o), Path::back(e), (x.fits, (x.base, (x.index, (x.vector, (Refl(), Refl()))))))
+                Path::carry(λ (o: Option<RmField>) => Fine(f.rm(), o), Path::back(e), (x.fits, (x.base, (x.index, (x.vector, (Refl(), Refl()))))))
             },
             inr((e, inl(a))) =>
-                Path::carry(λ(y: RmField) => Fine(y, f.operands.rm), Path::back(a), Path::carry(λ(o: Option<RmField>) => Fine(RmField::inOpcode(RegField::plain(0)), o), Path::back(e), (Refl(), (low(_), (low(_), (λ r => Feed::none_ne, (Refl(), Refl()))))))),
+                Path::carry(λ (y: RmField) => Fine(y, f.operands.rm), Path::back(a), Path::carry(λ (o: Option<RmField>) => Fine(RmField::inOpcode(RegField::plain(0)), o), Path::back(e), (Refl(), (low(_), (low(_), (λ r => Feed::none_ne, (Refl(), Refl()))))))),
             inr((e, inr(a))) => {
                 let n := a.snd.fst;
-                Path::carry(λ(y: RmField) => Fine(y, f.operands.rm), Path::back(a.snd.snd.snd), Path::carry(λ(o: Option<RmField>) => Fine(RmField::reg(RegField::plain(n)), o), Path::back(e), (Refl(), (Address::within_low(n, a.snd.snd.fst, _), (low(_), (λ r => Feed::none_ne, (Refl(), Refl())))))))
+                Path::carry(λ (y: RmField) => Fine(y, f.operands.rm), Path::back(a.snd.snd.snd), Path::carry(λ (o: Option<RmField>) => Fine(RmField::reg(RegField::plain(n)), o), Path::back(e), (Refl(), (Address::within_low(n, a.snd.snd.fst, _), (low(_), (λ r => Feed::none_ne, (Refl(), Refl())))))))
             },
         }
     }
@@ -1223,9 +1223,9 @@ namespace Fits {
             f.operands.length,
             λ e => Sum::inr(((by ground(e, Form::length, Complete::firstLength)), λ h => {
                 let there: f.operands.length.isSome() := marks(k).snd.snd.snd(h.fst, h.snd);
-                Ground::differ(Path::then(Path::back(Path::along(λ(x: Option<Length>) => x.isSome(), e)), there))
+                Ground::differ(Path::then(Path::back(Path::along(λ (x: Option<Length>) => x.isSome(), e)), there))
             })),
-            λ l e => Sum::inl(Path::then(Path::along(λ(x: Option<Length>) => x.or(List::findSome_opt(Form::shortest, f.variant.conditions)).getD(Length::v128).code(), e), k.ok.length(l, e))),
+            λ l e => Sum::inl(Path::then(Path::along(λ (x: Option<Length>) => x.or(List::findSome_opt(Form::shortest, f.variant.conditions)).getD(Length::v128).code(), e), k.ok.length(l, e))),
         )
     }
 }
@@ -1237,7 +1237,7 @@ namespace Complete {
         k: Fits(w, E, f, n),
         ls: List<Length>,
         e: w.v.conditions.contains(When::lengthIn(ls)),
-    ): Sigma(λ(l: Length) => Member<_>(l, ls) × (Select::lengthOf(w.h, w.m) = l.code())) {
+    ): Sigma(λ (l: Length) => Member<_>(l, ls) × (Select::lengthOf(w.h, w.m) = l.code())) {
         of_map(Length::code, ls, mem_of_contains(_, _, known(w, When::lengthIn(ls), e)))
     }
 }
@@ -1401,7 +1401,7 @@ namespace Fits {
         k: Complete::Fits(w, E, f, n),
         { b: ℕ }, m: Member<_>(When::modrm(b), f.variant.conditions),
     ):
-        (w.m.toNat() = b) × Lacks(E, Slots::Slot::rm) × Sigma(λ(r: RegField) => (f.rm() = RmField::reg(r)) × ((0xC0 + (8 * (f.reg().number() % 8)) + (r.number() % 8)) = b))
+        (w.m.toNat() = b) × Lacks(E, Slots::Slot::rm) × Sigma(λ (r: RegField) => (f.rm() = RmField::reg(r)) × ((0xC0 + (8 * (f.reg().number() % 8)) + (r.number() % 8)) = b))
     {
         let s := k.settles(_, m);
         Basics::by_option(Complete::rmOf(f.variant), λ e => Feed::none_ne(by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Complete::not_found(Form::rmBits, m, e), Complete::settled, Select::test, Complete::rmOf, Form::rmBits, Form::rm, RegField::number, RmField::register, Option::or, List::findSome_opt, Bits::toNat, List::contains, Length::code, List::any, List::all)), λ x e => {
@@ -1463,7 +1463,7 @@ namespace Fits {
 
     theorem meets_go_fixed(
         x: RmField, a, b: ℕ,
-        h: Sigma(λ(r: RegField) => (x = RmField::reg(r)) × ((0xC0 + (8 * (a % 8)) + (r.number() % 8)) = b)),
+        h: Sigma(λ (r: RegField) => (x = RmField::reg(r)) × ((0xC0 + (8 * (a % 8)) + (r.number() % 8)) = b)),
     ): ((! x.isMemory()) && beq(0xC0 + (8 * (a % 8)) + (x.register().number() % 8), b)) = true {
         Path::carry(λ y => ((! y.isMemory()) && beq(0xC0 + (8 * (a % 8)) + (y.register().number() % 8), b)) = true, Path::back(h.snd.fst),
             Path::carry(λ z => beq(0xC0 + (8 * (a % 8)) + (h.fst.number() % 8), z), h.snd.snd, Basics::beq_self(0xC0 + (8 * (a % 8)) + (h.fst.number() % 8))))
@@ -1876,7 +1876,7 @@ namespace Fits {
         k: Complete::Fits(w, E, f, n),
         e: f.operands.recorded = None,
     ):
-        Sigma(λ(ops: List<Byte>) => (Form::operandBytes(0, w.d, f) = Some(ops)) × Le(ops.length() + f.operands.imm.length(), Prefixes::flag(! f.rm().bare()) + n))
+        Sigma(λ (ops: List<Byte>) => (Form::operandBytes(0, w.d, f) = Some(ops)) × Le(ops.length() + f.operands.imm.length(), Prefixes::flag(! f.rm().bare()) + n))
     {
         let k0 := k.ok.rm.fst;
         let room := k.ok.rm.snd.fst;
@@ -1937,7 +1937,7 @@ namespace Fits {
     theorem recorded_exact_fixed_only(
         c: When,
         q: (Form::regBits(c).isSome() && Form::rmBits(c).isSome()) = true,
-    ): Sigma(λ(b: ℕ) => c = When::modrm(b)) {
+    ): Sigma(λ (b: ℕ) => c = When::modrm(b)) {
         match c {
             modrm(b) => (b, Refl()),
             _ => by ground(q, Form::regBits, Form::rmBits, Option::isSome),
@@ -1950,7 +1950,7 @@ namespace Fits {
         c: When, m: Member<_>(c, f.variant.conditions),
         q: (Form::regBits(c).isSome() && Form::rmBits(c).isSome()) = true,
     ):
-        (f.rm().bare() = false) × Sigma(λ(rest: List<Byte>) => (Form::operandBytes(0, w.d, f) = Some([w.m, ..rest])) × Le(rest.length() + f.operands.imm.length(), n))
+        (f.rm().bare() = false) × Sigma(λ (rest: List<Byte>) => (Form::operandBytes(0, w.d, f) = Some([w.m, ..rest])) × Le(rest.length() + f.operands.imm.length(), n))
     {
         let only := recorded_exact_fixed_only(c, q);
         let pair := fixed(k, Path::carry(λ x => Member<_>(x, f.variant.conditions), only.snd, m));
@@ -2018,7 +2018,7 @@ namespace Fits {
         { x: Bits(11) },
         e: f.operands.recorded = Some(x),
     ):
-        (f.rm().bare() = false) × Sigma(λ(rest: List<Byte>) => (Form::operandBytes(0, w.d, f) = Some([w.m, ..rest])) × Le(rest.length() + f.operands.imm.length(), n))
+        (f.rm().bare() = false) × Sigma(λ (rest: List<Byte>) => (Form::operandBytes(0, w.d, f) = Some([w.m, ..rest])) × Le(rest.length() + f.operands.imm.length(), n))
     {
         let has := recorded_exact_has(E, f.operands.recorded, x, e, absent(k).snd.snd.snd.snd.snd);
         let why := k.recorded(has);
@@ -2031,9 +2031,9 @@ namespace Fits {
                 let bits := Complete::recorded_fields(Bits::zext(3, w.h.opcode), w.m);
                 let whole := k.ok.recorded(x, e);
                 let high: x.field(6, 2) = w.m.field(6, 2) :=
-                    Path::then(Path::along(λ(z: Bits(11)) => z.field(6, 2), whole), bits.fst);
+                    Path::then(Path::along(λ (z: Bits(11)) => z.field(6, 2), whole), bits.fst);
                 let low: x.field(0, 3) = w.m.field(0, 3) :=
-                    Path::then(Path::along(λ(z: Bits(11)) => z.field(0, 3), whole), bits.snd);
+                    Path::then(Path::along(λ (z: Bits(11)) => z.field(0, 3), whole), bits.snd);
                 let same := unrecorded_how(_, _, λ sib => Form::writing(0, w.d, f, sib) with { dispUnit = DecodeM::dispScale(w.h, w.v.tuple) },
                     λ sib => Writing(dispUnit = DecodeM::dispScale(w.h, w.v.tuple), least = w.m.field(6, 2), sib = sib || beq(w.m.field(0, 3), 4)), f.rm(),
                     λ sib => recorded_exact_writing(DecodeM::dispScale(w.h, w.v.tuple), f.operands.recorded, x, _, _, e, high, low, sib));
@@ -2145,7 +2145,7 @@ namespace Fits {
     ): Option::all(λ y => beq(y, Bits::zext(3, a).append(m)), o) {
         Path::carry(λ z => Option::all(λ y => beq(y, Bits::zext(3, a).append(m)), z), Path::back(e),
             Path::carry(λ z => beq(x, Bits::zext(3, z).append(m)), Path::back(s),
-                Path::carry(λ(z: Bits(11)) => beq(x, z), h, Basics::beq_self(x))))
+                Path::carry(λ (z: Bits(11)) => beq(x, z), h, Basics::beq_self(x))))
     }
 
     theorem written(
@@ -2217,7 +2217,7 @@ namespace Done {
         k: Complete::covers(E, first, count, us, rows),
     ): Done(w, E, Complete::entry(rows, o), o) {
         let key := w.h.opcodeKey();
-        let row := λ(j: ℕ, u: Variant) => rows.any(λ r => Complete::stands(E, j, u, r.fst, r.snd));
+        let row := λ (j: ℕ, u: Variant) => rows.any(λ r => Complete::stands(E, j, u, r.fst, r.snd));
         let all: us.all(row(key)) :=
             Complete::all_mem(λ j => us.all(row(j)), Complete::mem_range(count, first, key, p.key), k);
         let pair :=
@@ -2259,7 +2259,7 @@ namespace Seen {
 
 // Whatever the line reads can be written.
 record Covers(forms: Instr → List<Form>, l: Line) {
-    out: (w: Seen) → Picks(w, l.first, l.count, l.variants) → (s: DecodeState, bs: List<Byte>, i: Instr, s': DecodeState, bs': List<Byte>) → At(w.d, w.h, w.m, w.v.tuple, Spot(stage = if w.v.conditions.any(Select::readsModrm(false)) { Stage::modrm } else { Stage::start }, spent = 0), s, bs) → Address::run(l.read, s, bs) = Some(((i, s'), bs')) → Sigma(λ(f: Form) => Member<_>(f, forms(i)) × Form::bytes(0, w.d, f).isSome()),
+    out: (w: Seen) → Picks(w, l.first, l.count, l.variants) → (s: DecodeState, bs: List<Byte>, i: Instr, s': DecodeState, bs': List<Byte>) → At(w.d, w.h, w.m, w.v.tuple, Spot(stage = if w.v.conditions.any(Select::readsModrm(false)) { Stage::modrm } else { Stage::start }, spent = 0), s, bs) → Address::run(l.read, s, bs) = Some(((i, s'), bs')) → Sigma(λ (f: Form) => Member<_>(f, forms(i)) × Form::bytes(0, w.d, f).isSome()),
 }
 
 namespace Allows {
@@ -2384,7 +2384,9 @@ namespace Complete {
     theorem checked<α>(
         p: DecodeM(α), q: α → DecodeM(Unit), s: DecodeState, bs: List<Byte>, { x: (α × DecodeState) × List<Byte> },
         e: Address::run(p.bind(λ a => q(a).bind(λ _ => DecodeM::pure(a))), s, bs) = Some(x),
-    ): Sigma(λ(s': DecodeState) => Sigma(λ(bs': List<Byte>) => Address::run(p, s, bs) = Some(((x.fst.fst, s'), bs')))) {
+    ):
+        Sigma(λ (s': DecodeState) => Sigma(λ (bs': List<Byte>) => Address::run(p, s, bs) = Some(((x.fst.fst, s'), bs'))))
+    {
         let pair := Feed::of_bind(Address::run(p, s, bs), _, Path::then(Path::back(Address::run_bind(s, bs, p, _)), e));
         {
             let pair' :=
@@ -2454,7 +2456,7 @@ namespace Complete {
         match cs generalizing (s, bs, x, e) {
             [] => {
                 let is: ((true, s), bs) = ((b, s'), bs') := Feed::some_inj(e);
-                Path::carry(λ(y: (Bool × DecodeState) × List<Byte>) => y.fst.fst × At(d, h, m, t, starting(false), y.fst.snd, y.snd) × (y.fst.fst → Sum::<s.head.modrm = Some(m), (false = true)> → y.fst.snd.head.modrm = Some(m)),
+                Path::carry(λ (y: (Bool × DecodeState) × List<Byte>) => y.fst.fst × At(d, h, m, t, starting(false), y.fst.snd, y.snd) × (y.fst.fst → Sum::<s.head.modrm = Some(m), (false = true)> → y.fst.snd.head.modrm = Some(m)),
                     is, (Refl(), (x, λ _ u => match u {
                         inl(a) => a,
                         inr(a) => false_elim(Ground::differ(a)),
@@ -2470,7 +2472,7 @@ namespace Complete {
                     y.fst.fst,
                     λ q => {
                         let last: Address::run(Decoder::allHold(cs), y.fst.snd, y.snd) = Some(((b, s'), bs')) :=
-                            Path::then(Path::back(Path::along(λ(v: Bool) => Address::run(allHold_at_rest(cs, v), y.fst.snd, y.snd), q)), pair.snd.snd);
+                            Path::then(Path::back(Path::along(λ (v: Bool) => Address::run(allHold_at_rest(cs, v), y.fst.snd, y.snd), q)), pair.snd.snd);
                         let r := ih(y.fst.snd, y.snd, z.snd.fst, last);
                         (allHold_at_and(_, _, _, _, z.fst, q, r.fst), (r.snd.fst, λ k u => r.snd.snd(k, match u {
                             inl(a) => inl(z.snd.snd(inl(a))),
@@ -2482,8 +2484,8 @@ namespace Complete {
                     },
                     λ q => {
                         let last: Some(((false, y.fst.snd), y.snd)) = Some(((b, s'), bs')) :=
-                            Path::then(Path::back(Path::along(λ(v: Bool) => Address::run(allHold_at_rest(cs, v), y.fst.snd, y.snd), q)), pair.snd.snd);
-                        Path::carry(λ(y: (Bool × DecodeState) × List<Byte>) => (y.fst.fst = [c, ..cs].all(Select::test(d, h, m))) × At(d, h, m, t, starting(false), y.fst.snd, y.snd) × (y.fst.fst → Sum::<s.head.modrm = Some(m), [c, ..cs].any(Select::readsModrm(false)) > → y.fst.snd.head.modrm = Some(m)),
+                            Path::then(Path::back(Path::along(λ (v: Bool) => Address::run(allHold_at_rest(cs, v), y.fst.snd, y.snd), q)), pair.snd.snd);
+                        Path::carry(λ (y: (Bool × DecodeState) × List<Byte>) => (y.fst.fst = [c, ..cs].all(Select::test(d, h, m))) × At(d, h, m, t, starting(false), y.fst.snd, y.snd) × (y.fst.fst → Sum::<s.head.modrm = Some(m), [c, ..cs].any(Select::readsModrm(false)) > → y.fst.snd.head.modrm = Some(m)),
                             Feed::some_inj(last), (allHold_at_not(_, _, _, z.fst, q), (z.snd.fst, λ k _ => false_elim(Ground::differ(k)))))
                     },
                 )
@@ -2534,7 +2536,7 @@ namespace Complete {
 
     // The candidate that was found, and what it read.
     fn firstFit_at_Fit(d: Dialect, h: Head, m: Byte, i: Instr, o: Option<Variant × DecodeM(Instr)>) → Sort {
-        Sigma(λ(y: Variant × DecodeM(Instr)) => Sigma(λ(r: DecodeState) => Sigma(λ(r': DecodeState) => Sigma(λ(cs: List<Byte>) => Sigma(λ(cs': List<Byte>) => (o = Some(y)) × At(d, h, m, y.fst.tuple, starting(y.fst.conditions.any(Select::readsModrm(false))), r, cs) × (Address::run(y.snd, r, cs) = Some(((i, r'), cs'))))))))
+        Sigma(λ (y: Variant × DecodeM(Instr)) => Sigma(λ (r: DecodeState) => Sigma(λ (r': DecodeState) => Sigma(λ (cs: List<Byte>) => Sigma(λ (cs': List<Byte>) => (o = Some(y)) × At(d, h, m, y.fst.tuple, starting(y.fst.conditions.any(Select::readsModrm(false))), r, cs) × (Address::run(y.snd, r, cs) = Some(((i, r'), cs'))))))))
     }
 
     theorem firstFit_at(
@@ -2543,7 +2545,7 @@ namespace Complete {
         x: At(d, h, m, t, starting(false), s, bs),
         e: Address::run(Decoder::firstFit(cands), s, bs) = Some(((i, s'), bs')),
     ):
-        Sigma(λ(y: Variant × DecodeM(Instr)) => Sigma(λ(r: DecodeState) => Sigma(λ(r': DecodeState) => Sigma(λ(cs: List<Byte>) => Sigma(λ(cs': List<Byte>) => (List::find_opt(λ z => z.fst.conditions.all(Select::test(d, h, m)), cands) = Some(y)) × At(d, h, m, y.fst.tuple, starting(y.fst.conditions.any(Select::readsModrm(false))), r, cs) × (Address::run(y.snd, r, cs) = Some(((i, r'), cs'))))))))
+        Sigma(λ (y: Variant × DecodeM(Instr)) => Sigma(λ (r: DecodeState) => Sigma(λ (r': DecodeState) => Sigma(λ (cs: List<Byte>) => Sigma(λ (cs': List<Byte>) => (List::find_opt(λ z => z.fst.conditions.all(Select::test(d, h, m)), cands) = Some(y)) × At(d, h, m, y.fst.tuple, starting(y.fst.conditions.any(Select::readsModrm(false))), r, cs) × (Address::run(y.snd, r, cs) = Some(((i, r'), cs'))))))))
     {
         match cands generalizing (s, bs, x, e) {
             [] => Feed::none_ne(e),
@@ -2554,18 +2556,18 @@ namespace Complete {
                     Path::then(Path::back(Address::run_bind(s, bs, Decoder::allHold(v.fst.conditions), firstFit_at_rest(v, rest))), step));
                 let y := pair.fst;
                 let a := allHold_at(v.fst.conditions, x, pair.snd.fst);
-                let test := λ(z: Variant × DecodeM(Instr)) => z.fst.conditions.all(Select::test(d, h, m));
+                let test := λ (z: Variant × DecodeM(Instr)) => z.fst.conditions.all(Select::test(d, h, m));
                 Basics::by_cases(
                     y.fst.fst,
                     λ q => {
                         let last: Address::run(firstFit_at_read(v), y.fst.snd with { tuple = v.fst.tuple }, y.snd) = Some(((i, s'), bs')) :=
-                            Path::then(Path::back(Path::along(λ(b: Bool) => Address::run(firstFit_at_rest(v, rest, b), y.fst.snd, y.snd), q)), pair.snd.snd);
+                            Path::then(Path::back(Path::along(λ (b: Bool) => Address::run(firstFit_at_rest(v, rest, b), y.fst.snd, y.snd), q)), pair.snd.snd);
                         let j := checked(v.snd, Decoder::allUsed, y.fst.snd with { tuple = v.fst.tuple }, y.snd, last);
                         (v, (y.fst.snd with { tuple = v.fst.tuple }, (j.fst, (y.snd, (j.snd.fst, (firstFit_at_pass(test, v, rest, _, a.fst, q), (At::select(a.snd.fst, λ n => a.snd.snd(q, inr(n))), j.snd.snd)))))))
                     },
                     λ q => {
                         let last: Address::run(Decoder::firstFit(rest), y.fst.snd, y.snd) = Some(((i, s'), bs')) :=
-                            Path::then(Path::back(Path::along(λ(b: Bool) => Address::run(firstFit_at_rest(v, rest, b), y.fst.snd, y.snd), q)), pair.snd.snd);
+                            Path::then(Path::back(Path::along(λ (b: Bool) => Address::run(firstFit_at_rest(v, rest, b), y.fst.snd, y.snd), q)), pair.snd.snd);
                         let r := ih(y.fst.snd, y.snd, a.snd.fst, last);
                         Path::carry(firstFit_at_Fit(d, h, m, i), Path::back(firstFit_at_skip(test, v, rest, _, a.fst, q)), r)
                     },
@@ -2657,13 +2659,13 @@ namespace Complete {
         Sum::<Decoder::byLine(withModrm(s, None)) = Parser::next(λ m => Decoder::byLine(withModrm(s, Some(m)))), (o: Option<Byte>)
             → Decoder::byLine(withModrm(s, o)) = Parser::invalid>
     {
-        let at := λ(e: Encoding, h: s.head.encoding = e) => {
+        let at := λ (e: Encoding, h: s.head.encoding = e) => {
             let one: byLine_group7_found(s) = Select::linesAt(s.head.opcodeKey(), s.head.encoding) :=
                 Select::candidates_eq(s.head);
             Path::then(one, Path::then(Path::along(λ k => Select::linesAt(k, s.head.encoding), key), Path::along(λ x => Select::linesAt(0xF01, x), h)))
         };
         let all :=
-            λ(e: Encoding, h: s.head.encoding = e, z: Select::linesAt(0xF01, e) = [], o: Option<Byte>) => byLine_group7_none(withModrm(s, o), byLine_group7_found(s), Select::linesAt(0xF01, e), at(e, h), z);
+            λ (e: Encoding, h: s.head.encoding = e, z: Select::linesAt(0xF01, e) = [], o: Option<Byte>) => byLine_group7_none(withModrm(s, o), byLine_group7_found(s), Select::linesAt(0xF01, e), at(e, h), z);
         let go: (e: Encoding) → s.head.encoding = e → Sum::<Decoder::byLine(withModrm(s, None)) = Parser::next(λ m => Decoder::byLine(withModrm(s, Some(m)))), (o: Option<Byte>) → Decoder::byLine(withModrm(s, o)) = Parser::invalid> := λ e h => match e {
             legacy =>
                 Sum::inl(byLine_group7_next(s, byLine_group7_found(s), Select::linesAt(0xF01, Encoding::legacy), at(Encoding::legacy, h), group7)),
@@ -2735,9 +2737,9 @@ namespace Complete {
     }
 
     theorem amdChoice_cases(s: DecodeState, o: Option<Byte>):
-        Sum::<Sigma(λ(c: Choice) => chosen(withModrm(s, o)) = lenient(c, withModrm(s, o))), (s.head.opcodeKey() = 0xF01) × (s.head.evexB = false) × (o = None) × Sigma(λ(g: Byte → Choice) => chosen(withModrm(s, None)) = Parser::next(λ m => lenient(g(m), withModrm(s, Some(m)))))>
+        Sum::<Sigma(λ (c: Choice) => chosen(withModrm(s, o)) = lenient(c, withModrm(s, o))), (s.head.opcodeKey() = 0xF01) × (s.head.evexB = false) × (o = None) × Sigma(λ (g: Byte → Choice) => chosen(withModrm(s, None)) = Parser::next(λ m => lenient(g(m), withModrm(s, Some(m)))))>
     {
-        let now := λ(h: Decoder::amdChoice(withModrm(s, o)) = Parser::ret((amdChoice_cases_pick(Decoder::amdChoice(withModrm(s, o))), withModrm(s, o)))) =>
+        let now := λ (h: Decoder::amdChoice(withModrm(s, o)) = Parser::ret((amdChoice_cases_pick(Decoder::amdChoice(withModrm(s, o))), withModrm(s, o)))) =>
             amdChoice_cases_now(withModrm(s, o), amdChoice_cases_pick(Decoder::amdChoice(withModrm(s, o))), h);
         Basics::by_cases(s.head.evexB, λ b => Sum::inl((_, now(amdChoice_cases_evex(withModrm(s, o), b)))),
             λ b => Basics::by_cases(
@@ -2765,9 +2767,9 @@ namespace Complete {
                 let last: Decoder::byLine(withModrm(s, Some(m))).feed(r) = Some(x) :=
                     Parser::feed_of_orLenient(g(m), Decoder::byLine(withModrm(s, Some(m))), Decoder::onSomeAmd(withModrm(s, Some(m))), r, x, e);
                 match y {
-                    inl(b) => Path::then(Path::along(λ(p: Parser<Instr × DecodeState>) => p.feed([m, ..r]), b), last),
+                    inl(b) => Path::then(Path::along(λ (p: Parser<Instr × DecodeState>) => p.feed([m, ..r]), b), last),
                     inr(b) =>
-                        Feed::none_ne(Path::then(Path::back(Path::along(λ(p: Parser<Instr × DecodeState>) => p.feed(r), b(Some(m)))), last)),
+                        Feed::none_ne(Path::then(Path::back(Path::along(λ (p: Parser<Instr × DecodeState>) => p.feed(r), b(Some(m)))), last)),
                 }
             },
         }
@@ -2780,14 +2782,15 @@ namespace Complete {
     ): Address::run(Decoder::byLine, s, bs) = Some(x) {
         match amdChoice_cases(s, s.head.modrm) {
             inl(a) =>
-                Parser::feed_of_orLenient(a.fst, Decoder::byLine(s), Decoder::onSomeAmd(s), bs, x, Path::then(Path::back(Path::along(λ(p: Parser<Instr × DecodeState>) => p.feed(bs), a.snd)), e)),
+                Parser::feed_of_orLenient(a.fst, Decoder::byLine(s), Decoder::onSomeAmd(s), bs, x, Path::then(Path::back(Path::along(λ (p: Parser<Instr × DecodeState>) => p.feed(bs), a.snd)), e)),
             inr(a) => {
                 let none: s.head.modrm = None := a.snd.snd.fst;
                 let g := a.snd.snd.snd;
                 let e: Address::run(chosen, withModrm(s, None), bs) = Some(x) :=
-                    Path::then(Path::back(Path::along(λ(o: Option<Byte>) => Address::run(chosen, withModrm(s, o), bs), none)), e);
-                let e := Path::then(Path::back(Path::along(λ(p: Parser<Instr × DecodeState>) => p.feed(bs), g.snd)), e);
-                Path::then(Path::along(λ(o: Option<Byte>) => Address::run(Decoder::byLine, withModrm(s, o), bs), none), of_choice_go(x, s, g.fst, byLine_group7(s, a.fst), bs, e))
+                    Path::then(Path::back(Path::along(λ (o: Option<Byte>) => Address::run(chosen, withModrm(s, o), bs), none)), e);
+                let e :=
+                    Path::then(Path::back(Path::along(λ (p: Parser<Instr × DecodeState>) => p.feed(bs), g.snd)), e);
+                Path::then(Path::along(λ (o: Option<Byte>) => Address::run(Decoder::byLine, withModrm(s, o), bs), none), of_choice_go(x, s, g.fst, byLine_group7(s, a.fst), bs, e))
             },
         }
     }
@@ -2797,7 +2800,7 @@ namespace Complete {
         s: DecodeState, bs: List<Byte>, { x: (Instr × DecodeState) × List<Byte> },
         e: Address::run(Decoder::decodeLenient, s, bs) = Some(x),
     ):
-        (s.dialect.is64Bit() = false → s.head.v4 = 0) × Sigma(λ(s': DecodeState) => Sigma(λ(bs': List<Byte>) => Address::run(Decoder::firstFit(Select::linesAt(s.head.opcodeKey(), s.head.encoding)), s, bs) = Some(((x.fst.fst, s'), bs'))))
+        (s.dialect.is64Bit() = false → s.head.v4 = 0) × Sigma(λ (s': DecodeState) => Sigma(λ (bs': List<Byte>) => Address::run(Decoder::firstFit(Select::linesAt(s.head.opcodeKey(), s.head.encoding)), s, bs) = Some(((x.fst.fst, s'), bs'))))
     {
         let inner: DecodeM(Instr) := Decoder::checkHighRegister.bind(λ _ => chosen);
         let pair :=
@@ -2805,7 +2808,7 @@ namespace Complete {
         let low :=
             low_register(chosen, s, bs, Parser::feed_of_orLenient(Choice::clwbUnderVex, inner(s), Decoder::onSomeIntel(s), bs, _, pair.snd.snd));
         let last := of_choice(s, bs, low.snd);
-        (low.fst, (pair.fst, (pair.snd.fst, Path::then(Path::back(Path::along(λ(l: List<Variant × DecodeM(Instr)>) => Address::run(Decoder::firstFit(l), s, bs), Select::candidates_eq(s.head))), last))))
+        (low.fst, (pair.fst, (pair.snd.fst, Path::then(Path::back(Path::along(λ (l: List<Variant × DecodeM(Instr)>) => Address::run(Decoder::firstFit(l), s, bs), Select::candidates_eq(s.head))), last))))
     }
 
     // By hand.
@@ -2822,7 +2825,7 @@ namespace Complete {
     theorem byLine_of(
         d: Dialect, h: Head, bs: List<Byte>, { bs': List<Byte> }, { i: Instr },
         e: Decoder::afterHead(d, h).feed(bs) = Some((i, bs')),
-    ): (d.is64Bit() = false → h.v4 = 0) × Sigma(λ(s': DecodeState) => Sigma(λ(bs'1: List<Byte>) => Address::run(Decoder::firstFit(Select::linesAt(h.opcodeKey(), h.encoding)), DecodeState(
+    ): (d.is64Bit() = false → h.v4 = 0) × Sigma(λ (s': DecodeState) => Sigma(λ (bs'1: List<Byte>) => Address::run(Decoder::firstFit(Select::linesAt(h.opcodeKey(), h.encoding)), DecodeState(
         dialect = d,
         head = h,
         tuple = TupleType::unscaled,
@@ -2842,7 +2845,7 @@ namespace Complete {
         let y :=
             strict(s, bs, Path::then(Path::back(Parser::feed_unlessOmitted(h.mayBeOmitted(d.cpu), Decoder::decodeLenient(s), bs)), pair.snd.fst));
         let is: (pair.fst.fst.fst, pair.fst.snd) = (i, bs') := Feed::some_inj(pair.snd.snd);
-        (y.fst, (y.snd.fst, (y.snd.snd.fst, Path::then(y.snd.snd.snd, Path::along(λ(z: Instr × List<Byte>) => Some(((z.fst, y.snd.fst), y.snd.snd.fst)), is)))))
+        (y.fst, (y.snd.fst, (y.snd.snd.fst, Path::then(y.snd.snd.snd, Path::along(λ (z: Instr × List<Byte>) => Some(((z.fst, y.snd.fst), y.snd.snd.fst)), is)))))
     }
 
     // By hand.
@@ -2854,21 +2857,21 @@ namespace Complete {
         key: ℕ, { e: Encoding }, { x: Variant × DecodeM(Instr) },
         m: Member<_>(x, Select::linesAt(key, e)),
     ):
-        Sigma(λ(l: Line) => Member<_>(l, Decoder::lines) × Member<_>(x.fst, l.variants) × (x.fst.encoding = e) × (x.snd = l.read) × Le(l.first, key) × Lt(key, l.first + l.count))
+        Sigma(λ (l: Line) => Member<_>(l, Decoder::lines) × Member<_>(x.fst, l.variants) × (x.fst.encoding = e) × (x.snd = l.read) × Le(l.first, key) × Lt(key, l.first + l.count))
     {
         let at: Line → List<Variant × DecodeM(Instr)> :=
             λ l => List::map(λ v => (v, l.read), List::filter(λ x => beq(x.encoding, e), l.variants));
         let pair :=
-            of_flatMap(at, List::filter(Select::spans(key), Decoder::lines), Path::carry(λ(ls: List<Line>) => Member<_>(x, List::flatMap(at, ls)), Select::rowsAt_eq(key), m));
+            of_flatMap(at, List::filter(Select::spans(key), Decoder::lines), Path::carry(λ (ls: List<Line>) => Member<_>(x, List::flatMap(at, ls)), Select::rowsAt_eq(key), m));
         let l := pair.fst;
         let v :=
-            of_map(λ v => (v, l.read), List::filter(λ(x: Variant) => beq(x.encoding, e), l.variants), pair.snd.snd);
-        let is: x.fst = v.fst := Path::along(λ(z: Variant × DecodeM(Instr)) => z.fst, v.snd.snd);
+            of_map(λ v => (v, l.read), List::filter(λ (x: Variant) => beq(x.encoding, e), l.variants), pair.snd.snd);
+        let is: x.fst = v.fst := Path::along(λ (z: Variant × DecodeM(Instr)) => z.fst, v.snd.snd);
         let near := mem_filter(Select::spans(key), Decoder::lines, pair.snd.fst);
-        let have := mem_filter(λ(x: Variant) => beq(x.encoding, e), l.variants, v.snd.fst);
-        (l, (near.fst, (Path::carry(λ(u: Variant) => Member<_>(u, l.variants), Path::back(is), have.fst),
-            (Path::then(Path::along(λ(u: Variant) => u.encoding, is), Basics::eq_of_beq(_, _, have.snd)),
-                (Path::along(λ(z: Variant × DecodeM(Instr)) => z.snd, v.snd.snd), mem_linesAt_within(l.first, key, l.count, near.snd))))))
+        let have := mem_filter(λ (x: Variant) => beq(x.encoding, e), l.variants, v.snd.fst);
+        (l, (near.fst, (Path::carry(λ (u: Variant) => Member<_>(u, l.variants), Path::back(is), have.fst),
+            (Path::then(Path::along(λ (u: Variant) => u.encoding, is), Basics::eq_of_beq(_, _, have.snd)),
+                (Path::along(λ (z: Variant × DecodeM(Instr)) => z.snd, v.snd.snd), mem_linesAt_within(l.first, key, l.count, near.snd))))))
     }
 
     // By hand.
@@ -2905,9 +2908,9 @@ namespace Complete {
         en: x.fst.encoding = hd.encoding,
         read: x.snd = l.read,
         key: Le(l.first, hd.opcodeKey()) × Lt(hd.opcodeKey(), l.first + l.count),
-    ): Sigma(λ(f: Form) => Member<_>(f, forms(i)) × Form::bytes(0, d, f).isSome()) {
+    ): Sigma(λ (f: Form) => Member<_>(f, forms(i)) × Form::bytes(0, d, f).isSome()) {
         let tuples: l.variants.all(λ x1 => scaled(x1.tuple)) :=
-            all_mem(λ(x: Line) => x.variants.all(λ x1 => scaled(x1.tuple)), hl, lines_scaled);
+            all_mem(λ (x: Line) => x.variants.all(λ x1 => scaled(x1.tuple)), hl, lines_scaled);
         let w: Seen := Seen(
             d = d,
             h = hd,
@@ -2917,10 +2920,10 @@ namespace Complete {
             high = high,
             encoding = en,
             holds = λ c a => all_mem(Select::test(d, hd, m), a, holds),
-            scale = scaled_mem(x.fst.tuple, hd, all_mem(λ(x1: Variant) => scaled(x1.tuple), hv, tuples)),
+            scale = scaled_mem(x.fst.tuple, hd, all_mem(λ (x1: Variant) => scaled(x1.tuple), hv, tuples)),
             first = (x.snd, first),
         );
-        h.all(l, hl).out(w, Picks(variant = hv, key = key), s, cs, i, s', cs', at, Path::then(Path::back(Path::along(λ(p: DecodeM(Instr)) => Address::run(p, s, cs), read)), e))
+        h.all(l, hl).out(w, Picks(variant = hv, key = key), s, cs, i, s', cs', at, Path::then(Path::back(Path::along(λ (p: DecodeM(Instr)) => Address::run(p, s, cs), read)), e))
     }
 
     theorem complete_of_given(
@@ -2934,8 +2937,8 @@ namespace Complete {
         s, s': DecodeState, cs, cs': List<Byte>,
         at: At(d, hd, m, x.fst.tuple, starting(x.fst.conditions.any(Select::readsModrm(false))), s, cs),
         e: Address::run(x.snd, s, cs) = Some(((i, s'), cs')),
-        k: Sigma(λ(l: Line) => Member<_>(l, Decoder::lines) × Member<_>(x.fst, l.variants) × (x.fst.encoding = hd.encoding) × (x.snd = l.read) × Le(l.first, hd.opcodeKey()) × Lt(hd.opcodeKey(), l.first + l.count)),
-    ): Sigma(λ(f: Form) => Member<_>(f, forms(i)) × Form::bytes(0, d, f).isSome()) {
+        k: Sigma(λ (l: Line) => Member<_>(l, Decoder::lines) × Member<_>(x.fst, l.variants) × (x.fst.encoding = hd.encoding) × (x.snd = l.read) × Le(l.first, hd.opcodeKey()) × Lt(hd.opcodeKey(), l.first + l.count)),
+    ): Sigma(λ (f: Form) => Member<_>(f, forms(i)) × Form::bytes(0, d, f).isSome()) {
         complete_of_line(d, hd, m, h, ps, high, x, first, holds, s, s', cs, cs', at, e, k.fst, k.snd.fst, k.snd.snd.fst, k.snd.snd.snd.fst, k.snd.snd.snd.snd.fst, k.snd.snd.snd.snd.snd)
     }
 
@@ -2949,15 +2952,15 @@ namespace Complete {
         s, s': DecodeState, cs, cs': List<Byte>,
         at: At(d, hd, m, x.fst.tuple, starting(x.fst.conditions.any(Select::readsModrm(false))), s, cs),
         e: Address::run(x.snd, s, cs) = Some(((i, s'), cs')),
-    ): Sigma(λ(f: Form) => Member<_>(f, forms(i)) × Form::bytes(0, d, f).isSome()) {
+    ): Sigma(λ (f: Form) => Member<_>(f, forms(i)) × Form::bytes(0, d, f).isSome()) {
         let mem :=
-            find_mem(λ(z: Variant × DecodeM(Instr)) => z.fst.conditions.all(Select::test(d, hd, m)), Select::linesAt(hd.opcodeKey(), hd.encoding), first);
+            find_mem(λ (z: Variant × DecodeM(Instr)) => z.fst.conditions.all(Select::test(d, hd, m)), Select::linesAt(hd.opcodeKey(), hd.encoding), first);
         complete_of_given(d, hd, m, h, ps, high, x, first, mem.snd, s, s', cs, cs', at, e, mem_linesAt(hd.opcodeKey(), mem.fst))
     }
 
     // What `firstFit_at` finds.
     fn complete_of_Fit(d: Dialect, h: Head, m: Byte, i: Instr, o: Option<Variant × DecodeM(Instr)>) → Sort {
-        Sigma(λ(y: Variant × DecodeM(Instr)) => Sigma(λ(r: DecodeState) => Sigma(λ(r': DecodeState) => Sigma(λ(cs: List<Byte>) => Sigma(λ(cs': List<Byte>) => (o = Some(y)) × At(d, h, m, y.fst.tuple, starting(y.fst.conditions.any(Select::readsModrm(false))), r, cs) × (Address::run(y.snd, r, cs) = Some(((i, r'), cs'))))))))
+        Sigma(λ (y: Variant × DecodeM(Instr)) => Sigma(λ (r: DecodeState) => Sigma(λ (r': DecodeState) => Sigma(λ (cs: List<Byte>) => Sigma(λ (cs': List<Byte>) => (o = Some(y)) × At(d, h, m, y.fst.tuple, starting(y.fst.conditions.any(Select::readsModrm(false))), r, cs) × (Address::run(y.snd, r, cs) = Some(((i, r'), cs'))))))))
     }
 
     theorem complete_of_fit(
@@ -2966,7 +2969,7 @@ namespace Complete {
         ps: Parsed(d, hd),
         high: d.is64Bit() = false → hd.v4 = 0,
         fit: complete_of_Fit(d, hd, m, i, List::find_opt(λ z => z.fst.conditions.all(Select::test(d, hd, m)), Select::linesAt(hd.opcodeKey(), hd.encoding))),
-    ): Sigma(λ(f: Form) => Member<_>(f, forms(i)) × Form::bytes(0, d, f).isSome()) {
+    ): Sigma(λ (f: Form) => Member<_>(f, forms(i)) × Form::bytes(0, d, f).isSome()) {
         complete_of_found(d, hd, m, h, ps, high, fit.fst, fit.snd.snd.snd.snd.snd.fst, fit.snd.fst, fit.snd.snd.fst, fit.snd.snd.snd.fst, fit.snd.snd.snd.snd.fst, fit.snd.snd.snd.snd.snd.snd.fst, fit.snd.snd.snd.snd.snd.snd.snd)
     }
 
@@ -2977,7 +2980,7 @@ namespace Complete {
         room: Parsed::headLength(hd) + Prefixes::flag(hd.modrm.isSome()) + rest.length() <= n,
         len: n <= Head::maxLength,
         e: Decoder::afterHead(d, hd).feed(rest) = Some((i, last)),
-    ): Sigma(λ(f: Form) => Member<_>(f, forms(i)) × Form::bytes(0, d, f).isSome()) {
+    ): Sigma(λ (f: Form) => Member<_>(f, forms(i)) × Form::bytes(0, d, f).isSome()) {
         let line := byLine_of(d, hd, rest, e);
         let m := hd.modrm.getD(rest.head_opt().getD(bv(0, 8)));
         let state: DecodeState :=
@@ -2997,7 +3000,7 @@ namespace Complete {
         { forms: Instr → List<Form> }, d: Dialect, bs: List<Byte>, { i: Instr },
         h: Every(Covers(forms), Decoder::lines),
         e: Encodable::decodeBytes(d, bs) = Some(i),
-    ): Sigma(λ(f: Form) => Member<_>(f, forms(i)) × Form::bytes(0, d, f).isSome()) {
+    ): Sigma(λ (f: Form) => Member<_>(f, forms(i)) × Form::bytes(0, d, f).isSome()) {
         let read: Parser<Head> := Head::parse(d, Head::maxLength, Head::empty);
         let start: Parser<Head> := Unmodelled::unlessOmitted(d.cpu.hasLaterAvx10(), read);
         let all: Parser<Instr> := start.bind(Decoder::afterHead(d));

@@ -106,7 +106,7 @@ fn Prime::listed(steps: List<ℕ × ℕ × List<ℕ>>, p: ℕ) → Bool { steps.
 // Whether `(n, a, primes)` is right, if the primes in `known` are. A small prime needs no reason.
 fn Prime::reason(known: List<ℕ × ℕ × List<ℕ>>, n, a: ℕ, primes: List<ℕ>) → Bool {
     let part := Nat::product(primes);
-    let power := λ(k: ℕ) => fast_pow((↑a: Mod(n)), k);
+    let power := λ (k: ℕ) => fast_pow((↑a: Mod(n)), k);
     2 <= n && part ∣ n - 1 && n <= part * part && power(n - 1) = 1
         && primes.all(λ q => (Prime::listed(known, q) || is_prime(q)) && gcd(power((n - 1) / q).remainder() - 1, n) = 1)
 }

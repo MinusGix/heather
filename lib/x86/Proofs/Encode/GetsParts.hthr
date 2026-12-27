@@ -75,7 +75,7 @@ namespace GetsParts {
             λ c => Basics::eq_of_beq(_, _, c),
             λ c => {
                 let none :=
-                    Yields::evexOnly(w, λ q => Ground::differ(Path::then(Path::back(c), Path::along(λ(x: Encoding) => beq(x, Encoding::evex), q))));
+                    Yields::evexOnly(w, λ q => Ground::differ(Path::then(Path::back(c), Path::along(λ (x: Encoding) => beq(x, Encoding::evex), q))));
                 match e {
                     inl(a) => false_elim(a(none.fst)),
                     inr(r) => match r {
@@ -247,17 +247,17 @@ namespace RegOk {
                 let v: ℕ := n % 16 % 32;
                 let k: v < 16 := vec_lt(n);
                 let three: Le(Prefixes::bit3(v), Prefixes::bit3(w.h.r)) :=
-                    Path::carry(λ(z: ℕ) => Le(z, Prefixes::bit3(w.h.r)), Path::back(vec_bit3(n)), x.snd.fst);
+                    Path::carry(λ (z: ℕ) => Le(z, Prefixes::bit3(w.h.r)), Path::back(vec_bit3(n)), x.snd.fst);
                 let four: Le(Prefixes::bit4(v), Prefixes::bit4(w.h.r)) :=
-                    Path::carry(λ(z: ℕ) => Le(z, Prefixes::bit4(w.h.r)), Path::back(vec_bit4(v, k)), vec_zero(_));
+                    Path::carry(λ (z: ℕ) => Le(z, Prefixes::bit4(w.h.r)), Path::back(vec_bit4(v, k)), vec_zero(_));
                 (vec_fits(v, _, k), (vec_wide(v, k), (three, four)))
             },
             false => {
                 let fits: RegField::fits(w.d, w.h, RegField::vec(n)) := Basics::by_cases(beq(w.h.encoding, Encoding::evex),
-                    λ c => Path::carry(λ(b: Bool) => (blt(n, 16) || b) = true, Path::back(c), Basics::or_true(_)),
-                    λ c => vec_fits(n, _, vec_top(n, w.h.r, x.fst, x.snd.snd, GetsParts::lower(w, λ q => Ground::differ(Path::then(Path::back(c), Path::along(λ(x: Encoding) => beq(x, Encoding::evex), q))), e))));
+                    λ c => Path::carry(λ (b: Bool) => (blt(n, 16) || b) = true, Path::back(c), Basics::or_true(_)),
+                    λ c => vec_fits(n, _, vec_top(n, w.h.r, x.fst, x.snd.snd, GetsParts::lower(w, λ q => Ground::differ(Path::then(Path::back(c), Path::along(λ (x: Encoding) => beq(x, Encoding::evex), q))), e))));
                 let own: RegOk(w, RegField::vec(n)) := (fits, x);
-                Path::carry(λ(z: ℕ) => RegOk(w, RegField::vec(z)), Path::back(vec_same(n, x.fst)), own)
+                Path::carry(λ (z: ℕ) => RegOk(w, RegField::vec(z)), Path::back(vec_same(n, x.fst)), own)
             },
         }
     }
@@ -265,7 +265,7 @@ namespace RegOk {
     theorem vec(w: Seen, n: ℕ, x: Within(n, w.h.r)):
         RegOk(w, RegField::vec(Bits::ofNat(5, n % (if w.h.rex2 { 16 } else { 32 })).toNat()))
     {
-        Path::carry(λ(z: ℕ) => RegOk(w, RegField::vec(z)), Path::back(Native::toNat_ofNat(5, n % (if w.h.rex2 { 16 } else { 32 }))), vec_ok(w, n, x, w.h.rex2, Refl()))
+        Path::carry(λ (z: ℕ) => RegOk(w, RegField::vec(z)), Path::back(Native::toNat_ofNat(5, n % (if w.h.rex2 { 16 } else { 32 }))), vec_ok(w, n, x, w.h.rex2, Refl()))
     }
 }
 
@@ -297,11 +297,11 @@ namespace VvvvOk {
         k: beq(h.encoding, Encoding::evex) = false → v < 16,
     ): RegField::fits(d, h, RegField::vec(v)) {
         Basics::by_cases(beq(h.encoding, Encoding::evex),
-            λ c => Path::carry(λ(b: Bool) => (blt(v, 16) || b) = true, Path::back(c), Basics::or_true(_)),
+            λ c => Path::carry(λ (b: Bool) => (blt(v, 16) || b) = true, Path::back(c), Basics::or_true(_)),
             λ c => {
                 let l: v < 16 := k(c);
                 let b: blt(v, 16) := Native::ltb_iff(v, 16).snd(l);
-                Path::carry(λ(x: Bool) => (x || beq(h.encoding, Encoding::evex)) = true, Path::back(b), Refl())
+                Path::carry(λ (x: Bool) => (x || beq(h.encoding, Encoding::evex)) = true, Path::back(b), Refl())
             })
     }
 
@@ -316,7 +316,7 @@ namespace VvvvOk {
             true => {
                 let k := read_long(w.h.vvvv, w.h.v4, w.parsed.tidy.vvvv, w.parsed.tidy.v4);
                 let fits: RegField::fits(w.d, w.h, RegField::vec(w.h.vvvv + w.h.v4)) :=
-                    read_fits(w.d, w.h, _, λ c => read_no4(_, _, w.parsed.tidy.vvvv, w.parsed.v4(λ q => Ground::differ(Path::then(Path::back(c), Path::along(λ(x: Encoding) => beq(x, Encoding::evex), q))))));
+                    read_fits(w.d, w.h, _, λ c => read_no4(_, _, w.parsed.tidy.vvvv, w.parsed.v4(λ q => Ground::differ(Path::then(Path::back(c), Path::along(λ (x: Encoding) => beq(x, Encoding::evex), q))))));
                 (k.fst, (fits, (k.snd.fst, (λ q => k.snd.snd(w.parsed.vvvv(q)), (λ q => false_elim(Ground::differ(Path::then(Path::back(q), e))), Refl())))))
             },
             false => {
@@ -347,13 +347,13 @@ namespace VvvvOk {
     }
 
     theorem index_small(v: ℕ, e: v = 0, d: Dialect, h: Head): RegField::fits(d, h, RegField::vec(v)) {
-        Path::carry(λ(v: ℕ) => RegField::fits(d, h, RegField::vec(v)), Path::back(e), Refl())
+        Path::carry(λ (v: ℕ) => RegField::fits(d, h, RegField::vec(v)), Path::back(e), Refl())
     }
 
     theorem index_mod(v: ℕ, x: Sum::<(v = 0), (v = 16)>): v % 16 = 0 {
         match x {
-            inl(q) => Path::along(λ(z: ℕ) => z % 16, q),
-            inr(q) => Path::along(λ(z: ℕ) => z % 16, q),
+            inl(q) => Path::along(λ (z: ℕ) => z % 16, q),
+            inr(q) => Path::along(λ (z: ℕ) => z % 16, q),
         }
     }
 
@@ -361,17 +361,17 @@ namespace VvvvOk {
         let v: ℕ := w.h.v4;
         let mod: v % 16 = 0 := index_mod(v, w.parsed.tidy.v4);
         let fits: RegField::fits(w.d, w.h, RegField::vec(v)) := Basics::by_cases(beq(w.h.encoding, Encoding::evex),
-            λ c => Path::carry(λ(b: Bool) => (blt(v, 16) || b) = true, Path::back(c), Basics::or_true(_)),
-            λ c => index_small(v, w.parsed.v4(λ q => Ground::differ(Path::then(Path::back(c), Path::along(λ(x: Encoding) => beq(x, Encoding::evex), q)))), w.d, w.h));
-        (fits, (std::num::nat::le_refl(_), (λ _ => mod, (λ _ => Path::carry(λ(z: ℕ) => Lt(z, 8), Path::back(mod), by omega), Refl()))))
+            λ c => Path::carry(λ (b: Bool) => (blt(v, 16) || b) = true, Path::back(c), Basics::or_true(_)),
+            λ c => index_small(v, w.parsed.v4(λ q => Ground::differ(Path::then(Path::back(c), Path::along(λ (x: Encoding) => beq(x, Encoding::evex), q)))), w.d, w.h));
+        (fits, (std::num::nat::le_refl(_), (λ _ => mod, (λ _ => Path::carry(λ (z: ℕ) => Lt(z, 8), Path::back(mod), by omega), Refl()))))
     }
 
     theorem index(w: Seen, n: ℕ, lt: Lt(n, 16)):
         VvvvOk(w, RegField::vec((Bits::ofNat(5, n + w.h.v4).toNat() / 16) * 16))
     {
         let same: (Bits::ofNat(5, n + w.h.v4).toNat() / 16) * 16 = w.h.v4 :=
-            Path::then(Path::along(λ(x: ℕ) => (x / 16) * 16, Native::toNat_ofNat(5, n + w.h.v4)), index_number(n, w.h.v4, lt, w.parsed.tidy.v4));
-        Path::carry(λ(x: ℕ) => VvvvOk(w, RegField::vec(x)), Path::back(same), index_own(w))
+            Path::then(Path::along(λ (x: ℕ) => (x / 16) * 16, Native::toNat_ofNat(5, n + w.h.v4)), index_number(n, w.h.v4, lt, w.parsed.tidy.v4));
+        Path::carry(λ (x: ℕ) => VvvvOk(w, RegField::vec(x)), Path::back(same), index_own(w))
     }
 }
 
@@ -380,7 +380,7 @@ namespace GetsParts {
 }
 
 fn Room(w: Seen, l: Bool, s: Size16Up, o: Option<RmField>, used, n: ℕ) → Sort {
-    Sigma(λ(k: ℕ) => Le(k + used, n) × (x: RmField) → o = Some(x) → RmOk(w, l, s, x, k))
+    Sigma(λ (k: ℕ) => Le(k + used, n) × (x: RmField) → o = Some(x) → RmOk(w, l, s, x, k))
 }
 
 namespace GetsParts {
@@ -425,7 +425,7 @@ namespace Gives {
     ): Gives(w, Slots::sizeSlots, Field::opSize16or32(s), 0) {
         let base := GetsParts::empty(w, Slots::sizeSlots, 0, Refl());
         let sized: (t: Size16To32) → Some(s) = Some(t) → bne(beq(t, Size16To32::b16), beq(w.d.mode.codeSize(), Size16Up::b16)) → w.h.prefix66 :=
-            GetsParts::the(a = s, λ(t: Size16To32) => bne(beq(t, Size16To32::b16), beq(w.d.mode.codeSize(), Size16Up::b16)) → w.h.prefix66, k);
+            GetsParts::the(a = s, λ (t: Size16To32) => bne(beq(t, Size16To32::b16), beq(w.d.mode.codeSize(), Size16Up::b16)) → w.h.prefix66, k);
         Gives(only = Only(formed = Refl(), within = Refl(), marked = Refl()), ok = Ok(size = sized, addr = base.addr, seg = base.seg, rep = base.rep, low = base.low, reg = base.reg, vvvv = base.vvvv, rm = base.rm, length = base.length, rounding = base.rounding, mask = base.mask, wide = base.wide, lock = base.lock, noTrack = base.noTrack, broadcast = base.broadcast, nd = base.nd, recorded = base.recorded, needs = base.needs))
     }
 
@@ -521,7 +521,7 @@ namespace GetsParts {
     theorem cond_code_lt(c: ℕ): c % 16 < 16 { by ground() }
 
     theorem cond_code(c: Byte): Field::condCode(Field::condOf(c.field(0, 4))) = (c.toNat() % 16) {
-        Path::then(Path::along(λ(z: ℕ) => Field::condCode(Field::condOf(z)), Path::then(Feed::field_eq(c, 0, 4), cond_code_low(c.toNat()))), cond_code_at(_, cond_code_lt(c.toNat())))
+        Path::then(Path::along(λ (z: ℕ) => Field::condCode(Field::condOf(z)), Path::then(Feed::field_eq(c, 0, 4), cond_code_low(c.toNat()))), cond_code_at(_, cond_code_lt(c.toNat())))
     }
 }
 
@@ -557,7 +557,7 @@ namespace Gives {
         Gives(w, [Slots::Slot::addr], Operands::blank with { addressSize = Some(s) }, 0)
     {
         let base := GetsParts::empty(w, [Slots::Slot::addr], 0, Refl());
-        Gives(only = Only(formed = Refl(), within = Refl(), marked = Refl()), ok = Ok(size = base.size, addr = GetsParts::the(a = s, λ(t: Size16Up) => ¬(t = w.d.mode.codeSize()) → w.h.prefix67, addressSize_plain_at(w.d, w.h.prefix67, s, e)), seg = base.seg, rep = base.rep, low = base.low, reg = base.reg, vvvv = base.vvvv, rm = GetsParts::noRm(w, s, 0, 0, std::num::nat::le_refl(0)), length = base.length, rounding = base.rounding, mask = base.mask, wide = base.wide, lock = base.lock, noTrack = base.noTrack, broadcast = base.broadcast, nd = base.nd, recorded = base.recorded, needs = base.needs))
+        Gives(only = Only(formed = Refl(), within = Refl(), marked = Refl()), ok = Ok(size = base.size, addr = GetsParts::the(a = s, λ (t: Size16Up) => ¬(t = w.d.mode.codeSize()) → w.h.prefix67, addressSize_plain_at(w.d, w.h.prefix67, s, e)), seg = base.seg, rep = base.rep, low = base.low, reg = base.reg, vvvv = base.vvvv, rm = GetsParts::noRm(w, s, 0, 0, std::num::nat::le_refl(0)), length = base.length, rounding = base.rounding, mask = base.mask, wide = base.wide, lock = base.lock, noTrack = base.noTrack, broadcast = base.broadcast, nd = base.nd, recorded = base.recorded, needs = base.needs))
     }
 
     theorem addressSize_go(
@@ -582,7 +582,7 @@ namespace Gives {
     // By hand.
     theorem dataSeg({ w: Seen }): Gives(w, [Slots::Slot::seg], Field::dataSeg(w.h.seg.getD(Seg::ds)), 0) {
         let base := GetsParts::empty(w, [Slots::Slot::seg], 0, Refl());
-        Gives(only = Only(formed = Refl(), within = Refl(), marked = Refl()), ok = Ok(size = base.size, addr = base.addr, seg = GetsParts::the(a = w.h.seg.getD(Seg::ds), λ(s: Seg) => s == w.h.seg.getD(Seg::ds), Refl()), rep = base.rep, low = base.low, reg = base.reg, vvvv = base.vvvv, rm = base.rm, length = base.length, rounding = base.rounding, mask = base.mask, wide = base.wide, lock = base.lock, noTrack = base.noTrack, broadcast = base.broadcast, nd = base.nd, recorded = base.recorded, needs = base.needs))
+        Gives(only = Only(formed = Refl(), within = Refl(), marked = Refl()), ok = Ok(size = base.size, addr = base.addr, seg = GetsParts::the(a = w.h.seg.getD(Seg::ds), λ (s: Seg) => s == w.h.seg.getD(Seg::ds), Refl()), rep = base.rep, low = base.low, reg = base.reg, vvvv = base.vvvv, rm = base.rm, length = base.length, rounding = base.rounding, mask = base.mask, wide = base.wide, lock = base.lock, noTrack = base.noTrack, broadcast = base.broadcast, nd = base.nd, recorded = base.recorded, needs = base.needs))
     }
 
     // By hand.
@@ -591,7 +591,7 @@ namespace Gives {
         k: ¬(x = Rep::none) → ¬(w.h.rep = Rep::none),
     ): Gives(w, [Slots::Slot::rep], GeneralField::rep(x), 0) {
         let base := GetsParts::empty(w, [Slots::Slot::rep], 0, Refl());
-        Gives(only = Only(formed = Refl(), within = Refl(), marked = Refl()), ok = Ok(size = base.size, addr = base.addr, seg = base.seg, rep = GetsParts::the(a = x, λ(r: Rep) => ¬(r = Rep::none) → ¬(w.h.rep = Rep::none), k), low = base.low, reg = base.reg, vvvv = base.vvvv, rm = base.rm, length = base.length, rounding = base.rounding, mask = base.mask, wide = base.wide, lock = base.lock, noTrack = base.noTrack, broadcast = base.broadcast, nd = base.nd, recorded = base.recorded, needs = base.needs))
+        Gives(only = Only(formed = Refl(), within = Refl(), marked = Refl()), ok = Ok(size = base.size, addr = base.addr, seg = base.seg, rep = GetsParts::the(a = x, λ (r: Rep) => ¬(r = Rep::none) → ¬(w.h.rep = Rep::none), k), low = base.low, reg = base.reg, vvvv = base.vvvv, rm = base.rm, length = base.length, rounding = base.rounding, mask = base.mask, wide = base.wide, lock = base.lock, noTrack = base.noTrack, broadcast = base.broadcast, nd = base.nd, recorded = base.recorded, needs = base.needs))
     }
 
     // By hand.
@@ -617,7 +617,7 @@ namespace Gives {
         k: x.code() = Select::lengthOf(w.h, w.m),
     ): Gives(w, [Slots::Slot::length], Field::length(x), 0) {
         let base := GetsParts::empty(w, [Slots::Slot::length], 0, Refl());
-        Gives(only = Only(formed = Refl(), within = Refl(), marked = Refl()), ok = Ok(size = base.size, addr = base.addr, seg = base.seg, rep = base.rep, low = base.low, reg = base.reg, vvvv = base.vvvv, rm = base.rm, length = GetsParts::the(a = x, λ(l: Length) => l.code() == Select::lengthOf(w.h, w.m), k), rounding = base.rounding, mask = base.mask, wide = base.wide, lock = base.lock, noTrack = base.noTrack, broadcast = base.broadcast, nd = base.nd, recorded = base.recorded, needs = base.needs))
+        Gives(only = Only(formed = Refl(), within = Refl(), marked = Refl()), ok = Ok(size = base.size, addr = base.addr, seg = base.seg, rep = base.rep, low = base.low, reg = base.reg, vvvv = base.vvvv, rm = base.rm, length = GetsParts::the(a = x, λ (l: Length) => l.code() == Select::lengthOf(w.h, w.m), k), rounding = base.rounding, mask = base.mask, wide = base.wide, lock = base.lock, noTrack = base.noTrack, broadcast = base.broadcast, nd = base.nd, recorded = base.recorded, needs = base.needs))
     }
 
     // By hand.
@@ -626,7 +626,7 @@ namespace Gives {
     {
         let x := Bits::zext(3, w.h.opcode).append(w.m);
         let base := GetsParts::empty(w, [Slots::Slot::recorded, Slots::Slot::modrm], 0, Refl());
-        Gives(only = Only(formed = Refl(), within = Refl(), marked = Refl()), ok = Ok(size = base.size, addr = base.addr, seg = base.seg, rep = base.rep, low = base.low, reg = base.reg, vvvv = base.vvvv, rm = base.rm, length = base.length, rounding = base.rounding, mask = base.mask, wide = base.wide, lock = base.lock, noTrack = base.noTrack, broadcast = base.broadcast, nd = base.nd, recorded = GetsParts::the(a = x, λ(y: Bits(11)) => y == x, Refl()), needs = base.needs))
+        Gives(only = Only(formed = Refl(), within = Refl(), marked = Refl()), ok = Ok(size = base.size, addr = base.addr, seg = base.seg, rep = base.rep, low = base.low, reg = base.reg, vvvv = base.vvvv, rm = base.rm, length = base.length, rounding = base.rounding, mask = base.mask, wide = base.wide, lock = base.lock, noTrack = base.noTrack, broadcast = base.broadcast, nd = base.nd, recorded = GetsParts::the(a = x, λ (y: Bits(11)) => y == x, Refl()), needs = base.needs))
     }
 
     // By hand.
@@ -745,7 +745,7 @@ namespace Gives {
     theorem inOpcode_twice(c: ℕ): (c / 1) % 8 % 8 = (c / 1) % 8 { by ground() }
 
     theorem inOpcode_small(c: Byte): c.field(0, 3) % 8 = c.field(0, 3) {
-        Path::carry(λ(z: ℕ) => z % 8 = z, Path::back(Feed::field_eq(c, 0, 3)), inOpcode_twice(c.toNat()))
+        Path::carry(λ (z: ℕ) => z % 8 = z, Path::back(Feed::field_eq(c, 0, 3)), inOpcode_twice(c.toNat()))
     }
 
     theorem inOpcode_one(c: ℕ): (c / 1) % 8 % 8 = c % 8 { by ground() }
@@ -757,14 +757,14 @@ namespace Gives {
     ): Gives(w, GetsParts::opcodeSlots, Field::inOpcode(r), 0) {
         let n := r.number();
         let three: w.h.opcode.field(0, 3) % 8 = w.h.opcode.toNat() % 8 :=
-            Path::then(Path::along(λ(z: ℕ) => z % 8, Feed::field_eq(w.h.opcode, 0, 3)), inOpcode_one(w.h.opcode.toNat()));
+            Path::then(Path::along(λ (z: ℕ) => z % 8, Feed::field_eq(w.h.opcode, 0, 3)), inOpcode_one(w.h.opcode.toNat()));
         let field: w.h.opcode.field(0, 3) = w.h.opcode.toNat() % 8 :=
             Path::then(Path::back(inOpcode_small(w.h.opcode)), three);
         let low: (n % 8) = (w.h.opcode.toNat() % 8) :=
-            Path::then(Path::along(λ(z: ℕ) => z % 8, e), Path::then(GetsParts::low_bits(w.h.opcode, w.h.b, w.parsed.tidy.b).fst, field));
+            Path::then(Path::along(λ (z: ℕ) => z % 8, e), Path::then(GetsParts::low_bits(w.h.opcode, w.h.b, w.parsed.tidy.b).fst, field));
         let start: Ok(w, GetsParts::opcodeSlots, Operands::blank with { low = n % 8 }, 0) := Ok::start(low);
         let k: RmOk(w, false, w.d.mode.codeSize(), RmField::inOpcode(r), 0) :=
-            RmOk::opcode(f, Path::carry(λ(z: ℕ) => Within(z, w.h.b), Path::back(e), GetsParts::joined(w.h.opcode, 0, w.h.b, w.parsed.tidy.b)));
+            RmOk::opcode(f, Path::carry(λ (z: ℕ) => Within(z, w.h.b), Path::back(e), GetsParts::joined(w.h.opcode, 0, w.h.b, w.parsed.tidy.b)));
         Gives(only = Only(formed = Refl(), within = Refl(), marked = inOpcode_listed(n)),
             ok = Ok(size = start.size, addr = start.addr, seg = start.seg, rep = start.rep, low = start.low, reg = start.reg, vvvv = start.vvvv, rm = GetsParts::room(k), length = start.length, rounding = start.rounding, mask = start.mask, wide = start.wide, lock = start.lock, noTrack = start.noTrack, broadcast = λ u => false_elim(Ground::differ(u)), nd = start.nd, recorded = start.recorded, needs = start.needs))
     }
@@ -781,7 +781,7 @@ namespace Gives {
         w: Seen, t: Size16Up,
         q: Address::addressSizeOf(w.d, w.h.prefix67) = t,
     ): Ok(w, [Slots::Slot::addr], Field::addressSize(t), 0) {
-        Path::carry(λ(u: Size16Up) => Ok(w, [Slots::Slot::addr], Field::addressSize(u), 0), q, Gives::addressSize(w = w).ok)
+        Path::carry(λ (u: Size16Up) => Ok(w, [Slots::Slot::addr], Field::addressSize(u), 0), q, Gives::addressSize(w = w).ok)
     }
 
     // By hand.
@@ -796,11 +796,11 @@ namespace Gives {
         let base := GetsParts::empty(w, T, n, a);
         match t {
             b16 =>
-                Ok(size = base.size, addr = address_sized(w, _, q).addr, seg = GetsParts::the(a = address_seg(w, x), λ(y: Seg) => y == address_seg(w, x), Refl()), rep = base.rep, low = base.low, reg = base.reg, vvvv = base.vvvv, rm = GetsParts::room(r), length = base.length, rounding = base.rounding, mask = base.mask, wide = base.wide, lock = base.lock, noTrack = base.noTrack, broadcast = c, nd = base.nd, recorded = base.recorded, needs = Yields::all_one(Granted(w, T), a = Need::holds(When::not64), address_sized(w, _, q).needs(_, Member::head(_)))),
+                Ok(size = base.size, addr = address_sized(w, _, q).addr, seg = GetsParts::the(a = address_seg(w, x), λ (y: Seg) => y == address_seg(w, x), Refl()), rep = base.rep, low = base.low, reg = base.reg, vvvv = base.vvvv, rm = GetsParts::room(r), length = base.length, rounding = base.rounding, mask = base.mask, wide = base.wide, lock = base.lock, noTrack = base.noTrack, broadcast = c, nd = base.nd, recorded = base.recorded, needs = Yields::all_one(Granted(w, T), a = Need::holds(When::not64), address_sized(w, _, q).needs(_, Member::head(_)))),
             b32 =>
-                Ok(size = base.size, addr = address_sized(w, _, q).addr, seg = GetsParts::the(a = address_seg(w, x), λ(y: Seg) => y == address_seg(w, x), Refl()), rep = base.rep, low = base.low, reg = base.reg, vvvv = base.vvvv, rm = GetsParts::room(r), length = base.length, rounding = base.rounding, mask = base.mask, wide = base.wide, lock = base.lock, noTrack = base.noTrack, broadcast = c, nd = base.nd, recorded = base.recorded, needs = base.needs),
+                Ok(size = base.size, addr = address_sized(w, _, q).addr, seg = GetsParts::the(a = address_seg(w, x), λ (y: Seg) => y == address_seg(w, x), Refl()), rep = base.rep, low = base.low, reg = base.reg, vvvv = base.vvvv, rm = GetsParts::room(r), length = base.length, rounding = base.rounding, mask = base.mask, wide = base.wide, lock = base.lock, noTrack = base.noTrack, broadcast = c, nd = base.nd, recorded = base.recorded, needs = base.needs),
             b64 =>
-                Ok(size = base.size, addr = address_sized(w, _, q).addr, seg = GetsParts::the(a = address_seg(w, x), λ(y: Seg) => y == address_seg(w, x), Refl()), rep = base.rep, low = base.low, reg = base.reg, vvvv = base.vvvv, rm = GetsParts::room(r), length = base.length, rounding = base.rounding, mask = base.mask, wide = base.wide, lock = base.lock, noTrack = base.noTrack, broadcast = c, nd = base.nd, recorded = base.recorded, needs = Yields::all_one(Granted(w, T), a = Need::holds(When::only64), address_sized(w, _, q).needs(_, Member::head(_)))),
+                Ok(size = base.size, addr = address_sized(w, _, q).addr, seg = GetsParts::the(a = address_seg(w, x), λ (y: Seg) => y == address_seg(w, x), Refl()), rep = base.rep, low = base.low, reg = base.reg, vvvv = base.vvvv, rm = GetsParts::room(r), length = base.length, rounding = base.rounding, mask = base.mask, wide = base.wide, lock = base.lock, noTrack = base.noTrack, broadcast = c, nd = base.nd, recorded = base.recorded, needs = Yields::all_one(Granted(w, T), a = Need::holds(When::only64), address_sized(w, _, q).needs(_, Member::head(_)))),
         }
     }
 

@@ -107,7 +107,7 @@ namespace Native {
             [us, ..rest] with (ih) => λ x => match x {
                 Inl(v) => Refl(),
                 Inr(y) =>
-                    route_inner(us, rest, rest)(own(rest), y).trans(mapped(λ(y: Left(rest)) => Inr::<Vals(us), Left(rest)>(y), ih(y))),
+                    route_inner(us, rest, rest)(own(rest), y).trans(mapped(λ (y: Left(rest)) => Inr::<Vals(us), Left(rest)>(y), ih(y))),
             },
         }
     }
@@ -289,14 +289,14 @@ namespace Native {
         h: Goes(D, outs, ts, inside(outs, ts, us, start, o, xs, rest))(e, r),
     ): Goes(D, outs, ts, outside(outs, ts, us, start, o, xs, rest))(e, r) {
         let v := compute(o)(read(takes(o), e)(xs));
-        let same := λ(s: Vals(us)) => read_over(us, ts, e, s, takes(o))(xs);
+        let same := λ (s: Vals(us)) => read_over(us, ts, e, s, takes(o))(xs);
         let fine: Fine(o)(read(takes(o), e)(xs)) := match first_round(_, read(us, e)(start), r, h) {
             Inl(g) => along(Fine(o), same(_), g.fst),
             Inr(g) => along(Fine(o), same(_), g.proof.fst.fst),
         };
         let new := move(_, _, rest)(_, _, own([us, ..outs]), exchange(us, ts, gives(o)));
         let old :=
-            λ(s: Vals(us)) => compute(o)(read(takes(o), push_vals(us)(ts, e, s))(all_over(us, ts, takes(o))(xs)));
+            λ (s: Vals(us)) => compute(o)(read(takes(o), push_vals(us)(ts, e, s))(all_over(us, ts, takes(o))(xs)));
         (fine, along(λ s => Rounds<Vals(us), Left(outs)>(λ s x => Goes(D, [us, ..outs], Table::push_all(us)(ts.push(gives(o))), new)(push_vals(us)(ts.push(gives(o)), push(e, v), s), x), s, r), same_read(weaken::<ts, ts, gives(o)>(stay(ts)), push(e, v), e, same_weaken::<ts, ts, gives(o)>(stay(ts), e, e, same_stay(e), v), us)(start).symm, rounds_same(_, _, λ s x g => along(Goes(D, [us, ..outs], Table::push_all(us)(ts.push(gives(o))), new)(push_vals(us)(ts.push(gives(o)), push(e, v), s)), route_own([us, ..outs])(x), move_goes(D, _, _, rest)(_, _, own([us, ..outs]), exchange(us, ts, gives(o)), push_vals(us)(ts.push(gives(o)), push(e, v), s), push(push_vals(us)(ts, e, s), old(s)), along(λ w => Alike(exchange(us, ts, gives(o)), push_vals(us)(ts.push(gives(o)), push(e, v), s), push(push_vals(us)(ts, e, s), w)), mapped(compute(o), same(s).symm), exchange_same(us, ts, gives(o), e, v, s)), x, g.snd)), _, r, h)))
     }
 

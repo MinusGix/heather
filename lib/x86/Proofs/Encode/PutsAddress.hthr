@@ -69,7 +69,7 @@ namespace PutsAddress {
     {
         let v := eight(_, _, _, _, _, _, _, _, c.valid);
         (v.fst, (v.snd.fst, (v.snd.snd.fst, (v.snd.snd.snd.fst, (
-            λ e => Basics::and_right(f.rm().isMemory(), DecodeM::broadcastBytes(f.variant.tuple).isSome(), Path::carry(λ(b: Bool) => ((! b) || (f.rm().isMemory() && DecodeM::broadcastBytes(f.variant.tuple).isSome())) = true, e, v.snd.snd.snd.snd.fst)),
+            λ e => Basics::and_right(f.rm().isMemory(), DecodeM::broadcastBytes(f.variant.tuple).isSome(), Path::carry(λ (b: Bool) => ((! b) || (f.rm().isMemory() && DecodeM::broadcastBytes(f.variant.tuple).isSome())) = true, e, v.snd.snd.snd.snd.fst)),
             λ e => parts_rounding(f.operands.rounding, f.rm().isRegister(), Option::all(λ x => beq(x, Length::v512), f.operands.length), v.snd.snd.snd.snd.snd, e),
         )))))
     }
@@ -89,8 +89,8 @@ namespace PutsAddress {
     theorem segment_all(
         s, u: Seg, a, n: Bool, o: Option<Seg>,
         e: o = Some(s),
-        h: ((! n) || Option::all(λ(s: Seg) => Option::all(λ(x: Seg) => beq(x, s), if n && a { Some(Seg::ds) } else { Option::filter(λ(x: Seg) => bne(x, u), o) }) && Option::all(λ(x: Seg) => beq(x, Seg::ds), Option::filter(λ(x: Seg) => bne(x, u), o)), o)) = true,
-    ): Option::getD(if n && a { Some(Seg::ds) } else { Option::filter(λ(x: Seg) => bne(x, u), o) }, u) = s {
+        h: ((! n) || Option::all(λ (s: Seg) => Option::all(λ (x: Seg) => beq(x, s), if n && a { Some(Seg::ds) } else { Option::filter(λ (x: Seg) => bne(x, u), o) }) && Option::all(λ (x: Seg) => beq(x, Seg::ds), Option::filter(λ (x: Seg) => bne(x, u), o)), o)) = true,
+    ): Option::getD(if n && a { Some(Seg::ds) } else { Option::filter(λ (x: Seg) => bne(x, u), o) }, u) = s {
         match o {
             None => by ground(e),
             Some(t) => {
@@ -140,7 +140,7 @@ namespace PutsAddress {
         let unused :=
             Reads::filter_congr(λ x => ! q.uses(x), λ x => ! p.sawRm().uses(x), c.h().setFields(), λ x _ => parsed_uses(beq(x, PrefixField::x4), p.used.contains(x)));
         let st :=
-            λ(o: Option<ModrmAddress>, u: List<PrefixField>) => DecodeState(dialect = c.d, head = c.h() with { modrm = Some(c.m) }, tuple = f.variant.tuple, address = o, unused = u);
+            λ (o: Option<ModrmAddress>, u: List<PrefixField>) => DecodeState(dialect = c.d, head = c.h() with { modrm = Some(c.m) }, tuple = f.variant.tuple, address = o, unused = u);
         Reads(out = Path::then(Address::run_bind(_, _, _, _), Path::then(Path::along(λ r => r.bind(λ x => Address::run(DecodeM::change(λ d => d with { address = Some(x.fst.fst) }).bind(λ _ => DecodeM::pure(x.fst.fst)), x.fst.snd, x.snd)), k(None, List::filter(λ x => ! q.uses(x), c.h().setFields()), p.imm)),
             Path::then(Path::along(λ u => go(st(Some(A), u), p.imm), unused), Path::along(λ o => go(st(o, List::filter(λ x => ! p.sawRm().uses(x), c.h().setFields())), p.imm), Path::back(found))))))
     }
@@ -198,15 +198,15 @@ namespace Carries {
         n: o.needs = Field::addressSize(s).needs,
     ): (f.rm() = x) × (f.operands.addressSize = Some(s)) × (c.size() = s) × (f.operands.seg = Some(g)) {
         let has :=
-            λ(s: Slots::Slot, i: Slots::memSlots.contains(s)) => Slots::all_has(Slots::memSlots, T.contains(), s, m, i);
+            λ (s: Slots::Slot, i: Slots::memSlots.contains(s)) => Slots::all_has(Slots::memSlots, T.contains(), s, m, i);
         let a: f.operands.addressSize = Some(s) :=
-            Path::then(Path::along(λ(y: Operands) => y.addressSize, Carries::at(k, Slots::Slot::addr, has(Slots::Slot::addr, Refl()))), e.fst);
+            Path::then(Path::along(λ (y: Operands) => y.addressSize, Carries::at(k, Slots::Slot::addr, has(Slots::Slot::addr, Refl()))), e.fst);
         let r: f.operands.rm = Some(x) :=
-            Path::then(Path::along(λ(y: Operands) => y.rm, Carries::at(k, Slots::Slot::rm, has(Slots::Slot::rm, Refl()))), e.snd.snd);
+            Path::then(Path::along(λ (y: Operands) => y.rm, Carries::at(k, Slots::Slot::rm, has(Slots::Slot::rm, Refl()))), e.snd.snd);
         let q: f.operands.seg = Some(g) :=
-            Path::then(Path::along(λ(y: Operands) => y.seg, Carries::at(k, Slots::Slot::seg, has(Slots::Slot::seg, Refl()))), e.snd.fst);
-        (Path::along(λ(y: Option<RmField>) => y.or(List::findSome_opt(Form::rmBits, f.variant.conditions)).getD(RmField::inOpcode(RegField::plain(0))), r), (a, (
-            Path::carry(λ(y: Option<Size16Up>) => Address::addressSizeOf(c.d, Option::any(λ x => bne(x, c.d.mode.codeSize()), y)) = s, Path::back(a), PutsAddress::sized(c, s, λ y i => k.needs(y, Path::carry(λ(l: List<Need>) => Member<_>(y, l), Path::back(n), i)))),
+            Path::then(Path::along(λ (y: Operands) => y.seg, Carries::at(k, Slots::Slot::seg, has(Slots::Slot::seg, Refl()))), e.snd.fst);
+        (Path::along(λ (y: Option<RmField>) => y.or(List::findSome_opt(Form::rmBits, f.variant.conditions)).getD(RmField::inOpcode(RegField::plain(0))), r), (a, (
+            Path::carry(λ (y: Option<Size16Up>) => Address::addressSizeOf(c.d, Option::any(λ x => bne(x, c.d.mode.codeSize()), y)) = s, Path::back(a), PutsAddress::sized(c, s, λ y i => k.needs(y, Path::carry(λ (l: List<Need>) => Member<_>(y, l), Path::back(n), i)))),
             q,
         )))
     }
@@ -289,7 +289,7 @@ namespace Puts {
         n: Bits(5), v: ℕ,
         h: ((n.toNat() % 16) + v) = n.toNat(),
     ): Bits::ofNat(5, (n.toNat() % 16) + v) = n {
-        Path::then(Path::along(λ(x: ℕ) => Bits::ofNat(5, x), h), Native::word_ext(_, _, Path::then(Native::toNat_ofNat(5, n.toNat()), Native::mod_eq_of_lt(Native::toNat_lt(n)))))
+        Path::then(Path::along(λ (x: ℕ) => Bits::ofNat(5, x), h), Native::word_ext(_, _, Path::then(Native::toNat_ofNat(5, n.toNat()), Native::mod_eq_of_lt(Native::toNat_lt(n)))))
     }
 
     theorem vsib_go_reads(
@@ -305,16 +305,16 @@ namespace Puts {
             vsib_go_index(a.index, c.h().v4, PutsAddress::vsib_high(c, a.index, x.fst, high));
         let ok: (bne(s, Size16Up::b16) && beq(Head::rmOf(c.m), 4)) = true := by ground(n, v.fst, Head::rmOf);
         let seg: c.h().seg.getD(DecodeM::usualSeg(a.base)) = a.seg :=
-            Path::carry(λ(y: RmField) => c.h().seg.getD(DecodeM::usualSeg(y.base())) = a.seg, x.fst, PutsAddress::segment(c, a.seg, x.snd.snd.snd));
-        let memory: f.rm().isMemory() := Path::along(λ(y: RmField) => y.isMemory(), x.fst);
+            Path::carry(λ (y: RmField) => c.h().seg.getD(DecodeM::usualSeg(y.base())) = a.seg, x.fst, PutsAddress::segment(c, a.seg, x.snd.snd.snd));
+        let memory: f.rm().isMemory() := Path::along(λ (y: RmField) => y.isMemory(), x.fst);
         Reads::bind(_, Reads::to(Reads::size, x.snd.snd.fst),
             Reads::bind(_, Reads::modrm(bare),
                 Reads::bind(_, Reads::require(ok),
-                    Reads::bind(_, Reads::address(memory, v.snd.fst, vsib_go_size(_, _, _, _, _, _, Path::carry(λ(y: Size16Up) => bne(y, Size16Up::b16), Path::back(x.snd.snd.fst), n), v.snd.snd)),
+                    Reads::bind(_, Reads::address(memory, v.snd.fst, vsib_go_size(_, _, _, _, _, _, Path::carry(λ (y: Size16Up) => bne(y, Size16Up::b16), Path::back(x.snd.snd.fst), n), v.snd.snd)),
                         Reads::bind(_, Reads::consume(PrefixField::v4),
                             Reads::bind(_, Reads::head,
                                 Reads::bind(_, Reads::to(Reads::map(_, Reads::head), seg),
-                                    Reads::to(Reads::map(_, Reads::to(Reads::size, x.snd.snd.fst)), Path::along(λ(i: Bits(5)) => Vsib(seg = a.seg, base = a.base, index = i, scale = a.scale, disp = a.disp, addressSize = s), index)))))))))
+                                    Reads::to(Reads::map(_, Reads::to(Reads::size, x.snd.snd.fst)), Path::along(λ (i: Bits(5)) => Vsib(seg = a.seg, base = a.base, index = i, scale = a.scale, disp = a.disp, addressSize = s), index)))))))))
     }
 
     theorem vsib_go(a: Vsib, s: Size16Up):
@@ -338,7 +338,7 @@ namespace PutsAddress {
         match l {
             [] => by ground(List::contains, List::all, List::any),
             [y, ..l] => {
-                let later := λ(z: l.contains(x), z': l.all(p)) => listed(p, x, l, z, z');
+                let later := λ (z: l.contains(x), z': l.all(p)) => listed(p, x, l, z, z');
                 Basics::by_cases(beq(x, y), λ s => by ground(Basics::eq_of_beq(x, y, s), List::contains, List::all, List::any, then = Basics::and_left(_, _, a)), λ s => later(by ground(s, e, List::contains, List::all, List::any), Basics::and_right(_, _, a)))
             },
         }
@@ -354,9 +354,9 @@ namespace Puts {
         m: Reads<_>(_, c, DecodeM::mem, p.sawModrm(), Address(seg = a.seg, origin = AddrOrigin::regs(a.base, a.stride), disp = a.disp, addressSize = s), p.sawModrm().sawRm()),
     ): Reads<_>(_, c, SimdField::tileAddress, p, a with { addressSize = s }, p.sawRm()) {
         let sib: c.m.field(0, 3) = 4 :=
-            c.mem(AddrOrigin::regs(a.base, a.stride), a.disp, true, x.fst).fst(Path::carry(λ(y: Option<Size16Up>) => ¬(y.getD(c.d.mode.codeSize()) = Size16Up::b16), Path::back(x.snd.fst), n), Refl());
+            c.mem(AddrOrigin::regs(a.base, a.stride), a.disp, true, x.fst).fst(Path::carry(λ (y: Option<Size16Up>) => ¬(y.getD(c.d.mode.codeSize()) = Size16Up::b16), Path::back(x.snd.fst), n), Refl());
         Reads::bind(_, Reads::modrm(bare),
-            Reads::bind(_, Reads::require(Path::along(λ(y: ℕ) => beq(y, 4), sib)),
+            Reads::bind(_, Reads::require(Path::along(λ (y: ℕ) => beq(y, 4), sib)),
                 Reads::bind(_, m, Reads::pure)))
     }
 
@@ -368,7 +368,7 @@ namespace Puts {
                 let long: c.d.is64Bit() :=
                     PutsAddress::listed(Form::meets(c.d, f), When::only64, f.variant.conditions, Basics::and_left(_, _, k.long(Refl())), PutsAddress::parts(c).snd.fst);
                 let not: (! c.d.is64Bit()) = true := k.needs(Need::holds(When::not64), Member::head(_));
-                false_elim(Ground::differ(Path::then(Path::back(Path::along(λ(b: Bool) => ! b, long)), not)))
+                false_elim(Ground::differ(Path::then(Path::back(Path::along(λ (b: Bool) => ! b, long)), not)))
             }),
             _ => Puts::of(λ _ => Phase::address, [], Only(formed = Refl(), within = Refl(), marked = Refl()), Refl(), λ f c p k => tileAddress_go_reads(a, s, c, p, λ e => by ground(e), k.modrm(Refl()), Carries::memory(s = s, g = a.seg, k, Refl(), (Refl(), (Refl(), Refl())), Refl()),
                 Carries::mem(Address(seg = a.seg, origin = AddrOrigin::regs(a.base, a.stride), disp = a.disp, addressSize = s), k, Refl(), (Refl(), (Refl(), Refl())), Refl()))),
@@ -436,7 +436,7 @@ namespace Puts {
         Reads<_>(_, c, Field::memOrBroadcast(g, h), p, h(PutsAddress::address(a, s)), p.use(PrefixField::evexB).sawRm())
     {
         let t: (c.state(p).head.evexB && DecodeM::broadcastBytes(f.variant.tuple).isSome()) = true :=
-            Path::then(Path::along(λ(x: Bool) => (x || f.operands.rounding.isSome()) && DecodeM::broadcastBytes(f.variant.tuple).isSome(), b), PutsAddress::parts(c).snd.snd.snd.snd.fst(b));
+            Path::then(Path::along(λ (x: Bool) => (x || f.operands.rounding.isSome()) && DecodeM::broadcastBytes(f.variant.tuple).isSome(), b), PutsAddress::parts(c).snd.snd.snd.snd.fst(b));
         Reads::bind(_, Reads::state, Reads::yes(_, t, Reads::bind(_, Reads::consume(PrefixField::evexB), Reads::map(h, r))))
     }
 

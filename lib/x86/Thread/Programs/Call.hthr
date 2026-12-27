@@ -76,13 +76,13 @@ namespace SumPlusOne {
         have returns: (w: View) → Sum::Done(u, w) → Eventually(own, Done(v), w) := λ w h => {
             let r := View::resumes(v, back, to, w, h.returned);
             have kept: (range: Range) → below(v).Apart(range) → w.mem.Agree(v.mem, range) :=
-                λ range apart a at => map_eq(λ(m: Bytewise) => m(a), _, _, h.memory).trans(View::called_keeps(v, back, to, range, apart, a, at));
+                λ range apart a at => map_eq(λ (m: Bytewise) => m(a), _, _, h.memory).trans(View::called_keeps(v, back, to, range, apart, a, at));
             have goesTo: w.returnTo() = v.returnTo() :=
-                map_eq(λ(a: Linear) => w.mem.word(64, 8, a), _, _, r.rsp).trans(Bytewise::same_word(w.mem, v.mem, 64, 8, v.gpr.rsp, kept(v.top(), g.kept)));
+                map_eq(λ (a: Linear) => w.mem.word(64, 8, a), _, _, r.rsp).trans(Bytewise::same_word(w.mem, v.mem, 64, 8, v.gpr.rsp, kept(v.top(), g.kept)));
             have top: own.Reads(w.top()) :=
-                eq_subst_r(λ(a: Linear) => own.Reads(Range::mk(a, 8)), r.rsp, g.call.readable);
+                eq_subst_r(λ (a: Linear) => own.Reads(Range::mk(a, 8)), r.rsp, g.call.readable);
             have lands: Lt(w.returnTo().toNat(), pow(2, 47)) :=
-                eq_subst_r(λ(a: Linear) => Lt(a.toNat(), pow(2, 47)), goesTo, g.call.lands);
+                eq_subst_r(λ (a: Linear) => Lt(a.toNat(), pow(2, 47)), goesTo, g.call.lands);
             have result: w.gpr.rax = Sum::total(v.mem, v.gpr.rdi, Sum::count(v)) :=
                 h.result.trans(Sum::total_same(u.mem, v.mem, v.gpr.rdi, Sum::count(v), View::called_keeps(v, back, to, array(v), g.apart)));
             let After: Views := λ z => (HasReturned(w, z) × (z.mem = w.mem)) × (z.gpr.rax = w.gpr.rax + bv(1, 64));
@@ -91,8 +91,8 @@ namespace SumPlusOne {
             Eventually::weaken(own := own, P := After, Q := Done(v), v := w, ends, λ z e => {
                 let f := e.fst.fst;
                 have returned: HasReturned(v, z) :=
-                    HasReturned(rip = f.rip.trans(goesTo), rsp = f.rsp.trans(map_eq(λ(a: Linear) => a + bv(8, 64), _, _, r.rsp)), saved = f.saved.trans(r.saved), kept = f.kept.trans(r.kept), up = f.up);
-                Done(returned = returned, result = e.snd.trans(map_eq(λ(x: Bits(64)) => x + bv(1, 64), _, _, result)), memory = λ range apart a at => map_eq(λ(m: Bytewise) => m(a), _, _, e.fst.snd).trans(kept(range, apart, a, at)))
+                    HasReturned(rip = f.rip.trans(goesTo), rsp = f.rsp.trans(map_eq(λ (a: Linear) => a + bv(8, 64), _, _, r.rsp)), saved = f.saved.trans(r.saved), kept = f.kept.trans(r.kept), up = f.up);
+                Done(returned = returned, result = e.snd.trans(map_eq(λ (x: Bits(64)) => x + bv(1, 64), _, _, result)), memory = λ range apart a at => map_eq(λ (m: Bytewise) => m(a), _, _, e.fst.snd).trans(kept(range, apart, a, at)))
             })
         };
         Eventually::then(own := own, P := λ w => w = u, Q := Done(v), v := v, calls, λ w e => Eventually::along(own := own, Q := Done(v), e, Eventually::then(own := own, P := Sum::Done(u), Q := Done(v), v := u, Sum::works(own := own, base := base + bv(9, 64), sum, u, given, Refl()), returns)))

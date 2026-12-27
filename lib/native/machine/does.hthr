@@ -70,7 +70,7 @@ namespace Native {
             is_: v.gpr.get(g) = Some(x),
             h: Q(x, v),
         ): Does(own, Act::gpr(g), v, Q) {
-            eq_subst_l(λ(o: Option<Bits(64)>) => Meets(own, Act::gprOf(o, v).needs) × Q(Act::gprOf(o, v).value, Act::gprOf(o, v).view), is_, ((), h))
+            eq_subst_l(λ (o: Option<Bits(64)>) => Meets(own, Act::gprOf(o, v).needs) × Q(Act::gprOf(o, v).value, Act::gprOf(o, v).view), is_, ((), h))
         }
 
         theorem set_gpr(
@@ -78,7 +78,7 @@ namespace Native {
             is_: v.gpr.get(g) = Some(old),
             h: Q((), v with { gpr = v.gpr.set(g, x) }),
         ): Does(own, Act::setGpr(g, x), v, Q) {
-            eq_subst_l(λ(o: Option<Bits(64)>) => Meets(own, Act::setGprOf(o, g, x, v).needs) × Q(Act::setGprOf(o, g, x, v).value, Act::setGprOf(o, g, x, v).view), is_, ((), h))
+            eq_subst_l(λ (o: Option<Bits(64)>) => Meets(own, Act::setGprOf(o, g, x, v).needs) × Q(Act::setGprOf(o, g, x, v).value, Act::setGprOf(o, g, x, v).view), is_, ((), h))
         }
 
         theorem read_gpr(
@@ -141,7 +141,7 @@ namespace Native {
             flat: Act::flat(a.seg),
             h: Does(own, Act::offset(a), v, Q),
         ): Does(own, Act::address(a), v, Q) {
-            eq_subst_l(λ(b: Bool) => Does(own, Act::addressOf(b, a), v, Q), flat, h)
+            eq_subst_l(λ (b: Bool) => Does(own, Act::addressOf(b, a), v, Q), flat, h)
         }
 
         // Memory at a register, with a distance.
@@ -154,7 +154,7 @@ namespace Native {
             is_: v.gpr.get(g) = Some(x),
             h: Q(x.add(d), v),
         ): Does(own, Act::offset(near(g, d)), v, Q) {
-            bind(Act::gpr(g), _, v, Q, gpr(g, x, v, _, is_, ((), eq_subst_l(λ(a: Bits(64)) => Q(a, v), moved_is(x, d), h))))
+            bind(Act::gpr(g), _, v, Q, gpr(g, x, v, _, is_, ((), eq_subst_l(λ (a: Bits(64)) => Q(a, v), moved_is(x, d), h))))
         }
 
         theorem near_address(
@@ -176,7 +176,7 @@ namespace Native {
             is_y: v.gpr.get(i) = Some(y),
             h: Q(x.add(Act::scaled(y, s)).add(d), v),
         ): Does(own, Act::offset(scaled(g, i, s, d)), v, Q) {
-            bind(Act::gpr(g).bind(λ x => Act::gpr(i).bind(λ y => Act::pure(x.add(Act::scaled(y, s))))), _, v, Q, bind(Act::gpr(g), _, v, _, gpr(g, x, v, _, is_x, bind(Act::gpr(i), _, v, _, gpr(i, y, v, _, is_y, ((), ((), eq_subst_l(λ(a: Bits(64)) => Q(a, v), moved_is(_, d), h))))))))
+            bind(Act::gpr(g).bind(λ x => Act::gpr(i).bind(λ y => Act::pure(x.add(Act::scaled(y, s))))), _, v, Q, bind(Act::gpr(g), _, v, _, gpr(g, x, v, _, is_x, bind(Act::gpr(i), _, v, _, gpr(i, y, v, _, is_y, ((), ((), eq_subst_l(λ (a: Bits(64)) => Q(a, v), moved_is(_, d), h))))))))
         }
 
         theorem scaled_address(
@@ -199,7 +199,7 @@ namespace Native {
         there: Lines(own, la, [AsmLine::mk(bytes, i)]),
         h: (u: Undefined) → Does(own, Act::run(u, i), v.at(past_line(v.rip, bytes)), λ _ w => P(w)),
     ): Eventually(own, λ w => P(w) × (w.rip = past_line(la, bytes)), v) {
-        step_lines(own, sound, _, v, la, bytes, i, at_, there, λ u => (h(u).fst, Eventually::now(_, (h(u).snd, Steady::instr(u, i, plain)(v.at(past_line(v.rip, bytes))).trans(map_eq(λ(a: Linear) => past_line(a, bytes), _, _, at_))))))
+        step_lines(own, sound, _, v, la, bytes, i, at_, there, λ u => (h(u).fst, Eventually::now(_, (h(u).snd, Steady::instr(u, i, plain)(v.at(past_line(v.rip, bytes))).trans(map_eq(λ (a: Linear) => past_line(a, bytes), _, _, at_))))))
     }
 }
 
@@ -212,7 +212,7 @@ namespace Native {
         inside: b < n,
         fits: 8 * b + c < w,
     ): m.word(w, n, la).bit(8 * b + c) = m(la.add(BitVec::ofNat(b))).bit(c) {
-        Bits::ofBytes_bit(w, List::map(m, la.span(n)), b, c, small, fits).trans(map_eq(λ(x: Byte) => x.bit(c), _, _, Linear::span_get(m, BitVec::ofNat(0), la, n, b, inside)))
+        Bits::ofBytes_bit(w, List::map(m, la.span(n)), b, c, small, fits).trans(map_eq(λ (x: Byte) => x.bit(c), _, _, Linear::span_get(m, BitVec::ofNat(0), la, n, b, inside)))
     }
 
     theorem byte_inside(i, b, c, w, n: ℕ, is_: i = 8 * b + c, g: i < w, wide: w = 8 * n): b < n { by omega }
@@ -230,10 +230,10 @@ namespace Native {
         BitVec::ext_bit_at(w, _, _, λ i g => {
             let c := in_byte(i);
             have b: c.byte < n := byte_inside(i, c.byte, c.bit, w, n, c.is, g, wide);
-            have fits: 8 * c.byte + c.bit < w := eq_subst_r(λ(k: ℕ) => k < w, c.is, g);
+            have fits: 8 * c.byte + c.bit < w := eq_subst_r(λ (k: ℕ) => k < w, c.is, g);
             have same_: m.word(w, n, la).bit(8 * c.byte + c.bit) = Bits::zext(w, m.word(64, 8, la)).bit(8 * c.byte + c.bit) :=
                 Eq::trans(word_bit(m, w, n, la, c.byte, c.bit, c.small, b, fits), Bits::zext_bit(w, m.word(64, 8, la), _, fits).trans(word_bit(m, 64, 8, la, c.byte, c.bit, c.small, within_eight(_, n, b, few), at_eight(c.byte, c.bit, i, c.is, c.small, within_eight(_, n, b, few)))));
-            eq_subst_l(λ(k: ℕ) => m.word(w, n, la).bit(k) = Bits::zext(w, m.word(64, 8, la)).bit(k), c.is, same_)
+            eq_subst_l(λ (k: ℕ) => m.word(w, n, la).bit(k) = Bits::zext(w, m.word(64, 8, la)).bit(k), c.is, same_)
         })
     }
 
@@ -307,7 +307,7 @@ namespace Native {
     ): Does(own, Act::readMem(sz, slot_address(l)), v, Q) {
         have word: Act::low(sz, s.at(l)) = v.mem.word(sz.bits(), sz.bytes(), slot_at(f, sub(l, 15))) :=
             word_low(v.mem, sz, _).trans(map_eq(Act::low(sz), _, _, h.slots(sub(l, 15), below).trans(map_eq(s.at, _, _, p))));
-        Does::bind(Act::address(slot_address(l)), Act::load(sz), v, Q, Does::near_address(Gpr::rsp, _, f.sp, v, _, map_eq(λ(x: Bits(64)) => Some(x), _, _, h.sp), Does::load(sz, slot_at(f, sub(l, 15)), v, Q, slot_reads(f, sz, _, below), eq_subst_r(λ(x: Bits(sz.bits())) => Q(x, v), word, then))))
+        Does::bind(Act::address(slot_address(l)), Act::load(sz), v, Q, Does::near_address(Gpr::rsp, _, f.sp, v, _, map_eq(λ (x: Bits(64)) => Some(x), _, _, h.sp), Does::load(sz, slot_at(f, sub(l, 15)), v, Q, slot_reads(f, sz, _, below), eq_subst_r(λ (x: Bits(sz.bits())) => Q(x, v), word, then))))
     }
 
     // A place as an operand, and a place or a constant.
@@ -366,9 +366,9 @@ namespace Native {
     ): Does(own, Act::readRegMem(place_operand(sz, l)), v, Q) {
         match spot(f, l, in_) {
             in_reg(is_, g) =>
-                eq_subst_l(λ(b: Bool) => Does(own, Act::readRegMem(way(b, RegMem::reg(at_reg(sz, l)), RegMem::mem(slot_address(l)))), v, Q), is_, read_reg(h, sz, l, g, Q, then)),
+                eq_subst_l(λ (b: Bool) => Does(own, Act::readRegMem(way(b, RegMem::reg(at_reg(sz, l)), RegMem::mem(slot_address(l)))), v, Q), is_, read_reg(h, sz, l, g, Q, then)),
             on_stack(is_, g, p) =>
-                eq_subst_l(λ(b: Bool) => Does(own, Act::readRegMem(way(b, RegMem::reg(at_reg(sz, l)), RegMem::mem(slot_address(l)))), v, Q), is_, read_slot(h, sz, l, g, p, Q, then)),
+                eq_subst_l(λ (b: Bool) => Does(own, Act::readRegMem(way(b, RegMem::reg(at_reg(sz, l)), RegMem::mem(slot_address(l)))), v, Q), is_, read_slot(h, sz, l, g, p, Q, then)),
         }
     }
 
@@ -384,9 +384,9 @@ namespace Native {
             imm(c) => ((), then),
             at_(l) => match spot(f, l, in_) {
                 in_reg(is_, g) =>
-                    eq_subst_l(λ(b: Bool) => Does(own, Act::readRegMemImm(way(b, RegMemImm::reg(at_reg(sz, l)), RegMemImm::mem(slot_address(l)))), v, Q), is_, read_reg(h, sz, l, g, Q, then)),
+                    eq_subst_l(λ (b: Bool) => Does(own, Act::readRegMemImm(way(b, RegMemImm::reg(at_reg(sz, l)), RegMemImm::mem(slot_address(l)))), v, Q), is_, read_reg(h, sz, l, g, Q, then)),
                 on_stack(is_, g, p) =>
-                    eq_subst_l(λ(b: Bool) => Does(own, Act::readRegMemImm(way(b, RegMemImm::reg(at_reg(sz, l)), RegMemImm::mem(slot_address(l)))), v, Q), is_, read_slot(h, sz, l, g, p, Q, then)),
+                    eq_subst_l(λ (b: Bool) => Does(own, Act::readRegMemImm(way(b, RegMemImm::reg(at_reg(sz, l)), RegMemImm::mem(slot_address(l)))), v, Q), is_, read_slot(h, sz, l, g, p, Q, then)),
             },
         }
     }

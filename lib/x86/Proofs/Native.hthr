@@ -37,7 +37,7 @@ namespace Native {
     theorem mul_one(b: ℕ): b * 1 = b { by ground(mul_comm(b, 1), mul_left_one(b)) }
 
     theorem add_mod_right(a, b: ℕ): (a + b) % b = a % b {
-        J(λ(x: ℕ, e: b * 1 = x) => (a + x) % b = a % b, add_mul_mod_self_left(a, b, 1), Native::mul_one(b))
+        J(λ (x: ℕ, e: b * 1 = x) => (a + x) % b = a % b, add_mul_mod_self_left(a, b, 1), Native::mul_one(b))
     }
 
     theorem div_div_eq_div_mul(m, n, k: ℕ): m / n / k = m / (n * k) {

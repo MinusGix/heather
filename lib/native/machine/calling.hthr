@@ -136,7 +136,7 @@ namespace Native {
     theorem words_are_back(
         c: WordCall, s: Mach, ys: ℕ → Bits(64), m: Memory,
     ): WordsBack(c, s, ys, m, words_back(c, s, ys, m)) {
-        WordsBack::mk(λ k small => map_eq(λ(b: Bool) => way(b, s.at(k), ys(sub(k, c.d))), _, _, leb_true(Succ(k), c.d, small)), λ i _ => map_eq(λ(b: Bool) => way(b, s.at(c.d + i), ys(sub(c.d + i, c.d))), _, _, leb_false(Succ(c.d + i), c.d, past_all(c.d, i))).trans(map_eq(ys, _, _, back_from(c.d, i))), Refl())
+        WordsBack::mk(λ k small => map_eq(λ (b: Bool) => way(b, s.at(k), ys(sub(k, c.d))), _, _, leb_true(Succ(k), c.d, small)), λ i _ => map_eq(λ (b: Bool) => way(b, s.at(c.d + i), ys(sub(c.d + i, c.d))), _, _, leb_false(Succ(c.d + i), c.d, past_all(c.d, i))).trans(map_eq(ys, _, _, back_from(c.d, i))), Refl())
     }
 
     theorem arg_stays(
@@ -207,6 +207,6 @@ namespace Native {
             λ i small => from_word_gives(v.args, w, s)(args_count(c.c.f), c.base, le_of_leb(_, _, f.fst), args, i, small).trans(h.proof.fst(i, small));
         let runs :=
             K.weaken(c.c, xs, w.mem, _, λ ys m => (t: Mach) → PlacesBack(v, c.c, s, ys, m, t) → ∃ u: Mach, Q(u) × Known(after_call(v, c, hs), u, t) × (t.mem = u.mem), λ ys m g t back => ⟨words_back(c, w, ys, m), (g(_, words_are_back(c, w, ys, m)), (call_known(v, c, hs, w, s, t, ys, m, k, back), back.mem))⟩, h.proof.snd);
-        (b.fst, ⟨xs, (there, eq_subst_l(λ(m: Memory) => K.Runs(c.c, xs, m)(λ ys m => (t: Mach) → PlacesBack(v, c.c, s, ys, m, t) → ∃ u: Mach, Q(u) × Known(after_call(v, c, hs), u, t) × (t.mem = u.mem)), mem, runs))⟩)
+        (b.fst, ⟨xs, (there, eq_subst_l(λ (m: Memory) => K.Runs(c.c, xs, m)(λ ys m => (t: Mach) → PlacesBack(v, c.c, s, ys, m, t) → ∃ u: Mach, Q(u) × Known(after_call(v, c, hs), u, t) × (t.mem = u.mem)), mem, runs))⟩)
     }
 }

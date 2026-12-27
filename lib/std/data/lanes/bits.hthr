@@ -23,7 +23,7 @@ namespace Lanes {
     namespace passes({ n: Nat }, x: Lanes<Bool, n>) {
         theorem of_nth(j: ℕ, { b: Bool }, h: x.items.get(j) = Some(b)): x.passes(j) = b {
             cong_fn(
-                λ(o: Option<Bool>) => match o {
+                λ (o: Option<Bool>) => match o {
                     Some(b) => b,
                     None => false,
                 },
@@ -40,7 +40,7 @@ namespace Lanes {
         theorem past(j: ℕ, over: n <= j): x.passes(j) = false {
             match o: x.items.get(j) {
                 None => cong_fn(
-                    λ(o: Option<Bool>) => match o {
+                    λ (o: Option<Bool>) => match o {
                         Some(b) => b,
                         None => false,
                     },

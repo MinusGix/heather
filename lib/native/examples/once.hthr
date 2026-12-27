@@ -126,7 +126,7 @@ fn fill_twice(
     for i in n {
         to[i] := v;
     }
-    let mut out := J(λ(k: ℕ, _: n.toNat() = k) => Buffer(u8, k), to, same);
+    let mut out := J(λ (k: ℕ, _: n.toNat() = k) => Buffer(u8, k), to, same);
     for i in m {
         out[i] := v + 1;
     }

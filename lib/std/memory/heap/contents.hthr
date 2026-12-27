@@ -18,13 +18,13 @@ theorem offset_back(i: ℕ): ∀ b <= i, b + index_sub(i, b) = i {
         },
         i + 1 with (ih) => λ b => match b {
             0 => λ _ => Refl(),
-            b + 1 => λ low => cong(λ(n: ℕ) => Succ(n), _, _, ih(b, by omega)),
+            b + 1 => λ low => cong(λ (n: ℕ) => Succ(n), _, _, ih(b, by omega)),
         },
     }
 }
 
 theorem offset_of({ b, i, m: ℕ }, is: m = b, less: b <= i): b + index_sub(i, m) = i {
-    eq_subst_l(λ(m: ℕ) => b + index_sub(i, m) = i, is, offset_back(i, b, less))
+    eq_subst_l(λ (m: ℕ) => b + index_sub(i, m) = i, is, offset_back(i, b, less))
 }
 
 theorem offset_far({ b, i, j, n: ℕ }, is: b + j = i, less: b + n <= i): n <= j { by omega }
@@ -46,7 +46,7 @@ theorem List::drop_nil<A>(n: ℕ): List::drop(Nil<A>, n) = [] {
 namespace List<A> {
     theorem nth_from(xs: List<A>): ∀ b, i: ℕ, xs.drop(b).get(i) = xs.get(b + i) {
         match xs {
-            [] => λ b i => cong(λ(xs: List<A>) => xs.get(i), _, _, List::drop_nil(b)).trans(List::nth_nil(b + i)),
+            [] => λ b i => cong(λ (xs: List<A>) => xs.get(i), _, _, List::drop_nil(b)).trans(List::nth_nil(b + i)),
             [_, .._] with (ih) => λ b i => match b {
                 0 => Refl(),
                 b + 1 => ih(b, i),
@@ -184,7 +184,7 @@ namespace Pages({ count: u64 }) {
         have row: s.KeptBehind(s.with_row(set, p, now, h, k)) :=
             s.set_kept(_, now, _, _, _, s.page_row(set, p, h, k), set_in(count.toNat(), _, p.toNat(), set.toNat(), s.region.rows_is, s.region.in_rows(p.toNat(), k), h));
         have r_low: p.toNat() / 64 < 64 * (((count.toNat() + 63) / 64 + 63) / 64) :=
-            eq_subst_r(λ(n: ℕ) => p.toNat() / 64 < 64 * n, s.region.tops_is, s.region.top_covers(p.toNat(), s.region.in_rows(p.toNat(), k)));
+            eq_subst_r(λ (n: ℕ) => p.toNat() / 64 < 64 * n, s.region.tops_is, s.region.top_covers(p.toNat(), s.region.in_rows(p.toNat(), k)));
         kept_both(row, Pages::put_kept(_, _, p >> 6, now != 0, _, _, _, s.page_top(set, p, h, k), top_set_in(count.toNat(), p.toNat() / 64, set.toNat(), r_low, h)))
     }
 
@@ -245,7 +245,7 @@ theorem Right::stays(
         open: λ c p small low => sets(c + 1, p, by omega, s.region.in_rows(p, low)).trans(r.open(c, p, small, low)),
         past: λ set p small high low => sets(set, p, small, low).trans(r.past(set, p, small, high, low)),
         starts: λ c j low small => same(_, _, starts_in(count.toNat(), c, j, low, small)).trans(r.starts(c, j, low, small)),
-        above: r.above.stays(sets, λ set q small low => same(_, _, top_set_in(count.toNat(), q, set, eq_subst_r(λ(n: ℕ) => q < 64 * n, s.region.tops_is, low), small))),
+        above: r.above.stays(sets, λ set q small low => same(_, _, top_set_in(count.toNat(), q, set, eq_subst_r(λ (n: ℕ) => q < 64 * n, s.region.tops_is, low), small))),
         lie: r.lie
     }
 }

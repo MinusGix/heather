@@ -71,7 +71,7 @@ namespace TwoWords {
         let D := d.toNat();
         let old := m.write(8, la, lower(x))(a);
         // The last eight bytes, by how far they are from `la`.
-        let last := λ(d: Bits(64)) => if blt(d.toNat(), 8) { upper(x).lane(8, d.toNat()) } else { old };
+        let last := λ (d: Bits(64)) => if blt(d.toNat(), 8) { upper(x).lane(8, d.toNat()) } else { old };
         have to: last(a - (la + bv(8, 64))) = last(d - bv(8, 64)) := cong_fn(last, next(a, la));
         match lt_or_ge(D, 8) {
             Inl(early) => {

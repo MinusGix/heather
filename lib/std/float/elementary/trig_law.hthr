@@ -91,11 +91,11 @@ theorem trig_zero_ratio(i: ℕ): rSame(rmul(rneg(rmul(rzero(), rzero())), inv_su
 }
 
 theorem sin_rat_zero(): RealSame(sin_rat(rzero()), czero()) {
-    csame_of_terms(sin_rat(rzero()), czero(), series_constant(sin_series(rzero()), λ(k: ℕ) => trig_zero_ratio(sin_den(k)), le_refl(1)))
+    csame_of_terms(sin_rat(rzero()), czero(), series_constant(sin_series(rzero()), λ (k: ℕ) => trig_zero_ratio(sin_den(k)), le_refl(1)))
 }
 
 theorem cos_rat_zero(): RealSame(cos_rat(rzero()), cone()) {
-    csame_of_terms(cos_rat(rzero()), cone(), series_constant(cos_series(rzero()), λ(k: ℕ) => trig_zero_ratio(cos_den(k)), le_refl(1)))
+    csame_of_terms(cos_rat(rzero()), cone(), series_constant(cos_series(rzero()), λ (k: ℕ) => trig_zero_ratio(cos_den(k)), le_refl(1)))
 }
 
 theorem trig_ratio_respects(a, b: Rat, h: rSame(a, b), i: ℕ):

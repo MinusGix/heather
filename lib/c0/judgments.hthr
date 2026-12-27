@@ -623,8 +623,8 @@ fn K0Step(env: List<Option<K0Decl>>, R: List<K0Expr> → K0Judge → Sort, ctx: 
 // Step-indexed declarative validity (`n`-depth derivation tree).
 fn K0Valid(n: ℕ, env: List<Option<K0Decl>>) → List<K0Expr> → K0Judge → Sort {
     match n {
-        0 => λ(ctx: K0Ctx, j: K0Judge) => Empty,
-        k + 1 with (ih) => λ(ctx: K0Ctx, j: K0Judge) => K0Step(env, ih, ctx, j),
+        0 => λ (ctx: K0Ctx, j: K0Judge) => Empty,
+        k + 1 with (ih) => λ (ctx: K0Ctx, j: K0Judge) => K0Step(env, ih, ctx, j),
     }
 }
 

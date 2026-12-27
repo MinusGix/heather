@@ -263,7 +263,7 @@ theorem Lines::come<R: Read>(from: Lines<R>):
     texts_of(coming(from)) = from.rest().lines() ∧ first_error(coming(from)) = from.rest().trouble
 {
     Read::induct(
-        λ(from: Lines<R>) => texts_of(coming(from)) = from.rest().lines() ∧ first_error(coming(from)) = from.rest().trouble,
+        λ (from: Lines<R>) => texts_of(coming(from)) = from.rest().lines() ∧ first_error(coming(from)) = from.rest().trouble,
         λ from later => {
             have h := Lines::next_first(from);
             rw(coming_next(from));

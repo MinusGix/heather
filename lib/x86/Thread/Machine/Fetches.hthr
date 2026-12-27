@@ -33,7 +33,7 @@ import x86::Thread::View;
 import x86::Init::Basic::{ List::map };
 
 theorem same_key<A>({ n: ℕ }, t: Table<Agent<Fin(n)>, A>, a: Agent<Fin(n)>, q: A): t.set(a, q).get(a) = q {
-    eq_subst_l(λ(b: Bool) => (if b { q } else { t.get(a) }) = q, Agent::self(a), Refl())
+    eq_subst_l(λ (b: Bool) => (if b { q } else { t.get(a) }) = q, Agent::self(a), Refl())
 }
 
 // Bytes fetched from places of the thread's code are its code.
@@ -104,7 +104,7 @@ namespace Holding {
         code: own.code(la) = Some(c),
     ): m.stale(Agent::processor(j), f.place(la)) = [] {
         let a := f.place(la);
-        List::filter_none(λ(x: Prefetched) => beq(x.addr, a) && bne(x.val, m.view(Agent::processor(j)).get(a)), m.prefetched.get(Agent::processor(j)), λ x held => match beq(x.addr, a).decide() {
+        List::filter_none(λ (x: Prefetched) => beq(x.addr, a) && bne(x.val, m.view(Agent::processor(j)).get(a)), m.prefetched.get(Agent::processor(j)), λ x held => match beq(x.addr, a).decide() {
             Inr(other) => and_first(other),
             Inl(here) => {
                 have right: x.val = c :=
@@ -169,14 +169,14 @@ namespace Holding {
     ): m.fetched(Agent::processor(j), Stored::at(f.place(), s).loc()) = Some(List::map(λ x => x.snd, s)) {
         let loc := Stored::at(f.place(), s).loc();
         have fresh: List::flatMap(m.stale(Agent::processor(j)), loc).any(λ x => x.missed) = false :=
-            eq_subst_l(λ(xs: List<Prefetched>) => xs.any(λ x => x.missed) = false, none_stale(h, s, code), Refl());
-        Eq::trans(same_image(λ(b: Bool) => if b { None } else { Some(List::map(m.view(Agent::processor(j)).get(), loc)) }, fresh), same_image(λ(v: List<Byte>) => Some(v), seen_code(h, s, code)))
+            eq_subst_l(λ (xs: List<Prefetched>) => xs.any(λ x => x.missed) = false, none_stale(h, s, code), Refl());
+        Eq::trans(same_image(λ (b: Bool) => if b { None } else { Some(List::map(m.view(Agent::processor(j)).get(), loc)) }, fresh), same_image(λ (v: List<Byte>) => Some(v), seen_code(h, s, code)))
     }
 
     theorem if_some<A>(b: Bool, { x, y: A }, h: (if b { None } else { Some(x) }) = Some(y)): x = y {
         match b {
-            true => impossible_ft(eq_subst_r(λ(o: Option<A>) => false = o.isSome(), h, Refl())),
-            false => eq_subst_r(λ(o: Option<A>) => x = o.getD(x), h, Refl()),
+            true => impossible_ft(eq_subst_r(λ (o: Option<A>) => false = o.isSome(), h, Refl())),
+            false => eq_subst_r(λ (o: Option<A>) => x = o.getD(x), h, Refl()),
         }
     }
 
@@ -190,7 +190,7 @@ namespace Holding {
             [] => Member::none(held),
             [x, ..rest] => match Member::cases(held) {
                 Inl(first) =>
-                    same_image(λ(z: PAddr × Byte) => view(z.fst), first).trans(cons_head(h).trans(same_image(λ(z: PAddr × Byte) => z.snd, first).symm)),
+                    same_image(λ (z: PAddr × Byte) => view(z.fst), first).trans(cons_head(h).trans(same_image(λ (z: PAddr × Byte) => z.snd, first).symm)),
                 Inr(later) => seen_at(view, rest, cons_tail(h), a, b, later),
             },
         }
@@ -207,6 +207,6 @@ namespace Holding {
         let view := m.view(Agent::processor(j)).get();
         have values: List::map(view, bs.loc()) = List::map(λ y => y.snd, bs) :=
             if_some(List::flatMap(m.stale(Agent::processor(j)), bs.loc()).any(λ x => x.missed), v);
-        λ a b la c held code here => Eq::trans(seen_at(view, bs, values, a, b, held), eq_subst_r(λ(a: PAddr) => view(a) = c, here, h.code(la, c, code)))
+        λ a b la c held code here => Eq::trans(seen_at(view, bs, values, a, b, held), eq_subst_r(λ (a: PAddr) => view(a) = c, here, h.code(la, c, code)))
     }
 }

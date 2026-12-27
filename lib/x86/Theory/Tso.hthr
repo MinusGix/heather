@@ -146,5 +146,5 @@ fn TsoAllows<π>(
     initial, final: ℕ → ℕ,
     accesses: Agent<π> → List<CellAccess(cells)>,
 ) → Sort {
-    Sigma(λ(h: List<Agent<π> × TsoEvent>) => Sigma(λ(t: Tso<π>) => Trace<_, _, _>(Tso::lts, Tso(mem = initial, buffer = Table::const_([]), owner = None), h, t) × (t.mem = final) × (i: Agent<π>) → (t.buffer.get(i) = []) × (Ex86::eventsOf(i, h) = List::flatMap(CellAccess::toTso, accesses(i)))))
+    Sigma(λ (h: List<Agent<π> × TsoEvent>) => Sigma(λ (t: Tso<π>) => Trace<_, _, _>(Tso::lts, Tso(mem = initial, buffer = Table::const_([]), owner = None), h, t) × (t.mem = final) × (i: Agent<π>) → (t.buffer.get(i) = []) × (Ex86::eventsOf(i, h) = List::flatMap(CellAccess::toTso, accesses(i)))))
 }

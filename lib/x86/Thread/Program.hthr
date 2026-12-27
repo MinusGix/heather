@@ -96,15 +96,15 @@ namespace Path {
                 [l, ..rest] => {
                     let n := l.size();
                     let More :=
-                        λ(us: ℕ → Undefined, to: ℕ, rest: Code, w: View) => Leads(own, lines, stops, base, Q, fuel, us, to, rest, w);
+                        λ (us: ℕ → Undefined, to: ℕ, rest: Code, w: View) => Leads(own, lines, stops, base, Q, fuel, us, to, rest, w);
                     have more: Rest(own, base, Q, More) :=
                         λ to rest w here set h => leads(own, sound, base, lines, whole, stops, Q, fuel, to, rest, w, here, set, h);
                     have placed: Code::Placed(own, base + bv(k + n, 64), rest) :=
-                        eq_subst_r(λ(a: Linear) => Code::Placed(own, a, rest), Linear::plus_plus(base, k, n), set.placed.snd);
+                        eq_subst_r(λ (a: Linear) => Code::Placed(own, a, rest), Linear::plus_plus(base, k, n), set.placed.snd);
                     have held: own.Holds(w.rip, l.bytes) :=
-                        eq_subst_r(λ(a: Linear) => own.Holds(a, l.bytes), here, set.placed.fst);
+                        eq_subst_r(λ (a: Linear) => own.Holds(a, l.bytes), here, set.placed.fst);
                     have ends: w.rip + bv(n, 64) = base + bv(k + n, 64) :=
-                        map_eq(λ(a: Linear) => a + bv(n, 64), _, _, here).trans(Linear::plus_plus(base, k, n));
+                        map_eq(λ (a: Linear) => a + bv(n, 64), _, _, here).trans(Linear::plus_plus(base, k, n));
                     line(own, sound, base, lines, stops, Q, More, more, k + n, rest, w, l, Around::mk(whole, Code::Set::mk(set.right.snd, placed), AsmLine::HereWith::mk(set.right.fst, held), ends), λ u us => h(u.first(us)))
                 },
             },
@@ -133,8 +133,8 @@ namespace Program {
         h: Leads(own, base, lines, stops, Q, k, v),
     ): Eventually(own, Q, v) {
         let whole: Code::Set(own, base, 0, lines) :=
-            Code::Set::mk(p.right, eq_subst_r(λ(a: Linear) => Code::Placed(own, a, lines), Linear::plus_zero(base), p.placed));
-        Path::leads(own, p.sound, base, lines, whole, stops, Q, lines.length(), k, lines.from(k), v, here, Code::Set::mk(Code::right_from(own.features, lines, k, p.right), Code::placed_from(own, base, lines, k, p.placed)), λ us => eq_subst_r(λ(v: View) => Path::Leads(own, lines, stops, base, Q, lines.length(), us, k, lines.from(k), v), State::view_of(v), Path::asks(own, lines, stops, base, Q, lines.length(), k, lines.from(k), State::of(v), h, us)))
+            Code::Set::mk(p.right, eq_subst_r(λ (a: Linear) => Code::Placed(own, a, lines), Linear::plus_zero(base), p.placed));
+        Path::leads(own, p.sound, base, lines, whole, stops, Q, lines.length(), k, lines.from(k), v, here, Code::Set::mk(Code::right_from(own.features, lines, k, p.right), Code::placed_from(own, base, lines, k, p.placed)), λ us => eq_subst_r(λ (v: View) => Path::Leads(own, lines, stops, base, Q, lines.length(), us, k, lines.from(k), v), State::view_of(v), Path::asks(own, lines, stops, base, Q, lines.length(), k, lines.from(k), State::of(v), h, us)))
     }
 }
 
@@ -154,5 +154,5 @@ theorem Program::begins(
     p: Program(own, base, lines),
     some: Meets(own, Path::landing(base + bv(0, 64), lines.from(0))),
 ): Lt(base.toNat(), pow(2, 47)) {
-    eq_subst_r(λ(a: Linear) => Lt(a.toNat(), pow(2, 47)), Linear::plus_zero(base), Program::lands(p, 0, some))
+    eq_subst_r(λ (a: Linear) => Lt(a.toNat(), pow(2, 47)), Linear::plus_zero(base), Program::lands(p, 0, some))
 }

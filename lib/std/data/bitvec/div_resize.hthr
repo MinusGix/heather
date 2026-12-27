@@ -13,7 +13,7 @@ namespace BitVec {
 
     theorem resize_all_ones(n, m: ℕ, fits: n <= m): all_ones(n := m).resize(n) = all_ones {
         let k := trunc_extra(m, n);
-        J(λ(v: ℕ, h: n + k = v) => all_ones(n := v).resize(n) = all_ones, resize_truncate(n, k, all_ones).trans(low_bits_repeat_bit(n, true, k)), le_add(n, m, fits))
+        J(λ (v: ℕ, h: n + k = v) => all_ones(n := v).resize(n) = all_ones, resize_truncate(n, k, all_ones).trans(low_bits_repeat_bit(n, true, k)), le_add(n, m, fits))
     }
 
     theorem zero_of_toNat({ n: ℕ }, x: BitVec(n), h: x.toNat() = 0): x = zero {
@@ -21,11 +21,11 @@ namespace BitVec {
     }
 
     theorem resize_zero_of_toNat({ n: ℕ }, x: BitVec(n), m: ℕ, h: x.toNat() = 0): x.resize(m) = zero {
-        map_eq(λ(v: ℕ) => ofNat(v, n := m), x.toNat(), 0, h).trans(ofNat_zero(m))
+        map_eq(λ (v: ℕ) => ofNat(v, n := m), x.toNat(), 0, h).trans(ofNat_zero(m))
     }
 
     theorem resize_value(n, m: ℕ, x: BitVec(m), y: BitVec(n), e: x.toNat() = y.toNat()): x.resize(n) = y {
-        map_eq(λ(v: ℕ) => ofNat(v, n := n), x.toNat(), y.toNat(), e).trans(ofNat_toNat(y))
+        map_eq(λ (v: ℕ) => ofNat(v, n := n), x.toNat(), y.toNat(), e).trans(ofNat_toNat(y))
     }
 
     theorem resize_urem(n, m: ℕ, fits: n <= m, x, y: BitVec(n)): x.resize(m).urem(y.resize(m)).resize(n) = x.urem(y) {
@@ -43,7 +43,7 @@ namespace BitVec {
     }
 
     theorem quotient_zero({ n: ℕ }, x, y: BitVec(n), h: y.toNat() = 0): x.udiv(y) = all_ones {
-        map_eq(λ(d: BitVec(n)) => x.udiv(d), y, zero, zero_of_toNat(y, h)).trans(udiv_zero(x))
+        map_eq(λ (d: BitVec(n)) => x.udiv(d), y, zero, zero_of_toNat(y, h)).trans(udiv_zero(x))
     }
 
     theorem resize_udiv(n, m: ℕ, fits: n <= m, x, y: BitVec(n)): x.resize(m).udiv(y.resize(m)).resize(n) = x.udiv(y) {
@@ -52,7 +52,7 @@ namespace BitVec {
             Inr(h) => {
                 let e := le_antisym(y.toNat(), 0, h, nonneg(y.toNat()));
                 let z := quotient_zero(x.resize(m), y.resize(m), nchain(resize_toNat(n, m, fits, y), e));
-                map_eq(λ(v: BitVec(m)) => v.resize(n), x.resize(m).udiv(y.resize(m)), all_ones, z).trans(resize_all_ones(n, m, fits).trans(quotient_zero(x, y, e).symm))
+                map_eq(λ (v: BitVec(m)) => v.resize(n), x.resize(m).udiv(y.resize(m)), all_ones, z).trans(resize_all_ones(n, m, fits).trans(quotient_zero(x, y, e).symm))
             },
         }
     }

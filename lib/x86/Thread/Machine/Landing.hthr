@@ -27,14 +27,14 @@ import x86::Thread::Tree;
 import x86::Thread::View;
 
 theorem same_key<A>({ n: ℕ }, t: Table<Agent<Fin(n)>, A>, a: Agent<Fin(n)>, q: A): t.set(a, q).get(a) = q {
-    eq_subst_l(λ(b: Bool) => (if b { q } else { t.get(a) }) = q, Agent::self(a), Refl())
+    eq_subst_l(λ (b: Bool) => (if b { q } else { t.get(a) }) = q, Agent::self(a), Refl())
 }
 
 theorem other_key<A>(
     { n: ℕ }, t: Table<Agent<Fin(n)>, A>, a: Agent<Fin(n)>, q: A, b: Agent<Fin(n)>,
     h: beq(b, a) = false,
 ): t.set(a, q).get(b) = t.get(b) {
-    eq_subst_l(λ(c: Bool) => (if c { q } else { t.get(b) }) = t.get(b), h, Refl())
+    eq_subst_l(λ (c: Bool) => (if c { q } else { t.get(b) }) = t.get(b), h, Refl())
 }
 
 // A change of memory that the thread doesn't see.
@@ -103,7 +103,7 @@ namespace Change {
         Change(
             entries = λ b e here h => match beq(a, b).decide() {
                 Inl(same) =>
-                    eq_subst_r(λ(b: PAddr) => Memory::Says(m.write(bytes), b, e), same_nat(a, b, same), marked(m, a, old, new, e, flags, current, eq_subst_l(λ(b: PAddr) => Memory::Says(m, b, e), same_nat(a, b, same), h))),
+                    eq_subst_r(λ (b: PAddr) => Memory::Says(m.write(bytes), b, e), same_nat(a, b, same), marked(m, a, old, new, e, flags, current, eq_subst_l(λ (b: PAddr) => Memory::Says(m, b, e), same_nat(a, b, same), h))),
                 Inr(other) =>
                     says(m, m.write(bytes), b, e, Memory::entry_same(m, m.write(bytes), b, λ x low high => Holding::untouched(m, bytes, x, clear(x, λ low' high' => other_nat(other, same_entry(a, b, x, placed.aligned(a, holds), placed.aligned(b, (e, here)), low', high', low, high))))), h),
             },

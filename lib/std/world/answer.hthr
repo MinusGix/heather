@@ -56,7 +56,7 @@ fn Answer::of(rax: u64) → Answer<u64> {
 }
 
 theorem reads_registers:
-    List::map([12, 0, -4, -28], λ(rax: u64) => Answer::of(rax)) = [Answer::did(12), Answer::did(0), Answer::interrupted, Answer::failed(Error::full)]
+    List::map([12, 0, -4, -28], λ (rax: u64) => Answer::of(rax)) = [Answer::did(12), Answer::did(0), Answer::interrupted, Answer::failed(Error::full)]
 {
     Refl()
 }

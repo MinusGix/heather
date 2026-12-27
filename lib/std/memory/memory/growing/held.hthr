@@ -33,7 +33,7 @@ theorem Growing::at_is(
     if on: i < h.long {
         let part := h.space.part(i, 1);
         have first: part.get(0) = h.space.words.get(i.toNat()) :=
-            cong(λ(ws: List<u64>) => ws.get(0), _, _, Space::part_is(h.space, i, 1)).trans(List::nth_start(_, 1, 0, by omega).trans(List::nth_from(h.space.words, i.toNat(), 0).trans(cong(λ(k: ℕ) => h.space.words.get(k), _, _, (by omega: i.toNat() + 0 = i.toNat())))));
+            cong(λ (ws: List<u64>) => ws.get(0), _, _, Space::part_is(h.space, i, 1)).trans(List::nth_start(_, 1, 0, by omega).trans(List::nth_from(h.space.words, i.toNat(), 0).trans(cong(λ (k: ℕ) => h.space.words.get(k), _, _, (by omega: i.toNat() + 0 = i.toNat())))));
         Eq::trans(first, at_nth(part, 0, _))
     } else {
         false_elim(on(low))
@@ -192,7 +192,7 @@ theorem Held::changed(
 ): Held(after, long, ps.replace(i, q)) {
     have ⟨behind, _⟩ := piece_end(ps, held.order, i, p, at);
     have same_len: ps.replace(i, q).len() = ps.len() := length_replace(_, _, _);
-    have size: q.size() = p.size() := cong(λ(c: u64) => 512 * c.toNat(), _, _, count);
+    have size: q.size() = p.size() := cong(λ (c: u64) => 512 * c.toNat(), _, _, count);
     Held {
         order: in_order_changed(ps, held.order, i, p, q, at, start, count),
         end: end_changed(ps, i, p, q, at, start, count).trans(held.end),
@@ -213,7 +213,7 @@ theorem Held::changed(
                 Inl(is) => {
                     rw(Condition::taken(is)) in there;
                     have r_is: q = r := Option::some_inj(_, _, there);
-                    let old := held.stored(k, j, p, cong(λ(k: ℕ) => ps.get(k), _, _, is).trans(at), sum);
+                    let old := held.stored(k, j, p, cong(λ (k: ℕ) => ps.get(k), _, _, is).trans(at), sum);
                     rw(-r_is);
                     Stored {
                         here: {
@@ -331,7 +331,7 @@ theorem same_region({ count: u64 }, a, b: Region(count)): a = b {
     match a {
         Region::mk(p, q) => match b {
             Region::mk(r, s) =>
-                cong(λ(p: 1 <= count.toNat()) => Region::mk(p, q), _, _, le_unique(_, _, p, r)).trans(cong(λ(q: (512 * count).toNat() = 512 * count.toNat()) => Region::mk(r, q), _, _, Nat::eq_unique(q, s))),
+                cong(λ (p: 1 <= count.toNat()) => Region::mk(p, q), _, _, le_unique(_, _, p, r)).trans(cong(λ (q: (512 * count).toNat() = 512 * count.toNat()) => Region::mk(r, q), _, _, Nat::eq_unique(q, s))),
         },
     }
 }

@@ -43,7 +43,7 @@ namespace Path {
         h: (us: ℕ → Undefined) → Jump(own, lines, stops, base, Q, More(us), to, w),
     ): Need::Met(own, Need::lands(la)) × Eventually(own, Q, w.at(la)) {
         let r := jump(own, sound, base, lines, whole, stops, Q, More, more, to, w, h);
-        (eq_subst_r(λ(a: Linear) => Lt(a.toNat(), pow(2, 47)), there, r.fst), Eventually::along(own := own, Q := Q, map_eq(w.at(), _, _, there), r.snd))
+        (eq_subst_r(λ (a: Linear) => Lt(a.toNat(), pow(2, 47)), there, r.fst), Eventually::along(own := own, Q := Q, map_eq(w.at(), _, _, there), r.snd))
     }
 
     fn hopTo(by': Bits(64)) → Act(Unit) { Act::rip.bind(λ pc => Act::jump(pc + by')) }
@@ -57,11 +57,11 @@ namespace Path {
         more: Rest(own, base, Q, More),
         end: ℕ, rest: Code, v: View, bytes: List<Byte>, cond: Cond, by': Bits(64),
         a: Around(own, base, lines, end, rest, v, AsmLine::mk(bytes, Instr::branch(Branch::jcc(cond, Size16Up::b64, by')))),
-        h: (us: ℕ → Undefined) → Sigma(λ(taken: Cond::holds(v.flags, cond) → Jump(own, lines, stops, base, Q, More(us), target(end, by'), v)) => Cond::holds(v.flags, cond) = false → Onward(stops, base, Q, More(us), end, rest, v)),
+        h: (us: ℕ → Undefined) → Sigma(λ (taken: Cond::holds(v.flags, cond) → Jump(own, lines, stops, base, Q, More(us), target(end, by'), v)) => Cond::holds(v.flags, cond) = false → Onward(stops, base, Q, More(us), end, rest, v)),
     ): Eventually(own, Q, v) {
         let l := AsmLine::mk(bytes, Instr::branch(Branch::jcc(cond, Size16Up::b64, by')));
         let pc := v.rip + bv(bytes.length(), 64);
-        let o := λ(c: Bool) => (Act::flags.bind(λ _ => turn(by', c)))(v.at(pc));
+        let o := λ (c: Bool) => (Act::flags.bind(λ _ => turn(by', c)))(v.at(pc));
         have either: (c: Bool) → Cond::holds(v.flags, cond) = c → Meets(own, o(c).needs) × Eventually(own, Q, o(c).view) := λ c => match c {
             true => λ e => {
                 let r :=
@@ -100,15 +100,15 @@ namespace Path {
     ): Eventually(own, Q, v) {
         let here := base + bv(end, 64);
         let pc := v.rip + bv(bytes.length(), 64);
-        let o := λ(pc: Linear) => Act::push(Size::b64, pc)(v);
+        let o := λ (pc: Linear) => Act::push(Size::b64, pc)(v);
         let All :=
-            λ(pc: Linear) => (Meets(own, o(pc).needs) × Need::Met(own, Need::lands(pc + by'))) × Eventually(own, Q, o(pc).view.at(pc + by'));
+            λ (pc: Linear) => (Meets(own, o(pc).needs) × Need::Met(own, Need::lands(pc + by'))) × Eventually(own, Q, o(pc).view.at(pc + by'));
         let parts :=
-            λ(us: ℕ → Undefined) => Needing::split(own, o(here).needs, P := Jump(own, lines, stops, base, Q, More(us), target(end, by'), o(here).view), h(us));
+            λ (us: ℕ → Undefined) => Needing::split(own, o(here).needs, P := Jump(own, lines, stops, base, Q, More(us), target(end, by'), o(here).view), h(us));
         let r :=
             hop(own, sound, base, lines, a.whole, stops, Q, More, more, target(end, by'), o(here).view, here + by', target_at(base, end, here, by', Refl()), λ us => parts(us).snd);
         have all: All(pc) :=
-            J(λ(pc: Linear, q: here = pc) => All(pc), ((parts(λ _ => Undefined::zeros).fst, r.fst), r.snd), a.ends.symm);
+            J(λ (pc: Linear, q: here = pc) => All(pc), ((parts(λ _ => Undefined::zeros).fst, r.fst), r.snd), a.ends.symm);
         AsmLine::step_with(own := own, sound, Q := Q, v, AsmLine::mk(bytes, Instr::branch(Branch::call(Size16Up::b64, by'))), a.here, λ u => ((all.fst.fst.fst, (all.fst.snd, ())), all.snd))
     }
 

@@ -148,7 +148,7 @@ theorem CoTree::after_obs_settled<R>(E: Events, t: CoTree<R>(E), o: Obs<t.State,
 {
     match o {
         ORet(_) => λ _ => Refl(),
-        OTau(s) => λ never => ElimEmpty(λ(e: Empty) => CoTree::resume(E, t, s) = t, never),
+        OTau(s) => λ never => ElimEmpty(λ (e: Empty) => CoTree::resume(E, t, s) = t, never),
         OVis(_, _) => λ _ => Refl(),
     }
 }
@@ -484,10 +484,10 @@ theorem Obs::drop_silent<S, R>(E: Events, o: Obs<S, R>(E), f: S → ITree<R>(E),
     ITree::Same(E, Tau(x), Obs::fold(E, o, f)) → ITree::Same(E, x, Obs::drop_at(E, o, f, base))
 {
     match o {
-        ORet(r) => λ h => ElimEmpty(λ(_: Empty) => ITree::Same(E, x, base), Eutt::settled_clash(E, x, Ret(r), h)),
+        ORet(r) => λ h => ElimEmpty(λ (_: Empty) => ITree::Same(E, x, base), Eutt::settled_clash(E, x, Ret(r), h)),
         OTau(s) => λ h => Eutt::tau_child(E, x, f(s), h),
         OVis(c, k) =>
-            λ h => ElimEmpty(λ(_: Empty) => ITree::Same(E, x, base), Eutt::settled_clash(E, x, Vis(c, λ a => f(k(a))), h)),
+            λ h => ElimEmpty(λ (_: Empty) => ITree::Same(E, x, base), Eutt::settled_clash(E, x, Vis(c, λ a => f(k(a))), h)),
     }
 }
 
@@ -499,7 +499,7 @@ theorem Obs::drop_settled<S, R>(
     match o {
         ORet(_) => λ _ => b,
         OTau(s) =>
-            λ h => ElimEmpty(λ(_: Empty) => ITree::Same(E, x, f(s)), stable(Eutt::settled_clash(E, f(s), p, ITree::same_sym(E, p, Tau(f(s)), h)))),
+            λ h => ElimEmpty(λ (_: Empty) => ITree::Same(E, x, f(s)), stable(Eutt::settled_clash(E, f(s), p, ITree::same_sym(E, p, Tau(f(s)), h)))),
         OVis(_, _) => λ _ => b,
     }
 }

@@ -196,7 +196,7 @@ namespace Numbers {
 
     // What a call is about.
     fn about(self: Numbers, r: Linux::Request) → About {
-        let of := λ(x: Bits(64)) => self.sorts(self.slot_of(x));
+        let of := λ (x: Bits(64)) => self.sorts(self.slot_of(x));
         match r {
             write(x, _) => of(x),
             read(x, _) => of(x),
@@ -410,7 +410,7 @@ namespace Numbers {
 
     theorem Same_slot::about({ n1, n2: Numbers }, s: Same_slot(n1, n2), r: Linux::Request): n1.about(r) = n2.about(r) {
         have of_same: (x: Bits(64)) → n1.sorts(n1.slot_of(x)) = n2.sorts(n2.slot_of(x)) :=
-            λ x => cong_args(λ(f: Option<ℕ> → About) (o: Option<ℕ>) => f(o), s.sorts, s.slots(x));
+            λ x => cong_args(λ (f: Option<ℕ> → About) (o: Option<ℕ>) => f(o), s.sorts, s.slots(x));
         match r {
             write(x, _) => of_same(x),
             read(x, _) => of_same(x),
@@ -434,11 +434,11 @@ namespace Numbers {
                 match Answer::of(a.word) {
                     did(_) => Same_slot(
                         sorts = s.sorts,
-                        count = map_eq(λ(k: ℕ) => Succ(k), _, _, s.count),
+                        count = map_eq(λ (k: ℕ) => Succ(k), _, _, s.count),
                         slots = λ x => {
                             rw(slot_of);
                             match beq(x, a.word) {
-                                true => map_eq(λ(k: ℕ) => Some(k), _, _, s.count),
+                                true => map_eq(λ (k: ℕ) => Some(k), _, _, s.count),
                                 false => s.slots(x),
                             }
                         },
@@ -479,11 +479,11 @@ namespace Numbers {
                         } else {
                             Same_slot(
                                 sorts = s.sorts,
-                                count = map_eq(λ(k: ℕ) => Succ(k), _, _, s.count),
+                                count = map_eq(λ (k: ℕ) => Succ(k), _, _, s.count),
                                 slots = λ x => {
                                     rw(slot_of);
                                     match beq(x, a.word) {
-                                        true => map_eq(λ(k: ℕ) => Some(k), _, _, s.count),
+                                        true => map_eq(λ (k: ℕ) => Some(k), _, _, s.count),
                                         false => s.slots(x),
                                     }
                                 },

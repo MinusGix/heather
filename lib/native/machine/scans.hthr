@@ -81,8 +81,8 @@ namespace Native {
         let p := pow(2, w);
         match nat_cases(div(n, p)) {
             Inl(z) =>
-                false_elim(some_quotient(n, p, mul(div(n, p), p), mod(n, p), div_mul_add_mod(n, p), mod_lt(n, p, pow_two_pos(w)), h, map_eq(λ(q: ℕ) => mul(q, p), _, _, z))),
-            Inr(k) => eq_subst_l(λ(q: ℕ) => 1 <= q, k.proof, at_least_one(k.witness)),
+                false_elim(some_quotient(n, p, mul(div(n, p), p), mod(n, p), div_mul_add_mod(n, p), mod_lt(n, p, pow_two_pos(w)), h, map_eq(λ (q: ℕ) => mul(q, p), _, _, z))),
+            Inr(k) => eq_subst_l(λ (q: ℕ) => 1 <= q, k.proof, at_least_one(k.witness)),
         }
     }
 
@@ -102,7 +102,7 @@ namespace Native {
     theorem least_product(q, p, w: ℕ, pos: 1 <= w, two: 2 <= q, h: w < p): q + w + 1 <= mul(q, p) {
         have grows: mul(q, Succ(w)) <= mul(q, p) := mul_le_mono_l(q, _, _, h);
         have parts: mul(q, Succ(w)) = q + mul(q, w) := mul_succ(q, w);
-        have more: w + w <= mul(q, w) := eq_subst_l(λ(k: ℕ) => k <= mul(q, w), two_of(w), mul_le_mono_r(w, 2, q, two));
+        have more: w + w <= mul(q, w) := eq_subst_l(λ (k: ℕ) => k <= mul(q, w), two_of(w), mul_le_mono_r(w, 2, q, two));
         least_sum(q, w, _, _, _, pos, grows, parts, more)
     }
 
@@ -113,7 +113,7 @@ namespace Native {
         two: 2 <= n / pow(2, w),
         few: n + w <= Succ(fuel) + 2,
     ): n / pow(2, w) + 2 * w <= fuel + 2 {
-        eq_subst_l(λ(k: ℕ) => div(n, pow(2, w)) + k <= fuel + 2, two_of(w), fewer_sum(n, w, fuel, div(n, pow(2, w)), _, _, div_mul_add_mod(n, pow(2, w)), least_product(_, _, w, pos, two, lt_two_pow(w)), few))
+        eq_subst_l(λ (k: ℕ) => div(n, pow(2, w)) + k <= fuel + 2, two_of(w), fewer_sum(n, w, fuel, div(n, pow(2, w)), _, _, div_mul_add_mod(n, pow(2, w)), least_product(_, _, w, pos, two, lt_two_pow(w)), few))
     }
 
     // ## From below
@@ -126,7 +126,7 @@ namespace Native {
         match bool_dec(p(k)) {
             Inl(e) => Eq::trans(
                 map_eq(
-                    λ(b: Bool) => List::headD(
+                    λ (b: Bool) => List::headD(
                         match b {
                             true => [k, ..List::filter(p, List::range'(Succ(k), n))],
                             false => List::filter(p, List::range'(Succ(k), n)),
@@ -137,11 +137,11 @@ namespace Native {
                     _,
                     e,
                 ),
-                map_eq(λ(b: Bool) => way(b, k, first_from(p, Succ(k), n)), _, _, e),
+                map_eq(λ (b: Bool) => way(b, k, first_from(p, Succ(k), n)), _, _, e),
             ),
             Inr(e) => Eq::trans(
                 map_eq(
-                    λ(b: Bool) => List::headD(
+                    λ (b: Bool) => List::headD(
                         match b {
                             true => [k, ..List::filter(p, List::range'(Succ(k), n))],
                             false => List::filter(p, List::range'(Succ(k), n)),
@@ -152,7 +152,7 @@ namespace Native {
                     _,
                     e,
                 ),
-                Eq::trans(map_eq(List::headD(List::filter(p, List::range'(Succ(k), n))), _, _, one_on.symm), map_eq(λ(b: Bool) => way(b, k, first_from(p, Succ(k), n)), _, _, e)),
+                Eq::trans(map_eq(List::headD(List::filter(p, List::range'(Succ(k), n))), _, _, one_on.symm), map_eq(λ (b: Bool) => way(b, k, first_from(p, Succ(k), n)), _, _, e)),
             ),
         }
     }
@@ -168,7 +168,7 @@ namespace Native {
                 have later: ((i: ℕ) → p(Succ(k) + i) = x.bit_at(i)) :=
                     λ i => map_eq(p, _, _, past_one(k, i)).trans(h(Succ(i)));
                 let rest := ih(p, Succ(k), later);
-                first_step(p, k, n).trans(map_eq(λ(b: Bool) => way(b, k, first_from(p, Succ(k), n)), _, _, here).trans(match b {
+                first_step(p, k, n).trans(map_eq(λ (b: Bool) => way(b, k, first_from(p, Succ(k), n)), _, _, here).trans(match b {
                     true => add_zero_right(k).symm,
                     false => rest.trans(past_one(k, _)),
                 }))
@@ -203,7 +203,7 @@ namespace Native {
         let q := div(n, p);
         have parts: mul(q, p) + mod(n, p) = n := div_mul_add_mod(n, p);
         have one: ((k: ℕ) → pow(2, w + k) = mul(pow(2, k), p)) := λ k => pow_add(2, w, k).trans(mul_comm(_, _));
-        (eq_subst_l(λ(k: ℕ) => k <= n, one(r), at_most(n, _, _, _, parts, mul_le_mono_r(p, _, _, h.fst))), eq_subst_l(λ(k: ℕ) => n < k, Eq::trans(map_eq(λ(k: ℕ) => pow(2, k), _, _, past_one_right(w, r)), one(Succ(r))), next_product(n, _, _, p, _, parts, mod_lt(n, p, pow_two_pos(w)), mul_le_mono_r(p, Succ(q), _, h.snd))))
+        (eq_subst_l(λ (k: ℕ) => k <= n, one(r), at_most(n, _, _, _, parts, mul_le_mono_r(p, _, _, h.fst))), eq_subst_l(λ (k: ℕ) => n < k, Eq::trans(map_eq(λ (k: ℕ) => pow(2, k), _, _, past_one_right(w, r)), one(Succ(r))), next_product(n, _, _, p, _, parts, mod_lt(n, p, pow_two_pos(w)), mul_le_mono_r(p, Succ(q), _, h.snd))))
     }
 
     theorem doubled_low(d, x, p, a: ℕ, h: p <= x, k: a = p + p): a <= (x + x) + d { by omega }
@@ -224,7 +224,7 @@ namespace Native {
     ): Highest(BCons(n, b, x).toNat(), r) {
         match b {
             true =>
-                eq_subst_l(λ(r: ℕ) => Highest((x.toNat() + x.toNat()) + 1, r), succ_inj(_, _, h), eq_subst_l(λ(k: ℕ) => Highest((k + k) + 1, 0), empty, (le_refl(1), le_refl(2)))),
+                eq_subst_l(λ (r: ℕ) => Highest((x.toNat() + x.toNat()) + 1, r), succ_inj(_, _, h), eq_subst_l(λ (k: ℕ) => Highest((k + k) + 1, 0), empty, (le_refl(1), le_refl(2)))),
             false => false_elim(succ_ne_zero(r, h)),
         }
     }
@@ -237,10 +237,10 @@ namespace Native {
             fuel + 1 with (ih) => λ w pos => {
                 have large: ble(pow(2, w), 1) = false :=
                     no_leb(_, _, λ e => not_both(_, _, _, e, le_refl(2), pow_le_pow_r(2, 1, w, le_of_leb(1, 2, Refl()), pos)));
-                map_eq(λ(b: Bool) => if b { w + fuel.log2Fuel(2 * w, 1 / pow(2, w)) } else { if ble(2, w) { fuel.log2Fuel(w / 2, 1) } else { 0 } }, _, _, large).trans(match bool_dec(ble(2, w)) {
+                map_eq(λ (b: Bool) => if b { w + fuel.log2Fuel(2 * w, 1 / pow(2, w)) } else { if ble(2, w) { fuel.log2Fuel(w / 2, 1) } else { 0 } }, _, _, large).trans(match bool_dec(ble(2, w)) {
                     Inl(e) =>
-                        map_eq(λ(b: Bool) => if b { fuel.log2Fuel(w / 2, 1) } else { 0 }, _, _, e).trans(ih(w / 2, half_there(w, le_of_leb(_, _, e)))),
-                    Inr(e) => map_eq(λ(b: Bool) => if b { fuel.log2Fuel(w / 2, 1) } else { 0 }, _, _, e),
+                        map_eq(λ (b: Bool) => if b { fuel.log2Fuel(w / 2, 1) } else { 0 }, _, _, e).trans(ih(w / 2, half_there(w, le_of_leb(_, _, e)))),
+                    Inr(e) => map_eq(λ (b: Bool) => if b { fuel.log2Fuel(w / 2, 1) } else { 0 }, _, _, e),
                 })
             },
         }
@@ -259,15 +259,15 @@ namespace Native {
                             Inl(large) =>
                                 ih(2 * w, q, twice_there(w, pos), large, fewer(n, w, fuel, pos, fits, large, few)),
                             Inr(at_one) =>
-                                eq_subst_l(λ(q: ℕ) => Highest(q, fuel.log2Fuel(2 * w, q)), both_ways(_, _, at_one, some), eq_subst_l(λ(r: ℕ) => Highest(1, r), no_more(fuel)(2 * w, twice_there(w, pos)), (le_refl(1), le_refl(2)))),
+                                eq_subst_l(λ (q: ℕ) => Highest(q, fuel.log2Fuel(2 * w, q)), both_ways(_, _, at_one, some), eq_subst_l(λ (r: ℕ) => Highest(1, r), no_more(fuel)(2 * w, twice_there(w, pos)), (le_refl(1), le_refl(2)))),
                         };
-                        eq_subst_l(λ(b: Bool) => Highest(n, if b { w + fuel.log2Fuel(2 * w, q) } else { if ble(2, w) { fuel.log2Fuel(w / 2, n) } else { 0 } }), e, higher(n, w, _, rest))
+                        eq_subst_l(λ (b: Bool) => Highest(n, if b { w + fuel.log2Fuel(2 * w, q) } else { if ble(2, w) { fuel.log2Fuel(w / 2, n) } else { 0 } }), e, higher(n, w, _, rest))
                     },
-                    Inr(e) => eq_subst_l(λ(b: Bool) => Highest(n, if b { w + fuel.log2Fuel(2 * w, q) } else { if ble(2, w) { fuel.log2Fuel(w / 2, n) } else { 0 } }), e, match bool_dec(ble(2, w)) {
+                    Inr(e) => eq_subst_l(λ (b: Bool) => Highest(n, if b { w + fuel.log2Fuel(2 * w, q) } else { if ble(2, w) { fuel.log2Fuel(w / 2, n) } else { 0 } }), e, match bool_dec(ble(2, w)) {
                         Inl(g) =>
-                            eq_subst_l(λ(b: Bool) => Highest(n, if b { fuel.log2Fuel(w / 2, n) } else { 0 }), g, ih(w / 2, n, half_there(w, le_of_leb(_, _, g)), two, half_fewer(n, w, fuel, le_of_leb(_, _, g), few))),
+                            eq_subst_l(λ (b: Bool) => Highest(n, if b { fuel.log2Fuel(w / 2, n) } else { 0 }), g, ih(w / 2, n, half_there(w, le_of_leb(_, _, g)), two, half_fewer(n, w, fuel, le_of_leb(_, _, g), few))),
                         Inr(g) =>
-                            false_elim(not_both(_, _, _, le_refl(_), below_of_not(_, _, e), eq_subst_l(λ(w: ℕ) => pow(2, w) <= n, only_one_left(w, pos, below_of_not(_, _, g)), two))),
+                            false_elim(not_both(_, _, _, le_refl(_), below_of_not(_, _, e), eq_subst_l(λ (w: ℕ) => pow(2, w) <= n, only_one_left(w, pos, below_of_not(_, _, g)), two))),
                     }),
                 }
             },
@@ -278,7 +278,7 @@ namespace Native {
         match below_or_ge(1, n) {
             Inl(at_two) => log_steps(n)(1, n, le_refl(1), at_two, start_enough(n)),
             Inr(at_one) =>
-                eq_subst_l(λ(n: ℕ) => Highest(n, n.log2()), both_ways(_, _, at_one, pos), (le_refl(1), le_refl(2))),
+                eq_subst_l(λ (n: ℕ) => Highest(n, n.log2()), both_ways(_, _, at_one, pos), (le_refl(1), le_refl(2))),
         }
     }
 
@@ -289,7 +289,7 @@ namespace Native {
             BCons(n, b, x) with (ih) => λ r h => match nat_cases(x.bit_length()) {
                 Inl(none) => {
                     have empty: x.toNat() = 0 :=
-                        map_eq(λ(x: BitVec(n)) => x.toNat(), _, _, BitVec::eq_zero_of_bit_length(n, x, none)).trans(BitVec::toNat_zero(n));
+                        map_eq(λ (x: BitVec(n)) => x.toNat(), _, _, BitVec::eq_zero_of_bit_length(n, x, none)).trans(BitVec::toNat_zero(n));
                     have at_: of_bit(b) = Succ(r) := Eq::trans(BitVec::bit_length_low(n, x, b, none), h);
                     lowest_digit(b, x, r, empty, at_)
                 },
@@ -297,7 +297,7 @@ namespace Native {
                     have r_is: r = Succ(more.witness) :=
                         succ_inj(_, _, Eq::trans(h, BitVec::bit_length_high(n, x, b, more.witness, more.proof)));
                     let below := ih(more.witness, more.proof);
-                    eq_subst_l(λ(r: ℕ) => Highest(BCons(n, b, x).toNat(), r), r_is, one_more(b, x, _, below))
+                    eq_subst_l(λ (r: ℕ) => Highest(BCons(n, b, x).toNat(), r), r_is, one_more(b, x, _, below))
                 },
             },
         }
@@ -306,9 +306,9 @@ namespace Native {
     theorem highest_one({ n: ℕ }, x: Bits(n), some: 1 <= x.toNat()): x.bit_length() = Succ(x.toNat().log2()) {
         match nat_cases(x.bit_length()) {
             Inl(none) =>
-                false_elim(not_none(_, some, map_eq(λ(x: BitVec(n)) => x.toNat(), _, _, BitVec::eq_zero_of_bit_length(n, x, none)).trans(BitVec::toNat_zero(n)))),
+                false_elim(not_none(_, some, map_eq(λ (x: BitVec(n)) => x.toNat(), _, _, BitVec::eq_zero_of_bit_length(n, x, none)).trans(BitVec::toNat_zero(n)))),
             Inr(more) =>
-                more.proof.trans(map_eq(λ(r: ℕ) => Succ(r), _, _, highest_once(_, _, _, length_highest(x)(_, more.proof), log2_highest(_, some)))),
+                more.proof.trans(map_eq(λ (r: ℕ) => Succ(r), _, _, highest_once(_, _, _, length_highest(x)(_, more.proof), log2_highest(_, some)))),
         }
     }
 }

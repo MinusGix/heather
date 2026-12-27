@@ -53,13 +53,13 @@ theorem X86Profile::store_outside(
 }
 
 fn X86Profile::fetch(x: X86Profile) → X86FetchAccess<X86Memory(x)> {
-    X86FetchAccess::mk<X86Memory(x)>(x.read(), λ(m: X86Memory(x), a: BitVec(64)) => x.perm(m, a).execute)
+    X86FetchAccess::mk<X86Memory(x)>(x.read(), λ (m: X86Memory(x), a: BitVec(64)) => x.perm(m, a).execute)
 }
 
 fn X86Profile::data(x: X86Profile) → ByteReadAccess<X86Memory(x)> { ByteReadAccess::mk<X86Memory(x)>(x.read()) }
 
 fn X86Profile::writes(x: X86Profile) → ByteWrites<X86Memory(x)> {
-    ByteWrites::mk<X86Memory(x)>(λ(m: X86Memory(x), a: BitVec(64), k: ℕ) => x.at(m).Allows(Perm::writes, a, k), x.store())
+    ByteWrites::mk<X86Memory(x)>(λ (m: X86Memory(x), a: BitVec(64), k: ℕ) => x.at(m).Allows(Perm::writes, a, k), x.store())
 }
 
 // The store preserves the permissions relied on by the machine.
@@ -83,7 +83,7 @@ theorem X86Profile::read_at(
 ): x.read(m, a) = Some(m.cells(a)) {
     let h := Memory::read_allowed(x.at(m), a, readable);
     cong<Result<BitVec(8), Fault<BitVec(64)>>, Option<BitVec(8)>>(
-        λ(r: Result<BitVec(8), Fault<BitVec(64)>>) => match r {
+        λ (r: Result<BitVec(8), Fault<BitVec(64)>>) => match r {
             Ok(c) => Some(c),
             Err(_) => None,
         },

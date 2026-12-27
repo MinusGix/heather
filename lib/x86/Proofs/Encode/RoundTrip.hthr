@@ -119,7 +119,7 @@ namespace RoundTrip {
     // By hand.
     theorem least_some(
         { bs: List<Byte> }, { all: List<List<Byte>> }, x: Member<_>(bs, all),
-    ): Sigma(λ(x: List<Byte>) => Encoder::leastBytes(all) = Some(x)) {
+    ): Sigma(λ (x: List<Byte>) => Encoder::leastBytes(all) = Some(x)) {
         match all {
             [] => match Members::parts(x) {},
             [y, ..ys] => (_, Refl()),
@@ -142,14 +142,14 @@ namespace RoundTrip {
     theorem best_some_first(
         a, b: Option<List<Byte>>, x: List<Byte>,
         h: b = Some(x),
-    ): Sigma(λ(bs: List<Byte>) => a.or(b) = Some(bs)) {
+    ): Sigma(λ (bs: List<Byte>) => a.or(b) = Some(bs)) {
         match a {
             Some(y) => (y, Refl()),
             None => (x, h),
         }
     }
 
-    theorem best_some_have<A>(o: Option<A>, k: o.isSome()): Sigma(λ(a: A) => o = Some(a)) {
+    theorem best_some_have<A>(o: Option<A>, k: o.isSome()): Sigma(λ (a: A) => o = Some(a)) {
         match o {
             Some(a) => (a, Refl()),
             None => false_elim(Ground::differ(k)),
@@ -160,7 +160,7 @@ namespace RoundTrip {
         write: Form → Option<List<Byte>>, fs: List<Form>, f: Form,
         m: Member<_>(f, fs),
         k: write(f).isSome(),
-    ): Sigma(λ(bs: List<Byte>) => Encoder::best(write, fs) = Some(bs)) {
+    ): Sigma(λ (bs: List<Byte>) => Encoder::best(write, fs) = Some(bs)) {
         let one := best_some_have(write(f), k);
         let all := least_some(Portable::in_filterMap(write, one.fst, f, fs, m, one.snd));
         best_some_first(_, _, all.fst, all.snd)
@@ -186,7 +186,7 @@ namespace RoundTrip {
     }
 
     theorem encodeComplete(d: Dialect, i: Instr, pair2: Instr::Encodable(d, i)):
-        Sigma(λ(bytes: List<Byte>) => Encoder::encode(d, i) = Some(bytes))
+        Sigma(λ (bytes: List<Byte>) => Encoder::encode(d, i) = Some(bytes))
     {
         let pair := pair2;
         {
@@ -215,7 +215,7 @@ namespace RoundTrip {
         base: Dialect, i: Instr,
         h: (d: Dialect) → Dialect::Extends(d, base) → Instr::Encodable(d, i),
     ):
-        Sigma(λ(bytes: List<Byte>) => Member<_>(bytes, Portable::portableEncodings(base, i)) × (Portable::encodePortably(base, i) = Some(bytes)))
+        Sigma(λ (bytes: List<Byte>) => Member<_>(bytes, Portable::portableEncodings(base, i)) × (Portable::encodePortably(base, i) = Some(bytes)))
     {
         let pair := Somewhere::portable(base, i, allForms(i), λ d x => {
             let pair := Complete::complete_of(d, h(d, x).fst, allLines, h(d, x).snd);

@@ -165,7 +165,7 @@ namespace VmxGuest {
 
     fn keepingNmiBlocked(g: VmxGuest, m: Sem(Unit)) → Sem(Unit) {
         let blocked := (<- Sem::regs).nmiBlocked;
-        if g.vmcs.iretKeepsBlocking() { Virt::undoing(λ(r: Regs) => r with { nmiBlocked = blocked }, m) } else { m }
+        if g.vmcs.iretKeepsBlocking() { Virt::undoing(λ (r: Regs) => r with { nmiBlocked = blocked }, m) } else { m }
     }
 
     // A fault on the redirection map comes during the event's delivery. SDM 3C 30.2.4.

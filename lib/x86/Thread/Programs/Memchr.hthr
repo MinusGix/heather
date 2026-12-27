@@ -72,7 +72,7 @@ namespace Memchr {
         v: View, base: Linear, { x, y: Bits(64) }, { f: Flags },
         e: x = y,
     ): head(v, base, x, f) = head(v, base, y, f) {
-        map_eq(λ(x: Bits(64)) => head(v, base, x, f), _, _, e)
+        map_eq(λ (x: Bits(64)) => head(v, base, x, f), _, _, e)
     }
 
     // `k` bytes are left, and the ones before are not the byte.
@@ -103,11 +103,11 @@ namespace Memchr {
         Program::run(own := own, base := base, lines := code, p, [2], Eventually::Around(Scanned(v, base), Done(v), k), 2, head(v, base, bv(i, 64), f), Refl(), λ us => (
             λ end => {
                 have all: i = n := Bits::counted(i, v.gpr.rdx, within, Compare::equal(bv(i, 64), v.gpr.rdx, end));
-                (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Eventually::Around::left(((HasReturned(rip = Refl(), rsp = Refl(), saved = Refl(), kept = Refl(), up = up), Refl()), First::absent(eq_subst_r(λ(n: ℕ) => (j: ℕ) → Lt(j, n) → m(p' + bv(j, 64)) = byte(v) → Empty, all, none), Bits::cleared(bv(i, 64)))))))
+                (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Eventually::Around::left(((HasReturned(rip = Refl(), rsp = Refl(), saved = Refl(), kept = Refl(), up = up), Refl()), First::absent(eq_subst_r(λ (n: ℕ) => (j: ℕ) → Lt(j, n) → m(p' + bv(j, 64)) = byte(v) → Empty, all, none), Bits::cleared(bv(i, 64)))))))
             },
             λ more => {
                 have inside: Lt(i, n) :=
-                    turns_left(i, k, n, left, λ e => Compare::unequal(bv(i, 64), v.gpr.rdx, more, map_eq(λ(j: ℕ) => bv(j, 64), _, _, e).trans(BitVec::ofNat_toNat(v.gpr.rdx))));
+                    turns_left(i, k, n, left, λ e => Compare::unequal(bv(i, 64), v.gpr.rdx, more, map_eq(λ (j: ℕ) => bv(j, 64), _, _, e).trans(BitVec::ofNat_toNat(v.gpr.rdx))));
                 (Rights::reading(here, 1, λ a at => g.buffer(a, Range::byte(p', n, i, inside, a, at))), (
                     λ hit => {
                         have same: m(here) = byte(v) :=
@@ -116,7 +116,7 @@ namespace Memchr {
                     },
                     λ miss => {
                         have none': (j: ℕ) → Lt(j, Succ(i)) → m(p' + bv(j, 64)) = byte(v) → Empty :=
-                            λ j below e => none(j, last_or_before(j, i, below, λ at => Compare::unequal(m.word(8, 1, here), byte(v), miss, Bytewise::one_byte(m, here).trans(Eq::trans(map_eq(λ(j: ℕ) => m(p' + bv(j, 64)), _, _, at), e)))), e);
+                            λ j below e => none(j, last_or_before(j, i, below, λ at => Compare::unequal(m.word(8, 1, here), byte(v), miss, Bytewise::one_byte(m, here).trans(Eq::trans(map_eq(λ (j: ℕ) => m(p' + bv(j, 64)), _, _, at), e)))), e);
                         Eventually::Around::turned(k - 1, turn_down(i, k, n, left, inside), Scanned(i = Succ(i), flags = _, left = turn_kept(i, k, n, left, inside), none = none', at = head_at(v, base, Bits::count_up(i)), up = up))
                     },
                 ))

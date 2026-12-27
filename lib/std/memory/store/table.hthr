@@ -228,7 +228,7 @@ namespace Rows({ n: u64 }) {
     theorem write_there(r: Rows(n), i, w, h, k, v: u64, low: i < n):
         Rows::write(r, i, Some(w), h, k, v).slots() = r.slots().replace(i.toNat(), entry(h, k, v))
     {
-        Condition::if_rule(λ(after: Rows(n)) => after.slots() = r.slots().replace(i.toNat(), entry(h, k, v)), λ low => r.slots_put(i, h, k, v, low), λ no => false_elim(no(low)))
+        Condition::if_rule(λ (after: Rows(n)) => after.slots() = r.slots().replace(i.toNat(), entry(h, k, v)), λ low => r.slots_put(i, h, k, v, low), λ no => false_elim(no(low)))
     }
 
     theorem write_past(r: Rows(n), i, w, h, k, v: u64, past: ¬(i < n)): Rows::write(r, i, Some(w), h, k, v) = r {
@@ -238,7 +238,7 @@ namespace Rows({ n: u64 }) {
     theorem remove_there(r: Rows(n), i, w: u64, low: i < n):
         Rows::remove_at(r, i, Some(w)).slots() = r.slots().change_from(i.toNat(), λ t => t.close_here(at_home, i.toNat()))
     {
-        Condition::if_rule(λ(after: Rows(n)) => after.slots() = r.slots().change_from(i.toNat(), λ t => t.close_here(at_home, i.toNat())), λ low => r.close_up_is(i, low), λ no => false_elim(no(low)))
+        Condition::if_rule(λ (after: Rows(n)) => after.slots() = r.slots().change_from(i.toNat(), λ t => t.close_here(at_home, i.toNat())), λ low => r.close_up_is(i, low), λ no => false_elim(no(low)))
     }
 
     theorem remove_past(r: Rows(n), i, w: u64, past: ¬(i < n)): Rows::remove_at(r, i, Some(w)) = r {

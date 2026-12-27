@@ -23,7 +23,7 @@ namespace BvDecide {
     }
 
     theorem same_call<A, B, C>(f: A → B → C, a, x: A, b, y: B, h: a = x, g: b = y): f(a, b) = f(x, y) {
-        map_eq(λ(u: A) => f(u, b), a, x, h).trans(map_eq(λ(v: B) => f(x, v), b, y, g))
+        map_eq(λ (u: A) => f(u, b), a, x, h).trans(map_eq(λ (v: B) => f(x, v), b, y, g))
     }
 
     theorem again_word(
@@ -60,7 +60,7 @@ namespace BvDecide {
         hy: WordIs(value, n, y, wb),
         hz: WordIs(value, n, select(d, x, y), wz),
     ): WordIs(value, n, select(c, a, b), wz) {
-        same_word(value, n, select(c, a, b), select(d, x, y), wz, map_eq(λ(t: Bool) => select(t, a, b), c, d, one_bit(value, c, d, wc, hc, hd)).trans(same_call(λ(u, v: BitVec(n)) => select(d, u, v), a, x, b, y, one_word(value, n, a, x, wa, ha, hx), one_word(value, n, b, y, wb, hb, hy))), hz)
+        same_word(value, n, select(c, a, b), select(d, x, y), wz, map_eq(λ (t: Bool) => select(t, a, b), c, d, one_bit(value, c, d, wc, hc, hd)).trans(same_call(λ (u, v: BitVec(n)) => select(d, u, v), a, x, b, y, one_word(value, n, a, x, wa, ha, hx), one_word(value, n, b, y, wb, hb, hy))), hz)
     }
 
     theorem again_bit(
@@ -96,7 +96,7 @@ namespace BvDecide {
         hy: WordIs(value, n, y, wb),
         h: (i: ℕ) → row(x, y, i) = carried(value, w, i),
     ): (i: ℕ) → row(a, b, i) = carried(value, w, i) {
-        λ i => same_call(λ(u, v: BitVec(n)) => row(u, v, i), a, x, b, y, one_word(value, n, a, x, wa, ha, hx), one_word(value, n, b, y, wb, hb, hy)).trans(h(i))
+        λ i => same_call(λ (u, v: BitVec(n)) => row(u, v, i), a, x, b, y, one_word(value, n, a, x, wa, ha, hx), one_word(value, n, b, y, wb, hb, hy)).trans(h(i))
     }
 
     fn carry_row(n: ℕ, x, y: BitVec(n)) → ℕ → Bool { carry_at(bit(n, x), bit(n, y), false) }

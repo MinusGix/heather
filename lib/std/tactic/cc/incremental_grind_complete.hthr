@@ -46,8 +46,8 @@ theorem inc_missed_all(
 ): IncApart(g, u.forest.current.forest.find()) {
     let f := u.forest.current.forest;
     let no :=
-        inc_map_miss(g.neqs.find(inc_violated(f)), λ(d: HGNeq) => UfConflict::mk(UfEdge::mk(d.lhs, d.rhs, d), uf_path(buf_proof(u.forest.current, d.lhs), d.lhs, d.rhs, [])), miss);
-    λ(d: HGNeq, m: Mem(d, g.neqs), eq: f.find(d.lhs) = f.find(d.rhs)) => impossible(Eq::trans(list_find_none(g.neqs, inc_violated(f), no, d, m), inc_connected(f, d.lhs, d.rhs, q.live(d, m), eq)))
+        inc_map_miss(g.neqs.find(inc_violated(f)), λ (d: HGNeq) => UfConflict::mk(UfEdge::mk(d.lhs, d.rhs, d), uf_path(buf_proof(u.forest.current, d.lhs), d.lhs, d.rhs, [])), miss);
+    λ (d: HGNeq, m: Mem(d, g.neqs), eq: f.find(d.lhs) = f.find(d.rhs)) => impossible(Eq::trans(list_find_none(g.neqs, inc_violated(f), no, d, m), inc_connected(f, d.lhs, d.rhs, q.live(d, m), eq)))
 }
 
 theorem incremental_model(
@@ -55,7 +55,7 @@ theorem incremental_model(
     q: IncClosed(g, u),
     miss: inc_clash(g.neqs, u.forest) = None<UfConflict<ProofEdge, HGNeq>>,
 ): IncModel(g, u.forest.current.forest.find(), cc_operation(u.tables, u.forest.current.forest)) {
-    IncModel::mk(q.given, λ(i: ℕ, n: HGNode, at: node_at(g, i) = Some(n), app: n.kind = 1) => q.indexed(i, CCApp::mk(n.left, n.right), q.nodes(i, n, at, app)), inc_missed_all(g, u, q, miss))
+    IncModel::mk(q.given, λ (i: ℕ, n: HGNode, at: node_at(g, i) = Some(n), app: n.kind = 1) => q.indexed(i, CCApp::mk(n.left, n.right), q.nodes(i, n, at, app)), inc_missed_all(g, u, q, miss))
 }
 
 // If the conflict scan misses, the class representatives themselves

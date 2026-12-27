@@ -27,7 +27,7 @@ import std::num::nat;
 
 theorem descriptor_low(word: BitVec(64)): descriptor(word) = BitVec::take_low(32, 32, word) {
     let tail := BitVec::take_low(31, 32, word.tail_bits());
-    let test := λ(b: Bool) => match b {
+    let test := λ (b: Bool) => match b {
         true => BCons(31, true, tail),
         false => BCons(31, false, tail),
     };
@@ -97,7 +97,7 @@ theorem Trace::sent_events(fd: BitVec(64), tr: Trace<BitVec(64)>(Events::linux()
         TEnd => Refl(),
         TRet(_) => Refl(),
         TCall(_) => Refl(),
-        TAns(c, a, rest) => linux_cong(λ(bytes: List<BitVec(8)>) => c.sent(fd, a) ++ bytes, sent_events(fd, rest)),
+        TAns(c, a, rest) => linux_cong(λ (bytes: List<BitVec(8)>) => c.sent(fd, a) ++ bytes, sent_events(fd, rest)),
     }
 }
 
@@ -109,7 +109,7 @@ theorem Trace::received_events(fd: BitVec(64), tr: Trace<BitVec(64)>(Events::lin
         TRet(_) => Refl(),
         TCall(_) => Refl(),
         TAns(c, a, rest) =>
-            linux_cong(λ(bytes: List<BitVec(8)>) => c.received(fd, a) ++ bytes, received_events(fd, rest)),
+            linux_cong(λ (bytes: List<BitVec(8)>) => c.received(fd, a) ++ bytes, received_events(fd, rest)),
     }
 }
 
@@ -331,7 +331,7 @@ theorem ITree::implements_sized_vis<R>(
     valid: tr.LinuxValid(),
 ): tr.AsksSome() ∧ IsTrace(Events::linux_spec(), Linux::vis(Events::linux_spec(), c, k), tr.forget()) {
     let goal :=
-        λ(y: Trace<R>(Events::linux())) => y.AsksSome() ∧ IsTrace(Events::linux_spec(), Linux::vis(Events::linux_spec(), c, k), y.forget());
+        λ (y: Trace<R>(Events::linux())) => y.AsksSome() ∧ IsTrace(Events::linux_spec(), Linux::vis(Events::linux_spec(), c, k), y.forget());
     match w {
         Prefix(e) => tree_subst(tree_flip(e), λ y q => goal(y), ⟨Triv, Prefix(Refl())⟩),
         TracePending(e) =>

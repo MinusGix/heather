@@ -178,7 +178,7 @@ namespace Native {
             p: x.toNat() = m,
             q: y.toNat() = n,
         ): Computes(Op::compare(Compare::below, w), (x, (y, ())), leb(Succ(m), n)) {
-            ((), cong_args(leb, mapped(λ(n: ℕ) => Succ(n), p), q))
+            ((), cong_args(leb, mapped(λ (n: ℕ) => Succ(n), p), q))
         }
 
         theorem number_le(
@@ -293,7 +293,7 @@ namespace Native {
             p: i.toNat() = n,
         ): Computes(Op::store(w), (xs, (i, (v, ()))), std::data::list::words::put_at(xs, n, v, h)) {
             have here: i.toNat() < xs.len() := by omega;
-            (here, mapped(λ(n: ℕ) => xs.replace(n, v), p))
+            (here, mapped(λ (n: ℕ) => xs.replace(n, v), p))
         }
 
         theorem within<A>(
@@ -301,7 +301,7 @@ namespace Native {
             p: k.toNat() = n,
             h: leb(n, xs.len()),
         ): k.toNat() <= xs.len() {
-            along(λ(n: ℕ) => n <= xs.len(), p.symm, le_of_leb(n, xs.len(), h))
+            along(λ (n: ℕ) => n <= xs.len(), p.symm, le_of_leb(n, xs.len(), h))
         }
 
         // Nothing is compared to see that a buffer is empty.
@@ -364,7 +364,7 @@ namespace Native {
 
         // A count below the width, held by a word of that width.
         theorem count_fits(w: Width, c: BitVec(bits(w)), n: ℕ, p: c.toNat() = n, h: leb(Succ(n), bits(w))): in_word(c) {
-            cong_args(leb, mapped(λ(n: ℕ) => Succ(n), p), BitVec::toNat_ofNat(bits(w), bits(w), lt_two_pow(bits(w)))).trans(h)
+            cong_args(leb, mapped(λ (n: ℕ) => Succ(n), p), BitVec::toNat_ofNat(bits(w), bits(w), lt_two_pow(bits(w)))).trans(h)
         }
 
         fn shl({ n: ℕ }, x: BitVec(n), k: ℕ, h: leb(Succ(k), n)) → BitVec(n) { x.shift_left(k) }
@@ -521,7 +521,7 @@ namespace Native {
         }
 
         theorem all_before<A>(xs: List<A>, n: ℕ, h: xs.len() <= n): xs.take(n) = xs {
-            append_nil(xs.take(n)).symm.trans(mapped(λ(ys: List<A>) => xs.take(n) ++ ys, none_past(xs, n, h).symm)).trans(take_append_drop(xs, n))
+            append_nil(xs.take(n)).symm.trans(mapped(λ (ys: List<A>) => xs.take(n) ++ ys, none_past(xs, n, h).symm)).trans(take_append_drop(xs, n))
         }
 
         // ## A match on a list
@@ -570,7 +570,7 @@ namespace Native {
         theorem at_sum(w: Width, xs: List<BitVec(bits(w))>, n: ℕ, h: ∥n < xs.len()∥, s: small(Ty::buffer(w))(xs)):
             std::data::list::words::at(xs, n, h) = std::data::list::words::at(xs, BitVec::ofNat(n, n := 64).toNat(), word_inside(w, xs, n, h, s))
         {
-            at_of_nth_eq(xs, xs, n, _, h, _, mapped(λ(k: ℕ) => xs.get(k), place_fits(w, xs, n, by omega, s)))
+            at_of_nth_eq(xs, xs, n, _, h, _, mapped(λ (k: ℕ) => xs.get(k), place_fits(w, xs, n, by omega, s)))
         }
 
         theorem put_at_sum(
@@ -579,19 +579,19 @@ namespace Native {
         ):
             std::data::list::words::put_at(xs, n, v, h) = std::data::list::words::put_at(xs, BitVec::ofNat(n, n := 64).toNat(), v, word_inside(w, xs, n, h, s))
         {
-            mapped(λ(k: ℕ) => xs.replace(k, v), place_fits(w, xs, n, by omega, s))
+            mapped(λ (k: ℕ) => xs.replace(k, v), place_fits(w, xs, n, by omega, s))
         }
 
         theorem first_sum(w: Width, xs: List<BitVec(bits(w))>, n: ℕ, h: leb(n, xs.len()), s: small(Ty::buffer(w))(xs)):
-            first(xs, n, h) = first(xs, BitVec::ofNat(n, n := 64).toNat(), along(λ(k: ℕ) => leb(k, xs.len()), place_fits(w, xs, n, le_of_leb(n, xs.len(), h), s), h))
+            first(xs, n, h) = first(xs, BitVec::ofNat(n, n := 64).toNat(), along(λ (k: ℕ) => leb(k, xs.len()), place_fits(w, xs, n, le_of_leb(n, xs.len(), h), s), h))
         {
-            mapped(λ(k: ℕ) => xs.take(k), place_fits(w, xs, n, le_of_leb(n, xs.len(), h), s))
+            mapped(λ (k: ℕ) => xs.take(k), place_fits(w, xs, n, le_of_leb(n, xs.len(), h), s))
         }
 
         theorem after_sum(w: Width, xs: List<BitVec(bits(w))>, n: ℕ, h: leb(n, xs.len()), s: small(Ty::buffer(w))(xs)):
-            after(xs, n, h) = after(xs, BitVec::ofNat(n, n := 64).toNat(), along(λ(k: ℕ) => leb(k, xs.len()), place_fits(w, xs, n, le_of_leb(n, xs.len(), h), s), h))
+            after(xs, n, h) = after(xs, BitVec::ofNat(n, n := 64).toNat(), along(λ (k: ℕ) => leb(k, xs.len()), place_fits(w, xs, n, le_of_leb(n, xs.len(), h), s), h))
         {
-            mapped(λ(k: ℕ) => xs.drop(k), place_fits(w, xs, n, le_of_leb(n, xs.len(), h), s))
+            mapped(λ (k: ℕ) => xs.drop(k), place_fits(w, xs, n, le_of_leb(n, xs.len(), h), s))
         }
 
         // A place can be written in two ways, each with its own proof that it is one.
@@ -611,18 +611,18 @@ namespace Native {
         theorem load_sum(
             w: Width, xs: List<BitVec(bits(w))>, k, n: ℕ, h: k + n <= xs.len(), s: small(Ty::buffer(w))(xs),
         ):
-            Lanes::load(xs, k, n, h) = Lanes::load(xs, BitVec::ofNat(k, n := 64).toNat(), n, along(λ(k: ℕ) => k + n <= xs.len(), place_fits(w, xs, k, first_of(k, n, _, h), s), h))
+            Lanes::load(xs, k, n, h) = Lanes::load(xs, BitVec::ofNat(k, n := 64).toNat(), n, along(λ (k: ℕ) => k + n <= xs.len(), place_fits(w, xs, k, first_of(k, n, _, h), s), h))
         {
-            place_written(λ(k: ℕ) => k + n <= xs.len(), λ k h => Lanes::load(xs, k, n, h), λ k g h => cong_fn(λ(h: k + n <= xs.len()) => Lanes::load(xs, k, n, h), le_unique(_, _, g, h)), k, _, place_fits(w, xs, k, first_of(k, n, _, h), s), h)
+            place_written(λ (k: ℕ) => k + n <= xs.len(), λ k h => Lanes::load(xs, k, n, h), λ k g h => cong_fn(λ (h: k + n <= xs.len()) => Lanes::load(xs, k, n, h), le_unique(_, _, g, h)), k, _, place_fits(w, xs, k, first_of(k, n, _, h), s), h)
         }
 
         theorem store_sum(
             n: ℕ, w: Width, xs: List<BitVec(bits(w))>, k: ℕ, x: Lanes<BitVec(bits(w)), n>, h: k + n <= xs.len(),
             s: small(Ty::buffer(w))(xs),
         ):
-            Lanes::put(xs, k, x, h) = Lanes::put(xs, BitVec::ofNat(k, n := 64).toNat(), x, along(λ(k: ℕ) => k + n <= xs.len(), place_fits(w, xs, k, first_of(k, n, _, h), s), h))
+            Lanes::put(xs, k, x, h) = Lanes::put(xs, BitVec::ofNat(k, n := 64).toNat(), x, along(λ (k: ℕ) => k + n <= xs.len(), place_fits(w, xs, k, first_of(k, n, _, h), s), h))
         {
-            place_written(λ(k: ℕ) => k + n <= xs.len(), λ k h => Lanes::put(xs, k, x, h), λ k g h => cong_fn(λ(h: k + n <= xs.len()) => Lanes::put(xs, k, x, h), le_unique(_, _, g, h)), k, _, place_fits(w, xs, k, first_of(k, n, _, h), s), h)
+            place_written(λ (k: ℕ) => k + n <= xs.len(), λ k h => Lanes::put(xs, k, x, h), λ k g h => cong_fn(λ (h: k + n <= xs.len()) => Lanes::put(xs, k, x, h), le_unique(_, _, g, h)), k, _, place_fits(w, xs, k, first_of(k, n, _, h), s), h)
         }
 
         theorem prefix_tested<A>(xs: List<A>, n: ℕ):

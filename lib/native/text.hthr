@@ -154,7 +154,7 @@ namespace InLoops {
                     match Text::cut(more) {
                         None => Refl(),
                         Some((line, last)) =>
-                            cong(λ(line: Text) => Some((line, last)), _, _, append_assoc(before, [c], line)),
+                            cong(λ (line: Text) => Some((line, last)), _, _, append_assoc(before, [c], line)),
                     }
                 }
             },

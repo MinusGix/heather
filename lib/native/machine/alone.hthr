@@ -78,7 +78,7 @@ namespace Native {
         h: Eventually(own, Q, v.called(past_lines(la, [call_line(by_)]), to)),
     ): Eventually(own, Q, v) {
         let y := v.called(past_lines(la, [call_line(by_)]), to);
-        Eventually::then(call_steps(sound, λ w => y = w, v, la, by_, to, at_, there, goes, low, room, Refl()), λ w is_ => J(λ(w: View) (_: y = w) => Eventually(own, Q, w), h, is_))
+        Eventually::then(call_steps(sound, λ w => y = w, v, la, by_, to, at_, there, goes, low, room, Refl()), λ w is_ => J(λ (w: View) (_: y = w) => Eventually(own, Q, w), h, is_))
     }
 
     // Nobody is there to ask.

@@ -61,7 +61,7 @@ namespace WordPlaces {
         small: i.toNat() + m.toNat() < 2 ^ 64,
     ): stands(word, xs, m, i, fits, there, small) ↔ Stands(word, xs, m.toNat(), i.toNat()) {
         rw(stands);
-        apply Loop::repeat_rule(stands::loop(word, xs, m, i, fits, there, small), Refl(), λ(j: u64) => j.toNat() <= m.toNat() ∧ Stands(word, xs, j.toNat(), i.toNat()), λ(j: u64) => j.eq_bit(m) ↔ Stands(word, xs, m.toNat(), i.toNat()));
+        apply Loop::repeat_rule(stands::loop(word, xs, m, i, fits, there, small), Refl(), λ (j: u64) => j.toNat() <= m.toNat() ∧ Stands(word, xs, j.toNat(), i.toNat()), λ (j: u64) => j.eq_bit(m) ↔ Stands(word, xs, m.toNat(), i.toNat()));
         ?start := ⟨by omega, λ j less => false_elim(by omega)⟩;
         ?keeps := λ j more so_far => {
             have less: j.toNat() < m.toNat() := le_of_leb(_, _, Condition::also_left(_, _, more));
@@ -148,7 +148,7 @@ theorem find_word_finds(
     have ends: WordPlaces::Ends(word, m.toNat(), word[0], word[m - 1], m - 1) :=
         WordPlaces::Ends::mk(at_nth(word, 0, by omega), at_nth(word, _, by omega), by omega);
     rw(find_word);
-    apply Loop::repeat_rule(find_word::loop(word, xs, m, n, from, some, all, fits), Refl(), λ(i: u64) => from.toNat() <= i.toNat() ∧ ∀ k: ℕ, from.toNat() <= k → WordPlaces::Stands(word, xs, m.toNat(), k) → i.toNat() <= k, λ(i: u64) => FirstPlace(word, xs, m.toNat(), n.toNat(), from.toNat(), (if i.toNat() + m.toNat() <= n.toNat() { i } else { n }).toNat()));
+    apply Loop::repeat_rule(find_word::loop(word, xs, m, n, from, some, all, fits), Refl(), λ (i: u64) => from.toNat() <= i.toNat() ∧ ∀ k: ℕ, from.toNat() <= k → WordPlaces::Stands(word, xs, m.toNat(), k) → i.toNat() <= k, λ (i: u64) => FirstPlace(word, xs, m.toNat(), n.toNat(), from.toNat(), (if i.toNat() + m.toNat() <= n.toNat() { i } else { n }).toNat()));
     ?start := ⟨LetterPairs::next_after(xs, n, _, _, _, from, fits), λ k after stands => LetterPairs::next_stays(xs, n, _, _, _, from, fits, k, after, ends.show(stands))⟩;
     ?keeps := λ i more so_far => {
         have ⟨after, so_far⟩ := so_far;

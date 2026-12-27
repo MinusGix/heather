@@ -24,10 +24,10 @@ theorem eg_carry_other<Op, R>(ids: List<ℕ>, g, b: EGraph<Op, R>, prev, t: Data
     (∀ i: ℕ, Mem(i, ids) → b.find(i) = c → Empty) → nat_map_get(eg_carry(ids, g, b, prev, t), c) = nat_map_get(t, c)
 {
     match ids generalizing (t) {
-        [] => λ(h: (i: ℕ) → Mem(i, []) → b.find(i) = c → Empty) => Refl(),
-        [i, ..rest] with (ih) => λ(h: (j: ℕ) → Mem(j, [i, ..rest]) → b.find(j) = c → Empty) => {
-            let tail := λ(j: ℕ, m: Mem(j, rest)) => h(j, mem_cons(j, i, rest, m));
-            eg_carry_step(t, b.find(i), c, h(i, mem_head(i, rest)), eg_carry(rest, g, b, prev), λ(u: DataNatMap<EChoice<Op>>) => ih(u, tail), nat_map_get(prev, g.find(i)))
+        [] => λ (h: (i: ℕ) → Mem(i, []) → b.find(i) = c → Empty) => Refl(),
+        [i, ..rest] with (ih) => λ (h: (j: ℕ) → Mem(j, [i, ..rest]) → b.find(j) = c → Empty) => {
+            let tail := λ (j: ℕ, m: Mem(j, rest)) => h(j, mem_cons(j, i, rest, m));
+            eg_carry_step(t, b.find(i), c, h(i, mem_head(i, rest)), eg_carry(rest, g, b, prev), λ (u: DataNatMap<EChoice<Op>>) => ih(u, tail), nat_map_get(prev, g.find(i)))
         },
     }
 }
@@ -44,15 +44,15 @@ theorem eg_exact_agree(possible: ℕ → Sort, x, y: Option<ℕ>):
 {
     match x {
         None => match y {
-            None => λ(l, r: EgMinimumPrice(possible, None)) => Refl(),
+            None => λ (l, r: EgMinimumPrice(possible, None)) => Refl(),
             Some(b) =>
-                λ(l: EgMinimumPrice(possible, None), r: EgMinimumPrice(possible, Some(b))) => false_elim(l(b, r.fst)),
+                λ (l: EgMinimumPrice(possible, None), r: EgMinimumPrice(possible, Some(b))) => false_elim(l(b, r.fst)),
         },
         Some(a) => match y {
             None =>
-                λ(l: EgMinimumPrice(possible, Some(a)), r: EgMinimumPrice(possible, None)) => false_elim(r(a, l.fst)),
+                λ (l: EgMinimumPrice(possible, Some(a)), r: EgMinimumPrice(possible, None)) => false_elim(r(a, l.fst)),
             Some(b) =>
-                λ(l: EgMinimumPrice(possible, Some(a)), r: EgMinimumPrice(possible, Some(b))) => cong(λ(v: ℕ) => Some(v), a, b, le_antisym(a, b, l.snd(b, r.fst), r.snd(a, l.fst))),
+                λ (l: EgMinimumPrice(possible, Some(a)), r: EgMinimumPrice(possible, Some(b))) => cong(λ (v: ℕ) => Some(v), a, b, le_antisym(a, b, l.snd(b, r.fst), r.snd(a, l.fst))),
         },
     }
 }
@@ -75,11 +75,11 @@ theorem eg_propagate_fallback<Op, R>(
 {
     match fuel generalizing (ids, t, visits) {
         0 => match ids {
-            [] => λ(h: false = true) => impossible(h),
-            [i, ..rest] => λ(h: true = true) => Refl(),
+            [] => λ (h: false = true) => impossible(h),
+            [i, ..rest] => λ (h: true = true) => Refl(),
         },
         k + 1 with (ih) => match ids {
-            [] => λ(h: false = true) => impossible(h),
+            [] => λ (h: false = true) => impossible(h),
             [i, ..rest] => {
                 let wave := [i, ..rest];
                 let next := eg_extract_round(wave, b, w, t, t);

@@ -64,7 +64,7 @@ namespace Ghash {
     theorem multiplied_is(leftHalf, rightHalf: Half, x, y: Bits(128)):
         multiplied(leftHalf, rightHalf, x, y) = Gcm::carryless(Gcm::half(x, leftHalf.index()), Gcm::half(y, rightHalf.index()))
     {
-        let f := λ(x, y: Bits(128)) => Polynomial::mul(x.lane(64, leftHalf.index()), y.lane(64, rightHalf.index()));
+        let f := λ (x, y: Bits(128)) => Polynomial::mul(x.lane(64, leftHalf.index()), y.lane(64, rightHalf.index()));
         Operands::applied_is(λ _ _ => Lanes::zipLanes(128, f), x, x, y).trans(Lanes::one_block(f, x, y).trans(Eq::trans(Polynomial::mul_is(_, _), eq_congr(cong_fn(Gcm::carryless, half_is(x, _)), half_is(y, _)))))
     }
 
@@ -97,7 +97,7 @@ namespace Ghash {
     fn reversed(x: Bits(128)) → Bits(128) { Shuffle::shuffleBytes(x, mask) }
 
     theorem reversed_byte(x: Bits(128), i: ℕ, h: i < 16): reversed(x).lane(8, i) = x.lane(8, sub(15, i)) {
-        let from := λ(i: ℕ) => std::num::nat::mod(mask.lane(8, i).toNat(), 16);
+        let from := λ (i: ℕ) => std::num::nat::mod(mask.lane(8, i).toNat(), 16);
         have clear: ! Shuffle::laneSign(8, mask, i) = true :=
             BigEndian::every_is(16, λ i => Shuffle::laneSign(8, mask, i).not(), Refl(), i, h);
         have index: from(i) = sub(15, i) :=
@@ -140,7 +140,7 @@ namespace Ghash {
             k + 1 with (ih) => {
                 let next := la + bv(16, 64);
                 let from :=
-                    λ(ps: List<List<Byte>>) (y: Bits(128)) => ps.foldl(λ y x => Gcm::times(y ⊕ Gcm::block(x), h), y);
+                    λ (ps: List<List<Byte>>) (y: Bits(128)) => ps.foldl(λ y x => Gcm::times(y ⊕ Gcm::block(x), h), y);
                 have parts: BigEndian::bytes(m, la, mul(16, Succ(k))) = BigEndian::bytes(m, la, 16) ++ BigEndian::bytes(m, next, mul(16, k)) :=
                     Eq::trans(cong_fn(BigEndian::bytes(m, la), by omega), BigEndian::bytes_add(m, la, 16, mul(16, k)));
                 have cut: Sha2::pieces(16, Succ(k), BigEndian::bytes(m, la, mul(16, Succ(k)))) = [BigEndian::bytes(m, la, 16), ..Sha2::pieces(16, k, BigEndian::bytes(m, next, mul(16, k)))] :=

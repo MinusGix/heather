@@ -95,7 +95,7 @@ namespace Path {
             to(by') => AskJump(own, code, stops, base, Q, More, due, target(end, by'), s),
             when(cond, by') => match s {
                 State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, vec, kept) =>
-                    Due(own, due, Sigma(λ(taken: Cond::holds(flags, cond) → AskJump(own, code, stops, base, Q, More, [], target(end, by'), State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, vec, kept))) => Cond::holds(flags, cond) = false → AskOn(own, stops, Q, More, [], end, rest, State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, base + bv(end, 64), mem, vec, kept)))),
+                    Due(own, due, Sigma(λ (taken: Cond::holds(flags, cond) → AskJump(own, code, stops, base, Q, More, [], target(end, by'), State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, vec, kept))) => Cond::holds(flags, cond) = false → AskOn(own, stops, Q, More, [], end, rest, State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, base + bv(end, 64), mem, vec, kept)))),
             },
             call(by') => match Eager::push(Size::b64, base + bv(end, 64))(s) {
                 Result::mk(_, s, ns) =>
@@ -184,8 +184,8 @@ namespace Path {
     ): Due(own, due, Needing(own, ns, P)) {
         have front: rev_acc(due, []) = due.rev() := rev_acc_eq(due, []).trans(append_nil(due.rev()));
         have all: rev_acc(rev_acc(ns, due), []) = due.rev() ++ ns :=
-            rev_acc_twice(ns, due, []).trans(map_eq(λ(xs: List<Need>) => rev_acc(due, xs), _, _, append_nil(ns)).trans(rev_acc_eq(due, ns)));
-        eq_subst_r(λ(xs: List<Need>) => Needing(own, xs, Needing(own, ns, P)), front, needing_append(own, due.rev(), ns, P, eq_subst_r(λ(xs: List<Need>) => Needing(own, xs, P), all, h)))
+            rev_acc_twice(ns, due, []).trans(map_eq(λ (xs: List<Need>) => rev_acc(due, xs), _, _, append_nil(ns)).trans(rev_acc_eq(due, ns)));
+        eq_subst_r(λ (xs: List<Need>) => Needing(own, xs, Needing(own, ns, P)), front, needing_append(own, due.rev(), ns, P, eq_subst_r(λ (xs: List<Need>) => Needing(own, xs, P), all, h)))
     }
 
     theorem written(due: List<Need>, More: List<Need> → Sort, h: Written(due, More)): More(due) {
@@ -243,12 +243,12 @@ namespace Path {
                         Cond::holds(flags, cond) → AskJump(own, code, stops, base, Q, M, [], target(end, by'), s);
                     let Here :=
                         Cond::holds(flags, cond) = false → AskOn(own, stops, Q, M, [], end, rest, s.at(base + bv(end, 64)));
-                    needing(own, rev_acc(due, []), P := Sigma(λ(_: There) => Here), P' := Step(own, code, stops, base, Q, M', Flow::when(cond, by'), r.plain(), end, rest, s.view()), λ h => (λ taken => ask_jump(own, code, stops, base, Q, M, M', more, [], target(end, by'), s, h.fst(taken)), λ not => ask_on(own, stops, base, Q, M, M', more, [], end, rest, s, h.snd(not))), h)
+                    needing(own, rev_acc(due, []), P := Sigma(λ (_: There) => Here), P' := Step(own, code, stops, base, Q, M', Flow::when(cond, by'), r.plain(), end, rest, s.view()), λ h => (λ taken => ask_jump(own, code, stops, base, Q, M, M', more, [], target(end, by'), s, h.fst(taken)), λ not => ask_on(own, stops, base, Q, M, M', more, [], end, rest, s, h.snd(not))), h)
                 },
             },
             call(by') => {
                 let After :=
-                    λ(o: Outcome<Unit>) => Due(own, due, Needing(own, o.needs, Jump(own, code, stops, base, Q, M', target(end, by'), o.view)));
+                    λ (o: Outcome<Unit>) => Due(own, due, Needing(own, o.needs, Jump(own, code, stops, base, Q, M', target(end, by'), o.view)));
                 have at: (r: Result<Unit>) → (match r {
                     Result::mk(_, s, ns) =>
                         AskJump(own, code, stops, base, Q, M, rev_acc(ns, due), target(end, by'), s),
@@ -278,14 +278,15 @@ namespace Path {
                 [l, ..rest] => {
                     let us': ℕ → Undefined := λ k => us(Succ(k));
                     let M :=
-                        λ(due: List<Need>, at: ℕ, rest: Code, s: State) => Asks(own, code, stops, base, Q, fuel, vs, due, at, rest, s);
-                    let M' := λ(at: ℕ, rest: Code, v: View) => Leads(own, code, stops, base, Q, fuel, us', at, rest, v);
+                        λ (due: List<Need>, at: ℕ, rest: Code, s: State) => Asks(own, code, stops, base, Q, fuel, vs, due, at, rest, s);
+                    let M' :=
+                        λ (at: ℕ, rest: Code, v: View) => Leads(own, code, stops, base, Q, fuel, us', at, rest, v);
                     have more: (due: List<Need>, at: ℕ, rest: Code, s: State) → M(due, at, rest, s) → Due(own, due, M'(at, rest, s.view())) :=
-                        λ due at rest s h => asks'(own, code, stops, base, Q, fuel, us', vs, λ j k e => alike(Succ(j), k, map_eq(λ(x: ℕ) => Succ(x), _, _, e)), due, at, rest, s, h);
+                        λ due at rest s h => asks'(own, code, stops, base, Q, fuel, us', vs, λ j k e => alike(Succ(j), k, map_eq(λ (x: ℕ) => Succ(x), _, _, e)), due, at, rest, s, h);
                     let n := l.size();
                     have step: Due(own, due, Step(own, code, stops, base, Q, M', l.instr.flow(), Act::next(vs(fuel), l.instr, n)(s.view()), at + n, rest, s.view())) :=
-                        eq_subst_r(λ(o: Outcome<Unit>) => Due(own, due, Step(own, code, stops, base, Q, M', l.instr.flow(), o, at + n, rest, s.view())), Mirrors::next(vs(fuel), l.instr, n).at(s), ask_step(own, code, stops, base, Q, M, M', more, l.instr.flow(), Eager::next(vs(fuel), l.instr, n)(s), due, at + n, rest, s, h));
-                    eq_subst_r(λ(u: Undefined) => Due(own, due, Step(own, code, stops, base, Q, M', l.instr.flow(), Act::next(u, l.instr, n)(s.view()), at + n, rest, s.view())), alike(0, fuel, Refl()), step)
+                        eq_subst_r(λ (o: Outcome<Unit>) => Due(own, due, Step(own, code, stops, base, Q, M', l.instr.flow(), o, at + n, rest, s.view())), Mirrors::next(vs(fuel), l.instr, n).at(s), ask_step(own, code, stops, base, Q, M, M', more, l.instr.flow(), Eager::next(vs(fuel), l.instr, n)(s), due, at + n, rest, s, h));
+                    eq_subst_r(λ (u: Undefined) => Due(own, due, Step(own, code, stops, base, Q, M', l.instr.flow(), Act::next(u, l.instr, n)(s.view()), at + n, rest, s.view())), alike(0, fuel, Refl()), step)
                 },
             },
         }

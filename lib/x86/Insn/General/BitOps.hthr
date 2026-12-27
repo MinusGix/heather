@@ -140,7 +140,7 @@ namespace BitOps {
             countZeros(start, size, dst, src, effect) => { // TZCNT LZCNT
                 let x <- src.read();
                 <- writeNat(size.size(), dst, Half::zeros(x, start));
-                FlagEffect::write(FlagChange::leaving(λ(f: Flags) => f with { cf = beq(x.toNat(), 0), zf = beq(Half::zeros(x, start), 0) }, [Flag::pf, Flag::af, Flag::sf, Flag::of], Half::pick(ChipResult::tzcnt, ChipResult::lzcnt, start), _, [x]), effect)
+                FlagEffect::write(FlagChange::leaving(λ (f: Flags) => f with { cf = beq(x.toNat(), 0), zf = beq(Half::zeros(x, start), 0) }, [Flag::pf, Flag::af, Flag::sf, Flag::of], Half::pick(ChipResult::tzcnt, ChipResult::lzcnt, start), _, [x]), effect)
             },
             popcnt(size, dst, src, effect) => {
                 let x <- src.read();

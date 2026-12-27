@@ -76,7 +76,7 @@ theorem literal_cross(s: Bool, m, a, b, u, v: ℕ, p: 1 <= b):
 }
 
 theorem literal_reflect(a, b, c, d: Int, left: a = c, right: b = d): Reflects((c = d), isame(a, b)) {
-    ⟨λ(h: isame(a, b)) => Eq::trans(left, isame_sound(a, b, h).trans(right)), λ(h: isame(a, b) = false, e: c = d) => ine_of_same(a, b, h, Eq::trans(left, Eq::trans(e, right)))⟩
+    ⟨λ (h: isame(a, b)) => Eq::trans(left, isame_sound(a, b, h).trans(right)), λ (h: isame(a, b) = false, e: c = d) => ine_of_same(a, b, h, Eq::trans(left, Eq::trans(e, right)))⟩
 }
 
 theorem dy_exact_reflects(s: Bool, m: ℕ, q: Int, base: ℕ, bp: 1 <= base, mant: ℕ, exp: Int):
@@ -86,7 +86,7 @@ theorem dy_exact_reflects(s: Bool, m: ℕ, q: Int, base: ℕ, bp: 1 <= base, man
 }
 
 theorem literal_false(): Reflects(Empty, false) {
-    ⟨λ(h: false = true) => impossible_ft(h), λ(h: false = false, e: Empty) => e⟩
+    ⟨λ (h: false = true) => impossible_ft(h), λ (h: false = false, e: Empty) => e⟩
 }
 
 theorem exact_scaled_reflects(F: Format, r: Float(F), base: ℕ, bp: 1 <= base, mant: ℕ, exp: Int):

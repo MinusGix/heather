@@ -157,7 +157,7 @@ fn write_both(f, g: Writer, s: WireState) → WireState { g(f(s)) }
 
 fn wire_emit(bs: WireBytes, s: WireState) → WireState {
     match s {
-        Writing(i, tab, data) => Writing(i, tab, λ(xs: List<ℕ>) => data(bs(xs))),
+        Writing(i, tab, data) => Writing(i, tab, λ (xs: List<ℕ>) => data(bs(xs))),
     }
 }
 
@@ -166,9 +166,9 @@ fn emit_byte(b: ℕ) → Writer { wire_emit(Cons<ℕ>(b)) }
 fn intern_node(s: WireState, outer: WireBytes) → WireState {
     match s {
         Writing(i, tab, data) => match find_record(tab, data([])) {
-            Some(j) => Writing(i, tab, λ(xs: List<ℕ>) => outer(put_word(4, j, xs))),
+            Some(j) => Writing(i, tab, λ (xs: List<ℕ>) => outer(put_word(4, j, xs))),
             None =>
-                Writing(increment_digits(i), WirePackedNode(i, data([]), tab), λ(xs: List<ℕ>) => outer(put_word(4, i, xs))),
+                Writing(increment_digits(i), WirePackedNode(i, data([]), tab), λ (xs: List<ℕ>) => outer(put_word(4, i, xs))),
         },
     }
 }
@@ -183,7 +183,7 @@ fn write_expr(e: Expr) → Writer {
     match e {
         Var(i) => write_node(0, wire_emit(put_count(i))),
         Const(i, ls) =>
-            write_node(1, wire_emit(λ(xs: List<ℕ>) => put_count(i, put_count(arity(ls), put_levels(ls, xs))))),
+            write_node(1, wire_emit(λ (xs: List<ℕ>) => put_count(i, put_count(arity(ls), put_levels(ls, xs))))),
         // Unresolved is a decoder sentinel, never a checked expression.
         Unresolved(_, _) => write_node(255, write_nothing),
         ESort(l) => write_node(2, wire_emit(put_level(l))),
@@ -229,7 +229,7 @@ fn write_fields(fs: Fields) → Writer {
         NoFields => write_nothing,
         Plain(t, _) with (prev) => write_both(prev, write_both(emit_byte(0), write_expr(t))),
         Recursive(i, tele, ix, _) with (prev) =>
-            write_both(prev, write_both(wire_emit(λ(xs: List<ℕ>) => [1, ..put_word(2, digits(i), xs)]), write_both(write_ctx(tele), write_ctx(ix)))),
+            write_both(prev, write_both(wire_emit(λ (xs: List<ℕ>) => [1, ..put_word(2, digits(i), xs)]), write_both(write_ctx(tele), write_ctx(ix)))),
     }
 }
 
@@ -246,11 +246,11 @@ fn write_members(ms: Members) → Writer {
     match ms {
         NoMembers => write_nothing,
         Member(ix, l, cs, _) with (rest) =>
-            write_both(write_ctx(ix), write_both(wire_emit(λ(xs: List<ℕ>) => put_level(l, put_count(ctor_count(cs), xs))), write_both(write_ctors(cs), rest))),
+            write_both(write_ctx(ix), write_both(wire_emit(λ (xs: List<ℕ>) => put_level(l, put_count(ctor_count(cs), xs))), write_both(write_ctors(cs), rest))),
     }
 }
 
-fn write_header(tag, u: ℕ) → Writer { wire_emit(λ(xs: List<ℕ>) => [tag, ..put_word(2, digits(u), xs)]) }
+fn write_header(tag, u: ℕ) → Writer { wire_emit(λ (xs: List<ℕ>) => [tag, ..put_word(2, digits(u), xs)]) }
 
 fn write_decl(u: ℕ, d: Decl) → Writer {
     match d {
@@ -280,7 +280,7 @@ fn encode_wire(ds: List<WireDecl>) → List<ℕ> {
     finish_wire(write_decls(ds, Writing(Done, EmptyWirePack, put_count(ds.len()))))
 }
 
-fn encode(ds: List<Decl>) → List<ℕ> { encode_wire(ds.map(λ(d: Decl) => WireDecl::mk(0, d))) }
+fn encode(ds: List<Decl>) → List<ℕ> { encode_wire(ds.map(λ (d: Decl) => WireDecl::mk(0, d))) }
 
 theorem wire_encode_empty(): decode_and_check(encode([])) = 1 { Refl() }
 

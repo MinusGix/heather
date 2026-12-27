@@ -19,7 +19,7 @@ theorem DataRegion::holds_span(
     r: DataRegion, v: ℕ → BitVec(8), m: X86Memory(r.profile),
     holds: r.Holds(v, m),
 ): r.profile.at(m).get_span(r.low, r.size) = r.buffer(v).get_span(0, r.size) {
-    Memory::get_span_agree(r.profile.at(m), r.buffer(v), r.low, 0, r.size, λ(p: ℕ, inside: p < r.size) => holds(p, inside).trans(map_eq(v, p, 0 + p, add_left_zero(p))))
+    Memory::get_span_agree(r.profile.at(m), r.buffer(v), r.low, 0, r.size, λ (p: ℕ, inside: p < r.size) => holds(p, inside).trans(map_eq(v, p, 0 + p, add_left_zero(p))))
 }
 
 fn Memory::x86_word(v: Memory<ℕ, BitVec(8)>, q: ℕ) → BitVec(64) {
@@ -37,7 +37,7 @@ struct View<M, V> {
 }
 
 fn DataRegion::buffer_view(r: DataRegion) → View<X86Memory(r.profile), ℕ → BitVec(8)> {
-    View::mk(r.Holds(), λ(v: ℕ → BitVec(8), a: BitVec(64), then: BitVec(64) → Sort) => ∃ q: ℕ, q + 8 <= r.size ∧ a = advance_rip(r.low, q) ∧ then(r.buffer(v).x86_word(q)), λ(v: ℕ → BitVec(8), a: BitVec(64), then: BitVec(8) → Sort) => ∃ q < r.size, a = advance_rip(r.low, q) ∧ then(v(q)), λ(v: ℕ → BitVec(8), a: BitVec(64), bytes: List<BitVec(8)>, then: (ℕ → BitVec(8)) → Sort) => ∃ q: ℕ, q + bytes.len() <= r.size ∧ a = advance_rip(r.low, q) ∧ then(r.buffer(v).store(q, 0, bytes).cells), λ(v: ℕ → BitVec(8), state: MachineState<X86Memory(r.profile)>, c: LinuxCmd<ℕ>) => (m: X86Memory(r.profile)) → r.Holds(v, m) → LinuxRequests<X86Memory(r.profile)>(r.profile.linux(), state with { memory = m }, c))
+    View::mk(r.Holds(), λ (v: ℕ → BitVec(8), a: BitVec(64), then: BitVec(64) → Sort) => ∃ q: ℕ, q + 8 <= r.size ∧ a = advance_rip(r.low, q) ∧ then(r.buffer(v).x86_word(q)), λ (v: ℕ → BitVec(8), a: BitVec(64), then: BitVec(8) → Sort) => ∃ q < r.size, a = advance_rip(r.low, q) ∧ then(v(q)), λ (v: ℕ → BitVec(8), a: BitVec(64), bytes: List<BitVec(8)>, then: (ℕ → BitVec(8)) → Sort) => ∃ q: ℕ, q + bytes.len() <= r.size ∧ a = advance_rip(r.low, q) ∧ then(r.buffer(v).store(q, 0, bytes).cells), λ (v: ℕ → BitVec(8), state: MachineState<X86Memory(r.profile)>, c: LinuxCmd<ℕ>) => (m: X86Memory(r.profile)) → r.Holds(v, m) → LinuxRequests<X86Memory(r.profile)>(r.profile.linux(), state with { memory = m }, c))
 }
 
 theorem X86Profile::linux_empty(x: X86Profile): linux_writes(x.linux()).EmptyRange() { X86Profile::writes_empty(x) }
@@ -60,7 +60,7 @@ fn View::with_code<M, V>(
     code: List<BitVec(8)>,
     at: BitVec(64),
 ) → View<M, V> {
-    View::mk(λ(v: V, m: M) => view.Holds(v, m) ∧ CodeResident(fetch, m, code, at), view.Word, view.Byte, view.Stores, view.Asks)
+    View::mk(λ (v: V, m: M) => view.Holds(v, m) ∧ CodeResident(fetch, m, code, at), view.Word, view.Byte, view.Stores, view.Asks)
 }
 
 fn DataRegion::program_view(

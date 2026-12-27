@@ -49,7 +49,7 @@ theorem each_zip(
     match n {
         0 => (),
         k + 1 =>
-            (eq_subst_r(λ(a: Linear) => P((a, i)), Linear::plus_zero(la), eq_subst_r(λ(x: ℕ) => P((la + bv(0, 64), x)), index_here(i), h(0, zero_below(k)))), each_zip(P, la + bv(1, 64), k, Succ(i), λ j l => eq_subst_r(λ(a: Linear) => P((a, Succ(i) + j)), Linear::step(la, j), eq_subst_r(λ(x: ℕ) => P((la + bv(Succ(j), 64), x)), shift_index(i, j), h(Succ(j), up_below(j, k, l)))))),
+            (eq_subst_r(λ (a: Linear) => P((a, i)), Linear::plus_zero(la), eq_subst_r(λ (x: ℕ) => P((la + bv(0, 64), x)), index_here(i), h(0, zero_below(k)))), each_zip(P, la + bv(1, 64), k, Succ(i), λ j l => eq_subst_r(λ (a: Linear) => P((a, Succ(i) + j)), Linear::step(la, j), eq_subst_r(λ (x: ℕ) => P((la + bv(Succ(j), 64), x)), shift_index(i, j), h(Succ(j), up_below(j, k, l)))))),
     }
 }
 
@@ -59,7 +59,7 @@ theorem member_zip(la: Linear, n, i, d: ℕ, h: Lt(d, n)): Member<_>((la + bv(d,
         k + 1 => match d {
             0 => Member::here(_, pair_eq(Linear::plus_zero(la), index_here(i))),
             e + 1 =>
-                Member::tail((la, i), Linear::span(la + bv(1, 64), k).zipIdxFrom(Succ(i)), eq_subst_r(λ(p: Linear × ℕ) => Member<_>(p, Linear::span(la + bv(1, 64), k).zipIdxFrom(Succ(i))), pair_eq(Linear::step(la, e), shift_index(i, e)), member_zip(la + bv(1, 64), k, Succ(i), e, below_pred(e, k, h)))),
+                Member::tail((la, i), Linear::span(la + bv(1, 64), k).zipIdxFrom(Succ(i)), eq_subst_r(λ (p: Linear × ℕ) => Member<_>(p, Linear::span(la + bv(1, 64), k).zipIdxFrom(Succ(i))), pair_eq(Linear::step(la, e), shift_index(i, e)), member_zip(la + bv(1, 64), k, Succ(i), e, below_pred(e, k, h)))),
         },
     }
 }
@@ -89,16 +89,16 @@ namespace Stored {
         match las {
             [] => Refl(),
             [la, ..rest] =>
-                map_eq(λ(x: Bytes) => [(place(la), v.lane(8, i)), ..x], _, _, placed(place, v, rest, Succ(i))),
+                map_eq(λ (x: Bytes) => [(place(la), v.lane(8, i)), ..x], _, _, placed(place, v, rest, Succ(i))),
         }
     }
 
     theorem lane_up({ w: ℕ }, v: Bits(w), k, i: ℕ): (v >>(8 * k)).lane(8, i) = v.lane(8, k + i) {
-        BitVec::ext_bit_at(8, _, _, λ b h => Bits::lane_bit(v >>(8 * k), i, b, h).trans(Bits::shr_bit(v, 8 * k, 8 * i + b).trans(map_eq(λ(x: ℕ) => v.bit_at(x), _, _, byte_up(k, i, b)).trans(Bits::lane_bit(v, k + i, b, h).symm))))
+        BitVec::ext_bit_at(8, _, _, λ b h => Bits::lane_bit(v >>(8 * k), i, b, h).trans(Bits::shr_bit(v, 8 * k, 8 * i + b).trans(map_eq(λ (x: ℕ) => v.bit_at(x), _, _, byte_up(k, i, b)).trans(Bits::lane_bit(v, k + i, b, h).symm))))
     }
 
     // Each byte of the list `s` is the byte that `want` has at its address.
-    fn Agrees(want: Bytewise, s: Stored) → Sort { Each(λ(x: Linear × Byte) => x.snd = want(x.fst), s) }
+    fn Agrees(want: Bytewise, s: Stored) → Sort { Each(λ (x: Linear × Byte) => x.snd = want(x.fst), s) }
 
     fn put(a: Linear, b: Byte, s: Stored) → Byte { List::foldl(λ b x => if beq(a, x.fst) { x.snd } else { b }, b, s) }
 
@@ -138,7 +138,7 @@ namespace Stored {
                         Inl(g) => Inl(g),
                         Inr(g) => Inr((g.fst, λ y i => match Member::cases(i) {
                             Inl(i) =>
-                                true_not_false(Linear::same_self(a), eq_subst_r(λ(z: Linear) => beq(a, z) = false, map_eq(λ(p: Linear × Byte) => p.fst, _, _, i).symm, e)),
+                                true_not_false(Linear::same_self(a), eq_subst_r(λ (z: Linear) => beq(a, z) = false, map_eq(λ (p: Linear × Byte) => p.fst, _, _, i).symm, e)),
                             Inr(i) => g.snd(y, i),
                         })),
                     },
@@ -154,13 +154,13 @@ namespace Stored {
         fits: Le(k + len, n),
         small: Le(n, pow(2, 64)),
     ): Agrees(m.write(n, la, v), from(v, la + bv(k, 64), k, len)) {
-        each_map(λ(x: Linear × ℕ) => (x.fst, (v >>(8 * k)).lane(8, x.snd)), λ(x: Linear × Byte) => x.snd = m.write(n, la, v)(x.fst), _, each_zip(_, la + bv(k, 64), len, 0, λ j h => Eq::trans(lane_up(v, k, j), Eq::trans(Bytewise::write_in(m, n, la, v, k + j, piece_below(k, j, len, n, h, fits), small).symm, map_eq(m.write(n, la, v), _, _, Linear::plus_plus(la, k, j))))))
+        each_map(λ (x: Linear × ℕ) => (x.fst, (v >>(8 * k)).lane(8, x.snd)), λ (x: Linear × Byte) => x.snd = m.write(n, la, v)(x.fst), _, each_zip(_, la + bv(k, 64), len, 0, λ j h => Eq::trans(lane_up(v, k, j), Eq::trans(Bytewise::write_in(m, n, la, v, k + j, piece_below(k, j, len, n, h, fits), small).symm, map_eq(m.write(n, la, v), _, _, Linear::plus_plus(la, k, j))))))
     }
 
     theorem from_has({ w: ℕ }, v: Bits(w), la: Linear, k, len, d: ℕ, h: Lt(d, len)):
-        Sigma(λ(y: Byte) => Member<_>((la + bv(d, 64), y), from(v, la, k, len)))
+        Sigma(λ (y: Byte) => Member<_>((la + bv(d, 64), y), from(v, la, k, len)))
     {
-        ((v >>(8 * k)).lane(8, d), member_map(λ(x: Linear × ℕ) => (x.fst, (v >>(8 * k)).lane(8, x.snd)), (la + bv(d, 64), d), _, member_zip(la, len, 0, d, h)))
+        ((v >>(8 * k)).lane(8, d), member_map(λ (x: Linear × ℕ) => (x.fst, (v >>(8 * k)).lane(8, x.snd)), (la + bv(d, 64), d), _, member_zip(la, len, 0, d, h)))
     }
 }
 
@@ -207,9 +207,9 @@ namespace Prog {
             mapM(Physical::loadPiece(w), ps),
             looks_mapM(Physical::loadPiece(w), see.mem.part(w, la), ps, λ p i => {
                 let s := cover.each(p, i);
-                (Linear::span(la + bv(p.offset, 64), p.loc.length()), ((s.loc, each_span(λ(a: Linear) => own.Readable(a) × see.sure(a), _, _, λ j l => eq_subst_r(λ(a: Linear) => own.Readable(a) × see.sure(a), Linear::plus_plus(la, p.offset, j), may(p.offset + j, piece_below(p.offset, j, _, n, l, s.fits))))), Refl()))
+                (Linear::span(la + bv(p.offset, 64), p.loc.length()), ((s.loc, each_span(λ (a: Linear) => own.Readable(a) × see.sure(a), _, _, λ j l => eq_subst_r(λ (a: Linear) => own.Readable(a) × see.sure(a), Linear::plus_plus(la, p.offset, j), may(p.offset + j, piece_below(p.offset, j, _, n, l, s.fits))))), Refl()))
             }),
-            λ xs hxs => map_eq(λ(xs: List<Bits(w)>) => List::foldl(λ a b => a | b, bv(0, w), xs), _, _, hxs).trans(Bytewise::parts_whole(see.mem, w, n, la, wide, ps, cover)),
+            λ xs hxs => map_eq(λ (xs: List<Bits(w)>) => List::foldl(λ a b => a | b, bv(0, w), xs), _, _, hxs).trans(Bytewise::parts_whole(see.mem, w, n, la, wide, ps, cover)),
         ))
     }
 
@@ -250,7 +250,7 @@ namespace Prog {
 
     // Each byte is as wanted already, or in one of the pieces still to store.
     fn Left(want, m: Bytewise, la: Linear, ps: List<Piece>) → Sort {
-        (a: Linear) → m(a) = want(a) ∨ Sigma(λ(p: Piece) => Member<_>(p, ps) × Sigma(λ(d: ℕ) => Lt(d, p.loc.length()) × ((la + bv(p.offset, 64)) + bv(d, 64) = a)))
+        (a: Linear) → m(a) = want(a) ∨ Sigma(λ (p: Piece) => Member<_>(p, ps) × Sigma(λ (d: ℕ) => Lt(d, p.loc.length()) × ((la + bv(p.offset, 64)) + bv(d, 64) = a)))
     }
 
     theorem runs_pieces(
@@ -276,9 +276,9 @@ namespace Prog {
                 let len := p.loc.length();
                 let put := Stored::from(v, la + bv(k, 64), k, len);
                 have bytes: p.loc.place(v >>(8 * k)) = Stored::at(place, put) :=
-                    map_eq(λ(l: Loc) => l.place(v >>(8 * k)), _, _, s.loc).trans(Stored::placed(place, v >>(8 * k), Linear::span(la + bv(k, 64), len), 0));
-                have mine: Each(λ(x: Linear × Byte) => own.writes(x.fst), put) :=
-                    each_map(λ(x: Linear × ℕ) => (x.fst, (v >>(8 * k)).lane(8, x.snd)), λ(x: Linear × Byte) => own.writes(x.fst), _, each_zip(_, la + bv(k, 64), len, 0, λ j h => eq_subst_r(λ(a: Linear) => own.writes(a), Linear::plus_plus(la, k, j), may(k + j, piece_below(k, j, len, n, h, s.fits)))));
+                    map_eq(λ (l: Loc) => l.place(v >>(8 * k)), _, _, s.loc).trans(Stored::placed(place, v >>(8 * k), Linear::span(la + bv(k, 64), len), 0));
+                have mine: Each(λ (x: Linear × Byte) => own.writes(x.fst), put) :=
+                    each_map(λ (x: Linear × ℕ) => (x.fst, (v >>(8 * k)).lane(8, x.snd)), λ (x: Linear × Byte) => own.writes(x.fst), _, each_zip(_, la + bv(k, 64), len, 0, λ j h => eq_subst_r(λ (a: Linear) => own.writes(a), Linear::plus_plus(la, k, j), may(k + j, piece_below(k, j, len, n, h, s.fits)))));
                 have still: Left(old.write(n, la, v), put.after(m), la, rest) := λ a => match Stored::put_either(old.write(n, la, v), put, m(a), a, Stored::from_agrees(old, v, la, n, k, len, s.fits, small)) {
                     Inl(h) => Inl(h),
                     Inr(h) => match left(a) {
@@ -286,11 +286,11 @@ namespace Prog {
                         Inr(g) => match Member::cases(g.snd.fst) {
                             Inl(e) => {
                                 have d: Lt(g.snd.snd.fst, len) :=
-                                    eq_subst_r(λ(q: Piece) => Lt(g.snd.snd.fst, q.loc.length()), e, g.snd.snd.snd.fst);
+                                    eq_subst_r(λ (q: Piece) => Lt(g.snd.snd.fst, q.loc.length()), e, g.snd.snd.snd.fst);
                                 have at: (la + bv(k, 64)) + bv(g.snd.snd.fst, 64) = a :=
-                                    eq_subst_r(λ(q: Piece) => (la + bv(q.offset, 64)) + bv(g.snd.snd.fst, 64) = a, e, g.snd.snd.snd.snd);
+                                    eq_subst_r(λ (q: Piece) => (la + bv(q.offset, 64)) + bv(g.snd.snd.fst, 64) = a, e, g.snd.snd.snd.snd);
                                 let i := Stored::from_has(v, la + bv(k, 64), k, len, g.snd.snd.fst, d);
-                                false_elim(h.snd(i.fst, eq_subst_r(λ(a: Linear) => Member<_>((a, i.fst), put), at, i.snd)))
+                                false_elim(h.snd(i.fst, eq_subst_r(λ (a: Linear) => Member<_>((a, i.fst), put), at, i.snd)))
                             },
                             Inr(i) => Inr((g.fst, (i, g.snd.snd))),
                         },
@@ -306,12 +306,12 @@ namespace Prog {
         h: Cover(place, la, n, ps),
     ): Left(m.write(n, la, v), m, la, ps) {
         λ a => {
-            have by_place: (b: Bool) → blt(Bits::toNat(a - la), n) = b → m(a) = m.write(n, la, v)(a) ∨ Sigma(λ(p: Piece) => Member<_>(p, ps) × Sigma(λ(d: ℕ) => Lt(d, p.loc.length()) × ((la + bv(p.offset, 64)) + bv(d, 64) = a))) := λ b => match b {
+            have by_place: (b: Bool) → blt(Bits::toNat(a - la), n) = b → m(a) = m.write(n, la, v)(a) ∨ Sigma(λ (p: Piece) => Member<_>(p, ps) × Sigma(λ (d: ℕ) => Lt(d, p.loc.length()) × ((la + bv(p.offset, 64)) + bv(d, 64) = a))) := λ b => match b {
                 false => λ e => Inl(Bytewise::write_out(m, n, la, v, a, e).symm),
                 true => λ e => {
                     let i := h.all(Bits::toNat(a - la), le_of_leb(_, _, e));
                     let d := i.snd.snd.fst;
-                    Inr((i.fst, (i.snd.fst, (d, (i.snd.snd.snd.snd, Linear::plus_plus(la, i.fst.offset, d).trans(map_eq(λ(j: ℕ) => la + bv(j, 64), _, _, i.snd.snd.snd.fst).trans(Linear::reach(la, a))))))))
+                    Inr((i.fst, (i.snd.fst, (d, (i.snd.snd.snd.snd, Linear::plus_plus(la, i.fst.offset, d).trans(map_eq(λ (j: ℕ) => la + bv(j, 64), _, _, i.snd.snd.snd.fst).trans(Linear::reach(la, a))))))))
                 },
             };
             by_place(blt(Bits::toNat(a - la), n), Refl())

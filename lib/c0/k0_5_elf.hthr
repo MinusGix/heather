@@ -954,7 +954,7 @@ theorem elfFitsFrames(p: ElfImage): ElfFits(p) { ElfFits::mk(p.frames.clean) }
 theorem k0_5_elf_fits: ElfFits(k0_5_elf_prog) { elfFitsFrames(k0_5_elf_prog) }
 
 theorem elfMeasured(p: ElfImage, h: elfLength(p.startup) + 196173 = 198396): elfCodeSize(p) = 198396 {
-    trans(congBytes(λ(x: ℕ) => elfLength(p.startup) + x, p.frames.measured), h)
+    trans(congBytes(λ (x: ℕ) => elfLength(p.startup) + x, p.frames.measured), h)
 }
 
 struct ElfMeasured(p: ElfImage) {

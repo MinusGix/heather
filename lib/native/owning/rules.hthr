@@ -1802,7 +1802,7 @@ namespace Places {
         let ⟨n, h⟩ := m.room;
         ⟨n + Succ(b), λ x le => {
             let two := above_both(n, b, x, le);
-            mapped(λ(y: Bool) => y || m.used(x), by_reg(x, b, λ y => y = false, λ e => false_elim(two.snd(e)), λ _ => Refl())).trans(h(x, two.fst))
+            mapped(λ (y: Bool) => y || m.used(x), by_reg(x, b, λ y => y = false, λ e => false_elim(two.snd(e)), λ _ => Refl())).trans(h(x, two.fst))
         }⟩
     }
 

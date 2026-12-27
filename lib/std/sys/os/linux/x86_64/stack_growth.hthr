@@ -62,7 +62,7 @@ theorem stride_rest(k, rest: ℕ, enough: Succ(k) <= Succ(rest)): sub(Succ(k), s
 
 theorem stride_join(k, n: ℕ, left: n = sub(Succ(k), stack_stride(Succ(k)))): stack_stride(Succ(k)) + n = Succ(k) {
     let eq := le_add(stack_stride(Succ(k)), Succ(k), min_le_l(Succ(k), 4096));
-    map_eq(λ(j: ℕ) => stack_stride(Succ(k)) + j, n, sub(Succ(k), stack_stride(Succ(k))), left).trans(eq)
+    map_eq(λ (j: ℕ) => stack_stride(Succ(k)) + j, n, sub(Succ(k), stack_stride(Succ(k))), left).trans(eq)
 }
 
 theorem stride_zero(n: ℕ, h: n <= 0): 0 = n { le_antisym(0, n, nonneg(n), h) }
@@ -110,7 +110,7 @@ theorem touches_with_append(emit: ℕ → List<BitVec(8)>, deltas: List<ℕ>, ta
             let bs := emit(step);
             let xs := touches_with(emit, rest, tail);
             let ys := touches_with(emit, rest, tail ++ more);
-            append_assoc(bs, xs, more).trans(map_eq(λ(l: List<BitVec(8)>) => bs ++ l, xs ++ more, ys, ih))
+            append_assoc(bs, xs, more).trans(map_eq(λ (l: List<BitVec(8)>) => bs ++ l, xs ++ more, ys, ih))
         },
     }
 }
@@ -175,7 +175,7 @@ fn StackTouched(
     match deltas generalizing (known, t) {
         [] => BeforeTouch<X86Memory(x)>(x.linux(), t, then),
         [step, .._] with (ih) =>
-            BeforeTouch<X86Memory(x)>(x.linux(), t, λ(at: MachineState<X86Memory(x)>) => StackTouch(x, top, known, known + step, store, at, ih(known + step))),
+            BeforeTouch<X86Memory(x)>(x.linux(), t, λ (at: MachineState<X86Memory(x)>) => StackTouch(x, top, known, known + step, store, at, ih(known + step))),
     }
 }
 
@@ -195,7 +195,7 @@ theorem stack_touched_back(
     match deltas {
         [] => before_touch_back(x.linux(), p, q, then, steps),
         [step, ..rest] =>
-            before_touch_back(x.linux(), p, q, λ(at: MachineState<X86Memory(x)>) => StackTouch(x, top, known, known + step, store, at, StackTouched(x, top, store, then, rest, known + step)), steps),
+            before_touch_back(x.linux(), p, q, λ (at: MachineState<X86Memory(x)>) => StackTouch(x, top, known, known + step, store, at, StackTouched(x, top, store, then, rest, known + step)), steps),
     }
 }
 
@@ -215,7 +215,7 @@ theorem stack_touch_mono(
 ): StackTouch(x, top, known, depth, store, at, wider) {
     match touch {
         StackTouch::mk(near, inside, reached, fetched, address, above, grown) =>
-            StackTouch::mk(near, inside, reached, fetched, address, above, λ(m: X86Memory(x), growth: StackGrown(x, top, depth, at.memory, m)) => weaken(at with { memory = m }, grown(m, growth))),
+            StackTouch::mk(near, inside, reached, fetched, address, above, λ (m: X86Memory(x), growth: StackGrown(x, top, depth, at.memory, m)) => weaken(at with { memory = m }, grown(m, growth))),
     }
 }
 
@@ -230,7 +230,7 @@ theorem stack_touched_mono(
             let depth := known + step;
             let next := StackTouched(x, top, store, then, rest, depth);
             let more := StackTouched(x, top, store, wider, rest, depth);
-            before_touch_mono(x.linux(), t, λ(s: MachineState<X86Memory(x)>) => StackTouch(x, top, known, depth, store, s, next), λ(s: MachineState<X86Memory(x)>) => StackTouch(x, top, known, depth, store, s, more), λ(s: MachineState<X86Memory(x)>) => stack_touch_mono(x, top, known, depth, store, s, next, more, ih(depth)))
+            before_touch_mono(x.linux(), t, λ (s: MachineState<X86Memory(x)>) => StackTouch(x, top, known, depth, store, s, next), λ (s: MachineState<X86Memory(x)>) => StackTouch(x, top, known, depth, store, s, more), λ (s: MachineState<X86Memory(x)>) => stack_touch_mono(x, top, known, depth, store, s, next, more, ih(depth)))
         },
     }
 }
@@ -243,14 +243,14 @@ theorem stack_grown_loaded(
     separated: io_data_end(base, size) + depth + 4096 <= top,
     grown: StackGrown(x, top, depth, before, after),
 ): X86Memory::LoadedFrom(start, x, base, size, after, file) {
-    λ(a: BitVec(64), below: a.toNat() < io_data_end(base, size)) => {
+    λ (a: BitVec(64), below: a.toNat() < io_data_end(base, size)) => {
         let n := a.toNat();
         let end := io_data_end(base, size);
         let d := add_le_mono_r(depth, n, end, le_of_lt(n, end, below));
         let safe :=
             le_trans(n + depth + 4096, end + depth + 4096, top, add_le_mono_r(4096, n + depth, end + depth, d), separated);
         let old := loaded(a, below);
-        And::mk(cong_fn(λ(cells: BitVec(64) → BitVec(8)) => cells(a), grown.cells).trans(old.left), grown.kept(a, Inl(safe)).trans(old.right))
+        And::mk(cong_fn(λ (cells: BitVec(64) → BitVec(8)) => cells(a), grown.cells).trans(old.left), grown.kept(a, Inl(safe)).trans(old.right))
     }
 }
 
@@ -259,5 +259,5 @@ theorem stack_grown_holds(
     holds: r.Holds(v, before),
     grown: StackGrown(r.profile, top, depth, before, after),
 ): r.Holds(v, after) {
-    λ(p: ℕ, inside: p < r.size) => cong_fn(λ(cells: BitVec(64) → BitVec(8)) => cells(advance_rip(r.low, p)), grown.cells).trans(holds(p, inside))
+    λ (p: ℕ, inside: p < r.size) => cong_fn(λ (cells: BitVec(64) → BitVec(8)) => cells(advance_rip(r.low, p)), grown.cells).trans(holds(p, inside))
 }

@@ -102,4 +102,4 @@ theorem eg_extract_same<Op, R>(
     cong(nat_map_get(eg_extract_table(g.size(), g, w)), g.find(u), g.find(v), h)
 }
 
-fn eg_choice_price<Op>(x: Option<EChoice<Op>>) → Option<ℕ> { x.map(λ(y: EChoice<Op>) => y.cost) }
+fn eg_choice_price<Op>(x: Option<EChoice<Op>>) → Option<ℕ> { x.map(λ (y: EChoice<Op>) => y.cost) }

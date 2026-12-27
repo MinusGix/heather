@@ -58,7 +58,7 @@ namespace ByteTable {
         rw(is_.symm) in there;
         rw(step);
         if inside: b.toNat() < t.class.len() {
-            if there: (row + t.class[b].resize(64)).toNat() < t.next.len() { cong_fn(λ(x: u16) => x.resize(64), Option::some_inj(_, _, at_nth(t.next, place.toNat(), there).symm.trans(found))) } else { false_elim(by omega) }
+            if there: (row + t.class[b].resize(64)).toNat() < t.next.len() { cong_fn(λ (x: u16) => x.resize(64), Option::some_inj(_, _, at_nth(t.next, place.toNat(), there).symm.trans(found))) } else { false_elim(by omega) }
         } else {
             false_elim(by omega)
         }

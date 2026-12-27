@@ -445,29 +445,29 @@ theorem project_x_datum(
 // used by the interchange format. A negative sign is allowed only on zero.
 theorem code_unsigned_mant(neg: Bool, m: ℕ): iLe(OfNat(0), of_sign(neg, m)) → neg = false ∨ m = 0 {
     match neg {
-        false => λ(h: 0 <= m) => Inl(code_sign_refl(false)),
+        false => λ (h: 0 <= m) => Inl(code_sign_refl(false)),
         true => match m {
-            0 => λ(h: 0 <= 0) => Inr(plus_zero_right(0)),
-            k + 1 => λ(h: Empty) => false_elim(h),
+            0 => λ (h: 0 <= 0) => Inr(plus_zero_right(0)),
+            k + 1 => λ (h: Empty) => false_elim(h),
         },
     }
 }
 
 theorem code_unsigned_of_nonneg(F: Format, r: Float(F)): float_NonNeg(F, r) → float_unsigned(F, r) {
     match r {
-        FFin(f) => λ(h: NonNeg(fval(F, f))) => {
+        FFin(f) => λ (h: NonNeg(fval(F, f))) => {
             let e := fq(F, f);
             let z := Dyadic::mk(OfNat(0), e);
             code_unsigned_mant(f.neg, f.mag, dmant_le_of_le(OfNat(0), fsigned(F, f), e, dle_trans(z, dzero(), fdyadic(F, f), dle_of_same(z, dzero(), dzero_mant(e)), h)))
         },
-        Inf(n, _) => λ(h: n = false) => h,
-        NaN(_) => λ(h: Unit) => h,
+        Inf(n, _) => λ (h: n = false) => h,
+        NaN(_) => λ (h: Unit) => h,
     }
 }
 
 theorem code_datum_of(F: Format, s: Signedness, a: Float(F)): DatumOf(F, s, a) → code_datum_at(F, s, a) {
     match s {
-        Signed => λ(h: Unit) => h,
+        Signed => λ (h: Unit) => h,
         Unsigned => code_unsigned_of_nonneg(F, a),
     }
 }
@@ -527,8 +527,8 @@ theorem op_fma_datum(
 // precision condition.
 theorem quot_pos_zero(a: Int): iLe(a, OfNat(0)) → a.pos_part() = 0 {
     match a {
-        OfNat(k) => λ(h: k <= 0) => le_antisym(k, 0, h, nonneg(k)),
-        NegSucc(k) => λ(h: Unit) => Refl(),
+        OfNat(k) => λ (h: k <= 0) => le_antisym(k, 0, h, nonneg(k)),
+        NegSucc(k) => λ (h: Unit) => Refl(),
     }
 }
 
@@ -566,15 +566,15 @@ theorem quot_binade_le(e, g: Int, p, w: ℕ, wide: Succ(p) <= w):
 
 theorem quot_width_lower(p, q: ℕ, high: pow_sq(2, p) <= q): Succ(p) <= q.width() {
     let h := le_cast(pow_sq(2, p), pow(2, p), q, q, pow_sq_eq(2, p), Refl(), high);
-    lt_of_not_le(p, q.width(), λ(bad: q.width() <= p) => lt_irrefl(q, le_trans(Succ(q), pow(2, q.width()), q, lt_pow_width(q), le_trans(pow(2, q.width()), pow(2, p), q, pow_le_pow_r(2, q.width(), p, two_positive, bad), h))))
+    lt_of_not_le(p, q.width(), λ (bad: q.width() <= p) => lt_irrefl(q, le_trans(Succ(q), pow(2, q.width()), q, lt_pow_width(q), le_trans(pow(2, q.width()), pow(2, p), q, pow_le_pow_r(2, q.width(), p, two_positive, bad), h))))
 }
 
 theorem quot_wide_fine(F: Format, q: ℕ, e: Int): pow_sq(2, fprec(F)) <= q → shift_of(F, q, e).pos_part() = 0 {
     match q {
         0 =>
-            λ(bad: pow_sq(2, fprec(F)) <= 0) => false_elim(lt_irrefl(0, le_trans(1, pow(2, fprec(F)), 0, pow_two_pos(fprec(F)), le_cast(pow_sq(2, fprec(F)), pow(2, fprec(F)), 0, 0, pow_sq_eq(2, fprec(F)), Refl(), bad)))),
+            λ (bad: pow_sq(2, fprec(F)) <= 0) => false_elim(lt_irrefl(0, le_trans(1, pow(2, fprec(F)), 0, pow_two_pos(fprec(F)), le_cast(pow_sq(2, fprec(F)), pow(2, fprec(F)), 0, 0, pow_sq_eq(2, fprec(F)), Refl(), bad)))),
         k + 1 =>
-            λ(h: pow_sq(2, fprec(F)) <= Succ(k)) => quot_fine_of_le(e, iadd(isub(qmin(F), OfNat(1)), OfNat(fbinade_of(F, Succ(k), e))), quot_binade_le(e, qmin(F), fprec(F), Succ(k).width(), quot_width_lower(fprec(F), Succ(k), h))),
+            λ (h: pow_sq(2, fprec(F)) <= Succ(k)) => quot_fine_of_le(e, iadd(isub(qmin(F), OfNat(1)), OfNat(fbinade_of(F, Succ(k), e))), quot_binade_le(e, qmin(F), fprec(F), Succ(k).width(), quot_width_lower(fprec(F), Succ(k), h))),
     }
 }
 
@@ -588,8 +588,8 @@ theorem quot_choice(F: Format, P: Float(F) → Sort, t: Bool, a, b: Float(F)):
     (t = true → P(a)) → (t = false → P(b)) → P(choose_round(F, t, a, b))
 {
     match t {
-        true => λ(l: true = true → P(a), r: true = false → P(b)) => l(Refl()),
-        false => λ(l: false = true → P(a), r: false = false → P(b)) => r(Refl()),
+        true => λ (l: true = true → P(a), r: true = false → P(b)) => l(Refl()),
+        false => λ (l: false = true → P(a), r: false = false → P(b)) => r(Refl()),
     }
 }
 
@@ -597,9 +597,9 @@ theorem quot_remainder_fine(F: Format, q, r: ℕ, e: Int):
     quot_wide(F, DivMod::mk(q, r)) → leb(1, r) → shift_of(F, q, e).pos_part() = 0
 {
     match r {
-        0 => λ(h: true = true, bad: false = true) => false_elim(impossible_ft(bad)),
+        0 => λ (h: true = true, bad: false = true) => false_elim(impossible_ft(bad)),
         j + 1 =>
-            λ(h: leb(pow_sq(2, fprec(F)), q), st: true = true) => quot_wide_fine(F, q, e, le_of_leb(pow_sq(2, fprec(F)), q, h)),
+            λ (h: leb(pow_sq(2, fprec(F)), q), st: true = true) => quot_wide_fine(F, q, e, le_of_leb(pow_sq(2, fprec(F)), q, h)),
     }
 }
 
@@ -637,7 +637,7 @@ theorem quot_grid_divmod(
     dm: DivMod,
     h: SignedBrackets(x, neg, quot(dm), c, leb(1, rem(dm))),
 ): P(round_divmod(F, mode, neg, c, dm)) {
-    quot_divmod_correct(F, mode, x, P, law, neg, c, dm, h, λ(st: leb(1, rem(dm))) => fine(quot(dm)))
+    quot_divmod_correct(F, mode, x, P, law, neg, c, dm, h, λ (st: leb(1, rem(dm))) => fine(quot(dm)))
 }
 
 theorem quot_grid_scaled(
@@ -675,7 +675,7 @@ theorem quot_pick_correct(
     grid: P(slow),
     h: SignedBrackets(x, neg, quot(dm), c, leb(1, rem(dm))),
 ): P(choose_round(F, quot_wide(F, dm), round_divmod(F, mode, neg, c, dm), slow)) {
-    quot_choice(F, P, quot_wide(F, dm), round_divmod(F, mode, neg, c, dm), slow, λ(w: quot_wide(F, dm)) => quot_divmod_correct(F, mode, x, P, law, neg, c, dm, h, quot_short_fine(F, dm, c, w)), λ(short: quot_wide(F, dm) = false) => grid)
+    quot_choice(F, P, quot_wide(F, dm), round_divmod(F, mode, neg, c, dm), slow, λ (w: quot_wide(F, dm)) => quot_divmod_correct(F, mode, x, P, law, neg, c, dm, h, quot_short_fine(F, dm, c, w)), λ (short: quot_wide(F, dm) = false) => grid)
 }
 
 fn quot_try(F: Format, mode: Mode, neg: Bool, slow: Float(F), c: Int, over: Bool, dm: DivMod) → Float(F) {
@@ -689,7 +689,7 @@ theorem quot_try_correct(
     fast: over = false → SignedBrackets(x, neg, quot(dm), c, leb(1, rem(dm))),
     grid: P(slow),
 ): P(quot_try(F, mode, neg, slow, c, over, dm)) {
-    quot_choice(F, P, over, slow, choose_round(F, quot_wide(F, dm), round_divmod(F, mode, neg, c, dm), slow), λ(overflow: over = true) => grid, λ(fits: over = false) => quot_pick_correct(F, mode, x, P, law, neg, slow, c, dm, grid, fast(fits)))
+    quot_choice(F, P, over, slow, choose_round(F, quot_wide(F, dm), round_divmod(F, mode, neg, c, dm), slow), λ (overflow: over = true) => grid, λ (fits: over = false) => quot_pick_correct(F, mode, x, P, law, neg, slow, c, dm, grid, fast(fits)))
 }
 
 theorem quot_at_def(F: Format, mode: Mode, neg: Bool, n, d: ℕ, e, s: Int):
@@ -876,8 +876,8 @@ theorem xreal_div_neg(x, y: Rat, b: Bool): (b = true → Empty) → (match selec
     Neg3 => XFin(rmul(x, y.recip())),
 }) = XFin(rmul(x, y.recip())) {
     match b {
-        false => λ(h: false = true → Empty) => Refl(),
-        true => λ(h: true = true → Empty) => false_elim(h(Refl())),
+        false => λ (h: false = true → Empty) => Refl(),
+        true => λ (h: true = true → Empty) => false_elim(h(Refl())),
     }
 }
 
@@ -890,9 +890,9 @@ theorem xreal_div_nonzero(x, y: Rat, nz: Nonzero(y), b: Bool): (b = true → rLe
     Neg3 => XFin(rmul(x, y.recip())),
 }) = XFin(rmul(x, y.recip())) {
     match b {
-        false => λ(h: false = true → rLe(y, rzero())) => Refl(),
+        false => λ (h: false = true → rLe(y, rzero())) => Refl(),
         true =>
-            λ(h: true = true → rLe(y, rzero())) => xreal_div_neg(x, y, le_bool(rzero(), y), λ(p: le_bool(rzero(), y)) => nz(le_antisymm(y, rzero(), h(Refl()), le_of_bool(rzero(), y, p)))),
+            λ (h: true = true → rLe(y, rzero())) => xreal_div_neg(x, y, le_bool(rzero(), y), λ (p: le_bool(rzero(), y)) => nz(le_antisymm(y, rzero(), h(Refl()), le_of_bool(rzero(), y, p)))),
     }
 }
 

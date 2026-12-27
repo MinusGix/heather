@@ -10,7 +10,7 @@ struct SlotKey {
 theorem SlotKey::ext(a, b: SlotKey, h: a.idx = b.idx, g: a.generation = b.generation): a = b {
     match a {
         SlotKey::mk(i, j) => match b {
-            SlotKey::mk(k, l) => binary(λ(x, y: ℕ) => SlotKey::mk(x, y), i, k, j, l, h, g),
+            SlotKey::mk(k, l) => binary(λ (x, y: ℕ) => SlotKey::mk(x, y), i, k, j, l, h, g),
         },
     }
 }
@@ -83,10 +83,10 @@ theorem nth_snoc_here<A>(xs: List<A>, x: A): (xs ++ [x]).get(xs.len()) = Some(x)
 
 theorem nth_past_none<A>(xs: List<A>, i: ℕ): xs.len() <= i → xs.get(i) = None<A> {
     match xs generalizing (i) {
-        [] => λ(p: 0 <= i) => Refl(),
+        [] => λ (p: 0 <= i) => Refl(),
         [x, ..t] with (ih) => match i {
-            0 => λ(p: Succ(t.len()) <= 0) => false_elim(no_index(t.len(), p)),
-            k + 1 => λ(p: Succ(t.len()) <= Succ(k)) => ih(k, drop_index(t.len(), k, p)),
+            0 => λ (p: Succ(t.len()) <= 0) => false_elim(no_index(t.len(), p)),
+            k + 1 => λ (p: Succ(t.len()) <= Succ(k)) => ih(k, drop_index(t.len(), k, p)),
         },
     }
 }
@@ -227,15 +227,15 @@ theorem count_add_one(a, b: ℕ, h: a + 0 = b + 1): a = b + 1 { by omega }
 theorem count_drop_one(a, b: ℕ, h: a + 1 = b + 0): a + 1 = b { by omega }
 
 theorem count_occ_update_vac_to_occ<A>(xs: List<SlotEntry<A>>, i, g, j: ℕ, v: A, h: xs.get(i) = Some(Vacant<A>(g))):
-    count_occ(xs.update(i, λ(e: SlotEntry<A>) => Occupied(j, v))) = count_occ(xs) + 1
+    count_occ(xs.update(i, λ (e: SlotEntry<A>) => Occupied(j, v))) = count_occ(xs) + 1
 {
-    count_add_one(count_occ(xs.update(i, λ(e: SlotEntry<A>) => Occupied(j, v))), count_occ(xs), List::sum_update(xs, occupancy<A>, i, λ _ => Occupied(j, v), h))
+    count_add_one(count_occ(xs.update(i, λ (e: SlotEntry<A>) => Occupied(j, v))), count_occ(xs), List::sum_update(xs, occupancy<A>, i, λ _ => Occupied(j, v), h))
 }
 
 theorem count_occ_update_occ_to_vac<A>(xs: List<SlotEntry<A>>, i, g, j: ℕ, v: A, h: xs.get(i) = Some(Occupied(g, v))):
-    count_occ(xs.update(i, λ(e: SlotEntry<A>) => Vacant<A>(j))) + 1 = count_occ(xs)
+    count_occ(xs.update(i, λ (e: SlotEntry<A>) => Vacant<A>(j))) + 1 = count_occ(xs)
 {
-    count_drop_one(count_occ(xs.update(i, λ(e: SlotEntry<A>) => Vacant<A>(j))), count_occ(xs), List::sum_update(xs, occupancy<A>, i, λ _ => Vacant<A>(j), h))
+    count_drop_one(count_occ(xs.update(i, λ (e: SlotEntry<A>) => Vacant<A>(j))), count_occ(xs), List::sum_update(xs, occupancy<A>, i, λ _ => Vacant<A>(j), h))
 }
 
 theorem nth_snoc_other<A>(xs: List<A>, x: A, i: ℕ, ne: (i = xs.len()) → Empty): (xs ++ [x]).get(i) = xs.get(i) {
@@ -255,7 +255,7 @@ theorem SlotMap::chain<A>(implicit a: A, implicit b: A, implicit c: A, h: a = b,
 theorem back<A>(implicit a: A, implicit b: A, h: a = b): b = a { h }
 
 theorem no_vacant<A>(g, j: ℕ, v: A, p: Vacant<A>(g) = Occupied(j, v)): Empty {
-    no_index(0, J(λ(n: ℕ, h: 1 = n) => 1 <= n, same_limit(1), cong_fn(occupancy<A>, back(p))))
+    no_index(0, J(λ (n: ℕ, h: 1 = n) => 1 <= n, same_limit(1), cong_fn(occupancy<A>, back(p))))
 }
 
 theorem entry_unique<A>(
@@ -274,14 +274,14 @@ fn SlotMap::at_opt<A>(
 ) → s.Has(k) ∨ (s.Has(k) → Empty) {
     match o generalizing (p) {
         None =>
-            Inr(λ(h: s.Has(k)) => lookup_none_ne_some(Occupied(k.generation, h.witness), SlotMap::chain(back(p), h.proof))),
+            Inr(λ (h: s.Has(k)) => lookup_none_ne_some(Occupied(k.generation, h.witness), SlotMap::chain(back(p), h.proof))),
         Some(e) => match e generalizing (p) {
             Vacant(g) =>
-                Inr(λ(h: s.Has(k)) => no_vacant(g, k.generation, h.witness, entry_unique(s, k, Vacant(g), p, h))),
+                Inr(λ (h: s.Has(k)) => no_vacant(g, k.generation, h.witness, entry_unique(s, k, Vacant(g), p, h))),
             Occupied(g, v) => match nat_dec(g, k.generation) {
-                Inl(eq) => Inl(⟨v, SlotMap::chain(p, cong_fn(λ(n: ℕ) => Some(Occupied(n, v)), eq))⟩),
+                Inl(eq) => Inl(⟨v, SlotMap::chain(p, cong_fn(λ (n: ℕ) => Some(Occupied(n, v)), eq))⟩),
                 Inr(ne) =>
-                    Inr(λ(h: s.Has(k)) => ne(cong_fn(SlotEntry::gen<A>, entry_unique(s, k, Occupied(g, v), p, h)))),
+                    Inr(λ (h: s.Has(k)) => ne(cong_fn(SlotEntry::gen<A>, entry_unique(s, k, Occupied(g, v), p, h)))),
             },
         },
     }
@@ -291,7 +291,7 @@ theorem SlotMap::not_has_clear<A>(s: SlotMap<A>, k: SlotKey, h: s.clear().Has(k)
     let e := Occupied(k.generation, h.witness);
     let w := mem_map_inv(s.entries, clear_entry<A>, e, nth_mem(s.clear().entries, k.idx, e, h.proof));
     let z :=
-        SlotMap::chain(back(cong_fn(λ(a: SlotEntry<A>) => occupancy(a) + 0, w.proof.snd)), clear_zero(w.witness, 0));
+        SlotMap::chain(back(cong_fn(λ (a: SlotEntry<A>) => occupancy(a) + 0, w.proof.snd)), clear_zero(w.witness, 0));
     generation_clash(0, 1, same_limit(1), back(z))
 }
 
@@ -330,7 +330,7 @@ fn SlotMap::remove_opt<A>(
 }
 
 theorem retire_hit<A>(k: SlotKey, v: A): retire(k, Occupied(k.generation, v)) = Vacant<A>(Succ(k.generation)) {
-    cong_fn(λ(b: Bool) => choose(b, Vacant<A>(Succ(k.generation)), Occupied(k.generation, v)), same_self(k.generation))
+    cong_fn(λ (b: Bool) => choose(b, Vacant<A>(Succ(k.generation)), Occupied(k.generation, v)), same_self(k.generation))
 }
 
 theorem retired_read<A>(s: SlotMap<A>, k: SlotKey, h: s.Has(k)):
@@ -358,7 +358,7 @@ theorem retire_miss<A>(
     match e {
         Vacant(g) => data_choose_self(same(g, k.generation), Vacant<A>(g)),
         Occupied(g, v) =>
-            cong_fn(λ(b: Bool) => choose(b, Vacant<A>(Succ(g)), Occupied(g, v)), force_false(same(g, k.generation), λ(q: same(g, k.generation)) => no(⟨v, SlotMap::chain(p, cong_fn(λ(n: ℕ) => Some(Occupied(n, v)), same_sound(g, k.generation, q)))⟩))),
+            cong_fn(λ (b: Bool) => choose(b, Vacant<A>(Succ(g)), Occupied(g, v)), force_false(same(g, k.generation), λ (q: same(g, k.generation)) => no(⟨v, SlotMap::chain(p, cong_fn(λ (n: ℕ) => Some(Occupied(n, v)), same_sound(g, k.generation, q)))⟩))),
     }
 }
 
@@ -410,7 +410,7 @@ theorem SlotMap::remove_nth_other<A>(s: SlotMap<A>, k, j: SlotKey, ne: (j = k) �
             Inr(no) =>
                 Inl(SlotMap::chain(read_move(s.remove(k).entries, j.idx, k.idx, eq), SlotMap::chain(remove_miss(s, k, s.entries.get(k.idx), Refl(), no), read_move(s.entries, k.idx, j.idx, back(eq))))),
             Inl(yes) =>
-                Inr((eq, (old_gen_clash(s, k, j, eq, ne, yes), λ(h: s.remove(k).Has(j)) => no_vacant(Succ(k.generation), j.generation, h.witness, entry_unique(s.remove(k), j, Vacant(Succ(k.generation)), SlotMap::chain(read_move(s.remove(k).entries, j.idx, k.idx, eq), retired_read(s, k, yes)), h))))),
+                Inr((eq, (old_gen_clash(s, k, j, eq, ne, yes), λ (h: s.remove(k).Has(j)) => no_vacant(Succ(k.generation), j.generation, h.witness, entry_unique(s.remove(k), j, Vacant(Succ(k.generation)), SlotMap::chain(read_move(s.remove(k).entries, j.idx, k.idx, eq), retired_read(s, k, yes)), h))))),
         },
     }
 }
@@ -420,7 +420,7 @@ theorem same_has<A>(s, t: SlotMap<A>, k: SlotKey, e: SameRead(s, t, k)): t.Has(k
 }
 
 theorem absent_iff<P, Q>(p: P → Empty, q: Q → Empty): Q ↔ P {
-    ⟨λ(a: Q) => false_elim(q(a)), λ(b: P) => false_elim(p(b))⟩
+    ⟨λ (a: Q) => false_elim(q(a)), λ (b: P) => false_elim(p(b))⟩
 }
 
 theorem SlotMap::has_remove_other<A>(
@@ -454,7 +454,7 @@ theorem SlotMap::stale_preserved_remove<A>(s: SlotMap<A>, k, j: SlotKey, st: s.S
             Inl(yes) => {
                 let p :=
                     entry_unique(s, k, st.witness, SlotMap::chain(read_move(s.entries, k.idx, j.idx, back(eq)), st.proof.fst), yes);
-                let h := J(λ(e: SlotEntry<A>, r: st.witness = e) => j.generation < e.gen(), st.proof.snd, p);
+                let h := J(λ (e: SlotEntry<A>, r: st.witness = e) => j.generation < e.gen(), st.proof.snd, p);
                 ⟨Vacant<A>(Succ(k.generation)), (SlotMap::chain(read_move(s.remove(k).entries, j.idx, k.idx, eq), retired_read(s, k, yes)), gen_older(j.generation, k.generation, Succ(k.generation), h, gen_next(k.generation)))⟩
             },
         },
@@ -548,18 +548,18 @@ theorem occupy_other<A>(xs: List<SlotEntry<A>>, v: A, i: ℕ):
 {
     match xs generalizing (i) {
         [] => match i {
-            0 => λ(ne: (0 = 0) → Empty) => false_elim(ne(Refl())),
-            j + 1 => λ(ne: (Succ(j) = 0) → Empty) => Refl(),
+            0 => λ (ne: (0 = 0) → Empty) => false_elim(ne(Refl())),
+            j + 1 => λ (ne: (Succ(j) = 0) → Empty) => Refl(),
         },
         [e, ..t] with (ih) => match e {
             Vacant(g) => match i {
-                0 => λ(ne: (0 = 0) → Empty) => false_elim(ne(Refl())),
-                j + 1 => λ(ne: (Succ(j) = 0) → Empty) => Refl(),
+                0 => λ (ne: (0 = 0) → Empty) => false_elim(ne(Refl())),
+                j + 1 => λ (ne: (Succ(j) = 0) → Empty) => Refl(),
             },
             Occupied(g, a) => match i {
-                0 => λ(ne: (0 = Succ(vacant_key(t).idx)) → Empty) => Refl(),
+                0 => λ (ne: (0 = Succ(vacant_key(t).idx)) → Empty) => Refl(),
                 j + 1 =>
-                    λ(ne: (Succ(j) = Succ(vacant_key(t).idx)) → Empty) => ih(j, λ(p: j = vacant_key(t).idx) => ne(next_eq(p))),
+                    λ (ne: (Succ(j) = Succ(vacant_key(t).idx)) → Empty) => ih(j, λ (p: j = vacant_key(t).idx) => ne(next_eq(p))),
             },
         },
     }
@@ -591,7 +591,7 @@ theorem allocation_frame<A>(
     match nat_dec(j.idx, k.idx) {
         Inr(diff) => Inl(a.other(j.idx, diff)),
         Inl(eq) =>
-            Inr((eq, (λ(p: j.generation = k.generation) => ne(j.ext(k, eq, p)), (free_missing(s, k, j, a.before, eq), old_gen_clash(t, k, j, eq, ne, ⟨v, a.fresh⟩))))),
+            Inr((eq, (λ (p: j.generation = k.generation) => ne(j.ext(k, eq, p)), (free_missing(s, k, j, a.before, eq), old_gen_clash(t, k, j, eq, ne, ⟨v, a.fresh⟩))))),
     }
 }
 
@@ -609,7 +609,7 @@ theorem allocation_stale<A>(
             Inr(p) => {
                 let h :=
                     lookup_some_injective(st.witness, Vacant<A>(k.generation), SlotMap::chain(back(st.proof.fst), SlotMap::chain(read_move(s.entries, j.idx, k.idx, eq), p)));
-                ⟨Occupied(k.generation, v), (SlotMap::chain(read_move(t.entries, j.idx, k.idx, eq), a.fresh), J(λ(e: SlotEntry<A>, q: st.witness = e) => j.generation < e.gen(), st.proof.snd, h))⟩
+                ⟨Occupied(k.generation, v), (SlotMap::chain(read_move(t.entries, j.idx, k.idx, eq), a.fresh), J(λ (e: SlotEntry<A>, q: st.witness = e) => j.generation < e.gen(), st.proof.snd, h))⟩
             },
         },
     }
@@ -667,8 +667,8 @@ theorem pool_rest<A>(
     m: Mem(j, t),
 ): ∃ a: ℕ, s.entries.replace(i, Occupied(g, v)).get(j) = Some(Vacant<A>(a)) {
     let w := h.snd.fst(j, Inr(m));
-    let ne := λ(e: j = i) => h.fst.fst(mem_move(j, i, t, e, m));
-    ⟨w.witness, SlotMap::chain(nth_update_other(s.entries, i, λ(x: SlotEntry<A>) => Occupied(g, v), j, ne), w.proof)⟩
+    let ne := λ (e: j = i) => h.fst.fst(mem_move(j, i, t, e, m));
+    ⟨w.witness, SlotMap::chain(nth_update_other(s.entries, i, λ (x: SlotEntry<A>) => Occupied(g, v), j, ne), w.proof)⟩
 }
 
 theorem pool_size(a, b, c: ℕ, h: a = b, e: c = b + 1): Succ(a) = c { by omega }
@@ -685,14 +685,14 @@ fn SlotMap::alloc_go<A>(
             let e := Occupied(0, v);
             let xs := s.entries ++ [e];
             let i := s.entries.len();
-            PoolStep::mk(SlotMap::mk(xs), SlotKey::mk(i, 0), [], (Triv, (λ(j: ℕ, m: Empty) => false_elim(m), SlotMap::chain(next_eq(h.snd.snd), back(count_occ_snoc_occ(s.entries, 0, v))))), Allocation::mk(Inl(nth_past_none(s.entries, i, same_limit(i))), nth_snoc_here(s.entries, e), nth_snoc_other(s.entries, e)))
+            PoolStep::mk(SlotMap::mk(xs), SlotKey::mk(i, 0), [], (Triv, (λ (j: ℕ, m: Empty) => false_elim(m), SlotMap::chain(next_eq(h.snd.snd), back(count_occ_snoc_occ(s.entries, 0, v))))), Allocation::mk(Inl(nth_past_none(s.entries, i, same_limit(i))), nth_snoc_here(s.entries, e), nth_snoc_other(s.entries, e)))
         },
         [i, ..t] => {
             let w := h.snd.fst(i, mem_head(i, t));
             let g := w.witness;
             let e := Occupied(g, v);
             let xs := s.entries.replace(i, e);
-            let f := λ(x: SlotEntry<A>) => e;
+            let f := λ (x: SlotEntry<A>) => e;
             PoolStep::mk(SlotMap::mk(xs), SlotKey::mk(i, g), t, (h.fst.snd, (pool_rest(s, n, i, t, h, v, g), pool_size(n, count_occ(s.entries), count_occ(xs), h.snd.snd, count_occ_update_vac_to_occ(s.entries, i, g, g, v, w.proof)))), Allocation::mk(Inr(w.proof), nth_update_here(s.entries, i, f, Vacant(g), w.proof), nth_update_other(s.entries, i, f)))
         },
     }

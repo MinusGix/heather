@@ -50,7 +50,7 @@ fn refute(n: ℕ, env: ℕ → Bool, l, r: BExpr) → Option<ℕ → Bool> {
 }
 
 theorem cong_binary(f: Bool → Bool → Bool, a, b, c, d: Bool, x: a = c, y: b = d): f(a, b) = f(c, d) {
-    cong(λ(z: Bool) => f(z, b), a, c, x).trans(cong(f(c), b, d, y))
+    cong(λ (z: Bool) => f(z, b), a, c, x).trans(cong(f(c), b, d, y))
 }
 
 // Pointwise agreement suffices. No equality of functions is assumed.
@@ -72,8 +72,8 @@ theorem set_at(
     i: ℕ, bit: Bool,
 ): same(i, k) = bit → choose(bit, b, env(i)) = env(i) {
     match bit {
-        false => λ(e: same(i, k) = false) => Refl(),
-        true => λ(e: same(i, k)) => cong(env, i, k, same_sound(i, k, e)).trans(hb),
+        false => λ (e: same(i, k) = false) => Refl(),
+        true => λ (e: same(i, k)) => cong(env, i, k, same_sound(i, k, e)).trans(hb),
     }
 }
 
@@ -88,7 +88,7 @@ theorem check_pick(
     ih: eval(l, set_bit(env, m, b)) = eval(r, set_bit(env, m, b)),
 ): eval(l, env) = eval(r, env) {
     let f := set_bit(env, m, b);
-    let agree := λ(i: ℕ) => set_agree(env, m, b, hb, i);
+    let agree := λ (i: ℕ) => set_agree(env, m, b, hb, i);
     Eq::trans(eval_ext(l, f, env, agree), ih.trans(eval_ext(r, f, env, agree)))
 }
 
@@ -99,15 +99,15 @@ theorem pick_branch(
     b: Bool,
 ): env(m) = b → eval(l, env) = eval(r, env) {
     match b {
-        true => λ(e: env(m)) => check_pick(m, env, true, e, l, r, yes),
-        false => λ(e: env(m) = false) => check_pick(m, env, false, e, l, r, no),
+        true => λ (e: env(m)) => check_pick(m, env, true, e, l, r, yes),
+        false => λ (e: env(m) = false) => check_pick(m, env, false, e, l, r, no),
     }
 }
 
 theorem bool_check_sound(n: ℕ, env: ℕ → Bool, l, r: BExpr): bool_check(n, env, l, r) → eval(l, env) = eval(r, env) {
     match n generalizing (env) {
         0 => equal_sound(eval(l, env), eval(r, env)),
-        m + 1 with (ih) => λ(ok: bool_check(Succ(m), env, l, r)) => {
+        m + 1 with (ih) => λ (ok: bool_check(Succ(m), env, l, r)) => {
             let a := set_bit(env, m, true);
             let b := set_bit(env, m, false);
             let x := bool_check(m, a, l, r);
@@ -132,7 +132,7 @@ fn equation_denote(env: ℕ → Bool, q: BEq) → Sort { eval(q.l, env) = eval(q
 fn equation_check(env: ℕ → Bool, q: BEq) → Bool { bool_check(q.n, env, q.l, q.r) }
 
 fn decider() → Decider<BEq, Bool>(equation_denote) {
-    Decider::mk<BEq, Bool>(equation_check, λ(env: ℕ → Bool, q: BEq) => bool_check_sound(q.n, env, q.l, q.r))
+    Decider::mk<BEq, Bool>(equation_check, λ (env: ℕ → Bool, q: BEq) => bool_check_sound(q.n, env, q.l, q.r))
 }
 
 // Names 0..13 are the adapter's symbol slots, in lookup order.
@@ -302,7 +302,7 @@ fn bool_decide(k: BoolRefs, kit: KitRefs, l, r: Reified) → TautResult {
     let n := r.t.count;
     match leb(n, bool_taut_atoms()) {
         false => TooManyAtoms,
-        true => match refute(n, λ(i: ℕ) => false, l.e, r.e) {
+        true => match refute(n, λ (i: ℕ) => false, l.e, r.e) {
             Some(w) => Counterexample(bool_witness_notes(r.t.handles, 0, w)),
             None => bool_proposal(k, kit, l, r),
         },

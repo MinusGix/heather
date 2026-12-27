@@ -53,7 +53,7 @@ namespace Bits {
         h: Lt(lo + i, n),
     ): x.splice(lo, y).bit(lo + i) = y.bit(i) {
         have changed: x.change(lo, y).bit(i) = x.bit(lo + i).xor(y.bit(i)) :=
-            BitVec::bit_at_bxor(m, x.slice(lo, m), y, i).trans(map_eq(λ(b: Bool) => b.xor(y.bit(i)), _, _, slice_bit(x, lo, m, i, inside)));
+            BitVec::bit_at_bxor(m, x.slice(lo, m), y, i).trans(map_eq(λ (b: Bool) => b.xor(y.bit(i)), _, _, slice_bit(x, lo, m, i, inside)));
         spliced_from(x, lo, y, i, h).trans(map_eq(x.bit(lo + i).xor(), _, _, changed).trans(Bool::xor_back(x.bit(lo + i), y.bit(i))))
     }
 

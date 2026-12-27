@@ -68,7 +68,7 @@ namespace Native {
                 xs: List<BitVec(bits(w))>, i: BitVec(64), k: ℕ, there: k + n <= xs.len(),
                 p: i.toNat() = k,
             ): Computes(Op::lanes(n, LaneOp::load_lanes(w)), (xs, (i, ())), Lanes::load(xs, k, n, there)) {
-                (along(λ(k: ℕ) => k + n <= xs.len(), p.symm, there), mapped(λ(k: ℕ) => neighbours(n, xs, k), p).trans(neighbours_are(n, xs, k, there)))
+                (along(λ (k: ℕ) => k + n <= xs.len(), p.symm, there), mapped(λ (k: ℕ) => neighbours(n, xs, k), p).trans(neighbours_are(n, xs, k, there)))
             }
 
             // They take the places from `k` on.
@@ -76,7 +76,7 @@ namespace Native {
                 xs: List<BitVec(bits(w))>, i: BitVec(64), x: Lanes<BitVec(bits(w)), n>, k: ℕ, there: k + n <= xs.len(),
                 p: i.toNat() = k,
             ): Computes(Op::lanes(n, LaneOp::store_lanes(w)), (xs, (i, (x, ()))), Lanes::put(xs, k, x, there)) {
-                (along(λ(k: ℕ) => k + n <= xs.len(), p.symm, there), mapped(λ(k: ℕ) => stored(xs, k, x.items), p))
+                (along(λ (k: ℕ) => k + n <= xs.len(), p.symm, there), mapped(λ (k: ℕ) => stored(xs, k, x.items), p))
             }
 
             // All lanes together, for the operations that may take them in any order.
@@ -145,7 +145,7 @@ namespace Native {
             theorem less(x, y: Lanes<BitVec(bits(w)), n>):
                 Lanes::both(BitVec::unsigned_lt_bit, x, y) = Lanes::both(BitVec::signed_lt_bit, Lanes::both(BitVec::bxor, x, Lanes::all(n, top_bit(w))), Lanes::both(BitVec::bxor, y, Lanes::all(n, top_bit(w))))
             {
-                let turned := λ(a: BitVec(bits(w))) => a.bxor(top_bit(w));
+                let turned := λ (a: BitVec(bits(w))) => a.bxor(top_bit(w));
                 Lanes::apart::alike_two(_, λ a b => turned(a).signed_lt_bit(turned(b)), turned_over(w), x, y).trans(Lanes::apart::two_of_two(BitVec::signed_lt_bit, λ a _ => turned(a), λ _ b => turned(b), x, y).trans(cong_args(Lanes::both(BitVec::signed_lt_bit),
                     Lanes::apart::two_of_two(BitVec::bxor, λ a _ => a, λ _ _ => top_bit(w), x, y).trans(cong_args(Lanes::both(BitVec::bxor), Lanes::apart::first_of_two(x, y), Lanes::apart::known_of_two(top_bit(w), x, y))),
                     Lanes::apart::two_of_two(BitVec::bxor, λ _ b => b, λ _ _ => top_bit(w), x, y).trans(cong_args(Lanes::both(BitVec::bxor), Lanes::apart::second_of_two(x, y), Lanes::apart::known_of_two(top_bit(w), x, y))))))

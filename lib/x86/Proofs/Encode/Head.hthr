@@ -72,7 +72,7 @@ namespace Head {
             (n + 1, []) => Feed::none_ne(e),
             (n + 1, [c, ..bs]) => {
                 let after :=
-                    λ(w: Option<Head>) => afterByte(d, h, n, bs, c, w) = Some(x) → afterByte(d, h, Succ(n), bs, c, w) = Some(x);
+                    λ (w: Option<Head>) => afterByte(d, h, n, bs, c, w) = Some(x) → afterByte(d, h, Succ(n), bs, c, w) = Some(x);
                 let step: (w: Option<Head>) → after(w) := λ w => match w {
                     None => λ e => e,
                     Some(h') => λ e => parse_more(d, h', n, bs, x, e),
@@ -224,7 +224,7 @@ namespace Head {
         d: Dialect, h: Head, c: ℕ,
         e: [0xC4, 0xC5, 0x62, 0xD5, 0x0F].contains(c),
     ): Head::withPrefix(d, h, bv(c, 8)) = None {
-        let P := λ(c: ℕ) => Head::withPrefix(d, h, bv(c, 8)) == None;
+        let P := λ (c: ℕ) => Head::withPrefix(d, h, bv(c, 8)) == None;
         Basics::by_cases(beq(c, 0xC4), λ q => Path::carry(P, Path::back(nat_sound(c, 0xC4, q)), parse_last_no(d.is64Bit(), Some(h.withRex(bv(0xC4, 8))))), λ q0 =>
             Basics::by_cases(beq(c, 0xC5), λ q => Path::carry(P, Path::back(nat_sound(c, 0xC5, q)), parse_last_no(d.is64Bit(), Some(h.withRex(bv(0xC5, 8))))), λ q1 =>
                 Basics::by_cases(beq(c, 0x62), λ q => Path::carry(P, Path::back(nat_sound(c, 0x62, q)), parse_last_no(d.is64Bit(), Some(h.withRex(bv(0x62, 8))))), λ q2 =>
@@ -526,8 +526,8 @@ namespace Head {
         qu: Prefixes::byte(Prefixes::notRxb(h) + h.map) = u,
         qy: Prefixes::vvvvByte(h, Prefixes::flag(h.w), h.ll.toNat()) = y,
     ): Head::parse(d, 1, h.prefixesOf()).feed([bv(0xC4, 8), u, y, h.opcode, ..bs]) = Some((h, bs)) {
-        parse_vex_long_at(d, h, bs, t, v, e, m, m', u, y, Path::carry(λ(u: Byte) => (u.field(0, 5) = h.map) × ((8 * Head::inverted(u, 7, 1)) = h.r) × ((8 * Head::inverted(u, 6, 1)) = h.x) × ((8 * Head::inverted(u, 5, 1)) = h.b) × ((h.r + h.x) = 0 → u.field(6, 2) = 3), qu, vex3_reads(d, h, t, v, e, m)),
-            Path::carry(λ(y: Byte) => ((Head::inverted(y, 7, 1) + Prefixes::flag(h.w)) = 1) × (Head::inverted(y, 3, 4) = h.vvvv) × ((Head::inverted(y, 2, 1) + h.ll.toNat()) = 1) × (Lt(h.vvvv, 8) → y.field(6, 2) = ((2 * Prefixes::flag(h.w)) + 1)) × (y.bit(2) = beq(h.ll.toNat(), 1)) × (MandatoryPrefix::ofBits(y.slice(0, 2)) = h.pp) × (Prefixes::flag(h.w) = Prefixes::flag(h.w) → y.bit(7) = h.w) × (h.ll.toNat() = h.ll.toNat() → Bits::zext(2, y.slice(2, 1)) = h.ll), qy, vvvv_reads(h, Prefixes::flag(h.w), h.ll.toNat(), t.vvvv, flag_lt(h.w), vex_facts(d, h, t, v, e, m).snd.snd.fst)))
+        parse_vex_long_at(d, h, bs, t, v, e, m, m', u, y, Path::carry(λ (u: Byte) => (u.field(0, 5) = h.map) × ((8 * Head::inverted(u, 7, 1)) = h.r) × ((8 * Head::inverted(u, 6, 1)) = h.x) × ((8 * Head::inverted(u, 5, 1)) = h.b) × ((h.r + h.x) = 0 → u.field(6, 2) = 3), qu, vex3_reads(d, h, t, v, e, m)),
+            Path::carry(λ (y: Byte) => ((Head::inverted(y, 7, 1) + Prefixes::flag(h.w)) = 1) × (Head::inverted(y, 3, 4) = h.vvvv) × ((Head::inverted(y, 2, 1) + h.ll.toNat()) = 1) × (Lt(h.vvvv, 8) → y.field(6, 2) = ((2 * Prefixes::flag(h.w)) + 1)) × (y.bit(2) = beq(h.ll.toNat(), 1)) × (MandatoryPrefix::ofBits(y.slice(0, 2)) = h.pp) × (Prefixes::flag(h.w) = Prefixes::flag(h.w) → y.bit(7) = h.w) × (h.ll.toNat() = h.ll.toNat() → Bits::zext(2, y.slice(2, 1)) = h.ll), qy, vvvv_reads(h, Prefixes::flag(h.w), h.ll.toNat(), t.vvvv, flag_lt(h.w), vex_facts(d, h, t, v, e, m).snd.snd.fst)))
     }
 
     theorem parse_vex_long(
@@ -552,7 +552,7 @@ namespace Head {
         let z :=
             [bv(0xC4, 8), Prefixes::byte(Prefixes::notRxb(h) + h.map), Prefixes::vvvvByte(h, Prefixes::flag(h.w), h.ll.toNat())];
         let P :=
-            λ(c: Bool) => Head::parse(d, 1, h.prefixesOf()).feed((if c { y } else { z }) ++ [h.opcode, ..bs]) == Some((h, bs));
+            λ (c: Bool) => Head::parse(d, 1, h.prefixesOf()).feed((if c { y } else { z }) ++ [h.opcode, ..bs]) == Some((h, bs));
         Basics::by_cases(short,
             λ c => Path::carry(P, Path::back(c), parse_vex_short(d, h, bs, t, v, e, m, m', by ground(c), by ground(c), by ground(c), by ground(c))),
             λ c => Path::carry(P, Path::back(c), parse_vex_long(d, h, bs, t, v, e, m, m')))
@@ -1041,7 +1041,7 @@ namespace Head {
         let rex := Prefixes::byteIf(h.rex, Prefixes::byte(0x40 + Prefixes::wrxb(h)));
         let code := [[], [bv(0x0F, 8)], [bv(0x0F, 8), bv(0x38, 8)]].getD(h.map, [bv(0x0F, 8), bv(0x3A, 8)]);
         let P :=
-            λ(c: Bool) => Head::parse(d, 2, h.legacyOf()).feed((if c { two } else { rex ++ code }) ++ [h.opcode, ..bs]) == Some((h, bs));
+            λ (c: Bool) => Head::parse(d, 2, h.legacyOf()).feed((if c { two } else { rex ++ code }) ++ [h.opcode, ..bs]) == Some((h, bs));
         Basics::by_cases(h.rex2,
             λ c => Path::carry(P, Path::back(c), parse_legacy_rex2(d, h, bs, t, v, e, m', c)),
             λ c => Path::carry(P, Path::back(c), Path::then(Path::along(λ z => Head::parse(d, 2, h.legacyOf()).feed(z), Native::append_assoc(rex, code, [h.opcode, ..bs])),
@@ -1149,7 +1149,7 @@ namespace Head {
         let rex: h.rex = false := Basics::false_of_not(h.rex, λ q => by ground(short, k.fst(q)));
         let rex2: h.rex2 = false := Basics::false_of_not(h.rex2, λ q => by ground(rex, t.rex2(q).fst));
         let same :=
-            Path::along(λ(j: Head) => j with { opcode = h.opcode, modrm = Some(m) }, Path::back(plain_same(d, g, t', v', e, Refl(), rex2, rex)));
+            Path::along(λ (j: Head) => j with { opcode = h.opcode, modrm = Some(m) }, Path::back(plain_same(d, g, t', v', e, Refl(), rex2, rex)));
         (rex2, (rex, Path::then(same, Path::along(λ z => h with { map = z, modrm = Some(m) }, Path::back(map)))))
     }
 

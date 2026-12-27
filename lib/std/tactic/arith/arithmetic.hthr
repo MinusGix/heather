@@ -124,14 +124,14 @@ fn engine_reverse<A>(xs: List<A>) → List<A> {
 theorem engine_plus_zero(n: ℕ): plus(n, 0) = n {
     match n {
         0 => Refl(),
-        i + 1 with (ih) => cong(λ(k: ℕ) => Succ(k), plus(i, 0), i, ih),
+        i + 1 with (ih) => cong(λ (k: ℕ) => Succ(k), plus(i, 0), i, ih),
     }
 }
 
 theorem engine_times_one(n: ℕ): times(n, 1) = n {
     match n {
         0 => Refl(),
-        i + 1 with (ih) => cong(λ(k: ℕ) => Succ(k), times(i, 1), i, ih),
+        i + 1 with (ih) => cong(λ (k: ℕ) => Succ(k), times(i, 1), i, ih),
     }
 }
 
@@ -165,21 +165,21 @@ theorem int_zero_mul(x: Int): engine_imul(OfNat(0), x) = OfNat(0) {
 
 theorem int_mul_zero(x: Int): engine_imul(x, OfNat(0)) = OfNat(0) {
     match x {
-        OfNat(n) => cong(λ(k: ℕ) => OfNat(k), times(n, 0), 0, times_zero(n)),
+        OfNat(n) => cong(λ (k: ℕ) => OfNat(k), times(n, 0), 0, times_zero(n)),
         NegSucc(n) => cong(engine_negative, times(Succ(n), 0), 0, times_zero(Succ(n))),
     }
 }
 
 theorem int_mul_one(x: Int): engine_imul(x, OfNat(1)) = x {
     match x {
-        OfNat(n) => cong(λ(k: ℕ) => OfNat(k), times(n, 1), n, engine_times_one(n)),
+        OfNat(n) => cong(λ (k: ℕ) => OfNat(k), times(n, 1), n, engine_times_one(n)),
         NegSucc(n) => cong(engine_negative, times(Succ(n), 1), Succ(n), engine_times_one(Succ(n))),
     }
 }
 
 theorem int_one_mul(x: Int): engine_imul(OfNat(1), x) = x {
     match x {
-        OfNat(n) => cong(λ(k: ℕ) => OfNat(k), plus(n, 0), n, engine_plus_zero(n)),
+        OfNat(n) => cong(λ (k: ℕ) => OfNat(k), plus(n, 0), n, engine_plus_zero(n)),
         NegSucc(n) => cong(engine_negative, plus(Succ(n), 0), Succ(n), engine_plus_zero(Succ(n))),
     }
 }
@@ -228,7 +228,7 @@ theorem zeroProduct(j: ℕ): 0 = 0 * j { ring() }
 theorem productStep(k, j, x: ℕ, h: x = k * j): plus(j, x) = Succ(k) * j {
     let a := natSum(j, x);
     let b: j + (k * j) = Succ(k) * j := ring();
-    a.trans(cong(λ(y: ℕ) => j + y, x, k * j, h).trans(b))
+    a.trans(cong(λ (y: ℕ) => j + y, x, k * j, h).trans(b))
 }
 
 theorem natProduct(i, j: ℕ): times(i, j) = i * j {
@@ -250,7 +250,7 @@ theorem adjustRep(x: Int, p, n, u, v: ℕ, h: Represents(x, p, n), a: u = p, b: 
 theorem succRight(a, b: ℕ): a + Succ(b) = Succ(a + b) { ring() }
 
 theorem balStep(p, n, i, j: ℕ, h: p + j = n + i): p + Succ(j) = n + Succ(i) {
-    succRight(p, j).trans(cong(λ(a: ℕ) => Succ(a), p + j, n + i, h)).trans(succRight(n, i).symm)
+    succRight(p, j).trans(cong(λ (a: ℕ) => Succ(a), p + j, n + i, h)).trans(succRight(n, i).symm)
 }
 
 theorem diffRep(i, j: ℕ): Represents(diff(i, j), i, j) {
@@ -267,7 +267,7 @@ theorem diffRep(i, j: ℕ): Represents(diff(i, j), i, j) {
 }
 
 theorem addNN(i, j: ℕ): Succ(Succ(plus(i, j))) + 0 = Succ(i) + Succ(j) {
-    cong(λ(n: ℕ) => Succ(Succ(n)) + 0, plus(i, j), i + j, natSum(i, j)).trans(nnNext(i, j))
+    cong(λ (n: ℕ) => Succ(Succ(n)) + 0, plus(i, j), i + j, natSum(i, j)).trans(nnNext(i, j))
 }
 
 theorem repSum(x, y: Int):
@@ -289,9 +289,9 @@ theorem repSum(x, y: Int):
 
 theorem natCancel(k, x, y: ℕ): k + x = k + y → x = y {
     match k {
-        0 => λ(h: x = y) => h,
-        i + 1 with (ih) => λ(h: Succ(i + x) = Succ(i + y)) => ih(cong(
-            λ(z: ℕ) => match z {
+        0 => λ (h: x = y) => h,
+        i + 1 with (ih) => λ (h: Succ(i + x) = Succ(i + y)) => ih(cong(
+            λ (z: ℕ) => match z {
                 0 => 0,
                 t + 1 => t,
             },
@@ -454,7 +454,7 @@ theorem productBalance(p, n, a, b, u, v: ℕ, h: p + b = n + a):
     let l: (p * u + n * v) + (a * v + b * u) = (p + b) * u + (n + a) * v := ring();
     let r: (p * v + n * u) + (a * u + b * v) = (n + a) * u + (p + b) * v := ring();
     let t: (p + b) * u + (n + a) * v = (n + a) * u + (p + b) * v :=
-        J(λ(q: ℕ, e: p + b = q) => (p + b) * u + q * v = q * u + (p + b) * v, Refl(), h);
+        J(λ (q: ℕ, e: p + b = q) => (p + b) * u + q * v = q * u + (p + b) * v, Refl(), h);
     l.trans(t.trans(r.symm))
 }
 
@@ -542,7 +542,7 @@ theorem mulCommInt(x, y: Int): engine_imul(x, y) = engine_imul(y, x) {
 theorem swapComponents(x, y, z, w: ℕ, h: x = w, g: z = y): x + y = z + w {
     let t := naturalComm(w, y);
     let k := g;
-    cong(λ(i: ℕ) => i + y, x, w, h).trans(t.trans(cong(λ(i: ℕ) => i + w, y, z, k)))
+    cong(λ (i: ℕ) => i + y, x, w, h).trans(t.trans(cong(λ (i: ℕ) => i + w, y, z, k)))
 }
 
 theorem mulAssocIntBalance(xp, xn, yp, yn, zp, zn: ℕ):

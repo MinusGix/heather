@@ -55,11 +55,11 @@ namespace Native {
 
         // A call changes nothing but the thing that it asks, and one that reads changes its buffer.
         fn summary(k: LinuxCall) → Summary {
-            let plain := λ(l: ℕ) => match l {
+            let plain := λ (l: ℕ) => match l {
                 0 => Some([]),
                 _ + 1 => None,
             };
-            let filled := λ(l: ℕ) => match l {
+            let filled := λ (l: ℕ) => match l {
                 0 => Some([Maybe::mk([first_own], [])]),
                 _ + 1 => None,
             };

@@ -41,7 +41,7 @@ theorem row_index(k, c, j, b: ℕ, h: k < c, g: j < b): k * b + j < c * b {
 }
 
 theorem row_sum(d, k, j, b: ℕ): d * b + (k * b + j) = (d + k) * b + j {
-    Eq::trans(add_assoc(d * b, k * b, j), map_eq(λ(x: ℕ) => x + j, _, _, add_mul_distr(d, k, b).symm))
+    Eq::trans(add_assoc(d * b, k * b, j), map_eq(λ (x: ℕ) => x + j, _, _, add_mul_distr(d, k, b).symm))
 }
 
 // Each byte is one of an element.
@@ -54,7 +54,7 @@ record InRow(c, b, i: ℕ) {
 }
 
 fn in_row(c, b, i: ℕ, some: 0 < b, h: i < c * b) → InRow(c, b, i) {
-    InRow(k = div(i, b), j = mod(i, b), element = div_lt_of_lt_mul(i, b, c, eq_subst_r(λ(x: ℕ) => i < x, mul_comm(c, b), h)), byte = mod_lt(i, b, some), is = div_mul_add_mod(i, b))
+    InRow(k = div(i, b), j = mod(i, b), element = div_lt_of_lt_mul(i, b, c, eq_subst_r(λ (x: ℕ) => i < x, mul_comm(c, b), h)), byte = mod_lt(i, b, some), is = div_mul_add_mod(i, b))
 }
 
 theorem rest_in(x, e, i, y: ℕ, at: x + e = i, h: i < x + y): e < y { by omega }
@@ -63,12 +63,12 @@ namespace Linear {
     theorem in_element(la: Linear, d, k, j, b: ℕ):
         ((la + bv(d * b, 64)) + bv(k * b, 64)) + bv(j, 64) = la + bv((d + k) * b + j, 64)
     {
-        map_eq(λ(x: Linear) => x + bv(j, 64), _, _, plus_plus(la, d * b, k * b)).trans(plus_plus(la, d * b + k * b, j).trans(map_eq(λ(i: ℕ) => la + bv(i, 64), _, _, add_assoc(d * b, k * b, j).trans(row_sum(d, k, j, b)))))
+        map_eq(λ (x: Linear) => x + bv(j, 64), _, _, plus_plus(la, d * b, k * b)).trans(plus_plus(la, d * b + k * b, j).trans(map_eq(λ (i: ℕ) => la + bv(i, 64), _, _, add_assoc(d * b, k * b, j).trans(row_sum(d, k, j, b)))))
     }
 
     // Which byte of an operand is at `a`, if any.
     theorem within(la: Linear, n: ℕ, a: Linear):
-        Sigma(λ(i: ℕ) => Lt(i, n) × (a = la + bv(i, 64))) ∨ blt(Bits::toNat(a - la), n) = false
+        Sigma(λ (i: ℕ) => Lt(i, n) × (a = la + bv(i, 64))) ∨ blt(Bits::toNat(a - la), n) = false
     {
         match blt(Bits::toNat(a - la), n).decide() {
             Inl(e) => Inl((Bits::toNat(a - la), (le_of_leb(_, _, e), reach(la, a)))),
@@ -85,17 +85,17 @@ namespace Bytewise {
         h: Lt(i, n),
     ): m.spread(to, n, f)(to + bv(i, 64)) = f(bv(i, 64)) {
         have distance: (to + bv(i, 64)) - to = bv(i, 64) :=
-            map_eq(λ(x: Linear) => x - to, _, _, BitVec::add_comm(to, bv(i, 64))).trans(BitVec::add_sub_cancel(bv(i, 64), to));
+            map_eq(λ (x: Linear) => x - to, _, _, BitVec::add_comm(to, bv(i, 64))).trans(BitVec::add_sub_cancel(bv(i, 64), to));
         have near: blt(Bits::toNat((to + bv(i, 64)) - to), n) :=
-            eq_subst_r(λ(k: ℕ) => blt(k, n), Linear::between(to, i, lt_of_lt_of_le(i, n, _, h, small)), leb_true(Succ(i), n, h));
-        eq_subst_r(λ(c: Bool) => (if c { f((to + bv(i, 64)) - to) } else { m(to + bv(i, 64)) }) = f(bv(i, 64)), near.symm, map_eq(f, _, _, distance))
+            eq_subst_r(λ (k: ℕ) => blt(k, n), Linear::between(to, i, lt_of_lt_of_le(i, n, _, h, small)), leb_true(Succ(i), n, h));
+        eq_subst_r(λ (c: Bool) => (if c { f((to + bv(i, 64)) - to) } else { m(to + bv(i, 64)) }) = f(bv(i, 64)), near.symm, map_eq(f, _, _, distance))
     }
 
     theorem spread_out(
         m: Bytewise, to: Linear, n: ℕ, f: Linear → Byte, a: Linear,
         h: blt(Bits::toNat(a - to), n) = false,
     ): m.spread(to, n, f)(a) = m(a) {
-        eq_subst_r(λ(c: Bool) => (if c { f(a - to) } else { m(a) }) = m(a), h.symm, Refl())
+        eq_subst_r(λ (c: Bool) => (if c { f(a - to) } else { m(a) }) = m(a), h.symm, Refl())
     }
 }
 
@@ -214,7 +214,7 @@ namespace Strings {
     ): m(a) = want(op, sz, v)(a) {
         let n := total(op, v) * sz.bytes();
         match Linear::within(v.gpr.rdi, n, a) {
-            Inl(at) => eq_subst_r(λ(a: Linear) => m(a) = want(op, sz, v)(a), at.snd.snd, h.done(at.fst, at.snd.fst)),
+            Inl(at) => eq_subst_r(λ (a: Linear) => m(a) = want(op, sz, v)(a), at.snd.snd, h.done(at.fst, at.snd.fst)),
             Inr(out) => match h.torn(a) {
                 Inl(e) => e.trans(Bytewise::spread_out(v.mem, v.gpr.rdi, n, content(op, sz, v), a, out).symm),
                 Inr(e) => e,
@@ -222,7 +222,7 @@ namespace Strings {
         }
     }
 
-    theorem split_row(i, x, y: ℕ, h: i < x + y): i < x ∨ Sigma(λ(e: ℕ) => (x + e = i) × (e < y)) {
+    theorem split_row(i, x, y: ℕ, h: i < x + y): i < x ∨ Sigma(λ (e: ℕ) => (x + e = i) × (e < y)) {
         match lt_or_ge(i, x) {
             Inl(l) => Inl(l),
             Inr(g) => Inr((_, (le_add(x, i, g), rest_in(x, _, i, y, le_add(x, i, g), h)))),
@@ -238,13 +238,13 @@ namespace Strings {
     ): Halfway(op, sz, v, d + t, m') {
         let b := sz.bytes();
         let g := halfway_torn(m', h, f.torn);
-        Halfway(torn = g.torn, done = λ i l => match split_row(i, d * b, t * b, eq_subst_r(λ(x: ℕ) => Lt(i, x), add_mul_distr(d, t, b), l)) {
+        Halfway(torn = g.torn, done = λ i l => match split_row(i, d * b, t * b, eq_subst_r(λ (x: ℕ) => Lt(i, x), add_mul_distr(d, t, b), l)) {
             Inl(l) => g.done(i, l),
             Inr(r) => {
                 let e := in_row(t, b, r.fst, some_bytes(sz), r.snd.snd);
                 have at: ((v.gpr.rdi + bv(d * b, 64)) + bv(e.k * b, 64)) + bv(e.j, 64) = v.gpr.rdi + bv(i, 64) :=
-                    Linear::plus_plus(v.gpr.rdi + bv(d * b, 64), e.k * b, e.j).trans(Linear::plus_plus(v.gpr.rdi, d * b, e.k * b + e.j).trans(map_eq(λ(x: ℕ) => v.gpr.rdi + bv(x, 64), _, _, Eq::trans(map_eq(λ(x: ℕ) => d * b + x, _, _, e.is), r.snd.fst))));
-                f.wrote(_, eq_subst_r(λ(a: Linear) => Member<_>(a, wrote), at, did(e.k, e.element, e.j, e.byte)))
+                    Linear::plus_plus(v.gpr.rdi + bv(d * b, 64), e.k * b, e.j).trans(Linear::plus_plus(v.gpr.rdi, d * b, e.k * b + e.j).trans(map_eq(λ (x: ℕ) => v.gpr.rdi + bv(x, 64), _, _, Eq::trans(map_eq(λ (x: ℕ) => d * b + x, _, _, e.is), r.snd.fst))));
+                f.wrote(_, eq_subst_r(λ (a: Linear) => Member<_>(a, wrote), at, did(e.k, e.element, e.j, e.byte)))
             },
         })
     }
@@ -267,10 +267,10 @@ namespace Strings {
         have at: Bits::toNat(bv(k * sz.bytes() + j, 64)) % sz.bytes() = j :=
             tile_at(k, j, sz.bytes(), _, h, BitVec::toNat_ofNat(64, k * sz.bytes() + j, small));
         match sz {
-            b8 => Eq::trans(byte_whole(x), map_eq(λ(j: ℕ) => x.lane(8, j), _, _, first_byte(j, h))),
-            b16 => map_eq(λ(j: ℕ) => x.lane(8, j), _, _, at),
-            b32 => map_eq(λ(j: ℕ) => x.lane(8, j), _, _, at),
-            b64 => map_eq(λ(j: ℕ) => x.lane(8, j), _, _, at),
+            b8 => Eq::trans(byte_whole(x), map_eq(λ (j: ℕ) => x.lane(8, j), _, _, first_byte(j, h))),
+            b16 => map_eq(λ (j: ℕ) => x.lane(8, j), _, _, at),
+            b32 => map_eq(λ (j: ℕ) => x.lane(8, j), _, _, at),
+            b64 => map_eq(λ (j: ℕ) => x.lane(8, j), _, _, at),
         }
     }
 }

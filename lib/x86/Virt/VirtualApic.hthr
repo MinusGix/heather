@@ -80,7 +80,7 @@ namespace VirtualApic {
 
     // Change one member of a set atomically.
     fn assign(p: VirtualApic, first: ℕ, vector: Bits(8), on: Bool) → Sem(Unit) {
-        Virt::updatePhysical(p + first + (16 * vector.field(5, 3)), λ(x: Bits(32)) => x.setBit(vector.field(0, 5), on)).void()
+        Virt::updatePhysical(p + first + (16 * vector.field(5, 3)), λ (x: Bits(32)) => x.setBit(vector.field(0, 5), on)).void()
     }
 
     // The same by a load and a store, for registers that the processor owns.
@@ -91,7 +91,7 @@ namespace VirtualApic {
 
     // Wait for a write to reach the page, by an update that changes nothing.
     fn awaitWrite(p: VirtualApic, register: ℕ) → Sem(Unit) {
-        Virt::updatePhysical(p + register, λ(v: Bits(32)) => v).void()
+        Virt::updatePhysical(p + register, λ (v: Bits(32)) => v).void()
     }
 }
 

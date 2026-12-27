@@ -110,18 +110,18 @@ struct Views {
 }
 
 fn Views::spans(views: Views, spans: Spans) → Spans {
-    Spans::mk(λ(v: ℕ) => spans.byte(views.of(v), views.start(v)), views.size, views.written, None)
+    Spans::mk(λ (v: ℕ) => spans.byte(views.of(v), views.start(v)), views.size, views.written, None)
 }
 
 theorem span_plus_succ(k, t: ℕ): Succ(k + t) = k + Succ(t) {
-    nat_cong(λ(i: ℕ) => Succ(i), k + t, t + k, add_comm(k, t)).trans(add_comm(Succ(t), k))
+    nat_cong(λ (i: ℕ) => Succ(i), k + t, t + k, add_comm(k, t)).trans(add_comm(Succ(t), k))
 }
 
 theorem Spans::byte_offset(spans: Spans, b, k, t: ℕ): advance_rip(spans.byte(b, k), t) = spans.byte(b, k + t) {
     match t {
-        0 => cong(λ(j: ℕ) => spans.byte(b, j), k, k + 0, add_comm(k, 0).trans(add_left_zero(k))),
+        0 => cong(λ (j: ℕ) => spans.byte(b, j), k, k + 0, add_comm(k, 0).trans(add_left_zero(k))),
         i + 1 with (ih) =>
-            cong(λ(x: BitVec(64)) => x.increment(), advance_rip(spans.byte(b, k), i), spans.byte(b, k + i), ih).trans(cong(λ(j: ℕ) => spans.byte(b, j), Succ(k + i), k + Succ(i), span_plus_succ(k, i))),
+            cong(λ (x: BitVec(64)) => x.increment(), advance_rip(spans.byte(b, k), i), spans.byte(b, k + i), ih).trans(cong(λ (j: ℕ) => spans.byte(b, j), Succ(k + i), k + Succ(i), span_plus_succ(k, i))),
     }
 }
 
@@ -146,7 +146,7 @@ theorem span_word_agree<M>(
     b, k: ℕ,
     fits: k + 8 <= spans.size(b),
 ): read_word(data, after, spans.byte(b, k)) = read_word(data, before, spans.byte(b, k)) {
-    span_word_reads(data, before, after, spans.byte(b, k), λ t short => eq_subst_l(λ(x: BitVec(64)) => data.read(after, x) = data.read(before, x), Spans::byte_offset(spans, b, k, t), same(b, k + t, span_offset_bound(k, t, 8, spans.size(b), short, fits))))
+    span_word_reads(data, before, after, spans.byte(b, k), λ t short => eq_subst_l(λ (x: BitVec(64)) => data.read(after, x) = data.read(before, x), Spans::byte_offset(spans, b, k, t), same(b, k + t, span_offset_bound(k, t, 8, spans.size(b), short, fits))))
 }
 
 theorem Injected::kept<M>(
@@ -185,7 +185,7 @@ theorem Loan::stable_injected<M>(
     i: ℕ,
     low: i <= top,
     heap: Heap,
-): stack.Stable(i, λ(m: M) => Injected<M>(data, spans, heap, m)) {
+): stack.Stable(i, λ (m: M) => Injected<M>(data, spans, heap, m)) {
     λ m k fits word inj => Loan::injected_own(loan, heap, m, inj, k, le_trans(k + 8, i, top, fits, low), word)
 }
 
@@ -204,7 +204,7 @@ theorem Stack::own_invariant<M>(
 ): TransitionInvariant<M>(Stack::Stores<M>(s, i, Spans::none()), P) {
     λ a b held step => match step {
         Inl(own) =>
-            Stack::stable_target(P, λ(k: ℕ, w: BitVec(64)) => s.writes.store(a, s.at(k), word_bytes(w)), b, i, λ k fits w => stable(a, k, fits, w, held), own),
+            Stack::stable_target(P, λ (k: ℕ, w: BitVec(64)) => s.writes.store(a, s.at(k), word_bytes(w)), b, i, λ k fits w => stable(a, k, fits, w, held), own),
         Inr(put) => impossible_ft(put.proof.proof.left.left),
     }
 }
@@ -217,7 +217,7 @@ theorem Loan::injected_through<M>(
     low: i <= top,
     heap: Heap, m: M,
     inj: Injected<M>(data, spans, heap, m),
-): stack.Through(i, λ(mem: M) => Injected<M>(data, spans, heap, mem), m) {
-    let P := λ(mem: M) => Injected<M>(data, spans, heap, mem);
+): stack.Through(i, λ (mem: M) => Injected<M>(data, spans, heap, mem), m) {
+    let P := λ (mem: M) => Injected<M>(data, spans, heap, mem);
     Stack::stable_through(stack, i, P, Stack::own_invariant(stack, i, P, Loan::stable_injected(loan, i, low, heap)), m, inj)
 }

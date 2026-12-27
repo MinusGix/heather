@@ -86,14 +86,14 @@ namespace Mxcsr {
         match es {
             [] => Refl(),
             [e, ..rest] with (rec) =>
-                map_eq(λ(b: Bool) => b && rest.all(masked.get()), _, _, masks_each(masked, all, e)).trans(rec),
+                map_eq(λ (b: Bool) => b && rest.all(masked.get()), _, _, masks_each(masked, all, e)).trans(rec),
         }
     }
 }
 
 // The code gives `x`, and changes nothing but the raised exceptions.
 fn Flags::Only<α>(env: Env, p: Regs, code: Sem(α), x: α) → Sort {
-    Sigma(λ(c: Mxcsr) => (c.settings() = p.mxcsr.settings()) × (code(env, p) = Prog::ret((x, p with { mxcsr = c }))))
+    Sigma(λ (c: Mxcsr) => (c.settings() = p.mxcsr.settings()) × (code(env, p) = Prog::ret((x, p with { mxcsr = c }))))
 }
 
 namespace FloatEnv {
@@ -110,13 +110,13 @@ namespace FloatEnv {
             mxcsr => {
                 let get := p.mxcsr.masked.get();
                 let early := List::filter(FloatException::isEarly, raised);
-                let recorded := λ(b: Bool) => if b { raised } else { early };
-                let last := λ(es: List<FloatException>, b: Bool) => Sem::when(! b, {
+                let recorded := λ (b: Bool) => if b { raised } else { early };
+                let last := λ (es: List<FloatException>, b: Bool) => Sem::when(! b, {
                     <- Progress::commitProgress;
                     Sem::raise(if p.cr4.osxmmexcpt { Exception::simdError } else { Exception::invalidOpcode })
                 })(env, p with { mxcsr = p.mxcsr.flagging(es) });
                 have first: last(recorded(early.all(get)), recorded(early.all(get)).all(get)) = last(raised, raised.all(get)) :=
-                    map_eq(λ(b: Bool) => last(recorded(b), recorded(b).all(get)), _, _, Mxcsr::masks_list(p.mxcsr.masked, all, early));
+                    map_eq(λ (b: Bool) => last(recorded(b), recorded(b).all(get)), _, _, Mxcsr::masks_list(p.mxcsr.masked, all, early));
                 have second: last(raised, raised.all(get)) = last(raised, true) :=
                     map_eq(last(raised), _, _, Mxcsr::masks_list(p.mxcsr.masked, all, raised));
                 (flagged, (Refl(), first.trans(second)))
@@ -163,20 +163,20 @@ namespace FloatEnv {
         let y := Lanes::setLanes(x, lanes.zip(List::map(λ y => y.value, results)));
         let r := raises(env, p, List::flatMap(λ y => y.raised, results) ++ [], rounding, all);
         have at: stage(beq(w, 16), rounding, lanes, x, f)(env, p) = stage(false, rounding, lanes, x, f)(env, p) :=
-            map_eq(λ(half: Bool) => stage(half, rounding, lanes, x, f)(env, p), _, _, wide);
-        (r.fst, (r.snd.fst, at.trans(map_eq(λ(t: Prog<Unit × Regs>) => t.bind(λ z => Prog::ret((y, z.snd))), _, _, r.snd.snd))))
+            map_eq(λ (half: Bool) => stage(half, rounding, lanes, x, f)(env, p), _, _, wide);
+        (r.fst, (r.snd.fst, at.trans(map_eq(λ (t: Prog<Unit × Regs>) => t.bind(λ z => Prog::ret((y, z.snd))), _, _, r.snd.snd))))
     }
 }
 
 namespace Lanes {
     // What the lanes hold, computed with the settings alone.
     theorem values({ w: ℕ }, f, g: ℕ → FloatResult(w), same: (i: ℕ) → f(i).value = g(i).value, lanes: List<ℕ>):
-        List::map(λ(y: FloatResult(w)) => y.value, List::map(f, lanes)) = List::map(λ i => g(i).value, lanes)
+        List::map(λ (y: FloatResult(w)) => y.value, List::map(f, lanes)) = List::map(λ i => g(i).value, lanes)
     {
         match lanes {
             [] => Refl(),
             [i, ..rest] with (rec) =>
-                map_eq(λ(y: Bits(w)) => [y, ..List::map(λ(y: FloatResult(w)) => y.value, List::map(f, rest))], _, _, same(i)).trans(map_eq(λ(ys: List<Bits(w)>) => [g(i).value, ..ys], _, _, rec)),
+                map_eq(λ (y: Bits(w)) => [y, ..List::map(λ (y: FloatResult(w)) => y.value, List::map(f, rest))], _, _, same(i)).trans(map_eq(λ (ys: List<Bits(w)>) => [g(i).value, ..ys], _, _, rec)),
         }
     }
 }
@@ -191,8 +191,8 @@ namespace Follows {
     ): View::Registers(v, p with { mxcsr = c }) {
         let q := p with { mxcsr = c };
         have kept: Regs::kept(q) = v.kept :=
-            map_eq(λ(c: Mxcsr) => (Regs::kept(p)) with { mxcsr = c }, _, _, same).trans(h.kept);
-        registers_at(v, q, user_at(q, map_eq(λ(r: Regs) => r with { mxcsr = c }, p, Regs::asUser(p), h.user.switches), h.user.host), h.gpr, h.flags, h.rip, h.vec, kept)
+            map_eq(λ (c: Mxcsr) => (Regs::kept(p)) with { mxcsr = c }, _, _, same).trans(h.kept);
+        registers_at(v, q, user_at(q, map_eq(λ (r: Regs) => r with { mxcsr = c }, p, Regs::asUser(p), h.user.switches), h.user.host), h.gpr, h.flags, h.rip, h.vec, kept)
     }
 
     theorem working_flagged(
@@ -210,8 +210,8 @@ namespace Follows {
         h: (p: Regs) → p.mxcsr.settings() = v.kept.mxcsr → Flags::Only(cx.env, p, code, x),
     ): From(cx, b, b, v, code, λ _ => Act::pure(x)) {
         λ p s m w same clean _ => {
-            let r := h(p, map_eq(λ(k: Kept) => k.mxcsr, _, _, w.regs.kept));
-            eq_subst_r(λ(t: Prog<α × Regs>) => Prog::Runs(cx.own, cx.frames.place(), λ a s m => Sigma(λ(u: Undefined) => Good<_>(cx, b, Act::pure(x)(v), a, s, m)), λ e s m => Refused(cx.own, cx.again, cx.env.start, e, s, m), t, s, m), r.snd.snd.symm, (Undefined::some, Good(value = Refl(), regs = working_flagged(v, p, w, r.fst, r.snd.fst), mem = same, clean = clean)))
+            let r := h(p, map_eq(λ (k: Kept) => k.mxcsr, _, _, w.regs.kept));
+            eq_subst_r(λ (t: Prog<α × Regs>) => Prog::Runs(cx.own, cx.frames.place(), λ a s m => Sigma(λ (u: Undefined) => Good<_>(cx, b, Act::pure(x)(v), a, s, m)), λ e s m => Refused(cx.own, cx.again, cx.env.start, e, s, m), t, s, m), r.snd.snd.symm, (Undefined::some, Good(value = Refl(), regs = working_flagged(v, p, w, r.fst, r.snd.fst), mem = same, clean = clean)))
         }
     }
 
@@ -225,9 +225,9 @@ namespace Follows {
             let v' := x(v).view;
             let first := each_append(x(v).needs, _, met(Undefined::some)).fst;
             have next: From(cx, a, b, v', code, y(x(v).value)) :=
-                eq_subst_r(λ(z: View) => From(cx, a, b, z, code, y(x(v).value)), same, h(first));
-            have w': Working(cx, v', p) := eq_subst_r(λ(z: View) => Working(cx, z, p), same, w);
-            have eq': SameBytes(m, v'.mem) := eq_subst_r(λ(z: View) => SameBytes(m, z.mem), same.symm, eq);
+                eq_subst_r(λ (z: View) => From(cx, a, b, z, code, y(x(v).value)), same, h(first));
+            have w': Working(cx, v', p) := eq_subst_r(λ (z: View) => Working(cx, z, p), same, w);
+            have eq': SameBytes(m, v'.mem) := eq_subst_r(λ (z: View) => SameBytes(m, z.mem), same.symm, eq);
             Prog::runs_mono(own := cx.own, λ z s' m' k => (k.fst, joined(x, y, v, x(v).value, Refl(), k.fst, z, s', m', k.snd)), λ _ _ _ k => k, code(cx.env, p), s, m, next(p, s, m, w', eq', clean, λ u => each_append(x(v).needs, _, met(u)).snd))
         }
     }
@@ -265,12 +265,12 @@ namespace Follows {
             let now := Rounding::apply(p.mxcsr, a.rounding);
             let known := Rounding::apply(settings, a.rounding);
             have controls: now.settings() = known :=
-                Rounding::steady(p.mxcsr, a.rounding).trans(map_eq(λ(c: Mxcsr) => Rounding::apply(c, a.rounding), _, _, kept));
+                Rounding::steady(p.mxcsr, a.rounding).trans(map_eq(λ (c: Mxcsr) => Rounding::apply(c, a.rounding), _, _, kept));
             have each: (i: ℕ) → f(now, i).value = a.each(t, y, known, i).value :=
-                λ i => same(now, i).trans(map_eq(λ(r: FloatResult(a.w)) => r.value, _, _, a.steady(t, y, now, i).symm).trans(map_eq(λ(c: Mxcsr) => a.each(t, y, c, i).value, _, _, controls)));
+                λ i => same(now, i).trans(map_eq(λ (r: FloatResult(a.w)) => r.value, _, _, a.steady(t, y, now, i).symm).trans(map_eq(λ (c: Mxcsr) => a.each(t, y, c, i).value, _, _, controls)));
             have result: Lanes::setLanes(a.rest(t), a.lanes.zip(List::map(λ y => y.value, List::map(f(now), a.lanes)))) = a.value(settings, y, t) :=
-                map_eq(λ(ys: List<Bits(a.w)>) => Lanes::setLanes(a.rest(t), a.lanes.zip(ys)), _, _, Lanes::values(f(now), a.each(t, y, known), each, a.lanes)).trans(Made::is(widths := [a.from.bits(), ..a.widths], FloatLanes::result(a.lanes, a.rest, a.each, known), (y, t)).symm);
-            eq_subst_r(λ(x: Bits(a.n)) => Flags::Only(cx.env, p, code, x), result, FloatEnv::computes(cx.env, p, a.rounding, a.lanes, a.rest(t), f, a.wide, all))
+                map_eq(λ (ys: List<Bits(a.w)>) => Lanes::setLanes(a.rest(t), a.lanes.zip(ys)), _, _, Lanes::values(f(now), a.each(t, y, known), each, a.lanes)).trans(Made::is(widths := [a.from.bits(), ..a.widths], FloatLanes::result(a.lanes, a.rest, a.each, known), (y, t)).symm);
+            eq_subst_r(λ (x: Bits(a.n)) => Flags::Only(cx.env, p, code, x), result, FloatEnv::computes(cx.env, p, a.rounding, a.lanes, a.rest(t), f, a.wide, all))
         }))
     }
 }
@@ -294,11 +294,11 @@ namespace Settles {
 
     // Some flags may be set for good.
     theorem may_flag(cx: Running, es: List<FloatException>, y: Rounding): Settles(cx, FloatEnv::mayFlag(es, y)) {
-        let save := λ(e: FloatException, r: Regs) => r with { mxcsr = r.mxcsr.flagging([e]) };
+        let save := λ (e: FloatException, r: Regs) => r with { mxcsr = r.mxcsr.flagging([e]) };
         have each: (es: List<FloatException>) → Settles(cx, Sem::forM(λ e => Sem::persist(save(e)).maybe(), es)) := λ es => match es {
             [] => λ _ _ _ _ h => h,
             [x, ..rest] with (rec) => λ p e s m h => {
-                let Fault := λ(e: Exception, s: Regs, m: Bytewise) => Refused(cx.own, cx.again, cx.env.start, e, s, m);
+                let Fault := λ (e: Exception, s: Regs, m: Bytewise) => Refused(cx.own, cx.again, cx.env.start, e, s, m);
                 have one: (b: Bool) → Prog::Runs(cx.own, cx.frames.place(), λ _ s m => Fault(e, s, m), Fault, Sem::when(b, Sem::persist(save(x)))(cx.env, p), s, m) := λ b => match b {
                     true => (Refl(), refused_flagged(cx, e, s, m, h, [x])),
                     false => h,
@@ -336,14 +336,15 @@ namespace Follows {
         λ p s m w eq clean met => {
             let own := cx.own;
             let place := cx.frames.place();
-            let Done := λ(z: α × Regs, s: Regs, m: Bytewise) => Sigma(λ(u: Undefined) => Good<_>(cx, b, x(v), z, s, m));
-            let Fault := λ(e: Exception, s: Regs, m: Bytewise) => Refused(own, cx.again, cx.env.start, e, s, m);
-            let ends := λ(r: Sum<Exception, α × Regs>, q: Regs) => (match r {
+            let Done :=
+                λ (z: α × Regs, s: Regs, m: Bytewise) => Sigma(λ (u: Undefined) => Good<_>(cx, b, x(v), z, s, m));
+            let Fault := λ (e: Exception, s: Regs, m: Bytewise) => Refused(own, cx.again, cx.env.start, e, s, m);
+            let ends := λ (r: Sum<Exception, α × Regs>, q: Regs) => (match r {
                 inl(e) => flag.bind(λ _ => Sem::raise(e)),
                 inr(z) => Sem::modifyRegs(λ _ => z.snd).bind(λ _ => Sem::pure(z.fst)),
             })(cx.env, q);
             let Caught :=
-                λ(r: Sum<Exception, α × Regs>, s: Regs, m: Bytewise) => Prog::Runs(own, place, Done, Fault, ends(r, p), s, m);
+                λ (r: Sum<Exception, α × Regs>, s: Regs, m: Bytewise) => Prog::Runs(own, place, Done, Fault, ends(r, p), s, m);
             let both := code(cx.env, p).bind(λ z => Prog::ret(((z.fst, z.snd), z.snd))).bind(λ z => Prog::ret(z.fst));
             have inside: Prog::Runs(own, place, λ z s m => Caught(Sum::inr(z), s, m), λ e s m => Caught(Sum::inl(e), s, m), both, s, m) :=
                 Prog::runs_bind(own := own, place := place, λ z => Prog::ret(z.fst), code(cx.env, p).bind(λ z => Prog::ret(((z.fst, z.snd), z.snd))), s, m, Prog::runs_bind(own := own, place := place, λ z => Prog::ret(((z.fst, z.snd), z.snd)), code(cx.env, p), s, m, Prog::runs_mono(own := own, λ z s' m' k => k, λ e s' m' k => Prog::runs_bind(own := own, place := place, done := Done, fault := Fault, λ r => Sem::raise(e)(cx.env, r.snd), flag(cx.env, p), s', m', Prog::runs_mono(own := own, λ _ _ _ k => k, λ _ _ _ k => k, flag(cx.env, p), s', m', quiet(p, e, s', m', k))), code(cx.env, p), s, m, h(p, s, m, w, eq, clean, met))));
@@ -359,7 +360,7 @@ namespace Act {
         h: x(v).view = v,
         g: (a: α) → y(a)(v).view = v,
     ): x.bind(y)(v).view = v {
-        map_eq(λ(w: View) => y(x(v).value)(w).view, _, _, h).trans(g(x(v).value))
+        map_eq(λ (w: View) => y(x(v).value)(w).view, _, _, h).trans(g(x(v).value))
     }
 
     theorem part_view(w: Span, r: VReg, v: View): part(w, r)(v).view = v {
@@ -385,7 +386,7 @@ namespace Act {
             reg(r) => part_view(w, r, v),
             mem(a) => {
                 let c := beq(s.encoding, Encoding::legacy) && beq(w.bits(), 128);
-                let load := λ(_: Unit) => address(a).bind(loadSpan(w));
+                let load := λ (_: Unit) => address(a).bind(loadSpan(w));
                 have aligned: (c: Bool) → sseAligned(c, a)(v).view = v := λ c => match c {
                     true => address_view(a, v),
                     false => Refl(),
@@ -405,7 +406,7 @@ namespace Act {
     }
 }
 
-theorem Bits::same_twice({ n: ℕ }, x: Bits(n)): bne(x, x) = false { map_eq(λ(b: Bool) => ! b, _, _, word_same(x)) }
+theorem Bits::same_twice({ n: ℕ }, x: Bits(n)): bne(x, x) = false { map_eq(λ (b: Bool) => ! b, _, _, word_same(x)) }
 
 namespace FloatEnv {
     // `computeFrom` after the first read, where `twice` says whether the operand is read again.
@@ -473,12 +474,12 @@ namespace Follows {
                 let es := List::filter(raised.contains(), FloatException::all);
                 let flag := FloatEnv::mayFlag(es, a.rounding);
                 let last :=
-                    λ(second: Bits(a.from.bits())) => FloatEnv::computeLanes(a.rounding, a.lanes, a.rest(t), λ c i => a.each(t, second, c, i).after(a.each(t, first, c, i)));
-                let next := λ(b: Bool, second: Bits(a.from.bits())) => Sem::when(b, flag).bind(λ _ => last(second));
-                let does := λ(_: Bits(a.from.bits())) => λ(_: Undefined) => Act::floated(a, t, first);
+                    λ (second: Bits(a.from.bits())) => FloatEnv::computeLanes(a.rounding, a.lanes, a.rest(t), λ c i => a.each(t, second, c, i).after(a.each(t, first, c, i)));
+                let next := λ (b: Bool, second: Bits(a.from.bits())) => Sem::when(b, flag).bind(λ _ => last(second));
+                let does := λ (_: Bits(a.from.bits())) => λ (_: Undefined) => Act::floated(a, t, first);
                 have none: bne(first, first) = false := Bits::same_twice(first);
                 have after: From(cx, false, false, v, next(bne(first, first), first), does(first)) :=
-                    eq_subst_r(λ(b: Bool) => From(cx, false, false, v, next(b, first), does(first)), none.symm, lanes(cx := cx, b := false, a, t, first, λ c i => a.each(t, first, c, i).after(a.each(t, first, c, i)), λ _ _ => Refl(), v));
+                    eq_subst_r(λ (b: Bool) => From(cx, false, false, v, next(b, first), does(first)), none.symm, lanes(cx := cx, b := false, a, t, first, λ c i => a.each(t, first, c, i).after(a.each(t, first, c, i)), λ _ _ => Refl(), v));
                 have whole: From(cx, false, false, v, read.beforeFault(flag).bind(λ second => next(bne(first, second), second)), λ _ => Act::floated(a, t, first)) :=
                     step(cx := cx, a := false, b := false, c := false, read.beforeFault(flag), λ second => next(bne(first, second), second), Act::pure(first), does, v, before_fault(cx := cx, b := false, v, read, flag, Act::pure(first), Settles::may_flag(cx, es, a.rounding), again), after);
                 whole(p, s, m, w, same, clean)
@@ -497,7 +498,7 @@ namespace Follows {
     {
         λ v => {
             let rest :=
-                λ(first: Bits(a.from.bits())) => x.mayReload().bind(FloatEnv::compute(a.rounding, a.lanes, a.rest(t), read, a.each(t), first));
+                λ (first: Bits(a.from.bits())) => x.mayReload().bind(FloatEnv::compute(a.rounding, a.lanes, a.rest(t), read, a.each(t), first));
             given(cx := cx, a := false, b := false, v, read.bind(rest), Act::readFloat(a.from), λ y _ => Act::floated(a, t, y), same(v), λ met => {
                 let first := Act::readFloat(a.from)(v).value;
                 have again: From(cx, false, false, v, read, λ _ => Act::pure(first)) :=
@@ -531,7 +532,7 @@ namespace Follows {
         first: From(cx, a, a, v, code, λ _ => x),
         next: From(cx, a, b, v, f(x(v).value), y(x(v).value)),
     ): From(cx, a, b, v, code.bind(f), λ u => x.bind(λ r => y(r, u))) {
-        step(cx := cx, a := a, b := a, c := b, code, f, x, y, v, first, eq_subst_r(λ(w: View) => From(cx, a, b, w, f(x(v).value), y(x(v).value)), same, next))
+        step(cx := cx, a := a, b := a, c := b, code, f, x, y, v, first, eq_subst_r(λ (w: View) => From(cx, a, b, w, f(x(v).value), y(x(v).value)), same, next))
     }
 }
 
@@ -578,7 +579,7 @@ namespace FloatOrder {
         Ieee::compare(Ieee::unpack(p.precision().format(), c, z), Ieee::unpack(p.precision().format(), c, Bits::zext(p.precision().format().width(), y))) = seen(p, c, x, y)
     {
         let t := p.precision().format();
-        Eq::trans(map_eq(λ(z: Bits(t.width())) => Ieee::compare(Ieee::unpack(t, c, z), Ieee::unpack(t, c, Bits::zext(t.width(), y))), _, _, h), seen_is(p, c, x, y).symm)
+        Eq::trans(map_eq(λ (z: Bits(t.width())) => Ieee::compare(Ieee::unpack(t, c, z), Ieee::unpack(t, c, Bits::zext(t.width(), y))), _, _, h), seen_is(p, c, x, y).symm)
     }
 
     theorem last_is(
@@ -590,7 +591,7 @@ namespace FloatOrder {
             FloatEnv::raises(env, q, kind.raises(t, Ieee::unpack(t, m, x), Ieee::unpack(t, m, y)), Rounding::mxcsr, all);
         let found := Ieee::compare(Ieee::unpack(t, m, x), Ieee::unpack(t, m, y));
         have same: found = Ieee::compare(Ieee::unpack(t, c, x), Ieee::unpack(t, c, y)) :=
-            steady(t, m, x, y).trans(map_eq(λ(c: Mxcsr) => Ieee::compare(Ieee::unpack(t, c, x), Ieee::unpack(t, c, y)), _, _, kept));
-        eq_subst_r(λ(o: FloatOrder) => Flags::Only(env, q, last(kind, t, m, x, y), o), same, (r.fst, (r.snd.fst, map_eq(λ(t: Prog<Unit × Regs>) => t.bind(λ z => Prog::ret((found, z.snd))), _, _, r.snd.snd))))
+            steady(t, m, x, y).trans(map_eq(λ (c: Mxcsr) => Ieee::compare(Ieee::unpack(t, c, x), Ieee::unpack(t, c, y)), _, _, kept));
+        eq_subst_r(λ (o: FloatOrder) => Flags::Only(env, q, last(kind, t, m, x, y), o), same, (r.fst, (r.snd.fst, map_eq(λ (t: Prog<Unit × Regs>) => t.bind(λ z => Prog::ret((found, z.snd))), _, _, r.snd.snd))))
     }
 }

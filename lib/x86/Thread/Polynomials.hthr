@@ -136,14 +136,14 @@ namespace Polynomial {
                 have first: b.bit(s) = bit := Eq::trans(cong_fn(b.bit(), by omega), same(0, by omega));
                 let above := Poly2::times(0, u, rest);
                 let later :=
-                    λ(from: Bits(w)) => ih(from, Succ(s), λ i h => Eq::trans(cong_fn(b.bit(), by omega), same(Succ(i), by omega)));
+                    λ (from: Bits(w)) => ih(from, Succ(s), λ i h => Eq::trans(cong_fn(b.bit(), by omega), same(Succ(i), by omega)));
                 have whole: Poly2::times(0, u, part) << s = (Poly2::when(bit, u) << s) ⊕ (above << Succ(s)) := {
                     have open: Poly2::times(0, u, part) = Poly2::when(bit, u) ⊕ above.shift_left_one() :=
                         Poly2::times_is(0, u, bit, rest).trans(cong_fn(Poly2::when(bit, u).bxor(), times_zero_x(above)));
                     cong_fn(λ x => x << s, open).trans(shift_add(_, _, s).trans(cong_fn((Poly2::when(bit, u) << s).bxor(), shift_again(above, s))))
                 };
                 let rest_of := List::filter(b.bit(), List::range'(Succ(s), j));
-                let sum := λ(c: Bool) => List::foldl(λ(x: Bits(w), y: Bits(w)) => x ⊕ y, start, List::map(λ(i: ℕ) => u << i, match c {
+                let sum := λ (c: Bool) => List::foldl(λ (x: Bits(w), y: Bits(w)) => x ⊕ y, start, List::map(λ (i: ℕ) => u << i, match c {
                     true => [s, ..rest_of],
                     false => rest_of,
                 }));

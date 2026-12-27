@@ -48,7 +48,7 @@ fn ProdCat(C, D: Category.[0]) → Category.[0] {
 }
 
 fn discrete(A: Sort) → Category.[0] {
-    Category::mk(A, λ x y => x == y, λ x y f g => Unit, λ x => Refl(), λ x y z f g => J(λ(t: A, p: y = t) => x = t, f, g), λ x y f => Triv, λ x y f g p => Triv, λ x y f g h p q => Triv, λ x y z f a g b p q => Triv, λ x y f => Triv, λ x y f => Triv, λ w x y z f g h => Triv)
+    Category::mk(A, λ x y => x == y, λ x y f g => Unit, λ x => Refl(), λ x y z f g => J(λ (t: A, p: y = t) => x = t, f, g), λ x y f => Triv, λ x y f g p => Triv, λ x y f g h p q => Triv, λ x y z f a g b p q => Triv, λ x y f => Triv, λ x y f => Triv, λ w x y z f g h => Triv)
 }
 
 // Forget law witnesses when comparing presentations. Double reversal

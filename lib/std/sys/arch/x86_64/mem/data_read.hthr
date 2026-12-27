@@ -9,7 +9,7 @@ struct ByteReadAccess<M> {
 }
 
 fn read_half<M>(access: ByteReadAccess<M>, memory: M, address: BitVec(64)) → Option<BitVec(16)> {
-    access.read(memory, address).bind(λ(lo: BitVec(8)) => access.read(memory, advance_rip(address, 1)).map(λ(hi: BitVec(8)) => lo.concat(hi)))
+    access.read(memory, address).bind(λ (lo: BitVec(8)) => access.read(memory, advance_rip(address, 1)).map(λ (hi: BitVec(8)) => lo.concat(hi)))
 }
 
 fn load_le32(a, b, c, d: BitVec(8)) → BitVec(32) { a.concat(b).concat(c.concat(d)) }
@@ -308,7 +308,7 @@ theorem byte_load_same<M>(
     l: ByteLoadStep<M>(access, load, left, before, first),
     r: ByteLoadStep<M>(access, load, right, before, second),
 ): first = second {
-    load_same(access.read(before.memory, read_gpr(load.base, before.gprs)), λ(v: BitVec(8)) => byte_load_after(load, v, before), left, right, first, second, l.present, r.present, l.execution, r.execution)
+    load_same(access.read(before.memory, read_gpr(load.base, before.gprs)), λ (v: BitVec(8)) => byte_load_after(load, v, before), left, right, first, second, l.present, r.present, l.execution, r.execution)
 }
 
 theorem byte_load_result<M>(load: ByteLoad, value: BitVec(8), before: MachineState<M>):
@@ -332,7 +332,7 @@ theorem half_load_same<M>(
     l: HalfLoadStep<M>(access, load, left, before, first),
     r: HalfLoadStep<M>(access, load, right, before, second),
 ): first = second {
-    load_same(read_half(access, before.memory, read_gpr(load.base, before.gprs)), λ(v: BitVec(16)) => half_load_after(load, v, before), left, right, first, second, l.present, r.present, l.execution, r.execution)
+    load_same(read_half(access, before.memory, read_gpr(load.base, before.gprs)), λ (v: BitVec(16)) => half_load_after(load, v, before), left, right, first, second, l.present, r.present, l.execution, r.execution)
 }
 
 theorem half_load_result<M>(load: HalfLoad, value: BitVec(16), before: MachineState<M>):
@@ -356,7 +356,7 @@ theorem dword_load_same<M>(
     l: DwordLoadStep<M>(access, load, left, before, first),
     r: DwordLoadStep<M>(access, load, right, before, second),
 ): first = second {
-    load_same(read_dword(access, before.memory, read_gpr(load.base, before.gprs)), λ(v: BitVec(32)) => dword_load_after(load, v, before), left, right, first, second, l.present, r.present, l.execution, r.execution)
+    load_same(read_dword(access, before.memory, read_gpr(load.base, before.gprs)), λ (v: BitVec(32)) => dword_load_after(load, v, before), left, right, first, second, l.present, r.present, l.execution, r.execution)
 }
 
 theorem dword_load_result<M>(load: DwordLoad, value: BitVec(32), before: MachineState<M>):
@@ -380,7 +380,7 @@ theorem word_load_same<M>(
     l: WordLoadStep<M>(access, load, left, before, first),
     r: WordLoadStep<M>(access, load, right, before, second),
 ): first = second {
-    load_same(read_word(access, before.memory, read_gpr(load.base, before.gprs)), λ(v: BitVec(64)) => word_load_after(load, v, before), left, right, first, second, l.present, r.present, l.execution, r.execution)
+    load_same(read_word(access, before.memory, read_gpr(load.base, before.gprs)), λ (v: BitVec(64)) => word_load_after(load, v, before), left, right, first, second, l.present, r.present, l.execution, r.execution)
 }
 
 theorem word_load_result<M>(load: WordLoad, value: BitVec(64), before: MachineState<M>):
@@ -420,7 +420,7 @@ theorem indexed_byte_load_same<M>(
     l: IndexedByteLoadStep<M>(access, load, left, before, first),
     r: IndexedByteLoadStep<M>(access, load, right, before, second),
 ): first = second {
-    load_same(access.read(before.memory, indexed_byte_address(load, before.gprs)), λ(v: BitVec(8)) => indexed_byte_load_after(load, v, before), left, right, first, second, l.present, r.present, l.execution, r.execution)
+    load_same(access.read(before.memory, indexed_byte_address(load, before.gprs)), λ (v: BitVec(8)) => indexed_byte_load_after(load, v, before), left, right, first, second, l.present, r.present, l.execution, r.execution)
 }
 
 theorem indexed_byte_load_result<M>(load: IndexedByteLoad, value: BitVec(8), before: MachineState<M>):

@@ -12,7 +12,7 @@ namespace Native {
     // Routine number 16: those below 16 are for routines without code in this language, and
     // ordinary compiled functions use name digests (which are far larger).
     fn copy_over::native → Native(copy_over) {
-        let bytes := λ(xs: List<u8>) => (xs, ());
+        let bytes := λ (xs: List<u8>) => (xs, ());
         let one := [Ty::buffer(Width::w8)];
         NativeCode::forward_given(16, Given::copy, Passing::takes(List<u8>, one, bytes, _, _, _, λ _ => Passing::takes(List<u8>, one, bytes, _, _, _, λ _ => Passing::gives(List<u8>, [one], λ r => Inl((r, ()))))), λ _ _ _ _ => Refl())
     }

@@ -184,7 +184,7 @@ fn simp_pick(h: Host, entries: List<SimpSet>, types: List<SimpType>) → List<Si
     }
 }
 
-fn simp_named(sets: List<SimpSet>) → List<SimpChoice> { sets.map(λ(s: SimpSet) => SimpChoice::mk(s, Named)) }
+fn simp_named(sets: List<SimpSet>) → List<SimpChoice> { sets.map(λ (s: SimpSet) => SimpChoice::mk(s, Named)) }
 
 fn prepend_laws(xs: List<ℕ>, tailReply: EngineReply<List<ℕ>>) → EngineReply<List<ℕ>> {
     match tailReply {
@@ -216,7 +216,7 @@ fn simp_laws_of(h: Host, chosen: List<SimpChoice>) → EngineReply<List<ℕ>> {
     }
 }
 
-fn simp_notes(chosen: List<SimpChoice>) → List<EngineNote> { chosen.map(λ(c: SimpChoice) => Tried(c.set.name, c.why)) }
+fn simp_notes(chosen: List<SimpChoice>) → List<EngineNote> { chosen.map(λ (c: SimpChoice) => Tried(c.set.name, c.why)) }
 
 fn run_laws(
     h: Host,
@@ -249,7 +249,7 @@ fn simp_with(
         [] => [NoDefaults(defaults)],
         [_, .._] => simp_notes(chosen),
     };
-    run_laws(h, chosen, λ(ls: List<ℕ>) => h.simplify(engine_append(extra, ls), target), notes)
+    run_laws(h, chosen, λ (ls: List<ℕ>) => h.simplify(engine_append(extra, ls), target), notes)
 }
 
 fn simp(h: Host, target: ℕ, extra: List<ℕ>, defaults: Bool, entries: List<SimpSet>) → EngineReply<ℕ> {
@@ -265,12 +265,12 @@ theorem disabled_types(h: Host, todo: List<ℕ>, seen: List<SimpType>): simp_typ
 // In a resolved registry, handles may be renumbered arbitrarily. The
 // checker owns termination and joinability. These theorems specify its
 // exact input and show that the adapter preserves its verdict and proof.
-fn checkedHost(h: Host, handle: ℕ → ℕ) → Host { h with { resolve = λ(i: ℕ) => EngineAccepted(handle(i)) } }
+fn checkedHost(h: Host, handle: ℕ → ℕ) → Host { h with { resolve = λ (i: ℕ) => EngineAccepted(handle(i)) } }
 
 fn checkReply(reply: EngineReply<ℕ>, sets: List<ℕ>) → EngineReply<ℕ> {
     match reply {
         EngineAccepted(p) => EngineAccepted(p),
-        EngineRefused(w, ns) => EngineRefused(w, sets.map(λ(i: ℕ) => Tried(i, Named))),
+        EngineRefused(w, ns) => EngineRefused(w, sets.map(λ (i: ℕ) => Tried(i, Named))),
         Unresolved(s, k, w) => Unresolved(s, k, w),
     }
 }

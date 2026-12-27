@@ -48,7 +48,7 @@ fn incremental(g: CCGraph) → Option<IncrementalCC<ProofEdge>> {
 fn inc_violated(f: UnionFind, d: HGNeq) → Bool { f.connected(d.lhs, d.rhs) }
 
 fn inc_clash(neqs: List<HGNeq>, f: BacktrackUnionFind<ProofEdge>) → Option<UfConflict<ProofEdge, HGNeq>> {
-    neqs.find(inc_violated(f.current.forest)).map(λ(d: HGNeq) => UfConflict::mk(UfEdge::mk(d.lhs, d.rhs, d), uf_path(buf_proof(f.current, d.lhs), d.lhs, d.rhs, [])))
+    neqs.find(inc_violated(f.current.forest)).map(λ (d: HGNeq) => UfConflict::mk(UfEdge::mk(d.lhs, d.rhs, d), uf_path(buf_proof(f.current, d.lhs), d.lhs, d.rhs, [])))
 }
 
 // The caller supplies the handle of the temporary assumption. Keep the
@@ -94,6 +94,6 @@ fn incremental_cc(h: ReplayHost, r: HGRefs, s: List<EngineSNode>, g: CCGraph, go
     match incremental(g) {
         None => None,
         Some(u) =>
-            inc_goal_with(r, g, u.forest, goal, a, b, λ(x: ℕ, y: ℕ) => forest_replay(h, r, s, g, u.forest, x, y, Succ(g.nodes.len()))),
+            inc_goal_with(r, g, u.forest, goal, a, b, λ (x: ℕ, y: ℕ) => forest_replay(h, r, s, g, u.forest, x, y, Succ(g.nodes.len()))),
     }
 }

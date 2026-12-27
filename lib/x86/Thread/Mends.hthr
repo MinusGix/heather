@@ -48,7 +48,7 @@ theorem View::Alike::same(a: View): View::Alike(a, a) {
 }
 
 theorem View::Alike::of({ a, b: View }, e: a = b): View::Alike(a, b) {
-    eq_subst_r(λ(w: View) => View::Alike(a, w), e, View::Alike::same(a))
+    eq_subst_r(λ (w: View) => View::Alike(a, w), e, View::Alike::same(a))
 }
 
 theorem View::Alike::then({ a, b, c: View }, h: View::Alike(a, b), k: View::Alike(b, c)): View::Alike(a, c) {
@@ -104,11 +104,11 @@ namespace Unread {
         h: Unread<_>(x),
         g: (a: α) → Unread<_>(y(a)),
     ): Unread<_>(x.bind(y)) {
-        let after := λ(o: Outcome<α>) => {
+        let after := λ (o: Outcome<α>) => {
             let b := y(o.value, o.view);
             Outcome(value = b.value, view = b.view, needs = o.needs ++ b.needs)
         };
-        Unread(reads = λ v m => map_eq(after, _, _, h.reads(v, m)).trans(map_eq(λ(b: Outcome<β>) => Outcome(value = b.value, view = b.view, needs = x(v).needs ++ b.needs), _, _, g(x(v).value).reads(x(v).view, m))), writes = λ v => g(x(v).value).writes(x(v).view).trans(h.writes(v)))
+        Unread(reads = λ v m => map_eq(after, _, _, h.reads(v, m)).trans(map_eq(λ (b: Outcome<β>) => Outcome(value = b.value, view = b.view, needs = x(v).needs ++ b.needs), _, _, g(x(v).value).reads(x(v).view, m))), writes = λ v => g(x(v).value).writes(x(v).view).trans(h.writes(v)))
     }
 
     theorem gpr(g: Gpr): Unread<_>(Act::gpr(g)) {
@@ -161,7 +161,7 @@ namespace Unread {
     theorem writeReg({ sz: Size }, r: Reg(sz), x: Bits(sz.bits())): Unread<_>(Act::writeReg(r, x)) {
         match r generalizing (x) {
             low(sz', g) => {
-                let value := λ(old: Bits(64)) => Act::merged(sz', old, x);
+                let value := λ (old: Bits(64)) => Act::merged(sz', old, x);
                 bind(Act::gpr(g), λ old => Act::setGpr(g, value(old)), gpr(g), λ old => setGpr(g, value(old)))
             },
             high(h) =>
@@ -215,7 +215,7 @@ namespace Unread {
             [] => pure(()),
             [r, ..rest] => {
                 let w := Span::vec(Length::v128);
-                let set := λ(x: Bits(128)) => Act::setVec(Encoding::vex, Length::v128, r, x);
+                let set := λ (x: Bits(128)) => Act::setVec(Encoding::vex, Length::v128, r, x);
                 bind(Act::part(w, r), λ x => set(x).bind(λ _ => Act::clearUpper(rest)), part(w, r), λ x => bind(set(x), λ _ => Act::clearUpper(rest), setVec(Encoding::vex, Length::v128, r, x), λ _ => clearUpper(rest)))
             },
         }
@@ -250,7 +250,7 @@ namespace Unread {
     }
 
     theorem float(a: FloatAsk, x: Words(a.widths), h: a.from.faults() = false): Unread<_>(Act::float(a, x)) {
-        let last := λ(y: Bits(a.from.bits()), c: Mxcsr) => Act::pure(a.value(c, y, x));
+        let last := λ (y: Bits(a.from.bits()), c: Mxcsr) => Act::pure(a.value(c, y, x));
         bind(Act::readFloat(a.from), λ y => Act::settings.bind(last(y)), readFloat(a.from, h), λ y => bind(Act::settings, last(y), settings, λ c => pure(a.value(c, y, x))))
     }
 
@@ -319,7 +319,7 @@ theorem Steps::tears_later(
     h: t.tears() = false,
     tears: Steps::tears([Step::tell(t), ..rest]),
 ): Steps::tears(rest) {
-    eq_subst_r(λ(b: Bool) => (b || Steps::tears(rest)) = true, h, tears)
+    eq_subst_r(λ (b: Bool) => (b || Steps::tears(rest)) = true, h, tears)
 }
 
 theorem Tell::tears_last(t: Tell, h: t.leaves() = false): t.tears() = false {
@@ -337,13 +337,13 @@ namespace Mends {
     ): Mends(λ u => x.bind(λ a => y(a, u))) {
         λ u u' v m between => {
             let o := x(v);
-            let after := λ(o: Outcome<α>) => {
+            let after := λ (o: Outcome<α>) => {
                 let b := y(o.value, u', o.view);
                 Outcome(value = b.value, view = b.view, needs = o.needs ++ b.needs)
             };
             have k: Outcome::Alike(y(o.value, u', o.view with { mem = m }), y(o.value, u', o.view)) :=
-                g(o.value)(u, u', o.view, m, λ la => eq_subst_r(λ(old: Bytewise) => m(la) = old(la) ∨ m(la) = y(o.value, u, o.view).view.mem(la), h.writes(v).symm, between(la)));
-            eq_subst_r(λ(z: Outcome<Unit>) => Outcome::Alike(z, after(o)), map_eq(after, _, _, h.reads(v, m)).symm, Outcome::Alike(view = k.view, needs = map_eq(o.needs.append(), _, _, k.needs)))
+                g(o.value)(u, u', o.view, m, λ la => eq_subst_r(λ (old: Bytewise) => m(la) = old(la) ∨ m(la) = y(o.value, u, o.view).view.mem(la), h.writes(v).symm, between(la)));
+            eq_subst_r(λ (z: Outcome<Unit>) => Outcome::Alike(z, after(o)), map_eq(after, _, _, h.reads(v, m)).symm, Outcome::Alike(view = k.view, needs = map_eq(o.needs.append(), _, _, k.needs)))
         }
     }
 

@@ -156,7 +156,7 @@ namespace ControlReg {
         <- Fault::stuckIf(Regs::in64BitMode(r));
         <- Sem::whenShown(Choice::pagingSwitchNeedsIdentity, requireIdentity);
         <- Sem::whenShownIf(Choice::pagingOffLosesRegisters, r.efer.lma, Sem::forM(forgetRegisters, List::range'(8, 24)));
-        PageRoot::changeTlbAfter(λ(s: Regs) => s with { cr0 = x, efer = s.efer with { lma = false } }, TlbOp::dropAll)
+        PageRoot::changeTlbAfter(λ (s: Regs) => s with { cr0 = x, efer = s.efer with { lma = false } }, TlbOp::dropAll)
     }
 
     // The value a write leaves. On AMD it usually keeps unused bits.
@@ -234,7 +234,7 @@ namespace ControlReg {
         <- Fault::stuckIf((<- Sem::showsIf(Choice::la57Changes, r.efer.lma && bne(x.la57, r.cr4.la57))));
         <- Fault::gpIf(r.efer.lma && bne(x.la57, r.cr4.la57));
         <- Fault::stuckUnless((! x.fred) || (<- Sem::quirk(Quirk::fredDocumented)));
-        <- Sem::when([λ(x': Cr4) => x'.pae, λ(x': Cr4) => x'.pge, λ(x': Cr4) => x'.pse, λ(x': Cr4) => x'.smep].any(λ bit => bne(bit(x), bit(r.cr4))), checkPdptes(Regs::paging(r) with { cr4 = x }));
+        <- Sem::when([λ (x': Cr4) => x'.pae, λ (x': Cr4) => x'.pge, λ (x': Cr4) => x'.pse, λ (x': Cr4) => x'.smep].any(λ bit => bne(bit(x), bit(r.cr4))), checkPdptes(Regs::paging(r) with { cr4 = x }));
         <- Sem::when(Regs::paging(r).usesPae() && bne(x.cet, r.cr4.cet), mayCheckPdptes(Regs::paging(r) with { cr4 = x }));
         let change: Regs → Regs := λ s => s with { cr4 = x };
         let flush := bne(x.pge, r.cr4.pge) || bne(x.pae, r.cr4.pae) || (r.cr4.pcide && (! x.pcide));

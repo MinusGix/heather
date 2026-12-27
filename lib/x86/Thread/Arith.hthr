@@ -120,7 +120,7 @@ record InByte(i: ℕ) {
 theorem eight_positive(): 0 < 8 { by omega }
 
 fn in_byte(i: ℕ) → InByte(i) {
-    InByte(byte = div(i, 8), bit = mod(i, 8), is = nflip(div_mul_add_mod(i, 8)).trans(nunder(λ(x: ℕ) => x + mod(i, 8), mul_comm(div(i, 8), 8))), small = mod_lt(i, 8, eight_positive))
+    InByte(byte = div(i, 8), bit = mod(i, 8), is = nflip(div_mul_add_mod(i, 8)).trans(nunder(λ (x: ℕ) => x + mod(i, 8), mul_comm(div(i, 8), 8))), small = mod_lt(i, 8, eight_positive))
 }
 
 theorem at_most_same(a, b: ℕ, h: a = b): a <= b { by omega }
@@ -190,7 +190,7 @@ theorem rest_fits(first, d, size, p: ℕ, at: first + d = size, h: size <= p): 0
 
 theorem at_most_last(first, d, size, p: ℕ, at: first + d = size, h: size <= p): d <= p { by omega }
 
-theorem page_zero(k: ℕ): k + mul(4096, 0) = k { nunder(λ(x: ℕ) => k + x, mul_comm(4096, 0)).trans(end_here(k)) }
+theorem page_zero(k: ℕ): k + mul(4096, 0) = k { nunder(λ (x: ℕ) => k + x, mul_comm(4096, 0)).trans(end_here(k)) }
 
 theorem rest_below(first, e, n, p: ℕ, at: first + Succ(e) = n, h: n <= p): e < p { by omega }
 

@@ -152,7 +152,7 @@ theorem lines_in_pieces<R: WholeLines>(from: R):
     texts_of(coming(from)).flat_map(Text::lines) = Read::all(from).fst.lines()
 {
     Read::induct(
-        λ(from: R) => texts_of(coming(from)).flat_map(Text::lines) = Read::all(from).fst.lines(),
+        λ (from: R) => texts_of(coming(from)).flat_map(Text::lines) = Read::all(from).fst.lines(),
         λ from later => {
             have ends := R.whole(from);
             rw(coming_next(from), Read::all_next(from));
@@ -175,7 +175,7 @@ theorem lines_in_pieces<R: WholeLines>(from: R):
                                 };
                                 have none: rest.lines() = [] := by rw(nothing);
                                 rw(none) in lines;
-                                lines.trans(append_nil(t.lines()).trans(cong(λ(r: Reading) => r.lines(), _, _, read.symm)))
+                                lines.trans(append_nil(t.lines()).trans(cong(λ (r: Reading) => r.lines(), _, _, read.symm)))
                             },
                         }
                     },
@@ -258,7 +258,7 @@ namespace Blocks {
 
     theorem gathers<R: Read>(from: R): ∀ held: Text, First(Read::all(from).fst.after(held), gather(from, held)) {
         Read::induct(
-            λ(from: R) => ∀ held: Text, First(Read::all(from).fst.after(held), gather(from, held)),
+            λ (from: R) => ∀ held: Text, First(Read::all(from).fst.after(held), gather(from, held)),
             λ from later held => {
                 let all := Read::all(from).fst;
                 have parts := held.split_then(held.split_lines().rest ++ all.text);
@@ -342,7 +342,7 @@ theorem Blocks::come<R: Read>(from: Blocks<R>):
     texts_of(coming(from)).flat_map(Text::lines) = from.rest().lines() ∧ first_error(coming(from)) = from.rest().trouble
 {
     Read::induct(
-        λ(from: Blocks<R>) => texts_of(coming(from)).flat_map(Text::lines) = from.rest().lines() ∧ first_error(coming(from)) = from.rest().trouble,
+        λ (from: Blocks<R>) => texts_of(coming(from)).flat_map(Text::lines) = from.rest().lines() ∧ first_error(coming(from)) = from.rest().trouble,
         λ from later => {
             have h := Blocks::next_first(from);
             rw(coming_next(from));
@@ -372,7 +372,7 @@ namespace Blocks {
 
     theorem gather_ends<R: Read>(from: R): ∀ held: Text, Ends(gather(from, held)) {
         Read::induct(
-            λ(from: R) => ∀ held: Text, Ends(gather(from, held)),
+            λ (from: R) => ∀ held: Text, Ends(gather(from, held)),
             λ from later held => {
                 have full: ∀ more: Text, {
                     let whole := held.split_lines().whole;

@@ -10,10 +10,10 @@ struct Footprint {
 }
 
 namespace Footprint {
-    fn own(s: SpanSet) → Footprint { Footprint::mk(s, λ(x: ℕ) => false) }
+    fn own(s: SpanSet) → Footprint { Footprint::mk(s, λ (x: ℕ) => false) }
 
     fn join(f, g: Footprint) → Footprint {
-        Footprint::mk(f.spans.union(g.spans), λ(x: ℕ) => either(either(f.clash(x), g.clash(x)), both(f.spans.has(x), g.spans.has(x))))
+        Footprint::mk(f.spans.union(g.spans), λ (x: ℕ) => either(either(f.clash(x), g.clash(x)), both(f.spans.has(x), g.spans.has(x))))
     }
 
     fn Same(f, g: Footprint) → Sort {
@@ -37,13 +37,13 @@ namespace Footprint {
     theorem frame_valid(
         t: SpanSet, P: Footprint → Sort, r: Footprint,
         ok: r.Valid(),
-        h: Sep<Footprint>(Same, join, λ(f: Footprint) => f.Same(own(t)), P, r),
+        h: Sep<Footprint>(Same, join, λ (f: Footprint) => f.Same(own(t)), P, r),
     ): own(t).join(h.right).Valid() {
-        λ(x: ℕ) => {
+        λ (x: ℕ) => {
             let e := h.holds_l(x);
-            let clashes := cong(λ(b: Bool) => either(b, h.right.clash(x)), h.left.clash(x), false, e.left);
+            let clashes := cong(λ (b: Bool) => either(b, h.right.clash(x)), h.left.clash(x), false, e.left);
             let overlap :=
-                cong(λ(b: Bool) => both(b, h.right.spans.has(x)), h.left.spans.has(x), t.has(x), e.right);
+                cong(λ (b: Bool) => both(b, h.right.spans.has(x)), h.left.spans.has(x), t.has(x), e.right);
             Eq::trans(cong_args(either, clashes, overlap), h.parts(x).left.trans(ok(x)))
         }
     }
@@ -70,7 +70,7 @@ namespace Footprint {
         out: ¬(Span::mk(nb.number(a), k).has(nb.number(x))),
     ): m.set_span(a, cs).get(x) = m.get(x) {
         let away := Numbering::outside(space, top, nb, a, k, fits, x, out);
-        Memory::get_set_span_outside(m, a, cs, x, J(λ(s: Space<A>, e: space = s) => ∀ p < k, s.same(s.offset(a, p), x) = false, away, sp.symm))
+        Memory::get_set_span_outside(m, a, cs, x, J(λ (s: Space<A>, e: space = s) => ∀ p < k, s.same(s.offset(a, p), x) = false, away, sp.symm))
     }
 
     theorem store_agrees<A, C>(
@@ -110,7 +110,7 @@ namespace Footprint {
         inside: ∀ y: ℕ, Span::mk(nb.number(a), k).has(y) → t.has(y),
         P: Footprint → Sort, r: Footprint,
         ok: r.Valid(),
-        h: Sep<Footprint>(Same, join, λ(f: Footprint) => f.Same(own(t)), P, r), Q: Memory<A, C> → Sort,
+        h: Sep<Footprint>(Same, join, λ (f: Footprint) => f.Same(own(t)), P, r), Q: Memory<A, C> → Sort,
         local: Local(space, top, nb, h.right.spans, Q),
         holds: Q(m),
     ): Q(m.set_span(a, cs)) {

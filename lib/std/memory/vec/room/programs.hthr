@@ -51,7 +51,7 @@ theorem squares_same(n, room: u64): Same(n.toNat(), squares_in_room(n, room), sq
             have long: v.len.toNat() = i.toNat() := so_far.len;
             have more: Countable(v) := by omega;
             have next: (v.len + 1).toNat() = Succ(i.toNat()) := by omega;
-            Same::mk(cong(λ(n: u64) => n.toNat(), _, _, push_len(v, i * i, more)).trans(next), push_view(v, i * i, more).trans(cong(λ(w: Vec<u64>) => Vec::push(w, i * i), _, _, so_far.view)))
+            Same::mk(cong(λ (n: u64) => n.toNat(), _, _, push_len(v, i * i, more)).trans(next), push_view(v, i * i, more).trans(cong(λ (w: Vec<u64>) => Vec::push(w, i * i), _, _, so_far.view)))
         },
         n.toNat(),
         0,
@@ -66,7 +66,7 @@ theorem squares_same(n, room: u64): Same(n.toNat(), squares_in_room(n, room), sq
 theorem square_same(n, k: u64): square_in_room(n, k) = square_of(n, k) {
     let v := squares_in_room(n, 0);
     have same := squares_same(n, 0);
-    have items: v.items() = squares(n).items := cong(λ(w: Vec<u64>) => w.items, _, _, same.view);
+    have items: v.items() = squares(n).items := cong(λ (w: Vec<u64>) => w.items, _, _, same.view);
     have answer: square_in_room(n, k) = v.items().get(k.toNat()) := {
         rw(square_in_room);
         have long: v.len.toNat() = v.items().len() := len_is(v);
@@ -78,7 +78,7 @@ theorem square_same(n, k: u64): square_in_room(n, k) = square_of(n, k) {
             list_nth_past_none(v.items(), k.toNat(), past).symm
         }
     };
-    answer.trans(cong(λ(xs: List<u64>) => xs.get(k.toNat()), _, _, items))
+    answer.trans(cong(λ (xs: List<u64>) => xs.get(k.toNat()), _, _, items))
 }
 
 // # Only here one can speak of the room
@@ -95,7 +95,7 @@ theorem squares_ask_once(n: u64): squares_in_room(n, n).room = n {
             have free: v.len < v.room := by omega;
             have more: Countable(v) := by omega;
             have next: (v.len + 1).toNat() = Succ(i.toNat()) := by omega;
-            ⟨cong(λ(n: u64) => n.toNat(), _, _, push_len(v, i * i, more)).trans(next), push_stays(v, i * i, free).trans(room)⟩
+            ⟨cong(λ (n: u64) => n.toNat(), _, _, push_len(v, i * i, more)).trans(next), push_stays(v, i * i, free).trans(room)⟩
         },
         RoomVec::with_room(n),
         ⟨Refl(), Refl()⟩,
@@ -113,7 +113,7 @@ theorem squares_room(n: u64): squares_in_room(n, 0).room.toNat() <= 2 * n.toNat(
             have ⟨long, tight⟩ := so_far;
             have more: Countable(v) := by omega;
             have next: (v.len + 1).toNat() = Succ(i.toNat()) := by omega;
-            ⟨cong(λ(n: u64) => n.toNat(), _, _, push_len(v, i * i, more)).trans(next), push_tight(v, i * i, more, tight)⟩
+            ⟨cong(λ (n: u64) => n.toNat(), _, _, push_len(v, i * i, more)).trans(next), push_tight(v, i * i, more, tight)⟩
         },
         RoomVec::with_room(0),
         ⟨Refl(), by omega⟩,

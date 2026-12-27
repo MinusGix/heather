@@ -9,7 +9,7 @@ theorem SpanCopy::snapshot<M>(
     copy: SpanCopy<M>(data, spans, before, after, dst, src, bytes.len()),
     saved: Snapshot(data, spans, before, src, bytes),
 ): Snapshot(data, spans, after, dst, bytes) {
-    λ(i: ℕ, h: i < bytes.len()) => copy.moved(i, h).trans(saved(i, h))
+    λ (i: ℕ, h: i < bytes.len()) => copy.moved(i, h).trans(saved(i, h))
 }
 
 fn copy_load → WordLoad { WordLoad::mk(Rax, Rsi) }
@@ -54,5 +54,5 @@ theorem Loan::copy_address<M>(
     fits: dst.offset + bytes.len() <= spans.size(dst.block),
     saved: Snapshot(data, spans, s.memory, src, bytes),
 ): SpanCopy<M>(data, spans, s.memory, stack.writes.store(s.memory, s.gprs.rdi, bytes), dst, src, bytes.len()) {
-    eq_subst_l(λ(a: BitVec(64)) => SpanCopy<M>(data, spans, s.memory, stack.writes.store(s.memory, a, bytes), dst, src, bytes.len()), address, Loan::copies_snapshot(loan, s.memory, dst, src, bytes, writable, inside, fits, saved))
+    eq_subst_l(λ (a: BitVec(64)) => SpanCopy<M>(data, spans, s.memory, stack.writes.store(s.memory, a, bytes), dst, src, bytes.len()), address, Loan::copies_snapshot(loan, s.memory, dst, src, bytes, writable, inside, fits, saved))
 }

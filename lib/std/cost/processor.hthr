@@ -124,7 +124,7 @@ namespace Processor {
 
     // So many cycles 100 rounds take at least, however they are arranged.
     fn Speeds::crowd(self v: Speeds, ss: List<Step>) → ℕ {
-        let need := λ(n, each: ℕ) => 100 * n / each;
+        let need := λ (n, each: ℕ) => 100 * n / each;
         max(need(count(ss, λ s => s.slots), v.all),
             max(need(count(ss, λ s => one(s.part.is_simple())), v.simple),
                 max(need(count(ss, λ s => one(s.part.is_shift())), v.shift),

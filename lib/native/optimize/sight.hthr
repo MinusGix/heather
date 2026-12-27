@@ -15,112 +15,110 @@ import self::graph;
 import self::find;
 import self::matching;
 
-namespace Native {
-    namespace Optimize {
-        // What a rule needs in the place of an argument.
-        inductive Need {
-            any,
-            constant,
-            // The number of an operation that makes it.
-            made(by: ℕ),
-        }
+namespace Native::Optimize {
+    // What a rule needs in the place of an argument.
+    inductive Need {
+        any,
+        constant,
+        // The number of an operation that makes it.
+        made(by: ℕ),
+    }
 
-        fn needs_of(known: List<Bool>, vars, ts: List<Ty>, c: Terms(vars, ts)) → List<Need> {
-            match c {
-                none => [],
-                var (t, _, x, _) with (rest) => [
-                    match is_marked(vars, t, x)(known) {
-                        true => Need::constant,
-                        false => Need::any,
-                    }, ..
-                    rest
-                ],
-                op(o, _, _, _) with (_, rest) => [Need::made(op_number(o)), ..rest],
-            }
+    fn needs_of(known: List<Bool>, vars, ts: List<Ty>, c: Terms(vars, ts)) → List<Need> {
+        match c {
+            none => [],
+            var (t, _, x, _) with (rest) => [
+                match is_marked(vars, t, x)(known) {
+                    true => Need::constant,
+                    false => Need::any,
+                }, ..
+                rest
+            ],
+            op(o, _, _, _) with (_, rest) => [Need::made(op_number(o)), ..rest],
         }
+    }
 
-        // What is seen of a class.
-        struct Sight {
-            constant: Bool,
-            made: List<ℕ>,
+    // What is seen of a class.
+    struct Sight {
+        constant: Bool,
+        made: List<ℕ>,
+    }
+
+    fn sight(p: Property, c: Option<Class(p)>) → Sight {
+        match c {
+            None => Sight::mk(false, []),
+            Some(k) => Sight::mk(is_found(p.only(k.ty, k.known)), Graph::forms(p, c).map(λ f => op_number(f.op))),
         }
+    }
 
-        fn sight(p: Property, c: Option<Class(p)>) → Sight {
-            match c {
-                None => Sight::mk(false, []),
-                Some(k) => Sight::mk(is_found(p.only(k.ty, k.known)), Graph::forms(p, c).map(λ f => op_number(f.op))),
-            }
-        }
+    fn sights(p: Property, G: Graph(p), ns: List<ℕ>) → List<Sight> {
+        ns.map(λ n => sight(p, G.classes.get(Graph::root(p, G, n))))
+    }
 
-        fn sights(p: Property, G: Graph(p), ns: List<ℕ>) → List<Sight> {
-            ns.map(λ n => sight(p, G.classes.get(Graph::root(p, G, n))))
-        }
-
-        fn among(n: ℕ, ms: List<ℕ>) → Bool {
-            match ms {
-                [] => false,
-                [m, .._] with (ih) => match same(n, m) {
-                    true => true,
-                    false => ih,
-                },
-            }
-        }
-
-        fn is_met(need: Need, s: Sight) → Bool {
-            match need {
-                any => true,
-                constant => s.constant,
-                made(by) => among(by, s.made),
-            }
-        }
-
-        fn all_met(needs: List<Need>) → List<Sight> → Bool {
-            match needs {
-                [] => λ _ => true,
-                [need, .._] with (ih) => λ ss => match ss {
-                    [] => false,
-                    [s, ..ss] => match is_met(need, s) {
-                        true => ih(ss),
-                        false => false,
-                    },
-                },
-            }
-        }
-
-        fn may_fit(turns: Bool, needs: List<Need>, ss: List<Sight>) → Bool {
-            match all_met(needs)(ss) {
+    fn among(n: ℕ, ms: List<ℕ>) → Bool {
+        match ms {
+            [] => false,
+            [m, .._] with (ih) => match same(n, m) {
                 true => true,
-                false => match turns {
-                    true => all_met(needs)(match ss {
-                        [a, b] => [b, a],
-                        _ => ss,
-                    }),
+                false => ih,
+            },
+        }
+    }
+
+    fn is_met(need: Need, s: Sight) → Bool {
+        match need {
+            any => true,
+            constant => s.constant,
+            made(by) => among(by, s.made),
+        }
+    }
+
+    fn all_met(needs: List<Need>) → List<Sight> → Bool {
+        match needs {
+            [] => λ _ => true,
+            [need, .._] with (ih) => λ ss => match ss {
+                [] => false,
+                [s, ..ss] => match is_met(need, s) {
+                    true => ih(ss),
                     false => false,
                 },
-            }
+            },
         }
+    }
 
-        // A rule, its name, and what it needs for each argument of its operation.
-        record Entry(p: Property) {
-            name: List<u8>,
-            needs: List<Need>,
-            effect: Effect,
-            rule: Rule(p),
+    fn may_fit(turns: Bool, needs: List<Need>, ss: List<Sight>) → Bool {
+        match all_met(needs)(ss) {
+            true => true,
+            false => match turns {
+                true => all_met(needs)(match ss {
+                    [a, b] => [b, a],
+                    _ => ss,
+                }),
+                false => false,
+            },
         }
+    }
 
-        // The rules that may say something about an operation, by what is seen of its arguments.
-        fn that_fit(p: Property, turns: Bool, ss: List<Sight>, es: List<Entry(p)>) → List<Entry(p)> {
-            match es {
-                [] => [],
-                [e, .._] with (ih) => match may_fit(turns, e.needs, ss) {
-                    true => [e, ..ih],
-                    false => ih,
-                },
-            }
-        }
+    // A rule, its name, and what it needs for each argument of its operation.
+    record Entry(p: Property) {
+        name: List<u8>,
+        needs: List<Need>,
+        effect: Effect,
+        rule: Rule(p),
+    }
 
-        fn Equation::entry(e: Equation, p: Property) → Entry(p) {
-            Entry::mk(e.name, needs_of(e.known, e.vars, takes(e.top), e.args), e.effect, e.rule(p))
+    // The rules that may say something about an operation, by what is seen of its arguments.
+    fn that_fit(p: Property, turns: Bool, ss: List<Sight>, es: List<Entry(p)>) → List<Entry(p)> {
+        match es {
+            [] => [],
+            [e, .._] with (ih) => match may_fit(turns, e.needs, ss) {
+                true => [e, ..ih],
+                false => ih,
+            },
         }
+    }
+
+    fn Equation::entry(e: Equation, p: Property) → Entry(p) {
+        Entry::mk(e.name, needs_of(e.known, e.vars, takes(e.top), e.args), e.effect, e.rule(p))
     }
 }

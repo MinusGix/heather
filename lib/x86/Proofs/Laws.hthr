@@ -94,22 +94,24 @@ instance<A>(inst d: DecidableEq<A>, inst l: LawfulEq<A>) LawfulEq<List<A>> {
 
 // Steps with equations that say by themselves what they prove.
 namespace Path {
-    theorem back<A>({ x, y: A }, p: x = y): y = x { J(λ(z: A, q: x = z) => z = x, Refl(), p) }
+    theorem back<A>({ x, y: A }, p: x = y): y = x { J(λ (z: A, q: x = z) => z = x, Refl(), p) }
 
-    theorem then<A>({ x, y, z: A }, p: x = y, q: y = z): x = z { J(λ(w: A, r: y = w) => x = w, p, q) }
+    theorem then<A>({ x, y, z: A }, p: x = y, q: y = z): x = z { J(λ (w: A, r: y = w) => x = w, p, q) }
 
-    theorem along<A, B>(f: A → B, { x, y: A }, p: x = y): f(x) = f(y) { J(λ(z: A, q: x = z) => f(x) = f(z), Refl(), p) }
+    theorem along<A, B>(f: A → B, { x, y: A }, p: x = y): f(x) = f(y) {
+        J(λ (z: A, q: x = z) => f(x) = f(z), Refl(), p)
+    }
 
-    theorem carry<A>(P: A → Sort, { x, y: A }, p: x = y, a: P(x)): P(y) { J(λ(z: A, q: x = z) => P(z), a, p) }
+    theorem carry<A>(P: A → Sort, { x, y: A }, p: x = y, a: P(x)): P(y) { J(λ (z: A, q: x = z) => P(z), a, p) }
 }
 
 // Two proofs that one number is below another are the same.
 theorem fin_again({ n: ℕ }, i: Fin(n), p: Lt(i.val, n)): i = Fin(val = i.val, isLt = p) {
-    J(λ(q: Lt(i.val, n), e: i.isLt = q) => i = Fin(val = i.val, isLt = q), Refl(), le_unique(Succ(i.val), n, i.isLt, p))
+    J(λ (q: Lt(i.val, n), e: i.isLt = q) => i = Fin(val = i.val, isLt = q), Refl(), le_unique(Succ(i.val), n, i.isLt, p))
 }
 
 theorem fin_ext({ n: ℕ }, i, j: Fin(n), h: i.val = j.val): i = j {
-    J(λ(k: ℕ, e: i.val = k) => (p: Lt(k, n)) → i = Fin(val = k, isLt = p), fin_again(i), h)(j.isLt)
+    J(λ (k: ℕ, e: i.val = k) => (p: Lt(k, n)) → i = Fin(val = k, isLt = p), fin_again(i), h)(j.isLt)
 }
 
 theorem fin_sound({ n: ℕ }, i, j: Fin(n), h: beq(i, j)): i = j { fin_ext(i, j, nat_sound(i.val, j.val, h)) }

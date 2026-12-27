@@ -84,7 +84,7 @@ theorem series_decay(s: Series, j: ℕ): rLe(series_err(s, j + s.start), rmul(se
             let v := series_err(s, i + s.start);
             let h := series_err_half(s, i + s.start, le_add_r(i, s.start));
             let eq :=
-                same_trans(radd(q, q), rmul(b, radd(p, p)), rmul(b, inv_pow2(i)), twice_product(b, p), rmul_respects(b, b, radd(p, p), inv_pow2(i), same_refl(b), J(λ(v: ℕ, r: i + 1 = v) => rSame(radd(inv_pow2(v), inv_pow2(v)), inv_pow2(i)), inv_pow2_half(i), rat_step(i))));
+                same_trans(radd(q, q), rmul(b, radd(p, p)), rmul(b, inv_pow2(i)), twice_product(b, p), rmul_respects(b, b, radd(p, p), inv_pow2(i), same_refl(b), J(λ (v: ℕ, r: i + 1 = v) => rSame(radd(inv_pow2(v), inv_pow2(v)), inv_pow2(i)), inv_pow2_half(i), rat_step(i))));
             le_of_double_le(e, q, le_of_same_r(radd(e, e), rmul(b, inv_pow2(i)), radd(q, q), eq, rle_trans(radd(e, e), v, rmul(b, inv_pow2(i)), h, ih)))
         },
     }
@@ -106,7 +106,7 @@ theorem series_sum_close(s: Series, n, m: ℕ, h: s.start <= n, g: n <= m):
     let k := sub(m, n) + n;
     let v := rsub(series_sum(s, k), series_sum(s, n)).abs();
     let e := series_err(s, k);
-    J(λ(j: ℕ, r: k = j) => rLe(rsub(series_sum(s, j), series_sum(s, n)).abs(), series_err(s, n)), rle_trans(v, radd(v, e), series_err(s, n), le_add_nonneg(v, e, series_err_nonneg(s, k)), series_tail(s, n, h, sub(m, n))), sub_add_cancel(n, m, g))
+    J(λ (j: ℕ, r: k = j) => rLe(rsub(series_sum(s, j), series_sum(s, n)).abs(), series_err(s, n)), rle_trans(v, radd(v, e), series_err(s, n), le_add_nonneg(v, e, series_err_nonneg(s, k)), series_tail(s, n, h, sub(m, n))), sub_add_cancel(n, m, g))
 }
 
 fn series_sample(s: Series, n: ℕ) → Rat { series_sum(s, series_index(s, n)) }
@@ -230,7 +230,7 @@ theorem series_above(s: Series, i: ℕ, h: s.start <= i):
 {
     let a := series_sum(s, i);
     let e := series_err(s, i);
-    series_eventual_le(series_real(s), ofRat(radd(a, e)), i, λ(j: ℕ, g: i <= j) => le_add_of_dist(series_sample(s, j), a, e, series_sum_close(s, i, series_index(s, j), h, series_index_le(s, i, j, g))))
+    series_eventual_le(series_real(s), ofRat(radd(a, e)), i, λ (j: ℕ, g: i <= j) => le_add_of_dist(series_sample(s, j), a, e, series_sum_close(s, i, series_index(s, j), h, series_index_le(s, i, j, g))))
 }
 
 theorem series_below(s: Series, i: ℕ, h: s.start <= i):
@@ -238,7 +238,7 @@ theorem series_below(s: Series, i: ℕ, h: s.start <= i):
 {
     let a := series_sum(s, i);
     let e := series_err(s, i);
-    series_eventual_le(ofRat(rsub(a, e)), series_real(s), i, λ(j: ℕ, g: i <= j) => sub_bound_lower(series_sample(s, j), a, e, le_add_of_dist(a, series_sample(s, j), e, dist_reverse(series_sample(s, j), a, e, series_sum_close(s, i, series_index(s, j), h, series_index_le(s, i, j, g))))))
+    series_eventual_le(ofRat(rsub(a, e)), series_real(s), i, λ (j: ℕ, g: i <= j) => sub_bound_lower(series_sample(s, j), a, e, le_add_of_dist(a, series_sample(s, j), e, dist_reverse(series_sample(s, j), a, e, series_sum_close(s, i, series_index(s, j), h, series_index_le(s, i, j, g))))))
 }
 
 theorem series_same_of_exact(
@@ -304,7 +304,7 @@ theorem series_err_mono(s: Series, i, j: ℕ, h: s.start <= i, g: i <= j): rLe(s
     let k := sub(j, i) + i;
     let a := rsub(series_sum(s, k), series_sum(s, i)).abs();
     let b := series_err(s, k);
-    J(λ(v: ℕ, e: k = v) => rLe(series_err(s, v), series_err(s, i)), rle_trans(b, radd(a, b), series_err(s, i), le_of_le_of_same(b, radd(b, a), radd(a, b), le_add_nonneg(b, a, rabs_nonneg(rsub(series_sum(s, k), series_sum(s, i)))), radd_comm(b, a)), series_tail(s, i, h, sub(j, i))), sub_add_cancel(i, j, g))
+    J(λ (v: ℕ, e: k = v) => rLe(series_err(s, v), series_err(s, i)), rle_trans(b, radd(a, b), series_err(s, i), le_of_le_of_same(b, radd(b, a), radd(a, b), le_add_nonneg(b, a, rabs_nonneg(rsub(series_sum(s, k), series_sum(s, i)))), radd_comm(b, a)), series_tail(s, i, h, sub(j, i))), sub_add_cancel(i, j, g))
 }
 
 theorem series_err_small(s: Series, n, j: ℕ, h: series_index(s, n) <= j): rLe(series_err(s, j), inv_pow2(n)) {
@@ -359,10 +359,10 @@ theorem interval_widen_has(s: Series, k, p: ℕ, h: s.start <= k, T, S: DyadicIn
         → interval_has_real(interval_widen(T, S, p), series_real(s))
 {
     match T {
-        Whole => λ(t: Unit, b: interval_has(S, series_sum(s, k))) => Triv,
+        Whole => λ (t: Unit, b: interval_has(S, series_sum(s, k))) => Triv,
         Bnd(lo, hi) => match S {
-            Whole => λ(t: interval_has(Bnd(lo, hi), series_term(s, k)), b: Unit) => Triv,
-            Bnd(a, c) => λ(t: interval_has(Bnd(lo, hi), series_term(s, k)), b: interval_has(Bnd(a, c), series_sum(s, k))) => {
+            Whole => λ (t: interval_has(Bnd(lo, hi), series_term(s, k)), b: Unit) => Triv,
+            Bnd(a, c) => λ (t: interval_has(Bnd(lo, hi), series_term(s, k)), b: interval_has(Bnd(a, c), series_sum(s, k))) => {
                 let m := dmax(dneg(lo), hi);
                 let x := series_term(s, k);
                 series_widen_max(s, k, p, h, a, c, m, dle_max_of(dneg(lo), hi, rneg(x), Inl(le_of_same_r(rneg(x), rneg(drat(lo)), drat(dneg(lo)), drat_neg(lo), neg_le(drat(lo), x, t.left)))), dle_max_of(dneg(lo), hi, x, Inr(t.right)), b)
@@ -411,8 +411,8 @@ theorem series_settle_has(
     s: Series, b: SeriesBox, k, p, fuel: ℕ,
 ): s.start <= k → series_box_ok(s, k, b) → interval_has_real(series_settle_by(lit, s, b, k, p, fuel), series_real(s)) {
     match fuel generalizing (b, k) {
-        0 => λ(h: s.start <= k, g: series_box_ok(s, k, b)) => series_widen_has(s, b, k, p, h, g),
-        i + 1 with (ih) => λ(h: s.start <= k, g: series_box_ok(s, k, b)) => {
+        0 => λ (h: s.start <= k, g: series_box_ok(s, k, b)) => series_widen_has(s, b, k, p, h, g),
+        i + 1 with (ih) => λ (h: s.start <= k, g: series_box_ok(s, k, b)) => {
             let c := series_box_step_by(lit, s, b, k, p);
             series_settle_pick(interval_widen(b.term, b.sum, p), series_settle_by(lit, s, c, Succ(k), p, i), series_real(s), interval_small(b.term, p), series_widen_has(s, b, k, p, h, g), ih(c, Succ(k), le_succ_r(s.start, k, h), series_box_step_has(lit, law, s, b, k, p, g)))
         },
@@ -448,5 +448,5 @@ fn series_enclosed(
     law: MulEnclosure(op),
     s: Series,
 ) → Enclosed {
-    Enclosed::mk(series_real(s), λ(n, p: ℕ) => series_auto_by(interval_of_rat_by(op), s, p), λ(n, p: ℕ) => series_enclose_auto_has(op, law, s, p))
+    Enclosed::mk(series_real(s), λ (n, p: ℕ) => series_auto_by(interval_of_rat_by(op), s, p), λ (n, p: ℕ) => series_enclose_auto_has(op, law, s, p))
 }

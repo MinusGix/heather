@@ -19,7 +19,7 @@ namespace CompEq {
     // Lift a computational equality proof through a unary function.
     // Computes to `Some(Refl())` on `Some(Refl())`.
     fn lift1<A, B>(f: A → B, { a, b: A }, p: Option<a = b>) → Option<f(a) = f(b)> {
-        p.map(λ h => J(λ(x: A, _: a = x) => f(a) = f(x), Refl(), h))
+        p.map(λ h => J(λ (x: A, _: a = x) => f(a) = f(x), Refl(), h))
     }
 
     theorem lift1_some_refl<A, B>(f: A → B, a: A): lift1(f, Some(Refl(a))) = Some(Refl()) { Refl() }
@@ -45,7 +45,7 @@ namespace CompEq {
         Option::map2(
             p,
             q,
-            λ hp hq => J(λ(x: A, _: a = x) => f(a, b) = f(x, b'), J(λ(y: B, _: b = y) => f(a, b) = f(a, y), Refl(), hq), hp),
+            λ hp hq => J(λ (x: A, _: a = x) => f(a, b) = f(x, b'), J(λ (y: B, _: b = y) => f(a, b) = f(a, y), Refl(), hq), hp),
         )
     }
 
@@ -87,7 +87,7 @@ namespace CompEq {
 
     // Equal values always produce a `Some` witness.
     theorem is_some_of_eq<A: CompEq>({ a, b: A }, h: a = b): Option::IsSome(A.eq_opt(a, b)) {
-        J(λ(x: A, _: a = x) => Option::IsSome(A.eq_opt(a, x)), Option::is_some_of_eq_some(A.eq_opt(a, a), Refl(), A.eq_opt_refl(a)), h)
+        J(λ (x: A, _: a = x) => Option::IsSome(A.eq_opt(a, x)), Option::is_some_of_eq_some(A.eq_opt(a, a), Refl(), A.eq_opt_refl(a)), h)
     }
 
     fn extract_some<A>(o: Option<A>) → Squash(Option::IsSome(o)) → A {
@@ -204,7 +204,7 @@ instance<A: CompEq, B: CompEq> CompEq<A × B> {
 // Transport a value across equalities in two dependent indices.
 // Universe-polymorphic so it serves both data families (`Sort(0)`) and predicate families (`Sort(1)`).
 fn transport2.[u]<A, B>(F: A → B → Sort(u), { a, a': A }, { b, b': B }, p: a = a', q: b = b', x: F(a, b)) → F(a', b') {
-    J(λ(y: B, _: b = y) => F(a', y), J(λ(z: A, _: a = z) => F(z, b), x, p), q)
+    J(λ (y: B, _: b = y) => F(a', y), J(λ (z: A, _: a = z) => F(z, b), x, p), q)
 }
 
 theorem transport2_refl.[u]<A, B>(
@@ -263,7 +263,7 @@ theorem eq2_elim.[u]<A, B>(
     { a, a': A }, { b, b': B }, P: (x: A) → (y: B) → (a = x) → (b = y) → Sort(u), p: a = a', q: b = b',
     base: P(a, b, Refl(), Refl()),
 ): P(a', b', p, q) {
-    J(λ(x: A, hp: a = x) => P(x, b', hp, q), J(λ(y: B, hq: b = y) => P(a, y, Refl(), hq), base, q), p)
+    J(λ (x: A, hp: a = x) => P(x, b', hp, q), J(λ (y: B, hq: b = y) => P(a, y, Refl(), hq), base, q), p)
 }
 
 // Case-split and simultaneously eliminate two optional equalities.
@@ -296,7 +296,7 @@ theorem transport2_opt_elim.[u]<A, B>(
         q,
         λ z h => ElimEmpty(λ _ => P(a', b', z), Option::is_some_of_eq_some(None, z, h)),
         λ _ z h => ElimEmpty(λ _ => P(a', b', z), Option::is_some_of_eq_some(None, z, h)),
-        λ z h => J(λ(w: F(a, b), _: x = w) => P(a, b, w), base, Option::some_inj(x, z, h)),
+        λ z h => J(λ (w: F(a, b), _: x = w) => P(a, b, w), base, Option::some_inj(x, z, h)),
     )(y, h)
 }
 

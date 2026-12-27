@@ -16,8 +16,8 @@ fn outer_term(e: Expr, depth: ℕ) → Option<Expr> {
         _ + 1 => {
             let t := walk(
                 e,
-                λ(l: LevelExpr) => l,
-                λ(d, i: ℕ) => match le(d, i) {
+                λ (l: LevelExpr) => l,
+                λ (d, i: ℕ) => match le(d, i) {
                     false => Var(i),
                     true => match le(plus(d, depth), i) {
                         true => Var(subtract(i, depth)),
@@ -26,7 +26,7 @@ fn outer_term(e: Expr, depth: ℕ) → Option<Expr> {
                 },
                 0,
             );
-            match scoped(t, 0, λ(i: ℕ) => true) {
+            match scoped(t, 0, λ (i: ℕ) => true) {
                 true => Some(t),
                 false => None,
             }
@@ -39,7 +39,7 @@ fn assign_meta(sol: Solutions, i: ℕ, actual: Expr, depth: ℕ) → Solutions {
         Some(_) => sol,
         None => match outer_term(actual, depth) {
             None => sol,
-            Some(t) => λ(j: ℕ) => match same(i, j) {
+            Some(t) => λ (j: ℕ) => match same(i, j) {
                 true => Some(t),
                 false => sol(j),
             },
@@ -222,7 +222,7 @@ fn order_fields(env: ElabEnv, owner: List<ℕ>, first, count: ℕ, args: List<ST
             None => None,
             Some(key) => match named_field(args, owner, key) {
                 None => None,
-                Some(a) => next(Succ(first)).map(λ(xs: List<STerm>) => [a, ..xs]),
+                Some(a) => next(Succ(first)).map(λ (xs: List<STerm>) => [a, ..xs]),
             },
         },
     }

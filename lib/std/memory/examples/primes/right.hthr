@@ -42,8 +42,8 @@ theorem or_none(b: Bool): (b || false) = b {
 }
 
 theorem divided_same(ps: List<u64>, n: u64): divided_in(ps, n) = divided(Vec::mk(ps), n) {
-    let f: u64 → Bool := λ(p: u64) => n % p == 0;
-    or_none(_).symm.trans(Loop::each_same(divided_in::loop(n), Refl(), λ rest found => found || list_any_bit(rest, f), λ p rest found => Eq::trans(found_one(f(p), found, list_any_bit(rest, f)), cong(λ(b: Bool) => found || b, _, _, any_next(p, rest, f))), ps, false))
+    let f: u64 → Bool := λ (p: u64) => n % p == 0;
+    or_none(_).symm.trans(Loop::each_same(divided_in::loop(n), Refl(), λ rest found => found || list_any_bit(rest, f), λ p rest found => Eq::trans(found_one(f(p), found, list_any_bit(rest, f)), cong(λ (b: Bool) => found || b, _, _, any_next(p, rest, f))), ps, false))
 }
 
 // # What is printed
@@ -85,7 +85,7 @@ theorem either_began(
 }
 
 theorem digit_began(out: Output, d: u64): Began(out, Output::digit(out, d)) {
-    let w := λ(t: Text) => write_began(out, t);
+    let w := λ (t: Text) => write_began(out, t);
     rw(Output::digit);
     if is: d = 0 { w(b"0") } else { if is: d = 1 { w(b"1") } else { if is: d = 2 { w(b"2") } else { if is: d = 3 { w(b"3") } else { if is: d = 4 { w(b"4") } else { if is: d = 5 { w(b"5") } else { if is: d = 6 { w(b"6") } else { if is: d = 7 { w(b"7") } else { if is: d = 8 { w(b"8") } else { w(b"9") } } } } } } } } }
 }
@@ -139,7 +139,7 @@ theorem none_yet: Vec::new<u64>() = Vec::mk([]) { Refl() }
 
 theorem print_primes_is(limit: u64, out: Output): print_primes(out, limit) = all_rounds(limit, out).fst {
     rw(print_primes);
-    cong(λ(v: Vec<u64>) => print_primes::loop(limit).run((0, (out, v))).fst, _, _, none_yet)
+    cong(λ (v: Vec<u64>) => print_primes::loop(limit).run((0, (out, v))).fst, _, _, none_yet)
 }
 
 // What is left to do from round `k` on ends as the whole.
@@ -199,7 +199,7 @@ theorem Rest::began(
     r: Rest(limit, out0, n.toNat(), out, xs),
 ): Began(out, print_primes(out0, limit)) {
     rw(print_primes_is);
-    eq_subst_r(λ(all: Output × Vec<u64>) => Began(out, all.fst), r(n, Refl()), rest_began(limit, n, out, Vec::mk(xs)))
+    eq_subst_r(λ (all: Output × Vec<u64>) => Began(out, all.fst), r(n, Refl()), rest_began(limit, n, out, Vec::mk(xs)))
 }
 
 theorem next_few({ k, n: ℕ }, few: k <= n, { m: ℕ }, more: m = k + 1): m <= Succ(n) { by omega }
@@ -294,7 +294,7 @@ theorem Along::prints<M: Remembers>(
         true => {
             let a: Going(s, limit, out0, limit.toNat(), h, out, v) := a;
             rw(print_primes_is);
-            cong(λ(all: Output × Vec<u64>) => all.fst, _, _, a.ends)
+            cong(λ (all: Output × Vec<u64>) => all.fst, _, _, a.ends)
         },
     }
 }

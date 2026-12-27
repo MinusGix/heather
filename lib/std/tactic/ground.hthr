@@ -15,7 +15,7 @@ namespace Ground {
         }
     }
 
-    theorem differ(h: false = true): Empty { J(λ(b: Bool, e: false = b) => IsFalse(b), (), h) }
+    theorem differ(h: false = true): Empty { J(λ (b: Bool, e: false = b) => IsFalse(b), (), h) }
 
     theorem both(a, b: Bool, h: (a && b) = true): a = true ∧ b = true {
         match a {

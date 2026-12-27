@@ -241,14 +241,14 @@ fn option_join<A>(v: Option<Option<A>>) → Option<A> {
     }
 }
 
-theorem option_map_id<A>(x: Option<A>): x.map(λ(a: A) => a) = x {
+theorem option_map_id<A>(x: Option<A>): x.map(λ (a: A) => a) = x {
     match x {
         None => Refl(),
         Some(a) => Refl(),
     }
 }
 
-theorem option_map_comp<A, B, D>(x: Option<A>, f: A → B, g: B → D): x.map(λ(a: A) => g(f(a))) = x.map(f).map(g) {
+theorem option_map_comp<A, B, D>(x: Option<A>, f: A → B, g: B → D): x.map(λ (a: A) => g(f(a))) = x.map(f).map(g) {
     match x {
         None => Refl(),
         Some(a) => Refl(),
@@ -256,7 +256,7 @@ theorem option_map_comp<A, B, D>(x: Option<A>, f: A → B, g: B → D): x.map(λ
 }
 
 theorem option_join_natural<A, B>(x: Option<Option<A>>, f: A → B):
-    option_join(x.map(λ(a: Option<A>) => a.map(f))) = option_join(x).map(f)
+    option_join(x.map(λ (a: Option<A>) => a.map(f))) = option_join(x).map(f)
 {
     match x {
         None => Refl(),
@@ -273,7 +273,7 @@ theorem option_join_assoc<A>(x: Option<Option<Option<A>>>):
     }
 }
 
-theorem option_join_map_some<A>(x: Option<A>): option_join(x.map(λ(a: A) => Some(a))) = x {
+theorem option_join_map_some<A>(x: Option<A>): option_join(x.map(λ (a: A) => Some(a))) = x {
     match x {
         None => Refl(),
         Some(a) => Refl(),
@@ -294,10 +294,10 @@ theorem list_map_resp<A, B>(f, g: A → B, p: (x: A) → f(x) = g(x), xs: List<A
     }
 }
 
-theorem list_join_map_single<A>(xs: List<A>): list_join(xs.map(λ(x: A) => [x])) = xs {
+theorem list_join_map_single<A>(xs: List<A>): list_join(xs.map(λ (x: A) => [x])) = xs {
     match xs {
         [] => Refl(),
-        [x, ..t] with (ih) => cong_cons(x, x, list_join(t.map(λ(a: A) => [a])), t, Refl(), ih),
+        [x, ..t] with (ih) => cong_cons(x, x, list_join(t.map(λ (a: A) => [a])), t, Refl(), ih),
     }
 }
 
@@ -318,12 +318,12 @@ theorem list_join_assoc<A>(xs: List<List<List<A>>>): list_join(xs.map(list_join<
 }
 
 theorem list_join_natural<A, B>(xs: List<List<A>>, f: A → B):
-    list_join(xs.map(λ(x: List<A>) => x.map(f))) = list_join(xs).map(f)
+    list_join(xs.map(λ (x: List<A>) => x.map(f))) = list_join(xs).map(f)
 {
     match xs {
         [] => Refl(),
         [x, ..t] with (ih) =>
-            cong_append_r(x.map(f), list_join(t.map(λ(u: List<A>) => u.map(f))), list_join(t).map(f), ih).trans(map_append(x, list_join(t), f).symm),
+            cong_append_r(x.map(f), list_join(t.map(λ (u: List<A>) => u.map(f))), list_join(t).map(f), ih).trans(map_append(x, list_join(t), f).symm),
     }
 }
 
@@ -336,7 +336,7 @@ fn TypeCat() → Category.[1] {
 theorem option_map_resp<A, B>(f, g: A → B, p: (x: A) → f(x) = g(x), x: Option<A>): x.map(f) = x.map(g) {
     match x {
         None => Refl(),
-        Some(a) => cong(λ(v: B) => Some(v), f(a), g(a), p(a)),
+        Some(a) => cong(λ (v: B) => Some(v), f(a), g(a), p(a)),
     }
 }
 

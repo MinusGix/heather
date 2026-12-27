@@ -308,7 +308,7 @@ theorem ask_until_says<T: Talks, A>(terminal: T, question: Text, reads: Text →
     ∃ happened: List<Said>, terminal.said() = was ++ happened ∧ Said::Until(question, reads, again, got, happened)
 } {
     let Says :=
-        λ(terminal: T) => ∃ happened: List<Said>, T.said(ask_until(terminal, question, reads, again).snd) = T.said(terminal) ++ happened ∧ Said::Until(question, reads, again, ask_until(terminal, question, reads, again).fst, happened);
+        λ (terminal: T) => ∃ happened: List<Said>, T.said(ask_until(terminal, question, reads, again).snd) = T.said(terminal) ++ happened ∧ Said::Until(question, reads, again, ask_until(terminal, question, reads, again).fst, happened);
     measure_induction(
         T.left,
         Says,

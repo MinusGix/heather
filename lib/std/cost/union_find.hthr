@@ -485,7 +485,7 @@ namespace UnionFind {
         top_a: UFRoot(s, a),
         top_b: UFRoot(s, b),
     ): ∃ root: ℕ → ℕ, Forest(s.link(a, b), root) {
-        let good := λ(t: UnionFind) => ∃ root: ℕ → ℕ, Forest(t, root);
+        let good := λ (t: UnionFind) => ∃ root: ℕ → ℕ, Forest(t, root);
         match eq_dec(a, b) {
             Inl(same) => along(good, Condition::taken(same), ⟨root, forest⟩),
             Inr(apart) => {
@@ -497,7 +497,7 @@ namespace UnionFind {
                         let no_lower: ¬(UnionFind::read(s.rank, a) < UnionFind::read(s.rank, b)) := by omega;
                         apply along(good, Condition::skipped(no_lower));
                         let above :=
-                            λ(ranks: List<ℕ>) => ∃ root: ℕ → ℕ, Forest(UnionFind::mk(s.n, UnionFind::set(s.parent, b, a), ranks, s.comps.pred()), root);
+                            λ (ranks: List<ℕ>) => ∃ root: ℕ → ℕ, Forest(UnionFind::mk(s.n, UnionFind::set(s.parent, b, a), ranks, s.comps.pred()), root);
                         let flipped: ¬(b = a) := λ e => apart(e);
                         match eq_dec(UnionFind::read(s.rank, a), UnionFind::read(s.rank, b)) {
                             Inl(tie) => {
@@ -554,7 +554,7 @@ namespace UnionFind {
     ): ∃ root: ℕ → ℕ, Forest(s.union(a, b), root) {
         either_branch(
             both(s.inside(a), s.inside(b)),
-            λ(t: UnionFind) => ∃ root: ℕ → ℕ, Forest(t, root),
+            λ (t: UnionFind) => ∃ root: ℕ → ℕ, Forest(t, root),
             λ yes => {
                 let in_a := leb_reflects(Succ(a), s.n).yes(both_left(_, _, yes));
                 let in_b := leb_reflects(Succ(b), s.n).yes(both_right(_, _, yes));
@@ -568,7 +568,7 @@ namespace UnionFind {
     }
 
     theorem union_size(s: UnionFind, a, b: ℕ): s.union(a, b).n = s.n {
-        let good := λ(t: UnionFind) => t.n = s.n;
+        let good := λ (t: UnionFind) => t.n = s.n;
         either_branch(_, good, λ _ => either_branch(_, good, λ _ => Refl(), λ _ => either_branch(_, good, λ _ => Refl(), λ _ => Refl())), λ _ => Refl())
     }
 

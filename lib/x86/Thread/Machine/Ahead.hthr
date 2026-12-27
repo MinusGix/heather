@@ -58,7 +58,7 @@ namespace Contents {
         a: PAddr, b: Byte,
         at: Member<_>((a, b), bytes),
     ): m(a) = b {
-        same_word(Member::of_all(λ(x: PAddr × Byte) => beq(m(x.fst), x.snd), bytes, h, at))
+        same_word(Member::of_all(λ (x: PAddr × Byte) => beq(m(x.fst), x.snd), bytes, h, at))
     }
 }
 
@@ -75,7 +75,7 @@ namespace Tlb {
         e: PageEntry,
     ): WalkEvent(t, Tlb::read(false, List::range'(a, level.entryBytes()), e)) {
         let k := Member::of_filterMap(
-            λ(w: Walk) => match w.result {
+            λ (w: Walk) => match w.result {
                 table(table) => Some((w.entryAddress(table, la), w.level)),
                 _ => None,
             },
@@ -89,10 +89,10 @@ namespace Tlb {
         }) = Some((a, level)) → WalkEvent(t, Tlb::read(false, List::range'(a, level.entryBytes()), e)) := λ x reached is => match x {
             table(table) => {
                 have same: (k.from.entryAddress(table, la), k.from.level) = (a, level) := Holding::some_same(is);
-                eq_subst_r(λ(z: PAddr × PageLevel) => WalkEvent(t, Tlb::read(false, List::range'(z.fst, z.snd.entryBytes()), e)), same, Below::read_event(k.from, table, la, Mapped::below(mapped, k.from, table, la, u, reached), false, e))
+                eq_subst_r(λ (z: PAddr × PageLevel) => WalkEvent(t, Tlb::read(false, List::range'(z.fst, z.snd.entryBytes()), e)), same, Below::read_event(k.from, table, la, Mapped::below(mapped, k.from, table, la, u, reached), false, e))
             },
-            page(_) => impossible_ft(eq_subst_r(λ(o: Option<PAddr × PageLevel>) => false = o.isSome(), is, Refl())),
-            failed(_) => impossible_ft(eq_subst_r(λ(o: Option<PAddr × PageLevel>) => false = o.isSome(), is, Refl())),
+            page(_) => impossible_ft(eq_subst_r(λ (o: Option<PAddr × PageLevel>) => false = o.isSome(), is, Refl())),
+            failed(_) => impossible_ft(eq_subst_r(λ (o: Option<PAddr × PageLevel>) => false = o.isSome(), is, Refl())),
         };
         by_result(k.from.result, Refl(), k.is)
     }
@@ -111,12 +111,12 @@ namespace EarlyRight {
     ):
         List::foldl(λ b z => if beq(b, z.new) { z.old } else { b }, b, List::filter(λ z => beq(z.addr, a), List::take(missed, x.marked))) = b
     {
-        have none: List::filter(λ z => beq(z.addr, a), List::take(missed, x.marked)) = [] := List::filter_none(λ(z: ByteUpdate) => beq(z.addr, a), List::take(missed, x.marked), λ z held => match beq(z.addr, a).decide() {
+        have none: List::filter(λ z => beq(z.addr, a), List::take(missed, x.marked)) = [] := List::filter_none(λ (z: ByteUpdate) => beq(z.addr, a), List::take(missed, x.marked), λ z held => match beq(z.addr, a).decide() {
             Inr(other) => other,
             Inl(same) =>
                 false_elim(h.marks(z, la, Holding::in_take(missed, x.marked, held), owned, at.trans(same_nat(z.addr, a, same).symm))),
         });
-        eq_subst_l(λ(zs: List<ByteUpdate>) => List::foldl(λ b z => if beq(b, z.new) { z.old } else { b }, b, zs) = b, none, Refl())
+        eq_subst_l(λ (zs: List<ByteUpdate>) => List::foldl(λ b z => if beq(b, z.new) { z.old } else { b }, b, zs) = b, none, Refl())
     }
 
     theorem unmark_right(
@@ -126,19 +126,19 @@ namespace EarlyRight {
         right: RightRead(own, f, mem, code, bytes),
     ): RightRead(own, f, mem, code, bytes.unmark(List::take(missed, x.marked))) {
         let g :=
-            λ(y: PAddr × Byte) => (y.fst, List::foldl(λ b z => if beq(b, z.new) { z.old } else { b }, y.snd, List::filter(λ z => beq(z.addr, y.fst), List::take(missed, x.marked))));
+            λ (y: PAddr × Byte) => (y.fst, List::foldl(λ b z => if beq(b, z.new) { z.old } else { b }, y.snd, List::filter(λ z => beq(z.addr, y.fst), List::take(missed, x.marked))));
         RightRead(
             data = λ data a b la held may at => {
                 let w := Member::of_map(g, bytes, held);
-                have there: a = w.from.fst := same_image(λ(z: PAddr × Byte) => z.fst, w.is);
-                have then': b = g(w.from).snd := same_image(λ(z: PAddr × Byte) => z.snd, w.is);
-                then'.trans(unmarked(h, missed, la, Inl(may), w.from.fst, at.trans(there), w.from.snd).trans(right.data(data, w.from.fst, w.from.snd, la, eq_subst_l(λ(z: PAddr × Byte) => Member<_>(z, bytes), pair_parts(w.from), w.held), may, at.trans(there))))
+                have there: a = w.from.fst := same_image(λ (z: PAddr × Byte) => z.fst, w.is);
+                have then': b = g(w.from).snd := same_image(λ (z: PAddr × Byte) => z.snd, w.is);
+                then'.trans(unmarked(h, missed, la, Inl(may), w.from.fst, at.trans(there), w.from.snd).trans(right.data(data, w.from.fst, w.from.snd, la, eq_subst_l(λ (z: PAddr × Byte) => Member<_>(z, bytes), pair_parts(w.from), w.held), may, at.trans(there))))
             },
             code = λ code a b la c held is at => {
                 let w := Member::of_map(g, bytes, held);
-                have there: a = w.from.fst := same_image(λ(z: PAddr × Byte) => z.fst, w.is);
-                have then': b = g(w.from).snd := same_image(λ(z: PAddr × Byte) => z.snd, w.is);
-                then'.trans(unmarked(h, missed, la, Inr((c, is)), w.from.fst, at.trans(there), w.from.snd).trans(right.code(code, w.from.fst, w.from.snd, la, c, eq_subst_l(λ(z: PAddr × Byte) => Member<_>(z, bytes), pair_parts(w.from), w.held), is, at.trans(there))))
+                have there: a = w.from.fst := same_image(λ (z: PAddr × Byte) => z.fst, w.is);
+                have then': b = g(w.from).snd := same_image(λ (z: PAddr × Byte) => z.snd, w.is);
+                then'.trans(unmarked(h, missed, la, Inr((c, is)), w.from.fst, at.trans(there), w.from.snd).trans(right.code(code, w.from.fst, w.from.snd, la, c, eq_subst_l(λ (z: PAddr × Byte) => Member<_>(z, bytes), pair_parts(w.from), w.held), is, at.trans(there))))
             },
         )
     }
@@ -160,7 +160,7 @@ namespace EarlyRight {
                 data = λ _ a b la held may at => {
                     have seen: m.view(Agent::processor(j)).get(a) = b :=
                         Contents::held(m.view(Agent::processor(j)).get(), bytes, learned.snd, a, b, held);
-                    Eq::trans(seen, eq_subst_r(λ(a: PAddr) => m.view(Agent::processor(j)).get(a) = mem(la), at, h.data(la, may)))
+                    Eq::trans(seen, eq_subst_r(λ (a: PAddr) => m.view(Agent::processor(j)).get(a) = mem(la), at, h.data(la, may)))
                 },
                 code = λ no => impossible_ft(no),
             ),
@@ -178,7 +178,7 @@ namespace EarlyRight {
             Inl(old) => read(h, z, old),
             Inr(new') => match Member::cases(new') {
                 Inl(is) =>
-                    eq_subst_l(λ(z: EarlyRead) => RightRead(own, f, mem, z.code, z.bytes), is, unmark_right(h, missed, y.code, y.bytes, right)),
+                    eq_subst_l(λ (z: EarlyRead) => RightRead(own, f, mem, z.code, z.bytes), is, unmark_right(h, missed, y.code, y.bytes, right)),
                 Inr(no) => Member::none(no),
             },
         })
@@ -193,7 +193,7 @@ namespace EarlyRight {
     ): EarlyRight(own, f, mem, x with { reads = List::map(g, x.reads) }) {
         of_reads(x with { reads = List::map(g, x.reads) }, h.marks, λ z held => {
             let w := Member::of_map(g, x.reads, held);
-            eq_subst_l(λ(z: EarlyRead) => RightRead(own, f, mem, z.code, z.bytes), w.is, eq_subst_l(λ(code: Bool) => RightRead(own, f, mem, code, g(w.from).bytes), same(w.from).fst, eq_subst_l(λ(bytes: Bytes) => RightRead(own, f, mem, w.from.code, bytes), same(w.from).snd, read(h, w.from, w.held))))
+            eq_subst_l(λ (z: EarlyRead) => RightRead(own, f, mem, z.code, z.bytes), w.is, eq_subst_l(λ (code: Bool) => RightRead(own, f, mem, code, g(w.from).bytes), same(w.from).fst, eq_subst_l(λ (bytes: Bytes) => RightRead(own, f, mem, w.from.code, bytes), same(w.from).snd, read(h, w.from, w.held))))
         })
     }
 
@@ -223,7 +223,7 @@ namespace EarlyRight {
         h: EarlyRight(own, f, mem, x),
         loc: Loc,
     ): EarlyRight(own, f, mem, x.wrote(loc)) {
-        of_reads(x.wrote(loc), λ z la held owned at => h.marks(z, la, Member::of_filter(λ(y: ByteUpdate) => ! loc.contains(y.addr), x.marked, held).fst, owned, at), λ z held => read(h, z, held))
+        of_reads(x.wrote(loc), λ z la held owned at => h.marks(z, la, Member::of_filter(λ (y: ByteUpdate) => ! loc.contains(y.addr), x.marked, held).fst, owned, at), λ z held => read(h, z, held))
     }
 
     // The thread's store changes then' was read before it, as it changes memory.
@@ -237,35 +237,35 @@ namespace EarlyRight {
         EarlyRight(own, f, s.after(mem), x.wrote(Stored::at(f.place(), s).loc()) with { reads = List::map(λ y => y.forward(Stored::at(f.place(), s)), x.reads) })
     {
         let bytes := Stored::at(f.place(), s);
-        let g := λ(y: PAddr × Byte) => (y.fst, Address::byteAfter(y.fst, y.snd, bytes));
+        let g := λ (y: PAddr × Byte) => (y.fst, Address::byteAfter(y.fst, y.snd, bytes));
         of_reads(x.wrote(bytes.loc()) with { reads = List::map(λ y => y.forward(bytes), x.reads) }, wrote(h, bytes.loc()).marks, λ z held => {
-            let w := Member::of_map(λ(y: EarlyRead) => y.forward(bytes), x.reads, held);
+            let w := Member::of_map(λ (y: EarlyRead) => y.forward(bytes), x.reads, held);
             let was := read(h, w.from, w.held);
             have now: RightRead(own, f, s.after(mem), w.from.code, List::map(g, w.from.bytes)) := RightRead(
                 data = λ data a b la held may' at => {
                     let v := Member::of_map(g, w.from.bytes, held);
-                    have there: a = v.from.fst := same_image(λ(z: PAddr × Byte) => z.fst, v.is);
+                    have there: a = v.from.fst := same_image(λ (z: PAddr × Byte) => z.fst, v.is);
                     have then': b = Address::byteAfter(v.from.fst, v.from.snd, bytes) :=
-                        same_image(λ(z: PAddr × Byte) => z.snd, v.is);
+                        same_image(λ (z: PAddr × Byte) => z.snd, v.is);
                     have old: v.from.snd = mem(la) :=
-                        was.data(data, v.from.fst, v.from.snd, la, eq_subst_l(λ(z: PAddr × Byte) => Member<_>(z, w.from.bytes), pair_parts(v.from), v.held), may', at.trans(there));
+                        was.data(data, v.from.fst, v.from.snd, la, eq_subst_l(λ (z: PAddr × Byte) => Member<_>(z, w.from.bytes), pair_parts(v.from), v.held), may', at.trans(there));
                     have here: Address::byteAfter(v.from.fst, v.from.snd, bytes) = Address::byteAfter(f.place(la), v.from.snd, bytes) :=
-                        same_image(λ(a: PAddr) => Address::byteAfter(a, v.from.snd, bytes), at.trans(there));
+                        same_image(λ (a: PAddr) => Address::byteAfter(a, v.from.snd, bytes), at.trans(there));
                     then'.trans(here.trans(Placed::stored(placed, la, Inl(may'), s, v.from.snd, may).trans(Holding::after_same(s, mem, la, v.from.snd, old))))
                 },
                 code = λ code a b la c held is at => {
                     let v := Member::of_map(g, w.from.bytes, held);
-                    have there: a = v.from.fst := same_image(λ(z: PAddr × Byte) => z.fst, v.is);
+                    have there: a = v.from.fst := same_image(λ (z: PAddr × Byte) => z.fst, v.is);
                     have then': b = Address::byteAfter(v.from.fst, v.from.snd, bytes) :=
-                        same_image(λ(z: PAddr × Byte) => z.snd, v.is);
+                        same_image(λ (z: PAddr × Byte) => z.snd, v.is);
                     have old: v.from.snd = c :=
-                        was.code(code, v.from.fst, v.from.snd, la, c, eq_subst_l(λ(z: PAddr × Byte) => Member<_>(z, w.from.bytes), pair_parts(v.from), v.held), is, at.trans(there));
+                        was.code(code, v.from.fst, v.from.snd, la, c, eq_subst_l(λ (z: PAddr × Byte) => Member<_>(z, w.from.bytes), pair_parts(v.from), v.held), is, at.trans(there));
                     have here: Address::byteAfter(v.from.fst, v.from.snd, bytes) = Address::byteAfter(f.place(la), v.from.snd, bytes) :=
-                        same_image(λ(a: PAddr) => Address::byteAfter(a, v.from.snd, bytes), at.trans(there));
+                        same_image(λ (a: PAddr) => Address::byteAfter(a, v.from.snd, bytes), at.trans(there));
                     then'.trans(here.trans(Holding::code_stays(placed, la, c, is, s, v.from.snd, may).trans(old)))
                 },
             );
-            eq_subst_l(λ(z: EarlyRead) => RightRead(own, f, s.after(mem), z.code, z.bytes), w.is, now)
+            eq_subst_l(λ (z: EarlyRead) => RightRead(own, f, s.after(mem), z.code, z.bytes), w.is, now)
         })
     }
 
@@ -275,7 +275,7 @@ namespace EarlyRight {
     }
 
     theorem none(own: Rights, f: Frames, mem: Bytewise): All(own, f, mem, None) {
-        λ x is => impossible_ft(eq_subst_r(λ(o: Option<ReadAhead>) => false = o.isSome(), is, Refl()))
+        λ x is => impossible_ft(eq_subst_r(λ (o: Option<ReadAhead>) => false = o.isSome(), is, Refl()))
     }
 
     theorem some(
@@ -398,7 +398,7 @@ namespace Ahead {
         match s generalizing (learned) {
             watch(a, level, entry, next) => {
                 have listed: Member<_>((a, level), c.tlb.entries(r, waiting)) :=
-                    eq_subst_r(λ(b: Bool) => Member<_>((a, level), if b { c.guestTlb.entries(cpu, r, waiting, acc) } else { c.tlb.entries(r, waiting) }), host, next);
+                    eq_subst_r(λ (b: Bool) => Member<_>((a, level), if b { c.guestTlb.entries(cpu, r, waiting, acc) } else { c.tlb.entries(r, waiting) }), host, next);
                 have walk: WalkEvent(t, Tlb::read(false, List::range'(a, level.entryBytes()), entry)) :=
                     Tlb::entry_event(mapped, on, cached, waiting, a, level, listed, entry);
                 Ahead(holding = walked(m, mem, Tlb::read(false, List::range'(a, level.entryBytes()), entry), walk, learned), cached = cached, early = EarlyRight::seen(a, entry.trim(level), old, early))

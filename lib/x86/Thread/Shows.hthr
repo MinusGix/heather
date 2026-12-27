@@ -48,7 +48,7 @@ record PageEntry::Agree(d, e: PageEntry) {
 fn Tables → Sort { PAddr → Option<PageEntry> }
 
 // The tables have an entry at `a`.
-fn Tables::Holds(t: Tables, a: PAddr) → Sort { Sigma(λ(e: PageEntry) => t(a) = Some(e)) }
+fn Tables::Holds(t: Tables, a: PAddr) → Sort { Sigma(λ (e: PageEntry) => t(a) = Some(e)) }
 
 // The lookups that a processor may make in these tables. A cached lookup may also be marked: dirty,
 // about to be dropped, or refused before.

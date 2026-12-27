@@ -48,10 +48,10 @@ theorem one_block_each(step: ℕ): blocks_taken(asked(step)) = step {
 
 theorem doubled_more(k, d: ℕ): doubled(k) <= doubled(k + d) {
     match d {
-        0 => eq_subst_r(λ(n: ℕ) => doubled(k) <= doubled(n), (by omega: k = k + 0), le_refl(_)),
+        0 => eq_subst_r(λ (n: ℕ) => doubled(k) <= doubled(n), (by omega: k = k + 0), le_refl(_)),
         d + 1 with (ih) => {
             have next: doubled(Succ(k + d)) = doubled(k + d) + doubled(k + d) := Refl();
-            eq_subst_r(λ(n: ℕ) => doubled(k) <= doubled(n), (by omega: Succ(k + d) = k + Succ(d)), by omega)
+            eq_subst_r(λ (n: ℕ) => doubled(k) <= doubled(n), (by omega: Succ(k + d) = k + Succ(d)), by omega)
         },
     }
 }
@@ -63,7 +63,7 @@ theorem more_room({ a, b: ℕ }, less: a <= b): room_at(a) <= room_at(b) {
             0 => false_elim((by omega: Empty)),
             b + 1 => {
                 have sum: b = a + (b - a) := by omega;
-                eq_subst_l(λ(n: ℕ) => doubled(a) <= doubled(n), sum, doubled_more(a, b - a))
+                eq_subst_l(λ (n: ℕ) => doubled(a) <= doubled(n), sum, doubled_more(a, b - a))
             },
         },
     }
@@ -107,13 +107,13 @@ theorem Along::memory_says<M: Remembers>(
     yes: fine = true,
 ): Asked_for(h.log, primes_below(limit, out0).len()) {
     match fine {
-        false => none_or_some(cong(λ(b: Bool) => if b { Some(0) } else { None }, _, _, yes)),
+        false => none_or_some(cong(λ (b: Bool) => if b { Some(0) } else { None }, _, _, yes)),
         true => {
             let a: Going(Watched::of(m), limit, out0, limit.toNat(), h, out, v) := a;
             have same: a.xs = primes_below(limit, out0) :=
-                cong(λ(all: Output × Vec<u64>) => all.snd.items, _, _, a.ends);
+                cong(λ (all: Output × Vec<u64>) => all.snd.items, _, _, a.ends);
             have noted: h.log = asked(a.lies.step) ++ [] := a.lies.now.noted;
-            ⟨a.lies.step, noted.trans(append_nil(_)), eq_subst_r(λ(xs: List<u64>) => Tight(a.lies.step, xs.len()), same, a.lies.tight), eq_subst_r(λ(xs: List<u64>) => xs.len() <= room_at(a.lies.step), same, a.lies.fits)⟩
+            ⟨a.lies.step, noted.trans(append_nil(_)), eq_subst_r(λ (xs: List<u64>) => Tight(a.lies.step, xs.len()), same, a.lies.tight), eq_subst_r(λ (xs: List<u64>) => xs.len() <= room_at(a.lies.step), same, a.lies.fits)⟩
         },
     }
 }
@@ -155,7 +155,7 @@ theorem same_primes(limit: u64, k: ℕ):
 }
 
 theorem as_many_primes(limit: u64, a, b: Output): primes_below(limit, a).len() = primes_below(limit, b).len() {
-    cong(λ(v: Vec<u64>) => v.items.len(), _, _, same_primes(limit, limit.toNat(), 0, Vec::mk([]), a, b, by omega))
+    cong(λ (v: Vec<u64>) => v.items.len(), _, _, same_primes(limit, limit.toNat(), 0, Vec::mk([]), a, b, by omega))
 }
 
 fn no_output → Output { Output::mk(Thing { answers: [], asked: [] }) }

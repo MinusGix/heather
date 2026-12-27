@@ -116,7 +116,7 @@ theorem Matrix::det_linear<K: CommRing>(
         0 => false_elim(by omega),
         k + 1 with (ih) => {
             let term :=
-                λ(E: Matrix<K, Succ(k), Succ(k)>, i: ℕ, row: i < Succ(k)) => (-1) ^ i * E[i, 0] * E.minor(i).det();
+                λ (E: Matrix<K, Succ(k), Succ(k)>, i: ℕ, row: i < Succ(k)) => (-1) ^ i * E[i, 0] * E.minor(i).det();
             have each: (∀ i: ℕ, ∀ row: i < Succ(k), term(C, i, row) ≈ term(A, i, row) * c + term(B, i, row)) := λ i row => {
                 have ⟨at_p, others⟩ := h(i, 0, row, by omega);
                 if here: i = p {
@@ -247,7 +247,7 @@ theorem Alternating::exchange<K: CommRing>(
     let q := Succ(p);
     let x := A.row(p);
     let y := A.row(q);
-    let two := λ(x, y: Vector<K, n>) => A.with_row(p, x).with_row(q, y);
+    let two := λ (x, y: Vector<K, n>) => A.with_row(p, x).with_row(q, y);
     have two_at: (∀ x, y: Vector<K, n>, ∀ i, j: ℕ, ∀ row: i < m, ∀ column: j < n, (two(x, y))[i, j] = if i = p { x[j] } else { if i = q { y[j] } else { A[i, j] } }) := λ x y i j row column => {
         rw(Matrix::with_row_at, Matrix::with_row_at);
         if a: i = p { if b: i = q { false_elim(by omega) } else { Refl() } } else { Refl() }
@@ -1007,11 +1007,11 @@ theorem Matrix::det_column_linear<K: CommRing>(
         0 => false_elim(by omega),
         k + 1 with (ih) => {
             let term :=
-                λ(E: Matrix<K, Succ(k), Succ(k)>, i: ℕ, row: i < Succ(k)) => (-1) ^ i * E[i, 0] * E.minor(i).det();
+                λ (E: Matrix<K, Succ(k), Succ(k)>, i: ℕ, row: i < Succ(k)) => (-1) ^ i * E[i, 0] * E.minor(i).det();
             have each: (∀ i: ℕ, ∀ row: i < Succ(k), term(C, i, row) ≈ term(A, i, row) * c + term(B, i, row)) := λ i row => match p {
                 0 => {
                     have others :=
-                        λ(r, j: ℕ, low: r < Succ(k), column: j < k) => h(r, Succ(j), low, by omega).right(by omega);
+                        λ (r, j: ℕ, low: r < Succ(k), column: j < k) => h(r, Succ(j), low, by omega).right(by omega);
                     have from_a: A.minor(i) ≈ C.minor(i) :=
                         Matrix::minor_same(λ r j low column _ => others(r, j, low, column).left);
                     have from_b: B.minor(i) ≈ C.minor(i) :=

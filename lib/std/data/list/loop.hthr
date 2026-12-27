@@ -56,7 +56,7 @@ theorem each_until_from<A, S, R>(body: A → S → Leaving<S, R>, result: S → 
     Loop::each_until(body, result).run((xs.drop(i), s)) = Loop::run(Loop::count_until(xs.len(), λ i s h => body(xs[i], s), result), (i, s))
 {
     let l := Loop::each_until(body, result);
-    let next := λ(p: ℕ × S, h: p.fst < xs.len()) => Loop::next_count(xs.len(), p.fst, p.snd, h);
+    let next := λ (p: ℕ × S, h: p.fst < xs.len()) => Loop::next_count(xs.len(), p.fst, p.snd, h);
     Loop::repeat_until_is<ℕ × S, R>(
         λ s => sub(xs.len(), s.fst),
         λ s => s.fst < xs.len(),

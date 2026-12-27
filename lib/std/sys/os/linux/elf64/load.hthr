@@ -40,12 +40,12 @@ theorem elf_low_nat_concat({ n, m: ℕ }, lo: BitVec(n), hi: BitVec(m)): elf_low
             BNil => Refl(),
             BCons(_, _, _) => Refl(),
         },
-        BCons(_, b, _) with (ih) => cong_fn(λ(v: ℕ) => (v + v) + of_bit(b), ih),
+        BCons(_, b, _) with (ih) => cong_fn(λ (v: ℕ) => (v + v) + of_bit(b), ih),
     }
 }
 
 theorem elf_low_nat_take_low(n, m: ℕ, x: BitVec(n + m)): elf_low_nat(x, n) = BitVec::take_low(n, m, x).toNat() {
-    Eq::trans(cong_fn(λ(w: BitVec(n + m)) => elf_low_nat(w, n), BitVec::concat_take_drop(n, m, x)), elf_low_nat_concat(BitVec::take_low(n, m, x), BitVec::drop_low(n, m, x)))
+    Eq::trans(cong_fn(λ (w: BitVec(n + m)) => elf_low_nat(w, n), BitVec::concat_take_drop(n, m, x)), elf_low_nat_concat(BitVec::take_low(n, m, x), BitVec::drop_low(n, m, x)))
 }
 
 fn static_elf64_offset(address: BitVec(64)) → ℕ { elf_low_nat(address, 16) }
@@ -72,8 +72,8 @@ theorem elf_read_at(
     offset: position = index + count,
     found: code.get(index) = Some(byte),
 ): choose(mapped, (header ++ code).get(position), None) = Some(byte) {
-    let pos := offset.trans(add_comm(index, count).trans(cong(λ(n: ℕ) => n + index, count, header.len(), length)));
-    let read := λ(b: Bool) => choose(b, (header ++ code).get(position), None);
+    let pos := offset.trans(add_comm(index, count).trans(cong(λ (n: ℕ) => n + index, count, header.len(), length)));
+    let read := λ (b: Bool) => choose(b, (header ++ code).get(position), None);
     cong(read, mapped, true, page).trans(cong_fn((header ++ code).get(), pos).trans(nth_append_r(header, code, index).trans(found)))
 }
 
@@ -144,7 +144,7 @@ theorem static_elf64_fetch_more(
 ): FetchedFrom<List<BitVec(8)>>(static_elf64_access(), file, InstructionBytes::mk(address, [byte, next_byte, ..rest])) {
     let build: (access: FetchAccess<List<BitVec(8)>>) → access.executable(file, address) ∧ access.read_byte(file, address) = Some(byte) → FetchedFrom<List<BitVec(8)>>(access, file, InstructionBytes::mk(next, [next_byte, ..rest])) → FetchedFrom<List<BitVec(8)>>(access, file, InstructionBytes::mk(address, [byte, next_byte, ..rest])) := λ access observed suffix => {
         let more :=
-            J(λ(a: BitVec(64), e: next = a) => ReadableBytes(access, file, [next_byte, ..rest], a), suffix.reads, next_correct.symm);
+            J(λ (a: BitVec(64), e: next = a) => ReadableBytes(access, file, [next_byte, ..rest], a), suffix.reads, next_correct.symm);
         FetchedFrom::mk(⟨observed.left, observed.right, no_wrap, more⟩)
     };
     build(static_elf64_access(), static_elf64_observation(file, address, byte, present), tail)

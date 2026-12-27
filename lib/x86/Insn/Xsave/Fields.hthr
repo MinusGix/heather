@@ -332,7 +332,7 @@ namespace XsaveComponent {
     fn start(a: XsaveView, k: XsaveComponent) → ℕ { a.format.offset(a.cpu, k.number()) }
 
     fn fields(a: XsaveView, k: XsaveComponent) → List<XsaveField> {
-        List::map(λ(c: XsaveField) => c with { offset = start(a, k) + c.offset }, contents(a, k))
+        List::map(λ (c: XsaveField) => c with { offset = start(a, k) + c.offset }, contents(a, k))
     }
 
     fn agrees(a: XsaveView, r, s: Regs, k: XsaveComponent) → Bool {

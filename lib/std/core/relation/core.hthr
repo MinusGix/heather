@@ -119,9 +119,9 @@ theorem compose_monotone<A, B, C>(
 }
 
 theorem graph_compose<A, B, C>(f: A → B, g: B → C):
-    RelEquivalent<A, C>(Compose<A, B, C>(RelGraph<A, B>(f), RelGraph<B, C>(g)), RelGraph<A, C>(λ(a: A) => g(f(a))))
+    RelEquivalent<A, C>(Compose<A, B, C>(RelGraph<A, B>(f), RelGraph<B, C>(g)), RelGraph<A, C>(λ (a: A) => g(f(a))))
 {
-    rel_equiv_intro<A, C>(Compose<A, B, C>(RelGraph<A, B>(f), RelGraph<B, C>(g)), RelGraph<A, C>(λ(a: A) => g(f(a))), λ a c h => rel_comp_eq(rel_cong(g, h.proof.left), h.proof.right), λ a c h => ⟨f(a), rel_self(f(a)), h⟩)
+    rel_equiv_intro<A, C>(Compose<A, B, C>(RelGraph<A, B>(f), RelGraph<B, C>(g)), RelGraph<A, C>(λ (a: A) => g(f(a))), λ a c h => rel_comp_eq(rel_cong(g, h.proof.left), h.proof.right), λ a c h => ⟨f(a), rel_self(f(a)), h⟩)
 }
 
 // ---------------------------------------------------------------------------

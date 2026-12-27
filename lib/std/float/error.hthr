@@ -87,8 +87,8 @@ theorem slopes_nonneg_abs(d: Rat, h: rLe(d.abs(), rone())): NonNeg(radd(rone(), 
 
 theorem prod_one_add_nonneg(ds: List<Rat>, u: Rat, h: rLe(u, rone())): AllAbsLe(ds, u) → NonNeg(prod_one_add(ds)) {
     match ds {
-        [] => λ(p: Unit) => ofNat_nonneg(1),
+        [] => λ (p: Unit) => ofNat_nonneg(1),
         [d, ..t] with (ih) =>
-            λ(p: AllAbsLe([d, ..t], u)) => rmul_nonneg(prod_one_add(t), radd(rone(), d), ih(p.right), slopes_nonneg_abs(d, rle_trans(d.abs(), u, rone(), p.left, h))),
+            λ (p: AllAbsLe([d, ..t], u)) => rmul_nonneg(prod_one_add(t), radd(rone(), d), ih(p.right), slopes_nonneg_abs(d, rle_trans(d.abs(), u, rone(), p.left, h))),
     }
 }

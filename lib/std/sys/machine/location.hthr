@@ -26,7 +26,7 @@ fn write_at<S, A>(location: Location<S, A>, state: S, value: A) → S { location
 // their law records is a follow-up proof surface; the data operation itself
 // neither assumes nor fabricates those laws.
 fn compose_location<S, A, B>(outer: Location<S, A>, inner: Location<A, B>) → Location<S, B> {
-    Location::mk<S, B>(λ(state: S) => inner.read(outer.read(state)), λ(state: S) => λ(value: B) => outer.write(state, inner.write(outer.read(state), value)))
+    Location::mk<S, B>(λ (state: S) => inner.read(outer.read(state)), λ (state: S) => λ (value: B) => outer.write(state, inner.write(outer.read(state), value)))
 }
 
 theorem lawful_get_put<S, A>(

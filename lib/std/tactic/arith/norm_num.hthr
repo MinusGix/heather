@@ -68,7 +68,7 @@ fn norm_num_any(ev: NormNumEval, vs: List<Expr>, want: Bool) → Bool {
     }
 }
 
-fn norm_num_proofs(vs: List<Expr>, proof: Expr) → List<Expr> { vs.map(λ(v: Expr) => proof) }
+fn norm_num_proofs(vs: List<Expr>, proof: Expr) → List<Expr> { vs.map(λ (v: Expr) => proof) }
 
 fn norm_num_first(ev: NormNumEval, cs: List<NormNumCheck>) → NormNumResult {
     match cs {
@@ -435,7 +435,7 @@ theorem norm_num_refuted():
 // numerals. Global 7 is strict comparison, 8 is its positive closer.
 fn norm_num_example_ctx() → NormNumContext {
     let names := NormNumNames::mk(NormNumLaw::mk(1, 2, 3), NormNumLaw::mk(4, 5, 6), NormNumLaw::mk(7, 8, 9), None);
-    NormNumContext::mk(NormNumEval::mk(λ(v: Expr) => Some(norm_num_nat_ltb(2, 3)), 10, 11), λ(c: NormNumCarrier) => Some(names), λ(g: ℕ) => Some(NormNumAt::mk(NCNat, NNLt)), λ(i: ℕ) => Some(NCNat), None, λ(i: ℕ) => None<ℕ × ℕ>, None, None, λ(i: ℕ) => None<Expr>, λ(l, r: ℕ) => None<NormNumSides>)
+    NormNumContext::mk(NormNumEval::mk(λ (v: Expr) => Some(norm_num_nat_ltb(2, 3)), 10, 11), λ (c: NormNumCarrier) => Some(names), λ (g: ℕ) => Some(NormNumAt::mk(NCNat, NNLt)), λ (i: ℕ) => Some(NCNat), None, λ (i: ℕ) => None<ℕ × ℕ>, None, None, λ (i: ℕ) => None<Expr>, λ (l, r: ℕ) => None<NormNumSides>)
 }
 
 fn norm_num_example_snapshot() → SnapInfo {

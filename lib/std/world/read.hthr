@@ -93,7 +93,7 @@ theorem Read::sees_all<R: Read, S, T>(
     None => ends(Read::all(from).snd, sees(s, Read::all(from).fst.text)),
     Some(why) => breaks(Read::all(from).snd, why),
 } {
-    let Sees := λ(from: R) => ∀ s: S, runs(from, s) = match Read::all(from).fst.trouble {
+    let Sees := λ (from: R) => ∀ s: S, runs(from, s) = match Read::all(from).fst.trouble {
         None => ends(Read::all(from).snd, sees(s, Read::all(from).fst.text)),
         Some(why) => breaks(Read::all(from).snd, why),
     };
@@ -289,7 +289,7 @@ theorem Input::next_is<R: Fetch>(
 
 // **What it gives is what the file still had:** all of it, or a beginning and the trouble.
 theorem Input::reads<R: Fetches>(file: R): Read::all(Input::new(file)).fst.Of(R.rest(file)) {
-    let Tells := λ(from: Input<R>) => from.stopped = false → Read::all(from).fst.Of(R.rest(from.inner));
+    let Tells := λ (from: Input<R>) => from.stopped = false → Read::all(from).fst.Of(R.rest(from.inner));
     (Read::induct(
         Tells,
         λ from later fresh => {

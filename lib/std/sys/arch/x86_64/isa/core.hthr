@@ -2194,7 +2194,7 @@ fn extend_value(kind: ExtendKind, wide: Bool, source: BitVec(64)) → BitVec(64)
 }
 
 fn legacy_source(kind: ExtendKind, source: Gpr32Low, gprs: Gprs) → BitVec(64) {
-    let byte_high := λ(r: Gpr) => BitVec::zero_extend(56, high8(read_gpr(r, gprs)));
+    let byte_high := λ (r: Gpr) => BitVec::zero_extend(56, high8(read_gpr(r, gprs)));
     let high := match source {
         Esp => byte_high(Rax),
         Ebp => byte_high(Rcx),
@@ -2718,7 +2718,7 @@ theorem Flags::fill_self(flags: Flags): flags.fill(flags) = flags {
 
 theorem fill_undefined_self<M>(state: MachineState<M>): fill_undefined(state, state.flags) = state {
     match state {
-        MachineState::mk(g, f, r, m) => cong_fn(λ(x: Flags) => MachineState::mk(g, x, r, m), Flags::fill_self(f)),
+        MachineState::mk(g, f, r, m) => cong_fn(λ (x: Flags) => MachineState::mk(g, x, r, m), Flags::fill_self(f)),
     }
 }
 
@@ -2727,8 +2727,8 @@ theorem execute_safe_outcome<M>(
     safe: fault = false,
 ): ExecuteOutcome(fault, normal, Returned(normal)) {
     let e := fill_undefined_self(normal).symm;
-    let r := cong_fn(λ(x: MachineState<M>) => Returned<MachineState<M>, Exception>(x), e);
-    J(λ(x: Bool, q: false = x) => ExecuteOutcome(x, normal, Returned(normal)), ⟨normal.flags, r⟩, safe.symm)
+    let r := cong_fn(λ (x: MachineState<M>) => Returned<MachineState<M>, Exception>(x), e);
+    J(λ (x: Bool, q: false = x) => ExecuteOutcome(x, normal, Returned(normal)), ⟨normal.flags, r⟩, safe.symm)
 }
 
 fn is_rex(byte: BitVec(8)) → Bool {
@@ -2820,7 +2820,7 @@ theorem rebuild_imm_step(
     ok: high = BitVec::drop_low(8, n, value),
 ): BitVec::take_low(8, n, value).concat(high) = value {
     let lo := BitVec::take_low(8, n, value);
-    cong_fn(λ(x: BitVec(n)) => lo.concat(x), ok).trans(BitVec::concat_take_drop(8, n, value))
+    cong_fn(λ (x: BitVec(n)) => lo.concat(x), ok).trans(BitVec::concat_take_drop(8, n, value))
 }
 
 fn rebuild_imm24(value: BitVec(24)) → BitVec(24) {
@@ -2856,7 +2856,7 @@ theorem Flags::fill_erase(flags, other: Flags): flags.fill(other).erase() = flag
 theorem erase_fill<M>(state: MachineState<M>, other: Flags):
     erase_undefined(fill_undefined(state, other)) = erase_undefined(state)
 {
-    cong_fn(λ(flags: Flags) => state.with_flags(flags), Flags::fill_erase(state.flags, other))
+    cong_fn(λ (flags: Flags) => state.with_flags(flags), Flags::fill_erase(state.flags, other))
 }
 
 theorem Flags::erase_twice(flags: Flags): flags.erase().erase() = flags.erase() {

@@ -185,7 +185,7 @@ namespace Operands {
 theorem Operands::applied_is({ n: ℕ }, f: VecFn, old, left, right: Bits(n)):
     Made::by (Operands::applied(f, n, n), (old, (left, (right, ())))) = f(n, old, left, right)
 {
-    Made::is(Operands::applied(f, n, n), (old, (left, (right, ())))).trans(map_eq(λ(x: Bits(n)) => f(n, old, left, x), _, _, BitVec::ofNat_toNat(right)))
+    Made::is(Operands::applied(f, n, n), (old, (left, (right, ())))).trans(map_eq(λ (x: Bits(n)) => f(n, old, left, x), _, _, BitVec::ofNat_toNat(right)))
 }
 
 namespace OrMmx {
@@ -457,7 +457,7 @@ namespace SimdMove {
                 }
             },
             vinsert(lane, block, v, index) =>
-                Operands::recipe(Packed::operands(VecMem::source, lane.size(), v), λ(s: VecShape::Shape) => Shape::noFaultSuppression(s) with { length = block.length() }, λ _ _ left x => Lanes::setLaneAt(index.toNat(), left, Bits::zext(block.length().bits(), x))),
+                Operands::recipe(Packed::operands(VecMem::source, lane.size(), v), λ (s: VecShape::Shape) => Shape::noFaultSuppression(s) with { length = block.length() }, λ _ _ left x => Lanes::setLaneAt(index.toNat(), left, Bits::zext(block.length().bits(), x))),
             vextract(_, block, v, index) => {
                 let l := block.length();
                 let half: Words([Shape::bits(s)]) → Bits(l.bits()) :=

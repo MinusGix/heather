@@ -94,7 +94,7 @@ namespace Native {
             link(Output::write::native, program, Refl(), (writes, ()));
         have linked: LinkedCode(_, _, pass::native, program) :=
             link(pass::native, program, Refl(), (fills, (sends, ())));
-        Standalone::Does::mk(⟨_, Refl()⟩, λ o _ m => along(λ(page: Text) => Returns(program)(pass_program.routine(), main_given(pass_program.room, pass_program.lent, m, o), Inl(pass_after(page, o))), m.zeros, runs(pass::native, program, linked)(m.xs, (page_small(m.xs, m.long), ()), input_of(o), ((), ()), output_of(o), ((), ()))))
+        Standalone::Does::mk(⟨_, Refl()⟩, λ o _ m => along(λ (page: Text) => Returns(program)(pass_program.routine(), main_given(pass_program.room, pass_program.lent, m, o), Inl(pass_after(page, o))), m.zeros, runs(pass::native, program, linked)(m.xs, (page_small(m.xs, m.long), ()), input_of(o), ((), ()), output_of(o), ((), ()))))
     }
 
     // **From `pass` to the machine.** Linux started the file with whatever arguments, and gives

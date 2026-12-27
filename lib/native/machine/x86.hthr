@@ -330,7 +330,7 @@ namespace Native {
         below_: d < 15,
         is_: v.rip.add(by_) = to,
     ): InsDoes(f, v, Instr::move(Move::lea(Size16Up::b64, reg(d), ahead(by_))), s.set(d, to)) {
-        λ u => Does::bind(_, _, v, _, ((), eq_subst_l(λ(x: Bits(64)) => Does(own, Act::writeGpr(Size::b64, reg(d), Act::low(Size::b64, x)), v, λ _ w => Holds(own, f, s.set(d, to), w)), Does::moved_is(v.rip, by_).trans(is_), write_reg(h, Size::b64, d, below_, _, _, λ w g => g))))
+        λ u => Does::bind(_, _, v, _, ((), eq_subst_l(λ (x: Bits(64)) => Does(own, Act::writeGpr(Size::b64, reg(d), Act::low(Size::b64, x)), v, λ _ w => Holds(own, f, s.set(d, to), w)), Does::moved_is(v.rip, by_).trans(is_), write_reg(h, Size::b64, d, below_, _, _, λ w g => g))))
     }
 
     // The lines of an instruction that is `k` bytes into the routine.
@@ -386,9 +386,9 @@ namespace Native {
     ): Goes_past(f, Q, past_lines(after_bytes(base, k), address_from(at_, k, d, i)), s, v) {
         let by_ := from_to(at_.here + k, 7, i);
         have begins: v.rip = after_bytes(K.home, at_.here + k) :=
-            here.trans(map_eq(λ(a: Linear) => after_bytes(a, k), _, _, program.here).trans(after_two(K.home, at_.here, k)));
+            here.trans(map_eq(λ (a: Linear) => after_bytes(a, k), _, _, program.here).trans(after_two(K.home, at_.here, k)));
         have goes: after_bytes(v.rip, 7).add(by_) = constant_at(K.home, i) :=
-            map_eq(λ(a: Linear) => after_bytes(a, 7).add(by_), _, _, begins).trans(jump_there(K.home, at_.here + k, 7, i));
+            map_eq(λ (a: Linear) => after_bytes(a, 7).add(by_), _, _, begins).trans(jump_there(K.home, at_.here + k, 7, i));
         Arrives::runs(s, v, gets_some(frame_shown(f), s.set(d, constant_at(K.home, i)), v, _), line_does(own, f.sound, λ w => Holds(own, f, s.set(d, constant_at(K.home, i)), w), v, _, _, _, Refl(), here, there, λ u => address_does(frame_shown(f).moved(s, v, _, h), d, by_, _, reg_ok(d, can.fst), goes, u)), λ w g => Arrives::now(s.set(d, constant_at(K.home, i)), w, (can.snd, g)))
     }
 
@@ -442,9 +442,9 @@ namespace Native {
         let k := is_.witness;
         let p := is_.proof;
         have is_past: past_lines(la, ls) = past_lines(after_bytes(base, k), code_of_step(at_, k, i)) :=
-            cong_args(λ(a: Linear) (ls: List<AsmLine>) => past_lines(a, ls), p.fst, p.snd);
+            cong_args(λ (a: Linear) (ls: List<AsmLine>) => past_lines(a, ls), p.fst, p.snd);
         have goal: Goes_past(f, Q, past_lines(after_bytes(base, k), code_of_step(at_, k, i)), s, v) :=
-            step_does(f, conv, K, base, at_, program, i, k, s, v, Q, can, h, here.trans(p.fst), eq_subst_r(λ(a: Linear) => Lines(own, a, code_of_step(at_, k, i)), p.fst, eq_subst_r(λ(ls: List<AsmLine>) => Lines(own, la, ls), p.snd, there)), low_at(_, _, is_past.symm, low));
+            step_does(f, conv, K, base, at_, program, i, k, s, v, Q, can, h, here.trans(p.fst), eq_subst_r(λ (a: Linear) => Lines(own, a, code_of_step(at_, k, i)), p.fst, eq_subst_r(λ (ls: List<AsmLine>) => Lines(own, la, ls), p.snd, there)), low_at(_, _, is_past.symm, low));
         Arrives::weaken(s, v, goal, λ t w g => (g.fst, (g.snd.fst, Eq::trans(g.snd.snd, is_past))))
     }
 

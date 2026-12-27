@@ -25,7 +25,7 @@ namespace Places {
     {
         match long {
             None =>
-                λ one h => ⟨0, (along(λ(m: ℕ) => 0 < m, one, first_low(0)), mapped(λ(i: ℕ) => [i, ..q], std::num::nat::plus_zero_right(x)).trans(h))⟩,
+                λ one h => ⟨0, (along(λ (m: ℕ) => 0 < m, one, first_low(0)), mapped(λ (i: ℕ) => [i, ..q], std::num::nat::plus_zero_right(x)).trans(h))⟩,
             Some(_) => λ _ h => h,
         }
     }
@@ -58,8 +58,8 @@ namespace Places {
         λ p at_p => (
             λ z at_z => {
                 let ⟨j, low, is_p⟩ := cut_cells(two, q, y, l, p, b, at_p);
-                let ⟨i, less, is_z⟩ := cut_cells(one, q, x, m, z, a, along(λ(v: Cell) => Points(v, z), holds, at_z));
-                along(λ(p: Path) => Apart(p, z), is_p, along(Apart([y + j, ..q]), is_z, cells_apart(q, y + j, x + i, λ e => no_common(x, m, y, l, i, j, h, less, low, e))))
+                let ⟨i, less, is_z⟩ := cut_cells(one, q, x, m, z, a, along(λ (v: Cell) => Points(v, z), holds, at_z));
+                along(λ (p: Path) => Apart(p, z), is_p, along(Apart([y + j, ..q]), is_z, cells_apart(q, y + j, x + i, λ e => no_common(x, m, y, l, i, j, h, less, low, e))))
             },
             (),
         )

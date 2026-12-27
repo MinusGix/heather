@@ -127,7 +127,7 @@ namespace Parsed {
 
     theorem flag_false: Prefixes::flag(false) = 0 { Refl() }
 
-    theorem always_lookup(P: Head → Sort, c: Byte, l: List<Byte × Sigma(λ(h: Head) => P(h))>):
+    theorem always_lookup(P: Head → Sort, c: Byte, l: List<Byte × Sigma(λ (h: Head) => P(h))>):
         Basics::Always<_>(P, List::lookup(c, List::map(λ p => (p.fst, p.snd.fst), l)))
     {
         match l {
@@ -196,7 +196,7 @@ namespace Parsed {
         (¬(s = Seg::ds) → Next(d, h, p, segmented(d, h, p, s))) × Next(d, h, p, segmented(d, h, p, s) with { prefix3E = true })
     {
         let room :=
-            λ(x: Bool, a: Option<Seg>) => segment_more(Prefixes::flag(x || a.isSome()), Prefixes::flag(h.prefix67), Prefixes::flag(h.lock), Prefixes::flag(h.prefix66), Prefixes::flag(bne(h.rep, Rep::none)), Prefixes::flag(h.prefix3E || h.seg.isSome()), segment_flag(_, _));
+            λ (x: Bool, a: Option<Seg>) => segment_more(Prefixes::flag(x || a.isSome()), Prefixes::flag(h.prefix67), Prefixes::flag(h.lock), Prefixes::flag(h.prefix66), Prefixes::flag(bne(h.rep, Rep::none)), Prefixes::flag(h.prefix3E || h.seg.isSome()), segment_flag(_, _));
         let plain := legacyOnly(d, h, p, h.lock, h.prefix66, h.prefix67, h.prefix3E, h.rep, h.seg);
         let with_s := legacyOnly(d, h, p, h.lock, h.prefix66, h.prefix67, h.prefix3E, h.rep, Some(s));
         let long: Bool := d.is64Bit() && (! d.allSegments);
@@ -246,12 +246,12 @@ namespace Parsed {
         let addr: Next(d, h, p, head(h.lock, h.prefix66, true, h.rep, h.seg)) :=
             new(d, h, p, p.seg, kept, by ground(prefixCount, legacyOnly, Prefixes::flag, Head::empty));
         let seg :=
-            λ(s: Seg) => step_more(Prefixes::flag(h.prefix3E || Some(s).isSome()), Prefixes::flag(h.prefix67), Prefixes::flag(h.lock), Prefixes::flag(h.prefix66), Prefixes::flag(bne(h.rep, Rep::none)), a, step_flag(_, _));
+            λ (s: Seg) => step_more(Prefixes::flag(h.prefix3E || Some(s).isSome()), Prefixes::flag(h.prefix67), Prefixes::flag(h.lock), Prefixes::flag(h.prefix66), Prefixes::flag(bne(h.rep, Rep::none)), a, step_flag(_, _));
         let fs: Next(d, h, p, head(h.lock, h.prefix66, h.prefix67, h.rep, Some(Seg::fs))) :=
             new(d, h, p, λ _ => inr(inr(inl(Refl()))), (λ q => by ground(q), λ _ _ => Refl()), seg(Seg::fs));
         let gs: Next(d, h, p, head(h.lock, h.prefix66, h.prefix67, h.rep, Some(Seg::gs))) :=
             new(d, h, p, λ _ => inr(inr(inr(Refl()))), (λ q => by ground(q), λ _ _ => Refl()), seg(Seg::gs));
-        let l: List<Byte × Sigma(λ(j: Head) => Next(d, h, p, j))> := [
+        let l: List<Byte × Sigma(λ (j: Head) => Next(d, h, p, j))> := [
             (bv(0xF0, 8), (_, lock)),
             (bv(0xF2, 8), (_, repne)),
             (bv(0xF3, 8), (_, rep)),
@@ -273,7 +273,7 @@ namespace Prefixed {
     theorem step(d: Dialect, h, h': Head, c: Byte, p: Prefixed(d, h), e: Head::withPrefix(d, h, c) = Some(h')):
         Prefixed(d, h') × Le(Parsed::prefixCount(h') + Prefixes::flag(h'.rex), Parsed::prefixCount(h) + Prefixes::flag(h.rex) + 1)
     {
-        Parsed::step(d, h, p, c).holds(h', Path::carry(λ(j: Head) => Head::withPrefix(d, j, c) = Some(h'), p.shape, e))
+        Parsed::step(d, h, p, c).holds(h', Path::carry(λ (j: Head) => Head::withPrefix(d, j, c) = Some(h'), p.shape, e))
     }
 }
 

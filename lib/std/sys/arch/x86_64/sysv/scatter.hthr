@@ -7,10 +7,10 @@ import std::data::list::list;
 
 // RBX is the cursor, saved below the hidden destination pointer.
 // RAX becomes the public result immediately after its value is stored.
-fn scalar_regs(rs: List<Gpr>, g: Gprs) → List<BitVec(64)> { rs.map(λ(r: Gpr) => read_gpr(r, g)) }
+fn scalar_regs(rs: List<Gpr>, g: Gprs) → List<BitVec(64)> { rs.map(λ (r: Gpr) => read_gpr(r, g)) }
 
 theorem scalar_len(rs: List<Gpr>, g: Gprs): scalar_regs(rs, g).len() = rs.len() {
-    len_map(rs, λ(r: Gpr) => read_gpr(r, g))
+    len_map(rs, λ (r: Gpr) => read_gpr(r, g))
 }
 
 fn scatter_store(r: Gpr) → List<BitVec(8)> { word_store_bytes(WordStore::mk(Rbx, r)) }

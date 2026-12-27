@@ -154,7 +154,7 @@ theorem halves_place(k, lo, hi: ℕ, from: lo <= k, to: k <= hi): halves(lo, hi)
     if some: lo < hi {
         let m := lo + (hi - lo) / 2;
         let right :=
-            λ(yes: Bool) => Method::result(if yes { halves(m + 1, hi) } else { halves(lo, m) }, belongs_at(k)) = k;
+            λ (yes: Bool) => Method::result(if yes { halves(m + 1, hi) } else { halves(lo, m) }, belongs_at(k)) = k;
         if before: m < k { along(right, goes_before(m, k, before), halves_place(k, m + 1, hi, by omega, to)) } else { along(right, goes_after(m, k, by omega), halves_place(k, lo, m, from, by omega)) }
     } else {
         (by omega: lo = k)
@@ -195,11 +195,11 @@ theorem halves_next<A: Compare>(
 ): {
     let says := goes(xs, key);
     let GoesOn :=
-        λ(rest: Method<ℕ, Bool, ℕ>) => halves(lo, hi).result(says) = rest.result(says) ∧ halves(lo, hi).questions(says) = (rest.questions(says)) + 1;
+        λ (rest: Method<ℕ, Bool, ℕ>) => halves(lo, hi).result(says) = rest.result(says) ∧ halves(lo, hi).questions(says) = (rest.questions(says)) + 1;
     (xs[m] < key → GoesOn(halves(next, hi))) ∧ (¬(xs[m] < key) → GoesOn(halves(lo, m)))
 } {
     let says := goes(xs, key);
-    let then := λ(before: Bool) => if before { halves(next, hi) } else { halves(lo, m) };
+    let then := λ (before: Bool) => if before { halves(next, hi) } else { halves(lo, m) };
     have asks: halves(lo, hi) = Method::ask(m, then) := {
         rw(after, is);
         halves_eq(lo, hi).trans(Condition::taken(some))

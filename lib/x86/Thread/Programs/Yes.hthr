@@ -127,7 +127,7 @@ namespace Yes {
         start: v.rip = base,
         there: Linux::Text(own, v.mem, base + bv(26, 64), text),
     ): Eventually(own.using(features), Asking(own, base), v) {
-        Program::run(own := own.using(features), base := base, lines := code, p, [22], Asking(own, base), 0, v, start.trans(Linear::plus_zero(base).symm), λ us => Asking(rip = Refl(), rax = Refl(), ready = Ready(rdi = Refl(), rsi = map_eq(λ(a: Linear) => a + bv(14, 64), _, _, Linear::plus_plus(base, 5, 7)).trans(Linear::plus_plus(base, 12, 14)), rdx = Refl(), text = there)))
+        Program::run(own := own.using(features), base := base, lines := code, p, [22], Asking(own, base), 0, v, start.trans(Linear::plus_zero(base).symm), λ us => Asking(rip = Refl(), rax = Refl(), ready = Ready(rdi = Refl(), rsi = map_eq(λ (a: Linear) => a + bv(14, 64), _, _, Linear::plus_plus(base, 5, 7)).trans(Linear::plus_plus(base, 12, 14)), rdx = Refl(), text = there)))
     }
 
     theorem again(
@@ -154,11 +154,11 @@ namespace Yes {
         have writing: (w: View) → Asking(own, base, w) → Linux::Writing(mine, w, bv(1, 64), text) := λ w a => {
             let r := a.ready;
             have here: SysCall::Here(mine, w) :=
-                eq_subst_l(λ(a: Linear) => mine.Holds(a, SysCall::bytes), a.rip, Code::placed_from(mine, base, code, 22, p.placed).fst);
-            Linux::Writing(here = here, number = a.rax, file = r.rdi, size = map_eq(λ(x: Bits(64)) => x.toNat(), _, _, r.rdx), text = eq_subst_l(λ(a: Linear) => Linux::Text(own, w.mem, a, text), r.rsi, r.text))
+                eq_subst_l(λ (a: Linear) => mine.Holds(a, SysCall::bytes), a.rip, Code::placed_from(mine, base, code, 22, p.placed).fst);
+            Linux::Writing(here = here, number = a.rax, file = r.rdi, size = map_eq(λ (x: Bits(64)) => x.toNat(), _, _, r.rdx), text = eq_subst_l(λ (a: Linear) => Linux::Text(own, w.mem, a, text), r.rsi, r.text))
         };
         have about: (o: World) → (o.numbers = Numbers::start_with(init, About::apart)) → (o.numbers.about(write) = About::output) :=
-            λ o same => map_eq(λ(n: Numbers) => n.about(write), _, _, same).trans(Numbers::Same_slot::from_start(init, About::apart).about(write));
+            λ o same => map_eq(λ (n: Numbers) => n.about(write), _, _, same).trans(Numbers::Same_slot::from_start(init, About::apart).about(write));
         match left generalizing (o, numbers, is, always, w, a) {
             [] =>
                 Proceeds::writes(writing(w, a), about(o, numbers), λ _ => always_more(o, always), λ _ _ some _ => false_elim(nil_cons(Eq::trans(is, some)))),
@@ -166,7 +166,7 @@ namespace Yes {
                 let after := o.ask(About::output, write);
                 let w' := Linux::behind(w, Linux::Service::write, x, u);
                 have rip: w'.rip = base + bv(24, 64) :=
-                    map_eq(λ(a: Linear) => a + bv(2, 64), _, _, a.rip).trans(Linear::plus_plus(base, 22, 2));
+                    map_eq(λ (a: Linear) => a + bv(2, 64), _, _, a.rip).trans(Linear::plus_plus(base, 22, 2));
                 Proceeds::runs(after, w', Asking(own, base), again(p, w', Back(rip = rip, ready = a.ready)), later(after, numbers, World::takes_one(o.thing(About::output), write, answer, left, is), always_more(o, always)))
             }),
         }

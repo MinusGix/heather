@@ -64,7 +64,7 @@ namespace Guard {
 
 namespace Arithmetic {
     fn productFlags({ n: ℕ }, u: ChipResult, a, b: Bits(n), overflows: Bool) → FlagChange {
-        FlagChange::leaving(λ(f: Flags) => f with { cf = overflows, of = overflows }, [Flag::pf, Flag::af, Flag::zf, Flag::sf], u, _, [a, b])
+        FlagChange::leaving(λ (f: Flags) => f with { cf = overflows, of = overflows }, [Flag::pf, Flag::af, Flag::zf, Flag::sf], u, _, [a, b])
     }
 
     fn lowProduct({ n: ℕ }, effect: FlagEffect, a, b: Bits(n)) → Sem(Bits(n)) {

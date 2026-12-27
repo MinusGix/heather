@@ -285,13 +285,13 @@ namespace Native {
 
     // A register to write to. If all are in use, a word goes to a slot.
     fn some_register(up: ℕ, hs: Know, needs: Needs, taken: List<ℕ>, hint: Option<ℕ>) → Moved {
-        let good := λ(p: ℕ) => and_then(is_reg(p), and_then(within(p, taken).not(), free(hs, needs, p)));
+        let good := λ (p: ℕ) => and_then(is_reg(p), and_then(within(p, taken).not(), free(hs, needs, p)));
         let hinted := match hint {
             None => None,
             Some(p) => way(good(p), Some(p), None),
         };
         // One that is empty is better than a second place of a word that is needed again.
-        let empty := λ(p: ℕ) => and_then(good(p), holds_needed(hs, needs, p).not());
+        let empty := λ (p: ℕ) => and_then(good(p), holds_needed(hs, needs, p).not());
         match or_else(hinted, or_else(find_first(any_may_change, empty), find_first(registers, good))) {
             Some(p) => Moved::mk([], hs, p),
             None => match last_used(hs, needs, taken) {
@@ -373,7 +373,7 @@ namespace Native {
 
     // As for words: a vector register to write to. If all are in use, a value goes to two slots.
     fn some_vector(up: ℕ, hs: Know, needs: Needs, taken: List<ℕ>, hints: List<ℕ>) → Moved {
-        let good := λ(p: ℕ) => and_then(is_xmm(p), and_then(within(p, taken).not(), vec_free(hs, needs, p)));
+        let good := λ (p: ℕ) => and_then(is_xmm(p), and_then(within(p, taken).not(), vec_free(hs, needs, p)));
         match or_else(find_first(hints, good), find_first(wide_registers, good)) {
             Some(p) => Moved::mk([], hs, p),
             None => match last_vector(hs, needs, taken) {
@@ -594,7 +594,7 @@ namespace Native {
             },
             {
                 // In place of the first operand, if it isn't needed any more and no place is better.
-                let good := λ(p: ℕ) => and_then(is_reg(p), free(s.hs, later, p));
+                let good := λ (p: ℕ) => and_then(is_reg(p), free(s.hs, later, p));
                 let r := some_register(up, s.hs, later, [], find_first(good_places(hint, s.xs), good));
                 Ready::mk(start ++ r.cs, s.xs, r.at_, r.hs)
             },
@@ -682,7 +682,7 @@ namespace Native {
     // A move whose target has nothing that is still needed. Slots go first, while there are
     // more registers to go through.
     fn next_move(todo, hs: Know, needs: Needs) → Option<ℕ × Arg> {
-        let first := λ(test: ℕ → Bool) => first_move(todo, λ p => and_then(test(p), free(hs, needs, p)));
+        let first := λ (test: ℕ → Bool) => first_move(todo, λ p => and_then(test(p), free(hs, needs, p)));
         match first(λ p => is_reg(p).not()) {
             Some(h) => Some(h),
             None => first(is_reg),
@@ -832,8 +832,8 @@ namespace Native {
 
     // Where a vector value is, if it is in a register, or in another register, or in two slots.
     fn vec_choice(up: ℕ, hs: Know, hint: Option<ℕ>, k: ℕ, used, kept: List<ℕ>) → ℕ {
-        let open := λ(p: ℕ) => and_then(within(p, used).not(), within(Succ(p), used).not());
-        let unused := λ(p: ℕ) => and_then(is_xmm(p), and_then(open(p), within(p, kept).not()));
+        let open := λ (p: ℕ) => and_then(within(p, used).not(), within(Succ(p), used).not());
+        let unused := λ (p: ℕ) => and_then(is_xmm(p), and_then(open(p), within(p, kept).not()));
         let ps := vec_places(hs, k);
         match or_else(find_first(ps, λ p => and_then(is_xmm(p), open(p))), or_else(find_first(hint_list(hint), unused), or_else(find_first(wide_registers, unused), find_first(ps, open)))) {
             Some(p) => p,
@@ -858,15 +858,15 @@ namespace Native {
                     [(p, Arg::at_(k)), (Succ(p), Arg::at_(Succ(k))), ..rest([p, Succ(p), ..used], kept)]
                 },
                 {
-                    let open := λ(p: ℕ) => within(p, used).not();
-                    let unused := λ(p: ℕ) => and_then(open(p), within(p, kept).not());
+                    let open := λ (p: ℕ) => within(p, used).not();
+                    let unused := λ (p: ℕ) => and_then(open(p), within(p, kept).not());
                     let ps := places(hs, Arg::at_(k));
                     // The first `up` slots are for the arguments of calls, so nothing waits there.
                     let hinted := match hints(k) {
                         None => None,
                         Some(p) => way(and_then(either(is_reg(p), leb(15 + up, p)), unused(p)), Some(p), None),
                     };
-                    let new_register := λ(_: Bool) => or_else(hinted, find_first(registers, unused));
+                    let new_register := λ (_: Bool) => or_else(hinted, find_first(registers, unused));
                     let as_now := or_else(find_first(ps, λ p => and_then(is_reg(p), open(p))), find_first(ps, open));
                     let p := match match like(k) {
                         stay => or_else(as_now, new_register(true)),
@@ -890,7 +890,7 @@ namespace Native {
         match needs {
             [] => [],
             [k, .._] with (rest) => {
-                let here := λ(_: Bool) => match place_for(hs, Arg::at_(k)) {
+                let here := λ (_: Bool) => match place_for(hs, Arg::at_(k)) {
                     None => rest,
                     Some(p) => [p, ..rest],
                 };
@@ -1127,7 +1127,7 @@ namespace Native {
 
     // No call keeps a vector register, so a vector value waits in two slots.
     fn kept_pair(up: ℕ, v: Convention, hs: Know, needs: Needs, k: ℕ, used: List<ℕ>) → ℕ {
-        let good := λ(p: ℕ) => and_then(stays_put(v, p), within(p, used).not());
+        let good := λ (p: ℕ) => and_then(stays_put(v, p), within(p, used).not());
         match find_first(vec_places(hs, k), λ p => and_then(good(p), good(Succ(p)))) {
             Some(p) => p,
             None => pair_for(up, hs, needs, used),
@@ -1147,7 +1147,7 @@ namespace Native {
                     [(p, Arg::at_(k)), (Succ(p), Arg::at_(Succ(k))), ..rest([p, Succ(p), ..used])]
                 },
                 {
-                    let open := λ(p: ℕ) => within(p, used).not();
+                    let open := λ (p: ℕ) => within(p, used).not();
                     let there := find_first(places(hs, Arg::at_(k)), λ p => and_then(stays_put(v, p), open(p)));
                     let p := match or_else(there, find_first(v.kept, λ p => and_then(open(p), free(hs, needs, p)))) {
                         Some(p) => p,
@@ -1180,7 +1180,7 @@ namespace Native {
 
     // What is needed before one.
     fn vec_live(v: VecIns, needs, vecs: Needs) → Live {
-        let gone := λ(d: ℕ) => without(without(needs, d), Succ(d));
+        let gone := λ (d: ℕ) => without(without(needs, d), Succ(d));
         match v {
             vec_def(d, o) => {
                 let words := gone(d);
@@ -1228,7 +1228,7 @@ namespace Native {
 
     // What is known afterwards, too.
     fn vec_ready(up: ℕ, v: VecIns, hs: Know, needs, after: Needs, hints: ℕ → Option<ℕ>) → Ready {
-        let word_result := λ(d, x: ℕ) => {
+        let word_result := λ (d, x: ℕ) => {
             let m := vec_here(up, hs, x, needs);
             let r := and_copies(m, some_register(up, m.hs, without(after, d), [], hints(d)));
             Ready::mk(r.cs, [Arg::at_(m.at_)], r.at_, one_new(r.hs, d, r.at_))
@@ -1359,7 +1359,7 @@ namespace Native {
     // loop uses, and that have to live through a call in it, get the registers that calls keep.
     fn in_loop(again: Needs, a: Later, body: WordFlow, hs: Know) → ℕ → Liking {
         let used := reads(body)(or_here(true, λ _ => false))([]);
-        let has_register := λ(k: ℕ) => match place_for(hs, Arg::at_(k)) {
+        let has_register := λ (k: ℕ) => match place_for(hs, Arg::at_(k)) {
             None => false,
             Some(p) => is_reg(p),
         };
@@ -1373,7 +1373,7 @@ namespace Native {
         let through := those(again, λ k => within(k, living));
         // Two of them would get in each other's way, and then both are elsewhere.
         let counts := shift_counts(body);
-        let count_here := λ(k: ℕ) => and_then(within(k, counts), within(k, living).not());
+        let count_here := λ (k: ℕ) => and_then(within(k, counts), within(k, living).not());
         let kept_now := has_register_among(hs, a.keeps);
         // Those that a call in the loop would send away go first.
         let lost :=
@@ -1439,7 +1439,7 @@ namespace Native {
                             let needs := arg_needs(op_args(o), later);
                             let more := op_registers(o, later);
                             let first := way(owns_first(op_wants(o)), nth_arg(op_args(o))(0), zero_arg);
-                            let run_ := λ(m: Made_) (hs: Know) => {
+                            let run_ := λ (m: Made_) (hs: Know) => {
                                 let x := ready(up, o, hs, later, m.hints(d));
                                 Plan::run(x.cs, x.xs, x.d, m.plan(only([(x.d, Arg::at_(d)), ..renewed(x.hs, d, x.d)], r.needs)))
                             };

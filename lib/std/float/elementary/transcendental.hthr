@@ -18,7 +18,7 @@ fn log_frac_box(a, b, p: ℕ) → DyadicInterval {
 fn log_box(q: Rat, p: ℕ) → DyadicInterval { log_frac_box(q.num.natAbs(), q.den(), p) }
 
 fn round_function(F: Format, m: Mode, at: ℕ → DyadicInterval, tries: ℕ) → Option<Float(F)> {
-    round_search(F, round_box(F, m), λ(n, p: ℕ) => at(p), fprec(F) + 16, fprec(F) + 16, 16, tries)
+    round_search(F, round_box(F, m), λ (n, p: ℕ) => at(p), fprec(F) + 16, fprec(F) + 16, 16, tries)
 }
 
 fn exp_fin_by(
@@ -131,7 +131,7 @@ theorem round_function_box(
     tries: ℕ, r: Float(F),
     h: round_function(F, m, at, tries) = Some(r),
 ): RoundedBox(F, m, x, r) {
-    round_real_box(F, m, Enclosed::mk(x, λ(n, p: ℕ) => at(p), λ(n, p: ℕ) => law(p)), tries, r, h)
+    round_real_box(F, m, Enclosed::mk(x, λ (n, p: ℕ) => at(p), λ (n, p: ℕ) => law(p)), tries, r, h)
 }
 
 theorem round_series_box(

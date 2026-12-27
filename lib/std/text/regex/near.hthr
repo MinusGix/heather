@@ -115,7 +115,7 @@ theorem few_walks_on(
     t: NearTables, xs: Text, n, from, at: u64, fits: n.toNat() <= xs.len(),
 ): at.toNat() <= few_walks(t, xs, n, from, at, fits).i.toNat() {
     rw(few_walks);
-    apply Loop::repeat_rule(few_walks::loop(t, xs, n, from, at, fits), Refl(), λ(s: (i: u64, left: u64)) => at.toNat() <= s.i.toNat(), λ(s: (i: u64, left: u64)) => at.toNat() <= s.i.toNat());
+    apply Loop::repeat_rule(few_walks::loop(t, xs, n, from, at, fits), Refl(), λ (s: (i: u64, left: u64)) => at.toNat() <= s.i.toNat(), λ (s: (i: u64, left: u64)) => at.toNat() <= s.i.toNat());
     ?start := t.marks.next_after(xs, n, at, fits);
     ?keeps := λ s more on => {
         have less: s.i.toNat() < n.toNat() :=
@@ -253,7 +253,7 @@ theorem this_line_starts(w: List<ℕ>): ∃ more: List<ℕ>, w = this_line(w) ++
                     rw(this_line);
                     if c = 10 { false_elim(by ground(newline)) } else { Refl() }
                 };
-                ⟨more, cong_fn(λ(t: List<ℕ>) => [c, ..t], is).trans(cong_fn(λ t => t ++ more, on.symm))⟩
+                ⟨more, cong_fn(λ (t: List<ℕ>) => [c, ..t], is).trans(cong_fn(λ t => t ++ more, on.symm))⟩
             }
         },
     }
@@ -272,7 +272,7 @@ theorem ahead_there(
     have letter: Regex::byte_codes(text.drop(q)).get(j) = Some(c) :=
         cong_fn(λ w => w.get(j), whole).trans(nth_append_lt(_, more, j, less).trans(there));
     have size: Regex::byte_codes(text.drop(q)).len() = text.drop(q).len() :=
-        len_map(text.drop(q), λ(b: u8) => b.toNat());
+        len_map(text.drop(q), λ (b: u8) => b.toNat());
     have inside := nth_some_below(_, _, _, letter);
     rw(size, len_rest(text, q), len_window(xs, from, n, fits)) in inside;
     have within: from + (q + j) < n := by omega;
@@ -282,8 +282,8 @@ theorem ahead_there(
         rw(sum) in here;
         std::data::list::window::nth_from(text, q, j).trans(here)
     };
-    have letter: map_option(λ(b: u8) => b.toNat(), text.drop(q).get(j)) = Some(c) :=
-        nth_map(text.drop(q), λ(b: u8) => b.toNat(), j).symm.trans(letter);
+    have letter: map_option(λ (b: u8) => b.toNat(), text.drop(q).get(j)) = Some(c) :=
+        nth_map(text.drop(q), λ (b: u8) => b.toNat(), j).symm.trans(letter);
     rw(same) in letter;
     match found: xs.get(from + q + j) {
         None => by ground(letter),
@@ -339,8 +339,8 @@ theorem few_walks_find(
 } {
     rw(few_walks);
     apply Loop::repeat_rule(few_walks::loop(tables, xs, n, from, at, fits), Refl(),
-        λ(s: (i: u64, left: u64)) => from.toNat() <= s.i.toNat() ∧ NoneBefore(p, xs, n.toNat(), from.toNat(), s.i.toNat()),
-        λ(s: (i: u64, left: u64)) => from.toNat() <= s.i.toNat() ∧ NoneBefore(p, xs, n.toNat(), from.toNat(), s.i.toNat()) ∧ (n.toNat() <= s.i.toNat() ∨ s.left = 0 ∨ ∃ q: ℕ, from.toNat() + q = s.i.toNat() ∧ p.Fits(Text::place(xs.window(from.toNat(), n.toNat()), q))));
+        λ (s: (i: u64, left: u64)) => from.toNat() <= s.i.toNat() ∧ NoneBefore(p, xs, n.toNat(), from.toNat(), s.i.toNat()),
+        λ (s: (i: u64, left: u64)) => from.toNat() <= s.i.toNat() ∧ NoneBefore(p, xs, n.toNat(), from.toNat(), s.i.toNat()) ∧ (n.toNat() <= s.i.toNat() ∨ s.left = 0 ∨ ∃ q: ℕ, from.toNat() + q = s.i.toNat() ∧ p.Fits(Text::place(xs.window(from.toNat(), n.toNat()), q))));
     ?start := {
         have after := tables.marks.next_after(xs, n, at, fits);
         ⟨by omega, none.next(t, fits)⟩
@@ -540,9 +540,9 @@ theorem find_near_finds(
     xs: Text, n, from: u64, fits: n.toNat() <= xs.len(),
 ): FirstNear(p, xs, n, from, find_near(tables, xs, n, from, fits), fits) {
     let Walked :=
-        λ(s: (i: u64, left: u64)) => from.toNat() <= s.i.toNat() ∧ NoneBefore(p, xs, n.toNat(), from.toNat(), s.i.toNat()) ∧ (n.toNat() <= s.i.toNat() ∨ s.left = 0 ∨ ∃ q: ℕ, from.toNat() + q = s.i.toNat() ∧ p.Fits(Text::place(xs.window(from.toNat(), n.toNat()), q)));
+        λ (s: (i: u64, left: u64)) => from.toNat() <= s.i.toNat() ∧ NoneBefore(p, xs, n.toNat(), from.toNat(), s.i.toNat()) ∧ (n.toNat() <= s.i.toNat() ∨ s.left = 0 ∨ ∃ q: ℕ, from.toNat() + q = s.i.toNat() ∧ p.Fits(Text::place(xs.window(from.toNat(), n.toNat()), q)));
     rw(find_near);
-    apply Loop::repeat_rule(find_near::loop(tables, xs, n, from, fits), Refl(), Walked, λ(s: (i: u64, left: u64)) => FirstNear(p, xs, n, from, s.i, fits));
+    apply Loop::repeat_rule(find_near::loop(tables, xs, n, from, fits), Refl(), Walked, λ (s: (i: u64, left: u64)) => FirstNear(p, xs, n, from, s.i, fits));
     ?start := few_walks_find(t, xs, n, from, from, fits, by omega, λ q ⟨_, begins⟩ => {
         have ⟨inside, _⟩ := t.shows(fits, begins);
         ⟨inside, by omega⟩
@@ -621,7 +621,7 @@ theorem FirstNear::next_line(
 ):
     p.pattern().grep(xs.window(from.toNat(), n.toNat())) = [line_near(xs, n, from, i, fits, less), ..p.pattern().grep(xs.window(line_stop(xs, n, i, fits).toNat(), n.toNat()))]
 {
-    let has := λ(line: Text) => p.wants(line);
+    let has := λ (line: Text) => p.wants(line);
     let l := line_around(xs, from, n, i, fits, found.on, less);
     have early: from.toNat() + l.at.before.len() <= i.toNat() := {
         have begin := l.begin;

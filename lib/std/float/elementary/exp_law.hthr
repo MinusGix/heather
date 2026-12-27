@@ -2,11 +2,11 @@ import self::core;
 
 // Antidiagonal of the Cauchy product.
 fn exp_prod_term(a, b: Rat, n: ℕ) → Rat {
-    rat_sum(Succ(n), λ(i: ℕ) => rmul(series_term(exp_series(a), i), series_term(exp_series(b), sub(n, i))))
+    rat_sum(Succ(n), λ (i: ℕ) => rmul(series_term(exp_series(a), i), series_term(exp_series(b), sub(n, i))))
 }
 
 fn series_drop(s: Series, j: ℕ) → Series {
-    Series::mk(series_term(s, j), λ(k: ℕ) => s.ratio(k + j), s.start, λ(k: ℕ, h: s.start <= k) => s.small(k + j, le_trans(s.start, k, k + j, h, le_add_l(k, j))))
+    Series::mk(series_term(s, j), λ (k: ℕ) => s.ratio(k + j), s.start, λ (k: ℕ, h: s.start <= k) => s.small(k + j, le_trans(s.start, k, k + j, h, le_add_l(k, j))))
 }
 
 theorem series_drop_term(s: Series, j, n: ℕ): rSame(series_term(series_drop(s, j), n), series_term(s, n + j)) {
@@ -69,7 +69,7 @@ fn exp_lip(B: Rat) → Rat { rmul(exp_reach(B.abs()), exp_reach(radd(B.abs(), B.
 
 theorem exp_reach_nonneg(B: Rat, h: NonNeg(B)): NonNeg(exp_reach(B)) {
     let s := exp_series(B);
-    add_nonneg(series_sum(s, s.start), series_err(s, s.start), range_nonneg(s.start, series_term(s), λ(k: ℕ, hk: k < s.start) => exp_term_nonneg(B, h, k)), series_err_nonneg(s, s.start))
+    add_nonneg(series_sum(s, s.start), series_err(s, s.start), range_nonneg(s.start, series_term(s), λ (k: ℕ, hk: k < s.start) => exp_term_nonneg(B, h, k)), series_err_nonneg(s, s.start))
 }
 
 theorem series_sums_same(
@@ -143,7 +143,7 @@ theorem series_sum_le_real(
     h: (i: ℕ) → NonNeg(series_term(s, i)),
     k: ℕ,
 ): cLe(ofRat(series_sum(s, k)), series_real(s)) {
-    series_eventual_le(ofRat(series_sum(s, k)), series_real(s), k, λ(i: ℕ, g: k <= i) => series_sum_bound(s, h, k, series_index(s, i), series_index_le(s, k, i, g)))
+    series_eventual_le(ofRat(series_sum(s, k)), series_real(s), k, λ (i: ℕ, g: k <= i) => series_sum_bound(s, h, k, series_index(s, i), series_index_le(s, k, i, g)))
 }
 
 theorem exp_rat_respects(a, b: Rat, h: rSame(a, b)): RealSame(exp_rat(a), exp_rat(b)) {
@@ -189,7 +189,7 @@ theorem series_sum_dominated(
     h: (i: ℕ) → rLe(series_term(s, i).abs(), series_term(t, i)),
     n: ℕ,
 ): rLe(series_sum(s, n).abs(), series_sum(t, n)) {
-    rle_trans(series_sum(s, n).abs(), rat_sum(n, λ(k: ℕ) => series_term(s, k).abs()), series_sum(t, n), sum_abs_le(n, series_term(s)), range_le(n, λ(k: ℕ) => series_term(s, k).abs(), series_term(t), λ(i: ℕ, g: i < n) => h(i)))
+    rle_trans(series_sum(s, n).abs(), rat_sum(n, λ (k: ℕ) => series_term(s, k).abs()), series_sum(t, n), sum_abs_le(n, series_term(s)), range_le(n, λ (k: ℕ) => series_term(s, k).abs(), series_term(t), λ (i: ℕ, g: i < n) => h(i)))
 }
 
 theorem series_bound_after(s: Series, k: ℕ, h: s.start <= k):
@@ -223,7 +223,7 @@ theorem exp_rat_ge(a: Rat, h: NonNeg(a)): cLe(ofRat(radd(rone(), a)), exp_rat(a)
 }
 
 theorem exp_rat_bound(a, b: Rat, h: rLe(a.abs(), b)): cLe(cabs(exp_rat(a)), ofRat(exp_reach(b))) {
-    series_eventual_le(cabs(exp_rat(a)), ofRat(exp_reach(b)), exp_series(b).start, λ(n: ℕ, g: exp_series(b).start <= n) => series_sample_dominated(exp_series(a), exp_series(b), exp_term_dominated(a, b, h), n, g))
+    series_eventual_le(cabs(exp_rat(a)), ofRat(exp_reach(b)), exp_series(b).start, λ (n: ℕ, g: exp_series(b).start <= n) => series_sample_dominated(exp_series(a), exp_series(b), exp_term_dominated(a, b, h), n, g))
 }
 
 // Different convergence indices prevent a direct samplewise comparison.

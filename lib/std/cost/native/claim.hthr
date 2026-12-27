@@ -103,7 +103,7 @@ namespace Native {
                 None => same_case(Routine::mk(name, b, w)),
                 Some(qu) =>
                     J(
-                        λ(b: List<Ty>, pa: a = b) => P(
+                        λ (b: List<Ty>, pa: a = b) => P(
                             Routine::mk(name, b, w),
                             match moved(a, b, u, w, Some(pa), Some(qu), c) {
                                 None => p(Routine::mk(name, b, w)),
@@ -112,7 +112,7 @@ namespace Native {
                             p(Routine::mk(name, b, w)),
                         ),
                         J(
-                            λ(w: Ways, qu: u = w) => P(
+                            λ (w: Ways, qu: u = w) => P(
                                 Routine::mk(name, a, w),
                                 match moved(a, a, u, w, Some(Refl()), Some(qu), c) {
                                     None => p(Routine::mk(name, a, w)),
@@ -143,7 +143,7 @@ namespace Native {
             true => {
                 have eq_name: r.name = f.name := same_sound(_, _, same_name);
                 J(
-                    λ(fn_: ℕ, _: r.name = fn_) => P(
+                    λ (fn_: ℕ, _: r.name = fn_) => P(
                         Routine::mk(fn_, f.params, f.ways),
                         match moved(r.params, f.params, r.ways, f.ways, same_all(same_ty, r.params)(f.params), same_all(same_all(same_ty), r.ways)(f.ways), c) {
                             None => p(Routine::mk(fn_, f.params, f.ways)),
@@ -220,7 +220,7 @@ namespace Native {
     {
         match how {
             takes(T, us, put, _, ps, _, _) with (rest) => λ D E w f h x small => {
-                let all := λ(v: Vals(ps)) => joined(us, ps)(put(x), v);
+                let all := λ (v: Vals(ps)) => joined(us, ps)(put(x), v);
                 rest(x)(λ v => D(all(v)), λ v => E(all(v)), λ v => w(all(v)), f(x), h(x, small))
             },
             knows(T, _, _, _, _) with (rest) => λ D E w f h x => rest(x)(D, E, w, f(x), h(x)),
@@ -283,7 +283,7 @@ namespace Native {
     {
         match how {
             takes(T, us, put, _, ps, _, _) with (rest) => λ most K L f h x small => {
-                let all := λ(v: Vals(ps)) => joined(us, ps)(put(x), v);
+                let all := λ (v: Vals(ps)) => joined(us, ps)(put(x), v);
                 rest(x)(most(x), λ v => K(all(v)), λ v => L(all(v)), λ v => f(all(v)), h(x, small))
             },
             knows(T, _, _, _, _) with (rest) => λ most K L f h x => rest(x)(most(x), K, L, f, h(x)),

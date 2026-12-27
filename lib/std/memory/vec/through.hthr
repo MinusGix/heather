@@ -38,7 +38,7 @@ theorem Loop::each_through<A, S, T>(
     round: ∀ a: A, ∀ s: S, m(first(a, s)) = second(a, m(s)),
     list: List<A>, s: S,
 ): m(Loop::each(first).run((list, s))) = Loop::each(second).run((list, m(s))) {
-    let run := λ(rest: List<A>) (t: T) => Loop::each(second).run((rest, t));
+    let run := λ (rest: List<A>) (t: T) => Loop::each(second).run((rest, t));
     have all: run([], m(Loop::each(first).run((list, s)))) = run(list, m(s)) :=
         Loop::each_same(Loop::each(first), Refl(), λ rest s => run(rest, m(s)), λ a rest s => cong(run(rest), _, _, round(a, s)).trans(Loop::each_unfold(second, Loop::each(second), Refl(), a, rest, m(s)).symm), list, s);
     Loop::each_done(second, _).symm.trans(all)
@@ -50,7 +50,7 @@ theorem Loop::count_through<S, T>(
     round: ∀ i: ℕ, ∀ s: S, ∀ h: i < n, m(first(i, s, h)) = second(i, m(s), h),
     s: S,
 ): m(Loop::count(n, first).run((0, s))) = Loop::count(n, second).run((0, m(s))) {
-    let run := λ(i: ℕ) (t: T) => Loop::count(n, second).run((i, t));
+    let run := λ (i: ℕ) (t: T) => Loop::count(n, second).run((i, t));
     have all: run(n, m(Loop::count(n, first).run((0, s)))) = run(0, m(s)) := Loop::count_rule(
         Loop::count(n, first),
         Refl(),
@@ -78,7 +78,7 @@ theorem Loop::count_until_through<S, T, R, Q>(
     s: S,
 ): r(Loop::count_until(n, first, end_first).run((0, s))) = Loop::count_until(n, second, end_second).run((0, m(s))) {
     let l := Loop::count_until(n, second, end_second);
-    let run := λ(i: ℕ) (t: T) => l.run((i, t));
+    let run := λ (i: ℕ) (t: T) => l.run((i, t));
     Loop::count_until_rule(
         Loop::count_until(n, first, end_first),
         Refl(),
@@ -142,7 +142,7 @@ theorem Source::until_through<F, A, S, T, R, Q>(
     r(Source::until(source, first, end_first).run((from, s))) = Source::until(source, second, end_second).run((from, m(s)))
 {
     let l := Source::until(source, second, end_second);
-    let run := λ(from: F) (t: T) => l.run((from, t));
+    let run := λ (from: F) (t: T) => l.run((from, t));
     let goal := run(from, m(s));
     Loop::rule(
         Source::until(source, first, end_first),
@@ -301,7 +301,7 @@ theorem Loop::count_by_from<I, S, T>(
 ): m(Loop::count_by(c, n, first).run((i, s))) = Loop::count_by(c, k, second).run((j, t)) {
     have all: ∀ second: (i: I) → T → c.number(i) < c.number(k) → T, (∀ i: I, ∀ s: S, ∀ h: c.number(i) < c.number(n), ∀ g: c.number(i) < c.number(k), m(first(i, s, h)) = second(i, m(s), g)) → m(Loop::count_by(c, n, first).run((i, s))) = Loop::count_by(c, k, second).run((i, m(s))) := J(
         λ k same => ∀ second: (i: I) → T → c.number(i) < c.number(k) → T, (∀ i: I, ∀ s: S, ∀ h: c.number(i) < c.number(n), ∀ g: c.number(i) < c.number(k), m(first(i, s, h)) = second(i, m(s), g)) → m(Loop::count_by(c, n, first).run((i, s))) = Loop::count_by(c, k, second).run((i, m(s))),
-        λ second round => Loop::repeat_from(λ(p: I × S) => (p.fst, m(p.snd)), m, λ p h => h, λ p h => h, λ p h g => cong(λ t => (c.next(p.fst), t), _, _, round(p.fst, p.snd, h, g)), λ p => Refl(), Refl()), same,
+        λ second round => Loop::repeat_from(λ (p: I × S) => (p.fst, m(p.snd)), m, λ p h => h, λ p h => h, λ p h g => cong(λ t => (c.next(p.fst), t), _, _, round(p.fst, p.snd, h, g)), λ p => Refl(), Refl()), same,
     );
     rw(-start, -begins);
     all(second, round)
@@ -385,14 +385,14 @@ theorem Loop::count_by_until_from<I, S, T, R, Q>(
     have all: ∀ second: (i: I) → T → c.number(i) < c.number(k) → Leaving<T, Q>, (∀ i: I, ∀ s: S, ∀ h: c.number(i) < c.number(n), ∀ g: c.number(i) < c.number(k), first(i, s, h).through(m, r) = second(i, m(s), g)) → r(Loop::count_by_until(c, n, first, end_first).run((i, s))) = Loop::count_by_until(c, k, second, end_second).run((i, m(s))) := J(
         λ k same => ∀ second: (i: I) → T → c.number(i) < c.number(k) → Leaving<T, Q>, (∀ i: I, ∀ s: S, ∀ h: c.number(i) < c.number(n), ∀ g: c.number(i) < c.number(k), first(i, s, h).through(m, r) = second(i, m(s), g)) → r(Loop::count_by_until(c, n, first, end_first).run((i, s))) = Loop::count_by_until(c, k, second, end_second).run((i, m(s))),
         λ second round => Loop::repeat_until_from(
-            λ(p: I × S) => (p.fst, m(p.snd)),
+            λ (p: I × S) => (p.fst, m(p.snd)),
             r,
             λ p h => h,
             λ p h => h,
             λ p h g => {
-                let up := λ(t: T) => (c.next(p.fst), t);
+                let up := λ (t: T) => (c.next(p.fst), t);
                 have left :=
-                    Leaving::map_through(first(p.fst, p.snd, h), Range::next_count(c, n, p.fst, p.snd, h), λ t => t.next, λ(p: I × S) => (p.fst, m(p.snd)), r, m, up, λ s => Refl());
+                    Leaving::map_through(first(p.fst, p.snd, h), Range::next_count(c, n, p.fst, p.snd, h), λ t => t.next, λ (p: I × S) => (p.fst, m(p.snd)), r, m, up, λ s => Refl());
                 have right: second(p.fst, m(p.snd), g).map(Range::next_count(c, n, p.fst, m(p.snd), g)).map(λ t => t.next) = second(p.fst, m(p.snd), g).map(up) := match second(p.fst, m(p.snd), g) {
                     Stay(_) => Refl(),
                     Leave(_) => Refl(),
@@ -493,7 +493,7 @@ fn Lower::seen<S, T>(
 }
 
 theorem Lower::same<S>({ down: S → ℕ }, { s: S }, l, k: Lower<S>(down, s), same: l.next = k.next): l = k {
-    J(λ(x: S) e => (p: Squash(down(x) < down(s))) → l = Lower::mk(x, p), λ _ => Refl(), same)(k.less)
+    J(λ (x: S) e => (p: Squash(down(x) < down(s))) → l = Lower::mk(x, p), λ _ => Refl(), same)(k.less)
 }
 
 theorem Leaving::seen_next<S, T, L, K, R, Q>(

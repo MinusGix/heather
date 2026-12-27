@@ -137,7 +137,7 @@ namespace Native {
         found: program_of(parts)(f) = Some(c),
     ): by_part(parts, f, there, other) = there(part_number(parts)(f)) {
         map_eq(
-            λ(o: Option<Native::Code(f.ways, Table::of_list(f.params))>) => match o {
+            λ (o: Option<Native::Code(f.ways, Table::of_list(f.params))>) => match o {
                 None => other,
                 Some(_) => there(part_number(parts)(f)),
             },
@@ -152,7 +152,7 @@ namespace Native {
         none: program_of(parts)(f) = None,
     ): by_part(parts, f, there, other) = other {
         map_eq(
-            λ(o: Option<Native::Code(f.ways, Table::of_list(f.params))>) => match o {
+            λ (o: Option<Native::Code(f.ways, Table::of_list(f.params))>) => match o {
                 None => other,
                 Some(_) => there(part_number(parts)(f)),
             },
@@ -177,7 +177,7 @@ namespace Native {
         c: Given, call: Given → A, entrance: Entrance → A, other: A,
     ): stranger(c.routine(), call, entrance, other) = call(c) {
         map_eq(
-            λ(o: Option<Given>) => match o {
+            λ (o: Option<Given>) => match o {
                 Some(c) => call(c),
                 None => match entrance_of(c.routine()) {
                     Some(e) => entrance(e),
@@ -192,7 +192,7 @@ namespace Native {
 
     theorem not_given(f: Routine, none: native::given::Native::given(f) = None): given_of(f) = None {
         map_eq(
-            λ(o: Option<Vals(f.params) → Option<Left(f.ways)>>) => match o {
+            λ (o: Option<Vals(f.params) → Option<Left(f.ways)>>) => match o {
                 None => None,
                 Some(_) => Given::named(f.name),
             },
@@ -210,7 +210,7 @@ namespace Native {
         call: Given → A, entrance: Entrance → A, other: A,
     ): stranger(f, call, entrance, other) = entrance(e) {
         map_eq(
-            λ(o: Option<Given>) => match o {
+            λ (o: Option<Given>) => match o {
                 Some(c) => call(c),
                 None => match entrance_of(f) {
                     Some(e) => entrance(e),
@@ -221,7 +221,7 @@ namespace Native {
             _,
             not_given(f, none),
         ).trans(map_eq(
-            λ(o: Option<Entrance>) => match o {
+            λ (o: Option<Entrance>) => match o {
                 Some(e) => entrance(e),
                 None => other,
             },
@@ -574,9 +574,9 @@ namespace Native {
                 let two := both_true(_, _, h);
                 match bool_dec(same_entrance(x, e)) {
                     Inl(yes) =>
-                        eq_subst_r(λ(e: Entrance) => entrance_ok(o, parts, e), same_entrance_is(x, e, yes), two.fst),
+                        eq_subst_r(λ (e: Entrance) => entrance_ok(o, parts, e), same_entrance_is(x, e, yes), two.fst),
                     Inr(no) =>
-                        ih(two.snd, map_eq(λ(b: Bool) => native::machine::know::Native::either(b, has_entrance(e, es)), _, _, no).symm.trans(in_)),
+                        ih(two.snd, map_eq(λ (b: Bool) => native::machine::know::Native::either(b, has_entrance(e, es)), _, _, no).symm.trans(in_)),
                 }
             },
         }

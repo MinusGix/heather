@@ -77,12 +77,12 @@ namespace Native {
                 0 => Refl(),
                 n + 1 => {
                     let part :=
-                        λ(start: ℕ) (bytes: List<u8>) => x86::Thread::Image::Part { start: start, use: Use::write, bytes: bytes };
+                        λ (start: ℕ) (bytes: List<u8>) => x86::Thread::Image::Part { start: start, use: Use::write, bytes: bytes };
                     match behind {
                         0 =>
-                            map_eq(λ(bytes: List<u8>) => [part(room_at, bytes)], _, _, only_zeros(Room::mk(w, Succ(n), args, 0).bytes())),
+                            map_eq(λ (bytes: List<u8>) => [part(room_at, bytes)], _, _, only_zeros(Room::mk(w, Succ(n), args, 0).bytes())),
                         j + 1 =>
-                            cong_args(λ(second, first: List<u8>) => [part(second_at, second), part(room_at, first)], only_zeros(Succ(j)), only_zeros(Room::mk(w, Succ(n), args, 0).bytes())),
+                            cong_args(λ (second, first: List<u8>) => [part(second_at, second), part(room_at, first)], only_zeros(Succ(j)), only_zeros(Room::mk(w, Succ(n), args, 0).bytes())),
                     }
                 },
             },
@@ -239,7 +239,7 @@ namespace Native {
             self: Standalone, bytes: List<u8>,
             written: self.elf() = Some(bytes),
         ): Elf::Is(bytes, self.file().image) {
-            Elf::Is(program = self.contents().program(), says = Elf::written_reads(self.contents(), bytes, written), same = map_eq(λ(ps: List<x86::Thread::Image::Part>) => Image { entry: main_start(self.room), parts: [main_part(self.code, self.room, self.reserves(), self.routine(), self.status), ..ps] }, _, _, room_is(self.room)))
+            Elf::Is(program = self.contents().program(), says = Elf::written_reads(self.contents(), bytes, written), same = map_eq(λ (ps: List<x86::Thread::Image::Part>) => Image { entry: main_start(self.room), parts: [main_part(self.code, self.room, self.reserves(), self.routine(), self.status), ..ps] }, _, _, room_is(self.room)))
         }
 
         fn trouble(self: Standalone) → List<u8> {

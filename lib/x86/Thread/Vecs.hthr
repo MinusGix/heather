@@ -110,11 +110,11 @@ namespace Xmm {
     }
 
     theorem number_of(r: VReg, x: Xmm, h: of(r) = Some(x)): x.number() = r.toNat() {
-        eq_subst_r(λ(o: Option<Xmm>) => Is(o, r.toNat()), h, at_is(r.toNat()))
+        eq_subst_r(λ (o: Option<Xmm>) => Is(o, r.toNat()), h, at_is(r.toNat()))
     }
 
     theorem reg_of(r: VReg, x: Xmm, h: of(r) = Some(x)): x.reg() = r {
-        map_eq(λ(n: ℕ) => bv(n, 5), _, _, number_of(r, x, h)).trans(BitVec::ofNat_toNat(r))
+        map_eq(λ (n: ℕ) => bv(n, 5), _, _, number_of(r, x, h)).trans(BitVec::ofNat_toNat(r))
     }
 
     theorem reg_eq(k, x: Xmm): beq(k.reg(), x.reg()) = beq(k.number(), x.number()) {

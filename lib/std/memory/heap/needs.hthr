@@ -116,16 +116,16 @@ theorem more_pages(c: ℕ, h: c < 17, { n, m: ℕ }, more: n <= m): pages_for(c,
 theorem most_same({ c, n: ℕ }, log: List<Ask>, is: c = class_for(n)):
     most([Ask::took(n), ..log], c) = max(most(log, c), took_of(log, c) + 1 - gave_of(log, c))
 {
-    cong(λ(b: Bool) => if b { max(most(log, c), took_of(log, c) + 1 - gave_of(log, c)) } else { most(log, c) }, _, _, Eq::trans(cong(λ(k: ℕ) => same(c, k), _, _, is), same_self(c)))
+    cong(λ (b: Bool) => if b { max(most(log, c), took_of(log, c) + 1 - gave_of(log, c)) } else { most(log, c) }, _, _, Eq::trans(cong(λ (k: ℕ) => same(c, k), _, _, is), same_self(c)))
 }
 
 theorem most_more(a: Ask, log: List<Ask>, c: ℕ): most(log, c) <= most([a, ..log], c) {
     match a {
         gave(_) => le_refl(_),
         took(n) => match eq_dec(c, class_for(n)) {
-            Inl(is) => eq_subst_l(λ(m: ℕ) => most(log, c) <= m, most_same(log, is), le_max_l(_, _)),
+            Inl(is) => eq_subst_l(λ (m: ℕ) => most(log, c) <= m, most_same(log, is), le_max_l(_, _)),
             Inr(not) =>
-                eq_subst_l(λ(b: Bool) => most(log, c) <= (if b { max(most(log, c), took_of(log, c) + 1 - gave_of(log, c)) } else { most(log, c) }), not_true(_, λ e => not(same_sound(c, _, e))), le_refl(_)),
+                eq_subst_l(λ (b: Bool) => most(log, c) <= (if b { max(most(log, c), took_of(log, c) + 1 - gave_of(log, c)) } else { most(log, c) }), not_true(_, λ e => not(same_sound(c, _, e))), le_refl(_)),
         },
     }
 }
@@ -149,7 +149,7 @@ theorem mul_next(p, n, m: ℕ, is: m = n + 1): mul(p, m) = mul(p, n) + p {
     rw(is);
     have step: mul(p, n + 1) = mul(p, n) + mul(p, 1) := mul_add_distr(p, n, 1);
     have once: mul(p, 1) = p := mul_comm(p, 1).trans(mul_left_one(p));
-    step.trans(cong(λ(k: ℕ) => mul(p, n) + k, _, _, once))
+    step.trans(cong(λ (k: ℕ) => mul(p, n) + k, _, _, once))
 }
 
 theorem moves_again({ x, x2, f, f2, i: ℕ }, pages: x2 = x, free: f = f2 + 1, here: i = 1): x2 + f = x + f2 + i {
@@ -230,7 +230,7 @@ namespace Added({ count, first: Nat }, { live, after: Blocks }, { b: Nat }, { n:
                 have f: Opened(count, first, live, after, kind_of(n)) := a.opened(none);
                 match eq_dec(c, kind_of(n)) {
                     Inl(is) =>
-                        Inr(FirstInPage::mk(is, none, eq_subst_l(λ(c: ℕ) => pages_of(count, after, c) = pages_of(count, live, c) + 1, is, f.pages))),
+                        Inr(FirstInPage::mk(is, none, eq_subst_l(λ (c: ℕ) => pages_of(count, after, c) = pages_of(count, live, c) + 1, is, f.pages))),
                     Inr(not) => Inl(f.others(c, not).left),
                 }
             },
@@ -298,8 +298,8 @@ namespace Tally({ count, first: Nat }, { start: Blocks }, { log: List<Ask> }, { 
                 have both: mul(per_page(c), P) = mul(per_page(c), P0) + mul(per_page(c), a) :=
                     cong(mul(per_page(c)), _, _, parts).trans(mul_add_distr(per_page(c), P0, a));
                 have here: took_of(log, c) + 1 - gave_of(log, c) <= most([Ask::took(n), ..log], c) :=
-                    eq_subst_l(λ(m: ℕ) => took_of(log, c) + 1 - gave_of(log, c) <= m, most_same(log, is), le_max_r(_, _));
-                page_up_to(parts, one_more_page(c, a, _, h, held_more(eq_subst_r(λ(x: ℕ) => x + free_of(count, start, c) + gave_of(log, c) = mul(per_page(c), P0) + free_of(count, live, c) + took_of(log, c), both, t.blocks(c)), none, here)))
+                    eq_subst_l(λ (m: ℕ) => took_of(log, c) + 1 - gave_of(log, c) <= m, most_same(log, is), le_max_r(_, _));
+                page_up_to(parts, one_more_page(c, a, _, h, held_more(eq_subst_r(λ (x: ℕ) => x + free_of(count, start, c) + gave_of(log, c) = mul(per_page(c), P0) + free_of(count, live, c) + took_of(log, c), both, t.blocks(c)), none, here)))
             },
         }
     }
@@ -347,7 +347,7 @@ namespace Tally({ count, first: Nat }, { start: Blocks }, { log: List<Ask> }, { 
                     still_most(same, t.most(c, h), more_pages(c, h, less_left(most_more(Ask::took(n), log, c)))),
                 Inr(f) => {
                     rw(f.pages);
-                    t.page_needed(c, n, h, f.class, eq_subst_l(λ(c: ℕ) => free_of(count, live, c) = 0, f.class, last(f.none)))
+                    t.page_needed(c, n, h, f.class, eq_subst_l(λ (c: ℕ) => free_of(count, live, c) = 0, f.class, last(f.none)))
                 },
             },
             all: a.all_move.trans(t.all)
@@ -427,18 +427,18 @@ namespace Tally({ count, first: Nat }, { start: Blocks }, { log: List<Ask> }, { 
     ): free_pages(count, first, start) < new_pages(free_of(count, start), [Ask::took(n), ..log]) {
         let k := class_for(n);
         let P := pages_of(count, live);
-        let more := λ(c: ℕ) => P(c) + one(same(c, k));
-        let extra := λ(c: ℕ) => pages_for(c, most([Ask::took(n), ..log], c) - free_of(count, start, c));
+        let more := λ (c: ℕ) => P(c) + one(same(c, k));
+        let extra := λ (c: ℕ) => pages_for(c, most([Ask::took(n), ..log], c) - free_of(count, start, c));
         have least: sum(17, more) <= sum(17, λ c => pages_of(count, start, c) + extra(c)) := sum_least(17, _, _, λ c h => match eq_dec(c, k) {
             Inl(is) => {
-                have one: more(c) = P(c) + 1 := cong(λ(n: ℕ) => P(c) + n, _, _, one_here(is));
-                eq_subst_l(λ(m: ℕ) => m <= pages_of(count, start, c) + extra(c), one, t.page_needed(c, n, h, is, eq_subst_l(λ(c: ℕ) => free_of(count, live, c) = 0, is, nothing_open(full.places))))
+                have one: more(c) = P(c) + 1 := cong(λ (n: ℕ) => P(c) + n, _, _, one_here(is));
+                eq_subst_l(λ (m: ℕ) => m <= pages_of(count, start, c) + extra(c), one, t.page_needed(c, n, h, is, eq_subst_l(λ (c: ℕ) => free_of(count, live, c) = 0, is, nothing_open(full.places))))
             },
             Inr(not) => {
-                have none: more(c) = P(c) := cong(λ(n: ℕ) => P(c) + n, _, _, one_other(not)).trans(plus_none(_));
+                have none: more(c) = P(c) := cong(λ (n: ℕ) => P(c) + n, _, _, one_other(not)).trans(plus_none(_));
                 still_most(none, t.most(c, h), more_pages(c, h, less_left(most_more(Ask::took(n), log, c))))
             },
         });
-        one_missing(nothing_free(full.pages), t.all, sum_change(17, P, more, k, class_small(as_word(n)), λ c _ not => cong(λ(n: ℕ) => P(c) + n, _, _, one_other(not)).trans(plus_none(_))), cong(λ(n: ℕ) => P(k) + n, _, _, one_here(Refl())), least, sum_both(17, pages_of(count, start), extra))
+        one_missing(nothing_free(full.pages), t.all, sum_change(17, P, more, k, class_small(as_word(n)), λ c _ not => cong(λ (n: ℕ) => P(c) + n, _, _, one_other(not)).trans(plus_none(_))), cong(λ (n: ℕ) => P(k) + n, _, _, one_here(Refl())), least, sum_both(17, pages_of(count, start), extra))
     }
 }

@@ -9,7 +9,7 @@ theorem k0_conv_opt_to_def_eq_ty(
     hc: K0ConvOpt(env, ctx, raw, ty),
 ): K0DefEqTy(env, ctx, raw, ty) {
     match hc {
-        Inl(eq) => J(λ(t: K0Expr, p: raw = t) => K0DefEqTy(env, ctx, raw, t), hIs, eq),
+        Inl(eq) => J(λ (t: K0Expr, p: raw = t) => K0DefEqTy(env, ctx, raw, t), hIs, eq),
         Inr(h) => h,
     }
 }
@@ -20,7 +20,7 @@ theorem k0_conv_opt_trans_right(
     h: K0DefEqTy(env, ctx, mid, ty),
 ): K0ConvOpt(env, ctx, raw, ty) {
     match hc {
-        Inl(eq) => Inr(J(λ(t: K0Expr, p: mid = t) => K0DefEqTy(env, ctx, t, ty), h, flip(eq))),
+        Inl(eq) => Inr(J(λ (t: K0Expr, p: mid = t) => K0DefEqTy(env, ctx, t, ty), h, flip(eq))),
         Inr(h1) => Inr(k0_def_eq_ty_trans(env, ctx, raw, mid, ty, h1, h)),
     }
 }
@@ -31,7 +31,7 @@ theorem k0_conv_opt_def_eq(
     hc: K0ConvOpt(env, ctx, raw, ty),
 ): K0DefEq(env, ctx, ty, a, b) {
     match hc {
-        Inl(eq) => J(λ(t: K0Expr, p: raw = t) => K0DefEq(env, ctx, t, a, b), h, eq),
+        Inl(eq) => J(λ (t: K0Expr, p: raw = t) => K0DefEq(env, ctx, t, a, b), h, eq),
         Inr(hEq) => k0_def_eq_conv(env, ctx, raw, ty, a, b, h, hEq),
     }
 }
@@ -143,7 +143,7 @@ theorem rawConversion(
     conv: K0ConvOpt(env, ctx, raw, ty),
 ): K0ConvOpt(env, ctx, t, ty) {
     match conv {
-        Inl(eq) => Inr(J(λ(x: K0Expr, p: raw = x) => K0DefEqTy(env, ctx, t, x), h, eq)),
+        Inl(eq) => Inr(J(λ (x: K0Expr, p: raw = x) => K0DefEqTy(env, ctx, t, x), h, eq)),
         Inr(g) => Inr(k0_def_eq_ty_trans(env, ctx, t, raw, ty, h, g)),
     }
 }
@@ -153,8 +153,8 @@ theorem k0_has_type_raw_inv_at(env: K0Env, ctx: K0Ctx, e, ty: K0Expr, n: ℕ):
 {
     match n {
         0 =>
-            λ(raw: K0Expr, h: Empty, c: K0ConvOpt(env, ctx, raw, ty)) => ElimEmpty(λ(z: Empty) => K0RawInv(env, ctx, e, ty), h),
-        k + 1 with (ih) => λ(raw: K0Expr, step: HasTypeStep(env, K0Valid(k, env), ctx, e, raw), c: K0ConvOpt(env, ctx, raw, ty)) => match step {
+            λ (raw: K0Expr, h: Empty, c: K0ConvOpt(env, ctx, raw, ty)) => ElimEmpty(λ (z: Empty) => K0RawInv(env, ctx, e, ty), h),
+        k + 1 with (ih) => λ (raw: K0Expr, step: HasTypeStep(env, K0Valid(k, env), ctx, e, raw), c: K0ConvOpt(env, ctx, raw, ty)) => match step {
             HTBase(s) => k0_raw_inv_base(env, k, ctx, e, raw, ty, s, c),
             HTPairUnit(s) => k0_raw_inv_pair_unit(env, k, ctx, e, raw, ty, s, c),
             HTSumGroup(s) => k0_raw_inv_sum(env, k, ctx, e, raw, ty, s, c),
@@ -356,7 +356,7 @@ theorem viewAt(
     h: e = x,
     p: HeadEvidence(env, ctx, x, t),
 ): HeadProof(env, ctx, e, t) {
-    HeadProof::mk(J(λ(y: K0Expr, q: x = y) => HeadEvidence(env, ctx, y, t), p, flip(h)))
+    HeadProof::mk(J(λ (y: K0Expr, q: x = y) => HeadEvidence(env, ctx, y, t), p, flip(h)))
 }
 
 theorem rawViewConv(
@@ -551,7 +551,7 @@ theorem weakenSorted(
     eq: k0_lift(t, 1, 0) = ty,
 ): SortedType(env, k0_ctx_push(ctx, a), ty) {
     let h := k0_weaken_has_type(env, em.closed, ctx, a, t, K0Sort(s.witness), s.proof, wf);
-    SortedType::mk(s.witness, J(λ(x: K0Expr, p: k0_lift(t, 1, 0) = x) => K0HasType(env, k0_ctx_push(ctx, a), x, K0Sort(s.witness)), h, eq))
+    SortedType::mk(s.witness, J(λ (x: K0Expr, p: k0_lift(t, 1, 0) = x) => K0HasType(env, k0_ctx_push(ctx, a), x, K0Sort(s.witness)), h, eq))
 }
 
 theorem sortedLookup(env: K0Env, em: K0UniqMeta(env), ctx: K0Ctx):
@@ -559,13 +559,13 @@ theorem sortedLookup(env: K0Env, em: K0UniqMeta(env), ctx: K0Ctx):
 {
     match ctx {
         [] =>
-            λ(wf: K0CtxWF(env, []), i: ℕ, ty: K0Expr, h: None<K0Expr> = Some(ty)) => ElimEmpty(λ(z: Empty) => SortedType(env, [], ty), clash(ty, h)),
-        [a, ..xs] with (ih) => λ(wf: K0CtxWF(env, k0_ctx_push(xs, a)), i: ℕ, ty: K0Expr) => {
+            λ (wf: K0CtxWF(env, []), i: ℕ, ty: K0Expr, h: None<K0Expr> = Some(ty)) => ElimEmpty(λ (z: Empty) => SortedType(env, [], ty), clash(ty, h)),
+        [a, ..xs] with (ih) => λ (wf: K0CtxWF(env, k0_ctx_push(xs, a)), i: ℕ, ty: K0Expr) => {
             let s := k0_ctx_domain_at(env, xs, a, wf.witness, wf.proof);
             match i {
                 0 =>
-                    λ(h: Some(k0_lift(a, 1, 0)) = Some(ty)) => weakenSorted(env, em, xs, a, a, ty, wf, s, k0_option_some_inj(k0_lift(a, 1, 0), ty, h)),
-                j + 1 => λ(h: k0_ctx_lookup(k0_ctx_push(xs, a), Succ(j)) = Some(ty)) => {
+                    λ (h: Some(k0_lift(a, 1, 0)) = Some(ty)) => weakenSorted(env, em, xs, a, a, ty, wf, s, k0_option_some_inj(k0_lift(a, 1, 0), ty, h)),
+                j + 1 => λ (h: k0_ctx_lookup(k0_ctx_push(xs, a), Succ(j)) = Some(ty)) => {
                     let t := k0_lookup_tail(xs, a, j, ty, h);
                     let w := k0_ctx_wf_of_has_type(env, xs, a, K0Sort(s.witness), s.proof);
                     weakenSorted(env, em, xs, a, t.t, ty, wf, ih(w, j, t.t, t.found), t.lifted)
@@ -583,11 +583,11 @@ theorem sortedConst(
     ctx: K0Ctx,
 ): K0CtxWF(env, ctx) → SortedType(env, ctx, d.ty) {
     match ctx {
-        [] => λ(wf: K0CtxWF(env, [])) => {
+        [] => λ (wf: K0CtxWF(env, [])) => {
             let s := k0_env_well_typed(env, em.wf, id, d, get);
             SortedType::mk(s.level, s.valid)
         },
-        [a, ..xs] with (ih) => λ(wf: K0CtxWF(env, k0_ctx_push(xs, a))) => {
+        [a, ..xs] with (ih) => λ (wf: K0CtxWF(env, k0_ctx_push(xs, a))) => {
             let s := k0_ctx_domain_at(env, xs, a, wf.witness, wf.proof);
             let w := k0_ctx_wf_of_has_type(env, xs, a, K0Sort(s.witness), s.proof);
             weakenSorted(env, em, xs, a, d.ty, d.ty, wf, ih(w), k0_lift_closed(d.ty, 0, em.closed(id, d, get).left))
@@ -622,7 +622,7 @@ theorem uniqJ(
     let upId := K0Id(k0_lift(d.aTy, 1, 0), k0_lift(d.lhs, 1, 0), K0Var(0));
     let p := k0_def_eq_refl(env, ctx, d.eq, K0Id(d.aTy, d.lhs, d.rhs), Derivation::mk(k, h1));
     let q :=
-        J(λ(x: K0Expr, e: K0Id(d.aTy, d.lhs, d.rhs) = x) => K0DefEq(env, ctx, x, d.eq, d.eq), p, flip(k0_id_up_subst(d.aTy, d.lhs, d.rhs)));
+        J(λ (x: K0Expr, e: K0Id(d.aTy, d.lhs, d.rhs) = x) => K0DefEq(env, ctx, x, d.eq, d.eq), p, flip(k0_id_up_subst(d.aTy, d.lhs, d.rhs)));
     k0_subst2_cong_ty(env, em.closed, em.valid, em.reg, ctx, d.aTy, upId, d.m, d.m, d.rhs, r, d.eq, d.eq, k0_is_type_of_has_type(env, k0_ctx_push(k0_ctx_push(ctx, d.aTy), upId), d.m, d.lm, Derivation::mk(k, h2)), g, q)
 }
 
@@ -785,8 +785,8 @@ theorem k0_validity_at(env: K0Env, em: K0UniqMeta(env), n: ℕ):
     (ctx: K0Ctx) → (e: K0Expr) → (ty: K0Expr) → K0Valid(n, env, ctx, JHasType(e, ty)) → K0IsType(env, ctx, ty)
 {
     match n {
-        0 => λ(ctx: K0Ctx, e, ty: K0Expr, h: Empty) => ElimEmpty(λ(z: Empty) => K0IsType(env, ctx, ty), h),
-        k + 1 with (ih) => λ(ctx: K0Ctx, e, ty: K0Expr, step: HasTypeStep(env, K0Valid(k, env), ctx, e, ty)) => match step {
+        0 => λ (ctx: K0Ctx, e, ty: K0Expr, h: Empty) => ElimEmpty(λ (z: Empty) => K0IsType(env, ctx, ty), h),
+        k + 1 with (ih) => λ (ctx: K0Ctx, e, ty: K0Expr, step: HasTypeStep(env, K0Valid(k, env), ctx, e, ty)) => match step {
             HTBase(s) => k0_validity_base(env, em, k, ih, ctx, e, ty, s),
             HTPairUnit(s) => k0_validity_pair_unit(env, em, k, ih, ctx, e, ty, s),
             HTSumGroup(s) => k0_validity_sum_nat_id(env, em, k, ih, ctx, e, ty, Inl(s)),
@@ -815,7 +815,7 @@ theorem uniqFinish(
     c: K0ConvOpt(env, ctx, x, t),
 ): K0DefEqTy(env, ctx, ty, t) {
     match c {
-        Inl(q) => J(λ(z: K0Expr, h: x = z) => K0DefEqTy(env, ctx, ty, z), p, q),
+        Inl(q) => J(λ (z: K0Expr, h: x = z) => K0DefEqTy(env, ctx, ty, z), p, q),
         Inr(q) => k0_def_eq_ty_trans(env, ctx, ty, x, t, p, q),
     }
 }
@@ -844,7 +844,7 @@ theorem otherHead(
     h: e = x,
     p: K0HasType(env, ctx, e, t),
 ): HeadEvidence(env, ctx, x, t) {
-    headView(env, ctx, x, t, J(λ(z: K0Expr, q: e = z) => K0HasType(env, ctx, z, t), p, h)).evidence
+    headView(env, ctx, x, t, J(λ (z: K0Expr, q: e = z) => K0HasType(env, ctx, z, t), p, h)).evidence
 }
 
 theorem uniqMax(a, b, x, y: ℕ, h: a = x, g: b = y): K0Sort(maxN(a, b)) = K0Sort(maxN(x, y)) { by rw(h, g) }
@@ -867,7 +867,7 @@ theorem k0_uniq_base(
         HTConst(id, d, eq_e, eq_ty, wf, get) => {
             let r := otherHead(env, ctx, e, K0Const(id), t, eq_e, other);
             let hd := k0_option_some_inj(d, r.d, trans<Option<K0Decl>>(sym<Option<K0Decl>>(get), r.get));
-            uniqSame(env, ctx, ty, r.d.ty, t, v, chain(eq_ty, cong_fn<K0Decl, K0Expr>(λ(x: K0Decl) => x.ty, hd)), r.conv)
+            uniqSame(env, ctx, ty, r.d.ty, t, v, chain(eq_ty, cong_fn<K0Decl, K0Expr>(λ (x: K0Decl) => x.ty, hd)), r.conv)
         },
         HTSort(l, eq_e, eq_ty, wf, lt_max) => {
             let r := otherHead(env, ctx, e, K0Sort(l), t, eq_e, other);
@@ -1106,8 +1106,8 @@ theorem k0_type_uniqueness_at(env: K0Env, em: K0UniqMeta(env), n: ℕ):
 {
     match n {
         0 =>
-            λ(ctx: K0Ctx, e, ty, t: K0Expr, h: Empty, p: K0HasType(env, ctx, e, t)) => ElimEmpty(λ(z: Empty) => K0DefEqTy(env, ctx, ty, t), h),
-        k + 1 with (ih) => λ(ctx: K0Ctx, e, ty, t: K0Expr, step: HasTypeStep(env, K0Valid(k, env), ctx, e, ty), other: K0HasType(env, ctx, e, t)) => match step {
+            λ (ctx: K0Ctx, e, ty, t: K0Expr, h: Empty, p: K0HasType(env, ctx, e, t)) => ElimEmpty(λ (z: Empty) => K0DefEqTy(env, ctx, ty, t), h),
+        k + 1 with (ih) => λ (ctx: K0Ctx, e, ty, t: K0Expr, step: HasTypeStep(env, K0Valid(k, env), ctx, e, ty), other: K0HasType(env, ctx, e, t)) => match step {
             HTBase(s) => k0_uniq_base(env, em, k, ih, ctx, e, ty, t, s, other),
             HTPairUnit(s) => k0_uniq_pair_unit(env, em, k, ih, ctx, e, ty, t, s, other),
             HTSumGroup(s) => k0_uniq_sum_nat_id(env, em, k, ih, ctx, e, ty, t, Inl(s), other),
@@ -1141,7 +1141,7 @@ theorem sameUniverse(
 ): K0DefEq(env, ctx, K0Sort(l), a, b) {
     let x := em.reg(ctx, K0Sort(i), a, b, p).left;
     let q := em.sortInj(ctx, i, l, k0_type_uniqueness(env, em, ctx, a, K0Sort(i), K0Sort(l), x, h));
-    J(λ(j: ℕ, r: i = j) => K0DefEq(env, ctx, K0Sort(j), a, b), p, q)
+    J(λ (j: ℕ, r: i = j) => K0DefEq(env, ctx, K0Sort(j), a, b), p, q)
 }
 
 theorem smallEquiv(
@@ -1157,7 +1157,7 @@ theorem smallEquiv(
         → K0HasType(env, ctx, a, K0Sort(l))
         → K0DefEq(env, ctx, K0Sort(l), a, b)>
 {
-    ⟨⟨λ(x: SmallTyping(env, ctx, a)) => SmallTyping::mk(x.level, em.reg(ctx, K0Sort(x.level), a, b, eq(x.level, x.typing)).right), back⟩, eq⟩
+    ⟨⟨λ (x: SmallTyping(env, ctx, a)) => SmallTyping::mk(x.level, em.reg(ctx, K0Sort(x.level), a, b, eq(x.level, x.typing)).right), back⟩, eq⟩
 }
 
 theorem smallCongPi(
@@ -1188,14 +1188,14 @@ theorem smallPi(
         ctx,
         K0Pi(a, b),
         K0Pi(x, y),
-        λ(s: SmallTyping(env, ctx, K0Pi(x, y))) => {
+        λ (s: SmallTyping(env, ctx, K0Pi(x, y))) => {
             let v := headView(env, ctx, K0Pi(x, y), K0Sort(s.level), s.typing).evidence;
             let t :=
                 k0_ctx_conv_has_type(env, em.closed, ctx, x, a, y, K0Sort(v.l2), wa, k0_def_eq_ty_symm(env, ctx, a, x, g), v.h2);
             let u := q.left.right(SmallTyping::mk(v.l2, t));
             SmallTyping::mk(maxN(i, u.level), k0_has_type_pi(env, ctx, a, b, i, u.level, r.left, u.typing))
         },
-        λ(l: ℕ, h: K0HasType(env, ctx, K0Pi(a, b), K0Sort(l))) => {
+        λ (l: ℕ, h: K0HasType(env, ctx, K0Pi(a, b), K0Sort(l))) => {
             let v := headView(env, ctx, K0Pi(a, b), K0Sort(l), h).evidence;
             let k := q.right(v.l2, v.h2);
             let t := em.reg(k0_ctx_push(ctx, a), K0Sort(v.l2), b, y, k).right;
@@ -1219,24 +1219,24 @@ theorem smallTop(env: K0Env, em: K0UniqMeta(env), ctx: K0Ctx):
     K0SmallTyEquiv(env, ctx, K0Sort(k0_max_level), K0Sort(k0_max_level))
 {
     let t := K0Sort(k0_max_level);
-    smallEquiv(env, em, ctx, t, t, λ(s: SmallTyping(env, ctx, t)) => s, λ(l: ℕ, h: K0HasType(env, ctx, t, K0Sort(l))) => k0_def_eq_refl(env, ctx, t, K0Sort(l), h))
+    smallEquiv(env, em, ctx, t, t, λ (s: SmallTyping(env, ctx, t)) => s, λ (l: ℕ, h: K0HasType(env, ctx, t, K0Sort(l))) => k0_def_eq_refl(env, ctx, t, K0Sort(l), h))
 }
 
 theorem k0_def_eq_ty_small_iff_at(env: K0Env, em: K0UniqMeta(env), n: ℕ):
     (ctx: K0Ctx) → (a: K0Expr) → (b: K0Expr) → K0Valid(n, env, ctx, JDefEqTy(a, b)) → K0SmallTyEquiv(env, ctx, a, b)
 {
     match n {
-        0 => λ(ctx: K0Ctx, a, b: K0Expr, h: Empty) => ElimEmpty(λ(z: Empty) => K0SmallTyEquiv(env, ctx, a, b), h),
-        k + 1 with (ih) => λ(ctx: K0Ctx, a, b: K0Expr, step: DefEqTyStep(env, K0Valid(k, env), ctx, a, b)) => match step {
+        0 => λ (ctx: K0Ctx, a, b: K0Expr, h: Empty) => ElimEmpty(λ (z: Empty) => K0SmallTyEquiv(env, ctx, a, b), h),
+        k + 1 with (ih) => λ (ctx: K0Ctx, a, b: K0Expr, step: DefEqTyStep(env, K0Valid(k, env), ctx, a, b)) => match step {
             DETyOfSort(i, h) =>
-                smallEquiv(env, em, ctx, a, b, λ(s: SmallTyping(env, ctx, b)) => SmallTyping::mk(i, em.reg(ctx, K0Sort(i), a, b, Derivation::mk(k, h)).left), λ(l: ℕ, p: K0HasType(env, ctx, a, K0Sort(l))) => sameUniverse(env, em, ctx, a, b, i, l, Derivation::mk(k, h), p)),
+                smallEquiv(env, em, ctx, a, b, λ (s: SmallTyping(env, ctx, b)) => SmallTyping::mk(i, em.reg(ctx, K0Sort(i), a, b, Derivation::mk(k, h)).left), λ (l: ℕ, p: K0HasType(env, ctx, a, K0Sort(l))) => sameUniverse(env, em, ctx, a, b, i, l, Derivation::mk(k, h), p)),
             DETyTopSort(ea, eb, _) =>
                 smallTransport(env, ctx, a, b, K0Sort(k0_max_level), K0Sort(k0_max_level), ea, eb, smallTop(env, em, ctx)),
             DETyTopPi(i, d, x, c, y, ea, eb, h, g, _) =>
                 smallTransport(env, ctx, a, b, K0Pi(d, c), K0Pi(x, y), ea, eb, smallPi(env, em, ctx, d, c, x, y, i, Derivation::mk(k, h), ih(k0_ctx_push(ctx, d), c, y, g))),
             DETySymm(h) => {
                 let q := ih(ctx, b, a, h);
-                smallEquiv(env, em, ctx, a, b, q.left.left, λ(l: ℕ, p: K0HasType(env, ctx, a, K0Sort(l))) => {
+                smallEquiv(env, em, ctx, a, b, q.left.left, λ (l: ℕ, p: K0HasType(env, ctx, a, K0Sort(l))) => {
                     let s := q.left.right(SmallTyping::mk(l, p));
                     sameUniverse(env, em, ctx, a, b, s.level, l, k0_def_eq_symm(env, ctx, K0Sort(s.level), b, a, q.right(s.level, s.typing)), p)
                 })
@@ -1244,7 +1244,7 @@ theorem k0_def_eq_ty_small_iff_at(env: K0Env, em: K0UniqMeta(env), n: ℕ):
             DETyTrans(x, h, g) => {
                 let q := ih(ctx, a, x, h);
                 let r := ih(ctx, x, b, g);
-                smallEquiv(env, em, ctx, a, b, λ(s: SmallTyping(env, ctx, b)) => q.left.right(r.left.right(s)), λ(l: ℕ, p: K0HasType(env, ctx, a, K0Sort(l))) => {
+                smallEquiv(env, em, ctx, a, b, λ (s: SmallTyping(env, ctx, b)) => q.left.right(r.left.right(s)), λ (l: ℕ, p: K0HasType(env, ctx, a, K0Sort(l))) => {
                     let z := q.right(l, p);
                     k0_def_eq_trans(env, ctx, K0Sort(l), a, x, b, z, r.right(l, em.reg(ctx, K0Sort(l), a, x, z).right))
                 })

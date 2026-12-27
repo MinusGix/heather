@@ -108,7 +108,7 @@ namespace VmxGuest {
 
     // After its 256 requests, a descriptor is laid out like that for user interrupts.
     fn post(descriptor: PAddr, vector: ℕ) → Sem(Unit) {
-        <- Virt::updatePhysical(descriptor + (8 * (vector / 64)), λ(x: Bits(64)) => x.setBit(vector % 64, true)).void();
+        <- Virt::updatePhysical(descriptor + (8 * (vector / 64)), λ (x: Bits(64)) => x.setBit(vector % 64, true)).void();
         let idle: Bits(64) → Bool := λ x => Upid::wantsNotification(Bits::zext(128, x));
         let old <- Virt::updatePhysical(descriptor + 32, λ x => x | Bits::ofBool(64, idle(x)));
         Sem::when(idle(old), Upid::notify(Bits::zext(128, old)))
@@ -181,7 +181,7 @@ namespace VmxGuest {
     // Requests are taken in groups of 32.
     fn takePosted(g: VmxGuest) → Sem(VmxGuest) {
         let descriptor := g.vmcs.get(Vmcs::postedDescriptor).toNat();
-        <- Virt::updatePhysical(descriptor + 32, λ(x: Bits(64)) => x.setBit(0, false)).void();
+        <- Virt::updatePhysical(descriptor + 32, λ (x: Bits(64)) => x.setBit(0, false)).void();
         <- Registers::writeEoi;
         let words <- Sem::parAll(List::map(
             λ k => {

@@ -976,7 +976,7 @@ theorem LoopStep::turn_map<S, T>(f: S → T, go: Bool):
     match go {
         false => λ n m same s => Refl(),
         true =>
-            λ n m same s => J(λ(y: T, p: f(n(Refl())) = y) => LoopNext(f(n(Refl()))) = LoopNext(y), Refl(), same(Refl())),
+            λ n m same s => J(λ (y: T, p: f(n(Refl())) = y) => LoopNext(f(n(Refl()))) = LoopNext(y), Refl(), same(Refl())),
     }
 }
 
@@ -988,7 +988,8 @@ theorem LoopStep::turn_ext<S>(go: Bool):
 {
     match go {
         false => λ n m same s => Refl(),
-        true => λ n m same s => J(λ(y: S, p: n(Refl()) = y) => LoopNext(n(Refl())) = LoopNext(y), Refl(), same(Refl())),
+        true =>
+            λ n m same s => J(λ (y: S, p: n(Refl()) = y) => LoopNext(n(Refl())) = LoopNext(y), Refl(), same(Refl())),
     }
 }
 
@@ -1049,7 +1050,7 @@ theorem Loop::steps_map<S, T>(
     match k {
         0 => λ s => Refl(),
         i + 1 with (ih) =>
-            λ s => J(λ(q: LoopStep<T>, e: LoopStep::map(f, s1(s)) = q) => f(Loop::steps(Succ(i), s1, s)) = LoopStep::apply(Loop::steps(i, s2), q), LoopStep::commute(f, Loop::steps(i, s1), Loop::steps(i, s2), ih, s1(s)), commute(s)),
+            λ s => J(λ (q: LoopStep<T>, e: LoopStep::map(f, s1(s)) = q) => f(Loop::steps(Succ(i), s1, s)) = LoopStep::apply(Loop::steps(i, s2), q), LoopStep::commute(f, Loop::steps(i, s1), Loop::steps(i, s2), ih, s1(s)), commute(s)),
     }
 }
 
@@ -1145,14 +1146,14 @@ theorem run_step<S: Sort>(
     s: S, q: LoopStep<S>,
     same: Pass::step(l.measure, s, l.step(s)) = q,
 ): run(s) = LoopStep::apply(run, q) {
-    J(λ(x: LoopStep<S>, e: Pass::step(l.measure, s, l.step(s)) = x) => run(s) = LoopStep::apply(run, x), chain(eq(s), Pass::result(l.measure, s, l.step(s), run)), same)
+    J(λ (x: LoopStep<S>, e: Pass::step(l.measure, s, l.step(s)) = x) => run(s) = LoopStep::apply(run, x), chain(eq(s), Pass::result(l.measure, s, l.step(s), run)), same)
 }
 
 theorem step_decreases<S>(
     l: Loop<S, S>, s: S, q: LoopStep<S>,
     same: Pass::step(l.measure, s, l.step(s)) = q,
 ): LoopStep::lower(l.measure, s, q) {
-    J(λ(x: LoopStep<S>, e: Pass::step(l.measure, s, l.step(s)) = x) => LoopStep::lower(l.measure, s, x), Pass::lower(l.measure, s, l.step(s)), same)
+    J(λ (x: LoopStep<S>, e: Pass::step(l.measure, s, l.step(s)) = x) => LoopStep::lower(l.measure, s, x), Pass::lower(l.measure, s, l.step(s)), same)
 }
 
 theorem on_guard<S>(m: S → ℕ, run, K: S → S, s, n: S, go: Bool):

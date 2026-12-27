@@ -13,9 +13,9 @@ struct Access {
 namespace Access {
     fn pick(b: Bool, q: Share) → Share { b.select(q, Share::none()) }
 
-    fn whole(t: SpanSet) → Access { Access::mk(λ(x: ℕ) => pick(t.has(x), Share::whole())) }
+    fn whole(t: SpanSet) → Access { Access::mk(λ (x: ℕ) => pick(t.has(x), Share::whole())) }
 
-    fn join(f, g: Access) → Access { Access::mk(λ(x: ℕ) => f.at(x).join(g.at(x))) }
+    fn join(f, g: Access) → Access { Access::mk(λ (x: ℕ) => f.at(x).join(g.at(x))) }
 
     fn Same(f, g: Access) → Sort { ∀ x: ℕ, f.at(x).Same(g.at(x)) }
 
@@ -27,15 +27,15 @@ namespace Access {
         x: ℕ,
         inside: t.has(x),
     ): ¬Positive(g.at(x).amount) {
-        λ pos => Share::whole_meets_share(g.at(x), pos, J(λ(b: Bool, h: t.has(x) = b) => pick(b, Share::whole()).join(g.at(x)).Valid(), composed(x), inside))
+        λ pos => Share::whole_meets_share(g.at(x), pos, J(λ (b: Bool, h: t.has(x) = b) => pick(b, Share::whole()).join(g.at(x)).Valid(), composed(x), inside))
     }
 
     theorem frame_valid(
         t: SpanSet, P: Access → Sort, r: Access,
         ok: r.Valid(),
-        h: Sep<Access>(Same, join, λ(f: Access) => f.Same(whole(t)), P, r),
+        h: Sep<Access>(Same, join, λ (f: Access) => f.Same(whole(t)), P, r),
     ): whole(t).join(h.right).Valid() {
-        λ(x: ℕ) => {
+        λ (x: ℕ) => {
             let a := h.left.at(x);
             let b := h.right.at(x);
             let c := whole(t).at(x);
@@ -73,7 +73,7 @@ namespace Access {
         local: Local(space, top, nb, g, Q),
         holds: Q(m),
     ): Q(m.set_span(a, cs)) {
-        local(m, m.set_span(a, cs), AccessAgreesOn::mk(Refl(), Refl(), λ x pos => Footprint::store_outside(space, top, nb, m, sp, a, cs, fits, x, λ(hin: Span::mk(nb.number(a), k).has(nb.number(x))) => whole_excludes(t, g, composed, nb.number(x), inside(nb.number(x), hin), pos))), holds)
+        local(m, m.set_span(a, cs), AccessAgreesOn::mk(Refl(), Refl(), λ x pos => Footprint::store_outside(space, top, nb, m, sp, a, cs, fits, x, λ (hin: Span::mk(nb.number(a), k).has(nb.number(x))) => whole_excludes(t, g, composed, nb.number(x), inside(nb.number(x), hin), pos))), holds)
     }
 
     // The separating conjunction supplies the frame and its validity.
@@ -86,7 +86,7 @@ namespace Access {
         inside: ∀ y: ℕ, Span::mk(nb.number(a), k).has(y) → t.has(y),
         P: Access → Sort, r: Access,
         ok: r.Valid(),
-        h: Sep<Access>(Same, join, λ(f: Access) => f.Same(whole(t)), P, r), Q: Memory<A, C> → Sort,
+        h: Sep<Access>(Same, join, λ (f: Access) => f.Same(whole(t)), P, r), Q: Memory<A, C> → Sort,
         local: Local(space, top, nb, h.right, Q),
         holds: Q(m),
     ): Q(m.set_span(a, cs)) {
@@ -98,7 +98,7 @@ namespace Access {
 fn Held → Sort { Access }
 
 namespace Held {
-    fn at(s: Span, q: Share) → Held { Access::mk(λ(x: ℕ) => Access::pick(SpanSet::of(s).has(x), q)) }
+    fn at(s: Span, q: Share) → Held { Access::mk(λ (x: ℕ) => Access::pick(SpanSet::of(s).has(x), q)) }
 
     fn own(s: Span) → Held { at(s, Share::whole()) }
 
@@ -111,7 +111,7 @@ namespace Held {
     fn access(f: Held) → Access { f }
 
     theorem singleton(s: Span, k: ℕ, h: s.has(k)): SpanSet::of(s).has(k) {
-        cong(λ(b: Bool) => present(choose(b, Some(s), None<Span>)), s.has(k), true, h)
+        cong(λ (b: Bool) => present(choose(b, Some(s), None<Span>)), s.has(k), true, h)
     }
 
     theorem at_positive(
@@ -120,7 +120,7 @@ namespace Held {
         k: ℕ,
         inside: t.has(k),
     ): Positive(at(t, q).at(k).amount) {
-        J(λ(b: Bool, e: true = b) => Positive(Access::pick(b, q).amount), pos, singleton(t, k, inside).symm)
+        J(λ (b: Bool, e: true = b) => Positive(Access::pick(b, q).amount), pos, singleton(t, k, inside).symm)
     }
 
     theorem own_excludes(
@@ -157,7 +157,7 @@ namespace Held {
         pin: PathIn<A, V>(p, sp),
         P: Held → Sort, r: Held,
         ok: r.Valid(),
-        h: Sep<Held>(Same, join, λ(g: Held) => g.Same(own(sp)), P, r), Q: List<A> → Sort,
+        h: Sep<Held>(Same, join, λ (g: Held) => g.Same(own(sp)), P, r), Q: List<A> → Sort,
         local: h.right.Local(Q),
         xs: List<A>, v: V,
         holds: Q(xs),
@@ -246,7 +246,7 @@ namespace Store {
     }
 
     fn key_path<V>(k: Key) → Path<SlotMap<V>, V> {
-        Path::mk(λ(s: SlotMap<V>) => entry_path<V>(k).get(s.entries), λ(s: SlotMap<V>, v: V) => SlotMap::mk(entry_path<V>(k).set(s.entries, v)))
+        Path::mk(λ (s: SlotMap<V>) => entry_path<V>(k).get(s.entries), λ (s: SlotMap<V>, v: V) => SlotMap::mk(entry_path<V>(k).set(s.entries, v)))
     }
 
     fn key_then<V, B>(k: Key, q: Path<V, B>) → Path<SlotMap<V>, B> { key_path<V>(k).then(q) }

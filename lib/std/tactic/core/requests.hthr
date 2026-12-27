@@ -82,4 +82,4 @@ fn bind<A, B>(t: Tac<A>, f: A → Tac<B>) → Tac<B> {
     }
 }
 
-fn fail<A>(reason: Failure) → Tac<A> { Ask<A>(Fail(reason), λ(e: Empty) => ElimEmpty(λ(u: Empty) => Tac<A>, e)) }
+fn fail<A>(reason: Failure) → Tac<A> { Ask<A>(Fail(reason), λ (e: Empty) => ElimEmpty(λ (u: Empty) => Tac<A>, e)) }
