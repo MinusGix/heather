@@ -1,7 +1,7 @@
 // Lists of keys with values. `xs.lookup(k)` finds the first value for `k`, and
 // `put` changes it and keeps the keys in order. Finite maps are such lists.
 export import self::distinct;
-export import std::core::option_result::{ Option::or, Option::or_none };
+export import std::core::option_result;
 import std::core::condition;
 import std::core::loop;
 import std::tactic::ground;
