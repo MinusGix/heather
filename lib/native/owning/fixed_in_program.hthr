@@ -6,12 +6,12 @@ import std::data::bitvec::width::{ ByWidth };
 namespace Native::Owning::InHeap {
     // A program with these routines has all that they need.
     struct Has_heap(q: Program) {
-        heap_mark_: q(heap_mark::native.routine) = Some(heap_mark::native.code),
-        heap_take_: q(heap_take::native.routine) = Some(heap_take::native.code),
-        heap_give_: q(heap_give::native.routine) = Some(heap_give::native.code),
-        heap_run_: q(heap_run::native.routine) = Some(heap_run::native.code),
-        heap_take_run_: q(heap_take_run::native.routine) = Some(heap_take_run::native.code),
-        heap_give_run_: q(heap_give_run::native.routine) = Some(heap_give_run::native.code),
+        heap_mark_: q(Pages::mark::native.routine) = Some(Pages::mark::native.code),
+        heap_take_: q(Pages::take::native.routine) = Some(Pages::take::native.code),
+        heap_give_: q(Pages::give::native.routine) = Some(Pages::give::native.code),
+        heap_run_: q(Pages::run::native.routine) = Some(Pages::run::native.code),
+        heap_take_run_: q(Pages::take_run::native.routine) = Some(Pages::take_run::native.code),
+        heap_give_run_: q(Pages::give_run::native.routine) = Some(Pages::give_run::native.code),
         room_take_: q(room_take::native.routine) = Some(room_take::native.code),
         room_give_: q(room_give::native.routine) = Some(room_give::native.code),
         fixed_block_take_: q(fixed_block_take::native.routine) = Some(fixed_block_take::native.code),
@@ -20,28 +20,28 @@ namespace Native::Owning::InHeap {
         fixed_set_word_: q(fixed_set_word::native.routine) = Some(fixed_set_word::native.code),
     }
 
-    fn has_heap_mark(q: Program, h: Has_heap(q)) → Linked(heap_mark::native, q) {
-        Native::link(heap_mark::native, q, h.heap_mark_, ())
+    fn has_heap_mark(q: Program, h: Has_heap(q)) → Linked(Pages::mark::native, q) {
+        Native::link(Pages::mark::native, q, h.heap_mark_, ())
     }
 
-    fn has_heap_take(q: Program, h: Has_heap(q)) → Linked(heap_take::native, q) {
-        Native::link(heap_take::native, q, h.heap_take_, (has_heap_mark(q, h), ()))
+    fn has_heap_take(q: Program, h: Has_heap(q)) → Linked(Pages::take::native, q) {
+        Native::link(Pages::take::native, q, h.heap_take_, (has_heap_mark(q, h), ()))
     }
 
-    fn has_heap_give(q: Program, h: Has_heap(q)) → Linked(heap_give::native, q) {
-        Native::link(heap_give::native, q, h.heap_give_, (has_heap_mark(q, h), ()))
+    fn has_heap_give(q: Program, h: Has_heap(q)) → Linked(Pages::give::native, q) {
+        Native::link(Pages::give::native, q, h.heap_give_, (has_heap_mark(q, h), ()))
     }
 
-    fn has_heap_run(q: Program, h: Has_heap(q)) → Linked(heap_run::native, q) {
-        Native::link(heap_run::native, q, h.heap_run_, ())
+    fn has_heap_run(q: Program, h: Has_heap(q)) → Linked(Pages::run::native, q) {
+        Native::link(Pages::run::native, q, h.heap_run_, ())
     }
 
-    fn has_heap_take_run(q: Program, h: Has_heap(q)) → Linked(heap_take_run::native, q) {
-        Native::link(heap_take_run::native, q, h.heap_take_run_, (has_heap_mark(q, h), ()))
+    fn has_heap_take_run(q: Program, h: Has_heap(q)) → Linked(Pages::take_run::native, q) {
+        Native::link(Pages::take_run::native, q, h.heap_take_run_, (has_heap_mark(q, h), ()))
     }
 
-    fn has_heap_give_run(q: Program, h: Has_heap(q)) → Linked(heap_give_run::native, q) {
-        Native::link(heap_give_run::native, q, h.heap_give_run_, (has_heap_give(q, h), ()))
+    fn has_heap_give_run(q: Program, h: Has_heap(q)) → Linked(Pages::give_run::native, q) {
+        Native::link(Pages::give_run::native, q, h.heap_give_run_, (has_heap_give(q, h), ()))
     }
 
     fn has_room_take(q: Program, h: Has_heap(q)) → Linked(room_take::native, q) {
@@ -170,7 +170,7 @@ namespace Native::Owning::InHeap {
         count: u64, mem: List<u64>, room: 512 * count.toNat() <= mem.len(), region: Region(count),
         small: count.toNat() <= pow(2, 52),
         low: mem.len() < pow(2, 64),
-    ): Is_new(fixed_new(count, mem, room, region, small)) {
+    ): Is_new(Fixed::new(mem, room, region, small)) {
         ⟨eq_subst_r(λ (n: ℕ) => n < pow(2, 64), fixed_new_long(mem, room, region, small), low), HasBlocks::mk([], _, Fixed::begins(mem, room, region, small), λ _ => Refl())⟩
     }
 }

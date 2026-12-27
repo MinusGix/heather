@@ -1,8 +1,10 @@
 // Machine code for the heap, and for a list on it. The number of pages is an argument, so a
 // program has these once, however large its memory is.
 //
-// `mark` is what `take` and `give` have in common. Each theorem `calls_…` tells the reader to call
-// the routine where the source has the function.
+// `Pages::*` and `Fixed::new` take `{ count: u64 }` implicitly and are read directly with `@`.
+// `room_take`, `room_give`, `fixed_copy` and `heap_push` specialize a `Mover`/`Memory` generic over
+// the runtime-dependent `Alone(count)`/`Fixed(count)` family, so each introduces `count: u64` and
+// registers a `calls_*` equation.
 import std::word;
 import std::num;
 import std::memory::lists;
@@ -16,110 +18,35 @@ import self::native::{ Native };
 import self::native;
 import self::forms;
 
-fn heap_mark(
-    count: u64,
-    h: &mut Pages(count),
-    c, b: u64,
-    on: Bool,
-    small: c.toNat() < 17,
-    k: b.toNat() < 512 * count.toNat(),
-) {
-    h.mark(c, b, on, small, k);
-}
+fn Pages::mark::native → Native(@Pages::mark) { by read }
 
-fn heap_mark::native → Native(heap_mark) { by read }
+register native Pages::mark::native;
 
-register native heap_mark::native;
+fn Pages::take::native → Native(@Pages::take) { by read }
 
-theorem calls_mark(
-    count: u64, h: Pages(count), c, b: u64, on: Bool, small: c.toNat() < 17, k: b.toNat() < 512 * count.toNat(),
-): Pages::mark(h, c, b, on, small, k) = heap_mark(count, h, c, b, on, small, k) {
-    Refl()
-}
+register native Pages::take::native;
 
-register native calls_mark;
+fn Pages::give::native → Native(@Pages::give) { by read }
 
-fn heap_take(count: u64, h: &mut Pages(count), n: u64) → Option<u64> { h.take(n) }
+register native Pages::give::native;
 
-fn heap_take::native → Native(heap_take) { by read }
+fn Pages::new::native → Native(@Pages::new) { by read }
 
-register native heap_take::native;
-
-theorem calls_take(count: u64, h: Pages(count), n: u64): Pages::take(h, n) = heap_take(count, h, n) { Refl() }
-
-register native calls_take;
-
-fn heap_give(count: u64, h: &mut Pages(count), b, n: u64) {
-    h.give(b, n);
-}
-
-fn heap_give::native → Native(heap_give) { by read }
-
-register native heap_give::native;
-
-theorem calls_give(count: u64, h: Pages(count), b, n: u64): Pages::give(h, b, n) = heap_give(count, h, b, n) { Refl() }
-
-register native calls_give;
-
-fn new_heap(count: u64, mem: List<u64>, room: 512 * count.toNat() <= mem.len(), region: Region(count)) → Pages(count) {
-    Pages::new(mem, room, region)
-}
-
-fn new_heap::native → Native(new_heap) { by read }
-
-register native new_heap::native;
-
-theorem calls_new(
-    count: u64, mem: List<u64>, room: 512 * count.toNat() <= mem.len(), region: Region(count),
-): Pages::new(mem, room, region) = new_heap(count, mem, room, region) {
-    Refl()
-}
-
-register native calls_new;
+register native Pages::new::native;
 
 // # Blocks of several pages
 
-fn heap_run(count: u64, h: Pages(count), k: u64) → Option<u64> { h.run(k) }
+fn Pages::run::native → Native(@Pages::run) { by read }
 
-fn heap_run::native → Native(heap_run) { by read }
+register native Pages::run::native;
 
-register native heap_run::native;
+fn Pages::take_run::native → Native(@Pages::take_run) { by read }
 
-theorem calls_run(count: u64, h: Pages(count), k: u64): h.run(k) = heap_run(count, h, k) { Refl() }
+register native Pages::take_run::native;
 
-register native calls_run;
+fn Pages::give_run::native → Native(@Pages::give_run) { by read }
 
-fn heap_take_run(count: u64, h: &mut Pages(count), p, k: u64) {
-    h.take_run(p, k);
-}
-
-fn heap_take_run::native → Native(heap_take_run) { by read }
-
-register native heap_take_run::native;
-
-theorem calls_take_run(count: u64, h: Pages(count), p, k: u64):
-    Pages::take_run(h, p, k) = heap_take_run(count, h, p, k)
-{
-    Refl()
-}
-
-register native calls_take_run;
-
-fn heap_give_run(count: u64, h: &mut Pages(count), p, k: u64) {
-    h.give_run(p, k);
-}
-
-fn heap_give_run::native → Native(heap_give_run) { by read }
-
-register native heap_give_run::native;
-
-theorem calls_give_run(count: u64, h: Pages(count), p, k: u64):
-    Pages::give_run(h, p, k) = heap_give_run(count, h, p, k)
-{
-    Refl()
-}
-
-register native calls_give_run;
+register native Pages::give_run::native;
 
 // # A room of its own
 
@@ -228,25 +155,6 @@ theorem calls_push(count: u64, v: VecAt, h: Fixed(count), x: u64): VecAt::push(v
 
 register native calls_push;
 
-fn fixed_new(
-    count: u64,
-    mem: List<u64>,
-    room: 512 * count.toNat() <= mem.len(),
-    region: Region(count),
-    small: count.toNat() <= pow(2, 52),
-) → Fixed(count) {
-    Fixed::new(mem, room, region, small)
-}
+fn Fixed::new::native → Native(@Fixed::new) { by read }
 
-fn fixed_new::native → Native(fixed_new) { by read }
-
-register native fixed_new::native;
-
-theorem calls_fixed_new(
-    count: u64, mem: List<u64>, room: 512 * count.toNat() <= mem.len(), region: Region(count),
-    small: count.toNat() <= pow(2, 52),
-): Fixed::new(mem, room, region, small) = fixed_new(count, mem, room, region, small) {
-    Refl()
-}
-
-register native calls_fixed_new;
+register native Fixed::new::native;

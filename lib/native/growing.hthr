@@ -671,131 +671,51 @@ theorem calls_new_piece(h: Growing, start, count: u64, p: PieceThere(start, coun
 
 register native calls_new_piece;
 
-fn growing_take_in(h: &mut Growing, j, n: u64) → Option<u64> { h.take_in(j, n) }
+fn Growing::take_in::native → Native(Growing::take_in) { by read }
 
-fn growing_take_in::native → Native(growing_take_in) { by read }
+register native Growing::take_in::native;
 
-register native growing_take_in::native;
+fn Growing::take_any::native → Native(Growing::take_any) { by read }
 
-theorem calls_take_in(h: Growing, j, n: u64): Growing::take_in(h, j, n) = growing_take_in(h, j, n) { Refl() }
+register native Growing::take_any::native;
 
-register native calls_take_in;
+fn Growing::give::native → Native(Growing::give) { by read }
 
-fn growing_take_any(h: &mut Growing, n: u64) → Option<u64> { h.take_any(n) }
+register native Growing::give::native;
 
-fn growing_take_any::native → Native(growing_take_any) { by read }
+fn Growing::add::native → Native(Growing::add) { by read }
 
-fn growing_give(h: &mut Growing, b, n: u64) {
-    h.give(b, n);
-}
+register native Growing::add::native;
 
-fn growing_give::native → Native(growing_give) { by read }
+fn Growing::add_large::native → Native(Growing::add_large) { by read }
 
-register native growing_take_any::native;
+register native Growing::add_large::native;
 
-theorem calls_take_any(h: Growing, n: u64): Growing::take_any(h, n) = growing_take_any(h, n) { Refl() }
+fn Growing::begin::native → Native(Growing::begin) { by read }
 
-register native calls_take_any;
+register native Growing::begin::native;
 
-register native growing_give::native;
+fn Growing::take_more::native → Native(Growing::take_more) { by read }
 
-theorem calls_growing_give(h: Growing, b, n: u64): Growing::give(h, b, n) = growing_give(h, b, n) { Refl() }
+register native Growing::take_more::native;
 
-register native calls_growing_give;
+fn Growing::take_new::native → Native(Growing::take_new) { by read }
 
-fn growing_add(h: &mut Growing, count: u64) → Bool { h.add(count) }
+register native Growing::take_new::native;
 
-fn growing_add::native → Native(growing_add) { by read }
+fn Growing::take::native → Native(Growing::take) { by read }
 
-register native growing_add::native;
-
-theorem calls_add(h: Growing, count: u64): Growing::add(h, count) = growing_add(h, count) { Refl() }
-
-register native calls_add;
-
-fn growing_add_large(h: &mut Growing, least, tries: u64) → Bool { h.add_large(least, tries) }
-
-fn growing_add_large::native → Native(growing_add_large) { by read }
-
-register native growing_add_large::native;
-
-theorem calls_add_large(h: Growing, least, tries: u64):
-    Growing::add_large(h, least, tries) = growing_add_large(h, least, tries)
-{
-    Refl()
-}
-
-register native calls_add_large;
-
-fn growing_begin(h: &mut Growing) → Bool { h.begin() }
-
-fn growing_begin::native → Native(growing_begin) { by read }
-
-register native growing_begin::native;
-
-theorem calls_begin(h: Growing): Growing::begin(h) = growing_begin(h) { Refl() }
-
-register native calls_begin;
-
-fn growing_take_more(h: &mut Growing, n, tries: u64) → Option<u64> { h.take_more(n, tries) }
-
-fn growing_take_more::native → Native(growing_take_more) { by read }
-
-register native growing_take_more::native;
-
-theorem calls_take_more(h: Growing, n, tries: u64): Growing::take_more(h, n, tries) = growing_take_more(h, n, tries) {
-    Refl()
-}
-
-register native calls_take_more;
-
-fn growing_take_new(h: &mut Growing, n, tries: u64) → Option<u64> { h.take_new(n, tries) }
-
-fn growing_take_new::native → Native(growing_take_new) { by read }
-
-register native growing_take_new::native;
-
-theorem calls_take_new(h: Growing, n, tries: u64): Growing::take_new(h, n, tries) = growing_take_new(h, n, tries) {
-    Refl()
-}
-
-register native calls_take_new;
-
-fn growing_take(h: &mut Growing, n: u64) → Option<u64> { h.take(n) }
-
-fn growing_take::native → Native(growing_take) { by read }
-
-register native growing_take::native;
-
-theorem calls_growing_take(h: Growing, n: u64): Growing::take(h, n) = growing_take(h, n) { Refl() }
-
-register native calls_growing_take;
+register native Growing::take::native;
 
 // # A list on it
 
-fn growing_copy(h: &mut Growing, from, to, n: u64) {
-    copy_words(&mut h, from, to, n);
-}
+fn Growing::copy_words::native → Native(copy_words<Growing>) { by read }
 
-fn growing_copy::native → Native(growing_copy) { by read }
+register native Growing::copy_words::native;
 
-register native growing_copy::native;
+fn Growing::push::native → Native(VecAt::push<Growing>) { by read }
 
-theorem calls_growing_copy(h: Growing, from, to, n: u64): copy_words(h, from, to, n) = growing_copy(h, from, to, n) {
-    Refl()
-}
-
-register native calls_growing_copy;
-
-fn growing_push(v: &mut VecAt, h: &mut Growing, x: u64) → Bool { v.push(&mut h, x) }
-
-fn growing_push::native → Native(growing_push) { by read }
-
-register native growing_push::native;
-
-theorem calls_growing_push(v: VecAt, h: Growing, x: u64): VecAt::push(v, h, x) = growing_push(v, h, x) { Refl() }
-
-register native calls_growing_push;
+register native Growing::push::native;
 
 // # At the start of a program
 

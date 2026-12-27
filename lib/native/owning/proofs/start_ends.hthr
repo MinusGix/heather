@@ -74,10 +74,10 @@ namespace Native::Owning::InHeap {
         vs: List<Value>,
         count: u64,
         words: List<u64>,
-        made: Does_so(D, fixed_new::native.routine, [count_value(count), words_value(mem)], 0, [words_value(words)]),
+        made: Does_so(D, Fixed::new::native.routine, [count_value(count), words_value(mem)], 0, [words_value(words)]),
         ends: Raw,
         on: Ends(D, ends, heap_table(mem, vs, count, words), Q),
-    ) → Ends(D, Raw::set(Native::Op::word(Width::w64, count), [], Raw::block([Buf], Raw::call(fixed_new::native.routine, [vs.len() + 1, 0], [0]), ends)), first_table(mem, vs), Q) {
+    ) → Ends(D, Raw::set(Native::Op::word(Width::w64, count), [], Raw::block([Buf], Raw::call(Fixed::new::native.routine, [vs.len() + 1, 0], [0]), ends)), first_table(mem, vs), Q) {
         let n := vs.len();
         let t0 := first_table(mem, vs);
         let t1 := t0.push(count_value(count));
@@ -86,7 +86,7 @@ namespace Native::Owning::InHeap {
             mapped(t1.get(), s0.symm).trans(Table::get_newest(t0, count_value(count)));
         have room: t1.get(0) = Some(words_value(mem)) :=
             grows_one(t0, count_value(count))(0, _, grows_all(vs)(Table::push(Table::empty, words_value(mem)))(0, _, Table::get_newest(Table::empty, words_value(mem))));
-        ends_set(D, Native::Op::word(Width::w64, count), [], (), Refl(), (), ends_block(D, [Buf], ends_call(D, fixed_new::native.routine, [n + 1, 0], [0], [count_value(count), words_value(mem)], vals_cons(c, vals_cons(room, Refl())), 0, 0, [words_value(words)], made, Refl(), on)))
+        ends_set(D, Native::Op::word(Width::w64, count), [], (), Refl(), (), ends_block(D, [Buf], ends_call(D, Fixed::new::native.routine, [n + 1, 0], [0], [count_value(count), words_value(mem)], vals_cons(c, vals_cons(room, Refl())), 0, 0, [words_value(words)], made, Refl(), on)))
     }
 
     theorem both_numbers<A>(f: ℕ → ℕ → A, { a, b, c, d: ℕ }, p: a = b, q: c = d): f(a, c) = f(b, d) {

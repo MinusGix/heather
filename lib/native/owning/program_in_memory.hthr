@@ -9,7 +9,7 @@ import std::data::list::mem::{ List::all, List::any };
 
 namespace Native::Owning::InHeap {
     fn heap_parts → List<Part> {
-        [part(heap_mark::native), part(heap_take::native), part(heap_give::native), part(heap_run::native), part(heap_take_run::native), part(heap_give_run::native), part(room_take::native), part(room_give::native), part(fixed_block_take::native), part(fixed_block_give::native), part(fixed_word::native), part(fixed_set_word::native), part(new_heap::native), part(fixed_new::native)]
+        [part(Pages::mark::native), part(Pages::take::native), part(Pages::give::native), part(Pages::run::native), part(Pages::take_run::native), part(Pages::give_run::native), part(room_take::native), part(room_give::native), part(fixed_block_take::native), part(fixed_block_give::native), part(fixed_word::native), part(fixed_set_word::native), part(Pages::new::native), part(Fixed::new::native)]
     }
 
     // Packed sub-word heap routines indexed by hardware width.
@@ -227,7 +227,7 @@ namespace Native::Owning::InHeap {
         own: own_names(memory_parts(m, G, olds)),
     ): Has_heap(program_of(memory_parts(m, G, olds))) {
         let h := heap_part(m, G, olds, own);
-        Has_heap::mk(h(part(heap_mark::native), 0, Refl()), h(part(heap_take::native), 1, Refl()), h(part(heap_give::native), 2, Refl()), h(part(heap_run::native), 3, Refl()), h(part(heap_take_run::native), 4, Refl()), h(part(heap_give_run::native), 5, Refl()), h(part(room_take::native), 6, Refl()), h(part(room_give::native), 7, Refl()), h(part(fixed_block_take::native), 8, Refl()), h(part(fixed_block_give::native), 9, Refl()), h(part(fixed_word::native), 10, Refl()), h(part(fixed_set_word::native), 11, Refl()))
+        Has_heap::mk(h(part(Pages::mark::native), 0, Refl()), h(part(Pages::take::native), 1, Refl()), h(part(Pages::give::native), 2, Refl()), h(part(Pages::run::native), 3, Refl()), h(part(Pages::take_run::native), 4, Refl()), h(part(Pages::give_run::native), 5, Refl()), h(part(room_take::native), 6, Refl()), h(part(room_give::native), 7, Refl()), h(part(fixed_block_take::native), 8, Refl()), h(part(fixed_block_give::native), 9, Refl()), h(part(fixed_word::native), 10, Refl()), h(part(fixed_set_word::native), 11, Refl()))
     }
 
     theorem start_found(
@@ -274,7 +274,7 @@ namespace Native::Owning::InHeap {
         let fit := pages_fit(m.pages, mem, long, some, few);
         let heap := heap_is_there(m, G, olds, own);
         let new_ :=
-            link(fixed_new::native, q, heap_part(m, G, olds, own, part(fixed_new::native), 13, Refl()), (link(new_heap::native, q, heap_part(m, G, olds, own, part(new_heap::native), 12, Refl()), ()), ()));
+            link(Fixed::new::native, q, heap_part(m, G, olds, own, part(Fixed::new::native), 13, Refl()), (link(Pages::new::native, q, heap_part(m, G, olds, own, part(Pages::new::native), 12, Refl()), ()), ()));
         // Its last words are as they were.
         have last_words: (e: Lent::errors.Val()) → Returns(q)(Errors::out_of_memory::native.routine, (e, ()), Inl((71, (Errors::out_of_memory(Errors::mk(e)).snd.thing, ())))) := λ e => {
             let old :=

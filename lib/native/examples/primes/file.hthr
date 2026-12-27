@@ -36,7 +36,7 @@ namespace Native {
     fn heap_words → Room { Room::mk(Width::w64, 8192, false, 0) }
 
     fn primes_parts → List<Part> {
-        [part(write::native), part(write_errors::native), part(heap_mark::native), part(heap_take::native), part(heap_give::native), part(heap_run::native), part(heap_take_run::native), part(heap_give_run::native), part(new_heap::native), part(fixed_new::native), part(room_take::native), part(room_give::native), part(fixed_copy::native), part(heap_push::native), part(new_room::native), part(divided::native), part(digit::native), part(number::native), part(print_in_room::native), part(main_on::native)]
+        [part(write::native), part(write_errors::native), part(Pages::mark::native), part(Pages::take::native), part(Pages::give::native), part(Pages::run::native), part(Pages::take_run::native), part(Pages::give_run::native), part(Pages::new::native), part(Fixed::new::native), part(room_take::native), part(room_give::native), part(fixed_copy::native), part(heap_push::native), part(new_room::native), part(divided::native), part(digit::native), part(number::native), part(print_in_room::native), part(main_on::native)]
     }
 
     fn primes_program → Standalone {
@@ -51,30 +51,36 @@ namespace Native {
         link(write_errors::native, program, Refl(), Refl())
     }
 
-    theorem has_heap_mark: LinkedCode(_, _, heap_mark::native, program) { link(heap_mark::native, program, Refl(), ()) }
-
-    theorem has_heap_take: LinkedCode(_, _, heap_take::native, program) {
-        link(heap_take::native, program, Refl(), (has_heap_mark, ()))
+    theorem has_heap_mark: LinkedCode(_, _, Pages::mark::native, program) {
+        link(Pages::mark::native, program, Refl(), ())
     }
 
-    theorem has_heap_give: LinkedCode(_, _, heap_give::native, program) {
-        link(heap_give::native, program, Refl(), (has_heap_mark, ()))
+    theorem has_heap_take: LinkedCode(_, _, Pages::take::native, program) {
+        link(Pages::take::native, program, Refl(), (has_heap_mark, ()))
     }
 
-    theorem has_heap_run: LinkedCode(_, _, heap_run::native, program) { link(heap_run::native, program, Refl(), ()) }
-
-    theorem has_heap_take_run: LinkedCode(_, _, heap_take_run::native, program) {
-        link(heap_take_run::native, program, Refl(), (has_heap_mark, ()))
+    theorem has_heap_give: LinkedCode(_, _, Pages::give::native, program) {
+        link(Pages::give::native, program, Refl(), (has_heap_mark, ()))
     }
 
-    theorem has_heap_give_run: LinkedCode(_, _, heap_give_run::native, program) {
-        link(heap_give_run::native, program, Refl(), (has_heap_give, ()))
+    theorem has_heap_run: LinkedCode(_, _, Pages::run::native, program) {
+        link(Pages::run::native, program, Refl(), ())
     }
 
-    theorem has_new_heap: LinkedCode(_, _, new_heap::native, program) { link(new_heap::native, program, Refl(), ()) }
+    theorem has_heap_take_run: LinkedCode(_, _, Pages::take_run::native, program) {
+        link(Pages::take_run::native, program, Refl(), (has_heap_mark, ()))
+    }
 
-    theorem has_fixed_new: LinkedCode(_, _, fixed_new::native, program) {
-        link(fixed_new::native, program, Refl(), (has_new_heap, ()))
+    theorem has_heap_give_run: LinkedCode(_, _, Pages::give_run::native, program) {
+        link(Pages::give_run::native, program, Refl(), (has_heap_give, ()))
+    }
+
+    theorem has_new_heap: LinkedCode(_, _, Pages::new::native, program) {
+        link(Pages::new::native, program, Refl(), ())
+    }
+
+    theorem has_fixed_new: LinkedCode(_, _, Fixed::new::native, program) {
+        link(Fixed::new::native, program, Refl(), (has_new_heap, ()))
     }
 
     theorem has_room_take: LinkedCode(_, _, room_take::native, program) {

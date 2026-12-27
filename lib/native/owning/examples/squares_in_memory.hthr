@@ -168,7 +168,7 @@ namespace Native::Owning::Squares {
         let one_ := take_.needs.snd.snd.fst;
         let R :=
             λ (f: Native::Routine, c: Code(f.ways, Table::of_list(f.params))) => (p(f) = Some(c)) × InHeap::calls_in(after_, f.ways, Table::of_list(f.params), c);
-        Whole::with_each(R, Blocks::heap_program, new_is, new_code, (new, Refl()), Whole::with_each(R, Program::empty.with_native(heap_mark::native).with_native(heap_take::native).with_native(heap_give::native).with_native(heap_run::native).with_native(heap_take_run::native).with_native(heap_give_run::native).with_native(room_take::native).with_native(room_give::native).with_native(fixed_block_take::native).with_native(fixed_block_give::native).with_native(fixed_word::native), fixed_set_word::native.routine, fixed_set_word::native.code, (h.snd.snd.snd.fst.found, Refl()), Whole::with_each(R, Program::empty.with_native(heap_mark::native).with_native(heap_take::native).with_native(heap_give::native).with_native(heap_run::native).with_native(heap_take_run::native).with_native(heap_give_run::native).with_native(room_take::native).with_native(room_give::native).with_native(fixed_block_take::native).with_native(fixed_block_give::native), fixed_word::native.routine, fixed_word::native.code, (h.snd.snd.fst.found, Refl()), Whole::with_each(R, Program::empty.with_native(heap_mark::native).with_native(heap_take::native).with_native(heap_give::native).with_native(heap_run::native).with_native(heap_take_run::native).with_native(heap_give_run::native).with_native(room_take::native).with_native(room_give::native).with_native(fixed_block_take::native), fixed_block_give::native.routine, fixed_block_give::native.code, (h.snd.fst.found, Refl()), Whole::with_each(R, Program::empty.with_native(heap_mark::native).with_native(heap_take::native).with_native(heap_give::native).with_native(heap_run::native).with_native(heap_take_run::native).with_native(heap_give_run::native).with_native(room_take::native).with_native(room_give::native), fixed_block_take::native.routine, fixed_block_take::native.code, (h.fst.found, Refl()), Whole::with_each(R, Program::empty.with_native(heap_mark::native).with_native(heap_take::native).with_native(heap_give::native).with_native(heap_run::native).with_native(heap_take_run::native).with_native(heap_give_run::native).with_native(room_take::native), room_give::native.routine, room_give::native.code, (give_.found, Refl()), Whole::with_each(R, Program::empty.with_native(heap_mark::native).with_native(heap_take::native).with_native(heap_give::native).with_native(heap_run::native).with_native(heap_take_run::native).with_native(heap_give_run::native), room_take::native.routine, room_take::native.code, (take_.found, Refl()), Whole::with_each(R, Program::empty.with_native(heap_mark::native).with_native(heap_take::native).with_native(heap_give::native).with_native(heap_run::native).with_native(heap_take_run::native), heap_give_run::native.routine, heap_give_run::native.code, (give_.needs.snd.fst.found, Refl()), Whole::with_each(R, Program::empty.with_native(heap_mark::native).with_native(heap_take::native).with_native(heap_give::native).with_native(heap_run::native), heap_take_run::native.routine, heap_take_run::native.code, (take_.needs.snd.fst.found, Refl()), Whole::with_each(R, Program::empty.with_native(heap_mark::native).with_native(heap_take::native).with_native(heap_give::native), heap_run::native.routine, heap_run::native.code, (take_.needs.fst.found, Refl()), Whole::with_each(R, Program::empty.with_native(heap_mark::native).with_native(heap_take::native), heap_give::native.routine, heap_give::native.code, (give_.needs.fst.found, Refl()), Whole::with_each(R, Program::empty.with_native(heap_mark::native), heap_take::native.routine, heap_take::native.code, (one_.found, Refl()), Whole::with_each(R, Program::empty, heap_mark::native.routine, heap_mark::native.code, (one_.needs.fst.found, Refl()), λ _ d no => Option::none_ne_some(d, no, _))))))))))))))
+        Whole::with_each(R, Blocks::heap_program, new_is, new_code, (new, Refl()), Whole::with_each(R, Program::empty.with_native(Pages::mark::native).with_native(Pages::take::native).with_native(Pages::give::native).with_native(Pages::run::native).with_native(Pages::take_run::native).with_native(Pages::give_run::native).with_native(room_take::native).with_native(room_give::native).with_native(fixed_block_take::native).with_native(fixed_block_give::native).with_native(fixed_word::native), fixed_set_word::native.routine, fixed_set_word::native.code, (h.snd.snd.snd.fst.found, Refl()), Whole::with_each(R, Program::empty.with_native(Pages::mark::native).with_native(Pages::take::native).with_native(Pages::give::native).with_native(Pages::run::native).with_native(Pages::take_run::native).with_native(Pages::give_run::native).with_native(room_take::native).with_native(room_give::native).with_native(fixed_block_take::native).with_native(fixed_block_give::native), fixed_word::native.routine, fixed_word::native.code, (h.snd.snd.fst.found, Refl()), Whole::with_each(R, Program::empty.with_native(Pages::mark::native).with_native(Pages::take::native).with_native(Pages::give::native).with_native(Pages::run::native).with_native(Pages::take_run::native).with_native(Pages::give_run::native).with_native(room_take::native).with_native(room_give::native).with_native(fixed_block_take::native), fixed_block_give::native.routine, fixed_block_give::native.code, (h.snd.fst.found, Refl()), Whole::with_each(R, Program::empty.with_native(Pages::mark::native).with_native(Pages::take::native).with_native(Pages::give::native).with_native(Pages::run::native).with_native(Pages::take_run::native).with_native(Pages::give_run::native).with_native(room_take::native).with_native(room_give::native), fixed_block_take::native.routine, fixed_block_take::native.code, (h.fst.found, Refl()), Whole::with_each(R, Program::empty.with_native(Pages::mark::native).with_native(Pages::take::native).with_native(Pages::give::native).with_native(Pages::run::native).with_native(Pages::take_run::native).with_native(Pages::give_run::native).with_native(room_take::native), room_give::native.routine, room_give::native.code, (give_.found, Refl()), Whole::with_each(R, Program::empty.with_native(Pages::mark::native).with_native(Pages::take::native).with_native(Pages::give::native).with_native(Pages::run::native).with_native(Pages::take_run::native).with_native(Pages::give_run::native), room_take::native.routine, room_take::native.code, (take_.found, Refl()), Whole::with_each(R, Program::empty.with_native(Pages::mark::native).with_native(Pages::take::native).with_native(Pages::give::native).with_native(Pages::run::native).with_native(Pages::take_run::native), Pages::give_run::native.routine, Pages::give_run::native.code, (give_.needs.snd.fst.found, Refl()), Whole::with_each(R, Program::empty.with_native(Pages::mark::native).with_native(Pages::take::native).with_native(Pages::give::native).with_native(Pages::run::native), Pages::take_run::native.routine, Pages::take_run::native.code, (take_.needs.snd.fst.found, Refl()), Whole::with_each(R, Program::empty.with_native(Pages::mark::native).with_native(Pages::take::native).with_native(Pages::give::native), Pages::run::native.routine, Pages::run::native.code, (take_.needs.fst.found, Refl()), Whole::with_each(R, Program::empty.with_native(Pages::mark::native).with_native(Pages::take::native), Pages::give::native.routine, Pages::give::native.code, (give_.needs.fst.found, Refl()), Whole::with_each(R, Program::empty.with_native(Pages::mark::native), Pages::take::native.routine, Pages::take::native.code, (one_.found, Refl()), Whole::with_each(R, Program::empty, Pages::mark::native.routine, Pages::mark::native.code, (one_.needs.fst.found, Refl()), λ _ d no => Option::none_ne_some(d, no, _))))))))))))))
     }
 
     fn square_on::native → NativeCode(_, square_on) {
@@ -185,7 +185,7 @@ theorem fixed_new_is_new(
     count: u64, mem: List<u64>, room: 512 * count.toNat() <= mem.len(), region: Region(count),
     small: count.toNat() <= pow(2, 52),
     low: mem.len() < pow(2, 64),
-): Native::Owning::Squares::New(fixed_new(count, mem, room, region, small)) {
+): Native::Owning::Squares::New(Fixed::new(mem, room, region, small)) {
     have fits: Fixed::new(mem, room, region, small).room.pages.words.len() = mem.len() :=
         Native::Owning::Blocks::fixed_long(mem, room, region, small);
     ⟨eq_subst_r(λ (n: ℕ) => n < pow(2, 64), fits, low), Fixed::begins(mem, room, region, small)⟩
@@ -200,7 +200,7 @@ theorem region_4: Region(4) { Native::Owning::Blocks::some_pages(4, by omega, by
 theorem small_4: (4: u64).toNat() <= pow(2, 52) { by omega }
 
 fn room_4(mem: List<u64>, long: mem.len() = 2048) → Fixed(4) {
-    fixed_new(4, mem, room_enough(mem, long), region_4, small_4)
+    Fixed::new(mem, room_enough(mem, long), region_4, small_4)
 }
 
 theorem room_4_new(mem: List<u64>, long: mem.len() = 2048): Native::Owning::Squares::New(room_4(mem, long)) {
@@ -218,7 +218,7 @@ namespace Native::Owning::Squares {
     fn in_raw → Raw {
         let ends :=
             Raw::block([Buf, W], Raw::block([Buf], Raw::block([Buf], Raw::call(new_is, [3, 4, 1, 2], [1, 2, 0]), Raw::jump(4, [])), Raw::jump(2, [])), Raw::jump(0, [6]));
-        steps([Blocks::let_(4)], Raw::block([Buf], Raw::call(fixed_new::native.routine, [3, 0], [0]), ends))
+        steps([Blocks::let_(4)], Raw::block([Buf], Raw::call(Fixed::new::native.routine, [3, 0], [0]), ends))
     }
 
     fn in_code → Code(in_is.ways, Table::of_list(in_is.params)) {
@@ -235,7 +235,7 @@ namespace Native::Owning::Squares {
 
     theorem in_goes(
         D: Does, mem, words: List<u64>, n, k: u64, a: Answer, after: List<u64>,
-        new: D(fixed_new::native.routine, ((4: u64), (mem, ())), Inl((words, ()))),
+        new: D(Fixed::new::native.routine, ((4: u64), (mem, ())), Inl((words, ()))),
     ):
         D(new_is, ((4: u64), (words, (n, (k, ())))), put_words(a, after))
             → Native::Goes(D, in_is.ways, Table::of_list(in_is.params), in_code)(start(in_is.params, (mem, (n, (k, ())))), answer(a))
@@ -256,14 +256,14 @@ namespace Native::Owning::Squares {
 
     theorem new_returns(
         p: Program,
-        h: LinkedCode(_, _, fixed_new::native, p),
+        h: LinkedCode(_, _, Fixed::new::native, p),
         count: u64, mem: List<u64>, room: 512 * count.toNat() <= mem.len(), region: Region(count),
         small: count.toNat() <= pow(2, 52),
         low: mem.len() < pow(2, 64),
     ):
-        Returns(p)(fixed_new::native.routine, (count, (mem, ())), Inl((words_of(fixed_new(count, mem, room, region, small)), ())))
+        Returns(p)(Fixed::new::native.routine, (count, (mem, ())), Inl((words_of(Fixed::new(mem, room, region, small)), ())))
     {
-        runs(fixed_new::native, p, h)(count, ((), ()), mem, (low, ()), room, region, small)
+        runs(Fixed::new::native, p, h)(count, ((), ()), mem, (low, ()), room, region, small)
     }
 
     theorem square_returns(
@@ -278,21 +278,21 @@ namespace Native::Owning::Squares {
 
     theorem in_returns(
         p: Program,
-        there: p(in_is) = Some(in_code), one: LinkedCode(_, _, fixed_new::native, p),
+        there: p(in_is) = Some(in_code), one: LinkedCode(_, _, Fixed::new::native, p),
         two: LinkedCode(_, _, square_on::native, p),
         mem: List<u64>, room: 512 * (4: u64).toNat() <= mem.len(), region: Region(4),
         small: (4: u64).toNat() <= pow(2, 52),
         low: mem.len() < pow(2, 64),
-        new: New(fixed_new(4, mem, room, region, small)), n, k: u64,
+        new: New(Fixed::new(mem, room, region, small)), n, k: u64,
     ):
-        Returns(p)(in_is, (mem, (n, (k, ()))), answer(square_on(4, fixed_new(4, mem, room, region, small), new, n, k).fst))
+        Returns(p)(in_is, (mem, (n, (k, ()))), answer(square_on(4, Fixed::new(mem, room, region, small), new, n, k).fst))
     {
-        let r := square_on(4, fixed_new(4, mem, room, region, small), new, n, k);
-        returns_right(p, in_is, in_code, there, (mem, (n, (k, ()))), answer(r.fst), in_goes(Returns(p), mem, words_of(fixed_new(4, mem, room, region, small)), n, k, r.fst, words_of(r.snd), new_returns(p, one, 4, mem, room, region, small, low), square_returns(p, two, 4, fixed_new(4, mem, room, region, small), new, n, k)))
+        let r := square_on(4, Fixed::new(mem, room, region, small), new, n, k);
+        returns_right(p, in_is, in_code, there, (mem, (n, (k, ()))), answer(r.fst), in_goes(Returns(p), mem, words_of(Fixed::new(mem, room, region, small)), n, k, r.fst, words_of(r.snd), new_returns(p, one, 4, mem, room, region, small, low), square_returns(p, two, 4, Fixed::new(mem, room, region, small), new, n, k)))
     }
 
     fn square_in::native → NativeCode(_, square_in) {
-        NativeCode::mk(Native::Routine::mk(121, [Buf, W, W], [[W], [], []]), passes_room, in_code, λ p => LinkedCode(_, _, fixed_new::native, p) × LinkedCode(_, _, square_on::native, p) × Unit, λ p there h mem low long n _ k _ => in_returns(p, there, h.fst, h.snd.fst, mem, room_enough(mem, long), region_4, small_4, low.fst, room_4_new(mem, long), n, k))
+        NativeCode::mk(Native::Routine::mk(121, [Buf, W, W], [[W], [], []]), passes_room, in_code, λ p => LinkedCode(_, _, Fixed::new::native, p) × LinkedCode(_, _, square_on::native, p) × Unit, λ p there h mem low long n _ k _ => in_returns(p, there, h.fst, h.snd.fst, mem, room_enough(mem, long), region_4, small_4, low.fst, room_4_new(mem, long), n, k))
     }
 }
 

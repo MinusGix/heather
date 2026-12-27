@@ -24,86 +24,38 @@ import self::packed;
 import self::fixed_code::{ Linked_4, Linked_items, Native::Owning::InHeap::StdWidth, Native::Owning::InHeap::Uses };
 import std::data::bitvec::width::{ ByWidth, WidthMap };
 
-fn growing_block_take(h: &mut Growing, a, b: u64) → Option<u64> { block_take(&mut h, a, b) }
+fn growing_block_take::native → Native(block_take<Growing>) { by read }
 
-fn growing_block_take::native → Native(growing_block_take) { by read }
+fn growing_block_give::native → Native(block_give<Growing>) { by read }
 
-fn growing_block_give(h: &mut Growing, b, n: u64) {
-    block_give(&mut h, b, n);
-}
+fn growing_word::native → Native(Growing.word) { by read }
 
-fn growing_block_give::native → Native(growing_block_give) { by read }
-
-fn growing_word(h: Growing, b, i: u64) → u64 { h.word(b, i) }
-
-fn growing_word::native → Native(growing_word) { by read }
-
-fn growing_set_word(h: &mut Growing, b, i, x: u64) {
-    h.set_word(b, i, x);
-}
-
-fn growing_set_word::native → Native(growing_set_word) { by read }
+fn growing_set_word::native → Native(Growing.set_word) { by read }
 
 // The same for items that lie packed. The memory only knows words.
-fn growing_take_8(h: &mut Growing, a, b: u64) → Option<u64> { items_take(Native::w8, &mut h, a, b) }
+fn growing_take_8::native → Native(items_take<Growing>(Native::w8)) { by read }
 
-fn growing_take_8::native → Native(growing_take_8) { by read }
+fn growing_give_8::native → Native(items_give<Growing>(Native::w8)) { by read }
 
-fn growing_give_8(h: &mut Growing, b, n: u64) {
-    items_give(Native::w8, &mut h, b, n);
-}
+fn growing_read_8::native → Native(item_read<Growing>(Native::w8)) { by read }
 
-fn growing_give_8::native → Native(growing_give_8) { by read }
+fn growing_write_8::native → Native(item_write<Growing>(Native::w8)) { by read }
 
-fn growing_read_8(h: Growing, b, i: u64) → u8 { item_read(Native::w8, h, b, i) }
+fn growing_take_16::native → Native(items_take<Growing>(Native::w16)) { by read }
 
-fn growing_read_8::native → Native(growing_read_8) { by read }
+fn growing_give_16::native → Native(items_give<Growing>(Native::w16)) { by read }
 
-fn growing_write_8(h: &mut Growing, b, i: u64, x: u8) {
-    item_write(Native::w8, &mut h, b, i, x);
-}
+fn growing_read_16::native → Native(item_read<Growing>(Native::w16)) { by read }
 
-fn growing_write_8::native → Native(growing_write_8) { by read }
+fn growing_write_16::native → Native(item_write<Growing>(Native::w16)) { by read }
 
-fn growing_take_16(h: &mut Growing, a, b: u64) → Option<u64> { items_take(Native::w16, &mut h, a, b) }
+fn growing_take_32::native → Native(items_take<Growing>(Native::w32)) { by read }
 
-fn growing_take_16::native → Native(growing_take_16) { by read }
+fn growing_give_32::native → Native(items_give<Growing>(Native::w32)) { by read }
 
-fn growing_give_16(h: &mut Growing, b, n: u64) {
-    items_give(Native::w16, &mut h, b, n);
-}
+fn growing_read_32::native → Native(item_read<Growing>(Native::w32)) { by read }
 
-fn growing_give_16::native → Native(growing_give_16) { by read }
-
-fn growing_read_16(h: Growing, b, i: u64) → u16 { item_read(Native::w16, h, b, i) }
-
-fn growing_read_16::native → Native(growing_read_16) { by read }
-
-fn growing_write_16(h: &mut Growing, b, i: u64, x: u16) {
-    item_write(Native::w16, &mut h, b, i, x);
-}
-
-fn growing_write_16::native → Native(growing_write_16) { by read }
-
-fn growing_take_32(h: &mut Growing, a, b: u64) → Option<u64> { items_take(Native::w32, &mut h, a, b) }
-
-fn growing_take_32::native → Native(growing_take_32) { by read }
-
-fn growing_give_32(h: &mut Growing, b, n: u64) {
-    items_give(Native::w32, &mut h, b, n);
-}
-
-fn growing_give_32::native → Native(growing_give_32) { by read }
-
-fn growing_read_32(h: Growing, b, i: u64) → u32 { item_read(Native::w32, h, b, i) }
-
-fn growing_read_32::native → Native(growing_read_32) { by read }
-
-fn growing_write_32(h: &mut Growing, b, i: u64, x: u32) {
-    item_write(Native::w32, &mut h, b, i, x);
-}
-
-fn growing_write_32::native → Native(growing_write_32) { by read }
+fn growing_write_32::native → Native(item_write<Growing>(Native::w32)) { by read }
 
 namespace Native::Owning::InHeap {
     // Blocks of `u64`, and those of the other widths that a program uses.
