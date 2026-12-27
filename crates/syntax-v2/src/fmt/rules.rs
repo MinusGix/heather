@@ -2,8 +2,8 @@
 //!
 //! `heather fmt` follows all of these rules. Each can be tried alone:
 //! `cargo run --example next -- RULES OUT FILE…`.
-use super::*;
-use crate::fmt::{self, Layout};
+use crate::*;
+use super::layout::Layout;
 use crate::hash::{HashMap, HashSet};
 use Kind::*;
 
@@ -183,8 +183,8 @@ fn begin(layout: &mut [Layout], i: usize, steps: usize) {
 fn steps_at(tokens: &[Token], layout: &[Layout], at: usize) -> usize {
     let mut depth = 0;
     for i in (0..=at).rev() {
-        if fmt::closes(tokens[i].kind) { depth += 1; continue }
-        if i < at && fmt::opens(tokens[i].kind) {
+        if super::layout::closes(tokens[i].kind) { depth += 1; continue }
+        if i < at && super::layout::opens(tokens[i].kind) {
             if depth == 0 { return 0 }
             depth -= 1;
         }
@@ -459,14 +459,14 @@ fn signs(ast: &Ast<'_>, source: &str, first: usize, brace: usize) -> Option<Vec<
     let mut under = false;
     let mut signs = vec![];
     for i in first..brace {
-        if fmt::closes(tokens[i].kind) { depth -= 1; }
+        if super::layout::closes(tokens[i].kind) { depth -= 1; }
         if depth == 0 {
             if tokens[i].kind == Semi { return None }
             // What stands under a `∀` or an `∃` belongs to it.
             under |= matches!(&source[tokens[i].span], "∀" | "∃" | "λ");
             if !under && matches!(tokens[i].kind, Arrow | Iff | Disj | Conj) { signs.push(i); }
         }
-        if fmt::opens(tokens[i].kind) { depth += 1; }
+        if super::layout::opens(tokens[i].kind) { depth += 1; }
     }
     if let Some(loosest) = [Arrow, Iff, Disj, Conj].into_iter().find(|&k| signs.iter().any(|&i| tokens[i].kind == k)) {
         signs.retain(|&i| tokens[i].kind == loosest);
@@ -480,8 +480,8 @@ fn brackets(ast: &Ast<'_>, places: &Places<'_>, header: &Header, start: usize, b
     let open = (start..=places.at(first.span.start)).rev().find(|&i| tokens[i].kind == LParen)?;
     let mut depth = 0;
     let close = (open..brace).find(|&i| {
-        if fmt::opens(tokens[i].kind) { depth += 1; }
-        if fmt::closes(tokens[i].kind) { depth -= 1; }
+        if super::layout::opens(tokens[i].kind) { depth += 1; }
+        if super::layout::closes(tokens[i].kind) { depth -= 1; }
         depth == 0
     })?;
     Some((open, close))
