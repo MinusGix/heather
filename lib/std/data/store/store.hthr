@@ -1,5 +1,6 @@
-import std::data::hash::slot_map;
 import std::core::condition;
+import std::data::hash::slot_map;
+import std::data::map::key;
 import std::tactic::ground;
 
 // Reuse the existing generational slot allocator. A write must check the
@@ -15,6 +16,10 @@ fn SlotMap::read_slot<A>(k: SlotKey, o: Option<SlotEntry<A>>) → Option<A> {
 }
 
 fn SlotMap::get<A>(s: SlotMap<A>, k: SlotKey) → Option<A> { SlotMap::read_slot(k, s.entries.get(k.idx)) }
+
+fn SlotMap::has as ∈<A>(s: SlotMap<A>, k: SlotKey) → Bool { s.get(k).is_some() }
+
+fn SlotMap::size<A>(s: SlotMap<A>) → ℕ { s.entries.len() }
 
 fn SlotMap::replace<A>(k: SlotKey, v: A, e: SlotEntry<A>) → SlotEntry<A> {
     match e {
@@ -157,3 +162,25 @@ theorem SlotMap::retain_example: {
     let after := t.retain(λ x => leb(5, x)).alloc(9).fst;
     (after.get(seven), after.get(four))
 } = (Some(7), None) { Refl() }
+
+// # Indexing and `Key(s)`
+
+instance<A> Keyed<SlotMap<A>> {
+    K := SlotKey,
+    V := A,
+    lookup := SlotMap::get,
+}
+
+instance<A> Operator::Index<SlotMap<A>, SlotKey, A> {
+    within := λ s k => s.has(k),
+    get := λ s k h => s.get(k).here(Squash::mk(h)),
+}
+
+instance<A> Operator::Store<SlotMap<A>, SlotKey, A> {
+    room := λ _ _ => Unit,
+    put := λ s k v _ => s.put(k, v),
+}
+
+inst fn SlotMap::store_key<A>({ s: SlotMap<A> }) → Operator::Store<SlotMap<A>, Key(s), A> {
+    Operator::Store { room: λ t _ => t = s, put: λ _ k v _ => s.put(k.at, v) }
+}

@@ -401,7 +401,7 @@ namespace Rows({ n: u64 }, { homes: u64 }, { room: Nat }) {
 struct Holds(n, homes: u64, room: ℕ, r: Rows(n), m: FinMap<u64, u64>) {
     table: Table<u64, u64, homes.toNat(), room>,
     shows: r.Shows(table),
-    means: table.map() = m,
+    means: table.to_map() = m,
 }
 
 theorem one_more_fits(
@@ -505,7 +505,8 @@ namespace Holds({ n, homes: u64 }, { room: Nat }, { r: Rows(n) }, { m: FinMap<u6
             cong(λ (o: Option<u64>) => o.is_some(), _, _, t.read_entries(k).symm.trans(t.get_map(k).trans(cong(λ (m: FinMap<u64, u64>) => m.get(k), _, _, h.means)))).trans(there);
         have length: t.entries().len() = Succ(t.entries().without(p).len()) :=
             by rw(List::len_without(p, t.entries(), t.ordered), found);
-        have size: m.size() = Succ(t.entries().without(p).len()) := h.count.symm.trans(t.size.symm.trans(length));
+        have size: m.size() = Succ(t.entries().without(p).len()) :=
+            h.count.symm.trans(t.len_entries.symm.trans(length));
         rw(size);
         by omega
     }

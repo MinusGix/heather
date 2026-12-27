@@ -1,3 +1,4 @@
+import std::data::map::key;
 import std::data::set::bitset;
 
 struct RobinHoodMap<V> {
@@ -38,14 +39,16 @@ fn RobinHoodMap::search<V>(m: RobinHoodMap<V>, k, i, fuel: ℕ) → Option<ℕ> 
 
 fn RobinHoodMap::find<V>(m: RobinHoodMap<V>, k: ℕ) → Option<ℕ> { m.search(k, RobinHoodMap::home(m.cap, k), m.cap) }
 
-fn RobinHoodMap::lookup<V>(m: RobinHoodMap<V>, k: ℕ) → Option<V> {
+fn RobinHoodMap::get<V>(m: RobinHoodMap<V>, k: ℕ) → Option<V> {
     match m.find(k) {
         None => None,
         Some(i) => m.slots(i).map(λ (e: ℕ × V) => e.snd),
     }
 }
 
-fn RobinHoodMap::insert<V>(m: RobinHoodMap<V>, e: ℕ × V, i, fuel: ℕ) → Option<RobinHoodMap<V>> {
+fn RobinHoodMap::has as ∈<V>(m: RobinHoodMap<V>, k: ℕ) → Bool { m.get(k).is_some() }
+
+fn RobinHoodMap::insert_loop<V>(m: RobinHoodMap<V>, e: ℕ × V, i, fuel: ℕ) → Option<RobinHoodMap<V>> {
     match fuel generalizing (m, e, i) {
         0 => None,
         n + 1 with (ih) => match m.slots(i) {
@@ -56,8 +59,8 @@ fn RobinHoodMap::insert<V>(m: RobinHoodMap<V>, e: ℕ × V, i, fuel: ℕ) → Op
     }
 }
 
-fn RobinHoodMap::set<V>(m: RobinHoodMap<V>, k: ℕ, v: V) → Option<RobinHoodMap<V>> {
-    m.insert((k, v), RobinHoodMap::home(m.cap, k), m.cap)
+fn RobinHoodMap::insert<V>(m: RobinHoodMap<V>, k: ℕ, v: V) → Option<RobinHoodMap<V>> {
+    m.insert_loop((k, v), RobinHoodMap::home(m.cap, k), m.cap)
 }
 
 fn RobinHoodMap::shift<V>(m: RobinHoodMap<V>, gap, fuel: ℕ) → RobinHoodMap<V> {
@@ -84,7 +87,7 @@ theorem RobinHoodMap::slot_lt(cap, start, step: ℕ, pos: 0 < cap): RobinHoodMap
     mod_lt(start + step, cap, pos)
 }
 
-theorem RobinHoodMap::lookup_empty<V>(cap, k: ℕ): RobinHoodMap::empty<V>(cap).lookup(k) = None<V> {
+theorem RobinHoodMap::get_empty<V>(cap, k: ℕ): RobinHoodMap::empty<V>(cap).get(k) = None<V> {
     match cap {
         0 => Refl(),
         c + 1 => Refl(),
@@ -102,16 +105,18 @@ theorem RobinHoodMap::write_other<V>(
     override_other(m.slots, i, o, j, ne)
 }
 
-theorem RobinHoodMap::set_empty<V>(n, k: ℕ, v: V):
-    RobinHoodMap::empty<V>(Succ(n)).set(k, v) = Some(RobinHoodMap::empty<V>(Succ(n)).write(RobinHoodMap::home(Succ(n), k), Some((k, v))))
+theorem RobinHoodMap::insert_empty<V>(n, k: ℕ, v: V):
+    RobinHoodMap::empty<V>(Succ(n)).insert(k, v) = Some(RobinHoodMap::empty<V>(Succ(n)).write(RobinHoodMap::home(Succ(n), k), Some((k, v))))
 {
     Refl()
 }
 
-theorem RobinHoodMap::set_zero<V>(k: ℕ, v: V): RobinHoodMap::empty<V>(0).set(k, v) = None<RobinHoodMap<V>> { Refl() }
+theorem RobinHoodMap::insert_zero<V>(k: ℕ, v: V): RobinHoodMap::empty<V>(0).insert(k, v) = None<RobinHoodMap<V>> {
+    Refl()
+}
 
 fn RobinHoodMap::collision<V>(a, b, c: V) → Option<RobinHoodMap<V>> {
-    RobinHoodMap::empty<V>(3).set(0, a).bind(λ (m: RobinHoodMap<V>) => m.set(1, b).bind(λ (t: RobinHoodMap<V>) => t.set(3, c)))
+    RobinHoodMap::empty<V>(3).insert(0, a).bind(λ (m: RobinHoodMap<V>) => m.insert(1, b).bind(λ (t: RobinHoodMap<V>) => t.insert(3, c)))
 }
 
 theorem RobinHoodMap::displaced<V>(a, b, c: V):
@@ -121,13 +126,13 @@ theorem RobinHoodMap::displaced<V>(a, b, c: V):
 }
 
 theorem RobinHoodMap::backshift<V>(a, b, c: V):
-    RobinHoodMap::collision(a, b, c).bind(λ (m: RobinHoodMap<V>) => m.remove(0).lookup(1)) = Some(b)
+    RobinHoodMap::collision(a, b, c).bind(λ (m: RobinHoodMap<V>) => m.remove(0).get(1)) = Some(b)
 {
     Refl()
 }
 
 theorem RobinHoodMap::full<V>(a, b, c, d: V):
-    RobinHoodMap::collision(a, b, c).bind(λ (m: RobinHoodMap<V>) => m.set(4, d)) = None<RobinHoodMap<V>>
+    RobinHoodMap::collision(a, b, c).bind(λ (m: RobinHoodMap<V>) => m.insert(4, d)) = None<RobinHoodMap<V>>
 {
     Refl()
 }
@@ -255,11 +260,11 @@ theorem RobinHoodMap::inv_empty<V>(cap: ℕ): RobinHoodMap::empty<V>(cap).Invari
     λ (k, j: ℕ, bound: j < cap, h: None<ℕ> = Some(k)) => Option::none_ne_some(k, h, RobinHoodMap::empty<V>(cap).Path(k, RobinHoodMap::home(cap, k), j, cap))
 }
 
-theorem RobinHoodMap::lookup_of_stored<V>(
+theorem RobinHoodMap::get_of_stored<V>(
     m: RobinHoodMap<V>, k: ℕ, v: V,
     inv: m.Invariant(),
     h: m.Stored(k, v),
-): m.lookup(k) = Some(v) {
+): m.get(k) = Some(v) {
     let j := h.witness;
     let p := m.find_loop_of_present(k, RobinHoodMap::home(m.cap, k), j, m.cap, inv(k, j, h.proof.fst, h.proof.snd.fst));
     cong_fn(
@@ -299,11 +304,22 @@ theorem RobinHoodMap::stored_of_hit<V>(
     }
 }
 
-theorem RobinHoodMap::lookup_some_iff<V>(
+theorem RobinHoodMap::get_some_iff<V>(
     m: RobinHoodMap<V>, k: ℕ, v: V,
     inv: m.Invariant(),
-): m.lookup(k) = Some(v) ↔ m.Stored(k, v) {
-    ⟨λ (h: m.lookup(k) = Some(v)) => m.stored_of_hit(k, v, m.find(k), m.search_from_home(k, m.cap, Refl()), h), λ (h: m.Stored(k, v)) => m.lookup_of_stored(k, v, inv, h)⟩
+): m.get(k) = Some(v) ↔ m.Stored(k, v) {
+    ⟨λ (h: m.get(k) = Some(v)) => m.stored_of_hit(k, v, m.find(k), m.search_from_home(k, m.cap, Refl()), h), λ (h: m.Stored(k, v)) => m.get_of_stored(k, v, inv, h)⟩
+}
+
+instance<V> Keyed<RobinHoodMap<V>> {
+    K := ℕ,
+    V := V,
+    lookup := RobinHoodMap::get,
+}
+
+instance<V> Operator::Index<RobinHoodMap<V>, ℕ, V> {
+    within := λ m k => m.has(k),
+    get := λ m k h => m.get(k).here(Squash::mk(h)),
 }
 
 theorem psl_dist_self(cap, h: ℕ): psl_dist(cap, h, h) = 0 {

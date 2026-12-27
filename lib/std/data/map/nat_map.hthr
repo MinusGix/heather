@@ -1,3 +1,5 @@
+import self::key;
+import std::core::condition;
 import std::data::vec::array_dense;
 
 namespace DataNatMap {
@@ -178,7 +180,11 @@ namespace DataNatMap::Route {
 namespace DataNatMap {
     fn get<A>(m: DataNatMap<A>, k: ℕ) → Option<A> { Route::get(m, Route::of_nat(k)) }
 
+    fn has as ∈<A>(m: DataNatMap<A>, k: ℕ) → Bool { m.get(k).is_some() }
+
     fn set<A>(m: DataNatMap<A>, k: ℕ, x: A) → DataNatMap<A> { Route::set(m, Route::of_nat(k), Some(x)) }
+
+    fn insert<A>(m: DataNatMap<A>, k: ℕ, x: A) → DataNatMap<A> { m.set(k, x) }
 
     fn remove<A>(m: DataNatMap<A>, k: ℕ) → DataNatMap<A> { Route::set(m, Route::of_nat(k), None) }
 
@@ -203,4 +209,51 @@ namespace DataNatMap {
     }
 
     theorem get_empty<A>(k: ℕ): empty<A>.get(k) = None<A> { get_at_key(MEmpty<A>, k) }
+}
+
+// # Indexing and `Key(m)`
+
+instance<A> Keyed<DataNatMap<A>> {
+    K := ℕ,
+    V := A,
+    lookup := DataNatMap::get,
+}
+
+instance<A> Operator::Index<DataNatMap<A>, ℕ, A> {
+    within := λ m k => m.has(k),
+    get := λ m k h => m.get(k).here(Squash::mk(h)),
+}
+
+instance<A> Operator::Store<DataNatMap<A>, ℕ, A> {
+    room := λ _ _ => Unit,
+    put := λ m k v _ => m.insert(k, v),
+}
+
+inst fn DataNatMap::store_key<A>({ m: DataNatMap<A> }) → Operator::Store<DataNatMap<A>, Key(m), A> {
+    Operator::Store { room: λ n _ => n = m, put: λ _ k v _ => m.insert(k.at, v) }
+}
+
+namespace DataNatMap<A> {
+    inst fn set_step({ m: DataNatMap<A> }, { k: ℕ }, { v: A }) → Key::Step(m, m.set(k, v)) {
+        Key::Step {
+            kept: λ _ => Unit,
+            value: λ a w => if a = k { v } else { w },
+            same: λ a w _ h => if eq: a = k {
+                rw(eq);
+                get_set_same(m, k, v)
+            } else {
+                get_set_other(m, k, v, a, λ e => eq(e.symm)).trans(h)
+            },
+        }
+    }
+
+    inst fn insert_step({ m: DataNatMap<A> }, { k: ℕ }, { v: A }) → Key::Step(m, m.insert(k, v)) { set_step }
+
+    inst fn remove_step({ m: DataNatMap<A> }, { k: ℕ }) → Key::Step(m, m.remove(k)) {
+        Key::Step {
+            kept: λ a => ¬(a = k),
+            value: λ _ w => w,
+            same: λ a w ne h => get_remove_other(m, k, a, λ e => ne(e.symm)).trans(h),
+        }
+    }
 }

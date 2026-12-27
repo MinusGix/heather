@@ -16,9 +16,10 @@
 // either.
 import self::hash;
 import self::probing;
+import std::core::condition;
+import std::data::map::key;
 import std::finite::map;
 import std::finite::orders;
-import std::core::condition;
 
 // Where the search for `k` starts, together with `k`. The entries of a table are in the
 // order of these, so they are stored, and the hash is found only once.
@@ -162,7 +163,7 @@ namespace Table<K: Hash + Compare, V, homes: Nat, room: Nat> {
         List::contents_lay(Entry::home, homes, homes + room, 0, es, λ e m => home_below(some_home, placed(e.fst, mem_map(e, es, λ e => e.fst, m))), by omega, by omega)
     }
 
-    theorem size(t: Table<K, V, homes, room>): t.entries().len() = t.count {
+    theorem len_entries(t: Table<K, V, homes, room>): t.entries().len() = t.count {
         have keys: t.entries().keys().len() = t.count := { rw(-t.slots.list().contents_keys); t.known.counted };
         len_map(t.entries(), _).symm.trans(keys)
     }
@@ -170,7 +171,7 @@ namespace Table<K: Hash + Compare, V, homes: Nat, room: Nat> {
     theorem all_there(t: Table<K, V, homes, room>):
         t.entries().lay(Entry::home, 0, homes + room).contents() = t.entries()
     {
-        have size: t.entries().len() = t.count := t.size;
+        have size: t.entries().len() = t.count := t.len_entries;
         have fits: t.count <= room := t.known.fits;
         contents_laid(t.known.some_home, t.entries(), t.placed, by omega)
     }
@@ -313,7 +314,7 @@ namespace Table<K: Hash + Compare, V, homes: Nat, room: Nat> {
     theorem size_put(t: Table<K, V, homes, room>, k: K, v: V):
         t.entries().put(place(homes, k), v).len() = (if t.get(k).is_some() { t.count } else { t.count + 1 })
     {
-        have size: t.entries().len() = t.count := t.size;
+        have size: t.entries().len() = t.count := t.len_entries;
         rw(List::len_put(place(homes, k), v, t.entries(), t.ordered), t.read_entries(k), size, next_number(t.count));
         Refl()
     }
@@ -321,7 +322,7 @@ namespace Table<K: Hash + Compare, V, homes: Nat, room: Nat> {
     theorem size_without(t: Table<K, V, homes, room>, k: K):
         t.entries().without(place(homes, k)).len() = (if t.get(k).is_some() { t.count - 1 } else { t.count })
     {
-        have size: t.entries().len() = t.count := t.size;
+        have size: t.entries().len() = t.count := t.len_entries;
         have cases: (∀ found: Bool, t.entries().len() = (if found { Succ(t.entries().without(place(homes, k)).len()) } else { t.entries().without(place(homes, k)).len() }) → t.entries().without(place(homes, k)).len() = (if found { t.count - 1 } else { t.count })) := λ found => match found {
             true => λ (e: t.entries().len() = Succ(t.entries().without(place(homes, k)).len())) => by omega,
             false => λ (e: t.entries().len() = t.entries().without(place(homes, k)).len()) => by omega,
@@ -422,9 +423,9 @@ namespace Placed<K: Hash + Compare, V>({ homes: Nat }) {
 }
 
 namespace Table<K: Hash + Compare, V, homes: Nat, room: Nat> {
-    fn map(t: Table<K, V, homes, room>) → FinMap<K, V> { FinMap::of(t.entries().plain()) }
+    fn to_map(t: Table<K, V, homes, room>) → FinMap<K, V> { FinMap::of(t.entries().plain()) }
 
-    theorem get_map(t: Table<K, V, homes, room>, k: K): t.get(k) = t.map().get(k) {
+    theorem get_map(t: Table<K, V, homes, room>, k: K): t.get(k) = t.to_map().get(k) {
         t.read_entries(k).trans(FinMap::get_of(t.entries().plain(), k).trans(Placed::lookup_plain(k, t.entries(), t.placed)).symm)
     }
 
@@ -432,7 +433,7 @@ namespace Table<K: Hash + Compare, V, homes: Nat, room: Nat> {
         t: Table<K, V, homes, room>, { es: List<(ℕ × K) × V> },
         same: t.entries() = es,
         a: K,
-    ): t.map().get(a) = es.lookup(place(homes, a)) {
+    ): t.to_map().get(a) = es.lookup(place(homes, a)) {
         rw(-same);
         Eq::trans(t.get_map(a), t.read_entries(a))
     }
@@ -472,10 +473,10 @@ namespace Table<K: Hash + Compare, V, homes: Nat, room: Nat> {
     ): {
         let was := t;
         let old := t.put(k, v, fits);
-        old = was.map().get(k) ∧ t.map() = was.map().insert(k, v)
+        old = was.to_map().get(k) ∧ t.to_map() = was.to_map().insert(k, v)
     } {
         ⟨t.get_map(k), FinMap::ext(λ a => {
-            rw(FinMap::get_insert(t.map(), k, v, a), Table::put(t, k, v, fits).snd.map_lookup(t.entries_put(k, v, fits), a), List::lookup_put(t.entries(), place(homes, k), v, place(homes, a)), t.map_lookup(Refl(), a));
+            rw(FinMap::get_insert(t.to_map(), k, v, a), Table::put(t, k, v, fits).snd.map_lookup(t.entries_put(k, v, fits), a), List::lookup_put(t.entries(), place(homes, k), v, place(homes, a)), t.map_lookup(Refl(), a));
             place_test(a, k, _, _)
         })⟩
     }
@@ -483,16 +484,16 @@ namespace Table<K: Hash + Compare, V, homes: Nat, room: Nat> {
     theorem map_insert(t: Table<K, V, homes, room>, k: K, v: V, h: t.count < room): {
         let was := t;
         let old := t.insert(k, v, h);
-        old = was.map().get(k) ∧ t.map() = was.map().insert(k, v)
+        old = was.to_map().get(k) ∧ t.to_map() = was.to_map().insert(k, v)
     } { t.map_put(k, v, t.fits_put(k, h)) }
 
     theorem map_remove(t: Table<K, V, homes, room>, k: K): {
         let was := t;
         let old := t.remove(k);
-        old = was.map().get(k) ∧ t.map() = was.map().remove(k)
+        old = was.to_map().get(k) ∧ t.to_map() = was.to_map().remove(k)
     } {
         ⟨t.get_map(k), FinMap::ext(λ a => {
-            rw(FinMap::get_remove(t.map(), k, a), Table::remove(t, k).snd.map_lookup(t.entries_remove(k), a), List::lookup_without(place(homes, k), place(homes, a), t.entries(), t.ordered), t.map_lookup(Refl(), a));
+            rw(FinMap::get_remove(t.to_map(), k, a), Table::remove(t, k).snd.map_lookup(t.entries_remove(k), a), List::lookup_without(place(homes, k), place(homes, a), t.entries(), t.ordered), t.map_lookup(Refl(), a));
             place_test(a, k, _, _)
         })⟩
     }
@@ -535,18 +536,18 @@ namespace Placed<K: Hash + Compare, V>({ homes: Nat }) {
 }
 
 namespace Table<K: Hash + Compare, V, homes: Nat, room: Nat> {
-    theorem map_new(some_home: 0 < homes): Table::new<K, V, homes, room>(some_home).map() = FinMap::empty {
+    theorem map_new(some_home: 0 < homes): Table::new<K, V, homes, room>(some_home).to_map() = FinMap::empty {
         have entries: Table::new<K, V, homes, room>(some_home).entries() = [] :=
             Eq::trans(cong(List::contents, _, _, List::lay_nil(Entry::home, homes + room, 0)), List::contents_none(Entry::home, homes + room, 0));
         cong(λ (es: List<(ℕ × K) × V>) => FinMap::of(es.plain()), _, _, entries)
     }
 
-    theorem size_map(t: Table<K, V, homes, room>): t.count = t.map().size() {
-        Eq::trans(t.size, Placed::size_plain(t.entries(), t.placed, t.ordered).symm)
+    theorem size_map(t: Table<K, V, homes, room>): t.count = t.to_map().size() {
+        Eq::trans(t.len_entries, Placed::size_plain(t.entries(), t.placed, t.ordered).symm)
     }
 
     // Whatever was done to them, two tables with the same entries are the same.
-    theorem ext({ t, u: Table<K, V, homes, room> }, same: t.map() = u.map()): t = u {
+    theorem ext({ t, u: Table<K, V, homes, room> }, same: t.to_map() = u.to_map()): t = u {
         have finds: (∀ p: ℕ × K, t.entries().lookup(p) = u.entries().lookup(p)) := λ p => if here: p = place(homes, p.snd) {
             rw(here, -t.read_entries(p.snd), -u.read_entries(p.snd), t.get_map(p.snd), u.get_map(p.snd), same);
             Refl()
@@ -559,7 +560,7 @@ namespace Table<K: Hash + Compare, V, homes: Nat, room: Nat> {
             t.laid.trans(cong(λ (es: List<(ℕ × K) × V>) => es.lay(Entry::home, 0, homes + room), _, _, entries).trans(u.laid.symm));
         have slots: t.slots = u.slots :=
             Marked::ext(λ i => t.slots.list_get(i).trans(cong(λ (xs: List<Option<(ℕ × K) × V>>) => xs.slot(i), _, _, lists).trans(u.slots.list_get(i).symm)));
-        have count: t.count = u.count := by rw(-t.size, -u.size, entries);
+        have count: t.count = u.count := by rw(-t.len_entries, -u.len_entries, entries);
         have fields: (∀ s: Marked<(ℕ × K) × V, homes + room>, ∀ n: ℕ, t.slots = s → t.count = n → ∀ sound: ∥Sound(homes, room, s.list().slot_keys(), n)∥, t = Table::mk(s, n, sound)) := λ s n hs hn => {
             rw(-hs, -hn);
             λ _ => Refl()
@@ -569,7 +570,39 @@ namespace Table<K: Hash + Compare, V, homes: Nat, room: Nat> {
 }
 
 namespace Table<K: Hash + Compare, V, homes: Nat, room: Nat> {
-    fn len(self: Table<K, V, homes, room>) → ℕ { self.count }
+    fn size(self: Table<K, V, homes, room>) → ℕ { self.count }
 
     fn is_empty(self: Table<K, V, homes, room>) → Bool { self.count = 0 }
+
+    fn has as ∈(self: Table<K, V, homes, room>, k: K) → Bool { self.get(k).is_some() }
+}
+
+// # Indexing and `Key(t)`
+
+instance<K: Hash + Compare, V, homes: ℕ, room: ℕ> Keyed<Table<K, V, homes, room>> {
+    K := K,
+    V := V,
+    lookup := Table::get,
+}
+
+instance<K: Hash + Compare, V, homes: ℕ, room: ℕ> Operator::Index<Table<K, V, homes, room>, K, V> {
+    within := λ t k => t.has(k),
+    get := λ t k h => t.get(k).here(Squash::mk(h)),
+}
+
+namespace Table<K: Hash + Compare, V, homes: Nat, room: Nat> {
+    priv theorem key_fits(t: Table<K, V, homes, room>, k: Key(t)):
+        (if t.get(k.at).is_some() { t.count } else { t.count + 1 }) <= room
+    {
+        have present: t.get(k.at) = Some(t[k]) := k.found;
+        rw(present);
+        t.known.fits
+    }
+}
+
+// Updating an existing `Key(t)` never increases `count`, so it needs no capacity proof.
+inst fn Table::store_key<K: Hash + Compare, V, homes: ℕ, room: ℕ>(
+    { t: Table<K, V, homes, room> },
+) → Operator::Store<Table<K, V, homes, room>, Key(t), V> {
+    Operator::Store { room: λ u _ => u = t, put: λ _ k v _ => Table::put(t, k.at, v, t.key_fits(k)).snd }
 }

@@ -2,13 +2,14 @@
 //
 //     let m1 := SortedMap::empty.insert(1, 10).insert(3, 30);
 //     let m2 := SortedMap::empty.insert(2, 20).insert(3, 5);
-//     m1.union_with(λ a b => a + b, m2).lookup(3)   // Some(35)
+//     m1.merge_with(m2, λ a b => a + b).get(3)      // Some(35)
 //
-// Entries are stored in strictly ascending key order (`Sorted`), so `union_with`
+// Entries are stored in strictly ascending key order (`Sorted`), so `merge_with`
 // merges two maps in O(|m1| + |m2|) time with a single structural pass and
-// `lookup` stops early as soon as it passes the target key. Works for any
+// `get` stops early as soon as it passes the target key. Works for any
 // `<K: Compare>` (including `ℕ`, `ℤ`, `u64`, and `String`).
 export import std::finite::compare;
+import self::key;
 import std::core;
 import std::core::condition;
 import std::finite::entries;
@@ -116,9 +117,7 @@ namespace SortedMap<K: Compare, V> {
 
     fn singleton(k: K, v: V) → SortedMap<K, V> { SortedMap { entries: [(k, v)] } }
 
-    fn to_list(m: SortedMap<K, V>) → List<K × V> { m.entries }
-
-    fn len(m: SortedMap<K, V>) → ℕ { m.entries.len() }
+    fn size(m: SortedMap<K, V>) → ℕ { m.entries.len() }
 
     fn is_empty(m: SortedMap<K, V>) → Bool { m.entries.is_nil() }
 
@@ -128,6 +127,8 @@ namespace SortedMap<K: Compare, V> {
     fn lookup(m: SortedMap<K, V>, k: K) → Option<V> { lookup_entries(m.entries, k) }
 
     fn get(m: SortedMap<K, V>, k: K) → Option<V> { m.lookup(k) }
+
+    fn has as ∈(m: SortedMap<K, V>, k: K) → Bool { m.get(k).is_some() }
 
     // Insert `(k, v)`, combining `join(v, old)` when `k` is already present.
     fn insert_with(m: SortedMap<K, V>, join: V → V → V, k: K, v: V) → SortedMap<K, V> {
@@ -140,30 +141,30 @@ namespace SortedMap<K: Compare, V> {
     fn remove(m: SortedMap<K, V>, k: K) → SortedMap<K, V> { SortedMap { entries: remove_entries(k, m.entries) } }
 
     // Merge two sorted maps in linear time, combining colliding values with `join`.
-    fn union_with(m1: SortedMap<K, V>, join: V → V → V, m2: SortedMap<K, V>) → SortedMap<K, V> {
+    fn merge_with(m1, m2: SortedMap<K, V>, join: V → V → V) → SortedMap<K, V> {
         SortedMap { entries: merge_entries(join, m1.entries)(m2.entries) }
     }
 
-    // Left-biased union.
-    fn union(m1, m2: SortedMap<K, V>) → SortedMap<K, V> { m1.union_with(λ v _ => v, m2) }
+    // Left-biased merge.
+    fn merge(m1, m2: SortedMap<K, V>) → SortedMap<K, V> { m1.merge_with(m2, λ v _ => v) }
 
-    // Fold a list of sorted maps into one using `union_with(join)`.
+    // Fold a list of sorted maps into one using `merge_with(..., join)`.
     fn merge_all(join: V → V → V, ms: List<SortedMap<K, V>>) → SortedMap<K, V> {
         match ms {
             [] => empty,
-            [m, ..rest] => m.union_with(join, merge_all(join, rest)),
+            [m, ..rest] => m.merge_with(merge_all(join, rest), join),
         }
     }
 
     // Build a sorted map from an arbitrary association list, combining duplicate keys.
-    fn of_list_with(join: V → V → V, xs: List<K × V>) → SortedMap<K, V> {
+    fn of_with(join: V → V → V, xs: List<K × V>) → SortedMap<K, V> {
         match xs {
             [] => empty,
-            [(k, v), ..rest] => of_list_with(join, rest).insert_with(join, k, v),
+            [(k, v), ..rest] => of_with(join, rest).insert_with(join, k, v),
         }
     }
 
-    fn of_list(xs: List<K × V>) → SortedMap<K, V> { of_list_with(λ new _ => new, xs) }
+    fn of(xs: List<K × V>) → SortedMap<K, V> { of_with(λ new _ => new, xs) }
 
     fn map_values<W>(m: SortedMap<K, V>, f: K → V → W) → SortedMap<K, W> {
         SortedMap { entries: m.entries.map(λ e => (e.fst, f(e.fst, e.snd))) }
@@ -622,19 +623,17 @@ namespace SortedMap<K: Compare, V> {
         ⟨keys_merge_entries(join, xs, ys, a), back(xs, ys, a)⟩
     }
 
-    theorem keys_union_with(m1, m2: SortedMap<K, V>, join: V → V → V, a: K):
-        a ∈ m1.union_with(join, m2).entries.keys() ↔ a ∈ m1.entries.keys() ∨ a ∈ m2.entries.keys()
+    theorem keys_merge_with(m1, m2: SortedMap<K, V>, join: V → V → V, a: K):
+        a ∈ m1.merge_with(m2, join).entries.keys() ↔ a ∈ m1.entries.keys() ∨ a ∈ m2.entries.keys()
     {
         keys_merge_entries_iff(join, m1.entries, m2.entries, a)
     }
 
-    theorem keys_of_list_with(join: V → V → V, xs: List<K × V>, a: K):
-        a ∈ of_list_with(join, xs).entries.keys() ↔ a ∈ xs.keys()
-    {
+    theorem keys_of_with(join: V → V → V, xs: List<K × V>, a: K): a ∈ of_with(join, xs).entries.keys() ↔ a ∈ xs.keys() {
         match xs {
             [] => Iff::refl,
             [(k, v), ..rest] with (ih) => {
-                have step := keys_insert_entries(join, k, v, of_list_with(join, rest).entries, a);
+                have step := keys_insert_entries(join, k, v, of_with(join, rest).entries, a);
                 ⟨
                     λ m => match step.mp(m) {
                         Inl(e) => Inl(e),
@@ -904,15 +903,15 @@ namespace SortedMap<K: Compare, V> {
         sorted_remove_entries(k, m.entries, ok)
     }
 
-    theorem sorted_union_with(
+    theorem sorted_merge_with(
         m1, m2: SortedMap<K, V>, join: V → V → V,
         h1: m1.Sorted(), h2: m2.Sorted(),
-    ): m1.union_with(join, m2).Sorted() {
+    ): m1.merge_with(m2, join).Sorted() {
         sorted_merge_entries(join, m1.entries, m2.entries, h1, h2)
     }
 
-    theorem sorted_union(m1, m2: SortedMap<K, V>, h1: m1.Sorted(), h2: m2.Sorted()): m1.union(m2).Sorted() {
-        sorted_union_with(m1, m2, λ v _ => v, h1, h2)
+    theorem sorted_merge(m1, m2: SortedMap<K, V>, h1: m1.Sorted(), h2: m2.Sorted()): m1.merge(m2).Sorted() {
+        sorted_merge_with(m1, m2, λ v _ => v, h1, h2)
     }
 
     theorem sorted_merge_all(
@@ -921,7 +920,7 @@ namespace SortedMap<K: Compare, V> {
     ): merge_all(join, ms).Sorted() {
         match ms generalizing (all_sorted) {
             [] => Triv,
-            [m, ..rest] => sorted_union_with(
+            [m, ..rest] => sorted_merge_with(
                 m,
                 merge_all(join, rest),
                 join,
@@ -931,15 +930,15 @@ namespace SortedMap<K: Compare, V> {
         }
     }
 
-    theorem sorted_of_list_with(join: V → V → V, xs: List<K × V>): of_list_with(join, xs).Sorted() {
+    theorem sorted_of_with(join: V → V → V, xs: List<K × V>): of_with(join, xs).Sorted() {
         match xs {
             [] => Triv,
             [(k, v), ..rest] =>
-                sorted_insert_with(of_list_with(join, rest), join, k, v, sorted_of_list_with(join, rest)),
+                sorted_insert_with(of_with(join, rest), join, k, v, sorted_of_with(join, rest)),
         }
     }
 
-    theorem sorted_of_list(xs: List<K × V>): of_list(xs).Sorted() { sorted_of_list_with(λ new _ => new, xs) }
+    theorem sorted_of(xs: List<K × V>): of(xs).Sorted() { sorted_of_with(λ new _ => new, xs) }
 
     // # Lookup laws
 
@@ -1045,18 +1044,18 @@ namespace SortedMap<K: Compare, V> {
         }
     }
 
-    theorem lookup_union_with(m1, m2: SortedMap<K, V>, join: V → V → V, h1: m1.Sorted(), h2: m2.Sorted(), a: K):
-        m1.union_with(join, m2).lookup(a) = combine_option(join, m1.lookup(a), m2.lookup(a))
+    theorem lookup_merge_with(m1, m2: SortedMap<K, V>, join: V → V → V, h1: m1.Sorted(), h2: m2.Sorted(), a: K):
+        m1.merge_with(m2, join).lookup(a) = combine_option(join, m1.lookup(a), m2.lookup(a))
     {
         lookup_merge_entries(join, m1.entries, m2.entries, h1, h2, a)
     }
 
-    theorem lookup_union(
+    theorem lookup_merge(
         m1, m2: SortedMap<K, V>,
         h1: m1.Sorted(), h2: m2.Sorted(),
         a: K,
-    ): m1.union(m2).lookup(a) = m1.lookup(a).or(m2.lookup(a)) {
-        rw(union, lookup_union_with(m1, m2, λ v _ => v, h1, h2, a));
+    ): m1.merge(m2).lookup(a) = m1.lookup(a).or(m2.lookup(a)) {
+        rw(merge, lookup_merge_with(m1, m2, λ v _ => v, h1, h2, a));
         match m1.lookup(a) {
             None => Refl(),
             Some(_) => match m2.lookup(a) {
@@ -1074,7 +1073,7 @@ namespace SortedMap<K: Compare, V> {
         hms: ∀ n ∈ ms, n.Sorted(),
         a: K,
     ): merge_all(join, [m, ..ms]).lookup(a) = combine_option(join, m.lookup(a), merge_all(join, ms).lookup(a)) {
-        lookup_union_with(m, merge_all(join, ms), join, hm, sorted_merge_all(join, ms, hms), a)
+        lookup_merge_with(m, merge_all(join, ms), join, hm, sorted_merge_all(join, ms, hms), a)
     }
 
     // Agreement with linear `List::lookup` under `Sorted`.
@@ -1105,7 +1104,7 @@ namespace SortedMap<K: Compare, V> {
         }
     }
 
-    theorem lookup_eq_list_lookup(m: SortedMap<K, V>, ok: m.Sorted(), a: K): m.lookup(a) = m.to_list().lookup(a) {
+    theorem lookup_eq_list_lookup(m: SortedMap<K, V>, ok: m.Sorted(), a: K): m.lookup(a) = m.entries.lookup(a) {
         lookup_entries_eq_list(m.entries, ok, a)
     }
 
@@ -1148,7 +1147,7 @@ namespace SortedMap<K: Compare, V> {
         a: K,
     ): m.map_values(f).lookup(a) = m.lookup(a).map(f(a)) {
         calc {
-            m.map_values(f).lookup(a) = m.map_values(f).to_list().lookup(a) := lookup_eq_list_lookup(m.map_values(f), sorted_map_values(m, f, ok), a),
+            m.map_values(f).lookup(a) = m.map_values(f).entries.lookup(a) := lookup_eq_list_lookup(m.map_values(f), sorted_map_values(m, f, ok), a),
             _ = m.entries.lookup(a).map(f(a)) := List::lookup_map(m.entries, f, a),
             _ = m.lookup(a).map(f(a)) := by rw(-lookup_eq_list_lookup(m, ok, a)),
         }
@@ -1378,26 +1377,26 @@ namespace SortedMap<K: Compare, V> {
         }
     }
 
-    theorem fold_key_union_with(
+    theorem fold_key_merge_with(
         unit: V, join: V → V → V,
         id_l: ∀ x: V, join(unit, x) = x,
         assoc: ∀ x, y, z: V, join(x, join(y, z)) = join(join(x, y), z),
         comm: ∀ x, y: V, join(x, y) = join(y, x),
         m1, m2: SortedMap<K, V>, a: K,
     ):
-        fold_key(unit, join, m1.union_with(join, m2).entries, a)
+        fold_key(unit, join, m1.merge_with(m2, join).entries, a)
         = join(fold_key(unit, join, m1.entries, a), fold_key(unit, join, m2.entries, a))
     {
         fold_key_merge_entries(unit, join, id_l, assoc, comm, m1.entries, m2.entries, a)
     }
 
-    theorem fold_key_of_list_with(
+    theorem fold_key_of_with(
         unit: V, join: V → V → V,
         id_l: ∀ x: V, join(unit, x) = x,
         assoc: ∀ x, y, z: V, join(x, join(y, z)) = join(join(x, y), z),
         comm: ∀ x, y: V, join(x, y) = join(y, x),
         xs: List<K × V>, a: K,
-    ): fold_key(unit, join, of_list_with(join, xs).entries, a) = fold_key(unit, join, xs, a) {
+    ): fold_key(unit, join, of_with(join, xs).entries, a) = fold_key(unit, join, xs, a) {
         match xs {
             [] => Refl(),
             [(k, v), ..rest] with (ih) => fold_key_insert_entries(
@@ -1408,9 +1407,50 @@ namespace SortedMap<K: Compare, V> {
                 comm,
                 k,
                 v,
-                of_list_with(join, rest).entries,
+                of_with(join, rest).entries,
                 a,
             ).trans(cong(λ r => join(if k = a { v } else { unit }, r), _, _, ih)),
+        }
+    }
+}
+
+// # Indexing and `Key(m)`
+
+instance<K: Compare, V> Keyed<SortedMap<K, V>> {
+    K := K,
+    V := V,
+    lookup := SortedMap::get,
+}
+
+instance<K: Compare, V> Operator::Index<SortedMap<K, V>, K, V> {
+    within := λ m k => m.has(k),
+    get := λ m k h => m.get(k).here(Squash::mk(h)),
+}
+
+instance<K: Compare, V> Operator::Store<SortedMap<K, V>, K, V> {
+    room := λ _ _ => Unit,
+    put := λ m k v _ => m.insert(k, v),
+}
+
+inst fn SortedMap::store_key<K: Compare, V>({ m: SortedMap<K, V> }) → Operator::Store<SortedMap<K, V>, Key(m), V> {
+    Operator::Store { room: λ n _ => n = m, put: λ _ k v _ => m.insert(k.at, v) }
+}
+
+namespace SortedMap<K: Compare, V> {
+    inst fn insert_step({ m: SortedMap<K, V> }, { k: K }, { v: V }) → Key::Step(m, m.insert(k, v)) {
+        Key::Step {
+            kept: λ _ => Unit,
+            value: λ a w => if a = k { v } else { w },
+            same: λ a w _ h => {
+                have hm: m.lookup(a) = Some(w) := h;
+                if eq: a = k {
+                    rw(get, lookup_insert(m, k, v, a), Condition::taken(eq));
+                    Refl()
+                } else {
+                    rw(get, lookup_insert(m, k, v, a), Condition::skipped(eq));
+                    hm
+                }
+            },
         }
     }
 }
@@ -1418,18 +1458,18 @@ namespace SortedMap<K: Compare, V> {
 // # Computational check on `ℕ` keys
 
 namespace SortedMap {
-    priv theorem sample_nat_union:
+    priv theorem sample_nat_merge:
         let m1 := empty<ℕ, ℕ>.insert(1, 10).insert(3, 30);
         let m2 := empty<ℕ, ℕ>.insert(2, 20).insert(3, 5);
-        m1.union_with(λ a b => a + b, m2).to_list() = [(1, 10), (2, 20), (3, 35)]
+        m1.merge_with(m2, λ a b => a + b).entries = [(1, 10), (2, 20), (3, 35)]
     {
         Refl()
     }
 
-    priv theorem sample_rev_union:
+    priv theorem sample_rev_merge:
         let m1 := empty<Rev<ℕ>, ℕ>.insert(Rev::mk(1), 10).insert(Rev::mk(3), 30);
         let m2 := empty<Rev<ℕ>, ℕ>.insert(Rev::mk(2), 20).insert(Rev::mk(3), 5);
-        m1.union_with(λ a b => a + b, m2).to_list() = [(Rev::mk(3), 35), (Rev::mk(2), 20), (Rev::mk(1), 10)]
+        m1.merge_with(m2, λ a b => a + b).entries = [(Rev::mk(3), 35), (Rev::mk(2), 20), (Rev::mk(1), 10)]
     {
         Refl()
     }

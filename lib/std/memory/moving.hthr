@@ -103,12 +103,12 @@ namespace Table<K: Hash + Compare, V, homes: Nat, room: Nat> {
     }
 
     theorem map_with_slot(t: Table<K, V, homes, room>, slot: Option<(ℕ × K) × V>):
-        ∀ fits: t.count + [slot].used() <= room, ∀ a: K, t.with_slot(slot, fits).map().get(a) = [slot].contents().plain().lookup(a).or(t.map().get(a))
+        ∀ fits: t.count + [slot].used() <= room, ∀ a: K, t.with_slot(slot, fits).to_map().get(a) = [slot].contents().plain().lookup(a).or(t.to_map().get(a))
     {
         match slot {
             None => λ _ _ => Refl(),
             Some(e) => λ fits a => {
-                rw(t.map_insert(e.fst.snd, e.snd, t.has_room(e, fits)).right, FinMap::get_insert(t.map(), e.fst.snd, e.snd, a));
+                rw(t.map_insert(e.fst.snd, e.snd, t.has_room(e, fits)).right, FinMap::get_insert(t.to_map(), e.fst.snd, e.snd, a));
                 have single: ([Some(e)].contents().plain().lookup(a) = if a = e.fst.snd { Some(e.snd) } else { None }) :=
                     Refl();
                 if same: a = e.fst.snd {
@@ -167,13 +167,13 @@ namespace Table<K: Hash + Compare, V, homes: Nat, room: Nat> {
     }
 
     theorem get_pour<n: ℕ>(k: ℕ):
-        ∀ t: Table<K, V, homes, room>, ∀ slots: Marked<(ℕ × K) × V, n>, ∀ fits: t.count + slots.list().take(k).used() <= room, ∀ a: K, t.pour(slots, k, fits).map().get(a) = slots.list().take(k).contents().plain().lookup(a).or(t.map().get(a))
+        ∀ t: Table<K, V, homes, room>, ∀ slots: Marked<(ℕ × K) × V, n>, ∀ fits: t.count + slots.list().take(k).used() <= room, ∀ a: K, t.pour(slots, k, fits).to_map().get(a) = slots.list().take(k).contents().plain().lookup(a).or(t.to_map().get(a))
     {
         match k {
             0 => λ t slots fits a => by rw(take_zero(slots.list())),
             j + 1 => λ t slots fits a => {
-                have this: t.with_slot(Marked::take(slots, j).fst, t.fits_slot(slots, j, fits)).map().get(a) = [slots.list().slot(j)].contents().plain().lookup(a).or(t.map().get(a)) :=
-                    t.map_with_slot(Marked::take(slots, j).fst, t.fits_slot(slots, j, fits), a).trans(cong(λ slot => [slot].contents().plain().lookup(a).or(t.map().get(a)), _, _, slots.took_slot(j)));
+                have this: t.with_slot(Marked::take(slots, j).fst, t.fits_slot(slots, j, fits)).to_map().get(a) = [slots.list().slot(j)].contents().plain().lookup(a).or(t.to_map().get(a)) :=
+                    t.map_with_slot(Marked::take(slots, j).fst, t.fits_slot(slots, j, fits), a).trans(cong(λ slot => [slot].contents().plain().lookup(a).or(t.to_map().get(a)), _, _, slots.took_slot(j)));
                 have rest: Marked::take(slots, j).snd.list().take(j).contents() = slots.list().take(j).contents() :=
                     by rw(slots.list_take(j), List::take_replace(None, slots.list(), j));
                 have parts: slots.list().take(Succ(j)).contents().plain().lookup(a) = slots.list().take(j).contents().plain().lookup(a).or([slots.list().slot(j)].contents().plain().lookup(a)) := {
@@ -198,7 +198,7 @@ namespace Table<K: Hash + Compare, V, homes: Nat, room: Nat> {
         fits: t.count <= new_room,
     ): t.slots.list().take(homes + room).used() <= new_room {
         rw(t.take_all);
-        have used: t.slots.list().used() = t.count := t.size;
+        have used: t.slots.list().used() = t.count := t.len_entries;
         by omega
     }
 
@@ -214,7 +214,7 @@ namespace Table<K: Hash + Compare, V, homes: Nat, room: Nat> {
 
     theorem map_moved(
         t: Table<K, V, homes, room>, new_homes, new_room: ℕ, some_home: 0 < new_homes, fits: t.count <= new_room,
-    ): t.moved(new_homes, new_room, some_home, fits).map() = t.map() {
+    ): t.moved(new_homes, new_room, some_home, fits).to_map() = t.to_map() {
         FinMap::ext(λ a => {
             let goes :=
                 Table::get_pour(homes + room, Table::new<K, V, new_homes, new_room>(some_home), t.slots, t.all_fit(fits), a);

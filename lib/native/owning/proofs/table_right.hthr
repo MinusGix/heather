@@ -164,9 +164,9 @@ namespace Places::Short {
         (ys: List<Near>) → about(merge(xs)(ys), n) = either(about(xs, n), about(ys, n))
     {
         λ ys => {
-            rw(merge, map_to_near, SortedMap::to_list, about_map_to_near(_, n));
+            rw(merge, map_to_near, about_map_to_near(_, n));
             rw(
-                SortedMap::fold_key_union_with(
+                SortedMap::fold_key_merge_with(
                     quiet(),
                     either,
                     λ _ => Refl(),
@@ -185,9 +185,9 @@ namespace Places::Short {
     }
 
     theorem about_tidy(xs: List<Near>, n: ℕ): about(tidy(xs), n) = about(xs, n) {
-        rw(tidy, map_to_near, SortedMap::to_list, about_map_to_near(_, n));
+        rw(tidy, map_to_near, about_map_to_near(_, n));
         rw(
-            SortedMap::fold_key_of_list_with(
+            SortedMap::fold_key_of_with(
                 quiet(),
                 either,
                 λ _ => Refl(),
@@ -205,7 +205,7 @@ namespace Places::Short {
         about(map_to_near(near_to_map(xs).insert_with(either, Rev::mk(j), s)), n)
         = either(of_name(Near::mk(j, s), n), about(xs, n))
     {
-        rw(map_to_near, SortedMap::to_list, about_map_to_near(_, n), SortedMap::insert_with);
+        rw(map_to_near, about_map_to_near(_, n), SortedMap::insert_with);
         rw(
             SortedMap::fold_key_insert_entries(
                 quiet(),
@@ -356,7 +356,7 @@ namespace Places::Short {
     }
 
     theorem once_tidy(xs: List<Near>): Once(tidy(xs)) {
-        once_of_increasing(_, SortedMap::sorted_of_list_with(either, xs.map(λ e => (Rev::mk(e.who), e.says))))
+        once_of_increasing(_, SortedMap::sorted_of_with(either, xs.map(λ e => (Rev::mk(e.who), e.says))))
     }
 
     theorem older_quiet(w: ℕ, xs: List<Near>): Older(w, xs) → about(xs, w) = quiet() {
@@ -2913,7 +2913,7 @@ namespace Places::Short {
     {
         λ ys h => {
             have not_in := not_key_of_absent_map(_, n, h);
-            have iff := SortedMap::keys_union_with(near_to_map(xs), near_to_map(ys), either, Rev::mk(n));
+            have iff := SortedMap::keys_merge_with(near_to_map(xs), near_to_map(ys), either, Rev::mk(n));
             (
                 absent_of_not_key(xs, n, λ m => not_in(iff.mpr(Inl(m)))),
                 absent_of_not_key(ys, n, λ m => not_in(iff.mpr(Inr(m)))),
@@ -2924,7 +2924,7 @@ namespace Places::Short {
     theorem absent_tidy(xs: List<Near>, n: ℕ): Absent(tidy(xs), n) → Absent(xs, n) {
         λ h => {
             have not_in := not_key_of_absent_map(_, n, h);
-            have iff := SortedMap::keys_of_list_with(either, xs.map(λ e => (Rev::mk(e.who), e.says)), Rev::mk(n));
+            have iff := SortedMap::keys_of_with(either, xs.map(λ e => (Rev::mk(e.who), e.says)), Rev::mk(n));
             absent_of_not_key(xs, n, λ m => not_in(iff.mpr(m)))
         }
     }

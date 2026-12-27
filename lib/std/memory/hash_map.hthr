@@ -137,12 +137,18 @@ namespace HashMap<K: Hash + Compare, V> {
         HashMap { level: 0, table: Table::new(Level::some_home(0)), tight: Squash::mk(Tight::first(_)) }
     }
 
-    fn len(self: HashMap<K, V>) → ℕ { self.table.count }
+    fn empty → HashMap<K, V> { new }
+
+    fn size(self: HashMap<K, V>) → ℕ { self.table.count }
+
+    fn is_empty(self: HashMap<K, V>) → Bool { self.table.count = 0 }
 
     fn get(self: HashMap<K, V>, k: K) → Option<V> { self.table.get(k) }
 
+    fn has as ∈(self: HashMap<K, V>, k: K) → Bool { self.table.has(k) }
+
     // The map that it means.
-    fn map(m: HashMap<K, V>) → FinMap<K, V> { m.table.map() }
+    fn to_map(m: HashMap<K, V>) → FinMap<K, V> { m.table.to_map() }
 }
 
 // Moves to the smaller table, if everything fits there.
@@ -159,15 +165,15 @@ fn HashMap::settle<K: Hash + Compare, V>(
     }
 }
 
-fn HashMap::Means<K: Hash + Compare, V>(map: FinMap<K, V>, m: HashMap<K, V>) → Sort { m.map() = map }
+fn HashMap::Means<K: Hash + Compare, V>(map: FinMap<K, V>, m: HashMap<K, V>) → Sort { m.to_map() = map }
 
 theorem HashMap::map_settle<K: Hash + Compare, V>(level: ℕ):
-    ∀ table: Table<K, V, Level::homes(level), Level::room(level)>, ∀ near: (∀ below: ℕ, level = Succ(below) → Level::room(below) <= table.count), HashMap::settle(level, table, near).map() = table.map()
+    ∀ table: Table<K, V, Level::homes(level), Level::room(level)>, ∀ near: (∀ below: ℕ, level = Succ(below) → Level::room(below) <= table.count), HashMap::settle(level, table, near).to_map() = table.to_map()
 {
     match level {
         0 => λ _ _ => Refl(),
         l + 1 =>
-            λ table near => Bool::if_both(_, _, _, HashMap::Means(table.map()), λ h => table.map_moved(Level::homes(l), Level::room(l), Level::some_home(l), _), λ _ => Refl()),
+            λ table near => Bool::if_both(_, _, _, HashMap::Means(table.to_map()), λ h => table.map_moved(Level::homes(l), Level::room(l), Level::some_home(l), _), λ _ => Refl()),
     }
 }
 
@@ -247,7 +253,7 @@ fn HashMap::grown<K: Hash + Compare, V>(
 namespace HashMap<K: Hash + Compare, V>(level: Nat, table: Table<K, V, Level::homes(level), Level::room(level)>) {
     theorem count_grown: grown(level, table).count = table.count { table.count_moved(_, _, _, _) }
 
-    theorem map_grown: grown(level, table).map() = table.map() { table.map_moved(_, _, _, _) }
+    theorem map_grown: grown(level, table).to_map() = table.to_map() { table.map_moved(_, _, _, _) }
 
     theorem grown_room: grown(level, table).count < Level::room(Succ(level)) {
         have fits: table.count <= Level::room(level) := table.known.fits;
@@ -329,31 +335,31 @@ theorem Tight::least(
 }
 
 namespace HashMap<K: Hash + Compare, V> {
-    theorem map_new: new<K, V>.map() = FinMap::empty { Table::map_new(Level::some_home(0)) }
+    theorem map_new: new<K, V>.to_map() = FinMap::empty { Table::map_new(Level::some_home(0)) }
 
-    theorem get_map(m: HashMap<K, V>, k: K): m.get(k) = m.map().get(k) { m.table.get_map(k) }
+    theorem get_map(m: HashMap<K, V>, k: K): m.get(k) = m.to_map().get(k) { m.table.get_map(k) }
 
-    theorem size_map(m: HashMap<K, V>): m.table.count = m.map().size() { m.table.size_map }
+    theorem size_map(m: HashMap<K, V>): m.table.count = m.to_map().size() { m.table.size_map }
 
     theorem map_remove(m: HashMap<K, V>, k: K): {
         let was := m;
         let old := m.remove(k);
-        old = was.map().get(k) ∧ m.map() = was.map().remove(k)
+        old = was.to_map().get(k) ∧ m.to_map() = was.to_map().remove(k)
     } {
         ⟨m.get_map(k), map_settle(m.level, Table::remove(m.table, k).snd, m.near(k)).trans(m.table.map_remove(k).right)⟩
     }
 
     fn Inserted(m: HashMap<K, V>, k: K, v: V, r: Option<V> × HashMap<K, V>) → Sort {
-        r.fst = m.map().get(k) ∧ r.snd.map() = m.map().insert(k, v)
+        r.fst = m.to_map().get(k) ∧ r.snd.to_map() = m.to_map().insert(k, v)
     }
 
     // The same after a move to the next larger table.
     theorem inserted_grown(m: HashMap<K, V>, k: K, v: V):
-        Table::insert(grown(m.level, m.table), k, v, grown_room(m.level, m.table)).fst = m.map().get(k)
-            ∧ Table::insert(grown(m.level, m.table), k, v, grown_room(m.level, m.table)).snd.map() = m.map().insert(k, v)
+        Table::insert(grown(m.level, m.table), k, v, grown_room(m.level, m.table)).fst = m.to_map().get(k)
+            ∧ Table::insert(grown(m.level, m.table), k, v, grown_room(m.level, m.table)).snd.to_map() = m.to_map().insert(k, v)
     {
         let there := grown(m.level, m.table).map_insert(k, v, grown_room(m.level, m.table));
-        have same: grown(m.level, m.table).map() = m.map() := map_grown(m.level, m.table);
+        have same: grown(m.level, m.table).to_map() = m.to_map() := map_grown(m.level, m.table);
         ⟨there.left.trans(cong(λ map => map.get(k), _, _, same)), there.right.trans(cong(λ map => map.insert(k, v), _, _, same))⟩
     }
 
@@ -364,7 +370,7 @@ namespace HashMap<K: Hash + Compare, V> {
     theorem map_insert(m: HashMap<K, V>, k: K, v: V): {
         let was := m;
         let old := m.insert(k, v);
-        old = was.map().get(k) ∧ m.map() = was.map().insert(k, v)
+        old = was.to_map().get(k) ∧ m.to_map() = was.to_map().insert(k, v)
     } { m.inserted(k, v) }
 
     theorem get_new(k: K): (new<K, V>).get(k) = None { rw(get_map, map_new); FinMap::get_empty(k) }
@@ -373,13 +379,13 @@ namespace HashMap<K: Hash + Compare, V> {
         let was := m;
         let _ := m.insert(k, v);
         m.get(a) = if a = k { Some(v) } else { was.get(a) }
-    } { rw(get_map, m.map_insert(k, v).right, m.get_map(a)); FinMap::get_insert(m.map(), k, v, a) }
+    } { rw(get_map, m.map_insert(k, v).right, m.get_map(a)); FinMap::get_insert(m.to_map(), k, v, a) }
 
     theorem get_remove(m: HashMap<K, V>, k: K, a: K): {
         let was := m;
         let _ := m.remove(k);
         m.get(a) = if a = k { None } else { was.get(a) }
-    } { rw(get_map, m.map_remove(k).right, m.get_map(a)); FinMap::get_remove(m.map(), k, a) }
+    } { rw(get_map, m.map_remove(k).right, m.get_map(a)); FinMap::get_remove(m.to_map(), k, a) }
 
     // The level follows from the number of entries.
     theorem level_least({ m, n: HashMap<K, V> }, same: m.table.count = n.table.count): m.level <= n.level {
@@ -389,7 +395,7 @@ namespace HashMap<K: Hash + Compare, V> {
 
     // Two of them with the same entries are the same, in whatever order the entries came
     // and whatever was removed in between.
-    theorem ext({ m, n: HashMap<K, V> }, same: m.map() = n.map()): m = n {
+    theorem ext({ m, n: HashMap<K, V> }, same: m.to_map() = n.to_map()): m = n {
         // workaround: [[by-rw-refuses-an-open-universe]]. `by rw(…)` alone would do.
         have counts: m.table.count = n.table.count := { rw(m.size_map, n.size_map, same); Refl() };
         have least: m.level <= n.level := level_least(counts);
@@ -399,10 +405,59 @@ namespace HashMap<K: Hash + Compare, V> {
             rw(-is);
             λ _ => Refl()
         };
-        have parts: (∀ level: ℕ, m.level = level → ∀ table: Table<K, V, Level::homes(level), Level::room(level)>, ∀ tight: ∥Tight(level, table.count)∥, m.map() = table.map() → m = HashMap::mk(level, table, tight)) := λ level is => {
+        have parts: (∀ level: ℕ, m.level = level → ∀ table: Table<K, V, Level::homes(level), Level::room(level)>, ∀ tight: ∥Tight(level, table.count)∥, m.to_map() = table.to_map() → m = HashMap::mk(level, table, tight)) := λ level is => {
             rw(-is);
             λ table tight same => tables(table, Table::ext(same), tight)
         };
         parts(n.level, levels, n.table, n.tight, same)
+    }
+}
+
+// # Indexing and `Key(m)`
+
+instance<K: Hash + Compare, V> Keyed<HashMap<K, V>> {
+    K := K,
+    V := V,
+    lookup := HashMap::get,
+}
+
+instance<K: Hash + Compare, V> Operator::Index<HashMap<K, V>, K, V> {
+    within := λ m k => m.has(k),
+    get := λ m k h => m.get(k).here(Squash::mk(h)),
+}
+
+instance<K: Hash + Compare, V> Operator::Store<HashMap<K, V>, K, V> {
+    room := λ _ _ => Unit,
+    put := λ m k v _ => HashMap::insert(m, k, v).snd,
+}
+
+inst fn HashMap::store_key<K: Hash + Compare, V>({ m: HashMap<K, V> }) → Operator::Store<HashMap<K, V>, Key(m), V> {
+    Operator::Store { room: λ n _ => n = m, put: λ _ k v _ => HashMap::insert(m, k.at, v).snd }
+}
+
+namespace HashMap<K: Hash + Compare, V> {
+    inst fn insert_step({ m: HashMap<K, V> }, { k: K }, { v: V }) → Key::Step(m, HashMap::insert(m, k, v).snd) {
+        Key::Step {
+            kept: λ _ => Unit,
+            value: λ a w => if a = k { v } else { w },
+            same: λ a w _ h => {
+                rw(get_insert(m, k, v, a));
+                if eq: a = k {
+                    rw(Condition::taken(eq), Condition::taken(eq));
+                    Refl()
+                } else {
+                    rw(Condition::skipped(eq), Condition::skipped(eq));
+                    h
+                }
+            },
+        }
+    }
+
+    inst fn remove_step({ m: HashMap<K, V> }, { k: K }) → Key::Step(m, HashMap::remove(m, k).snd) {
+        Key::Step {
+            kept: λ a => ¬(a = k),
+            value: λ _ w => w,
+            same: λ a w ne h => { rw(get_remove(m, k, a), Condition::skipped(ne)); h },
+        }
     }
 }

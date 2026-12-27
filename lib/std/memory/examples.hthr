@@ -137,4 +137,4 @@ fn emptied → HashMap<ℕ, ℕ> {
     m
 }
 
-theorem small_again: emptied.level = 0 ∧ emptied.len() = 1 ∧ emptied.get(6) = Some(106) { ⟨Refl(), Refl(), Refl()⟩ }
+theorem small_again: emptied.level = 0 ∧ emptied.size() = 1 ∧ emptied.get(6) = Some(106) { ⟨Refl(), Refl(), Refl()⟩ }
