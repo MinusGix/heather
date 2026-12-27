@@ -62,7 +62,7 @@ namespace Native::Owning::Outline {
     }
 
     // The same for a list of steps.
-    fn All_allowed(
+    fn AllAllowed(
         L: Places::Language(Places::State),
         In: Places::Call → Places::State → Sort,
         xs: List<Places::Code>,
@@ -76,7 +76,7 @@ namespace Native::Owning::Outline {
 
     theorem each_allowed(
         L: Places::Language(Places::State), In: Places::Call → Places::State → Sort, xs: List<Places::Code>,
-    ): (s: Places::State) → Allowed(L, In, one_after(xs))(s) → All_allowed(L, In, xs)(s) {
+    ): (s: Places::State) → Allowed(L, In, one_after(xs))(s) → AllAllowed(L, In, xs)(s) {
         match xs {
             [] => λ _ _ => (),
             [c, ..xs] with (ih) => λ s h => match xs {
@@ -88,9 +88,9 @@ namespace Native::Owning::Outline {
 
     theorem allowed_on(
         L: Places::Language(Places::State), In: Places::Call → Places::State → Sort, xs, ys: List<Places::Code>,
-    ): (s, t: Places::State) → All_allowed(L, In, xs ++ ys)(s) → Through(L, xs)(s, t) → All_allowed(L, In, ys)(t) {
+    ): (s, t: Places::State) → AllAllowed(L, In, xs ++ ys)(s) → Through(L, xs)(s, t) → AllAllowed(L, In, ys)(t) {
         match xs {
-            [] => λ s t h e => Places::along(All_allowed(L, In, ys), e, h),
+            [] => λ s t h e => Places::along(AllAllowed(L, In, ys), e, h),
             [_, .._] with (ih) =>
                 λ s t h run => ih(run.witness, t, h.snd(run.witness, run.proof.fst), run.proof.snd),
         }

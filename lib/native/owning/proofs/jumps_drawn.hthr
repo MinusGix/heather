@@ -47,7 +47,7 @@ namespace Native::Owning::Outline {
         (cong_fn(code_in, e), cong_fn(ends_in, e))
     }
 
-    struct And_then(d: Drawn, f: Places::Code → List<Option<Met>> → Drawn, c: Places::Code, ends: List<Option<Met>>) {
+    struct AndThen(d: Drawn, f: Places::Code → List<Option<Met>> → Drawn, c: Places::Code, ends: List<Option<Met>>) {
         code: Places::Code,
         inner: List<Option<Met>>,
         first: d = Drawn::ok(code, inner),
@@ -57,10 +57,10 @@ namespace Native::Owning::Outline {
     theorem and_then(
         d: Drawn, f: Places::Code → List<Option<Met>> → Drawn, c: Places::Code, ends: List<Option<Met>>,
         e: and_drawn(d, f) = Drawn::ok(c, ends),
-    ): And_then(d, f, c, ends) {
+    ): AndThen(d, f, c, ends) {
         match d {
             no(_) => impossible_ft(cong_fn(is_drawn, e)),
-            ok(x, y) => And_then::mk(x, y, Refl(), e),
+            ok(x, y) => AndThen::mk(x, y, Refl(), e),
         }
     }
 
@@ -70,7 +70,7 @@ namespace Native::Owning::Outline {
         x: Option<ℕ>,
         t: Places::State,
         runs: Places::Runs(L, code)(s, x, t),
-        at_: At_label(label, m, k, us, vs, g, s, x, t),
+        at_: AtLabel(label, m, k, us, vs, g, s, x, t),
     }
 
     theorem ends_at(l: ℕ, m: Met): Places::at_or(only_at(l, m), None)(l) = Some(m) {
@@ -216,9 +216,9 @@ namespace Native::Owning::Outline {
 
     // ### Which owners it leaves
 
-    inductive Given_back(g: Values): Option<ℕ> → Option<Thing> → Sort {
-        none: Given_back(g, None, None),
-        one(n: ℕ, o: Thing, there: Owners_at(g, n, o)): Given_back(g, Some(n), Some(o)),
+    inductive GivenBack(g: Values): Option<ℕ> → Option<Thing> → Sort {
+        none: GivenBack(g, None, None),
+        one(n: ℕ, o: Thing, there: OwnersAt(g, n, o)): GivenBack(g, Some(n), Some(o)),
     }
 
     theorem owners_value(u: Ty, v: Val(u), h: is_owners(u)):
@@ -234,16 +234,16 @@ namespace Native::Owning::Outline {
     }
 
     theorem given_back_right(us: List<Ty>, g: Values):
-        (xs: List<ℕ>) → (vs: Vals(us)) → Args(g, us)(xs, vs) → Given_back(g, first_owners(us)(xs), left_owners(us)(vs))
+        (xs: List<ℕ>) → (vs: Vals(us)) → Args(g, us)(xs, vs) → GivenBack(g, first_owners(us)(xs), left_owners(us)(vs))
     {
         match us {
-            [] => λ _ _ _ => Given_back::none,
+            [] => λ _ _ _ => GivenBack::none,
             [u, ..us] with (ih) => λ xs vs args => match xs {
                 [] => false_elim(args),
                 [x, ..xs] => {
                     match e: is_owners(u) {
                         true =>
-                            Given_back::one(x, _, args.fst.trans(cong_fn(Some::<Value>, owners_value(u, vs.fst, e)))),
+                            GivenBack::one(x, _, args.fst.trans(cong_fn(Some::<Value>, owners_value(u, vs.fst, e)))),
                         false => ih(xs, vs.snd, args.snd),
                     }
                 },
@@ -259,11 +259,11 @@ namespace Native::Owning::Outline {
         o: Option<ℕ>,
         ok: no_result(a.now, first_owners(us)(xs), o) = None<Not>,
     ): Leaves(us, vs, o, g, s.tree) {
-        let on: (m: Option<ℕ>) → (l: Option<Thing>) → Given_back(g, m, l) → no_result(a.now, m, o) = None<Not> → match l {
-            Some(l) => Same_tree(s.tree, l),
+        let on: (m: Option<ℕ>) → (l: Option<Thing>) → GivenBack(g, m, l) → no_result(a.now, m, o) = None<Not> → match l {
+            Some(l) => SameTree(s.tree, l),
             None => match o {
                 None => Unit,
-                Some(n) => ∃ l: Thing, Owners_at(g, n, l) × Same_tree(s.tree, l),
+                Some(n) => ∃ l: Thing, OwnersAt(g, n, l) × SameTree(s.tree, l),
             },
         } := λ _ _ b => match b {
             none => match o {
@@ -272,7 +272,7 @@ namespace Native::Owning::Outline {
             },
             one(n, l, there_) => λ ok => {
                 let ⟨p, h⟩ := new_there(sh, n, is_yes(_, _, ok));
-                Places::along(Same_tree(s.tree), owners_inj(one_value(g, n, h.fst, there_)), h.snd)
+                Places::along(SameTree(s.tree), owners_inj(one_value(g, n, h.fst, there_)), h.snd)
             },
         };
         on(_, _, given_back_right(us, g)(xs, vs, args), ok)
@@ -310,7 +310,7 @@ namespace Native::Owning::Outline {
         let s1 := Places::State::mk(A.regs, s.tree);
         let Z := zeros_right(S, all)(0, s1);
         let s2 := Places::State::mk(Z.regs, s.tree);
-        let kept: Kept_from(Z.regs, free, us, vs) := λ i v e => {
+        let kept: KeptFrom(Z.regs, free, us, vs) := λ i v e => {
             rw(Z.others(free + i, Inr(beyond(size, all, i))));
             A.kept(i, v, e)
         };
@@ -349,7 +349,7 @@ namespace Native::Owning::Outline {
         label: Label, l: ℕ, us: List<Ty>, xs: List<ℕ>, vs: Vals(us),
         args: Args(g, us)(xs, vs),
         code: Places::Code, ends: List<Option<Met>>,
-        fit: Fits_label(label, size, l, us),
+        fit: FitsLabel(label, size, l, us),
     ):
         jump_to(label, a, size, l, xs) = Drawn::ok(code, ends)
             → Jumps(L, code, label, Places::at_or(ends, None)(l), l, us, vs, g, s)

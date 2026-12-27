@@ -49,17 +49,17 @@ namespace Native::Owning {
         }
     }
 
-    struct Found_label(outs: Ways) {
+    struct FoundLabel(outs: Ways) {
         us: List<Ty>,
         at: In<List<Ty>>(outs, us),
     }
 
-    fn label_of(outs: Ways) → ℕ → Option<Found_label(outs)> {
+    fn label_of(outs: Ways) → ℕ → Option<FoundLabel(outs)> {
         match outs {
             [] => λ _ => None,
             [us, ..outs] with (ih) => λ l => match l {
-                0 => Some(Found_label::mk(us, In::here(outs, us))),
-                l + 1 => ih(l).map(λ f => Found_label::mk(f.us, In::there(outs, f.us, us, f.at))),
+                0 => Some(FoundLabel::mk(us, In::here(outs, us))),
+                l + 1 => ih(l).map(λ f => FoundLabel::mk(f.us, In::there(outs, f.us, us, f.at))),
             },
         }
     }

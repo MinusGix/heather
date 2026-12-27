@@ -31,34 +31,34 @@ namespace Places {
 
     // The places that one gets to from `p`: `p` itself, and where the references lead that are stored
     // in such a place.
-    inductive Seen_from(s: State, p: Path): Path → Sort {
-        itself: Seen_from(s, p, p),
-        behind(e, c, z: Path, h: Seen_from(s, p, e), under: Under(c, e), holds: Points(s.tree(c), z)): Seen_from(s, p, z),
+    inductive SeenFrom(s: State, p: Path): Path → Sort {
+        itself: SeenFrom(s, p, p),
+        behind(e, c, z: Path, h: SeenFrom(s, p, e), under: Under(c, e), holds: Points(s.tree(c), z)): SeenFrom(s, p, z),
     }
 
     // All that one can read from `p` is the same.
-    fn Same_to(s, s2: State, p: Path) → Sort { (e: Path) → Seen_from(s, p, e) → Untouched(s, s2, e) }
+    fn SameTo(s, s2: State, p: Path) → Sort { (e: Path) → SeenFrom(s, p, e) → Untouched(s, s2, e) }
 
     // Then one gets to the same places too. So this holds over any number of steps.
     theorem same_places(
         { s, s2: State }, { p: Path },
-        h: Same_to(s, s2, p),
+        h: SameTo(s, s2, p),
         e: Path,
-        seen: Seen_from(s2, p, e),
-    ): Seen_from(s, p, e) {
+        seen: SeenFrom(s2, p, e),
+    ): SeenFrom(s, p, e) {
         match seen {
-            itself => Seen_from::itself,
+            itself => SeenFrom::itself,
             behind(e, c, z, _, under, holds) with (ih) =>
-                Seen_from::behind(e, c, z, ih, under, along(λ (v: Cell) => Points(v, z), h(e, ih, c, under), holds)),
+                SeenFrom::behind(e, c, z, ih, under, along(λ (v: Cell) => Points(v, z), h(e, ih, c, under), holds)),
         }
     }
 
     theorem same_past(
         { s, s2, s3: State }, { p: Path },
-        h: Same_to(s, s2, p),
-        g: Same_to(s2, s3, p),
-        again: (e: Path) → Seen_from(s, p, e) → Seen_from(s2, p, e),
-    ): Same_to(s, s3, p) {
+        h: SameTo(s, s2, p),
+        g: SameTo(s2, s3, p),
+        again: (e: Path) → SeenFrom(s, p, e) → SeenFrom(s2, p, e),
+    ): SameTo(s, s3, p) {
         λ e seen c under => g(e, again(e, seen), c, under).trans(h(e, seen, c, under))
     }
 
@@ -198,7 +198,7 @@ namespace Places {
             at_r: Points(s.regs(r), z),
             far: Apart(p, z),
             e: Path,
-            seen: Seen_from(s, p, e),
+            seen: SeenFrom(s, p, e),
         ): Apart(e, z) {
             let L := ahead_right(F, rs).looks;
             let f := what(k, t);
@@ -259,7 +259,7 @@ namespace Places {
             p, q: Path,
             h: Points(s.regs(y), p),
             g: Points(s.regs(z), q),
-            stay: Stays_on(k, t, y, z),
+            stay: StaysOn(k, t, y, z),
         ): Apart(p, q) {
             match Places::either(_, _, stay) {
                 Inl(e) =>
@@ -285,7 +285,7 @@ namespace Places {
             }
         }
 
-        theorem written_used(kind: Name → Kind, o: Op, r: ℕ): Written(o, r) → Uses_ref(kind, o, r, Use::write) {
+        theorem written_used(kind: Name → Kind, o: Op, r: ℕ): Written(o, r) → UsesRef(kind, o, r, Use::write) {
             match o {
                 store_word(_, _) => λ e => (e, Refl()),
                 store_ref(_, _) => λ e => Inl((e, Refl())),
@@ -385,7 +385,7 @@ namespace Places {
             w: World(k, s0, what(k, t), s, m, at_),
             G: ℕ → Signature, c: Code, y: ℕ,
             reads: only_reads(kind_now(k, t, y)),
-            still: Stays_there(G, k, t, y, c),
+            still: StaysThere(G, k, t, y, c),
             r: ℕ, u: Use,
             used_: Uses(G, kinds_now(k, t), c, r, u),
             hit: hits(u, kind_now(k, t, y)),
@@ -396,7 +396,7 @@ namespace Places {
             at_y: Points(s.regs(y), p),
             at_r: Points(s.regs(r), z),
             e: Path,
-            seen: Seen_from(s, p, e),
+            seen: SeenFrom(s, p, e),
         ): Apart(e, z) {
             let rs := step_writes(G, c);
             let A := ahead_right(F, rs);
@@ -425,8 +425,8 @@ namespace Places {
             run: Runs(Meaning(routines(P), d), c)(s)(None)(s2),
             p: Path,
             at_y: Points(s.regs(y), p),
-        ): Same_to(s, s2, p) {
-            let O := In_order::mk(λ i => pass_order(P, P(i), pass(i)).fst, λ i => pass_order(P, P(i), pass(i)).snd);
+        ): SameTo(s, s2, p) {
+            let O := InOrder::mk(λ i => pass_order(P, P(i), pass(i)).fst, λ i => pass_order(P, P(i), pass(i)).snd);
             let G := sigs(P);
             match c {
                 op(o) => {
@@ -452,7 +452,7 @@ namespace Places {
                         let R :=
                             call_done(A.goes.fine, firm, ways, world_weaker(A.less, w), c, g, O.starts_(c.routine), O.ends(c.routine), ok, sent, _, _, references_right(P, pass, d, c.routine), end, does);
                         let T := call_tests(k, firm, ways, u, g, c, ok);
-                        along(λ (s2: State) => Same_to(s, s2, p), is_, λ e seen => call_leaves(R.done, e, λ j a z loose lent at_a => {
+                        along(λ (s2: State) => SameTo(s, s2, p), is_, λ e seen => call_leaves(R.done, e, λ j a z loose lent at_a => {
                             let writes := constant_at(k, u, c.lent)(fixed_in(g), T.constant, j, a, lent, loose);
                             step_far(F, w, G, Code::call(c), y, reads, still, a, _, Inr(⟨j, (lent, Refl())⟩), sent_hits(way_in(g)(j), kind_now(k, t, a), kind_now(k, t, y), loose, Eq::trans(cong_fn(only_reads, kind_ahead(F, loose_lent(g, c), a)), writes), reads), writes, lent_loose(c.lent)(λ j => ! fixed_in(g)(j), j, a, lent, cong_fn(Bool::not, loose)), T.lent(j, a, lent), p, z, at_y, at_a, e, seen)
                         }))
@@ -466,65 +466,65 @@ namespace Places {
     // # As if it were a copy
 
     // Two places with the same value. `same_cell` says when two cells count as the same.
-    struct Same_value(same_cell: Cell → Cell → Sort, s, t: State, p, q: Path) {
+    struct SameValue(same_cell: Cell → Cell → Sort, s, t: State, p, q: Path) {
         cells: (rest: Path) → same_cell(s.tree(rest ++ p))(t.tree(rest ++ q)),
     }
 
     // Two slices have the same numbers, and the same value in each cell.
-    fn Same_lent(same_cell: Cell → Cell → Sort, s, t: State, v, w: Cell) → Sort {
+    fn SameLent(same_cell: Cell → Cell → Sort, s, t: State, v, w: Cell) → Sort {
         match v {
-            ref(p) => ∃ q: Path, (w = Cell::ref(q)) × Same_value(same_cell, s, t, p, q),
+            ref(p) => ∃ q: Path, (w = Cell::ref(q)) × SameValue(same_cell, s, t, p, q),
             part(p, a, n) =>
-                ∃ q: Path, (w = Cell::part(q, a, n)) × (i: ℕ) → has_cell(v, i) → Same_value(same_cell, s, t, [i, ..p], [i, ..q]),
+                ∃ q: Path, (w = Cell::part(q, a, n)) × (i: ℕ) → has_cell(v, i) → SameValue(same_cell, s, t, [i, ..p], [i, ..q]),
             _ => w = v,
         }
     }
 
     theorem value_up(
         { same_cell: Cell → Cell → Sort }, { s, t: State }, i: ℕ, { p, q: Path },
-        h: Same_value(same_cell, s, t, p, q),
-    ): Same_value(same_cell, s, t, [i, ..p], [i, ..q]) {
+        h: SameValue(same_cell, s, t, p, q),
+    ): SameValue(same_cell, s, t, [i, ..p], [i, ..q]) {
         let up: (rest, p: Path) → (rest ++ [i]) ++ p = rest ++ [i, ..p] := λ rest p => append_assoc(rest, [i], p);
-        Same_value::mk(λ rest => along(λ (z: Path) => same_cell(s.tree(z))(t.tree(rest ++ [i, ..q])), up(rest, p), along(λ (z: Path) => same_cell(s.tree((rest ++ [i]) ++ p))(t.tree(z)), up(rest, q), h.cells(rest ++ [i]))))
+        SameValue::mk(λ rest => along(λ (z: Path) => same_cell(s.tree(z))(t.tree(rest ++ [i, ..q])), up(rest, p), along(λ (z: Path) => same_cell(s.tree((rest ++ [i]) ++ p))(t.tree(z)), up(rest, q), h.cells(rest ++ [i]))))
     }
 
     theorem same_shape(
         { same_cell: Cell → Cell → Sort }, { s, t: State }, v, w: Cell,
-    ): Same_lent(same_cell, s, t, v, w) → Same_shape(v, w) {
+    ): SameLent(same_cell, s, t, v, w) → SameShape(v, w) {
         match v {
-            ref(p) => λ h => along(Same_shape(Cell::ref(p)), h.proof.fst.symm, (Refl(), λ _ => Refl())),
-            part(p, a, n) => λ h => along(Same_shape(Cell::part(p, a, n)), h.proof.fst.symm, (Refl(), λ _ => Refl())),
-            _ => λ h => along(Same_shape(v), h, (Refl(), λ _ => Refl())),
+            ref(p) => λ h => along(SameShape(Cell::ref(p)), h.proof.fst.symm, (Refl(), λ _ => Refl())),
+            part(p, a, n) => λ h => along(SameShape(Cell::part(p, a, n)), h.proof.fst.symm, (Refl(), λ _ => Refl())),
+            _ => λ h => along(SameShape(v), h, (Refl(), λ _ => Refl())),
         }
     }
 
     theorem lent_value_ref({ same_cell: Cell → Cell → Sort }, { s, t: State }, v, w: Cell):
-        Same_lent(same_cell, s, t, v, w) → is_ref(v) → Same_value(same_cell, s, t, place_of(v), place_of(w))
+        SameLent(same_cell, s, t, v, w) → is_ref(v) → SameValue(same_cell, s, t, place_of(v), place_of(w))
     {
         match v {
             ref(p) =>
-                λ h _ => along(λ (w: Cell) => Same_value(same_cell, s, t, p, place_of(w)), h.proof.fst.symm, h.proof.snd),
+                λ h _ => along(λ (w: Cell) => SameValue(same_cell, s, t, p, place_of(w)), h.proof.fst.symm, h.proof.snd),
             _ => λ _ h => impossible_ft(h),
         }
     }
 
     theorem lent_value_cell({ same_cell: Cell → Cell → Sort }, { s, t: State }, i: ℕ, v, w: Cell):
-        Same_lent(same_cell, s, t, v, w)
+        SameLent(same_cell, s, t, v, w)
             → has_cell(v, i)
-            → Same_value(same_cell, s, t, [i, ..place_of(v)], [i, ..place_of(w)])
+            → SameValue(same_cell, s, t, [i, ..place_of(v)], [i, ..place_of(w)])
     {
         match v {
             part(p, _, _) =>
-                λ h yes => along(λ (w: Cell) => Same_value(same_cell, s, t, [i, ..p], [i, ..place_of(w)]), h.proof.fst.symm, h.proof.snd(i, yes)),
+                λ h yes => along(λ (w: Cell) => SameValue(same_cell, s, t, [i, ..p], [i, ..place_of(w)]), h.proof.fst.symm, h.proof.snd(i, yes)),
             _ => λ _ h => impossible_ft(h),
         }
     }
 
     theorem values_at(
         { same_cell: Cell → Cell → Sort }, { s, t: State }, { ps, qs: ℕ → Cell },
-        copy: (j: ℕ) → Same_lent(same_cell, s, t, ps(j), qs(j)),
+        copy: (j: ℕ) → SameLent(same_cell, s, t, ps(j), qs(j)),
         z: Path,
-    ): was_lent(ps)(z) = true → Same_value(same_cell, s, t, outer(ps)(z), outer(qs)(z)) {
+    ): was_lent(ps)(z) = true → SameValue(same_cell, s, t, outer(ps)(z), outer(qs)(z)) {
         match z {
             [] => λ h => impossible_ft(h),
             [i, ..c] with (ih) => match c {
@@ -544,7 +544,7 @@ namespace Places {
 
     // What the routine sees of a cell is the cell with its own names for places. So a copy of an `&` is
     // the same to it if both lead to the same thing that goes along.
-    fn Seen_same(c, e: Call, s, t: State) → Cell → Cell → Sort {
+    fn SeenSame(c, e: Call, s, t: State) → Cell → Cell → Sort {
         λ v w => into(count(c), spots(s, c), v) == into(count(e), spots(t, e), w)
     }
 
@@ -553,7 +553,7 @@ namespace Places {
     theorem lent_or_copied(
         c, e: Call, s, t: State,
         many: count(c) = count(e),
-        copy: (j: ℕ) → Same_lent(Seen_same(c, e, s, t), s, t, spots(s, c)(j), spots(t, e)(j)),
+        copy: (j: ℕ) → SameLent(SeenSame(c, e, s, t), s, t, spots(s, c)(j), spots(t, e)(j)),
     ): (z: Path) → Places::enter(c, s).tree(z) = Places::enter(e, t).tree(z) {
         λ z => {
             let same_: (rooted(count(c), z) && was_lent(spots(s, c))(z)) = (rooted(count(e), z) && was_lent(spots(t, e))(z)) :=
@@ -572,11 +572,11 @@ namespace Places {
     theorem as_with_copies(
         G: ℕ → Routine, d: ℕ, f: Routine, c, e: Call, s, t: State,
         many: count(c) = count(e),
-        copy: (j: ℕ) → Same_lent(Seen_same(c, e, s, t), s, t, spots(s, c)(j), spots(t, e)(j)),
+        copy: (j: ℕ) → SameLent(SeenSame(c, e, s, t), s, t, spots(s, c)(j), spots(t, e)(j)),
         passed: (r: ℕ) → Places::enter(c, s).regs(r) = Places::enter(e, t).regs(r),
         u: State,
-        run: Routine_does(Meaning(G, d), f)(Places::enter(c, s))(u),
-    ): Also(Routine_does(Meaning(G, d), f)(Places::enter(e, t)), u) {
+        run: RoutineDoes(Meaning(G, d), f)(Places::enter(c, s))(u),
+    ): Also(RoutineDoes(Meaning(G, d), f)(Places::enter(e, t)), u) {
         routine_alike(Meaning(G, d), meaning_alike(G, d), f)(_, _, Alike::mk(passed, lent_or_copied(c, e, s, t, many, copy)), u, run)
     }
 
@@ -588,7 +588,7 @@ namespace Places {
         ∀ j < n, ps(j) = qs(j) ∨ (Under(r, place_of(ps(j))) → Empty) × (Under(r, place_of(qs(j))) → Empty)
     }
 
-    fn Copy_cell(n: ℕ, ps, qs: ℕ → Cell) → Cell → Cell → Sort {
+    fn CopyCell(n: ℕ, ps, qs: ℕ → Cell) → Cell → Cell → Sort {
         λ v w => (v = w) × (r: Path) → Points(v, r) → Beside(n, ps, qs, r)
     }
 
@@ -723,11 +723,11 @@ namespace Places {
         { A, B: Cell → Cell → Sort }, { s, t: State },
         fine: (v, w: Cell) → A(v)(w) → B(v)(w),
         v, w: Cell,
-    ): Same_lent(A, s, t, v, w) → Same_lent(B, s, t, v, w) {
+    ): SameLent(A, s, t, v, w) → SameLent(B, s, t, v, w) {
         match v {
-            ref(p) => λ h => ⟨h.witness, (h.proof.fst, Same_value::mk(λ rest => fine(_, _, h.proof.snd.cells(rest))))⟩,
+            ref(p) => λ h => ⟨h.witness, (h.proof.fst, SameValue::mk(λ rest => fine(_, _, h.proof.snd.cells(rest))))⟩,
             part(p, a, n) =>
-                λ h => ⟨h.witness, (h.proof.fst, λ i yes => Same_value::mk(λ rest => fine(_, _, h.proof.snd(i, yes).cells(rest))))⟩,
+                λ h => ⟨h.witness, (h.proof.fst, λ i yes => SameValue::mk(λ rest => fine(_, _, h.proof.snd(i, yes).cells(rest))))⟩,
             _ => λ h => h,
         }
     }
@@ -737,11 +737,11 @@ namespace Places {
     theorem as_with_a_copy(
         G: ℕ → Routine, d: ℕ, f: Routine, c, e: Call, s, t: State,
         many: count(c) = count(e),
-        copy: (j: ℕ) → Same_lent(Copy_cell(count(c), spots(s, c), spots(t, e)), s, t, spots(s, c)(j), spots(t, e)(j)),
+        copy: (j: ℕ) → SameLent(CopyCell(count(c), spots(s, c), spots(t, e)), s, t, spots(s, c)(j), spots(t, e)(j)),
         passed: (r: ℕ) → Places::enter(c, s).regs(r) = Places::enter(e, t).regs(r),
         u: State,
-        run: Routine_does(Meaning(G, d), f)(Places::enter(c, s))(u),
-    ): Also(Routine_does(Meaning(G, d), f)(Places::enter(e, t)), u) {
+        run: RoutineDoes(Meaning(G, d), f)(Places::enter(c, s))(u),
+    ): Also(RoutineDoes(Meaning(G, d), f)(Places::enter(e, t)), u) {
         as_with_copies(G, d, f, c, e, s, t, many, λ j => finer_lent(λ v w h => copy_seen(count(c), spots(s, c), spots(t, e), v)(h.snd).trans(cong_fn(λ (n: ℕ) => into(n, spots(t, e), v), many).trans(cong_fn(into(count(e), spots(t, e)), h.fst))), _, _, copy(j)), passed, u, run)
     }
 
@@ -791,18 +791,18 @@ namespace Places {
     }
 
     theorem copy_of_one_with_an_and(j: ℕ):
-        Same_lent(Copy_cell(2, spots(three_names(), lends_two(0)), spots(three_names(), lends_two(1))), three_names(), three_names(), spots(three_names(), lends_two(0))(j), spots(three_names(), lends_two(1))(j))
+        SameLent(CopyCell(2, spots(three_names(), lends_two(0)), spots(three_names(), lends_two(1))), three_names(), three_names(), spots(three_names(), lends_two(0))(j), spots(three_names(), lends_two(1))(j))
     {
-        let empty_: (x, y, i: ℕ) → (rest: Path) → Copy_cell(2, spots(three_names(), lends_two(0)), spots(three_names(), lends_two(1)))(an_and()([i, ..rest] ++ [x]))(an_and()([i, ..rest] ++ [y])) :=
+        let empty_: (x, y, i: ℕ) → (rest: Path) → CopyCell(2, spots(three_names(), lends_two(0)), spots(three_names(), lends_two(1)))(an_and()([i, ..rest] ++ [x]))(an_and()([i, ..rest] ++ [y])) :=
             λ x y i rest => (deep_none(x, i, rest).trans(deep_none(y, i, rest).symm), λ r h => false_elim(along(λ (v: Cell) => Points(v, r), deep_none(x, i, rest), h)));
         match j {
-            0 => ⟨[1], (Refl(), Same_value::mk(λ rest => match rest {
+            0 => ⟨[1], (Refl(), SameValue::mk(λ rest => match rest {
                 [] =>
                     (Refl(), λ r h => along(Beside(2, spots(three_names(), lends_two(0)), spots(three_names(), lends_two(1))), h, and_beside)),
                 [i, ..rest] => empty_(0, 1, i, rest),
             }))⟩,
             j + 1 => match j {
-                0 => ⟨[2], (Refl(), Same_value::mk(λ rest => match rest {
+                0 => ⟨[2], (Refl(), SameValue::mk(λ rest => match rest {
                     [] => (Refl(), λ _ h => false_elim(h)),
                     [i, ..rest] => empty_(2, 2, i, rest),
                 }))⟩,

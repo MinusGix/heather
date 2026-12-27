@@ -137,7 +137,7 @@ namespace Native::Owning::InHeap {
     }
 
     // `Args` for one more block, where `sent` and `seen` are the places of the others.
-    struct Args_block(who: Names, v: ℕ, k: Bool, b: Option<ℕ>, goes, reads, sent, read_at: List<ℕ>) {
+    struct ArgsBlock(who: Names, v: ℕ, k: Bool, b: Option<ℕ>, goes, reads, sent, read_at: List<ℕ>) {
         named: (c: ℕ) → Places::has(also_at(true, k, b, sent), c) → ∃ x: ℕ, Places::has(also(k, v, goes), x) × (who(c) = Some(x)),
         all_: (c, x: ℕ) → Places::has(also(k, v, goes), x) → who(c) = Some(x) → Places::has(also_at(true, k, b, sent), c),
         apart: NoDup(also_at(true, k, b, sent)),
@@ -145,9 +145,9 @@ namespace Native::Owning::InHeap {
     }
 
     // What has to be true of a block. If it goes for good it is ours, and not one of those that go already.
-    struct Block_arg(wide: Width, who: Names, v: ℕ, at_: u64, slots: List<Option<BitVec(bits(wide))>>, for_good: Bool, goes: List<ℕ>) {
-        good: for_good = true → (Places::has(goes, v) = false) × Has_name(wide, who, v, at_, slots) × Only_there(wide, who, v, at_, slots),
-        read: for_good = false → Has_name(wide, who, v, at_, slots) ∨ (0 < slots.len() → who(at_.toNat()) = None),
+    struct BlockArg(wide: Width, who: Names, v: ℕ, at_: u64, slots: List<Option<BitVec(bits(wide))>>, for_good: Bool, goes: List<ℕ>) {
+        good: for_good = true → (Places::has(goes, v) = false) × HasName(wide, who, v, at_, slots) × OnlyThere(wide, who, v, at_, slots),
+        read: for_good = false → HasName(wide, who, v, at_, slots) ∨ (0 < slots.len() → who(at_.toNat()) = None),
     }
 
     theorem block_facts(
@@ -158,13 +158,13 @@ namespace Native::Owning::InHeap {
         seen: (c: ℕ) → Places::has(read_at, c) → (∃ x: ℕ, Places::has(reads, x) × (who(c) = Some(x))) ∨ who(c) = None,
         wide: Width, slots: List<Option<BitVec(bits(wide))>>,
     ):
-        Block_arg(wide, who, v, at_, slots, k, goes)
-            → Args_block(who, v, k, spot(wide, at_, slots), goes, reads, sent, read_at)
+        BlockArg(wide, who, v, at_, slots, k, goes)
+            → ArgsBlock(who, v, k, spot(wide, at_, slots), goes, reads, sent, read_at)
     {
         let at2 := at_.toNat();
         match k {
             true => match slots {
-                [] => λ a => Args_block::mk(
+                [] => λ a => ArgsBlock::mk(
                     λ c in_ => named_later_(who, goes, true, v, c, named(c, in_)),
                     λ c x in_ has_ => match in_cons(v, goes, x, in_) {
                         Inl(here) =>
@@ -177,7 +177,7 @@ namespace Native::Owning::InHeap {
                 [_, .._] => λ a => {
                     let good := a.good(Refl());
                     let mine := good.snd.fst(some_more(_));
-                    Args_block::mk(
+                    ArgsBlock::mk(
                         λ c in_ => match in_cons(at2, sent, c, in_) {
                             Inl(here) => ⟨v, (has_cons_here(v, goes), cong_fn(who, here).trans(mine))⟩,
                             Inr(later) => named_later_(who, goes, true, v, c, named(c, later)),
@@ -199,11 +199,11 @@ namespace Native::Owning::InHeap {
                 },
             },
             false => match slots {
-                [] => λ a => Args_block::mk(named, all_, apart, λ c in_ => match seen(c, in_) {
+                [] => λ a => ArgsBlock::mk(named, all_, apart, λ c in_ => match seen(c, in_) {
                     Inl(x) => Inl(named_later_(who, reads, true, v, c, x)),
                     Inr(no) => Inr(no),
                 }),
-                [_, .._] => λ a => Args_block::mk(named, all_, apart, λ c in_ => match in_cons(at2, read_at, c, in_) {
+                [_, .._] => λ a => ArgsBlock::mk(named, all_, apart, λ c in_ => match in_cons(at2, read_at, c, in_) {
                     Inl(here) => match a.read(Refl()) {
                         Inl(mine) =>
                             Inl(⟨v, (has_cons_here(v, reads), cong_fn(who, here).trans(mine(some_more(_))))⟩),
@@ -230,7 +230,7 @@ namespace Native::Owning::InHeap {
         lies: Lies(wide, bs, at_, n, slots),
         k: Bool,
         is_k: Places::at_or(takes, false)(0) = k,
-        a: Block_arg(wide, who, v, at_, slots, k, goes),
+        a: BlockArg(wide, who, v, at_, slots, k, goes),
     ):
         Args(bs, t, who, [start, size, ..ns], [Value::mk(block_ty(wide), slots), ..zs], also(k, v, goes), also(! k, v, reads), [u, ..us], takes)
     {
@@ -238,7 +238,7 @@ namespace Native::Owning::InHeap {
         let b := spot(wide, at_, slots);
         have eq: (good: Bool) → sent_blocks(good, [u, ..us])(takes, [b, ..g.blocks]) = also_at(good, k, b, ws(good)) :=
             λ good => sent_block(good, u, us, takes, b, g.blocks, yes).trans(cong_fn(λ (k: Bool) => also_at(good, k, b, ws(good)), is_k));
-        have facts: Args_block(who, v, k, b, goes, reads, ws(true), ws(false)) :=
+        have facts: ArgsBlock(who, v, k, b, goes, reads, ws(true), ws(false)) :=
             block_facts(who, v, k, at_, goes, reads, ws(true), ws(false), g.named, g.all_, g.apart, g.seen, wide, slots)(a);
         Args::mk([word_value(at_), word_value(n), ..g.new], [b, ..g.blocks], vals_cons(begins, vals_cons(places, g.there)), kept_spot(lies, g.kept),
             λ c in_ => facts.named(c, cong_fn(λ (xs: List<ℕ>) => Places::has(xs, c), eq(true)).symm.trans(in_)),
@@ -251,8 +251,8 @@ namespace Native::Owning::InHeap {
     fn goes_too(good: Bool, u: Ty, k: Bool) → Bool { used_once(u) && same_bit(good, ! is_block(u) || k) }
 
     theorem args_one<X>(
-        { C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents }, { given: List<ℕ> }, { now: Now },
-        { vals, t: Table<Value> }, { m: X }, s: In_step(C, H, was, given, now, vals, t, m), y: Value, x: ℕ,
+        { C: HeapCode }, { H: HeapIs::<X>(C) }, { was: Contents }, { given: List<ℕ> }, { now: Now },
+        { vals, t: Table<Value> }, { m: X }, s: InStep(C, H, was, given, now, vals, t, m), y: Value, x: ℕ,
         is: vals.get(x) = Some(y),
         ns: List<ℕ>, zs: List<Value>, goes, reads: List<ℕ>, us: List<Ty>, takes: List<Bool>,
         g: Args(s.bs, t, s.who, ns, zs, goes, reads, us, Places::Short::tail(takes)),
@@ -261,7 +261,7 @@ namespace Native::Owning::InHeap {
         w: Where,
     ):
         now.places(x) = w
-            → Stands_at(now, t, was, given, s.who, s.bs, x, y, w)
+            → StandsAt(now, t, was, given, s.who, s.bs, x, y, w)
             → (n1: List<ℕ>)
             → find_at(now, x, w) = Found::ok(n1)
             → Args(s.bs, t, s.who, n1 ++ ns, [y, ..zs], also(goes_too(true, y.ty, Places::at_or(takes, false)(0)), x, goes), also(goes_too(false, y.ty, Places::at_or(takes, false)(0)), x, reads), [y.ty, ..us], takes)
@@ -285,7 +285,7 @@ namespace Native::Owning::InHeap {
                     have goes_: goes_too(true, y.ty, k) = k :=
                         cong_fn(λ (y: Value) => goes_too(true, y.ty, k), eq);
                     let d := carry(λ (b: Bool) => Distinct(also(b, x, goes)), _, _, goes_, distinct);
-                    have a: Block_arg(wide, s.who, x, h.at_, slots, k, goes) := Block_arg::mk(
+                    have a: BlockArg(wide, s.who, x, h.at_, slots, k, goes) := BlockArg::mk(
                         λ good => {
                             let mine := ours(goes_.trans(good));
                             (((carry(λ (b: Bool) => Distinct(also(b, x, goes)), _, _, good, d))).fst, (
@@ -314,8 +314,8 @@ namespace Native::Owning::InHeap {
 
     // **The arguments of a call,** where `v` are their values in the old code.
     theorem args_right<X>(
-        { C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents }, { given: List<ℕ> }, { now: Now },
-        { vals, t: Table<Value> }, { m: X }, s: In_step(C, H, was, given, now, vals, t, m), us: List<Ty>,
+        { C: HeapCode }, { H: HeapIs::<X>(C) }, { was: Contents }, { given: List<ℕ> }, { now: Now },
+        { vals, t: Table<Value> }, { m: X }, s: InStep(C, H, was, given, now, vals, t, m), us: List<Ty>,
     ):
         (xs: List<ℕ>)
             → (v: Vals(us))

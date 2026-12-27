@@ -63,14 +63,14 @@ namespace Native::Owning::InHeap {
     // `slots` lie at `at_` and have `n` places. If there are none, `at_` says nothing.
     struct Lies(w: Width, bs: Contents, at_, n: u64, slots: List<Option<BitVec(bits(w))>>) {
         size: slots.len() = n.toNat(),
-        there: 0 < slots.len() → Lies_there(w, bs, at_.toNat(), slots),
+        there: 0 < slots.len() → LiesThere(w, bs, at_.toNat(), slots),
     }
 
     // Which of our values has the block at each place.
     fn Names → Sort { ℕ → Option<ℕ> }
 
     // `v` has it, if it has places.
-    fn Has_name(w: Width, who: Names, v: ℕ, at_: u64, slots: List<Option<BitVec(bits(w))>>) → Sort {
+    fn HasName(w: Width, who: Names, v: ℕ, at_: u64, slots: List<Option<BitVec(bits(w))>>) → Sort {
         0 < slots.len() → who(at_.toNat()) = Some(v)
     }
 
@@ -82,31 +82,31 @@ namespace Native::Owning::InHeap {
     }
 
     // Whatever another value than `v` has, it still has, and it is as it was.
-    fn Others_same(v: ℕ, who: Names, bs: Contents, names: Names, now: Contents) → Sort {
+    fn OthersSame(v: ℕ, who: Names, bs: Contents, names: Names, now: Contents) → Sort {
         (c, u: ℕ) → who(c) = Some(u) → (u = v → Empty) → (names(c) = Some(u)) × (now(c) = bs(c))
     }
 
     // Here `v` had a block, or had none yet.
-    struct Changed<X>(C: Heap_code, H: Heap_is::<X>(C), was: Contents, given: List<ℕ>, v: ℕ, who: Names, bs: Contents, after: X) {
+    struct Changed<X>(C: HeapCode, H: HeapIs::<X>(C), was: Contents, given: List<ℕ>, v: ℕ, who: Names, bs: Contents, after: X) {
         names: Names,
         now: Contents,
         holds: H.Holds(after, now),
         tidy: Tidy(was, given, names, now),
-        others: Others_same(v, who, bs, names, now),
+        others: OthersSame(v, who, bs, names, now),
     }
 
     // Each name is from before and not that of `v`, or `New(c, u)` says what it is.
-    fn Names_from(who, names: Names, v: ℕ, New: ℕ → ℕ → Sort) → Sort {
+    fn NamesFrom(who, names: Names, v: ℕ, New: ℕ → ℕ → Sort) → Sort {
         (c, u: ℕ) → names(c) = Some(u) → (who(c) = Some(u)) × (u = v → Empty) ∨ New(c, u)
     }
 
     // `n` has what lies at `at_`, if that has places.
-    fn Has_it(w: Width, n: ℕ, at_: u64, slots: List<Option<BitVec(bits(w))>>) → ℕ → ℕ → Sort {
+    fn HasIt(w: Width, n: ℕ, at_: u64, slots: List<Option<BitVec(bits(w))>>) → ℕ → ℕ → Sort {
         λ c u => (u = n) × (0 < slots.len()) × (c = at_.toNat())
     }
 
     // What `v` has lies only there.
-    fn Only_there(w: Width, who: Names, v: ℕ, at_: u64, slots: List<Option<BitVec(bits(w))>>) → Sort {
+    fn OnlyThere(w: Width, who: Names, v: ℕ, at_: u64, slots: List<Option<BitVec(bits(w))>>) → Sort {
         (c: ℕ) → who(c) = Some(v) → (0 < slots.len()) × (c = at_.toNat())
     }
 
@@ -181,7 +181,7 @@ namespace Native::Owning::InHeap {
     theorem others_put(
         v: ℕ, who: Names, bs: Contents, b: ℕ, name: Option<ℕ>, ws: Option<Items>,
         only: (u: ℕ) → who(b) = Some(u) → u = v,
-    ): Others_same(v, who, bs, put_in(who, b, name), with_block(bs, b, ws)) {
+    ): OthersSame(v, who, bs, put_in(who, b, name), with_block(bs, b, ws)) {
         λ c u has_ not_v => {
             let other: c = b → Empty := λ is => not_v(only(u, Eq::trans(cong_fn(who, is), has_)));
             (put_else(who, b, name, c, other).trans(has_), put_else(bs, b, ws, c, other))
@@ -210,7 +210,7 @@ namespace Native::Owning::InHeap {
         w: Width, who: Names, at_: u64, v, n: ℕ, slots: List<Option<BitVec(bits(w))>>,
         some: 0 < slots.len(),
         once: (c: ℕ) → who(c) = Some(v) → c = at_.toNat(),
-    ): Names_from(who, put_in(who, at_.toNat(), Some(n)), v, Has_it(w, n, at_, slots)) {
+    ): NamesFrom(who, put_in(who, at_.toNat(), Some(n)), v, HasIt(w, n, at_, slots)) {
         λ c u has_ => match from_put(who, at_.toNat(), v, Some(n), once, c, u, has_) {
             Inl(before) => Inl(before),
             Inr(here) => Inr((Option::some_inj(_, _, here.fst).symm, (some, here.snd))),
@@ -219,7 +219,7 @@ namespace Native::Owning::InHeap {
 
     // # What is in the places
 
-    theorem new_kept(w: Width, n: ℕ, ws: List<BitVec(bits(w))>, long: ws.len() = n): Kept_places(w, unwritten(n), ws) {
+    theorem new_kept(w: Width, n: ℕ, ws: List<BitVec(bits(w))>, long: ws.len() = n): KeptPlaces(w, unwritten(n), ws) {
         (len_replicate(n, None).trans(long.symm), λ i x is => {
             let low :=
                 carry(λ (k: ℕ) => i < k, _, _, len_replicate(n, None), nth_some_below(unwritten(n), i, Some(x), is));
@@ -230,10 +230,10 @@ namespace Native::Owning::InHeap {
 
     theorem written_kept(
         w: Width, slots: List<Option<BitVec(bits(w))>>, ws: List<BitVec(bits(w))>,
-        k: Kept_places(w, slots, ws),
+        k: KeptPlaces(w, slots, ws),
         i: ℕ, x: BitVec(bits(w)),
         low: i < slots.len(),
-    ): Kept_places(w, slots.replace(i, Some(x)), ws.replace(i, x)) {
+    ): KeptPlaces(w, slots.replace(i, Some(x)), ws.replace(i, x)) {
         (Eq::trans(length_replace(slots, i, Some(x)), Eq::trans(k.fst, length_replace(ws, i, x))), λ j y is => match is_or_not(j, i) {
             Inl(same_) => {
                 let what :=
@@ -254,8 +254,8 @@ namespace Native::Owning::InHeap {
     }
 
     fn nothing_changed<X>(
-        C: Heap_code,
-        H: Heap_is::<X>(C),
+        C: HeapCode,
+        H: HeapIs::<X>(C),
         { was: Contents },
         { given: List<ℕ> },
         v: ℕ,
@@ -271,22 +271,22 @@ namespace Native::Owning::InHeap {
     // # Taking
 
     // `n` gets a new block. The size that the code computes is the size.
-    struct Taken_block<X>(C: Heap_code, D: Does, K: In_code::<X>(C, D), w: Width, was: Contents, given: List<ℕ>, n: ℕ, who: Names, bs: Contents, m: X, a, b: u64) {
+    struct TakenBlock<X>(C: HeapCode, D: Does, K: InCode::<X>(C, D), w: Width, was: Contents, given: List<ℕ>, n: ℕ, who: Names, bs: Contents, m: X, a, b: u64) {
         at_: u64,
         after: X,
-        does_: Heap_does(D, K.is_.steady, K.is_.moving, take_routine(C, w), m, [word_value(a), word_value(b)], [bit_value(true), word_value(at_)], after),
+        does_: HeapDoes(D, K.is_.steady, K.is_.moving, take_routine(C, w), m, [word_value(a), word_value(b)], [bit_value(true), word_value(at_)], after),
         fits: both_(a, b) < pow(2, 64),
         to: Changed(C, K.is_, was, given, n, who, bs, after),
         lies: Lies(w, to.now, at_, a + b, unwritten(both_(a, b))),
-        named: Has_name(w, to.names, n, at_, unwritten(both_(a, b))),
-        from: Names_from(who, to.names, n, Has_it(w, n, at_, unwritten(both_(a, b)))),
+        named: HasName(w, to.names, n, at_, unwritten(both_(a, b))),
+        from: NamesFrom(who, to.names, n, HasIt(w, n, at_, unwritten(both_(a, b)))),
     }
 
     // There is no room, and all is as it was.
-    struct No_room<X>(C: Heap_code, D: Does, K: In_code::<X>(C, D), w: Width, bs: Contents, m: X, a, b: u64) {
+    struct NoRoom<X>(C: HeapCode, D: Does, K: InCode::<X>(C, D), w: Width, bs: Contents, m: X, a, b: u64) {
         at_: u64,
         after: X,
-        does_: Heap_does(D, K.is_.steady, K.is_.moving, take_routine(C, w), m, [word_value(a), word_value(b)], [bit_value(false), word_value(at_)], after),
+        does_: HeapDoes(D, K.is_.steady, K.is_.moving, take_routine(C, w), m, [word_value(a), word_value(b)], [bit_value(false), word_value(at_)], after),
         holds: K.is_.Holds(after, bs),
         why: pow(2, 64) <= both_(a, b) ∨ K.No(after, Wanted::mk(w, both_(a, b))),
     }
@@ -300,9 +300,9 @@ namespace Native::Owning::InHeap {
     }
 
     fn take_none<X>(
-        C: Heap_code,
+        C: HeapCode,
         D: Does,
-        K: In_code::<X>(C, D),
+        K: InCode::<X>(C, D),
         w: Width,
         there_is: has_width(C, w),
         was: Contents,
@@ -316,17 +316,17 @@ namespace Native::Owning::InHeap {
         holds: K.is_.Holds(m, bs),
         a, b: u64,
         e: both_(a, b) = 0,
-    ) → Taken_block(C, D, K, w, was, given, n, who, bs, m, a, b) {
+    ) → TakenBlock(C, D, K, w, was, given, n, who, bs, m, a, b) {
         let r := K.takes_none(w, there_is, m, bs, holds, a, b, e);
         let fits := none_fits(_, e);
         let none := len_replicate(both_(a, b), None::<BitVec(bits(w))>).trans(e);
-        Taken_block::mk(r.at_, r.after, r.does_, fits, nothing_changed(C, K.is_, n, t, r.now), lies_none(w, none, len_replicate(_, _).trans(sum_is(a, b, fits))), λ some => false_elim(lt_irrefl(0, carry(λ (k: ℕ) => 0 < k, _, _, none, some))), λ c u has_ => Inl((has_, λ is => new_(c, has_.trans(cong_fn(λ (u: ℕ) => Some(u), is))))))
+        TakenBlock::mk(r.at_, r.after, r.does_, fits, nothing_changed(C, K.is_, n, t, r.now), lies_none(w, none, len_replicate(_, _).trans(sum_is(a, b, fits))), λ some => false_elim(lt_irrefl(0, carry(λ (k: ℕ) => 0 < k, _, _, none, some))), λ c u has_ => Inl((has_, λ is => new_(c, has_.trans(cong_fn(λ (u: ℕ) => Some(u), is))))))
     }
 
     fn take_one<X>(
-        C: Heap_code,
+        C: HeapCode,
         D: Does,
-        K: In_code::<X>(C, D),
+        K: InCode::<X>(C, D),
         w: Width,
         there_is: has_width(C, w),
         was: Contents,
@@ -339,7 +339,7 @@ namespace Native::Owning::InHeap {
         m: X,
         holds: K.is_.Holds(m, bs),
         a, b: u64,
-    ) → Taken_block(C, D, K, w, was, given, n, who, bs, m, a, b) ∨ No_room(C, D, K, w, bs, m, a, b) {
+    ) → TakenBlock(C, D, K, w, was, given, n, who, bs, m, a, b) ∨ NoRoom(C, D, K, w, bs, m, a, b) {
         match e: both_(a, b) {
             0 => Inl(take_none(C, D, K, w, there_is, was, given, n, who, bs, t, new_, m, holds, a, b, e)),
             k + 1 => match K.takes(w, there_is, m, bs, holds, a, b, carry(λ (k: ℕ) => 0 < k, _, _, e, some_more(k))) {
@@ -349,11 +349,11 @@ namespace Native::Owning::InHeap {
                         tidy_put(was, given, who, bs, t, at_, Some(n), Some(Items::mk(w, r.found)), λ _ => some_there(Refl()), λ _ => some_there(Refl()), free_is_nobodys(t, r.free));
                     let only: (u: ℕ) → who(at_) = Some(u) → u = n :=
                         λ u is => false_elim(t.ours(at_, some_there(is), r.free));
-                    Inl(Taken_block::mk(r.at_, r.after, r.does_, r.fits, Changed::mk(put_in(who, at_, Some(n)), with_block(bs, at_, Some(Items::mk(w, r.found))), r.now, tidy, others_put(n, who, bs, at_, Some(n), Some(Items::mk(w, r.found)), only)),
-                        Lies::mk(len_replicate(_, _).trans(sum_is(a, b, r.fits)), λ _ => Lies_there::mk(r.found, put_here(bs, at_, Some(Items::mk(w, r.found))), new_kept(w, _, r.found, r.long))), λ _ => put_here(who, at_, Some(n)), from_new(w, who, r.at_, n, n, unwritten(both_(a, b)), carry(λ (k: ℕ) => 0 < k, _, _, len_replicate(both_(a, b), None::<BitVec(bits(w))>).symm, carry(λ (k: ℕ) => 0 < k, _, _, e.symm, some_more(k))), λ c has_ => false_elim(new_(c, has_)))))
+                    Inl(TakenBlock::mk(r.at_, r.after, r.does_, r.fits, Changed::mk(put_in(who, at_, Some(n)), with_block(bs, at_, Some(Items::mk(w, r.found))), r.now, tidy, others_put(n, who, bs, at_, Some(n), Some(Items::mk(w, r.found)), only)),
+                        Lies::mk(len_replicate(_, _).trans(sum_is(a, b, r.fits)), λ _ => LiesThere::mk(r.found, put_here(bs, at_, Some(Items::mk(w, r.found))), new_kept(w, _, r.found, r.long))), λ _ => put_here(who, at_, Some(n)), from_new(w, who, r.at_, n, n, unwritten(both_(a, b)), carry(λ (k: ℕ) => 0 < k, _, _, len_replicate(both_(a, b), None::<BitVec(bits(w))>).symm, carry(λ (k: ℕ) => 0 < k, _, _, e.symm, some_more(k))), λ c has_ => false_elim(new_(c, has_)))))
                 },
                 Inr(no) =>
-                    Inr(No_room::mk(no.witness.at_, no.witness.after, no.witness.does_, no.witness.now, no.proof)),
+                    Inr(NoRoom::mk(no.witness.at_, no.witness.after, no.witness.does_, no.witness.now, no.proof)),
             },
         }
     }
@@ -361,21 +361,21 @@ namespace Native::Owning::InHeap {
     // # Writing
 
     // `v` had the block, and `n` is the new value, which has it now.
-    struct Written_block<X>(C: Heap_code, D: Does, K: In_code::<X>(C, D), w: Width, was: Contents, given: List<ℕ>, v, n: ℕ, who: Names, bs: Contents, m: X, at_, size, i: u64, x: BitVec(bits(w)), slots: List<Option<BitVec(bits(w))>>) {
+    struct WrittenBlock<X>(C: HeapCode, D: Does, K: InCode::<X>(C, D), w: Width, was: Contents, given: List<ℕ>, v, n: ℕ, who: Names, bs: Contents, m: X, at_, size, i: u64, x: BitVec(bits(w)), slots: List<Option<BitVec(bits(w))>>) {
         after: X,
-        does_: Heap_does(D, K.is_.steady, K.is_.moving, write_routine(C, w), m, [word_value(at_), word_value(i), item_value(w, x)], [], after),
+        does_: HeapDoes(D, K.is_.steady, K.is_.moving, write_routine(C, w), m, [word_value(at_), word_value(i), item_value(w, x)], [], after),
         to: Changed(C, K.is_, was, given, v, who, bs, after),
         lies: Lies(w, to.now, at_, size, slots.replace(i.toNat(), Some(x))),
-        named: Has_name(w, to.names, n, at_, slots.replace(i.toNat(), Some(x))),
-        from: Names_from(who, to.names, v, Has_it(w, n, at_, slots.replace(i.toNat(), Some(x)))),
+        named: HasName(w, to.names, n, at_, slots.replace(i.toNat(), Some(x))),
+        from: NamesFrom(who, to.names, v, HasIt(w, n, at_, slots.replace(i.toNat(), Some(x)))),
     }
 
     theorem has_places(n, i: ℕ, low: i < n): 0 < n { by omega }
 
     fn write_one<X>(
-        C: Heap_code,
+        C: HeapCode,
         D: Does,
-        K: In_code::<X>(C, D),
+        K: InCode::<X>(C, D),
         w: Width,
         there_is: has_width(C, w),
         was: Contents,
@@ -390,10 +390,10 @@ namespace Native::Owning::InHeap {
         x: BitVec(bits(w)),
         slots: List<Option<BitVec(bits(w))>>,
         lies: Lies(w, bs, at_, size, slots),
-        named: Has_name(w, who, v, at_, slots),
-        once: Only_there(w, who, v, at_, slots),
+        named: HasName(w, who, v, at_, slots),
+        once: OnlyThere(w, who, v, at_, slots),
         low: i.toNat() < slots.len(),
-    ) → Written_block(C, D, K, w, was, given, v, n, who, bs, m, at_, size, i, x, slots) {
+    ) → WrittenBlock(C, D, K, w, was, given, v, n, who, bs, m, at_, size, i, x, slots) {
         let some := has_places(_, _, low);
         let l := lies.there(some);
         let mine := named(some);
@@ -404,8 +404,8 @@ namespace Native::Owning::InHeap {
         let tidy :=
             tidy_put(was, given, who, bs, t, at2, Some(n), Some(Items::mk(w, ws)), λ _ => some_there(Refl()), λ _ => some_there(Refl()), ours_is_nobodys(t, mine));
         let only: (u: ℕ) → who(at2) = Some(u) → u = v := λ u is => Option::some_inj(_, _, Eq::trans(is, mine));
-        Written_block::mk(r.witness, r.proof.snd, Changed::mk(put_in(who, at2, Some(n)), with_block(bs, at2, Some(Items::mk(w, ws))), r.proof.fst, tidy, others_put(v, who, bs, at2, Some(n), Some(Items::mk(w, ws)), only)),
-            Lies::mk(length_replace(slots, _, Some(x)).trans(lies.size), λ _ => Lies_there::mk(ws, put_here(bs, at2, Some(Items::mk(w, ws))), written_kept(w, slots, l.ws, l.kept, i.toNat(), x, low))), λ _ => put_here(who, at2, Some(n)), from_new(w, who, at_, v, n, slots.replace(i.toNat(), Some(x)), carry(λ (k: ℕ) => 0 < k, _, _, length_replace(slots, i.toNat(), Some(x)).symm, some), λ c has_ => once(c, has_).snd))
+        WrittenBlock::mk(r.witness, r.proof.snd, Changed::mk(put_in(who, at2, Some(n)), with_block(bs, at2, Some(Items::mk(w, ws))), r.proof.fst, tidy, others_put(v, who, bs, at2, Some(n), Some(Items::mk(w, ws)), only)),
+            Lies::mk(length_replace(slots, _, Some(x)).trans(lies.size), λ _ => LiesThere::mk(ws, put_here(bs, at2, Some(Items::mk(w, ws))), written_kept(w, slots, l.ws, l.kept, i.toNat(), x, low))), λ _ => put_here(who, at2, Some(n)), from_new(w, who, at_, v, n, slots.replace(i.toNat(), Some(x)), carry(λ (k: ℕ) => 0 < k, _, _, length_replace(slots, i.toNat(), Some(x)).symm, some), λ c has_ => once(c, has_).snd))
     }
 
     // # Reading
@@ -424,7 +424,7 @@ namespace Native::Owning::InHeap {
     }
 
     theorem read_one<X>(
-        C: Heap_code, D: Does, K: In_code::<X>(C, D), w: Width,
+        C: HeapCode, D: Does, K: InCode::<X>(C, D), w: Width,
         there_is: has_width(C, w),
         bs: Contents, m: X,
         holds: K.is_.Holds(m, bs),
@@ -433,7 +433,7 @@ namespace Native::Owning::InHeap {
         x: BitVec(bits(w)),
         is: place_at(slots, i.toNat()) = Some(x),
     ):
-        Does_so(D, read_routine(C, w), K.is_.steady ++ K.is_.moving(m) ++ [word_value(at_), word_value(i)], 0, [item_value(w, x)])
+        DoesSo(D, read_routine(C, w), K.is_.steady ++ K.is_.moving(m) ++ [word_value(at_), word_value(i)], 0, [item_value(w, x)])
     {
         let there := place_is_(w, slots, i.toNat(), x, is);
         let l := lies.there(has_places(_, _, nth_some_below(slots, i.toNat(), Some(x), there)));
@@ -453,17 +453,17 @@ namespace Native::Owning::InHeap {
     // # Giving back
 
     // `v` had it, and now nobody has.
-    struct Given_back<X>(C: Heap_code, D: Does, K: In_code::<X>(C, D), w: Width, was: Contents, given: List<ℕ>, v: ℕ, who: Names, bs: Contents, m: X, at_, size: u64) {
+    struct GivenBack<X>(C: HeapCode, D: Does, K: InCode::<X>(C, D), w: Width, was: Contents, given: List<ℕ>, v: ℕ, who: Names, bs: Contents, m: X, at_, size: u64) {
         after: X,
-        does_: Heap_does(D, K.is_.steady, K.is_.moving, give_routine(C, w), m, [word_value(at_), word_value(size)], [], after),
+        does_: HeapDoes(D, K.is_.steady, K.is_.moving, give_routine(C, w), m, [word_value(at_), word_value(size)], [], after),
         to: Changed(C, K.is_, was, given, v, who, bs, after),
-        from: Names_from(who, to.names, v, λ _ _ => Empty),
+        from: NamesFrom(who, to.names, v, λ _ _ => Empty),
     }
 
     fn give_one<X>(
-        C: Heap_code,
+        C: HeapCode,
         D: Does,
-        K: In_code::<X>(C, D),
+        K: InCode::<X>(C, D),
         w: Width,
         there_is: has_width(C, w),
         was: Contents,
@@ -477,13 +477,13 @@ namespace Native::Owning::InHeap {
         at_, size: u64,
         slots: List<Option<BitVec(bits(w))>>,
         lies: Lies(w, bs, at_, size, slots),
-        named: Has_name(w, who, v, at_, slots),
-        once: Only_there(w, who, v, at_, slots),
-    ) → Given_back(C, D, K, w, was, given, v, who, bs, m, at_, size) {
+        named: HasName(w, who, v, at_, slots),
+        once: OnlyThere(w, who, v, at_, slots),
+    ) → GivenBack(C, D, K, w, was, given, v, who, bs, m, at_, size) {
         match e: slots.len() {
             0 => {
                 let r := K.gives_none(w, there_is, m, bs, holds, at_, size, lies.size.symm.trans(e));
-                Given_back::mk(r.witness, r.proof.snd, nothing_changed(C, K.is_, v, t, r.proof.fst), λ c u has_ => Inl((has_, λ is => lt_irrefl(0, carry(λ (k: ℕ) => 0 < k, _, _, e, once(c, has_.trans(cong_fn(λ (u: ℕ) => Some(u), is))).fst)))))
+                GivenBack::mk(r.witness, r.proof.snd, nothing_changed(C, K.is_, v, t, r.proof.fst), λ c u has_ => Inl((has_, λ is => lt_irrefl(0, carry(λ (k: ℕ) => 0 < k, _, _, e, once(c, has_.trans(cong_fn(λ (u: ℕ) => Some(u), is))).fst)))))
             },
             k + 1 => {
                 let some: 0 < slots.len() := carry(λ (k: ℕ) => 0 < k, _, _, e, some_more(k));
@@ -496,7 +496,7 @@ namespace Native::Owning::InHeap {
                     tidy_put(was, given, who, bs, t, at2, None, None, λ no => false_elim(no(Refl())), λ no => false_elim(no(Refl())), ours_is_nobodys(t, mine));
                 let only: (u: ℕ) → who(at2) = Some(u) → u = v :=
                     λ u is => Option::some_inj(_, _, Eq::trans(is, mine));
-                Given_back::mk(r.witness, r.proof.snd, Changed::mk(put_in(who, at2, None), with_block(bs, at2, None), r.proof.fst, tidy, others_put(v, who, bs, at2, None, None, only)), λ c u has_ => match from_put(who, at2, v, None, λ c has_ => once(c, has_).snd, c, u, has_) {
+                GivenBack::mk(r.witness, r.proof.snd, Changed::mk(put_in(who, at2, None), with_block(bs, at2, None), r.proof.fst, tidy, others_put(v, who, bs, at2, None, None, only)), λ c u has_ => match from_put(who, at2, v, None, λ c has_ => once(c, has_).snd, c, u, has_) {
                     Inl(before) => Inl(before),
                     Inr(no) => Option::none_ne_some(u, no.fst, _),
                 })

@@ -11,14 +11,14 @@ namespace Native::Owning::Outline {
         }
     }
 
-    struct Stepped_so(why: Option<Not>, s, t: Step) {
+    struct SteppedSo(why: Option<Not>, s, t: Step) {
         none: why = None<Not>,
         same_: s = t,
     }
 
-    theorem went_on(why: Option<Not>, s, t: Step, e: if_none(why, s) = Stepped::ok(t)): Stepped_so(why, s, t) {
+    theorem went_on(why: Option<Not>, s, t: Step, e: if_none(why, s) = Stepped::ok(t)): SteppedSo(why, s, t) {
         match why {
-            None => Stepped_so::mk(Refl(), Option::some_inj(_, _, cong_fn(step_in, e))),
+            None => SteppedSo::mk(Refl(), Option::some_inj(_, _, cong_fn(step_in, e))),
             Some(_) => Option::none_ne_some(t, cong_fn(step_in, e), _),
         }
     }
@@ -26,7 +26,7 @@ namespace Native::Owning::Outline {
     // Operations that this theorem covers: all but `swap`, which is a call in the outline (`swap_right`), and
     // those that the outline refuses to use: `into`, and blocks and the memory of the heap, which come
     // later.
-    fn Covered_here(o: Native::Op) → Sort {
+    fn CoveredHere(o: Native::Op) → Sort {
         match o {
             owning(o) => match o {
                 swap => Empty,
@@ -44,8 +44,8 @@ namespace Native::Owning::Outline {
         }
     }
 
-    theorem plain_gives(o: Native::Op, covers: Covered_here(o)):
-        All_numeric(Native::takes(o)) × Numeric(Native::gives(o)) ∨ ∃ p: Op, o = Native::Op::owning(p)
+    theorem plain_gives(o: Native::Op, covers: CoveredHere(o)):
+        AllNumeric(Native::takes(o)) × Numeric(Native::gives(o)) ∨ ∃ p: Op, o = Native::Op::owning(p)
     {
         match o {
             owning(p) => Inr(⟨p, Refl()⟩),
@@ -84,7 +84,7 @@ namespace Native::Owning::Outline {
 
     // # The facts behind a new place
 
-    theorem apart_other(p, q: Place, h: Apart_if_any(p, q)): Apart_if_any(q, p) {
+    theorem apart_other(p, q: Place, h: ApartIfAny(p, q)): ApartIfAny(q, p) {
         match p {
             None => match q {
                 _ => (),
@@ -96,14 +96,14 @@ namespace Native::Owning::Outline {
         }
     }
 
-    theorem on_place(p, q, r: Place, e: p = q, h: Apart_if_any(p, r)): Apart_if_any(q, r) {
-        Places::along(λ (p: Place) => Apart_if_any(p, r), e, h)
+    theorem on_place(p, q, r: Place, e: p = q, h: ApartIfAny(p, r)): ApartIfAny(q, r) {
+        Places::along(λ (p: Place) => ApartIfAny(p, r), e, h)
     }
 
     // The value `n` is a reference to `p`.
     theorem one_ref(
         g: Values, n: ℕ, p: Place,
-        h: Ref_at(g, n, p),
+        h: RefAt(g, n, p),
         r: Bool, v: Val(ref_ty(r)),
         is_: g(n) = Some(Value::mk(ref_ty(r), v)),
     ): at_ref(r)(v) = p {
@@ -118,22 +118,22 @@ namespace Native::Owning::Outline {
     theorem far_here(
         n: ℕ, p: Place, g, h: Values,
         same_: ∀ y < n, h(y) = g(y),
-        here: Ref_at(h, n, p),
+        here: RefAt(h, n, p),
         o: Native::Op, ns: List<ℕ>, vs: Vals(Native::takes(o)),
         args: Args(h, Native::takes(o))(ns, vs),
         fine: Native::Fine(o)(vs),
         rest: List<ℕ>,
-        later: Far_all(n, g, p, rest),
-    ): Far_all(n, g, p, far_with(n, o, ns, rest)) {
+        later: FarAll(n, g, p, rest),
+    ): FarAll(n, g, p, far_with(n, o, ns, rest)) {
         match o {
             owning(o) => match o {
                 surely_apart(a, b) => {
                     let ⟨x, ⟨y, is_⟩⟩ := two_numbers(h, _, _, ns, vs, args);
                     rw(is_) in args;
                     rw(is_);
-                    let old: (k: Bool) → (w: Val(ref_ty(k))) → (y: ℕ) → h(y) = Some(Value::mk(ref_ty(k), w)) → Apart_if_any(p, at_ref(k)(w)) → y < n → ∃ q: Place, Ref_at(g, y, q) × Apart_if_any(p, q) :=
+                    let old: (k: Bool) → (w: Val(ref_ty(k))) → (y: ℕ) → h(y) = Some(Value::mk(ref_ty(k), w)) → ApartIfAny(p, at_ref(k)(w)) → y < n → ∃ q: Place, RefAt(g, y, q) × ApartIfAny(p, q) :=
                         λ k w y at_ apart low => ⟨at_ref(k)(w), (⟨k, ⟨w, (Eq::trans(same_(y, low), at_), Refl())⟩⟩, apart)⟩;
-                    let on: (i: Bool) → same(x, n) = i → (j: Bool) → same(y, n) = j → Far_all(n, g, p, match Bool::select(i, Some(y), Bool::select(j, Some(x), None)) {
+                    let on: (i: Bool) → same(x, n) = i → (j: Bool) → same(y, n) = j → FarAll(n, g, p, match Bool::select(i, Some(y), Bool::select(j, Some(x), None)) {
                         None => rest,
                         Some(y) => [y, ..rest],
                     }) := λ i => match i {
@@ -164,9 +164,9 @@ namespace Native::Owning::Outline {
             → (e: Env(ts))
             → (r: Left(outs))
             → (∀ y < n, held(e)(y) = g(y))
-            → Ref_at(held(e), n, p)
+            → RefAt(held(e), n, p)
             → Native::Goes(D, outs, ts, c)(e, r)
-            → Far_all(n, g, p, far_from(n, outs, ts, c))
+            → FarAll(n, g, p, far_from(n, outs, ts, c))
     {
         match c {
             set(outs, ts, o, xs, next) with (rest) => λ low e r same_ here goes => {
@@ -209,7 +209,7 @@ namespace Native::Owning::Outline {
     theorem new_ref(
         { g, h: Values }, { size: ℕ }, r: Bool, p: Place,
         x: Next(g, h, size, Value::mk(ref_ty(r), as_ref(r)(p))),
-    ): Ref_at(h, size, p) {
+    ): RefAt(h, size, p) {
         ⟨r, ⟨as_ref(r)(p), (x.newest, ref_back_(r, p))⟩⟩
     }
 
@@ -291,7 +291,7 @@ namespace Native::Owning::Outline {
         args: Args(g, takes(Op::step(r, cells, cell, bytes, at)))(ns, vs),
         fine: Fine(Op::step(r, cells, cell, bytes, at))(vs),
         x: Next(g, h, size, Value::mk(gives(Op::step(r, cells, cell, bytes, at)), compute(Op::step(r, cells, cell, bytes, at))(vs))),
-        far_: (p: Place) → Ref_at(h, size, p) → Far_all(size, h, p, far),
+        far_: (p: Place) → RefAt(h, size, p) → FarAll(size, h, p, far),
         step_: Step,
         e: place_step(Op::step(r, cells, cell, bytes, at), a, size, far, ns) = Stepped::ok(step_),
     ): Follows(L, a, size, h, s, step_) {
@@ -312,12 +312,12 @@ namespace Native::Owning::Outline {
         { a: At }, { size: ℕ }, { g, h: Values }, { s: Places::State },
         sh: Shown(a, size, g, s),
         o: Op, far: List<ℕ>,
-        covers: Covered_here(Native::Op::owning(o)),
+        covers: CoveredHere(Native::Op::owning(o)),
         ns: List<ℕ>, vs: Vals(takes(o)),
         args: Args(g, takes(o))(ns, vs),
         fine: Fine(o)(vs),
         x: Next(g, h, size, Value::mk(gives(o), compute(o)(vs))),
-        far_: (p: Place) → Ref_at(h, size, p) → Far_all(size, h, p, far),
+        far_: (p: Place) → RefAt(h, size, p) → FarAll(size, h, p, far),
         step_: Step,
         e: place_step(o, a, size, far, ns) = Stepped::ok(step_),
     ): Follows(L, a, size, h, s, step_) {
@@ -415,7 +415,7 @@ namespace Native::Owning::Outline {
         { a: At }, { size: ℕ }, { g, h: Values }, { s: Places::State },
         sh: Shown(a, size, g, s),
         o: Native::Op,
-        t: All_numeric(Native::takes(o)), u: Numeric(Native::gives(o)),
+        t: AllNumeric(Native::takes(o)), u: Numeric(Native::gives(o)),
         ns: List<ℕ>, vs: Vals(Native::takes(o)),
         args: Args(g, Native::takes(o))(ns, vs),
         x: Next(g, h, size, Value::mk(Native::gives(o), Native::compute(o)(vs))),
@@ -433,12 +433,12 @@ namespace Native::Owning::Outline {
         { a: At }, { size: ℕ }, { g, h: Values }, { s: Places::State },
         sh: Shown(a, size, g, s),
         o: Native::Op, far: List<ℕ>,
-        covers: Covered_here(o),
+        covers: CoveredHere(o),
         ns: List<ℕ>, vs: Vals(Native::takes(o)),
         args: Args(g, Native::takes(o))(ns, vs),
         fine: Native::Fine(o)(vs),
         x: Next(g, h, size, Value::mk(Native::gives(o), Native::compute(o)(vs))),
-        far_: (p: Place) → Ref_at(h, size, p) → Far_all(size, h, p, far),
+        far_: (p: Place) → RefAt(h, size, p) → FarAll(size, h, p, far),
         step: Step,
         e: step_of(o, a, size, far, ns) = Stepped::ok(step),
     ): Follows(L, a, size, h, s, step) {

@@ -43,12 +43,12 @@ namespace Native::Owning::InHeap {
     // # The rounds
 
     // `goes` is what a round does from the state `v`, and `asks` what it asks for.
-    fn Next_round(us: List<Ty>, outs: Ways, goes: Vals(us) → Left([us, ..outs]) → Sort) → Vals(us) → Vals(us) → Sort {
+    fn NextRound(us: List<Ty>, outs: Ways, goes: Vals(us) → Left([us, ..outs]) → Sort) → Vals(us) → Vals(us) → Sort {
         λ v w => goes(v)(Inl(w))
     }
 
     // The loop is left in this round, or it asks for too much.
-    fn Last_round(
+    fn LastRound(
         us: List<Ty>,
         outs: Ways,
         goes: Vals(us) → Left([us, ..outs]) → Sort,
@@ -57,7 +57,7 @@ namespace Native::Owning::InHeap {
         λ v => (∃ r: Left(outs), goes(v)(Inr(r))) ∨ ∃ n: Wanted, ∃ w: Outside, Beyond(n) × asks(v)(n, w)
     }
 
-    fn Loop_goes(
+    fn LoopGoes(
         us: List<Ty>,
         outs: Ways,
         goes: Vals(us) → Left([us, ..outs]) → Sort,
@@ -66,19 +66,19 @@ namespace Native::Owning::InHeap {
         λ r => Rounds::<Vals(us), Left(outs)>(λ s x => goes(s)(x), v, r)
     }
 
-    fn Loop_asks(
+    fn LoopAsks(
         us: List<Ty>,
         outs: Ways,
         goes: Vals(us) → Left([us, ..outs]) → Sort,
         asks: Vals(us) → Wanted → Outside → Sort,
         v: Vals(us),
     ) → Wanted → Outside → Sort {
-        λ n w => ∃ x: Vals(us), Some_rounds::<Vals(us)>(λ s t => goes(s)(Inl(t)), v, x) × asks(x)(n, w)
+        λ n w => ∃ x: Vals(us), SomeRounds::<Vals(us)>(λ s t => goes(s)(Inl(t)), v, x) × asks(x)(n, w)
     }
 
     // What a round may end with.
-    fn Round_end<X>(
-        { C: Heap_code },
+    fn RoundEnd<X>(
+        { C: HeapCode },
         { D: Does },
         A: Around::<X>(C, D),
         now: Now,
@@ -97,18 +97,18 @@ namespace Native::Owning::InHeap {
             0 =>
                 ∃ w: Vals(us), goes(v)(Inl(w)) × Handed(C, A.K.is_, A.was, A.given, now, t, who, bs, l, listed(us)(w), ys),
             j + 1 =>
-                Good_end(A, now, t, who, bs, ls, outs, Loop_goes(us, outs, goes, v), Loop_asks(us, outs, goes, asks, v))(j, ys),
+                GoodEnd(A, now, t, who, bs, ls, outs, LoopGoes(us, outs, goes, v), LoopAsks(us, outs, goes, asks, v))(j, ys),
         }
     }
 
     theorem round_end<X>(
-        { C: Heap_code }, { D: Does }, { A: Around::<X>(C, D) }, { now: Now }, { t: Table<Value> }, { who: Names },
+        { C: HeapCode }, { D: Does }, { A: Around::<X>(C, D) }, { now: Now }, { t: Table<Value> }, { who: Names },
         { bs: Contents }, { l: Label }, { ls: List<Label> }, { us: List<Ty> }, { outs: Ways },
         { goes: Vals(us) → Left([us, ..outs]) → Sort }, { asks: Vals(us) → Wanted → Outside → Sort }, { v: Vals(us) },
         k: ℕ, ys: List<Value>,
     ):
-        Good_end(A, now, t, who, bs, [l, ..ls], [us, ..outs], goes(v), asks(v))(k, ys)
-            → Round_end(A, now, t, who, bs, l, ls, us, outs, goes, asks, v)(k, ys)
+        GoodEnd(A, now, t, who, bs, [l, ..ls], [us, ..outs], goes(v), asks(v))(k, ys)
+            → RoundEnd(A, now, t, who, bs, l, ls, us, outs, goes, asks, v)(k, ys)
     {
         match k {
             0 => λ h => match h {
@@ -124,20 +124,20 @@ namespace Native::Owning::InHeap {
                     Inl(⟨y.witness, (Rounds::last(v, y.witness, carry(goes(v), _, _, y.proof.fst, left.proof.fst)), ⟨left.proof.snd.witness, (y.proof.snd, left.proof.snd.proof.snd)⟩)⟩)
                 },
                 Inr(out) =>
-                    Inr((succ_inj(_, _, out.fst), ⟨out.snd.witness, ⟨out.snd.proof.witness, (⟨v, (Some_rounds::none(v), out.snd.proof.proof.fst)⟩, out.snd.proof.proof.snd)⟩⟩)),
+                    Inr((succ_inj(_, _, out.fst), ⟨out.snd.witness, ⟨out.snd.proof.witness, (⟨v, (SomeRounds::none(v), out.snd.proof.proof.fst)⟩, out.snd.proof.proof.snd)⟩⟩)),
             },
         }
     }
 
     // The label's name for the loop doesn't matter outside.
     theorem loop_from_value<X>(
-        { C: Heap_code }, { D: Does }, { A: Around::<X>(C, D) }, { now: Now }, { vals, t: Table<Value> },
-        { who: Names }, { bs: Contents }, { ls: List<Label> }, { outs: Ways }, { goes: Left(outs) → Sort },
+        { C: HeapCode }, { D: Does }, { A: Around::<X>(C, D) }, { now: Now }, { vals, t: Table<Value> }, { who: Names },
+        { bs: Contents }, { ls: List<Label> }, { outs: Ways }, { goes: Left(outs) → Sort },
         { asks: Wanted → Outside → Sort }, n: ℕ,
-        fits: Labels_fit(ls, vals, t),
+        fits: LabelsFit(ls, vals, t),
         k: ℕ, ys: List<Value>,
-        h: Good_end(A, at_value(n, now), t, who, bs, ls, outs, goes, asks)(k, ys),
-    ): Good_end(A, now, t, who, bs, ls, outs, goes, asks)(k, ys) {
+        h: GoodEnd(A, at_value(n, now), t, who, bs, ls, outs, goes, asks)(k, ys),
+    ): GoodEnd(A, now, t, who, bs, ls, outs, goes, asks)(k, ys) {
         good_back(λ _ _ is => is, fits, stayed_same(now, at_value(n, now), who, bs, vals.size, λ _ _ is => is), k, ys, h)
     }
 
@@ -145,23 +145,23 @@ namespace Native::Owning::InHeap {
         { Next: S → S → Sort }, { Over, Over2: S → Sort },
         f: (s: S) → Over(s) → Over2(s),
         { s: S },
-        h: Comes_to_end::<S>(Next, Over, s),
-    ): Comes_to_end::<S>(Next, Over2, s) {
+        h: ComesToEnd::<S>(Next, Over, s),
+    ): ComesToEnd::<S>(Next, Over2, s) {
         match h {
-            last(s, over) => Comes_to_end::last(s, f(s, over)),
-            next(s, s2, one, _) with (ih) => Comes_to_end::next(s, s2, one, ih),
+            last(s, over) => ComesToEnd::last(s, f(s, over)),
+            next(s, s2, one, _) with (ih) => ComesToEnd::next(s, s2, one, ih),
         }
     }
 
     // The values that the loop starts with: with the heap, or without it.
     theorem start_vals<X>(
-        C: Heap_code, H: Heap_is::<X>(C), t: Table<Value>, m: X, keeps, now_heap, ns: List<ℕ>, new: List<Value>,
+        C: HeapCode, H: HeapIs::<X>(C), t: Table<Value>, m: X, keeps, now_heap, ns: List<ℕ>, new: List<Value>,
         heap: Option<List<ℕ>>,
         own: (h: List<ℕ>) → heap = Some(h) → h = now_heap,
         there: vals_at(t, ns) = Some(new),
         has_: vals_at(t, now_heap) = Some(H.moving(m)),
     ):
-        ∃ ys: List<Value>, (vals_at(t, Bool::select(takes_heap(Label::mk(keeps, heap)), now_heap ++ ns, ns)) = Some(ys)) × Heap_comes(C, H, t, heap, m, new, ys)
+        ∃ ys: List<Value>, (vals_at(t, Bool::select(takes_heap(Label::mk(keeps, heap)), now_heap ++ ns, ns)) = Some(ys)) × HeapComes(C, H, t, heap, m, new, ys)
     {
         match heap {
             None => ⟨H.moving(m) ++ new, (vals_append(now_heap, ns, new, there)(_, has_), Refl())⟩,
@@ -171,11 +171,11 @@ namespace Native::Owning::InHeap {
 
     // **A loop is right if its body is.**
     theorem repeat_at<X>(
-        { C: Heap_code }, { D: Does }, A: Around::<X>(C, D), outs: Ways, ts: Scope, us: List<Ty>,
+        { C: HeapCode }, { D: Does }, A: Around::<X>(C, D), outs: Ways, ts: Scope, us: List<Ty>,
         start_: Native::Places(ts, us), body: Code([us, ..outs], Table::push_all(us)(ts)),
-        a: Right_for(A, [us, ..outs], Table::push_all(us)(ts), body),
+        a: RightFor(A, [us, ..outs], Table::push_all(us)(ts), body),
     ):
-        Right_at(A, outs, ts, Code::repeat(outs, ts, us, start_, body), repeat_here(C, ts.size, us, number_in(us, start_), changes(A.plans, [us, ..outs], Table::push_all(us)(ts), body), place(C, A.plans, A.mine, [us, ..outs], Table::push_all(us)(ts), body)))
+        RightAt(A, outs, ts, Code::repeat(outs, ts, us, start_, body), repeat_here(C, ts.size, us, number_in(us, start_), changes(A.plans, [us, ..outs], Table::push_all(us)(ts), body), place(C, A.plans, A.mine, [us, ..outs], Table::push_all(us)(ts), body)))
     {
         λ ls long now d is e t m s fits gets => {
             let now1 := at_value(ts.size, now);
@@ -201,24 +201,24 @@ namespace Native::Owning::InHeap {
             let Same :=
                 λ (v: Vals(us), ys: List<Value>) => Handed(C, A.K.is_, A.was, A.given, now1, t, s1.who, s1.bs, l, listed(us)(v), ys);
             let Q :=
-                λ (v: Vals(us)) => Good_end(A, now1, t, s1.who, s1.bs, ls, outs, Loop_goes(us, outs, goes, v), Loop_asks(us, outs, goes, asks, v));
+                λ (v: Vals(us)) => GoodEnd(A, now1, t, s1.who, s1.bs, ls, outs, LoopGoes(us, outs, goes, v), LoopAsks(us, outs, goes, asks, v));
             have own: (x: List<ℕ>) → heap = Some(x) → x = now1.heap :=
                 λ x is => own_heap(_, h.after, x, is).trans(on.heap);
             have now_heap: vals_at(t, h.after.heap) = Some(A.K.is_.moving(m)) :=
                 cong_fn(vals_at(t), on.heap).trans(s1.heap);
-            have fits1: Labels_fit([l, ..ls], e.vals, t) :=
-                more_labels(l, ls, e.vals, t, Label_fits::mk(λ v in_ => s1.ours_old(v, ours_before(on, v, in_)), λ x is => ⟨_, cong_fn(vals_at(t), own(x, is)).trans(s1.heap)⟩), fits);
+            have fits1: LabelsFit([l, ..ls], e.vals, t) :=
+                more_labels(l, ls, e.vals, t, LabelFits::mk(λ v in_ => s1.ours_old(v, ours_before(on, v, in_)), λ x is => ⟨_, cong_fn(vals_at(t), own(x, is)).trans(s1.heap)⟩), fits);
             // One round, from a state in which both are in step.
-            have each: (v: Vals(us)) → (ys: List<Value>) → Same(v, ys) → Gets_there([us, ..outs], goes(v), asks(v)) → Ends(D, c.inner, Table::push_all(ys)(t), Round_end(A, now1, t, s1.who, s1.bs, l, ls, us, outs, goes, asks, v)) := λ v ys handed gets => {
+            have each: (v: Vals(us)) → (ys: List<Value>) → Same(v, ys) → GetsThere([us, ..outs], goes(v), asks(v)) → Ends(D, c.inner, Table::push_all(ys)(t), RoundEnd(A, now1, t, s1.who, s1.bs, l, ls, us, outs, goes, asks, v)) := λ v ys handed gets => {
                 let r :=
                     arrive_typed(C, A.K.is_, A.was, A.given, now1, e, t, m, s1, keeps, heap, own, h.after, on.size, on.heap, on.places, on.lent, on.things, λ x free => still_free(on, x, free), us, v, ys, handed);
                 let run :=
                     a([l, ..ls], cong_fn(λ (n: ℕ) => Succ(n), long), behind(C, l, us, ts.size, h.after), c.inner, c.went, push_vals(us)(ts, e, v), Table::push_all(ys)(t), handed.m, r.s, labels_later(fits1, r.more, r.grows), gets);
                 ends_as(run, λ k ys good => round_end(k, ys)(good_back(r.grows, fits1, r.stayed, k, ys, good)))
             };
-            let Next := Next_round(us, outs, goes);
-            let Over := Last_round(us, outs, goes, asks);
-            have old: Comes_to_end::<Vals(us)>(Next, Over, v0) := match gets {
+            let Next := NextRound(us, outs, goes);
+            let Over := LastRound(us, outs, goes, asks);
+            have old: ComesToEnd::<Vals(us)>(Next, Over, v0) := match gets {
                 Inl(left) =>
                     ends_over(λ _ last => Inl(⟨left.witness, last⟩), old_rounds::<Vals(us), Left(outs)>(λ s x => goes(s)(x), v0, left.witness, left.proof)),
                 Inr(out) => {
@@ -229,8 +229,8 @@ namespace Native::Owning::InHeap {
             let start2 :=
                 start_vals(C, A.K.is_, t, m, keeps, h.after.heap, f.ns, g.new, heap, own_heap(_, h.after), g.there, now_heap);
             let ys0 := start2.witness;
-            let before: Before_jump(C, A.K.is_, A.was, A.given, now1, h.after, now1, e.vals, t, t, m, m, l.keeps, once_in(us)(xs), f.ns, listed(us)(v0), s1, s1) :=
-                Before_jump::mk(on, g, λ _ in_ => in_, gave_same(now1, keeps), stayed_same(now1, now1, s1.who, s1.bs, e.vals.size, λ _ _ is => is));
+            let before: BeforeJump(C, A.K.is_, A.was, A.given, now1, h.after, now1, e.vals, t, t, m, m, l.keeps, once_in(us)(xs), f.ns, listed(us)(v0), s1, s1) :=
+                BeforeJump::mk(on, g, λ _ in_ => in_, gave_same(now1, keeps), stayed_same(now1, now1, s1.who, s1.bs, e.vals.size, λ _ _ is => is));
             have same0: Same(v0, ys0) := handed_right(l, before, ys0, start2.proof.snd);
             let rounds := rounds_end(
                 D,
@@ -240,14 +240,14 @@ namespace Native::Owning::InHeap {
                 Over,
                 Same,
                 Q,
-                λ s s2 now_ j ys q => good_as(λ r x => Rounds::next(s, s2, r, now_, x), λ n w x => ⟨x.witness, (Some_rounds::more(s, s2, x.witness, now_, x.proof.fst), x.proof.snd)⟩, j, ys, q),
+                λ s s2 now_ j ys q => good_as(λ r x => Rounds::next(s, s2, r, now_, x), λ n w x => ⟨x.witness, (SomeRounds::more(s, s2, x.witness, now_, x.proof.fst), x.proof.snd)⟩, j, ys, q),
                 λ v w now_ zs same_ => ends_as(each(v, zs, same_, Inl(⟨Inl(w), now_⟩)), λ k ys => match k {
                     0 =>
                         λ r => carry(λ (w: Vals(us)) => Same(w, ys), _, _, Or::inl_inj<Vals(us), Left(outs)>(_, w, one(v)(_, Inl(w), r.proof.fst, now_)), r.proof.snd),
                     j + 1 => λ r => r,
                 }),
                 λ v last zs same_ => {
-                    have gets2: Gets_there([us, ..outs], goes(v), asks(v)) := match last {
+                    have gets2: GetsThere([us, ..outs], goes(v), asks(v)) := match last {
                         Inl(r) => Inl(⟨Inr(r.witness), r.proof⟩),
                         Inr(out) => Inr(out),
                     };
@@ -267,7 +267,7 @@ namespace Native::Owning::InHeap {
             let whole :=
                 ends_loop(D, with_heap(C, takes_heap(l), us), Bool::select(takes_heap(l), h.after.heap ++ f.ns, f.ns), ys0, start2.proof.fst, rounds);
             let q := Code::repeat(outs, ts, us, start_, body);
-            carry(λ (d: Raw) => Ends(D, d, t, Good_end(A, now, t, s.who, s.bs, ls, outs, Native::Goes(A.does_, outs, ts, q)(e), Asks(A.does_, A.asks, outs, ts, q)(e))), _, _, c.is_, ends_as(whole, loop_from_value(ts.size, fits)))
+            carry(λ (d: Raw) => Ends(D, d, t, GoodEnd(A, now, t, s.who, s.bs, ls, outs, Native::Goes(A.does_, outs, ts, q)(e), Asks(A.does_, A.asks, outs, ts, q)(e))), _, _, c.is_, ends_as(whole, loop_from_value(ts.size, fits)))
         }
     }
 }

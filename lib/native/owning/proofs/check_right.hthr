@@ -94,15 +94,15 @@ namespace Places::Short {
     }
 
     // What `row_good` says of a row that is there.
-    struct Good_row(k: ℕ, t: Rows, i: ℕ) {
+    struct GoodRow(k: ℕ, t: Rows, i: ℕ) {
         fresh: (m: ℕ) → t.size <= m → about(near_of(row_at(t, i)), m) = quiet(),
         own: OfItself(pair_of(t, i, i)),
         alone: k <= i → pair_of(t, i, i) = itself(),
         pairs: ∀ j < t.size, (i = j → Empty) → Here(row_at(t, j)) → pair_of(t, i, j) = flipped(pair_of(t, j, i)),
     }
 
-    theorem good_row(k: ℕ, t: Rows, i: ℕ, h: row_good(k, t, i), a: Here(row_at(t, i))): Good_row(k, t, i) {
-        let go: (r: Row) → Here(r) → row_at(t, i) = r → row_test(k, t, i, r) → Good_row(k, t, i) := λ r => match r {
+    theorem good_row(k: ℕ, t: Rows, i: ℕ, h: row_good(k, t, i), a: Here(row_at(t, i))): GoodRow(k, t, i) {
+        let go: (r: Row) → Here(r) → row_at(t, i) = r → row_test(k, t, i, r) → GoodRow(k, t, i) := λ r => match r {
             gone(_) => λ a _ _ => false_elim(a),
             here(_, _, _, near, _) => λ _ e h => {
                 let one := and_parts_(_, _, h);
@@ -111,7 +111,7 @@ namespace Places::Short {
                 let more := and_parts_(_, _, own.snd);
                 let three := and_parts_(_, _, two.snd);
                 let near_is: near = near_of(row_at(t, i)) := cong_fn(near_of, e);
-                Good_row::mk(
+                GoodRow::mk(
                     λ m over => along(λ (xs: NearMap) => about(xs, m) = quiet(), near_is, below_quiet(t.size, near)(one.fst, m, over)),
                     along(λ (xs: NearMap) => OfItself(about(xs, i)), near_is, OfItself::mk(own.fst, not_true(_, λ yes => impossible_tf(more.fst.symm.trans(cong_fn(Bool::not, yes)))), know_same_is(_, _, more.snd))),
                     λ over => along(λ (xs: NearMap) => about(xs, i) = itself(), near_is, match Places::either(_, _, three.fst) {
@@ -149,7 +149,7 @@ namespace Places::Short {
         let first := and_parts_(_, _, two.fst);
         let more := and_parts_(_, _, two.snd);
         let big: k < t.size := less_now(_, _, first.fst);
-        let row: (i: ℕ) → Here(row_at(t, i)) → Good_row(k, t, i) :=
+        let row: (i: ℕ) → Here(row_at(t, i)) → GoodRow(k, t, i) :=
             λ i a => good_row(k, t, i, every_one(t.size, row_good(k, t), more.fst, i, here_below(t, i, a)), a);
         let owners: ∀ j < k, Here(row_at(t, j)) := λ j low => {
             let go: (r: Row) → row_test(k, t, j, r) → Here(r) := λ r => match r {
@@ -221,7 +221,7 @@ namespace Places::Short {
         }
     }
 
-    struct Told_all(k: ℕ, p: Known, f: Facts, from: Name → Bool) {
+    struct ToldAll(k: ℕ, p: Known, f: Facts, from: Name → Bool) {
         use_: (x: Name) → Named(now(p), x) → what(k, p).use_(x) → f.use_(x),
         know: (x, y: Name) → Named(now(p), x) → Named(now(p), y) → le_know(what(k, p).know(x, y), f.know(x, y)),
         split: (i, j: ℕ) → what(k, p).split(i, j) → f.split(i, j),
@@ -238,7 +238,7 @@ namespace Places::Short {
     theorem told_all_(
         k: ℕ, p: Known, f: Facts, from: Name → Bool,
         h: tells(k, names_in(k, p), what(k, p), f, from),
-    ): Told_all(k, p, f, from) {
+    ): ToldAll(k, p, f, from) {
         let a := what(k, p);
         let n := names_in(k, p);
         let two := and_parts_(_, _, h);
@@ -248,7 +248,7 @@ namespace Places::Short {
         };
         let none_of: (x: Name) → number(k, x) = None → number(k, name_there(now(p), x)) = None :=
             λ x h => cong_fn(number(k), numberless(k, p, x, h)).trans(h);
-        Told_all::mk(
+        ToldAll::mk(
             λ x s u => match counted(k, p, x, s) {
                 numbered(i, low, e) =>
                     bit_over(_, _, along(λ (x: Name) => le_bit(a.use_(x), f.use_(x)), e, row(i, low).fst.fst), u),
@@ -278,10 +278,10 @@ namespace Places::Short {
     theorem tells_weaker(
         k: ℕ, p: Known, f: Facts, from: Name → Bool,
         no: Nameless(k, p.rows),
-        T: Told_all(k, p, f, from),
+        T: ToldAll(k, p, f, from),
         born: (x: Name) → (z: Source) → Named(now(p), x) → what(k, p).not_from(x, z) → f.not_from(x, z),
     ): Weaker(what(k, p), f) {
-        says_weaker(k, p.rows, no, now(p), facts(k, p.rows), f, weaker_self(facts(k, p.rows)), Says_less::mk(T.use_, λ x y a b => mild_le(_, _, T.know(x, y, a, b)), T.split, λ x z a h => born(x, z, a, h)))
+        says_weaker(k, p.rows, no, now(p), facts(k, p.rows), f, weaker_self(facts(k, p.rows)), SaysLess::mk(T.use_, λ x y a b => mild_le(_, _, T.know(x, y, a, b)), T.split, λ x z a h => born(x, z, a, h)))
     }
 
     // What a routine counts on, the caller knows.
@@ -410,11 +410,11 @@ namespace Places::Short {
         F: Fine(g.count + own, t),
         word_: keeps_word(g, own, t),
         none_: left_behind(g, own, t) = None,
-    ): Leaves_none(g.count, own, what(g.count, g.finish), what(g.count + own, t)) {
+    ): LeavesNone(g.count, own, what(g.count, g.finish), what(g.count + own, t)) {
         let n := g.count;
         let each_: (j: ℕ) → n <= j → j < n + own → stays_out(g, own, t, j) = None :=
             λ j over low => along(λ (j: ℕ) => stays_out(g, own, t, j) = None, away_back(n, j, over), none_below(own, _, none_, j - n, away(n, own, j, over, low)));
-        Leaves_none::mk(
+        LeavesNone::mk(
             finish_told(g, own, E, t, F, word_),
             λ r j u over low => {
                 let here_: gives(g, r) := here_there(_, used_here(reg_row(n, g.finish, r))(u));
@@ -671,13 +671,13 @@ namespace Places::Short {
     }
 
     // The numbers in registers are the same in both.
-    struct Same_numbers(D: Language(State), A: Language(Machine)) {
+    struct SameNumbers(D: Language(State), A: Language(Machine)) {
         same_: { k: ℕ } → { s0: Start } → { f: Facts } → { s: State } → { m: Machine } → { at_: Path → Adr } → World(k, s0, f, s, m, at_) → (r, n: ℕ) → D.number(s)(r)(n) → A.number(m)(r)(n),
     }
 
     theorem branch_right(
         { k: ℕ }, { s0: Start }, { firm: ℕ → Bool }, { D: Language(State) }, { A: Language(Machine) },
-        num: Same_numbers(D, A),
+        num: SameNumbers(D, A),
         x: ℕ, a, b: Code, t: Known, r, q: Found,
         F: Fine(k, t),
         E: Exits(k, t, r),
@@ -813,11 +813,11 @@ namespace Places::Short {
     // What a signature promises: from a start where `start` is true, each run of the meaning is
     // one of the machine, and `finish` is true behind it. The places at the start belong to what is
     // lent (`Owned`).
-    fn Keeps_to(g: Signature, D: State → State → Sort, A: Machine → Machine → Sort) → Sort {
+    fn KeepsTo(g: Signature, D: State → State → Sort, A: Machine → Machine → Sort) → Sort {
         (s: State) → (m: Machine) → (at_: Path → Adr) → World(g.count, Start::mk(s, fixed_in(g)), what(g.count, g.start), s, m, at_) → Owned(g.count, s) → (u: State) → D(s)(u) → Went(g.count, Start::mk(s, fixed_in(g)), firm_of(g), what(g.count, g.finish), s, m, at_, u, A(m))
     }
 
-    theorem all_use(f: Facts, rs: List<ℕ>): ((j, a: ℕ) → arg(rs, j) = Some(a) → f.use_(Name::reg(a))) → All_use(f, rs) {
+    theorem all_use(f: Facts, rs: List<ℕ>): ((j, a: ℕ) → arg(rs, j) = Some(a) → f.use_(Name::reg(a))) → AllUse(f, rs) {
         match rs {
             [] => λ _ => (),
             [r, .._] with (ih) => λ h => (h(0, r, Refl()), ih(λ j a e => h(Succ(j), a, e))),
@@ -827,11 +827,11 @@ namespace Places::Short {
     theorem ready_all(
         { k: ℕ }, { p: Known }, rs: List<ℕ>,
         h: first_why(is_ended(k, p), rs) = None,
-    ): All_use(what(k, p), rs) {
+    ): AllUse(what(k, p), rs) {
         all_use(_, rs, λ j a e => not_stale(k, p, a, none_first(_, _, none_at(_, _, h, j, a, e)).fst))
     }
 
-    fn Two_apart(f: Facts, a, b: ℕ) → Sort {
+    fn TwoApart(f: Facts, a, b: ℕ) → Sort {
         (f.know(Name::reg(a), Name::reg(b)) = Know::apart) × (f.know(Name::reg(b), Name::reg(a)) = Know::apart)
     }
 
@@ -840,14 +840,14 @@ namespace Places::Short {
             → next_overlap(f, x, xs)(both) = None
             → (j, b: ℕ)
             → arg(xs, j) = Some(b)
-            → both(j) ∨ Two_apart(f, x, b)
+            → both(j) ∨ TwoApart(f, x, b)
     {
         match xs {
             [] => λ _ _ _ b h => Option::none_ne_some(b, h, _),
             [y, .._] with (ih) => λ both h j b => {
                 let two := none_first(_, _, h);
                 match j {
-                    0 => λ e => along(λ (b: ℕ) => both(0) ∨ Two_apart(f, x, b), Option::some_inj(_, _, e), match Places::either(_, _, none_or(_, _, two.fst)) {
+                    0 => λ e => along(λ (b: ℕ) => both(0) ∨ TwoApart(f, x, b), Option::some_inj(_, _, e), match Places::either(_, _, none_or(_, _, two.fst)) {
                         Inl(yes) => Inl(yes),
                         Inr(q) => {
                             let q := and_parts_(_, _, q);
@@ -861,7 +861,7 @@ namespace Places::Short {
     }
 
     // Two that are lent are apart, or nothing is written through either.
-    fn Both_or_apart(f: Facts, fixed: ℕ → Bool, i, j, a, b: ℕ) → Sort {
+    fn BothOrApart(f: Facts, fixed: ℕ → Bool, i, j, a, b: ℕ) → Sort {
         fixed(i) × fixed(j) ∨ f.know(Name::reg(a), Name::reg(b)) = Know::apart
     }
 
@@ -872,7 +872,7 @@ namespace Places::Short {
             → (i = j → Empty)
             → arg(xs, i) = Some(a)
             → arg(xs, j) = Some(b)
-            → Both_or_apart(f, fixed, i, j, a, b)
+            → BothOrApart(f, fixed, i, j, a, b)
     {
         match xs {
             [] => λ _ _ _ _ a _ _ h _ => Option::none_ne_some(a, h, _),
@@ -882,13 +882,13 @@ namespace Places::Short {
                 match i {
                     0 => match j {
                         0 => λ no _ _ => false_elim(no(Refl())),
-                        j + 1 => λ _ h g => along(λ (x: ℕ) => Both_or_apart(f, fixed, 0, Succ(j), x, b), Option::some_inj(_, _, h), match first(j, b, g) {
+                        j + 1 => λ _ h g => along(λ (x: ℕ) => BothOrApart(f, fixed, 0, Succ(j), x, b), Option::some_inj(_, _, h), match first(j, b, g) {
                             Inl(yes) => Inl(and_parts_(_, _, yes)),
                             Inr(q) => Inr(q.fst),
                         }),
                     },
                     i + 1 => match j {
-                        0 => λ _ h g => along(λ (x: ℕ) => Both_or_apart(f, fixed, Succ(i), 0, a, x), Option::some_inj(_, _, g), match first(i, a, h) {
+                        0 => λ _ h g => along(λ (x: ℕ) => BothOrApart(f, fixed, Succ(i), 0, a, x), Option::some_inj(_, _, g), match first(i, a, h) {
                             Inl(yes) => Inl((and_parts_(_, _, yes).snd, and_parts_(_, _, yes).fst)),
                             Inr(q) => Inr(q.snd),
                         }),
@@ -938,7 +938,7 @@ namespace Places::Short {
     }
 
     // What a call that passes comes to: the routine at its end, seen from the caller.
-    struct Called_right(k: ℕ, s0: Start, p: Known, s: State, m: Machine, at_: Path → Adr, c: Call, g: Signature, u: State, A: Machine → Machine → Sort) {
+    struct CalledRight(k: ℕ, s0: Start, p: Known, s: State, m: Machine, at_: Path → Adr, c: Call, g: Signature, u: State, A: Machine → Machine → Sort) {
         machine: Machine,
         to: Path → Adr,
         acts: A(enter_machine(c, m))(machine),
@@ -955,10 +955,10 @@ namespace Places::Short {
         ok: no_call(k, firm, ways, p, g, c) = None,
         sent: Sent(g.empty, c, s),
         D: State → State → Sort, A: Machine → Machine → Sort,
-        good: Keeps_to(g, D, A),
+        good: KeepsTo(g, D, A),
         u: State,
         run: D(Places::enter(c, s))(u),
-    ): Called_right(k, begun(ways, s0), p, s, m, at_, c, g, u, A) {
+    ): CalledRight(k, begun(ways, s0), p, s, m, at_, c, g, u, A) {
         let T := call_tests(k, firm, ways, p, g, c, ok);
         let f := what(k, p);
         let fit := Places::sent_right(w, c, all_use(f, c.lent, T.lent), g.empty, sent, T.along_);
@@ -968,7 +968,7 @@ namespace Places::Short {
             world_weaker(start_told(g, lifted(k, f, c), no, λ _ _ => Refl(), T.tells_), along(λ (n: ℕ) => World(n, Start::mk(Places::enter(c, s), fixed_in(g)), lifted(k, f, c), Places::enter(c, s), enter_machine(c, m), λ q => at_(outer(spots(s, c))(q))), T.many, enter_right(w, c, lend, fit, λ i j a low yes e => stays_(i, j, a, low, yes, e))));
         let went :=
             along(λ (n: ℕ) => Went(n, Start::mk(Places::enter(c, s), fixed_in(g)), firm_of(g), what(n, g.finish), Places::enter(c, s), enter_machine(c, m), λ q => at_(outer(spots(s, c))(q)), u, A(enter_machine(c, m))), T.many.symm, good(_, _, _, inside_, along(λ (n: ℕ) => Owned(n, Places::enter(c, s)), T.many, enter_owned(c, s)), u, run));
-        Called_right::mk(went.machine, went.to, went.acts, done_believed(leaves_less(F, g, E, firm, ways, c, ok), Done::mk(w, lend, fit, λ j yes => or_left_(_, _, yes), λ i j a low yes e => stays_(i, j, a, low, yes, e), went.world, went.kept)))
+        CalledRight::mk(went.machine, went.to, went.acts, done_believed(leaves_less(F, g, E, firm, ways, c, ok), Done::mk(w, lend, fit, λ j yes => or_left_(_, _, yes), λ i j a low yes e => stays_(i, j, a, low, yes, e), went.world, went.kept)))
     }
 
     theorem checked_call(
@@ -981,7 +981,7 @@ namespace Places::Short {
         ok: no_call(k, firm, ways, p, g, c) = None,
         sent: Sent(g.empty, c, s),
         D: State → State → Sort, A: Machine → Machine → Sort,
-        good: Keeps_to(g, D, A),
+        good: KeepsTo(g, D, A),
         u: State,
         run: D(Places::enter(c, s))(u),
     ):
@@ -1037,7 +1037,7 @@ namespace Places::Short {
     }
 
     // The signatures' own tables are in order.
-    struct In_order(G: ℕ → Signature) {
+    struct InOrder(G: ℕ → Signature) {
         starts_: (i: ℕ) → Nameless(G(i).count, G(i).start.rows),
         ends: (i: ℕ) → Fine(G(i).count, G(i).finish),
     }
@@ -1060,11 +1060,11 @@ namespace Places::Short {
 
     theorem code_right(
         { s0: State }, G: ℕ → Signature,
-        O: In_order(G),
+        O: InOrder(G),
         D: Language(State), A: Language(Machine), k: ℕ, firm: ℕ → Bool, ways: ℕ → Way,
         calls: (c: Call) → (t: Known) → Fine(k, t) → Both(k, begun(ways, s0), firm, D, A, Code::call(c), t, flow(G, k, firm, ways, Code::call(c))(t)),
         ops: (o: Op) → (t: Known) → Fine(k, t) → Both(k, begun(ways, s0), firm, D, A, Code::op(o), t, flow(G, k, firm, ways, Code::op(o))(t)),
-        num: Same_numbers(D, A),
+        num: SameNumbers(D, A),
         c: Code,
     ): (t: Known) → Fine(k, t) → Both(k, begun(ways, s0), firm, D, A, c, t, flow(G, k, firm, ways, c)(t)) {
         let fine := flow_fine(G, O.ends, k, firm, ways);
@@ -1133,7 +1133,7 @@ namespace Places::Short {
             λ x i e h z m => read_from(k, t, x, i, e, z).trans(and_true(_, _, here_there(_, along(Here, same_(i, h), h)), along(λ (r: Row) => missing(from_of(r), z), same_(i, h), m))),
         );
         let f := starts(plain_facts());
-        says_weaker(k, v, nameless, λ _ => 0, f, f, weaker_trans(rows, start_right(k)), Says_less::mk(
+        says_weaker(k, v, nameless, λ _ => 0, f, f, weaker_trans(rows, start_right(k)), SaysLess::mk(
             λ x a => match x {
                 reg(_) => false_elim(a(Refl())),
                 root(_) => λ h => h,
@@ -1150,7 +1150,7 @@ namespace Places::Short {
         ))
     }
 
-    theorem fresh_keeps(last: ℕ): Keeps_to(fresh_sig(), Builds(last), Builds_there(last)) {
+    theorem fresh_keeps(last: ℕ): KeepsTo(fresh_sig(), Builds(last), BuildsThere(last)) {
         λ s m at_ w _ u run => {
             let went := fresh_right(last, s, m, at_, w, u, run);
             Went::mk(went.machine, went.to, went.acts, world_weaker(begins_less(1), went.world), went.kept)
@@ -1195,7 +1195,7 @@ namespace Places::Short {
     theorem swap_keeps(
         g: Signature,
         no: Nameless(g.count, g.start.rows), E: Fine(g.count, g.finish), fits: swap_fits(g),
-    ): Keeps_to(g, Swaps(), Swaps_there()) {
+    ): KeepsTo(g, Swaps(), SwapsThere()) {
         let k := g.count;
         let all_ := and_parts_(_, _, fits);
         let more := and_parts_(_, _, all_.snd);
@@ -1265,12 +1265,12 @@ namespace Places::Short {
 
     theorem body_right(
         P: ℕ → Program, d: ℕ,
-        O: In_order(sigs(P)),
+        O: InOrder(sigs(P)),
         p: Program,
         pass: passes_check(P, p),
         code: (s0: State) → (k: ℕ) → (firm: ℕ → Bool) → (ways: ℕ → Way) → (c: Code) → (t: Known) → Fine(k, t) → Both(k, begun(ways, s0), firm, Meaning(routines(P), d), Machinery(routines(P), d), c, t, flow(sigs(P), k, firm, ways, c)(t)),
     ):
-        Keeps_to(sig_of(p), Routine_does(Meaning(routines(P), d), routine_of(p)), Routine_acts(Machinery(routines(P), d), routine_of(p)))
+        KeepsTo(sig_of(p), RoutineDoes(Meaning(routines(P), d), routine_of(p)), RoutineActs(Machinery(routines(P), d), routine_of(p)))
     {
         match p {
             mk(g, b) => match b {
@@ -1290,7 +1290,7 @@ namespace Places::Short {
                     let E := in_order_right(n, g.finish, two.snd);
                     let t0 := opened(n, own, g.start);
                     let r := Routine::mk(n, g.empty, Body::code(own, c));
-                    let go: (q: Found) → Exits(n + own, t0, q) → ((s0: State) → Both(n + own, begun(way_in(g), s0), firm_of(g), D, A, c, t0, q)) → is_ok(keeps_promise(g, own, q)) → Keeps_to(g, Routine_does(D, r), Routine_acts(A, r)) := λ q => match q {
+                    let go: (q: Found) → Exits(n + own, t0, q) → ((s0: State) → Both(n + own, begun(way_in(g), s0), firm_of(g), D, A, c, t0, q)) → is_ok(keeps_promise(g, own, q)) → KeepsTo(g, RoutineDoes(D, r), RoutineActs(A, r)) := λ q => match q {
                         refused(_) => λ _ _ h => impossible_ft(h),
                         ok(o, xs) => match o {
                             None => λ _ right _ s m at_ w held u run => {
@@ -1306,7 +1306,7 @@ namespace Places::Short {
                                     right(with_own(n, own, s))(_, _, _, open_right(own, b, w, opened_says(own, S), held, new), None, v, run);
                                 let kept := promise_kept(g, own, t, xs, h);
                                 let ends := nothing_left(g, own, E, t, X.fst.fine, kept.snd, kept.fst);
-                                along(λ (u: State) => Went(n, Start::mk(s, fixed_in(g)), firm_of(g), what(n, g.finish), s, m, at_, u, Routine_acts(A, r)(m)), is_, Went::mk(without_frame(b, m, after.machine), after.to, ⟨b, (new, ⟨after.machine, (after.acts, Refl())⟩)⟩, close_right(w.lies, held, new, after.world, after.kept, λ j yes => or_left_(_, _, yes), ends), close_kept(w.lies, new, after.kept)))
+                                along(λ (u: State) => Went(n, Start::mk(s, fixed_in(g)), firm_of(g), what(n, g.finish), s, m, at_, u, RoutineActs(A, r)(m)), is_, Went::mk(without_frame(b, m, after.machine), after.to, ⟨b, (new, ⟨after.machine, (after.acts, Refl())⟩)⟩, close_right(w.lies, held, new, after.world, after.kept, λ j yes => or_left_(_, _, yes), ends), close_kept(w.lies, new, after.kept)))
                             },
                         },
                     };
@@ -1316,7 +1316,7 @@ namespace Places::Short {
         }
     }
 
-    theorem all_right(P: ℕ → Program, pass: (i: ℕ) → passes_check(P, P(i)), O: In_order(sigs(P)), d: ℕ):
+    theorem all_right(P: ℕ → Program, pass: (i: ℕ) → passes_check(P, P(i)), O: InOrder(sigs(P)), d: ℕ):
         (s0: State)
             → (k: ℕ)
             → (firm: ℕ → Bool)
@@ -1329,7 +1329,7 @@ namespace Places::Short {
         let G := routines(P);
         match d {
             0 =>
-                λ s0 k firm ways c => code_right(sigs(P), O, Meaning(G, 0), Machinery(G, 0), k, firm, ways, λ c t _ => unless_right(_, _, λ _ => step_right(t, _, λ _ _ => Empty, λ _ _ => Empty, λ _ _ _ _ _ no => false_elim(no))), λ o t F => ops_right(sigs(P), k, firm, ways, o, t, F, Meaning(G, 0), Machinery(G, 0), λ _ _ h => h, λ _ _ h => h), Same_numbers::mk(λ _ _ _ _ _ _ w r n h => w.words(r, n, h)), c),
+                λ s0 k firm ways c => code_right(sigs(P), O, Meaning(G, 0), Machinery(G, 0), k, firm, ways, λ c t _ => unless_right(_, _, λ _ => step_right(t, _, λ _ _ => Empty, λ _ _ => Empty, λ _ _ _ _ _ no => false_elim(no))), λ o t F => ops_right(sigs(P), k, firm, ways, o, t, F, Meaning(G, 0), Machinery(G, 0), λ _ _ h => h, λ _ _ h => h), SameNumbers::mk(λ _ _ _ _ _ _ w r n h => w.words(r, n, h)), c),
             d + 1 with (ih) => λ s0 k firm ways c => code_right(
                 sigs(P),
                 O,
@@ -1345,7 +1345,7 @@ namespace Places::Short {
                     along(λ (u: State) => Went(k, begun(ways, s0), firm, what(k, do_call(k, ahead(k, t, loose_lent(g, c)), g, c)), s, m, at_, u, Machinery(G, Succ(d)).call(c)(m)), is_, checked_call(L.goes.fine, firm, ways, world_weaker(L.less, w), c, g, O.starts_(c.routine), O.ends(c.routine), ok, sent, _, _, body_right(P, d, O, P(c.routine), pass(c.routine), ih), v, run))
                 })),
                 λ o t F => ops_right(sigs(P), k, firm, ways, o, t, F, Meaning(G, Succ(d)), Machinery(G, Succ(d)), λ _ _ h => h, λ _ _ h => h),
-                Same_numbers::mk(λ _ _ _ _ _ _ w r n h => w.words(r, n, h)),
+                SameNumbers::mk(λ _ _ _ _ _ _ w r n h => w.words(r, n, h)),
                 c,
             ),
         }
@@ -1356,9 +1356,9 @@ namespace Places::Short {
     // If every routine passes the check, each run of the meaning is a run of the machine. After it,
     // memory holds what the meaning says, and the rest of memory is as it was.
     theorem references_right(P: ℕ → Program, pass: (i: ℕ) → passes_check(P, P(i)), d, i: ℕ):
-        Keeps_to(sigs(P)(i), Routine_does(Meaning(routines(P), d), routines(P)(i)), Routine_acts(Machinery(routines(P), d), routines(P)(i)))
+        KeepsTo(sigs(P)(i), RoutineDoes(Meaning(routines(P), d), routines(P)(i)), RoutineActs(Machinery(routines(P), d), routines(P)(i)))
     {
-        let O := In_order::mk(λ i => pass_order(P, P(i), pass(i)).fst, λ i => pass_order(P, P(i), pass(i)).snd);
+        let O := InOrder::mk(λ i => pass_order(P, P(i), pass(i)).fst, λ i => pass_order(P, P(i), pass(i)).snd);
         body_right(P, d, O, P(i), pass(i), all_right(P, pass, O, d))
     }
 }

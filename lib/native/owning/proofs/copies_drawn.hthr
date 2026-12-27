@@ -14,7 +14,7 @@ namespace Native::Owning::Outline {
     }
 
     // The registers `xs` have these values.
-    fn Kept_in(regs: ℕ → Places::Cell, us: List<Ty>) → List<ℕ> → Vals(us) → Sort {
+    fn KeptIn(regs: ℕ → Places::Cell, us: List<Ty>) → List<ℕ> → Vals(us) → Sort {
         match us {
             [] => λ xs _ => xs == Nil<ℕ>,
             [u, .._] with (ih) => λ xs vs => match xs {
@@ -24,7 +24,7 @@ namespace Native::Owning::Outline {
         }
     }
 
-    fn Kept_from(regs: ℕ → Places::Cell, to: ℕ, us: List<Ty>, vs: Vals(us)) → Sort {
+    fn KeptFrom(regs: ℕ → Places::Cell, to: ℕ, us: List<Ty>, vs: Vals(us)) → Sort {
         (i: ℕ) → (v: Value) → value_nth(us)(vs)(i) = Some(v) → Kept(v.ty)(v.val)(regs(to + i))
     }
 
@@ -61,8 +61,8 @@ namespace Native::Owning::Outline {
             → (xs: List<ℕ>)
             → (vs: Vals(us))
             → Safe(to, Succ(k), xs)
-            → Kept_in(regs, us)(xs, vs)
-            → Kept_in(Places::set(regs, to, c), us)(xs, vs)
+            → KeptIn(regs, us)(xs, vs)
+            → KeptIn(Places::set(regs, to, c), us)(xs, vs)
     {
         match us {
             [] => λ _ _ _ _ h => h,
@@ -77,7 +77,7 @@ namespace Native::Owning::Outline {
     // ## One copy
 
     // It sets the register `d`, unless there is nothing to copy.
-    struct One_copied(L: Places::Language(Places::State), xs: List<Places::Code>, d: ℕ, u: Ty, v: Val(u), s: Places::State) {
+    struct OneCopied(L: Places::Language(Places::State), xs: List<Places::Code>, d: ℕ, u: Ty, v: Val(u), s: Places::State) {
         regs: ℕ → Places::Cell,
         runs: Through(L, xs)(s, Places::State::mk(regs, s.tree)),
         kept: Kept(u)(v)(regs(d)),
@@ -90,8 +90,8 @@ namespace Native::Owning::Outline {
         d, x, n: ℕ, u: Ty, v: Val(u), s: Places::State,
         reg: s.regs(x) = Places::Cell::num(n),
         right: Kept(u)(v)(Places::Cell::num(n)),
-    ): One_copied(L, [does(Places::Op::word(d, first_number, [x]))], d, u, v, s) {
-        One_copied::mk(Places::set(s.regs, d, Places::Cell::num(n)), one_op(S, _, s, _, Places::Does::word(d, first_number, [x], [n], s, (reg, Refl()))), Places::along(Kept(u)(v), set_here(s.regs, d, _).symm, right), Inl(⟨Places::Cell::num(n), Refl()⟩))
+    ): OneCopied(L, [does(Places::Op::word(d, first_number, [x]))], d, u, v, s) {
+        OneCopied::mk(Places::set(s.regs, d, Places::Cell::num(n)), one_op(S, _, s, _, Places::Does::word(d, first_number, [x], [n], s, (reg, Refl()))), Places::along(Kept(u)(v), set_here(s.regs, d, _).symm, right), Inl(⟨Places::Cell::num(n), Refl()⟩))
     }
 
     theorem copied_place(
@@ -100,8 +100,8 @@ namespace Native::Owning::Outline {
         d, x: ℕ, reads: Bool, p: Place, u: Ty, v: Val(u), s: Places::State,
         reg: s.regs(x) = as_cell(p),
         right: Kept(u)(v)(as_cell(p)),
-    ): One_copied(L, [does(Places::Op::same(d, x, reads))], d, u, v, s) {
-        One_copied::mk(
+    ): OneCopied(L, [does(Places::Op::same(d, x, reads))], d, u, v, s) {
+        OneCopied::mk(
             Places::set(s.regs, d, as_cell(p)),
             one_op(S, _, s, _, match p {
                 None => Places::Does::same_none(d, x, reads, s, reg),
@@ -117,18 +117,18 @@ namespace Native::Owning::Outline {
         S: Speaks(L),
         u: Ty, d, x: ℕ, v: Val(u), s: Places::State,
         h: Kept(u)(v)(s.regs(x)),
-    ): One_copied(L, copy(u, d, x), d, u, v, s) {
+    ): OneCopied(L, copy(u, d, x), d, u, v, s) {
         match u {
             word(w) => copied_word(S, d, x, _, Ty::word(w), v, s, h, Refl()),
             bit => copied_word(S, d, x, _, Ty::bit, v, s, h, Refl()),
             buffer(w) => copied_word(S, d, x, _, Ty::buffer(w), v, s, h, Refl()),
             lanes(n, k) => copied_word(S, d, x, _, Ty::lanes(n, k), v, s, h, Refl()),
-            thing(_) => One_copied::mk(s.regs, Refl(), (), Inr(Refl())),
+            thing(_) => OneCopied::mk(s.regs, Refl(), (), Inr(Refl())),
             owning(k) => match k {
                 place => copied_place(S, d, x, false, v, Ty::owning(Kind::place), v, s, h, Refl()),
                 look => copied_place(S, d, x, true, v, Ty::owning(Kind::look), v, s, h, Refl()),
-                owners => One_copied::mk(s.regs, Refl(), (), Inr(Refl())),
-                block(_) => One_copied::mk(s.regs, Refl(), (), Inr(Refl())),
+                owners => OneCopied::mk(s.regs, Refl(), (), Inr(Refl())),
+                block(_) => OneCopied::mk(s.regs, Refl(), (), Inr(Refl())),
             },
         }
     }
@@ -138,7 +138,7 @@ namespace Native::Owning::Outline {
     struct Copied(L: Places::Language(Places::State), cs: List<Places::Code>, to: ℕ, us: List<Ty>, vs: Vals(us), s: Places::State) {
         regs: ℕ → Places::Cell,
         runs: Through(L, cs)(s, Places::State::mk(regs, s.tree)),
-        kept: Kept_from(regs, to, us, vs),
+        kept: KeptFrom(regs, to, us, vs),
         low: ∀ n < to, regs(n) = s.regs(n),
         high: (n: ℕ) → to + us.len() <= n → regs(n) = s.regs(n),
     }
@@ -164,8 +164,8 @@ namespace Native::Owning::Outline {
         h: (∃ c: Places::Cell, regs = Places::set(old, d, c)) ∨ regs = old,
         us: List<Ty>, xs: List<ℕ>, vs: Vals(us),
         safe: Safe(d, 1, xs),
-        k: Kept_in(old, us)(xs, vs),
-    ): Kept_in(regs, us)(xs, vs) {
+        k: KeptIn(old, us)(xs, vs),
+    ): KeptIn(regs, us)(xs, vs) {
         match h {
             Inl(h) => {
                 let ⟨c, e⟩ := h;
@@ -194,7 +194,7 @@ namespace Native::Owning::Outline {
             → (vs: Vals(us))
             → (s: Places::State)
             → Safe(to, 0, xs)
-            → Kept_in(s.regs, us)(xs, vs)
+            → KeptIn(s.regs, us)(xs, vs)
             → Copied(L, copies(us)(to, xs), to, us, vs, s)
     {
         match us {

@@ -153,7 +153,7 @@ namespace Native::Owning::Blocks {
 
     // ## Running
 
-    fn Runs_to → Sort { (f: Native::Routine) → Vals(f.params) → Option<Left(f.ways)> }
+    fn Runner → Sort { (f: Native::Routine) → Vals(f.params) → Option<Left(f.ways)> }
 
     fn rounds<A, B>(fuel: ℕ, step: A → Option<A ∨ B>) → A → Option<B> {
         match fuel {
@@ -168,14 +168,7 @@ namespace Native::Owning::Blocks {
         }
     }
 
-    fn run(
-        checks: Bool,
-        D: Runs_to,
-        fuel: ℕ,
-        outs: Ways,
-        ts: Scope,
-        c: Code(outs, ts),
-    ) → Env(ts) → Option<Left(outs)> {
+    fn run(checks: Bool, D: Runner, fuel: ℕ, outs: Ways, ts: Scope, c: Code(outs, ts)) → Env(ts) → Option<Left(outs)> {
         match c {
             jump(outs, ts, us, l, xs) => λ e => Some(leave(outs, us, l)(Native::read(us, e)(xs))),
             set(outs, ts, o, xs, _) with (rest) => λ e => {
@@ -209,7 +202,7 @@ namespace Native::Owning::Blocks {
         }
     }
 
-    fn runs(checks: Bool, p: Program, fuel, depth: ℕ) → Runs_to {
+    fn runs(checks: Bool, p: Program, fuel, depth: ℕ) → Runner {
         match depth {
             0 => λ _ _ => None,
             _ + 1 with (deeper) => λ f v => match p(f) {
@@ -291,7 +284,7 @@ namespace Native::Owning::Blocks {
     }
 
     theorem run_right(
-        R: Runs_to, D: Does,
+        R: Runner, D: Does,
         calls: (f: Native::Routine) → (v: Vals(f.params)) → (x: Left(f.ways)) → R(f, v) = Some(x) → D(f, v, x),
         fuel: ℕ, outs: Ways, ts: Scope, c: Code(outs, ts),
     ):
@@ -425,7 +418,7 @@ namespace Native::Owning::Blocks {
     // # Before and after
 
     // The heap is a room of a size that never changes.
-    fn H_ → InHeap::Heap_code { InHeap::FixedHeap::code }
+    fn H_ → InHeap::HeapCode { InHeap::FixedHeap::code }
 
     struct Part {
         self_: Native::Routine,

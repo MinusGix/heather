@@ -25,7 +25,7 @@ namespace Places::Short {
     }
 
     // What `f` says of names is no more than what `g` says of the registers.
-    struct Says_less(n: ℕ → ℕ, f, g: Facts) {
+    struct SaysLess(n: ℕ → ℕ, f, g: Facts) {
         use_: (x: Name) → Named(n, x) → f.use_(name_there(n, x)) → g.use_(x),
         know: (x, y: Name) → Named(n, x) → Named(n, y) → Mild(f.know(name_there(n, x), name_there(n, y)), g.know(x, y)),
         split: (i, j: ℕ) → f.split(i, j) → g.split(i, j),
@@ -89,7 +89,7 @@ namespace Places::Short {
         no: Nameless(k, t),
         n: ℕ → ℕ, f, g: Facts,
         w: Weaker(facts(k, t), f),
-        h: Says_less(n, f, g),
+        h: SaysLess(n, f, g),
     ): Weaker(renamed(n, facts(k, t)), g) {
         let F := facts(k, t);
         Weaker::mk(
@@ -129,7 +129,7 @@ namespace Places::Short {
         same_: (x: Name) → Named(n, x) → name_there(m, x) = name_there(n, x),
         steady: (i, j: ℕ) → i < old → j < old → k <= i → k <= j → Here(row_at(t, i)) → Here(row_at(t, j)) → Here(row_at(u, i)) → Here(row_at(u, j)) → pair_of(u, i, j) = pair_of(t, i, j),
         taken: ∀ i < old, k <= i → Here(row_at(t, i)) → Here(row_at(u, i)) → from_of(row_at(u, i)) = from_of(row_at(t, i)),
-    ): Says_less(n, facts(k, t), renamed(m, facts(k, u))) {
+    ): SaysLess(n, facts(k, t), renamed(m, facts(k, u))) {
         let rows: (i: ℕ) → Listed(xs, i) → Stayed(t.size, compares(k, old, i), row_at(t, i), row_at(u, i)) :=
             λ i l => row_stayed(_, _, _, _)(still_row(k, old, t.size, t, u, xs)(h, i, l));
         let owner_says: (i, j: ℕ) → compares(k, old, i) → Listed(xs, i) → Here(row_at(t, i)) → Here(row_at(t, j)) → Allowed(pair_of(t, i, j), pair_of(u, i, j)) :=
@@ -142,7 +142,7 @@ namespace Places::Short {
             },
         };
         let F := facts(k, u);
-        Says_less::mk(
+        SaysLess::mk(
             λ x s => facts_use(k, t, _, _, λ i e a => cong_fn(F.use_, same_(x, s)).trans(read_use(k, u, _, i, e).trans(rows(i, named(x, s, i, e, used_here(_)(a))).use_(a)))),
             λ x y s w => facts_know(k, t, _, _, _, λ i j e f a b => {
                 let l := named(x, s, i, e, a);
@@ -182,7 +182,7 @@ namespace Places::Short {
     }
 
     // Two registers never have one name, except for 0.
-    fn One_each(n: ℕ → ℕ) → Sort { (r, q: ℕ) → n(r) = n(q) → (n(r) = 0 → Empty) → r = q }
+    fn OneEach(n: ℕ → ℕ) → Sort { (r, q: ℕ) → n(r) = n(q) → (n(r) = 0 → Empty) → r = q }
 
     inductive How(n, after_: ℕ → ℕ, d, new: ℕ, x: Name) {
         is_new(is_: x = Name::reg(d), that: is_reg(d, x), there: is_reg(new, name_there(after_, x))),
@@ -212,7 +212,7 @@ namespace Places::Short {
         f: Facts, u: Bool, row, col, row2, col2: Name → Know, src: Source → Bool,
         rows: (y: Name) → row(name_there(n, y)) = row2(y),
         cols: (y: Name) → col(name_there(n, y)) = col2(y),
-    ): Says_less(after_, with_reg(f, new, u, row, col, src), with_reg(renamed(n, f), d, u, row2, col2, src)) {
+    ): SaysLess(after_, with_reg(f, new, u, row, col, src), with_reg(renamed(n, f), d, u, row2, col2, src)) {
         let F := with_reg(f, new, u, row, col, src);
         let G := with_reg(renamed(n, f), d, u, row2, col2, src);
         let same_use: (x: Name) → F.use_(name_there(after_, x)) = G.use_(x) := λ x => match kind_of(N, x) {
@@ -239,7 +239,7 @@ namespace Places::Short {
                 side_false(_, _, _, a).symm,
             )),
         };
-        Says_less::mk(λ x _ h => same_use(x).symm.trans(h), λ x y _ _ => mild_same(_, _, same_know(x, y)), λ _ _ h => h, λ x z _ h => Eq::trans(
+        SaysLess::mk(λ x _ h => same_use(x).symm.trans(h), λ x y _ _ => mild_same(_, _, same_know(x, y)), λ _ _ h => h, λ x z _ h => Eq::trans(
             match kind_of(N, x) {
                 is_new(_, a, b) => side_true(_, _, _, a).trans(side_true(_, _, _, b).symm),
                 is_old(a, b, e) =>
@@ -254,7 +254,7 @@ namespace Places::Short {
     theorem same_there(
         { n, after_: ℕ → ℕ }, { d, new: ℕ },
         N: New(n, after_, d, new),
-        once: One_each(n),
+        once: OneEach(n),
         m, y: Name,
         some: Named(after_, y),
     ): same_name(name_there(n, m), name_there(after_, y)) → same_name(m, y) {
@@ -299,7 +299,7 @@ namespace Places::Short {
     theorem pair_there(
         { n, after_: ℕ → ℕ }, { d, new: ℕ },
         N: New(n, after_, d, new),
-        once: One_each(n),
+        once: OneEach(n),
         m, x, y: Name,
         a: Named(after_, x),
         b: Named(after_, y),
@@ -321,14 +321,14 @@ namespace Places::Short {
     theorem far_less(
         { n, after_: ℕ → ℕ }, { d, new: ℕ },
         N: New(n, after_, d, new),
-        once: One_each(n),
+        once: OneEach(n),
         f, g: Facts,
-        h: Says_less(after_, f, g),
+        h: SaysLess(after_, f, g),
         far: List<Name>,
-    ): Says_less(after_, far_facts(f, new, each(name_there(n), far)), far_facts(g, d, far)) {
+    ): SaysLess(after_, far_facts(f, new, each(name_there(n), far)), far_facts(g, d, far)) {
         match far {
             [] => h,
-            [m, ..more] with (ih) => Says_less::mk(
+            [m, ..more] with (ih) => SaysLess::mk(
                 ih.use_,
                 λ x y a b => {
                     let u := name_there(after_, x);
@@ -346,9 +346,9 @@ namespace Places::Short {
 
     theorem op_less(
         k: ℕ, p: Known, o: Op, f: Facts,
-        once: One_each(now(p)),
+        once: OneEach(now(p)),
         new: (d: ℕ) → New(now(p), at_or(set_at(unused(k, p), d)(p.now), 0), d, unused(k, p)),
-    ): Says_less(now(do_op(k, p, o)), after(k, f, as_names(now(p), unused(k, p), o)), after(k, renamed(now(p), f), o)) {
+    ): SaysLess(now(do_op(k, p, o)), after(k, f, as_names(now(p), unused(k, p), o)), after(k, renamed(now(p), f), o)) {
         match o {
             word(d, _, _) => with_less(new(d), f, _, _, _, _, _, _, λ _ => Refl(), λ _ => Refl()),
             full(d, _) => with_less(new(d), f, _, _, _, _, _, _, λ _ => Refl(), λ _ => Refl()),
@@ -383,8 +383,8 @@ namespace Places::Short {
                 }),
                 far,
             ),
-            store_word(_, _) => Says_less::mk(λ _ _ h => h, λ _ _ _ _ _ _ h => h, λ _ _ h => h, λ _ _ _ h => h),
-            store_ref(_, _) => Says_less::mk(
+            store_word(_, _) => SaysLess::mk(λ _ _ h => h, λ _ _ _ _ _ _ h => h, λ _ _ h => h, λ _ _ _ h => h),
+            store_ref(_, _) => SaysLess::mk(
                 λ x _ => match x {
                     reg(_) => λ h => h,
                     root(_) => λ h => h,
@@ -573,7 +573,7 @@ namespace Places::Short {
 
     theorem same_still(
         n, m: ℕ → ℕ,
-        once: One_each(m),
+        once: OneEach(m),
         c: Call, b: List<ℕ × ℕ>, f, g: Facts, x: Name, l: ℕ,
         some: m(l) = 0 → Empty,
     ):
@@ -605,7 +605,7 @@ namespace Places::Short {
 
     theorem same_new_row(
         k: ℕ, n, after_, m: ℕ → ℕ,
-        once: One_each(m),
+        once: OneEach(m),
         c: Call, b: List<ℕ × ℕ>, f, g: Facts, x, y: Name,
         C: Came(c, with_names(n, c, b), n, after_, m, y),
     ):
@@ -636,11 +636,11 @@ namespace Places::Short {
     // What a call leaves says the same of names as of registers.
     theorem call_less(
         k: ℕ, n, after_, m: ℕ → ℕ,
-        once: One_each(m),
+        once: OneEach(m),
         c: Call, b: List<ℕ × ℕ>, f, g: Facts, steady: ℕ → Bool,
         came: (y: Name) → Named(after_, y) → Came(c, with_names(n, c, b), n, after_, m, y),
     ):
-        Says_less(after_, returned(k, f, with_names(n, c, b), g, steady), returned(k, renamed(n, f), c, renamed(m, g), steady))
+        SaysLess(after_, returned(k, f, with_names(n, c, b), g, steady), returned(k, renamed(n, f), c, renamed(m, g), steady))
     {
         let c2 := with_names(n, c, b);
         let F := returned(k, f, c2, g, steady);
@@ -676,6 +676,6 @@ namespace Places::Short {
             root(i) =>
                 λ _ => cong_fn(f.not_from(Name::root(i), z).and(), every_at(_, _, same_count(n, c, b), λ j => cong_fn(λ (p: Bool) => p || moved(k, f, c2, g, Name::root(j), z), same_lent(n, c, b, f, j, i)).trans(cong_fn(lent_not_in(renamed(n, f), c, j, i).or(), same_moved(k, n, m, c, b, f, g, Name::root(j), z))))),
         };
-        Says_less::mk(λ x a h => use_(x, a).symm.trans(h), λ x y a d => mild_same(_, _, know(x, y, a, d)), λ i j h => split(i, j).symm.trans(h), λ x z a h => from(x, z, a).symm.trans(h))
+        SaysLess::mk(λ x a h => use_(x, a).symm.trans(h), λ x y a d => mild_same(_, _, know(x, y, a, d)), λ i j h => split(i, j).symm.trans(h), λ x z a h => from(x, z, a).symm.trans(h))
     }
 }

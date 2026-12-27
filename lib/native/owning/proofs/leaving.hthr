@@ -91,10 +91,10 @@ namespace Native::Owning::InHeap {
 
     theorem lies_too(
         { bs, after: Contents }, { at_: ℕ }, { wide: Width }, { slots: List<Option<BitVec(bits(wide))>> },
-        l: Lies_there(wide, bs, at_, slots),
+        l: LiesThere(wide, bs, at_, slots),
         same_: after(at_) = bs(at_),
-    ): Lies_there(wide, after, at_, slots) {
-        Lies_there::mk(l.ws, same_.trans(l.here), l.kept)
+    ): LiesThere(wide, after, at_, slots) {
+        LiesThere::mk(l.ws, same_.trans(l.here), l.kept)
     }
 
     theorem kept_too(
@@ -193,8 +193,8 @@ namespace Native::Owning::InHeap {
 
     // What the parts of a jump say together. `now` is before it, and in `all` everything that nobody needs is given back, but
     // the blocks that go to the label are still ours.
-    struct Before_jump<X>(C: Heap_code, H: Heap_is::<X>(C), was: Contents, given: List<ℕ>, now, after, all: Now, vals, t, u: Table<Value>, m, m2: X, keeps, vs, ns: List<ℕ>, zs: List<Value>, s: In_step(C, H, was, given, now, vals, t, m), s2: In_step(C, H, was, given, all, vals, u, m2)) {
-        on: Handed_on(now, after, vs),
+    struct BeforeJump<X>(C: HeapCode, H: HeapIs::<X>(C), was: Contents, given: List<ℕ>, now, after, all: Now, vals, t, u: Table<Value>, m, m2: X, keeps, vs, ns: List<ℕ>, zs: List<Value>, s: InStep(C, H, was, given, now, vals, t, m), s2: InStep(C, H, was, given, all, vals, u, m2)) {
+        on: HandedOn(now, after, vs),
         g: Going(s.bs, t, s.who, ns, zs, vs),
         kept: (v: ℕ) → Places::has(keeps, v) → Places::has(after.ours, v),
         gave: Gave(now, all, without(after.ours, keeps)),
@@ -203,10 +203,10 @@ namespace Native::Owning::InHeap {
 
     // A block that is still ours goes to the label, or the label keeps it.
     theorem kept_or_goes<X>(
-        { C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents }, { given: List<ℕ> }, { now, after, all: Now },
+        { C: HeapCode }, { H: HeapIs::<X>(C) }, { was: Contents }, { given: List<ℕ> }, { now, after, all: Now },
         { vals, t, u: Table<Value> }, { m, m2: X }, { keeps, vs, ns: List<ℕ> }, { zs: List<Value> },
-        { s: In_step(C, H, was, given, now, vals, t, m) }, { s2: In_step(C, H, was, given, all, vals, u, m2) },
-        b: Before_jump(C, H, was, given, now, after, all, vals, t, u, m, m2, keeps, vs, ns, zs, s, s2),
+        { s: InStep(C, H, was, given, now, vals, t, m) }, { s2: InStep(C, H, was, given, all, vals, u, m2) },
+        b: BeforeJump(C, H, was, given, now, after, all, vals, t, u, m, m2, keeps, vs, ns, zs, s, s2),
         c, v: ℕ,
         has_: s2.who(c) = Some(v),
     ): Places::has(keeps, v) ∨ Places::has(vs, v) {
@@ -227,10 +227,10 @@ namespace Native::Owning::InHeap {
 
     // One that goes to the label has the same name and is as it was, until the jump.
     theorem goes_on<X>(
-        { C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents }, { given: List<ℕ> }, { now, after, all: Now },
+        { C: HeapCode }, { H: HeapIs::<X>(C) }, { was: Contents }, { given: List<ℕ> }, { now, after, all: Now },
         { vals, t, u: Table<Value> }, { m, m2: X }, { keeps, vs, ns: List<ℕ> }, { zs: List<Value> },
-        { s: In_step(C, H, was, given, now, vals, t, m) }, { s2: In_step(C, H, was, given, all, vals, u, m2) },
-        b: Before_jump(C, H, was, given, now, after, all, vals, t, u, m, m2, keeps, vs, ns, zs, s, s2),
+        { s: InStep(C, H, was, given, now, vals, t, m) }, { s2: InStep(C, H, was, given, all, vals, u, m2) },
+        b: BeforeJump(C, H, was, given, now, after, all, vals, t, u, m, m2, keeps, vs, ns, zs, s, s2),
         c, v: ℕ,
         in_: Places::has(vs, v),
         has_: s.who(c) = Some(v),
@@ -243,12 +243,12 @@ namespace Native::Owning::InHeap {
 
     // **What the label gets.**
     theorem handed_right<X>(
-        { C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents }, { given: List<ℕ> }, { now, after, all: Now },
+        { C: HeapCode }, { H: HeapIs::<X>(C) }, { was: Contents }, { given: List<ℕ> }, { now, after, all: Now },
         { vals, t, u: Table<Value> }, { m, m2: X }, { vs, ns: List<ℕ> }, { zs: List<Value> },
-        { s: In_step(C, H, was, given, now, vals, t, m) }, { s2: In_step(C, H, was, given, all, vals, u, m2) },
-        to: Label, b: Before_jump(C, H, was, given, now, after, all, vals, t, u, m, m2, to.keeps, vs, ns, zs, s, s2),
+        { s: InStep(C, H, was, given, now, vals, t, m) }, { s2: InStep(C, H, was, given, all, vals, u, m2) }, to: Label,
+        b: BeforeJump(C, H, was, given, now, after, all, vals, t, u, m, m2, to.keeps, vs, ns, zs, s, s2),
         ys: List<Value>,
-        heap: Heap_comes(C, H, t, to.heap, m2, b.g.new, ys),
+        heap: HeapComes(C, H, t, to.heap, m2, b.g.new, ys),
     ): Handed(C, H, was, given, now, t, s.who, s.bs, to, zs, ys) {
         let keeps := to.keeps;
         have not_gone: (v: ℕ) → Places::has(keeps, v) → Places::has(vs, v) = false :=
@@ -308,9 +308,9 @@ namespace Native::Owning::InHeap {
 
     // Behind the blocks that go back comes the jump. It has the heap, or the heap is still the one that the label has.
     theorem jump_ends<X>(
-        { C: Heap_code }, D: Does, { H: Heap_is::<X>(C) }, { was: Contents }, { given: List<ℕ> }, { after, all: Now },
+        { C: HeapCode }, D: Does, { H: HeapIs::<X>(C) }, { was: Contents }, { given: List<ℕ> }, { after, all: Now },
         { vals, t, u: Table<Value> }, { m2: X },
-        s2: In_step(C, H, was, given, all, vals, u, m2),
+        s2: InStep(C, H, was, given, all, vals, u, m2),
         heap: Option<List<ℕ>>,
         fits: (h: List<ℕ>) → heap = Some(h) → ∃ vs: List<Value>, vals_at(t, h) = Some(vs),
         g: Grows(t, u),
@@ -318,7 +318,7 @@ namespace Native::Owning::InHeap {
         l: ℕ, ns: List<ℕ>, new: List<Value>,
         there: vals_at(t, ns) = Some(new),
         c: Raw, { Q: End },
-        on: (ys: List<Value>) → Heap_comes(C, H, t, heap, m2, new, ys) → Q(l, ys),
+        on: (ys: List<Value>) → HeapComes(C, H, t, heap, m2, new, ys) → Q(l, ys),
     ): jump_with(heap, l, ns)(after) = Out::ok(c) → Ends(D, c, u, Q) {
         have now_: vals_at(u, after.heap) = Some(H.moving(m2)) := { rw(same_heap); s2.heap };
         match heap {
@@ -346,16 +346,16 @@ namespace Native::Owning::InHeap {
     // What is still ours and what the label doesn't keep goes back, and then it jumps. `h` is what the step knows, and in `now`
     // more may be ours, such as what is on its way to the label. `new` are the values that go there.
     theorem leave_core<X>(
-        C: Heap_code, D: Does, K: In_code::<X>(C, D), was: Contents, given: List<ℕ>, now, h: Now, vals, t: Table<Value>,
-        m: X, s: In_step(C, K.is_, was, given, now, vals, t, m), ns: List<ℕ>, new: List<Value>,
+        C: HeapCode, D: Does, K: InCode::<X>(C, D), was: Contents, given: List<ℕ>, now, h: Now, vals, t: Table<Value>,
+        m: X, s: InStep(C, K.is_, was, given, now, vals, t, m), ns: List<ℕ>, new: List<Value>,
         there: vals_at(t, ns) = Some(new),
         ls: List<Label>, up, l: ℕ,
-        fits: Label_fits(label_at(ls, l), vals, t),
+        fits: LabelFits(label_at(ls, l), vals, t),
         like: Like(h, now, without(h.ours, label_at(ls, l).keeps)),
         c: Raw,
         is: leave_to(C, ls, up, l, ns, h) = Out::ok(c),
         Q: End,
-        lands: ((v: ℕ) → Places::has(label_at(ls, l).keeps, v) → Places::has(h.ours, v)) → (all: Now) → (u: Table<Value>) → (m2: X) → (s2: In_step(C, K.is_, was, given, all, vals, u, m2)) → Gave(now, all, without(h.ours, label_at(ls, l).keeps)) → Stayed(now, all, s.who, s2.who, s.bs, s2.bs, vals.size) → (ys: List<Value>) → Heap_comes(C, K.is_, t, label_at(ls, l).heap, m2, new, ys) → Q(up + l, ys),
+        lands: ((v: ℕ) → Places::has(label_at(ls, l).keeps, v) → Places::has(h.ours, v)) → (all: Now) → (u: Table<Value>) → (m2: X) → (s2: InStep(C, K.is_, was, given, all, vals, u, m2)) → Gave(now, all, without(h.ours, label_at(ls, l).keeps)) → Stayed(now, all, s.who, s2.who, s.bs, s2.bs, vals.size) → (ys: List<Value>) → HeapComes(C, K.is_, t, label_at(ls, l).heap, m2, new, ys) → Q(up + l, ys),
     ): Ends(D, c, t, Q) {
         let to := label_at(ls, l);
         rw(leave_to) in is;
@@ -368,12 +368,12 @@ namespace Native::Owning::InHeap {
 
     // **Leaving to a label.** `h` is what the step knows after the values were handed on.
     theorem leave_ends<X>(
-        C: Heap_code, D: Does, K: In_code::<X>(C, D), was: Contents, given: List<ℕ>, now, h: Now, vals, t: Table<Value>,
-        m: X, s: In_step(C, K.is_, was, given, now, vals, t, m), vs, ns: List<ℕ>, zs: List<Value>,
-        on: Handed_on(now, h, vs),
+        C: HeapCode, D: Does, K: InCode::<X>(C, D), was: Contents, given: List<ℕ>, now, h: Now, vals, t: Table<Value>,
+        m: X, s: InStep(C, K.is_, was, given, now, vals, t, m), vs, ns: List<ℕ>, zs: List<Value>,
+        on: HandedOn(now, h, vs),
         g: Going(s.bs, t, s.who, ns, zs, vs),
         ls: List<Label>, up, l: ℕ,
-        fits: Label_fits(label_at(ls, l), vals, t),
+        fits: LabelFits(label_at(ls, l), vals, t),
         c: Raw,
         is: leave_to(C, ls, up, l, ns, h) = Out::ok(c),
         Q: End,
@@ -384,6 +384,6 @@ namespace Native::Owning::InHeap {
             let i := without_in(h.ours, to.keeps, v, in_);
             on.others(v, not_so(_, λ goes => impossible_tf(i.fst.symm.trans(on.gone(v, goes).fst))))
         });
-        leave_core(C, D, K, was, given, now, h, vals, t, m, s, ns, g.new, g.there, ls, up, l, fits, like, c, is, Q, λ kept all u m2 s2 gave stayed ys heap => lands(ys, handed_right(to, Before_jump::mk(on, g, kept, gave, stayed), ys, heap)))
+        leave_core(C, D, K, was, given, now, h, vals, t, m, s, ns, g.new, g.there, ls, up, l, fits, like, c, is, Q, λ kept all u m2 s2 gave stayed ys heap => lands(ys, handed_right(to, BeforeJump::mk(on, g, kept, gave, stayed), ys, heap)))
     }
 }

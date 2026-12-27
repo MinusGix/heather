@@ -1,4 +1,4 @@
-// What has to be true of the step that puts the heap in (`memory`). This is only the statement: `Step_right`, at the
+// What has to be true of the step that puts the heap in (`memory`). This is only the statement: `StepRight`, at the
 // end. docs/native/push-to-memory.md explains it, and examples/blocks_met.hthr has programs that meet its conditions.
 //
 // In order: how far a program comes, what a heap has to do in the code, which blocks lie where, and the statement.
@@ -56,12 +56,12 @@ namespace Native::Owning::InHeap {
     // the call.
     fn over(ks: List<Lent>, a, b: Outside) → Outside { λ k => Bool::select(is_kind(k, ks), a(k), b(k)) }
 
-    fn Same_outside(a, b: Outside) → Sort { (k: Lent) → a(k) = b(k) }
+    fn SameOutside(a, b: Outside) → Sort { (k: Lent) → a(k) = b(k) }
 
     // Where a loop gets to.
-    inductive Some_rounds<A>(round: A → A → Sort): A → A → Sort {
-        none(a: A): Some_rounds(round, a, a),
-        more(a, b, c: A, one: round(a, b), rest: Some_rounds(round, b, c)): Some_rounds(round, a, c),
+    inductive SomeRounds<A>(round: A → A → Sort): A → A → Sort {
+        none(a: A): SomeRounds(round, a, a),
+        more(a, b, c: A, one: round(a, b), rest: SomeRounds(round, b, c)): SomeRounds(round, a, c),
     }
 
     // What a program asks for: so many items, and how wide each is.
@@ -95,20 +95,20 @@ namespace Native::Owning::InHeap {
             jump(_, _, _, _, _) => λ _ _ _ => Empty,
             set(outs, ts, o, xs, _) with (rest) => λ e n w => {
                 let v := Native::read(native::op::Native::takes(o), e)(xs);
-                asks_here(o)(v)(n) × Same_outside(w, outside(e)) ∨ native::op::Native::Fine(o)(v) × rest(push(e, native::op::Native::compute(o)(v)), n, w)
+                asks_here(o)(v)(n) × SameOutside(w, outside(e)) ∨ native::op::Native::Fine(o)(v) × rest(push(e, native::op::Native::compute(o)(v)), n, w)
             },
             branch(_, _, c, _, _) with (yes, no) =>
                 λ e n w => Taken(Native::look(e, c), yes(e, n, w), no(e, n, w)),
             block(outs, ts, us, first_, _) with (first, then) =>
                 λ e n w => first(e, n, w) ∨ ∃ v: Vals(us), Native::Goes(D, [us, ..outs], ts, first_)(e, Inl(v)) × then(push_vals(us)(ts, e, v), n, w),
             repeat(outs, ts, us, begin_, body_) with (body) =>
-                λ e n w => ∃ v: Vals(us), Some_rounds::<Vals(us)>(λ s t => Native::Goes(D, [us, ..outs], Table::push_all(us)(ts), body_)(push_vals(us)(ts, e, s), Inl(t)), Native::read(us, e)(begin_), v) × body(push_vals(us)(ts, e, v), n, w),
+                λ e n w => ∃ v: Vals(us), SomeRounds::<Vals(us)>(λ s t => Native::Goes(D, [us, ..outs], Table::push_all(us)(ts), body_)(push_vals(us)(ts, e, s), Inl(t)), Native::read(us, e)(begin_), v) × body(push_vals(us)(ts, e, v), n, w),
             call(outs, ts, f, xs, _) =>
-                λ e n w => ∃ inner: Outside, C(f, Native::read(f.params, e)(xs), n, inner) × Same_outside(w, over(things_of(f.params), inner, outside(e))),
+                λ e n w => ∃ inner: Outside, C(f, Native::read(f.params, e)(xs), n, inner) × SameOutside(w, over(things_of(f.params), inner, outside(e))),
         }
     }
 
-    fn Asks_once(
+    fn AsksOnce(
         D: Does,
         C: Comes,
         f: Native::Routine,
@@ -124,10 +124,10 @@ namespace Native::Owning::InHeap {
     }
 
     // As `RunsTo`, for calls that go at most so deep.
-    fn Asks_to(p: Program, depth: ℕ) → Comes {
+    fn AsksTo(p: Program, depth: ℕ) → Comes {
         match depth {
             0 => λ _ _ _ _ => Empty,
-            depth + 1 with (deeper) => λ f v n w => Asks_once(RunsTo(p, depth), deeper, f, p(f), v, n, w),
+            depth + 1 with (deeper) => λ f v n w => AsksOnce(RunsTo(p, depth), deeper, f, p(f), v, n, w),
         }
     }
 
@@ -161,7 +161,7 @@ namespace Native::Owning::InHeap {
     }
 
     // Called with these values, the routine returns in this way with those.
-    fn Does_so(D: Does, f: Native::Routine, vs: List<Value>, way: ℕ, xs: List<Value>) → Sort {
+    fn DoesSo(D: Does, f: Native::Routine, vs: List<Value>, way: ℕ, xs: List<Value>) → Sort {
         ∃ v: Vals(f.params), ∃ y: Left(f.ways), ((listed(f.params)(v) = vs) × (returned(f.ways)(y) = (way, xs))) × D(f, v, y)
     }
 
@@ -184,7 +184,7 @@ namespace Native::Owning::InHeap {
 
     // The code has these values of a heap `m`: the steady ones and `moving(m)`. `Holds(m, bs)` says that `m` has the blocks
     // `bs`.
-    struct Heap_is<X>(C: Heap_code) {
+    struct HeapIs<X>(C: HeapCode) {
         steady: List<Value>,
         steady_types: types(steady) = C.steady,
         moving: X → List<Value>,
@@ -193,7 +193,7 @@ namespace Native::Owning::InHeap {
     }
 
     // The routine `f` of the heap gets the heap `m` and these values, and returns these, with the heap `after`.
-    fn Heap_does<X>(
+    fn HeapDoes<X>(
         D: Does,
         steady: List<Value>,
         moving: X → List<Value>,
@@ -202,11 +202,11 @@ namespace Native::Owning::InHeap {
         vs, xs: List<Value>,
         after: X,
     ) → Sort {
-        Does_so(D, f, steady ++ moving(m) ++ vs, 0, xs ++ moving(after))
+        DoesSo(D, f, steady ++ moving(m) ++ vs, 0, xs ++ moving(after))
     }
 
     // There was room for `a + b` items of this width, and now they are a block, with something in it.
-    struct Took<X>(C: Heap_code, D: Does, H: Heap_is::<X>(C), w: Width, m: X, bs: Contents, a, b: u64) {
+    struct Took<X>(C: HeapCode, D: Does, H: HeapIs::<X>(C), w: Width, m: X, bs: Contents, a, b: u64) {
         at_: u64,
         after: X,
         found: List<BitVec(bits(w))>,
@@ -215,42 +215,42 @@ namespace Native::Owning::InHeap {
         fits: both_(a, b) < pow(2, 64),
         free: bs(at_.toNat()) = None,
         now: H.Holds(after, with_block(bs, at_.toNat(), Some(Items::mk(w, found)))),
-        does_: Heap_does(D, H.steady, H.moving, take_routine(C, w), m, [word_value(a), word_value(b)], [bit_value(true), word_value(at_)], after),
+        does_: HeapDoes(D, H.steady, H.moving, take_routine(C, w), m, [word_value(a), word_value(b)], [bit_value(true), word_value(at_)], after),
     }
 
     // All blocks are as before, but the heap may be another one: it can have asked somebody.
-    struct Took_none<X>(C: Heap_code, D: Does, H: Heap_is::<X>(C), w: Width, m: X, bs: Contents, a, b: u64, yes: Bool) {
+    struct TookNone<X>(C: HeapCode, D: Does, H: HeapIs::<X>(C), w: Width, m: X, bs: Contents, a, b: u64, yes: Bool) {
         at_: u64,
         after: X,
         now: H.Holds(after, bs),
-        does_: Heap_does(D, H.steady, H.moving, take_routine(C, w), m, [word_value(a), word_value(b)], [bit_value(yes), word_value(at_)], after),
+        does_: HeapDoes(D, H.steady, H.moving, take_routine(C, w), m, [word_value(a), word_value(b)], [bit_value(yes), word_value(at_)], after),
     }
 
     // This is all that the step has to know of a heap: what its four routines do to the blocks, for each width of items that it has them for. `D` says what the routines of
     // the new program do, and `No(m, n)` why the heap `m` hasn't got room for the items `n`. More than a word can count are more than
     // there are. A block without places is nowhere, and nothing happens if one is taken or given back.
-    struct In_code<X>(C: Heap_code, D: Does) {
-        is_: Heap_is::<X>(C),
+    struct InCode<X>(C: HeapCode, D: Does) {
+        is_: HeapIs::<X>(C),
         No: X → Wanted → Sort,
-        takes: (w: Width) → has_width(C, w) → (m: X) → (bs: Contents) → is_.Holds(m, bs) → (a, b: u64) → 0 < both_(a, b) → Took(C, D, is_, w, m, bs, a, b) ∨ ∃ t: Took_none(C, D, is_, w, m, bs, a, b, false), pow(2, 64) <= both_(a, b) ∨ No(t.after, Wanted::mk(w, both_(a, b))),
-        takes_none: (w: Width) → has_width(C, w) → (m: X) → (bs: Contents) → is_.Holds(m, bs) → (a, b: u64) → both_(a, b) = 0 → Took_none(C, D, is_, w, m, bs, a, b, true),
-        gives: (w: Width) → has_width(C, w) → (m: X) → (bs: Contents) → is_.Holds(m, bs) → (at_, n: u64) → (old: List<BitVec(bits(w))>) → bs(at_.toNat()) = Some(Items::mk(w, old)) → old.len() = n.toNat() → 0 < old.len() → ∃ after: X, is_.Holds(after, with_block(bs, at_.toNat(), None)) × Heap_does(D, is_.steady, is_.moving, give_routine(C, w), m, [word_value(at_), word_value(n)], [], after),
-        gives_none: (w: Width) → has_width(C, w) → (m: X) → (bs: Contents) → is_.Holds(m, bs) → (at_, n: u64) → n.toNat() = 0 → ∃ after: X, is_.Holds(after, bs) × Heap_does(D, is_.steady, is_.moving, give_routine(C, w), m, [word_value(at_), word_value(n)], [], after),
-        reads: (w: Width) → has_width(C, w) → (m: X) → (bs: Contents) → is_.Holds(m, bs) → (at_, i: u64) → (old: List<BitVec(bits(w))>) → (x: BitVec(bits(w))) → bs(at_.toNat()) = Some(Items::mk(w, old)) → old.get(i.toNat()) = Some(x) → Does_so(D, read_routine(C, w), is_.steady ++ is_.moving(m) ++ [word_value(at_), word_value(i)], 0, [item_value(w, x)]),
-        writes: (w: Width) → has_width(C, w) → (m: X) → (bs: Contents) → is_.Holds(m, bs) → (at_, i: u64) → (x: BitVec(bits(w))) → (old: List<BitVec(bits(w))>) → bs(at_.toNat()) = Some(Items::mk(w, old)) → i.toNat() < old.len() → ∃ after: X, is_.Holds(after, with_block(bs, at_.toNat(), Some(Items::mk(w, old.replace(i.toNat(), x))))) × Heap_does(D, is_.steady, is_.moving, write_routine(C, w), m, [word_value(at_), word_value(i), item_value(w, x)], [], after),
+        takes: (w: Width) → has_width(C, w) → (m: X) → (bs: Contents) → is_.Holds(m, bs) → (a, b: u64) → 0 < both_(a, b) → Took(C, D, is_, w, m, bs, a, b) ∨ ∃ t: TookNone(C, D, is_, w, m, bs, a, b, false), pow(2, 64) <= both_(a, b) ∨ No(t.after, Wanted::mk(w, both_(a, b))),
+        takes_none: (w: Width) → has_width(C, w) → (m: X) → (bs: Contents) → is_.Holds(m, bs) → (a, b: u64) → both_(a, b) = 0 → TookNone(C, D, is_, w, m, bs, a, b, true),
+        gives: (w: Width) → has_width(C, w) → (m: X) → (bs: Contents) → is_.Holds(m, bs) → (at_, n: u64) → (old: List<BitVec(bits(w))>) → bs(at_.toNat()) = Some(Items::mk(w, old)) → old.len() = n.toNat() → 0 < old.len() → ∃ after: X, is_.Holds(after, with_block(bs, at_.toNat(), None)) × HeapDoes(D, is_.steady, is_.moving, give_routine(C, w), m, [word_value(at_), word_value(n)], [], after),
+        gives_none: (w: Width) → has_width(C, w) → (m: X) → (bs: Contents) → is_.Holds(m, bs) → (at_, n: u64) → n.toNat() = 0 → ∃ after: X, is_.Holds(after, bs) × HeapDoes(D, is_.steady, is_.moving, give_routine(C, w), m, [word_value(at_), word_value(n)], [], after),
+        reads: (w: Width) → has_width(C, w) → (m: X) → (bs: Contents) → is_.Holds(m, bs) → (at_, i: u64) → (old: List<BitVec(bits(w))>) → (x: BitVec(bits(w))) → bs(at_.toNat()) = Some(Items::mk(w, old)) → old.get(i.toNat()) = Some(x) → DoesSo(D, read_routine(C, w), is_.steady ++ is_.moving(m) ++ [word_value(at_), word_value(i)], 0, [item_value(w, x)]),
+        writes: (w: Width) → has_width(C, w) → (m: X) → (bs: Contents) → is_.Holds(m, bs) → (at_, i: u64) → (x: BitVec(bits(w))) → (old: List<BitVec(bits(w))>) → bs(at_.toNat()) = Some(Items::mk(w, old)) → i.toNat() < old.len() → ∃ after: X, is_.Holds(after, with_block(bs, at_.toNat(), Some(Items::mk(w, old.replace(i.toNat(), x))))) × HeapDoes(D, is_.steady, is_.moving, write_routine(C, w), m, [word_value(at_), word_value(i), item_value(w, x)], [], after),
     }
 
     // # Which blocks lie where
 
     // Each place that was written holds its item. In the others there can be anything.
-    fn Kept_places(w: Width, slots: List<Option<BitVec(bits(w))>>, ws: List<BitVec(bits(w))>) → Sort {
+    fn KeptPlaces(w: Width, slots: List<Option<BitVec(bits(w))>>, ws: List<BitVec(bits(w))>) → Sort {
         (slots.len() = ws.len()) × (i: ℕ) → (x: BitVec(bits(w))) → slots.get(i) = Some(Some(x)) → ws.get(i) = Some(x)
     }
 
-    struct Lies_there(w: Width, bs: Contents, at_: ℕ, slots: List<Option<BitVec(bits(w))>>) {
+    struct LiesThere(w: Width, bs: Contents, at_: ℕ, slots: List<Option<BitVec(bits(w))>>) {
         ws: List<BitVec(bits(w))>,
         here: bs(at_) = Some(Items::mk(w, ws)),
-        kept: Kept_places(w, slots, ws),
+        kept: KeptPlaces(w, slots, ws),
     }
 
     // `new` is what the new code has for the values `old`, if the heap has the blocks `cs`. `bs` is where their blocks are, one for each, and
@@ -258,7 +258,7 @@ namespace Native::Owning::InHeap {
     inductive Kept(cs: Contents): List<Value> → List<Value> → List<Option<ℕ>> → Sort {
         none: Kept(cs, [], [], []),
         same_value(v: Value, old, new: List<Value>, bs: List<Option<ℕ>>, plain: is_block(v.ty) = false, rest: Kept(cs, old, new, bs)): Kept(cs, [v, ..old], [v, ..new], bs),
-        block(w: Width, slots: List<Option<BitVec(bits(w))>>, at_, n: u64, old, new: List<Value>, bs: List<Option<ℕ>>, size: slots.len() = n.toNat(), some: 0 < slots.len(), lies: Lies_there(w, cs, at_.toNat(), slots), rest: Kept(cs, old, new, bs)): Kept(cs, [Value::mk(block_ty(w), slots), ..old], [word_value(at_), word_value(n), ..new], [Some(at_.toNat()), ..bs]),
+        block(w: Width, slots: List<Option<BitVec(bits(w))>>, at_, n: u64, old, new: List<Value>, bs: List<Option<ℕ>>, size: slots.len() = n.toNat(), some: 0 < slots.len(), lies: LiesThere(w, cs, at_.toNat(), slots), rest: Kept(cs, old, new, bs)): Kept(cs, [Value::mk(block_ty(w), slots), ..old], [word_value(at_), word_value(n), ..new], [Some(at_.toNat()), ..bs]),
         no_places(w: Width, at_: u64, old, new: List<Value>, bs: List<Option<ℕ>>, rest: Kept(cs, old, new, bs)): Kept(cs, [Value::mk(block_ty(w), []), ..old], [word_value(at_), word_value(BitVec::ofNat(0)), ..new], [None, ..bs]),
     }
 
@@ -300,7 +300,7 @@ namespace Native::Owning::InHeap {
     // Every block that was there and wasn't given away is as it was, and it is none of those that come back. There are no
     // others than these and the new ones. So nothing is changed that belongs to somebody else, nothing gets a second
     // owner, and nothing is lost.
-    struct Rest_stays(was, now: Contents, given, new: List<ℕ>) {
+    struct RestStays(was, now: Contents, given, new: List<ℕ>) {
         stays: (c: ℕ) → Places::has(given, c) = false → (was(c) = None → Empty) → (Places::has(new, c) = false) × (now(c) = was(c)),
         no_more: (c: ℕ) → (now(c) = None → Empty) → Places::has(new, c) ∨ (Places::has(given, c) = false) × (was(c) = None → Empty),
     }
@@ -315,10 +315,10 @@ namespace Native::Owning::InHeap {
 
     // How the new routine is called: with the heap, and `new` in place of the old arguments. It returns the heap `after`
     // and these values.
-    fn New_does<X>(
-        { C: Heap_code },
+    fn NewDoes<X>(
+        { C: HeapCode },
         D: Does,
-        H: Heap_is::<X>(C),
+        H: HeapIs::<X>(C),
         f: Native::Routine,
         m: X,
         new: List<Value>,
@@ -326,25 +326,25 @@ namespace Native::Owning::InHeap {
         after: X,
         xs: List<Value>,
     ) → Sort {
-        Does_so(D, routine_with(C, f), H.steady ++ H.moving(m) ++ new, way, H.moving(after) ++ xs)
+        DoesSo(D, routine_with(C, f), H.steady ++ H.moving(m) ++ new, way, H.moving(after) ++ xs)
     }
 
     // It returned as the old one did, and with the same.
-    struct Came_back<X>(C: Heap_code, D: Does, H: Heap_is::<X>(C), f: Native::Routine, m: X, was: Contents, given: List<ℕ>, new: List<Value>, x: Left(f.ways)) {
+    struct CameBack<X>(C: HeapCode, D: Does, H: HeapIs::<X>(C), f: Native::Routine, m: X, was: Contents, given: List<ℕ>, new: List<Value>, x: Left(f.ways)) {
         after: X,
         now: Contents,
         holds: H.Holds(after, now),
         values: List<Value>,
         blocks: List<Option<ℕ>>,
-        does_: New_does(D, H, f, m, new, returned(f.ways)(x).fst, after, values),
+        does_: NewDoes(D, H, f, m, new, returned(f.ways)(x).fst, after, values),
         kept: Kept(now, returned(f.ways)(x).snd, values, blocks),
         apart: NoDup(there_are(blocks)),
-        rest: Rest_stays(was, now, given, there_are(blocks)),
+        rest: RestStays(was, now, given, there_are(blocks)),
     }
 
     // It ran out. The old program comes to a place where it asks for `n`, there wasn't so much, and the things from
     // outside are as they are at that point: `w`. A number that no word can hold is no case of its own.
-    struct Ran_out<X>(C: Heap_code, D: Does, K: In_code::<X>(C, D), asks: Wanted → Outside → Sort, f: Native::Routine, m: X, was: Contents, given: List<ℕ>, new: List<Value>) {
+    struct RanOut<X>(C: HeapCode, D: Does, K: InCode::<X>(C, D), asks: Wanted → Outside → Sort, f: Native::Routine, m: X, was: Contents, given: List<ℕ>, new: List<Value>) {
         n: Wanted,
         w: Outside,
         asks_: asks(n, w),
@@ -354,12 +354,12 @@ namespace Native::Owning::InHeap {
         holds: K.is_.Holds(after, now),
         things: List<Value>,
         then: things_then(things_of(f.params), w) = Some(things),
-        does_: New_does(D, K.is_, f, m, new, f.ways.len(), after, things),
+        does_: NewDoes(D, K.is_, f, m, new, f.ways.len(), after, things),
         stays: (c: ℕ) → Places::has(given, c) = false → (was(c) = None → Empty) → now(c) = was(c),
     }
 
-    fn New_code(
-        C: Heap_code,
+    fn NewCode(
+        C: HeapCode,
         q: Program,
         plans: Plans,
         f: Native::Routine,
@@ -375,27 +375,27 @@ namespace Native::Owning::InHeap {
 
     // `q` is the program that the step makes of `p`. A routine without a plan is as it was, and calls none that has one.
     // What asks the world outside has no code in either, and no plan. And no name with a plan is that of a second entrance.
-    struct Step_of(C: Heap_code, p, q: Program, plans: Plans) {
-        code_: (f: Native::Routine) → (c: Code(f.ways, Table::of_list(f.params))) → p(f) = Some(c) → New_code(C, q, plans, f, c, plans(f.name)),
+    struct StepOf(C: HeapCode, p, q: Program, plans: Plans) {
+        code_: (f: Native::Routine) → (c: Code(f.ways, Table::of_list(f.params))) → p(f) = Some(c) → NewCode(C, q, plans, f, c, plans(f.name)),
         outside_: (f: Native::Routine) → p(f) = None → given(f).IsSome() → (plans(f.name) = None) × (q(f) = None),
         names_: (n: ℕ) → (takes: List<Bool>) → plans(n) = Some(takes) → leb(pow(2, 64), n) = false,
     }
 
     // What a routine gets for good are different blocks, and none of those that it reads. It may read one twice.
-    fn Sent_apart(given, read: List<ℕ>) → Sort {
+    fn SentApart(given, read: List<ℕ>) → Sort {
         NoDup(given) × (c: ℕ) → Places::has(given, c) → Places::has(read, c) = false
     }
 
     // The old program comes to an end, or it asks for more than a word can count.
-    fn Gets_on(p: Program, depth: ℕ, f: Native::Routine, v: Vals(f.params)) → Sort {
-        (∃ x: Left(f.ways), RunsTo(p, depth)(f, v, x)) ∨ ∃ n: Wanted, ∃ w: Outside, Beyond(n) × Asks_to(p, depth)(f, v, n, w)
+    fn GetsOn(p: Program, depth: ℕ, f: Native::Routine, v: Vals(f.params)) → Sort {
+        (∃ x: Left(f.ways), RunsTo(p, depth)(f, v, x)) ∨ ∃ n: Wanted, ∃ w: Outside, Beyond(n) × AsksTo(p, depth)(f, v, n, w)
     }
 
     // What comes out for one call, `v` before and `new` after: the same, or it ran out. The heap is `m` with the blocks `was`.
     fn Outcome<X>(
-        C: Heap_code,
+        C: HeapCode,
         p, q: Program,
-        K: In_code::<X>(C, Returns(q)),
+        K: InCode::<X>(C, Returns(q)),
         depth: ℕ,
         f: Native::Routine,
         takes: List<Bool>,
@@ -406,18 +406,18 @@ namespace Native::Owning::InHeap {
         blocks: List<Option<ℕ>>,
     ) → Sort {
         let given_ := sent_blocks(true, f.params)(takes, blocks);
-        (∃ x: Left(f.ways), RunsTo(p, depth)(f, v, x) × Came_back(C, Returns(q), K.is_, f, m, was, given_, new, x)) ∨ Ran_out(C, Returns(q), K, Asks_to(p, depth)(f, v), f, m, was, given_, new)
+        (∃ x: Left(f.ways), RunsTo(p, depth)(f, v, x) × CameBack(C, Returns(q), K.is_, f, m, was, given_, new, x)) ∨ RanOut(C, Returns(q), K, AsksTo(p, depth)(f, v), f, m, was, given_, new)
     }
 
     // **The new program does what the old one does, or it runs out.**
-    fn Step_right<X>(
-        C: Heap_code,
+    fn StepRight<X>(
+        C: HeapCode,
         p, q: Program,
         plans: Plans,
-        K: In_code::<X>(C, Returns(q)),
-        step_: Step_of(C, p, q, plans),
+        K: InCode::<X>(C, Returns(q)),
+        step_: StepOf(C, p, q, plans),
     ) → Sort {
-        (depth: ℕ) → (f: Native::Routine) → (takes: List<Bool>) → plans(f.name) = Some(takes) → (v: Vals(f.params)) → Gets_on(p, depth, f, v) → (m: X) → (was: Contents) → K.is_.Holds(m, was) → (new: List<Value>) → (blocks: List<Option<ℕ>>) → Kept(was, listed(f.params)(v), new, blocks) → Sent_apart(sent_blocks(true, f.params)(takes, blocks), sent_blocks(false, f.params)(takes, blocks)) → Outcome(C, p, q, K, depth, f, takes, v, m, was, new, blocks)
+        (depth: ℕ) → (f: Native::Routine) → (takes: List<Bool>) → plans(f.name) = Some(takes) → (v: Vals(f.params)) → GetsOn(p, depth, f, v) → (m: X) → (was: Contents) → K.is_.Holds(m, was) → (new: List<Value>) → (blocks: List<Option<ℕ>>) → Kept(was, listed(f.params)(v), new, blocks) → SentApart(sent_blocks(true, f.params)(takes, blocks), sent_blocks(false, f.params)(takes, blocks)) → Outcome(C, p, q, K, depth, f, takes, v, m, was, new, blocks)
     }
 
     // What a thing was asked so far.
@@ -436,7 +436,7 @@ namespace Native::Owning::InHeap {
     // **What the program had printed when it ran out is a beginning of what it prints.** If it asks for memory somewhere,
     // and the things are `w` there, and it comes to its end otherwise, then each thing at the end is a later one.
     // This is about the old program, if the step took it.
-    fn Prints_a_beginning(C: Heap_code, p, q: Program, plans: Plans, step_: Step_of(C, p, q, plans)) → Sort {
-        (depth: ℕ) → (f: Native::Routine) → (takes: List<Bool>) → plans(f.name) = Some(takes) → (v: Vals(f.params)) → (n: Wanted) → (w: Outside) → Asks_to(p, depth)(f, v, n, w) → (x: Left(f.ways)) → RunsTo(p, depth)(f, v, x) → (k: Lent) → (a, b: Value) → w(k) = Some(a) → (i: ℕ) → returned(f.ways)(x).snd.get(i) = Some(b) → b.ty = Ty::thing(k) → Earlier(a, b)
+    fn PrintsABeginning(C: HeapCode, p, q: Program, plans: Plans, step_: StepOf(C, p, q, plans)) → Sort {
+        (depth: ℕ) → (f: Native::Routine) → (takes: List<Bool>) → plans(f.name) = Some(takes) → (v: Vals(f.params)) → (n: Wanted) → (w: Outside) → AsksTo(p, depth)(f, v, n, w) → (x: Left(f.ways)) → RunsTo(p, depth)(f, v, x) → (k: Lent) → (a, b: Value) → w(k) = Some(a) → (i: ℕ) → returned(f.ways)(x).snd.get(i) = Some(b) → b.ty = Ty::thing(k) → Earlier(a, b)
     }
 }

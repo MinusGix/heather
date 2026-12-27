@@ -86,8 +86,8 @@ namespace Native::Owning::InHeap {
         now, next: Now, vals: Table<Value>, x: Value,
         same_: next.things = now.things,
         quiet: (k: Lent) → thing_in(x, k) = None,
-        t: Things_right(now, vals),
-    ): Things_right(next, vals.push(x)) {
+        t: ThingsRight(now, vals),
+    ): ThingsRight(next, vals.push(x)) {
         λ k n is => {
             let y := t(k, n, cong_fn(λ (ts: List<Lent × ℕ>) => newest(ts, k), same_).symm.trans(is));
             ⟨y.witness, (grows_one(vals, x)(_, _, y.proof.fst), newest_on_top(vals, x, k).trans(cong_fn(λ (o: Option<Value>) => or_older(o, newest_in(vals, k, vals.size)), quiet(k)).trans(y.proof.snd)))⟩
@@ -101,25 +101,25 @@ namespace Native::Owning::InHeap {
         { next: Now }, { u: Table<Value> }, { was: Contents }, { given: List<ℕ> }, { names: Names },
         { after: Contents }, { n: ℕ }, { x: Value }, { w: Where },
         placed: next.places(n) = w,
-        h: Stands_at(next, u, was, given, names, after, n, x, w),
+        h: StandsAt(next, u, was, given, names, after, n, x, w),
         { v: ℕ }, { y: Value },
         here: (v = n) × (x = y),
     ): Stands(next, u, was, given, names, after, v, y) {
-        carry(λ (y: Value) => Stands(next, u, was, given, names, after, v, y), _, _, here.snd, carry(λ (v: ℕ) => Stands(next, u, was, given, names, after, v, x), _, _, here.fst.symm, carry(λ (w: Where) => Stands_at(next, u, was, given, names, after, n, x, w), _, _, placed.symm, h)))
+        carry(λ (y: Value) => Stands(next, u, was, given, names, after, v, y), _, _, here.snd, carry(λ (v: ℕ) => Stands(next, u, was, given, names, after, v, x), _, _, here.fst.symm, carry(λ (w: Where) => StandsAt(next, u, was, given, names, after, n, x, w), _, _, placed.symm, h)))
     }
 
     // # A value that is no block
 
     // It has the number `at_` in the new code. Nothing happens to the heap.
     fn plain_new<X>(
-        { C: Heap_code },
-        { H: Heap_is::<X>(C) },
+        { C: HeapCode },
+        { H: HeapIs::<X>(C) },
         { was: Contents },
         { given: List<ℕ> },
         { now: Now },
         { vals, t: Table<Value> },
         { m: X },
-        s: In_step(C, H, was, given, now, vals, t, m),
+        s: InStep(C, H, was, given, now, vals, t, m),
         x: Value,
         plain: is_block(x.ty) = false,
         quiet: (k: Lent) → thing_in(x, k) = None,
@@ -129,7 +129,7 @@ namespace Native::Owning::InHeap {
         size: u.size = size2,
         at_: ℕ,
         there: u.get(at_) = Some(x),
-    ) → In_step(C, H, was, given, now_with(now, size2, now.heap, now.ours, put_at(now.places, vals.size, Where::here(at_))), vals.push(x), u, m) {
+    ) → InStep(C, H, was, given, now_with(now, size2, now.heap, now.ours, put_at(now.places, vals.size, Where::here(at_))), vals.push(x), u, m) {
         let next := now_with(now, size2, now.heap, now.ours, put_at(now.places, vals.size, Where::here(at_)));
         let to := nothing_changed(C, H, vals.size, s.tidy, s.holds);
         go_on(
@@ -145,7 +145,7 @@ namespace Native::Owning::InHeap {
             size,
             vals_grow(g, _)(_, s.heap),
             s.heap_long,
-            λ v is_there other => Same_for::mk(place_else(now.places, vals.size, Where::here(at_), v, other), λ free => free, Refl(), Refl()),
+            λ v is_there other => SameFor::mk(place_else(now.places, vals.size, Where::here(at_), v, other), λ free => free, Refl(), Refl()),
             λ v y is => match newest_or_old(vals, x, v, y, is) {
                 Inl(here) =>
                     Inr(new_stands(place_new(now.places, vals.size, Where::here(at_)), (plain, λ _ => there), here)),
@@ -232,23 +232,23 @@ namespace Native::Owning::InHeap {
     ): Stands(next, u, was, given, names, after, v, y) {
         have no: readable(next, v) = false :=
             cong_fn(λ (b: Bool) => b || Places::has(next.lent, v), l.ours).trans(l.lent);
-        carry(λ (w: Where) => Stands_at(next, u, was, given, names, after, v, y, w), _, _, l.placed.symm, ⟨l.slots, (l.was_, λ yes => impossible_tf(yes.symm.trans(no)))⟩)
+        carry(λ (w: Where) => StandsAt(next, u, was, given, names, after, v, y, w), _, _, l.placed.symm, ⟨l.slots, (l.was_, λ yes => impossible_tf(yes.symm.trans(no)))⟩)
     }
 
     // `mid` is what the step knows after `v0` was handed on. `n` is the new value, whose block lies at `at_`. The new code has
     // where it begins and its size as the numbers `start` and `size`.
     fn block_new<X>(
-        { C: Heap_code },
-        { H: Heap_is::<X>(C) },
+        { C: HeapCode },
+        { H: HeapIs::<X>(C) },
         { was: Contents },
         { given: List<ℕ> },
         { now: Now },
         { vals, t: Table<Value> },
         { m: X },
-        s: In_step(C, H, was, given, now, vals, t, m),
+        s: InStep(C, H, was, given, now, vals, t, m),
         mid: Now,
         v0: ℕ,
-        others: (v: ℕ) → (v = v0 → Empty) → Same_for(now, mid, v),
+        others: (v: ℕ) → (v = v0 → Empty) → SameFor(now, mid, v),
         things_: mid.things = now.things,
         lent_: mid.lent = now.lent,
         less: (v: ℕ) → Places::has(mid.ours, v) → Places::has(now.ours, v),
@@ -259,8 +259,8 @@ namespace Native::Owning::InHeap {
         m2: X,
         to: Changed(C, H, was, given, v0, s.who, s.bs, m2),
         lies: Lies(wide, to.now, at_, k, slots),
-        named: Has_name(wide, to.names, vals.size, at_, slots),
-        from: Names_from(s.who, to.names, v0, Has_it(wide, vals.size, at_, slots)),
+        named: HasName(wide, to.names, vals.size, at_, slots),
+        from: NamesFrom(s.who, to.names, v0, HasIt(wide, vals.size, at_, slots)),
         u: Table<Value>,
         g: Grows(t, u),
         size2: ℕ,
@@ -271,7 +271,7 @@ namespace Native::Owning::InHeap {
         start, size: ℕ,
         begins: u.get(start) = Some(word_value(at_)),
         places: u.get(size) = Some(word_value(k)),
-    ) → In_step(C, H, was, given, now_with(mid, size2, heap2, [vals.size, ..mid.ours], put_at(mid.places, vals.size, Where::block(start, size, wide))), vals.push(Value::mk(block_ty(wide), slots)), u, m2) {
+    ) → InStep(C, H, was, given, now_with(mid, size2, heap2, [vals.size, ..mid.ours], put_at(mid.places, vals.size, Where::block(start, size, wide))), vals.push(Value::mk(block_ty(wide), slots)), u, m2) {
         let x := Value::mk(block_ty(wide), slots);
         let next :=
             now_with(mid, size2, heap2, [vals.size, ..mid.ours], put_at(mid.places, vals.size, Where::block(start, size, wide)));
@@ -293,11 +293,11 @@ namespace Native::Owning::InHeap {
             λ v is_there other => {
                 let o := others(v, other);
                 let new_ := older_one(vals, v, is_there);
-                Same_for::mk(place_else(mid.places, vals.size, Where::block(start, size, wide), v, new_).trans(o.place), o.spent, has_cons_else(vals.size, mid.ours, v, new_).trans(o.ours), o.lent)
+                SameFor::mk(place_else(mid.places, vals.size, Where::block(start, size, wide), v, new_).trans(o.place), o.spent, has_cons_else(vals.size, mid.ours, v, new_).trans(o.ours), o.lent)
             },
             λ v y is => match newest_or_old(vals, x, v, y, is) {
                 Inl(new_) =>
-                    Inr(new_stands(here, ⟨slots, (Refl(), λ _ => Block_here::mk(at_, k, begins, places, lies, Inl((ours, named))))⟩, new_)),
+                    Inr(new_stands(here, ⟨slots, (Refl(), λ _ => BlockHere::mk(at_, k, begins, places, lies, Inl((ours, named))))⟩, new_)),
                 Inr(before) => match is_or_not(v, v0) {
                     Inl(is0) => {
                         let l := lost(y, carry(λ (v: ℕ) => vals.get(v) = Some(y), _, _, is0, before.snd));
@@ -339,19 +339,19 @@ namespace Native::Owning::InHeap {
 
     // A block of ours goes back to the heap. No value of the old code comes with it, and nobody may read `v` any more.
     fn block_gone<X>(
-        { C: Heap_code },
-        { H: Heap_is::<X>(C) },
+        { C: HeapCode },
+        { H: HeapIs::<X>(C) },
         { was: Contents },
         { given: List<ℕ> },
         { now: Now },
         { vals, t: Table<Value> },
         { m: X },
-        s: In_step(C, H, was, given, now, vals, t, m),
+        s: InStep(C, H, was, given, now, vals, t, m),
         v0: ℕ,
         lost: (y: Value) → vals.get(v0) = Some(y) → Lost(now_with(now, now.size, now.heap, without(now.ours, [v0]), now.places), v0, y),
         m2: X,
         to: Changed(C, H, was, given, v0, s.who, s.bs, m2),
-        from: Names_from(s.who, to.names, v0, λ _ _ => Empty),
+        from: NamesFrom(s.who, to.names, v0, λ _ _ => Empty),
         u: Table<Value>,
         g: Grows(t, u),
         size2: ℕ,
@@ -359,7 +359,7 @@ namespace Native::Owning::InHeap {
         heap2: List<ℕ>,
         heap_: vals_at(u, heap2) = Some(H.moving(m2)),
         heap_long: heap2.len() = C.moving.len(),
-    ) → In_step(C, H, was, given, now_with(now, size2, heap2, without(now.ours, [v0]), now.places), vals, u, m2) {
+    ) → InStep(C, H, was, given, now_with(now, size2, heap2, without(now.ours, [v0]), now.places), vals, u, m2) {
         let next := now_with(now, size2, heap2, without(now.ours, [v0]), now.places);
         go_on(
             s,
@@ -374,7 +374,7 @@ namespace Native::Owning::InHeap {
             size_,
             heap_,
             heap_long,
-            λ v _ other => Same_for::mk(Refl(), λ free => free, without_else(now.ours, v0, v, other), Refl()),
+            λ v _ other => SameFor::mk(Refl(), λ free => free, without_else(now.ours, v0, v, other), Refl()),
             λ v y is => match is_or_not(v, v0) {
                 Inl(is0) => {
                     let l := lost(y, carry(λ (v: ℕ) => vals.get(v) = Some(y), _, _, is0, is));
@@ -409,14 +409,14 @@ namespace Native::Owning::InHeap {
     // # What the step knows of one of ours
 
     // `v` is one of ours, and has the block `slots` in the old code. This is all that one_block.hthr asks for.
-    struct Ours<X>(C: Heap_code, H: Heap_is::<X>(C), was: Contents, given: List<ℕ>, now: Now, vals, t: Table<Value>, who: Names, bs: Contents, v, start, size: ℕ, wide: Width, slots: List<Option<BitVec(bits(wide))>>) {
+    struct Ours<X>(C: HeapCode, H: HeapIs::<X>(C), was: Contents, given: List<ℕ>, now: Now, vals, t: Table<Value>, who: Names, bs: Contents, v, start, size: ℕ, wide: Width, slots: List<Option<BitVec(bits(wide))>>) {
         at_: u64,
         n: u64,
         begins: t.get(start) = Some(word_value(at_)),
         places: t.get(size) = Some(word_value(n)),
         lies: Lies(wide, bs, at_, n, slots),
-        named: Has_name(wide, who, v, at_, slots),
-        once: Only_there(wide, who, v, at_, slots),
+        named: HasName(wide, who, v, at_, slots),
+        once: OnlyThere(wide, who, v, at_, slots),
     }
 
     theorem block_inj(
@@ -473,22 +473,22 @@ namespace Native::Owning::InHeap {
     }
 
     theorem ours_is<X>(
-        { C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents }, { given: List<ℕ> }, { now: Now },
-        { vals, t: Table<Value> }, { m: X }, s: In_step(C, H, was, given, now, vals, t, m), v: ℕ, wide: Width,
+        { C: HeapCode }, { H: HeapIs::<X>(C) }, { was: Contents }, { given: List<ℕ> }, { now: Now },
+        { vals, t: Table<Value> }, { m: X }, s: InStep(C, H, was, given, now, vals, t, m), v: ℕ, wide: Width,
         slots: List<Option<BitVec(bits(wide))>>,
         is: vals.get(v) = Some(Value::mk(block_ty(wide), slots)),
         mine: Places::has(now.ours, v),
         start, size: ℕ, there: Width,
         placed: now.places(v) = Where::block(start, size, there),
     ): Ours(C, H, was, given, now, vals, t, s.who, s.bs, v, start, size, wide, slots) {
-        have h0: Stands_at(now, t, was, given, s.who, s.bs, v, Value::mk(block_ty(wide), slots), Where::block(start, size, there)) :=
-            carry(λ (w: Where) => Stands_at(now, t, was, given, s.who, s.bs, v, Value::mk(block_ty(wide), slots), w), _, _, placed, s.values(v, _, is));
-        have h: Stands_at(now, t, was, given, s.who, s.bs, v, Value::mk(block_ty(wide), slots), Where::block(start, size, wide)) :=
-            carry(λ (there: Width) => Stands_at(now, t, was, given, s.who, s.bs, v, Value::mk(block_ty(wide), slots), Where::block(start, size, there)), _, _, one_width(h0.proof.fst).symm, h0);
+        have h0: StandsAt(now, t, was, given, s.who, s.bs, v, Value::mk(block_ty(wide), slots), Where::block(start, size, there)) :=
+            carry(λ (w: Where) => StandsAt(now, t, was, given, s.who, s.bs, v, Value::mk(block_ty(wide), slots), w), _, _, placed, s.values(v, _, is));
+        have h: StandsAt(now, t, was, given, s.who, s.bs, v, Value::mk(block_ty(wide), slots), Where::block(start, size, wide)) :=
+            carry(λ (there: Width) => StandsAt(now, t, was, given, s.who, s.bs, v, Value::mk(block_ty(wide), slots), Where::block(start, size, there)), _, _, one_width(h0.proof.fst).symm, h0);
         let b := h.proof.snd(cong_fn(λ (b: Bool) => b || Places::has(now.lent, v), mine));
         let eq := slots_inj(wide, _, _, h.proof.fst);
         match b.whose {
-            Inl(ours) => Ours::mk(b.at_, b.n, b.begins, b.places, carry(λ (slots: List<Option<BitVec(bits(wide))>>) => Lies(wide, s.bs, b.at_, b.n, slots), _, _, eq.symm, b.lies), carry(λ (slots: List<Option<BitVec(bits(wide))>>) => Has_name(wide, s.who, v, b.at_, slots), _, _, eq.symm, ours.snd), λ c has_ => {
+            Inl(ours) => Ours::mk(b.at_, b.n, b.begins, b.places, carry(λ (slots: List<Option<BitVec(bits(wide))>>) => Lies(wide, s.bs, b.at_, b.n, slots), _, _, eq.symm, b.lies), carry(λ (slots: List<Option<BitVec(bits(wide))>>) => HasName(wide, s.who, v, b.at_, slots), _, _, eq.symm, ours.snd), λ c has_ => {
                 let o := s.owned(c, v, has_);
                 let where_ := block_inj(_, _, _, _, _, _, placed.symm.trans(o.placed));
                 have many: slots.len() = o.slots.len() :=

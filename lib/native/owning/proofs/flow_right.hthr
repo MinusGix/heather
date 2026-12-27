@@ -40,7 +40,7 @@ namespace Places::Short {
         nameless: Nameless(k, p.rows),
         // Each register's name has a row.
         below: (r: ℕ) → up(k, now(p)(r)) < p.rows.size,
-        once: One_each(now(p)),
+        once: OneEach(now(p)),
     }
 
     // `u` comes after `t`.
@@ -122,8 +122,8 @@ namespace Places::Short {
     theorem new_once(
         { n, after_: ℕ → ℕ }, { d, new: ℕ },
         N: New(n, after_, d, new),
-        once: One_each(n),
-    ): One_each(after_) {
+        once: OneEach(n),
+    ): OneEach(after_) {
         λ r q e some => match eq_dec(d, r) {
             Inl(p) => match eq_dec(d, q) {
                 Inl(o) => Eq::trans(p, o),
@@ -450,8 +450,8 @@ namespace Places::Short {
         { n, after_: ℕ → ℕ }, d: ℕ,
         at_: after_(d) = 0,
         rest: (r: ℕ) → (d = r → Empty) → after_(r) = n(r),
-        once: One_each(n),
-    ): One_each(after_) {
+        once: OneEach(n),
+    ): OneEach(after_) {
         λ r q e some => match eq_dec(d, r) {
             Inl(p) => false_elim(some(Eq::trans(cong_fn(after_, p), at_))),
             Inr(no) => match eq_dec(d, q) {
@@ -466,14 +466,14 @@ namespace Places::Short {
     theorem given_once(
         g: Signature, back: List<ℕ × ℕ>, xs: List<ℕ>, d0: ℕ,
         old: (r: ℕ) → at_or(xs, 0)(r) < d0,
-        once: One_each(at_or(xs, 0)),
-    ): (d: ℕ) → d0 <= d → One_each(at_or(names_back(g, back, xs)(d), 0)) {
+        once: OneEach(at_or(xs, 0)),
+    ): (d: ℕ) → d0 <= d → OneEach(at_or(names_back(g, back, xs)(d), 0)) {
         match back {
             [] => λ _ _ => once,
             [b, ..back] with (ih) => λ d le => {
                 side_when(
                     gives(g, b.snd),
-                    λ (ys: List<ℕ>) => One_each(at_or(ys, 0)),
+                    λ (ys: List<ℕ>) => OneEach(at_or(ys, 0)),
                     λ _ => {
                         let ys := names_back(g, back, xs)(Succ(d));
                         new_once(
@@ -499,7 +499,7 @@ namespace Places::Short {
 
     // ## What a call that passes has shown
 
-    struct Call_tests(k: ℕ, firm, fixed: ℕ → Bool, p: Known, g: Signature, c: Call) {
+    struct CallTests(k: ℕ, firm, fixed: ℕ → Bool, p: Known, g: Signature, c: Call) {
         lent: (j, a: ℕ) → arg(c.lent, j) = Some(a) → usable(reg_row(k, p, a)),
         passed: (r, a: ℕ) → arg(c.passed, r) = Some(a) → usable(reg_row(k, p, a)),
         apart_: first_overlap(what(k, p), c.lent)(fixed_in(g)) = None,
@@ -518,7 +518,7 @@ namespace Places::Short {
     theorem call_tests(
         k: ℕ, firm: ℕ → Bool, ways: ℕ → Way, p: Known, g: Signature, c: Call,
         h: no_call(k, firm, ways, p, g, c) = None,
-    ): Call_tests(k, firm, λ j => is_fixed(ways(j)), p, g, c) {
+    ): CallTests(k, firm, λ j => is_fixed(ways(j)), p, g, c) {
         let one := none_first(_, _, h);
         let two := none_first(_, _, one.snd);
         let three := none_first(_, _, two.snd);
@@ -530,7 +530,7 @@ namespace Places::Short {
         let nine := none_first(_, _, eight.snd);
         let good := none_append(_, c.lent, c.passed, one.fst);
         let gets_ := and_parts_(_, _, none_or(_, _, seven.fst));
-        Call_tests::mk(λ j a e => not_stale(k, p, a, none_at(_, _, good.fst, j, a, e)), λ r a e => not_stale(k, p, a, none_at(_, _, good.snd, r, a, e)), two.fst, three.fst, none_or(_, _, four.fst), five.fst, six.fst, same_eq(_, _, gets_.fst), and_parts_(_, _, gets_.snd).fst, and_parts_(_, _, gets_.snd).snd, none_or(_, _, eight.fst), none_or(_, _, nine.fst), none_first(_, _, nine.snd).fst)
+        CallTests::mk(λ j a e => not_stale(k, p, a, none_at(_, _, good.fst, j, a, e)), λ r a e => not_stale(k, p, a, none_at(_, _, good.snd, r, a, e)), two.fst, three.fst, none_or(_, _, four.fst), five.fst, six.fst, same_eq(_, _, gets_.fst), and_parts_(_, _, gets_.snd).fst, and_parts_(_, _, gets_.snd).snd, none_or(_, _, eight.fst), none_or(_, _, nine.fst), none_first(_, _, nine.snd).fst)
     }
 
     // ## The rows of what comes back
@@ -586,15 +586,15 @@ namespace Places::Short {
         E: Fine(g.count, g.finish),
         firm: ℕ → Bool, ways: ℕ → Way, c: Call,
         h: no_call(k, firm, ways, p, g, c) = None,
-    ): Call_fits(k, p.rows, with_names(now(p), c, results(g, c.back)(unused(k, p))), g.finish.rows, unused(k, p)) {
+    ): CallFits(k, p.rows, with_names(now(p), c, results(g, c.back)(unused(k, p))), g.finish.rows, unused(k, p)) {
         let T := call_tests(k, firm, ways, p, g, c, h);
         let n := now(p);
         let d := unused(k, p);
         let end := g.finish.rows;
         let e: g.count = count(with_names(n, c, results(g, c.back)(d))) :=
             same_count(n, c, results(g, c.back)(d)).trans(T.many);
-        Call_fits::mk(
-            There_all::mk(
+        CallFits::mk(
+            ThereAll::mk(
                 λ j b h => {
                     let ⟨a, is_, that⟩ := arg_named(n, c.lent)(j, b, h);
                     along(λ (b: ℕ) => Here(row_at(p.rows, up(k, b))), that, used_here(_)(T.lent(j, a, is_)))
@@ -667,7 +667,7 @@ namespace Places::Short {
             root(_) => λ _ => Came::kept(Refl(), Refl(), Refl()),
         };
         let less :=
-            along(λ (m: ℕ) => Says_less(after_, returned(k, facts(k, p.rows), c2, facts(count(c2), v), firm_of(g)), returned(k, what(k, p), c, renamed(now(g.finish), facts(m, v)), firm_of(g))), same_count(n, c, R), call_less(k, n, after_, now(g.finish), E.once, c, R, facts(k, p.rows), facts(count(c2), v), firm_of(g), came));
+            along(λ (m: ℕ) => SaysLess(after_, returned(k, facts(k, p.rows), c2, facts(count(c2), v), firm_of(g)), returned(k, what(k, p), c, renamed(now(g.finish), facts(m, v)), firm_of(g))), same_count(n, c, R), call_less(k, n, after_, now(g.finish), E.once, c, R, facts(k, p.rows), facts(count(c2), v), firm_of(g), came));
         Stepped::mk(Goes::mk(Fine::mk(C.good, still_alone(F.alone, C.steady_), nameless, below, given_once(g, c.back, p.now, d, low, F.once)(d, le_same_(d))), C.steady_), says_weaker(k, u, nameless, after_, _, returned(k, what(k, p), c, leaves(k, p, g, c), firm_of(g)), C.right, less))
     }
 
@@ -690,10 +690,10 @@ namespace Places::Short {
 
     // ## The names that some register has
 
-    theorem live_below(k, n: ℕ, xs: List<ℕ>): All_below(live_names(k, n, xs), n) {
+    theorem live_below(k, n: ℕ, xs: List<ℕ>): AllBelow(live_names(k, n, xs), n) {
         match xs {
             [] => λ _ l => false_elim(l),
-            [x, .._] with (ih) => side_when(same(x, 0) || leb(n, up(k, x)), λ (ys: List<ℕ>) => All_below(ys, n), λ _ => ih, λ no => λ i l => match l {
+            [x, .._] with (ih) => side_when(same(x, 0) || leb(n, up(k, x)), λ (ys: List<ℕ>) => AllBelow(ys, n), λ _ => ih, λ no => λ i l => match l {
                 Inl(e) => along(λ (i: ℕ) => i < n, e, not_over_less(_, _, or_no(_, _)(no).snd)),
                 Inr(l) => ih(i, l),
             }),
@@ -740,7 +740,7 @@ namespace Places::Short {
         }
     }
 
-    inductive Met_name(k: ℕ, J: Joined, x, y, z: ℕ) {
+    inductive MetName(k: ℕ, J: Joined, x, y, z: ℕ) {
         lost(is_: z = 0),
         both(is_: stands_for(k, J, x, y, z)),
     }
@@ -748,18 +748,18 @@ namespace Places::Short {
     theorem met_names(k, old: ℕ, a, b: Rows, wants: ℕ → Bool, J: Joined, xs: List<ℕ>):
         (ys: List<ℕ>)
             → (r, next, q: ℕ)
-            → Met_name(k, J, at_or(xs, 0)(q), at_or(ys, 0)(q), at_or(meet_names(k, old, a, b, wants, J, xs)(ys, r, next), 0)(q))
+            → MetName(k, J, at_or(xs, 0)(q), at_or(ys, 0)(q), at_or(meet_names(k, old, a, b, wants, J, xs)(ys, r, next), 0)(q))
     {
         match xs {
-            [] => λ _ _ _ _ => Met_name::lost(Refl()),
+            [] => λ _ _ _ _ => MetName::lost(Refl()),
             [x, .._] with (ih) => λ ys r next q => match ys {
-                [] => Met_name::lost(Refl()),
+                [] => MetName::lost(Refl()),
                 [y, ..ys] => {
                     let new := differs(k, old, a, b, wants(r), x, y);
                     let z := Bool::select(new, next, x);
                     match q {
                         0 =>
-                            side_when(stands_for(k, J, x, y, z), Met_name(k, J, x, y), λ yes => Met_name::both(yes), λ _ => Met_name::lost(Refl())),
+                            side_when(stands_for(k, J, x, y, z), MetName(k, J, x, y), λ yes => MetName::both(yes), λ _ => MetName::lost(Refl())),
                         q + 1 => ih(ys, Succ(r), Bool::select(new, Succ(next), next), q),
                     }
                 },
@@ -784,8 +784,8 @@ namespace Places::Short {
         know: (x, y: Name) → Named(n, x) → Named(n, y) → f.know(name_there(n, x), name_there(n, y)) = g.know(x, y),
         split: (i, j: ℕ) → f.split(i, j) = g.split(i, j),
         from: (x: Name) → (z: Source) → Named(n, x) → f.not_from(name_there(n, x), z) = g.not_from(x, z),
-    ): Says_less(n, f, g) {
-        Says_less::mk(λ x a h => Eq::trans(use_(x, a), h), λ x y a d => mild_same(_, _, know(x, y, a, d)), λ i j h => Eq::trans(split(i, j), h), λ x z a h => Eq::trans(from(x, z, a), h))
+    ): SaysLess(n, f, g) {
+        SaysLess::mk(λ x a h => Eq::trans(use_(x, a), h), λ x y a d => mild_same(_, _, know(x, y, a, d)), λ i j h => Eq::trans(split(i, j), h), λ x z a h => Eq::trans(from(x, z, a), h))
     }
 
     theorem way_less(
@@ -803,7 +803,7 @@ namespace Places::Short {
         says_weaker(k, J.rows, nameless, now(J), renamed(there_, f), what(k, a), reads_facts(k, called(gave), J.rows, a.rows, R), equal_less(now(J), renamed(there_, f), what(k, a), λ x h => cong_fn(f.use_, same_(x, h)), λ x y h g => cong_fn(λ (x: Name) => f.know(x, name_there(there_, name_there(now(J), y))), same_(x, h)).trans(cong_fn(f.know(name_there(now(a), x)), same_(y, g))), λ _ _ => Refl(), λ x z h => cong_fn(λ (x: Name) => f.not_from(x, z), same_(x, h))))
     }
 
-    struct Two_ways(k: ℕ, t, a, b, J: Known) {
+    struct TwoWays(k: ℕ, t, a, b, J: Known) {
         goes: Goes(k, t, J),
         left: Weaker(what(k, J), what(k, a)),
         right: Weaker(what(k, J), what(k, b)),
@@ -814,14 +814,14 @@ namespace Places::Short {
         F: Fine(k, t),
         A: Goes(k, t, a),
         B: Goes(k, t, b),
-    ): Two_ways(k, t, a, b, join(k, wants, t, a, b)) {
+    ): TwoWays(k, t, a, b, join(k, wants, t, a, b)) {
         let old := t.rows.size;
         let J :=
             ways_meet(k, t.rows, a.rows, b.rows, live_names(k, old, a.now), differ(k, old, a.rows, b.rows, wants, a.now)(b.now, 0));
-        let M: Met_ways(k, t.rows, a.rows, b.rows, J) :=
+        let M: MetWays(k, t.rows, a.rows, b.rows, J) :=
             ways_right(k, t.rows, a.rows, b.rows, _, _, F.good, A.fine.good, B.fine.good, A.past, B.past, F.alone, lt_weak(_, _, big_(F)), live_below(k, old, a.now), gives_differ(k, old, a.rows, b.rows, wants, a.now)(b.now, 0));
         let u := join(k, wants, t, a, b);
-        let names: (r: ℕ) → Met_name(k, J, now(a)(r), now(b)(r), now(u)(r)) :=
+        let names: (r: ℕ) → MetName(k, J, now(a)(r), now(b)(r), now(u)(r)) :=
             met_names(k, old, a.rows, b.rows, wants, J, a.now)(b.now, 0, down(k)(old));
         let nameless := still_nameless(F, M.steady);
         let size: k < J.rows.size := lt_le(_, _, _, big_(F), M.steady.size);
@@ -842,12 +842,12 @@ namespace Places::Short {
                 along(λ (m: ℕ) => up(k, m) < J.rows.size, z, along(λ (m: ℕ) => m < J.rows.size, up_is(k, 0).trans(zero_plus(k)).symm, size)),
             Inr(some) => here_below(_, _, is_here(r, some)),
         };
-        let once: One_each(now(u)) := λ r q e some => {
+        let once: OneEach(now(u)) := λ r q e some => {
             let same_ :=
                 up_same(k, _, _, left_(r, some).symm.trans(cong_fn(λ (n: ℕ) => called(J.left, up(k, n)), e).trans(left_(q, λ z => some(e.trans(z))))));
             A.fine.once(r, q, same_, λ z => nameless_row(k, a.rows, A.fine.nameless)(along(λ (n: ℕ) => Here(row_at(a.rows, up(k, n))), z, along(λ (n: ℕ) => Here(row_at(a.rows, n)), left_(r, some), M.left.here_(_, is_here(r, some))))))
         };
-        Two_ways::mk(Goes::mk(Fine::mk(M.good, still_alone(F.alone, M.steady), nameless, below, once), M.steady), way_less(k, u, a, J.left, M.left, nameless, left_), way_less(k, u, b, J.right, M.right, nameless, right_))
+        TwoWays::mk(Goes::mk(Fine::mk(M.good, still_alone(F.alone, M.steady), nameless, below, once), M.steady), way_less(k, u, a, J.left, M.left, nameless, left_), way_less(k, u, b, J.right, M.right, nameless, right_))
     }
 
     // # A loop
@@ -937,7 +937,7 @@ namespace Places::Short {
                 along(λ (m: ℕ) => up(k, m) < t.rows.size, z, along(λ (m: ℕ) => m < t.rows.size, up_is(k, 0).trans(zero_plus(k)).symm, big_(F))),
             Inr(some) => along(λ (m: ℕ) => up(k, m) < t.rows.size, same_(r, some), F.below(r)),
         };
-        let once: One_each(now(u)) := λ r q e some => {
+        let once: OneEach(now(u)) := λ r q e some => {
             let there_: now(u)(q) = 0 → Empty := λ z => some(e.trans(z));
             F.once(r, q, Eq::trans(same_(r, some), e.trans(same_(q, there_))), λ z => some(same_(r, some).trans(z)))
         };
@@ -949,7 +949,7 @@ namespace Places::Short {
     struct Ahead(k: ℕ, t: Known, rs: List<ℕ>) {
         goes: Goes(k, t, ahead(k, t, rs)),
         less: Weaker(what(k, ahead(k, t, rs)), what(k, t)),
-        looks: Ended_looks(k, t.rows, each(λ r => up(k, now(t)(r)), rs), ahead(k, t, rs).rows),
+        looks: EndedLooks(k, t.rows, each(λ r => up(k, now(t)(r)), rs), ahead(k, t, rs).rows),
     }
 
     theorem ahead_right({ k: ℕ }, { t: Known }, F: Fine(k, t), rs: List<ℕ>): Ahead(k, t, rs) {

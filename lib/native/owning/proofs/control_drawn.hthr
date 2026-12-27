@@ -15,14 +15,14 @@ namespace Native::Owning::Outline {
     }
 
     // What the check knows of a call: what is lent for writing is apart from all else that is lent.
-    struct Lent_apart(ways: List<Places::Way>, c: Places::Call, s: Places::State) {
+    struct LentApart(ways: List<Places::Way>, c: Places::Call, s: Places::State) {
         many: c.lent.len() = ways.len(),
         apart: (i, j: ℕ) → (p, q: Places::Path) → (i = j → Empty) → Places::spots(s, c)(i) = Places::Cell::ref(p) → Places::spots(s, c)(j) = Places::Cell::ref(q) → read_only(Places::at_or(ways, Places::Way::write)(i)) = false → Places::Apart(p, q),
     }
 
     // What it knows of an exchange. The two places are apart, and each reference in what lies there leads to
     // something in one of them.
-    struct Swap_apart(c: Places::Call, s: Places::State) {
+    struct SwapApart(c: Places::Call, s: Places::State) {
         fit: Places::Fit(c, s),
         apart: (p, q: Places::Path) → Places::spots(s, c)(0) = Places::Cell::ref(p) → Places::spots(s, c)(1) = Places::Cell::ref(q) → Places::Apart(p, q),
     }
@@ -37,13 +37,13 @@ namespace Native::Owning::Outline {
         at_calls: Places::Call → Places::State → Sort,
         // The routines that may be called.
         known: Native::Routine → Sort,
-        apart: (f: Native::Routine) → known(f) → (c: Places::Call) → (s: Places::State) → c.routine = Succ(Succ(f.name)) → at_calls(c, s) → Lent_apart(hows(f.name), c, s),
-        swaps: (c: Places::Call) → (s: Places::State) → c.routine = 1 → Places::Lends(c, s) → at_calls(c, s) → Swap_apart(c, s) × (Places::There(Places::enter(c, s).tree, [0]) × Places::There(Places::enter(c, s).tree, [1]) → language.call(c)(s)(Places::leave(c, s, Places::State::mk(Places::enter(c, s).regs, λ z => Places::enter(c, s).tree(Places::crossed(z)))))),
-        answers: (f: Native::Routine) → known(f) → (vs: Vals(f.params)) → (r: Left(f.ways)) → does_(f, vs, r) → (c: Places::Call) → (s: Places::State) → c.routine = Succ(Succ(f.name)) → c.slices = Nil<ℕ> → Places::Lends(c, s) → at_calls(c, s) → Begins(f.params, vs, Places::enter(c, s)) → ∃ v: Places::State, language.call(c)(s)(Places::leave(c, s, Places::without_own(Places::count(c), v))) × Left_by(Succ(total(f.ways)), first_owners(f.params)(from_on(0, f.params.len())), start_values(f.params, vs), v, f.ways)(0, 1, r),
+        apart: (f: Native::Routine) → known(f) → (c: Places::Call) → (s: Places::State) → c.routine = Succ(Succ(f.name)) → at_calls(c, s) → LentApart(hows(f.name), c, s),
+        swaps: (c: Places::Call) → (s: Places::State) → c.routine = 1 → Places::Lends(c, s) → at_calls(c, s) → SwapApart(c, s) × (Places::There(Places::enter(c, s).tree, [0]) × Places::There(Places::enter(c, s).tree, [1]) → language.call(c)(s)(Places::leave(c, s, Places::State::mk(Places::enter(c, s).regs, λ z => Places::enter(c, s).tree(Places::crossed(z)))))),
+        answers: (f: Native::Routine) → known(f) → (vs: Vals(f.params)) → (r: Left(f.ways)) → does_(f, vs, r) → (c: Places::Call) → (s: Places::State) → c.routine = Succ(Succ(f.name)) → c.slices = Nil<ℕ> → Places::Lends(c, s) → at_calls(c, s) → Begins(f.params, vs, Places::enter(c, s)) → ∃ v: Places::State, language.call(c)(s)(Places::leave(c, s, Places::without_own(Places::count(c), v))) × LeftBy(Succ(total(f.ways)), first_owners(f.params)(from_on(0, f.params.len())), start_values(f.params, vs), v, f.ways)(0, 1, r),
     }
 
-    fn Follows_code(Z: Setting, outs: Ways, ts: Scope, c: Code(outs, ts)) → Sort {
-        (ls: List<Label>) → (a: At) → (code: Places::Code) → (ends: List<Option<Met>>) → Fit_labels(label_at(ls), ts.size, outs)(0) → draw(Z.hows, outs, ts, c)(ls, a) = Drawn::ok(code, ends) → (e: Env(ts)) → (s: Places::State) → (r: Left(outs)) → Shown(a, ts.size, held(e), s) → Allowed(Z.language, Z.at_calls, code)(s) → Native::Goes(Z.does_, outs, ts, c)(e, r) → Reaches(Z.language, code, ls, ends, held(e), s, outs, r)
+    fn FollowsCode(Z: Setting, outs: Ways, ts: Scope, c: Code(outs, ts)) → Sort {
+        (ls: List<Label>) → (a: At) → (code: Places::Code) → (ends: List<Option<Met>>) → FitLabels(label_at(ls), ts.size, outs)(0) → draw(Z.hows, outs, ts, c)(ls, a) = Drawn::ok(code, ends) → (e: Env(ts)) → (s: Places::State) → (r: Left(outs)) → Shown(a, ts.size, held(e), s) → Allowed(Z.language, Z.at_calls, code)(s) → Native::Goes(Z.does_, outs, ts, c)(e, r) → Reaches(Z.language, code, ls, ends, held(e), s, outs, r)
     }
 
     theorem reaches_as(
@@ -63,7 +63,7 @@ namespace Native::Owning::Outline {
         outs: Ways, r: Left(outs),
         h: Arrives(label_at(ls), Places::at_or(m, None), g, s, x, t, outs)(0)(r),
     ): Arrives(label_at(ls), Places::at_or(meet_ends(m)(m2), None), g, s, x, t, outs)(0)(r) {
-        arrives_as(label_at(ls), label_at(ls), Places::at_or(m, None), Places::at_or(meet_ends(m)(m2), None), g, s, x, x, t, 0, 0, λ k us vs A => Places::along(λ (e: Option<Met>) => At_label(label_at(ls)(k), e, k, us, vs, g, s, x, t), ends_meet(m)(m2, k).symm, label_first(label_at(ls)(k), _, _, k, us, vs, g, s, x, t, A)), outs)(0, r, h)
+        arrives_as(label_at(ls), label_at(ls), Places::at_or(m, None), Places::at_or(meet_ends(m)(m2), None), g, s, x, x, t, 0, 0, λ k us vs A => Places::along(λ (e: Option<Met>) => AtLabel(label_at(ls)(k), e, k, us, vs, g, s, x, t), ends_meet(m)(m2, k).symm, label_first(label_at(ls)(k), _, _, k, us, vs, g, s, x, t, A)), outs)(0, r, h)
     }
 
     theorem arrives_second(
@@ -71,14 +71,14 @@ namespace Native::Owning::Outline {
         outs: Ways, r: Left(outs),
         h: Arrives(label_at(ls), Places::at_or(m2, None), g, s, x, t, outs)(0)(r),
     ): Arrives(label_at(ls), Places::at_or(meet_ends(m)(m2), None), g, s, x, t, outs)(0)(r) {
-        arrives_as(label_at(ls), label_at(ls), Places::at_or(m2, None), Places::at_or(meet_ends(m)(m2), None), g, s, x, x, t, 0, 0, λ k us vs A => Places::along(λ (e: Option<Met>) => At_label(label_at(ls)(k), e, k, us, vs, g, s, x, t), ends_meet(m)(m2, k).symm, label_second(label_at(ls)(k), _, _, k, us, vs, g, s, x, t, A)), outs)(0, r, h)
+        arrives_as(label_at(ls), label_at(ls), Places::at_or(m2, None), Places::at_or(meet_ends(m)(m2), None), g, s, x, x, t, 0, 0, λ k us vs A => Places::along(λ (e: Option<Met>) => AtLabel(label_at(ls)(k), e, k, us, vs, g, s, x, t), ends_meet(m)(m2, k).symm, label_second(label_at(ls)(k), _, _, k, us, vs, g, s, x, t, A)), outs)(0, r, h)
     }
 
     theorem branch_follows(
         Z: Setting, outs: Ways, ts: Scope, c: Native::Place(ts, Ty::bit), yes, no: Code(outs, ts),
-        one: Follows_code(Z, outs, ts, yes),
-        two: Follows_code(Z, outs, ts, no),
-    ): Follows_code(Z, outs, ts, Code::branch(outs, ts, c, yes, no)) {
+        one: FollowsCode(Z, outs, ts, yes),
+        two: FollowsCode(Z, outs, ts, no),
+    ): FollowsCode(Z, outs, ts, Code::branch(outs, ts, c, yes, no)) {
         λ ls a code ends fit d e s r sh allowed goes => {
             let U := said(_, _, _, _, d);
             let A := and_then(_, _, _, _, U.code);
@@ -249,21 +249,21 @@ namespace Native::Owning::Outline {
         r: Left(outs),
         h: Arrives(label_at(ls), λ i => Places::at_or(m, None)(Succ(i)), g, s, Some(y), t, outs)(0)(r),
     ): Arrives(label_at(ls), Places::at_or(Places::Short::tail(m), None), g, s, Some(y), t, outs)(0)(r) {
-        arrives_as(label_at(ls), label_at(ls), λ i => Places::at_or(m, None)(Succ(i)), Places::at_or(Places::Short::tail(m), None), g, s, Some(y), Some(y), t, 0, 0, λ k us vs A => Places::along(λ (e: Option<Met>) => At_label(label_at(ls)(k), e, k, us, vs, g, s, Some(y), t), ends_tail(m, k), A), outs)(0, r, h)
+        arrives_as(label_at(ls), label_at(ls), λ i => Places::at_or(m, None)(Succ(i)), Places::at_or(Places::Short::tail(m), None), g, s, Some(y), Some(y), t, 0, 0, λ k us vs A => Places::along(λ (e: Option<Met>) => AtLabel(label_at(ls)(k), e, k, us, vs, g, s, Some(y), t), ends_tail(m, k), A), outs)(0, r, h)
     }
 
     theorem block_follows(
         Z: Setting, outs: Ways, ts: Scope, us: List<Ty>, first: Code([us, ..outs], ts),
         then: Code(outs, Table::push_all(us)(ts)),
-        one: Follows_code(Z, [us, ..outs], ts, first),
-        two: Follows_code(Z, outs, Table::push_all(us)(ts), then),
-    ): Follows_code(Z, outs, ts, Code::block(outs, ts, us, first, then)) {
+        one: FollowsCode(Z, [us, ..outs], ts, first),
+        two: FollowsCode(Z, outs, Table::push_all(us)(ts), then),
+    ): FollowsCode(Z, outs, ts, Code::block(outs, ts, us, first, then)) {
         λ ls a code ends fit d e s r sh allowed goes => {
             let L := Z.language;
             let ls1 := [Label::block(ts.size, us), ..ls];
             let A := and_then(_, _, _, _, d);
             let ⟨x, went⟩ := goes;
-            let fit1: Fit_labels(label_at(ls1), ts.size, [us, ..outs])(0) :=
+            let fit1: FitLabels(label_at(ls1), ts.size, [us, ..outs])(0) :=
                 ((Refl(), le_refl(ts.size)), fits_in(label_at(ls1), ts.size, outs)(0, fit));
             let inner :=
                 λ (fine: Allowed(L, Z.at_calls, A.code)(s)) => one(ls1, a, A.code, A.inner, fit1, A.first, e, s, x, sh, fine, went.fst);
@@ -324,7 +324,7 @@ namespace Native::Owning::Outline {
         λ vs t => Entered(size, us, vs, Met::mk(Now::these(now), all_good(us)), g, s, t)
     }
 
-    struct Goes_out(L: Places::Language(Places::State), b: Places::Code, ls: List<Label>, ends: List<Option<Met>>, g: Values, s, from: Places::State, outs: Ways, r: Left(outs)) {
+    struct GoesOut(L: Places::Language(Places::State), b: Places::Code, ls: List<Label>, ends: List<Option<Met>>, g: Values, s, from: Places::State, outs: Ways, r: Left(outs)) {
         y: ℕ,
         t: Places::State,
         runs: Places::Turns::<Places::State>(Places::Runs(L, b), from, Some(y), t),
@@ -362,17 +362,17 @@ namespace Native::Owning::Outline {
         (t: Places::State)
             → head(vs, t)
             → Reached(Places::Runs(L, b), t0, t)
-            → Goes_out(L, b, ls, ends, g, s, t, outs, r)
+            → GoesOut(L, b, ls, ends, g, s, t, outs, r)
     {
         match h {
             last(vs, r, h) => λ t at_ way => {
                 let ⟨y, ⟨u, two⟩⟩ := one(vs, t, Inr(r), at_, way, h);
-                Goes_out::mk(y, u, Places::Turns::out(t, u, y, two.fst), two.snd)
+                GoesOut::mk(y, u, Places::Turns::out(t, u, y, two.fst), two.snd)
             },
             next(vs, ws, r, h, _) with (ih) => λ t at_ way => {
                 let ⟨u, two⟩ := one(vs, t, Inl(ws), at_, way, h);
                 let rest := ih(u, two.snd, reached_on(Places::Runs(L, b), t0, t, u, way)(two.fst));
-                Goes_out::mk(rest.y, rest.t, Places::Turns::again(t, u, rest.t, Some(rest.y), two.fst, rest.runs), rest.arrives)
+                GoesOut::mk(rest.y, rest.t, Places::Turns::again(t, u, rest.t, Some(rest.y), two.fst, rest.runs), rest.arrives)
             },
         }
     }
@@ -442,8 +442,8 @@ namespace Native::Owning::Outline {
     theorem repeat_follows(
         Z: Setting, outs: Ways, ts: Scope, us: List<Ty>, start_: Native::Places(ts, us),
         body: Code([us, ..outs], Table::push_all(us)(ts)),
-        one: Follows_code(Z, [us, ..outs], Table::push_all(us)(ts), body),
-    ): Follows_code(Z, outs, ts, Code::repeat(outs, ts, us, start_, body)) {
+        one: FollowsCode(Z, [us, ..outs], Table::push_all(us)(ts), body),
+    ): FollowsCode(Z, outs, ts, Code::repeat(outs, ts, us, start_, body)) {
         λ ls a code ends fit d e s r sh allowed goes => {
             let L := Z.language;
             let size := ts.size;
@@ -463,7 +463,7 @@ namespace Native::Owning::Outline {
                 allowed_then(L, Z.at_calls, _, Places::Code::repeat(b))(s, t0, Places::along(λ (c: Places::Code) => Allowed(L, Z.at_calls, c)(s), same_.fst, allowed), first.fst);
             have wide: ts.size <= Table::push_all(us)(ts).size :=
                 eq_subst_l(λ (m: ℕ) => ts.size <= m, scope_size(us)(ts), first_le(ts.size, us.len()));
-            let fit0: Fit_labels(label_at(ls1), ts.size, [us, ..outs])(0) :=
+            let fit0: FitLabels(label_at(ls1), ts.size, [us, ..outs])(0) :=
                 ((Refl(), le_refl(ts.size)), fits_in(label_at(ls1), ts.size, outs)(0, fit));
             let round :=
                 λ (vs: Vals(us), x: Vals(us) ∨ Left(outs)) => Native::Goes(Z.does_, [us, ..outs], Table::push_all(us)(ts), body)(push_vals(us)(ts, e, vs), x);

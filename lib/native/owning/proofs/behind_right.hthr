@@ -1,5 +1,5 @@
 // Why `behind` finds every `&` that has to end: the owners that it finds are closed (`Closed`), and
-// what may lie in one of them has no turn left (`Ended_looks`).
+// what may lie in one of them has no turn left (`EndedLooks`).
 import std::core;
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::num::nat;
@@ -268,11 +268,11 @@ namespace Places::Short {
     }
 
     // `n` may lie in one of the owners `js`.
-    fn Looks_in(t: Rows, js: List<ℕ>, n: ℕ) → Sort {
+    fn LooksIn(t: Rows, js: List<ℕ>, n: ℕ) → Sort {
         ∃ j: ℕ, Listed(js, j) × (is_apart(pair_of(t, j, n).back) = false)
     }
 
-    theorem blinded_all(t: Rows, js: List<ℕ>): Blinded(t, blind_all(t, js), Looks_in(t, js)) {
+    theorem blinded_all(t: Rows, js: List<ℕ>): Blinded(t, blind_all(t, js), LooksIn(t, js)) {
         match js {
             [] => Blinded::mk(Refl(), λ _ => shut_self(_), λ _ h _ => false_elim(h.proof.fst)),
             [j, ..js] with (ih) => blinded_past(ih, blinded_each(blind_all(t, js), near_of(row_at(t, j))), λ n h => {
@@ -289,24 +289,24 @@ namespace Places::Short {
 
     // From the owners `js`, and from no others, one may get to the places in the rows `zs`. Every `&`
     // that may look into one of them is over.
-    struct Ended_looks(k: ℕ, t: Rows, zs: List<ℕ>, v: Rows) {
+    struct EndedLooks(k: ℕ, t: Rows, zs: List<ℕ>, v: Rows) {
         js: List<ℕ>,
         holds: (z, i: ℕ) → i < k → Listed(zs, z) → is_apart(pair_of(t, z, i).back) = false → Listed(js, i),
         closed: (j, i: ℕ) → i < k → Listed(js, j) → is_apart(pair_of(t, j, i).back) = false → Listed(js, i),
-        blinded: Blinded(t, v, Looks_in(t, js)),
+        blinded: Blinded(t, v, LooksIn(t, js)),
     }
 
-    theorem ended_looks(k: ℕ, t: Rows, zs: List<ℕ>): Ended_looks(k, t, zs, end_looks(k, t, zs)) {
+    theorem ended_looks(k: ℕ, t: Rows, zs: List<ℕ>): EndedLooks(k, t, zs, end_looks(k, t, zs)) {
         let from_: (z, i: ℕ) → i < k → Listed(zs, z) → is_apart(pair_of(t, z, i).back) = false → Listed(holders_all(k, t, zs), i) :=
             λ z i low in_ no => holder_all(k, t, i, low, zs, z, no)(in_);
-        let go: (js: List<ℕ>) → ((z, i: ℕ) → i < k → Listed(zs, z) → is_apart(pair_of(t, z, i).back) = false → Listed(js, i)) → Ended_looks(k, t, zs, match js {
+        let go: (js: List<ℕ>) → ((z, i: ℕ) → i < k → Listed(zs, z) → is_apart(pair_of(t, z, i).back) = false → Listed(js, i)) → EndedLooks(k, t, zs, match js {
             [] => t,
             [j, ..js] => blind_all(t, reaching(k, t, Succ(k))([j, ..js])),
         }) := λ js => match js {
-            [] => λ from_ => Ended_looks::mk([], from_, λ _ _ _ no _ => no, blinded_all(t, [])),
+            [] => λ from_ => EndedLooks::mk([], from_, λ _ _ _ no _ => no, blinded_all(t, [])),
             [j, ..js] => λ from_ => {
                 let C := reached(k, t, Succ(k))([j, ..js]);
-                Ended_looks::mk(_, λ z i low in_ no => C.has_(i, low, from_(z, i, low, in_, no)), C.closed, blinded_all(t, _))
+                EndedLooks::mk(_, λ z i low in_ no => C.has_(i, low, from_(z, i, low, in_, no)), C.closed, blinded_all(t, _))
             },
         };
         go(holders_all(k, t, zs))(from_)

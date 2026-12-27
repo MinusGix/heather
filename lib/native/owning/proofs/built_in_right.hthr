@@ -19,7 +19,7 @@ namespace Places {
 
     theorem not_fixed_({ c: Path }, h: Fixed(loose(), c)): False { impossible_ft(h.proof.fst) }
 
-    theorem only_left({ A: Sort }, { c, d: Path }, h: A ∨ Both_fixed(loose(), c, d)): A {
+    theorem only_left({ A: Sort }, { c, d: Path }, h: A ∨ BothFixed(loose(), c, d)): A {
         match h {
             Inl(a) => a,
             Inr(two) => match not_fixed_(two.fst) {},
@@ -28,7 +28,7 @@ namespace Places {
 
     // # Trees with no places in them
 
-    fn No_refs(t: Tree) → Sort { (c, p: Path) → Points(t(c), p) → False }
+    fn NoRefs(t: Tree) → Sort { (c, p: Path) → Points(t(c), p) → False }
 
     theorem bare_world(
         { k: ℕ }, { s0: Start }, { s: State }, { m: Machine }, { at_: Path → Adr },
@@ -38,7 +38,7 @@ namespace Places {
         still: (j: ℕ) → There(s.tree, [j]) → There(s0.state.tree, [j]),
         sits: (r: ℕ) → Sits(s.regs(r)),
         words: (r, n: ℕ) → s.regs(r) = Cell::num(n) → m.regs(r) = Word::num(n),
-        bare: No_refs(s.tree),
+        bare: NoRefs(s.tree),
         stored: (c: Path) → Leads(s.tree, at_, s.tree(c), m.mem.at(at_(c))),
         regs: (r: ℕ) → (p: Path) → Points(s.regs(r), p) → Points(s0.state.regs(r), p),
     ): World(k, s0, starts(plain_facts()), s, m, at_) {
@@ -173,7 +173,7 @@ namespace Places {
         }
     }
 
-    theorem built_bare(last: ℕ): No_refs(built(last)) {
+    theorem built_bare(last: ℕ): NoRefs(built(last)) {
         λ c p => built_is(last, λ v => Points(v, p) → False, λ h => h, λ h => h, λ h => h, c)
     }
 
@@ -286,7 +286,7 @@ namespace Places {
                 ),
             ),
             λ c n h d g e => at_node(
-                λ c _ => to(d).block = to([0, ..c]).block → (∃ i: ℕ, d = [i, ..c]) ∨ Both_fixed(loose(), c, d),
+                λ c _ => to(d).block = to([0, ..c]).block → (∃ i: ℕ, d = [i, ..c]) ∨ BothFixed(loose(), c, d),
                 λ e => built_there(
                     last,
                     at_,
@@ -326,7 +326,7 @@ namespace Places {
         w: World(1, Start::mk(s, loose()), f, s, m, at_),
         u: State,
         run: Builds(last)(s)(u),
-    ): Went(1, Start::mk(s, loose()), λ _ => false, starts(plain_facts()), s, m, at_, u, Builds_there(last)(m)) {
+    ): Went(1, Start::mk(s, loose()), λ _ => false, starts(plain_facts()), s, m, at_, u, BuildsThere(last)(m)) {
         let ⟨plain, is_⟩ := run;
         let ⟨n, room⟩ := m.mem.room;
         let new := room(n, le_self(n));
@@ -474,7 +474,7 @@ namespace Places {
     }
 
     // What lies at the address of `crossing(c)`.
-    fn Cross_reads(t: Tree, at_: Path → Adr, m, n: Memory) → Sort {
+    fn CrossReads(t: Tree, at_: Path → Adr, m, n: Memory) → Sort {
         (c: Path) → There(t, crossed(c)) → n.at(crossing(at_)(c)) = m.at(at_(crossed(c)))
     }
 
@@ -606,7 +606,7 @@ namespace Places {
         { k: ℕ }, { fixed: ℕ → Bool }, { t: Tree }, { at_: Path → Adr }, m: Memory,
         l: Lies(k, fixed, t, at_, m),
         T: Two(k, fixed, t),
-    ): Cross_reads(t, at_, m, exchanged(m, at_([0]), at_([1]))) {
+    ): CrossReads(t, at_, m, exchanged(m, at_([0]), at_([1]))) {
         let first: 0 < 2 := by omega;
         let second: 1 < 2 := by omega;
         let n := exchanged(m, at_([0]), at_([1]));
@@ -810,7 +810,7 @@ namespace Places {
         open: ∀ j < 2, fixed(j) = false,
         moves: ∀ j < 2, firm(j) = false,
         elsewhere: (x: Name) → (j: ℕ) → f.use_(x) → j < 2 → f.know(x, Name::root(j)) = Know::apart,
-    ): Went(k, Start::mk(s, fixed), firm, crossed_facts(f), s, m, at_, u, Swaps_there()(m)) {
+    ): Went(k, Start::mk(s, fixed), firm, crossed_facts(f), s, m, at_, u, SwapsThere()(m)) {
         let ⟨there, run⟩ := run;
         let T: Two(k, fixed, s.tree) := Two::mk(many, open, λ j low => match one_or_other(j, low) {
             Inl(e) => { rw(e); there.fst },
@@ -839,7 +839,7 @@ namespace Places {
         let mem := write(write(m.mem, m.roots(0), m.mem.at(m.roots(1))), m.roots(1), m.mem.at(m.roots(0)));
         have mem_is: exchanged(m.mem, at_([0]), at_([1])) = mem := { rw(exchanged, -zero, -one); Refl() };
         let lies: Lies(k, fixed, v.tree, to, mem) := { rw(-mem_is); swap_lies(m.mem, w.lies, T) };
-        let reads: Cross_reads(s.tree, at_, m.mem, mem) := { rw(-mem_is); cross_reads(m.mem, w.lies, T) };
+        let reads: CrossReads(s.tree, at_, m.mem, mem) := { rw(-mem_is); cross_reads(m.mem, w.lies, T) };
         let world: World(k, Start::mk(s, fixed), crossed_facts(f), v, Machine::mk(m.regs, m.roots, mem), to) := World::mk(
             lies,
             λ j c yes under => { rw(above_stays(c, j, not_first(fixed, open, j, yes), under)); Refl() },

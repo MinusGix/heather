@@ -45,11 +45,11 @@ namespace Native::Owning::InHeap {
     }
 
     // `p` has all routines of `q`, and these call only each other.
-    fn In_program(q, p: Program) → Sort {
+    fn InProgram(q, p: Program) → Sort {
         (f: Native::Routine) → (c: Code(f.ways, Table::of_list(f.params))) → q(f) = Some(c) → (p(f) = Some(c)) × calls_in(q, f.ways, Table::of_list(f.params), c)
     }
 
-    theorem runs_in(q, p: Program, all: In_program(q, p), depth: ℕ):
+    theorem runs_in(q, p: Program, all: InProgram(q, p), depth: ℕ):
         (f: Native::Routine)
             → q(f).is_some()
             → (v: Vals(f.params))
@@ -95,7 +95,7 @@ namespace Native::Owning::InHeap {
     // From lists of values to the arguments and the result.
     theorem does_this(
         D: Does, f: Native::Routine, v: Vals(f.params), y: Left(f.ways), { vs, ys: List<Value> }, { way: ℕ },
-        h: Does_so(D, f, vs, way, ys),
+        h: DoesSo(D, f, vs, way, ys),
         in_: listed(f.params)(v) = vs,
         out: returned(f.ways)(y) = (way, ys),
     ): D(f, v, y) {

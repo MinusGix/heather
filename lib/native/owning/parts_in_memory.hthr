@@ -1,5 +1,5 @@
 // **A whole program, with one test.** `olds` are the routines that the compiler has, with blocks in their code. `new_parts` puts a heap
-// into each that needs one. If `fits` is true, which is worked out, the new program is one that the step made (`Step_of`), and so
+// into each that needs one. If `fits` is true, which is worked out, the new program is one that the step made (`StepOf`), and so
 // all that was proved about the step holds for it.
 import self::on_memory;
 import native::machine::parts;
@@ -93,7 +93,7 @@ namespace Native::Owning::InHeap {
     // # The step for a list
 
     // The routine with a heap, or as it was if it has no plan. Then it must not change a heap.
-    fn part_by(C: Heap_code, G: Plans, x: Part, plan: Option<List<Bool>>) → Option<Part> {
+    fn part_by(C: HeapCode, G: Plans, x: Part, plan: Option<List<Bool>>) → Option<Part> {
         match plan {
             None => Bool::select(changes(G, x.f.ways, Table::of_list(x.f.params), x.code), None, Some(x)),
             Some(takes) =>
@@ -101,7 +101,7 @@ namespace Native::Owning::InHeap {
         }
     }
 
-    fn new_part(C: Heap_code, G: Plans, x: Part) → Option<Part> { part_by(C, G, x, G(x.f.name)) }
+    fn new_part(C: HeapCode, G: Plans, x: Part) → Option<Part> { part_by(C, G, x, G(x.f.name)) }
 
     fn with_it(y: Option<Part>, rest: List<Part>) → List<Part> {
         match y {
@@ -111,14 +111,14 @@ namespace Native::Owning::InHeap {
     }
 
     // Those that the step refuses are left out, and then `fits` is false.
-    fn new_parts(C: Heap_code, G: Plans, olds: List<Part>) → List<Part> {
+    fn new_parts(C: HeapCode, G: Plans, olds: List<Part>) → List<Part> {
         match olds {
             [] => [],
             [x, .._] with (ih) => with_it(new_part(C, G, x), ih),
         }
     }
 
-    fn all_new(C: Heap_code, G: Plans, olds: List<Part>) → Bool {
+    fn all_new(C: HeapCode, G: Plans, olds: List<Part>) → Bool {
         olds.all(λ x => new_part(C, G, x).is_some())
     }
 
@@ -131,26 +131,26 @@ namespace Native::Owning::InHeap {
     }
 
     // `more` is what the new program has besides: the heap's routines, and where it starts.
-    fn with_heap_parts(C: Heap_code, G: Plans, more, olds: List<Part>) → List<Part> {
+    fn with_heap_parts(C: HeapCode, G: Plans, more, olds: List<Part>) → List<Part> {
         more ++ new_parts(C, G, olds)
     }
 
     // **The test.**
-    fn fits(C: Heap_code, G: Plans, more, olds: List<Part>) → Bool {
+    fn fits(C: HeapCode, G: Plans, more, olds: List<Part>) → Bool {
         let news := with_heap_parts(C, G, more, olds);
         all_new(C, G, olds).and(own_names(news).and(stay_outside(G, news, asked_numbers)))
     }
 
     // ## What it says
 
-    struct New_there(C: Heap_code, G: Plans, x: Part, news: List<Part>) {
+    struct NewThere(C: HeapCode, G: Plans, x: Part, news: List<Part>) {
         y: Part,
         is_: new_part(C, G, x) = Some(y),
         there: y ∈ news,
     }
 
-    theorem new_there(C: Heap_code, G: Plans, olds: List<Part>, x: Part):
-        all_new(C, G, olds) → (i: ℕ) → olds.get(i) = Some(x) → New_there(C, G, x, new_parts(C, G, olds))
+    theorem new_there(C: HeapCode, G: Plans, olds: List<Part>, x: Part):
+        all_new(C, G, olds) → (i: ℕ) → olds.get(i) = Some(x) → NewThere(C, G, x, new_parts(C, G, olds))
     {
         match olds {
             [] => λ _ _ no => Option::none_ne_some(x, no, _),
@@ -162,12 +162,12 @@ namespace Native::Owning::InHeap {
                     0 => λ is => {
                         have same_z: z = x := Option::some_inj(_, _, is);
                         rw(new_parts, e);
-                        New_there::mk(y, by rw(-same_z, e), Inl(Refl()))
+                        NewThere::mk(y, by rw(-same_z, e), Inl(Refl()))
                     },
                     i + 1 => λ is => {
                         let h := ih(b.right, i, is);
                         rw(new_parts, e);
-                        New_there::mk(h.y, h.is_, Inr(h.there))
+                        NewThere::mk(h.y, h.is_, Inr(h.there))
                     },
                 }
             },
@@ -218,10 +218,10 @@ namespace Native::Owning::InHeap {
     }
 
     theorem new_code_of(
-        C: Heap_code, G: Plans, q: Program, f: Native::Routine, c: Code(f.ways, Table::of_list(f.params)), y: Part,
+        C: HeapCode, G: Plans, q: Program, f: Native::Routine, c: Code(f.ways, Table::of_list(f.params)), y: Part,
         found: q(y.f) = Some(y.code),
         plan: Option<List<Bool>>,
-    ): part_by(C, G, Part::mk(f, c), plan) = Some(y) → New_code(C, q, G, f, c, plan) {
+    ): part_by(C, G, Part::mk(f, c), plan) = Some(y) → NewCode(C, q, G, f, c, plan) {
         match plan {
             None => λ is => {
                 let k := plain_part(changes(G, f.ways, Table::of_list(f.params), c), Part::mk(f, c), y)(is);
@@ -238,21 +238,21 @@ namespace Native::Owning::InHeap {
     }
 
     // No name with a plan is that of a second entrance (lib/native/entrance.hthr).
-    fn Small_names(G: Plans) → Sort {
+    fn SmallNames(G: Plans) → Sort {
         (n: ℕ) → (takes: List<Bool>) → G(n) = Some(takes) → leb(pow(2, 64), n) = false
     }
 
     // **So the new program is one that the step made.**
     theorem step_of_parts(
-        C: Heap_code, G: Plans, more, olds: List<Part>,
+        C: HeapCode, G: Plans, more, olds: List<Part>,
         yes: fits(C, G, more, olds),
-        names: Small_names(G),
-    ): Step_of(C, program_of(olds), program_of(with_heap_parts(C, G, more, olds)), G) {
+        names: SmallNames(G),
+    ): StepOf(C, program_of(olds), program_of(with_heap_parts(C, G, more, olds)), G) {
         let news := with_heap_parts(C, G, more, olds);
         let q := program_of(news);
         have a := Bool::and_true_split(all_new(C, G, olds), _, yes);
         have b := Bool::and_true_split(own_names(news), stay_outside(G, news, asked_numbers), a.right);
-        Step_of::mk(
+        StepOf::mk(
             λ f c is => {
                 let t := new_there(C, G, olds, Part::mk(f, c))(a.left, _, part_right(olds, f, c, is));
                 let found := code_found(news, t.y, b.left, Mem::right(t.there));

@@ -114,21 +114,21 @@ namespace Places::Short {
         )
     }
 
-    struct Dimmed_row(k: ℕ, t: Rows, n: ℕ, v: Rows) {
+    struct DimmedRow(k: ℕ, t: Rows, n: ℕ, v: Rows) {
         fewer: Fewer(k, t, v),
         dark: usable(row_at(v, n)) = false,
     }
 
     theorem dimmed_row(k: ℕ, t: Rows, n: ℕ, G: Good(k, t), r: Row):
-        row_at(t, n) = r → Dimmed_row(k, t, n, dim_row(t, n, r))
+        row_at(t, n) = r → DimmedRow(k, t, n, dim_row(t, n, r))
     {
         match r {
-            gone(_) => λ p => Dimmed_row::mk(fewer_self(G), { rw(p); Refl() }),
+            gone(_) => λ p => DimmedRow::mk(fewer_self(G), { rw(p); Refl() }),
             here(u, m, a, near, from) => λ p => {
                 let R := Row::here(false, m, a, near, from);
                 let low := here_below(t, n, { rw(p); () });
                 let new_ := put_same(t, n, R, low);
-                Dimmed_row::mk(
+                DimmedRow::mk(
                     fewer_dimmer(G, Refl(), λ i => match eq_dec(n, i) {
                         Inl(e) => {
                             rw(-e, new_, p);
@@ -182,7 +182,7 @@ namespace Places::Short {
     }
 
     // `x` isn't below a place that was lent and isn't steady.
-    struct All_dimmed(k: ℕ, t: Rows, c: Call, steady: ℕ → Bool, v: Rows, m: ℕ, w: Rows) {
+    struct AllDimmed(k: ℕ, t: Rows, c: Call, steady: ℕ → Bool, v: Rows, m: ℕ, w: Rows) {
         fewer: Fewer(k, v, w),
         safe_: (i, j, a: ℕ) → j < m → steady(j) = false → arg(c.lent, j) = Some(a) → usable(row_at(w, i)) → is_nothing(pair_of(t, up(k, a), i).back) = false,
     }
@@ -191,14 +191,14 @@ namespace Places::Short {
         k: ℕ, t: Rows, c: Call, steady: ℕ → Bool, v: Rows,
         V: Good(k, v),
         m: ℕ,
-    ): All_dimmed(k, t, c, steady, v, m, dim_all(k, t, c, steady, v)(m)) {
+    ): AllDimmed(k, t, c, steady, v, m, dim_all(k, t, c, steady, v)(m)) {
         match m {
-            0 => All_dimmed::mk(fewer_self(V), λ _ j _ low => match (by omega: False) {}),
+            0 => AllDimmed::mk(fewer_self(V), λ _ j _ low => match (by omega: False) {}),
             n + 1 with (ih) => {
                 let w := dim_all(k, t, c, steady, v)(n);
                 rw(dim_all);
                 match yes: steady(n) {
-                    true => All_dimmed::mk(ih.fewer, λ i j a low no e u => match same_or_less(j, n, low) {
+                    true => AllDimmed::mk(ih.fewer, λ i j a low no e u => match same_or_less(j, n, low) {
                         Inl(less) => ih.safe_(i, j, a, less, no, e, u),
                         Inr(p) => {
                             rw(p) in no;
@@ -207,13 +207,13 @@ namespace Places::Short {
                         },
                     }),
                     false => match is_: arg(c.lent, n) {
-                        None => All_dimmed::mk(ih.fewer, λ i j a low no e u => match same_or_less(j, n, low) {
+                        None => AllDimmed::mk(ih.fewer, λ i j a low no e u => match same_or_less(j, n, low) {
                             Inl(less) => ih.safe_(i, j, a, less, no, e, u),
                             Inr(p) => { rw(p, is_) in e; match none_some(a, e) {} },
                         }),
                         Some(b) => {
                             let D := dimmed(k, w, ih.fewer.good, near_of(row_at(t, up(k, b))));
-                            All_dimmed::mk(fewer_past(ih.fewer, D.fewer), λ i j a low no e u => match same_or_less(j, n, low) {
+                            AllDimmed::mk(fewer_past(ih.fewer, D.fewer), λ i j a low no e u => match same_or_less(j, n, low) {
                                 Inl(less) => ih.safe_(i, j, a, less, no, e, D.fewer.use_(i, u)),
                                 Inr(p) => {
                                     rw(p, is_) in e;
@@ -337,7 +337,7 @@ namespace Places::Short {
     }
 
     // The first `m` places that were lent have been put back, into `v`.
-    struct Put_back(k: ℕ, js: ℕ → List<ℕ>, x: ℕ → Row, v: Rows, m: ℕ, w: Rows) {
+    struct PutBack(k: ℕ, js: ℕ → List<ℕ>, x: ℕ → Row, v: Rows, m: ℕ, w: Rows) {
         good: Good(k, w),
         size: w.size = v.size,
         here_: (i: ℕ) → Here(row_at(w, i)) → Here(row_at(v, i)),
@@ -359,16 +359,16 @@ namespace Places::Short {
         low: (j, i: ℕ) → Listed(js(j), i) → i < k,
         new: (j, n: ℕ) → v.size <= n → about(near_of(x(j)), n) = quiet(),
         m: ℕ,
-    ): Put_back(k, js, x, v, m, put_each(k, js, x, v)(m)) {
+    ): PutBack(k, js, x, v, m, put_each(k, js, x, v)(m)) {
         match m {
             0 =>
-                Put_back::mk(V, Refl(), λ _ h => h, λ _ h => h, λ _ _ h => h, λ _ _ _ _ => le_same(_), λ _ _ _ _ h => h, λ _ _ _ _ => Refl(), λ _ _ => Refl(), λ _ j h => match (by omega: False) {}, λ _ j _ h => match (by omega: False) {}, λ _ _ j h => match (by omega: False) {}, λ _ _ j h => match (by omega: False) {}),
+                PutBack::mk(V, Refl(), λ _ h => h, λ _ h => h, λ _ _ h => h, λ _ _ _ _ => le_same(_), λ _ _ _ _ h => h, λ _ _ _ _ => Refl(), λ _ _ => Refl(), λ _ j h => match (by omega: False) {}, λ _ j _ h => match (by omega: False) {}, λ _ _ j h => match (by omega: False) {}, λ _ _ j h => match (by omega: False) {}),
             l + 1 with (ih) => {
                 let u := put_each(k, js, x, v)(l);
                 let I := into_all(k, x(l), ih.good, λ n over => new(l, n, { rw(-ih.size); over }), js(l))(low(l));
                 let w := fill_each(k, false, x(l), u, js(l));
                 let part: (j: ℕ) → false = false ∨ (Listed(js(l), j) → False) := λ _ => Inl(Refl());
-                Put_back::mk(
+                PutBack::mk(
                     I.good,
                     I.size.trans(ih.size),
                     λ i h => ih.here_(i, I.here_(i, h)),
@@ -594,7 +594,7 @@ namespace Places::Short {
         }
     }
 
-    struct Given_back(k: ℕ, c: Call, w, end: Rows, x: ℕ → Row, back: List<ℕ × ℕ>, v0: Rows, named0: ℕ → ℕ, d: ℕ, v: Rows) {
+    struct GivenBack(k: ℕ, c: Call, w, end: Rows, x: ℕ → Row, back: List<ℕ × ℕ>, v0: Rows, named0: ℕ → ℕ, d: ℕ, v: Rows) {
         good: Good(k, v),
         steady: Steady(k, w, v),
         named: ℕ → ℕ,
@@ -640,18 +640,18 @@ namespace Places::Short {
             → Good(k, v)
             → Steady(k, w, v)
             → Reads(k, out_as(w.size, gave), v, beside_results(w, end, result(k, t, c, end)))
-            → All_given(w.size, gave, v.size)
+            → AllGiven(w.size, gave, v.size)
             → ((j: ℕ) → Listed(each(λ (e: ℕ × ℕ) => e.fst, gave), j) → w.size <= j)
             → Falls(gave)(v.size)
             → Exact(out_as(w.size, gave), v, beside_results(w, end, result(k, t, c, end)))
-            → Given_back(k, c, w, end, result(k, t, c, end), back, v, out_as(w.size, gave), d, give_back(k, t, c, end, back)(v, gave))
+            → GivenBack(k, c, w, end, result(k, t, c, end), back, v, out_as(w.size, gave), d, give_back(k, t, c, end, back)(v, gave))
     {
         let x := result(k, t, c, end);
         let n := w.size;
         let m := count(c);
         let V := beside_results(w, end, x);
         match back {
-            [] => λ d v gave _ size G S R _ _ _ X => Given_back::mk(G, S, out_as(n, gave), R, X, λ _ _ => Refl(), λ _ _ => Refl(), λ r le h => {
+            [] => λ d v gave _ size G S R _ _ _ X => GivenBack::mk(G, S, out_as(n, gave), R, X, λ _ _ => Refl(), λ _ _ => Refl(), λ r le h => {
                 have lt := here_below(v, up(k, r), h);
                 rw(-size) in lt;
                 have rd := up_less(k, r, d, lt);
@@ -803,7 +803,7 @@ namespace Places::Short {
                     rw(pick, not_same(r, b.fst, λ p => no(p.trans(fresh.fst.fst))));
                     Refl()
                 };
-                Given_back::mk(
+                GivenBack::mk(
                     D.good,
                     D.steady,
                     D.named,
@@ -847,7 +847,7 @@ namespace Places::Short {
     }
 
     // `y` is the name number `n`, and it is there.
-    struct Sent_right(k: ℕ, t: Rows, c: Call, z: Source, a: ℕ) {
+    struct SentRight(k: ℕ, t: Rows, c: Call, z: Source, a: ℕ) {
         to: (y: Name) → (n: ℕ) → number(k, y) = Some(n) → Here(row_at(t, n)) → le_know(about(sent(k, t, c, z), n).to, through(reach(k, facts(k, t), z, a, y))),
         back: (y: Name) → (n: ℕ) → number(k, y) = Some(n) → Here(row_at(t, n)) → le_know(about(sent(k, t, c, z), n).back, behind(k, facts(k, t), z, a, y)),
         from: (u: Source) → missing(sent_from(k, t, c, z), u) → traced(k, facts(k, t), z, a, u),
@@ -893,12 +893,12 @@ namespace Places::Short {
         reach_: (y: Name) → reach(k, facts(k, t), z, a, y) = facts(k, t).know(Name::reg(a), y),
         behind_: (y: Name) → behind(k, facts(k, t), z, a, y) = facts(k, t).know(y, Name::reg(a)),
         traced_: (u: Source) → traced(k, facts(k, t), z, a, u) = facts(k, t).not_from(Name::reg(a), u),
-    ): Sent_right(k, t, c, z, a) {
+    ): SentRight(k, t, c, z, a) {
         let near: (n: ℕ) → about(sent(k, t, c, z), n) = below_says(pair_of(t, up(k, a), n)) := λ n => {
             rw(says, below_reg, about_below(near_of(row_at(t, up(k, a))), n));
             Refl()
         };
-        Sent_right::mk(
+        SentRight::mk(
             λ y n e g => eq_le(_, _, {
                 rw(near(n), below_says, reach_(y), read_pair(k, t, Name::reg(a), y, up(k, a), n, Refl(), e, h, g));
                 Refl()
@@ -920,7 +920,7 @@ namespace Places::Short {
         G: Good(k, t),
         is_: arg(c.lent, j) = Some(a),
         h: Here(row_at(t, up(k, a))),
-    ): Sent_right(k, t, c, Source::name(Name::root(j)), a) {
+    ): SentRight(k, t, c, Source::name(Name::root(j)), a) {
         let f := facts(k, t);
         let js := homes_of(k, t, c, j);
         let in_: ∀ i < k, not_in(f, a, i) = false → Listed(js, i) :=
@@ -936,7 +936,7 @@ namespace Places::Short {
                 false => go(no),
             };
         let S := about(merge_all(below_stored(k, t), js));
-        Sent_right::mk(
+        SentRight::mk(
             λ y n e g => le_through(_, k, λ i => Bool::select(not_in(f, a, i), Know::apart, f.know(Name::root(i), y)))(λ i low => each_(i, _, _, λ no => {
                 rw(-know_(i, low, y, n, e, g));
                 less(i, n, in_(i, low, no)).to
@@ -987,7 +987,7 @@ namespace Places::Short {
     }
 
     // Everything that is sent is still there.
-    struct There_all(k: ℕ, t: Rows, c: Call) {
+    struct ThereAll(k: ℕ, t: Rows, c: Call) {
         lent: (j, a: ℕ) → arg(c.lent, j) = Some(a) → Here(row_at(t, up(k, a))),
         passed: (r, a: ℕ) → arg(c.passed, r) = Some(a) → Here(row_at(t, up(k, a))),
     }
@@ -995,9 +995,9 @@ namespace Places::Short {
     theorem sent_right(
         k: ℕ, t: Rows, c: Call,
         G: Good(k, t),
-        T: There_all(k, t, c),
+        T: ThereAll(k, t, c),
         z: Source, a: ℕ,
-    ): sent_as(c, z) = Some(a) → Sent_right(k, t, c, z, a) {
+    ): sent_as(c, z) = Some(a) → SentRight(k, t, c, z, a) {
         match z {
             own(j) =>
                 λ is_ => sent_reg(k, t, c, Source::own(j), a, G, T.lent(j, a, is_), from_some(_, SortedMap::empty, below_reg(k, t), a, is_), from_some(_, [], λ a => from_of(row_at(t, up(k, a))), a, is_), λ _ => Refl(), λ _ => Refl(), λ _ => Refl()),
@@ -1107,7 +1107,7 @@ namespace Places::Short {
     }
 
     // `x` is the routine's row `r` for our names, and `v` its name there.
-    struct Came_right(k: ℕ, t: Rows, c: Call, g: Facts, v: Name, says: ℕ → Says, x: Row) {
+    struct CameRight(k: ℕ, t: Rows, c: Call, g: Facts, v: Name, says: ℕ → Says, x: Row) {
         to: (y: Name) → (n: ℕ) → number(k, y) = Some(n) → Here(row_at(t, n)) → le_know(about(near_of(x), n).to, into_old(k, facts(k, t), c, g, v, y)),
         back: (y: Name) → (n: ℕ) → number(k, y) = Some(n) → Here(row_at(t, n)) → le_know(about(near_of(x), n).back, old_into(k, facts(k, t), c, g, y, v)),
         lent: (j, i: ℕ) → j < count(c) → Listed(homes_of(k, t, c, j), i) → Allowed(about(near_of(x), i), says(j)),
@@ -1117,12 +1117,12 @@ namespace Places::Short {
     theorem came_right(
         k: ℕ, t: Rows, c: Call, end: Rows,
         G: Good(k, t),
-        T: There_all(k, t, c),
+        T: ThereAll(k, t, c),
         v: Name, l: ℕ,
         e: number(count(c), v) = Some(l),
         h: Here(row_at(end, l)),
         says: ℕ → Says,
-    ): Came_right(k, t, c, facts(count(c), end), v, says, came(k, t, c, row_at(end, l), says)) {
+    ): CameRight(k, t, c, facts(count(c), end), v, says, came(k, t, c, row_at(end, l), says)) {
         let f := facts(k, t);
         let g := facts(count(c), end);
         let m := count(c);
@@ -1135,7 +1135,7 @@ namespace Places::Short {
             rw(read_from(m, end, v, l, e, z), here_there(_, h));
             Refl()
         };
-        Came_right::mk(
+        CameRight::mk(
             λ y n d i => {
                 rw(is_(n));
                 le_past(_, _, _, le_right(_, _), le_all(_, sources(c), _)(λ j low => match no: g.not_from(v, source(m, j)) {
@@ -1222,19 +1222,19 @@ namespace Places::Short {
         }
     }
 
-    struct Vague_rows(m: ℕ, t: Rows, n: ℕ, v: Rows) {
+    struct VagueRows(m: ℕ, t: Rows, n: ℕ, v: Rows) {
         size: v.size = n,
         rows: ∀ i < n, Vaguer(m, t.size, i, row_at(t, i), row_at(v, i)),
     }
 
-    theorem vagued(m: ℕ, t: Rows, n: ℕ): Vague_rows(m, t, n, vague_rows(m, t)(n)) {
+    theorem vagued(m: ℕ, t: Rows, n: ℕ): VagueRows(m, t, n, vague_rows(m, t)(n)) {
         match n {
-            0 => Vague_rows::mk(Refl(), λ i h => match (by omega: False) {}),
+            0 => VagueRows::mk(Refl(), λ i h => match (by omega: False) {}),
             n + 1 with (ih) => {
                 let v := vague_rows(m, t)(n);
                 let R := vague_row(m, t.size, n, row_at(t, n));
                 have sz: v.size + 1 = Succ(n) := { rw(ih.size); by omega };
-                Vague_rows::mk(sz, λ i h => match same_or_less(i, n, h) {
+                VagueRows::mk(sz, λ i h => match same_or_less(i, n, h) {
                     Inl(low) => { rw(vague_rows, push_old(v, R, i, { rw(ih.size); low })); ih.rows(i, low) },
                     Inr(p) => {
                         have pn := push_new(v, R);
@@ -1365,7 +1365,7 @@ namespace Places::Short {
 
     theorem believed_right(
         k: ℕ, t: Rows, c: Call,
-        T: There_all(k, t, c),
+        T: ThereAll(k, t, c),
         end: Rows,
         G: Good(count(c), end),
         alone: Alone(count(c), end),
@@ -1426,8 +1426,8 @@ namespace Places::Short {
         }
     }
 
-    struct Call_fits(k: ℕ, t: Rows, c: Call, end: Rows, d: ℕ) {
-        there_: There_all(k, t, c),
+    struct CallFits(k: ℕ, t: Rows, c: Call, end: Rows, d: ℕ) {
+        there_: ThereAll(k, t, c),
         good: Good(count(c), end),
         alone: Alone(count(c), end),
         big: k <= t.size,
@@ -1438,11 +1438,11 @@ namespace Places::Short {
     // `u` is the table when the routine starts, and `w` the one with what it left in our owners.
     struct Around(k: ℕ, t, u, w: Rows, c: Call, steady: ℕ → Bool, end: Rows, d: ℕ) {
         good: Good(k, t),
-        fits: Call_fits(k, t, c, end, d),
+        fits: CallFits(k, t, c, end, d),
         vague_: Vague(facts(k, t), c, end),
         fewer: Fewer(k, t, u),
         safe_: (i, j, a: ℕ) → j < count(c) → steady(j) = false → arg(c.lent, j) = Some(a) → usable(row_at(u, i)) → is_nothing(pair_of(t, up(k, a), i).back) = false,
-        put_: Put_back(k, homes_of(k, t, c), left_in(k, t, c, end), u, count(c), w),
+        put_: PutBack(k, homes_of(k, t, c), left_in(k, t, c, end), u, count(c), w),
     }
 
     theorem around_was(
@@ -1460,7 +1460,7 @@ namespace Places::Short {
         j: ℕ,
         low: j < count(c),
     ):
-        Came_right(k, t, c, facts(count(c), end), Name::root(j), λ n => holds_too(pair_of(end, j, n)), left_in(k, t, c, end, j))
+        CameRight(k, t, c, facts(count(c), end), Name::root(j), λ n => holds_too(pair_of(end, j, n)), left_in(k, t, c, end, j))
     {
         came_right(k, t, c, end, A.good, A.fits.there_, Name::root(j), j, owner_number(count(c), j, low), A.fits.good.owners(j, low), λ n => holds_too(pair_of(end, j, n)))
     }
@@ -1471,7 +1471,7 @@ namespace Places::Short {
         l: ℕ,
         h: Here(row_at(end, up(count(c), l))),
     ):
-        Came_right(k, t, c, facts(count(c), end), Name::reg(l), λ n => held_too(pair_of(end, up(count(c), l), n)), result(k, t, c, end, up(count(c), l)))
+        CameRight(k, t, c, facts(count(c), end), Name::reg(l), λ n => held_too(pair_of(end, up(count(c), l), n)), result(k, t, c, end, up(count(c), l)))
     {
         came_right(k, t, c, end, A.good, A.fits.there_, Name::reg(l), up(count(c), l), Refl(), h, λ n => held_too(pair_of(end, up(count(c), l), n)))
     }
@@ -1480,7 +1480,7 @@ namespace Places::Short {
     theorem lent_home(
         k: ℕ, t: Rows, c: Call,
         G: Good(k, t),
-        T: There_all(k, t, c),
+        T: ThereAll(k, t, c),
         j, i: ℕ,
         low: i < k,
     ): lent_not_in(facts(k, t), c, j, i) = false → Listed(homes_of(k, t, c, j), i) {
@@ -1684,7 +1684,7 @@ namespace Places::Short {
 
     theorem kind_right(
         { k: ℕ }, { c: Call }, { w, end: Rows }, { x_: ℕ → Row }, { d: ℕ }, { v: Rows },
-        D: Given_back(k, c, w, end, x_, c.back, w, out_as(w.size, []), d, v), size: up(k, d) = w.size,
+        D: GivenBack(k, c, w, end, x_, c.back, w, out_as(w.size, []), d, v), size: up(k, d) = w.size,
         big: k <= w.size,
         x: Name, i: ℕ,
     ): number(k, x) = Some(i) → Here(row_at(v, i)) → Which(c, w.size, D.named, x, i) {
@@ -1833,7 +1833,7 @@ namespace Places::Short {
         let split_: (i, j: ℕ) → i < k → j < k → Here(row_at(v, i)) → Here(row_at(v, j)) → pair_of(v, i, j).both = false → h_.split(i, j) := λ i j low less h g no => {
             let a := owner_(i, low, h);
             let b := owner_(j, less, g);
-            have S: Less_known(pair_of(v, i, j), V.says(i)(j)) := {
+            have S: LessKnown(pair_of(v, i, j), V.says(i)(j)) := {
                 have rs := R.says(i, j, h, g);
                 rw(first(i, low), first(j, less)) in rs;
                 rs
@@ -1973,13 +1973,13 @@ namespace Places::Short {
         dims: Fewer(k, use_sent(k, t, c, how), before_call(k, t, c, how, steady)),
         around: Around(k, t, before_call(k, t, c, how, steady), put_all(k, t, c, how, steady, end), c, steady, end, d),
         size: put_all(k, t, c, how, steady, end).size = t.size,
-        back: Given_back(k, c, put_all(k, t, c, how, steady, end), end, result(k, t, c, end), c.back, put_all(k, t, c, how, steady, end), out_as(put_all(k, t, c, how, steady, end).size, []), d, after_routine(k, t, c, end, before_call(k, t, c, how, steady))),
+        back: GivenBack(k, c, put_all(k, t, c, how, steady, end), end, result(k, t, c, end), c.back, put_all(k, t, c, how, steady, end), out_as(put_all(k, t, c, how, steady, end).size, []), d, after_routine(k, t, c, end, before_call(k, t, c, how, steady))),
     }
 
     theorem call_steps(
         k: ℕ, t: Rows, c: Call, how: ℕ → Way, steady: ℕ → Bool, end: Rows, d: ℕ,
         G: Good(k, t),
-        F: Call_fits(k, t, c, end, d),
+        F: CallFits(k, t, c, end, d),
         L: Vague(facts(k, t), c, end),
     ): Steps(k, t, c, how, steady, end, d) {
         let m := count(c);
@@ -2033,22 +2033,22 @@ namespace Places::Short {
     // What fits the routine's table fits what we believe of it.
     theorem fits_believed(
         { k: ℕ }, { t: Rows }, { c: Call }, { end: Rows }, { d: ℕ },
-        F: Call_fits(k, t, c, end, d),
+        F: CallFits(k, t, c, end, d),
         { v: Rows },
         B: Believed(facts(k, t), c, end, v),
-    ): Call_fits(k, t, c, v, d) {
+    ): CallFits(k, t, c, v, d) {
         let go: (back: List<ℕ × ℕ>) → (d: ℕ) → Fresh(count(c), end, back)(d) → Fresh(count(c), v, back)(d) := λ back => match back {
             [] => λ _ h => h,
             [_, .._] with (ih) => λ d h => ((h.fst.fst, B.there_(_, h.fst.snd)), ih(Succ(d), h.snd)),
         };
-        Call_fits::mk(F.there_, B.good, B.alone, F.big, go(c.back)(d, F.fresh), F.size)
+        CallFits::mk(F.there_, B.good, B.alone, F.big, go(c.back)(d, F.fresh), F.size)
     }
 
     // `end` is what we believe of the routine's table.
     theorem call_right(
         k: ℕ, t: Rows, c: Call, how: ℕ → Way, steady: ℕ → Bool, end: Rows, d: ℕ,
         G: Good(k, t),
-        F: Call_fits(k, t, c, end, d),
+        F: CallFits(k, t, c, end, d),
         L: Vague(facts(k, t), c, end),
     ): Called(k, t, c, steady, end, after_routine(k, t, c, end, before_call(k, t, c, how, steady))) {
         let S := call_steps(k, t, c, how, steady, end, d, G, F, L);
@@ -2079,7 +2079,7 @@ namespace Places::Short {
         { end: Rows }, { steady, fixed: ℕ → Bool }, { u: State }, { mu: Machine }, { to: Path → Adr }, how: ℕ → Way,
         d: ℕ,
         G: Good(k, t),
-        F: Call_fits(k, t, c, end, d),
+        F: CallFits(k, t, c, end, d),
         D: Done(k, s0, facts(k, t), s, m, at_, c, facts(count(c), end), steady, fixed, u, mu, to),
     ):
         ∃ to: Path → Adr, World(k, s0, facts(k, after_call(k, t, c, how, steady, end)), leave(c, s, u), leave_machine(c, m, mu), to)

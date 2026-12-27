@@ -1,4 +1,4 @@
-// Behind a label the new code is in step again: from what was handed over (`Handed`) to `In_step`.
+// Behind a label the new code is in step again: from what was handed over (`Handed`) to `InStep`.
 import std::core;
 import std::core::bool::{ impossible_tf };
 import std::core::fintype::{ NoDup };
@@ -73,12 +73,12 @@ namespace Native::Owning::InHeap {
     }
 
     // `behind`, before the values come.
-    fn start_behind(C: Heap_code, l: Label, now: Now) → Now {
+    fn start_behind(C: HeapCode, l: Label, now: Now) → Now {
         let now := now_with(now, now.size, now.heap, l.keeps, now.places);
         Bool::select(takes_heap(l), new_heap(C, now), now)
     }
 
-    struct Landed<X>(C: Heap_code, H: Heap_is::<X>(C), now: Now, keeps: List<ℕ>, start_: Now, u: Table<Value>, m: X, new: List<Value>) {
+    struct Landed<X>(C: HeapCode, H: HeapIs::<X>(C), now: Now, keeps: List<ℕ>, start_: Now, u: Table<Value>, m: X, new: List<Value>) {
         size: u.size = start_.size + new.len(),
         heap: vals_at(u, start_.heap) = Some(H.moving(m)),
         heap_long: start_.heap.len() = C.moving.len(),
@@ -91,7 +91,7 @@ namespace Native::Owning::InHeap {
     }
 
     theorem landed<X>(
-        C: Heap_code, H: Heap_is::<X>(C), now: Now, t: Table<Value>,
+        C: HeapCode, H: HeapIs::<X>(C), now: Now, t: Table<Value>,
         size: t.size = now.size,
         long2: now.heap.len() = C.moving.len(),
         m: X,
@@ -100,7 +100,7 @@ namespace Native::Owning::InHeap {
         own: (h: List<ℕ>) → heap = Some(h) → h = now.heap,
         new, ys: List<Value>,
     ):
-        Heap_comes(C, H, t, heap, m, new, ys)
+        HeapComes(C, H, t, heap, m, new, ys)
             → Landed(C, H, now, keeps, start_behind(C, Label::mk(keeps, heap), now), Table::push_all(ys)(t), m, new)
     {
         match heap {
@@ -161,8 +161,8 @@ namespace Native::Owning::InHeap {
     // # Behind the label
 
     theorem named_tidy<X>(
-        { C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents }, { given: List<ℕ> }, { now: Now },
-        { vals, t: Table<Value> }, { m: X }, s: In_step(C, H, was, given, now, vals, t, m), { to: Label },
+        { C: HeapCode }, { H: HeapIs::<X>(C) }, { was: Contents }, { given: List<ℕ> }, { now: Now },
+        { vals, t: Table<Value> }, { m: X }, s: InStep(C, H, was, given, now, vals, t, m), { to: Label },
         { zs, ys: List<Value> }, h: Handed(C, H, was, given, now, t, s.who, s.bs, to, zs, ys), n: ℕ,
     ): Tidy(was, given, all_names(new_names(zs)(h.blocks, n), h.names), h.after) {
         let new := new_names(zs)(h.blocks, n);
@@ -209,7 +209,7 @@ namespace Native::Owning::InHeap {
         free: is_spent(next, v) = false → is_spent(now, v) = false,
         no: readable(next, v) = false,
         w: Where,
-    ): Stands_at(now, t, was, given, who, bs, v, x, w) → Stands_at(next, u, was, given, names, after, v, x, w) {
+    ): StandsAt(now, t, was, given, who, bs, v, x, w) → StandsAt(next, u, was, given, names, after, v, x, w) {
         match w {
             here(m) => λ s => (s.fst, λ is => g(m, x, s.snd(free(is)))),
             block(_, _, _) => λ s => ⟨s.witness, (s.proof.fst, λ yes => impossible_tf(yes.symm.trans(no)))⟩,
@@ -219,8 +219,8 @@ namespace Native::Owning::InHeap {
     theorem le_below(n, v: ℕ, up: n <= v, low: v < n): n < n { by omega }
 
     // In step behind the label, and what the label keeps has stayed.
-    struct Arrived<X>(C: Heap_code, H: Heap_is::<X>(C), was: Contents, given: List<ℕ>, now, next: Now, vals, t, vals2, u: Table<Value>, m: X, who: Names, bs: Contents) {
-        s: In_step(C, H, was, given, next, vals2, u, m),
+    struct Arrived<X>(C: HeapCode, H: HeapIs::<X>(C), was: Contents, given: List<ℕ>, now, next: Now, vals, t, vals2, u: Table<Value>, m: X, who: Names, bs: Contents) {
+        s: InStep(C, H, was, given, next, vals2, u, m),
         stayed: Stayed(now, next, who, s.who, bs, s.bs, vals.size),
         olds: Grows(vals, vals2),
         more: vals.size <= vals2.size,
@@ -234,8 +234,8 @@ namespace Native::Owning::InHeap {
     // **What comes at a label puts the new code in step behind it.** `now` is what the step knew where the label was made, and
     // `now2` differs from it only in what is used up.
     theorem arrive<X>(
-        C: Heap_code, H: Heap_is::<X>(C), was: Contents, given: List<ℕ>, now: Now, vals, t: Table<Value>, m: X,
-        s: In_step(C, H, was, given, now, vals, t, m), keeps: List<ℕ>, heap: Option<List<ℕ>>,
+        C: HeapCode, H: HeapIs::<X>(C), was: Contents, given: List<ℕ>, now: Now, vals, t: Table<Value>, m: X,
+        s: InStep(C, H, was, given, now, vals, t, m), keeps: List<ℕ>, heap: Option<List<ℕ>>,
         own: (h: List<ℕ>) → heap = Some(h) → h = now.heap,
         now2: Now, size: now2.size = now.size,
         same_heap: now2.heap = now.heap,
@@ -282,16 +282,16 @@ namespace Native::Owning::InHeap {
             l.there,
             λ v x is => {
                 let old := s.values(v, x, is);
-                have by_place: Stands_at(start_, u, was, given, who, h.after, v, x, now.places(v)) := match e: Places::has(keeps, v) {
+                have by_place: StandsAt(start_, u, was, given, who, h.after, v, x, now.places(v)) := match e: Places::has(keeps, v) {
                     true => {
                         let same_ :=
-                            Same_for::mk(place(v), free(v), ours(v).trans(e.trans(h.keeps(v, e).symm)), lent_(v));
+                            SameFor::mk(place(v), free(v), ours(v).trans(e.trans(h.keeps(v, e).symm)), lent_(v));
                         stands_on(g, same_, λ c has_ => stays(c, v, e, has_), tidy, now.places(v))(old)
                     },
                     false => match e2: Places::has(now.ours, v) {
                         false => {
                             let same_ :=
-                                Same_for::mk(place(v), free(v), ours(v).trans(e.trans(e2.symm)), lent_(v));
+                                SameFor::mk(place(v), free(v), ours(v).trans(e.trans(e2.symm)), lent_(v));
                             stands_on(g, same_, λ c has_ => impossible_tf(s.owned(c, v, has_).ours.symm.trans(e2)), tidy, now.places(v))(old)
                         },
                         true => {
@@ -301,7 +301,7 @@ namespace Native::Owning::InHeap {
                         },
                     },
                 };
-                carry(λ (w: Where) => Stands_at(start_, u, was, given, who, h.after, v, x, w), _, _, place(v).symm, by_place)
+                carry(λ (w: Where) => StandsAt(start_, u, was, given, who, h.after, v, x, w), _, _, place(v).symm, by_place)
             },
             λ c v has_ => match of_all(new, h.names, c, v, has_) {
                 Inl(comes) => Inr(comes),

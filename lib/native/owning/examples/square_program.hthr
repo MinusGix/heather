@@ -28,8 +28,8 @@ namespace Native::Owning::Squares {
     fn plans → InHeap::Plans { InHeap::plans_of(olds) }
 
     // Four pages.
-    fn there → InHeap::Main_there {
-        InHeap::Main_there::mk(140, 141, [Lent::output, Lent::errors], 1, false, 4, InHeap::Uses::mk(false, false, false))
+    fn there → InHeap::MainThere {
+        InHeap::MainThere::mk(140, 141, [Lent::output, Lent::errors], 1, false, 4, InHeap::Uses::mk(false, false, false))
     }
 
     theorem passes: InHeap::Passes(there, plans, olds) {
@@ -47,8 +47,8 @@ namespace Native::Owning::Squares {
         ⟨3, Blocks::runs_right(program_of(olds), 100, 3)(main_is_, lent_from(o, [Lent::output, Lent::errors]), Inl(main_does(o)), Refl())⟩
     }
 
-    fn old_main → InHeap::Old_main(there, plans, olds, 2047) {
-        InHeap::Old_main::mk(passes, Refl(), by omega, by omega, λ _ => main_does, λ _ o _ _ _ _ => main_runs(o))
+    fn old_main → InHeap::OldMain(there, plans, olds, 2047) {
+        InHeap::OldMain::mk(passes, Refl(), by omega, by omega, λ _ => main_does, λ _ o _ _ _ _ => main_runs(o))
     }
 
     // **The program that Linux starts does this, or it says `out of memory`.** `code` is what the compiler makes of its routines.
@@ -59,7 +59,7 @@ namespace Native::Owning::Squares {
     }
 
     theorem program_ends(code: Compiled, args: List<Text>, o: World):
-        AllOrOutOfMemory((0, (Output::mk(o.thing(About::output)), Errors::mk(o.thing(About::errors)))), InHeap::told(InHeap::new_main(code, old_main, Refl())(args, o)), InHeap::Room_short(there, olds, lent_from(o, [Lent::output, Lent::errors])))
+        AllOrOutOfMemory((0, (Output::mk(o.thing(About::output)), Errors::mk(o.thing(About::errors)))), InHeap::told(InHeap::new_main(code, old_main, Refl())(args, o)), InHeap::RoomShort(there, olds, lent_from(o, [Lent::output, Lent::errors])))
     {
         InHeap::all_or_out_of_memory(140, 141, false, 4, InHeap::Uses::mk(false, false, false), _, _, _, InHeap::new_main_ends(code, old_main, Refl(), args, o))
     }
@@ -76,8 +76,8 @@ namespace Native::Owning::Squares {
         link(Errors::out_of_memory::native, program_of(olds_args), Refl(), (link(Errors::write::native, program_of(olds_args), Refl(), (link(write_errors::native, program_of(olds_args), Refl(), Refl()), ())), ()))
     }
 
-    fn there_args → InHeap::Main_there {
-        InHeap::Main_there::mk(140, 141, [Lent::output, Lent::errors], 1, true, 4, InHeap::Uses::mk(false, false, false))
+    fn there_args → InHeap::MainThere {
+        InHeap::MainThere::mk(140, 141, [Lent::output, Lent::errors], 1, true, 4, InHeap::Uses::mk(false, false, false))
     }
 
     fn plans_args → InHeap::Plans { InHeap::plans_of(olds_args) }
@@ -92,15 +92,15 @@ namespace Native::Owning::Squares {
         ⟨3, Blocks::runs_right(program_of(olds_args), 100, 3)(main_args, args_given(true, [Lent::output, Lent::errors], from, stack, o), Inl(main_does(o)), Refl())⟩
     }
 
-    fn old_main_args → InHeap::Old_main(there_args, plans_args, olds_args, 2047) {
-        InHeap::Old_main::mk(passes_args, Refl(), by omega, by omega, λ _ => main_does, λ _ o from stack _ _ => main_args_runs(o, from, stack))
+    fn old_main_args → InHeap::OldMain(there_args, plans_args, olds_args, 2047) {
+        InHeap::OldMain::mk(passes_args, Refl(), by omega, by omega, λ _ => main_does, λ _ o from stack _ _ => main_args_runs(o, from, stack))
     }
 
     // Whatever the command line is, and whatever else is on the stack.
     theorem starts_with_args(
         code: Compiled, o: World, texts: List<Text>, filled: Filled(Room::mk(Width::w64, 2048, true, 0), texts),
     ):
-        ∃ r: Vals(back_types(true, [Lent::output, Lent::errors])), Returns(program_of(InHeap::memory_parts(there_args, plans_args, olds_args)))(InHeap::program_with(there_args, plans_args, olds_args, 2047, code).routine(), main_given(Room::mk(Width::w64, 2048, true, 0), [Lent::output, Lent::errors], filled, o), Inl(r)) × InHeap::Ends_so(there_args, Inl(main_does(o)), r, InHeap::Room_short(there_args, olds_args, args_given(true, [Lent::output, Lent::errors], filled.from, filled.stack, o)))
+        ∃ r: Vals(back_types(true, [Lent::output, Lent::errors])), Returns(program_of(InHeap::memory_parts(there_args, plans_args, olds_args)))(InHeap::program_with(there_args, plans_args, olds_args, 2047, code).routine(), main_given(Room::mk(Width::w64, 2048, true, 0), [Lent::output, Lent::errors], filled, o), Inl(r)) × InHeap::EndsSo(there_args, Inl(main_does(o)), r, InHeap::RoomShort(there_args, olds_args, args_given(true, [Lent::output, Lent::errors], filled.from, filled.stack, o)))
     {
         InHeap::starts_in_memory(code, old_main_args, o, texts, filled)
     }

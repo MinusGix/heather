@@ -1,4 +1,4 @@
-// **`Step_right`: the new program does what the old one does, or it runs out.**
+// **`StepRight`: the new program does what the old one does, or it runs out.**
 import native::entrance;
 import self::starting;
 
@@ -42,13 +42,13 @@ namespace Native::Owning::InHeap {
     theorem start_size(a, b, c: ℕ): 0 + a + b + c = a + b + c { by omega }
 
     theorem start_in_step<X>(
-        C: Heap_code, H: Heap_is::<X>(C), was: Contents, m: X,
+        C: HeapCode, H: HeapIs::<X>(C), was: Contents, m: X,
         holds: H.Holds(m, was),
         takes: List<Bool>, zs, new: List<Value>, blocks: List<Option<ℕ>>,
         k: Kept(was, zs, new, blocks),
-        apart: Sent_apart(sent_blocks(true, types(zs))(takes, blocks), sent_blocks(false, types(zs))(takes, blocks)),
+        apart: SentApart(sent_blocks(true, types(zs))(takes, blocks), sent_blocks(false, types(zs))(takes, blocks)),
     ):
-        In_step_with(C, H, was, sent_blocks(true, types(zs))(takes, blocks), at_start(C, types(zs), takes), Table::push_all(zs)(nothing), Table::push_all(H.steady ++ H.moving(m) ++ new)(nothing), m, new_names(zs)(masked(zs)(takes, blocks), 0), was)
+        InStepWith(C, H, was, sent_blocks(true, types(zs))(takes, blocks), at_start(C, types(zs), takes), Table::push_all(zs)(nothing), Table::push_all(H.steady ++ H.moving(m) ++ new)(nothing), m, new_names(zs)(masked(zs)(takes, blocks), 0), was)
     {
         let given := sent_blocks(true, types(zs))(takes, blocks);
         let bl := masked(zs)(takes, blocks);
@@ -228,18 +228,18 @@ namespace Native::Owning::InHeap {
 
     // # Routines without a plan, for calls that go so deep
 
-    struct Same_there(p, q: Program, plans: Plans, depth: ℕ) {
+    struct SameThere(p, q: Program, plans: Plans, depth: ℕ) {
         same_: (f: Native::Routine) → plans(f.name) = None → is_door(f) = false → (v: Vals(f.params)) → (x: Left(f.ways)) → RunsTo(p, depth)(f, v, x) → Returns(q)(f, v, x),
-        quiet: (f: Native::Routine) → plans(f.name) = None → (v: Vals(f.params)) → (n: Wanted) → (w: Outside) → Asks_to(p, depth)(f, v, n, w) → False,
+        quiet: (f: Native::Routine) → plans(f.name) = None → (v: Vals(f.params)) → (n: Wanted) → (w: Outside) → AsksTo(p, depth)(f, v, n, w) → False,
     }
 
     // What the step made of the code `c`, for a routine with this plan.
     theorem made_plain(
-        { C: Heap_code }, { q: Program }, { plans: Plans }, { f: Native::Routine },
+        { C: HeapCode }, { q: Program }, { plans: Plans }, { f: Native::Routine },
         { c: Code(f.ways, Table::of_list(f.params)) }, plan: Option<List<Bool>>,
         none: plan = None,
     ):
-        New_code(C, q, plans, f, c, plan)
+        NewCode(C, q, plans, f, c, plan)
             → (q(f) = Some(c)) × (changes(plans, f.ways, Table::of_list(f.params), c) = false)
     {
         match plan {
@@ -267,13 +267,13 @@ namespace Native::Owning::InHeap {
     }
 
     theorem same_there(
-        C: Heap_code, p, q: Program, plans: Plans,
-        step_: Step_of(C, p, q, plans),
+        C: HeapCode, p, q: Program, plans: Plans,
+        step_: StepOf(C, p, q, plans),
         depth: ℕ,
-    ): Same_there(p, q, plans, depth) {
+    ): SameThere(p, q, plans, depth) {
         match depth {
-            0 => Same_there::mk(λ _ _ _ _ _ no => match no {}, λ _ _ _ _ _ no => no),
-            d + 1 with (ih) => Same_there::mk(
+            0 => SameThere::mk(λ _ _ _ _ _ no => match no {}, λ _ _ _ _ _ no => no),
+            d + 1 with (ih) => SameThere::mk(
                 λ f none no_door v x h => {
                     rw(RunsTo) in h;
                     match is: p(f) {
@@ -290,11 +290,11 @@ namespace Native::Owning::InHeap {
                     }
                 },
                 λ f none v n w h => {
-                    rw(Asks_to) in h;
+                    rw(AsksTo) in h;
                     match is: p(f) {
                         None => h,
                         Some(c) =>
-                            never_asks(RunsTo(p, d), Asks_to(p, d), plans, ih.quiet, f.ways, Table::of_list(f.params), c)(made_plain(plans(f.name), none)(step_.code_(f, c, is)).snd, start(f.params, v), n, w, h),
+                            never_asks(RunsTo(p, d), AsksTo(p, d), plans, ih.quiet, f.ways, Table::of_list(f.params), c)(made_plain(plans(f.name), none)(step_.code_(f, c, is)).snd, start(f.params, v), n, w, h),
                     }
                 },
             ),
@@ -375,13 +375,13 @@ namespace Native::Owning::InHeap {
         }
     }
 
-    theorem top_fits(vals, t: Table<Value>): Label_fits(top, vals, t) {
-        Label_fits::mk(λ v no => impossible_tf(no.symm), λ h no => Option::none_ne_some(h, no, _))
+    theorem top_fits(vals, t: Table<Value>): LabelFits(top, vals, t) {
+        LabelFits::mk(λ v no => impossible_tf(no.symm), λ h no => Option::none_ne_some(h, no, _))
     }
 
     // # What the step did
 
-    struct Made(C: Heap_code, q: Program, plans: Plans, f: Native::Routine, takes: List<Bool>, c: Code(f.ways, Table::of_list(f.params))) {
+    struct Made(C: HeapCode, q: Program, plans: Plans, f: Native::Routine, takes: List<Bool>, c: Code(f.ways, Table::of_list(f.params))) {
         raw: Raw,
         placed: place(C, plans, things_of(f.params), f.ways, Table::of_list(f.params), c)(f.ways.map(λ _ => top), at_start(C, f.params, takes)) = Out::ok(raw),
         code_: Code(routine_with(C, f).ways, Table::of_list(routine_with(C, f).params)),
@@ -404,10 +404,10 @@ namespace Native::Owning::InHeap {
     }
 
     theorem made(
-        { C: Heap_code }, { q: Program }, { plans: Plans }, { f: Native::Routine },
+        { C: HeapCode }, { q: Program }, { plans: Plans }, { f: Native::Routine },
         { c: Code(f.ways, Table::of_list(f.params)) }, plan: Option<List<Bool>>, takes: List<Bool>,
         some: plan = Some(takes),
-    ): New_code(C, q, plans, f, c, plan) → Made(C, q, plans, f, takes, c) {
+    ): NewCode(C, q, plans, f, c, plan) → Made(C, q, plans, f, takes, c) {
         match plan {
             None => λ _ => Option::none_ne_some(takes, some, _),
             Some(ts) => λ h => {
@@ -422,12 +422,12 @@ namespace Native::Owning::InHeap {
 
     // The new routine does what the code without types does.
     theorem new_does<X>(
-        C: Heap_code, q: Program, plans: Plans, H: Heap_is::<X>(C), f: Native::Routine, takes: List<Bool>,
+        C: HeapCode, q: Program, plans: Plans, H: HeapIs::<X>(C), f: Native::Routine, takes: List<Bool>,
         c: Code(f.ways, Table::of_list(f.params)), d: Made(C, q, plans, f, takes, c), m: X, new: List<Value>,
         types_: types(new) = flat(f.params),
         k: ℕ, ys: List<Value>,
-        goes: Raw_goes(Returns(q), d.raw)(Table::push_all(H.steady ++ H.moving(m) ++ new)(nothing), k, ys),
-    ): Does_so(Returns(q), routine_with(C, f), H.steady ++ H.moving(m) ++ new, k, ys) {
+        goes: RawGoes(Returns(q), d.raw)(Table::push_all(H.steady ++ H.moving(m) ++ new)(nothing), k, ys),
+    ): DoesSo(Returns(q), routine_with(C, f), H.steady ++ H.moving(m) ++ new, k, ys) {
         let g := routine_with(C, f);
         let vs := H.steady ++ H.moving(m) ++ new;
         have all_types: types(vs) = g.params := {
@@ -446,22 +446,22 @@ namespace Native::Owning::InHeap {
     }
 
     theorem routine_right<X>(
-        C: Heap_code, p, q: Program, plans: Plans, K: In_code::<X>(C, Returns(q)),
-        step_: Step_of(C, p, q, plans),
+        C: HeapCode, p, q: Program, plans: Plans, K: InCode::<X>(C, Returns(q)),
+        step_: StepOf(C, p, q, plans),
         depth: ℕ,
-        calls: Calls_right(C, Returns(q), K, RunsTo(p, depth), Asks_to(p, depth), plans),
+        calls: CallsRight(C, Returns(q), K, RunsTo(p, depth), AsksTo(p, depth), plans),
         f: Native::Routine, takes: List<Bool>, c: Code(f.ways, Table::of_list(f.params)),
         d: Made(C, q, plans, f, takes, c),
         v: Vals(f.params),
-        gets: Gets_there(f.ways, Native::Goes(RunsTo(p, depth), f.ways, Table::of_list(f.params), c)(start(f.params, v)), Asks(RunsTo(p, depth), Asks_to(p, depth), f.ways, Table::of_list(f.params), c)(start(f.params, v))),
+        gets: GetsThere(f.ways, Native::Goes(RunsTo(p, depth), f.ways, Table::of_list(f.params), c)(start(f.params, v)), Asks(RunsTo(p, depth), AsksTo(p, depth), f.ways, Table::of_list(f.params), c)(start(f.params, v))),
         m: X, was: Contents,
         holds: K.is_.Holds(m, was),
         new: List<Value>, blocks: List<Option<ℕ>>,
         k: Kept(was, listed(f.params)(v), new, blocks),
-        apart: Sent_apart(sent_blocks(true, f.params)(takes, blocks), sent_blocks(false, f.params)(takes, blocks)),
+        apart: SentApart(sent_blocks(true, f.params)(takes, blocks), sent_blocks(false, f.params)(takes, blocks)),
     ):
-        (∃ x: Left(f.ways), Native::Goes(RunsTo(p, depth), f.ways, Table::of_list(f.params), c)(start(f.params, v), x) × Came_back(C, Returns(q), K.is_, f, m, was, sent_blocks(true, f.params)(takes, blocks), new, x))
-            ∨ Ran_out(C, Returns(q), K, Asks(RunsTo(p, depth), Asks_to(p, depth), f.ways, Table::of_list(f.params), c)(start(f.params, v)), f, m, was, sent_blocks(true, f.params)(takes, blocks), new)
+        (∃ x: Left(f.ways), Native::Goes(RunsTo(p, depth), f.ways, Table::of_list(f.params), c)(start(f.params, v), x) × CameBack(C, Returns(q), K.is_, f, m, was, sent_blocks(true, f.params)(takes, blocks), new, x))
+            ∨ RanOut(C, Returns(q), K, Asks(RunsTo(p, depth), AsksTo(p, depth), f.ways, Table::of_list(f.params), c)(start(f.params, v)), f, m, was, sent_blocks(true, f.params)(takes, blocks), new)
     {
         let H := K.is_;
         let us := f.params;
@@ -471,7 +471,7 @@ namespace Native::Owning::InHeap {
         let sent := sent_blocks(true, us)(takes, blocks);
         let there := same_there(C, p, q, plans, step_, depth);
         let A :=
-            Around::mk(K, was, sent, RunsTo(p, depth), Asks_to(p, depth), runs_one_way(p, depth), runs_few(p, depth), plans, calls, there.same_, there.quiet, things_of(us));
+            Around::mk(K, was, sent, RunsTo(p, depth), AsksTo(p, depth), runs_one_way(p, depth), runs_few(p, depth), plans, calls, there.same_, there.quiet, things_of(us));
         let t := Table::push_all(H.steady ++ H.moving(m) ++ new)(nothing);
         have ty: types(zs) = us := types_listed(us)(v);
         let who := new_names(zs)(masked(zs)(takes, blocks), 0);
@@ -481,10 +481,10 @@ namespace Native::Owning::InHeap {
         rw(ty, -pushed_vals(us)(Table::empty, no_values, v)) in s0;
         let s := s0.s;
         let ls := f.ways.map(λ _ => top);
-        have fits: Labels_fit(ls, e.vals, t) := λ l => { rw(top_label(f.ways)(l)); top_fits(e.vals, t) };
+        have fits: LabelsFit(ls, e.vals, t) := λ l => { rw(top_label(f.ways)(l)); top_fits(e.vals, t) };
         let run :=
             all_right(A, f.ways, ts, c)(ls, top_long(f.ways), at_start(C, us, takes), d.raw, d.placed, e, t, m, s, fits, gets);
-        have does_: Does_so(Returns(q), routine_with(C, f), H.steady ++ H.moving(m) ++ new, run.k, run.ys) :=
+        have does_: DoesSo(Returns(q), routine_with(C, f), H.steady ++ H.moving(m) ++ new, run.k, run.ys) :=
             new_does(
                 C,
                 q,
@@ -501,7 +501,7 @@ namespace Native::Owning::InHeap {
                 run.ys,
                 run.goes,
             );
-        let does_eq: (k1, k2: ℕ) → k1 = k2 → (ys1, ys2: List<Value>) → ys1 = ys2 → Does_so(Returns(q), routine_with(C, f), H.steady ++ H.moving(m) ++ new, k1, ys1) → Does_so(Returns(q), routine_with(C, f), H.steady ++ H.moving(m) ++ new, k2, ys2) :=
+        let does_eq: (k1, k2: ℕ) → k1 = k2 → (ys1, ys2: List<Value>) → ys1 = ys2 → DoesSo(Returns(q), routine_with(C, f), H.steady ++ H.moving(m) ++ new, k1, ys1) → DoesSo(Returns(q), routine_with(C, f), H.steady ++ H.moving(m) ++ new, k2, ys2) :=
             λ _ _ ek _ _ ey d0 => { rw(ek, ey) in d0; d0 };
         match run.is_ {
             Inl(left) => {
@@ -514,7 +514,7 @@ namespace Native::Owning::InHeap {
                 let snd_eq: (p, q: ℕ × List<Value>) → p = q → p.snd = q.snd := λ p q e => { rw(e); Refl() };
                 have way: run.k = returned(f.ways)(x).fst := fst_eq(_, _, eq).symm;
                 have with_: returned(f.ways)(x).snd = left.proof.snd.witness := snd_eq(_, _, eq);
-                have rest: Rest_stays(was, h.after, sent, there_are(h.blocks)) := Rest_stays::mk(
+                have rest: RestStays(was, h.after, sent, there_are(h.blocks)) := RestStays::mk(
                     λ c no there => {
                         let x := h.theirs(c, no, there);
                         (x.fst.snd, x.snd)
@@ -531,12 +531,12 @@ namespace Native::Owning::InHeap {
                 let kept_eq: (xs1, xs2: List<Value>) → xs1 = xs2 → Kept(h.after, xs2, h.new, h.blocks) → Kept(h.after, xs1, h.new, h.blocks) :=
                     λ _ _ e k0 => { rw(-e) in k0; k0 };
                 let kept := kept_eq(_, _, with_, h.kept);
-                Inl(⟨x, (left.proof.fst, Came_back::mk(h.m, h.after, h.holds, h.new, h.blocks, does1, kept, h.apart, rest))⟩)
+                Inl(⟨x, (left.proof.fst, CameBack::mk(h.m, h.after, h.holds, h.new, h.blocks, does1, kept, h.apart, rest))⟩)
             },
             Inr(out) => {
                 let o := out.snd.proof.proof.snd;
                 let does1 := does_eq(_, _, out.fst.trans(top_long(f.ways)), _, _, o.is_, does_);
-                Inr(Ran_out::mk(out.snd.witness, out.snd.proof.witness, out.snd.proof.proof.fst, o.m, o.why, o.after, o.holds, o.things, o.then, does1, o.stays))
+                Inr(RanOut::mk(out.snd.witness, out.snd.proof.witness, out.snd.proof.proof.fst, o.m, o.why, o.after, o.holds, o.things, o.then, does1, o.stays))
             },
         }
     }
@@ -544,10 +544,10 @@ namespace Native::Owning::InHeap {
     // # Any depth
 
     theorem calls_right<X>(
-        C: Heap_code, p, q: Program, plans: Plans, K: In_code::<X>(C, Returns(q)),
-        step_: Step_of(C, p, q, plans),
+        C: HeapCode, p, q: Program, plans: Plans, K: InCode::<X>(C, Returns(q)),
+        step_: StepOf(C, p, q, plans),
         depth: ℕ,
-    ): Calls_right(C, Returns(q), K, RunsTo(p, depth), Asks_to(p, depth), plans) {
+    ): CallsRight(C, Returns(q), K, RunsTo(p, depth), AsksTo(p, depth), plans) {
         match depth {
             0 => λ f takes _ v gets _ _ _ _ _ _ _ => match gets {
                 Inl(no) => match no.proof {},
@@ -555,9 +555,9 @@ namespace Native::Owning::InHeap {
             },
             d + 1 with (calls) => λ f takes plan v gets m was holds new blocks k apart => {
                 let sent := sent_blocks(true, f.params)(takes, blocks);
-                have gets1: (∃ x: Left(f.ways), RunsOnce(RunsTo(p, d), f, p(f), v, x)) ∨ (∃ n: Wanted, ∃ w: Outside, Beyond(n) × Asks_once(RunsTo(p, d), Asks_to(p, d), f, p(f), v, n, w)) :=
+                have gets1: (∃ x: Left(f.ways), RunsOnce(RunsTo(p, d), f, p(f), v, x)) ∨ (∃ n: Wanted, ∃ w: Outside, Beyond(n) × AsksOnce(RunsTo(p, d), AsksTo(p, d), f, p(f), v, n, w)) :=
                     gets;
-                have goal: (∃ x: Left(f.ways), RunsOnce(RunsTo(p, d), f, p(f), v, x) × Came_back(C, Returns(q), K.is_, f, m, was, sent, new, x)) ∨ Ran_out(C, Returns(q), K, Asks_once(RunsTo(p, d), Asks_to(p, d), f, p(f), v), f, m, was, sent, new) :=
+                have goal: (∃ x: Left(f.ways), RunsOnce(RunsTo(p, d), f, p(f), v, x) × CameBack(C, Returns(q), K.is_, f, m, was, sent, new, x)) ∨ RanOut(C, Returns(q), K, AsksOnce(RunsTo(p, d), AsksTo(p, d), f, p(f), v), f, m, was, sent, new) :=
                     match is: p(f) {
                         None => match gets1 {
                             Inl(x) => match x.proof {
@@ -578,8 +578,8 @@ namespace Native::Owning::InHeap {
 
     // **The new program does what the old one does, or it runs out.**
     theorem step_right<X>(
-        C: Heap_code, p, q: Program, plans: Plans, K: In_code::<X>(C, Returns(q)), step_: Step_of(C, p, q, plans),
-    ): Step_right(C, p, q, plans, K, step_) {
+        C: HeapCode, p, q: Program, plans: Plans, K: InCode::<X>(C, Returns(q)), step_: StepOf(C, p, q, plans),
+    ): StepRight(C, p, q, plans, K, step_) {
         λ depth f takes plan v gets m was holds new blocks k apart => calls_right(C, p, q, plans, K, step_, depth)(f, takes, plan, v, gets, m, was, holds, new, blocks, k, apart)
     }
 }

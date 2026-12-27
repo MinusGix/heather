@@ -53,10 +53,10 @@ namespace Native::Owning::InHeap {
     // # What stays the same all the way
 
     // What a call comes to: the same as before, or it ran out. (`Outcome`, for any old program.)
-    fn Call_ends<X>(
-        C: Heap_code,
+    fn CallEnds<X>(
+        C: HeapCode,
         D: Does,
-        K: In_code::<X>(C, D),
+        K: InCode::<X>(C, D),
         does_: Does,
         asks: Comes,
         f: Native::Routine,
@@ -68,16 +68,16 @@ namespace Native::Owning::InHeap {
         blocks: List<Option<ℕ>>,
     ) → Sort {
         let sent := sent_blocks(true, f.params)(takes, blocks);
-        (∃ x: Left(f.ways), does_(f, v, x) × Came_back(C, D, K.is_, f, m, was, sent, new, x)) ∨ Ran_out(C, D, K, asks(f, v), f, m, was, sent, new)
+        (∃ x: Left(f.ways), does_(f, v, x) × CameBack(C, D, K.is_, f, m, was, sent, new, x)) ∨ RanOut(C, D, K, asks(f, v), f, m, was, sent, new)
     }
 
     // Calls of routines with a plan are right, for these depths.
-    fn Calls_right<X>(C: Heap_code, D: Does, K: In_code::<X>(C, D), does_: Does, asks: Comes, plans: Plans) → Sort {
-        (f: Native::Routine) → (takes: List<Bool>) → plans(f.name) = Some(takes) → (v: Vals(f.params)) → (∃ x: Left(f.ways), does_(f, v, x)) ∨ (∃ n: Wanted, ∃ w: Outside, Beyond(n) × asks(f, v, n, w)) → (m: X) → (was: Contents) → K.is_.Holds(m, was) → (new: List<Value>) → (blocks: List<Option<ℕ>>) → Kept(was, listed(f.params)(v), new, blocks) → Sent_apart(sent_blocks(true, f.params)(takes, blocks), sent_blocks(false, f.params)(takes, blocks)) → Call_ends(C, D, K, does_, asks, f, takes, v, m, was, new, blocks)
+    fn CallsRight<X>(C: HeapCode, D: Does, K: InCode::<X>(C, D), does_: Does, asks: Comes, plans: Plans) → Sort {
+        (f: Native::Routine) → (takes: List<Bool>) → plans(f.name) = Some(takes) → (v: Vals(f.params)) → (∃ x: Left(f.ways), does_(f, v, x)) ∨ (∃ n: Wanted, ∃ w: Outside, Beyond(n) × asks(f, v, n, w)) → (m: X) → (was: Contents) → K.is_.Holds(m, was) → (new: List<Value>) → (blocks: List<Option<ℕ>>) → Kept(was, listed(f.params)(v), new, blocks) → SentApart(sent_blocks(true, f.params)(takes, blocks), sent_blocks(false, f.params)(takes, blocks)) → CallEnds(C, D, K, does_, asks, f, takes, v, m, was, new, blocks)
     }
 
-    struct Around<X>(C: Heap_code, D: Does) {
-        K: In_code::<X>(C, D),
+    struct Around<X>(C: HeapCode, D: Does) {
+        K: InCode::<X>(C, D),
         was: Contents,
         given: List<ℕ>,
         // The old program, for calls that go so deep: what its routines do, and where they ask for memory.
@@ -86,7 +86,7 @@ namespace Native::Owning::InHeap {
         one: OneWay(does_),
         few: Few(does_, asks),
         plans: Plans,
-        calls: Calls_right(C, D, K, does_, asks, plans),
+        calls: CallsRight(C, D, K, does_, asks, plans),
         // A routine without a plan does the same in the new program, and it never asks for memory.
         same_: (f: Native::Routine) → plans(f.name) = None → is_door(f) = false → (v: Vals(f.params)) → (x: Left(f.ways)) → does_(f, v, x) → D(f, v, x),
         quiet: (f: Native::Routine) → plans(f.name) = None → (v: Vals(f.params)) → (n: Wanted) → (w: Outside) → asks(f, v, n, w) → Empty,
@@ -95,7 +95,7 @@ namespace Native::Owning::InHeap {
     }
 
     // It ran out. The old program asks for `n` places, and the things from outside are `w`.
-    struct Out_of<X>(C: Heap_code, D: Does, A: Around::<X>(C, D), n: Wanted, w: Outside, ys: List<Value>) {
+    struct OutOf<X>(C: HeapCode, D: Does, A: Around::<X>(C, D), n: Wanted, w: Outside, ys: List<Value>) {
         m: X,
         after: Contents,
         things: List<Value>,
@@ -109,14 +109,14 @@ namespace Native::Owning::InHeap {
     // # How a piece of code ends
 
     // Of the old code: it leaves (`goes`), or it asks for so many places (`asks`).
-    fn Gets_there(outs: Ways, goes: Left(outs) → Sort, asks: Wanted → Outside → Sort) → Sort {
+    fn GetsThere(outs: Ways, goes: Left(outs) → Sort, asks: Wanted → Outside → Sort) → Sort {
         Exists<Left(outs)>(goes) ∨ ∃ n: Wanted, ∃ w: Outside, Beyond(n) × asks(n, w)
     }
 
     // Of the new code, seen from the state at its beginning. It leaves to the same label with what is due there, or by the way
     // behind all others, since it ran out.
-    fn Good_end<X>(
-        { C: Heap_code },
+    fn GoodEnd<X>(
+        { C: HeapCode },
         { D: Does },
         A: Around::<X>(C, D),
         now: Now,
@@ -128,17 +128,17 @@ namespace Native::Owning::InHeap {
         goes: Left(outs) → Sort,
         asks: Wanted → Outside → Sort,
     ) → End {
-        λ k ys => (∃ r: Left(outs), goes(r) × ∃ zs: List<Value>, (returned(outs)(r) = (k, zs)) × Handed(C, A.K.is_, A.was, A.given, now, t, who, bs, label_at(ls, k), zs, ys)) ∨ (k = ls.len()) × ∃ n: Wanted, ∃ w: Outside, asks(n, w) × Out_of(C, D, A, n, w, ys)
+        λ k ys => (∃ r: Left(outs), goes(r) × ∃ zs: List<Value>, (returned(outs)(r) = (k, zs)) × Handed(C, A.K.is_, A.was, A.given, now, t, who, bs, label_at(ls, k), zs, ys)) ∨ (k = ls.len()) × ∃ n: Wanted, ∃ w: Outside, asks(n, w) × OutOf(C, D, A, n, w, ys)
     }
 
     // Every label can be used from here.
-    fn Labels_fit(ls: List<Label>, vals, t: Table<Value>) → Sort {
-        (l: ℕ) → Label_fits(label_at(ls, l), vals, t)
+    fn LabelsFit(ls: List<Label>, vals, t: Table<Value>) → Sort {
+        (l: ℕ) → LabelFits(label_at(ls, l), vals, t)
     }
 
     // **What the step does for this code is right.** The step's code `d` is run from any state in which both are in step.
-    fn Right_at<X>(
-        { C: Heap_code },
+    fn RightAt<X>(
+        { C: HeapCode },
         { D: Does },
         A: Around::<X>(C, D),
         outs: Ways,
@@ -146,25 +146,25 @@ namespace Native::Owning::InHeap {
         c: Code(outs, ts),
         step: List<Label> → Now → Out,
     ) → Sort {
-        (ls: List<Label>) → ls.len() = outs.len() → (now: Now) → (d: Raw) → step(ls, now) = Out::ok(d) → (e: Env(ts)) → (t: Table<Value>) → (m: X) → (s: In_step(C, A.K.is_, A.was, A.given, now, e.vals, t, m)) → Labels_fit(ls, e.vals, t) → Gets_there(outs, Native::Goes(A.does_, outs, ts, c)(e), Asks(A.does_, A.asks, outs, ts, c)(e)) → Ends(D, d, t, Good_end(A, now, t, s.who, s.bs, ls, outs, Native::Goes(A.does_, outs, ts, c)(e), Asks(A.does_, A.asks, outs, ts, c)(e)))
+        (ls: List<Label>) → ls.len() = outs.len() → (now: Now) → (d: Raw) → step(ls, now) = Out::ok(d) → (e: Env(ts)) → (t: Table<Value>) → (m: X) → (s: InStep(C, A.K.is_, A.was, A.given, now, e.vals, t, m)) → LabelsFit(ls, e.vals, t) → GetsThere(outs, Native::Goes(A.does_, outs, ts, c)(e), Asks(A.does_, A.asks, outs, ts, c)(e)) → Ends(D, d, t, GoodEnd(A, now, t, s.who, s.bs, ls, outs, Native::Goes(A.does_, outs, ts, c)(e), Asks(A.does_, A.asks, outs, ts, c)(e)))
     }
 
-    fn Right_for<X>(
-        { C: Heap_code },
+    fn RightFor<X>(
+        { C: HeapCode },
         { D: Does },
         A: Around::<X>(C, D),
         outs: Ways,
         ts: Scope,
         c: Code(outs, ts),
     ) → Sort {
-        Right_at(A, outs, ts, c, place(C, A.plans, A.mine, outs, ts, c))
+        RightAt(A, outs, ts, c, place(C, A.plans, A.mine, outs, ts, c))
     }
 
     // # Small steps of the step
 
     // What the step makes of an operation with what comes after it, and of a call.
     fn set_step<X>(
-        { C: Heap_code },
+        { C: HeapCode },
         { D: Does },
         A: Around::<X>(C, D),
         outs: Ways,
@@ -177,7 +177,7 @@ namespace Native::Owning::InHeap {
     }
 
     fn call_steps<X>(
-        { C: Heap_code },
+        { C: HeapCode },
         { D: Does },
         A: Around::<X>(C, D),
         outs: Ways,
@@ -189,18 +189,18 @@ namespace Native::Owning::InHeap {
         call_here(C, A.plans(f.name), A.mine, ts, f, number_in(f.params, xs), Outline::routes(outs, f.ways)(to))
     }
 
-    struct With_found(f: Found, more: List<ℕ> → Out, d: Raw) {
+    struct WithFound(f: Found, more: List<ℕ> → Out, d: Raw) {
         ns: List<ℕ>,
         found: f = Found::ok(ns),
         went: more(ns) = Out::ok(d),
     }
 
     theorem with_found_ok(f: Found, more: List<ℕ> → Out, d: Raw):
-        with_found(f, more) = Out::ok(d) → With_found(f, more, d)
+        with_found(f, more) = Out::ok(d) → WithFound(f, more, d)
     {
         match f {
             no(_) => λ no => out_no(no, _),
-            ok(ns) => λ is => With_found::mk(ns, Refl(), is),
+            ok(ns) => λ is => WithFound::mk(ns, Refl(), is),
         }
     }
 
@@ -227,7 +227,7 @@ namespace Native::Owning::InHeap {
         }
     }
 
-    struct Both_ok(a, b: Out, f: Raw → Raw → Raw, d: Raw) {
+    struct BothOk(a, b: Out, f: Raw → Raw → Raw, d: Raw) {
         first: Raw,
         second: Raw,
         one: a = Out::ok(first),
@@ -235,31 +235,31 @@ namespace Native::Owning::InHeap {
         is_: f(first, second) = d,
     }
 
-    theorem both_went(a, b: Out, f: Raw → Raw → Raw, d: Raw): both(a, b, f) = Out::ok(d) → Both_ok(a, b, f, d) {
+    theorem both_went(a, b: Out, f: Raw → Raw → Raw, d: Raw): both(a, b, f) = Out::ok(d) → BothOk(a, b, f, d) {
         match a {
             no(_) => λ no => out_no(no, _),
             ok(a) => match b {
                 no(_) => λ no => out_no(no, _),
-                ok(b) => λ is => Both_ok::mk(a, b, Refl(), Refl(), out_ok(_, _, is)),
+                ok(b) => λ is => BothOk::mk(a, b, Refl(), Refl(), out_ok(_, _, is)),
             },
         }
     }
 
     // Which value is being made is only for the messages.
     fn at_step<X>(
-        { C: Heap_code },
-        { H: Heap_is::<X>(C) },
+        { C: HeapCode },
+        { H: HeapIs::<X>(C) },
         { was: Contents },
         { given: List<ℕ> },
         { now: Now },
         { vals, t: Table<Value> },
         { m: X },
-        s: In_step(C, H, was, given, now, vals, t, m),
+        s: InStep(C, H, was, given, now, vals, t, m),
         n: ℕ,
-    ) → In_step(C, H, was, given, at_value(n, now), vals, t, m) {
-        have same_: (v: ℕ) → Same_for(now, at_value(n, now), v) :=
-            λ v => Same_for::mk(Refl(), λ free => free, Refl(), Refl());
-        In_step::mk(
+    ) → InStep(C, H, was, given, at_value(n, now), vals, t, m) {
+        have same_: (v: ℕ) → SameFor(now, at_value(n, now), v) :=
+            λ v => SameFor::mk(Refl(), λ free => free, Refl(), Refl());
+        InStep::mk(
             s.who,
             s.bs,
             s.holds,
@@ -280,9 +280,9 @@ namespace Native::Owning::InHeap {
     }
 
     theorem from_value<X>(
-        { C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents }, { given: List<ℕ> }, { now: Now },
+        { C: HeapCode }, { H: HeapIs::<X>(C) }, { was: Contents }, { given: List<ℕ> }, { now: Now },
         { vals, t: Table<Value> }, { who: Names }, { bs: Contents }, { to: Label }, { zs, ys: List<Value> }, n: ℕ,
-        f: Label_fits(to, vals, t),
+        f: LabelFits(to, vals, t),
         h: Handed(C, H, was, given, at_value(n, now), t, who, bs, to, zs, ys),
     ): Handed(C, H, was, given, now, t, who, bs, to, zs, ys) {
         handed_back(λ _ _ is => is, f, stayed_same(now, at_value(n, now), who, bs, vals.size, λ _ _ is => is), h)
@@ -291,9 +291,9 @@ namespace Native::Owning::InHeap {
     // # A jump
 
     theorem jump_right<X>(
-        { C: Heap_code }, { D: Does }, A: Around::<X>(C, D), outs: Ways, ts: Scope, us: List<Ty>,
+        { C: HeapCode }, { D: Does }, A: Around::<X>(C, D), outs: Ways, ts: Scope, us: List<Ty>,
         l: In<List<Ty>>(outs, us), xs: Native::Places(ts, us),
-    ): Right_for(A, outs, ts, Code::jump(outs, ts, us, l, xs)) {
+    ): RightFor(A, outs, ts, Code::jump(outs, ts, us, l, xs)) {
         λ ls _ now d is e t m s fits gets => {
             let s1 := at_step(s, ts.size);
             let ns := number_in(us, xs);
@@ -310,14 +310,14 @@ namespace Native::Owning::InHeap {
     // # Two ways on
 
     theorem good_as<X>(
-        { C: Heap_code }, { D: Does }, { A: Around::<X>(C, D) }, { now: Now }, { t: Table<Value> }, { who: Names },
+        { C: HeapCode }, { D: Does }, { A: Around::<X>(C, D) }, { now: Now }, { t: Table<Value> }, { who: Names },
         { bs: Contents }, { ls: List<Label> }, { outs: Ways }, { goes, goes2: Left(outs) → Sort },
         { asks, asks2: Wanted → Outside → Sort },
         f: (r: Left(outs)) → goes(r) → goes2(r),
         g: (n: Wanted) → (w: Outside) → asks(n, w) → asks2(n, w),
         k: ℕ, ys: List<Value>,
-        h: Good_end(A, now, t, who, bs, ls, outs, goes, asks)(k, ys),
-    ): Good_end(A, now, t, who, bs, ls, outs, goes2, asks2)(k, ys) {
+        h: GoodEnd(A, now, t, who, bs, ls, outs, goes, asks)(k, ys),
+    ): GoodEnd(A, now, t, who, bs, ls, outs, goes2, asks2)(k, ys) {
         match h {
             Inl(left) => Inl(⟨left.witness, (f(_, left.proof.fst), left.proof.snd)⟩),
             Inr(out) =>
@@ -329,8 +329,8 @@ namespace Native::Owning::InHeap {
         { outs: Ways }, { goes, goes2: Left(outs) → Sort }, { asks, asks2: Wanted → Outside → Sort },
         f: (r: Left(outs)) → goes(r) → goes2(r),
         g: (n: Wanted) → (w: Outside) → asks(n, w) → asks2(n, w),
-        h: Gets_there(outs, goes, asks),
-    ): Gets_there(outs, goes2, asks2) {
+        h: GetsThere(outs, goes, asks),
+    ): GetsThere(outs, goes2, asks2) {
         match h {
             Inl(left) => Inl(⟨left.witness, f(_, left.proof)⟩),
             Inr(out) =>
@@ -345,7 +345,7 @@ namespace Native::Owning::InHeap {
         plain: is_block(x.ty) = false,
         w: Where,
     ):
-        Stands_at(now, t, was, given, who, bs, v, x, w)
+        StandsAt(now, t, was, given, who, bs, v, x, w)
             → (ns: List<ℕ>)
             → find_at(now, v, w) = Found::ok(ns)
             → ∃ m: ℕ, (ns = [m]) × (t.get(m) = Some(x))
@@ -365,12 +365,12 @@ namespace Native::Owning::InHeap {
     }
 
     theorem branch_at<X>(
-        { C: Heap_code }, { D: Does }, A: Around::<X>(C, D), outs: Ways, ts: Scope, c: Native::Place(ts, Ty::bit),
+        { C: HeapCode }, { D: Does }, A: Around::<X>(C, D), outs: Ways, ts: Scope, c: Native::Place(ts, Ty::bit),
         yes, no: Code(outs, ts),
-        a: Right_for(A, outs, ts, yes),
-        b: Right_for(A, outs, ts, no),
+        a: RightFor(A, outs, ts, yes),
+        b: RightFor(A, outs, ts, no),
     ):
-        Right_at(A, outs, ts, Code::branch(outs, ts, c, yes, no), branch_here(ts.size, c.n, place(C, A.plans, A.mine, outs, ts, yes), place(C, A.plans, A.mine, outs, ts, no)))
+        RightAt(A, outs, ts, Code::branch(outs, ts, c, yes, no), branch_here(ts.size, c.n, place(C, A.plans, A.mine, outs, ts, yes), place(C, A.plans, A.mine, outs, ts, no)))
     {
         λ ls long now d is e t m s fits gets => {
             let f := with_found_ok(_, _, d, is);
@@ -383,13 +383,13 @@ namespace Native::Owning::InHeap {
             let goes := λ (q: Code(outs, ts)) => Native::Goes(A.does_, outs, ts, q)(e);
             let asks := λ (q: Code(outs, ts)) => Asks(A.does_, A.asks, outs, ts, q)(e);
             let q := Code::branch(outs, ts, c, yes, no);
-            have by_side: (way: Bool) → Native::look(e, c) = way → Ends(D, Raw::branch(Places::at_or(f.ns, 0)(0), two.first, two.second), t, Good_end(A, now, t, s.who, s.bs, ls, outs, goes(q), asks(q))) := λ way => match way {
+            have by_side: (way: Bool) → Native::look(e, c) = way → Ends(D, Raw::branch(Places::at_or(f.ns, 0)(0), two.first, two.second), t, GoodEnd(A, now, t, s.who, s.bs, ls, outs, goes(q), asks(q))) := λ way => match way {
                 true =>
                     λ look_ => ends_yes(D, _, at_.trans(cong_fn(λ (b: Bool) => Some(bit_value(b)), look_)), ends_as(a(ls, long, now, two.first, two.one, e, t, m, s, fits, gets_as(λ r h => taken_so(true, _, goes(yes, r), goes(no, r), look_.symm, h), λ n w h => taken_so(true, _, asks(yes, n, w), asks(no, n, w), look_.symm, h), gets)), good_as(λ r h => taken_so(_, true, goes(yes, r), goes(no, r), look_, h), λ n w h => taken_so(_, true, asks(yes, n, w), asks(no, n, w), look_, h)))),
                 false =>
                     λ look_ => ends_no(D, _, at_.trans(cong_fn(λ (b: Bool) => Some(bit_value(b)), look_)), ends_as(b(ls, long, now, two.second, two.two, e, t, m, s, fits, gets_as(λ r h => taken_so(false, _, goes(yes, r), goes(no, r), look_.symm, h), λ n w h => taken_so(false, _, asks(yes, n, w), asks(no, n, w), look_.symm, h), gets)), good_as(λ r h => taken_so(_, false, goes(yes, r), goes(no, r), look_, h), λ n w h => taken_so(_, false, asks(yes, n, w), asks(no, n, w), look_, h)))),
             };
-            carry(λ (d: Raw) => Ends(D, d, t, Good_end(A, now, t, s.who, s.bs, ls, outs, goes(q), asks(q))), _, _, two.is_, by_side(Native::look(e, c), Refl()))
+            carry(λ (d: Raw) => Ends(D, d, t, GoodEnd(A, now, t, s.who, s.bs, ls, outs, goes(q), asks(q))), _, _, two.is_, by_side(Native::look(e, c), Refl()))
         }
     }
 }

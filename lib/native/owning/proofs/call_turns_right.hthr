@@ -218,7 +218,7 @@ namespace Places::Short {
     theorem lent_has(
         k: ℕ, t: Rows, c: Call,
         G: Good(k, t),
-        F: There_all(k, t, c),
+        F: ThereAll(k, t, c),
         j, i: ℕ,
         low: i < k,
     ): lent_not_in(facts(k, t), c, j, i) = ! has(homes_of(k, t, c, j), i) {
@@ -259,7 +259,7 @@ namespace Places::Short {
     theorem names_owners(
         kind: Name → Kind, k: ℕ, t: Rows, c: Call,
         G: Good(k, t),
-        F: There_all(k, t, c),
+        F: ThereAll(k, t, c),
         T: Turn, n: ℕ,
     ):
         n <= k
@@ -294,7 +294,7 @@ namespace Places::Short {
     theorem names_call(
         k: ℕ, t: Rows, c: Call,
         G: Good(k, t),
-        F: There_all(k, t, c),
+        F: ThereAll(k, t, c),
         kind: Name → Kind, T: Turn, how: ℕ → Way,
     ):
         used_call(k, facts(k, t), kind, T, c, how) = used_names(k, facts(k, t), kind, use_of, used_names(k, facts(k, t), kind, along_of, T, each(up(k), along_regs(c, how))), turns(k, t, c, how))
@@ -372,7 +372,7 @@ namespace Places::Short {
 
     // ## What is put back
 
-    struct Put_turns(k: ℕ, js: ℕ → List<ℕ>, x: ℕ → Row, u: Rows, m: ℕ, w: Rows) {
+    struct PutTurns(k: ℕ, js: ℕ → List<ℕ>, x: ℕ → Row, u: Rows, m: ℕ, w: Rows) {
         mine: (i: ℕ) → is_mine(row_at(w, i)) → is_mine(row_at(u, i)),
         mine_x: (i, j: ℕ) → j < m → Listed(js(j), i) → is_mine(row_at(w, i)) → is_mine(x(j)),
         up: (i, n: ℕ) → (i = n → False) → Here(row_at(w, i)) → Here(row_at(w, n)) → ! pair_of(w, i, n).up = (! pair_of(u, i, n).up && every(m, λ j => ! has(js(j), i) || ! about(near_of(x(j)), n).up)),
@@ -414,16 +414,16 @@ namespace Places::Short {
         low: (j, i: ℕ) → Listed(js(j), i) → i < k,
         new: (j, n: ℕ) → u.size <= n → about(near_of(x(j)), n) = quiet(),
         m: ℕ,
-    ): Put_turns(k, js, x, u, m, put_each(k, js, x, u)(m)) {
+    ): PutTurns(k, js, x, u, m, put_each(k, js, x, u)(m)) {
         match m {
-            0 => Put_turns::mk(λ _ h => h, λ _ j h => match (by omega: False) {}, λ _ _ _ _ _ => and_yes(_)),
+            0 => PutTurns::mk(λ _ h => h, λ _ j h => match (by omega: False) {}, λ _ _ _ _ _ => and_yes(_)),
             l + 1 with (ih) => {
                 let P := put_back_right(k, js, x, u, V, low, new, l);
                 let fresh_: (n: ℕ) → put_each(k, js, x, u)(l).size <= n → about(near_of(x(l)), n) = quiet() :=
                     λ n over => new(l, n, { rw(-P.size); over });
                 let F := into_all(k, x(l), P.good, fresh_, js(l))(low(l));
                 let I := turns_all(k, x(l), P.good, fresh_, js(l))(low(l));
-                Put_turns::mk(
+                PutTurns::mk(
                     λ i h => ih.mine(i, I.mine(i, Inl(Refl()), h)),
                     λ i j less in_ h => match same_or_less(j, l, less) {
                         Inl(less) => ih.mine_x(i, j, less, in_, I.mine(i, Inl(Refl()), h)),
@@ -579,7 +579,7 @@ namespace Places::Short {
     theorem sent_up(
         k: ℕ, t: Rows, c: Call,
         G: Good(k, t),
-        F: There_all(k, t, c),
+        F: ThereAll(k, t, c),
         S: Turn,
         R: Frees(k, t, S.free),
         n: ℕ,
@@ -692,7 +692,7 @@ namespace Places::Short {
     theorem moved_up(
         k: ℕ, t: Rows, c: Call,
         G: Good(k, t),
-        F: There_all(k, t, c),
+        F: ThereAll(k, t, c),
         S: Turn,
         R: Frees(k, t, S.free),
         n: ℕ,
@@ -741,7 +741,7 @@ namespace Places::Short {
     theorem came_up(
         k: ℕ, t: Rows, c: Call,
         G: Good(k, t),
-        F: There_all(k, t, c),
+        F: ThereAll(k, t, c),
         S: Turn,
         R: Frees(k, t, S.free),
         n: ℕ,
@@ -774,9 +774,9 @@ namespace Places::Short {
 
     // ## The whole call
 
-    // What the call needs, over what `Call_fits` says: each reference that is sent is still there
+    // What the call needs, over what `CallFits` says: each reference that is sent is still there
     // when all of them were used, and each result goes to one register.
-    struct Call_turns(k: ℕ, t: Rows, c: Call, how: ℕ → Way) {
+    struct CallTurns(k: ℕ, t: Rows, c: Call, how: ℕ → Way) {
         sent_: (y: ℕ) → Listed(each(up(k), sent_regs(c, how)), y) → Here(row_at(use_all(k, use_of, use_all(k, along_of, t, each(up(k), along_regs(c, how))), each(up(k), sent_regs(c, how))), y)),
         once: (r, q, l: ℕ) → pick(c.back, r) = Some(l) → pick(c.back, q) = Some(l) → r = q,
     }
@@ -866,10 +866,10 @@ namespace Places::Short {
     theorem call_turn_right(
         k: ℕ, t: Rows, c: Call, how: ℕ → Way, steady: ℕ → Bool, end: Rows, d: ℕ, T, E: Turn,
         G: Good(k, t),
-        F: Call_fits(k, t, c, end, d),
+        F: CallFits(k, t, c, end, d),
         R: Turns(k, t, T),
         Q: Turns(count(c), end, E),
-        N: Call_turns(k, t, c, how),
+        N: CallTurns(k, t, c, how),
         L: Vague(facts(k, t), c, end),
     ):
         Turns(k, after_routine(k, t, c, end, before_call(k, t, c, how, steady)), returned_turn(k, facts(k, t), used_call(k, facts(k, t), kinds(k, t), T, c, how), c, facts(count(c), end), E))

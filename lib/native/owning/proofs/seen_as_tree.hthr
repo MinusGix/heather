@@ -110,7 +110,7 @@ namespace Native::Owning {
             [i, ..rest] with (ih) => λ _ => match rest {
                 [] => h(i),
                 [_, .._] =>
-                    cong_fn(λ (o: Option<Thing>) => o.bind(λ t => go(t, i)), ih(λ e => Places::along(Goes_on, e, ()))),
+                    cong_fn(λ (o: Option<Thing>) => o.bind(λ t => go(t, i)), ih(λ e => Places::along(GoesOn, e, ()))),
             },
         }
     }
@@ -142,7 +142,7 @@ namespace Native::Owning {
                                 change_same(t, i, v)
                             },
                             [k, ..rest] =>
-                                ih(change(t, i, v), o, t, at_, [k, ..rest], d, Places::same_tail(e), λ n => Places::along(Goes_on, n, ())),
+                                ih(change(t, i, v), o, t, at_, [k, ..rest], d, Places::same_tail(e), λ n => Places::along(GoesOn, n, ())),
                         },
                     },
                 };

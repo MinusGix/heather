@@ -44,16 +44,16 @@ namespace Native::Owning::InHeap {
         ))
     }
 
-    struct On_code(o: Out, f: Raw → Raw, c: Raw) {
+    struct OnCode(o: Out, f: Raw → Raw, c: Raw) {
         inner: Raw,
         went: o = Out::ok(inner),
         is_: f(inner) = c,
     }
 
-    theorem on_code_ok(o: Out, f: Raw → Raw, c: Raw): on_code(o, f) = Out::ok(c) → On_code(o, f, c) {
+    theorem on_code_ok(o: Out, f: Raw → Raw, c: Raw): on_code(o, f) = Out::ok(c) → OnCode(o, f, c) {
         match o {
             no(w) => λ is => out_no(is, _),
-            ok(a) => λ is => On_code::mk(a, Refl(), out_ok(_, _, is)),
+            ok(a) => λ is => OnCode::mk(a, Refl(), out_ok(_, _, is)),
         }
     }
 
@@ -110,7 +110,7 @@ namespace Native::Owning::InHeap {
     }
 
     theorem gave_one(
-        C: Heap_code, { now, after: Now }, { vs: List<ℕ> }, v: ℕ,
+        C: HeapCode, { now, after: Now }, { vs: List<ℕ> }, v: ℕ,
         g: Gave(now_given(C, now, v), after, vs),
     ): Gave(now, after, [v, ..vs]) {
         have less: (u: ℕ) → Places::has(after.ours, u) → (u = v → Empty) × Places::has(now.ours, u) := λ u still => {
@@ -138,9 +138,9 @@ namespace Native::Owning::InHeap {
     }
 
     theorem lost_ours<X>(
-        { C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents }, { given: List<ℕ> }, { now: Now },
+        { C: HeapCode }, { H: HeapIs::<X>(C) }, { was: Contents }, { given: List<ℕ> }, { now: Now },
         { vals, t: Table<Value> }, { m: X },
-        s: In_step(C, H, was, given, now, vals, t, m),
+        s: InStep(C, H, was, given, now, vals, t, m),
         v, start, size: ℕ, wide: Width,
         placed: now.places(v) = Where::block(start, size, wide),
         mine: Places::has(now.ours, v),
@@ -151,8 +151,8 @@ namespace Native::Owning::InHeap {
         y: Value,
         is: vals.get(v) = Some(y),
     ): Lost(mid, v, y) {
-        have h: Stands_at(now, t, was, given, s.who, s.bs, v, y, Where::block(start, size, wide)) :=
-            carry(λ (w: Where) => Stands_at(now, t, was, given, s.who, s.bs, v, y, w), _, _, placed, s.values(v, y, is));
+        have h: StandsAt(now, t, was, given, s.who, s.bs, v, y, Where::block(start, size, wide)) :=
+            carry(λ (w: Where) => StandsAt(now, t, was, given, s.who, s.bs, v, y, w), _, _, placed, s.values(v, y, is));
         Lost::mk(start, size, wide, h.witness, places, h.proof.fst, ours, match e: Places::has(now.lent, v) {
             true => impossible_tf(mine.symm.trans(s.lent(v, e).fst)),
             false => lent,
@@ -178,8 +178,8 @@ namespace Native::Owning::InHeap {
 
     // One of ours has a value in the old code, and that is a block. If it has no value there, it isn't ours.
     theorem ours_block<X>(
-        { C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents }, { given: List<ℕ> }, { now: Now },
-        { vals, t: Table<Value> }, { m: X }, s: In_step(C, H, was, given, now, vals, t, m), v, start, size: ℕ,
+        { C: HeapCode }, { H: HeapIs::<X>(C) }, { was: Contents }, { given: List<ℕ> }, { now: Now },
+        { vals, t: Table<Value> }, { m: X }, s: InStep(C, H, was, given, now, vals, t, m), v, start, size: ℕ,
         wide: Width,
         placed: now.places(v) = Where::block(start, size, wide),
         mine: Places::has(now.ours, v),
@@ -187,8 +187,8 @@ namespace Native::Owning::InHeap {
         ∃ slots: List<Option<BitVec(bits(wide))>>, Ours(C, H, was, given, now, vals, t, s.who, s.bs, v, start, size, wide, slots)
     {
         let y := value_there(vals, v, s.ours_old(v, mine));
-        have h: Stands_at(now, t, was, given, s.who, s.bs, v, y.witness, Where::block(start, size, wide)) :=
-            carry(λ (w: Where) => Stands_at(now, t, was, given, s.who, s.bs, v, y.witness, w), _, _, placed, s.values(v, _, y.proof));
+        have h: StandsAt(now, t, was, given, s.who, s.bs, v, y.witness, Where::block(start, size, wide)) :=
+            carry(λ (w: Where) => StandsAt(now, t, was, given, s.who, s.bs, v, y.witness, w), _, _, placed, s.values(v, _, y.proof));
         ⟨h.witness, ours_is(s, v, wide, h.witness, y.proof.trans(cong_fn(λ (y: Value) => Some(y), h.proof.fst)), mine, start, size, wide, placed)⟩
     }
 
@@ -228,17 +228,17 @@ namespace Native::Owning::InHeap {
     }
 
     theorem like_given(
-        C: Heap_code, { now, all: Now }, v: ℕ, { vs: List<ℕ> },
+        C: HeapCode, { now, all: Now }, v: ℕ, { vs: List<ℕ> },
         l: Like(now, all, vs),
     ): Like(now_given(C, now, v), now_given(C, all, v), vs) {
         Like::mk(cong_fn(λ (n: ℕ) => n + C.moving.len(), l.size), cong_fn(λ (n: ℕ) => Outline::from_on(n, C.moving.len()), l.size), l.places, λ u in_ => without_same(now.ours, all.ours, v, u, l.ours(u, in_)))
     }
 
     // What comes after some blocks went back.
-    fn After_these<X>(
-        C: Heap_code,
+    fn AfterThese<X>(
+        C: HeapCode,
         D: Does,
-        H: Heap_is::<X>(C),
+        H: HeapIs::<X>(C),
         was: Contents,
         given: List<ℕ>,
         vals: Table<Value>,
@@ -250,7 +250,7 @@ namespace Native::Owning::InHeap {
         who: Names,
         bs: Contents,
     ) → Sort {
-        (after, all2: Now) → Gave(now, after, vs) → Gave(all, all2, vs) → Like(after, all2, []) → (c: Raw) → more(after) = Out::ok(c) → (u: Table<Value>) → (m: X) → Grows(t, u) → (s: In_step(C, H, was, given, all2, vals, u, m)) → Stayed(all, all2, who, s.who, bs, s.bs, vals.size) → (now = all → after = all2) → Ends(D, c, u, Q)
+        (after, all2: Now) → Gave(now, after, vs) → Gave(all, all2, vs) → Like(after, all2, []) → (c: Raw) → more(after) = Out::ok(c) → (u: Table<Value>) → (m: X) → Grows(t, u) → (s: InStep(C, H, was, given, all2, vals, u, m)) → Stayed(all, all2, who, s.who, bs, s.bs, vals.size) → (now = all → after = all2) → Ends(D, c, u, Q)
     }
 
     // If something is only done where `b` holds, and it was done, then `b` holds.
@@ -265,7 +265,7 @@ namespace Native::Owning::InHeap {
     }
 
     // `give_back` for one more, where it is at `w`.
-    fn give_at(C: Heap_code, now: Now, v: ℕ, rest: Now → Out, w: Where) → Out {
+    fn give_at(C: HeapCode, now: Now, v: ℕ, rest: Now → Out, w: Where) → Out {
         match w {
             block(start, size, wide) =>
                 Bool::select(Places::has(now.ours, v), Bool::select(has_width(C, wide), on_code(rest(now_given(C, now, v)), call_then(give_routine(C, wide), heap_and(C, now, [start, size]), C.moving)), Out::no(Refused::other_items(now.at))), rest(now)),
@@ -275,7 +275,7 @@ namespace Native::Owning::InHeap {
 
     // **If what comes after them ends well, so does the code that gives them back.**
     theorem give_back_ends<X>(
-        C: Heap_code, D: Does, K: In_code::<X>(C, D), was: Contents, given: List<ℕ>, vals: Table<Value>, Q: End,
+        C: HeapCode, D: Does, K: InCode::<X>(C, D), was: Contents, given: List<ℕ>, vals: Table<Value>, Q: End,
         vs: List<ℕ>,
     ):
         (now, all: Now)
@@ -285,8 +285,8 @@ namespace Native::Owning::InHeap {
             → give_back(C, vs)(now, more) = Out::ok(c)
             → (t: Table<Value>)
             → (m: X)
-            → (s: In_step(C, K.is_, was, given, all, vals, t, m))
-            → After_these(C, D, K.is_, was, given, vals, Q, vs, now, all, more, t, s.who, s.bs)
+            → (s: InStep(C, K.is_, was, given, all, vals, t, m))
+            → AfterThese(C, D, K.is_, was, given, vals, Q, vs, now, all, more, t, s.who, s.bs)
             → Ends(D, c, t, Q)
     {
         match vs {

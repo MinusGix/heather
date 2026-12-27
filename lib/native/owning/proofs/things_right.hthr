@@ -68,7 +68,7 @@ namespace Native::Owning {
         }
     }
 
-    fn Goes_on(c: Places::Path) → Sort {
+    fn GoesOn(c: Places::Path) → Sort {
         match c {
             [] => Empty,
             [_, .._] => Unit,
@@ -85,7 +85,7 @@ namespace Native::Owning {
                 [] =>
                     go_else(t, i, j, v, λ e => no(Places::along(λ (j: ℕ) => Places::Under([j, ..c], [i, ..c]), e, Places::under_self([i, ..c])))),
                 [k, ..rest] =>
-                    cong_fn(λ (x: Option<Thing>) => x.bind(λ t => go(t, j)), ih(λ e => Places::along(Goes_on, e, ()), λ h => no(Places::under_child(_, _, j, h)))),
+                    cong_fn(λ (x: Option<Thing>) => x.bind(λ t => go(t, j)), ih(λ e => Places::along(GoesOn, e, ()), λ h => no(Places::under_child(_, _, j, h)))),
             },
         }
     }

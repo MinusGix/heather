@@ -31,7 +31,7 @@ namespace Native::Owning::InHeap {
     }
 
     // `after` is what the step knows when `vs` were handed on. They were all ours.
-    struct Handed_on(now, after: Now, vs: List<ℕ>) {
+    struct HandedOn(now, after: Now, vs: List<ℕ>) {
         size: after.size = now.size,
         heap: after.heap = now.heap,
         places: after.places = now.places,
@@ -45,9 +45,9 @@ namespace Native::Owning::InHeap {
         distinct: Distinct(vs),
     }
 
-    struct Hand_on(vs: List<ℕ>, now: Now, more: Now → Out, c: Raw) {
+    struct HandOn(vs: List<ℕ>, now: Now, more: Now → Out, c: Raw) {
         after: Now,
-        on: Handed_on(now, after, vs),
+        on: HandedOn(now, after, vs),
         went: more(after) = Out::ok(c),
     }
 
@@ -56,11 +56,11 @@ namespace Native::Owning::InHeap {
     }
 
     theorem hand_on_ok(vs: List<ℕ>):
-        (now: Now) → (more: Now → Out) → (c: Raw) → hand_on(vs)(now, more) = Out::ok(c) → Hand_on(vs, now, more, c)
+        (now: Now) → (more: Now → Out) → (c: Raw) → hand_on(vs)(now, more) = Out::ok(c) → HandOn(vs, now, more, c)
     {
         match vs {
             [] =>
-                λ now more c is => Hand_on::mk(now, Handed_on::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), λ _ _ => Refl(), λ _ no => impossible_tf(no.symm), λ _ _ => Refl(), λ _ no => impossible_tf(no.symm), ()), is),
+                λ now more c is => HandOn::mk(now, HandedOn::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), λ _ _ => Refl(), λ _ no => impossible_tf(no.symm), λ _ _ => Refl(), λ _ no => impossible_tf(no.symm), ()), is),
             [v, ..vs] with (ih) => λ now more c => match e: Places::has(now.ours, v) {
                 false => λ is => out_no(is, _),
                 true => λ is => {
@@ -68,9 +68,9 @@ namespace Native::Owning::InHeap {
                     let on := h.on;
                     have once: Places::has(vs, v) = false :=
                         not_so(_, λ in_ => impossible_tf(on.gone(v, in_).snd.symm.trans(without_here(now.ours, v))));
-                    Hand_on::mk(
+                    HandOn::mk(
                         h.after,
-                        Handed_on::mk(
+                        HandedOn::mk(
                             on.size,
                             on.heap,
                             on.places,
@@ -109,7 +109,7 @@ namespace Native::Owning::InHeap {
 
     theorem still_free(
         { now, after: Now }, { vs: List<ℕ> },
-        on: Handed_on(now, after, vs),
+        on: HandedOn(now, after, vs),
         v: ℕ,
         free: is_spent(after, v) = false,
     ): is_spent(now, v) = false {
@@ -121,7 +121,7 @@ namespace Native::Owning::InHeap {
 
     theorem ours_before(
         { now, after: Now }, { vs: List<ℕ> },
-        on: Handed_on(now, after, vs),
+        on: HandedOn(now, after, vs),
         v: ℕ,
         mine: Places::has(after.ours, v),
     ): Places::has(now.ours, v) {
@@ -201,14 +201,14 @@ namespace Native::Owning::InHeap {
         begins: t.get(start) = Some(word_value(at_)),
         places: t.get(size) = Some(word_value(n)),
         lies: Lies(wide, bs, at_, n, slots),
-        name: Has_name(wide, who, v, at_, slots),
-        once: Only_there(wide, who, v, at_, slots),
+        name: HasName(wide, who, v, at_, slots),
+        once: OnlyThere(wide, who, v, at_, slots),
     ): Going(bs, t, who, [start, size, ..ns], [Value::mk(block_ty(wide), slots), ..zs], [v, ..vs]) {
         have old: (c: ℕ) → Places::has(there_are(g.blocks), c) → ∃ u: ℕ, Places::has([v, ..vs], u) × (who(c) = Some(u)) := λ c in_ => {
             let u := g.named(c, in_);
             ⟨u.witness, (cong_fn(λ (b: Bool) => same(v, u.witness) || b, u.proof.fst).trans(or_true_(_)), u.proof.snd)⟩
         };
-        have all_: (wide: Width) → (slots: List<Option<BitVec(bits(wide))>>) → Only_there(wide, who, v, at_, slots) → (c, u: ℕ) → Places::has([v, ..vs], u) → who(c) = Some(u) → Places::has(there_are([spot(wide, at_, slots), ..g.blocks]), c) := λ wide slots => match slots {
+        have all_: (wide: Width) → (slots: List<Option<BitVec(bits(wide))>>) → OnlyThere(wide, who, v, at_, slots) → (c, u: ℕ) → Places::has([v, ..vs], u) → who(c) = Some(u) → Places::has(there_are([spot(wide, at_, slots), ..g.blocks]), c) := λ wide slots => match slots {
             [] => λ once c u in_ has_ => match in_cons(v, vs, u, in_) {
                 Inl(here) =>
                     false_elim(lt_irrefl(0, once(c, has_.trans(cong_fn(λ (u: ℕ) => Some(u), here))).fst)),
@@ -223,7 +223,7 @@ namespace Native::Owning::InHeap {
                     cong_fn(λ (b: Bool) => same(at_.toNat(), c) || b, g.all_(c, u, later, has_)).trans(or_true_(_)),
             },
         };
-        have both: (wide: Width) → (slots: List<Option<BitVec(bits(wide))>>) → Has_name(wide, who, v, at_, slots) → ((c: ℕ) → Places::has(there_are([spot(wide, at_, slots), ..g.blocks]), c) → ∃ u: ℕ, Places::has([v, ..vs], u) × (who(c) = Some(u))) × NoDup(there_are([spot(wide, at_, slots), ..g.blocks])) := λ wide slots => match slots {
+        have both: (wide: Width) → (slots: List<Option<BitVec(bits(wide))>>) → HasName(wide, who, v, at_, slots) → ((c: ℕ) → Places::has(there_are([spot(wide, at_, slots), ..g.blocks]), c) → ∃ u: ℕ, Places::has([v, ..vs], u) × (who(c) = Some(u))) × NoDup(there_are([spot(wide, at_, slots), ..g.blocks])) := λ wide slots => match slots {
             [] => λ _ => (old, g.apart),
             [_, .._] => λ name => {
                 let mine := name(some_more(_));
@@ -286,8 +286,8 @@ namespace Native::Owning::InHeap {
 
     // What `x` has lies only where the new code has it.
     theorem same_once<X>(
-        { C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents }, { given: List<ℕ> }, { now: Now },
-        { vals, t: Table<Value> }, { m: X }, s: In_step(C, H, was, given, now, vals, t, m), x: ℕ, wide: Width,
+        { C: HeapCode }, { H: HeapIs::<X>(C) }, { was: Contents }, { given: List<ℕ> }, { now: Now },
+        { vals, t: Table<Value> }, { m: X }, s: InStep(C, H, was, given, now, vals, t, m), x: ℕ, wide: Width,
         slots: List<Option<BitVec(bits(wide))>>,
         is: vals.get(x) = Some(Value::mk(block_ty(wide), slots)),
         mine: Places::has(now.ours, x),
@@ -295,14 +295,14 @@ namespace Native::Owning::InHeap {
         placed: now.places(x) = Where::block(start, size, wide),
         at_: u64,
         begins: t.get(start) = Some(word_value(at_)),
-    ): Only_there(wide, s.who, x, at_, slots) {
+    ): OnlyThere(wide, s.who, x, at_, slots) {
         let o := ours_is(s, x, wide, slots, is, mine, start, size, wide, placed);
-        carry(λ (at_: u64) => Only_there(wide, s.who, x, at_, slots), _, _, Value::inj(w64_, _, _, Option::some_inj(_, _, o.begins.symm.trans(begins))), o.once)
+        carry(λ (at_: u64) => OnlyThere(wide, s.who, x, at_, slots), _, _, Value::inj(w64_, _, _, Option::some_inj(_, _, o.begins.symm.trans(begins))), o.once)
     }
 
     theorem going_one<X>(
-        { C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents }, { given: List<ℕ> }, { now: Now },
-        { vals, t: Table<Value> }, { m: X }, s: In_step(C, H, was, given, now, vals, t, m), y: Value, x: ℕ,
+        { C: HeapCode }, { H: HeapIs::<X>(C) }, { was: Contents }, { given: List<ℕ> }, { now: Now },
+        { vals, t: Table<Value> }, { m: X }, s: InStep(C, H, was, given, now, vals, t, m), y: Value, x: ℕ,
         is: vals.get(x) = Some(y),
         b: Bool,
         once: used_once(y.ty) = b,
@@ -313,7 +313,7 @@ namespace Native::Owning::InHeap {
         w: Where,
         placed: now.places(x) = w,
     ):
-        Stands_at(now, t, was, given, s.who, s.bs, x, y, w)
+        StandsAt(now, t, was, given, s.who, s.bs, x, y, w)
             → (n1: List<ℕ>)
             → find_at(now, x, w) = Found::ok(n1)
             → Going(s.bs, t, s.who, n1 ++ ns, [y, ..zs], Bool::select(b, [x, ..vs], vs))
@@ -331,7 +331,7 @@ namespace Native::Owning::InHeap {
                     let slots := st.witness;
                     have yes: b = true := once.symm.trans(cong_fn(λ (y: Value) => used_once(y.ty), st.proof.fst));
                     let mine := ours(yes);
-                    have name: Has_name(wide, s.who, x, h.at_, slots) := match h.whose {
+                    have name: HasName(wide, s.who, x, h.at_, slots) := match h.whose {
                         Inl(mine2) => mine2.snd,
                         Inr(no) => impossible_tf(mine.symm.trans(no.fst)),
                     };
@@ -363,8 +363,8 @@ namespace Native::Owning::InHeap {
 
     // **The values that go to a label, with their blocks.** `zs` are what the old code has for `xs`.
     theorem going_right<X>(
-        { C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents }, { given: List<ℕ> }, { now: Now },
-        { vals, t: Table<Value> }, { m: X }, s: In_step(C, H, was, given, now, vals, t, m), us: List<Ty>,
+        { C: HeapCode }, { H: HeapIs::<X>(C) }, { was: Contents }, { given: List<ℕ> }, { now: Now },
+        { vals, t: Table<Value> }, { m: X }, s: InStep(C, H, was, given, now, vals, t, m), us: List<Ty>,
     ):
         (xs: List<ℕ>)
             → (v: Vals(us))

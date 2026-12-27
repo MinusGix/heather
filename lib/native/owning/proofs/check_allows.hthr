@@ -7,7 +7,7 @@ import self::outline_right;
 
 namespace Places::Short {
     // `In` is what has to hold at a call.
-    fn Fine_in(L: Language(State), In: Call → State → Sort, c: Code) → State → Sort {
+    fn FineIn(L: Language(State), In: Call → State → Sort, c: Code) → State → Sort {
         Native::Owning::Outline::Allowed(L, In, c)
     }
 
@@ -16,7 +16,7 @@ namespace Places::Short {
         match r {
             refused(_) => Unit,
             ok(_, _) =>
-                (s: State) → (m: Machine) → (at_: Path → Adr) → World(k, s0, what(k, t), s, m, at_) → Fine_in(L, In, c)(s),
+                (s: State) → (m: Machine) → (at_: Path → Adr) → World(k, s0, what(k, t), s, m, at_) → FineIn(L, In, c)(s),
         }
     }
 
@@ -135,11 +135,11 @@ namespace Places::Short {
 
     theorem loop_sure(
         { k: ℕ }, { s0: Start }, { L: Language(State) }, { In: Call → State → Sort }, a: Code, h: Known,
-        one: (s: State) → (m: Machine) → (at_: Path → Adr) → World(k, s0, what(k, h), s, m, at_) → Fine_in(L, In, a)(s),
+        one: (s: State) → (m: Machine) → (at_: Path → Adr) → World(k, s0, what(k, h), s, m, at_) → FineIn(L, In, a)(s),
         again: (s: State) → (m: Machine) → (at_: Path → Adr) → World(k, s0, what(k, h), s, m, at_) → (u: State) → Runs(L, a)(s, None, u) → ∃ m: Machine, ∃ to: Path → Adr, World(k, s0, what(k, h), u, m, to),
         s: State, m: Machine, at_: Path → Adr,
         w: World(k, s0, what(k, h), s, m, at_),
-    ): Fine_in(L, In, Code::repeat(a))(s) {
+    ): FineIn(L, In, Code::repeat(a))(s) {
         λ t way => {
             let ⟨m2, ⟨to, w2⟩⟩ := world_reached(Runs(L, a), h, again, s, t, way)(m, at_, w);
             one(t, m2, to, w2)
@@ -204,7 +204,7 @@ namespace Places::Short {
 
     theorem code_sure(
         { s0: State }, G: ℕ → Signature,
-        O: In_order(G),
+        O: InOrder(G),
         L: Language(State), A: Language(Machine), In: Call → State → Sort, k: ℕ, firm: ℕ → Bool, ways: ℕ → Way,
         runs: (c: Code) → (t: Known) → Fine(k, t) → Both(k, begun(ways, s0), firm, L, A, c, t, flow(G, k, firm, ways, c)(t)),
         calls: (c: Call) → (t: Known) → Fine(k, t) → Sure(k, begun(ways, s0), L, In, Code::call(c), t, flow(G, k, firm, ways, Code::call(c))(t)),
@@ -258,12 +258,12 @@ namespace Places::Short {
         { at_: Path → Adr },
         w: World(k, s0, what(k, p), s, m, at_),
         g: Signature, c: Call,
-        T: Call_tests(k, firm, fixed, p, g, c),
+        T: CallTests(k, firm, fixed, p, g, c),
         hows: List<Way>,
         ways_: g.ways = hows,
         many_: g.count = hows.len(),
-    ): Native::Owning::Outline::Lent_apart(hows, c, s) {
-        Native::Owning::Outline::Lent_apart::mk(T.many.trans(many_), λ i j x y no at_i at_j writes => {
+    ): Native::Owning::Outline::LentApart(hows, c, s) {
+        Native::Owning::Outline::LentApart::mk(T.many.trans(many_), λ i j x y no at_i at_j writes => {
             let ⟨a, one⟩ := spot_arg(s.regs, c.lent)(i, x, at_i);
             let ⟨b, two⟩ := spot_arg(s.regs, c.lent)(j, y, at_j);
             have loose: fixed_in(g)(i) = false :=
@@ -306,11 +306,11 @@ namespace Places::Short {
         { at_: Path → Adr },
         w: World(k, s0, what(k, p), s, m, at_),
         g: Signature, c: Call,
-        T: Call_tests(k, firm, fixed, p, g, c),
+        T: CallTests(k, firm, fixed, p, g, c),
         loose: fixed_in(g)(0) = false, full: g.empty = false,
         lends: Lends(c, s),
-    ): Native::Owning::Outline::Swap_apart(c, s) {
-        Native::Owning::Outline::Swap_apart::mk(Places::sent_right(w, c, all_use(what(k, p), c.lent, T.lent), g.empty, along(λ (b: Bool) => Sent(b, c, s), full.symm, lends), T.along_), λ x y at_i at_j => {
+    ): Native::Owning::Outline::SwapApart(c, s) {
+        Native::Owning::Outline::SwapApart::mk(Places::sent_right(w, c, all_use(what(k, p), c.lent, T.lent), g.empty, along(λ (b: Bool) => Sent(b, c, s), full.symm, lends), T.along_), λ x y at_i at_j => {
             let ⟨a, one⟩ := spot_arg(s.regs, c.lent)(0, x, at_i);
             let ⟨b, two⟩ := spot_arg(s.regs, c.lent)(1, y, at_j);
             match lent_apart(what(k, p), c.lent, fixed_in(g), T.apart_, 0, 1, a, b, λ e => impossible_tf(cong_fn(is_zero_, e)), one.fst, two.fst) {
@@ -322,7 +322,7 @@ namespace Places::Short {
     }
 
     // What the routine finds at its start, as in `call_done`.
-    struct Starts_in(n: ℕ, g: Signature, s: State) {
+    struct StartsIn(n: ℕ, g: Signature, s: State) {
         machine: Machine,
         at_: Path → Adr,
         world: World(n, Start::mk(s, fixed_in(g)), what(n, g.start), s, machine, at_),
@@ -338,7 +338,7 @@ namespace Places::Short {
         no: Nameless(g.count, g.start.rows),
         ok: no_call(k, firm, ways, p, g, c) = None,
         sent: Sent(g.empty, c, s),
-    ): Starts_in(g.count, g, Places::enter(c, s)) {
+    ): StartsIn(g.count, g, Places::enter(c, s)) {
         let T := call_tests(k, firm, ways, p, g, c, ok);
         let f := what(k, p);
         let fit := Places::sent_right(w, c, all_use(f, c.lent, T.lent), g.empty, sent, T.along_);
@@ -346,7 +346,7 @@ namespace Places::Short {
         let stays_ := still_fixed(k, f, c, fixed_in(g), _, T.fixed_);
         let inside_ :=
             along(λ (n: ℕ) => World(n, Start::mk(Places::enter(c, s), fixed_in(g)), lifted(k, f, c), Places::enter(c, s), enter_machine(c, m), λ q => at_(outer(spots(s, c))(q))), T.many, enter_right(w, c, lend, fit, λ i j a low yes e => stays_(i, j, a, low, yes, e)));
-        Starts_in::mk(enter_machine(c, m), λ q => at_(outer(spots(s, c))(q)), world_weaker(start_told(g, lifted(k, f, c), no, λ _ _ => Refl(), T.tells_), inside_), along(λ (n: ℕ) => Owned(n, Places::enter(c, s)), T.many, enter_owned(c, s)))
+        StartsIn::mk(enter_machine(c, m), λ q => at_(outer(spots(s, c))(q)), world_weaker(start_told(g, lifted(k, f, c), no, λ _ _ => Refl(), T.tells_), inside_), along(λ (n: ℕ) => Owned(n, Places::enter(c, s)), T.many, enter_owned(c, s)))
     }
 
     // # Routines
@@ -354,15 +354,15 @@ namespace Places::Short {
     // The body of a routine that passes is allowed, from every start for which its signature is true.
     theorem body_sure(
         P: ℕ → Program,
-        O: In_order(sigs(P)),
+        O: InOrder(sigs(P)),
         p: Program,
         pass: passes_check(P, p),
         L: Language(State), In: Call → State → Sort,
         code: (s0: State) → (k: ℕ) → (firm: ℕ → Bool) → (ways: ℕ → Way) → (c: Code) → (t: Known) → Fine(k, t) → Sure(k, begun(ways, s0), L, In, c, t, flow(sigs(P), k, firm, ways, c)(t)),
         s: State,
-        S: Starts_in(sig_of(p).count, sig_of(p), s),
+        S: StartsIn(sig_of(p).count, sig_of(p), s),
     ):
-        Fine_in(L, In, Native::Owning::Outline::body_of(routine_of(p)))(with_own(sig_of(p).count, Native::Owning::Outline::own_of(routine_of(p)), s))
+        FineIn(L, In, Native::Owning::Outline::body_of(routine_of(p)))(with_own(sig_of(p).count, Native::Owning::Outline::own_of(routine_of(p)), s))
     {
         match p {
             mk(g, b) => match b {
@@ -375,7 +375,7 @@ namespace Places::Short {
                     let start_ := in_order_right(n, g.start, two.fst);
                     let t0 := opened(n, own, g.start);
                     let ⟨b, room⟩ := S.machine.mem.room;
-                    let go: (q: Found) → Sure(n + own, begun(way_in(g), with_own(n, own, s)), L, In, c, t0, q) → is_ok(keeps_promise(g, own, q)) → Fine_in(L, In, c)(with_own(n, own, s)) := λ q => match q {
+                    let go: (q: Found) → Sure(n + own, begun(way_in(g), with_own(n, own, s)), L, In, c, t0, q) → is_ok(keeps_promise(g, own, q)) → FineIn(L, In, c)(with_own(n, own, s)) := λ q => match q {
                         refused(_) => λ _ h => impossible_ft(h),
                         ok(_, _) =>
                             λ sure _ => sure(_, _, _, open_right(own, b, S.world, opened_says(own, start_), S.owned, room(b, le_self(b)))),
@@ -394,7 +394,7 @@ namespace Places::Short {
     theorem all_sure(
         P: ℕ → Program,
         pass: (i: ℕ) → passes_check(P, P(i)),
-        O: In_order(sigs(P)),
+        O: InOrder(sigs(P)),
         hows: ℕ → List<Way>,
         signed: Signed(P, hows),
         swaps: routines(P)(1) = Routine::mk(2, false, Body::swap),
@@ -407,7 +407,7 @@ namespace Places::Short {
             → (c: Code)
             → (t: Known)
             → Fine(k, t)
-            → Sure(k, begun(ways, s0), Meaning(routines(P), d), Native::Owning::Outline::Fine_calls(routines(P), hows, d), c, t, flow(sigs(P), k, firm, ways, c)(t))
+            → Sure(k, begun(ways, s0), Meaning(routines(P), d), Native::Owning::Outline::FineCalls(routines(P), hows, d), c, t, flow(sigs(P), k, firm, ways, c)(t))
     {
         match d {
             0 =>
@@ -445,7 +445,7 @@ namespace Places::Short {
                             (lent_known(w, g, c, T, hows(name), ways_, many_), λ lends => {
                                 let S :=
                                     starts_in(A.goes.fine, firm, ways, w, c, g, O.starts_(c.routine), ok, along(λ (b: Bool) => Sent(b, c, s), full.symm, lends));
-                                along(λ (n: ℕ) => Fine_in(Meaning(routines(P), d), Native::Owning::Outline::Fine_calls(routines(P), hows, d), Native::Owning::Outline::body_of(routines(P)(c.routine)))(with_own(n, Native::Owning::Outline::own_of(routines(P)(c.routine)), Places::enter(c, s))), T.many, body_sure(P, O, P(c.routine), pass(c.routine), Meaning(routines(P), d), _, ih, Places::enter(c, s), S))
+                                along(λ (n: ℕ) => FineIn(Meaning(routines(P), d), Native::Owning::Outline::FineCalls(routines(P), hows, d), Native::Owning::Outline::body_of(routines(P)(c.routine)))(with_own(n, Native::Owning::Outline::own_of(routines(P)(c.routine)), Places::enter(c, s))), T.many, body_sure(P, O, P(c.routine), pass(c.routine), Meaning(routines(P), d), _, ih, Places::enter(c, s), S))
                             })
                         },
                     )
@@ -461,10 +461,10 @@ namespace Native::Owning::Outline {
 
     // The routine `f` returned by way `r`. So its outline did, on values and on the machine. What it leaves is in
     // the registers of `v` and in its tree (`left`), and the machine has the same (`went`).
-    struct Runs_there(Q: ℕ → Places::Short::Program, d: ℕ, f: Native::Routine, vs: Vals(f.params), r: Left(f.ways), s: Places::State, m: Places::Machine, at_: Places::Path → Places::Adr) {
+    struct RunsThere(Q: ℕ → Places::Short::Program, d: ℕ, f: Native::Routine, vs: Vals(f.params), r: Left(f.ways), s: Places::State, m: Places::Machine, at_: Places::Path → Places::Adr) {
         v: Places::State,
-        left: Left_by(Succ(total(f.ways)), first_owners(f.params)(from_on(0, f.params.len())), start_values(f.params, vs), v, f.ways)(0, 1, r),
-        went: Places::Went(Places::Short::sigs(Q)(Succ(Succ(f.name))).count, Places::Start::mk(s, Places::Short::fixed_in(Places::Short::sigs(Q)(Succ(Succ(f.name))))), Places::Short::firm_of(Places::Short::sigs(Q)(Succ(Succ(f.name)))), Places::Short::what(Places::Short::sigs(Q)(Succ(Succ(f.name))).count, Places::Short::sigs(Q)(Succ(Succ(f.name))).finish), s, m, at_, Places::without_own(Places::Short::sigs(Q)(Succ(Succ(f.name))).count, v), Places::Routine_acts(Places::Machinery(Places::Short::routines(Q), d), Places::Short::routines(Q)(Succ(Succ(f.name))))(m)),
+        left: LeftBy(Succ(total(f.ways)), first_owners(f.params)(from_on(0, f.params.len())), start_values(f.params, vs), v, f.ways)(0, 1, r),
+        went: Places::Went(Places::Short::sigs(Q)(Succ(Succ(f.name))).count, Places::Start::mk(s, Places::Short::fixed_in(Places::Short::sigs(Q)(Succ(Succ(f.name))))), Places::Short::firm_of(Places::Short::sigs(Q)(Succ(Succ(f.name)))), Places::Short::what(Places::Short::sigs(Q)(Succ(Succ(f.name))).count, Places::Short::sigs(Q)(Succ(Succ(f.name))).finish), s, m, at_, Places::without_own(Places::Short::sigs(Q)(Succ(Succ(f.name))).count, v), Places::RoutineActs(Places::Machinery(Places::Short::routines(Q), d), Places::Short::routines(Q)(Succ(Succ(f.name))))(m)),
     }
 
     // **A program that passes the check runs on the machine as it runs in the code.** `p` is the program, and `Q`
@@ -472,7 +472,7 @@ namespace Native::Owning::Outline {
     // has what the routine is lent, and that its signature is true of that.
     theorem passes_so_runs(
         p: Program, Q: ℕ → Places::Short::Program, hows: ℕ → List<Places::Way>,
-        O: Outlined_program(p, Places::Short::routines(Q), hows),
+        O: OutlinedProgram(p, Places::Short::routines(Q), hows),
         signed: Places::Short::Signed(Q, hows),
         pass: (i: ℕ) → Places::Short::passes_check(Q, Q(i)),
         d: ℕ, f: Native::Routine,
@@ -484,21 +484,21 @@ namespace Native::Owning::Outline {
         m: Places::Machine, at_: Places::Path → Places::Adr,
         w: Places::World(Places::Short::sigs(Q)(Succ(Succ(f.name))).count, Places::Start::mk(s, Places::Short::fixed_in(Places::Short::sigs(Q)(Succ(Succ(f.name))))), Places::Short::what(Places::Short::sigs(Q)(Succ(Succ(f.name))).count, Places::Short::sigs(Q)(Succ(Succ(f.name))).start), s, m, at_),
         owned: Places::Owned(Places::Short::sigs(Q)(Succ(Succ(f.name))).count, s),
-    ): Runs_there(Q, Succ(d), f, vs, r, s, m, at_) {
+    ): RunsThere(Q, Succ(d), f, vs, r, s, m, at_) {
         let P := Places::Short::routines(Q);
         let i := Succ(Succ(f.name));
         let g := Places::Short::sigs(Q)(i);
         let L := Places::Meaning(P, Succ(d));
-        let In := Fine_calls(P, hows, Succ(d));
+        let In := FineCalls(P, hows, Succ(d));
         let order :=
-            Places::Short::In_order::mk(λ i => Places::Short::pass_order(Q, Q(i), pass(i)).fst, λ i => Places::Short::pass_order(Q, Q(i), pass(i)).snd);
-        let on: (b: Option<Code(f.ways, Table::of_list(f.params))>) → p(f) = b → RunsOnce(RunsTo(p, d), f, b, vs, r) → Runs_there(Q, Succ(d), f, vs, r, s, m, at_) := λ b => match b {
+            Places::Short::InOrder::mk(λ i => Places::Short::pass_order(Q, Q(i), pass(i)).fst, λ i => Places::Short::pass_order(Q, Q(i), pass(i)).snd);
+        let on: (b: Option<Code(f.ways, Table::of_list(f.params))>) → p(f) = b → RunsOnce(RunsTo(p, d), f, b, vs, r) → RunsThere(Q, Succ(d), f, vs, r, s, m, at_) := λ b => match b {
             None => λ none_ _ => false_elim(Places::along(Option::IsSome, none_, has)),
             Some(code) => λ some_ goes => {
                 let E := O.each(f, code, some_);
                 let ⟨b, ⟨ends, two⟩⟩ := E.snd;
                 let fine :=
-                    Places::Short::body_sure(Q, order, Q(i), pass(i), L, In, Places::Short::all_sure(Q, pass, order, hows, signed, O.swaps, Succ(d)), s, Places::Short::Starts_in::mk(m, at_, w, owned));
+                    Places::Short::body_sure(Q, order, Q(i), pass(i), L, In, Places::Short::all_sure(Q, pass, order, hows, signed, O.swaps, Succ(d)), s, Places::Short::StartsIn::mk(m, at_, w, owned));
                 let s0 := Places::with_own(g.count, 0, s);
                 let fine0: Allowed(L, In, b)(s0) :=
                     Places::along(λ (r: Places::Routine) => Allowed(L, In, body_of(r))(Places::with_own(g.count, own_of(r), s)), two.snd, fine);
@@ -506,9 +506,9 @@ namespace Native::Owning::Outline {
                     routine_right(setting(p, P, hows, O, d, program_answers(p, P, hows, O, d)), f, code, E.fst, b, ends, two.fst, vs, s0, begins_own(f.params, vs, g.count, s, B), fine0, r, goes);
                 have many: g.count = hows(f.name).len() :=
                     cong_fn(λ (r: Places::Routine) => r.count, two.snd);
-                let does_: Places::Routine_does(L, P(i))(s)(Places::without_own(g.count, R.t)) :=
-                    Places::along(λ (r: Places::Routine) => Places::Routine_does(L, r)(s)(Places::without_own(g.count, R.t)), two.snd.trans(cong_fn(λ (n: ℕ) => Places::Routine::mk(n, false, Places::Body::code(0, b)), many.symm)).symm, ⟨R.t, (R.runs, Refl())⟩);
-                Runs_there::mk(R.t, R.left, Places::Short::references_right(Q, pass, Succ(d), i)(s, m, at_, w, owned, _, does_))
+                let does_: Places::RoutineDoes(L, P(i))(s)(Places::without_own(g.count, R.t)) :=
+                    Places::along(λ (r: Places::Routine) => Places::RoutineDoes(L, r)(s)(Places::without_own(g.count, R.t)), two.snd.trans(cong_fn(λ (n: ℕ) => Places::Routine::mk(n, false, Places::Body::code(0, b)), many.symm)).symm, ⟨R.t, (R.runs, Refl())⟩);
+                RunsThere::mk(R.t, R.left, Places::Short::references_right(Q, pass, Succ(d), i)(s, m, at_, w, owned, _, does_))
             },
         };
         on(_, Refl(), runs)

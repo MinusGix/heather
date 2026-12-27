@@ -388,7 +388,7 @@ namespace Native::Owning {
     }
 
     // It is one cell, and no struct.
-    fn One_cell(t: Thing) → Sort {
+    fn OneCell(t: Thing) → Sort {
         match t {
             node(cells) => cell_at(cells)(0).IsSome(),
             end => Empty,
@@ -408,7 +408,7 @@ namespace Native::Owning {
         }
     }
 
-    fn Apart_if_any(p, q: Place) → Sort {
+    fn ApartIfAny(p, q: Place) → Sort {
         match p {
             None => Unit,
             Some(p) => match q {
@@ -429,9 +429,9 @@ namespace Native::Owning {
             get(r, c) => λ v => Is(v.snd.fst, at_ref(r)(v.fst), Holds(c)),
             put(c) => λ v => Is(v.snd.snd.fst, v.fst, Takes(c)),
             swap => λ v => Is(v.snd.snd.fst, v.fst, Pointer) × Is(v.snd.snd.fst, v.snd.fst, Pointer),
-            surely_apart(a, b) => λ v => Apart_if_any(at_ref(a)(v.fst), at_ref(b)(v.snd.fst)),
+            surely_apart(a, b) => λ v => ApartIfAny(at_ref(a)(v.fst), at_ref(b)(v.snd.fst)),
             lend(ways) =>
-                λ v => Each(loans(ways)(v.snd), λ p => Is(v.fst, p, λ t => One_cell(t) × GoesAlong(inward(loans(ways)(v.snd)), t))),
+                λ v => Each(loans(ways)(v.snd), λ p => Is(v.fst, p, λ t => OneCell(t) × GoesAlong(inward(loans(ways)(v.snd)), t))),
             into(r, ways) => λ v => Goes(inward(loans(ways)(v.snd)), at_ref(r)(v.fst)),
             take_back(ways) => λ v => Fits(v.fst, v.snd.fst, loans(ways)(v.snd.snd), loans(ways)(v.snd.snd))(0),
             out_of(r, ways) => λ v => Goes(outward(loans(ways)(v.snd)), at_ref(r)(v.fst)),

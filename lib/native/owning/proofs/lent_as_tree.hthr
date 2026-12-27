@@ -259,7 +259,7 @@ namespace Native::Owning {
     }
 
     // And the caller the same name for a place of the routine.
-    struct Lent_one(S: ℕ → Places::Cell, ps: List<Loan>, k, j: ℕ) {
+    struct LentOne(S: ℕ → Places::Cell, ps: List<Loan>, k, j: ℕ) {
         loan: Loan,
         at: Places::Path,
         there: ps.get(j) = Some(loan),
@@ -272,18 +272,18 @@ namespace Native::Owning {
     theorem less_one(j, n: ℕ, h: Succ(j) < Succ(n)): j < n { by omega }
 
     theorem lent_one(S: ℕ → Places::Cell, ps: List<Loan>):
-        (k: ℕ) → Spots(S, ps)(k) → ∀ j < ps.len(), Lent_one(S, ps, k, j)
+        (k: ℕ) → Spots(S, ps)(k) → ∀ j < ps.len(), LentOne(S, ps, k, j)
     {
         match ps {
             [] => λ _ _ j low => false_elim(no_low(j, low)),
             [p, ..ps] with (ih) => λ k h j => match j {
                 0 => λ _ => {
                     let ⟨at, e⟩ := h.fst;
-                    Lent_one::mk(p, at, Refl(), e.fst, cong_fn(S, first_sum(k)).trans(e.snd))
+                    LentOne::mk(p, at, Refl(), e.fst, cong_fn(S, first_sum(k)).trans(e.snd))
                 },
                 j + 1 => λ low => {
                     let one := ih(Succ(k), h.snd, j, less_one(j, ps.len(), low));
-                    Lent_one::mk(one.loan, one.at, one.there, one.is_, cong_fn(S, next_sum(k, j)).trans(one.spot))
+                    LentOne::mk(one.loan, one.at, one.there, one.is_, cong_fn(S, next_sum(k, j)).trans(one.spot))
                 },
             },
         }
@@ -376,16 +376,16 @@ namespace Native::Owning {
     }
 
     fn Lendable(ps: List<Loan>, o: Thing) → Sort {
-        Each(ps, λ p => Is(o, p, λ t => One_cell(t) × GoesAlong(inward(ps), t)))
+        Each(ps, λ p => Is(o, p, λ t => OneCell(t) × GoesAlong(inward(ps), t)))
     }
 
     // One thing that is lent, in the tree of the caller.
-    struct Thing_lent(S: ℕ → Places::Cell, ps: List<Loan>, o: Thing, j: ℕ) {
-        one: Lent_one(S, ps, 0, j),
+    struct ThingLent(S: ℕ → Places::Cell, ps: List<Loan>, o: Thing, j: ℕ) {
+        one: LentOne(S, ps, 0, j),
         thing: Thing,
         some: Some(one.at) = Some(Nil) → Empty,
         there_: find(one.at)(o) = Some(thing),
-        cell: One_cell(thing),
+        cell: OneCell(thing),
         along: GoesAlong(inward(ps), thing),
         seen: there(o, one.loan.at) = thing,
     }
@@ -397,12 +397,12 @@ namespace Native::Owning {
         fine: Lendable(ps, o),
         j: ℕ,
         low: j < ps.len(),
-    ): Thing_lent(S, ps, o, j) {
+    ): ThingLent(S, ps, o, j) {
         let one := lent_one(S, ps)(0, h, j, low);
-        have at_: Is(o, one.loan.at, λ t => One_cell(t) × GoesAlong(inward(ps), t)) :=
+        have at_: Is(o, one.loan.at, λ t => OneCell(t) × GoesAlong(inward(ps), t)) :=
             each_at(ps, _)(fine, j, one.loan, one.there);
         rw(one.is_) in at_;
-        Thing_lent::mk(one, at_.snd.witness, at_.fst, at_.snd.proof.fst, at_.snd.proof.snd.fst, at_.snd.proof.snd.snd, cong_fn(there(o), one.is_).trans(cong_fn(or_gap, at_.snd.proof.fst)))
+        ThingLent::mk(one, at_.snd.witness, at_.fst, at_.snd.proof.fst, at_.snd.proof.snd.fst, at_.snd.proof.snd.snd, cong_fn(there(o), one.is_).trans(cong_fn(or_gap, at_.snd.proof.fst)))
     }
 
     theorem over_some(rest, c: Places::Path, some: Some(c) = Some([]) → Empty, e: Some(rest ++ c) = Some([])): Empty {
@@ -427,7 +427,7 @@ namespace Native::Owning {
         lent_cell(inward(ps), o, ps)(j).trans(cong_fn(λ (m: Option<Loan>) => m.map(λ p => renamed(inward(ps), there(o, p.at))), e))
     }
 
-    fn Names_in(S: ℕ → Places::Cell, ps: List<Loan>) → Places::Path → Places::Cell {
+    fn NamesIn(S: ℕ → Places::Cell, ps: List<Loan>) → Places::Path → Places::Cell {
         λ q => Places::inner_ref(Places::inner(ps.len(), S, q))
     }
 
@@ -436,7 +436,7 @@ namespace Native::Owning {
         h: Spots(S, ps)(0),
         q: Places::Path,
         some: inward(ps, q).IsSome(),
-    ): as_cell(inward(ps, q)) = Names_in(S, ps)(q) {
+    ): as_cell(inward(ps, q)) = NamesIn(S, ps)(q) {
         Eq::trans(named_same(_, some), cong_fn(Places::inner_ref, inner_inward(S, ps, h, q)))
     }
 
@@ -446,7 +446,7 @@ namespace Native::Owning {
             [i, ..c] with (ih) => match c {
                 [] => ⟨[], ⟨i, Refl()⟩⟩,
                 [k, ..c] => {
-                    let ⟨rest, ⟨j, e⟩⟩ := ih(λ e => Places::along(Goes_on, e, ()));
+                    let ⟨rest, ⟨j, e⟩⟩ := ih(λ e => Places::along(GoesOn, e, ()));
                     ⟨[i, ..rest], ⟨j, cong_fn(λ (c: Places::Path) => [i, ..c], e)⟩⟩
                 },
             },
@@ -474,7 +474,7 @@ namespace Native::Owning {
         match c {
             [] => Refl(),
             [i, ..c] => {
-                let ⟨rest, ⟨j, e⟩⟩ := by_last([i, ..c], λ e => Places::along(Goes_on, e, ()));
+                let ⟨rest, ⟨j, e⟩⟩ := by_last([i, ..c], λ e => Places::along(GoesOn, e, ()));
                 match below_or_ge(j, ps.len()) {
                     Inl(low) =>
                         false_elim(not(Places::Ours::mk(j, rest, low, e, Places::along(λ (c: Places::Path) => Places::was_lent(S)(c) = true, e, last_ref(S, j, _, lent_one(S, ps)(0, h, j, low).spot, rest))))),
@@ -495,7 +495,7 @@ namespace Native::Owning {
         tree: (c: Places::Path) → t(c) = tree_of(o)(c),
         c: Places::Path,
     ): Places::inside(ps.len(), S, t)(c) = tree_of(lent(ps, o))(c) {
-        let on: (b: Bool) → Places::Is_ours(ps.len(), S, c, b) → Bool::select(b, Places::into(ps.len(), S, t(Places::outer(S)(c))), Places::Cell::none) = tree_of(lent(ps, o))(c) := λ _ i => match i {
+        let on: (b: Bool) → Places::IsOurs(ps.len(), S, c, b) → Bool::select(b, Places::into(ps.len(), S, t(Places::outer(S)(c))), Places::Cell::none) = tree_of(lent(ps, o))(c) := λ _ i => match i {
             yes(ours) => {
                 let T := thing_lent(S, ps, h, o, fine, ours.j, ours.low);
                 rw(-ours.is_);
@@ -505,7 +505,7 @@ namespace Native::Owning {
                     cong_fn(t, out).trans(tree(_).trans(tree_is(o, _, λ e => over_some(ours.rest, T.one.at, T.some, e)).trans(cong_fn(cell_if, find_further(ours.rest, T.one.at, o, T.thing, T.there_)))));
                 have seen: tree_of(lent(ps, o))(ours.rest ++ [ours.j]) = cell_if(find(ours.rest)(renamed(inward(ps), T.thing))) :=
                     tree_is(_, _, λ e => one_path(ours.rest, ours.j, e)).trans(cong_fn(cell_if, find_further(ours.rest, [ours.j], _, _, lent_find(ps, o, ours.j, T.one.loan, T.one.there).trans(cong_fn(λ (x: Thing) => Some(renamed(inward(ps), x)), T.seen)))));
-                Eq::trans(cong_fn(Places::into(ps.len(), S), cell), Eq::trans(into_cell(_, S, _), seen.trans(cells_renamed(inward(ps), Names_in(S, ps), λ q some => in_same(S, ps, h, q, some), T.thing, T.along, ours.rest))))
+                Eq::trans(cong_fn(Places::into(ps.len(), S), cell), Eq::trans(into_cell(_, S, _), seen.trans(cells_renamed(inward(ps), NamesIn(S, ps), λ q some => in_same(S, ps, h, q, some), T.thing, T.along, ours.rest))))
             },
             no(not) => nothing_else(S, ps, h, o, c, not),
         };
@@ -516,7 +516,7 @@ namespace Native::Owning {
 
     // What is lent for writing is apart from all else that is lent. The check knows this, and the code
     // doesn't.
-    fn Writes_apart(ps: List<Loan>) → Sort {
+    fn WritesApart(ps: List<Loan>) → Sort {
         (i, j: ℕ) → (a, b: Loan) → (p, q: Places::Path) → (i = j → Empty) → ps.get(i) = Some(a) → ps.get(j) = Some(b) → a.at = Some(p) → b.at = Some(q) → a.reads = false → Places::Apart(p, q)
     }
 
@@ -524,12 +524,12 @@ namespace Native::Owning {
 
     theorem zero_succ(i: ℕ, e: 0 = Succ(i)): Empty { by omega }
 
-    theorem apart_later({ p: Loan }, { ps: List<Loan> }, h: Writes_apart([p, ..ps])): Writes_apart(ps) {
+    theorem apart_later({ p: Loan }, { ps: List<Loan> }, h: WritesApart([p, ..ps])): WritesApart(ps) {
         λ i j a b x y no => h(Succ(i), Succ(j), a, b, x, y, λ e => no(pred_same(i, j, e)))
     }
 
     // Each place that is written to is there.
-    fn All_there(ps: List<Loan>, o: Thing) → Sort {
+    fn AllThere(ps: List<Loan>, o: Thing) → Sort {
         (j: ℕ) → (l: Loan) → (p: Places::Path) → ps.get(j) = Some(l) → l.at = Some(p) → l.reads = false → find(p)(o).IsSome()
     }
 
@@ -566,9 +566,9 @@ namespace Native::Owning {
 
     theorem still_there(
         { p: Loan }, { ps: List<Loan> }, f: Places::Path → Place, now: Thing, j: ℕ, o: Thing,
-        all_: All_there([p, ..ps], o),
-        apart: Writes_apart([p, ..ps]),
-    ): All_there(ps, one_back(f, now, p, j, o)) {
+        all_: AllThere([p, ..ps], o),
+        apart: WritesApart([p, ..ps]),
+    ): AllThere(ps, one_back(f, now, p, j, o)) {
         λ i l q e at_ w => {
             let was := all_(Succ(i), l, q, e, at_, w);
             match r: p.reads {
@@ -593,8 +593,8 @@ namespace Native::Owning {
     theorem none_back(f: Places::Path → Place, now: Thing, q: Places::Path, ps: List<Loan>):
         (k: ℕ)
             → (o: Thing)
-            → All_there(ps, o)
-            → Writes_apart(ps)
+            → AllThere(ps, o)
+            → WritesApart(ps)
             → ((j: ℕ) → (l: Loan) → (p: Places::Path) → ps.get(j) = Some(l) → l.at = Some(p) → l.reads = false → Places::Under(q, p) → Empty)
             → cell_if(find(q)(back(f, now, ps)(k, o))) = cell_if(find(q)(o))
     {
@@ -636,8 +636,8 @@ namespace Native::Owning {
     theorem one_comes_back(f: Places::Path → Place, now: Thing, rest: Places::Path, ps: List<Loan>):
         (k: ℕ)
             → (o: Thing)
-            → All_there(ps, o)
-            → Writes_apart(ps)
+            → AllThere(ps, o)
+            → WritesApart(ps)
             → (j: ℕ)
             → (l: Loan)
             → (p: Places::Path)
@@ -668,7 +668,7 @@ namespace Native::Owning {
 
     // ## The names of the caller again
 
-    fn Names_out(S: ℕ → Places::Cell) → Places::Path → Places::Cell {
+    fn NamesOut(S: ℕ → Places::Cell) → Places::Path → Places::Cell {
         λ c => Places::Cell::ref(Places::outer(S)(c))
     }
 
@@ -677,11 +677,11 @@ namespace Native::Owning {
         h: Spots(S, ps)(0),
         c: Places::Path,
         some: outward(ps)(c).IsSome(),
-    ): as_cell(outward(ps)(c)) = Names_out(S)(c) {
+    ): as_cell(outward(ps)(c)) = NamesOut(S)(c) {
         match c {
             [] => false_elim(some),
             [i, ..c] => {
-                let ⟨rest, ⟨j, e⟩⟩ := by_last([i, ..c], λ e => Places::along(Goes_on, e, ()));
+                let ⟨rest, ⟨j, e⟩⟩ := by_last([i, ..c], λ e => Places::along(GoesOn, e, ()));
                 rw(-e) in some;
                 rw(-e);
                 match below_or_ge(j, ps.len()) {
@@ -702,7 +702,7 @@ namespace Native::Owning {
         t: Thing,
         all_: GoesAlong(inward(ps), t),
         rest: Places::Path,
-    ): recell(Names_out(S), recell(Names_in(S, ps), cell_if(find(rest)(t)))) = cell_if(find(rest)(t)) {
+    ): recell(NamesOut(S), recell(NamesIn(S, ps), cell_if(find(rest)(t)))) = cell_if(find(rest)(t)) {
         match e: find(rest)(t) {
             None => Refl(),
             Some(x) => {
@@ -714,7 +714,7 @@ namespace Native::Owning {
                             let ⟨c, is_⟩ := some_is(inward(ps, q), at_);
                             have in_: Places::inner(ps.len(), S, q) = Some(c) :=
                                 inner_inward(S, ps, h, q).trans(is_);
-                            cong_fn(λ (o: Place) => recell(Names_out(S), Places::inner_ref(o)), in_).trans(cong_fn(Places::Cell::ref, Places::inner_some(q, c, in_).snd))
+                            cong_fn(λ (o: Place) => recell(NamesOut(S), Places::inner_ref(o)), in_).trans(cong_fn(Places::Cell::ref, Places::inner_some(q, c, in_).snd))
                         },
                     },
                     node(cells) => match count(cells) {
@@ -727,7 +727,7 @@ namespace Native::Owning {
     }
 
     // What `take_back` asks for, for one thing.
-    struct Fit_one(all_: List<Loan>, was, now: Thing, l: Loan, j: ℕ) {
+    struct FitOne(all_: List<Loan>, was, now: Thing, l: Loan, j: ℕ) {
         there_: thing_at(now, Some([j])).IsSome(),
         along: GoesAlong(outward(all_), there(now, Some([j]))),
         same_: l.reads → there(now, Some([j])) = renamed(inward(all_), there(was, l.at)),
@@ -739,7 +739,7 @@ namespace Native::Owning {
             → (j: ℕ)
             → (l: Loan)
             → ps.get(j) = Some(l)
-            → Fit_one(all_, was, now, l, k + j)
+            → FitOne(all_, was, now, l, k + j)
     {
         match ps {
             [] => λ _ _ _ l e => Option::none_ne_some(l, e, _),
@@ -747,7 +747,7 @@ namespace Native::Owning {
                 0 => λ e => {
                     rw(-Option::some_inj(_, _, e));
                     rw(first_sum(k));
-                    Fit_one::mk(h.fst.fst.fst, h.fst.snd.fst, h.fst.snd.snd)
+                    FitOne::mk(h.fst.fst.fst, h.fst.snd.fst, h.fst.snd.snd)
                 },
                 j + 1 => λ e => { rw(next_sum(k, j)); ih(Succ(k), h.snd, j, l, e) },
             },
@@ -800,8 +800,8 @@ namespace Native::Owning {
         o, now: Thing,
         fine: Lendable(ps, o),
         fits: Fits(o, now, ps, ps)(0),
-        apart: Writes_apart(ps),
-        all_: All_there(ps, o),
+        apart: WritesApart(ps),
+        all_: AllThere(ps, o),
         t, u: Places::Tree,
         tree: (c: Places::Path) → t(c) = tree_of(o)(c),
         left: (c: Places::Path) → Places::rooted(ps.len(), c) → u(c) = tree_of(now)(c),
@@ -813,23 +813,23 @@ namespace Native::Owning {
         let j := ours.j;
         let rest := ours.rest;
         let L := there(now, Some([j]));
-        have F: Fit_one(ps, o, now, T.one.loan, j) :=
-            Places::along(Fit_one(ps, o, now, T.one.loan), no_zero(j), fit_one(ps, o, now, ps)(0, fits, j, T.one.loan, T.one.there));
+        have F: FitOne(ps, o, now, T.one.loan, j) :=
+            Places::along(FitOne(ps, o, now, T.one.loan), no_zero(j), fit_one(ps, o, now, ps)(0, fits, j, T.one.loan, T.one.there));
         have in_: u(c) = cell_if(find(rest)(L)) :=
             left(c, Places::rooted_in(Places::ours_in(ours))).trans(Eq::trans(cong_fn(tree_of(now), ours.is_), left_cell(now, rest, j, F.there_)));
-        have small: Places::outward(S, u(c)) = recell(Names_out(S), cell_if(find(rest)(L))) :=
+        have small: Places::outward(S, u(c)) = recell(NamesOut(S), cell_if(find(rest)(L))) :=
             cong_fn(Places::outward(S), in_).trans(out_cell(S, _));
         have at_q: rest ++ T.one.at = q :=
             Eq::trans(way_known(ps, S, h, j, T.one.loan, T.one.at, T.one.there, T.one.is_, rest).snd, cong_fn(Places::outer(S), ours.is_).trans(is_));
         have typed: tree_of(given_back(ps, o, now))(rest ++ T.one.at) = cell_if(find(rest ++ T.one.at)(given_back(ps, o, now))) :=
             tree_is(_, _, λ e => over_some(rest, T.one.at, T.some, e));
-        let same_: recell(Names_out(S), cell_if(find(rest)(L))) = cell_if(find(rest ++ T.one.at)(given_back(ps, o, now))) := {
-            let on: (b: Bool) → T.one.loan.reads = b → recell(Names_out(S), cell_if(find(rest)(L))) = cell_if(find(rest ++ T.one.at)(given_back(ps, o, now))) := λ b => match b {
+        let same_: recell(NamesOut(S), cell_if(find(rest)(L))) = cell_if(find(rest ++ T.one.at)(given_back(ps, o, now))) := {
+            let on: (b: Bool) → T.one.loan.reads = b → recell(NamesOut(S), cell_if(find(rest)(L))) = cell_if(find(rest ++ T.one.at)(given_back(ps, o, now))) := λ b => match b {
                 true => λ r => {
                     have L_is: L = renamed(inward(ps), T.thing) :=
                         F.same_(r).trans(cong_fn(renamed(inward(ps)), T.seen));
                     have one :=
-                        cong_fn(λ (t: Thing) => recell(Names_out(S), cell_if(find(rest)(t))), L_is).trans(cong_fn(recell(Names_out(S)), cells_renamed(inward(ps), Names_in(S, ps), λ q some => in_same(S, ps, h, q, some), T.thing, T.along, rest)).trans(in_and_out(S, ps, h, T.thing, T.along, rest)));
+                        cong_fn(λ (t: Thing) => recell(NamesOut(S), cell_if(find(rest)(t))), L_is).trans(cong_fn(recell(NamesOut(S)), cells_renamed(inward(ps), NamesIn(S, ps), λ q some => in_same(S, ps, h, q, some), T.thing, T.along, rest)).trans(in_and_out(S, ps, h, T.thing, T.along, rest)));
                     have two :=
                         none_back(outward(ps), now, rest ++ T.one.at, ps)(0, o, all_, apart, λ i l p e at_ w v => not_two(rest, T.one.at, p, v, Places::apart_flip(apart(i, j, l, T.one.loan, p, T.one.at, λ e2 => impossible_tf(Eq::trans(r, cong_fn(λ (l: Loan) => l.reads, Option::some_inj(_, _, T.one.there.symm.trans(Eq::trans(cong_fn(ps.get(), e2), e)))).trans(w))), e, T.one.there, at_, T.one.is_, w))));
                     Eq::trans(one, two.trans(cong_fn(cell_if, find_further(rest, T.one.at, o, T.thing, T.there_))))
@@ -838,7 +838,7 @@ namespace Native::Owning {
                     have one :=
                         one_comes_back(outward(ps), now, rest, ps)(0, o, all_, apart, j, T.one.loan, T.one.at, T.one.there, T.one.is_, w);
                     rw(no_zero(j)) in one;
-                    one.trans(cells_renamed(outward(ps), Names_out(S), λ c some => out_same(S, ps, h, c, some), L, F.along, rest))
+                    one.trans(cells_renamed(outward(ps), NamesOut(S), λ c some => out_same(S, ps, h, c, some), L, F.along, rest))
                 },
             };
             on(_, Refl())
@@ -853,13 +853,13 @@ namespace Native::Owning {
         o, now: Thing,
         fine: Lendable(ps, o),
         fits: Fits(o, now, ps, ps)(0),
-        apart: Writes_apart(ps),
+        apart: WritesApart(ps),
         t, u: Places::Tree,
         tree: (c: Places::Path) → t(c) = tree_of(o)(c),
         left: (c: Places::Path) → Places::rooted(ps.len(), c) → u(c) = tree_of(now)(c),
         q: Places::Path,
     ): Places::grafted(ps.len(), S, t, u)(q) = tree_of(given_back(ps, o, now))(q) {
-        let all_: All_there(ps, o) := λ j l p e at_ _ => {
+        let all_: AllThere(ps, o) := λ j l p e at_ _ => {
             have is_ := each_at(ps, _)(fine, j, l, e);
             rw(at_) in is_;
             some_as(_, _, is_.snd.proof.fst)

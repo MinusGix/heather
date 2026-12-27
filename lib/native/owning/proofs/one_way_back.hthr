@@ -107,21 +107,21 @@ namespace Native::Owning::InHeap {
     // # Behind the call
 
     // What the step knows there, for a way with these types. `given`: the routine has the heap.
-    fn next_way(C: Heap_code, given: Bool, now: Now, us: List<Ty>) → Now {
+    fn next_way(C: HeapCode, given: Bool, now: Now, us: List<Ty>) → Now {
         let back := Bool::select(given, new_heap(C, now), now);
         now_with(back, back.size + flat(us).len(), back.heap, back.ours, back.places)
     }
 
     fn heap_back_(given: Bool, now: Now) → Option<List<ℕ>> { Bool::select(given, None, Some(now.heap)) }
 
-    struct Way_state<X>(C: Heap_code, H: Heap_is::<X>(C), given: Bool, now, h: Now, us: List<Ty>, t, u: Table<Value>, m2: X, values: List<Value>) {
-        b: Behind_call(C, H, now, h, next_way(C, given, h, us), t, u, m2),
+    struct WayState<X>(C: HeapCode, H: HeapIs::<X>(C), given: Bool, now, h: Now, us: List<Ty>, t, u: Table<Value>, m2: X, values: List<Value>) {
+        b: BehindCall(C, H, now, h, next_way(C, given, h, us), t, u, m2),
         there: vals_at(u, Outline::from_on(Bool::select(given, new_heap(C, h), h).size, flat(us).len())) = Some(values),
     }
 
     theorem way_state<X>(
-        C: Heap_code, H: Heap_is::<X>(C), now, h: Now, vs: List<ℕ>,
-        on: Handed_on(now, h, vs),
+        C: HeapCode, H: HeapIs::<X>(C), now, h: Now, vs: List<ℕ>,
+        on: HandedOn(now, h, vs),
         t: Table<Value>,
         size: t.size = now.size,
         heap_long: now.heap.len() = C.moving.len(),
@@ -129,8 +129,8 @@ namespace Native::Owning::InHeap {
         many: values.len() = flat(us).len(),
         given: Bool,
     ):
-        Heap_comes(C, H, t, heap_back_(given, h), m2, values, ys)
-            → Way_state(C, H, given, now, h, us, t, Table::push_all(ys)(t), m2, values)
+        HeapComes(C, H, t, heap_back_(given, h), m2, values, ys)
+            → WayState(C, H, given, now, h, us, t, Table::push_all(ys)(t), m2, values)
     {
         let size2 := size.trans(on.size.symm);
         let long2 := cong_fn(λ (xs: List<ℕ>) => xs.len(), on.heap).trans(heap_long);
@@ -140,20 +140,20 @@ namespace Native::Owning::InHeap {
             true => λ comes => {
                 let l :=
                     landed(C, H, h, t, size2, long2, m2, moving_long(H, m2), h.ours, None, λ x no => Option::none_ne_some(x, no, _), values, ys)(comes);
-                Way_state::mk(Behind_call::mk(l.size.trans(cong_fn(λ (n: ℕ) => h.size + C.moving.len() + n, many)), l.heap, l.heap_long, on.places, on.lent, on.things, Refl(), λ v free => still_free(on, v, free), g), cong_fn(λ (n: ℕ) => vals_at(u, Outline::from_on(h.size + C.moving.len(), n)), many).symm.trans(l.there))
+                WayState::mk(BehindCall::mk(l.size.trans(cong_fn(λ (n: ℕ) => h.size + C.moving.len() + n, many)), l.heap, l.heap_long, on.places, on.lent, on.things, Refl(), λ v free => still_free(on, v, free), g), cong_fn(λ (n: ℕ) => vals_at(u, Outline::from_on(h.size + C.moving.len(), n)), many).symm.trans(l.there))
             },
             false => λ comes => {
                 let l :=
                     landed(C, H, h, t, size2, long2, m2, moving_long(H, m2), h.ours, Some(h.heap), λ x is => Option::some_inj(_, _, is).symm, values, ys)(comes);
-                Way_state::mk(Behind_call::mk(l.size.trans(cong_fn(λ (n: ℕ) => h.size + n, many)), l.heap, l.heap_long, on.places, on.lent, on.things, Refl(), λ v free => still_free(on, v, free), g), cong_fn(λ (n: ℕ) => vals_at(u, Outline::from_on(h.size, n)), many).symm.trans(l.there))
+                WayState::mk(BehindCall::mk(l.size.trans(cong_fn(λ (n: ℕ) => h.size + n, many)), l.heap, l.heap_long, on.places, on.lent, on.things, Refl(), λ v free => still_free(on, v, free), g), cong_fn(λ (n: ℕ) => vals_at(u, Outline::from_on(h.size, n)), many).symm.trans(l.there))
             },
         }
     }
 
     // **What came back goes on to its label.**
     theorem way_right<X>(
-        { C: Heap_code }, { D: Does }, A: Around::<X>(C, D), now, h: Now, vals, t: Table<Value>, m: X,
-        s: In_step(C, A.K.is_, A.was, A.given, now, vals, t, m), vs, sent: List<ℕ>, after: Contents,
+        { C: HeapCode }, { D: Does }, A: Around::<X>(C, D), now, h: Now, vals, t: Table<Value>, m: X,
+        s: InStep(C, A.K.is_, A.was, A.given, now, vals, t, m), vs, sent: List<ℕ>, after: Contents,
         blocks: List<Option<ℕ>>,
         w: Went(C, A.K.is_, A.was, A.given, now, h, vals, t, m, s, vs, sent, there_are(blocks), after),
         given: Bool, m2: X,
@@ -162,9 +162,9 @@ namespace Native::Owning::InHeap {
         types_: types(zs) = us,
         kept: Kept(after, zs, values, blocks),
         apart: NoDup(there_are(blocks)),
-        comes: Heap_comes(C, A.K.is_, t, heap_back_(given, h), m2, values, ys),
+        comes: HeapComes(C, A.K.is_, t, heap_back_(given, h), m2, values, ys),
         ls: List<Label>,
-        fits: Labels_fit(ls, vals, t),
+        fits: LabelsFit(ls, vals, t),
         up, l: ℕ, a: Raw,
         went: way_code(C, ls, given, h, us, up, l) = Out::ok(a),
         R: End,

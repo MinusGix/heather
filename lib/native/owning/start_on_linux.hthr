@@ -99,7 +99,7 @@ namespace Native::Owning::InHeap {
         front: List<Ty>, ks: List<Lent>, linux: std::world::thing::Thing, before: Vals(front),
         lent: Vals(lent_types(ks)),
     ):
-        Given_there(table_on(front, ks, linux, before, lent), count_at(front.len(), ks.len()), front.len(), others_at(front.len(), ks.len()), space_value(new_space(linux)), listed(with_front(front, ks))(mine(front, ks, before, lent)))
+        GivenThere(table_on(front, ks, linux, before, lent), count_at(front.len(), ks.len()), front.len(), others_at(front.len(), ks.len()), space_value(new_space(linux)), listed(with_front(front, ks))(mine(front, ks, before, lent)))
     {
         let mem := space_value(new_space(linux));
         let fs := listed(front)(before);
@@ -119,15 +119,15 @@ namespace Native::Owning::InHeap {
             cong_fn(λ (xs: List<Value>) => Table::push_all(xs)(t0), listed_joined(front, lent_types(with_memory(ks)), (new_space(linux), lent))(before)).trans(push_append(fs, [mem, ..vs])(t0));
         have same_mine: listed(with_front(front, ks))(mine(front, ks, before, lent)) = fs ++ vs :=
             listed_joined(front, lent_types(ks), lent)(before);
-        carry(λ (u: Table<Value>) => Given_there(u, count_at(front.len(), ks.len()), front.len(), others_at(front.len(), ks.len()), mem, listed(with_front(front, ks))(mine(front, ks, before, lent))), _, _, same_table.symm, Given_there::mk(size, memory, others.trans(cong_fn(λ (xs: List<Value>) => Some(xs), same_mine.symm))))
+        carry(λ (u: Table<Value>) => GivenThere(u, count_at(front.len(), ks.len()), front.len(), others_at(front.len(), ks.len()), mem, listed(with_front(front, ks))(mine(front, ks, before, lent))), _, _, same_table.symm, GivenThere::mk(size, memory, others.trans(cong_fn(λ (xs: List<Value>) => Some(xs), same_mine.symm))))
     }
 
     // # What has to be known of the new program
 
-    struct Starts_on(u: Uses, parts: List<Part>, main, name: ℕ, front: List<Ty>, ks: List<Lent>, at_: ℕ) {
+    struct StartsOn(u: Uses, parts: List<Part>, main, name: ℕ, front: List<Ty>, ks: List<Lent>, at_: ℕ) {
         errors: ks.get(at_) = Some(Lent::errors),
-        heap: Has_growing(parts),
-        items: Has_parts(parts, growing_items_of(u)),
+        heap: HasGrowing(parts),
+        items: HasParts(parts, growing_items_of(u)),
         // What it does if there is no memory left.
         last_words: (e: Lent::errors.Val()) → Returns(program_of(parts))(Errors::out_of_memory::native.routine, (e, ()), Inl((71, (Errors::out_of_memory(Errors::mk(e)).snd.thing, ())))),
         code_: Code(start_on(name, front, ks).ways, Table::of_list(start_on(name, front, ks).params)),
@@ -136,22 +136,22 @@ namespace Native::Owning::InHeap {
     }
 
     // What the program returns: the status, the memory, and the things.
-    fn Back_on(ks: List<Lent>) → Sort { Vals(back_types(true, with_memory(ks))) }
+    fn BackOn(ks: List<Lent>) → Sort { Vals(back_types(true, with_memory(ks))) }
 
     // The same without the memory, as the old `main` returns it.
-    fn without_memory({ ks: List<Lent> }, r: Back_on(ks)) → Vals(back_types(true, ks)) { (r.fst, r.snd.snd) }
+    fn without_memory({ ks: List<Lent> }, r: BackOn(ks)) → Vals(back_types(true, ks)) { (r.fst, r.snd.snd) }
 
     // The final Linux memory state returned by the program.
-    fn linux_on({ ks: List<Lent> }, r: Back_on(ks)) → std::world::thing::Thing { r.snd.fst.linux }
+    fn linux_on({ ks: List<Lent> }, r: BackOn(ks)) → std::world::thing::Thing { r.snd.fst.linux }
 
     // From what its code does to what the routine returns.
     theorem start_on_returns(
         { u: Uses }, parts: List<Part>, main, name: ℕ, front: List<Ty>, ks: List<Lent>, at_: ℕ,
-        s: Starts_on(u, parts, main, name, front, ks, at_),
+        s: StartsOn(u, parts, main, name, front, ks, at_),
         linux: std::world::thing::Thing, before: Vals(front), lent: Vals(lent_types(ks)), ys: List<Value>,
         e: Ends(Returns(program_of(parts)), start_on_raw(main, front, ks, at_), table_on(front, ks, linux, before, lent), λ k zs => (k = 0) × (zs = ys)),
     ):
-        ∃ r: Back_on(ks), Returns(program_of(parts))(start_on(name, front, ks), given_on(front, ks, linux, before, lent), Inl(r)) ∧ listed(back_types(true, with_memory(ks)))(r) = ys
+        ∃ r: BackOn(ks), Returns(program_of(parts))(start_on(name, front, ks), given_on(front, ks, linux, before, lent), Inl(r)) ∧ listed(back_types(true, with_memory(ks)))(r) = ys
     {
         let g := start_on(name, front, ks);
         let D := Returns(program_of(parts));
@@ -159,7 +159,7 @@ namespace Native::Owning::InHeap {
         have env: table_on(front, ks, linux, before, lent) = start(g.params, given).vals :=
             pushed_vals(g.params)(Table::empty, no_values, given).symm;
         let t :=
-            typed_goes(D, start_on_raw(main, front, ks, at_))(g.ways, Table::of_list(g.params), s.code_, s.typed_, start(g.params, given), e.k, e.ys, carry(λ (t: Table<Value>) => Raw_goes(D, start_on_raw(main, front, ks, at_))(t, e.k, e.ys), _, _, env, e.goes));
+            typed_goes(D, start_on_raw(main, front, ks, at_))(g.ways, Table::of_list(g.params), s.code_, s.typed_, start(g.params, given), e.k, e.ys, carry(λ (t: Table<Value>) => RawGoes(D, start_on_raw(main, front, ks, at_))(t, e.k, e.ys), _, _, env, e.goes));
         let w := way_first(t.witness, e.ys, t.proof.fst.trans(cong_fn(λ (k: ℕ) => (k, e.ys), e.is_.fst)));
         ⟨w.witness, returns_right(program_of(parts), g, s.code_, s.found, given, Inl(w.witness), carry(λ (x: Left(g.ways)) => Native::Goes(D, g.ways, Table::of_list(g.params), s.code_)(start(g.params, given), x), _, _, w.proof.fst, t.proof.snd)), w.proof.snd.trans(e.is_.snd)⟩
     }
@@ -167,15 +167,15 @@ namespace Native::Owning::InHeap {
     // `main` came back with `w`.
     theorem start_on_did(
         { u: Uses }, parts: List<Part>, main, name: ℕ, front: List<Ty>, ks: List<Lent>, at_: ℕ,
-        s: Starts_on(u, parts, main, name, front, ks, at_),
+        s: StartsOn(u, parts, main, name, front, ks, at_),
         linux: std::world::thing::Thing, before: Vals(front), lent: Vals(lent_types(ks)), w: Vals(back_types(true, ks)),
         after: std::memory::space::Space, long: Value,
-        does_: Does_so(Returns(program_of(parts)), routine_with(GrowingHeap::code, main_behind(main, front, ks)), [space_value(new_space(linux)), no_words_yet, ..listed(with_front(front, ks))(mine(front, ks, before, lent))], 0, [space_value(after), long, ..listed(back_types(true, ks))(w)]),
+        does_: DoesSo(Returns(program_of(parts)), routine_with(GrowingHeap::code, main_behind(main, front, ks)), [space_value(new_space(linux)), no_words_yet, ..listed(with_front(front, ks))(mine(front, ks, before, lent))], 0, [space_value(after), long, ..listed(back_types(true, ks))(w)]),
     ):
         Returns(program_of(parts))(start_on(name, front, ks), given_on(front, ks, linux, before, lent), Inl((w.fst, (after, w.snd))))
     {
         let D := Returns(program_of(parts));
-        let r: Back_on(ks) := (w.fst, (after, w.snd));
+        let r: BackOn(ks) := (w.fst, (after, w.snd));
         let ys := listed(back_types(true, with_memory(ks)))(r);
         let ts := listed(lent_types(ks))(w.snd);
         let n := count_at(front.len(), ks.len());
@@ -190,7 +190,7 @@ namespace Native::Owning::InHeap {
             carry(λ (k: ℕ) => Ends(D, on_linux_raw(f, us, ws, front.len(), others_at(front.len(), ks.len()), n, did_on(n, k), ran), table_on(front, ks, linux, before, lent), Q), _, _, lent_long(ks, w.snd), ends);
         have ⟨r2, does_, same_⟩ :=
             start_on_returns(parts, main, name, front, ks, at_, s, linux, before, lent, ys, e);
-        carry(λ (r: Back_on(ks)) => Returns(program_of(parts))(start_on(name, front, ks), given_on(front, ks, linux, before, lent), Inl(r)), _, _, listed_inj(back_types(true, with_memory(ks)))(r2, r, same_), does_)
+        carry(λ (r: BackOn(ks)) => Returns(program_of(parts))(start_on(name, front, ks), given_on(front, ks, linux, before, lent), Inl(r)), _, _, listed_inj(back_types(true, with_memory(ks)))(r2, r, same_), does_)
     }
 
     theorem both_first({ a, b: Value }, { as_, bs: List<Value> }, one: a = b, more: as_ = bs): [a, ..as_] = [b, ..bs] {
@@ -200,15 +200,15 @@ namespace Native::Owning::InHeap {
     // It ran out, and the things were `ts` then.
     theorem start_on_ran(
         { u: Uses }, parts: List<Part>, main, name: ℕ, front: List<Ty>, ks: List<Lent>, at_: ℕ,
-        s: Starts_on(u, parts, main, name, front, ks, at_),
+        s: StartsOn(u, parts, main, name, front, ks, at_),
         linux: std::world::thing::Thing, before: Vals(front), lent: Vals(lent_types(ks)),
         after: std::memory::space::Space, long: Value, ts: List<Value>,
         many: ts.len() = ks.len(),
         e: Lent::errors.Val(),
         there: ts.get(at_) = Some(Value::mk(Ty::thing(Lent::errors), e)),
-        does_: Does_so(Returns(program_of(parts)), routine_with(GrowingHeap::code, main_behind(main, front, ks)), [space_value(new_space(linux)), no_words_yet, ..listed(with_front(front, ks))(mine(front, ks, before, lent))], 1, [space_value(after), long, ..ts]),
+        does_: DoesSo(Returns(program_of(parts)), routine_with(GrowingHeap::code, main_behind(main, front, ks)), [space_value(new_space(linux)), no_words_yet, ..listed(with_front(front, ks))(mine(front, ks, before, lent))], 1, [space_value(after), long, ..ts]),
     ):
-        ∃ r: Back_on(ks), Returns(program_of(parts))(start_on(name, front, ks), given_on(front, ks, linux, before, lent), Inl(r)) ∧ r.snd.fst = after ∧ listed(back_types(true, ks))(without_memory(r)) = [Value::mk(Ty::word(Width::w8), 71), ..ts.replace(at_, Value::mk(Ty::thing(Lent::errors), Errors::out_of_memory(Errors::mk(e)).snd.thing))]
+        ∃ r: BackOn(ks), Returns(program_of(parts))(start_on(name, front, ks), given_on(front, ks, linux, before, lent), Inl(r)) ∧ r.snd.fst = after ∧ listed(back_types(true, ks))(without_memory(r)) = [Value::mk(Ty::word(Width::w8), 71), ..ts.replace(at_, Value::mk(Ty::thing(Lent::errors), Errors::out_of_memory(Errors::mk(e)).snd.thing))]
     {
         let D := Returns(program_of(parts));
         let e2 := Value::mk(Ty::thing(Lent::errors), Errors::out_of_memory(Errors::mk(e)).snd.thing);
@@ -219,7 +219,7 @@ namespace Native::Owning::InHeap {
         let us := ran_types_on(lent_types(ks));
         let ws := ran_types_on(back_types(true, ks));
         let f := routine_with(GrowingHeap::code, main_behind(main, front, ks));
-        have writes: Does_so(D, Errors::out_of_memory::native.routine, [Value::mk(Ty::thing(Lent::errors), e)], 0, [bad, e2]) :=
+        have writes: DoesSo(D, Errors::out_of_memory::native.routine, [Value::mk(Ty::thing(Lent::errors), e)], 0, [bad, e2]) :=
             ⟨(e, ()), ⟨Inl((71, (Errors::out_of_memory(Errors::mk(e)).snd.thing, ()))), ((Refl(), Refl()), s.last_words(e))⟩⟩;
         let ends :=
             ran_on_ends(D, all_given(front, ks, linux, before, lent), f, us, ws, did, space_value(after), long, ts, at_, _, e2, bad, there, does_, writes);
@@ -238,7 +238,7 @@ namespace Native::Owning::InHeap {
         q: Program, f: Native::Routine, one: List<Ty>,
         ways: f.ways = [one],
         vs: List<Value>, after, long: Value, ts: List<Value>,
-        h: Does_so(Returns(q), routine_with(GrowingHeap::code, f), vs, 1, [after, long, ..ts]),
+        h: DoesSo(Returns(q), routine_with(GrowingHeap::code, f), vs, 1, [after, long, ..ts]),
     ): types(ts) = lent_types(things_of(f.params)) {
         let ran := ran_out(GrowingHeap::code, f.params);
         have second: routine_with(GrowingHeap::code, f).ways.get(1) = Some(ran) :=
@@ -257,8 +257,8 @@ namespace Native::Owning::InHeap {
 
     // A word can count what it asked for, so `OutOfRoom` holds for that request's size.
     theorem only_out_of_room(
-        u: Uses, linux: std::world::thing::Thing, parts: List<Part>, h: Has_growing(parts),
-        i: Has_parts(parts, growing_items_of(u)), n: Wanted, after: Growing,
+        u: Uses, linux: std::world::thing::Thing, parts: List<Part>, h: HasGrowing(parts),
+        i: HasParts(parts, growing_items_of(u)), n: Wanted, after: Growing,
         few: n.count < pow(2, 64),
         why: Beyond(n) ∨ growing_heap(u, linux, parts, h, i).No(after, n),
     ): ∃ k: u64, k.toNat() = words_for(n.w, n.count) ∧ OutOfRoom(linux, after.space.linux, k) {
@@ -272,26 +272,26 @@ namespace Native::Owning::InHeap {
 
     // `r` is what it returns and `x` what the old `main` says. Either they are the same. Or it ended early: `main` printed a
     // beginning of what it says, then came the last words, and there is a reason.
-    fn Ends_with(ks: List<Lent>, at_: ℕ, x: Left([back_types(true, ks)]), r: Back_on(ks), Why: Sort) → Sort {
-        x = Inl(without_memory(r)) ∨ Ends_early(ks, at_, x, without_memory(r), Why)
+    fn EndsWith(ks: List<Lent>, at_: ℕ, x: Left([back_types(true, ks)]), r: BackOn(ks), Why: Sort) → Sort {
+        x = Inl(without_memory(r)) ∨ EndsEarly(ks, at_, x, without_memory(r), Why)
     }
 
-    theorem Ends_with::weaken(
-        { ks: List<Lent> }, { at_: ℕ }, { x: Left([back_types(true, ks)]) }, { r: Back_on(ks) }, { A, B: Sort },
-        h: Ends_with(ks, at_, x, r, A),
+    theorem EndsWith::weaken(
+        { ks: List<Lent> }, { at_: ℕ }, { x: Left([back_types(true, ks)]) }, { r: BackOn(ks) }, { A, B: Sort },
+        h: EndsWith(ks, at_, x, r, A),
         f: A → B,
-    ): Ends_with(ks, at_, x, r, B) {
+    ): EndsWith(ks, at_, x, r, B) {
         match h {
             Inl(same_) => Inl(same_),
-            Inr(e) => Inr(Ends_early::mk(f(e.why), e.ts, e.begins, e.e, e.there, e.is_)),
+            Inr(e) => Inr(EndsEarly::mk(f(e.why), e.ts, e.begins, e.e, e.there, e.is_)),
         }
     }
 
     // Why running `f` on `v` in `p` stopped out of memory between Linux states `linux` and `after`:
     // at some point in `p`'s execution, `f(v)` requested `n` items (taking `k` words), and `OutOfRoom(linux, after, k)` held.
-    fn Ran_out_on(p: Program, f: Native::Routine, v: Vals(f.params), linux, after: std::world::thing::Thing) → Sort {
+    fn RanOutOn(p: Program, f: Native::Routine, v: Vals(f.params), linux, after: std::world::thing::Thing) → Sort {
         ∃ depth: ℕ, ∃ n: Wanted, ∃ w: Outside, ∃ k: u64,
-            Asks_to(p, depth)(f, v, n, w)
+            AsksTo(p, depth)(f, v, n, w)
                 ∧ k.toNat() = words_for(n.w, n.count)
                 ∧ OutOfRoom(linux, after, k)
     }
@@ -332,24 +332,24 @@ namespace Native::Owning::InHeap {
         No: Growing → Wanted → Sort,
         Why: std::world::thing::Thing → Sort,
     ) {
-        gets: Gets_on(p, depth, f, v),
+        gets: GetsOn(p, depth, f, v),
         same_: (y: Left(f.ways)) → RunsTo(p, depth)(f, v, y) → y = x,
-        begins: (n: Wanted) → (w: Outside) → Asks_to(p, depth)(f, v, n, w) → (k: Lent) → is_kind(k, things_of(f.params)) → (a: Value) → w(k) = Some(a) → (i: ℕ) → (b: Value) → returned(f.ways)(x).snd.get(i) = Some(b) → b.ty = Ty::thing(k) → Earlier(a, b),
-        why: (n: Wanted) → (w: Outside) → (after: Growing) → Asks_to(p, depth)(f, v, n, w) → Beyond(n) ∨ No(after, n) → Why(after.space.linux),
+        begins: (n: Wanted) → (w: Outside) → AsksTo(p, depth)(f, v, n, w) → (k: Lent) → is_kind(k, things_of(f.params)) → (a: Value) → w(k) = Some(a) → (i: ℕ) → (b: Value) → returned(f.ways)(x).snd.get(i) = Some(b) → b.ty = Ty::thing(k) → Earlier(a, b),
+        why: (n: Wanted) → (w: Outside) → (after: Growing) → AsksTo(p, depth)(f, v, n, w) → Beyond(n) ∨ No(after, n) → Why(after.space.linux),
     }
 
     // **The program does what `main` says, or it ended early.** `p` is the old program, with blocks and without a memory.
     theorem start_on_any(
         { u: Uses }, p: Program, parts: List<Part>, G: Plans,
-        step_: Step_of(GrowingHeap::code_of(u), p, program_of(parts), G),
-        main, name: ℕ, front: List<Ty>, ks: List<Lent>, at_: ℕ, s: Starts_on(u, parts, main, name, front, ks, at_),
+        step_: StepOf(GrowingHeap::code_of(u), p, program_of(parts), G),
+        main, name: ℕ, front: List<Ty>, ks: List<Lent>, at_: ℕ, s: StartsOn(u, parts, main, name, front, ks, at_),
         plan: G(main) = Some([]),
         bare: Bare(front),
         linux: std::world::thing::Thing, before: Vals(front), lent: Vals(lent_types(ks)),
         x: Left([back_types(true, ks)]), depth: ℕ, Why: std::world::thing::Thing → Sort,
         says: Says(p, depth, main_behind(main, front, ks), mine(front, ks, before, lent), x, growing_heap(u, linux, parts, s.heap, s.items).No, Why),
     ):
-        ∃ r: Back_on(ks), Returns(program_of(parts))(start_on(name, front, ks), given_on(front, ks, linux, before, lent), Inl(r)) ∧ Ends_with(ks, at_, x, r, Why(linux_on(r)))
+        ∃ r: BackOn(ks), Returns(program_of(parts))(start_on(name, front, ks), given_on(front, ks, linux, before, lent), Inl(r)) ∧ EndsWith(ks, at_, x, r, Why(linux_on(r)))
     {
         let q := program_of(parts);
         let D := Returns(q);
@@ -364,13 +364,13 @@ namespace Native::Owning::InHeap {
             things_behind(front, lent_types(ks)).trans(both_things(bare.things, things_lent(ks)));
         have plain: some_block(types(vs)) = false := cong_fn(some_block, types_listed(us)(v)).trans(plain_front);
         let apart := λ (good: Bool) => sent_none(good, us)(plain_front, []);
-        have sent: Sent_apart(sent_blocks(true, us)([], []), sent_blocks(false, us)([], [])) :=
-            carry(λ (a: List<ℕ>) => Sent_apart(a, sent_blocks(false, us)([], [])), _, _, apart(true).symm, ((), λ _ no => impossible_tf(no.symm)));
+        have sent: SentApart(sent_blocks(true, us)([], []), sent_blocks(false, us)([], [])) :=
+            carry(λ (a: List<ℕ>) => SentApart(a, sent_blocks(false, us)([], [])), _, _, apart(true).symm, ((), λ _ no => impossible_tf(no.symm)));
         match step_right(GrowingHeap::code_of(u), p, q, G, K, step_)(depth, f, [], plan, v, says.gets, Growing::new(linux), no_blocks, growing_is_new(u, linux, parts, s.heap, s.items), vs, [], kept_plain(no_blocks, vs)(plain), sent) {
             Inl(came) => {
                 have same_: came.witness = x := says.same_(came.witness, came.proof.fst);
                 let back :=
-                    carry(λ (x: Left(f.ways)) => Came_back(GrowingHeap::code_of(u), D, K.is_, f, Growing::new(linux), no_blocks, sent_blocks(true, us)([], []), vs, x), _, _, same_, came.proof.snd);
+                    carry(λ (x: Left(f.ways)) => CameBack(GrowingHeap::code_of(u), D, K.is_, f, Growing::new(linux), no_blocks, sent_blocks(true, us)([], []), vs, x), _, _, same_, came.proof.snd);
                 let w := way_only(x);
                 let ys := listed(back_types(true, ks))(w.witness);
                 have ret: returned([back_types(true, ks)])(x) = (0, ys) :=
@@ -384,8 +384,8 @@ namespace Native::Owning::InHeap {
                 let start_ := [space_value(new_space(linux)), no_words_yet, ..vs];
                 let after :=
                     λ (zs: List<Value>) => [space_value(back.after.space), word_value(back.after.long), ..zs];
-                have does_: Does_so(D, routine_with(GrowingHeap::code, f), start_, 0, after(ys)) :=
-                    carry(λ (zs: List<Value>) => Does_so(D, routine_with(GrowingHeap::code, f), start_, 0, after(zs)), _, _, values, carry(λ (k: ℕ) => Does_so(D, routine_with(GrowingHeap::code, f), start_, k, after(back.values)), _, _, cong_fn(λ (r: ℕ × List<Value>) => r.fst, ret), back.does_));
+                have does_: DoesSo(D, routine_with(GrowingHeap::code, f), start_, 0, after(ys)) :=
+                    carry(λ (zs: List<Value>) => DoesSo(D, routine_with(GrowingHeap::code, f), start_, 0, after(zs)), _, _, values, carry(λ (k: ℕ) => DoesSo(D, routine_with(GrowingHeap::code, f), start_, k, after(back.values)), _, _, cong_fn(λ (r: ℕ × List<Value>) => r.fst, ret), back.does_));
                 ⟨(w.witness.fst, (back.after.space, w.witness.snd)), start_on_did(parts, main, name, front, ks, at_, s, linux, before, lent, w.witness, back.after.space, word_value(back.after.long), does_), Inl(w.proof)⟩
             },
             Inr(o) => {
@@ -415,24 +415,24 @@ namespace Native::Owning::InHeap {
                         carry(λ (ks: List<Lent>) => is_kind(k.witness, ks), _, _, things_front.symm, nth_is_kind(ks, k.witness)(i, k.proof));
                     says.begins(o.n, o.w, o.asks_, k.witness, lent, a, then.is_.trans(then.there.symm.trans(one)), Succ(i), b, two, kind)
                 };
-                ⟨r, does_, Inr(Ends_early::mk(carry(Why, _, _, linux_is.symm, says.why(o.n, o.w, o.after, o.asks_, o.why)), o.things, begins, e.witness, there, is_))⟩
+                ⟨r, does_, Inr(EndsEarly::mk(carry(Why, _, _, linux_is.symm, says.why(o.n, o.w, o.after, o.asks_, o.why)), o.things, begins, e.witness, there, is_))⟩
             },
         }
     }
 
-    // **If the old program comes to its end, any early exit is caused by `Ran_out_on` at an allocation it actually requested.**
+    // **If the old program comes to its end, any early exit is caused by `RanOutOn` at an allocation it actually requested.**
     theorem start_on_right(
         { u: Uses }, p: Program, parts: List<Part>, G: Plans,
-        step_: Step_of(GrowingHeap::code_of(u), p, program_of(parts), G),
+        step_: StepOf(GrowingHeap::code_of(u), p, program_of(parts), G),
         main, name: ℕ, front: List<Ty>, ks: List<Lent>, at_: ℕ,
-        s: Starts_on(u, parts, main, name, front, ks, at_),
+        s: StartsOn(u, parts, main, name, front, ks, at_),
         plan: G(main) = Some([]),
         bare: Bare(front),
         linux: std::world::thing::Thing, before: Vals(front), lent: Vals(lent_types(ks)),
         x: Left([back_types(true, ks)]),
         ran: Returns(p)(main_behind(main, front, ks), mine(front, ks, before, lent), x),
     ):
-        ∃ r: Back_on(ks), Returns(program_of(parts))(start_on(name, front, ks), given_on(front, ks, linux, before, lent), Inl(r)) ∧ Ends_with(ks, at_, x, r, Ran_out_on(p, main_behind(main, front, ks), mine(front, ks, before, lent), linux, linux_on(r)))
+        ∃ r: BackOn(ks), Returns(program_of(parts))(start_on(name, front, ks), given_on(front, ks, linux, before, lent), Inl(r)) ∧ EndsWith(ks, at_, x, r, RanOutOn(p, main_behind(main, front, ks), mine(front, ks, before, lent), linux, linux_on(r)))
     {
         let f := main_behind(main, front, ks);
         let v := mine(front, ks, before, lent);
@@ -445,11 +445,11 @@ namespace Native::Owning::InHeap {
             λ n w after asks why => {
                 have ⟨k, k_is, out⟩ :=
                     only_out_of_room(u, linux, parts, s.heap, s.items, n, after, runs_few(p, depth)(f, v, x, n, w, ran.proof, asks), why);
-                have ran_out: Ran_out_on(p, f, v, linux, after.space.linux) :=
+                have ran_out: RanOutOn(p, f, v, linux, after.space.linux) :=
                     ⟨depth, n, w, k, asks, k_is, out⟩;
                 ran_out
             },
         );
-        start_on_any(p, parts, G, step_, main, name, front, ks, at_, s, plan, bare, linux, before, lent, x, depth, λ after => Ran_out_on(p, f, v, linux, after), says)
+        start_on_any(p, parts, G, step_, main, name, front, ks, at_, s, plan, bare, linux, before, lent, x, depth, λ after => RanOutOn(p, f, v, linux, after), says)
     }
 }

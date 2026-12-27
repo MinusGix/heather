@@ -68,7 +68,7 @@ namespace Native::Owning::InHeap {
         }
     }
 
-    fn Uses::item_names(u: Uses, names: WidthMap(Item_names), w: Width) → Option<Item_names> {
+    fn Uses::item_names(u: Uses, names: WidthMap(ItemNames), w: Width) → Option<ItemNames> {
         let sw := std_width(w);
         if u.enabled(sw) { Some(names.at(sw)) } else { None }
     }
@@ -132,26 +132,26 @@ namespace Native::Owning::InHeap::FixedHeap {
     fn write_32::native → Native(λ (count: u64) => item_write<Fixed(count)>(Native::w32)) { by read }
 
     // Blocks of `u64`, and those of the other widths that a program uses.
-    fn item_names → WidthMap(Item_names) {
+    fn item_names → WidthMap(ItemNames) {
         ByWidth {
-            w8: Item_names::mk(take_8::native.routine.name, give_8::native.routine.name, read_8::native.routine.name, write_8::native.routine.name),
-            w16: Item_names::mk(take_16::native.routine.name, give_16::native.routine.name, read_16::native.routine.name, write_16::native.routine.name),
-            w32: Item_names::mk(take_32::native.routine.name, give_32::native.routine.name, read_32::native.routine.name, write_32::native.routine.name),
-            w64: Item_names::mk(block_take::native.routine.name, block_give::native.routine.name, word::native.routine.name, set_word::native.routine.name),
+            w8: ItemNames::mk(take_8::native.routine.name, give_8::native.routine.name, read_8::native.routine.name, write_8::native.routine.name),
+            w16: ItemNames::mk(take_16::native.routine.name, give_16::native.routine.name, read_16::native.routine.name, write_16::native.routine.name),
+            w32: ItemNames::mk(take_32::native.routine.name, give_32::native.routine.name, read_32::native.routine.name, write_32::native.routine.name),
+            w64: ItemNames::mk(block_take::native.routine.name, block_give::native.routine.name, word::native.routine.name, set_word::native.routine.name),
         }
     }
 
-    fn items(use8, use16, use32: Bool, w: Width) → Option<Item_names> {
+    fn items(use8, use16, use32: Bool, w: Width) → Option<ItemNames> {
         Uses::mk(use8, use16, use32).item_names(item_names, w)
     }
 
-    fn code_for(use8, use16, use32: Bool) → Heap_code {
-        Heap_code::mk([w64_], [Ty::buffer(Width::w64)], items(use8, use16, use32))
+    fn code_for(use8, use16, use32: Bool) → HeapCode {
+        HeapCode::mk([w64_], [Ty::buffer(Width::w64)], items(use8, use16, use32))
     }
 
-    fn code_of(u: Uses) → Heap_code { code_for(u.use8, u.use16, u.use32) }
+    fn code_of(u: Uses) → HeapCode { code_for(u.use8, u.use16, u.use32) }
 
-    fn code → Heap_code { code_for(false, false, false) }
+    fn code → HeapCode { code_for(false, false, false) }
 
     // They have the types that the step expects.
     theorem take_is: take_routine(code, Width::w64) = block_take::native.routine { Refl() }
@@ -269,7 +269,7 @@ namespace Native::Owning::InHeap::FixedHeap {
         word_: Linked(word::native, q),
         set_: Linked(set_word::native, q),
         items: ByWidth(λ w => u.to_width_map().at(w) → LinkedWidth(q, w)),
-    ) → In_code::<Fixed(count)>(code_of(u), Native::Returns(q)) {
+    ) → InCode::<Fixed(count)>(code_of(u), Native::Returns(q)) {
         match u generalizing (items) {
             mk(use8, use16, use32) =>
                 remembers_in_code(s, code_for(use8, use16, use32), Native::Returns(q), steady(count), moving(count = count), Refl(), λ _ => Refl(), λ (h: Fixed(count)) => Fits(h), λ w => match w {
@@ -329,7 +329,7 @@ namespace Native::Owning::InHeap::FixedHeap {
         give_: Linked(block_give::native, q),
         word_: Linked(word::native, q),
         set_: Linked(set_word::native, q),
-    ) → In_code::<Fixed(count)>(code, Native::Returns(q)) {
+    ) → InCode::<Fixed(count)>(code, Native::Returns(q)) {
         in_code_for(Uses::mk(false, false, false), count, s, q, take_, give_, word_, set_, ByWidth::of(λ w no => match w {
             _ => impossible_ft(no),
         }))

@@ -1,4 +1,4 @@
-// The four routines of a heap that the new code calls (`Heap_code` in `memory`), for any `Memory`.
+// The four routines of a heap that the new code calls (`HeapCode` in `memory`), for any `Memory`.
 import std::word;
 import std::num;
 import std::memory::memory;

@@ -46,23 +46,23 @@ namespace Native::Owning::Outline {
     // What the routine leaves. If it gives no owners back, they are the ones from its start.
     fn Leaves(us: List<Ty>, vs: Vals(us), o: Option<ℕ>, g: Values, t: Places::Tree) → Sort {
         match left_owners(us)(vs) {
-            Some(l) => Same_tree(t, l),
+            Some(l) => SameTree(t, l),
             None => match o {
                 None => Unit,
-                Some(n) => ∃ l: Thing, Owners_at(g, n, l) × Same_tree(t, l),
+                Some(n) => ∃ l: Thing, OwnersAt(g, n, l) × SameTree(t, l),
             },
         }
     }
 
     struct Out(w, base: ℕ, us: List<Ty>, all: ℕ, o: Option<ℕ>, vs: Vals(us), g: Values, t: Places::State) {
         which: t.regs(0) = Places::Cell::num(w),
-        kept: Kept_from(t.regs, base, us, vs),
+        kept: KeptFrom(t.regs, base, us, vs),
         others: (n: ℕ) → 1 <= n → n < all → n < base ∨ base + us.len() <= n → t.regs(n) = Places::Cell::num(0),
         tree: Leaves(us, vs, o, g, t.tree),
     }
 
     // `k` is the number of the label, and `m` what the outline says of it.
-    fn At_label(
+    fn AtLabel(
         l: Label,
         m: Option<Met>,
         k: ℕ,
@@ -93,13 +93,13 @@ namespace Native::Owning::Outline {
         match outs {
             [] => λ _ r => Empty,
             [us, .._] with (ih) => λ k r => match r {
-                Inl(vs) => At_label(ls(k), ends(k), k, us, vs, g, s, x, t),
+                Inl(vs) => AtLabel(ls(k), ends(k), k, us, vs, g, s, x, t),
                 Inr(r) => ih(Succ(k), r),
             },
         }
     }
 
-    fn Known_low(o: Option<ℕ>, size: ℕ) → Sort {
+    fn KnownLow(o: Option<ℕ>, size: ℕ) → Sort {
         match o {
             None => Unit,
             Some(n) => n < size,
@@ -107,32 +107,32 @@ namespace Native::Owning::Outline {
     }
 
     // The outline's labels are those of the code.
-    fn Fits_label(l: Label, size, k: ℕ, us: List<Ty>) → Sort {
+    fn FitsLabel(l: Label, size, k: ℕ, us: List<Ty>) → Sort {
         match l {
             block(base, vs) => (vs = us) × (base <= size),
             round(base, vs, _) => (vs = us) × (base <= size),
             way(w, base, vs, all, o) =>
-                (vs = us) × (1 <= base) × (base + us.len() <= all) × Known_low(o, size) × (w <= k),
+                (vs = us) × (1 <= base) × (base + us.len() <= all) × KnownLow(o, size) × (w <= k),
         }
     }
 
-    fn Fit_labels(ls: ℕ → Label, size: ℕ, outs: Ways) → (k: ℕ) → Sort {
+    fn FitLabels(ls: ℕ → Label, size: ℕ, outs: Ways) → (k: ℕ) → Sort {
         match outs {
             [] => λ _ => Unit,
-            [us, .._] with (ih) => λ k => Fits_label(ls(k), size, k, us) × ih(Succ(k)),
+            [us, .._] with (ih) => λ k => FitsLabel(ls(k), size, k, us) × ih(Succ(k)),
         }
     }
 
     theorem fits_at(ls: ℕ → Label, size: ℕ, outs: Ways, us: List<Ty>, l: In<List<Ty>>(outs, us)):
         (k: ℕ)
-            → Fit_labels(ls, size, outs)(k)
-            → Fits_label(ls(k + label_number(outs, us, l)), size, k + label_number(outs, us, l), us)
+            → FitLabels(ls, size, outs)(k)
+            → FitsLabel(ls(k + label_number(outs, us, l)), size, k + label_number(outs, us, l), us)
     {
         match l {
             here(_, us) =>
-                λ k h => Places::along(λ (n: ℕ) => Fits_label(ls(n), size, n, us), at_first(k), h.fst),
+                λ k h => Places::along(λ (n: ℕ) => FitsLabel(ls(n), size, n, us), at_first(k), h.fst),
             there(_, us, _, x) with (ih) =>
-                λ k h => Places::along(λ (n: ℕ) => Fits_label(ls(n), size, n, us), one_on(k, label_number(_, us, x)), ih(Succ(k), h.snd)),
+                λ k h => Places::along(λ (n: ℕ) => FitsLabel(ls(n), size, n, us), one_on(k, label_number(_, us, x)), ih(Succ(k), h.snd)),
         }
     }
 
@@ -142,14 +142,14 @@ namespace Native::Owning::Outline {
     ):
         (k: ℕ)
             → (vs: Vals(us))
-            → At_label(ls(k + label_number(outs, us, l)), ends(k + label_number(outs, us, l)), k + label_number(outs, us, l), us, vs, g, s, x, t)
+            → AtLabel(ls(k + label_number(outs, us, l)), ends(k + label_number(outs, us, l)), k + label_number(outs, us, l), us, vs, g, s, x, t)
             → Arrives(ls, ends, g, s, x, t, outs)(k)(leave(outs, us, l)(vs))
     {
         match l {
             here(_, us) =>
-                λ k vs h => Places::along(λ (n: ℕ) => At_label(ls(n), ends(n), n, us, vs, g, s, x, t), at_first(k), h),
+                λ k vs h => Places::along(λ (n: ℕ) => AtLabel(ls(n), ends(n), n, us, vs, g, s, x, t), at_first(k), h),
             there(_, us, _, y) with (ih) =>
-                λ k vs h => ih(Succ(k), vs, Places::along(λ (n: ℕ) => At_label(ls(n), ends(n), n, us, vs, g, s, x, t), one_on(k, label_number(_, us, y)), h)),
+                λ k vs h => ih(Succ(k), vs, Places::along(λ (n: ℕ) => AtLabel(ls(n), ends(n), n, us, vs, g, s, x, t), one_on(k, label_number(_, us, y)), h)),
         }
     }
 
@@ -163,7 +163,7 @@ namespace Native::Owning::Outline {
     }
 
     theorem from_on_kept(regs: ℕ → Places::Cell, us: List<Ty>):
-        (free: ℕ) → (vs: Vals(us)) → Kept_from(regs, free, us, vs) → Kept_in(regs, us)(from_on(free, us.len()), vs)
+        (free: ℕ) → (vs: Vals(us)) → KeptFrom(regs, free, us, vs) → KeptIn(regs, us)(from_on(free, us.len()), vs)
     {
         match us {
             [] => λ _ _ _ => Refl(),
@@ -231,7 +231,7 @@ namespace Native::Owning::Outline {
             → (vs: Vals(us))
             → Args(g, us)(xs, vs)
             → no_values(a, us)(xs) = None<Not>
-            → Kept_in(s.regs, us)(xs, vs)
+            → KeptIn(s.regs, us)(xs, vs)
     {
         match us {
             [] => λ _ _ e _ => e,
@@ -252,7 +252,7 @@ namespace Native::Owning::Outline {
     struct Handed(L: Places::Language(Places::State), cs: List<Places::Code>, base: ℕ, us: List<Ty>, vs: Vals(us), s: Places::State) {
         regs: ℕ → Places::Cell,
         runs: Through(L, cs)(s, Places::State::mk(regs, s.tree)),
-        kept: Kept_from(regs, base, us, vs),
+        kept: KeptFrom(regs, base, us, vs),
         low: ∀ n < base, regs(n) = s.regs(n),
     }
 
@@ -261,7 +261,7 @@ namespace Native::Owning::Outline {
         S: Speaks(L),
         us: List<Ty>, base, free: ℕ, xs: List<ℕ>, vs: Vals(us), s: Places::State,
         safe: Safe(free, 0, xs),
-        kept: Kept_in(s.regs, us)(xs, vs),
+        kept: KeptIn(s.regs, us)(xs, vs),
         le: base <= free,
     ): Handed(L, hand_over(us, base, free, xs), base, us, vs, s) {
         let one := copies_right(S, us)(free, xs, vs, s, safe, kept);
@@ -330,7 +330,7 @@ namespace Native::Owning::Outline {
     }
 
     // `n` is a value of the label, and it was the newest owners before.
-    fn Sent_one(now: Now, us: List<Ty>, g: Values, vs: Vals(us), to, n: ℕ) → Sort {
+    fn SentOne(now: Now, us: List<Ty>, g: Values, vs: Vals(us), to, n: ℕ) → Sort {
         ∃ i: ℕ, ∃ x: ℕ, ∃ v: Value, (n = to + i) × (value_nth(us)(vs)(i) = Some(v)) × (g(x) = Some(v)) × is_new(now, x)
     }
 
@@ -342,20 +342,20 @@ namespace Native::Owning::Outline {
             → Args(g, us)(xs, vs)
             → (n: ℕ)
             → Places::has(sent_new(now, us)(to, xs), n)
-            → Sent_one(now, us, g, vs, to, n)
+            → SentOne(now, us, g, vs, to, n)
     {
         match us {
             [] => λ _ _ _ _ _ h => impossible_ft(h),
             [u, ..us] with (ih) => λ to xs vs args n => match xs {
                 [] => λ h => impossible_ft(h),
                 [x, ..xs] => {
-                    let later: Places::has(sent_new(now, us)(Succ(to), xs), n) → Sent_one(now, [u, ..us], g, vs, to, n) := λ h => {
+                    let later: Places::has(sent_new(now, us)(Succ(to), xs), n) → SentOne(now, [u, ..us], g, vs, to, n) := λ h => {
                         let ⟨i, ⟨y, ⟨v, k⟩⟩⟩ := ih(Succ(to), xs, vs.snd, args.snd, n, h);
                         ⟨Succ(i), ⟨y, ⟨v, (Eq::trans(k.fst, one_on(to, i)), k.snd)⟩⟩⟩
                     };
-                    let on: (b: Bool) → (is_owners(u) && is_new(now, x)) = b → Places::has(Bool::select(b, [to, ..sent_new(now, us)(Succ(to), xs)], sent_new(now, us)(Succ(to), xs)), n) → Sent_one(now, [u, ..us], g, vs, to, n) := λ b => match b {
+                    let on: (b: Bool) → (is_owners(u) && is_new(now, x)) = b → Places::has(Bool::select(b, [to, ..sent_new(now, us)(Succ(to), xs)], sent_new(now, us)(Succ(to), xs)), n) → SentOne(now, [u, ..us], g, vs, to, n) := λ b => match b {
                         true => λ e => {
-                            let go: (c: Bool) → same(to, n) = c → (c || Places::has(sent_new(now, us)(Succ(to), xs), n)) = true → Sent_one(now, [u, ..us], g, vs, to, n) := λ c => match c {
+                            let go: (c: Bool) → same(to, n) = c → (c || Places::has(sent_new(now, us)(Succ(to), xs), n)) = true → SentOne(now, [u, ..us], g, vs, to, n) := λ c => match c {
                                 true =>
                                     λ q _ => ⟨0, ⟨x, ⟨Value::mk(u, vs.fst), (Eq::trans(same_sound(to, n, q), at_first(to).symm), (Refl(), (args.fst, Places::and_parts_(_, _, e).snd)))⟩⟩⟩,
                                 false => λ _ h => later(h),
@@ -375,8 +375,8 @@ namespace Native::Owning::Outline {
         sh: Shown(a, size, g, s),
         n: ℕ,
         new: is_new(a.now, n),
-    ): ∃ o: Thing, Owners_at(g, n, o) × Same_tree(s.tree, o) {
-        let on: (now: Now) → a.now = now → Owned(now, g, s.tree) → ∃ o: Thing, Owners_at(g, n, o) × Same_tree(s.tree, o) := λ now => match now {
+    ): ∃ o: Thing, OwnersAt(g, n, o) × SameTree(s.tree, o) {
+        let on: (now: Now) → a.now = now → Owned(now, g, s.tree) → ∃ o: Thing, OwnersAt(g, n, o) × SameTree(s.tree, o) := λ now => match now {
             these(ns) => λ e w => { rw(e) in new; w(n, new) },
             away(_, _, _, _) => λ e _ => { rw(e) in new; impossible_ft(new) },
         };

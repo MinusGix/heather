@@ -1,4 +1,4 @@
-// **Any memory that keeps what it is given (`Remembers`) does in the code what the step asks of a heap** (`In_code` in
+// **Any memory that keeps what it is given (`Remembers`) does in the code what the step asks of a heap** (`InCode` in
 // `memory_says`). So there are three at least: a room of one size, an arena, and the memory that asks Linux.
 import std::word;
 import std::num;
@@ -32,24 +32,24 @@ fn was_there(r: Option<u64>) → Bool {
 // What the routines for items of the width `w` have to do in the code, for a memory `M`: what the four functions say. `moving(m)` are
 // the values that the code has of it. `Fits` is what the code needs, as that a buffer has fewer than 2^64 words. Each of the four
 // keeps it.
-struct RoutinesDo<M: Memory>(C: Native::Owning::InHeap::Heap_code, D: Native::Does, w: Native::Width, steady: List<Native::Value>, moving: M → List<Native::Value>, Fits: M → Sort) {
-    take_: ∀ m: M, ∀ a, b: u64, Fits(m) → Fits(items_take(w, m, a, b).snd) ∧ Native::Owning::InHeap::Heap_does(D, steady, moving, Native::Owning::InHeap::take_routine(C, w), m, [Native::Owning::InHeap::word_value(a), Native::Owning::InHeap::word_value(b)], [Native::Owning::InHeap::bit_value(was_there(items_take(w, m, a, b).fst)), Native::Owning::InHeap::word_value(place_or_none(items_take(w, m, a, b).fst))], items_take(w, m, a, b).snd),
-    give_: ∀ m: M, ∀ b, n: u64, Fits(m) → Fits(items_give(w, m, b, n)) ∧ Native::Owning::InHeap::Heap_does(D, steady, moving, Native::Owning::InHeap::give_routine(C, w), m, [Native::Owning::InHeap::word_value(b), Native::Owning::InHeap::word_value(n)], [], items_give(w, m, b, n)),
-    read_: ∀ m: M, ∀ b, i: u64, Fits(m) → Native::Owning::InHeap::Does_so(D, Native::Owning::InHeap::read_routine(C, w), steady ++ moving(m) ++ [Native::Owning::InHeap::word_value(b), Native::Owning::InHeap::word_value(i)], 0, [Native::Owning::InHeap::item_value(w, item_read(w, m, b, i))]),
-    write_: ∀ m: M, ∀ b, i: u64, ∀ x: BitVec(Native::bits(w)), Fits(m) → Fits(item_write(w, m, b, i, x)) ∧ Native::Owning::InHeap::Heap_does(D, steady, moving, Native::Owning::InHeap::write_routine(C, w), m, [Native::Owning::InHeap::word_value(b), Native::Owning::InHeap::word_value(i), Native::Owning::InHeap::item_value(w, x)], [], item_write(w, m, b, i, x)),
+struct RoutinesDo<M: Memory>(C: Native::Owning::InHeap::HeapCode, D: Native::Does, w: Native::Width, steady: List<Native::Value>, moving: M → List<Native::Value>, Fits: M → Sort) {
+    take_: ∀ m: M, ∀ a, b: u64, Fits(m) → Fits(items_take(w, m, a, b).snd) ∧ Native::Owning::InHeap::HeapDoes(D, steady, moving, Native::Owning::InHeap::take_routine(C, w), m, [Native::Owning::InHeap::word_value(a), Native::Owning::InHeap::word_value(b)], [Native::Owning::InHeap::bit_value(was_there(items_take(w, m, a, b).fst)), Native::Owning::InHeap::word_value(place_or_none(items_take(w, m, a, b).fst))], items_take(w, m, a, b).snd),
+    give_: ∀ m: M, ∀ b, n: u64, Fits(m) → Fits(items_give(w, m, b, n)) ∧ Native::Owning::InHeap::HeapDoes(D, steady, moving, Native::Owning::InHeap::give_routine(C, w), m, [Native::Owning::InHeap::word_value(b), Native::Owning::InHeap::word_value(n)], [], items_give(w, m, b, n)),
+    read_: ∀ m: M, ∀ b, i: u64, Fits(m) → Native::Owning::InHeap::DoesSo(D, Native::Owning::InHeap::read_routine(C, w), steady ++ moving(m) ++ [Native::Owning::InHeap::word_value(b), Native::Owning::InHeap::word_value(i)], 0, [Native::Owning::InHeap::item_value(w, item_read(w, m, b, i))]),
+    write_: ∀ m: M, ∀ b, i: u64, ∀ x: BitVec(Native::bits(w)), Fits(m) → Fits(item_write(w, m, b, i, x)) ∧ Native::Owning::InHeap::HeapDoes(D, steady, moving, Native::Owning::InHeap::write_routine(C, w), m, [Native::Owning::InHeap::word_value(b), Native::Owning::InHeap::word_value(i), Native::Owning::InHeap::item_value(w, x)], [], item_write(w, m, b, i, x)),
 }
 
 // The words of a block are the items that it holds.
-fn Holds_items(words: Option<List<u64>>, items: Option<Native::Owning::InHeap::Items>) → Sort {
+fn HoldsItems(words: Option<List<u64>>, items: Option<Native::Owning::InHeap::Items>) → Sort {
     match items {
         None => words = None,
         Some(it) => ∃ ws: List<u64>, words = Some(ws) ∧ Native::Owning::InHeap::Packed(it.w)(ws, it.xs),
     }
 }
 
-theorem Holds_items::none(
+theorem HoldsItems::none(
     { words: Option<List<u64>> }, { items: Option<Native::Owning::InHeap::Items> },
-    h: Holds_items(words, items),
+    h: HoldsItems(words, items),
     none: words = None,
 ): items = None {
     match items {
@@ -61,10 +61,10 @@ theorem Holds_items::none(
     }
 }
 
-theorem Holds_items::packed(
+theorem HoldsItems::packed(
     w: Native::Width, ws: List<u64>, xs: List<BitVec(Native::bits(w))>,
     p: Native::Owning::InHeap::Packed(w, ws, xs),
-): Holds_items(Some(ws), Some(Native::Owning::InHeap::Items::mk(w, xs))) {
+): HoldsItems(Some(ws), Some(Native::Owning::InHeap::Items::mk(w, xs))) {
     ⟨ws, ⟨Refl(), p⟩⟩
 }
 
@@ -73,7 +73,7 @@ struct HasBlocks<M: Remembers>(s, m: M, bs: Native::Owning::InHeap::Contents) {
     log: List<Ask>,
     cs: Contents,
     now: M.Now(s, log, m, cs),
-    same_: ∀ c: ℕ, Holds_items(cs(c), bs(c)),
+    same_: ∀ c: ℕ, HoldsItems(cs(c), bs(c)),
 }
 
 theorem HasBlocks::had<M: Remembers>(
@@ -81,20 +81,20 @@ theorem HasBlocks::had<M: Remembers>(
     xs: List<BitVec(Native::bits(w))>,
     here: bs(b) = Some(Native::Owning::InHeap::Items::mk(w, xs)),
 ): ∃ ws: List<u64>, h.cs(b) = Some(ws) ∧ Native::Owning::InHeap::Packed(w, ws, xs) {
-    eq_subst_r(λ (o: Option<Native::Owning::InHeap::Items>) => Holds_items(h.cs(b), o), here, h.same_(b))
+    eq_subst_r(λ (o: Option<Native::Owning::InHeap::Items>) => HoldsItems(h.cs(b), o), here, h.same_(b))
 }
 
 theorem one_changed(
     cs: Contents, bs: Native::Owning::InHeap::Contents,
-    same_: ∀ c: ℕ, Holds_items(cs(c), bs(c)),
+    same_: ∀ c: ℕ, HoldsItems(cs(c), bs(c)),
     b: ℕ, now: Option<List<u64>>, items: Option<Native::Owning::InHeap::Items>,
-    new: Holds_items(now, items),
-): ∀ c: ℕ, Holds_items((Contents::with (cs, b, now))(c), (Native::Owning::InHeap::with_block(bs, b, items))(c)) {
+    new: HoldsItems(now, items),
+): ∀ c: ℕ, HoldsItems((Contents::with (cs, b, now))(c), (Native::Owning::InHeap::with_block(bs, b, items))(c)) {
     λ c => match on: same(c, b) {
         true =>
-            eq_subst_r(λ (t: Bool) => Holds_items(if t { now } else { cs(c) }, Bool::select(t, items, bs(c))), on, new),
+            eq_subst_r(λ (t: Bool) => HoldsItems(if t { now } else { cs(c) }, Bool::select(t, items, bs(c))), on, new),
         false =>
-            eq_subst_r(λ (t: Bool) => Holds_items(if t { now } else { cs(c) }, Bool::select(t, items, bs(c))), on, same_(c)),
+            eq_subst_r(λ (t: Bool) => HoldsItems(if t { now } else { cs(c) }, Bool::select(t, items, bs(c))), on, same_(c)),
     }
 }
 
@@ -125,41 +125,41 @@ fn no_more<M: Remembers>(s, m: M, n: Native::Owning::InHeap::Wanted) → Sort {
 
 fn the_heap<M: Remembers>(
     s: M,
-    C: Native::Owning::InHeap::Heap_code,
+    C: Native::Owning::InHeap::HeapCode,
     steady: List<Native::Value>,
     moving: M → List<Native::Value>,
     steady_types: Native::Owning::InHeap::types(steady) = C.steady,
     moving_types: ∀ m: M, Native::Owning::InHeap::types(moving(m)) = C.moving,
     Fits: M → Sort,
-) → Native::Owning::InHeap::Heap_is::<M>(C) {
-    Native::Owning::InHeap::Heap_is::mk(steady, steady_types, moving, moving_types, λ m bs => Fits(m) ∧ HasBlocks(s, m, bs))
+) → Native::Owning::InHeap::HeapIs::<M>(C) {
+    Native::Owning::InHeap::HeapIs::mk(steady, steady_types, moving, moving_types, λ m bs => Fits(m) ∧ HasBlocks(s, m, bs))
 }
 
 theorem HasBlocks::changed<M: Remembers>(
     { s, after: M }, { cs: Contents }, { bs: Native::Owning::InHeap::Contents },
-    same_: ∀ c: ℕ, Holds_items(cs(c), bs(c)),
+    same_: ∀ c: ℕ, HoldsItems(cs(c), bs(c)),
     { log: List<Ask> }, { b: ℕ }, { now: Option<List<u64>> }, items: Option<Native::Owning::InHeap::Items>,
-    new: Holds_items(now, items),
+    new: HoldsItems(now, items),
     there: M.Now(s, log, after, Contents::with (cs, b, now)),
 ): HasBlocks(s, after, Native::Owning::InHeap::with_block(bs, b, items)) {
     HasBlocks::mk(log, _, there, one_changed(cs, bs, same_, b, now, items, new))
 }
 
-fn No_words<M: Remembers>(
-    { C: Native::Owning::InHeap::Heap_code },
+fn NoWords<M: Remembers>(
+    { C: Native::Owning::InHeap::HeapCode },
     D: Native::Does,
-    H_: Native::Owning::InHeap::Heap_is::<M>(C),
+    H_: Native::Owning::InHeap::HeapIs::<M>(C),
     w: Native::Width,
     s, m: M,
     bs: Native::Owning::InHeap::Contents,
     a, b: u64,
 ) → Sort {
-    ∃ t: Native::Owning::InHeap::Took_none::<M>(C, D, H_, w, m, bs, a, b, false), pow(2, 64) <= Native::Owning::InHeap::both_(a, b) ∨ no_more(s, t.after, Native::Owning::InHeap::Wanted::mk(w, Native::Owning::InHeap::both_(a, b)))
+    ∃ t: Native::Owning::InHeap::TookNone::<M>(C, D, H_, w, m, bs, a, b, false), pow(2, 64) <= Native::Owning::InHeap::both_(a, b) ∨ no_more(s, t.after, Native::Owning::InHeap::Wanted::mk(w, Native::Owning::InHeap::both_(a, b)))
 }
 
 // `n` words are enough for `a + b` items, and this is what the memory answers if one asks for them.
 theorem take_answered<M: Remembers>(
-    s: M, C: Native::Owning::InHeap::Heap_code, D: Native::Does, steady: List<Native::Value>,
+    s: M, C: Native::Owning::InHeap::HeapCode, D: Native::Does, steady: List<Native::Value>,
     moving: M → List<Native::Value>, steady_types: Native::Owning::InHeap::types(steady) = C.steady,
     moving_types: ∀ m: M, Native::Owning::InHeap::types(moving(m)) = C.moving, Fits: M → Sort, w: Native::Width, m: M,
     bs: Native::Owning::InHeap::Contents, h: HasBlocks(s, m, bs), a, b, n: u64,
@@ -167,19 +167,19 @@ theorem take_answered<M: Remembers>(
     few: Native::Owning::InHeap::both_(a, b) < pow(2, 64),
     r: Option<u64>, after: M,
     fits: Fits(after),
-    does_: Native::Owning::InHeap::Heap_does(D, steady, moving, Native::Owning::InHeap::take_routine(C, w), m, [Native::Owning::InHeap::word_value(a), Native::Owning::InHeap::word_value(b)], [Native::Owning::InHeap::bit_value(was_there(r)), Native::Owning::InHeap::word_value(place_or_none(r))], after),
+    does_: Native::Owning::InHeap::HeapDoes(D, steady, moving, Native::Owning::InHeap::take_routine(C, w), m, [Native::Owning::InHeap::word_value(a), Native::Owning::InHeap::word_value(b)], [Native::Owning::InHeap::bit_value(was_there(r)), Native::Owning::InHeap::word_value(place_or_none(r))], after),
     says: Takes(M.Now(s), M.Short(s), h.log, h.cs, n.toNat(), r, after),
 ):
     Native::Owning::InHeap::Took::<M>(C, D, the_heap(s, C, steady, moving, steady_types, moving_types, Fits), w, m, bs, a, b)
-        ∨ No_words(D, the_heap(s, C, steady, moving, steady_types, moving_types, Fits), w, s, m, bs, a, b)
+        ∨ NoWords(D, the_heap(s, C, steady, moving, steady_types, moving_types, Fits), w, s, m, bs, a, b)
 {
     match r generalizing (does_, says) {
         None =>
-            Inr(⟨Native::Owning::InHeap::Took_none::mk(0, after, ⟨fits, HasBlocks::mk(h.log, h.cs, says.now, h.same_)⟩, does_), Inr(⟨h.log, h.cs, says.now, eq_subst_r(λ (n: ℕ) => M.Short(s, after, [Ask::took(n), ..h.log]), enough, says.why)⟩)⟩),
+            Inr(⟨Native::Owning::InHeap::TookNone::mk(0, after, ⟨fits, HasBlocks::mk(h.log, h.cs, says.now, h.same_)⟩, does_), Inr(⟨h.log, h.cs, says.now, eq_subst_r(λ (n: ℕ) => M.Short(s, after, [Ask::took(n), ..h.log]), enough, says.why)⟩)⟩),
         Some(at_) => {
             have ⟨many, packed⟩ :=
                 Native::Owning::InHeap::packed_new(w, says.found, Native::Owning::InHeap::both_(a, b), says.long.trans(enough));
-            Inl(Native::Owning::InHeap::Took::mk(at_, after, Native::Owning::InHeap::unpacked(w, says.found, Native::Owning::InHeap::both_(a, b)), many, few, Holds_items::none(h.same_(at_.toNat()), says.free), ⟨fits, HasBlocks::changed(h.same_, _, Holds_items::packed(w, _, _, packed), says.now)⟩, does_))
+            Inl(Native::Owning::InHeap::Took::mk(at_, after, Native::Owning::InHeap::unpacked(w, says.found, Native::Owning::InHeap::both_(a, b)), many, few, HoldsItems::none(h.same_(at_.toNat()), says.free), ⟨fits, HasBlocks::changed(h.same_, _, HoldsItems::packed(w, _, _, packed), says.now)⟩, does_))
         },
     }
 }
@@ -219,7 +219,7 @@ theorem took_none<M: Memory>(w: Native::Width, m: M, a, b: u64, over: a + b < a)
 }
 
 theorem code_takes<M: Remembers>(
-    s: M, C: Native::Owning::InHeap::Heap_code, D: Native::Does, steady: List<Native::Value>,
+    s: M, C: Native::Owning::InHeap::HeapCode, D: Native::Does, steady: List<Native::Value>,
     moving: M → List<Native::Value>, steady_types: Native::Owning::InHeap::types(steady) = C.steady,
     moving_types: ∀ m: M, Native::Owning::InHeap::types(moving(m)) = C.moving, Fits: M → Sort, w: Native::Width,
     code: RoutinesDo(C, D, w, steady, moving, Fits),
@@ -229,12 +229,12 @@ theorem code_takes<M: Remembers>(
     some: 0 < Native::Owning::InHeap::both_(a, b),
 ):
     Native::Owning::InHeap::Took::<M>(C, D, the_heap(s, C, steady, moving, steady_types, moving_types, Fits), w, m, bs, a, b)
-        ∨ No_words(D, the_heap(s, C, steady, moving, steady_types, moving_types, Fits), w, s, m, bs, a, b)
+        ∨ NoWords(D, the_heap(s, C, steady, moving, steady_types, moving_types, Fits), w, s, m, bs, a, b)
 {
     have ⟨fits, does_⟩ := code.take_(m, a, b, holds.left);
     if over: a + b < a {
         rw(took_none(w, m, a, b, over)) in does_;
-        Inr(⟨Native::Owning::InHeap::Took_none::mk(0, m, holds, does_), Inl(sum_over(a, b, over))⟩)
+        Inr(⟨Native::Owning::InHeap::TookNone::mk(0, m, holds, does_), Inl(sum_over(a, b, over))⟩)
     } else {
         have ⟨enough, is⟩ := asked_words(w, m, a, b, over, some);
         rw(is) in fits;
@@ -253,7 +253,7 @@ theorem no_words(w: Native::Width): Native::Owning::InHeap::words_in(w, 0) = 0 {
 }
 
 theorem code_takes_none<M: Remembers>(
-    s: M, C: Native::Owning::InHeap::Heap_code, D: Native::Does, steady: List<Native::Value>,
+    s: M, C: Native::Owning::InHeap::HeapCode, D: Native::Does, steady: List<Native::Value>,
     moving: M → List<Native::Value>, steady_types: Native::Owning::InHeap::types(steady) = C.steady,
     moving_types: ∀ m: M, Native::Owning::InHeap::types(moving(m)) = C.moving, Fits: M → Sort, w: Native::Width,
     code: RoutinesDo(C, D, w, steady, moving, Fits),
@@ -262,7 +262,7 @@ theorem code_takes_none<M: Remembers>(
     a, b: u64,
     none: Native::Owning::InHeap::both_(a, b) = 0,
 ):
-    Native::Owning::InHeap::Took_none::<M>(C, D, the_heap(s, C, steady, moving, steady_types, moving_types, Fits), w, m, bs, a, b, true)
+    Native::Owning::InHeap::TookNone::<M>(C, D, the_heap(s, C, steady, moving, steady_types, moving_types, Fits), w, m, bs, a, b, true)
 {
     have ⟨a_is, b_is⟩ := sum_none(a, b, none);
     have ⟨fits, does_⟩ := code.take_(m, a, b, holds.left);
@@ -271,11 +271,11 @@ theorem code_takes_none<M: Remembers>(
         cong(λ (n: u64) => block_take(m, n, 0), _, _, no_words(w))
     };
     rw(is) in does_;
-    Native::Owning::InHeap::Took_none::mk(0, m, holds, does_)
+    Native::Owning::InHeap::TookNone::mk(0, m, holds, does_)
 }
 
 theorem code_gives<M: Remembers>(
-    s: M, C: Native::Owning::InHeap::Heap_code, D: Native::Does, steady: List<Native::Value>,
+    s: M, C: Native::Owning::InHeap::HeapCode, D: Native::Does, steady: List<Native::Value>,
     moving: M → List<Native::Value>, steady_types: Native::Owning::InHeap::types(steady) = C.steady,
     moving_types: ∀ m: M, Native::Owning::InHeap::types(moving(m)) = C.moving, Fits: M → Sort, w: Native::Width,
     code: RoutinesDo(C, D, w, steady, moving, Fits),
@@ -286,7 +286,7 @@ theorem code_gives<M: Remembers>(
     long: old.len() = n.toNat(),
     some: 0 < old.len(),
 ):
-    ∃ after: M, the_heap(s, C, steady, moving, steady_types, moving_types, Fits).Holds(after, Native::Owning::InHeap::with_block(bs, at_.toNat(), None)) × Native::Owning::InHeap::Heap_does(D, steady, moving, Native::Owning::InHeap::give_routine(C, w), m, [Native::Owning::InHeap::word_value(at_), Native::Owning::InHeap::word_value(n)], [], after)
+    ∃ after: M, the_heap(s, C, steady, moving, steady_types, moving_types, Fits).Holds(after, Native::Owning::InHeap::with_block(bs, at_.toNat(), None)) × Native::Owning::InHeap::HeapDoes(D, steady, moving, Native::Owning::InHeap::give_routine(C, w), m, [Native::Owning::InHeap::word_value(at_), Native::Owning::InHeap::word_value(n)], [], after)
 {
     have ⟨fits, does_⟩ := code.give_(m, at_, n, holds.left);
     have ⟨ws, had, packed⟩ := holds.right.had(w, old, here);
@@ -303,7 +303,7 @@ theorem code_gives<M: Remembers>(
 }
 
 theorem code_gives_none<M: Remembers>(
-    s: M, C: Native::Owning::InHeap::Heap_code, D: Native::Does, steady: List<Native::Value>,
+    s: M, C: Native::Owning::InHeap::HeapCode, D: Native::Does, steady: List<Native::Value>,
     moving: M → List<Native::Value>, steady_types: Native::Owning::InHeap::types(steady) = C.steady,
     moving_types: ∀ m: M, Native::Owning::InHeap::types(moving(m)) = C.moving, Fits: M → Sort, w: Native::Width,
     code: RoutinesDo(C, D, w, steady, moving, Fits),
@@ -312,7 +312,7 @@ theorem code_gives_none<M: Remembers>(
     at_, n: u64,
     none: n.toNat() = 0,
 ):
-    ∃ after: M, the_heap(s, C, steady, moving, steady_types, moving_types, Fits).Holds(after, bs) × Native::Owning::InHeap::Heap_does(D, steady, moving, Native::Owning::InHeap::give_routine(C, w), m, [Native::Owning::InHeap::word_value(at_), Native::Owning::InHeap::word_value(n)], [], after)
+    ∃ after: M, the_heap(s, C, steady, moving, steady_types, moving_types, Fits).Holds(after, bs) × Native::Owning::InHeap::HeapDoes(D, steady, moving, Native::Owning::InHeap::give_routine(C, w), m, [Native::Owning::InHeap::word_value(at_), Native::Owning::InHeap::word_value(n)], [], after)
 {
     have n_is := is_zero(n, none);
     have ⟨fits, does_⟩ := code.give_(m, at_, n, holds.left);
@@ -322,7 +322,7 @@ theorem code_gives_none<M: Remembers>(
 }
 
 theorem code_reads<M: Remembers>(
-    s: M, C: Native::Owning::InHeap::Heap_code, D: Native::Does, steady: List<Native::Value>,
+    s: M, C: Native::Owning::InHeap::HeapCode, D: Native::Does, steady: List<Native::Value>,
     moving: M → List<Native::Value>, steady_types: Native::Owning::InHeap::types(steady) = C.steady,
     moving_types: ∀ m: M, Native::Owning::InHeap::types(moving(m)) = C.moving, Fits: M → Sort, w: Native::Width,
     code: RoutinesDo(C, D, w, steady, moving, Fits),
@@ -332,7 +332,7 @@ theorem code_reads<M: Remembers>(
     here: bs(at_.toNat()) = Some(Native::Owning::InHeap::Items::mk(w, old)),
     there: old.get(i.toNat()) = Some(x),
 ):
-    Native::Owning::InHeap::Does_so(D, Native::Owning::InHeap::read_routine(C, w), steady ++ moving(m) ++ [Native::Owning::InHeap::word_value(at_), Native::Owning::InHeap::word_value(i)], 0, [Native::Owning::InHeap::item_value(w, x)])
+    Native::Owning::InHeap::DoesSo(D, Native::Owning::InHeap::read_routine(C, w), steady ++ moving(m) ++ [Native::Owning::InHeap::word_value(at_), Native::Owning::InHeap::word_value(i)], 0, [Native::Owning::InHeap::item_value(w, x)])
 {
     have does_ := code.read_(m, at_, i, holds.left);
     have ⟨ws, had, packed⟩ := holds.right.had(w, old, here);
@@ -347,7 +347,7 @@ theorem code_reads<M: Remembers>(
 }
 
 theorem code_writes<M: Remembers>(
-    s: M, C: Native::Owning::InHeap::Heap_code, D: Native::Does, steady: List<Native::Value>,
+    s: M, C: Native::Owning::InHeap::HeapCode, D: Native::Does, steady: List<Native::Value>,
     moving: M → List<Native::Value>, steady_types: Native::Owning::InHeap::types(steady) = C.steady,
     moving_types: ∀ m: M, Native::Owning::InHeap::types(moving(m)) = C.moving, Fits: M → Sort, w: Native::Width,
     code: RoutinesDo(C, D, w, steady, moving, Fits),
@@ -357,7 +357,7 @@ theorem code_writes<M: Remembers>(
     here: bs(at_.toNat()) = Some(Native::Owning::InHeap::Items::mk(w, old)),
     low: i.toNat() < old.len(),
 ):
-    ∃ after: M, the_heap(s, C, steady, moving, steady_types, moving_types, Fits).Holds(after, Native::Owning::InHeap::with_block(bs, at_.toNat(), Some(Native::Owning::InHeap::Items::mk(w, old.replace(i.toNat(), x))))) × Native::Owning::InHeap::Heap_does(D, steady, moving, Native::Owning::InHeap::write_routine(C, w), m, [Native::Owning::InHeap::word_value(at_), Native::Owning::InHeap::word_value(i), Native::Owning::InHeap::item_value(w, x)], [], after)
+    ∃ after: M, the_heap(s, C, steady, moving, steady_types, moving_types, Fits).Holds(after, Native::Owning::InHeap::with_block(bs, at_.toNat(), Some(Native::Owning::InHeap::Items::mk(w, old.replace(i.toNat(), x))))) × Native::Owning::InHeap::HeapDoes(D, steady, moving, Native::Owning::InHeap::write_routine(C, w), m, [Native::Owning::InHeap::word_value(at_), Native::Owning::InHeap::word_value(i), Native::Owning::InHeap::item_value(w, x)], [], after)
 {
     have ⟨fits, does_⟩ := code.write_(m, at_, i, x, holds.left);
     have ⟨ws, had, packed⟩ := holds.right.had(w, old, here);
@@ -374,12 +374,12 @@ theorem code_writes<M: Remembers>(
         rw(word_at, number);
         new
     };
-    ⟨_, (⟨fits, HasBlocks::changed(holds.right.same_, _, Holds_items::packed(w, _, _, new2), M.written(s, holds.right.log, m, holds.right.cs, holds.right.now, at_, at2, Native::Owning::InHeap::with_item(w, word, i & Native::Owning::InHeap::last_in(w), x), ws, had, low2))⟩, does_)⟩
+    ⟨_, (⟨fits, HasBlocks::changed(holds.right.same_, _, HoldsItems::packed(w, _, _, new2), M.written(s, holds.right.log, m, holds.right.cs, holds.right.now, at_, at2, Native::Owning::InHeap::with_item(w, word, i & Native::Owning::InHeap::last_in(w), x), ws, had, low2))⟩, does_)⟩
 }
 
 // Where the function gives a block, the code gives the same one. With this, one can compute whether there is room.
 theorem code_takes_some<M: Remembers>(
-    s: M, C: Native::Owning::InHeap::Heap_code, D: Native::Does, steady: List<Native::Value>,
+    s: M, C: Native::Owning::InHeap::HeapCode, D: Native::Does, steady: List<Native::Value>,
     moving: M → List<Native::Value>, steady_types: Native::Owning::InHeap::types(steady) = C.steady,
     moving_types: ∀ m: M, Native::Owning::InHeap::types(moving(m)) = C.moving, Fits: M → Sort, w: Native::Width,
     code: RoutinesDo(C, D, w, steady, moving, Fits),
@@ -390,7 +390,7 @@ theorem code_takes_some<M: Remembers>(
     at_: u64,
     is: items_take(w, m, a, b).fst = Some(at_),
 ):
-    Native::Owning::InHeap::Heap_does(D, steady, moving, Native::Owning::InHeap::take_routine(C, w), m, [Native::Owning::InHeap::word_value(a), Native::Owning::InHeap::word_value(b)], [Native::Owning::InHeap::bit_value(true), Native::Owning::InHeap::word_value(at_)], items_take(w, m, a, b).snd)
+    Native::Owning::InHeap::HeapDoes(D, steady, moving, Native::Owning::InHeap::take_routine(C, w), m, [Native::Owning::InHeap::word_value(a), Native::Owning::InHeap::word_value(b)], [Native::Owning::InHeap::bit_value(true), Native::Owning::InHeap::word_value(at_)], items_take(w, m, a, b).snd)
         ∧ ∃ xs: List<BitVec(Native::bits(w))>, xs.len() = Native::Owning::InHeap::both_(a, b) ∧ HasBlocks(s, items_take(w, m, a, b).snd, Native::Owning::InHeap::with_block(bs, at_.toNat(), Some(Native::Owning::InHeap::Items::mk(w, xs))))
 {
     have ⟨_, does_⟩ := code.take_(m, a, b, holds.left);
@@ -408,7 +408,7 @@ theorem code_takes_some<M: Remembers>(
             rw(is) in says;
             have ⟨many, packed⟩ :=
                 Native::Owning::InHeap::packed_new(w, says.found, Native::Owning::InHeap::both_(a, b), says.long.trans(enough));
-            ⟨_, many, HasBlocks::changed(holds.right.same_, _, Holds_items::packed(w, _, _, packed), says.now)⟩
+            ⟨_, many, HasBlocks::changed(holds.right.same_, _, HoldsItems::packed(w, _, _, packed), says.now)⟩
         }
     }⟩
 }
@@ -417,11 +417,11 @@ theorem code_takes_some<M: Remembers>(
 
 // For `u64` there is nothing to shift. The routines `block_take`, `block_give`, and those of the memory itself do the same as the
 // general ones, and that is what the code calls.
-struct WordsDo<M: Memory>(C: Native::Owning::InHeap::Heap_code, D: Native::Does, steady: List<Native::Value>, moving: M → List<Native::Value>, Fits: M → Sort) {
-    take_: ∀ m: M, ∀ a, b: u64, Fits(m) → Fits(block_take(m, a, b).snd) ∧ Native::Owning::InHeap::Heap_does(D, steady, moving, Native::Owning::InHeap::take_routine(C, Native::w64), m, [Native::Owning::InHeap::word_value(a), Native::Owning::InHeap::word_value(b)], [Native::Owning::InHeap::bit_value(was_there(block_take(m, a, b).fst)), Native::Owning::InHeap::word_value(place_or_none(block_take(m, a, b).fst))], block_take(m, a, b).snd),
-    give_: ∀ m: M, ∀ b, n: u64, Fits(m) → Fits(block_give(m, b, n)) ∧ Native::Owning::InHeap::Heap_does(D, steady, moving, Native::Owning::InHeap::give_routine(C, Native::w64), m, [Native::Owning::InHeap::word_value(b), Native::Owning::InHeap::word_value(n)], [], block_give(m, b, n)),
-    word_: ∀ m: M, ∀ b, i: u64, Fits(m) → Native::Owning::InHeap::Does_so(D, Native::Owning::InHeap::read_routine(C, Native::w64), steady ++ moving(m) ++ [Native::Owning::InHeap::word_value(b), Native::Owning::InHeap::word_value(i)], 0, [Native::Owning::InHeap::word_value(M.word(m, b, i))]),
-    set_word_: ∀ m: M, ∀ b, i, x: u64, Fits(m) → Fits(M.set_word(m, b, i, x)) ∧ Native::Owning::InHeap::Heap_does(D, steady, moving, Native::Owning::InHeap::write_routine(C, Native::w64), m, [Native::Owning::InHeap::word_value(b), Native::Owning::InHeap::word_value(i), Native::Owning::InHeap::word_value(x)], [], M.set_word(m, b, i, x)),
+struct WordsDo<M: Memory>(C: Native::Owning::InHeap::HeapCode, D: Native::Does, steady: List<Native::Value>, moving: M → List<Native::Value>, Fits: M → Sort) {
+    take_: ∀ m: M, ∀ a, b: u64, Fits(m) → Fits(block_take(m, a, b).snd) ∧ Native::Owning::InHeap::HeapDoes(D, steady, moving, Native::Owning::InHeap::take_routine(C, Native::w64), m, [Native::Owning::InHeap::word_value(a), Native::Owning::InHeap::word_value(b)], [Native::Owning::InHeap::bit_value(was_there(block_take(m, a, b).fst)), Native::Owning::InHeap::word_value(place_or_none(block_take(m, a, b).fst))], block_take(m, a, b).snd),
+    give_: ∀ m: M, ∀ b, n: u64, Fits(m) → Fits(block_give(m, b, n)) ∧ Native::Owning::InHeap::HeapDoes(D, steady, moving, Native::Owning::InHeap::give_routine(C, Native::w64), m, [Native::Owning::InHeap::word_value(b), Native::Owning::InHeap::word_value(n)], [], block_give(m, b, n)),
+    word_: ∀ m: M, ∀ b, i: u64, Fits(m) → Native::Owning::InHeap::DoesSo(D, Native::Owning::InHeap::read_routine(C, Native::w64), steady ++ moving(m) ++ [Native::Owning::InHeap::word_value(b), Native::Owning::InHeap::word_value(i)], 0, [Native::Owning::InHeap::word_value(M.word(m, b, i))]),
+    set_word_: ∀ m: M, ∀ b, i, x: u64, Fits(m) → Fits(M.set_word(m, b, i, x)) ∧ Native::Owning::InHeap::HeapDoes(D, steady, moving, Native::Owning::InHeap::write_routine(C, Native::w64), m, [Native::Owning::InHeap::word_value(b), Native::Owning::InHeap::word_value(i), Native::Owning::InHeap::word_value(x)], [], M.set_word(m, b, i, x)),
 }
 
 // Where the sum is a word, only the sum matters.
@@ -461,7 +461,7 @@ theorem whole_write<M: Memory>(m: M, b, i, x: u64): item_write(Native::w64, m, b
 }
 
 fn whole_words<M: Memory>(
-    C: Native::Owning::InHeap::Heap_code,
+    C: Native::Owning::InHeap::HeapCode,
     D: Native::Does,
     steady: List<Native::Value>,
     moving: M → List<Native::Value>,
@@ -477,7 +477,7 @@ fn whole_words<M: Memory>(
 }
 
 theorem code_takes_words<M: Remembers>(
-    s: M, C: Native::Owning::InHeap::Heap_code, D: Native::Does, steady: List<Native::Value>,
+    s: M, C: Native::Owning::InHeap::HeapCode, D: Native::Does, steady: List<Native::Value>,
     moving: M → List<Native::Value>, steady_types: Native::Owning::InHeap::types(steady) = C.steady,
     moving_types: ∀ m: M, Native::Owning::InHeap::types(moving(m)) = C.moving, Fits: M → Sort,
     code: WordsDo(C, D, steady, moving, Fits),
@@ -488,7 +488,7 @@ theorem code_takes_words<M: Remembers>(
     at_: u64,
     is: block_take(m, a, b).fst = Some(at_),
 ):
-    Native::Owning::InHeap::Heap_does(D, steady, moving, Native::Owning::InHeap::take_routine(C, Native::w64), m, [Native::Owning::InHeap::word_value(a), Native::Owning::InHeap::word_value(b)], [Native::Owning::InHeap::bit_value(true), Native::Owning::InHeap::word_value(at_)], block_take(m, a, b).snd)
+    Native::Owning::InHeap::HeapDoes(D, steady, moving, Native::Owning::InHeap::take_routine(C, Native::w64), m, [Native::Owning::InHeap::word_value(a), Native::Owning::InHeap::word_value(b)], [Native::Owning::InHeap::bit_value(true), Native::Owning::InHeap::word_value(at_)], block_take(m, a, b).snd)
         ∧ ∃ xs: List<u64>, xs.len() = Native::Owning::InHeap::both_(a, b) ∧ HasBlocks(s, block_take(m, a, b).snd, Native::Owning::InHeap::with_block(bs, at_.toNat(), Some(Native::Owning::InHeap::Items::mk(Native::w64, xs))))
 {
     have is2: items_take(Native::w64, m, a, b).fst = Some(at_) :=
@@ -502,7 +502,7 @@ theorem code_takes_words<M: Remembers>(
 // **So such a memory is one that the step may have,** for the widths that it has routines for.
 fn remembers_in_code<M: Remembers>(
     s: M,
-    C: Native::Owning::InHeap::Heap_code,
+    C: Native::Owning::InHeap::HeapCode,
     D: Native::Does,
     steady: List<Native::Value>,
     moving: M → List<Native::Value>,
@@ -510,8 +510,8 @@ fn remembers_in_code<M: Remembers>(
     moving_types: ∀ m: M, Native::Owning::InHeap::types(moving(m)) = C.moving,
     Fits: M → Sort,
     code: ∀ w: Native::Width, Native::Owning::InHeap::has_width(C, w) → RoutinesDo(C, D, w, steady, moving, Fits),
-) → Native::Owning::InHeap::In_code::<M>(C, D) {
-    Native::Owning::InHeap::In_code::mk(the_heap(s, C, steady, moving, steady_types, moving_types, Fits), λ m n => no_more(s, m, n),
+) → Native::Owning::InHeap::InCode::<M>(C, D) {
+    Native::Owning::InHeap::InCode::mk(the_heap(s, C, steady, moving, steady_types, moving_types, Fits), λ m n => no_more(s, m, n),
         λ w there => code_takes(s, C, D, steady, moving, steady_types, moving_types, Fits, w, code(w, there)),
         λ w there => code_takes_none(s, C, D, steady, moving, steady_types, moving_types, Fits, w, code(w, there)),
         λ w there => code_gives(s, C, D, steady, moving, steady_types, moving_types, Fits, w, code(w, there)),

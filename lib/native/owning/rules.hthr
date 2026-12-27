@@ -303,7 +303,7 @@ namespace Places {
     }
 
     // Each place of this value is apart from what these names hold.
-    fn All_far(s: State, far: List<Name>, v: Cell) → Sort { (p: Path) → Points(v, p) → Far(s, far, p) }
+    fn AllFar(s: State, far: List<Name>, v: Cell) → Sort { (p: Path) → Points(v, p) → Far(s, far, p) }
 
     inductive Does: Op → State → State → Sort {
         word(d: ℕ, f: List<ℕ> → ℕ, xs, ns: List<ℕ>, s: State, args: Numbers(s.regs, xs, ns)): Does(Op::word(d, f, xs), s, State::mk(set(s.regs, d, Cell::num(f(ns))), s.tree)),
@@ -311,13 +311,13 @@ namespace Places {
         same(d, r: ℕ, reads: Bool, v: Cell, s: State, is_: s.regs(r) = v, place: A_place(v)): Does(Op::same(d, r, reads), s, State::mk(set(s.regs, d, v), s.tree)),
         // The same with a `None`. A label takes whichever it is.
         same_none(d, r: ℕ, reads: Bool, s: State, is_: s.regs(r) = Cell::num(0)): Does(Op::same(d, r, reads), s, State::mk(set(s.regs, d, Cell::num(0)), s.tree)),
-        step(d, r, i, n, a, len, m: ℕ, cut: Cut, q: Path, s: State, of: Row(s.tree, cut.slice, s.regs(r), q, a, len), index: s.regs(i) = Cell::num(n), long: Long(s.regs, cut.long, m), fits: n + m <= len, far: List<Name>, far_: All_far(State::mk(set(s.regs, d, cut_at(cut.long, q, a + n, m)), s.tree), far, cut_at(cut.long, q, a + n, m))): Does(Op::step(d, r, i, cut, far), s, State::mk(set(s.regs, d, cut_at(cut.long, q, a + n, m)), s.tree)),
+        step(d, r, i, n, a, len, m: ℕ, cut: Cut, q: Path, s: State, of: Row(s.tree, cut.slice, s.regs(r), q, a, len), index: s.regs(i) = Cell::num(n), long: Long(s.regs, cut.long, m), fits: n + m <= len, far: List<Name>, far_: AllFar(State::mk(set(s.regs, d, cut_at(cut.long, q, a + n, m)), s.tree), far, cut_at(cut.long, q, a + n, m))): Does(Op::step(d, r, i, cut, far), s, State::mk(set(s.regs, d, cut_at(cut.long, q, a + n, m)), s.tree)),
         full(d, r, b: ℕ, p: Path, s: State, at_: s.regs(r) = Cell::ref(p), is_: Fullness(s.tree(p))(b)): Does(Op::full(d, r), s, State::mk(set(s.regs, d, Cell::num(b)), s.tree)),
         filled(d, r, b: ℕ, s: State, is_: Filled(s.regs(r))(b)): Does(Op::filled(d, r), s, State::mk(set(s.regs, d, Cell::num(b)), s.tree)),
         load_word(d, r, n: ℕ, p: Path, s: State, at_: s.regs(r) = Cell::ref(p), is_: s.tree(p) = Cell::num(n)): Does(Op::load_word(d, r), s, State::mk(set(s.regs, d, Cell::num(n)), s.tree)),
         // What is loaded or stored can be a slice too. That is one word, its address. The length is a number in
         // a cell of its own.
-        load_ref(d, r: ℕ, p: Path, v: Cell, s: State, at_: s.regs(r) = Cell::ref(p), is_: s.tree(p) = v, place: A_place(v), far: List<Name>, far_: All_far(State::mk(set(s.regs, d, v), s.tree), far, v)): Does(Op::load_ref(d, r, far), s, State::mk(set(s.regs, d, v), s.tree)),
+        load_ref(d, r: ℕ, p: Path, v: Cell, s: State, at_: s.regs(r) = Cell::ref(p), is_: s.tree(p) = v, place: A_place(v), far: List<Name>, far_: AllFar(State::mk(set(s.regs, d, v), s.tree), far, v)): Does(Op::load_ref(d, r, far), s, State::mk(set(s.regs, d, v), s.tree)),
         // The same with a `None`.
         load_none(d, r: ℕ, p: Path, s: State, at_: s.regs(r) = Cell::ref(p), is_: s.tree(p) = Cell::num(0), far: List<Name>): Does(Op::load_ref(d, r, far), s, State::mk(set(s.regs, d, Cell::num(0)), s.tree)),
         store_word(r, x, n: ℕ, p: Path, s: State, at_: s.regs(r) = Cell::ref(p), is_: s.regs(x) = Cell::num(n), over: Plain(s.tree(p))): Does(Op::store_word(r, x), s, State::mk(s.regs, put(s.tree, p, Cell::num(n)))),
@@ -414,7 +414,7 @@ namespace Places {
     // memory, as in `f(&x, &x)`.
     fn Fixed(fixed: ℕ → Bool, c: Path) → Sort { ∃ j: ℕ, fixed(j) × Under(c, [j]) }
 
-    fn Both_fixed(fixed: ℕ → Bool, c, d: Path) → Sort { Fixed(fixed, c) × Fixed(fixed, d) }
+    fn BothFixed(fixed: ℕ → Bool, c, d: Path) → Sort { Fixed(fixed, c) × Fixed(fixed, d) }
 
     fn Sits(v: Cell) → Sort { (q: Path) → (a, n: ℕ) → v = Cell::part(q, a, n) → 0 < n → q = [] → Empty }
 
@@ -423,9 +423,9 @@ namespace Places {
         points: (c: Path) → (n: ℕ) → t(c) = Cell::node(n) → m.at(at_(c)) = Word::adr(at_([0, ..c])),
         row: (c: Path) → (n: ℕ) → t(c) = Cell::node(n) → (i: ℕ) → at_([i, ..c]) = Adr::mk(at_([0, ..c]).block, i),
         used: (c: Path) → There(t, c) → m.used(at_(c).block),
-        apart: (c, d: Path) → There(t, c) → There(t, d) → at_(c) = at_(d) → c = d ∨ Both_fixed(fixed, c, d),
+        apart: (c, d: Path) → There(t, c) → There(t, d) → at_(c) = at_(d) → c = d ∨ BothFixed(fixed, c, d),
         // A block has the cells of one node and nothing else.
-        own: (c: Path) → (n: ℕ) → t(c) = Cell::node(n) → (d: Path) → There(t, d) → at_(d).block = at_([0, ..c]).block → (∃ i: ℕ, d = [i, ..c]) ∨ Both_fixed(fixed, c, d),
+        own: (c: Path) → (n: ℕ) → t(c) = Cell::node(n) → (d: Path) → There(t, d) → at_(d).block = at_([0, ..c]).block → (∃ i: ℕ, d = [i, ..c]) ∨ BothFixed(fixed, c, d),
         // The trees are trees: `k` owners, and the cells of each node. If a slice was lent, its owner has
         // no cell of its own. Only the cells of the slice are there.
         top: t([]) = Cell::none,
@@ -1054,7 +1054,7 @@ namespace Places {
     fn A_part(v: Cell) → Sort { ∃ q: Path, ∃ a: ℕ, ∃ n: ℕ, v = Cell::part(q, a, n) }
 
     // What is lent as number `j`.
-    fn Lent_as(c: Call, j: ℕ, v: Cell) → Sort {
+    fn LentAs(c: Call, j: ℕ, v: Cell) → Sort {
         match is_slice(c, j) {
             true => A_part(v),
             false => A_ref(v),
@@ -1063,7 +1063,7 @@ namespace Places {
 
     // What is lent are places, and every place that goes along lies in one of them.
     struct Fit(c: Call, s: State) {
-        places: (j, a: ℕ) → arg(c.lent, j) = Some(a) → Lent_as(c, j, s.regs(a)),
+        places: (j, a: ℕ) → arg(c.lent, j) = Some(a) → LentAs(c, j, s.regs(a)),
         passed: (r, a: ℕ) → arg(c.passed, r) = Some(a) → Covered(count(c), spots(s, c), s.regs(a)),
         stored: (q: Path) → Ours(count(c), spots(s, c), q) → Covered(count(c), spots(s, c), s.tree(outer(spots(s, c))(q))),
     }
@@ -1071,7 +1071,7 @@ namespace Places {
     // What the meaning of a call asks for: that what is lent are places. That is a matter of types. The
     // rest of `Fit` is what the check finds out.
     struct Lends(c: Call, s: State) {
-        places: (j, a: ℕ) → arg(c.lent, j) = Some(a) → Lent_as(c, j, s.regs(a)),
+        places: (j, a: ℕ) → arg(c.lent, j) = Some(a) → LentAs(c, j, s.regs(a)),
     }
 
     fn Sent(empty: Bool, c: Call, s: State) → Sort {
@@ -1830,18 +1830,18 @@ namespace Places {
 
     fn without_frame(b: ℕ, m, v: Machine) → Machine { Machine::mk(v.regs, m.roots, free(v.mem, b)) }
 
-    fn Builds_there(last: ℕ) → Machine → Machine → Sort {
+    fn BuildsThere(last: ℕ) → Machine → Machine → Sort {
         λ m u => ∃ b: ℕ, (m.mem.used(b) = false) × (u = Machine::mk(m.regs, m.roots, write(take(m.mem, b), m.roots(0), Word::adr(Adr::mk(b, 0)))))
     }
 
-    fn Swaps_there() → Machine → Machine → Sort {
+    fn SwapsThere() → Machine → Machine → Sort {
         λ m u => u == Machine::mk(m.regs, m.roots, write(write(m.mem, m.roots(0), m.mem.at(m.roots(1))), m.roots(1), m.mem.at(m.roots(0))))
     }
 
     // ## The two languages
 
     // `d` bounds how deep calls go. Every run that ends has such a bound.
-    fn Routine_does(L: Language(State), r: Routine) → State → State → Sort {
+    fn RoutineDoes(L: Language(State), r: Routine) → State → State → Sort {
         match r.body {
             code(own, c) =>
                 λ s u => ∃ v: State, Runs(L, c)(with_own(r.count, own, s))(None)(v) × (u = without_own(r.count, v)),
@@ -1850,12 +1850,12 @@ namespace Places {
         }
     }
 
-    fn Routine_acts(L: Language(Machine), r: Routine) → Machine → Machine → Sort {
+    fn RoutineActs(L: Language(Machine), r: Routine) → Machine → Machine → Sort {
         match r.body {
             code(own, c) =>
                 λ m u => ∃ b: ℕ, (m.mem.used(b) = false) × ∃ v: Machine, Runs(L, c)(with_frame(r.count, b, m))(None)(v) × (u = without_frame(b, m, v)),
-            fresh(last) => Builds_there(last),
-            swap => Swaps_there(),
+            fresh(last) => BuildsThere(last),
+            swap => SwapsThere(),
         }
     }
 
@@ -1863,7 +1863,7 @@ namespace Places {
         match d {
             0 => Language::mk(Does, λ _ _ _ => Empty, λ s r n => s.regs(r) == Cell::num(n)),
             _ + 1 with (deeper) =>
-                Language::mk(Does, λ c s t => Sent(G(c.routine).empty, c, s) × ∃ u: State, Routine_does(deeper, G(c.routine))(enter(c, s))(u) × (t = leave(c, s, u)), λ s r n => s.regs(r) == Cell::num(n)),
+                Language::mk(Does, λ c s t => Sent(G(c.routine).empty, c, s) × ∃ u: State, RoutineDoes(deeper, G(c.routine))(enter(c, s))(u) × (t = leave(c, s, u)), λ s r n => s.regs(r) == Cell::num(n)),
         }
     }
 
@@ -1871,7 +1871,7 @@ namespace Places {
         match d {
             0 => Language::mk(Acts, λ _ _ _ => Empty, λ m r n => m.regs(r) == Word::num(n)),
             _ + 1 with (deeper) =>
-                Language::mk(Acts, λ c m t => ∃ u: Machine, Routine_acts(deeper, G(c.routine))(enter_machine(c, m))(u) × (t = leave_machine(c, m, u)), λ m r n => m.regs(r) == Word::num(n)),
+                Language::mk(Acts, λ c m t => ∃ u: Machine, RoutineActs(deeper, G(c.routine))(enter_machine(c, m))(u) × (t = leave_machine(c, m, u)), λ m r n => m.regs(r) == Word::num(n)),
         }
     }
 

@@ -155,7 +155,7 @@ namespace Native::Owning::Outline {
         sh: Shown(a, size, g, s),
         us: List<Ty>,
     ):
-        All_numeric(us)
+        AllNumeric(us)
             → (ns: List<ℕ>)
             → (vs: Vals(us))
             → Args(g, us)(ns, vs)
@@ -224,7 +224,7 @@ namespace Native::Owning::Outline {
         { a: At }, { size: ℕ }, { g, h: Values }, { s: Places::State },
         sh: Shown(a, size, g, s),
         o: Native::Op,
-        plain: All_numeric(Native::takes(o)), gives_: Numeric(Native::gives(o)),
+        plain: AllNumeric(Native::takes(o)), gives_: Numeric(Native::gives(o)),
         ns: List<ℕ>, vs: Vals(Native::takes(o)),
         args: Args(g, Native::takes(o))(ns, vs),
         ok: no_values(a, Native::takes(o))(ns) = None<Not>,
@@ -259,15 +259,15 @@ namespace Native::Owning::Outline {
         { a: At }, { size: ℕ }, { g: Values }, { s: Places::State },
         sh: Shown(a, size, g, s),
         n: ℕ, o: Thing,
-        is_: Owners_at(g, n, o),
+        is_: OwnersAt(g, n, o),
         ok: new_owners(a, n) = None<Not>,
-    ): Same_tree(s.tree, o) {
-        let on: (now: Now) → a.now = now → Owned(now, g, s.tree) → Same_tree(s.tree, o) := λ now => match now {
+    ): SameTree(s.tree, o) {
+        let on: (now: Now) → a.now = now → Owned(now, g, s.tree) → SameTree(s.tree, o) := λ now => match now {
             these(ns) => λ e w => {
                 rw(e) in ok;
                 let ⟨p, h⟩ := w(n, is_yes(_, _, ok));
                 have same_: p = o := owners_inj(one_value(g, n, h.fst, is_));
-                Places::along(Same_tree(s.tree), same_, h.snd)
+                Places::along(SameTree(s.tree), same_, h.snd)
             },
             away(_, _, _, _) => λ e _ => { rw(e) in ok; Option::none_ne_some(_, ok.symm, _) },
         };
@@ -301,7 +301,7 @@ namespace Native::Owning::Outline {
     }
 
     // Something lies there, so it is a place, and the tree has the same thing.
-    struct Lies_at(s: Places::State, o: Thing, n: ℕ, p: Place, P: Thing → Sort) {
+    struct LiesAt(s: Places::State, o: Thing, n: ℕ, p: Place, P: Thing → Sort) {
         c: Places::Path,
         thing: Thing,
         is_: p = Some(c),
@@ -316,12 +316,12 @@ namespace Native::Owning::Outline {
         s: Places::State, o: Thing, n: ℕ, p: Place, P: Thing → Sort,
         h: Native::Owning::Is(o, p, P),
         reg: s.regs(n) = as_cell(p),
-        tree: Same_tree(s.tree, o),
-    ): Lies_at(s, o, n, p, P) {
+        tree: SameTree(s.tree, o),
+    ): LiesAt(s, o, n, p, P) {
         match p {
             None => Option::none_ne_some(_, h.snd.proof.fst, _),
             Some(c) =>
-                Lies_at::mk(c, h.snd.witness, Refl(), h.fst, reg, h.snd.proof.fst, tree(c).trans(tree_at(o, _, c, h.fst, h.snd.proof.fst)), h.snd.proof.snd),
+                LiesAt::mk(c, h.snd.witness, Refl(), h.fst, reg, h.snd.proof.fst, tree(c).trans(tree_at(o, _, c, h.fst, h.snd.proof.fst)), h.snd.proof.snd),
         }
     }
 
@@ -400,7 +400,7 @@ namespace Native::Owning::Outline {
         sh: Shown(a, size, g, s),
         o, old, new: Thing, c: Places::Path,
         x: Next(g, h, size, Value::mk(all(), put(c)(new, o))),
-        tree: Same_tree(s.tree, o),
+        tree: SameTree(s.tree, o),
         some: Some(c) = Some([]) → Empty,
         there_: find(c)(o) = Some(old),
         was: Leaf(old), now: Leaf(new),

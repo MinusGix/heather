@@ -1,5 +1,5 @@
 // **A program with a heap of a fixed size.** The twelve routines of the heap, in Heather and compiled, and what follows if a program has
-// them: `In_code`, all that the step asks of a heap.
+// them: `InCode`, all that the step asks of a heap.
 import native::native::{ Linked };
 import native::machine::parts::{ Native::Part, Native::part };
 import self::fixed_code;
@@ -13,24 +13,24 @@ namespace Native::Owning::InHeap {
     }
 
     // Structural per-element witness that every part in `xs` is present in `q`.
-    fn All_in_program(q: Program, xs: List<Part>) → Sort {
+    fn AllInProgram(q: Program, xs: List<Part>) → Sort {
         match xs {
             [] => Unit,
-            [x, ..rest] => (q(x.f) = Some(x.code)) × All_in_program(q, rest),
+            [x, ..rest] => (q(x.f) = Some(x.code)) × AllInProgram(q, rest),
         }
     }
 
     // Every part in `xs` is present in `q`.
-    fn Has_in_program(q: Program, xs: List<Part>) → Sort { ∀ x ∈ xs, q(x.f) = Some(x.code) }
+    fn HasInProgram(q: Program, xs: List<Part>) → Sort { ∀ x ∈ xs, q(x.f) = Some(x.code) }
 
-    theorem all_in_program_of(q: Program, xs: List<Part>, h: Has_in_program(q, xs)): All_in_program(q, xs) {
+    theorem all_in_program_of(q: Program, xs: List<Part>, h: HasInProgram(q, xs)): AllInProgram(q, xs) {
         match xs generalizing (h) {
             [] => (),
             [x, ..rest] => (h(x, Inl(Refl())), all_in_program_of(q, rest, λ y m => h(y, Inr(m)))),
         }
     }
 
-    theorem has_in_program_of(q: Program, xs: List<Part>, all: All_in_program(q, xs)): Has_in_program(q, xs) {
+    theorem has_in_program_of(q: Program, xs: List<Part>, all: AllInProgram(q, xs)): HasInProgram(q, xs) {
         match xs generalizing (all) {
             [] => λ _ m => match m {},
             [y, ..rest] => λ x m => match m {
@@ -41,7 +41,7 @@ namespace Native::Owning::InHeap {
     }
 
     // A program with these routines has all that they need.
-    fn Has_heap(q: Program) → Sort { Has_in_program(q, fixed_parts) }
+    fn HasHeap(q: Program) → Sort { HasInProgram(q, fixed_parts) }
 
     // Linked fixed-heap entry points exported to `fixed_heap`, `fixed_heap_of`, and sub-word item helpers.
     struct FixedLinked(q: Program) {
@@ -54,7 +54,7 @@ namespace Native::Owning::InHeap {
     }
 
     namespace FixedLinked {
-        fn of(q: Program, h: Has_heap(q)) → FixedLinked(q) {
+        fn of(q: Program, h: HasHeap(q)) → FixedLinked(q) {
             let (
                 p_mark, p_take, p_give, p_run, p_take_run, p_give_run, p_room_take, p_room_give, p_btake, p_bgive,
                 p_word, p_set_word, _,
@@ -83,8 +83,8 @@ namespace Native::Owning::InHeap {
         count: u64,
         s: Fixed(count),
         q: Program,
-        h: Has_heap(q),
-    ) → In_code::<Fixed(count)>(FixedHeap::code, Returns(q)) {
+        h: HasHeap(q),
+    ) → InCode::<Fixed(count)>(FixedHeap::code, Returns(q)) {
         let linked := FixedLinked::of(q, h);
         FixedHeap::in_code(count, s, q, linked.block_take, linked.block_give, linked.word, linked.set_word)
     }
@@ -100,11 +100,11 @@ namespace Native::Owning::InHeap {
     }
 
     // `q` contains all four packed-item routines for hardware width `w`.
-    fn Has_items_at(q: Program, w: StdWidth) → Sort { Has_in_program(q, fixed_item_parts.at(w)) }
+    fn HasItemsAt(q: Program, w: StdWidth) → Sort { HasInProgram(q, fixed_item_parts.at(w)) }
 
     // The routines for the widths that it uses.
-    fn Has_items(u: Uses, q: Program) → Sort {
-        ByWidth::All(λ w used => used → Has_items_at(q, w), u.to_width_map())
+    fn HasItems(u: Uses, q: Program) → Sort {
+        ByWidth::All(λ w used => used → HasItemsAt(q, w), u.to_width_map())
     }
 
     fn fixed_heap_of(
@@ -112,9 +112,9 @@ namespace Native::Owning::InHeap {
         count: u64,
         s: Fixed(count),
         q: Program,
-        h: Has_heap(q),
-        i: Has_items(u, q),
-    ) → In_code::<Fixed(count)>(FixedHeap::code_of(u), Returns(q)) {
+        h: HasHeap(q),
+        i: HasItems(u, q),
+    ) → InCode::<Fixed(count)>(FixedHeap::code_of(u), Returns(q)) {
         let linked := FixedLinked::of(q, h);
         FixedHeap::in_code_for(
             u, count, s, q,
@@ -160,7 +160,7 @@ namespace Native::Owning::InHeap {
     fn no_blocks → Contents { λ _ => None }
 
     // No block is in it yet, and the code can say how large it is.
-    fn Is_new({ count: u64 }, h: Fixed(count)) → Sort { FixedHeap::Fits(h) ∧ HasBlocks(h, h, no_blocks) }
+    fn IsNew({ count: u64 }, h: Fixed(count)) → Sort { FixedHeap::Fits(h) ∧ HasBlocks(h, h, no_blocks) }
 
     theorem fixed_new_long(
         { count: u64 }, words: List<u64>, room: 512 * count.toNat() <= words.len(), region: Region(count),
@@ -174,7 +174,7 @@ namespace Native::Owning::InHeap {
         count: u64, mem: List<u64>, room: 512 * count.toNat() <= mem.len(), region: Region(count),
         small: count.toNat() <= pow(2, 52),
         low: mem.len() < pow(2, 64),
-    ): Is_new(Fixed::new(mem, room, region, small)) {
+    ): IsNew(Fixed::new(mem, room, region, small)) {
         ⟨eq_subst_r(λ (n: ℕ) => n < pow(2, 64), fixed_new_long(mem, room, region, small), low), HasBlocks::mk([], _, Fixed::begins(mem, room, region, small), λ _ => Refl())⟩
     }
 }

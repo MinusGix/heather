@@ -49,18 +49,18 @@ namespace Native::Owning::InHeap {
     }
 
     // `vs` went to the routine for good, and their blocks lay at `sent`. In `after` some came back, at `came`.
-    struct Went<X>(C: Heap_code, H: Heap_is::<X>(C), was: Contents, given: List<ℕ>, now, h: Now, vals, t: Table<Value>, m: X, s: In_step(C, H, was, given, now, vals, t, m), vs, sent, came: List<ℕ>, after: Contents) {
-        on: Handed_on(now, h, vs),
+    struct Went<X>(C: HeapCode, H: HeapIs::<X>(C), was: Contents, given: List<ℕ>, now, h: Now, vals, t: Table<Value>, m: X, s: InStep(C, H, was, given, now, vals, t, m), vs, sent, came: List<ℕ>, after: Contents) {
+        on: HandedOn(now, h, vs),
         named: (c: ℕ) → Places::has(sent, c) → ∃ v: ℕ, Places::has(vs, v) × (s.who(c) = Some(v)),
         all_: (c, v: ℕ) → Places::has(vs, v) → s.who(c) = Some(v) → Places::has(sent, c),
-        rest: Rest_stays(s.bs, after, sent, came),
+        rest: RestStays(s.bs, after, sent, came),
         there: (c: ℕ) → Places::has(came, c) → There(after(c)),
     }
 
     // A block that isn't sent stays, and it is none of those that came back.
     theorem not_sent<X>(
-        { C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents }, { given: List<ℕ> }, { now, h: Now },
-        { vals, t: Table<Value> }, { m: X }, { s: In_step(C, H, was, given, now, vals, t, m) },
+        { C: HeapCode }, { H: HeapIs::<X>(C) }, { was: Contents }, { given: List<ℕ> }, { now, h: Now },
+        { vals, t: Table<Value> }, { m: X }, { s: InStep(C, H, was, given, now, vals, t, m) },
         { vs, sent, came: List<ℕ> }, { after: Contents },
         w: Went(C, H, was, given, now, h, vals, t, m, s, vs, sent, came, after),
         c: ℕ,
@@ -80,7 +80,7 @@ namespace Native::Owning::InHeap {
     // One that is still ours wasn't sent.
     theorem ours_not_sent(
         { now, h: Now }, { vs: List<ℕ> },
-        on: Handed_on(now, h, vs),
+        on: HandedOn(now, h, vs),
         v: ℕ,
         mine: Places::has(h.ours, v),
     ): Places::has(vs, v) = false {
@@ -88,8 +88,8 @@ namespace Native::Owning::InHeap {
     }
 
     theorem mine_stays<X>(
-        { C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents }, { given: List<ℕ> }, { now, h: Now },
-        { vals, t: Table<Value> }, { m: X }, { s: In_step(C, H, was, given, now, vals, t, m) },
+        { C: HeapCode }, { H: HeapIs::<X>(C) }, { was: Contents }, { given: List<ℕ> }, { now, h: Now },
+        { vals, t: Table<Value> }, { m: X }, { s: InStep(C, H, was, given, now, vals, t, m) },
         { vs, sent, came: List<ℕ> }, { after: Contents },
         w: Went(C, H, was, given, now, h, vals, t, m, s, vs, sent, came, after),
         c, v: ℕ,
@@ -101,8 +101,8 @@ namespace Native::Owning::InHeap {
 
     // One that isn't ours at all stays too.
     theorem theirs_stays<X>(
-        { C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents }, { given: List<ℕ> }, { now, h: Now },
-        { vals, t: Table<Value> }, { m: X }, { s: In_step(C, H, was, given, now, vals, t, m) },
+        { C: HeapCode }, { H: HeapIs::<X>(C) }, { was: Contents }, { given: List<ℕ> }, { now, h: Now },
+        { vals, t: Table<Value> }, { m: X }, { s: InStep(C, H, was, given, now, vals, t, m) },
         { vs, sent, came: List<ℕ> }, { after: Contents },
         w: Went(C, H, was, given, now, h, vals, t, m, s, vs, sent, came, after),
         c: ℕ,
@@ -123,8 +123,8 @@ namespace Native::Owning::InHeap {
     }
 
     theorem call_tidy<X>(
-        { C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents }, { given: List<ℕ> }, { now, h: Now },
-        { vals, t: Table<Value> }, { m: X }, { s: In_step(C, H, was, given, now, vals, t, m) },
+        { C: HeapCode }, { H: HeapIs::<X>(C) }, { was: Contents }, { given: List<ℕ> }, { now, h: Now },
+        { vals, t: Table<Value> }, { m: X }, { s: InStep(C, H, was, given, now, vals, t, m) },
         { vs, sent, came: List<ℕ> }, { after: Contents },
         w: Went(C, H, was, given, now, h, vals, t, m, s, vs, sent, came, after),
     ): Tidy(framed(was, came, after), without(given, came), kept_names(h.ours, s.who), after) {
@@ -179,7 +179,7 @@ namespace Native::Owning::InHeap {
     }
 
     // What the step knows behind the call, and what the new code has there. `u` has the heap `m2`.
-    struct Behind_call<X>(C: Heap_code, H: Heap_is::<X>(C), now, h, next: Now, t, u: Table<Value>, m2: X) {
+    struct BehindCall<X>(C: HeapCode, H: HeapIs::<X>(C), now, h, next: Now, t, u: Table<Value>, m2: X) {
         size: u.size = next.size,
         heap: vals_at(u, next.heap) = Some(H.moving(m2)),
         heap_long: next.heap.len() = C.moving.len(),
@@ -192,15 +192,15 @@ namespace Native::Owning::InHeap {
     }
 
     theorem call_stands<X>(
-        { C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents }, { given: List<ℕ> }, { now, h, next: Now },
-        { vals, t, u: Table<Value> }, { m, m2: X }, { s: In_step(C, H, was, given, now, vals, t, m) },
+        { C: HeapCode }, { H: HeapIs::<X>(C) }, { was: Contents }, { given: List<ℕ> }, { now, h, next: Now },
+        { vals, t, u: Table<Value> }, { m, m2: X }, { s: InStep(C, H, was, given, now, vals, t, m) },
         { vs, sent, came: List<ℕ> }, { after: Contents },
         w: Went(C, H, was, given, now, h, vals, t, m, s, vs, sent, came, after),
-        b: Behind_call(C, H, now, h, next, t, u, m2),
+        b: BehindCall(C, H, now, h, next, t, u, m2),
         v: ℕ, x: Value, p: Where,
     ):
-        Stands_at(now, t, was, given, s.who, s.bs, v, x, p)
-            → Stands_at(next, u, framed(was, came, after), without(given, came), kept_names(h.ours, s.who), after, v, x, p)
+        StandsAt(now, t, was, given, s.who, s.bs, v, x, p)
+            → StandsAt(next, u, framed(was, came, after), without(given, came), kept_names(h.ours, s.who), after, v, x, p)
     {
         let g := b.grows;
         have ours: Places::has(next.ours, v) = Places::has(h.ours, v) :=
@@ -213,11 +213,11 @@ namespace Native::Owning::InHeap {
                 true => {
                     have mine: Places::has(now.ours, v) := ours_before(w.on, v, e);
                     let k := st.proof.snd(cong_fn(λ (b: Bool) => b || Places::has(now.lent, v), mine));
-                    have name: Has_name(wide, s.who, v, k.at_, st.witness) := match k.whose {
+                    have name: HasName(wide, s.who, v, k.at_, st.witness) := match k.whose {
                         Inl(x) => x.snd,
                         Inr(no) => impossible_tf(mine.symm.trans(no.fst)),
                     };
-                    Block_here::mk(k.at_, k.n, g(_, _, k.begins), g(_, _, k.places), Lies::mk(k.lies.size, λ some => lies_too(k.lies.there(some), mine_stays(w, _, v, e, name(some)).snd)), Inl((ours.trans(e), λ some => kept_name(h.ours, s.who, _, v, name(some), e))))
+                    BlockHere::mk(k.at_, k.n, g(_, _, k.begins), g(_, _, k.places), Lies::mk(k.lies.size, λ some => lies_too(k.lies.there(some), mine_stays(w, _, v, e, name(some)).snd)), Inl((ours.trans(e), λ some => kept_name(h.ours, s.who, _, v, name(some), e))))
                 },
                 false => {
                     have is_lent: Places::has(now.lent, v) :=
@@ -225,7 +225,7 @@ namespace Native::Owning::InHeap {
                     let not_ours := s.lent(v, is_lent).fst;
                     let k :=
                         st.proof.snd(cong_fn(λ (b: Bool) => b || Places::has(now.lent, v), not_ours).trans(is_lent));
-                    have theirs: Lent_block(wide, was, given, k.at_, st.witness) := match k.whose {
+                    have theirs: LentBlock(wide, was, given, k.at_, st.witness) := match k.whose {
                         Inl(no) => impossible_tf(no.fst.symm.trans(not_ours)),
                         Inr(x) => x.snd,
                     };
@@ -233,7 +233,7 @@ namespace Native::Owning::InHeap {
                         let l := theirs.stays(some);
                         theirs_stays(w, _, l.fst, some_there(l.snd.here))
                     };
-                    Block_here::mk(k.at_, k.n, g(_, _, k.begins), g(_, _, k.places), Lies::mk(k.lies.size, λ some => lies_too(theirs.stays(some).snd, stays(some).snd)), Inr((ours.trans(e), Lent_block::mk(λ some => {
+                    BlockHere::mk(k.at_, k.n, g(_, _, k.begins), g(_, _, k.places), Lies::mk(k.lies.size, λ some => lies_too(theirs.stays(some).snd, stays(some).snd)), Inr((ours.trans(e), LentBlock::mk(λ some => {
                         let l := theirs.stays(some);
                         (still_not_given(given, came, _, l.fst), lies_too(l.snd, framed_out(was, came, after, _, stays(some).fst)))
                     }))))
@@ -244,8 +244,8 @@ namespace Native::Owning::InHeap {
 
     // **After the call the new code is in step again,** and the blocks that came back are somebody else's for now.
     fn call_step<X>(
-        { C: Heap_code },
-        { H: Heap_is::<X>(C) },
+        { C: HeapCode },
+        { H: HeapIs::<X>(C) },
         { was: Contents },
         { given: List<ℕ> },
         { now, h: Now },
@@ -254,14 +254,14 @@ namespace Native::Owning::InHeap {
         u: Table<Value>,
         { m: X },
         m2: X,
-        { s: In_step(C, H, was, given, now, vals, t, m) },
+        { s: InStep(C, H, was, given, now, vals, t, m) },
         { vs, sent, came: List<ℕ> },
         { after: Contents },
         w: Went(C, H, was, given, now, h, vals, t, m, s, vs, sent, came, after),
-        b: Behind_call(C, H, now, h, next, t, u, m2),
+        b: BehindCall(C, H, now, h, next, t, u, m2),
         holds: H.Holds(m2, after),
-    ) → In_step(C, H, framed(was, came, after), without(given, came), next, vals, u, m2) {
-        In_step::mk(
+    ) → InStep(C, H, framed(was, came, after), without(given, came), next, vals, u, m2) {
+        InStep::mk(
             kept_names(h.ours, s.who),
             after,
             holds,
@@ -270,7 +270,7 @@ namespace Native::Owning::InHeap {
             vals_grow(b.grows, _)(_, s.steady),
             b.heap,
             b.heap_long,
-            λ v x is => carry(λ (p: Where) => Stands_at(next, u, framed(was, came, after), without(given, came), kept_names(h.ours, s.who), after, v, x, p), _, _, cong_fn(λ (f: ℕ → Where) => f(v), b.places).symm, call_stands(w, b, v, x, now.places(v))(s.values(v, x, is))),
+            λ v x is => carry(λ (p: Where) => StandsAt(next, u, framed(was, came, after), without(given, came), kept_names(h.ours, s.who), after, v, x, p), _, _, cong_fn(λ (f: ℕ → Where) => f(v), b.places).symm, call_stands(w, b, v, x, now.places(v))(s.values(v, x, is))),
             λ c v has_ => {
                 let k := of_kept(h.ours, s.who, c, v, has_);
                 let o := s.owned(c, v, k.snd);
@@ -289,14 +289,14 @@ namespace Native::Owning::InHeap {
 
     // **What the label gets,** seen from before the call. In `all` everything that nobody needs has gone back.
     theorem handed_after<X>(
-        { C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents }, { given: List<ℕ> }, { now, h, next: Now },
-        { vals, t, u: Table<Value> }, { m, m2: X }, { s: In_step(C, H, was, given, now, vals, t, m) },
+        { C: HeapCode }, { H: HeapIs::<X>(C) }, { was: Contents }, { given: List<ℕ> }, { now, h, next: Now },
+        { vals, t, u: Table<Value> }, { m, m2: X }, { s: InStep(C, H, was, given, now, vals, t, m) },
         { vs, sent: List<ℕ> }, { after: Contents }, { blocks: List<Option<ℕ>> },
         w: Went(C, H, was, given, now, h, vals, t, m, s, vs, sent, there_are(blocks), after),
-        b: Behind_call(C, H, now, h, next, t, u, m2),
+        b: BehindCall(C, H, now, h, next, t, u, m2),
         holds: H.Holds(m2, after),
         to: Label, { all: Now }, { u2: Table<Value> }, { m3: X },
-        s4: In_step(C, H, framed(was, there_are(blocks), after), without(given, there_are(blocks)), all, vals, u2, m3),
+        s4: InStep(C, H, framed(was, there_are(blocks), after), without(given, there_are(blocks)), all, vals, u2, m3),
         kept: (v: ℕ) → Places::has(to.keeps, v) → Places::has(next.ours, v),
         gave: Gave(next, all, without(next.ours, to.keeps)),
         stayed: Stayed(next, all, kept_names(h.ours, s.who), s4.who, after, s4.bs, vals.size),
@@ -304,7 +304,7 @@ namespace Native::Owning::InHeap {
         values_: Kept(after, zs, values, blocks),
         apart: NoDup(there_are(blocks)),
         ys: List<Value>,
-        heap: Heap_comes(C, H, t, to.heap, m3, values, ys),
+        heap: HeapComes(C, H, t, to.heap, m3, values, ys),
     ): Handed(C, H, was, given, now, t, s.who, s.bs, to, zs, ys) {
         let came := there_are(blocks);
         let keeps := to.keeps;

@@ -167,28 +167,28 @@ namespace Native::Owning::InHeap {
     // `o` was allowed for `v`, and the new code is in step again, with the result. Then the rest gets on, and what is due there
     // is due here.
     theorem after_op<X>(
-        { C: Heap_code }, { D: Does }, A: Around::<X>(C, D), outs: Ways, ts: Scope, o: Native::Op,
+        { C: HeapCode }, { D: Does }, A: Around::<X>(C, D), outs: Ways, ts: Scope, o: Native::Op,
         xs: Native::Places(ts, native::op::Native::takes(o)), rest: Code(outs, ts.push(native::op::Native::gives(o))),
-        b: Right_for(A, outs, ts.push(native::op::Native::gives(o)), rest),
+        b: RightFor(A, outs, ts.push(native::op::Native::gives(o)), rest),
         ls: List<Label>,
         long: ls.len() = outs.len(),
-        now: Now, e: Env(ts), t: Table<Value>, m: X, s: In_step(C, A.K.is_, A.was, A.given, now, e.vals, t, m),
-        fits: Labels_fit(ls, e.vals, t),
-        gets: Gets_there(outs, Native::Goes(A.does_, outs, ts, Code::set(outs, ts, o, xs, rest))(e), Asks(A.does_, A.asks, outs, ts, Code::set(outs, ts, o, xs, rest))(e)),
+        now: Now, e: Env(ts), t: Table<Value>, m: X, s: InStep(C, A.K.is_, A.was, A.given, now, e.vals, t, m),
+        fits: LabelsFit(ls, e.vals, t),
+        gets: GetsThere(outs, Native::Goes(A.does_, outs, ts, Code::set(outs, ts, o, xs, rest))(e), Asks(A.does_, A.asks, outs, ts, Code::set(outs, ts, o, xs, rest))(e)),
         fine: native::op::Native::Fine(o)(Native::read(native::op::Native::takes(o), e)(xs)),
         few: (n: Wanted) → asks_here(o)(Native::read(native::op::Native::takes(o), e)(xs))(n) → n.count < pow(2, 64),
         next: Now, d: Raw,
         went: place(C, A.plans, A.mine, outs, ts.push(native::op::Native::gives(o)), rest)(ls, next) = Out::ok(d),
         u: Table<Value>, m2: X,
         g: Grows(t, u),
-        s2: In_step(C, A.K.is_, A.was, A.given, next, e.vals.push(Value::mk(native::op::Native::gives(o), native::op::Native::compute(o)(Native::read(native::op::Native::takes(o), e)(xs)))), u, m2),
+        s2: InStep(C, A.K.is_, A.was, A.given, next, e.vals.push(Value::mk(native::op::Native::gives(o), native::op::Native::compute(o)(Native::read(native::op::Native::takes(o), e)(xs)))), u, m2),
         stayed: Stayed(now, next, s.who, s2.who, s.bs, s2.bs, e.vals.size),
     ):
-        Ends(D, d, u, Good_end(A, now, t, s.who, s.bs, ls, outs, Native::Goes(A.does_, outs, ts, Code::set(outs, ts, o, xs, rest))(e), Asks(A.does_, A.asks, outs, ts, Code::set(outs, ts, o, xs, rest))(e)))
+        Ends(D, d, u, GoodEnd(A, now, t, s.who, s.bs, ls, outs, Native::Goes(A.does_, outs, ts, Code::set(outs, ts, o, xs, rest))(e), Asks(A.does_, A.asks, outs, ts, Code::set(outs, ts, o, xs, rest))(e)))
     {
         let v := Native::read(native::op::Native::takes(o), e)(xs);
         let e2 := Native::push(e, native::op::Native::compute(o)(v));
-        have gets2: Gets_there(outs, Native::Goes(A.does_, outs, ts.push(native::op::Native::gives(o)), rest)(e2), Asks(A.does_, A.asks, outs, ts.push(native::op::Native::gives(o)), rest)(e2)) := match gets {
+        have gets2: GetsThere(outs, Native::Goes(A.does_, outs, ts.push(native::op::Native::gives(o)), rest)(e2), Asks(A.does_, A.asks, outs, ts.push(native::op::Native::gives(o)), rest)(e2)) := match gets {
             Inl(left) => Inl(⟨left.witness, left.proof.snd⟩),
             Inr(out) => match out.proof.proof.snd {
                 Inl(here) => false_elim(not_both(_, few(_, here.fst), out.proof.proof.fst)),
@@ -201,7 +201,7 @@ namespace Native::Owning::InHeap {
     }
 
     theorem set_ordinary(
-        C: Heap_code, o: Native::Op, n: ℕ, ns: List<ℕ>, ls: List<Label>, mine: List<Lent>, now: Now, more: Now → Out,
+        C: HeapCode, o: Native::Op, n: ℕ, ns: List<ℕ>, ls: List<Label>, mine: List<Lent>, now: Now, more: Now → Out,
     ): is_block_op(o) = false → set_out(C, o, n, ns, ls, mine, now, more) = ordinary(o, n, ns, now, more) {
         match o {
             owning(o) => match o {
@@ -236,7 +236,7 @@ namespace Native::Owning::InHeap {
         D: Does, C: Comes, outs: Ways, ts: Scope, o: Native::Op, xs: Native::Places(ts, native::op::Native::takes(o)),
         rest: Code(outs, ts.push(native::op::Native::gives(o))), e: Env(ts),
         never: (n: Wanted) → asks_here(o)(Native::read(native::op::Native::takes(o), e)(xs))(n) → Empty,
-        gets: Gets_there(outs, Native::Goes(D, outs, ts, Code::set(outs, ts, o, xs, rest))(e), Asks(D, C, outs, ts, Code::set(outs, ts, o, xs, rest))(e)),
+        gets: GetsThere(outs, Native::Goes(D, outs, ts, Code::set(outs, ts, o, xs, rest))(e), Asks(D, C, outs, ts, Code::set(outs, ts, o, xs, rest))(e)),
     ): native::op::Native::Fine(o)(Native::read(native::op::Native::takes(o), e)(xs)) {
         match gets {
             Inl(left) => left.proof.fst,
@@ -257,11 +257,11 @@ namespace Native::Owning::InHeap {
     }
 
     theorem ordinary_right<X>(
-        { C: Heap_code }, { D: Does }, A: Around::<X>(C, D), outs: Ways, ts: Scope, o: Native::Op,
+        { C: HeapCode }, { D: Does }, A: Around::<X>(C, D), outs: Ways, ts: Scope, o: Native::Op,
         xs: Native::Places(ts, native::op::Native::takes(o)), rest: Code(outs, ts.push(native::op::Native::gives(o))),
-        b: Right_for(A, outs, ts.push(native::op::Native::gives(o)), rest),
+        b: RightFor(A, outs, ts.push(native::op::Native::gives(o)), rest),
         plain: is_block_op(o) = false,
-    ): Right_at(A, outs, ts, Code::set(outs, ts, o, xs, rest), set_step(A, outs, ts, o, xs, rest)) {
+    ): RightAt(A, outs, ts, Code::set(outs, ts, o, xs, rest), set_step(A, outs, ts, o, xs, rest)) {
         λ ls long now d is e t m s fits gets => {
             let now1 := at_value(ts.size, now);
             let s1 := at_step(s, ts.size);
@@ -291,7 +291,7 @@ namespace Native::Owning::InHeap {
             let run :=
                 after_op(A, outs, ts, o, xs, rest, b, ls, long, now1, e, t, m, s1, fits, gets, fine, λ n asks => false_elim(never(n, asks)), next(e.vals.size), c.inner, went, u, m, grows_one(t, z), s2, stayed_same(now1, next(e.vals.size), s1.who, s1.bs, e.vals.size, λ _ _ is => is));
             let q := Code::set(outs, ts, o, xs, rest);
-            carry(λ (d: Raw) => Ends(D, d, t, Good_end(A, now, t, s.who, s.bs, ls, outs, Native::Goes(A.does_, outs, ts, q)(e), Asks(A.does_, A.asks, outs, ts, q)(e))), _, _, c.is_, ends_as(ends_set(D, o, f.ns, v, args, fine, run), loop_from_value(ts.size, fits)))
+            carry(λ (d: Raw) => Ends(D, d, t, GoodEnd(A, now, t, s.who, s.bs, ls, outs, Native::Goes(A.does_, outs, ts, q)(e), Asks(A.does_, A.asks, outs, ts, q)(e))), _, _, c.is_, ends_as(ends_set(D, o, f.ns, v, args, fine, run), loop_from_value(ts.size, fits)))
         }
     }
 }

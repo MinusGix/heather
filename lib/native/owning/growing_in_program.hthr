@@ -1,5 +1,5 @@
 // **A program with the memory that asks Linux.** Its routines, in Heather and compiled, and what follows if a program has them:
-// `In_code`, all that the step asks of a heap. `fixed_in_program` has the same for a room of a fixed size.
+// `InCode`, all that the step asks of a heap. `fixed_in_program` has the same for a room of a fixed size.
 import native::native::{ Linked };
 import self::growing_code;
 import self::parts_in_memory;
@@ -25,19 +25,19 @@ namespace Native::Owning::InHeap {
     }
 
     // A program has these.
-    fn Has_parts(parts, xs: List<Part>) → Sort {
+    fn HasParts(parts, xs: List<Part>) → Sort {
         ∀ x: Part, ∀ i: ℕ, xs.get(i) = Some(x) → program_of(parts)(x.f) = Some(x.code)
     }
 
     // Structural per-element witness that every part in `xs` is present in `program_of(parts)`.
-    fn All_in(parts, xs: List<Part>) → Sort {
+    fn AllIn(parts, xs: List<Part>) → Sort {
         match xs {
             [] => Unit,
-            [x, ..rest] => (program_of(parts)(x.f) = Some(x.code)) × All_in(parts, rest),
+            [x, ..rest] => (program_of(parts)(x.f) = Some(x.code)) × AllIn(parts, rest),
         }
     }
 
-    theorem all_in_of_has(parts, xs: List<Part>, h: Has_parts(parts, xs)): All_in(parts, xs) {
+    theorem all_in_of_has(parts, xs: List<Part>, h: HasParts(parts, xs)): AllIn(parts, xs) {
         match xs generalizing (h) {
             [] => (),
             [x, ..rest] => (h(x, 0, Refl()), all_in_of_has(parts, rest, λ y i eq => h(y, Succ(i), eq))),
@@ -45,17 +45,17 @@ namespace Native::Owning::InHeap {
     }
 
     // Structural per-element witness that none of the routines in `fs` is defined in `program_of(parts)`.
-    fn None_in(parts: List<Part>, fs: List<Native::Routine>) → Sort {
+    fn NoneIn(parts: List<Part>, fs: List<Native::Routine>) → Sort {
         match fs {
             [] => Unit,
-            [f, ..rest] => (program_of(parts)(f) = None) × None_in(parts, rest),
+            [f, ..rest] => (program_of(parts)(f) = None) × NoneIn(parts, rest),
         }
     }
 
     theorem none_in_of_doors(
         parts: List<Part>, fs: List<Native::Routine>,
         h: none_named(parts, fs),
-    ): None_in(parts, fs) {
+    ): NoneIn(parts, fs) {
         match fs generalizing (h) {
             [] => (),
             [f, ..rest] => {
@@ -66,8 +66,8 @@ namespace Native::Owning::InHeap {
     }
 
     // What is known of a program that has them.
-    struct Has_growing(parts: List<Part>) {
-        all: Has_parts(parts, growing_parts),
+    struct HasGrowing(parts: List<Part>) {
+        all: HasParts(parts, growing_parts),
         doors: none_named(parts, entered),
     }
 
@@ -82,7 +82,7 @@ namespace Native::Owning::InHeap {
     }
 
     namespace GrowingLinked {
-        fn of(parts: List<Part>, h: Has_growing(parts)) → GrowingLinked(program_of(parts)) {
+        fn of(parts: List<Part>, h: HasGrowing(parts)) → GrowingLinked(program_of(parts)) {
             let q := program_of(parts);
             let (d_take, d_new, d_give, d_ask, _) := none_in_of_doors(parts, entered, h.doors);
             let (
@@ -148,10 +148,10 @@ namespace Native::Owning::InHeap {
 
     priv theorem all_in_items(
         u: Uses, parts: List<Part>,
-        i: Has_parts(parts, growing_items_of(u)),
+        i: HasParts(parts, growing_items_of(u)),
         w: StdWidth,
         used: u.to_width_map().at(w),
-    ): All_in(parts, growing_item_parts.at(w)) {
+    ): AllIn(parts, growing_item_parts.at(w)) {
         all_in_of_has(parts, growing_item_parts.at(w), λ x k at_k => {
             have in_all: x ∈ growing_items_of(u) :=
                 ByWidth::mem_collect(u.to_width_map(), growing_item_parts, x).mpr(⟨w, used, nth_mem(_, k, x, at_k)⟩);
@@ -165,9 +165,9 @@ namespace Native::Owning::InHeap {
         u: Uses,
         linux: std::world::thing::Thing,
         parts: List<Part>,
-        h: Has_growing(parts),
-        i: Has_parts(parts, growing_items_of(u)),
-    ) → In_code::<Growing>(GrowingHeap::code_of(u), Returns(program_of(parts))) {
+        h: HasGrowing(parts),
+        i: HasParts(parts, growing_items_of(u)),
+    ) → InCode::<Growing>(GrowingHeap::code_of(u), Returns(program_of(parts))) {
         let q := program_of(parts);
         let linked := GrowingLinked::of(parts, h);
         GrowingHeap::in_code_for(
@@ -208,8 +208,8 @@ namespace Native::Owning::InHeap {
 
     // It has no blocks.
     theorem growing_is_new(
-        u: Uses, linux: std::world::thing::Thing, parts: List<Part>, h: Has_growing(parts),
-        i: Has_parts(parts, growing_items_of(u)),
+        u: Uses, linux: std::world::thing::Thing, parts: List<Part>, h: HasGrowing(parts),
+        i: HasParts(parts, growing_items_of(u)),
     ): growing_heap(u, linux, parts, h, i).is_.Holds(Growing::new(linux), no_blocks) {
         ⟨(), HasBlocks::mk([], _, Growing::begins(linux), λ _ => Refl())⟩
     }

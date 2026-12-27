@@ -39,7 +39,7 @@ namespace Native::Owning::InHeap {
         first_table(mem, vs).push(count_value(count)).push(words_value(words))
     }
 
-    struct Heap_table(n: ℕ, mem: List<u64>, vs: List<Value>, count: u64, words: List<u64>) {
+    struct HeapTable(n: ℕ, mem: List<u64>, vs: List<Value>, count: u64, words: List<u64>) {
         size: heap_table(mem, vs, count, words).size = n + 3,
         args: vals_at(heap_table(mem, vs, count, words), [n + 1, n + 2, ..Outline::from_on(1, n)]) = Some([count_value(count), words_value(words), ..vs]),
     }
@@ -50,7 +50,7 @@ namespace Native::Owning::InHeap {
 
     theorem heap_there(
         mem: List<u64>, vs: List<Value>, count: u64, words: List<u64>,
-    ): Heap_table(vs.len(), mem, vs, count, words) {
+    ): HeapTable(vs.len(), mem, vs, count, words) {
         let n := vs.len();
         let t0 := first_table(mem, vs);
         let t1 := t0.push(count_value(count));
@@ -63,7 +63,7 @@ namespace Native::Owning::InHeap {
             grows_one(t1, words_value(words))(n + 1, _, cong_fn(t1.get(), s0.symm).trans(Table::get_newest(t0, count_value(count))));
         have w: t2.get(n + 2) = Some(words_value(words)) :=
             cong_fn(t2.get(), s1.symm).trans(Table::get_newest(t1, words_value(words)));
-        Heap_table::mk(and_one(2, s1), vals_cons(c, vals_cons(w, vals_grow(λ x y is => grows_one(t1, words_value(words))(x, y, grows_one(t0, count_value(count))(x, y, is)), Outline::from_on(1, n))(vs, things))))
+        HeapTable::mk(and_one(2, s1), vals_cons(c, vals_cons(w, vals_grow(λ x y is => grows_one(t1, words_value(words))(x, y, grows_one(t0, count_value(count))(x, y, is)), Outline::from_on(1, n))(vs, things))))
     }
 
     // First the heap is made.
@@ -74,7 +74,7 @@ namespace Native::Owning::InHeap {
         vs: List<Value>,
         count: u64,
         words: List<u64>,
-        made: Does_so(D, Fixed::new::native.routine, [count_value(count), words_value(mem)], 0, [words_value(words)]),
+        made: DoesSo(D, Fixed::new::native.routine, [count_value(count), words_value(mem)], 0, [words_value(words)]),
         ends: Raw,
         on: Ends(D, ends, heap_table(mem, vs, count, words), Q),
     ) → Ends(D, Raw::set(Native::Op::word(Width::w64, count), [], Raw::block([Buf], Raw::call(Fixed::new::native.routine, [vs.len() + 1, 0], [0]), ends)), first_table(mem, vs), Q) {
@@ -106,7 +106,7 @@ namespace Native::Owning::InHeap {
         f: Native::Routine,
         us, ws: List<Ty>,
         ran: Raw,
-        does_: Does_so(D, f, [count_value(count), words_value(words), ..vs], 0, [words_value(after), ..ys]),
+        does_: DoesSo(D, f, [count_value(count), words_value(words), ..vs], 0, [words_value(after), ..ys]),
     ) → Ends(D, Raw::block(us, Raw::block(ws, Raw::call(f, [vs.len() + 1, vs.len() + 2, ..Outline::from_on(1, vs.len())], [0, 1]), did_end(vs.len(), k)), ran), heap_table(mem, vs, count, words), λ j zs => (j = 0) × (zs = ys)) {
         let n := vs.len();
         let h := heap_there(mem, vs, count, words);
@@ -175,8 +175,8 @@ namespace Native::Owning::InHeap {
         there: ts.get(at_) = Some(e),
         f: Native::Routine,
         us, ws: List<Ty>,
-        does_: Does_so(D, f, [count_value(count), words_value(words), ..vs], 1, [words_value(after), ..ts]),
-        writes: Does_so(D, Errors::out_of_memory::native.routine, [e], 0, [bad, e2]),
+        does_: DoesSo(D, f, [count_value(count), words_value(words), ..vs], 1, [words_value(after), ..ts]),
+        writes: DoesSo(D, Errors::out_of_memory::native.routine, [e], 0, [bad, e2]),
     ) → Ends(D, Raw::block(us, Raw::block(ws, Raw::call(f, [vs.len() + 1, vs.len() + 2, ..Outline::from_on(1, vs.len())], [0, 1]), did_end(vs.len(), k)), ran_end(vs.len(), k, at_)), heap_table(mem, vs, count, words), λ j zs => (j = 0) × (zs = [bad, ..ts.replace(at_, e2)])) {
         let n := vs.len();
         let m := n + 4 + k;

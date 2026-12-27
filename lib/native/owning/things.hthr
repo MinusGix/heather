@@ -22,7 +22,7 @@ namespace Native::Owning {
     }
 
     // A block is a list of places. `None` is one that nobody has written yet.
-    fn Held_item(i: Item) → Sort {
+    fn HeldItem(i: Item) → Sort {
         match i {
             word(n) => BitVec(n),
             beside(_, _) with (a, b) => a × b,
@@ -64,7 +64,7 @@ namespace Native::Owning {
             place => Place,
             look => Place,
             owners => Thing,
-            block(i) => List<Option<Held_item(i)>>,
+            block(i) => List<Option<HeldItem(i)>>,
         }
     }
 

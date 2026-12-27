@@ -3,7 +3,7 @@
 //
 // A block becomes two words: where it begins, and how many places it has. The heap goes along as one more value, or a
 // few of them. To take a block, to give it back, and to read or write a place are calls of four routines of the heap, and
-// this is all that is known of it here (`Heap_code`). Taking can run out of memory. For that each routine gets one more
+// this is all that is known of it here (`HeapCode`). Taking can run out of memory. For that each routine gets one more
 // way to return, the last one.
 //
 // The step knows which blocks are *ours* at each point: each of them has to be handed on or given back. A block that
@@ -110,7 +110,7 @@ namespace Native::Owning::InHeap {
     // # The heap
 
     // Four routines for the blocks whose items have one width: take, give back, read an item, write one.
-    struct Item_names {
+    struct ItemNames {
         take_: ℕ,
         give_: ℕ,
         read_: ℕ,
@@ -120,23 +120,23 @@ namespace Native::Owning::InHeap {
     // What the new code has to know of a heap: the types of its value, and the names of four routines for each width of items that
     // it has blocks for. What never changes of it, such as its size, is `steady`, and what each change gives anew is `moving`.
     // A heap of one size is a number and a buffer. One that asks Linux is a thing from outside, and a number.
-    struct Heap_code {
+    struct HeapCode {
         steady: List<Ty>,
         moving: List<Ty>,
-        items_: Width → Option<Item_names>,
+        items_: Width → Option<ItemNames>,
     }
 
-    fn has_width(C: Heap_code, w: Width) → Bool { C.items_(w).is_some() }
+    fn has_width(C: HeapCode, w: Width) → Bool { C.items_(w).is_some() }
 
-    fn names_for(C: Heap_code, w: Width) → Item_names {
+    fn names_for(C: HeapCode, w: Width) → ItemNames {
         match C.items_(w) {
-            None => Item_names::mk(0, 0, 0, 0),
+            None => ItemNames::mk(0, 0, 0, 0),
             Some(names) => names,
         }
     }
 
     // Only blocks of 64-bit words.
-    fn only_words(names: Item_names, w: Width) → Option<Item_names> {
+    fn only_words(names: ItemNames, w: Width) → Option<ItemNames> {
         match w {
             w64 => Some(names),
             _ => None,
@@ -144,21 +144,21 @@ namespace Native::Owning::InHeap {
     }
 
     // It gets `a` and `b`, and takes `a + b` places. First it says if there were so many, and then where they begin.
-    fn take_routine(C: Heap_code, w: Width) → Native::Routine {
+    fn take_routine(C: HeapCode, w: Width) → Native::Routine {
         Native::Routine::mk(names_for(C, w).take_, C.steady ++ C.moving ++ [w64_, w64_], [[Ty::bit, w64_, ..C.moving]])
     }
 
     // Where a block begins, and how many places it has.
-    fn give_routine(C: Heap_code, w: Width) → Native::Routine {
+    fn give_routine(C: HeapCode, w: Width) → Native::Routine {
         Native::Routine::mk(names_for(C, w).give_, C.steady ++ C.moving ++ [w64_, w64_], [C.moving])
     }
 
     // Where it begins, and which place.
-    fn read_routine(C: Heap_code, w: Width) → Native::Routine {
+    fn read_routine(C: HeapCode, w: Width) → Native::Routine {
         Native::Routine::mk(names_for(C, w).read_, C.steady ++ C.moving ++ [w64_, w64_], [[Ty::word(w)]])
     }
 
-    fn write_routine(C: Heap_code, w: Width) → Native::Routine {
+    fn write_routine(C: HeapCode, w: Width) → Native::Routine {
         Native::Routine::mk(names_for(C, w).write_, C.steady ++ C.moving ++ [w64_, w64_, Ty::word(w)], [C.moving])
     }
 
@@ -200,15 +200,15 @@ namespace Native::Owning::InHeap {
         }
     }
 
-    fn with_heap(C: Heap_code, b: Bool, us: List<Ty>) → List<Ty> { Bool::select(b, C.moving ++ flat(us), flat(us)) }
+    fn with_heap(C: HeapCode, b: Bool, us: List<Ty>) → List<Ty> { Bool::select(b, C.moving ++ flat(us), flat(us)) }
 
     // How a routine returns that has run out: with the heap, and what it was lent from outside.
-    fn ran_out(C: Heap_code, params: List<Ty>) → List<Ty> {
+    fn ran_out(C: HeapCode, params: List<Ty>) → List<Ty> {
         C.moving ++ things_of(params).map(λ k => Ty::thing(k))
     }
 
     // First the heap, and then what it had.
-    fn routine_with(C: Heap_code, f: Native::Routine) → Native::Routine {
+    fn routine_with(C: HeapCode, f: Native::Routine) → Native::Routine {
         Native::Routine::mk(f.name, C.steady ++ C.moving ++ flat(f.params), f.ways.map(with_heap(C, true)) ++ [ran_out(C, f.params)])
     }
 
@@ -284,13 +284,13 @@ namespace Native::Owning::InHeap {
 
     // What is used up on the way to each label, by its number. `None` if no way leads there. So a way that leaves early, as `?` does
     // in the source, takes nothing from the code that it doesn't get to.
-    fn Ways_used → Sort { List<Option<List<ℕ>>> }
+    fn WaysUsed → Sort { List<Option<List<ℕ>>> }
 
-    fn after_used(used: List<ℕ>, ways: Ways_used) → Ways_used {
+    fn after_used(used: List<ℕ>, ways: WaysUsed) → WaysUsed {
         ways.map(λ w => w.bind(λ more => Some(used ++ more)))
     }
 
-    fn either_way(a: Ways_used) → Ways_used → Ways_used {
+    fn either_way(a: WaysUsed) → WaysUsed → WaysUsed {
         match a {
             [] => λ b => b,
             [x, ..rest] with (ih) => λ b => match b {
@@ -309,14 +309,14 @@ namespace Native::Owning::InHeap {
         }
     }
 
-    fn way_used(ways: Ways_used, l: ℕ) → List<ℕ> {
+    fn way_used(ways: WaysUsed, l: ℕ) → List<ℕ> {
         match Places::at_or(ways, None)(l) {
             None => [],
             Some(used) => used,
         }
     }
 
-    fn without_first(ways: Ways_used) → Ways_used {
+    fn without_first(ways: WaysUsed) → WaysUsed {
         match ways {
             [] => [],
             [_, ..others] => others,
@@ -324,7 +324,7 @@ namespace Native::Owning::InHeap {
     }
 
     // First these, and where they go to label 0, then those.
-    fn one_then(first, then: Ways_used) → Ways_used {
+    fn one_then(first, then: WaysUsed) → WaysUsed {
         match first {
             [] => [],
             [on, ..others] => match on {
@@ -334,16 +334,16 @@ namespace Native::Owning::InHeap {
         }
     }
 
-    fn only_to(l: ℕ, used: List<ℕ>) → Ways_used { List::replicate(l, None) ++ [Some(used)] }
+    fn only_to(l: ℕ, used: List<ℕ>) → WaysUsed { List::replicate(l, None) ++ [Some(used)] }
 
-    fn all_to(to: List<ℕ>, used: List<ℕ>) → Ways_used {
+    fn all_to(to: List<ℕ>, used: List<ℕ>) → WaysUsed {
         match to {
             [] => [],
             [l, .._] with (ih) => either_way(only_to(l, used))(ih),
         }
     }
 
-    fn used_on_ways(G: Plans, outs: Ways, ts: Scope, c: Code(outs, ts)) → Ways_used {
+    fn used_on_ways(G: Plans, outs: Ways, ts: Scope, c: Code(outs, ts)) → WaysUsed {
         match c {
             jump(_, _, us, l, xs) =>
                 only_to(Outline::label_number<List<Ty>>(_, us, l), once_in(us)(number_in(us, xs))),
@@ -490,12 +490,12 @@ namespace Native::Owning::InHeap {
     // ## The four routines
 
     // The numbers of the heap, and then these.
-    fn heap_and(C: Heap_code, now: Now, ns: List<ℕ>) → List<ℕ> {
+    fn heap_and(C: HeapCode, now: Now, ns: List<ℕ>) → List<ℕ> {
         Outline::from_on(0, C.steady.len()) ++ now.heap ++ ns
     }
 
     // The heap is what comes next.
-    fn new_heap(C: Heap_code, now: Now) → Now {
+    fn new_heap(C: HeapCode, now: Now) → Now {
         now_with(now, now.size + C.moving.len(), Outline::from_on(now.size, C.moving.len()), now.ours, now.places)
     }
 
@@ -511,12 +511,12 @@ namespace Native::Owning::InHeap {
     }
 
     // As it is when `v` was given back.
-    fn now_given(C: Heap_code, now: Now, v: ℕ) → Now {
+    fn now_given(C: HeapCode, now: Now, v: ℕ) → Now {
         now_with(now, now.size + C.moving.len(), Outline::from_on(now.size, C.moving.len()), without(now.ours, [v]), now.places)
     }
 
     // Those of them that are ours and blocks.
-    fn give_back(C: Heap_code, vs: List<ℕ>) → Now → (Now → Out) → Out {
+    fn give_back(C: HeapCode, vs: List<ℕ>) → Now → (Now → Out) → Out {
         match vs {
             [] => λ now more => more(now),
             [v, .._] with (ih) => λ now more => match now.places(v) {
@@ -559,7 +559,7 @@ namespace Native::Owning::InHeap {
     }
 
     // To the label `l`, with these values of the new code. `up` labels were put around this code.
-    fn leave_to(C: Heap_code, ls: List<Label>, up, l: ℕ, ns: List<ℕ>, now: Now) → Out {
+    fn leave_to(C: HeapCode, ls: List<Label>, up, l: ℕ, ns: List<ℕ>, now: Now) → Out {
         let to := label_at(ls, l);
         match first_gone(to.keeps, now.ours) {
             Some(v) => Out::no(gone_(now, v)),
@@ -653,7 +653,7 @@ namespace Native::Owning::InHeap {
     fn heap_for(changes_: Bool, now: Now) → Option<List<ℕ>> { Bool::select(changes_, None, Some(now.heap)) }
 
     // Behind a label.
-    fn behind(C: Heap_code, l: Label, us: List<Ty>, n: ℕ, now: Now) → Now {
+    fn behind(C: HeapCode, l: Label, us: List<Ty>, n: ℕ, now: Now) → Now {
         let now := now_with(now, now.size, now.heap, l.keeps, now.places);
         come(us)(n, Bool::select(takes_heap(l), new_heap(C, now), now))
     }
@@ -671,7 +671,7 @@ namespace Native::Owning::InHeap {
     // `mine` are the things that this routine is lent. A block among the arguments is two numbers: `x(0)` is where it
     // begins, and `x(1)` how many places it has.
     fn on_block(
-        C: Heap_code,
+        C: HeapCode,
         o: Op,
         n: ℕ,
         xs: List<ℕ>,
@@ -708,7 +708,7 @@ namespace Native::Owning::InHeap {
 
     // Any operation.
     fn set_out(
-        C: Heap_code,
+        C: HeapCode,
         o: Native::Op,
         n: ℕ,
         ns: List<ℕ>,
@@ -730,7 +730,7 @@ namespace Native::Owning::InHeap {
 
     // The ways that a routine returns, each with a block of its own around the call. Those that are put around
     // later are further out, and so `up` gets smaller.
-    fn ways_back(C: Heap_code, ls: List<Label>, given: Bool, ways: Ways) → List<ℕ> → ℕ → Now → Out → Out {
+    fn ways_back(C: HeapCode, ls: List<Label>, given: Bool, ways: Ways) → List<ℕ> → ℕ → Now → Out → Out {
         match ways {
             [] => λ _ _ _ c => c,
             [us, ..more] with (ih) => λ to up now c => {
@@ -766,7 +766,7 @@ namespace Native::Owning::InHeap {
     // The call of a routine with a plan. `ns` are the numbers of its arguments, and `gone` is a block that it only reads and
     // that goes to it for good as well, as in `f(b, b)`.
     fn planned(
-        C: Heap_code,
+        C: HeapCode,
         ls: List<Label>,
         mine: List<Lent>,
         f: Native::Routine,
@@ -785,7 +785,7 @@ namespace Native::Owning::InHeap {
     }
 
     fn call_with(
-        C: Heap_code,
+        C: HeapCode,
         ls: List<Label>,
         mine: List<Lent>,
         f: Native::Routine,
@@ -904,7 +904,7 @@ namespace Native::Owning::InHeap {
 
     // They go back before the code does anything else, so right after their last use. The theorems are true for any choice:
     // a block that is used after it went back is refused as `gone`.
-    fn first_give(C: Heap_code, used: ℕ → Bool, at_: ℕ, more: List<Label> → Now → Out) → List<Label> → Now → Out {
+    fn first_give(C: HeapCode, used: ℕ → Bool, at_: ℕ, more: List<Label> → Now → Out) → List<Label> → Now → Out {
         λ ls now => {
             let now := at_value(at_, now);
             give_back(C, done(ls, used, now, now.ours))(now, more(ls))
@@ -929,7 +929,7 @@ namespace Native::Owning::InHeap {
     // Each of these gets what comes of its parts.
     fn Coded → Sort { List<Label> → Now → Out }
 
-    fn set_here(C: Heap_code, mine: List<Lent>, ts: Scope, o: Native::Op, xs: List<ℕ>, rest: Coded) → Coded {
+    fn set_here(C: HeapCode, mine: List<Lent>, ts: Scope, o: Native::Op, xs: List<ℕ>, rest: Coded) → Coded {
         λ ls now => {
             let now := at_value(ts.size, now);
             if_asks(takes_memory(o), ts, mine, now, set_out(C, o, ts.size, xs, ls, mine, now, rest(ls)))
@@ -941,7 +941,7 @@ namespace Native::Owning::InHeap {
     }
 
     fn block_here(
-        C: Heap_code,
+        C: HeapCode,
         size: ℕ,
         us: List<Ty>,
         used: List<ℕ>,
@@ -955,7 +955,7 @@ namespace Native::Owning::InHeap {
         }
     }
 
-    fn repeat_here(C: Heap_code, size: ℕ, us: List<Ty>, xs: List<ℕ>, changes_: Bool, body: Coded) → Coded {
+    fn repeat_here(C: HeapCode, size: ℕ, us: List<Ty>, xs: List<ℕ>, changes_: Bool, body: Coded) → Coded {
         λ ls now => {
             let now := at_value(size, now);
             with_found(find_all(now, xs), λ ns => hand_on(once_in(us)(xs))(now, λ now => {
@@ -966,7 +966,7 @@ namespace Native::Owning::InHeap {
     }
 
     fn call_here(
-        C: Heap_code,
+        C: HeapCode,
         plan: Option<List<Bool>>,
         mine: List<Lent>,
         ts: Scope,
@@ -976,7 +976,7 @@ namespace Native::Owning::InHeap {
         λ ls now => if_asks(plan.is_some(), ts, mine, now, call_with(C, ls, mine, f, xs, to, at_value(ts.size, now), plan))
     }
 
-    fn place(C: Heap_code, G: Plans, mine: List<Lent>, outs: Ways, ts: Scope, c: Code(outs, ts)) → Coded {
+    fn place(C: HeapCode, G: Plans, mine: List<Lent>, outs: Ways, ts: Scope, c: Code(outs, ts)) → Coded {
         match c {
             jump(_, ts, us, l, xs) => λ ls now => {
                 let now := at_value(ts.size, now);
@@ -999,7 +999,7 @@ namespace Native::Owning::InHeap {
     // # A routine
 
     // Its blocks are its own, or lent to it.
-    fn at_start(C: Heap_code, us: List<Ty>, takes: List<Bool>) → Now {
+    fn at_start(C: HeapCode, us: List<Ty>, takes: List<Bool>) → Now {
         let first := C.steady.len();
         let heap := C.moving.len();
         come_in(us)(takes, 0, Now::mk(first + heap, Outline::from_on(first, heap), [], [], λ _ => Where::here(0), [], [], 0))
@@ -1020,7 +1020,7 @@ namespace Native::Owning::InHeap {
     }
 
     fn routine(
-        C: Heap_code,
+        C: HeapCode,
         G: Plans,
         f: Native::Routine,
         takes: List<Bool>,
@@ -1038,7 +1038,7 @@ namespace Native::Owning::InHeap {
 
     // The new code of the routine, for `routine_with(C, f)`.
     fn in_memory(
-        C: Heap_code,
+        C: HeapCode,
         G: Plans,
         f: Native::Routine,
         takes: List<Bool>,

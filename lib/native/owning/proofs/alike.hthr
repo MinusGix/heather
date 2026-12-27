@@ -27,7 +27,7 @@ namespace Places {
         alike: Alike(u, end),
     }
 
-    fn Goes_alike(D: State → State → Sort) → Sort { (s, t: State) → Alike(s, t) → (u: State) → D(s)(u) → Also(D(t), u) }
+    fn GoesAlike(D: State → State → Sort) → Sort { (s, t: State) → Alike(s, t) → (u: State) → D(s)(u) → Also(D(t), u) }
 
     // # Operations
 
@@ -103,7 +103,7 @@ namespace Places {
         }
     }
 
-    theorem op_alike(o: Op): Goes_alike(Does(o)) {
+    theorem op_alike(o: Op): GoesAlike(Does(o)) {
         λ s t a u does => match does generalizing (a) {
             word(d, f, xs, ns, s, args) =>
                 Also::mk(_, Does::word(d, f, xs, ns, t, alike_numbers(a, xs, ns, args)), alike_set(a, d, _)),
@@ -138,17 +138,17 @@ namespace Places {
 
     // # Code
 
-    struct Alike_steps(L: Language(State)) {
-        op: (o: Op) → Goes_alike(L.op(o)),
-        call: (c: Call) → Goes_alike(L.call(c)),
+    struct AlikeSteps(L: Language(State)) {
+        op: (o: Op) → GoesAlike(L.op(o)),
+        call: (c: Call) → GoesAlike(L.call(c)),
         number: (s, t: State) → Alike(s, t) → (r, n: ℕ) → L.number(s)(r)(n) → L.number(t)(r)(n),
     }
 
-    fn Runs_alike(R: State → Option<ℕ> → State → Sort) → Sort { (e: Option<ℕ>) → Goes_alike(λ s u => R(s, e, u)) }
+    fn RunsAlike(R: State → Option<ℕ> → State → Sort) → Sort { (e: Option<ℕ>) → GoesAlike(λ s u => R(s, e, u)) }
 
     theorem turns_alike(
         R: State → Option<ℕ> → State → Sort,
-        one: Runs_alike(R),
+        one: RunsAlike(R),
         { s: State }, { e: Option<ℕ> }, { u: State },
         h: Turns::<State>(R, s, e, u),
     ): (t: State) → Alike(s, t) → Also(Turns::<State>(R, t, e), u) {
@@ -165,7 +165,7 @@ namespace Places {
         }
     }
 
-    theorem code_alike(L: Language(State), S: Alike_steps(L), c: Code): Runs_alike(Runs(L, c)) {
+    theorem code_alike(L: Language(State), S: AlikeSteps(L), c: Code): RunsAlike(Runs(L, c)) {
         match c {
             skip => λ _ s t a u h => Also::mk(t, (h.fst, Refl()), along(λ (s: State) => Alike(s, t), h.snd, a)),
             only(_) => λ _ s t a u h => Also::mk(t, (h.fst, Refl()), along(λ (s: State) => Alike(s, t), h.snd, a)),
@@ -231,9 +231,9 @@ namespace Places {
     // # Calls
 
     // The lent places are the same ones, and so are their names inside the routine.
-    fn Same_places(ps, qs: ℕ → Cell) → Sort { (j: ℕ) → ps(j) = qs(j) }
+    fn SamePlaces(ps, qs: ℕ → Cell) → Sort { (j: ℕ) → ps(j) = qs(j) }
 
-    theorem spots_alike({ s, t: State }, a: Alike(s, t), c: Call): Same_places(spots(s, c), spots(t, c)) {
+    theorem spots_alike({ s, t: State }, a: Alike(s, t), c: Call): SamePlaces(spots(s, c), spots(t, c)) {
         let go: (o: Option<ℕ>) → lent_value(s.regs, o) = lent_value(t.regs, o) := λ o => match o {
             None => Refl(),
             Some(r) => a.regs_(r),
@@ -241,7 +241,7 @@ namespace Places {
         λ j => go(arg(c.lent, j))
     }
 
-    theorem outer_alike({ ps, qs: ℕ → Cell }, h: Same_places(ps, qs), c: Path): outer(ps)(c) = outer(qs)(c) {
+    theorem outer_alike({ ps, qs: ℕ → Cell }, h: SamePlaces(ps, qs), c: Path): outer(ps)(c) = outer(qs)(c) {
         match c {
             [] => Refl(),
             [i, ..c] with (ih) => match c {
@@ -252,11 +252,11 @@ namespace Places {
     }
 
     // What was lent depends only on which are places, and on the numbers of the cells in the slices.
-    fn Same_shape(v, w: Cell) → Sort { (is_ref(v) = is_ref(w)) × (i: ℕ) → has_cell(v, i) = has_cell(w, i) }
+    fn SameShape(v, w: Cell) → Sort { (is_ref(v) = is_ref(w)) × (i: ℕ) → has_cell(v, i) = has_cell(w, i) }
 
     theorem was_lent_shape(
         { ps, qs: ℕ → Cell },
-        h: (j: ℕ) → Same_shape(ps(j), qs(j)),
+        h: (j: ℕ) → SameShape(ps(j), qs(j)),
         c: Path,
     ): was_lent(ps)(c) = was_lent(qs)(c) {
         match c {
@@ -272,13 +272,13 @@ namespace Places {
         }
     }
 
-    theorem was_lent_alike({ ps, qs: ℕ → Cell }, h: Same_places(ps, qs), c: Path): was_lent(ps)(c) = was_lent(qs)(c) {
+    theorem was_lent_alike({ ps, qs: ℕ → Cell }, h: SamePlaces(ps, qs), c: Path): was_lent(ps)(c) = was_lent(qs)(c) {
         was_lent_shape(λ j => (cong_fn(is_ref, h(j)), λ i => cong_fn(λ (v: Cell) => has_cell(v, i), h(j))), c)
     }
 
     theorem inner_alike(
         { ps, qs: ℕ → Cell },
-        h: Same_places(ps, qs),
+        h: SamePlaces(ps, qs),
         n: ℕ, q: Path,
     ): inner(n, ps, q) = inner(n, qs, q) {
         match n {
@@ -306,7 +306,7 @@ namespace Places {
 
     theorem inner_part_alike(
         { ps, qs: ℕ → Cell },
-        h: Same_places(ps, qs),
+        h: SamePlaces(ps, qs),
         n: ℕ, q: Path, a, m: ℕ,
     ): inner_part(n, ps, q, a, m) = inner_part(n, qs, q, a, m) {
         match n {
@@ -318,13 +318,13 @@ namespace Places {
 
     theorem into_part_alike(
         { ps, qs: ℕ → Cell },
-        h: Same_places(ps, qs),
+        h: SamePlaces(ps, qs),
         n: ℕ, q: Path, a, m: ℕ,
     ): into_part(n, ps, q, a, m) = into_part(n, qs, q, a, m) {
         cong_fn(Bool::select(same(m, 0), Cell::part(q, a, m)), cong_fn(λ (v: Cell) => or_else(v, node_part(inner(n, ps, q), a, m)), inner_part_alike(h, n, q, a, m)).trans(cong_fn(λ (o: Option<Path>) => or_else(inner_part(n, qs, q, a, m), node_part(o, a, m)), inner_alike(h, n, q))))
     }
 
-    theorem into_alike({ ps, qs: ℕ → Cell }, h: Same_places(ps, qs), n: ℕ, v: Cell): into(n, ps, v) = into(n, qs, v) {
+    theorem into_alike({ ps, qs: ℕ → Cell }, h: SamePlaces(ps, qs), n: ℕ, v: Cell): into(n, ps, v) = into(n, qs, v) {
         match v {
             ref(p) => cong_fn(inner_ref, inner_alike(h, n, p)),
             part(q, a, m) => into_part_alike(h, n, q, a, m),
@@ -332,7 +332,7 @@ namespace Places {
         }
     }
 
-    theorem outward_alike({ ps, qs: ℕ → Cell }, h: Same_places(ps, qs), v: Cell): outward(ps, v) = outward(qs, v) {
+    theorem outward_alike({ ps, qs: ℕ → Cell }, h: SamePlaces(ps, qs), v: Cell): outward(ps, v) = outward(qs, v) {
         match v {
             ref(p) => cong_fn(λ (p: Path) => Cell::ref(p), outer_alike(h, p)),
             part(q, a, m) =>
@@ -343,7 +343,7 @@ namespace Places {
 
     theorem covered_alike(
         { ps, qs: ℕ → Cell },
-        h: Same_places(ps, qs),
+        h: SamePlaces(ps, qs),
         n: ℕ, v: Cell,
     ): Covered(n, ps, v) → Covered(n, qs, v) {
         match v {
@@ -389,8 +389,8 @@ namespace Places {
     theorem sent_alike({ s, t: State }, a: Alike(s, t), c: Call, empty: Bool): Sent(empty, c, s) → Sent(empty, c, t) {
         let h := spots_alike(a, c);
         let n := count(c);
-        let places: ((j, b: ℕ) → arg(c.lent, j) = Some(b) → Lent_as(c, j, s.regs(b))) → (j, b: ℕ) → arg(c.lent, j) = Some(b) → Lent_as(c, j, t.regs(b)) :=
-            λ l j b is_ => along(Lent_as(c, j), a.regs_(b), l(j, b, is_));
+        let places: ((j, b: ℕ) → arg(c.lent, j) = Some(b) → LentAs(c, j, s.regs(b))) → (j, b: ℕ) → arg(c.lent, j) = Some(b) → LentAs(c, j, t.regs(b)) :=
+            λ l j b is_ => along(LentAs(c, j), a.regs_(b), l(j, b, is_));
         match empty {
             false => λ l => Lends::mk(places(l.places)),
             true =>
@@ -400,8 +400,8 @@ namespace Places {
 
     // # Routines
 
-    theorem routine_alike(L: Language(State), S: Alike_steps(L), r: Routine): Goes_alike(Routine_does(L, r)) {
-        let g: (b: Body) → Goes_alike(Routine_does(L, Routine::mk(r.count, r.empty, b))) := λ b => match b {
+    theorem routine_alike(L: Language(State), S: AlikeSteps(L), r: Routine): GoesAlike(RoutineDoes(L, r)) {
+        let g: (b: Body) → GoesAlike(RoutineDoes(L, Routine::mk(r.count, r.empty, b))) := λ b => match b {
             code(own, c) => λ s t a u h => {
                 let ⟨v, run, is_⟩ := h;
                 let n := r.count;
@@ -419,12 +419,12 @@ namespace Places {
         g(r.body)
     }
 
-    theorem meaning_alike(G: ℕ → Routine, d: ℕ): Alike_steps(Meaning(G, d)) {
+    theorem meaning_alike(G: ℕ → Routine, d: ℕ): AlikeSteps(Meaning(G, d)) {
         let number: (s, t: State) → Alike(s, t) → (r, n: ℕ) → s.regs(r) = Cell::num(n) → t.regs(r) = Cell::num(n) :=
             λ _ _ a r _ h => Eq::trans(a.regs_(r), h);
         match d {
-            0 => Alike_steps::mk(op_alike, λ _ _ _ _ _ no => false_elim(no), number),
-            d + 1 with (deeper) => Alike_steps::mk(
+            0 => AlikeSteps::mk(op_alike, λ _ _ _ _ _ no => false_elim(no), number),
+            d + 1 with (deeper) => AlikeSteps::mk(
                 op_alike,
                 λ c s t a u h => {
                     let ⟨sent, v, does, is_⟩ := h;

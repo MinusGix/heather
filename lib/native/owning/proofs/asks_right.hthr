@@ -51,7 +51,7 @@ namespace Native::Owning::InHeap {
         round: S → S ∨ R → Sort,
         one: (s: S) → (x, y: S ∨ R) → round(s, x) → round(s, y) → x = y,
         { s, v: S },
-        some: Some_rounds::<S>(λ s t => round(s, Inl(t)), s, v),
+        some: SomeRounds::<S>(λ s t => round(s, Inl(t)), s, v),
     ): (r: R) → Rounds::<S, R>(round, s, r) → ∃ x: S ∨ R, round(v, x) {
         match some {
             none(s) => λ r h => match first_round(round, s, r, h) {
@@ -105,14 +105,14 @@ namespace Native::Owning::InHeap {
         }
     }
 
-    theorem runs_few(p: Program, depth: ℕ): Few(RunsTo(p, depth), Asks_to(p, depth)) {
+    theorem runs_few(p: Program, depth: ℕ): Few(RunsTo(p, depth), AsksTo(p, depth)) {
         match depth {
             0 => λ _ _ _ _ _ no _ => false_elim(no),
             d + 1 with (ih) => λ f v x n w => {
-                have body: (b: Option<Code(f.ways, Table::of_list(f.params))>) → RunsOnce(RunsTo(p, d), f, b, v, x) → Asks_once(RunsTo(p, d), Asks_to(p, d), f, b, v, n, w) → n.count < pow(2, 64) := λ b => match b {
+                have body: (b: Option<Code(f.ways, Table::of_list(f.params))>) → RunsOnce(RunsTo(p, d), f, b, v, x) → AsksOnce(RunsTo(p, d), AsksTo(p, d), f, b, v, n, w) → n.count < pow(2, 64) := λ b => match b {
                     None => λ _ no => false_elim(no),
                     Some(c) =>
-                        code_few(RunsTo(p, d), Asks_to(p, d), runs_one_way(p, d), ih, f.ways, Table::of_list(f.params), c)(start(f.params, v), x, n, w),
+                        code_few(RunsTo(p, d), AsksTo(p, d), runs_one_way(p, d), ih, f.ways, Table::of_list(f.params), c)(start(f.params, v), x, n, w),
                 };
                 body(p(f))
             },

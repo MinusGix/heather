@@ -25,9 +25,9 @@ namespace Native::Owning::Outline {
         s, s1: Places::State,
         kept: ∀ n < size, s1.regs(n) = s.regs(n),
         l: Label, m: Option<Met>, k: ℕ, us: List<Ty>, vs: Vals(us),
-        fit: Fits_label(l, size, k, us),
+        fit: FitsLabel(l, size, k, us),
         e: Option<ℕ>, t: Places::State,
-    ): At_label(l, m, k, us, vs, h, s1, e, t) → At_label(l, m, k, us, vs, g, s, e, t) {
+    ): AtLabel(l, m, k, us, vs, h, s1, e, t) → AtLabel(l, m, k, us, vs, g, s, e, t) {
         let into: ∀ base <= size, (m: Met) → Entered(base, us, vs, m, h, s1, t) → Entered(base, us, vs, m, g, s, t) := λ base le m E => {
             let more: More(entered(h, base, us, vs), entered(g, base, us, vs)) :=
                 λ n w is_ => same_entered(x, base, us, vs, le, n).symm.trans(is_);
@@ -41,16 +41,16 @@ namespace Native::Owning::Outline {
             round(base, _, now) => λ A => (A.fst, into(base, fit.snd, _, A.snd)),
             way(w, base, _, all, o) => λ A => (A.fst, Out::mk(A.snd.which, A.snd.kept, A.snd.others, {
                 let on: (l: Option<Thing>) → match l {
-                    Some(l) => Same_tree(t.tree, l),
+                    Some(l) => SameTree(t.tree, l),
                     None => match o {
                         None => Unit,
-                        Some(n) => ∃ l: Thing, Owners_at(h, n, l) × Same_tree(t.tree, l),
+                        Some(n) => ∃ l: Thing, OwnersAt(h, n, l) × SameTree(t.tree, l),
                     },
                 } → match l {
-                    Some(l) => Same_tree(t.tree, l),
+                    Some(l) => SameTree(t.tree, l),
                     None => match o {
                         None => Unit,
-                        Some(n) => ∃ l: Thing, Owners_at(g, n, l) × Same_tree(t.tree, l),
+                        Some(n) => ∃ l: Thing, OwnersAt(g, n, l) × SameTree(t.tree, l),
                     },
                 } := λ l => match l {
                     Some(_) => λ r => r,
@@ -73,7 +73,7 @@ namespace Native::Owning::Outline {
         ls: ℕ → Label, ends: ℕ → Option<Met>, e: Option<ℕ>, t: Places::State, outs: Ways,
     ):
         (k: ℕ)
-            → Fit_labels(ls, size, outs)(k)
+            → FitLabels(ls, size, outs)(k)
             → (r: Left(outs))
             → Arrives(ls, ends, h, s1, e, t, outs)(k)(r)
             → Arrives(ls, ends, g, s, e, t, outs)(k)(r)
@@ -92,8 +92,8 @@ namespace Native::Owning::Outline {
     theorem label_wider(
         l: Label, size, m, k: ℕ, us: List<Ty>,
         le: size <= m,
-        h: Fits_label(l, size, k, us),
-    ): Fits_label(l, m, k, us) {
+        h: FitsLabel(l, size, k, us),
+    ): FitsLabel(l, m, k, us) {
         match l {
             block(_, _) => (h.fst, le_trans(_, _, _, h.snd, le)),
             round(_, _, _) => (h.fst, le_trans(_, _, _, h.snd, le)),
@@ -108,7 +108,7 @@ namespace Native::Owning::Outline {
     }
 
     theorem labels_wider(ls: ℕ → Label, size, m: ℕ, le: size <= m, outs: Ways):
-        (k: ℕ) → Fit_labels(ls, size, outs)(k) → Fit_labels(ls, m, outs)(k)
+        (k: ℕ) → FitLabels(ls, size, outs)(k) → FitLabels(ls, m, outs)(k)
     {
         match outs {
             [] => λ _ h => h,
@@ -270,7 +270,7 @@ namespace Native::Owning::Outline {
     theorem label_first(
         l: Label, m, m2: Option<Met>, k: ℕ, us: List<Ty>, vs: Vals(us), g: Values, s: Places::State, x: Option<ℕ>,
         t: Places::State,
-    ): At_label(l, m, k, us, vs, g, s, x, t) → At_label(l, meet_end(m, m2), k, us, vs, g, s, x, t) {
+    ): AtLabel(l, m, k, us, vs, g, s, x, t) → AtLabel(l, meet_end(m, m2), k, us, vs, g, s, x, t) {
         match l {
             block(base, _) => λ A => {
                 let ⟨e, B⟩ := A.snd;
@@ -287,7 +287,7 @@ namespace Native::Owning::Outline {
     theorem label_second(
         l: Label, m, m2: Option<Met>, k: ℕ, us: List<Ty>, vs: Vals(us), g: Values, s: Places::State, x: Option<ℕ>,
         t: Places::State,
-    ): At_label(l, m2, k, us, vs, g, s, x, t) → At_label(l, meet_end(m, m2), k, us, vs, g, s, x, t) {
+    ): AtLabel(l, m2, k, us, vs, g, s, x, t) → AtLabel(l, meet_end(m, m2), k, us, vs, g, s, x, t) {
         match l {
             block(base, _) => λ A => {
                 let ⟨f, B⟩ := A.snd;
@@ -333,7 +333,7 @@ namespace Native::Owning::Outline {
     theorem arrives_as(
         ls, ls2: ℕ → Label, ends, ends2: ℕ → Option<Met>, g: Values, s: Places::State, x, y: Option<ℕ>,
         t: Places::State, d, d2: ℕ,
-        to: (k: ℕ) → (us: List<Ty>) → (vs: Vals(us)) → At_label(ls(d + k), ends(d + k), d + k, us, vs, g, s, x, t) → At_label(ls2(d2 + k), ends2(d2 + k), d2 + k, us, vs, g, s, y, t),
+        to: (k: ℕ) → (us: List<Ty>) → (vs: Vals(us)) → AtLabel(ls(d + k), ends(d + k), d + k, us, vs, g, s, x, t) → AtLabel(ls2(d2 + k), ends2(d2 + k), d2 + k, us, vs, g, s, y, t),
         outs: Ways,
     ):
         (k: ℕ)
@@ -358,10 +358,10 @@ namespace Native::Owning::Outline {
     theorem label_out(
         l: Label, m: Option<Met>, size, k: ℕ, us: List<Ty>, vs: Vals(us), g: Values, s: Places::State, x: Option<ℕ>,
         t: Places::State,
-        fit: Fits_label(l, size, k, us),
+        fit: FitsLabel(l, size, k, us),
     ):
-        At_label(l, m, Succ(k), us, vs, g, s, x, t)
-            → ∃ y: ℕ, (x = Some(Succ(y))) × At_label(l, m, k, us, vs, g, s, Some(y), t)
+        AtLabel(l, m, Succ(k), us, vs, g, s, x, t)
+            → ∃ y: ℕ, (x = Some(Succ(y))) × AtLabel(l, m, k, us, vs, g, s, Some(y), t)
     {
         match l {
             block(_, _) => λ A => ⟨k, (A.fst, (Refl(), A.snd))⟩,
@@ -377,7 +377,7 @@ namespace Native::Owning::Outline {
     ):
         (k: ℕ)
             → (r: Left(outs))
-            → Fit_labels(λ i => ls(Succ(i)), size, outs)(k)
+            → FitLabels(λ i => ls(Succ(i)), size, outs)(k)
             → Arrives(ls, ends, g, s, x, t, outs)(Succ(k))(r)
             → ∃ y: ℕ, (x = Some(Succ(y))) × Arrives(λ i => ls(Succ(i)), λ i => ends(Succ(i)), g, s, Some(y), t, outs)(k)(r)
     {
@@ -394,13 +394,13 @@ namespace Native::Owning::Outline {
     theorem le_next({ n, m: ℕ }, h: n <= m): n <= Succ(m) { by omega }
 
     theorem fits_in(ls: ℕ → Label, size: ℕ, outs: Ways):
-        (k: ℕ) → Fit_labels(λ i => ls(Succ(i)), size, outs)(k) → Fit_labels(ls, size, outs)(Succ(k))
+        (k: ℕ) → FitLabels(λ i => ls(Succ(i)), size, outs)(k) → FitLabels(ls, size, outs)(Succ(k))
     {
         match outs {
             [] => λ _ _ => (),
             [us, .._] with (ih) => λ k h => (
                 {
-                    let on: (l: Label) → Fits_label(l, size, k, us) → Fits_label(l, size, Succ(k), us) := λ l => match l {
+                    let on: (l: Label) → FitsLabel(l, size, k, us) → FitsLabel(l, size, Succ(k), us) := λ l => match l {
                         way(_, _, _, _, _) =>
                             λ f => (f.fst, (f.snd.fst, (f.snd.snd.fst, (f.snd.snd.snd.fst, le_next(f.snd.snd.snd.snd))))),
                         _ => λ f => f,

@@ -46,7 +46,7 @@ import self::blocks;
 import self::blocks_print;
 
 namespace Native::Owning::Blocks {
-    fn L_ → InHeap::Heap_code { InHeap::GrowingHeap::code }
+    fn L_ → InHeap::HeapCode { InHeap::GrowingHeap::code }
 
     fn M → Ty { Ty::thing(Lent::memory) }
 

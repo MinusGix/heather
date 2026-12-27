@@ -50,8 +50,8 @@ namespace Places::Short {
     // The references that a step uses, and how.
     fn Uses(G: ℕ → Signature, kind: Name → Kind, c: Code, x: ℕ, u: Use) → Sort {
         match c {
-            op(o) => Uses_ref(kind, o, x, u),
-            call(c) => Uses_sent(kind, c, way_in(G(c.routine)), x, u),
+            op(o) => UsesRef(kind, o, x, u),
+            call(c) => UsesSent(kind, c, way_in(G(c.routine)), x, u),
             _ => Empty,
         }
     }
@@ -72,7 +72,7 @@ namespace Places::Short {
     }
 
     // Two names of which the one doesn't stay when the other is used.
-    struct Goes_with(k: ℕ, t: Known, x, y: ℕ) {
+    struct GoesWith(k: ℕ, t: Known, x, y: ℕ) {
         differ: x = y → Empty,
         goes: stays(what(k, t), turn_now(k, t).free, Name::reg(y), Name::reg(x), kind_now(k, t, y)) = false,
     }
@@ -85,24 +85,24 @@ namespace Places::Short {
     }
 
     // `y` stays when `x` is used. Both have the names here that they have in the rows.
-    fn Stays_on(k: ℕ, t: Known, y, x: ℕ) → Sort {
+    fn StaysOn(k: ℕ, t: Known, y, x: ℕ) → Sort {
         stays(facts(k, t.rows), turn_of(k, t.rows).free, Name::reg(now(t)(y)), Name::reg(now(t)(x)), kinds(k, t.rows)(Name::reg(now(t)(y))))
     }
 
     // Behind a step `y` may still be used. So it stays for all that the step used.
-    struct Still_there(k: ℕ, t: Known, y: ℕ, Used: ℕ → Use → Sort) {
+    struct StillThere(k: ℕ, t: Known, y: ℕ, Used: ℕ → Use → Sort) {
         named: now(t)(y) = 0 → Empty,
         mine: is_mine(reg_row(k, t, y)),
-        stays_: (x: ℕ) → (u: Use) → Used(x, u) → hits(u, kind_now(k, t, y)) → Stays_on(k, t, y, x),
+        stays_: (x: ℕ) → (u: Use) → Used(x, u) → hits(u, kind_now(k, t, y)) → StaysOn(k, t, y, x),
     }
 
     theorem no_stay(
         { k: ℕ }, { t: Known },
         F: Fine(k, t),
         { x, y: ℕ },
-        W: Goes_with(k, t, x, y),
+        W: GoesWith(k, t, x, y),
         some: now(t)(y) = 0 → Empty,
-        yes: Stays_on(k, t, y, x),
+        yes: StaysOn(k, t, y, x),
     ): Empty {
         match Places::either(_, _, yes) {
             Inl(e) => W.differ(F.once(y, x, same_eq(_, _, e), some)),
@@ -137,7 +137,7 @@ namespace Places::Short {
     // ## An operation
 
     theorem uses_named(n: ℕ → ℕ, new: ℕ, kind: Name → Kind, o: Op, x: ℕ, u: Use):
-        Uses_ref(λ y => kind(name_there(n, y)), o, x, u) → Uses_ref(kind, as_names(n, new, o), n(x), u)
+        UsesRef(λ y => kind(name_there(n, y)), o, x, u) → UsesRef(kind, as_names(n, new, o), n(x), u)
     {
         match o {
             word(_, _, _) => λ h => h,
@@ -156,29 +156,29 @@ namespace Places::Short {
         }
     }
 
-    struct Kept_name(k: ℕ, t: Known, o: Op, y: ℕ) {
+    struct KeptName(k: ℕ, t: Known, o: Op, y: ℕ) {
         name_: now(do_op(k, t, o))(y) = now(t)(y),
         other: makes(as_names(now(t), unused(k, t), o), Name::reg(now(t)(y))) = false,
     }
 
     theorem name_kept({ k: ℕ }, { t: Known }, F: Fine(k, t), o: Op, y: ℕ):
-        makes(o, Name::reg(y)) = false → Kept_name(k, t, o, y)
+        makes(o, Name::reg(y)) = false → KeptName(k, t, o, y)
     {
         let new_: (d: ℕ) → is_reg(d, Name::reg(y)) = false → (at_or(set_at(unused(k, t), d)(t.now), 0)(y) = now(t)(y)) × (is_reg(unused(k, t), Name::reg(now(t)(y))) = false) := λ d no => {
             let N := new_name(F, d);
             (N.rest(y, λ e => impossible_tf(Eq::trans(same_yes(y, d, e), no))), not_same(_, _, λ e => N.fresh(y, e)))
         };
         match o {
-            word(d, _, _) => λ h => Kept_name::mk(new_(d, h).fst, new_(d, h).snd),
-            lend(d, _, _) => λ h => Kept_name::mk(new_(d, h).fst, new_(d, h).snd),
-            same(d, _, _) => λ h => Kept_name::mk(new_(d, h).fst, new_(d, h).snd),
-            step(d, _, _, _, _) => λ h => Kept_name::mk(new_(d, h).fst, new_(d, h).snd),
-            full(d, _) => λ h => Kept_name::mk(new_(d, h).fst, new_(d, h).snd),
-            filled(d, _) => λ h => Kept_name::mk(new_(d, h).fst, new_(d, h).snd),
-            load_word(d, _) => λ h => Kept_name::mk(new_(d, h).fst, new_(d, h).snd),
-            load_ref(d, _, _) => λ h => Kept_name::mk(new_(d, h).fst, new_(d, h).snd),
-            store_word(_, _) => λ _ => Kept_name::mk(Refl(), Refl()),
-            store_ref(_, _) => λ _ => Kept_name::mk(Refl(), Refl()),
+            word(d, _, _) => λ h => KeptName::mk(new_(d, h).fst, new_(d, h).snd),
+            lend(d, _, _) => λ h => KeptName::mk(new_(d, h).fst, new_(d, h).snd),
+            same(d, _, _) => λ h => KeptName::mk(new_(d, h).fst, new_(d, h).snd),
+            step(d, _, _, _, _) => λ h => KeptName::mk(new_(d, h).fst, new_(d, h).snd),
+            full(d, _) => λ h => KeptName::mk(new_(d, h).fst, new_(d, h).snd),
+            filled(d, _) => λ h => KeptName::mk(new_(d, h).fst, new_(d, h).snd),
+            load_word(d, _) => λ h => KeptName::mk(new_(d, h).fst, new_(d, h).snd),
+            load_ref(d, _, _) => λ h => KeptName::mk(new_(d, h).fst, new_(d, h).snd),
+            store_word(_, _) => λ _ => KeptName::mk(Refl(), Refl()),
+            store_ref(_, _) => λ _ => KeptName::mk(Refl(), Refl()),
         }
     }
 
@@ -190,7 +190,7 @@ namespace Places::Short {
         y: ℕ,
         other: makes(o, Name::reg(y)) = false,
         may: is_ended(k, do_op(k, t, o), y) = None,
-    ): Still_there(k, t, y, Uses_ref(kinds_now(k, t), o)) {
+    ): StillThere(k, t, y, UsesRef(kinds_now(k, t), o)) {
         let o2 := as_names(now(t), unused(k, t), o);
         let T := turn_of(k, t.rows);
         let f := facts(k, t.rows);
@@ -202,7 +202,7 @@ namespace Places::Short {
             along(λ (r: ℕ) => is_mine(row_at(after_op(k, t.rows, o2), up(k, r))), K.name_, two.snd);
         let kept :=
             op_keeps(k, f, after(k, f, o2), kinds(k, t.rows), kinds(k, after_op(k, t.rows, o2)), T, o2, Name::reg(q), K.other, along(λ (z: Name) => next_turn(k, f, after(k, f, o2), kinds(k, t.rows), kinds(k, after_op(k, t.rows, o2)), T, o2).mine(z), is_reg_name(k, q), R.mine(_, mine_)));
-        Still_there::mk(λ z => two.fst(K.name_.trans(z)), kept.before, λ x u used_ hit => kept.stays_(now(t)(x), u, uses_named(now(t), _, kinds(k, t.rows), o, x, u, used_), hit))
+        StillThere::mk(λ z => two.fst(K.name_.trans(z)), kept.before, λ x u used_ hit => kept.stays_(now(t)(x), u, uses_named(now(t), _, kinds(k, t.rows), o, x, u, used_), hit))
     }
 
     // ## A call
@@ -364,7 +364,7 @@ namespace Places::Short {
         y: ℕ,
         other: call_makes(c, Name::reg(y)) = false,
         may: is_ended(k, do_call(k, t, g, c), y) = None,
-    ): Still_there(k, t, y, Uses_sent(kinds_now(k, t), c, way_in(g))) {
+    ): StillThere(k, t, y, UsesSent(kinds_now(k, t), c, way_in(g))) {
         let n := now(t);
         let d := unused(k, t);
         let R := results(g, c.back)(d);
@@ -398,8 +398,8 @@ namespace Places::Short {
             let ⟨j, a, is_, that⟩ := listed_each(λ r => up(k, n(r)), sent_regs(c, how))(z, along(λ (xs: List<ℕ>) => Listed(xs, z), names, h));
             along(λ (ys: List<ℕ>) => Here(row_at(rows_(ys, each(up(k), sent_regs(c2, how))), z)), first_, along(λ (xs: List<ℕ>) => Here(row_at(rows_(each(λ r => up(k, n(r)), along_regs(c, how)), xs), z)), names, along(λ (z: ℕ) => Here(row_at(rows_(each(λ r => up(k, n(r)), along_regs(c, how)), each(λ r => up(k, n(r)), sent_regs(c, how))), z)), that, there_here(_)(none_or(_, _, none_at(_, _, tests.ends, j, a, is_))))))
         };
-        let N: Call_turns(k, t.rows, c2, how) :=
-            Call_turns::mk(sent_, λ r q l => results_once(g, E, c.back)(tests.twice, d, r, q, l));
+        let N: CallTurns(k, t.rows, c2, how) :=
+            CallTurns::mk(sent_, λ r q l => results_once(g, E, c.back)(tests.twice, d, r, q, l));
         let A :=
             call_turn_right(k, t.rows, c2, how, firm_of(g), ours, d, T, U, F.good, fits_believed(first, B), turn_read(k, t.rows), turns_believed(B, turn_read(count(c2), end)), N, B.vague_);
         let q := Name::reg(n(y));
@@ -409,7 +409,7 @@ namespace Places::Short {
         let all :=
             call_keeps(k, f, S, c2, facts(count(c2), ours), U, q, not_new, along(λ (z: Name) => returned_turn(k, f, S, c2, facts(count(c2), ours), U).mine(z), is_reg_name(k, n(y)), A.mine(_, mine_)));
         let kept := call_uses(k, f, kind, T, c2, how, q, all);
-        Still_there::mk(λ z => two.fst(same_.trans(z)), kept.before, λ x u used_ hit => kept.stays_(
+        StillThere::mk(λ z => two.fst(same_.trans(z)), kept.before, λ x u used_ hit => kept.stays_(
             n(x),
             u,
             match used_ {
@@ -495,7 +495,7 @@ namespace Places::Short {
 
     // At its end the routine promises a turn only if it still has it, and says of everything that
     // was taken from something else that it was. `was` is the name from before: another one after `swap`.
-    struct Turn_kept(k, h: ℕ, p, t: Known, was: Name → Name) {
+    struct TurnKept(k, h: ℕ, p, t: Known, was: Name → Name) {
         mine: (x: Name) → is_mine(row_named(k, p, x)) → is_mine(row_named(h, t, was(x))),
         from_: (x, y: Name) → (x = y → Empty) → is_mine(row_named(k, p, x)) → is_mine(row_named(k, p, y)) → is_from(h, t, was(x), was(y)) → is_from(k, p, x, y),
     }
@@ -535,7 +535,7 @@ namespace Places::Short {
         { n: ℕ }, own: ℕ, { p: Known },
         F: Fine(n, p),
         x: Name,
-        old: Old_name(n, x),
+        old: OldName(n, x),
     ): turn_now(n + own, opened(n, own, p)).mine(x) = turn_now(n, p).mine(x) {
         let a := old_number(own, F, x, old);
         from_some(_, false, _, _, a.is_).trans(cong_fn(is_mine, opened_old(n, own, p.rows, a.i, a.low)).trans(mine_moved(n, own, _).trans(from_some(_, false, _, _, a.was).symm)))
@@ -545,7 +545,7 @@ namespace Places::Short {
         k, h: ℕ, p, t: Known, was: Name → Name,
         no: Nameless(k, p.rows),
         kept: turn_kept(k, h, names_in(k, p), p, t, was),
-    ): Turn_kept(k, h, p, t, was) {
+    ): TurnKept(k, h, p, t, was) {
         let n := names_in(k, p);
         let row := λ (i: ℕ, low: i < n) => {
             let two := and_parts_(_, _, every_one(n, _, kept, i, low));
@@ -554,7 +554,7 @@ namespace Places::Short {
         // A name whose row says `mine` is one of those that were asked about.
         let number_: (x: Name) → is_mine(row_named(k, p, x)) → Numbered(k, p, x) :=
             λ x m => numbered_mine(k, p, no, x, m);
-        Turn_kept::mk(
+        TurnKept::mk(
             λ x m => {
                 let N := number_(x, m);
                 bit_over(_, _, along(λ (x: Name) => le_bit(is_mine(row_named(k, p, x)), is_mine(row_named(h, t, was(x)))), N.that, row(N.i, N.low).fst), m)
@@ -574,7 +574,7 @@ namespace Places::Short {
         E: Fine(g.count, g.finish),
         t: Known,
         word_: keeps_word(g, own, t),
-    ): Turn_kept(g.count, g.count + own, g.finish, t, λ x => x) {
+    ): TurnKept(g.count, g.count + own, g.finish, t, λ x => x) {
         turn_told(g.count, g.count + own, g.finish, t, λ x => x, E.nameless, and_parts_(_, _, word_).snd)
     }
 
@@ -582,7 +582,7 @@ namespace Places::Short {
     theorem swap_turn(
         g: Signature,
         E: Fine(g.count, g.finish), fits: swap_fits(g),
-    ): Turn_kept(g.count, g.count, g.finish, g.start, crossed_name) {
+    ): TurnKept(g.count, g.count, g.finish, g.start, crossed_name) {
         turn_told(g.count, g.count, g.finish, g.start, crossed_name, E.nameless, and_parts_(_, _, and_parts_(_, _, and_parts_(_, _, and_parts_(_, _, fits).snd).snd).snd).snd)
     }
 
@@ -686,15 +686,15 @@ namespace Places::Short {
         { k: ℕ }, { t: Known },
         F: Fine(k, t),
         rs: List<ℕ>, G: ℕ → Signature, c: Code, y: ℕ,
-        S: Still_there(k, ahead(k, t, rs), y, Uses(G, kinds_now(k, ahead(k, t, rs)), c)),
-    ): Still_there(k, t, y, Uses(G, kinds_now(k, t), c)) {
+        S: StillThere(k, ahead(k, t, rs), y, Uses(G, kinds_now(k, ahead(k, t, rs)), c)),
+    ): StillThere(k, t, y, Uses(G, kinds_now(k, t), c)) {
         let v := ahead(k, t, rs);
         let B := ahead_right(F, rs).looks.blinded;
         let kind_: (x: Name) → kinds_now(k, v)(x) = kinds_now(k, t)(x) :=
             λ x => same_kinds(B, k, name_there(now(t), x));
         let free_: (a, b: ℕ) → turn_of(k, v.rows).free(Name::reg(a), Name::reg(b)) = turn_of(k, t.rows).free(Name::reg(a), Name::reg(b)) :=
             λ a b => cong_fn(λ (s: Says) => ! s.up, same_pairs(B, up(k, a), up(k, b)));
-        Still_there::mk(S.named, B.rows(up(k, now(t)(y))).dim.mine(S.mine), λ x u used_ hit => {
+        StillThere::mk(S.named, B.rows(up(k, now(t)(y))).dim.mine(S.mine), λ x u used_ hit => {
             let a := now(t)(y);
             let b := now(t)(x);
             Eq::trans(stays_same(facts(k, t.rows), facts(k, v.rows), turn_of(k, t.rows).free, turn_of(k, v.rows).free, a, b, kind_(Name::reg(y)), same_facts(B, k, a, b), same_facts(B, k, b, a), free_(b, a), free_(a, b)), S.stays_(x, u, uses_same(G, kind_, c, x, u)(used_), cong_fn(hits(u), kind_(Name::reg(y))).trans(hit)))
@@ -711,8 +711,8 @@ namespace Places::Short {
     }
 
     // `y` may still be used behind the step, and wasn't ended before it either.
-    struct Stays_there(G: ℕ → Signature, k: ℕ, t: Known, y: ℕ, c: Code) {
-        there_: Still_there(k, t, y, Uses(G, kinds_now(k, t), c)),
+    struct StaysThere(G: ℕ → Signature, k: ℕ, t: Known, y: ℕ, c: Code) {
+        there_: StillThere(k, t, y, Uses(G, kinds_now(k, t), c)),
         looks: is_mine(reg_row(k, ahead(k, t, step_writes(G, c)), y)),
     }
 
@@ -724,20 +724,20 @@ namespace Places::Short {
         c: Code, firm: ℕ → Bool, ways: ℕ → Way, v: Known, xs: List<Option<Known>>, y: ℕ,
         other: makes_new(c, y) = false,
         may: is_ended(k, v, y) = None,
-    ): flow(G, k, firm, ways, c)(t) = Found::ok(Some(v), xs) → Stays_there(G, k, t, y, c) {
+    ): flow(G, k, firm, ways, c)(t) = Found::ok(Some(v), xs) → StaysThere(G, k, t, y, c) {
         match c {
             op(o) => λ checks => {
                 let two := not_refused(_, _, v, xs, checks);
                 let still :=
                     op_stays(ahead_right(F, written(o)).goes.fine, ways, o, two.fst, y, other, along(λ (v: Known) => is_ended(k, v, y) = None, two.snd, may));
-                Stays_there::mk(stays_ahead(F, written(o), G, Code::op(o), y, still), still.mine)
+                StaysThere::mk(stays_ahead(F, written(o), G, Code::op(o), y, still), still.mine)
             },
             call(c) => λ checks => {
                 let two := not_refused(_, _, v, xs, checks);
                 let rs := loose_lent(G(c.routine), c);
                 let still :=
                     call_stays(ahead_right(F, rs).goes.fine, firm, ways, G(c.routine), ends(c.routine), c, two.fst, y, other, along(λ (v: Known) => is_ended(k, v, y) = None, two.snd, may));
-                Stays_there::mk(stays_ahead(F, rs, G, Code::call(c), y, still), still.mine)
+                StaysThere::mk(stays_ahead(F, rs, G, Code::call(c), y, still), still.mine)
             },
             _ => impossible_tf(other),
         }
@@ -749,7 +749,7 @@ namespace Places::Short {
         k: ℕ, t: Known,
         F: Fine(k, t),
         x, y: ℕ,
-        W: Goes_with(k, t, x, y),
+        W: GoesWith(k, t, x, y),
     ): Ends(G, k, t, x, y) {
         λ c firm ways v xs checks u used_ hit other may => {
             let still := step_stays(G, ends, k, t, F, c, firm, ways, v, xs, y, other, may, checks);
@@ -757,7 +757,7 @@ namespace Places::Short {
         }
     }
 
-    fn Both_read(k: ℕ, t: Known, x, y: ℕ) → Sort { only_reads(kind_now(k, t, x)) × only_reads(kind_now(k, t, y)) }
+    fn BothRead(k: ℕ, t: Known, x, y: ℕ) → Sort { only_reads(kind_now(k, t, x)) × only_reads(kind_now(k, t, y)) }
 
     // What two references mean is apart, or both only read, or using one of them ends the other. It
     // holds wherever the check has come to. `references_right` says that `what(k, t)` is true there.
@@ -773,14 +773,14 @@ namespace Places::Short {
         p, q: Path,
         h: Points(s.regs(x), p),
         g: Points(s.regs(y), q),
-    ): Apart(p, q) ∨ Both_read(k, t, x, y) ∨ Ends(G, k, t, y, x) ∨ Ends(G, k, t, x, y) {
+    ): Apart(p, q) ∨ BothRead(k, t, x, y) ∨ Ends(G, k, t, y, x) ∨ Ends(G, k, t, x, y) {
         match told_bool(only_reads(kind_now(k, t, x)) && only_reads(kind_now(k, t, y))) {
             Inl(both) => Inr(Inl(and_parts_(_, _, both))),
             Inr(_) => match one_ends(w, kinds_now(k, t), turn_now(k, t), Name::reg(x), Name::reg(y), not_true(_, λ e => false_elim(differ(same_eq(_, _, e).symm))), not_true(_, λ e => false_elim(differ(same_eq(_, _, e)))), p, q, h, g) {
                 Inl(a) => Inl(a),
                 Inr(goes) => Inr(Inr(match goes {
-                    Inl(e) => Inl(use_ends(G, ends, k, t, F, y, x, Goes_with::mk(λ e => differ(e), e))),
-                    Inr(e) => Inr(use_ends(G, ends, k, t, F, x, y, Goes_with::mk(differ, e))),
+                    Inl(e) => Inl(use_ends(G, ends, k, t, F, y, x, GoesWith::mk(λ e => differ(e), e))),
+                    Inr(e) => Inr(use_ends(G, ends, k, t, F, x, y, GoesWith::mk(differ, e))),
                 })),
             },
         }

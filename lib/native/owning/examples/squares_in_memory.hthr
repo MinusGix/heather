@@ -10,7 +10,7 @@ namespace Native::Owning::Squares {
     // the number is the one that `by read` gave to `square_of`.
     fn Buf → Ty { Ty::buffer(Width::w64) }
 
-    fn C_ → InHeap::Heap_code { Blocks::H_ }
+    fn C_ → InHeap::HeapCode { Blocks::H_ }
 
     // `square_of` calls nothing. So this is the whole program before.
     fn before_ → Program { Program::empty.with_native(square_of::native) }
@@ -26,12 +26,12 @@ namespace Native::Owning::Squares {
     // And after: the heap's routines, and the new code.
     fn after_ → Program { Program::with (Blocks::heap_program, new_is, new_code) }
 
-    fn after_has → InHeap::Has_heap(after_) {
+    fn after_has → InHeap::HasHeap(after_) {
         InHeap::has_in_program_of(_, _, (Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), ()))
     }
 
     fn in_step → (f: Native::Routine) → Code(f.ways, Table::of_list(f.params)) → Sort {
-        λ f c => InHeap::New_code(C_, after_, plans_, f, c, plans_(f.name))
+        λ f c => InHeap::NewCode(C_, after_, plans_, f, c, plans_(f.name))
     }
 
     theorem square_in_step: in_step(square_is, square_code) { ⟨_, (Refl(), Refl())⟩ }
@@ -48,12 +48,12 @@ namespace Native::Owning::Squares {
         }
     }
 
-    fn step_ → InHeap::Step_of(C_, before_, after_, plans_) {
-        InHeap::Step_of::mk(Whole::with_each(in_step, Program::empty, square_is, square_code, square_in_step, λ _ d no => Option::none_ne_some(d, no, _)), λ f _ some => Blocks::outside_of(plans_, after_, ⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, λ us ws => ⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, f, some), small_plans_)
+    fn step_ → InHeap::StepOf(C_, before_, after_, plans_) {
+        InHeap::StepOf::mk(Whole::with_each(in_step, Program::empty, square_is, square_code, square_in_step, λ _ d no => Option::none_ne_some(d, no, _)), λ f _ some => Blocks::outside_of(plans_, after_, ⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, λ us ws => ⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, f, some), small_plans_)
     }
 
     // A heap of so many pages.
-    fn heap_in(count: u64, s: Fixed(count)) → InHeap::In_code::<Fixed(count)>(C_, Returns(after_)) {
+    fn heap_in(count: u64, s: Fixed(count)) → InHeap::InCode::<Fixed(count)>(C_, Returns(after_)) {
         InHeap::fixed_heap(count, s, after_, after_has)
     }
 
@@ -166,7 +166,7 @@ namespace Native::Owning::Squares {
         LinkedCode(_, _, InHeap::FixedHeap::block_take::native, p) × LinkedCode(_, _, InHeap::FixedHeap::block_give::native, p) × LinkedCode(_, _, InHeap::FixedHeap::word::native, p) × LinkedCode(_, _, InHeap::FixedHeap::set_word::native, p) × Unit
     }
 
-    theorem all_there_(p: Program, new: p(new_is) = Some(new_code), h: Needs_(p)): InHeap::In_program(after_, p) {
+    theorem all_there_(p: Program, new: p(new_is) = Some(new_code), h: Needs_(p)): InHeap::InProgram(after_, p) {
         let take_ := h.fst.needs.fst;
         let give_ := h.snd.fst.needs.fst;
         let one_ := take_.needs.snd.snd.fst;

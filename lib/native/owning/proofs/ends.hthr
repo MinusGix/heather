@@ -24,7 +24,7 @@ namespace Native::Owning::InHeap {
     struct Ends(D: Does, c: Raw, t: Table<Value>, Q: End) {
         k: ℕ,
         ys: List<Value>,
-        goes: Raw_goes(D, c)(t, k, ys),
+        goes: RawGoes(D, c)(t, k, ys),
         is_: Q(k, ys),
     }
 
@@ -110,7 +110,7 @@ namespace Native::Owning::InHeap {
         first, then: Raw,
         j: ℕ,
         zs: List<Value>,
-        goes: Raw_goes(D, first)(t, j, zs),
+        goes: RawGoes(D, first)(t, j, zs),
     ) → Behind(D, then, t, Q)(j, zs) → Ends(D, Raw::block(us, first, then), t, Q) {
         match j generalizing (goes) {
             0 => λ on => Ends::mk(on.k, on.ys, ⟨0, ⟨zs, (goes, on.goes)⟩⟩, on.is_),
@@ -141,7 +141,7 @@ namespace Native::Owning::InHeap {
         there: vals_at(t, xs) = Some(vs),
         j, k: ℕ,
         ys: List<Value>,
-        does_: Does_so(D, f, vs, j, ys),
+        does_: DoesSo(D, f, vs, j, ys),
         way: to.get(j) = Some(k),
         is_: Q(k, ys),
     ) → Ends(D, Raw::call(f, xs, to), t, Q) {
@@ -159,7 +159,7 @@ namespace Native::Owning::InHeap {
         { then: Raw },
         vs, ys: List<Value>,
         there: vals_at(t, xs) = Some(vs),
-        does_: Does_so(D, f, vs, 0, ys),
+        does_: DoesSo(D, f, vs, 0, ys),
         on: Ends(D, then, Table::push_all(ys)(t), Q),
     ) → Ends(D, call_then(f, xs, us, then), t, Q) {
         ends_block(D, us, ends_call(D, f, xs, [0], vs, there, 0, 0, ys, does_, Refl(), on))
@@ -168,9 +168,9 @@ namespace Native::Owning::InHeap {
     // # A loop
 
     // The old loop, seen from a state: how it goes on from there. `Over(s)` says that this was the last round.
-    inductive Comes_to_end<S>(Next: S → S → Sort, Over: S → Sort): S → Sort {
-        last(s: S, over: Over(s)): Comes_to_end(Next, Over, s),
-        next(s, s2: S, one: Next(s, s2), rest: Comes_to_end(Next, Over, s2)): Comes_to_end(Next, Over, s),
+    inductive ComesToEnd<S>(Next: S → S → Sort, Over: S → Sort): S → Sort {
+        last(s: S, over: Over(s)): ComesToEnd(Next, Over, s),
+        next(s, s2: S, one: Next(s, s2), rest: ComesToEnd(Next, Over, s2)): ComesToEnd(Next, Over, s),
     }
 
     // How a round of the new loop ends: there is another one and `on` is true of its values, or the loop is left.
@@ -181,9 +181,9 @@ namespace Native::Owning::InHeap {
         }
     }
 
-    struct Rounds_end(D: Does, body: Raw, t: Table<Value>, zs: List<Value>, Q: End) {
+    struct RoundsEnd(D: Does, body: Raw, t: Table<Value>, zs: List<Value>, Q: End) {
         r: ℕ × List<Value>,
-        rounds: Rounds::<List<Value>, ℕ × List<Value>>(One_round(Raw_goes(D, body), t), zs, r),
+        rounds: Rounds::<List<Value>, ℕ × List<Value>>(OneRound(RawGoes(D, body), t), zs, r),
         is_: Q(r.fst, r.snd),
     }
 
@@ -195,17 +195,17 @@ namespace Native::Owning::InHeap {
         zs: List<Value>,
         On: List<Value> → Sort,
         Q: End,
-        rest: (ys: List<Value>) → On(ys) → Rounds_end(D, body, t, ys, Q),
+        rest: (ys: List<Value>) → On(ys) → RoundsEnd(D, body, t, ys, Q),
         j: ℕ,
         ys: List<Value>,
-        goes: Raw_goes(D, body)(Table::push_all(zs)(t), j, ys),
-    ) → A_round(On, Q)(j, ys) → Rounds_end(D, body, t, zs, Q) {
+        goes: RawGoes(D, body)(Table::push_all(zs)(t), j, ys),
+    ) → A_round(On, Q)(j, ys) → RoundsEnd(D, body, t, zs, Q) {
         match j generalizing (goes) {
             0 => λ on => {
                 let more := rest(ys, on);
-                Rounds_end::mk(more.r, Rounds::next(zs, ys, more.r, goes, more.rounds), more.is_)
+                RoundsEnd::mk(more.r, Rounds::next(zs, ys, more.r, goes, more.rounds), more.is_)
             },
-            j + 1 => λ is_ => Rounds_end::mk((j, ys), Rounds::last(zs, (j, ys), goes), is_),
+            j + 1 => λ is_ => RoundsEnd::mk((j, ys), Rounds::last(zs, (j, ys), goes), is_),
         }
     }
 
@@ -223,8 +223,8 @@ namespace Native::Owning::InHeap {
         on: (s, s2: S) → Next(s, s2) → (zs: List<Value>) → Same(s, zs) → Ends(D, body, Table::push_all(zs)(t), A_round(Same(s2), Q(s))),
         over: (s: S) → Over(s) → (zs: List<Value>) → Same(s, zs) → Ends(D, body, Table::push_all(zs)(t), A_round(λ _ => Empty, Q(s))),
         s: S,
-        h: Comes_to_end(Next, Over, s),
-    ) → (zs: List<Value>) → Same(s, zs) → Rounds_end(D, body, t, zs, Q(s)) {
+        h: ComesToEnd(Next, Over, s),
+    ) → (zs: List<Value>) → Same(s, zs) → RoundsEnd(D, body, t, zs, Q(s)) {
         match h {
             last(s, last_) => λ zs same_ => {
                 let one := over(s, last_, zs, same_);
@@ -241,7 +241,7 @@ namespace Native::Owning::InHeap {
                     Q(s),
                     λ ys still => {
                         let more := ih(ys, still);
-                        Rounds_end::mk(more.r, more.rounds, back(s, s2, now, more.r.fst, more.r.snd, more.is_))
+                        RoundsEnd::mk(more.r, more.rounds, back(s, s2, now, more.r.fst, more.r.snd, more.is_))
                     },
                     one.k,
                     one.ys,
@@ -260,28 +260,28 @@ namespace Native::Owning::InHeap {
         { body: Raw },
         zs: List<Value>,
         there: vals_at(t, start_) = Some(zs),
-        h: Rounds_end(D, body, t, zs, Q),
+        h: RoundsEnd(D, body, t, zs, Q),
     ) → Ends(D, Raw::repeat(us, start_, body), t, Q) {
         Ends::mk(h.r.fst, h.r.snd, ⟨zs, (there, h.rounds)⟩, h.is_)
     }
 
     // The rounds of the compiler's language are such a loop, if it is left, and if it only gets to some round.
     theorem old_rounds<S, R>(round: S → S ∨ R → Sort, s: S, r: R, h: Rounds::<S, R>(round, s, r)):
-        Comes_to_end::<S>(λ s s2 => round(s, Inl(s2)), λ s => round(s, Inr(r)), s)
+        ComesToEnd::<S>(λ s s2 => round(s, Inl(s2)), λ s => round(s, Inr(r)), s)
     {
         match h {
-            last(s, r, h) => Comes_to_end::last(s, h),
-            next(s, s2, r, h, _) with (ih) => Comes_to_end::next(s, s2, h, ih),
+            last(s, r, h) => ComesToEnd::last(s, h),
+            next(s, s2, r, h, _) with (ih) => ComesToEnd::next(s, s2, h, ih),
         }
     }
 
     theorem old_some_rounds<S>(
         Next: S → S → Sort, Over: S → Sort, s, v: S,
-        h: Some_rounds::<S>(Next, s, v),
-    ): Over(v) → Comes_to_end::<S>(Next, Over, s) {
+        h: SomeRounds::<S>(Next, s, v),
+    ): Over(v) → ComesToEnd::<S>(Next, Over, s) {
         match h {
-            none(s) => λ over => Comes_to_end::last(s, over),
-            more(s, s2, v, one, _) with (ih) => λ over => Comes_to_end::next(s, s2, one, ih(over)),
+            none(s) => λ over => ComesToEnd::last(s, over),
+            more(s, s2, v, one, _) with (ih) => λ over => ComesToEnd::next(s, s2, one, ih(over)),
         }
     }
 }

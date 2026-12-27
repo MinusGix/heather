@@ -72,7 +72,7 @@ namespace Native::Owning::InHeap {
     fn no_words_yet → Value { Value::mk(Ty::word(Width::w64), (0: u64)) }
 
     // What is known of the values at the start.
-    struct Given_there(t: Table<Value>, n, p: ℕ, ins: List<ℕ>, mem: Value, vs: List<Value>) {
+    struct GivenThere(t: Table<Value>, n, p: ℕ, ins: List<ℕ>, mem: Value, vs: List<Value>) {
         size: t.size = n,
         memory: t.get(p) = Some(mem),
         others: vals_at(t, ins) = Some(vs),
@@ -80,7 +80,7 @@ namespace Native::Owning::InHeap {
 
     theorem on_linux_args(
         { t: Table<Value> }, { n, p: ℕ }, { ins: List<ℕ> }, { mem: Value }, { vs: List<Value> },
-        h: Given_there(t, n, p, ins, mem, vs),
+        h: GivenThere(t, n, p, ins, mem, vs),
     ): vals_at(t.push(no_words_yet), [p, n, ..ins]) = Some([mem, no_words_yet, ..vs]) {
         let g := grows_one(t, no_words_yet);
         have zero: t.push(no_words_yet).get(n) = Some(no_words_yet) :=
@@ -96,13 +96,13 @@ namespace Native::Owning::InHeap {
         { ins: List<ℕ> },
         { mem: Value },
         { vs: List<Value> },
-        h: Given_there(t, n, p, ins, mem, vs),
+        h: GivenThere(t, n, p, ins, mem, vs),
         f: Native::Routine,
         us, ws: List<Ty>,
         ran: Raw,
         after, long, status: Value,
         ts: List<Value>,
-        does_: Does_so(D, f, [mem, no_words_yet, ..vs], 0, [after, long, status, ..ts]),
+        does_: DoesSo(D, f, [mem, no_words_yet, ..vs], 0, [after, long, status, ..ts]),
     ) → Ends(D, on_linux_raw(f, us, ws, p, ins, n, did_on(n, ts.len()), ran), t, λ j zs => (j = 0) × (zs = [status, after, ..ts])) {
         let t1 := t.push(no_words_yet);
         let t2 := t1.push(after);
@@ -130,7 +130,7 @@ namespace Native::Owning::InHeap {
         { ins: List<ℕ> },
         { mem: Value },
         { vs: List<Value> },
-        h: Given_there(t, n, p, ins, mem, vs),
+        h: GivenThere(t, n, p, ins, mem, vs),
         f: Native::Routine,
         us, ws: List<Ty>,
         did: Raw,
@@ -139,8 +139,8 @@ namespace Native::Owning::InHeap {
         at_: ℕ,
         e, e2, bad: Value,
         there: ts.get(at_) = Some(e),
-        does_: Does_so(D, f, [mem, no_words_yet, ..vs], 1, [after, long, ..ts]),
-        writes: Does_so(D, Errors::out_of_memory::native.routine, [e], 0, [bad, e2]),
+        does_: DoesSo(D, f, [mem, no_words_yet, ..vs], 1, [after, long, ..ts]),
+        writes: DoesSo(D, Errors::out_of_memory::native.routine, [e], 0, [bad, e2]),
     ) → Ends(D, on_linux_raw(f, us, ws, p, ins, n, did, ran_on(n, ts.len(), at_)), t, λ j zs => (j = 0) × (zs = [bad, after, ..ts.replace(at_, e2)])) {
         let k := ts.len();
         let m := n + 3 + k;

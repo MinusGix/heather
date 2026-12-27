@@ -33,24 +33,24 @@ namespace Native::Owning::Outline {
         }
     }
 
-    struct Place_at(g: Values, n: ℕ, p: Place) {
+    struct PlaceAt(g: Values, n: ℕ, p: Place) {
         value: Value,
         there: g(n) = Some(value),
         is_: place_in(value) = p,
         ref_: ∃ r: Bool, value.ty = ref_ty(r),
     }
 
-    fn Places_at(g: Values, ns: List<ℕ>) → List<Place> → Sort {
+    fn PlacesAt(g: Values, ns: List<ℕ>) → List<Place> → Sort {
         match ns {
             [] => λ ps => ps == Nil<Place>,
             [n, .._] with (ih) => λ ps => match ps {
                 [] => Empty,
-                [p, ..ps] => Place_at(g, n, p) × ih(ps),
+                [p, ..ps] => PlaceAt(g, n, p) × ih(ps),
             },
         }
     }
 
-    fn Owners_at(g: Values, n: ℕ, o: Thing) → Sort { g(n) = Some(Value::mk(Ty::owning(Kind::owners), o)) }
+    fn OwnersAt(g: Values, n: ℕ, o: Thing) → Sort { g(n) = Some(Value::mk(Ty::owning(Kind::owners), o)) }
 
     fn loans_of(ps: List<Place>) → (ways: List<How>) → List<Loan> {
         match ps {
@@ -82,24 +82,24 @@ namespace Native::Owning::Outline {
         match i {
             good => Kept(v.ty)(v.val)(c),
             own(j) => Kept(v.ty)(v.val)(c) × (place_in(v) = Some([j])),
-            named(j, x) => ∃ p: Place, Place_at(g, x, p) × (place_in(v) = p.map(λ _ => [j])),
+            named(j, x) => ∃ p: Place, PlaceAt(g, x, p) × (place_in(v) = p.map(λ _ => [j])),
             seen(refs, ways, o) =>
-                ∃ ps: List<Place>, ∃ was: Thing, Places_at(g, refs)(ps) × Owners_at(g, o, was) × (v = Value::mk(Ty::owning(Kind::owners), lent(loans_of(ps)(ways), was))) × Lendable(loans_of(ps)(ways), was),
+                ∃ ps: List<Place>, ∃ was: Thing, PlacesAt(g, refs)(ps) × OwnersAt(g, o, was) × (v = Value::mk(Ty::owning(Kind::owners), lent(loans_of(ps)(ways), was))) × Lendable(loans_of(ps)(ways), was),
             back(refs) =>
-                ∃ ps: List<Place>, Places_at(g, refs)(ps) × (Goes(outward(loans_of(ps)([])), place_in(v)) → c = as_cell(place_in(v).bind(outward(loans_of(ps)([]))))),
+                ∃ ps: List<Place>, PlacesAt(g, refs)(ps) × (Goes(outward(loans_of(ps)([])), place_in(v)) → c = as_cell(place_in(v).bind(outward(loans_of(ps)([]))))),
             other => Unit,
         }
     }
 
     // # What the tree holds
 
-    fn Same_tree(t: Places::Tree, o: Thing) → Sort { (c: Places::Path) → t(c) = tree_of(o)(c) }
+    fn SameTree(t: Places::Tree, o: Thing) → Sort { (c: Places::Path) → t(c) = tree_of(o)(c) }
 
     fn Owned(now: Now, g: Values, t: Places::Tree) → Sort {
         match now {
-            these(ns) => (n: ℕ) → Places::has(ns, n) → ∃ o: Thing, Owners_at(g, n, o) × Same_tree(t, o),
+            these(ns) => (n: ℕ) → Places::has(ns, n) → ∃ o: Thing, OwnersAt(g, n, o) × SameTree(t, o),
             away(refs, ways, was, left) =>
-                ∃ ps: List<Place>, ∃ l: Thing, Places_at(g, refs)(ps) × Owners_at(g, left, l) × (n: ℕ) → Places::has(was, n) → ∃ o: Thing, Owners_at(g, n, o) × (Fits(o, l, loans_of(ps)(ways), loans_of(ps)(ways))(0) → Same_tree(t, given_back(loans_of(ps)(ways), o, l))),
+                ∃ ps: List<Place>, ∃ l: Thing, PlacesAt(g, refs)(ps) × OwnersAt(g, left, l) × (n: ℕ) → Places::has(was, n) → ∃ o: Thing, OwnersAt(g, n, o) × (Fits(o, l, loans_of(ps)(ways), loans_of(ps)(ways))(0) → SameTree(t, given_back(loans_of(ps)(ways), o, l))),
         }
     }
 
@@ -112,12 +112,12 @@ namespace Native::Owning::Outline {
 
     // # More values
 
-    theorem more_place({ g, h: Values }, m: More(g, h), n: ℕ, p: Place, a: Place_at(g, n, p)): Place_at(h, n, p) {
-        Place_at::mk(a.value, m(n, a.value, a.there), a.is_, a.ref_)
+    theorem more_place({ g, h: Values }, m: More(g, h), n: ℕ, p: Place, a: PlaceAt(g, n, p)): PlaceAt(h, n, p) {
+        PlaceAt::mk(a.value, m(n, a.value, a.there), a.is_, a.ref_)
     }
 
     theorem more_places({ g, h: Values }, m: More(g, h), ns: List<ℕ>):
-        (ps: List<Place>) → Places_at(g, ns)(ps) → Places_at(h, ns)(ps)
+        (ps: List<Place>) → PlacesAt(g, ns)(ps) → PlacesAt(h, ns)(ps)
     {
         match ns {
             [] => λ _ h => h,
@@ -167,12 +167,12 @@ namespace Native::Owning::Outline {
         Eq::trans(a, cong_fn(place_in, e).trans(b))
     }
 
-    theorem same_place(g: Values, n: ℕ, p, q: Place, a: Place_at(g, n, p), b: Place_at(g, n, q)): p = q {
+    theorem same_place(g: Values, n: ℕ, p, q: Place, a: PlaceAt(g, n, p), b: PlaceAt(g, n, q)): p = q {
         same_value_place(a.value, b.value, p, q, one_value(g, n, a.there, b.there), a.is_, b.is_)
     }
 
     theorem same_places({ g: Values }, ns: List<ℕ>):
-        (ps, qs: List<Place>) → Places_at(g, ns)(ps) → Places_at(g, ns)(qs) → ps = qs
+        (ps, qs: List<Place>) → PlacesAt(g, ns)(ps) → PlacesAt(g, ns)(qs) → ps = qs
     {
         match ns {
             [] => λ _ _ a b => Eq::trans(a, b),

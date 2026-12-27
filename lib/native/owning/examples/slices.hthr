@@ -54,7 +54,7 @@ namespace Places {
         a: Long(s.regs, one, m),
         b: Long(s.regs, two, l),
         h: Before(x, m, y, l),
-    ): All_far(s, [Name::reg(d)], cut_at(two, q, y, l)) {
+    ): AllFar(s, [Name::reg(d)], cut_at(two, q, y, l)) {
         λ p at_p => (
             λ z at_z => {
                 let ⟨j, low, is_p⟩ := cut_cells(two, q, y, l, p, b, at_p);
@@ -76,7 +76,7 @@ namespace Places {
         s: State, d: ℕ, q: Path, i, j: ℕ,
         holds: s.regs(d) = Cell::ref([i, ..q]),
         no: i = j → Empty,
-    ): All_far(s, [Name::reg(d)], Cell::ref([j, ..q])) {
+    ): AllFar(s, [Name::reg(d)], Cell::ref([j, ..q])) {
         parts_far(s, d, q, i, 1, j, 1, None, None, holds, Refl(), Refl(), before_or(i, j, no))
     }
 

@@ -69,7 +69,7 @@ namespace Native::Owning::Followed {
 
     // The outline returns too. Its register 1 has the 42, and the tree is the one of the list after the write.
     theorem follows(Z: Outline::Setting, ways: Z.hows = hows):
-        ∃ t: Places::State, Places::Runs(Z.language, Outline::code_in(outline()))(at_start(), None, t) × (t.regs(1) = Places::Cell::num(42)) × Outline::Same_tree(t.tree, Coded::after())
+        ∃ t: Places::State, Places::Runs(Z.language, Outline::code_in(outline()))(at_start(), None, t) × (t.regs(1) = Places::Cell::num(42)) × Outline::SameTree(t.tree, Coded::after())
     {
         let R :=
             Outline::routine_right(Z, routine_, Coded::increase(), by ground, _, _, cong_fn(λ (h: ℕ → List<Places::Way>) => Outline::routine(h, routine_, Coded::increase()), ways).trans(has_outline), lent(), at_start(), begins, all_allowed(Z.language, Z.at_calls), Inl((BitVec::ofNat(42), (Coded::after(), ()))), Coded::runs(Z.does_));

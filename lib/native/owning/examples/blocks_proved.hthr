@@ -25,8 +25,8 @@ namespace Native::Owning::Blocks {
     }
 
     // The new program is called with the heap `heap_`, the output and 12. It returns the way `way`, and its output is `x` then.
-    fn New_primes(way: ℕ, x: Value) → Sort {
-        ∃ after: _, InHeap::New_does(Returns(after2), in_printing.is_, primes_is, heap_, [t_, w_(12)], way, after, [x])
+    fn NewPrimes(way: ℕ, x: Value) → Sort {
+        ∃ after: _, InHeap::NewDoes(Returns(after2), in_printing.is_, primes_is, heap_, [t_, w_(12)], way, after, [x])
     }
 
     theorem one_thing(
@@ -49,7 +49,7 @@ namespace Native::Owning::Blocks {
 
     // **It prints the primes, or it runs out, and what it has printed is a beginning of the primes.**
     theorem primes_print:
-        New_primes(0, printed_thing) ∨ ∃ x: Value, InHeap::Earlier(x, printed_thing) × New_primes(1, x)
+        NewPrimes(0, printed_thing) ∨ ∃ x: Value, InHeap::Earlier(x, printed_thing) × NewPrimes(1, x)
     {
         match primes_right {
             Inl(back) => {
@@ -65,13 +65,13 @@ namespace Native::Owning::Blocks {
                 have kept: InHeap::Kept(b.now, [printed_thing], b.values, b.blocks) :=
                     carry(λ (zs: List<Value>) => InHeap::Kept(b.now, zs, b.values, b.blocks), _, _, olds, b.kept);
                 have new: b.values = [printed_thing] := InHeap::kept_as_it_is(kept)(Refl());
-                Inl(⟨b.after, carry(λ (ys: List<Value>) => InHeap::New_does(Returns(after2), in_printing.is_, primes_is, heap_, [t_, w_(12)], 0, b.after, ys), _, _, new, carry(λ (n: ℕ) => InHeap::New_does(Returns(after2), in_printing.is_, primes_is, heap_, [t_, w_(12)], n, b.after, b.values), _, _, way, b.does_))⟩)
+                Inl(⟨b.after, carry(λ (ys: List<Value>) => InHeap::NewDoes(Returns(after2), in_printing.is_, primes_is, heap_, [t_, w_(12)], 0, b.after, ys), _, _, new, carry(λ (n: ℕ) => InHeap::NewDoes(Returns(after2), in_printing.is_, primes_is, heap_, [t_, w_(12)], n, b.after, b.values), _, _, way, b.does_))⟩)
             },
             Inr(out) => {
                 let x := one_thing(out.w, out.things, out.then);
                 have before_: InHeap::Earlier(x.witness, printed_thing) :=
                     InHeap::prints_a_beginning(H_, before2, after2, plans2, step_printing)(8, primes_is, [], Refl(), primes_args, out.n, out.w, out.asks_, primes_end, primes_run, Lent::output, x.witness, printed_thing, x.proof.fst, 0, Refl(), Refl());
-                Inr(⟨x.witness, (before_, ⟨out.after, carry(λ (ys: List<Value>) => InHeap::New_does(Returns(after2), in_printing.is_, primes_is, heap_, [t_, w_(12)], 1, out.after, ys), _, _, x.proof.snd.symm, out.does_)⟩)⟩)
+                Inr(⟨x.witness, (before_, ⟨out.after, carry(λ (ys: List<Value>) => InHeap::NewDoes(Returns(after2), in_printing.is_, primes_is, heap_, [t_, w_(12)], 1, out.after, ys), _, _, x.proof.snd.symm, out.does_)⟩)⟩)
             },
         }
     }

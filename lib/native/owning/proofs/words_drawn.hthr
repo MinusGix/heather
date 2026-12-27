@@ -56,7 +56,7 @@ namespace Native::Owning {
         }
     }
 
-    fn All_numeric(us: List<Ty>) → Sort {
+    fn AllNumeric(us: List<Ty>) → Sort {
         match us {
             [] => Unit,
             [u, .._] with (ih) => Numeric(u) × ih,
@@ -111,28 +111,28 @@ namespace Native::Owning {
 
     theorem same_pair<A, B>(a, x: A, b, y: B, p: a = x, q: b = y): (a, b) = (x, y) { by rw(p, q) }
 
-    theorem values_back(us: List<Ty>): All_numeric(us) → (vs: Vals(us)) → valued_all(us)(codes(us)(vs)) = vs {
+    theorem values_back(us: List<Ty>): AllNumeric(us) → (vs: Vals(us)) → valued_all(us)(codes(us)(vs)) = vs {
         match us {
             [] => λ _ _ => Refl(),
             [u, .._] with (ih) => λ h vs => same_pair(_, _, _, _, value_back(u, h.fst, vs.fst), ih(h.snd, vs.snd)),
         }
     }
 
-    theorem same_numbers(o: Native::Op, h: All_numeric(Native::takes(o)), vs: Vals(Native::takes(o))):
+    theorem same_numbers(o: Native::Op, h: AllNumeric(Native::takes(o)), vs: Vals(Native::takes(o))):
         on_numbers(o)(codes(Native::takes(o))(vs)) = number(Native::gives(o))(Native::compute(o)(vs))
     {
         cong_fn(λ (vs: Vals(Native::takes(o))) => number(Native::gives(o))(Native::compute(o)(vs)), values_back(Native::takes(o))(h, vs))
     }
 
     // Lanes are made from as many words.
-    theorem words_numeric(w: Width, n: ℕ): All_numeric(List::replicate(n, Ty::word(w))) {
+    theorem words_numeric(w: Width, n: ℕ): AllNumeric(List::replicate(n, Ty::word(w))) {
         match n {
             0 => (),
             _ + 1 with (ih) => ((), ih),
         }
     }
 
-    theorem lanes_numeric(n: ℕ, k: Native::LaneOp): All_numeric(Native::takes(Native::Op::lanes(n, k))) {
+    theorem lanes_numeric(n: ℕ, k: Native::LaneOp): AllNumeric(Native::takes(Native::Op::lanes(n, k))) {
         match k {
             gather_lanes(w) => words_numeric(w, n),
             _ => by ground,
@@ -144,7 +144,7 @@ namespace Native::Owning {
         o: Native::Op,
         no_peek: (w: Native::Width) → o = Native::Op::peek(w) → Empty,
         no_poke: (w: Native::Width) → o = Native::Op::poke(w) → Empty,
-    ): All_numeric(Native::takes(o)) ∨ ∃ p: Op, o = Native::Op::owning(p) {
+    ): AllNumeric(Native::takes(o)) ∨ ∃ p: Op, o = Native::Op::owning(p) {
         match o {
             owning(p) => Inr(⟨p, Refl()⟩),
             peek(w) => false_elim(no_peek(w, Refl())),

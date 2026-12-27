@@ -6,14 +6,14 @@ namespace Native::Owning::Outline {
     // # What a new place is apart from
 
     // The value `y` is a reference to `q`.
-    fn Ref_at(g: Values, y: ℕ, q: Place) → Sort {
+    fn RefAt(g: Values, y: ℕ, q: Place) → Sort {
         ∃ r: Bool, ∃ v: Val(ref_ty(r)), (g(y) = Some(Value::mk(ref_ty(r), v))) × (at_ref(r)(v) = q)
     }
 
-    fn Far_all(n: ℕ, g: Values, p: Place, far: List<ℕ>) → Sort {
+    fn FarAll(n: ℕ, g: Values, p: Place, far: List<ℕ>) → Sort {
         match far {
             [] => Unit,
-            [y, .._] with (ih) => (y < n → ∃ q: Place, Ref_at(g, y, q) × Apart_if_any(p, q)) × ih,
+            [y, .._] with (ih) => (y < n → ∃ q: Place, RefAt(g, y, q) × ApartIfAny(p, q)) × ih,
         }
     }
 
@@ -59,7 +59,7 @@ namespace Native::Owning::Outline {
     theorem apart_any(
         p: Places::Path, q: Place, z: Places::Path,
         e: q = Some(z),
-        h: Apart_if_any(Some(p), q),
+        h: ApartIfAny(Some(p), q),
     ): Places::Apart(p, z) {
         rw(e) in h;
         h
@@ -74,7 +74,7 @@ namespace Native::Owning::Outline {
         t: Places::State,
         kept: ∀ n < size, t.regs(n) = s.regs(n),
         p: Places::Path, far: List<ℕ>,
-    ): Far_all(size, h, Some(p), far) → Places::Far(t, far_names(a, far), p) {
+    ): FarAll(size, h, Some(p), far) → Places::Far(t, far_names(a, far), p) {
         match far {
             [] => λ _ => (),
             [y, ..far] with (ih) => λ f => {
@@ -194,7 +194,7 @@ namespace Native::Owning::Outline {
 
     theorem all_far_none(
         s: Places::State, far: List<Places::Name>, n: ℕ,
-    ): Places::All_far(s, far, Places::Cell::num(n)) {
+    ): Places::AllFar(s, far, Places::Cell::num(n)) {
         λ _ h => false_elim(h)
     }
 
@@ -209,7 +209,7 @@ namespace Native::Owning::Outline {
         ok: no_place(a, p) = None<Not>,
         now: new_owners(a, o) = None<Not>,
         x: Next(g, h, size, Value::mk(ref_ty(r || k), compute(Op::get(r, Cell::ref(k)))(vs))),
-        far_: Far_all(size, h, ref_in(there(vs.snd.fst, at_ref(r)(vs.fst))), far),
+        far_: FarAll(size, h, ref_in(there(vs.snd.fst, at_ref(r)(vs.fst))), far),
     ): Follows(L, a, size, h, s, plain_op(a, Places::Op::load_ref(size, p, far_names(a, far)))) {
         let at_ :=
             lies_at(s, vs.snd.fst, p, at_ref(r)(vs.fst), Holds(Cell::ref(k)), fine, ref_there(sh, r, p, vs.fst, args.fst, ok), the_tree(sh, o, vs.snd.fst, args.snd.fst, now));
@@ -299,7 +299,7 @@ namespace Native::Owning::Outline {
         ok2: no_place(a, i) = None<Not>,
         now: new_owners(a, o) = None<Not>,
         x: Next(g, h, size, Value::mk(ref_ty(r), compute(Op::step(r, cells, cell, bytes, at))(vs))),
-        far_: Far_all(size, h, stepped(at_ref(r)(vs.fst), vs.snd.fst.toNat() * cells + cell), far),
+        far_: FarAll(size, h, stepped(at_ref(r)(vs.fst), vs.snd.fst.toNat() * cells + cell), far),
     ):
         Follows(L, a, size, h, s, Step::mk([does(Places::Op::word(size, cell_number(cells, cell), [i])), does(Places::Op::step(size, p, size, Places::one_cell(), far_names(a, far)))], Is::good, a.now))
     {
@@ -366,14 +366,14 @@ namespace Native::Owning::Outline {
         (ns: List<ℕ>)
             → (vs: Vals(ways.map(how_ty)))
             → Args(g, ways.map(how_ty))(ns, vs)
-            → Places_at(g, ns)(places_of(ways)(vs))
+            → PlacesAt(g, ns)(places_of(ways)(vs))
     {
         match ways {
-            [] => λ ns _ e => Places::along(λ (ns: List<ℕ>) => Places_at(g, ns)([]), Eq::symm(e), Refl()),
+            [] => λ ns _ e => Places::along(λ (ns: List<ℕ>) => PlacesAt(g, ns)([]), Eq::symm(e), Refl()),
             [w, .._] with (ih) => λ ns vs => match ns {
                 [] => λ h => false_elim(h),
                 [n, ..ns] =>
-                    λ h => (Place_at::mk(_, h.fst, place_in_ref(is_look(w), vs.fst), ⟨is_look(w), Refl()⟩), ih(ns, vs.snd, h.snd)),
+                    λ h => (PlaceAt::mk(_, h.fst, place_in_ref(is_look(w), vs.fst), ⟨is_look(w), Refl()⟩), ih(ns, vs.snd, h.snd)),
             },
         }
     }
@@ -432,7 +432,7 @@ namespace Native::Owning::Outline {
         x: Next(g, h, size, Value::mk(ref_ty(r), as_ref(r)(at_ref(r)(v).map(λ _ => [j])))),
     ): Follows(L, a, size, h, s, Step::mk([], Is::named(j, p), a.now)) {
         let new := as_ref(r)(at_ref(r)(v).map(λ _ => [j]));
-        silent(sh, _, x, Is::named(j, p), a.now, ⟨at_ref(r)(v), (more_place(next_more(sh, x), p, _, Place_at::mk(_, is_, place_in_ref(r, v), ⟨r, Refl()⟩)), place_in_ref(r, new).trans(ref_back_(r, _)))⟩, more_owned(next_more(sh, x), a.now, s.tree, sh.owners))
+        silent(sh, _, x, Is::named(j, p), a.now, ⟨at_ref(r)(v), (more_place(next_more(sh, x), p, _, PlaceAt::mk(_, is_, place_in_ref(r, v), ⟨r, Refl()⟩)), place_in_ref(r, new).trans(ref_back_(r, _)))⟩, more_owned(next_more(sh, x), a.now, s.tree, sh.owners))
     }
 
     theorem same_all_so(xs: List<ℕ>): (ys: List<ℕ>) → same_all(xs)(ys) = true → xs = ys {

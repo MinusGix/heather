@@ -62,7 +62,7 @@ namespace Native::Owning::Outline {
     // One place of the two, in the tree before.
     theorem swapped_at(
         S: ℕ → Places::Cell, t: Places::Tree, o, x: Thing,
-        tree: Same_tree(t, o),
+        tree: SameTree(t, o),
         j: ℕ,
         low: j < 2,
         c, rest: Places::Path,
@@ -84,7 +84,7 @@ namespace Native::Owning::Outline {
     // The tree after the exchange.
     theorem swapped_tree(
         S: ℕ → Places::Cell, t: Places::Tree, o, x, y: Thing,
-        tree: Same_tree(t, o),
+        tree: SameTree(t, o),
         c, d: Places::Path,
         some_c: Some(c) = Some([]) → Empty,
         some_d: Some(d) = Some([]) → Empty,
@@ -94,9 +94,7 @@ namespace Native::Owning::Outline {
         at_d: find(d)(o) = Some(y),
         apart: Places::Apart(c, d),
         stored: (q: Places::Path) → Places::Ours(2, S, q) → Places::Covered(2, S, t(Places::outer(S)(q))),
-    ):
-        Same_tree(Places::grafted(2, S, t, λ q => Places::inside(2, S, t)(Places::crossed(q))), put(d)(x, put(c)(y, o)))
-    {
+    ): SameTree(Places::grafted(2, S, t, λ q => Places::inside(2, S, t)(Places::crossed(q))), put(d)(x, put(c)(y, o))) {
         λ z => {
             let one := put(c)(y, o);
             let new := put(d)(x, one);
@@ -200,15 +198,15 @@ namespace Native::Owning::Outline {
                 cong_fn(there(o), two.is_).trans(cong_fn(or_gap, two.there));
             swap_value(o, vs.fst, vs.snd.fst, one.c, two.c, one.thing, two.thing, one.is_, two.is_, at_p, at_q)
         };
-        let same_: Same_tree(t.tree, compute(Op::swap)(vs)) :=
-            Places::along(Same_tree(t.tree), value, swapped_tree(S, s.tree, o, one.thing, two.thing, tree, one.c, two.c, one.some, two.some, one.reg, two.reg, one.there, two.there, swaps.fst.apart(one.c, two.c, one.reg, two.reg), swaps.fst.fit.stored));
+        let same_: SameTree(t.tree, compute(Op::swap)(vs)) :=
+            Places::along(SameTree(t.tree), value, swapped_tree(S, s.tree, o, one.thing, two.thing, tree, one.c, two.c, one.some, two.some, one.reg, two.reg, one.there, two.there, swaps.fst.apart(one.c, two.c, one.reg, two.reg), swaps.fst.fit.stored));
         Follows::mk(t, ⟨t, ((Refl(), run), Refl())⟩, shown_next(sh, _, x, Now::these([size]), Is::good, t, λ _ _ => Refl(), (), λ m in_ => ⟨_, (Eq::trans(cong_fn(h, only_one(size, m, in_)), x.newest), same_)⟩), λ _ _ => Refl())
     }
 
     // # Any operation
 
     // All but `into` and those on blocks, which the outline refuses to use.
-    fn Covered_op(o: Native::Op) → Sort {
+    fn CoveredOp(o: Native::Op) → Sort {
         match o {
             owning(o) => match o {
                 into(_, _) => Empty,
@@ -229,12 +227,12 @@ namespace Native::Owning::Outline {
         Z: Setting, { a: At }, { size: ℕ }, { g, h: Values }, { s: Places::State },
         sh: Shown(a, size, g, s),
         o: Native::Op, far: List<ℕ>,
-        covers: Covered_op(o),
+        covers: CoveredOp(o),
         ns: List<ℕ>, vs: Vals(Native::takes(o)),
         args: Args(g, Native::takes(o))(ns, vs),
         fine: Native::Fine(o)(vs),
         x: Next(g, h, size, Value::mk(Native::gives(o), Native::compute(o)(vs))),
-        far_: (p: Place) → Ref_at(h, size, p) → Far_all(size, h, p, far),
+        far_: (p: Place) → RefAt(h, size, p) → FarAll(size, h, p, far),
         step: Step,
         e: step_of(o, a, size, far, ns) = Stepped::ok(step),
         then: Places::Code,

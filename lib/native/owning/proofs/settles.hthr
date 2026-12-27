@@ -30,24 +30,24 @@ namespace Places::Short {
 
     // No row ever names a source that wasn't there at the start, but for the owners. So there are
     // only so many. `P` says which ones are meant.
-    fn From_all(P: Source → Sort, xs: List<Source>) → Sort { (z: Source) → missing(xs, z) = false → P(z) }
+    fn FromAll(P: Source → Sort, xs: List<Source>) → Sort { (z: Source) → missing(xs, z) = false → P(z) }
 
-    fn Within(P: Source → Sort, t: Rows) → Sort { (i: ℕ) → From_all(P, from_of(row_at(t, i))) }
+    fn Within(P: Source → Sort, t: Rows) → Sort { (i: ℕ) → FromAll(P, from_of(row_at(t, i))) }
 
-    theorem from_none(P: Source → Sort): From_all(P, []) { λ _ h => impossible_tf(h) }
+    theorem from_none(P: Source → Sort): FromAll(P, []) { λ _ h => impossible_tf(h) }
 
     theorem from_also(
         { P: Source → Sort }, { xs, ys: List<Source> },
-        a: From_all(P, xs),
-        b: From_all(P, ys),
-    ): From_all(P, also_from(xs, ys)) {
+        a: FromAll(P, xs),
+        b: FromAll(P, ys),
+    ): FromAll(P, also_from(xs, ys)) {
         match xs {
             [] => b,
             [x, ..xs] with (ih) => {
                 let rest := ih(λ z h => a(z, and_no(_, _, h)));
                 side_when(
                     missing(also_from(xs, ys), x),
-                    From_all(P),
+                    FromAll(P),
                     λ _ => λ z h => match told_bool(same_source(z, x)) {
                         Inl(yes) => a(z, cong_fn(λ (b: Bool) => ! b && missing(xs, z), yes)),
                         Inr(no) =>
@@ -61,9 +61,9 @@ namespace Places::Short {
 
     theorem from_joined_all<A>(
         { P: Source → Sort }, f: A → List<Source>,
-        h: (x: A) → From_all(P, f(x)),
+        h: (x: A) → FromAll(P, f(x)),
         xs: List<A>,
-    ): From_all(P, joined(f, xs)) {
+    ): FromAll(P, joined(f, xs)) {
         match xs {
             [] => from_none(P),
             [x, .._] with (ih) => from_also(h(x), ih),
@@ -72,10 +72,10 @@ namespace Places::Short {
 
     theorem within_here(
         { P: Source → Sort }, { t: Rows },
-        h: (i: ℕ) → Here(row_at(t, i)) → From_all(P, from_of(row_at(t, i))),
+        h: (i: ℕ) → Here(row_at(t, i)) → FromAll(P, from_of(row_at(t, i))),
     ): Within(P, t) {
         λ i => {
-            let go: (r: Row) → (Here(r) → From_all(P, from_of(r))) → From_all(P, from_of(r)) := λ r => match r {
+            let go: (r: Row) → (Here(r) → FromAll(P, from_of(r))) → FromAll(P, from_of(r)) := λ r => match r {
                 gone(_) => λ _ => from_none(P),
                 here(_, _, _, _, _) => λ g => g(()),
             };
@@ -111,11 +111,11 @@ namespace Places::Short {
         { P: Source → Sort }, { t: Rows },
         W: Within(P, t),
         n: ℕ, r: Row,
-        h: From_all(P, from_of(r)),
+        h: FromAll(P, from_of(r)),
     ): Within(P, t.put(n, r)) {
         λ i => match put_any(t, n, r, i) {
-            Inl(p) => along(λ (r: Row) => From_all(P, from_of(r)), p, h),
-            Inr(p) => along(λ (r: Row) => From_all(P, from_of(r)), p, W(i)),
+            Inl(p) => along(λ (r: Row) => FromAll(P, from_of(r)), p, h),
+            Inr(p) => along(λ (r: Row) => FromAll(P, from_of(r)), p, W(i)),
         }
     }
 
@@ -123,12 +123,12 @@ namespace Places::Short {
         { P: Source → Sort }, { t: Rows },
         W: Within(P, t),
         r: Row,
-        h: From_all(P, from_of(r)),
+        h: FromAll(P, from_of(r)),
     ): Within(P, t.push(r)) {
         within_here(λ i g => match new_or_old(i, t.size, here_below(_, i, g)) {
             Inl(p) =>
-                along(λ (i: ℕ) => From_all(P, from_of(row_at(t.push(r), i))), p, along(λ (r: Row) => From_all(P, from_of(r)), push_new(t, r).symm, h)),
-            Inr(low) => along(λ (r: Row) => From_all(P, from_of(r)), push_old(t, r, i, low), W(i)),
+                along(λ (i: ℕ) => FromAll(P, from_of(row_at(t.push(r), i))), p, along(λ (r: Row) => FromAll(P, from_of(r)), push_new(t, r).symm, h)),
+            Inr(low) => along(λ (r: Row) => FromAll(P, from_of(r)), push_old(t, r, i, low), W(i)),
         })
     }
 
@@ -137,10 +137,10 @@ namespace Places::Short {
         { P: Source → Sort }, { t: Rows },
         W: Within(P, t),
         n: ℕ, f: Row → Rows,
-        h: (u, m: Bool) → (a: Kind) → (near: NearMap) → (from: List<Source>) → From_all(P, from) → Within(P, f(Row::here(u, m, a, near, from))),
+        h: (u, m: Bool) → (a: Kind) → (near: NearMap) → (from: List<Source>) → FromAll(P, from) → Within(P, f(Row::here(u, m, a, near, from))),
         g: (b: ℕ) → Within(P, f(Row::gone(b))),
     ): Within(P, f(row_at(t, n))) {
-        let go: (r: Row) → From_all(P, from_of(r)) → Within(P, f(r)) := λ r => match r {
+        let go: (r: Row) → FromAll(P, from_of(r)) → Within(P, f(r)) := λ r => match r {
             gone(b) => λ _ => g(b),
             here(u, m, a, near, from) => λ g => h(u, m, a, near, from, g),
         };
@@ -182,7 +182,7 @@ namespace Places::Short {
         { P: Source → Sort }, { t: Rows },
         W: Within(P, t),
         k: ℕ, uses: Use, use_, mine: Bool, a: Kind, xs: NearMap, from: List<Source>,
-        h: From_all(P, from),
+        h: FromAll(P, from),
     ): Within(P, enter(k, t, uses, use_, mine, a, xs, from)) {
         within_push(within_meet(W, k, t.size, uses, true, tidy(xs)), _, h)
     }
@@ -241,7 +241,7 @@ namespace Places::Short {
         { P: Source → Sort }, { t: Rows },
         W: Within(P, t),
         j: ℕ, use_, mine: Bool, a: Kind, xs: NearMap, from: List<Source>,
-        h: From_all(P, from),
+        h: FromAll(P, from),
     ): Within(P, set_row(t, j, use_, mine, a, xs, from)) {
         within_put(within_tell(W, j, _), _, _, h)
     }
@@ -250,7 +250,7 @@ namespace Places::Short {
         { P: Source → Sort }, { t: Rows },
         W: Within(P, t),
         k: ℕ, whole: Bool, x: Row,
-        h: From_all(P, from_of(x)),
+        h: FromAll(P, from_of(x)),
         js: List<ℕ>,
     ): Within(P, fill_each(k, whole, x, t, js)) {
         match js {
@@ -265,7 +265,7 @@ namespace Places::Short {
                         here(u, m, a, near, from) =>
                             set_row(v, j, Bool::select(whole, usable(x), u && usable(x)), is_mine(x) && Bool::select(whole, true, m), Bool::select(whole, kind_in(x), kind_or(a, kind_in(x))), filled(k, j, whole, near, near_of(x)), Bool::select(whole, from_of(x), also_from(from_of(x), from))),
                     },
-                    λ _ _ _ _ _ a => within_row(ih, _, _, _, _, _, _, on_either(whole, From_all(P), h, from_also(h, a))),
+                    λ _ _ _ _ _ a => within_row(ih, _, _, _, _, _, _, on_either(whole, FromAll(P), h, from_also(h, a))),
                     λ _ => ih,
                 )
             },
@@ -275,7 +275,7 @@ namespace Places::Short {
     // ## An operation
 
     // It may bring in an owner.
-    fn Owner_in(P: Source → Sort, o: Op) → Sort {
+    fn OwnerIn(P: Source → Sort, o: Op) → Sort {
         match o {
             lend(_, j, _) => P(Source::own(j)),
             _ => Unit,
@@ -286,7 +286,7 @@ namespace Places::Short {
         { P: Source → Sort }, { t: Rows },
         W: Within(P, t),
         k: ℕ, o: Op,
-        own: Owner_in(P, o),
+        own: OwnerIn(P, o),
     ): Within(P, after_op(k, t, o)) {
         match o {
             word(_, _, _) => within_enter(W, k, _, _, _, _, _, _, from_none(P)),
@@ -315,8 +315,8 @@ namespace Places::Short {
         { P: Source → Sort }, { t: Rows },
         W: Within(P, t),
         k: ℕ, c: Call, z: Source,
-    ): From_all(P, sent_from(k, t, c, z)) {
-        let one: (o: Option<ℕ>) → From_all(P, from_arg(o, [], λ a => from_of(row_at(t, up(k, a))))) := λ o => match o {
+    ): FromAll(P, sent_from(k, t, c, z)) {
+        let one: (o: Option<ℕ>) → FromAll(P, from_arg(o, [], λ a => from_of(row_at(t, up(k, a))))) := λ o => match o {
             None => from_none(P),
             Some(a) => W(up(k, a)),
         };
@@ -333,7 +333,7 @@ namespace Places::Short {
         { P: Source → Sort }, { t: Rows },
         W: Within(P, t),
         k: ℕ, c: Call, r: Row,
-    ): From_all(P, joined(sent_from(k, t, c), from_of(r))) {
+    ): FromAll(P, joined(sent_from(k, t, c), from_of(r))) {
         from_joined_all(sent_from(k, t, c), within_sent(W, k, c), from_of(r))
     }
 
@@ -419,7 +419,7 @@ namespace Places::Short {
         { P: Source → Sort }, { v: Rows },
         W: Within(P, v),
         k: ℕ, js: ℕ → List<ℕ>, x: ℕ → Row,
-        h: (j: ℕ) → From_all(P, from_of(x(j))),
+        h: (j: ℕ) → FromAll(P, from_of(x(j))),
         m: ℕ,
     ): Within(P, put_each(k, js, x, v)(m)) {
         match m {
@@ -452,8 +452,8 @@ namespace Places::Short {
 
     theorem within_lessen(
         { P: Source → Sort }, r, q: Row,
-        h: From_all(P, from_of(r)),
-    ): From_all(P, from_of(lessen(r, q))) {
+        h: FromAll(P, from_of(r)),
+    ): FromAll(P, from_of(lessen(r, q))) {
         match r {
             gone(_) => h,
             here(_, _, _, _, _) => match q {
@@ -656,11 +656,11 @@ namespace Places::Short {
         { f, g: Source → ℕ }, { P: Source → Sort },
         one: (z: Source) → Level(f(z), g(z), P(z)),
         xs: List<Source>,
-    ): Level(sum_of(xs, f), sum_of(xs, g), From_all(P, xs)) {
+    ): Level(sum_of(xs, f), sum_of(xs, g), FromAll(P, xs)) {
         match xs {
             [] => Level::stays(Refl(), from_none(P)),
             [x, ..xs] with (ih) => level_so(
-                λ (two: P(x) × From_all(P, xs)) => λ z h => match told_bool(same_source(z, x)) {
+                λ (two: P(x) × FromAll(P, xs)) => λ z h => match told_bool(same_source(z, x)) {
                     Inl(yes) => along(P, same_source_is(z, x)(yes), two.fst),
                     Inr(no) => two.snd(z, cong_fn(λ (b: Bool) => ! b && missing(xs, z), no).symm.trans(h)),
                 },
@@ -747,7 +747,7 @@ namespace Places::Short {
     theorem below_next(k, i: ℕ, h: k <= i): k < Succ(i) { by omega }
 
     // What is said of the names below `n`.
-    fn Tells_entries(n: ℕ, xs, ys: List<Rev<ℕ> × Says>) → Sort {
+    fn TellsEntries(n: ℕ, xs, ys: List<Rev<ℕ> × Says>) → Sort {
         ∀ m < n, Allowed(about_entries(xs, m), about_entries(ys, m))
     }
 
@@ -757,11 +757,11 @@ namespace Places::Short {
         n: ℕ, gk: Rev<ℕ>, gs: Says, ys: List<Rev<ℕ> × Says>,
         low: gk.val < n,
         old: Older(gk.val, ys),
-        rest: (xs: List<Rev<ℕ> × Says>) → Once(xs) → Tells_entries(n, xs, ys) → allows_all(n, ys)(xs) = true,
+        rest: (xs: List<Rev<ℕ> × Says>) → Once(xs) → TellsEntries(n, xs, ys) → allows_all(n, ys)(xs) = true,
         xs: List<Rev<ℕ> × Says>,
-    ): Once(xs) → Tells_entries(n, xs, [(gk, gs), ..ys]) → allows_first((gk, gs), allows_all(n, ys), xs) {
+    ): Once(xs) → TellsEntries(n, xs, [(gk, gs), ..ys]) → allows_first((gk, gs), allows_all(n, ys), xs) {
         // Nothing in the row speaks of this name.
-        let silent: (xs: List<Rev<ℕ> × Says>) → Once(xs) → about_entries(xs, gk.val) = quiet() → Tells_entries(n, xs, [(gk, gs), ..ys]) → Bool::select(nothing_in(gs), allows_all(n, ys)(xs), false) := λ xs O q T => {
+        let silent: (xs: List<Rev<ℕ> × Says>) → Once(xs) → about_entries(xs, gk.val) = quiet() → TellsEntries(n, xs, [(gk, gs), ..ys]) → Bool::select(nothing_in(gs), allows_all(n, ys)(xs), false) := λ xs O q T => {
             let none :=
                 says_nothing(gs, along(λ (s: Says) => Allowed(s, gs), q, along(Allowed(about_entries(xs, gk.val)), about_first(gk, gs, ys, old), T(gk.val, low))));
             side_true(_, _, _, none).trans(rest(xs, O, λ m h => along(Allowed(about_entries(xs, m)), about_silent((gk, gs), ys, m, none), T(m, h))))
@@ -802,7 +802,7 @@ namespace Places::Short {
     }
 
     theorem all_yes(n: ℕ, ys: List<Rev<ℕ> × Says>):
-        Once(ys) → (xs: List<Rev<ℕ> × Says>) → Once(xs) → Tells_entries(n, xs, ys) → allows_all(n, ys)(xs) = true
+        Once(ys) → (xs: List<Rev<ℕ> × Says>) → Once(xs) → TellsEntries(n, xs, ys) → allows_all(n, ys)(xs) = true
     {
         match ys {
             [] => λ _ _ _ _ => Refl(),
@@ -843,7 +843,7 @@ namespace Places::Short {
     theorem still_yes(
         k, old, n: ℕ, t, u: Rows, xs: List<ℕ>,
         h: ∀ i < t.size, row_still(n, compares(k, old, i), row_at(t, i), row_at(u, i)),
-        low: All_below(xs, t.size),
+        low: AllBelow(xs, t.size),
     ): still(k, old, n, t, u, xs) {
         match xs {
             [] => Refl(),
@@ -953,7 +953,7 @@ namespace Places::Short {
         n: ℕ,
         less: h.size <= n,
         xs: List<ℕ>,
-        below: All_below(xs, h.size),
+        below: AllBelow(xs, h.size),
     ): Level(rows_weight(k, old, n, known, v), rows_weight(k, old, n, known, h), still(k, old, h.size, h, v, xs)) {
         level_so(λ p => still_yes(k, old, h.size, h, v, xs, λ i low => p(i, lt_le(i, _, n, low, less)), below), level_to(level_row(F, n, h.size, less), n))
     }
@@ -1033,23 +1033,23 @@ namespace Places::Short {
     }
 
     // What becomes of the name `x` at the end of a round.
-    inductive Name_fades(k, old, x, z: ℕ) {
+    inductive NameFades(k, old, x, z: ℕ) {
         lost(is_: z = 0),
         renamed(late: old <= up(k, z), was: x = 0 → Empty),
         kept(is_: z = x),
     }
 
-    fn Names_fade(k, old: ℕ, xs: List<ℕ>) → List<ℕ> → Sort {
+    fn NamesFade(k, old: ℕ, xs: List<ℕ>) → List<ℕ> → Sort {
         match xs {
             [] => λ zs => zs == [],
             [x, .._] with (ih) => λ zs => match zs {
                 [] => Unit,
-                [z, ..zs] => Name_fades(k, old, x, z) × ih(zs),
+                [z, ..zs] => NameFades(k, old, x, z) × ih(zs),
             },
         }
     }
 
-    inductive Name_level(k, old, x, z: ℕ) {
+    inductive NameLevel(k, old, x, z: ℕ) {
         weaker(by_: name_weight(k, old, z) < name_weight(k, old, x)),
         both_new(was: old <= up(k, x), late: old <= up(k, z)),
         both_old(is_: z = x, low: up(k, x) < old),
@@ -1066,26 +1066,26 @@ namespace Places::Short {
     theorem name_level(
         { k, old, x, z: ℕ },
         zero: up(k, 0) < old,
-        F: Name_fades(k, old, x, z),
-    ): Name_level(k, old, x, z) {
+        F: NameFades(k, old, x, z),
+    ): NameLevel(k, old, x, z) {
         let low_zero: (n: ℕ) → n = 0 → up(k, n) < old := λ n e => along(λ (n: ℕ) => up(k, n) < old, e, zero);
-        let to_kept: z = x → Name_level(k, old, x, z) := λ e => match below_or_ge(up(k, x), old) {
-            Inl(low) => Name_level::both_old(e, low),
-            Inr(late) => Name_level::both_new(late, along(λ (n: ℕ) => old <= up(k, n), e, late)),
+        let to_kept: z = x → NameLevel(k, old, x, z) := λ e => match below_or_ge(up(k, x), old) {
+            Inl(low) => NameLevel::both_old(e, low),
+            Inr(late) => NameLevel::both_new(late, along(λ (n: ℕ) => old <= up(k, n), e, late)),
         };
         match F {
             kept(e) => to_kept(e),
             lost(e) => match eq_dec(x, 0) {
                 Inl(p) => to_kept(Eq::trans(e, p)),
-                Inr(some_) => Name_level::weaker(along(λ (n: ℕ) => name_weight(k, old, n) < name_weight(k, old, x), e.symm, match below_or_ge(up(k, x), old) {
+                Inr(some_) => NameLevel::weaker(along(λ (n: ℕ) => name_weight(k, old, n) < name_weight(k, old, x), e.symm, match below_or_ge(up(k, x), old) {
                     Inl(low) => along(λ (n: ℕ) => 0 < n, old_weight(k, old, x, some_, low).symm, by omega),
                     Inr(late) => along(λ (n: ℕ) => 0 < n, new_weight(k, old, x, some_, late).symm, by omega),
                 })),
             },
             renamed(late, some_) => match below_or_ge(up(k, x), old) {
-                Inr(was) => Name_level::both_new(was, late),
+                Inr(was) => NameLevel::both_new(was, late),
                 Inl(low) =>
-                    Name_level::weaker(along(λ (n: ℕ) => n < name_weight(k, old, x), new_weight(k, old, z, λ e => not_over(_, _, low_zero(z, e), late), late), along(λ (n: ℕ) => 1 < n, old_weight(k, old, x, some_, low).symm, by omega))),
+                    NameLevel::weaker(along(λ (n: ℕ) => n < name_weight(k, old, x), new_weight(k, old, z, λ e => not_over(_, _, low_zero(z, e), late), late), along(λ (n: ℕ) => 1 < n, old_weight(k, old, x, some_, low).symm, by omega))),
             },
         }
     }
@@ -1093,7 +1093,7 @@ namespace Places::Short {
     theorem name_less(
         { k, old, x, z: ℕ },
         zero: up(k, 0) < old,
-        L: Name_level(k, old, x, z),
+        L: NameLevel(k, old, x, z),
     ): name_weight(k, old, z) <= name_weight(k, old, x) {
         let some_: (n: ℕ) → old <= up(k, n) → n = 0 → Empty :=
             λ n late e => not_over(_, _, along(λ (n: ℕ) => up(k, n) < old, e, zero), late);
@@ -1106,7 +1106,7 @@ namespace Places::Short {
     }
 
     theorem names_less({ k, old: ℕ }, zero: up(k, 0) < old, xs: List<ℕ>):
-        (zs: List<ℕ>) → Names_fade(k, old, xs)(zs) → names_weight(k, old, zs) <= names_weight(k, old, xs)
+        (zs: List<ℕ>) → NamesFade(k, old, xs)(zs) → names_weight(k, old, zs) <= names_weight(k, old, xs)
     {
         match xs {
             [] => λ zs e => along(λ (zs: List<ℕ>) => names_weight(k, old, zs) <= 0, Eq::symm(e), zero_le(0)),
@@ -1119,7 +1119,7 @@ namespace Places::Short {
 
     theorem zero_first(b: ℕ): b = 0 + b { by omega }
 
-    theorem all_lost(k, old: ℕ, xs: List<ℕ>): Names_fade(k, old, xs)([]) {
+    theorem all_lost(k, old: ℕ, xs: List<ℕ>): NamesFade(k, old, xs)([]) {
         match xs {
             [] => Refl(),
             [_, .._] => (),
@@ -1141,7 +1141,7 @@ namespace Places::Short {
             → old <= up(k, next)
             → Numbered(k, old, m, xs)(next)
             → Numbered(k, old, n, zs)(next)
-            → Names_fade(k, old, xs)(zs)
+            → NamesFade(k, old, xs)(zs)
             → Level(names_weight(k, old, zs), names_weight(k, old, xs), (same_names(xs)(zs) = true) × (n = m))
     {
         let not_new: (x, next: ℕ) → old <= up(k, next) → up(k, x) < old → x = next → Empty :=
@@ -1200,7 +1200,7 @@ namespace Places::Short {
     // # What two ways have in common
 
     // A new row that isn't used: more than `Entered` says, for names that are gone.
-    struct Entered_too(t: Rows, v: Rows) {
+    struct EnteredToo(t: Rows, v: Rows) {
         stays: (i: ℕ) → Here(row_at(t, i)) → Here(row_at(v, i)),
         newest: Here(row_at(v, t.size)),
         old: (i, j: ℕ) → i < t.size → j < t.size → Here(row_at(v, i)) → pair_of(v, i, j) = pair_of(t, i, j),
@@ -1209,7 +1209,7 @@ namespace Places::Short {
 
     theorem entered_too(
         k: ℕ, t: Rows, use_, mine: Bool, of_: Kind, xs: NearMap, from: List<Source>,
-    ): Entered_too(t, enter(k, t, Use::none, use_, mine, of_, xs, from)) {
+    ): EnteredToo(t, enter(k, t, Use::none, use_, mine, of_, xs, from)) {
         let u := meet_each(k, t, t.size, Use::none, true, tidy(xs));
         let M: Met(k, t, t.size, Use::none, true, tidy(xs), u) := met_each(tidy(xs))(once_tidy(xs));
         let R := Row::here(use_, mine, of_, near_cons(t.size, itself(), u.near), from);
@@ -1220,7 +1220,7 @@ namespace Places::Short {
         let stays: (i: ℕ) → Here(row_at(t, i)) → Here(row_at(v, i)) :=
             λ i h => along(Here, old_(i, here_below(t, i, h)), M.rows(i).stays(λ e => impossible_ft(e), h));
         let newest: Here(row_at(v, t.size)) := along(Here, new_.symm, ());
-        Entered_too::mk(stays, newest, λ i j a b h => cong_fn(λ (r: Row) => about(near_of(r), j), old_(i, a)).trans(after_old(M, i, j, along(Here, old_(i, a), h), λ p => less_ne(j, t.size, b, p))), λ j no => cong_fn(λ (r: Row) => about(near_of(r), j), new_).trans(cong_fn(λ (s: Says) => either(s, about(u.near, j)), of_other(Rev::mk(t.size), itself(), j, not_same(_, _, λ p => no(along(λ (j: ℕ) => Here(row_at(v, j)), p, newest))))).trans(M.gone(j, λ h => no(stays(j, h))))))
+        EnteredToo::mk(stays, newest, λ i j a b h => cong_fn(λ (r: Row) => about(near_of(r), j), old_(i, a)).trans(after_old(M, i, j, along(Here, old_(i, a), h), λ p => less_ne(j, t.size, b, p))), λ j no => cong_fn(λ (r: Row) => about(near_of(r), j), new_).trans(cong_fn(λ (s: Says) => either(s, about(u.near, j)), of_other(Rev::mk(t.size), itself(), j, not_same(_, _, λ p => no(along(λ (j: ℕ) => Here(row_at(v, j)), p, newest))))).trans(M.gone(j, λ h => no(stays(j, h))))))
     }
 
     // `v` is the table while the new names are given out, and `a` the one at the end of a way.
@@ -1265,7 +1265,7 @@ namespace Places::Short {
     }
 
     // What `J` keeps of the table `v` and the names `g` so far.
-    struct Given_past(k, old: ℕ, a, v: Rows, g, h: List<ℕ × ℕ>, J: Joined) {
+    struct GivenPast(k, old: ℕ, a, v: Rows, g, h: List<ℕ × ℕ>, J: Joined) {
         giving: Giving(k, old, a, J.rows),
         size: v.size <= J.rows.size,
         stays: (i: ℕ) → Here(row_at(v, i)) → Here(row_at(J.rows, i)),
@@ -1281,10 +1281,10 @@ namespace Places::Short {
         (v: Rows)
             → (g, h: List<ℕ × ℕ>)
             → Giving(k, old, a, v)
-            → Given_past(k, old, a, v, g, h, give_each(k, old, a, b, rs)(v, g, h))
+            → GivenPast(k, old, a, v, g, h, give_each(k, old, a, b, rs)(v, g, h))
     {
         match rs {
-            [] => λ _ _ _ G => Given_past::mk(G, le_same_(_), λ _ h => h, λ _ _ => Refl(), λ _ _ => Refl()),
+            [] => λ _ _ _ G => GivenPast::mk(G, le_same_(_), λ _ h => h, λ _ _ => Refl(), λ _ _ => Refl()),
             [r, .._] with (ih) => λ v g h G => {
                 let p := row_at(a, r.fst);
                 let q := row_at(b, r.snd);
@@ -1299,7 +1299,7 @@ namespace Places::Short {
                     ih(_, [(v.size, r.fst), ..g], [(v.size, r.snd), ..h], giving_next(G, big, u, m, of_, xs, from));
                 let more: ∀ i < v.size, i < enter(k, v, Use::none, u, m, of_, xs, from).size :=
                     λ i less => along(λ (n: ℕ) => i < n, E.size, less_more(i, _, less));
-                Given_past::mk(P.giving, le_le(_, _, _, along(λ (n: ℕ) => v.size <= n, E.size, le_more(_, _, le_same_(_))), P.size), λ i h => P.stays(i, T.stays(i, h)), λ i less => P.left(i, more(i, less)).trans(called_else(_, _, i, g, less)), λ i less => P.right(i, more(i, less)).trans(called_else(_, _, i, h, less)))
+                GivenPast::mk(P.giving, le_le(_, _, _, along(λ (n: ℕ) => v.size <= n, E.size, le_more(_, _, le_same_(_))), P.size), λ i h => P.stays(i, T.stays(i, h)), λ i less => P.left(i, more(i, less)).trans(called_else(_, _, i, g, less)), λ i less => P.right(i, more(i, less)).trans(called_else(_, _, i, h, less)))
             },
         }
     }
@@ -1361,7 +1361,7 @@ namespace Places::Short {
                             let g2 := [(v.size, up(k, x)), ..g];
                             let h2 := [(v.size, up(k, y)), ..h];
                             let K :=
-                                along(λ (J: Joined) => Given_past(k, old, a, w, g2, h2, J), is_.symm, given_past(k, old, a, b, big, rest)(w, g2, h2, G2));
+                                along(λ (J: Joined) => GivenPast(k, old, a, w, g2, h2, J), is_.symm, given_past(k, old, a, b, big, rest)(w, g2, h2, G2));
                             let less: v.size < w.size :=
                                 along(λ (n: ℕ) => v.size < n, E.size.symm, self_more(v.size));
                             let there_: there(row_at(J.rows, up(k, next))) :=
@@ -1403,7 +1403,7 @@ namespace Places::Short {
         (ys: List<ℕ>)
             → (r, next: ℕ)
             → old <= up(k, next)
-            → Names_fade(k, old, xs)(meet_names(k, old, a, b, wants, J, xs)(ys, r, next))
+            → NamesFade(k, old, xs)(meet_names(k, old, a, b, wants, J, xs)(ys, r, next))
     {
         match xs {
             [] => λ _ _ _ _ => Refl(),
@@ -1411,12 +1411,12 @@ namespace Places::Short {
                 [] => (),
                 [y, ..ys] => {
                     let P :=
-                        λ (new: Bool) => Name_fades(k, old, x, Bool::select(stands_for(k, J, x, y, Bool::select(new, next, x)), Bool::select(new, next, x), 0)) × Names_fade(k, old, xs)(meet_names(k, old, a, b, wants, J, xs)(ys, Succ(r), Bool::select(new, Succ(next), next)));
+                        λ (new: Bool) => NameFades(k, old, x, Bool::select(stands_for(k, J, x, y, Bool::select(new, next, x)), Bool::select(new, next, x), 0)) × NamesFade(k, old, xs)(meet_names(k, old, a, b, wants, J, xs)(ys, Succ(r), Bool::select(new, Succ(next), next)));
                     match told_bool(differs(k, old, a, b, wants(r), x, y)) {
                         Inl(yes) =>
-                            along(P, yes.symm, (on_either(stands_for(k, J, x, y, next), Name_fades(k, old, x), Name_fades::renamed(late, λ e => nameless_row(k, a, nameless)(along(λ (n: ℕ) => Here(row_at(a, up(k, n))), e, there_here(_)(and_parts_(_, _, and_parts_(_, _, yes).snd).fst)))), Name_fades::lost(Refl())), ih(ys, Succ(r), Succ(next), up_grows(k, old, next, late)))),
+                            along(P, yes.symm, (on_either(stands_for(k, J, x, y, next), NameFades(k, old, x), NameFades::renamed(late, λ e => nameless_row(k, a, nameless)(along(λ (n: ℕ) => Here(row_at(a, up(k, n))), e, there_here(_)(and_parts_(_, _, and_parts_(_, _, yes).snd).fst)))), NameFades::lost(Refl())), ih(ys, Succ(r), Succ(next), up_grows(k, old, next, late)))),
                         Inr(no) =>
-                            along(P, no.symm, (on_either(stands_for(k, J, x, y, x), Name_fades(k, old, x), Name_fades::kept(Refl()), Name_fades::lost(Refl())), ih(ys, Succ(r), next, late))),
+                            along(P, no.symm, (on_either(stands_for(k, J, x, y, x), NameFades(k, old, x), NameFades::kept(Refl()), NameFades::lost(Refl())), ih(ys, Succ(r), next, late))),
                     }
                 },
             },
@@ -1466,14 +1466,14 @@ namespace Places::Short {
     }
 
     // The sources that the table at the start of a loop names.
-    fn Starts_with(k: ℕ, t: Known, z: Source) → Sort { missing(all_sources(k, t.rows), z) = false }
+    fn StartsWith(k: ℕ, t: Known, z: Source) → Sort { missing(all_sources(k, t.rows), z) = false }
 
     // What may be known at the start of the loop's body, in any round.
     struct Head(k: ℕ, t, h: Known) {
         goes: Goes(k, t, h),
         numbered: Numbered(k, t.rows.size, h.rows.size, h.now)(down(k)(t.rows.size)),
         short: h.now.len() <= t.now.len(),
-        within: Within(Starts_with(k, t), h.rows),
+        within: Within(StartsWith(k, t), h.rows),
     }
 
     theorem names_short(k, old: ℕ, a, b: Rows, wants: ℕ → Bool, J: Joined, xs: List<ℕ>):
@@ -1495,14 +1495,14 @@ namespace Places::Short {
         A: Goes(k, t, a),
         B: Goes(k, t, b),
         short: a.now.len() <= t.now.len(),
-        T: Within(Starts_with(k, t), t.rows),
-        in_a: Within(Starts_with(k, t), a.rows),
-        in_b: Within(Starts_with(k, t), b.rows),
+        T: Within(StartsWith(k, t), t.rows),
+        in_a: Within(StartsWith(k, t), a.rows),
+        in_b: Within(StartsWith(k, t), b.rows),
     ): Head(k, t, join(k, wants, t, a, b)) {
         let old := t.rows.size;
         let rs := differ(k, old, a.rows, b.rows, wants, a.now)(b.now, 0);
         let J := ways_meet(k, t.rows, a.rows, b.rows, live_names(k, old, a.now), rs);
-        let M: Met_ways(k, t.rows, a.rows, b.rows, J) :=
+        let M: MetWays(k, t.rows, a.rows, b.rows, J) :=
             ways_right(k, t.rows, a.rows, b.rows, _, _, F.good, A.fine.good, B.fine.good, A.past, B.past, F.alone, lt_weak(_, _, big_(F)), live_below(k, old, a.now), gives_differ(k, old, a.rows, b.rows, wants, a.now)(b.now, 0));
         let S := start_giving(F, A, B);
         Head::mk(join_right(wants, F, A, B).goes, numbered_names(wants, lt_weak(_, _, big_(F)), zero_low(F), J, M.left.here_, M.right.here_, a.now)(b.now, 0, down(k)(old), old_names(k, t.rows, a.rows, b.rows, live_names(k, t.rows.size, a.now)), [], [], S.fst, up_down(k)(_, lt_weak(_, _, big_(F))).trans(S.snd.symm), Refl()), le_le(_, _, _, names_short(k, old, a.rows, b.rows, wants, J, a.now)(b.now, 0, _), short), within_join(k, wants, T, in_a, in_b))
@@ -1521,7 +1521,7 @@ namespace Places::Short {
         let old := t.rows.size;
         let rs := differ(k, old, h.rows, u.rows, wants, h.now)(u.now, 0);
         let J := ways_meet(k, t.rows, h.rows, u.rows, live_names(k, old, h.now), rs);
-        let M: Met_ways(k, t.rows, h.rows, u.rows, J) :=
+        let M: MetWays(k, t.rows, h.rows, u.rows, J) :=
             ways_right(k, t.rows, h.rows, u.rows, _, _, F.good, H.goes.fine.good, U.fine.good, H.goes.past, U.past, F.alone, lt_weak(_, _, big_(F)), live_below(k, old, h.now), gives_differ(k, old, h.rows, u.rows, wants, h.now)(u.now, 0));
         let v := join(k, wants, t, h, u);
         let S := start_giving(F, H.goes, U);
@@ -1619,7 +1619,7 @@ namespace Places::Short {
         let start: old <= up(k, down(k)(old)) := le_eq_(_, _, up_down(k)(_, lt_weak(_, _, big_(F))).symm);
         let J :=
             ways_meet(k, t.rows, h.rows, u.rows, live_names(k, old, h.now), differ(k, old, h.rows, u.rows, wants, h.now)(u.now, 0));
-        let fade: Names_fade(k, old, h.now)(v.now) :=
+        let fade: NamesFade(k, old, h.now)(v.now) :=
             names_fade(wants, H.goes.fine.nameless, J, h.now)(u.now, 0, down(k)(old), start);
         let most: rows_weight(k, old, all_names(t), sources_of(k, t), v.rows) < Succ(rows_most(all_names(t), sources_of(k, t).len())) :=
             succ_most(_, _, rows_weight_most(k, old, all_names(t), sources_of(k, t), v.rows));
@@ -1685,7 +1685,7 @@ namespace Places::Short {
         one(_)(Refl())(h)
     }
 
-    theorem within_itself(k: ℕ, t: Known): Within(Starts_with(k, t), t.rows) {
+    theorem within_itself(k: ℕ, t: Known): Within(StartsWith(k, t), t.rows) {
         within_here(λ i _ z h => sources_there(k, t.rows, i, z, h))
     }
 
@@ -1700,36 +1700,36 @@ namespace Places::Short {
         }
     }
 
-    fn All_fair(o: Option<Why>) → Sort {
+    fn AllFair(o: Option<Why>) → Sort {
         match o {
             None => Unit,
             Some(w) => Fair(w),
         }
     }
 
-    theorem fair_first(a, b: Option<Why>, h: All_fair(a), g: All_fair(b)): All_fair(first_of(a, b)) {
+    theorem fair_first(a, b: Option<Why>, h: AllFair(a), g: AllFair(b)): AllFair(first_of(a, b)) {
         match a {
             None => g,
             Some(_) => h,
         }
     }
 
-    theorem fair_or(ok: Bool, w: Why, h: Fair(w)): All_fair(or_why(ok, w)) {
+    theorem fair_or(ok: Bool, w: Why, h: Fair(w)): AllFair(or_why(ok, w)) {
         match ok {
             true => (),
             false => h,
         }
     }
 
-    theorem fair_each(why: ℕ → Option<Why>, h: (r: ℕ) → All_fair(why(r)), rs: List<ℕ>): All_fair(first_why(why, rs)) {
+    theorem fair_each(why: ℕ → Option<Why>, h: (r: ℕ) → AllFair(why(r)), rs: List<ℕ>): AllFair(first_why(why, rs)) {
         match rs {
             [] => (),
             [r, .._] with (ih) => fair_first(_, _, h(r), ih),
         }
     }
 
-    theorem fair_stale(k: ℕ, p: Known, r: ℕ): All_fair(is_stale(k, p, r)) {
-        let go: (q: Row) → All_fair(match q {
+    theorem fair_stale(k: ℕ, p: Known, r: ℕ): AllFair(is_stale(k, p, r)) {
+        let go: (q: Row) → AllFair(match q {
             gone(_) => Some(Bool::select(same(now(p)(r), 0), Why::stale(r), Why::ended(r))),
             here(use_, _, _, _, _) => or_why(use_, Why::stale(r)),
         }) := λ q => match q {
@@ -1739,11 +1739,11 @@ namespace Places::Short {
         go(reg_row(k, p, r))
     }
 
-    theorem fair_ended(k: ℕ, p: Known, r: ℕ): All_fair(is_ended(k, p, r)) {
+    theorem fair_ended(k: ℕ, p: Known, r: ℕ): AllFair(is_ended(k, p, r)) {
         fair_first(_, _, fair_stale(k, p, r), fair_or(_, Why::ended(r), ()))
     }
 
-    theorem fair_lend(j: ℕ, way, w: Way): All_fair(no_lend(j, way, w)) {
+    theorem fair_lend(j: ℕ, way, w: Way): AllFair(no_lend(j, way, w)) {
         match way {
             read => match w {
                 along => (),
@@ -1759,7 +1759,7 @@ namespace Places::Short {
         }
     }
 
-    theorem fair_op(k: ℕ, ways: ℕ → Way, p: Known, o: Op): All_fair(no_op(k, ways, p, o)) {
+    theorem fair_op(k: ℕ, ways: ℕ → Way, p: Known, o: Op): AllFair(no_op(k, ways, p, o)) {
         fair_first(_, _, fair_each(is_ended(k, p), fair_ended(k, p), needs(o)), match o {
             lend(_, j, way) => fair_first(_, _, fair_or(_, Why::closed(j), ()), fair_lend(j, way, ways(j))),
             same(_, r, _) => fair_or(_, Why::constant(Name::reg(r)), ()),
@@ -1770,32 +1770,32 @@ namespace Places::Short {
         })
     }
 
-    theorem fair_next(f: Facts, x: ℕ, xs: List<ℕ>): (both: ℕ → Bool) → All_fair(next_overlap(f, x, xs)(both)) {
+    theorem fair_next(f: Facts, x: ℕ, xs: List<ℕ>): (both: ℕ → Bool) → AllFair(next_overlap(f, x, xs)(both)) {
         match xs {
             [] => λ _ => (),
             [y, .._] with (ih) => λ _ => fair_first(_, _, fair_or(_, Why::overlap(x, y), ()), ih(_)),
         }
     }
 
-    theorem fair_overlap(f: Facts, xs: List<ℕ>): (fixed: ℕ → Bool) → All_fair(first_overlap(f, xs)(fixed)) {
+    theorem fair_overlap(f: Facts, xs: List<ℕ>): (fixed: ℕ → Bool) → AllFair(first_overlap(f, xs)(fixed)) {
         match xs {
             [] => λ _ => (),
             [x, ..xs] with (ih) => λ _ => fair_first(_, _, fair_next(f, x, xs)(_), ih(_)),
         }
     }
 
-    theorem fair_constant(k: ℕ, p: Known, xs: List<ℕ>): (fixed: ℕ → Bool) → All_fair(first_constant(k, p, xs)(fixed)) {
+    theorem fair_constant(k: ℕ, p: Known, xs: List<ℕ>): (fixed: ℕ → Bool) → AllFair(first_constant(k, p, xs)(fixed)) {
         match xs {
             [] => λ _ => (),
             [x, .._] with (ih) => λ _ => fair_first(_, _, fair_or(_, Why::constant(Name::reg(x)), ()), ih(_)),
         }
     }
 
-    theorem fair_twice(back: List<ℕ × ℕ>): All_fair(first_twice(back)) {
+    theorem fair_twice(back: List<ℕ × ℕ>): AllFair(first_twice(back)) {
         match back {
             [] => (),
             [b, ..back] with (ih) => {
-                let one: (back: List<ℕ × ℕ>) → All_fair(next_twice(b, back)) := λ back => match back {
+                let one: (back: List<ℕ × ℕ>) → AllFair(next_twice(b, back)) := λ back => match back {
                     [] => (),
                     [a, .._] with (ih) => fair_first(_, _, fair_or(_, Why::overlap(b.fst, a.fst), ()), ih),
                 };
@@ -1806,13 +1806,13 @@ namespace Places::Short {
 
     theorem fair_call(
         k: ℕ, firm: ℕ → Bool, ways: ℕ → Way, p: Known, g: Signature, c: Call,
-    ): All_fair(no_call(k, firm, ways, p, g, c)) {
+    ): AllFair(no_call(k, firm, ways, p, g, c)) {
         fair_first(_, _, fair_each(is_stale(k, p), fair_stale(k, p), _), fair_first(_, _, fair_overlap(_, c.lent)(_), fair_first(_, _, fair_constant(k, p, c.lent)(_), fair_first(_, _, fair_or(_, Why::asks(c), ()), fair_first(_, _, fair_each(is_ended(k, p), fair_ended(k, p), _), fair_first(_, _, fair_each(_, λ r => fair_or(_, Why::ended(r), ()), _), fair_first(_, _, fair_or(_, Why::asks(c), ()), fair_first(_, _, fair_or(_, Why::unsteady(c), ()), fair_first(_, _, fair_or(_, Why::escapes(c), ()), fair_first(_, _, fair_twice(c.back), fair_constant(k, p, c.passed)(_)))))))))))
     }
 
     // ## What the check finds
 
-    fn Exit_within(P: Source → Sort, o: Option<Known>) → Sort {
+    fn ExitWithin(P: Source → Sort, o: Option<Known>) → Sort {
         match o {
             None => Unit,
             Some(u) => Within(P, u.rows),
@@ -1823,7 +1823,7 @@ namespace Places::Short {
     fn Calm(P: Source → Sort, r: Found) → Sort {
         match r {
             refused(w) => Fair(w),
-            ok(n, xs) => Exit_within(P, n) × (l: ℕ) → Exit_within(P, at_or(xs, None)(l)),
+            ok(n, xs) => ExitWithin(P, n) × (l: ℕ) → ExitWithin(P, at_or(xs, None)(l)),
         }
     }
 
@@ -1831,7 +1831,7 @@ namespace Places::Short {
         { P: Source → Sort }, { k: ℕ }, { t: Known },
         W: Within(P, t.rows),
         a, b: Option<Known>,
-    ): Exit_within(P, a) → Exit_within(P, b) → Exit_within(P, join_exit(k, t, a, b)) {
+    ): ExitWithin(P, a) → ExitWithin(P, b) → ExitWithin(P, join_exit(k, t, a, b)) {
         match a {
             None => λ _ h => h,
             Some(_) => match b {
@@ -1845,17 +1845,17 @@ namespace Places::Short {
         { P: Source → Sort }, { k: ℕ }, { t: Known },
         W: Within(P, t.rows),
         xs, ys: List<Option<Known>>,
-        a: (l: ℕ) → Exit_within(P, at_or(xs, None)(l)),
-        b: (l: ℕ) → Exit_within(P, at_or(ys, None)(l)),
-    ): (l: ℕ) → Exit_within(P, at_or(join_exits(k, t, xs, ys), None)(l)) {
-        λ l => along(Exit_within(P), exits_at(k, t, xs, ys, l).symm, join_within(W, _, _, a(l), b(l)))
+        a: (l: ℕ) → ExitWithin(P, at_or(xs, None)(l)),
+        b: (l: ℕ) → ExitWithin(P, at_or(ys, None)(l)),
+    ): (l: ℕ) → ExitWithin(P, at_or(join_exits(k, t, xs, ys), None)(l)) {
+        λ l => along(ExitWithin(P), exits_at(k, t, xs, ys, l).symm, join_within(W, _, _, a(l), b(l)))
     }
 
     theorem only_within(
         { P: Source → Sort }, { t: Known },
         W: Within(P, t.rows),
         l: ℕ,
-    ): (i: ℕ) → Exit_within(P, at_or(only_there(l, t), None)(i)) {
+    ): (i: ℕ) → ExitWithin(P, at_or(only_there(l, t), None)(i)) {
         match l {
             0 => λ i => match i {
                 0 => W,
@@ -1912,7 +1912,7 @@ namespace Places::Short {
         match a {
             refused(_) => λ h => h,
             ok(n, xs) =>
-                λ h => (join_within(W, n, _, h.fst, h.snd(0)), λ l => along(Exit_within(P), at_tail_(xs, l), h.snd(Succ(l)))),
+                λ h => (join_within(W, n, _, h.fst, h.snd(0)), λ l => along(ExitWithin(P), at_tail_(xs, l), h.snd(Succ(l)))),
         }
     }
 
@@ -1926,7 +1926,7 @@ namespace Places::Short {
         wants: ℕ → Bool, body: Known → Found,
         fine: (u: Known) → Fine(k, u) → Exits(k, u, body(u)),
         one: (u: Known) → Fine(k, u) → Within(P, u.rows) → Calm(P, body(u)),
-        start: (u: Known) → Fine(k, u) → Within(Starts_with(k, t), u.rows) → Calm(Starts_with(k, t), body(u)),
+        start: (u: Known) → Fine(k, u) → Within(StartsWith(k, t), u.rows) → Calm(StartsWith(k, t), body(u)),
         tries: ℕ,
     ):
         (h: Known)
@@ -1945,7 +1945,7 @@ namespace Places::Short {
                         Bool::select(holds_again(k, t, h, v), Found::ok(None, xs), settle(k, wants, t, body, tries)(v))
                     },
                 });
-                let go: (r: Found) → Exits(k, h, r) → Calm(Starts_with(k, t), r) → Calm(P, r) → Calm(P, again(r)) := λ r => match r {
+                let go: (r: Found) → Exits(k, h, r) → Calm(StartsWith(k, t), r) → Calm(P, r) → Calm(P, again(r)) := λ r => match r {
                     refused(_) => λ _ _ c => c,
                     ok(n, xs) => λ g s c => match n {
                         None => c,
@@ -1967,7 +1967,7 @@ namespace Places::Short {
 
     theorem unless_calm(
         P: Source → Sort, w: Option<Why>, u: Known,
-        fair: All_fair(w),
+        fair: AllFair(w),
         h: w = None → Within(P, u.rows),
     ): Calm(P, unless(w, Found::ok(Some(u), []))) {
         match w {
@@ -1981,7 +1981,7 @@ namespace Places::Short {
         own: (j: ℕ) → j < k → P(Source::own(j)),
         ways: ℕ → Way, t: Known, o: Op, n: ℕ → ℕ, new: ℕ,
         h: no_op(k, ways, t, o) = None,
-    ): Owner_in(P, as_names(n, new, o)) {
+    ): OwnerIn(P, as_names(n, new, o)) {
         match o {
             lend(_, j, _) => own(j, le_of_leb(_, _, none_or(_, _, none_first(_, _, none_first(_, _, h).snd).fst))),
             word(_, _, _) => (),
@@ -2028,19 +2028,19 @@ namespace Places::Short {
             repeat(a) with (body) => λ P own t F W => {
                 let I := within_itself(k, t);
                 let H := join_head(writes(a), F, goes_self(F), goes_self(F), le_same_(_), I, I, I);
-                settle_calm(F, W, writes(a), flow(G, k, firm, ways, a), flow_fine(G, ends, k, firm, ways, a), body(P, own), body(Starts_with(k, t), λ j low => owners_there(k, j, t.rows, low)), tries(k, t))(_, H, within_join(k, writes(a), W, W, W), enough(H))
+                settle_calm(F, W, writes(a), flow(G, k, firm, ways, a), flow_fine(G, ends, k, firm, ways, a), body(P, own), body(StartsWith(k, t), λ j low => owners_there(k, j, t.rows, low)), tries(k, t))(_, H, within_join(k, writes(a), W, W, W), enough(H))
             },
         }
     }
 
-    fn Is_ok(r: Found) → Sort {
+    fn IsOk(r: Found) → Sort {
         match r {
             refused(_) => Empty,
             ok(_, _) => Unit,
         }
     }
 
-    theorem fair_below(n: ℕ, why: ℕ → Option<Why>, h: (i: ℕ) → All_fair(why(i))): All_fair(first_below(n, why)) {
+    theorem fair_below(n: ℕ, why: ℕ → Option<Why>, h: (i: ℕ) → AllFair(why(i))): AllFair(first_below(n, why)) {
         match n {
             0 => (),
             i + 1 with (ih) => fair_first(_, _, ih, h(i)),
@@ -2060,20 +2060,20 @@ namespace Places::Short {
         let k := g.count + own;
         let t := opened(g.count, own, g.start);
         let F := opened_fine(g.count, own, g.start, in_order_right(_, _, start));
-        let P := Starts_with(k, t);
-        let left: (t: Known) → All_fair(left_behind(g, own, t)) :=
+        let P := StartsWith(k, t);
+        let left: (t: Known) → AllFair(left_behind(g, own, t)) :=
             λ t => fair_below(own, _, λ j => fair_first(_, _, fair_below(_, _, λ r => fair_or(_, Why::outlives(Name::reg(r), g.count + j), ())), fair_below(_, _, λ i => fair_or(_, Why::outlives(Name::root(i), g.count + j), ()))));
-        let promise: (w: Option<Why>) → All_fair(w) → (b: Bool) → (t: Known) → (xs: List<Option<Known>>) → unless(w, Bool::select(b, Found::ok(Some(t), xs), Found::refused(Why::promise))) = Found::refused(Why::restless) → Empty := λ w => match w {
+        let promise: (w: Option<Why>) → AllFair(w) → (b: Bool) → (t: Known) → (xs: List<Option<Known>>) → unless(w, Bool::select(b, Found::ok(Some(t), xs), Found::refused(Why::promise))) = Found::refused(Why::restless) → Empty := λ w => match w {
             Some(_) => λ fair _ _ _ e => along(Calm(P), e, fair),
             None => λ _ b _ _ => match b {
-                true => λ e => along(Is_ok, e, ()),
+                true => λ e => along(IsOk, e, ()),
                 false => λ e => along(Calm(P), e, ()),
             },
         };
         let go: (r: Found) → Calm(P, r) → keeps_promise(g, own, r) = Found::refused(Why::restless) → Empty := λ r => match r {
             refused(_) => λ fair e => along(Calm(P), e, fair),
             ok(n, xs) => λ _ => match n {
-                None => λ e => along(Is_ok, e, ()),
+                None => λ e => along(IsOk, e, ()),
                 Some(t) => promise(_, left(t), _, t, xs),
             },
         };

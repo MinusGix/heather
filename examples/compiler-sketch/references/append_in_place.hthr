@@ -231,7 +231,7 @@ namespace Places::Short {
         let fit: Fit(grow_(), w) := Fit::mk(
             λ j a => match j {
                 0 =>
-                    λ h => along(λ (a: ℕ) => Lent_as(grow_(), 0, w.regs(a)), Option::some_inj(_, _, h), along(Lent_as(grow_(), 0), flip(at_), ⟨q, Refl()⟩)),
+                    λ h => along(λ (a: ℕ) => LentAs(grow_(), 0, w.regs(a)), Option::some_inj(_, _, h), along(LentAs(grow_(), 0), flip(at_), ⟨q, Refl()⟩)),
                 _ + 1 => λ h => Option::none_ne_some(a, h, _),
             },
             λ _ a h => Option::none_ne_some(a, h, _),
@@ -338,7 +338,7 @@ namespace Places::Short {
     // isn't this list's memory is as it was. Nothing here is copied.
     struct Machine_appends(s: State, m: Machine, at_: Path → Adr, x: ℕ, xs: List<ℕ>) {
         end: Machine,
-        run: Routine_acts(Machinery(G(), 1), G()(2))(m)(end),
+        run: RoutineActs(Machinery(G(), 1), G()(2))(m)(end),
         list: Chain(end.mem, xs ++ [x])(m.roots(0)),
         others: (a: Adr) → m.mem.used(a.block) → Foreign(λ _ => false, s.tree, at_, a) → end.mem.at(a) = m.mem.at(a),
     }

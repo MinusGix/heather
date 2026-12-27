@@ -22,9 +22,9 @@ import self::five_in_step;
 
 namespace Native::Owning::InHeap {
     // The heap comes first, or it is the one that the label has.
-    fn Heap_comes<X>(
-        C: Heap_code,
-        H: Heap_is::<X>(C),
+    fn HeapComes<X>(
+        C: HeapCode,
+        H: HeapIs::<X>(C),
         t: Table<Value>,
         heap: Option<List<ℕ>>,
         m: X,
@@ -38,14 +38,14 @@ namespace Native::Owning::InHeap {
 
     // Seen from a state with `now`, the names `who` and the blocks `bs`: the label `to` gets `zs` in the old code and `ys`
     // in the new one. `names` are those of the blocks that the label keeps. The blocks of the values have none here.
-    struct Handed<X>(C: Heap_code, H: Heap_is::<X>(C), was: Contents, given: List<ℕ>, now: Now, t: Table<Value>, who: Names, bs: Contents, to: Label, zs, ys: List<Value>) {
+    struct Handed<X>(C: HeapCode, H: HeapIs::<X>(C), was: Contents, given: List<ℕ>, now: Now, t: Table<Value>, who: Names, bs: Contents, to: Label, zs, ys: List<Value>) {
         m: X,
         after: Contents,
         names: Names,
         new: List<Value>,
         blocks: List<Option<ℕ>>,
         holds: H.Holds(m, after),
-        heap: Heap_comes(C, H, t, to.heap, m, new, ys),
+        heap: HeapComes(C, H, t, to.heap, m, new, ys),
         long: H.moving(m).len() = C.moving.len(),
         kept: Kept(after, zs, new, blocks),
         apart: NoDup(there_are(blocks)),
@@ -68,7 +68,7 @@ namespace Native::Owning::InHeap {
     }
 
     // A label may be used from here on. What it keeps are values that are there, and so is its heap.
-    struct Label_fits(to: Label, vals, t: Table<Value>) {
+    struct LabelFits(to: Label, vals, t: Table<Value>) {
         old: (v: ℕ) → Places::has(to.keeps, v) → v < vals.size,
         heap: (h: List<ℕ>) → to.heap = Some(h) → ∃ vs: List<Value>, vals_at(t, h) = Some(vs),
     }
@@ -77,22 +77,22 @@ namespace Native::Owning::InHeap {
 
     theorem label_later(
         { to: Label }, { vals, vals2, t, u: Table<Value> },
-        f: Label_fits(to, vals, t),
+        f: LabelFits(to, vals, t),
         more: vals.size <= vals2.size,
         g: Grows(t, u),
-    ): Label_fits(to, vals2, u) {
-        Label_fits::mk(λ v in_ => below_too(v, _, _, f.old(v, in_), more), λ h is => {
+    ): LabelFits(to, vals2, u) {
+        LabelFits::mk(λ v in_ => below_too(v, _, _, f.old(v, in_), more), λ h is => {
             let vs := f.heap(h, is);
             ⟨vs.witness, vals_grow(g, h)(vs.witness, vs.proof)⟩
         })
     }
 
     theorem heap_back<X>(
-        C: Heap_code, H: Heap_is::<X>(C), { vals, t, u: Table<Value> },
+        C: HeapCode, H: HeapIs::<X>(C), { vals, t, u: Table<Value> },
         g: Grows(t, u),
         m: X, new, ys: List<Value>, to: Label,
-        f: Label_fits(to, vals, t),
-    ): Heap_comes(C, H, u, to.heap, m, new, ys) → Heap_comes(C, H, t, to.heap, m, new, ys) {
+        f: LabelFits(to, vals, t),
+    ): HeapComes(C, H, u, to.heap, m, new, ys) → HeapComes(C, H, t, to.heap, m, new, ys) {
         match e: to.heap {
             None => λ is => is,
             Some(h) => λ is => {
@@ -104,11 +104,11 @@ namespace Native::Owning::InHeap {
 
     // **What is handed over after a step is handed over from before it.**
     theorem handed_back<X>(
-        { C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents }, { given: List<ℕ> }, { now, next: Now },
+        { C: HeapCode }, { H: HeapIs::<X>(C) }, { was: Contents }, { given: List<ℕ> }, { now, next: Now },
         { vals, t, u: Table<Value> }, { who, names: Names }, { bs, after: Contents }, { to: Label },
         { zs, ys: List<Value> },
         g: Grows(t, u),
-        f: Label_fits(to, vals, t),
+        f: LabelFits(to, vals, t),
         s: Stayed(now, next, who, names, bs, after, vals.size),
         h: Handed(C, H, was, given, next, u, names, after, to, zs, ys),
     ): Handed(C, H, was, given, now, t, who, bs, to, zs, ys) {
@@ -141,10 +141,10 @@ namespace Native::Owning::InHeap {
 
     // `v0` was handed on or given back, and `New` is what got a name. That can't be a value from before.
     theorem stayed_changed<X>(
-        { C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents }, { given: List<ℕ> }, { now: Now }, next: Now,
-        { vals, t: Table<Value> }, { m: X }, s: In_step(C, H, was, given, now, vals, t, m), v0: ℕ, m2: X,
+        { C: HeapCode }, { H: HeapIs::<X>(C) }, { was: Contents }, { given: List<ℕ> }, { now: Now }, next: Now,
+        { vals, t: Table<Value> }, { m: X }, s: InStep(C, H, was, given, now, vals, t, m), v0: ℕ, m2: X,
         to: Changed(C, H, was, given, v0, s.who, s.bs, m2), { New: ℕ → ℕ → Sort },
-        from: Names_from(s.who, to.names, v0, New),
+        from: NamesFrom(s.who, to.names, v0, New),
         newer: (c, v: ℕ) → New(c, v) → v < vals.size → Empty,
         ours: (v: ℕ) → v < vals.size → Places::has(next.ours, v) → (v = v0 → Empty) × Places::has(now.ours, v),
     ): Stayed(now, next, s.who, to.names, s.bs, to.now, vals.size) {

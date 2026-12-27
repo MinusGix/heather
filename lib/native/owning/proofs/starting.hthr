@@ -121,7 +121,7 @@ namespace Native::Owning::InHeap {
 
     // At the start the heap is as it was, so `was` is also what is there now.
     theorem next_lent<X>(
-        { C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents }, { given: List<ℕ> }, { now: Now },
+        { C: HeapCode }, { H: HeapIs::<X>(C) }, { was: Contents }, { given: List<ℕ> }, { now: Now },
         { vals, t: Table<Value> }, { m: X }, { who: Names }, at_, k: u64, wide: Width,
         slots: List<Option<BitVec(bits(wide))>>,
         lies: Lies(wide, was, at_, k, slots),
@@ -150,8 +150,8 @@ namespace Native::Owning::InHeap {
             rw(next_is(now.size), second.one, eq2.fst);
             Refl()
         };
-        have same_: (v: ℕ) → (v = n → False) → Same_for(now, next, v) :=
-            λ v other => Same_for::mk(place_else(now.places, n, w, v, other), λ free => free, Refl(), has_cons_else(n, now.lent, v, other));
+        have same_: (v: ℕ) → (v = n → False) → SameFor(now, next, v) :=
+            λ v other => SameFor::mk(place_else(now.places, n, w, v, other), λ free => free, Refl(), has_cons_else(n, now.lent, v, other));
         have not_ours: Places::has(now.ours, n) = false := not_so(_, λ yes => lt_irrefl(n, s.ours_old(n, yes)));
         Coming::mk(
             s.holds,
@@ -163,7 +163,7 @@ namespace Native::Owning::InHeap {
             { rw(come_lent, two_next(now.size), second.more, eq2.snd); Refl() },
             λ v y is => match newest_or_old(vals, z, v, y, is) {
                 Inl(new_) =>
-                    new_stands(here, ⟨slots, (Refl(), λ _ => Block_here::mk(at_, k, begins, places, lies, Inr((not_ours, Lent_block::mk(λ some => (not_given(some), lies.there(some)))))))⟩, new_),
+                    new_stands(here, ⟨slots, (Refl(), λ _ => BlockHere::mk(at_, k, begins, places, lies, Inr((not_ours, LentBlock::mk(λ some => (not_given(some), lies.there(some)))))))⟩, new_),
                 Inr(before) => {
                     let same2 := same_(v, λ is => {
                         have bf := before.fst;
@@ -220,7 +220,7 @@ namespace Native::Owning::InHeap {
 
     // The first is a block, given or lent.
     theorem come_block<X>(
-        { C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents }, { given: List<ℕ> }, { now: Now },
+        { C: HeapCode }, { H: HeapIs::<X>(C) }, { was: Contents }, { given: List<ℕ> }, { now: Now },
         { vals, t: Table<Value> }, { m: X }, { who: Names }, at_, n: u64, wide: Width,
         slots: List<Option<BitVec(bits(wide))>>,
         lies: Lies(wide, was, at_, n, slots),
@@ -237,7 +237,7 @@ namespace Native::Owning::InHeap {
     }
 
     theorem come_in_right<X>(
-        { C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents }, { given: List<ℕ> }, { t: Table<Value> }, { m: X },
+        { C: HeapCode }, { H: HeapIs::<X>(C) }, { was: Contents }, { given: List<ℕ> }, { t: Table<Value> }, { m: X },
         { who: Names }, { zs, new: List<Value> }, { blocks: List<Option<ℕ>> },
         k: Kept(was, zs, new, blocks),
     ):
@@ -246,7 +246,7 @@ namespace Native::Owning::InHeap {
             → (vals: Table<Value>)
             → Coming(C, H, was, given, now, vals, t, m, who, was, zs, new, masked(zs)(takes, blocks))
             → ((c: ℕ) → Places::has(sent_blocks(false, types(zs))(takes, blocks), c) → Places::has(given, c) = false)
-            → In_step_with(C, H, was, given, come_in(types(zs))(takes, vals.size, now), Table::push_all(zs)(vals), t, m, who, was)
+            → InStepWith(C, H, was, given, come_in(types(zs))(takes, vals.size, now), Table::push_all(zs)(vals), t, m, who, was)
     {
         match k {
             none => λ takes now vals s _ => come_right(Kept::none)(now, vals, s),

@@ -173,15 +173,15 @@ namespace Native::Owning::Whole {
     }
 
     // The routine's outline is in the library, and it calls only routines of the program.
-    fn Has_outline(f: Native::Routine, c: Code(f.ways, Table::of_list(f.params))) → Sort {
-        Outline::Covered_code(Outline::Has(program()), f.ways, Table::of_list(f.params), c) × ∃ b: Places::Code, ∃ ends: List<Option<Outline::Met>>, (Outline::routine(hows(), f, c) = Outline::Drawn::ok(b, ends)) × (Places::Short::routines(outlines())(Succ(Succ(f.name))) = Places::Routine::mk(hows()(f.name).len(), false, Places::Body::code(0, b)))
+    fn HasOutline(f: Native::Routine, c: Code(f.ways, Table::of_list(f.params))) → Sort {
+        Outline::CoveredCode(Outline::Has(program()), f.ways, Table::of_list(f.params), c) × ∃ b: Places::Code, ∃ ends: List<Option<Outline::Met>>, (Outline::routine(hows(), f, c) = Outline::Drawn::ok(b, ends)) × (Places::Short::routines(outlines())(Succ(Succ(f.name))) = Places::Routine::mk(hows()(f.name).len(), false, Places::Body::code(0, b)))
     }
 
-    theorem outlined(): Outline::Outlined_program(program(), Places::Short::routines(outlines()), hows()) {
-        let exchange_has: Has_outline(exchange_is, exchange_code()) := (((), ()), ⟨_, ⟨_, (Refl(), Refl())⟩⟩);
-        let back_has: Has_outline(back_is, back_code()) :=
+    theorem outlined(): Outline::OutlinedProgram(program(), Places::Short::routines(outlines()), hows()) {
+        let exchange_has: HasOutline(exchange_is, exchange_code()) := (((), ()), ⟨_, ⟨_, (Refl(), Refl())⟩⟩);
+        let back_has: HasOutline(back_is, back_code()) :=
             (((), ((), ((), ((), ((), ((), ())))))), ⟨_, ⟨_, (Refl(), Refl())⟩⟩);
-        Outline::Outlined_program::mk(Refl(), with_each(Has_outline, Program::with (Program::empty, exchange_is, exchange_code()), back_is, back_code(), back_has, with_each(Has_outline, Program::empty, exchange_is, exchange_code(), exchange_has, λ _ d no => Option::none_ne_some(d, no, _))))
+        Outline::OutlinedProgram::mk(Refl(), with_each(HasOutline, Program::with (Program::empty, exchange_is, exchange_code()), back_is, back_code(), back_has, with_each(HasOutline, Program::empty, exchange_is, exchange_code(), exchange_has, λ _ d no => Option::none_ne_some(d, no, _))))
     }
 
     // # A start
@@ -373,7 +373,7 @@ namespace Native::Owning::Whole {
     }
 
     // A place below another one: `up` of `Lies`, for each place.
-    fn Up_from(p: Places::Path) → Sort {
+    fn UpFrom(p: Places::Path) → Sort {
         match p {
             [] => Unit,
             [i, ..p] => match p {
@@ -384,7 +384,7 @@ namespace Native::Owning::Whole {
         }
     }
 
-    fn Own_top(p: Places::Path) → Sort {
+    fn OwnTop(p: Places::Path) → Sort {
         match p {
             [] => Unit,
             [j, ..p] => match p {
@@ -415,14 +415,14 @@ namespace Native::Owning::Whole {
         at_each(λ (d: Places::Path) => t()(d) = Places::Cell::num(n) → memory().at(lies_at(d)) = Places::Word::num(n), word([0], Refl()), λ e => impossible_tf(cong_fn(is_node, e)), word([0, 1], Refl()), word([1, 1], Refl()))(c, there_as(_, _, e, Refl()), e)
     }
 
-    fn Same_place(fixed: ℕ → Bool, c, d: Places::Path) → Sort {
-        lies_at(c) = lies_at(d) → c = d ∨ Places::Both_fixed(fixed, c, d)
+    fn SamePlace(fixed: ℕ → Bool, c, d: Places::Path) → Sort {
+        lies_at(c) = lies_at(d) → c = d ∨ Places::BothFixed(fixed, c, d)
     }
 
     theorem four_apart(fixed: ℕ → Bool):
-        (c: Places::Path) → Places::There(t(), c) → (d: Places::Path) → Places::There(t(), d) → Same_place(fixed, c, d)
+        (c: Places::Path) → Places::There(t(), c) → (d: Places::Path) → Places::There(t(), d) → SamePlace(fixed, c, d)
     {
-        let Same := Same_place(fixed);
+        let Same := SamePlace(fixed);
         let off: (c, d: Places::Path) → same(number_of(lies_at(c)), number_of(lies_at(d))) = false → Same(c, d) :=
             λ c d no e => false_elim(differ(_, _, no, e));
         at_each(λ (c: Places::Path) => (d: Places::Path) → Places::There(t(), d) → Same(c, d), at_each(Same([0]), λ _ => Inl(Refl()), off([0], [1], Refl()), off([0], [0, 1], Refl()), off([0], [1, 1], Refl())), at_each(Same([1]), off([1], [0], Refl()), λ _ => Inl(Refl()), off([1], [0, 1], Refl()), off([1], [1, 1], Refl())), at_each(Same([0, 1]), off([0, 1], [0], Refl()), off([0, 1], [1], Refl()), λ _ => Inl(Refl()), off([0, 1], [1, 1], Refl())), at_each(Same([1, 1]), off([1, 1], [0], Refl()), off([1, 1], [1], Refl()), off([1, 1], [0, 1], Refl()), λ _ => Inl(Refl())))
@@ -433,9 +433,9 @@ namespace Native::Owning::Whole {
         (d: Places::Path)
             → Places::There(t(), d)
             → lies_at(d).block = 2
-            → (∃ i: ℕ, d = [i, ..[1]]) ∨ Places::Both_fixed(fixed, [1], d)
+            → (∃ i: ℕ, d = [i, ..[1]]) ∨ Places::BothFixed(fixed, [1], d)
     {
-        at_each(λ (d: Places::Path) => lies_at(d).block = 2 → (∃ i: ℕ, d = [i, ..[1]]) ∨ Places::Both_fixed(fixed, [1], d), λ e => impossible_ft(cong_fn(λ (n: ℕ) => same(n, 2), e)), λ e => impossible_ft(cong_fn(λ (n: ℕ) => same(n, 2), e)), λ _ => Inl(⟨0, Refl()⟩), λ _ => Inl(⟨1, Refl()⟩))
+        at_each(λ (d: Places::Path) => lies_at(d).block = 2 → (∃ i: ℕ, d = [i, ..[1]]) ∨ Places::BothFixed(fixed, [1], d), λ e => impossible_ft(cong_fn(λ (n: ℕ) => same(n, 2), e)), λ e => impossible_ft(cong_fn(λ (n: ℕ) => same(n, 2), e)), λ _ => Inl(⟨0, Refl()⟩), λ _ => Inl(⟨1, Refl()⟩))
     }
 
     theorem two_cells(i: ℕ, le: i <= 1): Places::There(t(), [i, ..[1]]) {
@@ -454,7 +454,7 @@ namespace Native::Owning::Whole {
         have low1: 1 < 2 := by omega;
         have le0: 0 <= 1 := by omega;
         have le1: 1 <= 1 := by omega;
-        Places::Lies::mk(numbers, nodes(λ c _ => memory().at(lies_at(c)) = Places::Word::adr(lies_at([0, ..c])), Refl()), nodes(λ c _ => (i: ℕ) → lies_at([i, ..c]) = Places::Adr::mk(lies_at([0, ..c]).block, i), λ _ => Refl()), at_each(λ (c: Places::Path) => memory().used(lies_at(c).block), Refl(), Refl(), Refl(), Refl()), λ c d at_c at_d => four_apart(fixed)(c, at_c, d, at_d), nodes(λ c _ => (d: Places::Path) → Places::There(t(), d) → lies_at(d).block = lies_at([0, ..c]).block → (∃ i: ℕ, d = [i, ..c]) ∨ Places::Both_fixed(fixed, c, d), own_block(fixed)), Refl(), λ j here => at_each(Own_top, low0, low1, (), ())([j], here), λ i j c here => at_each(Up_from, (), (), Inl(⟨1, (Refl(), le0)⟩), Inl(⟨1, (Refl(), le1)⟩))([i, j, ..c], here), λ c => plain_sits(_, all_plain(c)), nodes(λ c n => ∀ i <= n, Places::There(t(), [i, ..c]), two_cells))
+        Places::Lies::mk(numbers, nodes(λ c _ => memory().at(lies_at(c)) = Places::Word::adr(lies_at([0, ..c])), Refl()), nodes(λ c _ => (i: ℕ) → lies_at([i, ..c]) = Places::Adr::mk(lies_at([0, ..c]).block, i), λ _ => Refl()), at_each(λ (c: Places::Path) => memory().used(lies_at(c).block), Refl(), Refl(), Refl(), Refl()), λ c d at_c at_d => four_apart(fixed)(c, at_c, d, at_d), nodes(λ c _ => (d: Places::Path) → Places::There(t(), d) → lies_at(d).block = lies_at([0, ..c]).block → (∃ i: ℕ, d = [i, ..c]) ∨ Places::BothFixed(fixed, c, d), own_block(fixed)), Refl(), λ j here => at_each(OwnTop, low0, low1, (), ())([j], here), λ i j c here => at_each(UpFrom, (), (), Inl(⟨1, (Refl(), le0)⟩), Inl(⟨1, (Refl(), le1)⟩))([i, j, ..c], here), λ c => plain_sits(_, all_plain(c)), nodes(λ c n => ∀ i <= n, Places::There(t(), [i, ..c]), two_cells))
     }
 
     // Whatever a table says is true here, since nothing holds a reference.
@@ -519,7 +519,7 @@ namespace Native::Owning::Whole {
 
     // And so it does on the machine.
     theorem runs_there():
-        Outline::Runs_there(outlines(), 2, back_is, lent(), Inl((lists(), ())), begin(), machine(), lies_at)
+        Outline::RunsThere(outlines(), 2, back_is, lent(), Inl((lists(), ())), begin(), machine(), lies_at)
     {
         Outline::passes_so_runs(program(), outlines(), hows(), outlined, signed, all_pass, 1, back_is, (), lent(), Inl((lists(), ())), runs, begin(), begins, machine(), lies_at, true_there(_, _), owns_all(_))
     }

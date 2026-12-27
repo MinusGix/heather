@@ -242,7 +242,7 @@ namespace Places::Short {
         i, y: ℕ, u: Use,
         h: Here(row_at(t, i)),
         l: Here(row_at(t, y)),
-        r: Held_by(k, y, i, u, pair_of(t, y, i), row_at(t, i)),
+        r: HeldBy(k, y, i, u, pair_of(t, y, i), row_at(t, i)),
     ): (! hits(u, kind(name(k, i))) || stays(g, free, name(k, i), name(k, y), kind(name(k, i)))) = true {
         along(λ (a: Kind) => (! hits(u, a) || stays(g, free, name(k, i), name(k, y), a)) = true, K(i, h), match told_bool(hits(u, kind_in(row_at(t, i)))) {
             Inl(yes) =>
@@ -723,7 +723,7 @@ namespace Places::Short {
     fn filled_up(whole, in_, old, new: Bool) → Bool { ! (whole && in_) && old || in_ && new }
 
     // `Into` says what is known then. This says whose turn it is.
-    struct Turns_in(k: ℕ, whole: Bool, x: Row, t: Rows, js: List<ℕ>, v: Rows) {
+    struct TurnsIn(k: ℕ, whole: Bool, x: Row, t: Rows, js: List<ℕ>, v: Rows) {
         mine: (i: ℕ) → whole = false ∨ (Listed(js, i) → Empty) → is_mine(row_at(v, i)) → is_mine(row_at(t, i)),
         mine_x: (i: ℕ) → Listed(js, i) → is_mine(row_at(v, i)) → is_mine(x),
         up: (i, n: ℕ) → (i = n → Empty) → Here(row_at(v, i)) → Here(row_at(v, n)) → pair_of(v, i, n).up = filled_up(whole, has(js, i), pair_of(t, i, n).up, about(near_of(x), n).up),
@@ -790,19 +790,19 @@ namespace Places::Short {
         }
     }
 
-    theorem turns_none(k: ℕ, whole: Bool, x: Row, t: Rows): Turns_in(k, whole, x, t, [], t) {
-        Turns_in::mk(λ _ _ h => h, λ _ h => false_elim(h), λ i n _ _ _ => filled_none(whole, _, _))
+    theorem turns_none(k: ℕ, whole: Bool, x: Row, t: Rows): TurnsIn(k, whole, x, t, [], t) {
+        TurnsIn::mk(λ _ _ h => h, λ _ h => false_elim(h), λ i n _ _ _ => filled_none(whole, _, _))
     }
 
     theorem turns_one(
         k, j: ℕ, whole: Bool, x: Row, { t: Rows }, { js: List<ℕ> }, { v: Rows },
         F: Into(k, whole, x, t, js, v),
-        I: Turns_in(k, whole, x, t, js, v),
+        I: TurnsIn(k, whole, x, t, js, v),
         low: j < k,
         alone: whole = true → js = [],
         new: (n: ℕ) → t.size <= n → about(near_of(x), n) = quiet(),
-    ): Turns_in(k, whole, x, t, [j, ..js], fill_owner(k, j, whole, x, v)) {
-        let go: (r: Row) → row_at(v, j) = r → Turns_in(k, whole, x, t, [j, ..js], match r {
+    ): TurnsIn(k, whole, x, t, [j, ..js], fill_owner(k, j, whole, x, v)) {
+        let go: (r: Row) → row_at(v, j) = r → TurnsIn(k, whole, x, t, [j, ..js], match r {
             gone(_) => v,
             here(u, m, a, near, from) =>
                 set_row(v, j, Bool::select(whole, usable(x), u && usable(x)), is_mine(x) && Bool::select(whole, true, m), Bool::select(whole, kind_in(x), kind_or(a, kind_in(x))), filled(k, j, whole, near, near_of(x)), Bool::select(whole, from_of(x), also_from(from_of(x), from))),
@@ -828,7 +828,7 @@ namespace Places::Short {
                 };
                 let past: (i: ℕ) → (j = i → Empty) → has(js, i) = has([j, ..js], i) :=
                     λ i no => cong_fn(λ (b: Bool) => b || has(js, i), not_same(_, _, no));
-                Turns_in::mk(
+                TurnsIn::mk(
                     λ i kept h => match eq_dec(j, i) {
                         Inl(p) => {
                             let part: whole = false := match kept {
@@ -888,7 +888,7 @@ namespace Places::Short {
         G: Good(k, t),
         new: (n: ℕ) → t.size <= n → about(near_of(x), n) = quiet(),
         js: List<ℕ>,
-    ): ((j: ℕ) → Listed(js, j) → j < k) → Turns_in(k, false, x, t, js, fill_each(k, false, x, t, js)) {
+    ): ((j: ℕ) → Listed(js, j) → j < k) → TurnsIn(k, false, x, t, js, fill_each(k, false, x, t, js)) {
         match js {
             [] => λ _ => turns_none(k, false, x, t),
             [j, ..js] with (ih) =>
@@ -903,13 +903,13 @@ namespace Places::Short {
         js: List<ℕ>,
         low: (j: ℕ) → Listed(js, j) → j < k,
         one: whole = true → ∃ j: ℕ, js = [j],
-    ): Turns_in(k, whole, x, t, js, fill_each(k, whole, x, t, js)) {
+    ): TurnsIn(k, whole, x, t, js, fill_each(k, whole, x, t, js)) {
         match whole {
             false => turns_all(k, x, G, new, js)(low),
             true => {
                 let j := one(Refl()).witness;
                 let p := one(Refl()).proof;
-                along(λ (js: List<ℕ>) => Turns_in(k, true, x, t, js, fill_each(k, true, x, t, js)), p, turns_one(k, j, true, x, into_none(true, x, G), turns_none(k, true, x, t), low(j, along(λ (js: List<ℕ>) => Listed(js, j), p.symm, Inl(Refl()))), λ _ => Refl(), new))
+                along(λ (js: List<ℕ>) => TurnsIn(k, true, x, t, js, fill_each(k, true, x, t, js)), p, turns_one(k, j, true, x, into_none(true, x, G), turns_none(k, true, x, t), low(j, along(λ (js: List<ℕ>) => Listed(js, j), p.symm, Inl(Refl()))), λ _ => Refl(), new))
             },
         }
     }
@@ -950,7 +950,7 @@ namespace Places::Short {
             ⟨one.witness, one.proof.fst⟩
         };
         let F: Into(k, whole, new, u, js, v) := into_right(k, whole, new, V.good, fresh_, js, low, one_);
-        let I: Turns_in(k, whole, new, u, js, v) := turns_into(k, whole, new, V.good, fresh_, js, low, one_);
+        let I: TurnsIn(k, whole, new, u, js, v) := turns_into(k, whole, new, V.good, fresh_, js, low, one_);
         let home: ∀ i < k, Home(whole, js, i, is_all_of(k, f, r, i), not_in(f, r, i)) :=
             λ i less => home_of(k, t, r, G, h, some, i, less);
         let N :=

@@ -46,9 +46,9 @@ namespace Native::Owning::InHeap {
 
     theorem more_labels(
         l: Label, ls: List<Label>, vals, t: Table<Value>,
-        one: Label_fits(l, vals, t),
-        fits: Labels_fit(ls, vals, t),
-    ): Labels_fit([l, ..ls], vals, t) {
+        one: LabelFits(l, vals, t),
+        fits: LabelsFit(ls, vals, t),
+    ): LabelsFit([l, ..ls], vals, t) {
         λ n => match n {
             0 => one,
             n + 1 => fits(n),
@@ -57,10 +57,10 @@ namespace Native::Owning::InHeap {
 
     theorem labels_later(
         { ls: List<Label> }, { vals, vals2, t, u: Table<Value> },
-        fits: Labels_fit(ls, vals, t),
+        fits: LabelsFit(ls, vals, t),
         more: vals.size <= vals2.size,
         g: Grows(t, u),
-    ): Labels_fit(ls, vals2, u) {
+    ): LabelsFit(ls, vals2, u) {
         λ n => label_later(fits(n), more, g)
     }
 
@@ -76,15 +76,15 @@ namespace Native::Owning::InHeap {
     // # What is due after a step is due before it
 
     theorem good_back<X>(
-        { C: Heap_code }, { D: Does }, { A: Around::<X>(C, D) }, { now, next: Now }, { vals, t, u: Table<Value> },
+        { C: HeapCode }, { D: Does }, { A: Around::<X>(C, D) }, { now, next: Now }, { vals, t, u: Table<Value> },
         { who, names: Names }, { bs, after: Contents }, { ls: List<Label> }, { outs: Ways },
         { goes: Left(outs) → Sort }, { asks: Wanted → Outside → Sort },
         g: Grows(t, u),
-        fits: Labels_fit(ls, vals, t),
+        fits: LabelsFit(ls, vals, t),
         s: Stayed(now, next, who, names, bs, after, vals.size),
         k: ℕ, ys: List<Value>,
-        h: Good_end(A, next, u, names, after, ls, outs, goes, asks)(k, ys),
-    ): Good_end(A, now, t, who, bs, ls, outs, goes, asks)(k, ys) {
+        h: GoodEnd(A, next, u, names, after, ls, outs, goes, asks)(k, ys),
+    ): GoodEnd(A, now, t, who, bs, ls, outs, goes, asks)(k, ys) {
         match h {
             Inl(left) =>
                 Inl(⟨left.witness, (left.proof.fst, ⟨left.proof.snd.witness, (left.proof.snd.proof.fst, handed_back(g, fits(k), s, left.proof.snd.proof.snd))⟩)⟩),
@@ -94,8 +94,8 @@ namespace Native::Owning::InHeap {
 
     // Behind the label, for the values `v` of the types `us`.
     theorem arrive_typed<X>(
-        C: Heap_code, H: Heap_is::<X>(C), was: Contents, given: List<ℕ>, now: Now, { ts: Scope }, e: Env(ts),
-        t: Table<Value>, m: X, s: In_step(C, H, was, given, now, e.vals, t, m), keeps: List<ℕ>, heap: Option<List<ℕ>>,
+        C: HeapCode, H: HeapIs::<X>(C), was: Contents, given: List<ℕ>, now: Now, { ts: Scope }, e: Env(ts),
+        t: Table<Value>, m: X, s: InStep(C, H, was, given, now, e.vals, t, m), keeps: List<ℕ>, heap: Option<List<ℕ>>,
         own: (h: List<ℕ>) → heap = Some(h) → h = now.heap,
         now2: Now, size: now2.size = now.size,
         same_heap: now2.heap = now.heap,
@@ -122,12 +122,12 @@ namespace Native::Owning::InHeap {
     // # One after another
 
     theorem block_at<X>(
-        { C: Heap_code }, { D: Does }, A: Around::<X>(C, D), outs: Ways, ts: Scope, us: List<Ty>,
+        { C: HeapCode }, { D: Does }, A: Around::<X>(C, D), outs: Ways, ts: Scope, us: List<Ty>,
         first: Code([us, ..outs], ts), then: Code(outs, Table::push_all(us)(ts)),
-        a: Right_for(A, [us, ..outs], ts, first),
-        b: Right_for(A, outs, Table::push_all(us)(ts), then),
+        a: RightFor(A, [us, ..outs], ts, first),
+        b: RightFor(A, outs, Table::push_all(us)(ts), then),
     ):
-        Right_at(A, outs, ts, Code::block(outs, ts, us, first, then), block_here(C, ts.size, us, older_than(ts.size, way_used(used_on_ways(A.plans, [us, ..outs], ts, first), 0)), changes(A.plans, [us, ..outs], ts, first), λ v => mentions(v, outs, Table::push_all(us)(ts), then), place(C, A.plans, A.mine, [us, ..outs], ts, first), place(C, A.plans, A.mine, outs, Table::push_all(us)(ts), then)))
+        RightAt(A, outs, ts, Code::block(outs, ts, us, first, then), block_here(C, ts.size, us, older_than(ts.size, way_used(used_on_ways(A.plans, [us, ..outs], ts, first), 0)), changes(A.plans, [us, ..outs], ts, first), λ v => mentions(v, outs, Table::push_all(us)(ts), then), place(C, A.plans, A.mine, [us, ..outs], ts, first), place(C, A.plans, A.mine, outs, Table::push_all(us)(ts), then)))
     {
         λ ls long now d is e t m s fits gets => {
             let used := older_than(ts.size, way_used(used_on_ways(A.plans, [us, ..outs], ts, first), 0));
@@ -145,11 +145,11 @@ namespace Native::Owning::InHeap {
                 λ (v: Vals(us)) => Asks(A.does_, A.asks, outs, Table::push_all(us)(ts), then)(push_vals(us)(ts, e, v));
             let goes := Native::Goes(A.does_, outs, ts, q)(e);
             let asks := Asks(A.does_, A.asks, outs, ts, q)(e);
-            let Q := Good_end(A, now, t, s.who, s.bs, ls, outs, goes, asks);
+            let Q := GoodEnd(A, now, t, s.who, s.bs, ls, outs, goes, asks);
             let size := env_size(e);
-            have fits1: Labels_fit([l, ..ls], e.vals, t) :=
-                more_labels(l, ls, e.vals, t, Label_fits::mk(λ v in_ => s.ours_old(v, without_in(now.ours, used, v, without_in(without(now.ours, used), over_, v, in_).fst).fst), λ h is => ⟨_, cong_fn(vals_at(t), own_heap(_, now, h, is)).trans(s.heap)⟩), fits);
-            have gets1: Gets_there([us, ..outs], goes1, asks1) := match gets {
+            have fits1: LabelsFit([l, ..ls], e.vals, t) :=
+                more_labels(l, ls, e.vals, t, LabelFits::mk(λ v in_ => s.ours_old(v, without_in(now.ours, used, v, without_in(without(now.ours, used), over_, v, in_).fst).fst), λ h is => ⟨_, cong_fn(vals_at(t), own_heap(_, now, h, is)).trans(s.heap)⟩), fits);
+            have gets1: GetsThere([us, ..outs], goes1, asks1) := match gets {
                 Inl(left) => Inl(⟨left.proof.witness, left.proof.proof.fst⟩),
                 Inr(out) => match out.proof.proof.snd {
                     Inl(in_) => Inr(⟨out.witness, ⟨out.proof.witness, (out.proof.proof.fst, in_)⟩⟩),
@@ -158,7 +158,7 @@ namespace Native::Owning::InHeap {
             };
             let one := one_way(A.does_, A.one, [us, ..outs], ts, first)(e);
             // If the first part goes on with `v`, the second one gets on from there.
-            have gets2: (v: Vals(us)) → goes1(Inl(v)) → Gets_there(outs, goes2(v), asks2(v)) := λ v went => match gets {
+            have gets2: (v: Vals(us)) → goes1(Inl(v)) → GetsThere(outs, goes2(v), asks2(v)) := λ v went => match gets {
                 Inl(left) =>
                     Inl(⟨left.witness, carry(λ (x: Vals(us) ∨ Left(outs)) => After(x, λ v => goes2(v)(left.witness), left.witness), _, _, one(_, Inl(v), left.proof.proof.fst, went), left.proof.proof.snd)⟩),
                 Inr(out) => match out.proof.proof.snd {
@@ -182,7 +182,7 @@ namespace Native::Owning::InHeap {
                     b(ls, long, behind(C, l, us, ts.size, spends(now, used, ts.size)), two.second, two.two, push_vals(us)(ts, e, v.witness), Table::push_all(ys)(t), h.m, r.s, labels_later(fits, r.more, r.grows), gets2(v.witness, went2));
                 ends_as(run2, λ k ys good => good_back(r.grows, fits, r.stayed, k, ys, good_as(λ r h => ⟨Inl(v.witness), (went2, h)⟩, λ n w h => Inr(⟨v.witness, (went2, h)⟩), k, ys, good)))
             };
-            have ends: (k: ℕ) → (ys: List<Value>) → Good_end(A, now, t, s.who, s.bs, [l, ..ls], [us, ..outs], goes1, asks1)(k, ys) → Behind(D, two.second, t, Q)(k, ys) := λ k ys => match k {
+            have ends: (k: ℕ) → (ys: List<Value>) → GoodEnd(A, now, t, s.who, s.bs, [l, ..ls], [us, ..outs], goes1, asks1)(k, ys) → Behind(D, two.second, t, Q)(k, ys) := λ k ys => match k {
                 0 => λ h => match h {
                     Inl(left) =>
                         on(left.witness, left.proof.fst, left.proof.snd.witness, ys, left.proof.snd.proof.fst, left.proof.snd.proof.snd),

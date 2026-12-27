@@ -193,7 +193,7 @@ fn definitions(steps: &Steps, shape: &Shape, code: &Code, start: u64) -> String 
 
     // These are what the step makes of those that do.
 {news}    // Where the program starts: the new `main` gets the memory, and all else that Linux lends.
-    fn there → {HERE}::Main_on {{ {HERE}::Main_on::mk({}, {start}, {}, [{}], {errors}, uses) }}
+    fn there → {HERE}::MainOn {{ {HERE}::MainOn::mk({}, {start}, {}, [{}], {errors}, uses) }}
 
     fn start_part → Native::Part {{ there.part(Refl()) }}\n\n", parts.join(", "), written(&steps.uses), format_args!("main::native.routine.name"), shape.room(), lent.join(", "))
 }
@@ -218,10 +218,10 @@ fn proof(questions: &Questions, whole: &str, main: &Compiled<'_>, shape: &Shape,
     let (each, made) = made(code, true);
     // With only an output, the promise is one in the words of the source.
     let (says, kept) = if shape.lent[..] == [Lent::Output, Lent::Errors] {
-        (format!("AllOrOutOfMemory({HERE}::told(source(words, o)), {HERE}::told_on(r), {HERE}::Linux_short(there, olds, words, o, {HERE}::linux_on(r)))"),
+        (format!("AllOrOutOfMemory({HERE}::told(source(words, o)), {HERE}::told_on(r), {HERE}::LinuxShort(there, olds, words, o, {HERE}::linux_on(r)))"),
             format!("whole.keeps_less({HERE}::keeps_on_linux(all.compiled(), tests, source, source_does), λ words o r kept => {HERE}::all_or_refused(source(words, o), _, r, kept))"))
     } else {
-        (format!("{HERE}::Ends_on(there, olds, words, o, Inl(source(words, o)), r)"), format!("{HERE}::keeps_on_linux(all.compiled(), tests, source, source_does)"))
+        (format!("{HERE}::EndsOn(there, olds, words, o, Inl(source(words, o)), r)"), format!("{HERE}::keeps_on_linux(all.compiled(), tests, source, source_does)"))
     };
     format!("// `heather build` wrote this together with a program. It says what that file is, and
 // `heather check` proves it again.
@@ -248,8 +248,8 @@ namespace Proof {{
         {HERE}::EntryConfig::mk(Refl(), {}, Refl(), Refl(), Refl(), called_{last_words}, Refl())
     }}
 
-    theorem tests: {HERE}::On_linux(there, plans, olds, Native::routines(all)) {{
-        {HERE}::On_linux::mk(link_cert, program_wf, entry_config)
+    theorem tests: {HERE}::OnLinux(there, plans, olds, Native::routines(all)) {{
+        {HERE}::OnLinux::mk(link_cert, program_wf, entry_config)
     }}
 
     // **It does what the source says, or Linux gave no more memory.** Then it stopped early: what it had written is a beginning of that,

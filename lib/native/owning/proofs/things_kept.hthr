@@ -3,18 +3,18 @@ import self::things_later;
 
 namespace Native::Owning::InHeap {
     // Of the things that are ours, those of the kind `k` are `a` or later.
-    fn Ours_since(k: Lent, a: Value, now: Now, vals: Table<Value>) → Sort {
+    fn OursSince(k: Lent, a: Value, now: Now, vals: Table<Value>) → Sort {
         (v: ℕ) → (x: Value) → vals.get(v) = Some(x) → Places::has(now.ours, v) → Since(k, a)(x)
     }
 
     // # What goes away
 
-    theorem once_since(k: Lent, a: Value, now: Now, vals: Table<Value>, h: Ours_since(k, a, now, vals), us: List<Ty>):
+    theorem once_since(k: Lent, a: Value, now: Now, vals: Table<Value>, h: OursSince(k, a, now, vals), us: List<Ty>):
         (xs: List<ℕ>)
             → (v: Vals(us))
             → vals_at(vals, xs) = Some(listed(us)(v))
             → ((u: ℕ) → Places::has(once_in(us)(xs), u) → Places::has(now.ours, u))
-            → All_since(k, a, listed(us)(v))
+            → AllSince(k, a, listed(us)(v))
     {
         match us {
             [] => λ _ _ _ _ => (),
@@ -41,13 +41,13 @@ namespace Native::Owning::InHeap {
         }
     }
 
-    theorem sent_since(k: Lent, a: Value, now: Now, vals: Table<Value>, h: Ours_since(k, a, now, vals), us: List<Ty>):
+    theorem sent_since(k: Lent, a: Value, now: Now, vals: Table<Value>, h: OursSince(k, a, now, vals), us: List<Ty>):
         (takes: List<Bool>)
             → (xs: List<ℕ>)
             → (v: Vals(us))
             → vals_at(vals, xs) = Some(listed(us)(v))
             → ((u: ℕ) → Places::has(sent_in(true, us)(takes, xs), u) → Places::has(now.ours, u))
-            → All_since(k, a, listed(us)(v))
+            → AllSince(k, a, listed(us)(v))
     {
         match us {
             [] => λ _ _ _ _ _ => (),
@@ -70,7 +70,7 @@ namespace Native::Owning::InHeap {
     }
 
     // If a routine is lent a thing of this kind, one of ours goes to it.
-    struct Sent_kind(k: Lent, vals: Table<Value>, goes: List<ℕ>) {
+    struct SentKind(k: Lent, vals: Table<Value>, goes: List<ℕ>) {
         u: ℕ,
         x: Value,
         in_: Places::has(goes, u),
@@ -84,7 +84,7 @@ namespace Native::Owning::InHeap {
             → (v: Vals(us))
             → vals_at(vals, xs) = Some(listed(us)(v))
             → is_kind(k, things_of(us))
-            → Sent_kind(k, vals, sent_in(true, us)(takes, xs))
+            → SentKind(k, vals, sent_in(true, us)(takes, xs))
     {
         match us {
             [] => λ _ _ _ _ no => impossible_tf(no.symm),
@@ -98,19 +98,19 @@ namespace Native::Owning::InHeap {
                     let later := λ (yes: is_kind(k, things_of(us))) => {
                         let r :=
                             ih(Places::Short::tail(takes), xs, v.snd, p.more.trans(cong_fn(λ (xs: List<Value>) => Some(xs), eq.snd)), yes);
-                        Sent_kind::mk(r.u, r.x, also_in(g, x, goes, r.u, r.in_), r.is_, r.kind)
+                        SentKind::mk(r.u, r.x, also_in(g, x, goes, r.u, r.in_), r.is_, r.kind)
                     };
                     have by_type: (w: Ty) → u = w → is_kind(k, match w {
                         thing(l) => [l, ..things_of(us)],
                         _ => things_of(us),
-                    }) → Sent_kind(k, vals, also(g, x, goes)) := λ w => match w {
+                    }) → SentKind(k, vals, also(g, x, goes)) := λ w => match w {
                         thing(l) => λ ty has_ => match b: k.same_(l).is_some() {
                             true => {
                                 have kind: u = Ty::thing(k) :=
                                     ty.trans(cong_fn(λ (l: Lent) => Ty::thing(l), same_kind(k, l, b).symm));
                                 let goes_ :=
                                     thing_goes(u, Places::at_or(takes, false)(0))(cong_fn(is_thing, kind).trans(Refl()));
-                                Sent_kind::mk(x, Value::mk(u, v.fst), cong_fn(λ (b: Bool) => Places::has(also(b, x, goes), x), goes_).trans(has_cons_here(x, goes)), p.one.trans(cong_fn(λ (x: Value) => Some(x), eq.fst)), kind)
+                                SentKind::mk(x, Value::mk(u, v.fst), cong_fn(λ (b: Bool) => Places::has(also(b, x, goes), x), goes_).trans(has_cons_here(x, goes)), p.one.trans(cong_fn(λ (x: Value) => Some(x), eq.fst)), kind)
                             },
                             false =>
                                 later(cong_fn(λ (c: Bool) => c || is_kind(k, things_of(us)), b).symm.trans(has_)),
@@ -185,11 +185,11 @@ namespace Native::Owning::InHeap {
     // So what is ours of the kind `k` is what `outside` says.
     theorem ours_newest(
         { ts: Scope }, e: Env(ts), now: Now,
-        right: Things_right(now, e.vals),
+        right: ThingsRight(now, e.vals),
         all: all_newest(ts, now, now.ours),
         k: Lent, a: Value,
         is: outside(e)(k) = Some(a),
-    ): Ours_since(k, a, now, e.vals) {
+    ): OursSince(k, a, now, e.vals) {
         λ v x there mine kind => {
             let n := newest_number(e, now, v, x, there, k, kind, newest_one(ts, now, now.ours, v)(all, mine));
             let y := right(k, v, n);
@@ -201,7 +201,7 @@ namespace Native::Owning::InHeap {
 
     // # Behind a label
 
-    theorem start_ours(C: Heap_code, keeps: List<ℕ>, heap: Option<List<ℕ>>, now: Now):
+    theorem start_ours(C: HeapCode, keeps: List<ℕ>, heap: Option<List<ℕ>>, now: Now):
         (start_behind(C, Label::mk(keeps, heap), now).ours = keeps) × (start_behind(C, Label::mk(keeps, heap), now).things = now.things)
     {
         match heap {
@@ -211,7 +211,7 @@ namespace Native::Owning::InHeap {
     }
 
     theorem behind_ours(
-        C: Heap_code, keeps: List<ℕ>, heap: Option<List<ℕ>>, us: List<Ty>, n: ℕ, now: Now, v: ℕ,
+        C: HeapCode, keeps: List<ℕ>, heap: Option<List<ℕ>>, us: List<Ty>, n: ℕ, now: Now, v: ℕ,
         low: v < n,
     ): Places::has(behind(C, Label::mk(keeps, heap), us, n, now).ours, v) = Places::has(keeps, v) {
         come_ours(us)(n, start_behind(C, Label::mk(keeps, heap), now), v, low).trans(cong_fn(λ (xs: List<ℕ>) => Places::has(xs, v), start_ours(C, keeps, heap, now).fst))
@@ -238,11 +238,11 @@ namespace Native::Owning::InHeap {
     }
 
     theorem behind_since(
-        k: Lent, a: Value, C: Heap_code, keeps: List<ℕ>, heap: Option<List<ℕ>>, us: List<Ty>, ts: Scope, e: Env(ts),
+        k: Lent, a: Value, C: HeapCode, keeps: List<ℕ>, heap: Option<List<ℕ>>, us: List<Ty>, ts: Scope, e: Env(ts),
         now: Now, v: Vals(us),
         kept: (u: ℕ) → (x: Value) → e.vals.get(u) = Some(x) → Places::has(keeps, u) → Since(k, a)(x),
-        new: All_since(k, a, listed(us)(v)),
-    ): Ours_since(k, a, behind(C, Label::mk(keeps, heap), us, ts.size, now), push_vals(us)(ts, e, v).vals) {
+        new: AllSince(k, a, listed(us)(v)),
+    ): OursSince(k, a, behind(C, Label::mk(keeps, heap), us, ts.size, now), push_vals(us)(ts, e, v).vals) {
         λ u x is mine => match old_or_new(listed(us)(v))(e.vals, u, x, cong_fn(λ (t: Table<Value>) => t.get(u), pushed_vals(us)(ts, e, v)).symm.trans(is)) {
             Inr(came) => since_at(k, a, listed(us)(v))(new, came.witness, x, came.proof),
             Inl(old) =>
@@ -252,8 +252,8 @@ namespace Native::Owning::InHeap {
 
     theorem one_comes(
         now: Now, vals: Table<Value>, z: Value,
-        h: Things_right(now, vals),
-    ): Things_right(come_one(z.ty, vals.size, now), vals.push(z)) {
+        h: ThingsRight(now, vals),
+    ): ThingsRight(come_one(z.ty, vals.size, now), vals.push(z)) {
         match z {
             mk(u, x) => match u {
                 owning(o) => match o {
@@ -269,15 +269,15 @@ namespace Native::Owning::InHeap {
     theorem come_things(zs: List<Value>):
         (now: Now)
             → (vals: Table<Value>)
-            → Things_right(now, vals)
-            → Things_right(come(types(zs))(vals.size, now), Table::push_all(zs)(vals))
+            → ThingsRight(now, vals)
+            → ThingsRight(come(types(zs))(vals.size, now), Table::push_all(zs)(vals))
     {
         match zs {
             [] => λ _ _ h => h,
             [z, ..zs] with (ih) => λ now vals h => {
-                have one: Things_right(come_one(z.ty, vals.size, now), vals.push(z)) :=
+                have one: ThingsRight(come_one(z.ty, vals.size, now), vals.push(z)) :=
                     one_comes(now, vals, z, h);
-                carry(λ (n: ℕ) => Things_right(come(types(zs))(n, come_one(z.ty, vals.size, now)), Table::push_all(zs)(vals.push(z))), _, _, next_is(vals.size), ih(come_one(z.ty, vals.size, now), vals.push(z), one))
+                carry(λ (n: ℕ) => ThingsRight(come(types(zs))(n, come_one(z.ty, vals.size, now)), Table::push_all(zs)(vals.push(z))), _, _, next_is(vals.size), ih(come_one(z.ty, vals.size, now), vals.push(z), one))
             },
         }
     }
@@ -285,32 +285,32 @@ namespace Native::Owning::InHeap {
     theorem things_as(
         now, next: Now, vals: Table<Value>,
         same_: next.things = now.things,
-        h: Things_right(now, vals),
-    ): Things_right(next, vals) {
+        h: ThingsRight(now, vals),
+    ): ThingsRight(next, vals) {
         λ k n is => h(k, n, cong_fn(λ (ts: List<Lent × ℕ>) => newest(ts, k), same_).symm.trans(is))
     }
 
     theorem behind_things(
-        C: Heap_code, keeps: List<ℕ>, heap: Option<List<ℕ>>, us: List<Ty>, ts: Scope, e: Env(ts), now, now2: Now,
+        C: HeapCode, keeps: List<ℕ>, heap: Option<List<ℕ>>, us: List<Ty>, ts: Scope, e: Env(ts), now, now2: Now,
         same_: now2.things = now.things,
         v: Vals(us),
-        h: Things_right(now, e.vals),
-    ): Things_right(behind(C, Label::mk(keeps, heap), us, ts.size, now2), push_vals(us)(ts, e, v).vals) {
+        h: ThingsRight(now, e.vals),
+    ): ThingsRight(behind(C, Label::mk(keeps, heap), us, ts.size, now2), push_vals(us)(ts, e, v).vals) {
         let l := Label::mk(keeps, heap);
         let one :=
             come_things(listed(us)(v))(start_behind(C, l, now2), e.vals, things_as(now, _, e.vals, start_ours(C, keeps, heap, now2).snd.trans(same_), h));
         let two :=
-            carry(λ (w: List<Ty>) => Things_right(come(w)(e.vals.size, start_behind(C, l, now2)), Table::push_all(listed(us)(v))(e.vals)), _, _, types_listed(us)(v), one);
+            carry(λ (w: List<Ty>) => ThingsRight(come(w)(e.vals.size, start_behind(C, l, now2)), Table::push_all(listed(us)(v))(e.vals)), _, _, types_listed(us)(v), one);
         let three :=
-            carry(λ (n: ℕ) => Things_right(come(us)(n, start_behind(C, l, now2)), Table::push_all(listed(us)(v))(e.vals)), _, _, env_size(e), two);
-        carry(λ (vals: Table<Value>) => Things_right(come(us)(ts.size, start_behind(C, l, now2)), vals), _, _, pushed_vals(us)(ts, e, v).symm, three)
+            carry(λ (n: ℕ) => ThingsRight(come(us)(n, start_behind(C, l, now2)), Table::push_all(listed(us)(v))(e.vals)), _, _, env_size(e), two);
+        carry(λ (vals: Table<Value>) => ThingsRight(come(us)(ts.size, start_behind(C, l, now2)), vals), _, _, pushed_vals(us)(ts, e, v).symm, three)
     }
 
     // # Leaving
 
     // What a label keeps is still ours where control goes there.
     theorem leave_keeps(
-        C: Heap_code, ls: List<Label>, up, l: ℕ, ns: List<ℕ>, h: Now, d: Raw,
+        C: HeapCode, ls: List<Label>, up, l: ℕ, ns: List<ℕ>, h: Now, d: Raw,
         is: leave_to(C, ls, up, l, ns, h) = Out::ok(d),
         v: ℕ,
         in_: Places::has(label_at(ls, l).keeps, v),
