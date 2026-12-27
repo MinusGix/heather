@@ -2,34 +2,29 @@ inductive Bool {
     False,
     True,
 }
-
 inductive List<A> {
     Nil,
     Cons(head: A, tail: List<A>),
 }
-
-fn len<A>(xs: List<A>) → Nat {
+fn len<A>(xs: List<A>) -> Nat {
     match xs {
         Nil => 0,
         Cons(x, t) with (ih) => Succ(ih),
     }
 }
-
-fn map<A, B>(xs: List<A>, f: A → B) → List<B> {
+fn map<A, B>(xs: List<A>, f: A -> B) -> List<B> {
     match xs {
         Nil => Nil,
         Cons(x, t) with (ih) => Cons(f(x), ih),
     }
 }
-
-fn of_bit(b: Bool) → Nat {
+fn of_bit(b: Bool) -> Nat {
     match b {
         False => 0,
         True => 1,
     }
 }
-
-fn value(xs: List<Bool>) → Nat {
+fn value(xs: List<Bool>) -> Nat {
     match xs {
         Nil => 0,
         Cons(b, t) with (ih) => match b {
@@ -38,8 +33,7 @@ fn value(xs: List<Bool>) → Nat {
         },
     }
 }
-
-fn less(n, m: Nat) → Bool {
+fn less(n, m: Nat) -> Bool {
     match n generalizing (m) {
         Zero => match m {
             Zero => False,
@@ -51,15 +45,15 @@ fn less(n, m: Nat) → Bool {
         },
     }
 }
-
-theorem next_larger(n: Nat): n < n + 1 { by omega }
-
-theorem order_refl(n: Nat): n == n { Refl() }
-
-class Trans(A: Sort, R: A → A → Sort, S: A → A → Sort, T: A → A → Sort) {
-    rel_chain: Pi(λ (x, y, z: A) => R(x, y) → S(y, z) → T(x, z)),
+theorem next_larger(n: Nat): n < n + 1 {
+    by omega
 }
-
-inst fn at_most_below → Trans(Nat, λ (a, b: Nat) => a <= b, λ (a, b: Nat) => a < b, λ (a, b: Nat) => a < b) {
+theorem order_refl(n: Nat): n == n {
+    Refl()
+}
+class Trans(A: Sort, R: A -> A -> Sort, S: A -> A -> Sort, T: A -> A -> Sort) {
+    rel_chain: Pi(λ (x, y, z: A) => R(x, y) -> S(y, z) -> T(x, z)),
+}
+inst fn at_most_below -> Trans(Nat, λ (a, b: Nat) => a <= b, λ (a, b: Nat) => a < b, λ (a, b: Nat) => a < b) {
     Trans::mk(λ (x, y, z: Nat, p: x <= y, q: y < z) => omega())
 }

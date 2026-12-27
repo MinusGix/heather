@@ -2,18 +2,15 @@ inductive Bool {
     False,
     True,
 }
-
 inductive List<A> {
     Nil,
     Cons(head: A, tail: List<A>),
 }
-
 inductive Option<A> {
     None,
     Some(value: A),
 }
-
-fn same(n, m: Nat) → Bool {
+fn same(n, m: Nat) -> Bool {
     match n generalizing (m) {
         Zero => match m {
             Zero => True,
@@ -25,15 +22,13 @@ fn same(n, m: Nat) → Bool {
         },
     }
 }
-
 theorem same_self(n: Nat): same(n, n) == True {
     match n {
         Zero => Refl(),
         Succ(k) with (ih) => ih,
     }
 }
-
-fn less(n, m: Nat) → Bool {
+fn less(n, m: Nat) -> Bool {
     match n generalizing (m) {
         Zero => match m {
             Zero => False,
@@ -45,60 +40,43 @@ fn less(n, m: Nat) → Bool {
         },
     }
 }
-
-fn len<A>(xs: List<A>) → Nat {
+fn len<A>(xs: List<A>) -> Nat {
     match xs {
         Nil => 0,
         Cons(x, t) with (ih) => Succ(ih),
     }
 }
-
-theorem next_larger(n: Nat): n < n + 1 { by omega }
-
-theorem order_refl(n: Nat): n == n { Refl() }
-
-theorem lift_succ(a, b: Nat, h: a == b): Succ(a) == Succ(b) { by rw(h) }
-
-class Trans(A: Sort, R: A → A → Sort, S: A → A → Sort, T: A → A → Sort) {
-    rel_chain: Pi(λ (x, y, z: A) => R(x, y) → S(y, z) → T(x, z)),
+theorem next_larger(n: Nat): n < n + 1 {
+    by omega
 }
-
-inst fn below_below → Trans(Nat, λ (a, b: Nat) => a < b, λ (a, b: Nat) => a < b, λ (a, b: Nat) => a < b) {
+theorem order_refl(n: Nat): n == n {
+    Refl()
+}
+theorem lift_succ(a, b: Nat, h: a == b): Succ(a) == Succ(b) {
+    by rw(h)
+}
+class Trans(A: Sort, R: A -> A -> Sort, S: A -> A -> Sort, T: A -> A -> Sort) {
+    rel_chain: Pi(λ (x, y, z: A) => R(x, y) -> S(y, z) -> T(x, z)),
+}
+inst fn below_below -> Trans(Nat, λ (a, b: Nat) => a < b, λ (a, b: Nat) => a < b, λ (a, b: Nat) => a < b) {
     Trans::mk(λ (x, y, z: Nat, p: x < y, q: y < z) => omega())
 }
-
-inst fn at_most_below → Trans(Nat, λ (a, b: Nat) => a <= b, λ (a, b: Nat) => a < b, λ (a, b: Nat) => a < b) {
+inst fn at_most_below -> Trans(Nat, λ (a, b: Nat) => a <= b, λ (a, b: Nat) => a < b, λ (a, b: Nat) => a < b) {
     Trans::mk(λ (x, y, z: Nat, p: x <= y, q: y < z) => omega())
 }
-
-fn Bool::and(a, b: Bool) → Bool {
+fn Bool::and(a, b: Bool) -> Bool {
     match a {
         False => False,
         True => b,
     }
 }
-
 class DecEq(A: Sort(0)) {
-    eq_bit: A → A → Bool,
-    eq_cases: Pi(λ (x: A, y: A) => Pi(λ (R: Bool → Sort(0)) => (x == y → R(True)) → ((x == y → Empty) → R(False)) → R(eq_bit(x, y)))),
+    eq_bit: A -> A -> Bool,
+    eq_cases: Pi(λ (x: A, y: A) => Pi(λ (R: Bool -> Sort(0)) => (x == y -> R(True)) -> ((x == y -> Empty) -> R(False)) -> R(eq_bit(x, y)))),
 }
-
-fn DecEq::of(
-    implicit A: Sort(0),
-    test: A → A → Bool,
-    cases: Pi(λ (x: A, y: A) => Pi(λ (R: Bool → Sort(0)) => (x == y → R(True)) → ((x == y → Empty) → R(False)) → R(test(x, y)))),
-) → DecEq(A) {
+fn DecEq::of(implicit A: Sort(0), test: A -> A -> Bool, cases: Pi(λ (x: A, y: A) => Pi(λ (R: Bool -> Sort(0)) => (x == y -> R(True)) -> ((x == y -> Empty) -> R(False)) -> R(test(x, y))))) -> DecEq(A) {
     DecEq::mk(test, cases)
 }
-
-fn DecEq::cases(
-    implicit A: Sort(0),
-    inst d: DecEq(A),
-    x: A,
-    y: A,
-    R: Bool → Sort(0),
-    yes: x == y → R(True),
-    no: (x == y → Empty) → R(False),
-) → R(d.eq_bit(x, y)) {
+fn DecEq::cases(implicit A: Sort(0), inst d: DecEq(A), x: A, y: A, R: Bool -> Sort(0), yes: x == y -> R(True), no: (x == y -> Empty) -> R(False)) -> R(d.eq_bit(x, y)) {
     d.eq_cases(x, y, R, yes, no)
 }

@@ -113,16 +113,16 @@ fn project() {
     assert!(module.lookup("countdown_eq").is_some());
     let text = sources.iter().map(|f| f.text.as_str()).collect::<String>();
     for form in [
-        "= omega()",
-        "= simp()",
-        ":= calc {",
-        "= by calc {",
-        "= apply(",
+        "{\n    omega()\n}",
+        "{\n    simp()\n}",
+        "{\n    calc {",
+        "{\n    by calc {",
+        "{\n    apply(",
         "generate decidable_eq(",
         "generate ext(",
         "designation * :=",
         "decreases n",
-        "= countdown_eq(",
+        "{\n    countdown_eq(",
     ] {
         assert!(text.contains(form), "lost coverage of {form}");
     }

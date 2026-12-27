@@ -105,12 +105,12 @@ fn project(entry: &str) {
         let text = sources.iter().map(|f| f.text.as_str()).collect::<String>();
         for form in [
             "decreases n",
-            "= measured_eq(",
-            "= omega()",
-            "= simp()",
-            ":= calc {",
-            "= by calc {",
-            "= apply(",
+            "{\n    measured_eq(",
+            "{\n    omega()\n}",
+            "{\n    simp()\n}",
+            "{\n    calc {",
+            "{\n    by calc {",
+            "{\n    apply(",
             "generate decidable_eq(",
             "generate ext(",
             "designation * :=",
@@ -128,7 +128,7 @@ fn project(entry: &str) {
             ]
         );
         let text = &sources.last().unwrap().text;
-        for form in ["decreases n", "= measured_eq("] {
+        for form in ["decreases n", "{\n    measured_eq("] {
             assert!(text.contains(form), "lost coverage of {form}");
         }
         assert!(module.lookup("measured_eq").is_some());

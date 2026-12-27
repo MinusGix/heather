@@ -123,18 +123,18 @@ fn project() {
     let entry_text = &sources.iter().find(|f| f.name == "entry").unwrap().text;
     let text = sources.iter().map(|f| f.text.as_str()).collect::<String>();
     for form in [
-        "= omega()",
-        "= simp()",
-        ":= calc {",
-        "= by calc {",
-        "= apply(",
+        "{\n    omega()\n}",
+        "{\n    simp()\n}",
+        "{\n    calc {",
+        "{\n    by calc {",
+        "{\n    apply(",
         "generate decidable_eq(",
         "generate ext(",
         "designation * :=",
     ] {
         assert!(text.contains(form), "lost coverage of {form}");
     }
-    for form in ["decreases n", "= stride_eq("] {
+    for form in ["decreases n", "{\n    stride_eq("] {
         assert!(entry_text.contains(form), "lost entry coverage of {form}");
     }
     assert!(!decls.iter().any(|d| matches!(d, Decl::Axiom { .. })));

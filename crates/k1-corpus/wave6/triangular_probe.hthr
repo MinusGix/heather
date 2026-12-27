@@ -1,20 +1,16 @@
 import support;
-
-fn tri(k: Nat) → Nat {
+fn tri(k: Nat) -> Nat {
     match k {
         Zero => 0,
         Succ(j) with (total) => total + (j + 1),
     }
 }
-
 theorem tri_zero: tri(0) == 0 {
     Refl()
 }
-
 theorem tri_step(k: Nat): tri(Succ(k)) == tri(k) + (k + 1) {
     Refl()
 }
-
 theorem two_mul_tri_four: tri(4) + tri(4) == 20 {
     Refl()
 }

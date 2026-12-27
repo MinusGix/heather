@@ -39,7 +39,7 @@ fn records() {
         fn nest -> A::Foo { A::Foo::mk(Box { val: Point { y: 2, x: 3 } }) }
         theorem deflt: nest.p.val.z == 3 { Refl() }
         theorem old: point(2) == Point::mk(1,2,1) { Refl() }
-        theorem generic: Box<Nat> { val: 3 }.val == Box::mk(3).val = Refl();
+        theorem generic: Box<Nat> { val: 3 }.val == Box::mk(3).val { Refl() }
         theorem update: (point(2) with { y = 4 }).y == 4 { Refl() }
     "#,
     );
@@ -113,7 +113,7 @@ fn more_domains() {
 fn false_goals() {
     for goal in ["1 == 2", "true != True", "x == False", "x.xor(x) == True"] {
         reject(
-            &format!("{BOOL} theorem bad(x: Bool): {goal} = by decide;"),
+            &format!("{BOOL} theorem bad(x: Bool): {goal} {{ by decide }}"),
             "decide failed",
         );
     }
@@ -127,8 +127,8 @@ fn methods() {
         fn List::len<A>(xs: List<A>) -> Nat { match xs { Nil => 0, Cons(_, t) => Succ(len(t)) } }
         struct Mapper { apply: Nat -> Nat }
         fn Mapper::zero(m: Mapper,n: Nat) -> Nat { 0 }
-        theorem field: Mapper { apply: λ (n: Nat) => n }.apply(7) == 7 = Refl();
-        theorem method: Mapper { apply: λ (n: Nat) => n }.zero(7) == 0 = Refl();
+        theorem field: Mapper { apply: λ (n: Nat) => n }.apply(7) == 7 { Refl() }
+        theorem method: Mapper { apply: λ (n: Nat) => n }.zero(7) == 0 { Refl() }
         fn size<A>(xs: List<A>) -> Nat { xs.len() }
         fn Alias -> Type { Nat }
         fn Nat::next(x: Nat) -> Nat { Succ(x) }
@@ -146,7 +146,7 @@ fn filter_and_table() {
         fn XorFilter::read(t: XorFilter) -> Bool { t.a.xor(t.b.xor(t.c)) }
         theorem xor_solve_a(fp,b,c: Bool): fp.xor(b.xor(c)).xor(b.xor(c)) == fp { by decide }
         theorem xor_read(fp,b,c: Bool):
-            XorFilter { a: fp.xor(b.xor(c)), b, c }.read() == fp = by grind;
+            XorFilter { a: fp.xor(b.xor(c)), b, c }.read() == fp { by grind }
         struct CtrlWord { full: Bool, key: Nat }
         struct SwissTable { ctrl: CtrlWord, value: Nat }
         fn SwissTable::insert(t: SwissTable, k,v: Nat) -> SwissTable {
@@ -156,9 +156,9 @@ fn filter_and_table() {
         fn view(t: SwissTable) -> Nat { if t.has() { t.value } else { 0 } }
         theorem view_hit(t: SwissTable, k,v: Nat): view(t.insert(k,v)) == v { by grind }
         theorem view_miss(k,v: Nat):
-            view(SwissTable { value: v, ctrl: CtrlWord { key: k, full: False } }) == 0 = by grind;
+            view(SwissTable { value: v, ctrl: CtrlWord { key: k, full: False } }) == 0 { by grind }
         theorem chain(t: SwissTable, k,v: Nat): t.insert(k,v).has() == True { by grind }
-        theorem ctrl(k: Nat,b: Bool): CtrlWord { key: k, full: b }.key == k = by grind;
+        theorem ctrl(k: Nat,b: Bool): CtrlWord { key: k, full: b }.key == k { by grind }
         theorem split(b: Bool): b.xor(b) == False { by grind }
     "#
     ));

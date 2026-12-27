@@ -1,5 +1,4 @@
 import semiring;
-
 inductive Regex {
     NoMatch,
     Eps,
@@ -8,8 +7,7 @@ inductive Regex {
     Alt(a: Regex, b: Regex),
     Star(r: Regex),
 }
-
-fn nullable(r: Regex) → Bool {
+fn nullable(r: Regex) -> Bool {
     match r {
         NoMatch => False,
         Eps => True,
@@ -19,11 +17,15 @@ fn nullable(r: Regex) → Bool {
         Star(a) => True,
     }
 }
-
-theorem seq_eps(r: Regex): nullable(Seq(Eps, r)) == nullable(r) { Refl() }
-
-theorem seq_zero(r: Regex): nullable(Seq(r, NoMatch)) == False { mul_zero(nullable(r)) }
-
-theorem alt_empty(r: Regex): nullable(Alt(NoMatch, r)) == nullable(r) { Refl() }
-
-theorem star_nullable(r: Regex): nullable(Star(r)) == True { Refl() }
+theorem seq_eps(r: Regex): nullable(Seq(Eps, r)) == nullable(r) {
+    Refl()
+}
+theorem seq_zero(r: Regex): nullable(Seq(r, NoMatch)) == False {
+    mul_zero(nullable(r))
+}
+theorem alt_empty(r: Regex): nullable(Alt(NoMatch, r)) == nullable(r) {
+    Refl()
+}
+theorem star_nullable(r: Regex): nullable(Star(r)) == True {
+    Refl()
+}

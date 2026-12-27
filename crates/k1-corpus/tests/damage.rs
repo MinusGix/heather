@@ -481,7 +481,7 @@ fn large_numbers() {
         fn one(f: Nat -> Nat, b: Nat) -> Nat { f(b) }
         fn one2(f: Nat -> Nat -> Nat, a: Nat) -> (Nat -> Nat) { f(a) }")).unwrap();
     let mut check = |claim: &str, i: usize| {
-        let src = format!("fn word{i}(x: Nat) -> BitVec(64) {{ BitVec::ofNat(x) }} theorem claim{i}{claim} = Refl();")
+        let src = format!("fn word{i}(x: Nat) -> BitVec(64) {{ BitVec::ofNat(x) }} theorem claim{i}{claim} {{ Refl() }}")
             .replace("word(", &format!("word{i}("));
         let ast = parse_file(&src);
         assert!(ast.errors.is_empty(), "{src}: {:?}", ast.errors);
@@ -549,7 +549,7 @@ fn large_differences_are_quick() {
     let mut module = words();
     for claim in ["538083538014445555661 + 0 == 538083538014445555662", "pow(2, 90) + 1 == pow(2, 90) + 2"] {
         let start = std::time::Instant::now();
-        let e = module.extend(&parse_file(&format!("theorem t: {claim} = Refl();"))).unwrap_err();
+        let e = module.extend(&parse_file(&format!("theorem t: {claim} {{ Refl() }}"))).unwrap_err();
         assert_eq!(e.message, "K1 rejected declaration", "{claim}");
         assert!(start.elapsed().as_secs() < 60, "{claim} took {:?}", start.elapsed());
     }
@@ -925,7 +925,7 @@ fn word_claims() {
             == BCons(1, Bool::xor(b, false), BCons(0, false, BNil))".into(),
         "(b: Bool): BitVec::tail_bits(BCons(8, b, BitVec::ofNat(200))) == BitVec::ofNat(200)".into(),
         "(x: BitVec(64)): BitVec::toNat(BitVec::add(x, w(1))) == BitVec::toNat(BitVec::add_bits(x, w(1), false))".into(),
-        "(x: BitVec(8)): BitVec::zip_with(|a, b| b, BCons(8, true, x), BitVec::ofNat(3)) == BCons(8, true, BitVec::zip_with(|a, b| b, x, BitVec::ofNat(1)))".into(),
+        "(x: BitVec(8)): BitVec::zip_with(λ a b => b, BCons(8, true, x), BitVec::ofNat(3)) == BCons(8, true, BitVec::zip_with(λ a b => b, x, BitVec::ofNat(1)))".into(),
         // A gate with an unknown inside, where it isn't used and where it is.
         "(u: Bool): BitVec::zip_with(λ a b => match a { true => u, false => b }, w(0), w(5)) == w(5)".into(),
         "(u: Bool): BitVec::head_bit(BitVec::zip_with(λ a b => match a { true => u, false => b }, w(1), w(5))) == u".into(),
@@ -939,7 +939,7 @@ fn word_claims() {
         "(): BitVec::zip_with(λ a b => match a { true => same(spin(pow(2, 60)), 0), false => b }, w(0), w(5)) == w(5)".into(),
     ];
     for (i, claim) in right.iter().enumerate() {
-        check(&format!("theorem right{i}{claim} = Refl();")).unwrap_or_else(|e| panic!("{claim}: {e}"));
+        check(&format!("theorem right{i}{claim} {{ Refl() }}")).unwrap_or_else(|e| panic!("{claim}: {e}"));
     }
     let wrong = [
         format!("(): run(1000, w(1)) == w({})", end ^ 1 << 40),
@@ -952,6 +952,6 @@ fn word_claims() {
         "(x: BitVec(64)): BitVec::bxor(x, w(0)) == x".into(),
     ];
     for (i, claim) in wrong.iter().enumerate() {
-        assert!(check(&format!("theorem wrong{i}{claim} = Refl();")).is_err(), "{claim}");
+        assert!(check(&format!("theorem wrong{i}{claim} {{ Refl() }}")).is_err(), "{claim}");
     }
 }

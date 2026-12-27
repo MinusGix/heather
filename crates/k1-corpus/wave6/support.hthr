@@ -2,23 +2,19 @@ inductive Bool {
     False,
     True,
 }
-
 inductive List<A> {
     Nil,
     Cons(head: A, tail: List<A>),
 }
-
 inductive Option<A> {
     None,
     Some(value: A),
 }
-
 struct Pair<A, B> {
     fst: A,
     snd: B,
 }
-
-fn same(n, m: Nat) → Bool {
+fn same(n, m: Nat) -> Bool {
     match n generalizing (m) {
         Zero => match m {
             Zero => True,
@@ -30,15 +26,13 @@ fn same(n, m: Nat) → Bool {
         },
     }
 }
-
 theorem same_self(n: Nat): same(n, n) == True {
     match n {
         Zero => Refl(),
         Succ(k) with (ih) => ih,
     }
 }
-
-fn less(n, m: Nat) → Bool {
+fn less(n, m: Nat) -> Bool {
     match n generalizing (m) {
         Zero => match m {
             Zero => False,
@@ -50,8 +44,7 @@ fn less(n, m: Nat) → Bool {
         },
     }
 }
-
-fn nat_sub(a, b: Nat) → Nat {
+fn nat_sub(a, b: Nat) -> Nat {
     match b generalizing (a) {
         Zero => a,
         Succ(k) with (ih) => match a {
@@ -60,16 +53,13 @@ fn nat_sub(a, b: Nat) → Nat {
         },
     }
 }
-
 theorem sub_zero(a: Nat): nat_sub(a, Zero) == a {
     Refl()
 }
-
 theorem sub_succ(a, b: Nat): nat_sub(Succ(a), Succ(b)) == nat_sub(a, b) {
     Refl()
 }
-
-fn append<A>(xs, ys: List<A>) → List<A> {
+fn append<A>(xs, ys: List<A>) -> List<A> {
     match xs {
         Nil => ys,
         Cons(h, t) with (ih) => Cons(h, ih),

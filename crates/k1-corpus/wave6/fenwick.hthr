@@ -1,6 +1,5 @@
 import support;
-
-fn at0(xs: List<Nat>, i: Nat) → Nat {
+fn at0(xs: List<Nat>, i: Nat) -> Nat {
     match xs generalizing (i) {
         Nil => 0,
         Cons(x, t) with (ih) => match i {
@@ -9,42 +8,34 @@ fn at0(xs: List<Nat>, i: Nat) → Nat {
         },
     }
 }
-
-fn sum_onto(xs: List<Nat>, total: Nat) → Nat {
+fn sum_onto(xs: List<Nat>, total: Nat) -> Nat {
     match xs generalizing (total) {
         Nil => total,
         Cons(v, _) with (ih) => ih(total + v),
     }
 }
-
-fn list_sum(xs: List<Nat>) → Nat {
+fn list_sum(xs: List<Nat>) -> Nat {
     sum_onto(xs, 0)
 }
-
-fn sum_prefix(vals: List<Nat>, k: Nat) → Nat {
+fn sum_prefix(vals: List<Nat>, k: Nat) -> Nat {
     match k {
         Zero => 0,
         Succ(i) with (total) => total + at0(vals, i),
     }
 }
-
-fn sum_range(vals: List<Nat>, l, r: Nat) → Nat {
+fn sum_range(vals: List<Nat>, l, r: Nat) -> Nat {
     nat_sub(sum_prefix(vals, r), sum_prefix(vals, l))
 }
-
 theorem range_prefix(xs: List<Nat>, r: Nat): sum_range(xs, 0, r) == sum_prefix(xs, r) {
     Refl()
 }
-
 theorem range_middle: sum_range(Cons(3, Cons(5, Nil)), 1, 2) == 5 {
     Refl()
 }
-
 theorem sum_two: list_sum(Cons(3, Cons(5, Nil))) == 8 {
     Refl()
 }
-
-fn set_at(xs: List<Nat>, i, v: Nat) → List<Nat> {
+fn set_at(xs: List<Nat>, i, v: Nat) -> List<Nat> {
     (match xs {
         Nil => λ (j: Nat) => Nil<Nat>,
         Cons(x, t) with (ih) => λ (j: Nat) => match j {
@@ -53,7 +44,6 @@ fn set_at(xs: List<Nat>, i, v: Nat) → List<Nat> {
         },
     })(i)
 }
-
 theorem set_at_second: set_at(Cons(1, Cons(2, Nil)), 1, 3) == Cons(1, Cons(3, Nil)) {
     Refl()
 }

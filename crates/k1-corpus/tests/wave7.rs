@@ -78,11 +78,11 @@ fn project(entry: &str) {
         let text = sources.iter().map(|f| f.text.as_str()).collect::<String>();
         for form in [
             "decreases n",
-            "= measured_eq(",
-            "= omega()",
-            "= simp()",
-            ":= calc {",
-            "= apply(",
+            "{\n    measured_eq(",
+            "{\n    omega()\n}",
+            "{\n    simp()\n}",
+            "{\n    calc {",
+            "{\n    apply(",
             "designation - :=",
         ] {
             assert!(text.contains(form), "lost coverage of {form}");
@@ -90,7 +90,7 @@ fn project(entry: &str) {
     } else {
         assert_eq!(ports, [("bitvec_concat", 2), ("bitvec_loop", 2)]);
         let text = &sources.last().unwrap().text;
-        for form in ["decreases n", "= measured_eq("] {
+        for form in ["decreases n", "{\n    measured_eq("] {
             assert!(text.contains(form), "lost coverage of {form}");
         }
         assert!(module.lookup("measured_eq").is_some());
