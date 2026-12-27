@@ -91,7 +91,7 @@ namespace Native::Bytes {
     // One of the forms can be written.
     fn One_writes(w: Form → Option<List<Byte>>, fs: List<Form>) → Sort {
         match fs {
-            [] => Empty,
+            [] => False,
             [f, .._] with (rest) => w(f).isSome() ∨ rest,
         }
     }
@@ -118,7 +118,7 @@ namespace Native::Bytes {
         h: One_writes(w, fs),
     ): Encoder::leastBytes(List::filterMap(w, fs)).isSome() {
         match fs {
-            [] => false_elim(h),
+            [] => match h {},
             [f, ..fs] with (ih) => match w(f) generalizing (h) {
                 None => match h {
                     Inl(no) => impossible_ft(no),
@@ -211,14 +211,14 @@ namespace Native::Bytes {
 
     fn One_works(fs: List<Form>) → Sort {
         match fs {
-            [] => Empty,
+            [] => False,
             [f, .._] with (rest) => Works(f) ∨ rest,
         }
     }
 
     theorem works_first(fs, gs: List<Form>, h: One_works(fs)): One_works(fs ++ gs) {
         match fs {
-            [] => false_elim(h),
+            [] => match h {},
             [f, ..fs] with (ih) => match h {
                 Inl(h) => Or::Inl(h),
                 Inr(h) => Or::Inr(ih(h)),
@@ -240,13 +240,9 @@ namespace Native::Bytes {
         }
     }
 
-    theorem first_or(a, b: Bool, h: a = true): (a || b) = true {
-        eq_subst_l(λ (a: Bool) => (a || b) = true, h, Refl())
-    }
+    theorem first_or(a, b: Bool, h: a = true): (a || b) = true { by rw(h) }
 
-    theorem and_also(a, b: Bool, h: a = true, g: b = true): (a && b) = true {
-        eq_subst_l(λ (a: Bool) => (a && b) = true, h, g)
-    }
+    theorem and_also(a, b: Bool, h: a = true, g: b = true): (a && b) = true { by rw(h, g) }
 
     theorem filtered_there(
         p: List<Byte> → Bool, o: Option<List<Byte>>,
@@ -293,7 +289,8 @@ namespace Native::Bytes {
     }
 
     theorem line_there(i: Instr, h: One_works(Encoder::forms(i))): has_bytes(line_of(i).bytes) {
-        eq_subst_r(λ (o: Option<List<Byte>>) => has_bytes(or_none(o)), encoded_is(i), best_bytes(_, λ f => filtered_bytes(_, _, form_bytes(0, _, f)), _, one_lasts(i, _, h)))
+        rw(line_of, encoded_is(i));
+        best_bytes(_, λ f => filtered_bytes(_, _, form_bytes(0, _, f)), _, one_lasts(i, _, h))
     }
 
     // ## When a form is valid
@@ -323,17 +320,15 @@ namespace Native::Bytes {
     }
 
     theorem escape_valid(v: Vendor, all: Bool, h: Head, p: Head_plain(h)): Prefixes::escapeValid(least_of(v, all), h) {
-        have old: h.encoding = Encoding::legacy := p.old;
-        match h.encoding {
-            legacy =>
-                and_also(_, _, and_also(_, _, and_also(_, _, and_also(_, _, p.fields, p.two), p.short_), or_second(_, _, Refl())), first_or(_, _, eq_subst_l(λ (b: Bool) => (! b) = true, p.few, Refl()))),
-            vex => impossible_ft(map_eq(is_old, _, _, old)),
-            evex => impossible_ft(map_eq(is_old, _, _, old)),
+        rw(Prefixes::escapeValid, p.old, p.fields, p.two, p.short_, p.few);
+        match h.rex {
+            _ => Refl(),
         }
     }
 
     theorem head_valid(v: Vendor, all: Bool, h: Head, p: Head_plain(h)): Prefixes::headValid(least_of(v, all), h) {
-        and_also(_, _, escape_valid(v, all, h, p), first_or(_, _, first_or(_, _, or_second(_, _, eq_subst_l(λ (s: Option<Seg>) => beq(s, None), p.usual_seg, Refl())))))
+        have seg: beq(h.seg, None) = true := by rw(p.usual_seg);
+        and_also(_, _, escape_valid(v, all, h, p), first_or(_, _, first_or(_, _, or_second(_, _, seg))))
     }
 
     // The highest number of a register in the form.
@@ -373,7 +368,7 @@ namespace Native::Bytes {
     theorem no_vvvv(o: Option<RegField>, h: o = None):
         Option::or(None, o).getD(RegField::plain(0)) = RegField::plain(0)
     {
-        eq_subst_l(λ (o: Option<RegField>) => Option::or(None, o).getD(RegField::plain(0)) = RegField::plain(0), h, Refl())
+        by rw(h)
     }
 
     theorem plain_valid(
@@ -383,14 +378,19 @@ namespace Native::Bytes {
         let d := least_of(v, all);
         let f := plain(p);
         have vv: f.vvvv() = RegField::plain(0) := no_vvvv(_, h.no_vector);
-        have two: Form::head(d, f).rex2 = false :=
-            eq_subst_l(λ (b: Bool) => (b || p.cs.contains(When::rex2)) = false, h.few, h.old);
+        have two: Form::head(d, f).rex2 = false := { rw(Form::head, h.few, h.old); Refl() };
+        have fields: Prefixes::noEvexFields(Form::head(d, f)) = true := {
+            rw(Prefixes::noEvexFields, Form::head, vv);
+            Refl()
+        };
+        have vvvv_zero: beq(Form::head(d, f).vvvv, 0) = true := { rw(Form::head, vv); Refl() };
+        have short_: beq(Form::head(d, f).ll, bv(0, 2)) = true := { rw(Form::head, h.short_); Refl() };
         have good: Head_plain(Form::head(d, f)) :=
-            Head_plain::mk(Refl(), eq_subst_l(λ (x: RegField) => (beq(16 * Prefixes::bit4(x.number()), 0) && beq(bv(0, 3), bv(0, 3)) && true && true && true) = true, vv, Refl()), eq_subst_l(λ (x: RegField) => beq(x.number() % 16, 0), vv, Refl()), eq_subst_l(λ (x: Bits(2)) => beq(x, bv(0, 2)), h.short_, Refl()), two, h.usual_seg);
+            Head_plain::mk(Refl(), fields, vvvv_zero, short_, two, h.usual_seg);
+        have fits_vv: RegField::fits(d, Form::head(d, f), f.vvvv()) = true := by rw(vv);
         have three: [f.reg(), f.rm().register(), f.vvvv()].all(RegField::fits(d, Form::head(d, f))) :=
-            and_also(_, _, h.reg, and_also(_, _, h.rm, and_also(_, _, eq_subst_l(λ (x: RegField) => RegField::fits(d, Form::head(d, f), x), vv, Refl()), Refl())));
-        have none: Option::all(RegField::fits(d, Form::head(d, f)), f.rm().vectorIndex()) :=
-            eq_subst_l(λ (o: Option<RegField>) => Option::all(RegField::fits(d, Form::head(d, f)), o), h.no_vector, Refl());
+            and_also(_, _, h.reg, and_also(_, _, h.rm, and_also(_, _, fits_vv, Refl())));
+        have none: Option::all(RegField::fits(d, Form::head(d, f)), f.rm().vectorIndex()) := by rw(h.no_vector);
         and_also(_, _, and_also(_, _, and_also(_, _, and_also(_, _, and_also(_, _, and_also(_, _, and_also(_, _, head_valid(v, all, _, good), h.conditions), h.needs), three), none), Refl()), Refl()), Refl())
     }
 
@@ -413,10 +413,9 @@ namespace Native::Bytes {
     theorem one_and(x, c: ℕ, h: x <= 1): x + c <= 1 + c { by omega }
 
     theorem escape_size(h: Head, few: h.rex2 = false): Prefixes::legacyEscape(h).length() <= 1 + escapes(h).length() {
-        let small := byte_or_none(h.rex, Prefixes::byte(0x40 + Prefixes::wrxb(h)));
-        have two: (Prefixes::byteIf(h.rex, Prefixes::byte(0x40 + Prefixes::wrxb(h))) ++ escapes(h)).length() <= 1 + escapes(h).length() :=
-            eq_subst_l(λ (n: ℕ) => n <= 1 + escapes(h).length(), Feed::length_append(_, _), one_and(_, _, small));
-        eq_subst_l(λ (b: Bool) => List::length(if b { [bv(0xD5, 8), Prefixes::byte((128 * h.map) + (64 * Prefixes::bit4(h.r)) + (32 * Prefixes::bit4(h.x4)) + (16 * Prefixes::bit4(h.b)) + Prefixes::wrxb(h))] } else { Prefixes::byteIf(h.rex, Prefixes::byte(0x40 + Prefixes::wrxb(h))) ++ escapes(h) }) <= 1 + escapes(h).length(), few, two)
+        have small := byte_or_none(h.rex, Prefixes::byte(0x40 + Prefixes::wrxb(h)));
+        rw(Prefixes::legacyEscape, few, Feed::length_append);
+        by omega
     }
 
     theorem in_all(
@@ -451,20 +450,11 @@ namespace Native::Bytes {
         small: o.length() <= k,
     ): whole(d, f, o).length() <= 15 {
         let h := Form::head(d, f);
-        have escape: Prefixes::escape(h).length() = Prefixes::legacyPrefixes(h).length() + Prefixes::legacyEscape(h).length() := eq_subst_l(
-            λ (e: Encoding) => List::length(match e {
-                legacy => Prefixes::legacyPrefixes(h) ++ Prefixes::legacyEscape(h),
-                vex => Prefixes::vexEscape(h),
-                evex => Prefixes::evexEscape(h),
-            }) = Prefixes::legacyPrefixes(h).length() + Prefixes::legacyEscape(h).length(),
-            old,
-            Feed::length_append(_, _),
-        );
-        have head: Prefixes::headBytes(h).length() = Prefixes::addressPrefixes(h).length() + (Prefixes::legacyPrefixes(h).length() + Prefixes::legacyEscape(h).length()) + 1 :=
-            Feed::length_append(_, _).trans(map_eq(λ (n: ℕ) => n + 1, _, _, Feed::length_append(_, _).trans(map_eq(λ (n: ℕ) => Prefixes::addressPrefixes(h).length() + n, _, _, escape))));
-        have all: whole(d, f, o).length() = Prefixes::addressPrefixes(h).length() + (Prefixes::legacyPrefixes(h).length() + Prefixes::legacyEscape(h).length()) + 1 + o.length() + f.operands.imm.length() :=
-            Feed::length_append(_, _).trans(map_eq(λ (n: ℕ) => n + f.operands.imm.length(), _, _, Feed::length_append(_, _).trans(map_eq(λ (n: ℕ) => n + o.length(), _, _, head))));
-        eq_subst_l(λ (n: ℕ) => n <= 15, all, in_all(_, _, _, _, _, _, k, map_eq(λ (xs: List<Byte>) => xs.length(), _, _, near), escape_size(h, few), room, small))
+        have esc_len: Prefixes::legacyEscape(h).length() <= 1 + escapes(h).length() := escape_size(h, few);
+        have h_enc: h.encoding = Encoding::legacy := { rw(Form::head); old };
+        rw(whole, Prefixes::headBytes, Prefixes::escape, h_enc, near, Feed::length_append, Feed::length_append, Feed::length_append, Feed::length_append, Feed::length_append);
+        rw(fixed_size) in room;
+        by omega
     }
 
     // ## The form works
@@ -474,11 +464,12 @@ namespace Native::Bytes {
         h: plain(p).segOverride() = None,
         g: Option::any(λ (x: Size16Up) => bne(x, d.mode.codeSize()), p.asz) = false,
     ): Prefixes::addressPrefixes(Form::head(d, plain(p))) = [] {
-        eq_subst_l(λ (s: Option<Seg>) => (if beq(s, Some(Seg::ds)) { [bv(0x3E, 8)] } else { List::ofOption(Option::map(Prefixes::segPrefix, s)) }) ++ Prefixes::byteIf(Option::any(λ (x: Size16Up) => bne(x, d.mode.codeSize()), p.asz), bv(0x67, 8)) = [], h, eq_subst_l(λ (b: Bool) => Prefixes::byteIf(b, bv(0x67, 8)) = [], g, Refl()))
+        rw(Prefixes::addressPrefixes, Form::head, h, g);
+        Refl()
     }
 
     theorem if_written(b: Bool, x: List<Byte>, h: b = true): Option::isSome(if b { Some(x) } else { None }) {
-        eq_subst_l(λ (b: Bool) => Option::isSome(if b { Some(x) } else { None }), h, Refl())
+        by rw(h)
     }
 
     struct Usual(p: Parts_of, k: ℕ) {
@@ -495,13 +486,16 @@ namespace Native::Bytes {
         have valid: ((v: Vendor) → (all: Bool) → Form::valid(least_of(v, all), f)) :=
             λ v all => plain_valid(v, all, p, h.fits(v, all));
         let it := h.fits(Vendor::intel, false);
-        have two: Form::head(d, f).rex2 = false :=
-            eq_subst_l(λ (b: Bool) => (b || p.cs.contains(When::rex2)) = false, it.few, it.old);
+        have two: Form::head(d, f).rex2 = false := { rw(Form::head, it.few, it.old); Refl() };
         let o := h.operands.bytes;
         have size: whole(d, f, o).length() <= 15 :=
             whole_size(d, f, o, Refl(), no_prefix(d, p, it.usual_seg, h.long_), two, k, le_of_leb(_, _, h.room), h.operands.small);
-        have there: Form::bytes(0, d, f).isSome() :=
-            eq_subst_l(λ (x: Option<List<Byte>>) => x.bind(λ (o: List<Byte>) => if Form::valid(d, f) && true && ble(whole(d, f, o).length(), 15) { Some(whole(d, f, o)) } else { None }).isSome(), h.operands.is_, if_written(_, _, and_also(_, _, and_also(_, _, valid(Vendor::intel, false), Refl()), leb_true(_, _, size))));
+        have there: Form::bytes(0, d, f).isSome() := {
+            have ok_len: ble(((Prefixes::headBytes(Form::head(d, f)) ++ o) ++ f.operands.imm).length(), Head::maxLength) = true :=
+                leb_true(_, _, size);
+            rw(Form::bytes, h.operands.is_, Option::bind, valid(Vendor::intel, false), ok_len);
+            Refl()
+        };
         Works::mk(h.lasts, there, valid)
     }
 
@@ -562,14 +556,12 @@ namespace Native::Bytes {
     }
 
     theorem byte_there(g: Gpr, old: is_old_gpr(g)): Register_there(Field::register(Reg::low(Size::b8, g))) {
-        let G :=
-            λ (b: Bool) => Register_there(if b { RegField::withRex(g.number()) } else { RegField::plain(g.number()) });
-        have each: ((b: Bool) → G(b)) := λ b => match b {
+        rw(Field::register);
+        match beq(g.number() / 4, 1) {
             true =>
                 Register_there::mk(number_small(g, old), number_small(g, old), Refl(), λ d h needs => needs(Refl())),
             false => Register_there::mk(number_small(g, old), number_small(g, old), Refl(), λ d h _ => Refl()),
-        };
-        each(beq(g.number() / 4, 1))
+        }
     }
 
     theorem register_there(size: Size, l: ℕ): Register_there(Field::register(at_reg(size, l))) {
@@ -598,13 +590,17 @@ namespace Native::Bytes {
     }
 
     theorem far_bytes(c: Bits(32)): Four_bytes(Address::signedBytes(32, signed_far(c))) {
-        Four_bytes::mk(Bits::zext(32, signed_far(c)).toBytes(), eq_subst_l(λ (b: Bool) => (if b { Some(Bits::zext(32, signed_far(c)).toBytes()) } else { None }) = Some(Bits::zext(32, signed_far(c)).toBytes()), eq_subst_l(λ (x: Bits(64)) => beq(x, signed_far(c)), signed_fits(c), Basics::beq_self(signed_far(c))), Refl()), Refl())
+        have is_: Address::signedBytes(32, signed_far(c)) = Some(Bits::zext(32, signed_far(c)).toBytes()) := {
+            rw(Address::signedBytes, signed_fits(c), Basics::beq_self(signed_far(c)));
+            Refl()
+        };
+        Four_bytes::mk(Bits::zext(32, signed_far(c)).toBytes(), is_, Refl())
     }
 
     // An address is written, with at most five bytes after the first.
     fn Small_rm(o: Option<RmBytes>) → Sort {
         match o {
-            None => Empty,
+            None => False,
             Some(r) => r.rest.length() <= 5,
         }
     }
@@ -630,15 +626,21 @@ namespace Native::Bytes {
         h: sib.length() <= 1,
     ): Small_rm(Address::displaced(rm, sib, least, unit, 32, signed_far(c))) {
         let o := far_bytes(c);
-        have last: Small_rm(Option::map(λ (bytes: List<Byte>) => RmBytes(modBits = 2, rm = rm, rest = sib ++ bytes), Address::signedBytes(32, signed_far(c)))) :=
-            eq_subst_l(λ (o: Option<List<Byte>>) => Small_rm(Option::map(λ (bytes: List<Byte>) => RmBytes(modBits = 2, rm = rm, rest = sib ++ bytes), o)), o.is_, eq_subst_l(λ (n: ℕ) => n <= 5, Feed::length_append(sib, o.bytes), one_more(_, _, h, o.four)));
-        small_if(_, _, _, at_most_five(_, h), small_if(_, _, _, eq_subst_l(λ (n: ℕ) => n <= 5, Feed::length_append(sib, _), and_one(_, h)), last))
+        have last: Small_rm(Option::map(λ (bytes: List<Byte>) => RmBytes(modBits = 2, rm = rm, rest = sib ++ bytes), Address::signedBytes(32, signed_far(c)))) := {
+            rw(o.is_, Option::map, Small_rm, Feed::length_append(sib, o.bytes), o.four);
+            by omega
+        };
+        have mid: (sib ++ [Prefixes::byte(signed_far(c).toNat() / unit)]).length() <= 5 := {
+            rw(Feed::length_append(sib, _));
+            by omega
+        };
+        small_if(_, _, _, by omega, small_if(_, _, _, mid, last))
     }
 
     theorem with_sib(how: Writing, scale: Scale, index: ℕ, c: Bits(32), g: Gpr):
         Small_rm(Address::withSib(how, scale, index, signed_far(c), Some(g)))
     {
-        displaced_small(_, _, _, _, c, le_refl(1))
+        displaced_small(_, _, _, _, c, by omega)
     }
 
     theorem at_base(how: Writing, c: Bits(32), g: Gpr):
@@ -653,7 +655,8 @@ namespace Native::Bytes {
     theorem at_scaled(how: Writing, c: Bits(32), g, i: Gpr, scale: Scale, h: beq(i, Gpr::rsp) = false):
         Small_rm(Address::address32(true, how, signed_far(c), AddrOrigin::regs(Some(g), Some(Index::mk(i, scale)))))
     {
-        eq_subst_l(λ (b: Bool) => Small_rm(if b { None } else { Address::withSib(how, scale, i.number(), signed_far(c), Some(g)) }), h, with_sib(how, scale, _, c, g))
+        rw(Address::address32, h);
+        with_sib(how, scale, _, c, g)
     }
 
     // ## The two kinds of form
@@ -797,7 +800,7 @@ namespace Native::Bytes {
         h: Small_rm(o),
     ): Short_operands(d, f, 6) {
         match o {
-            None => false_elim(h),
+            None => match h {},
             Some(r) => Short_operands::mk(Address::modrmBytes(n, r), is_, one_and_five(_, h)),
         }
     }
@@ -817,14 +820,10 @@ namespace Native::Bytes {
                 top_small(_, _, _, f.small, base_there(a, there, c), index_there(a, there, c));
             have first: RegField::fits(d, h, plain(p).reg()) :=
                 f.fits(d, h, λ n => or_second(_, _, first_or(_, _, or_second(_, _, n))));
-            have usual: plain(p).segOverride() = None := eq_subst_l(
-                λ (b: Bool) => (match b {
-                    true => Some(Does::seg_by(first_of(a))),
-                    false => None,
-                }) = None,
-                segment_there(a),
-                Refl(),
-            );
+            have usual: plain(p).segOverride() = None := {
+                rw(Form::segOverride, plain, on_memory, Form::rm, RmField::base, Option::filter, segment_there(a));
+                Refl()
+            };
             Fits::mk(k.short_, k.old, few, usual, Refl(), k.conditions(v, all), k.needs(v, all), first, Refl())
         };
         let d := least_of(Vendor::intel, false);
@@ -886,7 +885,11 @@ namespace Native::Bytes {
         same_: f = plain(with_register(f, x)),
         c: closed(f, 1), r: Register_there(f.reg()), g: Register_there(x),
     ): Works(f) {
-        eq_subst_l(λ (f: Form) => Works(f), same_, register_works(_, _, _, _, _, x, _, _, _, closed_right(with_register(f, x), 1, eq_subst_r(λ (f: Form) => closed(f, 1), same_, c)), eq_subst_r(λ (f: Form) => Register_there(f.reg()), same_, r), g))
+        have c': closed(plain(with_register(f, x)), 1) := { rw(-same_); c };
+        have r': Register_there(plain(with_register(f, x)).reg()) := { rw(-same_); r };
+        have w := register_works(_, _, _, _, _, x, _, _, _, closed_right(with_register(f, x), 1, c'), r', g);
+        rw(-same_) in w;
+        w
     }
 
     fn with_memory(f: Form, a: Where_at, c: Bits(32)) → Parts_of {
@@ -898,7 +901,11 @@ namespace Native::Bytes {
         same_: f = plain(with_memory(f, a, c)),
         k: closed(f, 6), r: Register_there(f.reg()), there: Origin_there(a),
     ): Works(f) {
-        eq_subst_l(λ (f: Form) => Works(f), same_, memory_works(_, _, _, _, _, a, c, _, _, _, closed_right(with_memory(f, a, c), 6, eq_subst_r(λ (f: Form) => closed(f, 6), same_, k)), eq_subst_r(λ (f: Form) => Register_there(f.reg()), same_, r), there))
+        have k': closed(plain(with_memory(f, a, c)), 6) := { rw(-same_); k };
+        have r': Register_there(plain(with_memory(f, a, c)).reg()) := { rw(-same_); r };
+        have w := memory_works(_, _, _, _, _, a, c, _, _, _, closed_right(with_memory(f, a, c), 6, k'), r', there);
+        rw(-same_) in w;
+        w
     }
 
     theorem opcode_works(
@@ -919,7 +926,7 @@ namespace Native::Bytes {
             Fits::mk(c.short_, c.old, few, Refl(), Refl(), c.conditions(v, all), c.needs(v, all), first, second)
         };
         have bytes: Short_operands(least_of(Vendor::intel, false), plain(p), 0) :=
-            Short_operands::mk([], Refl(), le_refl(0));
+            Short_operands::mk([], Refl(), by omega);
         usual_works(p, 0, Usual::mk(c.lasts, fits, Refl(), c.room, bytes))
     }
 
@@ -932,7 +939,11 @@ namespace Native::Bytes {
         same_: f = plain(with_opcode(f, x)),
         c: closed(f, 0), r: Register_there(f.reg()), g: Register_there(x),
     ): Works(f) {
-        eq_subst_l(λ (f: Form) => Works(f), same_, opcode_works(_, _, _, _, x, _, _, _, closed_right(with_opcode(f, x), 0, eq_subst_r(λ (f: Form) => closed(f, 0), same_, c)), eq_subst_r(λ (f: Form) => Register_there(f.reg()), same_, r), g))
+        have c': closed(plain(with_opcode(f, x)), 0) := { rw(-same_); c };
+        have r': Register_there(plain(with_opcode(f, x)).reg()) := { rw(-same_); r };
+        have w := opcode_works(_, _, _, _, x, _, _, _, closed_right(with_opcode(f, x), 0, c'), r', g);
+        rw(-same_) in w;
+        w
     }
 
     // ## Each instruction
