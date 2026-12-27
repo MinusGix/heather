@@ -185,7 +185,7 @@ theorem Pade::dom(x: Rat, n, k: ℕ): rLe(Pade::rem_series(x, n).term(k).abs(), 
     let l := Pade::lead(n);
     let h :=
         rle_trans(w.abs(), l, rone(), Pade::w_le(n, k), rle_trans(l, l.abs(), rone(), rle_abs(l), Pade::lead_le(n)));
-    le_of_same_of_le(t.abs(), rmul(a, w).abs(), b, abs_respects(t, rmul(a, w), Pade::term_w(x, n, k)), le_of_le_of_same(rmul(a, w).abs(), rmul(b, rone()), b, product_bound(a, w, b, rone(), le_of_same(a.abs(), b, exp_term_abs(x, k)), h), rmul_one(b)))
+    le_of_same_of_le(t.abs(), rmul(a, w).abs(), b, abs_respects(t, rmul(a, w), Pade::term_w(x, n, k)), le_of_le_of_same(rmul(a, w).abs(), rmul(b, rone()), b, product_bound(a, w, b, rone(), le_of_same(a.abs(), b, Exp::term_abs(x, k)), h), rmul_one(b)))
 }
 
 // The first omitted term controls all later partial sums, uniformly
