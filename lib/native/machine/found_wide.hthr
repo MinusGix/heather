@@ -13,7 +13,6 @@ import x86::Encode::Encoder;
 import x86::Encode::Field;
 import x86::Encode::Form;
 import x86::Encode::Operands;
-import x86::Init::Basic;
 import x86::State::Regs;
 import x86::Std::BitVec;
 import x86::Std::List;

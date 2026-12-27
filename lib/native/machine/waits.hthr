@@ -13,7 +13,6 @@ import std::core;
 import std::core::loop;
 import std::data::list::list;
 import x86::Base::Bits;
-import x86::Init::Basic;
 import x86::State::Regs;
 import x86::Std::BitVec;
 import x86::Std::List;

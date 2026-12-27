@@ -21,7 +21,6 @@ import x86::Encode::Map::Move;
 import x86::Encode::Map::Shift;
 import x86::Encode::Operands;
 import x86::Encode::Operands::{ Need };
-import x86::Init::Basic;
 import x86::Proofs::Basics;
 import x86::Proofs::Laws;
 import x86::State::Regs;
