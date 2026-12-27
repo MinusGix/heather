@@ -1,0 +1,542 @@
+import self::refs;
+import self::graph;
+import self::path;
+
+fn replay_field_cong(
+    r: HGRefs,
+    x: HGExpr,
+    name: List<ℕ>,
+    pf: HGExpr,
+    infer: HGExpr → Option<ℕ>,
+    assume: HGRefs → ℕ → Option<ℕ>,
+    fields: ℕ → Option<List<List<ℕ> × ℕ>>,
+    lam: ℕ → HGExpr → HGExpr,
+) → Option<HGExpr> {
+    match infer(x) {
+        None => None,
+        Some(ty) => match assume(r, ty) {
+            None => None,
+            Some(z) => match fields(z) {
+                None => None,
+                Some(fs) => match find_field_proj(fs, name) {
+                    None => None,
+                    Some(k) => Some(r.mk_congr_arg(lam(z, HandleRef(k)), pf)),
+                },
+            },
+        },
+    }
+}
+
+fn ReplayStep → Sort { ℕ → ℕ → Option<HGExpr> }
+
+fn extend_arg(r: HGRefs, x: HGExpr, p: Option<HGExpr>) → Option<HGExpr> {
+    match p {
+        None => None,
+        Some(h) => Some(r.mk_congr_fun(x, h)),
+    }
+}
+
+fn extend_cong(r: HGRefs, f: HGExpr, p: Option<HGExpr>, q: HGExpr) → Option<HGExpr> {
+    match p {
+        None => Some(r.mk_congr_arg(f, q)),
+        Some(h) => Some(r.mk_congr(h, q)),
+    }
+}
+
+fn replay_cong_spine_args(
+    r: HGRefs,
+    s: List<EngineSNode>,
+    g: CCGraph,
+    step: ReplayStep,
+    xs, ys, us, vs: List<ℕ>,
+    f: HGExpr,
+    p: Option<HGExpr>,
+    eq: HGExpr → HGExpr → Bool,
+) → Option<HGExpr> {
+    match us generalizing (vs, f, p) {
+        [] => Some(p.unwrap_or(r.mk_refl(f))),
+        [a, ..t] with (ih) => match vs {
+            [] => None,
+            [b, ..w] => match eq(HandleRef(a), HandleRef(b)) {
+                true => ih(w, EngineApp(f, HandleRef(a)), extend_arg(r, HandleRef(a), p)),
+                false => match find_cc_for_spine_arg(s, g, xs, a, eq) {
+                    None => None,
+                    Some(i) => match find_cc_for_spine_arg(s, g, ys, b, eq) {
+                        None => None,
+                        Some(j) => match step(i, j) {
+                            None => None,
+                            Some(q) => ih(w, EngineApp(f, HandleRef(b)), extend_cong(r, f, p, q)),
+                        },
+                    },
+                },
+            },
+        },
+    }
+}
+
+fn replay_ctor_args(
+    r: HGRefs,
+    s: List<EngineSNode>,
+    g: CCGraph,
+    step: ReplayStep,
+    xs, ys: List<ℕ>,
+    f: HGExpr,
+    p: Option<HGExpr>,
+) → Option<HGExpr> {
+    match xs generalizing (ys, f, p) {
+        [] => Some(p.unwrap_or(r.mk_refl(f))),
+        [a, ..t] with (ih) => match ys {
+            [] => None,
+            [b, ..w] => {
+                let i := cc_of_snap(g, a);
+                let j := cc_of_snap(g, b);
+                match same(i, j) {
+                    true => ih(w, EngineApp(f, snap_term(s, a)), extend_arg(r, snap_term(s, a), p)),
+                    false => match step(i, j) {
+                        None => None,
+                        Some(q) => ih(w, EngineApp(f, snap_term(s, b)), extend_cong(r, f, p, q)),
+                    },
+                }
+            },
+        },
+    }
+}
+
+fn replay_ctor_cong(
+    r: HGRefs,
+    s: List<EngineSNode>,
+    g: CCGraph,
+    step: ReplayStep,
+    tag, i, j: ℕ,
+    infer: HGExpr → Option<ℕ>,
+    ctors: ℕ → Option<List<Option<ℕ>>>,
+) → Option<HGExpr> {
+    match s.get(i) {
+        None => None,
+        Some(a) => match s.get(j) {
+            None => None,
+            Some(b) => match infer(HandleRef(a.handle)) {
+                None => None,
+                Some(ty) => match ctors(ty) {
+                    None => None,
+                    Some(cs) => match cs.get(tag).unwrap_or(None) {
+                        None => None,
+                        Some(k) => replay_ctor_args(r, s, g, step, a.args, b.args, HandleRef(k), None),
+                    },
+                },
+            },
+        },
+    }
+}
+
+// Projection names stay scope-free. The host interns the applied projection
+// so it can be compared against the fields of the receiver.
+
+// A host keeps the expression table used by the graph. Opening a binder
+// returns its fresh local and the body handle in that extended context.
+struct ReplayHost {
+    local: ℕ → HGExpr,
+    eq: HGExpr → HGExpr → Bool,
+    infer: HGExpr → Option<ℕ>,
+    assume: HGRefs → ℕ → Option<ℕ>,
+    fields: ℕ → Option<List<List<ℕ> × ℕ>>,
+    lam: ℕ → HGExpr → HGExpr,
+    ctors: ℕ → Option<List<Option<ℕ>>>,
+    spine: ℕ → Option<SpineView>,
+    inject: HGExpr → ℕ → Option<HGExpr>,
+    succInj: Option<ℕ>,
+    openBinder: ℕ → Option<ℕ × ℕ>,
+    domain: ℕ → Option<ℕ>,
+    under: ℕ → ℕ → Option<ℕ>,
+    solve: List<ℕ> → Option<List<ℕ>>,
+}
+
+fn graph_expr(x: Option<ℕ>) → HGExpr {
+    match x {
+        None => EngineBlank,
+        Some(k) => HandleRef(k),
+    }
+}
+
+fn replay_projection(h: ReplayHost, r: HGRefs, x: HGExpr, name: List<ℕ>, pf: HGExpr) → Option<HGExpr> {
+    replay_field_cong(r, x, name, pf, h.infer, h.assume, h.fields, h.lam)
+}
+
+fn ordinary_app(n: HGNode) → Bool {
+    match n.origin {
+        plain => neg(n.has_hidden),
+        _ => false,
+    }
+}
+
+fn successor_head(s: List<EngineSNode>, n: HGNode) → Bool {
+    match n.snap {
+        None => false,
+        Some(i) => match snap_head(s, i) {
+            EngineSGlobal(_, name) => str_eq(name, [83, 117, 99, 99]),
+            _ => false,
+        },
+    }
+}
+
+fn replay_ordinary(r: HGRefs, s: List<EngineSNode>, g: CCGraph, step: ReplayStep, a, b: HGNode) → Option<HGExpr> {
+    match a.kind {
+        atom => match b.kind {
+            atom => Some(r.mk_refl(graph_expr(a.expr))),
+            app(_, _) => None,
+        },
+        app(al, ar) => match b.kind {
+            atom => None,
+            app(bl, br) => match same(al, bl) {
+                true => match same(ar, br) {
+                    true => Some(r.mk_refl(graph_expr(a.expr))),
+                    false => match node_at(g, al) {
+                        None => None,
+                        Some(l) => match step(ar, br) {
+                            None => None,
+                            Some(p) =>
+                                Some(r.mk_congr_arg(choose(successor_head(s, a), href(r.ba.eq_succ_fn), graph_expr(l.expr)), p)),
+                        },
+                    },
+                },
+                false => match step(al, bl) {
+                    None => None,
+                    Some(l) => match same(ar, br) {
+                        true => match node_at(g, ar) {
+                            None => None,
+                            Some(x) => Some(r.mk_congr_fun(graph_expr(x.expr), l)),
+                        },
+                        false => match step(ar, br) {
+                            None => None,
+                            Some(q) => Some(r.mk_congr(l, q)),
+                        },
+                    },
+                },
+            },
+        },
+    }
+}
+
+fn replay_spines(
+    h: ReplayHost,
+    r: HGRefs,
+    s: List<EngineSNode>,
+    g: CCGraph,
+    step: ReplayStep,
+    a, b: EngineSNode,
+    u, v: SpineView,
+) → Option<HGExpr> {
+    let run :=
+        λ (xs, ys: List<ℕ>, p: Option<HGExpr>) => replay_cong_spine_args(r, s, g, step, xs, ys, u.args, v.args, HandleRef(u.head), p, h.eq);
+    match a.head {
+        SField(name) => match a.args {
+            [] => None,
+            [i, ..xs] => match b.args {
+                [] => None,
+                [j, ..ys] => match both(same(xs.len(), u.args.len()), same(ys.len(), v.args.len())) {
+                    false => run(a.args, b.args, None),
+                    true => {
+                        let x := cc_of_snap(g, i);
+                        let y := cc_of_snap(g, j);
+                        match same(x, y) {
+                            true => run(xs, ys, None),
+                            false => match step(x, y) {
+                                None => None,
+                                Some(p) => match replay_projection(h, r, snap_term(s, i), name, p) {
+                                    None => None,
+                                    Some(q) => run(xs, ys, Some(q)),
+                                },
+                            },
+                        }
+                    },
+                },
+            },
+        },
+        _ => run(a.args, b.args, None),
+    }
+}
+
+fn replay_special_spine(
+    h: ReplayHost,
+    r: HGRefs,
+    s: List<EngineSNode>,
+    g: CCGraph,
+    step: ReplayStep,
+    i, j: ℕ,
+) → Option<HGExpr> {
+    match s.get(i) {
+        None => None,
+        Some(x) => match s.get(j) {
+            None => None,
+            Some(y) => match h.spine(x.handle) {
+                None => None,
+                Some(u) => match h.spine(y.handle) {
+                    None => None,
+                    Some(v) => replay_spines(h, r, s, g, step, x, y, u, v),
+                },
+            },
+        },
+    }
+}
+
+fn replay_special_snap(
+    h: ReplayHost,
+    r: HGRefs,
+    s: List<EngineSNode>,
+    g: CCGraph,
+    step: ReplayStep,
+    a, b: HGNode,
+) → Option<HGExpr> {
+    match a.snap {
+        None => None,
+        Some(i) => match b.snap {
+            None => None,
+            Some(j) => match a.origin {
+                ctor(aname) => match b.origin {
+                    ctor(bname) => match str_eq(aname, bname) {
+                        true => {
+                            let tag := match a.ctor {
+                                Some(c) => c.tag,
+                                None => 0,
+                            };
+                            replay_ctor_cong(r, s, g, step, tag, i, j, h.infer, h.ctors)
+                        },
+                        false => replay_special_spine(h, r, s, g, step, i, j),
+                    },
+                    _ => replay_special_spine(h, r, s, g, step, i, j),
+                },
+                _ => replay_special_spine(h, r, s, g, step, i, j),
+            },
+        },
+    }
+}
+
+fn replay_special(
+    h: ReplayHost,
+    r: HGRefs,
+    s: List<EngineSNode>,
+    g: CCGraph,
+    step: ReplayStep,
+    a, b: HGNode,
+) → Option<HGExpr> {
+    match a.origin {
+        field(aname) => match b.origin {
+            field(bname) => match str_eq(aname, bname) {
+                true => match a.kind {
+                    atom => None,
+                    app(_, ar) => match b.kind {
+                        atom => None,
+                        app(_, br) => match node_at(g, ar) {
+                            None => None,
+                            Some(n) => match step(ar, br) {
+                                None => None,
+                                Some(p) => replay_projection(h, r, graph_expr(n.expr), aname, p),
+                            },
+                        },
+                    },
+                },
+                false => replay_special_snap(h, r, s, g, step, a, b),
+            },
+            _ => replay_special_snap(h, r, s, g, step, a, b),
+        },
+        _ => replay_special_snap(h, r, s, g, step, a, b),
+    }
+}
+
+fn replay_cong(h: ReplayHost, r: HGRefs, s: List<EngineSNode>, g: CCGraph, step: ReplayStep, i, j: ℕ) → Option<HGExpr> {
+    match node_at(g, i) {
+        None => None,
+        Some(a) => match node_at(g, j) {
+            None => None,
+            Some(b) => {
+                let x := graph_expr(a.expr);
+                let y := graph_expr(b.expr);
+                match h.eq(x, y) {
+                    true =>
+                        Some(EngineApp(EngineApp(EngineApp(EngineApp(href(r.ba.hg_defeq_eq), EngineBlank), x), y), r.mk_refl(x))),
+                    false => match both(ordinary_app(a), ordinary_app(b)) {
+                        true => replay_ordinary(r, s, g, step, a, b),
+                        false => replay_special(h, r, s, g, step, a, b),
+                    },
+                }
+            },
+        },
+    }
+}
+
+fn replay_injection(h: ReplayHost, step: ReplayStep, e: ProofEdge) → Option<HGExpr> {
+    let parts := engine_divmod(e.arg_b, 65536);
+    match step(e.arg_a, parts.fst) {
+        None => None,
+        Some(p) => match h.inject(p, parts.snd) {
+            Some(q) => Some(q),
+            None => match h.succInj {
+                None => None,
+                Some(k) => Some(EngineApp(EngineApp(EngineApp(HGGlobal(k), EngineBlank), EngineBlank), p)),
+            },
+        },
+    }
+}
+
+fn replay_edge_forward(
+    h: ReplayHost,
+    r: HGRefs,
+    s: List<EngineSNode>,
+    g: CCGraph,
+    step: ReplayStep,
+    e: ProofEdge,
+) → Option<HGExpr> {
+    let result := match same(e.kind, 1) {
+        true => match g.eqs.get(e.arg_a) {
+            None => None,
+            Some(q) => Some(graph_expr(q.proof)),
+        },
+        false => match same(e.kind, 2) {
+            true => replay_cong(h, r, s, g, step, e.arg_a, e.arg_b),
+            false => match same(e.kind, 3) {
+                true => replay_injection(h, step, e),
+                false => None,
+            },
+        },
+    };
+    match result {
+        None => None,
+        Some(p) => Some(choose(same(e.dir, 0), p, r.mk_sym(p))),
+    }
+}
+
+fn replay_path(
+    h: ReplayHost,
+    r: HGRefs,
+    s: List<EngineSNode>,
+    g: CCGraph,
+    step: ReplayStep,
+    steps: List<PathStep>,
+) → Option<HGExpr> {
+    match steps {
+        [] => None,
+        [st, ..t] with (ih) => match replay_edge_forward(h, r, s, g, step, st.edge) {
+            None => None,
+            Some(p) => {
+                let q := choose(st.fwd, p, r.mk_sym(p));
+                match t {
+                    [] => Some(q),
+                    [_, .._] => match ih {
+                        None => None,
+                        Some(z) => Some(r.mk_trans(q, z)),
+                    },
+                }
+            },
+        },
+    }
+}
+
+fn replay_self(r: HGRefs, g: CCGraph, i: ℕ) → Option<HGExpr> {
+    match node_at(g, i) {
+        None => None,
+        Some(n) => Some(r.mk_refl(graph_expr(n.expr))),
+    }
+}
+
+fn replay_eq(
+    h: ReplayHost,
+    r: HGRefs,
+    s: List<EngineSNode>,
+    g: CCGraph,
+    edges: List<ProofEdge>,
+    src, dst, depth: ℕ,
+) → Option<HGExpr> {
+    match depth generalizing (src, dst) {
+        0 => choose(same(src, dst), replay_self(r, g, src), None),
+        d + 1 with (ih) => match same(src, dst) {
+            true => replay_self(r, g, src),
+            false => match find_path(edges, src, dst, [src], 1 + edges.len()) {
+                None => None,
+                Some(path) => replay_path(h, r, s, g, ih, path),
+            },
+        },
+    }
+}
+
+fn common_head(h: ReplayHost, x, y: EngineSHead) → Option<HGExpr> {
+    match x {
+        EngineSLocal(a) => match y {
+            EngineSLocal(b) => choose(same(a, b), Some(h.local(a)), None),
+            _ => None,
+        },
+        EngineSGlobal(a, _) => match y {
+            EngineSGlobal(b, _) => choose(same(a, b), Some(HGGlobal(a)), None),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn irrelevance_lams(h: ReplayHost, r: HGRefs, f: HGExpr) → Option<HGExpr × HGExpr> {
+    match h.infer(f) {
+        None => None,
+        Some(t) => match h.openBinder(t) {
+            None => None,
+            Some(x) => match h.domain(x.snd) {
+                None => None,
+                Some(q) => match h.under(q, x.fst) {
+                    None => None,
+                    Some(u) => match h.under(q, u) {
+                        None => None,
+                        Some(v) => match h.eq(h.local(u), h.local(v)) {
+                            false => None,
+                            true =>
+                                Some((h.lam(x.fst, HandleRef(q)), h.lam(x.fst, h.lam(u, h.lam(v, r.mk_refl(h.local(u))))))),
+                        },
+                    },
+                },
+            },
+        },
+    }
+}
+
+fn try_squash_target(
+    h: ReplayHost,
+    r: HGRefs,
+    s: List<EngineSNode>,
+    g: CCGraph,
+    reps: List<ℕ>,
+    i, j: ℕ,
+) → Option<HGExpr> {
+    match s.get(i) {
+        None => None,
+        Some(x) => match s.get(j) {
+            None => None,
+            Some(y) => match eq_args(EngineSEq, x.args) {
+                None => None,
+                Some(a) => match eq_args(EngineSEq, y.args) {
+                    None => None,
+                    Some(b) => {
+                        let u := cc_of_snap(g, a.fst);
+                        let v := cc_of_snap(g, b.fst);
+                        match same(rep_of(reps, u), rep_of(reps, v)) {
+                            false => None,
+                            true => match common_head(h, x.head, y.head) {
+                                None => None,
+                                Some(f) => match irrelevance_lams(h, r, f) {
+                                    None => None,
+                                    Some(ls) => match h.solve(serialize_cc(g, Some((u, v)))) {
+                                        None => None,
+                                        Some(words) => {
+                                            let es := parse_edges(words, []);
+                                            match replay_eq(h, r, s, g, es, u, v, plus(4, es.len())) {
+                                                None => None,
+                                                Some(p) =>
+                                                    Some(r.mk_congr_irrel(ls.fst, ls.snd, f, snap_term(s, a.fst), snap_term(s, b.fst), snap_term(s, a.snd), snap_term(s, b.snd), p)),
+                                            }
+                                        },
+                                    },
+                                },
+                            },
+                        }
+                    },
+                },
+            },
+        },
+    }
+}

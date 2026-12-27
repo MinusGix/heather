@@ -23,7 +23,7 @@ fn ForestRefutation<A>(den: ℕ → A, out: Option<UfConflict<ProofEdge, HGNeq>>
 // and constructor injectivity. Child equalities come from the prefix.
 struct ForestModel<A>(g: CCGraph, den: ℕ → A) {
     given: ∀ i: ℕ, ∀ h: HGEq, g.eqs.get(i) = Some(h) → den(h.lhs) = den(h.rhs),
-    congr: ∀ x: ℕ, ∀ y: ℕ, ∀ a: HGNode, ∀ b: HGNode, node_at(g, x) = Some(a) → node_at(g, y) = Some(b) → both(same(a.kind, 1), same(b.kind, 1)) → den(a.left) = den(b.left) → den(a.right) = den(b.right) → den(x) = den(y),
+    congr: ∀ x, y, al, ar, bl, br: ℕ, ∀ a, b: HGNode, node_at(g, x) = Some(a) → node_at(g, y) = Some(b) → a.kind = HGNodeKind::app(al, ar) → b.kind = HGNodeKind::app(bl, br) → den(al) = den(bl) → den(ar) = den(br) → den(x) = den(y),
     inject: ∀ x: ℕ, ∀ y: ℕ, ∀ i: ℕ, ∀ q: ℕ × ℕ, ForestCC::projection(g, x, y, i) = Some(q) → den(x) = den(y) → den(q.fst) = den(q.snd),
 }
 
@@ -145,6 +145,41 @@ namespace ForestCC {
         oriented_sound<A>(e, den, d.lhs, d.rhs, m.given(e.arg_a, d, p.proof.left), IncrementalCC::both_true(same(e.arg_b, 0), oriented(e, d.lhs, d.rhs), p.proof.right).snd)
     }
 
+    theorem apps_kind_sound<A>(
+        g: CCGraph, den: ℕ → A,
+        m: ForestModel<A>(g, den),
+        u: UnionFind,
+        ok: CCRespects<A>(u, den),
+        e: ProofEdge, a, b: HGNode,
+        ha: node_at(g, e.arg_a) = Some(a),
+        hb: node_at(g, e.arg_b) = Some(b),
+        ka, kb: HGNodeKind,
+    ):
+        a.kind = ka
+            → b.kind = kb
+            → (match ka {
+                atom => false,
+                app(al, ar) => match kb {
+                    atom => false,
+                    app(bl, br) => both(oriented(e, e.arg_a, e.arg_b), both(u.connected(al, bl), u.connected(ar, br))),
+                },
+            }) = true
+            → den(e.u) = den(e.v)
+    {
+        match ka {
+            atom => λ _ _ h => impossible(h),
+            app(al, ar) => match kb {
+                atom => λ _ _ h => impossible(h),
+                app(bl, br) => λ eka ekb h => {
+                    let t :=
+                        IncrementalCC::both_true(oriented(e, e.arg_a, e.arg_b), both(u.connected(al, bl), u.connected(ar, br)), h);
+                    let eqs := IncrementalCC::both_true(u.connected(al, bl), u.connected(ar, br), t.snd);
+                    oriented_sound<A>(e, den, e.arg_a, e.arg_b, m.congr(e.arg_a, e.arg_b, al, ar, bl, br, a, b, ha, hb, eka, ekb, ok(al, bl, eqs.fst), ok(ar, br, eqs.snd)), t.fst)
+                },
+            },
+        }
+    }
+
     theorem apps_sound<A>(
         g: CCGraph, den: ℕ → A,
         m: ForestModel<A>(g, den),
@@ -158,13 +193,7 @@ namespace ForestCC {
         let a := p.witness;
         let q := Option::is_some_and_sound(node_at(g, e.arg_b), apps(u, e, a), p.proof.right);
         let b := q.witness;
-        let k := both(same(a.kind, 1), same(b.kind, 1));
-        let l := u.connected(a.left, b.left);
-        let r := u.connected(a.right, b.right);
-        let t := IncrementalCC::both_true(oriented(e, e.arg_a, e.arg_b), both(k, both(l, r)), q.proof.right);
-        let args := IncrementalCC::both_true(k, both(l, r), t.snd);
-        let eqs := IncrementalCC::both_true(l, r, args.snd);
-        oriented_sound<A>(e, den, e.arg_a, e.arg_b, m.congr(e.arg_a, e.arg_b, a, b, p.proof.left, q.proof.left, args.fst, ok(a.left, b.left, eqs.fst), ok(a.right, b.right, eqs.snd)), t.fst)
+        apps_kind_sound<A>(g, den, m, u, ok, e, a, b, p.proof.left, q.proof.left, a.kind, b.kind, Refl(), Refl(), q.proof.right)
     }
 
     theorem inject_sound<A>(

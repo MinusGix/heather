@@ -25,8 +25,7 @@ fn encoded_head<Op>(hs: List<EHead<Op>>, eq: Op → Op → Bool, op: Op, arity: 
     }
 }
 
-fn encoding_emit<Op>(t: EEncoding<Op>, kind, a, b: ℕ) → EEncoding<Op> {
-    let n := HGNode::mk(kind, a, b, 0, 0, 0, None, None, false, [], false, false, [], 0);
+fn encoding_emit<Op>(t: EEncoding<Op>, n: HGNode) → EEncoding<Op> {
     t with { rev = [n, ..t.rev], count = 1 + t.count }
 }
 
@@ -35,7 +34,7 @@ fn encode_args<Op>(kids: List<ℕ>, t: EEncoding<Op>, f: ℕ) → Option<EEncodi
         [] => Some(t with { ids = t.ids ++ [f] }),
         [i, ..rest] with (ih) => match t.ids.get(i) {
             None => None,
-            Some(a) => ih(encoding_emit(t, 1, f, a), t.count),
+            Some(a) => ih(encoding_emit(t, HGNode::app(f, a)), t.count),
         },
     }
 }
@@ -48,7 +47,7 @@ fn encode_nodes<Op>(ns: List<ENode<Op>>, eq: Op → Op → Bool, t: EEncoding<Op
             let next := match encoded_head(t.heads, eq, n.op, arity) {
                 Some(i) => encode_args(n.kids, t, i),
                 None => {
-                    let u := encoding_emit(t, 0, 0, 0);
+                    let u := encoding_emit(t, HGNode::atom());
                     let hs := [EHead::mk(n.op, arity, t.count), ..t.heads];
                     encode_args(n.kids, u with { heads = hs }, t.count)
                 },

@@ -8,7 +8,7 @@ fn IncEquations(g: CCGraph, den: ℕ → ℕ) → Sort { ∀ e: HGEq, Mem(e, g.e
 fn IncApart(g: CCGraph, den: ℕ → ℕ) → Sort { (d: HGNeq) → Mem(d, g.neqs) → den(d.lhs) = den(d.rhs) → False }
 
 fn IncApps(g: CCGraph, den: ℕ → ℕ, op: ℕ → ℕ → ℕ) → Sort {
-    ∀ i: ℕ, ∀ n: HGNode, node_at(g, i) = Some(n) → n.kind = 1 → den(i) = op(den(n.left), den(n.right))
+    ∀ i, l, r: ℕ, ∀ n: HGNode, node_at(g, i) = Some(n) → n.kind = HGNodeKind::app(l, r) → den(i) = op(den(l), den(r))
 }
 
 struct IncModel(g: CCGraph, den: ℕ → ℕ, op: ℕ → ℕ → ℕ) {
@@ -19,7 +19,7 @@ struct IncModel(g: CCGraph, den: ℕ → ℕ, op: ℕ → ℕ → ℕ) {
 
 struct IncClosed(g: CCGraph, u: IncrementalCC<ProofEdge>) {
     indexed: CCIndexed(u.tables, u.forest.current.forest),
-    nodes: ∀ i: ℕ, ∀ n: HGNode, node_at(g, i) = Some(n) → n.kind = 1 → u.tables.apps.get(i) = Some(CCApp::mk(n.left, n.right)),
+    nodes: ∀ i, l, r: ℕ, ∀ n: HGNode, node_at(g, i) = Some(n) → n.kind = HGNodeKind::app(l, r) → u.tables.apps.get(i) = Some(CCApp::mk(l, r)),
     given: IncEquations(g, u.forest.current.forest.find()),
     live: ∀ d: HGNeq, Mem(d, g.neqs) → both(u.forest.current.forest.inside(d.lhs), u.forest.current.forest.inside(d.rhs)),
 }
@@ -56,7 +56,7 @@ namespace IncGrind {
         q: IncClosed(g, u),
         miss: clash(g.neqs, u.forest) = None<UfConflict<ProofEdge, HGNeq>>,
     ): IncModel(g, u.forest.current.forest.find(), u.tables.operation(u.forest.current.forest)) {
-        IncModel::mk(q.given, λ (i: ℕ, n: HGNode, at: node_at(g, i) = Some(n), app: n.kind = 1) => q.indexed(i, CCApp::mk(n.left, n.right), q.nodes(i, n, at, app)), missed_all(g, u, q, miss))
+        IncModel::mk(q.given, λ (i, l, r: ℕ, n: HGNode, at: node_at(g, i) = Some(n), app: n.kind = HGNodeKind::app(l, r)) => q.indexed(i, CCApp::mk(l, r), q.nodes(i, l, r, n, at, app)), missed_all(g, u, q, miss))
     }
 
     // If the conflict scan misses, the class representatives themselves

@@ -8,14 +8,11 @@ namespace IncGrind {
     fn nodes(ns: List<HGNode>, u: IncrementalCC<ProofEdge>) → Option<IncrementalCC<ProofEdge>> {
         match ns generalizing (u) {
             [] => Some(u),
-            [n, ..rest] with (ih) => match same(n.kind, 0) {
-                true => ih(u.push_atom().fst),
-                false => match same(n.kind, 1) {
-                    false => None,
-                    true => match u.push_app(n.left, n.right) {
-                        None => None,
-                        Some(p) => ih(p.fst),
-                    },
+            [n, ..rest] with (ih) => match n.kind {
+                atom => ih(u.push_atom().fst),
+                app(l, r) => match u.push_app(l, r) {
+                    None => None,
+                    Some(p) => ih(p.fst),
                 },
             },
         }

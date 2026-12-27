@@ -24,13 +24,16 @@ namespace ForestCC {
         match skip generalizing (node) {
             0 => match node_at(g, node) {
                 None => None,
-                Some(n) => choose(same(n.kind, 1), Some(n.right), None),
+                Some(n) => match n.kind {
+                    atom => None,
+                    app(_, r) => Some(r),
+                },
             },
             k + 1 with (ih) => match node_at(g, node) {
                 None => None,
-                Some(n) => match same(n.kind, 1) {
-                    false => None,
-                    true => ih(n.left),
+                Some(n) => match n.kind {
+                    atom => None,
+                    app(l, _) => ih(l),
                 },
             },
         }
@@ -39,24 +42,29 @@ namespace ForestCC {
     fn projection(g: CCGraph, c1, c2, idx: ℕ) → Option<ℕ × ℕ> {
         match node_at(g, c1) {
             None => None,
-            Some(a) => match node_at(g, c2) {
+            Some(a) => match a.ctor {
                 None => None,
-                Some(b) => {
-                    let ctor :=
-                        both(neg(same(a.ctor_ty, 0)), both(same(a.ctor_ty, b.ctor_ty), same(a.ctor_tag, b.ctor_tag)));
-                    match both(ctor, both(same(a.ctor_arity, b.ctor_arity), leb(1 + idx, a.ctor_arity))) {
-                        false => None,
-                        true => {
-                            let skip := sub(a.ctor_arity, 1 + idx);
-                            match field(g, c1, skip) {
-                                None => None,
-                                Some(x) => match field(g, c2, skip) {
-                                    None => None,
-                                    Some(y) => Some((x, y)),
+                Some(ca) => match node_at(g, c2) {
+                    None => None,
+                    Some(b) => match b.ctor {
+                        None => None,
+                        Some(cb) => {
+                            let ctor := both(same(ca.ty, cb.ty), same(ca.tag, cb.tag));
+                            match both(ctor, both(same(ca.arity, cb.arity), leb(1 + idx, ca.arity))) {
+                                false => None,
+                                true => {
+                                    let skip := sub(ca.arity, 1 + idx);
+                                    match field(g, c1, skip) {
+                                        None => None,
+                                        Some(x) => match field(g, c2, skip) {
+                                            None => None,
+                                            Some(y) => Some((x, y)),
+                                        },
+                                    }
                                 },
                             }
                         },
-                    }
+                    },
                 },
             },
         }
@@ -65,7 +73,13 @@ namespace ForestCC {
     fn given(e: ProofEdge, h: HGEq) → Bool { both(same(e.arg_b, 0), oriented(e, h.lhs, h.rhs)) }
 
     fn apps(u: UnionFind, e: ProofEdge, a, b: HGNode) → Bool {
-        both(oriented(e, e.arg_a, e.arg_b), both(both(same(a.kind, 1), same(b.kind, 1)), both(u.connected(a.left, b.left), u.connected(a.right, b.right))))
+        match a.kind {
+            atom => false,
+            app(al, ar) => match b.kind {
+                atom => false,
+                app(bl, br) => both(oriented(e, e.arg_a, e.arg_b), both(u.connected(al, bl), u.connected(ar, br))),
+            },
+        }
     }
 
     fn inject(u: UnionFind, e: ProofEdge, c: ℕ, q: ℕ × ℕ) → Bool {

@@ -1,0 +1,825 @@
+import self::refs;
+
+inductive HeadKey {
+    HKGlobal(g: ℕ, hidden: List<ℕ>),
+    HKLocal(x: ℕ, hidden: List<ℕ>),
+    HKField(name: List<ℕ>, hidden: List<ℕ>),
+    HKCtor(ty: ℕ, tag: ℕ, hidden: List<ℕ>),
+}
+
+fn head_key_eq(a, b: HeadKey) → Bool {
+    match a {
+        HKGlobal(g1, h1) => match b {
+            HKGlobal(g2, h2) => both(same(g1, g2), nat_list_eq(h1, h2)),
+            HKLocal(_, _) => false,
+            HKField(_, _) => false,
+            HKCtor(_, _, _) => false,
+        },
+        HKLocal(x1, h1) => match b {
+            HKLocal(x2, h2) => both(same(x1, x2), nat_list_eq(h1, h2)),
+            HKGlobal(_, _) => false,
+            HKField(_, _) => false,
+            HKCtor(_, _, _) => false,
+        },
+        HKField(n1, h1) => match b {
+            HKField(n2, h2) => both(str_eq(n1, n2), nat_list_eq(h1, h2)),
+            HKGlobal(_, _) => false,
+            HKLocal(_, _) => false,
+            HKCtor(_, _, _) => false,
+        },
+        HKCtor(t1, c1, h1) => match b {
+            HKCtor(t2, c2, h2) => both(both(same(t1, t2), same(c1, c2)), nat_list_eq(h1, h2)),
+            HKGlobal(_, _) => false,
+            HKLocal(_, _) => false,
+            HKField(_, _) => false,
+        },
+    }
+}
+
+inductive HGNodeKind {
+    atom,
+    app(left, right: ℕ),
+}
+
+struct HGCtorTag {
+    ty: ℕ,
+    tag: ℕ,
+    arity: ℕ,
+}
+
+inductive HGOrigin {
+    plain,
+    field(name: List<ℕ>),
+    ctor(name: List<ℕ>),
+}
+
+// A node in our binary-curried CC graph (with E-matching generation `gen`).
+struct HGNode {
+    kind: HGNodeKind,
+    ctor: Option<HGCtorTag>,
+    snap: Option<ℕ>,
+    expr: Option<ℕ>,
+    origin: HGOrigin,
+    has_hidden: Bool,
+    gen: ℕ,
+}
+
+fn HGNode::atom() → HGNode { HGNode::mk(HGNodeKind::atom, None, None, None, HGOrigin::plain, false, 0) }
+
+fn HGNode::app(left, right: ℕ) → HGNode {
+    HGNode::mk(HGNodeKind::app(left, right), None, None, None, HGOrigin::plain, false, 0)
+}
+
+fn ctor_tag_of(ty, tag, arity: ℕ) → Option<HGCtorTag> {
+    match ty {
+        0 => None,
+        _ + 1 => Some(HGCtorTag::mk(ty, tag, arity)),
+    }
+}
+
+struct HGEq {
+    lhs: ℕ,
+    rhs: ℕ,
+    proof: Option<ℕ>,
+}
+
+struct HGNeq {
+    lhs: ℕ,
+    rhs: ℕ,
+    proof: Option<ℕ>,
+}
+
+struct HeadEntry {
+    key: HeadKey,
+    cc_id: ℕ,
+}
+
+struct AppEntry {
+    left: ℕ,
+    right: ℕ,
+    cc_id: ℕ,
+}
+
+struct CCBuild {
+    nodes_rev: List<HGNode>,
+    count: ℕ,
+    snap_to_cc_rev: List<ℕ>, // entry `i` (after rev) is CC id of EngineSnapInfo node `i`
+    heads: List<HeadEntry>,
+    apps: List<AppEntry>,
+    ctor_tys: List<ℕ>, // interned GlobalRef.id -> 0-based index
+}
+
+fn empty_build() → CCBuild { CCBuild::mk([], 0, [], [], [], []) }
+
+fn find_head(hs: List<HeadEntry>, key: HeadKey) → Option<ℕ> {
+    match hs {
+        [] => None,
+        [e, ..rest] with (ih) => match head_key_eq(e.key, key) {
+            true => Some(e.cc_id),
+            false => ih,
+        },
+    }
+}
+
+fn find_app(as0: List<AppEntry>, l, r: ℕ) → Option<ℕ> {
+    match as0 {
+        [] => None,
+        [e, ..rest] with (ih) => match both(same(e.left, l), same(e.right, r)) {
+            true => Some(e.cc_id),
+            false => ih,
+        },
+    }
+}
+
+fn find_nat_idx(xs: List<ℕ>, target, idx: ℕ) → Option<ℕ> {
+    match xs generalizing (idx) {
+        [] => None,
+        [x, ..rest] with (ih) => match same(x, target) {
+            true => Some(idx),
+            false => ih(1 + idx),
+        },
+    }
+}
+
+fn intern_ctor_ty(b: CCBuild, ty_gid: ℕ) → ℕ × CCBuild {
+    match find_nat_idx(b.ctor_tys, ty_gid, 0) {
+        Some(idx) => (1 + idx, b),
+        None => {
+            let idx := b.ctor_tys.len();
+            (1 + idx, b with { ctor_tys = b.ctor_tys ++ [ty_gid] })
+        },
+    }
+}
+
+fn snap_cc_at(snap_to_cc_rev: List<ℕ>, total_done, sn: ℕ) → ℕ {
+    // `snap_to_cc_rev` has length `total_done`, stored newest-first (`total_done - 1` at head).
+    match snap_to_cc_rev.get(sub(total_done, 1 + sn)) {
+        Some(cid) => cid,
+        None => 0,
+    }
+}
+
+fn cc_node_expr_rev(nodes_rev: List<HGNode>, count, cid: ℕ) → Option<ℕ> {
+    match nodes_rev.get(sub(count, 1 + cid)) {
+        Some(n) => n.expr,
+        None => None,
+    }
+}
+
+struct CCGraph {
+    nodes: List<HGNode>,
+    snap_to_cc: List<ℕ>,
+    eqs: List<HGEq>,
+    neqs: List<HGNeq>,
+    heads: List<HeadEntry>,
+    apps: List<AppEntry>,
+    ctor_tys: List<ℕ>,
+}
+
+fn cc_of_snap(g: CCGraph, sn: ℕ) → ℕ {
+    match g.snap_to_cc.get(sn) {
+        Some(c) => c,
+        None => 0,
+    }
+}
+
+fn node_at(g: CCGraph, cid: ℕ) → Option<HGNode> { g.nodes.get(cid) }
+
+fn gen_of(g: CCGraph, cid: ℕ) → ℕ {
+    match g.nodes.get(cid) {
+        Some(n) => n.gen,
+        None => 0,
+    }
+}
+
+fn push_rev_words(xs, acc: List<ℕ>) → List<ℕ> {
+    match xs generalizing (acc) {
+        [] => acc,
+        [x, ..rest] with (ih) => ih([x, ..acc]),
+    }
+}
+
+fn ser_nodes(ns: List<HGNode>, acc: List<ℕ>) → List<ℕ> {
+    match ns generalizing (acc) {
+        [] => acc,
+        [n, ..rest] with (ih) => {
+            let ct := match n.ctor {
+                None => (0, (0, 0)),
+                Some(c) => (c.ty, (c.tag, c.arity)),
+            };
+            let acc1 := match n.kind {
+                atom => [ct.snd.snd, ct.snd.fst, ct.fst, 0, 0, 0, ..acc],
+                app(l, r) => [ct.snd.snd, ct.snd.fst, ct.fst, r, l, 1, ..acc],
+            };
+            ih(acc1)
+        },
+    }
+}
+
+fn ser_eqs(es: List<HGEq>, acc: List<ℕ>) → List<ℕ> {
+    match es generalizing (acc) {
+        [] => acc,
+        [e, ..rest] with (ih) => ih([e.rhs, e.lhs, ..acc]),
+    }
+}
+
+fn ser_neqs(ns: List<HGNeq>, acc: List<ℕ>) → List<ℕ> {
+    match ns generalizing (acc) {
+        [] => acc,
+        [e, ..rest] with (ih) => ih([e.rhs, e.lhs, ..acc]),
+    }
+}
+
+fn serialize_cc(g: CCGraph, target: Option<ℕ × ℕ>) → List<ℕ> {
+    let n_nodes := g.nodes.len();
+    let tl := match target {
+        Some(p) => p.fst,
+        None => n_nodes,
+    };
+    let tr := match target {
+        Some(p) => p.snd,
+        None => n_nodes,
+    };
+    let hdr: List<ℕ> := [tr, tl, g.neqs.len(), g.eqs.len(), n_nodes];
+    let w1 := ser_nodes(g.nodes, hdr);
+    let w2 := ser_eqs(g.eqs, w1);
+    let w3 := ser_neqs(g.neqs, w2);
+    HG::rev(w3)
+}
+
+inductive EngineSHead {
+    EngineSGlobal(g: ℕ, name: List<ℕ>),
+    EngineSLocal(x: ℕ),
+    // A field read, by the field's name; the struct is `args`' first.
+    SField(name: List<ℕ>),
+    EngineSCtor(ty: ℕ, ctor: ℕ, name: List<ℕ>),
+    EngineSLit(n: ℕ),
+    EngineSEq,
+    SPi,
+    SLam,
+    SMatch,
+    SHole,
+    // A form `View` does not present (`HOther`).
+    EngineSOpaque,
+    // Not read: past the snapshot's depth or node budget.
+    EngineSCut,
+}
+
+struct EngineSNode {
+    handle: ℕ,
+    head: EngineSHead,
+    args: List<ℕ>,
+    hidden: List<ℕ>,
+}
+
+fn snap_has_opaque(nodes: List<EngineSNode>) → Bool {
+    match nodes {
+        [] => false,
+        [sn, ..rest] with (ih) => match sn.head {
+            EngineSOpaque => true,
+            _ => ih,
+        },
+    }
+}
+
+fn norm_hidden_elem(hd: EngineSHead) → ℕ {
+    match hd {
+        EngineSLit(n) => 1 + plus(n, n),
+        EngineSLocal(x) => 2 + plus(x, x),
+        _ => 0,
+    }
+}
+
+fn norm_hidden_snap(s: ℕ → EngineSHead, has_args: Bool, hid: List<ℕ>) → List<ℕ> {
+    match has_args {
+        false => hid,
+        true => match hid {
+            [] => [],
+            [_, .._] => List::map<ℕ, ℕ>(hid, λ (h: ℕ) => norm_hidden_elem(s(h))),
+        },
+    }
+}
+
+fn norm_hidden_rev_elem(nodes_rev: List<EngineSNode>, total_len, idx: ℕ) → ℕ {
+    match nodes_rev.get(sub(sub(total_len, 1), idx)) {
+        Some(sn) => norm_hidden_elem(sn.head),
+        None => 0,
+    }
+}
+
+fn norm_hidden_rev(nodes_rev: List<EngineSNode>, total_len: ℕ, has_args: Bool, hid: List<ℕ>) → List<ℕ> {
+    match has_args {
+        false => hid,
+        true => match hid {
+            [] => [],
+            [_, .._] => List::map<ℕ, ℕ>(hid, λ (h: ℕ) => norm_hidden_rev_elem(nodes_rev, total_len, h)),
+        },
+    }
+}
+
+fn find_snap_by_hid(nodes: List<EngineSNode>, hid, idx: ℕ) → Option<ℕ> {
+    match nodes generalizing (idx) {
+        [] => None,
+        [sn, ..rest] with (ih) => match same(sn.handle, hid) {
+            true => Some(idx),
+            false => ih(1 + idx),
+        },
+    }
+}
+
+fn lookup_remap(rm_rev: List<ℕ>, len_rm, idx: ℕ) → ℕ {
+    match rm_rev.get(sub(sub(len_rm, 1), idx)) {
+        Some(v) => v,
+        None => 0,
+    }
+}
+
+fn remap_nat_list(xs: List<ℕ>, rm_rev: List<ℕ>, len_rm: ℕ) → List<ℕ> {
+    match xs {
+        [] => [],
+        [x, ..rest] with (ih) => [lookup_remap(rm_rev, len_rm, x), ..ih],
+    }
+}
+
+struct MergeAcc {
+    s_nodes_rev: List<EngineSNode>,
+    s_len: ℕ,
+    b: CCBuild,
+    rm_rev: List<ℕ>,
+    rm_len: ℕ,
+}
+
+fn find_snap_by_hid_rev(nodes_rev: List<EngineSNode>, hid, rev_idx: ℕ) → Option<ℕ> {
+    match nodes_rev generalizing (rev_idx) {
+        [] => None,
+        [sn, ..rest] with (ih) => match same(sn.handle, hid) {
+            true => Some(rev_idx),
+            false => ih(sub(rev_idx, 1)),
+        },
+    }
+}
+
+fn shead_struct_eq(h1, h2: EngineSHead) → Bool {
+    match h1 {
+        EngineSGlobal(g1, _) => match h2 {
+            EngineSGlobal(g2, _) => same(g1, g2),
+            _ => false,
+        },
+        EngineSLocal(l1) => match h2 {
+            EngineSLocal(l2) => same(l1, l2),
+            _ => false,
+        },
+        EngineSCtor(t1, tag1, _) => match h2 {
+            EngineSCtor(t2, tag2, _) => both(same(t1, t2), same(tag1, tag2)),
+            _ => false,
+        },
+        SField(f1) => match h2 {
+            SField(f2) => str_eq(f1, f2),
+            _ => false,
+        },
+        EngineSLit(n1) => match h2 {
+            EngineSLit(n2) => same(n1, n2),
+            _ => false,
+        },
+        EngineSEq => match h2 {
+            EngineSEq => true,
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+fn find_snap_structural_scan(
+    all_rev: List<EngineSNode>,
+    total_len: ℕ,
+    scan: List<EngineSNode>,
+    hd: EngineSHead,
+    args, hid, norm_hid: List<ℕ>,
+    has_args: Bool,
+    rev_idx: ℕ,
+) → Option<ℕ> {
+    match scan generalizing (rev_idx) {
+        [] => None,
+        [sn, ..rest] with (ih) => match both(shead_struct_eq(sn.head, hd), nat_list_eq(sn.args, args)) {
+            false => ih(sub(rev_idx, 1)),
+            true => match nat_list_eq(sn.hidden, hid) {
+                true => Some(rev_idx),
+                false => match both(has_args, nat_list_eq(norm_hidden_rev(all_rev, total_len, true, sn.hidden), norm_hid)) {
+                    true => Some(rev_idx),
+                    false => ih(sub(rev_idx, 1)),
+                },
+            },
+        },
+    }
+}
+
+fn find_snap_structural_rev(
+    nodes_rev: List<EngineSNode>,
+    total_len: ℕ,
+    hd: EngineSHead,
+    args, hid: List<ℕ>,
+    rev_idx: ℕ,
+) → Option<ℕ> {
+    let has_args := match args {
+        [] => false,
+        [_, .._] => true,
+    };
+    HG::shared(norm_hidden_rev(nodes_rev, total_len, has_args, hid), λ (nhid: List<ℕ>) => find_snap_structural_scan(nodes_rev, total_len, nodes_rev, hd, args, hid, nhid, has_args, rev_idx))
+}
+
+fn merge_snap_go(new_nodes: List<EngineSNode>, acc: MergeAcc) → MergeAcc {
+    match new_nodes generalizing (acc) {
+        [] => acc,
+        [sn, ..rest] with (ih) => {
+            let args := remap_nat_list(sn.args, acc.rm_rev, acc.rm_len);
+            let hidden := remap_nat_list(sn.hidden, acc.rm_rev, acc.rm_len);
+            let old := match acc.s_len {
+                0 => None,
+                lastIdx + 1 => match find_snap_by_hid_rev(acc.s_nodes_rev, sn.handle, lastIdx) {
+                    Some(j) => Some(j),
+                    None => find_snap_structural_rev(acc.s_nodes_rev, acc.s_len, sn.head, args, hidden, lastIdx),
+                },
+            };
+            match old {
+                Some(i) => ih(acc with { rm_rev = [i, ..acc.rm_rev], rm_len = 1 + acc.rm_len }),
+                None => {
+                    let node := EngineSNode::mk(sn.handle, sn.head, args, hidden);
+                    let nodes := match acc.s_len {
+                        0 => [node],
+                        _ + 1 => [node, ..acc.s_nodes_rev],
+                    };
+                    ih(MergeAcc::mk(nodes, 1 + acc.s_len, acc.b, [acc.s_len, ..acc.rm_rev], 1 + acc.rm_len))
+                },
+            }
+        },
+    }
+}
+
+fn drop_snode_prefix(n: ℕ, xs: List<EngineSNode>) → List<EngineSNode> { xs.drop(n) }
+
+struct OpAppItem {
+    orig_sn: ℕ,
+    orig_h: ℕ,
+    op_name: List<ℕ>,
+    arg_hs: List<ℕ>,
+}
+
+struct OpExpandRes {
+    s: List<EngineSNode>,
+    g: CCGraph,
+    op_heads: List<List<ℕ> × ℕ>,
+    seen_op_hids: List<ℕ>,
+}
+
+fn find_op_head_name(eq: ℕ → ℕ → Bool, heads: List<List<ℕ> × ℕ>, h: ℕ) → Option<List<ℕ>> {
+    match heads {
+        [] => None,
+        [p, ..t] with (ih) => choose(eq(p.snd, h), Some(p.fst), ih),
+    }
+}
+
+fn intern_op_head(eq: ℕ → ℕ → Bool, heads: List<List<ℕ> × ℕ>, h: ℕ) → List<ℕ> × List<List<ℕ> × ℕ> {
+    match find_op_head_name(eq, heads, h) {
+        Some(n) => (n, heads),
+        None => {
+            let n := HG::op_field_name(heads.len());
+            (n, [(n, h), ..heads])
+        },
+    }
+}
+
+fn find_matching_field_proj_name(eq: ℕ → ℕ → Bool, term: ℕ, fields: List<List<ℕ> × ℕ>) → Option<List<ℕ>> {
+    find_op_head_name(λ (a, b: ℕ) => eq(b, a), fields, term)
+}
+
+fn find_field_proj(fields: List<List<ℕ> × ℕ>, name: List<ℕ>) → Option<ℕ> {
+    match fields {
+        [] => None,
+        [p, ..t] with (ih) => choose(str_eq(p.fst, name), Some(p.snd), ih),
+    }
+}
+
+fn split_n_nats(n: ℕ, xs, acc: List<ℕ>) → Option<List<ℕ> × List<ℕ>> {
+    match n generalizing (xs, acc) {
+        0 => Some((HG::rev(acc), xs)),
+        k + 1 with (ih) => match xs {
+            [] => None,
+            [x, ..t] => ih(t, [x, ..acc]),
+        },
+    }
+}
+
+fn find_cc_by_handle_go(nodes: List<EngineSNode>, ids: List<ℕ>, h, idx: ℕ) → Option<ℕ> {
+    match nodes generalizing (idx) {
+        [] => None,
+        [sn, ..t] with (ih) => choose(same(sn.handle, h), ids.get(idx), ih(1 + idx)),
+    }
+}
+
+fn find_cc_by_handle(nodes: List<EngineSNode>, g: CCGraph, h: ℕ) → Option<ℕ> {
+    find_cc_by_handle_go(nodes, g.snap_to_cc, h, 0)
+}
+
+fn find_local_cc_in_nodes(nodes: List<EngineSNode>, ids: List<ℕ>, loc, idx: ℕ) → Option<ℕ> {
+    match nodes generalizing (idx) {
+        [] => None,
+        [sn, ..t] with (ih) => match sn.head {
+            EngineSLocal(x) => match sn.args {
+                [] => choose(same(x, loc), ids.get(idx), ih(1 + idx)),
+                _ => ih(1 + idx),
+            },
+            _ => ih(1 + idx),
+        },
+    }
+}
+
+fn find_local_cc_in_snap(nodes: List<EngineSNode>, ids: List<ℕ>, loc: ℕ) → Option<ℕ> {
+    find_local_cc_in_nodes(nodes, ids, loc, 0)
+}
+
+fn find_local_cc(local: ℕ → Option<ℕ>, nodes: List<HGNode>, loc, idx: ℕ) → Option<ℕ> {
+    match nodes generalizing (idx) {
+        [] => None,
+        [n, ..t] with (ih) => match n.expr {
+            Some(h) => match local(h) {
+                Some(x) => choose(same(x, loc), Some(idx), ih(1 + idx)),
+                None => ih(1 + idx),
+            },
+            None => ih(1 + idx),
+        },
+    }
+}
+
+// Host-dependent operations use interned handles. Intermediate applications
+// receive handles from the same interner as the snapshot.
+struct HGHost {
+    local: ℕ → HGExpr,
+    intern: HGExpr → Option<ℕ>,
+}
+
+fn snap_term(s: List<EngineSNode>, i: ℕ) → HGExpr {
+    match s.get(i) {
+        None => EngineBlank,
+        Some(n) => HandleRef(n.handle),
+    }
+}
+
+fn apply_hidden_handles(s: List<EngineSNode>, base: HGExpr, hidden: List<ℕ>) → HGExpr {
+    match hidden generalizing (base) {
+        [] => base,
+        [h, ..t] with (ih) => ih(EngineApp(base, snap_term(s, h))),
+    }
+}
+
+struct HeadInfo {
+    origin: HGOrigin,
+    hidden: Bool,
+    gen: ℕ,
+}
+
+fn HeadInfo::is_ctor(h: HeadInfo) → Bool {
+    match h.origin {
+        ctor(_) => true,
+        _ => false,
+    }
+}
+
+fn push_hg(b: CCBuild, n: HGNode, heads: List<HeadEntry>, apps: List<AppEntry>) → ℕ × CCBuild {
+    (b.count, CCBuild::mk([n, ..b.nodes_rev], 1 + b.count, b.snap_to_cc_rev, heads, apps, b.ctor_tys))
+}
+
+fn intern_head_atom(b: CCBuild, key: HeadKey, e, snap: Option<ℕ>, ty, tag: ℕ, h: HeadInfo) → ℕ × CCBuild {
+    match find_head(b.heads, key) {
+        Some(i) => (i, b),
+        None =>
+            push_hg(b, HGNode::mk(HGNodeKind::atom, ctor_tag_of(ty, tag, 0), snap, e, h.origin, h.hidden, h.gen), [HeadEntry::mk(key, b.count), ..b.heads], b.apps),
+    }
+}
+
+fn intern_app_node(b: CCBuild, l, r, ty, tag, arity: ℕ, snap, e: Option<ℕ>, h: HeadInfo) → ℕ × CCBuild {
+    match find_app(b.apps, l, r) {
+        Some(i) => (i, b),
+        None =>
+            push_hg(b, HGNode::mk(HGNodeKind::app(l, r), ctor_tag_of(ty, tag, arity), snap, e, h.origin, h.hidden, h.gen), b.heads, [AppEntry::mk(l, r, b.count), ..b.apps]),
+    }
+}
+
+fn add_plain_atom(b: CCBuild, i, x, ty, tag, gen: ℕ) → ℕ × CCBuild {
+    push_hg(b, HGNode::mk(HGNodeKind::atom, ctor_tag_of(ty, tag, 0), Some(i), Some(x), HGOrigin::plain, false, gen), b.heads, b.apps)
+}
+
+fn curry_args(
+    host: HGHost,
+    s: List<EngineSNode>,
+    b: CCBuild,
+    i, cur: ℕ,
+    args: List<ℕ>,
+    ty, tag, arity: ℕ,
+    h: HeadInfo,
+) → ℕ × CCBuild {
+    match args generalizing (b, cur) {
+        [] => (cur, b),
+        [a, ..t] with (ih) => {
+            let r := snap_cc_at(b.snap_to_cc_rev, i, a);
+            match t {
+                [] => match s.get(i) {
+                    None => intern_app_node(b, cur, r, ty, tag, arity, Some(i), None, h),
+                    Some(n) => intern_app_node(b, cur, r, ty, tag, arity, Some(i), Some(n.handle), h),
+                },
+                [_, .._] => {
+                    let f := match cc_node_expr_rev(b.nodes_rev, b.count, cur) {
+                        None => EngineBlank,
+                        Some(x) => HandleRef(x),
+                    };
+                    let next :=
+                        intern_app_node(b, cur, r, 0, 0, 0, None, host.intern(EngineApp(f, snap_term(s, a))), h);
+                    ih(next.snd, next.fst)
+                },
+            }
+        },
+    }
+}
+
+fn snap_head(s: List<EngineSNode>, i: ℕ) → EngineSHead {
+    match s.get(i) {
+        None => EngineSCut,
+        Some(n) => n.head,
+    }
+}
+
+fn hg_build_head(
+    host: HGHost,
+    s: List<EngineSNode>,
+    b: CCBuild,
+    i: ℕ,
+    n: EngineSNode,
+    key: HeadKey,
+    e: HGExpr,
+    ty, tag: ℕ,
+    h: HeadInfo,
+) → ℕ × CCBuild {
+    match n.args {
+        [] => intern_head_atom(b, key, Some(n.handle), Some(i), ty, tag, h),
+        [_, .._] => {
+            let atom := intern_head_atom(b, key, host.intern(e), None, 0, 0, h);
+            curry_args(host, s, atom.snd, i, atom.fst, n.args, ty, tag, choose(h.is_ctor(), n.args.len(), 0), h)
+        },
+    }
+}
+
+fn build_one_snap_node_gen(host: HGHost, s: List<EngineSNode>, b: CCBuild, i: ℕ, n: EngineSNode, gen: ℕ) → CCBuild {
+    let hid := match n.hidden {
+        [] => false,
+        [_, .._] => true,
+    };
+    let args := match n.args {
+        [] => false,
+        [_, .._] => true,
+    };
+    let keys := norm_hidden_snap(snap_head(s), args, n.hidden);
+    let plain := HeadInfo::mk(HGOrigin::plain, hid, gen);
+    let res := match n.head {
+        EngineSGlobal(g, name) => {
+            let e := apply_hidden_handles(s, HGGlobal(g), n.hidden);
+            match both(args, str_eq(name, [83, 117, 99, 99])) {
+                true => {
+                    let ty := intern_ctor_ty(b, g);
+                    hg_build_head(host, s, ty.snd, i, n, HKGlobal(g, keys), e, ty.fst, 1, HeadInfo::mk(HGOrigin::ctor(name), hid, gen))
+                },
+                false => hg_build_head(host, s, b, i, n, HKGlobal(g, keys), e, 0, 0, plain),
+            }
+        },
+        EngineSLocal(x) =>
+            hg_build_head(host, s, b, i, n, HKLocal(x, keys), apply_hidden_handles(s, host.local(x), n.hidden), 0, 0, plain),
+        SField(name) => match n.args {
+            [] => add_plain_atom(b, i, n.handle, 0, 0, gen),
+            [_, ..rest] => {
+                let single := match rest {
+                    [] => true,
+                    [_, .._] => false,
+                };
+                let is_field := both(single, neg(HG::is_op_field(name)));
+                let orig := choose(is_field, HGOrigin::field(name), HGOrigin::plain);
+                hg_build_head(host, s, b, i, n, HKField(name, []), EngineBlank, 0, 0, HeadInfo::mk(orig, either(neg(is_field), hid), gen))
+            },
+        },
+        EngineSCtor(t, tag, name) => {
+            let ty := intern_ctor_ty(b, t);
+            hg_build_head(host, s, ty.snd, i, n, HKCtor(t, tag, keys), EngineBlank, ty.fst, tag, HeadInfo::mk(HGOrigin::ctor(name), either(args, hid), gen))
+        },
+        _ => add_plain_atom(b, i, n.handle, 0, 0, gen),
+    };
+    let q := res.snd;
+    q with { snap_to_cc_rev = [res.fst, ..q.snap_to_cc_rev] }
+}
+
+fn build_one_snap_node(host: HGHost, s: List<EngineSNode>, b: CCBuild, i: ℕ, n: EngineSNode) → CCBuild {
+    build_one_snap_node_gen(host, s, b, i, n, 0)
+}
+
+fn build_appended_cc_nodes(host: HGHost, s, added: List<EngineSNode>, i, gen: ℕ, b: CCBuild) → CCBuild {
+    match added generalizing (i, b) {
+        [] => b,
+        [n, ..t] with (ih) => ih(1 + i, build_one_snap_node_gen(host, s, b, i, n, gen)),
+    }
+}
+
+fn build_cc_nodes_go(host: HGHost, s, nodes: List<EngineSNode>, i: ℕ, b: CCBuild) → CCBuild {
+    build_appended_cc_nodes(host, s, nodes, i, 0, b)
+}
+
+struct MergeRes {
+    s: List<EngineSNode>,
+    g: CCGraph,
+    idx_map: List<ℕ>,
+}
+
+fn merge_snapshot_into(host: HGHost, s: List<EngineSNode>, g: CCGraph, fresh: List<EngineSNode>, gen: ℕ) → MergeRes {
+    let acc := merge_snap_go(fresh, MergeAcc::mk(HG::rev(s), s.len(), empty_build(), [], 0));
+    let all := HG::rev(acc.s_nodes_rev);
+    let b := CCBuild::mk(HG::rev(g.nodes), g.nodes.len(), HG::rev(g.snap_to_cc), g.heads, g.apps, g.ctor_tys);
+    let q := build_appended_cc_nodes(host, all, drop_snode_prefix(s.len(), all), s.len(), gen, b);
+    MergeRes::mk(all, CCGraph::mk(HG::rev(q.nodes_rev), HG::rev(q.snap_to_cc_rev), g.eqs, g.neqs, q.heads, q.apps, q.ctor_tys), HG::rev(acc.rm_rev))
+}
+
+fn snap_needs_bool_refs(nodes: List<EngineSNode>) → Bool {
+    match nodes {
+        [] => false,
+        [n, ..t] with (ih) => match n.head {
+            SMatch => true,
+            EngineSGlobal(g, name) => either(str_in_list([
+                [110, 111, 116], // not
+                [97, 110, 100], // and
+                [111, 114], // or
+                [115, 97, 109, 101], // same
+                [108, 101, 98], // leb
+                [108, 101, 95, 100, 101, 99], // le_dec
+                [101, 113, 95, 98, 105, 116], // eq_bit
+                [117, 110, 115, 105, 103, 110, 101, 100, 95, 108, 116, 95, 98, 105, 116], // unsigned_lt_bit
+                [117, 110, 115, 105, 103, 110, 101, 100, 95, 108, 101, 95, 98, 105, 116], // unsigned_le_bit
+            ], name), ih),
+            EngineSCtor(tid, tag, name) =>
+                either(str_in_list([[84, 114, 117, 101], [70, 97, 108, 115, 101]], name), ih),
+            _ => ih,
+        },
+    }
+}
+
+fn ensure_hg_for_snap(r: HGRefs, s: List<EngineSNode>, bools, squash: ℕ → Option<ℕ>) → HGRefs {
+    let q := match snap_needs_bool_refs(s) {
+        true => ensure_hg_bool_refs(bools, r),
+        false => r,
+    };
+    match snap_has_opaque(s) {
+        true => ensure_hg_squash_refs(squash, q),
+        false => q,
+    }
+}
+
+namespace HG {
+    fn is_order_prop_head(ids: List<ℕ>, h: EngineSHead) → Bool {
+        match h {
+            EngineSGlobal(g, name) => either(member(ids, g), str_in_list([
+                [76, 101], // Le
+                [76, 116], // Lt
+                [78, 97, 116, 58, 58, 76, 101], // Nat::Le
+                [78, 97, 116, 58, 58, 76, 116], // Nat::Lt
+                [73, 110, 116, 58, 58, 76, 101], // Int::Le
+                [73, 110, 116, 58, 58, 76, 116], // Int::Lt
+                [117, 110, 115, 105, 103, 110, 101, 100, 95, 108, 101], // unsigned_le
+                [117, 110, 115, 105, 103, 110, 101, 100, 95, 108, 116], // unsigned_lt
+                [102, 105, 116, 115], // fits
+            ], name)),
+            _ => false,
+        }
+    }
+
+    fn whnf_non_order(
+        ids: List<ℕ>,
+        n: EngineSNode,
+        whnf, spelling: ℕ → Option<ℕ>,
+        known: List<ℕ> → Bool,
+        asType: HGExpr → Option<ℕ>,
+    ) → ℕ {
+        let h := n.handle;
+        match is_order_prop_head(ids, n.head) {
+            true => h,
+            false => match n.head {
+                EngineSGlobal(g, name) => {
+                    let sn := short_suffix(name);
+                    match str_in_list([[78, 111, 116], [78, 101, 113]], sn) {
+                        true => whnf(h).unwrap_or(h),
+                        false => match known(sn) {
+                            true => h,
+                            false => match spelling(h) {
+                                None => h,
+                                Some(w) => as_type(HandleRef(w), asType).unwrap_or(h),
+                            },
+                        },
+                    }
+                },
+                _ => h,
+            },
+        }
+    }
+}

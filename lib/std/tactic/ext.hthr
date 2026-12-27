@@ -12,11 +12,9 @@ export import self::cc::egraph_conflict;
 
 namespace ExtTests {
     // f(x) and f(y) share a head. The application edge arrives before x = y.
-    fn node(k, l, r: ℕ) → HGNode { HGNode::mk(k, l, r, 0, 0, 0, None, None, false, [], false, false, [], 0) }
-
     fn graph() → CCGraph {
-        let atom := node(0, 0, 0);
-        CCGraph::mk([atom, atom, atom, node(1, 0, 1), node(1, 0, 2)], [], [HGEq::mk(1, 2, Some(7))], [HGNeq::mk(3, 4, Some(8))], [], [], [])
+        let atom := HGNode::atom();
+        CCGraph::mk([atom, atom, atom, HGNode::app(0, 1), HGNode::app(0, 2)], [], [HGEq::mk(1, 2, Some(7))], [HGNeq::mk(3, 4, Some(8))], [], [], [])
     }
 
     fn index(words: List<ℕ>) → Bool {
@@ -32,7 +30,7 @@ namespace ExtTests {
 
     // The reverse path must retain the handle of the original disequality.
     fn clash() → Option<ℕ> {
-        let atom := node(0, 0, 0);
+        let atom := HGNode::atom();
         let g := CCGraph::mk([atom, atom], [], [HGEq::mk(0, 1, Some(7))], [HGNeq::mk(1, 0, Some(8))], [], [], []);
         match IncGrind::build(g) {
             None => None,
@@ -46,7 +44,7 @@ namespace ExtTests {
     theorem clash_handle(): clash() = Some(8) { Refl() }
 
     theorem forward_child():
-        IncGrind::nodes([node(1, 0, 1)], IncrementalCC::new<ProofEdge>(0)) = None<IncrementalCC<ProofEdge>>
+        IncGrind::nodes([HGNode::app(0, 1)], IncrementalCC::new<ProofEdge>(0)) = None<IncrementalCC<ProofEdge>>
     {
         Refl()
     }

@@ -59,12 +59,18 @@ fn DagBuild::add(d: DagBuild, a, b: ℕ, rule: DagRule) → DagBuild {
 }
 
 namespace DagGrind {
-    fn apps(g: CCGraph, a, b: ℕ) → Option<HGNode × HGNode> {
+    fn apps(g: CCGraph, a, b: ℕ) → Option<(ℕ × ℕ) × (ℕ × ℕ)> {
         match node_at(g, a) {
             None => None,
-            Some(x) => match node_at(g, b) {
-                None => None,
-                Some(y) => choose(both(same(x.kind, 1), same(y.kind, 1)), Some((x, y)), None),
+            Some(x) => match x.kind {
+                atom => None,
+                app(xl, xr) => match node_at(g, b) {
+                    None => None,
+                    Some(y) => match y.kind {
+                        atom => None,
+                        app(yl, yr) => Some(((xl, xr), (yl, yr))),
+                    },
+                },
             },
         }
     }
@@ -80,9 +86,9 @@ namespace DagGrind {
                     false => None,
                     true => match apps(g, e.u, e.v) {
                         None => None,
-                        Some(xy) => match visit(d, xy.fst.left, xy.snd.left) {
+                        Some(xy) => match visit(d, xy.fst.fst, xy.snd.fst) {
                             None => None,
-                            Some(l) => match visit(l, xy.fst.right, xy.snd.right) {
+                            Some(l) => match visit(l, xy.fst.snd, xy.snd.snd) {
                                 None => None,
                                 Some(r) => Some(r.add(e.u, e.v, DagApp)),
                             },
@@ -204,7 +210,7 @@ namespace DagGrind {
                 DagApp => match apps(g, p.a, p.b) {
                     None => ih,
                     Some(xy) =>
-                        DagTable::mark_use(DagTable::mark_use(ih, xy.fst.left, xy.snd.left), xy.fst.right, xy.snd.right),
+                        DagTable::mark_use(DagTable::mark_use(ih, xy.fst.fst, xy.snd.fst), xy.fst.snd, xy.snd.snd),
                 },
             },
         }
@@ -264,7 +270,7 @@ namespace DagGrind {
                 },
                 DagApp => match apps(g, p.a, p.b) {
                     None => None,
-                    Some(xy) => match both(premise(g, t, xy.fst.left, xy.snd.left), premise(g, t, xy.fst.right, xy.snd.right)) {
+                    Some(xy) => match both(premise(g, t, xy.fst.fst, xy.snd.fst), premise(g, t, xy.fst.snd, xy.snd.snd)) {
                         false => None,
                         true => replay_cong(h, r, s, g, read(r, g, t), p.a, p.b),
                     },

@@ -1,0 +1,576 @@
+import std::tactic::arith::arithmetic;
+
+// Expressions in the graph are interned handles. None represents EngineBlank.
+namespace HG {
+    theorem and_intro<P, Q>(p: P, q: Q): P × Q { (p, q) }
+
+    theorem refl<A>(x: A): x = x { Refl() }
+
+    theorem sym<A>(x, y: A, h: x = y): y = x { h }
+
+    theorem trans<A>(x, y, z: A, h: x = y, g: y = z): x = z { h.trans(g) }
+
+    theorem congr_arg<A, B>(f: A → B, a, b: A, h: a = b): f(a) = f(b) { cong(f, a, b, h) }
+
+    theorem congr_fun<A, B>(f, g: A → B, a: A, h: f = g): f(a) = g(a) { cong(λ (u: A → B) => u(a), f, g, h) }
+
+    theorem congr<A, B>(f, g: A → B, a, b: A, hf: f = g, ha: a = b): f(a) = g(b) {
+        congr_fun(f, g, a, hf).trans(congr_arg(g, a, b, ha))
+    }
+
+    theorem congr_irrel<A, C>(
+        Q: A → Sort,
+        irrel: (x: A) → (u: Q(x)) → (v: Q(x)) → u = v,
+        f: (a: A) → Q(a) → C, a, b: A, pa: Q(a), pb: Q(b),
+        h: a = b,
+    ): f(a, pa) = f(b, pb) {
+        J(λ (y: A, e: a = y) => (py: Q(y)) → f(a, pa) = f(y, py), λ (py: Q(a)) => cong(f(a), pa, py, irrel(a, pa, py)), h)(pb)
+    }
+
+    theorem defeq_eq<A>(x, y: A, h: x = y): x = y { h }
+
+    theorem absurd<A>(a, b: A, eq: a = b, neq: a = b → False): False { neq(eq) }
+
+    theorem false_elim<G>(h: False): G { ElimEmpty(λ (e: False) => G, h) }
+
+    theorem ne_symm<A>(a, b: A, h: a = b → False): b = a → False { λ (e: b = a) => h(e) }
+
+    theorem same_true(a, b: ℕ, h: a = b): same(a, b) { rw(-h); same_self(a) }
+
+    theorem same_false(a, b: ℕ, h: a = b → False): same(a, b) = false {
+        force_false(same(a, b), λ (e: same(a, b)) => h(same_sound(a, b, e)))
+    }
+
+    fn empty_ty() → Sort { False }
+
+    theorem false_ty(h: False): False { h }
+
+    theorem pin_false<G>(h: true = false): G { impossible(h) }
+
+    theorem not_true(b: Bool): neg(b) → b = false {
+        match b {
+            true => λ (h: false = true) => impossible(h),
+            false => λ (h: true = true) => Refl(),
+        }
+    }
+
+    theorem not_false(b: Bool): neg(b) = false → b = true {
+        match b {
+            true => λ (h: false = false) => Refl(),
+            false => λ (h: true = false) => pin_false(h),
+        }
+    }
+
+    theorem ne_transport<A>(a, b, c, d: A, h: a = b → False, ha: a = c, hb: d = b): c = d → False {
+        λ (e: c = d) => h(ha.trans(e.trans(hb)))
+    }
+
+    theorem and_left(a, b: Bool): both(a, b) → a = true {
+        match a {
+            false => λ (h: false = true) => h,
+            true => λ (h: b = true) => Refl(),
+        }
+    }
+
+    theorem and_right(a, b: Bool): both(a, b) → b = true {
+        match a {
+            false => λ (h: false = true) => impossible(h),
+            true => λ (h: b = true) => h,
+        }
+    }
+
+    theorem or_left(a, b: Bool): either(a, b) = false → a = false {
+        match a {
+            false => λ (h: b = false) => Refl(),
+            true => λ (h: true = false) => h,
+        }
+    }
+
+    theorem or_right(a, b: Bool): either(a, b) = false → b = false {
+        match a {
+            false => λ (h: b = false) => h,
+            true => λ (h: true = false) => impossible(h),
+        }
+    }
+
+    fn shared<A, B>(a: A, k: A → B) → B { k(a) }
+
+    // O(N) tail-accumulator list reversal (unlike `List::rev` which is O(N²) via `append`!).
+    fn rev_go<A>(xs, acc: List<A>) → List<A> {
+        match xs generalizing (acc) {
+            [] => acc,
+            [h, ..t] with (ih) => ih([h, ..acc]),
+        }
+    }
+
+    fn rev<A>(xs: List<A>) → List<A> { rev_go(xs, []) }
+}
+
+fn nat_list_eq(xs, ys: List<ℕ>) → Bool {
+    match xs generalizing (ys) {
+        [] => match ys {
+            [] => true,
+            [_, .._] => false,
+        },
+        [a, ..ar] with (ih) => match ys {
+            [] => false,
+            [b, ..br] => match same(a, b) {
+                true => ih(br),
+                false => false,
+            },
+        },
+    }
+}
+
+fn str_eq(a, b: List<ℕ>) → Bool { nat_list_eq(a, b) }
+
+// Extract the unqualified tail after the last `:` (e.g. `"list::List::update"` -> `"update"`).
+fn chars_after_last_colon(cs, cur: List<ℕ>) → List<ℕ> {
+    match cs generalizing (cur) {
+        [] => HG::rev(cur),
+        [c, ..rest] with (ih) => match same(c, 58) {
+            true => ih([]),
+            false => ih([c, ..cur]),
+        },
+    }
+}
+
+fn HG::short_suffix(s: List<ℕ>) → List<ℕ> { chars_after_last_colon(s, []) }
+
+fn HG::nat_in(xs: List<ℕ>, x: ℕ) → Bool {
+    match xs {
+        [] => false,
+        [y, ..rest] with (ih) => match same(y, x) {
+            true => true,
+            false => ih,
+        },
+    }
+}
+
+// Step along an undirected edge: `fwd = true` means we traverse `u -> v`, `false` means `v -> u`.
+
+fn nat_max(a, b: ℕ) → ℕ {
+    match leb(a, b) {
+        true => b,
+        false => a,
+    }
+}
+
+fn nat_lt_bool(a, b: ℕ) → Bool { leb(1 + a, b) }
+
+fn rep_of(reps: List<ℕ>, cid: ℕ) → ℕ {
+    match reps.get(cid) {
+        Some(x) => x,
+        None => cid,
+    }
+}
+
+fn nat_list_in(xs: List<List<ℕ>>, target: List<ℕ>) → Bool {
+    match xs {
+        [] => false,
+        [x, ..rest] with (ih) => match nat_list_eq(x, target) {
+            true => true,
+            false => ih,
+        },
+    }
+}
+
+fn str_in_list(xs: List<List<ℕ>>, s: List<ℕ>) → Bool {
+    match xs {
+        [] => false,
+        [x, ..rest] with (ih) => match str_eq(x, s) {
+            true => true,
+            false => ih,
+        },
+    }
+}
+
+namespace HG {
+    fn list_any<A>(xs: List<A>, f: A → Bool) → Bool {
+        match xs {
+            [] => false,
+            [x, ..rest] with (ih) => match f(x) {
+                true => true,
+                false => ih,
+            },
+        }
+    }
+
+    fn list_sum<A>(xs: List<A>, f: A → ℕ) → ℕ {
+        match xs {
+            [] => 0,
+            [x, ..rest] with (ih) => plus(f(x), ih),
+        }
+    }
+
+    theorem bool_match_congr<A>(
+        a, b: Bool, t, u, e, f: A,
+        h: a = b,
+        p: t = u,
+        q: e = f,
+    ): choose(a, t, e) = choose(b, u, f) {
+        by rw(h, p, q)
+    }
+
+    theorem bool_match_true<A>(c: Bool, t, e, r: A, h: c = true, p: t = r): choose(c, t, e) = r { by rw(h, p) }
+
+    theorem bool_match_false<A>(c: Bool, t, e, r: A, h: c = false, p: e = r): choose(c, t, e) = r { by rw(h, p) }
+
+    theorem bool_dec(b: Bool): (b = true) ∨ (b = false) {
+        match b {
+            true => Inl<(true = true), (true = false)>(Refl()),
+            false => Inr<(false = true), (false = false)>(Refl()),
+        }
+    }
+
+    theorem nat_eq_dec(a, b: ℕ): (a = b) ∨ (a = b → False) {
+        match bool_dec(same(a, b)) {
+            Inl(h) => Inl(same_sound(a, b, h)),
+            Inr(h) => Inr(λ (p: a = b) => impossible(h.symm.trans(same_true(a, b, p)))),
+        }
+    }
+}
+
+// Unelaborated terms. Global and local references use interned IDs.
+inductive HGExpr {
+    HGGlobal(id: ℕ),
+    EngineBlank,
+    EngineApp(f: HGExpr, arg: HGExpr),
+    HandleRef(id: ℕ),
+}
+
+struct HGLogicRefs {
+    true_ty: Option<ℕ>,
+    and_ty: Option<ℕ>,
+    iff_ty: Option<ℕ>,
+    or_ty: Option<ℕ>,
+    exists_ty: Option<ℕ>,
+    iff_mpr: Option<ℕ>,
+    eq_subst_l: Option<ℕ>,
+    eq_subst_r: Option<ℕ>,
+    squash_bind: Option<ℕ>,
+    squash_map: Option<ℕ>,
+    world_squash_exit: Option<ℕ>,
+    pointed_ret: Option<ℕ>,
+    hg_unsquash_false: Option<ℕ>,
+    hg_squash_intro: Option<ℕ>,
+    hg_squash_probe: Option<ℕ>,
+    squash_loaded: Bool,
+}
+
+struct HGBoolNatRefs {
+    bool_not: Option<ℕ>,
+    bool_and: Option<ℕ>,
+    bool_or: Option<ℕ>,
+    nat_same: Option<ℕ>,
+    nat_leb: Option<ℕ>,
+    nat_le_dec: Option<ℕ>,
+    nat_same_sound: Option<ℕ>,
+    nat_ne_of_same: Option<ℕ>,
+    nat_leb_true: Option<ℕ>,
+    nat_leb_false: Option<ℕ>,
+    nat_le_of_leb: Option<ℕ>,
+    nat_not_le_of_leb: Option<ℕ>,
+    loaded: Bool,
+}
+
+struct HGBoolAuxRefs {
+    nat_lt_of_not_le: Option<ℕ>,
+    nat_le_of_not_lt: Option<ℕ>,
+    nat_lt_irrefl: Option<ℕ>,
+    nat_le_trans: Option<ℕ>,
+    nat_same_self: Option<ℕ>,
+    nat_ty: Option<ℕ>,
+    bool_and_true_parts: Option<ℕ>,
+    bool_or_false_parts: Option<ℕ>,
+    bool_is_true: Option<ℕ>,
+    bool_eq_true_of_is_true: Option<ℕ>,
+    bool_eq_false_of_not_is_true: Option<ℕ>,
+    hg_not_true: Option<ℕ>,
+    hg_not_false: Option<ℕ>,
+    hg_bool_dec: Option<ℕ>,
+    hg_nat_eq_dec: Option<ℕ>,
+    hg_false_ty: Option<ℕ>,
+    nat_sub_add_cancel: Option<ℕ>,
+    hg_defeq_eq: Option<ℕ>,
+    eq_succ_fn: Option<ℕ>,
+}
+
+struct HGRefs {
+    hg_refl: Option<ℕ>,
+    hg_sym: Option<ℕ>,
+    hg_trans: Option<ℕ>,
+    hg_congr: Option<ℕ>,
+    hg_congr_arg: Option<ℕ>,
+    hg_congr_fun: Option<ℕ>,
+    hg_congr_irrel: Option<ℕ>,
+    hg_false_elim: Option<ℕ>,
+    not_fn: Option<ℕ>,
+    false_ty: Option<ℕ>,
+    lg: HGLogicRefs,
+    bn: HGBoolNatRefs,
+    ba: HGBoolAuxRefs,
+    under: Option<ℕ>,
+}
+
+fn with_under(r: HGRefs, u: Option<ℕ>) → HGRefs {
+    HGRefs::mk(r.hg_refl, r.hg_sym, r.hg_trans, r.hg_congr, r.hg_congr_arg, r.hg_congr_fun, r.hg_congr_irrel, r.hg_false_elim, r.not_fn, r.false_ty, r.lg, r.bn, r.ba, u)
+}
+
+fn branch_under(fallback: Option<ℕ>, ls: List<ℕ>) → Option<ℕ> {
+    match ls {
+        [l, .._] => Some(l),
+        [] => fallback,
+    }
+}
+
+fn href(g: Option<ℕ>) → HGExpr {
+    match g {
+        Some(r) => HGGlobal(r),
+        None => EngineBlank,
+    }
+}
+
+namespace HGRefs {
+    fn mk_refl(r: HGRefs, x: HGExpr) → HGExpr { EngineApp(EngineApp(href(r.hg_refl), EngineBlank), x) }
+
+    fn mk_sym(r: HGRefs, h: HGExpr) → HGExpr {
+        EngineApp(EngineApp(EngineApp(EngineApp(href(r.hg_sym), EngineBlank), EngineBlank), EngineBlank), h)
+    }
+
+    fn mk_trans(r: HGRefs, h1, h2: HGExpr) → HGExpr {
+        EngineApp(EngineApp(EngineApp(EngineApp(EngineApp(EngineApp(href(r.hg_trans), EngineBlank), EngineBlank), EngineBlank), EngineBlank), h1), h2)
+    }
+
+    fn mk_congr(r: HGRefs, hf, ha: HGExpr) → HGExpr {
+        EngineApp(EngineApp(EngineApp(EngineApp(EngineApp(EngineApp(EngineApp(EngineApp(href(r.hg_congr), EngineBlank), EngineBlank), EngineBlank), EngineBlank), EngineBlank), EngineBlank), hf), ha)
+    }
+
+    fn mk_congr_arg(r: HGRefs, f, ha: HGExpr) → HGExpr {
+        EngineApp(EngineApp(EngineApp(EngineApp(EngineApp(EngineApp(href(r.hg_congr_arg), EngineBlank), EngineBlank), f), EngineBlank), EngineBlank), ha)
+    }
+
+    fn mk_congr_fun(r: HGRefs, a_e, hf: HGExpr) → HGExpr {
+        EngineApp(EngineApp(EngineApp(EngineApp(EngineApp(EngineApp(href(r.hg_congr_fun), EngineBlank), EngineBlank), EngineBlank), EngineBlank), a_e), hf)
+    }
+
+    fn mk_congr_irrel(r: HGRefs, q_lam, irrel_lam, f, a_e, b_e, pa, pb, ha: HGExpr) → HGExpr {
+        EngineApp(EngineApp(EngineApp(EngineApp(EngineApp(EngineApp(EngineApp(EngineApp(EngineApp(EngineApp(href(r.hg_congr_irrel), EngineBlank), EngineBlank), q_lam), irrel_lam), f), a_e), b_e), pa), pb), ha)
+    }
+
+    fn mk_false_elim(r: HGRefs, goal_e, h: HGExpr) → HGExpr { EngineApp(EngineApp(href(r.hg_false_elim), goal_e), h) }
+
+    fn mk_squash_intro(r: HGRefs, inner_ty, pf: HGExpr) → HGExpr {
+        match r.lg.world_squash_exit {
+            Some(_) => match r.lg.pointed_ret {
+                Some(pr) =>
+                    EngineApp(EngineApp(EngineApp(EngineApp(HGGlobal(pr), EngineBlank), EngineBlank), pf), EngineBlank),
+                None => EngineApp(EngineApp(href(r.lg.hg_squash_intro), EngineBlank), pf),
+            },
+            None => EngineApp(EngineApp(href(r.lg.hg_squash_intro), EngineBlank), pf),
+        }
+    }
+
+    fn mk_unsquash_false(r: HGRefs, a_ty, q_e, k_lam: HGExpr) → HGExpr {
+        match r.lg.world_squash_exit {
+            Some(we) =>
+                EngineApp(EngineApp(EngineApp(HGGlobal(we), EngineBlank), EngineApp(EngineApp(EngineApp(EngineApp(href(r.lg.squash_map), a_ty), EngineBlank), q_e), k_lam)), EngineBlank),
+            None => EngineApp(EngineApp(EngineApp(href(r.lg.hg_unsquash_false), a_ty), q_e), k_lam),
+        }
+    }
+}
+
+// Squash elimination is restricted to contradiction.
+namespace HG {
+    theorem unsquash_false<A>(q: Squash(A), k: A → False): False {
+        UnsquashEmpty(ElimSquash(λ (z: Squash(A)) => False, λ (x: A) => Squash::mk(k(x)), q))
+    }
+
+    theorem squash_intro<A>(a: A): Squash(A) { Squash::mk(a) }
+
+    theorem squash_probe<A>(q: Squash(A)): A → true = true { λ (x: A) => Refl() }
+
+    // The snapshot adapter interns terms and supplies a read-only equality test.
+    fn expr_in(eq: ℕ → ℕ → Bool, xs: List<ℕ>, e: ℕ) → Bool {
+        match xs {
+            [] => false,
+            [h, ..t] with (ih) => either(eq(h, e), ih),
+        }
+    }
+
+    fn is_op_field(s: List<ℕ>) → Bool {
+        match s {
+            [] => false,
+            [c, ..t] => same(c, 64),
+        }
+    }
+
+    fn op_digit_str(d: ℕ) → List<ℕ> { [plus(48, choose(leb(d, 9), d, 9))] }
+
+    fn op_name_digits(fuel, n: ℕ, acc: List<ℕ>) → List<ℕ> {
+        match fuel generalizing (n, acc) {
+            0 => acc,
+            f + 1 with (ih) => {
+                let qr := engine_divmod(n, 10);
+                let next := op_digit_str(qr.snd) ++ acc;
+                match qr.fst {
+                    0 => next,
+                    _ + 1 => ih(qr.fst, next),
+                }
+            },
+        }
+    }
+
+    fn op_field_name(n: ℕ) → List<ℕ> { [64, ..op_name_digits(12, n, [])] }
+}
+
+// Slot numbers follow the lookup batches in the source, independently
+// for core, squash and Boolean references.
+// 0..3  logic::eq_rfl, sym, trans, logic::eq_congr
+// 4..7  cong, logic::eq_congr_fun, hgrind_core::hg_congr_irrel, logic::false_elim
+// 8..11  logic::Not, hgrind_core::hg_empty_ty, true, logic::And
+// 12..15  logic::Iff, logic::Or, logic::Exists, logic::eq_subst_r
+// 16..19  logic::eq_defn, hgrind_core::hg_false_ty, bool::Bool::is_true_dec, nat::Nat::eq_dec
+// 20..23  bool::Bool::IsTrue, bool::eq_true_of_is_true, bool::eq_false_of_not_is_true, Nat
+// 24..24  logic::eq_succ_fn
+fn HGRefs::of(rs: ℕ → Option<ℕ>) → HGRefs {
+    let lg :=
+        HGLogicRefs::mk(rs(10), rs(11), rs(12), rs(13), rs(14), None, None, rs(15), None, None, None, None, None, None, None, false);
+    let bn := HGBoolNatRefs::mk(None, None, None, None, None, None, None, None, None, None, None, None, false);
+    let ba :=
+        HGBoolAuxRefs::mk(None, None, None, None, None, rs(23), None, None, rs(20), rs(21), rs(22), None, None, rs(18), rs(19), rs(17), None, rs(16), rs(24));
+    HGRefs::mk(rs(0), rs(1), rs(2), rs(3), rs(4), rs(5), rs(6), rs(7), rs(8), rs(9), lg, bn, ba, None)
+}
+
+// 0..3  logic::squash_bind, logic::squash_map, world::Squash::exit, Pointed::ret
+// 4..6  hgrind_core::hg_unsquash_false, hgrind_core::hg_squash_intro, hgrind_core::hg_squash_probe
+fn ensure_hg_squash_refs(rs: ℕ → Option<ℕ>, r: HGRefs) → HGRefs {
+    match r.lg.squash_loaded {
+        true => r,
+        false => {
+            let lg := r.lg;
+            let lg2 :=
+                lg with { squash_bind = rs(0), squash_map = rs(1), world_squash_exit = rs(2), pointed_ret = rs(3), hg_unsquash_false = rs(4), hg_squash_intro = rs(5), hg_squash_probe = rs(6), squash_loaded = true };
+            r with { lg = lg2 }
+        },
+    }
+}
+
+// 0..3  bool::Bool::not, bool::Bool::and, bool::Bool::or, nat::Nat::same
+// 4..7  nat::Nat::leb, nat::Nat::le_dec, nat::Nat::same_sound, nat::Nat::ne_of_same
+// 8..11  nat::Nat::leb_true, nat::Nat::leb_false, nat::Nat::le_of_leb, nat::Nat::not_le_of_leb
+// 12..15  nat::Nat::lt_of_not_le, nat::Nat::le_of_not_lt, nat::Nat::lt_irrefl, nat::Nat::le_trans
+// 16..19  nat::Nat::same_self, bool::Bool::and_true_parts, bool::Bool::or_false_parts, bool::Bool::not_true_split
+// 20..21  bool::Bool::not_false_split, nat::Nat::sub_add_cancel
+fn ensure_hg_bool_refs(rs: ℕ → Option<ℕ>, r: HGRefs) → HGRefs {
+    match r.bn.loaded {
+        true => r,
+        false => {
+            let bn2 :=
+                HGBoolNatRefs::mk(rs(0), rs(1), rs(2), rs(3), rs(4), rs(5), rs(6), rs(7), rs(8), rs(9), rs(10), rs(11), true);
+            let ba := r.ba;
+            let ba2 :=
+                HGBoolAuxRefs::mk(rs(12), rs(13), rs(14), rs(15), rs(16), ba.nat_ty, rs(17), rs(18), ba.bool_is_true, ba.bool_eq_true_of_is_true, ba.bool_eq_false_of_not_is_true, rs(19), rs(20), ba.hg_bool_dec, ba.hg_nat_eq_dec, ba.hg_false_ty, rs(21), ba.hg_defeq_eq, ba.eq_succ_fn);
+            r with { bn = bn2, ba = ba2 }
+        },
+    }
+}
+
+fn HGRefs::assume(r: HGRefs, ty: HGExpr, name: List<ℕ>, go: HGExpr → List<ℕ> → Option<ℕ> → Option<ℕ>) → Option<ℕ> {
+    go(ty, name, r.under)
+}
+
+fn HG::as_type(e: HGExpr, asType: HGExpr → Option<ℕ>) → Option<ℕ> { asType(e) }
+
+fn hg_parts(ref: Option<ℕ>, a, b, p: HGExpr, fields: HGExpr → Option<List<ℕ>>) → Option<HGExpr × HGExpr> {
+    match fields(EngineApp(EngineApp(EngineApp(href(ref), a), b), p)) {
+        Some([x, y, .._]) => Some((HandleRef(x), HandleRef(y))),
+        _ => None,
+    }
+}
+
+namespace HGRefs {
+    fn mk_and_parts(r: HGRefs, a, b, p: HGExpr, fields: HGExpr → Option<List<ℕ>>) → Option<HGExpr × HGExpr> {
+        hg_parts(r.ba.bool_and_true_parts, a, b, p, fields)
+    }
+
+    fn mk_or_parts(r: HGRefs, a, b, p: HGExpr, fields: HGExpr → Option<List<ℕ>>) → Option<HGExpr × HGExpr> {
+        hg_parts(r.ba.bool_or_false_parts, a, b, p, fields)
+    }
+
+    fn mk_same_true(r: HGRefs, a, b, p: HGExpr) → Option<HGExpr> {
+        Some(r.mk_trans(r.mk_congr_arg(EngineApp(href(r.bn.nat_same), a), r.mk_sym(p)), EngineApp(href(r.ba.nat_same_self), a)))
+    }
+}
+
+fn HG::defeq_clean<S>(state: S, run: S → HGExpr → HGExpr → Bool × S, a, b: HGExpr) → Bool × S {
+    (run(state, a, b).fst, state)
+}
+
+// Natural order is reflected by leb. Strict order uses a successor on the left.
+namespace HG {
+    theorem nat_not_le_of_lt(a, b: ℕ): leb(1 + b, a) → leb(a, b) → False {
+        match a generalizing (b) {
+            0 => λ (h: false = true, g: true = true) => impossible(h),
+            i + 1 with (ih) => match b {
+                0 => λ (h: true = true, g: false = true) => impossible(g),
+                j + 1 => ih(j),
+            },
+        }
+    }
+
+    theorem le_of_not_succ_le(s, b: ℕ): (leb(1 + s, b) → False) → leb(b, s) {
+        match s generalizing (b) {
+            0 => match b {
+                0 => λ (h: false = true → False) => Refl(),
+                j + 1 => λ (h: true = true → False) => false_elim(h(Refl())),
+            },
+            i + 1 with (ih) => match b {
+                0 => λ (h: false = true → False) => Refl(),
+                j + 1 => ih(j),
+            },
+        }
+    }
+
+    theorem plus_next(i, j: ℕ): plus(i, 1 + j) = 1 + plus(i, j) {
+        match i {
+            0 => Refl(),
+            k + 1 with (ih) => cong(λ (x: ℕ) => 1 + x, plus(k, 1 + j), 1 + plus(k, j), ih),
+        }
+    }
+
+    theorem sub_add_cancel_of_nle_succ(s, b: ℕ): (leb(1 + s, b) → False) → plus(sub(s, b), b) = s {
+        match b generalizing (s) {
+            0 => λ (h: false = true → False) => engine_plus_zero(s),
+            j + 1 with (ih) => match s {
+                0 => λ (h: true = true → False) => false_elim(h(Refl())),
+                i + 1 => λ (h: leb(1 + i, j) → False) => {
+                    let d := sub(i, j);
+                    plus_next(d, j).trans(cong(λ (x: ℕ) => 1 + x, plus(d, j), i, ih(i, h)))
+                },
+            },
+        }
+    }
+
+    theorem le_dec_match_inl<A>(a, b: ℕ, t, e: A, h: leb(a, b)): choose(leb(a, b), t, e) = t {
+        cong(λ (p: Bool) => choose(p, t, e), leb(a, b), true, h)
+    }
+
+    theorem le_dec_match_inr_nle<A>(a, b: ℕ, t, e: A, h: leb(a, b) → False): choose(leb(a, b), t, e) = e {
+        cong(λ (p: Bool) => choose(p, t, e), leb(a, b), false, force_false(leb(a, b), h))
+    }
+
+    theorem le_dec_match_inr<A>(a, b: ℕ, t, e: A, h: leb(1 + b, a)): choose(leb(a, b), t, e) = e {
+        le_dec_match_inr_nle(a, b, t, e, nat_not_le_of_lt(a, b, h))
+    }
+}
+
+fn same_global(x, y: Option<ℕ>) → Bool {
+    match x {
+        None => false,
+        Some(i) => match y {
+            None => false,
+            Some(j) => same(i, j),
+        },
+    }
+}
