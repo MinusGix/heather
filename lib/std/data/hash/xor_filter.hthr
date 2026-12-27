@@ -1,18 +1,25 @@
-// Build a three-block XOR filter from a candidate peel stack.
-import std::data::set::bitset;
+// Three-block 8-bit XOR filter backed by concrete `List<u8>` blocks,
+// with hypergraph peeling, back-substitution, and deterministic
+// zero-false-negative proofs.
+import std::data::list::list;
+import std::data::bitvec::core;
+import std::data::bitvec::bits;
+import std::data::bitvec::nat;
+import std::core::condition;
 
-// A fingerprint is the XOR of one bit from each block.
+// Three concrete 8-bit fingerprint blocks of length `block_len`.
 struct XorFilter {
-    a: ℕ → Bool,
-    b: ℕ → Bool,
-    c: ℕ → Bool,
+    block_len: ℕ,
+    a: List<u8>,
+    b: List<u8>,
+    c: List<u8>,
 }
 
 struct XorEdge {
     i: ℕ,
     j: ℕ,
     k: ℕ,
-    fp: Bool,
+    fp: u8,
 }
 
 inductive XorBlock {
@@ -21,75 +28,300 @@ inductive XorBlock {
     BlockC,
 }
 
-// During back substitution only the peeled block may change.
+// During back substitution only the peeled block is written.
 struct XorPeel {
     edge: XorEdge,
     block: XorBlock,
 }
 
 namespace XorFilter {
-    fn empty() → XorFilter { XorFilter { a: λ (i: ℕ) => false, b: λ (i: ℕ) => false, c: λ (i: ℕ) => false } }
+    fn zero8() → u8 { BitVec::zero(n := 8) }
 
-    fn three(x, y, z: Bool) → Bool { x.xor(y.xor(z)) }
+    fn u8_eq(x, y: u8) → Bool { same(x.to_nat(), y.to_nat()) }
 
-    fn read(t: XorFilter, e: XorEdge) → Bool { three(t.a(e.i), t.b(e.j), t.c(e.k)) }
+    theorem u8_eq_self(x: u8): u8_eq(x, x) = true { same_self(x.to_nat()) }
 
-    fn has(t: XorFilter, e: XorEdge) → Bool { t.read(e).xor(e.fp).not() }
+    theorem u8_eq_sound(x, y: u8, h: u8_eq(x, y)): x = y {
+        BitVec::to_nat_inj(x, y, same_sound(x.to_nat(), y.to_nat(), h))
+    }
+
+    fn block_read(xs: List<u8>, idx: ℕ) → u8 { or_pad(xs.get(idx), zero8()) }
+
+    fn block_write(xs: List<u8>, idx: ℕ, v: u8) → List<u8> { xs.update(idx, λ _ => v) }
+
+    theorem len_block_write(xs: List<u8>, idx: ℕ, v: u8): block_write(xs, idx, v).len() = xs.len() {
+        len_update(xs, idx, λ _ => v)
+    }
+
+    theorem read_block_write_hit(
+        xs: List<u8>, idx: ℕ, v: u8,
+        h: idx < xs.len(),
+    ): block_read(block_write(xs, idx, v), idx) = v {
+        have cur := at_nth(xs, idx, Squash::mk(h));
+        cong_fn(λ (o: Option<u8>) => or_pad(o, zero8()), nth_update_here(xs, idx, λ _ => v, std::data::list::words::at(xs, idx, Squash::mk(h)), cur))
+    }
+
+    theorem read_block_write_miss(xs: List<u8>, idx, j: ℕ, v: u8, ne: (j = idx) → Empty):
+        block_read(block_write(xs, idx, v), j) = block_read(xs, j)
+    {
+        cong_fn(λ (o: Option<u8>) => or_pad(o, zero8()), nth_update_other(xs, idx, λ _ => v, j, ne))
+    }
+
+    fn Sized(t: XorFilter) → Sort { (t.a.len() = t.block_len) × (t.b.len() = t.block_len) × (t.c.len() = t.block_len) }
+
+    fn EdgeFits(n: ℕ, e: XorEdge) → Sort { (e.i < n) × (e.j < n) × (e.k < n) }
+
+    fn empty(block_len: ℕ) → XorFilter {
+        let z := List::replicate(block_len, zero8());
+        XorFilter { block_len: block_len, a: z, b: z, c: z }
+    }
+
+    theorem empty_sized(n: ℕ): Sized(empty(n)) {
+        (len_replicate(n, zero8()), (len_replicate(n, zero8()), len_replicate(n, zero8())))
+    }
+
+    fn three(x, y, z: u8) → u8 { x.bxor(y.bxor(z)) }
+
+    fn read(t: XorFilter, e: XorEdge) → u8 { three(block_read(t.a, e.i), block_read(t.b, e.j), block_read(t.c, e.k)) }
+
+    fn has(t: XorFilter, e: XorEdge) → Bool { u8_eq(t.read(e), e.fp) }
 
     fn assign(t: XorFilter, e: XorEdge, d: XorBlock) → XorFilter {
         match d {
-            BlockA => XorFilter { a: override(t.a, e.i, three(e.fp, t.b(e.j), t.c(e.k))), b: t.b, c: t.c },
-            BlockB => XorFilter { a: t.a, b: override(t.b, e.j, three(e.fp, t.a(e.i), t.c(e.k))), c: t.c },
-            BlockC => XorFilter { a: t.a, b: t.b, c: override(t.c, e.k, three(e.fp, t.a(e.i), t.b(e.j))) },
+            BlockA => XorFilter {
+                block_len: t.block_len,
+                a: block_write(t.a, e.i, three(e.fp, block_read(t.b, e.j), block_read(t.c, e.k))),
+                b: t.b,
+                c: t.c,
+            },
+            BlockB => XorFilter {
+                block_len: t.block_len,
+                a: t.a,
+                b: block_write(t.b, e.j, three(e.fp, block_read(t.a, e.i), block_read(t.c, e.k))),
+                c: t.c,
+            },
+            BlockC => XorFilter {
+                block_len: t.block_len,
+                a: t.a,
+                b: t.b,
+                c: block_write(t.c, e.k, three(e.fp, block_read(t.a, e.i), block_read(t.b, e.j))),
+            },
         }
     }
 
-    fn backsub(stack: List<XorPeel>) → XorFilter {
+    theorem assign_sized(t: XorFilter, e: XorEdge, d: XorBlock, sz: Sized(t)): Sized(t.assign(e, d)) {
+        match d {
+            BlockA => (len_block_write(t.a, e.i, _).trans(sz.fst), (sz.snd.fst, sz.snd.snd)),
+            BlockB => (sz.fst, (len_block_write(t.b, e.j, _).trans(sz.snd.fst), sz.snd.snd)),
+            BlockC => (sz.fst, (sz.snd.fst, len_block_write(t.c, e.k, _).trans(sz.snd.snd))),
+        }
+    }
+
+    fn backsub(block_len: ℕ, stack: List<XorPeel>) → XorFilter {
         match stack {
-            [] => empty(),
+            [] => empty(block_len),
             [p, ..t] with (ih) => ih.assign(p.edge, p.block),
         }
     }
 
+    theorem backsub_sized(n: ℕ, stack: List<XorPeel>): Sized(backsub(n, stack)) {
+        match stack {
+            [] => empty_sized(n),
+            [p, ..t] with (ih) => assign_sized(backsub(n, t), p.edge, p.block, ih),
+        }
+    }
+
+    theorem backsub_block_len(n: ℕ, stack: List<XorPeel>): backsub(n, stack).block_len = n {
+        match stack {
+            [] => Refl(),
+            [p, ..t] with (ih) => match p.block {
+                BlockA => ih,
+                BlockB => ih,
+                BlockC => ih,
+            },
+        }
+    }
+
+    // Concrete hypergraph peeling: repeatedly removes an edge that owns a degree-1 slot.
+    fn count_a(edges: List<XorEdge>, idx: ℕ) → ℕ { edges.count_if(λ (e: XorEdge) => same(e.i, idx)) }
+
+    fn count_b(edges: List<XorEdge>, idx: ℕ) → ℕ { edges.count_if(λ (e: XorEdge) => same(e.j, idx)) }
+
+    fn count_c(edges: List<XorEdge>, idx: ℕ) → ℕ { edges.count_if(λ (e: XorEdge) => same(e.k, idx)) }
+
+    fn peel_block(edges: List<XorEdge>, e: XorEdge) → Option<XorBlock> {
+        if same(count_a(edges, e.i), 1) = true {
+            Some(BlockA)
+        } else if same(count_b(edges, e.j), 1) = true {
+            Some(BlockB)
+        } else if same(count_c(edges, e.k), 1) = true {
+            Some(BlockC)
+        } else {
+            None
+        }
+    }
+
+    fn find_peelable(all, rest: List<XorEdge>) → Option<XorPeel × List<XorEdge>> {
+        match rest {
+            [] => None,
+            [e, ..t] with (ih) => match peel_block(all, e) {
+                Some(blk) => Some((XorPeel::mk(e, blk), t)),
+                None => match ih {
+                    None => None,
+                    Some(res) => Some((res.fst, [e, ..res.snd])),
+                },
+            },
+        }
+    }
+
+    fn peel_loop(fuel: ℕ, edges: List<XorEdge>) → Option<List<XorPeel>> {
+        match fuel generalizing (edges) {
+            0 => match edges {
+                [] => Some([]),
+                [_, .._] => None,
+            },
+            n + 1 with (ih) => match edges {
+                [] => Some([]),
+                [_, .._] => match find_peelable(edges, edges) {
+                    None => None,
+                    Some(step) => match ih(step.snd) {
+                        None => None,
+                        Some(rest) => Some([step.fst, ..rest]),
+                    },
+                },
+            },
+        }
+    }
+
+    fn peel(edges: List<XorEdge>) → Option<List<XorPeel>> { peel_loop(edges.len(), edges) }
+
     fn accepts(t: XorFilter, edges: List<XorEdge>) → Bool {
         match edges {
             [] => true,
-            [e, ..r] with (ih) => t.has(e).and(ih),
+            [e, ..r] with (ih) => t.has(e) && ih,
         }
     }
 
     // Validate all edges independently of the proposed peel order.
     fn validate(t: XorFilter, edges: List<XorEdge>) → Option<XorFilter> { t.accepts(edges).select(Some(t), None) }
 
-    fn build(stack: List<XorPeel>, edges: List<XorEdge>) → Option<XorFilter> { backsub(stack).validate(edges) }
+    fn build(block_len: ℕ, stack: List<XorPeel>, edges: List<XorEdge>) → Option<XorFilter> {
+        backsub(block_len, stack).validate(edges)
+    }
 
-    theorem solve_a(f, y, z: Bool): three(three(f, y, z), y, z) = f { by decide }
+    fn build_auto(block_len: ℕ, edges: List<XorEdge>) → Option<XorFilter> {
+        peel(edges).bind(λ (stack: List<XorPeel>) => build(block_len, stack, edges))
+    }
 
-    theorem solve_b(f, y, z: Bool): three(y, three(f, y, z), z) = f { by decide }
+    // 8-bit XOR cancellation laws.
+    theorem solve_a(f, y, z: u8): three(three(f, y, z), y, z) = f {
+        let yz := y.bxor(z);
+        BitVec::bxor_assoc(8, f, yz, yz).trans(cong_fn(λ v => f.bxor(v), BitVec::xor_self(8, yz))).trans(BitVec::bxor_zero_r(8, f))
+    }
 
-    theorem solve_c(f, y, z: Bool): three(y, z, three(f, y, z)) = f { by decide }
+    theorem solve_b(f, y, z: u8): three(y, three(f, y, z), z) = f {
+        have h1: three(y, three(f, y, z), z) = three(three(f, y, z), y, z) := {
+            have a := BitVec::bxor_assoc(8, y, three(f, y, z), z);
+            have b := BitVec::bxor_comm(8, y, three(f, y, z));
+            have c := BitVec::bxor_assoc(8, three(f, y, z), y, z);
+            by rw(-a, b, c)
+        };
+        h1.trans(solve_a(f, y, z))
+    }
 
-    theorem read_assign(t: XorFilter, e: XorEdge, d: XorBlock): t.assign(e, d).read(e) = e.fp {
+    theorem solve_c(f, y, z: u8): three(y, z, three(f, y, z)) = f {
+        have h1: three(y, z, three(f, y, z)) = three(y, three(f, y, z), z) :=
+            cong_fn(λ v => y.bxor(v), BitVec::bxor_comm(8, z, three(f, y, z)));
+        h1.trans(solve_b(f, y, z))
+    }
+
+    theorem read_assign(
+        t: XorFilter, e: XorEdge, d: XorBlock,
+        sz: Sized(t),
+        fits: EdgeFits(t.block_len, e),
+    ): t.assign(e, d).read(e) = e.fp {
         match d {
             BlockA => {
-                let bit := three(e.fp, t.b(e.j), t.c(e.k));
-                let recover := λ (x: Bool) => three(x, t.b(e.j), t.c(e.k));
-                cong_fn(recover, override_same(t.a, e.i, bit)).trans(solve_a(e.fp, t.b(e.j), t.c(e.k)))
+                have hi: e.i < t.a.len() := { rw(sz.fst); fits.fst };
+                let byte := three(e.fp, block_read(t.b, e.j), block_read(t.c, e.k));
+                cong_fn(λ (x: u8) => three(x, block_read(t.b, e.j), block_read(t.c, e.k)), read_block_write_hit(t.a, e.i, byte, hi)).trans(solve_a(e.fp, block_read(t.b, e.j), block_read(t.c, e.k)))
             },
             BlockB => {
-                let bit := three(e.fp, t.a(e.i), t.c(e.k));
-                let recover := λ (x: Bool) => three(t.a(e.i), x, t.c(e.k));
-                cong_fn(recover, override_same(t.b, e.j, bit)).trans(solve_b(e.fp, t.a(e.i), t.c(e.k)))
+                have hj: e.j < t.b.len() := { rw(sz.snd.fst); fits.snd.fst };
+                let byte := three(e.fp, block_read(t.a, e.i), block_read(t.c, e.k));
+                cong_fn(λ (x: u8) => three(block_read(t.a, e.i), x, block_read(t.c, e.k)), read_block_write_hit(t.b, e.j, byte, hj)).trans(solve_b(e.fp, block_read(t.a, e.i), block_read(t.c, e.k)))
             },
             BlockC => {
-                let bit := three(e.fp, t.a(e.i), t.b(e.j));
-                let recover := λ (x: Bool) => three(t.a(e.i), t.b(e.j), x);
-                cong_fn(recover, override_same(t.c, e.k, bit)).trans(solve_c(e.fp, t.a(e.i), t.b(e.j)))
+                have hk: e.k < t.c.len() := { rw(sz.snd.snd); fits.snd.snd };
+                let byte := three(e.fp, block_read(t.a, e.i), block_read(t.b, e.j));
+                cong_fn(λ (x: u8) => three(block_read(t.a, e.i), block_read(t.b, e.j), x), read_block_write_hit(t.c, e.k, byte, hk)).trans(solve_c(e.fp, block_read(t.a, e.i), block_read(t.b, e.j)))
             },
         }
     }
 
-    theorem both_parts(x, y: Bool): x.and(y) → (x = true) × (y = true) {
+    fn DisjointSlot(e1, e2: XorEdge, d: XorBlock) → Sort {
+        match d {
+            BlockA => (e2.i = e1.i) → Empty,
+            BlockB => (e2.j = e1.j) → Empty,
+            BlockC => (e2.k = e1.k) → Empty,
+        }
+    }
+
+    theorem read_assign_other(
+        t: XorFilter, e1, e2: XorEdge, d: XorBlock,
+        apart: DisjointSlot(e1, e2, d),
+    ): t.assign(e1, d).read(e2) = t.read(e2) {
+        match d generalizing (apart) {
+            BlockA =>
+                cong_fn(λ (x: u8) => three(x, block_read(t.b, e2.j), block_read(t.c, e2.k)), read_block_write_miss(t.a, e1.i, e2.i, _, apart)),
+            BlockB =>
+                cong_fn(λ (x: u8) => three(block_read(t.a, e2.i), x, block_read(t.c, e2.k)), read_block_write_miss(t.b, e1.j, e2.j, _, apart)),
+            BlockC =>
+                cong_fn(λ (x: u8) => three(block_read(t.a, e2.i), block_read(t.b, e2.j), x), read_block_write_miss(t.c, e1.k, e2.k, _, apart)),
+        }
+    }
+
+    // A peel stack is valid when every peeled slot fits in `n` and is unused by all deeper edges.
+    fn PeelStackOk(n: ℕ, stack: List<XorPeel>) → Sort {
+        match stack {
+            [] => Unit,
+            [p, ..rest] with (ih) =>
+                EdgeFits(n, p.edge) × (∀ q: XorPeel, Mem(q, rest) → DisjointSlot(p.edge, q.edge, p.block)) × ih,
+        }
+    }
+
+    theorem backsub_sound(
+        n: ℕ, stack: List<XorPeel>,
+        ok: PeelStackOk(n, stack),
+        q: XorPeel,
+    ): Mem(q, stack) → backsub(n, stack).read(q.edge) = q.edge.fp {
+        match stack generalizing (ok) {
+            [] => λ m => false_elim(m),
+            [p, ..rest] with (ih) => λ m => match m {
+                Inl(eq) => {
+                    rw(eq);
+                    have fits: EdgeFits(backsub(n, rest).block_len, p.edge) := {
+                        rw(backsub_block_len(n, rest));
+                        ok.fst
+                    };
+                    read_assign(backsub(n, rest), p.edge, p.block, backsub_sized(n, rest), fits)
+                },
+                Inr(mr) =>
+                    read_assign_other(backsub(n, rest), p.edge, q.edge, p.block, ok.snd.fst(q, mr)).trans(ih(ok.snd.snd, mr)),
+            },
+        }
+    }
+
+    theorem backsub_has(
+        n: ℕ, stack: List<XorPeel>,
+        ok: PeelStackOk(n, stack),
+        q: XorPeel,
+        m: Mem(q, stack),
+    ): backsub(n, stack).has(q.edge) {
+        cong_fn(λ (v: u8) => u8_eq(v, q.edge.fp), backsub_sound(n, stack, ok, q, m)).trans(u8_eq_self(q.edge.fp))
+    }
+
+    theorem both_parts(x, y: Bool): (x && y) = true → (x = true) × (y = true) {
         match x {
             false => λ (h: false = true) => impossible(h),
             true => λ (h: y = true) => (Refl(), h),
@@ -99,7 +331,7 @@ namespace XorFilter {
     theorem accepts_mem(t: XorFilter, e: XorEdge, edges: List<XorEdge>): t.accepts(edges) → Mem(e, edges) → t.has(e) {
         match edges {
             [] => λ (h: true = true, m: False) => false_elim(m),
-            [a, ..r] with (ih) => λ (h: t.has(a).and(t.accepts(r)), m: Mem(e, [a, ..r])) => match m {
+            [a, ..r] with (ih) => λ (h: (t.has(a) && t.accepts(r)) = true, m: Mem(e, [a, ..r])) => match m {
                 Inl(p) => cong(t.has(), e, a, p).trans(both_parts(t.has(a), t.accepts(r), h).fst),
                 Inr(q) => ih(both_parts(t.has(a), t.accepts(r), h).snd, q),
             },
@@ -123,10 +355,31 @@ namespace XorFilter {
     }
 
     theorem no_false_negatives(
-        stack: List<XorPeel>, edges: List<XorEdge>, t: XorFilter, e: XorEdge,
-        h: build(stack, edges) = Some(t),
+        block_len: ℕ, stack: List<XorPeel>, edges: List<XorEdge>, t: XorFilter, e: XorEdge,
+        h: build(block_len, stack, edges) = Some(t),
         m: Mem(e, edges),
     ): t.has(e) {
-        validate_sound(backsub(stack), t, e, edges, h, m)
+        validate_sound(backsub(block_len, stack), t, e, edges, h, m)
     }
+
+    theorem build_auto_no_false_negatives(
+        block_len: ℕ, edges: List<XorEdge>, t: XorFilter, e: XorEdge,
+        h: build_auto(block_len, edges) = Some(t),
+        m: Mem(e, edges),
+    ): t.has(e) {
+        match peeled: peel(edges) {
+            None => Option::none_ne_some(t, h, _),
+            Some(stack) => no_false_negatives(block_len, stack, edges, t, e, h, m),
+        }
+    }
+
+    fn sample_edges() → List<XorEdge> {
+        [
+            XorEdge { i: 0, j: 1, k: 0, fp: BitVec::of_nat(0x3a, n := 8) },
+            XorEdge { i: 0, j: 0, k: 1, fp: BitVec::of_nat(0xc5, n := 8) },
+            XorEdge { i: 1, j: 1, k: 1, fp: BitVec::of_nat(0x7f, n := 8) },
+        ]
+    }
+
+    theorem sample_auto_builds(): build_auto(2, sample_edges()).is_some() { Refl() }
 }
