@@ -5,7 +5,7 @@
 //
 // `end` is the first index that isn't read. A window that reaches past the end of the
 // list is cut off there, and writing there makes the list longer.
-import self::facts;
+export import self::facts;
 import self::list;
 
 fn List::window<A>(xs: List<A>, start, end: ℕ) → List<A> { xs.drop(start).take(index_sub(end, start)) }
@@ -16,36 +16,6 @@ fn List::put_window<A>(xs: List<A>, start: ℕ, ys: List<A>) → List<A> {
 
 theorem window_example: [5, 6, 7, 8].window(1, 3) = [6, 7] ∧ [5, 6, 7, 8].put_window(1, [0, 1]) = [5, 0, 1, 8] {
     ⟨Refl(), Refl()⟩
-}
-
-theorem window_drop_prefix<A>(xs, ys: List<A>): (xs ++ ys).drop(xs.len()) = ys {
-    match xs {
-        [] => drop_zero(ys),
-        [_, .._] with (ih) => ih,
-    }
-}
-
-theorem window_width(start, n: ℕ): index_sub(start + n, start) = n {
-    match start {
-        0 => index_sub_zero(n),
-        _ + 1 with (ih) => ih,
-    }
-}
-
-theorem take_append_rest<A>(xs: List<A>, n: ℕ): xs.take(n) ++ xs.drop(xs.take(n).len()) = xs {
-    match xs generalizing (n) {
-        [] => Refl(),
-        [x, ..t] with (ih) => match n {
-            0 => Refl(),
-            k + 1 => cong(Cons(x), _, _, ih(k)),
-        },
-    }
-}
-
-theorem drop_len_take<A>(xs: List<A>, n: ℕ, zs: List<A>, h: n <= xs.len()): (xs.take(n) ++ zs).drop(n) = zs {
-    have same: (xs.take(n) ++ zs).drop(xs.take(n).len()) = zs := window_drop_prefix(xs.take(n), zs);
-    rw(len_take(xs, n, h)) in same;
-    same
 }
 
 // What was written is there,
@@ -77,44 +47,6 @@ theorem len_put_window<A>(
 
 // # Item by item
 
-theorem nth_from<A>(xs: List<A>, start, i: ℕ): xs.drop(start).get(i) = xs.get(start + i) {
-    match xs generalizing (start) {
-        [] => match start {
-            0 => Refl(),
-            _ + 1 => Refl(),
-        },
-        [_, .._] with (ih) => match start {
-            0 => by rw(add_left_zero(i)),
-            s + 1 => {
-                have next: Succ(s) + i = Succ(s + i) := by omega;
-                rw(next);
-                ih(s)
-            },
-        },
-    }
-}
-
-theorem nth_of_take<A>(xs: List<A>, n, i: ℕ, h: i < n): xs.take(n).get(i) = xs.get(i) {
-    match xs generalizing (n, i, h) {
-        [] => Refl(),
-        [_, .._] with (ih) => match (n, i) {
-            (0, _) => match (by omega: Empty) {},
-            (_ + 1, 0) => Refl(),
-            (m + 1, j + 1) => ih(m, j, by omega),
-        },
-    }
-}
-
-theorem index_sub_is(n, k: ℕ): index_sub(n, k) = n - k {
-    match n generalizing (k) {
-        0 => by omega,
-        _ + 1 with (ih) => match k {
-            0 => by omega,
-            j + 1 => Eq::trans(ih(j), by omega),
-        },
-    }
-}
-
 theorem window_empty<A>(xs: List<A>, i: ℕ): xs.window(i, i) = [] {
     cong_fn(λ k => xs.drop(i).take(k), index_sub_is(i, i).trans(sub_self(i))).trans(take_zero(xs.drop(i)))
 }
@@ -129,41 +61,6 @@ theorem nth_window<A>(
 ): xs.window(start, end).get(i) = xs.get(start + i) {
     let size := index_sub_is(end, start);
     nth_of_take(xs.drop(start), index_sub(end, start), i, by omega).trans(nth_from(xs, start, i))
-}
-
-// Two lists begin alike if they have the same items there.
-theorem take_same<A>(
-    xs, ys: List<A>, n: ℕ,
-    in_xs: n <= xs.len(),
-    in_ys: n <= ys.len(),
-    same: ∀ k < n, xs.get(k) = ys.get(k),
-): xs.take(n) = ys.take(n) {
-    match n generalizing (xs, ys, in_xs, in_ys, same) {
-        0 => take_zero(xs).trans(take_zero(ys).symm),
-        m + 1 with (ih) => match (xs, ys) {
-            ([], _) => match (by omega: Empty) {},
-            ([_, .._], []) => match (by omega: Empty) {},
-            ([x, ..s], [y, ..t]) => {
-                have first: x = y := Option::some_inj(_, _, same(0, by omega));
-                rw(first);
-                cong(Cons(y), _, _, ih(s, t, by omega, by omega, λ k h => same(Succ(k), by omega)))
-            },
-        },
-    }
-}
-
-theorem take_next<A>(xs: List<A>, n: ℕ, { a: A }, h: xs.get(n) = Some(a)): xs.take(n + 1) = xs.take(n) ++ [a] {
-    match xs generalizing (n, h) {
-        [] => Option::none_ne_some(_, h, _),
-        [x, ..t] with (ih) => match n {
-            0 => {
-                have same: x = a := Option::some_inj(_, _, h);
-                rw(same);
-                cong(Cons(a), _, _, take_zero(t))
-            },
-            m + 1 => cong(Cons(x), _, _, ih(m, h)),
-        },
-    }
 }
 
 theorem len_window<A>(xs: List<A>, start, end: ℕ, h: end <= xs.len()): xs.window(start, end).len() = end - start {

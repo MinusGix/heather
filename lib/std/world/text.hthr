@@ -2,6 +2,7 @@
 // are letters is a question for `std::text::utf8`.
 export import std::word;
 export import std::data::list::list;
+export import std::data::list::facts;
 export import std::data::list::flatten;
 import std::data::list::mem;
 import std::tactic::ground;
@@ -217,16 +218,6 @@ theorem each_byte<S>(
 }
 
 // # Cutting a text
-
-theorem index_sub_is(n, k: ℕ): index_sub(n, k) = n - k {
-    match n generalizing (k) {
-        0 => by omega,
-        n + 1 with (ih) => match k {
-            0 => Refl(),
-            k + 1 => { rw(index_sub, ih(k)); by omega },
-        },
-    }
-}
 
 theorem len_rest(t: Text, n: ℕ): t.drop(n).len() = t.len() - n { len_drop(t, n).trans(index_sub_is(_, _)) }
 

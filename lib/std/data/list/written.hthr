@@ -7,13 +7,10 @@
 import std::core::loop;
 import std::word;
 import self::list;
+import self::facts;
 import self::buffer;
 
 // # Many items at once
-
-theorem nth_from<A>(xs: List<A>, i, j: ℕ): xs.drop(i).get(j) = xs.get(i + j) {
-    nth_drop(xs.drop(i), j).trans(cong_fn(λ ys => ys.get(0), drop_drop(xs, i, j)).trans(nth_drop(xs, i + j).symm))
-}
 
 theorem nth_take<A>(xs: List<A>, n, j: ℕ, h: j < xs.take(n).len()): xs.take(n).get(j) = xs.get(j) {
     Eq::trans(nth_append_lt(xs.take(n), xs.drop(n), j, h), cong_fn(λ ys => ys.get(j), take_append_drop(xs, n)))

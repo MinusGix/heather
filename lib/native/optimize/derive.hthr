@@ -5,7 +5,7 @@ import std::core::bool::{ impossible_ft };
 import std::core::loop;
 import std::num::nat;
 import std::data::bitvec::core;
-import std::data::list::window::{ index_sub_is };
+import std::data::list::facts::{ index_sub_is };
 import std::data::bitvec::nat;
 import std::data::bitvec::facts;
 import std::data::bitvec::count;

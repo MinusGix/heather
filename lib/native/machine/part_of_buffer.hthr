@@ -48,7 +48,7 @@ import self::shows;
 import self::names;
 import self::renamed;
 import std::data::list::list;
-import std::data::list::window::{ index_sub_is };
+import std::data::list::facts::{ index_sub_is };
 import std::data::list::written::{ nth_from, nth_take };
 import self::chosen;
 import std::data::list::list::{ List::drop, List::take };

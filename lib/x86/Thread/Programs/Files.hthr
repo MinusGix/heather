@@ -102,7 +102,7 @@ namespace Elf {
     ): content.len() = size {
         let ⟨fits, is⟩ := checked(_, _, content, h);
         have enough: size <= file.drop(at_).len() :=
-            by ground(le_of_leb(_, _, fits), len_drop(file, at_), std::data::list::window::index_sub_is(file.len(), at_));
+            by ground(le_of_leb(_, _, fits), len_drop(file, at_), std::data::list::facts::index_sub_is(file.len(), at_));
         Eq::trans(map_eq(λ (t: List<u8>) => t.len(), _, _, some_is(_, _, is)), len_take(file.drop(at_), size, enough))
     }
 
