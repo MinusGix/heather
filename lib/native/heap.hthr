@@ -2,9 +2,9 @@
 // program has these once, however large its memory is.
 //
 // `Pages::*` and `Fixed::new` take `{ count: u64 }` implicitly and are read directly with `@`.
-// `room_take`, `room_give`, `fixed_copy` and `heap_push` specialize a `Mover`/`Memory` generic over
-// the runtime-dependent `Alone(count)`/`Fixed(count)` family, so each introduces `count: u64` and
-// registers a `calls_*` equation.
+// `room_give`, `fixed_copy` and `heap_push` specialize `Mover`/`Memory` generics directly over
+// `Alone(count)`/`Fixed(count)` via `λ (count: u64) => …`. `room_take` stays a wrapper because it
+// drops `Room::gather` (since `Alone` moves nothing) and registers `calls_room_take`.
 import std::word;
 import std::num;
 import std::memory::lists;
@@ -108,49 +108,17 @@ theorem calls_room_take(count: u64, h: Room<Alone(count), count>, n: u64): Room:
 
 register native calls_room_take;
 
-fn room_give(count: u64, h: &mut Room<Alone(count), count>, b, n: u64) {
-    h.give(b, n);
-}
-
-fn room_give::native → Native(room_give) { by read }
+fn room_give::native → Native(λ (count: u64) => Room::give<Alone(count), count>) { by read }
 
 register native room_give::native;
 
-theorem calls_room_give(
-    count: u64, h: Room<Alone(count), count>, b, n: u64,
-): Room::give(h, b, n) = room_give(count, h, b, n) {
-    Refl()
-}
-
-register native calls_room_give;
-
-fn fixed_copy(count: u64, h: &mut Fixed(count), from, to, n: u64) {
-    copy_words(&mut h, from, to, n);
-}
-
-fn fixed_copy::native → Native(fixed_copy) { by read }
+fn fixed_copy::native → Native(λ (count: u64) => copy_words<Fixed(count)>) { by read }
 
 register native fixed_copy::native;
 
-theorem calls_fixed_copy(count: u64, h: Fixed(count), from, to, n: u64):
-    copy_words(h, from, to, n) = fixed_copy(count, h, from, to, n)
-{
-    Refl()
-}
-
-register native calls_fixed_copy;
-
-fn heap_push(count: u64, v: &mut VecAt, h: &mut Fixed(count), x: u64) → Bool { v.push(&mut h, x) }
-
-fn heap_push::native → Native(heap_push) { by read }
+fn heap_push::native → Native(λ (count: u64) => VecAt::push<Fixed(count)>) { by read }
 
 register native heap_push::native;
-
-theorem calls_push(count: u64, v: VecAt, h: Fixed(count), x: u64): VecAt::push(v, h, x) = heap_push(count, v, h, x) {
-    Refl()
-}
-
-register native calls_push;
 
 fn Fixed::new::native → Native(@Fixed::new) { by read }
 

@@ -24,86 +24,38 @@ import std::memory::memory::growing;
 import std::data::list::list;
 import std::data::bitvec::width::{ ByWidth, WidthMap };
 
-fn fixed_block_take(count: u64, h: &mut Fixed(count), a, b: u64) → Option<u64> { block_take(&mut h, a, b) }
+fn fixed_block_take::native → Native(λ (count: u64) => block_take<Fixed(count)>) { by read }
 
-fn fixed_block_take::native → Native(fixed_block_take) { by read }
+fn fixed_block_give::native → Native(λ (count: u64) => block_give<Fixed(count)>) { by read }
 
-fn fixed_block_give(count: u64, h: &mut Fixed(count), b, n: u64) {
-    block_give(&mut h, b, n);
-}
+fn fixed_word::native → Native(λ (count: u64) => Fixed(count).word) { by read }
 
-fn fixed_block_give::native → Native(fixed_block_give) { by read }
-
-fn fixed_word(count: u64, h: Fixed(count), b, i: u64) → u64 { h.word(b, i) }
-
-fn fixed_word::native → Native(fixed_word) { by read }
-
-fn fixed_set_word(count: u64, h: &mut Fixed(count), b, i, x: u64) {
-    h.set_word(b, i, x);
-}
-
-fn fixed_set_word::native → Native(fixed_set_word) { by read }
+fn fixed_set_word::native → Native(λ (count: u64) => Fixed(count).set_word) { by read }
 
 // The same for items that lie packed: two `u32`, four `u16` or eight `u8` in a word. The memory only knows words.
-fn fixed_take_8(count: u64, h: &mut Fixed(count), a, b: u64) → Option<u64> { items_take(Native::w8, &mut h, a, b) }
+fn fixed_take_8::native → Native(λ (count: u64) => items_take<Fixed(count)>(Native::w8)) { by read }
 
-fn fixed_take_8::native → Native(fixed_take_8) { by read }
+fn fixed_give_8::native → Native(λ (count: u64) => items_give<Fixed(count)>(Native::w8)) { by read }
 
-fn fixed_give_8(count: u64, h: &mut Fixed(count), b, n: u64) {
-    items_give(Native::w8, &mut h, b, n);
-}
+fn fixed_read_8::native → Native(λ (count: u64) => item_read<Fixed(count)>(Native::w8)) { by read }
 
-fn fixed_give_8::native → Native(fixed_give_8) { by read }
+fn fixed_write_8::native → Native(λ (count: u64) => item_write<Fixed(count)>(Native::w8)) { by read }
 
-fn fixed_read_8(count: u64, h: Fixed(count), b, i: u64) → u8 { item_read(Native::w8, h, b, i) }
+fn fixed_take_16::native → Native(λ (count: u64) => items_take<Fixed(count)>(Native::w16)) { by read }
 
-fn fixed_read_8::native → Native(fixed_read_8) { by read }
+fn fixed_give_16::native → Native(λ (count: u64) => items_give<Fixed(count)>(Native::w16)) { by read }
 
-fn fixed_write_8(count: u64, h: &mut Fixed(count), b, i: u64, x: u8) {
-    item_write(Native::w8, &mut h, b, i, x);
-}
+fn fixed_read_16::native → Native(λ (count: u64) => item_read<Fixed(count)>(Native::w16)) { by read }
 
-fn fixed_write_8::native → Native(fixed_write_8) { by read }
+fn fixed_write_16::native → Native(λ (count: u64) => item_write<Fixed(count)>(Native::w16)) { by read }
 
-fn fixed_take_16(count: u64, h: &mut Fixed(count), a, b: u64) → Option<u64> { items_take(Native::w16, &mut h, a, b) }
+fn fixed_take_32::native → Native(λ (count: u64) => items_take<Fixed(count)>(Native::w32)) { by read }
 
-fn fixed_take_16::native → Native(fixed_take_16) { by read }
+fn fixed_give_32::native → Native(λ (count: u64) => items_give<Fixed(count)>(Native::w32)) { by read }
 
-fn fixed_give_16(count: u64, h: &mut Fixed(count), b, n: u64) {
-    items_give(Native::w16, &mut h, b, n);
-}
+fn fixed_read_32::native → Native(λ (count: u64) => item_read<Fixed(count)>(Native::w32)) { by read }
 
-fn fixed_give_16::native → Native(fixed_give_16) { by read }
-
-fn fixed_read_16(count: u64, h: Fixed(count), b, i: u64) → u16 { item_read(Native::w16, h, b, i) }
-
-fn fixed_read_16::native → Native(fixed_read_16) { by read }
-
-fn fixed_write_16(count: u64, h: &mut Fixed(count), b, i: u64, x: u16) {
-    item_write(Native::w16, &mut h, b, i, x);
-}
-
-fn fixed_write_16::native → Native(fixed_write_16) { by read }
-
-fn fixed_take_32(count: u64, h: &mut Fixed(count), a, b: u64) → Option<u64> { items_take(Native::w32, &mut h, a, b) }
-
-fn fixed_take_32::native → Native(fixed_take_32) { by read }
-
-fn fixed_give_32(count: u64, h: &mut Fixed(count), b, n: u64) {
-    items_give(Native::w32, &mut h, b, n);
-}
-
-fn fixed_give_32::native → Native(fixed_give_32) { by read }
-
-fn fixed_read_32(count: u64, h: Fixed(count), b, i: u64) → u32 { item_read(Native::w32, h, b, i) }
-
-fn fixed_read_32::native → Native(fixed_read_32) { by read }
-
-fn fixed_write_32(count: u64, h: &mut Fixed(count), b, i: u64, x: u32) {
-    item_write(Native::w32, &mut h, b, i, x);
-}
-
-fn fixed_write_32::native → Native(fixed_write_32) { by read }
+fn fixed_write_32::native → Native(λ (count: u64) => item_write<Fixed(count)>(Native::w32)) { by read }
 
 namespace Native::Owning::InHeap {
     // Bridge between `Native::Width` (in `native::value`) and `std::data::bitvec::width::Width`.

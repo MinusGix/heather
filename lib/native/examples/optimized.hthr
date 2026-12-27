@@ -7,7 +7,7 @@ import native::compile;
 import native::growing;
 import native::optimize::rounds;
 import native::optimize::tools;
-import native::owning::fixed_code::{ fixed_read_8, fixed_read_8::native, fixed_write_8, fixed_write_8::native };
+import native::owning::fixed_code::{ fixed_read_8::native, fixed_write_8::native };
 import native::owning::growing_code::{ growing_read_8::native, growing_write_8::native };
 import self::again;
 import self::arms;

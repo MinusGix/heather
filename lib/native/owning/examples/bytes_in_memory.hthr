@@ -1,12 +1,13 @@
 // **The compiled routines for packed items, for C to look at.** A block of `u8` takes one byte for each, one after another, and `u16`
 // and `u32` lie as C has them in an array.
 import self::squares_in_memory;
-import native::owning::fixed_code;
+import native::value;
+import native::owning::items;
 
 // Each fills `n` items with `x + i`, reads number `k`, and gives the block back.
 fn fill_8(h: &mut Fixed(4), at_, n: u64, x: u8) {
     for i in n {
-        fixed_write_8(4, &mut h, at_, i, x + i.resize(8));
+        item_write(Native::w8, &mut h, at_, i, x + i.resize(8));
     }
 }
 
@@ -14,12 +15,12 @@ fn fill_8::native → Native::NativeCode(_, fill_8) { by read }
 
 fn through_8(mem: List<u64>, long: mem.len() = 2048, n, k: u64, x: u8) → Option<u8> {
     let mut h := room_4(mem, long);
-    match fixed_take_8(4, &mut h, n, 0) {
+    match items_take(Native::w8, &mut h, n, 0) {
         None => None,
         Some(at_) => {
             fill_8(&mut h, at_, n, x);
-            let y := fixed_read_8(4, h, at_, k);
-            fixed_give_8(4, &mut h, at_, n);
+            let y := item_read(Native::w8, h, at_, k);
+            items_give(Native::w8, &mut h, at_, n);
             Some(y)
         },
     }
@@ -29,7 +30,7 @@ fn through_8::native → Native::NativeCode(_, through_8) { by read }
 
 fn fill_16(h: &mut Fixed(4), at_, n: u64, x: u16) {
     for i in n {
-        fixed_write_16(4, &mut h, at_, i, x + i.resize(16));
+        item_write(Native::w16, &mut h, at_, i, x + i.resize(16));
     }
 }
 
@@ -37,12 +38,12 @@ fn fill_16::native → Native::NativeCode(_, fill_16) { by read }
 
 fn through_16(mem: List<u64>, long: mem.len() = 2048, n, k: u64, x: u16) → Option<u16> {
     let mut h := room_4(mem, long);
-    match fixed_take_16(4, &mut h, n, 0) {
+    match items_take(Native::w16, &mut h, n, 0) {
         None => None,
         Some(at_) => {
             fill_16(&mut h, at_, n, x);
-            let y := fixed_read_16(4, h, at_, k);
-            fixed_give_16(4, &mut h, at_, n);
+            let y := item_read(Native::w16, h, at_, k);
+            items_give(Native::w16, &mut h, at_, n);
             Some(y)
         },
     }
@@ -52,7 +53,7 @@ fn through_16::native → Native::NativeCode(_, through_16) { by read }
 
 fn fill_32(h: &mut Fixed(4), at_, n: u64, x: u32) {
     for i in n {
-        fixed_write_32(4, &mut h, at_, i, x + i.resize(32));
+        item_write(Native::w32, &mut h, at_, i, x + i.resize(32));
     }
 }
 
@@ -60,12 +61,12 @@ fn fill_32::native → Native::NativeCode(_, fill_32) { by read }
 
 fn through_32(mem: List<u64>, long: mem.len() = 2048, n, k: u64, x: u32) → Option<u32> {
     let mut h := room_4(mem, long);
-    match fixed_take_32(4, &mut h, n, 0) {
+    match items_take(Native::w32, &mut h, n, 0) {
         None => None,
         Some(at_) => {
             fill_32(&mut h, at_, n, x);
-            let y := fixed_read_32(4, h, at_, k);
-            fixed_give_32(4, &mut h, at_, n);
+            let y := item_read(Native::w32, h, at_, k);
+            items_give(Native::w32, &mut h, at_, n);
             Some(y)
         },
     }

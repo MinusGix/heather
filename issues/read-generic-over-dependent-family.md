@@ -1,6 +1,6 @@
 ---
 title: by read can't specialize a generic function over a runtime-indexed type family without a wrapper
-status: open
+status: closed
 labels: [native,read]
 area: heather-in-heather
 milestone: [nc-reader]
@@ -28,3 +28,10 @@ Because `count: u64` is a runtime parameter rather than a closed constant, `copy
 ## Done when
 
 Either `by read` + `register native` can compile and link a routine parameterized by a runtime index (e.g. `count: u64`) instantiating a generic `<M>` at `Fixed(count)` without a forwarding wrapper, or we explicitly decide that thin dependent-family specialization wrappers are the intended idiom.
+
+## Log
+
+- 2026-12-26: Landed runtime-indexed dependent-family specialization in `by read` and `register native` (`074755980`):
+  - `crates/elab-v2-arena/src/tactics/read/{native,forms,view}.rs`: strip leading `Lam` binders (`k >= 1`) in `Native(λ (x_0: T_0) … => head(given…))`, verify all `k` binders are used in `given` and closed within them, hash `(doms, given)` into unique routine names, support recursive `decreases` specializations (`unfolding`/`full_args`/`again`), fix `type_of_run` for non-global `Run::Call` heads, register `(binders, given, id)` sorted with concrete specializations first, and match `given` patterns at call sites via `fit` + `attempt` consistency checks.
+  - Added integration tests in `crates/k1-cli/tests/native_read.rs` covering `Bounded(limit)` class ops, generics, multi-binder (`k = 2`), recursive `decreases`, `Fixed(count)`, dynamic/constant/expression indices, precedence, and negative controls.
+  - Retired all 16 `fixed_*` forwarding wrappers in `lib/native/owning/fixed_code.hthr` and all 3 dependent-family wrappers + `calls_*` rules (`room_give`, `fixed_copy`, `heap_push`) in `lib/native/heap.hthr` (retaining `room_take`, which non-trivially drops `Room::gather`).
