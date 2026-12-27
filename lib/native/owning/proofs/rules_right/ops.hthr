@@ -166,90 +166,94 @@ namespace Places {
     {
         World::mk(
             w.lies,
-            w.same_,
-            w.roots,
-            w.still,
-            λ r => match e: same(r, d) {
-                true => {
-                    have eq: set(s.regs, d, v)(r) = v := side_true(_, _, _, e);
-                    rw(eq);
-                    sits
+            StateSync::mk(
+                w.state.same_,
+                w.state.roots,
+                w.state.still,
+                λ r => match e: same(r, d) {
+                    true => {
+                        have eq: set(s.regs, d, v)(r) = v := side_true(_, _, _, e);
+                        rw(eq);
+                        sits
+                    },
+                    false => {
+                        have eq: set(s.regs, d, v)(r) = s.regs(r) := side_false(_, _, _, e);
+                        rw(eq);
+                        w.state.sits(r)
+                    },
                 },
-                false => {
-                    have eq: set(s.regs, d, v)(r) = s.regs(r) := side_false(_, _, _, e);
-                    rw(eq);
-                    w.sits(r)
+                λ r n => match e: same(r, d) {
+                    true => {
+                        have eq: set(s.regs, d, v)(r) = v := side_true(_, _, _, e);
+                        have eqm: set(m.regs, d, x)(r) = x := side_true(_, _, _, e);
+                        rw(eq, eqm);
+                        number(n)
+                    },
+                    false => {
+                        have eq: set(s.regs, d, v)(r) = s.regs(r) := side_false(_, _, _, e);
+                        have eqm: set(m.regs, d, x)(r) = m.regs(r) := side_false(_, _, _, e);
+                        rw(eq, eqm);
+                        w.state.words(r, n)
+                    },
                 },
-            },
-            λ r n => match e: same(r, d) {
-                true => {
-                    have eq: set(s.regs, d, v)(r) = v := side_true(_, _, _, e);
-                    have eqm: set(m.regs, d, x)(r) = x := side_true(_, _, _, e);
-                    rw(eq, eqm);
-                    number(n)
+            ),
+            OwnershipFacts::mk(
+                λ r => match e: same(r, d) {
+                    true => {
+                        have eq: set(s.regs, d, v)(r) = v := side_true(_, _, _, e);
+                        have eqm: set(m.regs, d, x)(r) = x := side_true(_, _, _, e);
+                        have equ: with_reg(f, d, u, row, col, src).use_(Name::reg(r)) = u := side_true(_, _, _, e);
+                        rw(eq, eqm, equ);
+                        live
+                    },
+                    false => {
+                        have eq: set(s.regs, d, v)(r) = s.regs(r) := side_false(_, _, _, e);
+                        have eqm: set(m.regs, d, x)(r) = m.regs(r) := side_false(_, _, _, e);
+                        have equ: with_reg(f, d, u, row, col, src).use_(Name::reg(r)) = f.use_(Name::reg(r)) :=
+                            side_false(_, _, _, e);
+                        rw(eq, eqm, equ);
+                        w.facts.live(r)
+                    },
                 },
-                false => {
-                    have eq: set(s.regs, d, v)(r) = s.regs(r) := side_false(_, _, _, e);
-                    have eqm: set(m.regs, d, x)(r) = m.regs(r) := side_false(_, _, _, e);
-                    rw(eq, eqm);
-                    w.words(r, n)
+                w.facts.stored,
+                λ a b p q h g => known_new(is_reg(d, a), is_reg(d, b), row(b), col(a), f.know(a, b), p, q, v, Holds(s, a, p), Spot(s, b, q), set_holds(s, d, v, a, p, h), set_spot(s, d, v, b, q, g), in_row(b, p, q), in_col(a, p, q), w.facts.known(a, b, p, q)),
+                w.facts.split,
+                λ x p h => match x {
+                    reg(r) => {
+                        rw(Holds, set) in h;
+                        match e: same(r, d) {
+                            true => {
+                                have eqf: with_reg(f, d, u, row, col, src).not_from(Name::reg(r)) = src :=
+                                    cong_fn(λ (b: Bool) (z: Source) => Bool::select(b, src(z), f.not_from(Name::reg(r), z)), e);
+                                rw(eqf);
+                                born(p, h)
+                            },
+                            false => {
+                                have eqf: with_reg(f, d, u, row, col, src).not_from(Name::reg(r)) = f.not_from(Name::reg(r)) :=
+                                    cong_fn(λ (b: Bool) (z: Source) => Bool::select(b, src(z), f.not_from(Name::reg(r), z)), e);
+                                rw(eqf);
+                                w.facts.born(Name::reg(r), p, h)
+                            },
+                        }
+                    },
+                    root(j) => w.facts.born(Name::root(j), p, h),
                 },
-            },
-            λ r => match e: same(r, d) {
-                true => {
-                    have eq: set(s.regs, d, v)(r) = v := side_true(_, _, _, e);
-                    have eqm: set(m.regs, d, x)(r) = x := side_true(_, _, _, e);
-                    have equ: with_reg(f, d, u, row, col, src).use_(Name::reg(r)) = u := side_true(_, _, _, e);
-                    rw(eq, eqm, equ);
-                    live
+                λ r => match e: same(r, d) {
+                    true => {
+                        have eq: set(s.regs, d, v)(r) = v := side_true(_, _, _, e);
+                        have equ: with_reg(f, d, u, row, col, src).use_(Name::reg(r)) = u := side_true(_, _, _, e);
+                        rw(eq, equ);
+                        some
+                    },
+                    false => {
+                        have eq: set(s.regs, d, v)(r) = s.regs(r) := side_false(_, _, _, e);
+                        have equ: with_reg(f, d, u, row, col, src).use_(Name::reg(r)) = f.use_(Name::reg(r)) :=
+                            side_false(_, _, _, e);
+                        rw(eq, equ);
+                        w.facts.holds(r)
+                    },
                 },
-                false => {
-                    have eq: set(s.regs, d, v)(r) = s.regs(r) := side_false(_, _, _, e);
-                    have eqm: set(m.regs, d, x)(r) = m.regs(r) := side_false(_, _, _, e);
-                    have equ: with_reg(f, d, u, row, col, src).use_(Name::reg(r)) = f.use_(Name::reg(r)) :=
-                        side_false(_, _, _, e);
-                    rw(eq, eqm, equ);
-                    w.live(r)
-                },
-            },
-            w.stored,
-            λ a b p q h g => known_new(is_reg(d, a), is_reg(d, b), row(b), col(a), f.know(a, b), p, q, v, Holds(s, a, p), Spot(s, b, q), set_holds(s, d, v, a, p, h), set_spot(s, d, v, b, q, g), in_row(b, p, q), in_col(a, p, q), w.known(a, b, p, q)),
-            w.split,
-            λ x p h => match x {
-                reg(r) => {
-                    rw(Holds, set) in h;
-                    match e: same(r, d) {
-                        true => {
-                            have eqf: with_reg(f, d, u, row, col, src).not_from(Name::reg(r)) = src :=
-                                cong_fn(λ (b: Bool) (z: Source) => Bool::select(b, src(z), f.not_from(Name::reg(r), z)), e);
-                            rw(eqf);
-                            born(p, h)
-                        },
-                        false => {
-                            have eqf: with_reg(f, d, u, row, col, src).not_from(Name::reg(r)) = f.not_from(Name::reg(r)) :=
-                                cong_fn(λ (b: Bool) (z: Source) => Bool::select(b, src(z), f.not_from(Name::reg(r), z)), e);
-                            rw(eqf);
-                            w.born(Name::reg(r), p, h)
-                        },
-                    }
-                },
-                root(j) => w.born(Name::root(j), p, h),
-            },
-            λ r => match e: same(r, d) {
-                true => {
-                    have eq: set(s.regs, d, v)(r) = v := side_true(_, _, _, e);
-                    have equ: with_reg(f, d, u, row, col, src).use_(Name::reg(r)) = u := side_true(_, _, _, e);
-                    rw(eq, equ);
-                    some
-                },
-                false => {
-                    have eq: set(s.regs, d, v)(r) = s.regs(r) := side_false(_, _, _, e);
-                    have equ: with_reg(f, d, u, row, col, src).use_(Name::reg(r)) = f.use_(Name::reg(r)) :=
-                        side_false(_, _, _, e);
-                    rw(eq, equ);
-                    w.holds(r)
-                },
-            },
+            ),
         )
     }
 
@@ -302,7 +306,7 @@ namespace Places {
         may: f.use_(Name::reg(r)),
         h: s.regs(r) = Cell::ref(p),
     ): Live(s.tree, at_, p, m.regs(r)) {
-        have lv := w.live(r, may);
+        have lv := w.facts.live(r, may);
         rw(h) in lv;
         lv
     }
@@ -339,16 +343,16 @@ namespace Places {
             live,
             λ y c q h g => {
                 let ⟨p, at_r, u⟩ := down_(c, h);
-                through_under(_, p, q, c, u, w.known(Name::reg(r), y, p, q, at_r, g))
+                through_under(_, p, q, c, u, w.facts.known(Name::reg(r), y, p, q, at_r, g))
             },
             λ y a c h g => {
                 let ⟨p, at_r, u⟩ := down_(c, g);
-                right_under(_, a, p, c, u, w.known(y, Name::reg(r), a, p, h, at_r))
+                right_under(_, a, p, c, u, w.facts.known(y, Name::reg(r), a, p, h, at_r))
             },
             _,
             λ c h => {
                 let ⟨p, at_r, u⟩ := down_(c, h);
-                let b := w.born(Name::reg(r), p, at_r);
+                let b := w.facts.born(Name::reg(r), p, at_r);
                 Born::mk(b.z, b.q, b.maybe, b.from_, under_trans(c, p, b.q, u, b.under))
             },
             λ _ e => { rw(e) in places; places },
@@ -382,7 +386,7 @@ namespace Places {
             true,
             _,
             _,
-            λ _ => (there, cong_fn(λ (a: Adr) => Word::adr(a), w.roots(j, there))),
+            λ _ => (there, cong_fn(λ (a: Adr) => Word::adr(a), w.state.roots(j, there))),
             λ y q g => match y {
                 root(i) => {
                     rw(g);
@@ -394,11 +398,11 @@ namespace Places {
                         }),
                     }
                 },
-                reg(r) => through_flip(_, q, [j], w.known(Name::reg(r), Name::root(j), q, [j], g, Refl())),
+                reg(r) => through_flip(_, q, [j], w.facts.known(Name::reg(r), Name::root(j), q, [j], g, Refl())),
             },
-            λ y a h => w.known(y, Name::root(j), a, [j], h, Refl()),
+            λ y a h => w.facts.known(y, Name::root(j), a, [j], h, Refl()),
             _,
-            Born::mk(Source::own(j), [j], cong_fn(Bool::not, same_self(j)), ((w.lies.no_more(j, there), w.still(j, there)), Refl()), under_self([j])),
+            Born::mk(Source::own(j), [j], cong_fn(Bool::not, same_self(j)), ((w.lies.shape.no_more(j, there), w.state.still(j, there)), Refl()), under_self([j])),
         )
     }
 
@@ -417,7 +421,7 @@ namespace Places {
         j: ℕ,
         u: Under(p, [j]),
     ): not_in(f, r, j) = false {
-        not_apart(_, p, [j], w.known(Name::reg(r), Name::root(j), p, [j], at_r, Refl()), u)
+        not_apart(_, p, [j], w.facts.known(Name::reg(r), Name::root(j), p, [j], at_r, Refl()), u)
     }
 
     theorem told_bool(b: Bool): b = true ∨ b = false {
@@ -502,10 +506,10 @@ namespace Places {
                     i,
                     under.witness,
                     { rw(-(same_eq(j, i, e))); under.proof },
-                    not_below(_, p, [i], near, w.known(Name::reg(a), Name::root(i), p, [i], points(at_a), Refl())),
+                    not_below(_, p, [i], near, w.facts.known(Name::reg(a), Name::root(i), p, [i], points(at_a), Refl())),
                 ),
             Inr(e) =>
-                match surely_apart_(_, p, [j], e, w.known(Name::reg(a), Name::root(j), p, [j], points(at_a), Refl()), under) {},
+                match surely_apart_(_, p, [j], e, w.facts.known(Name::reg(a), Name::root(j), p, [j], points(at_a), Refl()), under) {},
         }
     }
 

@@ -52,7 +52,7 @@ namespace Places::Short {
             same(d, r, reads) => unless_sure(_, _, λ ok s m at_ w => {
                 let A := ahead_right(F, []);
                 let use_ := ready_all([r], none_first(_, _, ok).fst);
-                world_weaker(A.less, w).holds(r, use_.fst)
+                world_weaker(A.less, w).facts.holds(r, use_.fst)
             }),
             _ => unless_sure(_, _, λ _ _ _ _ _ => ()),
         }
@@ -271,7 +271,7 @@ namespace Places::Short {
             match lent_apart(what(k, p), c.lent, fixed_in(g), T.apart_, i, j, a, b, no, one.fst, two.fst) {
                 Inl(both) => impossible_tf(Eq::trans(both.fst, loose)),
                 Inr(e) =>
-                    along(λ (K: Know) => Fact(K, x, y), e, w.known(Name::reg(a), Name::reg(b), x, y, along(λ (v: Cell) => Points(v, x), one.snd.symm, Refl()), along(λ (v: Cell) => Points(v, y), two.snd.symm, Refl()))),
+                    along(λ (K: Know) => Fact(K, x, y), e, w.facts.known(Name::reg(a), Name::reg(b), x, y, along(λ (v: Cell) => Points(v, x), one.snd.symm, Refl()), along(λ (v: Cell) => Points(v, y), two.snd.symm, Refl()))),
             }
         })
     }
@@ -316,7 +316,7 @@ namespace Places::Short {
             match lent_apart(what(k, p), c.lent, fixed_in(g), T.apart_, 0, 1, a, b, λ e => impossible_tf(cong_fn(is_zero_, e)), one.fst, two.fst) {
                 Inl(both) => impossible_tf(Eq::trans(both.fst, loose)),
                 Inr(e) =>
-                    along(λ (K: Know) => Fact(K, x, y), e, w.known(Name::reg(a), Name::reg(b), x, y, along(λ (v: Cell) => Points(v, x), one.snd.symm, Refl()), along(λ (v: Cell) => Points(v, y), two.snd.symm, Refl()))),
+                    along(λ (K: Know) => Fact(K, x, y), e, w.facts.known(Name::reg(a), Name::reg(b), x, y, along(λ (v: Cell) => Points(v, x), one.snd.symm, Refl()), along(λ (v: Cell) => Points(v, y), two.snd.symm, Refl()))),
             }
         })
     }

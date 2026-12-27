@@ -40,11 +40,11 @@ namespace Places::Short {
         xs: List<ℕ>,
     ): (p: Path) → IsList(t, xs)(p) → Chain(m, xs)(at_(p)) {
         match xs {
-            [] => λ p h => l.number(p, 0, h),
+            [] => λ p h => l.layout.number(p, 0, h),
             [x, ..xs] with (ih) => λ p h => {
                 let ⟨node, first, rest⟩ := h;
-                let row := l.row(p, 1, node);
-                ⟨at_([0, ..p]).block, (chain(l.points(p, 1, node), cong_fn(λ (a: Adr) => Word::adr(a), row(0))), (along(λ (a: Adr) => m.at(a) = Word::num(x), row(0), l.number(_, x, first)), along(Chain(m, xs), row(1), ih(_, rest))))⟩
+                let row := l.layout.row(p, 1, node);
+                ⟨at_([0, ..p]).block, (chain(l.layout.points(p, 1, node), cong_fn(λ (a: Adr) => Word::adr(a), row(0))), (along(λ (a: Adr) => m.at(a) = Word::num(x), row(0), l.layout.number(_, x, first)), along(Chain(m, xs), row(1), ih(_, rest))))⟩
             },
         }
     }
@@ -382,6 +382,6 @@ namespace Places::Short {
         let r :=
             references_right(table_of(library()), library_passes, 1, 2)(s, m, at_, w, owned, _, ⟨a.end, (a.run, Refl())⟩);
         let there := list_there(s.tree, xs, [0], h);
-        Machine_appends::mk(r.machine, r.acts, along(λ (a: Adr) => Chain(r.machine.mem, xs ++ [x])(a), chain(r.kept.cells(0, [], there, w.lies.top).same_, flip(w.roots(0, there))), list_lies(r.world.lies, xs ++ [x], [0], list_same(a.end.tree, _, λ c in_ _ => caller_in(a.end.tree, c, in_).holds, _, [0], at_first, a.list))), λ a was foreign => r.kept.others(a, was, foreign).fst.snd)
+        Machine_appends::mk(r.machine, r.acts, along(λ (a: Adr) => Chain(r.machine.mem, xs ++ [x])(a), chain(r.kept.cells(0, [], there, w.lies.shape.top).same_, flip(w.state.roots(0, there))), list_lies(r.world.lies, xs ++ [x], [0], list_same(a.end.tree, _, λ c in_ _ => caller_in(a.end.tree, c, in_).holds, _, [0], at_first, a.list))), λ a was foreign => r.kept.others(a, was, foreign).fst.snd)
     }
 }

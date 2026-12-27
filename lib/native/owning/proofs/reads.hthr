@@ -136,7 +136,8 @@ namespace Places {
     ): Untouched(s, Places::leave(c, s, u), p) {
         call_leaves(d, p, λ j a q loose is_ at_a => match d.ok.apart(i, j, b, a, λ e => impossible_tf(Eq::trans(reads, cong_fn(fixed, e).trans(loose))), lent, is_) {
             Inl(both) => impossible_tf(Eq::trans(both.snd, loose)),
-            Inr(e) => along(λ (k: Know) => Fact(k, p, q), e, d.w.known(Name::reg(b), Name::reg(a), p, q, at_b, at_a)),
+            Inr(e) =>
+                along(λ (k: Know) => Fact(k, p, q), e, d.w.facts.known(Name::reg(b), Name::reg(a), p, q, at_b, at_a)),
         })
     }
 
@@ -209,7 +210,7 @@ namespace Places {
                 λ (e: Path) => (i: ℕ) → (c: Path) → i < k → Under(c, e) → Under(c, [i]) → Listed(L.js, i) → Empty;
             let first: Out(p) := λ i c low one two h => match told_bool(is_apart(f.know(Name::reg(y), Name::root(i)))) {
                 Inl(yes) =>
-                    not_both_under(c, fact_apart(_, p, [i], yes, w.known(Name::reg(y), Name::root(i), p, [i], at_y, Refl())), one, two),
+                    not_both_under(c, fact_apart(_, p, [i], yes, w.facts.known(Name::reg(y), Name::root(i), p, [i], at_y, Refl())), one, two),
                 Inr(no) => {
                     let i_ := F.good.owners(i, low);
                     let is_ :=
@@ -227,7 +228,7 @@ namespace Places {
                     (
                         match told_bool(is_apart(f.know(Name::root(i), Name::reg(r)))) {
                             Inl(yes) =>
-                                fact_apart(_, q, z, yes, w.known(Name::root(i), Name::reg(r), q, z, held, at_r)),
+                                fact_apart(_, q, z, yes, w.facts.known(Name::root(i), Name::reg(r), q, z, held, at_r)),
                             Inr(no) => {
                                 let is_ :=
                                     read_pair(k, t.rows, Name::root(i), Name::reg(now(t)(r)), i, up(k, now(t)(r)), low_(i, low), Refl(), i_, there_).trans(pair_back(F.good, up(k, now(t)(r)), i, there_, i_).symm);
@@ -236,7 +237,7 @@ namespace Places {
                         },
                         λ j c2 less one two h => match told_bool(is_apart(f.know(Name::root(i), Name::root(j)))) {
                             Inl(yes) =>
-                                not_both_under(c2, fact_apart(_, q, [j], yes, w.known(Name::root(i), Name::root(j), q, [j], held, Refl())), one, two),
+                                not_both_under(c2, fact_apart(_, q, [j], yes, w.facts.known(Name::root(i), Name::root(j), q, [j], held, Refl())), one, two),
                             Inr(no) => {
                                 let j_ := F.good.owners(j, less);
                                 let is_ :=

@@ -1329,7 +1329,7 @@ namespace Places::Short {
         let G := routines(P);
         match d {
             0 =>
-                λ s0 k firm ways c => code_right(sigs(P), O, Meaning(G, 0), Machinery(G, 0), k, firm, ways, λ c t _ => unless_right(_, _, λ _ => step_right(t, _, λ _ _ => Empty, λ _ _ => Empty, λ _ _ _ _ _ no => false_elim(no))), λ o t F => ops_right(sigs(P), k, firm, ways, o, t, F, Meaning(G, 0), Machinery(G, 0), λ _ _ h => h, λ _ _ h => h), SameNumbers::mk(λ _ _ _ _ _ _ w r n h => w.words(r, n, h)), c),
+                λ s0 k firm ways c => code_right(sigs(P), O, Meaning(G, 0), Machinery(G, 0), k, firm, ways, λ c t _ => unless_right(_, _, λ _ => step_right(t, _, λ _ _ => Empty, λ _ _ => Empty, λ _ _ _ _ _ no => false_elim(no))), λ o t F => ops_right(sigs(P), k, firm, ways, o, t, F, Meaning(G, 0), Machinery(G, 0), λ _ _ h => h, λ _ _ h => h), SameNumbers::mk(λ _ _ _ _ _ _ w r n h => w.state.words(r, n, h)), c),
             d + 1 with (ih) => λ s0 k firm ways c => code_right(
                 sigs(P),
                 O,
@@ -1345,7 +1345,7 @@ namespace Places::Short {
                     along(λ (u: State) => Went(k, begun(ways, s0), firm, what(k, do_call(k, ahead(k, t, loose_lent(g, c)), g, c)), s, m, at_, u, Machinery(G, Succ(d)).call(c)(m)), is_, checked_call(L.goes.fine, firm, ways, world_weaker(L.less, w), c, g, O.starts_(c.routine), O.ends(c.routine), ok, sent, _, _, body_right(P, d, O, P(c.routine), pass(c.routine), ih), v, run))
                 })),
                 λ o t F => ops_right(sigs(P), k, firm, ways, o, t, F, Meaning(G, Succ(d)), Machinery(G, Succ(d)), λ _ _ h => h, λ _ _ h => h),
-                SameNumbers::mk(λ _ _ _ _ _ _ w r n h => w.words(r, n, h)),
+                SameNumbers::mk(λ _ _ _ _ _ _ w r n h => w.state.words(r, n, h)),
                 c,
             ),
         }

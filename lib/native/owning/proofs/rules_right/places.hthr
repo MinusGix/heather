@@ -377,8 +377,8 @@ namespace Places {
         i: ℕ, c: Path,
     ): There(t, [i, ..c]) → (There(t, c) → ∃ j: ℕ, (j < k) × Under(c, [j])) → ∃ j: ℕ, (j < k) × Under([i, ..c], [j]) {
         match c {
-            [] => λ h _ => ⟨i, (l.no_more(i, h), under_self([i]))⟩,
-            [j, ..c] => λ h ih => match l.up(i, j, c, h) {
+            [] => λ h _ => ⟨i, (l.shape.no_more(i, h), under_self([i]))⟩,
+            [j, ..c] => λ h ih => match l.shape.up(i, j, c, h) {
                 Inl(up) => {
                     let in_ := ih(there_(t, [j, ..c], _, up.proof.fst, ()));
                     ⟨in_.witness, (in_.proof.fst, under_child(_, _, i, in_.proof.snd))⟩
@@ -395,7 +395,7 @@ namespace Places {
         c: Path,
     ): There(t, c) → ∃ j: ℕ, (j < k) × Under(c, [j]) {
         match c {
-            [] => λ h => match h(l.top) {},
+            [] => λ h => match h(l.shape.top) {},
             [i, ..c] with (ih) => λ h => owner_of(l, i, c, h, ih),
         }
     }

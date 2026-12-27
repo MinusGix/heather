@@ -71,7 +71,7 @@ namespace Places {
 
     fn Sits(v: Cell) → Sort { (q: Path) → (a, n: ℕ) → v = Cell::part(q, a, n) → 0 < n → q = [] → Empty }
 
-    struct Lies(k: ℕ, fixed: ℕ → Bool, t: Tree, at_: Path → Adr, m: Memory) {
+    struct CellLayout(fixed: ℕ → Bool, t: Tree, at_: Path → Adr, m: Memory) {
         number: (c: Path) → (n: ℕ) → t(c) = Cell::num(n) → m.at(at_(c)) = Word::num(n),
         points: (c: Path) → (n: ℕ) → t(c) = Cell::node(n) → m.at(at_(c)) = Word::adr(at_([0, ..c])),
         row: (c: Path) → (n: ℕ) → t(c) = Cell::node(n) → (i: ℕ) → at_([i, ..c]) = Adr::mk(at_([0, ..c]).block, i),
@@ -79,6 +79,9 @@ namespace Places {
         apart: (c, d: Path) → There(t, c) → There(t, d) → at_(c) = at_(d) → c = d ∨ BothFixed(fixed, c, d),
         // A block has the cells of one node and nothing else.
         own: (c: Path) → (n: ℕ) → t(c) = Cell::node(n) → (d: Path) → There(t, d) → at_(d).block = at_([0, ..c]).block → (∃ i: ℕ, d = [i, ..c]) ∨ BothFixed(fixed, c, d),
+    }
+
+    struct TreeShape(k: ℕ, t: Tree) {
         // The trees are trees: `k` owners, and the cells of each node. If a slice was lent, its owner has
         // no cell of its own. Only the cells of the slice are there.
         top: t([]) = Cell::none,
@@ -87,6 +90,11 @@ namespace Places {
         // The cells of a slice are cells of a node, and not the owners' own.
         seated: (c: Path) → Sits(t(c)),
         down: (c: Path) → (n: ℕ) → t(c) = Cell::node(n) → ∀ i <= n, There(t, [i, ..c]),
+    }
+
+    struct Lies(k: ℕ, fixed: ℕ → Bool, t: Tree, at_: Path → Adr, m: Memory) {
+        layout: CellLayout(fixed, t, at_, m),
+        shape: TreeShape(k, t),
     }
 
     fn Live(t: Tree, at_: Path → Adr, p: Path, w: Word) → Sort { There(t, p) × (w = Word::adr(at_(p))) }
@@ -116,13 +124,15 @@ namespace Places {
         fixed: ℕ → Bool,
     }
 
-    struct World(k: ℕ, s0: Start, f: Facts, s: State, m: Machine, at_: Path → Adr) {
-        lies: Lies(k, s0.fixed, s.tree, at_, m.mem),
+    struct StateSync(s0: Start, s: State, m: Machine, at_: Path → Adr) {
         same_: (j: ℕ) → (c: Path) → s0.fixed(j) → Under(c, [j]) → s.tree(c) = s0.state.tree(c),
         roots: (j: ℕ) → There(s.tree, [j]) → m.roots(j) = at_([j]),
         still: (j: ℕ) → There(s.tree, [j]) → There(s0.state.tree, [j]),
         sits: (r: ℕ) → Sits(s.regs(r)),
         words: (r, n: ℕ) → s.regs(r) = Cell::num(n) → m.regs(r) = Word::num(n),
+    }
+
+    struct OwnershipFacts(k: ℕ, s0: Start, f: Facts, s: State, m: Machine, at_: Path → Adr) {
         // A name that may be used holds the present address of its place.
         live: (r: ℕ) → f.use_(Name::reg(r)) → Leads(s.tree, at_, s.regs(r), m.regs(r)),
         stored: (j: ℕ) → (c: Path) → f.use_(Name::root(j)) → Under(c, [j]) → Leads(s.tree, at_, s.tree(c), m.mem.at(at_(c))),
@@ -131,6 +141,12 @@ namespace Places {
         born: (x: Name) → (p: Path) → Holds(s, x, p) → Born(k, s0.state, f.not_from(x), p),
         // There is something in a register that may be used.
         holds: (r: ℕ) → f.use_(Name::reg(r)) → s.regs(r) = Cell::none → Empty,
+    }
+
+    struct World(k: ℕ, s0: Start, f: Facts, s: State, m: Machine, at_: Path → Adr) {
+        lies: Lies(k, s0.fixed, s.tree, at_, m.mem),
+        state: StateSync(s0, s, m, at_),
+        facts: OwnershipFacts(k, s0, f, s, m, at_),
     }
 
     // An address in memory that a run can't write to: these trees don't use it, or only for reading.

@@ -454,7 +454,7 @@ namespace Native::Owning::Whole {
         have low1: 1 < 2 := by omega;
         have le0: 0 <= 1 := by omega;
         have le1: 1 <= 1 := by omega;
-        Places::Lies::mk(numbers, nodes(λ c _ => memory().at(lies_at(c)) = Places::Word::adr(lies_at([0, ..c])), Refl()), nodes(λ c _ => (i: ℕ) → lies_at([i, ..c]) = Places::Adr::mk(lies_at([0, ..c]).block, i), λ _ => Refl()), at_each(λ (c: Places::Path) => memory().used(lies_at(c).block), Refl(), Refl(), Refl(), Refl()), λ c d at_c at_d => four_apart(fixed)(c, at_c, d, at_d), nodes(λ c _ => (d: Places::Path) → Places::There(t(), d) → lies_at(d).block = lies_at([0, ..c]).block → (∃ i: ℕ, d = [i, ..c]) ∨ Places::BothFixed(fixed, c, d), own_block(fixed)), Refl(), λ j here => at_each(OwnTop, low0, low1, (), ())([j], here), λ i j c here => at_each(UpFrom, (), (), Inl(⟨1, (Refl(), le0)⟩), Inl(⟨1, (Refl(), le1)⟩))([i, j, ..c], here), λ c => plain_sits(_, all_plain(c)), nodes(λ c n => ∀ i <= n, Places::There(t(), [i, ..c]), two_cells))
+        Places::Lies::mk(Places::CellLayout::mk(numbers, nodes(λ c _ => memory().at(lies_at(c)) = Places::Word::adr(lies_at([0, ..c])), Refl()), nodes(λ c _ => (i: ℕ) → lies_at([i, ..c]) = Places::Adr::mk(lies_at([0, ..c]).block, i), λ _ => Refl()), at_each(λ (c: Places::Path) => memory().used(lies_at(c).block), Refl(), Refl(), Refl(), Refl()), λ c d at_c at_d => four_apart(fixed)(c, at_c, d, at_d), nodes(λ c _ => (d: Places::Path) → Places::There(t(), d) → lies_at(d).block = lies_at([0, ..c]).block → (∃ i: ℕ, d = [i, ..c]) ∨ Places::BothFixed(fixed, c, d), own_block(fixed))), Places::TreeShape::mk(Refl(), λ j here => at_each(OwnTop, low0, low1, (), ())([j], here), λ i j c here => at_each(UpFrom, (), (), Inl(⟨1, (Refl(), le0)⟩), Inl(⟨1, (Refl(), le1)⟩))([i, j, ..c], here), λ c => plain_sits(_, all_plain(c)), nodes(λ c n => ∀ i <= n, Places::There(t(), [i, ..c]), two_cells)))
     }
 
     // Whatever a table says is true here, since nothing holds a reference.
@@ -465,7 +465,7 @@ namespace Native::Owning::Whole {
             reg(_) => λ no => no,
             root(_) => λ h => plain_points(_, p, all_plain(h.witness), h.proof.snd),
         };
-        Places::World::mk(they_lie(fixed), λ _ _ _ _ => Refl(), λ _ _ => Refl(), λ _ there_ => there_, λ _ => plain_sits(_, Refl()), λ _ _ e => cong_fn(number_in, e), λ _ _ => (), λ _ c _ _ => plain_leads(lies_at, _, _, all_plain(c)), λ x _ p _ h _ => false_elim(nothing(x, p, h)), λ _ _ c _ p _ _ _ _ _ h _ => false_elim(plain_points(_, p, all_plain(c), h)), λ x p h => false_elim(nothing(x, p, h)), λ _ _ no => impossible_ft(cong_fn(is_none, no)))
+        Places::World::mk(they_lie(fixed), Places::StateSync::mk(λ _ _ _ _ => Refl(), λ _ _ => Refl(), λ _ there_ => there_, λ _ => plain_sits(_, Refl()), λ _ _ e => cong_fn(number_in, e)), Places::OwnershipFacts::mk(λ _ _ => (), λ _ c _ _ => plain_leads(lies_at, _, _, all_plain(c)), λ x _ p _ h _ => false_elim(nothing(x, p, h)), λ _ _ c _ p _ _ _ _ _ h _ => false_elim(plain_points(_, p, all_plain(c), h)), λ x p h => false_elim(nothing(x, p, h)), λ _ _ no => impossible_ft(cong_fn(is_none, no))))
     }
 
     theorem owns_all(n: ℕ): Places::Owned(n, begin()) {

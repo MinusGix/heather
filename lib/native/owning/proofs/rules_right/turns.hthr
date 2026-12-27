@@ -27,24 +27,24 @@ namespace Places {
         match x {
             reg(a) => match y {
                 reg(b) => λ h => {
-                    have kn := w.known(Name::reg(a), Name::reg(b), p, q, one, two);
+                    have kn := w.facts.known(Name::reg(a), Name::reg(b), p, q, one, two);
                     rw(is_apart_(_, Bool::and_true_split(_, _, h).left)) in kn;
                     kn
                 },
                 root(j) => λ h => apart_flip({
-                    have kn := w.known(Name::root(j), Name::reg(a), q, p, two, one);
+                    have kn := w.facts.known(Name::root(j), Name::reg(a), q, p, two, one);
                     rw(is_apart_(_, h)) in kn;
                     kn
                 }),
             },
             root(i) => match y {
                 reg(b) => λ h => {
-                    have kn := w.known(Name::root(i), Name::reg(b), p, q, one, two);
+                    have kn := w.facts.known(Name::root(i), Name::reg(b), p, q, one, two);
                     rw(is_apart_(_, h)) in kn;
                     kn
                 },
                 root(j) =>
-                    λ h => w.split(
+                    λ h => w.facts.split(
                         i,
                         j,
                         one.witness,
@@ -408,7 +408,7 @@ namespace Places {
         h: Points(s.tree(c), p),
         g: Points(s.tree(e), q),
     ): Apart(p, q) {
-        w.split(i, i, c, e, p, q, or_right(_, _, writes, Bool::and_true_split(_, _, one).right), differ, a, b, h, g)
+        w.facts.split(i, i, c, e, p, q, or_right(_, _, writes, Bool::and_true_split(_, _, one).right), differ, a, b, h, g)
     }
 
     // # Knowing less
@@ -432,23 +432,17 @@ namespace Places {
         h: Weaker(g, f),
         w: World(k, s0, f, s, m, at_),
     ): World(k, s0, g, s, m, at_) {
-        World::mk(
-            w.lies,
-            w.same_,
-            w.roots,
-            w.still,
-            w.sits,
-            w.words,
-            λ r u => w.live(r, h.use_(_, u)),
-            λ j c u => w.stored(j, c, h.use_(_, u)),
-            λ x y p q a b => h.know(x, y, p, q, w.known(x, y, p, q, a, b)),
-            λ i j c e p q u => w.split(i, j, c, e, p, q, h.split(i, j, u)),
+        World::mk(w.lies, StateSync::mk(w.state.same_, w.state.roots, w.state.still, w.state.sits, w.state.words), OwnershipFacts::mk(
+            λ r u => w.facts.live(r, h.use_(_, u)),
+            λ j c u => w.facts.stored(j, c, h.use_(_, u)),
+            λ x y p q a b => h.know(x, y, p, q, w.facts.known(x, y, p, q, a, b)),
+            λ i j c e p q u => w.facts.split(i, j, c, e, p, q, h.split(i, j, u)),
             λ x p a => {
-                let b := w.born(x, p, a);
+                let b := w.facts.born(x, p, a);
                 Born::mk(b.z, b.q, not_true(_, λ yes => impossible_tf(Eq::trans(h.not_from(x, b.z, yes), b.maybe))), b.from_, b.under)
             },
-            λ r u => w.holds(r, h.use_(_, u)),
-        )
+            λ r u => w.facts.holds(r, h.use_(_, u)),
+        ))
     }
 
     // `named(r)` is the register that has the name `r` from now on.
@@ -468,23 +462,17 @@ namespace Places {
             reg(_) => λ _ h => h,
             root(_) => λ _ h => h,
         };
-        World::mk(
-            w.lies,
-            w.same_,
-            w.roots,
-            w.still,
-            λ r => w.sits(named(r)),
-            λ r => w.words(named(r)),
-            λ r => w.live(named(r)),
-            w.stored,
-            λ x y p q h g => w.known(_, _, p, q, holds(x, p, h), spot(y, q, g)),
-            w.split,
+        World::mk(w.lies, StateSync::mk(w.state.same_, w.state.roots, w.state.still, λ r => w.state.sits(named(r)), λ r => w.state.words(named(r))), OwnershipFacts::mk(
+            λ r => w.facts.live(named(r)),
+            w.facts.stored,
+            λ x y p q h g => w.facts.known(_, _, p, q, holds(x, p, h), spot(y, q, g)),
+            w.facts.split,
             λ x p h => {
-                let b := w.born(_, p, holds(x, p, h));
+                let b := w.facts.born(_, p, holds(x, p, h));
                 Born::mk(b.z, b.q, b.maybe, b.from_, b.under)
             },
-            λ r => w.holds(named(r)),
-        )
+            λ r => w.facts.holds(named(r)),
+        ))
     }
 
     theorem le_fact(a, b: Know, p, q: Path): le_know(a, b) → Fact(b, p, q) → Fact(a, p, q) {
@@ -726,7 +714,8 @@ namespace Places {
     ): InLent(c, s, p) {
         let ⟨i, low, under⟩ := under_root(w.lies, p, there);
         match Bool::or_true_split(_, _, every_one(k, λ i => is_apart(f.know(x, Name::root(i))) || all_lent(k, f, not_slices(c), i), h, i, low)) {
-            Inl(e) => match surely_apart_(_, p, [i], e, w.known(x, Name::root(i), p, [i], holds, Refl()), under) {},
+            Inl(e) =>
+                match surely_apart_(_, p, [i], e, w.facts.known(x, Name::root(i), p, [i], holds, Refl()), under) {},
             Inr(e) => {
                 let ⟨n, a, is_, whole⟩ := lent_whole(k, f, i, not_slices(c), e);
                 let ⟨j, is_, open⟩ := open_at(c.lent, λ j => ! is_slice(c, j), n, a, is_);
@@ -735,7 +724,7 @@ namespace Places {
                 let at_a := ref_of(s.regs(a), ref_);
                 let q := place_of(s.regs(a));
                 let all_ :=
-                    whole_is(w, a, i, q, is_ref_of(_, ref_), leads_points(_, q, w.live(a, use_at(f, c.lent, use_, j, a, is_)), at_a), whole);
+                    whole_is(w, a, i, q, is_ref_of(_, ref_), leads_points(_, q, w.facts.live(a, use_at(f, c.lent, use_, j, a, is_)), at_a), whole);
                 InLent::mk(
                     j,
                     a,
@@ -787,12 +776,12 @@ namespace Places {
                     let go: (v: Cell) → s.regs(a) = v → Covered(n, ps, v) := λ v => match v {
                         ref(p) => λ e => {
                             have at_a: Points(s.regs(a), p) := points(e);
-                            lent_covers(c, s, lends.places, p, inside_right(w, c, use_, lends, Name::reg(a), p, at_a, leads_points(_, p, w.live(a, good), at_a), inside_))
+                            lent_covers(c, s, lends.places, p, inside_right(w, c, use_, lends, Name::reg(a), p, at_a, leads_points(_, p, w.facts.live(a, good), at_a), inside_))
                         },
                         part(q, x, m) => λ e lost => {
                             let some := not_none(m, part_lost(n, ps, q, x, m, lost).fst);
                             have at_a: Points(s.regs(a), [x + 0, ..q]) := { rw(e); ⟨0, (some, Refl())⟩ };
-                            lent_covers_part(c, s, lends.places, q, x, m, w.sits(a, q, x, m, e, some), inside_right(w, c, use_, lends, Name::reg(a), _, at_a, leads_points(_, _, w.live(a, good), at_a), inside_), lost)
+                            lent_covers_part(c, s, lends.places, q, x, m, w.state.sits(a, q, x, m, e, some), inside_right(w, c, use_, lends, Name::reg(a), _, at_a, leads_points(_, _, w.facts.live(a, good), at_a), inside_), lost)
                         },
                         none => λ _ => (),
                         num(_) => λ _ => (),
@@ -807,16 +796,16 @@ namespace Places {
                 let ⟨q, holds, below_⟩ := point_of(z, in_, in_.j, under_ours(in_));
                 have at_a := holds;
                 rw(cong_fn(lent_value(s.regs), is_)) in at_a;
-                let ⟨j, low, under⟩ := under_root(w.lies, q, leads_points(_, q, w.live(a, good), at_a));
+                let ⟨j, low, under⟩ := under_root(w.lies, q, leads_points(_, q, w.facts.live(a, good), at_a));
                 let below_: Under(outer(ps)(z), [j]) := under_trans(_, q, _, below_, under);
                 let test :=
                     every_one(k, λ j => not_in(f, a, j) || stays_inside(k, f, not_slices(c), Name::root(j)), all_at(c.lent, λ a => every(k, λ j => not_in(f, a, j) || stays_inside(k, f, not_slices(c), Name::root(j))), trees, in_.j, a, is_), j, low);
                 let inside_: (p: Path) → Points(s.tree(outer(ps)(z)), p) → InLent(c, s, p) := λ p h => match Bool::or_true_split(_, _, test) {
                     Inl(no) =>
-                        match surely_apart_(_, q, [j], no, w.known(Name::reg(a), Name::root(j), q, [j], at_a, Refl()), under) {},
+                        match surely_apart_(_, q, [j], no, w.facts.known(Name::reg(a), Name::root(j), q, [j], at_a, Refl()), under) {},
                     Inr(yes) => {
                         let ⟨good, inside_⟩ := Bool::and_true_split(_, _, yes);
-                        inside_right(w, c, use_, lends, Name::root(j), p, ⟨outer(ps)(z), (below_, h)⟩, leads_points(_, p, w.stored(j, _, good, below_), h), inside_)
+                        inside_right(w, c, use_, lends, Name::root(j), p, ⟨outer(ps)(z), (below_, h)⟩, leads_points(_, p, w.facts.stored(j, _, good, below_), h), inside_)
                     },
                 };
                 let go: (v: Cell) → s.tree(outer(ps)(z)) = v → Covered(n, ps, v) := λ v => match v {
@@ -830,7 +819,7 @@ namespace Places {
                             q,
                             x,
                             m,
-                            w.lies.seated(_, q, x, m, e, some),
+                            w.lies.shape.seated(_, q, x, m, e, some),
                             inside_(_, { rw(e); ⟨0, (some, Refl())⟩ }),
                             lost,
                         )

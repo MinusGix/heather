@@ -793,7 +793,7 @@ namespace Places {
             Inl(up) => {
                 have there := s.there;
                 rw(outer_step(ps, i, [j, ..c], ours_some(up))) in there;
-                match lies_in(l, i, _, lent_some(a, l.top, _, up), there) {
+                match lies_in(l, i, _, lent_some(a, l.shape.top, _, up), there) {
                     Inl(node) => {
                         let ⟨last, is_, fits⟩ := node;
                         Inl(⟨last, (inside_in(ps, t, up).trans(cong_fn(into(n, ps), is_)), fits)⟩)
@@ -802,7 +802,7 @@ namespace Places {
                         let ⟨x, is_, none_⟩ := slice;
                         match match at_edge(j, c, up) {
                             Inl(more) =>
-                                lent_some(a, l.top, c, more, same_tail(outer_step(ps, j, c, ours_some(more)).symm.trans(is_.fst))),
+                                lent_some(a, l.shape.top, c, more, same_tail(outer_step(ps, j, c, ours_some(more)).symm.trans(is_.fst))),
                             Inr(edge) => a.there(j, c, edge, none_),
                         } {}
                     },
@@ -860,52 +860,50 @@ namespace Places {
         let step: (c: Path) → Ours(n, ps, c) → (i: ℕ) → at_(outer(ps)([i, ..c])) = at_([i, ..outer(ps)(c)]) :=
             λ c h i => cong_fn(at_, outer_step(ps, i, c, ours_some(h)));
         Lies::mk(
-            λ c i h => {
-                let s := seen(t, c, there_(inside(n, ps, t), c, _, h, ()));
-                l.number(_, i, into_num(n, ps, _, i, s.is_.symm.trans(h)))
-            },
-            λ c i h => {
-                let two := node_(c, i, h);
-                Eq::trans(l.points(_, i, two.snd), cong_fn(λ (a: Adr) => Word::adr(a), step(c, two.fst, 0)))
-            },
-            λ c i h j => {
-                let two := node_(c, i, h);
-                Eq::trans(step(c, two.fst, j), Eq::trans(l.row(_, i, two.snd, j), cong_fn(λ (a: Adr) => Adr::mk(a.block, j), step(c, two.fst, 0))))
-            },
-            λ c h => l.used(_, seen(t, c, h).there),
-            λ c d h g e => {
-                let one := seen(t, c, h);
-                let two := seen(t, d, g);
-                match l.apart(_, _, one.there, two.there, e) {
-                    Inl(e) => outer_inj(a, c, d, one.in_, two.in_, e),
-                    Inr(both) => Inr((stays(c, one.in_, both.fst), stays(d, two.in_, both.snd))),
-                }
-            },
-            λ c i h d g e => {
-                let two := node_(c, i, h);
-                let s := seen(t, d, g);
-                match l.own(_, i, two.snd, _, s.there, e.trans(cong_fn(λ (a: Adr) => a.block, step(c, two.fst, 0)))) {
-                    Inl(own) => {
-                        let ⟨j, is_⟩ := own;
-                        match outer_inj(a, d, [j, ..c], s.in_, ours_child(c, j, two.fst), is_.trans(outer_step(ps, j, c, ours_some(two.fst)).symm)) {
-                            Inl(is_) => Inl(⟨j, is_⟩),
-                            Inr(both) => Inr((fixed_above(two.fst, both.snd), both.fst)),
-                        }
-                    },
-                    Inr(both) => Inr((stays(c, two.fst, both.fst), stays(d, s.in_, both.snd))),
-                }
-            },
-            Refl(),
-            λ j h => in_single(j, ours_in(inside_there(ps, t, [j], h))),
-            λ i j c h => up_inside(l, n, ps, a, i, j, c, h),
-            λ c => on_both(_, _, _, Sits, sits_in(n, ps, _), no_part(())),
-            λ c i h j fits => {
+            CellLayout::mk(
+                λ c i h => {
+                    let s := seen(t, c, there_(inside(n, ps, t), c, _, h, ()));
+                    l.layout.number(_, i, into_num(n, ps, _, i, s.is_.symm.trans(h)))
+                },
+                λ c i h => {
+                    let two := node_(c, i, h);
+                    Eq::trans(l.layout.points(_, i, two.snd), cong_fn(λ (a: Adr) => Word::adr(a), step(c, two.fst, 0)))
+                },
+                λ c i h j => {
+                    let two := node_(c, i, h);
+                    Eq::trans(step(c, two.fst, j), Eq::trans(l.layout.row(_, i, two.snd, j), cong_fn(λ (a: Adr) => Adr::mk(a.block, j), step(c, two.fst, 0))))
+                },
+                λ c h => l.layout.used(_, seen(t, c, h).there),
+                λ c d h g e => {
+                    let one := seen(t, c, h);
+                    let two := seen(t, d, g);
+                    match l.layout.apart(_, _, one.there, two.there, e) {
+                        Inl(e) => outer_inj(a, c, d, one.in_, two.in_, e),
+                        Inr(both) => Inr((stays(c, one.in_, both.fst), stays(d, two.in_, both.snd))),
+                    }
+                },
+                λ c i h d g e => {
+                    let two := node_(c, i, h);
+                    let s := seen(t, d, g);
+                    match l.layout.own(_, i, two.snd, _, s.there, e.trans(cong_fn(λ (a: Adr) => a.block, step(c, two.fst, 0)))) {
+                        Inl(own) => {
+                            let ⟨j, is_⟩ := own;
+                            match outer_inj(a, d, [j, ..c], s.in_, ours_child(c, j, two.fst), is_.trans(outer_step(ps, j, c, ours_some(two.fst)).symm)) {
+                                Inl(is_) => Inl(⟨j, is_⟩),
+                                Inr(both) => Inr((fixed_above(two.fst, both.snd), both.fst)),
+                            }
+                        },
+                        Inr(both) => Inr((stays(c, two.fst, both.fst), stays(d, s.in_, both.snd))),
+                    }
+                },
+            ),
+            TreeShape::mk(Refl(), λ j h => in_single(j, ours_in(inside_there(ps, t, [j], h))), λ i j c h => up_inside(l, n, ps, a, i, j, c, h), λ c => on_both(_, _, _, Sits, sits_in(n, ps, _), no_part(())), λ c i h j fits => {
                 let two := node_(c, i, h);
                 there_inside(t, covered, _, ours_child(c, j, two.fst), {
                     rw(-(outer_step(ps, j, c, ours_some(two.fst)).symm));
-                    l.down(_, i, two.snd, j, fits)
+                    l.shape.down(_, i, two.snd, j, fits)
                 })
-            },
+            }),
         )
     }
 
@@ -1024,7 +1022,7 @@ namespace Places {
     ): PlaceAt(f, s, m, at_, c, j) {
         let ⟨a, is_⟩ := arg_there(c.lent, j, low);
         let holds: s.regs(a) = spots(s, c)(j) := cong_fn(lent_value(s.regs), is_);
-        PlaceAt::mk(a, is_, holds, { rw(-holds); w.live(a, ok.use_(j, a, is_)) })
+        PlaceAt::mk(a, is_, holds, { rw(-holds); w.facts.live(a, ok.use_(j, a, is_)) })
     }
 
     theorem leads_points(
@@ -1086,7 +1084,7 @@ namespace Places {
             rw(Option::some_inj(_, _, one.is_.symm.trans(is_a))) in p;
             have q := two.holds;
             rw(Option::some_inj(_, _, two.is_.symm.trans(is_b))) in q;
-            have apart := w.known(Name::reg(a), Name::reg(b), _, _, p, q);
+            have apart := w.facts.known(Name::reg(a), Name::reg(b), _, _, p, q);
             rw(far) in apart;
             apart_flip(apart_under(_, _, _, two.under, apart_flip(apart_under(_, _, _, one.under, apart))))
         }
@@ -1148,9 +1146,9 @@ namespace Places {
         let ⟨j, low, root⟩ := under_root(w.lies, p, there);
         let in_ := is_in(w, a, p, holds, j, root);
         let u := under_trans(c, p, [j], u, root);
-        (λ may => w.stored(j, c, or_right(_, _, in_, every_one(k, λ j => not_in(f, a, j) || f.use_(Name::root(j)), may, j, low)), u), λ y q d is_ h => meet_all_one(k, λ j => Bool::select(not_in(f, a, j), Know::apart, f.know(Name::root(j), y)), q, d, j, low, {
+        (λ may => w.facts.stored(j, c, or_right(_, _, in_, every_one(k, λ j => not_in(f, a, j) || f.use_(Name::root(j)), may, j, low)), u), λ y q d is_ h => meet_all_one(k, λ j => Bool::select(not_in(f, a, j), Know::apart, f.know(Name::root(j), y)), q, d, j, low, {
             rw(-(side_false(_, Know::apart, f.know(Name::root(j), y), in_).symm));
-            w.known(Name::root(j), y, q, d, ⟨c, (u, is_)⟩, h)
+            w.facts.known(Name::root(j), y, q, d, ⟨c, (u, is_)⟩, h)
         }))
     }
 
@@ -1380,7 +1378,7 @@ namespace Places {
         low: j < k,
         root: Under(p, [j]),
     ): ¬holds_none(k, f, i) {
-        λ h => impossible_tf(Eq::trans(every_one(k, λ j => is_apart(f.know(Name::root(i), Name::root(j))), h, j, low), not_apart(_, p, [j], w.known(Name::root(i), Name::root(j), p, [j], ⟨c, (u, is_)⟩, Refl()), root)))
+        λ h => impossible_tf(Eq::trans(every_one(k, λ j => is_apart(f.know(Name::root(i), Name::root(j))), h, j, low), not_apart(_, p, [j], w.facts.known(Name::root(i), Name::root(j), p, [j], ⟨c, (u, is_)⟩, Refl()), root)))
     }
 
     // Two cells of the routine that may be one for the caller, and hold a place.
@@ -1479,90 +1477,95 @@ namespace Places {
         let n := count(c);
         World::mk(
             lies_inside(w.lies, n, ps, lent_right(w, c, ok_), fit.stored, stays_fixed(w, c, ok_, stays)),
-            λ _ _ _ _ => Refl(),
-            λ j there => {
-                let in_ := inside_there(ps, s.tree, [j], there);
-                let at := place_at(w, c, ok_, j, in_single(j, ours_in(in_)));
-                let live: Live(s.tree, at_, place_of(ps(j)), m.regs(at.a)) := {
-                    let go: (v: Cell) → is_ref(v) → Leads(s.tree, at_, v, m.regs(at.a)) → Live(s.tree, at_, place_of(v), m.regs(at.a)) := λ v => match v {
-                        ref(_) => λ _ h => h,
-                        _ => λ no => impossible_ft(no),
+            StateSync::mk(
+                λ _ _ _ _ => Refl(),
+                λ j there => {
+                    let in_ := inside_there(ps, s.tree, [j], there);
+                    let at := place_at(w, c, ok_, j, in_single(j, ours_in(in_)));
+                    let live: Live(s.tree, at_, place_of(ps(j)), m.regs(at.a)) := {
+                        let go: (v: Cell) → is_ref(v) → Leads(s.tree, at_, v, m.regs(at.a)) → Live(s.tree, at_, place_of(v), m.regs(at.a)) := λ v => match v {
+                            ref(_) => λ _ h => h,
+                            _ => λ no => impossible_ft(no),
+                        };
+                        go(_, in_.lent, at.live)
                     };
-                    go(_, in_.lent, at.live)
-                };
-                from_some(_, Adr::mk(0, 0), λ a => address_of(m.regs(a)), at.a, at.is_).trans(cong_fn(address_of, live.snd))
-            },
-            λ _ there => there,
-            λ r => from_passed(Sits, arg(c.passed, r), Cell::none, λ a => into(n, ps, s.regs(a)), no_part(()), λ a _ => sits_in(n, ps, s.regs(a))),
-            λ r i h => {
-                let go: (o: Option<ℕ>) → from_arg(o, Cell::none, λ a => into(n, ps, s.regs(a))) = Cell::num(i) → from_arg(o, Word::num(0), m.regs) = Word::num(i) := λ o => match o {
-                    None => λ h => match some_ne_none((), h.symm) {},
-                    Some(a) => λ h => w.words(a, i, into_num(n, ps, _, i, h)),
-                };
-                go(_, h)
-            },
-            λ r may => {
-                let go: (o: Option<ℕ>) → from_arg(o, false, λ a => f.use_(Name::reg(a))) → Leads(inside(n, ps, s.tree), λ q => at_(outer(ps)(q)), from_arg(o, Cell::none, λ a => into(n, ps, s.regs(a))), from_arg(o, Word::num(0), m.regs)) := λ o => match o {
-                    None => λ _ => (),
-                    Some(a) => λ may => leads_in(s.tree, at_, fit.stored, _, _, w.live(a, may)),
-                };
-                go(_, may)
-            },
-            λ j z may u => leads_if(_, _, _, _, λ there => {
-                let see := seen(s.tree, z, there);
-                let at := lent_at(w, c, ok_, z, see.in_, j, u);
-                let live :=
-                    around(w, at.a, at.p, outer(ps)(z), at.holds, at.there, at.under).fst(from_some(_, true, λ a => use_around(k, f, a), at.a, at.is_).symm.trans(may));
-                rw(enter, see.is_);
-                leads_in(s.tree, at_, fit.stored, _, _, live)
-            }),
-            λ x y p q h g => by_arg(who(c, y), λ (z: Know) => Fact(z, p, q), unset(y), _, unset_right(c, s, y, p, q, g), λ b is_ => match x {
-                reg(r) => {
-                    let K := from_arg(arg(c.passed, r), Know::apart, λ a => f.know(Name::reg(a), Name::reg(b)));
-                    let go: (o: Option<ℕ>) → arg(c.passed, r) = o → ∃ a: ℕ, arg(c.passed, r) = Some(a) := λ o => match o {
-                        None => λ no => match unset_holds(c, s, r, p, no, h) {},
-                        Some(a) => λ i => ⟨a, i⟩,
-                    };
-                    let ⟨a, i⟩ := go(_, Refl());
-                    let held := passed_point(c, s, r, a, p, i, h);
-                    lift_fact(w, c, ok_, fit, K, p, held.fst, y, q, b, is_, g, λ q at_q => {
-                        rw(-(from_some(_, Know::apart, λ a => f.know(Name::reg(a), Name::reg(b)), a, i).symm));
-                        w.known(Name::reg(a), Name::reg(b), _, _, held.snd, at_q)
-                    })
+                    from_some(_, Adr::mk(0, 0), λ a => address_of(m.regs(a)), at.a, at.is_).trans(cong_fn(address_of, live.snd))
                 },
-                root(j) => {
-                    let K := from_arg(arg(c.lent, j), Know::nothing, λ a => row_around(k, f, a, Name::reg(b)));
-                    let ⟨z, u, h⟩ := h;
-                    let see := seen(s.tree, z, points_there(_, _, h));
-                    rw(enter, see.is_) in h;
-                    let o := into_points(_, p, h);
+                λ _ there => there,
+                λ r => from_passed(Sits, arg(c.passed, r), Cell::none, λ a => into(n, ps, s.regs(a)), no_part(()), λ a _ => sits_in(n, ps, s.regs(a))),
+                λ r i h => {
+                    let go: (o: Option<ℕ>) → from_arg(o, Cell::none, λ a => into(n, ps, s.regs(a))) = Cell::num(i) → from_arg(o, Word::num(0), m.regs) = Word::num(i) := λ o => match o {
+                        None => λ h => match some_ne_none((), h.symm) {},
+                        Some(a) => λ h => w.state.words(a, i, into_num(n, ps, _, i, h)),
+                    };
+                    go(_, h)
+                },
+            ),
+            OwnershipFacts::mk(
+                λ r may => {
+                    let go: (o: Option<ℕ>) → from_arg(o, false, λ a => f.use_(Name::reg(a))) → Leads(inside(n, ps, s.tree), λ q => at_(outer(ps)(q)), from_arg(o, Cell::none, λ a => into(n, ps, s.regs(a))), from_arg(o, Word::num(0), m.regs)) := λ o => match o {
+                        None => λ _ => (),
+                        Some(a) => λ may => leads_in(s.tree, at_, fit.stored, _, _, w.facts.live(a, may)),
+                    };
+                    go(_, may)
+                },
+                λ j z may u => leads_if(_, _, _, _, λ there => {
+                    let see := seen(s.tree, z, there);
                     let at := lent_at(w, c, ok_, z, see.in_, j, u);
-                    lift_fact(w, c, ok_, fit, K, p, o.fst, y, q, b, is_, g, λ q at_q => {
-                        rw(-(from_some(_, Know::nothing, λ a => row_around(k, f, a, Name::reg(b)), at.a, at.is_).symm));
-                        around(w, at.a, at.p, outer(ps)(z), at.holds, at.there, at.under).snd(Name::reg(b), _, q, o.snd, at_q)
-                    })
+                    let live :=
+                        around(w, at.a, at.p, outer(ps)(z), at.holds, at.there, at.under).fst(from_some(_, true, λ a => use_around(k, f, a), at.a, at.is_).symm.trans(may));
+                    rw(enter, see.is_);
+                    leads_in(s.tree, at_, fit.stored, _, _, live)
+                }),
+                λ x y p q h g => by_arg(who(c, y), λ (z: Know) => Fact(z, p, q), unset(y), _, unset_right(c, s, y, p, q, g), λ b is_ => match x {
+                    reg(r) => {
+                        let K := from_arg(arg(c.passed, r), Know::apart, λ a => f.know(Name::reg(a), Name::reg(b)));
+                        let go: (o: Option<ℕ>) → arg(c.passed, r) = o → ∃ a: ℕ, arg(c.passed, r) = Some(a) := λ o => match o {
+                            None => λ no => match unset_holds(c, s, r, p, no, h) {},
+                            Some(a) => λ i => ⟨a, i⟩,
+                        };
+                        let ⟨a, i⟩ := go(_, Refl());
+                        let held := passed_point(c, s, r, a, p, i, h);
+                        lift_fact(w, c, ok_, fit, K, p, held.fst, y, q, b, is_, g, λ q at_q => {
+                            rw(-(from_some(_, Know::apart, λ a => f.know(Name::reg(a), Name::reg(b)), a, i).symm));
+                            w.facts.known(Name::reg(a), Name::reg(b), _, _, held.snd, at_q)
+                        })
+                    },
+                    root(j) => {
+                        let K := from_arg(arg(c.lent, j), Know::nothing, λ a => row_around(k, f, a, Name::reg(b)));
+                        let ⟨z, u, h⟩ := h;
+                        let see := seen(s.tree, z, points_there(_, _, h));
+                        rw(enter, see.is_) in h;
+                        let o := into_points(_, p, h);
+                        let at := lent_at(w, c, ok_, z, see.in_, j, u);
+                        lift_fact(w, c, ok_, fit, K, p, o.fst, y, q, b, is_, g, λ q at_q => {
+                            rw(-(from_some(_, Know::nothing, λ a => row_around(k, f, a, Name::reg(b)), at.a, at.is_).symm));
+                            around(w, at.a, at.p, outer(ps)(z), at.holds, at.there, at.under).snd(Name::reg(b), _, q, o.snd, at_q)
+                        })
+                    },
+                }),
+                λ i j y z p q ok no one two h g => {
+                    let a := place_of_cell(w, c, ok_, y, p, i, one, h);
+                    let b := place_of_cell(w, c, ok_, z, q, j, two, g);
+                    let ok := from_some(_, false, _, a.a, a.arg_).symm.trans(ok);
+                    let ok := from_some(_, false, _, b.a, b.arg_).symm.trans(ok);
+                    let ⟨one_, ok⟩ := Bool::and_true_split(_, _, ok);
+                    let ok :=
+                        or_right(_, _, a.maybe, every_one(k, λ i => not_in(f, a.a, i) || every(k, λ j => not_in(f, b.a, j) || f.split(i, j)), ok, a.i, a.low));
+                    let ok :=
+                        or_right(_, _, b.maybe, every_one(k, λ j => not_in(f, b.a, j) || f.split(a.i, j), ok, b.i, b.low));
+                    fact_in(ps, Know::apart, p, q, ours_some(a.in_), ours_some(b.in_), w.facts.split(a.i, b.i, outer(ps)(y), outer(ps)(z), outer(ps)(p), outer(ps)(q), ok, λ e => no(outer_one(y, z, a.cell, b.cell, lent_one(w, c, ok_, i, j, y, z, p, q, a, b, one, two, one_), e)), a.under, b.under, a.is_, b.is_))
                 },
-            }),
-            λ i j y z p q ok no one two h g => {
-                let a := place_of_cell(w, c, ok_, y, p, i, one, h);
-                let b := place_of_cell(w, c, ok_, z, q, j, two, g);
-                let ok := from_some(_, false, _, a.a, a.arg_).symm.trans(ok);
-                let ok := from_some(_, false, _, b.a, b.arg_).symm.trans(ok);
-                let ⟨one_, ok⟩ := Bool::and_true_split(_, _, ok);
-                let ok :=
-                    or_right(_, _, a.maybe, every_one(k, λ i => not_in(f, a.a, i) || every(k, λ j => not_in(f, b.a, j) || f.split(i, j)), ok, a.i, a.low));
-                let ok :=
-                    or_right(_, _, b.maybe, every_one(k, λ j => not_in(f, b.a, j) || f.split(a.i, j), ok, b.i, b.low));
-                fact_in(ps, Know::apart, p, q, ours_some(a.in_), ours_some(b.in_), w.split(a.i, b.i, outer(ps)(y), outer(ps)(z), outer(ps)(p), outer(ps)(q), ok, λ e => no(outer_one(y, z, a.cell, b.cell, lent_one(w, c, ok_, i, j, y, z, p, q, a, b, one, two, one_), e)), a.under, b.under, a.is_, b.is_))
-            },
-            λ x p h => Born::mk(Source::name(x), p, cong_fn(Bool::not, self_source(x)), h, under_self(p)),
-            λ r may h => {
-                let go: (o: Option<ℕ>) → arg(c.passed, r) = o → from_arg(o, false, λ a => f.use_(Name::reg(a))) → from_arg(o, Cell::none, λ a => into(n, ps, s.regs(a))) = Cell::none → False := λ o => match o {
-                    None => λ _ may _ => impossible_ft(may),
-                    Some(a) => λ is_ may h => w.holds(a, may, into_nothing(n, ps, _, fit.passed(r, a, is_), h)),
-                };
-                go(_, Refl(), may, h)
-            },
+                λ x p h => Born::mk(Source::name(x), p, cong_fn(Bool::not, self_source(x)), h, under_self(p)),
+                λ r may h => {
+                    let go: (o: Option<ℕ>) → arg(c.passed, r) = o → from_arg(o, false, λ a => f.use_(Name::reg(a))) → from_arg(o, Cell::none, λ a => into(n, ps, s.regs(a))) = Cell::none → False := λ o => match o {
+                        None => λ _ may _ => impossible_ft(may),
+                        Some(a) =>
+                            λ is_ may h => w.facts.holds(a, may, into_nothing(n, ps, _, fit.passed(r, a, is_), h)),
+                    };
+                    go(_, Refl(), may, h)
+                },
+            ),
         )
     }
 }
