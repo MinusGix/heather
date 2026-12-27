@@ -406,21 +406,21 @@ namespace Native {
     }
 
     // What the program has of each thing with `m`, it has with `m'` as well.
-    fn Same_things(area, area': ℕ → Range, m, m': Memory) → Sort {
+    fn SameThings(area, area': ℕ → Range, m, m': Memory) → Sort {
         (k: Lent) → (v: k.Val()) → Lent::Lies(area, k)(v)(m) → Lent::Lies(area', k)(v)(m')
     }
 
-    theorem Same_things::of(
+    theorem SameThings::of(
         { area, area': ℕ → Range }, { m, m': Memory },
         common: area'(Lent::memory.area()) = area(Lent::memory.area()),
-        kept: (k: Lent) → Kept_thing(area, k, m, m'),
-    ): Same_things(area, area', m, m') {
+        kept: (k: Lent) → KeptThing(area, k, m, m'),
+    ): SameThings(area, area', m, m') {
         λ k v g => Lent::lies_renamed(area, area', map_eq(λ (r: Range) => r.start, _, _, common), k, v, m', Lent::lies_later(area, k, v, m, m', g, kept(k)))
     }
 
     theorem params_carried(
         area, area': ℕ → Range, s, u: Mach,
-        things: Same_things(area, area', s.mem, u.mem),
+        things: SameThings(area, area', s.mem, u.mem),
         us: List<Ty>,
     ):
         (vs: Vals(us))
@@ -460,7 +460,7 @@ namespace Native {
 
     theorem label_carried(
         area, area': ℕ → Range, s, u: Mach,
-        things: Same_things(area, area', s.mem, u.mem),
+        things: SameThings(area, area', s.mem, u.mem),
         a, b: ℕ, outs: Ways,
     ):
         (r: Left(outs))

@@ -105,7 +105,7 @@ namespace Native {
         { own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ,
         areas: List<ℕ>, m: Memory,
     ): Wrote(own, f, may, A, who, next, areas, m, m) {
-        Wrote::mk(λ _ _ _ _ _ => Refl(), λ k _ => Kept_thing::none(A.at_, k, m), OnlyMay::mk(λ _ _ _ => Refl(), λ k _ => Kept_thing::none(A.at_, k, m), λ _ _ => Refl()))
+        Wrote::mk(λ _ _ _ _ _ => Refl(), λ k _ => KeptThing::none(A.at_, k, m), OnlyMay::mk(λ _ _ _ => Refl(), λ k _ => KeptThing::none(A.at_, k, m), λ _ _ => Refl()))
     }
 
     theorem ran_nothing(
@@ -131,7 +131,7 @@ namespace Native {
         h: OnlyMay(own, f, may, A, a, b),
         g: OnlyMay(own, f, may, A, b, c),
     ): OnlyMay(own, f, may, A, a, c) {
-        OnlyMay::mk(λ la out far => g.bytes(la, out, far).trans(h.bytes(la, out, far)), λ k no => Kept_thing::then(h.things(k, no), g.things(k, no)), λ i no => g.others(i, no).trans(h.others(i, no)))
+        OnlyMay::mk(λ la out far => g.bytes(la, out, far).trans(h.bytes(la, out, far)), λ k no => KeptThing::then(h.things(k, no), g.things(k, no)), λ i no => g.others(i, no).trans(h.others(i, no)))
     }
 
     theorem wrote_then(
@@ -147,7 +147,7 @@ namespace Native {
             },
             λ k out => {
                 let two := neither(_, _, within_append(k.area(), xs, ys).symm.trans(out));
-                Kept_thing::then(h.things(k, two.fst), g.things(k, two.snd))
+                KeptThing::then(h.things(k, two.fst), g.things(k, two.snd))
             },
             only_then(A, a, b, c, h.outside, g.outside),
         )
@@ -266,7 +266,7 @@ namespace Native {
         { own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, n: ℕ,
         now: Versions, fits: Bool, w: Width, c: Bits(64), v: BitVec(bits(w)), s: Mach,
         h: low_part(w, c) = v,
-        clear: Clear_from(w, c),
+        clear: ClearFrom(w, c),
     ): ChosenRight(own, f, may, A, who, next, n, now, constant_word(fits, w, c, n), Ty::word(w), v, s) {
         match fits {
             true => no_code(A, who, next, n, now, true, _, _, _, s, λ _ _ => (h, clear), ()),
@@ -274,7 +274,7 @@ namespace Native {
                 Ran::mk(((), ()), by omega, λ k low => moved_other(n, k, c, s, chosen_not(n, k, above(k, n, low))), wrote_none(A, who, next, [], s.mem)),
                 λ at' below => {
                     let is_ := below(n, by omega).trans(moved_here(n, c, s));
-                    (map_eq(low_part(w), _, _, is_).trans(h), eq_subst_l(λ (x: Bits(64)) => Clear_from(w, x), is_, clear))
+                    (map_eq(low_part(w), _, _, is_).trans(h), eq_subst_l(λ (x: Bits(64)) => ClearFrom(w, x), is_, clear))
                 },
                 (),
             ),
@@ -291,7 +291,7 @@ namespace Native {
             ran_def(A, who, next, n, o, s, mem),
             λ at' below => {
                 let is_ := below(n, by omega).trans(put_same(s.at, n, _));
-                (map_eq(low_part(w), _, _, is_).trans(h), eq_subst_l(λ (x: Bits(64)) => Clear_from(high_after(o), x), is_, clear_after(o, s)))
+                (map_eq(low_part(w), _, _, is_).trans(h), eq_subst_l(λ (x: Bits(64)) => ClearFrom(high_after(o), x), is_, clear_after(o, s)))
             },
             (),
         )
@@ -509,8 +509,8 @@ namespace Native {
         have out_: ((la: Linear) → (A.at_(who(a)).Has(la) → Empty) → m.bytes.write(bytes_of(w), element(w, p, k).start, v)(la) = m.bytes(la)) :=
             λ la out => Bytewise::write_out(m.bytes, bytes_of(w), element(w, p, k).start, v, la, not_true(_, λ yes => out(in_(la, le_of_leb(_, _, yes)))));
         let m' := m.write(bytes_of(w), element(w, p, k).start, v);
-        have kept: ((k: Lent) → Kept_thing(A.at_, k, m, m')) :=
-            λ _ => Kept_thing::mk(Refl(), λ _ grows la in_ => out_(la, λ bad => A.clear(grows).areas(who(a), la, bad, in_)), λ _ had => had);
+        have kept: ((k: Lent) → KeptThing(A.at_, k, m, m')) :=
+            λ _ => KeptThing::mk(Refl(), λ _ grows la in_ => out_(la, λ bad => A.clear(grows).areas(who(a), la, bad, in_)), λ _ had => had);
         Wrote::mk(λ j low free la has => out_(la, λ bad => A.apart(who(a), who(j), others(j, low, free), can, la, bad, has)), λ k _ => kept(k), OnlyMay::mk(λ la out _ => out_(la, λ bad => out(who(a), can, bad)), λ k _ => kept(k), λ _ _ => Refl()))
     }
 
@@ -818,7 +818,7 @@ namespace Native {
         v: BitVec(bits(w)), d: Desc, s: Mach,
         h: Stays(under(A, who), n, Ty::word(w), v, d, s),
         is_: is_word(d),
-    ): Clear_from(high_of(d), arg_value(s, word_arg(d))) {
+    ): ClearFrom(high_of(d), arg_value(s, word_arg(d))) {
         match d {
             word(_) => word_low64(_),
             narrow(a, b) => shown_now(under(A, who), n, Ty::word(w), v, Desc::narrow(a, b), s, h).snd,
@@ -832,7 +832,7 @@ namespace Native {
         now: Versions, w: Width, a: Width, v: BitVec(bits(a)), d: Desc, u: BitVec(bits(w)), s: Mach,
         h: Stays(under(A, who), n, Ty::word(a), v, d, s),
         ok: is_word(d),
-        is_: (x: Bits(64)) → Clear_from(high_of(d), x) → low_part(a, x) = v → low_part(w, x) = u,
+        is_: (x: Bits(64)) → ClearFrom(high_of(d), x) → low_part(a, x) = v → low_part(w, x) = u,
     ): ChosenRight(own, f, may, A, who, next, n, now, just(is_word(d), d, n), Ty::word(w), u, s) {
         no_code(
             A,

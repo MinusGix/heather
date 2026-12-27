@@ -47,7 +47,7 @@ namespace Native {
         lanes(n: ℕ, k: LaneTy),
     }
 
-    fn In_lane(k: LaneTy) → Sort {
+    fn InLane(k: LaneTy) → Sort {
         match k {
             word(w) => BitVec(bits(w)),
             bit => Bool,
@@ -61,7 +61,7 @@ namespace Native {
             buffer(w) => List<BitVec(bits(w))>,
             thing(k) => k.Val(),
             owning(k) => Owning::Held(k),
-            lanes(n, k) => Lanes<In_lane(k), n>,
+            lanes(n, k) => Lanes<InLane(k), n>,
         }
     }
 

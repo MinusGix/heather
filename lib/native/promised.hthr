@@ -48,7 +48,7 @@ namespace Native::Standalone {
     fn plan_of(self: Standalone, r: self.Back()) → World::Plan { main_plan(self.lent, self.status, λ _ => r) }
 
     // With these answers it was asked for so much.
-    fn Stopped_so(
+    fn StoppedSo(
         self: Standalone,
         promise: self.Promise(),
         words: List<Text>,
@@ -66,7 +66,7 @@ namespace Native::Standalone {
         ok: self.ok(),
         command: Command,
     ):
-        self.file().Works(command, About::together, λ answers o => self.Stopped_so(promise, command.words(), answers, o.all_asked()))
+        self.file().Works(command, About::together, λ answers o => self.StoppedSo(promise, command.words(), answers, o.all_asked()))
     {
         let t := all_of_it(_, _, _, _, ok);
         let c := right(t.fst);
@@ -83,7 +83,7 @@ namespace Native::Standalone {
             t.snd.snd.fst,
             t.snd.snd.snd,
             command,
-            λ answers o => self.Stopped_so(promise, command.words(), answers, o.all_asked()),
+            λ answers o => self.StoppedSo(promise, command.words(), answers, o.all_asked()),
             λ answers o1 o2 same s => {
                 have ⟨r, kept, w⟩ := s;
                 ⟨r, kept, within_same_asked(self.plan_of(r), answers, o1, o2, same, w)⟩
@@ -117,14 +117,14 @@ namespace Native::Standalone {
     fn Promised(self: Standalone, promise: self.Promise(), words: List<Text>, h: History, s: Sight) → Sort {
         let r := Linux::Sight::request(s);
         let j := World::numbers(About::together, h).about(r);
-        ∀ more: About → List<Linux::Reply>, more(j) = [] → self.Stopped_so(promise, words, λ i => World::answers(About::together, h, i) ++ more(i), λ i => World::requests(About::together, h, i) ++ World::mine(j, i, r))
+        ∀ more: About → List<Linux::Reply>, more(j) = [] → self.StoppedSo(promise, words, λ i => World::answers(About::together, h, i) ++ more(i), λ i => World::requests(About::together, h, i) ++ World::mine(j, i, r))
     }
 
     theorem promised(
         self: Standalone, init: InitialFds, promise: self.Promise(), words: List<Text>, h: History,
         fresh: World::Fresh_from(init, h),
         s: Sight,
-        follows: World::Follows_from(init, About::together, λ answers o => self.Stopped_so(promise, words, answers, o.all_asked()), h, s),
+        follows: World::Follows_from(init, About::together, λ answers o => self.StoppedSo(promise, words, answers, o.all_asked()), h, s),
     ): self.Promised(promise, words, h, s) {
         λ more none => {
             let r := Linux::Sight::request(s);

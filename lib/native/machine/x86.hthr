@@ -351,8 +351,8 @@ namespace Native {
     }
 
     // What the thread gets to from the address `la`, when `Q` holds afterwards.
-    fn Goes_past({ own: Rights }, f: Frame(own), Q: Mach → Sort, to: Linear, s: Mach, v: View) → Sort(1) {
-        Comes_to(own, frame_shown(f), Past(own, frame_shown(f), Q, to), s, v)
+    fn GoesPast({ own: Rights }, f: Frame(own), Q: Mach → Sort, to: Linear, s: Mach, v: View) → Sort(1) {
+        ComesTo(own, frame_shown(f), Past(own, frame_shown(f), Q, to), s, v)
     }
 
     // The routines that are called are there, and do what `K` says. `base` is where the
@@ -365,7 +365,7 @@ namespace Native {
         base: Linear,
         at_: Site,
     ) → Sort(1) {
-        (c: Call) → (k: ℕ) → (s: Mach) → (v: View) → (Q: Mach → Sort) → call_runs(f.slots, K, conv(c.f), c, s, Q) → Holds(own, f, s, v) → v.rip = after_bytes(base, k) → Lines(own, after_bytes(base, k), call_from(at_, k, c)) → Low(past_lines(after_bytes(base, k), call_from(at_, k, c))) → Goes_past(f, Q, past_lines(after_bytes(base, k), call_from(at_, k, c)), s, v)
+        (c: Call) → (k: ℕ) → (s: Mach) → (v: View) → (Q: Mach → Sort) → call_runs(f.slots, K, conv(c.f), c, s, Q) → Holds(own, f, s, v) → v.rip = after_bytes(base, k) → Lines(own, after_bytes(base, k), call_from(at_, k, c)) → Low(past_lines(after_bytes(base, k), call_from(at_, k, c))) → GoesPast(f, Q, past_lines(after_bytes(base, k), call_from(at_, k, c)), s, v)
     }
 
     // The rest of the program is there as well: the routines, and the constants, which it
@@ -383,7 +383,7 @@ namespace Native {
         h: Holds(own, f, s, v),
         here: v.rip = after_bytes(base, k),
         there: Lines(own, after_bytes(base, k), address_from(at_, k, d, i)),
-    ): Goes_past(f, Q, past_lines(after_bytes(base, k), address_from(at_, k, d, i)), s, v) {
+    ): GoesPast(f, Q, past_lines(after_bytes(base, k), address_from(at_, k, d, i)), s, v) {
         let by_ := from_to(at_.here + k, 7, i);
         have begins: v.rip = after_bytes(K.home, at_.here + k) :=
             here.trans(map_eq(λ (a: Linear) => after_bytes(a, k), _, _, program.here).trans(after_two(K.home, at_.here, k)));
@@ -418,7 +418,7 @@ namespace Native {
         here: v.rip = after_bytes(base, k),
         there: Lines(own, after_bytes(base, k), code_of_step(at_, k, i)),
         low: Low(past_lines(after_bytes(base, k), code_of_step(at_, k, i))),
-    ): Goes_past(f, Q, past_lines(after_bytes(base, k), code_of_step(at_, k, i)), s, v) {
+    ): GoesPast(f, Q, past_lines(after_bytes(base, k), code_of_step(at_, k, i)), s, v) {
         match i {
             simple(i) =>
                 Walk::by_itself(s.mem.world, v, λ w => Holds(own, f, ins_after(i, s), w) × (w.rip = past_lines(after_bytes(base, k), lines_of(ins_code(i)))), gets_some(frame_shown(f), ins_after(i, s), v, _), ins_runs_may(f, i, _, s, v, can.fst, h, here, there), λ w g => Walk::along(same_world(i, s), Arrives::now(ins_after(i, s), w, (can.snd, g)))),
@@ -438,12 +438,12 @@ namespace Native {
         here: v.rip = la,
         there: Lines(own, la, ls),
         low: Low(past_lines(la, ls)),
-    ): Goes_past(f, Q, past_lines(la, ls), s, v) {
+    ): GoesPast(f, Q, past_lines(la, ls), s, v) {
         let k := is_.witness;
         let p := is_.proof;
         have is_past: past_lines(la, ls) = past_lines(after_bytes(base, k), code_of_step(at_, k, i)) :=
             cong_args(λ (a: Linear) (ls: List<AsmLine>) => past_lines(a, ls), p.fst, p.snd);
-        have goal: Goes_past(f, Q, past_lines(after_bytes(base, k), code_of_step(at_, k, i)), s, v) :=
+        have goal: GoesPast(f, Q, past_lines(after_bytes(base, k), code_of_step(at_, k, i)), s, v) :=
             step_does(f, conv, K, base, at_, program, i, k, s, v, Q, can, h, here.trans(p.fst), eq_subst_r(λ (a: Linear) => Lines(own, a, code_of_step(at_, k, i)), p.fst, eq_subst_r(λ (ls: List<AsmLine>) => Lines(own, la, ls), p.snd, there)), low_at(_, _, is_past.symm, low));
         Arrives::weaken(s, v, goal, λ t w g => (g.fst, (g.snd.fst, Eq::trans(g.snd.snd, is_past))))
     }

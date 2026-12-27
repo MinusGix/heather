@@ -407,7 +407,7 @@ namespace Native {
 
     // Or Linux gave them to it later. Then the thread may do this as if it had them from the start (`part_within`).
     struct Later(own: Rights, f: Frame(own), o: World, r: Range) {
-        came: All_came(o, r),
+        came: AllCame(o, r),
         sound: Rights::Sound(own.with_range(r)),
         outside: Outside(f, r),
     }
@@ -987,7 +987,7 @@ namespace Native {
 
     theorem either_does(
         { own: Rights }, { f: Frame(own) }, { s: Mach }, b: Bool, g: Flags → Flags,
-        up: Keeps_up(g),
+        up: KeepsUp(g),
         w: View,
         h: Holds(own, f, s, w),
     ): Does(own, if b { Act::pure(()) } else { Act::setFlags(g) }, w, λ _ w => Holds(own, f, s, w)) {
@@ -1429,7 +1429,7 @@ namespace Native {
         { own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View },
         h: Holds(own, f, s, v),
         u: Undefined, x, y: Bits(64), c: FlagChange,
-        up: Keeps_up(sets(c)),
+        up: KeepsUp(sets(c)),
     ):
         Does(own, mul_ends(u, Size::b64, x, y, c), v, λ _ w => Holds(own, f, over(over(s, Size::b64, 0, x), Size::b64, 2, y), w))
     {

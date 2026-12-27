@@ -90,8 +90,8 @@ namespace Elf {
 
     // ## Parts of a segment
 
-    theorem part_self(xs: List<u8>): Native::Part_of(xs, xs, 0) {
-        Native::Part_of::mk(eq_subst_l(λ (n: ℕ) => n <= xs.len(), Native::zero_first(_), le_refl(_)), λ i _ => map_eq(Native::word_at(xs), _, _, Native::zero_first(i)))
+    theorem part_self(xs: List<u8>): Native::PartOf(xs, xs, 0) {
+        Native::PartOf::mk(eq_subst_l(λ (n: ℕ) => n <= xs.len(), Native::zero_first(_), le_refl(_)), λ i _ => map_eq(Native::word_at(xs), _, _, Native::zero_first(i)))
     }
 
     theorem fits_after(a, n, m, t: ℕ, h: 0 + n <= m, g: t = a + m): a + n <= t { by omega }
@@ -99,9 +99,9 @@ namespace Elf {
     // What `all` starts with comes right after `front` in both together.
     theorem part_after(
         front, all, xs: List<u8>,
-        h: Native::Part_of(xs, all, 0),
-    ): Native::Part_of(xs, front ++ all, front.len()) {
-        Native::Part_of::mk(fits_after(_, _, _, _, h.fits, Native::len_append(front, all)), λ i small => Native::at_second_list(front, all, i).trans(map_eq(Native::word_at(all), _, _, Native::zero_first(i)).trans(h.same_(i, small))))
+        h: Native::PartOf(xs, all, 0),
+    ): Native::PartOf(xs, front ++ all, front.len()) {
+        Native::PartOf::mk(fits_after(_, _, _, _, h.fits, Native::len_append(front, all)), λ i small => Native::at_second_list(front, all, i).trans(map_eq(Native::word_at(all), _, _, Native::zero_first(i)).trans(h.same_(i, small))))
     }
 
     theorem place_below(k, n, m, i: ℕ, h: k + n <= m, small: i < n): k + i < m { by omega }
@@ -111,7 +111,7 @@ namespace Elf {
         own: Rights, m: Bytewise, s: Segment,
         h: Mapped(own, m, s),
         xs: List<u8>, k: ℕ,
-        part: Native::Part_of(xs, s.content, k),
+        part: Native::PartOf(xs, s.content, k),
         i: ℕ,
         small: i < xs.len(),
     ): m(Native::constant_at(Native::after_bytes(s.start(), k), i)) = Native::word_at(xs, i) {
@@ -120,7 +120,7 @@ namespace Elf {
         map_eq(m, _, _, at_).trans(map_eq(λ (o: Option<u8>) => native::op::Native::or_zero(o), _, _, h.bytes(k + i, place_below(_, _, _, _, part.fits, small))).symm.trans(part.same_(i, small)))
     }
 
-    theorem part_range(s: Segment, xs: List<u8>, k: ℕ, part: Native::Part_of(xs, s.content, k)):
+    theorem part_range(s: Segment, xs: List<u8>, k: ℕ, part: Native::PartOf(xs, s.content, k)):
         Range::mk(Native::after_bytes(s.start(), k), xs.len()).Inside(s.range())
     {
         Range::part(s.start(), s.content.len(), k, xs.len(), part.fits)
@@ -172,14 +172,14 @@ namespace Elf {
         top: x.gpr.rsp = low.add(BitVec::ofNat(8 * (under + slots))),
         stack: own.Writes(Range::mk(low, 8 * (under + slots))),
         small: 8 * (under + slots) < pow(2, 31),
-        front: Native::Part_of(tables, code, 0),
+        front: Native::PartOf(tables, code, 0),
         few_tables: tables.len() < pow(2, 64), few_buffers: kept_size + buffers.len() < pow(2, 64),
         b: Both(own, x.mem, Range::mk(low, 8 * (under + slots)), Segment::mk(data_at, May::write, List::replicate(kept_size, 0) ++ buffers), Segment::mk(a, May::run, first ++ code)),
     ): Ready(own, tables, Native::after_bytes(BitVec::ofNat(a), first.len()), buffers, under, slots, x) {
         let d := Segment::mk(data_at, May::write, List::replicate(kept_size, 0) ++ buffers);
         let t := Segment::mk(a, May::run, first ++ code);
-        have tables_part: Native::Part_of(tables, t.content, first.len()) := part_after(first, code, tables, front);
-        have buffers_part: Native::Part_of(buffers, d.content, kept_size) :=
+        have tables_part: Native::PartOf(tables, t.content, first.len()) := part_after(first, code, tables, front);
+        have buffers_part: Native::PartOf(buffers, d.content, kept_size) :=
             part_after(List::replicate(kept_size, 0), buffers, buffers, part_self(buffers));
         have tables_in: Range::mk(Native::after_bytes(t.start(), first.len()), tables.len()).Inside(t.range()) :=
             part_range(t, tables, first.len(), tables_part);
@@ -242,7 +242,7 @@ namespace Elf {
         vs: Native::Vals(g.params), { start: ℕ }, a: ℕ,
         ok: CanCall(start, facts.layout(tables), g, vs),
         few: kept_size + buffer_bytes(g.params)(vs).len() < pow(2, 64),
-        front: Native::Part_of(tables, code, 0),
+        front: Native::PartOf(tables, code, 0),
         inside: start <= code.len(),
         { room: ℕ }, { x: View },
         sound: Rights::Sound(own),
@@ -287,7 +287,7 @@ namespace Elf {
         { own: Rights }, facts: Native::Facts, { tables, code: List<u8> }, g: Native::Routine,
         vs: Native::Vals(g.params), { start: ℕ }, { file: List<u8> },
         written: call_file(code, start, facts.layout(tables), g, vs) = Some(file),
-        front: Native::Part_of(tables, code, 0),
+        front: Native::PartOf(tables, code, 0),
         inside: start <= code.len(),
         { room: ℕ }, { x: View },
         s: Started(file, room, own, x),

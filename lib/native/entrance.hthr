@@ -267,7 +267,7 @@ namespace Native {
     fn entrance_of(f: Routine) → Option<Entrance> { entrance_as(f.name, f.params, f.ways) }
 
     // It has the types of that.
-    struct Has_types(e: Entrance, params: List<Ty>, ways: Ways) {
+    struct HasTypes(e: Entrance, params: List<Ty>, ways: Ways) {
         params_: e.params() = params,
         ways_: ways_out(e.ways) = ways,
         fine: e.fine(),
@@ -276,7 +276,7 @@ namespace Native {
     theorem as_entrance_types(
         e, d: Entrance, name: ℕ, params: List<Ty>, ways: Ways,
         h: as_entrance(e, name, params, ways) = Some(d),
-    ): Has_types(d, params, ways) {
+    ): HasTypes(d, params, ways) {
         rw(as_entrance) in h;
         match yes: (leb(pow(2, 64), name) && e.fine() && (same_all(same_ty, e.params())(params).is_some() && same_all(same_all(same_ty), ways_out(e.ways))(ways).is_some())) {
             false => Option::none_ne_some(d, h, _),
@@ -287,7 +287,7 @@ namespace Native {
                 have types :=
                     Bool::and_true_split(same_all(same_ty, e.params())(params).is_some(), same_all(same_all(same_ty), ways_out(e.ways))(ways).is_some(), two.right);
                 rw(-Option::some_inj(_, _, h));
-                Has_types::mk(Option::unwrap(_, types.left), Option::unwrap(_, types.right), head.right)
+                HasTypes::mk(Option::unwrap(_, types.left), Option::unwrap(_, types.right), head.right)
             },
         }
     }
@@ -295,7 +295,7 @@ namespace Native {
     theorem entrance_types(
         name: ℕ, params: List<Ty>, ways: Ways, e: Entrance,
         h: entrance_as(name, params, ways) = Some(e),
-    ): Has_types(e, params, ways) {
+    ): HasTypes(e, params, ways) {
         match params {
             [] => Option::none_ne_some(e, h, _),
             [t, ..more] => match more {

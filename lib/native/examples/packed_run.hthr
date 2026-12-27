@@ -36,7 +36,7 @@ fn checked_run(s: Space, start, n: u64, there: Native::Space::has_run(s, Native:
 namespace Native {
     fn checked_run::native → Native(checked_run) {
         let e := through_items(w8, checked::native, []);
-        NativeCode::forward(2101, e.outside(), passes_slice(λ s start n => Passing::knows(s.has_run(w8, start, n), _, _, _, λ _ => Passing::gives(u8, e.outside().ways, λ b => Inl((b, ()))))), Entered_items(checked::native, [], w8), λ p needs s _ at_ _ n _ there => {
+        NativeCode::forward(2101, e.outside(), passes_slice(λ s start n => Passing::knows(s.has_run(w8, start, n), _, _, _, λ _ => Passing::gives(u8, e.outside().ways, λ b => Inl((b, ()))))), EnteredItems(checked::native, [], w8), λ p needs s _ at_ _ n _ there => {
             let sl: SpaceSlice(w8) := SpaceSlice::mk(s, at_, n, there);
             sl.enters(p, needs.fst, (), Inl((checked(sl.items()), ())), Inl((checked(sl.items()), ())), (), checked::native.right(p, needs.snd.found, needs.snd.needs)(sl.items(), (sl.items_small, ())))
         })
@@ -76,7 +76,7 @@ fn keyed_run(s: &mut Space, start, n: u64, key: u8, there: Native::Space::has_ru
 namespace Native {
     fn keyed_run::native → Native(keyed_run) {
         let e := through_items(w8, keyed::native, [Ty::word(w8)]);
-        NativeCode::forward(2102, e.outside(), passes_slice(λ s start n => Passing::takes(u8, [Ty::word(w8)], λ k => (k, ()), _, _, _, λ _ => Passing::knows(s.has_run(w8, start, n), _, _, _, λ _ => Passing::gives(Space, e.outside().ways, λ t => Inl((t, ())))))), Entered_items(keyed::native, [Ty::word(w8)], w8), λ p needs s _ at_ _ n _ key _ there => {
+        NativeCode::forward(2102, e.outside(), passes_slice(λ s start n => Passing::takes(u8, [Ty::word(w8)], λ k => (k, ()), _, _, _, λ _ => Passing::knows(s.has_run(w8, start, n), _, _, _, λ _ => Passing::gives(Space, e.outside().ways, λ t => Inl((t, ())))))), EnteredItems(keyed::native, [Ty::word(w8)], w8), λ p needs s _ at_ _ n _ key _ there => {
             let sl: SpaceSlice(w8) := SpaceSlice::mk(s, at_, n, there);
             let ys := keyed(sl.items(), key);
             have keeps: ys.len() = n.toNat() := keyed_kept(sl.items(), key).long.trans(sl.items_len());

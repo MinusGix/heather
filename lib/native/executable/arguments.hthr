@@ -76,8 +76,8 @@ namespace Elf {
 
     theorem fits_between(a, b, c, m, n: ℕ, h: n = a + m, g: m = b + c): a + b <= n { by omega }
 
-    theorem part_between(front, xs, rest: List<u8>): Native::Part_of(xs, front ++ xs ++ rest, front.len()) {
-        Native::Part_of::mk(fits_between(_, _, _, _, _, Native::len_append(front, _), Native::len_append(xs, rest)), λ i small => Native::at_second_list(front, xs ++ rest, i).trans(Native::at_first_list(xs, rest)(i, small)))
+    theorem part_between(front, xs, rest: List<u8>): Native::PartOf(xs, front ++ xs ++ rest, front.len()) {
+        Native::PartOf::mk(fits_between(_, _, _, _, _, Native::len_append(front, _), Native::len_append(xs, rest)), λ i small => Native::at_second_list(front, xs ++ rest, i).trans(Native::at_first_list(xs, rest)(i, small)))
     }
 
     theorem next_word(a, i: ℕ): a + 1 + i = a + Succ(i) { by omega }
@@ -140,8 +140,8 @@ namespace Elf {
                 buffer(w) => λ plain vs front all is_ small there at_ a k h => {
                     let xs := Native::table_bytes(w, vs.fst);
                     let rest := buffer_bytes(us)(vs.snd);
-                    have part: Native::Part_of(xs, all, front.len()) :=
-                        eq_subst_l(λ (all: List<u8>) => Native::Part_of(xs, all, front.len()), is_, part_between(front, xs, rest));
+                    have part: Native::PartOf(xs, all, front.len()) :=
+                        eq_subst_l(λ (all: List<u8>) => Native::PartOf(xs, all, front.len()), is_, part_between(front, xs, rest));
                     have lies: Native::Lies(w, s.mem.bytes, area(Native::first_own + k), s.at(a), vs.fst) :=
                         eq_subst_l(λ (r: Range) => Native::Lies(w, s.mem.bytes, r, s.at(a), vs.fst), at_(k), eq_subst_l(λ (p: Bits(64)) => Native::Lies(w, s.mem.bytes, Range::mk(home, all.len()), p, vs.fst), word_first(_, _, _, _, h), Native::table_lies(w, vs.fst, s.mem.bytes, home, all, small, there, front.len(), part)));
                     have next: (front ++ xs).len() = front.len() + xs.len() := Native::len_append(front, xs);

@@ -190,7 +190,7 @@ namespace Native {
     }
 
     // `heather build` finds the routine by this name, and by the one above.
-    fn Entered_items({ A: Sort }, { f: A }, n: NativeCode(A, f), rest: List<Ty>, item: Width, p: Program) → Sort {
+    fn EnteredItems({ A: Sort }, { f: A }, n: NativeCode(A, f), rest: List<Ty>, item: Width, p: Program) → Sort {
         (p(through_items(item, n, rest).outside()) = None) × LinkedCode(_, _, n, p)
     }
 

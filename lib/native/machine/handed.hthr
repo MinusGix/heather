@@ -242,7 +242,7 @@ namespace Native {
         areas: Areas(own, f, changing(o.sums(g).wrote)),
         constants: HasConstants(own, f, changing(o.sums(g).wrote), areas, o.constants, home),
         exact: (i: ℕ) → areas.at_(i) = all_ranges(areas.at_(0), handed_ranges(f, o, g, regs, x.mem))(i),
-        comes: Comes_alone(o, g, r, f, areas, to, regs, x),
+        comes: ComesAlone(o, g, r, f, areas, to, regs, x),
     }
 
     struct Handled(own: Rights, f: Frame(own), o: Layout, g: Routine, home: Linear, r: Left(g.ways), to: Linear, regs: ℕ → Bits(64), x: View) {
@@ -396,7 +396,7 @@ namespace Native {
         own: Rights, o: Layout, below: ℕ, home, base: Linear, g: Routine,
         none: mixable(o, g) = [],
         vs: Vals(g.params), r: Left(g.ways),
-        h: Serves_alone(own, o, below, home, base, g, vs, r),
+        h: ServesAlone(own, o, below, home, base, g, vs, r),
     ): Handles(own, o, below, home, base, g, vs, r) {
         λ f slots enough to regs x call => Handled::mk(λ apart => ComesBack::mk(exact_areas(call, apart), exact_has(call, apart), λ i => Refl(), h(f, slots, enough, _, exact_has(call, apart), to, regs, x, exact_arrived(call, apart), exact_given(call, apart))), λ no => false_elim(no(never_mixed(f, o, g, none, regs, x.mem))))
     }
@@ -452,16 +452,16 @@ namespace Native {
 
     // What the code of a guard for `g` has to say.
     fn Tells(own: Rights, o: Layout, g: Routine, n: ℕ, p: Layout, name, more: ℕ, home, at_: Linear) → Sort(1) {
-        (at': ℕ → Bits(64)) → Serves_alone(own, p, more, home, at_, guard_of(name, raw(n)), given_words(n)(at'), answered(pairs_apart(at', mixable(o, g))))
+        (at': ℕ → Bits(64)) → ServesAlone(own, p, more, home, at_, guard_of(name, raw(n)), given_words(n)(at'), answered(pairs_apart(at', mixable(o, g))))
     }
 
     theorem told(
         { own: Rights }, { p: Layout }, { more: ℕ }, { home, at_: Linear }, { name: ℕ }, { q: Routine },
         { ws: Vals(q.params) }, { a, b: Bool },
         is_: a = b,
-        h: Serves_alone(own, p, more, home, at_, guard_of(name, q), ws, answered(a)),
-    ): Serves_alone(own, p, more, home, at_, guard_of(name, q), ws, answered(b)) {
-        J(λ (b: Bool) (_: a = b) => Serves_alone(own, p, more, home, at_, guard_of(name, q), ws, answered(b)), h, is_)
+        h: ServesAlone(own, p, more, home, at_, guard_of(name, q), ws, answered(a)),
+    ): ServesAlone(own, p, more, home, at_, guard_of(name, q), ws, answered(b)) {
+        J(λ (b: Bool) (_: a = b) => ServesAlone(own, p, more, home, at_, guard_of(name, q), ws, answered(b)), h, is_)
     }
 
     theorem handles_tested(
@@ -469,7 +469,7 @@ namespace Native {
         h: Guarded(own, o, below, base, g, raw(n), p, name, more, e),
         tells: Tells(own, o, g, n, p, name, more, home, e.guard),
         vs: Vals(g.params), r: Left(g.ways),
-        then: Serves_alone(own, o, below, home, e.next, g, vs, r),
+        then: ServesAlone(own, o, below, home, e.next, g, vs, r),
     ): Handles(own, o, below, home, base, g, vs, r) {
         λ f slots enough to regs x call => {
             let words := passed(f, o, g, regs, x.mem);

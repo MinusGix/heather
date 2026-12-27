@@ -44,7 +44,7 @@ namespace Native::Optimize {
     }
 
     // What a routine returns, its code does.
-    fn Bodies_right(D, E: Does, b: Program) → Sort {
+    fn BodiesRight(D, E: Does, b: Program) → Sort {
         (f: Routine) → (c: Code(f.ways, Table::of_list(f.params))) → b(f) = Some(c) → (v: Vals(f.params)) → (x: Left(f.ways)) → D(f, v, x) → Goes(E, f.ways, Table::of_list(f.params), c)(start(f.params, v), x)
     }
 
@@ -52,7 +52,7 @@ namespace Native::Optimize {
         D, E: Does,
         w: Native::Within(D, E),
         b: Program,
-        right: Bodies_right(D, E, b),
+        right: BodiesRight(D, E, b),
         os: Ways, us: Scope, c: Code(os, us),
     ): (e: Env(us)) → (r: Left(os)) → Goes(D, os, us, c)(e, r) → Goes(E, os, us, placed_in(b, os, us, c))(e, r) {
         match c {
@@ -389,7 +389,7 @@ namespace Native::Optimize {
         D, E: Does,
         w: Native::Within(D, E),
         b: Program,
-        right: Bodies_right(D, E, b),
+        right: BodiesRight(D, E, b),
         decide: (f: Routine) → ℕ → Code(f.ways, Table::of_list(f.params)) → Bool, os: Ways, us: Scope, c: Code(os, us),
     ):
         (loops: ℕ)
@@ -454,7 +454,7 @@ namespace Native::Optimize {
         ours: Ours(b, p),
         depth: ℕ,
         w: Native::Within(RunsTo(p, depth), RunsTo(q, depth)),
-    ): Bodies_right(RunsTo(p, depth), RunsTo(q, depth), b) {
+    ): BodiesRight(RunsTo(p, depth), RunsTo(q, depth), b) {
         λ f c found v x => match depth {
             0 => λ no => false_elim(no),
             depth + 1 =>

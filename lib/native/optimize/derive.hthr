@@ -316,7 +316,7 @@ namespace Native::Optimize {
         (k: Each(facts(), lanes_take(n, o)))
             → (v: Vals(lanes_take(n, o)))
             → EachIs(facts(), lanes_take(n, o), k, v)
-            → Lanes_fine(n, o)(v)
+            → LanesFine(n, o)(v)
             → FactIs(lanes_give(n, o))(lanes_derived(n, o)(k), lanes_compute(n, o)(v))
     {
         match o {
@@ -760,7 +760,7 @@ namespace Native::Optimize {
             → (v: Vals(lanes_take(n, o)))
             → EachIs(facts(), lanes_take(n, o), k, v)
             → lanes_may(n, o)(k) = true
-            → Lanes_fine(n, o)(v)
+            → LanesFine(n, o)(v)
     {
         match o {
             load_lanes(_) =>

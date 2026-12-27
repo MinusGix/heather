@@ -75,7 +75,7 @@ namespace Native {
         to_low: Low(to),
         back: v.mem.word(64, 8, slot_at(f, n)) = to,
         stocked: Stocked(A, v.mem),
-        up: Still_up(f, v),
+        up: StillUp(f, v),
     }
 
     // What is known of the routines of a program, seen from outside.
@@ -110,7 +110,7 @@ namespace Native {
         o_: World,
         x: View,
     ) → Sort(1) {
-        Comes_to(own, frame_shown(f), λ t w => ∃ l: ℕ, Came(own, f, o.slots(g), changing(o.sums(g).wrote), A, few_of(g.params), o.conv(g), g.ways, o.sums(g).back, r, entered(f, regs, Memory::mk(x.mem, o_)), to, w, l, t), entered(f, regs, Memory::mk(x.mem, o_)), x)
+        ComesTo(own, frame_shown(f), λ t w => ∃ l: ℕ, Came(own, f, o.slots(g), changing(o.sums(g).wrote), A, few_of(g.params), o.conv(g), g.ways, o.sums(g).back, r, entered(f, regs, Memory::mk(x.mem, o_)), to, w, l, t), entered(f, regs, Memory::mk(x.mem, o_)), x)
     }
 
     // The program starts at `base`. A call of `g` at `at_` with these arguments comes back
@@ -211,8 +211,8 @@ namespace Native {
     // The memory from Linux isn't in the stack, so it is as the callee left it.
     theorem later_out(
         { own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), m: Bytewise, k: Lent, now: Memory,
-    ): Kept_thing(A.at_, k, now, Memory::mk(after_memory(f, m, now.bytes), now.world)) {
-        Kept_thing::mk(Refl(), λ _ grows a in_ => memory_out(f, m, now.bytes, a, λ bad => A.clear(grows).frame(a, bad, in_)), λ _ had => had)
+    ): KeptThing(A.at_, k, now, Memory::mk(after_memory(f, m, now.bytes), now.world)) {
+        KeptThing::mk(Refl(), λ _ grows a in_ => memory_out(f, m, now.bytes, a, λ bad => A.clear(grows).frame(a, bad, in_)), λ _ had => had)
     }
 
     // A routine that may change nothing leaves every byte alone.
@@ -510,7 +510,7 @@ namespace Native {
         vs: Vals(us), s: Mach, m: Memory,
         same_: (i: ℕ) → m.bytes.Agree(s.mem.bytes, A.at_(i)),
         common: who(Lent::memory.area()) = Lent::memory.area(),
-        things: (k: Lent) → Kept_thing(under(A, who), k, s.mem, m),
+        things: (k: Lent) → KeptThing(under(A, who), k, s.mem, m),
         xs: ℕ → Bits(64),
         args: ∀ i < after_params(us)(0), s.at(nth_place(v.args)(i)) = xs(i),
         seen: ∀ p < 15 + v.over, entered(g, s.at, m).at(seen_inside(n, p)) = s.at(p),
@@ -518,7 +518,7 @@ namespace Native {
     ): GivenInside(inner_areas(A, who, g, inside, numbered(areas), wrote, fit), n, v, us, vs, entered(g, s.at, m)) {
         have given: all_given(v.over, v.args) := both_true(_, _, regs_).fst;
         let u := from_inside(n, v);
-        params_carried(under(A, who), area_at(under(A, who), numbered(areas)), Mach::mk(xs, s.mem), first_words(u.kept ++ u.args, entered(g, s.at, m)), Same_things::of(Eq::trans(common_there(A, who, numbered(areas), wrote, fit), map_eq(A.at_, _, _, common)), things), us)(vs, 0, Succ(v.kept.len()), areas, own_areas(us)(first_own), λ j small => map_eq(entered(g, s.at, m).at, _, _, argument_inside(n, v, j)).trans(seen(_, nth_given(v.over, v.args, given)(j)).trans(args(j, eq_subst_l(λ (i: ℕ) => i < after_params(us)(0), zero_first(j), small)).trans(map_eq(xs, _, _, zero_first(j))))), given_carried(under(A, who), numbered(areas), s.mem.bytes, m.bytes, λ i => same_(who(i)), us)(first_own, areas, λ _ => Refl(), many.trans(own_len(us)(first_own).symm), Refl()), h)
+        params_carried(under(A, who), area_at(under(A, who), numbered(areas)), Mach::mk(xs, s.mem), first_words(u.kept ++ u.args, entered(g, s.at, m)), SameThings::of(Eq::trans(common_there(A, who, numbered(areas), wrote, fit), map_eq(A.at_, _, _, common)), things), us)(vs, 0, Succ(v.kept.len()), areas, own_areas(us)(first_own), λ j small => map_eq(entered(g, s.at, m).at, _, _, argument_inside(n, v, j)).trans(seen(_, nth_given(v.over, v.args, given)(j)).trans(args(j, eq_subst_l(λ (i: ℕ) => i < after_params(us)(0), zero_first(j), small)).trans(map_eq(xs, _, _, zero_first(j))))), given_carried(under(A, who), numbered(areas), s.mem.bytes, m.bytes, λ i => same_(who(i)), us)(first_own, areas, λ _ => Refl(), many.trans(own_len(us)(first_own).symm), Refl()), h)
     }
 
     // The same facts, with the length of the list as the first number that is free.
@@ -570,7 +570,7 @@ namespace Native {
         regs: ∀ p < 15 + v.over, u.at(p) = t.at(seen_inside(n, p)),
         came: Came(own, j, n, changing(sums(c.f).wrote), inner_areas(A, go.who, j, inside, numbered(c.areas), sums(c.f).wrote, fit), few_of(c.f.params), v, c.f.ways, sums(c.f).back, r, e, to, w, l, t),
         same_: (i: ℕ) → m.bytes.Agree(t.mem.bytes, A.at_(i)),
-        things: (k: Lent) → Kept_thing(A.at_, k, t.mem, m),
+        things: (k: Lent) → KeptThing(A.at_, k, t.mem, m),
         mem: Wrote(own, f, may, A, go.who, c.next, all_contacts(c.names, numbered(c.areas), sums(c.f).wrote), s.mem, m),
     ):
         Returned(own, f, may, A, few, go.who, sums(c.f), c, r, s.mem, λ i => u.at(nth_place(result_places(v, c.f.ways))(i)), m, l)
@@ -594,9 +594,9 @@ namespace Native {
             renamed_old(who, c.next, _, _, seven(c.next, le_trans(_, _, _, go.means.all, go.first))).trans(go.means.own_(_, seven(few, go.means.all)));
         have there_six: area_at(under(A, who), numbered(c.areas))(inner(Lent::memory.area())) = A.at_(Lent::memory.area()) :=
             map_eq(area_at(under(A, who), numbered(c.areas)), _, _, own_six).trans(common_there(A, who, numbered(c.areas), _, fit));
-        have back_things: Same_things(λ i => area_at(under(A, who), numbered(c.areas))(inner(i)), λ i => A.at_(who_(i)), t.mem, m) := Same_things::of(map_eq(A.at_, _, _, six_).trans(there_six.symm), λ k => {
+        have back_things: SameThings(λ i => area_at(under(A, who), numbered(c.areas))(inner(i)), λ i => A.at_(who_(i)), t.mem, m) := SameThings::of(map_eq(A.at_, _, _, six_).trans(there_six.symm), λ k => {
             let h := things(k);
-            Kept_thing::mk(h.thing, λ is_ grows => h.bytes(is_, map_eq(λ (r: Range) => r.start, _, _, there_six.symm).trans(grows)), h.came)
+            KeptThing::mk(h.thing, λ is_ grows => h.bytes(is_, map_eq(λ (r: Range) => r.start, _, _, there_six.symm).trans(grows)), h.came)
         });
         Returned::mk(who_, λ i small => renamed_old(who, c.next, _, i, small), told.homes, told.known, means, λ many => map_eq(λ (b: Bool) => u.at(nth_place(way(b, [0, ..v.results], v.results))(0)), _, _, many).trans(regs(0, first_reg(v.over)).trans(came.way_(many))), label_carried(λ i => area_at(under(A, who), numbered(c.areas))(inner(i)), λ i => A.at_(who_(i)), first_words(all_inside(n, v.results), t), Mach::mk(λ i => u.at(nth_place(result_places(v, ways))(i)), m), back_things, 0, results_from(ways), ways)(r, all, c.next, l, λ i _ => map_eq(u.at, _, _, places_shifted(many_ways(ways), v.results, i)).trans(regs(_, nth_given(v.over, v.results, result_places_)(i)).trans(Eq::trans(map_eq(t.at, _, _, nth_inside(n, v.results)(i)), map_eq(λ (i: ℕ) => t.at(nth_place(all_inside(n, v.results))(i)), _, _, zero_first(i))))), carried, came.results), mem)
     }
@@ -683,7 +683,7 @@ namespace Native {
                             λ i small => pushed_slot(f, n, over, room, few, v, h.sp, back, to, i, small).trans(h.slots(i, small));
                         have six: who(Lent::memory.area()) = Lent::memory.area() :=
                             go.means.own_(_, seven(mine, go.means.all));
-                        have pushed: ((k: Lent) → Kept_thing(A.at_, k, s.mem, x_)) := λ _ => Kept_thing::mk(
+                        have pushed: ((k: Lent) → KeptThing(A.at_, k, s.mem, x_)) := λ _ => KeptThing::mk(
                             Refl(),
                             λ _ grows a in_ => {
                                 have out: frame_range(f).Has(a) → Empty := λ bad => A.clear(grows).frame(a, bad, in_);
@@ -703,7 +703,7 @@ namespace Native {
                                 have same_out: ((a: Linear) → ((i: ℕ) → within(i, it.wrote) → i < areas.len() → A.at_(who(nth_place(areas)(i))).Has(a) → Empty) → (Grows(A.at_) → later_range.Has(a) → Empty) → bytes(a) = s.mem.bytes(a)) :=
                                     λ a no far => memory_same(f, s.mem.bytes, w.mem, a, λ away => same_(a, λ bad => away(inside(a, bad)), no, far).trans(h.mem(a, away)));
                                 // What happened to a thing in the routine happened to it from here to there.
-                                have through: ((q: Lent) → Kept_thing(B.at_, q, x_, t.mem) → Kept_thing(A.at_, q, s.mem, m)) := λ q in_there => Kept_thing::then(pushed(q), Kept_thing::mk(
+                                have through: ((q: Lent) → KeptThing(B.at_, q, x_, t.mem) → KeptThing(A.at_, q, s.mem, m)) := λ q in_there => KeptThing::then(pushed(q), KeptThing::mk(
                                     in_there.thing,
                                     λ is_ grows a in_ => {
                                         have out: frame_range(f).Has(a) → Empty :=
@@ -744,7 +744,7 @@ namespace Native {
                                     resumed_there(f, n, over, room, few, s, t, m, back, w, came.home),
                                     came,
                                     in_areas,
-                                    λ _ => Kept_thing::mk(
+                                    λ _ => KeptThing::mk(
                                         Refl(),
                                         λ _ grows a in_ => {
                                             have out: frame_range(f).Has(a) → Empty :=

@@ -302,7 +302,7 @@ namespace Native::Spread {
         { own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next, n: ℕ,
         now: Versions, m: ℕ, w: Width, v: Vals(lanes_take(m, LaneOp::load_lanes(w))), at_: ℕ → Desc, s: Mach,
         h: ArgsShown(under(A, who), n, lanes_take(m, LaneOp::load_lanes(w)))(v)(at_)(s),
-        fine: Lanes_fine(m, LaneOp::load_lanes(w))(v),
+        fine: LanesFine(m, LaneOp::load_lanes(w))(v),
         ok: choose_load(m, w, at_, n).ok,
     ):
         ChosenRight(own, f, may, A, who, next, n, now, choose_load(m, w, at_, n), lanes_give(m, LaneOp::load_lanes(w)), lanes_compute(m, LaneOp::load_lanes(w))(v), s)
@@ -328,7 +328,7 @@ namespace Native::Spread {
         m: ℕ, w: Width, v: Vals(lanes_take(m, LaneOp::store_lanes(w))), at_: ℕ → Desc, s: Mach,
         h: ArgsShown(under(A, who), n, lanes_take(m, LaneOp::store_lanes(w)))(v)(at_)(s),
         olds: ∀ j: ℕ, NotOld(next, now, at_(j)),
-        fine: Lanes_fine(m, LaneOp::store_lanes(w))(v),
+        fine: LanesFine(m, LaneOp::store_lanes(w))(v),
         ok: choose_store(can, touch, m, w, at_, now, n).ok,
     ):
         ChosenRight(own, f, may, A, who, next, n, now, choose_store(can, touch, m, w, at_, now, n), lanes_give(m, LaneOp::store_lanes(w)), lanes_compute(m, LaneOp::store_lanes(w))(v), s)
@@ -609,7 +609,7 @@ namespace Native::Spread {
         m: ℕ, o: LaneOp, v: Vals(lanes_take(m, o)), at_: ℕ → Desc, s: Mach,
         h: ArgsShown(under(A, who), n, lanes_take(m, o))(v)(at_)(s),
         olds: ∀ j: ℕ, NotOld(next, now, at_(j)),
-        fine: Lanes_fine(m, o)(v),
+        fine: LanesFine(m, o)(v),
         ok: choose_lanes(can, touch, m, o, at_, now, n).ok,
     ):
         ChosenRight(own, f, may, A, who, next, n, now, choose_lanes(can, touch, m, o, at_, now, n), lanes_give(m, o), lanes_compute(m, o)(v), s)

@@ -56,7 +56,7 @@ theorem low_enough(
 theorem has_item(
     { count: u64 }, w: Native::Width, h: Fixed(count), b, i: u64,
     low: b + (i >> Native::Owning::InHeap::word_shift(w)) < 512 * count,
-): Has_item(w, h.room.pages.words, from_start(w, b, i)) {
+): HasItem(w, h.room.pages.words, from_start(w, b, i)) {
     have is_low := low_enough(h, low);
     have found := from_start_is(w, b, i, is_low.left);
     eq_subst_l(λ (at_: u64) => at_.toNat() < h.room.pages.words.len(), found.left.symm, is_low.right)
@@ -192,7 +192,7 @@ theorem low_in_growing(h: Growing, { at_: u64 }, low: at_ < h.long):
 theorem growing_has_item(
     w: Native::Width, h: Growing, b, i: u64,
     low: b + (i >> Native::Owning::InHeap::word_shift(w)) < h.long,
-): Has_item(w, h.space.words, from_start(w, b, i)) {
+): HasItem(w, h.space.words, from_start(w, b, i)) {
     have is_low := low_in_growing(h, low);
     have found := from_start_is(w, b, i, is_low.left);
     eq_subst_l(λ (at_: u64) => at_.toNat() < h.space.words.len(), found.left.symm, is_low.right)

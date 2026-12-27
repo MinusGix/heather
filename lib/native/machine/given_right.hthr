@@ -598,7 +598,7 @@ namespace Native {
             rw(inside_same(p, small));
             same_(p, h).trans(reg(p, small).trans(entered_reg(f, regs, Memory::mk(x.mem, o), p, small).symm))
         };
-        Came::mk(home, now.who, now.told, now.results(t, Refl(), same_, Refl()), λ many => impossible_ft(now.once.symm.trans(many)), λ j below => kept(_, for_each(_, _, now.kept, j, below)), OnlyMay::mk(λ b no later => now.mem(a.word, a.bytes, b, no, λ is_ => later(now.grows(is_))), λ j no => Kept_thing::mk(other_things(k, o, _, j, now.others(j, no)), λ is_ grows b in_ => now.mem(a.word, a.bytes, b, λ i _ bad => A.clear(grows).areas(i, b, bad, in_), λ mine _ => one_memory(k, j, mine, is_, now.others(j, no))), λ b had => Came_later::still(o, _, _, b, had)), unlent_things(k, o, _)))
+        Came::mk(home, now.who, now.told, now.results(t, Refl(), same_, Refl()), λ many => impossible_ft(now.once.symm.trans(many)), λ j below => kept(_, for_each(_, _, now.kept, j, below)), OnlyMay::mk(λ b no later => now.mem(a.word, a.bytes, b, no, λ is_ => later(now.grows(is_))), λ j no => KeptThing::mk(other_things(k, o, _, j, now.others(j, no)), λ is_ grows b in_ => now.mem(a.word, a.bytes, b, λ i _ bad => A.clear(grows).areas(i, b, bad, in_), λ mine _ => one_memory(k, j, mine, is_, now.others(j, no))), λ b had => CameLater::still(o, _, _, b, had)), unlent_things(k, o, _)))
     }
 
     theorem own_slots(c: LinuxCall): 0 < all_slots(0, c.convention()) {
@@ -608,7 +608,7 @@ namespace Native {
     }
 
     // How the thread comes back to its caller, with `r`.
-    fn Home_with(
+    fn HomeWith(
         own: Rights,
         f: Frame(own),
         c: LinuxCall,
@@ -621,7 +621,7 @@ namespace Native {
         regs: ℕ → Bits(64),
         w: View,
     ) → Sort(1) {
-        Comes_to(own, frame_shown(f), λ t w => ∃ l: ℕ, Came(own, f, 0, changing(c.summary().wrote), A, few_of(c.params()), c.convention(), c.ways(), c.summary().back, r, entered(f, regs, Memory::mk(x.mem, o)), to, w, l, t), entered(f, regs, Memory::mk(x.mem, o)), w)
+        ComesTo(own, frame_shown(f), λ t w => ∃ l: ℕ, Came(own, f, 0, changing(c.summary().wrote), A, few_of(c.params()), c.convention(), c.ways(), c.summary().back, r, entered(f, regs, Memory::mk(x.mem, o)), to, w, l, t), entered(f, regs, Memory::mk(x.mem, o)), w)
     }
 
     // What the caller left at `x`, and where the thread is now: only flags have changed since.
@@ -646,7 +646,7 @@ namespace Native {
         to, la: Linear, regs: ℕ → Bits(64), x': View,
         h: Entered(own, f, x, x', to, la, regs),
         code: Parts(own, la, c),
-    ): Home_with(own, f, c, A, vs, c.answered()(vs), x, o, to, regs, x') {
+    ): HomeWith(own, f, c, A, vs, c.answered()(vs), x, o, to, regs, x') {
         let there := past_lines(la, number_lines(c));
         Arrives::runs(entered(f, regs, Memory::mk(x.mem, o)), x', at_call_some(x', c, there), numbers_set(own, f.sound, x', la, c, h.at_, code.numbers), λ w at_call => {
             let at_call := AtCall::since(h.same, at_call);
@@ -732,7 +732,7 @@ namespace Native {
         to, la: Linear, regs: ℕ → Bits(64), w: View,
         h: Entered(own, f, x, w, to, la, regs),
         there: Lines(own, la, lines_of(LinuxCall::refusing)),
-    ): Home_with(own, f, c, A, vs, c.refused()(vs), x, o, to, regs, w) {
+    ): HomeWith(own, f, c, A, vs, c.refused()(vs), x, o, to, regs, w) {
         let two :=
             two_parts(own, la, [Asm::movImm(Size::b64, Gpr::rax, Bits::toNat(LinuxCall::wrong))], LinuxCall::after, there);
         let next := past_lines(la, lines_of([Asm::movImm(Size::b64, Gpr::rax, Bits::toNat(LinuxCall::wrong))]));
@@ -757,7 +757,7 @@ namespace Native {
                 rw(inside_same(p, small));
                 same_(p, not_first(c, p, h'), small).trans(h.reg(p, small).trans(entered_reg(f, regs, m, p, small).symm))
             };
-            Walk::there(o, z, ⟨t, (Refl(), ⟨0, Came::mk(home, now.who, now.told, now.results(t, at_(0, by omega), same_, Refl()), λ many => impossible_ft(now.once.symm.trans(many)), λ j below => kept(_, for_each(_, _, now.kept, j, below)), OnlyMay::mk(λ _ _ _ => Refl(), λ k _ => Kept_thing::none(_, k, _), λ _ _ => Refl()))⟩)⟩)
+            Walk::there(o, z, ⟨t, (Refl(), ⟨0, Came::mk(home, now.who, now.told, now.results(t, at_(0, by omega), same_, Refl()), λ many => impossible_ft(now.once.symm.trans(many)), λ j below => kept(_, for_each(_, _, now.kept, j, below)), OnlyMay::mk(λ _ _ _ => Refl(), λ k _ => KeptThing::none(_, k, _), λ _ _ => Refl()))⟩)⟩)
         })
     }
 
@@ -1405,8 +1405,8 @@ namespace Native {
         yes: beq(Thing::ask(o.thing(About::memory), Linux::Request::memory(start, size)).fst.word, start),
         a: Linear,
         h: Range::mk(start, size).Has(a),
-    ): Came_later(o.ask(About::memory, Linux::Request::memory(start, size)), a) {
-        rw(Came_later, World::ask, Linux::gained, yes);
+    ): CameLater(o.ask(About::memory, Linux::Request::memory(start, size)), a) {
+        rw(CameLater, World::ask, Linux::gained, yes);
         Rights::or_left(_, _, leb_true(_, _, h))
     }
 
@@ -1529,7 +1529,7 @@ namespace Native {
                         t.mem,
                         thing',
                         bytes_,
-                        λ b had => { rw(mem); Came_later::still(o, About::memory, r, b, had) },
+                        λ b had => { rw(mem); CameLater::still(o, About::memory, r, b, had) },
                         λ yes b in_ => { rw(mem); gained_there(o, start, size.toNat(), { rw(answer); yes }, b, in_) },
                     );
                 have r0: t.at(0) = a'.word := { rw(word, reply_of, answer); Refl() };

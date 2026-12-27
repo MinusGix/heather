@@ -56,7 +56,7 @@ namespace Native {
         }
     }
 
-    fn Clear_from(h: Width, x: Bits(64)) → Sort { low_part(h, x).resize(64) = x }
+    fn ClearFrom(h: Width, x: Bits(64)) → Sort { low_part(h, x).resize(64) = x }
 
     theorem clear_half(x: Bits(64), y: Bits(32)):
         Act::low(Size::b32, Act::merged(Size::b32, x, y)).resize(64) = Act::merged(Size::b32, x, y)
@@ -64,7 +64,7 @@ namespace Native {
         by bv_decide
     }
 
-    theorem clear_put(size: Size, x: Bits(64), y: Bits(size.bits())): Clear_from(high_put(size), put_over(size, x, y)) {
+    theorem clear_put(size: Size, x: Bits(64), y: Bits(size.bits())): ClearFrom(high_put(size), put_over(size, x, y)) {
         match size {
             b8 => word_low64(_),
             b16 => word_low64(_),
@@ -73,7 +73,7 @@ namespace Native {
         }
     }
 
-    theorem clear_loaded(size: Size, y: Bits(size.bits())): Clear_from(high_loaded(size), Bits::zext(64, y)) {
+    theorem clear_loaded(size: Size, y: Bits(size.bits())): ClearFrom(high_loaded(size), Bits::zext(64, y)) {
         match size {
             b8 => map_eq(λ (x: Bits(8)) => x.resize(64), _, _, word_low8(y)),
             b16 => map_eq(λ (x: Bits(16)) => x.resize(64), _, _, word_low16(y)),
@@ -82,7 +82,7 @@ namespace Native {
         }
     }
 
-    theorem clear_after(o: WordOp, s: Mach): Clear_from(high_after(o), op_value(o, s)) {
+    theorem clear_after(o: WordOp, s: Mach): ClearFrom(high_after(o), op_value(o, s)) {
         match o {
             alu(_, size, _, _) => clear_put(size, _, _),
             times(size, _, _) => clear_put(size.size(), _, _),
@@ -102,7 +102,7 @@ namespace Native {
         }
     }
 
-    theorem clear_bit(b: Bool): Clear_from(Width::w8, bit_word(b)) {
+    theorem clear_bit(b: Bool): ClearFrom(Width::w8, bit_word(b)) {
         match b {
             true => Refl(),
             false => Refl(),
@@ -149,7 +149,7 @@ namespace Native {
 
     theorem still_clear(
         a, w, h: Width, x: Bits(64),
-        c: Clear_from(h, x),
+        c: ClearFrom(h, x),
         longer_: narrower(a, w),
         small: narrower(a, h) = false,
     ): Sign::extend(64, Act::low(from_size(a).size(), x), Sign::unsigned) = x {
@@ -183,7 +183,7 @@ namespace Native {
 
     theorem longer_clear(
         a, w, h: Width, x: Bits(64),
-        c: Clear_from(h, x),
+        c: ClearFrom(h, x),
         longer_: narrower(a, w),
         small: narrower(a, h) = false,
     ): low_part(w, x) = low_part(a, x).resize(bits(w)) {

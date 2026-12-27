@@ -526,7 +526,7 @@ namespace Native {
         }
     }
 
-    fn Lanes_fine(n: ℕ, o: LaneOp) → Vals(lanes_take(n, o)) → Sort {
+    fn LanesFine(n: ℕ, o: LaneOp) → Vals(lanes_take(n, o)) → Sort {
         match o {
             load_lanes(_) => λ v => v.snd.fst.toNat() + n <= v.fst.len(),
             store_lanes(_) => λ v => v.snd.fst.toNat() + n <= v.fst.len(),
@@ -551,7 +551,7 @@ namespace Native {
             poke(w) => λ v => (v.snd.fst = Space::first) × has_item(w, (v.fst: Space).words, v.snd.snd.fst),
             data(_, xs) => λ _ => xs.len() < pow(2, 64),
             known => λ v => v.fst == true,
-            lanes(n, o) => Lanes_fine(n, o),
+            lanes(n, o) => LanesFine(n, o),
             owning(o) => Owning::Fine(o),
             _ => λ _ => Unit,
         }

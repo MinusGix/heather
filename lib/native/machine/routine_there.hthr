@@ -80,19 +80,19 @@ namespace Native::Bytes {
 
     theorem assigned_there(
         n, top: ℕ, conv: Routine → Convention, c: WordFlow,
-        words: Words_there(top, c),
+        words: WordsThere(top, c),
         p: Plan, ends: ℕ → Know, hs: Know,
         ok: assign(n, conv, c)(p, ends, hs).ok,
-    ): Flow_there(n, top, assign(n, conv, c)(p, ends, hs).code) {
+    ): FlowThere(n, top, assign(n, conv, c)(p, ends, hs).code) {
         assign_there(n, conv, top, c)(words, p, ends, hs, ok)
     }
 
     theorem unplanned_there(
         up, m, top, first: ℕ, conv: Routine → Convention, v: Convention, params: List<Ty>, ways: Ways, c: WordFlow,
-        words: Words_there(top, c),
+        words: WordsThere(top, c),
         room: up + (words_of(edges(first, params), ways, c) + flow_more(c)) <= m,
         ok: unplanned_ok(up, words_of(edges(first, params), ways, c), m, conv, v, c),
-    ): Flow_there(m, top, unplanned(up, conv, v, edges(first, params), ways, c)) {
+    ): FlowThere(m, top, unplanned(up, conv, v, edges(first, params), ways, c)) {
         let x := edges(first, params);
         let n := words_of(x, ways, c);
         let a := both_true(_, _, ok);
@@ -105,10 +105,10 @@ namespace Native::Bytes {
 
     theorem finish_there(
         conv: Routine → Convention, plan: Planned, v: Convention, params: List<Ty>, ways: Ways, picked: Picked, top: ℕ,
-        words: Words_there(top, picked.code),
+        words: WordsThere(top, picked.code),
         ok: finish_with(conv, plan, v, params, ways, picked).ok,
     ):
-        Flow_there(all_slots(finish_with(conv, plan, v, params, ways, picked).slots, v), top, finish_with(conv, plan, v, params, ways, picked).flow)
+        FlowThere(all_slots(finish_with(conv, plan, v, params, ways, picked).slots, v), top, finish_with(conv, plan, v, params, ways, picked).flow)
     {
         let x := edges_for(v, params);
         let b := both_true(_, _, both_true(_, _, ok).snd);
@@ -120,7 +120,7 @@ namespace Native::Bytes {
         let more := up + (n + flow_more(picked.code));
         let u' := from_inside(more, v);
         let safe := unplanned(up, conv, u', x, ways, picked.code);
-        have each: ((c: Bool) → done.ok = c → Flow_there(all_slots(way(c, plan.own, more), v), top, way(c, done.code, safe))) := λ c => match c {
+        have each: ((c: Bool) → done.ok = c → FlowThere(all_slots(way(c, plan.own, more), v), top, way(c, done.code, safe))) := λ c => match c {
             true => λ yes => assigned_there(_, top, conv, picked.code, words, _, _, _, yes),
             false =>
                 λ no => unplanned_there(up, _, top, _, conv, u', params, ways, picked.code, words, room_for(more, v.over), map_eq(λ (c: Bool) => c || unplanned_ok(up, n, all_slots(more, v), conv, u', picked.code), _, _, no).symm.trans(b.snd)),
@@ -147,7 +147,7 @@ namespace Native::Bytes {
     }
 
     // What the encoder chooses is one of its encodings.
-    fn Chosen_in(o: Option<List<Byte>>, all: List<List<Byte>>) → Sort {
+    fn ChosenIn(o: Option<List<Byte>>, all: List<List<Byte>>) → Sort {
         match o {
             None => Unit,
             Some(x) => native::machine::encoded::Native::one_of(x, all),
@@ -156,8 +156,8 @@ namespace Native::Bytes {
 
     theorem chosen_later(
         o: Option<List<Byte>>, y: List<Byte>, all: List<List<Byte>>,
-        h: Chosen_in(o, all),
-    ): Chosen_in(o, [y, ..all]) {
+        h: ChosenIn(o, all),
+    ): ChosenIn(o, [y, ..all]) {
         match o {
             None => (),
             Some(x) => one_skipped(_, _, h),
@@ -166,7 +166,7 @@ namespace Native::Bytes {
 
     theorem kept_shorter(
         p: List<Byte> → Bool, o: Option<List<Byte>>, x: List<Byte>, all: List<List<Byte>>,
-        h: Chosen_in(o, [x, ..all]),
+        h: ChosenIn(o, [x, ..all]),
     ): native::machine::encoded::Native::one_of(Option::filter(p, o).getD(x), [x, ..all]) {
         have own: native::machine::encoded::Native::one_of(x, [x, ..all]) := way_true(_, _, _, same_line_self(x));
         match o {
@@ -178,7 +178,7 @@ namespace Native::Bytes {
         }
     }
 
-    theorem least_in(xs: List<List<Byte>>): Chosen_in(Encoder::leastBytes(xs), xs) {
+    theorem least_in(xs: List<List<Byte>>): ChosenIn(Encoder::leastBytes(xs), xs) {
         match xs {
             [] => (),
             [x, ..xs] with (ih) => kept_shorter(_, _, x, xs, chosen_later(_, x, xs, ih)),
@@ -209,9 +209,9 @@ namespace Native::Bytes {
 
     theorem either_in(
         a, b: Option<List<Byte>>, all: List<List<Byte>>,
-        h: Chosen_in(a, all),
-        g: Chosen_in(b, all),
-    ): Chosen_in(a.or(b), all) {
+        h: ChosenIn(a, all),
+        g: ChosenIn(b, all),
+    ): ChosenIn(a.or(b), all) {
         match a {
             Some(_) => h,
             None => g,
@@ -219,11 +219,11 @@ namespace Native::Bytes {
     }
 
     theorem best_in(w: Form → Option<List<Byte>>, fs: List<Form>):
-        Chosen_in(Encoder::best(w, fs), List::filterMap(w, fs))
+        ChosenIn(Encoder::best(w, fs), List::filterMap(w, fs))
     {
         let usual := λ (x: Form) => ! x.unusual();
-        have first: Chosen_in(Encoder::leastBytes(List::filterMap(w, List::filter(fs, usual))), List::filterMap(w, fs)) := {
-            have it: Chosen_in(Encoder::leastBytes(List::filterMap(w, List::filter(fs, usual))), List::filterMap(w, List::filter(fs, usual))) :=
+        have first: ChosenIn(Encoder::leastBytes(List::filterMap(w, List::filter(fs, usual))), List::filterMap(w, fs)) := {
+            have it: ChosenIn(Encoder::leastBytes(List::filterMap(w, List::filter(fs, usual))), List::filterMap(w, List::filter(fs, usual))) :=
                 least_in(_);
             match Encoder::leastBytes(List::filterMap(w, List::filter(fs, usual))) {
                 None => (),
@@ -235,7 +235,7 @@ namespace Native::Bytes {
 
     theorem in_first(
         o: Option<List<Byte>>, xs, ys: List<List<Byte>>,
-        h: Chosen_in(o, xs),
+        h: ChosenIn(o, xs),
         some: has_bytes(or_none(o)),
     ): native::machine::encoded::Native::one_of(or_none(o), xs ++ ys) {
         match o {
@@ -245,7 +245,7 @@ namespace Native::Bytes {
     }
 
     // Whatever the encoder knows is a good line.
-    theorem line_good(i: Instr, h: Found(i)): Lines_good([line_of(i)]) {
+    theorem line_good(i: Instr, h: Found(i)): LinesGood([line_of(i)]) {
         have some: has_bytes(line_of(i).bytes) := line_there(i, h);
         have listed: native::machine::encoded::Native::one_of(line_of(i).bytes, Portable::portableEncodings(Target::usual.least(), i)) := {
             have by_encoder: has_bytes(or_none(Portable::encodePortably(Target::usual.least(), i))) :=
@@ -255,7 +255,7 @@ namespace Native::Bytes {
         both_hold(_, _, both_hold(_, _, some, native::machine::all_lines::Native::Bytes::either_way(by_hand(i), _, listed)), Refl())
     }
 
-    theorem all_good(is_: List<Instr>, h: All_there(is_)): Lines_good(lines_of(is_)) {
+    theorem all_good(is_: List<Instr>, h: AllThere(is_)): LinesGood(lines_of(is_)) {
         match is_ {
             [] => Refl(),
             [i, ..is_] with (ih) => good_append([line_of(i)], _, line_good(i, h.fst), ih(h.snd)),
@@ -266,7 +266,7 @@ namespace Native::Bytes {
         near_small(_, below_far(8 * n, room))
     }
 
-    theorem stack_good(o: AluOp, n: ℕ, room: 8 * n < 2147483648): Lines_good(lines_of(stack_by(o, n))) {
+    theorem stack_good(o: AluOp, n: ℕ, room: 8 * n < 2147483648): LinesGood(lines_of(stack_by(o, n))) {
         match same(n, 0) {
             true => Refl(),
             false => line_good(_, stack_found(o, _, slots_near(n, room))),
@@ -276,7 +276,7 @@ namespace Native::Bytes {
     // ## The lines of a routine
 
     // Where the routine is, and everything that it goes to, is less than 2 GiB from the start.
-    struct Site_near(at_: Site, size, end: ℕ) {
+    struct SiteNear(at_: Site, size, end: ℕ) {
         here: at_.here + size < 2147483648,
         to: (f: Routine) → at_.to(f) < 2147483648,
         constants: end < 2147483648,
@@ -300,12 +300,12 @@ namespace Native::Bytes {
 
     theorem step_good(
         at_: Site, size, end, n: ℕ,
-        near_: Site_near(at_, size, end),
+        near_: SiteNear(at_, size, end),
         room: leb(Succ(8 * n), 2147483648),
         k: ℕ, i: PlaceStep,
-        h: Step_there(n, end)(i),
+        h: StepThere(n, end)(i),
         ends: k + step_size(i) <= size,
-    ): Lines_good(code_of_step(at_, k, i)) {
+    ): LinesGood(code_of_step(at_, k, i)) {
         match i {
             simple(i) => all_good(ins_code(i), ins_there(n, i, h, room)),
             call(c) =>
@@ -319,11 +319,11 @@ namespace Native::Bytes {
         n: ℕ, t: Test,
         h: test_ok(n, t),
         room: leb(Succ(8 * n), 2147483648),
-    ): Lines_good(lines_of([compare_code(t)])) {
+    ): LinesGood(lines_of([compare_code(t)])) {
         line_good(_, compare_there(n, t, h, room))
     }
 
-    theorem ret_good: Lines_good(lines_of([Asm::ret])) {
+    theorem ret_good: LinesGood(lines_of([Asm::ret])) {
         line_good(Asm::ret, Or::Inl(Works::mk(Refl(), Refl(), λ v all => match v {
             _ => match all {
                 _ => Refl(),
@@ -333,16 +333,16 @@ namespace Native::Bytes {
 
     theorem both_good(
         xs, ys: List<Instr>,
-        h: Lines_good(lines_of(xs)), g: Lines_good(lines_of(ys)),
-    ): Lines_good(lines_of(xs ++ ys)) {
-        eq_subst_l(Lines_good, lines_of_append(xs, ys), good_append(_, _, h, g))
+        h: LinesGood(lines_of(xs)), g: LinesGood(lines_of(ys)),
+    ): LinesGood(lines_of(xs ++ ys)) {
+        eq_subst_l(LinesGood, lines_of_append(xs, ys), good_append(_, _, h, g))
     }
 
     theorem return_good(
         n: ℕ, many: Bool, k: ℕ,
         room: 8 * n < 2147483648,
-    ): Lines_good(lines_of(return_code(n, many, k))) {
-        have last: Lines_good(lines_of(stack_by(AluOp::add, n) ++ [Asm::ret])) :=
+    ): LinesGood(lines_of(return_code(n, many, k))) {
+        have last: LinesGood(lines_of(stack_by(AluOp::add, n) ++ [Asm::ret])) :=
             both_good(_, _, stack_good(AluOp::add, n, room), ret_good);
         match many {
             true =>
@@ -352,7 +352,7 @@ namespace Native::Bytes {
     }
 
     theorem returns_good(n: ℕ, many: Bool, count: ℕ, room: 8 * n < 2147483648):
-        (k: ℕ) → Lines_good(all_lines(returns(n, many, count)(k)))
+        (k: ℕ) → LinesGood(all_lines(returns(n, many, count)(k)))
     {
         match count {
             0 => λ _ => Refl(),
@@ -377,11 +377,11 @@ namespace Native::Bytes {
 
     theorem lines_good_whole(
         at_: Site, n, own, end: ℕ, flow: PlaceFlow, many: Bool, count: ℕ,
-        near_: Site_near(at_, starts_of(step_sizing(), ordered(flow))(code_size(lines_of(stack_by(AluOp::sub, n)))).end + code_size(all_lines(returns(n, many, count)(0))), end),
+        near_: SiteNear(at_, starts_of(step_sizing(), ordered(flow))(code_size(lines_of(stack_by(AluOp::sub, n)))).end + code_size(all_lines(returns(n, many, count)(0))), end),
         room: leb(Succ(8 * own), 2147483648),
         le: n <= own,
-        h: Flow_there(own, end, flow),
-    ): Lines_good(whole_lines(at_, n, flow, many, count)) {
+        h: FlowThere(own, end, flow),
+    ): LinesGood(whole_lines(at_, n, flow, many, count)) {
         let start := code_size(lines_of(stack_by(AluOp::sub, n)));
         let rs := returns(n, many, count)(0);
         let s := starts_of(step_sizing(), ordered(flow))(start);
@@ -390,8 +390,8 @@ namespace Native::Bytes {
             le_trans(Succ(8 * n), Succ(8 * own), 2147483648, nat_lift_le(_, _, mul_le_mono_l(8, n, own, le)), le_of_leb(_, _, room));
         have small: top < 2147483648 :=
             le_trans(Succ(top), Succ(at_.here + top), 2147483648, nat_lift_le(_, _, (by omega: top <= at_.here + top)), near_.here);
-        have middle: Lines_good(stand(step_coding(at_), ordered(flow), s, starts(rs)(s.end), start)) :=
-            flow_good(step_coding(at_), Step_there(own, end), Test_there(own), top, Room::mk(small), Codes::mk(λ k i h ends => step_good(at_, top, end, own, near_, room, k, i, h, ends), λ t h => test_good(own, t, h, room)), flow, h, good_order(flow), start, starts(rs)(s.end), start_or_more(s.end, _), λ l => starts_in(rs)(s.end, l));
+        have middle: LinesGood(stand(step_coding(at_), ordered(flow), s, starts(rs)(s.end), start)) :=
+            flow_good(step_coding(at_), StepThere(own, end), TestThere(own), top, Room::mk(small), Codes::mk(λ k i h ends => step_good(at_, top, end, own, near_, room, k, i, h, ends), λ t h => test_good(own, t, h, room)), flow, h, good_order(flow), start, starts(rs)(s.end), start_or_more(s.end, _), λ l => starts_in(rs)(s.end, l));
         good_append(_, _, stack_good(AluOp::sub, n, few), good_append(_, _, middle, returns_good(n, many, count, few)(0)))
     }
 
@@ -400,12 +400,12 @@ namespace Native::Bytes {
     // **The lines of a routine that the compiler finished.**
     theorem routine_good(
         conv: Routine → Convention, plan: Planned, v: Convention, params: List<Ty>, ways: Ways, picked: Picked, end: ℕ,
-        words: Words_there(end, picked.code),
+        words: WordsThere(end, picked.code),
         ok: finish_with(conv, plan, v, params, ways, picked).ok,
         room: leb(Succ(8 * all_slots(finish_with(conv, plan, v, params, ways, picked).slots, v)), 2147483648),
         at_: Site,
-        near_: Site_near(at_, routine_size(finish_with(conv, plan, v, params, ways, picked), ways), end),
-    ): Lines_good(routine_lines(at_, finish_with(conv, plan, v, params, ways, picked), ways)) {
+        near_: SiteNear(at_, routine_size(finish_with(conv, plan, v, params, ways, picked), ways), end),
+    ): LinesGood(routine_lines(at_, finish_with(conv, plan, v, params, ways, picked), ways)) {
         let f := finish_with(conv, plan, v, params, ways, picked);
         lines_good_whole(at_, f.slots, all_slots(f.slots, v), end, f.flow, many_ways(ways), ways.len(), near_, room, own_first(f.slots, v.over), finish_there(conv, plan, v, params, ways, picked, end, words, ok))
     }

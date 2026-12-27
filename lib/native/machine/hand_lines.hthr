@@ -69,7 +69,7 @@ namespace Native::Bytes {
 
     // ## One of the encodings
 
-    fn Form_in(f: Form, fs: List<Form>) → Sort {
+    fn FormIn(f: Form, fs: List<Form>) → Sort {
         match fs {
             [] => Empty,
             [g, .._] with (rest) => g = f ∨ rest,
@@ -105,7 +105,7 @@ namespace Native::Bytes {
         w: Form → Option<List<Byte>>, xs: List<Byte>, f: Form,
         is_: w(f) = Some(xs),
         lasts: f.operands.needs.all(Need::lasts), fs: List<Form>,
-        h: Form_in(f, fs),
+        h: FormIn(f, fs),
     ): one_of(xs, List::filterMap(w, List::filter(fs, λ (x: Form) => x.operands.needs.all(Need::lasts)))) {
         let Made := λ (o: Option<List<Byte>>) (rest: List<List<Byte>>) => one_of(xs, match o {
             None => rest,
@@ -151,7 +151,7 @@ namespace Native::Bytes {
     theorem writes_one(
         i: Instr, f: Form, xs: List<Byte>,
         h: Writes(f, xs),
-        there: Form_in(f, Encoder::forms(i)),
+        there: FormIn(f, Encoder::forms(i)),
     ): one_of(xs, Portable::portableEncodings(Target::usual.least(), i)) {
         one_later(xs, _, _, one_made(Portable::portableBytes(Target::usual.least(), i, 0), xs, f, kept_there(_, _, xs, h.is_, and_also(_, _, first_or(_, _, h.valid(Vendor::intel, false)), and_also(_, _, first_or(_, _, h.valid(Vendor::intel, true)), and_also(_, _, first_or(_, _, h.valid(Vendor::amd, false)), and_also(_, _, first_or(_, _, h.valid(Vendor::amd, true)), Refl()))))), h.lasts, _, there))
     }
@@ -236,17 +236,17 @@ namespace Native::Bytes {
         }
     }
 
-    fn Line_is(l: AsmLine) → Sort { one_of(l.bytes, Portable::portableEncodings(Target::usual.least(), l.instr)) }
+    fn LineIs(l: AsmLine) → Sort { one_of(l.bytes, Portable::portableEncodings(Target::usual.least(), l.instr)) }
 
-    theorem jmp_there(by_: Bits(64), h: Near(by_)): Line_is(jmp_line(by_)) {
+    theorem jmp_there(by_: Bits(64), h: Near(by_)): LineIs(jmp_line(by_)) {
         writes_one(_, _, _, jmp_writes(_, _, _, _), Or::Inr(Or::Inl(map_eq(λ (o: Option<List<Byte>>) => jump_form(0xE9, [Field::branchOpSize(Size16Up::b64), far_operands(o)]), _, _, near_bytes(by_, h)))))
     }
 
-    theorem call_there(by_: Bits(64), h: Near(by_)): Line_is(call_line(by_)) {
+    theorem call_there(by_: Bits(64), h: Near(by_)): LineIs(call_line(by_)) {
         writes_one(_, _, _, call_writes(_, _, _, _), Or::Inl(map_eq(λ (o: Option<List<Byte>>) => jump_form(0xE8, [Field::branchOpSize(Size16Up::b64), far_operands(o)]), _, _, near_bytes(by_, h))))
     }
 
-    theorem jcc_there(c: Cond, by_: Bits(64), h: Near(by_)): Line_is(jcc_line(c, by_)) {
+    theorem jcc_there(c: Cond, by_: Bits(64), h: Near(by_)): LineIs(jcc_line(c, by_)) {
         writes_one(_, _, _, jcc_writes(c, _, _, _, _), Or::Inr(Or::Inl(map_eq(λ (o: Option<List<Byte>>) => jump_form(0x0F80, [Field::branchOpSize(Size16Up::b64), x86::Encode::Field::Field::cond(c), far_operands(o)]), _, _, near_bytes(by_, h)))))
     }
 
@@ -266,14 +266,14 @@ namespace Native::Bytes {
         [BitVec::ofNat(way(leb(8, reg_number(d)), 76, 72)), BitVec::ofNat(141), BitVec::ofNat(8 * way(leb(8, reg_number(d)), sub(reg_number(d), 8), reg_number(d)) + 5), ..bytes]
     }
 
-    struct Address_there(d: ℕ, by_: Bits(64)) {
+    struct AddressThere(d: ℕ, by_: Bits(64)) {
         valid: (v: Vendor) → (all: Bool) → Form::valid(least_of(v, all), address_form(d, by_)),
         bytes: ∀ x, y, z, w: Byte, address_bytes(d, by_, Target::usual.least(), Some([x, y, z, w])) = Some(address_start(d, [x, y, z, w])),
     }
 
-    theorem address_there_(d: ℕ, by_: Bits(64), h: is_reg(d)): Address_there(d, by_) {
+    theorem address_there_(d: ℕ, by_: Bits(64), h: is_reg(d)): AddressThere(d, by_) {
         let each :=
-            λ (d: ℕ) (valid: (v: Vendor) → (all: Bool) → Form::valid(least_of(v, all), address_form(d, by_))) (bytes: ∀ x, y, z, w: Byte, address_bytes(d, by_, Target::usual.least(), Some([x, y, z, w])) = Some(address_start(d, [x, y, z, w]))) => Address_there::mk(valid, bytes);
+            λ (d: ℕ) (valid: (v: Vendor) → (all: Bool) → Form::valid(least_of(v, all), address_form(d, by_))) (bytes: ∀ x, y, z, w: Byte, address_bytes(d, by_, Target::usual.least(), Some([x, y, z, w])) = Some(address_start(d, [x, y, z, w]))) => AddressThere::mk(valid, bytes);
         match d {
             0 => each(
                 0,
@@ -414,7 +414,7 @@ namespace Native::Bytes {
         }
     }
 
-    theorem address_line_there(d: ℕ, by_: Bits(64), known: is_reg(d), h: Near(by_)): Line_is(address_line(d, by_)) {
+    theorem address_line_there(d: ℕ, by_: Bits(64), known: is_reg(d), h: Near(by_)): LineIs(address_line(d, by_)) {
         let a := address_there_(d, by_, known);
         have is_: Form::bytes(0, Target::usual.least(), address_form(d, by_)) = Some(address_start(d, distance(by_))) :=
             map_eq(address_bytes(d, by_, Target::usual.least()), _, _, near_bytes(by_, h)).trans(a.bytes(_, _, _, _));

@@ -132,8 +132,8 @@ namespace Native::Bytes {
         x: Part,
         ok: build(conv, sums, all, plans, x).ok,
         at_: Site,
-        near_: Site_near(at_, built_size(build(conv, sums, all, plans, x)), all.len()),
-    ): Lines_good(routine_lines(at_, build(conv, sums, all, plans, x).done, x.f.ways)) {
+        near_: SiteNear(at_, built_size(build(conv, sums, all, plans, x)), all.len()),
+    ): LinesGood(routine_lines(at_, build(conv, sums, all, plans, x).done, x.f.ways)) {
         let b := both_true(_, _, ok);
         let picked := pick_code(conv, sums, all, x);
         routine_good(conv, plans(x, picked), conv(x.f), x.f.params, x.f.ways, picked, all.len(), select_all_there(sums, changing(sums(x.f).wrote), sums(x.f).back, all, edges_for(conv(x.f), x.f.params), x.f.params, x.f.ways, x.code), b.fst, both_true(_, _, b.snd).snd, at_, near_)
@@ -153,14 +153,14 @@ namespace Native::Bytes {
         (at_: ℕ)
             → all_built(parts.map(build(conv, sums, all, plans)))
             → at_ + sizes_of(parts.map(build(conv, sums, all, plans))) < 2147483648
-            → Lines_good(lines_from(to, parts.map(build(conv, sums, all, plans)))(at_))
+            → LinesGood(lines_from(to, parts.map(build(conv, sums, all, plans)))(at_))
     {
         match parts {
             [] => λ _ _ _ => Refl(),
             [x, ..parts] with (ih) => λ at_ ok small => {
                 let b := both_true(_, _, ok);
                 let s := in_order(at_, _, _, 2147483648, small);
-                good_append(_, _, build_good(conv, sums, all, plans, x, b.fst, Site::mk(at_, to), Site_near::mk(s.fst, goes, constants)), ih(_, b.snd, s.snd))
+                good_append(_, _, build_good(conv, sums, all, plans, x, b.fst, Site::mk(at_, to), SiteNear::mk(s.fst, goes, constants)), ih(_, b.snd, s.snd))
             },
         }
     }
@@ -207,7 +207,7 @@ namespace Native::Bytes {
 
     theorem up_to_last(n, m: ℕ, h: n < Succ(m)): n <= m { by omega }
 
-    theorem entrance_good(item: Width): Lines_good(lines_of(entrance_code(item))) {
+    theorem entrance_good(item: Width): LinesGood(lines_of(entrance_code(item))) {
         match item {
             w8 => Refl(),
             w16 => Refl(),
@@ -217,7 +217,7 @@ namespace Native::Bytes {
     }
 
     theorem entrances_good(to: Routine → ℕ, goes: (f: Routine) → to(f) < 2147483648, es: List<Entrance>):
-        (at_: ℕ) → at_ + entrances_size(es) < 2147483648 → Lines_good(entrances_code(to, es)(at_))
+        (at_: ℕ) → at_ + entrances_size(es) < 2147483648 → LinesGood(entrances_code(to, es)(at_))
     {
         match es {
             [] => λ _ _ => Refl(),
@@ -257,7 +257,7 @@ namespace Native::Bytes {
         all: List<BitVec(8)>,
         small: below_far_(program_size(all, parts, parts.map(build(conv, sums, all, plans)))),
     ):
-        Lines_good(entrances_code(layout_of(conv, sums, all, parts, parts.map(build(conv, sums, all, plans))).start, entrances_in(parts))((in_front(all).length() + sizes_of(parts.map(build(conv, sums, all, plans)))) + given_bytes(given_calls(parts)).length()))
+        LinesGood(entrances_code(layout_of(conv, sums, all, parts, parts.map(build(conv, sums, all, plans))).start, entrances_in(parts))((in_front(all).length() + sizes_of(parts.map(build(conv, sums, all, plans)))) + given_bytes(given_calls(parts)).length()))
     {
         entrances_good(_, starts_small(conv, plans, parts, sums, all, small), entrances_in(parts))(_, last_of_all(_, _, _, _, _, le_of_leb(_, _, small)))
     }
@@ -274,7 +274,7 @@ namespace Native::Bytes {
         let ms := parts.map(build(conv, sums, all, plans));
         let first := in_front(all).length();
         let p := in_program(first, sizes_of(ms), _, _, le_of_leb(_, _, small));
-        have good: Lines_good(lines_from(layout_of(conv, sums, all, parts, ms).start, ms)(first)) :=
+        have good: LinesGood(lines_from(layout_of(conv, sums, all, parts, ms).start, ms)(first)) :=
             lines_from_good(conv, sums, all, plans, _, starts_small(conv, plans, parts, sums, all, small), constants_first(all, _, p.snd), parts)(first, built, p.fst);
         match target {
             Target::x86_64 => good,

@@ -110,8 +110,8 @@ namespace Native {
         have out_: ((a: Linear) → (later_range.Has(a) → Empty) → m'.bytes(a) = m.bytes(a)) :=
             λ a out => Bytewise::write_out(m.bytes, n, la, x, a, not_true(_, λ yes => out(in_(a, le_of_leb(_, _, yes)))));
         have mine: may(six) := eq_subst_r(λ (i: ℕ) => may(i), common, can);
-        have other_: ((k: Lent) → (k = Lent::memory → Empty) → Kept_thing(A.at_, k, m, m')) :=
-            λ k no => Kept_thing::mk(Refl(), λ is_ => false_elim(no(is_)), λ _ had => had);
+        have other_: ((k: Lent) → (k = Lent::memory → Empty) → KeptThing(A.at_, k, m, m')) :=
+            λ k no => KeptThing::mk(Refl(), λ is_ => false_elim(no(is_)), λ _ had => had);
         Wrote::mk(
             λ j _ _ a has => out_(a, λ bad => A.clear(grows).areas(who(j), a, has, bad)),
             λ k free => other_(k, λ is_ => {

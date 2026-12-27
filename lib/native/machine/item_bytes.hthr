@@ -28,7 +28,7 @@ namespace Native {
     fn item_place(w: Width, la: Linear, k: ℕ) → Linear { la.add(BitVec::ofNat(bytes_of(w) * k)) }
 
     // Bit `t` of an item is in byte `q` of it.
-    struct In_byte(w: Width, t: ℕ) {
+    struct InByte(w: Width, t: ℕ) {
         q: ℕ,
         b: ℕ,
         is_: t = 8 * q + b,
@@ -49,11 +49,11 @@ namespace Native {
         }
     }
 
-    fn in_byte(w: Width, t: ℕ, low: t < bits(w)) → In_byte(w, t) {
+    fn in_byte(w: Width, t: ℕ, low: t < bits(w)) → InByte(w, t) {
         have whole: t = 8 * div(t, 8) + mod(t, 8) := Eq::trans(div_mul_add_mod(t, 8), eight_of(div(t, 8), mod(t, 8)));
         have less: 8 * div(t, 8) + mod(t, 8) < 8 * bytes_of(w) :=
             eq_subst_r(λ (t: ℕ) => t < 8 * bytes_of(w), whole, eq_subst_r(λ (n: ℕ) => t < n, eight_bits(w), low));
-        In_byte::mk(div(t, 8), mod(t, 8), whole, byte_low(_, _, _, less), mod_lt(t, 8, le_of_leb(1, 8, Refl())))
+        InByte::mk(div(t, 8), mod(t, 8), whole, byte_low(_, _, _, less), mod_lt(t, 8, le_of_leb(1, 8, Refl())))
     }
 
     theorem byte_number(a, q, b: ℕ): 8 * a + (8 * q + b) = 8 * (a + q) + b { by omega }
@@ -110,7 +110,7 @@ namespace Native {
     // ## A word is its items
 
     // Bit `i` of the word is bit `t` of item `k`.
-    struct In_item(w: Width, i: ℕ) {
+    struct InItem(w: Width, i: ℕ) {
         k: u64,
         t: ℕ,
         low: k <= Owning::InHeap::last_in(w),
@@ -130,7 +130,7 @@ namespace Native {
         is_last: Owning::InHeap::last_in(w).toNat() = last,
         some: 0 < bits(w),
         low: i < 64,
-    ) → In_item(w, i) {
+    ) → InItem(w, i) {
         let q := div(i, bits(w));
         have less: q < Succ(last) :=
             item_number(i, bits(w), Succ(last), some, eq_subst_l(λ (n: ℕ) => i < n, all.symm, low));
@@ -138,10 +138,10 @@ namespace Native {
         have number: (BitVec::ofNat(q): u64).toNat() = q := BitVec::toNat_ofNat(64, q, small);
         have there: (BitVec::ofNat(q): u64) <= Owning::InHeap::last_in(w) := by omega;
         have ⟨begins, _⟩ := Owning::InHeap::below_is(w, BitVec::ofNat(q), there);
-        In_item::mk(BitVec::ofNat(q), mod(i, bits(w)), there, mod_lt(i, bits(w), some), div_mul_add_mod(i, bits(w)).symm.trans(map_eq(λ (a: ℕ) => a + mod(i, bits(w)), _, _, begins.trans(map_eq(λ (k: ℕ) => k * bits(w), _, _, number)).symm)))
+        InItem::mk(BitVec::ofNat(q), mod(i, bits(w)), there, mod_lt(i, bits(w), some), div_mul_add_mod(i, bits(w)).symm.trans(map_eq(λ (a: ℕ) => a + mod(i, bits(w)), _, _, begins.trans(map_eq(λ (k: ℕ) => k * bits(w), _, _, number)).symm)))
     }
 
-    fn in_item(w: Width, i: ℕ, low: i < 64) → In_item(w, i) {
+    fn in_item(w: Width, i: ℕ, low: i < 64) → InItem(w, i) {
         match w {
             w8 => item_of(Width::w8, i, 7, Refl(), le_refl(7), Refl(), le_of_leb(1, 8, Refl()), low),
             w16 => item_of(Width::w16, i, 3, Refl(), le_of_leb(3, 7, Refl()), Refl(), le_of_leb(1, 16, Refl()), low),

@@ -36,7 +36,7 @@ import self::room;
 
 namespace Native {
     // The bytes from `p` on are the text `t`, then a zero, and `t` has no zero.
-    fn Reads_text(m: Bytewise, p: Linear, t: List<Byte>) → Sort {
+    fn ReadsText(m: Bytewise, p: Linear, t: List<Byte>) → Sort {
         match t generalizing (p) {
             [] => m(p) = bv(0, 8),
             [b, .._] with (Rest) => ((m(p) = b) × (b = bv(0, 8) → Empty)) × Rest(p + bv(1, 64)),
@@ -48,7 +48,7 @@ namespace Native {
         off: ℕ,
         address: m.word(64, 8, sp + bv(8 * i + 8, 64)) = sp + bv(off, 64),
         ends: off + Succ(t.length()) <= size,
-        text: Reads_text(m, sp + bv(off, 64), t),
+        text: ReadsText(m, sp + bv(off, 64), t),
     }
 
     struct AllOnStack(m: Bytewise, sp: Linear, size: ℕ, texts: List<List<Byte>>) {
@@ -64,7 +64,7 @@ namespace Native {
     fn bytes_at(m: Bytewise, p: Linear, n: ℕ) → List<BitVec(8)> { items_at(Width::w8, m, p, n) }
 
     theorem marked_there(m: Bytewise, t: List<Byte>):
-        (p: Linear) → (n: ℕ) → t.length() < n → Reads_text(m, p, t) → Arguments::marked(bytes_at(m, p, n)) = t
+        (p: Linear) → (n: ℕ) → t.length() < n → ReadsText(m, p, t) → Arguments::marked(bytes_at(m, p, n)) = t
     {
         match t {
             [] => λ p n long zero => match n {
@@ -262,7 +262,7 @@ namespace Native {
         (p: Linear)
             → Linux::Text(own, m, p, t ++ [bv(0, 8)])
             → List::any(t, λ b => beq(b, bv(0, 8))) = false
-            → Reads_text(m, p, t)
+            → ReadsText(m, p, t)
     {
         match t {
             [] => λ p h _ => h.fst.snd,

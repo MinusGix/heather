@@ -178,8 +178,8 @@ namespace Native {
         a: Linux::Reply, linux: Thing, m': Memory,
         thing_: m'.world.thing(About::memory) = linux,
         bytes_: m'.bytes = if beq(a.word, start) { Linux::overlay(m.bytes, start, size.toNat(), a.bytes) } else { m.bytes },
-        still: (x: Linear) → Came_later(m.world, x) → Came_later(m'.world, x),
-        new: beq(a.word, start) → (x: Linear) → Range::mk(start, size.toNat()).Has(x) → Came_later(m'.world, x),
+        still: (x: Linear) → CameLater(m.world, x) → CameLater(m'.world, x),
+        new: beq(a.word, start) → (x: Linear) → Range::mk(start, size.toNat()).Has(x) → CameLater(m'.world, x),
     ): SpaceLies(at_, after_answer(s, start, size, a, linux), m') {
         let n := div(size.toNat(), 8);
         let old := s.words.len();
@@ -204,7 +204,7 @@ namespace Native {
                 );
                 have mem: m'.bytes = m.bytes :=
                     bytes_.trans(map_eq(λ (b: Bool) => if b { Linux::overlay(m.bytes, start, size.toNat(), a.bytes) } else { m.bytes }, _, _, said));
-                SpaceLies::mk(h.grows, thing_, eq_subst_l(λ (ws: List<u64>) => ws.len() <= Space::most, words_, h.most), eq_subst_l(λ (ws: List<u64>) => Lies(Width::w64, m'.bytes, Range::mk(later_start, 8 * ws.len()), later_start, ws), words_, eq_subst_l(λ (m: Bytewise) => Lies(Width::w64, m, Range::mk(later_start, 8 * old), later_start, s.words), mem, h.there)), eq_subst_l(λ (ws: List<u64>) => (x: Linear) → Range::mk(later_start, 8 * ws.len()).Has(x) → Came_later(m'.world, x), words_, λ x in_ => still(x, h.came(x, in_))))
+                SpaceLies::mk(h.grows, thing_, eq_subst_l(λ (ws: List<u64>) => ws.len() <= Space::most, words_, h.most), eq_subst_l(λ (ws: List<u64>) => Lies(Width::w64, m'.bytes, Range::mk(later_start, 8 * ws.len()), later_start, ws), words_, eq_subst_l(λ (m: Bytewise) => Lies(Width::w64, m, Range::mk(later_start, 8 * old), later_start, s.words), mem, h.there)), eq_subst_l(λ (ws: List<u64>) => (x: Linear) → Range::mk(later_start, 8 * ws.len()).Has(x) → CameLater(m'.world, x), words_, λ x in_ => still(x, h.came(x, in_))))
             },
             true => {
                 let ws := s.words ++ words_of(a.bytes, n);
@@ -239,12 +239,12 @@ namespace Native {
                         Eq::trans(map_eq(λ (p: Linear) => Linux::overlay(m.bytes, start, 8 * n, a.bytes).word(64, 8, p), _, _, place), Eq::trans(laid_word(m.bytes, start, n, a.bytes, few.snd.fst, j, low'), value))
                     },
                 });
-                have came: (x: Linear) → Range::mk(later_start, 8 * ws.len()).Has(x) → Came_later(m'.world, x) := λ x in_ => match lt_or_ge(Bits::toNat(x.sub(later_start)), 8 * old) {
+                have came: (x: Linear) → Range::mk(later_start, 8 * ws.len()).Has(x) → CameLater(m'.world, x) := λ x in_ => match lt_or_ge(Bits::toNat(x.sub(later_start)), 8 * old) {
                     Inl(lower) => still(x, h.came(x, lower)),
                     Inr(upper) =>
                         new(said, x, eq_subst_l(λ (k: ℕ) => Range::mk(start, k).Has(x), whole, in_new(start, x, old, n, here, few.fst, upper, eq_subst_r(λ (k: ℕ) => Bits::toNat(x.sub(later_start)) < 8 * k, long, in_)))),
                 };
-                SpaceLies::mk(h.grows, thing_, eq_subst_l(λ (ws: List<u64>) => ws.len() <= Space::most, words_, eq_subst_l(λ (k: ℕ) => k <= Space::most, long, room)), eq_subst_l(λ (ws: List<u64>) => Lies(Width::w64, m'.bytes, Range::mk(later_start, 8 * ws.len()), later_start, ws), words_, eq_subst_l(λ (m: Bytewise) => Lies(Width::w64, m, Range::mk(later_start, 8 * ws.len()), later_start, ws), mem, lies)), eq_subst_l(λ (ws: List<u64>) => (x: Linear) → Range::mk(later_start, 8 * ws.len()).Has(x) → Came_later(m'.world, x), words_, came))
+                SpaceLies::mk(h.grows, thing_, eq_subst_l(λ (ws: List<u64>) => ws.len() <= Space::most, words_, eq_subst_l(λ (k: ℕ) => k <= Space::most, long, room)), eq_subst_l(λ (ws: List<u64>) => Lies(Width::w64, m'.bytes, Range::mk(later_start, 8 * ws.len()), later_start, ws), words_, eq_subst_l(λ (m: Bytewise) => Lies(Width::w64, m, Range::mk(later_start, 8 * ws.len()), later_start, ws), mem, lies)), eq_subst_l(λ (ws: List<u64>) => (x: Linear) → Range::mk(later_start, 8 * ws.len()).Has(x) → CameLater(m'.world, x), words_, came))
             },
         }
     }

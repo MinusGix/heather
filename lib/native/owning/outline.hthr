@@ -57,14 +57,14 @@ namespace Native::Owning {
         }
     }
 
-    fn from_lane(k: LaneTy) → In_lane(k) → BitVec(lane_bits(k)) {
+    fn from_lane(k: LaneTy) → InLane(k) → BitVec(lane_bits(k)) {
         match k {
             word(_) => λ v => v,
             bit => λ b => BitVec::ofNat(Bool::select(b, 1, 0)),
         }
     }
 
-    fn to_lane(k: LaneTy) → BitVec(lane_bits(k)) → In_lane(k) {
+    fn to_lane(k: LaneTy) → BitVec(lane_bits(k)) → InLane(k) {
         match k {
             word(_) => λ v => v,
             bit => λ v => ! same(v.toNat(), 0),

@@ -182,7 +182,7 @@ namespace Native {
         part: IsPart(parts, e.inside()),
         fine: e.fine(),
         fits: Enters(o.conv(e.inside())),
-        told: Told_right(e, o.sums(e.inside())),
+        told: ToldRight(e, o.sums(e.inside())),
         conv: o.conv(f) = o.conv(e.inside()),
         sums: o.sums(f) = entrance_summary(e),
         slots: o.slots(f) = o.slots(e.inside()),
@@ -531,7 +531,7 @@ namespace Native {
         answers: (f: Routine) → IsPart(parts, f) → no_recursion(c, parts, f) → (vs: Vals(f.params)) → (r: Left(f.ways)) → Returns(program_of(parts))(f, vs, r) → Answers(c, room(c, levels(parts))(f), f, vs, r),
     }
 
-    theorem encoded_program(to: Routine → ℕ, ms: List<Built>): (at_: ℕ) → From_encoder(lines_from(to, ms)(at_)) {
+    theorem encoded_program(to: Routine → ℕ, ms: List<Built>): (at_: ℕ) → FromEncoder(lines_from(to, ms)(at_)) {
         match ms {
             [] => λ _ => (),
             [m, .._] with (ih) => λ at_ => encoded_both(_, _, encoded_routine(_, m.done, m.f.ways), ih(_)),

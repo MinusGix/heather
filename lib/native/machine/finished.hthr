@@ -437,7 +437,7 @@ namespace Native {
         to_low: Low(to),
         back: v.mem.word(64, 8, slot_at(f, n)) = to,
         stocked: Stocked(A, v.mem),
-        up: Still_up(f, v),
+        up: StillUp(f, v),
     }
 
     theorem slot_first(j: ℕ): 15 <= 15 + j { by omega }
@@ -582,7 +582,7 @@ namespace Native {
         given: GivenInside(A, finish_with(conv, plan, v, params, ways, select_all(sums, may, told, all, edges_for(v, params), params, ways, code)).slots, v, params, vs, entered(f, regs, Memory::mk(x.mem, o))),
         goes: Goes(D, ways, Table::of_list(params), code)(start(params, vs), r),
     ):
-        Comes_to(own, frame_shown(f), λ t w => ∃ l: ℕ, Came(own, f, finish_with(conv, plan, v, params, ways, select_all(sums, may, told, all, edges_for(v, params), params, ways, code)).slots, may, A, few_of(params), v, ways, told, r, entered(f, regs, Memory::mk(x.mem, o)), to, w, l, t), entered(f, regs, Memory::mk(x.mem, o)), x)
+        ComesTo(own, frame_shown(f), λ t w => ∃ l: ℕ, Came(own, f, finish_with(conv, plan, v, params, ways, select_all(sums, may, told, all, edges_for(v, params), params, ways, code)).slots, may, A, few_of(params), v, ways, told, r, entered(f, regs, Memory::mk(x.mem, o)), to, w, l, t), entered(f, regs, Memory::mk(x.mem, o)), x)
     {
         let e := edges_for(v, params);
         let picked := select_all(sums, may, told, all, e, params, ways, code);

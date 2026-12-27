@@ -40,10 +40,10 @@ import self::frame;
 namespace Native::Bytes {
     // ## Operands
 
-    fn where_of(r: Ref) → Where_at {
+    fn where_of(r: Ref) → WhereAt {
         match r.index {
-            None => Where_at::base(reg(r.base)),
-            Some(i) => Where_at::both(reg(r.base), reg(i.fst), i.snd),
+            None => WhereAt::base(reg(r.base)),
+            Some(i) => WhereAt::both(reg(r.base), reg(i.fst), i.snd),
         }
     }
 
@@ -68,7 +68,7 @@ namespace Native::Bytes {
         }
     }
 
-    theorem ref_there(r: Ref): Origin_there(where_of(r)) {
+    theorem ref_there(r: Ref): OriginThere(where_of(r)) {
         match r.index {
             None => reg_old(r.base),
             Some(i) => (reg_old(r.base), (reg_old(i.fst), not_stack(i.fst))),
@@ -88,16 +88,16 @@ namespace Native::Bytes {
     fn near_slot(l: ℕ) → Bool { leb(Succ(8 * sub(l, 15)), 2147483648) }
 
     theorem slot_address_of(l: ℕ, h: near_slot(l)):
-        slot_address(l) = address_of(Where_at::base(Gpr::rsp), slot_distance(l))
+        slot_address(l) = address_of(WhereAt::base(Gpr::rsp), slot_distance(l))
     {
         map_eq(λ (d: Bits(64)) => Does::near(Gpr::rsp, d), _, _, small_far(8 * sub(l, 15), le_of_leb(_, _, h)))
     }
 
-    theorem place_there(size: Size, l: ℕ, h: near_slot(l)): Place_there(size, place_operand(size, l)) {
+    theorem place_there(size: Size, l: ℕ, h: near_slot(l)): PlaceThere(size, place_operand(size, l)) {
         match is_reg(l) {
-            true => Place_there::in_register(l, Refl()),
+            true => PlaceThere::in_register(l, Refl()),
             false =>
-                Place_there::in_memory(Where_at::base(Gpr::rsp), slot_distance(l), Refl(), map_eq(λ (a: Address) => RegMem::mem(a), _, _, slot_address_of(l, h))),
+                PlaceThere::in_memory(WhereAt::base(Gpr::rsp), slot_distance(l), Refl(), map_eq(λ (a: Address) => RegMem::mem(a), _, _, slot_address_of(l, h))),
         }
     }
 
@@ -120,7 +120,7 @@ namespace Native::Bytes {
         eq_subst_l(λ (b: Bool) => (if b { Some(Bits::zext(bits, v).toBytes()) } else { None }) = Some(Bits::zext(bits, v).toBytes()), eq_subst_l(λ (x: Bits(n)) => beq(x, v), h, Basics::beq_self(v)), Refl())
     }
 
-    theorem constant_there(size: Size, c: Bits(64), h: short(size, c)): Constant_there(size, Act::low(size, c)) {
+    theorem constant_there(size: Size, c: Bits(64), h: short(size, c)): ConstantThere(size, Act::low(size, c)) {
         match size {
             b8 => written_if(8, _, fits8(_)),
             b16 => written_if(16, _, fits16(_)),
@@ -137,17 +137,17 @@ namespace Native::Bytes {
         }
     }
 
-    theorem slot_source(size: Size, l: ℕ, h: near_slot(l)): Source_there(size, place_source(size, l)) {
+    theorem slot_source(size: Size, l: ℕ, h: near_slot(l)): SourceThere(size, place_source(size, l)) {
         match is_reg(l) {
-            true => Source_there::from_register(l, Refl()),
+            true => SourceThere::from_register(l, Refl()),
             false =>
-                Source_there::from_memory(Where_at::base(Gpr::rsp), slot_distance(l), Refl(), map_eq(λ (a: Address) => RegMemImm::mem(a), _, _, slot_address_of(l, h))),
+                SourceThere::from_memory(WhereAt::base(Gpr::rsp), slot_distance(l), Refl(), map_eq(λ (a: Address) => RegMemImm::mem(a), _, _, slot_address_of(l, h))),
         }
     }
 
     // ## The instructions
 
-    fn All_there(is_: List<Instr>) → Sort {
+    fn AllThere(is_: List<Instr>) → Sort {
         match is_ {
             [] => Unit,
             [i, .._] with (rest) => Found(i) × rest,
@@ -188,10 +188,10 @@ namespace Native::Bytes {
         n: ℕ, size: Size, a: Arg,
         ok: second_ok(n, size, a),
         room: leb(Succ(8 * n), 2147483648),
-    ): Source_there(size, arg_source(size, a)) {
+    ): SourceThere(size, arg_source(size, a)) {
         match a {
             at_(l) => slot_source(size, l, in_reach(n, l, ok, room)),
-            imm(c) => Source_there::from_constant(Act::low(size, c), constant_there(size, c, ok), Refl()),
+            imm(c) => SourceThere::from_constant(Act::low(size, c), constant_there(size, c, ok), Refl()),
         }
     }
 
@@ -201,7 +201,7 @@ namespace Native::Bytes {
         match is_reg(l) {
             true => found_copy(size, d, l),
             false =>
-                eq_subst_l(λ (a: Address) => Found(Instr::move(Move::mov(size, TwoOperands::reg(at_reg(size, d), RegMemImm::mem(a))))), slot_address_of(l, h), found_load(size, d, Where_at::base(Gpr::rsp), slot_distance(l), Refl())),
+                eq_subst_l(λ (a: Address) => Found(Instr::move(Move::mov(size, TwoOperands::reg(at_reg(size, d), RegMemImm::mem(a))))), slot_address_of(l, h), found_load(size, d, WhereAt::base(Gpr::rsp), slot_distance(l), Refl())),
         }
     }
 
@@ -220,7 +220,7 @@ namespace Native::Bytes {
     theorem save_there(d, l: ℕ, h: near_slot(d)):
         Found(Instr::move(Move::mov(Size::b64, TwoOperands::mem(slot_address(d), RegImm::reg(at_reg(Size::b64, l))))))
     {
-        eq_subst_l(λ (a: Address) => Found(Instr::move(Move::mov(Size::b64, TwoOperands::mem(a, RegImm::reg(at_reg(Size::b64, l)))))), slot_address_of(d, h), found_store(Size::b64, l, Where_at::base(Gpr::rsp), slot_distance(d), Refl()))
+        eq_subst_l(λ (a: Address) => Found(Instr::move(Move::mov(Size::b64, TwoOperands::mem(a, RegImm::reg(at_reg(Size::b64, l)))))), slot_address_of(d, h), found_store(Size::b64, l, WhereAt::base(Gpr::rsp), slot_distance(d), Refl()))
     }
 
     theorem load_there(size: Size, d: ℕ, r: Ref): Found(load_code(size, d, ref_of(r))) {
@@ -228,9 +228,9 @@ namespace Native::Bytes {
         let to := λ (size: Size) => λ (a: Address) => Found(load_code(size, d, a));
         match size {
             b8 =>
-                eq_subst_l(to(Size::b8), ref_address_of(r), found_unsigned_b8(d, _, Place_there::in_memory(where_of(r), r.far, k, Refl()))),
+                eq_subst_l(to(Size::b8), ref_address_of(r), found_unsigned_b8(d, _, PlaceThere::in_memory(where_of(r), r.far, k, Refl()))),
             b16 =>
-                eq_subst_l(to(Size::b16), ref_address_of(r), found_unsigned_b16(d, _, Place_there::in_memory(where_of(r), r.far, k, Refl()))),
+                eq_subst_l(to(Size::b16), ref_address_of(r), found_unsigned_b16(d, _, PlaceThere::in_memory(where_of(r), r.far, k, Refl()))),
             b32 => eq_subst_l(to(Size::b32), ref_address_of(r), found_load(Size::b32, d, where_of(r), r.far, k)),
             b64 => eq_subst_l(to(Size::b64), ref_address_of(r), found_load(Size::b64, d, where_of(r), r.far, k)),
         }
@@ -288,7 +288,7 @@ namespace Native::Bytes {
         }
     }
 
-    theorem pair_there(k: Paired, l: ℕ, h: near_slot(l)): All_there(pair_code(k, l)) {
+    theorem pair_there(k: Paired, l: ℕ, h: near_slot(l)): AllThere(pair_code(k, l)) {
         match k {
             divide(sign, wide) =>
                 (raise_there(sign, wide), (found_divide(sign, wide, _, place_there(long(wide), l, h)), ())),
@@ -313,14 +313,14 @@ namespace Native::Bytes {
             wide_store(r, l) =>
                 eq_subst_l(λ (a: Address) => Found(Asm::movdquStore(a, l)), ref_address_of(r), found_vec_store(l, where_of(r), r.far, ref_there(r))),
             wide_save(j, l) =>
-                eq_subst_l(λ (a: Address) => Found(Asm::movdquStore(a, l)), slot_address_of(15 + j, slot_pair_near(n, j, ok, room)), found_vec_store(l, Where_at::base(Gpr::rsp), slot_distance(15 + j), Refl())),
+                eq_subst_l(λ (a: Address) => Found(Asm::movdquStore(a, l)), slot_address_of(15 + j, slot_pair_near(n, j, ok, room)), found_vec_store(l, WhereAt::base(Gpr::rsp), slot_distance(15 + j), Refl())),
             wide_back(d, j) =>
-                eq_subst_l(λ (a: Address) => Found(Asm::movdqu(d, a)), slot_address_of(15 + j, slot_pair_near(n, j, ok, room)), found_vec_load(d, Where_at::base(Gpr::rsp), slot_distance(15 + j), Refl())),
+                eq_subst_l(λ (a: Address) => Found(Asm::movdqu(d, a)), slot_address_of(15 + j, slot_pair_near(n, j, ok, room)), found_vec_load(d, WhereAt::base(Gpr::rsp), slot_distance(15 + j), Refl())),
         }
     }
 
     // **Every instruction of a routine has bytes**, if its frame is below 2 GiB.
-    theorem ins_there(n: ℕ, i: Ins, ok: ins_ok(n, i), room: leb(Succ(8 * n), 2147483648)): All_there(ins_code(i)) {
+    theorem ins_there(n: ℕ, i: Ins, ok: ins_ok(n, i), room: leb(Succ(8 * n), 2147483648)): AllThere(ins_code(i)) {
         let near := λ (l: ℕ) (h: in_frame(n, l)) => in_reach(n, l, h, room);
         match i {
             copy(d, a) => (copy_there(n, d, a, both_true(_, _, ok).snd, room), ()),

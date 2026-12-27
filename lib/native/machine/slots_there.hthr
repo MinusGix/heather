@@ -29,7 +29,7 @@ namespace Native::Bytes {
     // ## What a flow needs to have bytes
 
     // `n` is how many slots there are, and `top` is where the constants end.
-    fn Step_there(n, top: ℕ) → PlaceStep → Sort {
+    fn StepThere(n, top: ℕ) → PlaceStep → Sort {
         λ i => match i {
             simple(i) => ins_ok(n, i),
             call(_) => Unit,
@@ -37,13 +37,13 @@ namespace Native::Bytes {
         }
     }
 
-    fn Test_there(n: ℕ) → Test → Sort { λ t => test_ok(n, t) }
+    fn TestThere(n: ℕ) → Test → Sort { λ t => test_ok(n, t) }
 
-    fn Flow_there(n, top: ℕ, f: PlaceFlow) → Sort { Flow_all(Step_there(n, top), Test_there(n), f) }
+    fn FlowThere(n, top: ℕ, f: PlaceFlow) → Sort { FlowAll(StepThere(n, top), TestThere(n), f) }
 
     // The constants whose addresses the word code takes.
-    fn Words_there(top: ℕ, c: WordFlow) → Sort {
-        Flow_all(
+    fn WordsThere(top: ℕ, c: WordFlow) → Sort {
+        FlowAll(
             λ (i: WordStep) => match i {
                 address(_, k) => k <= top,
                 _ => Unit,
@@ -55,8 +55,8 @@ namespace Native::Bytes {
 
     theorem run_there(
         n, top: ℕ, is_: List<Ins>, rest: PlaceFlow,
-        h: Flow_there(n, top, rest),
-    ): all_ok(n, is_) → Flow_there(n, top, run_all(is_, rest)) {
+        h: FlowThere(n, top, rest),
+    ): all_ok(n, is_) → FlowThere(n, top, run_all(is_, rest)) {
         match is_ {
             [] => λ _ => h,
             [_, .._] with (ih) => λ ok => {
@@ -70,19 +70,19 @@ namespace Native::Bytes {
 
     theorem made_there(
         n, top: ℕ, m: Made, rest: Done, ok: made_then(n, m, rest).ok,
-        h: rest.ok → Flow_there(n, top, rest.code),
-    ): Flow_there(n, top, made_then(n, m, rest).code) {
+        h: rest.ok → FlowThere(n, top, rest.code),
+    ): FlowThere(n, top, made_then(n, m, rest).code) {
         let b := both_true(_, _, ok);
         run_there(n, top, m.code, rest.code, h(b.snd), both_true(_, _, b.fst).snd)
     }
 
     theorem assign_there(n: ℕ, conv: Routine → Convention, top: ℕ, c: WordFlow):
-        Words_there(top, c)
+        WordsThere(top, c)
             → (p: Plan)
             → (ends: ℕ → Know)
             → (hs: Know)
             → assign(n, conv, c)(p, ends, hs).ok
-            → Flow_there(n, top, assign(n, conv, c)(p, ends, hs).code)
+            → FlowThere(n, top, assign(n, conv, c)(p, ends, hs).code)
     {
         match c {
             go(l) => λ _ p ends hs => match p {
@@ -178,8 +178,8 @@ namespace Native::Bytes {
             → (rest: PlaceFlow)
             → up + (k + ms.len()) <= m
             → moves_top(ms) <= n
-            → Flow_there(m, top, rest)
-            → Flow_there(m, top, deliver(up, ms)(k, rest))
+            → FlowThere(m, top, rest)
+            → FlowThere(m, top, deliver(up, ms)(k, rest))
     {
         match ms {
             [] => λ _ _ _ _ h => h,
@@ -218,8 +218,8 @@ namespace Native::Bytes {
         v: VecIns,
         top: vec_ins_top(v) <= n,
         rest: PlaceFlow,
-        h: Flow_there(m, end, rest),
-    ): Flow_there(m, end, vec_in_slots(up, v, rest)) {
+        h: FlowThere(m, end, rest),
+    ): FlowThere(m, end, vec_in_slots(up, v, rest)) {
         match v {
             vec_def(d, o) => {
                 let b := larger_right(_, _, _, top);
@@ -245,8 +245,8 @@ namespace Native::Bytes {
         top: ins_top(i) <= n,
         room: up + (n + ins_more(i)) <= m,
         rest: PlaceFlow,
-        h: Flow_there(m, end, rest),
-    ): Flow_there(m, end, ins_in_slots(up, n, i, rest)) {
+        h: FlowThere(m, end, rest),
+    ): FlowThere(m, end, ins_in_slots(up, n, i, rest)) {
         have le: up + n <= m := by omega;
         match i {
             def(d, o) => {
@@ -326,8 +326,8 @@ namespace Native::Bytes {
         top: call_top(c) <= n,
         ok: can_call(up, n, m, conv(c.c.f), c.c.f),
         rest: PlaceFlow,
-        h: Flow_there(m, end, rest),
-    ): Flow_there(m, end, call_in_slots(up, conv, c, rest)) {
+        h: FlowThere(m, end, rest),
+    ): FlowThere(m, end, call_in_slots(up, conv, c, rest)) {
         let v := conv(c.c.f);
         let a := larger_right(_, _, _, top);
         let places := both_true(_, _, both_true(_, _, both_true(_, _, ok).snd).snd);
@@ -344,13 +344,13 @@ namespace Native::Bytes {
     }
 
     theorem slots_there(up, m: ℕ, conv: Routine → Convention, n, end: ℕ, c: WordFlow):
-        Words_there(end, c)
+        WordsThere(end, c)
             → flow_top(c) <= n
             → up + (n + flow_more(c)) <= m
             → all_callable(up, n, m, conv, c)
             → (to: ℕ → List<Ins>)
             → ((l: ℕ) → all_ok(m, to(l)))
-            → Flow_there(m, end, in_slots(up, conv, n, c)(to))
+            → FlowThere(m, end, in_slots(up, conv, n, c)(to))
     {
         match c {
             go(l) => λ _ _ _ _ to h => run_there(m, end, to(l), _, (), h(l)),

@@ -31,7 +31,7 @@ namespace Native {
     // ## Lists of numbers
 
     // The ones below `k` in `xs` are in `ys` too.
-    fn Among_below(k: ℕ, xs, ys: List<ℕ>) → Sort { ∀ i < k, within(i, xs) → within(i, ys) }
+    fn AmongBelow(k: ℕ, xs, ys: List<ℕ>) → Sort { ∀ i < k, within(i, xs) → within(i, ys) }
 
     theorem in_rest(i, x: ℕ, xs: List<ℕ>, h: within(i, xs)): within(i, [x, ..xs]) {
         rw(within);
@@ -142,7 +142,7 @@ namespace Native {
         }
     }
 
-    theorem all_near_of(k: ℕ, xs, ys: List<ℕ>, h: Among_below(k, xs, ys)): all_near(k, xs, ys) {
+    theorem all_near_of(k: ℕ, xs, ys: List<ℕ>, h: AmongBelow(k, xs, ys)): all_near(k, xs, ys) {
         match xs {
             [] => Refl(),
             [x, ..xs] with (ih) => {
@@ -202,8 +202,8 @@ namespace Native {
 
     // Of the first `m` buffers, `a` says no more than `b` does.
     struct Less(k, m: ℕ, a, b: Homes) {
-        near: ∀ j < m, Among_below(k, nth_maybe(a)(j).near, nth_maybe(b)(j).near),
-        twins: ∀ j < m, Among_below(j, nth_maybe(a)(j).twins, nth_maybe(b)(j).twins),
+        near: ∀ j < m, AmongBelow(k, nth_maybe(a)(j).near, nth_maybe(b)(j).near),
+        twins: ∀ j < m, AmongBelow(j, nth_maybe(a)(j).twins, nth_maybe(b)(j).twins),
     }
 
     theorem less_then(k, m: ℕ, a, b, c: Homes, h: Less(k, m, a, b), g: Less(k, m, b, c)): Less(k, m, a, c) {
@@ -297,7 +297,7 @@ namespace Native {
     // ## Names that allow what is sent
 
     struct Allows(k: ℕ, to: Names, m: ℕ, a: Homes) {
-        near: ∀ j < m, Among_below(k, nth_maybe(a)(j).near, near_of(to, k + j)),
+        near: ∀ j < m, AmongBelow(k, nth_maybe(a)(j).near, near_of(to, k + j)),
         twins: ∀ j < m, ∀ p < j, within(p, nth_maybe(a)(j).twins) → meets(to, k + p, k + j),
     }
 
@@ -499,7 +499,7 @@ namespace Native {
             None => Unit,
             Some(ws) => match x {
                 None => False,
-                Some(x) => Among_below(k, ws, x.wrote),
+                Some(x) => AmongBelow(k, ws, x.wrote),
             },
         }
     }
@@ -514,7 +514,7 @@ namespace Native {
 
     theorem told_after(
         k: ℕ, ws, vs: List<ℕ>,
-        h: Among_below(k, ws, vs),
+        h: AmongBelow(k, ws, vs),
         o: Option<List<ℕ>>, x: Option<Exit>,
         g: Told(k, o, x),
     ): Told(k, mark_after(ws, o), exit_after(vs, x)) {
@@ -723,18 +723,18 @@ namespace Native {
     }
 
     // What a piece of code has to show: `ms` is told everywhere, if `ways` has room for `xs`.
-    fn All_told(k: ℕ, ms: Marks, xs: Seen) → Sort { (l: ℕ) → Told(k, mark_at(ms)(l), exit_to(xs)(l)) }
+    fn AllTold(k: ℕ, ms: Marks, xs: Seen) → Sort { (l: ℕ) → Told(k, mark_at(ms)(l), exit_to(xs)(l)) }
 
-    fn All_welcome(outs: Ways, ways: ℕ → Way, xs: Seen) → Sort {
+    fn AllWelcome(outs: Ways, ways: ℕ → Way, xs: Seen) → Sort {
         (l: ℕ) → Welcome(ways(l), buffers_in(nth_way(outs)(l)), exit_to(xs)(l))
     }
 
     theorem all_told_after(
         k: ℕ, ws, vs: List<ℕ>,
-        h: Among_below(k, ws, vs),
+        h: AmongBelow(k, ws, vs),
         ms: Marks, xs: Seen,
-        g: All_told(k, ms, xs),
-    ): All_told(k, marks_after(ws, ms), seen_after(vs, xs)) {
+        g: AllTold(k, ms, xs),
+    ): AllTold(k, marks_after(ws, ms), seen_after(vs, xs)) {
         λ l => { rw(at_after(ws, ms)(l), exit_at_after(vs, xs)(l)); told_after(k, ws, vs, h, _, _, g(l)) }
     }
 
@@ -742,27 +742,27 @@ namespace Native {
         k, k': ℕ,
         le: k <= k',
         ms: Marks, xs: Seen,
-        g: All_told(k', ms, xs),
-    ): All_told(k, marks_below(k, ms), seen_below(k, xs)) {
+        g: AllTold(k', ms, xs),
+    ): AllTold(k, marks_below(k, ms), seen_below(k, xs)) {
         λ l => { rw(at_below(k, ms)(l), exit_at_below(k, xs)(l)); told_below(k, k', le, _, _, g(l)) }
     }
 
     theorem all_told_either(
         k: ℕ, as_, bs: Marks, xs, ys: Seen,
-        h: All_told(k, as_, xs),
-        g: All_told(k, bs, ys),
-    ): All_told(k, marks_either(as_)(bs), seen_either(xs)(ys)) {
+        h: AllTold(k, as_, xs),
+        g: AllTold(k, bs, ys),
+    ): AllTold(k, marks_either(as_)(bs), seen_either(xs)(ys)) {
         λ l => { rw(at_either(as_)(bs, l), exit_at_either(xs)(ys, l)); told_either(k, _, _, _, _, h(l), g(l)) }
     }
 
-    theorem all_told_out(k: ℕ, ms: Marks, xs: Seen, h: All_told(k, ms, xs)): All_told(k, marks_out(ms), seen_out(xs)) {
+    theorem all_told_out(k: ℕ, ms: Marks, xs: Seen, h: AllTold(k, ms, xs)): AllTold(k, marks_out(ms), seen_out(xs)) {
         λ l => { rw(at_out(ms, l), exit_at_out(xs, l)); h(Succ(l)) }
     }
 
     theorem all_welcome_after(
         outs: Ways, ways: ℕ → Way, ws: List<ℕ>, xs: Seen,
-        h: All_welcome(outs, ways, seen_after(ws, xs)),
-    ): All_welcome(outs, ways, xs) {
+        h: AllWelcome(outs, ways, seen_after(ws, xs)),
+    ): AllWelcome(outs, ways, xs) {
         λ l => {
             have hl := h(l);
             rw(exit_at_after(ws, xs)(l)) in hl;
@@ -774,8 +774,8 @@ namespace Native {
         outs: Ways, ways: ℕ → Way, k: ℕ,
         le: (l: ℕ) → ways(l).next <= k,
         xs: Seen,
-        h: All_welcome(outs, ways, seen_below(k, xs)),
-    ): All_welcome(outs, ways, xs) {
+        h: AllWelcome(outs, ways, seen_below(k, xs)),
+    ): AllWelcome(outs, ways, xs) {
         λ l => {
             have hl := h(l);
             rw(exit_at_below(k, xs)(l)) in hl;
@@ -785,8 +785,8 @@ namespace Native {
 
     theorem all_welcome_either(
         outs: Ways, ways: ℕ → Way, xs, ys: Seen,
-        h: All_welcome(outs, ways, seen_either(xs)(ys)),
-    ): All_welcome(outs, ways, xs) × All_welcome(outs, ways, ys) {
+        h: AllWelcome(outs, ways, seen_either(xs)(ys)),
+    ): AllWelcome(outs, ways, xs) × AllWelcome(outs, ways, ys) {
         let both := λ (l: ℕ) => {
             have hl := h(l);
             rw(exit_at_either(xs)(ys, l)) in hl;
@@ -799,8 +799,8 @@ namespace Native {
     theorem all_welcome_in(
         outs: Ways, ways: ℕ → Way, us: List<Ty>, w: Way, xs: Seen,
         h: Welcome(w, buffers_in(us), exit_to(xs)(0)),
-        g: All_welcome(outs, ways, seen_out(xs)),
-    ): All_welcome([us, ..outs], with_way(w, ways), xs) {
+        g: AllWelcome(outs, ways, seen_out(xs)),
+    ): AllWelcome([us, ..outs], with_way(w, ways), xs) {
         λ l => match l {
             0 => h,
             l + 1 => {
@@ -813,7 +813,7 @@ namespace Native {
 
     // ## Jumps
 
-    theorem only_told(k: ℕ, homes: Homes, l: ℕ): All_told(k, mark_only(l), seen_only(l, homes)) {
+    theorem only_told(k: ℕ, homes: Homes, l: ℕ): AllTold(k, mark_only(l), seen_only(l, homes)) {
         match l {
             0 => λ j => match j {
                 0 => λ _ _ bad => impossible_ft(bad),
@@ -836,9 +836,9 @@ namespace Native {
     // Going to a label that has room for what is sent.
     theorem go_agrees(
         { outs: Ways }, names: Names, us: List<Ty>, l: In<List<Ty>>(outs, us), at_: ℕ → Desc, ways: ℕ → Way, n, k: ℕ,
-        h: All_welcome(outs, ways, seen_only(label_number(l), homes_sent(names, sent_areas(us)(at_), sent_areas(us)(at_))(0))),
+        h: AllWelcome(outs, ways, seen_only(label_number(l), homes_sent(names, sent_areas(us)(at_), sent_areas(us)(at_))(0))),
     ):
-        go_to(names, us, l, at_, ways(label_number(l)), n).fits × All_told(k, go_to(names, us, l, at_, ways(label_number(l)), n).wrote, seen_only(label_number(l), homes_sent(names, sent_areas(us)(at_), sent_areas(us)(at_))(0)))
+        go_to(names, us, l, at_, ways(label_number(l)), n).fits × AllTold(k, go_to(names, us, l, at_, ways(label_number(l)), n).wrote, seen_only(label_number(l), homes_sent(names, sent_areas(us)(at_), sent_areas(us)(at_))(0)))
     {
         let sent := sent_areas(us)(at_);
         let w := ways(label_number(l));
@@ -1265,7 +1265,7 @@ namespace Native {
     // ## Agreeing
 
     // The translation `p` keeps to what `see` said, `xs`.
-    fn Agreed(k: ℕ, p: Picked, xs: Seen) → Sort { p.fits × All_told(k, p.wrote, xs) }
+    fn Agreed(k: ℕ, p: Picked, xs: Seen) → Sort { p.fits × AllTold(k, p.wrote, xs) }
 
     theorem told_nothing_new(
         k: ℕ, o: Option<List<ℕ>>, x: Option<Exit>,
@@ -1279,8 +1279,8 @@ namespace Native {
 
     theorem all_told_nothing_new(
         k: ℕ, ms: Marks, xs: Seen,
-        h: All_told(k, ms, xs),
-    ): All_told(k, marks_after([], ms), xs) {
+        h: AllTold(k, ms, xs),
+    ): AllTold(k, marks_after([], ms), xs) {
         λ l => { rw(at_after([], ms)(l)); told_nothing_new(k, _, _, h(l)) }
     }
 
@@ -1289,21 +1289,18 @@ namespace Native {
         told_either(k, o, None, x, y, h, ())
     }
 
-    theorem all_told_first(
-        k: ℕ, ms: Marks, xs, ys: Seen,
-        h: All_told(k, ms, xs),
-    ): All_told(k, ms, seen_either(xs)(ys)) {
+    theorem all_told_first(k: ℕ, ms: Marks, xs, ys: Seen, h: AllTold(k, ms, xs)): AllTold(k, ms, seen_either(xs)(ys)) {
         λ l => { rw(exit_at_either(xs)(ys, l)); told_first(k, _, _, _, h(l)) }
     }
 
     theorem all_told_second(
         k: ℕ, ms: Marks, xs, ys: Seen,
-        h: All_told(k, ms, ys),
-    ): All_told(k, ms, seen_either(xs)(ys)) {
+        h: AllTold(k, ms, ys),
+    ): AllTold(k, ms, seen_either(xs)(ys)) {
         λ l => { rw(exit_at_either(xs)(ys, l)); told_either(k, None, _, exit_to(xs)(l), _, (), h(l)) }
     }
 
-    theorem all_told_alone(k: ℕ, ms: Marks, xs: Seen, h: All_told(k, ms, xs)): All_told(k, marks_either(ms)([]), xs) {
+    theorem all_told_alone(k: ℕ, ms: Marks, xs: Seen, h: AllTold(k, ms, xs)): AllTold(k, marks_either(ms)([]), xs) {
         λ l => { rw(at_either(ms)([], l), either_none(_)); h(l) }
     }
 
@@ -1312,7 +1309,7 @@ namespace Native {
         k, k': ℕ,
         le: k <= k',
         ws, vs: List<ℕ>,
-        h: Among_below(k, ws, vs),
+        h: AmongBelow(k, ws, vs),
         o: Option<List<ℕ>>, x: Option<Exit>,
         g: Told(k', o, x),
     ): Told(k, mark_after(ws, mark_below(k, o)), exit_below(k, exit_after(vs, x))) {
@@ -1333,10 +1330,10 @@ namespace Native {
         k, k': ℕ,
         le: k <= k',
         ws, vs: List<ℕ>,
-        h: Among_below(k, ws, vs),
+        h: AmongBelow(k, ws, vs),
         ms: Marks, xs: Seen,
-        g: All_told(k', ms, xs),
-    ): All_told(k, marks_after(ws, marks_below(k, ms)), seen_below(k, seen_after(vs, xs))) {
+        g: AllTold(k', ms, xs),
+    ): AllTold(k, marks_after(ws, marks_below(k, ms)), seen_below(k, seen_after(vs, xs))) {
         λ l => {
             rw(at_after(ws, marks_below(k, ms))(l), at_below(k, ms)(l), exit_at_below(k, seen_after(vs, xs))(l), exit_at_after(vs, xs)(l));
             told_inner(k, k', le, ws, vs, h, _, _, g(l))
@@ -1348,7 +1345,7 @@ namespace Native {
         one: a.ok → Agreed(k, a, xs),
         two: b.ok → Agreed(k, b, ys),
     ): Agreed(k, two_ways(d, a, b), seen_either(xs)(ys)) {
-        have both: (and_then(a.ok, b.ok) → and_then(a.fits, b.fits) × All_told(k, marks_either(a.wrote)(b.wrote), seen_either(xs)(ys))) := λ ok => {
+        have both: (and_then(a.ok, b.ok) → and_then(a.fits, b.fits) × AllTold(k, marks_either(a.wrote)(b.wrote), seen_either(xs)(ys))) := λ ok => {
             let p := both_true(_, _, ok);
             let q := one(p.fst);
             let r := two(p.snd);
@@ -1433,17 +1430,17 @@ namespace Native {
 
     // The callers know of every buffer of theirs that `x` says is changed. A table of constants
     // isn't theirs.
-    fn Known_of(few: ℕ, may: ℕ → Bool, x: Option<Exit>) → Sort {
+    fn KnownOf(few: ℕ, may: ℕ → Bool, x: Option<Exit>) → Sort {
         ∀ i < few, same(i, 0) = false → within(i, wrote_of(x)) → may(i)
     }
 
     // That is what `see` says of the label `l`, which stands for all ways.
-    fn All_known_of(few: ℕ, may: ℕ → Bool, l: ℕ, xs: Seen) → Sort { Known_of(few, may, exit_to(xs)(l)) }
+    fn AllKnownOf(few: ℕ, may: ℕ → Bool, l: ℕ, xs: Seen) → Sort { KnownOf(few, may, exit_to(xs)(l)) }
 
     theorem known_either(
         few: ℕ, may: ℕ → Bool, x, y: Option<Exit>,
-        h: Known_of(few, may, exit_either(x, y)),
-    ): Known_of(few, may, x) × Known_of(few, may, y) {
+        h: KnownOf(few, may, exit_either(x, y)),
+    ): KnownOf(few, may, x) × KnownOf(few, may, y) {
         match x {
             None => (λ _ _ _ bad => impossible_ft(bad), h),
             Some(x) => match y {
@@ -1456,8 +1453,8 @@ namespace Native {
 
     theorem known_after(
         few: ℕ, may: ℕ → Bool, ws: List<ℕ>, x: Option<Exit>,
-        h: Known_of(few, may, exit_after(ws, x)),
-    ): Known_of(few, may, x) {
+        h: KnownOf(few, may, exit_after(ws, x)),
+    ): KnownOf(few, may, x) {
         match x {
             None => h,
             Some(x) => λ i small no on => h(i, small, no, in_together_right(i, ws, x.wrote, on)),
@@ -1468,8 +1465,8 @@ namespace Native {
         few: ℕ, may: ℕ → Bool, k: ℕ,
         le: few <= k,
         x: Option<Exit>,
-        h: Known_of(few, may, exit_below(k, x)),
-    ): Known_of(few, may, x) {
+        h: KnownOf(few, may, exit_below(k, x)),
+    ): KnownOf(few, may, x) {
         match x {
             None => h,
             Some(x) =>
@@ -1479,17 +1476,17 @@ namespace Native {
 
     theorem all_known_either(
         few: ℕ, may: ℕ → Bool, l: ℕ, xs, ys: Seen,
-        h: All_known_of(few, may, l, seen_either(xs)(ys)),
-    ): All_known_of(few, may, l, xs) × All_known_of(few, may, l, ys) {
-        rw(All_known_of, exit_at_either(xs)(ys, l)) in h;
+        h: AllKnownOf(few, may, l, seen_either(xs)(ys)),
+    ): AllKnownOf(few, may, l, xs) × AllKnownOf(few, may, l, ys) {
+        rw(AllKnownOf, exit_at_either(xs)(ys, l)) in h;
         known_either(few, may, _, _, h)
     }
 
     theorem all_known_after(
         few: ℕ, may: ℕ → Bool, l: ℕ, ws: List<ℕ>, xs: Seen,
-        h: All_known_of(few, may, l, seen_after(ws, xs)),
-    ): All_known_of(few, may, l, xs) {
-        rw(All_known_of, exit_at_after(ws, xs)(l)) in h;
+        h: AllKnownOf(few, may, l, seen_after(ws, xs)),
+    ): AllKnownOf(few, may, l, xs) {
+        rw(AllKnownOf, exit_at_after(ws, xs)(l)) in h;
         known_after(few, may, ws, _, h)
     }
 
@@ -1497,17 +1494,17 @@ namespace Native {
         few: ℕ, may: ℕ → Bool, l, k: ℕ,
         le: few <= k,
         xs: Seen,
-        h: All_known_of(few, may, l, seen_below(k, xs)),
-    ): All_known_of(few, may, l, xs) {
-        rw(All_known_of, exit_at_below(k, xs)(l)) in h;
+        h: AllKnownOf(few, may, l, seen_below(k, xs)),
+    ): AllKnownOf(few, may, l, xs) {
+        rw(AllKnownOf, exit_at_below(k, xs)(l)) in h;
         known_below(few, may, k, le, _, h)
     }
 
     theorem all_known_out(
         few: ℕ, may: ℕ → Bool, l: ℕ, xs: Seen,
-        h: All_known_of(few, may, l, seen_out(xs)),
-    ): All_known_of(few, may, Succ(l), xs) {
-        rw(All_known_of, exit_at_out(xs, l)) in h;
+        h: AllKnownOf(few, may, l, seen_out(xs)),
+    ): AllKnownOf(few, may, Succ(l), xs) {
+        rw(AllKnownOf, exit_at_out(xs, l)) in h;
         h
     }
 
@@ -1520,15 +1517,15 @@ namespace Native {
 
     theorem all_welcome_changing(
         outs: Ways, ways: ℕ → Way, l: ℕ, ws: List<ℕ>, xs: Seen,
-        h: All_welcome(outs, ways, seen_changing(l, ws, xs)),
-    ): All_welcome(outs, ways, xs) {
+        h: AllWelcome(outs, ways, seen_changing(l, ws, xs)),
+    ): AllWelcome(outs, ways, xs) {
         all_welcome_after(outs, ways, ws, xs, all_welcome_either(outs, ways, _, _, h).fst)
     }
 
     theorem all_told_changing(
         k, l: ℕ, ws: List<ℕ>, ms: Marks, xs: Seen,
-        h: All_told(k, marks_after(ws, ms), seen_after(ws, xs)),
-    ): All_told(k, marks_after(ws, ms), seen_changing(l, ws, xs)) {
+        h: AllTold(k, marks_after(ws, ms), seen_after(ws, xs)),
+    ): AllTold(k, marks_after(ws, ms), seen_changing(l, ws, xs)) {
         all_told_first(k, _, _, _, h)
     }
 
@@ -1544,8 +1541,8 @@ namespace Native {
 
     theorem welcome_first(
         outs: Ways, ways: ℕ → Way, k: ℕ, a: Seen, s: Homes → Seen, x: Option<Exit>,
-        h: All_welcome(outs, ways, block_seen(k, a, s, x)),
-    ): All_welcome(outs, ways, seen_out(a)) {
+        h: AllWelcome(outs, ways, block_seen(k, a, s, x)),
+    ): AllWelcome(outs, ways, seen_out(a)) {
         match x {
             None => h,
             Some(x) => all_welcome_either(outs, ways, _, _, h).fst,
@@ -1559,11 +1556,11 @@ namespace Native {
         a, b: Picked, seen: Seen, s: Homes → Seen, x: Option<Exit>,
         is_: exit_to(seen)(0) = x,
         one: Agreed(k, a, seen),
-        h: All_welcome(outs, ways, block_seen(k, seen, s, x)),
+        h: AllWelcome(outs, ways, block_seen(k, seen, s, x)),
         ok: if_seen(x, mark_at(a.wrote)(0), b).ok,
-        two: (e: Exit) → x = Some(e) → b.ok → All_welcome(outs, ways, s(e.homes)) → Agreed(k', b, s(e.homes)),
+        two: (e: Exit) → x = Some(e) → b.ok → AllWelcome(outs, ways, s(e.homes)) → Agreed(k', b, s(e.homes)),
     ):
-        and_then(a.fits, if_seen(x, mark_at(a.wrote)(0), b).fits) × All_told(k, marks_either(marks_out(a.wrote))(marks_then(mark_at(a.wrote)(0), marks_below(k, if_seen(x, mark_at(a.wrote)(0), b).wrote))), block_seen(k, seen, s, x))
+        and_then(a.fits, if_seen(x, mark_at(a.wrote)(0), b).fits) × AllTold(k, marks_either(marks_out(a.wrote))(marks_then(mark_at(a.wrote)(0), marks_below(k, if_seen(x, mark_at(a.wrote)(0), b).wrote))), block_seen(k, seen, s, x))
     {
         let out := all_told_out(k, a.wrote, seen, one.snd);
         have there := one.snd(0);
@@ -1588,8 +1585,8 @@ namespace Native {
 
     theorem known_first(
         few: ℕ, may: ℕ → Bool, l, k: ℕ, a: Seen, s: Homes → Seen, x: Option<Exit>,
-        h: All_known_of(few, may, l, block_seen(k, a, s, x)),
-    ): All_known_of(few, may, Succ(l), a) {
+        h: AllKnownOf(few, may, l, block_seen(k, a, s, x)),
+    ): AllKnownOf(few, may, Succ(l), a) {
         all_known_out(few, may, l, a, match x {
             None => h,
             Some(x) => all_known_either(few, may, l, _, _, h).fst,
@@ -1601,15 +1598,15 @@ namespace Native {
         le: few <= k,
         a: Seen, s: Homes → Seen, x: Option<Exit>, e: Exit,
         is_: x = Some(e),
-        h: All_known_of(few, may, l, block_seen(k, a, s, x)),
-    ): All_known_of(few, may, l, s(e.homes)) {
+        h: AllKnownOf(few, may, l, block_seen(k, a, s, x)),
+    ): AllKnownOf(few, may, l, s(e.homes)) {
         rw(is_) in h;
         all_known_after(few, may, l, e.wrote, _, all_known_below(few, may, l, k, le, _, all_known_either(few, may, l, _, _, h).snd))
     }
 
     // ## Calls
 
-    theorem only_told_below(k: ℕ, homes: Homes, l: ℕ): All_told(k, mark_only(l), seen_below(k, seen_only(l, homes))) {
+    theorem only_told_below(k: ℕ, homes: Homes, l: ℕ): AllTold(k, mark_only(l), seen_below(k, seen_only(l, homes))) {
         match l {
             0 => λ j => match j {
                 0 => λ _ _ bad => impossible_ft(bad),
@@ -1660,7 +1657,7 @@ namespace Native {
         ways: ℕ → Way,
         small: (l: ℕ) → ways(l).next <= k,
         o: Option<Homes>,
-        h: All_welcome(outs, ways, route_seen(names, k, areas, us, l, o)),
+        h: AllWelcome(outs, ways, route_seen(names, k, areas, us, l, o)),
     ): Agreed(k, one_route(names, k, areas, us, l, base, n, ways, o), route_seen(names, k, areas, us, l, o)) {
         match o {
             None => (Refl(), λ _ => ()),
@@ -1683,7 +1680,7 @@ namespace Native {
         (ls: Routes(outs, os))
             → (j: ℕ)
             → (back: ℕ → Option<Homes>)
-            → All_welcome(outs, ways, see_routes(names, k, areas, os)(ls, back))
+            → AllWelcome(outs, ways, see_routes(names, k, areas, os)(ls, back))
             → take_routes(names, k, areas, os)(ls, j, back, tag, base, n, ways).ok
             → Agreed(k, take_routes(names, k, areas, os)(ls, j, back, tag, base, n, ways), see_routes(names, k, areas, os)(ls, back))
     {
@@ -1721,11 +1718,11 @@ namespace Native {
     // Each buffer in `ws` may be changed, and so may what comes after it.
     theorem known_changing(
         few: ℕ, may: ℕ → Bool, l: ℕ, ws: List<ℕ>, xs: Seen,
-        h: All_known_of(few, may, l, seen_changing(l, ws, xs)),
-    ): (∀ i < few, same(i, 0) = false → within(i, ws) → may(i)) × All_known_of(few, may, l, xs) {
+        h: AllKnownOf(few, may, l, seen_changing(l, ws, xs)),
+    ): (∀ i < few, same(i, 0) = false → within(i, ws) → may(i)) × AllKnownOf(few, may, l, xs) {
         let b := all_known_either(few, may, l, _, _, h);
         have b2 := b.snd;
-        rw(All_known_of, seen_ever_at(l, ws)) in b2;
+        rw(AllKnownOf, seen_ever_at(l, ws)) in b2;
         (b2, all_known_after(few, may, l, ws, xs, b.fst))
     }
 
@@ -1842,8 +1839,8 @@ namespace Native {
 
     theorem welcome_op(
         outs: Ways, ways: ℕ → Way, l: ℕ, o: Op, ws: List<ℕ>, s: Seen,
-        h: All_welcome(outs, ways, op_seen(l, o, ws, s)),
-    ): All_welcome(outs, ways, s) {
+        h: AllWelcome(outs, ways, op_seen(l, o, ws, s)),
+    ): AllWelcome(outs, ways, s) {
         rw(op_seen) in h;
         match is_store(o) {
             true => all_welcome_changing(outs, ways, l, ws, s, h),
@@ -1853,8 +1850,8 @@ namespace Native {
 
     theorem known_op(
         few: ℕ, may: ℕ → Bool, l: ℕ, o: Op, ws: List<ℕ>, s: Seen,
-        h: All_known_of(few, may, l, op_seen(l, o, ws, s)),
-    ): (is_store(o) → ∀ i < few, same(i, 0) = false → within(i, ws) → may(i)) × All_known_of(few, may, l, s) {
+        h: AllKnownOf(few, may, l, op_seen(l, o, ws, s)),
+    ): (is_store(o) → ∀ i < few, same(i, 0) = false → within(i, ws) → may(i)) × AllKnownOf(few, may, l, s) {
         rw(op_seen) in h;
         match is_store(o) {
             true => {
@@ -1865,8 +1862,8 @@ namespace Native {
         }
     }
 
-    theorem told_op(k, l: ℕ, o: Op, ws: List<ℕ>, ms: Marks, s: Seen, g: All_told(k, ms, s)):
-        All_told(k, marks_after(way(is_store(o), ws, []), ms), op_seen(l, o, ws, s))
+    theorem told_op(k, l: ℕ, o: Op, ws: List<ℕ>, ms: Marks, s: Seen, g: AllTold(k, ms, s)):
+        AllTold(k, marks_after(way(is_store(o), ws, []), ms), op_seen(l, o, ws, s))
     {
         rw(op_seen);
         match is_store(o) {
@@ -1939,8 +1936,8 @@ namespace Native {
             → ((l: ℕ) → ways(l).next <= k)
             → few <= k
             → select_code(sums, few, may, all, c)(ahead, n, k, names, ds, now, ways).ok
-            → All_welcome(outs, ways, see(sums, c)(ds, names, k))
-            → All_known_of(few, may, outs.len(), see(sums, c)(ds, names, k))
+            → AllWelcome(outs, ways, see(sums, c)(ds, names, k))
+            → AllKnownOf(few, may, outs.len(), see(sums, c)(ds, names, k))
             → Agreed(k, select_code(sums, few, may, all, c)(ahead, n, k, names, ds, now, ways), see(sums, c)(ds, names, k))
     {
         match c {
@@ -2067,7 +2064,7 @@ namespace Native {
                 have room: Allows(k, to, buffers_in(us), look.fst) := named_allows(k, names, look.fst, buffers_in(us));
                 have same_seen: see(sums, body)(ds', to, next) = look.snd :=
                     see_same(sums, body, ds', plain, same_, to, next).trans(it.seen.symm);
-                have inside: All_welcome([us, ..outs], ways', look.snd) :=
+                have inside: AllWelcome([us, ..outs], ways', look.snd) :=
                     all_welcome_in(outs, ways, us, w, look.snd, welcome_from(w, buffers_in(us), _, allows_less(k, to, buffers_in(us), _, _, it.again, room)), all_welcome_after(outs, ways, _, _, all_welcome_below(outs, ways, k, small, _, h)));
                 have done: Agreed(next, a, look.snd) := {
                     rw(-same_seen) in inside;

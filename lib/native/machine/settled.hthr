@@ -44,7 +44,7 @@ namespace Native {
     // calls: what comes back, and what changes.
     struct Heard(conv: Routine → Convention, sums: Routine → Summary, x: Part, s: Summary) {
         back: (l: ℕ) → l < x.f.ways.len() → Backed(few_of(x.f.params), buffers_in(nth_way(x.f.ways)(l)), exit_to(seen_of(conv, sums, x))(l), s.back(l)),
-        wrote: All_known_of(few_of(x.f.params), changing(s.wrote), x.f.ways.len(), seen_of(conv, sums, x)),
+        wrote: AllKnownOf(few_of(x.f.params), changing(s.wrote), x.f.ways.len(), seen_of(conv, sums, x)),
     }
 
     theorem backed_welcome(
@@ -134,7 +134,7 @@ namespace Native {
         let e := edges_for(conv(x.f), params);
         let told := sums(x.f).back;
         let back := ways_back(e.out, few, told);
-        have room: All_welcome(ways, back, seen_of(conv, sums, x)) := λ l => match below_or_ge(l, ways.len()) {
+        have room: AllWelcome(ways, back, seen_of(conv, sums, x)) := λ l => match below_or_ge(l, ways.len()) {
             Inl(small) => backed_welcome(e.out, few, _, _, told(l), h.back(l, small)),
             Inr(over) =>
                 eq_subst_l(λ (us: List<Ty>) => Welcome(back(l), buffers_in(us), exit_to(seen_of(conv, sums, x))(l)), no_way(ways)(l, over), none_welcome(back(l), _)),
@@ -312,22 +312,22 @@ namespace Native {
     // ## Several routines
 
     // `known` has a summary for each of `parts`, and it is enough.
-    fn All_heard(conv: Routine → Convention, sums: Routine → Summary, parts: List<Part>, known: List<Summary>) → Sort {
+    fn AllHeard(conv: Routine → Convention, sums: Routine → Summary, parts: List<Part>, known: List<Summary>) → Sort {
         (i: ℕ) → (x: Part) → parts.get(i) = Some(x) → Heard(conv, sums, x, if_there(known.get(i), nothing_known))
     }
 
     theorem map_heard(
         conv: Routine → Convention, sums: Routine → Summary, parts: List<Part>, f: Part → Summary,
         h: (i: ℕ) → (x: Part) → parts.get(i) = Some(x) → Heard(conv, sums, x, f(x)),
-    ): All_heard(conv, sums, parts, parts.map(f)) {
+    ): AllHeard(conv, sums, parts, parts.map(f)) {
         λ i x is_ => eq_subst_l(λ (o: Option<Summary>) => Heard(conv, sums, x, if_there(o, nothing_known)), nth_map_some(parts, f, i, x, is_), h(i, x, is_))
     }
 
     theorem same_heard(conv: Routine → Convention, sums: Routine → Summary, parts: List<Part>):
         (known, next: List<Summary>)
             → same_summaries(parts)(known, next) = true
-            → All_heard(conv, sums, parts, next)
-            → All_heard(conv, sums, parts, known)
+            → AllHeard(conv, sums, parts, next)
+            → AllHeard(conv, sums, parts, known)
     {
         match parts {
             [] => λ _ _ _ _ i x no => false_elim(none_is_some(_, no)),
@@ -342,7 +342,7 @@ namespace Native {
                                 let first := h(0, y, Refl());
                                 let b' := both_true(_, _, b.fst);
                                 have at_y: Heard(conv, sums, y, s) :=
-                                    Heard::mk(λ l small => eq_subst_l(λ (o: Option<Homes>) => Backed(few_of(y.f.params), buffers_in(nth_way(y.f.ways)(l)), exit_to(seen_of(conv, sums, y))(l), o), same_backs_right(y.f.ways.len())(s.back, t.back, b'.snd, l, small), first.back(l, small)), eq_subst_l(λ (ws: List<ℕ>) => All_known_of(few_of(y.f.params), changing(ws), y.f.ways.len(), seen_of(conv, sums, y)), same_nats_right(s.wrote)(t.wrote, b'.fst), first.wrote));
+                                    Heard::mk(λ l small => eq_subst_l(λ (o: Option<Homes>) => Backed(few_of(y.f.params), buffers_in(nth_way(y.f.ways)(l)), exit_to(seen_of(conv, sums, y))(l), o), same_backs_right(y.f.ways.len())(s.back, t.back, b'.snd, l, small), first.back(l, small)), eq_subst_l(λ (ws: List<ℕ>) => AllKnownOf(few_of(y.f.params), changing(ws), y.f.ways.len(), seen_of(conv, sums, y)), same_nats_right(s.wrote)(t.wrote, b'.fst), first.wrote));
                                 eq_subst_r(λ (x: Part) => Heard(conv, sums, x, s), some_same(y, x, is_), at_y)
                             },
                             i + 1 => ih(known, next, b.snd, λ i => h(Succ(i)))(i),
@@ -355,14 +355,14 @@ namespace Native {
 
     theorem settled(conv: Routine → Convention, parts: List<Part>, rounds: ℕ):
         (known: List<Summary>)
-            → All_heard(conv, sums_from(parts, settle(conv, parts, rounds)(known)), parts, settle(conv, parts, rounds)(known))
+            → AllHeard(conv, sums_from(parts, settle(conv, parts, rounds)(known)), parts, settle(conv, parts, rounds)(known))
     {
         match rounds {
             0 => λ _ => map_heard(conv, _, parts, any_summary, λ _ x _ => any_heard(conv, _, x)),
             rounds + 1 with (ih) => λ known => {
                 let sums := sums_from(parts, known);
                 let next := parts.map(summary_of(conv, sums));
-                let out := λ (r: List<Summary>) => All_heard(conv, sums_from(parts, r), parts, r);
+                let out := λ (r: List<Summary>) => AllHeard(conv, sums_from(parts, r), parts, r);
                 match bool_dec(same_summaries(parts)(known, next)) {
                     Inl(yes) =>
                         eq_subst_l(λ (b: Bool) => out(way(b, known, settle(conv, parts, rounds)(next))), yes, same_heard(conv, sums, parts)(known, next, yes, map_heard(conv, sums, parts, summary_of(conv, sums), λ _ x _ => found_heard(conv, sums, x)))),
@@ -418,16 +418,16 @@ namespace Native {
         have same_: seen_of(conv, sums', x) = seen_of(conv, sums, x) :=
             see_alike(sums', sums, x.code)(λ f on => false_elim(not_called(f, _, on, none)), ds, ds, same_table(_, ds, first_size(x.f.params, [], _, _)), [], few);
         let own := found_heard(conv, sums', x);
-        Heard::mk(λ l small => eq_subst_r(λ (xs: Seen) => Backed(few, buffers_in(nth_way(x.f.ways)(l)), exit_to(xs)(l), summary_of(conv, sums', x).back(l)), same_, own.back(l, small)), eq_subst_r(λ (xs: Seen) => All_known_of(few, changing(summary_of(conv, sums', x).wrote), x.f.ways.len(), xs), same_, own.wrote))
+        Heard::mk(λ l small => eq_subst_r(λ (xs: Seen) => Backed(few, buffers_in(nth_way(x.f.ways)(l)), exit_to(xs)(l), summary_of(conv, sums', x).back(l)), same_, own.back(l, small)), eq_subst_r(λ (xs: Seen) => AllKnownOf(few, changing(summary_of(conv, sums', x).wrote), x.f.ways.len(), xs), same_, own.wrote))
     }
 
     theorem all_settled(conv: Routine → Convention, parts: List<Part>):
-        All_heard(conv, sums_from(parts, summaries(conv, parts)), parts, summaries(conv, parts))
+        AllHeard(conv, sums_from(parts, summaries(conv, parts)), parts, summaries(conv, parts))
     {
         let first := parts.map(summary_of(conv, λ _ => nothing_known));
         let out := λ (b: Bool) => {
             let r := way(b, settle(conv, parts, all_rounds(parts))(first), first);
-            All_heard(conv, sums_from(parts, r), parts, r)
+            AllHeard(conv, sums_from(parts, r), parts, r)
         };
         match bool_dec(any_calls(parts)) {
             Inl(yes) => eq_subst_l(out, yes, settled(conv, parts, all_rounds(parts))(first)),

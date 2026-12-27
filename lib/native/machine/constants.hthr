@@ -191,7 +191,7 @@ namespace Native {
     }
 
     // The bytes `xs` are in `all`, from byte `k` on.
-    struct Part_of(xs, all: List<BitVec(8)>, k: ℕ) {
+    struct PartOf(xs, all: List<BitVec(8)>, k: ℕ) {
         fits: k + xs.len() <= all.len(),
         same_: ∀ i < xs.len(), word_at(all, k + i) = word_at(xs, i),
     }
@@ -200,15 +200,15 @@ namespace Native {
 
     theorem one_more_fits(a, b: ℕ, h: a <= b): Succ(a) <= Succ(b) { by omega }
 
-    theorem starts_right(xs: List<BitVec(8)>): (ys: List<BitVec(8)>) → starts_with(xs)(ys) = true → Part_of(xs, ys, 0) {
+    theorem starts_right(xs: List<BitVec(8)>): (ys: List<BitVec(8)>) → starts_with(xs)(ys) = true → PartOf(xs, ys, 0) {
         match xs {
-            [] => λ ys _ => Part_of::mk(none_fit(ys.len()), λ i h => false_elim(no_less(i, h))),
+            [] => λ ys _ => PartOf::mk(none_fit(ys.len()), λ i h => false_elim(no_less(i, h))),
             [x, ..xs] with (ih) => λ ys h => match ys {
                 [] => impossible_ft(h),
                 [y, ..ys] => {
                     let b := both_true(_, _, h);
                     let more := ih(ys, b.snd);
-                    Part_of::mk(one_more_fits(_, _, more.fits), λ i g => match i {
+                    PartOf::mk(one_more_fits(_, _, more.fits), λ i g => match i {
                         0 => BitVec::toNat_inj(x, y, same_sound(_, _, b.fst)),
                         i + 1 => more.same_(i, less_before(i, xs.len(), g)),
                     })
@@ -219,25 +219,25 @@ namespace Native {
 
     theorem one_on_right(
         xs, ys: List<BitVec(8)>, y: BitVec(8), o: Option<ℕ>, k: ℕ,
-        ih: (k: ℕ) → o = Some(k) → Part_of(xs, ys, k),
+        ih: (k: ℕ) → o = Some(k) → PartOf(xs, ys, k),
         h: one_on(o) = Some(k),
-    ): Part_of(xs, [y, ..ys], k) {
+    ): PartOf(xs, [y, ..ys], k) {
         match o {
             None => Option::none_ne_some(k, h, _),
             Some(j) => {
                 let more := ih(j, Refl());
-                eq_subst_r(λ (k: ℕ) => Part_of(xs, [y, ..ys], k), Option::some_inj(_, _, h), Part_of::mk(one_more_fits(j + xs.len(), ys.len(), more.fits), more.same_))
+                eq_subst_r(λ (k: ℕ) => PartOf(xs, [y, ..ys], k), Option::some_inj(_, _, h), PartOf::mk(one_more_fits(j + xs.len(), ys.len(), more.fits), more.same_))
             },
         }
     }
 
-    theorem search_right(xs, ys: List<BitVec(8)>): (at_, k: ℕ) → search(xs, ys)(at_) = Some(k) → Part_of(xs, ys, k) {
+    theorem search_right(xs, ys: List<BitVec(8)>): (at_, k: ℕ) → search(xs, ys)(at_) = Some(k) → PartOf(xs, ys, k) {
         match ys {
             [] => λ _ k h => Option::none_ne_some(k, h, _),
             [y, ..ys] with (ih) => λ at_ k h => match at_ {
                 0 => match bool_dec(starts_with(xs)([y, ..ys])) {
                     Inl(yes) =>
-                        eq_subst_r(λ (k: ℕ) => Part_of(xs, [y, ..ys], k), Option::some_inj(_, _, map_eq(λ (b: Bool) => way(b, Some(0), one_on(search(xs, ys)(15))), _, _, yes).symm.trans(h)), starts_right(xs)([y, ..ys], yes)),
+                        eq_subst_r(λ (k: ℕ) => PartOf(xs, [y, ..ys], k), Option::some_inj(_, _, map_eq(λ (b: Bool) => way(b, Some(0), one_on(search(xs, ys)(15))), _, _, yes).symm.trans(h)), starts_right(xs)([y, ..ys], yes)),
                     Inr(no) =>
                         one_on_right(xs, ys, y, search(xs, ys)(15), k, ih(15), map_eq(λ (b: Bool) => way(b, Some(0), one_on(search(xs, ys)(15))), _, _, no).symm.trans(h)),
                 },
@@ -246,10 +246,10 @@ namespace Native {
         }
     }
 
-    theorem find_right(xs, all: List<BitVec(8)>, k: ℕ, h: find_bytes(xs, all) = Some(k)): Part_of(xs, all, k) {
+    theorem find_right(xs, all: List<BitVec(8)>, k: ℕ, h: find_bytes(xs, all) = Some(k)): PartOf(xs, all, k) {
         match xs {
             [] =>
-                eq_subst_r(λ (k: ℕ) => Part_of([], all, k), Option::some_inj(_, _, h), Part_of::mk(none_fit(all.len()), λ i h => false_elim(no_less(i, h)))),
+                eq_subst_r(λ (k: ℕ) => PartOf([], all, k), Option::some_inj(_, _, h), PartOf::mk(none_fit(all.len()), λ i h => false_elim(no_less(i, h)))),
             [x, ..xs] => search_right([x, ..xs], all)(0, k, h),
         }
     }

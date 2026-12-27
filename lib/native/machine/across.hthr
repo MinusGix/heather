@@ -47,7 +47,7 @@ namespace Native {
     // allow.
     struct Returned(own: Rights, f: Frame(own), may: ℕ → Bool, A: Areas(own, f, may), few: ℕ, who: ℕ → ℕ, it: Summary, c: Call, r: Left(c.f.ways), m: Memory, ys: ℕ → Bits(64), m': Memory, l: ℕ) {
         who_: ℕ → ℕ,
-        same_: Same_below(c.next, who, who_),
+        same_: SameBelow(c.next, who, who_),
         homes: Homes,
         known: it.back(l) = Some(homes),
         means: Means(few, names_back(c.names, c.next, numbered(c.areas), homes), c.next + buffers_in(nth_way(c.f.ways)(l)), who_),
@@ -153,7 +153,7 @@ namespace Native {
     // from `base` on.
     struct Back(own: Rights, f: Frame(own), may: ℕ → Bool, A: Areas(own, f, may), few: ℕ, who: ℕ → ℕ, next: ℕ, names: Names, areas: List<ℕ>, o: Option<Homes>, us: List<Ty>) {
         who_: ℕ → ℕ,
-        same_: Same_below(next, who, who_),
+        same_: SameBelow(next, who, who_),
         homes: Homes,
         known: o = Some(homes),
         means: Means(few, names_back(names, next, areas, homes), next + buffers_in(us), who_),

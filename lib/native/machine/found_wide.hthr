@@ -37,9 +37,9 @@ import self::frame;
 namespace Native::Bytes {
     fn vec_field(x: Xmm) → RegField { RegField::vec(x.reg().toNat()) }
 
-    theorem vec_there(x: Xmm): Register_there(vec_field(x)) {
+    theorem vec_there(x: Xmm): RegisterThere(vec_field(x)) {
         match x {
-            _ => Register_there::mk(Refl(), Refl(), Refl(), λ d h _ => Refl()),
+            _ => RegisterThere::mk(Refl(), Refl(), Refl(), λ d h _ => Refl()),
         }
     }
 
@@ -234,15 +234,15 @@ namespace Native::Bytes {
     }
 
     theorem found_vec_load(
-        d: Xmm, a: Where_at, k: Bits(32),
-        known: Origin_there(a),
+        d: Xmm, a: WhereAt, k: Bits(32),
+        known: OriginThere(a),
     ): Found(Asm::movdqu(d, address_of(a, k))) {
         Or::Inl(memory_form(_, a, k, Refl(), Refl(), vec_there(d), known))
     }
 
     theorem found_vec_store(
-        l: Xmm, a: Where_at, k: Bits(32),
-        known: Origin_there(a),
+        l: Xmm, a: WhereAt, k: Bits(32),
+        known: OriginThere(a),
     ): Found(Asm::movdquStore(address_of(a, k), l)) {
         Or::Inl(memory_form(_, a, k, Refl(), Refl(), vec_there(l), known))
     }

@@ -85,14 +85,14 @@ namespace Native {
     }
 
     // Several words side by side aren't here either.
-    fn empty_lane(k: LaneTy) → In_lane(k) {
+    fn empty_lane(k: LaneTy) → InLane(k) {
         match k {
             word(_) => BitVec::ofNat(0),
             bit => false,
         }
     }
 
-    fn empty_lanes(n: ℕ, k: LaneTy) → Lanes<In_lane(k), n> { Lanes::all(n, empty_lane(k)) }
+    fn empty_lanes(n: ℕ, k: LaneTy) → Lanes<InLane(k), n> { Lanes::all(n, empty_lane(k)) }
 
     // What the number `c` means as a value of this type. For a buffer that is what its
     // block holds now.

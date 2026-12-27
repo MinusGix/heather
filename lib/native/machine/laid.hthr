@@ -68,7 +68,7 @@ namespace Native {
     }
 
     // The thread gets to a state and a view that are in `R`. It may ask the outside on its way.
-    fn Comes_to<S>(own: Rights, shown: Shown<S>(own), R: S → Views, s: S, v: View) → Sort(1) {
+    fn ComesTo<S>(own: Rights, shown: Shown<S>(own), R: S → Views, s: S, v: View) → Sort(1) {
         Arrives(own, shown.asks, shown.world, R, s, v)
     }
 
@@ -113,7 +113,7 @@ namespace Native {
         // A test sets the flags, and leaves the answer in a condition.
         test: C → Code,
         cond: C → Cond,
-        runs: (i: I) → (la: Linear) → (ls: Code) → writes(i, la, ls) → (s: S) → (v: View) → (Q: S → Sort) → m.Runs(i, s)(Q) → shown.holds(s, v) → v.rip = la → Lines(own, la, ls) → Low(past_lines(la, ls)) → Comes_to(own, shown, Past(own, shown, Q, past_lines(la, ls)), s, v),
+        runs: (i: I) → (la: Linear) → (ls: Code) → writes(i, la, ls) → (s: S) → (v: View) → (Q: S → Sort) → m.Runs(i, s)(Q) → shown.holds(s, v) → v.rip = la → Lines(own, la, ls) → Low(past_lines(la, ls)) → ComesTo(own, shown, Past(own, shown, Q, past_lines(la, ls)), s, v),
         tests: (c: C) → (la: Linear) → (s: S) → (b: Bool) → (v: View) → m.Test(c, s, b) → shown.holds(s, v) → v.rip = la → Lines(own, la, test(c)) → Eventually(own, λ w => (shown.holds(s, w) × (w.rip = past_lines(la, test(c)))) × (Cond::holds(w.flags, cond(c)) = b), v),
     }
 
@@ -197,7 +197,7 @@ namespace Native {
     }
 
     // The code at `la` goes on at one of these places.
-    fn Joins_one(own: Rights, la: Linear, ks: List<Linear>) → Sort { ∃ k: Linear, Member(k, ks) × Joins(own, la, k) }
+    fn JoinsOne(own: Rights, la: Linear, ks: List<Linear>) → Sort { ∃ k: Linear, Member(k, ks) × Joins(own, la, k) }
 
     // The code is in memory at `la`, and `to` says where each label is. That can be several
     // places, since code can be there more than once.
@@ -208,7 +208,7 @@ namespace Native {
         f: Native::Flow<I, C>,
     ) → Linear → (ℕ → List<Linear>) → Sort {
         match f {
-            go(l) => λ la to => Joins_one(own, la, to(l)),
+            go(l) => λ la to => JoinsOne(own, la, to(l)),
             run(i, _) with (rest) =>
                 λ la to => ∃ ls: Code, (w.writes(i, la, ls) × Lines(own, la, ls) × Low(past_lines(la, ls))) × rest(past_lines(la, ls), to),
             branch(c, _, _) with (yes, no) =>
@@ -216,7 +216,7 @@ namespace Native {
             block(_, _) with (first, then) =>
                 λ la to => ∃ ks: List<Linear>, ((k: Linear) → Member(k, ks) → Low(k) × then(k, to)) × first(la, with_label(ks, to)),
             repeat(_) with (body) =>
-                λ la to => ∃ ks: List<Linear>, ((k: Linear) → Member(k, ks) → Low(k) × body(k, with_label(ks, to))) × Joins_one(own, la, ks),
+                λ la to => ∃ ks: List<Linear>, ((k: Linear) → Member(k, ks) → Low(k) × body(k, with_label(ks, to))) × JoinsOne(own, la, ks),
         }
     }
 }
@@ -407,7 +407,7 @@ namespace Native {
         E: (ℕ → S → Sort) → S → Sort,
         L: Linear → (ℕ → List<Linear>) → Sort,
     ) → Sort(1) {
-        (Q: ℕ → S → Sort) → (s: S) → E(Q)(s) → (la: Linear) → (to: ℕ → List<Linear>) → (v: View) → L(la, to) → LowLabels(to) → shown.holds(s, v) → v.rip = la → Comes_to(own, shown, Reached(own, shown, to, Q), s, v)
+        (Q: ℕ → S → Sort) → (s: S) → E(Q)(s) → (la: Linear) → (to: ℕ → List<Linear>) → (v: View) → L(la, to) → LowLabels(to) → shown.holds(s, v) → v.rip = la → ComesTo(own, shown, Reached(own, shown, to, Q), s, v)
     }
 
     theorem turns_run<S>(
@@ -423,7 +423,7 @@ namespace Native {
             → Turns(E, Q, n)(s)
             → shown.holds(s, v)
             → Member(v.rip, ks)
-            → Comes_to(own, shown, Reached(own, shown, to, Q), s, v)
+            → ComesTo(own, shown, Reached(own, shown, to, Q), s, v)
     {
         match n {
             0 => λ _ _ no => false_elim(no),
@@ -443,7 +443,7 @@ namespace Native {
         shown: Shown<S>(own), s: S, v: View, la: Linear, ks: List<Linear>,
         at_: v.rip = la,
         low: (k: Linear) → Member(k, ks) → Low(k),
-        h: Joins_one(own, la, ks),
+        h: JoinsOne(own, la, ks),
         now: shown.holds(s, v),
     ): Eventually(own, λ w => shown.holds(s, w) × Member(w.rip, ks), v) {
         Eventually::weaken(joins_right(own, sound, shown, s, v, la, h.witness, at_, low(_, h.proof.fst), h.proof.snd, now), λ _ g => (g.fst, eq_subst_l(λ (k: Linear) => Member(k, ks), g.snd, h.proof.fst)))

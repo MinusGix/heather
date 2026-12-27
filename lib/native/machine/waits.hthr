@@ -46,16 +46,16 @@ namespace Native {
     }
 
     // A world on the way to `Q`: some view is in `Q` when more was asked.
-    fn On_the_way(Q: World → Views) → World → Sort { λ o => ∃ p: World, Earlier(o, p) × Exists<View>(Q(p)) }
+    fn OnTheWay(Q: World → Views) → World → Sort { λ o => ∃ p: World, Earlier(o, p) × Exists<View>(Q(p)) }
 
-    theorem further_on(Q: World → Views, o, p: World, h: Earlier(o, p), g: On_the_way(Q)(p)): On_the_way(Q)(o) {
+    theorem further_on(Q: World → Views, o, p: World, h: Earlier(o, p), g: OnTheWay(Q)(p)): OnTheWay(Q)(o) {
         ⟨g.witness, (earlier_then(o, p, g.witness, h, g.proof.fst), g.proof.snd)⟩
     }
 
     theorem Walk::ends(
         { own: Rights }, { asks: Bool }, { Q: World → Views }, { o: World }, { v: View },
         h: Walk(own, asks, Q, o, v),
-    ): On_the_way(Q)(o) {
+    ): OnTheWay(Q)(o) {
         match h {
             there(o, v, holds) => ⟨o, (earlier_self(o), ⟨v, holds⟩)⟩,
             by_itself(o, v, K, some, _, _) with (later) => later(some.witness, some.proof),
@@ -79,7 +79,7 @@ namespace Native {
     theorem Walk::proceeds(
         { own: Rights }, { asks: Bool }, { Q: World → Views }, { o: World }, { v: View },
         h: Walk(own, asks, Q, o, v),
-    ): Standing(o) → Proceeds(own, λ o w => Standing(o) × Q(o)(w), On_the_way(Q), o, v) {
+    ): Standing(o) → Proceeds(own, λ o w => Standing(o) × Q(o)(w), OnTheWay(Q), o, v) {
         match h {
             there(o, v, holds) => λ stand => Proceeds::ends(o, v, (stand, holds)),
             by_itself(o, v, K, _, gets, _) with (later) =>
@@ -89,7 +89,7 @@ namespace Native {
                 let same := first_answer(o.thing(i), r, a, rest, has);
                 have still: Standing(o.ask(i, r)) :=
                     stays(stand, eq_subst_l(λ (a: Linux::Reply) => o.numbers.Free(r, a), same, free));
-                J(λ (a: Linux::Reply) _ => Proceeds(own, λ o w => Standing(o) × Q(o)(w), On_the_way(Q), o.ask(i, r), Linux::behind(v, call.known.call, a, u)), later(u, still), same)
+                J(λ (a: Linux::Reply) _ => Proceeds(own, λ o w => Standing(o) × Q(o)(w), OnTheWay(Q), o.ask(i, r), Linux::behind(v, call.known.call, a, u)), later(u, still), same)
             }),
         }
     }

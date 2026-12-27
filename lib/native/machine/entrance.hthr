@@ -94,14 +94,14 @@ namespace Native {
     theorem Walk::on_part(
         { own: Rights }, r: Range, { asks: Bool }, { Q: World → Views }, { o: World }, { v: View },
         h: Walk(own.with_range(r), asks, Q, o, v),
-        came: All_came(o, r),
+        came: AllCame(o, r),
     ): Walk(own, asks, Q, o, v) {
         match h generalizing (came) {
             there(o, v, h) => Walk::there(o, v, h),
             by_itself(o, v, K, some, gets, _) with (later) =>
                 Walk::by_itself(o, v, K, some, Eventually::with_more(part_within(r, o, came), gets), λ w k => later(w, k)(came)),
             asks_for(o, v, i, may, call, back, about, stays, _) with (later) =>
-                Walk::asks_for(o, v, i, may, Linux::Asks::with_more(part_within(r, o, came), call), back, about, stays, λ u => later(u)(λ a in_ => Came_later::still(o, i, _, a, came(a, in_)))),
+                Walk::asks_for(o, v, i, may, Linux::Asks::with_more(part_within(r, o, came), call), back, about, stays, λ u => later(u)(λ a in_ => CameLater::still(o, i, _, a, came(a, in_)))),
         }
     }
 
@@ -196,21 +196,21 @@ namespace Native {
     }
 
     // All but the registers and the place of the thread.
-    struct Same_rest(x, w: View) {
+    struct SameRest(x, w: View) {
         mem: w.mem = x.mem,
         kept: w.kept = x.kept,
         vec: w.vec = x.vec,
         up: w.flags.df = x.flags.df,
     }
 
-    theorem Same_rest::then({ x, y, z: View }, h: Same_rest(x, y), g: Same_rest(y, z)): Same_rest(x, z) {
-        Same_rest::mk(g.mem.trans(h.mem), g.kept.trans(h.kept), g.vec.trans(h.vec), g.up.trans(h.up))
+    theorem SameRest::then({ x, y, z: View }, h: SameRest(x, y), g: SameRest(y, z)): SameRest(x, z) {
+        SameRest::mk(g.mem.trans(h.mem), g.kept.trans(h.kept), g.vec.trans(h.vec), g.up.trans(h.up))
     }
 
     // The registers are these now.
-    struct Now_has(g: Gprs, x, w: View) {
+    struct NowHas(g: Gprs, x, w: View) {
         gpr: w.gpr = g,
-        rest: Same_rest(x, w),
+        rest: SameRest(x, w),
     }
 
     theorem turned(
@@ -227,12 +227,12 @@ namespace Native {
         let next := past_lines(la, lines_of(entrance_code(item)));
         have jump: Lines(own, next, [jmp_line(by_)]) :=
             eq_subst_l(λ (a: Linear) => Lines(own, a, [jmp_line(by_)]), past_size(la, lines_of(entrance_code(item))), two.snd);
-        let P1 := λ (w: View) => Now_has(x.gpr with { r11 = later_start }, x, w);
-        Eventually::then(line_does(own, sound, P1, x, la, _, load_first, Refl(), at_, one.fst, λ u => ((), Now_has::mk(Refl(), Same_rest::mk(Refl(), Refl(), Refl(), Refl())))), λ y h => {
+        let P1 := λ (w: View) => NowHas(x.gpr with { r11 = later_start }, x, w);
+        Eventually::then(line_does(own, sound, P1, x, la, _, load_first, Refl(), at_, one.fst, λ u => ((), NowHas::mk(Refl(), SameRest::mk(Refl(), Refl(), Refl(), Refl())))), λ y h => {
             let P2 :=
-                λ (w: View) => Now_has(y.gpr with { rdi = y.gpr.r11.add(Act::scaled(y.gpr.rdi, scale_of(item))).add(BitVec::ofNat(0)) }, y, w);
-            Eventually::then(line_does(own, sound, P2, y, _, _, from_number(item), Refl(), h.snd, one.snd, λ u => Does::bind(_, _, _, _, Does::scaled_offset(Gpr::r11, Gpr::rdi, scale_of(item), BitVec::ofNat(0), y.gpr.r11, y.gpr.rdi, _, _, Refl(), Refl(), ((), Now_has::mk(Refl(), Same_rest::mk(Refl(), Refl(), Refl(), Refl())))))), λ z e => {
-                have rest: Same_rest(x, z) := h.fst.rest.then(e.fst.rest);
+                λ (w: View) => NowHas(y.gpr with { rdi = y.gpr.r11.add(Act::scaled(y.gpr.rdi, scale_of(item))).add(BitVec::ofNat(0)) }, y, w);
+            Eventually::then(line_does(own, sound, P2, y, _, _, from_number(item), Refl(), h.snd, one.snd, λ u => Does::bind(_, _, _, _, Does::scaled_offset(Gpr::r11, Gpr::rdi, scale_of(item), BitVec::ofNat(0), y.gpr.r11, y.gpr.rdi, _, _, Refl(), Refl(), ((), NowHas::mk(Refl(), SameRest::mk(Refl(), Refl(), Refl(), Refl())))))), λ z e => {
+                have rest: SameRest(x, z) := h.fst.rest.then(e.fst.rest);
                 have address: z.gpr = turned_regs(x.gpr, part_start(item, x.gpr.rdi.toNat())) :=
                     e.fst.gpr.trans(map_eq(λ (g: Gprs) => (g with { rdi = g.r11.add(Act::scaled(g.rdi, scale_of(item))).add(BitVec::ofNat(0)) }), _, _, h.fst.gpr).trans(map_eq(turned_regs(x.gpr), _, _, turned_address(item, x.gpr.rdi))));
                 have goes_on: past_line(z.rip, jmp_line(by_).bytes).add(by_) = to :=
@@ -545,7 +545,7 @@ namespace Native {
 
     theorem not_changing(
         e: Entrance, told: Summary,
-        h: Told_right(e, told),
+        h: ToldRight(e, told),
         i: ℕ,
         other: same(i, first_own) = false,
     ): changing(told.wrote)(i) = false {
@@ -573,7 +573,7 @@ namespace Native {
     // If callers are told that the memory stays, the routine changes nothing.
     theorem changes_none(
         e: Entrance, told: Summary,
-        h: Told_right(e, told),
+        h: ToldRight(e, told),
         no: changing(entrance_summary(e).wrote)(Lent::memory.area()) = false,
         i: ℕ,
     ): changing(told.wrote)(i) = false {
@@ -638,7 +638,7 @@ namespace Native {
         long: xs.len() = (vs.snd.snd.fst: u64).toNat(),
         now: Lies(item, t.bytes, meant(item, vs), p, xs),
         others: ∀ a: Linear, (meant(item, vs).Has(a) → Empty) → t.bytes(a) = w.mem(a),
-        kept: Kept_thing(nothing_there, Lent::memory, Memory::mk(w.mem, o), t),
+        kept: KeptThing(nothing_there, Lent::memory, Memory::mk(w.mem, o), t),
     ): SpaceLies(A.at_, vs.fst.with_run(item, vs.snd.fst)(xs), t) {
         let sl := h.slice();
         let ys := put_items(item, sl.space.words, sl.start.toNat(), xs);
@@ -663,7 +663,7 @@ namespace Native {
         { own: Rights }, f: Frame(own), o: Layout, e: Entrance,
         fine: e.fine(),
         fits: Enters(o.conv(e.inside())),
-        told: Told_right(e, o.sums(e.inside())),
+        told: ToldRight(e, o.sums(e.inside())),
         A: Areas(own, f, changing(entrance_summary(e).wrote)), regs: ℕ → Bits(64), x, w: View, o_: World,
         vs: Vals(e.params()),
         h: There(own, f, changing(entrance_summary(e).wrote), A, e.item, o.slots(e.inside()), o.conv(e.inside()), regs, x, w, o_, first_three(e.rest, vs)),
@@ -698,7 +698,7 @@ namespace Native {
                 eq_subst_r(λ (q: Range) => Lies(e.item, t.mem.bytes, q, p, xs), there, lies);
             have kept := c.mem.things(Lent::memory, not_changing(e, told_, told, _, Refl()));
             have all: SpaceLies(A.at_, vs.fst.with_run(e.item, vs.snd.fst)(xs), t.mem) :=
-                memory_after(A, e.item, n, v, regs, x, w, o_, three, h, t.mem, p, xs, size, now, same_bytes, Kept_thing::mk(kept.thing, λ _ grows => false_elim(nowhere_grows(grows)), kept.came));
+                memory_after(A, e.item, n, v, regs, x, w, o_, three, h, t.mem, p, xs, size, now, same_bytes, KeptThing::mk(kept.thing, λ _ grows => false_elim(nowhere_grows(grows)), kept.came));
             SpaceLies::mk(all.grows, all.thing, all.most, all.there, all.came)
         };
         have ways_fine: all_ways(e.item, e.ways) := Bool::and_true_split(_, _, fine).right;
@@ -708,7 +708,7 @@ namespace Native {
             λ a out far => Eq::trans(same_bytes(a, λ in_ => far(h.lies.grows, inside(a, in_))), map_eq(λ (m: Bytewise) => m(a), _, _, h.mem)),
             λ k stays => {
                 have kept := c.mem.things(k, not_changing(e, told_, told, _, no_thing(k)));
-                Kept_thing::mk(
+                KeptThing::mk(
                     kept.thing,
                     λ is_ _ a _ => {
                         have none: ∀ i: ℕ, changing(told_.wrote)(i) = false :=
@@ -727,7 +727,7 @@ namespace Native {
         own: Rights, D: native::code::Native::Does, o: Layout, below: ℕ, base, at_, by_, to_g: Linear, e: Entrance,
         fine: e.fine(),
         fits: Enters(o.conv(e.inside())),
-        told: Told_right(e, o.sums(e.inside())),
+        told: ToldRight(e, o.sums(e.inside())),
         lines: Lines(own, at_, entrance_lines(e.item, by_)),
         goes: past_lines(at_, entrance_lines(e.item, by_)).add(by_) = to_g,
         low: Low(to_g),

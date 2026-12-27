@@ -181,7 +181,7 @@ namespace Native {
     }
 
     // Of the numbers below `k`, both say the same.
-    fn Agree_below(k: ℕ, names, to: Names) → Sort { ∀ i < k, near_of(to, i) = near_of(names, i) }
+    fn AgreeBelow(k: ℕ, names, to: Names) → Sort { ∀ i < k, near_of(to, i) = near_of(names, i) }
 
     // ## New names at a label
 
@@ -351,7 +351,7 @@ namespace Native {
         to: Names, k: ℕ, sent: List<ℕ>,
         first: few <= k,
         le: k <= next,
-        agree: Agree_below(k, names, to),
+        agree: AgreeBelow(k, names, to),
         below: ∀ a < sent.len(), nth_place(sent)(a) < next,
         fit: Fitting(names, to, k, sent),
     ): Means(few, to, k + sent.len(), renamed(who, k, sent)) {
@@ -452,7 +452,7 @@ namespace Native {
         }
     }
 
-    theorem agree_with(k: ℕ, names: Names, a: Homes): Agree_below(k, names, names_with(names, k, a)) {
+    theorem agree_with(k: ℕ, names: Names, a: Homes): AgreeBelow(k, names, names_with(names, k, a)) {
         λ i h => named_old(k, a)(k, names, i, h)
     }
 

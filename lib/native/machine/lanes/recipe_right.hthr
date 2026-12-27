@@ -289,14 +289,14 @@ namespace Native::Spread {
 
     // ## Shifts
 
-    fn All_below(P: ℕ → Sort, n: ℕ) → Sort {
+    fn AllBelow(P: ℕ → Sort, n: ℕ) → Sort {
         match n {
             0 => Unit,
             n + 1 with (before) => P(n) × before,
         }
     }
 
-    theorem below_all(P: ℕ → Sort, n: ℕ): All_below(P, n) → ∀ c < n, P(c) {
+    theorem below_all(P: ℕ → Sort, n: ℕ): AllBelow(P, n) → ∀ c < n, P(c) {
         match n {
             0 => λ _ c less => false_elim(by omega),
             n + 1 with (ih) => λ h c less => match lt_or_ge(c, n) {

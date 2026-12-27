@@ -583,7 +583,7 @@ namespace Native {
     }
 
     // What that instruction does.
-    struct Two_there(own: Rights, f: Frame(own), up: ℕ, n: ℕ, w, s: Mach, o: VecTwo, x: Bits(128), b: Bool) {
+    struct TwoThere(own: Rights, f: Frame(own), up: ℕ, n: ℕ, w, s: Mach, o: VecTwo, x: Bits(128), b: Bool) {
         ok: all_ok(f.slots, two_emit(b, o)),
         runs: AllMem(f, two_emit(b, o))(s),
         there: wide_at(after_all(two_emit(b, o))(s), Xmm::x0) = x,
@@ -612,10 +612,10 @@ namespace Native {
                     Wide::wide_other(s1, Xmm::x1, Xmm::x0, _, λ e => by omega).trans(brought(f, up, n, le, Xmm::x0, x, w, s, g, b.fst));
                 have right_: wide_at(s2, Xmm::x1) = both_at(w.at, y) :=
                     brought(f, up, n, le, Xmm::x1, y, w, s1, g1, b.snd);
-                have two: Two_there(own, f, up, n, w, s2, o, two_value(o, both_at(w.at, x), both_at(w.at, y)), true) :=
-                    Two_there::mk(both_hold(_, _, fine, Refl()), ((), ()), Wide::both_there(s2, wide_place(Xmm::x0), _).trans(cong_args(two_value(o), left_, right_)), wide_apart(f, up, n, le, Xmm::x0, _, w, s2, g2), Refl());
+                have two: TwoThere(own, f, up, n, w, s2, o, two_value(o, both_at(w.at, x), both_at(w.at, y)), true) :=
+                    TwoThere::mk(both_hold(_, _, fine, Refl()), ((), ()), Wide::both_there(s2, wide_place(Xmm::x0), _).trans(cong_args(two_value(o), left_, right_)), wide_apart(f, up, n, le, Xmm::x0, _, w, s2, g2), Refl());
                 let it :=
-                    eq_subst_l(λ (b: Bool) => Two_there(own, f, up, n, w, s2, o, two_value(o, both_at(w.at, x), both_at(w.at, y)), b), fine, two);
+                    eq_subst_l(λ (b: Bool) => TwoThere(own, f, up, n, w, s2, o, two_value(o, both_at(w.at, x), both_at(w.at, y)), b), fine, two);
                 VecEmitted::mk(Runs_::mk(both_hold(_, _, pair_room(up, n, f.slots, x, le, b.fst), both_hold(_, _, pair_room(up, n, f.slots, y, le, b.snd), it.ok)), ((), ((), it.runs))), it.there.trans(Refl()), it.slots, it.mem)
             },
             vec_shuffle(x, which) => {

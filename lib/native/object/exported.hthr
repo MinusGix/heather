@@ -94,7 +94,7 @@ namespace Elf {
     // Calls of `f` that go to `at_`, by callers whose buffers are separate. `tested` says which
     // parameters are tested, and the tables start at `home`.
     struct Starts(own: Rights, tables: List<u8>, home, at_: Linear, facts: Native::Facts, A: Sort, f: A, n: Native::NativeCode(A, f), tested: List<Bool>, stack: Option<ℕ>) {
-        serves: Native::Implements(n.how)(f, λ vs r => WithStack(stack, λ words => Native::Serves_alone(own, facts.layout(tables), words, home, at_, n.routine, vs, r))),
+        serves: Native::Implements(n.how)(f, λ vs r => WithStack(stack, λ words => Native::ServesAlone(own, facts.layout(tables), words, home, at_, n.routine, vs, r))),
         stops: Native::Fails(n.how)(tested, λ vs => WithStack(stack, λ words => Native::Stops(own, facts.layout(tables), words, home, at_, n.routine, vs))),
     }
 
@@ -156,17 +156,17 @@ namespace Native {
         own: Rights, all: Contents, f: Routine, facts: Facts,
         known: seen_by_callers(find(all, f)) = Some(facts),
         words: ℕ, home, at_: Linear, vs: Vals(f.params), r: Left(f.ways),
-        h: Serves_alone(own, file_layout(all), words, home, at_, f, vs, r),
-    ): Serves_alone(own, facts.layout(all.tables), words, home, at_, f, vs, r) {
+        h: ServesAlone(own, file_layout(all), words, home, at_, f, vs, r),
+    ): ServesAlone(own, facts.layout(all.tables), words, home, at_, f, vs, r) {
         let one :=
             λ (x: Option<Placed>) => Layout::mk(λ f => conv_of(x, f), λ f => sum_of(x, f), λ f => slots_of(all, x, f), λ _ => 0, all.tables, false);
-        have by_place: ((x: Option<Placed>) → seen_by_callers(x) = Some(facts) → Serves_alone(own, one(x), words, home, at_, f, vs, r) → Serves_alone(own, facts.layout(all.tables), words, home, at_, f, vs, r)) := λ x => match x {
+        have by_place: ((x: Option<Placed>) → seen_by_callers(x) = Some(facts) → ServesAlone(own, one(x), words, home, at_, f, vs, r) → ServesAlone(own, facts.layout(all.tables), words, home, at_, f, vs, r)) := λ x => match x {
             None => λ no _ => false_elim(none_is_some(_, no)),
             Some(x) => match x {
                 Placed::mk(name, part, guard, unused, start, seen, code) => match guard {
                     true => λ no _ => false_elim(none_is_some(_, no)),
                     false =>
-                        λ is_ h => Elf::same_claim(λ (x: Facts) => Serves_alone(own, x.layout(all.tables), words, home, at_, f, vs, r), some_same(_, _, is_), h),
+                        λ is_ h => Elf::same_claim(λ (x: Facts) => ServesAlone(own, x.layout(all.tables), words, home, at_, f, vs, r), some_same(_, _, is_), h),
                 },
             },
         };
@@ -188,11 +188,11 @@ namespace Native {
         vs: Vals(f.params), r: Left(f.ways),
         goes: Returns(program_of(routines(all)))(f, vs, r),
     ):
-        Elf::WithStack(stack_below(file_layout(all), routines(all), f), λ words => Serves_alone(own, file_layout(all), words, base, after_bytes(base, file_layout(all).start(f)), f, vs, r))
+        Elf::WithStack(stack_below(file_layout(all), routines(all), f), λ words => ServesAlone(own, file_layout(all), words, base, after_bytes(base, file_layout(all).start(f)), f, vs, r))
     {
         let o := file_layout(all);
         let parts := routines(all);
-        let K := λ (words: ℕ) => Serves_alone(own, o, words, base, after_bytes(base, o.start(f)), f, vs, r);
+        let K := λ (words: ℕ) => ServesAlone(own, o, words, base, after_bytes(base, o.start(f)), f, vs, r);
         match bool_dec(calls_end(callees(parts), parts.len())(f)) {
             Inl(ends) =>
                 Elf::same_claim(λ (b: Bool) => Elf::WithStack(if b { Some(room_in(o, parts, parts.len())(f)) } else { None }, K), ends.symm, serves_alone(own, o, _, _, _, f, vs, r, Refl(), answers_there(own, base, o, parts, h.answers, f, found, ends, vs, r, goes))),

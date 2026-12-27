@@ -114,28 +114,28 @@ namespace Native {
     }
 
     // All others are what the encoder says, or nothing if it doesn't know the instruction.
-    fn From_encoder(ls: List<AsmLine>) → Sort {
+    fn FromEncoder(ls: List<AsmLine>) → Sort {
         match ls {
             [] => Unit,
             [l, .._] with (rest) => (by_hand(l.instr) ∨ l.bytes = or_none(encoded(l.instr))) × rest,
         }
     }
 
-    theorem encoded_both(xs, ys: List<AsmLine>, a: From_encoder(xs), b: From_encoder(ys)): From_encoder(xs ++ ys) {
+    theorem encoded_both(xs, ys: List<AsmLine>, a: FromEncoder(xs), b: FromEncoder(ys)): FromEncoder(xs ++ ys) {
         match xs {
             [] => b,
             [_, ..xs] with (ih) => (a.fst, ih(a.snd)),
         }
     }
 
-    theorem encoded_lines(is_: List<Instr>): From_encoder(lines_of(is_)) {
+    theorem encoded_lines(is_: List<Instr>): FromEncoder(lines_of(is_)) {
         match is_ {
             [] => (),
             [i, .._] with (ih) => (Inr(Refl()), ih),
         }
     }
 
-    theorem encoded_step(at_: Site, k: ℕ, i: PlaceStep): From_encoder(code_of_step(at_, k, i)) {
+    theorem encoded_step(at_: Site, k: ℕ, i: PlaceStep): FromEncoder(code_of_step(at_, k, i)) {
         match i {
             simple(i) => encoded_lines(ins_code(i)),
             call(_) => (Inl(Refl()), ()),
@@ -145,8 +145,8 @@ namespace Native {
 
     theorem encoded_way(
         b: Bool, xs, ys: List<AsmLine>,
-        x: From_encoder(xs), y: From_encoder(ys),
-    ): From_encoder(way(b, xs, ys)) {
+        x: FromEncoder(xs), y: FromEncoder(ys),
+    ): FromEncoder(way(b, xs, ys)) {
         match b {
             true => x,
             false => y,
@@ -155,10 +155,10 @@ namespace Native {
 
     theorem encoded_piece<I, C>(
         z: Coding<I, C>,
-        each: (k: ℕ) → (i: I) → From_encoder(z.lines(k, i)),
-        asks: (c: C) → From_encoder(z.test(c)),
+        each: (k: ℕ) → (i: I) → FromEncoder(z.lines(k, i)),
+        asks: (c: C) → FromEncoder(z.test(c)),
         is_: List<I>, e: Onward<C>,
-    ): (k: ℕ) → (at_: Goto → ℕ) → (next: Goto) → From_encoder(piece_lines(z, is_, e)(k, at_, next)) {
+    ): (k: ℕ) → (at_: Goto → ℕ) → (next: Goto) → FromEncoder(piece_lines(z, is_, e)(k, at_, next)) {
         match is_ {
             [] => λ k at_ next => match e {
                 on(to) => encoded_way(same_spot(next, to), _, _, (), (Inl(Refl()), ())),
@@ -171,10 +171,10 @@ namespace Native {
 
     theorem encoded_rows<I, C>(
         z: Coding<I, C>,
-        each: (k: ℕ) → (i: I) → From_encoder(z.lines(k, i)),
-        asks: (c: C) → From_encoder(z.test(c)),
+        each: (k: ℕ) → (i: I) → FromEncoder(z.lines(k, i)),
+        asks: (c: C) → FromEncoder(z.test(c)),
         rows: List<Row<I, C>>,
-    ): (k: ℕ) → (at_: Goto → ℕ) → From_encoder(rows_lines(z, rows)(k, at_)) {
+    ): (k: ℕ) → (at_: Goto → ℕ) → FromEncoder(rows_lines(z, rows)(k, at_)) {
         match rows {
             [] => λ _ _ => (),
             [r, .._] with (ih) =>
@@ -182,14 +182,14 @@ namespace Native {
         }
     }
 
-    theorem encoded_returns(n: ℕ, many: Bool, count: ℕ): (k: ℕ) → From_encoder(all_lines(returns(n, many, count)(k))) {
+    theorem encoded_returns(n: ℕ, many: Bool, count: ℕ): (k: ℕ) → FromEncoder(all_lines(returns(n, many, count)(k))) {
         match count {
             0 => λ _ => (),
             _ + 1 with (ih) => λ k => encoded_both(_, _, encoded_lines(_), ih(Succ(k))),
         }
     }
 
-    theorem encoded_routine(at_: Site, f: Finished, ways: Ways): From_encoder(routine_lines(at_, f, ways)) {
+    theorem encoded_routine(at_: Site, f: Finished, ways: Ways): FromEncoder(routine_lines(at_, f, ways)) {
         encoded_both(_, _, encoded_lines(_), encoded_both(_, _, encoded_rows(step_coding(at_), encoded_step(at_), λ t => encoded_lines(_), ordered(f.flow))(_, _), encoded_returns(_, _, _)(0)))
     }
 
@@ -357,7 +357,7 @@ namespace Native {
         t: Target, may: List<Feature>,
         all: t.Offered(may),
         ls: List<AsmLine>,
-        made: From_encoder(ls),
+        made: FromEncoder(ls),
         h: well_encoded(t, ls),
     ): Code::RightWith(may, ls) {
         match ls {
@@ -402,7 +402,7 @@ namespace Native {
         own: Rights, t: Target,
         all: t.Offered(own.features),
         la: Linear, ls: List<AsmLine>,
-        made: From_encoder(ls),
+        made: FromEncoder(ls),
         ok: well_encoded(t, ls),
         h: own.Holds(la, bytes_of_lines(ls)),
     ): Lines(own, la, ls) {

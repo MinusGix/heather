@@ -161,7 +161,7 @@ namespace Native {
 
     // If DF was clear at the call, it still is. That's what C expects from a function that it
     // calls. The other way round, nothing is assumed about whoever calls.
-    fn Still_up({ own: Rights }, f: Frame(own), v: View) → Sort { f.down = false → v.flags.df = false }
+    fn StillUp({ own: Rights }, f: Frame(own), v: View) → Sort { f.down = false → v.flags.df = false }
 
     fn slot_at({ own: Rights }, f: Frame(own), j: ℕ) → Linear { f.sp.add(BitVec::ofNat(8 * j)) }
 
@@ -177,7 +177,7 @@ namespace Native {
         mem: (a: Linear) → (frame_range(f).Has(a) → Empty) → v.mem(a) = s.mem.bytes(a),
         kept: v.kept = f.kept,
         row: Second(s.at, v),
-        up: Still_up(f, v),
+        up: StillUp(f, v),
     }
 
     // ## What happens to a view when a register or a slot changes

@@ -154,7 +154,7 @@ namespace Native {
                     r.ran,
                     λ at' below => {
                         let is_ := r.is_(at', below);
-                        (map_eq(low_part(w), _, _, is_).trans(bit_low(w, v.fst)), eq_subst_l(λ (x: Bits(64)) => Clear_from(Width::w8, x), is_, clear_bit(v.fst)))
+                        (map_eq(low_part(w), _, _, is_).trans(bit_low(w, v.fst)), eq_subst_l(λ (x: Bits(64)) => ClearFrom(Width::w8, x), is_, clear_bit(v.fst)))
                     },
                     (),
                 )

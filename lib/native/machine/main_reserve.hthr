@@ -689,14 +689,14 @@ namespace Native {
 
     // ## Running one descriptor's reservation loop
 
-    fn Same_other_asked(o: World) → Sort {
+    fn SameOtherAsked(o: World) → Sort {
         (i: About) → i.same(About::startup) = false → o.thing(i).asked = []
     }
 
     theorem quiet_others(
         { k: ℕ }, { init: InitialFds }, { answers: About → List<Linux::Reply> }, { o: World },
         inv: ReserveInv(k, World::start_with(init, About::together, answers), o),
-    ): Same_other_asked(o) {
+    ): SameOtherAsked(o) {
         λ i other => map_eq(λ (t: Thing) => t.asked, _, _, inv.others(i, other))
     }
 
@@ -709,8 +709,8 @@ namespace Native {
 
     theorem ask_startup_other(
         o: World, r: Linux::Request,
-        q: Same_other_asked(o),
-    ): Same_other_asked(o.ask(About::startup, r)) {
+        q: SameOtherAsked(o),
+    ): SameOtherAsked(o.ask(About::startup, r)) {
         λ i other => World::one_more(o, About::startup, r, i).trans(map_eq(λ (b: Bool) => o.thing(i).asked ++ (if b { [r] } else { [] }), _, _, other).trans(append_nil(_).trans(q(i, other))))
     }
 
@@ -726,7 +726,7 @@ namespace Native {
         p: x86::Thread::Program::Program(own, base, reserve_code),
         { Stopped: World → Sort }, { o: World }, { asked: List<Linux::Request> },
         s_is: o.thing(About::startup).asked = asked,
-        other_empty: Same_other_asked(o),
+        other_empty: SameOtherAsked(o),
         on_fail: (o': World) → FailedWorld(asked, o') → Stopped(o'),
         w: View,
         at: AtFail(base, w),
@@ -740,7 +740,7 @@ namespace Native {
     }
 
     record OpenCont(own: Rights, base: Linear, k: ℕ, sp: Linear, mem: Bytewise, init: InitialFds, answers: About → List<Linux::Reply>, Stopped: World → Sort, xs: List<Linux::Reply>, acc: List<Linux::Request>): Sort(1) {
-        on_wait: (asked: List<Linux::Request>) → startup_open(bv(k, 64), xs, acc) = StepOutcome::waiting(asked) → (o': World) → o'.thing(About::startup).asked = asked → Same_other_asked(o') → Stopped(o'),
+        on_wait: (asked: List<Linux::Request>) → startup_open(bv(k, 64), xs, acc) = StepOutcome::waiting(asked) → (o': World) → o'.thing(About::startup).asked = asked → SameOtherAsked(o') → Stopped(o'),
         on_fail: (asked: List<Linux::Request>) → startup_open(bv(k, 64), xs, acc) = StepOutcome::failed(asked) → (o': World) → FailedWorld(asked, o') → Stopped(o'),
         on_done: (asked: List<Linux::Request>, rest: List<Linux::Reply>) → startup_open(bv(k, 64), xs, acc) = StepOutcome::done(asked, rest) → (o': World, w': View) → ReserveInv(Succ(k), World::start_with(init, About::together, answers), o') → o'.thing(About::startup).answers = rest → o'.thing(About::startup).asked = asked → AtNext(base, k, sp, mem, w') → Proceeds(own, λ _ _ => Empty, Stopped, o', w'),
     }
@@ -882,7 +882,7 @@ namespace Native {
         inv: ReserveInv(k, World::start_with(init, About::together, answers), o),
         has_ans: o.thing(About::startup).answers = xs,
         has_ask: o.thing(About::startup).asked = acc,
-        on_wait: (asked: List<Linux::Request>) → startup_one(bv(k, 64), xs, acc) = StepOutcome::waiting(asked) → (o': World) → o'.thing(About::startup).asked = asked → Same_other_asked(o') → Stopped(o'),
+        on_wait: (asked: List<Linux::Request>) → startup_one(bv(k, 64), xs, acc) = StepOutcome::waiting(asked) → (o': World) → o'.thing(About::startup).asked = asked → SameOtherAsked(o') → Stopped(o'),
         on_fail: (asked: List<Linux::Request>) → startup_one(bv(k, 64), xs, acc) = StepOutcome::failed(asked) → (o': World) → FailedWorld(asked, o') → Stopped(o'),
         on_done: (asked: List<Linux::Request>, rest: List<Linux::Reply>) → startup_one(bv(k, 64), xs, acc) = StepOutcome::done(asked, rest) → (o': World, w': View) → ReserveInv(Succ(k), World::start_with(init, About::together, answers), o') → o'.thing(About::startup).answers = rest → o'.thing(About::startup).asked = asked → AtNext(base, k, sp, mem, w') → Proceeds(own, λ _ _ => Empty, Stopped, o', w'),
         w: View,
@@ -948,7 +948,7 @@ namespace Native {
         v: View, start: v.rip = base,
         slash: Linux::Text(own, v.mem, base + bv(88, 64), reserve_path),
         init: InitialFds, answers: About → List<Linux::Reply>, Stopped: World → Sort,
-        on_wait: (asked: List<Linux::Request>) → startup_sim(answers(About::startup)) = StartupOutcome::waiting(asked) → (o': World) → o'.thing(About::startup).asked = asked → Same_other_asked(o') → Stopped(o'),
+        on_wait: (asked: List<Linux::Request>) → startup_sim(answers(About::startup)) = StartupOutcome::waiting(asked) → (o': World) → o'.thing(About::startup).asked = asked → SameOtherAsked(o') → Stopped(o'),
         on_fail: (asked: List<Linux::Request>) → startup_sim(answers(About::startup)) = StartupOutcome::failed(asked) → (o': World) → FailedWorld(asked, o') → Stopped(o'),
         on_ok: (asked: List<Linux::Request>) → startup_sim(answers(About::startup)) = StartupOutcome::ok(asked) → (o': World, w': View) → Standing(o') → o'.given = [] → o'.thing(About::startup).asked = asked → ((i: About) → i.same(About::startup) = false → o'.thing(i) = World::start(About::together, answers).thing(i)) → AtDone(base, v.gpr.rsp, v.mem, w') → Proceeds(own, λ _ _ => Empty, Stopped, o', w'),
     ): Proceeds(own, λ _ _ => Empty, Stopped, World::start_with(init, About::together, answers), v) {

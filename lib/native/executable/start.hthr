@@ -91,29 +91,29 @@ namespace Elf {
         first ++ [Native::call_line(Native::from_to(n, 5, n + (5 + Native::code_size(last)) + start))] ++ last
     }
 
-    theorem encoded_ins(is_: List<Native::Ins>): Native::From_encoder(ins_lines(is_)) {
+    theorem encoded_ins(is_: List<Native::Ins>): Native::FromEncoder(ins_lines(is_)) {
         match is_ {
             [] => (),
             [_, .._] with (ih) => Native::encoded_both(_, _, Native::encoded_lines(_), ih),
         }
     }
 
-    theorem encoded_ask: Native::From_encoder(ask_linux) { Native::encoded_lines([Instr::far(FarInstr::syscall)]) }
+    theorem encoded_ask: Native::FromEncoder(ask_linux) { Native::encoded_lines([Instr::far(FarInstr::syscall)]) }
 
-    theorem encoded_after(home: Linear, size: ℕ): Native::From_encoder(after_call(home, size)) {
+    theorem encoded_after(home: Linear, size: ℕ): Native::FromEncoder(after_call(home, size)) {
         Native::encoded_both(ins_lines(answer_code(home, size)), _, encoded_ins(_), Native::encoded_both(ask_linux, _, encoded_ask, Native::encoded_both(ins_lines(end_request), ask_linux, encoded_ins(_), encoded_ask)))
     }
 
     theorem encoded_call(
         by_: Bits(64), ls: List<AsmLine>,
-        h: Native::From_encoder(ls),
-    ): Native::From_encoder([Native::call_line(by_)] ++ ls) {
+        h: Native::FromEncoder(ls),
+    ): Native::FromEncoder([Native::call_line(by_)] ++ ls) {
         (Inl(Refl()), h)
     }
 
     // The start code is what the encoder gives, except for the call, whose bytes are written by hand.
     theorem encoded_start(ws: List<Bits(64)>, home: Linear, size, start: ℕ):
-        Native::From_encoder(start_lines(ws, home, size, start))
+        Native::FromEncoder(start_lines(ws, home, size, start))
     {
         Native::encoded_both(ins_lines(give_words(ws)), _, encoded_ins(_), encoded_call(_, _, encoded_after(home, size)))
     }

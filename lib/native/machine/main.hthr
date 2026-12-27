@@ -254,7 +254,7 @@ namespace Native {
     }
 
     // The program can get memory if it is lent that.
-    fn Can_grow(ks: List<Lent>, at_: ℕ → Range) → Sort {
+    fn CanGrow(ks: List<Lent>, at_: ℕ → Range) → Sort {
         match ks {
             [] => Unit,
             [k, .._] with (Rest) => (k = Lent::memory → Grows(at_)) × Rest,
@@ -262,7 +262,7 @@ namespace Native {
     }
 
     // A thing is no word and has no area, so a parameter of this kind says just that.
-    theorem lent_params(area: ℕ → Range, ks: List<Lent>, grows: Can_grow(ks, area)):
+    theorem lent_params(area: ℕ → Range, ks: List<Lent>, grows: CanGrow(ks, area)):
         (base: ℕ)
             → (areas: List<ℕ>)
             → (s: Mach)
@@ -275,7 +275,7 @@ namespace Native {
         }
     }
 
-    theorem can_grow(ks: List<Lent>, at_: ℕ → Range, h: Grows(at_)): Can_grow(ks, at_) {
+    theorem can_grow(ks: List<Lent>, at_: ℕ → Range, h: Grows(at_)): CanGrow(ks, at_) {
         match ks {
             [] => (),
             [_, .._] with (rest) => (λ _ => h, rest),
@@ -554,9 +554,9 @@ namespace Native {
 
     theorem never_nowhere(r: Range): nowhere.Apart(r) { λ a in_ _ => not_nowhere(a, in_) }
 
-    fn Empty_range(e: Range) → Sort { (a: Linear) → e.Has(a) → False }
+    fn EmptyRange(e: Range) → Sort { (a: Linear) → e.Has(a) → False }
 
-    theorem never_in(e, r: Range, none: Empty_range(e)): e.Apart(r) { λ a in_ _ => none(a, in_) }
+    theorem never_in(e, r: Range, none: EmptyRange(e)): e.Apart(r) { λ a in_ _ => none(a, in_) }
 
     theorem apart_step(
         a, x, y: Range, s, s': Bool,
@@ -580,7 +580,7 @@ namespace Native {
     // Two areas with different numbers have no byte in common.
     theorem not_both(
         a, b, c, d, e: Range,
-        none_d: Empty_range(d), none_e: Empty_range(e),
+        none_d: EmptyRange(d), none_e: EmptyRange(e),
         ab: a.Apart(b),
         ac: a.Apart(c),
         bc: b.Apart(c),
@@ -674,7 +674,7 @@ namespace Native {
         before: r.Apart(later_range),
     }
 
-    theorem mine_none(own: Rights, v: View, words: ℕ, e: Range, none: Empty_range(e)): Mine(own, v, words, e) {
+    theorem mine_none(own: Rights, v: View, words: ℕ, e: Range, none: EmptyRange(e)): Mine(own, v, words, e) {
         Mine::mk(λ a bad => match none(a, bad) {}, λ a _ bad => none(a, bad), λ a bad _ => none(a, bad))
     }
 
@@ -960,7 +960,7 @@ namespace Native {
     // The arguments are in three words from `base` on, and the stack is area `k`.
     theorem args_find(
         at_: ℕ → Range, args: Bool, ks: List<Lent>,
-        grows: Can_grow(ks, at_),
+        grows: CanGrow(ks, at_),
         s: Mach, base, k: ℕ, sp: Linear, size: ℕ,
         few: size < pow(2, 64),
         there: at_(k) = Range::mk(sp, size),
@@ -1022,7 +1022,7 @@ namespace Native {
     // The stack is in two words from `base` on, and is area `k`.
     theorem stack_find(
         at_: ℕ → Range, args: Bool, ks: List<Lent>,
-        grows: Can_grow(ks, at_),
+        grows: CanGrow(ks, at_),
         s: Mach, base, k: ℕ, sp: Linear, size: ℕ,
         few: size < pow(2, 64),
         there: at_(k) = Range::mk(sp, size),
@@ -1057,7 +1057,7 @@ namespace Native {
     // The routine finds its memory and its arguments where it looks for them.
     theorem main_finds(
         { own: Rights }, f: Frame(own), { may: ℕ → Bool }, A: Areas(own, f, may), r: Room, ks: List<Lent>,
-        grows: Can_grow(ks, A.at_),
+        grows: CanGrow(ks, A.at_),
         { texts: List<List<Byte>> }, n: ℕ, conv: Convention, regs: ℕ → Bits(64), m: Memory,
         zeros: (a: Linear) → Range::mk(room_start, r.bytes()).Has(a) → m.bytes(a) = 0, sp: Linear, size: ℕ,
         few: size < pow(2, 64), has: Arguments::words(sp, bytes_at(m.bytes, sp, size)) = texts,
@@ -1395,27 +1395,27 @@ namespace Native {
     // Two worlds with identical histories, answers, and granted memory, whose descriptor tables
     // classify every descriptor identically (differing only in whether un-reassigned standard
     // descriptors 0, 1, 2 are open or closed).
-    record Alike_world(o1, o2: World) {
+    record AlikeWorld(o1, o2: World) {
         things: (i: About) → o1.thing(i) = o2.thing(i),
         given: o1.given = o2.given,
         slots: Numbers::Same_slot(o1.numbers, o2.numbers),
     }
 
-    theorem Alike_world::start(init: InitialFds, sorts: Option<ℕ> → About, answers: About → List<Linux::Reply>):
-        Alike_world(World::start(sorts, answers), World::start_with(init, sorts, answers))
+    theorem AlikeWorld::start(init: InitialFds, sorts: Option<ℕ> → About, answers: About → List<Linux::Reply>):
+        AlikeWorld(World::start(sorts, answers), World::start_with(init, sorts, answers))
     {
-        Alike_world(things = λ _ => Refl(), given = Refl(), slots = Numbers::Same_slot::from_start(init, sorts).symm)
+        AlikeWorld(things = λ _ => Refl(), given = Refl(), slots = Numbers::Same_slot::from_start(init, sorts).symm)
     }
 
-    theorem Alike_world::ask(
+    theorem AlikeWorld::ask(
         { o1, o2: World },
-        a: Alike_world(o1, o2),
+        a: AlikeWorld(o1, o2),
         j: About, r: Linux::Request,
-    ): Alike_world(o1.ask(j, r), o2.ask(j, r)) {
+    ): AlikeWorld(o1.ask(j, r), o2.ask(j, r)) {
         have same_ask: Thing::ask(o1.thing(j), r) = Thing::ask(o2.thing(j), r) := { rw(a.things(j)); Refl() };
         have same_fst: Thing::ask(o1.thing(j), r).fst = Thing::ask(o2.thing(j), r).fst := { rw(same_ask); Refl() };
         have same_snd: Thing::ask(o1.thing(j), r).snd = Thing::ask(o2.thing(j), r).snd := { rw(same_ask); Refl() };
-        Alike_world(
+        AlikeWorld(
             things = λ i => {
                 rw(World::ask);
                 match i.same(j) {
@@ -1494,11 +1494,11 @@ namespace Native {
         { own: Rights }, { asks: Bool }, { Q: World → Views }, { o_std, o_init: World }, { v: View },
         h: Walk(own, asks, Q, o_std, v),
         stand: Standing(o_std),
-        alike: Alike_world(o_std, o_init),
+        alike: AlikeWorld(o_std, o_init),
         no_disk: (p: World) → Exists<View>(Q(p)) → p.thing(About::disk).asked = [],
         no_startup: (p: World) → Exists<View>(Q(p)) → p.thing(About::startup).asked = [],
     ):
-        Proceeds(own, λ o' w => ∃ p: World, Alike_world(p, o') × Q(p)(w), λ o' => ∃ p': World, Alike_world(p', o') × On_the_way(Q)(p'), o_init, v)
+        Proceeds(own, λ o' w => ∃ p: World, AlikeWorld(p, o') × Q(p)(w), λ o' => ∃ p': World, AlikeWorld(p', o') × OnTheWay(Q)(p'), o_init, v)
     {
         match h generalizing (o_init, stand, alike) {
             there(o_std, v, holds) => Proceeds::ends(o_init, v, ⟨o_std, (alike, holds)⟩),
@@ -1543,7 +1543,7 @@ namespace Native {
         fixed: changing(o.sums(main_routine(name, r, ks, status)).wrote)(0) = false,
         o_std, o_init: World,
         stand: Standing(o_std),
-        alike: Alike_world(o_std, o_init),
+        alike: AlikeWorld(o_std, o_init),
         Stopped: World → Sort,
         asked_only: (w1, w2: World) → ((i: About) → w1.thing(i) = w2.thing(i)) → Stopped(w1) → Stopped(w2),
         after: Filled(r, texts) → Vals(back_types(status, ks)),
@@ -2727,7 +2727,7 @@ namespace Native {
         after: World → Filled(r, command.words()) → Vals(back_types(status, ks)),
         answers: (o: World) → (m: Filled(r, command.words())) → Answers(c, below, main_routine(name, r, ks, status), main_given(r, ks, m, o), Inl(after(o, m))),
         fits: (answers: About → List<Linux::Reply>) → (o_start: World) → (reserves_fds(ks) = true → ∃ asked: List<Linux::Request>, (startup_sim(answers(About::startup)) = StartupOutcome::ok(asked)) × (o_start.thing(About::startup).asked = asked)) → (reserves_fds(ks) = false → o_start.thing(About::startup).asked = []) → ((i: About) → i.same(About::startup) = false → o_start.thing(i) = World::start(About::together, answers).thing(i)) → (m: Filled(r, command.words())) → Fits(ks, changing((c).layout.sums(main_routine(name, r, ks, status)).wrote), things_back(status, ks)(after(World::start(About::together, answers), m)), status_back(status, ks)(after(World::start(About::together, answers), m)), o_start, Stopped(answers)),
-        on_wait: reserves_fds(ks) = true → (answers: About → List<Linux::Reply>) → Filled(r, command.words()) → (asked: List<Linux::Request>) → startup_sim(answers(About::startup)) = StartupOutcome::waiting(asked) → (o': World) → o'.thing(About::startup).asked = asked → Same_other_asked(o') → Stopped(answers, o'),
+        on_wait: reserves_fds(ks) = true → (answers: About → List<Linux::Reply>) → Filled(r, command.words()) → (asked: List<Linux::Request>) → startup_sim(answers(About::startup)) = StartupOutcome::waiting(asked) → (o': World) → o'.thing(About::startup).asked = asked → SameOtherAsked(o') → Stopped(answers, o'),
         on_fail: reserves_fds(ks) = true → (answers: About → List<Linux::Reply>) → Filled(r, command.words()) → (asked: List<Linux::Request>) → startup_sim(answers(About::startup)) = StartupOutcome::failed(asked) → (o': World) → FailedWorld(asked, o') → Stopped(answers, o'),
     ):
         main_program(c, below, r, reserves_fds(ks), main_routine(name, r, ks, status), status).Works(command, About::together, Stopped)
@@ -2812,7 +2812,7 @@ namespace Native {
                             o_std,
                             o_init,
                             Standing::start(given),
-                            Alike_world::start(init, About::together, given),
+                            AlikeWorld::start(init, About::together, given),
                             Stopped(given),
                             asked_only(given),
                             after(o_std),
@@ -3035,7 +3035,7 @@ namespace Native {
         wait_eq: startup_sim(answers(About::startup)) = StartupOutcome::waiting(asked),
         o': World,
         ask_eq: o'.thing(About::startup).asked = asked,
-        other_empty: Same_other_asked(o'),
+        other_empty: SameOtherAsked(o'),
     ): World::Within(main_plan(ks, status, main), answers, o'.all_asked()) {
         have plan_eq: (i: About) → main_plan(ks, status, main).asks(answers, i) = o'.thing(i).asked := λ i => {
             rw(main_plan, on, wait_eq);

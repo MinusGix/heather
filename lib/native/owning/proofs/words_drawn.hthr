@@ -63,7 +63,7 @@ namespace Native::Owning {
         }
     }
 
-    theorem lane_back(k: LaneTy, v: In_lane(k)): to_lane(k)(from_lane(k)(v)) = v {
+    theorem lane_back(k: LaneTy, v: InLane(k)): to_lane(k)(from_lane(k)(v)) = v {
         match k {
             word(_) => Refl(),
             bit => match v {
@@ -72,7 +72,7 @@ namespace Native::Owning {
         }
     }
 
-    theorem lanes_there(k: LaneTy, xs: List<In_lane(k)>): xs.map(from_lane(k)).map(to_lane(k)) = xs {
+    theorem lanes_there(k: LaneTy, xs: List<InLane(k)>): xs.map(from_lane(k)).map(to_lane(k)) = xs {
         match xs {
             [] => Refl(),
             [x, ..xs] with (ih) => cong_cons(_, x, _, xs, lane_back(k, x), ih),

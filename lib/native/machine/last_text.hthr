@@ -116,7 +116,7 @@ namespace LastText {
         flags: Flags,
         t: List<Byte>,
         long: t.length() = k,
-        text: Native::Reads_text(v.mem, p, t),
+        text: Native::ReadsText(v.mem, p, t),
         reads: own.Reads(Range::mk(p, Succ(k))),
         ends: p + bv(Succ(k), 64) = end,
         at_: w = sight(v, base, 15, p, bv(0, 64), e, n, flags),
@@ -164,7 +164,7 @@ namespace LastText {
         pr: Program(own, base, code),
         v: View, e, n: Bits(64), end: Linear, k: ℕ, p: Linear, f: Flags, t: List<Byte>,
         long: t.length() = k,
-        text: Native::Reads_text(v.mem, p, t),
+        text: Native::ReadsText(v.mem, p, t),
         reads: own.Reads(Range::mk(p, Succ(k))),
         ends: p + bv(Succ(k), 64) = end,
     ):
@@ -178,7 +178,7 @@ namespace LastText {
                     [b, ..t] => match k {
                         0 => false_elim(no_items(long)),
                         k + 1 =>
-                            Eventually::Around::turned(k, std::core::loop::below_next(k), Along(p = _, flags = _, t = t, long = one_shorter(long), text = eq_subst_r(λ (q: Linear) => Native::Reads_text(v.mem, q, t), next_is(p), text.snd), reads = eq_subst_r(λ (q: Linear) => own.Reads(Range::mk(q, Succ(k))), next_is(p), λ a at => reads(a, Range::part(p, Succ(Succ(k)), 1, Succ(k), le_refl(_), a, at))), ends = map_eq(λ (q: Linear) => q + bv(Succ(k), 64), _, _, next_is(p)).trans(Linear::step(p, Succ(k)).trans(ends)), at_ = Refl())),
+                            Eventually::Around::turned(k, std::core::loop::below_next(k), Along(p = _, flags = _, t = t, long = one_shorter(long), text = eq_subst_r(λ (q: Linear) => Native::ReadsText(v.mem, q, t), next_is(p), text.snd), reads = eq_subst_r(λ (q: Linear) => own.Reads(Range::mk(q, Succ(k))), next_is(p), λ a at => reads(a, Range::part(p, Succ(Succ(k)), 1, Succ(k), le_refl(_), a, at))), ends = map_eq(λ (q: Linear) => q + bv(Succ(k), 64), _, _, next_is(p)).trans(Linear::step(p, Succ(k)).trans(ends)), at_ = Refl())),
                     },
                 },
                 λ over => {
@@ -201,7 +201,7 @@ namespace LastText {
         { own: Rights }, { base: Linear },
         pr: Program(own, base, code),
         v: View, e, n: Bits(64), p: Linear, f: Flags, t: List<Byte>,
-        text: Native::Reads_text(v.mem, p, t),
+        text: Native::ReadsText(v.mem, p, t),
         reads: own.Reads(Range::mk(p, Succ(t.length()))),
     ): Eventually(own, Behind(v, base, e, n, p + bv(Succ(t.length()), 64)), sight(v, base, 15, p, bv(0, 64), e, n, f)) {
         let end := p + bv(Succ(t.length()), 64);

@@ -407,7 +407,7 @@ namespace Native {
         { own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View },
         h: Holds(own, f, s, v),
         g: Flags → Flags,
-        up: Keeps_up(g),
+        up: KeepsUp(g),
     ): Does(own, Act::setFlags(g), v, λ _ w => Holds(own, f, s, w)) {
         ((), holds_flags(h, _, λ was => up(v.flags).trans(h.up(was))))
     }
@@ -417,7 +417,7 @@ namespace Native {
         { own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View },
         h: Holds(own, f, s, v),
         given: Flags, c: FlagChange,
-        up: Keeps_up(sets(c)),
+        up: KeepsUp(sets(c)),
     ): Does(own, Act::effect(given, c, FlagEffect::set), v, λ _ w => Holds(own, f, s, w)) {
         set_flags(h, _, changed_up(given, c, up))
     }

@@ -30,7 +30,7 @@ namespace Native {
     fn later_start → Linear { Space::first }
 
     // Linux has given this byte.
-    fn Came_later(o: World, a: Linear) → Sort { o.given.any(λ r => Linux::Fills::within(r.start, r.size, a)) }
+    fn CameLater(o: World, a: Linear) → Sort { o.given.any(λ r => Linux::Fills::within(r.start, r.size, a)) }
 
     theorem any_later<A>(P: A → Bool, xs, ys: List<A>, h: ys.any(P)): (xs ++ ys).any(P) {
         match xs {
@@ -40,10 +40,10 @@ namespace Native {
     }
 
     // Whatever a program asks for, the memory that came before is still there.
-    theorem Came_later::still(
+    theorem CameLater::still(
         o: World, i: About, r: Linux::Request, a: Linear,
-        had: Came_later(o, a),
-    ): Came_later(o.ask(i, r), a) {
+        had: CameLater(o, a),
+    ): CameLater(o.ask(i, r), a) {
         any_later(_, Linux::gained(r, Thing::ask(o.thing(i), r).fst.word), o.given, had)
     }
 
@@ -83,7 +83,7 @@ namespace Native {
     }
 
     // Linux has given all of `r`.
-    fn All_came(o: World, r: Range) → Sort { (a: Linear) → r.Has(a) → Came_later(o, a) }
+    fn AllCame(o: World, r: Range) → Sort { (a: Linear) → r.Has(a) → CameLater(o, a) }
 
     theorem came_writes(
         { own: Rights }, more: List<Range>, a: Linear,
@@ -101,7 +101,7 @@ namespace Native {
     // What the thread may do with this one range more, it may do since Linux gave that.
     theorem part_within(
         { own: Rights }, r: Range, o: World,
-        came: All_came(o, r),
+        came: AllCame(o, r),
     ): Rights::Within(o.may(own.with_range(r)), o.may(own)) {
         let last := range_last(own := own, r, o.given);
         Rights::Within::mk(

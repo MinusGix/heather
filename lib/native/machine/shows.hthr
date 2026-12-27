@@ -56,22 +56,22 @@ namespace Native {
     fn Grows(at_: ℕ → Range) → Sort { at_(Lent::memory.area()).start = later_start }
 
     // From `m` to `m'` nothing happened to the thing `k`.
-    struct Kept_thing(at_: ℕ → Range, k: Lent, m, m': Memory) {
+    struct KeptThing(at_: ℕ → Range, k: Lent, m, m': Memory) {
         thing: m'.world.thing(k.about()) = m.world.thing(k.about()),
         bytes: k = Lent::memory → Grows(at_) → m'.bytes.Agree(m.bytes, later_range),
-        came: (a: Linear) → Came_later(m.world, a) → Came_later(m'.world, a),
+        came: (a: Linear) → CameLater(m.world, a) → CameLater(m'.world, a),
     }
 
-    theorem Kept_thing::none(at_: ℕ → Range, k: Lent, m: Memory): Kept_thing(at_, k, m, m) {
-        Kept_thing::mk(Refl(), λ _ _ _ _ => Refl(), λ _ h => h)
+    theorem KeptThing::none(at_: ℕ → Range, k: Lent, m: Memory): KeptThing(at_, k, m, m) {
+        KeptThing::mk(Refl(), λ _ _ _ _ => Refl(), λ _ h => h)
     }
 
-    theorem Kept_thing::then(
+    theorem KeptThing::then(
         { at_: ℕ → Range }, { k: Lent }, { a, b, c: Memory },
-        h: Kept_thing(at_, k, a, b),
-        g: Kept_thing(at_, k, b, c),
-    ): Kept_thing(at_, k, a, c) {
-        Kept_thing::mk(g.thing.trans(h.thing), λ is_ grows x in_ => g.bytes(is_, grows, x, in_).trans(h.bytes(is_, grows, x, in_)), λ x had => g.came(x, h.came(x, had)))
+        h: KeptThing(at_, k, a, b),
+        g: KeptThing(at_, k, b, c),
+    ): KeptThing(at_, k, a, c) {
+        KeptThing::mk(g.thing.trans(h.thing), λ is_ grows x in_ => g.bytes(is_, grows, x, in_).trans(h.bytes(is_, grows, x, in_)), λ x had => g.came(x, h.came(x, had)))
     }
 
     // ## The program's memory
@@ -141,7 +141,7 @@ namespace Native {
         thing: m.world.thing(About::memory) = v.linux,
         most: v.words.len() <= Space::most,
         there: Lies(Width::w64, m.bytes, Range::mk(later_start, 8 * v.words.len()), later_start, v.words),
-        came: (a: Linear) → Range::mk(later_start, 8 * v.words.len()).Has(a) → Came_later(m.world, a),
+        came: (a: Linear) → Range::mk(later_start, 8 * v.words.len()).Has(a) → CameLater(m.world, a),
     }
 
     // The program has this of the thing `k`.
@@ -166,7 +166,7 @@ namespace Native {
     fn WordShows(w: Width, v: BitVec(bits(w)), d: Desc, s: Mach) → Sort {
         match d {
             word(a) => low_part(w, arg_value(s, a)) = v,
-            narrow(a, h) => (low_part(w, arg_value(s, a)) = v) × Clear_from(h, arg_value(s, a)),
+            narrow(a, h) => (low_part(w, arg_value(s, a)) = v) × ClearFrom(h, arg_value(s, a)),
             gone => Unit,
             _ => Empty,
         }
@@ -207,7 +207,7 @@ namespace Native {
         }
     }
 
-    fn LanesShows(n: ℕ, k: LaneTy) → Lanes<In_lane(k), n> → Desc → Mach → Sort {
+    fn LanesShows(n: ℕ, k: LaneTy) → Lanes<InLane(k), n> → Desc → Mach → Sort {
         match k {
             word(w) => λ x d s => match d {
                 lanes(r, _) => Spread::Shows(n, bits(w), lanes_in(w), registers_for(n, w), x, r, s),
@@ -253,7 +253,7 @@ namespace Native {
     // Nothing changed but buffers and things that the routine may change.
     struct OnlyMay(own: Rights, f: Frame(own), may: ℕ → Bool, A: Areas(own, f, may), m, m': Memory) {
         bytes: (a: Linear) → ((i: ℕ) → may(i) → A.at_(i).Has(a) → Empty) → (Grows(A.at_) → later_range.Has(a) → Empty) → m'.bytes(a) = m.bytes(a),
-        things: (k: Lent) → may(k.area()) = false → Kept_thing(A.at_, k, m, m'),
+        things: (k: Lent) → may(k.area()) = false → KeptThing(A.at_, k, m, m'),
         others: (i: About) → Unlent(i) → m'.world.thing(i) = m.world.thing(i),
     }
 
@@ -261,7 +261,7 @@ namespace Native {
     // changed but buffers that the routine may write to.
     struct Wrote(own: Rights, f: Frame(own), may: ℕ → Bool, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, areas: List<ℕ>, m, m': Memory) {
         others: ∀ j < next, within(j, areas) = false → m'.bytes.Agree(m.bytes, A.at_(who(j))),
-        things: (k: Lent) → within(k.area(), areas) = false → Kept_thing(A.at_, k, m, m'),
+        things: (k: Lent) → within(k.area(), areas) = false → KeptThing(A.at_, k, m, m'),
         outside: OnlyMay(own, f, may, A, m, m'),
     }
 
@@ -293,9 +293,9 @@ namespace Native {
         { own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ,
         common: who(Lent::memory.area()) = Lent::memory.area(),
         { k: Lent }, { m, m': Memory },
-        h: Kept_thing(A.at_, k, m, m'),
-    ): Kept_thing(under(A, who), k, m, m') {
-        Kept_thing::mk(h.thing, λ is_ grows => h.bytes(is_, eq_subst_r(λ (i: ℕ) => A.at_(i).start = later_start, common, grows)), h.came)
+        h: KeptThing(A.at_, k, m, m'),
+    ): KeptThing(under(A, who), k, m, m') {
+        KeptThing::mk(h.thing, λ is_ grows => h.bytes(is_, eq_subst_r(λ (i: ℕ) => A.at_(i).start = later_start, common, grows)), h.came)
     }
 
     theorem words_inside(
@@ -311,7 +311,7 @@ namespace Native {
     theorem Lent::lies_later(
         at_: ℕ → Range, k: Lent, v: k.Val(), m, m': Memory,
         h: Lent::Lies(at_, k)(v)(m),
-        kept: Kept_thing(at_, k, m, m'),
+        kept: KeptThing(at_, k, m, m'),
     ): Lent::Lies(at_, k)(v)(m') {
         match k {
             memory =>
@@ -371,7 +371,7 @@ namespace Native {
     fn Untouched(area: ℕ → Range, d: Desc, m, m': Memory) → Sort {
         match d {
             buffer(b) => m'.bytes.Agree(m.bytes, area(b.area)),
-            thing(k, _) => Kept_thing(area, k, m, m'),
+            thing(k, _) => KeptThing(area, k, m, m'),
             _ => Unit,
         }
     }
@@ -409,7 +409,7 @@ namespace Native {
             },
             thing(_) => match d {
                 thing(j, _) =>
-                    (h.fst, Lent::lies_later(area, _, v, m, m', h.snd, J(λ (k: Lent) _ => Kept_thing(area, k, m, m'), g, h.fst))),
+                    (h.fst, Lent::lies_later(area, _, v, m, m', h.snd, J(λ (k: Lent) _ => KeptThing(area, k, m, m'), g, h.fst))),
                 _ => h,
             },
             lanes(_, k) => match k {
@@ -568,7 +568,7 @@ namespace Native {
         few: all.len() < pow(2, 64),
         h: ∀ i < all.len(), m(constant_at(home, i)) = word_at(all, i),
         k: ℕ,
-        at_: Part_of(table_bytes(w, xs), all, k),
+        at_: PartOf(table_bytes(w, xs), all, k),
     ): Lies(w, m, Range::mk(home, all.len()), constant_at(home, k), xs) {
         let n := all.len();
         have size: table_bytes(w, xs).len() = bytes_of(w) * xs.len() := table_size(w, xs);
@@ -609,7 +609,7 @@ namespace Native {
         { own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), w: Width,
         xs: List<BitVec(bits(w))>, m: Bytewise, k: ℕ,
         h: Stocked(A, m),
-        at_: Part_of(table_bytes(w, xs), A.constants, k),
+        at_: PartOf(table_bytes(w, xs), A.constants, k),
     ): Lies(w, m, A.at_(0), constant_at(home_of(A), k), xs) {
         let l := table_lies(w, xs, m, home_of(A), A.constants, A.few, h, k, at_);
         Lies::mk(l.small, λ i below a in_ => in_stock(A, a, l.inside(i, below, a, in_)), l.words)
@@ -882,7 +882,7 @@ namespace Native {
     }
 
     // The numbers below `next` mean the same as before.
-    fn Same_below(next: ℕ, who, who': ℕ → ℕ) → Sort { ∀ i < next, who'(i) = who(i) }
+    fn SameBelow(next: ℕ, who, who': ℕ → ℕ) → Sort { ∀ i < next, who'(i) = who(i) }
 
     theorem shows_renamed(
         area, area': ℕ → Range, t: Ty, v: Val(t), d: Desc, s: Mach, next: ℕ, now: Versions,
@@ -943,7 +943,7 @@ namespace Native {
         h: Rel(own, f, may, A, who, next, n, ts, ds, now, e, s),
         who': ℕ → ℕ, next': ℕ,
         more: next <= next',
-        same_: Same_below(next, who, who'),
+        same_: SameBelow(next, who, who'),
     ): Rel(own, f, may, A, who', next', n, ts, ds, now, e, s) {
         Rel::mk(h.size, λ k v p at' below => shows_renamed(under(A, who), under(A, who'), v.ty, v.val, desc_at(ds, now, k), _, next, now, fresh_not_old(next, now, _, h.older(k)), λ i small => map_eq(A.at_, _, _, same_(i, small)), h.common.some, h.shows(k, v, p)(at', below)), λ k => older_later(next, next', more, now, now, λ i => le_refl(_), _, h.older(k)), h.stocked, Common::mk(le_trans(_, _, _, h.common.some, more), same_(_, lt_of_lt_of_le(_, _, _, lent_area(Lent::memory), h.common.some)).trans(h.common.memory)))
     }

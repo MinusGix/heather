@@ -568,7 +568,7 @@ namespace Native {
         have here: o.start(f) + built_size(m) < 2147483648 :=
             eq_subst_l(λ (n: ℕ) => o.start(f) + n < 2147483648, size, le_of_leb(_, _, c.fst));
         have good: well_encoded(Target::usual, lines) :=
-            Bytes::build_good(o.conv, o.sums, o.constants, choose_plan(o.conv), Optimize::improved_part(i, x.part), a.fst, Site::mk(o.start(f), o.start), Bytes::Site_near::mk(here, to, constants));
+            Bytes::build_good(o.conv, o.sums, o.constants, choose_plan(o.conv), Optimize::improved_part(i, x.part), a.fst, Site::mk(o.start(f), o.start), Bytes::SiteNear::mk(here, to, constants));
         RoutineThere::mk(a.fst, fits.fst, same_sound(_, _, b.fst), RoutineAt::mk(code_there(own, Target::usual, h.there.offers, _, lines, encoded_routine(_, m.done, f.ways), good, eq_subst_l(λ (xs: List<u8>) => own.Holds(after_bytes(base, o.start(f)), xs), bytes, h.there.there)), low_at(_, _, end, low_end(_, _, h.there.low))))
     }
 

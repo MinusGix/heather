@@ -528,12 +528,12 @@ namespace Native {
     }
 
     // Jumps to `s` get to where it is.
-    fn Jumps_there(base: Linear, at_: Goto → ℕ, spots: Goto → List<Linear>, s: Goto) → Sort {
+    fn JumpsThere(base: Linear, at_: Goto → ℕ, spots: Goto → List<Linear>, s: Goto) → Sort {
         Member(after_bytes(base, at_(s)), spots(s))
     }
 
     // Each of these pieces is wherever its number says, and jumps get there.
-    fn All_stand<I, C>(
+    fn AllStand<I, C>(
         own: Rights,
         base: Linear,
         z: Coding<I, C>,
@@ -544,7 +544,7 @@ namespace Native {
         match ps {
             [] => λ _ => Unit,
             [p, .._] with (rest) =>
-                λ n => (Jumps_there(base, at_, spots, Goto::piece(n)) × (a: Linear) → Member(a, spots(Goto::piece(n))) → Stands(own, base, z, at_, spots, p.ins, p.last, a)) × rest(Succ(n)),
+                λ n => (JumpsThere(base, at_, spots, Goto::piece(n)) × (a: Linear) → Member(a, spots(Goto::piece(n))) → Stands(own, base, z, at_, spots, p.ins, p.last, a)) × rest(Succ(n)),
         }
     }
 
@@ -557,8 +557,8 @@ namespace Native {
         ps, qs: List<Piece<I, C>>,
     ):
         (n: ℕ)
-            → All_stand(own, base, z, at_, spots, ps ++ qs)(n)
-            → All_stand(own, base, z, at_, spots, ps)(n) × All_stand(own, base, z, at_, spots, qs)(n + ps.len())
+            → AllStand(own, base, z, at_, spots, ps ++ qs)(n)
+            → AllStand(own, base, z, at_, spots, ps)(n) × AllStand(own, base, z, at_, spots, qs)(n + ps.len())
     {
         match ps {
             [] => λ n h => ((), { rw(-plus_none(n)); h }),
@@ -637,12 +637,12 @@ namespace Native {
     // Going on at `to`, when `next` comes after the jump, or in place of it.
     theorem on_joins(
         own: Rights, base: Linear, at_: Goto → ℕ, spots: Goto → List<Linear>, k: ℕ, to, next: Goto,
-        lands: Jumps_there(base, at_, spots, to),
+        lands: JumpsThere(base, at_, spots, to),
         b: Bool,
         near: b = true → next = to,
         h: Lines(own, after_bytes(base, k), way(b, [], [jump_to(k, at_(to))])),
         follows: Member(after_bytes(base, k + way(b, 0, 5)), spots(next)),
-    ): Joins_one(own, after_bytes(base, k), spots(to)) {
+    ): JoinsOne(own, after_bytes(base, k), spots(to)) {
         match b {
             true => {
                 rw(-plus_none(k), near(Refl())) in follows;
@@ -672,8 +672,8 @@ namespace Native {
 
     theorem fork_parts(
         own: Rights, base: Linear, at_: Goto → ℕ, spots: Goto → List<Linear>, k: ℕ, c: Cond, yes, no, next: Goto,
-        lands_yes: Jumps_there(base, at_, spots, yes),
-        lands_no: Jumps_there(base, at_, spots, no),
+        lands_yes: JumpsThere(base, at_, spots, yes),
+        lands_no: JumpsThere(base, at_, spots, no),
         h: Lines(own, after_bytes(base, k), fork_lines(c, k, at_, yes, no, next)),
         follows: Member(after_bytes(base, k + fork_size(yes, no, next)), spots(next)),
     ): Parted(own, spots, after_bytes(base, k), c, yes, no) {
@@ -749,7 +749,7 @@ namespace Native {
 
     // What the theorem says of some code: where its first piece stands, all of it is laid, if
     // its other pieces stand from the number `n` on.
-    fn Cut_right<I, C, S>(
+    fn CutRight<I, C, S>(
         own: Rights,
         base: Linear,
         { m: Machine<I, C, S> },
@@ -759,22 +759,22 @@ namespace Native {
         spots: Goto → List<Linear>,
         f: Native::Flow<I, C>,
     ) → Sort {
-        (n: ℕ) → (to: ℕ → Goto) → (far: ℕ → List<Linear>) → ((l: ℕ) → far(l) = spots(to(l))) → ((l: ℕ) → Jumps_there(base, at_, spots, to(l))) → (la: Linear) → Stands(own, base, coding(z), at_, spots, cut(f)(n, to).first.ins, cut(f)(n, to).first.last, la) → All_stand(own, base, coding(z), at_, spots, cut(f)(n, to).more)(n) → Laid(own, w, f)(la, far)
+        (n: ℕ) → (to: ℕ → Goto) → (far: ℕ → List<Linear>) → ((l: ℕ) → far(l) = spots(to(l))) → ((l: ℕ) → JumpsThere(base, at_, spots, to(l))) → (la: Linear) → Stands(own, base, coding(z), at_, spots, cut(f)(n, to).first.ins, cut(f)(n, to).first.last, la) → AllStand(own, base, coding(z), at_, spots, cut(f)(n, to).more)(n) → Laid(own, w, f)(la, far)
     }
 
     // Code that somebody goes to: jumps get there, and it is laid wherever it is.
     theorem target_right<I, C, S>(
         own: Rights, base: Linear, { m: Machine<I, C, S> }, { w: Written<I, C, S>(own, m) },
         z: Sizes<I, C, S>(own, base, m, w), at_: Goto → ℕ, spots: Goto → List<Linear>, f: Native::Flow<I, C>,
-        right: Cut_right(own, base, z, at_, spots, f),
+        right: CutRight(own, base, z, at_, spots, f),
         n: ℕ, to: ℕ → Goto, far: ℕ → List<Linear>,
         agree: (l: ℕ) → far(l) = spots(to(l)),
-        lands: (l: ℕ) → Jumps_there(base, at_, spots, to(l)),
+        lands: (l: ℕ) → JumpsThere(base, at_, spots, to(l)),
         o: Option<ℕ>,
         is_: leaves(f) = o,
-        h: All_stand(own, base, coding(z), at_, spots, pieces_there(o, cut(f)(Succ(n), to)))(n),
+        h: AllStand(own, base, coding(z), at_, spots, pieces_there(o, cut(f)(Succ(n), to)))(n),
     ):
-        Jumps_there(base, at_, spots, target(o, n, to)) × (a: Linear)
+        JumpsThere(base, at_, spots, target(o, n, to)) × (a: Linear)
             → Member(a, spots(target(o, n, to)))
             → Laid(own, w, f)(a, far)
     {
@@ -793,7 +793,7 @@ namespace Native {
         z: Sizes<I, C, S>(own, base, m, w), at_: Goto → ℕ, spots: Goto → List<Linear>,
         g: Ground(own, base, at_, spots),
         f: Native::Flow<I, C>,
-    ): Cut_right(own, base, z, at_, spots, f) {
+    ): CutRight(own, base, z, at_, spots, f) {
         match f {
             go(l) => λ n to far agree lands la h _ => {
                 rw(Laid, h.here, agree(l));
@@ -889,14 +889,14 @@ namespace Native {
 namespace Native {
     // ## Any list is an order
 
-    fn In_list<A>(xs: List<A>, a: A) → Sort {
+    fn InList<A>(xs: List<A>, a: A) → Sort {
         match xs {
             [] => False,
             [x, ..xs] => a = x ∨ Member(a, xs),
         }
     }
 
-    theorem in_list<A>(a: A, xs: List<A>, h: Member(a, xs)): In_list(xs, a) {
+    theorem in_list<A>(a: A, xs: List<A>, h: Member(a, xs)): InList(xs, a) {
         match h {
             Member::head(_) => Inl(Refl()),
             Member::tail(_, _, h) => Inr(h),
@@ -986,7 +986,7 @@ namespace Native {
     }
 
     // What is known of a row when all are in memory.
-    struct Row_stands<I, C>(own: Rights, base: Linear, z: Coding<I, C>, at_: Goto → ℕ, spots: Goto → List<Linear>, rows: List<Row<I, C>>, n: ℕ, a: Linear) {
+    struct RowStands<I, C>(own: Rights, base: Linear, z: Coding<I, C>, at_: Goto → ℕ, spots: Goto → List<Linear>, rows: List<Row<I, C>>, n: ℕ, a: Linear) {
         row: Row<I, C>,
         in_: Member(row, rows),
         is_: row.id = n,
@@ -1010,7 +1010,7 @@ namespace Native {
             → Member(after_bytes(base, k), spots(next_of(rows))) × (n: ℕ)
             → (a: Linear)
             → Member(a, places_of(base, starts_of(z.size, rows)(k).at_, n))
-            → Row_stands(own, base, z, at_, spots, rows, n, a)
+            → RowStands(own, base, z, at_, spots, rows, n, a)
     {
         match rows {
             [] => λ k _ ends _ _ => (ends, λ n a no => match in_list(a, _, no) {}),
@@ -1039,15 +1039,15 @@ namespace Native {
                     Member::head(_)
                 });
                 (here, λ n a in_ => {
-                    have in_later: (Member(a, places_of(base, later, n)) → Row_stands(own, base, z, at_, spots, [r, ..more], n, a)) := λ in_ => {
+                    have in_later: (Member(a, places_of(base, later, n)) → RowStands(own, base, z, at_, spots, [r, ..more], n, a)) := λ in_ => {
                         let g := rest.snd(n, a, in_);
-                        Row_stands::mk(g.row, Member::tail(r, more, g.in_), g.is_, g.low, g.stands)
+                        RowStands::mk(g.row, Member::tail(r, more, g.in_), g.is_, g.low, g.stands)
                     };
                     rw(starts_of, places_of) in in_;
                     match yes: same(r.id, n) {
                         true => match in_list(a, _, in_) {
                             Inl(is_) =>
-                                Row_stands::mk(r, Member::head(more), same_sound(_, _, yes), low_at(_, _, is_, low_k), Stands::mk(k, next_of(more), is_, parts.fst, rest.fst)),
+                                RowStands::mk(r, Member::head(more), same_sound(_, _, yes), low_at(_, _, is_, low_k), Stands::mk(k, next_of(more), is_, parts.fst, rest.fst)),
                             Inr(in_) => in_later(in_),
                         },
                         false => in_later(in_),
@@ -1058,11 +1058,11 @@ namespace Native {
     }
 
     // A row has the piece that its number says.
-    fn Rows_from<I, C>(ps: List<Piece<I, C>>, rows: List<Row<I, C>>) → Sort {
+    fn RowsFrom<I, C>(ps: List<Piece<I, C>>, rows: List<Row<I, C>>) → Sort {
         (r: Row<I, C>) → Member(r, rows) → ps.get(r.id) = Some(r.piece)
     }
 
-    theorem rows_for_from<I, C>(ps: List<Piece<I, C>>, order: List<ℕ>): Rows_from(ps, rows_for(ps, order)) {
+    theorem rows_for_from<I, C>(ps: List<Piece<I, C>>, order: List<ℕ>): RowsFrom(ps, rows_for(ps, order)) {
         match order {
             [] => λ r no => match in_list(r, _, no) {},
             [n, ..order] with (ih) => λ r in_ => {
@@ -1081,7 +1081,7 @@ namespace Native {
     theorem numbered_are<I, C>(whole, ps: List<Piece<I, C>>):
         (n: ℕ)
             → ((j: ℕ) → (p: Piece<I, C>) → ps.get(j) = Some(p) → whole.get(n + j) = Some(p))
-            → Rows_from(whole, numbered_from(ps)(n))
+            → RowsFrom(whole, numbered_from(ps)(n))
     {
         match ps {
             [] => λ _ _ r no => match in_list(r, _, no) {},
@@ -1176,8 +1176,8 @@ namespace Native {
         own: Rights, base: Linear, z: Coding<I, C>, at_: Goto → ℕ, spots: Goto → List<Linear>, ps: List<Piece<I, C>>,
     ):
         (n: ℕ)
-            → ((j: ℕ) → (p: Piece<I, C>) → ps.get(j) = Some(p) → Jumps_there(base, at_, spots, Goto::piece(n + j)) × (a: Linear) → Member(a, spots(Goto::piece(n + j))) → Stands(own, base, z, at_, spots, p.ins, p.last, a))
-            → All_stand(own, base, z, at_, spots, ps)(n)
+            → ((j: ℕ) → (p: Piece<I, C>) → ps.get(j) = Some(p) → JumpsThere(base, at_, spots, Goto::piece(n + j)) × (a: Linear) → Member(a, spots(Goto::piece(n + j))) → Stands(own, base, z, at_, spots, p.ins, p.last, a))
+            → AllStand(own, base, z, at_, spots, ps)(n)
     {
         match ps {
             [] => λ _ _ => (),
@@ -1221,7 +1221,7 @@ namespace Native {
         };
         let stood :=
             rows_stand(own, sound, base, coding(z), z.ins_right, z.test_right, goes, spots, rows)(k, λ n a in_ => in_, end_mem, low_at(_, _, end_is, lows(0)), h);
-        have from_: Rows_from(ps, rows) := λ r in_ => match in_append(r, asked, _, in_) {
+        have from_: RowsFrom(ps, rows) := λ r in_ => match in_append(r, asked, _, in_) {
             Inl(in_) => match in_list(r, _, in_) {
                 Inl(is_) => by rw(is_),
                 Inr(in_) => rows_for_from(ps, order)(r, in_),
@@ -1242,10 +1242,10 @@ namespace Native {
             rw(same_) in st;
             st
         };
-        have lands: ((j: ℕ) → (p: Piece<I, C>) → c.more.get(j) = Some(p) → Jumps_there(base, goes, spots, Goto::piece(1 + j))) := λ j p is_ => {
+        have lands: ((j: ℕ) → (p: Piece<I, C>) → c.more.get(j) = Some(p) → JumpsThere(base, goes, spots, Goto::piece(1 + j))) := λ j p is_ => {
             let g :=
                 row_found(coding(z).size, rows, 1 + j)(k, has_either(asked, _, 1 + j, none_left(asked, all, 1 + j)(numbered_all(c.more)(1, j, p, is_))));
-            rw(Jumps_there, where_, g.proof);
+            rw(JumpsThere, where_, g.proof);
             found_there(base, at_, 1 + j)(g.witness, g.proof)
         };
         have ground: Ground(own, base, goes, spots) := Ground::mk(sound, λ s => match s {

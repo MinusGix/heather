@@ -518,7 +518,7 @@ namespace Native {
         Stub::mk(from_to(at_, 5, o.start(g)), after_bytes(base, o.start(g)), from_to(at_, stop_at, next), after_bytes(base, next))
     }
 
-    theorem encoded_stub(ask, on: Bits(64)): From_encoder(stub_lines(ask, on)) {
+    theorem encoded_stub(ask, on: Bits(64)): FromEncoder(stub_lines(ask, on)) {
         (Inl(Refl()), encoded_both(_, _, encoded_lines([compare_code(is_yes)]), (Inl(Refl()), encoded_lines([stop]))))
     }
 
@@ -556,7 +556,7 @@ namespace Native {
         vs: Vals(q.params), b: Bool,
         says: Returns(program_of(routines(all)))(guard_of(name, q), vs, answered(b)),
     ):
-        Serves_alone(own, file_layout(all), room_in(file_layout(all), routines(all), routines(all).len())(guard_of(name, q)), base, after_bytes(base, file_layout(all).start(guard_of(name, q))), guard_of(name, q), vs, answered(b))
+        ServesAlone(own, file_layout(all), room_in(file_layout(all), routines(all), routines(all).len())(guard_of(name, q)), base, after_bytes(base, file_layout(all).start(guard_of(name, q))), guard_of(name, q), vs, answered(b))
     {
         serves_alone(own, file_layout(all), _, _, _, guard_of(name, q), vs, answered(b), Refl(), answers_there(own, base, file_layout(all), routines(all), h.answers, guard_of(name, q), found, ok.ends, vs, answered(b), says))
     }
@@ -702,9 +702,9 @@ namespace Elf {
         let stub_at := Native::stub_there(own, base, o, q, at_, next, stub_, there.low(q, g.code, found), then.low);
         let guarded :=
             λ (more: ℕ) (room: least <= more) => Native::guarded_at(all, facts, r, r, g.name, Refl(), ok, own, here, e, stub_at, more, room);
-        have says: ((vs: Native::Vals(r.params)) → Native::small_all(r.params)(vs) → (b: Bool) → g.asks(vs) = b → Native::Serves_alone(own, o, Native::room_in(o, Native::routines(all), Native::routines(all).len())(q), base, Native::after_bytes(base, o.start(q)), q, vs, Native::answered(b))) :=
+        have says: ((vs: Native::Vals(r.params)) → Native::small_all(r.params)(vs) → (b: Bool) → g.asks(vs) = b → Native::ServesAlone(own, o, Native::room_in(o, Native::routines(all), Native::routines(all).len())(q), base, Native::after_bytes(base, o.start(q)), q, vs, Native::answered(b))) :=
             λ vs small b is_ => Native::guard_serves(own, base, all, there, r, g.name, ok, ⟨_, found⟩, vs, b, eq_subst_r(λ (b: Bool) => Native::Returns(Native::program_of(Native::routines(all)))(q, vs, Native::answered(b)), is_, g.right(Native::program_of(Native::routines(all)), found, needs, vs, small)));
-        FromHere::mk(Starts::mk(Native::implements_two(n.how)(f, λ vs r_ => WithStack(stack, λ words => Native::Serves_alone(own, facts.layout(all.tables), words, base, Native::after_bytes(base, next), r, vs, r_)), λ v _ => g.asks(v), λ vs r_ => WithStack(Native::larger_stack(least, stack), λ words => Native::Serves_alone(own, facts.layout(all.tables), words, base, here, r, vs, r_)), λ vs r_ small goes yes => with_larger(least, λ words more enough room serves => Native::guarded_serves(own, facts.layout(all.tables), more, base, here, r, o, g.name, _, e, guarded(more, room), vs, r_, says(vs, small, true, yes), Native::more_alone(own, facts.layout(all.tables), words, more, _, _, r, vs, r_, enough, serves)), stack, goes), then.starts.serves, g.yes), Native::fails_each(n.how)(g.tested, λ v => g.asks(v) = false, λ vs => WithStack(Native::larger_stack(least, stack), λ words => Native::Stops(own, facts.layout(all.tables), words, base, here, r, vs)), λ vs small no => always_more(least, λ more room => Native::guarded_stops(own, facts.layout(all.tables), more, base, here, r, o, g.name, _, e, guarded(more, room), vs, says(vs, small, false, no)), stack), g.no)), Native::low_first(own, _, _, stub_.there))
+        FromHere::mk(Starts::mk(Native::implements_two(n.how)(f, λ vs r_ => WithStack(stack, λ words => Native::ServesAlone(own, facts.layout(all.tables), words, base, Native::after_bytes(base, next), r, vs, r_)), λ v _ => g.asks(v), λ vs r_ => WithStack(Native::larger_stack(least, stack), λ words => Native::ServesAlone(own, facts.layout(all.tables), words, base, here, r, vs, r_)), λ vs r_ small goes yes => with_larger(least, λ words more enough room serves => Native::guarded_serves(own, facts.layout(all.tables), more, base, here, r, o, g.name, _, e, guarded(more, room), vs, r_, says(vs, small, true, yes), Native::more_alone(own, facts.layout(all.tables), words, more, _, _, r, vs, r_, enough, serves)), stack, goes), then.starts.serves, g.yes), Native::fails_each(n.how)(g.tested, λ v => g.asks(v) = false, λ vs => WithStack(Native::larger_stack(least, stack), λ words => Native::Stops(own, facts.layout(all.tables), words, base, here, r, vs)), λ vs small no => always_more(least, λ more room => Native::guarded_stops(own, facts.layout(all.tables), more, base, here, r, o, g.name, _, e, guarded(more, room), vs, says(vs, small, false, no)), stack), g.no)), Native::low_first(own, _, _, stub_.there))
     }
 
     // Now the buffers are tested, too, or there is nothing to mix up.

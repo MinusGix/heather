@@ -251,27 +251,27 @@ namespace Native::Spread {
     // ## Put together
 
     // The word has the answers of the first `16 * q` lanes, and nothing above them.
-    struct So_far({ n: ℕ }, x: Lanes<Bool, n>, q: ℕ, v: Bits(64)) {
+    struct SoFar({ n: ℕ }, x: Lanes<Bool, n>, q: ℕ, v: Bits(64)) {
         low: ∀ i < mul(q, 16), i < 64 → v.bit(i) = x.passes(i),
         high: ∀ i: ℕ, mul(q, 16) <= i → i < 64 → v.bit(i) = false,
     }
 
-    theorem so_far_first({ n: ℕ }, { x: Lanes<Bool, n> }, { v: Bits(64) }, h: Part(n, x, 0, v)): So_far(n, x, 1, v) {
-        So_far::mk(λ i less _ => h.low(i, less), h.high)
+    theorem so_far_first({ n: ℕ }, { x: Lanes<Bool, n> }, { v: Bits(64) }, h: Part(n, x, 0, v)): SoFar(n, x, 1, v) {
+        SoFar::mk(λ i less _ => h.low(i, less), h.high)
     }
 
     theorem so_far_next(
         { n: ℕ }, { x: Lanes<Bool, n> }, { q: ℕ }, { v, u: Bits(64) },
-        h: So_far(n, x, q, v),
+        h: SoFar(n, x, q, v),
         g: Part(n, x, q, u),
-    ): So_far(n, x, Succ(q), v.bor(u.shift_left(mul(q, 16)))) {
+    ): SoFar(n, x, Succ(q), v.bor(u.shift_left(mul(q, 16)))) {
         let c := mul(q, 16);
         have next: mul(Succ(q), 16) = 16 + c := Refl();
         have or_: ∀ i: ℕ, Bits::bit(v.bor(u.shift_left(c)), i) = v.bit(i).or(Bits::bit(u.shift_left(c), i)) :=
             λ i => BitVec::bit_at_bor(64, _, _, i);
         have up: ∀ j: ℕ, c + j < 64 → Bits::bit(u.shift_left(c), c + j) = u.bit(j) :=
             λ j => BitVec::bit_at_shift_left_add(64, u, c, j);
-        So_far::mk(
+        SoFar::mk(
             λ i less small => match lt_or_ge(i, c) {
                 Inl(old) =>
                     or_(i).trans(Eq::trans(cong_args(Bool::or, h.low(i, old, small), BitVec::bit_at_shift_left_lt(64, u, c, i)(small, old)), Bool::or_false_r(_))),
@@ -306,7 +306,7 @@ namespace Native::Spread {
 
     theorem so_far_all(
         { n: ℕ }, { x: Lanes<Bool, n> }, { q: ℕ }, { v: Bits(64) },
-        h: So_far(n, x, q, v),
+        h: SoFar(n, x, q, v),
         w: Width,
         all: n <= mul(q, 16),
     ): low_part(w, v) = x.bits() {
@@ -422,13 +422,13 @@ namespace Native::Spread {
             → acc < d
             → Low(a, m, d)
             → (s: Mach)
-            → So_far(n, x, q, s.at(acc))
+            → SoFar(n, x, q, s.at(acc))
             → ShowsMasks(n, 8, 16, m, x, a, s)
-            → Gets(own, f, d, d + 4 * count, gather_place(count)(acc)(d), gather_code(n, a, count)(q)(acc)(d), s, λ v => So_far(n, x, q + count, v))
+            → Gets(own, f, d, d + 4 * count, gather_place(count)(acc)(d), gather_code(n, a, count)(q)(acc)(d), s, λ v => SoFar(n, x, q + count, v))
     {
         match count {
             0 =>
-                λ q _ acc d old _ s h _ => Gets::mk(made_more(made_nothing(f, d, s), by omega), by omega, eq_subst_l(λ (k: ℕ) => So_far(n, x, k, s.at(acc)), (by omega: q + 0 = q), h)),
+                λ q _ acc d old _ s h _ => Gets::mk(made_more(made_nothing(f, d, s), by omega), by omega, eq_subst_l(λ (k: ℕ) => SoFar(n, x, k, s.at(acc)), (by omega: q + 0 = q), h)),
             count + 1 with (ih) => λ q inside acc d old low s h all => {
                 let part := part_right(f, register(a, q), q, d, s, all(q, by omega));
                 let from := part_place(n, q, d);
@@ -446,8 +446,8 @@ namespace Native::Spread {
                     put_same(s1.at, d + 2, _).trans(up_to_48(q, by omega, Arg::at_(from), s1));
                 have sum: s3.at(d + 3) = s.at(acc).bor(s1.at(from).shift_left(mul(q, 16))) :=
                     put_same(s2.at, d + 3, _).trans(cong_args(λ (u, v: Bits(64)) => u.bor(v), old_, new));
-                have now: So_far(n, x, Succ(q), s3.at(d + 3)) :=
-                    eq_subst_l(λ (v: Bits(64)) => So_far(n, x, Succ(q), v), sum, so_far_next(h, part.value));
+                have now: SoFar(n, x, Succ(q), s3.at(d + 3)) :=
+                    eq_subst_l(λ (v: Bits(64)) => SoFar(n, x, Succ(q), v), sum, so_far_next(h, part.value));
                 let back :=
                     run_append(part_code(n, register(a, q), q, d), [WordIns::def(d + 2, o1), WordIns::def(d + 3, o2)])(s);
                 have before: Before(d, s, s3) := eq_subst_r(λ (t: Mach) => Before(d, s, t), back, three.before);
@@ -456,7 +456,7 @@ namespace Native::Spread {
                 let more := gather_code(n, a, count)(Succ(q))(d + 3)(d + 4);
                 let whole :=
                     run_append(part_code(n, register(a, q), q, d), [WordIns::def(d + 2, o1), WordIns::def(d + 3, o2), ..more])(s);
-                Gets::mk(made_more(made_then(part.made, made_then(one, made_then(two, rest.made))), by omega), lt_of_lt_of_le(_, _, _, rest.there, (by omega: d + 4 + 4 * count <= d + 4 * Succ(count))), eq_subst_l(λ (t: Mach) => So_far(n, x, q + Succ(count), t.at(gather_place(count)(d + 3)(d + 4))), whole, eq_subst_l(λ (k: ℕ) => So_far(n, x, k, run_all(more)(s3).at(gather_place(count)(d + 3)(d + 4))), (by omega: q + Succ(count) = Succ(q) + count), rest.value)))
+                Gets::mk(made_more(made_then(part.made, made_then(one, made_then(two, rest.made))), by omega), lt_of_lt_of_le(_, _, _, rest.there, (by omega: d + 4 + 4 * count <= d + 4 * Succ(count))), eq_subst_l(λ (t: Mach) => SoFar(n, x, q + Succ(count), t.at(gather_place(count)(d + 3)(d + 4))), whole, eq_subst_l(λ (k: ℕ) => SoFar(n, x, k, run_all(more)(s3).at(gather_place(count)(d + 3)(d + 4))), (by omega: q + Succ(count) = Succ(q) + count), rest.value)))
             },
         }
     }

@@ -121,7 +121,7 @@ namespace Elf {
         { own: Rights }, facts: Native::Facts, { tables, code: List<u8> }, g: Native::Routine,
         vs: Native::Vals(g.params), { start: ℕ }, { file: List<u8> },
         written: call_file(code, start, facts.layout(tables), g, vs) = Some(file),
-        front: Native::Part_of(tables, code, 0),
+        front: Native::PartOf(tables, code, 0),
         inside: start <= code.len(),
         { room: ℕ }, { x: View },
         s: Started(file, room, own, x),
@@ -222,7 +222,7 @@ namespace Elf {
         { own: Rights }, facts: Native::Facts, { tables, code: List<u8> }, g: Native::Routine,
         vs: Native::Vals(g.params), { start: ℕ }, { file: List<u8> },
         written: call_file(code, start, facts.layout(tables), g, vs) = Some(file),
-        front: Native::Part_of(tables, code, 0),
+        front: Native::PartOf(tables, code, 0),
         inside: start <= code.len(),
         { room: ℕ }, { x: View },
         s: Started(file, room, own, x),
@@ -236,7 +236,7 @@ namespace Elf {
         { own: Rights }, facts: Native::Facts, { tables, code: List<u8> }, g: Native::Routine,
         vs: Native::Vals(g.params), { start: ℕ }, { file: List<u8> },
         written: call_file(code, start, facts.layout(tables), g, vs) = Some(file),
-        front: Native::Part_of(tables, code, 0),
+        front: Native::PartOf(tables, code, 0),
         inside: start <= code.len(),
         { room: ℕ }, { x: View },
         s: Started(file, room, own, x),
@@ -258,7 +258,7 @@ namespace Elf {
 
     theorem writes_from(
         { code, tables: List<u8> },
-        front: Native::Part_of(tables, code, 0),
+        front: Native::PartOf(tables, code, 0),
         start: ℕ,
         inside: start <= code.len(),
         facts: Native::Facts, g: Native::Routine, stack: Option<ℕ>, vs: Native::Vals(g.params), r: Native::Left(g.ways),
@@ -269,7 +269,7 @@ namespace Elf {
 
     theorem stops_from(
         { code, tables: List<u8> },
-        front: Native::Part_of(tables, code, 0),
+        front: Native::PartOf(tables, code, 0),
         start: ℕ,
         inside: start <= code.len(),
         facts: Native::Facts, g: Native::Routine, stack: Option<ℕ>, vs: Native::Vals(g.params),
@@ -313,7 +313,7 @@ namespace Elf {
     theorem runs(
         { code, tables, file, name: List<u8> }, { inside, fs: List<Named> },
         written: object(code, inside, fs) = Some(file),
-        front: Native::Part_of(tables, code, 0),
+        front: Native::PartOf(tables, code, 0),
         { A: Sort }, { f: A }, n: Native::NativeCode(A, f), { facts: Native::Facts }, { tested: List<Bool> },
         { stack: Option<ℕ> },
         shared: Exported(file, tables, name, n, facts, tested, stack),
@@ -335,11 +335,11 @@ namespace Elf {
     // ## A file with one function
 
     theorem tables_first(tables, padding, others, codes, stubs: List<u8>):
-        Native::Part_of(tables, (((tables ++ padding) ++ others) ++ codes) ++ stubs, 0)
+        Native::PartOf(tables, (((tables ++ padding) ++ others) ++ codes) ++ stubs, 0)
     {
         have all: (((tables ++ padding) ++ others) ++ codes) ++ stubs = tables ++ padding ++ others ++ codes ++ stubs :=
             append_assoc((tables ++ padding) ++ others, codes, stubs).trans(append_assoc(tables ++ padding, others, codes ++ stubs).trans(append_assoc(tables, padding, others ++ codes ++ stubs)));
-        eq_subst_l(λ (bytes: List<u8>) => Native::Part_of(tables, bytes, 0), all, part_between([], tables, padding ++ others ++ codes ++ stubs))
+        eq_subst_l(λ (bytes: List<u8>) => Native::PartOf(tables, bytes, 0), all, part_between([], tables, padding ++ others ++ codes ++ stubs))
     }
 
     // The function's name in the file.

@@ -138,7 +138,7 @@ namespace Native {
         h: Wrote(own, f, may, A, who, next, xs, a, b),
         g: Wrote(own, f, may, A, who, next, xs, b, c),
     ): Wrote(own, f, may, A, who, next, xs, a, c) {
-        Wrote::mk(λ j low out la in_ => g.others(j, low, out)(la, in_).trans(h.others(j, low, out)(la, in_)), λ k out => Kept_thing::then(h.things(k, out), g.things(k, out)), only_then(A, a, b, c, h.outside, g.outside))
+        Wrote::mk(λ j low out la in_ => g.others(j, low, out)(la, in_).trans(h.others(j, low, out)(la, in_)), λ k out => KeptThing::then(h.things(k, out), g.things(k, out)), only_then(A, a, b, c, h.outside, g.outside))
     }
 
     // As seen from where only the numbers below `next` mean something.
@@ -147,7 +147,7 @@ namespace Native {
         next': ℕ,
         le: next <= next',
         all: first_own <= next,
-        same_: Same_below(next, who, who'),
+        same_: SameBelow(next, who, who'),
         ws: List<ℕ>, m, m': Memory,
         h: Wrote(own, f, may, A, who', next', ws, m, m'),
     ): Wrote(own, f, may, A, who, next, only_below(next, ws), m, m') {
@@ -204,7 +204,7 @@ namespace Native {
         next': ℕ,
         le: next <= next',
         all: first_own <= next,
-        same_: Same_below(next, who, who'),
+        same_: SameBelow(next, who, who'),
         m, m': Memory, ms: Marks,
     ):
         (l: ℕ)
@@ -322,10 +322,10 @@ namespace Native {
         base: w.base <= n,
         first: few <= w.next,
         next: w.next <= next,
-        agree: Agree_below(w.next, names, w.names),
+        agree: AgreeBelow(w.next, names, w.names),
     }
 
-    theorem agree_then(k: ℕ, a, b, c: Names, h: Agree_below(k, a, c), g: Agree_below(k, a, b)): Agree_below(k, b, c) {
+    theorem agree_then(k: ℕ, a, b, c: Names, h: AgreeBelow(k, a, c), g: AgreeBelow(k, a, b)): AgreeBelow(k, b, c) {
         λ i low_ => h(i, low_).trans(g(i, low_).symm)
     }
 
@@ -356,7 +356,7 @@ namespace Native {
     // allow.
     struct GotTo(own: Rights, f: Frame(own), may: ℕ → Bool, A: Areas(own, f, may), few: ℕ, who: ℕ → ℕ, next: ℕ, outs: Ways, r: Left(outs), ways: ℕ → Way, wrote: Marks, s: Mach, l: ℕ, t: Mach) {
         who_: ℕ → ℕ,
-        same_: Same_below(ways(l).next, who, who_),
+        same_: SameBelow(ways(l).next, who, who_),
         means: Means(few, ways(l).names, ways(l).next + buffers_in(nth_way(outs)(l)), who_),
         there: AtLabel(under(A, who_), outs)(r)(ways)(l)(t),
         at_: Below(ways(l).base, s.at, t.at),
@@ -406,7 +406,7 @@ namespace Native {
         { own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), few: ℕ, who: ℕ → ℕ, next: ℕ,
         who': ℕ → ℕ, next': ℕ,
         more: next <= next',
-        same_: Same_below(next, who, who'),
+        same_: SameBelow(next, who, who'),
         outs: Ways, r: Left(outs), ways: ℕ → Way, one: Option<List<ℕ>>, two: Marks, n: ℕ, names: Names,
         reach: (l: ℕ) → Reaches(few, names, next, n, ways(l)),
         s, t: Mach,
@@ -559,7 +559,7 @@ namespace Native {
     }
 
     // `ms` are the moves in `all` that go to words from `base` on.
-    fn From_word(all, ms: List<ℕ × Arg>, base: ℕ) → Sort { (k: ℕ) → base <= k → move_for(all, k) = move_for(ms, k) }
+    fn FromWord(all, ms: List<ℕ × Arg>, base: ℕ) → Sort { (k: ℕ) → base <= k → move_for(all, k) = move_for(ms, k) }
 
     theorem before_it(base, k: ℕ, le: base + 1 <= k, e: base = k): False { by omega }
 
@@ -569,8 +569,8 @@ namespace Native {
 
     theorem next_word(
         all, ms: List<ℕ × Arg>, base: ℕ, a: Arg,
-        h: From_word(all, [(base, a), ..ms], base),
-    ): From_word(all, ms, base + 1) {
+        h: FromWord(all, [(base, a), ..ms], base),
+    ): FromWord(all, ms, base + 1) {
         λ k le => h(k, le_trans(_, _, _, at_most_more(base, 1), le)).trans(way_false(_, _, _, not_before(base, k, le)))
     }
 
@@ -578,7 +578,7 @@ namespace Native {
         all, ms: List<ℕ × Arg>, low_, base: ℕ,
         le: low_ <= base,
         a: Arg,
-        h: From_word(all, [(base, a), ..ms], base),
+        h: FromWord(all, [(base, a), ..ms], base),
     ): and_then(leb(low_, base), gives_arg(move_for(all, base), a)) {
         have mf: move_for(all, base) = Some(a) := { rw(h(base, by omega), move_for, same_self(base)); Refl() };
         rw(mf);
@@ -595,8 +595,8 @@ namespace Native {
     theorem lanes_sorted(all, ms: List<ℕ × Arg>, low_: ℕ, r: Spread::Registers, base, count: ℕ):
         (q: ℕ)
             → low_ <= base + 2 * q
-            → From_word(all, Spread::lane_moves(r, base, count)(q) ++ ms, base + 2 * q)
-            → (From_word(all, ms, base + 2 * (q + count)) → sorted_out(all, ms, low_))
+            → FromWord(all, Spread::lane_moves(r, base, count)(q) ++ ms, base + 2 * q)
+            → (FromWord(all, ms, base + 2 * (q + count)) → sorted_out(all, ms, low_))
             → sorted_out(all, Spread::lane_moves(r, base, count)(q) ++ ms, low_)
     {
         match count {
@@ -616,7 +616,7 @@ namespace Native {
             → (at_: ℕ → Desc)
             → (low_, base, n: ℕ)
             → low_ <= base
-            → From_word(all, send(us)(at_, base, n).moves, base)
+            → FromWord(all, send(us)(at_, base, n).moves, base)
             → sorted_out(all, send(us)(at_, base, n).moves, low_)
     {
         match us {
@@ -639,7 +639,7 @@ namespace Native {
                     lanes(m, k) => match k {
                         word(w) => {
                             let count := registers_for(m, w);
-                            have h0: From_word(all, _, base + 2 * 0) := { rw((by omega: base + 2 * 0 = base)); h };
+                            have h0: FromWord(all, _, base + 2 * 0) := { rw((by omega: base + 2 * 0 = base)); h };
                             lanes_sorted(all, _, low_, registers_of(at_(0)), base, count)(0, by omega, h0, λ last => {
                                 rw((by omega: 0 + count = count)) in last;
                                 ih(all, later, low_, base + 2 * count, n, by omega, last)
@@ -648,7 +648,7 @@ namespace Native {
                         bit => {
                             let count := registers_for(m, answer_width(m));
                             let c := answers_sent(m, at_(0), n);
-                            have h0: From_word(all, _, base + 2 * 0) := { rw((by omega: base + 2 * 0 = base)); h };
+                            have h0: FromWord(all, _, base + 2 * 0) := { rw((by omega: base + 2 * 0 = base)); h };
                             lanes_sorted(all, _, low_, c.at_, base, count)(0, by omega, h0, λ last => {
                                 rw((by omega: 0 + count = count)) in last;
                                 ih(all, later, low_, base + 2 * count, c.next, by omega, last)
@@ -694,14 +694,14 @@ namespace Native {
     }
 
     // Each of these registers of `r` in `u` is the one from `base` on in `t`.
-    fn Lanes_gone(u, t: Mach, r: Spread::Registers, base, q, count: ℕ) → Sort {
+    fn LanesGone(u, t: Mach, r: Spread::Registers, base, q, count: ℕ) → Sort {
         ∀ i: ℕ, q <= i → i < q + count → both_at(t.at, base + 2 * i) = both_at(u.at, Spread::register(r, i))
     }
 
     theorem lanes_gave(ms: List<ℕ × Arg>, u, t: Mach, r: Spread::Registers, base, count: ℕ):
         (q: ℕ)
             → Gave(Spread::lane_moves(r, base, count)(q) ++ ms, u, t)
-            → Lanes_gone(u, t, r, base, q, count) × Gave(ms, u, t)
+            → LanesGone(u, t, r, base, q, count) × Gave(ms, u, t)
     {
         match count {
             0 => λ q h => (λ i le less => match (by omega: False) {}, h),
@@ -724,7 +724,7 @@ namespace Native {
     theorem lanes_there(
         m: ℕ, w: Width, x: Lanes<BitVec(bits(w)), m>, r: Spread::Registers, base, count: ℕ, u, t: Mach,
         h: Spread::Shows(m, bits(w), lanes_in(w), count, x, r, u),
-        g: Lanes_gone(u, t, r, base, 0, count),
+        g: LanesGone(u, t, r, base, 0, count),
     ): Spread::Shows(m, bits(w), lanes_in(w), count, x, Spread::from_(base), t) {
         λ q less => InLanes::same(g(q, by omega, by omega), h(q, less))
     }
@@ -732,7 +732,7 @@ namespace Native {
     theorem answers_moved(
         { n, w, p, count: ℕ }, x: Lanes<Bool, n>, r: Spread::Registers, base: ℕ, u, t: Mach,
         h: Spread::ShowsMasks(n, w, p, count, x, r, u),
-        g: Lanes_gone(u, t, r, base, 0, count),
+        g: LanesGone(u, t, r, base, 0, count),
     ): Spread::ShowsMasks(n, w, p, count, x, Spread::from_(base), t) {
         λ q less => { rw(g(q, by omega, by omega)); h(q, less) }
     }
@@ -1148,7 +1148,7 @@ namespace Native {
     // mean something else in each round.
     struct RoundStarts(own: Rights, f: Frame(own), may: ℕ → Bool, A: Areas(own, f, may), few: ℕ, who: ℕ → ℕ, next: ℕ, us: List<Ty>, v: Vals(us), n: ℕ, to: Names, wrote: List<ℕ>, s, u: Mach) {
         who_: ℕ → ℕ,
-        same_: Same_below(next, who, who_),
+        same_: SameBelow(next, who, who_),
         means: Means(few, to, next + buffers_in(us), who_),
         at_: Below(n, s.at, u.at),
         mem: Wrote(own, f, may, A, who, next, wrote, s.mem, u.mem),
@@ -1159,9 +1159,9 @@ namespace Native {
         next, next': ℕ,
         le: next <= next',
         who, who', who'': ℕ → ℕ,
-        h: Same_below(next, who, who'),
-        g: Same_below(next', who', who''),
-    ): Same_below(next, who, who'') {
+        h: SameBelow(next, who, who'),
+        g: SameBelow(next', who', who''),
+    ): SameBelow(next, who, who'') {
         λ i low_ => g(i, lt_of_lt_of_le(_, _, _, low_, le)).trans(h(i, low_))
     }
 
@@ -1252,7 +1252,7 @@ namespace Native {
     // What was sent to a label has the label's numbers there.
     struct CameIn(own: Rights, f: Frame(own), may: ℕ → Bool, A: Areas(own, f, may), few: ℕ, who: ℕ → ℕ, next: ℕ, us: List<Ty>, vs: Vals(us), w: Way, is_: List<WordIns>, s: Mach) {
         who_: ℕ → ℕ,
-        same_: Same_below(w.next, who, who_),
+        same_: SameBelow(w.next, who, who_),
         means: Means(few, w.names, w.next + buffers_in(us), who_),
         fine: AllFine(f, is_)(s),
         at_: Below(w.base, s.at, run_all(is_)(s).at),
