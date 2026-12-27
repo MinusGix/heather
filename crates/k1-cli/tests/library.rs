@@ -143,7 +143,7 @@ const RESULTS: &[(&str, &str, &str)] = &[
         Equalities::add_joins Equalities::given_equal ClassValues::get_equal ClassValues::get_join Constraints::stays_apart \
         Constraints::keep_apart_conflict Constraints::join_conflict IncrementalCC::close_iff IncrementalCC::indexed Follows::values CCRun::undone \
         SlotMap::retain_some SlotMap::remove_other SlotMap::alloc_other \
-        RobinHoodMap::lookup_some_iff finite_image_union SetTree::image_composition tree_of_list_image Span::minus_has"),
+        RobinHoodMap::lookup_some_iff FiniteSets::image_union SetTree::image_composition SetTree::of_list_image Span::minus_has"),
     ("std", "std::graph", "Weighted::get_distances Weighted::no_distance Weighted::spanning_forest_spans \
         Weighted::spanning_forest_no_circles Weighted::spanning_forest_least Weighted::spanning_forest_size Weighted::way_iff"),
     ("std", "std::sys", "Store::key_laws Store::keys_apart Store::parts_apart verify_reg_iff regalloc_apart regalloc_ranges no_spill spills_only_if_needed"),

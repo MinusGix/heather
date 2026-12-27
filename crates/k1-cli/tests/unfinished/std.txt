@@ -156,8 +156,8 @@ std::data::map::examples::size
 std::data::map::examples::starts
 std::data::map::prefix::TrieMap::to_map_starting_with
 std::data::map::route::path_of_a_million
-std::data::tier2::tier2_congruence
-std::data::tier2::tier2_range_sum
+std::data::tier2::Tier2::congruence
+std::data::tier2::Tier2::range_sum
 std::data::tree::balanced::Tree::grown_insert
 std::data::tree::balanced::Tree::joined_turn_left
 std::data::tree::balanced::Tree::joined_turn_right

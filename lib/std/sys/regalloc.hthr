@@ -118,7 +118,7 @@ fn LeStart(a, b: LiveRange) → Sort { a.iv.lo <= b.iv.lo }
 
 fn start_dec → Decidable<LiveRange>(LeStart) { λ a b => Decide::of(le_decb(a.iv.lo, b.iv.lo)) }
 
-fn by_start(xs: List<LiveRange>) → List<LiveRange> { insertion_sort(LeStart, start_dec, xs) }
+fn by_start(xs: List<LiveRange>) → List<LiveRange> { InsertionSort::sort(LeStart, start_dec, xs) }
 
 fn regalloc(k: ℕ, xs: List<LiveRange>) → List<AllocEntry> { Scan::start(k).run(by_start(xs)).entries() }
 
@@ -650,7 +650,7 @@ namespace Scan {
         match xs {
             [] => λ now s h _ _ => ⟨now, h⟩,
             [x, ..t] with (ih) =>
-                λ now s h sorted later => ih(x.iv.lo, _, right_place(right_expire(h, later(x, Inl(Refl()))).left), sorted.snd, λ y m => sorted_below(LeStart, λ a b c => le_trans(a.iv.lo, b.iv.lo, c.iv.lo), x, t, sorted, y, m)),
+                λ now s h sorted later => ih(x.iv.lo, _, right_place(right_expire(h, later(x, Inl(Refl()))).left), sorted.snd, λ y m => Sorted::below(LeStart, λ a b c => le_trans(a.iv.lo, b.iv.lo, c.iv.lo), x, t, sorted, y, m)),
         }
     }
 }
@@ -711,11 +711,11 @@ namespace Scan {
 }
 
 theorem by_start_perm(xs: List<LiveRange>): Perm(LiveRange, xs, by_start(xs)) {
-    insertion_sort_perm(LeStart, start_dec, xs)
+    InsertionSort::perm(LeStart, start_dec, xs)
 }
 
 theorem by_start_sorted(xs: List<LiveRange>): Sorted(by_start(xs), LeStart) {
-    insertion_sort_sorted(LeStart, start_dec, Total::mk(λ a b => le_total(a.iv.lo, b.iv.lo)), xs)
+    InsertionSort::sorted(LeStart, start_dec, Total::mk(λ a b => le_total(a.iv.lo, b.iv.lo)), xs)
 }
 
 // # What the result promises
@@ -853,7 +853,7 @@ namespace Scan {
                 };
                 have next: Perm(LiveRange, AllocEntry::ranges(here.place(x).entries()) ++ t, all) :=
                     PTrans(_, _, _, perm_append_l(_, _, t, ranges_place(here, x)), PTrans(_, _, _, perm_middle(x, _, t), same));
-                ih(x.iv.lo, here.place(x), right_place(right), sorted.snd, λ y m => sorted_below(LeStart, λ a b c => le_trans(a.iv.lo, b.iv.lo, c.iv.lo), x, t, sorted, y, m), next, placed)
+                ih(x.iv.lo, here.place(x), right_place(right), sorted.snd, λ y m => Sorted::below(LeStart, λ a b c => le_trans(a.iv.lo, b.iv.lo, c.iv.lo), x, t, sorted, y, m), next, placed)
             },
         }
     }
