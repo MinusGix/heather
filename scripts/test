@@ -87,6 +87,17 @@ suite_started=$SECONDS
 # Keep nested corpus builds in the same target directory as the outer build.
 export CARGO_TARGET_DIR="$(realpath -m "${CARGO_TARGET_DIR:-target}")"
 export RUST_TEST_THREADS="${RUST_TEST_THREADS:-4}"
+# k1-modules pins one open File per loaded Segment; full library/read_back runs
+# exceed the default 1024 soft FD limit.
+soft_nofile=$(ulimit -Sn 2>/dev/null || echo 0)
+hard_nofile=$(ulimit -Hn 2>/dev/null || echo 0)
+if [[ $soft_nofile =~ ^[0-9]+$ ]] && (( soft_nofile < 65536 )); then
+  if [[ $hard_nofile == unlimited ]]; then
+    ulimit -Sn 65536 2>/dev/null || true
+  elif [[ $hard_nofile =~ ^[0-9]+$ ]] && (( hard_nofile > soft_nofile )); then
+    ulimit -Sn $(( hard_nofile < 65536 ? hard_nofile : 65536 )) 2>/dev/null || true
+  fi
+fi
 if [[ $scope == lints ]]; then
   lint || lints=$?
   exit "$lints"
