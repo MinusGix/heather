@@ -208,3 +208,55 @@ fn section_parameters_are_spliced() {
         assert!(a.errors[0].describe(src).contains(why), "{src}: {}", a.errors[0].describe(src));
     }
 }
+
+#[test]
+fn nested_namespace_paths() {
+    let a = round_trip("namespace A::B::C { fn f() → Nat { 0 } }");
+    assert_eq!(format_ast(&a), "namespace A::B::C {\n    fn f() -> Nat {\n        0\n    }\n}\n");
+    let a_id = a.roots[0];
+    let Item::Namespace(na, a_kids) = &a[a_id].kind.item else { panic!() };
+    let b_id = a_kids[0];
+    let Item::Namespace(nb, b_kids) = &a[b_id].kind.item else { panic!() };
+    let c_id = b_kids[0];
+    let Item::Namespace(nc, c_kids) = &a[c_id].kind.item else { panic!() };
+    assert_eq!((a[na.kind], a[nb.kind], a[nc.kind], c_kids.len()), ("A", "B", "C", 1));
+    assert!(a[a_id].span.start < a[b_id].span.start && a[b_id].span.start < a[c_id].span.start);
+    assert_eq!((a[a_id].span.end, a[b_id].span.end), (a[c_id].span.end, a[c_id].span.end));
+
+    // Nested single-child namespaces print collapsed in `format_ast`, except around sections or outer params.
+    assert_eq!(format_ast(&parse_file("namespace A { namespace B { fn f() -> Nat { 0 } } }")),
+        "namespace A::B {\n    fn f() -> Nat {\n        0\n    }\n}\n");
+    let kept_outer = round_trip("namespace A<K: Ring> { namespace B { fn f(x: K) -> K { x } } }");
+    assert!(format_ast(&kept_outer).starts_with("namespace A<K: Ring> {\n    namespace B {"));
+    let kept_section = round_trip("section { namespace A { fn f() -> Nat { 0 } } }");
+    assert!(format_ast(&kept_section).starts_with("section {\n    namespace A {"));
+    let inner_section = round_trip("namespace A { section { fn f() -> Nat { 0 } } }");
+    assert!(format_ast(&inner_section).starts_with("namespace A {\n    section {"));
+
+    // Section parameters on nested namespace paths splice into members.
+    let mut param = round_trip("namespace A::B<K: Ring>(x: K) { fn f() → K { x } }");
+    assert!(format_ast(&param).starts_with("namespace A::B<K: Ring>(x: K) {"));
+    param.splice_sections();
+    assert!(param.errors.is_empty(), "{:?}", param.errors);
+    let Item::Namespace(na, a_kids) = &param[param.roots[0]].kind.item else { panic!() };
+    let Item::Namespace(nb, b_kids) = &param[a_kids[0]].kind.item else { panic!() };
+    let Item::Fn(h, ..) = &param[b_kids[0]].kind.item else { panic!() };
+    assert_eq!((param[na.kind], param[nb.kind]), ("A", "B"));
+    assert_eq!(h.params.iter().map(|p| param[p.kind.name.kind]).collect::<Vec<_>>(), ["K", "x"]);
+
+    // Refusals: `section` in any segment, malformed paths, and excessive depth.
+    let too_deep = format!("namespace {} {{}}", (0..65).map(|_| "A").collect::<Vec<_>>().join("::"));
+    for (bad, why) in [
+        ("namespace section {}", "another name for a namespace"),
+        ("namespace A::section {}", "another name for a namespace"),
+        ("namespace A::B::section {}", "another name for a namespace"),
+        ("namespace A:: {}", "identifier"),
+        ("namespace ::A {}", "identifier"),
+        ("namespace A::::B {}", "identifier"),
+        ("section::A {}", "{"),
+        (&too_deep, "shallower namespace"),
+    ] {
+        let err = parse_decl(bad).unwrap_err();
+        assert!(err.expected.contains(why), "{bad}: expected {why:?}, got {:?}", err.expected);
+    }
+}

@@ -1237,6 +1237,20 @@ namespace Math {
     }
 
     #[test]
+    fn outline_and_scope_handle_nested_namespace_paths() {
+        let src = "namespace A::B::C {\n    fn double(n: Nat) -> Nat { n }\n}\n";
+        let syms = document_symbols(src);
+        assert_eq!(syms.len(), 1);
+        assert_eq!(syms[0]["name"], "A");
+        assert_eq!(syms[0]["children"][0]["name"], "B");
+        assert_eq!(syms[0]["children"][0]["children"][0]["name"], "C");
+        assert_eq!(syms[0]["children"][0]["children"][0]["children"][0]["name"], "double");
+        let ast = parse_file(src);
+        let pos = src.find("double").unwrap() as u32;
+        assert_eq!(enclosing_namespace(&ast, pos).as_deref(), Some("A::B::C::"));
+    }
+
+    #[test]
     fn type_head_strips_generics_and_module_prefix() {
         assert_eq!(type_head_name("Option<Nat>").as_deref(), Some("Option"));
         assert_eq!(type_head_name("std::core::option::Option<A>").as_deref(), Some("Option"));

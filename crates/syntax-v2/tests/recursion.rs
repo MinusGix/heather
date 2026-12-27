@@ -23,6 +23,8 @@ fn a_call_on_no_part_needs_a_number() {
         // By its longer name, and in a namespace.
         "fn T::f(n: ℕ) → ℕ { T::f(n - 2) }",
         "namespace T { fn f(n: ℕ) → ℕ { f(n - 2) } }",
+        "namespace A::B { fn f(n: ℕ) → ℕ { A::B::f(n - 2) } }",
+        "namespace A::B { fn f(n: ℕ) → ℕ { B::f(n - 2) } }",
     ] { assert!(has_equation(source), "{source}"); }
 }
 
@@ -37,6 +39,8 @@ fn a_call_on_a_part_needs_none() {
         "fn f(b: ℕ, t: T) → ℕ { match t { Node(l, r) => f(f(b, l), r), Leaf => b } }",
         // Another function, a parameter of that name, and one that is passed on.
         "fn T::f(n: ℕ) → ℕ { U::f(n / 2) }",
+        "namespace A::B { fn f(n: ℕ) → ℕ { C::B::f(n / 2) } }",
+        "namespace A::B { fn f(n: ℕ) → ℕ { B::A::f(n / 2) } }",
         "fn f(f: ℕ → ℕ) → ℕ { f(3) }",
         "fn f(t: T) → ℕ { sum(map(f, children(t))) }",
         // A theorem is one declaration in any case.

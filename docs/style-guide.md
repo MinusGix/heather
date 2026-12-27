@@ -39,7 +39,7 @@ doesn't cut a long call. When a line gets very long, look for what makes it long
 Agreed with Minus on 2026-12-22 ([[one-spelling-pass]]). Where lines break is up to the
 formatter: [how code is laid out](library/layout-design.md).
 
-- A lambda is `λ x => e`. If its argument is `Unit`, it is `λ => e`.
+- A lambda is `λ x => e`, or `λ (x: T) => e` with a type (always a space after `λ`). If its argument is `Unit`, it is `λ => e`.
 - "`d` divides `n`" is `d ∣ n`.
 - A theorem ends in a block: `theorem t(…): P { proof }`.
 - A statement says `a = b`. `a == b` is the test that gives a `Bool`.
@@ -50,6 +50,7 @@ formatter: [how code is laid out](library/layout-design.md).
   something that computes to it can stand there too, to show it in another form:
   `_ = b := h`, not `= b := h`.
 - No brackets that do nothing: `f(x).left`, not `(f(x)).left`.
+- Nested namespaces share one header: `namespace A::B { … }`, not `namespace A { namespace B { … } }`.
 - A function that is called has its `()`, also when there is nothing in it:
   `it.next()`, `xs.partition()`, `Vec::new()`. A field has none: `p.fst`. A
   theorem without arguments has none either: `h.symm`, `hf.neg`. A proof isn't

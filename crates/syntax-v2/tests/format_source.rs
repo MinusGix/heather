@@ -481,7 +481,8 @@ fn library_round_trip() {
                 .map(|t| if t.kind == Kind::Arrow { "→".into() } else { source[t.span].to_owned() }).collect()
         };
         let sugar = |ast: &Ast<'_>| ast.tokens.iter().filter(|t| matches!(t.kind, Kind::Not | Kind::Exists)).count();
-        if sugar(&a) == sugar(&b) { assert_eq!(words(source, &a), words(&once, &b), "{path:?}"); }
+        let spaces = |ast: &Ast<'_>| ast.tokens.iter().filter(|t| t.kind == Kind::Namespace).count();
+        if sugar(&a) == sugar(&b) && spaces(&a) == spaces(&b) { assert_eq!(words(source, &a), words(&once, &b), "{path:?}"); }
         assert_eq!(a.roots, b.roots, "{path:?}");
         assert_eq!(normalized(&a), normalized(&b), "{path:?}");
         assert_eq!(comments(source, &a.tokens), comments(&once, &b.tokens), "{path:?}");
@@ -574,5 +575,131 @@ struct HasPropField {
     ] {
         let ast = parse_file(bad);
         assert!(!ast.errors.is_empty(), "expected parse error for `{bad}`");
+    }
+}
+
+#[test]
+fn nested_namespaces_collapse() {
+    let check = |src: &str, expected: &str| {
+        let out = format_source(src).unwrap_or_else(|e| panic!("{src}: {e:?}"));
+        assert_eq!(out, expected, "input:\n{src}");
+        assert_eq!(format_source(&out).unwrap(), out, "idempotent:\n{out}");
+        let (a, b) = (parse_file(src), parse_file(&out));
+        assert!(b.errors.is_empty(), "{out}: {:?}", b.errors);
+        assert_eq!(normalized(&a), normalized(&b), "AST changed:\n{src}");
+        assert_eq!(comments(src, &a.tokens), comments(&out, &b.tokens), "comments changed:\n{src}");
+    };
+    // 2-deep, 3-deep, mixed, empty, and parameterized inner.
+    check(
+        "namespace A {\n    namespace B {\n        fn f() → Nat { 0 }\n    }\n}\n",
+        "namespace A::B {\n    fn f() → Nat { 0 }\n}\n",
+    );
+    check(
+        "namespace Native {\n    namespace Owning {\n        namespace InHeap {\n            // # One\n\n            fn f() → Nat { 0 }\n        }\n    }\n}\n",
+        "namespace Native::Owning::InHeap {\n    // # One\n\n    fn f() → Nat { 0 }\n}\n",
+    );
+    check(
+        "namespace A::B {\n    namespace C {\n        fn f() → Nat { 0 }\n    }\n}\n",
+        "namespace A::B::C {\n    fn f() → Nat { 0 }\n}\n",
+    );
+    check(
+        "namespace A {\n    namespace B::C {\n        fn f() → Nat { 0 }\n    }\n}\n",
+        "namespace A::B::C {\n    fn f() → Nat { 0 }\n}\n",
+    );
+    check("namespace A { namespace B {} }\n", "namespace A::B {}\n");
+    check(
+        "namespace A {\n    namespace B<K: Ring>(x: K) {\n        fn f() → K { x }\n    }\n}\n",
+        "namespace A::B<K: Ring>(x: K) {\n    fn f() → K { x }\n}\n",
+    );
+    // Comments outside the collapsed boundaries stay intact.
+    check(
+        "// outer doc\nnamespace A {\n    namespace B { // inner scope\n        fn f() → Nat { 0 }\n        // tail\n    }\n} // end\n",
+        "// outer doc\nnamespace A::B { // inner scope\n    fn f() → Nat { 0 }\n    // tail\n} // end\n",
+    );
+    // Partial collapse when only one boundary carries a comment.
+    check(
+        "namespace A {\n    // about B::C\n    namespace B {\n        namespace C {\n            fn f() → Nat { 0 }\n        }\n    }\n}\n",
+        "namespace A {\n    // about B::C\n    namespace B::C {\n        fn f() → Nat { 0 }\n    }\n}\n",
+    );
+    check(
+        "namespace A {\n    namespace B {\n        // about C\n        namespace C {\n            fn f() → Nat { 0 }\n        }\n    }\n}\n",
+        "namespace A::B {\n    // about C\n    namespace C {\n        fn f() → Nat { 0 }\n    }\n}\n",
+    );
+    // Non-collapsing cases: multi-child, sections, outer params, comments in boundaries.
+    for kept in [
+        "namespace A {\n    fn g() → Nat { 0 }\n\n    namespace B {\n        fn f() → Nat { 1 }\n    }\n}\n",
+        "section {\n    namespace A {\n        fn f() → Nat { 0 }\n    }\n}\n",
+        "namespace A {\n    section<T> {\n        fn f(x: T) → T { x }\n    }\n}\n",
+        "namespace A<K: Ring> {\n    namespace B {\n        fn f(x: K) → K { x }\n    }\n}\n",
+        "namespace A { // scope A\n    namespace B {\n        fn f() → Nat { 0 }\n    }\n}\n",
+        "namespace A {\n    // before B\n    namespace B {\n        fn f() → Nat { 0 }\n    }\n}\n",
+        "namespace A {\n    namespace B {\n        fn f() → Nat { 0 }\n    } // end B\n}\n",
+        "namespace A {\n    namespace B {\n        fn f() → Nat { 0 }\n    }\n    // end A\n}\n",
+    ] {
+        check(kept, kept);
+    }
+    // Named rule alone and disabled rule.
+    let nested = "namespace A {\n    namespace B {\n        fn f() → Nat { 0 }\n    }\n}\n";
+    let only = Rules::named("namespaces").unwrap();
+    assert_eq!(format_by(nested, &only).unwrap(), "namespace A::B {\n    fn f() → Nat { 0 }\n}\n");
+    let without = Rules { namespaces: false, ..Rules::ALL };
+    assert_eq!(format_by(nested, &without).unwrap(), nested);
+}
+
+/// A `λ` always has a space before its parameters, while calls to a value named `λ` and
+/// other binder forms keep their spacing.
+#[test]
+fn space_after_lambda() {
+    for (written, expected) in [
+        ("λ(b: Bool) => b", "λ (b: Bool) => b"),
+        ("λ (b: Bool) => b", "λ (b: Bool) => b"),
+        ("λ(a, b: Nat) => a", "λ (a, b: Nat) => a"),
+        ("λ(a: Nat, b: Bool) => a", "λ (a: Nat, b: Bool) => a"),
+        ("λ{x: T} => x", "λ { x: T } => x"),
+        ("λ {x: T} => x", "λ { x: T } => x"),
+        ("λ{x} => x", "λ { x } => x"),
+        ("λ{x: T} (y: U) => y", "λ { x: T } (y: U) => y"),
+        ("λ{x: T}(y: U) => y", "λ { x: T } (y: U) => y"),
+        ("λ(x: T) {y: U} => x", "λ (x: T) { y: U } => x"),
+        ("λ(x: T){y: U} => x", "λ (x: T) { y: U } => x"),
+        ("λ({x: T}) => x", "λ ({ x: T }) => x"),
+        ("λ(implicit x: T) => x", "λ (implicit x: T) => x"),
+        ("λ(inst d: C) => d", "λ (inst d: C) => d"),
+        ("λ(mut x: T) => x", "λ (mut x: T) => x"),
+        ("λ x => x", "λ x => x"),
+        ("λ x y => x", "λ x y => x"),
+        ("λ => x", "λ => x"),
+        ("f(λ => x)", "f(λ => x)"),
+        ("[λ => x]", "[λ => x]"),
+        ("λ ⟨a, b⟩ => a", "λ ⟨a, b⟩ => a"),
+        ("λ⟨a, b⟩ => a", "λ ⟨a, b⟩ => a"),
+        ("λ(a, b) => a", "λ (a, b) => a"),
+        ("λ[x, ..rest] => x", "λ [x, ..rest] => x"),
+        ("λ(x: T) (y: U) => x", "λ (x: T) (y: U) => x"),
+        ("λ(x: T)(y: U) => x", "λ (x: T) (y: U) => x"),
+        ("λ n (h: P(n)) => h", "λ n (h: P(n)) => h"),
+        ("λ n(h: P(n)) => h", "λ n (h: P(n)) => h"),
+        ("λ(x: T) ⟨a, b⟩ => x", "λ (x: T) ⟨a, b⟩ => x"),
+        ("λ ⟨a, b⟩ (x: T) => x", "λ ⟨a, b⟩ (x: T) => x"),
+        ("λ(x: T) y => x", "λ (x: T) y => x"),
+        ("λ(x: T) => λ(y: U) => x", "λ (x: T) => λ (y: U) => x"),
+        ("f(λ(b: Bool) => b)", "f(λ (b: Bool) => b)"),
+        ("g::<λ(a: A) => G(a)>(x)", "g::<λ (a: A) => G(a)>(x)"),
+        ("fun(x: T) => x", "fun (x: T) => x"),
+        ("|x: T| x", "|x: T| x"),
+        ("λ(a, b)", "λ(a, b)"),
+        ("f((<- a), b)", "f((<- a), b)"),
+        ("Option<(x: A) → B>", "Option<(x: A) → B>"),
+        ("Decidable(<)", "Decidable(<)"),
+        ("f((h: P) (k: Q) ⊢ h)", "f((h: P) (k: Q) ⊢ h)"),
+        ("f((h: P)(k: Q) ⊢ h)", "f((h: P) (k: Q) ⊢ h)"),
+        ("f(x y ⊢ x)", "f(x y ⊢ x)"),
+    ] {
+        let src = format!("fn f → T {{ {written} }}\n");
+        let want = format!("fn f → T {{ {expected} }}\n");
+        let once = format_source(&src).unwrap_or_else(|e| panic!("{written}: {e:?}"));
+        assert_eq!(once, want, "{written}");
+        assert_eq!(format_source(&once).unwrap(), once, "idempotency: {written}");
+        assert_eq!(normalized(&parse_file(&src)), normalized(&parse_file(&once)), "round-trip: {written}");
     }
 }

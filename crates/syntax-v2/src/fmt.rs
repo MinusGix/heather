@@ -374,12 +374,33 @@ impl<'a> Printer<'a> {
                 self.header("coinductive ", h); self.annotation(*ty); self.fields(fs, ": ");
             }
             Namespace(name, ids) => {
-                let name = &self.ast[name.kind];
-                if *name != "section" { self.text("namespace "); }
-                self.text(name);
-                if let Some(Surface::Section(_, params)) = form { self.parameters(params); }
-                self.text(" ");
-                self.braces(|p| for &id in ids { p.line(); p.decl(id); });
+                if self.ast[name.kind] == "section" {
+                    self.text("section");
+                    if let Some(Surface::Section(_, params)) = form { self.parameters(params); }
+                    self.text(" ");
+                    self.braces(|p| for &id in ids { p.line(); p.decl(id); });
+                } else {
+                    self.text("namespace ");
+                    self.text(self.ast[name.kind]);
+                    let (mut cur_form, mut cur_ids) = (form, ids.as_slice());
+                    while !matches!(cur_form, Some(Surface::Section(..)))
+                        && let [child] = cur_ids
+                        && let child_decl = &self.ast[*child].kind
+                        && !child_decl.public && !child_decl.instance
+                        && !self.notes.prefixes.contains_key(child)
+                        && !self.notes.modifiers.contains_key(child)
+                        && let Namespace(next, grandkids) = &child_decl.item
+                        && self.ast[next.kind] != "section"
+                    {
+                        self.text("::");
+                        self.text(self.ast[next.kind]);
+                        cur_form = self.notes.forms.get(child).copied();
+                        cur_ids = grandkids.as_slice();
+                    }
+                    if let Some(Surface::Section(_, params)) = cur_form { self.parameters(params); }
+                    self.text(" ");
+                    self.braces(|p| for &id in cur_ids { p.line(); p.decl(id); });
+                }
             }
             Mutual(ids) => {
                 self.text("mutual ");
@@ -1007,15 +1028,15 @@ pub fn format_by(source: &str, rules: &Rules) -> Result<String, Error> {
     let source = rewritten.as_deref().unwrap_or(source);
     let ast = if rewritten.is_some() { parse_file(source) } else { ast };
     if let Some(error) = ast.errors.first() { return Err(error.clone()) }
-    let edits = next::respelled(&ast, source, rules);
+    let mut edits = next::respelled(&ast, source, rules);
     let respelled = (!edits.is_empty()).then(|| {
+        edits.sort_by_key(|(span, _)| span.start);
         let mut out = String::with_capacity(source.len());
         let mut end = 0;
-        for (i, t) in ast.tokens.iter().enumerate() {
-            let Some(s) = edits.get(&i) else { continue };
-            out.push_str(&source[end..t.span.start as usize]);
-            out.push_str(s);
-            end = t.span.end as usize;
+        for (span, s) in edits {
+            out.push_str(&source[end..span.start as usize]);
+            out.push_str(&s);
+            end = span.end as usize;
         }
         out.push_str(&source[end..]);
         out
@@ -1164,6 +1185,11 @@ fn source_layout(source: &str, ast: &Ast<'_>, rules: &Rules) -> Vec<Layout> {
     })) {
         let mut importing = false;
         for (n, &id) in ids.iter().enumerate() {
+            // Segments of `namespace A::B { … }` share one header line.
+            if matches!(ast[id].kind.item, Item::Namespace(..))
+                && index(ast[id].span.start).checked_sub(1).is_some_and(|i| tokens[i].kind == Scope) {
+                continue;
+            }
             let import = matches!(ast[id].kind.item, Item::Import(_));
             mark(ast[id].span, if n == 0 || importing && import { 1 } else { 2 });
             importing = import;
@@ -1227,15 +1253,18 @@ fn source_layout(source: &str, ast: &Ast<'_>, rules: &Rules) -> Vec<Layout> {
                 for arm in arms { layout[index(arm.span.start)].lines = 1; }
             }
             // `n (a, b)` are two parameters, and `n(a, b)` is one that has to be an `n`.
-            // The first one stands next to the `λ`, unless it is taken apart.
+            // A `λ` always has a space before its parameters.
             Expr::Lambda(ps, _) if tokens[index(expr.span.start)].kind != Pipe => {
+                let start = index(expr.span.start);
+                let lambda = matches!(&source[tokens[start].span], "λ" | "fun");
                 let parts = ps.iter().any(|p| ast[p.kind.name.kind] == PART);
                 if !parts && !rules.mends { continue }
                 for p in ps {
                     let at = index(p.span.start);
-                    if !parts && at == index(ps[0].span.start) { continue }
+                    if at <= start || !lambda && !parts && at == index(ps[0].span.start) { continue }
                     let group = ast[p.kind.name.kind] != PART && matches!(tokens[at-1].kind, LParen | LBrace);
-                    layout[if group { at - 1 } else { at }].space = Some(true);
+                    let space = if group { at - 1 } else { at };
+                    if space > start { layout[space].space = Some(true); }
                 }
             }
             Expr::Lambda(_, body) if tokens[index(expr.span.start)].kind == Pipe => {

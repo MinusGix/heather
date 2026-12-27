@@ -1340,5 +1340,9 @@ fn namespace_schema() {
     assert_eq!(u.widths, [3, 1]);
     assert_eq!(u.rows.iter().map(|r| r.0.as_str()).collect::<Vec<_>>(),
         ["A::B::T", "A::B::C", "A::B::T::rec", "A::f"]);
+    let nested = Unit::parse("namespace A::B::C { inductive T { D } fn f -> T { D } }").unwrap();
+    assert_eq!(nested.widths, [3, 1]);
+    assert_eq!(nested.rows.iter().map(|r| r.0.as_str()).collect::<Vec<_>>(),
+        ["A::B::C::T", "A::B::C::D", "A::B::C::T::rec", "A::B::C::f"]);
     assert!(Unit::parse("namespace A { import b; }").is_err());
 }

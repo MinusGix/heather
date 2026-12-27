@@ -866,24 +866,42 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
             _ if export => return self.error("exported import"),
             Namespace | Ident if self.kind() == Namespace || self.word() == "section" => {
                 let section = self.kind() == Ident;
-                let name = if section { self.symbol() } else {
+                let mut names = if section { vec![self.symbol()] } else {
                     self.bump();
-                    if self.word() == "section" { return self.error("another name for a namespace"); }
-                    self.name()?
+                    let mut names = Vec::with_capacity(1);
+                    loop {
+                        if self.word() == "section" { return self.error("another name for a namespace"); }
+                        names.push(self.name()?);
+                        if !self.eat(Scope) { break }
+                    }
+                    names
                 };
                 // `namespace Bound<K: Ring>(x: K) { … }` is a section around it.
                 let params = self.params(true)?;
                 self.need(LBrace, "{")?;
-                if self.namespaces >= 64 { return self.error("shallower namespace"); }
-                self.namespaces += 1;
-                let members = self.items(true);
-                self.namespaces -= 1;
+                if self.namespaces + names.len() > 64 { return self.error("shallower namespace"); }
+                self.namespaces += names.len();
+                let mut members = self.items(true);
+                self.namespaces -= names.len();
                 // Keep recovered children scoped even if EOF closes the namespace.
                 if let Err(e) = self.need(RBrace, "}") { self.ast.errors.push(e); }
-                if section || !params.is_empty() {
-                    self.ast.syntax.push(Surface::Section(DeclId(self.ast.decls.len() as u32), params));
+                let first = names.remove(0);
+                if names.is_empty() {
+                    if section || !params.is_empty() {
+                        self.ast.syntax.push(Surface::Section(DeclId(self.ast.decls.len() as u32), params));
+                    }
+                } else {
+                    let mut params = Some(params);
+                    for name in names.into_iter().rev() {
+                        let id = DeclId(self.ast.decls.len() as u32);
+                        if let Some(params) = params.take() && !params.is_empty() {
+                            self.ast.syntax.push(Surface::Section(id, params));
+                        }
+                        self.ast.decls.push(self.node(name.span.start, Decl { public: false, instance: false, item: Item::Namespace(name, members) }));
+                        members = vec![id];
+                    }
                 }
-                Item::Namespace(name, members)
+                Item::Namespace(first, members)
             }
             Mutual => {
                 self.bump();
