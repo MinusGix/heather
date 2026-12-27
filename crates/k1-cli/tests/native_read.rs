@@ -201,6 +201,209 @@ theorem scaled_links_class_op(p: Native::Program):
     assert!(ok, "{text}");
 }
 
+/// Direct compilation and call-linking of generic functions, class operations, and recursive
+/// functions specialized over runtime-indexed type families (`Bounded(limit)`, `Fixed(count)`),
+/// plus negative controls for unused binders and mismatched runtime indices.
+#[test]
+fn dependent_family_specialization_compiles_and_links() {
+    let dependent = r#"struct Bounded(limit: u64) {
+    val: u64,
+}
+
+class Stepper<T> {
+    step: &mut T → u64 → Unit,
+}
+
+instance({ limit: u64 }) Stepper<Bounded(limit)> {
+    step := λ b d => {
+        let next := b.val + d;
+        Bounded::mk(if next < limit { next } else { limit })
+    },
+}
+
+fn scaled<T: Stepper>(k: u64, x: &mut T, d: u64) {
+    x.step(k * d);
+}
+
+fn pair_step<A: Stepper, B: Stepper>(a: &mut A, b: &mut B, d: u64) {
+    a.step(d);
+    b.step(d);
+}
+
+fn repeat_step<T: Stepper>(x: &mut T, n, d: u64) → Unit decreases n.toNat() {
+    if n != 0 {
+        x.step(d);
+        repeat_step(&mut x, n - 1, d);
+    }
+}
+
+fn step_if<T: Stepper>(x: &mut T, d: u64) → Bool {
+    if d != 0 {
+        x.step(d);
+        true
+    } else {
+        false
+    }
+}
+
+fn two_step<A: Stepper, B: Stepper>(a: &mut A, b: &mut B, da, db: u64) {
+    a.step(da);
+    b.step(db);
+}
+
+// Class operation specialized over `Bounded(limit)`.
+fn Bounded::step::native → Native(λ (limit: u64) => Bounded(limit).step) { by read }
+register native Bounded::step::native;
+
+// Generic function with closed value arg specialized over `Bounded(limit)`,
+// plus a closed specialization at `Bounded(10)` to check precedence.
+fn scaled_2_10::native → Native(scaled<Bounded(10)>(2)) { by read }
+register native scaled_2_10::native;
+
+fn scaled_2_bounded::native → Native(λ (limit: u64) => scaled<Bounded(limit)>(2)) { by read }
+register native scaled_2_bounded::native;
+
+// Repeated binder occurrence: both type args must have the same `limit`.
+fn pair_same::native → Native(λ (limit: u64) => pair_step<Bounded(limit), Bounded(limit)>) { by read }
+register native pair_same::native;
+
+// Two distinct runtime binders (`k = 2`): verifies de Bruijn ordering for multi-binder specializations.
+fn two_step_bounded::native → Native(λ (la, lb: u64) => two_step<Bounded(la), Bounded(lb)>) { by read }
+register native two_step_bounded::native;
+
+// `&mut` generic returning `Bool` (tuple projection `.fst` exercises `type_of_run` on `Run::Call`).
+fn step_if_bounded::native → Native(λ (limit: u64) => step_if<Bounded(limit)>) { by read }
+register native step_if_bounded::native;
+
+// Recursive generic function specialized over `Bounded(limit)`.
+fn repeat_bounded::native → Native(λ (limit: u64) => repeat_step<Bounded(limit)>) { by read }
+register native repeat_bounded::native;
+
+// Dynamic runtime index `limit`, plus compound index `a + b`.
+fn caller_dyn(limit: u64, b: &mut Bounded(limit), d: u64) → u64 {
+    scaled(2, &mut b, d);
+    repeat_step(&mut b, 3, d);
+    if step_if(&mut b, d) { b.val } else { 0 }
+}
+
+fn caller_dyn::native → Native(caller_dyn) { by read }
+
+fn caller_expr(a, b: u64, x: &mut Bounded(a + b), d: u64) → u64 {
+    scaled(2, &mut x, d);
+    x.val
+}
+
+fn caller_expr::native → Native(caller_expr) { by read }
+
+// Constant index `10` hits the closed specialization ahead of the parameterized one.
+fn caller_const(b: &mut Bounded(10), d: u64) → u64 {
+    scaled(2, &mut b, d);
+    b.val
+}
+
+fn caller_const::native → Native(caller_const) { by read }
+
+// Matching indices link to `pair_same::native`; distinct indices `n`, `m` do not.
+fn caller_same(n: u64, a: &mut Bounded(n), b: &mut Bounded(n), d: u64) → u64 {
+    pair_step(&mut a, &mut b, d);
+    a.val + b.val
+}
+
+fn caller_same::native → Native(caller_same) { by read }
+
+fn caller_diff(n, m: u64, a: &mut Bounded(n), b: &mut Bounded(m), d: u64) → u64 {
+    pair_step(&mut a, &mut b, d);
+    a.val + b.val
+}
+
+fn caller_diff::native → Native(caller_diff) { by read }
+
+fn caller_two(n, m: u64, a: &mut Bounded(n), b: &mut Bounded(m), da, db: u64) → u64 {
+    two_step(&mut a, &mut b, da, db);
+    a.val + b.val
+}
+
+fn caller_two::native → Native(caller_two) { by read }
+
+theorem scaled_links_class_op(p: Native::Program):
+    scaled_2_bounded::native.needs(p) = (Native::LinkedCode(_, _, Bounded::step::native, p) × Unit)
+{
+    Refl()
+}
+
+theorem repeat_links_class_op(p: Native::Program):
+    repeat_bounded::native.needs(p) = (Native::LinkedCode(_, _, Bounded::step::native, p) × Unit)
+{
+    Refl()
+}
+
+theorem dyn_links_parameterized(p: Native::Program):
+    caller_dyn::native.needs(p) = (Native::LinkedCode(_, _, scaled_2_bounded::native, p) × Native::LinkedCode(_, _, repeat_bounded::native, p) × Native::LinkedCode(_, _, step_if_bounded::native, p) × Unit)
+{
+    Refl()
+}
+
+theorem expr_links_parameterized(p: Native::Program):
+    caller_expr::native.needs(p) = (Native::LinkedCode(_, _, scaled_2_bounded::native, p) × Unit)
+{
+    Refl()
+}
+
+theorem const_prefers_closed(p: Native::Program):
+    caller_const::native.needs(p) = (Native::LinkedCode(_, _, scaled_2_10::native, p) × Unit)
+{
+    Refl()
+}
+
+theorem same_index_links(p: Native::Program):
+    caller_same::native.needs(p) = (Native::LinkedCode(_, _, pair_same::native, p) × Unit)
+{
+    Refl()
+}
+
+theorem diff_index_does_not_falsely_link(p: Native::Program):
+    caller_diff::native.needs(p) = (Native::LinkedCode(_, _, Bounded::step::native, p) × Unit)
+{
+    Refl()
+}
+
+theorem two_binders_link(p: Native::Program):
+    caller_two::native.needs(p) = (Native::LinkedCode(_, _, two_step_bounded::native, p) × Unit)
+{
+    Refl()
+}"#;
+
+    let fixed_family = r#"import std::memory::memory;
+import std::memory::memory::fixed;
+
+fn fixed_word_direct::native → Native(λ (count: u64) => Fixed(count).word) { by read }
+register native fixed_word_direct::native;
+
+fn fixed_copy_direct::native → Native(λ (count: u64) => copy_words<Fixed(count)>) { by read }
+register native fixed_copy_direct::native;
+
+fn use_fixed(count: u64, h: &mut Fixed(count), from, to, n: u64) → u64 {
+    copy_words(&mut h, from, to, n);
+    h.word(to, 0)
+}
+
+fn use_fixed::native → Native(use_fixed) { by read }
+
+theorem use_fixed_links(p: Native::Program):
+    use_fixed::native.needs(p) = (Native::LinkedCode(_, _, fixed_copy_direct::native, p) × Native::LinkedCode(_, _, fixed_word_direct::native, p) × Unit)
+{
+    Refl()
+}"#;
+
+    let unused_binder = r#"fn inc(x: u64) → u64 { x + 1 }
+fn bad::native → Native(λ (unused: u64) => inc) { by read }"#;
+
+    let [dep, fix, bad] = &check("dependent_family", &[dependent.to_owned(), fixed_family.to_owned(), unused_binder.to_owned()])[..] else { unreachable!() };
+    assert!(dep.0, "dependent family test failed:\n{}", dep.1);
+    assert!(fix.0, "Fixed(count) test failed:\n{}", fix.1);
+    assert!(!bad.0 && bad.1.contains("parameter that isn't used in what it specializes"), "unused binder should be refused:\n{}", bad.1);
+}
+
 /// Some hundred operations in a row can be read. Beyond what a proof may nest,
 /// the message names the function that is at fault and says what the limit is.
 #[test]

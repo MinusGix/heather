@@ -93,11 +93,11 @@ impl Reader<'_, '_, '_> {
                 let N::Id(_, _, end) = self.t.el.a.get(says) else { return Err(err("`read`: this isn't an equation")) };
                 self.t.apply(*motive, &[end, *proof])?
             }
-            Run::Call { f, args, .. } => {
-                let N::Global(id, ls) = self.t.el.a.get(*f) else { return Err(err("`read`: a call of something else than a function")) };
-                let ty = self.t.el.module.db.borrow().decl_type(id).map_err(|_| "invalid function")?;
-                let ty = self.t.el.a.import(self.t.el.module, ty, ls, 0)?;
-                let mut ty = self.t.copy(ty)?;
+            Run::Call { by, args, .. } => {
+                let mut ty = match by {
+                    Callee::Native(id) => self.native_of(*id)?.1,
+                    Callee::Itself(_) => self.recursion.as_ref().unwrap().ty,
+                };
                 for x in args {
                     ty = self.t.whnf(ty)?;
                     let N::Pi(_, b) = self.t.el.a.get(ty) else { return Err(err("`read`: a call has too many arguments")) };
@@ -441,12 +441,15 @@ impl Reader<'_, '_, '_> {
     /// The function being read, called from its own code.
     fn again(&mut self, e: &mut Exp) -> Result<Option<View>> {
         let own = self.recursion.as_ref().unwrap();
-        let (f, count) = (own.f, own.count + 1);
+        let (f, count) = (own.f, own.count);
+        let Some((doms, _, _, given)) = self.split_native(f) else { return Ok(None) };
+        let binders = doms.len();
         // With other types it's another function.
-        let given = self.t.el.a.head_args(f).1;
-        if e.args.len() != given.len() + count || !self.same_types(&given, e)? { return Ok(None) }
+        let rest = count - binders + 1;
+        if e.args.len() != given.len() + rest { return Ok(None) }
+        let Some(mut args) = self.match_given(binders, &given, e)? else { return Ok(None) };
         Self::take(e, given.len());
-        let mut args = Self::take(e, count);
+        args.extend(Self::take(e, rest));
         let less = args.pop().unwrap();
         // The proof that the arguments are smaller is not part of what is called.
         let mut x = f;
@@ -478,6 +481,31 @@ impl Reader<'_, '_, '_> {
             if x != y && (!self.t.el.a.is_closed(y) || self.t.el.a.attempt(self.t.el.module, x, y, false).is_err()) { return Ok(false) }
         }
         Ok(true)
+    }
+
+    /// Match `given` (possibly mentioning `binders` leading variables `Var(binders - 1)..Var(0)`)
+    /// against the first `given.len()` arguments of `e`, returning the matched binder arguments.
+    fn match_given(&mut self, binders: usize, given: &[Local], e: &Exp) -> Result<Option<Vec<Src>>> {
+        if binders == 0 { return Ok(self.same_types(given, e)?.then_some(vec![])) }
+        let mut found = vec![None; binders];
+        let mut later = vec![];
+        for (i, &pattern) in given.iter().enumerate() {
+            let arg = &e.args[e.args.len() - 1 - i];
+            let (saved_found, saved_later) = (found.clone(), later.len());
+            if !self.fit(pattern, arg, &mut found, &mut later)? {
+                found = saved_found;
+                later.truncate(saved_later);
+                later.push((pattern, arg.clone()));
+            }
+        }
+        if found.iter().any(Option::is_none) { return Ok(None) }
+        for (pattern, arg) in later {
+            let env = self.filled(&found);
+            let Ok(x) = self.t.term(&Src { x: pattern, ..env }) else { return Ok(None) };
+            let y = self.t.term(&arg)?;
+            if self.t.el.a.attempt(self.t.el.module, x, y, false).is_err() { return Ok(None) }
+        }
+        Ok(Some(found.into_iter().map(Option::unwrap).collect()))
     }
 
     fn applied(&mut self, id: u32, ls: u32, e: &mut Exp, line: &mut Line) -> Result<Option<View>> {
@@ -574,14 +602,20 @@ impl Reader<'_, '_, '_> {
             let (start, l) = (args.pop().unwrap(), args.pop().unwrap());
             return Ok(Some(View::Run(key, Run::Loop { s: self.t.term(&args[0])?, r: self.t.term(&args[1])?, l, start })))
         }
-        for (given, native) in self.natives.get(&id).cloned().unwrap_or_default() {
-            if have < given.len() || !self.same_types(&given, e)? { continue }
+        for entry in self.natives.get(&id).cloned().unwrap_or_default() {
+            if have < entry.given.len() { continue }
+            let Some(mut args) = self.match_given(entry.binders, &entry.given, e)? else { continue };
             let key = self.spelled(e)?;
             if let Some(held) = self.at_hand(&key) { return Ok(Some(View::Held(held))) }
-            Self::take(e, given.len());
-            let args = Self::take(e, have - given.len());
-            let f = self.t.put(N::Global(id, ls))?;
-            return Ok(Some(View::Run(key, Run::Call { f: self.t.apply(f, &given)?, by: Callee::Native(native), args })))
+            Self::take(e, entry.given.len());
+            args.extend(Self::take(e, have - entry.given.len()));
+            let f = if entry.binders == 0 {
+                let f = self.t.put(N::Global(id, ls))?;
+                self.t.apply(f, &entry.given)?
+            } else {
+                self.native_of(entry.id)?.2
+            };
+            return Ok(Some(View::Run(key, Run::Call { f, by: Callee::Native(entry.id), args })))
         }
         if let Some(&(of_struct, _)) = self.t.el.module.observations.get(&id) && self.t.el.module.families[&of_struct].eta {
             // A field of a struct.

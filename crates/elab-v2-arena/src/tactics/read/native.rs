@@ -8,12 +8,16 @@ pub(super) struct Shape { pub params: Vec<Local>, pub uses: Vec<Vec<Ty>>, result
 /// The fields of a `NativeCode`.
 pub(super) struct Made { pub name: Local, routine: Local, how: Local, pub code: Local, pub needs: Local, pub right: Local }
 
+/// A registered native specialization: `λ (x_0: T_0) … (x_{binders-1}: T_{binders-1}) => head(given…)`.
+#[derive(Clone)]
+pub(super) struct Registered { pub binders: usize, pub given: Vec<Local>, pub id: u32 }
+
 /// A function that calls itself. It is read from its equation
 /// `f(xs) == step(xs, callback)`, where `callback` takes arguments and the
 /// proof that they are smaller, and gives `f` of them. The context has `k`, what holds of all calls
 /// with a measure below `k`, and after the parameters that theirs is below `k + 1`.
 #[derive(Clone)]
-pub(super) struct Recursion { pub f: Local, ty: Local, pub count: usize, pub callback: Fun, routine: Local, measure: Fun }
+pub(super) struct Recursion { pub f: Local, pub ty: Local, pub count: usize, pub callback: Fun, routine: Local, measure: Fun }
 
 /// The step of such a function, with its type, the equation, and what the
 /// equation leaves out of the step. In all of them the types of a generic one come before the arguments.
@@ -45,9 +49,30 @@ impl Reader<'_, '_, '_> {
         Some([find("#step")?, find("_eq")?, find("#agrees")?])
     }
 
+    /// Split `λ (x_0: T_0) … (x_{k-1}: T_{k-1}) => Global(id, ls)(given…)` into `(doms, id, ls, given)`.
+    pub(super) fn split_native(&self, mut f: Local) -> Option<(Vec<Local>, u32, u32, Vec<Local>)> {
+        let mut doms = vec![];
+        while let N::Lam(dom, body) = self.t.el.a.get(f) {
+            doms.push(dom);
+            f = body;
+        }
+        let (N::Global(id, ls), given) = self.t.el.a.head_args(f) else { return None };
+        Some((doms, id, ls, given))
+    }
+
+    /// Full arguments to the underlying global function when `f` is applied to `xs`.
+    fn full_args(&mut self, f: Local, xs: &[Local]) -> Result<Vec<Local>> {
+        let Some((doms, _, _, given)) = self.split_native(f) else { unreachable!() };
+        let k = doms.len();
+        let mut out = Vec::with_capacity(given.len() + xs.len() - k);
+        for g in given { out.push(if k == 0 { g } else { self.over_terms(g, &xs[..k])? }); }
+        out.extend_from_slice(&xs[k..]);
+        Ok(out)
+    }
+
     /// The same with their types. `f` is a function, or a generic one with its types.
     fn unfolding(&mut self, f: Local) -> Result<Option<Unfolding>> {
-        let N::Global(id, _) = self.t.el.a.head_of(f) else { return Ok(None) };
+        let Some((_, id, _, _)) = self.split_native(f) else { return Ok(None) };
         let Some([step, same, agrees]) = self.steps_of(id) else { return Ok(None) };
         let [f, ty, says] = [self.t.global_id(id)?, self.type_of(step)?, self.type_of(same)?];
         Ok(Some(Unfolding { f, step, same, agrees, ty, says }))
@@ -134,12 +159,33 @@ impl Reader<'_, '_, '_> {
 
     /// Native code for `f`, as a term of type `Native(f)`.
     pub(super) fn native(&mut self, a: Local, f: Local) -> Result<Local> {
-        let (N::Global(id, _), given) = self.t.el.a.head_args(f) else { return self.refuse(f, "it has no name. Define the function first") };
-        if given.iter().any(|&x| !self.t.el.a.is_closed(x)) { return self.refuse(f, "it is given something that isn't known here") }
+        let Some((doms, id, _, given)) = self.split_native(f) else { return self.refuse(f, "it has no name. Define the function first") };
+        let binders = doms.len();
+        if given.iter().any(|&x| self.t.el.a.loose(x) > binders as u32) { return self.refuse(f, "it is given something that isn't known here") }
+        if binders > 0 {
+            for i in 0..binders {
+                let mut used = false;
+                for &x in &given { used = used || self.t.el.a.depends_on(x, i as u32, self.t.d)?; }
+                if !used { return self.refuse(f, "it has a parameter that isn't used in what it specializes") }
+            }
+        }
         self.not_spec(id)?;
-        if let Some(all) = self.natives.get_mut(&id) { all.retain(|x| x.0 != given); }
-        let types = given.iter().map(|&x| self.in_full(x)).collect::<Result<Vec<_>>>()?.join(", ");
-        let name = self.named(id, &if given.is_empty() { String::new() } else { format!("<{types}>") })?;
+        if let Some(all) = self.natives.get_mut(&id) { all.retain(|x| x.binders != binders || x.given != given); }
+        let mut what = String::new();
+        if binders > 0 {
+            let mut ds = vec![];
+            for &d in &doms {
+                ds.push(self.in_full(d)?);
+                self.t.ctx.push(d);
+            }
+            what.push_str(&format!("({})=>", ds.join(", ")));
+        }
+        if !given.is_empty() {
+            let types = given.iter().map(|&x| self.in_full(x)).collect::<Result<Vec<_>>>()?.join(", ");
+            what.push_str(&format!("<{types}>"));
+        }
+        self.t.ctx.clear();
+        let name = self.named(id, &what)?;
         let Made { routine, how, code, needs, right, .. } = self.function(a, f, name)?;
         self.t.call("NativeCode::mk", &[a, f, routine, how, code, needs, right])
     }
@@ -169,13 +215,15 @@ impl Reader<'_, '_, '_> {
         let mut scope = self.t.empty_scope()?;
         let count = shape.params.len();
         self.t.parameters = (self.t.level() - count, count);
-        if let (N::Global(id, _), _) = self.t.el.a.head_args(f) {
+        if let Some((doms, id, _, _)) = self.split_native(f) {
             self.root = Some(id);
-            let ast = self.t.el.ast;
-            self.t.names = match self.t.el.module.written_as(ast, id) {
-                Some((root, _)) if let crate::Item::Fn(h, ..) = &ast[root].kind.item => h.params.iter().map(|p| ast[p.kind.name.kind].to_owned()).collect(),
-                _ => vec![],
-            };
+            if doms.is_empty() {
+                let ast = self.t.el.ast;
+                self.t.names = match self.t.el.module.written_as(ast, id) {
+                    Some((root, _)) if let crate::Item::Fn(h, ..) = &ast[root].kind.item => h.params.iter().map(|p| ast[p.kind.name.kind].to_owned()).collect(),
+                    _ => vec![],
+                };
+            }
         }
         let mut e = self.t.exp(f);
         for i in 0..count { let x = self.t.var(count - 1 - i)?; e.args.push(self.t.src(x)); }
@@ -206,7 +254,8 @@ impl Reader<'_, '_, '_> {
                 let below = self.t.apply(less, &[measure, bound])?;
                 self.t.ctx.push(below);
                 let (x, y, ty) = (self.t.shift(whole, 1)?, self.t.shift(right, 1)?, self.t.shift(shape.result, 1)?);
-                let (_, xs) = self.t.el.a.head_args(x);
+                let params = (0..count).rev().map(|i| self.t.var(i + 1)).collect::<Result<Vec<_>>>()?;
+                let xs = self.full_args(f, &params)?;
                 let same = self.t.global_id(of.same)?;
                 let same = self.t.apply(same, &xs)?;
                 let callback = self.t.shift(callback, 1)?;
@@ -290,11 +339,12 @@ impl Reader<'_, '_, '_> {
         self.t.put(N::Lit(u64::from_be_bytes(digest[..8].try_into().unwrap())))
     }
 
-    /// A closed term with the full names of all that it mentions. Two different ones are written in two ways.
+    /// A term with the full names of all that it mentions. Two different ones are written in two ways.
     fn in_full(&mut self, x: Local) -> Result<String> {
         let (head, args) = self.t.el.a.head_args(x);
         let mut out = match head {
             N::Global(id, _) => format!("{}::{}", self.t.el.module.origin(id).unwrap_or_default(), self.t.el.module.global_name(id)),
+            N::Var(i) => format!("#{i}"),
             // Numbers, functions and the like: as they are printed, with the place in the arena left out.
             _ => return Ok(self.t.show(x)),
         };
@@ -333,7 +383,8 @@ impl Reader<'_, '_, '_> {
     }
 
     fn unfolded_at(&mut self, f: Local, of: Unfolding, xs: &[Local]) -> Result<Unfolded> {
-        let xs = &[&self.t.el.a.head_args(f).1, xs].concat()[..];
+        let xs = self.full_args(f, xs)?;
+        let xs = &xs[..];
         // The last parameter of a step is the callback:
         // `(ys) → less(measure(ys), measure(xs)) → …`.
         let odd = || err("`read`: the step of this function doesn't have the parameters of the function and a callback");
@@ -554,7 +605,7 @@ impl Reader<'_, '_, '_> {
     }
 
     /// The function that a native declaration is for, and its type.
-    fn native_of(&mut self, id: u32) -> Result<(Local, Local, Local)> {
+    pub(super) fn native_of(&mut self, id: u32) -> Result<(Local, Local, Local)> {
         let (n, ty) = {
             let ty = self.t.el.module.db.borrow().decl_type(id).map_err(|_| "invalid native")?;
             (self.t.global_id(id)?, self.t.el.a.import(self.t.el.module, ty, 0, 0)?)

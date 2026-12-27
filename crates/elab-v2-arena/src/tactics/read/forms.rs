@@ -83,10 +83,14 @@ impl Reader<'_, '_, '_> {
             let (head, args) = self.t.el.a.head_args(opened);
             let native = self.t.id("NativeCode");
             if matches!(head, N::Global(i, _) if i == native) {
-                // A generic function is given its types: `Native(f<Output>)`.
-                if domains.is_empty() && let (N::Global(f, _), given) = self.t.el.a.head_args(args[1]) {
+                // A generic function is given its types (`Native(f<Output>)`), or parameterized over
+                // a runtime-indexed type family (`Native(λ (count: u64) => f<Fixed(count)>)`).
+                if domains.is_empty() && let Some((doms, f, _, given)) = self.split_native(args[1]) {
+                    let binders = doms.len();
                     let all = self.natives.entry(f).or_default();
-                    if all.iter().all(|x| x.0 != given) { all.push((given.to_vec(), id)); }
+                    if all.iter().all(|x| x.binders != binders || x.given != given) {
+                        all.push(native::Registered { binders, given, id });
+                    }
                 }
                 continue
             }
@@ -99,6 +103,8 @@ impl Reader<'_, '_, '_> {
         // One operation is better than an equation that says how to do without. And who
         // asks for an instance has better code for those that have one.
         for rules in self.rules.values_mut() { rules.sort_by_key(|r| (matches!(r.does, Does::Same { .. }), !r.asks(), r.id)); }
+        // More concrete specializations (fewer binders, longer `given` prefix) are tried first.
+        for natives in self.natives.values_mut() { natives.sort_by_key(|n| (n.binders, std::cmp::Reverse(n.given.len()))); }
         Ok(())
     }
 
@@ -390,7 +396,7 @@ impl Reader<'_, '_, '_> {
         env
     }
 
-    fn fit(&mut self, pattern: Local, arg: &Src, found: &mut Found, later: &mut Vec<(Local, Src)>) -> Result<bool> {
+    pub(super) fn fit(&mut self, pattern: Local, arg: &Src, found: &mut Found, later: &mut Vec<(Local, Src)>) -> Result<bool> {
         let count = found.len();
         match self.t.el.a.get(pattern) {
             N::Var(i) => {

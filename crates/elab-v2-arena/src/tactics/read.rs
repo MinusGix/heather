@@ -148,7 +148,7 @@ struct Reader<'e, 'a, 'b> {
     /// Rules by the function whose applications they read.
     rules: HashMap<u32, Vec<Rc<Rule>>>,
     /// The functions with native code, and the declaration that has it.
-    natives: HashMap<u32, Vec<(Vec<Local>, u32)>>,
+    natives: HashMap<u32, Vec<native::Registered>>,
     /// The native functions that were called.
     called: Vec<u32>,
     /// Tests that are known to come out this way, with the proof.
