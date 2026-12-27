@@ -75,30 +75,16 @@ now[j]                                      // the same item as xs[i]
 
 For maps, `Key(m)` would be a second name for the same type: a key that is in `m`. *Recommended.*
 
-#### 123. Is there one vector or two? (116 again, with what is new)
+#### 123. Vector unification & bounds-everywhere design round (replaces 116)
 
-You agreed on 23 December that the room of a `Vec` can't be seen (116 a). Since then there is [`RoomVec`](../lib/std/memory/vec/room.hthr): a program that uses it [is compiled](native/program-memory.md#a-program-that-says-nothing-about-memory) and gets its memory by itself, and `v.room` can be seen. A `Vec` can't be compiled yet. So do we make the compiler take a `RoomVec` where the program says `Vec`, or does `RoomVec` become the only `Vec`?
+`RoomVec` ([`lib/std/memory/vec/room.hthr`](../lib/std/memory/vec/room.hthr)) compiles end-to-end today over `Slots`, while `Vec` ([`lib/std/memory/vec.hthr`](../lib/std/memory/vec.hthr)) is a list-only spec type and `VecAt` ([`lib/std/memory/vec/at.hthr`](../lib/std/memory/vec/at.hthr)) is an older explicit-heap vector. An intermediate lexical `Vec → RawVec` source-copying rewriter (`vectors.rs`) and bespoke `by through` tactic were removed on 2026-12-27 in favor of a dedicated design round.
 
-```heather
-fn grown → RoomVec<u64> {
-    let mut v := RoomVec::new<u64>();       // room 0, and 4 after the first push
-    v.push(1);
-    v.push(2);
-    v
-}
+This needs a clean design covering three coupled tensions:
+1. **One `Vec` or an abstract view:** Should `RoomVec` become the sole `Vec` (retiring `VecAt` once explicit-heap examples migrate, with proofs speaking of `v.items()` or quotient/abstract equality), or should `Vec` hide `room` via representation lowering directly in `by read` rather than source cloning?
+2. **Bounds everywhere (`< 2⁶⁴ - 1`) vs OOM:** Because `RoomVec` stores `len: u64` and `room: u64`, `push` currently no-ops at `u64::MAX`, leaking `Countable(v)` (`v.len.toNat() + 1 < 2⁶⁴`) into every `push` law even though memory runs out vastly earlier. Treating length/capacity overflow as an allocation failure (covered by the compiled OOM contract `AllOrOutOfMemory` / `Gets_on`) would remove `Countable` from user proofs.
+3. **Indexing ergonomics:** Integrating `Index(xs)` (Q252) so callers don't juggle duplicate `u64` / `ℕ` indexing instances and `.toNat()` casts.
 
-fn asked_first → RoomVec<u64> {
-    let mut v := RoomVec::with_room<u64>(2);        // room 2, all the time
-    v.push(1);
-    v.push(2);
-    v
-}
-```
-
-- (a) Two, as in 116. A program and its proofs say `Vec`, and the compiler proves that the one with room computes the same. *Recommended:* then `grown = asked_first` holds, as one expects of two vectors with the same items, and `push` always adds an item. Whoever wants to say something about room writes `RoomVec`. The price: the replacing has to be built. The law for it [is there](native/push-to-memory.md#3-the-law), and the part that writes the proof for a program isn't.
-- (b) One. Nothing is replaced, and it works today. But `grown = asked_first` is *false*, so theorems have to speak of `v.items()`. And "`push` adds an item" needs a proof that there are fewer than 2⁶⁴ − 1 items. Both are checked.
-
-Until you decide, a program that is to be compiled writes `RoomVec`.
+Until that design round lands, compiled programs use `RoomVec`.
 
 ### Needs some thought, and holds up little
 

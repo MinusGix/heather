@@ -294,49 +294,7 @@ What is left is a larger block that no word can count. There `take` has run out,
 
 ### `Vec` in the source
 
-*Agreed: a program and its proofs say `Vec`, and the compiler proves that the one with room computes the same ([116](memory-design.md), and [123](../questions.md) with the reason).* The first goal is [`last_first`](../../lib/native/examples/last_first.hthr) with `Vec` in the place of `RoomVec`, and nothing else changed.
-
-| | What | Where | |
-| --- | --- | --- | --- |
-| 1 | **Done.** The vector that counts in ℕ, `RawVec`. Each method of `Vec` has a theorem that both do the same, without a condition | [`vec/raw.hthr`](../../lib/std/memory/vec/raw.hthr) | memory |
-| 2 | From `main` with `Vec` to `main'` with room, and the proof of `main'(…) = main(…)`. **Done, as far as it goes without 3 and 4:** `heather build` [writes `main'`](#what-the-build-writes), and [`by through`](#by-through) proves that it is the same | [`vectors.rs`](../../crates/k1-cli/src/build/native/vectors.rs), and [`through.rs`](../../crates/elab-v2-arena/src/tactics/through.rs) | memory |
-| 3 | A field `len: ℕ` with `len <= room` beside it is a word, and `room` is the size of the block in the next field | the reader | reader |
-| 4 | `take` of more places than a word can count: "the code computes `f`, *or it asks for such a block*" | the reader's theorem. On the other side the step takes such a program (`Gets_on` in [memory_says.hthr](../../lib/native/owning/memory_says.hthr)), and [`asks_in_order`](../../lib/native/owning/proofs/asks_in_order.hthr) says what it had printed. The theorem about the whole program is next | reader and memory |
-
-1 and 2 can be proved and tested without 3 and 4: `main' = main` is a theorem about two functions of the source. 3 and 4 are what [the reader's list](../../issues/native-reads-the-library-vector.md) had before the vector with a `u64` went around them.
-
-#### `by through`
-
-```heather
-theorem main_same(input: Input<File<StandardInput>>, out: Output): with_room::main(input, out) = main(input, out) { by through }
-```
-
-`with_room` has the text of the program, with `RawVec` for each `Vec`. Nobody says anything about the other functions of the program, or about its loops. **The tactic goes over both programs side by side,** and at each point it knows how a value of the one is seen in the other: a vector by its `view`, a pair by its two parts, an `Option` by what is in it, a struct of the program by its fields.
-
-| In the program | The proof about it |
-| --- | --- |
-| `all.push(x)` and the other methods | the theorem about the method, such as `RawVec::push_seen` in [raw.hthr](../../lib/std/memory/vec/raw.hthr) |
-| a loop | if each round can swap places with `view`, so can the loop. One theorem for each form that a loop has ([through.hthr](../../lib/std/memory/vec/through.hthr)) |
-| `if`, `match`, `?` | both arms, after what is tested |
-| `while` with a `break` | a round gives the next state with a proof that the loop comes to an end. That proof is carried over to the other loop (`Lower::seen`) |
-| `all.len() - 1 - i` | the places where the two differ, one after the other |
-| a call | the same for its body |
-
-So the proof has the shape of the program, and nothing in it is rewritten. The [test](../../crates/k1-cli/tests/through.rs) has [eighteen programs](../../crates/k1-cli/tests/through.hthr), such as `last_first` and a sort that swaps, and some pairs that differ. The message shows both sides at the place where they do.
-
-**What it doesn't know yet:** a struct that has a proof about its vector; a type with cases that has a vector in one; a function that calls itself with a vector that has changed; and vectors of vectors.
-
-#### What the build writes
-
-A program `last.hthr` gets a second module, `with_room::last`. It is the file once more, with `RawVec` for `Vec`, and only with what `main` needs and what has a vector in it: `keep`, `say` and `main`, but not `with_digit`. That one is shared. Each line stays where it is, so a message has the right line number.
-
-This module is what is compiled. The promise is about the `main` of the source, and one step in its proof goes from the one to the other:
-
-```heather
-have given_4: old.Gives(o, m, Written::started(…), source_back) := old.gives_at(λ(r: …) => r, (by through: started(…) = Written::started(…)), given_3);
-```
-
-If the program has other modules with vectors, each gets its copy. Which functions these are is found by their names. That can be one too many, and it doesn't matter for the proof, since the kernel checks what comes out.
+*Deferred to a dedicated design round — see [Q123](../questions.md#123-vector-unification--bounds-everywhere-design-round-replaces-116).* The intermediate prototype (`RawVec` in `lib/std/memory/vec/raw.hthr`, the lexical `Vec → RawVec` rewriter in `crates/k1-cli/src/build/native/vectors.rs`, and the hardcoded `by through` tactic in `crates/elab-v2-arena/src/tactics/through.rs`) was removed on 2026-12-27 rather than bolting reader workarounds onto source cloning. Compiled programs use [`RoomVec`](../../lib/std/memory/vec/room.hthr) until Q123 settles how `Vec` handles capacity visibility and `< 2⁶⁴ - 1` bounds vs. OOM.
 
 *Decided against:*
 

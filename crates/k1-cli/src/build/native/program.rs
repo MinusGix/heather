@@ -199,13 +199,9 @@ pub(crate) fn make(workspace: &Workspace, roots: &files::Roots, main: &Export<'_
     // A `main` that isn't lent the memory doesn't wait for the proofs about it.
     let source = std::fs::read_to_string(&main.entry).unwrap_or_default();
     let blocks = with_memory::has_blocks(roots, main);
-    let modules: Vec<_> = PROGRAM.into_iter().chain(source.contains("Growing").then_some(MEMORY)).chain(["WholeLines", "LineDisk"].iter().any(|name| source.contains(name)).then_some(LINES).into_iter().flatten()).chain(with_memory::MEMORY.into_iter().chain(vectors::MORE).filter(|_| blocks)).collect();
-    let refused = Rc::default();
-    let make = || once(workspace, exports, &format!("program {keep_proof}"), |choice| Questions::new(roots, exports, keep_proof, &modules, None, choice, &refused),
-        |questions| anew(workspace, main, questions, blocks).map(|made| [made.file, made.proof.into()]));
-    // The second time it is compiled as it is.
-    let made = match make() { Err(_) if refused.get() => make(), made => made };
-    let [file, proof] = made?;
+    let modules: Vec<_> = PROGRAM.into_iter().chain(source.contains("Growing").then_some(MEMORY)).chain(["WholeLines", "LineDisk"].iter().any(|name| source.contains(name)).then_some(LINES).into_iter().flatten()).chain(with_memory::MEMORY.into_iter().filter(|_| blocks)).collect();
+    let [file, proof] = once(workspace, exports, &format!("program {keep_proof}"), |choice| Questions::new(roots, exports, keep_proof, &modules, None, choice),
+        |questions| anew(workspace, main, questions, blocks).map(|made| [made.file, made.proof.into()]))?;
     Ok(Program { file, proof: String::from_utf8(proof).map_err(|_| "what the cache has of this program isn't text")? })
 }
 
@@ -349,9 +345,8 @@ impl Questions {
 
 /// What `main` in Heather says of a program, `whole`, and why its routine does that: a function of this `name` and a theorem.
 /// The theorem goes from the call that the routine makes to the one that the function makes, one step after the other
-/// (`Standalone::Gives` in lib/native/whole.hthr). If it is compiled with another vector, `by through` makes the last step, to
-/// the function that is `written` in this module.
-pub(super) fn said_of(main: &Compiled<'_>, shape: &Shape, written: Option<&str>, whole: &str, name: &str, does: &str) -> String {
+/// (`Standalone::Gives` in lib/native/whole.hthr).
+pub(super) fn said_of(main: &Compiled<'_>, shape: &Shape, whole: &str, name: &str, does: &str) -> String {
     let given: Vec<_> = shape.lent.iter().map(|k| k.passed("")).collect();
     let call = |of: &str, first: String| {
         let all = format!("{first}{}", given.join(", "));
@@ -394,21 +389,13 @@ pub(super) fn said_of(main: &Compiled<'_>, shape: &Shape, written: Option<&str>,
     }
     // And what is on the stack are the words.
     if shape.asks_words() { step(started(page, blank, "words"), at("words: List<List<u8>>", started(page, blank, "words"), "m.has")) }
-    let mut says = started(page, blank, "words");
-    let mut other = String::new();
-    if let Some(module) = written {
-        let (before, path) = shape.starts(&format!("{module}::{}", short(&main.path)), &main.signature);
-        other = if wrapped { format!("\n    // With the vector that is written there.\n    namespace Written {{\n{before}    }}\n") } else { String::new() };
-        let same = if wrapped { format!("Written::{says}") } else { says.replacen(&main.path, &path, 1) };
-        steps.push((same.clone(), format!("{whole}.gives_at(λ(r: {}) => r, (by through: {says} = {same}), _)", shape.result())));
-        says = same;
-    }
+    let says = started(page, blank, "words");
     let last = steps.len() - 1;
     let steps: String = steps.iter().enumerate().map(|(i, (now, why))| {
         let why = match (why.as_str(), i) { ("_", _) => format!("given_{}", i - 1), (_, 0) => why.clone(), _ => why.replace(", _)", &format!(", given_{})", i - 1)) };
         format!("            have given_{i}: {whole}.Gives(o, m, {now}, {name}_back) := {why};\n")
     }).collect();
-    format!("{other}
+    format!("
     // How the things of the program are after `main`, from what it gives back. The status comes first.
     fn {name}_back(after: {}) → Native::Vals(Native::back_types({whole}.status, {whole}.lent)) {{ {} }}
 
@@ -446,5 +433,5 @@ namespace Proof {{
     // Whoever starts the file gets what `main` says.
     theorem made: whole.Made(main, file) {{ whole.made(right, main, does, file, passes) }}
 }}
-", questions.head, links(code), said_of(main, shape, questions.written.as_deref(), "whole", "main", "does"), literal(file))
+", questions.head, links(code), said_of(main, shape, "whole", "main", "does"), literal(file))
 }

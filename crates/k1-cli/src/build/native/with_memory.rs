@@ -12,13 +12,10 @@ pub(super) const MEMORY: [&[&str]; 3] = [&["native", "room_vec"], &["native", "o
 /// The file of the library that a function needs for a block.
 const BLOCK: &str = "std::memory::slots";
 
-/// Whether the files of a program have blocks, or `main` has to do with a vector that becomes one. If they do, the program
-/// can still do without.
+/// Whether the files of a program have blocks. If they do, the program can still do without.
 pub(super) fn has_blocks(roots: &files::Roots, main: &Export<'_>) -> bool {
-    let Ok(mut files) = files::discover_all(&[main.entry.as_path()], roots.clone()) else { return false };
-    if files.iter().any(|f| f.name == BLOCK) { return true }
-    let own = main.entry.canonicalize().ok().and_then(|path| files.iter().find(|f| f.path == path)).map(|f| f.name.clone());
-    own.is_some_and(|own| vectors::copy(&mut files, &own, main.name).is_some())
+    let Ok(files) = files::discover_all(&[main.entry.as_path()], roots.clone()) else { return false };
+    files.iter().any(|f| f.name == BLOCK)
 }
 
 /// The routines of the memory that the new code calls, and the one with the last words.
@@ -182,7 +179,7 @@ fn definitions(steps: &Steps, shape: &Shape, code: &Code, start: u64) -> String 
 
 /// The module that says what the file is.
 fn proof(questions: &Questions, whole: &str, main: &Compiled<'_>, shape: &Shape, code: &Code, steps: &Steps, file: &[u8]) -> String {
-    let source = program::said_of(main, shape, questions.written.as_deref(), "old", "source", "source_does");
+    let source = program::said_of(main, shape, "old", "source", "source_does");
     let place = |part: &str, number: Option<u64>| code.routines.iter().position(|r| r.part == part || number.is_some() && r.number == number).expect("compiled");
     let at = |c: usize| place(&code.called[c].part(), code.called[c].number);
     let numbers = |of: &[usize]| format!("{:?}", of.iter().map(|&c| at(c)).collect::<Vec<_>>());

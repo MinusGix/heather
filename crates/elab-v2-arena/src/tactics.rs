@@ -20,7 +20,6 @@ mod say;
 mod relation;
 mod positivity;
 mod sums;
-mod through;
 pub(super) use positivity::SignRule;
 pub(super) use step::Congruences;
 mod step;
@@ -104,7 +103,7 @@ pub(super) fn constant(e: &E) -> Option<u32> {
 pub(super) fn is_tactic(name: &str) -> bool {
     matches!(name, "decide" | "compute" | "bv_decide" | "grind" | "abel" | "ring" | "linarith" | "expose" | "unfold_eq" | "ext_pi" | "ext_sigma"
         | "omega" | "positivity" | "le_unique" | "cutsat" | "rw" | "simp" | "finite_cases" | "rewrite_exact"
-        | "ground" | "frame" | "chain_eq" | "congr_args" | "nat_ring" | "defer" | "apply" | "read" | "rule" | "rules" | "through")
+        | "ground" | "frame" | "chain_eq" | "congr_args" | "nat_ring" | "defer" | "apply" | "read" | "rule" | "rules")
 }
 
 pub(super) const SYNC: &str = "tactic needs a synchronized kernel context";
@@ -162,7 +161,6 @@ impl Elab<'_, '_> {
             "compute" => return self.compute(args, goal, d),
             "ground" => return self.ground(args, goal, d),
             "read" => return self.read(args, goal, d),
-            "through" => return self.through_programs(args, goal, d),
             "rule" => return self.optimizer_rules(args, goal, d),
             "rules" => return self.every_rule(args, d),
             "positivity" => {
