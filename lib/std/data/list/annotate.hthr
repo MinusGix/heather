@@ -1,4 +1,4 @@
-import std::data::map::certified_lookup;
+import self::core;
 
 // `x ∈ xs`.
 fn Mem as ∈<A>(x: A, xs: List<A>) → Sort {

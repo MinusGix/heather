@@ -30,7 +30,7 @@ theorem EGraph::affordable_hit<Op>(
     hit: nat_map_get(t, i) = Some(x),
     a: EgAffordable(t, i, n),
 ): x.cost <= n {
-    let eq := lookup_some_injective(a.witness, x, Eq::trans(a.proof.fst, hit));
+    let eq := Option::some_inj(a.witness, x, Eq::trans(a.proof.fst, hit));
     le_cast(a.witness.cost, x.cost, n, n, cong_fn(λ (y: EChoice<Op>) => y.cost, eq), Refl(), a.proof.snd)
 }
 

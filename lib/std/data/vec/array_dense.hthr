@@ -1,4 +1,4 @@
-import std::data::map::certified_lookup;
+import std::data::list::core;
 
 fn tail<A>(xs: List<A>) → List<A> {
     match xs {
@@ -183,9 +183,9 @@ theorem nonempty_exact<A>(
     xs: List<A>,
 ): Exact(MNode(Some(x), l, r), xs) → dense(MNode(Some(x), l, r)) = xs {
     match xs {
-        [] => λ (h: Exact(MNode(Some(x), l, r), [])) => false_elim(lookup_none_ne_some(x, h(0))),
+        [] => λ (h: Exact(MNode(Some(x), l, r), [])) => Option::none_ne_some(x, h(0), _),
         [y, ..t] =>
-            λ (h: Exact(MNode(Some(x), l, r), [y, ..t])) => binary(λ (a: A, v: List<A>) => [a, ..v], x, y, interleave(dense(l), dense(r)), t, lookup_some_injective(x, y, h(0)), binary(interleave<A>, dense(l), array_alternate(t), dense(r), array_alternate(tail(t)), il(array_alternate(t), left_exact(x, y, l, r, t, h)), ir(array_alternate(tail(t)), right_exact(x, y, l, r, t, h))).trans(array_interleave(t))),
+            λ (h: Exact(MNode(Some(x), l, r), [y, ..t])) => binary(λ (a: A, v: List<A>) => [a, ..v], x, y, interleave(dense(l), dense(r)), t, Option::some_inj(x, y, h(0)), binary(interleave<A>, dense(l), array_alternate(t), dense(r), array_alternate(tail(t)), il(array_alternate(t), left_exact(x, y, l, r, t, h)), ir(array_alternate(tail(t)), right_exact(x, y, l, r, t, h))).trans(array_interleave(t))),
     }
 }
 
@@ -196,7 +196,7 @@ theorem missing_root<A>(
 ): Exact(m, xs) → dense(m) = xs {
     match xs {
         [] => λ (h: Exact(m, [])) => empty,
-        [y, ..t] => λ (h: Exact(m, [y, ..t])) => false_elim(lookup_none_ne_some(y, Eq::trans(absent, h(0)))),
+        [y, ..t] => λ (h: Exact(m, [y, ..t])) => Option::none_ne_some(y, Eq::trans(absent, h(0)), _),
     }
 }
 

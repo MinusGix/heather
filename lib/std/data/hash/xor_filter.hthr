@@ -108,8 +108,8 @@ namespace XorFilter {
 
     theorem success(t, u: XorFilter, b: Bool): b.select(Some(t), None) = Some(u) → (b = true) × (t = u) {
         match b {
-            false => λ (p: None<XorFilter> = Some(u)) => false_elim(lookup_none_ne_some(u, p)),
-            true => λ (p: Some(t) = Some(u)) => (Refl(), lookup_some_injective(t, u, p)),
+            false => λ (p: None<XorFilter> = Some(u)) => Option::none_ne_some(u, p, _),
+            true => λ (p: Some(t) = Some(u)) => (Refl(), Option::some_inj(t, u, p)),
         }
     }
 

@@ -1,5 +1,4 @@
 import self::pointwise;
-import std::data::map::certified_lookup;
 import std::num::operators;
 
 // The natural value of a wrapping counter, specialized below to 64 bits.
@@ -166,7 +165,7 @@ inst fn List::store<A: Sort, I: Sort>(inst p: Operator::Position<I>) → Operato
 }
 
 theorem at_of_nth<A>(xs: List<A>, i: ℕ, h: ∥i < xs.len()∥, v: A, e: xs.get(i) = Some(v)): at(xs, i, h) = v {
-    lookup_some_injective(at(xs, i, h), v, Eq::trans(read_index(xs, i, h).found, e))
+    Option::some_inj(at(xs, i, h), v, Eq::trans(read_index(xs, i, h).found, e))
 }
 
 theorem at_put_at_same<A>(

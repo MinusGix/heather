@@ -33,7 +33,7 @@ theorem List::prefix_past<A>(xs: List<A>, n: ℕ, h: xs.len() < n): xs.prefix(n)
 
 theorem List::prefix_below<A>(n: ℕ, xs: List<A>, v: [A; n], h: xs.prefix(n) = Some(v)): n <= xs.len() {
     match lt_or_ge(xs.len(), n) {
-        Inl(p) => false_elim(lookup_none_ne_some(v, Eq::trans(List::prefix_past(xs, n, p), h))),
+        Inl(p) => Option::none_ne_some(v, Eq::trans(List::prefix_past(xs, n, p), h), _),
         Inr(p) => p,
     }
 }
@@ -85,7 +85,7 @@ theorem List::agree_fits<A>(
         Inr(fits) => fits,
         Inl(p) => {
             let a := nth_present(xs, ys.len(), lt_of_lt_of_le(ys.len(), n, xs.len(), p, h));
-            false_elim(lookup_none_ne_some(a.witness, nth_past_end(ys, ys.len(), le_refl(ys.len())).symm.trans(Eq::trans(agree(ys.len(), p), a.proof))))
+            Option::none_ne_some(a.witness, nth_past_end(ys, ys.len(), le_refl(ys.len())).symm.trans(Eq::trans(agree(ys.len(), p), a.proof)), _)
         },
     }
 }
@@ -208,7 +208,7 @@ theorem List::nth_update_const<A>(xs: List<A>, i: ℕ, v: A):
 
 theorem List::update_none<A>(xs: List<A>, i: ℕ, f: A → A, h: xs.get(i) = None<A>): xs.update(i, f) = xs {
     match lt_or_ge(i, xs.len()) {
-        Inl(l) => false_elim(lookup_none_ne_some(at(xs, i, l), Eq::trans(h, at_nth(xs, i, l)))),
+        Inl(l) => Option::none_ne_some(at(xs, i, l), Eq::trans(h, at_nth(xs, i, l)), _),
         Inr(g) => update_past(xs, i, f, g),
     }
 }
@@ -376,7 +376,7 @@ theorem Path::window_set_none<A>(
         Inl(p) => List::put_run_past(xs, lo, n, v, p),
         Inr(h) => {
             let r := Path::window_valid(lo, n, xs, h);
-            false_elim(lookup_none_ne_some(r.witness, Eq::trans(e, r.proof)))
+            Option::none_ne_some(r.witness, Eq::trans(e, r.proof), _)
         },
     }
 }

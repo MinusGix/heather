@@ -282,7 +282,7 @@ theorem collision_step<A, B>(
     match o {
         None => λ _ => rest,
         Some(y) => λ e h => {
-            rw(-lookup_some_injective((x, y), q, h));
+            rw(-Option::some_inj((x, y), q, h));
             let hit := List::find_sound(t, image_eq(d, f, x), y, e);
             (λ (a: x = y) => { rw(a) in fresh_x; fresh_x(hit.fst) }, d.yes(f(x), f(y), hit.snd))
         },
@@ -293,7 +293,7 @@ theorem collision_sound<A, B>(xs: List<A>, d: DataDecEq<B>, f: A → B, q: A × 
     NoDup(xs) → collision(xs, d, f) = Some(q) → Collision(f, q)
 {
     match xs {
-        [] => λ _ e => false_elim(lookup_none_ne_some(q, e)),
+        [] => λ _ e => Option::none_ne_some(q, e, _),
         [x, ..t] with (ih) => λ u => collision_step(x, t, d, f, q, u.fst, ih(u.snd), t.find(image_eq(d, f, x)), Refl()),
     }
 }
@@ -646,9 +646,9 @@ theorem nth_past_end<A>(xs: List<A>, i: ℕ): xs.len() <= i → xs.get(i) = None
 
 theorem nth_mem<A>(xs: List<A>, i: ℕ, a: A): xs.get(i) = Some(a) → Mem(a, xs) {
     match xs generalizing (i) {
-        [] => λ h => false_elim(lookup_none_ne_some(a, h)),
+        [] => λ h => Option::none_ne_some(a, h, _),
         [x, ..t] with (ih) => match i {
-            0 => λ e => mem_move(x, a, [x, ..t], lookup_some_injective(x, a, e), mem_head(x, t)),
+            0 => λ e => mem_move(x, a, [x, ..t], Option::some_inj(x, a, e), mem_head(x, t)),
             k + 1 => λ e => mem_cons(a, x, t, ih(k, e)),
         },
     }
@@ -669,7 +669,7 @@ theorem mem_to_nth<A>(xs: List<A>, a: A): Mem(a, xs) → ∃ i: ℕ, (i < xs.len
 
 theorem nth_some_below<A>(xs: List<A>, i: ℕ, a: A): xs.get(i) = Some(a) → i < xs.len() {
     match xs generalizing (i) {
-        [] => λ h => false_elim(lookup_none_ne_some(a, h)),
+        [] => λ h => Option::none_ne_some(a, h, _),
         [x, ..t] with (ih) => match i {
             0 => λ _ => by omega,
             k + 1 => λ e => { have h := ih(k, e); by omega },
@@ -695,9 +695,9 @@ theorem nth_update_here<A>(xs: List<A>, i: ℕ, f: A → A, a: A):
     xs.get(i) = Some(a) → xs.update(i, f).get(i) = Some(f(a))
 {
     match xs generalizing (i) {
-        [] => λ e => false_elim(lookup_none_ne_some(a, e)),
+        [] => λ e => Option::none_ne_some(a, e, _),
         [x, ..t] with (ih) => match i {
-            0 => λ e => cong(λ (y: A) => Some(f(y)), x, a, lookup_some_injective(x, a, e)),
+            0 => λ e => cong(λ (y: A) => Some(f(y)), x, a, Option::some_inj(x, a, e)),
             k + 1 => ih(k),
         },
     }
@@ -723,7 +723,7 @@ theorem nth_update_none<A>(xs: List<A>, i: ℕ, f: A → A): xs.get(i) = None<A>
     match xs generalizing (i) {
         [] => λ _ => Refl(),
         [x, ..t] with (ih) => match i {
-            0 => λ e => false_elim(lookup_none_ne_some(x, e)),
+            0 => λ e => Option::none_ne_some(x, e, _),
             k + 1 => ih(k),
         },
     }
@@ -733,7 +733,7 @@ theorem update_nth_self<A>(xs: List<A>, i: ℕ, a: A): xs.get(i) = Some(a) → x
     match xs generalizing (i) {
         [] => λ _ => Refl(),
         [x, ..t] with (ih) => match i {
-            0 => λ e => cong_cons(a, x, t, t, lookup_some_injective(x, a, e), Refl()),
+            0 => λ e => cong_cons(a, x, t, t, Option::some_inj(x, a, e), Refl()),
             k + 1 => λ e => cong_fn(λ u => [x, ..u], ih(k, e)),
         },
     }
@@ -882,11 +882,11 @@ theorem pairwise_nth<A>(xs: List<A>, r: A → A → Sort, i, j: ℕ, a, b: A):
     Pairwise(xs, r) → i < j → xs.get(i) = Some(a) → xs.get(j) = Some(b) → r(a, b)
 {
     match xs generalizing (i, j) {
-        [] => λ _ _ e _ => false_elim(lookup_none_ne_some(a, e)),
+        [] => λ _ _ e _ => Option::none_ne_some(a, e, _),
         [x, ..t] with (ih) => match j {
             0 => λ _ h _ _ => false_elim(below_empty(i, h)),
             k + 1 => match i {
-                0 => λ u _ e q => { rw(-lookup_some_injective(x, a, e)); u.fst(b, nth_mem(t, k, b, q)) },
+                0 => λ u _ e q => { rw(-Option::some_inj(x, a, e)); u.fst(b, nth_mem(t, k, b, q)) },
                 l + 1 => λ u h => ih(l, k, u.snd, below_tail(l, k, h)),
             },
         },
@@ -1399,7 +1399,7 @@ theorem ext_nth<A>(xs, ys: List<A>): xs.len() = ys.len() → (∀ i < xs.len(), 
         [x, ..t] with (ih) => match ys {
             [] => λ p => false_elim(by omega),
             [y, ..u] =>
-                λ p h => cong_cons(x, y, t, u, lookup_some_injective(x, y, h(0, by omega)), ih(u, by omega, λ (i: ℕ, q: i < t.len()) => h(1 + i, by omega))),
+                λ p h => cong_cons(x, y, t, u, Option::some_inj(x, y, h(0, by omega)), ih(u, by omega, λ (i: ℕ, q: i < t.len()) => h(1 + i, by omega))),
         },
     }
 }

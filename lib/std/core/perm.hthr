@@ -257,7 +257,7 @@ theorem perm_update<A>(xs: List<A>, i: ℕ, x, v: A):
     xs.get(i) = Some(x) → Perm(A, [x, ..xs.update(i, λ (z: A) => v)], [v, ..xs])
 {
     match xs generalizing (i) {
-        [] => λ e => false_elim(lookup_none_ne_some(x, e)),
+        [] => λ e => Option::none_ne_some(x, e, _),
         [y, ..t] with (ih) => match i {
             0 =>
                 λ e => J(λ (a: A, q: y = a) => Perm(A, [a, v, ..t], [v, y, ..t]), PSwap(y, v, t), Option::some_inj(y, x, e)),
