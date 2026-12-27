@@ -351,7 +351,7 @@ namespace InsertionSort {
         p: Perm(A, [x, ..ys], out),
     ): out = insert(r, d, x, ys) {
         let u := insert(r, d, x, ys);
-        Sorted::perm_unique(r, o.partial, [x, ..ys], out, u, (v, p), (insert_sorted(r, d, Total::mk(o.total), x, ys, s), perm_of_picks(x, u, ys, insert_picks(r, d, x, ys))))
+        Sorted::perm_unique(r, o.partial, [x, ..ys], out, u, (v, p), (insert_sorted(r, d, o.total, x, ys, s), perm_of_picks(x, u, ys, insert_picks(r, d, x, ys))))
     }
 
     theorem insert_filter<A>(
@@ -491,7 +491,7 @@ namespace Lex {
     }
 
     fn preorder<A>(r: A → A → Sort, d: Relation::Preorder<A>(r)) → Relation::Preorder<List<A>>(Lex(r)) {
-        Relation::Preorder::mk(refl(r, d), trans(r, d))
+        Relation::Preorder { rel_refl: refl(r, d), rel_trans: trans(r, d) }
     }
 
     fn total_preorder<A>(
@@ -499,7 +499,11 @@ namespace Lex {
         d: Decidable<A>(r),
         o: Relation::TotalPreorder<A>(r),
     ) → Relation::TotalPreorder<List<A>>(Lex(r)) {
-        Relation::TotalPreorder::mk(preorder(r, o.pre), total(r, d, Total::mk(o.total)))
+        Relation::TotalPreorder {
+            rel_refl: refl(r, o.pre),
+            rel_trans: trans(r, o.pre),
+            rel_total: total(r, d, o.total),
+        }
     }
 
     fn linear_order<A>(
@@ -507,7 +511,12 @@ namespace Lex {
         d: Decidable<A>(r),
         o: Relation::LinearOrder<A>(r),
     ) → Relation::LinearOrder<List<A>>(Lex(r)) {
-        Relation::LinearOrder::mk(Relation::PartialOrder::mk(preorder(r, o.partial.pre), antisym(r, o.partial)), total(r, d, Total::mk(o.total)))
+        Relation::LinearOrder {
+            rel_refl: refl(r, o.partial.pre),
+            rel_trans: trans(r, o.partial.pre),
+            rel_antisym: antisym(r, o.partial),
+            rel_total: total(r, d, o.total),
+        }
     }
 
     inst fn test<A>({ r: A → A → Sort }, inst d: Decidable<A>(r), { xs, ys: List<A> }) → Decide<Lex(r, xs, ys)> {

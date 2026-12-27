@@ -230,7 +230,12 @@ namespace SInt {
     fn word_le(n: ℕ, x, y: SInt(n)) → Sort { x.Le(y) }
 
     inst fn linear_order(implicit n: ℕ) → Relation::LinearOrder<SInt(n)>(word_le(n)) {
-        Relation::LinearOrder::mk(Relation::PartialOrder::mk(Relation::Preorder::mk(λ x => ile_refl(x.toInt()), λ x y z h k => ile_trans(x.toInt(), y.toInt(), z.toInt(), h, k)), λ x y h k => toInt_inj(n, x, y, ile_antisym(x.toInt(), y.toInt(), h, k))), λ x y => ile_total(x.toInt(), y.toInt()))
+        Relation::LinearOrder {
+            rel_refl: λ x => ile_refl(x.toInt()),
+            rel_trans: λ x y z h k => ile_trans(x.toInt(), y.toInt(), z.toInt(), h, k),
+            rel_antisym: λ x y h k => toInt_inj(n, x, y, ile_antisym(x.toInt(), y.toInt(), h, k)),
+            rel_total: λ x y => ile_total(x.toInt(), y.toInt()),
+        }
     }
 }
 

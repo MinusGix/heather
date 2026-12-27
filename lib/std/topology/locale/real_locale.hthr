@@ -18,7 +18,7 @@ theorem QInterval::le_trans(a, b, c: QInterval, h: a.Le(b), g: b.Le(c)): a.Le(c)
 }
 
 inst fn interval_preorder() → Relation::Preorder<QInterval>(QInterval::Le) {
-    Relation::Preorder::mk(QInterval::le_refl, QInterval::le_trans)
+    Relation::Preorder { rel_refl: QInterval::le_refl, rel_trans: QInterval::le_trans }
 }
 
 fn QInterval::Holds(a: QInterval, x: Rat) → Sort { rLt(a.lo, x) ∧ rLt(x, a.hi) }

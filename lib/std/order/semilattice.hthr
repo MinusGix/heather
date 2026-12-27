@@ -9,6 +9,7 @@
 // and the rest that one expects of it, follows from them.
 export import std::algebra::order;
 import std::finite::set;
+import std::num::int;
 
 class JoinSemilattice<A: PartialOrder> {
     join: A → A → A,
@@ -64,8 +65,16 @@ namespace JoinSemilattice<K: JoinSemilattice> {
         K.le_trans(K.le_join_left(x, y), K.le_of_same(h))
     }
 
+    theorem le_iff_join(x, y: K): x <= y ↔ K.join(x, y) ≈ y { ⟨join_eq_right, le_of_join_eq⟩ }
+
+    theorem join_le_iff(x, y, z: K): K.join(x, y) <= z ↔ x <= z ∧ y <= z {
+        ⟨λ h => ⟨K.le_trans(K.le_join_left(x, y), h), K.le_trans(K.le_join_right(x, y), h)⟩, λ h => K.join_le(h.left, h.right)⟩
+    }
+
     theorem join_self(x: K): K.join(x, x) ≈ x { join_eq_right(K.le_refl(x)) }
 }
+
+register rw JoinSemilattice::join_congr;
 
 namespace MeetSemilattice<K: MeetSemilattice> {
     theorem meet_mono({ x, x2, y, y2: K }, h: x <= x2, g: y <= y2): K.meet(x, y) <= K.meet(x2, y2) {
@@ -96,8 +105,16 @@ namespace MeetSemilattice<K: MeetSemilattice> {
         K.le_trans(K.le_of_same(K.symm(h)), K.meet_le_right(x, y))
     }
 
+    theorem le_iff_meet(x, y: K): x <= y ↔ K.meet(x, y) ≈ x { ⟨meet_eq_left, le_of_meet_eq⟩ }
+
+    theorem le_meet_iff(x, y, z: K): z <= K.meet(x, y) ↔ z <= x ∧ z <= y {
+        ⟨λ h => ⟨K.le_trans(h, K.meet_le_left(x, y)), K.le_trans(h, K.meet_le_right(x, y))⟩, λ h => K.le_meet(h.left, h.right)⟩
+    }
+
     theorem meet_self(x: K): K.meet(x, x) ≈ x { meet_eq_left(K.le_refl(x)) }
 }
+
+register rw MeetSemilattice::meet_congr;
 
 // # Both together
 
@@ -113,6 +130,18 @@ theorem JoinSemilattice::bottom_join<K: JoinSemilattice + OrderBottom>(x: K): K.
     K.join_eq_right(K.bottom_le(x))
 }
 
+theorem JoinSemilattice::join_bottom<K: JoinSemilattice + OrderBottom>(x: K): K.join(x, K.bottom) ≈ x {
+    K.trans(K.join_comm(x, K.bottom), K.bottom_join(x))
+}
+
+theorem JoinSemilattice::top_join<K: JoinSemilattice + OrderTop>(x: K): K.join(K.top, x) ≈ K.top {
+    K.trans(K.join_comm(K.top, x), K.join_eq_right(K.le_top(x)))
+}
+
+theorem MeetSemilattice::bottom_meet<K: MeetSemilattice + OrderBottom>(x: K): K.meet(K.bottom, x) ≈ K.bottom {
+    K.meet_eq_left(K.bottom_le(x))
+}
+
 theorem MeetSemilattice::top_meet<K: MeetSemilattice + OrderTop>(x: K): K.meet(x, K.top) ≈ x {
     K.meet_eq_left(K.le_top(x))
 }
@@ -125,6 +154,39 @@ instance<K: Order + Max> JoinSemilattice<K> {
     le_join_left := K.le_max_left,
     le_join_right := K.le_max_right,
     join_le := λ x y z h g => K.max_le(h, g),
+}
+
+instance JoinSemilattice<ℕ> {
+    join := max,
+    le_join_left := le_max_l,
+    le_join_right := le_max_r,
+    join_le := λ x y z h g => max_le(x, y, z, h, g),
+}
+
+instance MeetSemilattice<ℕ> {
+    meet := min,
+    meet_le_left := min_le_l,
+    meet_le_right := min_le_r,
+    le_meet := λ x y z h g => le_min(x, y, z, h, g),
+}
+
+instance OrderBottom<ℕ> {
+    bottom := 0,
+    bottom_le := le_base,
+}
+
+instance JoinSemilattice<Int> {
+    join := imax,
+    le_join_left := ile_max_l,
+    le_join_right := ile_max_r,
+    join_le := λ x y z h g => imax_le(x, y, z, h, g),
+}
+
+instance MeetSemilattice<Int> {
+    meet := imin,
+    meet_le_left := imin_le_l,
+    meet_le_right := imin_le_r,
+    le_meet := λ x y z h g => ile_min(x, y, z, h, g),
 }
 
 // What is said about sets alone says `⊆`. For what holds in every order, that is `<=`.

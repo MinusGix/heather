@@ -8,7 +8,12 @@ namespace BitVec {
     fn word_le(n: ℕ, x, y: BitVec(n)) → Sort { x.unsigned_le(y) }
 
     inst fn linear_order(implicit n: ℕ) → Relation::LinearOrder<BitVec(n)>(word_le(n)) {
-        Relation::LinearOrder::mk(Relation::PartialOrder::mk(Relation::Preorder::mk(λ x => le_refl(x.toNat()), λ x y z h k => le_trans(x.toNat(), y.toNat(), z.toNat(), h, k)), λ x y h k => toNat_inj(x, y, le_antisym(x.toNat(), y.toNat(), h, k))), λ x y => le_total(x.toNat(), y.toNat()))
+        Relation::LinearOrder {
+            rel_refl: λ x => le_refl(x.toNat()),
+            rel_trans: λ x y z h k => le_trans(x.toNat(), y.toNat(), z.toNat(), h, k),
+            rel_antisym: λ x y h k => toNat_inj(x, y, le_antisym(x.toNat(), y.toNat(), h, k)),
+            rel_total: λ x y => le_total(x.toNat(), y.toNat()),
+        }
     }
 }
 
