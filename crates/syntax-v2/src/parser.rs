@@ -1942,6 +1942,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                         && (infix(self.kind()).is_some() && self.kind() != Arrow
                             || self.kind() == LParen && !self.typed_binder_group()
                             || self.kind() == Invalid && (self.inverse() || self.transposed() || self.symbol_infix(0).is_some())
+                            || self.kind() == LBrace && (!stack.is_empty() || matches!(context, Context::Value | Context::WhileGuard | Context::Capture))
                             || matches!(self.kind(), Pipe | Then | Compose | Concat | Approx | LBracket | Scope
                                 | Assign | Dot | RParen | Comma | RBracket | RAngle | Semi | Question | RBrace | FormatMiddle | FormatEnd))
                     {

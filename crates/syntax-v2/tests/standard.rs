@@ -290,3 +290,11 @@ fn nested_namespace_paths() {
         assert!(err.expected.contains(why), "{bad}: expected {why:?}, got {:?}", err.expected);
     }
 }
+
+#[test]
+fn ascription_before_lbrace_round_trips() {
+    round_trip("theorem id_nil<A>(): (Nil: List<A>) = (Nil: List<A>) { Refl() }");
+    round_trip("theorem empty_arrow<A>(xs: List<A>): xs = ([]: List<A>) -> xs = [] { Refl() }");
+    round_trip("fn pick(b: Bool) -> Nat { if (b: Bool) { 1 } else { 0 } }");
+    round_trip("fn inspect(b: Bool) -> Nat { match (b: Bool) { true => 1, false => 0 } }");
+}

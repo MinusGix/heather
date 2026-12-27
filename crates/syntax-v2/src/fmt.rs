@@ -566,6 +566,24 @@ impl<'a> Printer<'a> {
         (self.ast[name.kind] == ":").then_some((value, ty))
     }
 
+    // `a == (Nil: T) -> b` parses `(Nil: T) -> b` as a Pi type unless grouped,
+    // since `[]` prints as the identifier `Nil`.
+    fn ends_with_ident_ascription(&self, mut id: ExprId) -> bool {
+        loop {
+            if let Some((value, _)) = self.ascription(id) {
+                return matches!(&self.ast[value].kind, Expr::Path(p) if p.len() == 1)
+                    || matches!(self.ast[value].kind, Expr::Hole(_));
+            }
+            id = match &self.ast[id].kind {
+                Expr::Binary(_, _, r) | Expr::Unary(_, r) => *r,
+                Expr::Call(f, args) if let [_, r] = args.as_slice()
+                    && let Expr::Path(p) = &self.ast[*f].kind && let [op] = p.as_slice()
+                    && matches!(self.ast[op.kind], "|-" | ".." | "∙" | "⊓" | "⊔" | "<<" | ">>" | "|" | "&" | "⊕" | "^" | "×" | "∈" | "∪" | "∩" | "∖" | "⊆" | "Same") => r.kind.value,
+                _ => return false,
+            };
+        }
+    }
+
     // Group nodes already record every precedence override. Mirror the parser's
     // explicit stack for unbounded Pratt chains, recursing only on guarded forms.
     // Actions are printed where they stand, not where they run.
@@ -698,6 +716,9 @@ impl<'a> Printer<'a> {
                         crate::Unary::Neg => "-", crate::Unary::Not => "!", crate::Unary::Explicit => "@",
                     });
                     todo.push(E(*x));
+                }
+                Binary(op, l, r) if *op == crate::Binary::Arrow && self.ends_with_ident_ascription(*l) => {
+                    todo.extend([S("("), E(*l), S(")"), S(operator(*op)), E(*r)]);
                 }
                 Binary(op, l, r) => todo.extend([E(*l), S(operator(*op)), E(*r)]),
                 Project(x, n) => todo.extend([E(*x), S("."), S(self.ast[n.kind])]),
