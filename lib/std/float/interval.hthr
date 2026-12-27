@@ -470,14 +470,13 @@ theorem DyadicInterval::of_rat_by_has(
     DyadicInterval::has_respects(DyadicInterval::of_rat_by(op, q, p), rmul(Rat::of_int(q.num), Rat::of_int(rd(q)).recip()), q, DyadicInterval::fraction(q), law(DyadicInterval::of_int(q.num), DyadicInterval::of_int(rd(q)).recip(p), p, Rat::of_int(q.num), Rat::of_int(rd(q)).recip(), DyadicInterval::of_int_has(q.num), DyadicInterval::recip_has(DyadicInterval::of_int(rd(q)), p, Rat::of_int(rd(q)), DyadicInterval::of_int_has(rd(q)))))
 }
 
-theorem DyadicInterval::npow_has(
-    I: DyadicInterval, n, p: ℕ, x: Rat,
-    h: I.has(x),
-): I.npow(n, p).has(std::num::rat::npow(x, n)) {
+theorem DyadicInterval::npow_has(I: DyadicInterval, n, p: ℕ, x: Rat, h: I.has(x)):
+    I.npow(n, p).has(std::num::rat::core::npow(x, n))
+{
     match n {
         0 => DyadicInterval::of_int_has(OfNat(1)),
         k + 1 with (ih) =>
-            DyadicInterval::mul_has(I.npow(k, p), I, p, std::num::rat::npow(x, k), x, ih, h),
+            DyadicInterval::mul_has(I.npow(k, p), I, p, std::num::rat::core::npow(x, k), x, ih, h),
     }
 }
 
@@ -488,15 +487,15 @@ theorem DyadicInterval::succ_bound(n, m: ℕ, h: n <= m + 1): n <= 1 + m { by om
 theorem DyadicInterval::pow_pick(
     u, s: DyadicInterval, p: ℕ, x: Rat, m, n: ℕ,
     h: u.has(x),
-    g: s.has(std::num::rat::npow(x, m)),
+    g: s.has(std::num::rat::core::npow(x, m)),
     lo: m <= n,
     hi: n <= m + 1,
     odd: Bool,
-): leb(1 + m, n) = odd → select(odd, s.mul(u, p), s).has(std::num::rat::npow(x, n)) {
+): leb(1 + m, n) = odd → select(odd, s.mul(u, p), s).has(std::num::rat::core::npow(x, n)) {
     match odd {
         true => λ (e: leb(1 + m, n)) => {
             rw(-le_antisym(1 + m, n, le_of_leb(1 + m, n, e), DyadicInterval::succ_bound(n, m, hi)));
-            DyadicInterval::mul_has(s, u, p, std::num::rat::npow(x, m), x, g, h)
+            DyadicInterval::mul_has(s, u, p, std::num::rat::core::npow(x, m), x, g, h)
         },
         false => λ (e: leb(1 + m, n) = false) => {
             rw(-le_antisym(m, n, lo, nat_lower_le(n, m, lt_of_not_le(n, 1 + m, not_le_of_leb(1 + m, n, e)))));
@@ -508,17 +507,16 @@ theorem DyadicInterval::pow_pick(
 theorem DyadicInterval::pow_step_has(
     u: DyadicInterval, n: ℕ, r: DyadicInterval, p: ℕ, x: Rat,
     h: u.has(x),
-    g: r.has(std::num::rat::npow(x, n.half())),
-): u.pow_step(n, r, p).has(std::num::rat::npow(x, n)) {
+    g: r.has(std::num::rat::core::npow(x, n.half())),
+): u.pow_step(n, r, p).has(std::num::rat::core::npow(x, n)) {
     let k := n.half();
-    let y := std::num::rat::npow(x, k);
-    DyadicInterval::pow_pick(u, r.mul(r, p), p, x, k + k, n, h, DyadicInterval::has_respects(r.mul(r, p), rmul(y, y), std::num::rat::npow(x, k + k), same_sym(std::num::rat::npow(x, k + k), rmul(y, y), npow_add(x, k, k)), DyadicInterval::mul_has(r, r, p, y, y, g, g)), half_add_le(n), le_succ_half_add(n), leb(1 + (k + k), n), Refl())
+    let y := std::num::rat::core::npow(x, k);
+    DyadicInterval::pow_pick(u, r.mul(r, p), p, x, k + k, n, h, DyadicInterval::has_respects(r.mul(r, p), rmul(y, y), std::num::rat::core::npow(x, k + k), same_sym(std::num::rat::core::npow(x, k + k), rmul(y, y), npow_add(x, k, k)), DyadicInterval::mul_has(r, r, p, y, y, g, g)), half_add_le(n), le_succ_half_add(n), leb(1 + (k + k), n), Refl())
 }
 
-theorem DyadicInterval::pow_sq_has(
-    I: DyadicInterval, n, fuel, p: ℕ, x: Rat,
-    h: I.has(x),
-): I.pow_sq(n, fuel, p).has(std::num::rat::npow(x, n)) {
+theorem DyadicInterval::pow_sq_has(I: DyadicInterval, n, fuel, p: ℕ, x: Rat, h: I.has(x)):
+    I.pow_sq(n, fuel, p).has(std::num::rat::core::npow(x, n))
+{
     match fuel generalizing (n) {
         0 => DyadicInterval::npow_has(I, n, p, x, h),
         f + 1 with (ih) => match n {
@@ -532,7 +530,7 @@ theorem DyadicInterval::pow_sq_has(
 theorem DyadicInterval::pow_has(
     I: DyadicInterval, n, p: ℕ, x: Rat,
     h: I.has(x),
-): I.pow(n, p).has(std::num::rat::npow(x, n)) {
+): I.pow(n, p).has(std::num::rat::core::npow(x, n)) {
     DyadicInterval::pow_sq_has(I, n, n, p, x, h)
 }
 

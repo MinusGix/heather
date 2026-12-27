@@ -1,0 +1,39 @@
+// Decimal and hexadecimal rational literal representations.
+import self::core;
+
+fn scaled(base: ℕ, positive: 1 <= base, mant: ℕ, exp: Int) → Rat {
+    Rat::mk(OfNat(mul(mant, pow(base, exp.pos_part()))), pow(base, exp.neg_part()).pred())
+}
+
+struct Decimal {
+    mant: ℕ,
+    exp: Int,
+}
+
+struct HexFloat {
+    mant: ℕ,
+    exp: Int,
+}
+
+fn decimal_lit(mant, up, down: ℕ) → Decimal { Decimal::mk(mant, isub(OfNat(up), OfNat(down))) }
+
+fn hex_lit(mant, up, down: ℕ) → HexFloat { HexFloat::mk(mant, isub(OfNat(up), OfNat(down))) }
+
+theorem ten_positive(): 1 <= 10 { by omega }
+
+theorem two_positive(): 1 <= 2 { by omega }
+
+fn decimal_rat(d: Decimal) → Rat { scaled(10, ten_positive, d.mant, d.exp) }
+
+fn hex_rat(d: HexFloat) → Rat { scaled(2, two_positive, d.mant, d.exp) }
+
+fn inexact() → Bool { false }
+
+struct DecimalLiteral<A> {
+    ofDecimal: Decimal → A,
+    exact: Decimal → Bool,
+}
+
+struct HexLiteral<A>(ok: HexFloat → Sort) {
+    ofHex: (h: HexFloat) → ok(h) → A,
+}

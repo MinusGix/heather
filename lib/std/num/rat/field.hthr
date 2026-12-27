@@ -125,7 +125,7 @@ inst fn Rat::apart_test({ x, y: Rat }) → Decide<Apart(x, y)> {
 inst fn Rat::archimedean → Archimedean<Rat> {
     Archimedean {
         below_nat: λ x => {
-            let near := std::num::rat::archimedean(x);
+            let near := std::num::rat::grid::archimedean(x);
             ⟨near.index, near.proof⟩
         },
     }

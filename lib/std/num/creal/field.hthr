@@ -29,7 +29,7 @@ theorem CReal::pos_of_mul_pos(
         have product: Rat::Same(p.value.at(n), rmul(x.at(i), y.at(i))) := { rw(-at_i); p.law(n) };
         have high: Rat::Le(inv_succ(h.k), rmul(x.at(i), y.at(i))) :=
             rle_respects(_, _, _, _, same_refl(_), product, cpositive_sample(p.value, h, n, by omega));
-        have low: std::num::rat::Positive(x.at(i)) := clt_sample(czero(), x, hx, i, by omega);
+        have low: std::num::rat::core::Positive(x.at(i)) := clt_sample(czero(), x, hx, i, by omega);
         le_of_same_of_le(_, _, _, rzero_add(_), le_of_mul_le_bounded(_, _, h.k, l, low, below, high))
     })
 }

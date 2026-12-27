@@ -342,10 +342,10 @@ theorem sqrt::rounded<K: OrderedField>(
 }
 
 theorem CReal::of_rat::root_floor(q: Rat, n: ℕ):
-    RootBelow(CReal::of_rat(q.abs()), CReal::of_rat(std::num::rat::root_floor(q, n)), CReal::of_rat(inv_pow2(n)))
+    RootBelow(CReal::of_rat(q.abs()), CReal::of_rat(std::num::rat::core::root_floor(q, n)), CReal::of_rat(inv_pow2(n)))
 {
     let K := CReal::field;
-    let r := std::num::rat::root_floor(q, n);
+    let r := std::num::rat::core::root_floor(q, n);
     let e := inv_pow2(n);
     have ⟨low, high⟩ := root_floor_spec(q, n);
     have sum: CReal::of_rat((r + e) * (r + e)) ≈ (CReal::of_rat(r) + CReal::of_rat(e)) * (CReal::of_rat(r) + CReal::of_rat(e)) :=

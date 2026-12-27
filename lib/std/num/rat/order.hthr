@@ -1,0 +1,1141 @@
+// Derived ring, order, absolute value, reciprocal, power, and distance lemmas for `Rat`.
+import self::core;
+
+// Additive and ring identities.
+theorem rsub_add_cancel(x, y: Rat): Rat::Same(radd(rsub(x, y), y), x) { by abel }
+
+theorem add_sub_cancel_l(x, y: Rat): Rat::Same(rsub(radd(x, y), x), y) { by abel }
+
+theorem add_sub_self(x, y: Rat): Rat::Same(radd(x, rsub(y, x)), y) { by abel }
+
+theorem radd_left_comm(x, y, z: Rat): Rat::Same(radd(x, radd(y, z)), radd(y, radd(x, z))) { by abel }
+
+theorem mul_same_r(a, b, c: Rat, h: Rat::Same(a, b)): Rat::Same(rmul(a, c), rmul(b, c)) {
+    rmul_respects(a, b, c, c, h, same_refl(c))
+}
+
+theorem mul_sub(a, b, c: Rat): Rat::Same(rmul(a, rsub(b, c)), rsub(rmul(a, b), rmul(a, c))) { by ring }
+
+theorem sub_mul(a, b, c: Rat): Rat::Same(rmul(rsub(a, b), c), rsub(rmul(a, c), rmul(b, c))) { by ring }
+
+theorem sub_add_sub(x, y, z: Rat): Rat::Same(radd(rsub(x, y), rsub(y, z)), rsub(x, z)) { by abel }
+
+theorem neg_sub_neg(x, y: Rat): Rat::Same(rsub(rneg(x), rneg(y)), rneg(rsub(x, y))) { by abel }
+
+theorem neg_sub(x, y: Rat): Rat::Same(rneg(rsub(x, y)), rsub(y, x)) { by abel }
+
+theorem restore_product(x, y: Rat): Rat::Same(rneg(rmul(x, rneg(y))), rmul(x, y)) { by ring }
+
+theorem product_exchange(a, b, c, d: Rat): Rat::Same(rmul(rmul(a, b), rmul(c, d)), rmul(rmul(a, c), rmul(b, d))) {
+    by ring
+}
+
+theorem add_add_add_comm(a, b, c, d: Rat): Rat::Same(radd(radd(a, b), radd(c, d)), radd(radd(a, c), radd(b, d))) {
+    by abel
+}
+
+theorem add_add_add_comm3(a, b, c, d, e, f: Rat):
+    Rat::Same(radd(radd(radd(a, b), radd(c, d)), radd(e, f)), radd(radd(radd(a, c), e), radd(radd(b, d), f)))
+{
+    by abel
+}
+
+theorem add_sub_add(a, b, c, d: Rat): Rat::Same(rsub(radd(a, b), radd(c, d)), radd(rsub(a, c), rsub(b, d))) {
+    by abel
+}
+
+theorem mul_sub_mul(a, b, c, d: Rat):
+    Rat::Same(rsub(rmul(a, b), rmul(c, d)), radd(rmul(a, rsub(b, d)), rmul(d, rsub(a, c))))
+{
+    by ring
+}
+
+theorem mul_add_twice(m, p, q: Rat):
+    Rat::Same(radd(rmul(m, radd(p, q)), rmul(m, radd(p, q))), radd(radd(rmul(m, p), rmul(m, p)), radd(rmul(m, q), rmul(m, q))))
+{
+    by ring
+}
+
+theorem unit_plus(u, q: Rat): Rat::Same(rmul(radd(rone(), u), q), radd(q, rmul(u, q))) { by ring }
+
+theorem unit_minus(u, q: Rat): Rat::Same(rmul(rsub(rone(), u), q), rsub(q, rmul(u, q))) { by ring }
+
+theorem twice_factor(a: Rat): Rat::Same(radd(a, a), rmul(Rat::of_int(OfNat(2)), a)) {
+    calc {
+        Rat::Same(radd(a, a), rmul(radd(rone(), rone()), a)) := by ring,
+        Rat::Same(_, rmul(Rat::of_int(iadd(OfNat(1), OfNat(1))), a)) :=
+            mul_same_r(_, _, a, same_sym(_, _, of_int_add(OfNat(1), OfNat(1)))),
+    }
+}
+
+theorem two_add_of_nat(n: ℕ): Rat::Same(radd(radd(rone(), rone()), Rat::of_int(OfNat(n))), Rat::of_int(OfNat(n + 2))) {
+    calc {
+        Rat::Same(radd(radd(rone(), rone()), Rat::of_int(OfNat(n))), radd(Rat::of_int(OfNat(2)), Rat::of_int(OfNat(n)))) :=
+            radd_respects(_, _, _, _, same_sym(_, _, of_int_add(OfNat(1), OfNat(1))), same_refl(_)),
+        Rat::Same(_, Rat::of_int(OfNat(2 + n))) := same_sym(_, _, of_int_add(OfNat(2), OfNat(n))),
+        Rat::Same(_, Rat::of_int(OfNat(n + 2))) := of_int_respects(OfNat(2 + n), OfNat(n + 2), cong_ofnat(2 + n, n + 2, add_comm(2, n))),
+    }
+}
+
+// Order, subtraction, and linear estimates.
+theorem rwlog_le(
+    P: Rat → Rat → Sort,
+    swap: (a: Rat) → (b: Rat) → P(a, b) → P(b, a),
+    ordered: (a: Rat) → (b: Rat) → Rat::Le(a, b) → P(a, b),
+    m, n: Rat,
+): P(m, n) {
+    match rle_total(m, n) {
+        Inl(h) => ordered(m, n, h),
+        Inr(h) => swap(n, m, ordered(n, m, h)),
+    }
+}
+
+theorem rwlog_nonneg(P: Rat → Sort, step: (a: Rat) → P(rneg(a)) → P(a), nn: (a: Rat) → NonNeg(a) → P(a), x: Rat): P(x) {
+    match rle_total(rzero(), x) {
+        Inl(h) => nn(x, h),
+        Inr(h) => step(x, nn(rneg(x), neg_le(x, rzero(), h))),
+    }
+}
+
+theorem sub_le_sub_r(x, a, b: Rat, h: Rat::Le(a, b)): Rat::Le(rsub(a, x), rsub(b, x)) { by linarith }
+
+theorem sub_lt_sub_r(x, a, b: Rat, h: Rat::Lt(a, b)): Rat::Lt(rsub(a, x), rsub(b, x)) { by linarith }
+
+theorem sub_le_sub_l(x, a, b: Rat, h: Rat::Le(a, b)): Rat::Le(rsub(x, b), rsub(x, a)) { by linarith }
+
+theorem sub_lt_sub_l(x, a, b: Rat, h: Rat::Lt(a, b)): Rat::Lt(rsub(x, b), rsub(x, a)) { by linarith }
+
+theorem sub_le_sub(a, b, c, d: Rat, h: Rat::Le(a, b), g: Rat::Le(c, d)): Rat::Le(rsub(a, d), rsub(b, c)) { by linarith }
+
+theorem le_of_sub_le_sub_r(x, a, b: Rat, h: Rat::Le(rsub(a, x), rsub(b, x))): Rat::Le(a, b) { by linarith }
+
+theorem le_of_sub_le_sub_l(x, a, b: Rat, h: Rat::Le(rsub(x, b), rsub(x, a))): Rat::Le(a, b) { by linarith }
+
+theorem le_add_nonneg(x, y: Rat, h: NonNeg(y)): Rat::Le(x, radd(x, y)) {
+    have hy: Rat::Le(rzero(), y) := h;
+    by linarith
+}
+
+theorem add_nonneg(x, y: Rat, h: NonNeg(x), g: NonNeg(y)): NonNeg(radd(x, y)) {
+    have hx: Rat::Le(rzero(), x) := h;
+    have hy: Rat::Le(rzero(), y) := g;
+    (by linarith: Rat::Le(rzero(), radd(x, y)))
+}
+
+theorem add_pos(x, y: Rat, h: Positive(x), g: Positive(y)): Positive(radd(x, y)) {
+    have hx: Rat::Lt(rzero(), x) := h;
+    have hy: Rat::Lt(rzero(), y) := g;
+    (by linarith: Rat::Lt(rzero(), radd(x, y)))
+}
+
+theorem sub_nonneg(x, y: Rat, h: Rat::Le(y, x)): NonNeg(rsub(x, y)) { (by linarith: Rat::Le(rzero(), rsub(x, y))) }
+
+theorem sub_pos(x, y: Rat, h: Rat::Lt(y, x)): Positive(rsub(x, y)) { (by linarith: Rat::Lt(rzero(), rsub(x, y))) }
+
+theorem add_strict(x, y: Rat, h: Positive(y)): Rat::Lt(x, radd(x, y)) {
+    have hy: Rat::Lt(rzero(), y) := h;
+    by linarith
+}
+
+theorem rsub_le_of_le_add(a, b, c: Rat, h: Rat::Le(a, radd(b, c))): Rat::Le(rsub(a, b), c) { by linarith }
+
+theorem sub_bound_lower(a, q, e: Rat, h: Rat::Le(q, radd(a, e))): Rat::Le(rsub(q, e), a) { by linarith }
+
+theorem strict_sub_compare(x, y, a, b: Rat, h: Rat::Lt(rsub(x, y), rsub(a, b)), p: Rat::Le(y, b)): Rat::Lt(x, a) {
+    by linarith
+}
+
+theorem neg_gap(a, b, g: Rat, h: Rat::Le(radd(a, g), b)): Rat::Le(radd(rneg(b), g), rneg(a)) { by linarith }
+
+theorem le_add_shift(
+    a, q, e, r, f: Rat,
+    d: Rat::Le(a, radd(q, radd(e, r))),
+    s: Rat::Le(e, f),
+): Rat::Le(a, radd(radd(q, r), f)) {
+    by linarith
+}
+
+theorem sub_le_shift(
+    a, q, e, r, f: Rat,
+    d: Rat::Le(q, radd(a, radd(r, e))),
+    s: Rat::Le(e, f),
+): Rat::Le(rsub(q, r), radd(a, f)) {
+    by linarith
+}
+
+theorem le_of_close_gap(
+    a, x, b, y, e, q: Rat,
+    h: Rat::Le(x, radd(a, e)),
+    g: Rat::Le(b, radd(y, e)),
+    gap: Rat::Le(radd(a, radd(q, radd(e, e))), b),
+): Rat::Le(radd(x, q), y) {
+    by linarith
+}
+
+theorem le_of_double_le(x, y: Rat, h: Rat::Le(radd(x, x), radd(y, y))): Rat::Le(x, y) {
+    rle_of_not_lt(y, x, λ (l: Rat::Lt(y, x)) => not_le_of_lt(radd(y, y), radd(x, x), by linarith, h))
+}
+
+theorem strict_double(x, y: Rat, h: Rat::Lt(radd(x, x), radd(y, y))): Rat::Lt(x, y) {
+    rlt_of_not_le(x, y, λ (p: Rat::Le(y, x)) => not_le_of_lt(radd(x, x), radd(y, y), h, by linarith))
+}
+
+// Absolute value and triangle estimates.
+theorem rle_abs(x: Rat): Rat::Le(x, x.abs()) { imul_le_mono_r(x.num, x.num.abs(), rd(x), le_abs(x.num), rd_nonneg(x)) }
+
+theorem rneg_le_abs(x: Rat): Rat::Le(rneg(x), x.abs()) {
+    imul_le_mono_r(int_neg(x.num), x.num.abs(), rd(x), neg_le_abs(x.num), rd_nonneg(x))
+}
+
+theorem rabs_of_nonneg(x: Rat, h: NonNeg(x)): Rat::Same(x.abs(), x) {
+    same_of_parts(x.abs(), x, abs_of_nonneg(x.num, num_nonneg(x, h)), Refl())
+}
+
+theorem abs_of_nonpos(x: Rat, h: Rat::Le(x, rzero())): Rat::Same(x.abs(), rneg(x)) {
+    calc {
+        Rat::Same(x.abs(), rneg(x).abs()) := same_sym(_, _, rabs_neg(x)),
+        Rat::Same(_, rneg(x)) := rabs_of_nonneg(rneg(x), neg_le(x, rzero(), h)),
+    }
+}
+
+theorem rabs_cases(x: Rat): NonNeg(x) ∧ Rat::Same(x.abs(), x) ∨ Negative(x) ∧ Rat::Same(x.abs(), rneg(x)) {
+    match rle_dec(rzero(), x) {
+        Inl(h) => Inl(⟨h, rabs_of_nonneg(x, h)⟩),
+        Inr(h) =>
+            Inr(⟨rlt_of_not_le(x, rzero(), h), abs_of_nonpos(x, rle_of_lt(x, rzero(), rlt_of_not_le(x, rzero(), h)))⟩),
+    }
+}
+
+theorem abs_le(x, y: Rat, lo: Rat::Le(rneg(y), x), hi: Rat::Le(x, y)): Rat::Le(x.abs(), y) {
+    match rabs_cases(x) {
+        Inl(p) => le_of_same_of_le(x.abs(), x, y, p.right, hi),
+        Inr(p) =>
+            le_of_same_of_le(x.abs(), rneg(x), y, p.right, le_of_le_of_same(rneg(x), rneg(rneg(y)), y, neg_le(rneg(y), x, lo), rneg_neg(y))),
+    }
+}
+
+theorem neg_abs_le(x: Rat): Rat::Le(rneg(x.abs()), x) {
+    have h := rneg_le_abs(x);
+    by linarith
+}
+
+theorem abs_triangle(x, y: Rat): Rat::Le(radd(x, y).abs(), radd(x.abs(), y.abs())) {
+    have hx := rle_abs(x);
+    have hy := rle_abs(y);
+    have nx := neg_abs_le(x);
+    have ny := neg_abs_le(y);
+    abs_le(radd(x, y), radd(x.abs(), y.abs()), by linarith, by linarith)
+}
+
+theorem abs_sub_self(x: Rat): Rat::Same(rsub(x, x).abs(), rzero()) { abs_respects(rsub(x, x), rzero(), radd_neg(x)) }
+
+theorem abs_sub_comm(x, y: Rat): Rat::Same(rsub(x, y).abs(), rsub(y, x).abs()) {
+    calc {
+        Rat::Same(rsub(x, y).abs(), rneg(rsub(x, y)).abs()) := same_sym(_, _, rabs_neg(rsub(x, y))),
+        Rat::Same(_, rsub(y, x).abs()) := abs_respects(rneg(rsub(x, y)), rsub(y, x), neg_sub(x, y)),
+    }
+}
+
+theorem abs_neg_sub_neg(x, y: Rat): Rat::Same(rsub(rneg(x), rneg(y)).abs(), rsub(x, y).abs()) {
+    calc {
+        Rat::Same(rsub(rneg(x), rneg(y)).abs(), rneg(rsub(x, y)).abs()) := abs_respects(_, _, neg_sub_neg(x, y)),
+        Rat::Same(_, rsub(x, y).abs()) := rabs_neg(rsub(x, y)),
+    }
+}
+
+theorem dist_triangle(x, y, z: Rat): Rat::Le(rsub(x, z).abs(), radd(rsub(x, y).abs(), rsub(y, z).abs())) {
+    calc {
+        Rat::Same(rsub(x, z).abs(), radd(rsub(x, y), rsub(y, z)).abs()) :=
+            same_sym(_, _, abs_respects(_, _, sub_add_sub(x, y, z))),
+        Rat::Le(_, radd(rsub(x, y).abs(), rsub(y, z).abs())) := abs_triangle(rsub(x, y), rsub(y, z)),
+    }
+}
+
+theorem neg_nonpos_of_pos(x: Rat, h: Positive(x)): Rat::Le(rneg(x), rzero()) {
+    have hx: Rat::Lt(rzero(), x) := h;
+    by linarith
+}
+
+theorem abs_le_of_between(x, y: Rat, l: Rat::Le(rneg(y), x), p: Rat::Le(x, rzero())): Rat::Le(x.abs(), y) {
+    le_of_same_of_le(x.abs(), rneg(x), y, abs_of_nonpos(x, p), le_of_le_of_same(rneg(x), rneg(rneg(y)), y, neg_le(rneg(y), x, l), rneg_neg(y)))
+}
+
+theorem abs_between_neg(
+    x, m, y: Rat,
+    p: Positive(m),
+    l: Rat::Le(rneg(y), x),
+    h: Rat::Le(x, rneg(m)),
+): Rat::Le(m, x.abs()) ∧ Rat::Le(x.abs(), y) {
+    have pm: Rat::Lt(rzero(), m) := p;
+    have nr := rneg_le_abs(x);
+    ⟨by linarith, abs_le_of_between(x, y, l, by linarith)⟩
+}
+
+theorem slopes_nonneg(u: Rat, h: NonNeg(u), p: Rat::Le(u, rone())): NonNeg(rsub(rone(), u)) ∧ NonNeg(radd(rone(), u)) {
+    have hu: Rat::Le(rzero(), u) := h;
+    have ho: Rat::Le(rzero(), rone()) := of_nat_nonneg(1);
+    ⟨(by linarith: Rat::Le(rzero(), rsub(rone(), u))), (by linarith: Rat::Le(rzero(), radd(rone(), u)))⟩
+}
+
+theorem le_abs_of_add_le_zero(a, g: Rat, h: Rat::Le(radd(a, g), rzero())): Rat::Le(g, a.abs()) {
+    have nr := rneg_le_abs(a);
+    by linarith
+}
+
+theorem le_abs_of_zero_add_le(a, g: Rat, h: Rat::Le(radd(rzero(), g), a)): Rat::Le(g, a.abs()) {
+    have la := rle_abs(a);
+    by linarith
+}
+
+theorem le_add_of_dist(a, b, e: Rat, h: Rat::Le(rsub(a, b).abs(), e)): Rat::Le(a, radd(b, e)) {
+    have la := rle_abs(rsub(a, b));
+    by linarith
+}
+
+theorem dist_le_of_le_add(
+    a, b, c: Rat,
+    h: Rat::Le(a, radd(b, c)),
+    g: Rat::Le(b, radd(a, c)),
+): Rat::Le(rsub(a, b).abs(), c) {
+    abs_le(rsub(a, b), c, by linarith, by linarith)
+}
+
+theorem dist_join(
+    a, b, c, u, v: Rat,
+    h: Rat::Le(rsub(a, b).abs(), u),
+    g: Rat::Le(rsub(b, c).abs(), v),
+): Rat::Le(rsub(a, c).abs(), radd(u, v)) {
+    have tri := dist_triangle(a, b, c);
+    by linarith
+}
+
+theorem dist_three(
+    a, b, c, d, u, v, w: Rat,
+    h: Rat::Le(rsub(a, b).abs(), u),
+    g: Rat::Le(rsub(b, c).abs(), v),
+    p: Rat::Le(rsub(c, d).abs(), w),
+): Rat::Le(rsub(a, d).abs(), radd(radd(u, v), w)) {
+    dist_join(a, c, d, radd(u, v), w, dist_join(a, b, c, u, v, h, g), p)
+}
+
+theorem dist_reverse(a, b, u: Rat, h: Rat::Le(rsub(a, b).abs(), u)): Rat::Le(rsub(b, a).abs(), u) {
+    le_of_same_of_le(rsub(b, a).abs(), rsub(a, b).abs(), u, abs_sub_comm(b, a), h)
+}
+
+theorem dist_add_le(
+    a, b, c, d, u, v: Rat,
+    h: Rat::Le(rsub(a, c).abs(), u),
+    g: Rat::Le(rsub(b, d).abs(), v),
+): Rat::Le(rsub(radd(a, b), radd(c, d)).abs(), radd(u, v)) {
+    calc {
+        Rat::Same(rsub(radd(a, b), radd(c, d)).abs(), radd(rsub(a, c), rsub(b, d)).abs()) :=
+            abs_respects(_, _, add_sub_add(a, b, c, d)),
+        Rat::Le(_, radd(rsub(a, c).abs(), rsub(b, d).abs())) := abs_triangle(rsub(a, c), rsub(b, d)),
+        Rat::Le(_, radd(u, v)) := by linarith,
+    }
+}
+
+theorem product_bound(
+    x, y, m, e: Rat,
+    h: Rat::Le(x.abs(), m),
+    g: Rat::Le(y.abs(), e),
+): Rat::Le(rmul(x, y).abs(), rmul(m, e)) {
+    calc {
+        Rat::Same(rmul(x, y).abs(), rmul(x.abs(), y.abs())) := rabs_mul(x, y),
+        Rat::Le(_, rmul(m, e)) := mul_le_mul(x.abs(), m, y.abs(), e, h, g, rabs_nonneg(x), rabs_nonneg(y)),
+    }
+}
+
+theorem dist_mul_le(
+    a, b, c, d, m, e: Rat,
+    ha: Rat::Le(a.abs(), m),
+    hd: Rat::Le(d.abs(), m),
+    h: Rat::Le(rsub(b, d).abs(), e),
+    g: Rat::Le(rsub(a, c).abs(), e),
+): Rat::Le(rsub(rmul(a, b), rmul(c, d)).abs(), radd(rmul(m, e), rmul(m, e))) {
+    have p1 := product_bound(a, rsub(b, d), m, e, ha, h);
+    have p2 := product_bound(d, rsub(a, c), m, e, hd, g);
+    calc {
+        Rat::Same(rsub(rmul(a, b), rmul(c, d)).abs(), radd(rmul(a, rsub(b, d)), rmul(d, rsub(a, c))).abs()) :=
+            abs_respects(_, _, mul_sub_mul(a, b, c, d)),
+        Rat::Le(_, radd(rmul(a, rsub(b, d)).abs(), rmul(d, rsub(a, c)).abs())) :=
+            abs_triangle(rmul(a, rsub(b, d)), rmul(d, rsub(a, c))),
+        Rat::Le(_, radd(rmul(m, e), rmul(m, e))) := by linarith,
+    }
+}
+
+theorem abs_by_dist(x, y: Rat): Rat::Le(x.abs(), radd(y.abs(), rsub(x, y).abs())) {
+    have tri := abs_triangle(rsub(x, y), y);
+    calc {
+        Rat::Same(x.abs(), radd(rsub(x, y), y).abs()) := abs_respects(_, _, by abel),
+        Rat::Le(_, radd(rsub(x, y).abs(), y.abs())) := tri,
+        Rat::Le(_, radd(y.abs(), rsub(x, y).abs())) := by linarith,
+    }
+}
+
+theorem abs_sub_abs_le(x, y: Rat): Rat::Le(rsub(x.abs(), y.abs()).abs(), rsub(x, y).abs()) {
+    dist_le_of_le_add(
+        x.abs(),
+        y.abs(),
+        rsub(x, y).abs(),
+        abs_by_dist(x, y),
+        le_of_le_of_same(y.abs(), radd(x.abs(), rsub(y, x).abs()), radd(x.abs(), rsub(x, y).abs()), abs_by_dist(y, x), radd_respects(x.abs(), x.abs(), rsub(y, x).abs(), rsub(x, y).abs(), same_refl(x.abs()), abs_sub_comm(y, x))),
+    )
+}
+
+// Distance is monotone on either side of a fixed point.
+theorem left_distance(x, a: Rat, h: Rat::Le(a, x)): Rat::Same(rsub(a, x).abs(), rsub(x, a)) {
+    calc {
+        Rat::Same(rsub(a, x).abs(), rsub(x, a).abs()) := abs_sub_comm(a, x),
+        Rat::Same(_, rsub(x, a)) := rabs_of_nonneg(rsub(x, a), sub_nonneg(x, a, h)),
+    }
+}
+
+theorem right_distance(x, a: Rat, h: Rat::Le(x, a)): Rat::Same(rsub(a, x).abs(), rsub(a, x)) {
+    rabs_of_nonneg(rsub(a, x), sub_nonneg(a, x, h))
+}
+
+theorem dist_le_of_below(
+    x, a, b: Rat,
+    h: Rat::Le(a, b),
+    g: Rat::Le(b, x),
+): Rat::Le(rsub(b, x).abs(), rsub(a, x).abs()) {
+    calc {
+        Rat::Same(rsub(b, x).abs(), rsub(x, b)) := left_distance(x, b, g),
+        Rat::Le(_, rsub(x, a)) := by linarith,
+        Rat::Same(_, rsub(a, x).abs()) := same_sym(_, _, left_distance(x, a, by linarith)),
+    }
+}
+
+theorem dist_le_of_above(
+    x, a, b: Rat,
+    h: Rat::Le(x, b),
+    g: Rat::Le(b, a),
+): Rat::Le(rsub(b, x).abs(), rsub(a, x).abs()) {
+    calc {
+        Rat::Same(rsub(b, x).abs(), rsub(b, x)) := right_distance(x, b, h),
+        Rat::Le(_, rsub(a, x)) := by linarith,
+        Rat::Same(_, rsub(a, x).abs()) := same_sym(_, _, right_distance(x, a, by linarith)),
+    }
+}
+
+theorem same_of_dist_below(
+    x, a, b: Rat,
+    h: Rat::Le(a, b),
+    g: Rat::Le(b, x),
+    d: Rat::Le(rsub(a, x).abs(), rsub(b, x).abs()),
+): Rat::Same(a, b) {
+    have ba: Rat::Le(rsub(x, a), rsub(x, b)) := calc {
+        Rat::Same(rsub(x, a), rsub(a, x).abs()) := same_sym(_, _, left_distance(x, a, by linarith)),
+        Rat::Le(_, rsub(b, x).abs()) := d,
+        Rat::Same(_, rsub(x, b)) := left_distance(x, b, g),
+    };
+    le_antisymm(a, b, h, by linarith)
+}
+
+theorem same_of_dist_above(
+    x, a, b: Rat,
+    h: Rat::Le(x, b),
+    g: Rat::Le(b, a),
+    d: Rat::Le(rsub(a, x).abs(), rsub(b, x).abs()),
+): Rat::Same(a, b) {
+    have ab: Rat::Le(rsub(a, x), rsub(b, x)) := calc {
+        Rat::Same(rsub(a, x), rsub(a, x).abs()) := same_sym(_, _, right_distance(x, a, by linarith)),
+        Rat::Le(_, rsub(b, x).abs()) := d,
+        Rat::Same(_, rsub(b, x)) := right_distance(x, b, h),
+    };
+    le_antisymm(a, b, by linarith, g)
+}
+
+// Midpoint inequalities.
+theorem lt_of_twice(
+    p, q, m: Rat,
+    h: Rat::Lt(p, q),
+    e: Rat::Same(radd(m, m), radd(p, q)),
+): Rat::Lt(p, m) ∧ Rat::Lt(m, q) {
+    ⟨strict_double(p, m, lt_of_same_r(radd(p, p), radd(p, q), radd(m, m), e, by linarith)), strict_double(m, q, lt_of_same_l(radd(m, m), radd(p, q), radd(q, q), e, by linarith))⟩
+}
+
+theorem sub_shift(x, a, b: Rat):
+    Rat::Same(radd(rsub(x, a), radd(a, x)), radd(x, x)) ∧ Rat::Same(radd(rsub(b, x), radd(a, x)), radd(a, b))
+{
+    ⟨by abel, by abel⟩
+}
+
+theorem sub_le_sub_of_le_mid(
+    x, m, a, b: Rat,
+    h: Rat::Le(x, m),
+    e: Rat::Same(radd(m, m), radd(a, b)),
+): Rat::Le(rsub(x, a), rsub(b, x)) {
+    have xx_ab: Rat::Le(radd(x, x), radd(a, b)) := le_of_le_of_same(radd(x, x), radd(m, m), radd(a, b), by linarith, e);
+    by linarith
+}
+
+theorem sub_le_sub_of_mid_le(
+    x, m, a, b: Rat,
+    h: Rat::Le(m, x),
+    e: Rat::Same(radd(m, m), radd(a, b)),
+): Rat::Le(rsub(b, x), rsub(x, a)) {
+    have ab_xx: Rat::Le(radd(a, b), radd(x, x)) :=
+        le_of_same_of_le(radd(a, b), radd(m, m), radd(x, x), same_sym(_, _, e), by linarith);
+    by linarith
+}
+
+theorem sub_lt_sub_of_lt_mid(
+    x, m, a, b: Rat,
+    h: Rat::Lt(x, m),
+    e: Rat::Same(radd(m, m), radd(a, b)),
+): Rat::Lt(rsub(x, a), rsub(b, x)) {
+    have xx_ab: Rat::Lt(radd(x, x), radd(a, b)) :=
+        rlt_respects(radd(x, x), radd(x, x), radd(m, m), radd(a, b), same_refl(_), e, by linarith);
+    by linarith
+}
+
+theorem sub_lt_sub_of_mid_lt(
+    x, m, a, b: Rat,
+    h: Rat::Lt(m, x),
+    e: Rat::Same(radd(m, m), radd(a, b)),
+): Rat::Lt(rsub(b, x), rsub(x, a)) {
+    have ab_xx: Rat::Lt(radd(a, b), radd(x, x)) :=
+        rlt_respects(radd(m, m), radd(a, b), radd(x, x), radd(x, x), e, same_refl(_), by linarith);
+    by linarith
+}
+
+theorem mid_le_of_sub_le(x, a, b: Rat, h: Rat::Le(rsub(x, a), rsub(b, x))): Rat::Le(radd(x, x), radd(a, b)) {
+    by linarith
+}
+
+theorem le_mid_of_sub_le(x, a, b: Rat, h: Rat::Le(rsub(b, x), rsub(x, a))): Rat::Le(radd(a, b), radd(x, x)) {
+    by linarith
+}
+
+theorem mid_le_of_dist(
+    g, f, x: Rat,
+    lt: Rat::Lt(g, f),
+    d: Rat::Le(rsub(f, x).abs(), rsub(g, x).abs()),
+): Rat::Le(radd(g, f), radd(x, x)) {
+    match rle_total(g, x) {
+        Inl(p) =>
+            le_mid_of_sub_le(x, g, f, le_of_le_of_same(rsub(f, x), rsub(g, x).abs(), rsub(x, g), rle_trans(rsub(f, x), rsub(f, x).abs(), rsub(g, x).abs(), rle_abs(rsub(f, x)), d), left_distance(x, g, p))),
+        Inr(p) =>
+            ElimEmpty(λ (u: Empty) => Rat::Le(radd(g, f), radd(x, x)), not_le_of_lt(g, f, lt, le_of_same(f, g, same_of_dist_above(x, f, g, p, rle_of_lt(g, f, lt), d)))),
+    }
+}
+
+theorem le_mid_of_dist(
+    g, f, x: Rat,
+    lt: Rat::Lt(g, f),
+    d: Rat::Le(rsub(g, x).abs(), rsub(f, x).abs()),
+): Rat::Le(radd(x, x), radd(g, f)) {
+    match rle_total(x, f) {
+        Inl(p) =>
+            mid_le_of_sub_le(x, g, f, le_of_le_of_same(rsub(x, g), rsub(f, x).abs(), rsub(f, x), rle_trans(rsub(x, g), rsub(x, g).abs(), rsub(f, x).abs(), rle_abs(rsub(x, g)), dist_reverse(g, x, rsub(f, x).abs(), d)), right_distance(x, f, p))),
+        Inr(p) =>
+            ElimEmpty(λ (u: Empty) => Rat::Le(radd(x, x), radd(g, f)), not_le_of_lt(g, f, lt, le_of_same(f, g, same_sym(g, f, same_of_dist_below(x, g, f, rle_of_lt(g, f, lt), p, d))))),
+    }
+}
+
+// Nonpositive products, powers, division, inverses, and signs.
+theorem mul_nonpos_l(x, y: Rat, h: Rat::Le(x, rzero()), g: NonNeg(y)): Rat::Le(rmul(x, y), rzero()) {
+    le_of_le_of_same(rmul(x, y), rmul(rzero(), y), rzero(), rmul_le_mono_r(x, rzero(), y, h, g), rzero_mul(y))
+}
+
+theorem mul_nonpos_r(x, y: Rat, h: NonNeg(x), g: Rat::Le(y, rzero())): Rat::Le(rmul(x, y), rzero()) {
+    le_of_le_of_same(rmul(x, y), rmul(x, rzero()), rzero(), rmul_le_mono_l(y, rzero(), x, g, h), rmul_zero(x))
+}
+
+theorem mul_le_mono_r_nonpos(x, y, z: Rat, h: Rat::Le(x, y), g: Rat::Le(z, rzero())): Rat::Le(rmul(y, z), rmul(x, z)) {
+    rle_respects(rneg(rmul(y, rneg(z))), rmul(y, z), rneg(rmul(x, rneg(z))), rmul(x, z), restore_product(y, z), restore_product(x, z), neg_le(rmul(x, rneg(z)), rmul(y, rneg(z)), rmul_le_mono_r(x, y, rneg(z), h, neg_le(z, rzero(), g))))
+}
+
+theorem mul_le_mono_l_nonpos(x, y, z: Rat, h: Rat::Le(x, y), g: Rat::Le(z, rzero())): Rat::Le(rmul(z, y), rmul(z, x)) {
+    rle_respects(rmul(y, z), rmul(z, y), rmul(x, z), rmul(z, x), rmul_comm(y, z), rmul_comm(x, z), mul_le_mono_r_nonpos(x, y, z, h, g))
+}
+
+theorem mul_nonneg_of_nonpos(x, y: Rat, h: Rat::Le(x, rzero()), g: Rat::Le(y, rzero())): NonNeg(rmul(x, y)) {
+    rle_respects(rmul(rzero(), y), rzero(), rmul(x, y), rmul(x, y), rzero_mul(y), same_refl(rmul(x, y)), mul_le_mono_r_nonpos(x, rzero(), y, h, g))
+}
+
+theorem npow_respects(x, y: Rat, p: Rat::Same(x, y), n: ℕ): Rat::Same(npow(x, n), npow(y, n)) {
+    match n {
+        0 => same_refl(rone()),
+        k + 1 with (ih) => rmul_respects(npow(x, k), npow(y, k), x, y, ih, p),
+    }
+}
+
+theorem pow_of_nat(x: Rat, n: ℕ): rpow(x, OfNat(n), Triv) = npow(x, n) { Refl() }
+
+theorem rpow_zero(x: Rat): Rat::Same(rpow(x, OfNat(0), Triv), rone()) { Refl() }
+
+theorem rpow_one(x: Rat): Rat::Same(rpow(x, OfNat(1), Triv), x) { rone_mul(x) }
+
+theorem pow_two(x: Rat): Rat::Same(rpow(x, OfNat(2), Triv), rmul(x, x)) {
+    rmul_respects(npow(x, 1), x, x, x, rpow_one(x), same_refl(x))
+}
+
+theorem pow_neg_one(x: Rat, h: Apart(x, rzero())): Rat::Same(rpow(x, NegSucc(0), h), inv(x, h)) { rpow_one(inv(x, h)) }
+
+theorem pow_neg_succ(x: Rat, k: ℕ, h: Apart(x, rzero())): rpow(x, NegSucc(k), h) = npow(inv(x, h), Succ(k)) { Refl() }
+
+theorem npow_pos(x: Rat, n: ℕ, h: Positive(x)): Positive(npow(x, n)) {
+    match n {
+        0 => zero_lt_one,
+        k + 1 with (ih) => rmul_pos(npow(x, k), x, ih, h),
+    }
+}
+
+theorem npow_nonneg(x: Rat, n: ℕ, h: NonNeg(x)): NonNeg(npow(x, n)) {
+    match n {
+        0 => of_nat_nonneg(1),
+        k + 1 with (ih) => rmul_nonneg(npow(x, k), x, ih, h),
+    }
+}
+
+theorem npow_le_mono(x, y: Rat, n: ℕ, h: Rat::Le(x, y), g: NonNeg(x)): Rat::Le(npow(x, n), npow(y, n)) {
+    match n {
+        0 => rle_refl(rone()),
+        k + 1 with (ih) => mul_le_mul(npow(x, k), npow(y, k), x, y, ih, h, npow_nonneg(x, k, g), g),
+    }
+}
+
+theorem one_npow(n: ℕ): Rat::Same(npow(rone(), n), rone()) {
+    match n {
+        0 => Refl(),
+        k + 1 with (ih) => same_trans(npow(rone(), Succ(k)), npow(rone(), k), rone(), rmul_one(npow(rone(), k)), ih),
+    }
+}
+
+theorem npow_add(x: Rat, m, n: ℕ): Rat::Same(npow(x, m + n), rmul(npow(x, m), npow(x, n))) {
+    match n {
+        0 =>
+            J(λ (k: ℕ, e: m = k) => Rat::Same(npow(x, k), rmul(npow(x, m), rone())), same_sym(rmul(npow(x, m), rone()), npow(x, m), rmul_one(npow(x, m))), nflip(plus_zero_right(m))),
+        j + 1 with (ih) =>
+            J(λ (k: ℕ, e: Succ(m + j) = k) => Rat::Same(npow(x, k), rmul(npow(x, m), npow(x, Succ(j)))), same_trans(npow(x, Succ(m + j)), rmul(rmul(npow(x, m), npow(x, j)), x), rmul(npow(x, m), npow(x, Succ(j))), mul_same_r(npow(x, m + j), rmul(npow(x, m), npow(x, j)), x, ih), rmul_assoc(npow(x, m), npow(x, j), x)), nflip(plus_succ(m, j))),
+    }
+}
+
+theorem mul_npow(x, y: Rat, n: ℕ): Rat::Same(npow(rmul(x, y), n), rmul(npow(x, n), npow(y, n))) {
+    match n {
+        0 => (by ring: Rat::Same(rone(), rmul(rone(), rone()))),
+        k + 1 with (ih) => calc {
+            Rat::Same(npow(rmul(x, y), Succ(k)), rmul(rmul(npow(x, k), npow(y, k)), rmul(x, y))) :=
+                mul_same_r(_, _, rmul(x, y), ih),
+            Rat::Same(_, rmul(npow(x, Succ(k)), npow(y, Succ(k)))) := product_exchange(npow(x, k), npow(y, k), x, y),
+        },
+    }
+}
+
+theorem div_eq_mul_inv(a, b: Rat, h: Apart(b, rzero())): rdiv(a, b, h) = rmul(a, inv(b, h)) { Refl() }
+
+theorem div_any_proof(a, b: Rat, h, g: Apart(b, rzero())): rdiv(a, b, h) = rdiv(a, b, g) { Refl() }
+
+theorem zero_div(b: Rat, h: Apart(b, rzero())): Rat::Same(rdiv(rzero(), b, h), rzero()) { rzero_mul(inv(b, h)) }
+
+theorem add_div(a, c, b: Rat, h: Apart(b, rzero())):
+    Rat::Same(rdiv(radd(a, c), b, h), radd(rdiv(a, b, h), rdiv(c, b, h)))
+{
+    radd_mul_distr(a, c, inv(b, h))
+}
+
+theorem sub_div(a, c, b: Rat, h: Apart(b, rzero())):
+    Rat::Same(rdiv(rsub(a, c), b, h), rsub(rdiv(a, b, h), rdiv(c, b, h)))
+{
+    sub_mul(a, c, inv(b, h))
+}
+
+theorem mul_div_assoc(a, c, b: Rat, h: Apart(b, rzero())): Rat::Same(rdiv(rmul(a, c), b, h), rmul(a, rdiv(c, b, h))) {
+    rmul_assoc(a, c, inv(b, h))
+}
+
+theorem rdiv_one(a: Rat, h: Apart(rone(), rzero())): Rat::Same(rdiv(a, rone(), h), a) { rmul_one(a) }
+
+theorem one_div(b: Rat, h: Apart(b, rzero())): Rat::Same(rdiv(rone(), b, h), inv(b, h)) { rone_mul(inv(b, h)) }
+
+theorem cancel_pair(a, b, c: Rat, h: Rat::Same(rmul(b, c), rone())): Rat::Same(rmul(rmul(a, b), c), a) {
+    calc {
+        Rat::Same(rmul(rmul(a, b), c), rmul(a, rmul(b, c))) := rmul_assoc(a, b, c),
+        Rat::Same(_, rmul(a, rone())) := rmul_respects(a, a, rmul(b, c), rone(), same_refl(a), h),
+        Rat::Same(_, a) := rmul_one(a),
+    }
+}
+
+theorem div_mul_cancel(a, b: Rat, h: Apart(b, rzero())): Rat::Same(rmul(rdiv(a, b, h), b), a) {
+    cancel_pair(a, inv(b, h), b, inv_mul(b, h))
+}
+
+theorem mul_div_cancel(a, b: Rat, h: Apart(b, rzero())): Rat::Same(rdiv(rmul(a, b), b, h), a) {
+    cancel_pair(a, b, inv(b, h), mul_inv(b, h))
+}
+
+theorem div_self(b: Rat, h: Apart(b, rzero())): Rat::Same(rdiv(b, b, h), rone()) { mul_inv(b, h) }
+
+theorem inv_unique(y, u: Rat, p: Rat::Same(rmul(y, u), rone()), h: Apart(y, rzero())): Rat::Same(u, inv(y, h)) {
+    calc {
+        Rat::Same(u, rmul(rmul(u, y), inv(y, h))) := same_sym(_, _, mul_div_cancel(u, y, h)),
+        Rat::Same(_, rmul(rmul(y, u), inv(y, h))) := by ring,
+        Rat::Same(_, rmul(rone(), inv(y, h))) := mul_same_r(_, _, inv(y, h), p),
+        Rat::Same(_, inv(y, h)) := rone_mul(inv(y, h)),
+    }
+}
+
+theorem inv_respects(
+    x, y: Rat,
+    e: Rat::Same(x, y),
+    h: Apart(x, rzero()), g: Apart(y, rzero()),
+): Rat::Same(inv(x, h), inv(y, g)) {
+    inv_unique(y, inv(x, h), same_trans(rmul(y, inv(x, h)), rmul(x, inv(x, h)), rone(), mul_same_r(y, x, inv(x, h), same_sym(x, y, e)), mul_inv(x, h)), g)
+}
+
+theorem div_respects(
+    a, x, b, y: Rat,
+    p: Rat::Same(a, x),
+    q: Rat::Same(b, y),
+    h: Apart(b, rzero()), g: Apart(y, rzero()),
+): Rat::Same(rdiv(a, b, h), rdiv(x, y, g)) {
+    rmul_respects(a, x, inv(b, h), inv(y, g), p, inv_respects(b, y, q, h, g))
+}
+
+// Sign witnesses and reciprocal order.
+theorem positive_add(x, y: Rat, h: Positive(x), g: Positive(y)): Positive(radd(x, y)) { add_pos(x, y, h, g) }
+
+theorem positive_add_nonneg(x, y: Rat, h: Positive(x), g: NonNeg(y)): Positive(radd(x, y)) {
+    have hx: Rat::Lt(rzero(), x) := h;
+    have hy: Rat::Le(rzero(), y) := g;
+    (by linarith: Rat::Lt(rzero(), radd(x, y)))
+}
+
+theorem positive_nonneg_add(x, y: Rat, h: NonNeg(x), g: Positive(y)): Positive(radd(x, y)) {
+    have hx: Rat::Le(rzero(), x) := h;
+    have hy: Rat::Lt(rzero(), y) := g;
+    (by linarith: Rat::Lt(rzero(), radd(x, y)))
+}
+
+theorem positive_mul(x, y: Rat, h: Positive(x), g: Positive(y)): Positive(rmul(x, y)) { rmul_pos(x, y, h, g) }
+
+theorem positive_inv(x: Rat, h: Apart(x, rzero()), p: Positive(x)): Positive(inv(x, h)) {
+    rpos_of_mul_pos(x, inv(x, h), p, lt_of_same_r(rzero(), rone(), rmul(x, inv(x, h)), mul_inv(x, h), zero_lt_one))
+}
+
+theorem positive_div(x, y: Rat, h: Apart(y, rzero()), p: Positive(x), q: Positive(y)): Positive(rdiv(x, y, h)) {
+    rmul_pos(x, inv(y, h), p, positive_inv(y, h, q))
+}
+
+theorem positive_npow(x: Rat, n: ℕ, p: Positive(x)): Positive(npow(x, n)) { npow_pos(x, n, p) }
+
+theorem positive_pow_parts(x: Rat, n: Int, p: Positive(x)): (h: PowOk(x, n)) → Positive(pow_parts(x, n, h)) {
+    match n {
+        OfNat(m) => λ (h: Unit) => npow_pos(x, m, p),
+        NegSucc(k) => λ (h: Apart(x, rzero())) => npow_pos(inv(x, h), Succ(k), positive_inv(x, h, p)),
+    }
+}
+
+theorem positive_pow(x: Rat, n: Int, h: PowOk(x, n), p: Positive(x)): Positive(rpow(x, n, h)) {
+    positive_pow_parts(x, n, p, h)
+}
+
+theorem positive_neg(x: Rat, h: Negative(x)): Positive(rneg(x)) {
+    have hx: Rat::Lt(x, rzero()) := h;
+    (by linarith: Rat::Lt(rzero(), rneg(x)))
+}
+
+theorem negative_neg(x: Rat, h: Positive(x)): Negative(rneg(x)) {
+    have hx: Rat::Lt(rzero(), x) := h;
+    (by linarith: Rat::Lt(rneg(x), rzero()))
+}
+
+theorem negative_add(x, y: Rat, h: Negative(x), g: Negative(y)): Negative(radd(x, y)) {
+    have hx: Rat::Lt(x, rzero()) := h;
+    have hy: Rat::Lt(y, rzero()) := g;
+    (by linarith: Rat::Lt(radd(x, y), rzero()))
+}
+
+theorem negative_mul_l(x, y: Rat, h: Negative(x), g: Positive(y)): Negative(rmul(x, y)) {
+    rlt_respects(rmul(x, y), rmul(x, y), rmul(rzero(), y), rzero(), same_refl(rmul(x, y)), rzero_mul(y), rmul_lt_mono_r(x, rzero(), y, h, g))
+}
+
+theorem negative_mul_r(x, y: Rat, h: Positive(x), g: Negative(y)): Negative(rmul(x, y)) {
+    lt_of_same_l(rmul(x, y), rmul(y, x), rzero(), rmul_comm(x, y), negative_mul_l(y, x, g, h))
+}
+
+theorem positive_mul_neg(x, y: Rat, h: Negative(x), g: Negative(y)): Positive(rmul(x, y)) {
+    rlt_respects(rzero(), rzero(), rneg(rmul(x, rneg(y))), rmul(x, y), same_refl(rzero()), restore_product(x, y), positive_neg(rmul(x, rneg(y)), negative_mul_l(x, rneg(y), h, positive_neg(y, g))))
+}
+
+theorem negative_inv(x: Rat, h: Apart(x, rzero()), p: Negative(x)): Negative(inv(x, h)) {
+    rlt_of_not_le(inv(x, h), rzero(), λ (g: NonNeg(inv(x, h))) => not_le_of_lt(rzero(), rone(), zero_lt_one, le_of_same_of_le(rone(), rmul(x, inv(x, h)), rzero(), same_sym(rmul(x, inv(x, h)), rone(), mul_inv(x, h)), mul_nonpos_l(x, inv(x, h), rle_of_lt(x, rzero(), p), g))))
+}
+
+theorem nonneg_add(x, y: Rat, h: NonNeg(x), g: NonNeg(y)): NonNeg(radd(x, y)) { add_nonneg(x, y, h, g) }
+
+theorem nonneg_mul(x, y: Rat, h: NonNeg(x), g: NonNeg(y)): NonNeg(rmul(x, y)) { rmul_nonneg(x, y, h, g) }
+
+theorem nonneg_mul_self(x: Rat): NonNeg(rmul(x, x)) { rsq_nonneg(x) }
+
+theorem nonneg_sq(x: Rat): NonNeg(rpow(x, OfNat(2), Triv)) {
+    le_of_same_r(rzero(), rmul(x, x), rpow(x, OfNat(2), Triv), pow_two(x), rsq_nonneg(x))
+}
+
+theorem positive_add_by_nlinarith(x, y: Rat, h: Rat::Lt(rzero(), radd(x, y))): Positive(radd(x, y)) { h }
+
+theorem positive_sub_by_nlinarith(x, y: Rat, h: Rat::Lt(rzero(), rsub(x, y))): Positive(rsub(x, y)) { h }
+
+theorem negative_add_by_nlinarith(x, y: Rat, h: Rat::Lt(radd(x, y), rzero())): Negative(radd(x, y)) { h }
+
+theorem negative_sub_by_nlinarith(x, y: Rat, h: Rat::Lt(rsub(x, y), rzero())): Negative(rsub(x, y)) { h }
+
+theorem nonneg_by_linarith(x: Rat, h: Rat::Le(rzero(), x)): NonNeg(x) { h }
+
+theorem apart_by_nlinarith_neg(x: Rat, h: Negative(x)): Apart(x, rzero()) { Inl(h) }
+
+theorem apart_by_nlinarith(x: Rat, h: Positive(x)): Apart(x, rzero()) { Inr(h) }
+
+theorem apart_mul(x, y: Rat, h: Apart(x, rzero()), g: Apart(y, rzero())): Apart(rmul(x, y), rzero()) {
+    match h {
+        Inl(n) => match g {
+            Inl(k) => Inr(positive_mul_neg(x, y, n, k)),
+            Inr(k) => Inl(negative_mul_l(x, y, n, k)),
+        },
+        Inr(p) => match g {
+            Inl(k) => Inl(negative_mul_r(x, y, p, k)),
+            Inr(k) => Inr(rmul_pos(x, y, p, k)),
+        },
+    }
+}
+
+theorem npow_apart(x: Rat, n: ℕ, h: Apart(x, rzero())): Apart(npow(x, n), rzero()) {
+    match n {
+        0 => Inr(zero_lt_one),
+        k + 1 with (ih) => apart_mul(npow(x, k), x, ih, h),
+    }
+}
+
+theorem apart_npow(x: Rat, n: ℕ, h: Apart(x, rzero())): Apart(npow(x, n), rzero()) { npow_apart(x, n, h) }
+
+theorem apart_inv(x: Rat, h: Apart(x, rzero())): Apart(inv(x, h), rzero()) {
+    match h {
+        Inl(n) => Inl(negative_inv(x, h, n)),
+        Inr(p) => Inr(positive_inv(x, h, p)),
+    }
+}
+
+theorem apart_pow_parts(x: Rat, n: Int, h: Apart(x, rzero())): (g: PowOk(x, n)) → Apart(pow_parts(x, n, g), rzero()) {
+    match n {
+        OfNat(m) => λ (g: Unit) => npow_apart(x, m, h),
+        NegSucc(k) => λ (g: Apart(x, rzero())) => npow_apart(inv(x, g), Succ(k), apart_inv(x, g)),
+    }
+}
+
+theorem apart_pow(x: Rat, n: Int, g: PowOk(x, n), h: Apart(x, rzero())): Apart(rpow(x, n, g), rzero()) {
+    apart_pow_parts(x, n, h, g)
+}
+
+theorem apart_div(a, b: Rat, h: Apart(b, rzero()), p: Apart(a, rzero())): Apart(rdiv(a, b, h), rzero()) {
+    apart_mul(a, inv(b, h), p, apart_inv(b, h))
+}
+
+theorem pow_neg_succ_inv(x: Rat, k: ℕ, h: Apart(x, rzero())):
+    Rat::Same(rpow(x, NegSucc(k), h), inv(npow(x, Succ(k)), npow_apart(x, Succ(k), h)))
+{
+    let n := Succ(k);
+    let i := inv(x, h);
+    have unit: Rat::Same(rmul(npow(x, n), npow(i, n)), rone()) := calc {
+        Rat::Same(rmul(npow(x, n), npow(i, n)), npow(rmul(x, i), n)) := same_sym(_, _, mul_npow(x, i, n)),
+        Rat::Same(_, npow(rone(), n)) := npow_respects(rmul(x, i), rone(), mul_inv(x, h), n),
+        Rat::Same(_, rone()) := one_npow(n),
+    };
+    inv_unique(npow(x, n), npow(i, n), unit, npow_apart(x, n, h))
+}
+
+theorem inv_mul_distrib(x, y: Rat, h: Apart(x, rzero()), g: Apart(y, rzero())):
+    Rat::Same(inv(rmul(x, y), apart_mul(x, y, h, g)), rmul(inv(x, h), inv(y, g)))
+{
+    let i := inv(x, h);
+    let j := inv(y, g);
+    have unit: Rat::Same(rmul(rmul(x, y), rmul(i, j)), rone()) := calc {
+        Rat::Same(rmul(rmul(x, y), rmul(i, j)), rmul(rmul(x, i), rmul(y, j))) := by ring,
+        Rat::Same(_, rmul(rone(), rone())) := rmul_respects(_, _, _, _, mul_inv(x, h), mul_inv(y, g)),
+        Rat::Same(_, rone()) := by ring,
+    };
+    same_sym(rmul(i, j), rmul(x, y).recip(), inv_unique(rmul(x, y), rmul(i, j), unit, apart_mul(x, y, h, g)))
+}
+
+theorem div_mul_div(a, b, c, d: Rat, h: Apart(b, rzero()), g: Apart(d, rzero())):
+    Rat::Same(rmul(rdiv(a, b, h), rdiv(c, d, g)), rdiv(rmul(a, c), rmul(b, d), apart_mul(b, d, h, g)))
+{
+    calc {
+        Rat::Same(rmul(rdiv(a, b, h), rdiv(c, d, g)), rmul(rmul(a, c), rmul(b.recip(), d.recip()))) := {
+            rw(rdiv, inv);
+            by ring
+        },
+        Rat::Same(_, rmul(rmul(a, c), rmul(b, d).recip())) :=
+            rmul_respects(_, _, _, _, same_refl(_), same_sym(_, _, inv_mul_distrib(b, d, h, g))),
+    }
+}
+
+theorem num_pos_of_same(x, y: Rat, h: Rat::Same(x, y), p: Int::Lt(OfNat(0), x.num)): Int::Lt(OfNat(0), y.num) {
+    num_pos(y, rlt_respects(rzero(), rzero(), x, y, Refl(), h, positive_num(x, p)))
+}
+
+theorem num_neg_of_same(x, y: Rat, h: Rat::Same(x, y), p: Int::Lt(x.num, OfNat(0))): Int::Lt(y.num, OfNat(0)) {
+    num_neg(y, rlt_respects(x, y, rzero(), rzero(), h, Refl(), lt_respects(x.num, cross(x, rzero()), OfNat(0), OfNat(0), mul_one(x.num).symm, Refl(), p)))
+}
+
+// The zero case needs no choice of an apartness witness.
+theorem recip_zero(a: Int, d: ℕ, h: Rat::Same(Rat::mk(a, d), rzero())): Rat::Same(recip_parts(a, d), rzero()) {
+    let e: a = OfNat(0) := Eq::trans(mul_one(a), h);
+    J(λ (v: Int, p: OfNat(0) = v) => Rat::Same(recip_parts(v, d), rzero()), same_refl(rzero()), e.symm)
+}
+
+theorem recip_parts_respects(
+    a: Int, p: ℕ, c: Int, q: ℕ,
+    h: Rat::Same(Rat::mk(a, p), Rat::mk(c, q)),
+): Rat::Same(recip_parts(a, p), recip_parts(c, q)) {
+    let x := Rat::mk(a, p);
+    let y := Rat::mk(c, q);
+    match same_dec(x, rzero()) {
+        Inl(z) =>
+            same_trans(x.recip(), rzero(), y.recip(), recip_zero(a, p, z), same_sym(y.recip(), rzero(), recip_zero(c, q, same_trans(y, x, rzero(), same_sym(x, y, h), z)))),
+        Inr(nz) =>
+            inv_respects(x, y, h, apart_of_nonzero(x, nz), apart_of_nonzero(y, λ (e: Rat::Same(y, rzero())) => nz(same_trans(x, y, rzero(), h, e)))),
+    }
+}
+
+theorem recip_respects(x, y: Rat, h: Rat::Same(x, y)): Rat::Same(x.recip(), y.recip()) {
+    recip_parts_respects(x.num, x.denominator_index, y.num, y.denominator_index, h)
+}
+
+theorem recip_parts_nonneg(a: Int, d: ℕ): Int::Le(OfNat(0), a) → NonNeg(recip_parts(a, d)) {
+    match a {
+        OfNat(n) => match n {
+            0 => λ (h: 0 <= 0) => rle_refl(rzero()),
+            k + 1 => λ (h: 0 <= Succ(k)) => nonneg(mul(Succ(d), 1)),
+        },
+        NegSucc(k) => λ (h: Empty) => ElimEmpty(λ (e: Empty) => NonNeg(Rat::mk(NegSucc(d), k)), h),
+    }
+}
+
+theorem recip_parts_nonpos(a: Int, d: ℕ): Int::Le(a, OfNat(0)) → Rat::Le(recip_parts(a, d), rzero()) {
+    match a {
+        OfNat(n) => match n {
+            0 => λ (h: 0 <= 0) => rle_refl(rzero()),
+            k + 1 =>
+                λ (h: Succ(k) <= 0) => ElimEmpty(λ (e: Empty) => Rat::Le(Rat::mk(OfNat(Succ(d)), k), rzero()), nat_succ_not_le_zero(k, h)),
+        },
+        NegSucc(k) => λ (h: Unit) => neg_le(rzero(), Rat::mk(OfNat(Succ(d)), k), nonneg(mul(Succ(d), 1))),
+    }
+}
+
+theorem recip_nonneg(x: Rat, h: NonNeg(x)): NonNeg(x.recip()) {
+    recip_parts_nonneg(x.num, x.denominator_index, num_nonneg(x, h))
+}
+
+theorem recip_nonpos(x: Rat, h: Rat::Le(x, rzero())): Rat::Le(x.recip(), rzero()) {
+    recip_parts_nonpos(x.num, x.denominator_index, le_respects(cross(x, rzero()), x.num, OfNat(0), OfNat(0), mul_one(x.num), Refl(), h))
+}
+
+theorem recip_odd(a: Int, d: ℕ): Rat::Same(recip_parts(int_neg(a), d), rneg(recip_parts(a, d))) {
+    match a {
+        OfNat(n) => match n {
+            0 => Refl(),
+            k + 1 => Refl(),
+        },
+        NegSucc(k) => Refl(),
+    }
+}
+
+theorem recip_neg(x: Rat): Rat::Same(rneg(x).recip(), rneg(x.recip())) { recip_odd(x.num, x.denominator_index) }
+
+theorem le_recip_of_mul_le(x, y: Rat, p: Positive(y), h: Rat::Le(rmul(x, y), rone())): Rat::Le(x, y.recip()) {
+    calc {
+        Rat::Same(x, rmul(rmul(x, y), y.recip())) := same_sym(_, _, mul_div_cancel(x, y, apart_of_positive(y, p))),
+        Rat::Le(_, rmul(rone(), y.recip())) := rmul_le_mono_r(rmul(x, y), rone(), y.recip(), h, recip_nonneg(y, rle_of_lt(rzero(), y, p))),
+        Rat::Same(_, y.recip()) := rone_mul(y.recip()),
+    }
+}
+
+theorem recip_le_of_one_le_mul(x, y: Rat, p: Positive(y), h: Rat::Le(rone(), rmul(x, y))): Rat::Le(y.recip(), x) {
+    calc {
+        Rat::Same(y.recip(), rmul(rone(), y.recip())) := same_sym(_, _, rone_mul(y.recip())),
+        Rat::Le(_, rmul(rmul(x, y), y.recip())) := rmul_le_mono_r(rone(), rmul(x, y), y.recip(), h, recip_nonneg(y, rle_of_lt(rzero(), y, p))),
+        Rat::Same(_, x) := mul_div_cancel(x, y, apart_of_positive(y, p)),
+    }
+}
+
+theorem recip_le_recip(x, y: Rat, p: Positive(x), h: Rat::Le(x, y)): Rat::Le(y.recip(), x.recip()) {
+    let q := rlt_of_lt_of_le(rzero(), x, y, p, h);
+    le_recip_of_mul_le(y.recip(), x, p, le_of_le_of_same(rmul(y.recip(), x), rmul(y.recip(), y), rone(), rmul_le_mono_l(x, y, y.recip(), h, recip_nonneg(y, rle_of_lt(rzero(), y, q))), inv_mul(y, apart_of_positive(y, q))))
+}
+
+// Cancellation bounds for squares, products, and reciprocals.
+theorem positive_cancel(a, b, c: Rat, p: Positive(c), h: Rat::Le(rmul(c, a), rmul(c, b))): Rat::Le(a, b) {
+    rle_of_not_lt(b, a, λ (l: Rat::Lt(b, a)) => not_le_of_lt(rmul(c, b), rmul(c, a), rmul_lt_mono_l(b, a, c, l, p), h))
+}
+
+theorem lt_of_sq_lt(a, c: Rat, p: NonNeg(c), h: Rat::Lt(rmul(a, a), rmul(c, c))): Rat::Lt(a, c) {
+    rlt_of_not_le(a, c, λ (g: Rat::Le(c, a)) => not_le_of_lt(rmul(a, a), rmul(c, c), h, mul_le_mul(c, a, c, a, g, g, p, p)))
+}
+
+theorem le_of_sq_le(a, c: Rat, p: NonNeg(a), q: NonNeg(c), h: Rat::Le(rmul(a, a), rmul(c, c))): Rat::Le(a, c) {
+    rle_of_not_lt(c, a, λ (g: Rat::Lt(c, a)) => not_le_of_lt(rmul(c, c), rmul(a, a), rlt_of_le_of_lt(rmul(c, c), rmul(a, c), rmul(a, a), rmul_le_mono_r(c, a, c, rle_of_lt(c, a, g), q), rmul_lt_mono_l(c, a, a, g, rlt_of_le_of_lt(rzero(), c, a, q, g))), h))
+}
+
+theorem abs_inverse(a: Rat, h: Nonzero(a)): Rat::Same(rmul(a.abs(), a.recip().abs()), rone()) {
+    calc {
+        Rat::Same(rmul(a.abs(), a.recip().abs()), rmul(a, a.recip()).abs()) := same_sym(_, _, rabs_mul(a, a.recip())),
+        Rat::Same(_, rone().abs()) := abs_respects(rmul(a, a.recip()), rone(), mul_recip(a, h)),
+    }
+}
+
+theorem sub_of_inverses(
+    a, b, u, v: Rat,
+    h: Rat::Same(rmul(a, u), rone()),
+    g: Rat::Same(rmul(b, v), rone()),
+): Rat::Same(rsub(u, v), rmul(rmul(u, v), rsub(b, a))) {
+    have u_eq: Rat::Same(u, rmul(rmul(u, v), b)) := calc {
+        Rat::Same(u, rmul(u, rone())) := by ring,
+        Rat::Same(_, rmul(u, rmul(b, v))) := rmul_respects(u, u, rone(), rmul(b, v), same_refl(u), same_sym(_, _, g)),
+        Rat::Same(_, rmul(rmul(u, v), b)) := by ring,
+    };
+    have v_eq: Rat::Same(v, rmul(rmul(u, v), a)) := calc {
+        Rat::Same(v, rmul(v, rone())) := by ring,
+        Rat::Same(_, rmul(v, rmul(a, u))) := rmul_respects(v, v, rone(), rmul(a, u), same_refl(v), same_sym(_, _, h)),
+        Rat::Same(_, rmul(rmul(u, v), a)) := by ring,
+    };
+    calc {
+        Rat::Same(rsub(u, v), rsub(rmul(rmul(u, v), b), rmul(rmul(u, v), a))) := rsub_respects(_, _, _, _, u_eq, v_eq),
+        Rat::Same(_, rmul(rmul(u, v), rsub(b, a))) := by ring,
+    }
+}
+
+theorem mul_sub_one_of_inverse(a, b, u: Rat, h: Rat::Same(rmul(b, u), rone())):
+    Rat::Same(rsub(rmul(a, u), rone()), rmul(u, rsub(a, b)))
+{
+    calc {
+        Rat::Same(rsub(rmul(a, u), rone()), rsub(rmul(a, u), rmul(b, u))) :=
+            rsub_respects(_, _, _, _, same_refl(_), same_sym(_, _, h)),
+        Rat::Same(_, rmul(u, rsub(a, b))) := by ring,
+    }
+}
+
+theorem sides_by_dist(a, q, v, e: Rat, h: Rat::Le(rsub(a, q).abs(), radd(v, e))):
+    Rat::Le(a, radd(radd(q, v), e)) ∧ Rat::Le(rsub(rsub(q, v), e), a)
+{
+    have up := le_add_of_dist(a, q, radd(v, e), h);
+    have dn := le_add_of_dist(q, a, radd(v, e), dist_reverse(a, q, radd(v, e), h));
+    ⟨by linarith, by linarith⟩
+}
+
+theorem sides_of_abs(a, q, u, e: Rat, p: NonNeg(q), h: Rat::Le(rsub(a, q).abs(), radd(rmul(u, q.abs()), e))):
+    Rat::Le(a, radd(rmul(radd(rone(), u), q), e)) ∧ Rat::Le(rsub(rmul(rsub(rone(), u), q), e), a)
+{
+    let b :=
+        sides_by_dist(a, q, rmul(u, q), e, le_of_le_of_same(rsub(a, q).abs(), radd(rmul(u, q.abs()), e), radd(rmul(u, q), e), h, radd_respects(rmul(u, q.abs()), rmul(u, q), e, e, rmul_respects(u, u, q.abs(), q, same_refl(u), rabs_of_nonneg(q, p)), same_refl(e))));
+    ⟨le_of_same_r(a, radd(radd(q, rmul(u, q)), e), radd(rmul(radd(rone(), u), q), e), radd_respects(rmul(radd(rone(), u), q), radd(q, rmul(u, q)), e, e, unit_plus(u, q), same_refl(e)), b.left), le_of_same_of_le(rsub(rmul(rsub(rone(), u), q), e), rsub(rsub(q, rmul(u, q)), e), a, rsub_respects(rmul(rsub(rone(), u), q), rsub(q, rmul(u, q)), e, e, unit_minus(u, q), same_refl(e)), b.right)⟩
+}
+
+theorem sides_of_abs_nonpos(
+    a, q, u, e: Rat,
+    p: Rat::Le(q, rzero()),
+    h: Rat::Le(rsub(a, q).abs(), radd(rmul(u, q.abs()), e)),
+): Rat::Le(a, radd(rmul(rsub(rone(), u), q), e)) ∧ Rat::Le(rsub(rmul(radd(rone(), u), q), e), a) {
+    let v := rmul(u, q);
+    let b :=
+        sides_by_dist(a, q, rneg(v), e, le_of_le_of_same(rsub(a, q).abs(), radd(rmul(u, q.abs()), e), radd(rneg(rmul(u, q)), e), h, radd_respects(rmul(u, q.abs()), rneg(rmul(u, q)), e, e, same_trans(rmul(u, q.abs()), rmul(u, rneg(q)), rneg(rmul(u, q)), rmul_respects(u, u, q.abs(), rneg(q), same_refl(u), abs_of_nonpos(q, p)), minus_product(u, q)), same_refl(e))));
+    ⟨le_of_same_r(a, radd(rsub(q, v), e), radd(rmul(rsub(rone(), u), q), e), radd_respects(rmul(rsub(rone(), u), q), rsub(q, rmul(u, q)), e, e, unit_minus(u, q), same_refl(e)), b.left), le_of_same_of_le(rsub(rmul(radd(rone(), u), q), e), rsub(rsub(q, rneg(v)), e), a, rsub_respects(rmul(radd(rone(), u), q), radd(q, rneg(rneg(v))), e, e, by ring, same_refl(e)), b.right)⟩
+}
+
+theorem int_separation(n: Int, u: Rat, h: NonNeg(u)):
+    n = OfNat(0) ∨ Rat::Le(u, rmul(Rat::of_int(n), u)) ∨ Rat::Le(rmul(Rat::of_int(n), u), rneg(u))
+{
+    match n {
+        OfNat(m) => match m {
+            0 => Inl(isame_refl(OfNat(0))),
+            k + 1 =>
+                Inr(Inl(le_of_same_of_le(u, rmul(rone(), u), rmul(Rat::of_int(OfNat(Succ(k))), u), same_sym(rmul(rone(), u), u, rone_mul(u)), rmul_le_mono_r(rone(), Rat::of_int(OfNat(Succ(k))), u, of_int_le(OfNat(1), OfNat(Succ(k)), nat_lift_le(0, k, nonneg(k))), h)))),
+        },
+        NegSucc(k) =>
+            Inr(Inr(le_of_le_of_same(rmul(Rat::of_int(NegSucc(k)), u), rmul(rneg(rone()), u), rneg(u), rmul_le_mono_r(Rat::of_int(NegSucc(k)), rneg(rone()), u, of_int_le(NegSucc(k), NegSucc(0), nonneg(k)), h), by ring))),
+    }
+}
+
+theorem far_of_int(
+    n: Int, u, b: Rat,
+    h: NonNeg(u),
+    e: Rat::Same(b, rmul(Rat::of_int(n), u)),
+): n = OfNat(0) ∨ Rat::Le(u, b) ∨ Rat::Le(b, rneg(u)) {
+    match int_separation(n, u, h) {
+        Inl(z) => Inl(z),
+        Inr(s) => match s {
+            Inl(p) => Inr(Inl(le_of_same_r(u, rmul(Rat::of_int(n), u), b, e, p))),
+            Inr(p) => Inr(Inr(le_of_same_of_le(b, rmul(Rat::of_int(n), u), rneg(u), e, p))),
+        },
+    }
+}
+
+theorem approx_left(
+    p, q, e, m: Rat,
+    hp: NonNeg(p),
+    hq: NonNeg(radd(q, e)),
+    he: NonNeg(e),
+    h: Rat::Le(p.abs(), m),
+): NonNeg(radd(rmul(p, q), rmul(m, e))) {
+    calc {
+        Rat::Le(rzero(), rmul(p, radd(q, e))) := rmul_nonneg(p, radd(q, e), hp, hq),
+        Rat::Same(_, radd(rmul(p, q), rmul(p, e))) := by ring,
+        Rat::Le(_, radd(rmul(p, q), rmul(m, e))) :=
+            radd_le_mono_l(rmul(p, e), rmul(m, e), rmul(p, q), rmul_le_mono_r(p, m, e, rle_trans(p, p.abs(), m, rle_abs(p), h), he)),
+    }
+}
+
+theorem mul_nonneg_approx(
+    p, q, e, m: Rat,
+    hp: NonNeg(radd(p, e)),
+    hq: NonNeg(radd(q, e)),
+    he: NonNeg(e),
+    sp: Rat::Le(p.abs(), m),
+    sq: Rat::Le(q.abs(), m),
+): NonNeg(radd(rmul(p, q), rmul(m, e))) {
+    match rle_total(rzero(), p) {
+        Inl(a) => approx_left(p, q, e, m, a, hq, he, sp),
+        Inr(a) => match rle_total(rzero(), q) {
+            Inl(b) =>
+                le_of_le_of_same(rzero(), radd(rmul(q, p), rmul(m, e)), radd(rmul(p, q), rmul(m, e)), approx_left(q, p, e, m, b, hp, he, sq), by ring),
+            Inr(b) =>
+                add_nonneg(rmul(p, q), rmul(m, e), mul_nonneg_of_nonpos(p, q, a, b), rmul_nonneg(m, e, rle_trans(rzero(), p.abs(), m, rabs_nonneg(p), sp), he)),
+        },
+    }
+}
+
+// Finite sums.
+fn rat_sum(n: ℕ, f: ℕ → Rat) → Rat {
+    match n {
+        0 => rzero(),
+        k + 1 with (ih) => radd(ih, f(k)),
+    }
+}
+
+theorem sum_abs_le(n: ℕ, f: ℕ → Rat): Rat::Le(rat_sum(n, f).abs(), rat_sum(n, λ (k: ℕ) => f(k).abs())) {
+    match n {
+        0 => rle_refl(rzero()),
+        k + 1 with (ih) => {
+            have tri := abs_triangle(rat_sum(k, f), f(k));
+            rle_trans(rat_sum(Succ(k), f).abs(), radd(rat_sum(k, f).abs(), f(k).abs()), rat_sum(Succ(k), λ (i: ℕ) => f(i).abs()), tri, radd_le_mono_r(rat_sum(k, f).abs(), rat_sum(k, λ (i: ℕ) => f(i).abs()), f(k).abs(), ih))
+        },
+    }
+}
+
+theorem range_le(n: ℕ, f, g: ℕ → Rat): (∀ k < n, Rat::Le(f(k), g(k))) → Rat::Le(rat_sum(n, f), rat_sum(n, g)) {
+    match n {
+        0 => λ (h: (i: ℕ) → i < 0 → Rat::Le(f(i), g(i))) => rle_refl(rzero()),
+        k + 1 with (ih) =>
+            λ (h: (i: ℕ) → i < Succ(k) → Rat::Le(f(i), g(i))) => radd_le_mono(rat_sum(k, f), rat_sum(k, g), f(k), g(k), ih(λ (i: ℕ, p: i < k) => h(i, le_succ_r(Succ(i), k, p))), h(k, le_refl(Succ(k)))),
+    }
+}
+
+theorem range_nonneg(n: ℕ, f: ℕ → Rat): (∀ k < n, NonNeg(f(k))) → NonNeg(rat_sum(n, f)) {
+    match n {
+        0 => λ (h: (i: ℕ) → i < 0 → NonNeg(f(i))) => rle_refl(rzero()),
+        k + 1 with (ih) =>
+            λ (h: (i: ℕ) → i < Succ(k) → NonNeg(f(i))) => add_nonneg(rat_sum(k, f), f(k), ih(λ (i: ℕ, p: i < k) => h(i, le_succ_r(Succ(i), k, p))), h(k, le_refl(Succ(k)))),
+    }
+}

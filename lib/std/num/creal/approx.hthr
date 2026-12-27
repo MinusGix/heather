@@ -82,7 +82,7 @@ theorem CReal::near_at(x: CReal, n: ℕ): |x - CReal::of_rat(x.at(n))| <= CReal:
 inst fn CReal::archimedean → Archimedean<CReal> {
     Archimedean {
         below_nat: λ x => {
-            let ⟨n, above⟩ := std::num::rat::archimedean(x.at(0) + inv_pow2(0));
+            let ⟨n, above⟩ := std::num::rat::grid::archimedean(x.at(0) + inv_pow2(0));
             have high: x <= CReal::of_rat(x.at(0) + inv_pow2(0)) :=
                 by linarith(CReal::near_at(x, 0), CReal::of_rat::add(x.at(0), inv_pow2(0)));
             ⟨n, by linarith(high, CReal::of_rat::lt(above), CReal::of_rat::of_nat(n))⟩

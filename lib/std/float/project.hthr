@@ -159,7 +159,7 @@ fn fproject_unsigned(F: Format, mode: Mode, sat: Saturation, x: Rat) → Float(F
 
 fn Float::NonNeg(F: Format, r: Float(F)) → Sort {
     match r {
-        FFin(f) => std::num::rat::NonNeg(fval(F, f)),
+        FFin(f) => std::num::rat::core::NonNeg(fval(F, f)),
         Inf(n, _) => n = false,
         NaN(_) => Unit,
     }
