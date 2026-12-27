@@ -50,7 +50,7 @@ theorem set_expr_agrees<S, A>(
         SBin(c, l, r) with (il, ir) => {
             let a := set_denote(d, env, l);
             let b := set_denote(d, env, r);
-            env.law(c, a, b, x).trans(binary(set_conn_bit(c), d.has(a, x), set_eval(d, x, l), d.has(b, x), set_eval(d, x, r), il, ir))
+            env.law(c, a, b, x).trans(cong_args(set_conn_bit(c), il, ir))
         },
     }
 }

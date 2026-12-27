@@ -982,7 +982,7 @@ theorem parse_lambda():
 }
 
 theorem finish_complete(r: DeclRead, d: SDecl, h: r = ReadDecl(d, [])): finish_decl(r) = Some(d) {
-    cong<DeclRead, Option<SDecl>>(finish_decl, r, ReadDecl(d, []), h)
+    cong_fn<DeclRead, Option<SDecl>>(finish_decl, h)
 }
 
 theorem parse_complete(ts: List<Token>, d: SDecl):

@@ -175,10 +175,10 @@ struct Rev<A> {
 namespace Rev {
     theorem eq_iff<A>({ x, y: Rev<A> }): x = y ↔ x.val = y.val {
         ⟨
-            λ h => cong(λ r => r.val, x, y, h),
+            λ h => cong_fn(λ r => r.val, h),
             λ h => match x generalizing (h) {
                 Rev { val := a } => match y generalizing (h) {
-                    Rev { val := b } => cong(Rev::mk, a, b, h),
+                    Rev { val := b } => cong_fn(Rev::mk, h),
                 },
             },
         ⟩

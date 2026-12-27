@@ -33,7 +33,7 @@ theorem holds_new<S>(
     H: Heap<S>, s, after: S, b: ℕ, found: List<u64>,
     now: ∀ c: ℕ, H.block(after, c) = (if same(c, b) { Some(found) } else { H.block(s, c) }),
 ): H.block(after, b) = Some(found) {
-    now(b).trans(cong(λ (t: Bool) => if t { Some(found) } else { H.block(s, b) }, _, _, same_self(b)))
+    now(b).trans(cong_fn(λ (t: Bool) => if t { Some(found) } else { H.block(s, b) }, same_self(b)))
 }
 
 theorem holds_written<S>(
@@ -41,11 +41,11 @@ theorem holds_written<S>(
     had: H.block(s, b) = Some(old),
     long: xs.len() = old.len(),
 ): H.block(H.store(s, b, xs), b) = Some(xs) {
-    H.stored(s, b, old, xs, had, long, b).trans(cong(λ (t: Bool) => if t { Some(xs) } else { H.block(s, b) }, _, _, same_self(b)))
+    H.stored(s, b, old, xs, had, long, b).trans(cong_fn(λ (t: Bool) => if t { Some(xs) } else { H.block(s, b) }, same_self(b)))
 }
 
 theorem not_same<T>({ a, b: ℕ }, not: same(a, b) = false, x, y: T): (if same(a, b) { x } else { y }) = y {
-    cong(λ (t: Bool) => if t { x } else { y }, _, _, not)
+    cong_fn(λ (t: Bool) => if t { x } else { y }, not)
 }
 
 theorem written_past<S>(
@@ -129,7 +129,7 @@ theorem apart(
     free: at(a) = None,
     there: at(b) = Some(xs),
 ): ¬(b = a) {
-    λ is => Option::none_ne_some(_, free.symm.trans(Eq::trans(cong(at, _, _, is), there)))
+    λ is => Option::none_ne_some(_, free.symm.trans(Eq::trans(cong_fn(at, is), there)))
 }
 
 theorem other_block(
@@ -146,7 +146,7 @@ theorem same_words(
     fits: Fits(q),
     size: q.to_nat() = power(level),
 ): (21 * q).to_nat() = words_at(level) {
-    Eq::trans(fits, cong(λ (n: ℕ) => 21 * n, _, _, size).trans(words_are_so(level)))
+    Eq::trans(fits, cong_fn(λ (n: ℕ) => 21 * n, size).trans(words_are_so(level)))
 }
 
 theorem Fits::next_power(
@@ -154,7 +154,7 @@ theorem Fits::next_power(
     fits: Fits(q),
     size: q.to_nat() = power(level),
 ): (q + q).to_nat() = power(Succ(level)) {
-    fits.doubled.trans(cong(λ (n: ℕ) => n + n, _, _, size))
+    fits.doubled.trans(cong_fn(λ (n: ℕ) => n + n, size))
 }
 
 theorem still_some({ q: u64 }, fits: Fits(q), some: 0 < q.to_nat()): 0 < (q + q).to_nat() {
@@ -202,7 +202,7 @@ theorem others_stay<S>(
 ): H.block(H.give(H.store(after, b, words), a, n), c) = H.block(s0, c) {
     rw(-size, H.gave(H.store(after, b, words), a, old, kept, c));
     match is: same(c, a) {
-        true => Eq::trans(gone.symm, cong(λ (c: ℕ) => H.block(s0, c), _, _, same_sound(c, a, is))),
+        true => Eq::trans(gone.symm, cong_fn(λ (c: ℕ) => H.block(s0, c), same_sound(c, a, is))),
         false =>
             written_past(H, after, b, words, here, wrote, c, not).trans(now(c).trans(not_same(not, _, _).trans(before(c, is)))),
     }
@@ -359,7 +359,7 @@ namespace Store<S>({ H: Heap<S> }, { s0: S }) {
     ): t.has_room(k) {
         have less: t.count.to_nat() < (3 * t.q).to_nat() := {
             rw(twice);
-            larger_has_room(s.good.fits, fits, s.good.some, t.good.counted.trans(cong(FinMap::size, _, _, same)), s.holds.size_fits)
+            larger_has_room(s.good.fits, fits, s.good.some, t.good.counted.trans(cong_fn(FinMap::size, same)), s.holds.size_fits)
         };
         room_if(_, less)
     }
@@ -420,7 +420,7 @@ namespace Store<S>({ H: Heap<S> }, { s0: S }) {
         s: Store(H, s0), k, v: u64, p: Option<u64> × Store(H, s0),
         right: p.fst = s.map().get(k) ∧ p.snd.map() = s.map().insert(k, v),
     ): s.SetRight(k, v, (Reply::done(p.fst), p.snd)) {
-        Inl(⟨cong(Reply::done, _, _, right.left), right.right⟩)
+        Inl(⟨cong_fn(Reply::done, right.left), right.right⟩)
     }
 
     theorem set_larger_right(
@@ -431,7 +431,7 @@ namespace Store<S>({ H: Heap<S> }, { s0: S }) {
             full(why) => Inr(⟨Refl(), ⟨Refl(), ⟨s.not_there(k, room), ⟨s.is_full(k, room), why⟩⟩⟩⟩),
             larger(t, same, twice, fits) => {
                 have put := t.put_right(k, v, s.room_in(t, same, twice, fits, k));
-                s.did(k, v, Store::put(t, k, v, s.room_in(t, same, twice, fits, k)), ⟨put.left.trans(cong(λ (m: FinMap<u64, u64>) => m.get(k), _, _, same)), put.right.trans(cong(λ (m: FinMap<u64, u64>) => m.insert(k, v), _, _, same))⟩)
+                s.did(k, v, Store::put(t, k, v, s.room_in(t, same, twice, fits, k)), ⟨put.left.trans(cong_fn(λ (m: FinMap<u64, u64>) => m.get(k), same)), put.right.trans(cong_fn(λ (m: FinMap<u64, u64>) => m.insert(k, v), same))⟩)
             },
         }
     }
@@ -459,7 +459,7 @@ namespace Store<S>({ H: Heap<S> }, { s0: S }) {
     // Then every block is as it was at the start: the table keeps nothing.
     theorem close_right(s: Store(H, s0), c: ℕ): H.block(s.close(), c) = H.block(s0, c) {
         have given: H.block(H.give(s.heap, s.block, s.good.words.len()), c) = H.block(s0, c) := H.gave(s.heap, s.block, s.good.words, s.good.here, c).trans(match is: same(c, s.block) {
-            true => Eq::trans(s.good.free.symm, cong(λ (c: ℕ) => H.block(s0, c), _, _, same_sound(c, s.block, is))),
+            true => Eq::trans(s.good.free.symm, cong_fn(λ (c: ℕ) => H.block(s0, c), same_sound(c, s.block, is))),
             false => s.good.others(c, is),
         });
         eq_subst_r(λ (n: ℕ) => H.block(H.give(s.heap, s.block, n), c) = H.block(s0, c), s.good.long, given)

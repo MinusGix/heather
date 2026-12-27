@@ -110,7 +110,7 @@ theorem take_append_rest<A>(xs: List<A>, n: ℕ): xs.take(n) ++ xs.drop(xs.take(
         [] => Refl(),
         [x, ..t] with (ih) => match n {
             0 => Refl(),
-            k + 1 => cong(Cons(x), _, _, ih(k)),
+            k + 1 => cong_fn(Cons(x), ih(k)),
         },
     }
 }
@@ -174,7 +174,7 @@ theorem take_same<A>(
             ([x, ..s], [y, ..t]) => {
                 have first: x = y := Option::some_inj(_, _, same(0, by omega));
                 rw(first);
-                cong(Cons(y), _, _, ih(s, t, by omega, by omega, λ k h => same(Succ(k), by omega)))
+                cong_fn(Cons(y), ih(s, t, by omega, by omega, λ k h => same(Succ(k), by omega)))
             },
         },
     }
@@ -187,9 +187,9 @@ theorem take_next<A>(xs: List<A>, n: ℕ, { a: A }, h: xs.get(n) = Some(a)): xs.
             0 => {
                 have same: x = a := Option::some_inj(_, _, h);
                 rw(same);
-                cong(Cons(a), _, _, take_zero(t))
+                cong_fn(Cons(a), take_zero(t))
             },
-            m + 1 => cong(Cons(x), _, _, ih(m, h)),
+            m + 1 => cong_fn(Cons(x), ih(m, h)),
         },
     }
 }

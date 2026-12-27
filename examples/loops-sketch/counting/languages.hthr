@@ -75,7 +75,7 @@ theorem merge::program_is<A, K: Compare>(key: A → K, xs, ys: List<A>): merge::
         ([x, ..more], [y, ..rest]) => {
             have left := merge::program_is(key, more, [y, ..rest]);
             have right := merge::program_is(key, [x, ..more], rest);
-            le_is(key(x), key(y), cong(λ (out: List<A>) => [x, ..out], _, _, left), cong(λ (out: List<A>) => [y, ..out], _, _, right))
+            le_is(key(x), key(y), cong_fn(λ (out: List<A>) => [x, ..out], left), cong_fn(λ (out: List<A>) => [y, ..out], right))
         },
     }
 }

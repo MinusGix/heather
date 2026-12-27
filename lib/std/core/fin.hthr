@@ -72,7 +72,7 @@ theorem fin_to_nat_inj(n: ℕ, a, b: DataFin(n)): fin_to_nat(n, a) = fin_to_nat(
             Some(i) => match b {
                 None => λ (p: Succ(fin_to_nat(k, i)) = 0) => false_elim(impossible_size(fin_to_nat(k, i), p)),
                 Some(j) =>
-                    λ (p: Succ(fin_to_nat(k, i)) = Succ(fin_to_nat(k, j))) => cong(fin_succ(k), i, j, ih(i, j, by omega)),
+                    λ (p: Succ(fin_to_nat(k, i)) = Succ(fin_to_nat(k, j))) => cong_fn(fin_succ(k), ih(i, j, by omega)),
             },
         },
     }
@@ -81,7 +81,7 @@ theorem fin_to_nat_inj(n: ℕ, a, b: DataFin(n)): fin_to_nat(n, a) = fin_to_nat(
 fn fin_eq_bit(n: ℕ, a, b: DataFin(n)) → Bool { same(fin_to_nat(n, a), fin_to_nat(n, b)) }
 
 theorem fin_eq_bit_reflects(n: ℕ, a, b: DataFin(n)): NatReflects<(a = b)>(fin_eq_bit(n, a, b)) {
-    transport_bit(fin_eq_bit(n, a, b), same_reflects(fin_to_nat(n, a), fin_to_nat(n, b)), fin_to_nat_inj(n, a, b), cong(fin_to_nat(n), a, b))
+    transport_bit(fin_eq_bit(n, a, b), same_reflects(fin_to_nat(n, a), fin_to_nat(n, b)), fin_to_nat_inj(n, a, b), λ e => cong_fn(fin_to_nat(n), e))
 }
 
 fn fin_eq_dec(n: ℕ, a, b: DataFin(n)) → a = b ∨ ((a = b) → Empty) {
@@ -139,9 +139,9 @@ theorem fin_nat_inj_surj(
     let v := fin_to_nat(n);
     let eq := fin_lift_eq(n, f, bound);
     let w :=
-        fin_inj_surj(n, g, λ (a: DataFin(n), b: DataFin(n), e: g(a) = g(b)) => fin_to_nat_inj(n, a, b, inj(v(a), v(b), fin_to_nat_lt(n, a), fin_to_nat_lt(n, b), Eq::trans(eq(a), cong(v, g(a), g(b), e).trans(eq(b))))), fin_of_nat(n, y, h));
+        fin_inj_surj(n, g, λ (a: DataFin(n), b: DataFin(n), e: g(a) = g(b)) => fin_to_nat_inj(n, a, b, inj(v(a), v(b), fin_to_nat_lt(n, a), fin_to_nat_lt(n, b), Eq::trans(eq(a), cong_fn(v, e).trans(eq(b))))), fin_of_nat(n, y, h));
     let x := w.witness;
-    ⟨v(x), (fin_to_nat_lt(n, x), Eq::trans(eq(x), cong(v, g(x), fin_of_nat(n, y, h), w.proof).trans(fin_to_nat_of_nat(n, y, h))))⟩
+    ⟨v(x), (fin_to_nat_lt(n, x), Eq::trans(eq(x), cong_fn(v, w.proof).trans(fin_to_nat_of_nat(n, y, h))))⟩
 }
 
 fn fin_value(implicit n: ℕ, i: DataFin(n)) → ℕ { fin_to_nat(n, i) }

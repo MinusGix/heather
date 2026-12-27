@@ -558,7 +558,7 @@ namespace Native {
     }
 
     theorem word_at_right({ n: ℕ }, xs: List<BitVec(n)>, i: ℕ, h: i < xs.len()): word_at(xs, i) = at(xs, i, h) {
-        cong(or_zero::<n>, xs.get(i), Some(at(xs, i, h)), read_index(xs, i, h).found)
+        cong_fn(or_zero::<n>, read_index(xs, i, h).found)
     }
 
     theorem lanes_stored(
@@ -574,7 +574,7 @@ namespace Native {
     ): neighbours(n, xs, i) = Lanes::load(xs, i, n, there) {
         Lanes::of_is(_, _, λ j less => {
             have inside: i + j < xs.len() := by omega;
-            Eq::trans(Lanes::nth_load(xs, i, n, there, j, less), Eq::trans(read_index(xs, i + j, inside).found, cong(λ (x: BitVec(w)) => Some(x), _, _, word_at_right(xs, i + j, inside))))
+            Eq::trans(Lanes::nth_load(xs, i, n, there, j, less), Eq::trans(read_index(xs, i + j, inside).found, cong_fn(λ (x: BitVec(w)) => Some(x), word_at_right(xs, i + j, inside))))
         })
     }
 }

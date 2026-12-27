@@ -15,7 +15,7 @@ theorem Option::cases<A>(o: Option<A>): o = None ∨ (∃ a: A, o = Some(a)) {
 
 theorem Option::pair_inj<A, B>({ a, c: A }, { b, d: B }, h: Some((a, b)) = Some((c, d))): a = c ∧ b = d {
     let same := Option::some_inj((a, b), (c, d), h);
-    ⟨cong(λ e => e.fst, (a, b), (c, d), same), cong(λ e => e.snd, (a, b), (c, d), same)⟩
+    ⟨cong_fn(λ e => e.fst, same), cong_fn(λ e => e.snd, same)⟩
 }
 
 theorem Option::of_map<A, B>(

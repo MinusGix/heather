@@ -209,10 +209,10 @@ theorem search_round(
     rw(same);
     if less: a < c {
         have up: (m + 1).to_nat() = (lo.to_nat() + hi.to_nat()) / 2 + 1 := by omega;
-        ⟨kept, Refl(), cong(λ k => (k, hi.to_nat()), _, _, up)⟩
+        ⟨kept, Refl(), cong_fn(λ k => (k, hi.to_nat()), up)⟩
     } else {
         have low: (lo.to_nat() + hi.to_nat()) / 2 <= n := by omega;
-        ⟨low, Refl(), cong(λ k => (lo.to_nat(), k), _, _, middle)⟩
+        ⟨low, Refl(), cong_fn(λ k => (lo.to_nat(), k), middle)⟩
     }
 }
 
@@ -257,8 +257,8 @@ theorem same_search(xs: List<u32>, c: u32, n: u64, long: n.to_nat() = xs.len()):
         Refl(),
         (by omega: n.to_nat() <= xs.len()),
     );
-    have begins: lo_and_hi.means((0, n)) = (0, xs.len()) := cong(λ k => (0, k), _, _, long);
-    cong(λ (s: (lo: ℕ, hi: ℕ)) => s.fst, _, _, chain(same, map_eq(lower_bound::loop(xs, c).run(), _, _, begins)))
+    have begins: lo_and_hi.means((0, n)) = (0, xs.len()) := cong_fn(λ k => (0, k), long);
+    cong_fn(λ (s: (lo: ℕ, hi: ℕ)) => s.fst, chain(same, map_eq(lower_bound::loop(xs, c).run(), _, _, begins)))
 }
 
 // # A table in columns
@@ -294,7 +294,7 @@ theorem column_x(xs: List<u64>): ∀ ys: List<u64>, xs.len() = ys.len() → part
         [] => λ _ _ => Refl(),
         [x, ..xs] with (ih) => λ ys same => match ys {
             [] => false_elim(by omega),
-            [y, ..ys] => cong(λ rest => [x, ..rest], _, _, ih(ys, by omega)),
+            [y, ..ys] => cong_fn(λ rest => [x, ..rest], ih(ys, by omega)),
         },
     }
 }
@@ -308,7 +308,7 @@ fn sum_of(xs: List<u64>) → u64 {
 }
 
 theorem sum_fits: Fits(in_columns, plain<u64>, λ _ => 0 = 0, λ ps => sum_of(ps.map(λ p => p.x)), λ c => sum_of(c.xs)) {
-    λ c good _ => ⟨Refl(), cong(sum_of, _, _, flip(column_x(c.xs)(c.ys, good)))⟩
+    λ c good _ => ⟨Refl(), cong_fn(sum_of, flip(column_x(c.xs)(c.ys, good)))⟩
 }
 
 theorem nothing_there(x: Option<u64>): None<Particle> = match x {
@@ -354,7 +354,7 @@ theorem particles_end(xs: List<u64>, p: Particle):
         },
         [x, ..xs] with (ih) => λ ys same => match ys {
             [] => false_elim(by omega),
-            [y, ..ys] => cong(λ rest => [Particle { x: x, y: y }, ..rest], _, _, ih(ys, by omega)),
+            [y, ..ys] => cong_fn(λ rest => [Particle { x: x, y: y }, ..rest], ih(ys, by omega)),
         },
     }
 }

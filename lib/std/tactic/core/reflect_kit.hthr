@@ -194,7 +194,7 @@ fn intern_at(t: AtomTable, s: SnapInfo, i: ℕ, index: Option<ℕ>) → Interned
 fn intern(t: AtomTable, s: SnapInfo, i: ℕ) → Interned { intern_at(t, s, i, atom_index_of(t.nodes, i)) }
 
 theorem index_head(i: ℕ, t: List<ℕ>): atom_index_of([i, ..t], i) = Some(0) {
-    cong(
+    cong_fn(
         λ (b: Bool) => match b {
             true => Some(0),
             false => match atom_index_of(t, i) {
@@ -202,8 +202,6 @@ theorem index_head(i: ℕ, t: List<ℕ>): atom_index_of([i, ..t], i) = Some(0) {
                 None => None<ℕ>,
             },
         },
-        same(i, i),
-        true,
         same_self(i),
     )
 }
@@ -212,7 +210,7 @@ theorem first_atom(s: SnapInfo, i: ℕ): intern(empty_atoms(), s, i).id = 0 { Re
 
 theorem repeated_atom(s: SnapInfo, i: ℕ): intern(intern(empty_atoms(), s, i).table, s, i).id = 0 {
     let t := AtomTable::mk([i], [handle_of(s, i)], 1);
-    cong(λ (o: Option<ℕ>) => intern_at(t, s, i, o).id, atom_index_of([i], i), Some(0), index_head(i, []))
+    cong_fn(λ (o: Option<ℕ>) => intern_at(t, s, i, o).id, index_head(i, []))
 }
 
 fn atoms_expr(hs: List<ℕ>, ty: Expr, cons, nil: ℕ, triv: Expr) → Expr {

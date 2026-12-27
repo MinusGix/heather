@@ -107,11 +107,11 @@ theorem Along::memory_says<M: Remembers>(
     yes: fine = true,
 ): AskedFor(h.log, primes_below(limit, out0).len()) {
     match fine {
-        false => none_or_some(cong(λ (b: Bool) => if b { Some(0) } else { None }, _, _, yes)),
+        false => none_or_some(cong_fn(λ (b: Bool) => if b { Some(0) } else { None }, yes)),
         true => {
             let a: Going(Watched::of(m), limit, out0, limit.to_nat(), h, out, v) := a;
             have same: a.xs = primes_below(limit, out0) :=
-                cong(λ (all: Output × Vec<u64>) => all.snd.items, _, _, a.ends);
+                cong_fn(λ (all: Output × Vec<u64>) => all.snd.items, a.ends);
             have noted: h.log = asked(a.lies.step) ++ [] := a.lies.now.noted;
             ⟨a.lies.step, noted.trans(append_nil(_)), eq_subst_r(λ (xs: List<u64>) => Tight(a.lies.step, xs.len()), same, a.lies.tight), eq_subst_r(λ (xs: List<u64>) => xs.len() <= room_at(a.lies.step), same, a.lies.fits)⟩
         },
@@ -155,7 +155,7 @@ theorem same_primes(limit: u64, k: ℕ):
 }
 
 theorem as_many_primes(limit: u64, a, b: Output): primes_below(limit, a).len() = primes_below(limit, b).len() {
-    cong(λ (v: Vec<u64>) => v.items.len(), _, _, same_primes(limit, limit.to_nat(), 0, Vec::mk([]), a, b, by omega))
+    cong_fn(λ (v: Vec<u64>) => v.items.len(), same_primes(limit, limit.to_nat(), 0, Vec::mk([]), a, b, by omega))
 }
 
 fn no_output → Output { Output::mk(Thing { answers: [], asked: [] }) }
@@ -172,7 +172,7 @@ theorem six_steps({ log: List<Ask> }, { n: ℕ }, says: AskedFor(log, n), is: n 
     rw(is) in tight;
     rw(is) in fits;
     have six: step = 6 := grown_so_often(tight, fits, (by omega: 64 < 95), (by omega: 95 <= 128));
-    same.trans(cong(asked, _, _, six))
+    same.trans(cong_fn(asked, six))
 }
 
 // What it was asked for when there are 95 primes: 4 words first, and at the end 128, with 64 given back.
@@ -193,7 +193,7 @@ theorem with_95<M: Remembers>(
     fine: print_primes_on(Watched::of(m), out, limit).fst,
 ): AsksSixTimes(m, limit, out) {
     have is := six_steps(primes_ask_for(now, limit, out, fine), count);
-    ⟨is, cong(blocks_taken, _, _, is).trans(one_block_each(6))⟩
+    ⟨is, cong_fn(blocks_taken, is).trans(one_block_each(6))⟩
 }
 
 // **For the primes below 500 it asks six times, in any memory,** if there is enough for all of them.

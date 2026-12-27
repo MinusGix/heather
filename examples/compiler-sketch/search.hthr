@@ -453,7 +453,7 @@ fn cat_alone → Pattern { Seq(At(WordEdge), Seq(Plain(cat), At(WordEdge))) }
 
 theorem a_cat: cat_alone.within(letters(b"a cat.")) { Refl() }
 
-theorem no_cat: ¬cat_alone.within(letters(b"concat")) { λ h => impossible(h) }
+theorem no_cat: ¬cat_alone.within(letters(b"concat")) { λ h => impossible_ft(h) }
 
 fn story → Text { b"concat\nno cats\nthe cat\nsat\ncat" }
 

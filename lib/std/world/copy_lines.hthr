@@ -72,13 +72,13 @@ namespace Label {
         rw(says);
         if label.shown {
             λ no => {
-                have none: (label.name ++ b":" ++ line ++ line_end(line)).len() = 0 := cong(List::len<u8>, _, _, no);
+                have none: (label.name ++ b":" ++ line ++ line_end(line)).len() = 0 := cong_fn(List::len<u8>, no);
                 rw(len_append, len_append, len_append) in none;
                 by omega
             }
         } else {
             λ no => {
-                have none: (line ++ line_end(line)).len() = 0 := cong(List::len<u8>, _, _, no);
+                have none: (line ++ line_end(line)).len() = 0 := cong_fn(List::len<u8>, no);
                 rw(len_append) in none;
                 by omega
             }

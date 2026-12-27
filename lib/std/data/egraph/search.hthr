@@ -89,5 +89,5 @@ theorem EWinner::first_best<Op, R>(
     x, y: EWinner<Op, R>,
     h: x.after.cost <= y.after.cost,
 ): EWinner::best_offer([x, y]) = Some(x) {
-    cong(λ (b: Bool) => Bool::select(b, Some(x), Some(y)), leb(x.after.cost, y.after.cost), true, leb_true(x.after.cost, y.after.cost, h))
+    cong_fn(λ (b: Bool) => Bool::select(b, Some(x), Some(y)), leb_true(x.after.cost, y.after.cost, h))
 }

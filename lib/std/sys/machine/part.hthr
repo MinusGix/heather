@@ -78,7 +78,7 @@ fn Part::fst<A, B>(s: Stored<A>, t: Stored<B>) → Part<A × B, A>(s.then(t)) {
         let room := Layout::offset_of_ge(s.layout, t.layout);
         let second :=
             part_sub(changed, bytes, at + 0 + s.layout.size, at + (off + t.layout.size), at + off, at + off + t.layout.size, after, part_start(at, s.layout.size, off, room), le_add_l(at + off, t.layout.size), part_advance(at, off, t.layout.size, off + t.layout.size, le_refl(off + t.layout.size)));
-        Stored::get_then(s, t, changed, at).trans(binary(λ (a: A, b: B) => (a, b), s.get(changed, at), s.get(changed, at + 0), t.get(changed, at + off), s.then(t).get(bytes, at).snd, cong_fn(s.get(changed), plus_zero_right(at)), part_read(t, changed, bytes, at + off, second).trans(Stored::get_then_snd(s, t, bytes, at).symm)))
+        Stored::get_then(s, t, changed, at).trans(cong_args(λ (a: A, b: B) => (a, b), cong_fn(s.get(changed), plus_zero_right(at).symm), part_read(t, changed, bytes, at + off, second).trans(Stored::get_then_snd(s, t, bytes, at).symm)))
     })
 }
 

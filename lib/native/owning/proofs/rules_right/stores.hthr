@@ -13,7 +13,7 @@ namespace Places {
 
     theorem same_adr(a, b: Adr, h: eq_adr(a, b)): a = b {
         have two := Bool::and_true_split(_, _, h);
-        binary(λ (x, y: ℕ) => Adr::mk(x, y), a.block, b.block, a.index, b.index, same_sound(_, _, two.left), same_sound(_, _, two.right))
+        cong_args(λ (x, y: ℕ) => Adr::mk(x, y), same_sound(_, _, two.left), same_sound(_, _, two.right))
     }
 
     theorem adr_self(a: Adr): eq_adr(a, a) {

@@ -2,13 +2,13 @@ import std::tactic::arith::arithmetic;
 
 // Laws of `Int` with the operations that the checker computes with.
 theorem int_cong(f: Int → Int → Int, x, y, u, v: Int, h: x = u, g: y = v): f(x, y) = f(u, v) {
-    cong(λ (z: Int) => f(z, y), x, u, h).trans(cong(f(u), y, v, g))
+    cong_fn(λ (z: Int) => f(z, y), h).trans(cong_fn(f(u), g))
 }
 
 theorem int_right_zero(x: Int): engine_iadd(x, OfNat(0)) = x { add_comm_int(x, OfNat(0)).trans(int_zero_add(x)) }
 
 theorem dropped_term(x, y: Int): y = engine_iadd(engine_imul(OfNat(0), x), y) {
-    cong(λ (z: Int) => engine_iadd(z, y), engine_imul(OfNat(0), x), OfNat(0), int_zero_mul(x)).trans(int_zero_add(y))
+    cong_fn(λ (z: Int) => engine_iadd(z, y), int_zero_mul(x)).trans(int_zero_add(y))
 }
 
 theorem engine_add_left_comm(x, y, z: Int): engine_iadd(x, engine_iadd(y, z)) = engine_iadd(y, engine_iadd(x, z)) {

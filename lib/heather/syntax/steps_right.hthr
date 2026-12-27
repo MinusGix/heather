@@ -137,7 +137,7 @@ namespace Automaton {
         have inside: i.to_nat() < states.len() := { rw(number_of_states); small };
         have ⟨found, there⟩ := nth_present(states, i.to_nat(), inside);
         rw(state, there) in is;
-        there.trans(cong(λ r => Some(r), _, _, is))
+        there.trans(cong_fn(λ r => Some(r), is))
     }
 
     theorem rows_have_64: rows.all(λ row => row.len() == 64 && row.all(λ to => to.to_nat() < 242)) { Refl() }

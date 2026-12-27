@@ -71,12 +71,12 @@ namespace SkewTree {
                 j + 1 => if low: j < rest.len() {
                     have low1: Succ(j) < Succ(rest.len()) := by omega;
                     rw(Condition::taken(low1));
-                    cong(λ r => [x, ..r], _, _, replace_append(rest, ys, j, v).trans(Condition::taken(low)))
+                    cong_fn(λ r => [x, ..r], replace_append(rest, ys, j, v).trans(Condition::taken(low)))
                 } else {
                     have hi1: ¬(Succ(j) < Succ(rest.len())) := by omega;
                     have sub_eq: Succ(j) - Succ(rest.len()) = j - rest.len() := by omega;
                     rw(Condition::skipped(hi1), sub_eq);
-                    cong(λ r => [x, ..r], _, _, replace_append(rest, ys, j, v).trans(Condition::skipped(low)))
+                    cong_fn(λ r => [x, ..r], replace_append(rest, ys, j, v).trans(Condition::skipped(low)))
                 },
             },
         }
@@ -204,13 +204,13 @@ namespace SkewTree {
                             rw(to_list_set(l, half, j, x, head_ok.right), replace_append(l.to_list(), r.to_list(), j, x), ll, Condition::taken(low));
                             Refl()
                         };
-                        cong(λ xs => [a, ..xs], _, _, tail_eq)
+                        cong_fn(λ xs => [a, ..xs], tail_eq)
                     } else {
                         have tail_eq: l.to_list() ++ r.set(j - half, x).to_list() = (l.to_list() ++ r.to_list()).replace(j, x) := {
                             rw(to_list_set(r, half, j - half, x, parts.right), replace_append(l.to_list(), r.to_list(), j, x), ll, Condition::skipped(low));
                             Refl()
                         };
-                        cong(λ xs => [a, ..xs], _, _, tail_eq)
+                        cong_fn(λ xs => [a, ..xs], tail_eq)
                     }
                 },
             },
@@ -332,7 +332,7 @@ namespace SkewSpine {
             cons(w1, t1, rest1) => match rest1 {
                 nil => Refl(),
                 cons(w2, t2, rest2) => if same: w1 = w2 {
-                    cong(λ xs => [x, ..xs], _, _, append_assoc(t1.to_list(), t2.to_list(), rest2.to_list()))
+                    cong_fn(λ xs => [x, ..xs], append_assoc(t1.to_list(), t2.to_list(), rest2.to_list()))
                 } else {
                     Refl()
                 },
@@ -481,7 +481,7 @@ namespace SkewSpine {
             nil => Refl(),
             cons(_, t, rest) => match t {
                 leaf(_) => Refl(),
-                node(_, _, l, r) => cong(Some, _, _, append_assoc(l.to_list(), r.to_list(), rest.to_list()).symm),
+                node(_, _, l, r) => cong_fn(Some, append_assoc(l.to_list(), r.to_list(), rest.to_list()).symm),
             },
         }
     }
@@ -736,7 +736,7 @@ namespace SkewList {
                     None => Option::none_ne_some(rest, htail, _),
                     Some(t) => {
                         have teq: t.to_list() = rest := Option::some_inj(_, _, htail);
-                        cong(λ r => Some((x, r)), _, _, teq)
+                        cong_fn(λ r => Some((x, r)), teq)
                     },
                 }
             },

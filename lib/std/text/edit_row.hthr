@@ -52,20 +52,20 @@ namespace EditRow {
         { n: ℕ }, { r: Buffer(u32, n) }, { j: ℕ }, { h: j < n },
     ): Buffer::get(n, r, j, h).to_nat() = entry(r, j) {
         have found: r.items.get(j) = Some(Buffer::get(n, r, j, h)) := read_index(r.items, j, _).found;
-        cong(λ o => or_pad(o, 0).to_nat(), _, _, found).symm
+        cong_fn(λ o => or_pad(o, 0).to_nat(), found).symm
     }
 
     theorem entry_here(
         { n: ℕ }, { r: Buffer(u32, n) }, { j: ℕ }, { v: u32 }, { h: j < n },
     ): entry(Buffer::set(n, r, j, v, h), j) = v.to_nat() {
-        cong(λ o => or_pad(o, 0).to_nat(), _, _, nth_put_at_same(r.items, j, v, _))
+        cong_fn(λ o => or_pad(o, 0).to_nat(), nth_put_at_same(r.items, j, v, _))
     }
 
     theorem entry_other(
         { n: ℕ }, { r: Buffer(u32, n) }, { j: ℕ }, { v: u32 }, { h: j < n }, k: ℕ,
         other: ¬(k = j),
     ): entry(Buffer::set(n, r, j, v, h), k) = entry(r, k) {
-        cong(λ o => or_pad(o, 0).to_nat(), _, _, nth_put_at_other(r.items, j, v, _, k, other))
+        cong_fn(λ o => or_pad(o, 0).to_nat(), nth_put_at_other(r.items, j, v, _, k, other))
     }
 
     theorem smaller_is(a, b: u32): smaller(a, b).to_nat() = min(a.to_nat(), b.to_nat()) {

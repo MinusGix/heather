@@ -10,9 +10,9 @@ namespace HG {
 
     theorem trans<A>(x, y, z: A, h: x = y, g: y = z): x = z { h.trans(g) }
 
-    theorem congr_arg<A, B>(f: A → B, a, b: A, h: a = b): f(a) = f(b) { cong(f, a, b, h) }
+    theorem congr_arg<A, B>(f: A → B, a, b: A, h: a = b): f(a) = f(b) { cong_fn(f, h) }
 
-    theorem congr_fun<A, B>(f, g: A → B, a: A, h: f = g): f(a) = g(a) { cong(λ (u: A → B) => u(a), f, g, h) }
+    theorem congr_fun<A, B>(f, g: A → B, a: A, h: f = g): f(a) = g(a) { cong_fn(λ (u: A → B) => u(a), h) }
 
     theorem congr<A, B>(f, g: A → B, a, b: A, hf: f = g, ha: a = b): f(a) = g(b) {
         congr_fun(f, g, a, hf).trans(congr_arg(g, a, b, ha))
@@ -24,7 +24,7 @@ namespace HG {
         f: (a: A) → Q(a) → C, a, b: A, pa: Q(a), pb: Q(b),
         h: a = b,
     ): f(a, pa) = f(b, pb) {
-        J(λ (y: A, e: a = y) => (py: Q(y)) → f(a, pa) = f(y, py), λ (py: Q(a)) => cong(f(a), pa, py, irrel(a, pa, py)), h)(pb)
+        J(λ (y: A, e: a = y) => (py: Q(y)) → f(a, pa) = f(y, py), λ (py: Q(a)) => cong_fn(f(a), irrel(a, pa, py)), h)(pb)
     }
 
     theorem defeq_eq<A>(x, y: A, h: x = y): x = y { h }
@@ -535,7 +535,7 @@ namespace HG {
     theorem plus_next(i, j: ℕ): plus(i, 1 + j) = 1 + plus(i, j) {
         match i {
             0 => Refl(),
-            k + 1 with (ih) => cong(λ (x: ℕ) => 1 + x, plus(k, 1 + j), 1 + plus(k, j), ih),
+            k + 1 with (ih) => cong_fn(λ (x: ℕ) => 1 + x, ih),
         }
     }
 
@@ -546,18 +546,18 @@ namespace HG {
                 0 => λ (h: true = true → False) => false_elim(h(Refl())),
                 i + 1 => λ (h: leb(1 + i, j) → False) => {
                     let d := sub(i, j);
-                    plus_next(d, j).trans(cong(λ (x: ℕ) => 1 + x, plus(d, j), i, ih(i, h)))
+                    plus_next(d, j).trans(cong_fn(λ (x: ℕ) => 1 + x, ih(i, h)))
                 },
             },
         }
     }
 
     theorem le_dec_match_inl<A>(a, b: ℕ, t, e: A, h: leb(a, b)): Bool::select(leb(a, b), t, e) = t {
-        cong(λ (p: Bool) => Bool::select(p, t, e), leb(a, b), true, h)
+        cong_fn(λ (p: Bool) => Bool::select(p, t, e), h)
     }
 
     theorem le_dec_match_inr_nle<A>(a, b: ℕ, t, e: A, h: leb(a, b) → False): Bool::select(leb(a, b), t, e) = e {
-        cong(λ (p: Bool) => Bool::select(p, t, e), leb(a, b), false, Bool::eq_false_of_not_true(leb(a, b), h))
+        cong_fn(λ (p: Bool) => Bool::select(p, t, e), Bool::eq_false_of_not_true(leb(a, b), h))
     }
 
     theorem le_dec_match_inr<A>(a, b: ℕ, t, e: A, h: leb(1 + b, a)): Bool::select(leb(a, b), t, e) = e {

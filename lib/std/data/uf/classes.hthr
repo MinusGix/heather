@@ -51,9 +51,9 @@ namespace UnionFind {
         ⟨
             λ i => match eq_dec(i, a) {
                 Inl(same) => { rw(same, -top); Refl() },
-                Inr(other) => h(i).trans(cong(value, _, _, UnionFind::read_other(parents, a, b, i, other))),
+                Inr(other) => h(i).trans(cong_fn(value, UnionFind::read_other(parents, a, b, i, other))),
             },
-            h(a).trans(cong(value, _, _, UnionFind::read_set(parents, a, b, inside))),
+            h(a).trans(cong_fn(value, UnionFind::read_set(parents, a, b, inside))),
         ⟩
     }
 
@@ -67,7 +67,7 @@ namespace UnionFind {
     ): UFParents(s.parent, value) ∧ value(a) = value(b) {
         have ⟨small_a, small_b⟩ := (⟨top_a.fst, top_b.fst⟩: a < s.n ∧ b < s.n);
         match equal: same(a, b) {
-            true => ⟨h, cong(value, _, _, same_sound(a, b, equal))⟩,
+            true => ⟨h, cong_fn(value, same_sound(a, b, equal))⟩,
             false => match leb(Succ(UnionFind::read(s.rank, a)), UnionFind::read(s.rank, b)) {
                 true => unattach(top_a.snd, by omega, value, h),
                 false => {
@@ -136,7 +136,7 @@ namespace UnionFind {
         rw(linked) in h;
         let ⟨along, ends⟩ := unlink(top_a, top_b, second.parents, value, h);
         have roots: (∀ i < s.n, value(i) = value(s.find(i))) :=
-            λ i inside => second_step.fst.find_den(i, value, along).trans(cong(value, _, _, find_compress(first, in_b, inside).trans(find_compress(forest, in_a, inside))));
+            λ i inside => second_step.fst.find_den(i, value, along).trans(cong_fn(value, find_compress(first, in_b, inside).trans(find_compress(forest, in_a, inside))));
         have root_a: first_step.snd = s.find(a) := UnionFind::compress_root(s.n, s.parent, a);
         have root_b: second_step.snd = s.find(b) :=
             UnionFind::compress_root(first_step.fst.n, first_step.fst.parent, b).trans(find_compress(forest, in_a, in_b));
@@ -156,7 +156,7 @@ namespace UnionFind {
         let along := s.union_parents(a, b, value, h, ends);
         calc {
             value(i) = value(t.find(i)) := t.find_den(i, value, along),
-            _ = value(t.find(j)) := cong(value, _, _, same),
+            _ = value(t.find(j)) := cong_fn(value, same),
             _ = value(j) := t.find_den(j, value, along),
         }
     }
@@ -205,7 +205,7 @@ namespace UnionFind {
         ⟨
             λ same => {
                 let there :=
-                    together_joined(root, a, b, i, j, agrees_union(a, b, value, λ k => cong(λ r => if r = root(a) { root(b) } else { r }, _, _, forest.up(k)), ends_meet, same));
+                    together_joined(root, a, b, i, j, agrees_union(a, b, value, λ k => cong_fn(λ r => if r = root(a) { root(b) } else { r }, forest.up(k)), ends_meet, same));
                 by ground(Together, there, old(a, in_a), old(b, in_b), old(i, in_i), old(j, in_j))
             },
             λ h => by ground(Together, h, ends, new(i, in_i), new(j, in_j), kept(a, in_a), kept(b, in_b), kept(i, in_i), kept(j, in_j)),

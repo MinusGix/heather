@@ -260,7 +260,7 @@ theorem pipeline_parsed(
     p: Option<List<SDecl>>, ds: List<SDecl>,
     h: p = Some(ds),
 ): check_parsed(p) = elab_program(ds, empty_env) {
-    cong(check_parsed, p, Some(ds), h)
+    cong_fn(check_parsed, h)
 }
 
 // fn id(x:Nat)->Nat{x}

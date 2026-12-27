@@ -10,7 +10,7 @@ struct SlotKey {
 theorem SlotKey::ext(a, b: SlotKey, h: a.idx = b.idx, g: a.generation = b.generation): a = b {
     match a {
         SlotKey::mk(i, j) => match b {
-            SlotKey::mk(k, l) => binary(λ (x, y: ℕ) => SlotKey::mk(x, y), i, k, j, l, h, g),
+            SlotKey::mk(k, l) => cong_args(λ (x, y: ℕ) => SlotKey::mk(x, y), h, g),
         },
     }
 }
@@ -92,7 +92,7 @@ theorem nth_past_none<A>(xs: List<A>, i: ℕ): xs.len() <= i → xs.get(i) = Non
 }
 
 theorem SlotEntry::occ_inj_gen<A>(g, h: ℕ, v, w: A, e: Occupied(g, v) = Occupied(h, w)): g = h {
-    cong(SlotEntry::gen<A>, Occupied(g, v), Occupied(h, w), e)
+    cong_fn(SlotEntry::gen<A>, e)
 }
 
 fn occupied_value<A>(d: A, e: SlotEntry<A>) → A {
@@ -103,7 +103,7 @@ fn occupied_value<A>(d: A, e: SlotEntry<A>) → A {
 }
 
 theorem SlotEntry::occ_inj_val<A>(g, h: ℕ, v, w: A, e: Occupied(g, v) = Occupied(h, w)): v = w {
-    cong(occupied_value(v), Occupied(g, v), Occupied(h, w), e)
+    cong_fn(occupied_value(v), e)
 }
 
 // Occupancy is derived, so allocation cannot leave a cached count out of sync.
@@ -220,7 +220,7 @@ theorem SlotMap::not_has_empty<A>(k: SlotKey, h: SlotMap::empty<A>().Has(k)): Em
 theorem SlotMap::len_clear<A>(s: SlotMap<A>): s.clear().len() = 0 { count_occ_clear(s.entries) }
 
 theorem SlotMap::stale_not_has<A>(s: SlotMap<A>, k: SlotKey, p: s.Stale(k), h: s.Has(k)): Empty {
-    generation_clash(k.generation, p.witness.gen(), p.proof.snd, cong(SlotEntry::gen<A>, Occupied(k.generation, h.witness), p.witness, Option::some_inj(Occupied(k.generation, h.witness), p.witness, Eq::trans(h.proof, p.proof.fst))))
+    generation_clash(k.generation, p.witness.gen(), p.proof.snd, cong_fn(SlotEntry::gen<A>, Option::some_inj(Occupied(k.generation, h.witness), p.witness, Eq::trans(h.proof, p.proof.fst))))
 }
 
 // Arithmetic shared by the free-list and linear allocation strategies.

@@ -247,7 +247,7 @@ theorem same_place(xs: List<u32>, c: u32, fits: xs.len() < 2 ^ 64):
     lower_bound(xs, c) = lower_bound_in_words(xs, c, fits).to_nat()
 {
     have start: two.Small((0, xs.len())) := ((by omega: 0 < 2 ^ 64), fits);
-    cong(λ (s: (lo: ℕ, hi: ℕ)) => s.fst, _, _, While::runs_in_words(w = two, v = two, λ s => s.snd - s.fst, λ s => s.fst < s.snd ∧ s.snd <= xs.len(), both(xs), round(xs, c), round_less(xs, c), λ s => (s.fst, s.snd), round_fits(xs, c, fits), round_in_words(xs, c), λ r h => in_the_arms(_, r.fst, r.snd), λ s small _ => small, (0, xs.len()), start))
+    cong_fn(λ (s: (lo: ℕ, hi: ℕ)) => s.fst, While::runs_in_words(w = two, v = two, λ s => s.snd - s.fst, λ s => s.fst < s.snd ∧ s.snd <= xs.len(), both(xs), round(xs, c), round_less(xs, c), λ s => (s.fst, s.snd), round_fits(xs, c, fits), round_in_words(xs, c), λ r h => in_the_arms(_, r.fst, r.snd), λ s small _ => small, (0, xs.len()), start))
 }
 
 // # What a function gives back

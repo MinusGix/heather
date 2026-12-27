@@ -48,9 +48,9 @@ namespace Footprint {
     ): own(t).join(h.right).Valid() {
         λ (x: ℕ) => {
             let e := h.holds_l(x);
-            let clashes := cong(λ (b: Bool) => Bool::or(b, h.right.clash(x)), h.left.clash(x), false, e.left);
+            let clashes := cong_fn(λ (b: Bool) => Bool::or(b, h.right.clash(x)), e.left);
             let overlap :=
-                cong(λ (b: Bool) => Bool::and(b, h.right.spans.has(x)), h.left.spans.has(x), t.has(x), e.right);
+                cong_fn(λ (b: Bool) => Bool::and(b, h.right.spans.has(x)), e.right);
             Eq::trans(cong_args(Bool::or, clashes, overlap), h.parts(x).left.trans(ok(x)))
         }
     }

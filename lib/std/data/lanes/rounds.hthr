@@ -151,7 +151,7 @@ namespace Rounds({ n, m: Nat }) {
     ):
         @Rounds(S × S', T × T', n, m, λ i s h => (one(i, s.fst, h), one'(i, s.snd, h)), λ i there t => (round(i, there, t.fst), round'(i, there, t.snd)), λ t => (finish(t.fst), finish'(t.snd)))
     {
-        λ i there t => binary(λ a b => ((a, b): S × S'), _, _, _, _, p(i, there, t.fst), q(i, there, t.snd)).trans(one_by_one_both(n, λ j less s => one(i + j, s, Lanes::in_block(there, less)), λ j less s => one'(i + j, s, Lanes::in_block(there, less)), (finish(t.fst), finish'(t.snd))).symm)
+        λ i there t => cong_args(λ a b => ((a, b): S × S'), p(i, there, t.fst), q(i, there, t.snd)).trans(one_by_one_both(n, λ j less s => one(i + j, s, Lanes::in_block(there, less)), λ j less s => one'(i + j, s, Lanes::in_block(there, less)), (finish(t.fst), finish'(t.snd))).symm)
     }
 
     // `total := op(total, value(i))`, with `t` totals side by side. `gather` makes them out of `n` values.
@@ -250,7 +250,7 @@ namespace Loop {
     theorem count_on<S>({ m: ℕ }, { one: (i: ℕ) → S → i < m → S }, i: ℕ, s: S, h: i < m):
         Loop::count(m, one).run((i, s)) = Loop::count(m, one).run((Succ(i), one(i, s, h)))
     {
-        Loop::next_is(Loop::count(m, one), Refl(), (i, s), (Succ(i), one(i, s, h)), h, λ h' => binary(λ k h => (k, one(i, s, h)), _, _, _, _, next_number(i), le_unique(_, _, h', h)))
+        Loop::next_is(Loop::count(m, one), Refl(), (i, s), (Succ(i), one(i, s, h)), h, λ h' => cong_args(λ k h => (k, one(i, s, h)), next_number(i), le_unique(_, _, h', h)))
     }
 
     // The blocks, and then the other places. `from(i, s)` is what the plain loop gives if it starts there.
@@ -271,7 +271,7 @@ namespace Loop {
                 let i := t.snd.to_nat();
                 have next: i + n = (t.snd + BitVec::of_nat(n)).to_nat() := by omega;
                 have on: ∀ there: i + n <= m, from(i, finish(t.fst)) = from((t.snd + BitVec::of_nat(n)).to_nat(), finish(round(i, there, t.fst))) :=
-                    λ there => Eq::trans(one_by_one_on(one, from, λ i s h => count_on(i, s, h), i, there, finish(t.fst)), binary(from, _, _, _, _, next, right(i, there, t.fst)));
+                    λ there => Eq::trans(one_by_one_on(one, from, λ i s h => count_on(i, s, h), i, there, finish(t.fst)), cong_args(from, next, right(i, there, t.fst)));
                 on(_)
             },
             t,
@@ -356,7 +356,7 @@ namespace Loop {
                         have inside: k.to_nat() < m := by omega;
                         have up: k + 1 = i + BitVec::of_nat(Succ(j)) := by omega;
                         have on: There(m, k) := There::yes(inside);
-                        so_far.trans(Loop::next_is(l, known, state(k, v), _, goes(k, v, on, Lanes::none_stops(i, there, none, j, less, on)), λ h => next(k, v, h, inside).trans(binary(state, _, _, _, _, up, same_body(one, place, v, inside, Lanes::in_block(there, less))))))
+                        so_far.trans(Loop::next_is(l, known, state(k, v), _, goes(k, v, on, Lanes::none_stops(i, there, none, j, less, on)), λ h => next(k, v, h, inside).trans(cong_args(state, up, same_body(one, place, v, inside, Lanes::in_block(there, less))))))
                     },
                     finish(p.snd),
                     cong_fn(λ i => from(i, finish(p.snd)), by omega),
@@ -451,7 +451,7 @@ namespace Widened({ n, m: Nat }) {
         p: Widened(n, m, one, s),
         q: Widened(n, m, one', s'),
     ) → @Widened(S × S', n, m, λ i s h => (one(i, s.fst, h), one'(i, s.snd, h)), (s, s')) {
-        Widened::mk(p.State × q.State, λ i there t => (p.round(i, there, t.fst), q.round(i, there, t.snd)), λ t => (p.finish(t.fst), q.finish(t.snd)), Rounds::both(p.right, q.right), (p.start, q.start), binary(λ a b => ((a, b): S × S'), _, _, _, _, p.begins, q.begins))
+        Widened::mk(p.State × q.State, λ i there t => (p.round(i, there, t.fst), q.round(i, there, t.snd)), λ t => (p.finish(t.fst), q.finish(t.snd)), Rounds::both(p.right, q.right), (p.start, q.start), cong_args(λ a b => ((a, b): S × S'), p.begins, q.begins))
     }
 }
 
@@ -538,7 +538,7 @@ theorem small_block_same<S>(
             if there: _ {
                 let b := small(s);
                 have next: i.to_nat() + Succ(k) = (i + BitVec::of_nat(Succ(k))).to_nat() := by omega;
-                cong_fn(from(i.to_nat()), b.begins.symm).trans(Eq::trans(one_by_one_on(one, from, λ i s h => Loop::count_on(i, s, h), i.to_nat(), there, b.finish(b.start)), binary(from, _, _, _, _, next, b.right(i.to_nat(), there, b.start).symm)))
+                cong_fn(from(i.to_nat()), b.begins.symm).trans(Eq::trans(one_by_one_on(one, from, λ i s h => Loop::count_on(i, s, h), i.to_nat(), there, b.finish(b.start)), cong_args(from, next, b.right(i.to_nat(), there, b.start).symm)))
             } else {
                 Refl()
             }

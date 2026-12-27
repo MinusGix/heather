@@ -217,7 +217,7 @@ namespace FenwickTree<A: AddCommMonoid> {
     theorem slot_update_other(xs: List<A>, i, j: ℕ, d: A, other: ¬(j = i)):
         slot(xs.update(i, λ x => x + d), j) = slot(xs, j)
     {
-        cong(λ o => or_pad(o, 0), _, _, nth_update_other(xs, i, λ x => x + d, j, other))
+        cong_fn(λ o => or_pad(o, 0), nth_update_other(xs, i, λ x => x + d, j, other))
     }
 
     theorem add_from_inside({ xs: List<A> }, { i: ℕ }, d: A, inside: i < xs.len()):
@@ -356,7 +356,7 @@ namespace FenwickTree<A: AddCommMonoid> {
     theorem prefix_of_add(t: FenwickTree<A>, i, n: ℕ, d: A):
         t.add(i, d).prefix(n) = sum_below(add_from(t.slots, i, d), min(n, t.size()))
     {
-        cong(λ size => sum_below(add_from(t.slots, i, d), min(n, size)), _, _, size_add(t, i, d))
+        cong_fn(λ size => sum_below(add_from(t.slots, i, d), min(n, size)), size_add(t, i, d))
     }
 
     // Adding to number `i` adds to each sum that has it,

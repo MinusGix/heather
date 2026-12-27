@@ -132,7 +132,7 @@ theorem Contents::some_with(
     had: (bs.with (b, now))(c) = Some(ws),
 ): (c = b ∧ now = Some(ws)) ∨ (¬(c = b) ∧ bs(c) = Some(ws)) {
     match eq_dec(c, b) {
-        Inl(is) => Inl(⟨is, Eq::trans(cong(bs.with (b, now), _, _, is).trans(bs.here(b, now)), had)⟩),
+        Inl(is) => Inl(⟨is, Eq::trans(cong_fn(bs.with (b, now), is).trans(bs.here(b, now)), had)⟩),
         Inr(not) => Inr(⟨not, Eq::trans(bs.other(b, now, not), had)⟩),
     }
 }
@@ -225,7 +225,7 @@ theorem Rows::changed(
                 rw(new.left, now, same_len);
                 have inside: i < words.part(b, ws.len()).len() :=
                     eq_subst_r(λ (ws: List<u64>) => i < ws.len(), is, low);
-                ⟨up, Eq::trans(List::part_put(words, b, ws.len(), i, k, x, by omega, inside, at, there), cong(λ (ys: List<u64>) => ys.replace(i, x), _, _, is))⟩
+                ⟨up, Eq::trans(List::part_put(words, b, ws.len(), i, k, x, by omega, inside, at, there), cong_fn(λ (ys: List<u64>) => ys.replace(i, x), is))⟩
             },
             Inr(old) => {
                 have ⟨low2, is2⟩ := r.held(c, vs, old.right);
@@ -341,7 +341,7 @@ instance({ all: u64 }) Remembers<Arena(all)> {
         have ⟨up, is⟩ := t.rows.held(b.to_nat(), ws, had);
         have ⟨inside, sum⟩ := h.place(up, low);
         have here: ws.get(i.to_nat()) = h.words.get((b + i).to_nat()) :=
-            Eq::trans(cong(λ (ys: List<u64>) => ys.get(i.to_nat()), _, _, is), Eq::trans(List::nth_start(_, _, _, low), Eq::trans(List::nth_from(_, _, _), cong(λ (k: ℕ) => h.words.get(k), _, _, sum))));
+            Eq::trans(cong_fn(λ (ys: List<u64>) => ys.get(i.to_nat()), is), Eq::trans(List::nth_start(_, _, _, low), Eq::trans(List::nth_from(_, _, _), cong_fn(λ (k: ℕ) => h.words.get(k), sum))));
         rw(here, Arena::word);
         if on: b + i < all { at_nth(h.words, (b + i).to_nat(), _) } else { false_elim(on(inside)) }
     },
@@ -357,12 +357,9 @@ instance({ all: u64 }) Remembers<Arena(all)> {
         have next := h.low;
         have fits: inside(b, n, all) := inside_yes(by omega);
         rw(Arena::see, fits);
-        cong(f, _, _, Eq::trans(List::part_part(h.words, b.to_nat(), n.to_nat(), ws.len(), less), cong(λ (ys: List<u64>) => ys.take(n.to_nat()), _, _, is)))
+        cong_fn(f, Eq::trans(List::part_part(h.words, b.to_nat(), n.to_nat(), ws.len(), less), cong_fn(λ (ys: List<u64>) => ys.take(n.to_nat()), is)))
     },
-    nothing := λ h b R f => {
-        rw(Arena::see);
-        if yes: inside(b, 0, all) { cong(f, _, _, take_zero(_)) } else { Refl() }
-    },
+    nothing := λ h b R f => { rw(Arena::see); if yes: inside(b, 0, all) { cong_fn(f, take_zero(_)) } else { Refl() } },
     bound := λ s log h bs t b ws had => {
         have ⟨up, _⟩ := t.rows.held(b, ws, had);
         have ⟨least, _⟩ := one_or_more(ws.len());

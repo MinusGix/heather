@@ -60,7 +60,7 @@ namespace Noted {
                     (Err(_), _) => ⟨Refl(), λ no => by ground(no)⟩,
                     (Ok(_), inner) => {
                         let ⟨same, some⟩ := ih(Noted { inner: inner, some: was.some || 0 < t.len() });
-                        ⟨same, λ fine => some(fine).trans(Bool::or_assoc(was.some, 0 < t.len(), 0 < rest.flatten().len()).trans(cong(λ more => was.some || more, _, _, some_of(t, rest.flatten()))))⟩
+                        ⟨same, λ fine => some(fine).trans(Bool::or_assoc(was.some, 0 < t.len(), 0 < rest.flatten().len()).trans(cong_fn(λ more => was.some || more, some_of(t, rest.flatten()))))⟩
                     },
                 }
             },

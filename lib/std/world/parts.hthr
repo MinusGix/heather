@@ -74,7 +74,7 @@ theorem Joins::number<W: Write>(joins: Joins<W>, w: W, n: u64): W.write(w, f"{n}
 }
 
 theorem cons_is_some({ c: u8 }, { t: Text }, no: [c, ..t] = b""): Empty {
-    Option::none_ne_some(c, cong(λ (t: Text) => t.get(0), _, _, no).symm, _)
+    Option::none_ne_some(c, cong_fn(λ (t: Text) => t.get(0), no).symm, _)
 }
 
 theorem Error::says_something(number: ℕ): ¬(Error::told(number) = b"") {

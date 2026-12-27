@@ -211,7 +211,7 @@ namespace Equalities<R> {
         };
         let ⟨here, is_a⟩ := at(a, in_a);
         let ⟨there, is_b⟩ := at(b, in_b);
-        ⟨here, there, cong(λ at_a => s.add_at(a, b, reason, at_a, side(b, s.size())), _, _, is_a).trans(cong(λ at_b => s.add_at(a, b, reason, Inl(here), at_b), _, _, is_b))⟩
+        ⟨here, there, cong_fn(λ at_a => s.add_at(a, b, reason, at_a, side(b, s.size())), is_a).trans(cong_fn(λ at_b => s.add_at(a, b, reason, Inl(here), at_b), is_b))⟩
     }
 
     theorem add_joins(

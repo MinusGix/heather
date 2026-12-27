@@ -243,7 +243,7 @@ namespace Automaton {
                 Char::of_code(code)
             },
             λ is => {
-                have code: c.code = 7488 := cong(λ c => c.code, _, _, is);
+                have code: c.code = 7488 := cong_fn(λ c => c.code, is);
                 by omega
             },
         ⟩
@@ -297,7 +297,7 @@ namespace Automaton {
 
     theorem number_of_sign(i: u64, small: i < 19): (130 + i.resize(8): u8).to_nat() = 130 + i.to_nat() {
         have same: (130 + i.resize(8): u8).resize(64) = 130 + i := by bv_decide;
-        have numbers := cong(λ (w: u64) => w.to_nat(), _, _, same);
+        have numbers := cong_fn(λ (w: u64) => w.to_nat(), same);
         by omega
     }
 

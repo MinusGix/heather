@@ -464,7 +464,7 @@ namespace Automaton {
         match some {
             [] => λ _ => Refl(),
             [piece, .._] with (ih) =>
-                λ at => cong(λ entries => [(piece.kind, at), ..entries], _, _, ih(at + Utf8::encode_chars(piece.text).len())),
+                λ at => cong_fn(λ entries => [(piece.kind, at), ..entries], ih(at + Utf8::encode_chars(piece.text).len())),
         }
     }
 
@@ -489,7 +489,7 @@ namespace Automaton {
         have before := List::take_put(out.items, count.to_nat(), w, Buffer::within(size, out, count.to_nat(), room));
         have grown := take_next(_, count.to_nat(), Buffer::set_here(out, count.to_nat(), w, room));
         rw(grows, grown, map_append);
-        cong(λ xs => xs.map(entry) ++ [entry(w)], _, _, before)
+        cong_fn(λ xs => xs.map(entry) ++ [entry(w)], before)
     }
 
     // What is written for one piece, and then for the others.

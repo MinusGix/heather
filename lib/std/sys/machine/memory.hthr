@@ -139,14 +139,14 @@ namespace Memory {
 
 namespace Memory {
     theorem get_set_hit<A, C>(m: Memory<A, C>, a, x: A, c: C, hit: m.space.same(a, x)): m.set(a, c).get(x) = c {
-        cong(λ (s: Bool) => s.select(c, m.cells(x)), m.space.same(a, x), true, hit)
+        cong_fn(λ (s: Bool) => s.select(c, m.cells(x)), hit)
     }
 
     theorem get_set_other<A, C>(
         m: Memory<A, C>, a, x: A, c: C,
         other: m.space.same(a, x) = false,
     ): m.set(a, c).get(x) = m.get(x) {
-        cong(λ (s: Bool) => s.select(c, m.cells(x)), m.space.same(a, x), false, other)
+        cong_fn(λ (s: Bool) => s.select(c, m.cells(x)), other)
     }
 
     theorem get_set_same<A, C>(m: Memory<A, C>, laws: SpaceLaws<A>(m.space), a: A, c: C): m.set(a, c).get(a) = c {
@@ -303,7 +303,7 @@ namespace Bounds {
     }
 
     theorem covers(a, k, p, x: ℕ, h: p < k, e: x = a + p): Span::mk(a, k).has(x) {
-        cong(Span::mk(a, k).has(), x, a + p, e).trans(contains(a, k, p, h))
+        cong_fn(Span::mk(a, k).has(), e).trans(contains(a, k, p, h))
     }
 
     theorem gap(a, b, x: ℕ, h: a <= b, hi: Succ(x) <= a, lo: b <= x): Empty { by omega }
@@ -426,11 +426,11 @@ namespace BitVec {
     {
         let a := of_nat(base, n := n);
         let e := to_nat_of_nat(n, base, Bounds::base_fits(base, i, bv_limit(n), fits));
-        nchain(offset_to_nat(n, a, i, Bounds::replace(base, a.to_nat(), i, bv_limit(n), fits, nflip(e))), cong(λ (k: ℕ) => k + i, a.to_nat(), base, e))
+        nchain(offset_to_nat(n, a, i, Bounds::replace(base, a.to_nat(), i, bv_limit(n), fits, nflip(e))), cong_fn(λ (k: ℕ) => k + i, e))
     }
 
     fn numbering(n: ℕ) → Numbering<BitVec(n)>(space(n), bv_limit(n)) {
-        Numbering::mk(λ (x: BitVec(n)) => x.to_nat(), λ (x: BitVec(n), y: BitVec(n), ne: ¬(x.to_nat() = y.to_nat())) => SpaceLaws::same_false(space(n), space_laws(n), x, y, λ (e: x = y) => ne(cong(λ (z: BitVec(n)) => z.to_nat(), x, y, e))), offset_to_nat(n))
+        Numbering::mk(λ (x: BitVec(n)) => x.to_nat(), λ (x: BitVec(n), y: BitVec(n), ne: ¬(x.to_nat() = y.to_nat())) => SpaceLaws::same_false(space(n), space_laws(n), x, y, λ (e: x = y) => ne(cong_fn(λ (z: BitVec(n)) => z.to_nat(), e))), offset_to_nat(n))
     }
 
     theorem space_distinct(n: ℕ, a: BitVec(n), k: ℕ, fits: a.to_nat() + k <= bv_limit(n)): space(n).Distinct(a, k) {
@@ -493,13 +493,13 @@ namespace Memory {
     theorem buffer_reads<C>(cap: ℕ, cells: ℕ → C, a, k: ℕ, fits: a + k <= cap):
         Memory::mk(Nat::space(), cells, Perm::below(cap)).Allows(Perm::reads, a, k)
     {
-        λ (p: ℕ, h: p < k) => cong(Perm::reads, Perm::below(cap, a + p), Perm::data(), Perm::below_data(cap, a + p, Bounds::fits(a, k, p, cap, h, fits)))
+        λ (p: ℕ, h: p < k) => cong_fn(Perm::reads, Perm::below_data(cap, a + p, Bounds::fits(a, k, p, cap, h, fits)))
     }
 
     theorem buffer_writes<C>(cap: ℕ, cells: ℕ → C, a, k: ℕ, fits: a + k <= cap):
         Memory::mk(Nat::space(), cells, Perm::below(cap)).Allows(Perm::writes, a, k)
     {
-        λ (p: ℕ, h: p < k) => cong(Perm::writes, Perm::below(cap, a + p), Perm::data(), Perm::below_data(cap, a + p, Bounds::fits(a, k, p, cap, h, fits)))
+        λ (p: ℕ, h: p < k) => cong_fn(Perm::writes, Perm::below_data(cap, a + p, Bounds::fits(a, k, p, cap, h, fits)))
     }
 
     // A denied write carries only the fault, never a partial memory.
@@ -589,14 +589,14 @@ namespace Memory {
         m: Memory<A, C>, a: A, k: ℕ,
         all: m.Allows(Perm::reads, a, k),
     ): m.read_span(a, k) = Ok(m.get_span(a, k)) {
-        cong(λ (r: Option<A>) => checked(r, m.get_span(a, k), ReadFault<A>), m.refused(Perm::reads, a, k), None<A>, refused_none(m, Perm::reads, a, k, all))
+        cong_fn(λ (r: Option<A>) => checked(r, m.get_span(a, k), ReadFault<A>), refused_none(m, Perm::reads, a, k, all))
     }
 
     theorem read_span_refused<A, C>(
         m: Memory<A, C>, a: A, k: ℕ, x: A,
         h: m.refused(Perm::reads, a, k) = Some(x),
     ): m.read_span(a, k) = Err(ReadFault(x)) {
-        cong(λ (r: Option<A>) => checked(r, m.get_span(a, k), ReadFault<A>), m.refused(Perm::reads, a, k), Some(x), h)
+        cong_fn(λ (r: Option<A>) => checked(r, m.get_span(a, k), ReadFault<A>), h)
     }
 
     fn write_span<A, C>(m: Memory<A, C>, a: A, { k: ℕ }, cs: [C; k]) → Result<Memory<A, C>, Fault<A>> {
@@ -607,14 +607,14 @@ namespace Memory {
         m: Memory<A, C>, a: A, { k: ℕ }, cs: [C; k],
         all: m.Allows(Perm::writes, a, k),
     ): m.write_span(a, cs) = Ok(m.set_span(a, cs)) {
-        cong(λ (r: Option<A>) => checked(r, m.set_span(a, cs), WriteFault<A>), m.refused(Perm::writes, a, k), None<A>, refused_none(m, Perm::writes, a, k, all))
+        cong_fn(λ (r: Option<A>) => checked(r, m.set_span(a, cs), WriteFault<A>), refused_none(m, Perm::writes, a, k, all))
     }
 
     theorem write_span_refused<A, C>(
         m: Memory<A, C>, a: A, { k: ℕ }, cs: [C; k], x: A,
         h: m.refused(Perm::writes, a, k) = Some(x),
     ): m.write_span(a, cs) = Err(WriteFault(x)) {
-        cong(λ (r: Option<A>) => checked(r, m.set_span(a, cs), WriteFault<A>), m.refused(Perm::writes, a, k), Some(x), h)
+        cong_fn(λ (r: Option<A>) => checked(r, m.set_span(a, cs), WriteFault<A>), h)
     }
 }
 
@@ -650,13 +650,13 @@ namespace Memory {
                     λ (yes: b = true) => {
                         let later := ih(Succ(i), Eq::trans(Bool::picked_true(b, r, Some(y), yes), found));
                         FirstRefused::mk(later.index, Bounds::weaken(i, later.index, later.low), Bounds::shift(i, j, later.index, later.high), later.at, later.clear, λ (q: ℕ, lo: i <= q, hi: q < later.index) => match eq_dec(q, i) {
-                            Inl(h) => cong(λ (p: ℕ) => allowed(m.perms(m.space.offset(a, p))), q, i, h).trans(yes),
+                            Inl(h) => cong_fn(λ (p: ℕ) => allowed(m.perms(m.space.offset(a, p))), h).trans(yes),
                             Inr(h) => later.before(q, Bounds::first_or_later(i, q, lo, h), hi),
                         })
                     },
                     λ (no: b = false) => {
                         let e := Option::some_inj(y, x, Eq::trans(Bool::picked_false(b, r, Some(y), no), found));
-                        FirstRefused::mk(i, le_refl(i), Bounds::first(i, j), e, cong(λ (z: A) => allowed(m.perms(z)), x, y, e).trans(no), λ (q: ℕ, lo: i <= q, hi: q < i) => false_elim(Bounds::impossible(i, q, lo, hi)))
+                        FirstRefused::mk(i, le_refl(i), Bounds::first(i, j), e, cong_fn(λ (z: A) => allowed(m.perms(z)), e.symm).trans(no), λ (q: ℕ, lo: i <= q, hi: q < i) => false_elim(Bounds::impossible(i, q, lo, hi)))
                     },
                     b,
                     Refl(),
@@ -698,7 +698,7 @@ namespace Memory {
         distinct: m.space.Distinct(a, k),
     ): m.set_le(a, k, w).get_le(a, k) = w {
         let v := BitVec::bytes_le(k, w);
-        cong(λ (u: [BitVec(8); k]) => BitVec::of_bytes_le(u), m.set_span(a, v).get_span(a, k), v, get_set_span(m, laws, a, v, distinct)).trans(BitVec::of_bytes_le_bytes_le(k, w))
+        cong_fn(λ (u: [BitVec(8); k]) => BitVec::of_bytes_le(u), get_set_span(m, laws, a, v, distinct)).trans(BitVec::of_bytes_le_bytes_le(k, w))
     }
 
     fn get_be<A>(m: Memory<A, BitVec(8)>, a: A, k: ℕ) → BitVec(byte_width(k)) { BitVec::of_bytes_be(m.get_span(a, k)) }
@@ -727,14 +727,14 @@ namespace Memory {
         distinct: m.space.Distinct(a, k),
     ): m.set_be(a, k, w).get_be(a, k) = w {
         let v := BitVec::bytes_be(k, w);
-        cong(λ (u: [BitVec(8); k]) => BitVec::of_bytes_be(u), m.set_span(a, v).get_span(a, k), v, get_set_span(m, laws, a, v, distinct)).trans(BitVec::of_bytes_be_bytes_be(k, w))
+        cong_fn(λ (u: [BitVec(8); k]) => BitVec::of_bytes_be(u), get_set_span(m, laws, a, v, distinct)).trans(BitVec::of_bytes_be_bytes_be(k, w))
     }
 
     theorem read_le_allowed<A>(
         m: Memory<A, BitVec(8)>, a: A, k: ℕ,
         all: m.Allows(Perm::reads, a, k),
     ): m.read_le(a, k) = Ok(m.get_le(a, k)) {
-        cong(λ (r: Result<[BitVec(8); k], Fault<A>>) => r.map(λ (v: [BitVec(8); k]) => BitVec::of_bytes_le(v)), m.read_span(a, k), Ok<[BitVec(8); k], Fault<A>>(m.get_span(a, k)), read_span_allowed(m, a, k, all))
+        cong_fn(λ (r: Result<[BitVec(8); k], Fault<A>>) => r.map(λ (v: [BitVec(8); k]) => BitVec::of_bytes_le(v)), read_span_allowed(m, a, k, all))
     }
 
     theorem write_le_allowed<A>(
@@ -754,8 +754,8 @@ namespace Memory {
     ): m.write_le(a, k, w).bind(λ (n: Memory<A, BitVec(8)>) => n.read_le(a, k)) = Ok(w) {
         let after := m.set_le(a, k, w);
         let first :=
-            cong(λ (r: Result<Memory<A, BitVec(8)>, Fault<A>>) => r.bind(λ (n: Memory<A, BitVec(8)>) => n.read_le(a, k)), m.write_le(a, k, w), Ok<Memory<A, BitVec(8)>, Fault<A>>(after), write_le_allowed(m, a, k, w, writable));
-        first.trans(read_le_allowed(after, a, k, readable).trans(cong(Ok<BitVec(byte_width(k)), Fault<A>>, after.get_le(a, k), w, get_set_le(m, laws, a, k, w, distinct))))
+            cong_fn(λ (r: Result<Memory<A, BitVec(8)>, Fault<A>>) => r.bind(λ (n: Memory<A, BitVec(8)>) => n.read_le(a, k)), write_le_allowed(m, a, k, w, writable));
+        first.trans(read_le_allowed(after, a, k, readable).trans(cong_fn(Ok<BitVec(byte_width(k)), Fault<A>>, get_set_le(m, laws, a, k, w, distinct))))
     }
 }
 

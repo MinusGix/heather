@@ -47,13 +47,13 @@ theorem Kept::with_numbers<M: Remembers>(
     is_: read_all(text) = LinesRead::mk(xs, n),
     lies: Lies(s, h, all, xs),
 ): Kept(s, h, text, all, n) {
-    Kept::mk(eq_subst_l(λ (r: LinesRead) => Lies(s, h, all, r.numbers), is_, lies), cong(λ (r: LinesRead) => r.now, _, _, is_).symm)
+    Kept::mk(eq_subst_l(λ (r: LinesRead) => Lies(s, h, all, r.numbers), is_, lies), cong_fn(λ (r: LinesRead) => r.now, is_).symm)
 }
 
 theorem numbers_byte_le(text: List<u8>, b: u8): numbers(text).len() <= numbers(text ++ [b]).len() {
     have more := read_more(text, b);
     have is: numbers(text ++ [b]) = read_byte(read_all(text), b).numbers :=
-        cong(λ (r: LinesRead) => r.numbers, _, _, more);
+        cong_fn(λ (r: LinesRead) => r.numbers, more);
     rw(is, read_byte);
     if line: b = 10 {
         have one := len_one_more(read_all(text).numbers, read_all(text).now);
@@ -97,21 +97,21 @@ theorem Keeping::byte<M: Remembers>(
                 match did: VecAt::push(all, h, n).fst {
                     true => {
                         have now: read_all(text ++ [b]) = LinesRead::mk(numbers(text) ++ [n], 0) :=
-                            more.trans(read_line(_, b, line)).trans(cong(λ (n: u64) => LinesRead::mk(numbers(text) ++ [n], 0), _, _, k.now.symm));
+                            more.trans(read_line(_, b, line)).trans(cong_fn(λ (n: u64) => LinesRead::mk(numbers(text) ++ [n], 0), k.now.symm));
                         Kept::with_numbers(text ++ [b], _, _, now, pushed)
                     },
                     false => {
                         have now: numbers(text ++ [b]) = numbers(text) ++ [n] :=
-                            cong(λ (r: LinesRead) => r.numbers, _, _, more.trans(read_line(_, b, line)).trans(cong(λ (n: u64) => LinesRead::mk(numbers(text) ++ [n], 0), _, _, k.now.symm)));
+                            cong_fn(λ (r: LinesRead) => r.numbers, more.trans(read_line(_, b, line)).trans(cong_fn(λ (n: u64) => LinesRead::mk(numbers(text) ++ [n], 0), k.now.symm)));
                         have count_up: numbers(text ++ [b]).len() = numbers(text).len() + 1 :=
-                            cong(λ (xs: List<u64>) => xs.len(), _, _, now).trans(len_one_more(numbers(text), n));
+                            cong_fn(λ (xs: List<u64>) => xs.len(), now).trans(len_one_more(numbers(text), n));
                         have full := pushed.full;
                         ⟨k.lies.step, by omega, pushed.why⟩
                     },
                 }
             } else {
                 have now: read_all(text ++ [b]) = LinesRead::mk(numbers(text), with_digit(n, b)) :=
-                    more.trans(read_digit(_, b, line)).trans(cong(λ (n: u64) => LinesRead::mk(numbers(text), with_digit(n, b)), _, _, k.now.symm));
+                    more.trans(read_digit(_, b, line)).trans(cong_fn(λ (n: u64) => LinesRead::mk(numbers(text), with_digit(n, b)), k.now.symm));
                 Kept::with_numbers(text ++ [b], _, _, now, k.lies)
             }
         },
@@ -222,7 +222,7 @@ theorem say_all_right<M: Remembers>(
             so_far
         },
         out,
-        cong(λ (ns: List<u64>) => print_all(out, ns.rev()), _, _, take_len(xs)),
+        cong_fn(λ (ns: List<u64>) => print_all(out, ns.rev()), take_len(xs)),
     );
     have none: xs.len() - all.len.to_nat() = 0 := by omega;
     rw(none, take_zero(xs)) in end;

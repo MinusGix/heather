@@ -303,7 +303,7 @@ namespace HeapTree<A: Compare> {
     theorem size_rest({ t: HeapTree<A> }, { x: A }, h: t.top() = Some(x)): t.size() = t.rest().size() + 1 {
         match t {
             leaf => Option::none_ne_some(x, h, _),
-            node(_, _, s, t) => cong(λ n => n + 1, _, _, size_merge(s, t)).symm,
+            node(_, _, s, t) => cong_fn(λ n => n + 1, size_merge(s, t)).symm,
         }
     }
 

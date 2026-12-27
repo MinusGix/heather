@@ -43,17 +43,17 @@ namespace Edits<A> {
         match n generalizing (xs) {
             0 => {
                 have same: xs = ys := way;
-                cong(Cons(x), _, _, same)
+                cong_fn(Cons(x), same)
             },
             k + 1 with (ih) => {
                 let ⟨mid, edit, rest⟩ := way;
                 have first: Edit([x, ..xs], [x, ..mid]) := match edit {
                     Insert(front, back, y, before, after) =>
-                        Insert([x, ..front], back, y, cong(Cons(x), _, _, before), cong(Cons(x), _, _, after)),
+                        Insert([x, ..front], back, y, cong_fn(Cons(x), before), cong_fn(Cons(x), after)),
                     Remove(front, back, y, before, after) =>
-                        Remove([x, ..front], back, y, cong(Cons(x), _, _, before), cong(Cons(x), _, _, after)),
+                        Remove([x, ..front], back, y, cong_fn(Cons(x), before), cong_fn(Cons(x), after)),
                     Change(front, back, y, z, before, after) =>
-                        Change([x, ..front], back, y, z, cong(Cons(x), _, _, before), cong(Cons(x), _, _, after)),
+                        Change([x, ..front], back, y, z, cong_fn(Cons(x), before), cong_fn(Cons(x), after)),
                 };
                 ⟨[x, ..mid], first, ih(_, rest)⟩
             },
@@ -129,7 +129,7 @@ namespace Edits<A> {
         match n generalizing (xs) {
             0 => {
                 have same: xs = ys := way;
-                cong(List::rev, _, _, same)
+                cong_fn(List::rev, same)
             },
             k + 1 with (ih) => {
                 let ⟨mid, edit, rest⟩ := way;

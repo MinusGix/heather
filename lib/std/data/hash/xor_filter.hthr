@@ -332,7 +332,7 @@ namespace XorFilter {
         match edges {
             [] => λ (h: true = true, m: False) => false_elim(m),
             [a, ..r] with (ih) => λ (h: (t.has(a) && t.accepts(r)) = true, m: Mem(e, [a, ..r])) => match m {
-                Inl(p) => cong(t.has(), e, a, p).trans(both_parts(t.has(a), t.accepts(r), h).fst),
+                Inl(p) => cong_fn(t.has(), p).trans(both_parts(t.has(a), t.accepts(r), h).fst),
                 Inr(q) => ih(both_parts(t.has(a), t.accepts(r), h).snd, q),
             },
         }

@@ -69,7 +69,7 @@ namespace Store {
 
     theorem key_laws<V>(k: Key): PathLaws<SlotMap<V>, V>(key_path<V>(k)) {
         let laws := entry_laws<V>(k);
-        PathLaws::mk(λ s a v h => laws.set_get(s.entries, a, v, h), λ s a h => cong(λ es => SlotMap::mk(es), _, _, laws.get_set(s.entries, a, h)), λ s v w => cong(λ es => SlotMap::mk(es), _, _, laws.set_set(s.entries, v, w)), λ s v h => cong(λ es => SlotMap::mk(es), _, _, laws.set_none(s.entries, v, h)))
+        PathLaws::mk(λ s a v h => laws.set_get(s.entries, a, v, h), λ s a h => cong_fn(λ es => SlotMap::mk(es), laws.get_set(s.entries, a, h)), λ s v w => cong_fn(λ es => SlotMap::mk(es), laws.set_set(s.entries, v, w)), λ s v h => cong_fn(λ es => SlotMap::mk(es), laws.set_none(s.entries, v, h)))
     }
 
     theorem entries_apart<V>(k1, k2: Key, ne: k1 ≠ k2):
@@ -80,7 +80,7 @@ namespace Store {
                 Key::mk(j, h) => if one: i = j {
                     rw(one) in ne;
                     rw(one);
-                    Apart::under(Path::elem<SlotEntry<V>>(j), Path::elem_laws(j), slots_apart(g, h, λ e => ne(cong(λ x => Key::mk(j, x), _, _, e))))
+                    Apart::under(Path::elem<SlotEntry<V>>(j), Path::elem_laws(j), slots_apart(g, h, λ e => ne(cong_fn(λ x => Key::mk(j, x), e))))
                 } else {
                     Apart::then_both(Path::elems_apart<SlotEntry<V>>(i, j, one), slot_path<V>(g), slot_path<V>(h))
                 },
@@ -91,7 +91,7 @@ namespace Store {
     // Two different keys, though they may be of one slot.
     theorem keys_apart<V>(k1, k2: Key, ne: k1 ≠ k2): PathApart<SlotMap<V>, V, V>(key_path<V>(k1), key_path<V>(k2)) {
         let apart := entries_apart<V>(k1, k2, ne);
-        PathApart::mk(λ s v => apart.left_after_right(s.entries, v), λ s v => apart.right_after_left(s.entries, v), λ s a b => cong(λ es => SlotMap::mk(es), _, _, apart.writes_commute(s.entries, a, b)))
+        PathApart::mk(λ s v => apart.left_after_right(s.entries, v), λ s v => apart.right_after_left(s.entries, v), λ s a b => cong_fn(λ es => SlotMap::mk(es), apart.writes_commute(s.entries, a, b)))
     }
 
     theorem key_then_laws<V, B>(

@@ -78,7 +78,7 @@ namespace Lanes {
             by omega
         };
         have there: (∀ i: ℕ, i + n <= m → i + n <= xs.len()) := λ i there => many_of(n, m, xs.len(), here, i, there);
-        Block::mk(λ i inside => Lanes::load(xs, i, n, there(i, inside)), λ i j inside h less => Gives::load(n, m, xs, one = λ i h => Squash::mk(here(i, h)), many = there)(i, j, inside, h, less).trans(cong_fn(λ x => Some(x), at_of_nth_eq(xs, xs, _, _, _, one(i + j, h), cong(xs.get(), _, _, p.is(i + j, h).symm)))))
+        Block::mk(λ i inside => Lanes::load(xs, i, n, there(i, inside)), λ i j inside h less => Gives::load(n, m, xs, one = λ i h => Squash::mk(here(i, h)), many = there)(i, j, inside, h, less).trans(cong_fn(λ x => Some(x), at_of_nth_eq(xs, xs, _, _, _, one(i + j, h), cong_fn(xs.get(), p.is(i + j, h).symm)))))
     }
 
     inst fn block_each<A, B>(

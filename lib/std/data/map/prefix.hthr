@@ -34,7 +34,7 @@ namespace Trie<V: Type> {
     theorem get_below(t: Trie<V>, p, q: List<Bool>): t.below(p).get(p ++ q) = t.get(p ++ q) {
         match p generalizing (t) {
             [] => Refl(),
-            [b, ..s] with (ih) => cong(λ x => Trie::get(x, s ++ q), _, _, down_with_down(_, b, _)).trans(ih(t.down(b))),
+            [b, ..s] with (ih) => cong_fn(λ x => Trie::get(x, s ++ q), down_with_down(_, b, _)).trans(ih(t.down(b))),
         }
     }
 
@@ -48,10 +48,10 @@ namespace Trie<V: Type> {
                 [] => Option::none_ne_some(v, here_branch(None, _, _).symm.trans(h), _),
                 [c, ..u] => if same: c = b {
                     rw(same) in h;
-                    let ⟨r, e⟩ := ih(t.down(b), u, cong(λ x => Trie::get(x, u), _, _, down_with_down(leaf, b, _)).symm.trans(h));
+                    let ⟨r, e⟩ := ih(t.down(b), u, cong_fn(λ x => Trie::get(x, u), down_with_down(leaf, b, _)).symm.trans(h));
                     ⟨r, by rw(same, e)⟩
                 } else {
-                    Option::none_ne_some(v, Eq::trans(cong(λ x => Trie::get(x, u), _, _, down_with_other(leaf, _, same)).trans(get_leaf(u)), h), _)
+                    Option::none_ne_some(v, Eq::trans(cong_fn(λ x => Trie::get(x, u), down_with_other(leaf, _, same)).trans(get_leaf(u)), h), _)
                 },
             },
         }
@@ -248,11 +248,11 @@ namespace TrieMap<A: Route, V: Type> {
                 rw(List::path_append(xs, zs));
                 Trie::get_below(m.trie, xs.path(), zs.path())
             };
-            cong(λ o => o.map(λ e => e.snd), _, _, same)
+            cong_fn(λ o => o.map(λ e => e.snd), same)
         } else {
             rw(Condition::is_false(_, begins));
             match Option::cases(m.trie.below(xs.path()).get(a.path())) {
-                Inl(none) => cong(λ o => o.map(λ e => e.snd), _, _, none),
+                Inl(none) => cong_fn(λ o => o.map(λ e => e.snd), none),
                 Inr(⟨e, found⟩) => {
                     let ⟨r, at⟩ := Trie::below_starts(m.trie, xs.path(), a.path(), e, found);
                     let ⟨zs, split⟩ := List::of_path(xs, a, at);
@@ -277,7 +277,7 @@ namespace TrieMap<A: Route, V: Type> {
         xs, zs: List<A>,
         e: ys = xs ++ zs,
     ): m.get(xs) = None {
-        cong(λ o => o.map(λ e => e.snd), _, _, Trie::last_none(m.trie, h, xs.path(), zs.path(), by rw(e, List::path_append(xs, zs))))
+        cong_fn(λ o => o.map(λ e => e.snd), Trie::last_none(m.trie, h, xs.path(), zs.path(), by rw(e, List::path_append(xs, zs))))
     }
 
     theorem longest_begins(
@@ -295,7 +295,7 @@ namespace TrieMap<A: Route, V: Type> {
     ): m.get(e.fst) = Some(e.snd) {
         let ⟨q, _, found, _⟩ := Trie::last_some(m.trie, h);
         rw(-Trie::in_place_recover(m.in_place)(q, e, found)) in found;
-        cong(λ o => o.map(λ e => e.snd), _, _, found)
+        cong_fn(λ o => o.map(λ e => e.snd), found)
     }
 
     theorem longest_is_longest(
@@ -309,7 +309,7 @@ namespace TrieMap<A: Route, V: Type> {
         let ⟨q, _, found, most⟩ := Trie::last_some(m.trie, h);
         have at: e.fst.path() = q := Trie::in_place_recover(m.in_place)(q, e, found);
         have shorter: xs.path().len() <= q.len() :=
-            most(xs.path(), zs.path(), by rw(begins, List::path_append(xs, zs)), λ none => some(cong(λ o => o.map(λ e => e.snd), _, _, none)));
+            most(xs.path(), zs.path(), by rw(begins, List::path_append(xs, zs)), λ none => some(cong_fn(λ o => o.map(λ e => e.snd), none)));
         rw(-at) in shorter;
         List::len_le_of_path(xs, e.fst, zs, rest, Eq::trans(begins, split), shorter)
     }

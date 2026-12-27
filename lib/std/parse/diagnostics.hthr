@@ -65,7 +65,7 @@ namespace Parser<T>({ text: List<T> }) {
             (None, _, _) => Refl(),
             (Some(_), None, _) => Refl(),
             (Some(_), Some(_), None) => Refl(),
-            (Some(x), Some(y), Some(z)) => cong(Some, _, _, Failure::or_or(x, y, z)),
+            (Some(x), Some(y), Some(z)) => cong_fn(Some, Failure::or_or(x, y, z)),
         }
     }
 

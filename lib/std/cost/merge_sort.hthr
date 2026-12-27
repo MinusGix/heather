@@ -262,7 +262,7 @@ theorem stable_merge_sort<A, K: Compare>(key: A → K, k: K, xs: List<A>): with_
         have left := stable_merge_sort(key, k, xs.take(half));
         have right := stable_merge_sort(key, k, xs.drop(half));
         rw(stable_merge(key, k, _, _, sorted_merge_sort(key, xs.take(half))), left, right);
-        filter_append(xs.take(half), xs.drop(half), _).symm.trans(cong(λ all => with_key(key, k, all), _, _, take_append_drop(xs, half)))
+        filter_append(xs.take(half), xs.drop(half), _).symm.trans(cong_fn(λ all => with_key(key, k, all), take_append_drop(xs, half)))
     }
 }
 

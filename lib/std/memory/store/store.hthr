@@ -69,7 +69,7 @@ fn block_rows<S>(
     long: words.len() = (21 * q).to_nat(),
     fits: Fits(q),
 ) → Rows(7 * q) {
-    Rows::mk(H.block(heap, b).get(Option::is_there(here)), cong(List::len, _, _, Option::get_is(_, _, here)).trans(long.trans(fits.slots.right)), fits.slots.left)
+    Rows::mk(H.block(heap, b).get(Option::is_there(here)), cong_fn(List::len, Option::get_is(_, _, here)).trans(long.trans(fits.slots.right)), fits.slots.left)
 }
 
 theorem rows_are<S>(
@@ -107,9 +107,9 @@ namespace Store<S>({ H: Heap<S> }, { s0: S }) {
             level: s.good.level,
             words: r.words,
             map: map,
-            here: H.stored(s.heap, s.block, s.good.words, r.words, s.good.here, s.as_long(r), s.block).trans(cong(λ (b: Bool) => if b { Some(r.words) } else { H.block(s.heap, s.block) }, _, _, same_self(s.block))),
+            here: H.stored(s.heap, s.block, s.good.words, r.words, s.good.here, s.as_long(r), s.block).trans(cong_fn(λ (b: Bool) => if b { Some(r.words) } else { H.block(s.heap, s.block) }, same_self(s.block))),
             free: s.good.free,
-            others: λ c not => H.stored(s.heap, s.block, s.good.words, r.words, s.good.here, s.as_long(r), c).trans(cong(λ (b: Bool) => if b { Some(r.words) } else { H.block(s.heap, c) }, _, _, not).trans(s.good.others(c, not))),
+            others: λ c not => H.stored(s.heap, s.block, s.good.words, r.words, s.good.here, s.as_long(r), c).trans(cong_fn(λ (b: Bool) => if b { Some(r.words) } else { H.block(s.heap, c) }, not).trans(s.good.others(c, not))),
             size: s.good.size,
             some: s.good.some,
             fits: s.good.fits,
@@ -134,7 +134,7 @@ namespace Store<S>({ H: Heap<S> }, { s0: S }) {
     {
         match room_or_there(yes) {
             Inl(less) => Inl(eq_subst_l(λ (c: ℕ) => c < (3 * s.q).to_nat(), s.good.counted, less)),
-            Inr(there) => Inr(cong(λ (o: Option<u64>) => o.is_some(), _, _, s.get_right(k).symm).trans(there)),
+            Inr(there) => Inr(cong_fn(λ (o: Option<u64>) => o.is_some(), s.get_right(k).symm).trans(there)),
         }
     }
 

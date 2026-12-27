@@ -360,10 +360,10 @@ namespace Automaton {
         let from' := Bool::select(next <= 66, at, from);
         (next <= 66 → count' = count + 1 ∧ from' = at) ∧ (66 < next → count' = count ∧ from' = from)
     } {
-        ⟨λ few => ⟨cong(λ one => count + one, _, _, Condition::taken(few)), Condition::taken(few)⟩, λ many => {
+        ⟨λ few => ⟨cong_fn(λ one => count + one, Condition::taken(few)), Condition::taken(few)⟩, λ many => {
             have not: ¬(next <= 66) := by omega;
             have none: count + 0 = count := by bv_decide;
-            ⟨cong(λ one => count + one, _, _, Condition::skipped(not)).trans(none), Condition::skipped(not)⟩
+            ⟨cong_fn(λ one => count + one, Condition::skipped(not)).trans(none), Condition::skipped(not)⟩
         }⟩
     }
 
@@ -430,7 +430,7 @@ namespace Automaton {
             rw(Ends) in ends;
             match read_on(start(false).after(c.stands_for()), w).ends() {
                 None => false_elim(some(ends)),
-                Some(_) => cong(λ r => Some(r), _, _, ends.left.symm),
+                Some(_) => cong_fn(λ r => Some(r), ends.left.symm),
             }
         };
         have stops := Rules::longest_stops([d, ..rest].map(Char::stands_for), can_end, λ e more same => {
@@ -468,8 +468,8 @@ namespace Automaton {
     {
         have whole := Utf8::encode_chars_append([c, ..w], [d]);
         have last: Utf8::encode_chars([d]).len() = Utf8::encode_char(d).len() :=
-            cong(λ bs => bs.len(), _, _, append_nil(Utf8::encode_char(d)));
-        have sum := cong(λ bs => bs.len(), _, _, whole).trans(len_append(_, _));
+            cong_fn(λ bs => bs.len(), append_nil(Utf8::encode_char(d)));
+        have sum := cong_fn(λ bs => bs.len(), whole).trans(len_append(_, _));
         have sum: Utf8::encode_chars([c, ..w ++ [d]]).len() = Utf8::encode_chars([c, ..w]).len() + Utf8::encode_chars([d]).len() :=
             sum;
         by omega
@@ -502,11 +502,11 @@ namespace Automaton {
         ⟨
             [one, ..done],
                 later,
-                cut.trans(cong(λ ps => [one, ..ps], _, _, are)),
+                cut.trans(cong_fn(λ ps => [one, ..ps], are)),
                 left,
                 written.trans(entries(done)),
                 few,
-                ends.trans(cong(λ at => behind(at, done), _, _, length)),
+                ends.trans(cong_fn(λ at => behind(at, done), length)),
                 { rw(values_after, flat); kept },
                 { rw(max_depth, flat, low); Refl() },
         ⟩
@@ -515,7 +515,7 @@ namespace Automaton {
     theorem set_later({ size: ℕ }, out: Buffer(u64, size), i: ℕ, w: u64, room: i < size):
         Buffer::set(size, out, i, w, room).items.take(i).map(entry) = out.items.take(i).map(entry)
     {
-        cong(λ xs => xs.map(entry), _, _, List::take_put(out.items, i, w, Buffer::within(size, out, i, room)))
+        cong_fn(λ xs => xs.map(entry), List::take_put(out.items, i, w, Buffer::within(size, out, i, room)))
     }
 
     theorem read_on_one(rules: Rules(ℕ), w: List<Char>, d: Char):
@@ -550,7 +550,7 @@ namespace Automaton {
                 have over := here.over(fits);
                 rw(run::loop_eq(text, n, first_from, first_count, old, fits, out, from, count, state, at));
                 if more: _ {
-                    have same: at.to_nat() = n.to_nat() := cong(λ (w: u64) => w.to_nat(), _, _, over);
+                    have same: at.to_nat() = n.to_nat() := cong_fn(λ (w: u64) => w.to_nat(), over);
                     have never: Empty := by omega;
                     false_elim(never)
                 } else {
@@ -578,7 +578,7 @@ namespace Automaton {
                             have ⟨stay, same⟩ := picks(from, at, count, run_step(state, byte)).right(many);
                             rw(stay, same);
                             have grouped: [c, ..(w ++ [d]) ++ rest] = [c, ..w ++ [d, ..rest]] :=
-                                cong(λ xs => [c, ..xs], _, _, append_assoc(w, [d], rest));
+                                cong_fn(λ xs => [c, ..xs], append_assoc(w, [d], rest));
                             have length: (at + 1).to_nat() = from.to_nat() + Utf8::encode_chars([c, ..w ++ [d]]).len() := {
                                 have all := encoded_one(c, w, d, one);
                                 by omega
@@ -606,13 +606,13 @@ namespace Automaton {
                             };
                             have length: (at + 1).to_nat() = at.to_nat() + Utf8::encode_chars([d]).len() := {
                                 have last: Utf8::encode_chars([d]).len() = Utf8::encode_char(d).len() :=
-                                    cong(λ bs => bs.len(), _, _, append_nil(Utf8::encode_char(d)));
+                                    cong_fn(λ bs => bs.len(), append_nil(Utf8::encode_char(d)));
                                 by omega
                             };
                             have fewer: count + 1 <= at := by omega;
                             have low_from: from.to_nat() < 2 ^ 56 := by omega;
                             have its_kind: kind_at(run_last_table[state].to_nat()) = kind_at(last_table[base(state)].to_nat()) :=
-                                cong(λ (r: u8) => kind_at(r.to_nat()), _, _, same_rule);
+                                cong_fn(λ (r: u8) => kind_at(r.to_nat()), same_rule);
                             EndsAt::with_one(cut, nothing_opens(last_table[base(state)], no_format), length_before, λ done => one_entry(out, count, from, at, run_last_table[state], done, short_too, low_from, its_kind, length_before, by omega), ih(d, [], _, at, count + 1, run_step(state, byte), at + 1, here, later, length, few_now, now, fewer))
                         },
                     }
@@ -686,7 +686,7 @@ namespace Automaton {
         match chars {
             [] => {
                 have over := left.over(fits);
-                have same: from.to_nat() = n.to_nat() := cong(λ (w: u64) => w.to_nat(), _, _, over);
+                have same: from.to_nat() = n.to_nat() := cong_fn(λ (w: u64) => w.to_nat(), over);
                 have never: Empty := by omega;
                 false_elim(never)
             },
@@ -706,7 +706,7 @@ namespace Automaton {
                         };
                         have length: (from + 1).to_nat() = from.to_nat() + Utf8::encode_chars([c]).len() := {
                             have last: Utf8::encode_chars([c]).len() = Utf8::encode_char(c).len() :=
-                                cong(λ bs => bs.len(), _, _, append_nil(Utf8::encode_char(c)));
+                                cong_fn(λ bs => bs.len(), append_nil(Utf8::encode_char(c)));
                             by omega
                         };
                         run::loop_is(text, n, from, count, out, fits, small, rest, c, [], out, from, count, first_table[byte], from + 1, nothing, later, length, by omega, now, few)

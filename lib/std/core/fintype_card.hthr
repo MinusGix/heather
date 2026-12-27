@@ -35,7 +35,7 @@ theorem product_length<A, B>(xs: List<A>, ys: List<B>): product(xs, ys).len() = 
     match xs {
         [] => Refl(),
         [x, ..t] with (ih) =>
-            prepend_length(ys, pair_with<A, B>(x), product(t, ys)).trans(cong(λ (n: ℕ) => ys.len() + n, product(t, ys).len(), product_size(t.len(), ys.len()), ih)),
+            prepend_length(ys, pair_with<A, B>(x), product(t, ys)).trans(cong_fn(λ (n: ℕ) => ys.len() + n, ih)),
     }
 }
 
@@ -72,7 +72,7 @@ theorem keep_tail<A>(x, y: A, t: List<A>, e: x = y, a: A, m: Mem(a, [y, ..t]), n
 }
 
 theorem skip_removal<A>(x, y: A, t: List<A>, w: Removal<A>(x, t)): Removal<A>(x, [y, ..t]) {
-    Removal::mk([y, ..w.rest], [y, ..w.pre], w.post, cong(Cons<A>(y), t, w.pre ++ [x, ..w.post], w.before), cong(Cons<A>(y), w.rest, w.pre ++ w.post, w.after), next_eq(w.size), λ (a: A, m: Mem(a, [y, ..t]), ne: (a = x) → Empty) => match m {
+    Removal::mk([y, ..w.rest], [y, ..w.pre], w.post, cong_fn(Cons<A>(y), w.before), cong_fn(Cons<A>(y), w.after), next_eq(w.size), λ (a: A, m: Mem(a, [y, ..t]), ne: (a = x) → Empty) => match m {
         Inl(p) => Inl<(a = y), Mem(a, w.rest)>(p),
         Inr(k) => mem_cons(a, y, w.rest, w.keep(a, k, ne)),
     })

@@ -115,7 +115,7 @@ namespace Offsets {
         have n_is := past_is(n, 1, by omega);
         have b_is := past_is(b, 1, by omega);
         have whole: b * n = b + b * past(n, 1) :=
-            cong(λ (k: ℕ) => b * k, _, _, (by omega: n = Succ(past(n, 1)))).trans(mul_succ(b, past(n, 1)));
+            cong_fn(λ (k: ℕ) => b * k, (by omega: n = Succ(past(n, 1)))).trans(mul_succ(b, past(n, 1)));
         have some_: 0 < b * n := by omega;
         have all_is := past_is(b * n, 1, by omega);
         ⟨by omega, ⟨by omega, ⟨by omega, some_⟩⟩⟩

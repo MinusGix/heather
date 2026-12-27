@@ -75,7 +75,7 @@ namespace Below<A: Setoid + Discrete>({ op as ⋄: A → A → A }, laws: CommMo
     theorem next(k: ℕ, h: k < m, { g: Succ(k) <= m }, { h': k <= m }):
         below(laws, value, Succ(k), g) = below(laws, value, k, h') ⋄ value(k, h)
     {
-        binary(op, _, _, _, _, same(laws, value, Refl(), _, _), cong_fn(value(k), le_unique(_, _, g, h)))
+        cong_args(op, same(laws, value, Refl(), _, _), cong_fn(value(k), le_unique(_, _, g, h)))
     }
 
     // Many places more, which is one round over a block.

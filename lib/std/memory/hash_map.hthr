@@ -98,7 +98,7 @@ struct HashMap<K: Hash + Compare, V> {
 theorem Table::count_moved<K: Hash + Compare, V, homes: ℕ, room: ℕ>(
     t: Table<K, V, homes, room>, new_homes, new_room: ℕ, some_home: 0 < new_homes, fits: t.count <= new_room,
 ): t.moved(new_homes, new_room, some_home, fits).count = t.count {
-    t.moved(new_homes, new_room, some_home, fits).size_map.trans(cong(FinMap::size, _, _, t.map_moved(new_homes, new_room, some_home, fits)).trans(t.size_map.symm))
+    t.moved(new_homes, new_room, some_home, fits).size_map.trans(cong_fn(FinMap::size, t.map_moved(new_homes, new_room, some_home, fits)).trans(t.size_map.symm))
 }
 
 theorem Tight::of_near({ level, count: ℕ }, near: Level::room(level) <= count): Tight(level, count) {
@@ -360,7 +360,7 @@ namespace HashMap<K: Hash + Compare, V> {
     {
         let there := grown(m.level, m.table).map_insert(k, v, grown_room(m.level, m.table));
         have same: grown(m.level, m.table).to_map() = m.to_map() := map_grown(m.level, m.table);
-        ⟨there.left.trans(cong(λ map => map.get(k), _, _, same)), there.right.trans(cong(λ map => map.insert(k, v), _, _, same))⟩
+        ⟨there.left.trans(cong_fn(λ map => map.get(k), same)), there.right.trans(cong_fn(λ map => map.insert(k, v), same))⟩
     }
 
     theorem inserted(m: HashMap<K, V>, k: K, v: V): m.Inserted(k, v, HashMap::insert(m, k, v)) {

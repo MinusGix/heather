@@ -136,8 +136,8 @@ namespace Deque<A> {
         let ⟨(y, others), found, same⟩ := Option::of_map(h);
         have turned: d.to_list().rev() = [y, ..others.to_list()] :=
             to_list_reverse(d).symm.trans(to_list_pop_front(found));
-        have last: y = x := cong(λ e => e.fst, _, _, same);
-        have before: others.reverse() = rest := cong(λ e => e.snd, _, _, same);
+        have last: y = x := cong_fn(λ e => e.fst, same);
+        have before: others.reverse() = rest := cong_fn(λ e => e.snd, same);
         rw(-last, -before, to_list_reverse(others));
         rw(-(rev_involutive(d.to_list())), turned);
         Refl()

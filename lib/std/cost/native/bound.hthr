@@ -149,7 +149,7 @@ namespace Native {
     {
         match l {
             here(_, _) => λ v => Refl(),
-            there(_, _, _, _) with (ih) => λ v => cong(λ n => Succ(n), _, _, ih(v)),
+            there(_, _, _, _) with (ih) => λ v => cong_fn(λ n => Succ(n), ih(v)),
         }
     }
 

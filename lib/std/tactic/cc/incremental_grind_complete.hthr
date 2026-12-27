@@ -30,7 +30,7 @@ namespace IncGrind {
         live: Bool::and(f.inside(a), f.inside(b)),
         eq: f.find(a) = f.find(b),
     ): f.connected(a, b) {
-        binary(Bool::and, Bool::and(f.inside(a), f.inside(b)), true, same(f.find(a), f.find(b)), true, live, HG::same_true(f.find(a), f.find(b), eq))
+        cong_args(Bool::and, live, HG::same_true(f.find(a), f.find(b), eq))
     }
 
     theorem map_miss<A, B>(o: Option<A>, f: A → B): o.map(f) = None<B> → o = None<A> {

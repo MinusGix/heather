@@ -161,7 +161,7 @@ theorem put_behind<M: Remembers>(
             long: length_replace(_, _, _).trans(long),
             items: {
                 rw(more, -is);
-                take_next(_, i.to_nat(), nth_put_at_same(l.ws, i.to_nat(), x, low_ws)).trans(cong(λ (ys: List<u64>) => ys ++ [x], _, _, List::take_put(l.ws, i.to_nat(), x, low_ws).trans(cong(λ (n: ℕ) => l.ws.take(n), _, _, is).trans(l.items))))
+                take_next(_, i.to_nat(), nth_put_at_same(l.ws, i.to_nat(), x, low_ws)).trans(cong_fn(λ (ys: List<u64>) => ys ++ [x], List::take_put(l.ws, i.to_nat(), x, low_ws).trans(cong_fn(λ (n: ℕ) => l.ws.take(n), is).trans(l.items))))
             },
             fits: { rw(more); by omega }
         },
@@ -250,7 +250,7 @@ theorem VecAt::moved_new<M: Remembers>(
     is: n.to_nat() = 4,
 ): Lies(s, VecAt::move_to(v, h1, b, x, n).snd, VecAt::move_to(v, h1, b, x, n).fst, xs ++ [x]) {
     rw(VecAt::move_to);
-    have no_items: v.len.to_nat() = 0 := size.trans(cong(λ (xs: List<u64>) => xs.len(), _, _, empty));
+    have no_items: v.len.to_nat() = 0 := size.trans(cong_fn(λ (xs: List<u64>) => xs.len(), empty));
     rw(copy_none(h1, v.start, b, v.len, no_items));
     if some: v.room != 0 {
         false_elim(some(BitVec::to_nat_inj(_, _, none)))
@@ -281,7 +281,7 @@ theorem VecAt::moved_on<M: Remembers>(
     rw(VecAt::move_to);
     have some := doubled_some(k);
     have apart: ¬(v.start.to_nat() = b.to_nat()) :=
-        λ same => none_or_some(Eq::trans(f.free, cong(bs, _, _, same.symm).trans(old.here)));
+        λ same => none_or_some(Eq::trans(f.free, cong_fn(bs, same.symm).trans(old.here)));
     let ds := bs.with (b.to_nat(), Some(f.found));
     have still: ds(v.start.to_nat()) = Some(old.ws) := bs.other(b.to_nat(), _, apart).trans(old.here);
     have in_old: v.len.to_nat() <= old.ws.len() := { rw(size, old.long); old.fits };
@@ -310,7 +310,7 @@ theorem VecAt::moved_on<M: Remembers>(
     have old_size: old.ws.len() = v.room.to_nat() := Eq::trans(old.long, room);
     have gave := M.given(s, _, _, _, t.now, v.start, v.room, old.ws, had, old_size);
     have all: [Ask::gave(v.room.to_nat()), Ask::took(doubled(Succ(k))), ..asked_from(k)] = asked_from(Succ(k)) :=
-        cong(λ (n: ℕ) => [Ask::gave(n), Ask::took(doubled(Succ(k))), ..asked_from(k)], _, _, room);
+        cong_fn(λ (n: ℕ) => [Ask::gave(n), Ask::took(doubled(Succ(k))), ..asked_from(k)], room);
     if some: v.room != 0 {
         Lies::mk(t.cs.with (v.start.to_nat(), None), Succ(Succ(k)), now_log(all, gave), is, next_len(v.len, xs.len(), size, len_one_more(xs, x), less), t.items.stays(t.cs.other(v.start.to_nat(), _, λ same => apart(same))), tight_next(full, len_one_more(xs, x)))
     } else {
@@ -452,7 +452,7 @@ theorem Lies::at<M: Remembers>(
                 have long := b.long;
                 have inside: i.to_nat() < b.ws.len() := by omega;
                 have first: xs.get(i.to_nat()) = b.ws.get(i.to_nat()) :=
-                    Eq::trans(cong(λ (ys: List<u64>) => ys.get(i.to_nat()), _, _, b.items), List::nth_start(b.ws, _, _, low));
+                    Eq::trans(cong_fn(λ (ys: List<u64>) => ys.get(i.to_nat()), b.items), List::nth_start(b.ws, _, _, low));
                 first.trans(M.read(s, _, h, bs, now, v.start, i, b.ws, b.here, inside))
             },
         },
@@ -469,7 +469,7 @@ theorem Lies::see<M: Remembers, R>(
             0 => {
                 have none: xs = [] := items;
                 have zero: v.len = 0 :=
-                    BitVec::to_nat_inj(_, _, size.trans(cong(λ (xs: List<u64>) => xs.len(), _, _, none)));
+                    BitVec::to_nat_inj(_, _, size.trans(cong_fn(λ (xs: List<u64>) => xs.len(), none)));
                 rw(VecAt::see, zero, none);
                 M.nothing(h, v.start, R, f)
             },
@@ -478,7 +478,7 @@ theorem Lies::see<M: Remembers, R>(
                 have fits := b.fits;
                 have long := b.long;
                 have inside: v.len.to_nat() <= b.ws.len() := by omega;
-                M.seen(s, _, h, bs, now, v.start, v.len, b.ws, b.here, inside, R, f).trans(cong(f, _, _, cong(λ (n: ℕ) => b.ws.take(n), _, _, size).trans(b.items)))
+                M.seen(s, _, h, bs, now, v.start, v.len, b.ws, b.here, inside, R, f).trans(cong_fn(f, cong_fn(λ (n: ℕ) => b.ws.take(n), size).trans(b.items)))
             },
         },
     }

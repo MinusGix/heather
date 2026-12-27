@@ -72,7 +72,7 @@ theorem Vec::with_room_is_new<A>(n: ℕ): Vec::with_room(n) = Vec::new<A>() { Re
 
 theorem Vec::reserve_keeps<A>(v: Vec<A>, n: ℕ): let was := v; v.reserve(n); v = was { Refl() }
 
-theorem Vec::ext<A>({ v, w: Vec<A> }, same: v.items = w.items): v = w { cong(Vec::mk, v.items, w.items, same) }
+theorem Vec::ext<A>({ v, w: Vec<A> }, same: v.items = w.items): v = w { cong_fn(Vec::mk, same) }
 
 // # What each operation does
 
@@ -85,7 +85,7 @@ theorem Vec::get_push<A>(v: Vec<A>, x: A, i: ℕ): let was := v; v.push(x); v.ge
 // `pop` gives back what was pushed last, and leaves the vector from before.
 theorem Vec::pop_push<A>(v: Vec<A>, x: A): let was := v; v.push(x); let last := v.pop(); last = Some(x) ∧ v = was {
     let split := List::split_last_append(v.items, x);
-    ⟨cong(λ s => s.snd, _, _, split), cong(λ s => Vec::mk(s.fst), _, _, split)⟩
+    ⟨cong_fn(λ s => s.snd, split), cong_fn(λ s => Vec::mk(s.fst), split)⟩
 }
 
 theorem Vec::pop_new<A>: Vec::pop(Vec::new<A>()) = (None, Vec::new()) { Refl() }

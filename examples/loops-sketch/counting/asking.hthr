@@ -88,7 +88,7 @@ theorem merge_is<A, K: Compare>(key: A → K, xs, ys: List<A>):
                 rw(Method::result, Method::questions, yes);
                 have asked: Succ(merge::asking(key, more, [y, ..rest]).and_then(λ out => Method::done([x, ..out])).questions(at_most)) = 1 + merge::comparisons(key, more, [y, ..rest]) :=
                     by omega;
-                ⟨same.trans(cong(λ out => [x, ..out], _, _, ih)), asked⟩
+                ⟨same.trans(cong_fn(λ out => [x, ..out], ih)), asked⟩
             } else {
                 let ⟨ih, count⟩ := on_right;
                 have no: at_most((key(x), key(y))) = false := Condition::skipped(first);
@@ -96,7 +96,7 @@ theorem merge_is<A, K: Compare>(key: A → K, xs, ys: List<A>):
                 rw(Method::result, Method::questions, no);
                 have asked: Succ(merge::asking(key, [x, ..more], rest).and_then(λ out => Method::done([y, ..out])).questions(at_most)) = 1 + merge::comparisons(key, [x, ..more], rest) :=
                     by omega;
-                ⟨same.trans(cong(λ out => [y, ..out], _, _, ih)), asked⟩
+                ⟨same.trans(cong_fn(λ out => [y, ..out], ih)), asked⟩
             }
         },
     }

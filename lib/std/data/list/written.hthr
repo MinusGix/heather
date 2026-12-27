@@ -91,7 +91,7 @@ theorem same_value<A>(
     e: i = k,
     h, h': i < m, g: k < m,
 ): value(i, h, Buffer::get(m, b, i, h')) = value(k, g, Buffer::get(m, b, k, g)) {
-    J(λ k _ => ∀ g: k < m, value(i, h, Buffer::get(m, b, i, h')) = value(k, g, Buffer::get(m, b, k, g)), λ g => binary(λ h h' => value(i, h, Buffer::get(m, b, i, h')), _, _, _, _, le_unique(_, _, h, g), le_unique(_, _, h', g)), e)(g)
+    J(λ k _ => ∀ g: k < m, value(i, h, Buffer::get(m, b, i, h')) = value(k, g, Buffer::get(m, b, k, g)), λ g => cong_args(λ h h' => value(i, h, Buffer::get(m, b, i, h')), le_unique(_, _, h, g), le_unique(_, _, h', g)), e)(g)
 }
 
 // The places from `lo` up to `hi` have their new value, and the others are as before.

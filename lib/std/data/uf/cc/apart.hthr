@@ -33,13 +33,13 @@ theorem IncrementalCC::watch_rollback<R>(s: IncrementalCC<R>, a, b, id: ℕ):
 {
     match s {
         IncrementalCC::mk(f, t, saved) =>
-            cong(λ (g: BacktrackUnionFind<R>) => IncrementalCC::mk(g, t, saved), f.checkpoint().rollback(), f, f.restore),
+            cong_fn(λ (g: BacktrackUnionFind<R>) => IncrementalCC::mk(g, t, saved), f.restore),
     }
 }
 
 theorem IncrementalCC::drain_rollback<R>(s: IncrementalCC<R>): s.checkpoint().drain_pairs().rollback() = s {
     match s {
         IncrementalCC::mk(f, t, saved) =>
-            cong(λ (g: BacktrackUnionFind<R>) => IncrementalCC::mk(g, t, saved), f.checkpoint().rollback(), f, f.restore),
+            cong_fn(λ (g: BacktrackUnionFind<R>) => IncrementalCC::mk(g, t, saved), f.restore),
     }
 }

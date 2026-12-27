@@ -76,7 +76,7 @@ namespace Array<A, n: ℕ> {
 
     // `x` behind the others.
     fn push(v: [A; n], x: A) → [A; n + 1] {
-        of(v.value ++ [x], len_append(v.value, [x]).trans(cong(λ k => k + 1, v.value.len(), n, v.len_value)))
+        of(v.value ++ [x], len_append(v.value, [x]).trans(cong_fn(λ k => k + 1, v.len_value)))
     }
 
     theorem rev_size(v: [A; n]): v.value.rev().len() = n { rev_len(v.value).trans(v.len_value) }
@@ -143,7 +143,7 @@ namespace Array<A, n: ℕ> {
             let b := lt_cast(i, i, v.value.len(), n, Refl(), v.len_value, h);
             let x := v.at(i, b);
             let y := w.at(i, b);
-            Eq::trans(v.nth_value(i, b), Eq::trans(cong(λ (a: A) => Some(a), x, y, same(i, b)), w.nth_value(i, b)))
+            Eq::trans(v.nth_value(i, b), Eq::trans(cong_fn(λ (a: A) => Some(a), same(i, b)), w.nth_value(i, b)))
         }))
     }
 
@@ -158,7 +158,8 @@ namespace Array<A, n: ℕ> {
 
     theorem at_push_last(v: [A; n], x: A): v.push(x)[n] = x {
         have size: v.value.len() = n := v.len_value;
-        at_of_nth(v.push(x).value, n, v.push(x).inside(by omega), x, cong((v.value ++ [x]).get(), n, v.value.len() + 0, by omega).trans(nth_append_r(v.value, [x], 0)))
+        have at: n = v.value.len() + 0 := by omega;
+        at_of_nth(v.push(x).value, n, v.push(x).inside(by omega), x, cong_fn((v.value ++ [x]).get(), at).trans(nth_append_r(v.value, [x], 0)))
     }
 
     theorem at_push_before(v: [A; n], x: A, i: ℕ, h: i < n): v.push(x)[i] = v[i] {
@@ -188,11 +189,11 @@ namespace Array<A, n: ℕ> {
 
     // `get_or`
     theorem get_or_at(v: [A; n], i: ℕ, other: A, h: i < n): v.get_or(i, other) = v[i] {
-        cong(λ o => or_pad(o, other), v.value.get(i), Some(v[i]), v.nth_value(i, h))
+        cong_fn(λ o => or_pad(o, other), v.nth_value(i, h))
     }
 
     theorem get_or_past(v: [A; n], i: ℕ, other: A, h: n <= i): v.get_or(i, other) = other {
-        cong(λ o => or_pad(o, other), v.value.get(i), None<A>, nth_past_end(v.value, i, le_cast(n, v.value.len(), i, i, v.len_value, Refl(), h)))
+        cong_fn(λ o => or_pad(o, other), nth_past_end(v.value, i, le_cast(n, v.value.len(), i, i, v.len_value, Refl(), h)))
     }
 
     theorem get_or_put_same(v: [A; n], i: ℕ, x, other: A, h: i < n): v.put(i, x).get_or(i, other) = x {
@@ -203,7 +204,7 @@ namespace Array<A, n: ℕ> {
         v: [A; n], i, j: ℕ, x, other: A,
         ne: j = i → Empty,
     ): v.put(i, x).get_or(j, other) = v.get_or(j, other) {
-        cong(λ o => or_pad(o, other), v.value.update(i, λ _ => x).get(j), v.value.get(j), nth_update_other(v.value, i, λ _ => x, j, ne))
+        cong_fn(λ o => or_pad(o, other), nth_update_other(v.value, i, λ _ => x, j, ne))
     }
 }
 
@@ -223,7 +224,7 @@ namespace Array<A> {
     {
         match xs {
             [] => Refl(),
-            [x, ..t] => cong(λ u => cons(x, padded(u, n, pad)), t, t.drop(0), drop_zero(t)),
+            [x, ..t] => cong_fn(λ (u: List<A>) => cons(x, padded(u, n, pad)), drop_zero(t).symm),
         }
     }
 
@@ -235,7 +236,7 @@ namespace Array<A> {
             j + 1 with (ih) => match xs {
                 [] => λ h => false_elim(by omega),
                 [x, ..t] =>
-                    λ h => cong(λ v => cons(x, v), padded(t ++ ys, j, pad), padded(t, j, pad), ih(t, by omega)),
+                    λ h => cong_fn(λ v => cons(x, v), ih(t, by omega)),
             },
         }
     }
@@ -245,7 +246,7 @@ namespace Array<A> {
             0 => Refl(),
             j + 1 with (ih) => match xs {
                 [] => Refl(),
-                [x, ..t] => cong(λ v => cons(x, v), padded(t.take(j), j, pad), padded(t, j, pad), ih(t)),
+                [x, ..t] => cong_fn(λ v => cons(x, v), ih(t)),
             },
         }
     }
@@ -260,7 +261,7 @@ namespace Array<A> {
             j + 1 with (ih) => match xs {
                 [] => λ e => false_elim(succ_ne_zero(j, e)),
                 [x, ..t] =>
-                    λ e => cong(λ u => [x, ..u], padded(t, j, pad).value, t, ih(t, by omega)),
+                    λ e => cong_fn(λ u => [x, ..u], ih(t, by omega)),
             },
         }
     }
@@ -284,7 +285,7 @@ theorem Array::get_or_padded<A>(xs: List<A>, pad: A, n, i: ℕ):
         m + 1 with (ih) => match i {
             0 => λ h => Refl(),
             j + 1 =>
-                λ h => ih(xs.tail(), j, by omega).trans(cong(λ o => or_pad(o, pad), xs.tail().get(j), xs.get(Succ(j)), List::nth_tail(xs, j))),
+                λ h => ih(xs.tail(), j, by omega).trans(cong_fn(λ o => or_pad(o, pad), List::nth_tail(xs, j))),
         },
     }
 }

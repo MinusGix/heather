@@ -177,7 +177,7 @@ theorem pieces_cut(text: List<Char>, values: Values()): IsCut(pieces(text, value
             rw(pieces);
             match first_piece(values, c, rest) {
                 (kind, more) =>
-                    ⟨rest.drop(more), cong(λ xs => [c, ..xs], _, _, take_append_drop(rest, more).symm), first, pieces_cut(rest.drop(more), kind.then_in(values))⟩,
+                    ⟨rest.drop(more), cong_fn(λ xs => [c, ..xs], take_append_drop(rest, more).symm), first, pieces_cut(rest.drop(more), kind.then_in(values))⟩,
             }
         },
     }
@@ -200,7 +200,7 @@ theorem only_cut(ps: List<Piece>):
                 match first_piece(values, c, rest) {
                     (kind, more) => {
                         have whole: [c, ..rest] = [c, ..rest.take(more)] ++ rest.drop(more) :=
-                            cong(λ xs => [c, ..xs], _, _, take_append_drop(rest, more).symm);
+                            cong_fn(λ xs => [c, ..xs], take_append_drop(rest, more).symm);
                         let ⟨same, left⟩ := f.unique(first, is_p, whole);
                         rw(same, left) in after;
                         rw(same, only_cut(later, kind.then_in(values), rest.drop(more), after));

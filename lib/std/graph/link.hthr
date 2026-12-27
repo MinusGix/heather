@@ -74,7 +74,7 @@ namespace Link<V: Compare> {
 
     theorem keeps_of({ f, g: List<Link<V>> }): Covers(g, f) → Keeps(f, g) {
         match f {
-            [] => λ _ x y h => cong(g.label, _, _, h),
+            [] => λ _ x y h => cong_fn(g.label, h),
             [e, ..t] with (ih) => λ all => keeps_cons(ih(λ d m => all(d, Inr(m))), all(e, Inl(Refl()))),
         }
     }

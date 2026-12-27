@@ -69,7 +69,7 @@ namespace Native {
         { ts: Scope }, { t: Ty }, e: Env(ts), x: Place(ts, t), v: Val(t),
         p: e.vals.get(x.n) = Some(Value::mk(t, v)),
     ): look(e, x) = v {
-        known_is(_, _, v, cong(λ (v: Option<Value>) => val_of(v, t), _, _, p).trans(Value::as_own(t, v)))
+        known_is(_, _, v, cong_fn(λ (v: Option<Value>) => val_of(v, t), p).trans(Value::as_own(t, v)))
     }
 
     theorem known_same<A>(

@@ -32,7 +32,7 @@ fn up({ k: ℕ }, parents: Buffer(u32, k), i: ℕ) → ℕ { parents.items.get(i
 theorem up_get(
     { k: ℕ }, { parents: Buffer(u32, k) }, { i: ℕ }, { h: i < k },
 ): Buffer::get(k, parents, i, h).to_nat() = up(parents, i) {
-    flip(cong(λ o => o.unwrap_or(0).to_nat(), _, _, read_index(parents.items, i, _).found))
+    flip(cong_fn(λ o => o.unwrap_or(0).to_nat(), read_index(parents.items, i, _).found))
 }
 
 // The same as a word of 64 bits.
@@ -46,7 +46,7 @@ theorem next_is({ k: ℕ }, { parents: Buffer(u32, k) }, { i: ℕ }, { h: i < k 
 theorem up_set(
     { k: ℕ }, { parents: Buffer(u32, k) }, { p: ℕ }, { v: u32 }, { h: p < k },
 ): Put(up(parents), up(Buffer::set(k, parents, p, v, h)), p, v.to_nat()) {
-    ⟨cong(λ o => o.unwrap_or(0).to_nat(), _, _, nth_put_at_same(parents.items, p, v, _)), λ i other => cong(λ o => o.unwrap_or(0).to_nat(), _, _, nth_put_at_other(parents.items, p, v, _, i, other))⟩
+    ⟨cong_fn(λ o => o.unwrap_or(0).to_nat(), nth_put_at_same(parents.items, p, v, _)), λ i other => cong_fn(λ o => o.unwrap_or(0).to_nat(), nth_put_at_other(parents.items, p, v, _, i, other))⟩
 }
 
 // The parent of `j` is stored at `i`.

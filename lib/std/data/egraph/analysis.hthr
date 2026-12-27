@@ -48,7 +48,7 @@ theorem EGraph::seeds_len<Op, V>(
     match ns generalizing (i) {
         [] => Refl(),
         [n, ..rest] with (ih) =>
-            cong(λ (k: ℕ) => Succ(k), EGraph::class_seeds(rest, Succ(i), seed).len(), rest.len(), ih(Succ(i))),
+            cong_fn(λ (k: ℕ) => Succ(k), ih(Succ(i))),
     }
 }
 
@@ -75,5 +75,5 @@ fn ETagWitness::combine(a, b: Option<ETagWitness>) → Result<Option<ETagWitness
 theorem ETagWitness::tags_agree(x, y: ETagWitness, h: x.tag = y.tag):
     ETagWitness::combine(Some(x), Some(y)) = Ok<Option<ETagWitness>, ETagClash>(Some(x))
 {
-    cong(λ (b: Bool) => Bool::select(b, Ok<Option<ETagWitness>, ETagClash>(Some(x)), Err<Option<ETagWitness>, ETagClash>(ETagClash::mk(x, y))), same(x.tag, y.tag), true, cong(λ (n: ℕ) => same(n, y.tag), x.tag, y.tag, h).trans(same_self(y.tag)))
+    cong_fn(λ (b: Bool) => Bool::select(b, Ok<Option<ETagWitness>, ETagClash>(Some(x)), Err<Option<ETagWitness>, ETagClash>(ETagClash::mk(x, y))), cong_fn(λ (n: ℕ) => same(n, y.tag), h).trans(same_self(y.tag)))
 }

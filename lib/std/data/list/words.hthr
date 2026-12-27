@@ -45,14 +45,14 @@ theorem wrap_le(m, n: ℕ): wrap(m, n) <= n {
 }
 
 theorem increment_exact(m, x: ℕ, h: Succ(x) < m): increment(m, x) = Succ(x) {
-    cong(λ (b: Bool) => Bool::select(b, 0, Succ(x)), same(Succ(x), m), false, Bool::eq_false_of_not_true(same(Succ(x), m), λ (e: same(Succ(x), m)) => below_distinct(Succ(x), m, h, same_sound(Succ(x), m, e))))
+    cong_fn(λ (b: Bool) => Bool::select(b, 0, Succ(x)), Bool::eq_false_of_not_true(same(Succ(x), m), λ (e: same(Succ(x), m)) => below_distinct(Succ(x), m, h, same_sound(Succ(x), m, e))))
 }
 
 theorem wrap_exact(m, n: ℕ): n < m → wrap(m, n) = n {
     match n {
         0 => λ (h: 0 < m) => Refl(),
         k + 1 with (ih) =>
-            λ (h: Succ(k) < m) => cong(increment(m), wrap(m, k), k, ih(below_prev(k, m, h))).trans(increment_exact(m, k, h)),
+            λ (h: Succ(k) < m) => cong_fn(increment(m), ih(below_prev(k, m, h))).trans(increment_exact(m, k, h)),
     }
 }
 
@@ -81,7 +81,7 @@ theorem length_replace<A>(xs: List<A>, i: ℕ, v: A): xs.replace(i, v).len() = x
         [] => Refl(),
         [x, ..t] with (ih) => match i {
             0 => Refl(),
-            j + 1 => cong(λ (n: ℕ) => Succ(n), t.replace(j, v).len(), t.len(), ih(j)),
+            j + 1 => cong_fn(λ (n: ℕ) => Succ(n), ih(j)),
         },
     }
 }
@@ -94,7 +94,7 @@ theorem len_eq_put_at<A>(
     ys, xs: List<A>, i: ℕ, v: A, h: ∥i < xs.len()∥,
     e: ys = put_at(xs, i, v, h),
 ): ys.len() = xs.len() {
-    cong(List::len<A>, ys, put_at(xs, i, v, h), e).trans(len_put_at(xs, i, v, h))
+    cong_fn(List::len<A>, e).trans(len_put_at(xs, i, v, h))
 }
 
 theorem written<A>(xs: List<A>, i: ℕ, v: A, h: ∥i < xs.len()∥): xs.replace(i, v).get(i) = Some(v) {
@@ -122,7 +122,7 @@ theorem unchanged<A>(xs: List<A>, i, k: ℕ, v: A): ((k = i) → Empty) → xs.r
             a + 1 => match k {
                 0 => λ (ne: (0 = Succ(a)) → Empty) => Refl(),
                 j + 1 =>
-                    λ (ne: (Succ(j) = Succ(a)) → Empty) => ih(a, j, λ (e: j = a) => ne(cong(λ (n: ℕ) => Succ(n), j, a, e))),
+                    λ (ne: (Succ(j) = Succ(a)) → Empty) => ih(a, j, λ (e: j = a) => ne(cong_fn(λ (n: ℕ) => Succ(n), e))),
             },
         },
     }

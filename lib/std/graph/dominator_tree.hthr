@@ -333,7 +333,7 @@ namespace ParentTable<V: Compare>({ g: Rooted<V> }) {
                 ⟨last, match change {
                     Inl(⟨same, here⟩) => {
                         have skip: [(b, p), ..more].foldl(g.lift, t) = more.foldl(g.lift, t) :=
-                            cong(λ u => more.foldl(g.lift, u), _, _, same);
+                            cong_fn(λ u => more.foldl(g.lift, u), same);
                         rw(same) in rest;
                         match rest {
                             Inl(⟨still, all⟩) => Inl(⟨skip.trans(still), λ e m => match m {

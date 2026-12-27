@@ -383,7 +383,7 @@ namespace HList {
             [] => λ a _ => pair_eq(nil_unique(a).symm, Refl()),
             [_, .._] with (ih) => λ a b => {
                 have h := ih(a.snd, b);
-                pair_eq(pair_eq(Refl(), cong(λ p => p.fst, _, _, h)), cong(λ p => p.snd, _, _, h))
+                pair_eq(pair_eq(Refl(), cong_fn(λ p => p.fst, h)), cong_fn(λ p => p.snd, h))
             },
         }
     }
@@ -429,7 +429,7 @@ namespace HList {
     ): (xs: HList(F, ts)) → to_list(f, xs).len() = ts.len() {
         match ts {
             [] => λ _ => Refl(),
-            [_, .._] with (ih) => λ xs => cong(λ n => Succ(n), _, _, ih(xs.snd)),
+            [_, .._] with (ih) => λ xs => cong_fn(λ n => Succ(n), ih(xs.snd)),
         }
     }
 
@@ -438,7 +438,7 @@ namespace HList {
     {
         match xs {
             [] => λ _ _ => Refl(),
-            [t, .._] with (ih) => λ a b => cong(λ r => [f(t, a.fst), ..r], _, _, ih(a.snd, b)),
+            [t, .._] with (ih) => λ a b => cong_fn(λ r => [f(t, a.fst), ..r], ih(a.snd, b)),
         }
     }
 

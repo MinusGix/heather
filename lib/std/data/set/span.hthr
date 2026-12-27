@@ -284,7 +284,7 @@ theorem Span::apart_complete(s, t: Span, h: SpanDisjoint(s, t)): s.apart(t) {
 // Truncated subtraction also gives the right empty interval when hi < lo.
 theorem Span::bounds(lo, hi, x: ℕ): Span::covers(lo, sub(hi, lo), x) = Bool::and(leb(lo, x), leb(Succ(x), hi)) {
     match le_total(lo, hi) {
-        Inl(p) => cong(λ (e: ℕ) => Bool::and(leb(lo, x), leb(Succ(x), e)), lo + sub(hi, lo), hi, le_add(lo, hi, p)),
+        Inl(p) => cong_fn(λ (e: ℕ) => Bool::and(leb(lo, x), leb(Succ(x), e)), le_add(lo, hi, p)),
         Inr(q) => Span::bool_eq(Span::covers(lo, sub(hi, lo), x), Bool::and(leb(lo, x), leb(Succ(x), hi)), λ (m: Span::covers(lo, sub(hi, lo), x)) => false_elim(Span::mk(lo, sub(hi, lo)).void(leb_true(sub(hi, lo), 0, le_cast(0, sub(hi, lo), 0, 0, sub_zero_of_le(hi, lo, q), Refl(), le_refl(0))), x, m)), λ (m: Bool::and(leb(lo, x), leb(Succ(x), hi))) => {
             let v := Span::both_parts(leb(lo, x), leb(Succ(x), hi), m);
             false_elim(lt_irrefl(x, lt_of_lt_of_le(x, hi, x, le_of_leb(Succ(x), hi, v.snd), le_trans(hi, lo, x, q, le_of_leb(lo, x, v.fst)))))
@@ -331,7 +331,7 @@ theorem Span::meet_has(s, t: Span, x: ℕ): s.meet(t).has(x) = Bool::and(s.has(x
     let b := leb(t.base, x);
     let c := leb(Succ(x), s.end());
     let d := leb(Succ(x), t.end());
-    Span::bounds(lo, hi, x).trans(binary(Bool::and, leb(lo, x), Bool::and(a, b), leb(Succ(x), hi), Bool::and(c, d), Span::leb_max(s.base, t.base, x), Span::leb_min(s.end(), t.end(), Succ(x))).trans(Span::cross(a, b, c, d)))
+    Span::bounds(lo, hi, x).trans(cong_args(Bool::and, Span::leb_max(s.base, t.base, x), Span::leb_min(s.end(), t.end(), Succ(x))).trans(Span::cross(a, b, c, d)))
 }
 
 // List search commutes with constructing intersections and cuts. These
@@ -486,7 +486,7 @@ theorem Span::cut_has(s, t: Span, x: ℕ): Span::any(s.cut(t), x) = Bool::and(s.
     let b := leb(Succ(x), s.end());
     let c := leb(t.base, x);
     let d := leb(Succ(x), t.end());
-    l.any_cons([r], x).trans(binary(Bool::or, l.has(x), Bool::and(a, Bool::and(b, Bool::not(c))), Span::any([r], x), Bool::and(Bool::and(a, Bool::not(d)), b), s.cut_low(t, x), r.of_has(x).trans(s.cut_high(t, x))).trans(Span::cut_bits(a, b, c, d)))
+    l.any_cons([r], x).trans(cong_args(Bool::or, s.cut_low(t, x), r.of_has(x).trans(s.cut_high(t, x))).trans(Span::cut_bits(a, b, c, d)))
 }
 
 theorem Span::any_cut_all(ss: List<Span>, t: Span, x: ℕ):
@@ -708,7 +708,7 @@ theorem Span::split_len(n, k: ℕ): min(n, k) + sub(n, k) = n {
 theorem Span::split_has(s: Span, k, x: ℕ): s.has(x) = Bool::or(s.take(k).has(x), s.drop(k).has(x)) {
     let n := min(s.len, k);
     let m := sub(s.len, k);
-    cong(λ (l: ℕ) => Span::covers(s.base, l, x), s.len, n + m, Span::split_len(s.len, k)).trans(Span::concat_has(s.base, n, m, x))
+    cong_fn(λ (l: ℕ) => Span::covers(s.base, l, x), Span::split_len(s.len, k).symm).trans(Span::concat_has(s.base, n, m, x))
 }
 
 // Lay out variable-size pieces using their prefix sums.
@@ -793,9 +793,9 @@ theorem Span::pack_nth(sizes: List<ℕ>, base, i, m: ℕ):
         [] => λ (h: None<ℕ> = Some(m)) => Option::none_ne_some(m, h, _),
         [n, ..r] with (ih) => match i {
             0 =>
-                λ (h: Some(n) = Some(m)) => binary(λ (a: ℕ, l: ℕ) => Some(Span::mk(a, l)), base, base + 0, n, m, Span::add_zero(base), Option::some_inj(n, m, h)),
+                λ (h: Some(n) = Some(m)) => cong_args(λ (a: ℕ, l: ℕ) => Some(Span::mk(a, l)), Span::add_zero(base), Option::some_inj(n, m, h)),
             k + 1 =>
-                λ (h: r.get(k) = Some(m)) => ih(base + n, k, h).trans(cong(λ (a: ℕ) => Some(Span::mk(a, m)), (base + n) + Span::total(r.take(k)), base + (n + Span::total(r.take(k))), add_assoc(base, n, Span::total(r.take(k))))),
+                λ (h: r.get(k) = Some(m)) => ih(base + n, k, h).trans(cong_fn(λ (a: ℕ) => Some(Span::mk(a, m)), add_assoc(base, n, Span::total(r.take(k))))),
         },
     }
 }
@@ -812,7 +812,7 @@ theorem Span::pack_has(sizes: List<ℕ>, base, x: ℕ):
             let a := s.has(x);
             let b := Span::covers(base + n, Span::total(r), x);
             let c := Span::covers(base, n + Span::total(r), x);
-            s.any_cons(t, x).trans(cong(Bool::or(a), Span::any(t, x), b, ih(base + n)).trans(Span::concat_has(base, n, Span::total(r), x).symm))
+            s.any_cons(t, x).trans(cong_fn(Bool::or(a), ih(base + n)).trans(Span::concat_has(base, n, Span::total(r), x).symm))
         },
     }
 }

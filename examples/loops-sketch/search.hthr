@@ -28,7 +28,7 @@ fn lower_bound(xs: List<u32>, c: u32, n: u64, fits: n.to_nat() <= xs.len()) → 
 fn num(xs: List<u32>, i: ℕ) → ℕ { xs.get(i).unwrap_or(0).to_nat() }
 
 theorem num_is({ xs: List<u32> }, { i: ℕ }, h: i < xs.len()): @at(u32, xs, i, h).to_nat() = num(xs, i) {
-    flip(cong(λ o => o.unwrap_or(0).to_nat(), _, _, read_index(xs, i, h).found))
+    flip(cong_fn(λ o => o.unwrap_or(0).to_nat(), read_index(xs, i, h).found))
 }
 
 fn Sorted(xs: List<u32>) → Sort { ∀ i, j: ℕ, i <= j → j < xs.len() → num(xs, i) <= num(xs, j) }

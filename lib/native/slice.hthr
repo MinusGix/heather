@@ -296,7 +296,7 @@ namespace Native {
                     have nth_w: sl.items().window(off.to_nat(), off.to_nat() + count.to_nat()).get(i) = sl.items().get(off.to_nat() + i) :=
                         nth_window(sl.items(), by omega);
                     have rhs: word_at(sl.items().window(off.to_nat(), off.to_nat() + count.to_nat()), i) = word_at(sl.items(), off.to_nat() + i) :=
-                        cong(λ (o: Option<BitVec(bits(w))>) => or_zero(o), _, _, nth_w);
+                        cong_fn(λ (o: Option<BitVec(bits(w))>) => or_zero(o), nth_w);
                     have lhs := items_nth(w, sl.space.words, (sl.start + off).to_nat(), count.to_nat(), i, ilt);
                     have mid :=
                         items_nth(w, sl.space.words, sl.start.to_nat(), sl.len.to_nat(), off.to_nat() + i, by omega);

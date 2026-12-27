@@ -67,7 +67,7 @@ namespace List<A> {
             },
             [x, ..t] => λ i => match i {
                 0 => λ h => false_elim(below_empty(t.len(), h)),
-                j + 1 => λ h => cong(λ (r: List<A>) => [x, ..r], _, _, change_past(t, f, stays, j, by omega)),
+                j + 1 => λ h => cong_fn(λ (r: List<A>) => [x, ..r], change_past(t, f, stays, j, by omega)),
             },
         }
     }
@@ -84,7 +84,7 @@ namespace List<A> {
                     Refl()
                 },
                 j + 1 =>
-                    λ h empty => cong(λ (r: List<Option<A>>) => [slot, ..r], _, _, shift_in_gap(x, t, j, by omega, empty)),
+                    λ h empty => cong_fn(λ (r: List<Option<A>>) => [slot, ..r], shift_in_gap(x, t, j, by omega, empty)),
             },
         }
     }
@@ -103,7 +103,7 @@ namespace List<A> {
                     rw(some);
                     Refl()
                 },
-                j + 1 => λ full => cong(λ (r: List<Option<A>>) => [slot, ..r], _, _, shift_in_full(x, y, t, j, full)),
+                j + 1 => λ full => cong_fn(λ (r: List<Option<A>>) => [slot, ..r], shift_in_full(x, y, t, j, full)),
             },
         }
     }
@@ -137,7 +137,7 @@ namespace List<A> {
                     }
                 },
                 j + 1 =>
-                    λ empty next => cong(λ (r: List<Option<A>>) => [slot, ..r], _, _, close_here_stays(home, at, t, j, empty, next)),
+                    λ empty next => cong_fn(λ (r: List<Option<A>>) => [slot, ..r], close_here_stays(home, at, t, j, empty, next)),
             },
         }
     }
@@ -161,7 +161,7 @@ namespace List<A> {
                     },
                 },
                 j + 1 =>
-                    λ full => cong(λ (r: List<Option<A>>) => [slot, ..r], _, _, close_here_moves(home, at, y, h, t, j, full)),
+                    λ full => cong_fn(λ (r: List<Option<A>>) => [slot, ..r], close_here_moves(home, at, y, h, t, j, full)),
             },
         }
     }
@@ -173,8 +173,8 @@ namespace List<A> {
         match xs {
             [] => λ _ _ => Refl(),
             [slot, ..t] => λ i => match i {
-                0 => λ empty => cong(λ (o: Option<A>) => [o, ..t], _, _, empty),
-                j + 1 => λ empty => cong(λ (r: List<Option<A>>) => [slot, ..r], _, _, replace_empty(t, j, empty)),
+                0 => λ empty => cong_fn(λ (o: Option<A>) => [o, ..t], empty),
+                j + 1 => λ empty => cong_fn(λ (r: List<Option<A>>) => [slot, ..r], replace_empty(t, j, empty)),
             },
         }
     }
@@ -325,7 +325,7 @@ namespace Marked<A, n: Nat> {
     theorem list_moved_back(s: Marked<A, n>, i: ℕ, y: A, h: i + 1 < n):
         s.moved_back(i, y, h).list() = s.list().replace(i + 1, None).replace(i, Some(y))
     {
-        cong(λ (xs: List<Option<A>>) => xs.replace(i, Some(y)), _, _, s.list_take(i + 1))
+        cong_fn(λ (xs: List<Option<A>>) => xs.replace(i, Some(y)), s.list_take(i + 1))
     }
 
     // The gap is one place further on then.
@@ -494,7 +494,7 @@ namespace List<A> {
                     same(t)
                 },
                 j + 1 =>
-                    λ h at => cong(λ (r: List<Option<A>>) => [first, ..r], _, _, change_same(f, g, slot, same, t, j, by omega, at)),
+                    λ h at => cong_fn(λ (r: List<Option<A>>) => [first, ..r], change_same(f, g, slot, same, t, j, by omega, at)),
             },
         }
     }
@@ -513,7 +513,7 @@ namespace List<A> {
                     same(t)
                 },
                 j + 1 =>
-                    λ h at => cong(λ (r: List<Option<A>>) => [first, ..r], _, _, change_nothing(f, slot, same, t, j, by omega, at)),
+                    λ h at => cong_fn(λ (r: List<Option<A>>) => [first, ..r], change_nothing(f, slot, same, t, j, by omega, at)),
             },
         }
     }
@@ -529,7 +529,7 @@ namespace List<A> {
             },
             [first, ..t] => λ i => match i {
                 0 => Refl(),
-                j + 1 => cong(λ (r: List<Option<A>>) => [first, ..r], _, _, close_after(home, at, y, t, j)),
+                j + 1 => cong_fn(λ (r: List<Option<A>>) => [first, ..r], close_after(home, at, y, t, j)),
             },
         }
     }
@@ -552,7 +552,7 @@ namespace List<A> {
             },
             [first, ..t] => λ i => match i {
                 0 => Refl(),
-                j + 1 => cong(λ (r: List<Option<A>>) => [first, ..r], _, _, change_first(y, t, j)),
+                j + 1 => cong_fn(λ (r: List<Option<A>>) => [first, ..r], change_first(y, t, j)),
             },
         }
     }
@@ -652,7 +652,7 @@ namespace List<P: Compare + Home, V> {
 
 namespace Marked<P: Compare + Home, V, n: Nat> {
     theorem read_slot(s: Marked<P × V, n>, i: ℕ, p: P): s.read(i, p) = s.list().slot(i).read(p) {
-        cong(λ (slot: Option<P × V>) => slot.read(p), _, _, s.list_get(i))
+        cong_fn(λ (slot: Option<P × V>) => slot.read(p), s.list_get(i))
     }
 
     theorem list_read(s: Marked<P × V, n>, i: ℕ, p: P): s.read(i, p) = s.list().drop(i).read_here(p) {

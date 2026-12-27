@@ -339,6 +339,11 @@ theorem squash_bind_assoc<A, B, C>(q: Squash(A), f: A → Squash(B), g: B → Sq
     squash_unique(squash_bind<B, C>(squash_bind<A, B>(q, f), g), squash_bind<A, C>(q, λ (x: A) => squash_bind<B, C>(f(x), g)))
 }
 
+// A function respects equality.
+theorem cong_fn<A, B>(g: A → B, { x, y: A }, p: x = y): g(x) = g(y) {
+    J(λ (z: A, q: x == z) => g(x) == g(z), Refl(), p)
+}
+
 // A function of two arguments respects equality in both.
 theorem cong_args<A, B, C>(
     f: A → B → C, { a1, a2: A }, { b1, b2: B },
@@ -357,8 +362,7 @@ theorem cong_args<A, B, C>(
 // the returned term in its own world, which holds these and not the tactic
 // (issues/tactic-only-imports.md).
 // Congruence of an application in both places, in the function alone, and
-// in a dependent function alone. (`cong`, the prelude's, is the argument
-// alone.)
+// in a dependent function alone. (`cong_fn` above is the argument alone.)
 theorem eq_congr<A, B>({ f: A → B }, { g: A → B }, { a: A }, { b: A }, hf: f = g, ha: a = b): f(a) = g(b) {
     J(λ (h: A → B, q: f == h) => f(a) == h(b), J(λ (y: A, r: a == y) => f(a) == f(y), Refl(), ha), hf)
 }

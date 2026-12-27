@@ -3,7 +3,7 @@ import self::core;
 theorem map_ext<A, B>(xs: List<A>, f, g: A → B, h: (x: A) → f(x) = g(x)): xs.map(f) = xs.map(g) {
     match xs {
         [] => Refl(),
-        [x, ..t] with (ih) => binary(λ (a: B, r: List<B>) => [a, ..r], f(x), g(x), t.map(f), t.map(g), h(x), ih),
+        [x, ..t] with (ih) => cong_args(λ (a: B, r: List<B>) => [a, ..r], h(x), ih),
     }
 }
 
@@ -15,7 +15,7 @@ theorem filter_ext<A>(xs: List<A>, f, g: A → Bool, h: (x: A) → f(x) = g(x)):
     match xs {
         [] => Refl(),
         [x, ..t] with (ih) =>
-            binary(λ (a: Bool, r: List<A>) => Bool::select(a, [x, ..r], r), f(x), g(x), t.filter(f), t.filter(g), h(x), ih),
+            cong_args(λ (a: Bool, r: List<A>) => Bool::select(a, [x, ..r], r), h(x), ih),
     }
 }
 
@@ -36,7 +36,7 @@ theorem count_ext<A>(xs: List<A>, f, g: A → Bool, h: (x: A) → f(x) = g(x)): 
     match xs {
         [] => Refl(),
         [x, ..t] with (ih) =>
-            binary(λ (a: Bool, r: ℕ) => Bool::select(a, Succ(r), r), f(x), g(x), t.count_if(f), t.count_if(g), h(x), ih),
+            cong_args(λ (a: Bool, r: ℕ) => Bool::select(a, Succ(r), r), h(x), ih),
     }
 }
 
@@ -50,7 +50,7 @@ theorem find_ext<A>(xs: List<A>, f, g: A → Bool, h: (x: A) → f(x) = g(x)): x
     match xs {
         [] => Refl(),
         [x, ..t] with (ih) =>
-            binary(λ (a: Bool, r: Option<A>) => Bool::select(a, Some(x), r), f(x), g(x), t.find(f), t.find(g), h(x), ih),
+            cong_args(λ (a: Bool, r: Option<A>) => Bool::select(a, Some(x), r), h(x), ih),
     }
 }
 
@@ -78,7 +78,7 @@ theorem split_by_ext<A>(xs: List<A>, f, g: A → Bool, h: (x: A) → f(x) = g(x)
     match xs {
         [] => Refl(),
         [x, ..t] with (ih) =>
-            binary(λ (a: Bool, r: List<List<A>>) => split_onto(a, x, r), f(x), g(x), t.split_by(f), t.split_by(g), h(x), ih),
+            cong_args(λ (a: Bool, r: List<List<A>>) => split_onto(a, x, r), h(x), ih),
     }
 }
 
@@ -102,8 +102,8 @@ theorem update_ext<A>(xs: List<A>, f, g: A → A, h: (x: A) → f(x) = g(x)): (i
     match xs {
         [] => λ (i: ℕ) => Refl(),
         [x, ..t] with (ih) => λ (i: ℕ) => match i {
-            0 => cong(λ (a: A) => [a, ..t], f(x), g(x), h(x)),
-            j + 1 => cong(λ (r: List<A>) => [x, ..r], t.update(j, f), t.update(j, g), ih(j)),
+            0 => cong_fn(λ (a: A) => [a, ..t], h(x)),
+            j + 1 => cong_fn(λ (r: List<A>) => [x, ..r], ih(j)),
         },
     }
 }
@@ -135,7 +135,7 @@ theorem foldr_ext<A, B>(
 ): xs.foldr(f, z) = xs.foldr(g, z) {
     match xs {
         [] => Refl(),
-        [x, ..t] with (ih) => cong(f(x), t.foldr(f, z), t.foldr(g, z), ih).trans(h(x, t.foldr(g, z))),
+        [x, ..t] with (ih) => cong_fn(f(x), ih).trans(h(x, t.foldr(g, z))),
     }
 }
 
@@ -145,7 +145,7 @@ theorem foldl_ext<A, B>(
 ): (z: B) → xs.foldl(f, z) = xs.foldl(g, z) {
     match xs {
         [] => λ (z: B) => Refl(),
-        [x, ..t] with (ih) => λ (z: B) => cong(t.foldl(f), f(z, x), g(z, x), h(z, x)).trans(ih(g(z, x))),
+        [x, ..t] with (ih) => λ (z: B) => cong_fn(t.foldl(f), h(z, x)).trans(ih(g(z, x))),
     }
 }
 

@@ -94,7 +94,7 @@ theorem words256({ n: ℕ }, is: n = 256): 131072 = 512 * n { by omega }
 theorem region256: Region(256) {
     have product: (512 * 256: u64) = 131072 := Refl();
     have number: (131072: u64).to_nat() = 131072 := by omega;
-    Region::mk(by omega, cong(λ (x: u64) => x.to_nat(), _, _, product).trans(number.trans(words256(pages256))))
+    Region::mk(by omega, cong_fn(λ (x: u64) => x.to_nat(), product).trans(number.trans(words256(pages256))))
 }
 
 namespace Store<M: Moves>({ s0: State<M, 256> }) {

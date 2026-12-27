@@ -11,14 +11,14 @@ theorem EGraph::history_suffix<Op, R>(
     g, b: EGraph<Op, R>, es: List<EEdge<R>>,
     h: b.edges = g.edges ++ es,
 ): g.suffix_edges(b) = es {
-    cong(λ (xs: List<EEdge<R>>) => xs.drop(g.edges.len()), b.edges, g.edges ++ es, h).trans(window_drop_prefix(g.edges, es))
+    cong_fn(λ (xs: List<EEdge<R>>) => xs.drop(g.edges.len()), h).trans(window_drop_prefix(g.edges, es))
 }
 
 theorem EGraph::history_extend<Op, R>(
     g, b: EGraph<Op, R>, es: List<EEdge<R>>,
     h: b.edges = g.edges ++ es,
 ): g.log_extension(b) {
-    h.trans(cong(g.edges.append(), es, g.suffix_edges(b), g.history_suffix(b, es, h)))
+    h.trans(cong_fn(g.edges.append(), g.history_suffix(b, es, h).symm))
 }
 
 theorem EGraph::history_merge_case<Op, R>(g: EGraph<Op, R>, b: Bool, cs: List<ℕ>, e: EEdge<R>):

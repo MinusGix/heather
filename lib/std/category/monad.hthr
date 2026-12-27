@@ -330,13 +330,13 @@ theorem list_join_natural<A, B>(xs: List<List<A>>, f: A → B):
 // Small types with pointwise equality on arrows. This is the discrete
 // setoid case, where every function respects the relation by transport.
 fn TypeCat() → Category.[1] {
-    Category::mk(Sort, λ A B => A → B, λ A B f g => (x: A) → f(x) = g(x), λ A x => x, λ A B D f g x => g(f(x)), λ A B f x => Refl(), λ A B f g p x => p(x), λ A B f g h p q x => p(x).trans(q(x)), λ A B D f f2 g g2 p q x => cong(g, f(x), f2(x), p(x)).trans(q(f2(x))), λ A B f x => Refl(), λ A B f x => Refl(), λ A B D E f g h x => Refl())
+    Category::mk(Sort, λ A B => A → B, λ A B f g => (x: A) → f(x) = g(x), λ A x => x, λ A B D f g x => g(f(x)), λ A B f x => Refl(), λ A B f g p x => p(x), λ A B f g h p q x => p(x).trans(q(x)), λ A B D f f2 g g2 p q x => cong_fn(g, p(x)).trans(q(f2(x))), λ A B f x => Refl(), λ A B f x => Refl(), λ A B D E f g h x => Refl())
 }
 
 theorem option_map_resp<A, B>(f, g: A → B, p: (x: A) → f(x) = g(x), x: Option<A>): x.map(f) = x.map(g) {
     match x {
         None => Refl(),
-        Some(a) => cong(λ (v: B) => Some(v), f(a), g(a), p(a)),
+        Some(a) => cong_fn(λ (v: B) => Some(v), p(a)),
     }
 }
 

@@ -25,9 +25,9 @@ namespace CCTables {
         let read := λ (o: Option<DataNatMap<ℕ>>) => o.unwrap_or(MEmpty).get(q);
         if one: k = l {
             rw(one);
-            cong(read, _, _, t.signatures.get_set_same(l, row)).trans(t.sig_row(l).get_set_other(r, id, q, λ e => other(⟨one, e⟩)))
+            cong_fn(read, t.signatures.get_set_same(l, row)).trans(t.sig_row(l).get_set_other(r, id, q, λ e => other(⟨one, e⟩)))
         } else {
-            cong(read, _, _, t.signatures.get_set_other(l, row, k, λ e => one(e)))
+            cong_fn(read, t.signatures.get_set_other(l, row, k, λ e => one(e)))
         }
     }
 
@@ -36,7 +36,7 @@ namespace CCTables {
         not_l: ¬(i = loser),
         not_w: ¬(i = winner),
     ): CCTables::row(CCTables::move_rows(m, loser, winner), i) = CCTables::row(m, i) {
-        cong(λ (o: Option<List<ℕ>>) => o.unwrap_or([]), _, _, m.set(loser, []).get_set_other(winner, _, i, λ e => not_w(e)).trans(m.get_set_other(loser, [], i, λ e => not_l(e))))
+        cong_fn(λ (o: Option<List<ℕ>>) => o.unwrap_or([]), m.set(loser, []).get_set_other(winner, _, i, λ e => not_w(e)).trans(m.get_set_other(loser, [], i, λ e => not_l(e))))
     }
 }
 
@@ -433,7 +433,7 @@ namespace Moved {
 namespace CCTables {
     theorem row_added(m: DataNatMap<List<ℕ>>, i, id: ℕ): Mem(id, CCTables::row(CCTables::add(m, i, id), i)) {
         have here: CCTables::row(CCTables::add(m, i, id), i) = [id, ..CCTables::row(m, i)] :=
-            cong(λ (o: Option<List<ℕ>>) => o.unwrap_or([]), _, _, m.get_set_same(i, [id, ..CCTables::row(m, i)]));
+            cong_fn(λ (o: Option<List<ℕ>>) => o.unwrap_or([]), m.get_set_same(i, [id, ..CCTables::row(m, i)]));
         rw(here);
         Inl(Refl())
     }
@@ -445,13 +445,13 @@ namespace CCTables {
         let read := λ (o: Option<List<ℕ>>) => o.unwrap_or([]);
         if one: i = k {
             have here: CCTables::row(CCTables::add(m, i, id), i) = [id, ..CCTables::row(m, i)] :=
-                cong(read, _, _, m.get_set_same(i, [id, ..CCTables::row(m, i)]));
+                cong_fn(read, m.get_set_same(i, [id, ..CCTables::row(m, i)]));
             rw(-one) in h;
             rw(-one, here);
             Inr(h)
         } else {
             have here: CCTables::row(CCTables::add(m, i, id), k) = CCTables::row(m, k) :=
-                cong(read, _, _, m.get_set_other(i, [id, ..CCTables::row(m, i)], k, one));
+                cong_fn(read, m.get_set_other(i, [id, ..CCTables::row(m, i)], k, one));
             rw(here);
             h
         }

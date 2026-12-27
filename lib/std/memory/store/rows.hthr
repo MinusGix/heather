@@ -135,7 +135,7 @@ theorem nothing_there(k, v: Option<u64>): entry_of(Some(0), k, v) = None {
 }
 
 theorem empty_here({ xs: List<u64> }, i: ℕ, first: xs.get(i) = Some(0)): three(xs, i) = None {
-    cong(λ h => entry_of(h, xs.get(i + 1), xs.get(i + 2)), _, _, first).trans(nothing_there(_, _))
+    cong_fn(λ h => entry_of(h, xs.get(i + 1), xs.get(i + 2)), first).trans(nothing_there(_, _))
 }
 
 theorem three_same(

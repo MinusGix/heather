@@ -92,7 +92,7 @@ theorem Space::peek_is(s: Space, start, i: u64, is: start = Space::first, there:
 theorem Space::poke_is(s: Space, start, i, x: u64, is: start = Space::first, there: i.to_nat() < s.words.len()):
     Native::Computes(Native::Op::poke(Native::w64), (s, (start, (i, (x, ())))), s.poke_from(start, i, x, is, there))
 {
-    ((is, has_whole(there)), cong(λ (ws: List<u64>) => Space { words: ws, linux: s.linux }, _, _, Native::whole_put(s.words, i, x)))
+    ((is, has_whole(there)), cong_fn(λ (ws: List<u64>) => Space { words: ws, linux: s.linux }, Native::whole_put(s.words, i, x)))
 }
 
 register native Space::peek_is;
@@ -495,7 +495,7 @@ theorem grown_yes(
 ): h.grown(count, few, low, r, space, says) = (true, Growing::mk(t, h.long + 512 * count, now.known, now.small)) {
     match r {
         true =>
-            cong(λ (g: Growing) => (true, g), _, _, same_growing(space, t, same, h.long + 512 * count, _, _, now.known, now.small)),
+            cong_fn(λ (g: Growing) => (true, g), same_growing(space, t, same, h.long + 512 * count, _, _, now.known, now.small)),
         false => impossible_ft(is),
     }
 }
@@ -510,7 +510,7 @@ theorem grown_no(
 ): h.grown(count, few, low, r, space, says) = (false, Growing::mk(t, h.long, known, h.small)) {
     match r {
         true => impossible_tf(is),
-        false => cong(λ (g: Growing) => (false, g), _, _, same_growing(space, t, same, h.long, _, _, known, h.small)),
+        false => cong_fn(λ (g: Growing) => (false, g), same_growing(space, t, same, h.long, _, _, known, h.small)),
     }
 }
 
@@ -611,7 +611,7 @@ theorem same_with(
     is: a = b,
     p: a.words.len() = h.space.words.len(), q: b.words.len() = h.space.words.len(),
 ): h.with_space(a, p) = h.with_space(b, q) {
-    J(λ (b: Space) _ => (q: b.words.len() = h.space.words.len()) → h.with_space(a, p) = h.with_space(b, q), λ q => cong(Growing::with_space(h, a), p, q, Nat::eq_unique(p, q)), is)(q)
+    J(λ (b: Space) _ => (q: b.words.len() = h.space.words.len()) → h.with_space(a, p) = h.with_space(b, q), λ q => cong_fn(Growing::with_space(h, a), Nat::eq_unique(p, q)), is)(q)
 }
 
 // The part of one word, with another word in it.
@@ -625,7 +625,7 @@ theorem calls_put(h: Growing, i, x: u64): Growing::put(h, i, x) = Growing::put_c
     rw(Growing::put, Growing::put_code);
     if low: i < h.long {
         have there: i.to_nat() < h.space.words.len() := h.known_there(low);
-        same_with(h, cong(λ (ws: List<u64>) => Space { words: ws, linux: h.space.linux }, _, _, put_one(h.space, i, x, h.one_there(low), there)), Space::on_long(h.space, i, 1, h.has(last_word(low)), λ ws long => set_first(ws, x, long), λ ws long => set_first_long(ws, x, long)), length_replace(_, _, _))
+        same_with(h, cong_fn(λ (ws: List<u64>) => Space { words: ws, linux: h.space.linux }, put_one(h.space, i, x, h.one_there(low), there)), Space::on_long(h.space, i, 1, h.has(last_word(low)), λ ws long => set_first(ws, x, long), λ ws long => set_first_long(ws, x, long)), length_replace(_, _, _))
     } else {
         Refl()
     }

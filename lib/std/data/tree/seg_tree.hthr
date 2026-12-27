@@ -132,7 +132,7 @@ theorem SegTree::len_to_list<A>(t: SegTree<A>): SegSizeOk(t) → t.to_list().len
         SEmpty => λ (h: Unit) => Refl(),
         SLeaf(x) => λ (h: Unit) => Refl(),
         SBranch(n, v, l, r) with (il, ir) =>
-            λ (h: SegSizeOk(SBranch(n, v, l, r))) => len_append(l.to_list(), r.to_list()).trans(binary(add, l.to_list().len(), l.len(), r.to_list().len(), r.len(), il(h.snd.fst), ir(h.snd.snd)).trans(h.fst.symm)),
+            λ (h: SegSizeOk(SBranch(n, v, l, r))) => len_append(l.to_list(), r.to_list()).trans(cong_args(add, il(h.snd.fst), ir(h.snd.snd)).trans(h.fst.symm)),
     }
 }
 
@@ -179,7 +179,7 @@ theorem SegTree::build_split<A>(
 ):
     SegTree::build(op, z, xs.take(xs.len().half()), k).to_list() ++ SegTree::build(op, z, xs.drop(xs.len().half()), k).to_list() = xs
 {
-    binary(List::append<A>, SegTree::build(op, z, xs.take(xs.len().half()), k).to_list(), xs.take(xs.len().half()), SegTree::build(op, z, xs.drop(xs.len().half()), k).to_list(), xs.drop(xs.len().half()), ih(xs.take(xs.len().half()), SegTree::halves(xs, k, g, p).fst), ih(xs.drop(xs.len().half()), SegTree::halves(xs, k, g, p).snd)).trans(take_append_drop(xs, xs.len().half()))
+    cong_args(List::append<A>, ih(xs.take(xs.len().half()), SegTree::halves(xs, k, g, p).fst), ih(xs.drop(xs.len().half()), SegTree::halves(xs, k, g, p).snd)).trans(take_append_drop(xs, xs.len().half()))
 }
 
 theorem SegTree::two_le(n: ℕ): 2 <= Succ(Succ(n)) { by omega }
@@ -238,7 +238,7 @@ theorem SegTree::lookup_eq_nth<A>(t: SegTree<A>, i: ℕ): SegSizeOk(t) → t.loo
             k + 1 => λ (h: Unit) => Refl(),
         },
         SBranch(n, v, l, r) with (il, ir) =>
-            λ (h: SegSizeOk(SBranch(n, v, l, r))) => binary(Bool::select<Option<A>>(leb(l.len(), i)), r.lookup(sub(i, l.len())), r.to_list().get(sub(i, l.len())), l.lookup(i), l.to_list().get(i), ir(sub(i, l.len()), h.snd.snd), il(i, h.snd.fst)).trans(SegTree::nth_size(l.to_list(), r.to_list(), i, l.len(), l.len_to_list(h.snd.fst))),
+            λ (h: SegSizeOk(SBranch(n, v, l, r))) => cong_args(Bool::select<Option<A>>(leb(l.len(), i)), ir(sub(i, l.len()), h.snd.snd), il(i, h.snd.fst)).trans(SegTree::nth_size(l.to_list(), r.to_list(), i, l.len(), l.len_to_list(h.snd.fst))),
     }
 }
 
@@ -294,7 +294,7 @@ theorem SegTree::modify_branch<A>(
 ):
     Bool::select(leb(n, i), SegTree::join(op, z, l, rr), SegTree::join(op, z, ll, r)).to_list() = (l.to_list() ++ r.to_list()).update(i, f)
 {
-    SegTree::modify_route(op, z, l, r, ll, rr, leb(n, i), (l.to_list() ++ r.to_list()).update(i, f), binary(Bool::select<List<A>>(leb(n, i)), l.to_list() ++ rr.to_list(), l.to_list() ++ r.to_list().update(sub(i, n), f), ll.to_list() ++ r.to_list(), l.to_list().update(i, f) ++ r.to_list(), cong_fn(List::append<A>(l.to_list()), b), cong_fn(λ (xs: List<A>) => xs ++ r.to_list(), a)).trans(SegTree::update_size(l.to_list(), r.to_list(), i, n, f, p)))
+    SegTree::modify_route(op, z, l, r, ll, rr, leb(n, i), (l.to_list() ++ r.to_list()).update(i, f), cong_args(Bool::select<List<A>>(leb(n, i)), cong_fn(List::append<A>(l.to_list()), b), cong_fn(λ (xs: List<A>) => xs ++ r.to_list(), a)).trans(SegTree::update_size(l.to_list(), r.to_list(), i, n, f, p)))
 }
 
 theorem SegTree::to_list_modify<A>(op: A → A → A, z: A, t: SegTree<A>, i: ℕ, f: A → A):
@@ -405,7 +405,7 @@ theorem SegTree::query_all_eq_fold<A: Setoid + Discrete>(op as ⋄: A → A → 
         SEmpty => λ (h: Unit) => Refl(),
         SLeaf(x) => λ (h: Unit) => A.eq_of_same(m.unit_r(x)).symm,
         SBranch(n, v, l, r) with (il, ir) =>
-            λ (h: SegAggOk(op, m.unit, SBranch(n, v, l, r))) => h.fst.trans(binary(op, l.query_all(m.unit), l.to_list().foldr(op, m.unit), r.query_all(m.unit), r.to_list().foldr(op, m.unit), il(h.snd.fst), ir(h.snd.snd)).trans(SegTree::fold_append(op, l.to_list(), r.to_list()))),
+            λ (h: SegAggOk(op, m.unit, SBranch(n, v, l, r))) => h.fst.trans(cong_args(op, il(h.snd.fst), ir(h.snd.snd)).trans(SegTree::fold_append(op, l.to_list(), r.to_list()))),
     }
 }
 
@@ -555,7 +555,7 @@ theorem SegTree::query_shortcuts<A>(
         z,
         Bool::select(Bool::and(same(lo, 0), leb(n, hi)), v, w),
         SegTree::slice(xs, lo, hi).foldr(op, z),
-        λ (p: Bool::or(leb(hi, lo), leb(n, lo))) => cong(λ (ys: List<A>) => ys.foldr(op, z), [], SegTree::slice(xs, lo, hi), Eq::symm(match SegTree::either_parts(leb(hi, lo), leb(n, lo), p) {
+        λ (p: Bool::or(leb(hi, lo), leb(n, lo))) => cong_fn(λ (ys: List<A>) => ys.foldr(op, z), Eq::symm(match SegTree::either_parts(leb(hi, lo), leb(n, lo), p) {
             Inl(h) => SegTree::slice_empty(xs, lo, hi, le_of_leb(hi, lo, h)),
             Inr(h) => SegTree::slice_past(xs, lo, hi, le_cast(n, xs.len(), lo, lo, size, Refl(), le_of_leb(n, lo, h))),
         })),
@@ -569,7 +569,7 @@ theorem SegTree::query_parts<A: Setoid + Discrete>(
     p: a = SegTree::slice(xs, lo, hi).foldr(op, m.unit),
     q: b = SegTree::slice(ys, sub(lo, n), sub(hi, n)).foldr(op, m.unit),
 ): a ⋄ b = SegTree::slice(xs ++ ys, lo, hi).foldr(op, m.unit) {
-    binary(op, a, SegTree::slice(xs, lo, hi).foldr(op, m.unit), b, SegTree::slice(ys, sub(lo, n), sub(hi, n)).foldr(op, m.unit), p, q).trans(SegTree::fold_append(op, SegTree::slice(xs, lo, hi), SegTree::slice(ys, sub(lo, n), sub(hi, n))).trans(cong_fn(λ (us: List<A>) => us.foldr(op, m.unit), Eq::trans(cong_fn(λ (i: ℕ) => SegTree::slice(xs, lo, hi) ++ SegTree::slice(ys, sub(lo, i), sub(hi, i)), size), SegTree::slice_append(xs, ys, lo, hi)))))
+    cong_args(op, p, q).trans(SegTree::fold_append(op, SegTree::slice(xs, lo, hi), SegTree::slice(ys, sub(lo, n), sub(hi, n))).trans(cong_fn(λ (us: List<A>) => us.foldr(op, m.unit), Eq::trans(cong_fn(λ (i: ℕ) => SegTree::slice(xs, lo, hi) ++ SegTree::slice(ys, sub(lo, i), sub(hi, i)), size), SegTree::slice_append(xs, ys, lo, hi)))))
 }
 
 theorem SegTree::query_eq_fold_slice<A: Setoid + Discrete>(

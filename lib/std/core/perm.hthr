@@ -248,7 +248,7 @@ theorem perm_occurrences<A>(
 
 theorem occurrences_head<A>(d: DecEq<A>, x: A, t: List<A>): occurrences(d, [x, ..t], x) = Succ(occurrences(d, t, x)) {
     let u := t.filter(d.eq_bit(x));
-    cong(λ (b: Bool) => Bool::select(b, [x, ..u], u).len(), d.eq_bit(x, x), true, reflected_true(d.eq_bit(x, x), NatReflects::mk<(x = x)>(d.yes(x, x), d.no(x, x)), Refl()))
+    cong_fn(λ (b: Bool) => Bool::select(b, [x, ..u], u).len(), reflected_true(d.eq_bit(x, x), NatReflects::mk<(x = x)>(d.yes(x, x), d.no(x, x)), Refl()))
 }
 
 theorem perm_update<A>(xs: List<A>, i: ℕ, x, v: A):
@@ -307,10 +307,10 @@ theorem perm_picks_swap<A>(x, a, b: A, t, r: List<A>, h: Picks(A, x, [a, b, ..t]
         Inl(e) => ⟨[b, ..t], (PickLater(b, [a, ..t], t, picks_eq_head(x, a, t, e.fst)), perm_eq(r, [b, ..t], e.snd))⟩,
         Inr(w) => match pick_view(x, [b, ..t], w.witness, w.proof.fst) {
             Inl(e) =>
-                ⟨[a, ..t], (picks_eq_head(x, b, [a, ..t], e.fst), perm_eq(r, [a, ..t], w.proof.snd.trans(cong(Cons<A>(a), w.witness, t, e.snd))))⟩,
+                ⟨[a, ..t], (picks_eq_head(x, b, [a, ..t], e.fst), perm_eq(r, [a, ..t], w.proof.snd.trans(cong_fn(Cons<A>(a), e.snd))))⟩,
             Inr(q) => {
                 let u := q.witness;
-                let e := w.proof.snd.trans(cong(Cons<A>(a), w.witness, [b, ..u], q.proof.snd));
+                let e := w.proof.snd.trans(cong_fn(Cons<A>(a), q.proof.snd));
                 ⟨[b, a, ..u], (PickLater(b, [a, ..t], [a, ..u], PickLater(a, t, u, q.proof.fst)), PTrans(r, [a, b, ..u], [b, a, ..u], perm_eq(r, [a, b, ..u], e), PSwap(a, b, u)))⟩
             },
         },
@@ -486,9 +486,9 @@ theorem picks_filter_false<A>(
     h: Picks(A, x, ys, rest),
 ): ys.filter(p) = rest.filter(p) {
     match h {
-        PickHead(t) => cong(λ (b: Bool) => Bool::select(b, [x, ..t.filter(p)], t.filter(p)), p(x), false, e),
+        PickHead(t) => cong_fn(λ (b: Bool) => Bool::select(b, [x, ..t.filter(p)], t.filter(p)), e),
         PickLater(y, t, u, _) with (ih) =>
-            cong(λ (v: List<A>) => Bool::select(p(y), [y, ..v], v), t.filter(p), u.filter(p), ih),
+            cong_fn(λ (v: List<A>) => Bool::select(p(y), [y, ..v], v), ih),
     }
 }
 

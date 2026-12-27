@@ -74,8 +74,8 @@ theorem more_same(before: Option<ℕ>, n: ℕ): more(Some(or_zero(before) + 1), 
             Some(_) => Refl(),
         },
         j + 1 => match before {
-            None => cong(Some, _, _, by omega),
-            Some(b) => cong(Some, _, _, by omega),
+            None => cong_fn(Some, (by omega: (0 + 1) + Succ(j) = 1 + Succ(j))),
+            Some(b) => cong_fn(Some, (by omega: (b + 1) + Succ(j) = b + (1 + Succ(j)))),
         },
     }
 }

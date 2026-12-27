@@ -40,7 +40,7 @@ namespace Automaton {
         text: List<u8>, n: u64, now: Now, out: Buffer(u64, n.to_nat() + 1), fits: n.to_nat() <= text.len(),
         h, here: now.from < n,
     ): some_pieces(text, n, now, out, fits, h) = some_pieces(text, n, now, out, fits, here) {
-        cong(λ here => some_pieces(text, n, now, out, fits, here), _, _, le_unique(_, _, h, here))
+        cong_fn(λ here => some_pieces(text, n, now, out, fits, here), le_unique(_, _, h, here))
     }
 
     theorem one_less(
@@ -89,7 +89,7 @@ namespace Automaton {
     {
         rw(go_on);
         if quiet: _ {
-            have nothing: values = [] := IsNest::none(is, cong(λ (w: u64) => w.to_nat(), _, _, quiet.right));
+            have nothing: values = [] := IsNest::none(is, cong_fn(λ (w: u64) => w.to_nat(), quiet.right));
             rw(nothing);
             have ⟨done, later, are, there, written, few', ends, kept, zero⟩ :=
                 run::is_right(text, n, from, count, out, fits, quiet.left, small, chars, left, few);
@@ -142,14 +142,14 @@ namespace Automaton {
             open,
             [one, ..done],
             later,
-            cut.trans(cong(λ ps => [one, ..ps], _, _, are)),
+            cut.trans(cong_fn(λ ps => [one, ..ps], are)),
             is,
             room,
             left,
             written.trans(entries(done)),
             few,
             by omega,
-            last.trans(cong(λ at => behind(at, done), _, _, ends)),
+            last.trans(cong_fn(λ at => behind(at, done), ends)),
             { rw(values_after, opens); kept },
             { rw(max_depth, opens); if _ { low } else { shallow } },
         ⟩
@@ -173,7 +173,7 @@ namespace Automaton {
     } {
         match chars {
             [] => {
-                have same: now.from.to_nat() = n.to_nat() := cong(λ (w: u64) => w.to_nat(), _, _, left.over(fits));
+                have same: now.from.to_nat() = n.to_nat() := cong_fn(λ (w: u64) => w.to_nat(), left.over(fits));
                 have never: Empty := by omega;
                 false_elim(never)
             },
@@ -186,7 +186,7 @@ namespace Automaton {
                         have ⟨its_kind, ends, allowed⟩ := found;
                         have parts: Rest(text, n, now.from, [c, ..rest.take(len_)] ++ rest.drop(len_)) := {
                             have joined: [c, ..rest.take(len_)] ++ rest.drop(len_) = [c, ..rest] :=
-                                cong(λ xs => [c, ..xs], _, _, take_append_drop(rest, len_));
+                                cong_fn(λ xs => [c, ..xs], take_append_drop(rest, len_));
                             rw(joined);
                             left
                         };
@@ -310,7 +310,7 @@ namespace Automaton {
         have found :=
             lex::loop_is(Utf8::encode(text), n, out, fits, small, text.chars, [], out, Now { from: 0, nest: Nest { bits: 0, depth: 0 }, count: 0 }, all, ⟨Refl(), Refl()⟩, by omega, by omega);
         have nothing: out.items.take((0: u64).to_nat()).map(entry) = [] :=
-            cong(λ xs => xs.map(entry), _, _, take_zero(out.items));
+            cong_fn(λ xs => xs.map(entry), take_zero(out.items));
         rw(nothing) in found;
         rw(lex);
         match lex::loop(Utf8::encode(text), n, out, fits).run((out, Now { from: 0, nest: Nest { bits: 0, depth: 0 }, count: 0 })) {

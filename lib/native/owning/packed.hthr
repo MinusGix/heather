@@ -225,7 +225,7 @@ namespace Native::Owning::InHeap {
                 have b := small_word(j % per(w), by omega);
                 ⟨by omega, λ same_ k => {
                     have c: (BitVec::of_nat(i % per(w)): u64).to_nat() = (BitVec::of_nat(j % per(w)): u64).to_nat() :=
-                        cong(λ (x: u64) => x.to_nat(), _, _, k);
+                        cong_fn(λ (x: u64) => x.to_nat(), k);
                     by omega
                 }⟩
             },
@@ -266,7 +266,7 @@ namespace Native::Owning::InHeap {
             None => (0: BitVec(bits(w))),
             Some(word) => item_in(w, word, BitVec::of_nat(i % per(w))),
         });
-        ⟨many, Packed::mk(long.trans(cong(λ (n: ℕ) => words_for(w, n), _, _, many.symm)), λ i x is => {
+        ⟨many, Packed::mk(long.trans(cong_fn(λ (n: ℕ) => words_for(w, n), many.symm)), λ i x is => {
             have low: i < n := eq_subst_l(λ (n: ℕ) => i < n, many, nth_some_below(_, i, x, is));
             have is2 := List::nth_tabulate(
                 n,
@@ -310,7 +310,7 @@ namespace Native::Owning::InHeap {
         have low_word: i / per(w) < ws.len() := nth_some_below(ws, i / per(w), word, here);
         have there: ws.replace(i / per(w), new).get(i / per(w)) = Some(new) :=
             std::data::list::words::written(ws, i / per(w), new, low_word);
-        Packed::mk(length_replace(ws, _, _).trans(p.long.trans(cong(λ (n: ℕ) => words_for(w, n), _, _, length_replace(xs, i, x).symm))), λ j y is => {
+        Packed::mk(length_replace(ws, _, _).trans(p.long.trans(cong_fn(λ (n: ℕ) => words_for(w, n), length_replace(xs, i, x).symm))), λ j y is => {
             if same_: j = i {
                 have is2: xs.replace(i, x).get(i) = Some(y) :=
                     eq_subst_l(λ (j: ℕ) => xs.replace(i, x).get(j) = Some(y), same_, is);
@@ -322,10 +322,10 @@ namespace Native::Owning::InHeap {
                 have ⟨v, at_, v_is⟩ := p.each(j, y, old);
                 if word_: j / per(w) = i / per(w) {
                     have v_word: v = word :=
-                        Option::some_inj(_, _, at_.symm.trans(cong(λ (n: ℕ) => ws.get(n), _, _, word_).trans(here)));
+                        Option::some_inj(_, _, at_.symm.trans(cong_fn(λ (n: ℕ) => ws.get(n), word_).trans(here)));
                     have other: ¬((BitVec::of_nat(j % per(w)): u64) = k) :=
                         λ e => same_(number_is(w, j, i).right(word_, e));
-                    ⟨new, ⟨cong(λ (n: ℕ) => ws.replace(i / per(w), new).get(n), _, _, word_).trans(there), item_else(w, word, k, BitVec::of_nat(j % per(w)), x, number_is(w, i, i).left, number_is(w, j, j).left, other).trans(cong(λ (v: u64) => item_in(w, v, BitVec::of_nat(j % per(w))), _, _, v_word.symm).trans(v_is))⟩⟩
+                    ⟨new, ⟨cong_fn(λ (n: ℕ) => ws.replace(i / per(w), new).get(n), word_).trans(there), item_else(w, word, k, BitVec::of_nat(j % per(w)), x, number_is(w, i, i).left, number_is(w, j, j).left, other).trans(cong_fn(λ (v: u64) => item_in(w, v, BitVec::of_nat(j % per(w))), v_word.symm).trans(v_is))⟩⟩
                 } else {
                     ⟨v, ⟨unchanged(ws, i / per(w), j / per(w), new, word_).trans(at_), v_is⟩⟩
                 }
@@ -347,7 +347,7 @@ namespace Native::Owning::InHeap {
 
     // A block of `u64` is the list of its words.
     theorem packed_whole(ws: List<u64>): Packed(Width::w64, ws, ws) {
-        Packed::mk(Refl(), λ i x is => ⟨x, ⟨cong(λ (n: ℕ) => ws.get(n), _, _, over_one(i)).trans(is), whole_item(x, _)⟩⟩)
+        Packed::mk(Refl(), λ i x is => ⟨x, ⟨cong_fn(λ (n: ℕ) => ws.get(n), over_one(i)).trans(is), whole_item(x, _)⟩⟩)
     }
 
     theorem whole_packed(ws, xs: List<u64>, p: Packed(Width::w64, ws, xs)): ws = xs {
@@ -356,8 +356,8 @@ namespace Native::Owning::InHeap {
             Some(x) => {
                 have ⟨word, at_, is⟩ := p.each(i, x, e);
                 have one: ws.get(i) = Some(word) :=
-                    cong(λ (n: ℕ) => ws.get(n), _, _, over_one(i).symm).trans(at_);
-                one.trans(cong(λ (x: u64) => Some(x), _, _, whole_item(word, _).symm.trans(is)))
+                    cong_fn(λ (n: ℕ) => ws.get(n), over_one(i).symm).trans(at_);
+                one.trans(cong_fn(λ (x: u64) => Some(x), whole_item(word, _).symm.trans(is)))
             },
         })
     }

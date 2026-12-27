@@ -147,12 +147,12 @@ not exist yet (e.g. `Option::map2`, `Option::or_none`, `List::Forall2`), add it 
 defining a private one.
 
 **Known hotspots (do not imitate):**
-- Legacy compatibility helpers (`choose`, `neg`, `both`, `either`, `cong`, `binary`, `impossible`, `force_false`)
-  that remain in [lib/std/data/list/core.hthr](../../lib/std/data/list/core.hthr) only for older callers — use
-  `if`/`match`, `Bool::*`, `¬`, and `rw(...)` in new code.
-- *(Retired in Wave 6: `lib/std/data/store/support.hthr` deleted; `lib/std/tactic/core/support.hthr` stripped to
+- *(Retired in Wave 6 + audit follow-up: `lib/std/data/store/support.hthr` deleted; `lib/std/tactic/core/support.hthr` stripped to
   11 tactic-bridge declarations; `lookup_option_payload`/`lookup_some_injective`/`lookup_none_ne_some` retired from
-  `certified_lookup.hthr`; duplicate `Option::or`/`Option::or_none` consolidated into `std::core::option_result`.)*
+  `certified_lookup.hthr`; duplicate `Option::or`/`Option::or_none` consolidated into `std::core::option_result`;
+  all legacy compatibility helpers (`choose`, `neg`, `both`, `either`, `member`, `impossible`, `force_false`,
+  `both_left`, `both_right`, `cong`, `binary`) retired from [lib/std/data/list/core.hthr](../../lib/std/data/list/core.hthr),
+  with `cong_fn` moved beside `cong_args` in [lib/std/core/logic.hthr](../../lib/std/core/logic.hthr).)*
 
 ---
 

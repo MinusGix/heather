@@ -33,7 +33,7 @@ theorem Walk::values<R, A>(
     all: ∀ s: UfStep<R>, Mem(s, path) → value(s.edge.a) = value(s.edge.b),
 ): value(a) = value(b) {
     match path generalizing (a, walk, all) {
-        [] => cong(value, a, b, walk),
+        [] => cong_fn(value, walk),
         [s, .._] with (more) => {
             let ⟨here, rest⟩ := walk;
             have step: value(s.start()) = value(s.stop()) := match s {
@@ -270,7 +270,7 @@ namespace UfImage<R> {
             rw(right.trees);
             UnionFind::find_inside(UnionFind::Union(n, v.forest, right.made, a, b), in_a)
         };
-        cong(λ k => v.trees.update(place, λ _ => new).get(k).unwrap_or(UfLeaf(i)), _, _, together).trans(List::read_new(v.trees, place, new, UfLeaf(i), inside))
+        cong_fn(λ k => v.trees.update(place, λ _ => new).get(k).unwrap_or(UfLeaf(i)), together).trans(List::read_new(v.trees, place, new, UfLeaf(i), inside))
     }
 
     theorem proof_other(
@@ -281,7 +281,7 @@ namespace UfImage<R> {
         kept: v.forest.union(a, b).find(i) = v.forest.find(i),
     ): v.join(a, b, reason).proof(i) = v.proof(i) {
         let new := UfBridge(v.proof(a), UfEdge::mk(a, b, reason), v.proof(b));
-        List::read_old(v.trees, v.forest.union(a, b).find(a), new, UfLeaf(i), apart).trans(cong(λ k => v.trees.get(k).unwrap_or(UfLeaf(i)), _, _, kept))
+        List::read_old(v.trees, v.forest.union(a, b).find(a), new, UfLeaf(i), apart).trans(cong_fn(λ k => v.trees.get(k).unwrap_or(UfLeaf(i)), kept))
     }
 
     theorem right_join(
@@ -428,13 +428,13 @@ namespace UfImage<R> {
     {
         match o {
             None => Refl(),
-            Some(x) => cong(λ j => UfLeaf<R>(j), x, i, h),
+            Some(x) => cong_fn(λ j => UfLeaf<R>(j), h),
         }
     }
 
     theorem proof_new({ n, i: ℕ }, in_i: i < n): new<R>(n).proof(i) = UfLeaf(i) {
         calc {
-            new<R>(n).proof(i) = count_from(0, n).map(λ j => UfLeaf<R>(j)).get(i).unwrap_or(UfLeaf(i)) := cong(λ k => count_from(0, n).map(λ j => UfLeaf<R>(j)).get(k).unwrap_or(UfLeaf(i)), _, _, UnionFind::new_find(n, i, in_i)),
+            new<R>(n).proof(i) = count_from(0, n).map(λ j => UfLeaf<R>(j)).get(i).unwrap_or(UfLeaf(i)) := cong_fn(λ k => count_from(0, n).map(λ j => UfLeaf<R>(j)).get(k).unwrap_or(UfLeaf(i)), UnionFind::new_find(n, i, in_i)),
             _ = map_option(λ j => UfLeaf<R>(j), count_from(0, n).get(i)).unwrap_or(UfLeaf(i)) := by rw(nth_map(count_from(0, n), λ j => UfLeaf<R>(j), i)),
             _ = UfLeaf(i) := leaf_read(count_from(0, n).get(i), i, UnionFind::count_index(0, n, i, in_i).trans(plus_zero_right(i))),
         }
@@ -466,7 +466,7 @@ namespace UfImage<R> {
         in_i: i < n,
     ): v.push().proof(i) = v.proof(i) {
         have low: v.forest.find(i) < v.trees.len() := { rw(right.trees); UnionFind::find_inside(right.made, in_i) };
-        cong(λ k => (v.trees ++ [UfLeaf(v.forest.n)]).get(k).unwrap_or(UfLeaf(i)), _, _, UnionFind::push_finds(right.made, in_i)).trans(cong(λ t => t.unwrap_or(UfLeaf(i)), _, _, nth_append_lt(v.trees, [UfLeaf(v.forest.n)], _, low)))
+        cong_fn(λ k => (v.trees ++ [UfLeaf(v.forest.n)]).get(k).unwrap_or(UfLeaf(i)), UnionFind::push_finds(right.made, in_i)).trans(cong_fn(λ t => t.unwrap_or(UfLeaf(i)), nth_append_lt(v.trees, [UfLeaf(v.forest.n)], _, low)))
     }
 
     theorem proof_push_new(
@@ -475,7 +475,7 @@ namespace UfImage<R> {
     ): v.push().proof(n) = UfLeaf(n) {
         have size: v.forest.n = n := UnionFind::made_forest(right.made).left;
         calc {
-            v.push().proof(n) = (v.trees ++ [UfLeaf(v.forest.n)]).get(n).unwrap_or(UfLeaf(n)) := cong(λ k => (v.trees ++ [UfLeaf(v.forest.n)]).get(k).unwrap_or(UfLeaf(n)), _, _, UnionFind::push_alone(right.made)),
+            v.push().proof(n) = (v.trees ++ [UfLeaf(v.forest.n)]).get(n).unwrap_or(UfLeaf(n)) := cong_fn(λ k => (v.trees ++ [UfLeaf(v.forest.n)]).get(k).unwrap_or(UfLeaf(n)), UnionFind::push_alone(right.made)),
             _ = (v.trees ++ [UfLeaf(v.forest.n)]).get(v.trees.len()).unwrap_or(UfLeaf(n)) := by rw(right.trees),
             _ = UfLeaf(v.forest.n) := by rw(List::nth_snoc_here(v.trees, UfLeaf<R>(v.forest.n))),
             _ = UfLeaf(n) := by rw(size),
@@ -542,11 +542,11 @@ namespace UfImage<R> {
         { v: UfImage<R> }, { a, b: ℕ },
         h: v.forest.connected(a, b),
     ): v.explain(a, b) = Some(v.proof(a).path(a, b, [])) {
-        cong(λ t => if t { Some(v.proof(a).path(a, b, [])) } else { None }, _, _, h)
+        cong_fn(λ t => if t { Some(v.proof(a).path(a, b, [])) } else { None }, h)
     }
 
     theorem explain_none({ v: UfImage<R> }, { a, b: ℕ }, h: v.forest.connected(a, b) = false): v.explain(a, b) = None {
-        cong(λ t => if t { Some(v.proof(a).path(a, b, [])) } else { None }, _, _, h)
+        cong_fn(λ t => if t { Some(v.proof(a).path(a, b, [])) } else { None }, h)
     }
 
     // An explanation leads from `a` to `b`, over links that were given.

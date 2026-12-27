@@ -99,7 +99,7 @@ namespace Automaton {
         is: width.to_nat() = Utf8::encode_char(c).len(),
     ): (i + width).to_nat() = i.to_nat() + width.to_nat() ∧ Rest(text, n, i + width, cs) {
         have one: Utf8::encode_chars([c]).len() = Utf8::encode_char(c).len() :=
-            cong(λ bs => bs.len(), _, _, append_nil(Utf8::encode_char(c)));
+            cong_fn(λ bs => bs.len(), append_nil(Utf8::encode_char(c)));
         have rest: Rest(text, n, i, [c] ++ cs) := rest;
         have inside := rest.inside(fits);
         have sum: (i + width).to_nat() = i.to_nat() + width.to_nat() := by omega;
@@ -246,7 +246,7 @@ namespace Automaton {
                     rw(whole, step);
                     if new: _ {
                         have later := ih(_, _, _, _, _, goes, left, UpToDate::fresh(_, ends, new));
-                        later.step(up, sum.trans(cong(λ w => at.to_nat() + w, _, _, width)), λ none => {
+                        later.step(up, sum.trans(cong_fn(λ w => at.to_nat() + w, width)), λ none => {
                             have quiet := Rules::longest_none(_, _, none);
                             rw(Ends, quiet) in ends;
                             false_elim(new(ends))
@@ -254,7 +254,7 @@ namespace Automaton {
                     } else {
                         have quiet := ends.none(new);
                         have later := ih(_, _, _, rule, end, goes, left, UpToDate::quiet(_, rule, end, quiet));
-                        later.step(up, sum.trans(cong(λ w => at.to_nat() + w, _, _, width)), λ _ => Refl())
+                        later.step(up, sum.trans(cong_fn(λ w => at.to_nat() + w, width)), λ _ => Refl())
                     }
                 } else {
                     have over: state = 0 := if over: state = 0 { over } else { false_elim(yes(⟨more, over⟩)) };
@@ -340,25 +340,25 @@ namespace Automaton {
                 have quiet := Rules::longest_none(_, _, none);
                 rw(Ends, quiet) in ends;
                 ⟨
-                    cong(λ p => kind_at(p.fst.to_nat()), _, _, found).trans(cong(λ rule => kind_at(rule.to_nat()), _, _, ends)),
+                    cong_fn(λ p => kind_at(p.fst.to_nat()), found).trans(cong_fn(λ rule => kind_at(rule.to_nat()), ends)),
                     {
                         have one: Utf8::encode_chars([c, ..rest.take(0)]).len() = Utf8::encode_char(c).len() := {
                             rw(take_zero);
-                            cong(λ bs => bs.len(), _, _, append_nil(Utf8::encode_char(c)))
+                            cong_fn(λ bs => bs.len(), append_nil(Utf8::encode_char(c)))
                         };
                         rw(one);
-                        cong(λ p => p.snd.to_nat(), _, _, found).trans(sum).trans(cong(λ w => from.to_nat() + w, _, _, width))
+                        cong_fn(λ p => p.snd.to_nat(), found).trans(sum).trans(cong_fn(λ w => from.to_nat() + w, width))
                     },
-                    cong(λ p => may_find(values.may_end(), p.fst.to_nat()), _, _, found).trans(cong(λ rule => may_find(values.may_end(), rule.to_nat()), _, _, ends)).trans(none_found(values.may_end())),
+                    cong_fn(λ p => may_find(values.may_end(), p.fst.to_nat()), found).trans(cong_fn(λ rule => may_find(values.may_end(), rule.to_nat()), ends)).trans(none_found(values.may_end())),
                 ⟩
             },
             Some((r, len_)) => {
                 have longer: Utf8::encode_chars([c, ..rest.take(len_)]).len() = Utf8::encode_char(c).len() + Utf8::encode_chars(rest.take(len_)).len() :=
                     len_append(_, _);
                 ⟨
-                    cong(kind_at, _, _, found.left),
+                    cong_fn(kind_at, found.left),
                     { rw(longer); found.right.trans(add_up(sum, width)) },
-                    cong(may_find(values.may_end()), _, _, found.left).trans(Rules::longest_kind(_, may_find(values.may_end()), _, len_, start(values.may_end()).after_kinds(_, c.stands_for(), start_kinds(values.may_end())), none)),
+                    cong_fn(may_find(values.may_end()), found.left).trans(Rules::longest_kind(_, may_find(values.may_end()), _, len_, start(values.may_end()).after_kinds(_, c.stands_for(), start_kinds(values.may_end())), none)),
                 ⟩
             },
         }

@@ -464,7 +464,7 @@ namespace SumLanes {
                     word_on(s.rcx, 1, count(v), le_of_lt(_, _, inside), by omega, g.whole);
                 have rest: Bits::toNat(s.rcx + bv(1, 64)) + sub(k, 1) = count(v) := by omega;
                 have now: Bits::zext(32, s.rax) + v.mem.word(32, 4, here) = h.total + at(words(v), i, there) :=
-                    binary(λ a b => a + b, _, _, _, _, low_again(s.rax, h.total, h.held), word_at(v, i, there).trans(cong_fn(v.mem.word(32, 4), here_is.symm)).symm);
+                    cong_args(λ a b => a + b, low_again(s.rax, h.total, h.held), word_at(v, i, there).trans(cong_fn(v.mem.word(32, 4), here_is.symm)).symm);
                 (Rights::reading(here, 4, reading(v, g, here, _, 4, here_is, by omega)),
                     Eventually::Around::turned(sub(k, 1), fewer, Others(total = h.total + at(words(v), i, there), s = _, left = rest, same = other_on(v, s.rcx, h.total, there).symm.trans(h.same), held = cong_fn(Bits::zext(64), now), at = Refl(), up = Eq::trans(Refl(), h.up))))
             },

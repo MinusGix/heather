@@ -80,7 +80,7 @@ namespace FinSet<A: Compare> {
         match es: s.elems {
             [] => ⟨λ _ => eq_of_elems(es), λ _ => Refl()⟩,
             [x, ..t] => ⟨λ h => impossible_ft(h), λ e => {
-                have h: [x, ..t] = [] := es.symm.trans(cong(λ u => u.elems, s, empty, e));
+                have h: [x, ..t] = [] := es.symm.trans(cong_fn(λ u => u.elems, e));
                 by ground(h)
             }⟩,
         }

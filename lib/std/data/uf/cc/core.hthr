@@ -228,7 +228,7 @@ fn IncrementalCC::close<R>(s: IncrementalCC<R>, derive: CCCong → R) → Increm
 theorem IncrementalCC::restore_atom<R>(s: IncrementalCC<R>): s.checkpoint().push_atom().fst.rollback() = s {
     match s {
         IncrementalCC::mk(f, t, saved) =>
-            cong(λ (g: BacktrackUnionFind<R>) => IncrementalCC::mk(g, t, saved), f.checkpoint().push().rollback(), f, f.restore_push),
+            cong_fn(λ (g: BacktrackUnionFind<R>) => IncrementalCC::mk(g, t, saved), f.restore_push),
     }
 }
 
@@ -246,7 +246,7 @@ theorem IncrementalCC::atom_undo<R>(s: IncrementalCC<R>): CCUndo(s, s.push_atom(
 theorem IncrementalCC::checkpoint_rollback<R>(s: IncrementalCC<R>): s.checkpoint().rollback() = s {
     match s {
         IncrementalCC::mk(f, t, saved) =>
-            cong(λ (g: BacktrackUnionFind<R>) => IncrementalCC::mk(g, t, saved), f.checkpoint().rollback(), f, f.restore),
+            cong_fn(λ (g: BacktrackUnionFind<R>) => IncrementalCC::mk(g, t, saved), f.restore),
     }
 }
 
@@ -257,5 +257,5 @@ fn IncrementalCC::restack<R>(s: IncrementalCC<R>, h: List<UfImage<R>> × List<CC
 theorem IncrementalCC::restack_self<R>(s: IncrementalCC<R>): s.restack(s.history()) = s { Refl() }
 
 theorem IncrementalCC::undo_restore<R>(s, t: IncrementalCC<R>, p: CCUndo(s.checkpoint(), t)): t.rollback() = s {
-    cong(IncrementalCC::rollback<R>, t, t.restack(t.history()), t.restack_self).trans(cong(λ (h: List<UfImage<R>> × List<CCTables>) => t.restack(h).rollback(), t.history(), s.checkpoint().history(), p).trans(s.checkpoint_rollback))
+    cong_fn(IncrementalCC::rollback<R>, t.restack_self).trans(cong_fn(λ (h: List<UfImage<R>> × List<CCTables>) => t.restack(h).rollback(), p).trans(s.checkpoint_rollback))
 }

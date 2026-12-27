@@ -51,13 +51,13 @@ namespace Native {
     ): (loops: ℕ) → Optimize::placed_in_at(λ _ => None, decide, os, us, c)(loops) = c {
         match c {
             jump(_, _, _, _, _) => λ _ => Refl(),
-            set(os, us, o, xs, _) with (ih) => λ loops => cong(Code::set(os, us, o, xs), _, _, ih(loops)),
+            set(os, us, o, xs, _) with (ih) => λ loops => cong_fn(Code::set(os, us, o, xs), ih(loops)),
             branch(os, us, cond, _, _) with (yes, no) =>
                 λ loops => cong_args(Code::branch(os, us, cond), yes(loops), no(loops)),
             block(os, us, vs, _, _) with (first, then) =>
                 λ loops => cong_args(Code::block(os, us, vs), first(loops), then(loops)),
             repeat(os, us, vs, begin_, _) with (body) =>
-                λ loops => cong(Code::repeat(os, us, vs, begin_), _, _, body(Succ(loops))),
+                λ loops => cong_fn(Code::repeat(os, us, vs, begin_), body(Succ(loops))),
             call(_, _, _, _, _) => λ _ => Refl(),
         }
     }

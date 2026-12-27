@@ -129,11 +129,11 @@ fn List::is_nil<A>(xs: List<A>) → Bool {
 }
 
 theorem nil_ne_cons<A>(x: A, t: List<A>, h: ([]: List<A>) = [x, ..t]): False {
-    impossible_ft(cong(List::is_nil<A>, [x, ..t], [], h.symm))
+    impossible_ft(cong_fn(List::is_nil<A>, h.symm))
 }
 
 theorem cons_ne_nil<A>(x: A, t: List<A>, h: [x, ..t] = ([]: List<A>)): False {
-    impossible_ft(cong(List::is_nil<A>, [x, ..t], [], h))
+    impossible_ft(cong_fn(List::is_nil<A>, h))
 }
 
 theorem append_nil_parts<A>(xs, ys: List<A>): xs ++ ys = ([]: List<A>) → (xs = []) × (ys = []) {
@@ -170,7 +170,7 @@ theorem mem_map<A, B>(x: A, xs: List<A>, f: A → B): Mem(x, xs) → Mem(f(x), x
     match xs {
         [] => λ m => false_elim(m),
         [y, ..t] with (ih) => λ m => match m {
-            Inl(e) => Inl(cong(f, x, y, e)),
+            Inl(e) => Inl(cong_fn(f, e)),
             Inr(p) => Inr(ih(p)),
         },
     }
@@ -384,7 +384,7 @@ theorem nth_map<A, B>(xs: List<A>, f: A → B, i: ℕ): xs.map(f).get(i) = map_o
 }
 
 theorem nth_map_some<A, B>(xs: List<A>, f: A → B, i: ℕ, x: A, h: xs.get(i) = Some(x)): xs.map(f).get(i) = Some(f(x)) {
-    nth_map(xs, f, i).trans(cong(map_option(f), xs.get(i), Some(x), h))
+    nth_map(xs, f, i).trans(cong_fn(map_option(f), h))
 }
 
 theorem mem_map_inv<A, B>(xs: List<A>, f: A → B, b: B): Mem(b, xs.map(f)) → ∃ a: A, Mem(a, xs) × (f(a) = b) {
@@ -538,8 +538,6 @@ fn traverse<A, B, M, N>(
     }
 }
 
-theorem cong_fn<A, B>(g: A → B, implicit x: A, implicit y: A, p: x = y): g(x) = g(y) { cong(g, x, y, p) }
-
 theorem foldr_append<A, B>(xs, ys: List<A>, f: A → B → B, z: B): (xs ++ ys).foldr(f, z) = xs.foldr(f, ys.foldr(f, z)) {
     match xs {
         [] => Refl(),
@@ -570,7 +568,7 @@ theorem List::fold_unique<A, B>(
 ): g(xs) = List::fold(alg, xs) {
     match xs {
         [] => base,
-        [x, ..t] with (ih) => step(x, t).trans(cong(alg.cons(x), g(t), List::fold(alg, t), ih)),
+        [x, ..t] with (ih) => step(x, t).trans(cong_fn(alg.cons(x), ih)),
     }
 }
 
@@ -658,7 +656,7 @@ theorem mem_to_nth<A>(xs: List<A>, a: A): Mem(a, xs) → ∃ i: ℕ, (i < xs.len
     match xs {
         [] => λ m => false_elim(m),
         [x, ..t] with (ih) => λ m => match m {
-            Inl(e) => ⟨0, (by omega, cong(Some<A>, x, a, e))⟩,
+            Inl(e) => ⟨0, (by omega, cong_fn(Some<A>, e))⟩,
             Inr(p) => {
                 have h := ih(p).proof.fst;
                 ⟨1 + ih(p).witness, (by omega, ih(p).proof.snd)⟩
@@ -697,7 +695,7 @@ theorem nth_update_here<A>(xs: List<A>, i: ℕ, f: A → A, a: A):
     match xs generalizing (i) {
         [] => λ e => Option::none_ne_some(a, e, _),
         [x, ..t] with (ih) => match i {
-            0 => λ e => cong(λ (y: A) => Some(f(y)), x, a, Option::some_inj(x, a, e)),
+            0 => λ e => cong_fn(λ (y: A) => Some(f(y)), Option::some_inj(x, a, e)),
             k + 1 => ih(k),
         },
     }
@@ -838,7 +836,7 @@ theorem filter_member_step<A>(
     match b {
         false => λ _ m => (mem_cons(a, x, t, ih(m).fst), ih(m).snd),
         true => λ e m => match m {
-            Inl(q) => (Inl(q), cong(p, a, x, q).trans(e)),
+            Inl(q) => (Inl(q), cong_fn(p, q).trans(e)),
             Inr(k) => (mem_cons(a, x, t, ih(k).fst), ih(k).snd),
         },
     }
@@ -1481,7 +1479,7 @@ theorem filter_again<A>(x: A, xs: List<A>, p: A → Bool, b: Bool, h: xs.filter(
 {
     match b {
         true =>
-            λ e => binary(λ (v: Bool, t: List<A>) => Bool::select(v, [x, ..t], t), p(x), true, xs.filter(p), xs, e, h),
+            λ e => cong_args(λ (v: Bool, t: List<A>) => Bool::select(v, [x, ..t], t), e, h),
         false => λ _ => h,
     }
 }
@@ -1517,7 +1515,7 @@ theorem filter_cong_mem<A>(xs: List<A>, p, q: A → Bool):
     match xs {
         [] => λ _ => Refl(),
         [x, ..t] with (ih) =>
-            λ h => binary(λ (b: Bool, u: List<A>) => Bool::select(b, [x, ..u], u), p(x), q(x), t.filter(p), t.filter(q), h(x, mem_head(x, t)), ih(λ (a: A, m: Mem(a, t)) => h(a, mem_cons(a, x, t, m)))),
+            λ h => cong_args(λ (b: Bool, u: List<A>) => Bool::select(b, [x, ..u], u), h(x, mem_head(x, t)), ih(λ (a: A, m: Mem(a, t)) => h(a, mem_cons(a, x, t, m)))),
     }
 }
 
@@ -1741,7 +1739,7 @@ theorem len_product<A, B>(xs: List<A>, ys: List<B>): xs.product(ys).len() = xs.l
         [] => Refl(),
         [x, ..t] with (ih) => {
             let row := ys.map(pair_with<A, B>(x));
-            len_append(row, t.product(ys)).trans(binary(λ (a, b: ℕ) => a + b, row.len(), ys.len(), t.product(ys).len(), t.len() * ys.len(), len_map(ys, pair_with<A, B>(x)), ih))
+            len_append(row, t.product(ys)).trans(cong_args(λ (a, b: ℕ) => a + b, len_map(ys, pair_with<A, B>(x)), ih))
         },
     }
 }

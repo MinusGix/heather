@@ -33,7 +33,7 @@ theorem window_put_window<A>(xs: List<A>, start: ℕ, ys: List<A>, h: start <= x
 
 // and writing what is there already changes nothing.
 theorem put_window_window<A>(xs: List<A>, start, end: ℕ): xs.put_window(start, xs.window(start, end)) = xs {
-    cong(xs.take(start).append(), _, _, take_append_rest(xs.drop(start), index_sub(end, start))).trans(take_append_drop(xs, start))
+    cong_fn(xs.take(start).append(), take_append_rest(xs.drop(start), index_sub(end, start))).trans(take_append_drop(xs, start))
 }
 
 // If there is room, the length stays.
@@ -126,7 +126,7 @@ theorem take_window<A>(xs: List<A>, low, high: ℕ, h: low <= high):
             (0, 0) => Refl(),
             (0, _ + 1) => Refl(),
             (_ + 1, 0) => match (by omega: Empty) {},
-            (l + 1, k + 1) => cong(Cons(x), _, _, ih(l, k, by omega)),
+            (l + 1, k + 1) => cong_fn(Cons(x), ih(l, k, by omega)),
         },
     }
 }
@@ -135,7 +135,7 @@ theorem take_of_window<A>(xs: List<A>, { start, end, n: ℕ }, h: start + n <= e
     xs.window(start, end).take(n) = xs.window(start, start + n)
 {
     let size := index_sub_is(end, start);
-    Eq::trans(take_take(xs.drop(start), index_sub(end, start), n, by omega), cong(xs.drop(start).take(), _, _, window_width(start, n)))
+    Eq::trans(take_take(xs.drop(start), index_sub(end, start), n, by omega), cong_fn(xs.drop(start).take(), window_width(start, n)))
 }
 
 theorem window_window<A>(xs: List<A>, start, end, low, high: ℕ, h: start + high <= end):
@@ -147,9 +147,9 @@ theorem window_window<A>(xs: List<A>, start, end, low, high: ℕ, h: start + hig
     let shifted := index_sub_is(start + high, start + low);
     have same: index_sub(start + high, start + low) = index_sub(high, low) := by omega;
     calc {
-        xs.window(start, end).window(low, high) = xs.drop(start).drop(low).take(index_sub(index_sub(end, start), low)).take(index_sub(high, low)) := cong(λ ys => ys.take(index_sub(high, low)), _, _, drop_take(xs.drop(start), index_sub(end, start), low)),
+        xs.window(start, end).window(low, high) = xs.drop(start).drop(low).take(index_sub(index_sub(end, start), low)).take(index_sub(high, low)) := cong_fn(λ ys => ys.take(index_sub(high, low)), drop_take(xs.drop(start), index_sub(end, start), low)),
         _ = xs.drop(start).drop(low).take(index_sub(high, low)) := take_take(xs.drop(start).drop(low), _, _, by omega),
         _ = xs.drop(start + low).take(index_sub(high, low)) := by rw(drop_drop(xs, start, low)),
-        _ = xs.window(start + low, start + high) := cong(xs.drop(start + low).take(), _, _, same),
+        _ = xs.window(start + low, start + high) := cong_fn(xs.drop(start + low).take(), same),
     }
 }

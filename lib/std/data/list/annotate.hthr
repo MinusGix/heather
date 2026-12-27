@@ -68,7 +68,7 @@ theorem attach_tail<A, B>(
     match rest {
         None => λ (u: Unit) => Triv,
         Some(ys) =>
-            λ (f: (xs = inputs(ys)) × annotations(ys, read)) => (cong(λ (t: List<A>) => [x, ..t], xs, inputs(ys), f.fst), add_fact(x, y, read, ok, ys, f.snd)),
+            λ (f: (xs = inputs(ys)) × annotations(ys, read)) => (cong_fn(λ (t: List<A>) => [x, ..t], f.fst), add_fact(x, y, read, ok, ys, f.snd)),
     }
 }
 
@@ -104,7 +104,7 @@ theorem attach_ok<A, B>(
     h: first = Some(p.snd),
     k: rest = Some(t),
 ): attach(p.fst, first, rest) = Some([p, ..t]) {
-    binary(attach<A, B>(p.fst), first, Some(p.snd), rest, Some(t), h, k).trans(cong(λ (v: A × B) => Some([v, ..t]), (p.fst, p.snd), p, pair_eta(p)))
+    cong_args(attach<A, B>(p.fst), h, k).trans(cong_fn(λ (v: A × B) => Some([v, ..t]), pair_eta(p)))
 }
 
 theorem annotate_complete<A, B>(ys: List<A × B>, read: A → Option<B>):
@@ -133,8 +133,8 @@ theorem refused_step<A, B>(
 ): annotate([y, ..t], read) = None<List<A × B>> {
     match m {
         Inl(h) =>
-            cong(λ (o: Option<B>) => attach(y, o, annotate(t, read)), read(y), None<B>, J(λ (v: A, e: x = v) => read(v) = None<B>, bad, h)),
-        Inr(k) => cong(attach(y, read(y)), annotate(t, read), None<List<A × B>>, ih(k)).trans(attach_none(y, read(y))),
+            cong_fn(λ (o: Option<B>) => attach(y, o, annotate(t, read)), J(λ (v: A, e: x = v) => read(v) = None<B>, bad, h)),
+        Inr(k) => cong_fn(attach(y, read(y)), ih(k)).trans(attach_none(y, read(y))),
     }
 }
 

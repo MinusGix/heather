@@ -23,7 +23,7 @@ theorem IncrementalCC::match_sound<A>(
     op: A → A → A,
 ): CCApp::eval(op, den, x) = CCApp::eval(op, den, y) {
     let p := IncrementalCC::both_true(f.connected(x.fn_id, y.fn_id), f.connected(x.arg, y.arg), h);
-    binary(op, den(x.fn_id), den(y.fn_id), den(x.arg), den(y.arg), ok(x.fn_id, y.fn_id, p.fst), ok(x.arg, y.arg, p.snd))
+    cong_args(op, ok(x.fn_id, y.fn_id, p.fst), ok(x.arg, y.arg, p.snd))
 }
 
 theorem IncrementalCC::congruence_sound<A>(
@@ -48,7 +48,7 @@ theorem IncrementalCC::connected_sound<A>(
     f: UnionFind, den: ℕ → A,
     ok: UFParents<A>(f.parent, den),
 ): CCRespects<A>(f, den) {
-    λ (a, b: ℕ, h: f.connected(a, b)) => f.find_den<A>(a, den, ok).trans(cong(den, f.find(a), f.find(b), f.connected_sound(a, b, h)).trans(f.find_den<A>(b, den, ok).symm))
+    λ (a, b: ℕ, h: f.connected(a, b)) => f.find_den<A>(a, den, ok).trans(cong_fn(den, f.connected_sound(a, b, h)).trans(f.find_den<A>(b, den, ok).symm))
 }
 
 // A run preserves history unconditionally and preserves any input model.

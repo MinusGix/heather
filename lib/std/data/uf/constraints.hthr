@@ -20,7 +20,7 @@ import std::tactic::ground;
 fn ClassValues::items<R, A>(s: ClassValues<R, List<A>>, i: ℕ) → List<A> { s.get(i).unwrap_or([]) }
 
 theorem ClassValues::items_empty<R, A>(n, i: ℕ): ClassValues::of<R, List<A>>(List::replicate(n, [])).items(i) = [] {
-    Eq::trans(cong(λ o => o.unwrap_or([]), _, _, ClassValues::get_of<R, List<A>>(List::replicate(n, []), i)), {
+    Eq::trans(cong_fn(λ o => o.unwrap_or([]), ClassValues::get_of<R, List<A>>(List::replicate(n, []), i)), {
         if inside: i < n {
             by rw(nth_replicate(Nil<A>, n, i, inside))
         } else {
@@ -33,7 +33,7 @@ theorem ClassValues::items_set_same<R, A>(
     s: ClassValues<R, List<A>>, { i, j: ℕ }, v: List<A>,
     same: s.classes.equal(i, j),
 ): s.set(i, v).items(j) = v {
-    cong(λ o => o.unwrap_or([]), _, _, s.get_set_same(v, same))
+    cong_fn(λ o => o.unwrap_or([]), s.get_set_same(v, same))
 }
 
 theorem ClassValues::items_set_other<R, A>(
@@ -41,7 +41,7 @@ theorem ClassValues::items_set_other<R, A>(
     in_i: i < s.size(),
     other: s.classes.equal(i, j) = false,
 ): s.set(i, v).items(j) = s.items(j) {
-    cong(λ o => o.unwrap_or([]), _, _, s.get_set_other(v, in_i, other))
+    cong_fn(λ o => o.unwrap_or([]), s.get_set_other(v, in_i, other))
 }
 
 // Every pair is apart, and stands in the lists of both of its ends.
@@ -70,7 +70,7 @@ namespace ClassValues<R, D> {
         rows: ClassValues<R, List<UfEdge<D>>>, { i, j: ℕ },
         same: rows.classes.equal(i, j),
     ): rows.items(i) = rows.items(j) {
-        cong(λ o => o.unwrap_or([]), _, _, rows.get_equal(same))
+        cong_fn(λ o => o.unwrap_or([]), rows.get_equal(same))
     }
 
     theorem items_join(
@@ -241,11 +241,11 @@ namespace Watched<R, D> {
 }
 
 theorem Result::ok_inj<A, E>({ x, y: A }, h: Ok<A, E>(x) = Ok(y)): x = y {
-    cong(λ r => r.fold(λ v => v, λ _ => x), _, _, h)
+    cong_fn(λ r => r.fold(λ v => v, λ _ => x), h)
 }
 
 theorem Result::err_inj<A, E>({ x, y: E }, h: Err<A, E>(x) = Err(y)): x = y {
-    cong(λ r => r.fold(λ _ => x, λ e => e), _, _, h)
+    cong_fn(λ r => r.fold(λ _ => x, λ e => e), h)
 }
 
 theorem Result::ok_ne_err<A, E>({ x: A }, { e: E }, h: Ok<A, E>(x) = Err(e)): Empty { by ground(h) }

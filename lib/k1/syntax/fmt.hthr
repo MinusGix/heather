@@ -272,7 +272,7 @@ theorem fmt_stable(
     h: map_option(fmt_decl, first) = Some(out),
     k: first = second,
 ): map_option(fmt_decl, second) = Some(out) {
-    trans(map_option(fmt_decl, second), map_option(fmt_decl, first), Some(out), cong(map_option(fmt_decl), second, first, sym(first, second, k)), h)
+    trans(map_option(fmt_decl, second), map_option(fmt_decl, first), Some(out), cong_fn(map_option(fmt_decl), sym(first, second, k)), h)
 }
 
 // Both parses must succeed and yield the specified tree.

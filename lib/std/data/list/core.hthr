@@ -44,12 +44,6 @@ fn List::find<A>(xs: List<A>, p: A → Bool) → Option<A> {
     }
 }
 
-theorem cong<A, B>(f: A → B, x, y: A, h: x == y): f(x) == f(y) { by rw(h) }
-
-theorem binary<A, B, C>(op: A → B → C, x, y: A, a, b: B, h: x == y, k: a == b): op(x, a) == op(y, b) {
-    cong(λ (v: A) => op(v, a), x, y, h).trans(cong(op(y), a, b, k))
-}
-
 fn List::get<A>(xs: List<A>, i: Nat) → Option<A> {
     match xs generalizing (i) {
         Nil => None,

@@ -106,7 +106,7 @@ theorem Sorted::places<A: Compare>(
     } else {
         have same: i = j := by omega;
         have both: Some(xs[i]) = Some(xs[j]) :=
-            Eq::trans(at_nth(xs, i, first), cong(λ k => xs.get(k), _, _, same).trans(at_nth(xs, j, last)));
+            Eq::trans(at_nth(xs, i, first), cong_fn(λ k => xs.get(k), same).trans(at_nth(xs, j, last)));
         A.le_of_same(A.same_of_eq(Option::some_inj(_, _, both)))
     }
 }

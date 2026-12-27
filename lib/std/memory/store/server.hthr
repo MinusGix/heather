@@ -84,13 +84,13 @@ namespace Store<S>({ H: Heap<S> }, { s0: S }) {
         r: Request,
     ): Answered(full, s.map(), r, Store::answer(s, r).fst, Store::answer(s, r).snd.map()) {
         match r {
-            get(k) => Answered::as (cong(Reply::done, _, _, s.get_right(k)), Refl(), Answered::did(Request::get(k))),
+            get(k) => Answered::as (cong_fn(Reply::done, s.get_right(k)), Refl(), Answered::did(Request::get(k))),
             remove(k) =>
-                Answered::as (cong(Reply::done, _, _, s.remove_right(k).left), s.remove_right(k).right, Answered::did(Request::remove(k))),
+                Answered::as (cong_fn(Reply::done, s.remove_right(k).left), s.remove_right(k).right, Answered::did(Request::remove(k))),
             set(k, v) => match s.set_right(k, v) {
                 Inl(did) => Answered::as (did.left, did.right, Answered::did(Request::set(k, v))),
                 Inr(no) =>
-                    Answered::as (no.left, cong(Store::map, _, _, no.right.left), Answered::refused(k, v, no.right.right.left, large(s, no.right.right.right))),
+                    Answered::as (no.left, cong_fn(Store::map, no.right.left), Answered::refused(k, v, no.right.right.left, large(s, no.right.right.right))),
             },
         }
     }

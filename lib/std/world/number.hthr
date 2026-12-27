@@ -50,5 +50,5 @@ theorem number_of_digits(
 
 theorem number_of_decimal(n: ℕ): number(n.decimal() ++ b"\n") = Some(n) {
     have ⟨some, all⟩ := decimal_is_digits(n);
-    number_of_digits(n.decimal(), some, all).trans(cong(Some, _, _, decimal_roundtrip(n)))
+    number_of_digits(n.decimal(), some, all).trans(cong_fn(Some, decimal_roundtrip(n)))
 }

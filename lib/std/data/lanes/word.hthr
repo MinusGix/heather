@@ -152,7 +152,7 @@ namespace Lanes {
             let now := present(n, b, i, there);
             have same: now.lane(j, less) = Buffer::get(m, b, i + j, h) :=
                 at_of_nth(_, _, _, _, nth_load(b.items, i, n, le_trans(_, _, _, there, b.room), j, less).trans(at_nth(b.items, i + j, _)));
-            nth_list_of(n, λ j less => value(i + j, in_block(there, less), now.lane(j, less)), j, less).trans(binary(λ g x => Some(value(i + j, g, x)), _, _, _, _, le_unique(_, _, _, h), same))
+            nth_list_of(n, λ j less => value(i + j, in_block(there, less), now.lane(j, less)), j, less).trans(cong_args(λ g x => Some(value(i + j, g, x)), le_unique(_, _, _, h), same))
         }
     }
 }
@@ -165,7 +165,7 @@ namespace Loop {
     ):
         Loop::count(m, λ i out h => Buffer::set(m, out, i, value(i, h, Buffer::get(m, out, i, here(i, h))), there(i, h))).run((0, out)) = Lanes::write_by(n, m, some, fits, value, Lanes::change(n, m, value), out)
     {
-        count_same(_, _, Refl(), Refl(), λ i out h => binary(λ g h' => Buffer::set(m, out, i, value(i, h, Buffer::get(m, out, i, g)), h'), _, _, _, _, le_unique(_, _, _, h), le_unique(_, _, _, h)), out).trans(count_widened(some, fits, Widened::change(value, Lanes::change_gives(n, m, value), out)))
+        count_same(_, _, Refl(), Refl(), λ i out h => cong_args(λ g h' => Buffer::set(m, out, i, value(i, h, Buffer::get(m, out, i, g)), h'), le_unique(_, _, _, h), le_unique(_, _, _, h)), out).trans(count_widened(some, fits, Widened::change(value, Lanes::change_gives(n, m, value), out)))
     }
 
     // `out[i] := value(i)`

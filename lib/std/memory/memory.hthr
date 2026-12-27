@@ -45,14 +45,14 @@ fn Contents::with (bs: Contents, b: ℕ, now: Option<List<u64>>) → Contents {
 }
 
 theorem Contents::here(bs: Contents, b: ℕ, now: Option<List<u64>>): (bs.with (b, now))(b) = now {
-    cong(λ (t: Bool) => if t { now } else { bs(b) }, _, _, same_self(b))
+    cong_fn(λ (t: Bool) => if t { now } else { bs(b) }, same_self(b))
 }
 
 theorem Contents::other(
     bs: Contents, b: ℕ, now: Option<List<u64>>, { c: ℕ },
     not: ¬(c = b),
 ): (bs.with (b, now))(c) = bs(c) {
-    cong(λ (t: Bool) => if t { now } else { bs(c) }, _, _, not_true(_, λ e => not(same_sound(c, b, e))))
+    cong_fn(λ (t: Bool) => if t { now } else { bs(c) }, not_true(_, λ e => not(same_sound(c, b, e))))
 }
 
 // The answer to "may I have `n` words?". What a new block holds, nobody says.

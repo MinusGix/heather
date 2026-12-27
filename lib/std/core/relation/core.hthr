@@ -14,7 +14,7 @@ theorem rel_symm<A>({ x: A }, { y: A }, h: x = y): y = x { h }
 
 theorem rel_comp_eq<A>({ x: A }, { y: A }, { z: A }, h: x = y, k: y = z): x = z { h.trans(k) }
 
-theorem rel_cong<A, B>(f: A → B, { x: A }, { y: A }, h: x = y): f(x) = f(y) { cong(f, x, y, h) }
+theorem rel_cong<A, B>(f: A → B, { x: A }, { y: A }, h: x = y): f(x) = f(y) { cong_fn(f, h) }
 
 fn RelIncluded<A, B>(R, S: A → B → Sort) → Sort { (a: A) → (b: B) → R(a, b) → S(a, b) }
 

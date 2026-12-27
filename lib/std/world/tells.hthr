@@ -108,7 +108,7 @@ theorem Digits::value(
     there: place.to_nat() = 10 ^ k,
 ): (n / place % 10).to_nat() = n.to_nat() / 10 ^ k % 10 {
     have some: 0 < place.to_nat() := { rw(there); ten_pow_positive(k) };
-    BitVec::to_nat_urem(n / place, 10).trans(cong(λ m => m % 10, _, _, BitVec::to_nat_udiv(n, place, some).trans(cong(λ d => n.to_nat() / d, _, _, there))))
+    BitVec::to_nat_urem(n / place, 10).trans(cong_fn(λ m => m % 10, BitVec::to_nat_udiv(n, place, some).trans(cong_fn(λ d => n.to_nat() / d, there))))
 }
 
 theorem Digits::first({ place: u64 }, there: place.to_nat() = 10 ^ 0): place = 1 {
@@ -136,7 +136,7 @@ theorem Digits::written(n, place: u64, k: ℕ, there: place.to_nat() = 10 ^ k, h
 {
     rw(Digits::value(n, place, k, there), digit_sent(n.to_nat() / 10 ^ k % 10, by omega));
     match k {
-        0 => cong(λ m => [digit(m % 10)], _, _, div_one(n.to_nat())),
+        0 => cong_fn(λ m => [digit(m % 10)], div_one(n.to_nat())),
         j + 1 => if big: 10 ^ Succ(j) <= n.to_nat() {
             Refl()
         } else {

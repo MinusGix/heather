@@ -321,8 +321,8 @@ theorem items_put<A>(
         have not: ¬(i = n) := λ same => by omega;
         Slots::look_set(v.places, n, x, by omega, i).trans(Condition::skipped(not))
     });
-    have all: items_of(look, (v.len + 1).to_nat()) = items_of(look, Succ(n)) := cong(items_of(look), _, _, next);
-    all.trans(items_next(look, n, x, last)).trans(cong(λ xs => xs ++ [x], _, _, others))
+    have all: items_of(look, (v.len + 1).to_nat()) = items_of(look, Succ(n)) := cong_fn(items_of(look), next);
+    all.trans(items_next(look, n, x, last)).trans(cong_fn(λ xs => xs ++ [x], others))
 }
 
 theorem items_grow<A>(v: RoomVec<A>, more: u64, fits: v.len <= more): v.grow(more, fits).items() = v.items() {
@@ -348,7 +348,7 @@ theorem pushed_is<A>(
 
 // **`push` puts the item behind the others.**
 theorem push_items<A>(v: RoomVec<A>, x: A, more: Countable(v)): let was := v; v.push(x); v.items() = was.items() ++ [x] {
-    pushed_is(v, x, more, λ w => w.items() = v.items() ++ [x], λ free => items_put(v, x, free, more), λ _ low => items_put(v.grow(_, at_most(low)), x, low, more).trans(cong(λ xs => xs ++ [x], _, _, items_grow(v, _, at_most(low)))))
+    pushed_is(v, x, more, λ w => w.items() = v.items() ++ [x], λ free => items_put(v, x, free, more), λ _ low => items_put(v.grow(_, at_most(low)), x, low, more).trans(cong_fn(λ xs => xs ++ [x], items_grow(v, _, at_most(low)))))
 }
 
 theorem push_len<A>(v: RoomVec<A>, x: A, more: Countable(v)): let was := v; v.push(x); v.len = was.len + 1 {
@@ -357,7 +357,7 @@ theorem push_len<A>(v: RoomVec<A>, x: A, more: Countable(v)): let was := v; v.pu
 
 // **So it is `Vec::push`.**
 theorem push_view<A>(v: RoomVec<A>, x: A, more: Countable(v)): let was := v; v.push(x); let mut plain := was.view(); plain.push(x); v.view() = plain {
-    cong(Vec::mk, _, _, push_items(v, x, more))
+    cong_fn(Vec::mk, push_items(v, x, more))
 }
 
 theorem new_view<A>: RoomVec::new<A>().view() = Vec::new() { Refl() }

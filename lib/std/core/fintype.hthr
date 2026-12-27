@@ -43,7 +43,7 @@ theorem skip_head<A>(
     m: a = x ∨ Mem(a, t),
 ): p(a) = false {
     match m {
-        Inl(e) => cong(p, a, x, e).trans(bad),
+        Inl(e) => cong_fn(p, e).trans(bad),
         Inr(k) => rest(a, k),
     }
 }
@@ -250,7 +250,7 @@ theorem lift_mem<A>(a: A, xs: List<A>): Mem(a, xs) → Mem(Some(a), somes(xs)) {
     match xs {
         [] => λ (m: Empty) => m,
         [x, ..t] with (ih) => λ (m: a = x ∨ Mem(a, t)) => match m {
-            Inl(h) => Inl<Some(a) = Some(x), Mem(Some(a), somes(t))>(cong(λ (v: A) => Some(v), a, x, h)),
+            Inl(h) => Inl<Some(a) = Some(x), Mem(Some(a), somes(t))>(cong_fn(λ (v: A) => Some(v), h)),
             Inr(k) => Inr<Some(a) = Some(x), Mem(Some(a), somes(t))>(ih(k)),
         },
     }
@@ -312,7 +312,7 @@ theorem before<A, B>(xs: List<A>, f: A → B, rest: List<B>, a: A): Mem(a, xs) �
     match xs {
         [] => λ (m: Empty) => false_elim(m),
         [x, ..t] with (ih) => λ (m: a = x ∨ Mem(a, t)) => match m {
-            Inl(e) => Inl<f(a) = f(x), Mem(f(a), prepend(t, f, rest))>(cong(f, a, x, e)),
+            Inl(e) => Inl<f(a) = f(x), Mem(f(a), prepend(t, f, rest))>(cong_fn(f, e)),
             Inr(k) => Inr<f(a) = f(x), Mem(f(a), prepend(t, f, rest))>(ih(k)),
         },
     }
@@ -375,17 +375,17 @@ fn tag<A, B>(o: A ∨ B) → Bool {
 }
 
 theorem left_inj<A, B>(x, y: A, e: left_tag<A, B>(x) = left_tag<A, B>(y)): x = y {
-    cong(left_value<A, B>(x), left_tag<A, B>(x), left_tag<A, B>(y), e)
+    cong_fn(left_value<A, B>(x), e)
 }
 
 theorem right_inj<A, B>(x, y: B, e: right_tag<A, B>(x) = right_tag<A, B>(y)): x = y {
-    cong(right_value<A, B>(x), right_tag<A, B>(x), right_tag<A, B>(y), e)
+    cong_fn(right_value<A, B>(x), e)
 }
 
 fn rights<A, B>(ys: List<B>) → List<A ∨ B> { prepend(ys, right_tag<A, B>, []) }
 
 theorem separate<A, B>(a: A, ys: List<B>): Mem(left_tag<A, B>(a), rights<A, B>(ys)) → Empty {
-    exclude(ys, right_tag<A, B>, [], left_tag<A, B>(a), λ (m: Empty) => m, λ (b: B, p: Mem(b, ys), e: left_tag<A, B>(a) = right_tag<A, B>(b)) => impossible_ft(cong(tag<A, B>, left_tag<A, B>(a), right_tag<A, B>(b), e)))
+    exclude(ys, right_tag<A, B>, [], left_tag<A, B>(a), λ (m: Empty) => m, λ (b: B, p: Mem(b, ys), e: left_tag<A, B>(a) = right_tag<A, B>(b)) => impossible_ft(cong_fn(tag<A, B>, e)))
 }
 
 theorem sum_complete<A, B>(d: Fintype<A>, e: Fintype<B>, s: A ∨ B):
@@ -411,7 +411,7 @@ fn product<A, B>(xs: List<A>, ys: List<B>) → List<A × B> {
     }
 }
 
-theorem pair_inj<A, B>(x: A, a, b: B, e: (x, a) = (x, b)): a = b { cong(λ (p: A × B) => p.snd, (x, a), (x, b), e) }
+theorem pair_inj<A, B>(x: A, a, b: B, e: (x, a) = (x, b)): a = b { cong_fn(λ (p: A × B) => p.snd, e) }
 
 theorem outside<A, B>(xs: List<A>, ys: List<B>, x: A, y: B):
     (Mem(x, xs) → Empty) → Mem((x, y), product(xs, ys)) → Empty
@@ -419,7 +419,7 @@ theorem outside<A, B>(xs: List<A>, ys: List<B>, x: A, y: B):
     match xs {
         [] => λ (n: Empty → Empty) => n,
         [a, ..t] with (ih) =>
-            λ (n: Mem(x, [a, ..t]) → Empty) => exclude(ys, pair_with<A, B>(a), product(t, ys), (x, y), ih(λ (m: Mem(x, t)) => n(Inr<(x = a), Mem(x, t)>(m))), λ (b: B, p: Mem(b, ys), e: (x, y) = (a, b)) => n(Inl<(x = a), Mem(x, t)>(cong(λ (q: A × B) => q.fst, (x, y), (a, b), e)))),
+            λ (n: Mem(x, [a, ..t]) → Empty) => exclude(ys, pair_with<A, B>(a), product(t, ys), (x, y), ih(λ (m: Mem(x, t)) => n(Inr<(x = a), Mem(x, t)>(m))), λ (b: B, p: Mem(b, ys), e: (x, y) = (a, b)) => n(Inl<(x = a), Mem(x, t)>(cong_fn(λ (q: A × B) => q.fst, e)))),
     }
 }
 

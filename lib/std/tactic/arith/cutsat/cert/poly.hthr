@@ -2,7 +2,7 @@ import self::ast;
 
 theorem zero_sound(x: Int): izero(x) → x = OfNat(0) {
     match x {
-        OfNat(n) => λ (h: same(n, 0)) => cong(λ (i: ℕ) => OfNat(i), n, 0, same_sound(n, 0, h)),
+        OfNat(n) => λ (h: same(n, 0)) => cong_fn(λ (i: ℕ) => OfNat(i), same_sound(n, 0, h)),
         NegSucc(_) => λ (h: false = true) => impossible_ft(h),
     }
 }
@@ -21,7 +21,7 @@ theorem eval_is_zero(p: CPoly, env: ℕ → Int, h: is_zero(p)): linear_eval(p, 
 }
 
 theorem int_sub_eq_zero(a, b: Int, h: a = b): engine_iadd(a, ineg(b)) = OfNat(0) {
-    cong(λ (x: Int) => engine_iadd(x, ineg(b)), a, b, h).trans(engine_sub_self(b))
+    cong_fn(λ (x: Int) => engine_iadd(x, ineg(b)), h).trans(engine_sub_self(b))
 }
 
 theorem nat_eq_of_same_true(a, b: ℕ, h: same(a, b)): a = b { same_sound(a, b, h) }
@@ -113,12 +113,12 @@ fn int_same(a, b: Int) → Bool {
 theorem int_eq_of_same_true(a, b: Int): int_same(a, b) → a = b {
     match a {
         OfNat(n) => match b {
-            OfNat(m) => λ (h: same(n, m)) => cong(OfNat, n, m, same_sound(n, m, h)),
+            OfNat(m) => λ (h: same(n, m)) => cong_fn(OfNat, same_sound(n, m, h)),
             NegSucc(m) => λ (h: false = true) => impossible_ft(h),
         },
         NegSucc(n) => match b {
             OfNat(m) => λ (h: false = true) => impossible_ft(h),
-            NegSucc(m) => λ (h: same(n, m)) => cong(NegSucc, n, m, same_sound(n, m, h)),
+            NegSucc(m) => λ (h: same(n, m)) => cong_fn(NegSucc, same_sound(n, m, h)),
         },
     }
 }
@@ -149,13 +149,11 @@ theorem int_eq_bit_true_of_eq(a, b: Int, h: a = b): int_same(a, b) { int_same_tr
 theorem int_eq_bit_false_of_ne(a, b: Int, h: a = b → False): int_same(a, b) = false { int_same_false_of_ne(a, b, h) }
 
 theorem int_of_nat_inj(a, b: ℕ, h: OfNat(a) = OfNat(b)): a = b {
-    cong(
+    cong_fn(
         λ (x: Int) => match x {
             OfNat(n) => n,
             NegSucc(_) => 0,
         },
-        OfNat(a),
-        OfNat(b),
         h,
     )
 }
@@ -213,8 +211,8 @@ theorem int_ofnat_succ_ne_zero(dm: ℕ): OfNat(Succ(dm)) = OfNat(0) → False { 
 
 theorem int_neg_one_mul(x: Int): engine_imul(NegSucc(0), x) = ineg(x) {
     match x {
-        OfNat(n) => cong(engine_negative, plus(n, 0), n, engine_plus_zero(n)),
-        NegSucc(k) => cong(λ (n: ℕ) => OfNat(n), plus(Succ(k), 0), Succ(k), engine_plus_zero(Succ(k))),
+        OfNat(n) => cong_fn(engine_negative, engine_plus_zero(n)),
+        NegSucc(k) => cong_fn(λ (n: ℕ) => OfNat(n), engine_plus_zero(Succ(k))),
     }
 }
 
@@ -410,7 +408,7 @@ theorem cutsat_by_contra_bv_eq(
 }
 
 theorem bv_to_nat_shl_ge(w, k, a: ℕ, h: w <= k): word_shift(w, k, a) = 0 {
-    cong(λ (z: Bool) => Bool::select(z, 0, word_mul(w, a, word_modulus(k))), leb(w, k), true, leb_intro(w, k, h))
+    cong_fn(λ (z: Bool) => Bool::select(z, 0, word_mul(w, a, word_modulus(k))), leb_intro(w, k, h))
 }
 
 theorem bv_to_nat_mul_const_l(w, c, b: ℕ):
@@ -473,7 +471,7 @@ theorem mod_small_step(i, m, r, q: ℕ, h: Succ(i) < m, g: r = i):
     let no := nat_same_false_of_ne(Succ(i), m, λ (e: Succ(i) = m) => below_ne(Succ(i), m, h, e));
     let f := λ (j: ℕ) => Bool::select(same(Succ(j), m), (Succ(q), 0), (q, Succ(j))).snd;
     let k := λ (b: Bool) => Bool::select(b, (Succ(q), 0), (q, Succ(i))).snd;
-    cong(f, r, i, g).trans(cong(k, same(Succ(i), m), false, no))
+    cong_fn(f, g).trans(cong_fn(k, no))
 }
 
 theorem mod_small(c, m: ℕ): c < m → engine_divmod(c, m).snd = c {
@@ -565,7 +563,7 @@ theorem eval_scale(k: Int, p: CPoly, env: ℕ → Int):
     let x := terms_eval(p.terms, env);
     let y := p.const;
     let z := terms_eval(terms_scale(k, p.terms), env);
-    cong(λ (u: Int) => engine_iadd(u, engine_imul(k, y)), z, engine_imul(k, x), terms_scale_eval(k, p.terms, env)).trans(mul_sum(k, x, y))
+    cong_fn(λ (u: Int) => engine_iadd(u, engine_imul(k, y)), terms_scale_eval(k, p.terms, env)).trans(mul_sum(k, x, y))
 }
 
 theorem merge_coeff(c, d, x, y, z: Int, h: x = y):
@@ -573,8 +571,8 @@ theorem merge_coeff(c, d, x, y, z: Int, h: x = y):
 {
     let a := engine_imul(engine_iadd(c, d), x);
     let b := engine_iadd(engine_imul(c, x), engine_imul(d, y));
-    let k := distrib_int(c, d, x).trans(cong(λ v => engine_iadd(engine_imul(c, x), engine_imul(d, v)), x, y, h));
-    cong(λ (i: Int) => engine_iadd(i, z), a, b, k).trans(add_assoc_int(engine_imul(c, x), engine_imul(d, y), z))
+    let k := distrib_int(c, d, x).trans(cong_fn(λ v => engine_iadd(engine_imul(c, x), engine_imul(d, v)), h));
+    cong_fn(λ (i: Int) => engine_iadd(i, z), k).trans(add_assoc_int(engine_imul(c, x), engine_imul(d, y), z))
 }
 
 theorem insert_eval(
@@ -591,12 +589,12 @@ theorem insert_eval(
     match eq {
         true => λ (h: same(v, t.var)) => {
             let s := engine_iadd(c, t.coeff);
-            keep_eval(izero(s), s, v, rest, env, Refl()).trans(merge_coeff(c, t.coeff, env(v), env(t.var), z, cong(env, v, t.var, same_sound(v, t.var, h))))
+            keep_eval(izero(s), s, v, rest, env, Refl()).trans(merge_coeff(c, t.coeff, env(v), env(t.var), z, cong_fn(env, same_sound(v, t.var, h))))
         },
         false => λ (h: same(v, t.var) = false) => match le {
             true => Refl(),
             false =>
-                cong(engine_iadd(y), terms_eval(rec, env), engine_iadd(x, z), ih).trans(engine_add_left_comm(y, x, z)),
+                cong_fn(engine_iadd(y), ih).trans(engine_add_left_comm(y, x, z)),
         },
     }
 }
@@ -640,7 +638,7 @@ theorem terms_add_eval(a, b: List<CTerm>, env: ℕ → Int):
             let u := engine_iadd(x, terms_eval(ts, env));
             let w := engine_iadd(x, engine_iadd(y, z));
             let end := engine_iadd(engine_iadd(x, y), z);
-            terms_insert_eval(t.coeff, t.var, ts, env).trans(cong(engine_iadd(x), terms_eval(ts, env), engine_iadd(y, z), ih).trans(add_assoc_int(x, y, z).symm))
+            terms_insert_eval(t.coeff, t.var, ts, env).trans(cong_fn(engine_iadd(x), ih).trans(add_assoc_int(x, y, z).symm))
         },
     }
 }
@@ -652,7 +650,7 @@ theorem eval_add(p, q: CPoly, env: ℕ → Int):
     let y := terms_eval(q.terms, env);
     let a := terms_eval(terms_add(p.terms, q.terms), env);
     let b := engine_iadd(p.const, q.const);
-    cong(λ (z: Int) => engine_iadd(z, b), a, engine_iadd(x, y), terms_add_eval(p.terms, q.terms, env)).trans(int_add_swap_mid(x, y, p.const, q.const))
+    cong_fn(λ (z: Int) => engine_iadd(z, b), terms_add_eval(p.terms, q.terms, env)).trans(int_add_swap_mid(x, y, p.const, q.const))
 }
 
 theorem eval_comb(k: Int, p: CPoly, l: Int, q: CPoly, env: ℕ → Int):
@@ -672,7 +670,7 @@ theorem scale_value(
     h: linear_eval(p, env) = x,
 ): linear_eval(linear_scale(p, k), env) = engine_imul(k, x) {
     let y := linear_eval(p, env);
-    eval_scale(k, p, env).trans(cong(engine_imul(k), y, x, h))
+    eval_scale(k, p, env).trans(cong_fn(engine_imul(k), h))
 }
 
 theorem neg_value(
@@ -723,8 +721,8 @@ theorem int_sub_eq_of_add(x, y, z: Int, h: engine_iadd(x, y) = z): x = engine_ia
     let c := engine_iadd(x, engine_iadd(y, ineg(y)));
     let d := engine_iadd(x, OfNat(0));
     let t :=
-        add_assoc_int(x, y, ineg(y)).trans(cong(engine_iadd(x), engine_iadd(y, ineg(y)), OfNat(0), engine_sub_self(y)).trans(int_right_zero(x)));
-    t.symm.trans(cong(λ (u: Int) => engine_iadd(u, ineg(y)), a, z, h))
+        add_assoc_int(x, y, ineg(y)).trans(cong_fn(engine_iadd(x), engine_sub_self(y)).trans(int_right_zero(x)));
+    t.symm.trans(cong_fn(λ (u: Int) => engine_iadd(u, ineg(y)), h))
 }
 
 theorem int_neg_eq_of_add_zero(x, y: Int, h: engine_iadd(x, y) = OfNat(0)): ineg(x) = y {
@@ -762,7 +760,7 @@ theorem catom_nat_eq(
 ): engine_denote(CEq(to_poly(ISub(a, b))), atom_env(atoms)) {
     let x := int_eval(a, atom_env(atoms));
     let y := int_eval(b, atom_env(atoms));
-    catom_eq(atoms, a, b, ha.trans(cong(OfNat, i, j, h).trans(hb.symm)))
+    catom_eq(atoms, a, b, ha.trans(cong_fn(OfNat, h).trans(hb.symm)))
 }
 
 theorem catom_nat_ne(
@@ -890,7 +888,7 @@ theorem catom_le(
 theorem plus_one_nat(i: ℕ): plus(i, 1) = Succ(i) {
     match i {
         0 => Refl(),
-        j + 1 with (ih) => cong(λ (a: ℕ) => Succ(a), plus(j, 1), Succ(j), ih),
+        j + 1 with (ih) => cong_fn(λ (a: ℕ) => Succ(a), ih),
     }
 }
 

@@ -178,7 +178,7 @@ namespace SetTactic {
     }
 
     theorem mp(a, b: Bool, h: a = true, step: Bool::or(Bool::not(a), b)): b = true {
-        cong(λ (z: Bool) => Bool::or(Bool::not(z), b), a, true, h).symm.trans(step)
+        cong_fn(λ (z: Bool) => Bool::or(Bool::not(z), b), h).symm.trans(step)
     }
 
     theorem prove(
@@ -355,7 +355,7 @@ namespace SetTactic {
     theorem apart(a, b: Bool, ha: a = true, hd: Bool::or(Bool::not(a), Bool::not(b))): b = false {
         let v := bool_env([a, b]);
         let fs := [SetLiteral(BAtom(0), true), SetImplication(BAtom(0), BAtom(1), false)];
-        let right := cong(λ (z: Bool) => Bool::and(z, true), Bool::or(Bool::not(a), Bool::not(b)), true, hd);
+        let right := cong_fn(λ (z: Bool) => Bool::and(z, true), hd);
         let all :=
             cong_binary(Bool::and, a, Bool::and(Bool::or(Bool::not(a), Bool::not(b)), true), true, true, ha, right);
         let step := prove(2, v, fs, SetLiteral(BAtom(1), false), all, Refl());

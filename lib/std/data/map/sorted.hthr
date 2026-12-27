@@ -1124,7 +1124,7 @@ namespace SortedMap<K: Compare, V> {
         );
         have eq_entries: m1.entries = m2.entries :=
             List::eq_of_lookup(m1.entries, m2.entries, same_keys, h1, same_list);
-        cong(λ es => SortedMap { entries: es }, m1.entries, m2.entries, eq_entries)
+        cong_fn(λ es => SortedMap { entries: es }, eq_entries)
     }
 
     priv theorem keys_map_entries<W>(xs: List<K × V>, f: K → V → W):
@@ -1132,7 +1132,7 @@ namespace SortedMap<K: Compare, V> {
     {
         match xs {
             [] => Refl(),
-            [e, ..rest] with (ih) => cong(λ r => [e.fst, ..r], _, _, ih),
+            [e, ..rest] with (ih) => cong_fn(λ r => [e.fst, ..r], ih),
         }
     }
 
@@ -1269,7 +1269,7 @@ namespace SortedMap<K: Compare, V> {
         comm: ∀ x, y: V, join(x, y) = join(y, x),
         x, y, z: V,
     ): join(x, join(y, z)) = join(y, join(x, z)) {
-        assoc(x, y, z).trans(cong(λ w => join(w, z), _, _, comm(x, y)).trans(assoc(y, x, z).symm))
+        assoc(x, y, z).trans(cong_fn(λ w => join(w, z), comm(x, y)).trans(assoc(y, x, z).symm))
     }
 
     theorem fold_key_insert_entries(
@@ -1329,7 +1329,7 @@ namespace SortedMap<K: Compare, V> {
                     let r := fold_key(unit, join, rest, a);
                     calc {
                         join(join(v, w), join(M, r)) = join(v, join(w, join(M, r))) := assoc(v, w, join(M, r)).symm,
-                        _ = join(v, join(M, join(w, r))) := cong(λ x => join(v, x), _, _, join_left_comm(join, assoc, comm, w, M, r)),
+                        _ = join(v, join(M, join(w, r))) := cong_fn(λ x => join(v, x), join_left_comm(join, assoc, comm, w, M, r)),
                     }
                 } else {
                     rw(id_l(fold_key(unit, join, rest, a)));
@@ -1342,7 +1342,7 @@ namespace SortedMap<K: Compare, V> {
                 let r := fold_key(unit, join, rest, a);
                 calc {
                     join(lw, join(kv, join(M, r))) = join(kv, join(lw, join(M, r))) := join_left_comm(join, assoc, comm, lw, kv, join(M, r)),
-                    _ = join(kv, join(M, join(lw, r))) := cong(λ x => join(kv, x), _, _, join_left_comm(join, assoc, comm, lw, M, r)),
+                    _ = join(kv, join(M, join(lw, r))) := cong_fn(λ x => join(kv, x), join_left_comm(join, assoc, comm, lw, M, r)),
                 }
             },
         }
@@ -1409,7 +1409,7 @@ namespace SortedMap<K: Compare, V> {
                 v,
                 of_with(join, rest).entries,
                 a,
-            ).trans(cong(λ r => join(if k = a { v } else { unit }, r), _, _, ih)),
+            ).trans(cong_fn(λ r => join(if k = a { v } else { unit }, r), ih)),
         }
     }
 }

@@ -41,7 +41,7 @@ namespace InBytes {
         (Ok(_), w) => write(InBytes { inner: w }, t),
         (Err(why), w) => (Err(why), InBytes { inner: w }),
     } {
-        have first: [c, ..t].take(1) = [c] := cong(λ (rest: Text) => [c, ..rest], _, _, take_zero(t));
+        have first: [c, ..t].take(1) = [c] := cong_fn(λ (rest: Text) => [c, ..rest], take_zero(t));
         have front: [c, ..t].drop(1) = t := drop_zero(t);
         have round: write(p, [c, ..t]) = match W.write(p.inner, [c, ..t].take(1)) {
             (Ok(_), w) => write(InBytes { inner: w }, [c, ..t].drop(1)),

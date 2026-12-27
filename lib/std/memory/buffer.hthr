@@ -78,7 +78,7 @@ theorem Buffer::get_push<A, n: ℕ>(b: Buffer<A, n>, x: A, room: b.len() < n, i:
 // `pop` gives back what was pushed last, and leaves the buffer from before.
 theorem Buffer::pop_push<A, n: ℕ>(b: Buffer<A, n>, x: A, room: b.len() < n): let was := b; b.push(x); let last := b.pop(); last = Some(x) ∧ b = was {
     let split := List::split_last_append(b.items, x);
-    ⟨cong(λ s => s.snd, _, _, split), Buffer::ext(cong(λ s => s.fst, _, _, split))⟩
+    ⟨cong_fn(λ s => s.snd, split), Buffer::ext(cong_fn(λ s => s.fst, split))⟩
 }
 
 theorem Buffer::get_set<A, n: ℕ>(b: Buffer<A, n>, i: ℕ, x: A, h: i < b.len(), j: ℕ): {

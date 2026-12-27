@@ -149,7 +149,7 @@ namespace Native::Form::lanes(n: Nat, w: Width) {
     theorem not_more(x, y: Lanes<BitVec(bits(w)), n>):
         Lanes::both(BitVec::unsigned_le_bit, x, y) = Lanes::each(Bool::not, Lanes::both(BitVec::unsigned_lt_bit, y, x))
     {
-        Lanes::apart::alike_two(_, λ a b => ! b.unsigned_lt_bit(a), at_most(w), x, y).trans(Lanes::apart::one_of_two(Bool::not, λ a b => b.unsigned_lt_bit(a), x, y).trans(cong(Lanes::each(Bool::not), _, _, Lanes::apart::swapped(BitVec::unsigned_lt_bit, y, x))))
+        Lanes::apart::alike_two(_, λ a b => ! b.unsigned_lt_bit(a), at_most(w), x, y).trans(Lanes::apart::one_of_two(Bool::not, λ a b => b.unsigned_lt_bit(a), x, y).trans(cong_fn(Lanes::each(Bool::not), Lanes::apart::swapped(BitVec::unsigned_lt_bit, y, x))))
     }
 
     theorem complement(x: Lanes<BitVec(bits(w)), n>):

@@ -110,8 +110,8 @@ namespace Sha2 {
         pos: 0 < d,
     ): group(d, f, x ++ y) = group(d, f, x) ++ group(d, f, y) {
         let total :=
-            len_append(x, y).trans(binary(add, x.len(), mul(d, a), y.len(), mul(d, b), first, more).trans(backwards(mul_add_distr(d, a, b))));
-        group_count(d, f, x ++ y, a + b, total, pos).trans(cong_fn(λ (zs: List<List<A>>) => zs.map(f), pieces_split(d, a, b, x, y, first)).trans(map_append(pieces(d, a, x), pieces(d, b, y), f).trans(backwards(binary(List::append<B>, group(d, f, x), pieces(d, a, x).map(f), group(d, f, y), pieces(d, b, y).map(f), group_count(d, f, x, a, first, pos), group_count(d, f, y, b, more, pos))))))
+            len_append(x, y).trans(cong_args(add, first, more).trans(backwards(mul_add_distr(d, a, b))));
+        group_count(d, f, x ++ y, a + b, total, pos).trans(cong_fn(λ (zs: List<List<A>>) => zs.map(f), pieces_split(d, a, b, x, y, first)).trans(map_append(pieces(d, a, x), pieces(d, b, y), f).trans(backwards(cong_args(List::append<B>, group_count(d, f, x, a, first, pos), group_count(d, f, y, b, more, pos))))))
     }
 
     theorem len_words(bytes: List<BitVec(8)>, m: ℕ, e: bytes.len() = mul(4, m)): sha256().words(bytes).len() = m {
@@ -137,7 +137,7 @@ namespace Sha2 {
         match bs {
             [] => Refl(),
             [x, ..t] with (ih) =>
-                len_append(x, t.flatten()).trans(binary(add, x.len(), 64, t.flatten().len(), mul(64, t.len()), each.fst, ih(each.snd)).trans(backwards(mul_succ(64, t.len())))),
+                len_append(x, t.flatten()).trans(cong_args(add, each.fst, ih(each.snd)).trans(backwards(mul_succ(64, t.len())))),
         }
     }
 
@@ -287,7 +287,7 @@ namespace Sha2 {
 
     theorem len_ending(z, length: ℕ): ending(z, length).len() = z + 9 {
         let tail := be_bytes(mul(8, length), 8);
-        next_eq(len_append(zero_bytes(z), tail).trans(binary(add, zero_bytes(z).len(), z, tail.len(), 8, len_zero_bytes(z), len_be_bytes(8, mul(8, length))))).trans(backwards(plus_succ(z, 8)))
+        next_eq(len_append(zero_bytes(z), tail).trans(cong_args(add, len_zero_bytes(z), len_be_bytes(8, mul(8, length))))).trans(backwards(plus_succ(z, 8)))
     }
 
     // For SHA-256 use count = zeros(sha256()) and n = 64*q + r.
@@ -381,7 +381,7 @@ namespace Sha2 {
 
     theorem length_size(n: ℕ): length_block(n).len() = 64 {
         let lb := be_bytes(mul(8, n), 8);
-        len_append(zero_bytes(56), lb).trans(binary(add, zero_bytes(56).len(), 56, lb.len(), 8, len_zero_bytes(56), len_be_bytes(8, mul(8, n))))
+        len_append(zero_bytes(56), lb).trans(cong_args(add, len_zero_bytes(56), len_be_bytes(8, mul(8, n))))
     }
 
     theorem split_pad<A>(b: A, xs, ys, zs, lb: List<A>, e: xs = ys ++ zs): [b, ..xs ++ lb] = [b, ..ys] ++ zs ++ lb {
@@ -636,7 +636,7 @@ namespace Sha2 {
     fn Pad256(p: Sha2) → Sort { (m: List<BitVec(8)>) → p.pad(m) = padded_message(ending, pad_count, m) }
 
     theorem pad_sized(p: Sha2, bs: p.block_bytes() = 64, footer: p.length_bytes() = 8): p.Pad256() {
-        λ m => pad_as(p, m).trans(binary(λ (s: ℕ, f: ℕ) => pad_width(s, f, m), p.block_bytes(), 64, p.length_bytes(), 8, bs, footer).trans(pad_256_shape(m)))
+        λ m => pad_as(p, m).trans(cong_args(λ (s: ℕ, f: ℕ) => pad_width(s, f, m), bs, footer).trans(pad_256_shape(m)))
     }
 }
 
@@ -712,7 +712,7 @@ namespace Sha2 {
         let f := p.length_bytes();
         let tail := be_bytes(mul(8, n), f);
         let h :=
-            len_append(zero_bytes(z), tail).trans(binary(add, zero_bytes(z).len(), z, tail.len(), f, len_zero_bytes(z), len_be_bytes(f, mul(8, n))));
+            len_append(zero_bytes(z), tail).trans(cong_args(add, len_zero_bytes(z), len_be_bytes(f, mul(8, n))));
         len_append(m, [BitVec::of_nat(128, n := 8), ..zero_bytes(z) ++ tail]).trans(cong_fn(add(n), next_eq(h)).trans(pad_size(n, z, f)))
     }
 

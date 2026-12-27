@@ -170,7 +170,7 @@ namespace Store {
         ea: s.edge(a, i) = Some(c),
         other: ¬(a.index = c.index),
     ): s.bump(c, vc).follow(a, i) = Some(bumped(n)) {
-        cong(resolve(s.bump(c, vc)), s.bump(c, vc).edge(a, i), Some(c), s.bump_edge(a, c, i, vc, other).trans(ea)).trans(s.bump_reads(c, n, vc, hc))
+        cong_fn(resolve(s.bump(c, vc)), s.bump_edge(a, c, i, vc, other).trans(ea)).trans(s.bump_reads(c, n, vc, hc))
     }
 
     fn Shared(t: Store<GraphNode>, a, b: Key, i, j: ℕ, v: GraphNode) → Sort {
@@ -224,7 +224,7 @@ namespace Store {
     theorem bump_checked_by_valid(
         s: Store<GraphNode>, k: Key, valid: s.check(k), c: Bool, e: s.check(k) = c,
     ): s.bump_checked_by(k, c, e) = s.bump(k, valid) {
-        cong(λ (b: Bool) => Bool::select(b, s.bump(k, valid), s), c, true, e.symm.trans(valid))
+        cong_fn(λ (b: Bool) => Bool::select(b, s.bump(k, valid), s), e.symm.trans(valid))
     }
 
     theorem bump_checked_valid(s: Store<GraphNode>, k: Key, valid: s.check(k)): s.bump_checked(k) = s.bump(k, valid) {
@@ -236,7 +236,7 @@ namespace Store {
         invalid: ¬s.check(k),
         c: Bool, e: s.check(k) = c,
     ): s.bump_checked_by(k, c, e) = s {
-        cong(λ (b: Bool) => Bool::select(b, Store::mk(s.slots.update(k.index, bump_slot)), s), c, false, e.symm.trans(Bool::eq_false_of_not_true(s.check(k), invalid)))
+        cong_fn(λ (b: Bool) => Bool::select(b, Store::mk(s.slots.update(k.index, bump_slot)), s), e.symm.trans(Bool::eq_false_of_not_true(s.check(k), invalid)))
     }
 
     theorem bump_checked_invalid(s: Store<GraphNode>, k: Key, invalid: ¬s.check(k)): s.bump_checked(k) = s {

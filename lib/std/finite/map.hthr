@@ -43,7 +43,7 @@ namespace FinMap<K: Compare, V> {
 
     theorem ext({ m, n: FinMap<K, V> }, same: ∀ k: K, m.get(k) = n.get(k)): m = n {
         have keys: m.keys() = n.keys() := FinSet::ext(λ k => by ground(has_keys(m, k), has_keys(n, k), same(k)));
-        have elems: m.entries.keys() = n.entries.keys() := cong(λ s => s.elems, m.keys(), n.keys(), keys);
+        have elems: m.entries.keys() = n.entries.keys() := cong_fn(λ s => s.elems, keys);
         eq_of_entries(List::eq_of_lookup(m.entries, n.entries, elems, Increasing::recover(m.ordered), same))
     }
 

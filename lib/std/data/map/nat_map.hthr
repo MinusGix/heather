@@ -52,7 +52,7 @@ namespace DataNatMap::Route {
     theorem step(b: Bool, t: List<Bool>, h: key(next(t)) = Succ(key(t))): key(next([b, ..t])) = Succ(key([b, ..t])) {
         match b {
             false => Refl(),
-            true => cong(λ (n: ℕ) => Succ(twice(n)), key(next(t)), Succ(key(t)), h),
+            true => cong_fn(λ (n: ℕ) => Succ(twice(n)), h),
         }
     }
 
@@ -66,7 +66,7 @@ namespace DataNatMap::Route {
     theorem key_of_nat(k: ℕ): key(of_nat(k)) = k {
         match k {
             0 => Refl(),
-            i + 1 with (ih) => carry(of_nat(i)).trans(cong(λ (n: ℕ) => Succ(n), key(of_nat(i)), i, ih)),
+            i + 1 with (ih) => carry(of_nat(i)).trans(cong_fn(λ (n: ℕ) => Succ(n), ih)),
         }
     }
 
@@ -113,13 +113,13 @@ namespace DataNatMap::Route {
         match b {
             true => match c {
                 true =>
-                    λ h => ih(m.right(), u, λ (e: t = u) => h(cong(λ (r: List<Bool>) => [true, ..r], t, u, e))),
+                    λ h => ih(m.right(), u, λ (e: t = u) => h(cong_fn(λ (r: List<Bool>) => [true, ..r], e))),
                 false => λ _ => Refl(),
             },
             false => match c {
                 true => λ _ => Refl(),
                 false =>
-                    λ h => ih(m.left(), u, λ (e: t = u) => h(cong(λ (r: List<Bool>) => [false, ..r], t, u, e))),
+                    λ h => ih(m.left(), u, λ (e: t = u) => h(cong_fn(λ (r: List<Bool>) => [false, ..r], e))),
             },
         }
     }
@@ -145,7 +145,7 @@ namespace DataNatMap::Route {
     }
 
     theorem inj(k, i: ℕ, e: of_nat(k) = of_nat(i)): k = i {
-        key_of_nat(k).symm.trans(cong(key, of_nat(k), of_nat(i), e).trans(key_of_nat(i)))
+        key_of_nat(k).symm.trans(cong_fn(key, e).trans(key_of_nat(i)))
     }
 
     theorem read_step<A>(
@@ -159,9 +159,9 @@ namespace DataNatMap::Route {
             },
             MNode(o, l, r) => match b {
                 true =>
-                    ih(r).trans(cong(branch(at_key(l), at_key(r)), (1, key(t)), data_bits(Succ(twice(key(t)))), odd_bits(key(t)))),
+                    ih(r).trans(cong_fn(branch(at_key(l), at_key(r)), odd_bits(key(t)).symm)),
                 false =>
-                    ih(l).trans(cong(branch(at_key(l), at_key(r)), (0, key(t)), data_bits(twice(key(t))), even_bits(key(t)))),
+                    ih(l).trans(cong_fn(branch(at_key(l), at_key(r)), even_bits(key(t)).symm)),
             },
         }
     }
@@ -205,7 +205,7 @@ namespace DataNatMap {
     }
 
     theorem get_at_key<A>(m: DataNatMap<A>, k: ℕ): m.get(k) = at_key(m, k) {
-        Route::read(m, Route::of_nat(k)).trans(cong(at_key(m), Route::key(Route::of_nat(k)), k, Route::key_of_nat(k)))
+        Route::read(m, Route::of_nat(k)).trans(cong_fn(at_key(m), Route::key_of_nat(k)))
     }
 
     theorem get_empty<A>(k: ℕ): empty<A>.get(k) = None<A> { get_at_key(MEmpty<A>, k) }

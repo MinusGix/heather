@@ -55,7 +55,7 @@ namespace PriorityQueue<K: Compare, P: Compare> {
                 λ both => h(a, p).mpr(both.right),
             ⟩,
             Some(o) => if same: (p, a) = (o, k) {
-                have key: a = k := cong(λ e => e.snd, (p, a), (o, k), same);
+                have key: a = k := cong_fn(λ e => e.snd, same);
                 ⟨
                     λ there => {
                         rw(same, SummaryMap::get_remove_here(line, (o, k))) in there;
@@ -104,8 +104,8 @@ namespace PriorityQueue<K: Compare, P: Compare> {
         λ a r => {
             let rest := leave(line, k, priorities.get(k));
             if place: (r, a) = (p, k) {
-                have key: a = k := cong(λ e => e.snd, (r, a), (p, k), place);
-                have rank: r = p := cong(λ e => e.fst, (r, a), (p, k), place);
+                have key: a = k := cong_fn(λ e => e.snd, place);
+                have rank: r = p := cong_fn(λ e => e.fst, place);
                 rw(key, rank, SummaryMap::get_insert_here(rest, (p, k), Triv), SummaryMap::get_insert_here(priorities, k, p));
                 ⟨λ _ => Refl(), λ _ => Refl()⟩
             } else {

@@ -16,7 +16,7 @@ namespace Kernel {
     theorem kernel_le_true(a, b: ℕ, h: a <= b): le(a, b) { by rw(kernel_le_leb(a, b), leb_true(a, b, h)) }
 
     theorem larger_max(a, b: ℕ): larger(a, b) = max(a, b) {
-        cong(λ (x: Bool) => select(x, b, a), le(a, b), leb(a, b), kernel_le_leb(a, b))
+        cong_fn(λ (x: Bool) => select(x, b, a), kernel_le_leb(a, b))
     }
 
     // The semantic preorder is pointwise in an arbitrary universe assignment,
@@ -151,7 +151,7 @@ namespace Kernel {
     theorem levels_id(ls: Levels): map_levels(ls, λ (l: LevelExpr) => l) = ls {
         match ls {
             NoneL => Refl(),
-            MoreL(l, r) with (ih) => cong(λ (s: Levels) => MoreL(l, s), map_levels(r, λ (x: LevelExpr) => x), r, ih),
+            MoreL(l, r) with (ih) => cong_fn(λ (s: Levels) => MoreL(l, s), ih),
         }
     }
 
@@ -231,15 +231,15 @@ namespace Kernel {
     }
 
     theorem shift_above(d, i, a: ℕ, h: le(d, i)): shift_var(a, d, i) = Var(plus(i, a)) {
-        cong(λ (b: Bool) => Bool::select(b, Var(plus(i, a)), Var(i)), le(d, i), true, h)
+        cong_fn(λ (b: Bool) => Bool::select(b, Var(plus(i, a)), Var(i)), h)
     }
 
     theorem shift_below(d, i, a: ℕ, h: le(d, i) = false): shift_var(a, d, i) = Var(i) {
-        cong(λ (b: Bool) => Bool::select(b, Var(plus(i, a)), Var(i)), le(d, i), false, h)
+        cong_fn(λ (b: Bool) => Bool::select(b, Var(plus(i, a)), Var(i)), h)
     }
 
     theorem shift_above_add(d, i, a, b: ℕ, h: d <= i): shift(Var(plus(i, a)), b, d) = Var(plus(i, plus(a, b))) {
-        trans(shift_var(b, d, plus(i, a)), Var(plus(plus(i, a), b)), Var(plus(i, plus(a, b))), shift_above(d, plus(i, a), b, kernel_le_true(d, plus(i, a), le_trans(d, i, plus(i, a), h, kernel_plus_le(i, a)))), cong(Var, plus(plus(i, a), b), plus(i, plus(a, b)), kernel_plus_assoc(i, a, b)))
+        trans(shift_var(b, d, plus(i, a)), Var(plus(plus(i, a), b)), Var(plus(i, plus(a, b))), shift_above(d, plus(i, a), b, kernel_le_true(d, plus(i, a), le_trans(d, i, plus(i, a), h, kernel_plus_le(i, a)))), cong_fn(Var, kernel_plus_assoc(i, a, b)))
     }
 
     theorem kernel_le_false(d, i: ℕ, h: d <= i → Empty): le(d, i) = false {
@@ -400,7 +400,7 @@ namespace Kernel {
         env: Table, r: Result<Expr, CheckErr>, t, out: Expr,
         h: expect(env, r, t, Ok(t)) = Ok(out),
     ): converts(env, r, t) {
-        trans(converts(env, r, t), succeeds(expect(env, r, t, Ok(t))), true, sym(succeeds(expect(env, r, t, Ok(t))), converts(env, r, t), expect_spec(env, r, t)), cong(succeeds::<Expr>, expect(env, r, t, Ok(t)), Ok(out), h))
+        trans(converts(env, r, t), succeeds(expect(env, r, t, Ok(t))), true, sym(succeeds(expect(env, r, t, Ok(t))), converts(env, r, t), expect_spec(env, r, t)), cong_fn(succeeds::<Expr>, h))
     }
 
     theorem check_sound(u: ℕ, e, t: Expr, c: Ctx):

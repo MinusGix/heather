@@ -279,7 +279,7 @@ theorem utf8_split_newline(cs: List<Char>):
 {
     match cs {
         [] => λ a b eq => {
-            have sizes: (Nil<u8>).len() = (a ++ [10, ..b]).len() := cong(λ xs => xs.len(), _, _, eq);
+            have sizes: (Nil<u8>).len() = (a ++ [10, ..b]).len() := cong_fn(λ xs => xs.len(), eq);
             have rhs: (a ++ [10, ..b]).len() = a.len() + Succ(b.len()) := len_append(a, [10, ..b]);
             rw(rhs) in sizes;
             false_elim(by omega)
@@ -289,12 +289,12 @@ theorem utf8_split_newline(cs: List<Char>):
                 have nl_bytes: Utf8::encode_char('\n') = [10] := Refl();
                 have step: Utf8::decode_char(Utf8::encode_char(c) ++ Utf8::encode_chars(rest)) = Utf8::decode_char(Utf8::encode_char('\n') ++ b) := {
                     rw(nl_bytes);
-                    cong(Utf8::decode_char, _, _, eq)
+                    cong_fn(Utf8::decode_char, eq)
                 };
                 rw(Utf8::decode_encode_char(c, Utf8::encode_chars(rest)), Utf8::decode_encode_char('\n', b)) in step;
                 have pair := Option::some_inj(_, _, step);
-                have is_c: c = '\n' := cong(λ (p: Char × Text) => p.fst, _, _, pair);
-                have is_rest: Utf8::encode_chars(rest) = b := cong(λ (p: Char × Text) => p.snd, _, _, pair);
+                have is_c: c = '\n' := cong_fn(λ (p: Char × Text) => p.fst, pair);
+                have is_rest: Utf8::encode_chars(rest) = b := cong_fn(λ (p: Char × Text) => p.snd, pair);
                 ⟨[], rest, by rw(is_c), Refl(), is_rest⟩
             },
             [byte, ..a_rest] => {
@@ -302,7 +302,7 @@ theorem utf8_split_newline(cs: List<Char>):
                 let a := [byte, ..a_rest];
                 if short: a.len() < k {
                     have at_a: (Utf8::encode_char(c) ++ Utf8::encode_chars(rest)).get(a.len()) = (a ++ [10, ..b]).get(a.len()) :=
-                        cong(λ xs => xs.get(a.len()), _, _, eq);
+                        cong_fn(λ xs => xs.get(a.len()), eq);
                     have lhs := nth_append_lt(Utf8::encode_char(c), Utf8::encode_chars(rest), a.len(), short);
                     have rhs := nth_append_r(a, [10, ..b], 0);
                     have zero_add: a.len() + 0 = a.len() := by omega;
@@ -312,14 +312,14 @@ theorem utf8_split_newline(cs: List<Char>):
                 } else {
                     have fits: k <= a.len() := by omega;
                     have front: Utf8::encode_char(c) = a.take(k) := {
-                        have t := cong(λ xs => xs.take(k), _, _, eq);
+                        have t := cong_fn(λ xs => xs.take(k), eq);
                         rw(take_append_len(Utf8::encode_char(c), Utf8::encode_chars(rest)), take_both(a, [10, ..b], k)) in t;
                         have zero: k - a.len() = 0 := by omega;
                         rw(zero, take_zero([10, ..b]), append_nil(a.take(k))) in t;
                         t
                     };
                     have tail: Utf8::encode_chars(rest) = a.drop(k) ++ [10, ..b] := {
-                        have d := cong(λ xs => xs.drop(k), _, _, eq);
+                        have d := cong_fn(λ xs => xs.drop(k), eq);
                         rw(drop_front(Utf8::encode_char(c), Utf8::encode_chars(rest)), drop_both(a, [10, ..b], k)) in d;
                         have zero: k - a.len() = 0 := by omega;
                         rw(zero, drop_zero([10, ..b])) in d;
@@ -525,7 +525,7 @@ theorem take_before_append<A>(xs, ys: List<A>, n: ℕ, fits: n <= xs.len()): (xs
         },
         [x, ..rest] with (ih) => match n {
             0 => Refl(),
-            n + 1 => cong(λ ts => [x, ..ts], _, _, ih(n, by omega)),
+            n + 1 => cong_fn(λ ts => [x, ..ts], ih(n, by omega)),
         },
     }
 }
@@ -603,7 +603,7 @@ theorem placed_append(ps, qs: List<Piece>):
             have cons_eq: [p, ..rest] ++ qs = [p, ..rest ++ qs] := Refl();
             rw(cons_eq, placed);
             if p.kind.is_blank() {
-                ih(at + Utf8::encode_chars(p.text).len()).trans(cong(λ k => k + placed(0, qs).len(), _, _, Automaton::placed_len(rest, 0, 0 + Utf8::encode_chars(p.text).len())))
+                ih(at + Utf8::encode_chars(p.text).len()).trans(cong_fn(λ k => k + placed(0, qs).len(), Automaton::placed_len(rest, 0, 0 + Utf8::encode_chars(p.text).len())))
             } else {
                 have step := ih(at + Utf8::encode_chars(p.text).len());
                 have norm := Automaton::placed_len(rest, 0, 0 + Utf8::encode_chars(p.text).len());
@@ -719,7 +719,7 @@ theorem small_file_of_len<R: Read, D: Files<R>>(
         (Ok(file), _) => λ p there => {
             have all := Read::all_is(file);
             have text_eq: Read::all(file).fst.text = texts_of(coming(file)).flatten() :=
-                cong(λ (r: Reading) => r.text, _, _, all);
+                cong_fn(λ (r: Reading) => r.text, all);
             have le := mem_len_le_flatten(texts_of(coming(file)), p, there);
             rw(-text_eq) in le;
             by omega
@@ -1029,7 +1029,7 @@ theorem count_from_right<R: WholeLines>(from: R):
                                         utf8_split_full(text, t, Read::all(after).fst.text, full, is_utf8'.symm);
                                     have ⟨tok_eq, md_le, md_a, md_b⟩ := split_line_tokens_depth(st, srest, line_end);
                                     have same_str: text = String::mk(st.chars ++ srest.chars) := match text generalizing (chars_eq) {
-                                        String::mk(_) => cong(String::mk, _, _, chars_eq),
+                                        String::mk(_) => cong_fn(String::mk, chars_eq),
                                     };
                                     rw(-same_str) in tok_eq;
                                     rw(-chars_eq) in md_le;
@@ -1040,7 +1040,7 @@ theorem count_from_right<R: WholeLines>(from: R):
                                 Inr(last) => {
                                     have nothing := nothing_left(after, last);
                                     have rest_empty: Read::all(after).fst.text = b"" :=
-                                        cong(λ (r: Reading) => r.text, _, _, nothing);
+                                        cong_fn(λ (r: Reading) => r.text, nothing);
                                     have t_is: Utf8::encode(text) = t := {
                                         rw(rest_empty, append_nil(t)) in is_utf8';
                                         is_utf8'.symm
@@ -1183,13 +1183,11 @@ theorem writes_line<O: Write>(out: O, n: u64): {
 }
 
 theorem ok_inj<A, E>({ a, b: A }, h: Ok<A, E>(a) = Ok(b)): a = b {
-    cong(
+    cong_fn(
         λ r => match r {
             Ok(x) => x,
             Err(_) => a,
         },
-        _,
-        _,
         h,
     )
 }

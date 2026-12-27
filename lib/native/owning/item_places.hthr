@@ -99,7 +99,7 @@ theorem same_item(
 ):
     Native::Owning::InHeap::item_in(w, at(ws, a.to_nat(), p), k) = Native::Owning::InHeap::item_in(w, at(ws, b.to_nat(), q), l)
 {
-    J(λ (b: u64) _ => ∀ q: b.to_nat() < ws.len(), Native::Owning::InHeap::item_in(w, at(ws, a.to_nat(), p), k) = Native::Owning::InHeap::item_in(w, at(ws, b.to_nat(), q), l), λ _ => cong(λ (k: u64) => Native::Owning::InHeap::item_in(w, at(ws, a.to_nat(), p), k), _, _, number), is)(q)
+    J(λ (b: u64) _ => ∀ q: b.to_nat() < ws.len(), Native::Owning::InHeap::item_in(w, at(ws, a.to_nat(), p), k) = Native::Owning::InHeap::item_in(w, at(ws, b.to_nat(), q), l), λ _ => cong_fn(λ (k: u64) => Native::Owning::InHeap::item_in(w, at(ws, a.to_nat(), p), k), number), is)(q)
 }
 
 theorem same_put(
@@ -110,7 +110,7 @@ theorem same_put(
 ):
     put_at(ws, a.to_nat(), Native::Owning::InHeap::with_item(w, at(ws, a.to_nat(), p), k, x), p) = put_at(ws, b.to_nat(), Native::Owning::InHeap::with_item(w, at(ws, b.to_nat(), q), l, x), q)
 {
-    J(λ (b: u64) _ => ∀ q: b.to_nat() < ws.len(), put_at(ws, a.to_nat(), Native::Owning::InHeap::with_item(w, at(ws, a.to_nat(), p), k, x), p) = put_at(ws, b.to_nat(), Native::Owning::InHeap::with_item(w, at(ws, b.to_nat(), q), l, x), q), λ _ => cong(λ (k: u64) => put_at(ws, a.to_nat(), Native::Owning::InHeap::with_item(w, at(ws, a.to_nat(), p), k, x), p), _, _, number), is)(q)
+    J(λ (b: u64) _ => ∀ q: b.to_nat() < ws.len(), put_at(ws, a.to_nat(), Native::Owning::InHeap::with_item(w, at(ws, a.to_nat(), p), k, x), p) = put_at(ws, b.to_nat(), Native::Owning::InHeap::with_item(w, at(ws, b.to_nat(), q), l, x), q), λ _ => cong_fn(λ (k: u64) => put_at(ws, a.to_nat(), Native::Owning::InHeap::with_item(w, at(ws, a.to_nat(), p), k, x), p), number), is)(q)
 }
 
 theorem fixed_item_is(
@@ -123,9 +123,9 @@ theorem fixed_item_is(
     if low: b + j < 512 * count {
         have is_low := low_enough(h, low);
         have found := from_start_is(w, b, i, is_low.left);
-        cong(λ (x: u64) => Native::Owning::InHeap::item_in(w, x, k), _, _, word_low(h.room.pages, b, j, low, is_low.right)).trans(same_item(w, ws, found.left.symm, found.right.symm, is_low.right, has_item(w, h, b, i, low)))
+        cong_fn(λ (x: u64) => Native::Owning::InHeap::item_in(w, x, k), word_low(h.room.pages, b, j, low, is_low.right)).trans(same_item(w, ws, found.left.symm, found.right.symm, is_low.right, has_item(w, h, b, i, low)))
     } else {
-        cong(λ (x: u64) => Native::Owning::InHeap::item_in(w, x, k), _, _, word_high(h.room.pages, b, j, low)).trans(nothing_there(w, k))
+        cong_fn(λ (x: u64) => Native::Owning::InHeap::item_in(w, x, k), word_high(h.room.pages, b, j, low)).trans(nothing_there(w, k))
     }
 }
 
@@ -139,7 +139,7 @@ theorem same_words(
     is: a = b,
     p: 512 * count.to_nat() <= a.len(), q: 512 * count.to_nat() <= b.len(),
 ): with_words(h, a, p) = with_words(h, b, q) {
-    J(λ (b: List<u64>) _ => ∀ q: 512 * count.to_nat() <= b.len(), with_words(h, a, p) = with_words(h, b, q), λ q => cong(with_words(h, a), p, q, le_unique(_, _, p, q)), is)(q)
+    J(λ (b: List<u64>) _ => ∀ q: 512 * count.to_nat() <= b.len(), with_words(h, a, p) = with_words(h, b, q), λ q => cong_fn(with_words(h, a), le_unique(_, _, p, q)), is)(q)
 }
 
 theorem put_low(
@@ -173,7 +173,7 @@ theorem fixed_put_item_is(
         have found := from_start_is(w, b, i, is_low.left);
         have old: h.room.pages.word(b, j) = at(ws, (b + j).to_nat(), is_low.right) :=
             word_low(h.room.pages, b, j, low, is_low.right);
-        cong(λ (y: u64) => Fixed(count).set_word(h, b, j, Native::Owning::InHeap::with_item(w, y, k, x)), _, _, old).trans(put_low(h, b, j, _, low, is_low.right).trans(same_words(h, same_put(w, ws, x, found.left.symm, found.right.symm, is_low.right, has_item(w, h, b, i, low)), _, _)))
+        cong_fn(λ (y: u64) => Fixed(count).set_word(h, b, j, Native::Owning::InHeap::with_item(w, y, k, x)), old).trans(put_low(h, b, j, _, low, is_low.right).trans(same_words(h, same_put(w, ws, x, found.left.symm, found.right.symm, is_low.right, has_item(w, h, b, i, low)), _, _)))
     } else {
         put_high(h, b, j, _, low)
     }
@@ -229,9 +229,9 @@ theorem growing_item_is(w: Native::Width, h: Growing, b, i: u64): item_read(w, h
     if low: b + j < h.long {
         have is_low := low_in_growing(h, low);
         have found := from_start_is(w, b, i, is_low.left);
-        cong(λ (x: u64) => Native::Owning::InHeap::item_in(w, x, k), _, _, at_low(h, b + j, low, is_low.right)).trans(same_item(w, h.space.words, found.left.symm, found.right.symm, is_low.right, growing_has_item(w, h, b, i, low)))
+        cong_fn(λ (x: u64) => Native::Owning::InHeap::item_in(w, x, k), at_low(h, b + j, low, is_low.right)).trans(same_item(w, h.space.words, found.left.symm, found.right.symm, is_low.right, growing_has_item(w, h, b, i, low)))
     } else {
-        cong(λ (x: u64) => Native::Owning::InHeap::item_in(w, x, k), _, _, at_high(h, b + j, low)).trans(nothing_there(w, k))
+        cong_fn(λ (x: u64) => Native::Owning::InHeap::item_in(w, x, k), at_high(h, b + j, low)).trans(nothing_there(w, k))
     }
 }
 
@@ -259,8 +259,8 @@ theorem growing_put_item_is(
         have found := from_start_is(w, b, i, is_low.left);
         have old: h.at(b + j) = at(ws, (b + j).to_nat(), is_low.right) := at_low(h, b + j, low, is_low.right);
         have same_ :=
-            cong(λ (ws: List<u64>) => Space { words: ws, linux: h.space.linux }, _, _, same_put(w, ws, x, found.left.symm, found.right.symm, is_low.right, growing_has_item(w, h, b, i, low)));
-        cong(λ (y: u64) => Growing::put(h, b + j, Native::Owning::InHeap::with_item(w, y, k, x)), _, _, old).trans(put_in_low(h, b + j, _, low, is_low.right).trans(same_with(h, same_, _, _)))
+            cong_fn(λ (ws: List<u64>) => Space { words: ws, linux: h.space.linux }, same_put(w, ws, x, found.left.symm, found.right.symm, is_low.right, growing_has_item(w, h, b, i, low)));
+        cong_fn(λ (y: u64) => Growing::put(h, b + j, Native::Owning::InHeap::with_item(w, y, k, x)), old).trans(put_in_low(h, b + j, _, low, is_low.right).trans(same_with(h, same_, _, _)))
     } else {
         put_in_high(h, b + j, _, low)
     }

@@ -9,7 +9,7 @@ struct String {
 }
 
 namespace String {
-    theorem of_chars({ s, t: String }, same: s.chars = t.chars): s = t { cong(String::mk, _, _, same) }
+    theorem of_chars({ s, t: String }, same: s.chars = t.chars): s = t { cong_fn(String::mk, same) }
 
     fn append as ++ (s, t: String) → String { String::mk(s.chars ++ t.chars) }
 

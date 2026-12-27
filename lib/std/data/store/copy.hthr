@@ -114,12 +114,12 @@ fn capacity<V>(s: SlotStore<V>) → ℕ { s.slots.len() }
 theorem free_length<V>(n: ℕ): capacity(frees<V>(n)) = n {
     match n {
         0 => Refl(),
-        k + 1 with (ih) => cong(λ (i: ℕ) => Succ(i), capacity(frees<V>(k)), k, ih),
+        k + 1 with (ih) => cong_fn(λ (i: ℕ) => Succ(i), ih),
     }
 }
 
 theorem frees_inj<V>(x, y: ℕ, e: frees<V>(x) = frees<V>(y)): x = y {
-    Eq::trans(free_length<V>(x), cong(capacity<V>, frees<V>(x), frees<V>(y), e).trans(free_length<V>(y)))
+    Eq::trans(free_length<V>(x), cong_fn(capacity<V>, e).trans(free_length<V>(y)))
 }
 
 // Number fixed-width byte strings by bounded naturals. A decoder can
@@ -168,7 +168,7 @@ theorem overflow(x, y: ℕ, h: x <= y, e: x = Succ(y)): Empty { by omega }
 fn sizes<V>(s: Stored<SlotStore<V>>, i: ℕ) → ℕ { capacity(s.read(i)) }
 
 theorem too_large<V>(s: Stored<SlotStore<V>>, b: Bound(sizes(s), s.limit)): Empty {
-    overflow(sizes(s, s.write_code(frees<V>(Succ(b.high)))), b.high, b.covers(s.write_code(frees<V>(Succ(b.high))), s.sized(frees<V>(Succ(b.high)))), cong(capacity<V>, s.read(s.write_code(frees<V>(Succ(b.high)))), frees<V>(Succ(b.high)), s.round(frees<V>(Succ(b.high)))).trans(free_length<V>(Succ(b.high))))
+    overflow(sizes(s, s.write_code(frees<V>(Succ(b.high)))), b.high, b.covers(s.write_code(frees<V>(Succ(b.high))), s.sized(frees<V>(Succ(b.high)))), cong_fn(capacity<V>, s.round(frees<V>(Succ(b.high)))).trans(free_length<V>(Succ(b.high))))
 }
 
 theorem no_codec<V>(s: Stored<SlotStore<V>>): Empty { too_large(s, bounded(s.limit, sizes(s))) }
@@ -184,7 +184,7 @@ fn clone_value<V>(c: DataExactClone<V>, s: Slot<V>) → Slot<V> {
 
 theorem clone_value_eq<V>(c: DataExactClone<V>, s: Slot<V>): clone_value(c, s) = s {
     match s {
-        Live(g, v) => cong(λ (w: V) => Live(g, w), c.clone(v), v, c.clone_same(v)),
+        Live(g, v) => cong_fn(λ (w: V) => Live(g, w), c.clone_same(v)),
         Free(g) => Refl(),
     }
 }
@@ -197,7 +197,7 @@ theorem clone_slots<V>(c: DataExactClone<V>, xs: List<Slot<V>>): xs.map(clone_va
     match xs {
         [] => Refl(),
         [x, ..t] with (ih) =>
-            binary(λ (v: Slot<V>, l: List<Slot<V>>) => [v, ..l], clone_value(c, x), x, t.map(clone_value(c)), t, clone_value_eq(c, x), ih),
+            cong_args(λ (v: Slot<V>, l: List<Slot<V>>) => [v, ..l], clone_value_eq(c, x), ih),
     }
 }
 
@@ -206,7 +206,7 @@ fn clone_store<V>(c: DataExactClone<V>, s: SlotStore<V>) → SlotStore<V> { Slot
 theorem clone_store_eq<V>(c: DataExactClone<V>, s: SlotStore<V>): clone_store(c, s) = s {
     match s {
         SlotStore::mk(xs) =>
-            cong(λ (l: List<Slot<V>>) => SlotStore::mk(l), xs.map(clone_value(c)), xs, clone_slots(c, xs)),
+            cong_fn(λ (l: List<Slot<V>>) => SlotStore::mk(l), clone_slots(c, xs)),
     }
 }
 

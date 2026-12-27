@@ -29,7 +29,7 @@ theorem same_bind<A, B>(
     match t generalizing (u) {
         Pure(a) => λ (h: u = Pure(a)) => { rw(h); next(a) },
         Ask(r, k) with (ih) =>
-            λ (p: TacSame(Ask<A>(r, k), u)) => SameAsk::mk<B>(λ (x: Resp(r)) => bind(p.next(x), g), cong(λ (v: Tac<A>) => bind(v, g), u, Ask<A>(r, p.next), p.at), λ (x: Resp(r)) => ih(x, p.next(x), p.sub(x))),
+            λ (p: TacSame(Ask<A>(r, k), u)) => SameAsk::mk<B>(λ (x: Resp(r)) => bind(p.next(x), g), cong_fn(λ (v: Tac<A>) => bind(v, g), p.at), λ (x: Resp(r)) => ih(x, p.next(x), p.sub(x))),
     }
 }
 

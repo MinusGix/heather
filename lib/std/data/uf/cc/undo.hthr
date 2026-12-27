@@ -106,7 +106,7 @@ namespace IncrementalCC {
             true => {
                 let ⟨u, made_u, same⟩ := app_inside(s, a, b, inside);
                 have one: (u, s.uf().n) = (t, i) := Option::some_inj(_, _, Eq::trans(made_u, made));
-                have first: u = t := cong(λ (p: IncrementalCC<R> × ℕ) => p.fst, _, _, one);
+                have first: u = t := cong_fn(λ (p: IncrementalCC<R> × ℕ) => p.fst, one);
                 rw(-first);
                 same
             },
@@ -125,9 +125,9 @@ namespace IncrementalCC {
             IncrementalCC::mk(forest, tables, saved) => match forest {
                 BacktrackUnionFind::mk(now, before) => {
                     have images: before = [s.forest.current, ..s.forest.saved] :=
-                        cong(λ (p: List<UfImage<R>> × List<CCTables>) => p.fst, _, _, h);
+                        cong_fn(λ (p: List<UfImage<R>> × List<CCTables>) => p.fst, h);
                     have rows: saved = [s.tables, ..s.saved] :=
-                        cong(λ (p: List<UfImage<R>> × List<CCTables>) => p.snd, _, _, h);
+                        cong_fn(λ (p: List<UfImage<R>> × List<CCTables>) => p.snd, h);
                     rw(images, rows);
                     Refl()
                 },
@@ -147,7 +147,7 @@ namespace CCRun {
             Watch(s, t, a, b, i, _) with (ih) => ih,
             Drain(s, t, _) with (ih) => ih,
             Tried(s, u, t, _, _) with (tried, ih) =>
-                ih.trans(cong(λ x => x.history(), _, _, s.undo_restore(u, tried))),
+                ih.trans(cong_fn(λ x => x.history(), s.undo_restore(u, tried))),
             Kept(s, u, t, _, _) with (kept, ih) => ih.trans(IncrementalCC::history_commit(kept)),
         }
     }

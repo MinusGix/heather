@@ -104,7 +104,7 @@ namespace ClassValues<R, V> {
 
     theorem get_of(values: List<V>, i: ℕ): of<R, V>(values).get(i) = values.get(i) {
         if inside: i < values.len() {
-            of<R, V>(values).get_inside(inside).trans(cong(values.get(), _, _, UnionFind::new_find(_, i, inside)))
+            of<R, V>(values).get_inside(inside).trans(cong_fn(values.get(), UnionFind::new_find(_, i, inside)))
         } else {
             have outside: values.len() <= i := by omega;
             of<R, V>(values).get_outside(outside).trans(nth_past_end(values, i, outside).symm)
@@ -167,7 +167,7 @@ namespace ClassValues<R, V> {
             Eq::trans(joined.get_set_other(v, in_t, one), {
                 if in_i: i < s.size() {
                     have new_i: i < t.size() := { rw(s.classes.size_add(a, b, reason)); in_i };
-                    joined.get_inside(new_i).trans(cong(s.values.get(), _, _, s.classes.add_other(reason, in_a, in_b, in_i, one)))
+                    joined.get_inside(new_i).trans(cong_fn(s.values.get(), s.classes.add_other(reason, in_a, in_b, in_i, one)))
                 } else {
                     have outside: t.size() <= i := { rw(s.classes.size_add(a, b, reason)); by omega };
                     joined.get_outside(outside)

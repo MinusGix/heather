@@ -31,7 +31,7 @@ theorem swap_step<A>(xs, ys: List<A>, x: A): interleave([x, ..xs], ys) = [x, ..i
         [] => Refl(),
         [y, ..r] with (ih) => match xs {
             [] => Refl(),
-            [a, ..t] => cong(λ (l: List<A>) => [x, y, ..l], interleave([a, ..t], r), [a, ..interleave(r, t)], ih(t, a)),
+            [a, ..t] => cong_fn(λ (l: List<A>) => [x, y, ..l], ih(t, a)),
         },
     }
 }
@@ -40,7 +40,7 @@ theorem join_halves<A>(xs: List<A>): interleave(halves(xs).fst, halves(xs).snd) 
     match xs {
         [] => Refl(),
         [x, ..t] with (ih) =>
-            swap_step(halves(t).snd, halves(t).fst, x).trans(cong(λ (l: List<A>) => [x, ..l], interleave(halves(t).fst, halves(t).snd), t, ih)),
+            swap_step(halves(t).snd, halves(t).fst, x).trans(cong_fn(λ (l: List<A>) => [x, ..l], ih)),
     }
 }
 
@@ -52,7 +52,7 @@ theorem second_half<A>(xs: List<A>): array_alternate(tail(xs)) = halves(xs).snd 
 }
 
 theorem array_interleave<A>(xs: List<A>): interleave(array_alternate(xs), array_alternate(tail(xs))) = xs {
-    cong(interleave(array_alternate(xs)), array_alternate(tail(xs)), halves(xs).snd, second_half(xs)).trans(join_halves(xs))
+    cong_fn(interleave(array_alternate(xs)), second_half(xs)).trans(join_halves(xs))
 }
 
 fn twice(i: ℕ) → ℕ {
@@ -113,16 +113,16 @@ fn data_bits(n: ℕ) → ℕ × ℕ {
 theorem even_bits(i: ℕ): data_bits(twice(i)) = (0, i) {
     match i {
         0 => Refl(),
-        k + 1 with (ih) => cong(λ (p: ℕ × ℕ) => advance(advance(p)), data_bits(twice(k)), (0, k), ih),
+        k + 1 with (ih) => cong_fn(λ (p: ℕ × ℕ) => advance(advance(p)), ih),
     }
 }
 
-theorem odd_bits(i: ℕ): data_bits(Succ(twice(i))) = (1, i) { cong(advance, data_bits(twice(i)), (0, i), even_bits(i)) }
+theorem odd_bits(i: ℕ): data_bits(Succ(twice(i))) = (1, i) { cong_fn(advance, even_bits(i)) }
 
 theorem array_bits(i: ℕ):
     (data_bits(twice(i)).fst = 0) × (data_bits(Succ(twice(i))).fst = 1) × (data_bits(Succ(twice(i))).snd = i)
 {
-    (cong(λ (p: ℕ × ℕ) => p.fst, data_bits(twice(i)), (0, i), even_bits(i)), (cong(λ (p: ℕ × ℕ) => p.fst, data_bits(Succ(twice(i))), (1, i), odd_bits(i)), cong(λ (p: ℕ × ℕ) => p.snd, data_bits(Succ(twice(i))), (1, i), odd_bits(i))))
+    (cong_fn(λ (p: ℕ × ℕ) => p.fst, even_bits(i)), (cong_fn(λ (p: ℕ × ℕ) => p.fst, odd_bits(i)), cong_fn(λ (p: ℕ × ℕ) => p.snd, odd_bits(i))))
 }
 
 inductive DataNatMap<A> {
@@ -164,7 +164,7 @@ theorem left_exact<A>(
     h: Exact(MNode(Some(x), l, r), [y, ..t]),
     i: ℕ,
 ): at_key(l, i) = array_alternate(t).get(i) {
-    cong(branch(at_key(l), at_key(r)), (0, i), data_bits(twice(i)), even_bits(i)).trans(h(Succ(twice(i))).trans(array_alternate_nth(t, i).symm))
+    cong_fn(branch(at_key(l), at_key(r)), even_bits(i).symm).trans(h(Succ(twice(i))).trans(array_alternate_nth(t, i).symm))
 }
 
 theorem right_exact<A>(
@@ -172,7 +172,7 @@ theorem right_exact<A>(
     h: Exact(MNode(Some(x), l, r), [y, ..t]),
     i: ℕ,
 ): at_key(r, i) = array_alternate(tail(t)).get(i) {
-    cong(branch(at_key(l), at_key(r)), (1, i), data_bits(Succ(twice(i))), odd_bits(i)).trans(h(Succ(Succ(twice(i)))).trans(array_nth_tail(t, twice(i)).trans(array_alternate_nth(tail(t), i).symm)))
+    cong_fn(branch(at_key(l), at_key(r)), odd_bits(i).symm).trans(h(Succ(Succ(twice(i)))).trans(array_nth_tail(t, twice(i)).trans(array_alternate_nth(tail(t), i).symm)))
 }
 
 fn Correct<A>(m: DataNatMap<A>) → Sort { (xs: List<A>) → Exact(m, xs) → dense(m) = xs }
@@ -185,7 +185,7 @@ theorem nonempty_exact<A>(
     match xs {
         [] => λ (h: Exact(MNode(Some(x), l, r), [])) => Option::none_ne_some(x, h(0), _),
         [y, ..t] =>
-            λ (h: Exact(MNode(Some(x), l, r), [y, ..t])) => binary(λ (a: A, v: List<A>) => [a, ..v], x, y, interleave(dense(l), dense(r)), t, Option::some_inj(x, y, h(0)), binary(interleave<A>, dense(l), array_alternate(t), dense(r), array_alternate(tail(t)), il(array_alternate(t), left_exact(x, y, l, r, t, h)), ir(array_alternate(tail(t)), right_exact(x, y, l, r, t, h))).trans(array_interleave(t))),
+            λ (h: Exact(MNode(Some(x), l, r), [y, ..t])) => cong_args(λ (a: A, v: List<A>) => [a, ..v], Option::some_inj(x, y, h(0)), cong_args(interleave<A>, il(array_alternate(t), left_exact(x, y, l, r, t, h)), ir(array_alternate(tail(t)), right_exact(x, y, l, r, t, h))).trans(array_interleave(t))),
     }
 }
 

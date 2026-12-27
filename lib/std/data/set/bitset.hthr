@@ -230,7 +230,7 @@ theorem position_ne_cases(x, y: ℕ, ne: (x = y) → Empty):
     match nat_dec(a.block, b.block) {
         Inr(p) => Inl(p),
         Inl(p) =>
-            Inr((p, λ (q: a.offset = b.offset) => ne(Eq::trans(a.rebuild, binary(λ (i, j: ℕ) => block_start(i) + j, a.block, b.block, a.offset, b.offset, p, q).trans(b.rebuild))))),
+            Inr((p, λ (q: a.offset = b.offset) => ne(Eq::trans(a.rebuild, cong_args(λ (i, j: ℕ) => block_start(i) + j, p, q).trans(b.rebuild))))),
     }
 }
 
@@ -429,7 +429,7 @@ theorem count_lt_congr(s, t: BitSet, n: ℕ): (∀ i < n, s.has(i) = t.has(i)) �
     match n {
         0 => λ (h: ∀ i < 0, s.has(i) = t.has(i)) => Refl(),
         k + 1 with (ih) =>
-            λ (h: ∀ i < Succ(k), s.has(i) = t.has(i)) => binary(tally, s.has(k), t.has(k), count_lt(s, k), count_lt(t, k), h(k, last_index(k)), ih(λ (i: ℕ, p: i < k) => h(i, data_smaller(i, k, p)))),
+            λ (h: ∀ i < Succ(k), s.has(i) = t.has(i)) => cong_args(tally, h(k, last_index(k)), ih(λ (i: ℕ, p: i < k) => h(i, data_smaller(i, k, p)))),
     }
 }
 
@@ -455,7 +455,7 @@ fn Change(s, t: BitSet, x: ℕ) → Sort {
 }
 
 theorem count_last(s, t: BitSet, k: ℕ, p: Change(s, t, k)): count_lt(t, Succ(k)) = Succ(count_lt(s, Succ(k))) {
-    binary(tally, t.has(k), true, count_lt(t, k), count_lt(s, k), p.snd.fst, count_lt_congr(t, s, k, λ (i: ℕ, h: i < k) => p.snd.snd(i, BitSet::lt_ne(i, k, h)))).trans(next_eq(cong(λ (b: Bool) => tally(b, count_lt(s, k)), false, s.has(k), p.fst)))
+    cong_args(tally, p.snd.fst, count_lt_congr(t, s, k, λ (i: ℕ, h: i < k) => p.snd.snd(i, BitSet::lt_ne(i, k, h)))).trans(next_eq(cong_fn(λ (b: Bool) => tally(b, count_lt(s, k)), p.fst.symm)))
 }
 
 theorem count_change(s, t: BitSet, x, n: ℕ, p: Change(s, t, x)): x < n → count_lt(t, n) = Succ(count_lt(s, n)) {
@@ -464,7 +464,7 @@ theorem count_change(s, t: BitSet, x, n: ℕ, p: Change(s, t, x)): x < n → cou
         k + 1 with (ih) => λ (h: x < Succ(k)) => match nat_dec(x, k) {
             Inl(e) => count_last(s, t, k, J(λ (a: ℕ, q: x = a) => Change(s, t, a), p, e)),
             Inr(ne) =>
-                binary(tally, t.has(k), s.has(k), count_lt(t, k), Succ(count_lt(s, k)), p.snd.snd(k, λ (e: k = x) => ne(e)), ih(BitSet::before(x, k, h, ne))).trans(tally_step(s.has(k), count_lt(s, k))),
+                cong_args(tally, p.snd.snd(k, λ (e: k = x) => ne(e)), ih(BitSet::before(x, k, h, ne))).trans(tally_step(s.has(k), count_lt(s, k))),
         },
     }
 }

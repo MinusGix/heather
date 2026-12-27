@@ -44,11 +44,11 @@ namespace BitVec {
     }
 
     theorem cons_bit_inj(n: ℕ, b: Bool, x, y: BitVec(n), e: BCons(n, b, x) = BCons(n, b, y)): x = y {
-        cong(λ (z: BitVec(Succ(n))) => z.drop_head(), BCons(n, b, x), BCons(n, b, y), e)
+        cong_fn(λ (z: BitVec(Succ(n))) => z.drop_head(), e)
     }
 
     theorem separate_bits(n: ℕ, x, y: BitVec(n), e: BCons(n, false, x) = BCons(n, true, y)): Empty {
-        impossible_ft(cong(λ (z: BitVec(Succ(n))) => z.get_or_zero(0), BCons(n, false, x), BCons(n, true, y), e))
+        impossible_ft(cong_fn(λ (z: BitVec(Succ(n))) => z.get_or_zero(0), e))
     }
 
     theorem heads_nodup(n: ℕ, xs: List<BitVec(n)>, h: NoDup(xs)): NoDup(both_heads(n, xs)) {

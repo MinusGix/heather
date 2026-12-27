@@ -73,14 +73,14 @@ theorem piece_written({ words, ws: List<u64> }, { at, size: ℕ }, long: ws.len(
     words.put_window(at, ws).part(at, size) = ws
         ∧ (∀ k: ℕ, k < at ∨ at + size <= k → words.put_window(at, ws).get(k) = words.get(k))
 {
-    ⟨Eq::trans(cong(λ (n: ℕ) => words.put_window(at, ws).part(at, n), _, _, long), List::written_here(words, ws, at, by omega)), λ k out => List::written_other(words, ws, at, k, by omega, match out {
+    ⟨Eq::trans(cong_fn(λ (n: ℕ) => words.put_window(at, ws).part(at, n), long), List::written_here(words, ws, at, by omega)), λ k out => List::written_other(words, ws, at, k, by omega, match out {
         Inl(before) => Inl(before),
         Inr(after) => Inr(by omega),
     })⟩
 }
 
 theorem put_same_part(words: List<u64>, at, size: ℕ): words.put_window(at, words.part(at, size)) = words {
-    Eq::trans(cong(λ (n: ℕ) => words.put_window(at, words.drop(at).take(n)), _, _, window_width(at, size)), put_window_window(words, at, at + size))
+    Eq::trans(cong_fn(λ (n: ℕ) => words.put_window(at, words.drop(at).take(n)), window_width(at, size)), put_window_window(words, at, at + size))
 }
 
 theorem took_piece(
@@ -105,7 +105,7 @@ theorem took_piece(
                     have low := nth_some_below(ps, i, p, at);
                     by omega
                 });
-                (Untouched::mk(words.trans(cong(λ (r: Room<Alone(p.count), p.count>) => h.space.words.put_window(p.start, r.pages.words), _, _, says.left).trans(Eq::trans(cong(λ (ws: List<u64>) => h.space.words.put_window(p.start, ws), _, _, mine.here), put_same_part(h.space.words, p.start, p.size())))), long, linux), says.right.right)
+                (Untouched::mk(words.trans(cong_fn(λ (r: Room<Alone(p.count), p.count>) => h.space.words.put_window(p.start, r.pages.words), says.left).trans(Eq::trans(cong_fn(λ (ws: List<u64>) => h.space.words.put_window(p.start, ws), mine.here), put_same_part(h.space.words, p.start, p.size())))), long, linux), says.right.right)
             },
             Some(b) => {
                 let f: Fresh(p.count, p.heap, n.to_nat(), b.to_nat(), room) := says;
@@ -126,12 +126,12 @@ theorem took_piece(
                     free: f.free,
                     right: λ d => match eq_dec(d, b.to_nat()) {
                         Inl(same) =>
-                            cong(f.now.block, _, _, same).trans(f.here).trans(choose_here(Some(f.found), p.heap.block(d), same).symm),
+                            cong_fn(f.now.block, same).trans(f.here).trans(choose_here(Some(f.found), p.heap.block(d), same).symm),
                         Inr(not) => f.others(d, not).trans(choose_other(Some(f.found), p.heap.block(d), not).symm),
                     },
                     held: {
                         rw(words, long);
-                        held.changed(i, p, q, at, Refl(), Refl(), _, here.trans(cong(λ (r: Room<Alone(p.count), p.count>) => r.pages.words, _, _, f.same.symm)), others)
+                        held.changed(i, p, q, at, Refl(), Refl(), _, here.trans(cong_fn(λ (r: Room<Alone(p.count), p.count>) => r.pages.words, f.same.symm)), others)
                     },
                     long: long,
                     linux: linux
@@ -170,11 +170,11 @@ theorem Growing::on_piece_right(
     have ⟨first, linux⟩ := Space::on_first(h.space, start, size, h.has(t.there), f);
     have after := h.on_words(start, size, t.there, f, keeps);
     have both: f(part, Space::part_len(h.space, start, size, h.has(t.there))) = (took.fst, took.snd.pages.words) :=
-        piece_take_is(part, p.count, n, t.region, _).trans(cong(λ (r: Room<Alone(p.count), p.count>) => (Room::take(r, n).fst, Room::take(r, n).snd.pages.words), _, _, piece_is(p.heap.room, part, t.region, _, words)));
-    have same_first: got.fst = took.fst := first.trans(cong(λ (x: Option<u64> × List<u64>) => x.fst, _, _, both));
+        piece_take_is(part, p.count, n, t.region, _).trans(cong_fn(λ (r: Room<Alone(p.count), p.count>) => (Room::take(r, n).fst, Room::take(r, n).snd.pages.words), piece_is(p.heap.room, part, t.region, _, words)));
+    have same_first: got.fst = took.fst := first.trans(cong_fn(λ (x: Option<u64> × List<u64>) => x.fst, both));
     have same_words: got.snd.space.words = h.space.words.put_window(p.start, took.snd.pages.words) :=
-        after.trans(cong(λ (x: Option<u64> × List<u64>) => h.space.words.put_window(start.to_nat(), x.snd), _, _, both).trans(cong(λ (k: ℕ) => h.space.words.put_window(k, took.snd.pages.words), _, _, is)));
-    took_piece(held, i, p, at, start, is, fits, n, got, took.snd, eq_subst_l(λ (r: Option<u64>) => TakeSays(p.count, p.heap, n, r, took.snd), same_first, State::take_says(p.heap, n)), same_words, Refl(), linux, Room::take_long(p.heap.room, n).trans(Eq::trans(cong(λ (ws: List<u64>) => ws.len(), _, _, words), part_long.trans(big))))
+        after.trans(cong_fn(λ (x: Option<u64> × List<u64>) => h.space.words.put_window(start.to_nat(), x.snd), both).trans(cong_fn(λ (k: ℕ) => h.space.words.put_window(k, took.snd.pages.words), is)));
+    took_piece(held, i, p, at, start, is, fits, n, got, took.snd, eq_subst_l(λ (r: Option<u64>) => TakeSays(p.count, p.heap, n, r, took.snd), same_first, State::take_says(p.heap, n)), same_words, Refl(), linux, Room::take_long(p.heap.room, n).trans(Eq::trans(cong_fn(λ (ws: List<u64>) => ws.len(), words), part_long.trans(big))))
 }
 
 theorem Growing::take_from_right(
@@ -210,7 +210,7 @@ theorem look_in(
             0 => {
                 have is: r = p := Option::some_inj(_, _, at);
                 rw(is);
-                look_here(p, rest, p.start + c, by omega).trans(cong(p.heap.block, _, _, (by omega: p.start + c - p.start = c)))
+                look_here(p, rest, p.start + c, by omega).trans(cong_fn(p.heap.block, (by omega: p.start + c - p.start = c)))
             },
             i + 1 => {
                 have ⟨first, before⟩ := order;
@@ -262,7 +262,7 @@ fn Gave::block(
     g: Gave(h, ps, i, p, n, b, after),
 ) → Block(h, ps, n, b, after) {
     have same_len: ps.replace(i, g.q).len() = ps.len() := length_replace(_, _, _);
-    have same_long: after.long.to_nat() = h.long.to_nat() := cong(λ (x: u64) => x.to_nat(), _, _, g.long);
+    have same_long: after.long.to_nat() = h.long.to_nat() := cong_fn(λ (x: u64) => x.to_nat(), g.long);
     Block {
         qs: ps.replace(i, g.q),
         held: g.held,
@@ -363,7 +363,7 @@ theorem refuse_next(
         Inr(from) => {
             have is: i = k := by omega;
             have same: p = q :=
-                Option::some_inj(_, _, at.symm.trans(cong(λ (i: ℕ) => ps.get(i), _, _, is.symm).trans(there)));
+                Option::some_inj(_, _, at.symm.trans(cong_fn(λ (i: ℕ) => ps.get(i), is.symm).trans(there)));
             eq_subst_r(λ (q: Piece) => Nowhere(q.count, q.heap, n), same, no)
         },
     }

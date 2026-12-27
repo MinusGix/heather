@@ -41,7 +41,7 @@ namespace Automaton {
                 if piece.kind.is_blank() {
                     ih(_, _)
                 } else {
-                    cong(λ k => Succ(k), _, _, ih(_, _))
+                    cong_fn(λ k => Succ(k), ih(_, _))
                 }
             },
         }
@@ -79,7 +79,7 @@ namespace Automaton {
     theorem piece::any_proof(
         text: List<u8>, n, from: u64, ends_value: Bool, fits: n.to_nat() <= text.len(), h, here: from < n,
     ): piece(text, n, from, ends_value, fits, h) = piece(text, n, from, ends_value, fits, here) {
-        cong(λ here => piece(text, n, from, ends_value, fits, here), _, _, le_unique(_, _, h, here))
+        cong_fn(λ here => piece(text, n, from, ends_value, fits, here), le_unique(_, _, h, here))
     }
 
     // One step of `count`: either nesting exceeds 64, or we advance past one piece.
@@ -108,7 +108,7 @@ namespace Automaton {
     } {
         match chars {
             [] => {
-                have same: from.to_nat() = n.to_nat() := cong(λ (w: u64) => w.to_nat(), _, _, left.over(fits));
+                have same: from.to_nat() = n.to_nat() := cong_fn(λ (w: u64) => w.to_nat(), left.over(fits));
                 false_elim(by omega)
             },
             [c, ..rest] => {
@@ -120,7 +120,7 @@ namespace Automaton {
                         have ⟨its_kind, ends, allowed⟩ := found;
                         have parts: Rest(text, n, from, [c, ..rest.take(len_)] ++ rest.drop(len_)) := {
                             have joined: [c, ..rest.take(len_)] ++ rest.drop(len_) = [c, ..rest] :=
-                                cong(λ xs => [c, ..xs], _, _, take_append_drop(rest, len_));
+                                cong_fn(λ xs => [c, ..xs], take_append_drop(rest, len_));
                             rw(joined);
                             left
                         };
@@ -132,7 +132,7 @@ namespace Automaton {
                             Nest::after_small(nest, piece(text, n, from, values.may_end(), fits, here).rule, room);
                         rw(its_kind) in after;
                         have blank_eq :=
-                            is_blank_is(piece(text, n, from, values.may_end(), fits, here).rule).trans(cong(Kind::is_blank, _, _, its_kind));
+                            is_blank_is(piece(text, n, from, values.may_end(), fits, here).rule).trans(cong_fn(Kind::is_blank, its_kind));
                         have next_acc_eq: (if ! is_blank(piece(text, n, from, values.may_end(), fits, here).rule) { acc + 1 } else { acc }).to_nat() + placed(0, pieces(rest.drop(len_), kind.then_in(values))).len() = acc.to_nat() + placed(0, pieces([c, ..rest], values)).len() := {
                             rw(cut, placed, blank_eq);
                             match kind.is_blank() {

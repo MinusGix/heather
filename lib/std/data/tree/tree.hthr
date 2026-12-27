@@ -90,7 +90,7 @@ namespace Tree {
         match tree {
             Leaf(value) => leaf_comm(value),
             Node(left, right) with (il, ir) =>
-                node_comm(fold(src, left), fold(src, right)).trans(binary(dst.node, hom(fold(src, left)), fold(dst, left), hom(fold(src, right)), fold(dst, right), il, ir)),
+                node_comm(fold(src, left), fold(src, right)).trans(cong_args(dst.node, il, ir)),
         }
     }
 }
@@ -107,26 +107,26 @@ fn combine_size(x, y: ℕ) → ℕ { Succ(total(x, y)) }
 theorem total_zero(x: ℕ): total(x, 0) = x {
     match x {
         0 => Refl(),
-        n + 1 with (ih) => cong(λ (v: ℕ) => Succ(v), total(n, 0), n, ih),
+        n + 1 with (ih) => cong_fn(λ (v: ℕ) => Succ(v), ih),
     }
 }
 
 theorem total_succ(x, y: ℕ): total(x, Succ(y)) = Succ(total(x, y)) {
     match x {
         0 => Refl(),
-        n + 1 with (ih) => cong(λ (v: ℕ) => Succ(v), total(n, Succ(y)), Succ(total(n, y)), ih),
+        n + 1 with (ih) => cong_fn(λ (v: ℕ) => Succ(v), ih),
     }
 }
 
 theorem total_comm(x, y: ℕ): total(x, y) = total(y, x) {
     match x {
         0 => total_zero(y),
-        n + 1 with (ih) => cong(λ (v: ℕ) => Succ(v), total(n, y), total(y, n), ih).trans(total_succ(y, n).symm),
+        n + 1 with (ih) => cong_fn(λ (v: ℕ) => Succ(v), ih).trans(total_succ(y, n).symm),
     }
 }
 
 theorem combine_swap(a, b, c, d: ℕ, h: a = b, k: c = d): combine_size(c, a) = combine_size(b, d) {
-    binary(combine_size, c, d, a, b, k, h).trans(cong(λ (v: ℕ) => Succ(v), total(d, b), total(b, d), total_comm(d, b)))
+    cong_args(combine_size, k, h).trans(cong_fn(λ (v: ℕ) => Succ(v), total_comm(d, b)))
 }
 
 namespace Tree {
@@ -173,7 +173,7 @@ namespace Tree {
     fn Rebuilt<A>(t: Tree<A>) → Sort { fold(rebuild_alg<A>(), t) = t }
 
     fn rebuild_elim<A>() → TreeElim<A>(Rebuilt<A>) {
-        TreeElim::mk(λ (a: A) => Refl(), λ (l: Tree<A>, r: Tree<A>, h: Rebuilt(l), k: Rebuilt(r)) => binary(λ (x: Tree<A>, y: Tree<A>) => Node(x, y), fold(rebuild_alg<A>(), l), l, fold(rebuild_alg<A>(), r), r, h, k))
+        TreeElim::mk(λ (a: A) => Refl(), λ (l: Tree<A>, r: Tree<A>, h: Rebuilt(l), k: Rebuilt(r)) => cong_args(λ (x: Tree<A>, y: Tree<A>) => Node(x, y), h, k))
     }
 
     theorem rebuild_id<A>(tree: Tree<A>): fold(rebuild_alg<A>(), tree) = tree {

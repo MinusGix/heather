@@ -75,7 +75,7 @@ namespace Utf8 {
         some: 0 < width(b, c, d, e),
         there: width(b, c, d, e).to_nat() <= bs.len(),
     ): encode_char(char(read(b, c, d, e))) = bs.take(width(b, c, d, e).to_nat()) {
-        cong(write, _, _, word_char(read(b, c, d, e), read_scalar(b, c, d, e, some))).trans(write_read(b, c, d, e, some).trans(begins_take(begins, _, width_small(b, c, d, e), there)))
+        cong_fn(write, word_char(read(b, c, d, e), read_scalar(b, c, d, e, some))).trans(write_read(b, c, d, e, some).trans(begins_take(begins, _, width_small(b, c, d, e), there)))
     }
 
     // If a text begins there, the table takes its first character.

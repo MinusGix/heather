@@ -163,7 +163,7 @@ theorem lines_in_pieces<R: WholeLines>(from: R):
                     Ok(t) => {
                         let rest := Read::all(after).fst;
                         have lines: texts_of([Ok(t), ..coming(after)]).flat_map(Text::lines) = t.lines() ++ rest.lines() :=
-                            cong(λ more => t.lines() ++ more, _, _, later);
+                            cong_fn(λ more => t.lines() ++ more, later);
                         match ends {
                             Inl(full) =>
                                 lines.trans(Reading::lines_then(t, rest.text, rest.trouble, full(rest.text).left, full(rest.text).right).symm),
@@ -175,7 +175,7 @@ theorem lines_in_pieces<R: WholeLines>(from: R):
                                 };
                                 have none: rest.lines() = [] := by rw(nothing);
                                 rw(none) in lines;
-                                lines.trans(append_nil(t.lines()).trans(cong(λ (r: Reading) => r.lines(), _, _, read.symm)))
+                                lines.trans(append_nil(t.lines()).trans(cong_fn(λ (r: Reading) => r.lines(), read.symm)))
                             },
                         }
                     },
@@ -350,7 +350,7 @@ theorem Blocks::come<R: Read>(from: Blocks<R>):
                 (None, _) => ⟨h.left.symm, h.right.symm⟩,
                 (Some(piece), after) => match piece {
                     Ok(block) =>
-                        ⟨h.left.trans(cong(λ more => block.lines() ++ more, _, _, later.left.symm)).symm, later.right.trans(h.right.left.symm)⟩,
+                        ⟨h.left.trans(cong_fn(λ more => block.lines() ++ more, later.left.symm)).symm, later.right.trans(h.right.left.symm)⟩,
                     Err(why) => ⟨h.left.symm, h.right.left.symm⟩,
                 },
             }

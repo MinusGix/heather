@@ -931,7 +931,7 @@ theorem few_live(
     have count := nodup_sub_len(_, _, distinct, small);
     rw(len_map(here, λ (e: AllocEntry) => e.loc.number()), len_range(k)) in count;
     have same: LiveRange::live(AllocEntry::ranges(ys), p) = here.len() :=
-        cong(λ (xs: List<LiveRange>) => xs.len(), _, _, filter_map(ys, λ (e: AllocEntry) => e.range, LiveRange::lives_at(p))).trans(len_map(here, λ (e: AllocEntry) => e.range));
+        cong_fn(λ (xs: List<LiveRange>) => xs.len(), filter_map(ys, λ (e: AllocEntry) => e.range, LiveRange::lives_at(p))).trans(len_map(here, λ (e: AllocEntry) => e.range));
     rw(same);
     count
 }

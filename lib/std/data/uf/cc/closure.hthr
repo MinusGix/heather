@@ -183,7 +183,7 @@ namespace IncrementalCC {
         one: s.root(a) = s.root(b),
     ): s.union(a, b, reason) = s {
         have no: s.uf().link_needed(a, b) = false := by ground(link_needed(right, in_a, in_b), one);
-        cong(s.union_if(a, b, reason), _, _, no)
+        cong_fn(s.union_if(a, b, reason), no)
     }
 
     theorem union_joined<R>(
@@ -194,7 +194,7 @@ namespace IncrementalCC {
         in_b: b < n,
         apart: ¬(s.root(a) = s.root(b)),
     ): s.union(a, b, reason) = s.join(a, b, reason) {
-        cong(s.union_if(a, b, reason), _, _, link_needed(right, in_a, in_b).mpr(apart))
+        cong_fn(s.union_if(a, b, reason), link_needed(right, in_a, in_b).mpr(apart))
     }
 
     theorem merge_matched<R>(
@@ -257,7 +257,7 @@ namespace IncrementalCC {
                         Inr(⟨j, hit, one⟩)
                     }));
                     if one: i = j {
-                        ⟨settled(cong(find, _, _, one)), step_none(n, s)⟩
+                        ⟨settled(cong_fn(find, one)), step_none(n, s)⟩
                     } else {
                         rw(merge_matched(right, derive, i, j, is, is_y, in_l, in_r, in_f, in_a, at_f, at_a));
                         if together: find(i) = find(j) {
@@ -448,7 +448,7 @@ namespace IncrementalCC {
         let ⟨j, at_x, one⟩ := all_settled(right, none, is_x);
         let ⟨k, at_y, two⟩ := all_settled(right, none, is_y);
         have same: j = k :=
-            Option::some_inj(_, _, Eq::trans(at_x, cong(λ f => s.tables.lookup(f, s.root(x.arg)), _, _, fns).trans(cong(λ f => s.tables.lookup(s.root(y.fn_id), f), _, _, args).trans(at_y))));
+            Option::some_inj(_, _, Eq::trans(at_x, cong_fn(λ f => s.tables.lookup(f, s.root(x.arg)), fns).trans(cong_fn(λ f => s.tables.lookup(s.root(y.fn_id), f), args).trans(at_y))));
         rw(same) in one;
         Eq::trans(one, two)
     }
@@ -466,7 +466,7 @@ namespace IncrementalCC {
                 None => 0,
                 Some(k) => s.uf().find(k),
             };
-            cong(read, _, _, hit).trans(one)
+            cong_fn(read, hit).trans(one)
         }
     }
 
@@ -506,7 +506,7 @@ namespace IncrementalCC {
     theorem right_new<R>(atoms: ℕ): Right(atoms, IncrementalCC::new<R>(atoms), [], []) {
         have none: (∀ i: ℕ, MEmpty<CCApp>.get(i) = None) := λ i => DataNatMap::get_empty<CCApp>(i);
         have free: (∀ l, r: ℕ, IncrementalCC::new<R>(atoms).tables.lookup(l, r) = None) := λ l r => {
-            cong(λ (o: Option<DataNatMap<ℕ>>) => o.unwrap_or(MEmpty).get(r), _, _, DataNatMap::get_empty<DataNatMap<ℕ>>(l)).trans(DataNatMap::get_empty<ℕ>(r))
+            cong_fn(λ (o: Option<DataNatMap<ℕ>>) => o.unwrap_or(MEmpty).get(r), DataNatMap::get_empty<DataNatMap<ℕ>>(l)).trans(DataNatMap::get_empty<ℕ>(r))
         };
         have no_app: (∀ i: ℕ, ∀ x: CCApp, IncrementalCC::new<R>(atoms).tables.app(i) = Some(x) → Empty) :=
             λ i x is_x => Option::none_ne_some(x, Eq::trans(none(i), is_x), Empty);

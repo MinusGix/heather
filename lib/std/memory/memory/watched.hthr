@@ -92,7 +92,7 @@ theorem Watched::taken<M: Remembers>(
     match r {
         None => NoBlock::mk(Watched::Now::mk(t.now, now.noted), t.why),
         Some(b) =>
-            NewBlock::mk(t.found, t.long, t.free, Watched::Now::mk(t.now, cong(λ (l: List<Ask>) => [Ask::took(n.to_nat()), ..l], _, _, now.noted))),
+            NewBlock::mk(t.found, t.long, t.free, Watched::Now::mk(t.now, cong_fn(λ (l: List<Ask>) => [Ask::took(n.to_nat()), ..l], now.noted))),
     }
 }
 
@@ -101,7 +101,7 @@ instance<M: Remembers> Remembers<Watched<M>> {
     Now := λ s log h bs => Watched::Now(s, log, h, bs),
     Short := λ s h log => M.Short(s.memory, h.memory, log),
     taken := λ s log h bs now n => Watched::taken(s, log, h, bs, now, n, _, _, M.taken(s.memory, log, h.memory, bs, now.inside, n)),
-    given := λ s log h bs now b n ws had long => Watched::Now::mk(M.given(s.memory, log, h.memory, bs, now.inside, b, n, ws, had, long), cong(λ (l: List<Ask>) => [Ask::gave(n.to_nat()), ..l], _, _, now.noted)),
+    given := λ s log h bs now b n ws had long => Watched::Now::mk(M.given(s.memory, log, h.memory, bs, now.inside, b, n, ws, had, long), cong_fn(λ (l: List<Ask>) => [Ask::gave(n.to_nat()), ..l], now.noted)),
     read := λ s log h bs now b i ws had low => M.read(s.memory, log, h.memory, bs, now.inside, b, i, ws, had, low),
     written := λ s log h bs now b i x ws had low => Watched::Now::mk(M.written(s.memory, log, h.memory, bs, now.inside, b, i, x, ws, had, low), now.noted),
     seen := λ s log h bs now b n ws had less R f => M.seen(s.memory, log, h.memory, bs, now.inside, b, n, ws, had, less, R, f),

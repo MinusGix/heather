@@ -456,7 +456,7 @@ namespace Growing {
             true =>
                 (true, Growing::mk(space, h.long + 512 * count, grown_long(h.known, longer(h.small, few, low).left, says), longer(h.small, few, low).right)),
             false =>
-                (false, Growing::mk(space, h.long, Eq::trans(h.known, cong(λ (ws: List<u64>) => ws.len(), _, _, says.left)), h.small)),
+                (false, Growing::mk(space, h.long, Eq::trans(h.known, cong_fn(λ (ws: List<u64>) => ws.len(), says.left)), h.small)),
         }
     }
 

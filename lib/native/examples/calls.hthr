@@ -40,5 +40,5 @@ theorem nothing_else(
     a, b, c: u64,
     h: Native::Returns(both_of)(twice::native.routine, (a, (b, ())), Inl((c, ()))),
 ): c = twice(a, b) {
-    cong(word_of, _, _, Native::returns_one_way(both_of)(twice::native.routine, _, _, _, h, on_words(a, b)))
+    cong_fn(word_of, Native::returns_one_way(both_of)(twice::native.routine, _, _, _, h, on_words(a, b)))
 }

@@ -37,7 +37,7 @@ theorem or_none(b: Bool): (b || false) = b {
 
 theorem divided_same(ps: List<u64>, n: u64): divided_in(ps, n) = divided(Vec::mk(ps), n) {
     let f: u64 → Bool := λ (p: u64) => n % p == 0;
-    or_none(_).symm.trans(Loop::each_same(divided_in::loop(n), Refl(), λ rest found => found || rest.any(f), λ p rest found => Eq::trans(found_one(f(p), found, rest.any(f)), cong(λ (b: Bool) => found || b, _, _, any_next(p, rest, f))), ps, false))
+    or_none(_).symm.trans(Loop::each_same(divided_in::loop(n), Refl(), λ rest found => found || rest.any(f), λ p rest found => Eq::trans(found_one(f(p), found, rest.any(f)), cong_fn(λ (b: Bool) => found || b, any_next(p, rest, f))), ps, false))
 }
 
 // # What is printed
@@ -130,7 +130,7 @@ theorem none_yet: Vec::new<u64>() = Vec::mk([]) { Refl() }
 
 theorem print_primes_is(limit: u64, out: Output): print_primes(out, limit) = all_rounds(limit, out).fst {
     rw(print_primes);
-    cong(λ (v: Vec<u64>) => print_primes::loop(limit).run((0, (out, v))).fst, _, _, none_yet)
+    cong_fn(λ (v: Vec<u64>) => print_primes::loop(limit).run((0, (out, v))).fst, none_yet)
 }
 
 // What is left to do from round `k` on ends as the whole.
@@ -285,7 +285,7 @@ theorem Along::prints<M: Remembers>(
         true => {
             let a: Going(s, limit, out0, limit.to_nat(), h, out, v) := a;
             rw(print_primes_is);
-            cong(λ (all: Output × Vec<u64>) => all.fst, _, _, a.ends)
+            cong_fn(λ (all: Output × Vec<u64>) => all.fst, a.ends)
         },
     }
 }

@@ -142,7 +142,7 @@ namespace Native {
     theorem crossed_out(a, b, x: ℕ): (a - b) * x + b * x = (b - a) * x + a * x {
         calc {
             (a - b) * x + b * x = (a - b + b) * x := by ring,
-            _ = (b - a + a) * x := cong(λ k => k * x, _, _, (by omega: a - b + b = b - a + a)),
+            _ = (b - a + a) * x := cong_fn(λ k => k * x, (by omega: a - b + b = b - a + a)),
             _ = (b - a) * x + a * x := by ring,
         }
     }

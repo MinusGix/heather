@@ -59,7 +59,7 @@ namespace Trie<K: Route, V: Type> {
         have value: t.get(p).map(λ g => g.snd) = Some(e.snd) := {
             rw(-home) in h;
             rw(-home);
-            Eq::trans(same(e.fst), cong(λ o => o.map(λ g => g.snd), _, _, h))
+            Eq::trans(same(e.fst), cong_fn(λ o => o.map(λ g => g.snd), h))
         };
         have key: (∀ g: K × V, t.get(p) = Some(g) → g.fst = e.fst) :=
             λ g found => K.path_inj(g.fst, e.fst, Eq::trans(ht(p, g, found), home));

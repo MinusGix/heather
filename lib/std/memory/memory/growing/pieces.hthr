@@ -135,11 +135,11 @@ theorem look_before(p: Piece, rest: List<Piece>, b: ℕ, before: ¬(p.start <= b
 
 theorem choose_here<A>({ d, c: ℕ }, x, y: A, is: d = c): (if same(d, c) { x } else { y }) = x {
     rw(is);
-    cong(λ (t: Bool) => if t { x } else { y }, _, _, same_self(c))
+    cong_fn(λ (t: Bool) => if t { x } else { y }, same_self(c))
 }
 
 theorem choose_other<A>({ d, c: ℕ }, x, y: A, not: ¬(d = c)): (if same(d, c) { x } else { y }) = y {
-    cong(λ (t: Bool) => if t { x } else { y }, _, _, not_true(_, λ e => not(same_sound(d, c, e))))
+    cong_fn(λ (t: Bool) => if t { x } else { y }, not_true(_, λ e => not(same_sound(d, c, e))))
 }
 
 // # One of them changes
@@ -167,11 +167,11 @@ theorem look_changed(
                 match le_dec(p.start, b) {
                     Inl(from) => {
                         have here: look([q, ..rest])(b) = q.heap.block(b - p.start) :=
-                            look_here(q, rest, b, by omega).trans(cong(λ (n: ℕ) => q.heap.block(b - n), _, _, start));
+                            look_here(q, rest, b, by omega).trans(cong_fn(λ (n: ℕ) => q.heap.block(b - n), start));
                         Eq::trans(here, Eq::trans(right(b - p.start), match eq_dec(b, p.start + c) {
                             Inl(same) => {
                                 rw(choose_here(now, p.heap.block(b - p.start), (by omega: b - p.start = c)));
-                                cong(look([p, ..rest]).with (p.start + c, now), _, _, same).trans(Contents::here(_, _, now))
+                                cong_fn(look([p, ..rest]).with (p.start + c, now), same).trans(Contents::here(_, _, now))
                             },
                             Inr(not) => {
                                 have other: ¬(b - p.start = c) := λ is => not(by omega);

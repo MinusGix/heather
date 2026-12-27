@@ -41,7 +41,7 @@ theorem nth_pairwise<A, B, C>(f: A → B → C, xs: List<A>, ys: List<B>, i: ℕ
             [] => λ _ q => Option::none_ne_some(_, q, _),
             [b, ..ys] => match i {
                 0 =>
-                    λ p q => cong_fn(λ v => Some(v), binary(f, _, _, _, _, Option::some_inj(_, _, p), Option::some_inj(_, _, q))),
+                    λ p q => cong_fn(λ v => Some(v), cong_args(f, Option::some_inj(_, _, p), Option::some_inj(_, _, q))),
                 i + 1 => λ p q => rest(ys, i, p, q),
             },
         },

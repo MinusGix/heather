@@ -314,7 +314,7 @@ namespace BitVec {
         let z := iadd(x.to_int(), y.to_int());
         let a := of_int(x.to_int(), n := Succ(k));
         let b := of_int(y.to_int(), n := Succ(k));
-        to_int_of_rep(k, x.add(y), z, h, of_int_add(Succ(k), x.to_int(), y.to_int()).trans(binary(λ (u, v: BitVec(Succ(k))) => u.add(v), a, x, b, y, of_int_to_int(k, x), of_int_to_int(k, y))))
+        to_int_of_rep(k, x.add(y), z, h, of_int_add(Succ(k), x.to_int(), y.to_int()).trans(cong_args(λ (u, v: BitVec(Succ(k))) => u.add(v), of_int_to_int(k, x), of_int_to_int(k, y))))
     }
 
     theorem to_int_sub_of_fits(
@@ -324,7 +324,7 @@ namespace BitVec {
         let z := isub(x.to_int(), y.to_int());
         let a := of_int(x.to_int(), n := Succ(k));
         let b := of_int(y.to_int(), n := Succ(k));
-        to_int_of_rep(k, x.sub(y), z, h, of_int_sub(Succ(k), x.to_int(), y.to_int()).trans(binary(λ (u, v: BitVec(Succ(k))) => u.sub(v), a, x, b, y, of_int_to_int(k, x), of_int_to_int(k, y))))
+        to_int_of_rep(k, x.sub(y), z, h, of_int_sub(Succ(k), x.to_int(), y.to_int()).trans(cong_args(λ (u, v: BitVec(Succ(k))) => u.sub(v), of_int_to_int(k, x), of_int_to_int(k, y))))
     }
 
     theorem to_int_mul_of_fits(
@@ -334,7 +334,7 @@ namespace BitVec {
         let z := imul(x.to_int(), y.to_int());
         let a := of_int(x.to_int(), n := Succ(k));
         let b := of_int(y.to_int(), n := Succ(k));
-        to_int_of_rep(k, x.mul(y), z, h, of_int_mul(Succ(k), x.to_int(), y.to_int()).trans(binary(λ (u, v: BitVec(Succ(k))) => u.mul(v), a, x, b, y, of_int_to_int(k, x), of_int_to_int(k, y))))
+        to_int_of_rep(k, x.mul(y), z, h, of_int_mul(Succ(k), x.to_int(), y.to_int()).trans(cong_args(λ (u, v: BitVec(Succ(k))) => u.mul(v), of_int_to_int(k, x), of_int_to_int(k, y))))
     }
 }
 

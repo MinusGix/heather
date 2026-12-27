@@ -193,7 +193,7 @@ theorem filter_cons_cong<A>(
     p: A → Bool, h: A, ys, zs: List<A>,
     e: ys.filter(p) = zs.filter(p),
 ): [h, ..ys].filter(p) = [h, ..zs].filter(p) {
-    cong(filter_step(p(h), h), ys.filter(p), zs.filter(p), e)
+    cong_fn(filter_step(p(h), h), e)
 }
 
 namespace InsertionSort {

@@ -128,7 +128,7 @@ theorem EGraph::same_class_sound<Op, R, A>(
     i, j: ℕ,
     h: g.same_class(i, j),
 ): den(i) = den(j) {
-    Eq::trans(valid(i), cong<ℕ, A>(den, g.find(i), g.find(j), same_sound(g.find(i), g.find(j), h)).trans(valid(j)))
+    Eq::trans(valid(i), cong_fn<ℕ, A>(den, same_sound(g.find(i), g.find(j), h)).trans(valid(j)))
 }
 
 theorem EGraph::pick_agrees<A>(den: ℕ → A, u, v, c: ℕ, h: den(u) = den(v), b: Bool):
@@ -136,7 +136,7 @@ theorem EGraph::pick_agrees<A>(den: ℕ → A, u, v, c: ℕ, h: den(u) = den(v),
 {
     match b {
         false => λ (p: false = true → c = v) => Refl(),
-        true => λ (p: true = true → c = v) => h.trans(cong(den, v, c, p(Refl()))),
+        true => λ (p: true = true → c = v) => h.trans(cong_fn(den, p(Refl()).symm)),
     }
 }
 
@@ -152,7 +152,7 @@ theorem EGraph::relabel_agrees<A>(den: ℕ → A, u, v, i: ℕ, h: den(u) = den(
 theorem EGraph::relabelled_agrees<A>(den: ℕ → A, u, v, i: ℕ, h: den(u) = den(v), xs: List<ℕ>):
     den(or_pad(xs.map(EGraph::relabel(u, v)).get(i), i)) = den(or_pad(xs.get(i), i))
 {
-    cong(λ (o: Option<ℕ>) => den(or_pad(o, i)), xs.map(EGraph::relabel(u, v)).get(i), map_option(EGraph::relabel(u, v), xs.get(i)), nth_map(xs, EGraph::relabel(u, v), i)).trans(EGraph::relabel_agrees(den, u, v, i, h, xs.get(i)))
+    cong_fn(λ (o: Option<ℕ>) => den(or_pad(o, i)), nth_map(xs, EGraph::relabel(u, v), i)).trans(EGraph::relabel_agrees(den, u, v, i, h, xs.get(i)))
 }
 
 theorem EGraph::choose_agrees<Op, R, A>(
@@ -260,7 +260,7 @@ theorem EGraph::congruent_opt_agrees<Op, R, A>(
                 let xs := g.finds(a.kids);
                 let ys := g.finds(b.kids);
                 let bits := EGraph::both_parts(eq(a.op, b.op), EGraph::nats_same(xs, ys), p);
-                law(bits.fst, Eq::trans(g.kids_agree<Op, R, A>(den, valid, a.kids), cong(λ (ks: List<ℕ>) => ks.map(den), xs, ys, EGraph::nats_same_sound(xs, ys, bits.snd)).trans(g.kids_agree<Op, R, A>(den, valid, b.kids))))
+                law(bits.fst, Eq::trans(g.kids_agree<Op, R, A>(den, valid, a.kids), cong_fn(λ (ks: List<ℕ>) => ks.map(den), EGraph::nats_same_sound(xs, ys, bits.snd)).trans(g.kids_agree<Op, R, A>(den, valid, b.kids))))
             },
         },
     }

@@ -189,7 +189,7 @@ namespace Rows({ n: u64 }) {
 
     // It doesn't matter why the next slot is there.
     theorem goes_back_same(r: Rows(n), i: u64, a, b: i + 1 < n): r.goes_back(i, a) = r.goes_back(i, b) {
-        cong(λ low => r.goes_back(i, low), _, _, le_unique(_, _, a, b))
+        cong_fn(λ low => r.goes_back(i, low), le_unique(_, _, a, b))
     }
 
     // The gap at `i`, and what is still to do.

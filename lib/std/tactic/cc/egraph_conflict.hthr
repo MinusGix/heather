@@ -190,7 +190,7 @@ theorem ecore_accept_sound<A>(check: A → Bool, candidate, c: A, v: Bool):
         false => λ (b: check(candidate) = false, bad: None<A> = Some(c)) => Option::none_ne_some(c, bad, _),
         true => λ (b: check(candidate), hit: Some(candidate) = Some(c)) => {
             let e := Option::some_inj(candidate, c, hit);
-            cong(check, c, candidate, e).trans(b)
+            cong_fn(check, e.symm).trans(b)
         },
     }
 }

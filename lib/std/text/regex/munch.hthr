@@ -252,7 +252,7 @@ theorem Rules::longest_behind<K>(u: List<ℕ>, v: List<ℕ>, { k: K }, { n: ℕ 
     match u {
         [] => λ _ found => {
             have none: 0 + n = n := by omega;
-            found.trans(cong(λ m => Some((k, m)), _, _, none.symm))
+            found.trans(cong_fn(λ m => Some((k, m)), none.symm))
         },
         [c, ..rest] with (ih) => λ rules found => match rules {
             [] => { rw(Rules::after_nothing, Rules::longest_nothing) in found; by ground(found) },
@@ -261,7 +261,7 @@ theorem Rules::longest_behind<K>(u: List<ℕ>, v: List<ℕ>, { k: K }, { n: ℕ 
                 have step := Rules::longest_step([rule, ..more], λ no => by ground(no), c, rest ++ v);
                 rw(later) in step;
                 have sum: Succ(rest.len() + n) = Succ(rest.len()) + n := by omega;
-                step.trans(cong(λ m => Some((k, m)), _, _, sum))
+                step.trans(cong_fn(λ m => Some((k, m)), sum))
             },
         },
     }
@@ -426,7 +426,7 @@ theorem map_take<A, B>(xs: List<A>, f: A → B): ∀ n: ℕ, xs.take(n).map(f) =
         },
         [x, ..rest] with (ih) => λ n => match n {
             0 => Refl(),
-            n + 1 => cong(λ ys => [f(x), ..ys], _, _, ih(n)),
+            n + 1 => cong_fn(λ ys => [f(x), ..ys], ih(n)),
         },
     }
 }

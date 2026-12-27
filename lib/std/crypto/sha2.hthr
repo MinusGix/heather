@@ -246,7 +246,7 @@ namespace Sha2 {
         match second {
             0 => cong_fn(λ (i: ℕ) => iterate(f, from, i, s), plus_zero_right(first)),
             k + 1 with (ih) =>
-                chain(cong_fn(λ (i: ℕ) => iterate(f, from, i, s), plus_succ(first, k)), binary(f, from + (first + k), (from + first) + k, iterate(f, from, first + k, s), iterate(f, from + first, k, iterate(f, from, first, s)), backwards(add_assoc(from, first, k)), ih)),
+                chain(cong_fn(λ (i: ℕ) => iterate(f, from, i, s), plus_succ(first, k)), cong_args(f, backwards(add_assoc(from, first, k)), ih)),
         }
     }
 
@@ -269,7 +269,7 @@ namespace Sha2 {
         match m {
             0 => cong_fn(λ (i: ℕ) => f(i, s), plus_zero_right(from)),
             k + 1 with (ih) =>
-                binary(f, from + Succ(k), Succ(from + k), iterate(f, from, Succ(k), s), iterate(f, Succ(from), k, f(from, s)), plus_succ(from, k), ih),
+                cong_args(f, plus_succ(from, k), ih),
         }
     }
 

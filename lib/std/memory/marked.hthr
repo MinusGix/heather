@@ -30,7 +30,7 @@ namespace Marked<A, n: Nat> {
 
     // There is a mark for each slot.
     theorem has_marks(s: Marked<A, n>): s.marks.len() = n {
-        cong(List::len, _, _, s.agrees).trans(len_map(s.slots.slots, _).trans(s.slots.has_size))
+        cong_fn(List::len, s.agrees).trans(len_map(s.slots.slots, _).trans(s.slots.has_size))
     }
 }
 

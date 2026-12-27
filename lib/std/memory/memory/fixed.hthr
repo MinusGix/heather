@@ -91,7 +91,7 @@ theorem Unused::short(
     match little {
         Inl(short) => {
             have needs: new_pages(was.spare, in_pages(log)) = new_pages(λ _ => 0, in_pages(log)) :=
-                sum_same(17, _, _, λ c _ => cong(λ (n: ℕ) => pages_for(c, most(in_pages(log), c) - n), _, _, u.spare(c)));
+                sum_same(17, _, _, λ c _ => cong_fn(λ (n: ℕ) => pages_for(c, most(in_pages(log), c) - n), u.spare(c)));
             Inl(with_table(short, u.free, needs))
         },
         Inr(large) => Inr(large.right),
@@ -123,7 +123,7 @@ theorem Fixed::Now::changed(
     heard: Heard(heap(count), t.was, log2, after),
     right: ∀ c: ℕ, after.block(c) = (if same(c, b) { now } else { t.now.block(c) }),
 ): Fixed::Now(count, s, log2, h2, bs.with (b, now)) {
-    Fixed::Now::mk(t.was, t.unused, after, t.first, room, heard, λ c => right(c).trans(cong(λ (o: Option<List<u64>>) => if same(c, b) { now } else { o }, _, _, t.blocks(c))))
+    Fixed::Now::mk(t.was, t.unused, after, t.first, room, heard, λ c => right(c).trans(cong_fn(λ (o: Option<List<u64>>) => if same(c, b) { now } else { o }, t.blocks(c))))
 }
 
 theorem Fixed::Now::had(
@@ -153,15 +153,15 @@ instance({ count: u64 }) Remembers<Fixed(count)> {
     },
     given := λ s log h bs t b n ws had long => {
         have here := t.had(had);
-        t.changed(t.now.give(b.to_nat(), ws.len()), b.to_nat(), None, State::give_says(t.now, b, n, ws, here, long).trans(cong(λ (r: Room<Alone(count), count>) => Room::give(r, b, n), _, _, t.same)), eq_subst_r(λ (k: ℕ) => Heard(heap(count), t.was, [Ask::gave(k), ..log], t.now.give(b.to_nat(), ws.len())), long, Heard::gave(_, _, _, _, t.heard, here)), State::give_right(t.now, b.to_nat(), ws, here))
+        t.changed(t.now.give(b.to_nat(), ws.len()), b.to_nat(), None, State::give_says(t.now, b, n, ws, here, long).trans(cong_fn(λ (r: Room<Alone(count), count>) => Room::give(r, b, n), t.same)), eq_subst_r(λ (k: ℕ) => Heard(heap(count), t.was, [Ask::gave(k), ..log], t.now.give(b.to_nat(), ws.len())), long, Heard::gave(_, _, _, _, t.heard, here)), State::give_right(t.now, b.to_nat(), ws, here))
     },
-    read := λ s log h bs t b i ws had low => State::word_is(t.now, b, i, ws, t.had(had), low).trans(cong(λ (r: Room<Alone(count), count>) => Some(r.pages.word(b, i)), _, _, t.same)),
+    read := λ s log h bs t b i ws had low => State::word_is(t.now, b, i, ws, t.had(had), low).trans(cong_fn(λ (r: Room<Alone(count), count>) => Some(r.pages.word(b, i)), t.same)),
     written := λ s log h bs t b i x ws had low => {
         have here := t.had(had);
         let ys := put_at(ws, i.to_nat(), x, low);
         have long: ys.len() = ws.len() := length_replace(_, _, _);
         have pages: t.now.store(b.to_nat(), ys).room.pages = Pages::set_word(h.room.pages, b, i, x) :=
-            State::set_word_is(t.now, b, i, ws, here, low, x).trans(cong(λ (r: Room<Alone(count), count>) => Pages::set_word(r.pages, b, i, x), _, _, t.same));
+            State::set_word_is(t.now, b, i, ws, here, low, x).trans(cong_fn(λ (r: Room<Alone(count), count>) => Pages::set_word(r.pages, b, i, x), t.same));
         t.changed(t.now.store(b.to_nat(), ys), b.to_nat(), Some(ys), Room::alone(_, _, h.room.mover, pages), Heard::wrote(_, _, _, _, _, t.heard, here, long), State::store_right(t.now, b.to_nat(), ws, ys, here, long))
     },
     seen := λ s log h bs t b n ws had less R f => {
@@ -170,13 +170,13 @@ instance({ count: u64 }) Remembers<Fixed(count)> {
             inside_yes(in_all(eq_subst_l(λ (k: ℕ) => b.to_nat() + l.m.to_nat() <= k, h.room.pages.region.fits, l.inside), less, l.long));
         rw(Fixed::see, fits);
         have is: ws = h.room.pages.words.part(b.to_nat(), l.m.to_nat()) :=
-            l.is.trans(cong(λ (r: Room<Alone(count), count>) => r.pages.words.part(b.to_nat(), l.m.to_nat()), _, _, t.same));
+            l.is.trans(cong_fn(λ (r: Room<Alone(count), count>) => r.pages.words.part(b.to_nat(), l.m.to_nat()), t.same));
         rw(is);
-        cong(f, _, _, List::part_part(h.room.pages.words, b.to_nat(), n.to_nat(), l.m.to_nat(), eq_subst_l(λ (k: ℕ) => n.to_nat() <= k, l.long, less)))
+        cong_fn(f, List::part_part(h.room.pages.words, b.to_nat(), n.to_nat(), l.m.to_nat(), eq_subst_l(λ (k: ℕ) => n.to_nat() <= k, l.long, less)))
     },
     nothing := λ h b R f => {
         rw(Fixed::see);
-        if yes: inside(b, 0, 512 * count) { cong(f, _, _, take_zero(_)) } else { Refl() }
+        if yes: inside(b, 0, 512 * count) { cong_fn(f, take_zero(_)) } else { Refl() }
     },
     bound := λ s log h bs t b ws had => {
         let l := State::lying(t.now, b, ws, t.had(had));

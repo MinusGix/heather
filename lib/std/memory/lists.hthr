@@ -135,7 +135,7 @@ namespace List<A> {
         same: xs = ys,
         p: xs.len() <= n, q: ys.len() <= n,
     ): make(xs, p) = make(ys, q) {
-        eq_subst_r(λ zs => ∀ r: zs.len() <= n, make(xs, p) = make(zs, r), same, λ r => cong(make(xs), _, _, le_unique(_, _, p, r)))(q)
+        eq_subst_r(λ zs => ∀ r: zs.len() <= n, make(xs, p) = make(zs, r), same, λ r => cong_fn(make(xs), le_unique(_, _, p, r)))(q)
     }
 
     theorem nth_replace(xs: List<A>, x: A):
@@ -272,7 +272,7 @@ fn Option::same_or_not<A>(items: ∀ x, y: A, x = y ∨ ¬(x = y), o, p: Option<
         (None, Some(_)) => Inr(λ e => by ground()),
         (Some(_), None) => Inr(λ e => by ground()),
         (Some(x), Some(y)) => match items(x, y) {
-            Inl(e) => Inl(cong(Some, _, _, e)),
+            Inl(e) => Inl(cong_fn(Some, e)),
             Inr(no) => Inr(λ e => no(Option::some_inj(x, y, e))),
         },
     }
@@ -286,7 +286,7 @@ namespace List<A> {
     {
         match n {
             0 => Refl(),
-            _ + 1 with (ih) => cong(Cons(false), _, _, ih),
+            _ + 1 with (ih) => cong_fn(Cons(false), ih),
         }
     }
 
@@ -300,7 +300,7 @@ namespace List<A> {
             },
             [_, .._] with (ih) => λ i => match i {
                 0 => Refl(),
-                i + 1 => cong(Cons(_), _, _, ih(i)),
+                i + 1 => cong_fn(Cons(_), ih(i)),
             },
         }
     }

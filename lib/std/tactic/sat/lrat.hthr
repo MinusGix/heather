@@ -175,7 +175,7 @@ theorem agrees_set(
 
 theorem xor_yes(x, y: Bool): xor(x, y) → x = Bool::not(y) {
     match x {
-        false => λ (h: y = true) => cong(Bool::not, true, y, h),
+        false => λ (h: y = true) => cong_fn(Bool::not, h),
         true => λ (h: Bool::not(y)) => h,
     }
 }
@@ -418,7 +418,7 @@ theorem all_true_append(cs, ds: List<List<ℕ>>, v: ℕ → Bool):
             let a := clause_true(c, v);
             let b := all_true(t, v);
             let d := all_true(ds, v);
-            cong(Bool::and(a), all_true(cert_append(t, ds), v), Bool::and(b, d), ih).trans(both_assoc(a, b, d))
+            cong_fn(Bool::and(a), ih).trans(both_assoc(a, b, d))
         },
     }
 }
@@ -459,7 +459,7 @@ theorem cert_join_append(chunks: List<List<List<ℕ>>>, rest: List<List<ℕ>>):
         [c, ..t] with (ih) => {
             let a := cert_join(t, rest);
             let b := cert_join(t, []);
-            cong(cert_append(c), a, cert_append(b, rest), ih).trans(append_assoc(c, b, rest).symm)
+            cong_fn(cert_append(c), ih).trans(append_assoc(c, b, rest).symm)
         },
     }
 }
@@ -473,7 +473,7 @@ theorem reaches_piece(
     let a := cert_join(chunks, d);
     let b := cert_join(chunks, []);
     let c := cert_append(cs.take(n), d);
-    let split := cong(λ (l: List<List<ℕ>>) => cert_append(l, d), cs.take(n), b, took);
+    let split := cong_fn(λ (l: List<List<ℕ>>) => cert_append(l, d), took);
     let whole := cert_join_append(chunks, d).trans(split.symm.trans(take_append_drop(cs, n)));
     rw(-whole);
     r
@@ -632,7 +632,7 @@ theorem under_valid(l: ℕ, v: ℕ → Bool, o: Option<Bool>):
 {
     match o {
         None => λ (u: Unit) => Triv,
-        Some(x) => λ (e: v(lit_var(l)) = x) => cong(λ (b: Bool) => xor(b, lit_negative(l)), v(lit_var(l)), x, e),
+        Some(x) => λ (e: v(lit_var(l)) = x) => cong_fn(λ (b: Bool) => xor(b, lit_negative(l)), e),
     }
 }
 
@@ -682,7 +682,7 @@ theorem unset_no_conflict(k: ℕ, h: Hinted): conflict_bit(add_unset(k, h)) = fa
 }
 
 theorem hinted_found_not_conflict(d: List<ℕ>, a: NatMap<Bool>, k: ℕ): hinted(d, a, Some(k)) = HConflict → False {
-    λ (bad: hinted(d, a, Some(k)) = HConflict) => impossible_ft(unset_no_conflict(k, classify(d, a)).symm.trans(cong(conflict_bit, hinted(d, a, Some(k)), HConflict, bad)))
+    λ (bad: hinted(d, a, Some(k)) = HConflict) => impossible_ft(unset_no_conflict(k, classify(d, a)).symm.trans(cong_fn(conflict_bit, bad)))
 }
 
 theorem hinted_conflict_sound(
