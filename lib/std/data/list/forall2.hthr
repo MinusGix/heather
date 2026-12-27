@@ -6,6 +6,7 @@
 // monotonicity, append, map, symmetry, transitivity, and membership transfer.
 import self::list;
 import self::mem;
+import std::core::relation::setoid;
 import std::tactic::ground;
 
 // `R` holds pairwise between corresponding elements of `xs` and `ys`.
@@ -340,4 +341,15 @@ namespace Forall2 {
     ): ∃ x ∈ xs, R(x, y) {
         mem_left(symm(h), m)
     }
+}
+
+instance<A: Setoid> Setoid<List<A>> {
+    same := Forall2(A.same),
+    refl := λ xs => Forall2::refl(λ x _ => A.refl(x)),
+    symm := λ xs ys h => Forall2::mono(Forall2::symm(h), λ _ _ e => A.symm(e)),
+    trans := λ xs ys zs h g => Forall2::trans(h, g, λ _ _ _ e1 e2 => A.trans(e1, e2)),
+}
+
+instance<A: Setoid + Discrete> Discrete<List<A>> {
+    eq_of_same := λ xs ys h => Forall2::eq_iff.mp(Forall2::mono(h, λ _ _ e => A.eq_of_same(e))),
 }

@@ -4,6 +4,7 @@ export import self::compare;
 import std::core;
 import std::data::bitvec::ring;
 import std::data::list::equal;
+import std::data::list::forall2;
 import std::num::int::ring;
 import std::tactic::ground;
 
@@ -99,8 +100,6 @@ fn Order::of_lt<B: Setoid>(
     }
 }
 
-inst fn Bool::setoid → Setoid<Bool> { Setoid::eq }
-
 fn Bool::rank(b: Bool) → ℕ { if b { 1 } else { 0 } }
 
 theorem Bool::rank_injective(a, b: Bool): a.rank() = b.rank() → a = b {
@@ -161,9 +160,9 @@ namespace Pair<A: Compare, B: Compare> {
         }
     }
 
-    inst fn setoid → Setoid<A × B> { Setoid::eq }
-
-    inst fn order → Order<A × B> { Order::of_lt(Lt, lt_irrefl, lt_trans, compare, λ _ _ h => h) }
+    inst fn order → Order<A × B> {
+        Order::of_lt(Lt, lt_irrefl, lt_trans, compare, λ p q h => Pair::ext(p, q, A.eq_of_le(A.le_of_same(h.left), A.le_of_same(A.symm(h.left))), B.eq_of_le(B.le_of_same(h.right), B.le_of_same(B.symm(h.right)))))
+    }
 
     inst fn comparable → Compare<A × B> { Compare::of(compare) }
 }
@@ -217,9 +216,9 @@ namespace List<A: Compare> {
         }
     }
 
-    inst fn setoid → Setoid<List<A>> { Setoid::eq }
-
-    inst fn order → Order<List<A>> { Order::of_lt(Lt, lt_irrefl, lt_trans, compare, λ _ _ h => h) }
+    inst fn order → Order<List<A>> {
+        Order::of_lt(Lt, lt_irrefl, lt_trans, compare, λ xs ys h => Forall2::eq_iff.mp(Forall2::mono(h, λ _ _ e => A.eq_of_le(A.le_of_same(e), A.le_of_same(A.symm(e))))))
+    }
 
     // `if xs = ys` is the usual one, with the test of `A`.
     fn tests → DecEq<A> { DecEq::of_decidable(A.eq_decide) }

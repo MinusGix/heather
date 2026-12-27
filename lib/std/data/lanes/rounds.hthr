@@ -118,12 +118,11 @@ theorem one_by_one_both<S, S'>(n: ℕ, one: (j: ℕ) → j < n → S → S, one'
 }
 
 // `n` more values, added one by one or all at once.
-theorem one_by_one_add<A>(
+theorem one_by_one_add<A: Setoid + Discrete>(
     { op: A → A → A }, laws: CommMonoid<A>(op), { n: ℕ }, value: (j: ℕ) → j < n → A, b: Lanes<A, n>,
     gives: ∀ j: ℕ, ∀ less: j < n, b.items.get(j) = Some(value(j, less)),
     s: A,
 ): one_by_one(n, λ j less total => op(total, value(j, less)), s) = op(s, laws.total(b.items)) {
-    let monoid := laws.laws.monoid;
     have full: b.items.len() = n := b.full;
     have there: 0 + b.items.len() <= n := by omega;
     have singly: ∀ h: n <= n, one_by_one(n, λ j less total => op(total, value(j, less)), s) = op(s, Below::below(laws, value, n, h)) := one_by_one_rule(
@@ -132,14 +131,14 @@ theorem one_by_one_add<A>(
         λ j now => ∀ h: j <= n, now = op(s, Below::below(laws, value, j, h)),
         λ j less now so_far h => {
             have before: j <= n := by omega;
-            cong_fn(λ t => op(t, value(j, less)), so_far(before)).trans(monoid.assoc(_, _, _).trans(cong_fn(op(s), Below::next(laws, value, j, less).symm)))
+            cong_fn(λ t => op(t, value(j, less)), so_far(before)).trans(A.eq_of_same(laws.assoc(_, _, _)).trans(cong_fn(op(s), Below::next(laws, value, j, less).symm)))
         },
         s,
-        λ h => monoid.unit_r(s),
+        λ h => A.eq_of_same(laws.unit_r(s)).symm,
     );
-    have at_once: Below::below(laws, value, 0 + b.items.len(), there) = op(monoid.unit, laws.total(b.items)) :=
+    have at_once: Below::below(laws, value, 0 + b.items.len(), there) = op(laws.unit, laws.total(b.items)) :=
         Below::more(laws, value, 0, b.items, nat_nonneg(n), there, λ j h less => gives(j, by omega).trans(cong_fn(λ v => Some(v), Below::same_value(laws, value, by omega, _, _))));
-    singly(le_refl(n)).trans(cong_fn(op(s), Eq::trans(Below::same(laws, value, by omega, _, there), at_once.trans(monoid.unit_l(_)))))
+    singly(le_refl(n)).trans(cong_fn(op(s), Eq::trans(Below::same(laws, value, by omega, _, there), at_once.trans(A.eq_of_same(laws.unit_l(_))))))
 }
 
 namespace Rounds({ n, m: Nat }) {
@@ -156,22 +155,22 @@ namespace Rounds({ n, m: Nat }) {
     }
 
     // `total := op(total, value(i))`, with `t` totals side by side. `gather` makes them out of `n` values.
-    theorem gathered<A>(
+    theorem gathered<A: Setoid + Discrete>(
         { t: ℕ }, { op: A → A → A }, laws: CommMonoid<A>(op), gather: Lanes<A, n> → Lanes<A, t>,
         keeps: ∀ x: Lanes<A, n>, laws.total(gather(x).items) = laws.total(x.items),
         { value: (i: ℕ) → i < m → A }, { block: (i: ℕ) → i + n <= m → Lanes<A, n> },
         gives: Gives(n, m, value, block),
         start: A,
     ):
-        Rounds(n, m, λ i total h => op(total, value(i, h)), λ i there totals => Lanes::both(op, totals, gather(block(i, there))), λ totals => op(start, Lanes::together(op, laws.laws.monoid.unit, totals)))
+        Rounds(n, m, λ i total h => op(total, value(i, h)), λ i there totals => Lanes::both(op, totals, gather(block(i, there))), λ totals => op(start, Lanes::together(op, laws.unit, totals)))
     {
         λ i there totals => {
             let sum := laws.total();
             let b := block(i, there);
             let c := gather(b);
             have more: sum(pairwise(op, totals.items, c.items)) = op(sum(totals.items), sum(b.items)) :=
-                CommMonoid::of_pairwise(laws, _, _, totals.full.trans(c.full.symm)).trans(cong_fn(op(sum(totals.items)), keeps(b)));
-            cong_fn(op(start), more).trans(Eq::trans(laws.laws.monoid.assoc(_, _, _), one_by_one_add(laws, λ j less => value(i + j, Lanes::in_block(there, less)), b, λ j less => gives(i, j, there, _, less), op(start, sum(totals.items))).symm))
+                A.eq_of_same(CommMonoid::of_pairwise(laws, _, _, totals.full.trans(c.full.symm))).trans(cong_fn(op(sum(totals.items)), keeps(b)));
+            cong_fn(op(start), more).trans(Eq::trans(A.eq_of_same(laws.assoc(_, _, _)).symm, one_by_one_add(laws, λ j less => value(i + j, Lanes::in_block(there, less)), b, λ j less => gives(i, j, there, _, less), op(start, sum(totals.items))).symm))
         }
     }
 
@@ -385,7 +384,7 @@ struct Widened<S>(n, m: ℕ, one: (i: ℕ) → S → i < m → S, s: S) {
 
 namespace Widened({ n, m: Nat }) {
     // `total := op(total, value(i))`, with `t` totals side by side.
-    fn gathered<A>(
+    fn gathered<A: Setoid + Discrete>(
         { t: ℕ },
         { op: A → A → A },
         laws: CommMonoid<A>(op),
@@ -396,11 +395,10 @@ namespace Widened({ n, m: Nat }) {
         gives: Gives(n, m, value, block),
         s: A,
     ) → Widened(n, m, λ i total h => op(total, value(i, h)), s) {
-        let monoid := laws.laws.monoid;
-        Widened::mk(Lanes<A, t>, λ i there totals => Lanes::both(op, totals, gather(block(i, there))), λ totals => op(s, Lanes::together(op, monoid.unit, totals)), Rounds::gathered(laws, gather, keeps, gives, s), Lanes::all(t, monoid.unit), cong_fn(op(s), CommMonoid::of_units(laws, t)).trans(monoid.unit_r(s)))
+        Widened::mk(Lanes<A, t>, λ i there totals => Lanes::both(op, totals, gather(block(i, there))), λ totals => op(s, Lanes::together(op, laws.unit, totals)), Rounds::gathered(laws, gather, keeps, gives, s), Lanes::all(t, laws.unit), cong_fn(op(s), A.eq_of_same(CommMonoid::of_units(laws, t))).trans(A.eq_of_same(laws.unit_r(s))))
     }
 
-    fn add<A>(
+    fn add<A: Setoid + Discrete>(
         { op: A → A → A },
         inst laws: CommMonoid<A>(op),
         { value: (i: ℕ) → i < m → A },
@@ -412,7 +410,7 @@ namespace Widened({ n, m: Nat }) {
     }
 
     // `n` totals, each of `g` neighbours.
-    fn groups<A>(
+    fn groups<A: Setoid + Discrete>(
         { g: ℕ },
         { op: A → A → A },
         inst laws: CommMonoid<A>(op),
@@ -421,7 +419,7 @@ namespace Widened({ n, m: Nat }) {
         gives: Gives(n * g, m, value, block),
         s: A,
     ) → Widened(n * g, m, λ i total h => op(total, value(i, h)), s) {
-        gathered(laws, Lanes::neighbours(n, g, op, laws.laws.monoid.unit), λ x => CommMonoid::of_groups(laws, g, n, x.items, x.full), gives, s)
+        gathered(laws, Lanes::neighbours(n, g, op, laws.unit), λ x => A.eq_of_same(CommMonoid::of_groups(laws, g, n, x.items, x.full)), gives, s)
     }
 
     // `out[i] := value(i, out[i])`

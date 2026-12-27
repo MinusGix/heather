@@ -29,11 +29,6 @@ class Mul<A> {
     mul as *: A → A → A,
 }
 
-// A type where `≈` is `=`.
-class Discrete<A: Setoid> {
-    eq_of_same: ∀ { x, y: A }, x ≈ y → x = y,
-}
-
 // The laws of `+` alone, for a type that has an equality.
 class AddCommMonoid<A: Setoid> extends Zero<A>, Add<A> {
     add_congr: ∀ { x, x2, y, y2: A }, x ≈ x2 → y ≈ y2 → x + y ≈ x2 + y2,

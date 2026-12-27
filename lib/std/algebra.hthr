@@ -1,10 +1,8 @@
 export import self::algebra::morphism;
-export import self::algebra::rel;
 export import self::algebra::algebra;
 export import self::order::order;
 export import self::algebra::ring;
 export import self::algebra::ring::sums;
-export import self::algebra::big_operator;
 export import self::algebra::binomial;
 export import self::algebra::difference;
 export import self::order::fixpoint;

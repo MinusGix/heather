@@ -211,17 +211,17 @@ namespace Lanes {
         Adds::mk(value, v.block, v.gives, λ _ _ _ => Refl())
     }
 
-    inst fn adds_first<A>(
+    inst fn adds_first<A: Setoid + Discrete>(
         { n, m: ℕ },
         { op: A → A → A },
         inst laws: CommMonoid<A>(op),
         { value: (i: ℕ) → i < m → A },
         inst v: Block(n, m, value),
     ) → Adds(n, m, op, λ i t h => op(value(i, h), t)) {
-        Adds::mk(value, v.block, v.gives, λ _ _ _ => laws.laws.comm(_, _))
+        Adds::mk(value, v.block, v.gives, λ _ _ _ => A.eq_of_same(laws.comm(_, _)))
     }
 
-    inst fn adds_then<A>(
+    inst fn adds_then<A: Setoid + Discrete>(
         { n, m: ℕ },
         { op: A → A → A },
         inst laws: CommMonoid<A>(op),
@@ -230,10 +230,10 @@ namespace Lanes {
         inst a: Adds(n, m, op, one),
         inst v: Block(n, m, value),
     ) → Adds(n, m, op, λ i t h => op(one(i, t, h), value(i, h))) {
-        Adds::mk(λ i h => op(a.value(i, h), value(i, h)), λ i there => Lanes::both(op, a.block(i, there), v.block(i, there)), Gives::both(op, a.gives, v.gives), λ i t h => laws.laws.monoid.assoc(_, _, _).symm.trans(cong_fn(λ x => op(x, value(i, h)), a.same(i, t, h))))
+        Adds::mk(λ i h => op(a.value(i, h), value(i, h)), λ i there => Lanes::both(op, a.block(i, there), v.block(i, there)), Gives::both(op, a.gives, v.gives), λ i t h => A.eq_of_same(laws.assoc(_, _, _)).symm.trans(cong_fn(λ x => op(x, value(i, h)), a.same(i, t, h))))
     }
 
-    inst fn adds_before<A>(
+    inst fn adds_before<A: Setoid + Discrete>(
         { n, m: ℕ },
         { op: A → A → A },
         inst laws: CommMonoid<A>(op),
@@ -242,10 +242,10 @@ namespace Lanes {
         inst a: Adds(n, m, op, one),
         inst v: Block(n, m, value),
     ) → Adds(n, m, op, λ i t h => op(value(i, h), one(i, t, h))) {
-        Adds::mk(λ i h => op(a.value(i, h), value(i, h)), λ i there => Lanes::both(op, a.block(i, there), v.block(i, there)), Gives::both(op, a.gives, v.gives), λ i t h => Eq::trans(laws.laws.monoid.assoc(_, _, _), laws.laws.comm(_, _).trans(cong_fn(op(value(i, h)), a.same(i, t, h)))))
+        Adds::mk(λ i h => op(a.value(i, h), value(i, h)), λ i there => Lanes::both(op, a.block(i, there), v.block(i, there)), Gives::both(op, a.gives, v.gives), λ i t h => Eq::trans(A.eq_of_same(laws.assoc(_, _, _)), A.eq_of_same(laws.comm(_, _)).trans(cong_fn(op(value(i, h)), a.same(i, t, h)))))
     }
 
-    inst fn round_add<A>(
+    inst fn round_add<A: Setoid + Discrete>(
         { n, m: ℕ },
         { op: A → A → A },
         { x, y: (i: ℕ) → A → i < m → A },

@@ -5,7 +5,6 @@ export import self::ring;
 export import self::ring::naturals;
 export import self::ring::sums;
 import std::num::nat;
-import std::algebra::big_operator;
 
 namespace Semiring<K: Semiring> {
     theorem of_nat_pow(m, n: ℕ): K.of_nat(m ^ n) ≈ K.of_nat(m) ^ n {
@@ -63,7 +62,8 @@ theorem CommRing::add_pow<K: CommRing>(x, y: K, n: ℕ):
                 K.trans(K.sum_mul(Succ(m), _, x), K.sum_congr(Succ(m), λ i _ => by ring));
             have right: s * y ≈ ∑ i < Succ(m), c(i) * (x ^ i * y ^ sub(Succ(m), i)) :=
                 K.trans(K.sum_mul(Succ(m), _, y), K.sum_congr(Succ(m), λ i hi => {
-                    have one_more: y ^ sub(Succ(m), i) = y ^ sub(m, i) * y := by rw(range_row_length(m, i, hi));
+                    have step: sub(Succ(m), i) = Succ(sub(m, i)) := by omega;
+                    have one_more: y ^ sub(Succ(m), i) = y ^ sub(m, i) * y := by rw(step);
                     by ring(K.same_of_eq(one_more))
                 }));
             have split: (x + y) ^ m * (x + y) ≈ s * x + s * y := by ring(ih);
@@ -114,7 +114,7 @@ theorem Nat::binomial_choose(a, b, n: ℕ):
                 calc {
                     Semiring::binomial<ℕ>(Succ(k), Succ(Succ(j)), f)
                         = Semiring::binomial<ℕ>(k, Succ(j), λ i => f(Succ(i))) + Semiring::binomial<ℕ>(k, Succ(Succ(j)), f) := Semiring::pascal<ℕ>(k, Succ(j), f),
-                    _ = nat_choose(k + b, j) + nat_choose(k + b, Succ(j)) := binary(add, _, _, _, _, ih(j), ih(Succ(j))),
+                    _ = nat_choose(k + b, j) + nat_choose(k + b, Succ(j)) := by rw(ih(j), ih(Succ(j))),
                 }
             },
         },

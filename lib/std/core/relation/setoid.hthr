@@ -1,13 +1,20 @@
 // A type with an equality of its own, written `≈`. `rw(h)` goes along `h: x ≈ y` wherever a
 // theorem says that what is around `x` respects it, which `register rw name;` adds.
+import std::core::bool;
 import std::core::logic;
-import self::equivalence;
+import std::core::pair;
+export import self::equivalence;
 
 class Setoid<A> {
     same as ≈: A → A → Sort,
     refl: ∀ x: A, x ≈ x,
     symm: ∀ { x, y: A }, x ≈ y → y ≈ x,
     trans: ∀ { x, y, z: A }, x ≈ y → y ≈ z → x ≈ z,
+}
+
+// A type where `≈` is `=`.
+class Discrete<A: Setoid> {
+    eq_of_same: ∀ { x, y: A }, x ≈ y → x = y,
 }
 
 // So `≈` has everything that the library proves about equivalences, and `calc`.
@@ -24,6 +31,30 @@ fn Setoid::eq<A> → Setoid<A> {
         refl: λ x => Refl(),
         symm: λ x y h => by rw(h),
         trans: λ x y z h g => by rw(h, g),
+    }
+}
+
+inst fn Bool::setoid → Setoid<Bool> { Setoid::eq }
+
+instance Discrete<Bool> { eq_of_same := λ x y h => h }
+
+instance<A: Setoid, B: Setoid> Setoid<A × B> {
+    same := λ p q => p.fst ≈ q.fst ∧ p.snd ≈ q.snd,
+    refl := λ p => ⟨A.refl(p.fst), B.refl(p.snd)⟩,
+    symm := λ p q h => ⟨A.symm(h.left), B.symm(h.right)⟩,
+    trans := λ p q r h g => ⟨A.trans(h.left, g.left), B.trans(h.right, g.right)⟩,
+}
+
+instance<A: Setoid + Discrete, B: Setoid + Discrete> Discrete<A × B> {
+    eq_of_same := λ p q h => Pair::ext(p, q, A.eq_of_same(h.left), B.eq_of_same(h.right)),
+}
+
+fn Setoid::pointwise<X, A: Setoid> → Setoid<X → A> {
+    Setoid {
+        same: λ f g => ∀ x: X, f(x) ≈ g(x),
+        refl: λ f x => A.refl(f(x)),
+        symm: λ f g h x => A.symm(h(x)),
+        trans: λ f g k h p x => A.trans(h(x), p(x)),
     }
 }
 

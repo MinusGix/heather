@@ -71,8 +71,25 @@ theorem Share::valid_respects(a, b: Share, e: a.Same(b), h: a.Valid()): b.Valid(
     rle_trans(b.amount, a.amount, rone(), le_of_same(b.amount, a.amount, Share::Same::sym(a, b, e)), h)
 }
 
-inst fn Share::pcm() → Pcm<Share>(Share::Same, Share::join, Share::Valid) {
-    Pcm::mk(CommMonoidRel::mk(MonoidRel::mk(Share::Same::refl, Share::Same::sym, Share::Same::trans, Share::join_respects, Share::join_assoc, Share::none(), Share::none_join, Share::join_none), Share::join_comm), Share::valid_none, Share::valid_left, Share::valid_respects)
+instance Setoid<Share> {
+    same := Share::Same,
+    refl := Share::Same::refl,
+    symm := λ a b h => Share::Same::sym(a, b, h),
+    trans := λ a b c h k => Share::Same::trans(a, b, c, h, k),
+}
+
+inst fn Share::pcm() → Pcm<Share>(Share::join, Share::Valid) {
+    Pcm {
+        op_congr: λ a x b y h k => Share::join_respects(a, x, b, y, h, k),
+        assoc: Share::join_assoc,
+        unit: Share::none(),
+        unit_l: Share::none_join,
+        unit_r: Share::join_none,
+        comm: Share::join_comm,
+        valid_unit: Share::valid_none,
+        valid_l: Share::valid_left,
+        valid_respects: λ a b e h => Share::valid_respects(a, b, e, h),
+    }
 }
 
 theorem Share::halves(a: Share): a.half().join(a.half()).Same(a) {

@@ -52,10 +52,6 @@ namespace BitVec {
     theorem mul_zero({ n: ℕ }, a: BitVec(n)): a.mul(ofNat(0)) = ofNat(0) { mul_comm(a, ofNat(0)).trans(zero_mul(a)) }
 
     fn word_mul(n: ℕ, a, b: BitVec(n)) → BitVec(n) { a.mul(b) }
-
-    inst fn mul_monoid(implicit n: ℕ) → CommMonoid<BitVec(n)>(word_mul(n)) {
-        identity_comm_monoid(word_mul(n), ofNat(1), λ a b c => mul_assoc(a, b, c), λ a => one_mul(a), λ a b => mul_comm(a, b))
-    }
 }
 
 theorem word_rep_add(
@@ -116,10 +112,6 @@ namespace BitVec {
     }
 
     fn word_add(n: ℕ, a, b: BitVec(n)) → BitVec(n) { a.add(b) }
-
-    inst fn add_monoid(implicit n: ℕ) → CommMonoid<BitVec(n)>(word_add(n)) {
-        identity_comm_monoid(word_add(n), ofNat(0), λ a b c => add_assoc(a, b, c), λ a => zero_add(a), λ a b => add_comm(a, b))
-    }
 }
 
 theorem word_succ_eq(k: ℕ): Succ(k) = k + 1 { by omega }
@@ -164,10 +156,29 @@ namespace BitVec {
         }
     }
 
+    // `≈` on words is `=`, and then on matrices of words too.
+    instance<n: ℕ> Discrete<BitVec(n)> { eq_of_same := λ x y h => h }
+
+    inst fn mul_monoid(implicit n: ℕ) → CommMonoid<BitVec(n)>(word_mul(n)) {
+        CommMonoid::of_eq(word_mul(n), ofNat(1), λ a b c => mul_assoc(a, b, c), λ a => one_mul(a), λ a b => mul_comm(a, b))
+    }
+
+    inst fn add_monoid(implicit n: ℕ) → CommMonoid<BitVec(n)>(word_add(n)) {
+        CommMonoid::of_eq(word_add(n), ofNat(0), λ a b c => add_assoc(a, b, c), λ a => zero_add(a), λ a b => add_comm(a, b))
+    }
+
     inst fn add_group(implicit n: ℕ) → Group<BitVec(n)>(word_add(n)) {
-        let m :=
-            identity_monoid(word_add(n), ofNat(0), λ a b c => add_assoc(a, b, c), λ a => zero_add(a), λ a => add_zero(a));
-        Group::mk(GroupRel::mk(m.laws, λ a => a.neg(), λ a => neg_add(a), λ a => add_neg(a), λ a b h => map_eq(λ (x: BitVec(n)) => x.neg(), a, b, h)))
+        Group {
+            op_congr: λ a a2 b b2 h g => binary(word_add(n), a, a2, b, b2, h, g),
+            assoc: λ a b c => add_assoc(a, b, c),
+            unit: ofNat(0),
+            unit_l: λ a => zero_add(a),
+            unit_r: λ a => add_zero(a),
+            inv: λ a => a.neg(),
+            inv_congr: λ a b h => map_eq(λ (x: BitVec(n)) => x.neg(), a, b, h),
+            inv_l: λ a => neg_add(a),
+            inv_r: λ a => add_neg(a),
+        }
     }
 }
 
@@ -175,7 +186,7 @@ fn bv_cast_product(a, b: ℕ) → ℕ { mul(a, b) }
 
 namespace BitVec {
     theorem eq_neg_of_add({ n: ℕ }, x, y: BitVec(n), h: x.add(y) = ofNat(0)): x = y.neg() {
-        op_inv_unique(word_add(n), add_group(n := n), y, x, add_comm(y, x).trans(h))
+        add_group(n := n).inv_unique(y, x, add_comm(y, x).trans(h))
     }
 
     theorem neg_neg({ n: ℕ }, x: BitVec(n)): x.neg().neg() = x { eq_neg_of_add(x, x.neg(), add_neg(x)) }
@@ -263,6 +274,3 @@ namespace BitVec {
         truncate_sub(n, extra, zero, x).trans(map_eq(λ (w: BitVec(n)) => w.sub(y), z, zero, truncate_zero(n, extra)))
     }
 }
-
-// `≈` on words is `=`, and then on matrices of words too.
-instance<n: ℕ> Discrete<BitVec(n)> { eq_of_same := λ x y h => h }

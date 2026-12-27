@@ -1,6 +1,5 @@
 // The symbols that `docs/library/matrices-design.md` needs. The check is in `matrices.rs`.
 import std::algebra::ring::sums;
-import std::algebra::big_operator;
 import std::num::operators;
 import std::num::int;
 import std::num::int::ring;
@@ -11,7 +10,7 @@ struct Matrix<m: ℕ, n: ℕ, K> {
     entry: ℕ → ℕ → K,
 }
 
-instance<m: ℕ, n: ℕ, K> Operator::Index<Matrix<m, n, K>, Pair<ℕ, ℕ>, K> {
+instance<m: ℕ, n: ℕ, K> Operator::Index<Matrix<m, n, K>, ℕ × ℕ, K> {
     within := λ A p => p.fst < m ∧ p.snd < n,
     get := λ A p _ => A.entry(p.fst, p.snd),
 }
@@ -120,7 +119,7 @@ struct Table(m, n: ℕ) {
 
 fn Table::at({ m, n: ℕ }, T: Table(m, n), i, j: ℕ, row: ∥i < m∥, column: ∥j < n∥) → ℕ { T.entry(i, j) }
 
-instance<m: ℕ, n: ℕ> Operator::Index<Table(m, n), Pair<ℕ, ℕ>, ℕ> {
+instance<m: ℕ, n: ℕ> Operator::Index<Table(m, n), ℕ × ℕ, ℕ> {
     within := λ T at => at.fst < m ∧ at.snd < n,
     get := λ T at inside => T.at(at.fst, at.snd, Squash::mk(inside.left), Squash::mk(inside.right)),
 }
@@ -148,11 +147,11 @@ struct Grid(m, n: ℕ) {
     cell: ℕ → ℕ → ℕ,
 }
 
-fn Grid::at({ m, n: ℕ }, T: Grid(m, n), place: Pair<ℕ, ℕ>, inside: place.fst < m ∧ place.snd < n) → ℕ {
+fn Grid::at({ m, n: ℕ }, T: Grid(m, n), place: ℕ × ℕ, inside: place.fst < m ∧ place.snd < n) → ℕ {
     T.cell(place.fst, place.snd)
 }
 
-instance<m: ℕ, n: ℕ> Operator::Index<Grid(m, n), Pair<ℕ, ℕ>, ℕ> {
+instance<m: ℕ, n: ℕ> Operator::Index<Grid(m, n), ℕ × ℕ, ℕ> {
     within := λ T at => at.fst < m ∧ at.snd < n,
     get := λ T at inside => T.at(at, inside),
 }

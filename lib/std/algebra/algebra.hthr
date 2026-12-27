@@ -1,22 +1,33 @@
-import self::rel;
-import std::core::relation::props;
+// Algebraic structures indexed by their operation, stated over the carrier's `Setoid` (`≈`).
+//
+// The operation is a parameter so one carrier can have several monoids (such as `+` and `*` on `ℕ`,
+// or `&`, `|`, `⊕`, `min`, `max` on words). When a caller needs propositional `=`, it asks for
+// `Discrete<A>` alongside `Setoid<A>`.
+export import std::core::relation::setoid;
+import std::algebra::ring::naturals;
 import std::core::option;
+import std::data::list::forall2;
 
-// Identity-specialized dictionaries retain the operation as a parameter.
-class Semigroup<A>(op: A → A → A) {
-    laws: SemigroupRel<A>(RelId<A>, op),
+class Semigroup<A: Setoid>(op as ⋄: A → A → A) {
+    op_congr: ∀ { x, x2, y, y2: A }, x ≈ x2 → y ≈ y2 → x ⋄ y ≈ x2 ⋄ y2,
+    assoc: ∀ x, y, z: A, (x ⋄ y) ⋄ z ≈ x ⋄ (y ⋄ z),
 }
 
-class Monoid<A>(op: A → A → A) {
-    laws: MonoidRel<A>(RelId<A>, op),
+class Monoid<A: Setoid>(op as ⋄: A → A → A) extends Semigroup<A>(op) {
+    unit: A,
+    unit_l: ∀ x: A, unit ⋄ x ≈ x,
+    unit_r: ∀ x: A, x ⋄ unit ≈ x,
 }
 
-class CommMonoid<A>(op: A → A → A) {
-    laws: CommMonoidRel<A>(RelId<A>, op),
+class CommMonoid<A: Setoid>(op as ⋄: A → A → A) extends Monoid<A>(op) {
+    comm: ∀ x, y: A, x ⋄ y ≈ y ⋄ x,
 }
 
-class Group<A>(op: A → A → A) {
-    laws: GroupRel<A>(RelId<A>, op),
+class Group<A: Setoid>(op as ⋄: A → A → A) extends Monoid<A>(op) as monoid {
+    inv: A → A,
+    inv_congr: ∀ { x, y: A }, x ≈ y → inv(x) ≈ inv(y),
+    inv_l: ∀ x: A, inv(x) ⋄ x ≈ monoid.unit,
+    inv_r: ∀ x: A, x ⋄ inv(x) ≈ monoid.unit,
 }
 
 class Default<A> {
@@ -31,60 +42,103 @@ inst fn default_list<A>() → Default<List<A>> { Default::mk([]) }
 
 inst fn default_option<A>() → Default<Option<A>> { Default::mk(None) }
 
-fn identity_monoid<A>(
-    op as ⋄: A → A → A,
-    e: A,
-    assoc: ∀ x, y, z: A, (x ⋄ y) ⋄ z = x ⋄ (y ⋄ z),
-    left: ∀ x: A, e ⋄ x = x,
-    right: ∀ x: A, x ⋄ e = x,
-) → Monoid<A>(op) {
-    Monoid::mk(MonoidRel::mk(λ x => Refl(), sym<A>, trans<A>, binary(op), assoc, e, left, right))
+namespace Monoid<A: Setoid>({ op as ⋄: A → A → A }, m: Monoid<A>(op)) {
+    fn fold(xs: List<A>) → A { xs.foldr(op, m.unit) }
+
+    theorem fold_single(x: A): m.fold([x]) ≈ x { m.unit_r(x) }
+
+    theorem fold_append(xs, ys: List<A>): m.fold(xs ++ ys) ≈ m.fold(xs) ⋄ m.fold(ys) {
+        match xs {
+            [] => A.symm(m.unit_l(m.fold(ys))),
+            [x, ..t] with (ih) => A.trans(m.op_congr(A.refl(x), ih), A.symm(m.assoc(x, m.fold(t), m.fold(ys)))),
+        }
+    }
 }
 
-fn identity_comm_monoid<A>(
+namespace CommMonoid<A: Setoid>({ op as ⋄: A → A → A }, c: CommMonoid<A>(op)) {
+    theorem interchange(a, b, x, y: A): a ⋄ b ⋄ (x ⋄ y) ≈ a ⋄ x ⋄ (b ⋄ y) {
+        have middle: b ⋄ (x ⋄ y) ≈ x ⋄ (b ⋄ y) :=
+            A.trans(A.symm(c.assoc(b, x, y)), A.trans(c.op_congr(c.comm(b, x), A.refl(y)), c.assoc(x, b, y)));
+        A.trans(c.assoc(a, b, x ⋄ y), A.trans(c.op_congr(A.refl(a), middle), A.symm(c.assoc(a, x, b ⋄ y))))
+    }
+
+    theorem fold_map_op<B>(xs: List<B>, f, g: B → A):
+        Monoid::fold(c, xs.map(λ x => f(x) ⋄ g(x))) ≈ Monoid::fold(c, xs.map(f)) ⋄ Monoid::fold(c, xs.map(g))
+    {
+        match xs {
+            [] => A.symm(c.unit_l(c.unit)),
+            [x, ..t] with (ih) => A.trans(c.op_congr(A.refl(f(x) ⋄ g(x)), ih), c.interchange(f(x), g(x), _, _)),
+        }
+    }
+}
+
+namespace Group<A: Setoid>({ op as ⋄: A → A → A }, g: Group<A>(op)) {
+    theorem inv_unique(x, y: A, h: x ⋄ y ≈ g.unit): y ≈ g.inv(x) {
+        let z := g.inv(x);
+        calc {
+            y ≈ g.unit ⋄ y := A.symm(g.unit_l(y)),
+            _ ≈ z ⋄ x ⋄ y := g.op_congr(A.symm(g.inv_l(x)), A.refl(y)),
+            _ ≈ z ⋄ (x ⋄ y) := g.assoc(z, x, y),
+            _ ≈ z ⋄ g.unit := g.op_congr(A.refl(z), h),
+            _ ≈ z := g.unit_r(z),
+        }
+    }
+
+    theorem inv_inv(x: A): g.inv(g.inv(x)) ≈ x { A.symm(g.inv_unique(g.inv(x), x, g.inv_l(x))) }
+}
+
+// Construct monoids directly from `=` laws on a discrete carrier.
+fn Monoid::of_eq<A: Setoid + Discrete>(
     op as ⋄: A → A → A,
-    e: A,
+    unit: A,
     assoc: ∀ x, y, z: A, (x ⋄ y) ⋄ z = x ⋄ (y ⋄ z),
-    left: ∀ x: A, e ⋄ x = x,
+    unit_l: ∀ x: A, unit ⋄ x = x,
+    unit_r: ∀ x: A, x ⋄ unit = x,
+) → Monoid<A>(op) {
+    Monoid {
+        op_congr: λ x x2 y y2 h g => { rw(A.eq_of_same(h), A.eq_of_same(g)); A.refl(_) },
+        assoc: λ x y z => A.same_of_eq(assoc(x, y, z)),
+        unit,
+        unit_l: λ x => A.same_of_eq(unit_l(x)),
+        unit_r: λ x => A.same_of_eq(unit_r(x)),
+    }
+}
+
+fn CommMonoid::of_eq<A: Setoid + Discrete>(
+    op as ⋄: A → A → A,
+    unit: A,
+    assoc: ∀ x, y, z: A, (x ⋄ y) ⋄ z = x ⋄ (y ⋄ z),
+    unit_l: ∀ x: A, unit ⋄ x = x,
     comm: ∀ x, y: A, x ⋄ y = y ⋄ x,
 ) → CommMonoid<A>(op) {
-    let m := identity_monoid(op, e, assoc, left, λ x => comm(x, e).trans(left(x)));
-    CommMonoid::mk(CommMonoidRel::mk(m.laws, comm))
+    CommMonoid {
+        op_congr: λ x x2 y y2 h g => { rw(A.eq_of_same(h), A.eq_of_same(g)); A.refl(_) },
+        assoc: λ x y z => A.same_of_eq(assoc(x, y, z)),
+        unit,
+        unit_l: λ x => A.same_of_eq(unit_l(x)),
+        unit_r: λ x => A.same_of_eq(comm(x, unit).trans(unit_l(x))),
+        comm: λ x y => A.same_of_eq(comm(x, y)),
+    }
 }
 
-inst fn add_comm_monoid() → CommMonoid<ℕ>(add) { identity_comm_monoid(add, 0, add_assoc, add_left_zero, add_comm) }
+inst fn add_comm_monoid() → CommMonoid<ℕ>(add) { CommMonoid::of_eq(add, 0, add_assoc, add_left_zero, add_comm) }
 
-inst fn mul_comm_monoid() → CommMonoid<ℕ>(mul) { identity_comm_monoid(mul, 1, mul_assoc, mul_left_one, mul_comm) }
+inst fn mul_comm_monoid() → CommMonoid<ℕ>(mul) { CommMonoid::of_eq(mul, 1, mul_assoc, mul_left_one, mul_comm) }
 
-inst fn append_monoid<A>() → Monoid<List<A>>(List::append<A>) {
-    identity_monoid(List::append<A>, [], append_assoc<A>, λ x => Refl(), append_nil<A>)
+inst fn append_monoid<A: Setoid>() → Monoid<List<A>>(List::append<A>) {
+    Monoid {
+        op_congr: λ xs xs2 ys ys2 h g => Forall2::append(h, g),
+        assoc: λ xs ys zs => Setoid::same_of_eq(append_assoc(xs, ys, zs)),
+        unit: [],
+        unit_l: λ xs => Forall2::refl(λ x _ => A.refl(x)),
+        unit_r: λ xs => Setoid::same_of_eq(append_nil(xs)),
+    }
 }
 
 inst fn bool_and_comm_monoid() → CommMonoid<Bool>(Bool::and) {
-    identity_comm_monoid(Bool::and, true, Bool::and_assoc, Bool::and_true_l, Bool::and_comm)
+    CommMonoid::of_eq(Bool::and, true, Bool::and_assoc, Bool::and_true_l, Bool::and_comm)
 }
 
 inst fn bool_or_comm_monoid() → CommMonoid<Bool>(Bool::or) {
-    identity_comm_monoid(Bool::or, false, Bool::or_assoc, Bool::or_false_l, Bool::or_comm)
-}
-
-// Project parent dictionaries without selecting a default operation.
-inst fn comm_as_monoid<A>(implicit op as ⋄: A → A → A, inst d: CommMonoid<A>(op)) → Monoid<A>(op) {
-    Monoid::mk(d.laws.monoid)
-}
-
-inst fn group_as_monoid<A>(implicit op as ⋄: A → A → A, inst d: Group<A>(op)) → Monoid<A>(op) {
-    Monoid::mk(d.laws.monoid)
-}
-
-inst fn monoid_as_semigroup<A>(implicit op: A → A → A, inst d: Monoid<A>(op)) → Semigroup<A>(op) {
-    let m := d.laws;
-    Semigroup::mk(SemigroupRel::mk(Equivalence { rel_refl: m.refl, rel_sym: m.sym, rel_trans: m.trans }, m.cong, m.assoc))
-}
-
-theorem op_inv_unique<A>(
-    op as ⋄: A → A → A, g: Group<A>(op), x, y: A,
-    h: x ⋄ y = g.laws.monoid.unit,
-): y = g.laws.inv(x) {
-    GroupRel::inv_unique(RelId<A>, op, g.laws, x, y, h)
+    CommMonoid::of_eq(Bool::or, false, Bool::or_assoc, Bool::or_false_l, Bool::or_comm)
 }

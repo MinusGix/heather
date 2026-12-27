@@ -2,6 +2,7 @@
 // number is even, and an odd number of them goes onto the first one. In that one, half of the lanes goes onto
 // the others until one lane is left.
 // docs/native/vectors-in-the-source.md explains it.
+import std::data::bitvec::ring;
 import std::data::list::list::{ drop_zero };
 import std::data::list::loop::{ drop_all };
 import std::num::nat::{ mul };
@@ -98,7 +99,7 @@ namespace Native::Spread {
             → (s: Mach)
             → (v: Lanes<Bits(w), doubled(t)>)
             → InLanes(v, 0, doubled(t), both_at(s.at, x))
-            → both_at(run_all(fold_code(o, parts, t)(x)(d))(s).at, fold_place(t)(x)(d)).lane(w, 0) = Lanes::together(f, laws.laws.monoid.unit, v)
+            → both_at(run_all(fold_code(o, parts, t)(x)(d))(s).at, fold_place(t)(x)(d)).lane(w, 0) = Lanes::together(f, laws.unit, v)
     {
         match t {
             0 => λ _ x d _ s v h => Lanes::together_one(laws, v, _, h(0, by omega)),
@@ -265,7 +266,7 @@ namespace Native::Spread {
             → Shows(n, w, p, m, x, a, s)
             → (z: Lanes<Bits(w), p>)
             → InLanes(z, 0, p, both_at(s.at, acc))
-            → ∃ y: Lanes<Bits(w), p>, InLanes(y, 0, p, both_at(run_all(join_code(o, a, count)(q)(acc)(d))(s).at, join_place(count)(acc)(d))) × (Lanes::together(f, laws.laws.monoid.unit, y) = f(Lanes::together(f, laws.laws.monoid.unit, z), laws.total(x.items.drop(mul(q, p)))))
+            → ∃ y: Lanes<Bits(w), p>, InLanes(y, 0, p, both_at(run_all(join_code(o, a, count)(q)(acc)(d))(s).at, join_place(count)(acc)(d))) × (Lanes::together(f, laws.unit, y) = f(Lanes::together(f, laws.unit, z), laws.total(x.items.drop(mul(q, p)))))
     {
         match count {
             0 => λ q all acc d _ low s h z there => {
@@ -274,7 +275,7 @@ namespace Native::Spread {
                     have full: x.items.len() = n := x.full;
                     by omega
                 };
-                ⟨z, (there, cong_fn(λ (ys: List<Bits(w)>) => f(Lanes::together(f, laws.laws.monoid.unit, z), laws.total(ys)), drop_all(x.items, mul(q, p), over)).trans(laws.laws.monoid.unit_r(_)))⟩
+                ⟨z, (there, cong_fn(λ (ys: List<Bits(w)>) => f(Lanes::together(f, laws.unit, z), laws.total(ys)), drop_all(x.items, mul(q, p), over)).trans(laws.unit_r(_)))⟩
             },
             count + 1 with (ih) => λ q all acc d free low s h z there => {
                 have inside: mul(q, p) + p <= x.items.len() := {
@@ -294,7 +295,7 @@ namespace Native::Spread {
                     λ i less => InLanes::same(eq_congr(cong_fn(TwoWords::joined, Wide::below_both(s, d, d, register(a, i), v, le_refl(d), one_less(_, _, low(i, less)))), Wide::below_both(s, d, d, Succ(register(a, i)), v, le_refl(d), low(i, less))), h(i, less));
                 let r :=
                     ih(Succ(q), by omega, d, d + 2, by omega, low_more(low, by omega), t, old, Lanes::both(f, z, b), now);
-                ⟨r.witness, (r.proof.fst, r.proof.snd.trans(cong_fn(λ (i: ℕ) => f(Lanes::together(f, laws.laws.monoid.unit, Lanes::both(f, z, b)), laws.total(x.items.drop(i))), (by omega: p + mul(q, p) = mul(q, p) + p)).trans(Lanes::together_next(laws, z, x.items, mul(q, p), inside))))⟩
+                ⟨r.witness, (r.proof.fst, r.proof.snd.trans(cong_fn(λ (i: ℕ) => f(Lanes::together(f, laws.unit, Lanes::both(f, z, b)), laws.total(x.items.drop(i))), (by omega: p + mul(q, p) = mul(q, p) + p)).trans(Lanes::together_next(laws, z, x.items, mul(q, p), inside))))⟩
             },
         }
     }
@@ -313,7 +314,7 @@ namespace Native::Spread {
             → (s: Mach)
             → (x: Lanes<Bits(w), doubled_from(mul(Succ(more), p), t)>)
             → Shows(doubled_from(mul(Succ(more), p), t), w, p, doubled_from(Succ(more), t), x, a, s)
-            → ∃ y: Lanes<Bits(w), p>, InLanes(y, 0, p, both_at(run_all(wide_code(o, more, t)(a)(d))(s).at, wide_end(more, t)(a)(d))) × (Lanes::together(f, laws.laws.monoid.unit, y) = Lanes::together(f, laws.laws.monoid.unit, x))
+            → ∃ y: Lanes<Bits(w), p>, InLanes(y, 0, p, both_at(run_all(wide_code(o, more, t)(a)(d))(s).at, wide_end(more, t)(a)(d))) × (Lanes::together(f, laws.unit, y) = Lanes::together(f, laws.unit, x))
     {
         match t {
             0 => λ a d low s x h => {
@@ -327,7 +328,7 @@ namespace Native::Spread {
                     λ j less => cong_fn(z.items.get(), (by omega: 0 + j = j)).trans(Lanes::nth_load(x.items, 0, p, some, j, less).trans(h(0, by omega)(j, less)));
                 let r :=
                     join_code_adds(does_, laws, room, a, x, Refl(), more)(1, (by omega: 1 + more = Succ(more)), register(a, 0), d, low(0, by omega), low, s, h, z, there);
-                ⟨r.witness, (r.proof.fst, r.proof.snd.trans(cong_fn(λ (i: ℕ) => f(Lanes::together(f, laws.laws.monoid.unit, z), laws.total(x.items.drop(i))), (by omega: p + 0 = 0 + p)).trans(Lanes::together_split(laws, x.items, 0, some).trans(cong_fn(laws.total(), drop_zero(x.items))))))⟩
+                ⟨r.witness, (r.proof.fst, r.proof.snd.trans(cong_fn(λ (i: ℕ) => f(Lanes::together(f, laws.unit, z), laws.total(x.items.drop(i))), (by omega: p + 0 = 0 + p)).trans(Lanes::together_split(laws, x.items, 0, some).trans(cong_fn(laws.total(), drop_zero(x.items))))))⟩
             },
             t + 1 with (ih) => λ a d low s x h => {
                 let m := doubled_from(Succ(more), t);
@@ -423,7 +424,7 @@ namespace Native::Spread {
         s: Mach, x: Lanes<Bits(bits(w)), doubled_from(mul(Succ(more), doubled(steps(w))), t)>,
         h: Shows(doubled_from(mul(Succ(more), doubled(steps(w))), t), bits(w), doubled(steps(w)), doubled_from(Succ(more), t), x, a, s),
     ):
-        Together(own, f, w, d, Succ(together_place(w, more, t, d)), together_place(w, more, t, d), together_code(o, w, more, t, a, d), Lanes::together(λ a b => arith_of(k, a, b), laws.laws.monoid.unit, x), s)
+        Together(own, f, w, d, Succ(together_place(w, more, t, d)), together_place(w, more, t, d), together_code(o, w, more, t, a, d), Lanes::together(λ a b => arith_of(k, a, b), laws.unit, x), s)
     {
         let does_ := lane_op_right(k, w, o, chosen);
         let real := lane_op_real(k, w, o, chosen);
@@ -434,7 +435,7 @@ namespace Native::Spread {
         let s2 := run_all(fold_code(o, parts_of(w), steps(w))(u)(e))(s1);
         let place := fold_place(steps(w))(u)(e);
         let there := fold_next(steps(w))(e);
-        have last: both_at(s2.at, place).lane(bits(w), 0) = Lanes::together(λ a b => arith_of(k, a, b), laws.laws.monoid.unit, one.witness) :=
+        have last: both_at(s2.at, place).lane(bits(w), 0) = Lanes::together(λ a b => arith_of(k, a, b), laws.unit, one.witness) :=
             fold_code_shows(does_, laws, parts_of(w), steps(w))(parts_fit(w), u, e, wide_end_low(more, t)(a, d, low), s1, one.witness, one.proof.fst);
         let rest := fold_code(o, parts_of(w), steps(w))(u)(e) ++ [WordIns::vector(VecIns::vec_to(there, place))];
         have end_: run_all(together_code(o, w, more, t, a, d))(s) = s2.set(there, s2.at(place)) :=

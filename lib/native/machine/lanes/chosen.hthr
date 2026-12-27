@@ -159,7 +159,7 @@ namespace Native::Spread {
     struct Adds(k: Arith, w: Width, o: VecTwo) {
         by_: lane_op(k, w) = Some(o),
         laws: CommMonoid<Bits(bits(w))>(λ a b => arith_of(k, a, b)),
-        unit: laws.laws.monoid.unit = unit_of(k),
+        unit: laws.unit = unit_of(k),
     }
 
     fn adds(k: Arith, w: Width, o: VecTwo, h: adds_up(k, w) = Some(o)) → Adds(k, w, o) {
@@ -191,7 +191,7 @@ namespace Native::Spread {
             Eq::trans(lanes_are(Succ(more), p, t), cong_args(λ (a, b: ℕ) => mul(a, b), is_, as_steps(w)).trans(all));
         have here: Shows(m, bits(w), p, doubled_from(Succ(more), t), x, a, s) :=
             eq_subst_l(λ (p: ℕ) => Shows(m, bits(w), p, doubled_from(Succ(more), t), x, a, s), as_steps(w), eq_subst_l(λ (c: ℕ) => Shows(m, bits(w), lanes_in(w), c, x, a, s), is_, h));
-        eq_subst_r(λ (u: Bits(bits(w))) => Together(own, f, w, d, Succ(together_place(w, more, t, d)), together_place(w, more, t, d), together_code(o, w, more, t, a, d), Lanes::together(op, u, x), s), adds.unit, J(λ (m: ℕ, _: doubled_from(mul(Succ(more), p), t) = m) => (x: Lanes<Bits(bits(w)), m>) → Shows(m, bits(w), p, doubled_from(Succ(more), t), x, a, s) → Together(own, f, w, d, Succ(together_place(w, more, t, d)), together_place(w, more, t, d), together_code(o, w, more, t, a, d), Lanes::together(op, adds.laws.laws.monoid.unit, x), s), λ x h => together_code_right(f, k, w, adds.by_, adds.laws, more, t, a, d, eq_subst_l(λ (c: ℕ) => Low(a, c, d), is_, low), s, x, h), size)(x, here))
+        eq_subst_r(λ (u: Bits(bits(w))) => Together(own, f, w, d, Succ(together_place(w, more, t, d)), together_place(w, more, t, d), together_code(o, w, more, t, a, d), Lanes::together(op, u, x), s), adds.unit, J(λ (m: ℕ, _: doubled_from(mul(Succ(more), p), t) = m) => (x: Lanes<Bits(bits(w)), m>) → Shows(m, bits(w), p, doubled_from(Succ(more), t), x, a, s) → Together(own, f, w, d, Succ(together_place(w, more, t, d)), together_place(w, more, t, d), together_code(o, w, more, t, a, d), Lanes::together(op, adds.laws.unit, x), s), λ x h => together_code_right(f, k, w, adds.by_, adds.laws, more, t, a, d, eq_subst_l(λ (c: ℕ) => Low(a, c, d), is_, low), s, x, h), size)(x, here))
     }
 
     // ## Lanes from words

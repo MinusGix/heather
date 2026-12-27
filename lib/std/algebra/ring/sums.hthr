@@ -1,25 +1,8 @@
 // Finite sums. `∑ i < n, f(i)` is `f(0) + … + f(n - 1)`, and each term gets the proof that `i < n`. A term that doesn't need it ignores it.
 export import self::classes;
 export import std::num::below;
-import std::algebra::big_operator;
 import std::core;
 import std::num;
-
-fn AddCommMonoid::monoid<K: AddCommMonoid> → CommMonoidRel<K>(K.same, K.add) {
-    CommMonoidRel {
-        monoid: MonoidRel {
-            refl: K.refl,
-            sym: λ x y h => K.symm(h),
-            trans: λ x y z h g => K.trans(h, g),
-            cong: λ x x2 y y2 h g => K.add_congr(h, g),
-            assoc: K.add_assoc,
-            unit: 0,
-            unit_l: K.zero_add,
-            unit_r: λ x => K.add_zero(x),
-        },
-        comm: K.add_comm,
-    }
-}
 
 namespace AddCommMonoid<K: AddCommMonoid> {
     theorem sum_congr(
@@ -135,14 +118,6 @@ namespace AddCommMonoid<K: AddCommMonoid> {
     }
 }
 
-// The fold of big_operator.hthr with `+` is this sum.
-theorem AddCommMonoid::fold_is_sum<K: AddCommMonoid>(n: ℕ, f: ℕ → K): rangeFold(K.add, 0, n, f) = ∑ i < n, f(i) {
-    match n {
-        0 => Refl(),
-        m + 1 with (before) => cong_fn(λ sum => sum + f(m), before),
-    }
-}
-
 namespace Semiring<K: Semiring> {
     theorem mul_sum(c: K, n: ℕ, f: (k: ℕ) → k < n → K): c * ∑ k < n, f(k, _) ≈ ∑ k < n, c * f(k, _) {
         match n {
@@ -168,7 +143,7 @@ namespace Semiring<K: Semiring> {
             0 => K.refl,
             m + 1 with (before) => {
                 have longer: ∀ i < Succ(m), f(i) * (∑ k < m - i, g(k)) + f(i) * g(m - i) ≈ f(i) * ∑ k < Succ(m) - i, g(k) := λ i low => {
-                    have one_more: Succ(m) - i = Succ(m - i) := range_row_length(m, i, low);
+                    have one_more: Succ(m) - i = Succ(m - i) := by omega;
                     rw(one_more);
                     K.symm(K.mul_add)
                 };

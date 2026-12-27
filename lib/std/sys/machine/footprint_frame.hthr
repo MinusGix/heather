@@ -20,6 +20,13 @@ namespace Footprint {
         ∀ x: ℕ, f.clash(x) = g.clash(x) ∧ f.spans.has(x) = g.spans.has(x)
     }
 
+    instance Setoid<Footprint> {
+        same := Same,
+        refl := λ f x => ⟨Refl(), Refl()⟩,
+        symm := λ f g h x => ⟨h(x).left.symm, h(x).right.symm⟩,
+        trans := λ f g k h p x => ⟨h(x).left.trans(p(x).left), h(x).right.trans(p(x).right)⟩,
+    }
+
     fn Valid(f: Footprint) → Sort { ∀ x: ℕ, f.clash(x) = false }
 
     theorem apart_of_valid(
@@ -37,7 +44,7 @@ namespace Footprint {
     theorem frame_valid(
         t: SpanSet, P: Footprint → Sort, r: Footprint,
         ok: r.Valid(),
-        h: Sep<Footprint>(Same, join, λ (f: Footprint) => f.Same(own(t)), P, r),
+        h: Sep<Footprint>(join, λ (f: Footprint) => f.Same(own(t)), P, r),
     ): own(t).join(h.right).Valid() {
         λ (x: ℕ) => {
             let e := h.holds_l(x);
@@ -110,7 +117,7 @@ namespace Footprint {
         inside: ∀ y: ℕ, Span::mk(nb.number(a), k).has(y) → t.has(y),
         P: Footprint → Sort, r: Footprint,
         ok: r.Valid(),
-        h: Sep<Footprint>(Same, join, λ (f: Footprint) => f.Same(own(t)), P, r), Q: Memory<A, C> → Sort,
+        h: Sep<Footprint>(join, λ (f: Footprint) => f.Same(own(t)), P, r), Q: Memory<A, C> → Sort,
         local: Local(space, top, nb, h.right.spans, Q),
         holds: Q(m),
     ): Q(m.set_span(a, cs)) {

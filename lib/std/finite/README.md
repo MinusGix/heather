@@ -89,7 +89,7 @@ New code should use these files. The older ones stay until someone moves what de
 | `Sorted` and insertion in `data/vec/sorting.hthr` | `sorted.hthr` |
 | the pigeonhole and size theorems in `core/fintype_card.hthr` | `counting.hthr` |
 
-`big_operator.hthr` is about sums from `0` to `n`, and stays.
+Sums from `0` to `n` live in `std::algebra::ring::sums` (`∑ i < n, f(i)`).
 
 ## Where the ideas come from
 

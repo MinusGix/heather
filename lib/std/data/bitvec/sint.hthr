@@ -185,8 +185,12 @@ namespace SInt {
 
     fn word_add(n: ℕ, a, b: SInt(n)) → SInt(n) { a.add(b) }
 
+    inst fn setoid(implicit n: ℕ) → Setoid<SInt(n)> { Setoid::eq }
+
+    instance<n: ℕ> Discrete<SInt(n)> { eq_of_same := λ x y h => h }
+
     inst fn add_monoid(implicit n: ℕ) → CommMonoid<SInt(n)>(word_add(n)) {
-        identity_comm_monoid(word_add(n), ofNat(0), add_assoc(n), zero_add(n), add_comm(n))
+        CommMonoid::of_eq(word_add(n), ofNat(0), add_assoc(n), zero_add(n), add_comm(n))
     }
 }
 

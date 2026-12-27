@@ -11,32 +11,29 @@ import std::data::list::list;
 import std::data::list::total;
 
 namespace Native {
-    theorem foldr_put<A>(
+    theorem foldr_put<A: Setoid>(
         op: A → A → A,
         laws: CommMonoid<A>(op),
         xs: List<A>, s, a: A,
-    ): xs.foldr(op, op(s, a)) = op(a, xs.foldr(op, s)) {
+    ): xs.foldr(op, op(s, a)) ≈ op(a, xs.foldr(op, s)) {
         match xs {
-            [] => laws.laws.comm(s, a),
-            [x, ..xs] with (rest) => {
-                let m := laws.laws.monoid;
-                calc {
-                    op(x, xs.foldr(op, op(s, a))) = op(x, op(a, xs.foldr(op, s))) := cong_fn(op(x), rest),
-                    _ = op(op(x, a), xs.foldr(op, s)) := m.assoc(x, a, _).symm,
-                    _ = op(op(a, x), xs.foldr(op, s)) := by rw(laws.laws.comm(x, a)),
-                    _ = op(a, op(x, xs.foldr(op, s))) := m.assoc(a, x, _),
-                }
+            [] => laws.comm(s, a),
+            [x, ..xs] with (rest) => calc {
+                op(x, xs.foldr(op, op(s, a))) ≈ op(x, op(a, xs.foldr(op, s))) := laws.op_congr(A.refl(x), rest),
+                _ ≈ op(op(x, a), xs.foldr(op, s)) := A.symm(laws.assoc(x, a, _)),
+                _ ≈ op(op(a, x), xs.foldr(op, s)) := laws.op_congr(laws.comm(x, a), A.refl(_)),
+                _ ≈ op(a, op(x, xs.foldr(op, s))) := laws.assoc(a, x, _),
             },
         }
     }
 
     // The reader finds `laws` as an instance. Without one, it says so.
-    theorem foldr_loops<A>(
+    theorem foldr_loops<A: Setoid + Discrete>(
         op: A → A → A,
         inst laws: CommMonoid<A>(op),
         xs: List<A>, s: A,
     ): xs.foldr(op, s) = Loop::each(λ a s => op(s, a)).run((xs, s)) {
-        Loop::each_same(Loop::each(λ a s => op(s, a)), Refl(), λ rest s => rest.foldr(op, s), λ a rest s => foldr_put(op, laws, rest, s, a), xs, s).symm
+        Loop::each_same(Loop::each(λ a s => op(s, a)), Refl(), λ rest s => rest.foldr(op, s), λ a rest s => A.eq_of_same(foldr_put(op, laws, rest, s, a)), xs, s).symm
     }
 
     register native foldr_loops;

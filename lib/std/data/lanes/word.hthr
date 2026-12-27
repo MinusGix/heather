@@ -82,31 +82,31 @@ namespace Lanes {
 // `op` is how the loop collects, and `value` or `f` what it adds. Heather finds both by looking at the loop,
 // and then the laws of `op`, if somebody has stated them.
 namespace Loop {
-    theorem count_in_lanes<A>(
+    theorem count_in_lanes<A: Setoid + Discrete>(
         n, m: ℕ, some: 0 < n, { op: A → A → A }, inst laws: CommMonoid<A>(op), { value: (i: ℕ) → i < m → A }, start: A,
         fits: m < pow(2, 64),
     ):
-        Loop::count(m, λ i total h => op(total, value(i, h))).run((0, start)) = Lanes::count_by(n, m, some, fits, op, laws.laws.monoid.unit, value, start)
+        Loop::count(m, λ i total h => op(total, value(i, h))).run((0, start)) = Lanes::count_by(n, m, some, fits, op, laws.unit, value, start)
     {
         count_widened(some, fits, Widened::add(Gives::of(n, m, value), start))
     }
 
-    theorem each_in_lanes<A, B>(
+    theorem each_in_lanes<A, B: Setoid + Discrete>(
         n: ℕ, some: 0 < n, { op: B → B → B }, inst laws: CommMonoid<B>(op), { f: A → B }, xs: List<A>, start: B,
         fits: xs.len() < pow(2, 64),
     ):
-        Loop::each(λ x total => op(total, f(x))).run((xs, start)) = Lanes::each_by(n, some, op, laws.laws.monoid.unit, f, xs, start, fits)
+        Loop::each(λ x total => op(total, f(x))).run((xs, start)) = Lanes::each_by(n, some, op, laws.unit, f, xs, start, fits)
     {
         each_widened(some, xs, fits, Widened::add(Gives::each(f, Gives::load(n, xs.len(), xs)), start))
     }
 
     // `here` and `there` are the loop's own proofs that the place is in both lists.
-    theorem both_in_lanes<A, B, C>(
+    theorem both_in_lanes<A, B, C: Setoid + Discrete>(
         n, m: ℕ, some: 0 < n, { op: C → C → C }, inst laws: CommMonoid<C>(op), { f: A → B → C }, xs: List<A>,
         ys: List<B>, start: C, p: m <= xs.len(), q: m <= ys.len(), { here: ∀ i < m, i < xs.len() },
         { there: ∀ i < m, i < ys.len() }, fits: m < pow(2, 64),
     ):
-        Loop::count(m, λ i total h => op(total, f(at(xs, i, here(i, h)), at(ys, i, there(i, h))))).run((0, start)) = Lanes::both_by(n, m, some, op, laws.laws.monoid.unit, f, xs, ys, start, p, q, fits)
+        Loop::count(m, λ i total h => op(total, f(at(xs, i, here(i, h)), at(ys, i, there(i, h))))).run((0, start)) = Lanes::both_by(n, m, some, op, laws.unit, f, xs, ys, start, p, q, fits)
     {
         let xs_ :=
             Gives::load(n, m, xs, one := λ i h => lt_of_lt_of_le(_, _, _, h, p), many := λ i there => le_trans(_, _, _, there, p));
@@ -115,11 +115,11 @@ namespace Loop {
         count_same(_, _, Refl(), Refl(), λ i total h => cong_args(λ g g' => op(total, f(at(xs, i, g), at(ys, i, g'))), le_unique(_, _, _, _), le_unique(_, _, _, _)), start).trans(count_widened(some, fits, Widened::add(Gives::both(f, xs_, ys_), start)))
     }
 
-    theorem each_in_groups<A, B>(
+    theorem each_in_groups<A, B: Setoid + Discrete>(
         n, g: ℕ, some: 0 < n * g, { op: B → B → B }, inst laws: CommMonoid<B>(op), { f: A → B }, xs: List<A>, start: B,
         fits: xs.len() < pow(2, 64),
     ):
-        Loop::each(λ x total => op(total, f(x))).run((xs, start)) = Lanes::each_groups_by(n, g, some, op, laws.laws.monoid.unit, f, xs, start, fits)
+        Loop::each(λ x total => op(total, f(x))).run((xs, start)) = Lanes::each_groups_by(n, g, some, op, laws.unit, f, xs, start, fits)
     {
         each_widened(some, xs, fits, Widened::groups(Gives::each(f, Gives::load(n * g, xs.len(), xs)), start))
     }
