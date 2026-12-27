@@ -1,0 +1,1211 @@
+// Probe permutations, scan specifications, and insertion search for Swiss tables.
+import std::core::condition;
+import std::data::list::sum;
+import std::data::hash::smaller;
+import self::ctrl;
+
+// Hashing and the probe permutation are parameters of the physical model.
+namespace Probe {
+    fn group_count(m: ℕ) → ℕ {
+        match m {
+            0 => 1,
+            _ + 1 with (ih) => ih + ih,
+        }
+    }
+
+    theorem groups_positive(m: ℕ): 0 < group_count(m) {
+        match m {
+            0 => by omega,
+            _ + 1 with (ih) => by omega,
+        }
+    }
+
+    // The masked triangular walk, starting at the reduced initial hash group.
+    fn triangular_group(groups, start, step: ℕ) → ℕ {
+        match step {
+            0 => start,
+            i + 1 with (ih) => (ih + (1 + i)) % groups,
+        }
+    }
+
+    theorem step_fits(step, groups, limit: ℕ, h: step < groups, fits: groups < limit): 1 + step < limit { by omega }
+
+    theorem advance_next(
+        groups, start, step, g: ℕ,
+        eq: g = triangular_group(groups, start, step),
+        hstep: step < groups,
+        fits: groups < modulus(),
+    ):
+        (increment(modulus(), step) = 1 + step)
+        × ((g + increment(modulus(), step)) % groups = triangular_group(groups, start, 1 + step))
+    {
+        have h: increment(modulus(), step) = 1 + step :=
+            increment_exact(modulus(), step, step_fits(step, groups, modulus(), hstep, fits));
+        (h, by rw(eq, h))
+    }
+}
+
+struct Probe(m: ℕ) {
+    tag: ℕ → ℕ,
+    group: ℕ → ℕ → ℕ,
+    bounded: (k, i: ℕ) → group(k, i) < Probe::group_count(m),
+    covers: (k, g: ℕ) → g < Probe::group_count(m) → ∃ i: ℕ, (i < Probe::group_count(m)) × (group(k, i) = g),
+}
+
+struct ProbeLaws(m: ℕ, p: Probe(m)) {
+    tag_lt: (k: ℕ) → p.tag(k) < 128,
+    injective: (k, i, j: ℕ) → i < Probe::group_count(m) → j < Probe::group_count(m) → p.group(k, i) = p.group(k, j) → i = j,
+}
+
+namespace Probe {
+    priv theorem mod_one_add_lt(G, r: ℕ, hr: r < G): mod(G + r, G) = r {
+        have parts: mul(1, G) + r = G + r := { rw(mul_left_one(G)); Refl() };
+        div_mod_unique(G + r, G, 1, r, parts, hr).right
+    }
+
+    priv theorem linear_step_eq(G, s, x: ℕ, hs: s < G, hx: x < G):
+        ((s + x < G) × (mod(s + x, G) = s + x)) ∨ ((G <= s + x) × (mod(s + x, G) + G = s + x))
+    {
+        if lt: s + x < G {
+            Inl((lt, mod_of_lt(s + x, G, lt)))
+        } else {
+            let r := sub(s + x, G);
+            have sum_eq: G + r = s + x := le_add(G, s + x, by omega);
+            have rlt: r < G := by omega;
+            have m: mod(s + x, G) = r :=
+                cong_fn(λ n => mod(n, G), sum_eq.symm).trans(mod_one_add_lt(G, r, rlt));
+            Inr((by omega, by omega))
+        }
+    }
+
+    priv theorem linear_covers(m, k, g: ℕ, hg: g < group_count(m)):
+        ∃ i: ℕ, (i < group_count(m)) × (mod(k + i, group_count(m)) = g)
+    {
+        let G := group_count(m);
+        have pos := groups_positive(m);
+        let s := mod(k, G);
+        have hs: s < G := mod_lt(k, G, pos);
+        if le: s <= g {
+            let i := sub(g, s);
+            have sum_eq: s + i = g := le_add(s, g, le);
+            have eq: mod(k + i, G) = g :=
+                mod_add_mod(k, i, G, pos).symm.trans(cong_fn(λ n => mod(n, G), sum_eq)).trans(mod_of_lt(g, G, hg));
+            ⟨i, (by omega, eq)⟩
+        } else {
+            let i := sub(G + g, s);
+            have sum_eq: s + i = G + g := le_add(s, G + g, by omega);
+            have eq: mod(k + i, G) = g :=
+                mod_add_mod(k, i, G, pos).symm.trans(cong_fn(λ n => mod(n, G), sum_eq)).trans(mod_one_add_lt(G, g, hg));
+            ⟨i, (by omega, eq)⟩
+        }
+    }
+
+    priv theorem linear_inj(
+        m, k, i, j: ℕ,
+        hi: i < group_count(m),
+        hj: j < group_count(m),
+        eq: mod(k + i, group_count(m)) = mod(k + j, group_count(m)),
+    ): i = j {
+        let G := group_count(m);
+        have pos := groups_positive(m);
+        let s := mod(k, G);
+        have hs: s < G := mod_lt(k, G, pos);
+        have eq_s: mod(s + i, G) = mod(s + j, G) :=
+            mod_add_mod(k, i, G, pos).trans(eq).trans(mod_add_mod(k, j, G, pos).symm);
+        match linear_step_eq(G, s, i, hs, hi) {
+            Inl(pi) => {
+                have pi1 := pi.fst;
+                have pi2 := pi.snd;
+                match linear_step_eq(G, s, j, hs, hj) {
+                    Inl(pj) => {
+                        have pj1 := pj.fst;
+                        have pj2 := pj.snd;
+                        by omega
+                    },
+                    Inr(pj) => {
+                        have pj1 := pj.fst;
+                        have pj2 := pj.snd;
+                        by omega
+                    },
+                }
+            },
+            Inr(pi) => {
+                have pi1 := pi.fst;
+                have pi2 := pi.snd;
+                match linear_step_eq(G, s, j, hs, hj) {
+                    Inl(pj) => {
+                        have pj1 := pj.fst;
+                        have pj2 := pj.snd;
+                        by omega
+                    },
+                    Inr(pj) => {
+                        have pj1 := pj.fst;
+                        have pj2 := pj.snd;
+                        by omega
+                    },
+                }
+            },
+        }
+    }
+
+    fn linear(m: ℕ) → Probe(m) {
+        Probe::mk(
+            λ (k: ℕ) => mod(k, 128),
+            λ (k, i: ℕ) => mod(k + i, group_count(m)),
+            λ (k, i: ℕ) => mod_lt(k + i, group_count(m), groups_positive(m)),
+            linear_covers(m),
+        )
+    }
+
+    theorem linear_laws(m: ℕ): ProbeLaws(m, linear(m)) {
+        ProbeLaws::mk(λ k => mod_lt(k, 128, by omega), linear_inj(m))
+    }
+}
+
+// Counts, probe reachability and key uniqueness agree with the physical slots.
+struct SwissValid(m: ℕ, p: Probe(m), c: List<CtrlWord>, s: List<SwissEntry>, n, e: ℕ) {
+    ctrl_len: c.len() = Probe::group_count(m),
+    slots_len: s.len() = Slot::eight_times(Probe::group_count(m)),
+    valid_ctrl: ∀ g < c.len(), ValidCtrlWord(CtrlWord::at(c, g)),
+    len_eq: n = CtrlWord::total_full(c),
+    empties_eq: e = CtrlWord::total_empty(c),
+    empties_pos: 0 < e,
+    tag_sound: (g, l: ℕ) → g < c.len() → l < 8 → SlotFull(c, g, l) → CtrlWord::byte_at(c, g, l) = p.tag(Slot::lane_key(s, g, l)),
+    no_dup: (g, l, j, k: ℕ) → g < c.len() → l < 8 → j < c.len() → k < 8 → SlotFull(c, g, l) → SlotFull(c, j, k) → Slot::lane_key(s, g, l) = Slot::lane_key(s, j, k) → (g = j) × (l = k),
+    closed: (g, l, i, j: ℕ) → g < c.len() → l < 8 → SlotFull(c, g, l) → i < Probe::group_count(m) → p.group(Slot::lane_key(s, g, l), i) = g → j < i → ¬GroupHasEmpty(c, p.group(Slot::lane_key(s, g, l), j)),
+}
+
+struct SwissGeom(m: ℕ, c: List<CtrlWord>) {
+    groups: c.len() = Probe::group_count(m),
+    capacity: Slot::eight_times(c.len()) = Slot::eight_times(Probe::group_count(m)),
+    pos: 0 < Probe::group_count(m),
+    nonzero: ¬(c.len() = 0),
+    mask: c.len().pred() = Probe::group_count(m).pred(),
+}
+
+struct FindSlotSpec(c: List<CtrlWord>, s: List<SwissEntry>, k, cap, r: ℕ) {
+    on_hit: r < cap → ∃ g: ℕ, ∃ l: ℕ, (r = Slot::eight_times(g) + l) × HasKeyAt(c, s, g, l, k),
+    bound: r = cap ∨ r < cap,
+    on_miss: r = cap → ¬PhysicalHas(c, s, k),
+}
+
+fn Clears(m: ℕ, p: Probe(m), c: List<CtrlWord>, s: List<SwissEntry>) → Sort {
+    SwissValid(m, p, c, s, 0, Slot::eight_times(Probe::group_count(m))) × ∀ k: ℕ, ¬PhysicalHas(c, s, k)
+}
+
+namespace SwissTable {
+    theorem valid_counts_le(
+        m: ℕ, p: Probe(m), c: List<CtrlWord>, s: List<SwissEntry>, n, e: ℕ,
+        v: SwissValid(m, p, c, s, n, e),
+    ): n + e <= Slot::eight_times(Probe::group_count(m)) {
+        have le := CtrlWord::total_full_add_empty_le(c);
+        rw(v.len_eq, v.empties_eq, -v.ctrl_len);
+        le
+    }
+
+    theorem valid_geom(
+        m: ℕ, p: Probe(m), c: List<CtrlWord>, s: List<SwissEntry>, n, e: ℕ,
+        v: SwissValid(m, p, c, s, n, e),
+    ): SwissGeom(m, c) {
+        have pos := Probe::groups_positive(m);
+        have cl := v.ctrl_len;
+        SwissGeom::mk(cl, by rw(cl), pos, λ _ => by omega, by rw(cl))
+    }
+
+    theorem has_of_binding(
+        c: List<CtrlWord>, s: List<SwissEntry>, k, v: ℕ,
+        a: SwissMaps(c, s, k, v),
+    ): PhysicalHas(c, s, k) {
+        ⟨a.witness, a.proof.witness, a.proof.proof.key_at⟩
+    }
+
+    theorem physical_move(
+        c, d: List<CtrlWord>, s, t: List<SwissEntry>, k: ℕ,
+        f: ∀ v: ℕ, SwissMaps(c, s, k, v) → SwissMaps(d, t, k, v),
+        a: PhysicalHas(c, s, k),
+    ): PhysicalHas(d, t, k) {
+        let g := a.witness;
+        let l := a.proof.witness;
+        let v := Slot::cell(s, g, l).val;
+        has_of_binding(d, t, k, v, f(v, ⟨g, l, HasBindingAt::mk(a.proof.proof, Refl())⟩))
+    }
+
+    theorem has_iff_of_maps_iff(
+        c, d: List<CtrlWord>, s, t: List<SwissEntry>, k: ℕ,
+        h: ∀ v: ℕ, SwissMaps(d, t, k, v) ↔ SwissMaps(c, s, k, v),
+    ): PhysicalHas(d, t, k) ↔ PhysicalHas(c, s, k) {
+        ⟨physical_move(d, c, t, s, k, λ v => h(v).mp), physical_move(c, d, s, t, k, λ v => h(v).mpr)⟩
+    }
+
+    theorem binding_unique(
+        m: ℕ, p: Probe(m), c: List<CtrlWord>, s: List<SwissEntry>, n, e, k, a, b: ℕ,
+        v: SwissValid(m, p, c, s, n, e),
+        u: SwissMaps(c, s, k, a),
+        w: SwissMaps(c, s, k, b),
+    ): a = b {
+        have ⟨g, l, ub⟩ := u;
+        have ⟨i, j, wb⟩ := w;
+        let x := ub.key_at;
+        let y := wb.key_at;
+        let h :=
+            v.no_dup(g, l, i, j, x.group_lt, x.lane_lt, y.group_lt, y.lane_lt, x.full, y.full, x.key_eq.trans(y.key_eq.symm));
+        have uv: Slot::cell(s, i, j).val = a := { rw(-h.fst, -h.snd); ub.val_eq };
+        uv.symm.trans(wb.val_eq)
+    }
+
+    theorem all_empty_valid(
+        m: ℕ, p: Probe(m), c: List<CtrlWord>, s: List<SwissEntry>,
+        hc: c.len() = Probe::group_count(m),
+        hs: s.len() = Slot::eight_times(Probe::group_count(m)),
+        u: AllEmptyCtrl(c),
+    ): Clears(m, p, c, s) {
+        let a := CtrlWord::all_empty_counts(c, u);
+        have pos := Slot::eight_pos(Probe::group_count(m), Probe::groups_positive(m));
+        (
+            SwissValid::mk(
+                hc,
+                hs,
+                λ g h => CtrlWord::empty_valid(CtrlWord::at(c, g), u(g, h)),
+                a.fst,
+                { rw(-hc); a.snd },
+                pos,
+                λ g l h hl f => match CtrlWord::no_full_empty(c, u, g, l, h, hl, f) {},
+                λ g l _ _ h hl _ _ f _ _ => match CtrlWord::no_full_empty(c, u, g, l, h, hl, f) {},
+                λ g l _ _ h hl f _ _ _ _ => match CtrlWord::no_full_empty(c, u, g, l, h, hl, f) {},
+            ),
+            λ _ w => CtrlWord::no_full_empty(c, u, w.witness, w.proof.witness, w.proof.proof.group_lt, w.proof.proof.lane_lt, w.proof.proof.full),
+        )
+    }
+
+    fn clear_ctrl(c: List<CtrlWord>) → List<CtrlWord> { List::replicate(c.len(), CtrlWord::empty()) }
+
+    theorem clear_spec(
+        m: ℕ, p: Probe(m), c: List<CtrlWord>, s: List<SwissEntry>, n, e: ℕ,
+        v: SwissValid(m, p, c, s, n, e),
+    ): Clears(m, p, clear_ctrl(c), s) {
+        all_empty_valid(m, p, clear_ctrl(c), s, len_replicate(c.len(), CtrlWord::empty()).trans(v.ctrl_len), v.slots_len, CtrlWord::all_empty_replicate(c.len()))
+    }
+
+    theorem clear_run_spec(c: List<CtrlWord>, i: ℕ): ClearRunSpec(c, i, CtrlWord::clear_suffix(c, i)) {
+        ClearRunSpec::mk(CtrlWord::suffix_len(c, i), CtrlWord::suffix_before(c, i), CtrlWord::suffix_after(c, i))
+    }
+}
+
+namespace FindSlotSpec {
+    theorem hit(
+        c: List<CtrlWord>, s: List<SwissEntry>, k, cap, r, g, l: ℕ,
+        h: r < cap,
+        q: r = Slot::eight_times(g) + l,
+        a: HasKeyAt(c, s, g, l, k),
+    ): FindSlotSpec(c, s, k, cap, r) {
+        FindSlotSpec::mk(λ _ => ⟨g, l, (q, a)⟩, Inr(h), λ e _ => by omega)
+    }
+
+    theorem absent(
+        c: List<CtrlWord>, s: List<SwissEntry>, k, cap: ℕ,
+        no: ¬PhysicalHas(c, s, k),
+    ): FindSlotSpec(c, s, k, cap, cap) {
+        FindSlotSpec::mk(λ u => match (by omega: False) {}, Inl(Refl()), λ _ => no)
+    }
+}
+
+namespace Probe {
+    theorem absent_of_full(
+        m: ℕ, p: Probe(m), c: List<CtrlWord>, s: List<SwissEntry>, k, n: ℕ,
+        size: c.len() = group_count(m),
+        covered: group_count(m) <= n,
+        prev: ∀ i < n, ∀ l < 8, ¬HasKeyAt(c, s, p.group(k, i), l, k),
+        a: PhysicalHas(c, s, k),
+    ): False {
+        let g := a.witness;
+        let l := a.proof.witness;
+        let h := a.proof.proof;
+        have g_lt: g < group_count(m) := { have gl := h.group_lt; by omega };
+        let w := p.covers(k, g, g_lt);
+        have w_lt: w.witness < n := { have wl := w.proof.fst; by omega };
+        have h_at: HasKeyAt(c, s, p.group(k, w.witness), l, k) := { rw(w.proof.snd); h };
+        prev(w.witness, w_lt, l, h.lane_lt, h_at)
+    }
+
+    theorem full_has_empty(
+        m: ℕ, p: Probe(m), c: List<CtrlWord>, s: List<SwissEntry>, a, b, k, n: ℕ,
+        v: SwissValid(m, p, c, s, a, b),
+        covered: group_count(m) <= n,
+        prev: ∀ i < n, ¬GroupHasEmpty(c, p.group(k, i)),
+    ): False {
+        have pos: 0 < CtrlWord::total_empty(c) := { rw(-v.empties_eq); v.empties_pos };
+        let z := CtrlWord::total_empty_pos_exists(c, pos);
+        let g := z.witness;
+        have g_lt: g < group_count(m) := {
+            have gl := z.proof.fst;
+            have cl := v.ctrl_len;
+            by omega
+        };
+        let w := p.covers(k, g, g_lt);
+        have w_lt: w.witness < n := { have wl := w.proof.fst; by omega };
+        have emp: GroupHasEmpty(c, p.group(k, w.witness)) := { rw(w.proof.snd); z.proof.snd };
+        prev(w.witness, w_lt, emp)
+    }
+
+    theorem absent_of_empty_stop(
+        m: ℕ, p: Probe(m), c: List<CtrlWord>, s: List<SwissEntry>, n, e, k, step: ℕ,
+        v: SwissValid(m, p, c, s, n, e),
+        prev: ∀ i < step, ∀ l: ℕ, ¬HasKeyAt(c, s, p.group(k, i), l, k),
+        here: ∀ l: ℕ, ¬HasKeyAt(c, s, p.group(k, step), l, k),
+        empty: GroupHasEmpty(c, p.group(k, step)),
+        w: PhysicalHas(c, s, k),
+    ): False {
+        let g := w.witness;
+        let l := w.proof.witness;
+        let h := w.proof.proof;
+        have g_lt: g < group_count(m) := {
+            have gl := h.group_lt;
+            have cl := v.ctrl_len;
+            by omega
+        };
+        let a := p.covers(k, g, g_lt);
+        let i := a.witness;
+        have q: HasKeyAt(c, s, p.group(k, i), l, k) := { rw(a.proof.snd); h };
+        if lt: step < i {
+            have g_eq: p.group(Slot::lane_key(s, g, l), i) = g := { rw(h.key_eq); a.proof.snd };
+            have emp_at: GroupHasEmpty(c, p.group(Slot::lane_key(s, g, l), step)) := { rw(h.key_eq); empty };
+            v.closed(g, l, i, step, h.group_lt, h.lane_lt, h.full, a.proof.fst, g_eq, lt, emp_at)
+        } else if eq: i = step {
+            rw(eq) in q;
+            here(l, q)
+        } else {
+            prev(i, by omega, l, q)
+        }
+    }
+}
+
+// A bounded search keeps the earliest hit. A miss excludes every candidate.
+fn BelowHit(q: ℕ → Sort, n: ℕ) → Sort { ∃ i: ℕ, (i < n) × q(i) }
+
+fn ScanResult(q: ℕ → Sort, n: ℕ) → Sort { BelowHit(q, n) ∨ ∀ i < n, ¬q(i) }
+
+fn MaskHit(s: List<SwissEntry>, g, k: ℕ, mask: ℕ → Bool, l: ℕ) → Sort { mask(l) × (Slot::lane_key(s, g, l) = k) }
+
+struct ScanMaskSpec(s: List<SwissEntry>, g, k, cap: ℕ, mask: ℕ → Bool, r: ℕ) {
+    on_hit: r < cap → ∃ l: ℕ, (l < 8) × mask(l) × (r = Slot::eight_times(g) + l) × (Slot::lane_key(s, g, l) = k),
+    bound: r = cap ∨ r < cap,
+    on_miss: r = cap → ∀ l < 8, mask(l) → ¬(Slot::lane_key(s, g, l) = k),
+}
+
+struct ScanGroupSpec(s: List<SwissEntry>, g: ℕ, w: CtrlWord, tag, k, cap, r: ℕ) {
+    on_hit: r < cap → ∃ l: ℕ, (l < 8) × (w.byte(l) = tag) × (r = Slot::eight_times(g) + l) × (Slot::lane_key(s, g, l) = k),
+    bound: r = cap ∨ r < cap,
+    on_miss: r = cap → ∀ l < 8, w.byte(l) = tag → ¬(Slot::lane_key(s, g, l) = k),
+}
+
+namespace ScanMaskSpec {
+    theorem zero(
+        s: List<SwissEntry>, g, k, cap: ℕ, mask: ℕ → Bool,
+        z: ∀ l < 8, mask(l) = false,
+    ): ScanMaskSpec(s, g, k, cap, mask, cap) {
+        ScanMaskSpec::mk(
+            λ _ => match (by omega: False) {},
+            Inl(Refl()),
+            λ _ l h b _ => bool_clash(mask(l), z(l, h), b),
+        )
+    }
+
+    theorem hit(
+        s: List<SwissEntry>, g, k, cap: ℕ, mask: ℕ → Bool, r, l: ℕ,
+        h: l < 8,
+        b: mask(l),
+        eq: r = Slot::eight_times(g) + l,
+        lt: r < cap,
+        key: Slot::lane_key(s, g, l) = k,
+    ): ScanMaskSpec(s, g, k, cap, mask, r) {
+        ScanMaskSpec::mk(λ _ => ⟨l, (h, (b, (eq, key)))⟩, Inr(lt), λ _ => match (by omega: False) {})
+    }
+
+    fn clear_lane(mask: ℕ → Bool, i, l: ℕ) → Bool { if l = i { false } else { mask(l) } }
+
+    theorem clear_lane_other(mask: ℕ → Bool, i, l: ℕ, ne: ¬(l = i)): clear_lane(mask, i, l) = mask(l) {
+        Condition::skipped(ne)
+    }
+
+    theorem miss(
+        s: List<SwissEntry>, g, k, cap: ℕ, mask: ℕ → Bool, r, i: ℕ,
+        ne: ¬(Slot::lane_key(s, g, i) = k),
+        sub: ScanMaskSpec(s, g, k, cap, clear_lane(mask, i), r),
+    ): ScanMaskSpec(s, g, k, cap, mask, r) {
+        ScanMaskSpec::mk(
+            λ h => {
+                let w := sub.on_hit(h);
+                let l := w.witness;
+                have diff: ¬(l = i) := λ e => {
+                    have ke := w.proof.snd.snd.snd;
+                    rw(e) in ke;
+                    ne(ke)
+                };
+                have ml: mask(l) := {
+                    have om := w.proof.snd.fst;
+                    rw(clear_lane_other(mask, i, l, diff)) in om;
+                    om
+                };
+                ⟨l, (w.proof.fst, (ml, w.proof.snd.snd))⟩
+            },
+            sub.bound,
+            λ p l h b a => {
+                have diff: ¬(l = i) := λ e => { rw(e) in a; ne(a) };
+                sub.on_miss(p, l, h, clear_lane_other(mask, i, l, diff).trans(b), a)
+            },
+        )
+    }
+}
+
+namespace Scan {
+    fn extend(q: ℕ → Sort, n: ℕ, prev: ScanResult(q, n), d: q(n) ∨ ¬q(n)) → ScanResult(q, 1 + n) {
+        match prev {
+            Inl(w) => Inl(⟨w.witness, ({ have wl := w.proof.fst; by omega }, w.proof.snd)⟩),
+            Inr(no) => match d {
+                Inl(yes) => Inl(⟨n, (by omega, yes)⟩),
+                Inr(none) => Inr(λ i h a => if e: i = n {
+                    rw(e) in a;
+                    none(a)
+                } else {
+                    no(i, by omega, a)
+                }),
+            },
+        }
+    }
+
+    fn below(q: ℕ → Sort, n: ℕ, d: ∀ i: ℕ, q(i) ∨ ¬q(i)) → ScanResult(q, n) {
+        match n {
+            0 => Inr(λ _ h _ => by omega),
+            j + 1 with (ih) => extend(q, j, ih, d(j)),
+        }
+    }
+
+    fn index(q: ℕ → Sort, r: ScanResult(q, 8), g, cap: ℕ) → ℕ {
+        match r {
+            Inl(w) => Slot::eight_times(g) + w.witness,
+            Inr(_) => cap,
+        }
+    }
+
+    fn mask_dec(
+        s: List<SwissEntry>,
+        g, k: ℕ,
+        mask: ℕ → Bool,
+        l: ℕ,
+    ) → MaskHit(s, g, k, mask, l) ∨ ¬MaskHit(s, g, k, mask, l) {
+        if h: mask(l) = true {
+            if e: Slot::lane_key(s, g, l) = k {
+                Inl((h, e))
+            } else {
+                Inr(λ a => e(a.snd))
+            }
+        } else {
+            Inr(λ a => h(a.fst))
+        }
+    }
+
+    fn mask(s: List<SwissEntry>, g, k: ℕ, m: ℕ → Bool, cap: ℕ) → ℕ {
+        let q := MaskHit(s, g, k, m);
+        index(q, below(q, 8, mask_dec(s, g, k, m)), g, cap)
+    }
+
+    fn tag_mask(w: CtrlWord, tag, l: ℕ) → Bool { w.byte(l) == tag }
+
+    theorem mask_result(
+        s: List<SwissEntry>, g, k, cap: ℕ, m: ℕ → Bool,
+        h: Slot::eight_times(g) + 8 <= cap,
+        r: ScanResult(MaskHit(s, g, k, m), 8),
+    ): ScanMaskSpec(s, g, k, cap, m, index(MaskHit(s, g, k, m), r, g, cap)) {
+        match r {
+            Inl(w) => {
+                have wl := w.proof.fst;
+                ScanMaskSpec::hit(s, g, k, cap, m, Slot::eight_times(g) + w.witness, w.witness, wl, w.proof.snd.fst, Refl(), by omega, w.proof.snd.snd)
+            },
+            Inr(no) => ScanMaskSpec::mk(
+                λ _ => match (by omega: False) {},
+                Inl(Refl()),
+                λ _ l q b a => no(l, q, (b, a)),
+            ),
+        }
+    }
+
+    theorem mask_to_group(
+        s: List<SwissEntry>, g: ℕ, w: CtrlWord, tag, k, cap, r: ℕ,
+        u: ScanMaskSpec(s, g, k, cap, tag_mask(w, tag), r),
+    ): ScanGroupSpec(s, g, w, tag, k, cap, r) {
+        ScanGroupSpec::mk(
+            λ h => {
+                let z := u.on_hit(h);
+                ⟨z.witness, (z.proof.fst, (decide_bit_true(Nat::eq_decide, z.proof.snd.fst), z.proof.snd.snd))⟩
+            },
+            u.bound,
+            λ e l h a => u.on_miss(e, l, h, decide_bit_of(Nat::eq_decide, a)),
+        )
+    }
+
+    theorem mask_zero_of_no_tries(
+        m: ℕ → Bool, tries, lo: ℕ,
+        h: 8 <= lo + tries,
+        z: tries = 0,
+        below: ∀ j < lo, m(j) = false,
+        l: ℕ,
+        q: l < 8,
+    ): m(l) = false {
+        below(l, by omega)
+    }
+}
+
+namespace SwissTable {
+    fn scan_group(s: List<SwissEntry>, g: ℕ, w: CtrlWord, tag, k, cap: ℕ) → ℕ {
+        Scan::mask(s, g, k, Scan::tag_mask(w, tag), cap)
+    }
+
+    theorem scan_group_run_spec(
+        s: List<SwissEntry>, g, k, cap: ℕ, m: ℕ → Bool,
+        h: Slot::eight_times(g) + 8 <= cap,
+    ): ScanMaskSpec(s, g, k, cap, m, Scan::mask(s, g, k, m, cap)) {
+        Scan::mask_result(s, g, k, cap, m, h, Scan::below(MaskHit(s, g, k, m), 8, Scan::mask_dec(s, g, k, m)))
+    }
+
+    theorem scan_group_spec(
+        s: List<SwissEntry>, g: ℕ, w: CtrlWord, tag, k, cap: ℕ,
+        h: Slot::eight_times(g) + 8 <= cap,
+    ): ScanGroupSpec(s, g, w, tag, k, cap, scan_group(s, g, w, tag, k, cap)) {
+        Scan::mask_to_group(s, g, w, tag, k, cap, scan_group(s, g, w, tag, k, cap), scan_group_run_spec(s, g, k, cap, Scan::tag_mask(w, tag), h))
+    }
+
+    theorem no_key_in_group_of_scan_cap(
+        m: ℕ, p: Probe(m), c: List<CtrlWord>, s: List<SwissEntry>, n, e, k, cap, g: ℕ,
+        v: SwissValid(m, p, c, s, n, e),
+        h: Slot::eight_times(g) + 8 <= cap,
+        miss: scan_group(s, g, CtrlWord::at(c, g), p.tag(k), k, cap) = cap,
+        l: ℕ,
+        a: HasKeyAt(c, s, g, l, k),
+    ): False {
+        have tag_eq: CtrlWord::at(c, g).byte(l) = p.tag(k) := {
+            have ts := v.tag_sound(g, l, a.group_lt, a.lane_lt, a.full);
+            rw(a.key_eq) in ts;
+            ts
+        };
+        scan_group_spec(s, g, CtrlWord::at(c, g), p.tag(k), k, cap, h).on_miss(miss, l, a.lane_lt, tag_eq, a.key_eq)
+    }
+}
+
+// Probe the groups in permutation order. The result carries the coordinates
+// or a proof of absence, so callers can project either a flat index or a value.
+fn LaneMatch(c: List<CtrlWord>, s: List<SwissEntry>, g, k, l: ℕ) → Sort {
+    SlotFull(c, g, l) × (Slot::lane_key(s, g, l) = k)
+}
+
+fn KeyDecision(c: List<CtrlWord>, s: List<SwissEntry>, k: ℕ) → Sort { PhysicalHas(c, s, k) ∨ ¬PhysicalHas(c, s, k) }
+
+fn HasCodeSpec(c: List<CtrlWord>, s: List<SwissEntry>, k, r: ℕ) → Sort {
+    (r = 1 ↔ PhysicalHas(c, s, k)) × (r = 0 ↔ ¬PhysicalHas(c, s, k))
+}
+
+namespace Probe {
+    fn lane_dec(
+        c: List<CtrlWord>,
+        s: List<SwissEntry>,
+        g, k, l: ℕ,
+    ) → LaneMatch(c, s, g, k, l) ∨ ¬LaneMatch(c, s, g, k, l) {
+        if f: SlotFull(c, g, l) {
+            if h: Slot::lane_key(s, g, l) = k { Inl((f, h)) } else { Inr(λ a => h(a.snd)) }
+        } else {
+            Inr(λ a => f(a.fst))
+        }
+    }
+
+    fn group_match(c: List<CtrlWord>, s: List<SwissEntry>, g, k: ℕ) → Sort { BelowHit(LaneMatch(c, s, g, k), 8) }
+
+    fn group_dec(c: List<CtrlWord>, s: List<SwissEntry>, g, k: ℕ) → group_match(c, s, g, k) ∨ ¬group_match(c, s, g, k) {
+        match c {
+            [] => match Scan::below(LaneMatch([], s, g, k), 8, lane_dec([], s, g, k)) {
+                Inl(w) => Inl(w),
+                Inr(no) => Inr(λ w => no(w.witness, w.proof.fst, w.proof.snd)),
+            },
+            [w, ..rest] => match w {
+                CtrlWord::mk(b0, b1, b2, b3, b4, b5, b6, b7) => {
+                    let c1 := [CtrlWord::mk(b0, b1, b2, b3, b4, b5, b6, b7), ..rest];
+                    match Scan::below(LaneMatch(c1, s, g, k), 8, lane_dec(c1, s, g, k)) {
+                        Inl(h) => Inl(h),
+                        Inr(no) => Inr(λ h => no(h.witness, h.proof.fst, h.proof.snd)),
+                    }
+                },
+            },
+        }
+    }
+
+    fn key(
+        m: ℕ,
+        p: Probe(m),
+        c: List<CtrlWord>,
+        s: List<SwissEntry>,
+        k: ℕ,
+        size: c.len() = group_count(m),
+    ) → KeyDecision(c, s, k) {
+        let q := λ (i: ℕ) => group_match(c, s, p.group(k, i), k);
+        match Scan::below(q, group_count(m), λ i => group_dec(c, s, p.group(k, i), k)) {
+            Inl(w) => {
+                let i := w.witness;
+                let z := w.proof.snd;
+                have h: p.group(k, i) < c.len() := { rw(size); p.bounded(k, i) };
+                Inl(⟨p.group(k, i), z.witness, HasKeyAt::mk(h, z.proof.fst, z.proof.snd.fst, z.proof.snd.snd)⟩)
+            },
+            Inr(no) =>
+                Inr(absent_of_full(m, p, c, s, k, group_count(m), size, by omega, λ i h l b a => no(i, h, ⟨l, (b, (a.full, a.key_eq))⟩))),
+        }
+    }
+}
+
+namespace FindSlotSpec {
+    fn flat_result(c: List<CtrlWord>, s: List<SwissEntry>, k: ℕ, d: KeyDecision(c, s, k)) → ℕ {
+        match d {
+            Inl(w) => Slot::eight_times(w.witness) + w.proof.witness,
+            Inr(_) => Slot::eight_times(c.len()),
+        }
+    }
+
+    theorem flat_spec(c: List<CtrlWord>, s: List<SwissEntry>, k: ℕ, d: KeyDecision(c, s, k)):
+        FindSlotSpec(c, s, k, Slot::eight_times(c.len()), flat_result(c, s, k, d))
+    {
+        match d {
+            Inr(no) => absent(c, s, k, Slot::eight_times(c.len()), no),
+            Inl(w) => {
+                let g := w.witness;
+                let l := w.proof.witness;
+                let a := w.proof.proof;
+                have lt: Slot::eight_times(g) + l < Slot::eight_times(c.len()) := {
+                    have gl := a.group_lt;
+                    have ll := a.lane_lt;
+                    rw(Slot::eight_times);
+                    by omega
+                };
+                hit(c, s, k, Slot::eight_times(c.len()), Slot::eight_times(g) + l, g, l, lt, Refl(), a)
+            },
+        }
+    }
+
+    fn has_code(c: List<CtrlWord>, s: List<SwissEntry>, k: ℕ, d: KeyDecision(c, s, k)) → ℕ {
+        match d {
+            Inl(_) => 1,
+            Inr(_) => 0,
+        }
+    }
+
+    theorem has_code_spec(
+        c: List<CtrlWord>, s: List<SwissEntry>, k: ℕ, d: KeyDecision(c, s, k),
+    ): HasCodeSpec(c, s, k, has_code(c, s, k, d)) {
+        match d {
+            Inl(w) => (⟨λ _ => w, λ _ => Refl()⟩, ⟨λ _ => match (by omega: False) {}, λ no => match no(w) {}⟩),
+            Inr(no) => (⟨λ _ => match (by omega: False) {}, λ a => match no(a) {}⟩, ⟨λ _ => no, λ _ => Refl()⟩),
+        }
+    }
+
+    fn read_result(c: List<CtrlWord>, s: List<SwissEntry>, k, fallback: ℕ, d: KeyDecision(c, s, k)) → ℕ {
+        match d {
+            Inl(w) => Slot::cell(s, w.witness, w.proof.witness).val,
+            Inr(_) => fallback,
+        }
+    }
+
+    theorem read_miss(
+        c: List<CtrlWord>, s: List<SwissEntry>, k, f: ℕ, d: KeyDecision(c, s, k),
+        no: ¬PhysicalHas(c, s, k),
+    ): read_result(c, s, k, f, d) = f {
+        match d {
+            Inl(w) => match no(w) {},
+            Inr(_) => Refl(),
+        }
+    }
+
+    theorem read_maps(
+        c: List<CtrlWord>, s: List<SwissEntry>, k, f: ℕ, d: KeyDecision(c, s, k),
+        a: PhysicalHas(c, s, k),
+    ): SwissMaps(c, s, k, read_result(c, s, k, f, d)) {
+        match d {
+            Inr(no) => match no(a) {},
+            Inl(w) => ⟨w.witness, w.proof.witness, HasBindingAt::mk(w.proof.proof, Refl())⟩,
+        }
+    }
+
+    // Split the decision once so the binding and the flat index share a witness.
+    theorem flat_maps(
+        c: List<CtrlWord>, s: List<SwissEntry>, k: ℕ, d: KeyDecision(c, s, k),
+        a: PhysicalHas(c, s, k),
+    ): SwissMaps(c, s, k, SwissTable::slot_at(s, flat_result(c, s, k, d)).val) {
+        match d {
+            Inr(no) => match no(a) {},
+            Inl(w) => ⟨w.witness, w.proof.witness, HasBindingAt::mk(w.proof.proof, Refl())⟩,
+        }
+    }
+}
+
+namespace SwissTable {
+    fn find_slot(
+        m: ℕ,
+        p: Probe(m),
+        c: List<CtrlWord>,
+        s: List<SwissEntry>,
+        k: ℕ,
+        size: c.len() = Probe::group_count(m),
+    ) → ℕ {
+        FindSlotSpec::flat_result(c, s, k, Probe::key(m, p, c, s, k, size))
+    }
+
+    theorem find_slot_spec(
+        m: ℕ, p: Probe(m), c: List<CtrlWord>, s: List<SwissEntry>, k: ℕ, size: c.len() = Probe::group_count(m),
+    ): FindSlotSpec(c, s, k, Slot::eight_times(c.len()), find_slot(m, p, c, s, k, size)) {
+        FindSlotSpec::flat_spec(c, s, k, Probe::key(m, p, c, s, k, size))
+    }
+
+    fn has_code(
+        m: ℕ,
+        p: Probe(m),
+        c: List<CtrlWord>,
+        s: List<SwissEntry>,
+        k: ℕ,
+        size: c.len() = Probe::group_count(m),
+    ) → ℕ {
+        FindSlotSpec::has_code(c, s, k, Probe::key(m, p, c, s, k, size))
+    }
+
+    theorem has_spec(
+        m: ℕ, p: Probe(m), c: List<CtrlWord>, s: List<SwissEntry>, k: ℕ, size: c.len() = Probe::group_count(m),
+    ): HasCodeSpec(c, s, k, has_code(m, p, c, s, k, size)) {
+        FindSlotSpec::has_code_spec(c, s, k, Probe::key(m, p, c, s, k, size))
+    }
+
+    fn get_or(
+        m: ℕ,
+        p: Probe(m),
+        c: List<CtrlWord>,
+        s: List<SwissEntry>,
+        k, fallback: ℕ,
+        size: c.len() = Probe::group_count(m),
+    ) → ℕ {
+        FindSlotSpec::read_result(c, s, k, fallback, Probe::key(m, p, c, s, k, size))
+    }
+
+    theorem get_or_miss(
+        m: ℕ, p: Probe(m), c: List<CtrlWord>, s: List<SwissEntry>, k, f: ℕ, size: c.len() = Probe::group_count(m),
+        no: ¬PhysicalHas(c, s, k),
+    ): get_or(m, p, c, s, k, f, size) = f {
+        FindSlotSpec::read_miss(c, s, k, f, Probe::key(m, p, c, s, k, size), no)
+    }
+
+    theorem get_or_hit(
+        m: ℕ, p: Probe(m), c: List<CtrlWord>, s: List<SwissEntry>, n, e, k, a, f: ℕ, v: SwissValid(m, p, c, s, n, e),
+        u: SwissMaps(c, s, k, a),
+    ): get_or(m, p, c, s, k, f, v.ctrl_len) = a {
+        binding_unique(
+            m,
+            p,
+            c,
+            s,
+            n,
+            e,
+            k,
+            FindSlotSpec::read_result(c, s, k, f, Probe::key(m, p, c, s, k, v.ctrl_len)),
+            a,
+            v,
+            FindSlotSpec::read_maps(c, s, k, f, Probe::key(m, p, c, s, k, v.ctrl_len), has_of_binding(c, s, k, a, u)),
+            u,
+        )
+    }
+}
+
+// Flat slot coordinates and the available-lane search.
+struct SlotPosition(x: ℕ) {
+    group: ℕ,
+    lane: ℕ,
+    fits: lane < 8,
+    rebuild: Slot::eight_times(group) + lane = x,
+}
+
+namespace SlotPosition {
+    fn of(x: ℕ) → SlotPosition(x) {
+        match x {
+            0 => SlotPosition::mk(0, 0, by omega, Refl()),
+            i + 1 with (ih) => if e: 1 + ih.lane = 8 {
+                have rebuild: Slot::eight_times(1 + ih.group) + 0 = 1 + i := {
+                    have old := ih.rebuild;
+                    rw(Slot::eight_times) in old;
+                    rw(Slot::eight_times);
+                    by omega
+                };
+                SlotPosition::mk(1 + ih.group, 0, by omega, rebuild)
+            } else {
+                have fits := ih.fits;
+                have old := ih.rebuild;
+                SlotPosition::mk(ih.group, 1 + ih.lane, by omega, by omega)
+            },
+        }
+    }
+
+    theorem div8_mod8(x, g, l: ℕ, h: x = Slot::eight_times(g) + l, p: l < 8): (of(x).group = g) × (of(x).lane = l) {
+        let a := of(x);
+        Slot::idx_inj(a.group, a.lane, g, l, a.fits, p, a.rebuild.trans(h))
+    }
+}
+
+struct FirstHit(q: ℕ → Sort, n: ℕ) {
+    index: ℕ,
+    below: index < n,
+    found: q(index),
+    earlier: ∀ i < index, ¬q(i),
+}
+
+fn FirstResult(q: ℕ → Sort, n: ℕ) → Sort { FirstHit(q, n) ∨ ∀ i < n, ¬q(i) }
+
+namespace FirstHit {
+    fn step(q: ℕ → Sort, n: ℕ, prev: FirstResult(q, n), d: q(n) ∨ ¬q(n)) → FirstResult(q, 1 + n) {
+        match prev {
+            Inl(w) => Inl(FirstHit::mk(w.index, { have wb := w.below; by omega }, w.found, w.earlier)),
+            Inr(no) => match d {
+                Inl(yes) => Inl(FirstHit::mk(n, by omega, yes, no)),
+                Inr(none) => Inr(λ i h a => if e: i = n {
+                    rw(e) in a;
+                    none(a)
+                } else {
+                    no(i, by omega, a)
+                }),
+            },
+        }
+    }
+
+    fn find(q: ℕ → Sort, n: ℕ, d: ∀ i: ℕ, q(i) ∨ ¬q(i)) → FirstResult(q, n) {
+        match n {
+            0 => Inr(λ _ h _ => by omega),
+            j + 1 with (ih) => step(q, j, ih, d(j)),
+        }
+    }
+}
+
+fn AvailGroup(c: List<CtrlWord>, g: ℕ) → Sort { FirstHit(SlotAvail(c, g), 8) }
+
+struct ValidAvailSlot(m: ℕ, p: Probe(m), c: List<CtrlWord>, k, cap, r: ℕ) {
+    bound: r < cap,
+    step: ℕ,
+    step_lt: step < Probe::group_count(m),
+    lane: AvailGroup(c, p.group(k, step)),
+    flat: r = Slot::eight_times(p.group(k, step)) + lane.index,
+    before: ∀ i < step, ¬GroupHasEmpty(c, p.group(k, i)),
+}
+
+namespace Avail {
+    fn dec(c: List<CtrlWord>, g, l: ℕ) → SlotAvail(c, g, l) ∨ ¬SlotAvail(c, g, l) {
+        if h: CtrlWord::byte_at(c, g, l) = 128 {
+            Inl(Inl(h))
+        } else if d: CtrlWord::byte_at(c, g, l) = 254 {
+            Inl(Inr(d))
+        } else {
+            Inr(λ a => match a {
+                Inl(e) => h(e),
+                Inr(e) => d(e),
+            })
+        }
+    }
+
+    fn group_dec(c: List<CtrlWord>, g: ℕ) → AvailGroup(c, g) ∨ ¬AvailGroup(c, g) {
+        match FirstHit::find(SlotAvail(c, g), 8, dec(c, g)) {
+            Inl(w) => Inl(w),
+            Inr(no) => Inr(λ w => no(w.index, w.below, w.found)),
+        }
+    }
+
+    theorem empty(c: List<CtrlWord>, g: ℕ, w: GroupHasEmpty(c, g)): AvailGroup(c, g) {
+        match FirstHit::find(SlotAvail(c, g), 8, dec(c, g)) {
+            Inl(a) => a,
+            Inr(no) => match no(w.witness, w.proof.fst, Inl(w.proof.snd)) {},
+        }
+    }
+
+    fn steps(m: ℕ, p: Probe(m), c: List<CtrlWord>, k, i: ℕ) → Sort { AvailGroup(c, p.group(k, i)) }
+
+    fn seek(m: ℕ, p: Probe(m), c: List<CtrlWord>, k: ℕ) → FirstResult(steps(m, p, c, k), Probe::group_count(m)) {
+        FirstHit::find(steps(m, p, c, k), Probe::group_count(m), λ i => group_dec(c, p.group(k, i)))
+    }
+
+    fn index(m: ℕ, p: Probe(m), c: List<CtrlWord>, k: ℕ, w: FirstHit(steps(m, p, c, k), Probe::group_count(m))) → ℕ {
+        Slot::eight_times(p.group(k, w.index)) + w.found.index
+    }
+
+    fn result(
+        m: ℕ,
+        p: Probe(m),
+        c: List<CtrlWord>,
+        k: ℕ,
+        r: FirstResult(steps(m, p, c, k), Probe::group_count(m)),
+    ) → ℕ {
+        match r {
+            Inl(w) => index(m, p, c, k, w),
+            Inr(_) => Slot::eight_times(c.len()),
+        }
+    }
+
+    theorem spec(
+        m: ℕ, p: Probe(m), c: List<CtrlWord>, s: List<SwissEntry>, n, e, k: ℕ,
+        v: SwissValid(m, p, c, s, n, e),
+        r: FirstResult(steps(m, p, c, k), Probe::group_count(m)),
+    ): ValidAvailSlot(m, p, c, k, Slot::eight_times(c.len()), result(m, p, c, k, r)) {
+        match r {
+            Inl(w) => {
+                let g := p.group(k, w.index);
+                have bound: Slot::eight_times(g) + w.found.index < Slot::eight_times(c.len()) := {
+                    have gl: g < c.len() := { rw(v.ctrl_len); p.bounded(k, w.index) };
+                    have fl := w.found.below;
+                    rw(Slot::eight_times);
+                    by omega
+                };
+                ValidAvailSlot::mk(
+                    bound,
+                    w.index,
+                    w.below,
+                    w.found,
+                    Refl(),
+                    λ i q z => w.earlier(i, q, empty(c, p.group(k, i), z)),
+                )
+            },
+            Inr(no) =>
+                match Probe::full_has_empty(m, p, c, s, n, e, k, Probe::group_count(m), v, by omega, λ i h z => no(i, h, empty(c, p.group(k, i), z))) {},
+        }
+    }
+}
+
+// The first summand is a live index. The second is the available index
+// that the packed implementation encodes by adding capacity.
+inductive InsertProbe {
+    UpdateAt(i: ℕ),
+    FreshAt(i: ℕ),
+}
+
+fn ProbeCases(m: ℕ, p: Probe(m), c: List<CtrlWord>, s: List<SwissEntry>, k, cap: ℕ, r: InsertProbe) → Sort {
+    match r {
+        UpdateAt(i) => (i < cap) × FindSlotSpec(c, s, k, cap, i),
+        FreshAt(i) => (¬PhysicalHas(c, s, k)) × ValidAvailSlot(m, p, c, k, cap, i),
+    }
+}
+
+struct ProbeInsertSpec(m: ℕ, p: Probe(m), c: List<CtrlWord>, s: List<SwissEntry>, k, cap: ℕ, r: InsertProbe) {
+    cases: ProbeCases(m, p, c, s, k, cap, r),
+}
+
+struct SwissWrite {
+    ctrl: List<CtrlWord>,
+    slots: List<SwissEntry>,
+    code: ℕ,
+}
+
+struct ProbeScan(c: List<CtrlWord>, s: List<SwissEntry>, k, cap, hit, g: ℕ) {
+    empty: 0 < CtrlWord::at(c, g).count_empty() ↔ GroupHasEmpty(c, g),
+    available: GroupHasEmpty(c, g) → AvailGroup(c, g),
+    on_hit: hit < cap → FindSlotSpec(c, s, k, cap, hit),
+    on_miss: ¬(hit < cap) → ∀ l: ℕ, ¬HasKeyAt(c, s, g, l, k),
+}
+
+fn Candidate(m: ℕ, p: Probe(m), c: List<CtrlWord>, k: ℕ, o: Option<ℕ>) → Sort {
+    match o {
+        None => Unit,
+        Some(i) => ValidAvailSlot(m, p, c, k, Slot::eight_times(c.len()), i),
+    }
+}
+
+fn NextValid(m: ℕ, p: Probe(m), c: List<CtrlWord>, k, g: ℕ, o: Option<ℕ>) → Sort {
+    Candidate(m, p, c, k, o) × (AvailGroup(c, g) → o.is_some())
+}
+
+fn Skipped(m: ℕ, p: Probe(m), c: List<CtrlWord>, s: List<SwissEntry>, k, start: ℕ) → Sort {
+    ∀ i < start, ¬Probe::group_match(c, s, p.group(k, i), k)
+}
+
+namespace SwissTable {
+    fn find_avail(m: ℕ, p: Probe(m), c: List<CtrlWord>, k: ℕ) → ℕ {
+        Avail::result(m, p, c, k, Avail::seek(m, p, c, k))
+    }
+}
+
+namespace Probe {
+    fn choose_probe(c: List<CtrlWord>, s: List<SwissEntry>, k, av: ℕ, d: KeyDecision(c, s, k)) → InsertProbe {
+        match d {
+            Inl(w) => UpdateAt(Slot::eight_times(w.witness) + w.proof.witness),
+            Inr(_) => FreshAt(av),
+        }
+    }
+
+    theorem choice_spec(
+        m: ℕ, p: Probe(m), c: List<CtrlWord>, s: List<SwissEntry>, k, av: ℕ, d: KeyDecision(c, s, k),
+        a: ValidAvailSlot(m, p, c, k, Slot::eight_times(c.len()), av),
+    ): ProbeInsertSpec(m, p, c, s, k, Slot::eight_times(c.len()), choose_probe(c, s, k, av, d)) {
+        match d {
+            Inl(w) => {
+                let g := w.witness;
+                let l := w.proof.witness;
+                let b := w.proof.proof;
+                have h: Slot::eight_times(g) + l < Slot::eight_times(c.len()) := {
+                    have gl := b.group_lt;
+                    have ll := b.lane_lt;
+                    rw(Slot::eight_times);
+                    by omega
+                };
+                ProbeInsertSpec::mk((h, FindSlotSpec::hit(c, s, k, Slot::eight_times(c.len()), Slot::eight_times(g) + l, g, l, h, Refl(), b)))
+            },
+            Inr(no) => ProbeInsertSpec::mk((no, a)),
+        }
+    }
+
+    theorem scan_spec(
+        m: ℕ, p: Probe(m), c: List<CtrlWord>, s: List<SwissEntry>, n, e, k, g, cap, hit: ℕ,
+        v: SwissValid(m, p, c, s, n, e),
+        gl: g < c.len(),
+        tag: p.tag(k) < 128,
+        scan: ScanGroupSpec(s, g, CtrlWord::at(c, g), p.tag(k), k, cap, hit),
+    ): ProbeScan(c, s, k, cap, hit, g) {
+        ProbeScan::mk(
+            ⟨CtrlWord::count_empty_below_pos(CtrlWord::at(c, g), 8), λ w => CtrlWord::tally_of_empty(CtrlWord::at(c, g), 8, w.witness, w.proof.snd, w.proof.fst)⟩,
+            Avail::empty(c, g),
+            λ lt => {
+                let a := scan.on_hit(lt);
+                let l := a.witness;
+                have f: SlotFull(c, g, l) := { rw(SlotFull, CtrlWord::byte_at, a.proof.snd.fst); tag };
+                FindSlotSpec::hit(c, s, k, cap, hit, g, l, lt, a.proof.snd.snd.fst, HasKeyAt::mk(gl, a.proof.fst, f, a.proof.snd.snd.snd))
+            },
+            λ no l a => match scan.bound {
+                Inr(h) => no(h),
+                Inl(eq) => {
+                    have tag_eq: CtrlWord::at(c, g).byte(l) = p.tag(k) := {
+                        have ts := v.tag_sound(g, l, gl, a.lane_lt, a.full);
+                        rw(a.key_eq) in ts;
+                        ts
+                    };
+                    scan.on_miss(eq, l, a.lane_lt, tag_eq, a.key_eq)
+                },
+            },
+        )
+    }
+
+    // None represents the two-capacity sentinel. Once a free lane has been
+    // seen, a later group must not replace it.
+    fn pick_next_res(c: List<CtrlWord>, g: ℕ, prev: Option<ℕ>) → Option<ℕ> {
+        match prev {
+            Some(i) => Some(i),
+            None => match Avail::group_dec(c, g) {
+                Inl(w) => Some(Slot::eight_times(g) + w.index),
+                Inr(_) => None,
+            },
+        }
+    }
+
+    theorem next_empty(
+        m: ℕ, p: Probe(m), c: List<CtrlWord>, k, i: ℕ,
+        size: c.len() = group_count(m),
+        h: i < group_count(m),
+        prev: ∀ j < i, ¬GroupHasEmpty(c, p.group(k, j)),
+        d: AvailGroup(c, p.group(k, i)) ∨ ¬AvailGroup(c, p.group(k, i)),
+    ): NextValid(m, p, c, k, p.group(k, i), match d {
+        Inl(w) => Some(Slot::eight_times(p.group(k, i)) + w.index),
+        Inr(_) => None<ℕ>,
+    }) {
+        match d {
+            Inl(w) => {
+                let g := p.group(k, i);
+                have bound: Slot::eight_times(g) + w.index < Slot::eight_times(c.len()) := {
+                    have gl: g < c.len() := { rw(size); p.bounded(k, i) };
+                    have wb := w.below;
+                    rw(Slot::eight_times);
+                    by omega
+                };
+                (ValidAvailSlot::mk(bound, i, h, w, Refl(), prev), λ _ => Refl())
+            },
+            Inr(no) => (Triv, λ a => match no(a) {}),
+        }
+    }
+
+    theorem next_res_valid(
+        m: ℕ, p: Probe(m), c: List<CtrlWord>, k, i: ℕ,
+        size: c.len() = group_count(m),
+        h: i < group_count(m),
+        prev: ∀ j < i, ¬GroupHasEmpty(c, p.group(k, j)),
+        o: Option<ℕ>,
+        u: Candidate(m, p, c, k, o),
+    ): NextValid(m, p, c, k, p.group(k, i), pick_next_res(c, p.group(k, i), o)) {
+        match o {
+            Some(_) => (u, λ _ => Refl()),
+            None => next_empty(m, p, c, k, i, size, h, prev, Avail::group_dec(c, p.group(k, i))),
+        }
+    }
+
+    // Resume by discharging the prefix from its certificate. Only the suffix
+    // needs group reads. A saved vacancy is used only when the key is absent.
+    fn from(
+        m: ℕ,
+        p: Probe(m),
+        c: List<CtrlWord>,
+        s: List<SwissEntry>,
+        k: ℕ,
+        size: c.len() = group_count(m),
+        start: ℕ,
+        prev: Skipped(m, p, c, s, k, start),
+    ) → KeyDecision(c, s, k) {
+        let q := λ (i: ℕ) => group_match(c, s, p.group(k, i), k);
+        match Scan::below(q, group_count(m), λ i => if h: i < start { Inr(prev(i, h)) } else { group_dec(c, s, p.group(k, i), k) }) {
+            Inl(w) => {
+                let i := w.witness;
+                let z := w.proof.snd;
+                have h: p.group(k, i) < c.len() := { rw(size); p.bounded(k, i) };
+                Inl(⟨p.group(k, i), z.witness, HasKeyAt::mk(h, z.proof.fst, z.proof.snd.fst, z.proof.snd.snd)⟩)
+            },
+            Inr(no) =>
+                Inr(absent_of_full(m, p, c, s, k, group_count(m), size, by omega, λ i h l b a => no(i, h, ⟨l, (b, (a.full, a.key_eq))⟩))),
+        }
+    }
+
+    fn resume_avail(m: ℕ, p: Probe(m), c: List<CtrlWord>, k: ℕ, o: Option<ℕ>) → ℕ {
+        match o {
+            None => SwissTable::find_avail(m, p, c, k),
+            Some(i) => i,
+        }
+    }
+}
+
+namespace SwissTable {
+    fn probe_insert(
+        m: ℕ,
+        p: Probe(m),
+        c: List<CtrlWord>,
+        s: List<SwissEntry>,
+        k: ℕ,
+        h: c.len() = Probe::group_count(m),
+    ) → InsertProbe {
+        Probe::choose_probe(c, s, k, find_avail(m, p, c, k), Probe::key(m, p, c, s, k, h))
+    }
+
+    theorem probe_insert_spec(
+        m: ℕ, p: Probe(m), c: List<CtrlWord>, s: List<SwissEntry>, n, e, k: ℕ, v: SwissValid(m, p, c, s, n, e),
+    ): ProbeInsertSpec(m, p, c, s, k, Slot::eight_times(c.len()), probe_insert(m, p, c, s, k, v.ctrl_len)) {
+        Probe::choice_spec(m, p, c, s, k, find_avail(m, p, c, k), Probe::key(m, p, c, s, k, v.ctrl_len), Avail::spec(m, p, c, s, n, e, k, v, Avail::seek(m, p, c, k)))
+    }
+
+    theorem find_slot_run_spec(
+        m: ℕ, p: Probe(m), c: List<CtrlWord>, s: List<SwissEntry>, k: ℕ, size: c.len() = Probe::group_count(m),
+        start: ℕ, prev: Skipped(m, p, c, s, k, start),
+    ):
+        FindSlotSpec(c, s, k, Slot::eight_times(c.len()), FindSlotSpec::flat_result(c, s, k, Probe::from(m, p, c, s, k, size, start, prev)))
+    {
+        FindSlotSpec::flat_spec(c, s, k, Probe::from(m, p, c, s, k, size, start, prev))
+    }
+
+    theorem probe_insert_run_spec(
+        m: ℕ, p: Probe(m), c: List<CtrlWord>, s: List<SwissEntry>, n, e, k: ℕ, v: SwissValid(m, p, c, s, n, e),
+        start: ℕ, prev: Skipped(m, p, c, s, k, start), o: Option<ℕ>,
+        ok: Candidate(m, p, c, k, o),
+    ):
+        ProbeInsertSpec(m, p, c, s, k, Slot::eight_times(c.len()), Probe::choose_probe(c, s, k, Probe::resume_avail(m, p, c, k, o), Probe::from(m, p, c, s, k, v.ctrl_len, start, prev)))
+    {
+        let d := Probe::from(m, p, c, s, k, v.ctrl_len, start, prev);
+        Probe::choice_spec(m, p, c, s, k, Probe::resume_avail(m, p, c, k, o), d, match o {
+            None => Avail::spec(m, p, c, s, n, e, k, v, Avail::seek(m, p, c, k)),
+            Some(_) => ok,
+        })
+    }
+}

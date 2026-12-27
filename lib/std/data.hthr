@@ -126,7 +126,7 @@ fn slot_reuse() → Bool {
 }
 
 fn table_sample() → SwissTable {
-    SwissTable::with_log_groups(0).set(2, 3, Inr<SwissTable::with_log_groups(0).Has(2), 0 < 7>(small_zero(6)))
+    SwissTable::with_log_groups(0).set(2, 3, Inr<SwissTable::with_log_groups(0).Has(2), 1 < 8>(small_next(0, 7, small_zero(6))))
 }
 
 fn table_set() → Bool { same(table_sample().view(2).unwrap_or(0), 3) }

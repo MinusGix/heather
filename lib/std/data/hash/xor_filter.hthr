@@ -375,11 +375,21 @@ namespace XorFilter {
 
     fn sample_edges() → List<XorEdge> {
         [
-            XorEdge { i: 0, j: 1, k: 0, fp: BitVec::of_nat(0x3a, n := 8) },
-            XorEdge { i: 0, j: 0, k: 1, fp: BitVec::of_nat(0xc5, n := 8) },
-            XorEdge { i: 1, j: 1, k: 1, fp: BitVec::of_nat(0x7f, n := 8) },
+            XorEdge { i: 0, j: 1, k: 0, fp: BitVec::of_nat(3, n := 8) },
+            XorEdge { i: 0, j: 0, k: 1, fp: BitVec::of_nat(5, n := 8) },
+            XorEdge { i: 1, j: 1, k: 1, fp: BitVec::of_nat(6, n := 8) },
         ]
     }
 
-    theorem sample_auto_builds(): build_auto(2, sample_edges()).is_some() { Refl() }
+    priv theorem sample_peels:
+        peel(sample_edges()) = Some([
+            XorPeel { edge: XorEdge { i: 0, j: 1, k: 0, fp: BitVec::of_nat(3, n := 8) }, block: BlockC },
+            XorPeel { edge: XorEdge { i: 0, j: 0, k: 1, fp: BitVec::of_nat(5, n := 8) }, block: BlockA },
+            XorPeel { edge: XorEdge { i: 1, j: 1, k: 1, fp: BitVec::of_nat(6, n := 8) }, block: BlockA },
+        ])
+    {
+        Refl()
+    }
+
+    theorem sample_auto_builds(): build_auto(2, sample_edges()).is_some() { rw(build_auto, sample_peels); Refl() }
 }

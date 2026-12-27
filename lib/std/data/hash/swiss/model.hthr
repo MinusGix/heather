@@ -1,0 +1,1343 @@
+// Concrete SWAR SwissTable backed by List<CtrlWord> + List<SwissEntry>, with commit and remove proofs.
+import std::core::condition;
+import std::data::list::sum;
+import std::data::map::key::{ Keyed };
+import std::data::hash::smaller;
+import self::ctrl;
+import self::probe;
+
+// Connect the table view to a certified physical lookup.
+struct PhysicalTable {
+    m: ℕ,
+    probe: Probe(m),
+    ctrl: List<CtrlWord>,
+    slots: List<SwissEntry>,
+    n: ℕ,
+    e: ℕ,
+    valid: SwissValid(m, probe, ctrl, slots, n, e),
+    lookup: (k: ℕ) → KeyDecision(ctrl, slots, k),
+}
+
+namespace PhysicalTable {
+    fn of(
+        m: ℕ,
+        p: Probe(m),
+        c: List<CtrlWord>,
+        s: List<SwissEntry>,
+        n, e: ℕ,
+        v: SwissValid(m, p, c, s, n, e),
+    ) → PhysicalTable {
+        PhysicalTable::mk(m, p, c, s, n, e, v, λ k => Probe::key(m, p, c, s, k, v.ctrl_len))
+    }
+
+    fn present(t: PhysicalTable, k: ℕ) → Sort { FindSlotSpec::has_code(t.ctrl, t.slots, k, t.lookup(k)) = 1 }
+
+    fn get(t: PhysicalTable, k: ℕ) → ℕ { FindSlotSpec::read_result(t.ctrl, t.slots, k, 0, t.lookup(k)) }
+
+    fn index(t: PhysicalTable, k: ℕ) → ℕ { FindSlotSpec::flat_result(t.ctrl, t.slots, k, t.lookup(k)) }
+
+    fn at(t: PhysicalTable, k: ℕ) → ℕ { SwissTable::slot_at(t.slots, t.index(k)).val }
+
+    fn view(t: PhysicalTable, k: ℕ) → Option<ℕ> {
+        if FindSlotSpec::has_code(t.ctrl, t.slots, k, t.lookup(k)) = 1 { Some(t.get(k)) } else { None }
+    }
+
+    theorem hit(t: PhysicalTable, k: ℕ, h: t.present(k)): PhysicalHas(t.ctrl, t.slots, k) {
+        FindSlotSpec::has_code_spec(t.ctrl, t.slots, k, t.lookup(k)).fst.mp(h)
+    }
+
+    theorem slot_lt_of_has(t: PhysicalTable, k: ℕ, h: t.present(k)): t.index(k) < Slot::eight_times(t.ctrl.len()) {
+        let r := FindSlotSpec::flat_spec(t.ctrl, t.slots, k, t.lookup(k));
+        match r.bound {
+            Inl(e) => match r.on_miss(e, t.hit(k, h)) {},
+            Inr(q) => q,
+        }
+    }
+
+    theorem maps_of_has(t: PhysicalTable, k: ℕ, h: t.present(k)): SwissMaps(t.ctrl, t.slots, k, t.at(k)) {
+        FindSlotSpec::flat_maps(t.ctrl, t.slots, k, t.lookup(k), t.hit(k, h))
+    }
+
+    theorem at_of_maps(t: PhysicalTable, k, v: ℕ, h: t.present(k), w: SwissMaps(t.ctrl, t.slots, k, v)): t.at(k) = v {
+        SwissTable::binding_unique(t.m, t.probe, t.ctrl, t.slots, t.n, t.e, k, t.at(k), v, t.valid, t.maps_of_has(k, h), w)
+    }
+
+    theorem get_hit(t: PhysicalTable, k, v: ℕ, a: SwissMaps(t.ctrl, t.slots, k, v)): t.get(k) = v {
+        SwissTable::binding_unique(
+            t.m,
+            t.probe,
+            t.ctrl,
+            t.slots,
+            t.n,
+            t.e,
+            k,
+            t.get(k),
+            v,
+            t.valid,
+            FindSlotSpec::read_maps(t.ctrl, t.slots, k, 0, t.lookup(k), SwissTable::has_of_binding(t.ctrl, t.slots, k, v, a)),
+            a,
+        )
+    }
+
+    theorem at_eq_get(t: PhysicalTable, k: ℕ, h: t.present(k)): t.at(k) = t.get(k) {
+        t.get_hit(k, t.at(k), t.maps_of_has(k, h)).symm
+    }
+
+    theorem room_sem(t: PhysicalTable, k: ℕ, rm: t.present(k) ∨ 1 < t.e): PhysicalHas(t.ctrl, t.slots, k) ∨ 1 < t.e {
+        match rm {
+            Inl(h) => Inl(t.hit(k, h)),
+            Inr(q) => Inr(q),
+        }
+    }
+
+    theorem view_of_maps(t: PhysicalTable, k, v: ℕ, a: SwissMaps(t.ctrl, t.slots, k, v)): t.view(k) = Some(v) {
+        have h :=
+            FindSlotSpec::has_code_spec(t.ctrl, t.slots, k, t.lookup(k)).fst.mpr(SwissTable::has_of_binding(t.ctrl, t.slots, k, v, a));
+        rw(view, Condition::taken(h), t.get_hit(k, v, a));
+        Refl()
+    }
+
+    theorem view_of_absent(t: PhysicalTable, k: ℕ, no: ¬PhysicalHas(t.ctrl, t.slots, k)): t.view(k) = None<ℕ> {
+        have z := FindSlotSpec::has_code_spec(t.ctrl, t.slots, k, t.lookup(k)).snd.mpr(no);
+        rw(view, Condition::skipped((by omega: ¬(FindSlotSpec::has_code(t.ctrl, t.slots, k, t.lookup(k)) = 1))));
+        Refl()
+    }
+
+    theorem view_eq_of_sem(
+        t, u: PhysicalTable, k: ℕ,
+        maps: ∀ v: ℕ, SwissMaps(u.ctrl, u.slots, k, v) ↔ SwissMaps(t.ctrl, t.slots, k, v),
+    ): u.view(k) = t.view(k) {
+        match t.lookup(k) {
+            Inl(w) => {
+                have h := FindSlotSpec::has_code_spec(t.ctrl, t.slots, k, t.lookup(k)).fst.mpr(w);
+                let a := t.maps_of_has(k, h);
+                let v := t.at(k);
+                u.view_of_maps(k, v, maps(v).mpr(a)).trans(t.view_of_maps(k, v, a).symm)
+            },
+            Inr(no) =>
+                u.view_of_absent(k, λ w => no(SwissTable::has_iff_of_maps_iff(t.ctrl, u.ctrl, t.slots, u.slots, k, maps).mp(w))).trans(t.view_of_absent(k, no).symm),
+        }
+    }
+}
+
+// A single write changes one coordinate. The key there, if live on
+// either side, is k. All other bytes and entries agree in both directions.
+struct Frame(c, d: List<CtrlWord>, s, t: List<SwissEntry>, g, l, k: ℕ) {
+    size: d.len() = c.len(),
+    bytes: (i, j: ℕ) → j < 8 → Away(i, j, g, l) → CtrlWord::byte_at(d, i, j) = CtrlWord::byte_at(c, i, j),
+    slots: (i, j: ℕ) → j < 8 → Away(i, j, g, l) → Slot::cell(t, i, j) = Slot::cell(s, i, j),
+    old: SlotFull(c, g, l) → Slot::lane_key(s, g, l) = k,
+    new: SlotFull(d, g, l) → Slot::lane_key(t, g, l) = k,
+}
+
+fn UniqueAt(c: List<CtrlWord>, s: List<SwissEntry>, g, l, k: ℕ) → Sort {
+    (i, j: ℕ) → HasKeyAt(c, s, i, j, k) → (i = g) × (j = l)
+}
+
+// A live post-write key is either at the target or inherited unchanged.
+// The latter alternative carries the old witness and excludes the target.
+fn Origin(c: List<CtrlWord>, s: List<SwissEntry>, g, l, k, i, j, x: ℕ) → Sort {
+    ((i = g) × (j = l)) × (x = k) ∨ HasKeyAt(c, s, i, j, x) × Away(i, j, g, l)
+}
+
+fn ClosedAt(m: ℕ, p: Probe(m), c: List<CtrlWord>, g, k: ℕ) → Sort {
+    ∀ i, j: ℕ, i < Probe::group_count(m) → p.group(k, i) = g → j < i → ¬GroupHasEmpty(c, p.group(k, j))
+}
+
+fn SoundAt(m: ℕ, p: Probe(m), c: List<CtrlWord>, g, l, k: ℕ) → Sort {
+    (CtrlWord::byte_at(c, g, l) = p.tag(k)) × ClosedAt(m, p, c, g, k)
+}
+
+namespace Frame {
+    theorem maps(
+        c, d: List<CtrlWord>, s, t: List<SwissEntry>, g, l, k: ℕ,
+        r: Frame(c, d, s, t, g, l, k),
+        x, a: ℕ,
+        ne: ¬(x = k),
+        w: SwissMaps(d, t, x, a),
+    ): SwissMaps(c, s, x, a) {
+        let i := w.witness;
+        let j := w.proof.witness;
+        let b := w.proof.proof;
+        let h := b.key_at;
+        have diff: Away(i, j, g, l) := λ e => {
+            have full_gl: SlotFull(d, g, l) := { rw(-e.fst, -e.snd); h.full };
+            Slot::other_lane_of_key(t, g, l, k, r.new(full_gl), x, ne, i, j, h.key_eq, e)
+        };
+        have eq := r.slots(i, j, h.lane_lt, diff);
+        have glt: i < c.len() := { rw(-r.size); h.group_lt };
+        have key_eq: Slot::lane_key(s, i, j) = x := { rw(Slot::lane_key, -eq); h.key_eq };
+        have val_eq: Slot::cell(s, i, j).val = a := { rw(-eq); b.val_eq };
+        ⟨i, j, HasBindingAt::mk(HasKeyAt::mk(glt, h.lane_lt, Slot::full_of_eq(d, c, i, j, r.bytes(i, j, h.lane_lt, diff), h.full), key_eq), val_eq)⟩
+    }
+
+    theorem iff(
+        c, d: List<CtrlWord>, s, t: List<SwissEntry>, g, l, k: ℕ,
+        r: Frame(c, d, s, t, g, l, k),
+        x, a: ℕ,
+        ne: ¬(x = k),
+    ): SwissMaps(d, t, x, a) ↔ SwissMaps(c, s, x, a) {
+        let rev :=
+            Frame::mk(r.size.symm, λ i j q u => r.bytes(i, j, q, u).symm, λ i j h u => r.slots(i, j, h, u).symm, r.new, r.old);
+        ⟨maps(c, d, s, t, g, l, k, r, x, a, ne), maps(d, c, t, s, g, l, k, rev, x, a, ne)⟩
+    }
+
+    theorem same_key_lane(
+        m: ℕ, p: Probe(m), c: List<CtrlWord>, s: List<SwissEntry>, n, e, k, g, l: ℕ,
+        v: SwissValid(m, p, c, s, n, e),
+        a: HasKeyAt(c, s, g, l, k),
+    ): UniqueAt(c, s, g, l, k) {
+        λ i j b => v.no_dup(i, j, g, l, b.group_lt, b.lane_lt, a.group_lt, a.lane_lt, b.full, a.full, b.key_eq.trans(a.key_eq.symm))
+    }
+
+    theorem origin_of(
+        c, d: List<CtrlWord>, s, t: List<SwissEntry>, g, l, k: ℕ,
+        r: Frame(c, d, s, t, g, l, k),
+        i, j, x: ℕ,
+        h: HasKeyAt(d, t, i, j, x),
+    ): Origin(c, s, g, l, k, i, j, x) {
+        match Slot::dec_pair(i, j, g, l) {
+            Inl(a) => {
+                have full_gl: SlotFull(d, g, l) := {
+                    have f := h.full;
+                    rw(a.fst, a.snd) in f;
+                    f
+                };
+                have ke: Slot::lane_key(t, g, l) = x := {
+                    have hk := h.key_eq;
+                    rw(a.fst, a.snd) in hk;
+                    hk
+                };
+                Inl((a, ke.symm.trans(r.new(full_gl))))
+            },
+            Inr(u) => {
+                have glt: i < c.len() := { rw(-r.size); h.group_lt };
+                have key_eq: Slot::lane_key(s, i, j) = x := {
+                    rw(Slot::lane_key, -r.slots(i, j, h.lane_lt, u));
+                    h.key_eq
+                };
+                Inr((HasKeyAt::mk(glt, h.lane_lt, Slot::full_of_eq(d, c, i, j, r.bytes(i, j, h.lane_lt, u), h.full), key_eq), u))
+            },
+        }
+    }
+
+    theorem origin_unique(
+        m: ℕ, p: Probe(m), c: List<CtrlWord>, s: List<SwissEntry>, n, e, g, l, k: ℕ,
+        v: SwissValid(m, p, c, s, n, e),
+        only: UniqueAt(c, s, g, l, k),
+        i, j, u, w, x: ℕ,
+        a: Origin(c, s, g, l, k, i, j, x),
+        b: Origin(c, s, g, l, k, u, w, x),
+    ): (i = u) × (j = w) {
+        match a {
+            Inl(y) => match b {
+                Inl(z) => (y.fst.fst.trans(z.fst.fst.symm), y.fst.snd.trans(z.fst.snd.symm)),
+                Inr(z) => {
+                    have hz: HasKeyAt(c, s, u, w, k) := { rw(-y.snd); z.fst };
+                    match z.snd(only(u, w, hz)) {}
+                },
+            },
+            Inr(y) => match b {
+                Inl(z) => {
+                    have hy: HasKeyAt(c, s, i, j, k) := { rw(-z.snd); y.fst };
+                    match y.snd(only(i, j, hy)) {}
+                },
+                Inr(z) => same_key_lane(m, p, c, s, n, e, x, u, w, v, z.fst, i, j, y.fst),
+            },
+        }
+    }
+
+    theorem old_closed(
+        m: ℕ, p: Probe(m), c: List<CtrlWord>, s: List<SwissEntry>, n, e, g, l, k: ℕ,
+        v: SwissValid(m, p, c, s, n, e),
+        a: HasKeyAt(c, s, g, l, k),
+    ): ClosedAt(m, p, c, g, k) {
+        rw(-a.key_eq);
+        λ i j => v.closed(g, l, i, j, a.group_lt, a.lane_lt, a.full)
+    }
+
+    theorem sound(
+        m: ℕ, p: Probe(m), c, d: List<CtrlWord>, s, t: List<SwissEntry>, n, e, g, l, k: ℕ,
+        v: SwissValid(m, p, c, s, n, e),
+        r: Frame(c, d, s, t, g, l, k),
+        empty: SlotEmpty(d, g, l) → GroupHasEmpty(c, g),
+        here: SlotFull(d, g, l) → (CtrlWord::byte_at(d, g, l) = p.tag(k)) × ClosedAt(m, p, c, g, k),
+        i, j, x: ℕ,
+        h: HasKeyAt(d, t, i, j, x),
+    ): SoundAt(m, p, d, i, j, x) {
+        let back := CtrlWord::group_empty_before_write(c, d, g, l, r.bytes, empty);
+        match origin_of(c, d, s, t, g, l, k, r, i, j, x, h) {
+            Inl(y) => {
+                have full_gl: SlotFull(d, g, l) := {
+                    have f := h.full;
+                    rw(y.fst.fst, y.fst.snd) in f;
+                    f
+                };
+                let z := here(full_gl);
+                have tag_eq: CtrlWord::byte_at(d, i, j) = p.tag(x) := { rw(y.fst.fst, y.fst.snd, y.snd); z.fst };
+                have cl: ClosedAt(m, p, c, i, x) := { rw(y.fst.fst, y.snd); z.snd };
+                (tag_eq, λ u w lt q b o => cl(u, w, lt, q, b, back(p.group(x, w), o)))
+            },
+            Inr(y) => {
+                let z := y.fst;
+                let a := old_closed(m, p, c, s, n, e, i, j, x, v, z);
+                have tag_eq: CtrlWord::byte_at(d, i, j) = p.tag(x) := {
+                    rw(r.bytes(i, j, z.lane_lt, y.snd), v.tag_sound(i, j, z.group_lt, z.lane_lt, z.full), z.key_eq);
+                    Refl()
+                };
+                (tag_eq, λ u w lt q b o => a(u, w, lt, q, b, back(p.group(x, w), o)))
+            },
+        }
+    }
+
+    theorem valid(
+        m: ℕ, p: Probe(m), c, d: List<CtrlWord>, s, t: List<SwissEntry>, n, e, g, l, k: ℕ,
+        v: SwissValid(m, p, c, s, n, e),
+        r: Frame(c, d, s, t, g, l, k),
+        only: UniqueAt(c, s, g, l, k),
+        empty: SlotEmpty(d, g, l) → GroupHasEmpty(c, g),
+        here: SlotFull(d, g, l) → (CtrlWord::byte_at(d, g, l) = p.tag(k)) × ClosedAt(m, p, c, g, k),
+        size: t.len() = s.len(),
+        valid_ctrl: ∀ i < d.len(), ValidCtrlWord(CtrlWord::at(d, i)),
+        a, b: ℕ,
+        count: a = CtrlWord::total_full(d),
+        emp: b = CtrlWord::total_empty(d),
+        pos: 0 < b,
+    ): SwissValid(m, p, d, t, a, b) {
+        let snd := sound(m, p, c, d, s, t, n, e, g, l, k, v, r, empty, here);
+        let src := origin_of(c, d, s, t, g, l, k, r);
+        SwissValid::mk(
+            r.size.trans(v.ctrl_len),
+            size.trans(v.slots_len),
+            valid_ctrl,
+            count,
+            emp,
+            pos,
+            λ i j h q f => snd(i, j, Slot::lane_key(t, i, j), HasKeyAt::mk(h, q, f, Refl())).fst,
+            λ i j u w h q y z f o eq => origin_unique(m, p, c, s, n, e, g, l, k, v, only, i, j, u, w, Slot::lane_key(t, u, w), src(i, j, Slot::lane_key(t, u, w), HasKeyAt::mk(h, q, f, eq)), src(u, w, Slot::lane_key(t, u, w), HasKeyAt::mk(y, z, o, Refl()))),
+            λ i j u w h q f => snd(i, j, Slot::lane_key(t, i, j), HasKeyAt::mk(h, q, f, Refl())).snd(u, w),
+        )
+    }
+
+    theorem write_bound(
+        m: ℕ, p: Probe(m), c: List<CtrlWord>, s: List<SwissEntry>, n, e, g, l: ℕ,
+        v: SwissValid(m, p, c, s, n, e),
+        h: g < c.len(),
+        q: l < 8,
+    ): Slot::eight_times(g) + l < s.len() {
+        have cl := v.ctrl_len;
+        rw(v.slots_len, -cl, Slot::eight_times);
+        by omega
+    }
+}
+
+namespace Commit {
+    fn next_len(n, code: ℕ) → ℕ { if code = 0 { n } else { 1 + n } }
+
+    fn next_emp(e, code: ℕ) → ℕ { if code = 2 { e.pred() } else { e } }
+}
+
+namespace Remove {
+    fn next_len(n, code: ℕ) → ℕ { if code = 0 { n } else { n.pred() } }
+
+    fn next_emp(e, code: ℕ) → ℕ { if code = 2 { 1 + e } else { e } }
+}
+
+struct InsertResultSpec(m: ℕ, p: Probe(m), c: List<CtrlWord>, s: List<SwissEntry>, k, v: ℕ, d: List<CtrlWord>, t: List<SwissEntry>, n, e: ℕ) {
+    valid: SwissValid(m, p, d, t, n, e),
+    maps_key: SwissMaps(d, t, k, v),
+    maps_other: (j, a: ℕ) → ¬(j = k) → SwissMaps(d, t, j, a) ↔ SwissMaps(c, s, j, a),
+}
+
+struct CommitInsertSpec(m: ℕ, p: Probe(m), c: List<CtrlWord>, s: List<SwissEntry>, n, e, k, v: ℕ, d: List<CtrlWord>, t: List<SwissEntry>, code: ℕ) {
+    result: InsertResultSpec(m, p, c, s, k, v, d, t, Commit::next_len(n, code), Commit::next_emp(e, code)),
+    len_present: PhysicalHas(c, s, k) → Commit::next_len(n, code) = n,
+    len_absent: ¬PhysicalHas(c, s, k) → Commit::next_len(n, code) = 1 + n,
+}
+
+struct RemoveResultSpec(m: ℕ, p: Probe(m), c: List<CtrlWord>, s: List<SwissEntry>, n, e, k: ℕ, d: List<CtrlWord>, code: ℕ) {
+    valid: SwissValid(m, p, d, s, Remove::next_len(n, code), Remove::next_emp(e, code)),
+    missing: ¬PhysicalHas(d, s, k),
+    maps_other: (j, a: ℕ) → ¬(j = k) → SwissMaps(d, s, j, a) ↔ SwissMaps(c, s, j, a),
+    len_present: PhysicalHas(c, s, k) → 1 + Remove::next_len(n, code) = n,
+    len_absent: ¬PhysicalHas(c, s, k) → Remove::next_len(n, code) = n,
+}
+
+struct FreshCommit(n, e, b, code: ℕ) {
+    writes: ((code == 3): Bool) = false,
+    grows: Commit::next_len(n, code) = 1 + n,
+    empty: b = 128 → (1 + Commit::next_emp(e, code) = e) × (0 < Commit::next_emp(e, code)),
+    deleted: b = 254 → Commit::next_emp(e, code) = e,
+}
+
+fn CommitOK(m: ℕ, p: Probe(m), c: List<CtrlWord>, s: List<SwissEntry>, n, e, k, a: ℕ, w: SwissWrite) → Sort {
+    CommitInsertSpec(m, p, c, s, n, e, k, a, w.ctrl, w.slots, w.code)
+}
+
+struct SwissRemoval(c: List<CtrlWord>, g, n, e, b, code: ℕ) {
+    valid: ValidCtrlByte(b),
+    vacant: 128 <= b,
+    stop: b = 128 → GroupHasEmpty(c, g),
+    shrink: Remove::next_len(n, code) = n.pred(),
+    count: Remove::next_emp(e, code) = e + CtrlByte::is_empty(b),
+    pos: 0 < Remove::next_emp(e, code),
+}
+
+fn RemoveOK(m: ℕ, p: Probe(m), c: List<CtrlWord>, s: List<SwissEntry>, n, e, k: ℕ, w: SwissWrite) → Sort {
+    RemoveResultSpec(m, p, c, s, n, e, k, w.ctrl, w.code)
+}
+
+namespace Commit {
+    fn remaining(n, e, b, code: ℕ, r: FreshCommit(n, e, b, code)) → ℕ { next_emp(e, code) }
+
+    theorem room_pred(e: ℕ): 1 < e → (1 + e.pred() = e) × (0 < e.pred()) {
+        match e {
+            0 => λ h => match (by omega: False) {},
+            _ + 1 => λ h => (Refl(), by omega),
+        }
+    }
+
+    theorem case_eq(n, e, b: ℕ, room: 1 < e, eq: b = 128): FreshCommit(n, e, b, 2) {
+        FreshCommit::mk(Refl(), Refl(), λ _ => room_pred(e, room), λ _ => by omega)
+    }
+
+    theorem case_ne(n, e, b: ℕ, room: 1 < e, ne: ¬(b = 128)): FreshCommit(n, e, b, 1) {
+        FreshCommit::mk(Refl(), Refl(), λ u => match ne(u) {}, λ _ => Refl())
+    }
+
+    theorem fresh(n, e, b: ℕ, room: 1 < e): FreshCommit(n, e, b, if b = 128 { 2 } else { 1 }) {
+        if eq: b = 128 { case_eq(n, e, b, room, eq) } else { case_ne(n, e, b, room, eq) }
+    }
+
+    theorem insert_has_other(
+        m: ℕ, p: Probe(m), c: List<CtrlWord>, s: List<SwissEntry>, k, v: ℕ, d: List<CtrlWord>, t: List<SwissEntry>,
+        n, e: ℕ,
+        r: InsertResultSpec(m, p, c, s, k, v, d, t, n, e),
+        j: ℕ,
+        ne: ¬(j = k),
+    ): PhysicalHas(d, t, j) ↔ PhysicalHas(c, s, j) {
+        SwissTable::has_iff_of_maps_iff(c, d, s, t, j, λ a => r.maps_other(j, a, ne))
+    }
+
+    fn fresh_write(m: ℕ, p: Probe(m), c: List<CtrlWord>, s: List<SwissEntry>, e, k, a, i, g, l: ℕ) → SwissWrite {
+        let b := CtrlWord::byte_at(c, g, l);
+        let code := if b = 128 { if 1 < e { 2 } else { 3 } } else { 1 };
+        if i < Slot::eight_times(c.len()) {
+            if code = 3 {
+                SwissWrite::mk(c, s, 3)
+            } else {
+                SwissWrite::mk(CtrlWord::put_byte(c, g, l, p.tag(k)), s.replace(i, SwissEntry { key: k, val: a }), code)
+            }
+        } else {
+            SwissWrite::mk(c, s, 3)
+        }
+    }
+
+    theorem fresh_counts(
+        c, d: List<CtrlWord>, g, l, tag, n, e, code: ℕ,
+        h: SlotAvail(c, g, l),
+        lt: tag < 128,
+        a: n = CtrlWord::total_full(c),
+        b: e = CtrlWord::total_empty(c),
+        pos: 0 < e,
+        delta: CounterChange(c, d, g, l, tag),
+        f: FreshCommit(n, e, CtrlWord::byte_at(c, g, l), code),
+    ):
+        (next_len(n, code) = CtrlWord::total_full(d)) × (next_emp(e, code) = CtrlWord::total_empty(d)) × (0 < next_emp(e, code))
+    {
+        let x := CtrlWord::byte_at(c, g, l);
+        have df := delta.fst;
+        have de := delta.snd;
+        have fg := f.grows;
+        have fx0 := CtrlByte::is_full_of_ge(x, CtrlByte::vacant_bound(x, h));
+        have ft1 := CtrlByte::is_full_of_lt(tag, lt);
+        have et0 := CtrlByte::is_empty_of_ne(tag, by omega);
+        (
+            by omega,
+            match h {
+                Inl(q) => {
+                    have ex1 := CtrlByte::is_empty_of_eq(x, q);
+                    have fe := f.empty(q);
+                    have fe1 := fe.fst;
+                    (by omega, fe.snd)
+                },
+                Inr(q) => {
+                    have ex0 := CtrlByte::is_empty_of_ne(x, by omega);
+                    have fd := f.deleted(q);
+                    (by omega, by omega)
+                },
+            },
+        )
+    }
+
+    theorem fresh_closed(
+        m: ℕ, p: Probe(m),
+        laws: ProbeLaws(m, p),
+        c: List<CtrlWord>, k, g, step: ℕ,
+        h: step < Probe::group_count(m),
+        at_step: p.group(k, step) = g,
+        before: ∀ j < step, ¬GroupHasEmpty(c, p.group(k, j)),
+    ): ClosedAt(m, p, c, g, k) {
+        λ i j q eq b => {
+            have is_step := laws.injective(k, i, step, q, h, eq.trans(at_step.symm));
+            before(j, by omega)
+        }
+    }
+
+    theorem code(n, e, b: ℕ, room: 1 < e): FreshCommit(n, e, b, if b = 128 { if 1 < e { 2 } else { 3 } } else { 1 }) {
+        rw(Condition::taken(room));
+        fresh(n, e, b, room)
+    }
+}
+
+namespace SwissTable {
+    fn commit_insert(
+        m: ℕ,
+        p: Probe(m),
+        c: List<CtrlWord>,
+        s: List<SwissEntry>,
+        r: InsertProbe,
+        e, k, v: ℕ,
+    ) → SwissWrite {
+        match r {
+            UpdateAt(i) => SwissWrite::mk(c, s.replace(i, SwissEntry { key: k, val: v }), 0),
+            FreshAt(i) => {
+                let a := SlotPosition::of(i);
+                Commit::fresh_write(m, p, c, s, e, k, v, i, a.group, a.lane)
+            },
+        }
+    }
+
+    theorem update_valid(
+        m: ℕ, p: Probe(m), c: List<CtrlWord>, s: List<SwissEntry>, n, e, k, a, g, l: ℕ,
+        v: SwissValid(m, p, c, s, n, e),
+        h: HasKeyAt(c, s, g, l, k),
+    ): InsertResultSpec(m, p, c, s, k, a, c, s.replace(Slot::eight_times(g) + l, SwissEntry { key: k, val: a }), n, e) {
+        let i := Slot::eight_times(g) + l;
+        let b := Frame::write_bound(m, p, c, s, n, e, g, l, v, h.group_lt, h.lane_lt);
+        let w := SwissEntry { key: k, val: a };
+        let t := s.replace(i, w);
+        let key := Slot::key_written(s, i, k, a, b);
+        let r: Frame(c, c, s, t, g, l, k) :=
+            Frame::mk(Refl(), λ _ _ _ _ => Refl(), Slot::at_put_other_lane(s, g, l, w, h.lane_lt), λ _ => h.key_eq, λ _ => key);
+        InsertResultSpec::mk(
+            Frame::valid(
+                m,
+                p,
+                c,
+                c,
+                s,
+                t,
+                n,
+                e,
+                g,
+                l,
+                k,
+                v,
+                r,
+                Frame::same_key_lane(m, p, c, s, n, e, k, g, l, v, h),
+                λ z => ⟨l, (h.lane_lt, z)⟩,
+                λ f => ({ rw(v.tag_sound(g, l, h.group_lt, h.lane_lt, f), h.key_eq); Refl() }, Frame::old_closed(m, p, c, s, n, e, g, l, k, v, h)),
+                length_replace(s, i, w),
+                v.valid_ctrl,
+                n,
+                e,
+                v.len_eq,
+                v.empties_eq,
+                v.empties_pos,
+            ),
+            ⟨g, l, HasBindingAt::mk(HasKeyAt::mk(h.group_lt, h.lane_lt, h.full, key), Slot::value_written(s, i, k, a, b))⟩,
+            Frame::iff(c, c, s, t, g, l, k, r),
+        )
+    }
+
+    theorem insert_fresh_valid(
+        m: ℕ, p: Probe(m),
+        laws: ProbeLaws(m, p),
+        c: List<CtrlWord>, s: List<SwissEntry>, n, e, k, a, g, l, code: ℕ,
+        v: SwissValid(m, p, c, s, n, e),
+        no: ¬PhysicalHas(c, s, k),
+        h: g < c.len(),
+        q: l < 8,
+        av: SlotAvail(c, g, l),
+        path: ClosedAt(m, p, c, g, k),
+        f: FreshCommit(n, e, CtrlWord::byte_at(c, g, l), code),
+    ):
+        InsertResultSpec(m, p, c, s, k, a, CtrlWord::put_byte(c, g, l, p.tag(k)), s.replace(Slot::eight_times(g) + l, SwissEntry { key: k, val: a }), Commit::next_len(n, code), Commit::next_emp(e, code))
+    {
+        let i := Slot::eight_times(g) + l;
+        let b := Frame::write_bound(m, p, c, s, n, e, g, l, v, h, q);
+        let w := SwissEntry { key: k, val: a };
+        let t := s.replace(i, w);
+        let tag := p.tag(k);
+        let lt := laws.tag_lt(k);
+        let d := CtrlWord::put_byte(c, g, l, tag);
+        let z := CtrlWord::write(c, g, l, tag, h, q, by omega);
+        let key := Slot::key_written(s, i, k, a, b);
+        let size := length_replace(c, g, CtrlWord::at(c, g).set_byte(l, tag));
+        let r: Frame(c, d, s, t, g, l, k) := Frame::mk(
+            size,
+            z.other,
+            Slot::at_put_other_lane(s, g, l, w, q),
+            λ u => {
+                have vb := CtrlByte::vacant_bound(CtrlWord::byte_at(c, g, l), av);
+                by omega
+            },
+            λ _ => key,
+        );
+        let counts :=
+            Commit::fresh_counts(c, d, g, l, tag, n, e, code, av, lt, v.len_eq, v.empties_eq, v.empties_pos, z.counts, f);
+        have glt_d: g < d.len() := { rw(size); h };
+        have full_d: SlotFull(d, g, l) := { rw(SlotFull, z.here); lt };
+        InsertResultSpec::mk(
+            Frame::valid(
+                m,
+                p,
+                c,
+                d,
+                s,
+                t,
+                n,
+                e,
+                g,
+                l,
+                k,
+                v,
+                r,
+                λ u j y => match no(⟨u, j, y⟩) {},
+                λ y => { rw(SlotEmpty, z.here) in y; match (by omega: False) {} },
+                λ _ => (z.here, path),
+                length_replace(s, i, w),
+                CtrlWord::valid_put_byte(c, g, l, tag, v.valid_ctrl, h, q, Inl(lt)),
+                Commit::next_len(n, code),
+                Commit::next_emp(e, code),
+                counts.fst,
+                counts.snd.fst,
+                counts.snd.snd,
+            ),
+            ⟨g, l, HasBindingAt::mk(HasKeyAt::mk(glt_d, q, full_d, key), Slot::value_written(s, i, k, a, b))⟩,
+            Frame::iff(c, d, s, t, g, l, k, r),
+        )
+    }
+}
+
+namespace Commit {
+    theorem at(
+        m: ℕ, p: Probe(m),
+        laws: ProbeLaws(m, p),
+        c: List<CtrlWord>, s: List<SwissEntry>, n, e, k, a, g, l: ℕ,
+        v: SwissValid(m, p, c, s, n, e),
+        no: ¬PhysicalHas(c, s, k),
+        room: 1 < e,
+        h: g < c.len(),
+        q: l < 8,
+        av: SlotAvail(c, g, l),
+        path: ClosedAt(m, p, c, g, k),
+    ): CommitOK(m, p, c, s, n, e, k, a, fresh_write(m, p, c, s, e, k, a, Slot::eight_times(g) + l, g, l)) {
+        let i := Slot::eight_times(g) + l;
+        let b := CtrlWord::byte_at(c, g, l);
+        let code_v := if b = 128 { if 1 < e { 2 } else { 3 } } else { 1 };
+        let f := code(n, e, b, room);
+        have bound: i < Slot::eight_times(c.len()) := { rw(Slot::eight_times); by omega };
+        have not3: ¬(code_v = 3) := decide_bit_false(Nat::eq_decide, f.writes);
+        rw(fresh_write, Condition::taken(bound), Condition::skipped(not3));
+        CommitInsertSpec::mk(
+            SwissTable::insert_fresh_valid(m, p, laws, c, s, n, e, k, a, g, l, code_v, v, no, h, q, av, path, f),
+            λ u => match no(u) {},
+            λ _ => f.grows,
+        )
+    }
+
+    theorem fresh_slot(
+        m: ℕ, p: Probe(m),
+        laws: ProbeLaws(m, p),
+        c: List<CtrlWord>, s: List<SwissEntry>, n, e, k, a, i: ℕ,
+        v: SwissValid(m, p, c, s, n, e),
+        no: ¬PhysicalHas(c, s, k),
+        room: 1 < e,
+        w: ValidAvailSlot(m, p, c, k, Slot::eight_times(c.len()), i),
+    ): CommitOK(m, p, c, s, n, e, k, a, SwissTable::commit_insert(m, p, c, s, FreshAt(i), e, k, a)) {
+        match w {
+            ValidAvailSlot::mk(_, step, step_lt, lane, flat, before) => {
+                let g := p.group(k, step);
+                let l := lane.index;
+                let z := SlotPosition::div8_mod8(i, g, l, flat, lane.below);
+                have glt: g < c.len() := {
+                    have bd := p.bounded(k, step);
+                    have cl := v.ctrl_len;
+                    by omega
+                };
+                rw(SwissTable::commit_insert, z.fst, z.snd, flat);
+                at(m, p, laws, c, s, n, e, k, a, g, l, v, no, room, glt, lane.below, lane.found, fresh_closed(m, p, laws, c, k, g, step, step_lt, Refl(), before))
+            },
+        }
+    }
+
+    theorem update(
+        m: ℕ, p: Probe(m), c: List<CtrlWord>, s: List<SwissEntry>, n, e, k, a, i, g, l: ℕ,
+        v: SwissValid(m, p, c, s, n, e),
+        eq: i = Slot::eight_times(g) + l,
+        h: HasKeyAt(c, s, g, l, k),
+    ): CommitOK(m, p, c, s, n, e, k, a, SwissTable::commit_insert(m, p, c, s, UpdateAt(i), e, k, a)) {
+        rw(SwissTable::commit_insert, eq);
+        CommitInsertSpec::mk(SwissTable::update_valid(m, p, c, s, n, e, k, a, g, l, v, h), λ _ => Refl(), λ u => match u(⟨g, l, h⟩) {})
+    }
+
+    // Infer the selected slot from its proof so conversion need not unfold the probe.
+    theorem cases(
+        m: ℕ, p: Probe(m),
+        laws: ProbeLaws(m, p),
+        c: List<CtrlWord>, s: List<SwissEntry>, n, e, k, a: ℕ,
+        v: SwissValid(m, p, c, s, n, e),
+        room: PhysicalHas(c, s, k) ∨ 1 < e,
+        { r: InsertProbe },
+        spec: ProbeInsertSpec(m, p, c, s, k, Slot::eight_times(c.len()), r),
+    ): CommitOK(m, p, c, s, n, e, k, a, SwissTable::commit_insert(m, p, c, s, r, e, k, a)) {
+        match r {
+            UpdateAt(i) => {
+                let w := spec.cases.snd.on_hit(spec.cases.fst);
+                update(m, p, c, s, n, e, k, a, i, w.witness, w.proof.witness, v, w.proof.proof.fst, w.proof.proof.snd)
+            },
+            FreshAt(i) => fresh_slot(
+                m,
+                p,
+                laws,
+                c,
+                s,
+                n,
+                e,
+                k,
+                a,
+                i,
+                v,
+                spec.cases.fst,
+                match room {
+                    Inl(h) => match spec.cases.fst(h) {},
+                    Inr(q) => q,
+                },
+                spec.cases.snd,
+            ),
+        }
+    }
+}
+
+namespace SwissTable {
+    theorem commit_insert_spec(
+        m: ℕ, p: Probe(m),
+        laws: ProbeLaws(m, p),
+        c: List<CtrlWord>, s: List<SwissEntry>, n, e, k, a: ℕ, v: SwissValid(m, p, c, s, n, e),
+        room: PhysicalHas(c, s, k) ∨ 1 < e,
+    ): CommitOK(m, p, c, s, n, e, k, a, commit_insert(m, p, c, s, probe_insert(m, p, c, s, k, v.ctrl_len), e, k, a)) {
+        Commit::cases(m, p, laws, c, s, n, e, k, a, v, room, probe_insert_spec(m, p, c, s, n, e, k, v))
+    }
+}
+
+namespace Remove {
+    theorem has_other(
+        m: ℕ, p: Probe(m), c: List<CtrlWord>, s: List<SwissEntry>, n, e, k: ℕ, d: List<CtrlWord>, code: ℕ,
+        r: RemoveResultSpec(m, p, c, s, n, e, k, d, code),
+        j: ℕ,
+        ne: ¬(j = k),
+    ): PhysicalHas(d, s, j) ↔ PhysicalHas(c, s, j) {
+        SwissTable::has_iff_of_maps_iff(c, d, s, s, j, λ a => r.maps_other(j, a, ne))
+    }
+
+    fn result(c: List<CtrlWord>, s: List<SwissEntry>, k: ℕ, d: KeyDecision(c, s, k)) → SwissWrite {
+        match d {
+            Inr(_) => SwissWrite::mk(c, s, 0),
+            Inl(w) => {
+                let g := w.witness;
+                let l := w.proof.witness;
+                if 0 < CtrlWord::at(c, g).count_empty() {
+                    SwissWrite::mk(CtrlWord::put_byte(c, g, l, 128), s, 2)
+                } else {
+                    SwissWrite::mk(CtrlWord::put_byte(c, g, l, 254), s, 1)
+                }
+            },
+        }
+    }
+
+    theorem choice(c: List<CtrlWord>, g, n, e: ℕ, pos: 0 < e):
+        SwissRemoval(
+            c,
+            g,
+            n,
+            e,
+            if 0 < CtrlWord::at(c, g).count_empty() { 128 } else { 254 },
+            if 0 < CtrlWord::at(c, g).count_empty() { 2 } else { 1 },
+        )
+    {
+        have e1 := CtrlByte::is_empty_of_eq(128, Refl());
+        have ne254: ¬(254 = 128) := by omega;
+        have e0 := CtrlByte::is_empty_of_ne(254, ne254);
+        have le128: 128 <= 128 := by omega;
+        have le254: 128 <= 254 := by omega;
+        have add1: 1 + e = e + CtrlByte::is_empty(128) := by omega;
+        have add0: e = e + CtrlByte::is_empty(254) := by omega;
+        have pos1: 0 < 1 + e := by omega;
+        if h: 0 < CtrlWord::at(c, g).count_empty() {
+            SwissRemoval::mk(CtrlByte::valid_empty, le128, λ _ => CtrlWord::count_empty_below_pos(CtrlWord::at(c, g), 8, h), Refl(), add1, pos1)
+        } else {
+            SwissRemoval::mk(CtrlByte::valid_deleted, le254, λ eq => match ne254(eq) {}, Refl(), add0, pos)
+        }
+    }
+
+    theorem missing(
+        c, d: List<CtrlWord>, s: List<SwissEntry>, g, l, k: ℕ,
+        r: Frame(c, d, s, s, g, l, k),
+        only: UniqueAt(c, s, g, l, k),
+        vacant: ¬SlotFull(d, g, l),
+        w: PhysicalHas(d, s, k),
+    ): False {
+        let i := w.witness;
+        let j := w.proof.witness;
+        let h := w.proof.proof;
+        match Frame::origin_of(c, d, s, s, g, l, k, r, i, j, k, h) {
+            Inl(y) => {
+                have f: SlotFull(d, g, l) := { rw(-y.fst.fst, -y.fst.snd); h.full };
+                vacant(f)
+            },
+            Inr(y) => y.snd(only(i, j, y.fst)),
+        }
+    }
+
+    theorem at(
+        m: ℕ, p: Probe(m), c: List<CtrlWord>, s: List<SwissEntry>, n, e, k, g, l, b, code: ℕ,
+        v: SwissValid(m, p, c, s, n, e),
+        h: HasKeyAt(c, s, g, l, k),
+        u: SwissRemoval(c, g, n, e, b, code),
+    ): RemoveResultSpec(m, p, c, s, n, e, k, CtrlWord::put_byte(c, g, l, b), code) {
+        let d := CtrlWord::put_byte(c, g, l, b);
+        have hb: b < 256 := CtrlByte::valid_lt_256(b, u.valid);
+        let z := CtrlWord::write(c, g, l, b, h.group_lt, h.lane_lt, hb);
+        let x := CtrlWord::byte_at(c, g, l);
+        let only := Frame::same_key_lane(m, p, c, s, n, e, k, g, l, v, h);
+        let vacant := Slot::vacant_after_write(c, g, l, b, h.group_lt, h.lane_lt, hb, u.vacant);
+        let r: Frame(c, d, s, s, g, l, k) :=
+            Frame::mk(length_replace(c, g, CtrlWord::at(c, g).set_byte(l, b)), z.other, λ _ _ _ _ => Refl(), λ _ => h.key_eq, λ _ => h.key_eq);
+        have down: 1 + CtrlWord::total_full(d) = n := {
+            have vl := v.len_eq;
+            have df := z.counts.fst;
+            have fx1 := CtrlByte::is_full_of_lt(x, h.full);
+            have fb0 := CtrlByte::is_full_of_ge(b, u.vacant);
+            by omega
+        };
+        have count: next_len(n, code) = CtrlWord::total_full(d) := { rw(u.shrink, -down); Refl() };
+        have emp: next_emp(e, code) = CtrlWord::total_empty(d) := {
+            have ve := v.empties_eq;
+            have de := z.counts.snd;
+            have uc := u.count;
+            have hf := h.full;
+            have ex0 := CtrlByte::is_empty_of_ne(x, by omega);
+            by omega
+        };
+        RemoveResultSpec::mk(
+            Frame::valid(
+                m,
+                p,
+                c,
+                d,
+                s,
+                s,
+                n,
+                e,
+                g,
+                l,
+                k,
+                v,
+                r,
+                only,
+                λ a => u.stop(z.here.symm.trans(a)),
+                λ f => match vacant(f) {},
+                Refl(),
+                CtrlWord::valid_put_byte(c, g, l, b, v.valid_ctrl, h.group_lt, h.lane_lt, u.valid),
+                next_len(n, code),
+                next_emp(e, code),
+                count,
+                emp,
+                u.pos,
+            ),
+            missing(c, d, s, g, l, k, r, only, vacant),
+            Frame::iff(c, d, s, s, g, l, k, r),
+            λ _ => by omega,
+            λ no => match no(⟨g, l, h⟩) {},
+        )
+    }
+}
+
+namespace SwissTable {
+    fn remove_physical(
+        m: ℕ,
+        p: Probe(m),
+        c: List<CtrlWord>,
+        s: List<SwissEntry>,
+        k: ℕ,
+        h: c.len() = Probe::group_count(m),
+    ) → SwissWrite {
+        Remove::result(c, s, k, Probe::key(m, p, c, s, k, h))
+    }
+
+    theorem remove_present_valid(
+        m: ℕ, p: Probe(m), c: List<CtrlWord>, s: List<SwissEntry>, n, e, k, g, l: ℕ,
+        v: SwissValid(m, p, c, s, n, e),
+        h: HasKeyAt(c, s, g, l, k),
+    ):
+        RemoveResultSpec(
+            m,
+            p,
+            c,
+            s,
+            n,
+            e,
+            k,
+            CtrlWord::put_byte(c, g, l, if 0 < CtrlWord::at(c, g).count_empty() { 128 } else { 254 }),
+            if 0 < CtrlWord::at(c, g).count_empty() { 2 } else { 1 },
+        )
+    {
+        Remove::at(
+            m,
+            p,
+            c,
+            s,
+            n,
+            e,
+            k,
+            g,
+            l,
+            if 0 < CtrlWord::at(c, g).count_empty() { 128 } else { 254 },
+            if 0 < CtrlWord::at(c, g).count_empty() { 2 } else { 1 },
+            v,
+            h,
+            Remove::choice(c, g, n, e, v.empties_pos),
+        )
+    }
+
+    theorem remove_cases(
+        m: ℕ, p: Probe(m), c: List<CtrlWord>, s: List<SwissEntry>, n, e, k: ℕ,
+        v: SwissValid(m, p, c, s, n, e),
+        d: KeyDecision(c, s, k),
+    ): RemoveOK(m, p, c, s, n, e, k, Remove::result(c, s, k, d)) {
+        match d {
+            Inl(w) => {
+                let g := w.witness;
+                let l := w.proof.witness;
+                if emp: 0 < CtrlWord::at(c, g).count_empty() {
+                    have e1 := CtrlByte::is_empty_of_eq(128, Refl());
+                    have le128: 128 <= 128 := by omega;
+                    have add1: 1 + e = e + CtrlByte::is_empty(128) := by omega;
+                    have pos1: 0 < 1 + e := by omega;
+                    Remove::at(
+                        m,
+                        p,
+                        c,
+                        s,
+                        n,
+                        e,
+                        k,
+                        g,
+                        l,
+                        128,
+                        2,
+                        v,
+                        w.proof.proof,
+                        SwissRemoval::mk(CtrlByte::valid_empty, le128, λ _ => CtrlWord::count_empty_below_pos(CtrlWord::at(c, g), 8, emp), Refl(), add1, pos1),
+                    )
+                } else {
+                    have ne254: ¬(254 = 128) := by omega;
+                    have e0 := CtrlByte::is_empty_of_ne(254, ne254);
+                    have le254: 128 <= 254 := by omega;
+                    have add0: e = e + CtrlByte::is_empty(254) := by omega;
+                    Remove::at(
+                        m,
+                        p,
+                        c,
+                        s,
+                        n,
+                        e,
+                        k,
+                        g,
+                        l,
+                        254,
+                        1,
+                        v,
+                        w.proof.proof,
+                        SwissRemoval::mk(CtrlByte::valid_deleted, le254, λ eq => match ne254(eq) {}, Refl(), add0, v.empties_pos),
+                    )
+                }
+            },
+            Inr(no) => RemoveResultSpec::mk(
+                v,
+                no,
+                λ _ _ _ => ⟨λ b => b, λ b => b⟩,
+                λ w => match no(w) {},
+                λ _ => Refl(),
+            ),
+        }
+    }
+
+    theorem remove_spec(
+        m: ℕ, p: Probe(m), c: List<CtrlWord>, s: List<SwissEntry>, n, e, k: ℕ, v: SwissValid(m, p, c, s, n, e),
+    ): RemoveOK(m, p, c, s, n, e, k, remove_physical(m, p, c, s, k, v.ctrl_len)) {
+        remove_cases(m, p, c, s, n, e, k, v, Probe::key(m, p, c, s, k, v.ctrl_len))
+    }
+}
+
+// Concrete SWAR SwissTable backed by `List<CtrlWord>` (`List<u64>`) and `List<SwissEntry>`.
+namespace SwissTable {
+    fn lanes(m: ℕ) → ℕ {
+        match m {
+            0 => 8,
+            _ + 1 with (ih) => ih + ih,
+        }
+    }
+
+    theorem lanes_eq(m: ℕ): lanes(m) = Slot::eight_times(Probe::group_count(m)) {
+        match m {
+            0 => Refl(),
+            _ + 1 with (ih) => {
+                rw(Slot::eight_times) in ih;
+                rw(Slot::eight_times);
+                by omega
+            },
+        }
+    }
+}
+
+struct SwissTable {
+    log_groups: ℕ,
+    ctrl: List<CtrlWord>,
+    slots: List<SwissEntry>,
+    size: ℕ,
+    empty_count: ℕ,
+    valid: SwissValid(log_groups, Probe::linear(log_groups), ctrl, slots, size, empty_count),
+}
+
+namespace SwissTable {
+    fn with_log_groups(m: ℕ) → SwissTable {
+        let groups := Probe::group_count(m);
+        let ctrl := List::replicate(groups, CtrlWord::empty());
+        let slots := List::replicate(Slot::eight_times(groups), SwissEntry { key: 0, val: 0 });
+        let cleared :=
+            all_empty_valid(m, Probe::linear(m), ctrl, slots, len_replicate(groups, CtrlWord::empty()), len_replicate(Slot::eight_times(groups), SwissEntry { key: 0, val: 0 }), CtrlWord::all_empty_replicate(groups));
+        SwissTable {
+            log_groups: m,
+            ctrl: ctrl,
+            slots: slots,
+            size: 0,
+            empty_count: Slot::eight_times(groups),
+            valid: cleared.fst,
+        }
+    }
+
+    fn phys(t: SwissTable) → PhysicalTable {
+        PhysicalTable::of(t.log_groups, Probe::linear(t.log_groups), t.ctrl, t.slots, t.size, t.empty_count, t.valid)
+    }
+
+    fn view(t: SwissTable, k: ℕ) → Option<ℕ> { t.phys().view(k) }
+
+    fn lookup(t: SwissTable, k: ℕ) → Option<ℕ> { t.view(k) }
+
+    fn has as ∈(t: SwissTable, k: ℕ) → Bool { t.view(k).is_some() }
+
+    fn Has(t: SwissTable, k: ℕ) → Sort { t.has(k) }
+
+    fn cap(t: SwissTable) → ℕ { lanes(t.log_groups).pred() }
+
+    fn len(t: SwissTable) → ℕ { t.size }
+
+    fn empties(t: SwissTable) → ℕ { t.empty_count }
+
+    fn at(t: SwissTable, k: ℕ, h: t.Has(k)) → ℕ { t.view(k).unwrap_or(0) }
+
+    fn clear(t: SwissTable) → SwissTable { with_log_groups(t.log_groups) }
+
+    fn Room(t: SwissTable, k: ℕ) → Sort { t.Has(k) ∨ 1 < t.empty_count }
+
+    theorem phys_has_of_has(t: SwissTable, k: ℕ, h: t.Has(k)): PhysicalHas(t.ctrl, t.slots, k) {
+        let pt := t.phys();
+        if eq: FindSlotSpec::has_code(pt.ctrl, pt.slots, k, pt.lookup(k)) = 1 {
+            pt.hit(k, eq)
+        } else {
+            have none: t.view(k) = None<ℕ> := { rw(view, PhysicalTable::view, Condition::skipped(eq)); Refl() };
+            rw(Has, has, none) in h;
+            impossible(h)
+        }
+    }
+
+    theorem has_of_phys_has(t: SwissTable, k: ℕ, w: PhysicalHas(t.ctrl, t.slots, k)): t.Has(k) {
+        let pt := t.phys();
+        have eq: FindSlotSpec::has_code(pt.ctrl, pt.slots, k, pt.lookup(k)) = 1 :=
+            FindSlotSpec::has_code_spec(pt.ctrl, pt.slots, k, pt.lookup(k)).fst.mpr(w);
+        rw(Has, has, view, PhysicalTable::view, Condition::taken(eq));
+        Refl()
+    }
+
+    theorem room_to_phys(t: SwissTable, k: ℕ, h: t.Room(k)): PhysicalHas(t.ctrl, t.slots, k) ∨ 1 < t.empty_count {
+        match h {
+            Inl(a) => Inl(phys_has_of_has(t, k, a)),
+            Inr(b) => Inr(b),
+        }
+    }
+
+    fn set(t: SwissTable, k, v: ℕ, h: t.Room(k)) → SwissTable {
+        let p := Probe::linear(t.log_groups);
+        let laws := Probe::linear_laws(t.log_groups);
+        let pr := probe_insert(t.log_groups, p, t.ctrl, t.slots, k, t.valid.ctrl_len);
+        let w := commit_insert(t.log_groups, p, t.ctrl, t.slots, pr, t.empty_count, k, v);
+        let spec :=
+            commit_insert_spec(t.log_groups, p, laws, t.ctrl, t.slots, t.size, t.empty_count, k, v, t.valid, room_to_phys(t, k, h));
+        SwissTable {
+            log_groups: t.log_groups,
+            ctrl: w.ctrl,
+            slots: w.slots,
+            size: Commit::next_len(t.size, w.code),
+            empty_count: Commit::next_emp(t.empty_count, w.code),
+            valid: spec.result.valid,
+        }
+    }
+
+    fn remove(t: SwissTable, k: ℕ) → SwissTable {
+        let p := Probe::linear(t.log_groups);
+        let w := remove_physical(t.log_groups, p, t.ctrl, t.slots, k, t.valid.ctrl_len);
+        let spec := remove_spec(t.log_groups, p, t.ctrl, t.slots, t.size, t.empty_count, k, t.valid);
+        SwissTable {
+            log_groups: t.log_groups,
+            ctrl: w.ctrl,
+            slots: t.slots,
+            size: Remove::next_len(t.size, w.code),
+            empty_count: Remove::next_emp(t.empty_count, w.code),
+            valid: spec.valid,
+        }
+    }
+
+    theorem cap_with_log_groups(m: ℕ): with_log_groups(m).cap() = lanes(m).pred() { Refl() }
+
+    theorem view_with_log_groups(m, k: ℕ): with_log_groups(m).view(k) = None<ℕ> {
+        let groups := Probe::group_count(m);
+        let ctrl := List::replicate(groups, CtrlWord::empty());
+        let slots := List::replicate(Slot::eight_times(groups), SwissEntry { key: 0, val: 0 });
+        let cleared :=
+            all_empty_valid(m, Probe::linear(m), ctrl, slots, len_replicate(groups, CtrlWord::empty()), len_replicate(Slot::eight_times(groups), SwissEntry { key: 0, val: 0 }), CtrlWord::all_empty_replicate(groups));
+        with_log_groups(m).phys().view_of_absent(k, cleared.snd(k))
+    }
+
+    theorem not_has_with_log_groups(m, k: ℕ, h: with_log_groups(m).Has(k)): False {
+        rw(Has, has, view_with_log_groups(m, k)) in h;
+        impossible(h)
+    }
+
+    theorem cap_clear(t: SwissTable): t.clear().cap() = t.cap() { Refl() }
+
+    theorem view_clear(t: SwissTable, k: ℕ): t.clear().view(k) = None<ℕ> {
+        have eq: t.clear() = with_log_groups(t.log_groups) := Refl();
+        cong_fn(λ (u: SwissTable) => u.view(k), eq).trans(view_with_log_groups(t.log_groups, k))
+    }
+
+    theorem not_has_clear(t: SwissTable, k: ℕ, h: t.clear().Has(k)): False {
+        rw(Has, has, view_clear(t, k)) in h;
+        impossible(h)
+    }
+
+    theorem len_le_cap(t: SwissTable): t.len() <= t.cap() {
+        have le :=
+            valid_counts_le(t.log_groups, Probe::linear(t.log_groups), t.ctrl, t.slots, t.size, t.empty_count, t.valid);
+        have pos := t.valid.empties_pos;
+        have eq := lanes_eq(t.log_groups);
+        rw(len, cap);
+        by omega
+    }
+
+    theorem len_with_log_groups(m: ℕ): with_log_groups(m).len() = 0 { Refl() }
+
+    theorem len_clear(t: SwissTable): t.clear().len() = 0 { Refl() }
+
+    theorem len_set_fresh(t: SwissTable, k, v: ℕ, h: t.Room(k), g: ¬t.Has(k)): t.set(k, v, h).len() = 1 + t.size {
+        let p := Probe::linear(t.log_groups);
+        let laws := Probe::linear_laws(t.log_groups);
+        let spec :=
+            commit_insert_spec(t.log_groups, p, laws, t.ctrl, t.slots, t.size, t.empty_count, k, v, t.valid, room_to_phys(t, k, h));
+        spec.len_absent(λ w => g(has_of_phys_has(t, k, w)))
+    }
+
+    theorem len_set_upd(t: SwissTable, k, v: ℕ, h: t.Room(k), g: t.Has(k)): t.set(k, v, h).len() = t.size {
+        let p := Probe::linear(t.log_groups);
+        let laws := Probe::linear_laws(t.log_groups);
+        let spec :=
+            commit_insert_spec(t.log_groups, p, laws, t.ctrl, t.slots, t.size, t.empty_count, k, v, t.valid, room_to_phys(t, k, h));
+        spec.len_present(phys_has_of_has(t, k, g))
+    }
+
+    theorem view_hit(o: Option<ℕ>): o.is_some() → o = Some(o.unwrap_or(0)) {
+        match o {
+            None => λ h => impossible(h),
+            Some(_) => λ _ => Refl(),
+        }
+    }
+
+    theorem view_miss(o: Option<ℕ>): ¬o.is_some() → o = None<ℕ> {
+        match o {
+            None => λ _ => Refl(),
+            Some(_) => λ h => match h(Refl()) {},
+        }
+    }
+
+    theorem view_get_of_has(t: SwissTable, k: ℕ, h: t.Has(k)): t.view(k) = Some(t.at(k, h)) { view_hit(t.view(k), h) }
+
+    theorem view_get_of_not_has(t: SwissTable, k: ℕ, h: ¬t.Has(k)): t.view(k) = None<ℕ> { view_miss(t.view(k), h) }
+
+    theorem has_of_view_get_some(t: SwissTable, k, v: ℕ, e: t.view(k) = Some(v)): t.Has(k) { rw(Has, has, e); Refl() }
+
+    theorem not_has_of_view_get_none(t: SwissTable, k: ℕ, e: t.view(k) = None<ℕ>, h: t.Has(k)): False {
+        rw(Has, has, e) in h;
+        impossible(h)
+    }
+
+    theorem at_val_of_view_get_some(t: SwissTable, k, v: ℕ, e: t.view(k) = Some(v), h: t.Has(k)): t.at(k, h) = v {
+        rw(at, e);
+        Refl()
+    }
+
+    theorem has_iff_of_view_eq(
+        s, t: SwissTable, k: ℕ,
+        e: s.view(k) = t.view(k),
+    ): (s.Has(k) → t.Has(k)) × (t.Has(k) → s.Has(k)) {
+        (λ h => { rw(Has, has, -e); h }, λ h => { rw(Has, has, e); h })
+    }
+
+    theorem at_val_of_view_eq(
+        s, t: SwissTable, k: ℕ,
+        e: s.view(k) = t.view(k),
+        h: s.Has(k), g: t.Has(k),
+    ): s.at(k, h) = t.at(k, g) {
+        by rw(at, e)
+    }
+
+    theorem cap_set(t: SwissTable, k, v: ℕ, h: t.Room(k)): t.set(k, v, h).cap() = t.cap() { Refl() }
+
+    theorem cap_remove(t: SwissTable, k: ℕ): t.remove(k).cap() = t.cap() { Refl() }
+
+    theorem view_set_same(t: SwissTable, k, v: ℕ, h: t.Room(k)): t.set(k, v, h).view(k) = Some(v) {
+        let p := Probe::linear(t.log_groups);
+        let laws := Probe::linear_laws(t.log_groups);
+        let spec :=
+            commit_insert_spec(t.log_groups, p, laws, t.ctrl, t.slots, t.size, t.empty_count, k, v, t.valid, room_to_phys(t, k, h));
+        t.set(k, v, h).phys().view_of_maps(k, v, spec.result.maps_key)
+    }
+
+    theorem view_set_other(t: SwissTable, k, j, v: ℕ, h: t.Room(k), ne: ¬(j = k)): t.set(k, v, h).view(j) = t.view(j) {
+        let p := Probe::linear(t.log_groups);
+        let laws := Probe::linear_laws(t.log_groups);
+        let spec :=
+            commit_insert_spec(t.log_groups, p, laws, t.ctrl, t.slots, t.size, t.empty_count, k, v, t.valid, room_to_phys(t, k, h));
+        PhysicalTable::view_eq_of_sem(t.phys(), t.set(k, v, h).phys(), j, λ a => spec.result.maps_other(j, a, ne))
+    }
+
+    theorem view_set(t: SwissTable, k, v: ℕ, h: t.Room(k), j: ℕ):
+        t.set(k, v, h).view(j) = if j = k { Some(v) } else { t.view(j) }
+    {
+        if eq: j = k {
+            rw(eq);
+            view_set_same(t, k, v, h)
+        } else {
+            view_set_other(t, k, j, v, h, eq)
+        }
+    }
+
+    theorem view_remove_same(t: SwissTable, k: ℕ): t.remove(k).view(k) = None<ℕ> {
+        let p := Probe::linear(t.log_groups);
+        let spec := remove_spec(t.log_groups, p, t.ctrl, t.slots, t.size, t.empty_count, k, t.valid);
+        t.remove(k).phys().view_of_absent(k, spec.missing)
+    }
+
+    theorem view_remove_other(t: SwissTable, k, j: ℕ, ne: ¬(j = k)): t.remove(k).view(j) = t.view(j) {
+        let p := Probe::linear(t.log_groups);
+        let spec := remove_spec(t.log_groups, p, t.ctrl, t.slots, t.size, t.empty_count, k, t.valid);
+        PhysicalTable::view_eq_of_sem(t.phys(), t.remove(k).phys(), j, λ a => spec.maps_other(j, a, ne))
+    }
+
+    theorem view_remove(t: SwissTable, k, j: ℕ): t.remove(k).view(j) = if j = k { None<ℕ> } else { t.view(j) } {
+        if eq: j = k {
+            rw(eq);
+            view_remove_same(t, k)
+        } else {
+            view_remove_other(t, k, j, eq)
+        }
+    }
+
+    theorem has_set_same(t: SwissTable, k, v: ℕ, h: t.Room(k)): t.set(k, v, h).Has(k) {
+        has_of_view_get_some(t.set(k, v, h), k, v, view_set_same(t, k, v, h))
+    }
+
+    theorem get_set_same(t: SwissTable, k, v: ℕ, h: t.Room(k), p: t.set(k, v, h).Has(k)): t.set(k, v, h).at(k, p) = v {
+        at_val_of_view_get_some(t.set(k, v, h), k, v, view_set_same(t, k, v, h), p)
+    }
+
+    theorem not_has_remove_same(t: SwissTable, k: ℕ, h: t.remove(k).Has(k)): False {
+        not_has_of_view_get_none(t.remove(k), k, view_remove_same(t, k), h)
+    }
+
+    theorem has_set_other(t: SwissTable, k, j, v: ℕ, h: t.Room(k), ne: ¬(j = k)):
+        (t.set(k, v, h).Has(j) → t.Has(j)) × (t.Has(j) → t.set(k, v, h).Has(j))
+    {
+        has_iff_of_view_eq(t.set(k, v, h), t, j, view_set_other(t, k, j, v, h, ne))
+    }
+
+    theorem get_set_other(
+        t: SwissTable, k, j, v: ℕ, h: t.Room(k),
+        ne: ¬(j = k),
+        p: t.set(k, v, h).Has(j), q: t.Has(j),
+    ): t.set(k, v, h).at(j, p) = t.at(j, q) {
+        at_val_of_view_eq(t.set(k, v, h), t, j, view_set_other(t, k, j, v, h, ne), p, q)
+    }
+
+    theorem has_remove_other(t: SwissTable, k, j: ℕ, ne: ¬(j = k)):
+        (t.remove(k).Has(j) → t.Has(j)) × (t.Has(j) → t.remove(k).Has(j))
+    {
+        has_iff_of_view_eq(t.remove(k), t, j, view_remove_other(t, k, j, ne))
+    }
+
+    theorem get_remove_other(
+        t: SwissTable, k, j: ℕ,
+        ne: ¬(j = k),
+        p: t.remove(k).Has(j), q: t.Has(j),
+    ): t.remove(k).at(j, p) = t.at(j, q) {
+        at_val_of_view_eq(t.remove(k), t, j, view_remove_other(t, k, j, ne), p, q)
+    }
+
+    theorem has_iff_Has(t: SwissTable, k: ℕ): t.has(k) ↔ t.Has(k) { ⟨λ h => h, λ h => h⟩ }
+
+    theorem empties_with_log_groups(m: ℕ): with_log_groups(m).empties() = lanes(m) { lanes_eq(m).symm }
+
+    theorem empties_clear(t: SwissTable): t.clear().empties() = lanes(t.log_groups) {
+        empties_with_log_groups(t.log_groups)
+    }
+
+    theorem empties_set_ge(t: SwissTable, k, v: ℕ, h: t.Room(k)): t.empties() <= 1 + t.set(k, v, h).empties() {
+        rw(empties, set, Commit::next_emp);
+        if eq: commit_insert(t.log_groups, Probe::linear(t.log_groups), t.ctrl, t.slots, probe_insert(t.log_groups, Probe::linear(t.log_groups), t.ctrl, t.slots, k, t.valid.ctrl_len), t.empty_count, k, v).code = 2 {
+            by omega
+        } else {
+            by omega
+        }
+    }
+
+    theorem empties_remove_ge(t: SwissTable, k: ℕ): t.empties() <= t.remove(k).empties() {
+        rw(empties, remove, Remove::next_emp);
+        if eq: remove_physical(t.log_groups, Probe::linear(t.log_groups), t.ctrl, t.slots, k, t.valid.ctrl_len).code = 2 {
+            by omega
+        } else {
+            by omega
+        }
+    }
+}
+
+instance Keyed<SwissTable> {
+    K := ℕ,
+    V := ℕ,
+    lookup := SwissTable::view,
+}
+
+instance Operator::Index<SwissTable, ℕ, ℕ> {
+    within := λ t k => t.has(k),
+    get := λ t k h => t.at(k, h),
+}

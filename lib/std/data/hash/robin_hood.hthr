@@ -233,21 +233,30 @@ fn RobinHoodMap::collision<V>(a, b, c: V) → Option<RobinHoodMap<V>> {
     RobinHoodMap::empty<V>(3).insert(0, a).bind(λ (m: RobinHoodMap<V>) => m.insert(1, b).bind(λ (t: RobinHoodMap<V>) => t.insert(3, c)))
 }
 
+priv theorem RobinHoodMap::collision_val<V>(a, b, c: V):
+    RobinHoodMap::collision(a, b, c) = Some(RobinHoodMap::mk([Some((0, a)), Some((3, c)), Some((1, b))]))
+{
+    Refl()
+}
+
 theorem RobinHoodMap::displaced<V>(a, b, c: V):
     RobinHoodMap::collision(a, b, c).bind(λ (m: RobinHoodMap<V>) => m.slot_at(2)) = Some((1, b))
 {
+    rw(RobinHoodMap::collision_val(a, b, c));
     Refl()
 }
 
 theorem RobinHoodMap::backshift<V>(a, b, c: V):
     RobinHoodMap::collision(a, b, c).bind(λ (m: RobinHoodMap<V>) => m.remove(0).get(1)) = Some(b)
 {
+    rw(RobinHoodMap::collision_val(a, b, c));
     Refl()
 }
 
 theorem RobinHoodMap::full<V>(a, b, c, d: V):
     RobinHoodMap::collision(a, b, c).bind(λ (m: RobinHoodMap<V>) => m.insert(4, d)) = None<RobinHoodMap<V>>
 {
+    rw(RobinHoodMap::collision_val(a, b, c));
     Refl()
 }
 

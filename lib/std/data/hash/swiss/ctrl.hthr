@@ -1,0 +1,1020 @@
+// Packed 64-bit SWAR control words, byte-lane counters, and physical slot predicates.
+import std::core::condition;
+import std::data::list::sum;
+import std::data::bitvec::core;
+import std::data::bitvec::bits;
+import std::data::bitvec::nat;
+import std::data::bitvec::shift_nat;
+import std::data::hash::smaller;
+
+struct SwissEntry {
+    key: ℕ,
+    val: ℕ,
+}
+
+namespace SwissTable {
+    fn slot_at(s: List<SwissEntry>, i: ℕ) → SwissEntry {
+        s.get(i).unwrap_or(SwissEntry { key: 0, val: 0 })
+    }
+}
+
+// Each group holds eight `u8` control bytes (packed to `u64` via `to_u64` for SWAR).
+// Bytes 0..127 hold 7-bit h2 tags, 128 marks empty, and 254 marks deleted.
+struct CtrlWord {
+    b0: u8,
+    b1: u8,
+    b2: u8,
+    b3: u8,
+    b4: u8,
+    b5: u8,
+    b6: u8,
+    b7: u8,
+}
+
+fn ValidCtrlByte(b: ℕ) → Sort { b < 128 ∨ b = 128 ∨ b = 254 }
+
+namespace CtrlByte {
+    fn is_full(b: ℕ) → ℕ { if b < 128 { 1 } else { 0 } }
+
+    fn is_empty(b: ℕ) → ℕ { if b = 128 { 1 } else { 0 } }
+
+    theorem is_full_of_lt(b: ℕ, h: b < 128): is_full(b) = 1 { Condition::taken(h) }
+
+    theorem is_full_of_ge(b: ℕ, h: 128 <= b): is_full(b) = 0 { Condition::skipped((by omega: ¬(b < 128))) }
+
+    theorem is_empty_of_eq(b: ℕ, h: b = 128): is_empty(b) = 1 { Condition::taken(h) }
+
+    theorem is_empty_of_ne(b: ℕ, ne: ¬(b = 128)): is_empty(b) = 0 { Condition::skipped(ne) }
+
+    theorem full_add_empty_le(b: ℕ): is_full(b) + is_empty(b) <= 1 {
+        if h: b < 128 {
+            rw(is_empty_of_ne(b, by omega));
+            by omega
+        } else if eq: b = 128 {
+            by omega
+        } else {
+            by omega
+        }
+    }
+
+    theorem valid_deleted: ValidCtrlByte(254) { Inr(Inr(Refl())) }
+
+    theorem valid_empty: ValidCtrlByte(128) { Inr(Inl(Refl())) }
+
+    theorem valid_lt_256(b: ℕ, v: ValidCtrlByte(b)): b < 256 {
+        match v {
+            Inl(_) => by omega,
+            Inr(r) => match r {
+                Inl(_) => by omega,
+                Inr(_) => by omega,
+            },
+        }
+    }
+
+    theorem vacant_bound(b: ℕ, h: b = 128 ∨ b = 254): 128 <= b {
+        match h {
+            Inl(_) => by omega,
+            Inr(_) => by omega,
+        }
+    }
+}
+
+namespace CtrlWord {
+    fn zero8() → u8 { BitVec::zero(n := 8) }
+
+    fn u8_128() → u8 {
+        BCons(7, false, BCons(6, false, BCons(5, false, BCons(4, false, BCons(3, false, BCons(2, false, BCons(1, false, BCons(0, true, BNil))))))))
+    }
+
+    fn u8_127() → u8 {
+        BCons(7, true, BCons(6, true, BCons(5, true, BCons(4, true, BCons(3, true, BCons(2, true, BCons(1, true, BCons(0, false, BNil))))))))
+    }
+
+    fn prepend_bits({ m, k: ℕ }, x: BitVec(m), rest: BitVec(k)) → BitVec(m + k) {
+        match x {
+            BNil => rest,
+            BCons(j, b, _) with (ih) => BCons(j + k, b, ih),
+        }
+    }
+
+    fn uncons_bv({ n: ℕ }, x: BitVec(Succ(n))) → Bool × BitVec(n) {
+        match x {
+            BCons(_, b, t) => (b, t),
+        }
+    }
+
+    fn split_bits(m: ℕ, { k: ℕ }, w: BitVec(m + k)) → BitVec(m) × BitVec(k) {
+        match m generalizing (w) {
+            0 => (BNil, w),
+            j + 1 with (ih) => match uncons_bv(w) {
+                (b, t) => match ih(t) {
+                    (hd, tl) => (BCons(j, b, hd), tl),
+                },
+            },
+        }
+    }
+
+    fn to_u64(w: CtrlWord) → u64 {
+        prepend_bits(w.b0, prepend_bits(w.b1, prepend_bits(w.b2, prepend_bits(w.b3, prepend_bits(w.b4, prepend_bits(w.b5, prepend_bits(w.b6, w.b7)))))))
+    }
+
+    fn splat_u8(x: u8) → u64 {
+        prepend_bits(x, prepend_bits(x, prepend_bits(x, prepend_bits(x, prepend_bits(x, prepend_bits(x, prepend_bits(x, x)))))))
+    }
+
+    fn splat_byte(b: u64) → u64 { splat_u8(split_bits(8, b).fst) }
+
+    fn swar_low7() → u64 { splat_u8(u8_127()) }
+
+    fn swar_highs() → u64 { splat_u8(u8_128()) }
+
+    // Carry-free 8-way SWAR control-word matchers on the packed `u64` word.
+    fn match_zero(x: u64) → u64 {
+        let low7 := swar_low7();
+        x.band(low7).add(low7).bor(x).complement().band(swar_highs())
+    }
+
+    fn match_h2(w: CtrlWord, h2: u64) → u64 {
+        match_zero(w.to_u64().bxor(splat_byte(h2.band(BitVec::low_mask(7, n := 64)))))
+    }
+
+    fn match_empty(w: CtrlWord) → u64 {
+        let word := w.to_u64();
+        word.band(word.shift_left(1).complement()).band(swar_highs())
+    }
+
+    fn match_avail(w: CtrlWord) → u64 { w.to_u64().band(swar_highs()) }
+
+    fn empty() → CtrlWord {
+        let e := u8_128();
+        CtrlWord { b0: e, b1: e, b2: e, b3: e, b4: e, b5: e, b6: e, b7: e }
+    }
+
+    fn byte_u8(w: CtrlWord, l: ℕ) → u8 {
+        match l {
+            0 => w.b0,
+            l1 + 1 => match l1 {
+                0 => w.b1,
+                l2 + 1 => match l2 {
+                    0 => w.b2,
+                    l3 + 1 => match l3 {
+                        0 => w.b3,
+                        l4 + 1 => match l4 {
+                            0 => w.b4,
+                            l5 + 1 => match l5 {
+                                0 => w.b5,
+                                l6 + 1 => match l6 {
+                                    0 => w.b6,
+                                    l7 + 1 => match l7 {
+                                        0 => w.b7,
+                                        _ + 1 => zero8(),
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+        }
+    }
+
+    inductive HalfStep {
+        Even(q: ℕ),
+        Odd(q: ℕ),
+    }
+
+    fn half_step(x: ℕ) → HalfStep {
+        match x {
+            0 => Even(0),
+            _ + 1 with (ih) => match ih {
+                Even(q) => Odd(q),
+                Odd(q) => Even(Succ(q)),
+            },
+        }
+    }
+
+    fn bv_of_nat_fast(n, x: ℕ) → BitVec(n) {
+        match n generalizing (x) {
+            0 => BNil,
+            k + 1 with (ih) => match half_step(x) {
+                Even(q) => BCons(k, false, ih(q)),
+                Odd(q) => BCons(k, true, ih(q)),
+            },
+        }
+    }
+
+    fn bv_weighted(w: ℕ, { n: ℕ }, x: BitVec(n)) → ℕ {
+        match x generalizing (w) {
+            BNil => 0,
+            BCons(_, b, _) with (ih) => match b {
+                false => ih(w + w),
+                true => w + ih(w + w),
+            },
+        }
+    }
+
+    priv theorem half_step_spec(x: ℕ):
+        match half_step(x) {
+            Even(q) => q + q = x,
+            Odd(q) => 1 + (q + q) = x,
+        }
+    {
+        match x {
+            0 => Refl(),
+            k + 1 with (ih) => match hs: half_step(k) {
+                Even(q) => {
+                    have e: q + q = k := ih;
+                    rw(half_step, hs);
+                    by omega
+                },
+                Odd(q) => {
+                    have e: 1 + (q + q) = k := ih;
+                    rw(half_step, hs);
+                    by omega
+                },
+            },
+        }
+    }
+
+    priv theorem bv_weighted_of_nat_fast(n, w, x: ℕ, h: x < bv_limit(n)): bv_weighted(w, bv_of_nat_fast(n, x)) = w * x {
+        match n generalizing (w, x, h) {
+            0 => {
+                have lim0: bv_limit(0) = 1 := Refl();
+                rw(lim0) in h;
+                have xz: x = 0 := by omega;
+                rw(xz, mul_zero);
+                Refl()
+            },
+            k + 1 with (ih) => {
+                have lims := bv_limit_step(k);
+                have sp := half_step_spec(x);
+                match hs: half_step(x) {
+                    Even(q) => {
+                        have hq: q < bv_limit(k) := by omega;
+                        have step := ih(w + w, q, hq);
+                        have dbl: (w + w) * q = w * (q + q) :=
+                            add_mul_distr(w, w, q).trans(mul_add_distr(w, q, q).symm);
+                        rw(bv_weighted, step, dbl, sp);
+                        Refl()
+                    },
+                    Odd(q) => {
+                        have hq: q < bv_limit(k) := by omega;
+                        have step := ih(w + w, q, hq);
+                        have dbl: (w + w) * q = w * (q + q) :=
+                            add_mul_distr(w, w, q).trans(mul_add_distr(w, q, q).symm);
+                        have r1: w * (1 + (q + q)) = w * 1 + w * (q + q) := mul_add_distr(w, 1, q + q);
+                        have r2: w * 1 = w := by omega;
+                        rw(bv_weighted, step, dbl, -sp, r1, r2);
+                        Refl()
+                    },
+                }
+            },
+        }
+    }
+
+    fn byte(w: CtrlWord, l: ℕ) → ℕ { bv_weighted(1, w.byte_u8(l)) }
+
+    fn set_byte_u8(w: CtrlWord, l: ℕ, x: u8) → CtrlWord {
+        match w {
+            CtrlWord::mk(b0, b1, b2, b3, b4, b5, b6, b7) => match l {
+                0 => CtrlWord::mk(x, b1, b2, b3, b4, b5, b6, b7),
+                l1 + 1 => match l1 {
+                    0 => CtrlWord::mk(b0, x, b2, b3, b4, b5, b6, b7),
+                    l2 + 1 => match l2 {
+                        0 => CtrlWord::mk(b0, b1, x, b3, b4, b5, b6, b7),
+                        l3 + 1 => match l3 {
+                            0 => CtrlWord::mk(b0, b1, b2, x, b4, b5, b6, b7),
+                            l4 + 1 => match l4 {
+                                0 => CtrlWord::mk(b0, b1, b2, b3, x, b5, b6, b7),
+                                l5 + 1 => match l5 {
+                                    0 => CtrlWord::mk(b0, b1, b2, b3, b4, x, b6, b7),
+                                    l6 + 1 => match l6 {
+                                        0 => CtrlWord::mk(b0, b1, b2, b3, b4, b5, x, b7),
+                                        l7 + 1 => match l7 {
+                                            0 => CtrlWord::mk(b0, b1, b2, b3, b4, b5, b6, x),
+                                            _ + 1 => CtrlWord::mk(b0, b1, b2, b3, b4, b5, b6, b7),
+                                        },
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+        }
+    }
+
+    fn set_byte(w: CtrlWord, l, b: ℕ) → CtrlWord { w.set_byte_u8(l, bv_of_nat_fast(8, b)) }
+
+    priv theorem u8_128_to_nat: bv_weighted(1, u8_128()) = 128 { Refl() }
+
+    priv theorem lt8_cases(
+        P: ℕ → Sort, x: ℕ,
+        h: x < 8, p0: P(0), p1: P(1), p2: P(2), p3: P(3), p4: P(4), p5: P(5), p6: P(6), p7: P(7),
+    ): P(x) {
+        match x {
+            0 => p0,
+            x1 + 1 => match x1 {
+                0 => p1,
+                x2 + 1 => match x2 {
+                    0 => p2,
+                    x3 + 1 => match x3 {
+                        0 => p3,
+                        x4 + 1 => match x4 {
+                            0 => p4,
+                            x5 + 1 => match x5 {
+                                0 => p5,
+                                x6 + 1 => match x6 {
+                                    0 => p6,
+                                    x7 + 1 => match x7 {
+                                        0 => p7,
+                                        _ + 1 => false_elim(by omega),
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+        }
+    }
+
+    priv theorem byte_u8_empty(l: ℕ, h: l < 8): empty().byte_u8(l) = u8_128() {
+        lt8_cases(λ k => empty().byte_u8(k) = u8_128(), l, h, Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl())
+    }
+
+    theorem byte_empty(l: ℕ, h: l < 8): empty().byte(l) = 128 {
+        cong_fn(λ (v: u8) => bv_weighted(1, v), byte_u8_empty(l, h)).trans(u8_128_to_nat)
+    }
+
+    priv theorem bv_limit_8: bv_limit(8) = 256 { Refl() }
+
+    priv theorem byte_u8_set_same(w: CtrlWord, l: ℕ, x: u8, hl: l < 8): w.set_byte_u8(l, x).byte_u8(l) = x {
+        lt8_cases(λ k => w.set_byte_u8(k, x).byte_u8(k) = x, l, hl, Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl())
+    }
+
+    theorem byte_set_same(w: CtrlWord, l, b: ℕ, hl: l < 8, hb: b < 256): w.set_byte(l, b).byte(l) = b {
+        have hb_lim: b < bv_limit(8) := { rw(bv_limit_8); hb };
+        have step := bv_weighted_of_nat_fast(8, 1, b, hb_lim);
+        have back: bv_weighted(1, bv_of_nat_fast(8, b)) = b := by omega;
+        cong_fn(λ (v: u8) => bv_weighted(1, v), byte_u8_set_same(w, l, bv_of_nat_fast(8, b), hl)).trans(back)
+    }
+
+    priv theorem byte_u8_set_other(
+        w: CtrlWord, l, j: ℕ, x: u8,
+        hl: l < 8, hj: j < 8,
+        ne: ¬(j = l),
+    ): w.set_byte_u8(l, x).byte_u8(j) = w.byte_u8(j) {
+        have go: ¬(j = l) → w.set_byte_u8(l, x).byte_u8(j) = w.byte_u8(j) :=
+            lt8_cases(
+                λ i => ¬(j = i) → w.set_byte_u8(i, x).byte_u8(j) = w.byte_u8(j),
+                l, hl,
+                lt8_cases(λ k => ¬(k = 0) → w.set_byte_u8(0, x).byte_u8(k) = w.byte_u8(k), j, hj, λ h => false_elim(h(Refl())), λ _ => Refl(), λ _ => Refl(), λ _ => Refl(), λ _ => Refl(), λ _ => Refl(), λ _ => Refl(), λ _ => Refl()),
+                lt8_cases(λ k => ¬(k = 1) → w.set_byte_u8(1, x).byte_u8(k) = w.byte_u8(k), j, hj, λ _ => Refl(), λ h => false_elim(h(Refl())), λ _ => Refl(), λ _ => Refl(), λ _ => Refl(), λ _ => Refl(), λ _ => Refl(), λ _ => Refl()),
+                lt8_cases(λ k => ¬(k = 2) → w.set_byte_u8(2, x).byte_u8(k) = w.byte_u8(k), j, hj, λ _ => Refl(), λ _ => Refl(), λ h => false_elim(h(Refl())), λ _ => Refl(), λ _ => Refl(), λ _ => Refl(), λ _ => Refl(), λ _ => Refl()),
+                lt8_cases(λ k => ¬(k = 3) → w.set_byte_u8(3, x).byte_u8(k) = w.byte_u8(k), j, hj, λ _ => Refl(), λ _ => Refl(), λ _ => Refl(), λ h => false_elim(h(Refl())), λ _ => Refl(), λ _ => Refl(), λ _ => Refl(), λ _ => Refl()),
+                lt8_cases(λ k => ¬(k = 4) → w.set_byte_u8(4, x).byte_u8(k) = w.byte_u8(k), j, hj, λ _ => Refl(), λ _ => Refl(), λ _ => Refl(), λ _ => Refl(), λ h => false_elim(h(Refl())), λ _ => Refl(), λ _ => Refl(), λ _ => Refl()),
+                lt8_cases(λ k => ¬(k = 5) → w.set_byte_u8(5, x).byte_u8(k) = w.byte_u8(k), j, hj, λ _ => Refl(), λ _ => Refl(), λ _ => Refl(), λ _ => Refl(), λ _ => Refl(), λ h => false_elim(h(Refl())), λ _ => Refl(), λ _ => Refl()),
+                lt8_cases(λ k => ¬(k = 6) → w.set_byte_u8(6, x).byte_u8(k) = w.byte_u8(k), j, hj, λ _ => Refl(), λ _ => Refl(), λ _ => Refl(), λ _ => Refl(), λ _ => Refl(), λ _ => Refl(), λ h => false_elim(h(Refl())), λ _ => Refl()),
+                lt8_cases(λ k => ¬(k = 7) → w.set_byte_u8(7, x).byte_u8(k) = w.byte_u8(k), j, hj, λ _ => Refl(), λ _ => Refl(), λ _ => Refl(), λ _ => Refl(), λ _ => Refl(), λ _ => Refl(), λ _ => Refl(), λ h => false_elim(h(Refl()))),
+            );
+        go(ne)
+    }
+
+    theorem byte_set_other(
+        w: CtrlWord, l, b, j: ℕ,
+        hl: l < 8, hj: j < 8,
+        ne: ¬(j = l),
+    ): w.set_byte(l, b).byte(j) = w.byte(j) {
+        cong_fn(λ (v: u8) => bv_weighted(1, v), byte_u8_set_other(w, l, j, bv_of_nat_fast(8, b), hl, hj, ne))
+    }
+}
+
+fn ValidCtrlWord(w: CtrlWord) → Sort { ∀ l < 8, ValidCtrlByte(w.byte(l)) }
+
+namespace CtrlWord {
+    fn at(c: List<CtrlWord>, g: ℕ) → CtrlWord { c.get(g).unwrap_or(empty()) }
+
+    fn byte_at(c: List<CtrlWord>, g, l: ℕ) → ℕ { at(c, g).byte(l) }
+
+    fn put_byte(c: List<CtrlWord>, g, l, b: ℕ) → List<CtrlWord> { c.replace(g, at(c, g).set_byte(l, b)) }
+
+    theorem at_put_same(c: List<CtrlWord>, g: ℕ, w: CtrlWord, p: g < c.len()): at(c.replace(g, w), g) = w {
+        rw(at, written(c, g, w, p));
+        Refl()
+    }
+
+    theorem at_put_other(c: List<CtrlWord>, g: ℕ, w: CtrlWord, j: ℕ, ne: ¬(j = g)): at(c.replace(g, w), j) = at(c, j) {
+        by rw(at, nth_update_other(c, g, λ _ => w, j, ne))
+    }
+
+    theorem byte_at_put_same(
+        c: List<CtrlWord>, g, l, b: ℕ,
+        p: g < c.len(),
+        hl: l < 8, hb: b < 256,
+    ): byte_at(put_byte(c, g, l, b), g, l) = b {
+        rw(byte_at, put_byte, at_put_same(c, g, at(c, g).set_byte(l, b), p));
+        byte_set_same(at(c, g), l, b, hl, hb)
+    }
+
+    theorem byte_other_lane(
+        c: List<CtrlWord>, g, l, b, k: ℕ,
+        p: g < c.len(),
+        hl: l < 8, hk: k < 8,
+        ne: ¬(k = l),
+    ): byte_at(put_byte(c, g, l, b), g, k) = byte_at(c, g, k) {
+        rw(byte_at, put_byte, at_put_same(c, g, at(c, g).set_byte(l, b), p));
+        byte_set_other(at(c, g), l, b, k, hl, hk, ne)
+    }
+
+    theorem byte_at_put_other(
+        c: List<CtrlWord>, g, l, b, j, k: ℕ,
+        p: g < c.len(),
+        hl: l < 8, hk: k < 8,
+        ne: ¬((j = g) × (k = l)),
+    ): byte_at(put_byte(c, g, l, b), j, k) = byte_at(c, j, k) {
+        if eq: j = g {
+            rw(eq);
+            byte_other_lane(c, g, l, b, k, p, hl, hk, λ f => ne((eq, f)))
+        } else {
+            by rw(byte_at, put_byte, at_put_other(c, g, at(c, g).set_byte(l, b), j, eq))
+        }
+    }
+
+    theorem valid_put_byte(
+        c: List<CtrlWord>, g, l, b: ℕ,
+        vc: ∀ i < c.len(), ValidCtrlWord(at(c, i)),
+        p: g < c.len(),
+        hl: l < 8, vb: ValidCtrlByte(b),
+        j: ℕ,
+        h: j < put_byte(c, g, l, b).len(),
+    ): ValidCtrlWord(at(put_byte(c, g, l, b), j)) {
+        have q: j < c.len() := { rw(put_byte, length_replace(c, g, at(c, g).set_byte(l, b))) in h; h };
+        have hb: b < 256 := CtrlByte::valid_lt_256(b, vb);
+        λ k r => if eq_g: j = g {
+            if eq_l: k = l {
+                rw(eq_g, eq_l);
+                have step: byte_at(put_byte(c, g, l, b), g, l) = b := byte_at_put_same(c, g, l, b, p, hl, hb);
+                rw(byte_at) in step;
+                rw(step);
+                vb
+            } else {
+                have step: byte_at(put_byte(c, g, l, b), j, k) = byte_at(c, j, k) :=
+                    byte_at_put_other(c, g, l, b, j, k, p, hl, r, λ a => eq_l(a.snd));
+                rw(byte_at) in step;
+                rw(step);
+                vc(j, q, k, r)
+            }
+        } else {
+            have step: byte_at(put_byte(c, g, l, b), j, k) = byte_at(c, j, k) :=
+                byte_at_put_other(c, g, l, b, j, k, p, hl, r, λ a => eq_g(a.fst));
+            rw(byte_at) in step;
+            rw(step);
+            vc(j, q, k, r)
+        }
+    }
+
+    fn count_below(p: ℕ → ℕ, w: CtrlWord, n: ℕ) → ℕ {
+        match n {
+            0 => 0,
+            i + 1 with (ih) => ih + p(w.byte(i)),
+        }
+    }
+
+    fn count_full(w: CtrlWord) → ℕ { count_below(CtrlByte::is_full, w, 8) }
+
+    fn count_empty(w: CtrlWord) → ℕ { count_below(CtrlByte::is_empty, w, 8) }
+
+    fn total_full(c: List<CtrlWord>) → ℕ { c.sum(count_full) }
+
+    fn total_empty(c: List<CtrlWord>) → ℕ { c.sum(count_empty) }
+
+    theorem count_below_le(w: CtrlWord, n: ℕ):
+        count_below(CtrlByte::is_full, w, n) + count_below(CtrlByte::is_empty, w, n) <= n
+    {
+        match n {
+            0 => by omega,
+            i + 1 with (ih) => {
+                have step := CtrlByte::full_add_empty_le(w.byte(i));
+                by omega
+            },
+        }
+    }
+
+    theorem count_full_add_empty_le(w: CtrlWord): w.count_full() + w.count_empty() <= 8 { count_below_le(w, 8) }
+}
+
+theorem CtrlWord::total_word_put(
+    f: CtrlWord → ℕ, c: List<CtrlWord>, g: ℕ, v: CtrlWord,
+    h: g < c.len(),
+): c.replace(g, v).sum(f) + f(CtrlWord::at(c, g)) = c.sum(f) + f(v) {
+    have sum_eq := List::sum_update(c, f, g, λ _ => v, at_nth(c, g, h));
+    rw(CtrlWord::at, at_nth(c, g, h));
+    sum_eq
+}
+
+namespace CtrlWord {
+    theorem total_full_put(c: List<CtrlWord>, g: ℕ, v: CtrlWord, h: g < c.len()):
+        total_full(c.replace(g, v)) + at(c, g).count_full() = total_full(c) + v.count_full()
+    {
+        total_word_put(count_full, c, g, v, h)
+    }
+
+    theorem total_empty_put(c: List<CtrlWord>, g: ℕ, v: CtrlWord, h: g < c.len()):
+        total_empty(c.replace(g, v)) + at(c, g).count_empty() = total_empty(c) + v.count_empty()
+    {
+        total_word_put(count_empty, c, g, v, h)
+    }
+
+    theorem count_below_outside(p: ℕ → ℕ, w: CtrlWord, b, l, n: ℕ, hl: l < 8):
+        n <= l → count_below(p, w.set_byte(l, b), n) = count_below(p, w, n)
+    {
+        match n {
+            0 => λ _ => Refl(),
+            i + 1 with (ih) => λ h => {
+                have prev := ih(by omega);
+                have lane: w.set_byte(l, b).byte(i) = w.byte(i) := byte_set_other(w, l, b, i, hl, by omega, by omega);
+                have lhs: count_below(p, w.set_byte(l, b), 1 + i) = count_below(p, w.set_byte(l, b), i) + p(w.set_byte(l, b).byte(i)) :=
+                    Refl();
+                have rhs: count_below(p, w, 1 + i) = count_below(p, w, i) + p(w.byte(i)) := Refl();
+                by rw(lhs, rhs, prev, lane)
+            },
+        }
+    }
+
+    theorem count_below_inside(p: ℕ → ℕ, w: CtrlWord, b, l, n: ℕ, hl: l < 8, hb: b < 256):
+        n <= 8 → l < n → count_below(p, w.set_byte(l, b), n) + p(w.byte(l)) = count_below(p, w, n) + p(b)
+    {
+        match n {
+            0 => λ _ h => by omega,
+            i + 1 with (ih) => λ hn h => if eq: l = i {
+                rw(-eq);
+                have before := count_below_outside(p, w, b, l, l, hl, by omega);
+                have same_lane: w.set_byte(l, b).byte(l) = b := byte_set_same(w, l, b, hl, hb);
+                have lhs: count_below(p, w.set_byte(l, b), 1 + l) = count_below(p, w.set_byte(l, b), l) + p(w.set_byte(l, b).byte(l)) :=
+                    Refl();
+                have rhs: count_below(p, w, 1 + l) = count_below(p, w, l) + p(w.byte(l)) := Refl();
+                rw(lhs, rhs, before, same_lane);
+                by omega
+            } else {
+                have prev := ih(by omega, by omega);
+                have other_lane: w.set_byte(l, b).byte(i) = w.byte(i) :=
+                    byte_set_other(w, l, b, i, hl, by omega, λ e => eq(e.symm));
+                have lhs: count_below(p, w.set_byte(l, b), 1 + i) = count_below(p, w.set_byte(l, b), i) + p(w.set_byte(l, b).byte(i)) :=
+                    Refl();
+                have rhs: count_below(p, w, 1 + i) = count_below(p, w, i) + p(w.byte(i)) := Refl();
+                rw(lhs, rhs, other_lane);
+                by omega
+            },
+        }
+    }
+
+    theorem count_below_set(p: ℕ → ℕ, w: CtrlWord, b, l, n: ℕ, hl: l < 8, hb: b < 256, hn: n <= 8):
+        (l < n → count_below(p, w.set_byte(l, b), n) + p(w.byte(l)) = count_below(p, w, n) + p(b))
+        × (n <= l → count_below(p, w.set_byte(l, b), n) = count_below(p, w, n))
+    {
+        (count_below_inside(p, w, b, l, n, hl, hb, hn), count_below_outside(p, w, b, l, n, hl))
+    }
+
+    theorem count_full_set(w: CtrlWord, b, l: ℕ, h: l < 8, hb: b < 256):
+        w.set_byte(l, b).count_full() + CtrlByte::is_full(w.byte(l)) = w.count_full() + CtrlByte::is_full(b)
+    {
+        count_below_inside(CtrlByte::is_full, w, b, l, 8, h, hb, by omega, h)
+    }
+
+    theorem count_empty_set(w: CtrlWord, b, l: ℕ, h: l < 8, hb: b < 256):
+        w.set_byte(l, b).count_empty() + CtrlByte::is_empty(w.byte(l)) = w.count_empty() + CtrlByte::is_empty(b)
+    {
+        count_below_inside(CtrlByte::is_empty, w, b, l, 8, h, hb, by omega, h)
+    }
+
+    theorem count_empty_below_pos(w: CtrlWord, n: ℕ):
+        0 < count_below(CtrlByte::is_empty, w, n) → ∃ l: ℕ, (l < n) × (w.byte(l) = 128)
+    {
+        match n {
+            0 => λ h => match (by omega: False) {},
+            i + 1 with (ih) => λ h => if eq: w.byte(i) = 128 {
+                ⟨i, (by omega, eq)⟩
+            } else {
+                have zero_here := CtrlByte::is_empty_of_ne(w.byte(i), eq);
+                let z := ih(by omega);
+                have z_lt := z.proof.fst;
+                ⟨z.witness, (by omega, z.proof.snd)⟩
+            },
+        }
+    }
+
+    theorem tally_of_empty(w: CtrlWord, n, l: ℕ, eq: w.byte(l) = 128):
+        l < n → 0 < count_below(CtrlByte::is_empty, w, n)
+    {
+        match n {
+            0 => λ q => by omega,
+            i + 1 with (ih) => λ q => if at_end: l = i {
+                rw(at_end) in eq;
+                have one_here := CtrlByte::is_empty_of_eq(w.byte(i), eq);
+                by omega
+            } else {
+                have prev := ih(by omega);
+                by omega
+            },
+        }
+    }
+
+    theorem empty_tally(n: ℕ):
+        n <= 8 → (count_below(CtrlByte::is_full, empty(), n) = 0) × (count_below(CtrlByte::is_empty, empty(), n) = n)
+    {
+        match n {
+            0 => λ _ => (Refl(), Refl()),
+            i + 1 with (ih) => λ hn => {
+                have be: empty().byte(i) = 128 := byte_empty(i, by omega);
+                have f0: CtrlByte::is_full(empty().byte(i)) = 0 := { rw(be); CtrlByte::is_full_of_ge(128, by omega) };
+                have e1: CtrlByte::is_empty(empty().byte(i)) = 1 := { rw(be); CtrlByte::is_empty_of_eq(128, Refl()) };
+                let prev := ih(by omega);
+                have ih_f := prev.fst;
+                have ih_e := prev.snd;
+                (by omega, by omega)
+            },
+        }
+    }
+
+    theorem empty_valid(w: CtrlWord, p: w = empty()): ValidCtrlWord(w) {
+        rw(p);
+        λ l hl => { rw(byte_empty(l, hl)); CtrlByte::valid_empty }
+    }
+
+    fn clear_suffix(c: List<CtrlWord>, i: ℕ) → List<CtrlWord> {
+        match c generalizing (i) {
+            [] => [],
+            [w, ..t] with (ih) => match i {
+                0 => [empty(), ..ih(0)],
+                j + 1 => [w, ..ih(j)],
+            },
+        }
+    }
+
+    theorem suffix_len(c: List<CtrlWord>, i: ℕ): clear_suffix(c, i).len() = c.len() {
+        match c generalizing (i) {
+            [] => Refl(),
+            [_, .._] with (ih) => match i {
+                0 => { have prev := ih(0); by omega },
+                j + 1 => { have prev := ih(j); by omega },
+            },
+        }
+    }
+
+    theorem suffix_before(c: List<CtrlWord>, i, j: ℕ): j < i → at(clear_suffix(c, i), j) = at(c, j) {
+        match c generalizing (i, j) {
+            [] => λ _ => Refl(),
+            [_, .._] with (ih) => match i {
+                0 => λ h => match (by omega: False) {},
+                a + 1 => match j {
+                    0 => λ _ => Refl(),
+                    b + 1 => λ p => ih(a, b, by omega),
+                },
+            },
+        }
+    }
+
+    theorem suffix_after(c: List<CtrlWord>, i, j: ℕ): i <= j → j < c.len() → at(clear_suffix(c, i), j) = empty() {
+        match c generalizing (i, j) {
+            [] => λ _ h => match (by omega: False) {},
+            [_, ..t] with (ih) => match i {
+                0 => match j {
+                    0 => λ _ _ => Refl(),
+                    b + 1 => λ _ h => ih(0, b, by omega, by omega),
+                },
+                a + 1 => match j {
+                    0 => λ p _ => match (by omega: False) {},
+                    b + 1 => λ p h => ih(a, b, by omega, by omega),
+                },
+            },
+        }
+    }
+}
+
+fn SlotFull(c: List<CtrlWord>, g, l: ℕ) → Sort { CtrlWord::byte_at(c, g, l) < 128 }
+
+fn SlotEmpty(c: List<CtrlWord>, g, l: ℕ) → Sort { CtrlWord::byte_at(c, g, l) = 128 }
+
+fn SlotDeleted(c: List<CtrlWord>, g, l: ℕ) → Sort { CtrlWord::byte_at(c, g, l) = 254 }
+
+fn SlotAvail(c: List<CtrlWord>, g, l: ℕ) → Sort { SlotEmpty(c, g, l) ∨ SlotDeleted(c, g, l) }
+
+fn GroupHasEmpty(c: List<CtrlWord>, g: ℕ) → Sort { ∃ l: ℕ, (l < 8) × SlotEmpty(c, g, l) }
+
+fn Away(i, j, g, l: ℕ) → Sort { ¬((i = g) × (j = l)) }
+
+fn CounterChange(c, d: List<CtrlWord>, g, l, b: ℕ) → Sort {
+    (CtrlWord::total_full(d) + CtrlByte::is_full(CtrlWord::byte_at(c, g, l)) = CtrlWord::total_full(c) + CtrlByte::is_full(b))
+        × (CtrlWord::total_empty(d) + CtrlByte::is_empty(CtrlWord::byte_at(c, g, l)) = CtrlWord::total_empty(c) + CtrlByte::is_empty(b))
+}
+
+struct CtrlWrite(c, d: List<CtrlWord>, g, l, b: ℕ) {
+    here: CtrlWord::byte_at(d, g, l) = b,
+    other: (i, j: ℕ) → j < 8 → Away(i, j, g, l) → CtrlWord::byte_at(d, i, j) = CtrlWord::byte_at(c, i, j),
+    counts: CounterChange(c, d, g, l, b),
+}
+
+fn AllEmptyCtrl(c: List<CtrlWord>) → Sort { ∀ g < c.len(), CtrlWord::at(c, g) = CtrlWord::empty() }
+
+struct ClearRunSpec(c: List<CtrlWord>, i: ℕ, d: List<CtrlWord>) {
+    length: d.len() = c.len(),
+    below: ∀ j < i, CtrlWord::at(d, j) = CtrlWord::at(c, j),
+    above: (j: ℕ) → i <= j → j < c.len() → CtrlWord::at(d, j) = CtrlWord::empty(),
+}
+
+namespace Slot {
+    fn eight_times(g: ℕ) → ℕ { g + g + g + g + g + g + g + g }
+
+    theorem eight_pos(n: ℕ, h: 0 < n): 0 < eight_times(n) { rw(eight_times); by omega }
+
+    fn cell(s: List<SwissEntry>, i, j: ℕ) → SwissEntry { SwissTable::slot_at(s, eight_times(i) + j) }
+
+    fn lane_key(s: List<SwissEntry>, g, l: ℕ) → ℕ { cell(s, g, l).key }
+
+    theorem at_put_same(
+        s: List<SwissEntry>, i: ℕ, e: SwissEntry,
+        p: i < s.len(),
+    ): SwissTable::slot_at(s.replace(i, e), i) = e {
+        rw(SwissTable::slot_at, written(s, i, e, p));
+        Refl()
+    }
+
+    theorem at_put_other(s: List<SwissEntry>, i: ℕ, e: SwissEntry, j: ℕ, ne: ¬(j = i)):
+        SwissTable::slot_at(s.replace(i, e), j) = SwissTable::slot_at(s, j)
+    {
+        by rw(SwissTable::slot_at, nth_update_other(s, i, λ _ => e, j, ne))
+    }
+
+    theorem idx_inj(g, l, j, k: ℕ, p: l < 8, q: k < 8, h: eight_times(g) + l = eight_times(j) + k): (g = j) × (l = k) {
+        rw(eight_times) in h;
+        (by omega, by omega)
+    }
+
+    theorem idx_ne(
+        g, l, j, k: ℕ,
+        p: l < 8, q: k < 8,
+        ne: ¬((g = j) × (l = k)),
+        h: eight_times(g) + l = eight_times(j) + k,
+    ): False {
+        ne(idx_inj(g, l, j, k, p, q, h))
+    }
+
+    fn dec_pair(g, l, j, k: ℕ) → (g = j) × (l = k) ∨ ¬((g = j) × (l = k)) {
+        if eq_g: g = j {
+            if eq_l: l = k { Inl((eq_g, eq_l)) } else { Inr(λ p => eq_l(p.snd)) }
+        } else {
+            Inr(λ p => eq_g(p.fst))
+        }
+    }
+
+    theorem full_of_eq(
+        c, d: List<CtrlWord>, g, l: ℕ,
+        e: CtrlWord::byte_at(c, g, l) = CtrlWord::byte_at(d, g, l),
+        h: SlotFull(c, g, l),
+    ): SlotFull(d, g, l) {
+        rw(-e);
+        h
+    }
+
+    theorem other_of_key(
+        s: List<SwissEntry>, j, key: ℕ,
+        q: SwissTable::slot_at(s, j).key = key,
+        k: ℕ,
+        ne: ¬(k = key),
+        i: ℕ,
+        h: SwissTable::slot_at(s, i).key = k,
+        e: i = j,
+    ): False {
+        rw(e) in h;
+        ne(h.symm.trans(q))
+    }
+
+    theorem other_lane_of_key(
+        s: List<SwissEntry>, j, a, key: ℕ,
+        q: lane_key(s, j, a) = key,
+        k: ℕ,
+        ne: ¬(k = key),
+        g, l: ℕ,
+        h: lane_key(s, g, l) = k,
+        e: (g = j) × (l = a),
+    ): False {
+        rw(e.fst, e.snd) in h;
+        ne(h.symm.trans(q))
+    }
+
+    theorem other_lane_of_full(
+        c: List<CtrlWord>, j, a: ℕ,
+        no: ¬SlotFull(c, j, a),
+        g, l: ℕ,
+        full: SlotFull(c, g, l),
+        e: (g = j) × (l = a),
+    ): False {
+        rw(e.fst, e.snd) in full;
+        no(full)
+    }
+
+    theorem at_put_other_lane(
+        s: List<SwissEntry>, j, a: ℕ, e: SwissEntry,
+        q: a < 8,
+        g, l: ℕ,
+        h: l < 8,
+        ne: Away(g, l, j, a),
+    ): cell(s.replace(eight_times(j) + a, e), g, l) = cell(s, g, l) {
+        at_put_other(s, eight_times(j) + a, e, eight_times(g) + l, idx_ne(g, l, j, a, h, q, ne))
+    }
+
+    theorem vacant_after_write(
+        c: List<CtrlWord>, g, l, b: ℕ,
+        h: g < c.len(),
+        hl: l < 8, hb: b < 256, q: 128 <= b,
+        f: SlotFull(CtrlWord::put_byte(c, g, l, b), g, l),
+    ): False {
+        rw(SlotFull, CtrlWord::byte_at_put_same(c, g, l, b, h, hl, hb)) in f;
+        by omega
+    }
+
+    // Read and counter laws for physical writes.
+    // A slot write changes one binding and preserves every other key.
+    theorem value_written(s: List<SwissEntry>, i, k, v: ℕ, h: i < s.len()):
+        SwissTable::slot_at(s.replace(i, SwissEntry { key: k, val: v }), i).val = v
+    {
+        rw(at_put_same(s, i, SwissEntry { key: k, val: v }, h));
+        Refl()
+    }
+
+    theorem key_written(s: List<SwissEntry>, i, k, v: ℕ, h: i < s.len()):
+        SwissTable::slot_at(s.replace(i, SwissEntry { key: k, val: v }), i).key = k
+    {
+        rw(at_put_same(s, i, SwissEntry { key: k, val: v }, h));
+        Refl()
+    }
+
+    theorem key_preserved(s: List<SwissEntry>, i, k, v: ℕ, h: i < s.len(), p: SwissTable::slot_at(s, i).key = k, j: ℕ):
+        SwissTable::slot_at(s.replace(i, SwissEntry { key: k, val: v }), j).key = SwissTable::slot_at(s, j).key
+    {
+        if eq: j = i {
+            rw(eq, key_written(s, i, k, v, h), p);
+            Refl()
+        } else {
+            by rw(at_put_other(s, i, SwissEntry { key: k, val: v }, j, eq))
+        }
+    }
+
+    theorem fits_below(a, b, limit: ℕ, h: a + 8 < limit, q: b < 8): a + b < limit { by omega }
+
+    theorem group_slot_to_nat(g, l: ℕ, h: eight_times(g) + 8 < modulus(), q: l < 8):
+        wrap(modulus(), eight_times(g) + l) = eight_times(g) + l
+    {
+        wrap_exact(modulus(), eight_times(g) + l, fits_below(eight_times(g), l, modulus(), h, q))
+    }
+}
+
+namespace CtrlWord {
+    priv theorem step_le(
+        a, b, c, d, n: ℕ,
+        h1: a + b <= 8,
+        h2: c + d <= Slot::eight_times(n),
+    ): (a + c) + (b + d) <= Slot::eight_times(1 + n) {
+        rw(Slot::eight_times) in h2;
+        rw(Slot::eight_times);
+        by omega
+    }
+
+    theorem total_full_add_empty_le(c: List<CtrlWord>): total_full(c) + total_empty(c) <= Slot::eight_times(c.len()) {
+        match c {
+            [] => by omega,
+            [w, ..t] with (ih) => step_le(_, _, _, _, t.len(), w.count_full_add_empty_le, ih),
+        }
+    }
+
+    priv theorem pos_of_ne_zero(a: ℕ, h: ¬(a = 0)): 0 < a { by omega }
+
+    priv theorem pos_right(a, b: ℕ, h: 0 < a + b, z: a = 0): 0 < b { by omega }
+
+    theorem total_empty_pos_exists(c: List<CtrlWord>):
+        0 < total_empty(c) → ∃ g: ℕ, (g < c.len()) × GroupHasEmpty(c, g)
+    {
+        match c {
+            [] => λ h => match (by omega: False) {},
+            [w, ..t] with (ih) => λ h => if z: w.count_empty() = 0 {
+                let rest := ih(pos_right(_, _, h, z));
+                ⟨1 + rest.witness, (small_next(_, _, rest.proof.fst), rest.proof.snd)⟩
+            } else {
+                ⟨0, (small_zero(t.len()), count_empty_below_pos(w, 8, pos_of_ne_zero(_, z)))⟩
+            },
+        }
+    }
+
+    priv theorem combine_delta(a, b, c, d, x, y: ℕ, h: a + b = c + d, p: d + x = b + y): a + x = c + y { by omega }
+
+    theorem count_delta(
+        c: List<CtrlWord>, g, l, b: ℕ,
+        h: g < c.len(),
+        q: l < 8, hb: b < 256,
+    ): CounterChange(c, put_byte(c, g, l, b), g, l, b) {
+        let w := at(c, g);
+        let u := w.set_byte(l, b);
+        (
+            combine_delta(_, _, _, _, _, _, total_full_put(c, g, u, h), count_full_set(w, b, l, q, hb)),
+            combine_delta(_, _, _, _, _, _, total_empty_put(c, g, u, h), count_empty_set(w, b, l, q, hb)),
+        )
+    }
+
+    theorem write(
+        c: List<CtrlWord>, g, l, b: ℕ,
+        h: g < c.len(),
+        q: l < 8, hb: b < 256,
+    ): CtrlWrite(c, put_byte(c, g, l, b), g, l, b) {
+        CtrlWrite::mk(byte_at_put_same(c, g, l, b, h, q, hb), λ i j hj ne => byte_at_put_other(c, g, l, b, i, j, h, q, hj, ne), count_delta(c, g, l, b, h, q, hb))
+    }
+
+    theorem group_empty_before_write(
+        c, d: List<CtrlWord>, g, l: ℕ,
+        other: ∀ i, j: ℕ, j < 8 → Away(i, j, g, l) → byte_at(d, i, j) = byte_at(c, i, j),
+        here: SlotEmpty(d, g, l) → GroupHasEmpty(c, g),
+        i: ℕ,
+        z: GroupHasEmpty(d, i),
+    ): GroupHasEmpty(c, i) {
+        let j := z.witness;
+        match Slot::dec_pair(i, j, g, l) {
+            Inr(ne) => ⟨j, (z.proof.fst, other(i, j, z.proof.fst, ne).symm.trans(z.proof.snd))⟩,
+            Inl(p) => {
+                have emp: SlotEmpty(d, g, l) := { rw(-p.fst, -p.snd); z.proof.snd };
+                rw(p.fst);
+                here(emp)
+            },
+        }
+    }
+
+    theorem all_empty_replicate(n: ℕ): AllEmptyCtrl(List::replicate(n, empty())) {
+        λ g h => {
+            have lt: g < n := { rw(len_replicate(n, empty())) in h; h };
+            rw(at, nth_replicate(empty(), n, g, lt));
+            Refl()
+        }
+    }
+
+    priv theorem zero_step_eq(a, b: ℕ, ha: a = 0, hb: b = 0): a + b = 0 { rw(ha, hb); Refl() }
+
+    priv theorem empty_step_eq(a, b, n: ℕ, ha: a = 8, hb: b = Slot::eight_times(n)): a + b = Slot::eight_times(1 + n) {
+        rw(Slot::eight_times) in hb;
+        rw(Slot::eight_times);
+        by omega
+    }
+
+    theorem all_empty_counts(c: List<CtrlWord>):
+        AllEmptyCtrl(c) → (total_full(c) = 0) × (total_empty(c) = Slot::eight_times(c.len()))
+    {
+        match c {
+            [] => λ _ => (Refl(), Refl()),
+            [w, ..t] with (ih) => λ u => {
+                have e: w = empty() := u(0, small_zero(t.len()));
+                let z := ih(λ g h => u(1 + g, small_next(_, _, h)));
+                have f: w.count_full() = 0 := { rw(e); empty_tally(8, by omega).fst };
+                have a: w.count_empty() = 8 := { rw(e); empty_tally(8, by omega).snd };
+                (zero_step_eq(_, _, f, z.fst), empty_step_eq(_, _, t.len(), a, z.snd))
+            },
+        }
+    }
+
+    theorem no_full_empty(
+        c: List<CtrlWord>,
+        u: AllEmptyCtrl(c),
+        g, l: ℕ,
+        h: g < c.len(),
+        hl: l < 8,
+        f: SlotFull(c, g, l),
+    ): False {
+        rw(SlotFull, byte_at, u(g, h), byte_empty(l, hl)) in f;
+        by omega
+    }
+}
+
+struct HasKeyAt(c: List<CtrlWord>, s: List<SwissEntry>, g, l, k: ℕ) {
+    group_lt: g < c.len(),
+    lane_lt: l < 8,
+    full: SlotFull(c, g, l),
+    key_eq: Slot::lane_key(s, g, l) = k,
+}
+
+struct HasBindingAt(c: List<CtrlWord>, s: List<SwissEntry>, g, l, k, v: ℕ) {
+    key_at: HasKeyAt(c, s, g, l, k),
+    val_eq: Slot::cell(s, g, l).val = v,
+}
+
+fn PhysicalHas(c: List<CtrlWord>, s: List<SwissEntry>, k: ℕ) → Sort { ∃ g: ℕ, ∃ l: ℕ, HasKeyAt(c, s, g, l, k) }
+
+fn SwissMaps(c: List<CtrlWord>, s: List<SwissEntry>, k, v: ℕ) → Sort { ∃ g: ℕ, ∃ l: ℕ, HasBindingAt(c, s, g, l, k, v) }
+
+namespace Slot {
+    theorem key_at_write(
+        c: List<CtrlWord>, s: List<SwissEntry>, g, l, key: ℕ, w: CtrlWord,
+        h: g < c.len(),
+        q: l < 8,
+        tag: CtrlWord::byte_at(c.replace(g, w), g, l) < 128,
+        p: lane_key(s, g, l) = key,
+    ): HasKeyAt(c.replace(g, w), s, g, l, key) {
+        HasKeyAt::mk({ rw(length_replace(c, g, w)); h }, q, tag, p)
+    }
+}

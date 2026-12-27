@@ -1,10 +1,10 @@
 ---
 title: Give the ring buffer, bit set, hash tables and indexed heap their storage back
-status: open
+status: done
 labels: [library, data, native, lost-in-cutover]
 area: mathematics
 created: 2026-12-24
-updated: 2026-12-24
+updated: 2026-12-27
 ---
 
 Seven data structures of `lib/std/data` have no storage any more. Where the old
@@ -73,3 +73,9 @@ Other laws are [[search-trees-and-maps-laws]] and
 ## Log
 
 - 2026-12-24: Item 2 has an answer in another place: [lib/std/memory](../lib/std/memory/README.md) has a hash table for any keys and values, stored in slots with marks, and `insert`, `remove` and `get` are proved to do what a finite map does. It isn't Robin Hood or a Swiss table, so those two still have no storage here. What stood in the way: [[two-buffers]], [[equation-of-a-function-with-proof-arguments]], [[compare-at-a-known-type]], [[rules-for-an-if-that-uses-its-test]], [[rw-leaves-a-place-whose-universe-is-open]].
+- 2026-12-27: Restored concrete storage across all remaining structures and retired `override`:
+  - `BitSet` backed by `List<u64>` (`lib/std/data/set/bitset.hthr`) and `RingBuffer<A>` backed by `List<A>` circular buffer (`lib/std/data/vec/ring_buffer.hthr`).
+  - `SparseSet` backed by `List<ℕ>` `dense`/`sparse` with full `add_valid`/`add_other`/`remove_valid` (`lib/std/data/set/sparse.hthr`) and graph `Store<V>` backed by `List<Option<ℕ × V>>` (`lib/std/data/store/graph.hthr`).
+  - `RobinHoodMap<V>` backed by `List<Option<ℕ × V>>` with capacity/lookup laws (`lib/std/data/hash/robin_hood.hthr`) and `XorFilter` upgraded to 8-bit `List<u8>` blocks with concrete hypergraph peeling + `backsub_sound` + `build_auto_no_false_negatives` (`lib/std/data/hash/xor_filter.hthr`).
+  - `SwissTable` split into `lib/std/data/hash/swiss/{ctrl,probe,model}.hthr` + facade `swiss_table.hthr`, backed by packed 64-bit SWAR `CtrlWord` (`u64`) + `List<SwissEntry>` (`Probe::linear`), deriving all table laws directly from `commit_insert_spec`/`remove_spec`.
+  - `PriorityQueue` was already tree-backed (`lib/std/data/heap/priority_queue.hthr`).

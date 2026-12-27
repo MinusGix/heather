@@ -2,17 +2,6 @@ import std::data::list::list;
 import std::data::bitvec::core;
 import std::data::bitvec::bits;
 
-// Temporary point-update helper while remaining Tier 2 hash tables migrate off closures.
-fn override<A>(f: ℕ → A, i: ℕ, v: A, j: ℕ) → A { choose(same(j, i), v, f(j)) }
-
-theorem override_same<A>(f: ℕ → A, i: ℕ, v: A): override(f, i, v, i) = v {
-    cong(λ (b: Bool) => choose(b, v, f(i)), same(i, i), true, same_self(i))
-}
-
-theorem override_other<A>(f: ℕ → A, i: ℕ, v: A, j: ℕ, ne: (j = i) → Empty): override(f, i, v, j) = f(j) {
-    cong(λ (b: Bool) => choose(b, v, f(j)), same(j, i), false, force_false(same(j, i), λ (h: same(j, i)) => ne(same_sound(j, i, h))))
-}
-
 fn data_decide_true(b: Bool) → b = true ∨ ((b = true) → Empty) {
     match b {
         true => Inl<(true = true), (true = true) → Empty>(Refl()),
