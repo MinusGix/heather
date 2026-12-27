@@ -1,26 +1,50 @@
 import std::data::list::list;
+import std::core::condition;
 
-// Pure Briggs–Torczon model. The dense and sparse arrays are functions
-// on Nat. Only the active prefix and its inverse entries are constrained.
+// Concrete Briggs–Torczon sparse set backed by fixed-length `dense` and `sparse`
+// lists. Only the active prefix `dense[0..n]` and its inverse entries in `sparse`
+// are constrained, so `from_uninit` and `clear` (`n := 0`) do not touch the arrays.
 struct SparseSet {
     cap: ℕ,
     n: ℕ,
-    dense: ℕ → ℕ,
-    sparse: ℕ → ℕ,
+    dense: List<ℕ>,
+    sparse: List<ℕ>,
+}
+
+namespace SparseSet {
+    fn read(xs: List<ℕ>, i: ℕ) → ℕ { or_pad(xs.get(i), 0) }
+
+    fn write(xs: List<ℕ>, i, v: ℕ) → List<ℕ> { xs.update(i, λ _ => v) }
+
+    theorem len_write(xs: List<ℕ>, i, v: ℕ): write(xs, i, v).len() = xs.len() { len_update(xs, i, λ _ => v) }
+
+    theorem read_write_hit(xs: List<ℕ>, i, v: ℕ, h: i < xs.len()): read(write(xs, i, v), i) = v {
+        have cur := at_nth(xs, i, Squash::mk(h));
+        cong_fn(λ (o: Option<ℕ>) => or_pad(o, 0), nth_update_here(xs, i, λ _ => v, std::data::list::words::at(xs, i, Squash::mk(h)), cur))
+    }
+
+    theorem read_write_miss(xs: List<ℕ>, i, v, j: ℕ, ne: (j = i) → Empty): read(write(xs, i, v), j) = read(xs, j) {
+        cong_fn(λ (o: Option<ℕ>) => or_pad(o, 0), nth_update_other(xs, i, λ _ => v, j, ne))
+    }
 }
 
 struct SparseValid(s: SparseSet) {
+    dense_len: s.dense.len() = s.cap,
+    sparse_len: s.sparse.len() = s.cap,
     fits: s.n <= s.cap,
-    bounded: ∀ i < s.n, s.dense(i) < s.cap,
-    inverse: ∀ i < s.n, s.sparse(s.dense(i)) = i,
+    bounded: ∀ i < s.n, SparseSet::read(s.dense, i) < s.cap,
+    inverse: ∀ i < s.n, SparseSet::read(s.sparse, SparseSet::read(s.dense, i)) = i,
 }
 
-fn SparseSet::from_uninit(cap: ℕ, dense, sparse: ℕ → ℕ) → SparseSet { SparseSet::mk(cap, 0, dense, sparse) }
+fn SparseSet::from_uninit(cap: ℕ, dense, sparse: List<ℕ>) → SparseSet { SparseSet::mk(cap, 0, dense, sparse) }
 
-fn SparseSet::empty(cap: ℕ) → SparseSet { SparseSet::from_uninit(cap, λ (i: ℕ) => 0, λ (i: ℕ) => 0) }
+fn SparseSet::empty(cap: ℕ) → SparseSet {
+    SparseSet::from_uninit(cap, List::replicate(cap, 0), List::replicate(cap, 0))
+}
 
 fn SparseSet::has as ∈(s: SparseSet, x: ℕ) → Bool {
-    both(leb(Succ(x), s.cap), both(leb(Succ(s.sparse(x)), s.n), same(s.dense(s.sparse(x)), x)))
+    let idx := SparseSet::read(s.sparse, x);
+    leb(Succ(x), s.cap) && leb(Succ(idx), s.n) && same(SparseSet::read(s.dense, idx), x)
 }
 
 fn SparseSet::size(s: SparseSet) → ℕ { s.n }
@@ -29,68 +53,219 @@ fn SparseSet::is_empty(s: SparseSet) → Bool { same(s.n, 0) }
 
 fn SparseSet::clear(s: SparseSet) → SparseSet { SparseSet::from_uninit(s.cap, s.dense, s.sparse) }
 
-fn SparseSet::write(a: ℕ → ℕ, i, v, j: ℕ) → ℕ { choose(same(i, j), v, a(j)) }
-
 fn SparseSet::add(s: SparseSet, x: ℕ) → SparseSet {
     SparseSet::mk(s.cap, Succ(s.n), SparseSet::write(s.dense, s.n, x), SparseSet::write(s.sparse, x, s.n))
 }
 
 fn SparseSet::insert(s: SparseSet, x: ℕ) → SparseSet {
-    choose(both(leb(Succ(x), s.cap), both(leb(Succ(s.n), s.cap), neg(s.has(x)))), s.add(x), s)
+    choose(leb(Succ(x), s.cap) && leb(Succ(s.n), s.cap) && ! s.has(x), s.add(x), s)
 }
 
 fn SparseSet::remove(s: SparseSet, x: ℕ) → SparseSet {
-    let i := s.sparse(x);
-    let y := s.dense(s.n.pred());
+    let i := SparseSet::read(s.sparse, x);
+    let y := SparseSet::read(s.dense, s.n.pred());
     choose(s.has(x), SparseSet::mk(s.cap, s.n.pred(), SparseSet::write(s.dense, i, y), SparseSet::write(s.sparse, y, i)), s)
 }
 
-theorem SparseSet::both_false(b: Bool): both(b, false) = false {
-    match b {
-        true => Refl(),
-        false => Refl(),
+namespace SparseSet {
+    theorem and_false_r(b: Bool): (b && false) = false { Bool::and_false_r(b) }
+
+    theorem clear_absent(s: SparseSet, x: ℕ): s.clear().has(x) = false {
+        have h := Bool::and_false_r(leb(Succ(x), s.cap));
+        by rw(h)
     }
-}
 
-theorem SparseSet::clear_absent(s: SparseSet, x: ℕ): s.clear().has(x) = false {
-    SparseSet::both_false(leb(Succ(x), s.cap))
-}
+    theorem zero_bound(n: ℕ): 0 <= n { by omega }
 
-theorem SparseSet::write_hit(a: ℕ → ℕ, i, v: ℕ): SparseSet::write(a, i, v, i) = v {
-    cong_fn(λ (b: Bool) => choose(b, v, a(i)), same_self(i))
-}
+    theorem uninit_valid(
+        cap: ℕ, d, p: List<ℕ>,
+        hd: d.len() = cap,
+        hp: p.len() = cap,
+    ): SparseValid(from_uninit(cap, d, p)) {
+        SparseValid::mk(hd, hp, zero_bound(cap), λ (i: ℕ, e: i < 0) => false_elim(nat_succ_not_le_zero(i, e)), λ (i: ℕ, e: i < 0) => false_elim(nat_succ_not_le_zero(i, e)))
+    }
 
-theorem SparseSet::write_miss(a: ℕ → ℕ, i, v, j: ℕ, ne: (i = j) → Empty): SparseSet::write(a, i, v, j) = a(j) {
-    cong_fn(λ (b: Bool) => choose(b, v, a(j)), force_false(same(i, j), λ (p: same(i, j)) => ne(same_sound(i, j, p))))
-}
+    theorem empty_valid(cap: ℕ): SparseValid(empty(cap)) {
+        uninit_valid(cap, List::replicate(cap, 0), List::replicate(cap, 0), len_replicate(cap, 0), len_replicate(cap, 0))
+    }
 
-theorem SparseSet::add_hit(s: SparseSet, x: ℕ, h: x < s.cap): s.add(x).has(x) {
-    let d := SparseSet::write(s.dense, s.n, x);
-    cong_fn(λ (i: ℕ) => both(leb(Succ(x), s.cap), both(leb(Succ(i), Succ(s.n)), same(d(i), x))), SparseSet::write_hit(s.sparse, x, s.n)).trans(binary(both, leb(Succ(x), s.cap), true, both(leb(Succ(s.n), Succ(s.n)), same(d(s.n), x)), true, leb_true(Succ(x), s.cap, h), binary(both, leb(Succ(s.n), Succ(s.n)), true, same(d(s.n), x), true, leb_refl(Succ(s.n)), cong_fn(λ (y: ℕ) => same(y, x), SparseSet::write_hit(s.dense, s.n, x)).trans(same_self(x)))))
-}
+    theorem clear_valid(s: SparseSet, v: SparseValid(s)): SparseValid(s.clear()) {
+        uninit_valid(s.cap, s.dense, s.sparse, v.dense_len, v.sparse_len)
+    }
 
-theorem SparseSet::swap_example(): SparseSet::empty(4).insert(3).insert(1).remove(3).has(1) {
-    Refl()
-}
+    theorem dense_member(s: SparseSet, v: SparseValid(s), i: ℕ, h: i < s.n): s.has(read(s.dense, i)) {
+        let x := read(s.dense, i);
+        have hinv: read(s.sparse, x) = i := v.inverse(i, h);
+        have hcap: leb(Succ(x), s.cap) = true := leb_true(Succ(x), s.cap, v.bounded(i, h));
+        have hidx: leb(Succ(i), s.n) = true := leb_true(Succ(i), s.n, h);
+        have hsame: same(x, x) = true := same_self(x);
+        have step:
+            (leb(Succ(x), s.cap) && leb(Succ(read(s.sparse, x)), s.n) && same(read(s.dense, read(s.sparse, x)), x)) = (leb(Succ(x), s.cap) && leb(Succ(i), s.n) && same(read(s.dense, i), x))
+            := cong_fn(λ j => leb(Succ(x), s.cap) && leb(Succ(j), s.n) && same(read(s.dense, j), x), hinv);
+        by rw(step, hcap, hidx, hsame)
+    }
 
-theorem SparseSet::stale_example(): SparseSet::empty(4).insert(3).insert(1).remove(3).has(3) = false {
-    Refl()
-}
+    theorem has_parts(s: SparseSet, x: ℕ, h: s.has(x)):
+        (x < s.cap) × (read(s.sparse, x) < s.n) × (read(s.dense, read(s.sparse, x)) = x)
+    {
+        let idx := read(s.sparse, x);
+        have p12 := Bool::and_true_split(leb(Succ(x), s.cap) && leb(Succ(idx), s.n), same(read(s.dense, idx), x), h);
+        have p1 := Bool::and_true_split(leb(Succ(x), s.cap), leb(Succ(idx), s.n), p12.left);
+        (leb_reflects(Succ(x), s.cap).yes(p1.left), (leb_reflects(Succ(idx), s.n).yes(p1.right), same_sound(read(s.dense, idx), x, p12.right)))
+    }
 
-theorem SparseSet::zero_bound(n: ℕ): 0 <= n { by omega }
+    theorem add_hit(s: SparseSet, v: SparseValid(s), x: ℕ, hx: x < s.cap, hn: s.n < s.cap): s.add(x).has(x) {
+        let d := write(s.dense, s.n, x);
+        let p := write(s.sparse, x, s.n);
+        have hx_len: x < s.sparse.len() := { rw(v.sparse_len); hx };
+        have hn_len: s.n < s.dense.len() := { rw(v.dense_len); hn };
+        have hp: read(p, x) = s.n := read_write_hit(s.sparse, x, s.n, hx_len);
+        have hd: read(d, s.n) = x := read_write_hit(s.dense, s.n, x, hn_len);
+        have hcap: leb(Succ(x), s.cap) = true := leb_true(Succ(x), s.cap, hx);
+        have hidx: leb(Succ(s.n), Succ(s.n)) = true := leb_refl(Succ(s.n));
+        have hsame: same(x, x) = true := same_self(x);
+        have step:
+            (leb(Succ(x), s.cap) && leb(Succ(read(p, x)), Succ(s.n)) && same(read(d, read(p, x)), x)) = (leb(Succ(x), s.cap) && leb(Succ(s.n), Succ(s.n)) && same(read(d, s.n), x))
+            := cong_fn(λ j => leb(Succ(x), s.cap) && leb(Succ(j), Succ(s.n)) && same(read(d, j), x), hp);
+        by rw(step, hd, hcap, hidx, hsame)
+    }
 
-theorem SparseSet::uninit_valid(cap: ℕ, d, p: ℕ → ℕ): SparseValid(SparseSet::from_uninit(cap, d, p)) {
-    SparseValid::mk(SparseSet::zero_bound(cap), λ (i: ℕ, e: i < 0) => false_elim(nat_succ_not_le_zero(i, e)), λ (i: ℕ, e: i < 0) => false_elim(nat_succ_not_le_zero(i, e)))
-}
+    theorem add_valid(
+        s: SparseSet,
+        v: SparseValid(s),
+        x: ℕ,
+        hx: x < s.cap,
+        hn: s.n < s.cap,
+        absent: s.has(x) = false,
+    ): SparseValid(s.add(x)) {
+        have hn_len: s.n < s.dense.len() := { rw(v.dense_len); hn };
+        have hx_len: x < s.sparse.len() := { rw(v.sparse_len); hx };
+        SparseValid::mk(
+            len_write(s.dense, s.n, x).trans(v.dense_len),
+            len_write(s.sparse, x, s.n).trans(v.sparse_len),
+            hn,
+            λ i hi => if eq: i = s.n {
+                rw(eq, read_write_hit(s.dense, s.n, x, hn_len));
+                hx
+            } else {
+                rw(read_write_miss(s.dense, s.n, x, i, eq));
+                v.bounded(i, by omega)
+            },
+            λ i hi => if eq: i = s.n {
+                rw(eq, read_write_hit(s.dense, s.n, x, hn_len), read_write_hit(s.sparse, x, s.n, hx_len));
+                Refl()
+            } else {
+                have ilt: i < s.n := by omega;
+                have d_eq: read(write(s.dense, s.n, x), i) = read(s.dense, i) :=
+                    read_write_miss(s.dense, s.n, x, i, eq);
+                have ne_x: (read(s.dense, i) = x) → Empty := λ hdx => {
+                    have mem := dense_member(s, v, i, ilt);
+                    rw(hdx) in mem;
+                    conflict(s.has(x), absent, mem)
+                };
+                rw(d_eq, read_write_miss(s.sparse, x, s.n, read(s.dense, i), ne_x));
+                v.inverse(i, ilt)
+            },
+        )
+    }
 
-theorem SparseSet::dense_member(s: SparseSet, v: SparseValid(s), i: ℕ, h: i < s.n): s.has(s.dense(i)) {
-    let x := s.dense(i);
-    cong_fn(λ (j: ℕ) => both(leb(Succ(x), s.cap), both(leb(Succ(j), s.n), same(s.dense(j), x))), v.inverse(i, h)).trans(binary(both, leb(Succ(x), s.cap), true, both(leb(Succ(i), s.n), same(x, x)), true, leb_true(Succ(x), s.cap, v.bounded(i, h)), binary(both, leb(Succ(i), s.n), true, same(x, x), true, leb_true(Succ(i), s.n, h), same_self(x))))
-}
+    theorem add_other(
+        s: SparseSet,
+        v: SparseValid(s),
+        x, y: ℕ,
+        hx: x < s.cap,
+        hn: s.n < s.cap,
+        ne: (y = x) → Empty,
+    ): s.add(x).has(y) = s.has(y) {
+        let d := write(s.dense, s.n, x);
+        let p := write(s.sparse, x, s.n);
+        have hn_len: s.n < s.dense.len() := { rw(v.dense_len); hn };
+        have sp_eq: read(p, y) = read(s.sparse, y) := read_write_miss(s.sparse, x, s.n, y, ne);
+        let idx := read(s.sparse, y);
+        have lhs_step:
+            s.add(x).has(y) = (leb(Succ(y), s.cap) && leb(Succ(idx), Succ(s.n)) && same(read(d, idx), y))
+            := cong_fn(λ j => leb(Succ(y), s.cap) && leb(Succ(j), Succ(s.n)) && same(read(d, j), y), sp_eq);
+        rw(lhs_step);
+        if lt: idx < s.n {
+            have ne_n: (idx = s.n) → Empty := by omega;
+            have d_eq: read(d, idx) = read(s.dense, idx) := read_write_miss(s.dense, s.n, x, idx, ne_n);
+            have l1: leb(Succ(idx), Succ(s.n)) = true := leb_true(Succ(idx), Succ(s.n), by omega);
+            have l2: leb(Succ(idx), s.n) = true := leb_true(Succ(idx), s.n, lt);
+            by rw(d_eq, l1, l2)
+        } else {
+            have l2: leb(Succ(idx), s.n) = false := leb_false(Succ(idx), s.n, by omega);
+            if eq: idx = s.n {
+                have d_eq: read(d, idx) = x := { rw(eq); read_write_hit(s.dense, s.n, x, hn_len) };
+                have ns: same(x, y) = false := force_false(same(x, y), λ h => ne(same_sound(x, y, h).symm));
+                have r1: (leb(Succ(y), s.cap) && leb(Succ(idx), Succ(s.n)) && false) = false :=
+                    Bool::and_false_r(leb(Succ(y), s.cap) && leb(Succ(idx), Succ(s.n)));
+                have r2: (leb(Succ(y), s.cap) && false) = false := Bool::and_false_r(leb(Succ(y), s.cap));
+                by rw(d_eq, ns, r1, l2, r2)
+            } else {
+                have l1: leb(Succ(idx), Succ(s.n)) = false := leb_false(Succ(idx), Succ(s.n), by omega);
+                have r1: (leb(Succ(y), s.cap) && false) = false := Bool::and_false_r(leb(Succ(y), s.cap));
+                by rw(l1, l2, r1)
+            }
+        }
+    }
 
-theorem SparseSet::duplicate(s: SparseSet, x: ℕ, h: s.has(x)): s.insert(x) = s {
-    let a := leb(Succ(x), s.cap);
-    let b := leb(Succ(s.n), s.cap);
-    let off := cong_fn(both(a), SparseSet::both_false(b)).trans(SparseSet::both_false(a));
-    cong_fn(λ (q: Bool) => choose(q, s.add(x), s), cong_fn(λ (u: Bool) => both(a, both(b, neg(u))), h).trans(off))
+    theorem remove_valid(s: SparseSet, v: SparseValid(s), x: ℕ): SparseValid(s.remove(x)) {
+        match hx: s.has(x) {
+            false => v,
+            true => {
+                let parts := has_parts(s, x, hx);
+                let i := read(s.sparse, x);
+                have hi_n: i < s.n := parts.snd.fst;
+                have hfits := v.fits;
+                let last := s.n.pred();
+                have hlast_n: last < s.n := by omega;
+                have hi_cap: i < s.cap := by omega;
+                have hi_len: i < s.dense.len() := { rw(v.dense_len); hi_cap };
+                let y := read(s.dense, last);
+                have hy_cap: y < s.cap := v.bounded(last, hlast_n);
+                have hy_len: y < s.sparse.len() := { rw(v.sparse_len); hy_cap };
+                let d := write(s.dense, i, y);
+                let p := write(s.sparse, y, i);
+                have goal: SparseValid(SparseSet::mk(s.cap, last, d, p)) := SparseValid::mk(
+                    len_write(s.dense, i, y).trans(v.dense_len),
+                    len_write(s.sparse, y, i).trans(v.sparse_len),
+                    by omega,
+                    λ k hk => if eq: k = i {
+                        rw(eq, read_write_hit(s.dense, i, y, hi_len));
+                        hy_cap
+                    } else {
+                        rw(read_write_miss(s.dense, i, y, k, eq));
+                        v.bounded(k, by omega)
+                    },
+                    λ k hk => if eq: k = i {
+                        rw(eq, read_write_hit(s.dense, i, y, hi_len), read_write_hit(s.sparse, y, i, hy_len));
+                        Refl()
+                    } else {
+                        have klt: k < s.n := by omega;
+                        have d_eq: read(d, k) = read(s.dense, k) := read_write_miss(s.dense, i, y, k, eq);
+                        have ne_y: (read(s.dense, k) = y) → Empty := λ hky => {
+                            have eq_idx: k = last :=
+                                v.inverse(k, klt).symm.trans(cong_fn(read(s.sparse), hky)).trans(v.inverse(last, hlast_n));
+                            by omega
+                        };
+                        rw(d_eq, read_write_miss(s.sparse, y, i, read(s.dense, k), ne_y));
+                        v.inverse(k, klt)
+                    },
+                );
+                goal
+            },
+        }
+    }
+
+    theorem duplicate(s: SparseSet, x: ℕ, h: s.has(x)): s.insert(x) = s {
+        have f: (leb(Succ(x), s.cap) && leb(Succ(s.n), s.cap) && ! s.has(x)) = false := {
+            rw(h);
+            Bool::and_false_r(leb(Succ(x), s.cap) && leb(Succ(s.n), s.cap))
+        };
+        cong_fn(λ (q: Bool) => choose(q, s.add(x), s), f)
+    }
+
+    theorem swap_example(): empty(4).insert(3).insert(1).remove(3).has(1) { Refl() }
+
+    theorem stale_example(): empty(4).insert(3).insert(1).remove(3).has(3) = false { Refl() }
 }

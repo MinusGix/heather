@@ -54,7 +54,14 @@ fn membership() → Bool { member(numbers(), 9) }
 
 fn count_matches() → Bool { same(numbers().count_if(λ (i: ℕ) => neg(same(i, 4))), 7) }
 
-fn sample_graph() → Store<GraphNode> { Store::mk(λ (i: ℕ) => Some(2), λ (i: ℕ) => GraphNode::mk(i, [Key::mk(3, 2)])) }
+fn sample_graph() → Store<GraphNode> {
+    Store::mk([
+        Some((2, GraphNode::mk(0, [Key::mk(3, 2)]))),
+        Some((2, GraphNode::mk(1, [Key::mk(3, 2)]))),
+        Some((2, GraphNode::mk(2, [Key::mk(3, 2)]))),
+        Some((2, GraphNode::mk(3, [Key::mk(3, 2)]))),
+    ])
+}
 
 fn after_write(g: ℕ) → Bool {
     match sample_graph().bump_checked(Key::mk(3, g)).follow(Key::mk(1, 2), 0) {

@@ -1,22 +1,15 @@
-import std::data::list::core;
+import std::data::list::list;
+import std::core::condition;
 
-// Slots are represented by two functions. Only the value function changes
-// on write. None in the generation function means a vacant slot.
+// Generational key and concrete list-backed store for graph nodes.
+// Each slot is `None` (vacant) or `Some((gen, value))` (occupied at generation `gen`).
 struct Key {
     index: ℕ,
     gen: ℕ,
 }
 
 struct Store<V> {
-    generation: ℕ → Option<ℕ>,
-    values: ℕ → V,
-}
-
-fn holds(o: Option<ℕ>, g: ℕ) → Bool {
-    match o {
-        None => false,
-        Some(n) => same(n, g),
-    }
+    slots: List<Option<ℕ × V>>,
 }
 
 struct GraphNode {
@@ -36,16 +29,54 @@ fn successor(i: ℕ, o: Option<GraphNode>) → Option<Key> {
 }
 
 namespace Store {
-    fn check<V>(s: Store<V>, k: Key) → Bool { holds(s.generation(k.index), k.gen) }
+    fn slot_check<V>(slot: Option<ℕ × V>, g: ℕ) → Bool {
+        match slot {
+            None => false,
+            Some(p) => same(p.fst, g),
+        }
+    }
 
-    fn get<V>(s: Store<V>, k: Key) → Option<V> { choose(s.check(k), Some(s.values(k.index)), None) }
+    fn slot_get<V>(slot: Option<ℕ × V>, g: ℕ) → Option<V> {
+        match slot {
+            None => None,
+            Some(p) => choose(same(p.fst, g), Some(p.snd), None),
+        }
+    }
+
+    fn slot_write<V>(slot: Option<ℕ × V>, v: V) → Option<ℕ × V> {
+        match slot {
+            None => None,
+            Some(p) => Some((p.fst, v)),
+        }
+    }
+
+    fn bump_slot(slot: Option<ℕ × GraphNode>) → Option<ℕ × GraphNode> {
+        match slot {
+            None => None,
+            Some(p) => Some((p.fst, bumped(p.snd))),
+        }
+    }
+
+    fn check<V>(s: Store<V>, k: Key) → Bool {
+        match s.slots.get(k.index) {
+            None => false,
+            Some(slot) => slot_check(slot, k.gen),
+        }
+    }
+
+    fn get<V>(s: Store<V>, k: Key) → Option<V> {
+        match s.slots.get(k.index) {
+            None => None,
+            Some(slot) => slot_get(slot, k.gen),
+        }
+    }
 
     fn write<V>(s: Store<V>, k: Key, v: V) → Store<V> {
-        Store::mk(s.generation, λ (i: ℕ) => choose(same(i, k.index), v, s.values(i)))
+        Store::mk(s.slots.update(k.index, λ slot => slot_write(slot, v)))
     }
 
     fn bump(s: Store<GraphNode>, k: Key, valid: s.check(k)) → Store<GraphNode> {
-        s.write(k, bumped(s.values(k.index)))
+        Store::mk(s.slots.update(k.index, bump_slot))
     }
 
     fn edge(s: Store<GraphNode>, a: Key, i: ℕ) → Option<Key> { successor(i, s.get(a)) }
@@ -59,25 +90,87 @@ namespace Store {
 
     fn follow(s: Store<GraphNode>, a: Key, i: ℕ) → Option<GraphNode> { s.resolve(s.edge(a, i)) }
 
+    fn opt_slot_get<V>(o: Option<Option<ℕ × V>>, g: ℕ) → Option<V> {
+        match o {
+            None => None,
+            Some(slot) => slot_get(slot, g),
+        }
+    }
+
+    fn opt_slot_check<V>(o: Option<Option<ℕ × V>>, g: ℕ) → Bool {
+        match o {
+            None => false,
+            Some(slot) => slot_check(slot, g),
+        }
+    }
+
     theorem bump_edge(
         s: Store<GraphNode>, a, c: Key, i: ℕ, vc: s.check(c),
         other: ¬(a.index = c.index),
     ): s.bump(c, vc).edge(a, i) = s.edge(a, i) {
-        cong(λ (b: Bool) => successor(i, choose(s.check(a), Some(choose(b, bumped(s.values(c.index)), s.values(a.index))), None)), same(a.index, c.index), false, force_false(same(a.index, c.index), λ (h: same(a.index, c.index)) => other(same_sound(a.index, c.index, h))))
+        have slot_eq := nth_update_other(s.slots, c.index, bump_slot, a.index, other);
+        cong_fn(λ (o: Option<Option<ℕ × GraphNode>>) => successor(i, opt_slot_get(o, a.gen)), slot_eq)
     }
 
-    theorem bump_reads(s: Store<GraphNode>, c: Key, vc: s.check(c)):
-        s.bump(c, vc).get(c) = Some(bumped(s.values(c.index)))
+    theorem slot_bump_get_bool(p: ℕ × GraphNode, n: GraphNode, b: Bool):
+        choose(b, Some(p.snd), None) = Some(n) → choose(b, Some(bumped(p.snd)), None) = Some(bumped(n))
     {
-        binary(λ (b: Bool, d: Bool) => choose(b, Some(choose(d, bumped(s.values(c.index)), s.values(c.index))), None), s.check(c), true, same(c.index, c.index), true, vc, same_self(c.index))
+        match b {
+            false => λ h => Option::none_ne_some(n, h, _),
+            true => λ h => cong_fn(λ (v: GraphNode) => Some(bumped(v)), Option::some_inj(p.snd, n, h)),
+        }
+    }
+
+    theorem slot_bump_get(slot: Option<ℕ × GraphNode>, g: ℕ, n: GraphNode):
+        slot_get(slot, g) = Some(n) → slot_get(bump_slot(slot), g) = Some(bumped(n))
+    {
+        match slot {
+            None => λ h => Option::none_ne_some(n, h, _),
+            Some(p) => slot_bump_get_bool(p, n, same(p.fst, g)),
+        }
+    }
+
+    theorem slot_bump_check(slot: Option<ℕ × GraphNode>, g: ℕ): slot_check(bump_slot(slot), g) = slot_check(slot, g) {
+        match slot {
+            None => Refl(),
+            Some(p) => Refl(),
+        }
+    }
+
+    theorem bump_reads(
+        s: Store<GraphNode>, c: Key, n: GraphNode, vc: s.check(c),
+        hc: s.get(c) = Some(n),
+    ): s.bump(c, vc).get(c) = Some(bumped(n)) {
+        match entry: s.slots.get(c.index) {
+            None => {
+                have bad: None<GraphNode> = Some(n) := {
+                    have e: s.get(c) = None<GraphNode> :=
+                        cong_fn(λ (o: Option<Option<ℕ × GraphNode>>) => opt_slot_get(o, c.gen), entry);
+                    e.symm.trans(hc)
+                };
+                Option::none_ne_some(n, bad, _)
+            },
+            Some(slot) => {
+                have get_eq: slot_get(slot, c.gen) = Some(n) := {
+                    have e: s.get(c) = slot_get(slot, c.gen) :=
+                        cong_fn(λ (o: Option<Option<ℕ × GraphNode>>) => opt_slot_get(o, c.gen), entry);
+                    e.symm.trans(hc)
+                };
+                have upd := nth_update_here(s.slots, c.index, bump_slot, slot, entry);
+                have step: s.bump(c, vc).get(c) = slot_get(bump_slot(slot), c.gen) :=
+                    cong_fn(λ (o: Option<Option<ℕ × GraphNode>>) => opt_slot_get(o, c.gen), upd);
+                step.trans(slot_bump_get(slot, c.gen, n, get_eq))
+            },
+        }
     }
 
     theorem bump_follow(
-        s: Store<GraphNode>, a, c: Key, i: ℕ, vc: s.check(c),
+        s: Store<GraphNode>, a, c: Key, i: ℕ, n: GraphNode, vc: s.check(c),
+        hc: s.get(c) = Some(n),
         ea: s.edge(a, i) = Some(c),
         other: ¬(a.index = c.index),
-    ): s.bump(c, vc).follow(a, i) = Some(bumped(s.values(c.index))) {
-        cong(resolve(s.bump(c, vc)), s.bump(c, vc).edge(a, i), Some(c), s.bump_edge(a, c, i, vc, other).trans(ea)).trans(s.bump_reads(c, vc))
+    ): s.bump(c, vc).follow(a, i) = Some(bumped(n)) {
+        cong(resolve(s.bump(c, vc)), s.bump(c, vc).edge(a, i), Some(c), s.bump_edge(a, c, i, vc, other).trans(ea)).trans(s.bump_reads(c, n, vc, hc))
     }
 
     fn Shared(t: Store<GraphNode>, a, b: Key, i, j: ℕ, v: GraphNode) → Sort {
@@ -85,21 +178,45 @@ namespace Store {
     }
 
     theorem bump_shared(
-        s: Store<GraphNode>, a, b, c: Key, i, j: ℕ, vc: s.check(c),
+        s: Store<GraphNode>, a, b, c: Key, i, j: ℕ, n: GraphNode, vc: s.check(c),
+        hc: s.get(c) = Some(n),
         ea: s.edge(a, i) = Some(c),
         eb: s.edge(b, j) = Some(c),
         na: ¬(a.index = c.index),
         nb: ¬(b.index = c.index),
-    ): Shared(s.bump(c, vc), a, b, i, j, bumped(s.values(c.index))) {
-        (s.bump_follow(a, c, i, vc, ea, na), s.bump_follow(b, c, j, vc, eb, nb))
+    ): Shared(s.bump(c, vc), a, b, i, j, bumped(n)) {
+        (s.bump_follow(a, c, i, n, vc, hc, ea, na), s.bump_follow(b, c, j, n, vc, hc, eb, nb))
     }
 
     theorem bump_keeps(s: Store<GraphNode>, c, k: Key, vc: s.check(c), valid: s.check(k)): s.bump(c, vc).check(k) {
-        valid
+        if eq: k.index = c.index {
+            match entry: s.slots.get(k.index) {
+                None => {
+                    have bad: false = true :=
+                        cong_fn(λ (o: Option<Option<ℕ × GraphNode>>) => opt_slot_check(o, k.gen), entry).symm.trans(valid);
+                    impossible_ft(bad)
+                },
+                Some(slot) => {
+                    have c_entry: s.slots.get(c.index) = Some(slot) := { rw(-eq); entry };
+                    have upd := nth_update_here(s.slots, c.index, bump_slot, slot, c_entry);
+                    have k_upd: s.bump(c, vc).slots.get(k.index) = Some(bump_slot(slot)) := { rw(eq); upd };
+                    have step: s.bump(c, vc).check(k) = slot_check(bump_slot(slot), k.gen) :=
+                        cong_fn(λ (o: Option<Option<ℕ × GraphNode>>) => opt_slot_check(o, k.gen), k_upd);
+                    have cur: slot_check(slot, k.gen) = true :=
+                        cong_fn(λ (o: Option<Option<ℕ × GraphNode>>) => opt_slot_check(o, k.gen), entry).symm.trans(valid);
+                    step.trans(slot_bump_check(slot, k.gen)).trans(cur)
+                },
+            }
+        } else {
+            have slot_eq := nth_update_other(s.slots, c.index, bump_slot, k.index, eq);
+            have step: s.bump(c, vc).check(k) = s.check(k) :=
+                cong_fn(λ (o: Option<Option<ℕ × GraphNode>>) => opt_slot_check(o, k.gen), slot_eq);
+            step.trans(valid)
+        }
     }
 
     fn bump_checked_by(s: Store<GraphNode>, k: Key, c: Bool, e: s.check(k) = c) → Store<GraphNode> {
-        choose(c, s.write(k, bumped(s.values(k.index))), s)
+        choose(c, Store::mk(s.slots.update(k.index, bump_slot)), s)
     }
 
     fn bump_checked(s: Store<GraphNode>, k: Key) → Store<GraphNode> { s.bump_checked_by(k, s.check(k), Refl()) }
@@ -119,7 +236,7 @@ namespace Store {
         invalid: ¬s.check(k),
         c: Bool, e: s.check(k) = c,
     ): s.bump_checked_by(k, c, e) = s {
-        cong(λ (b: Bool) => choose(b, s.write(k, bumped(s.values(k.index))), s), c, false, e.symm.trans(force_false(s.check(k), invalid)))
+        cong(λ (b: Bool) => choose(b, Store::mk(s.slots.update(k.index, bump_slot)), s), c, false, e.symm.trans(force_false(s.check(k), invalid)))
     }
 
     theorem bump_checked_invalid(s: Store<GraphNode>, k: Key, invalid: ¬s.check(k)): s.bump_checked(k) = s {
@@ -127,14 +244,15 @@ namespace Store {
     }
 
     theorem bump_checked_shared(
-        s: Store<GraphNode>, a, b, c: Key, i, j: ℕ,
+        s: Store<GraphNode>, a, b, c: Key, i, j: ℕ, n: GraphNode,
         vc: s.check(c),
+        hc: s.get(c) = Some(n),
         ea: s.edge(a, i) = Some(c),
         eb: s.edge(b, j) = Some(c),
         na: ¬(a.index = c.index),
         nb: ¬(b.index = c.index),
-    ): Shared(s.bump_checked(c), a, b, i, j, bumped(s.values(c.index))) {
+    ): Shared(s.bump_checked(c), a, b, i, j, bumped(n)) {
         rw(s.bump_checked_valid(c, vc));
-        s.bump_shared(a, b, c, i, j, vc, ea, eb, na, nb)
+        s.bump_shared(a, b, c, i, j, n, vc, hc, ea, eb, na, nb)
     }
 }
