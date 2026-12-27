@@ -224,7 +224,7 @@ The formatter breaks a claim like this at its arrows, but only below the head of
 
 ### 20. A statement in a definition: 98
 
-[io.hthr](../../lib/std/sys/os/linux/x86_64/io.hthr):
+`lib/std/sys/os/linux/x86_64/io.hthr` (now retired; preserved at `legacy-final-2026-12`):
 
 ```heather
 (read_gpr(Rax, at.gprs) = BitVec::ofNat(1)) ∧ (read_gpr(Rdi, at.gprs) = fd) ∧ (read_gpr(Rdx, at.gprs).toNat() = bytes.len()) ∧ LinuxWritesFrom(io, at.memory, read_gpr(Rsi, at.gprs), bytes),

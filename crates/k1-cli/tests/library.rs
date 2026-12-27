@@ -159,8 +159,7 @@ const ALL_STEPS: u64 = 100_000_000;
 
 const GROUPS: &[Group] = &[
     // The loops of `std/core` know words, whose proofs are with the rest of `std`.
-    Group { name: "mathematics", modules: &["std/algebra", "std/analysis", "std/codata", "std/core", "std/float", "std/num", "std/order", "std/topology",
-        "std/sys/os/linux/base"], others: &["std/data"], steps: ALL_STEPS },
+    Group { name: "mathematics", modules: &["std/algebra", "std/analysis", "std/codata", "std/core", "std/float", "std/num", "std/order", "std/topology"], others: &["std/data"], steps: ALL_STEPS },
     // Its records carry the proofs of their laws, which the small kernel checks
     // one record after another. So this runs beside the rest.
     Group { name: "category", modules: &["std/category"], others: &[MATHEMATICS], steps: ALL_STEPS },
