@@ -1,0 +1,743 @@
+import std::tactic::arith::cutsat::cert;
+
+fn int_abs_nat(x: Int) → ℕ {
+    match x {
+        OfNat(n) => n,
+        NegSucc(k) => Succ(k),
+    }
+}
+
+fn int_is_pos(x: Int) → Bool {
+    match x {
+        OfNat(n) => neg(same(n, 0)),
+        NegSucc(_) => false,
+    }
+}
+
+fn int_is_neg(x: Int) → Bool {
+    match x {
+        NegSucc(_) => true,
+        OfNat(_) => false,
+    }
+}
+
+fn nat_gcd_go(fuel, a, b: ℕ) → ℕ {
+    match fuel generalizing (a, b) {
+        0 => 1,
+        f + 1 with (ih) => match b {
+            0 => a,
+            _ + 1 => ih(b, engine_divmod(a, b).snd),
+        },
+    }
+}
+
+fn nat_gcd(a, b: ℕ) → ℕ { nat_gcd_go(64, a, b) }
+
+fn terms_gcd(ts: List<CTerm>, acc: ℕ) → ℕ {
+    match ts generalizing (acc) {
+        [] => acc,
+        [t, ..rest] with (ih) => ih(nat_gcd(acc, int_abs_nat(t.coeff))),
+    }
+}
+
+fn poly_var_coeff(ts: List<CTerm>, v: ℕ) → Int {
+    match ts {
+        [] => OfNat(0),
+        [t, ..rest] with (ih) => match same(t.var, v) {
+            true => t.coeff,
+            false => ih,
+        },
+    }
+}
+
+fn eval_model_lookup(m: List<ℕ × Int>, v: ℕ) → Int {
+    match m {
+        [] => OfNat(0),
+        [entry, ..rest] with (ih) => match same(entry.fst, v) {
+            true => entry.snd,
+            false => ih,
+        },
+    }
+}
+
+fn eval_poly_model(p: CPoly, m: List<ℕ × Int>) → Int { linear_eval(p, λ (v: ℕ) => eval_model_lookup(m, v)) }
+
+// Positive divisors. The K1 implementation uses structural recursion.
+fn fast_int_div_pos(a: Int, d: ℕ) → Int {
+    match d {
+        0 => OfNat(0),
+        dm + 1 => quotient(a, dm),
+    }
+}
+
+fn fast_int_mod_pos(a: Int, d: ℕ) → Int {
+    match d {
+        0 => a,
+        dm + 1 => OfNat(residue(a, dm)),
+    }
+}
+
+// Floor division `⌊a / d⌋` for `d = Succ(dm) > 0`.
+fn floor_div_pos(a: Int, dm: ℕ) → Int { fast_int_div_pos(a, Succ(dm)) }
+
+// Ceiling division `⌈a / d⌉ = -⌊(-a) / d⌋` for `d = Succ(dm) > 0`.
+fn fast_ceil_div_pos(a: Int, dm: ℕ) → Int { ceil_div_pos(a, dm) }
+
+fn fast_terms_div_pos(dm: ℕ, ts: List<CTerm>) → Option<List<CTerm>> {
+    match ts {
+        [] => Some([]),
+        [t, ..rest] with (ih) => match divides(dm, t.coeff) {
+            false => None,
+            true => match ih {
+                None => None,
+                Some(qs) => Some([CTerm::mk(fast_int_div_pos(t.coeff, Succ(dm)), t.var), ..qs]),
+            },
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Stage-0 rows and immediate contradictions
+struct Row {
+    id: ℕ,
+    atom: CAtom,
+}
+
+inductive SearchRes {
+    Unsat(prf: CProof),
+    Sat(model: List<ℕ × Int>),
+    Unknown(why: List<ℕ>),
+}
+
+// Wrap a proof returned by a recursive call with a prefix of `CStep`s (stored reversed).
+fn wrap_steps_rev(rev_steps: List<CStep>, tail: CProof) → CProof {
+    match rev_steps generalizing (tail) {
+        [] => tail,
+        [s, ..rest] with (ih) => ih(PStep(s, tail)),
+    }
+}
+
+// Check for immediate 0-variable contradictions.
+fn find_const_clash(rows: List<Row>) → Option<CProof> {
+    match rows {
+        [] => None,
+        [r, ..rest] with (ih) => match r.atom {
+            CLe(p) => match p.terms {
+                [] => match ile(OfNat(1), p.const) {
+                    true => Some(PFalseLe(r.id)),
+                    false => ih,
+                },
+                [_, .._] => ih,
+            },
+            CEq(p) => match p.terms {
+                [] => match izero(p.const) {
+                    false => Some(PFalseEq(r.id)),
+                    true => ih,
+                },
+                [_, .._] => ih,
+            },
+            CDvd(d, p) => match d {
+                0 => ih,
+                _ + 1 => match p.terms {
+                    [] => match izero(fast_int_mod_pos(p.const, d)) {
+                        false => Some(PFalseDvd(r.id)),
+                        true => ih,
+                    },
+                    [_, .._] => ih,
+                },
+            },
+            CNe(_) => ih,
+            COrLe(_, _) => ih,
+        },
+    }
+}
+
+// Fast shape check: two `CPoly`s can only have identical or negated variable parts
+// if they have the same leading variable and same number of terms (O(1) rejection!).
+fn terms_same_shape(ts1: List<CTerm>, ts2: List<CTerm>) → Bool {
+    match ts1 {
+        [] => match ts2 {
+            [] => true,
+            [_, .._] => false,
+        },
+        [t1, ..r1] => match ts2 {
+            [] => false,
+            [t2, ..r2] => match same(t1.var, t2.var) {
+                false => false,
+                true => match r1 {
+                    [] => match r2 {
+                        [] => true,
+                        [_, .._] => false,
+                    },
+                    [_, .._] => match r2 {
+                        [] => false,
+                        [_, .._] => true,
+                    },
+                },
+            },
+        },
+    }
+}
+
+fn remove_row_id(id: ℕ, rows: List<Row>) → List<Row> {
+    match rows {
+        [] => [],
+        [r, ..rest] with (ih) => match same(r.id, id) {
+            true => ih,
+            false => [r, ..ih],
+        },
+    }
+}
+
+fn is_le_row(unitOnly: Bool, r: Row) → Bool {
+    match r.atom {
+        CLe(p) => either(neg(unitOnly), same(p.terms.len(), 1)),
+        CEq(_) => false,
+        CNe(_) => false,
+        CDvd(_, _) => false,
+        COrLe(_, _) => false,
+    }
+}
+
+fn extract_unit_le_rows(rows: List<Row>, acc: List<Row>) → List<Row> {
+    engine_reverse(acc) ++ rows.filter(is_le_row(true))
+}
+
+fn extract_le_rows(rows: List<Row>, acc: List<Row>) → List<Row> {
+    engine_reverse(acc) ++ rows.filter(is_le_row(false))
+}
+
+fn find_eq_matching(p: CPoly, rows: List<Row>) → Option<ℕ × Bool> {
+    match rows {
+        [] => None,
+        [r, ..rest] with (ih) => match r.atom {
+            CEq(q) => match terms_same_shape(p.terms, q.terms) {
+                false => ih,
+                true => match is_zero(linear_add(p, linear_neg(q))) {
+                    true => Some((r.id, false)),
+                    false => match is_zero(linear_add(p, q)) {
+                        true => Some((r.id, true)),
+                        false => ih,
+                    },
+                },
+            },
+            CLe(_) => ih,
+            CNe(_) => ih,
+            COrLe(_, _) => ih,
+            CDvd(_, _) => ih,
+        },
+    }
+}
+
+fn find_ne_clash(all: List<Row>, scan: List<Row>, nid: ℕ) → Option<Option<CStep> × CProof> {
+    match scan {
+        [] => None,
+        [r, ..rest] with (ih) => match r.atom {
+            CNe(p) => match find_eq_matching(p, all) {
+                Some(hit) => match hit.snd {
+                    false => Some((None, PFalseNe(r.id, hit.fst))),
+                    true => Some((Some(SCombEq(nid, NegSucc(0), hit.fst, OfNat(0), hit.fst)), PFalseNe(r.id, nid))),
+                },
+                None => ih,
+            },
+            CLe(_) => ih,
+            CEq(_) => ih,
+            COrLe(_, _) => ih,
+            CDvd(_, _) => ih,
+        },
+    }
+}
+
+theorem empty_search(): find_const_clash([]) = None { Refl() }
+
+// Detect two `CDvd` rows with the same modulus and identical (or opposite) variable
+// part whose constants disagree mod `d` (e.g. `2 ∣ m` and `2 ∣ (m - 1)`), avoiding
+// infinite alternating `SDvdCut` ping-pong on lower bounds!
+fn find_dvd_clash_with(r1: Row, d: ℕ, p1: CPoly, scan: List<Row>, nid: ℕ) → Option<CStep × CProof> {
+    match scan {
+        [] => None,
+        [r2, ..rest] with (ih) => match r2.atom {
+            CDvd(d2, p2) => match both(same(d2, d), terms_same_shape(p1.terms, p2.terms)) {
+                false => ih,
+                true => {
+                    let diff := linear_add(p1, linear_neg(p2));
+                    match diff.terms {
+                        [] => match izero(fast_int_mod_pos(diff.const, d)) {
+                            false => Some((SCombDvd(nid, d, OfNat(1), r1.id, NegSucc(0), r2.id), PFalseDvd(nid))),
+                            true => ih,
+                        },
+                        [_, .._] => {
+                            let sum := linear_add(p1, p2);
+                            match sum.terms {
+                                [] => match izero(fast_int_mod_pos(sum.const, d)) {
+                                    false => Some((SCombDvd(nid, d, OfNat(1), r1.id, OfNat(1), r2.id), PFalseDvd(nid))),
+                                    true => ih,
+                                },
+                                [_, .._] => ih,
+                            }
+                        },
+                    }
+                },
+            },
+            CLe(_) => ih,
+            CEq(_) => ih,
+            CNe(_) => ih,
+            COrLe(_, _) => ih,
+        },
+    }
+}
+
+fn find_dvd_clash(scan: List<Row>, nid: ℕ) → Option<CStep × CProof> {
+    match scan {
+        [] => None,
+        [r, ..rest] with (ih) => match r.atom {
+            CDvd(d, p) => match d {
+                0 => ih,
+                _ + 1 => match find_dvd_clash_with(r, d, p, rest, nid) {
+                    Some(hit) => Some(hit),
+                    None => ih,
+                },
+            },
+            CLe(_) => ih,
+            CEq(_) => ih,
+            CNe(_) => ih,
+            COrLe(_, _) => ih,
+        },
+    }
+}
+
+// Reduce `CDvd(d, p)` terms and constant modulo `d` (for coefficients with `|c| >= d`).
+fn int_trunc_div_pos(a: Int, d: ℕ) → Int {
+    match a {
+        OfNat(n) => OfNat(engine_divmod(n, d).fst),
+        NegSucc(k) => engine_negative(engine_divmod(Succ(k), d).fst),
+    }
+}
+
+fn dvd_quot_terms(d: ℕ, ts: List<CTerm>) → List<CTerm> {
+    match ts {
+        [] => [],
+        [t, ..rest] with (ih) => {
+            let q := int_trunc_div_pos(t.coeff, d);
+            match izero(q) {
+                true => ih,
+                false => [CTerm::mk(q, t.var), ..ih],
+            }
+        },
+    }
+}
+
+fn cs_u64_max() → ℕ { 18446744073709551615 }
+
+// The decimal literal for 2^64 overflows the arena literal parser.
+fn cs_u64_mod() → ℕ { Succ(cs_u64_max()) }
+
+fn cs_i64_sign() → ℕ { 9223372036854775808 }
+
+fn cs_coeff_max() → ℕ { 1073741823 }
+
+fn cs_i64_to_int(w: ℕ) → Int {
+    match leb(cs_i64_sign(), w) {
+        false => OfNat(w),
+        true => NegSucc(sub(cs_u64_max(), w)),
+    }
+}
+
+fn cs_decode_step(tag, out, a1, a2, a3, a4: ℕ) → Option<CStep> {
+    match same(tag, 1) {
+        true => Some(SCombLe(out, a1, a2, a3, a4)),
+        false => match same(tag, 2) {
+            true => Some(SSubstLe(out, a1, cs_i64_to_int(a2), a3)),
+            false => match same(tag, 3) {
+                true => Some(SCombEq(out, cs_i64_to_int(a1), a2, cs_i64_to_int(a3), a4)),
+                false => match same(tag, 4) {
+                    true => Some(STightenLe(out, a1, a2)),
+                    false => match same(tag, 5) {
+                        true => Some(SDivEq(out, a1, a2)),
+                        false => match same(tag, 6) {
+                            true => Some(SAntiSym(out, a1, a2)),
+                            false => match same(tag, 9) {
+                                true => Some(SDvdCut(out, a1, a2)),
+                                false => match same(tag, 10) {
+                                    true => {
+                                        let d: ℕ := match same(a1, 0) {
+                                            true => cs_u64_mod(),
+                                            false => a1,
+                                        };
+                                        Some(SCombDvd(out, d, cs_i64_to_int(a2), a3, OfNat(0), a4))
+                                    },
+                                    false => None,
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+        },
+    }
+}
+
+fn decode_fuel(fuel: ℕ, ws: List<ℕ>, acc_rev: List<CStep>, max_id: ℕ) → Option<List<CStep> × ℕ> {
+    match fuel generalizing (ws, acc_rev, max_id) {
+        0 => match ws {
+            [] => Some((acc_rev, max_id)),
+            [_, .._] => None,
+        },
+        f + 1 with (ih) => match ws {
+            [] => Some((acc_rev, max_id)),
+            [tag, ..r1] => match r1 {
+                [out, ..r2] => match r2 {
+                    [a1, ..r3] => match r3 {
+                        [a2, ..r4] => match r4 {
+                            [a3, ..r5] => match r5 {
+                                [a4, ..rest] => match cs_decode_step(tag, out, a1, a2, a3, a4) {
+                                    None => None,
+                                    Some(st) => {
+                                        let nxt := match leb(max_id, out) {
+                                            true => Succ(out),
+                                            false => max_id,
+                                        };
+                                        ih(rest, [st, ..acc_rev], nxt)
+                                    },
+                                },
+                                [] => None,
+                            },
+                            [] => None,
+                        },
+                        [] => None,
+                    },
+                    [] => None,
+                },
+                [] => None,
+            },
+        },
+    }
+}
+
+fn cs_decode_steps_go(ws: List<ℕ>, acc_rev: List<CStep>, max_id: ℕ) → Option<List<CStep> × ℕ> {
+    decode_fuel(ws.len(), ws, acc_rev, max_id)
+}
+
+fn cs_rows_to_db(rows: List<Row>) → NatMap<CAtom> {
+    match rows {
+        [] => vacant(),
+        [r, ..rest] with (ih) => db_set(ih, r.id, r.atom),
+    }
+}
+
+fn cs_replay_steps(db: NatMap<CAtom>, steps: List<CStep>) → Option<NatMap<CAtom>> {
+    match steps generalizing (db) {
+        [] => Some(db),
+        [st, ..rest] with (ih) => match eval_step(db, st) {
+            None => None,
+            Some(r) => ih(db_set(db, r.fst, r.snd)),
+        },
+    }
+}
+
+fn cs_decode_proof(rows: List<Row>, next_id, lk, la, lb: ℕ, steps_words: List<ℕ>) → Option<CProof> {
+    match cs_decode_steps_go(steps_words, [], next_id) {
+        None => None,
+        Some(decoded) => {
+            let steps_rev := decoded.fst;
+            let nid := decoded.snd;
+            let db0 := cs_rows_to_db(rows);
+            let leaf_opt: Option<CProof> := match same(lk, 1) {
+                true => Some(wrap_steps_rev(steps_rev, PFalseLe(la))),
+                false => match same(lk, 2) {
+                    true => Some(wrap_steps_rev(steps_rev, PFalseEq(la))),
+                    false => match same(lk, 3) {
+                        true => Some(wrap_steps_rev(steps_rev, PFalseDvd(la))),
+                        false => match same(lk, 4) {
+                            true => match cs_replay_steps(db0, engine_reverse(steps_rev)) {
+                                None => None,
+                                Some(db1) => match get_CNe(db1, la) {
+                                    Some(p) => match get_CEq(db1, lb) {
+                                        Some(q) => match is_zero(linear_add(p, linear_neg(q))) {
+                                            true => Some(wrap_steps_rev(steps_rev, PFalseNe(la, lb))),
+                                            false => {
+                                                let s_neg := SCombEq(nid, NegSucc(0), lb, OfNat(0), lb);
+                                                Some(wrap_steps_rev([s_neg, ..steps_rev], PFalseNe(la, nid)))
+                                            },
+                                        },
+                                        None => None,
+                                    },
+                                    None => None,
+                                },
+                            },
+                            false => match same(lk, 5) {
+                                true => match lb {
+                                    dm + 1 => match dm {
+                                        0 => None,
+                                        gm + 1 => match cs_replay_steps(db0, engine_reverse(steps_rev)) {
+                                            None => None,
+                                            Some(db1) => match get_CEq(db1, la) {
+                                                Some(p) => match fast_terms_div_pos(Succ(gm), p.terms) {
+                                                    Some(qs) => {
+                                                        let id1 := nid;
+                                                        let id2 := Succ(nid);
+                                                        let id3 := Succ(Succ(nid));
+                                                        let s1 := SDvdFromEq(id1, lb, la);
+                                                        let s2 := SDvdTriv(id2, lb, CPoly::mk(qs, OfNat(0)));
+                                                        let s3 := SCombDvd(id3, lb, OfNat(1), id1, NegSucc(0), id2);
+                                                        Some(wrap_steps_rev([s3, s2, s1, ..steps_rev], PFalseDvd(id3)))
+                                                    },
+                                                    None => None,
+                                                },
+                                                None => None,
+                                            },
+                                        },
+                                    },
+                                    0 => None,
+                                },
+                                false => None,
+                            },
+                        },
+                    },
+                },
+            };
+            match leaf_opt {
+                None => None,
+                Some(prf) => match check_proof(db0, prf) {
+                    true => Some(prf),
+                    false => None,
+                },
+            }
+        },
+    }
+}
+
+inductive NativeTry {
+    NTUnsat(prf: CProof),
+    NTFallback(why: List<ℕ>),
+}
+
+fn find_any_ne(rows: List<Row>) → Option<Row> {
+    match rows {
+        [] => None,
+        [r, ..rest] with (ih) => match r.atom {
+            CNe(_) => Some(r),
+            CLe(_) => ih,
+            CEq(_) => ih,
+            CDvd(_, _) => ih,
+            COrLe(_, _) => ih,
+        },
+    }
+}
+
+fn find_any_or(rows: List<Row>) → Option<Row> {
+    match rows {
+        [] => None,
+        [r, ..rest] with (ih) => match r.atom {
+            COrLe(_, _) => Some(r),
+            CLe(_) => ih,
+            CEq(_) => ih,
+            CDvd(_, _) => ih,
+            CNe(_) => ih,
+        },
+    }
+}
+
+fn cs_encode_coeff(c: Int) → Option<ℕ> {
+    match c {
+        OfNat(n) => match leb(n, cs_coeff_max()) {
+            true => Some(n),
+            false => None,
+        },
+        NegSucc(m) => {
+            let mag := Succ(m);
+            match leb(mag, cs_coeff_max()) {
+                true => Some(sub(cs_u64_mod(), mag)),
+                false => None,
+            }
+        },
+    }
+}
+
+fn cs_encode_const(c: Int) → Option<ℕ × ℕ> {
+    match c {
+        OfNat(n) => match leb(n, cs_u64_max()) {
+            true => Some((0, n)),
+            false => match same(n, cs_u64_mod()) {
+                true => Some((3, 0)),
+                false => None,
+            },
+        },
+        NegSucc(m) => {
+            let mag := Succ(m);
+            match leb(mag, cs_u64_max()) {
+                true => Some((1, mag)),
+                false => match same(mag, cs_u64_mod()) {
+                    true => Some((4, 0)),
+                    false => None,
+                },
+            }
+        },
+    }
+}
+
+fn cs_push_coeffs(v, n_vars: ℕ, terms: List<CTerm>, acc_rev: List<ℕ>) → Option<List<ℕ>> {
+    match n_vars generalizing (v, acc_rev) {
+        0 => Some(acc_rev),
+        rem + 1 with (ih) => match cs_encode_coeff(poly_var_coeff(terms, v)) {
+            None => None,
+            Some(w) => ih(Succ(v), [w, ..acc_rev]),
+        },
+    }
+}
+
+fn cs_push_row(n_vars: ℕ, r: Row, acc_rev: List<ℕ>) → Option<List<ℕ>> {
+    match r.atom {
+        CLe(p) => match cs_encode_const(p.const) {
+            None => None,
+            Some(enc) => cs_push_coeffs(0, n_vars, p.terms, [enc.snd, enc.fst, 0, r.id, 1, ..acc_rev]),
+        },
+        CEq(p) => match cs_encode_const(p.const) {
+            None => None,
+            Some(enc) => cs_push_coeffs(0, n_vars, p.terms, [enc.snd, enc.fst, 0, r.id, 2, ..acc_rev]),
+        },
+        CDvd(d, p) => {
+            let enc_d: Option<ℕ> := match same(d, cs_u64_mod()) {
+                true => Some(0),
+                false => match d {
+                    0 => None,
+                    _ + 1 => match leb(d, cs_u64_max()) {
+                        true => Some(d),
+                        false => None,
+                    },
+                },
+            };
+            match enc_d {
+                None => None,
+                Some(dm) => match cs_encode_const(p.const) {
+                    None => None,
+                    Some(enc) => cs_push_coeffs(0, n_vars, p.terms, [enc.snd, enc.fst, dm, r.id, 3, ..acc_rev]),
+                },
+            }
+        },
+        CNe(p) => match cs_encode_const(p.const) {
+            None => None,
+            Some(enc) => cs_push_coeffs(0, n_vars, p.terms, [enc.snd, enc.fst, 0, r.id, 4, ..acc_rev]),
+        },
+        COrLe(_, _) => Some(acc_rev),
+    }
+}
+
+fn filter_no_or(rows: List<Row>) → List<Row> {
+    match rows {
+        [] => [],
+        [r, ..rest] with (ih) => match r.atom {
+            COrLe(_, _) => ih,
+            CNe(_) => [r, ..ih],
+            CLe(_) => [r, ..ih],
+            CEq(_) => [r, ..ih],
+            CDvd(_, _) => [r, ..ih],
+        },
+    }
+}
+
+fn cs_push_rows(n_vars: ℕ, rows: List<Row>, acc_rev: List<ℕ>) → Option<List<ℕ>> {
+    match rows generalizing (acc_rev) {
+        [] => Some(engine_reverse(acc_rev)),
+        [r, ..rest] with (ih) => match cs_push_row(n_vars, r, acc_rev) {
+            None => None,
+            Some(acc2) => ih(acc2),
+        },
+    }
+}
+
+fn cs_serialize_rows(n_vars: ℕ, rows: List<Row>, next_id: ℕ) → Option<List<ℕ>> {
+    let lin := filter_no_or(rows);
+    let hdr_rev: List<ℕ> := [0, lin.len(), next_id, 0, 0, 0, 0, 0];
+    cs_push_rows(n_vars, lin, hdr_rev)
+}
+
+inductive CutSatMode {
+    CSModeAuto,
+    CSModeStage0,
+    CSModeNativeOnly,
+}
+
+inductive NativeResult {
+    HostRefused(reason: List<ℕ>),
+    CSFallback,
+    CSUnsat(lk: ℕ, la: ℕ, lb: ℕ, words: List<ℕ>),
+}
+
+fn Native → Sort { ℕ → List<ℕ> → NativeResult }
+
+fn cs_try_native_once_diag(run: Native, n: ℕ, rows: List<Row>, next: ℕ) → NativeTry {
+    match cs_serialize_rows(n, rows, next) {
+        None => NTFallback([115, 101, 114, 105, 97, 108, 105, 122, 101, 95, 111, 118, 101, 114, 102, 108, 111, 119]),
+        Some(words) => match run(n, words) {
+            HostRefused(w) =>
+                NTFallback([104, 111, 115, 116, 95, 114, 101, 102, 117, 115, 101, 100, 58] ++ w),
+            CSFallback => NTFallback([110, 97, 116, 105, 118, 101, 95, 102, 97, 108, 108, 98, 97, 99, 107]),
+            CSUnsat(lk, la, lb, sw) => match cs_decode_proof(rows, next, lk, la, lb, sw) {
+                Some(prf) => NTUnsat(prf),
+                None => NTFallback([100, 101, 99, 111, 100, 101, 95, 102, 97, 105, 108, 101, 100]),
+            },
+        },
+    }
+}
+
+fn native_proof(r: NativeTry) → Option<CProof> {
+    match r {
+        NTUnsat(p) => Some(p),
+        NTFallback(_) => None,
+    }
+}
+
+fn cs_try_native_once(run: Native, n: ℕ, rows: List<Row>, next: ℕ) → Option<CProof> {
+    native_proof(cs_try_native_once_diag(run, n, rows, next))
+}
+
+fn native_split(run: Native, n: ℕ, rows: List<Row>, next, id: ℕ, isOr: Bool, p, q: CPoly) → NativeTry {
+    let rest := remove_row_id(id, rows);
+    let right := Succ(next);
+    let fresh := Succ(right);
+    match cs_try_native_once_diag(run, n, [Row::mk(next, CLe(p)), ..rest], fresh) {
+        NTFallback(w) =>
+            NTFallback(choose(isOr, [111, 114, 95, 115, 112, 108, 105, 116, 95, 98, 49, 58], [110, 101, 95, 115, 112, 108, 105, 116, 95, 108, 58]) ++ w),
+        NTUnsat(l) => match cs_try_native_once_diag(run, n, [Row::mk(right, CLe(q)), ..rest], fresh) {
+            NTFallback(w) =>
+                NTFallback(choose(isOr, [111, 114, 95, 115, 112, 108, 105, 116, 95, 98, 50, 58], [110, 101, 95, 115, 112, 108, 105, 116, 95, 114, 58]) ++ w),
+            NTUnsat(r) => NTUnsat(choose(isOr, PSplitOr(id, next, l, right, r), PSplitNe(id, next, l, right, r))),
+        },
+    }
+}
+
+fn cs_try_native_diag(run: Native, n: ℕ, rows: List<Row>, next: ℕ) → NativeTry {
+    let direct := cs_try_native_once_diag(run, n, rows, next);
+    match direct {
+        NTUnsat(prf) => NTUnsat(prf),
+        NTFallback(w) => match find_any_or(rows) {
+            Some(r) => match r.atom {
+                COrLe(p, q) => native_split(run, n, rows, next, r.id, true, p, q),
+                CLe(_) => direct,
+                CEq(_) => direct,
+                CNe(_) => direct,
+                CDvd(_, _) => direct,
+            },
+            None => match find_any_ne(rows) {
+                None => direct,
+                Some(r) => match r.atom {
+                    CNe(p) => {
+                        let q := linear_neg(p);
+                        native_split(run, n, rows, next, r.id, false, CPoly::mk(p.terms, engine_iadd(p.const, OfNat(1))), CPoly::mk(q.terms, engine_iadd(q.const, OfNat(1))))
+                    },
+                    CLe(_) => direct,
+                    CEq(_) => direct,
+                    COrLe(_, _) => direct,
+                    CDvd(_, _) => direct,
+                },
+            },
+        },
+    }
+}
+
+fn cs_try_native(run: Native, n: ℕ, rows: List<Row>, next: ℕ) → Option<CProof> {
+    native_proof(cs_try_native_diag(run, n, rows, next))
+}
+
+// Stage-zero normalization and variable selection.

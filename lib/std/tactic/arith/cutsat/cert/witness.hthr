@@ -1,0 +1,998 @@
+import self::ast;
+import self::poly;
+
+theorem remainder_lt(x, d: ℕ): engine_divmod(x, Succ(d)).snd < Succ(d) {
+    match x {
+        0 => remainder_zero(d),
+        i + 1 with (ih) => {
+            let p := engine_divmod(i, Succ(d));
+            remainder_step(p.snd, p.fst, d, same(Succ(p.snd), Succ(d)), ih, Refl())
+        },
+    }
+}
+
+theorem cert_next(i: ℕ): i < Succ(i) { omega() }
+
+theorem minus_bound_step(i, j: ℕ, h: i < Succ(j)): i < Succ(Succ(j)) { omega() }
+
+theorem minus_bound(d, r: ℕ): sub(d, r) < Succ(d) {
+    match r generalizing (d) {
+        0 => cert_next(d),
+        k + 1 with (ih) => match d {
+            0 => remainder_zero(0),
+            i + 1 => minus_bound_step(sub(i, k), i, ih(i)),
+        },
+    }
+}
+
+theorem residue_lt(x: Int, d: ℕ): residue(x, d) < Succ(d) {
+    match x {
+        OfNat(n) => remainder_lt(n, d),
+        NegSucc(i) => minus_bound(d, engine_divmod(i, Succ(d)).snd),
+    }
+}
+
+theorem catom_le_of_nat_mod(
+    atoms: List<Int>, m, x, r: ℕ, ex, er: IExpr,
+    hx: int_eval(ex, atom_env(atoms)) = OfNat(x),
+    hr: int_eval(er, atom_env(atoms)) = OfNat(r),
+    hm: r = engine_divmod(x, m).snd,
+): engine_denote(CLe(to_poly(ISub(er, ex))), atom_env(atoms)) {
+    have h: r <= x := { rw(hm); nat_mod_le(x, m) };
+    le_values(atoms, er, ex, OfNat(r), OfNat(x), hr, hx, leb_intro(r, x, h))
+}
+
+theorem catom_lt_of_nat_mod(
+    atoms: List<Int>, dm, x, r: ℕ, er: IExpr,
+    hr: int_eval(er, atom_env(atoms)) = OfNat(r),
+    hm: r = engine_divmod(x, Succ(dm)).snd,
+): engine_denote(CLe(to_poly(ISub(IAdd(er, IConst(OfNat(1))), IConst(OfNat(Succ(dm)))))), atom_env(atoms)) {
+    have h: r < Succ(dm) := { rw(hm); remainder_lt(x, dm) };
+    lt_values(atoms, er, IConst(OfNat(Succ(dm))), r, Succ(dm), hr, Refl(), h)
+}
+
+theorem catom_int_mod_nonneg(
+    atoms: List<Int>, dm: ℕ, x: Int, er: IExpr,
+    hr: int_eval(er, atom_env(atoms)) = OfNat(residue(x, dm)),
+): engine_denote(CLe(to_poly(ISub(IConst(OfNat(0)), er))), atom_env(atoms)) {
+    le_values(atoms, IConst(OfNat(0)), er, OfNat(0), OfNat(residue(x, dm)), Refl(), hr, Refl())
+}
+
+theorem catom_int_mod_lt(
+    atoms: List<Int>, dm: ℕ, x: Int, er: IExpr,
+    hr: int_eval(er, atom_env(atoms)) = OfNat(residue(x, dm)),
+): engine_denote(CLe(to_poly(ISub(IAdd(er, IConst(OfNat(1))), IConst(OfNat(Succ(dm)))))), atom_env(atoms)) {
+    lt_values(atoms, er, IConst(OfNat(Succ(dm))), residue(x, dm), Succ(dm), hr, Refl(), residue_lt(x, dm))
+}
+
+theorem catom_nat_nonneg(atoms: List<Int>, i, n: ℕ, eq: atom_env(atoms, i) = OfNat(n)):
+    engine_denote(CLe(CPoly::mk([CTerm::mk(NegSucc(0), i)], OfNat(0))), atom_env(atoms))
+{
+    let x := atom_env(atoms, i);
+    let a := engine_imul(NegSucc(0), x);
+    let b := engine_iadd(a, OfNat(0));
+    let e := int_neg_one_mul(x).trans(cong(ineg, x, OfNat(n), eq));
+    transport_le(engine_iadd(b, OfNat(0)), engine_negative(n), int_right_zero(b).trans(int_right_zero(a).trans(e)), nonpos_neg(n))
+}
+
+theorem sub_base(i: ℕ): i + 0 = i { omega() }
+
+theorem sub_advance(i, j, k: ℕ, h: k + j = i): k + Succ(j) = Succ(i) { omega() }
+
+theorem sub_cancel(a, b: ℕ): leb(b, a) → sub(a, b) + b = a {
+    match b generalizing (a) {
+        0 => λ (h: true = true) => sub_base(a),
+        j + 1 with (ih) => match a {
+            0 => λ (h: false = true) => impossible(h),
+            i + 1 => λ (h: leb(j, i)) => sub_advance(i, j, sub(i, j), ih(i, h)),
+        },
+    }
+}
+
+fn word_sub(w, a, b: ℕ) → ℕ { choose(leb(b, a), sub(a, b), sub(word_modulus(w) + a, b)) }
+
+theorem bv_sym_sub_or(w, a, b: ℕ): (a < b) ∨ (word_sub(w, a, b) + b = a) {
+    bool_split_goal::<(a < b) ∨ (word_sub(w, a, b) + b = a)>(
+        leb(b, a),
+        λ (h: leb(b, a)) => Inr({
+            have q: choose(leb(b, a), sub(a, b), sub(word_modulus(w) + a, b)) + b = a := { rw(h); sub_cancel(a, b, h) };
+            q
+        }),
+        λ (h: leb(b, a) = false) => Inl(nat_lt_of_leb_false(b, a, h)),
+    )
+}
+
+theorem sub_wrap(a, b, c: ℕ, h: a < b): a <= c + b { omega() }
+
+theorem bv_sub_le_add(w, a, b: ℕ): a <= word_sub(w, a, b) + b {
+    match bv_sym_sub_or(w, a, b) {
+        Inl(h) => sub_wrap(a, b, word_sub(w, a, b), h),
+        Inr(g) => cert_eq_le(a, word_sub(w, a, b) + b, g),
+    }
+}
+
+theorem minus_under(a, b: ℕ): leb(b, a) = false → sub(a, b) = 0 {
+    match b generalizing (a) {
+        0 => λ (h: true = false) => impossible(h),
+        j + 1 with (ih) => match a {
+            0 => λ (h: false = false) => Refl(),
+            i + 1 => λ (h: leb(j, i) = false) => ih(i, h),
+        },
+    }
+}
+
+theorem sub_cases(a, b: ℕ): (sub(a, b) = 0) ∨ (plus(sub(a, b), b) = a) {
+    let c := sub(a, b);
+    bool_split_goal::<(c = 0) ∨ (plus(c, b) = a)>(leb(b, a), λ (h: leb(b, a)) => Inr(nat_sum(c, b).trans(sub_cancel(a, b, h))), λ (h: leb(b, a) = false) => Inl(minus_under(a, b, h)))
+}
+
+theorem catom_nat_sub_or(
+    atoms: List<Int>, a, b: ℕ, es, ea, eb: IExpr,
+    hs: int_eval(es, atom_env(atoms)) = OfNat(sub(a, b)),
+    ha: int_eval(ea, atom_env(atoms)) = OfNat(a),
+    hb: int_eval(eb, atom_env(atoms)) = OfNat(b),
+): engine_denote(COrLe(to_poly(es), to_poly(ISub(IAdd(es, eb), ea))), atom_env(atoms)) {
+    let env := atom_env(atoms);
+    let c := sub(a, b);
+    let inj := λ (i: ℕ) => OfNat(i);
+    match sub_cases(a, b) {
+        Inl(h) =>
+            First(transport_le(linear_eval(to_poly(es), env), OfNat(0), eval_to_poly(es, env).trans(hs.trans(cong(inj, c, 0, h))), Refl())),
+        Inr(g) => {
+            let p := int_cong(engine_iadd, int_eval(es, env), int_eval(eb, env), OfNat(c), OfNat(b), hs, hb);
+            let q := p.trans(cong(inj, plus(c, b), a, g));
+            Second(le_values(atoms, IAdd(es, eb), ea, OfNat(a), OfNat(a), q, ha, le_self(OfNat(a))))
+        },
+    }
+}
+
+// Reconstruct the dividend from the same quotient and residue used by
+// executable divisibility. A negative dividend -(i+1) uses quotient -(q+1).
+struct ModWitness(m: ℕ, x, r: Int) {
+    quotient: Int,
+    reconstruct: x = engine_iadd(r, engine_imul(quotient, OfNat(m))),
+}
+
+fn restore_dividend(p: ℕ × ℕ, m: ℕ) → ℕ { plus(p.snd, times(p.fst, m)) }
+
+theorem restore_step(q, r, m: ℕ, b: Bool):
+    same(Succ(r), m) = b → restore_dividend(choose(b, (Succ(q), 0), (q, Succ(r))), m) = Succ(plus(r, times(q, m)))
+{
+    match b {
+        true =>
+            λ (h: same(Succ(r), m)) => cong(λ (j: ℕ) => plus(j, times(q, m)), m, Succ(r), same_sound(Succ(r), m, h)),
+        false => λ (h: same(Succ(r), m) = false) => Refl(),
+    }
+}
+
+theorem restore_nat(n, m: ℕ): restore_dividend(engine_divmod(n, m), m) = n {
+    match n {
+        0 => Refl(),
+        i + 1 with (ih) => {
+            let p := engine_divmod(i, m);
+            restore_step(p.fst, p.snd, m, same(Succ(p.snd), m), Refl()).trans(cong(λ (k: ℕ) => Succ(k), restore_dividend(p, m), i, ih))
+        },
+    }
+}
+
+theorem int_modeq_of_nat_mod(x, r, m: ℕ, h: r = engine_divmod(x, m).snd): ModWitness(m, OfNat(x), OfNat(r)) {
+    let p := engine_divmod(x, m);
+    let g := cong(λ (j: ℕ) => plus(j, times(p.fst, m)), r, p.snd, h).trans(restore_nat(x, m));
+    ModWitness::mk(OfNat(p.fst), cong(λ (i: ℕ) => OfNat(i), x, plus(r, times(p.fst, m)), g))
+}
+
+theorem dvd_evidence(
+    dm: ℕ, x, q: Int,
+    h: x = engine_imul(OfNat(Succ(dm)), q),
+): leb(1, Succ(dm)) × Multiple(Succ(dm), x) {
+    (Refl(), Multiple::mk(q, h))
+}
+
+theorem catom_modeq(
+    atoms: List<Int>, dm: ℕ, ea, eb: IExpr,
+    h: ModWitness(Succ(dm), int_eval(ea, atom_env(atoms)), int_eval(eb, atom_env(atoms))),
+): engine_denote(CDvd(Succ(dm), to_poly(ISub(ea, eb))), atom_env(atoms)) {
+    let env := atom_env(atoms);
+    let x := int_eval(ea, env);
+    let y := int_eval(eb, env);
+    let d := OfNat(Succ(dm));
+    let q := h.quotient;
+    let z := engine_imul(q, d);
+    let eq := int_sub_eq_of_add(z, y, x, add_comm_int(z, y).trans(h.reconstruct.symm));
+    let e := ISub(ea, eb);
+    let g := eq.symm.trans(mul_comm_int(q, d));
+    dvd_evidence(dm, linear_eval(to_poly(e), env), q, eval_to_poly(e, env).trans(g))
+}
+
+fn move_mod(m: ℕ, a, b, x, y: Int, ha: a = x, hb: b = y, g: ModWitness(m, x, y)) → ModWitness(m, a, b) {
+    let z := engine_imul(g.quotient, OfNat(m));
+    ModWitness::mk(g.quotient, ha.trans(g.reconstruct.trans(cong(λ (v: Int) => engine_iadd(v, z), y, b, hb))))
+}
+
+theorem catom_dvd_of_nat_mod(
+    atoms: List<Int>, dm, x, r: ℕ, ex, er: IExpr,
+    hx: int_eval(ex, atom_env(atoms)) = OfNat(x),
+    hr: int_eval(er, atom_env(atoms)) = OfNat(r),
+    hm: r = engine_divmod(x, Succ(dm)).snd,
+): engine_denote(CDvd(Succ(dm), to_poly(ISub(ex, er))), atom_env(atoms)) {
+    let env := atom_env(atoms);
+    catom_modeq(atoms, dm, ex, er, move_mod(Succ(dm), int_eval(ex, env), int_eval(er, env), OfNat(x), OfNat(r), hx, hr, int_modeq_of_nat_mod(x, r, Succ(dm), hm)))
+}
+
+theorem rem_le(r, d: ℕ, h: r < Succ(d)): r <= d { omega() }
+
+theorem neg_budget(i, r, t, d, s: ℕ, h: r + t = i, g: s + r = d): s + Succ(i) = Succ(d) + t { omega() }
+
+theorem neg_restore(i, r, t, d: ℕ, h: plus(r, t) = i, g: r < Succ(d)): plus(sub(d, r), Succ(i)) = plus(Succ(d), t) {
+    let s := sub(d, r);
+    let a := nat_sum(r, t).trans(h);
+    let b := sub_cancel(d, r, leb_intro(r, d, rem_le(r, d, g)));
+    nat_sum(s, Succ(i)).trans(neg_budget(i, r, t, d, s, a, b).trans(nat_sum(Succ(d), t)))
+}
+
+theorem neg_offset(s, i: ℕ): diff(s, plus(s, Succ(i))) = NegSucc(i) {
+    match s {
+        0 => Refl(),
+        j + 1 with (ih) => ih,
+    }
+}
+
+fn neg_divide(i, d: ℕ) → ModWitness(Succ(d), NegSucc(i), OfNat(residue(NegSucc(i), d))) {
+    let m := Succ(d);
+    let p := engine_divmod(i, m);
+    let t := times(p.fst, m);
+    let s := sub(d, p.snd);
+    let h := neg_restore(i, p.snd, t, d, restore_nat(i, m), remainder_lt(i, d));
+    ModWitness::mk(NegSucc(p.fst), neg_offset(s, i).symm.trans(cong(diff(s), plus(s, Succ(i)), plus(m, t), h)))
+}
+
+theorem restore_int(x: Int, d: ℕ): x = engine_iadd(OfNat(residue(x, d)), engine_imul(quotient(x, d), OfNat(Succ(d)))) {
+    match x {
+        OfNat(i) =>
+            cong(λ (n: ℕ) => OfNat(n), i, restore_dividend(engine_divmod(i, Succ(d)), Succ(d)), restore_nat(i, Succ(d))),
+        NegSucc(i) => neg_divide(i, d).reconstruct,
+    }
+}
+
+fn divide_int(x: Int, d: ℕ) → ModWitness(Succ(d), x, OfNat(residue(x, d))) {
+    ModWitness::mk(quotient(x, d), restore_int(x, d))
+}
+
+theorem catom_int_mod_dvd(
+    atoms: List<Int>, dm: ℕ, x, r: Int, ex, er: IExpr,
+    hx: int_eval(ex, atom_env(atoms)) = x,
+    hr: int_eval(er, atom_env(atoms)) = r,
+    hm: r = OfNat(residue(x, dm)),
+): engine_denote(CDvd(Succ(dm), to_poly(ISub(ex, er))), atom_env(atoms)) {
+    let env := atom_env(atoms);
+    let v := OfNat(residue(x, dm));
+    catom_modeq(atoms, dm, ex, er, move_mod(Succ(dm), int_eval(ex, env), int_eval(er, env), x, v, hx, hr.trans(hm), divide_int(x, dm)))
+}
+
+fn exact_division(x: Int, dm: ℕ, h: divides(dm, x)) → ModWitness(Succ(dm), x, OfNat(0)) {
+    let r := residue(x, dm);
+    let g := cong(λ (n: ℕ) => OfNat(n), r, 0, same_sound(r, 0, h));
+    move_mod(Succ(dm), x, OfNat(0), x, OfNat(r), Refl(), g, divide_int(x, dm))
+}
+
+theorem catom_int_dvd(
+    atoms: List<Int>, dm: ℕ, ex: IExpr,
+    h: divides(dm, int_eval(ex, atom_env(atoms))),
+): engine_denote(CDvd(Succ(dm), to_poly(ex)), atom_env(atoms)) {
+    let env := atom_env(atoms);
+    let x := int_eval(ex, env);
+    let p := exact_division(x, dm, h);
+    let q := p.quotient;
+    let d := OfNat(Succ(dm));
+    let z := engine_imul(q, d);
+    let g := p.reconstruct.trans(int_zero_add(z));
+    dvd_evidence(dm, linear_eval(to_poly(ex), env), q, eval_to_poly(ex, env).trans(g.trans(mul_comm_int(q, d))))
+}
+
+theorem catom_nat_dvd(
+    atoms: List<Int>, dm, n: ℕ, en: IExpr,
+    hn: int_eval(en, atom_env(atoms)) = OfNat(n),
+    h: engine_divmod(n, Succ(dm)).snd = 0,
+): engine_denote(CDvd(Succ(dm), to_poly(en)), atom_env(atoms)) {
+    let x := int_eval(en, atom_env(atoms));
+    let f := λ (v: Int) => divides(dm, v);
+    catom_int_dvd(atoms, dm, en, cong(f, x, OfNat(n), hn).trans(nat_same_true_of_eq(engine_divmod(n, Succ(dm)).snd, 0, h)))
+}
+
+theorem restore_difference(b, a: Int): engine_iadd(b, engine_iadd(a, ineg(b))) = a {
+    let t := engine_iadd(b, ineg(b));
+    engine_add_left_comm(b, a, ineg(b)).trans(cong(engine_iadd(a), t, OfNat(0), engine_sub_self(b)).trans(int_right_zero(a)))
+}
+
+theorem int_modeq_of_dvd_sub(dm: ℕ, a, b: Int, h: divides(dm, engine_iadd(a, ineg(b)))): ModWitness(Succ(dm), a, b) {
+    let x := engine_iadd(a, ineg(b));
+    let p := exact_division(x, dm, h);
+    let z := engine_imul(p.quotient, OfNat(Succ(dm)));
+    let g := p.reconstruct.trans(int_zero_add(z));
+    ModWitness::mk(p.quotient, restore_difference(b, a).symm.trans(cong(engine_iadd(b), x, z, g)))
+}
+
+theorem common_residue(m: ℕ, a, b, r: Int, h: ModWitness(m, a, r), g: ModWitness(m, b, r)): ModWitness(m, a, b) {
+    let u := h.quotient;
+    let v := g.quotient;
+    let w := engine_iadd(u, ineg(v));
+    let d := OfNat(m);
+    let s := engine_imul(v, d);
+    let t := engine_imul(w, d);
+    let k :=
+        cong(λ (i: Int) => engine_imul(i, d), u, engine_iadd(v, w), restore_difference(v, u)).trans(distrib_int(v, w, d));
+    let l :=
+        add_assoc_int(r, s, t).symm.trans(cong(λ (i: Int) => engine_iadd(i, t), engine_iadd(r, s), b, g.reconstruct));
+    ModWitness::mk(w, h.reconstruct.trans(cong(engine_iadd(r), engine_imul(u, d), engine_iadd(s, t), k).trans(l)))
+}
+
+theorem catom_nat_modeq(
+    atoms: List<Int>, dm, a, b: ℕ, ea, eb: IExpr,
+    ha: int_eval(ea, atom_env(atoms)) = OfNat(a),
+    hb: int_eval(eb, atom_env(atoms)) = OfNat(b),
+    h: engine_divmod(a, Succ(dm)).snd = engine_divmod(b, Succ(dm)).snd,
+): engine_denote(CDvd(Succ(dm), to_poly(ISub(ea, eb))), atom_env(atoms)) {
+    let m := Succ(dm);
+    let r := engine_divmod(a, m).snd;
+    let g :=
+        common_residue(m, OfNat(a), OfNat(b), OfNat(r), int_modeq_of_nat_mod(a, r, m, Refl()), int_modeq_of_nat_mod(b, r, m, h));
+    let env := atom_env(atoms);
+    catom_modeq(atoms, dm, ea, eb, move_mod(m, int_eval(ea, env), int_eval(eb, env), OfNat(a), OfNat(b), ha, hb, g))
+}
+
+theorem nonpos_scale(c: ℕ, x: Int): ile(x, OfNat(0)) → ile(engine_imul(OfNat(c), x), OfNat(0)) {
+    match x {
+        OfNat(i) => match i {
+            0 =>
+                λ (h: true = true) => transport_le(engine_imul(OfNat(c), OfNat(0)), OfNat(0), int_mul_zero(OfNat(c)), Refl()),
+            j + 1 => λ (h: false = true) => impossible(h),
+        },
+        NegSucc(i) => λ (h: true = true) => nonpos_neg(times(c, Succ(i))),
+    }
+}
+
+theorem cs_zero_below(j, i: ℕ, h: j <= 0): j < Succ(i) { omega() }
+
+theorem nonpos_sum(x, y: Int): ile(x, OfNat(0)) → ile(y, OfNat(0)) → ile(engine_iadd(x, y), OfNat(0)) {
+    match x {
+        OfNat(i) => match i {
+            0 =>
+                λ (h: true = true, g: ile(y, OfNat(0))) => transport_le(engine_iadd(OfNat(0), y), y, int_zero_add(y), g),
+            j + 1 => λ (h: false = true) => impossible(h),
+        },
+        NegSucc(i) => match y {
+            OfNat(j) =>
+                λ (h: true = true, g: leb(j, 0)) => diff_nonpos(j, Succ(i), leb_intro(j, Succ(i), cert_weak(j, Succ(i), cs_zero_below(j, i, nat_le_of_leb_true(j, 0, g))))),
+            NegSucc(j) => λ (h: true = true, g: true = true) => Refl(),
+        },
+    }
+}
+
+theorem int_le_zero_comb(c1, c2: ℕ, x1, x2: Int, h1: ile(x1, OfNat(0)), h2: ile(x2, OfNat(0))):
+    ile(engine_iadd(engine_imul(OfNat(c1), x1), engine_imul(OfNat(c2), x2)), OfNat(0))
+{
+    nonpos_sum(engine_imul(OfNat(c1), x1), engine_imul(OfNat(c2), x2), nonpos_scale(c1, x1, h1), nonpos_scale(c2, x2, h2))
+}
+
+theorem le_of_diff(i, j: ℕ): ile(diff(i, j), OfNat(0)) → leb(i, j) {
+    match i generalizing (j) {
+        0 => λ (h: ile(diff(0, j), OfNat(0))) => Refl(),
+        a + 1 with (ih) => match j {
+            0 => λ (h: false = true) => impossible(h),
+            b + 1 => ih(b),
+        },
+    }
+}
+
+theorem le_of_sub(a, b: Int): ile(engine_iadd(a, ineg(b)), OfNat(0)) → ile(a, b) {
+    match a {
+        OfNat(i) => match b {
+            OfNat(j) => match j {
+                0 =>
+                    λ (h: ile(engine_iadd(OfNat(i), OfNat(0)), OfNat(0))) => transport_le(OfNat(i), engine_iadd(OfNat(i), OfNat(0)), int_right_zero(OfNat(i)), h),
+                k + 1 => le_of_diff(i, Succ(k)),
+            },
+            NegSucc(j) => match i {
+                0 => λ (h: false = true) => impossible(h),
+                k + 1 => λ (h: false = true) => impossible(h),
+            },
+        },
+        NegSucc(i) => match b {
+            OfNat(j) => λ (h: ile(engine_iadd(NegSucc(i), ineg(OfNat(j))), OfNat(0))) => Refl(),
+            NegSucc(j) => le_of_diff(Succ(j), Succ(i)),
+        },
+    }
+}
+
+theorem difference_eq(x, y, z: Int, h: engine_iadd(y, z) = x): z = engine_iadd(x, ineg(y)) {
+    int_sub_eq_of_add(z, y, x, add_comm_int(z, y).trans(h))
+}
+
+theorem int_add_lt_mono_l(a, b, c: Int, h: ile(b, a) = false): ile(engine_iadd(c, b), engine_iadd(c, a)) = false {
+    let x := engine_iadd(c, b);
+    let y := engine_iadd(c, a);
+    let z := engine_iadd(b, ineg(a));
+    let g := add_assoc_int(c, a, z).trans(cong(engine_iadd(c), engine_iadd(a, z), b, restore_difference(a, b)));
+    force_false(ile(x, y), λ (p: ile(x, y)) => impossible(h.symm.trans(le_of_sub(b, a, transport_le(z, engine_iadd(x, ineg(y)), difference_eq(x, y, z, g), int_sub_le_zero(x, y, p))))))
+}
+
+theorem unscale_nonpos(k, x: Int): ile(k, OfNat(0)) = false → ile(engine_imul(k, x), OfNat(0)) → ile(x, OfNat(0)) {
+    match k {
+        NegSucc(i) => λ (h: true = false) => impossible(h),
+        OfNat(i) => match i {
+            0 => λ (h: true = false) => impossible(h),
+            j + 1 => match x {
+                NegSucc(r) => λ (h: false = false, g: ile(engine_imul(OfNat(Succ(j)), NegSucc(r)), OfNat(0))) => Refl(),
+                OfNat(n) => match n {
+                    0 => λ (h: false = false, g: ile(engine_imul(OfNat(Succ(j)), OfNat(0)), OfNat(0))) => Refl(),
+                    r + 1 => λ (h: false = false, g: false = true) => impossible(g),
+                },
+            },
+        },
+    }
+}
+
+theorem int_mul_le_cancel_pos_l(
+    k, a, b: Int,
+    hk: ile(k, OfNat(0)) = false,
+    h: ile(engine_imul(k, a), engine_imul(k, b)),
+): ile(a, b) {
+    let x := engine_imul(k, a);
+    let y := engine_imul(k, b);
+    let z := engine_iadd(a, ineg(b));
+    let w := engine_imul(k, z);
+    let g :=
+        int_cong(engine_iadd, y, w, engine_imul(b, k), engine_imul(z, k), mul_comm_int(k, b), mul_comm_int(k, z)).trans(distrib_int(b, z, k).symm.trans(cong(λ (i: Int) => engine_imul(i, k), engine_iadd(b, z), a, restore_difference(b, a)).trans(mul_comm_int(a, k))));
+    le_of_sub(a, b, unscale_nonpos(k, z, hk, transport_le(w, engine_iadd(x, ineg(y)), difference_eq(x, y, w, g), int_sub_le_zero(x, y, h))))
+}
+
+theorem factor_exact(x: Int, dm: ℕ, h: divides(dm, x)): x = engine_imul(OfNat(Succ(dm)), quotient(x, dm)) {
+    let p := exact_division(x, dm, h);
+    let d := OfNat(Succ(dm));
+    let q := p.quotient;
+    let z := engine_imul(q, d);
+    p.reconstruct.trans(int_zero_add(z)).trans(mul_comm_int(q, d))
+}
+
+fn DivValid(dm: ℕ, ts: List<CTerm>, env: ℕ → Int, result: Option<List<CTerm>>) → Sort {
+    match result {
+        None => Unit,
+        Some(qs) => terms_eval(ts, env) = engine_imul(OfNat(Succ(dm)), terms_eval(qs, env)),
+    }
+}
+
+theorem factor_terms(
+    dm: ℕ, t: CTerm, ts, rs: List<CTerm>, env: ℕ → Int,
+    h: divides(dm, t.coeff),
+    g: terms_eval(ts, env) = engine_imul(OfNat(Succ(dm)), terms_eval(rs, env)),
+): DivValid(dm, [t, ..ts], env, push_quotient(dm, t, Some(rs), true)) {
+    let d := OfNat(Succ(dm));
+    let q := quotient(t.coeff, dm);
+    let x := env(t.var);
+    let a := engine_imul(q, x);
+    let b := terms_eval(rs, env);
+    let r := keep_term(izero(q), q, t.var, rs);
+    let k :=
+        cong(λ (v: Int) => engine_imul(v, x), t.coeff, engine_imul(d, q), factor_exact(t.coeff, dm, h)).trans(mul_assoc_int(d, q, x));
+    let l := keep_eval(izero(q), q, t.var, rs, env, Refl());
+    int_cong(engine_iadd, engine_imul(t.coeff, x), terms_eval(ts, env), engine_imul(d, a), engine_imul(d, b), k, g).trans(mul_sum(d, a, b).trans(cong(engine_imul(d), engine_iadd(a, b), terms_eval(r, env), l)))
+}
+
+theorem div_cons(dm: ℕ, t: CTerm, ts: List<CTerm>, env: ℕ → Int, tail: Option<List<CTerm>>, ok: Bool):
+    divides(dm, t.coeff) = ok
+        → DivValid(dm, ts, env, tail)
+        → DivValid(dm, [t, ..ts], env, push_quotient(dm, t, tail, ok))
+{
+    match ok {
+        false => λ (h: divides(dm, t.coeff) = false, g: DivValid(dm, ts, env, tail)) => Triv,
+        true => match tail {
+            None => λ (h: divides(dm, t.coeff), g: Unit) => Triv,
+            Some(rs) => factor_terms(dm, t, ts, rs, env),
+        },
+    }
+}
+
+theorem div_valid_all(dm: ℕ, ts: List<CTerm>, env: ℕ → Int): DivValid(dm, ts, env, terms_div_pos(dm, ts)) {
+    match ts {
+        [] => int_mul_zero(OfNat(Succ(dm))),
+        [t, ..rest] with (ih) => div_cons(dm, t, rest, env, terms_div_pos(dm, rest), divides(dm, t.coeff), Refl(), ih),
+    }
+}
+
+theorem terms_div_pos_sound(
+    dm: ℕ, ts, qs: List<CTerm>, env: ℕ → Int,
+    h: terms_div_pos(dm, ts) = Some(qs),
+): terms_eval(ts, env) = engine_imul(OfNat(Succ(dm)), terms_eval(qs, env)) {
+    have v: DivValid(dm, ts, env, Some(qs)) := { rw(-h); div_valid_all(dm, ts, env) };
+    v
+}
+
+// A positive remainder forces the scaled summand to be strictly negative.
+theorem round_positive(dm: ℕ, x: Int, r: ℕ):
+    ile(engine_iadd(engine_imul(OfNat(Succ(dm)), x), OfNat(Succ(r))), OfNat(0))
+        → ile(engine_iadd(x, OfNat(1)), OfNat(0))
+{
+    match x {
+        OfNat(i) => match i {
+            0 => λ (h: ile(engine_iadd(engine_imul(OfNat(Succ(dm)), OfNat(0)), OfNat(Succ(r))), OfNat(0))) => {
+                let z := engine_imul(OfNat(Succ(dm)), OfNat(0));
+                let y := OfNat(Succ(r));
+                let g :=
+                    cong(λ (u: Int) => engine_iadd(u, y), z, OfNat(0), int_mul_zero(OfNat(Succ(dm)))).trans(int_zero_add(y));
+                impossible(transport_le(y, engine_iadd(z, y), g, h))
+            },
+            i0 + 1 => λ (h: false = true) => impossible(h),
+        },
+        NegSucc(i) =>
+            λ (h: ile(engine_iadd(engine_imul(OfNat(Succ(dm)), NegSucc(i)), OfNat(Succ(r))), OfNat(0))) => nonpos_neg(i),
+    }
+}
+
+theorem scaled_round(dm: ℕ, x: Int, r: ℕ):
+    ile(engine_iadd(engine_imul(OfNat(Succ(dm)), x), OfNat(r)), OfNat(0))
+        → ile(choose(same(r, 0), x, engine_iadd(x, OfNat(1))), OfNat(0))
+{
+    let d := OfNat(Succ(dm));
+    let z := engine_imul(d, x);
+    match r {
+        0 =>
+            λ (h: ile(engine_iadd(z, OfNat(0)), OfNat(0))) => unscale_nonpos(d, x, Refl(), transport_le(z, engine_iadd(z, OfNat(0)), int_right_zero(z), h)),
+        i + 1 => round_positive(dm, x, i),
+    }
+}
+
+theorem round_sum(a, b: Int, t: Bool):
+    engine_iadd(a, choose(t, b, engine_iadd(b, OfNat(1)))) = choose(t, engine_iadd(a, b), engine_iadd(engine_iadd(a, b), OfNat(1)))
+{
+    match t {
+        true => Refl(),
+        false => add_assoc_int(a, b, OfNat(1)),
+    }
+}
+
+theorem scale_split(d, a, b, r: Int):
+    engine_iadd(engine_imul(d, engine_iadd(a, b)), r) = engine_iadd(engine_imul(d, a), engine_iadd(engine_imul(d, b), r))
+{
+    let u := engine_imul(d, a);
+    let v := engine_imul(d, b);
+    cong(λ (x: Int) => engine_iadd(x, r), engine_imul(d, engine_iadd(a, b)), engine_iadd(u, v), mul_sum(d, a, b)).trans(add_assoc_int(u, v, r))
+}
+
+theorem gcd_cut_sound(
+    dm: ℕ, Q, c: Int,
+    h: ile(engine_iadd(engine_imul(OfNat(Succ(dm)), Q), c), OfNat(0)),
+): ile(engine_iadd(Q, ceil_div_pos(c, dm)), OfNat(0)) {
+    let d := OfNat(Succ(dm));
+    let q := quotient(c, dm);
+    let r := residue(c, dm);
+    let y := OfNat(r);
+    let v := engine_imul(d, q);
+    let u := engine_imul(d, Q);
+    let x := engine_iadd(Q, q);
+    let t := same(r, 0);
+    let g :=
+        restore_int(c, dm).trans(cong(engine_iadd(y), engine_imul(q, d), v, mul_comm_int(q, d)).trans(add_comm_int(y, v)));
+    let k := scale_split(d, Q, q, y).trans(cong(engine_iadd(u), engine_iadd(v, y), c, g));
+    let p := scaled_round(dm, x, r, transport_le(engine_iadd(engine_imul(d, x), y), engine_iadd(u, c), k, h));
+    transport_le(engine_iadd(Q, ceil_div_pos(c, dm)), choose(t, x, engine_iadd(x, OfNat(1))), round_sum(Q, q, t), p)
+}
+
+theorem replace_below(
+    u, c, v: Int,
+    h: ile(engine_iadd(u, c), OfNat(0)),
+    g: ile(v, c),
+): ile(engine_iadd(u, v), OfNat(0)) {
+    let z := engine_iadd(v, ineg(c));
+    let a := engine_iadd(u, c);
+    let e := add_assoc_int(u, c, z).trans(cong(engine_iadd(u), engine_iadd(c, z), v, restore_difference(c, v)));
+    transport_le(engine_iadd(u, v), engine_iadd(a, z), e, nonpos_sum(a, z, h, int_sub_le_zero(v, c, g)))
+}
+
+theorem gcd_cut_witness_sound(
+    dm: ℕ, Q, c, k: Int,
+    h: ile(engine_iadd(engine_imul(OfNat(Succ(dm)), Q), c), OfNat(0)),
+    hw: ile(engine_iadd(engine_imul(OfNat(Succ(dm)), engine_iadd(k, NegSucc(0))), OfNat(1)), c),
+): ile(engine_iadd(Q, k), OfNat(0)) {
+    let d := OfNat(Succ(dm));
+    let one := OfNat(1);
+    let q := engine_iadd(k, NegSucc(0));
+    let x := engine_iadd(Q, q);
+    let u := engine_imul(d, Q);
+    let v := engine_iadd(engine_imul(d, q), one);
+    let p :=
+        round_positive(dm, x, 0, transport_le(engine_iadd(engine_imul(d, x), one), engine_iadd(u, v), scale_split(d, Q, q, one), replace_below(u, c, v, h, hw)));
+    let g := add_comm_int(q, one).trans(restore_difference(one, k));
+    let e := add_assoc_int(Q, q, one).trans(cong(engine_iadd(Q), engine_iadd(q, one), k, g));
+    transport_le(engine_iadd(Q, k), engine_iadd(x, one), e, p)
+}
+
+theorem negative_nat_zero(r, n: ℕ): OfNat(r) = engine_negative(n) → r = 0 {
+    match n {
+        0 => λ (h: OfNat(r) = OfNat(0)) => int_of_nat_inj(r, 0, h),
+        i + 1 =>
+            λ (h: OfNat(r) = NegSucc(i)) => impossible(cong(λ (x: Int) => ile(OfNat(0), x), NegSucc(i), OfNat(r), h)),
+    }
+}
+
+theorem larger_multiple(d, r, t: ℕ, h: r < Succ(d), g: r = Succ(d) + t): False { omega() }
+
+theorem small_multiple(d, r: ℕ, z: Int, h: r < Succ(d)): OfNat(r) = engine_imul(z, OfNat(Succ(d))) → r = 0 {
+    match z {
+        NegSucc(i) => negative_nat_zero(r, times(Succ(i), Succ(d))),
+        OfNat(i) => match i {
+            0 => λ (g: OfNat(r) = OfNat(0)) => int_of_nat_inj(r, 0, g),
+            j + 1 => λ (g: OfNat(r) = OfNat(plus(Succ(d), times(j, Succ(d))))) => {
+                let t := times(j, Succ(d));
+                let e := int_of_nat_inj(r, plus(Succ(d), t), g).trans(nat_sum(Succ(d), t));
+                ElimEmpty(λ (u: False) => r = 0, larger_multiple(d, r, t, h, e))
+            },
+        },
+    }
+}
+
+theorem int_mod_mul_zero(dm: ℕ, k: Int): residue(engine_imul(OfNat(Succ(dm)), k), dm) = 0 {
+    let d := OfNat(Succ(dm));
+    let x := engine_imul(d, k);
+    let q := quotient(x, dm);
+    let r := residue(x, dm);
+    let y := engine_imul(q, d);
+    let z := engine_iadd(k, ineg(q));
+    let v := engine_imul(z, d);
+    let a := add_comm_int(y, OfNat(r)).trans(restore_int(x, dm).symm);
+    let b :=
+        distrib_int(q, z, d).symm.trans(cong(λ (u: Int) => engine_imul(u, d), engine_iadd(q, z), k, restore_difference(q, k)).trans(mul_comm_int(k, d)));
+    small_multiple(dm, r, z, residue_lt(x, dm), difference_eq(x, y, OfNat(r), a).trans(difference_eq(x, y, v, b).symm))
+}
+
+theorem room_for_borrow(m, a, b: ℕ, h: b < m): b <= m + a { omega() }
+
+theorem balance_sub(m, a, b: ℕ, t: Bool, h: b < m):
+    leb(b, a) = t → (choose(t, sub(a, b), sub(m + a, b)) + b = a) ∨ (choose(t, sub(a, b), sub(m + a, b)) + b = m + a)
+{
+    match t {
+        true => λ (e: leb(b, a)) => Inl(sub_cancel(a, b, e)),
+        false =>
+            λ (e: leb(b, a) = false) => Inr(sub_cancel(m + a, b, leb_intro(b, m + a, room_for_borrow(m, a, b, h)))),
+    }
+}
+
+theorem word_balance(w, dm, a, b: ℕ, hd: Succ(dm) = word_modulus(w), hb: b < word_modulus(w)):
+    (engine_iadd(OfNat(b), OfNat(word_sub(w, a, b))) = OfNat(a))
+        ∨ (engine_iadd(OfNat(b), OfNat(word_sub(w, a, b))) = engine_iadd(OfNat(Succ(dm)), OfNat(a)))
+{
+    let m := word_modulus(w);
+    let s := word_sub(w, a, b);
+    let inj := λ (n: ℕ) => OfNat(n);
+    let p := nat_sum(b, s).trans(natural_comm(b, s));
+    match balance_sub(m, a, b, leb(b, a), hb, Refl()) {
+        Inl(g) => Inl(cong(inj, plus(b, s), a, p.trans(g))),
+        Inr(g) => {
+            let k := nat_sum(Succ(dm), a).trans(cong(λ (n: ℕ) => n + a, Succ(dm), m, hd));
+            Inr(cong(inj, plus(b, s), plus(Succ(dm), a), p.trans(g).trans(k.symm)))
+        },
+    }
+}
+
+theorem wrap_witness(
+    m: ℕ, a, b, r: Int,
+    h: (engine_iadd(b, r) = a) ∨ (engine_iadd(b, r) = engine_iadd(OfNat(m), a)),
+): ModWitness(m, engine_iadd(a, ineg(b)), r) {
+    let d := OfNat(m);
+    let x := engine_iadd(a, ineg(b));
+    match h {
+        Inl(g) => {
+            let y := engine_iadd(r, engine_imul(OfNat(0), d));
+            let z := cong(engine_iadd(r), engine_imul(OfNat(0), d), OfNat(0), int_zero_mul(d)).trans(int_right_zero(r));
+            ModWitness::mk(OfNat(0), difference_eq(a, b, r, g).symm.trans(z.symm))
+        },
+        Inr(g) => {
+            let t := engine_imul(NegSucc(0), d);
+            let y := engine_iadd(r, t);
+            let p :=
+                add_assoc_int(b, r, t).symm.trans(int_cong(engine_iadd, engine_iadd(b, r), t, engine_iadd(d, a), ineg(d), g, int_neg_one_mul(d)));
+            let q := add_assoc_int(d, a, ineg(d)).trans(restore_difference(d, a));
+            ModWitness::mk(NegSucc(0), difference_eq(a, b, y, p.trans(q)))
+        },
+    }
+}
+
+theorem catom_bv_sub_dvd(
+    atoms: List<Int>, w, dm, a, b: ℕ, er, ea, eb: IExpr,
+    hd: Succ(dm) = word_modulus(w),
+    bound: b < word_modulus(w),
+    hr: int_eval(er, atom_env(atoms)) = OfNat(word_sub(w, a, b)),
+    ha: int_eval(ea, atom_env(atoms)) = OfNat(a),
+    hb: int_eval(eb, atom_env(atoms)) = OfNat(b),
+): engine_denote(CDvd(Succ(dm), to_poly(ISub(ISub(ea, eb), er))), atom_env(atoms)) {
+    let env := atom_env(atoms);
+    let r := OfNat(word_sub(w, a, b));
+    let x := engine_iadd(OfNat(a), ineg(OfNat(b)));
+    let p := wrap_witness(Succ(dm), OfNat(a), OfNat(b), r, word_balance(w, dm, a, b, hd, bound));
+    let g :=
+        int_cong(engine_iadd, int_eval(ea, env), ineg(int_eval(eb, env)), OfNat(a), ineg(OfNat(b)), ha, cong(ineg, int_eval(eb, env), OfNat(b), hb));
+    catom_modeq(atoms, dm, ISub(ea, eb), er, move_mod(Succ(dm), int_eval(ISub(ea, eb), env), int_eval(er, env), x, r, g, hr, p))
+}
+
+theorem catom_bv_neg_dvd(
+    atoms: List<Int>, w, dm, a: ℕ, er, ea: IExpr,
+    hd: Succ(dm) = word_modulus(w),
+    bound: a < word_modulus(w),
+    hr: int_eval(er, atom_env(atoms)) = OfNat(word_sub(w, 0, a)),
+    ha: int_eval(ea, atom_env(atoms)) = OfNat(a),
+): engine_denote(CDvd(Succ(dm), to_poly(IAdd(ea, er))), atom_env(atoms)) {
+    let env := atom_env(atoms);
+    let e := IAdd(ea, er);
+    let x := linear_eval(to_poly(e), env);
+    let d := OfNat(Succ(dm));
+    let r := OfNat(word_sub(w, 0, a));
+    let y := engine_iadd(OfNat(a), r);
+    let g :=
+        eval_to_poly(e, env).trans(int_cong(engine_iadd, int_eval(ea, env), int_eval(er, env), OfNat(a), r, ha, hr));
+    match word_balance(w, dm, 0, a, hd, bound) {
+        Inl(h) => dvd_evidence(dm, x, OfNat(0), g.trans(h).trans(int_mul_zero(d).symm)),
+        Inr(h) => dvd_evidence(dm, x, OfNat(1), g.trans(h.trans(int_right_zero(d))).trans(int_mul_one(d).symm)),
+    }
+}
+
+// Little-endian words. Missing high bits are zero, so AND can stop at
+// the shorter input. The numeral 2^k - 1 is k consecutive set bits.
+fn bit_n(b: Bool) → ℕ { choose(b, 1, 0) }
+
+fn bits_n(a: List<Bool>) → ℕ {
+    match a {
+        [] => 0,
+        [b, ..t] with (v) => bit_n(b) + (v + v),
+    }
+}
+
+fn mask_bits(k: ℕ) → List<Bool> {
+    match k {
+        0 => [],
+        i + 1 with (m) => [true, ..m],
+    }
+}
+
+fn bit_and(a, b: List<Bool>) → List<Bool> {
+    match b generalizing (a) {
+        [] => [],
+        [y, ..ys] with (ih) => match a {
+            [] => [],
+            [x, ..xs] => [both(y, x), ..ih(xs)],
+        },
+    }
+}
+
+theorem mask_numeral(k: ℕ): bits_n(mask_bits(k)) = word_ones(k) {
+    match k {
+        0 => Refl(),
+        i + 1 with (ih) => cong(λ (v: ℕ) => Succ(v + v), bits_n(mask_bits(i)), word_ones(i), ih),
+    }
+}
+
+theorem rem_next(r, q, d: ℕ, b: Bool): choose(b, (Succ(q), 0), (q, Succ(r))).snd = choose(b, 0, Succ(r)) {
+    match b {
+        true => Refl(),
+        false => Refl(),
+    }
+}
+
+fn next_rem(d, r: ℕ) → ℕ { choose(same(Succ(r), d), 0, Succ(r)) }
+
+theorem rem_succ(n, d: ℕ): engine_divmod(Succ(n), d).snd = next_rem(d, engine_divmod(n, d).snd) {
+    let p := engine_divmod(n, d);
+    rem_next(p.snd, p.fst, d, same(Succ(p.snd), d))
+}
+
+theorem rem_period(n, d: ℕ): engine_divmod(n + Succ(d), Succ(d)).snd = engine_divmod(n, Succ(d)).snd {
+    let m := Succ(d);
+    match n {
+        0 =>
+            rem_succ(d, m).trans(cong(next_rem(m), engine_divmod(d, m).snd, d, mod_small(d, m, cert_refl(m))).trans(cong(λ (b: Bool) => choose(b, 0, m), same(m, m), true, same_self(m)))),
+        i + 1 with (ih) =>
+            rem_succ(i + m, m).trans(cong(next_rem(m), engine_divmod(i + m, m).snd, engine_divmod(i, m).snd, ih).trans(rem_succ(i, m).symm)),
+    }
+}
+
+theorem rem_arrange(r, q, m: ℕ): r + (m + q) = (r + q) + m { ring() }
+
+theorem rem_multiple(r, q, d: ℕ, h: r < Succ(d)): engine_divmod(r + times(q, Succ(d)), Succ(d)).snd = r {
+    let m := Succ(d);
+    match q {
+        0 => cong(λ (x: ℕ) => engine_divmod(x, m).snd, r + 0, r, natural_comm(r, 0)).trans(mod_small(r, m, h)),
+        i + 1 with (ih) => {
+            let u := times(i, m);
+            let e := cong(λ (v: ℕ) => r + v, plus(m, u), m + u, nat_sum(m, u)).trans(rem_arrange(r, u, m));
+            cong(λ (x: ℕ) => engine_divmod(x, m).snd, r + plus(m, u), (r + u) + m, e).trans(rem_period(r + u, d).trans(ih))
+        },
+    }
+}
+
+theorem digit_zero(r, m: ℕ, h: r < m): r + r < m + m { omega() }
+
+theorem digit_one(r, m: ℕ, h: r < m): Succ(r + r) < m + m { omega() }
+
+theorem digit_bound(b: Bool, r, m: ℕ, h: r < m): bit_n(b) + (r + r) < m + m {
+    match b {
+        true => digit_one(r, m, h),
+        false => digit_zero(r, m, h),
+    }
+}
+
+theorem double_arrange(b, r, t: ℕ): b + ((r + t) + (r + t)) = (b + (r + r)) + (t + t) { ring() }
+
+theorem double_swap(m, t: ℕ): (m + t) + (m + t) = (m + m) + (t + t) { ring() }
+
+theorem times_double(q, m: ℕ): times(q, m) + times(q, m) = times(q, m + m) {
+    match q {
+        0 => Refl(),
+        i + 1 with (ih) => {
+            let t := times(i, m);
+            let u := times(i, m + m);
+            let a := plus(m, t);
+            cong(λ (v: ℕ) => v + v, a, m + t, nat_sum(m, t)).trans(double_swap(m, t).trans(cong(λ (v: ℕ) => (m + m) + v, t + t, u, ih).trans(nat_sum(m + m, u))))
+        },
+    }
+}
+
+theorem double_rem(b: Bool, n, d: ℕ):
+    engine_divmod(bit_n(b) + (n + n), Succ(d) + Succ(d)).snd = bit_n(b) + (engine_divmod(n, Succ(d)).snd + engine_divmod(n, Succ(d)).snd)
+{
+    let m := Succ(d);
+    let p := engine_divmod(n, m);
+    let q := p.fst;
+    let r := p.snd;
+    let x := bit_n(b);
+    let a := x + (r + r);
+    let u := times(q, m);
+    let v := times(q, m + m);
+    let t := restore_nat(n, m).symm.trans(nat_sum(r, u));
+    let e := cong(λ (z: ℕ) => x + (z + z), n, r + u, t).trans(double_arrange(x, r, u));
+    let f := e.trans(cong(λ (z: ℕ) => a + z, u + u, v, times_double(q, m)));
+    cong(λ (z: ℕ) => engine_divmod(z, m + m).snd, x + (n + n), a + v, f).trans(rem_multiple(a, q, d + m, digit_bound(b, r, m, remainder_lt(n, d))))
+}
+
+theorem mod_one(n: ℕ): engine_divmod(n, 1).snd = 0 {
+    match n {
+        0 => Refl(),
+        i + 1 with (ih) => rem_succ(i, 1).trans(cong(next_rem(1), engine_divmod(i, 1).snd, 0, ih)),
+    }
+}
+
+theorem modulus_succ(k: ℕ): Succ(word_ones(k)) = word_modulus(k) {
+    natural_comm(1, word_ones(k)).trans(bv_all_ones_to_nat_succ(k))
+}
+
+theorem digit_rem(b: Bool, n, m: ℕ):
+    Succ(engine_pred(m)) = m
+        → engine_divmod(bit_n(b) + (n + n), m + m).snd = bit_n(b) + (engine_divmod(n, m).snd + engine_divmod(n, m).snd)
+{
+    match m {
+        0 => λ (h: 1 = 0) => impossible(cong(λ (x: ℕ) => same(x, 0), 1, 0, h)),
+        d + 1 => λ (h: Succ(d) = Succ(d)) => double_rem(b, n, d),
+    }
+}
+
+theorem pred_mod(k: ℕ): Succ(engine_pred(word_modulus(k))) = word_modulus(k) {
+    cong(λ (z: ℕ) => Succ(z), engine_pred(word_modulus(k)), word_ones(k), bv_all_ones_to_nat(k)).trans(modulus_succ(k))
+}
+
+theorem bv_to_nat_band_mask_of_nat(k: ℕ, a: List<Bool>): bits_n(bit_and(a, mask_bits(k))) = word_of_nat(k, bits_n(a)) {
+    match k generalizing (a) {
+        0 => mod_one(bits_n(a)),
+        i + 1 with (ih) => match a {
+            [] => Refl(),
+            [b, ..t] => {
+                let n := bits_n(t);
+                let r := word_of_nat(i, n);
+                let x := bits_n(bit_and(t, mask_bits(i)));
+                let y := word_of_nat(Succ(i), bit_n(b) + (n + n));
+                cong(λ (v: ℕ) => bit_n(b) + (v + v), x, r, ih(t)).trans(digit_rem(b, n, word_modulus(i), pred_mod(i)).symm)
+            },
+        },
+    }
+}
+
+// The high operand is the retained portion of the input after truncation.
+// The argument works for any length of that portion, including zero.
+fn shl_bits(k: ℕ, a: List<Bool>) → List<Bool> {
+    match k {
+        0 => a,
+        i + 1 with (ih) => [false, ..ih],
+    }
+}
+
+fn bit_or(b, a: List<Bool>) → List<Bool> {
+    match b generalizing (a) {
+        [] => a,
+        [y, ..ys] with (ih) => match a {
+            [] => [y, ..ys],
+            [x, ..xs] => [either(y, x), ..ih(xs)],
+        },
+    }
+}
+
+theorem no_low_one(n: ℕ, h: Succ(n + n) < 1): False { omega() }
+
+theorem zero_tail(n: ℕ, h: 0 + (n + n) < 1): n < 1 { omega() }
+
+theorem bits_tail(t: List<Bool>, h: bits_n([false, ..t]) < 1): bits_n(t) < 1 { zero_tail(bits_n(t), h) }
+
+theorem or_false_bit(y: Bool): either(y, false) = y {
+    match y {
+        true => Refl(),
+        false => Refl(),
+    }
+}
+
+theorem or_join(z, r, u: ℕ): z + ((r + u) + (r + u)) = (r + r) + (z + (u + u)) { ring() }
+
+theorem or_join_shift(x, r, s: ℕ): x + ((r + s) + (r + s)) = (x + (r + r)) + (s + s) { ring() }
+
+theorem zero_or_cons(
+    t, s: List<Bool>, x: Bool,
+    ih: bits_n(t) < 1 → bits_n(bit_or(t, s)) = bits_n(t) + bits_n(s),
+    h: bits_n([false, ..t]) < 1,
+): bits_n(bit_or([false, ..t], [x, ..s])) = bits_n([false, ..t]) + bits_n([x, ..s]) {
+    let e := ih(bits_tail(t, h));
+    let r := bits_n(t);
+    let u := bits_n(s);
+    let v := bits_n(bit_or(t, s));
+    let z := bit_n(x);
+    let f := or_join(z, r, u);
+    cong(λ (i: ℕ) => z + (i + i), v, r + u, e).trans(f)
+}
+
+theorem zero_or_step(
+    y: Bool, t, a: List<Bool>,
+    ih: (s: List<Bool>) → bits_n(t) < 1 → bits_n(bit_or(t, s)) = bits_n(t) + bits_n(s),
+): bits_n([y, ..t]) < 1 → bits_n(bit_or([y, ..t], a)) = bits_n([y, ..t]) + bits_n(a) {
+    match y {
+        true =>
+            λ (h: Succ(bits_n(t) + bits_n(t)) < 1) => ElimEmpty(λ (e: False) => bits_n(bit_or([true, ..t], a)) = bits_n([true, ..t]) + bits_n(a), no_low_one(bits_n(t), h)),
+        false => match a {
+            [] => λ (h: bits_n(t) + bits_n(t) < 1) => natural_comm(0, bits_n(t) + bits_n(t)),
+            [x, ..s] => zero_or_cons(t, s, x, ih(s)),
+        },
+    }
+}
+
+theorem zero_or(b, a: List<Bool>): bits_n(b) < 1 → bits_n(bit_or(b, a)) = bits_n(b) + bits_n(a) {
+    match b generalizing (a) {
+        [] => λ (h: 0 < 1) => Refl(),
+        [y, ..t] with (ih) => zero_or_step(y, t, a, ih),
+    }
+}
+
+theorem tail_below(x, r, m: ℕ, h: x + (r + r) < m + m): r < m { omega() }
+
+theorem shifted_sum(k: ℕ, a, b: List<Bool>):
+    bits_n(b) < word_modulus(k) → bits_n(bit_or(b, shl_bits(k, a))) = bits_n(b) + bits_n(shl_bits(k, a))
+{
+    match k generalizing (b) {
+        0 => zero_or(b, a),
+        i + 1 with (ih) => match b {
+            [] => λ (h: 0 < word_modulus(Succ(i))) => Refl(),
+            [y, ..t] => λ (h: bits_n([y, ..t]) < word_modulus(Succ(i))) => {
+                let x := bit_n(y);
+                let r := bits_n(t);
+                let s := bits_n(shl_bits(i, a));
+                let v := bits_n(bit_or(t, shl_bits(i, a)));
+                let e := ih(t, tail_below(x, r, word_modulus(i), h));
+                let f := or_join_shift(x, r, s);
+                let g := cong(λ (z: Bool) => bit_n(z) + (v + v), either(y, false), y, or_false_bit(y));
+                g.trans(cong(λ (n: ℕ) => x + (n + n), v, r + s, e).trans(f))
+            },
+        },
+    }
+}
+
+// In an e+k bit word the top k input bits fall off during the shift.
+theorem bv_shl_bor_or_comm(k, e: ℕ, input, b: List<Bool>):
+    (word_modulus(k) <= bits_n(b))
+        ∨ (bits_n(bit_or(b, shl_bits(k, bit_and(input, mask_bits(e))))) = bits_n(b) + bits_n(shl_bits(k, bit_and(input, mask_bits(e)))))
+{
+    let a := bit_and(input, mask_bits(e));
+    let m := word_modulus(k);
+    let n := bits_n(b);
+    bool_split_goal::<(m <= n) ∨ (bits_n(bit_or(b, shl_bits(k, a))) = n + bits_n(shl_bits(k, a)))>(leb(m, n), λ (h: leb(m, n)) => Inl(nat_le_of_leb_true(m, n, h)), λ (h: leb(m, n) = false) => Inr(shifted_sum(k, a, b, nat_lt_of_leb_false(m, n, h))))
+}

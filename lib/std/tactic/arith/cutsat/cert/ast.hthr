@@ -1,0 +1,784 @@
+import std::tactic::arith::arithmetic;
+
+// Laws of `Int` with the operations that the checker computes with.
+theorem int_cong(f: Int → Int → Int, x, y, u, v: Int, h: x = u, g: y = v): f(x, y) = f(u, v) {
+    cong(λ (z: Int) => f(z, y), x, u, h).trans(cong(f(u), y, v, g))
+}
+
+theorem int_right_zero(x: Int): engine_iadd(x, OfNat(0)) = x { add_comm_int(x, OfNat(0)).trans(int_zero_add(x)) }
+
+theorem dropped_term(x, y: Int): y = engine_iadd(engine_imul(OfNat(0), x), y) {
+    cong(λ (z: Int) => engine_iadd(z, y), engine_imul(OfNat(0), x), OfNat(0), int_zero_mul(x)).trans(int_zero_add(y))
+}
+
+theorem engine_add_left_comm(x, y, z: Int): engine_iadd(x, engine_iadd(y, z)) = engine_iadd(y, engine_iadd(x, z)) {
+    calc {
+        engine_iadd(x, engine_iadd(y, z)) = engine_iadd(engine_iadd(x, y), z) := by rw(add_assoc_int(x, y, z)),
+        _ = engine_iadd(engine_iadd(y, x), z) := by rw(add_comm_int(x, y)),
+        _ = engine_iadd(y, engine_iadd(x, z)) := add_assoc_int(y, x, z),
+    }
+}
+
+theorem int_add_swap_mid(a, b, c, d: Int):
+    engine_iadd(engine_iadd(a, b), engine_iadd(c, d)) = engine_iadd(engine_iadd(a, c), engine_iadd(b, d))
+{
+    calc {
+        engine_iadd(engine_iadd(a, b), engine_iadd(c, d)) = engine_iadd(a, engine_iadd(b, engine_iadd(c, d))) := add_assoc_int(a, b, engine_iadd(c, d)),
+        _ = engine_iadd(a, engine_iadd(c, engine_iadd(b, d))) := by rw(engine_add_left_comm(b, c, d)),
+        _ = engine_iadd(engine_iadd(a, c), engine_iadd(b, d)) := by rw(add_assoc_int(a, c, engine_iadd(b, d))),
+    }
+}
+
+theorem mul_sum(k, x, y: Int): engine_iadd(engine_imul(k, x), engine_imul(k, y)) = engine_imul(k, engine_iadd(x, y)) {
+    calc {
+        engine_iadd(engine_imul(k, x), engine_imul(k, y)) = engine_iadd(engine_imul(x, k), engine_imul(y, k)) := by rw(mul_comm_int(k, x), mul_comm_int(k, y)),
+        _ = engine_imul(engine_iadd(x, y), k) := by rw(distrib_int(x, y, k)),
+        _ = engine_imul(k, engine_iadd(x, y)) := mul_comm_int(engine_iadd(x, y), k),
+    }
+}
+
+theorem eq_of_sub_zero(x, y: Int, h: engine_iadd(x, ineg(y)) = OfNat(0)): x = y {
+    calc {
+        x = engine_iadd(x, OfNat(0)) := by rw(int_right_zero(x)),
+        _ = engine_iadd(x, engine_iadd(ineg(y), y)) := by rw(add_comm_int(ineg(y), y), engine_sub_self(y)),
+        _ = engine_iadd(engine_iadd(x, ineg(y)), y) := by rw(add_assoc_int(x, ineg(y), y)),
+        _ = engine_iadd(OfNat(0), y) := by rw(h),
+        _ = y := int_zero_add(y),
+    }
+}
+
+struct CTerm {
+    coeff: Int,
+    var: ℕ,
+}
+
+struct CPoly {
+    terms: List<CTerm>,
+    const: Int,
+}
+
+fn terms_eval(ts: List<CTerm>, env: ℕ → Int) → Int {
+    match ts {
+        [] => OfNat(0),
+        [t, ..rest] with (ih) => engine_iadd(engine_imul(t.coeff, env(t.var)), ih),
+    }
+}
+
+fn linear_eval(p: CPoly, env: ℕ → Int) → Int { engine_iadd(terms_eval(p.terms, env), p.const) }
+
+fn is_zero(p: CPoly) → Bool {
+    match p.terms {
+        [] => izero(p.const),
+        [_, .._] => false,
+    }
+}
+
+fn keep_term(z: Bool, c: Int, v: ℕ, t: List<CTerm>) → List<CTerm> {
+    match z {
+        true => t,
+        false => [CTerm::mk(c, v), ..t],
+    }
+}
+
+fn terms_scale_go(k: Int, ts: List<CTerm>) → List<CTerm> {
+    match ts {
+        [] => [],
+        [t, ..rest] with (ih) => {
+            let c := engine_imul(k, t.coeff);
+            keep_term(izero(c), c, t.var, ih)
+        },
+    }
+}
+
+fn terms_scale(k: Int, ts: List<CTerm>) → List<CTerm> { choose(izero(k), [], terms_scale_go(k, ts)) }
+
+fn linear_scale(p: CPoly, k: Int) → CPoly { CPoly::mk(terms_scale(k, p.terms), engine_imul(k, p.const)) }
+
+fn linear_neg(p: CPoly) → CPoly { linear_scale(p, NegSucc(0)) }
+
+fn insert_branch(eq, le: Bool, c: Int, v: ℕ, t: CTerm, rest, rec: List<CTerm>) → List<CTerm> {
+    match eq {
+        true => keep_term(izero(engine_iadd(c, t.coeff)), engine_iadd(c, t.coeff), v, rest),
+        false => choose(le, [CTerm::mk(c, v), t, ..rest], [t, ..rec]),
+    }
+}
+
+fn terms_insert_go(c: Int, v: ℕ, ts: List<CTerm>) → List<CTerm> {
+    match ts {
+        [] => [CTerm::mk(c, v)],
+        [t, ..rest] with (ih) => insert_branch(same(v, t.var), leb(v, t.var), c, v, t, rest, ih),
+    }
+}
+
+fn terms_insert(c: Int, v: ℕ, ts: List<CTerm>) → List<CTerm> { choose(izero(c), ts, terms_insert_go(c, v, ts)) }
+
+fn terms_add(a, b: List<CTerm>) → List<CTerm> {
+    match a {
+        [] => b,
+        [t, ..rest] with (ih) => terms_insert(t.coeff, t.var, ih),
+    }
+}
+
+fn linear_add(p, q: CPoly) → CPoly { CPoly::mk(terms_add(p.terms, q.terms), engine_iadd(p.const, q.const)) }
+
+fn comb(k1: Int, p1: CPoly, k2: Int, p2: CPoly) → CPoly { linear_add(linear_scale(p1, k1), linear_scale(p2, k2)) }
+
+// Divide every variable coefficient in `ts` by `d = Succ(dm) > 0`, returning
+// `None` if any coefficient is not divisible by `d`.
+fn push_quotient(dm: ℕ, t: CTerm, tail: Option<List<CTerm>>, ok: Bool) → Option<List<CTerm>> {
+    match ok {
+        false => None,
+        true => match tail {
+            None => None,
+            Some(rs) => {
+                let q := quotient(t.coeff, dm);
+                Some(keep_term(izero(q), q, t.var, rs))
+            },
+        },
+    }
+}
+
+fn terms_div_pos(dm: ℕ, ts: List<CTerm>) → Option<List<CTerm>> {
+    match ts {
+        [] => Some([]),
+        [t, ..rest] with (ih) => push_quotient(dm, t, ih, divides(dm, t.coeff)),
+    }
+}
+
+// Ceiling division `⌈c / d⌉` for `d = Succ(dm) > 0`: least `q` with `c <= d * q`.
+fn ceil_div_pos(c: Int, dm: ℕ) → Int {
+    let q := quotient(c, dm);
+    choose(divides(dm, c), q, engine_iadd(q, OfNat(1)))
+}
+
+inductive CAtom {
+    CLe(p: CPoly), // p.eval(env) <= 0
+    CEq(p: CPoly), // p.eval(env) := 0
+    CDvd(d: ℕ, p: CPoly), // d > 0 ∧ ∃ k: Int, p.eval(env) := OfNat(d) * k
+    CNe(p: CPoly), // p.eval(env) ≠ 0
+    COrLe(p1: CPoly, p2: CPoly), // p1.eval(env) <= 0 ∨ p2.eval(env) <= 0
+}
+
+inductive CStep {
+    SCombLe(out: ℕ, c1: ℕ, i1: ℕ, c2: ℕ, i2: ℕ),
+    SSubstLe(out: ℕ, i_le: ℕ, k: Int, i_eq: ℕ),
+    SCombEq(out: ℕ, c1: Int, i1: ℕ, c2: Int, i2: ℕ),
+    STightenLe(out: ℕ, d: ℕ, i: ℕ),
+    SDivEq(out: ℕ, d: ℕ, i: ℕ),
+    SAntiSym(out: ℕ, i1: ℕ, i2: ℕ),
+    SEqToLe(out: ℕ, i_eq: ℕ, negate: Bool),
+    SCombDvd(out: ℕ, d: ℕ, c1: Int, i1: ℕ, c2: Int, i2: ℕ),
+    SDvdFromEq(out: ℕ, d: ℕ, i_eq: ℕ),
+    SDvdTriv(out: ℕ, d: ℕ, p: CPoly),
+    SDvdScale(out: ℕ, m: ℕ, i_dvd: ℕ),
+    SDvdShrink(out: ℕ, d_new: ℕ, q: ℕ, i_dvd: ℕ),
+    SDvdCut(out: ℕ, i_dvd: ℕ, i_le: ℕ),
+    SDvdCutW(out: ℕ, i_dvd: ℕ, i_le: ℕ, k: Int),
+    SDvdEq0(out: ℕ, i_dvd: ℕ, i_le1: ℕ, i_le2: ℕ),
+    SSubstDvd(out: ℕ, i_dvd: ℕ, k: Int, i_eq: ℕ),
+}
+
+inductive CProof {
+    PStep(step: CStep, rest: CProof),
+    PFalseLe(i: ℕ),
+    PFalseEq(i: ℕ),
+    PFalseDvd(i: ℕ),
+    PFalseNe(i_ne: ℕ, i_eq: ℕ),
+    PSplitLe(p: CPoly, out_le: ℕ, br_le: CProof, out_gt: ℕ, br_gt: CProof),
+    PSplitNe(i_ne: ℕ, out_lt: ℕ, br_lt: CProof, out_gt: ℕ, br_gt: CProof),
+    PSplitOr(i_or: ℕ, out1: ℕ, br1: CProof, out2: ℕ, br2: CProof),
+}
+
+fn select_c_le(o: Option<CAtom>) → Option<CPoly> {
+    match o {
+        None => None,
+        Some(a) => match a {
+            CLe(p) => Some(p),
+            CEq(p) => None,
+            CNe(p) => None,
+            CDvd(d, p) => None,
+            COrLe(p, q) => None,
+        },
+    }
+}
+
+fn get_CLe(db: NatMap<CAtom>, i: ℕ) → Option<CPoly> { select_c_le(db(i)) }
+
+fn select_c_eq(o: Option<CAtom>) → Option<CPoly> {
+    match o {
+        None => None,
+        Some(a) => match a {
+            CLe(p) => None,
+            CEq(p) => Some(p),
+            CNe(p) => None,
+            CDvd(d, p) => None,
+            COrLe(p, q) => None,
+        },
+    }
+}
+
+fn get_CEq(db: NatMap<CAtom>, i: ℕ) → Option<CPoly> { select_c_eq(db(i)) }
+
+fn select_c_ne(o: Option<CAtom>) → Option<CPoly> {
+    match o {
+        None => None,
+        Some(a) => match a {
+            CLe(p) => None,
+            CEq(p) => None,
+            CNe(p) => Some(p),
+            CDvd(d, p) => None,
+            COrLe(p, q) => None,
+        },
+    }
+}
+
+fn get_CNe(db: NatMap<CAtom>, i: ℕ) → Option<CPoly> { select_c_ne(db(i)) }
+
+fn select_c_dvd(o: Option<CAtom>) → Option<ℕ × CPoly> {
+    match o {
+        None => None,
+        Some(a) => match a {
+            CLe(p) => None,
+            CEq(p) => None,
+            CNe(p) => None,
+            CDvd(d, p) => Some((d, p)),
+            COrLe(p, q) => None,
+        },
+    }
+}
+
+fn get_CDvd(db: NatMap<CAtom>, i: ℕ) → Option<ℕ × CPoly> { select_c_dvd(db(i)) }
+
+fn select_c_or_le(o: Option<CAtom>) → Option<CPoly × CPoly> {
+    match o {
+        None => None,
+        Some(a) => match a {
+            CLe(p) => None,
+            CEq(p) => None,
+            CNe(p) => None,
+            CDvd(d, p) => None,
+            COrLe(p, q) => Some((p, q)),
+        },
+    }
+}
+
+fn get_c_or_le(db: NatMap<CAtom>, i: ℕ) → Option<CPoly × CPoly> { select_c_or_le(db(i)) }
+
+fn eval_step(db: NatMap<CAtom>, s: CStep) → Option<ℕ × CAtom> {
+    match s {
+        SCombLe(out, c1, i1, c2, i2) => match get_CLe(db, i1) {
+            Some(p1) => match get_CLe(db, i2) {
+                Some(p2) => Some((out, CLe(comb(OfNat(c1), p1, OfNat(c2), p2)))),
+                None => None,
+            },
+            None => None,
+        },
+        SSubstLe(out, i_le, k, i_eq) => match get_CLe(db, i_le) {
+            Some(p) => match get_CEq(db, i_eq) {
+                Some(q) => Some((out, CLe(linear_add(p, linear_scale(q, k))))),
+                None => None,
+            },
+            None => None,
+        },
+        SCombEq(out, c1, i1, c2, i2) => match get_CEq(db, i1) {
+            Some(p1) => match get_CEq(db, i2) {
+                Some(p2) => Some((out, CEq(comb(c1, p1, c2, p2)))),
+                None => None,
+            },
+            None => None,
+        },
+        STightenLe(out, d, i) => match d {
+            0 => None,
+            dm + 1 => match get_CLe(db, i) {
+                Some(p) => match terms_div_pos(dm, p.terms) {
+                    None => None,
+                    Some(qs) => Some((out, CLe(CPoly::mk(qs, ceil_div_pos(p.const, dm))))),
+                },
+                None => None,
+            },
+        },
+        SDivEq(out, d, i) => match d {
+            0 => None,
+            dm + 1 => match get_CEq(db, i) {
+                Some(p) => match divides(dm, p.const) {
+                    false => None,
+                    true => match terms_div_pos(dm, p.terms) {
+                        None => None,
+                        Some(qs) => Some((out, CEq(CPoly::mk(qs, quotient(p.const, dm))))),
+                    },
+                },
+                None => None,
+            },
+        },
+        SAntiSym(out, i1, i2) => match get_CLe(db, i1) {
+            Some(p1) => match get_CLe(db, i2) {
+                Some(p2) => match is_zero(linear_add(p1, p2)) {
+                    true => Some((out, CEq(p1))),
+                    false => None,
+                },
+                None => None,
+            },
+            None => None,
+        },
+        SEqToLe(out, i_eq, neg) => match get_CEq(db, i_eq) {
+            Some(p) => match neg {
+                false => Some((out, CLe(p))),
+                true => Some((out, CLe(linear_neg(p)))),
+            },
+            None => None,
+        },
+        SCombDvd(out, d, c1, i1, c2, i2) => match d {
+            0 => None,
+            dm + 1 => match get_CDvd(db, i1) {
+                Some(rowi1) => {
+                    let d1 := rowi1.fst;
+                    let p1 := rowi1.snd;
+                    match get_CDvd(db, i2) {
+                        Some(rowi2) => {
+                            let d2 := rowi2.fst;
+                            let p2 := rowi2.snd;
+                            match both(same(d1, Succ(dm)), same(d2, Succ(dm))) {
+                                true => Some((out, CDvd(Succ(dm), comb(c1, p1, c2, p2)))),
+                                false => None,
+                            }
+                        },
+                        None => None,
+                    }
+                },
+                None => None,
+            },
+        },
+        SDvdFromEq(out, d, i_eq) => match d {
+            0 => None,
+            dm + 1 => match get_CEq(db, i_eq) {
+                Some(p) => Some((out, CDvd(Succ(dm), p))),
+                None => None,
+            },
+        },
+        SDvdTriv(out, d, p) => match d {
+            0 => None,
+            dm + 1 => Some((out, CDvd(Succ(dm), linear_scale(p, OfNat(Succ(dm)))))),
+        },
+        SDvdScale(out, m, i_dvd) => match m {
+            0 => None,
+            mm + 1 => match get_CDvd(db, i_dvd) {
+                Some(rowi_dvd) => {
+                    let d := rowi_dvd.fst;
+                    let p := rowi_dvd.snd;
+                    match d {
+                        0 => None,
+                        dm + 1 => Some((out, CDvd(times(Succ(mm), Succ(dm)), linear_scale(p, OfNat(Succ(mm)))))),
+                    }
+                },
+                None => None,
+            },
+        },
+        SDvdShrink(out, d_new, q, i_dvd) => match d_new {
+            0 => None,
+            dm + 1 => match get_CDvd(db, i_dvd) {
+                Some(rowi_dvd) => {
+                    let d := rowi_dvd.fst;
+                    let p := rowi_dvd.snd;
+                    match same(times(Succ(dm), q), d) {
+                        true => Some((out, CDvd(Succ(dm), p))),
+                        false => None,
+                    }
+                },
+                None => None,
+            },
+        },
+        SDvdCut(out, i_dvd, i_le) => match get_CDvd(db, i_dvd) {
+            Some(rowi_dvd) => {
+                let d := rowi_dvd.fst;
+                let p := rowi_dvd.snd;
+                match d {
+                    0 => None,
+                    dm + 1 => match get_CLe(db, i_le) {
+                        Some(q) => {
+                            let diff := linear_add(q, linear_neg(p));
+                            match diff.terms {
+                                [] =>
+                                    Some((out, CLe(CPoly::mk(p.terms, engine_iadd(p.const, engine_imul(OfNat(Succ(dm)), ceil_div_pos(diff.const, dm))))))),
+                                [_, .._] => None,
+                            }
+                        },
+                        None => None,
+                    },
+                }
+            },
+            None => None,
+        },
+        SDvdCutW(out, i_dvd, i_le, k) => match get_CDvd(db, i_dvd) {
+            Some(rowi_dvd) => {
+                let d := rowi_dvd.fst;
+                let p := rowi_dvd.snd;
+                match d {
+                    0 => None,
+                    dm + 1 => match get_CLe(db, i_le) {
+                        Some(q) => {
+                            let diff := linear_add(q, linear_neg(p));
+                            match diff.terms {
+                                [] => match ile(engine_iadd(engine_imul(OfNat(Succ(dm)), engine_iadd(k, NegSucc(0))), OfNat(1)), diff.const) {
+                                    true =>
+                                        Some((out, CLe(CPoly::mk(p.terms, engine_iadd(p.const, engine_imul(OfNat(Succ(dm)), k)))))),
+                                    false => None,
+                                },
+                                [_, .._] => None,
+                            }
+                        },
+                        None => None,
+                    },
+                }
+            },
+            None => None,
+        },
+        SDvdEq0(out, i_dvd, i_le1, i_le2) => match get_CDvd(db, i_dvd) {
+            Some(rowi_dvd) => {
+                let d := rowi_dvd.fst;
+                let p := rowi_dvd.snd;
+                match d {
+                    0 => None,
+                    dm + 1 => match get_CLe(db, i_le1) {
+                        Some(q1) => match get_CLe(db, i_le2) {
+                            Some(q2) => {
+                                let d1 := linear_add(q1, linear_neg(p));
+                                match d1.terms {
+                                    [] => {
+                                        let lb := engine_iadd(NegSucc(dm), OfNat(1));
+                                        match ile(lb, d1.const) {
+                                            false => None,
+                                            true => {
+                                                let d2 := linear_add(q2, p);
+                                                match d2.terms {
+                                                    [] => match ile(lb, d2.const) {
+                                                        true => Some((out, CEq(p))),
+                                                        false => None,
+                                                    },
+                                                    [_, .._] => None,
+                                                }
+                                            },
+                                        }
+                                    },
+                                    [_, .._] => None,
+                                }
+                            },
+                            None => None,
+                        },
+                        None => None,
+                    },
+                }
+            },
+            None => None,
+        },
+        SSubstDvd(out, i_dvd, k, i_eq) => match get_CDvd(db, i_dvd) {
+            Some(rowi_dvd) => {
+                let d := rowi_dvd.fst;
+                let p := rowi_dvd.snd;
+                match get_CEq(db, i_eq) {
+                    Some(q) => Some((out, CDvd(d, linear_add(p, linear_scale(q, k))))),
+                    None => None,
+                }
+            },
+            None => None,
+        },
+    }
+}
+
+fn db_set(db: NatMap<CAtom>, i: ℕ, a: CAtom) → NatMap<CAtom> { put(db, i, a) }
+
+fn check_proof(db: NatMap<CAtom>, prf: CProof) → Bool {
+    match prf generalizing (db) {
+        PStep(s, rest) with (ih) => match eval_step(db, s) {
+            None => false,
+            Some(row) => ih(db_set(db, row.fst, row.snd)),
+        },
+        PFalseLe(i) => match get_CLe(db, i) {
+            Some(p) => match p.terms {
+                [] => ile(OfNat(1), p.const),
+                [_, .._] => false,
+            },
+            None => false,
+        },
+        PFalseEq(i) => match get_CEq(db, i) {
+            Some(p) => match p.terms {
+                [] => neg(izero(p.const)),
+                [_, .._] => false,
+            },
+            None => false,
+        },
+        PFalseDvd(i) => match get_CDvd(db, i) {
+            Some(rowi) => {
+                let d := rowi.fst;
+                let p := rowi.snd;
+                match d {
+                    0 => false,
+                    dm + 1 => match p.terms {
+                        [] => neg(divides(dm, p.const)),
+                        [_, .._] => false,
+                    },
+                }
+            },
+            None => false,
+        },
+        PFalseNe(i_ne, i_eq) => match get_CNe(db, i_ne) {
+            Some(p) => match get_CEq(db, i_eq) {
+                Some(q) => is_zero(linear_add(p, linear_neg(q))),
+                None => false,
+            },
+            None => false,
+        },
+        PSplitLe(p, out_le, br_le, out_gt, br_gt) with (l, r) => {
+            let p_gt := CPoly::mk(linear_neg(p).terms, engine_iadd(linear_neg(p).const, OfNat(1)));
+            both(l(db_set(db, out_le, CLe(p))), r(db_set(db, out_gt, CLe(p_gt))))
+        },
+        PSplitNe(i_ne, out_lt, br_lt, out_gt, br_gt) with (l, r) => match get_CNe(db, i_ne) {
+            Some(p) => {
+                let p_lt := CPoly::mk(p.terms, engine_iadd(p.const, OfNat(1)));
+                let p_gt := CPoly::mk(linear_neg(p).terms, engine_iadd(linear_neg(p).const, OfNat(1)));
+                both(l(db_set(db, out_lt, CLe(p_lt))), r(db_set(db, out_gt, CLe(p_gt))))
+            },
+            None => false,
+        },
+        PSplitOr(i_or, out1, br1, out2, br2) with (l, r) => match get_c_or_le(db, i_or) {
+            Some(rowi_or) => {
+                let p1 := rowi_or.fst;
+                let p2 := rowi_or.snd;
+                both(l(db_set(db, out1, CLe(p1))), r(db_set(db, out2, CLe(p2))))
+            },
+            None => false,
+        },
+    }
+}
+
+fn db_of_list(xs: List<CAtom>, k: ℕ, db: NatMap<CAtom>) → NatMap<CAtom> {
+    match xs generalizing (k, db) {
+        [] => db,
+        [a, ..rest] with (ih) => ih(Succ(k), db_set(db, k, a)),
+    }
+}
+
+inductive HypTree {
+    HTEmpty,
+    HTLeaf(id: ℕ, atom: CAtom),
+    HTNode(left: HypTree, right: HypTree),
+}
+
+fn db_of_tree(t: HypTree, db: NatMap<CAtom>) → NatMap<CAtom> {
+    match t generalizing (db) {
+        HTEmpty => db,
+        HTLeaf(id, a) => db_set(db, id, a),
+        HTNode(l, r) with (f, g) => g(f(db)),
+    }
+}
+
+inductive IExpr {
+    IAtom(i: ℕ),
+    IConst(c: Int),
+    IAdd(a: IExpr, b: IExpr),
+    ISub(a: IExpr, b: IExpr),
+    INeg(a: IExpr),
+    IMulL(k: Int, a: IExpr),
+    IMulR(a: IExpr, k: Int),
+}
+
+fn int_eval(e: IExpr, env: ℕ → Int) → Int {
+    match e {
+        IAtom(i) => env(i),
+        IConst(c) => c,
+        IAdd(a, b) with (l, r) => engine_iadd(l, r),
+        ISub(a, b) with (l, r) => engine_iadd(l, ineg(r)),
+        INeg(a) with (ih) => ineg(ih),
+        IMulL(k, a) with (ih) => engine_imul(k, ih),
+        IMulR(a, k) with (ih) => engine_imul(ih, k),
+    }
+}
+
+fn to_poly(e: IExpr) → CPoly {
+    match e {
+        IAtom(i) => CPoly::mk([CTerm::mk(OfNat(1), i)], OfNat(0)),
+        IConst(c) => CPoly::mk([], c),
+        IAdd(a, b) with (l, r) => linear_add(l, r),
+        ISub(a, b) with (l, r) => linear_add(l, linear_neg(r)),
+        INeg(a) with (ih) => linear_neg(ih),
+        IMulL(k, a) with (ih) => linear_scale(ih, k),
+        IMulR(a, k) with (ih) => linear_scale(ih, k),
+    }
+}
+
+fn mk_ofnat(n: ℕ) → Int { OfNat(n) }
+
+fn mk_negsucc(n: ℕ) → Int { NegSucc(n) }
+
+fn mk_cterm(c: Int, v: ℕ) → CTerm { CTerm::mk(c, v) }
+
+fn mk_cpoly(ts: List<CTerm>, c: Int) → CPoly { CPoly::mk(ts, c) }
+
+fn mk_cle(p: CPoly) → CAtom { CLe(p) }
+
+fn mk_ceq(p: CPoly) → CAtom { CEq(p) }
+
+fn mk_cdvd(d: ℕ, p: CPoly) → CAtom { CDvd(d, p) }
+
+fn mk_cne(p: CPoly) → CAtom { CNe(p) }
+
+fn mk_cor_le(p1, p2: CPoly) → CAtom { COrLe(p1, p2) }
+
+fn mk_iatom(i: ℕ) → IExpr { IAtom(i) }
+
+fn mk_iconst(c: Int) → IExpr { IConst(c) }
+
+fn mk_iadd(a, b: IExpr) → IExpr { IAdd(a, b) }
+
+fn mk_isub(a, b: IExpr) → IExpr { ISub(a, b) }
+
+fn mk_ineg(a: IExpr) → IExpr { INeg(a) }
+
+fn mk_imull(k: Int, a: IExpr) → IExpr { IMulL(k, a) }
+
+fn mk_imulr(a: IExpr, k: Int) → IExpr { IMulR(a, k) }
+
+fn mk_comb_le(out, c1, i1, c2, i2: ℕ) → CStep { SCombLe(out, c1, i1, c2, i2) }
+
+fn mk_subst_le(out, i_le: ℕ, k: Int, i_eq: ℕ) → CStep { SSubstLe(out, i_le, k, i_eq) }
+
+fn mk_comb_eq(out: ℕ, c1: Int, i1: ℕ, c2: Int, i2: ℕ) → CStep { SCombEq(out, c1, i1, c2, i2) }
+
+fn mk_tighten_le(out, d, i: ℕ) → CStep { STightenLe(out, d, i) }
+
+fn mk_div_eq(out, d, i: ℕ) → CStep { SDivEq(out, d, i) }
+
+fn mk_antisym(out, i1, i2: ℕ) → CStep { SAntiSym(out, i1, i2) }
+
+fn mk_eq_to_le(out, i_eq: ℕ, neg: Bool) → CStep { SEqToLe(out, i_eq, neg) }
+
+fn mk_comb_dvd(out, d: ℕ, c1: Int, i1: ℕ, c2: Int, i2: ℕ) → CStep { SCombDvd(out, d, c1, i1, c2, i2) }
+
+fn mk_dvd_from_eq(out, d, i_eq: ℕ) → CStep { SDvdFromEq(out, d, i_eq) }
+
+fn mk_dvd_triv(out, d: ℕ, p: CPoly) → CStep { SDvdTriv(out, d, p) }
+
+fn mk_dvd_scale(out, m, i_dvd: ℕ) → CStep { SDvdScale(out, m, i_dvd) }
+
+fn mk_dvd_shrink(out, d_new, q, i_dvd: ℕ) → CStep { SDvdShrink(out, d_new, q, i_dvd) }
+
+fn mk_dvd_cut(out, i_dvd, i_le: ℕ) → CStep { SDvdCut(out, i_dvd, i_le) }
+
+fn mk_dvd_cut_w(out, i_dvd, i_le: ℕ, k: Int) → CStep { SDvdCutW(out, i_dvd, i_le, k) }
+
+fn mk_dvd_eq0(out, i_dvd, i_le1, i_le2: ℕ) → CStep { SDvdEq0(out, i_dvd, i_le1, i_le2) }
+
+fn mk_subst_dvd(out, i_dvd: ℕ, k: Int, i_eq: ℕ) → CStep { SSubstDvd(out, i_dvd, k, i_eq) }
+
+fn mk_pstep(s: CStep, rest: CProof) → CProof { PStep(s, rest) }
+
+fn mk_pfalse_le(i: ℕ) → CProof { PFalseLe(i) }
+
+fn mk_pfalse_eq(i: ℕ) → CProof { PFalseEq(i) }
+
+fn mk_pfalse_dvd(i: ℕ) → CProof { PFalseDvd(i) }
+
+fn mk_pfalse_ne(i_ne, i_eq: ℕ) → CProof { PFalseNe(i_ne, i_eq) }
+
+fn mk_psplit_le(p: CPoly, ol: ℕ, bl: CProof, og: ℕ, bg: CProof) → CProof { PSplitLe(p, ol, bl, og, bg) }
+
+fn mk_psplit_ne(i_ne, ol: ℕ, bl: CProof, og: ℕ, bg: CProof) → CProof { PSplitNe(i_ne, ol, bl, og, bg) }
+
+fn mk_psplit_or(i_or, o1: ℕ, b1: CProof, o2: ℕ, b2: CProof) → CProof { PSplitOr(i_or, o1, b1, o2, b2) }
+
+fn mk_atoms_nil() → Unit { Triv }
+
+fn mk_atoms_cons<P, Q>(p: P, q: Q) → P × Q { (p, q) }
+
+fn mk_ht_empty() → HypTree { HTEmpty }
+
+fn mk_ht_leaf(id: ℕ, a: CAtom) → HypTree { HTLeaf(id, a) }
+
+fn mk_ht_node(l, r: HypTree) → HypTree { HTNode(l, r) }
+
+fn mk_bool(b: ℕ) → Bool {
+    match b {
+        0 => false,
+        _ + 1 => true,
+    }
+}
+
+struct Multiple(d: ℕ, x: Int) {
+    witness: Int,
+    proof: x = engine_imul(OfNat(d), witness),
+}
+
+inductive Disj<A, B> {
+    First(left: A),
+    Second(right: B),
+}
+
+fn CNeq<A>(a, b: A) → Sort { a = b → False }
+
+fn proj_l<P, Q>(h: P × Q) → P { h.fst }
+
+fn proj_r<P, Q>(h: P × Q) → Q { h.snd }
+
+fn NonPositive(p: CPoly, env: ℕ → Int) → Sort { ile(linear_eval(p, env), OfNat(0)) }
+
+fn engine_denote(a: CAtom, env: ℕ → Int) → Sort {
+    match a {
+        CLe(p) => NonPositive(p, env),
+        CEq(p) => linear_eval(p, env) = OfNat(0),
+        CDvd(d, p) => leb(1, d) × Multiple(d, linear_eval(p, env)),
+        CNe(p) => CNeq(linear_eval(p, env), OfNat(0)),
+        COrLe(p, q) => Disj<NonPositive(p, env), NonPositive(q, env)>,
+    }
+}
+
+fn row_valid(env: ℕ → Int, i: ℕ, a: CAtom) → Sort { engine_denote(a, env) }
+
+fn DBHolds(db: NatMap<CAtom>, env: ℕ → Int) → Sort { Invariant(row_valid(env), db) }
+
+theorem db_holds_set(
+    db: NatMap<CAtom>, env: ℕ → Int,
+    hdb: DBHolds(db, env),
+    id: ℕ, a: CAtom,
+    ha: engine_denote(a, env),
+): DBHolds(db_set(db, id, a), env) {
+    put_ok(row_valid(env), db, id, a, hdb, ha)
+}
+
+fn AtomsHold(xs: List<CAtom>, env: ℕ → Int) → Sort {
+    match xs {
+        [] => Unit,
+        [a, ..rest] with (ih) => engine_denote(a, env) × ih,
+    }
+}
+
+theorem db_holds_empty(env: ℕ → Int): DBHolds(vacant(), env) { λ (i: ℕ) => Triv }
+
+theorem db_holds_of_list(xs: List<CAtom>, env: ℕ → Int, k: ℕ, db: NatMap<CAtom>):
+    DBHolds(db, env) → AtomsHold(xs, env) → DBHolds(db_of_list(xs, k, db), env)
+{
+    match xs generalizing (k, db) {
+        [] => λ (h: DBHolds(db, env), u: Unit) => h,
+        [a, ..rest] with (ih) =>
+            λ (h: DBHolds(db, env), hs: AtomsHold([a, ..rest], env)) => ih(Succ(k), db_set(db, k, a), db_holds_set(db, env, h, k, a, hs.fst), hs.snd),
+    }
+}
+
+fn TreeHolds(t: HypTree, env: ℕ → Int) → Sort {
+    match t {
+        HTEmpty => Unit,
+        HTLeaf(_, a) => engine_denote(a, env),
+        HTNode(l, r) with (x, y) => x × y,
+    }
+}
+
+theorem db_holds_of_tree(t: HypTree, env: ℕ → Int, db: NatMap<CAtom>):
+    DBHolds(db, env) → TreeHolds(t, env) → DBHolds(db_of_tree(t, db), env)
+{
+    match t generalizing (db) {
+        HTEmpty => λ (h: DBHolds(db, env), u: Unit) => h,
+        HTLeaf(i, a) => λ (h: DBHolds(db, env), ha: engine_denote(a, env)) => db_holds_set(db, env, h, i, a, ha),
+        HTNode(l, r) with (f, g) =>
+            λ (h: DBHolds(db, env), ht: TreeHolds(HTNode(l, r), env)) => g(db_of_tree(l, db), f(db, h, ht.fst), ht.snd),
+    }
+}
+
+theorem empty_proof_rejected(i: ℕ): check_proof(vacant(), PFalseLe(i)) = false { Refl() }
