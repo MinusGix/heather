@@ -1,6 +1,6 @@
 # `Index(xs)`: a place in a list, a matrix or a map, as a value
 
-Status: built for lists on 2026-12-25 ([index.hthr](../../lib/std/data/list/index.hthr)), after Minus agreed to the type and its name. [SortedVec](../../lib/std/data/vec/sorted_vec.hthr) uses it. One type for all containers is a sketch.
+Status: built for lists on 2026-12-25 ([index.hthr](../../lib/std/data/list/index.hthr)) and for maps as `Key(m)` on 2026-12-27 ([key.hthr](../../lib/std/data/map/key.hthr)). [SortedVec](../../lib/std/data/vec/sorted_vec.hthr) uses `Index(xs)`/`Gap(xs)`; `FinMap`, `TrieMap`, `SummaryMap`/`TreeMap`, `SortedMap`, `Memory::Table`, `HashMap`, `SlotMap`, and `DataNatMap` implement `Keyed` and `Key(m)`.
 
 ## In short
 

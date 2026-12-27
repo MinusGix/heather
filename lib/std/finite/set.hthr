@@ -55,9 +55,36 @@ namespace FinSet<A: Compare> {
 // The operations. Each one works on the list of elements, and a `has_` theorem says
 // what it does.
 namespace FinSet<A: Compare> {
-    theorem has_empty(a: A): of([]).has(a) = false { Refl() }
+    fn empty → FinSet<A> { of([]) }
+
+    fn is_empty(s: FinSet<A>) → Bool { s.elems.is_nil() }
+
+    fn insert(s: FinSet<A>, x: A) → FinSet<A> { of([x, ..s.elems]) }
+
+    fn remove(s: FinSet<A>, x: A) → FinSet<A> { of(s.elems.filter(λ a => if a = x { false } else { true })) }
+
+    theorem has_empty(a: A): empty.has(a) = false { Refl() }
 
     theorem has_single(x, a: A): of([x]).has(a) = (if a = x { true } else { false }) { has_of([x], a) }
+
+    theorem has_insert(s: FinSet<A>, x, a: A): s.insert(x).has(a) = (if a = x { true } else { s.has(a) }) {
+        has_of([x, ..s.elems], a)
+    }
+
+    theorem has_remove(s: FinSet<A>, x, a: A): s.remove(x).has(a) = (if a = x { false } else { s.has(a) }) {
+        rw(has_of(_, a), List::has_filter(s.elems, λ b => if b = x { false } else { true }, a));
+        by ground()
+    }
+
+    theorem is_empty_iff(s: FinSet<A>): s.is_empty() ↔ s = empty {
+        match es: s.elems {
+            [] => ⟨λ _ => eq_of_elems(es), λ _ => Refl()⟩,
+            [x, ..t] => ⟨λ h => impossible_ft(h), λ e => {
+                have h: [x, ..t] = [] := es.symm.trans(cong(λ u => u.elems, s, empty, e));
+                by ground(h)
+            }⟩,
+        }
+    }
 
     fn union as ∪(s, t: FinSet<A>) → FinSet<A> { of(s.elems ++ t.elems) }
 

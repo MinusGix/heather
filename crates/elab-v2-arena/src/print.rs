@@ -1602,13 +1602,19 @@ impl<'a> Printer<'a> {
         Some((ATOM, match ty { Some(ty) => format!("({text}: {})", self.term(ty, 0, false)), None => text }))
     }
 
-    /// The `i: Index(xs)` that this is the number of, for the same `xs`.
+    /// The `i: Index(xs)` or `k: Key(m)` that this is the number/key of, for the same container.
     fn index_of(&mut self, at: E, xs: E) -> Option<E> {
         let (Global(id, _), args) = self.a.head_args(at) else { return None };
         let (family, 0) = self.m.projection(id)? else { return None };
-        if self.m.library("std::data::list::index", "Index") != Some(family) { return None }
-        // The type of the items, the list, the kind of number and what is known about it.
-        if let [_, own, _, _, i] = args[..] && own == xs { Some(i) } else { None }
+        if self.m.library("std::data::list::index", "Index") == Some(family) {
+            // The type of the items, the list, the kind of number and what is known about it.
+            return if let [_, own, _, _, i] = args[..] && own == xs { Some(i) } else { None }
+        }
+        if self.m.library("std::data::map::key", "Key") == Some(family) {
+            // The map type, `Keyed` instance, the map, and the key.
+            return if let [_, _, own, k] = args[..] && own == xs { Some(k) } else { None }
+        }
+        None
     }
 
     /// `xs[i]`, if reading that gives the same term.

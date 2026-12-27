@@ -10,6 +10,7 @@
 export import self::entries;
 export import self::set;
 import std::core::loop;
+import std::data::map::key;
 import std::tactic::ground;
 
 struct FinMap<K: Compare, V> {
@@ -24,6 +25,10 @@ namespace FinMap<K: Compare, V> {
     }
 
     fn get(m: FinMap<K, V>, k: K) → Option<V> { m.entries.lookup(k) }
+
+    fn has as ∈(m: FinMap<K, V>, k: K) → Bool { m.get(k).is_some() }
+
+    fn is_empty(m: FinMap<K, V>) → Bool { m.entries.is_nil() }
 
     theorem get_of(xs: List<K × V>, k: K): of(xs).get(k) = xs.lookup(k) { List::lookup_by_key(xs, k) }
 
@@ -88,6 +93,78 @@ namespace FinMap<K: Compare, V> {
         get_of(_, a).trans(List::lookup_append(m.entries, n.entries, a))
     }
 
+    // Both maps, combining values with `f` where both have a key.
+    fn merge_with(m, n: FinMap<K, V>, f: V → V → V) → FinMap<K, V> {
+        of(m.entries.map(λ e => (e.fst, match n.get(e.fst) {
+            None => e.snd,
+            Some(w) => f(e.snd, w),
+        })) ++ n.entries)
+    }
+
+    theorem get_merge_with(m, n: FinMap<K, V>, f: V → V → V, a: K):
+        m.merge_with(n, f).get(a) = m.get(a).merge_with(n.get(a), f)
+    {
+        let g := λ (k: K, v: V) => match n.entries.lookup(k) {
+            None => v,
+            Some(w) => f(v, w),
+        };
+        rw(merge_with, get_of(_, a), List::lookup_append(_, n.entries, a), List::lookup_map(m.entries, g, a), get);
+        match m.entries.lookup(a) {
+            None => Refl(),
+            Some(_) => match n.entries.lookup(a) {
+                None => Refl(),
+                Some(_) => Refl(),
+            },
+        }
+    }
+
+    // Only the entries `(k, v)` that satisfy `p(k, v)`.
+    fn filter(m: FinMap<K, V>, p: K → V → Bool) → FinMap<K, V> {
+        of(m.entries.filter(λ e => p(e.fst, e.snd)))
+    }
+
+    priv theorem lookup_filter_entries(xs: List<K × V>, p: K → V → Bool, a: K, ord: Increasing(xs.keys())):
+        xs.filter(λ e => p(e.fst, e.snd)).lookup(a) = xs.lookup(a).bind(λ v => if p(a, v) { Some(v) } else { None })
+    {
+        match xs generalizing (ord) {
+            [] => Refl(),
+            [(k, v), ..t] with (ih) => {
+                have rest_none: t.lookup(k) = None := match h: t.lookup(k) {
+                    None => Refl(),
+                    Some(w) => {
+                        have mem_k: k ∈ t.keys() := mem_map((k, w), t, λ e => e.fst, List::mem_of_lookup(t, k, w, h));
+                        false_elim(K.lt_irrefl(k, ord.fst(k, mem_k)))
+                    },
+                };
+                if eq: a = k {
+                    rw(eq);
+                    rw(eq) in ih;
+                    if keep: p(k, v) {
+                        by ground(keep, List::filter, K.eq_bit(k, k))
+                    } else {
+                        have tail_none: t.filter(λ e => p(e.fst, e.snd)).lookup(k) = None := {
+                            rw(ih(ord.snd), rest_none);
+                            Refl()
+                        };
+                        by ground(keep, tail_none, List::filter, K.eq_bit(k, k))
+                    }
+                } else {
+                    if keep: p(k, v) {
+                        by ground(eq, keep, ih(ord.snd), List::filter, K.eq_bit(a, k))
+                    } else {
+                        by ground(eq, keep, ih(ord.snd), List::filter, K.eq_bit(a, k))
+                    }
+                }
+            },
+        }
+    }
+
+    theorem get_filter(m: FinMap<K, V>, p: K → V → Bool, a: K):
+        m.filter(p).get(a) = m.get(a).bind(λ v => if p(a, v) { Some(v) } else { None })
+    {
+        get_of(_, a).trans(lookup_filter_entries(m.entries, p, a, Increasing::recover(m.ordered)))
+    }
+
     // Each value, changed by `f`, which may look at the key.
     fn map_values<W>(m: FinMap<K, V>, f: K → V → W) → FinMap<K, W> {
         FinMap::of(m.entries.map(λ e => (e.fst, f(e.fst, e.snd))))
@@ -143,5 +220,74 @@ namespace FinMap<K: Compare, V> {
         v: V,
     ): m.merge(n.insert(k, v)) = m.merge(n).insert(k, v) {
         ext(λ a => by ground(get_merge(m, n.insert(k, v), a), get_insert(n, k, v, a), get_insert(m.merge(n), k, v, a), get_merge(m, n, a), K.eq_bit(a, k), new))
+    }
+}
+
+// # Indexing and `Key(m)`
+
+instance<K: Compare, V> Keyed<FinMap<K, V>> {
+    K := K,
+    V := V,
+    lookup := FinMap::get,
+}
+
+instance<K: Compare, V> Operator::Index<FinMap<K, V>, K, V> {
+    within := λ m k => m.has(k),
+    get := λ m k h => m.get(k).here(Squash::mk(h)),
+}
+
+instance<K: Compare, V> Operator::Store<FinMap<K, V>, K, V> {
+    room := λ _ _ => Unit,
+    put := λ m k v _ => m.insert(k, v),
+}
+
+inst fn FinMap::store_key<K: Compare, V>({ m: FinMap<K, V> }) → Operator::Store<FinMap<K, V>, Key(m), V> {
+    Operator::Store { room: λ n _ => n = m, put: λ _ k v _ => m.insert(k.at, v) }
+}
+
+namespace FinMap<K: Compare, V> {
+    inst fn insert_step({ m: FinMap<K, V> }, { k: K }, { v: V }) → Key::Step(m, m.insert(k, v)) {
+        Key::Step {
+            kept: λ _ => Unit,
+            value: λ a w => if a = k { v } else { w },
+            same: λ a w _ h => {
+                rw(get_insert(m, k, v, a));
+                if eq: a = k {
+                    rw(Condition::taken(eq), Condition::taken(eq));
+                    Refl()
+                } else {
+                    rw(Condition::skipped(eq), Condition::skipped(eq));
+                    h
+                }
+            },
+        }
+    }
+
+    inst fn remove_step({ m: FinMap<K, V> }, { k: K }) → Key::Step(m, m.remove(k)) {
+        Key::Step {
+            kept: λ a => ¬(a = k),
+            value: λ _ w => w,
+            same: λ a w ne h => { rw(get_remove(m, k, a), Condition::skipped(ne)); h },
+        }
+    }
+
+    inst fn keep_step({ m: FinMap<K, V> }, { p: K → Bool }) → Key::Step(m, m.keep(p)) {
+        Key::Step {
+            kept: λ a => p(a),
+            value: λ _ w => w,
+            same: λ a w yes h => { rw(get_keep(m, p, a), yes); h },
+        }
+    }
+
+    inst fn merge_step({ m, n: FinMap<K, V> }) → Key::Step(m, m.merge(n)) {
+        Key::Step {
+            kept: λ _ => Unit,
+            value: λ _ w => w,
+            same: λ a w _ h => {
+                have hm: m.get(a) = Some(w) := h;
+                rw(get_merge(m, n, a), hm);
+                Refl()
+            },
+        }
     }
 }

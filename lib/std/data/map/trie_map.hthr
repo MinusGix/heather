@@ -12,25 +12,11 @@
 // are equal (`ext`). `to_map` says which finite map it is, and each operation does what
 // the one of `FinMap` with the same name does.
 export import self::listed;
+import self::key;
 import std::core::condition;
 import std::finite::entries;
 import std::finite::map;
 import std::tactic::ground;
-
-// Both values if there are two, and otherwise the one that is there.
-fn Option::merge_with<V>(o, other: Option<V>, f: V → V → V) → Option<V> {
-    match o {
-        None => other,
-        Some(v) => match other {
-            None => Some(v),
-            Some(w) => Some(f(v, w)),
-        },
-    }
-}
-
-theorem Option::merge_with_none<V>(f: V → V → V, o: Option<V>): o.merge_with(None, f) = o {
-    by ground(Option::merge_with)
-}
 
 struct TrieMap<K: Route, V> {
     trie: Trie<K × V>,
@@ -44,6 +30,15 @@ namespace TrieMap<K: Route, V: Type> {
     }
 
     fn get(m: TrieMap<K, V>, k: K) → Option<V> { m.trie.value_at(k) }
+
+    fn has as ∈(m: TrieMap<K, V>, k: K) → Bool { m.get(k).is_some() }
+
+    fn is_empty(m: TrieMap<K, V>) → Bool {
+        match m.trie {
+            leaf => true,
+            _ => false,
+        }
+    }
 
     // `Some(v)` stores `v` for `k`, and `None` removes `k`.
     fn put(m: TrieMap<K, V>, k: K, o: Option<V>) → TrieMap<K, V> {
@@ -115,6 +110,11 @@ namespace TrieMap<K: Route, V: Type> {
     // The entries whose key passes the test.
     fn keep(m: TrieMap<K, V>, p: K → Bool) → TrieMap<K, V> { m.change(λ k v => if p(k) { Some(v) } else { None }) }
 
+    // The entries `(k, v)` that satisfy `p(k, v)`.
+    fn filter(m: TrieMap<K, V>, p: K → V → Bool) → TrieMap<K, V> {
+        m.change(λ k v => if p(k, v) { Some(v) } else { None })
+    }
+
     fn map_values<W>(m: TrieMap<K, V>, f: K → V → W) → TrieMap<K, W> { m.change(λ k v => Some(f(k, v))) }
 }
 
@@ -153,6 +153,12 @@ namespace TrieMap<K: Route, V: Type> {
     theorem get_keep(m: TrieMap<K, V>, p: K → Bool, a: K): m.keep(p).get(a) = (if p(a) { m.get(a) } else { None }) {
         rw(get_change(m, λ k v => if p(k) { Some(v) } else { None }, a));
         by ground()
+    }
+
+    theorem get_filter(m: TrieMap<K, V>, p: K → V → Bool, a: K):
+        m.filter(p).get(a) = m.get(a).bind(λ v => if p(a, v) { Some(v) } else { None })
+    {
+        get_change(m, λ k v => if p(k, v) { Some(v) } else { None }, a)
     }
 
     theorem get_map_values<W>(m: TrieMap<K, V>, f: K → V → W, a: K): m.map_values(f).get(a) = m.get(a).map(f(a)) {
@@ -270,5 +276,74 @@ namespace TrieMap<K: Route, V: Type> {
     // A map in a trie is known by the finite map that it is.
     theorem eq_of_to_map({ m, n: TrieMap<K, V> }, h: m.to_map() = n.to_map()): m = n {
         ext(λ a => get_to_map(m, a).symm.trans(Eq::trans(by rw(h), get_to_map(n, a))))
+    }
+}
+
+// # Indexing and `Key(m)`
+
+instance<K: Route, V> Keyed<TrieMap<K, V>> {
+    K := K,
+    V := V,
+    lookup := TrieMap::get,
+}
+
+instance<K: Route, V> Operator::Index<TrieMap<K, V>, K, V> {
+    within := λ m k => m.has(k),
+    get := λ m k h => m.get(k).here(Squash::mk(h)),
+}
+
+instance<K: Route, V> Operator::Store<TrieMap<K, V>, K, V> {
+    room := λ _ _ => Unit,
+    put := λ m k v _ => m.insert(k, v),
+}
+
+inst fn TrieMap::store_key<K: Route, V>({ m: TrieMap<K, V> }) → Operator::Store<TrieMap<K, V>, Key(m), V> {
+    Operator::Store { room: λ n _ => n = m, put: λ _ k v _ => m.insert(k.at, v) }
+}
+
+namespace TrieMap<K: Route, V: Type> {
+    inst fn insert_step({ m: TrieMap<K, V> }, { k: K }, { v: V }) → Key::Step(m, m.insert(k, v)) {
+        Key::Step {
+            kept: λ _ => Unit,
+            value: λ a w => if a = k { v } else { w },
+            same: λ a w _ h => {
+                rw(get_insert(m, k, v, a));
+                if eq: a = k {
+                    rw(Condition::taken(eq), Condition::taken(eq));
+                    Refl()
+                } else {
+                    rw(Condition::skipped(eq), Condition::skipped(eq));
+                    h
+                }
+            },
+        }
+    }
+
+    inst fn remove_step({ m: TrieMap<K, V> }, { k: K }) → Key::Step(m, m.remove(k)) {
+        Key::Step {
+            kept: λ a => ¬(a = k),
+            value: λ _ w => w,
+            same: λ a w ne h => { rw(get_remove(m, k, a), Condition::skipped(ne)); h },
+        }
+    }
+
+    inst fn keep_step({ m: TrieMap<K, V> }, { p: K → Bool }) → Key::Step(m, m.keep(p)) {
+        Key::Step {
+            kept: λ a => p(a),
+            value: λ _ w => w,
+            same: λ a w yes h => { rw(get_keep(m, p, a), yes); h },
+        }
+    }
+
+    inst fn merge_step({ m, n: TrieMap<K, V> }) → Key::Step(m, m.merge(n)) {
+        Key::Step {
+            kept: λ _ => Unit,
+            value: λ _ w => w,
+            same: λ a w _ h => {
+                have hm: m.get(a) = Some(w) := h;
+                rw(get_merge(m, n, a), hm);
+                Refl()
+            },
+        }
     }
 }

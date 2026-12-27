@@ -12,6 +12,7 @@
 // the one where that is nothing. What is here holds for both.
 export import self::balanced;
 import std::core::condition;
+import std::data::map::key;
 import std::tactic::ground;
 
 struct SummaryMap<K: Compare, V, M: Summary<K, V>> {
@@ -33,6 +34,15 @@ namespace SummaryMap<K: Compare, V: Type, M: Summary<K, V>> {
     }
 
     fn get(m: SummaryMap<K, V, M>, k: K) → Option<V> { m.tree.get(k) }
+
+    fn has as ∈(m: SummaryMap<K, V, M>, k: K) → Bool { m.get(k).is_some() }
+
+    fn is_empty(m: SummaryMap<K, V, M>) → Bool {
+        match m.tree {
+            leaf => true,
+            _ => false,
+        }
+    }
 
     // The summary of all entries.
     fn sum(m: SummaryMap<K, V, M>) → M { m.tree.sum() }
@@ -255,5 +265,56 @@ namespace SummaryMap<K: Compare, V: Type, M: Summary<K, V>> {
         rw(first_entry(m)) in first;
         rw(-lookup_entries(m, a)) in found;
         List::first_entry(m.entries(), m.in_order, first).right(a, w, found)
+    }
+}
+
+// # Indexing and `Key(m)`
+
+instance<K: Compare, V, M: Summary<K, V>> Keyed<SummaryMap<K, V, M>> {
+    K := K,
+    V := V,
+    lookup := SummaryMap::get,
+}
+
+instance<K: Compare, V, M: Summary<K, V>> Operator::Index<SummaryMap<K, V, M>, K, V> {
+    within := λ m k => m.has(k),
+    get := λ m k h => m.get(k).here(Squash::mk(h)),
+}
+
+instance<K: Compare, V, M: Summary<K, V>> Operator::Store<SummaryMap<K, V, M>, K, V> {
+    room := λ _ _ => Unit,
+    put := λ m k v _ => m.insert(k, v),
+}
+
+inst fn SummaryMap::store_key<K: Compare, V, M: Summary<K, V>>(
+    { m: SummaryMap<K, V, M> },
+) → Operator::Store<SummaryMap<K, V, M>, Key(m), V> {
+    Operator::Store { room: λ n _ => n = m, put: λ _ k v _ => m.insert(k.at, v) }
+}
+
+namespace SummaryMap<K: Compare, V: Type, M: Summary<K, V>> {
+    inst fn insert_step({ m: SummaryMap<K, V, M> }, { k: K }, { v: V }) → Key::Step(m, m.insert(k, v)) {
+        Key::Step {
+            kept: λ _ => Unit,
+            value: λ a w => if a = k { v } else { w },
+            same: λ a w _ h => {
+                rw(get_insert(m, k, v, a));
+                if eq: a = k {
+                    rw(Condition::taken(eq), Condition::taken(eq));
+                    Refl()
+                } else {
+                    rw(Condition::skipped(eq), Condition::skipped(eq));
+                    h
+                }
+            },
+        }
+    }
+
+    inst fn remove_step({ m: SummaryMap<K, V, M> }, { k: K }) → Key::Step(m, m.remove(k)) {
+        Key::Step {
+            kept: λ a => ¬(a = k),
+            value: λ _ w => w,
+            same: λ a w ne h => { rw(get_remove(m, k, a), Condition::skipped(ne)); h },
+        }
     }
 }

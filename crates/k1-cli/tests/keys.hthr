@@ -1,0 +1,87 @@
+// Keys in a map as values. Checked by `keys_belong_to_one_map`.
+import std::data::map::key;
+import std::data::map::trie_map;
+import std::data::tree::tree_map;
+import std::finite::map;
+import std::tactic::ground;
+
+fn read(m: FinMap<ℕ, ℕ>, k: Key(m)) → ℕ { m[k] }
+
+// `n` is `m`, under another name.
+fn read_renamed(m: FinMap<ℕ, ℕ>, k: Key(m)) → ℕ {
+    let n := m;
+    n[k]
+}
+
+// A hypothesis says that they are the same.
+fn read_equal(m, n: FinMap<ℕ, ℕ>, k: Key(m), same: n = m) → ℕ { n[k] }
+
+// Plain-key indexing when membership is in scope.
+fn read_plain(m: FinMap<ℕ, ℕ>, k: ℕ, h: m.has(k)) → ℕ { m[k] }
+
+fn read_after_check(m: FinMap<ℕ, ℕ>, k: ℕ) → ℕ {
+    if k ∈ m { m[k] } else { 0 }
+}
+
+// Unconditional writes via plain key, and in-place updates via `Key(m)`.
+fn write_plain(m: FinMap<ℕ, ℕ>, k, v: ℕ) → FinMap<ℕ, ℕ> {
+    let mut n := m;
+    n[k] := v;
+    n
+}
+
+fn write_key(m: FinMap<ℕ, ℕ>, k: Key(m), v: ℕ) → FinMap<ℕ, ℕ> {
+    let mut n := m;
+    n[k] := v;
+    n
+}
+
+// Following a key through chained map updates.
+fn later(m, other: FinMap<ℕ, ℕ>, k: Key(m)) → ℕ {
+    let mut now := m.insert(0, 99);
+    now := now.merge(other);
+    let j: Key(now) := k.follow();
+    now[j]
+}
+
+theorem later_same(m, other: FinMap<ℕ, ℕ>, k: Key(m), ne: ¬(k.at = 0)): later(m, other, k) = m[k] {
+    rw(k.followed(n := m.insert(0, 99).merge(other)), Condition::skipped(ne));
+    Refl()
+}
+
+// Following across `remove` when the key is guarded.
+fn after_remove(m: FinMap<ℕ, ℕ>, k: Key(m), drop: ℕ) → ℕ {
+    let n := m.remove(drop);
+    if k.at = drop {
+        0
+    } else {
+        let j: Key(n) := k.follow();
+        n[j]
+    }
+}
+
+// `Key::find` returns a verified `Key(m)` on any `Keyed` map.
+fn find_and_double(m: TrieMap<ℕ, ℕ>, k: ℕ) → TrieMap<ℕ, ℕ> {
+    match Key::find(m, k) {
+        None => m,
+        Some(j) => {
+            let mut n := m;
+            n[j] := m[j] + m[j];
+            n
+        },
+    }
+}
+
+fn tree_read(m: TreeMap<ℕ, ℕ>, k: Key(m)) → ℕ {
+    let n := m.insert(7, 42);
+    let j: Key(n) := k.follow();
+    n[j]
+}
+
+theorem fin_map_merge_with_and_filter:
+    let m1 := FinMap::empty.insert(1, 10).insert(2, 20);
+    let m2 := FinMap::empty.insert(2, 5).insert(3, 30);
+    m1.merge_with(m2, λ a b => a + b).get(2) = Some(25) ∧ m1.filter(λ _ v => 15 <= v).get(1) = None
+{
+    ⟨Refl(), Refl()⟩
+}

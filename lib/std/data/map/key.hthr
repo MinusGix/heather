@@ -1,0 +1,139 @@
+// A key that is present in a map, as a value: `Key(m)`.
+//
+//     Key::find(m, k)               // `Option<Key(m)>`
+//     m[k]                          // needs no proof, for `k: Key(m)`
+//
+// A key is for its own map. When a program changes the map,
+//
+//     let k': Key(n) := k.follow();
+//
+// is what became of `k` through the operations between `m` and `n`. Each operation
+// says once what it preserves (`Key::Step`), and the search for instances puts steps
+// together.
+//
+// Plain keys `m[k]` also work when `m.has(k)` (or `m.get(k) = Some(v)`) is known in
+// scope. `Key(m)` is for values passed across functions or returned from lookup.
+import std::core::option_result;
+import std::num::operators;
+import std::tactic::ground;
+
+// Any map whose entries can be looked up by key.
+class Keyed<M: Type>: Sort(1) {
+    K: Type,
+    V: Type,
+    lookup: M → K → Option<V>,
+}
+
+// A key present in `m`, carrying a squashed proof so no runtime proof is stored.
+struct Key<M: Keyed>(m: M) {
+    at: M.K,
+    inside: ∥M.lookup(m, at).is_some()∥,
+}
+
+// `m[k]`, for this map and no other.
+instance<M: Keyed, m: M> Operator::Index<M, Key(m), M.V> {
+    within := λ n _ => n = m,
+    get := λ _ k _ => M.lookup(m, k.at).here(k.inside),
+}
+
+namespace Key<M: Keyed> {
+    // Wrap a key with a proof that it is in `m`.
+    fn of(m: M, k: M.K, h: ∥M.lookup(m, k).is_some()∥ := by ground) → Key(m) {
+        Key { at: k, inside: h }
+    }
+
+    priv fn find_go(m: M, k: M.K, o: Option<M.V>, eq: M.lookup(m, k) = o) → Option<Key(m)> {
+        match o generalizing (eq) {
+            None => None,
+            Some(_) => Some(Key { at: k, inside: Squash::mk(by rw(eq)) }),
+        }
+    }
+
+    // Look up `k` in `m`, returning a verified `Key(m)` when present.
+    fn find(m: M, k: M.K) → Option<Key(m)> { find_go(m, k, M.lookup(m, k), Refl()) }
+
+    // Two keys in `m` with the same underlying key are equal.
+    theorem ext({ m: M }, { i, j: Key(m) }, same: i.at = j.at): i = j {
+        let ⟨a, _⟩ := i;
+        let ⟨b, _⟩ := j;
+        by ground
+    }
+
+    theorem of_at(m: M, k: M.K, h: ∥M.lookup(m, k).is_some()∥): of(m, k, h).at = k { Refl() }
+
+    theorem found({ m: M }, k: Key(m)): M.lookup(m, k.at) = Some(m[k]) {
+        Option::here_is(M.lookup(m, k.at), k.inside)
+    }
+
+    theorem at_of_get({ m: M }, k: Key(m), { v: M.V }, h: M.lookup(m, k.at) = Some(v)): m[k] = v {
+        Option::here_of_some(k.inside, h)
+    }
+
+    theorem find_none({ m: M }, { k: M.K }, h: M.lookup(m, k) = None): find(m, k) = None {
+        eq_subst_l(λ o => ∀ eq: M.lookup(m, k) = o, find_go(m, k, o, eq) = None, h, λ _ => Refl())(Refl())
+    }
+
+    theorem find_some(
+        { m: M }, { k: M.K }, { v: M.V },
+        h: M.lookup(m, k) = Some(v),
+    ): ∃ j: Key(m), find(m, k) = Some(j) ∧ j.at = k ∧ m[j] = v {
+        eq_subst_l(
+            λ o => ∀ eq: M.lookup(m, k) = o, ∃ j: Key(m), find_go(m, k, o, eq) = Some(j) ∧ j.at = k ∧ m[j] = v,
+            h,
+            λ eq => ⟨Key { at: k, inside: Squash::mk(by rw(eq)) }, Refl(), Refl(), at_of_get(_, h)⟩,
+        )(Refl())
+    }
+}
+
+// # Where keys go when a map changes
+
+// What one operation from `m` to `n` preserves of keys in `m`.
+class Key::Step<M: Keyed>(m, n: M) {
+    // Whether the key is still in `n`.
+    kept: M.K → Sort,
+    // What value is there now, if it was `v`.
+    value: M.K → M.V → M.V,
+    same: ∀ k: M.K, ∀ v: M.V, kept(k) → M.lookup(m, k) = Some(v) → M.lookup(n, k) = Some(value(k, v)),
+}
+
+// The same for any number of operations.
+class Key::Follows<M: Keyed>(m, n: M) {
+    way: Key::Step(m, n),
+}
+
+inst fn Key::Follows::here<M: Keyed>({ m: M }) → Key::Follows(m, m) {
+    Key::Follows { way: Key::Step { kept: λ _ => Unit, value: λ _ v => v, same: λ _ _ _ h => h } }
+}
+
+inst fn Key::Follows::then<M: Keyed>(
+    { m, n, p: M },
+    inst last: Key::Step(n, p),
+    inst before: Key::Follows(m, n),
+) → Key::Follows(m, p) {
+    let q := before.way;
+    Key::Follows {
+        way: Key::Step {
+            kept: λ k => q.kept(k) ∧ last.kept(k),
+            value: λ k v => last.value(k, q.value(k, v)),
+            same: λ k v h eq => last.same(k, q.value(k, v), h.right, q.same(k, v, h.left, eq)),
+        },
+    }
+}
+
+namespace Key<M: Keyed>({ m, n: M }) {
+    // The same key in `n`. If it can be gone, say why it isn't, or test it before.
+    fn follow(k: Key(m), inst f: Key::Follows(m, n), kept: ∥f.way.kept(k.at)∥ := by ground) → Key(n) {
+        Key {
+            at: k.at,
+            inside: squash_map(kept, λ h => by rw(f.way.same(k.at, m[k], h, k.found))),
+        }
+    }
+
+    // What value is there now.
+    theorem followed(
+        k: Key(m), inst f: Key::Follows(m, n),
+        kept: f.way.kept(k.at) := by ground,
+    ): n[(k.follow(): Key(n))] = f.way.value(k.at, m[k]) {
+        at_of_get(k.follow(), f.way.same(k.at, m[k], kept, k.found))
+    }
+}

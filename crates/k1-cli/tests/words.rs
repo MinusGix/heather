@@ -33,6 +33,23 @@ fn positions_belong_to_one_list() {
     ]);
 }
 
+#[test]
+fn keys_belong_to_one_map() {
+    let (ok, text) = check("keys", &[include_str!("keys.hthr").to_owned()]).remove(0);
+    assert!(ok, "{text}");
+    const IMPORTS: &str = "import std::finite::map;\nimport std::data::map::key;\nimport std::tactic::ground;\n";
+    wrong_refusals("keys", IMPORTS, &[
+        // A key belongs to its own map, not a later one.
+        ("fn f(m: FinMap<ℕ, ℕ>, k: Key(m)) → ℕ { let n := m.insert(0, 1); n[k] }",
+            "error: this position is one in `m`, and here it is used for `m.insert(0, 1)`. `k.follow()` is what became"),
+        ("fn f(m, n: FinMap<ℕ, ℕ>, k: Key(m)) → ℕ { n[k] }", "this position is one in `m`, and here it is used for `n`"),
+        // Following across `remove` requires knowing the key wasn't removed.
+        ("fn f(m: FinMap<ℕ, ℕ>, k: Key(m), x: ℕ) → Key(m.remove(x)) { k.follow() }", "k.at"),
+        // Plain-key indexing without membership is refused cleanly (not as a container mismatch).
+        ("fn f(m: FinMap<ℕ, ℕ>, k: ℕ) → ℕ { m[k] }", "nothing here shows that this position is in range"),
+    ]);
+}
+
 /// Each source, and what its message has to say.
 const REFUSED: &[(&str, &str)] = &[
     // Numbers that don't fit are never cut off.

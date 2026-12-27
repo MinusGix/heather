@@ -54,6 +54,43 @@ theorem Option::unwrap_some<A>({ o: Option<A> }, { x: A }, h: o.is_some(), is: o
     Option::get_some(Bool::is_true_of_eq(_, h), is)
 }
 
+// Extract the value using a squashed proof `∥o.is_some()∥` (no runtime proof stored).
+fn Option::here<A>(o: Option<A>, h: ∥o.is_some()∥) → A {
+    match o generalizing (h) {
+        None => false_elim(UnsquashEmpty(squash_map(h, impossible_ft))),
+        Some(v) => v,
+    }
+}
+
+theorem Option::here_is<A>(o: Option<A>, h: ∥o.is_some()∥): o = Some(o.here(h)) {
+    match o generalizing (h) {
+        None => false_elim(UnsquashEmpty(squash_map(h, impossible_ft))),
+        Some(_) => Refl(),
+    }
+}
+
+theorem Option::here_of_some<A>({ o: Option<A> }, { x: A }, h: ∥o.is_some()∥, is: o = Some(x)): o.here(h) = x {
+    Option::some_inj(_, _, Option::here_is(o, h).symm.trans(is))
+}
+
+// Both values if there are two, and otherwise the one that is there.
+fn Option::merge_with<V>(o, other: Option<V>, f: V → V → V) → Option<V> {
+    match o {
+        None => other,
+        Some(v) => match other {
+            None => Some(v),
+            Some(w) => Some(f(v, w)),
+        },
+    }
+}
+
+theorem Option::merge_with_none<V>(f: V → V → V, o: Option<V>): o.merge_with(None, f) = o {
+    match o {
+        None => Refl(),
+        Some(_) => Refl(),
+    }
+}
+
 theorem Option::is_some_iff<A>({ o: Option<A> }): o.is_some() ↔ ∃ v: A, o = Some(v) {
     match o {
         None => ⟨λ h => impossible_ft(h), λ ⟨v, h⟩ => Option::none_ne_some(v, h, _)⟩,
