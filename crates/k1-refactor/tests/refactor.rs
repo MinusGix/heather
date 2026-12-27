@@ -772,3 +772,41 @@ fn use_bar(n: Nat) -> Nat { Tag::bar(n) }
     );
     ws.assert_all_check();
 }
+
+#[test]
+fn rename_updates_function_hints_in_ground_and_rw() {
+    let ws = TempWorkspace::new(
+        "rename-ground-rw",
+        &[
+            (
+                "m.hthr",
+                "\
+import std::tactic::ground;
+fn helper(n: Nat) -> Nat { n + 1 }
+theorem by_rw(n: Nat): helper(n) = n + 1 { by rw(helper) }
+theorem by_ground(n: Nat): helper(n) = n + 1 { by ground(helper) }
+",
+            ),
+        ],
+    );
+
+    let mut snap = ws.snapshot();
+    let plan = plan_rename(
+        &mut snap,
+        &TargetSpec::SymbolPath {
+            path: "helper".into(),
+            in_filter: Some("m".into()),
+        },
+        "bump",
+        &RenameOptions::default(),
+        None,
+    )
+    .unwrap();
+    plan.apply().unwrap();
+
+    let after = ws.read("m.hthr");
+    assert!(after.contains("fn bump(n: Nat)"), "{after}");
+    assert!(after.contains("by rw(bump)"), "expected `rw(bump)`:\n{after}");
+    assert!(after.contains("by ground(bump)"), "expected `ground(bump)`:\n{after}");
+    ws.assert_all_check();
+}
