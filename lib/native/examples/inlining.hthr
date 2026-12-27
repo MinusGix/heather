@@ -1,0 +1,123 @@
+// Examples that exercise the cost-model inliner: loop-depth awareness, single-site vs multi-site
+// budgets, and keeping looping callees out of line.
+import std::word;
+import native::native;
+import native::read;
+import native::forms;
+
+fn inl_follows(b: u8) → Bool { b & 0xc0 == 0x80 }
+
+// A medium (~20 op) leaf helper: fits `single_budget` (32) and `loop_multi_budget` (32),
+// but exceeds `tiny_budget` (12).
+fn medium_width(b, c, d: u8) → u64 {
+    if b < 0x80 {
+        1
+    } else if b < 0xc2 {
+        0
+    } else if b < 0xe0 {
+        if inl_follows(c) { 2 } else { 0 }
+    } else if b < 0xf0 {
+        if inl_follows(c) && inl_follows(d) && (b != 0xe0 || 0xa0 <= c) && (b != 0xed || c < 0xa0) { 3 } else { 0 }
+    } else {
+        0
+    }
+}
+
+fn medium_width::native → Native(medium_width) { by read }
+
+register native medium_width::native;
+
+// A larger (~48 op) UTF-8 width helper: exceeds `single_budget` (32), fits `loop_single_budget` (64).
+fn utf8_step_width(b, c, d, e: u8) → u64 {
+    if b < 0x80 {
+        1
+    } else if b < 0xc2 {
+        0
+    } else if b < 0xe0 {
+        if inl_follows(c) { 2 } else { 0 }
+    } else if b < 0xf0 {
+        if inl_follows(c) && inl_follows(d) && (b != 0xe0 || 0xa0 <= c) && (b != 0xed || c < 0xa0) { 3 } else { 0 }
+    } else if b < 0xf5 {
+        if inl_follows(c) && inl_follows(d) && inl_follows(e) && (b != 0xf0 || 0x90 <= c) && (b != 0xf4 || c < 0x90) { 4 } else { 0 }
+    } else {
+        0
+    }
+}
+
+fn utf8_step_width::native → Native(utf8_step_width) { by read }
+
+register native utf8_step_width::native;
+
+// A small helper with its own loop: never inlined, even inside a loop.
+fn loop_helper(n: u64) → u64 {
+    let mut s: u64 := 0;
+    for i in n {
+        s := s + i;
+    }
+    s
+}
+
+fn loop_helper::native → Native(loop_helper) { by read }
+
+register native loop_helper::native;
+
+// Single call to a medium helper outside a loop: inlined.
+fn medium_once(b, c, d: u8) → u64 { medium_width(b, c, d) + 1 }
+
+fn medium_once::native → Native(medium_once) { by read }
+
+// Two calls to a medium helper outside a loop: kept as calls.
+fn medium_twice(b, c, d: u8) → u64 { medium_width(b, c, d) + medium_width(c, d, b) }
+
+fn medium_twice::native → Native(medium_twice) { by read }
+
+// Two calls to a medium helper inside a loop: inlined (`loop_multi_budget`).
+fn medium_loop_twice(xs: List<u8>, n: u64, fits: n.toNat() <= xs.len()) → u64 {
+    let mut i: u64 := 0;
+    let mut s: u64 := 0;
+    while i < n decreasing (n - i).toNat() {
+        let a := xs[i];
+        s := s + medium_width(a, a, a) + medium_width(a, 0x80, 0x80);
+        i := i + 1;
+    }
+    s
+}
+
+fn medium_loop_twice::native → Native(medium_loop_twice) { by read }
+
+fn inl_byte_at(xs: List<u8>, n, i: u64, fits: n.toNat() <= xs.len()) → u8 { if i < n { xs[i] } else { 0 } }
+
+// Single call to `utf8_step_width` inside a hot loop: inlined (`loop_single_budget`).
+fn utf8_loop_caller(xs: List<u8>, n: u64, fits: n.toNat() <= xs.len()) → u64 {
+    let mut i: u64 := 0;
+    let mut s: u64 := 0;
+    while i < n {
+        let w :=
+            utf8_step_width(xs[i], inl_byte_at(xs, n, i + 1, fits), inl_byte_at(xs, n, i + 2, fits), inl_byte_at(xs, n, i + 3, fits));
+        if 0 < w && w <= n - i {
+            s := s + 1;
+            i := i + w;
+        } else {
+            i := n;
+        }
+    }
+    s
+}
+
+fn utf8_loop_caller::native → Native(utf8_loop_caller) { by read }
+
+// Single call to `utf8_step_width` outside a loop: exceeds `single_budget`, stays a call.
+fn utf8_cold_once(b, c, d, e: u8) → u64 { utf8_step_width(b, c, d, e) + 1 }
+
+fn utf8_cold_once::native → Native(utf8_cold_once) { by read }
+
+// Loop helper called inside a loop: never inlined.
+fn loop_calls_loop(n: u64) → u64 {
+    let mut s: u64 := 0;
+    for i in n {
+        s := s + loop_helper(i);
+    }
+    s
+}
+
+fn loop_calls_loop::native → Native(loop_calls_loop) { by read }

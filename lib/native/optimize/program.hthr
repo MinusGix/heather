@@ -43,9 +43,9 @@ namespace Native::Optimize {
     // For one routine alone.
     fn by_rules(rules: Rules) → Improver { Improver::mk(usual_tools(rules), λ _ => None) }
 
-    // For the routines of a program: the bodies are its tiny ones.
+    // For the routines of a program: the bodies are its inlineable leaf ones.
     fn in_program(rules: Rules, parts: List<Part>) → Improver {
-        Improver::mk(usual_tools(rules), tiny(program_of(parts)))
+        Improver::mk(usual_tools(rules), inlineable(program_of(parts)))
     }
 
     // ## Mapping transforms across parts
@@ -135,11 +135,11 @@ namespace Native::Optimize {
 
     // ## Named program passes
 
-    // Inline calls to routine bodies known to belong to the program.
+    // Inline calls to routine bodies known to belong to the program, guided by the cost model.
     fn inline_pass(bodies: Program) → GuardedPass(Ours(bodies)) {
         GuardedPass {
-            run: λ f c => placed_in(bodies, f.ways, Table::of_list(f.params), c),
-            sound: λ p ours depth => placed_runs(bodies, p, ours, depth),
+            run: λ f c => placed_by_cost(bodies, f.ways, Table::of_list(f.params), c),
+            sound: λ p ours depth => placed_by_cost_runs(bodies, p, ours, depth),
         }
     }
 
@@ -205,6 +205,6 @@ namespace Native::Optimize {
     theorem improved_returns(rules: Rules, parts: List<Part>):
         Native::Within(Returns(program_of(parts)), Returns(program_of(improved_parts(rules, parts))))
     {
-        returns_of_runs(program_of(parts), program_of(improved_parts(rules, parts)), improved_runs(in_program(rules, parts), parts, tiny_ours(_)))
+        returns_of_runs(program_of(parts), program_of(improved_parts(rules, parts)), improved_runs(in_program(rules, parts), parts, inlineable_ours(_)))
     }
 }

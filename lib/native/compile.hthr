@@ -61,7 +61,7 @@ namespace Native {
     ):
         Answers(compile_better(target, conv, rules, parts), room(compile_better(target, conv, rules, parts), depth)(f), f, vs, r)
     {
-        compiled_right(target, conv, choose_plan(conv), Optimize::improved_parts(rules, parts), knows, ok, depth, f, better_part(rules, parts, f, found), vs, r, Optimize::improved_runs(Optimize::in_program(rules, parts), parts, Optimize::tiny_ours(_), Succ(depth))(f, vs, r, h))
+        compiled_right(target, conv, choose_plan(conv), Optimize::improved_parts(rules, parts), knows, ok, depth, f, better_part(rules, parts, f, found), vs, r, Optimize::improved_runs(Optimize::in_program(rules, parts), parts, Optimize::inlineable_ours(_), Succ(depth))(f, vs, r, h))
     }
 
     theorem native_runs(
@@ -112,7 +112,7 @@ namespace Native {
         tested: (f: Routine) → (c: Code(f.ways, Table::of_list(f.params))) → program_of(parts)(f) = Some(c) → Optimize::calls_no_more(Optimize::in_program(rules, parts), Part::mk(f, c)),
     ): AnswersTo(own, base, o, parts) {
         let t := Optimize::in_program(rules, parts);
-        λ depth f found vs r runs => serves_more(own, o, _, _, _, _, f, vs, r, Optimize::less_room(callees(Optimize::improved_parts(rules, parts)), callees(parts), o.slots, Optimize::callees_improved(t, parts, tested), depth)(f), parts_answer(own, base, o, plans, Optimize::improved_parts(rules, parts), h)(depth, f, better_part(rules, parts, f, found), vs, r, Optimize::improved_runs(t, parts, Optimize::tiny_ours(_), Succ(depth))(f, vs, r, runs)))
+        λ depth f found vs r runs => serves_more(own, o, _, _, _, _, f, vs, r, Optimize::less_room(callees(Optimize::improved_parts(rules, parts)), callees(parts), o.slots, Optimize::callees_improved(t, parts, tested), depth)(f), parts_answer(own, base, o, plans, Optimize::improved_parts(rules, parts), h)(depth, f, better_part(rules, parts, f, found), vs, r, Optimize::improved_runs(t, parts, Optimize::inlineable_ours(_), Succ(depth))(f, vs, r, runs)))
     }
 
     struct Before(t: Optimize::Improver, parts: List<Part>, f: Routine, c: Code(f.ways, Table::of_list(f.params))) {

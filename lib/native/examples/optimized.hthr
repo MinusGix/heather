@@ -17,6 +17,7 @@ import self::choosing;
 import self::crc32;
 import self::division;
 import self::guessing;
+import self::inlining;
 import self::cases;
 import self::later_word;
 import self::loops;
@@ -115,6 +116,33 @@ namespace Native::Examples {
     {
         Refl()
     }
+
+    // Cost-model inlining: loop depth, call count, and non-looping leaf check.
+    fn calls_with_callee({ A, B: Sort }, { f: A }, { g: B }, caller: NativeCode(A, f), callee: NativeCode(B, g)) → ℕ {
+        calls_in(Optimize::improved_part(Optimize::in_program(usual_rules, [part(caller), part(callee)]), part(caller)).code).len()
+    }
+
+    fn calls_after_inline({ A, B: Sort }, { f: A }, { g: B }, caller: NativeCode(A, f), callee: NativeCode(B, g)) → ℕ {
+        let parts := [part(caller), part(callee)];
+        let bodies := Optimize::inlineable(program_of(parts));
+        calls_in(Optimize::inline_pass(bodies).run(caller.routine, caller.code)).len()
+    }
+
+    theorem medium_once_inlines: calls_with_callee(medium_once::native, medium_width::native) = 0 { Refl() }
+
+    theorem medium_twice_stays: calls_with_callee(medium_twice::native, medium_width::native) = 2 { Refl() }
+
+    theorem medium_loop_twice_inlines: calls_with_callee(medium_loop_twice::native, medium_width::native) = 0 {
+        Refl()
+    }
+
+    theorem utf8_loop_inlines_width: calls_after_inline(utf8_loop_caller::native, utf8_step_width::native) = 0 {
+        Refl()
+    }
+
+    theorem utf8_cold_keeps_width: calls_with_callee(utf8_cold_once::native, utf8_step_width::native) = 1 { Refl() }
+
+    theorem loop_callee_not_inlined: calls_with_callee(loop_calls_loop::native, loop_helper::native) = 1 { Refl() }
 
     // A word of the memory from Linux is read and written in place: the memory's own routines for it are tiny.
     fn calls_with_memory({ A: Sort }, { f: A }, n: NativeCode(A, f)) → ℕ {

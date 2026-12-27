@@ -1,13 +1,16 @@
-// A call of a tiny routine becomes the code of that routine.
+// A call of an inlineable leaf routine can become the code of that routine.
 //
 //   x = call word(heap, b, i)          x = load(heap, b + i)
 //
-// So a small function can be a routine of its own and costs nothing: whoever calls it doesn't have to save registers,
-// and what the caller knows is used in its code, too. A block on the heap is read and written by two such routines.
+// So a small or hot-loop helper can be compiled and cached as a routine of its own and still cost
+// no call at runtime: whoever calls it doesn't have to save registers, and what the caller knows is
+// used in its code, too.
 //
-// A tiny routine has no loop and calls nothing. So the caller needs no more stack than before, and nobody has to look
-// further than one call. The theorem is `placed_runs`: with calls that go as deep as before, each routine still returns
-// what it did.
+// Every inlineable body has no loop and calls nothing. So the caller needs no more stack than before,
+// introduces no new callees, and nobody has to look further than one call. The cost model weighs real
+// operations (excluding constants and zero-cost views), call-site loop nesting depth, whether the
+// callee has a single call site in the caller, and caller size. The theorem is `placed_by_cost_runs`:
+// with calls that go as deep as before, each routine still returns what it did.
 // docs/native/compiler-design.md, section 9, explains it.
 import std::core;
 import std::core::bool::{ impossible_ft };
@@ -148,6 +151,298 @@ namespace Native::Optimize {
         }
     }
 
+    // ## Cost-model inlining
+
+    // Constants, proof facts, and zero-cost slice views take no instructions of their own.
+    fn counts_op(o: Op) → Bool {
+        match o {
+            word(_, _) => false,
+            flag(_) => false,
+            data(_, _) => false,
+            size(_) => false,
+            prefix(_) => false,
+            known => false,
+            random => false,
+            _ => true,
+        }
+    }
+
+    // Remaining operation budget after a leaf, non-looping body. Returns `None` if the body
+    // exceeds the budget, contains a loop, or makes a call.
+    fn budget_after(os: Ways, us: Scope, c: Code(os, us)) → ℕ → Option<ℕ> {
+        match c {
+            jump(_, _, _, _, _) => λ n => Some(n),
+            set(_, _, o, _, _) with (rest) => λ n => if counts_op(o) {
+                match n {
+                    0 => None,
+                    n + 1 => rest(n),
+                }
+            } else {
+                rest(n)
+            },
+            branch(_, _, _, _, _) with (yes, no) => λ n => match n {
+                0 => None,
+                n + 1 => match yes(n) {
+                    None => None,
+                    Some(n) => no(n),
+                },
+            },
+            block(_, _, _, _, _) with (first, then) => λ n => match first(n) {
+                None => None,
+                Some(n) => then(n),
+            },
+            repeat(_, _, _, _, _) => λ _ => None,
+            call(_, _, _, _, _) => λ _ => None,
+        }
+    }
+
+    // Remaining operation budget for a caller, counting across loops and calls so very large
+    // callers only inline tiny bodies.
+    fn caller_budget_after(os: Ways, us: Scope, c: Code(os, us)) → ℕ → Option<ℕ> {
+        match c {
+            jump(_, _, _, _, _) => λ n => Some(n),
+            set(_, _, o, _, _) with (rest) => λ n => if counts_op(o) {
+                match n {
+                    0 => None,
+                    n + 1 => rest(n),
+                }
+            } else {
+                rest(n)
+            },
+            branch(_, _, _, _, _) with (yes, no) => λ n => match n {
+                0 => None,
+                n + 1 => match yes(n) {
+                    None => None,
+                    Some(n) => no(n),
+                },
+            },
+            block(_, _, _, _, _) with (first, then) => λ n => match first(n) {
+                None => None,
+                Some(n) => then(n),
+            },
+            repeat(_, _, _, _, _) with (body) => body,
+            call(_, _, _, _, _) => λ n => match n {
+                0 => None,
+                n + 1 => Some(n),
+            },
+        }
+    }
+
+    // Count calls to `target` in `c`, stopping once two are seen.
+    fn calls_up_to_two(target: ℕ, os: Ways, us: Scope, c: Code(os, us)) → ℕ → ℕ {
+        match c {
+            jump(_, _, _, _, _) => λ n => n,
+            set(_, _, _, _, _) with (rest) => rest,
+            branch(_, _, _, _, _) with (yes, no) => λ n => match yes(n) {
+                0 => no(0),
+                1 => no(1),
+                _ => 2,
+            },
+            block(_, _, _, _, _) with (first, then) => λ n => match first(n) {
+                0 => then(0),
+                1 => then(1),
+                _ => 2,
+            },
+            repeat(_, _, _, _, _) with (body) => body,
+            call(_, _, f, _, _) => λ n => if same(f.name, target) {
+                match n {
+                    0 => 1,
+                    _ => 2,
+                }
+            } else {
+                n
+            },
+        }
+    }
+
+    fn fits_budget(os: Ways, us: Scope, c: Code(os, us), limit: ℕ) → Bool {
+        match budget_after(os, us, c)(limit) {
+            None => false,
+            Some(_) => true,
+        }
+    }
+
+    // Always inline leaf bodies this small, regardless of call site.
+    fn tiny_budget → ℕ { 12 }
+
+    // Single-call-site leaf body outside loops: avoids call overhead without duplicating code.
+    fn single_budget → ℕ { 32 }
+
+    // Inside a loop: saving a call every iteration pays for a larger body.
+    fn loop_single_budget → ℕ { 64 }
+
+    fn loop_multi_budget → ℕ { 32 }
+
+    // Inside nested loops (depth >= 2).
+    fn deep_loop_single_budget → ℕ { 80 }
+
+    fn deep_loop_multi_budget → ℕ { 48 }
+
+    // Largest leaf body ever kept in the inlineable pool.
+    fn max_inline_budget → ℕ { 80 }
+
+    // Stop inlining medium bodies into callers that are already large.
+    fn caller_warm_budget → ℕ { 256 }
+
+    fn site_budget(loops: ℕ, single: Bool) → ℕ {
+        match loops {
+            0 => if single { single_budget } else { tiny_budget },
+            1 => if single { loop_single_budget } else { loop_multi_budget },
+            _ => if single { deep_loop_single_budget } else { deep_loop_multi_budget },
+        }
+    }
+
+    fn caller_warm(os: Ways, us: Scope, c: Code(os, us)) → Bool {
+        match caller_budget_after(os, us, c)(caller_warm_budget) {
+            None => false,
+            Some(_) => true,
+        }
+    }
+
+    fn single_call(os: Ways, us: Scope, c: Code(os, us), target: ℕ) → Bool {
+        same(calls_up_to_two(target, os, us, c)(0), 1)
+    }
+
+    fn should_inline(
+        os: Ways,
+        us: Scope,
+        caller: Code(os, us),
+        f: Routine,
+        loops: ℕ,
+        body: Code(f.ways, Table::of_list(f.params)),
+    ) → Bool {
+        if fits_budget(f.ways, Table::of_list(f.params), body, tiny_budget) {
+            true
+        } else if caller_warm(os, us, caller) {
+            fits_budget(f.ways, Table::of_list(f.params), body, site_budget(loops, single_call(os, us, caller, f.name)))
+        } else {
+            false
+        }
+    }
+
+    fn if_inlineable(os: Ways, us: Scope, c: Code(os, us)) → Option<Code(os, us)> {
+        match budget_after(os, us, c)(max_inline_budget) {
+            None => None,
+            Some(_) => Some(c),
+        }
+    }
+
+    // The leaf, non-looping routines of a program that fall within the maximum inlining budget.
+    fn inlineable(p: Program) → Program {
+        λ f => match p(f) {
+            None => None,
+            Some(c) => if_inlineable(f.ways, _, c),
+        }
+    }
+
+    theorem if_inlineable_is(os: Ways, us: Scope, c, d: Code(os, us)): if_inlineable(os, us, c) = Some(d) → c = d {
+        let go: (o: Option<ℕ>) → (match o {
+            None => None,
+            Some(_) => Some(c),
+        }) = Some(d) → c = d := λ o => match o {
+            None => λ no => Option::none_ne_some(d, no, _),
+            Some(_) => λ h => Option::some_inj(c, d, h),
+        };
+        go(_)
+    }
+
+    theorem inlineable_ours(p: Program): Ours(inlineable(p), p) {
+        λ f c => {
+            let go: (o: Option<Code(f.ways, Table::of_list(f.params))>) → (match o {
+                None => None,
+                Some(c) => if_inlineable(f.ways, _, c),
+            }) = Some(c) → o = Some(c) := λ o => match o {
+                None => λ no => Option::none_ne_some(c, no, _),
+                Some(d) =>
+                    λ h => mapped(λ (d: Code(f.ways, Table::of_list(f.params))) => Some(d), if_inlineable_is(f.ways, _, d, c, h)),
+            };
+            go(p(f))
+        }
+    }
+
+    // Replace calls selectively using `decide`, tracking loop nesting depth at each call site.
+    fn placed_in_at(
+        b: Program,
+        decide: (f: Routine) → ℕ → Code(f.ways, Table::of_list(f.params)) → Bool,
+        os: Ways,
+        us: Scope,
+        c: Code(os, us),
+    ) → ℕ → Code(os, us) {
+        match c {
+            jump(os, us, vs, l, xs) => λ _ => Code::jump(os, us, vs, l, xs),
+            set(os, us, o, xs, _) with (rest) => λ loops => Code::set(os, us, o, xs, rest(loops)),
+            branch(os, us, cond, _, _) with (yes, no) => λ loops => Code::branch(os, us, cond, yes(loops), no(loops)),
+            block(os, us, vs, _, _) with (first, then) => λ loops => Code::block(os, us, vs, first(loops), then(loops)),
+            repeat(os, us, vs, begin_, _) with (body) => λ loops => Code::repeat(os, us, vs, begin_, body(Succ(loops))),
+            call(os, us, f, xs, ls) => λ loops => match b(f) {
+                None => Code::call(os, us, f, xs, ls),
+                Some(body) => if decide(f, loops, body) {
+                    Native::placed(f, body, os, us, xs, ls)
+                } else {
+                    Code::call(os, us, f, xs, ls)
+                },
+            },
+        }
+    }
+
+    theorem placed_in_at_goes(
+        D, E: Does,
+        w: Native::Within(D, E),
+        b: Program,
+        right: Bodies_right(D, E, b),
+        decide: (f: Routine) → ℕ → Code(f.ways, Table::of_list(f.params)) → Bool, os: Ways, us: Scope, c: Code(os, us),
+    ):
+        (loops: ℕ)
+            → (e: Env(us))
+            → (r: Left(os))
+            → Goes(D, os, us, c)(e, r)
+            → Goes(E, os, us, placed_in_at(b, decide, os, us, c)(loops))(e, r)
+    {
+        match c {
+            jump(_, _, _, _, _) => λ _ _ _ h => h,
+            set(_, _, _, _, _) with (rest) => λ loops _ r h => (h.fst, rest(loops, _, r, h.snd)),
+            branch(_, _, _, _, _) with (yes, no) =>
+                λ loops e r => taken_maps(_, _, _, _, _, _, Refl(), yes(loops, e, r), no(loops, e, r)),
+            block(_, us, vs, _, _) with (first, then) =>
+                λ loops e r h => ⟨h.witness, (first(loops, e, h.witness, h.proof.fst), after_same(h.witness, _, _, r, λ v => then(loops, push_vals(vs)(us, e, v), r))(h.proof.snd))⟩,
+            repeat(_, us, vs, _, _) with (body) =>
+                λ loops e r h => rounds_same(_, _, λ s x => body(Succ(loops), push_vals(vs)(us, e, s), x), _, r, h),
+            call(os, us, f, xs, ls) => λ loops e r h => {
+                let go: (o: Option<Code(f.ways, Table::of_list(f.params))>) → b(f) = o → Goes(E, os, us, match o {
+                    None => Code::call(os, us, f, xs, ls),
+                    Some(body) => if decide(f, loops, body) {
+                        Native::placed(f, body, os, us, xs, ls)
+                    } else {
+                        Code::call(os, us, f, xs, ls)
+                    },
+                })(e, r) := λ o => match o {
+                    None => λ _ => ⟨h.witness, (w(f, _, h.witness, h.proof.fst), h.proof.snd)⟩,
+                    Some(body) => λ found => {
+                        let pick: (yes: Bool) → Goes(E, os, us, if yes {
+                            Native::placed(f, body, os, us, xs, ls)
+                        } else {
+                            Code::call(os, us, f, xs, ls)
+                        })(e, r) := λ yes => match yes {
+                            true =>
+                                along(Goes(E, os, us, Native::placed(f, body, os, us, xs, ls))(e), h.proof.snd, move_goes(E, f.ways, Table::of_list(f.params), body)(os, us, ls, onto(f.params, xs), e, _, same_onto(f.params, e, xs), h.witness, right(f, body, found, _, h.witness, h.proof.fst))),
+                            false => ⟨h.witness, (w(f, _, h.witness, h.proof.fst), h.proof.snd)⟩,
+                        };
+                        pick(decide(f, loops, body))
+                    },
+                };
+                go(_, Refl())
+            },
+        }
+    }
+
+    fn placed_by_cost(b: Program, os: Ways, us: Scope, c: Code(os, us)) → Code(os, us) {
+        placed_in_at(b, should_inline(os, us, c), os, us, c)(0)
+    }
+
+    fn placed_by_cost_all(b, p: Program) → Program {
+        λ f => then_some(placed_by_cost(b, f.ways, Table::of_list(f.params)), p(f))
+    }
+
     // ## The program
 
     fn placed_all(b, p: Program) → Program {
@@ -183,6 +478,28 @@ namespace Native::Optimize {
                     },
                     Some(c) =>
                         placed_in_goes(D, E, ih, b, bodies_right(b, p, placed_all(b, p), ours, depth, ih), f.ways, Table::of_list(f.params), c)(start(f.params, v), x),
+                };
+                go(_)
+            },
+        }
+    }
+
+    // Cost-model inlining preserves depth-bounded execution semantics with zero axioms.
+    theorem placed_by_cost_runs(b, p: Program, ours: Ours(b, p), depth: ℕ):
+        Native::Within(RunsTo(p, depth), RunsTo(placed_by_cost_all(b, p), depth))
+    {
+        match depth {
+            0 => λ _ _ _ h => h,
+            depth + 1 with (ih) => λ f v x => {
+                let D := RunsTo(p, depth);
+                let E := RunsTo(placed_by_cost_all(b, p), depth);
+                let go: (o: Option<Code(f.ways, Table::of_list(f.params))>) → RunsOnce(D, f, o, v, x) → RunsOnce(E, f, then_some(placed_by_cost(b, f.ways, Table::of_list(f.params)), o), v, x) := λ o => match o {
+                    None => λ h => match h {
+                        Inl(gives) => Inl(gives),
+                        Inr(opens) => Inr((opens.fst, opens_within(D, E, ih, f, v, x)(opens.snd))),
+                    },
+                    Some(c) =>
+                        placed_in_at_goes(D, E, ih, b, bodies_right(b, p, placed_by_cost_all(b, p), ours, depth, ih), should_inline(f.ways, Table::of_list(f.params), c), f.ways, Table::of_list(f.params), c)(0, start(f.params, v), x),
                 };
                 go(_)
             },
