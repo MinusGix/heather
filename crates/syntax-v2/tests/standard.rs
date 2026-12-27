@@ -14,8 +14,8 @@ fn round_trip(src: &str) -> Ast<'_> {
 fn class_signatures_and_instance_methods() {
     let a = round_trip("
         class Clone<A> { clone: A → A }
-        class View<A, out V>(same as ≈: A → A → Type) extends Clone<A> as parent {
-            spec view: A → V, law: (a: A) → a ≈ a,
+        class View<A, V>(same as ≈: A → A → Type) extends Clone<A> as parent {
+            view: A → V, law: (a: A) → a ≈ a,
         }
         instance(n: Nat) DecEq<Fin(n)> {
             eq_dec := Fin::eq_dec(n), eq_bit := Fin::eq_bit(n),
@@ -44,18 +44,15 @@ fn section_scope_and_measures() {
         section<A: CommRing(≈, +, *)>(op as ∙: A → A → A) {
             namespace X { spec fn double(a: A) → A { a ∙ a } }
             priv fn f(n: Nat) -> List<A> decreases n { [] }
-            evidence theorem List::law(n: Nat): n = n decreases n { Refl() }
+            theorem List::law(n: Nat): n = n decreases n { Refl() }
         }
         def U8_MOD: Nat = 256;
-        register def reflect_bitvec_lt: Reflection = reflect();
     ");
     let Item::Namespace(_, members) = &a[a.roots[0]].kind.item else { panic!() };
-    assert_eq!((a.roots.len(), members.len()), (3, 3));
+    assert_eq!((a.roots.len(), members.len()), (2, 3));
     let text = format_ast(&a);
     assert!(text.starts_with("section<A: CommRing(≈, +, *)>"));
     assert_eq!(text.matches("decreases n").count(), 2);
-    assert!(text.contains("evidence theorem List::law"));
-    assert!(text.contains("register def reflect_bitvec_lt"));
 }
 
 #[test]
@@ -63,22 +60,15 @@ fn imports_and_designations() {
     let a = round_trip("
         export import nat;
         export data::{Fin :: succ, Fin::pred};
-        import grind for tactics;
         designation + := Add::add;
-        register simp Nat::add;
-        designation + at Nat := Nat::add
-        designation < at Nat := Nat::Lt
-        designation<A> ++ at List<A> := List::append
-        designation prefix - at Int := Int::neg
-        designation postfix ⁻¹ at Rat := Rat::inv
+        register omega Nat::add;
         fn inverse(x: Rat) -> Rat { x⁻¹⁻¹ }
     ");
     assert!(a[a.roots[0]].kind.public && a[a.roots[1]].kind.public);
     assert_eq!(a.selections[0].1.len(), 2);
     let text = format_ast(&a);
     assert!(text.contains("Fin::succ, Fin::pred"));
-    assert!(text.contains("import grind for tactics;"));
-    assert!(text.contains("designation prefix - at Int := Int::neg"));
+    assert!(text.contains("designation + := Add::add;"));
 }
 
 #[test]
@@ -190,7 +180,7 @@ fn contextual_words_and_field_names() {
         fn section(class: CTerm, instance: Nat) -> Nat { class.var + instance }
         fn spec -> T { def(export, evidence, designation, calc()) }
         fn calc -> T { match calc { _ => calc { x: value } } }
-        fn f -> T { let ⟨a, ⟨b, c⟩⟩ := x; within Squash { let y <- a; y } }
+        fn f -> T { let ⟨a, ⟨b, c⟩⟩ := x; let y <- a; y }
     ");
 }
 

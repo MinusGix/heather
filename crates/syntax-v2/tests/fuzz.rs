@@ -97,7 +97,7 @@ fn grammar() {
             theorem t(x: Nat): x = x { have h: x = x := Refl(); let y := x; by simp(h) }
         } }
         // optional headers, separators and trailing commas
-        pub inst axiom a(): Sort;
+        inst axiom a(): Sort;
         inst theorem b: P { p }
         inst fn f.[u,v,](x: T,) → U {
             if x {} else { return; };
@@ -110,8 +110,8 @@ fn grammar() {
         fn with(generalizing: Nat) -> Nat {
             match generalizing generalizing (a, b) { Succ(Succ(k)) with (ih) => k, _ => 0 }
         }
-        pub coinductive C: Sort { a: T; b: U }
-        pub mutual { inductive T { a() b(x: T): T } }
+        coinductive C: Sort { a: T; b: U }
+        mutual { inductive T { a() b(x: T): T } }
         fn w<A, B: Show>(x: A, out: impl Write, ys: List<impl Show + Order>, d: impl Files<impl Read>) -> Unit { x }
         theorem w(f: impl Order → T): f = f { p }
         axiom p: !a ∨ b ∧ -c*d/e%f+g-h == i ≠ j ≤ k ≥ l < m > n ↔ x → y -> z;

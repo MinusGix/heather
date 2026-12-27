@@ -62,24 +62,15 @@ fn declaration_forms_keep_their_core_children() {
     let ast = round_trip("
         record BitVec(n: Nat) { bits: [Bool; n] }
         priv record M::Rule<A> { key: A, active: Bool := True }
-        codata Tree<R>: Type { Ret(r: R), Delay(t: Tree<R>) }
-        inductive Result<A, E> varies A { Ok(x: A), Err(e: E) }
+        coinductive Tree<R>: Type { head: R, tail: Tree<R> }
+        inductive Result<A, E> { Ok(x: A), Err(e: E) }
         generate decidable(M::ok);
-        datarepr I8 for SInt(8) { R := BitVec(8), abs := signed, mk SInt := λ b => b }
     ");
     let Item::Struct(_, _, fields) = &ast[ast.roots[1]].kind.item else { panic!() };
     assert_eq!(ast.defaults[0].0, fields[1].kind.value);
     assert!(ast.syntax.contains(&Surface::Record(ast.roots[1])));
-    let Item::Inductive(_, _, ctors) = &ast[ast.roots[2]].kind.item else { panic!() };
-    assert_eq!(ctors.len(), 2);
-    assert!(ast.syntax.contains(&Surface::Codata(ast.roots[2])));
-}
-
-#[test]
-fn splices_are_expressions_and_retain_delimiters() {
-    let ast = round_trip("fn q -> T { quote_term(f($x, ${Hd(a)}, ${b.field}, ${$x})) }");
-    assert_eq!(ast.syntax.iter().filter(|s| matches!(s, Surface::Splice(..))).count(), 5);
-    assert!(format_ast(&ast).contains("f($x, ${Hd(a)}, ${b.field}, ${$x})"));
+    let Item::Coinductive(_, _, fields) = &ast[ast.roots[2]].kind.item else { panic!() };
+    assert_eq!(fields.len(), 2);
 }
 
 #[test]
@@ -111,7 +102,7 @@ fn shift_precedence_and_generic_closers() {
 #[test]
 fn control_flow_and_literals() {
     round_trip(r"
-        owned fn clear(xs: &mut List<T>) {
+        fn clear(xs: &mut List<T>) {
             for x in xs { if x == '\n' { break; } }
             while i < n decreases n - i { xs[i] := '\u{FFFD}'; i := i + 1 }
         }
@@ -124,12 +115,10 @@ fn control_flow_and_literals() {
 #[test]
 fn proof_statements_and_goals() {
     round_trip("
-        theorem t: P { induct x { True => { invert e as a, b; a }, False => by solve(fixed := [x]) } }
+        theorem t: P { induct x { True => a, False => by solve(fixed := [x]) } }
         theorem g: P { f(x, ?up, ?down); ?up := p; ?down: a < b := λ h => { rw(h, -k) in q; rw(q); r }; }
         theorem h: P { have q: Q := g(?low); ?low := p; match q { A => k(?a), B => l(?b) }; ?a := c; ?b := d; }
         theorem i: P { apply f(x, up := p); λ h => { apply g; ?low := h; ?up: Q := c; } }
-        fn h -> T { within Eventually for i: Nat { require ok: i < n; use(ok) } }
-        fn k -> T { within Squash { let ⟨x, y⟩ <- pair; x } }
         instance Bind<λ (A: Type) => Result<A, E>> { bind := λ x f => x.and_then(f) }
     ");
 }
@@ -137,7 +126,7 @@ fn proof_statements_and_goals() {
 #[test]
 fn malformed_forms_do_not_escape_into_the_next_declaration() {
     for bad in [
-        "record R { x: T := }", "codata T { K(x:) }", "axiom a: $;",
+        "record R { x: T := }", "inductive T { K(x:) }", "axiom a: $;",
         "axiom a: ${};", "axiom a: ∑ i < n, ;", "axiom a: x << ;",
         "axiom a: x[];", "axiom a: 'ab';", r"axiom a: '\u{D800}';",
         "fn f -> T { g(?n); ?n := ; }", "fn f -> T { λ (x) => x }", "fn f -> T { λ (a: A, ⟨b, c⟩) => x }",

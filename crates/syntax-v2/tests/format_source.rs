@@ -74,8 +74,8 @@ struct Pair { x: Nat, // first
 // second
 y: Nat }
 inductive Choice { A,B }
-codata Stream { Cons(Nat) }
-class Op { fn run(x: Nat) -> Nat }
+coinductive Stream { head: Nat, tail: Stream }
+class Op { run(x: Nat): Nat }
 struct Unit {}
 fn f(x: Nat -> Nat) -> Nat { // body
 // setup
@@ -102,12 +102,13 @@ namespace N { // scope
         B,
     }
 
-    codata Stream {
-        Cons(Nat),
+    coinductive Stream {
+        head: Nat,
+        tail: Stream,
     }
 
     class Op {
-        fn run(x: Nat) → Nat,
+        run(x: Nat): Nat,
     }
 
     struct Unit {}
@@ -187,7 +188,7 @@ fn gaps_and_literals() {
         ("fn f<T>()->F<T>{g(λ ( x:T )=>x-1)}", "fn f<T>() → F<T> { g(λ (x: T) => x - 1) }\n"),
         ("class C<A> { p: (0: A) < 1, q: ∀ x: A, (x: A) = x, }", "class C<A> {\n    p: (0: A) < 1,\n    q: ∀ x: A, (x: A) = x,\n}\n"),
         (" // only  \r\n// last", "// only\n// last\n"),
-        ("def s=\"// ->\";// ->", "def s = \"// ->\"; // ->\n"),
+        ("def s: String=\"// ->\";// ->", "def s: String = \"// ->\"; // ->\n"),
         ("fn f( // arg\nx:T)->T{x}", "fn f( // arg\n    x: T,\n) → T {\n    x\n}\n"),
     ] {
         assert_eq!(format_source(src).unwrap(), expected);

@@ -259,13 +259,8 @@ impl Source {
         for &(id, name) in &ast.equations { names.push((name, name.span.end, ast[id].span.end)) }
         for s in &ast.syntax {
             match s {
-                Surface::WithinFor(id, n, _) | Surface::WithinUntyped(id, n) => names.push((*n, n.span.end, ast[*id].span.end)),
                 Surface::Section(id, ps) => params(&mut names, ps, ast[*id].span.end),
                 Surface::NamedTuple(id, ps) => params(&mut names, ps, ast[*id].span.end),
-                Surface::Method(_, ps, body) => params(&mut names, ps, ast[*body].span.end),
-                Surface::Invert(_, ns) => for n in ns {
-                    if let Some(i) = self.region(n.span) { names.push((*n, n.span.end, self.regions[i].span.end)) }
-                },
                 _ => {}
             }
         }
@@ -288,9 +283,6 @@ impl Source {
             if let Pattern::Path(path, args) = &p.kind && (args.is_some() || path.len() > 1) { paths.push(path) }
         }
         let patterns: HashSet<u32> = ast.patterns.iter().filter_map(|p| if let Pattern::Path(path, _) = &p.kind { Some(path[0].span.start) } else { None }).collect();
-        for s in &ast.syntax {
-            if let Surface::Unfolding(_, p) = s { paths.push(p) }
-        }
         let mut seen = HashSet::new();
         for p in paths {
             // Skip the heads that notation stands for.

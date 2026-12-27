@@ -116,16 +116,14 @@ variants!(Expr, Path(p), Nat(n), Str(s), Hole(n), InferredSort, Ranged(e), Withi
 variants!(Stmt, Bind {binding, name, ty, value}, Assign(l, r), Return(e), While(c, b),
     For {iter, capture, body}, Eval(e));
 variants!(Pattern, Wild, Nat(n), Path(p, args), Tuple(ps), Field(n, p), Rest);
-variants!(Surface, GeneratorCall(d), Cases(s, p), LoopInvariant(s, e), CompoundAssign(s, n),
-    OpenRange(e, b), ListPattern(p, t), BracedPattern(p),
-    Suffices(s, n, e), Injection(e, b),
-    RestUpdate(e), HaveParts(e), WithinUntyped(e, n), QuestionHole(e), Method(n, ps, e), MetaTarget(d, e),
-    CodeBlock(e), CodeMatch(e), CodeBind(s), ArgumentMode(e), View(e), AllGoals(e),
-    Move(n), Receiver(n), GeneratorPrefix(d, e), ImportAlias(d, n), Extends(d, ps),
-    Depth(d, e), Unfolding(d, p), InferredDef(d), NamedTuple(e, ps), Character(e), DotHole(e), BorrowMut(e), ImplicitUnit(d), Record(d),
-    Induction(e), PrefixCapture(e), DataRepr(d), WithinFor(e, n, t), Require(s, n),
-    Invert(s, ns), Decreasing(e, n), Goal(e, n), Fills(e, fs), Codata(d),
-    Generate(d), Varies(d, n), Splice(e, b), Index(e), Range(e, n, c), Over(e, n), Each(e, b), NotIn(e), Sign(e), LoopMeasure(s, e),
-    Modifier(d, n), Tactics(d), Class(d, fs), Prop(d), Instance(d), Section(d, ps), Definition(d),
-    Designation(d, n), Decreases(d, e), BindingMatch(e), Action(v, x), RunFirst(s, last), Calculation(e),
-    Within(e), Qualifier(n, p), Signature(n), Alias(x, y), Output(n), SpecField(n), Brackets(n));
+variants!(Surface, GeneratorCall(d), CompoundAssign(s, n),
+    ListPattern(p, t), BracedPattern(p),
+    HaveParts(e), QuestionHole(e),
+    Receiver(n), Extends(d, ps),
+    NamedTuple(e, ps), Character(e), BorrowMut(e), ImplicitUnit(d), Record(d),
+    Induction(e), PrefixCapture(e),
+    Goal(e, n), Fills(e, fs),
+    Generate(d), Index(e), Range(e, n, c), Over(e, n), Each(e, b), NotIn(e), Sign(e), LoopMeasure(s, e),
+    Modifier(d, n), Class(d, fs), Prop(d), Instance(d), Section(d, ps), Definition(d),
+    Decreases(d, e), BindingMatch(e), Action(v, x), RunFirst(s, last), Calculation(e),
+    Qualifier(n, p), Signature(n), Alias(x, y), Brackets(n));

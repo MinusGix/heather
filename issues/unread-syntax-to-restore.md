@@ -1,11 +1,11 @@
 ---
 title: Decide which parsed forms that K1 refuses should come back
-status: open
+status: closed
 labels: [elaborator,syntax]
 area: language
 milestone: [none]
 created: 2026-12-24
-updated: 2026-12-24
+updated: 2026-12-27
 ---
 
 The parser and the formatter know more forms than K1 has a meaning for. `heather check` and `heather build` now refuse those that nothing
@@ -31,3 +31,7 @@ Near to this: [[apply-before-parenthesis]].
 ## Done when
 
 Every row is decided, and the parser reads no form that K1 always refuses.
+
+## Resolution (2026-12-27)
+
+Per Q420 in [docs/questions.md](../docs/questions.md), `let { a, b } := x`, `C { a, b }`, `[a, ..rest]`, `spec fn`, `priv`, `interface`, and `rule theorem` are kept; all 34 unconditionally refused pre-K1 forms (legacy declaration modifiers/generators, `codata`, `datarepr`, `designation … at`, untyped `def`, `depth`, `unfolding`, `varies`, `out`, `fn` fields, `spec` fields, `move`/`copy`/`&{…}`, `import … as`, `import … for tactics`, `cases`, `invert`, `suffices`, `require`, `let code`, `invariant`, `·`, `decreasing`, `within`, open ranges, sum injections, `.. := x`, `code`, `$x`, `all_goals`) were removed from `crates/syntax-v2`. Only position-dependent contextual checks (`self` position, `as` placement, and qualified names in `mutual`) remain in `readers.rs`.

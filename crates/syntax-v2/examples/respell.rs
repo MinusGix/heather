@@ -91,11 +91,11 @@ impl<'a> Respell<'a> {
                 Surface::Range(id, ..) | Surface::Over(id, _) => { r.ranges.insert(*id); }
                 Surface::Each(id, _) => { r.each.insert(*id); }
                 Surface::CompoundAssign(id, _) => { r.compound.insert(*id); }
-                Surface::LoopInvariant(id, e) | Surface::LoopMeasure(id, e) | Surface::Suffices(id, _, e) => r.loops.entry(*id).or_default().push(*e),
+                Surface::LoopMeasure(id, e) => r.loops.entry(*id).or_default().push(*e),
                 Surface::Extends(id, parents) | Surface::Class(id, parents) => r.extends.entry(*id).or_default().extend(parents.iter().map(|p| p.0)),
                 Surface::Fills(id, fills) => { r.fills.insert(*id, fills.iter().map(|f| (f.ty, f.value)).collect()); }
                 Surface::NamedTuple(id, params) => { r.named.insert(*id, params); }
-                Surface::Decreases(id, e) | Surface::Depth(id, e) | Surface::GeneratorPrefix(id, e) | Surface::MetaTarget(id, e) => r.more.entry(*id).or_default().push(*e),
+                Surface::Decreases(id, e) => r.more.entry(*id).or_default().push(*e),
                 _ => {}
             }
         }
@@ -896,16 +896,9 @@ impl<'a> Respell<'a> {
             Item::Struct(h, sort, fields) | Item::Coinductive(h, sort, fields) => {
                 self.header(h);
                 if let Some(s) = sort { self.expr(*s, FREE, Reads::Type); }
-                let methods: Vec<_> = ast.syntax.iter().filter_map(|n| match n {
-                    Surface::Method(n, ps, ty) if fields.iter().any(|f| f.kind.name == *n) => Some((n.span.start, ps, *ty)),
-                    _ => None,
-                }).collect();
                 for f in fields {
-                    if let Some((_, ps, ty)) = methods.iter().find(|m| m.0 == f.kind.name.span.start) {
-                        self.params(ps);
-                        self.expr(*ty, FREE, Reads::Type);
                     // `f(x: A): B` was read as a function type, and has none of its tokens.
-                    } else if ast.syntax.iter().any(|n| matches!(n, Surface::Signature(n) if *n == f.kind.name)) {
+                    if ast.syntax.iter().any(|n| matches!(n, Surface::Signature(n) if *n == f.kind.name)) {
                         if let Expr::Call(_, args) = &ast[f.kind.value].kind && let Expr::Lambda(ps, body) = &ast[args[0].kind.value].kind {
                             self.params(ps);
                             self.expr(*body, FREE, Reads::Type);

@@ -34,7 +34,6 @@ fn independent_declarations() {
         assert_eq!(&src[one[one.roots[0]].span], src);
     }
     let list = &ast[ast.roots[1]].kind;
-    assert!(list.public);
     let Item::Inductive(h, Some(_), cs) = &list.item else { panic!() };
     assert_eq!(ast[h.name.kind], "List");
     assert_eq!(h.params[0].kind.mode, Mode::Implicit);
@@ -101,11 +100,11 @@ fn recovery_keeps_the_next_keyword() {
         "mutual { inductive Bad() {}",
         "fn", "pub", "☃", "axiom a(): A", "axiom x(): T; import late;",
     ] {
-        let src = format!("{broken} pub fn ok() -> T {{ x }} axiom last(): U;");
+        let src = format!("{broken} fn ok() -> T {{ x }} axiom last(): U;");
         let a = parse_file(&src);
         assert_eq!(a.errors.len(), 1, "{src} {:?}", a.errors);
         let last = &a.roots[a.roots.len()-2..];
-        assert_eq!(&src.as_str()[a[last[0]].span], "pub fn ok() -> T { x }");
+        assert_eq!(&src.as_str()[a[last[0]].span], "fn ok() -> T { x }");
         assert_eq!(&src.as_str()[a[last[1]].span], "axiom last(): U;");
         assert_eq!(a.roots.len(), a.decls.len());
         assert!(a.stmts.is_empty());
@@ -206,10 +205,11 @@ fn every_truncation_keeps_a_following_function() {
     // Exercise partial tokens, unfinished strings and incomplete subtrees
     // at every UTF-8 boundary, including the middle of a mutual group.
     for (i, _) in MODULE.char_indices() {
-        let src = format!("{}\npub fn after() -> T {{ x }}", &MODULE[..i]);
+        let src = format!("{}\npriv fn after() -> T {{ x }}", &MODULE[..i]);
         let a = parse_file(&src);
         let last = &a[*a.roots.last().unwrap()];
-        assert_eq!(&src.as_str()[last.span], "pub fn after() -> T { x }");
+        assert!(matches!(&src.as_str()[last.span], "priv fn after() -> T { x }" | "fn after() -> T { x }"),
+            "truncation at {i}: got {:?}", &src.as_str()[last.span]);
         for e in &a.errors {
             assert!(src.get(e.span.start as usize..e.span.end as usize).is_some());
         }

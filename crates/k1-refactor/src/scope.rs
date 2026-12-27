@@ -490,17 +490,11 @@ impl LocalScopes {
         }
         for s in &ast.syntax {
             match s {
-                Surface::WithinFor(id, n, _) | Surface::WithinUntyped(id, n) => {
-                    names.push((*n, n.span.end, ast[*id].span.end));
-                }
                 Surface::Section(id, ps) => {
                     add_params(&mut names, ps, ast[*id].span.end);
                 }
                 Surface::NamedTuple(id, ps) => {
                     add_params(&mut names, ps, ast[*id].span.end);
-                }
-                Surface::Method(_, ps, body) => {
-                    add_params(&mut names, ps, ast[*body].span.end);
                 }
                 _ => {}
             }

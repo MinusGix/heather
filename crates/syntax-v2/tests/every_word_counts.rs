@@ -11,33 +11,25 @@ mod shape;
 const FORMS: &str = r#"
 export import a::b;
 export a::{b, c::d};
-import a::b as c;
-import a::b for tactics;
-owned fn f(move a: A, self b: B) → C { a }
-runtime(8) fn f(n: Nat) → Nat depth 3 { n }
-meta fn f(n: Nat) → Nat { n }
-pub priv fn f.[u](n: Nat) → Nat { n }
+fn f(self a: A, b: B) → C { a }
+priv fn f.[u](n: Nat) → Nat { n }
+spec fn f(n: Nat) → Nat { n }
 inst axiom a(n: Nat): n = n;
-register def x: Nat = 3;
-regex def x = 3;
-laid struct P: Sort(3) { a as 0: Nat := 3, b as +: Nat, f(x: A): B, spec c: Nat }
-evidence theorem t: P unfolding a::b { q }
+def x: Nat = 3;
+struct P: Sort(3) { a as 0: Nat := 3, b as +: Nat, f(x: A): B }
 theorem t(n: Nat): n = n decreases n { q }
 record R<A> extends S<A>, T(n) as t { x: Nat }
-codata S { C(head: Nat, tail: S) }
 coinductive S: Sort { head: Nat, tail: S }
-inductive T(A: Sort) varies A { C(a: A): T(A), D(Nat, Nat) }
+inductive T(A: Sort) { C(a: A): T(A), D(Nat, Nat) }
 prop inductive P(n: Nat): Nat → Sort { C: P(n, n) }
 prop struct Q(n: Nat) { ok: n = n }
 priv prop struct R(n: Nat) { ok: n = n }
 mutual { inductive A::T { C(b: Nat) } inductive U { D(b: Nat) } }
 mutual { prop inductive Even: Nat → Sort { EZ: Even(0) } prop inductive Odd: Nat → Sort { OS(n: Nat, h: Even(n)): Odd(Succ(n)) } }
-datarepr X for A { R := 3, abs := 4, mk m := 5 }
 generate decidable(P);
 generate wire(P, 3);
-class St<C, out H> extends A<C> as a, B<C> { get: C → H, fn put(c: C) → H }
-instance<A>(n: Nat) St<A> requires B<A> { get := f, fn put(c: C) → H { c } }
-designation<A> prefix - at B := or;
+class St<C, H> extends A<C> as a, B<C> { get: C → H, put(c: C): H }
+instance<A>(n: Nat) St<A> requires B<A> { get := f, put := λ c => c }
 designation + := or;
 register omega a::b;
 priv register omega a;
@@ -45,21 +37,18 @@ section<A: K>(x: A) { fn f(n: A) → A { n } }
 namespace N<A>(x: A) { fn f(n: A) → A { n } }
 fn f(a: Nat) → (x: Nat, y: Nat) { (a, a) }
 fn f { let ⟨a, (b, c)⟩ := d; let { a, b := (c, _), .. } := d; let (a, b) <- d; e }
-fn f { have ⟨a, b⟩ := d; suffices h: P by d; cases d as x, y; invert d as x, y; require h: P; e }
+fn f { have ⟨a, b⟩ := d; e }
 fn f { const x: Nat := 3; var y := 4; let mut z: Nat := 5; y := 3; y += 4; return y }
-fn f { while a.b(3) invariant c decreases d { e; } for x in xs { e; } for xs |x| { e; } e }
-fn f { let code x := a; code { a }; $a; ${a}; f(copy a); all_goals { a } }
+fn f { while a.b(3) decreases d { e; } for x in xs { e; } for xs |x| { e; } e }
 fn f { match h: x { [a, ..b] => 1, C { a, b := c, .. } => 2, m + 2 => 3, 4 => 4, _ => 5 } }
 fn f { match x generalizing (k, l) as λ y => P { C(a, .., b) with (ih) => 1 } }
 fn f { if let h: C(a) := x { 1 } else if k: a < b { 2 } else { 3 } }
-fn f { within n for x: Nat { n } }
 fn f { corec S(3) { head => 1, tail => 2 } }
-fn f { ⟨x |⟩ ∨ ⟨| y⟩ ∨ f(·) ∨ xs[1..] ∨ xs[..2] ∨ xs[a..b] ∨ xs[i] ∨ [a, b, ..c] ∨ [a; 3] }
-fn f { p with { a = 3, b = 4, .. := q } }
+fn f { xs[a..b] ∨ xs[i] ∨ [a, b, ..c] ∨ [a; 3] }
+fn f { p with { a = 3, b = 4 } }
 fn f { P { a: 3, b: 4 } }
-fn f { n decreasing h }
 fn f { ∑ i < n, i + ∏ i <= n, i }
-fn f { (∀ x, y: A, P) ∧ (∃ x: A, P) ∧ ∥P∥ ∧ |x| <= 3 ∧ ¬P ∧ a ≠ b }
+fn f { (∀ x, y: A, P) ∧ (∃ x: A, P) ∧ ∥P∥ ∧ |x| <= 3 ∧ ¬P ∧ a ≠ b ∧ a # b }
 fn f { @g::<A>(x) ∘ g<A, B>(k := x, y) ≫ h.[u, 3](x)? }
 fn f { λ (x: A) (y, z: B) => λ (a, b: C) => Sort(3) }
 fn f { f((<- a), (<- b)) }

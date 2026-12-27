@@ -81,23 +81,17 @@ struct Rewriter<'a> {
     ranges: HashSet<ExprId>,
     not_in: HashSet<ExprId>,
     borrow_mut: HashSet<ExprId>,
-    arg_mode: HashSet<ExprId>,
-    open_range: HashMap<ExprId, bool>,
-    decreasing: HashSet<ExprId>,
     goals: HashSet<ExprId>,
     signs: HashSet<ExprId>,
     actions: HashMap<ExprId, ExprId>,
     run_first: HashSet<ExprId>,
     binding_match: HashSet<ExprId>,
-    views: HashSet<ExprId>,
-    within_for: HashMap<ExprId, ExprId>,
     opaque_tys: HashSet<ExprId>,
     named_tuples: HashMap<ExprId, &'a [Node<Param>]>,
     fills: HashMap<ExprId, Vec<(Option<ExprId>, ExprId)>>,
     stmt_extra: HashMap<StmtId, Vec<ExprId>>,
     decl_extra: HashMap<DeclId, Vec<ExprId>>,
     sections: HashMap<DeclId, &'a [Node<Param>]>,
-    methods: HashMap<u32, (&'a [Node<Param>], ExprId)>,
     signatures: HashSet<u32>,
     qualifiers: HashSet<u32>,
     defaults: HashMap<ExprId, ExprId>,
@@ -117,23 +111,17 @@ impl<'a> Rewriter<'a> {
             ranges: HashSet::default(),
             not_in: HashSet::default(),
             borrow_mut: HashSet::default(),
-            arg_mode: HashSet::default(),
-            open_range: HashMap::default(),
-            decreasing: HashSet::default(),
             goals: HashSet::default(),
             signs: HashSet::default(),
             actions: HashMap::default(),
             run_first: HashSet::default(),
             binding_match: HashSet::default(),
-            views: HashSet::default(),
-            within_for: HashMap::default(),
             opaque_tys: HashSet::default(),
             named_tuples: HashMap::default(),
             fills: HashMap::default(),
             stmt_extra: HashMap::default(),
             decl_extra: HashMap::default(),
             sections: HashMap::default(),
-            methods: HashMap::default(),
             signatures: HashSet::default(),
             qualifiers: HashSet::default(),
             defaults: ast.defaults.iter().copied().collect(),
@@ -144,33 +132,26 @@ impl<'a> Rewriter<'a> {
                 Surface::Range(id, ..) | Surface::Over(id, _) => { r.ranges.insert(*id); }
                 Surface::NotIn(id) => { r.not_in.insert(*id); }
                 Surface::BorrowMut(id) => { r.borrow_mut.insert(*id); }
-                Surface::ArgumentMode(id) => { r.arg_mode.insert(*id); }
-                Surface::OpenRange(id, open_left) => { r.open_range.insert(*id, *open_left); }
-                Surface::Decreasing(id, _) => { r.decreasing.insert(*id); }
                 Surface::Goal(id, _) => { r.goals.insert(*id); }
                 Surface::Sign(id) => { r.signs.insert(*id); }
                 Surface::Action(id, value) => { r.actions.insert(*id, *value); }
                 Surface::RunFirst(id, _) => { r.run_first.insert(*id); }
                 Surface::BindingMatch(id) => { r.binding_match.insert(*id); }
-                Surface::View(id) => { r.views.insert(*id); }
-                Surface::WithinFor(id, _, ty) => { r.within_for.insert(*id, *ty); }
                 Surface::Opaque(_, ty) => { r.opaque_tys.insert(*ty); }
                 Surface::NamedTuple(id, params) => { r.named_tuples.insert(*id, params); }
                 Surface::Fills(id, fs) => {
                     r.fills.insert(*id, fs.iter().map(|f| (f.ty, f.value)).collect());
                 }
-                Surface::LoopInvariant(id, e) | Surface::LoopMeasure(id, e) | Surface::Suffices(id, _, e) => {
+                Surface::LoopMeasure(id, e) => {
                     r.stmt_extra.entry(*id).or_default().push(*e);
                 }
                 Surface::Extends(id, ps) | Surface::Class(id, ps) => {
                     r.decl_extra.entry(*id).or_default().extend(ps.iter().map(|p| p.0));
                 }
-                Surface::Decreases(id, e) | Surface::Depth(id, e)
-                | Surface::GeneratorPrefix(id, e) | Surface::MetaTarget(id, e) => {
+                Surface::Decreases(id, e) => {
                     r.decl_extra.entry(*id).or_default().push(*e);
                 }
                 Surface::Section(id, params) => { r.sections.insert(*id, params); }
-                Surface::Method(name, ps, ty) => { r.methods.insert(name.span.start, (ps, *ty)); }
                 Surface::Signature(name) => { r.signatures.insert(name.span.start); }
                 Surface::Qualifier(name, _) => { r.qualifiers.insert(name.span.start); }
                 _ => {}
@@ -430,10 +411,7 @@ impl<'a> Rewriter<'a> {
                 self.params(&h.params);
                 if let Some(s) = sort { self.expr(*s, FREE); }
                 for f in fields {
-                    if let Some(&(ps, ty)) = self.methods.get(&f.kind.name.span.start) {
-                        self.params(ps);
-                        self.expr(ty, FREE);
-                    } else if self.signatures.contains(&f.kind.name.span.start) {
+                    if self.signatures.contains(&f.kind.name.span.start) {
                         if let Expr::Call(_, args) = &self.ast[f.kind.value].kind
                             && let Expr::Lambda(ps, body) = &self.ast[args[0].kind.value].kind
                         {
@@ -570,36 +548,6 @@ impl<'a> Rewriter<'a> {
             self.expr(inner, child_around);
             return;
         }
-        if self.arg_mode.contains(&id) {
-            let Call(_, args) = &self.ast[id].kind else { unreachable!() };
-            let after = self.place_prefix(id, 13, around);
-            self.expr(args[0].kind.value, after);
-            return;
-        }
-        if self.views.contains(&id) {
-            let Call(_, args) = &self.ast[id].kind else { unreachable!() };
-            let after = self.place_prefix(id, 0, around);
-            self.expr(args[0].kind.value, FREE);
-            self.expr(args[1].kind.value, Around { least: 0, ..after });
-            return;
-        }
-        if let Some(&open_left) = self.open_range.get(&id) {
-            let Call(_, args) = &self.ast[id].kind else { unreachable!() };
-            if open_left {
-                let after = self.place_prefix(id, 0, around);
-                self.expr(args[0].kind.value, Around { least: 0, ..after });
-            } else {
-                self.expr(args[0].kind.value, Around { base: true, ..FREE });
-            }
-            return;
-        }
-        if let Some(&ty) = self.within_for.get(&id) {
-            let Call(_, args) = &self.ast[id].kind else { unreachable!() };
-            self.expr(args[0].kind.value, FREE);
-            self.expr(ty, FREE);
-            self.expr(args[1].kind.value, FREE);
-            return;
-        }
         if let Some((ps, body)) = self.open_binder(id) {
             let after = self.place_prefix(id, 0, around);
             self.params(ps);
@@ -617,9 +565,6 @@ impl<'a> Rewriter<'a> {
             Path(_) | Nat(_) | Str(_) | Hole(_) | InferredSort | Ranged(_) | Within(_) | Known(_) => {}
             Format(parts, _) => for &(_, e) in parts { self.expr(e, FREE); },
             Sort(x) => if let Some(x) = x { self.expr(*x, FREE); },
-            Group(x) if self.decreasing.contains(&id) => {
-                self.expr(*x, Around { base: true, ..FREE });
-            }
             Group(x) => self.expr(*x, FREE),
             Tuple(xs) => match self.named_tuples.get(&id).copied() {
                 Some(params) => self.params(params),

@@ -3,7 +3,7 @@ use heather_syntax_v2::{Kind, Span, parse_decl, parse_file};
 #[test]
 fn legacy_boundaries_and_recovery() {
     use Kind::*;
-    const NEXT: &str = "pub fn after() -> Nat { 0 }";
+    const NEXT: &str = "fn after() -> Nat { 0 }";
     for (bad, token, found, hint) in [
         ("fn List::<A>(x: A) -> A { x }", "<", Lt, "identifier"),
         ("fn f<A(x: A) -> A { x }", "(", LParen, "generic parameter"),

@@ -1,6 +1,6 @@
 
 import std::base;
-pub inductive List.[u](implicit A: Sort(u)): Sort(u) {
+inductive List.[u](implicit A: Sort(u)): Sort(u) {
     nil: List(A),
     cons(x: A, xs: List(A)): List(A);
 }

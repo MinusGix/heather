@@ -156,66 +156,33 @@ pub struct Fill {
 #[non_exhaustive]
 pub enum Surface {
     Character(ExprId),
-    DotHole(ExprId),
     BorrowMut(ExprId),
     ImplicitUnit(DeclId),
     Record(DeclId),
     Induction(ExprId),
     PrefixCapture(ExprId),
-    DataRepr(DeclId),
-    WithinFor(ExprId, Name, ExprId),
-    Require(StmtId, Name),
-    Invert(StmtId, Vec<Name>),
-    Decreasing(ExprId, Name),
     /// `?name`, whose proof comes later in the block. The tree has the proof
     /// here, so that is where it is checked.
     Goal(ExprId, Name),
     /// The proofs of named goals in a block, or after `apply`.
     Fills(ExprId, Vec<Fill>),
-    Codata(DeclId),
     Generate(DeclId),
     GeneratorCall(DeclId),
-    Cases(StmtId, Vec<PatId>),
-    LoopInvariant(StmtId, ExprId),
     CompoundAssign(StmtId, Name),
-    /// True when the lower endpoint is absent.
-    OpenRange(ExprId, bool),
     /// `[x, ..rest]` or `[x, y]`, which the tree has as `Cons` and `Nil`, and the rest.
     ListPattern(PatId, Option<PatId>),
     /// `C { a, .. }`, or `{ a, .. }` without the constructor.
     BracedPattern(PatId),
-    Suffices(StmtId, Option<Name>, ExprId),
-    /// True for the right alternative in a sum constructor.
-    Injection(ExprId, bool),
-    RestUpdate(ExprId),
     /// A block for `have ⟨x, h⟩ := v;` and what follows it.
     HaveParts(ExprId),
-    WithinUntyped(ExprId, Name),
     QuestionHole(ExprId),
-    Method(Name, Vec<Node<Param>>, ExprId),
     /// The name of a function that is declared with `()`.
     Brackets(Name),
     /// A field written `f(x: A): B`, for `f: ∀ x: A, B`.
     Signature(Name),
-    MetaTarget(DeclId, ExprId),
-    CodeBlock(ExprId),
-    CodeMatch(ExprId),
-    CodeBind(StmtId),
-    ArgumentMode(ExprId),
-    View(ExprId),
-    AllGoals(ExprId),
-    Move(Name),
     Receiver(Name),
-    GeneratorPrefix(DeclId, ExprId),
-    ImportAlias(DeclId, Name),
     Extends(DeclId, Vec<(ExprId, Option<Name>)>),
-    Depth(DeclId, ExprId),
-    Unfolding(DeclId, Path),
-    InferredDef(DeclId),
     NamedTuple(ExprId, Vec<Node<Param>>),
-    Varies(DeclId, Name),
-    /// True for a braced splice.
-    Splice(ExprId, bool),
     Index(ExprId),
     /// `∑ i < n, f`, or `∑ i <= n, f` if the flag is set.
     Range(ExprId, Name, bool),
@@ -233,14 +200,12 @@ pub enum Surface {
     NotIn(ExprId),
     LoopMeasure(StmtId, ExprId),
     Modifier(DeclId, Name),
-    Tactics(DeclId),
     Class(DeclId, Vec<(ExprId, Option<Name>)>),
     /// `prop inductive` or `prop struct`.
     Prop(DeclId),
     Instance(DeclId),
     Section(DeclId, Vec<Node<Param>>),
     Definition(DeclId),
-    Designation(DeclId, Option<Name>),
     Decreases(DeclId, ExprId),
     /// The outer call in Bind::seq(value, |fresh| match fresh { ... }).
     BindingMatch(ExprId),
@@ -250,13 +215,10 @@ pub enum Surface {
     /// whether the action is a statement `<- value;` of its own.
     RunFirst(ExprId, bool),
     Calculation(ExprId),
-    Within(ExprId),
     Qualifier(Name, Path),
     /// The type of the arguments of these functions, which call each other.
     Arguments(DeclId, Vec<DeclId>),
     Alias(Name, Name),
-    Output(Name),
-    SpecField(Name),
 }
 
 macro_rules! index {
