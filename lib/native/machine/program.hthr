@@ -485,7 +485,7 @@ namespace Native {
     fn names_call(fs: List<Routine>, c: Given) → Bool {
         match fs {
             [] => false,
-            [f, .._] with (rest) => either(same(f.name, c.name()), rest),
+            [f, .._] with (rest) => same(f.name, c.name()) || rest,
         }
     }
 
@@ -524,7 +524,7 @@ namespace Native {
     fn any_asking(cs: List<Given>) → Bool {
         match cs {
             [] => false,
-            [c, .._] with (rest) => either(c.asking(), rest),
+            [c, .._] with (rest) => c.asking() || rest,
         }
     }
 
@@ -576,7 +576,7 @@ namespace Native {
                     Inl(yes) =>
                         eq_subst_r(λ (e: Entrance) => entrance_ok(o, parts, e), same_entrance_is(x, e, yes), two.fst),
                     Inr(no) =>
-                        ih(two.snd, map_eq(λ (b: Bool) => native::machine::know::Native::either(b, has_entrance(e, es)), _, _, no).symm.trans(in_)),
+                        ih(two.snd, map_eq(λ (b: Bool) => b || has_entrance(e, es), _, _, no).symm.trans(in_)),
                 }
             },
         }

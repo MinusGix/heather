@@ -555,8 +555,8 @@ namespace Native {
 
     theorem named_in(c: Given, fs: List<Routine>, h: Member(c.routine(), fs)): names_call(fs, c) {
         match h {
-            Member::head(_) => either_first(_, _, same_self(c.name())),
-            Member::tail(_, _, _) with (ih) => either_last(_, _, ih),
+            Member::head(_) => Bool::or_true_iff(_, _).mpr(Inl(same_self(c.name()))),
+            Member::tail(_, _, _) with (ih) => Bool::or_true_iff(_, _).mpr(Inr(ih)),
         }
     }
 
@@ -591,8 +591,8 @@ namespace Native {
 
     theorem any_member(c: Given, cs: List<Given>, h: Member(c, cs), asks: c.asking()): any_asking(cs) {
         match h {
-            Member::head(_) => either_first(_, _, asks),
-            Member::tail(_, _, _) with (ih) => either_last(_, _, ih),
+            Member::head(_) => Bool::or_true_iff(_, _).mpr(Inl(asks)),
+            Member::tail(_, _, _) with (ih) => Bool::or_true_iff(_, _).mpr(Inr(ih)),
         }
     }
 

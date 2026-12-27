@@ -4,6 +4,7 @@
 // docs/native/compiler-design.md, section 10, explains it.
 import std::core;
 import std::core::loop;
+import std::data::list::mem;
 import std::num::nat;
 import std::num::nat::{ sub };
 import self::laid;
@@ -24,7 +25,7 @@ namespace Native {
     fn within(a: ℕ, xs: List<ℕ>) → Bool {
         match xs {
             [] => false,
-            [x, .._] with (rest) => way(same(x, a), true, rest),
+            [x, .._] with (rest) => same(x, a) || rest,
         }
     }
 
@@ -43,12 +44,7 @@ namespace Native {
         }
     }
 
-    fn moved_up(k: ℕ, xs: List<ℕ>) → List<ℕ> {
-        match xs {
-            [] => [],
-            [x, .._] with (rest) => [k + x, ..rest],
-        }
-    }
+    fn moved_up(k: ℕ, xs: List<ℕ>) → List<ℕ> { xs.map(λ x => k + x) }
 
     // ## Which numbers may mean the same buffer
 
@@ -65,7 +61,7 @@ namespace Native {
 
     // May `i` and `j` mean the same buffer?
     fn meets(names: Names, i, j: ℕ) → Bool {
-        way(same(i, j), true, way(within(j, near_of(names, i)), true, within(i, near_of(names, j))))
+        same(i, j) || (within(j, near_of(names, i)) || within(i, near_of(names, j)))
     }
 
     fn those_near(names: Names, b: ℕ) → List<ℕ> {
@@ -175,12 +171,7 @@ namespace Native {
     }
 
     // Each of `xs` is below `k`, and among `ys`, or doesn't matter there.
-    fn all_near(k: ℕ, xs, ys: List<ℕ>) → Bool {
-        match xs {
-            [] => true,
-            [x, .._] with (rest) => way(way(leb(k, x), true, within(x, ys)), rest, false),
-        }
-    }
+    fn all_near(k: ℕ, xs, ys: List<ℕ>) → Bool { xs.all(λ x => leb(k, x) || within(x, ys)) }
 
     // Of the first `n` that are sent, those that may mean the same as `x` are known to.
     fn twins_known(names, to: Names, x, q: ℕ, all: List<ℕ>) → (p, n: ℕ) → Bool {
@@ -222,12 +213,7 @@ namespace Native {
         }
     }
 
-    fn any_meets(names: Names, areas, xs, ys: List<ℕ>) → Bool {
-        match xs {
-            [] => false,
-            [x, .._] with (rest) => way(some_meets(names, areas, x, ys), true, rest),
-        }
-    }
+    fn any_meets(names: Names, areas, xs, ys: List<ℕ>) → Bool { xs.any(λ x => some_meets(names, areas, x, ys)) }
 
     // Of the first `n` buffers that come back, those that may be the same as the one with
     // the callee's number `q`. `inner` and `few` are the callee's names and its first new number.

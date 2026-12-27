@@ -473,13 +473,6 @@ namespace Native {
         same_word(_, _, map_eq(λ (w: BitVec(n)) => w.sresize(m), _, _, cut_size(c, q, m, le)).trans(BitVec::sresize_signed(c, q, m, le, h)))
     }
 
-    theorem one_of(a, b: Bool, h: a.or(b) = true): a = true ∨ b = true {
-        match a {
-            true => Inl(Refl()),
-            false => Inr(h),
-        }
-    }
-
     theorem not_both(a, b: Bool, h: a.and(b) = false): a = false ∨ b = false {
         match a {
             true => Inr(h),
@@ -537,9 +530,9 @@ namespace Native {
             BitVec::complement_toNat_add(n, BitVec::zero);
         have none: BitVec::zero(n := n).toNat() = 0 := BitVec::toNat_zero(n);
         have top: q.toNat() <= x.magnitude().toNat() := le_of_not_lt(_, _, not_le_of_leb(_, _, le));
-        have cases: q.toNat() < x.magnitude().toNat() ∨ x.magnitude().toNat() = 0 ∨ y.magnitude().toNat() = 1 := match one_of(_, _, small) {
+        have cases: q.toNat() < x.magnitude().toNat() ∨ x.magnitude().toNat() = 0 ∨ y.magnitude().toNat() = 1 := match Bool::or_true_split(_, _, small) {
             Inl(h) => Inl(le_of_leb(_, _, h)),
-            Inr(h) => match one_of(_, _, h) {
+            Inr(h) => match Bool::or_true_split(_, _, h) {
                 Inl(h) => Inr(Inl(same_sound(_, _, h).trans(none))),
                 Inr(h) => Inr(Inr(same_sound(_, _, h).trans(BitVec::toNat_ofNat(n, 1, two)))),
             },

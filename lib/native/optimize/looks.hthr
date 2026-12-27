@@ -510,7 +510,7 @@ namespace Native::Optimize {
     ): has_line(i, ls) → NoneAt(g, m, ls) → Empty {
         match ls {
             [] => λ h _ => impossible_ft(h),
-            [l, .._] with (ih) => λ h a => match or_split(i.same(l), _, h) {
+            [l, .._] with (ih) => λ h a => match Bool::or_true_split(i.same(l), _, h) {
                 Inl(e) => a.fst(carry(λ (l: Line) => IsAt(g, l, m), _, _, line_same_right(i, l, e), at_)),
                 Inr(h) => ih(h, a.snd),
             },

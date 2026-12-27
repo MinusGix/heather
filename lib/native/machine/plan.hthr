@@ -25,7 +25,6 @@ import self::ins;
 import self::words;
 import self::select;
 import self::know;
-import self::know::{ Native::either };
 import self::calling;
 import self::assign;
 
@@ -250,10 +249,10 @@ namespace Native {
     fn holds_needed(hs: Know, needs: Needs, p: ℕ) → Bool {
         match hs {
             [] => false,
-            [h, .._] with (rest) => either(rest, match h.snd {
+            [h, .._] with (rest) => rest || match h.snd {
                 imm(_) => false,
                 at_(k) => and_then(same(h.fst, p), within(k, needs)),
-            }),
+            },
         }
     }
 
@@ -344,7 +343,7 @@ namespace Native {
         }
     }
 
-    fn a_half(vecs: Needs, k: ℕ) → Bool { either(within(k, vecs), second_half(vecs, k)) }
+    fn a_half(vecs: Needs, k: ℕ) → Bool { within(k, vecs) || second_half(vecs, k) }
 
     fn both_needs(x: ℕ, rest: Needs) → Needs { sooner(x, sooner(Succ(x), rest)) }
 
@@ -742,7 +741,7 @@ namespace Native {
 
     // From one pair of slots to another through a register.
     fn vec_between(up: ℕ, hs: Know, needs: Needs, wanted: List<ℕ>, p, q: ℕ) → Moved {
-        way(either(is_xmm(p), is_xmm(q)), vec_to(Moved::mk([], hs, 0), p, q), {
+        way(is_xmm(p) || is_xmm(q), vec_to(Moved::mk([], hs, 0), p, q), {
             let r := some_vector(up, hs, needs, [p, ..wanted], []);
             vec_to(vec_to(r, r.at_, q), p, r.at_)
         })
@@ -760,7 +759,7 @@ namespace Native {
     fn vector_at(vecs: Needs, hs: Know, p: ℕ) → Bool {
         match vecs {
             [] => false,
-            [x, .._] with (rest) => either(within(p, vec_places(hs, x)), rest),
+            [x, .._] with (rest) => within(p, vec_places(hs, x)) || rest,
         }
     }
 
@@ -863,7 +862,7 @@ namespace Native {
                     // The first `up` slots are for the arguments of calls, so nothing waits there.
                     let hinted := match hints(k) {
                         None => None,
-                        Some(p) => way(and_then(either(is_reg(p), leb(15 + up, p)), unused(p)), Some(p), None),
+                        Some(p) => way(and_then(is_reg(p) || leb(15 + up, p), unused(p)), Some(p), None),
                     };
                     let new_register := λ (_: Bool) => or_else(hinted, find_first(registers, unused));
                     let as_now := or_else(find_first(ps, λ p => and_then(is_reg(p), open(p))), find_first(ps, open));
@@ -1295,7 +1294,7 @@ namespace Native {
         match c {
             go(l) => λ goal => goal(l),
             run(_, _) with (rest) => rest,
-            branch(_, _, _) with (yes, no) => λ goal => either(yes(goal), no(goal)),
+            branch(_, _, _) with (yes, no) => λ goal => yes(goal) || no(goal),
             block(_, _) with (first, then) => λ goal => first(or_here(then(goal), goal)),
             repeat(_) with (body) => λ goal => body(or_here(false, goal)),
         }
@@ -1310,7 +1309,7 @@ namespace Native {
             run(i, next) with (rest) =>
                 λ goal ks => way(comes_to(next)(goal), words_among(step_reads(i), rest(goal)(ks)), ks),
             branch(q, a, b) with (yes, no) =>
-                λ goal ks => way(either(comes_to(a)(goal), comes_to(b)(goal)), words_among([q.left, q.right], yes(goal)(no(goal)(ks))), ks),
+                λ goal ks => way(comes_to(a)(goal) || comes_to(b)(goal), words_among([q.left, q.right], yes(goal)(no(goal)(ks))), ks),
             block(_, b) with (first, then) => λ goal ks => first(or_here(comes_to(b)(goal), goal))(then(goal)(ks)),
             repeat(a) with (body) =>
                 λ goal ks => way(comes_to(a)(or_here(false, goal)), body(or_here(true, goal))(ks), ks),
@@ -1348,7 +1347,7 @@ namespace Native {
     fn gets_value(ms: List<ℕ × Arg>, k: ℕ) → Bool {
         match ms {
             [] => false,
-            [m, .._] with (rest) => either(same(m.fst, k), rest),
+            [m, .._] with (rest) => same(m.fst, k) || rest,
         }
     }
 
@@ -1366,7 +1365,7 @@ namespace Native {
             [] => false,
             [_, .._] => true,
         };
-        let waits := those(again, λ k => either(within(k, used), a_half(a.vecs, k)).not());
+        let waits := those(again, λ k => (within(k, used) || a_half(a.vecs, k)).not());
         let away := those(waits, λ k => has_register(k).not());
         let living := way(calls, once(those(a.across, λ k => within(k, used)))([]), []);
         let through := those(again, λ k => within(k, living));
@@ -1392,9 +1391,9 @@ namespace Native {
         // They are stored once, and each round only reads them.
         let given_up := those(out, λ k => has_register_among(hs, a.keeps, k));
         let left_over := sub(to_move.len(), free_ones.len() + given_up.len());
-        let constant := those(through, λ k => either(gets_value(a.moved, k), count_here(k)).not());
+        let constant := those(through, λ k => (gets_value(a.moved, k) || count_here(k)).not());
         let stored := last_ones(constant, left_over);
-        λ k => way(count_here(k), Liking::one_of([1]), way(either(within(k, out), within(k, stored)), Liking::slot, way(either(within(k, through), within(k, lost)), Liking::one_of(a.keeps), way(and_then(room, and_then(has_register(k).not(), within(k, used))), Liking::register, Liking::stay))))
+        λ k => way(count_here(k), Liking::one_of([1]), way(within(k, out) || within(k, stored), Liking::slot, way(within(k, through) || within(k, lost), Liking::one_of(a.keeps), way(and_then(room, and_then(has_register(k).not(), within(k, used))), Liking::register, Liking::stay))))
     }
 
     fn plan_flow(up: ℕ, conv: Routine → Convention, c: WordFlow) → (ℕ → Live) → Later {

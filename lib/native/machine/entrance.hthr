@@ -69,7 +69,6 @@ import self::landed;
 import self::names;
 import self::renamed;
 import self::know;
-import self::know::{ Native::either };
 import self::laid;
 import self::item_runs;
 import self::later;

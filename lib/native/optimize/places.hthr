@@ -4,6 +4,7 @@
 import std::core;
 import std::core::bool::{ impossible_ft };
 import std::core::loop;
+import std::data::list::mem;
 import std::num::nat;
 import self::join;
 
@@ -40,12 +41,7 @@ namespace Native::Optimize {
             }
         }
 
-        fn has(n: ℕ, xs: List<ℕ>) → Bool {
-            match xs {
-                [] => false,
-                [x, .._] with (ih) => one_of(same(n, x), true, ih),
-            }
-        }
+        fn has(n: ℕ, xs: List<ℕ>) → Bool { xs.any(λ x => same(n, x)) }
 
         fn all_of(xs: List<ℕ>) → List<ℕ> {
             match xs {
@@ -72,28 +68,10 @@ namespace Native::Optimize {
         λ n h => b(n, a(n, h))
     }
 
-    theorem or_after(b, z: Bool, h: z = true): one_of(b, true, z) {
-        match b {
-            true => Refl(),
-            false => h,
-        }
-    }
-
-    theorem or_first(b, z: Bool, h: b = true): one_of(b, true, z) {
-        carry(λ (b: Bool) => one_of(b, true, z), true, b, h, Refl())
-    }
-
-    theorem or_same(b, y, z: Bool, f: y = true → z = true): one_of(b, true, y) → one_of(b, true, z) {
+    priv theorem or_mono_r(b, y, z: Bool, f: y = true → z = true): (b || y) = true → (b || z) = true {
         match b {
             true => λ _ => Refl(),
             false => f,
-        }
-    }
-
-    theorem or_split(b, y: Bool): one_of(b, true, y) → b = true ∨ y = true {
-        match b {
-            true => λ _ => Inl(Refl()),
-            false => λ h => Inr(h),
         }
     }
 
@@ -104,7 +82,7 @@ namespace Native::Optimize {
                 [] => λ h => h,
                 [y, ..ys] with (after) => λ h => {
                     let P := λ (zs: List<ℕ>) => Places::has(n, zs) == true;
-                    one_of_is(P, same(x, y), _, _, or_same(same(n, x), _, _, ih(ys), h), one_of_is(P, leb(x, y), _, _, or_after(same(n, y), _, after(h)), or_same(same(n, x), _, _, ih([y, ..ys]), h)))
+                    one_of_is(P, same(x, y), _, _, or_mono_r(same(n, x), _, _, ih(ys), h), one_of_is(P, leb(x, y), _, _, Bool::or_true_iff(_, _).mpr(Inr(after(h))), or_mono_r(same(n, x), _, _, ih([y, ..ys]), h)))
                 },
             },
         }
@@ -117,7 +95,7 @@ namespace Native::Optimize {
                 [] => λ h => impossible_ft(h),
                 [y, ..ys] with (after) => λ h => {
                     let P := λ (zs: List<ℕ>) => Places::has(n, zs) == true;
-                    one_of_true(P, same(x, y), _, _, λ q => carry(λ (z: ℕ) => P([z, ..Places::merge(xs)(ys)]), y, x, same_sound(x, y, q), or_same(same(n, y), _, _, ih(ys), h)), one_of_is(P, leb(x, y), _, _, or_same(same(n, y), _, _, after, h), or_after(same(n, x), _, ih([y, ..ys], h))))
+                    one_of_true(P, same(x, y), _, _, λ q => carry(λ (z: ℕ) => P([z, ..Places::merge(xs)(ys)]), y, x, same_sound(x, y, q), or_mono_r(same(n, y), _, _, ih(ys), h)), one_of_is(P, leb(x, y), _, _, or_mono_r(same(n, y), _, _, after, h), Bool::or_true_iff(_, _).mpr(Inr(ih([y, ..ys], h)))))
                 },
             },
         }
@@ -127,7 +105,7 @@ namespace Native::Optimize {
 
     theorem subset_right(xs, ys: List<ℕ>): Subset(ys, Places::merge(xs)(ys)) { λ n => has_right(n, xs)(ys) }
 
-    theorem same_first(n: ℕ): Places::has(n, [n]) { or_first(same(n, n), false, same_self(n)) }
+    theorem same_first(n: ℕ): Places::has(n, [n]) { Bool::or_true_iff(_, _).mpr(Inl(same_self(n))) }
 
     theorem apart_from(k, n, x: ℕ, low: n < k, e: n = x, h: k <= x): Empty { by omega }
 
@@ -139,7 +117,7 @@ namespace Native::Optimize {
                 leb(k, x),
                 _,
                 _,
-                λ q => match or_split(same(n, x), _, h) {
+                λ q => match Bool::or_true_split(same(n, x), _, h) {
                     Inl(e) => false_elim(apart_from(k, n, x, low, same_sound(n, x, e), le_of_leb(k, x, q))),
                     Inr(h) => ih(h),
                 },

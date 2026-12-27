@@ -268,8 +268,8 @@ namespace Native::Bytes {
     // ## Calls and edges
 
     theorem place_known(up, n, m, p: ℕ, h: usable(up, n, m, p), no: is_reg(p) = false): leb(15, p) × in_frame(m, p) {
-        have it: either(false, no_word(up, n, m, p)) :=
-            eq_subst_r(λ (b: Bool) => either(b, no_word(up, n, m, p)), no, h);
+        have it: (false || no_word(up, n, m, p)) = true :=
+            eq_subst_r(λ (b: Bool) => (b || no_word(up, n, m, p)) = true, no, h);
         (leb_true(15, p, not_reg(p, no)), both_true(_, _, it).snd)
     }
 

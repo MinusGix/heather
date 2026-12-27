@@ -480,7 +480,7 @@ namespace Native {
     theorem not_shifted(k, i: ℕ, xs: List<ℕ>, h: i < k): within(i, moved_up(k, xs)) = false {
         match xs {
             [] => Refl(),
-            [x, ..rest] with (ih) => { rw(moved_up, within, not_later(k + x, i, by omega)); ih },
+            [x, ..rest] with (ih) => { rw(moved_up, List::map, within, not_later(k + x, i, by omega)); ih },
         }
     }
 
@@ -488,7 +488,7 @@ namespace Native {
         match xs {
             [] => impossible_ft(h),
             [x, ..rest] with (ih) => match yes: same(x, b) {
-                true => { rw(same_sound(x, b, yes), moved_up, within, same_self(k + b)); Refl() },
+                true => { rw(same_sound(x, b, yes), moved_up, List::map, within, same_self(k + b)); Refl() },
                 false => in_right(k + b, [k + x], moved_up(k, rest), ih(h)),
             },
         }

@@ -41,28 +41,10 @@ namespace Native {
 
     // ## Looking it up
 
-    fn either(a, b: Bool) → Bool { way(a, true, b) }
-
-    theorem either_last(a, b: Bool, h: b = true): either(a, b) {
-        match a {
-            true => Refl(),
-            false => h,
-        }
-    }
-
-    theorem either_first(a, b: Bool, h: a = true): either(a, b) { map_eq(λ (a: Bool) => either(a, b), _, _, h) }
-
     fn has(hs: Know, p: ℕ, a: Arg) → Bool {
         match hs {
             [] => false,
-            [h, .._] with (rest) => either(and_then(same(h.fst, p), same_arg(h.snd, a)), rest),
-        }
-    }
-
-    theorem either_true(a, b: Bool, h: either(a, b)): a = true ∨ b = true {
-        match a {
-            true => Inl(Refl()),
-            false => Inr(h),
+            [h, .._] with (rest) => and_then(same(h.fst, p), same_arg(h.snd, a)) || rest,
         }
     }
 
@@ -73,7 +55,7 @@ namespace Native {
     ): s.at(p) = arg_value(w, a) {
         match hs {
             [] => impossible_ft(h),
-            [e, ..hs] => match either_true(_, _, h) {
+            [e, ..hs] => match Bool::or_true_split(_, _, h) {
                 Inl(g) => {
                     let b := both_true(_, _, g);
                     map_eq(s.at, p, e.fst, same_sound(e.fst, p, b.fst)).trans(k.fst.trans(map_eq(λ (a: Arg) => arg_value(w, a), _, _, same_arg_right(e.snd, a, b.snd))))
@@ -147,14 +129,7 @@ namespace Native {
     fn renewed(hs: Know, d, p: ℕ) → Know {
         match hs {
             [] => [],
-            [h, .._] with (rest) => way(either(same(p, h.fst), owns(h.snd, d)), rest, [h, ..rest]),
-        }
-    }
-
-    theorem either_false(a, b: Bool, h: either(a, b) = false): (a = false) × (b = false) {
-        match a {
-            true => impossible_tf(h),
-            false => (Refl(), h),
+            [h, .._] with (rest) => way(same(p, h.fst) || owns(h.snd, d), rest, [h, ..rest]),
         }
     }
 
@@ -187,8 +162,8 @@ namespace Native {
         match hs {
             [] => (),
             [h, ..hs] => way_known(_, h, _, _, t, renewed_known(hs, d, p, x, w, s, t, k.snd, g), λ no => {
-                let b := either_false(_, _, no);
-                g.others(h.fst, ne_of_same(p, h.fst, b.fst)).trans(k.fst.trans(owns_other(h.snd, d, x, w, b.snd).symm))
+                let b := Bool::or_false_split(_, _, no);
+                g.others(h.fst, ne_of_same(p, h.fst, b.left)).trans(k.fst.trans(owns_other(h.snd, d, x, w, b.right).symm))
             }),
         }
     }
@@ -292,12 +267,12 @@ namespace Native {
     // A slot can only get what is in a register.
     fn copy_ins(p: ℕ, a: Arg) → Ins { way(is_reg(p), Ins::copy(p, a), Ins::save(p, place_of(a))) }
 
-    fn copy_ok(p: ℕ, a: Arg) → Bool { either(is_reg(p), is_at(a)) }
+    fn copy_ok(p: ℕ, a: Arg) → Bool { is_reg(p) || is_at(a) }
 
     theorem copy_does_it(p: ℕ, a: Arg, s: Mach, h: copy_ok(p, a)):
         ins_after(copy_ins(p, a), s) = s.set(p, arg_value(s, a))
     {
-        have on: ((b: Bool) → either(b, is_at(a)) → ins_after(way(b, Ins::copy(p, a), Ins::save(p, place_of(a))), s) = s.set(p, arg_value(s, a))) := λ b => match b {
+        have on: ((b: Bool) → (b || is_at(a)) = true → ins_after(way(b, Ins::copy(p, a), Ins::save(p, place_of(a))), s) = s.set(p, arg_value(s, a))) := λ b => match b {
             true => λ _ => Refl(),
             false => λ h => map_eq(s.set(p), _, _, at_value(a, s, h)),
         };
@@ -328,7 +303,7 @@ namespace Native {
 
     // From or to a vector register. A copy to a register for words takes the low half, and any other
     // one takes both halves.
-    fn vec_copies(p: ℕ, a: Arg) → Bool { either(leb(first_wide, p), leb(first_wide, place_of(a))) }
+    fn vec_copies(p: ℕ, a: Arg) → Bool { leb(first_wide, p) || leb(first_wide, place_of(a)) }
 
     fn both_copied(hs: Know, p, q: ℕ) → Know { copied(copied(hs, p, Arg::at_(q)), Succ(p), Arg::at_(Succ(q))) }
 

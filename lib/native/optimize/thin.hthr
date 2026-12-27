@@ -666,9 +666,9 @@ namespace Native::Optimize {
                     let go: (o: Option<ℕ>) → Perhaps(GivesThis(h, to), o) → At(g, pick(o), Value::mk(u, v.fst)) → At(g, pick(o), to) := λ o => match o {
                         None => λ _ _ => (),
                         Some(m) => λ gives_ => {
-                            let on: (c: Bool) → one_of(same(m, k), true, same(m, n)) = c → At(g, one_of(c, Some(n), None), Value::mk(u, v.fst)) → At(g, one_of(c, Some(n), None), to) := λ c => match c {
+                            let on: (c: Bool) → (same(m, k) || same(m, n)) = c → At(g, one_of(c, Some(n), None), Value::mk(u, v.fst)) → At(g, one_of(c, Some(n), None), to) := λ c => match c {
                                 false => λ _ _ => (),
-                                true => λ q was => match or_split(same(m, k), _, q) {
+                                true => λ q was => match Bool::or_true_split(same(m, k), _, q) {
                                     Inl(e) =>
                                         Eq::trans(was, mapped(Some::<Value>, gives_(_, mapped(h.get(), same_sound(m, k, e)).trans(f.fst)))),
                                     Inr(e) =>

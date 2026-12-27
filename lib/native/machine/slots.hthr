@@ -886,19 +886,12 @@ namespace Native {
     // These are registers and slots. A slot of a convention has no word of ours: it is below
     // them, with an argument for a call, or above, with the return address or an argument
     // of ours. `m` is how many slots there are.
-    fn no_word(up, n, m, p: ℕ) → Bool { and_then(either(leb(Succ(p), 15 + up), leb(15 + (up + n), p)), in_frame(m, p)) }
+    fn no_word(up, n, m, p: ℕ) → Bool { and_then(leb(Succ(p), 15 + up) || leb(15 + (up + n), p), in_frame(m, p)) }
 
-    fn usable(up, n, m, p: ℕ) → Bool { either(is_reg(p), no_word(up, n, m, p)) }
+    fn usable(up, n, m, p: ℕ) → Bool { is_reg(p) || no_word(up, n, m, p) }
 
-    theorem one_of(a, b: Bool, h: either(a, b)): a = true ∨ b = true {
-        match a {
-            true => Inl(Refl()),
-            false => Inr(h),
-        }
-    }
-
-    theorem not_first(a, b: Bool, h: either(a, b), no: a = false): b = true {
-        map_eq(λ (a: Bool) => either(a, b), _, _, no).symm.trans(h)
+    theorem not_first(a, b: Bool, h: (a || b) = true, no: a = false): b = true {
+        map_eq(λ (a: Bool) => a || b, _, _, no).symm.trans(h)
     }
 
     theorem not_reg(p: ℕ, h: is_reg(p) = false): 15 <= p {
@@ -907,9 +900,9 @@ namespace Native {
 
     // It isn't the slot of a word.
     theorem word_apart(up, n, m, p, k: ℕ, h: usable(up, n, m, p), small: k < n, e: p = 15 + (up + k)): Empty {
-        match one_of(_, _, h) {
+        match Bool::or_true_split(_, _, h) {
             Inl(r) => reg_apart(up, p, k, reg_ok(p, r), e),
-            Inr(r) => match one_of(_, _, both_true(_, _, r).fst) {
+            Inr(r) => match Bool::or_true_split(_, _, both_true(_, _, r).fst) {
                 Inl(below_) => {
                     have less: Succ(p) <= 15 + up := le_of_leb(_, _, below_);
                     by omega
@@ -940,7 +933,7 @@ namespace Native {
     }
 
     // A place isn't touched on the way to `q`.
-    fn untouched(p, q: ℕ) → Bool { and_then(same(p, q).not(), either(is_reg(q), same(p, 0).not())) }
+    fn untouched(p, q: ℕ) → Bool { and_then(same(p, q).not(), is_reg(q) || same(p, 0).not()) }
 
     fn all_untouched(p: ℕ, ps: List<ℕ>) → Bool {
         match ps {
@@ -1042,7 +1035,7 @@ namespace Native {
     fn can_take(up, n, m: ℕ, ps: List<ℕ>) → Bool {
         match ps {
             [] => true,
-            [p, ..ps] with (rest) => and_then(usable(up, n, m, p), and_then(either(is_reg(p), clear_of(0, ps)), rest)),
+            [p, ..ps] with (rest) => and_then(usable(up, n, m, p), and_then(is_reg(p) || clear_of(0, ps), rest)),
         }
     }
 

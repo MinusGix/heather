@@ -185,7 +185,7 @@ namespace Native {
         let n := words_of(x, ways, picked.code);
         let own := up + (n + flow_more(picked.code));
         let u' := from_inside(own, v);
-        Finished::mk(and_then(has_places(v, params, ways), and_then(picked.ok, either(done.ok, unplanned_ok(up, n, all_slots(own, v), conv, u', picked.code)))), picked.code, way(done.ok, done.code, unplanned(up, conv, u', x, ways, picked.code)), way(done.ok, p.own, own))
+        Finished::mk(and_then(has_places(v, params, ways), and_then(picked.ok, done.ok || unplanned_ok(up, n, all_slots(own, v), conv, u', picked.code))), picked.code, way(done.ok, done.code, unplanned(up, conv, u', x, ways, picked.code)), way(done.ok, p.own, own))
     }
 
     // ## Bytes

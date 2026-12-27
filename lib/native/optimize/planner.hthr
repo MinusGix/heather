@@ -456,17 +456,14 @@ namespace Native::Optimize {
         }
     }
 
-    fn put_number(n: ℕ, ns: List<ℕ>) → List<ℕ> {
-        match ns {
-            [] => [n],
-            [m, ..rest] with (ih) => one_of(same(n, m), [m, ..rest], one_of(leb(n, m), [n, m, ..rest], [m, ..ih])),
-        }
-    }
-
-    fn all_numbers(ms: List<ℕ>) → List<ℕ> → List<ℕ> {
+    fn merge_points(ms: List<ℕ>) → List<ℕ> → List<ℕ> {
         match ms {
             [] => λ ns => ns,
-            [m, .._] with (ih) => λ ns => put_number(m, ih(ns)),
+            [m, ..ms] with (ih) => λ ns => match ns {
+                [] => [m, ..ms],
+                [n, ..ns] with (after) =>
+                    if same(m, n) { [m, ..ih(ns)] } else if leb(m, n) { [m, ..ih([n, ..ns])] } else { [n, ..after] },
+            },
         }
     }
 
@@ -476,7 +473,7 @@ namespace Native::Optimize {
             Some(a) => match b {
                 None => None,
                 Some(b) =>
-                    one_of(same(a.word, b.word), Some(Asks::mk(a.word, a.width, all_numbers(a.points)(b.points), false)), None),
+                    if same(a.word, b.word) { Some(Asks::mk(a.word, a.width, merge_points(a.points)(b.points), false)) } else { None },
             },
         }
     }
@@ -834,7 +831,7 @@ namespace Native::Optimize {
                 Some(match same_word(a.word, no.cases) {
                     None => Cases::mk(a.word, a.width, a.points, 1, own + no.size, added(jumps)(no.jumps), a.once),
                     Some(c) =>
-                        Cases::mk(a.word, a.width, all_numbers(a.points)(c.points), c.tests + 1, own + c.size, added(jumps)(c.jumps), a.once && c.exact),
+                        Cases::mk(a.word, a.width, merge_points(a.points)(c.points), c.tests + 1, own + c.size, added(jumps)(c.jumps), a.once && c.exact),
                 })
             },
         }

@@ -45,7 +45,6 @@ import self::know;
 import self::calling;
 import self::assign;
 import self::slots;
-import native::machine::know::{ Native::either };
 import self::plan;
 import self::routine;
 import self::called;
@@ -404,7 +403,7 @@ namespace Native {
             true =>
                 λ yes slots given => planned_right(f, A, D, conv, sums, told, all, same_all, u, params, ways, code, plan.moves, vs, r, s, x.first, all_slots(plan.own, v), slots, Good::mk(b.fst, fits), yes, stocked, given, goes),
             false =>
-                λ no slots given => unplanned_right(f, A, D, conv, sums, told, all, same_all, u', params, ways, code, vs, r, s, x.first, inside_count(more, v), up, eq_subst_l(λ (k: ℕ) => more <= k, slots, room_for(more, v.over)), same_word_count(more, v, _, enough), Good::mk(b.fst, fits), eq_subst_l(λ (m: ℕ) => unplanned_ok(up, n, m, conv, u', picked.code), slots, map_eq(λ (c: Bool) => either(c, unplanned_ok(up, n, all_slots(more, v), conv, u', picked.code)), _, _, no).symm.trans(b.snd)), stocked, given, goes),
+                λ no slots given => unplanned_right(f, A, D, conv, sums, told, all, same_all, u', params, ways, code, vs, r, s, x.first, inside_count(more, v), up, eq_subst_l(λ (k: ℕ) => more <= k, slots, room_for(more, v.over)), same_word_count(more, v, _, enough), Good::mk(b.fst, fits), eq_subst_l(λ (m: ℕ) => unplanned_ok(up, n, m, conv, u', picked.code), slots, map_eq(λ (c: Bool) => c || unplanned_ok(up, n, all_slots(more, v), conv, u', picked.code), _, _, no).symm.trans(b.snd)), stocked, given, goes),
         };
         by_(done.ok, Refl(), slots, given)
     }
