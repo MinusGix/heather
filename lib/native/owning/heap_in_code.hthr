@@ -442,12 +442,12 @@ theorem whole_take<M: Memory>(m: M, a, b: u64): items_take(Native::w64, m, a, b)
             rw(items_take);
             Condition::skipped(over)
         };
-        is.trans(cong(λ (n: u64) => block_take(m, n, 0), _, _, Native::Owning::InHeap::words_in_64(a + b)).trans(take_sum(m, a, b, over).symm))
+        is.trans(cong(λ (n: u64) => block_take(m, n, 0), _, _, Native::Owning::InHeap::whole_words_in(a + b)).trans(take_sum(m, a, b, over).symm))
     }
 }
 
 theorem whole_give<M: Memory>(m: M, b, n: u64): items_give(Native::w64, m, b, n) = block_give(m, b, n) {
-    cong(λ (n: u64) => block_give(m, b, n), _, _, Native::Owning::InHeap::words_in_64(n))
+    cong(λ (n: u64) => block_give(m, b, n), _, _, Native::Owning::InHeap::whole_words_in(n))
 }
 
 theorem no_shift(i: u64): i >> 0 = i { by omega }

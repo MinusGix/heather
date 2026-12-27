@@ -36,30 +36,11 @@ namespace Native::Owning::InHeap {
         ⟨Refl(), Refl()⟩
     }
 
-    theorem below_8(k: u64, low: k <= 7): (k << 3).toNat() = k.toNat() * 8 ∧ k.toNat() * 8 + 8 <= 64 {
-        ⟨by omega, by omega⟩
-    }
-
-    theorem below_16(k: u64, low: k <= 3): (k << 4).toNat() = k.toNat() * 16 ∧ k.toNat() * 16 + 16 <= 64 {
-        ⟨by omega, by omega⟩
-    }
-
-    theorem below_32(k: u64, low: k <= 1): (k << 5).toNat() = k.toNat() * 32 ∧ k.toNat() * 32 + 32 <= 64 {
-        ⟨by omega, by omega⟩
-    }
-
-    theorem below_64(k: u64, low: k <= 0): (0: u64).toNat() = k.toNat() * 64 ∧ k.toNat() * 64 + 64 <= 64 {
-        ⟨by omega, by omega⟩
-    }
-
     theorem below_is(w: Width, k: u64):
         k <= last_in(w) → below(w, k).toNat() = k.toNat() * bits(w) ∧ k.toNat() * bits(w) + bits(w) <= 64
     {
         match w {
-            w8 => λ low => below_8(k, low),
-            w16 => λ low => below_16(k, low),
-            w32 => λ low => below_32(k, low),
-            w64 => λ low => below_64(k, low),
+            _ => λ low => { rw(below); ⟨by omega, by omega⟩ },
         }
     }
 
@@ -96,28 +77,20 @@ namespace Native::Owning::InHeap {
     // The mask has ones where an item is.
     theorem ones_low(w: Width): ∀ t < bits(w), all_ones(w).bit_at(t) {
         match w {
-            w8 => λ t low => BitVec::bit_at_low_mask(64, 8, t, by omega).trans(leb_true(Succ(t), 8, by omega)),
-            w16 =>
-                λ t low => BitVec::bit_at_low_mask(64, 16, t, by omega).trans(leb_true(Succ(t), 16, by omega)),
-            w32 =>
-                λ t low => BitVec::bit_at_low_mask(64, 32, t, by omega).trans(leb_true(Succ(t), 32, by omega)),
-            w64 =>
-                λ t low => BitVec::bit_at_low_mask(64, 64, t, by omega).trans(leb_true(Succ(t), 64, by omega)),
+            _ =>
+                λ t low => BitVec::bit_at_low_mask(64, bits(w), t, by omega).trans(leb_true(Succ(t), bits(w), by omega)),
         }
     }
 
     theorem not_below({ t, n: ℕ }, low: Succ(t) <= n, high: n <= t): Empty { by omega }
 
     theorem ones_high(w: Width): ∀ t: ℕ, bits(w) <= t → all_ones(w).bit_at(t) = false {
-        have later: ∀ n, t: ℕ, n <= t → t < 64 → BitVec::low_mask(n, n := 64).bit_at(t) = false :=
-            λ n t high low => BitVec::bit_at_low_mask(64, n, t, low).trans(not_true(_, λ e => not_below(le_of_leb(Succ(t), n, e), high)));
-        have beyond: ∀ x: u64, ∀ t: ℕ, 64 <= t → x.bit_at(t) = false :=
-            λ x t high => BitVec::bit_at_ge(64, x, t, high);
         match w {
-            w8 => λ t high => if low: t < 64 { later(8, t, high, low) } else { beyond(_, t, by omega) },
-            w16 => λ t high => if low: t < 64 { later(16, t, high, low) } else { beyond(_, t, by omega) },
-            w32 => λ t high => if low: t < 64 { later(32, t, high, low) } else { beyond(_, t, by omega) },
-            w64 => λ t high => beyond(_, t, high),
+            _ => λ t high => if low: t < 64 {
+                BitVec::bit_at_low_mask(64, bits(w), t, low).trans(not_true(_, λ e => not_below(le_of_leb(Succ(t), bits(w), e), high)))
+            } else {
+                BitVec::bit_at_ge(64, _, t, by omega)
+            },
         }
     }
 
@@ -211,117 +184,33 @@ namespace Native::Owning::InHeap {
     // ## Numbers
 
     // The last bits of a word are what is left when it is divided.
-    theorem rest_8(n: u64): (n & 7).toNat() = n.toNat() % 8 { BitVec::toNat_band_low_mask(64, 3, n) }
-
-    theorem rest_16(n: u64): (n & 3).toNat() = n.toNat() % 4 { BitVec::toNat_band_low_mask(64, 2, n) }
-
-    theorem rest_32(n: u64): (n & 1).toNat() = n.toNat() % 2 { BitVec::toNat_band_low_mask(64, 1, n) }
-
-    theorem rest_64(n: u64): (n & 0).toNat() = n.toNat() % 1 { BitVec::toNat_band_low_mask(64, 0, n) }
+    theorem rest_is(w: Width, n: u64): (n & last_in(w)).toNat() = n.toNat() % per(w) {
+        match w {
+            _ => BitVec::toNat_band_low_mask(64, word_shift(w).toNat(), n),
+        }
+    }
 
     theorem small_word(n: ℕ, low: n < 8): (BitVec::ofNat(n): u64).toNat() = n {
         BitVec::toNat_ofNat(64, n, by omega)
     }
 
-    theorem words_in_8(n: u64): ((n >> 3) + (((n & 7) + 7) >> 3)).toNat() = (n.toNat() + 7) / 8 {
-        have a := rest_8(n);
-        by omega
-    }
-
-    theorem words_in_16(n: u64): ((n >> 2) + (((n & 3) + 3) >> 2)).toNat() = (n.toNat() + 3) / 4 {
-        have a := rest_16(n);
-        by omega
-    }
-
-    theorem words_in_32(n: u64): ((n >> 1) + (((n & 1) + 1) >> 1)).toNat() = (n.toNat() + 1) / 2 {
-        have a := rest_32(n);
-        by omega
-    }
-
-    theorem words_in_64(n: u64): (n >> 0) + (((n & 0) + 0) >> 0) = n { by bv_decide }
-
     theorem words_in_is(w: Width, n: u64): words_in(w, n).toNat() = words_for(w, n.toNat()) {
         match w {
-            w8 => words_in_8(n),
-            w16 => words_in_16(n),
-            w32 => words_in_32(n),
-            w64 => cong(λ (x: u64) => x.toNat(), _, _, words_in_64(n)),
+            _ => {
+                have a := rest_is(w, n);
+                rw(words_in);
+                by omega
+            },
         }
-    }
-
-    theorem place_8(i: u64): (i >> 3).toNat() = i.toNat() / 8 ∧ i & 7 = BitVec::ofNat(i.toNat() % 8) {
-        ⟨by omega, BitVec::toNat_inj(_, _, rest_8(i).trans(small_word(i.toNat() % 8, by omega).symm))⟩
-    }
-
-    theorem place_16(i: u64): (i >> 2).toNat() = i.toNat() / 4 ∧ i & 3 = BitVec::ofNat(i.toNat() % 4) {
-        ⟨by omega, BitVec::toNat_inj(_, _, rest_16(i).trans(small_word(i.toNat() % 4, by omega).symm))⟩
-    }
-
-    theorem place_32(i: u64): (i >> 1).toNat() = i.toNat() / 2 ∧ i & 1 = BitVec::ofNat(i.toNat() % 2) {
-        ⟨by omega, BitVec::toNat_inj(_, _, rest_32(i).trans(small_word(i.toNat() % 2, by omega).symm))⟩
-    }
-
-    theorem place_64(i: u64): (i >> 0).toNat() = i.toNat() / 1 ∧ i & 0 = BitVec::ofNat(i.toNat() % 1) {
-        ⟨by omega, BitVec::toNat_inj(_, _, rest_64(i).trans(small_word(i.toNat() % 1, by omega).symm))⟩
     }
 
     theorem where_item(w: Width, i: u64):
         (i >> word_shift(w)).toNat() = i.toNat() / per(w) ∧ i & last_in(w) = BitVec::ofNat(i.toNat() % per(w))
     {
+        have r := rest_is(w, i);
         match w {
-            w8 => place_8(i),
-            w16 => place_16(i),
-            w32 => place_32(i),
-            w64 => place_64(i),
+            _ => ⟨by omega, BitVec::toNat_inj(_, _, r.trans(small_word(i.toNat() % per(w), by omega).symm))⟩,
         }
-    }
-
-    theorem number_8(i, j: ℕ):
-        (BitVec::ofNat(i % 8): u64) <= 7 ∧ (i / 8 = j / 8 → (BitVec::ofNat(i % 8): u64) = BitVec::ofNat(j % 8) → i = j)
-    {
-        have a := small_word(i % 8, by omega);
-        have b := small_word(j % 8, by omega);
-        ⟨by omega, λ same_ k => {
-            have c: (BitVec::ofNat(i % 8): u64).toNat() = (BitVec::ofNat(j % 8): u64).toNat() :=
-                cong(λ (x: u64) => x.toNat(), _, _, k);
-            by omega
-        }⟩
-    }
-
-    theorem number_16(i, j: ℕ):
-        (BitVec::ofNat(i % 4): u64) <= 3 ∧ (i / 4 = j / 4 → (BitVec::ofNat(i % 4): u64) = BitVec::ofNat(j % 4) → i = j)
-    {
-        have a := small_word(i % 4, by omega);
-        have b := small_word(j % 4, by omega);
-        ⟨by omega, λ same_ k => {
-            have c: (BitVec::ofNat(i % 4): u64).toNat() = (BitVec::ofNat(j % 4): u64).toNat() :=
-                cong(λ (x: u64) => x.toNat(), _, _, k);
-            by omega
-        }⟩
-    }
-
-    theorem number_32(i, j: ℕ):
-        (BitVec::ofNat(i % 2): u64) <= 1 ∧ (i / 2 = j / 2 → (BitVec::ofNat(i % 2): u64) = BitVec::ofNat(j % 2) → i = j)
-    {
-        have a := small_word(i % 2, by omega);
-        have b := small_word(j % 2, by omega);
-        ⟨by omega, λ same_ k => {
-            have c: (BitVec::ofNat(i % 2): u64).toNat() = (BitVec::ofNat(j % 2): u64).toNat() :=
-                cong(λ (x: u64) => x.toNat(), _, _, k);
-            by omega
-        }⟩
-    }
-
-    theorem number_64(i, j: ℕ):
-        (BitVec::ofNat(i % 1): u64) <= 0 ∧ (i / 1 = j / 1 → (BitVec::ofNat(i % 1): u64) = BitVec::ofNat(j % 1) → i = j)
-    {
-        have a := small_word(i % 1, by omega);
-        have b := small_word(j % 1, by omega);
-        ⟨by omega, λ same_ k => {
-            have c: (BitVec::ofNat(i % 1): u64).toNat() = (BitVec::ofNat(j % 1): u64).toNat() :=
-                cong(λ (x: u64) => x.toNat(), _, _, k);
-            by omega
-        }⟩
     }
 
     theorem number_is(w: Width, i, j: ℕ):
@@ -329,42 +218,27 @@ namespace Native::Owning::InHeap {
             ∧ (i / per(w) = j / per(w) → (BitVec::ofNat(i % per(w)): u64) = BitVec::ofNat(j % per(w)) → i = j)
     {
         match w {
-            w8 => number_8(i, j),
-            w16 => number_16(i, j),
-            w32 => number_32(i, j),
-            w64 => number_64(i, j),
+            _ => {
+                have a := small_word(i % per(w), by omega);
+                have b := small_word(j % per(w), by omega);
+                ⟨by omega, λ same_ k => {
+                    have c: (BitVec::ofNat(i % per(w)): u64).toNat() = (BitVec::ofNat(j % per(w)): u64).toNat() :=
+                        cong(λ (x: u64) => x.toNat(), _, _, k);
+                    by omega
+                }⟩
+            },
         }
     }
 
-    theorem word_there_8(i, n: ℕ, low: i < n): i / 8 < (n + 7) / 8 { by omega }
-
-    theorem word_there_16(i, n: ℕ, low: i < n): i / 4 < (n + 3) / 4 { by omega }
-
-    theorem word_there_32(i, n: ℕ, low: i < n): i / 2 < (n + 1) / 2 { by omega }
-
-    theorem word_there_64(i, n: ℕ, low: i < n): i / 1 < n { by omega }
-
-    theorem some_words_8(n: ℕ, some: 0 < n): 0 < (n + 7) / 8 { by omega }
-
-    theorem some_words_16(n: ℕ, some: 0 < n): 0 < (n + 3) / 4 { by omega }
-
-    theorem some_words_32(n: ℕ, some: 0 < n): 0 < (n + 1) / 2 { by omega }
-
     theorem some_words(w: Width, n: ℕ, some: 0 < n): 0 < words_for(w, n) {
         match w {
-            w8 => some_words_8(n, some),
-            w16 => some_words_16(n, some),
-            w32 => some_words_32(n, some),
-            w64 => some,
+            _ => by omega,
         }
     }
 
     theorem word_there(w: Width, i, n: ℕ, low: i < n): i / per(w) < words_for(w, n) {
         match w {
-            w8 => word_there_8(i, n, low),
-            w16 => word_there_16(i, n, low),
-            w32 => word_there_32(i, n, low),
-            w64 => word_there_64(i, n, low),
+            _ => by omega,
         }
     }
 
@@ -458,6 +332,10 @@ namespace Native::Owning::InHeap {
     }
 
     // ## Whole words
+
+    theorem whole_words_in(n: u64): words_in(Width::w64, n) = n {
+        BitVec::toNat_inj(_, _, words_in_is(Width::w64, n))
+    }
 
     theorem whole_item(word, k: u64): item_in(Width::w64, word, k) = word { by bv_decide }
 

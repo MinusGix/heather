@@ -26,56 +26,18 @@ import self::packed;
 // Item `i` of the block at `b` is this one of the whole memory.
 fn from_start(w: Native::Width, b, i: u64) → u64 { (b << Native::Owning::InHeap::word_shift(w)) + i }
 
-theorem from_start_8(b, i: u64, low: b + (i >> 3) < 0x2000_0000_0000_0000):
-    ((b << 3) + i) >> 3 = b + (i >> 3) ∧ ((b << 3) + i) & 7 = i & 7
-{
-    by bv_decide
-}
-
-theorem from_start_16(b, i: u64, low: b + (i >> 2) < 0x2000_0000_0000_0000):
-    ((b << 2) + i) >> 2 = b + (i >> 2) ∧ ((b << 2) + i) & 3 = i & 3
-{
-    by bv_decide
-}
-
-theorem from_start_32(b, i: u64, low: b + (i >> 1) < 0x2000_0000_0000_0000):
-    ((b << 1) + i) >> 1 = b + (i >> 1) ∧ ((b << 1) + i) & 1 = i & 1
-{
-    by bv_decide
-}
-
-theorem from_start_64(b, i: u64, low: b + (i >> 0) < 0x2000_0000_0000_0000):
-    ((b << 0) + i) >> 0 = b + (i >> 0) ∧ ((b << 0) + i) & 0 = i & 0
-{
-    by bv_decide
-}
-
 theorem from_start_is(w: Native::Width, b, i: u64):
     b + (i >> Native::Owning::InHeap::word_shift(w)) < 0x2000_0000_0000_0000
         → from_start(w, b, i) >> Native::Owning::InHeap::word_shift(w) = b + (i >> Native::Owning::InHeap::word_shift(w)) ∧ from_start(w, b, i) & Native::Owning::InHeap::last_in(w) = i & Native::Owning::InHeap::last_in(w)
 {
     match w {
-        w8 => λ low => from_start_8(b, i, low),
-        w16 => λ low => from_start_16(b, i, low),
-        w32 => λ low => from_start_32(b, i, low),
-        w64 => λ low => from_start_64(b, i, low),
+        _ => λ low => by bv_decide,
     }
 }
 
-theorem nothing_8(k: u64): Native::Owning::InHeap::item_in(Native::w8, 0, k) = 0 { by bv_decide }
-
-theorem nothing_16(k: u64): Native::Owning::InHeap::item_in(Native::w16, 0, k) = 0 { by bv_decide }
-
-theorem nothing_32(k: u64): Native::Owning::InHeap::item_in(Native::w32, 0, k) = 0 { by bv_decide }
-
-theorem nothing_64(k: u64): Native::Owning::InHeap::item_in(Native::w64, 0, k) = 0 { by bv_decide }
-
 theorem nothing_there(w: Native::Width, k: u64): Native::Owning::InHeap::item_in(w, 0, k) = 0 {
     match w {
-        w8 => nothing_8(k),
-        w16 => nothing_16(k),
-        w32 => nothing_32(k),
-        w64 => nothing_64(k),
+        _ => by bv_decide,
     }
 }
 
