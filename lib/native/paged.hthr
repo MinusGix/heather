@@ -57,56 +57,26 @@ namespace Native {
 }
 
 // The reader takes the output as it is, so that this code is there once.
-fn Output::fill(out: &mut Paged<Output>, t: Text) → Result<Unit, Error> { out.write(t) }
-
-fn Output::flush(out: &mut Paged<Output>) → Result<Unit, Error> { out.flush() }
-
-theorem Output::fills(out: Paged<Output>, t: Text): Paged::write(out, t) = Output::fill(out, t) { Refl() }
-
-theorem Output::flushes(out: Paged<Output>): Paged::flush(out) = Output::flush(out) { Refl() }
-
-fn Output::fill::native → Native(Output::fill) { by read }
+fn Output::fill::native → Native(Paged::write<Output>) { by read }
 
 register native Output::fill::native;
 
-register native Output::fills;
-
-fn Output::flush::native → Native(Output::flush) { by read }
+fn Output::flush::native → Native(Paged::flush<Output>) { by read }
 
 register native Output::flush::native;
-
-register native Output::flushes;
 
 // A number and an error in a text, `f"{n}"`, go into the page as they are said, digit by digit.
 register native Paged::says_number;
 
 register native Paged::says_error;
 
-fn Output::digits_in_page(out: &mut Paged<Output>, n: u64) → Result<Unit, Error> { write_number(&mut out, n) }
-
-fn Output::told_in_page(out: &mut Paged<Output>, why: Error) → Result<Unit, Error> { write_error(&mut out, why) }
-
-theorem Output::digits_in_page_is(out: Paged<Output>, n: u64): write_number(out, n) = Output::digits_in_page(out, n) {
-    Refl()
-}
-
-theorem Output::told_in_page_is(out: Paged<Output>, why: Error):
-    write_error(out, why) = Output::told_in_page(out, why)
-{
-    Refl()
-}
-
-fn Output::digits_in_page::native → Native(Output::digits_in_page) { by read }
+fn Output::digits_in_page::native → Native(write_number<Paged<Output>>) { by read }
 
 register native Output::digits_in_page::native;
 
-register native Output::digits_in_page_is;
-
-fn Output::told_in_page::native → Native(Output::told_in_page) { by read }
+fn Output::told_in_page::native → Native(write_error<Paged<Output>>) { by read }
 
 register native Output::told_in_page::native;
-
-register native Output::told_in_page_is;
 
 // The end: what waits goes out, and an error becomes a line and a status.
 fn Errors::closes::native → Native(Errors::closes<Output>) { by read }
@@ -118,41 +88,15 @@ fn Errors::closes_of::native → Native(Errors::closes_of<Output>) { by read }
 register native Errors::closes_of::native;
 
 // The next piece of an input and of a file. A `for` over one of them only has calls then.
-fn StandardInput::piece(from: &mut Input<File<StandardInput>>) → Option<Result<Text, Error>> { from.next() }
-
-fn OpenedFile::piece(from: &mut Input<File<OpenedFile>>) → Option<Result<Text, Error>> { from.next() }
-
-theorem StandardInput::piece_is(from: Input<File<StandardInput>>): Input::next(from) = StandardInput::piece(from) {
-    Refl()
-}
-
-theorem OpenedFile::piece_is(from: Input<File<OpenedFile>>): Input::next(from) = OpenedFile::piece(from) { Refl() }
-
-fn StandardInput::piece::native → Native(StandardInput::piece) { by read }
+fn StandardInput::piece::native → Native(Input::next<File<StandardInput>>) { by read }
 
 register native StandardInput::piece::native;
 
-register native StandardInput::piece_is;
-
-fn OpenedFile::piece::native → Native(OpenedFile::piece) { by read }
+fn OpenedFile::piece::native → Native(Input::next<File<OpenedFile>>) { by read }
 
 register native OpenedFile::piece::native;
 
-register native OpenedFile::piece_is;
-
 // A file to the output, as `cat` does it.
-fn OpenedFile::copy_out(from: &mut Input<File<OpenedFile>>, to: &mut Paged<Output>) → Result<Unit, CopyError> {
-    copy(&mut from, &mut to)
-}
-
-theorem OpenedFile::copies_out(
-    from: Input<File<OpenedFile>>, to: Paged<Output>,
-): copy(from, to) = OpenedFile::copy_out(from, to) {
-    Refl()
-}
-
-fn OpenedFile::copy_out::native → Native(OpenedFile::copy_out) { by read }
+fn OpenedFile::copy_out::native → Native(copy<Input<File<OpenedFile>>, Paged<Output>>) { by read }
 
 register native OpenedFile::copy_out::native;
-
-register native OpenedFile::copies_out;

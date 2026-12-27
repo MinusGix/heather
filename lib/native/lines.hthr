@@ -40,62 +40,19 @@ register native next_near::native;
 register native Text::some_of;
 
 // One line, with the name of its file in front or without.
-fn Output::prints(label: Label, line: Text, out: &mut Noted<Paged<Output>>) → Result<Unit, Error> {
-    label.print(line, &mut out)
-}
-
-theorem Output::prints_is(label: Label, line: Text, out: Noted<Paged<Output>>):
-    Label::print(label, line, out) = Output::prints(label, line, out)
-{
-    Refl()
-}
-
-fn Output::prints::native → Native(Output::prints) { by read }
+fn Output::prints::native → Native(Label::print<Noted<Paged<Output>>>) { by read }
 
 register native Output::prints::native;
 
-register native Output::prints_is;
-
-fn LineFile::copy_with(
-    word: Text,
-    label: Label,
-    from: &mut LineFile,
-    to: &mut Noted<Paged<Output>>,
-) → Result<Unit, CopyError> {
-    copy_lines(LineSearch::word(word), label, &mut from, &mut to)
+fn LineFile::copy_with::native → Native(λ (word: Text) => copy_lines<LineFile, Noted<Paged<Output>>>(LineSearch::word(word))) {
+    by read
 }
-
-theorem LineFile::copies_with(word: Text, label: Label, from: LineFile, to: Noted<Paged<Output>>):
-    copy_lines(LineSearch::word(word), label, from, to) = LineFile::copy_with(word, label, from, to)
-{
-    Refl()
-}
-
-fn LineFile::copy_with::native → Native(LineFile::copy_with) { by read }
 
 register native LineFile::copy_with::native;
 
-register native LineFile::copies_with;
-
 // The same with the name of the file. So `main` never has the open file in its hands.
-fn LineDisk::copy_with(
-    word: Text,
-    label: Label,
-    disk: &mut LineDisk,
-    name: Text,
-    to: &mut Noted<Paged<Output>>,
-) → Result<Unit, CopyError> {
-    copy_lines_of(LineSearch::word(word), label, &mut disk, name, &mut to)
+fn LineDisk::copy_with::native → Native(λ (word: Text) => copy_lines_of<LineFile, LineDisk, Noted<Paged<Output>>>(LineSearch::word(word))) {
+    by read
 }
-
-theorem LineDisk::copies_with(word: Text, label: Label, disk: LineDisk, name: Text, to: Noted<Paged<Output>>):
-    copy_lines_of(LineSearch::word(word), label, disk, name, to) = LineDisk::copy_with(word, label, disk, name, to)
-{
-    Refl()
-}
-
-fn LineDisk::copy_with::native → Native(LineDisk::copy_with) { by read }
 
 register native LineDisk::copy_with::native;
-
-register native LineDisk::copies_with;
