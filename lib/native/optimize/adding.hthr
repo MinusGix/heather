@@ -1401,7 +1401,7 @@ namespace Native::Optimize {
         summed_ways(f.name, f.params, f.ways)(c)
     }
 
-    fn summed_all(p: Program) → Program { λ f => then_some(summed(f), p(f)) }
+    fn summed_all(p: Program) → Program { λ f => p(f).map(summed(f)) }
 
     // ## The program
 
@@ -1477,7 +1477,7 @@ namespace Native::Optimize {
                                 },
                             }
                         };
-                        let go: (o: Option<Code(f.ways, Table::of_list(f.params))>) → p(f) = o → RunsOnce(D, f, o, v, x) → RunsOnce(E, f, then_some(summed(f), o), v, x) := λ o => match o {
+                        let go: (o: Option<Code(f.ways, Table::of_list(f.params))>) → p(f) = o → RunsOnce(D, f, o, v, x) → RunsOnce(E, f, o.map(summed(f)), v, x) := λ o => match o {
                             None => λ _ h => match h {
                                 Inl(gives) => Inl(gives),
                                 Inr(opens) => Inr((opens.fst, opens_within(D, E, ih.same, f, v, x)(opens.snd))),

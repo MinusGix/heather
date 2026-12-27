@@ -550,14 +550,7 @@ namespace Native::Optimize {
 
     // ## The program
 
-    fn then_some<A, B>(f: A → B, x: Option<A>) → Option<B> {
-        match x {
-            None => None,
-            Some(x) => Some(f(x)),
-        }
-    }
-
-    fn looped_all(p: Program) → Program { λ f => then_some(looped(f), p(f)) }
+    fn looped_all(p: Program) → Program { λ f => p(f).map(looped(f)) }
 
     // What is true for calls that go at most this deep: each routine does what it did, and does it in rounds.
     struct LoopedTo(p: Program, depth: ℕ) {
@@ -576,7 +569,7 @@ namespace Native::Optimize {
                     λ f c found e v x h => routine_rounds(D, E, ih.same, f, c, e, ih.rounds(f, c, found, e), v, x, h);
                 LoopedTo::mk(
                     λ f v x => {
-                        let go: (o: Option<Code(f.ways, Table::of_list(f.params))>) → p(f) = o → RunsOnce(D, f, o, v, x) → RunsOnce(E, f, then_some(looped(f), o), v, x) := λ o => match o {
+                        let go: (o: Option<Code(f.ways, Table::of_list(f.params))>) → p(f) = o → RunsOnce(D, f, o, v, x) → RunsOnce(E, f, o.map(looped(f)), v, x) := λ o => match o {
                             None => λ _ h => match h {
                                 Inl(gives) => Inl(gives),
                                 Inr(opens) => Inr((opens.fst, opens_within(D, E, ih.same, f, v, x)(opens.snd))),

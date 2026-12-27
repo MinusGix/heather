@@ -39,18 +39,11 @@ namespace Native {
         }
     }
 
-    fn or_later<A>(x, later: Option<A>) → Option<A> {
-        match x {
-            None => later,
-            Some(x) => Some(x),
-        }
-    }
-
     // The program that the list stands for. If two have the same name and types, the first counts.
     fn program_of(parts: List<Part>) → Program {
         match parts {
             [] => λ _ => None,
-            [x, .._] with (rest) => λ f => or_later(the_code(x, f), rest(f)),
+            [x, .._] with (rest) => λ f => the_code(x, f).or(rest(f)),
         }
     }
 
@@ -120,7 +113,7 @@ namespace Native {
         match parts {
             [] => false_elim(none_is_some(_, h)),
             [x, ..parts] with (ih) => {
-                have by_code: ((o: Option<Native::Code(f.ways, Table::of_list(f.params))>) → the_code(x, f) = o → or_later(o, program_of(parts)(f)) = Some(c) → Cons(x, parts).get(match o {
+                have by_code: ((o: Option<Native::Code(f.ways, Table::of_list(f.params))>) → the_code(x, f) = o → o.or(program_of(parts)(f)) = Some(c) → Cons(x, parts).get(match o {
                     None => Succ(part_number(parts)(f)),
                     Some(_) => 0,
                 }) = Some(Part::mk(f, c))) := λ o => match o {

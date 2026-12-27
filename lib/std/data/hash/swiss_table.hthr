@@ -1,7 +1,7 @@
 // Logical map operations and physical probe invariants for Swiss tables.
 import std::core::condition;
 import std::data::list::sum;
-import std::data::vec::ring_buffer;
+import std::data::set::bitset;
 import self::smaller;
 
 // Logical table view with a reserved empty lane. Keys and values are natural
@@ -74,7 +74,7 @@ namespace SwissTable {
 
     theorem shrink_bound(n, c: ℕ, b: Bool, h: n <= c): (if b { n.pred() } else { n }) <= c {
         match b {
-            true => RingBuffer::pop_bound(n, c, h),
+            true => by omega,
             false => h,
         }
     }
@@ -949,7 +949,7 @@ namespace Probe {
     fn triangular_group(groups, start, step: ℕ) → ℕ {
         match step {
             0 => start,
-            i + 1 with (ih) => Wrap::add(ih, 1 + i, groups),
+            i + 1 with (ih) => (ih + (1 + i)) % groups,
         }
     }
 
@@ -962,7 +962,7 @@ namespace Probe {
         fits: groups < modulus(),
     ):
         (increment(modulus(), step) = 1 + step)
-        × (Wrap::add(g, increment(modulus(), step), groups) = triangular_group(groups, start, 1 + step))
+        × ((g + increment(modulus(), step)) % groups = triangular_group(groups, start, 1 + step))
     {
         have h: increment(modulus(), step) = 1 + step :=
             increment_exact(modulus(), step, step_fits(step, groups, modulus(), hstep, fits));

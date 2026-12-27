@@ -151,7 +151,7 @@ namespace Native::Optimize {
         f: Routine,
     ): AllIn(callees(parts.map(improved_part(i)))(f), callees(parts)(f)) {
         let better := parts.map(improved_part(i));
-        have by_code: (f: Routine) → (x: Option<Code(f.ways, Table::of_list(f.params))>) → program_of(parts)(f) = x → AllIn(calls_of(f, then_some(improved_code(i, f), x)), calls_of(f, x)) := λ f x => match x {
+        have by_code: (f: Routine) → (x: Option<Code(f.ways, Table::of_list(f.params))>) → program_of(parts)(f) = x → AllIn(calls_of(f, x.map(improved_code(i, f))), calls_of(f, x)) := λ f x => match x {
             None => λ _ => λ _ h => h,
             Some(c) => λ found => what_is_there(_, tested(f, c, found)),
         };
@@ -163,7 +163,7 @@ namespace Native::Optimize {
                 carry(λ (x: Option<Code(g.ways, Table::of_list(g.params))>) => AllIn(calls_of(g, x), calls_behind(parts, Some(e))), _, _, flip(program_improved(i, g, parts)), by_code(g, program_of(parts)(g), Refl()))
             },
         };
-        have either_way: (x: Option<Code(f.ways, Table::of_list(f.params))>) → program_of(parts)(f) = x → AllIn(called_by(better, f, then_some(improved_code(i, f), x)), called_by(parts, f, x)) := λ x => match x {
+        have either_way: (x: Option<Code(f.ways, Table::of_list(f.params))>) → program_of(parts)(f) = x → AllIn(called_by(better, f, x.map(improved_code(i, f))), called_by(parts, f, x)) := λ x => match x {
             None => λ _ => behind(entrance_of(f)),
             Some(c) => λ found => what_is_there(_, tested(f, c, found)),
         };

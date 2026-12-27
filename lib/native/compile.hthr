@@ -45,7 +45,7 @@ namespace Native {
         h: IsPart(parts, f),
     ): IsPart(Optimize::improved_parts(rules, parts), f) {
         let t := Optimize::in_program(rules, parts);
-        ⟨Optimize::improved_code(t, f)(h.witness), Optimize::program_improved(t, f, parts).trans(mapped(λ (x: Option<Code(f.ways, Table::of_list(f.params))>) => Optimize::then_some(Optimize::improved_code(t, f), x), h.proof))⟩
+        ⟨Optimize::improved_code(t, f)(h.witness), Optimize::program_improved(t, f, parts).trans(mapped(λ (x: Option<Code(f.ways, Table::of_list(f.params))>) => x.map(Optimize::improved_code(t, f)), h.proof))⟩
     }
 
     // The bytes return what the program returns, when calls go at most `depth` levels deep.
@@ -125,7 +125,7 @@ namespace Native {
         t: Optimize::Improver, parts: List<Part>, f: Routine, c: Code(f.ways, Table::of_list(f.params)),
         found: program_of(parts.map(Optimize::improved_part(t)))(f) = Some(c),
     ): Before(t, parts, f, c) {
-        have by_code: (x: Option<Code(f.ways, Table::of_list(f.params))>) → program_of(parts)(f) = x → Optimize::then_some(Optimize::improved_code(t, f), x) = Some(c) → Before(t, parts, f, c) := λ x => match x {
+        have by_code: (x: Option<Code(f.ways, Table::of_list(f.params))>) → program_of(parts)(f) = x → x.map(Optimize::improved_code(t, f)) = Some(c) → Before(t, parts, f, c) := λ x => match x {
             None => λ _ no => false_elim(none_is_some(_, no)),
             Some(before) =>
                 λ is h => Before::mk(before, is, mapped(λ (x: Option<Code(f.ways, Table::of_list(f.params))>) => if_there(x, c), h)),

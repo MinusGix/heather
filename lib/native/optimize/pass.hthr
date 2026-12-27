@@ -2,6 +2,7 @@
 // (`ProgramPass`, `GuardedPass`) transforms paired with their soundness proofs.
 // Stays purely at the IR / `Program` layer with no `native::machine` or `x86` imports.
 import std::core;
+import std::core::option_result;
 import std::num::nat;
 import native::table;
 import native::value;
@@ -10,7 +11,6 @@ import native::code;
 import native::code::{ Native::Does };
 import native::program;
 import native::program::{ Native::Within };
-import self::again::{ Native::Optimize::then_some };
 
 namespace Native::Optimize {
     // ## Routine-level passes
@@ -78,23 +78,7 @@ namespace Native::Optimize {
         g: (f: Routine) → Code(f.ways, Table::of_list(f.params)) → Code(f.ways, Table::of_list(f.params)),
         p: Program,
     ) → Program {
-        λ f => then_some(g(f), p(f))
-    }
-
-    theorem then_some_id<A>(x: Option<A>): x = then_some(λ (a: A) => a, x) {
-        match x {
-            None => Refl(),
-            Some(_) => Refl(),
-        }
-    }
-
-    theorem then_some_comp<A, B, C>(f: A → B, g: B → C, x: Option<A>):
-        then_some(g, then_some(f, x)) = then_some(λ a => g(f(a)), x)
-    {
-        match x {
-            None => Refl(),
-            Some(_) => Refl(),
-        }
+        λ f => p(f).map(g(f))
     }
 
     // ## Depth-bounded semantics helpers
@@ -141,7 +125,7 @@ namespace Native::Optimize {
             runs_ext(
                 map_program(g2, map_program(g1, p)),
                 map_program(λ f c => g2(f)(g1(f)(c)), p),
-                λ f => then_some_comp(g1(f), g2(f), p(f)),
+                λ f => Option::map_map(p(f), g1(f), g2(f)),
                 depth,
             ),
         )
@@ -167,7 +151,7 @@ namespace Native::Optimize {
         fn id → ProgramPass {
             ProgramPass {
                 run: λ _ c => c,
-                sound: λ p depth => runs_ext(p, map_program(λ _ c => c, p), λ f => then_some_id(p(f)), depth),
+                sound: λ p depth => runs_ext(p, map_program(λ _ c => c, p), λ f => Option::map_id(p(f)).symm, depth),
             }
         }
 

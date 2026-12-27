@@ -64,8 +64,8 @@ namespace Native::Optimize {
 
     theorem or_later_then<A, B>(
         f: A → B, x, y: Option<A>, z: Option<B>,
-        h: z = then_some(f, y),
-    ): or_later(then_some(f, x), z) = then_some(f, or_later(x, y)) {
+        h: z = y.map(f),
+    ): x.map(f).or(z) = x.or(y).map(f) {
         match x {
             None => h,
             Some(_) => Refl(),
@@ -77,10 +77,10 @@ namespace Native::Optimize {
         g: (f: Routine) → Code(f.ways, Table::of_list(f.params)) → Code(f.ways, Table::of_list(f.params)), name: ℕ,
         a, b: List<Ty>, u, w: Ways, p: Option<(a = b)>, q: Option<(u = w)>, c: Code(u, Table::of_list(a)),
     ):
-        Native::moved(a, b, u, w, p, q, g(Routine::mk(name, a, u))(c)) = then_some(g(Routine::mk(name, b, w)), Native::moved(a, b, u, w, p, q, c))
+        Native::moved(a, b, u, w, p, q, g(Routine::mk(name, a, u))(c)) = Native::moved(a, b, u, w, p, q, c).map(g(Routine::mk(name, b, w)))
     {
         eq2_opt_elim(
-            λ x y op oq => Native::moved(a, x, u, y, op, oq, g(Routine::mk(name, a, u))(c)) = then_some(g(Routine::mk(name, x, y)), Native::moved(a, x, u, y, op, oq, c)),
+            λ x y op oq => Native::moved(a, x, u, y, op, oq, g(Routine::mk(name, a, u))(c)) = Native::moved(a, x, u, y, op, oq, c).map(g(Routine::mk(name, x, y))),
             p,
             q,
             Refl(),
@@ -92,7 +92,7 @@ namespace Native::Optimize {
     theorem the_code_mapped(
         g: (f: Routine) → Code(f.ways, Table::of_list(f.params)) → Code(f.ways, Table::of_list(f.params)), x: Part,
         f: Routine,
-    ): the_code(map_part(g, x), f) = then_some(g(f), the_code(x, f)) {
+    ): the_code(map_part(g, x), f) = the_code(x, f).map(g(f)) {
         rw(the_code, map_part);
         match h: same(x.f.name, f.name) {
             false => Refl(),
@@ -100,7 +100,7 @@ namespace Native::Optimize {
                 let old :=
                     Native::moved(x.f.params, f.params, x.f.ways, f.ways, same_all(same_ty, x.f.params)(f.params), same_all(same_all(same_ty), x.f.ways)(f.ways), x.code);
                 moved_by(g, x.f.name, x.f.params, f.params, x.f.ways, f.ways, _, _, x.code).trans(
-                    mapped(λ (n: ℕ) => then_some(g(Routine::mk(n, f.params, f.ways)), old), same_sound(_, _, h)),
+                    mapped(λ (n: ℕ) => old.map(g(Routine::mk(n, f.params, f.ways))), same_sound(_, _, h)),
                 )
             },
         }
@@ -109,11 +109,11 @@ namespace Native::Optimize {
     theorem program_mapped(
         g: (f: Routine) → Code(f.ways, Table::of_list(f.params)) → Code(f.ways, Table::of_list(f.params)), f: Routine,
         parts: List<Part>,
-    ): program_of(parts.map(map_part(g)))(f) = then_some(g(f), program_of(parts)(f)) {
+    ): program_of(parts.map(map_part(g)))(f) = program_of(parts)(f).map(g(f)) {
         match parts {
             [] => Refl(),
             [x, ..parts] with (ih) =>
-                mapped(λ (o: Option<Code(f.ways, Table::of_list(f.params))>) => or_later(o, program_of(parts.map(map_part(g)))(f)), the_code_mapped(g, x, f)).trans(
+                mapped(λ (o: Option<Code(f.ways, Table::of_list(f.params))>) => o.or(program_of(parts.map(map_part(g)))(f)), the_code_mapped(g, x, f)).trans(
                     or_later_then(g(f), the_code(x, f), program_of(parts)(f), _, ih),
                 ),
         }
@@ -220,7 +220,7 @@ namespace Native::Optimize {
     }
 
     theorem program_improved(i: Improver, f: Routine, parts: List<Part>):
-        program_of(parts.map(improved_part(i)))(f) = then_some(improved_code(i, f), program_of(parts)(f))
+        program_of(parts.map(improved_part(i)))(f) = program_of(parts)(f).map(improved_code(i, f))
     {
         program_mapped(improved_code(i), f, parts)
     }

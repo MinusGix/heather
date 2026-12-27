@@ -440,13 +440,13 @@ namespace Native::Optimize {
     }
 
     fn placed_by_cost_all(b, p: Program) → Program {
-        λ f => then_some(placed_by_cost(b, f.ways, Table::of_list(f.params)), p(f))
+        λ f => p(f).map(placed_by_cost(b, f.ways, Table::of_list(f.params)))
     }
 
     // ## The program
 
     fn placed_all(b, p: Program) → Program {
-        λ f => then_some(placed_in(b, f.ways, Table::of_list(f.params)), p(f))
+        λ f => p(f).map(placed_in(b, f.ways, Table::of_list(f.params)))
     }
 
     theorem bodies_right(
@@ -471,7 +471,7 @@ namespace Native::Optimize {
             depth + 1 with (ih) => λ f v x => {
                 let D := RunsTo(p, depth);
                 let E := RunsTo(placed_all(b, p), depth);
-                let go: (o: Option<Code(f.ways, Table::of_list(f.params))>) → RunsOnce(D, f, o, v, x) → RunsOnce(E, f, then_some(placed_in(b, f.ways, Table::of_list(f.params)), o), v, x) := λ o => match o {
+                let go: (o: Option<Code(f.ways, Table::of_list(f.params))>) → RunsOnce(D, f, o, v, x) → RunsOnce(E, f, o.map(placed_in(b, f.ways, Table::of_list(f.params))), v, x) := λ o => match o {
                     None => λ h => match h {
                         Inl(gives) => Inl(gives),
                         Inr(opens) => Inr((opens.fst, opens_within(D, E, ih, f, v, x)(opens.snd))),
@@ -493,7 +493,7 @@ namespace Native::Optimize {
             depth + 1 with (ih) => λ f v x => {
                 let D := RunsTo(p, depth);
                 let E := RunsTo(placed_by_cost_all(b, p), depth);
-                let go: (o: Option<Code(f.ways, Table::of_list(f.params))>) → RunsOnce(D, f, o, v, x) → RunsOnce(E, f, then_some(placed_by_cost(b, f.ways, Table::of_list(f.params)), o), v, x) := λ o => match o {
+                let go: (o: Option<Code(f.ways, Table::of_list(f.params))>) → RunsOnce(D, f, o, v, x) → RunsOnce(E, f, o.map(placed_by_cost(b, f.ways, Table::of_list(f.params))), v, x) := λ o => match o {
                     None => λ h => match h {
                         Inl(gives) => Inl(gives),
                         Inr(opens) => Inr((opens.fst, opens_within(D, E, ih, f, v, x)(opens.snd))),

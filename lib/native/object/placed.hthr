@@ -526,7 +526,7 @@ namespace Native {
         h: is_part(parts, f),
     ): IsPart(parts.map(Optimize::improved_part(t)), f) {
         let there := has_part(parts, f, h);
-        ⟨_, Optimize::program_improved(t, f, parts).trans(map_eq(Optimize::then_some(Optimize::improved_code(t, f)), _, _, there.proof))⟩
+        ⟨_, Optimize::program_improved(t, f, parts).trans(map_eq(λ (x: Option<Code(f.ways, Table::of_list(f.params))>) => x.map(Optimize::improved_code(t, f)), _, _, there.proof))⟩
     }
 
     struct FileFits(asks: Bool, all: Contents) {
@@ -596,7 +596,7 @@ namespace Native {
         match parts {
             [] => Refl(),
             [x, ..parts] with (ih) => {
-                have by_code: ((o: Option<Native::Code(f.ways, Table::of_list(f.params))>) → or_later(o, program_of(parts)(f)) = None → Cons(x, parts).get(match o {
+                have by_code: ((o: Option<Native::Code(f.ways, Table::of_list(f.params))>) → o.or(program_of(parts)(f)) = None → Cons(x, parts).get(match o {
                     None => Succ(part_number(parts)(f)),
                     Some(_) => 0,
                 }) = None) := λ o => match o {
@@ -613,7 +613,7 @@ namespace Native {
         t: Optimize::Improver, parts: List<Part>, f: Routine,
         none: program_of(parts.map(Optimize::improved_part(t)))(f) = None,
     ): program_of(parts)(f) = None {
-        have by_code: ((x: Option<Code(f.ways, Table::of_list(f.params))>) → Optimize::then_some(Optimize::improved_code(t, f), x) = None → x = None) := λ x => match x {
+        have by_code: ((x: Option<Code(f.ways, Table::of_list(f.params))>) → x.map(Optimize::improved_code(t, f)) = None → x = None) := λ x => match x {
             None => λ _ => Refl(),
             Some(_) => λ no => false_elim(none_is_some(_, no.symm)),
         };
