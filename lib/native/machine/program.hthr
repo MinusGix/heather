@@ -56,7 +56,7 @@ import x86::Thread::Asm;
 import x86::Thread::Follow;
 import x86::Thread::Path;
 import x86::Std::Nat;
-import std::data::list::list::{ List::map, nth_map_some };
+import std::data::list::list::{ nth_map_some };
 import native::program;
 import native::native;
 import self::target;

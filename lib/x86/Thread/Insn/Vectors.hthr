@@ -72,7 +72,6 @@ import x86::Thread::VecRegs;
 import x86::Thread::VecSteps;
 import x86::Thread::View::{ View, InUser };
 import x86::Thread::WideMemory;
-import x86::Init::Basic::{ List::map };
 
 // ## Addresses
 
@@ -481,7 +480,7 @@ namespace Follows {
         };
         let w := lane.bits();
         let old: Bits(n) := Bits::zext(n, p.vec.get(r));
-        map_eq(λ (y: Bits(n)) => VecOperand::writeVec(e, r, Bits::zext(max(n, 128), y))(env, p), Lanes::setLanes(old, List::map(λ i => (i, x.lane(w, i)), List::range(n / w))), _, Lanes::all(w, n / w, Lanes::count(l, lane), old, x)).trans(padded(x))
+        map_eq(λ (y: Bits(n)) => VecOperand::writeVec(e, r, Bits::zext(max(n, 128), y))(env, p), Lanes::setLanes(old, List::map(List::range(n / w), λ i => (i, x.lane(w, i)))), _, Lanes::all(w, n / w, Lanes::count(l, lane), old, x)).trans(padded(x))
     }
 
     theorem write_lanes({ cx: Running }, { b: Bool }, s: VecShape::Shape, r: VReg, x: Bits(Shape::bits(s))):
@@ -534,7 +533,7 @@ namespace Follows {
         have count: w * (64 / w) = 64 := match lane {
             _ => Refl(),
         };
-        map_eq(λ (y: Bits(64)) => VecOperand::writeVec(e, r, Bits::zext(128, y))(env, p), Lanes::setLanes(old, List::map(λ i => (i, x.lane(w, i)), List::range(64 / w))), _, Lanes::all(w, 64 / w, count, old, x))
+        map_eq(λ (y: Bits(64)) => VecOperand::writeVec(e, r, Bits::zext(128, y))(env, p), Lanes::setLanes(old, List::map(List::range(64 / w), λ i => (i, x.lane(w, i)))), _, Lanes::all(w, 64 / w, count, old, x))
     }
 
     theorem write_half({ cx: Running }, { b: Bool }, s: VecShape::Shape, r: VReg, x: Bits(64)):

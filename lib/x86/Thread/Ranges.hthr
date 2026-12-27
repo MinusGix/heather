@@ -16,7 +16,6 @@ import x86::Thread::Pieces;
 import x86::Thread::Tree;
 import x86::Thread::View;
 import x86::Thread::Words;
-import x86::Init::Basic::{ List::map };
 
 // `size` bytes from `start` on. Addresses wrap around.
 record Range {
@@ -133,7 +132,7 @@ namespace Bytewise {
     theorem same_bytes(
         m, m': Bytewise, la: Linear, n: ℕ,
         h: (j: ℕ) → Lt(j, n) → m(la + bv(j, 64)) = m'(la + bv(j, 64)),
-    ): List::map(m, la.span(n)) = List::map(m', la.span(n)) {
+    ): List::map(la.span(n), m) = List::map(la.span(n), m') {
         match n {
             0 => Refl(),
             k + 1 => {
@@ -141,7 +140,7 @@ namespace Bytewise {
                     eq_subst_r(λ (a: Linear) => m(a) = m'(a), Linear::plus_zero(la), h(0, zero_below(k)));
                 let rest :=
                     same_bytes(m, m', la + bv(1, 64), k, λ j below => eq_subst_r(λ (a: Linear) => m(a) = m'(a), Linear::step(la, j), h(Succ(j), up_below(j, k, below))));
-                map_eq(λ (b: Byte) => [b, ..List::map(m, Linear::span(la + bv(1, 64), k))], _, _, first).trans(map_eq(λ (bs: List<Byte>) => [m'(la), ..bs], _, _, rest))
+                map_eq(λ (b: Byte) => [b, ..List::map(Linear::span(la + bv(1, 64), k), m)], _, _, first).trans(map_eq(λ (bs: List<Byte>) => [m'(la), ..bs], _, _, rest))
             },
         }
     }
@@ -166,7 +165,7 @@ namespace Bytewise {
             have inside: Lt(c.byte, n) :=
                 byte_in(c.byte, c.bit, n, eq_subst_r(λ (k: ℕ) => Lt(8 * c.byte + c.bit, k), wide, fits));
             have read: m'.word(w, n, la).bit(8 * c.byte + c.bit) = m'(la + bv(c.byte, 64)).bit(c.bit) :=
-                Bits::ofBytes_bit(w, List::map(m', la.span(n)), c.byte, c.bit, c.small, fits).trans(map_eq(λ (b: Byte) => b.bit(c.bit), _, _, Linear::span_get(m', bv(0, 8), la, n, c.byte, inside)));
+                Bits::ofBytes_bit(w, List::map(la.span(n), m'), c.byte, c.bit, c.small, fits).trans(map_eq(λ (b: Byte) => b.bit(c.bit), _, _, Linear::span_get(m', bv(0, 8), la, n, c.byte, inside)));
             have put: m'(la + bv(c.byte, 64)).bit(c.bit) = x.bit(8 * c.byte + c.bit) :=
                 map_eq(λ (b: Byte) => b.bit(c.bit), _, _, write_in(m, n, la, x, c.byte, inside, small)).trans(Bits::lane_bit(x, c.byte, c.bit, c.small));
             eq_subst_r(λ (k: ℕ) => m'.word(w, n, la).bit(k) = x.bit(k), c.is, read.trans(put))

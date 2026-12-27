@@ -29,7 +29,6 @@ import self::names;
 import self::direction;
 import self::encoded;
 import self::x86;
-import std::data::list::core::{ List::map };
 
 namespace Native::LinuxCall {
     // The text is where Linux wants it, so only the number of the call is missing, and the one

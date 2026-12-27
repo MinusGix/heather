@@ -10,7 +10,6 @@ import self::start_in_memory;
 import self::proofs::linux_ends;
 import self::proofs::asks_right;
 import self::proofs::arriving;
-import std::data::list::core::{ List::map };
 
 namespace Native::Owning::InHeap {
     // What the program is lent: the memory, and the things of `main`.

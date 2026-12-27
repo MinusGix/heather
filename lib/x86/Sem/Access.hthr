@@ -24,7 +24,6 @@ import x86::State::Regs;
 import x86::State::Translation;
 import x86::Std::List;
 import x86::Std::Nat;
-import x86::Init::Basic::{ List::map };
 
 namespace Access {
     fn programAccess(kind: AccessKind) → Sem(Access) {
@@ -147,7 +146,7 @@ namespace Access {
     // first, so that a fault stores nothing, except under `partialStoreOnFault`.
     fn storeFrame({ n: ℕ }, inOrder: Bool, moves: List<Sem(DataMove(n))>, guard: Sem(Unit)) → Sem(Unit) {
         let made :=
-            List::map(λ m => { transfer(Atomicity::ordinary, StoreKind::plain, MoveOrder::inOrder, [(<- m)]) }, moves);
+            List::map(moves, λ m => { transfer(Atomicity::ordinary, StoreKind::plain, MoveOrder::inOrder, [(<- m)]) });
         if inOrder {
             Sem::forM(λ x => x, made ++ [guard])
         } else {

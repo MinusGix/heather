@@ -45,7 +45,6 @@ import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Std::Option;
-import x86::Init::Basic::{ List::map };
 
 // What causes the switch. `resume` is IRET.
 inductive TaskSwitch {
@@ -178,7 +177,7 @@ namespace TaskSwitch {
     }
 
     fn writes(how: TaskSwitch, old, new: Tss) → List<Sem(Unit)> {
-        [Tss::probe(old), Tss::probe(new), probeEnd(new), ..List::map(λ x => Tss::save(old, x.fst, x.snd), Tss::slots(old))] ++ links(old, new, how)
+        [Tss::probe(old), Tss::probe(new), probeEnd(new), ..List::map(Tss::slots(old), λ x => Tss::save(old, x.fst, x.snd))] ++ links(old, new, how)
     }
 
     fn unchanged(m: Sem(Unit)) → Sem(Regs → Regs) {
@@ -201,10 +200,10 @@ namespace TaskSwitch {
     // early and again last. Returns the trap bit.
     fn exchange(how: TaskSwitch, old, new: Tss) → Sem(Bool) {
         let reads :=
-            List::map(λ x => Tss::restore(new, x.fst, x.snd), List::drop(Tss::slots(new), 1) ++ List::take(Tss::slots(new), 1));
+            List::map(List::drop(Tss::slots(new), 1) ++ List::take(Tss::slots(new), 1), λ x => Tss::restore(new, x.fst, x.snd));
         let early <- Sem::anyBool;
         let trap <- if early { Tss::trapsOnEntry(new, 32) } else { Sem::pure(false) };
-        <- BusLock::parModifyLocking(List::map(unchanged, how.writes(old, new) ++ [Tss::read(new, Tss::firstField).void()]) ++ reads);
+        <- BusLock::parModifyLocking(List::map(how.writes(old, new) ++ [Tss::read(new, Tss::firstField).void()], unchanged) ++ reads);
         if early { Sem::pure(trap) } else { Tss::trapsOnEntry(new, 32) }
     }
 
@@ -246,8 +245,8 @@ namespace TaskSwitch {
         Sem::scratch({
             let before <- Sem::regs;
             let undo := [Sem::ask(Req::persist(λ r => r with { cr3 = before.cr3 })), ..unlinks(old, new, how)];
-            let reads := List::map(λ x => Tss::restore(new, x.fst, x.snd).void(), Tss::slots(new));
-            Sem::parModify(List::map(λ m => unchanged(m.attempt().void().maybe()), (how.writes(old, new) ++ reads) ++ undo))
+            let reads := List::map(Tss::slots(new), λ x => Tss::restore(new, x.fst, x.snd).void());
+            Sem::parModify(List::map((how.writes(old, new) ++ reads) ++ undo, λ m => unchanged(m.attempt().void().maybe())))
         })
     }
 

@@ -236,7 +236,7 @@ namespace Member {
         is: y = f(from),
     }
 
-    theorem of_map<A, B>(f: A → B, { y: B }, xs: List<A>, h: Member<_>(y, List::map(f, xs))): Mapped<_, _>(f, xs, y) {
+    theorem of_map<A, B>(f: A → B, { y: B }, xs: List<A>, h: Member<_>(y, List::map(xs, f))): Mapped<_, _>(f, xs, y) {
         match xs {
             [] => none(h),
             [x, ..rest] => match cases(h) {
@@ -249,12 +249,12 @@ namespace Member {
         }
     }
 
-    theorem map<A, B>(f: A → B, { x: A }, xs: List<A>, h: Member<_>(x, xs)): Member<_>(f(x), List::map(f, xs)) {
+    theorem map<A, B>(f: A → B, { x: A }, xs: List<A>, h: Member<_>(x, xs)): Member<_>(f(x), List::map(xs, f)) {
         match xs {
             [] => none(h),
             [y, ..rest] => match cases(h) {
-                Inl(h) => here(List::map(f, rest), eq_subst_r(λ (z: A) => f(x) = f(z), h, Refl())),
-                Inr(h) => Member::tail(f(y), List::map(f, rest), map(f, rest, h)),
+                Inl(h) => here(List::map(rest, f), eq_subst_r(λ (z: A) => f(x) = f(z), h, Refl())),
+                Inr(h) => Member::tail(f(y), List::map(rest, f), map(f, rest, h)),
             },
         }
     }
@@ -399,11 +399,11 @@ namespace List {
         }
     }
 
-    theorem map_append<A, B>(f: A → B, xs, ys: List<A>): List::map(f, xs ++ ys) = List::map(f, xs) ++ List::map(f, ys) {
+    theorem map_append<A, B>(f: A → B, xs, ys: List<A>): List::map(xs ++ ys, f) = List::map(xs, f) ++ List::map(ys, f) {
         match xs {
             [] => Refl(),
             [x, ..rest] =>
-                eq_subst_l(λ (r: List<B>) => [f(x), ..r] = [f(x), ..List::map(f, rest) ++ List::map(f, ys)], map_append(f, rest, ys), Refl()),
+                eq_subst_l(λ (r: List<B>) => [f(x), ..r] = [f(x), ..List::map(rest, f) ++ List::map(ys, f)], map_append(f, rest, ys), Refl()),
         }
     }
 
@@ -454,7 +454,7 @@ namespace List {
     }
 
     theorem map_onto<A, B>(f: A → B, xs, done: List<A>):
-        map(f, xs.reverse_onto(done)) = map(f, xs).reverse_onto(map(f, done))
+        map(xs.reverse_onto(done), f) = map(xs, f).reverse_onto(map(done, f))
     {
         match xs {
             [] => Refl(),
@@ -462,7 +462,7 @@ namespace List {
         }
     }
 
-    theorem map_reverse<A, B>(f: A → B, xs: List<A>): map(f, xs.reverse()) = map(f, xs).reverse() {
+    theorem map_reverse<A, B>(f: A → B, xs: List<A>): map(xs.reverse(), f) = map(xs, f).reverse() {
         map_onto(f, xs, [])
     }
 

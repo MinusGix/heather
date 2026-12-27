@@ -14,7 +14,6 @@ import x86::Std::BitVec;
 import x86::Std::Int;
 import x86::Std::List;
 import x86::Std::Nat;
-import x86::Init::Basic::{ List::map };
 
 // Widths of the exponent and fraction fields.
 record FloatFormat {
@@ -337,7 +336,7 @@ namespace Ieee {
         operands: List<Bits(t.width())>,
         result: ExactResult,
     ) → FloatResult(t.width()) {
-        let values := List::map(unpack(t, c), operands);
+        let values := List::map(operands, unpack(t, c));
         match List::find_opt(λ x => isNan(unpack(t, c, x)), operands) {
             Some(x) =>
                 FloatResult(value = quiet(t, x), raised = raisedIf(values.any(isSignaling), FloatException::invalid)),

@@ -58,7 +58,6 @@ import native::object::placed;
 import self::arguments;
 import self::program;
 import self::start;
-import std::data::list::core::{ List::map };
 
 namespace Elf {
     // ## The claim

@@ -4,7 +4,7 @@ import std::core;
 import std::core::bool::{ impossible_ft };
 import std::core::loop;
 import std::num::nat;
-import std::data::list::list::{ List::map, nth_map_some };
+import std::data::list::list::{ nth_map_some };
 import x86::Std::List;
 import native::table;
 import native::value;

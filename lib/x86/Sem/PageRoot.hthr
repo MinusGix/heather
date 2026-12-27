@@ -27,7 +27,6 @@ import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Std::Option;
-import x86::Init::Basic::{ List::map };
 
 namespace PageRoot {
     // The low bits of CR3 that count without context identifiers: two cache controls, and under PAE
@@ -49,7 +48,7 @@ namespace PageRoot {
             let table <- hostAddress(Walk::topTable(r), AccessKind::read);
             <- Sem::when((! r.usesEpt()) && r.onApicAccessPage(table), Sem::stuck(Unmodelled::controlBlock));
             <- Sem::when(! (<- Sem::ask(Req::virt(VirtReq::isRam(table)))), Sem::stuck(Unmodelled::memory));
-            Sem::parAll(List::map(λ i => Access::load(64, List::range'(table + (8 * i), 8)), List::range(4)))
+            Sem::parAll(List::map(List::range(4), λ i => Access::load(64, List::range'(table + (8 * i), 8))))
         }
     }
 

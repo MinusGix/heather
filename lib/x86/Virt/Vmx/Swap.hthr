@@ -40,7 +40,6 @@ import x86::Std::Nat;
 import x86::Std::Option;
 import x86::Virt::Common;
 import x86::Virt::ControlMemory;
-import x86::Init::Basic::{ List::map };
 
 namespace Swap {
     // Bit 48 is for metrics.
@@ -149,7 +148,7 @@ namespace VmcsRegister {
     fn Places → Sort { List<ℕ × VmcsRegister> }
 
     fn fredIn(field: ℕ → ℕ) → Places {
-        List::map(λ x => (field(x.snd), VmcsRegister::fred(x.fst)), [FredMsr::config, FredMsr::rsp(bv(1, 2)), FredMsr::rsp(bv(2, 2)), FredMsr::rsp(bv(3, 2)), FredMsr::stklvls, FredMsr::ssp1, FredMsr::ssp2, FredMsr::ssp3].zipIdx())
+        List::map([FredMsr::config, FredMsr::rsp(bv(1, 2)), FredMsr::rsp(bv(2, 2)), FredMsr::rsp(bv(3, 2)), FredMsr::stklvls, FredMsr::ssp1, FredMsr::ssp2, FredMsr::ssp3].zipIdx(), λ x => (field(x.snd), VmcsRegister::fred(x.fst)))
     }
 
     fn cetFrom(field: ℕ) → Places {
@@ -221,7 +220,7 @@ namespace Vmcs {
     fn msrEntries(v: Vmcs, area, count: ℕ) → Sem(List<PAddr>) {
         let n := v.get(count).toNat();
         <- Fault::stuckUnless(ble(n, (<- Sem::cpu).vmx.msrListLimit()));
-        Sem::pure(List::map(λ x => v.get(area).toNat() + (16 * x), List::range(n)))
+        Sem::pure(List::map(List::range(n), λ x => v.get(area).toNat() + (16 * x)))
     }
 
     // The microcode registers may be refused. SDM 4 Table 2-2.

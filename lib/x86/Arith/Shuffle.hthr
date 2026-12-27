@@ -18,7 +18,6 @@ import x86::Syntax::LaneSize;
 import x86::Syntax::Operand;
 import x86::Syntax::Simd;
 import x86::Syntax::VecShape;
-import x86::Init::Basic::{ List::map };
 
 namespace Shuffle {
     fn packBlock({ n: ℕ }, sign: Sign, size: PackSize, a, b: Bits(n)) → Bits(n) {
@@ -120,12 +119,12 @@ namespace Shuffle {
 
     // The given lanes of `x`, written over the lowest lanes of `rest`.
     fn compressLanes({ n: ℕ }, w: ℕ, lanes: List<ℕ>, rest, x: Bits(n)) → Bits(n) {
-        Lanes::setLanes(rest, List::map(λ l => (l.snd, x.lane(w, l.fst)), lanes.zipIdx()))
+        Lanes::setLanes(rest, List::map(lanes.zipIdx(), λ l => (l.snd, x.lane(w, l.fst))))
     }
 
     // The lowest lanes of `x`, moved to the given lanes.
     fn expandLanes({ n: ℕ }, w: ℕ, lanes: List<ℕ>, x: Bits(n)) → Bits(n) {
-        Lanes::setLanes(bv(0, n), List::map(λ l => (l.fst, x.lane(w, l.snd)), lanes.zipIdx()))
+        Lanes::setLanes(bv(0, n), List::map(lanes.zipIdx(), λ l => (l.fst, x.lane(w, l.snd))))
     }
 
     // One lane of each pair, copied to both.

@@ -28,7 +28,6 @@ import x86::Syntax::LaneSize;
 import x86::Syntax::Operand;
 import x86::Syntax::Simd;
 import x86::Syntax::VecShape;
-import x86::Init::Basic::{ List::map };
 
 namespace FloatEnv {
     // Record exceptions in MXCSR, and fault if one is unmasked. An unmasked operand exception
@@ -64,7 +63,7 @@ namespace FloatEnv {
         f: Mxcsr → ℕ → FloatResult(w),
     ) → Sem(Bits(n)) {
         let c := Rounding::apply((<- Sem::regs).mxcsr, rounding);
-        let results := List::map(f(c), lanes);
+        let results := List::map(lanes, f(c));
         let raised := List::flatMap(λ y => y.raised, results);
         let asMasked: ℕ → Sem(List<ℕ>) := λ i => {
             let own := f(c, i).raised;
@@ -74,9 +73,9 @@ namespace FloatEnv {
             Sem::pure(if (<- Sem::usuallyIf(Choice::halfFaultFlagsFree, usual, outOfRange)) { [i] } else { [] })
         };
         let doubtful := if beq(w, 16) && (! raised.contains(FloatException::inexact)) { lanes } else { [] };
-        let more := List::map(f(c.allMasked()), (<- Sem::mapM(asMasked, doubtful)).flatten());
+        let more := List::map((<- Sem::mapM(asMasked, doubtful)).flatten(), f(c.allMasked()));
         <- raiseSimdExceptions(raised ++ List::flatMap(λ y => y.raised, more), rounding);
-        Sem::pure(Lanes::setLanes(x, lanes.zip(List::map(λ y => y.value, results))))
+        Sem::pure(Lanes::setLanes(x, lanes.zip(List::map(results, λ y => y.value))))
     }
 
     fn computeLanes(

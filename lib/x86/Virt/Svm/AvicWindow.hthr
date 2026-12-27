@@ -18,7 +18,6 @@ import x86::State::Translation;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Virt::VirtualApic;
-import x86::Init::Basic::{ List::map };
 
 namespace Virt {
     fn toWindow(a: Translation) → Translation {
@@ -37,7 +36,7 @@ namespace Virt {
         }
     }
 
-    fn fromWindow(page: VirtualApic, loc: Loc) → Loc { List::map(λ x => (x % Address::pageBytes) + page, loc) }
+    fn fromWindow(page: VirtualApic, loc: Loc) → Loc { List::map(loc, λ x => (x % Address::pageBytes) + page) }
 
     fn windowUse<α>(loc: Loc, reads, writes: Bool, t: Prog<α>) → Option<Virt::ApicUse × Prog<α>> {
         if loc.all(λ x => blt(x, Virt::apicWindow)) { None } else { Some((Virt::ApicUse(offset = loc.headD(0) % Address::pageBytes, size = loc.length(), reads = reads, writes = writes, locks = reads && writes), if loc.all(λ x => ble(Virt::apicWindow, x)) { t } else { Prog::exit(Exit::stuck(Unmodelled::system)) })) }
@@ -49,7 +48,7 @@ namespace Virt {
             load(loc) =>
                 windowUse(loc, true, false, Prog::ask(Req::virt(VirtReq::isRam(fromWindow(page, loc).headD(0))), λ _ => Prog::ask(Req::load(fromWindow(page, loc)), λ v => Prog::ret(Bits::zext(_, v))))),
             store(kind, bytes) =>
-                windowUse(bytes.loc(), false, true, Prog::request(Req::store(kind, List::map(λ x => ((x.fst % Address::pageBytes) + page, x.snd), bytes)))),
+                windowUse(bytes.loc(), false, true, Prog::request(Req::store(kind, List::map(bytes, λ x => ((x.fst % Address::pageBytes) + page, x.snd))))),
             rmw(who, loc, f) =>
                 windowUse(loc, true, true, Prog::ask(Req::rmw(who, fromWindow(page, loc), λ x => Bits::zext(_, f(Bits::zext(_, x)))), λ v => Prog::ret(Bits::zext(_, v)))),
             _ => None,

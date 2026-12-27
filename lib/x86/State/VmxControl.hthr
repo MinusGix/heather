@@ -11,7 +11,6 @@ import x86::Init::Basic;
 import x86::State::Vmcs;
 import x86::Std::List;
 import x86::Std::Nat;
-import x86::Init::Basic::{ List::map };
 
 record VmxControl {
     field: ℕ,
@@ -265,7 +264,7 @@ namespace Vmcs {
         needs: List<VmxControl>,
     }
 
-    fn Run_fields(x: Run) → List<ℕ> { List::map(λ y => x.first + (2 * y), List::range(x.count)) }
+    fn Run_fields(x: Run) → List<ℕ> { List::map(List::range(x.count), λ y => x.first + (2 * y)) }
 
     fn basicRuns → List<Run> {
         [Run(first = Vmcs::guestSelector(Slot::es), count = 8, needs = []), Run(first = Vmcs::hostEsSelector, count = 7, needs = []), Run(first = Vmcs::ioBitmapA, count = 2, needs = []), Run(first = Vmcs::exitMsrStore, count = 4, needs = []), Run(first = Vmcs::tscOffset, count = 1, needs = []), Run(first = Vmcs::linkPointer, count = 2, needs = []), Run(first = Vmcs::pinControls, count = 14, needs = []), Run(first = Vmcs::instructionError, count = 8, needs = []), Run(first = Vmcs::guestLimit(Slot::es), count = 22, needs = []), Run(first = Vmcs::hostSysenterCs, count = 1, needs = []), Run(first = Vmcs::cr0Mask, count = 8, needs = []), Run(first = Vmcs::exitQualification, count = 6, needs = []), Run(first = Vmcs::guestCr0, count = 20, needs = []), Run(first = Vmcs::hostCr0, count = 12, needs = [])]

@@ -15,7 +15,6 @@ import x86::Config::Profile;
 import x86::Init::Basic;
 import x86::Machine::Memory;
 import x86::Std::List;
-import x86::Init::Basic::{ List::map };
 
 inductive Ex86Entry {
     write(bytes: Bytes),
@@ -111,11 +110,11 @@ namespace BufferEntry {
 }
 
 namespace Memory {
-    fn buffered<π>(m: Memory<π>, i: Agent<π>) → List<MemEvent> { List::map(BufferEntry::event, m.buffer.get(i)) }
+    fn buffered<π>(m: Memory<π>, i: Agent<π>) → List<MemEvent> { List::map(m.buffer.get(i), BufferEntry::event) }
 
     // The same contents, and the same stores and fences waiting.
     fn Mirrors<π>(m: Memory<π>, s: Ex86<π>) → Sort {
-        (m.contents = s.contents) × (i: Agent<π>) → buffered(m, i) = List::map(Ex86Entry::event, s.buffer.get(i))
+        (m.contents = s.contents) × (i: Agent<π>) → buffered(m, i) = List::map(s.buffer.get(i), Ex86Entry::event)
     }
 }
 
@@ -176,14 +175,14 @@ namespace MemEvent {
 
 namespace Ex86 {
     fn eventsOf<π, α>(inst eqπ: DecidableEq<π>, i: Agent<π>, h: List<Agent<π> × α>) → List<α> {
-        List::map(λ x => x.snd, List::filter(h, λ x => beq(x.fst, i)))
+        List::map(List::filter(h, λ x => beq(x.fst, i)), λ x => x.snd)
     }
 }
 
 // Both hold the same shared bytes, and what memory has buffered for them is the reference's buffer
 // followed by `owed`, which it has not yet served. An idle reference may owe everything.
 fn Trails<π>(s: Ex86<π>, shared: PAddr → Bool, m: Memory<π>, owed: Agent<π> → List<MemEvent>) → Sort {
-    ((a: PAddr) → shared(a) → s.contents.get(a) = m.contents.get(a)) × (i: Agent<π>) → List::map(Ex86Entry::event, s.buffer.get(i)) ++ owed(i) = List::filterMap(MemEvent::within(shared), Memory::buffered(m, i))
+    ((a: PAddr) → shared(a) → s.contents.get(a) = m.contents.get(a)) × (i: Agent<π>) → List::map(s.buffer.get(i), Ex86Entry::event) ++ owed(i) = List::filterMap(MemEvent::within(shared), Memory::buffered(m, i))
 }
 
 // From any state that trails `initial`, the reference serves what `h` does to the shared bytes,

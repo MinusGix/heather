@@ -16,7 +16,6 @@ import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Std::Option;
-import x86::Init::Basic::{ List::map };
 
 // `π` names the processors. Lean's compiled tables need some hash of agents.
 inductive Agent<π> {
@@ -247,7 +246,7 @@ namespace Memory {
         Option::all(λ newest => loc.all(newest.loc().contains()), List::find_opt(λ s => Address::overlap(loc, s.loc()), stores.reverse()))
     }
 
-    fn pending<π>(m: Memory<π>, i: Agent<π>) → List<Bytes> { List::map(BufferEntry::bytes, m.buffer.get(i)) }
+    fn pending<π>(m: Memory<π>, i: Agent<π>) → List<Bytes> { List::map(m.buffer.get(i), BufferEntry::bytes) }
 
     // Memory as agent `i` sees it, through its own buffer.
     fn view<π>(m: Memory<π>, i: Agent<π>) → Contents {
@@ -307,7 +306,7 @@ namespace RmwKind {
     // The bytes whose prefetched copies notice an update. Fetching may miss a descriptor's flags.
     fn noticed(changes: List<ByteUpdate>, y: RmwKind) → Loc {
         match y {
-            lock => List::map(λ c => c.addr, changes),
+            lock => List::map(changes, λ c => c.addr),
             implicit_ => [],
         }
     }
@@ -320,7 +319,7 @@ namespace Memory {
 
     // Memory through the buffered stores that fetches are sure to see.
     fn codeView<π>(m: Memory<π>, i: Agent<π>) → Contents {
-        let stores := List::map(BufferEntry::bytes, List::filter(m.buffer.get(i), BufferEntry::snooped));
+        let stores := List::map(List::filter(m.buffer.get(i), BufferEntry::snooped), BufferEntry::bytes);
         Table::ofFn(λ a => List::foldl(stores, Address::byteAfter(a), m.contents.get(a)))
     }
 
@@ -330,7 +329,7 @@ namespace Memory {
     }
 
     fn addPrefetched<π>(inst eqπ: DecidableEq<π>, m: Memory<π>, i: Agent<π>, a: PAddr) → Memory<π> {
-        let below := List::map(λ k => (a - 1 - k, m.view(i).get(a - 1 - k)), List::range(a % 8));
+        let below := List::map(List::range(a % 8), λ k => (a - 1 - k, m.view(i).get(a - 1 - k)));
         {
             let streamed := m.unsettled(i, [a]);
             m.setPrefetched(i, [Prefetched(addr = a, val = m.codeView(i).get(a), below = below, rewritten = streamed, missed = false, streamed = streamed), ..m.prefetched.get(i)])
@@ -338,13 +337,13 @@ namespace Memory {
     }
 
     fn noteWrites<π>(inst eqπ: DecidableEq<π>, m: Memory<π>, i: Agent<π>, kind: StoreKind, loc: Loc) → Memory<π> {
-        m.setPrefetched(i, List::map(λ x => x.note(kind, loc), m.prefetched.get(i)))
+        m.setPrefetched(i, List::map(m.prefetched.get(i), λ x => x.note(kind, loc)))
     }
 
     // All copies, once `bytes` are written unnoticed.
     fn markMissed<π>(m: Memory<π>, bytes: Bytes) → Table<Agent<π>, List<Prefetched>> {
         let changed := Bytes::loc(List::filter(bytes, λ y => bne(y.snd, m.contents.get(y.fst))));
-        m.prefetched.map(λ copies => List::map(λ x => x.miss(changed), copies))
+        m.prefetched.map(λ copies => List::map(copies, λ x => x.miss(changed)))
     }
 
     // A write reaches memory. Unless it is `noticed`, the copies of the bytes it changes miss it.
@@ -359,7 +358,7 @@ namespace Memory {
 
     // The bytes agent `i` fetches, or `none` if a copy missed a write.
     fn fetched<π>(m: Memory<π>, i: Agent<π>, loc: Loc) → Option<List<Byte>> {
-        if List::flatMap(m.stale(i), loc).any(λ x => x.missed) { None } else { Some(List::map(m.view(i).get(), loc)) }
+        if List::flatMap(m.stale(i), loc).any(λ x => x.missed) { None } else { Some(List::map(loc, m.view(i).get())) }
     }
 
     // After a fetch, `older` copies remain only if `rewritten` or `missed`.
@@ -379,7 +378,7 @@ namespace Memory {
 
         load(bytes: Bytes, ready: canLoad(p, m, i, bytes.loc()), current: m.view(i).holds(bytes)): Serve(p, m, i, MemEvent::load(bytes), m),
         store(kind: StoreKind, bytes: Bytes): Serve(p, m, i, MemEvent::store(kind, bytes), m.enqueue(i, BufferEntry::write(kind, bytes)).noteWrites(i, kind, bytes.loc())),
-        rmw(who: RmwKind, changes: List<ByteUpdate>, ready: canRmw(p, m, i, List::map(λ c => c.addr, changes), who), current: m.contents.holds(Address::oldBytes(changes))): Serve(p, m, i, MemEvent::rmw(who, changes), m.land(i.isProcessor() && beq(who, RmwKind::lock), Address::newBytes(changes)).noteWrites(i, StoreKind::plain, RmwKind::noticed(changes, who))),
+        rmw(who: RmwKind, changes: List<ByteUpdate>, ready: canRmw(p, m, i, List::map(changes, λ c => c.addr), who), current: m.contents.holds(Address::oldBytes(changes))): Serve(p, m, i, MemEvent::rmw(who, changes), m.land(i.isProcessor() && beq(who, RmwKind::lock), Address::newBytes(changes)).noteWrites(i, StoreKind::plain, RmwKind::noticed(changes, who))),
         buffered(k: BufferedFence): Serve(p, m, i, MemEvent::fence(Fence::buffered(k)), m.enqueue(i, BufferEntry::fence(k))),
         lfence(ready: m.fenced(i) = false): Serve(p, m, i, MemEvent::fence(Fence::lfence), m),
         drain(ready: m.drained(i)): Serve(p, m, i, MemEvent::fence(Fence::drain), m),
@@ -391,7 +390,7 @@ namespace Memory {
         fetch(loc: Loc): Serve(p, m, i, MemEvent::fetch(loc, m.fetched(i, loc)), m.afterFetch(i, [], m.prefetched.get(i))),
         // Fetch from a copy that is not `rewritten`. It is dropped, as are older copies that are
         // neither `rewritten` nor `missed`.
-        fetchEarly(newer: List<Prefetched>, x: Prefetched, older: List<Prefetched>, bytes: Bytes, held: m.prefetched.get(i) = newer ++ [x, ..older], fresh: x.rewritten = false, first: bytes = List::take(x.bytes(), bytes.length())): Serve(p, m, i, MemEvent::fetch(bytes.loc(), Some(List::map(λ y => y.snd, bytes))), m.afterFetch(i, newer, older)),
+        fetchEarly(newer: List<Prefetched>, x: Prefetched, older: List<Prefetched>, bytes: Bytes, held: m.prefetched.get(i) = newer ++ [x, ..older], fresh: x.rewritten = false, first: bytes = List::take(x.bytes(), bytes.length())): Serve(p, m, i, MemEvent::fetch(bytes.loc(), Some(List::map(bytes, λ y => y.snd))), m.afterFetch(i, newer, older)),
         // As `fetch`, but no copy is dropped.
         fetchKeeping(loc: Loc, allowed: p.allows(Choice::patchUndefined)): Serve(p, m, i, MemEvent::fetch(loc, m.fetched(i, loc)), m),
         // Fail on a stale copy that the agent has not rewritten.
@@ -406,7 +405,7 @@ namespace Memory {
         walkRead(faults: Bool, bytes: Bytes, current: m.view(i).holds(bytes)): Serve(p, m, i, MemEvent::walkRead(faults, bytes), m),
         // SDM 3A 11.2.3.1, APM 2 7.3.1.
         walkReadPastBuffer(faults: Bool, bytes: Bytes, allowed: p.allows(skipChoice(faults)), current: m.contents.holds(bytes)): Serve(p, m, i, MemEvent::walkRead(faults, bytes), m),
-        walkUpdate(changes: List<ByteUpdate>, ready: canWalkUpdate(p, m, i, List::map(λ c => c.addr, changes)), current: m.contents.holds(Address::oldBytes(changes))): Serve(p, m, i, MemEvent::walkUpdate(changes), m.land(false, Address::newBytes(changes))),
+        walkUpdate(changes: List<ByteUpdate>, ready: canWalkUpdate(p, m, i, List::map(changes, λ c => c.addr)), current: m.contents.holds(Address::oldBytes(changes))): Serve(p, m, i, MemEvent::walkUpdate(changes), m.land(false, Address::newBytes(changes))),
     }
 
     inductive Internal<π>(inst eqπ: DecidableEq<π>, p: Profile, m: Memory<π>, i: Agent<π>): Memory<π> → Sort {

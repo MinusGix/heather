@@ -19,7 +19,6 @@ import x86::State::Uintr;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Std::Option;
-import x86::Init::Basic::{ List::map };
 
 namespace Registers {
     fn gpr(g: Gpr) → Sem(Bits(64)) { Sem::pure((<- Sem::regs).gpr.get(g)) }
@@ -36,7 +35,7 @@ namespace Registers {
         if (<- Sem::shows(Choice::free(u))) {
             Sem::forM(λ flag => { setFlag(flag, (<- Sem::anyBool)) }, flags)
         } else {
-            let inputs := [(<- Sem::startRegs).flags.toBits().toNat(), n, ..List::map(Bits::toNat, operands)];
+            let inputs := [(<- Sem::startRegs).flags.toBits().toNat(), n, ..List::map(operands, Bits::toNat)];
             let own := Flags::ofBits((<- Sem::cpu).result(u, 64, inputs));
             Sem::forM(λ flag => setFlag(flag, own.get(flag)), flags)
         }

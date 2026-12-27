@@ -33,12 +33,11 @@ import x86::Thread::Pieces;
 import x86::Thread::Quiet;
 import x86::Thread::Tree;
 import x86::Thread::WideArith;
-import x86::Init::Basic::{ List::map };
 
 // ## Lists
 
 namespace List {
-    theorem take_map<A, B>(f: A → B, i: ℕ, xs: List<A>): take(map(f, xs), i) = map(f, take(xs, i)) {
+    theorem take_map<A, B>(f: A → B, i: ℕ, xs: List<A>): take(map(xs, f), i) = map(take(xs, i), f) {
         match xs generalizing (i) {
             [] => Refl(),
             [x, ..rest] with (ih) => match i {
@@ -48,7 +47,7 @@ namespace List {
         }
     }
 
-    theorem drop_map<A, B>(f: A → B, i: ℕ, xs: List<A>): drop(map(f, xs), i) = map(f, drop(xs, i)) {
+    theorem drop_map<A, B>(f: A → B, i: ℕ, xs: List<A>): drop(map(xs, f), i) = map(drop(xs, i), f) {
         match xs generalizing (i) {
             [] => Refl(),
             [x, ..rest] with (ih) => match i {
@@ -58,21 +57,21 @@ namespace List {
         }
     }
 
-    theorem map_map<A, B, C>(f: B → C, g: A → B, xs: List<A>): map(f, map(g, xs)) = map(λ x => f(g(x)), xs) {
+    theorem map_map<A, B, C>(f: B → C, g: A → B, xs: List<A>): map(map(xs, g), f) = map(xs, λ x => f(g(x))) {
         match xs {
             [] => Refl(),
             [x, ..rest] => by rw(map, map, map_map(f, g, rest)),
         }
     }
 
-    theorem map_same<A>(xs: List<A>): map(λ x => x, xs) = xs {
+    theorem map_same<A>(xs: List<A>): map(xs, λ x => x) = xs {
         match xs {
             [] => Refl(),
             [x, ..rest] => by rw(map, map_same(rest)),
         }
     }
 
-    theorem length_map<A, B>(f: A → B, xs: List<A>): map(f, xs).length() = xs.length() {
+    theorem length_map<A, B>(f: A → B, xs: List<A>): map(xs, f).length() = xs.length() {
         match xs {
             [] => Refl(),
             [x, ..rest] => by rw(map, List::length, length_map(f, rest)),
@@ -82,7 +81,7 @@ namespace List {
 
 namespace Prog {
     theorem mapM_map<A, B, C>(f: B → Prog<C>, g: A → B, xs: List<A>):
-        mapM(f, List::map(g, xs)) = mapM(λ x => f(g(x)), xs)
+        mapM(f, List::map(xs, g)) = mapM(λ x => f(g(x)), xs)
     {
         match xs {
             [] => Refl(),
@@ -91,7 +90,7 @@ namespace Prog {
     }
 
     theorem forM_map<A, B>(f: B → Prog<Unit>, g: A → B, xs: List<A>):
-        forM(f, List::map(g, xs)) = forM(λ x => f(g(x)), xs)
+        forM(f, List::map(xs, g)) = forM(λ x => f(g(x)), xs)
     {
         match xs {
             [] => Refl(),
@@ -101,7 +100,7 @@ namespace Prog {
 
     // `ys` are the images of the elements of `xs`, in some order and some perhaps more often.
     fn Moved<A, B>(f: A → B, xs: List<A>, ys: List<B>) → Sort {
-        Sigma(λ (zs: List<A>) => (ys = List::map(f, zs)) × SameMembers(zs, xs))
+        Sigma(λ (zs: List<A>) => (ys = List::map(zs, f)) × SameMembers(zs, xs))
     }
 
     theorem same_members_refl<α>(xs: List<α>): SameMembers(xs, xs) { λ x => ⟨λ h => h, λ h => h⟩ }
@@ -109,7 +108,7 @@ namespace Prog {
     theorem same_members_map<A, B>(
         f: A → B, { xs, ys: List<A> },
         h: SameMembers(xs, ys),
-    ): SameMembers(List::map(f, xs), List::map(f, ys)) {
+    ): SameMembers(List::map(xs, f), List::map(ys, f)) {
         λ y => ⟨
             λ i => {
                 let m := Member::of_map(f, xs, i);
@@ -125,7 +124,7 @@ namespace Prog {
     }
 
     theorem insert_map<A, B>(f: A → B, i: ℕ, a: A, zs: List<A>):
-        List::take(List::map(f, zs), i) ++ [f(a), ..List::drop(List::map(f, zs), i)] = List::map(f, List::take(zs, i) ++ [a, ..List::drop(zs, i)])
+        List::take(List::map(zs, f), i) ++ [f(a), ..List::drop(List::map(zs, f), i)] = List::map(List::take(zs, i) ++ [a, ..List::drop(zs, i)], f)
     {
         by rw(List::take_map(f, i, zs), List::drop_map(f, i, zs), -List::map_append(f, List::take(zs, i), [a, ..List::drop(zs, i)]))
     }
@@ -133,10 +132,10 @@ namespace Prog {
     theorem looks_reorder_map<A, B>(
         { own: Rights }, { place: Placement }, { see: Seen }, { fault: Exception → Sort },
         passes: (later, earlier: B) → Bool, f: A → B, xs: List<A>,
-    ): Looks(own, place, see, fault, λ ys => Moved(f, xs, ys), reorder(passes, List::map(f, xs))) {
+    ): Looks(own, place, see, fault, λ ys => Moved(f, xs, ys), reorder(passes, List::map(xs, f))) {
         match xs {
             [] => ([], (Refl(), same_members_refl([]))),
-            [a, ..rest] => looks_then(_, reorder(passes, List::map(f, rest)), looks_reorder_map(passes, f, rest), λ later h => looks_then(_, anyUpTo(List::takeWhile(λ x => passes(x, f(a)), later).length()), looks_anyUpTo(done := λ _ => Unit, _, λ _ _ => ()), λ i _ => {
+            [a, ..rest] => looks_then(_, reorder(passes, List::map(rest, f)), looks_reorder_map(passes, f, rest), λ later h => looks_then(_, anyUpTo(List::takeWhile(λ x => passes(x, f(a)), later).length()), looks_anyUpTo(done := λ _ => Unit, _, λ _ _ => ()), λ i _ => {
                 let zs := h.fst;
                 (List::take(zs, i) ++ [a, ..List::drop(zs, i)], ({ rw(h.snd.fst); insert_map(f, i, a, zs) }, λ x => ⟨λ g => same_members_cons(a, h.snd.snd)(x).mp(member_insert(x, a, i, zs).mp(g)), λ g => member_insert(x, a, i, zs).mpr(same_members_cons(a, h.snd.snd)(x).mpr(g))⟩))
             })),
@@ -146,8 +145,8 @@ namespace Prog {
     theorem looks_shuffle_map<A, B>(
         { own: Rights }, { place: Placement }, { see: Seen }, { fault: Exception → Sort }, d: Choice, f: A → B,
         xs: List<A>,
-    ): Looks(own, place, see, fault, λ ys => Moved(f, xs, ys), shuffle(d, List::map(f, xs))) {
-        let ts := List::map(f, xs);
+    ): Looks(own, place, see, fault, λ ys => Moved(f, xs, ys), shuffle(d, List::map(xs, f))) {
+        let ts := List::map(xs, f);
         have mixed: Looks(own, place, see, fault, λ ys => Moved(f, xs, ys), permute(ts)) :=
             looks_reorder_map(own := own, place := place, see := see, fault := fault, λ (later: B, earlier: B) => true, f, xs);
         have asks: (b: Bool) → Looks(own, place, see, fault, λ _ => Unit, if b { pure(false) } else { shows(d) }) := λ b => match b {
@@ -165,10 +164,10 @@ namespace Prog {
         { own: Rights }, { place: Placement }, { see: Seen }, { fault: Exception → Sort }, atomicity: Atomicity,
         isStore: Bool, f: A → B, xs: List<A>,
     ):
-        Looks(own, place, see, fault, λ ys => Moved(f, xs, ys), Physical::arrange(atomicity, isStore, List::map(f, xs)))
+        Looks(own, place, see, fault, λ ys => Moved(f, xs, ys), Physical::arrange(atomicity, isStore, List::map(xs, f)))
     {
         let d := if isStore { Choice::storesReorder } else { Choice::loadsReorder };
-        have either: (single: Bool) → Looks(own, place, see, fault, λ ys => Moved(f, xs, ys), if single { shuffle(d, List::map(f, xs)) } else { permute(List::map(f, xs)) }) := λ single => match single {
+        have either: (single: Bool) → Looks(own, place, see, fault, λ ys => Moved(f, xs, ys), if single { shuffle(d, List::map(xs, f)) } else { permute(List::map(xs, f)) }) := λ single => match single {
             true => looks_shuffle_map(d, f, xs),
             false =>
                 looks_reorder_map(own := own, place := place, see := see, fault := fault, λ (later: B, earlier: B) => true, f, xs),
@@ -187,8 +186,8 @@ namespace Prog {
 
     theorem looks_repeat_map<A, B>(
         { own: Rights }, { place: Placement }, { see: Seen }, { fault: Exception → Sort }, w: ℕ, f: A → B, xs: List<A>,
-    ): Looks(own, place, see, fault, λ ys => Moved(f, xs, ys), Physical::mayRepeat(w, List::map(f, xs))) {
-        looks_then(_, showsIf(Choice::wideStoresRepeat, blt(64, w) && blt(1, List::map(f, xs).length())), looks_showsIf(_, _), λ twice _ => match twice {
+    ): Looks(own, place, see, fault, λ ys => Moved(f, xs, ys), Physical::mayRepeat(w, List::map(xs, f))) {
+        looks_then(_, showsIf(Choice::wideStoresRepeat, blt(64, w) && blt(1, List::map(xs, f).length())), looks_showsIf(_, _), λ twice _ => match twice {
             true => (xs ++ xs, (List::map_append(f, xs, xs), same_members_twice(xs))),
             false => (xs, (Refl(), same_members_refl(xs))),
         })
@@ -236,10 +235,10 @@ namespace Prog {
 
 // Cutting a list of numbers cuts what they stand for in the same way.
 namespace Cuts {
-    fn of<A, B>(f: A → B, g: ℕ × List<A>) → ℕ × List<B> { (g.fst, List::map(f, g.snd)) }
+    fn of<A, B>(f: A → B, g: ℕ × List<A>) → ℕ × List<B> { (g.fst, List::map(g.snd, f)) }
 
     theorem join_map<A, B>(f: A → B, alone: Bool, k: ℕ, x: A, u: List<ℕ × List<A>>):
-        Physical::join(alone, k, f(x), List::map(of(f), u)) = List::map(of(f), Physical::join(alone, k, x, u))
+        Physical::join(alone, k, f(x), List::map(u, of(f))) = List::map(Physical::join(alone, k, x, u), of(f))
     {
         match u {
             [] => Refl(),
@@ -251,15 +250,15 @@ namespace Cuts {
     }
 
     theorem groups_map<A, B>(f: A → B, starts: ℕ → Bool, k: ℕ, xs: List<A>):
-        Physical::groups(starts, k, List::map(f, xs)) = List::map(of(f), Physical::groups(starts, k, xs))
+        Physical::groups(starts, k, List::map(xs, f)) = List::map(Physical::groups(starts, k, xs), of(f))
     {
         match xs {
             [] => Refl(),
             [x, ..rest] => calc {
-                Physical::join(starts(k + 1), k, f(x), Physical::groups(starts, k + 1, List::map(f, rest)))
-                    = Physical::join(starts(k + 1), k, f(x), List::map(of(f), Physical::groups(starts, k + 1, rest)))
+                Physical::join(starts(k + 1), k, f(x), Physical::groups(starts, k + 1, List::map(rest, f)))
+                    = Physical::join(starts(k + 1), k, f(x), List::map(Physical::groups(starts, k + 1, rest), of(f)))
                     := by rw(groups_map(f, starts, k + 1, rest)),
-                _ = List::map(of(f), Physical::join(starts(k + 1), k, x, Physical::groups(starts, k + 1, rest)))
+                _ = List::map(Physical::join(starts(k + 1), k, x, Physical::groups(starts, k + 1, rest)), of(f))
                     := join_map(f, starts(k + 1), k, x, Physical::groups(starts, k + 1, rest)),
             },
         }
@@ -302,7 +301,7 @@ namespace Cuts {
     }
 
     theorem numbers(place: Placement, la: Linear, k, n: ℕ):
-        List::map(λ (i: ℕ) => place(la + bv(i, 64)), List::range'(k, n)) = List::map(place, Linear::span(la + bv(k, 64), n))
+        List::map(List::range'(k, n), λ (i: ℕ) => place(la + bv(i, 64))) = List::map(Linear::span(la + bv(k, 64), n), place)
     {
         match n {
             0 => Refl(),
@@ -312,7 +311,7 @@ namespace Cuts {
     }
 
     theorem range(place: Placement, la: Linear, n: ℕ):
-        List::map(λ (i: ℕ) => place(la + bv(i, 64)), List::range(n)) = List::map(place, la.span(n))
+        List::map(List::range(n), λ (i: ℕ) => place(la + bv(i, 64))) = List::map(la.span(n), place)
     {
         by rw(numbers(place, la, 0, n), Linear::plus_zero(la))
     }
@@ -342,20 +341,20 @@ namespace Prog {
 // Programs that find pieces, which together are the `n` bytes at `la`.
 record Search(own: Rights, f: Frames, la: Linear, n: ℕ, ts: List<Prog<Piece>>) {
     xs: List<Prog<Piece> × Piece>,
-    is: ts = List::map(λ (x: Prog<Piece> × Piece) => x.fst, xs),
+    is: ts = List::map(xs, λ (x: Prog<Piece> × Piece) => x.fst),
     names: (x: Prog<Piece> × Piece) → Member<_>(x, xs) → Prog::Names(own, f, x.fst, x.snd),
-    cover: Cover(f.place(), la, n, List::map(λ (x: Prog<Piece> × Piece) => x.snd, xs)),
+    cover: Cover(f.place(), la, n, List::map(xs, λ (x: Prog<Piece> × Piece) => x.snd)),
 }
 
 namespace Search {
     theorem moved(
         { own: Rights }, { f: Frames }, { la: Linear }, { n: ℕ }, xs: List<Prog<Piece> × Piece>,
         names: (x: Prog<Piece> × Piece) → Member<_>(x, xs) → Prog::Names(own, f, x.fst, x.snd),
-        cover: Cover(f.place(), la, n, List::map(λ (x: Prog<Piece> × Piece) => x.snd, xs)),
+        cover: Cover(f.place(), la, n, List::map(xs, λ (x: Prog<Piece> × Piece) => x.snd)),
         ts: List<Prog<Piece>>,
         h: Prog::Moved(λ (x: Prog<Piece> × Piece) => x.fst, xs, ts),
     ): Search(own, f, la, n, ts) {
-        Search(xs = h.fst, is = h.snd.fst, names = λ x i => names(x, h.snd.snd(x).mp(i)), cover = Cover::reordered(List::map(λ (x: Prog<Piece> × Piece) => x.snd, xs), List::map(λ (x: Prog<Piece> × Piece) => x.snd, h.fst), Prog::same_members_map(λ (x: Prog<Piece> × Piece) => x.snd, h.snd.snd), cover))
+        Search(xs = h.fst, is = h.snd.fst, names = λ x i => names(x, h.snd.snd(x).mp(i)), cover = Cover::reordered(List::map(xs, λ (x: Prog<Piece> × Piece) => x.snd), List::map(h.fst, λ (x: Prog<Piece> × Piece) => x.snd), Prog::same_members_map(λ (x: Prog<Piece> × Piece) => x.snd, h.snd.snd), cover))
     }
 }
 
@@ -365,13 +364,13 @@ namespace Prog {
         some: Lt(0, n), wide: Le(n, 4096),
         may: Allows(own, kind, la, n),
     ):
-        Names(own, f, Physical::locate(la, n, Access::ofUser(kind)).bind(λ l => pure(Piece(offset = 0, loc = l))), Piece(offset = 0, loc = List::map(f.place(), la.span(n))))
+        Names(own, f, Physical::locate(la, n, Access::ofUser(kind)).bind(λ l => pure(Piece(offset = 0, loc = l))), Piece(offset = 0, loc = List::map(la.span(n), f.place())))
     {
         looks_then(own := own, place := f.place(), see := Seen::none, λ (l: Loc) => pure(Piece(offset = 0, loc = l)), Physical::locate(la, n, Access::ofUser(kind)), looks_locate(own := own, f := f, see := Seen::none, kind, la, n, some, wide, may), λ l e => by rw(e))
     }
 
     fn grouped(f: Frames, la: Linear, g: ℕ × List<ℕ>) → Piece {
-        Piece(offset = g.fst, loc = List::map(λ (i: ℕ) => f.place(la + bv(i, 64)), g.snd))
+        Piece(offset = g.fst, loc = List::map(g.snd, λ (i: ℕ) => f.place(la + bv(i, 64))))
     }
 
     theorem names_group(
@@ -385,7 +384,7 @@ namespace Prog {
         let len := g.snd.length();
         have size: grouped(f, la, g).loc.length() = len := List::length_map(λ (i: ℕ) => f.place(la + bv(i, 64)), g.snd);
         have fits: Le(g.fst + len, n) := { rw(-size); s.fits };
-        have at: List::map(f.place(), Linear::span(la + bv(g.fst, 64), len)) = grouped(f, la, g).loc :=
+        have at: List::map(Linear::span(la + bv(g.fst, 64), len), f.place()) = grouped(f, la, g).loc :=
             s.loc.trans(by rw(size));
         looks_then(own := own, place := f.place(), see := Seen::none, λ (l: Loc) => pure(Piece(offset = g.fst, loc = l)), Physical::locate(la + bv(g.fst, 64), len, Access::ofUser(kind)), looks_locate(own := own, f := f, see := Seen::none, kind, la + bv(g.fst, 64), len, some, part_small(g.fst, len, n, _, fits, wide), Allows::part(g.fst, len, some, fits, may)), λ l e => by rw(e, at))
     }
@@ -401,7 +400,7 @@ namespace Prog {
     {
         let place := f.place();
         let acc := Access::ofUser(kind);
-        let all: Piece := Piece(offset = 0, loc = List::map(place, la.span(n)));
+        let all: Piece := Piece(offset = 0, loc = List::map(la.span(n), place));
         let whole := Physical::locate(la, n, acc).bind(λ l => pure(Piece(offset = 0, loc = l)));
         have found: Names(own, f, whole, all) := names_whole(own := own, f := f, kind, la, n, some, wide, may);
         have one: Search(own, f, la, n, [whole]) := Search(
@@ -413,38 +412,38 @@ namespace Prog {
             },
             cover = Cover::whole(place, la, n),
         );
-        have early: (each: ℕ → Bool) → Looks(own, place, Seen::none, PageFault(own), λ ts => Search(own, f, la, n, ts), whole.bind(λ p => Physical::arrange(atomicity, isStore, List::map(Prog::ret, Physical::cut(each, p))))) := λ each => looks_then(own := own, place := place, see := Seen::none, λ (p: Piece) => Physical::arrange(atomicity, isStore, List::map(Prog::ret, Physical::cut(each, p))), whole, found, λ p e => {
+        have early: (each: ℕ → Bool) → Looks(own, place, Seen::none, PageFault(own), λ ts => Search(own, f, la, n, ts), whole.bind(λ p => Physical::arrange(atomicity, isStore, List::map(Physical::cut(each, p), Prog::ret)))) := λ each => looks_then(own := own, place := place, see := Seen::none, λ (p: Piece) => Physical::arrange(atomicity, isStore, List::map(Physical::cut(each, p), Prog::ret)), whole, found, λ p e => {
             let ps := Physical::cut(each, all);
-            let xs := List::map(λ (p: Piece) => (Prog::ret(p), p), ps);
-            have firsts: List::map(λ (x: Prog<Piece> × Piece) => x.fst, xs) = List::map(Prog::ret, ps) :=
+            let xs := List::map(ps, λ (p: Piece) => (Prog::ret(p), p));
+            have firsts: List::map(xs, λ (x: Prog<Piece> × Piece) => x.fst) = List::map(ps, Prog::ret) :=
                 List::map_map(λ (x: Prog<Piece> × Piece) => x.fst, λ (p: Piece) => (Prog::ret(p), p), ps);
-            have seconds: List::map(λ (x: Prog<Piece> × Piece) => x.snd, xs) = ps :=
+            have seconds: List::map(xs, λ (x: Prog<Piece> × Piece) => x.snd) = ps :=
                 List::map_map(λ (x: Prog<Piece> × Piece) => x.snd, λ (p: Piece) => (Prog::ret(p), p), ps).trans(List::map_same(ps));
             have names: (x: Prog<Piece> × Piece) → Member<_>(x, xs) → Names(own, f, x.fst, x.snd) := λ x i => {
                 let m := Member::of_map(λ (p: Piece) => (Prog::ret(p), p), ps, i);
                 rw(m.is);
                 Refl()
             };
-            have cover: Cover(place, la, n, List::map(λ (x: Prog<Piece> × Piece) => x.snd, xs)) := {
+            have cover: Cover(place, la, n, List::map(xs, λ (x: Prog<Piece> × Piece) => x.snd)) := {
                 rw(seconds);
                 Cover::of_cut(place, la, n, each)
             };
-            have arranged: Looks(own, place, Seen::none, PageFault(own), λ ts => Search(own, f, la, n, ts), Physical::arrange(atomicity, isStore, List::map(λ (x: Prog<Piece> × Piece) => x.fst, xs))) :=
+            have arranged: Looks(own, place, Seen::none, PageFault(own), λ ts => Search(own, f, la, n, ts), Physical::arrange(atomicity, isStore, List::map(xs, λ (x: Prog<Piece> × Piece) => x.fst))) :=
                 looks_mono(λ ts h => Search::moved(xs, names, cover, ts, h), _, looks_arrange(own := own, place := place, see := Seen::none, fault := PageFault(own), atomicity, isStore, λ (x: Prog<Piece> × Piece) => x.fst, xs));
             rw(e, -firsts);
             arranged
         });
-        have late: (each: ℕ → Bool) → Looks(own, place, Seen::none, PageFault(own), λ ts => Search(own, f, la, n, ts), Physical::arrange(atomicity, isStore, List::map(Physical::locateGroup(acc, la), Physical::groups(each, 0, List::range(n))))) := λ each => {
+        have late: (each: ℕ → Bool) → Looks(own, place, Seen::none, PageFault(own), λ ts => Search(own, f, la, n, ts), Physical::arrange(atomicity, isStore, List::map(Physical::groups(each, 0, List::range(n)), Physical::locateGroup(acc, la)))) := λ each => {
             let h := λ (i: ℕ) => place(la + bv(i, 64));
             let gs := Physical::groups(each, 0, List::range(n));
-            let xs := List::map(λ (g: ℕ × List<ℕ>) => (Physical::locateGroup(acc, la, g), grouped(f, la, g)), gs);
-            have firsts: List::map(λ (x: Prog<Piece> × Piece) => x.fst, xs) = List::map(Physical::locateGroup(acc, la), gs) :=
+            let xs := List::map(gs, λ (g: ℕ × List<ℕ>) => (Physical::locateGroup(acc, la, g), grouped(f, la, g)));
+            have firsts: List::map(xs, λ (x: Prog<Piece> × Piece) => x.fst) = List::map(gs, Physical::locateGroup(acc, la)) :=
                 List::map_map(λ (x: Prog<Piece> × Piece) => x.fst, λ (g: ℕ × List<ℕ>) => (Physical::locateGroup(acc, la, g), grouped(f, la, g)), gs);
-            have cuts: List::map(Cuts::of(h), gs) = Physical::groups(each, 0, List::map(place, la.span(n))) :=
+            have cuts: List::map(gs, Cuts::of(h)) = Physical::groups(each, 0, List::map(la.span(n), place)) :=
                 by rw(-Cuts::groups_map(h, each, 0, List::range(n)), Cuts::range(place, la, n));
-            have seconds: List::map(Piece::of, Physical::groups(each, 0, List::map(place, la.span(n)))) = List::map(λ (x: Prog<Piece> × Piece) => x.snd, xs) :=
+            have seconds: List::map(Physical::groups(each, 0, List::map(la.span(n), place)), Piece::of) = List::map(xs, λ (x: Prog<Piece> × Piece) => x.snd) :=
                 by rw(-cuts, List::map_map(Piece::of, Cuts::of(h), gs), -List::map_map(λ (x: Prog<Piece> × Piece) => x.snd, λ (g: ℕ × List<ℕ>) => (Physical::locateGroup(acc, la, g), grouped(f, la, g)), gs));
-            have cover: Cover(place, la, n, List::map(λ (x: Prog<Piece> × Piece) => x.snd, xs)) := {
+            have cover: Cover(place, la, n, List::map(xs, λ (x: Prog<Piece> × Piece) => x.snd)) := {
                 rw(-seconds);
                 Cover::of_cut(place, la, n, each)
             };
@@ -505,10 +504,10 @@ namespace Prog {
             rw(e);
             mine
         });
-        have values: List::map(value, xs) = List::map(see.mem.part(w, la), List::map(second, xs)) :=
+        have values: List::map(xs, value) = List::map(List::map(xs, second), see.mem.part(w, la)) :=
             List::map_map(see.mem.part(w, la), second, xs).symm;
         have all: Looks(own, place, see, PageFault(own), λ vs => List::foldl(vs, λ a b => a | b, bv(0, w)) = see.mem.word(w, n, la), mapM(λ (x: Prog<Piece> × Piece) => one(x.fst), xs)) :=
-            looks_mono(λ vs e => by rw(e, values, Bytewise::parts_whole(see.mem, w, n, la, whole, List::map(second, xs), h.cover)), _, looks_mapM(own := own, place := place, see := see, fault := PageFault(own), λ (x: Prog<Piece> × Piece) => one(x.fst), value, xs, each));
+            looks_mono(λ vs e => by rw(e, values, Bytewise::parts_whole(see.mem, w, n, la, whole, List::map(xs, second), h.cover)), _, looks_mapM(own := own, place := place, see := see, fault := PageFault(own), λ (x: Prog<Piece> × Piece) => one(x.fst), value, xs, each));
         rw(h.is, mapM_map(one, first, xs));
         all
     }

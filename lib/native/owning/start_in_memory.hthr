@@ -5,7 +5,6 @@ import self::parts_in_memory;
 import self::in_program;
 import self::proofs::start_ends;
 import native::machine::main;
-import std::data::list::core::{ List::map };
 
 namespace Native::Owning::InHeap {
     fn main_is(name: ℕ, args: Bool, ks: List<Lent>) → Native::Routine {

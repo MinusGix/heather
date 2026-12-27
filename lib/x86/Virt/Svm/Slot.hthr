@@ -26,7 +26,6 @@ import x86::Std::Nat;
 import x86::Virt::Common;
 import x86::Virt::ControlMemory;
 import x86::Virt::Rights;
-import x86::Init::Basic::{ List::map };
 
 namespace Vmcb {
     fn injected(v: Vmcb) → EventWord { v.word(Vmcb::eventInj) }
@@ -39,7 +38,7 @@ namespace Vmcb {
     }
 
     fn words(xs: List<ℕ × Bits(64)>) → List<Slot> {
-        List::map(λ x => Slot(offset = x.fst, bytes = 8, value = x.snd), xs)
+        List::map(xs, λ x => Slot(offset = x.fst, bytes = 8, value = x.snd))
     }
 
     fn fill(v: Vmcb, xs: List<Slot>) → Vmcb {
@@ -113,7 +112,7 @@ namespace Vmcb {
         let own: List<ℕ × List<ℕ>> :=
             [(Save::es, [0]), (Save::ss, [0, 5, 6]), (Save::ds, [0]), (Save::fs, [0]), (Save::gs, [0]), (Save::ldtr, [5, 6, 10]), (Save::tr, [1, 5, 6, 10])];
         let bits :=
-            List::lookup(x.offset, List::map(λ y => (Vmcb::attrib(y.fst), Masks::bitsAt([8, 9, 11].append(y.snd))), own));
+            List::lookup(x.offset, List::map(own, λ y => (Vmcb::attrib(y.fst), Masks::bitsAt([8, 9, 11].append(y.snd)))));
         Sem::pure(x with { value = (<- Option::map(bits, usual(x.value)).getD(Sem::pure(x.value))) })
     }
 

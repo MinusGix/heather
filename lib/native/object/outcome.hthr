@@ -39,7 +39,6 @@ import self::write;
 import self::placed;
 import self::exported;
 import self::guarded;
-import std::data::list::core::{ List::map };
 
 namespace Native {
     // ## Why there is no code

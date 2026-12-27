@@ -37,7 +37,6 @@ import x86::State::Virt;
 import x86::State::X87;
 import x86::Std::List;
 import x86::Std::Nat;
-import x86::Init::Basic::{ List::map };
 
 // `length` bytes from address `at` on. The first is the lowest of `value`.
 record Run {
@@ -177,7 +176,7 @@ namespace Page {
 
     // Write a run that lies in one page.
     fn put(pages: List<Page>, x: Run) → List<Page> {
-        List::map(λ p => if beq(p.base / 4096, x.at / 4096) { p with { runs = [x, ..p.runs] } } else { p }, pages)
+        List::map(pages, λ p => if beq(p.base / 4096, x.at / 4096) { p with { runs = [x, ..p.runs] } } else { p })
     }
 
     // Whether these addresses follow one another in one page. Then their bytes are moved at once.
@@ -198,7 +197,7 @@ namespace Page {
     }
 
     fn store(pages: List<Page>, bytes: Bytes) → List<Page> {
-        let loc := List::map(λ x => x.fst, bytes);
+        let loc := List::map(bytes, λ x => x.fst);
         if together(loc) { put(pages, Run(at = loc.headD(0), length = loc.length(), value = List::foldl(bytes.reverse(), λ v x => (v * 256) + x.snd.toNat(), 0))) } else { List::foldl(bytes, λ pages x => put(pages, Run(at = x.fst, length = 1, value = x.snd.toNat())), pages) }
     }
 
@@ -233,11 +232,11 @@ namespace Observe {
     // RIP, RFLAGS, MXCSR, the bases of FS and GS, from 21 the vector registers, then the mask
     // registers and the x87 state. A register that was not seen counts as 0.
     fn view(s: Scope, r: Regs) → List<ℕ> {
-        let vecs := List::map(λ n => r.vec.get(Bits::ofNat(5, n)).toNat() % pow(2, s.vecBits), List::range(s.vecs));
-        let masks := List::map(λ n => r.mask.get(KReg(number = Bits::ofNat(3, n))).toNat(), List::range(8));
+        let vecs := List::map(List::range(s.vecs), λ n => r.vec.get(Bits::ofNat(5, n)).toNat() % pow(2, s.vecBits));
+        let masks := List::map(List::range(8), λ n => r.mask.get(KReg(number = Bits::ofNat(3, n))).toNat());
         let x87 :=
-            List::map(λ n => r.x87.reg.get(Bits::ofNat(3, n)).toNat(), List::range(8)) ++ [r.x87.shortTags().toNat(), r.x87.statusWord().toNat(), r.x87.control.toBits().toNat(), r.x87.lastOpcode.toNat(), r.x87.lastIp.toNat(), r.x87.lastData.toNat()];
-        List::map(λ n => r.gpr.get(Gpr::ofNumber(n)).toNat(), List::range(16)) ++ [r.rip.toNat(), (Regs::rflags(r) & Bits::ofNat(64, s.flags)).toNat(), if s.mxcsr { r.mxcsr.toBits().toNat() } else { 0 }, if s.bases { r.fs.base.toNat() } else { 0 }, if s.bases { r.gs.base.toNat() } else { 0 }] ++ vecs ++ (if s.masksAndX87 { masks ++ x87 } else { [] })
+            List::map(List::range(8), λ n => r.x87.reg.get(Bits::ofNat(3, n)).toNat()) ++ [r.x87.shortTags().toNat(), r.x87.statusWord().toNat(), r.x87.control.toBits().toNat(), r.x87.lastOpcode.toNat(), r.x87.lastIp.toNat(), r.x87.lastData.toNat()];
+        List::map(List::range(16), λ n => r.gpr.get(Gpr::ofNumber(n)).toNat()) ++ [r.rip.toNat(), (Regs::rflags(r) & Bits::ofNat(64, s.flags)).toNat(), if s.mxcsr { r.mxcsr.toBits().toNat() } else { 0 }, if s.bases { r.fs.base.toNat() } else { 0 }, if s.bases { r.gs.base.toNat() } else { 0 }] ++ vecs ++ (if s.masksAndX87 { masks ++ x87 } else { [] })
     }
 
     fn faultCode(a: Access, cause: PageFaultCause) → ℕ {
@@ -305,7 +304,7 @@ namespace Observe {
                     translate(la, a) =>
                         drive(m, t, f, freed, answers, pages, saved, k(Page::translate(pages, la.toNat(), a))),
                     fetch(loc) =>
-                        drive(m, t, f, freed, answers, pages, saved, k(Some(List::map(λ a => Bits::ofNat(8, Page::at(pages, a, 1)), loc)))),
+                        drive(m, t, f, freed, answers, pages, saved, k(Some(List::map(loc, λ a => Bits::ofNat(8, Page::at(pages, a, 1)))))),
                     load(loc) =>
                         drive(m, t, f, freed, answers, pages, saved, k(Bits::ofNat(8 * loc.length(), Page::load(pages, loc)))),
                     store(_, bytes) => drive(m, t, f, freed, answers, Page::store(pages, bytes), saved, k(())),
@@ -366,7 +365,7 @@ namespace Observe {
     // 2000 and on for each page that is not as these changes make it.
     fn strayPages(l: Loaded, after: List<Page>, memory: List<Run>) → List<ℕ> {
         let expected := List::foldl(memory, λ pages x => Page::put(pages, x), l.pages);
-        List::map(λ x => if x.snd.fst.same(x.snd.snd.fst, x.snd.snd.snd) { [] } else { [2000 + x.fst] }, List::range(after.length()).zip(l.pages.zip(after.zip(expected)))).flatten()
+        List::map(List::range(after.length()).zip(l.pages.zip(after.zip(expected))), λ x => if x.snd.fst.same(x.snd.snd.fst, x.snd.snd.snd) { [] } else { [2000 + x.fst] }).flatten()
     }
 
     // Where the model and the processor differ: 1000 for how they stop, the place of a register, or

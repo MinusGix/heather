@@ -14,13 +14,12 @@ import x86::Syntax::Operand;
 import x86::Syntax::Simd;
 import x86::Syntax::System;
 import x86::Syntax::X87Instr;
-import x86::Init::Basic::{ List::map };
 
 fn chip → CpuModel { Portable::baseline(Mode::long64, []).cpu with { features = λ _ => true } }
 
 fn everything → Dialect { Dialect(cpu = chip, mode = Mode::long64, apxEnabled = true, allSegments = false) }
 
-fn d(xs: List<ℕ>) → Option<Instr> { Encodable::decodeBytes(everything, List::map(λ x => bv(x, 8), xs)) }
+fn d(xs: List<ℕ>) → Option<Instr> { Encodable::decodeBytes(everything, List::map(xs, λ x => bv(x, 8))) }
 
 // No beginning of the bytes is an instruction.
 fn rejects(seen, rest: List<ℕ>) → Bool {

@@ -35,7 +35,6 @@ import x86::Std::BitVec;
 import x86::Std::Fin;
 import x86::Std::List;
 import x86::Std::Nat;
-import x86::Init::Basic::{ List::map };
 
 namespace StoreBuffering {
     // An Intel processor with no optional feature. It is too small to be `Config.Valid`.
@@ -69,7 +68,7 @@ namespace StoreBuffering {
     }
 
     fn loaded(s: X86Machine(2)) → List<ℕ> {
-        List::map(λ i => s.processors.get(i).regs.gpr.get(Gpr::rax).toNat(), List::finRange(2))
+        List::map(List::finRange(2), λ i => s.processors.get(i).regs.gpr.get(Gpr::rax).toNat())
     }
 
     // The outcome and the two values loaded.

@@ -20,7 +20,6 @@
 import std::data::list::flatten;
 import std::data::list::mem;
 import x86::Init::Basic;
-import x86::Init::Basic::{ List::map };
 import x86::Std::Fin;
 import x86::Std::Nat;
 
@@ -37,7 +36,7 @@ namespace List {
     fn finRange(n: ℕ) → List<Fin(n)> {
         match n {
             0 => [],
-            n + 1 => [Fin::first(n), ..List::map(Fin::succ, finRange(n))],
+            n + 1 => [Fin::first(n), ..List::map(finRange(n), Fin::succ)],
         }
     }
 }
@@ -175,7 +174,7 @@ namespace List {
         }
     }
 
-    fn flatMap<A, B>(f: A → List<B>, xs: List<A>) → List<B> { List::map(f, xs).flatten() }
+    fn flatMap<A, B>(f: A → List<B>, xs: List<A>) → List<B> { List::map(xs, f).flatten() }
 
     fn lookup<A, B>(inst i: DecidableEq<A>, a: A, y: List<A × B>) → Option<B> {
         match y {

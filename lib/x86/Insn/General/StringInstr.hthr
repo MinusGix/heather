@@ -38,7 +38,6 @@ import x86::Std::Option;
 import x86::Std::Sum;
 import x86::Syntax::General;
 import x86::Syntax::Operand;
-import x86::Init::Basic::{ List::map };
 
 // How one batch runs: its extra elements, the order of its accesses, and whether stores repeat.
 record StringBatch {
@@ -91,7 +90,7 @@ namespace StringInstr {
     fn batch<α>(plan: StringBatch, element: ℕ → Sem(α)) → Sem(List<α>) {
         let first := (<- element(0).detach()).bind(λ a => Prog::ret(Some(a)));
         let later <- Sem::mapM(λ k => element(k).detach(), List::range'(1, plan.ahead));
-        let trees := [first, ..List::map(Prog::toOption, later)];
+        let trees := [first, ..List::map(later, Prog::toOption)];
         let results <- if beq(plan.order, MoveOrder::inOrder) { Sem::mapM(Sem::lift, trees) } else { Sem::lift(Prog::interleaveAll(trees)) };
         Sem::pure(List::filterMap(λ x => x, List::takeWhile(Option::isSome, results)))
     }
@@ -178,8 +177,8 @@ namespace StringInstr {
         let targets <- batch(plan, s.target(AccessKind::write));
         let again := Address::overlap(List::flatMap(λ x => x.fst, loaded), targets.flatten());
         let sources :=
-            List::map(λ x => if again && (plan.redo || bne(x.snd, 0)) { MoveSource::memory(x.fst.fst) } else { MoveSource::value(x.fst.snd) }, loaded.zipIdx());
-        Sem::pure(List::map(λ x => DataMove(src = x.fst, dst = x.snd), sources.zip(targets)))
+            List::map(loaded.zipIdx(), λ x => if again && (plan.redo || bne(x.snd, 0)) { MoveSource::memory(x.fst.fst) } else { MoveSource::value(x.fst.snd) });
+        Sem::pure(List::map(sources.zip(targets), λ x => DataMove(src = x.fst, dst = x.snd)))
     }
 
     fn loadTarget(s: StringInstr, k: ℕ) → Sem(Bits(s.size.bits())) {

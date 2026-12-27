@@ -8,7 +8,7 @@ import std::core::bool::{ impossible_ft, impossible_tf };
 import std::core::loop;
 import std::num::nat;
 import std::data::bitvec::core;
-import std::data::list::list::{ List::map, map_option, nth_map };
+import std::data::list::list::{ map_option, nth_map };
 import x86::Base::Bits;
 import x86::Base::Prelude;
 import x86::Std::BitVec;

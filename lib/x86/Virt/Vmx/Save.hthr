@@ -39,7 +39,6 @@ import x86::Virt::Vmx::Format;
 import x86::Virt::Vmx::Space;
 import x86::Virt::Vmx::Swap;
 import x86::Virt::Vmx::Timer;
-import x86::Init::Basic::{ List::map };
 
 namespace VmxExit {
     fn byVector(x: VmxExit, vector: Bits(8)) → Bool {
@@ -235,11 +234,11 @@ namespace VmxGuest {
     // disagree.
     fn guestState(g: VmxGuest, x: VmxExit, during: Virt::ExitContext) → Sem(VmcsFields) {
         let r <- Sem::regs;
-        let parts <- Sem::mapM(λ x => x, List::map(savedSegment, Seg::all) ++ [savedLocalTable, Sem::pure(fieldsOf(Slot::tr, r.tr.toSystemSegment, Bits::zext(64, Virt::taskRights(r.tr)))), g.savedPlaces(), g.savedMode(), Virt::savedPdptes, if g.vmcs.has(VmxControl::saveTimer) { g.timeLeft() } else { Sem::pure([]) }]);
+        let parts <- Sem::mapM(λ x => x, List::map(Seg::all, savedSegment) ++ [savedLocalTable, Sem::pure(fieldsOf(Slot::tr, r.tr.toSystemSegment, Bits::zext(64, Virt::taskRights(r.tr)))), g.savedPlaces(), g.savedMode(), Virt::savedPdptes, if g.vmcs.has(VmxControl::saveTimer) { g.timeLeft() } else { Sem::pure([]) }]);
         let traps <- g.savedTraps(x, during);
         let odd :=
             r.cr4.fred && beq(r.interruptShadow, InterruptShadow::sti) && bne(traps.bit(PendingDebug::singleStep), Regs::stepsInstructions(r));
         let loose: ℕ → Bits(64) → Sem(Bits(64)) := λ bit => Masks::disturb(Bits::ofFlags(64, [(bit, odd)]));
-        Sem::pure(List::map(withLevel(r.cpl), parts.flatten()) ++ [(Vmcs::guestGdtrBase, r.gdtr.base), (Vmcs::guestGdtrLimit, Bits::zext(64, r.gdtr.limit)), (Vmcs::guestIdtrBase, r.idtr.base), (Vmcs::guestIdtrLimit, Bits::zext(64, r.idtr.limit)), (Vmcs::guestCr0, r.cr0.toBits()), (Vmcs::guestCr3, r.cr3.toBits()), (Vmcs::guestCr4, r.cr4.toBits()), (Vmcs::guestSysenterCs, SyscallMsr::read(r, SyscallMsr::sysenterCs)), (Vmcs::guestSysenterEsp, r.sysenter.rsp), (Vmcs::guestSysenterEip, r.sysenter.rip), (Vmcs::guestRsp, r.gpr.get(Gpr::rsp)), (Vmcs::guestRip, r.rip), (Vmcs::guestRflags, Regs::rflags(r)), (Vmcs::guestDeadline, bv(0, 64)), (Vmcs::activityState, g.savedActivity(r, during)), (Vmcs::pendingDebug, (<- loose(PendingDebug::singleStep, traps))), (Vmcs::interruptibility, (<- loose(0, Regs::interruptibility(r))))])
+        Sem::pure(List::map(parts.flatten(), withLevel(r.cpl)) ++ [(Vmcs::guestGdtrBase, r.gdtr.base), (Vmcs::guestGdtrLimit, Bits::zext(64, r.gdtr.limit)), (Vmcs::guestIdtrBase, r.idtr.base), (Vmcs::guestIdtrLimit, Bits::zext(64, r.idtr.limit)), (Vmcs::guestCr0, r.cr0.toBits()), (Vmcs::guestCr3, r.cr3.toBits()), (Vmcs::guestCr4, r.cr4.toBits()), (Vmcs::guestSysenterCs, SyscallMsr::read(r, SyscallMsr::sysenterCs)), (Vmcs::guestSysenterEsp, r.sysenter.rsp), (Vmcs::guestSysenterEip, r.sysenter.rip), (Vmcs::guestRsp, r.gpr.get(Gpr::rsp)), (Vmcs::guestRip, r.rip), (Vmcs::guestRflags, Regs::rflags(r)), (Vmcs::guestDeadline, bv(0, 64)), (Vmcs::activityState, g.savedActivity(r, during)), (Vmcs::pendingDebug, (<- loose(PendingDebug::singleStep, traps))), (Vmcs::interruptibility, (<- loose(0, Regs::interruptibility(r))))])
     }
 }

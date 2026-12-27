@@ -15,7 +15,6 @@ import x86::State::Regs;
 import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
-import x86::Init::Basic::{ List::map };
 
 namespace AmdMsr {
     fn patchLevel → ℕ { 0x8B }
@@ -60,7 +59,7 @@ namespace AmdMsr {
     }
 
     fn speculation(c: CpuModel) → MsrTable {
-        [(MsrRule::control(c.bitsFor(specCtrlBits), Masks::bitsAt(List::map(λ x => x.fst, specCtrlBits))), [MsrRange::one(MsrRule::specCtrl)]), (MsrRule::command(c.bitsFor([(0, Feature::amdIbpb), (7, Feature::sbpb)]), Masks::bitsAt([0, 7])), [MsrRange::one(MsrRule::predCmd)]), (MsrRule::control(Masks::bitsAt([2]), Masks::everyBit), [MsrRange::one(virtSpecCtrl)])]
+        [(MsrRule::control(c.bitsFor(specCtrlBits), Masks::bitsAt(List::map(specCtrlBits, λ x => x.fst))), [MsrRange::one(MsrRule::specCtrl)]), (MsrRule::command(c.bitsFor([(0, Feature::amdIbpb), (7, Feature::sbpb)]), Masks::bitsAt([0, 7])), [MsrRange::one(MsrRule::predCmd)]), (MsrRule::control(Masks::bitsAt([2]), Masks::everyBit), [MsrRange::one(virtSpecCtrl)])]
     }
 
     fn lsCfg → ℕ { 0xC0011020 }
@@ -136,7 +135,7 @@ namespace AmdMsr {
 
     // Leaf 80000022H gives the number of counters under global control.
     fn counters(leaf: CpuidResult) → MsrTable {
-        [(MsrRule::gauge(Masks::everyBit), [legacyPerfCtr, ..List::map(λ i => MsrRange::one(perfCtr(i)), List::range(6))]), (wideEventSelect, [legacyPerfEvtSel, ..List::map(λ i => MsrRange::one(perfEvtSel(i)), List::range(6))]), (MsrRule::status, [MsrRange::one(irPerfCount), MsrRange::one(perfCntrGlobalStatus)]), (MsrRule::control(Masks::bitsBelow(leaf.ebx.field(0, 4)), Masks::everyBit), [MsrRange::one(perfCntrGlobalCtl)]), (MsrRule::gauge(Masks::everyBit), [MsrRange::one(perfCntrGlobalStatusClr), MsrRange::one(perfCntrGlobalStatusSet)]), (MsrRule::inert, [l2iPerf, nbPerf, ibs])]
+        [(MsrRule::gauge(Masks::everyBit), [legacyPerfCtr, ..List::map(List::range(6), λ i => MsrRange::one(perfCtr(i)))]), (wideEventSelect, [legacyPerfEvtSel, ..List::map(List::range(6), λ i => MsrRange::one(perfEvtSel(i)))]), (MsrRule::status, [MsrRange::one(irPerfCount), MsrRange::one(perfCntrGlobalStatus)]), (MsrRule::control(Masks::bitsBelow(leaf.ebx.field(0, 4)), Masks::everyBit), [MsrRange::one(perfCntrGlobalCtl)]), (MsrRule::gauge(Masks::everyBit), [MsrRange::one(perfCntrGlobalStatusClr), MsrRange::one(perfCntrGlobalStatusSet)]), (MsrRule::inert, [l2iPerf, nbPerf, ibs])]
     }
 
     fn doorbell → ℕ { 0xC001011B }

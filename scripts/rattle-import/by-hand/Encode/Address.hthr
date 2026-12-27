@@ -11,9 +11,9 @@
         Zero => by ground(valueOf, List::range', mod_one),
         Succ(k) => {
             let v = Bits::toNat(x) / pow(2, 8 * j);
-            let rest: valueOf(List::map(Bits::lane(x, 8), List::range'(Succ(j), k))) == ((v / 256) % pow(2, 8 * k)) = Path::then(valueOf_lanes(n, x, k, Succ(j)), Path::along(|q| q % pow(2, 8 * k), Path::then(Path::along(|q| Bits::toNat(x) / q, pow_byte(j)), Path::back(Native::div_div_eq_div_mul(Bits::toNat(x), pow(2, 8 * j), 256)))));
+            let rest: valueOf(List::map(List::range'(Succ(j), k), Bits::lane(x, 8))) == ((v / 256) % pow(2, 8 * k)) = Path::then(valueOf_lanes(n, x, k, Succ(j)), Path::along(|q| q % pow(2, 8 * k), Path::then(Path::along(|q| Bits::toNat(x) / q, pow_byte(j)), Path::back(Native::div_div_eq_div_mul(Bits::toNat(x), pow(2, 8 * j), 256)))));
             let whole: ((v % 256) + (256 * ((v / 256) % pow(2, 8 * k)))) == (v % pow(2, 8 * Succ(k))) = Path::then(mod_mul(v, pow(2, 8 * k), Native::one_le_pow(8 * k, 2, by ground())), Path::along(|q| v % q, Path::back(pow_byte(k))));
-            Path::then(Path::then(Path::along(|a| a + 256 * valueOf(List::map(Bits::lane(x, 8), List::range'(Succ(j), k))), toNat_lane(n, x, j)), Path::along(|r| (v % 256) + 256 * r, rest)), whole)
+            Path::then(Path::then(Path::along(|a| a + 256 * valueOf(List::map(List::range'(Succ(j), k), Bits::lane(x, 8))), toNat_lane(n, x, j)), Path::along(|r| (v % 256) + 256 * r, rest)), whole)
         }
     } }
 

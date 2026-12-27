@@ -17,7 +17,6 @@ import x86::Std::Bool;
 import x86::Std::Int;
 import x86::Std::List;
 import x86::Std::Nat;
-import x86::Init::Basic::{ List::map };
 
 // An operand of arithmetic, in the units of the register format.
 inductive X87Value {
@@ -97,7 +96,7 @@ namespace Extended {
         X87Value::number(FloatValue::finite(x.msb(), x.toInt().natAbs() * one), false)
     }
 
-    fn digits(x: Bits(80)) → List<ℕ> { List::map(λ i => x.field(4 * i, 4), List::range(18)) }
+    fn digits(x: Bits(80)) → List<ℕ> { List::map(List::range(18), λ i => x.field(4 * i, 4)) }
 
     fn ofDecimal(x: Bits(80)) → X87Value {
         X87Value::number(FloatValue::finite(x.msb(), List::foldr(digits(x), λ d v => d + (10 * v), 0) * one), false)

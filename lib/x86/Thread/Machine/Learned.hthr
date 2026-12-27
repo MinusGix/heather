@@ -32,7 +32,6 @@ import x86::Thread::Machine::Words;
 import x86::Thread::Shows;
 import x86::Thread::Tree;
 import x86::Thread::View;
-import x86::Init::Basic::{ List::map };
 
 theorem same_key<A>({ n: ℕ }, t: Table<Agent<Fin(n)>, A>, a: Agent<Fin(n)>, q: A): t.set(a, q).get(a) = q {
     eq_subst_l(λ (b: Bool) => (if b { q } else { t.get(a) }) = q, Agent::self(a), Refl())
@@ -85,11 +84,11 @@ namespace Holding {
     ): m.codeView(Agent::processor(j)).get(f.place(la)) = c {
         let q := m.buffer.get(Agent::processor(j));
         let a := f.place(la);
-        have some: List::foldl(List::map(BufferEntry::bytes, List::filter(q, BufferEntry::snooped)), Address::byteAfter(a), m.contents.get(a)) = m.contents.get(a) := Bytes::all_missed(List::map(BufferEntry::bytes, List::filter(q, BufferEntry::snooped)), a, m.contents.get(a), λ s held => {
+        have some: List::foldl(List::map(List::filter(q, BufferEntry::snooped), BufferEntry::bytes), Address::byteAfter(a), m.contents.get(a)) = m.contents.get(a) := Bytes::all_missed(List::map(List::filter(q, BufferEntry::snooped), BufferEntry::bytes), a, m.contents.get(a), λ s held => {
             let w := Member::of_map(BufferEntry::bytes, List::filter(q, BufferEntry::snooped), held);
             eq_subst_l(λ (s: Bytes) => s.Miss(a), w.is, code_clear(h, la, c, code, w.from, Member::of_filter(BufferEntry::snooped, q, w.held).fst))
         });
-        have all: List::foldl(List::map(BufferEntry::bytes, q), Address::byteAfter(a), m.contents.get(a)) = m.contents.get(a) := Bytes::all_missed(List::map(BufferEntry::bytes, q), a, m.contents.get(a), λ s held => {
+        have all: List::foldl(List::map(q, BufferEntry::bytes), Address::byteAfter(a), m.contents.get(a)) = m.contents.get(a) := Bytes::all_missed(List::map(q, BufferEntry::bytes), a, m.contents.get(a), λ s held => {
             let w := Member::of_map(BufferEntry::bytes, q, held);
             eq_subst_l(λ (s: Bytes) => s.Miss(a), w.is, code_clear(h, la, c, code, w.from, w.held))
         });
@@ -104,7 +103,7 @@ namespace Holding {
         a: PAddr,
     ): Holding(_, own, f, t, j, m.addPrefetched(Agent::processor(j), a), mem) {
         let me := Agent::processor(j);
-        let below := List::map(λ k => (a - 1 - k, m.view(me).get(a - 1 - k)), List::range(a % 8));
+        let below := List::map(List::range(a % 8), λ k => (a - 1 - k, m.view(me).get(a - 1 - k)));
         let streamed := m.unsettled(me, [a]);
         let x :=
             Prefetched(addr = a, val = m.codeView(me).get(a), below = below, rewritten = streamed, missed = false, streamed = streamed);

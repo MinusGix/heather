@@ -13,7 +13,6 @@ import x86::Init::Basic;
 import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
-import x86::Init::Basic::{ List::map };
 
 namespace CpuModel {
     fn namesVendor(c: CpuModel) → Bool {
@@ -90,7 +89,7 @@ namespace Feature {
 
     // The `low` bits of a register, and all from `next` up.
     fn span(leaf, subleaf: ℕ, reg: CpuidReg, low: List<ℕ>, next: ℕ) → List<Feature> {
-        List::map(λ bit => Feature(leaf = leaf, subleaf = subleaf, reg = reg, bit = bit), low ++ List::range'(next, 32 - next))
+        List::map(low ++ List::range'(next, 32 - next), λ bit => Feature(leaf = leaf, subleaf = subleaf, reg = reg, bit = bit))
     }
 
     // The reserved bits of the registers that announce instructions, less some that AMD sets.

@@ -32,7 +32,6 @@ import x86::Std::List;
 import x86::Std::Nat;
 import x86::Std::Option;
 import x86::Syntax::Operand;
-import x86::Init::Basic::{ List::map };
 
 namespace Address {
     fn run<α>(m: DecodeM(α), s: DecodeState, bs: List<Byte>) → Option<(α × DecodeState) × List<Byte>> { m(s).feed(bs) }
@@ -130,17 +129,17 @@ namespace Address {
 
     // By hand.
     theorem valueOf_lanes(n: ℕ, x: Bits(n), k, j: ℕ):
-        valueOf(List::map(x.lane(8), List::range'(j, k))) = ((x.toNat() / pow(2, 8 * j)) % pow(2, 8 * k))
+        valueOf(List::map(List::range'(j, k), x.lane(8))) = ((x.toNat() / pow(2, 8 * j)) % pow(2, 8 * k))
     {
         match k {
             0 => by ground(valueOf, List::range', mod_one),
             k + 1 => {
                 let v := x.toNat() / pow(2, 8 * j);
-                let rest: valueOf(List::map(x.lane(8), List::range'(Succ(j), k))) = ((v / 256) % pow(2, 8 * k)) :=
+                let rest: valueOf(List::map(List::range'(Succ(j), k), x.lane(8))) = ((v / 256) % pow(2, 8 * k)) :=
                     Path::then(valueOf_lanes(n, x, k, Succ(j)), Path::along(λ q => q % pow(2, 8 * k), Path::then(Path::along(λ q => x.toNat() / q, pow_byte(j)), Path::back(Native::div_div_eq_div_mul(x.toNat(), pow(2, 8 * j), 256)))));
                 let whole: ((v % 256) + (256 * ((v / 256) % pow(2, 8 * k)))) = (v % pow(2, 8 * Succ(k))) :=
                     Path::then(mod_mul(v, pow(2, 8 * k), Native::one_le_pow(8 * k, 2, by ground())), Path::along(λ q => v % q, Path::back(pow_byte(k))));
-                Path::then(Path::then(Path::along(λ a => a + 256 * valueOf(List::map(x.lane(8), List::range'(Succ(j), k))), toNat_lane(n, x, j)), Path::along(λ r => (v % 256) + 256 * r, rest)), whole)
+                Path::then(Path::then(Path::along(λ a => a + 256 * valueOf(List::map(List::range'(Succ(j), k), x.lane(8))), toNat_lane(n, x, j)), Path::along(λ r => (v % 256) + 256 * r, rest)), whole)
             },
         }
     }
@@ -159,7 +158,7 @@ namespace Address {
         Path::along(Bits::ofNat(m), valueOf_toBytes(n, w, x))
     }
 
-    theorem length_range<α>(f: ℕ → α, k, j: ℕ): List::map(f, List::range'(j, k)).length() = k {
+    theorem length_range<α>(f: ℕ → α, k, j: ℕ): List::map(List::range'(j, k), f).length() = k {
         match k {
             0 => Refl(),
             k + 1 => by ground(length_range(f, k, Succ(j)), List::length, List::range'),

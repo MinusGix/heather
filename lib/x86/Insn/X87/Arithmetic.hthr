@@ -25,7 +25,6 @@ import x86::Std::Nat;
 import x86::Std::Option;
 import x86::Syntax::Simd;
 import x86::Syntax::X87Instr;
-import x86::Init::Basic::{ List::map };
 
 namespace X87Op {
     fn exact(mode: RoundMode, a, b: FloatValue, x: X87Op) → ExactResult {
@@ -234,7 +233,7 @@ namespace Arithmetic {
     ) → Sem(Bits(80)) {
         let c <- Stack::fullPrecision;
         let start := (<- Sem::startRegs).x87;
-        let answer := (<- Sem::cpu).result(f, 6, [c.toBits().toNat(), ..List::map(λ i => start.st(i).toNat(), inputs)]);
+        let answer := (<- Sem::cpu).result(f, 6, [c.toBits().toNat(), ..List::map(inputs, λ i => start.st(i).toNat())]);
         let slack := if (<- FloatEnv::follows(ChipResult::looseFunctions)) { None } else { Some(f.slack()) };
         let pick: FloatValue → FloatValue → Sem(ExactResult) := λ a b => {
             let bound <- f.bound(c.mode, b);

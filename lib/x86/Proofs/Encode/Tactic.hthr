@@ -22,7 +22,6 @@ import x86::Proofs::Laws;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Syntax::Instr;
-import x86::Init::Basic::{ List::map };
 
 record Entry(fs: List<Form>, rows: List<Row>, o: Operands) {
     eq: fs = Complete::entry(rows, o),
@@ -42,7 +41,7 @@ namespace Tactic {
     }
 
     theorem vector_twice(f: Row → Form, g: Variant → Row, vs: List<Variant>):
-        List::map(λ v => f(g(v)), vs) = List::map(f, List::map(g, vs))
+        List::map(vs, λ v => f(g(v))) = List::map(List::map(vs, g), f)
     {
         match vs {
             [] => Refl(),
@@ -59,7 +58,7 @@ namespace Tactic {
 }
 
 fn Selected(E: Slots, rows: List<Row>, read: DecodeM(Instr)) → Sort {
-    List::map(λ r => List::map(Sound::select(E, λ _ => [], r), E.lows()), rows) = List::map(λ r => List::map(λ low => Sound::fill((r.snd.tuple, read), Sound::select(E, λ _ => [], r, low)), E.lows()), rows)
+    List::map(rows, λ r => List::map(E.lows(), Sound::select(E, λ _ => [], r))) = List::map(rows, λ r => List::map(E.lows(), λ low => Sound::fill((r.snd.tuple, read), Sound::select(E, λ _ => [], r, low))))
 }
 
 namespace Tactic {

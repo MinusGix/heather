@@ -36,7 +36,6 @@ import self::machine::compiled;
 import self::machine::main;
 import self::machine::room;
 import self::optimize::program;
-import std::data::list::core::{ List::map };
 
 namespace Native {
     // A program: its parts, what someone made of them, the name of its `main`, its memory, what

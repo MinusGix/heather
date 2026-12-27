@@ -13,7 +13,6 @@ import x86::Init::Basic;
 import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
-import x86::Init::Basic::{ List::map };
 
 namespace XsaveOffsets {
     fn saveLeaf → ℕ { 0xD }
@@ -35,7 +34,7 @@ namespace CpuModel {
 
     // Leaves out any that a hypervisor lists but gives no size.
     fn userComponents(c: CpuModel) → Bits(64) {
-        c.reportedComponents() & Bits::ofFlags(64, List::map(λ i => (i, blt(i, 2) || bne(c.componentSize(i), 0)), List::range(63)))
+        c.reportedComponents() & Bits::ofFlags(64, List::map(List::range(63), λ i => (i, blt(i, 2) || bne(c.componentSize(i), 0))))
     }
 
     fn supervisorComponents(c: CpuModel) → Bits(64) {
@@ -44,7 +43,7 @@ namespace CpuModel {
 
     // Those that XFD can disable.
     fn disableable(c: CpuModel) → Bits(64) {
-        Bits::ofFlags(64, List::map(λ i => (i, c.cpuid(XsaveOffsets::saveLeaf, i).ecx.bit(2)), List::range'(2, 61)))
+        Bits::ofFlags(64, List::map(List::range'(2, 61), λ i => (i, c.cpuid(XsaveOffsets::saveLeaf, i).ecx.bit(2))))
     }
 }
 
@@ -109,6 +108,6 @@ namespace XsaveFormat {
     // The length of the area up to the last of `set` that it holds.
     fn extent(l: XsaveFormat, c: CpuModel, set: Bits(64)) → ℕ {
         let held := List::filter(extended(set, 63), λ i => holds(i, l));
-        List::foldl(List::map(λ i => l.offset(c, i) + c.componentSize(i), held), max, XsaveOffsets::headerEnd)
+        List::foldl(List::map(held, λ i => l.offset(c, i) + c.componentSize(i)), max, XsaveOffsets::headerEnd)
     }
 }

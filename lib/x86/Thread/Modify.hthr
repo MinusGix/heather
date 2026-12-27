@@ -45,7 +45,6 @@ import x86::Thread::Quiet;
 import x86::Thread::Tree;
 import x86::Thread::Update;
 import x86::Thread::View::{ View };
-import x86::Init::Basic::{ List::map };
 
 namespace Act {
     // What an update needs, without the update.
@@ -153,7 +152,7 @@ namespace Follows {
         let v' := Act::address(a)(v).view;
         have same: v' = v := address_view(a, v);
         let at := Act::address(a)(v).value;
-        let place := λ (la: Linear) => List::map(cx.frames.place(), la.span(n));
+        let place := λ (la: Linear) => List::map(la.span(n), cx.frames.place());
         let late :=
             λ (old: Bits(sz.bits())) => ReadWrite::faultLate(a, n, AccessKind::write, flags(old).bind(λ _ => ReadWrite::persistFlags));
         let body := λ (loc: Loc) => Access::load(sz.bits(), loc).bind(late);

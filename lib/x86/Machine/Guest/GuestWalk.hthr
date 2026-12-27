@@ -22,7 +22,6 @@ import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Std::Option;
-import x86::Init::Basic::{ List::map };
 
 // What a guest's walk is filed under, with the mode it was made in.
 record WalkOwner {
@@ -211,9 +210,9 @@ namespace Walk {
 namespace MemEvent {
     fn moved(f: PAddr → PAddr, e: MemEvent) → MemEvent {
         match e {
-            walkRead(faults, bytes) => MemEvent::walkRead(faults, List::map(λ x => (f(x.fst), x.snd), bytes)),
+            walkRead(faults, bytes) => MemEvent::walkRead(faults, List::map(bytes, λ x => (f(x.fst), x.snd))),
             walkUpdate(changes) =>
-                MemEvent::walkUpdate(List::map(λ (x: ByteUpdate) => x with { addr = f(x.addr) }, changes)),
+                MemEvent::walkUpdate(List::map(changes, λ (x: ByteUpdate) => x with { addr = f(x.addr) })),
             _ => e,
         }
     }
@@ -221,7 +220,7 @@ namespace MemEvent {
     fn tableAccess(r: Paging, y: MemEvent) → GuestAccess {
         match y {
             walkUpdate(changes) =>
-                GuestAccess::ofTable(r, List::headD(List::map(λ x => x.addr, changes), 0), true, Walk::writeBackType),
+                GuestAccess::ofTable(r, List::headD(List::map(changes, λ x => x.addr), 0), true, Walk::writeBackType),
             walkRead(_, bytes) =>
                 GuestAccess::ofTable(r, List::headD(Bytes::loc(bytes), 0), false, Walk::writeBackType),
             _ => GuestAccess::ofTable(r, 0, false, Walk::writeBackType),

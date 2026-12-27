@@ -34,7 +34,6 @@ import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Std::Option;
-import x86::Init::Basic::{ List::map };
 
 // An interrupt or trap gate: the IDT entry of a handler.
 record Gate {
@@ -221,7 +220,7 @@ namespace Delivery {
     ) → Sem(Unit) {
         let slot: ℕ → Sem(Loc) :=
             λ k => { Access::locateLinear((<- Sem::regs), top + Bits::ofNat(64, 8 * k), 8, Access(kind = AccessKind::write, privilege = (<- privilege), width = Size32Up::b64), refused) };
-        Access::storeFrame((<- Sem::shows(Choice::framePushedInOrder)), List::map(λ x => { Sem::pure(DataMove(src = MoveSource::value(x.fst), dst = (<- slot(x.snd)))) }, words.zipIdx().reverse()), guard)
+        Access::storeFrame((<- Sem::shows(Choice::framePushedInOrder)), List::map(words.zipIdx().reverse(), λ x => { Sem::pure(DataMove(src = MoveSource::value(x.fst), dst = (<- slot(x.snd)))) }), guard)
     }
 
     // Check the first 8 bytes of an IDT entry.

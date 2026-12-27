@@ -21,7 +21,6 @@ import x86::Thread::Splice;
 import x86::Thread::Vecs;
 import x86::Thread::View;
 import x86::Thread::View::{ View };
-import x86::Init::Basic::{ List::map };
 
 namespace Lanes {
     // Lane `j` of `y` is `f(j)`, for the first `s` lanes.
@@ -50,12 +49,12 @@ namespace Lanes {
     }
 
     theorem filled_all({ n: ℕ }, w, k, s: ℕ, f: ℕ → Bits(w), y: Bits(n), h: Filled(w, s, f, y)):
-        Filled(w, s + k, f, setLanes(y, List::range'(s, k).zip(List::map(f, List::range'(s, k)))))
+        Filled(w, s + k, f, setLanes(y, List::range'(s, k).zip(List::map(List::range'(s, k), f))))
     {
         match k {
             0 => eq_subst_r(λ (t: ℕ) => Filled(w, t, f, y), index_here(s), h),
             k' + 1 =>
-                eq_subst_r(λ (t: ℕ) => Filled(w, t, f, setLanes(y.splice(w * s, f(s)), List::range'(Succ(s), k').zip(List::map(f, List::range'(Succ(s), k'))))), succ_moves(s, k'), filled_all(w, k', Succ(s), f, y.splice(w * s, f(s)), filled_next(w, s, f, y, h))),
+                eq_subst_r(λ (t: ℕ) => Filled(w, t, f, setLanes(y.splice(w * s, f(s)), List::range'(Succ(s), k').zip(List::map(List::range'(Succ(s), k'), f)))), succ_moves(s, k'), filled_all(w, k', Succ(s), f, y.splice(w * s, f(s)), filled_next(w, s, f, y, h))),
         }
     }
 
@@ -64,8 +63,8 @@ namespace Lanes {
         { n: ℕ }, w, k: ℕ, f: ℕ → Bits(w), y: Bits(n), j: ℕ,
         h: Lt(j, k),
         room: Le(w * k, n),
-    ): setLanes(y, List::range(k).zip(List::map(f, List::range(k)))).lane(w, j) = f(j) {
-        BitVec::ext_bit_at(w, _, _, λ i small => Bits::slice_bit(setLanes(y, List::range(k).zip(List::map(f, List::range(k)))), w * j, w, i, small).trans(filled_all(w, k, 0, f, y, λ j i none _ _ => false_elim(empty_below(j, none)), j, i, eq_subst_r(λ (t: ℕ) => Lt(j, t), from_zero(k), h), small, lt_of_lt_of_le(w * j + i, w * k, n, before_lane(w, j, k, i, h, small), room))))
+    ): setLanes(y, List::range(k).zip(List::map(List::range(k), f))).lane(w, j) = f(j) {
+        BitVec::ext_bit_at(w, _, _, λ i small => Bits::slice_bit(setLanes(y, List::range(k).zip(List::map(List::range(k), f))), w * j, w, i, small).trans(filled_all(w, k, 0, f, y, λ j i none _ _ => false_elim(empty_below(j, none)), j, i, eq_subst_r(λ (t: ℕ) => Lt(j, t), from_zero(k), h), small, lt_of_lt_of_le(w * j + i, w * k, n, before_lane(w, j, k, i, h, small), room))))
     }
 
     // What reads the lowest lane as a number takes it from the bottom of the register.

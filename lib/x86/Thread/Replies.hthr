@@ -20,7 +20,6 @@ import x86::Thread::SysCall;
 import x86::Thread::Talks;
 import x86::Thread::Tree;
 import x86::Thread::View;
-import x86::Init::Basic::{ List::map };
 
 namespace Linux {
     theorem same_bytes(
@@ -113,7 +112,7 @@ namespace Linux {
         sees: Sight::Of(own, v, s),
         shown: Look::All(own, looks, Fills::word(v.gpr), v.mem),
     ):
-        List::map(λ look => look.text(s.gpr.get(), s.mem), looks) = List::map(λ look => look.text(Fills::word(v.gpr), v.mem), looks)
+        List::map(looks, λ look => look.text(s.gpr.get(), s.mem)) = List::map(looks, λ look => look.text(Fills::word(v.gpr), v.mem))
     {
         match looks {
             [] => Refl(),

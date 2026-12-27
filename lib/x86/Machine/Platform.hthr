@@ -17,7 +17,6 @@ import x86::Std::BitVec;
 import x86::Std::Fin;
 import x86::Std::List;
 import x86::Std::Nat;
-import x86::Init::Basic::{ List::map };
 
 // The unit that holds a copy of a model-specific register.
 inductive MsrOwner(n: ℕ) {
@@ -88,7 +87,7 @@ namespace Platform {
     }
 
     fn targets({ n: ℕ }, cfg: Config(n), m: ApicMessage) → List<Fin(n) × ApicSignal> {
-        List::map(λ i => (i, m.signal), List::filter(List::finRange(n), λ i => Destination::includes(cfg.cpu(i).apicId(), m.dest)))
+        List::map(List::filter(List::finRange(n), λ i => Destination::includes(cfg.cpu(i).apicId(), m.dest)), λ i => (i, m.signal))
     }
 
     fn post({ n: ℕ }, s: Platform(n), signals: List<Fin(n) × ApicSignal>) → Platform(n) {
@@ -102,7 +101,7 @@ namespace Platform {
     }
 
     fn startShootdown({ n: ℕ }, s: Platform(n), i: Fin(n), f: TlbFlush) → Platform(n) {
-        s with { shootdowns = s.shootdowns ++ List::map(λ j => PendingShootdown(issuer = i, target = j, request = f, expired = false), List::finRange(n)) }
+        s with { shootdowns = s.shootdowns ++ List::map(List::finRange(n), λ j => PendingShootdown(issuer = i, target = j, request = f, expired = false)) }
     }
 
     fn shootdownPending({ n: ℕ }, s: Platform(n), i: Fin(n)) → Bool { s.shootdowns.any(λ x => beq(x.issuer, i)) }

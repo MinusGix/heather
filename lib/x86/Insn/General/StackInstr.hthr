@@ -25,7 +25,6 @@ import x86::Std::List;
 import x86::Std::Nat;
 import x86::Syntax::General;
 import x86::Syntax::Operand;
-import x86::Init::Basic::{ List::map };
 
 namespace StackInstr {
     // The stack pointer plus `delta`. On a 16-bit stack the sum carries into the upper bits under
@@ -116,12 +115,12 @@ namespace StackInstr {
                 Stack::moveStack(bv(16, 64))
             },
             pusha(size) =>
-                Stack::pushWords(List::map(λ g => { Sem::pure(MoveSource::value((<- ReadWrite::readGpr(size.size(), g)))) }, savedGprs), Sem::pure(())),
+                Stack::pushWords(List::map(savedGprs, λ g => { Sem::pure(MoveSource::value((<- ReadWrite::readGpr(size.size(), g)))) }), Sem::pure(())),
             popa(size) => {
                 let word: ℕ → Sem(Bits(64)) := λ i => Stack::stackWord(size.size(), i * size.size().bytes());
                 let early <- Order::loadAhead(Choice::loadsReorder, word, List::range(savedGprs.length()));
                 let slots :=
-                    List::map(λ x => popSlot(size.size(), Order::orLoad(word, x.fst), x.snd), early.zip(savedGprs.reverse()));
+                    List::map(early.zip(savedGprs.reverse()), λ x => popSlot(size.size(), Order::orLoad(word, x.fst), x.snd));
                 <- Sem::forM(Sem::modifyRegs, (<- Sem::parAllUnder(Choice::partOrderFree, slots)));
                 Stack::moveStack(Bits::ofNat(64, savedGprs.length() * size.size().bytes()))
             },
@@ -131,7 +130,7 @@ namespace StackInstr {
                 let top <- movedStack(Choice::narrowStackCarries, Bits::ofNat(64, size.bytes()).neg());
                 let frame := Bits::zext(size.bits(), top);
                 let early <- Order::loadAhead(Choice::loadsReorder, outerFrame(size.size()), List::range'(1, depth - 1));
-                let outer := List::map(Order::orLoad(outerFrame(size.size())), early);
+                let outer := List::map(early, Order::orLoad(outerFrame(size.size())));
                 let own := if beq(depth, 0) { [] } else { [Sem::pure(MoveSource::value(frame))] };
                 <- pushFrame(size.size(), [Sem::pure(MoveSource::value(caller)), ..outer] ++ own, Bits::zext(64, frameSize));
                 ReadWrite::writeGpr(size.size(), Gpr::rbp, frame)

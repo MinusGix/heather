@@ -13,7 +13,6 @@ import x86::State::Regs;
 import x86::Std::Fin;
 import x86::Std::List;
 import x86::Std::Nat;
-import x86::Init::Basic::{ List::map };
 
 namespace Apic {
     // The controller after one step of a timer, and what the timer signals.
@@ -31,7 +30,7 @@ namespace Machine {
         let c := s.processors.get(i);
         {
             let pulse := c.apic.pulse(c.regs, s.platform.time.get(i), which);
-            s with { processors = s.processors.set(i, c with { apic = pulse.fst }), platform = s.platform.post(List::map(λ signal => (i, signal), List::ofOption(pulse.snd))) }
+            s with { processors = s.processors.set(i, c with { apic = pulse.fst }), platform = s.platform.post(List::map(List::ofOption(pulse.snd), λ signal => (i, signal))) }
         }
     }
 }

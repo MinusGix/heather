@@ -25,7 +25,6 @@ import x86::Std::List;
 import x86::Std::Nat;
 import x86::Std::Option;
 import x86::Syntax::Operand;
-import x86::Init::Basic::{ List::map };
 
 record Form {
     opcode: ℕ,
@@ -272,7 +271,7 @@ namespace Form {
         encodings: List<Encodings>,
         parts: List<Operands>,
     ) → List<Form> {
-        List::map(λ (v: Variant) => Form(opcode = code, variant = v with { conditions = conditions ++ v.conditions }, operands = Operands::join(parts)), List::flatMap(λ e => e(p), encodings))
+        List::map(List::flatMap(λ e => e(p), encodings), λ (v: Variant) => Form(opcode = code, variant = v with { conditions = conditions ++ v.conditions }, operands = Operands::join(parts)))
     }
 
     fn vector → MandatoryPrefix → ℕ → List<Encodings> → List<Operands> → List<Form> { vectorIf([]) }

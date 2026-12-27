@@ -26,7 +26,6 @@ import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Virt::Space;
-import x86::Init::Basic::{ List::map };
 
 namespace Vmcs {
     // `supported` is IA32_VMX_EPT_VPID_CAP. SDM 3C 27.6.11, 3D A.10.
@@ -35,7 +34,7 @@ namespace Vmcs {
         {
             let controls: EptControls :=
                 EptControls(fiveLevels = beq(pointer.levels(), 5), accessedDirty = pointer.setsFlags(), shadowStacks = pointer.checksShadowStacks(), writeBack = beq(pointer.memoryType(), Walk::writeBackType.toNat()), modeBased = v.has(VmxControl::modeBasedExecute), pagingWrite = v.has(VmxControl::pagingWrite), executeOnly = supported.bit(EptCapability::executeOnly), pages2m = supported.bit(EptCapability::pages2m), pages1g = supported.bit(EptCapability::pages1g));
-            GuestSpace(asid = if v.has(VmxControl::enableVpid) { Bits::zext(32, v.get(Vmcs::vpid)) } else { bv(0, 32) }, nested = if v.has(VmxControl::ept) { Some(NestedPaging::ept(PageEntry::frame(pointer, 12), controls)) } else { None }, host = Regs::hostPaging(host), pdptes = List::map(v.get(), Vmcs::guestPdptes), refused = None, sharesMisses = false, logRoom = if v.has(VmxControl::pml) { Some(Space::logRoom(v.get(Vmcs::pmlIndex))) } else { None }, apicPage = if v.has(VmxControl::apicAccesses) { Some(ApicPage::host(v.get(Vmcs::apicAccess).toNat() / Address::pageBytes)) } else { None })
+            GuestSpace(asid = if v.has(VmxControl::enableVpid) { Bits::zext(32, v.get(Vmcs::vpid)) } else { bv(0, 32) }, nested = if v.has(VmxControl::ept) { Some(NestedPaging::ept(PageEntry::frame(pointer, 12), controls)) } else { None }, host = Regs::hostPaging(host), pdptes = List::map(Vmcs::guestPdptes, v.get()), refused = None, sharesMisses = false, logRoom = if v.has(VmxControl::pml) { Some(Space::logRoom(v.get(Vmcs::pmlIndex))) } else { None }, apicPage = if v.has(VmxControl::apicAccesses) { Some(ApicPage::host(v.get(Vmcs::apicAccess).toNat() / Address::pageBytes)) } else { None })
         }
     }
 }

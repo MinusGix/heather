@@ -28,7 +28,6 @@ import x86::Std::Nat;
 import x86::Virt::ControlMemory;
 import x86::Virt::VirtualApic;
 import x86::Virt::Vmx::Exit;
-import x86::Init::Basic::{ List::map };
 
 namespace VmxGuest {
     // RVI and SVI: the highest virtual interrupts requested and in service.
@@ -49,7 +48,7 @@ namespace VmxGuest {
     // SDM 3C 32.1.1.
     fn ownedRegisters(g: VmxGuest) → List<ℕ> {
         let sets: List<ℕ> :=
-            List::flatMap(λ first => List::map(λ x => first + (16 * x), List::range(8)), [VirtualApic::isr, VirtualApic::irr]);
+            List::flatMap(λ first => List::map(List::range(8), λ x => first + (16 * x)), [VirtualApic::isr, VirtualApic::irr]);
         (if g.delivers() { [VirtualApic::eoi, ..sets] } else { [] }) ++ (if g.delivers() || g.vmcs.has(VmxControl::ipiVirtualization) { [VirtualApic::icrLow, VirtualApic::icrHigh] } else { [] })
     }
 
@@ -182,14 +181,11 @@ namespace VmxGuest {
         let descriptor := g.vmcs.get(Vmcs::postedDescriptor).toNat();
         <- Virt::updatePhysical(descriptor + 32, λ (x: Bits(64)) => x.setBit(0, false)).void();
         <- Registers::writeEoi;
-        let words <- Sem::parAll(List::map(
-            λ k => {
-                let x <- Virt::updatePhysical(descriptor + (4 * k), λ _ => bv(0, 32));
-                <- g.apic().write(VirtualApic::irr + (16 * k), (<- g.apic().read(VirtualApic::irr + (16 * k))) | x);
-                Sem::pure(Bits::zext(256, x) << (32 * k))
-            },
-            List::range(8),
-        ));
+        let words <- Sem::parAll(List::map(List::range(8), λ k => {
+            let x <- Virt::updatePhysical(descriptor + (4 * k), λ _ => bv(0, 32));
+            <- g.apic().write(VirtualApic::irr + (16 * k), (<- g.apic().read(VirtualApic::irr + (16 * k))) | x);
+            Sem::pure(Bits::zext(256, x) << (32 * k))
+        }));
         Sem::pure(g.request(VectorSet::highest(List::foldl(words, λ a b => a | b, bv(0, 256))).getD(bv(0, 8))).evaluate())
     }
 }

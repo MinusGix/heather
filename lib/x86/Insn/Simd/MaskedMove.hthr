@@ -35,7 +35,6 @@ import x86::Std::Option;
 import x86::Std::Sum;
 import x86::Syntax::Operand;
 import x86::Syntax::VecShape;
-import x86::Init::Basic::{ List::map };
 
 // The lanes still to do: the sign bits of a vector register, or a mask register.
 inductive LaneMask {
@@ -56,8 +55,8 @@ namespace LaneMask {
     fn assign(lane: Size, lanes: List<ℕ>, z: LaneMask) → Sem(Unit) {
         match z {
             signBits(v) =>
-                VecOperand::setVec(v, Lanes::setLanes(bv(0, 512), List::map(λ i => (i, Bits::allOnes(lane.bits())), lanes))),
-            opmask(k) => VecMemory::writeMask(k, Bits::ofFlags(64, List::map(λ i => (i, true), lanes))),
+                VecOperand::setVec(v, Lanes::setLanes(bv(0, 512), List::map(lanes, λ i => (i, Bits::allOnes(lane.bits()))))),
+            opmask(k) => VecMemory::writeMask(k, Bits::ofFlags(64, List::map(lanes, λ i => (i, true)))),
         }
     }
 
@@ -65,9 +64,9 @@ namespace LaneMask {
     fn clear(lane: Size, lanes: List<ℕ>, z: LaneMask) → Sem(Unit) {
         match z {
             signBits(v) =>
-                { VecOperand::setVec(v, Lanes::setLanes((<- VecOperand::readVec(512, v)), List::map(λ i => (i, bv(0, lane.bits())), lanes))) },
+                { VecOperand::setVec(v, Lanes::setLanes((<- VecOperand::readVec(512, v)), List::map(lanes, λ i => (i, bv(0, lane.bits()))))) },
             opmask(k) =>
-                { VecMemory::writeMask(k, (<- VecMemory::readMask(k)) & (Bits::ofFlags(64, List::map(λ i => (i, true), lanes)).complement())) },
+                { VecMemory::writeMask(k, (<- VecMemory::readMask(k)) & (Bits::ofFlags(64, List::map(lanes, λ i => (i, true))).complement())) },
         }
     }
 }
@@ -153,13 +152,10 @@ namespace MaskedMove {
         let watched := Sem::quirk(Quirk::maskmovWatchedWhole);
         <- Sem::forM(λ i => { Breakpoint::watchRange(watched, (<- ReadWrite::linearStart(a.plus(8 * i))), 8, AccessKind::write) }, List::range(n / 64));
         if (<- Sem::quirkIf(Quirk::maskmovInHalves, bne((<- ReadWrite::overhang(a, n / 8)), 0))) {
-            Sem::parAll(List::map(
-                λ i => {
-                    let half <- VecMemory::unwrapped(a.plus(8 * i));
-                    storeCheckingAll(Sem::whenShown(Choice::maskmovChecksAll), StoreKind::nonTemporal, Size::b8, half, List::filter(List::range(8), λ j => selected.contains((8 * i) + j)), x.lane(64, i))
-                },
-                List::range(n / 64),
-            )).void()
+            Sem::parAll(List::map(List::range(n / 64), λ i => {
+                let half <- VecMemory::unwrapped(a.plus(8 * i));
+                storeCheckingAll(Sem::whenShown(Choice::maskmovChecksAll), StoreKind::nonTemporal, Size::b8, half, List::filter(List::range(8), λ j => selected.contains((8 * i) + j)), x.lane(64, i))
+            })).void()
         } else {
             storeCheckingAll(Sem::whenShown(Choice::maskmovChecksAll), StoreKind::nonTemporal, Size::b8, a, selected, x)
         }
@@ -178,7 +174,7 @@ namespace MaskedMove {
     // Try `f` on every lane, in any order under `d`.
     fn attemptAll<α>(d: Choice, f: ℕ → Sem(α), lanes: List<ℕ>) → Sem(List<ℕ × Sum<Exception, α>>) {
         let trees <- Sem::mapM(λ i => f(i).detach(), lanes);
-        Sem::pure(lanes.zip((<- Sem::lift(Prog::parAll(d, List::map(Prog::attempt, trees))))))
+        Sem::pure(lanes.zip((<- Sem::lift(Prog::parAll(d, List::map(trees, Prog::attempt))))))
     }
 
     fn firstFault<α>(x: List<ℕ × Sum<Exception, α>>) → Option<Exception> {
@@ -301,7 +297,7 @@ namespace MaskedMove {
         let anyKept := keptBits(shape, indexSize, firstFault(results).isSome());
         <- VecOperand::writeVec(shape.encoding, dst, Lanes::setLanes((<- VecOperand::readVec((<- anyKept(cuts)), dst)), finished));
         <- LaneMask::keepLow((<- anyKept(Choice::gatherCutsMask)), mask);
-        finishLanes(shape, mask, lanes, List::map(λ x => x.fst, finished), firstFault(results))
+        finishLanes(shape, mask, lanes, List::map(finished, λ x => x.fst), firstFault(results))
     }
 }
 
@@ -334,7 +330,7 @@ namespace MaskedMove {
 
 namespace Scattered {
     fn split(atomicity: Atomicity, s: Scattered) → Sem(List<Scattered>) {
-        Sem::pure(List::map(λ p => s with { piece = p }, (<- Sem::lift(Physical::split((<- Sem::cpu), atomicity, true, s.piece)))))
+        Sem::pure(List::map((<- Sem::lift(Physical::split((<- Sem::cpu), atomicity, true, s.piece))), λ p => s with { piece = p }))
     }
 }
 
@@ -345,7 +341,7 @@ namespace MaskedMove {
         let disjointPass <- Sem::shows(Choice::storesReorder);
         let overlappingPass <- Sem::shows(Choice::scatterOverlapReorders);
         let ordered <- Sem::lift(Prog::reorder(λ later earlier => if Address::overlap(later.offsets, earlier.offsets) { overlappingPass } else { disjointPass }, stores));
-        Sem::lift(Physical::storePieces(StoreKind::plain, x, List::map(λ y => y.piece, ordered)))
+        Sem::lift(Physical::storePieces(StoreKind::plain, x, List::map(ordered, λ y => y.piece)))
     }
 
     // Whether no two lanes, starting at these offsets, overlap.
@@ -395,8 +391,8 @@ namespace MaskedMove {
         );
         let stored := List::filterMap(λ r => Option::map(r.snd.getRight_opt(), λ s => (r.fst, s)), results);
         let finished <- if late { Sem::pure(stored) } else { completed(false, results) };
-        <- Sem::when(! late, storeScattered(x, List::map(λ y => y.snd, finished)));
-        let counted <- countedLanes(shape.lane, List::map(λ y => y.fst, finished), lanes.zip(offsets));
+        <- Sem::when(! late, storeScattered(x, List::map(finished, λ y => y.snd)));
+        let counted <- countedLanes(shape.lane, List::map(finished, λ y => y.fst), lanes.zip(offsets));
         finishLanes(shape, LaneMask::opmask(mask), lanes, counted, firstFault(results))
     }
 }

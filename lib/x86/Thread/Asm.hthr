@@ -13,10 +13,9 @@ import x86::Syntax::Simd;
 import x86::Syntax::VecShape;
 import x86::Thread::Path;
 import x86::Thread::Vecs::{ Xmm };
-import x86::Init::Basic::{ List::map };
 
 // A line of a program: its bytes, and what they mean.
-fn asm(bytes: List<ℕ>, i: Instr) → AsmLine { AsmLine(bytes = List::map(λ x => bv(x, 8), bytes), instr = i) }
+fn asm(bytes: List<ℕ>, i: Instr) → AsmLine { AsmLine(bytes = List::map(bytes, λ x => bv(x, 8)), instr = i) }
 
 namespace Asm {
     // A signed distance, backwards.

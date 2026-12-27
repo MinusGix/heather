@@ -20,7 +20,6 @@ import x86::Thread::BitIndex;
 import x86::Thread::Bytes;
 import x86::Thread::Machine::Lists::{ self_nat };
 import x86::Thread::Splice;
-import x86::Init::Basic::{ List::map };
 
 namespace Lanes {
     theorem next_index(w, b, m, m': ℕ, e: m' = w + m): m' + b = w + (m + b) { by omega }
@@ -54,7 +53,7 @@ namespace Lanes {
     }
 
     theorem get_from<A>(f: ℕ → A, d: A, s, k, j: ℕ, h: Lt(j, k)):
-        List::map(f, List::range'(s, k)).getD(j, d) = f(s + j)
+        List::map(List::range'(s, k), f).getD(j, d) = f(s + j)
     {
         match k {
             0 => false_elim(no_index(j, h)),
@@ -65,7 +64,7 @@ namespace Lanes {
         }
     }
 
-    theorem get<A>(f: ℕ → A, d: A, k, j: ℕ, h: Lt(j, k)): List::map(f, List::range(k)).getD(j, d) = f(j) {
+    theorem get<A>(f: ℕ → A, d: A, k, j: ℕ, h: Lt(j, k)): List::map(List::range(k), f).getD(j, d) = f(j) {
         Eq::trans(get_from(f, d, 0, k, j, h), map_eq(f, _, _, by omega))
     }
 
@@ -79,7 +78,7 @@ namespace Lanes {
         h: Lt(j, n / w),
         g: Lt(b, w),
     ): Bits::ofLanes(n, w, f).bit(w * j + b) = f(j).bit(b) {
-        Nat::bit_ofNat(n, _, w * j + b, fits(n, w, j, b, h, g)).trans(list_digit(List::map(f, List::range(n / w)), j, b, g).trans(map_eq(λ (x: Bits(w)) => x.bit(b), _, _, get(f, bv(0, w), n / w, j, h))))
+        Nat::bit_ofNat(n, _, w * j + b, fits(n, w, j, b, h, g)).trans(list_digit(List::map(List::range(n / w), f), j, b, g).trans(map_eq(λ (x: Bits(w)) => x.bit(b), _, _, get(f, bv(0, w), n / w, j, h))))
     }
 
     // Lane `j` of a vector that was made of a list of lanes.
@@ -164,7 +163,7 @@ namespace Lanes {
 namespace Bits {
     // `f` written into the bits from `s` on, `k` of them.
     fn filledFrom({ n: ℕ }, f: ℕ → Bool, s, k: ℕ, x: Bits(n)) → Bits(n) {
-        let bits: List<ℕ × Bool> := List::map(λ i => (i, f(i)), List::range'(s, k));
+        let bits: List<ℕ × Bool> := List::map(List::range'(s, k), λ i => (i, f(i)));
         List::foldl(bits, λ x p => x.setBit(p.fst, p.snd), x)
     }
 

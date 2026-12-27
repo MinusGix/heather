@@ -35,7 +35,6 @@ import x86::Syntax::LaneSize;
 import x86::Syntax::Operand;
 import x86::Syntax::Simd;
 import x86::Syntax::VecShape;
-import x86::Init::Basic::{ List::map };
 
 namespace Conversion {
     // Convert the given lanes of `x` and put the results into `rest`.
@@ -153,7 +152,7 @@ namespace Operands {
     // Lane `i` of the right source gives byte `i` of a result half as long.
     fn narrowToBytes(v: VecShape::Operands, f: ℕ → Bits(16) → Bits(8)) → Sem(Unit) {
         let x <- VecOperand::readSource(Shape::noFaultSuppression(v.shape), Shape::bits(v.shape), v.right);
-        let bytes := List::map(λ i => f(i, x.lane(16, i)), Shape::lanes(v.shape));
+        let bytes := List::map(Shape::lanes(v.shape), λ i => f(i, x.lane(16, i)));
         VecOperand::writeLanes(v.shape with { lane = Size::b8 }, v.dst, Bits::ofList(Shape::bits(v.shape) / 2, bytes))
     }
 }

@@ -16,7 +16,6 @@ import x86::State::Regs;
 import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
-import x86::Init::Basic::{ List::map };
 
 namespace CpuModel {
     // The version, and the number and width of the general and fixed counters.
@@ -120,7 +119,7 @@ namespace IntelMsr {
 
     // The bits that override forced aborts of transactions are not modelled.
     fn speculation(c: CpuModel) → MsrTable {
-        [(MsrRule::control(c.bitsFor(specCtrlBits), Masks::bitsAt(List::map(λ x => x.fst, specCtrlBits))), [MsrRange::one(MsrRule::specCtrl)]), (MsrRule::command(bv(1, 64), bv(1, 64)), [MsrRange::one(MsrRule::predCmd)]), (MsrRule::control(bv(0, 64), Masks::bitsBelow(3)) with { unmodelled = Masks::bitsAt([2]) }, [MsrRange::one(tsxForceAbort)]), (MsrRule::control(Masks::bitsBelow(2), Masks::bitsBelow(2)), [MsrRange::one(tsxCtrl)]), (MsrRule::control(bv(0, 64), Masks::bitsBelow(8)) with { volatile = Masks::bitsAt([4]), unmodelled = Masks::bitsAt([1]) }, [MsrRange::one(mcuOptCtrl)]), (MsrRule::inert, [MsrRange::one(miscFeatureControl)]), (MsrRule::control(bv(1, 64), bv(1, 64)), [MsrRange::one(uarchMiscCtl)])]
+        [(MsrRule::control(c.bitsFor(specCtrlBits), Masks::bitsAt(List::map(specCtrlBits, λ x => x.fst))), [MsrRange::one(MsrRule::specCtrl)]), (MsrRule::command(bv(1, 64), bv(1, 64)), [MsrRange::one(MsrRule::predCmd)]), (MsrRule::control(bv(0, 64), Masks::bitsBelow(3)) with { unmodelled = Masks::bitsAt([2]) }, [MsrRange::one(tsxForceAbort)]), (MsrRule::control(Masks::bitsBelow(2), Masks::bitsBelow(2)), [MsrRange::one(tsxCtrl)]), (MsrRule::control(bv(0, 64), Masks::bitsBelow(8)) with { volatile = Masks::bitsAt([4]), unmodelled = Masks::bitsAt([1]) }, [MsrRange::one(mcuOptCtrl)]), (MsrRule::inert, [MsrRange::one(miscFeatureControl)]), (MsrRule::control(bv(1, 64), bv(1, 64)), [MsrRange::one(uarchMiscCtl)])]
     }
 
     fn umwaitControl → ℕ { 0xE1 }

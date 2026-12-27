@@ -32,7 +32,6 @@ import x86::Thread::Tree;
 import x86::Thread::View;
 import x86::Thread::View::{ View };
 import x86::Thread::WholeRun;
-import x86::Init::Basic::{ List::map };
 
 // What is started: what the file says, the features of the processor that the program uses, and how many bytes
 // of stack it needs.
@@ -305,13 +304,13 @@ theorem bytes_found(
     finds: few.Finds(own, mem, mem'),
     start: Linear, n: ℕ,
     may: few.Reads(Range(start = start, size = n)),
-): List::map(mem', start.span(n)) = List::map(mem, start.span(n)) {
+): List::map(start.span(n), mem') = List::map(start.span(n), mem) {
     match n generalizing (start, may) {
         0 => Refl(),
         n + 1 with (ih) => {
             let ⟨_, first⟩ := finds(start, may(start, Range::begins(start, Succ(n), zero_below(n))));
             have later := ih(start + bv(1, 64), λ a at => may(a, Range::part(start, Succ(n), 1, n, le_refl(_), a, at)));
-            map_eq(λ (b: Byte) => [b, ..List::map(mem', Linear::span(start + bv(1, 64), n))], _, _, first).trans(map_eq(λ (rest: List<Byte>) => [mem(start), ..rest], _, _, later))
+            map_eq(λ (b: Byte) => [b, ..List::map(Linear::span(start + bv(1, 64), n), mem')], _, _, first).trans(map_eq(λ (rest: List<Byte>) => [mem(start), ..rest], _, _, later))
         },
     }
 }

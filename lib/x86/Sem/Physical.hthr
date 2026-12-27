@@ -22,7 +22,6 @@ import x86::State::Translation;
 import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
-import x86::Init::Basic::{ List::map };
 
 // Which atomicity promise covers an access. SDM 3A 11.1.1, APM 2 7.3.2.
 inductive Atomicity {
@@ -166,11 +165,11 @@ namespace Physical {
             locateLines(la, size, acc)
         } else {
             let starts :=
-                List::map(λ x => first + (Address::pageBytes * x), List::range(((size - first - 1) / Address::pageBytes) + 1));
+                List::map(List::range(((size - first - 1) / Address::pageBytes) + 1), λ x => first + (Address::pageBytes * x));
             let later := λ (k: ℕ) => locateInPage(la + Bits::ofNat(64, k), min(Address::pageBytes, size - k), acc);
             let system := beq(acc.privilege, Privilege::implicit_) || acc.isShadow();
             let d := if system { Choice::accessesReorder } else { Choice::laterFaultFirst };
-            Prog::pure((<- retried(Prog::parAll(d, [locateInPage(la, first, acc), ..List::map(later, starts)]))).flatten())
+            Prog::pure((<- retried(Prog::parAll(d, [locateInPage(la, first, acc), ..List::map(starts, later)]))).flatten())
         }
     }
 
@@ -261,7 +260,7 @@ namespace Physical {
     }
 
     fn cut(starts: ℕ → Bool, p: Piece) → List<Piece> {
-        List::map(λ g => Piece(offset = g.fst, loc = g.snd), groups(λ k => starts(k - p.offset), p.offset, p.loc))
+        List::map(groups(λ k => starts(k - p.offset), p.offset, p.loc), λ g => Piece(offset = g.fst, loc = g.snd))
     }
 
     fn split(cpu: CpuModel, atomicity: Atomicity, isStore: Bool, p: Piece) → Prog<List<Piece>> {
@@ -332,9 +331,9 @@ namespace Physical {
             let each <- grain(atomicity, isStore, lineOffset(la.toNat()), size);
             if late {
                 let _ <- if (<- Prog::shows(Choice::laterFaultFirst)) { Prog::pure([]) } else { locate(la, size, acc) };
-                arrange(atomicity, isStore, List::map(locateGroup(acc, la), groups(each, 0, List::range(size))))
+                arrange(atomicity, isStore, List::map(groups(each, 0, List::range(size)), locateGroup(acc, la)))
             } else {
-                arrange(atomicity, isStore, List::map(Prog::ret, cut(each, (<- whole))))
+                arrange(atomicity, isStore, List::map(cut(each, (<- whole)), Prog::ret))
             }
         } else {
             Prog::pure([whole])
@@ -377,7 +376,7 @@ namespace Physical {
     fn parts({ n: ℕ }, cpu: CpuModel, atomicity: Atomicity, m: DataMove(n), number: ℕ) → Prog<List<MovePart>> {
         let loads <- sourcePieces(cpu, atomicity, m.src);
         let stores <- split(cpu, atomicity, true, Piece(offset = 0, loc = m.dst));
-        Prog::pure(List::map(λ x => MovePart(move = number, isStore = false, piece = x), loads) ++ List::map(λ x => MovePart(move = number, isStore = true, piece = x), stores))
+        Prog::pure(List::map(loads, λ x => MovePart(move = number, isStore = false, piece = x)) ++ List::map(stores, λ x => MovePart(move = number, isStore = true, piece = x)))
     }
 
     fn passes(order: MoveOrder, later, earlier: MovePart) → Bool {
@@ -424,6 +423,6 @@ namespace Physical {
         order: MoveOrder,
         ms: List<DataMove(n)>,
     ) → Prog<Unit> {
-        perform(kind, List::map(λ m => known(m.src), ms), (<- schedule(cpu, atomicity, order, ms)))
+        perform(kind, List::map(ms, λ m => known(m.src)), (<- schedule(cpu, atomicity, order, ms)))
     }
 }

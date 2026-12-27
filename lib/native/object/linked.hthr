@@ -20,7 +20,6 @@ import native::machine::place;
 import native::machine::encoded;
 import self::format;
 import self::write;
-import std::data::list::core::{ List::map };
 
 namespace Elf {
     // The bytes are in memory from `la` on, the thread may run them, and they are in the lower

@@ -45,7 +45,6 @@ import x86::Thread::Pieces;
 import x86::Thread::Quiet;
 import x86::Thread::Tree;
 import x86::Thread::View::{ View };
-import x86::Init::Basic::{ List::map };
 
 theorem gpr_view(x: Option<Bits(64)>, v: View): Act::gprOf(x, v).view = v {
     match x {
@@ -106,18 +105,18 @@ namespace Follows {
         here: la = Act::address(a)(v).value,
         x, old: Bits(sz.bits()),
     ):
-        From(cx, false, true, v, Sem::shows(Choice::rmwTranslatesTwice).bind(λ b => Sem::bind(if b { ReadWrite::locateMem(a, sz.bytes(), AccessKind::write) } else { Sem::pure(List::map(cx.frames.place(), la.span(sz.bytes()))) }, λ target => Access::store(target, x).bind(λ _ => Sem::pure(old)))), λ _ => Act::storeBack(sz, a, la, x, old))
+        From(cx, false, true, v, Sem::shows(Choice::rmwTranslatesTwice).bind(λ b => Sem::bind(if b { ReadWrite::locateMem(a, sz.bytes(), AccessKind::write) } else { Sem::pure(List::map(la.span(sz.bytes()), cx.frames.place())) }, λ target => Access::store(target, x).bind(λ _ => Sem::pure(old)))), λ _ => Act::storeBack(sz, a, la, x, old))
     {
         let n := sz.bytes();
-        let loc := List::map(cx.frames.place(), la.span(n));
+        let loc := List::map(la.span(n), cx.frames.place());
         let put := λ (la: Linear) => Act::store(sz, la, x).bind(λ _ => Act::pure(old));
         let code := λ (target: Loc) => Access::store(target, x).bind(λ _ => Sem::pure(old));
-        have store: (la: Linear) → Follows(cx, false, true, code(List::map(cx.frames.place(), la.span(n))), λ _ => put(la)) :=
-            λ la => then(cx := cx, a := false, b := true, c := true, Access::store(List::map(cx.frames.place(), la.span(n)), x), λ _ => Sem::pure(old), Act::store(sz, la, x), λ _ _ => Act::pure(old), stored(cx, b := false, sz, la, x), λ _ => pure(cx := cx, b := true, old));
+        have store: (la: Linear) → Follows(cx, false, true, code(List::map(la.span(n), cx.frames.place())), λ _ => put(la)) :=
+            λ la => then(cx := cx, a := false, b := true, c := true, Access::store(List::map(la.span(n), cx.frames.place()), x), λ _ => Sem::pure(old), Act::store(sz, la, x), λ _ _ => Act::pure(old), stored(cx, b := false, sz, la, x), λ _ => pure(cx := cx, b := true, old));
         have again: From(cx, false, true, v, ReadWrite::locateMem(a, n, AccessKind::write).bind(code), λ _ => Act::storeBack(sz, a, la, x, old)) := {
             let long :=
                 Act::address(a).bind(λ la' => Act::find(cx.frames, AccessKind::write, la', n).bind(λ _ => put(la)));
-            covered_from(cx := cx, a := false, b := true, v, ReadWrite::locateMem(a, n, AccessKind::write).bind(code), λ _ => long, λ _ => Act::storeBack(sz, a, la, x, old), λ _ => covers(long(v), Act::storeBack(sz, a, la, x, old)(v), Refl(), Refl(), λ met => eq_subst_r(λ (at: Linear) => Meets(cx.own, Act::address(a)(v).needs ++ [Need::writes(at, n), Need::writes(la, n)]), here, twice(Act::address(a)(v).needs, Need::writes(la, n), met))), at_operand_from(cx := cx, c := true, v, a, sz, AccessKind::write, code, λ _ => put(la), λ la' e => eq_subst_r(λ (at: Linear) => From(cx, false, true, Act::address(a)(v).view, code(List::map(cx.frames.place(), at.span(n))), λ _ => put(la)), here.trans(e.symm), store(la)(Act::address(a)(v).view))))
+            covered_from(cx := cx, a := false, b := true, v, ReadWrite::locateMem(a, n, AccessKind::write).bind(code), λ _ => long, λ _ => Act::storeBack(sz, a, la, x, old), λ _ => covers(long(v), Act::storeBack(sz, a, la, x, old)(v), Refl(), Refl(), λ met => eq_subst_r(λ (at: Linear) => Meets(cx.own, Act::address(a)(v).needs ++ [Need::writes(at, n), Need::writes(la, n)]), here, twice(Act::address(a)(v).needs, Need::writes(la, n), met))), at_operand_from(cx := cx, c := true, v, a, sz, AccessKind::write, code, λ _ => put(la), λ la' e => eq_subst_r(λ (at: Linear) => From(cx, false, true, Act::address(a)(v).view, code(List::map(at.span(n), cx.frames.place())), λ _ => put(la)), here.trans(e.symm), store(la)(Act::address(a)(v).view))))
         };
         have once: From(cx, false, true, v, code(loc), λ _ => Act::storeBack(sz, a, la, x, old)) :=
             covered_from(cx := cx, a := false, b := true, v, code(loc), λ _ => put(la), λ _ => Act::storeBack(sz, a, la, x, old), λ _ => covers(put(la)(v), Act::storeBack(sz, a, la, x, old)(v), Refl(), map_eq(λ (w: View) => put(la)(w).view, _, _, address_view(a, v)), λ met => each_append(Act::address(a)(v).needs, _, met).snd), store(la)(v));
@@ -171,7 +170,7 @@ namespace Follows {
             covered_from(cx := cx, a := false, b := true, v, loadThenStoreAt(n, bits, a, f), λ _ => long, λ _ => Act::updateMem(sz, a, f), λ _ => covers(long(v), Act::updateMem(sz, a, f)(v), Refl(), map_eq(λ (w: View) => Act::store(sz, at, f(v'.mem.word(bits, n, at)))(w).view, _, _, address_view(a, v')), λ met => again_needs(Act::address(a)(v).needs, Act::address(a)(v').needs, Need::reads(at, n), Need::writes(at, n), map_eq(λ (w: View) => Act::address(a)(w).needs, _, _, same), met)), at_operand_from(cx := cx, c := true, v, a, sz, AccessKind::write, body, does, λ la here => {
                 have again: la = Act::address(a)(v').value :=
                     Eq::trans(here, map_eq(λ (w: View) => Act::address(a)(w).value, _, _, same));
-                let loc := List::map(place, la.span(n));
+                let loc := List::map(la.span(n), place);
                 then_from(cx := cx, a := false, b := false, c := true, Access::load(bits, loc), write(loc), Act::load(sz, la), λ old _ => Act::storeBack(sz, a, la, f(old), old), v', loaded(cx, sz, la)(v'), λ old _ => store_back(cx, sz, a, v', la, again, f(old), old))
             }))
         };

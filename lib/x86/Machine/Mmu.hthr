@@ -27,7 +27,6 @@ import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Std::Option;
-import x86::Init::Basic::{ List::map };
 
 namespace Tlb {
     // The host's walks change under a guest only by a flush that names them.
@@ -122,7 +121,7 @@ namespace Mmu {
     }
 
     fn targets(isRam: PAddr → Bool, r: Paging, m: Mmu, la: Bits(64)) → List<WalkPair × PAddr> {
-        let plain := List::map(λ x => (WalkPair(first = Some(x.fst), second = None), x.snd), m.tlb.targets(r, la));
+        let plain := List::map(m.tlb.targets(r, la), λ x => (WalkPair(first = Some(x.fst), second = None), x.snd));
         List::filter(if r.inGuest { m.guestTlb.targets(r, la) } else { plain }, λ x => isRam(x.snd))
     }
 }

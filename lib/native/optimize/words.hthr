@@ -4,7 +4,6 @@ import std::core;
 import std::num::nat;
 import std::word;
 import std::data::bitvec::core;
-import std::data::list::list::{ List::map };
 import native::table;
 import native::value;
 import native::scope;

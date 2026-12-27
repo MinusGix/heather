@@ -32,7 +32,6 @@ import x86::State::Translation;
 import x86::Std::BitVec;
 import x86::Std::Nat;
 import x86::Std::Option;
-import x86::Init::Basic::{ List::map };
 
 namespace UserDelivery {
     // Breakpoints watch the accesses. FRED may report a fault as nested; SDM 3A 8.3 is silent.
@@ -102,7 +101,7 @@ namespace UserDelivery {
         <- Stack::jump(r.uintr.handler);
         <- Sem::when(Segmentation::tagged(r, frameTop(r) - bv(8, 64)), Sem::raise(Exception::stackFault(ErrorCode::zero)).maybe());
         <- Registers::setGpr(Gpr::rsp, frameTop(r));
-        <- Stack::fillSlots(false, Stack::stackSlot(64), List::map(λ w => Sem::pure(MoveSource::value(w)), words), Sem::pure(())).par(Sem::when(Regs::shadowActive(r), ControlFlow::storeShadow(r.ssp - bv(8, 64), r.rip))).void();
+        <- Stack::fillSlots(false, Stack::stackSlot(64), List::map(words, λ w => Sem::pure(MoveSource::value(w))), Sem::pure(())).par(Sem::when(Regs::shadowActive(r), ControlFlow::storeShadow(r.ssp - bv(8, 64), r.rip))).void();
         <- Stack::moveStack(bv(32, 64).neg());
         <- Sem::when(Regs::shadowActive(r), ControlFlow::addSsp(bv(8, 64).neg()));
         <- ControlFlow::setTracker(Tracker::waiting);

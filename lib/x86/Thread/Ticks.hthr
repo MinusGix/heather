@@ -18,7 +18,6 @@ import x86::Thread::Start;
 import x86::Thread::SystemCalls;
 import x86::Thread::Tree;
 import x86::Thread::View;
-import x86::Init::Basic::{ List::map };
 
 struct Ticks {
     number: Bits(64),
@@ -65,15 +64,15 @@ theorem Linux::Text::spans(
     { own: Rights }, { mem: Bytewise }, start: Linear, t: List<Byte>, n: ℕ,
     h: Linux::Text(own, mem, start, t),
     fits: n <= t.length(),
-): List::map(mem, start.span(n)) = t.take(n) {
+): List::map(start.span(n), mem) = t.take(n) {
     match n generalizing (start, t, h, fits) {
         0 => take_zero(t),
         n + 1 with (rest) => match t {
             [] => false_elim(by omega),
             [b, ..t] => {
-                have later: List::map(mem, Linear::span(start + bv(1, 64), n)) = t.take(n) :=
+                have later: List::map(Linear::span(start + bv(1, 64), n), mem) = t.take(n) :=
                     rest(start + bv(1, 64), t, h.snd, by omega);
-                map_eq(λ (x: Byte) => [x, ..List::map(mem, Linear::span(start + bv(1, 64), n))], _, _, h.fst.snd).trans(map_eq(Cons(b), _, _, later))
+                map_eq(λ (x: Byte) => [x, ..List::map(Linear::span(start + bv(1, 64), n), mem)], _, _, h.fst.snd).trans(map_eq(Cons(b), _, _, later))
             },
         },
     }

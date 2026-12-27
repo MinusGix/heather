@@ -42,7 +42,6 @@ import x86::Std::Fin;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Std::Option;
-import x86::Init::Basic::{ List::map };
 
 fn Schedule(n: ℕ) → Sort { (step: ℕ) → X86Machine(n) → List<Action(n)> }
 
@@ -115,7 +114,7 @@ namespace Interp {
             {
                 let tables :=
                     List::filter(held, λ y => y.fst.permissions.accessed && y.fst.result.table_opt().isSome() && y.fst.settled.isEmpty());
-                [lookUp(i, bv(0, 64), TranslateOracle::nested(j, TranslateOracle::noWalk)), ..List::map(λ y => lookUp(i, bv(0, 64), TranslateOracle::nested(j, TranslateOracle::cached(y.snd))), held)] ++ List::flatMap(
+                [lookUp(i, bv(0, 64), TranslateOracle::nested(j, TranslateOracle::noWalk)), ..List::map(held, λ y => lookUp(i, bv(0, 64), TranslateOracle::nested(j, TranslateOracle::cached(y.snd))))] ++ List::flatMap(
                     λ y => List::flatMap(
                         λ table => {
                             let e := entry(s.mem.view(Agent::processor(i)), y.fst.entry(table, x.address).headD(0));
@@ -150,7 +149,7 @@ namespace Interp {
             {
                 let tables :=
                     List::filter(held, λ y => y.fst.permissions.accessed && y.fst.result.table_opt().isSome());
-                List::map(λ y => lookUp(i, bv(0, 64), TranslateOracle::placed(TranslateOracle::cached(y.snd), 0)), held) ++ List::flatMap(
+                List::map(held, λ y => lookUp(i, bv(0, 64), TranslateOracle::placed(TranslateOracle::cached(y.snd), 0))) ++ List::flatMap(
                     λ y => List::flatMap(
                         λ table => List::flatMap(
                             λ x => List::flatMap(
@@ -215,11 +214,11 @@ namespace Interp {
     }
 
     fn receives({ n: ℕ }, s: X86Machine(n), i: Fin(n)) → List<Action(n)> {
-        List::map(λ x => Action::processor(i, ProcessorAction::receive(x.fst.snd), x.snd), List::filter(s.platform.inFlight.zipIdx(), λ x => beq(x.fst.fst, i)))
+        List::map(List::filter(s.platform.inFlight.zipIdx(), λ x => beq(x.fst.fst, i)), λ x => Action::processor(i, ProcessorAction::receive(x.fst.snd), x.snd))
     }
 
     fn shootdowns({ n: ℕ }, s: X86Machine(n), i: Fin(n), keepCode: Bool) → List<Action(n)> {
-        List::map(λ x => Action::shootdown(x.snd, keepCode), List::filter(s.platform.shootdowns.zipIdx(), λ x => beq(x.fst.target, i)))
+        List::map(List::filter(s.platform.shootdowns.zipIdx(), λ x => beq(x.fst.target, i)), λ x => Action::shootdown(x.snd, keepCode))
     }
 
     // One time in four take a shootdown, or drain a store that holds it up.
@@ -245,12 +244,12 @@ namespace Interp {
     fn events({ n: ℕ }, cfg: Config(n), s: X86Machine(n), i: Fin(n), value: ℕ) → List<AcceptOracle> {
         let rivals: List<Bits(8)> :=
             if cfg.profile.allows(Choice::earlierVectorFirst) { [rival(s, i, value)] } else { [] };
-        ([AcceptOracle::init, AcceptOracle::sipi, AcceptOracle::nmi, AcceptOracle::extInt] ++ List::map(AcceptOracle::earlier, rivals)) ++ [AcceptOracle::vector, AcceptOracle::user]
+        ([AcceptOracle::init, AcceptOracle::sipi, AcceptOracle::nmi, AcceptOracle::extInt] ++ List::map(rivals, AcceptOracle::earlier)) ++ [AcceptOracle::vector, AcceptOracle::user]
     }
 
     // What only a guest needs between instructions.
     fn tendGuest({ n: ℕ }, s: X86Machine(n), i: Fin(n)) → List<Action(n)> {
-        if ! s.processors.get(i).regs.virt.inGuest() { [] } else { [Action::processor(i, ProcessorAction::evictLinear(16), 0), Action::processor(i, ProcessorAction::evictNested(32), 0)] ++ List::map(λ x => interrupt(i, AcceptOracle::diverted(x)), Arrival::all) }
+        if ! s.processors.get(i).regs.virt.inGuest() { [] } else { [Action::processor(i, ProcessorAction::evictLinear(16), 0), Action::processor(i, ProcessorAction::evictNested(32), 0)] ++ List::map(Arrival::all, λ x => interrupt(i, AcceptOracle::diverted(x))) }
     }
 
     fn chooseTimer({ n: ℕ }, s: X86Machine(n), i: Fin(n), value: ℕ) → Action(n) {
@@ -263,7 +262,7 @@ namespace Interp {
         let work: List<Action(n)> := match s.processors.get(i).status {
             running(_, ask(q, _)) => respond(cfg, s, i, value, q),
             _ =>
-                (((makeRoom(s, i) ++ shootdownSometimes(s, i, value)) ++ List::map(interrupt(i), events(cfg, s, i, value))) ++ tendGuest(s, i)) ++ [Action::processor(i, ProcessorAction::execute(oracle(0, false)), 0)],
+                (((makeRoom(s, i) ++ shootdownSometimes(s, i, value)) ++ List::map(events(cfg, s, i, value), interrupt(i))) ++ tendGuest(s, i)) ++ [Action::processor(i, ProcessorAction::execute(oracle(0, false)), 0)],
         };
         (work ++ [Action::propagate(Agent::processor(i), 0), ..receives(s, i)]) ++ [if beq(value % 2, 0) { Action::tick(i) } else { chooseTimer(s, i, value) }]
     }
@@ -282,7 +281,7 @@ namespace Interp {
     fn leaseUses({ n: ℕ }, s: X86Machine(n), i: Fin(n), value: ℕ) → List<Action(n)> {
         List::flatMap(
             λ x => {
-                let now := List::map(λ a => (a, s.mem.view(Agent::processor(i)).get(a)), x.seen.loc());
+                let now := List::map(x.seen.loc(), λ a => (a, s.mem.view(Agent::processor(i)).get(a)));
                 {
                     let a := x.start + ((value / 256) % x.size);
                     {

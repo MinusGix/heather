@@ -13,7 +13,6 @@ import x86::State::Mxcsr;
 import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Tests::Observe;
-import x86::Init::Basic::{ List::map };
 
 // A register that was seen: its place in `Observe::view`, the bits of it that were not seen, and
 // its value, where those bits are 0.
@@ -42,7 +41,7 @@ namespace Partly {
     }
 
     fn compare(s: Scope, l: Loaded, kind: ℕ, looks: List<Look>, memory, unseen: List<Run>, e: End) → List<ℕ> {
-        (if beq(Observe::faultKind(e.stop), kind) { [] } else { [1000] }) ++ List::map(λ x => if beq(x.fst, x.snd.value) { [] } else { [x.snd.place] }, found(0, Observe::view(s, e.regs), looks)).flatten() ++ Observe::strayPages(l, List::foldl(unseen, λ pages x => Page::put(pages, x), e.pages), memory ++ unseen)
+        (if beq(Observe::faultKind(e.stop), kind) { [] } else { [1000] }) ++ List::map(found(0, Observe::view(s, e.regs), looks), λ x => if beq(x.fst, x.snd.value) { [] } else { [x.snd.place] }).flatten() ++ Observe::strayPages(l, List::foldl(unseen, λ pages x => Page::put(pages, x), e.pages), memory ++ unseen)
     }
 
     // As `Observe::differences`, for a recording that has only some registers and bytes. `kind` is the
@@ -61,7 +60,7 @@ namespace Partly {
     }
 
     fn seen(s: Scope, looks: List<Look>, memory: List<Run>, e: End) → List<ℕ> {
-        List::map(λ x => x.fst, found(0, Observe::view(s, e.regs), looks)) ++ List::map(λ x => Page::at(e.pages, x.at, x.length), memory)
+        List::map(found(0, Observe::view(s, e.regs), looks), λ x => x.fst) ++ List::map(memory, λ x => Page::at(e.pages, x.at, x.length))
     }
 
     // As `Observe::open`, for what was seen of the registers and for these runs of bytes.

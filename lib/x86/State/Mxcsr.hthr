@@ -10,7 +10,6 @@ import x86::Init::Basic;
 import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
-import x86::Init::Basic::{ List::map };
 
 inductive FloatException {
     invalid,
@@ -51,7 +50,7 @@ namespace FloatException {
 
 namespace FloatExceptions {
     fn toBits(s: FloatExceptions) → Bits(6) {
-        Bits::ofFlags(6, List::map(λ p => (p.snd, s.get(p.fst)), FloatException::positions))
+        Bits::ofFlags(6, List::map(FloatException::positions, λ p => (p.snd, s.get(p.fst))))
     }
 
     fn ofBits(x: Bits(6)) → FloatExceptions {

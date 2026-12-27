@@ -17,7 +17,6 @@ import x86::State::Regs;
 import x86::State::Tiles;
 import x86::Std::BitVec;
 import x86::Std::List;
-import x86::Init::Basic::{ List::map };
 
 inductive XsaveMsr {
     xss,
@@ -68,7 +67,7 @@ namespace XsaveMsr {
 
     // A tile that holds data while disabled is undefined once enabled again. SDM 1 19.2.
     fn setDisabled(v: Bits(64)) → Sem(Unit) {
-        <- Sem::when(! (<- Sem::regs).xfd.subsetOf(v), Sem::forM(forgetTile, List::map(λ i => TReg(number = Bits::ofNat(3, i)), List::range(8))));
+        <- Sem::when(! (<- Sem::regs).xfd.subsetOf(v), Sem::forM(forgetTile, List::map(List::range(8), λ i => TReg(number = Bits::ofNat(3, i)))));
         Sem::modifyRegs(λ r => r with { xfd = v })
     }
 

@@ -39,7 +39,6 @@ import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Syntax::Operand;
-import x86::Init::Basic::{ List::map };
 
 namespace Cr4 {
     // Bits above 10 exist only with a feature.
@@ -48,7 +47,7 @@ namespace Cr4 {
     }
 
     fn implemented(c: CpuModel) → Bits(64) {
-        bv(0x7FF, 64) | Bits::ofFlags(64, List::map(λ x => (x.fst, true), List::filter(optional, λ x => c.has(x.snd))))
+        bv(0x7FF, 64) | Bits::ofFlags(64, List::map(List::filter(optional, λ x => c.has(x.snd)), λ x => (x.fst, true)))
     }
 }
 

@@ -16,7 +16,6 @@ import x86::Std::List;
 import x86::Std::Nat;
 import x86::Syntax::General;
 import x86::Syntax::Simd;
-import x86::Init::Basic::{ List::map };
 
 namespace Sign {
     fn saturate(n: ℕ, v: Int, z: Sign) → Bits(n) {
@@ -236,7 +235,7 @@ namespace Packed {
 
     // Bit `i` is `bit i` for `i` below `count`, and zero above.
     fn gatherBits(m, count: ℕ, bit: ℕ → Bool) → Bits(m) {
-        Bits::ofFlags(m, List::map(λ i => (i, bit(i)), List::range(count)))
+        Bits::ofFlags(m, List::map(List::range(count), λ i => (i, bit(i))))
     }
 
     // The top bit of each lane.

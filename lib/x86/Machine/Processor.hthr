@@ -24,7 +24,6 @@ import x86::State::Translation;
 import x86::State::Virt;
 import x86::Std::BitVec;
 import x86::Std::List;
-import x86::Init::Basic::{ List::map };
 
 // What a processor begins.
 inductive EntryPoint {
@@ -235,7 +234,7 @@ namespace Processor {
     fn useLease(c: Processor, y: MemEvent) → Option<Processor> {
         match y {
             rmw(implicit_, [y]) => {
-                let virt := c.regs.virt with { leases = List::map(λ x => x.afterWrite(y), leases(c)) };
+                let virt := c.regs.virt with { leases = List::map(leases(c), λ x => x.afterWrite(y)) };
                 if leases(c).any(λ x => x.admits(y.addr)) { Some(c with { regs = c.regs with { virt = virt } }) } else { None }
             },
             load(bytes) =>

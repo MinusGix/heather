@@ -17,7 +17,6 @@ import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Std::Option;
-import x86::Init::Basic::{ List::map };
 
 inductive MsrAccess {
     readWrite,
@@ -74,7 +73,7 @@ namespace MsrRange {
 
     // Register `k` of each group of `size` registers.
     fn each(x: MsrRange, size, k: ℕ) → List<MsrRange> {
-        List::map(λ i => one(x.first + (size * i) + k), List::range(((x.last + 1) - x.first) / size))
+        List::map(List::range(((x.last + 1) - x.first) / size), λ i => one(x.first + (size * i) + k))
     }
 
     fn contains(x: MsrRange, index: ℕ) → Bool { ble(x.first, index) && ble(index, x.last) }

@@ -15,7 +15,6 @@ import x86::Std::BitVec;
 import x86::Syntax::General;
 import x86::Syntax::Instr;
 import x86::Syntax::Operand;
-import x86::Init::Basic::{ List::map };
 
 // `add rax, rcx`
 fn operation → Arithmetic {
@@ -23,7 +22,7 @@ fn operation → Arithmetic {
 }
 
 fn decoded(bytes: List<ℕ>) → Option<Instr> {
-    Encodable::decodeBytes(Portable::baseline(Mode::long64, []), List::map(λ x => bv(x, 8), bytes))
+    Encodable::decodeBytes(Portable::baseline(Mode::long64, []), List::map(bytes, λ x => bv(x, 8)))
 }
 
 theorem decodes: decoded([0x48, 0x01, 0xC8]) = Some(Instr::arithmetic(operation)) { Refl() }

@@ -86,7 +86,6 @@ import self::parts;
 import self::program;
 import self::entrances;
 import native::entrance;
-import std::data::list::core::{ List::map };
 
 namespace Native::Bytes {
     theorem by_part_all<A>(

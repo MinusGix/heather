@@ -28,7 +28,6 @@ import x86::Thread::Machine::Words;
 import x86::Thread::Shows;
 import x86::Thread::Tree;
 import x86::Thread::View;
-import x86::Init::Basic::{ List::map };
 
 theorem same_key<A>({ n: ℕ }, t: Table<Agent<Fin(n)>, A>, a: Agent<Fin(n)>, q: A): t.set(a, q).get(a) = q {
     eq_subst_l(λ (b: Bool) => (if b { q } else { t.get(a) }) = q, Agent::self(a), Refl())
@@ -40,7 +39,7 @@ namespace Holding {
         p: Profile, e: BufferEntry, older: List<BufferEntry>,
         ready: older.all(BufferEntry::passes(p, e)),
         s: Bytes,
-        held: Member<_>(s, List::map(BufferEntry::bytes, older)),
+        held: Member<_>(s, List::map(older, BufferEntry::bytes)),
     ): Address::overlap(e.bytes().loc(), s.loc()) = false {
         let w := Member::of_map(BufferEntry::bytes, older, held);
         have apart: Address::overlap(e.bytes().loc(), w.from.bytes().loc()) = false :=
@@ -69,7 +68,7 @@ namespace Holding {
 
     // What `j` sees at any address through a buffer over some contents.
     fn through(m: Contents, q: List<BufferEntry>, a: PAddr) → Byte {
-        List::foldl(List::map(BufferEntry::bytes, q), Address::byteAfter(a), m.get(a))
+        List::foldl(List::map(q, BufferEntry::bytes), Address::byteAfter(a), m.get(a))
     }
 
     // The own store reaches memory and leaves the buffer or stays in it. Either way `j` sees the same.
@@ -106,7 +105,7 @@ namespace Holding {
         ready: older.all(BufferEntry::passes(p, e)),
         a: PAddr,
     ): through(m.write(e.bytes()), older ++ newer, a) = through(m, older ++ [e, ..newer], a) {
-        let bytes := List::map(BufferEntry::bytes);
+        let bytes := λ (xs: List<BufferEntry>) => xs.map(BufferEntry::bytes);
         let e' := e.bytes();
         have start: m.write(e').get(a) = Address::byteAfter(a, m.get(a), e') := Bytes::written(m, e', a);
         have parts: (q: List<BufferEntry>) → bytes(older ++ q) = bytes(older) ++ bytes(q) :=
@@ -121,7 +120,7 @@ namespace Holding {
         ready: older.all(BufferEntry::passes(p, e)),
         a: PAddr,
     ): through(m.write(e.bytes()), older ++ [e, ..newer], a) = through(m, older ++ [e, ..newer], a) {
-        let bytes := List::map(BufferEntry::bytes);
+        let bytes := λ (xs: List<BufferEntry>) => xs.map(BufferEntry::bytes);
         let e' := e.bytes();
         have start: m.write(e').get(a) = Address::byteAfter(a, m.get(a), e') := Bytes::written(m, e', a);
         have parts: bytes(older ++ [e, ..newer]) = bytes(older) ++ [e', ..bytes(newer)] :=

@@ -24,7 +24,6 @@ import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Std::Option;
-import x86::Init::Basic::{ List::map };
 
 // Bytes read before the request for them.
 record EarlyRead {
@@ -70,7 +69,7 @@ namespace EarlyRead {
     }
 
     fn forward(x: EarlyRead, stored: Bytes) → EarlyRead {
-        x with { bytes = List::map(λ y => (y.fst, Address::byteAfter(y.fst, y.snd, stored)), x.bytes) }
+        x with { bytes = List::map(x.bytes, λ y => (y.fst, Address::byteAfter(y.fst, y.snd, stored))) }
     }
 }
 
@@ -79,12 +78,12 @@ namespace Bytes {
 
     // A byte that still holds what a walk wrote goes back to what the walk found.
     fn unmark(bytes: Bytes, missed: List<ByteUpdate>) → Bytes {
-        List::map(λ y => (y.fst, List::foldl(List::filter(missed, λ z => beq(z.addr, y.fst)), λ b z => if beq(b, z.new) { z.old } else { b }, y.snd)), bytes)
+        List::map(bytes, λ y => (y.fst, List::foldl(List::filter(missed, λ z => beq(z.addr, y.fst)), λ b z => if beq(b, z.new) { z.old } else { b }, y.snd)))
     }
 
     fn read(bytes: Bytes, code: Bool) → MemEvent {
         match code {
-            true => MemEvent::fetch(Bytes::loc(bytes.reverse()), Some(List::map(λ y => y.snd, bytes.reverse()))),
+            true => MemEvent::fetch(Bytes::loc(bytes.reverse()), Some(List::map(bytes.reverse(), λ y => y.snd))),
             false => MemEvent::load(bytes),
         }
     }
@@ -93,7 +92,7 @@ namespace Bytes {
 namespace Mmu {
     // Where bytes at `la` may be read.
     fn sources(m: Mmu, isRam: PAddr → Bool, r: Paging, la: Bits(64)) → List<Option<WalkPair> × PAddr> {
-        List::map(λ x => (Some(x.fst), x.snd), Mmu::targets(isRam, r, m, la)) ++ (if r.inGuest && isRam(la.toNat()) { [(None, la.toNat())] } else { [] })
+        List::map(Mmu::targets(isRam, r, m, la), λ x => (Some(x.fst), x.snd)) ++ (if r.inGuest && isRam(la.toNat()) { [(None, la.toNat())] } else { [] })
     }
 }
 
@@ -121,11 +120,11 @@ namespace ReadAhead {
     fn after(x: ReadAhead, r: Paging, marks: Bool, x': Req) → Option<ReadAhead> {
         match x' {
             translate(la, acc) =>
-                if marks { None } else { Some(x with { reads = List::map(λ y => y.claim(r, la, acc), x.reads) }) },
-            store(_, bytes) => Some(x.wrote(bytes.loc()) with { reads = List::map(λ y => y.forward(bytes), x.reads) }),
+                if marks { None } else { Some(x with { reads = List::map(x.reads, λ y => y.claim(r, la, acc)) }) },
+            store(_, bytes) => Some(x.wrote(bytes.loc()) with { reads = List::map(x.reads, λ y => y.forward(bytes)) }),
             rmw(lock, loc, _) => Some(x.wrote(loc).unread()),
             load([_, .._]) => Some(x.unread()),
-            virt(isRam(a)) => Some(x with { reads = List::map(λ y => y.claimControl(a), x.reads) }),
+            virt(isRam(a)) => Some(x with { reads = List::map(x.reads, λ y => y.claimControl(a)) }),
             readApic => Some(x),
             writeApic(_) => Some(x),
             platform(ipi(_)) => Some(x),
@@ -151,7 +150,7 @@ namespace ReadAhead {
 
     // The oldest bytes, if they may serve `loc`.
     fn oldest(x: ReadAhead, code: Bool, loc: Loc) → Option<List<Byte>> {
-        Option::map(Option::filter(λ y => x.changed() && y.claimed && beq(y.code, code) && beq(y.bytes.loc(), loc), x.reads.get_opt(0)), λ y => List::map(λ z => z.snd, y.bytes))
+        Option::map(Option::filter(λ y => x.changed() && y.claimed && beq(y.code, code) && beq(y.bytes.loc(), loc), x.reads.get_opt(0)), λ y => List::map(y.bytes, λ z => z.snd))
     }
 
     // The answer, and the access that it replaces. A fetch lists its last byte first.

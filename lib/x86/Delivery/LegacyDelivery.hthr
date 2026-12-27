@@ -26,7 +26,6 @@ import x86::State::Segment;
 import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
-import x86::Init::Basic::{ List::map };
 
 namespace Delivery {
     // Virtual-8086 code is left only for level 0, but the stack of another level may fault first.
@@ -72,7 +71,7 @@ namespace Delivery {
         <- Delivery::startHandler(gate);
         <- Sem::when(bne(cpl, r.cpl), Tss::switchStack(e.setsExt()));
         let stack := (<- Sem::regs).ss.selector;
-        <- Delivery::saveFrames(e, frame.interrupted(r), size, Sem::pure(None), Gate::pushGateFrame(e.faultCode(if beq(cpl, r.cpl) { ErrorIndex::none } else { ErrorIndex::segment(stack) }), 0, List::map(λ w => Sem::pure(MoveSource::value(Bits::zext(size.bits(), w))), (data ++ outer) ++ inner), gate.target));
+        <- Delivery::saveFrames(e, frame.interrupted(r), size, Sem::pure(None), Gate::pushGateFrame(e.faultCode(if beq(cpl, r.cpl) { ErrorIndex::none } else { ErrorIndex::segment(stack) }), 0, List::map((data ++ outer) ++ inner, λ w => Sem::pure(MoveSource::value(Bits::zext(size.bits(), w)))), gate.target));
         Sem::forM(clearSegment, leftBehind(r))
     }
 
@@ -97,7 +96,7 @@ namespace Delivery {
     fn enter8086(frame: ReturnFrame, entry: Sem(Bits(32))) → Sem(Unit) {
         let words: List<Bits(16)> := [frame.rflags.slice(0, 16), frame.cs.toBits(), frame.rip.slice(0, 16)];
         let early <- entry;
-        <- Stack::pushAll(List::map(λ w => Sem::pure(MoveSource::value(w)), words), Stack::checkTarget(Bits::zext(64, early.slice(0, 16))));
+        <- Stack::pushAll(List::map(words, λ w => Sem::pure(MoveSource::value(w))), Stack::checkTarget(Bits::zext(64, early.slice(0, 16))));
         let handler <- if (<- Sem::shows(Choice::systemChecksReorder)) { entry } else { Sem::pure(early) };
         SegmentLoad::jumpReal(Selector::ofBits(handler.slice(16, 16)), Bits::zext(64, handler.slice(0, 16)))
     }

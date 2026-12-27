@@ -10,7 +10,6 @@ import x86::Init::Basic;
 import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
-import x86::Init::Basic::{ List::map };
 
 fn PAddr → Sort { ℕ }
 
@@ -46,21 +45,21 @@ namespace Address {
 }
 
 namespace Loc {
-    fn place({ n: ℕ }, loc: Loc, v: Bits(n)) → Bytes { List::map(λ x => (x.fst, v.lane(8, x.snd)), loc.zipIdx()) }
+    fn place({ n: ℕ }, loc: Loc, v: Bits(n)) → Bytes { List::map(loc.zipIdx(), λ x => (x.fst, v.lane(8, x.snd))) }
 
     fn change({ n: ℕ }, loc: Loc, old, new: Bits(n)) → List<ByteUpdate> {
-        List::map(λ x => ByteUpdate(addr = x.fst, old = old.lane(8, x.snd), new = new.lane(8, x.snd)), loc.zipIdx())
+        List::map(loc.zipIdx(), λ x => ByteUpdate(addr = x.fst, old = old.lane(8, x.snd), new = new.lane(8, x.snd)))
     }
 }
 
 namespace Bytes {
-    fn loc(bytes: Bytes) → Loc { List::map(λ x => x.fst, bytes) }
+    fn loc(bytes: Bytes) → Loc { List::map(bytes, λ x => x.fst) }
 }
 
 namespace Address {
-    fn oldBytes(changes: List<ByteUpdate>) → Bytes { List::map(λ c => (c.addr, c.old), changes) }
+    fn oldBytes(changes: List<ByteUpdate>) → Bytes { List::map(changes, λ c => (c.addr, c.old)) }
 
-    fn newBytes(changes: List<ByteUpdate>) → Bytes { List::map(λ c => (c.addr, c.new), changes) }
+    fn newBytes(changes: List<ByteUpdate>) → Bytes { List::map(changes, λ c => (c.addr, c.new)) }
 
     // The byte at `a` after writing `bytes` over `b`.
     fn byteAfter(a: PAddr, b: Byte, bytes: Bytes) → Byte {
@@ -73,7 +72,7 @@ namespace Contents {
 
     fn write(t: Contents, bytes: Bytes) → Contents { List::foldl(bytes, λ t x => t.set(x.fst, x.snd), t) }
 
-    fn read(t: Contents, n: ℕ, loc: Loc) → Bits(n) { Bits::ofBytes(n, List::map(t.get(), loc)) }
+    fn read(t: Contents, n: ℕ, loc: Loc) → Bits(n) { Bits::ofBytes(n, List::map(loc, t.get())) }
 }
 
 namespace Address {

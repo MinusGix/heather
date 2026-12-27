@@ -24,7 +24,6 @@ import x86::Std::List;
 import x86::Std::Nat;
 import x86::Syntax::Operand;
 import x86::Syntax::X87Instr;
-import x86::Init::Basic::{ List::map };
 
 namespace X87Layout {
     fn bits(x: X87Layout) → ℕ {
@@ -84,7 +83,7 @@ namespace Environment {
     fn x87Fields(layout: X87Layout, registers: ℕ, a: Address, kind: AccessKind) → Sem(List<XsaveField>) {
         <- Access::linearAligned(a.seg, (<- ReadWrite::effectiveAddress(a)), layout.bits() / 8, kind).void();
         <- Sem::whenShownIf(Choice::x87AreaAlignmentChecked, bne(registers, 0) && Access::checksAlignment((<- Sem::regs)), Fault::alignmentFault);
-        Sem::pure((layout.words() ++ (<- pointerFields(layout))) ++ List::map(λ i => XsaveField::stack(i) with { offset = layout.bytes(i), bytes = 10 }, List::range(registers)))
+        Sem::pure((layout.words() ++ (<- pointerFields(layout))) ++ List::map(List::range(registers), λ i => XsaveField::stack(i) with { offset = layout.bytes(i), bytes = 10 }))
     }
 
     fn touchX87(layout: X87Layout, registers: ℕ, a: Address, kind: AccessKind) → Sem(Unit) {

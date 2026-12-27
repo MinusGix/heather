@@ -21,7 +21,6 @@ import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Virt::Common;
-import x86::Init::Basic::{ List::map };
 
 namespace Virt {
     fn misusedIf(b: Bool) → Sem(Unit) { Sem::when(b, Sem::stuck(Unmodelled::controlBlock)) }
@@ -90,6 +89,6 @@ namespace Virt {
     }
 
     fn anyMapBit(map: Bits(64), bits: List<ℕ>) → Sem(Bool) {
-        Sem::pure((<- Sem::parAll(List::map(mapBit(map), bits))).any(λ x => x))
+        Sem::pure((<- Sem::parAll(List::map(bits, mapBit(map)))).any(λ x => x))
     }
 }

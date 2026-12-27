@@ -20,7 +20,6 @@ import x86::Thread::Tree;
 import x86::Thread::VecRecipe;
 import x86::Thread::WideMemory;
 import std::data::list::pointwise;
-import x86::Init::Basic::{ List::map };
 
 namespace BigEndian {
     // Something that a computation can find out for each number below `n`.
@@ -138,7 +137,7 @@ namespace BigEndian {
 
     // # Bytes in memory
 
-    fn bytes(m: Bytewise, la: Linear, n: ℕ) → List<Byte> { List::map(m, la.span(n)) }
+    fn bytes(m: Bytewise, la: Linear, n: ℕ) → List<Byte> { List::map(la.span(n), m) }
 
     theorem len_bytes(m: Bytewise, la: Linear, n: ℕ): bytes(m, la, n).len() = n {
         match n generalizing (la) {

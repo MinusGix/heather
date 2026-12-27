@@ -23,7 +23,6 @@ import x86::Thread::Follows;
 import x86::Thread::Operands;
 import x86::Thread::Tree;
 import x86::Thread::View::{ View };
-import x86::Init::Basic::{ List::map };
 
 fn Flag::index(x: Flag) → ℕ {
     match x {
@@ -183,7 +182,7 @@ namespace Follows {
             true => any_flags(cx := cx, b := b, xs)(v)(p, s, m, w, same, clean, met),
             false => {
                 let own :=
-                    Flags::ofBits(cx.env.cpu.result(f, 64, [cx.env.start.flags.toBits().toNat(), n, ..List::map(Bits::toNat, operands)]));
+                    Flags::ofBits(cx.env.cpu.result(f, 64, [cx.env.start.flags.toBits().toNat(), n, ..List::map(operands, Bits::toNat)]));
                 picked(cx := cx, a := b, b := b, v, Sem::forM(λ x => Registers::setFlag(x, own.get(x)), xs), λ _ => Act::setFlags(Act::undefined(own, xs)), λ u => Act::setFlags(Act::undefined(u.flags, xs)), λ u => Undefined(flags = own, free = false), λ u => covers(Act::setFlags(Act::undefined(own, xs))(v), Act::setFlags(Act::undefined(own, xs))(v), Refl(), Refl(), λ met => met), own_flags(cx := cx, b := b, own, xs)(v))(p, s, m, w, same, clean, met)
             },
         }

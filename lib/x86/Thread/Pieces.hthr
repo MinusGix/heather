@@ -24,7 +24,6 @@ import x86::Thread::Bytes;
 import x86::Thread::Machine::Lists;
 import x86::Thread::Quiet;
 import x86::Thread::Tree;
-import x86::Init::Basic::{ List::map };
 
 namespace Linear {
     // The `n` addresses from `la` on.
@@ -49,7 +48,7 @@ namespace Linear {
 
     theorem plus_zero(la: Linear): la + bv(0, 64) = la { BitVec::add_zero(la) }
 
-    theorem span_length<A>(f: Linear → A, la: Linear, n: ℕ): List::map(f, la.span(n)).length() = n {
+    theorem span_length<A>(f: Linear → A, la: Linear, n: ℕ): List::map(la.span(n), f).length() = n {
         match n {
             0 => Refl(),
             k + 1 => map_eq(λ (x: ℕ) => Succ(x), _, _, span_length(f, la + bv(1, 64), k)),
@@ -57,7 +56,7 @@ namespace Linear {
     }
 
     theorem span_get<A>(f: Linear → A, d: A, la: Linear, n, j: ℕ, h: Lt(j, n)):
-        List::map(f, la.span(n)).getD(j, d) = f(la + bv(j, 64))
+        List::map(la.span(n), f).getD(j, d) = f(la + bv(j, 64))
     {
         match n {
             0 => false_elim(no_index(j, h)),
@@ -74,7 +73,7 @@ fn Parts(place: Placement, la: Linear, k, e: ℕ, gs: List<ℕ × Loc>) → Sort
     match gs generalizing (k) {
         [] => k = e,
         [g, ..rest] =>
-            (g.fst = k) × Sigma(λ (len: ℕ) => (g.snd = List::map(place, Linear::span(la + bv(k, 64), len))) × Sigma(λ (next: ℕ) => (next = k + len) × Parts(place, la, next, e, rest))),
+            (g.fst = k) × Sigma(λ (len: ℕ) => (g.snd = List::map(Linear::span(la + bv(k, 64), len), place)) × Sigma(λ (next: ℕ) => (next = k + len) × Parts(place, la, next, e, rest))),
     }
 }
 
@@ -88,19 +87,19 @@ namespace Parts {
             [g, ..rest] => match alone {
                 true => (Refl(), (1, (Refl(), (k + 1, (Refl(), h))))),
                 false =>
-                    (Refl(), (Succ(h.snd.fst), (map_eq(λ (x: Loc) => [place(la + bv(k, 64)), ..x], _, _, Eq::trans(h.snd.snd.fst, map_eq(λ (a: Linear) => List::map(place, a.span(h.snd.fst)), _, _, Linear::step_back(la, k)))), (h.snd.snd.snd.fst, (longer(k, h.snd.fst, _, h.snd.snd.snd.snd.fst), h.snd.snd.snd.snd.snd))))),
+                    (Refl(), (Succ(h.snd.fst), (map_eq(λ (x: Loc) => [place(la + bv(k, 64)), ..x], _, _, Eq::trans(h.snd.snd.fst, map_eq(λ (a: Linear) => List::map(a.span(h.snd.fst), place), _, _, Linear::step_back(la, k)))), (h.snd.snd.snd.fst, (longer(k, h.snd.fst, _, h.snd.snd.snd.snd.fst), h.snd.snd.snd.snd.snd))))),
             },
         }
     }
 
     theorem groups(place: Placement, la: Linear, starts: ℕ → Bool, k, j: ℕ):
-        Parts(place, la, k, k + j, Physical::groups(starts, k, List::map(place, Linear::span(la + bv(k, 64), j))))
+        Parts(place, la, k, k + j, Physical::groups(starts, k, List::map(Linear::span(la + bv(k, 64), j), place)))
     {
         match j {
             0 => end_here(k).symm,
             i + 1 => {
-                have rest: Parts(place, la, k + 1, k + Succ(i), Physical::groups(starts, k + 1, List::map(place, Linear::span((la + bv(k, 64)) + bv(1, 64), i)))) :=
-                    eq_subst_r(λ (a: Linear) => Parts(place, la, k + 1, k + Succ(i), Physical::groups(starts, k + 1, List::map(place, a.span(i)))), Linear::step_back(la, k), eq_subst_r(λ (e: ℕ) => Parts(place, la, k + 1, e, Physical::groups(starts, k + 1, List::map(place, Linear::span(la + bv(k + 1, 64), i)))), later_start(k, i), groups(place, la, starts, k + 1, i)));
+                have rest: Parts(place, la, k + 1, k + Succ(i), Physical::groups(starts, k + 1, List::map(Linear::span((la + bv(k, 64)) + bv(1, 64), i), place))) :=
+                    eq_subst_r(λ (a: Linear) => Parts(place, la, k + 1, k + Succ(i), Physical::groups(starts, k + 1, List::map(a.span(i), place))), Linear::step_back(la, k), eq_subst_r(λ (e: ℕ) => Parts(place, la, k + 1, e, Physical::groups(starts, k + 1, List::map(Linear::span(la + bv(k + 1, 64), i), place))), later_start(k, i), groups(place, la, starts, k + 1, i)));
                 join(place, la, k, k + Succ(i), starts(k + 1), _, rest)
             },
         }
@@ -109,7 +108,7 @@ namespace Parts {
 
 // The piece holds the bytes from its offset on of the operand at `la`, which has `n` bytes.
 record Slice(place: Placement, la: Linear, n: ℕ, p: Piece) {
-    loc: p.loc = List::map(place, Linear::span(la + bv(p.offset, 64), p.loc.length())),
+    loc: p.loc = List::map(Linear::span(la + bv(p.offset, 64), p.loc.length()), place),
     fits: Le(p.offset + p.loc.length(), n),
 }
 
@@ -138,13 +137,13 @@ namespace Parts {
     theorem slice(
         place: Placement, la: Linear, k, e, len: ℕ, g: ℕ × Loc,
         first: g.fst = k,
-        loc: g.snd = List::map(place, Linear::span(la + bv(k, 64), len)),
+        loc: g.snd = List::map(Linear::span(la + bv(k, 64), len), place),
         fits: Le(k + len, e),
     ): Slice(place, la, e, Piece::of(g)) {
         have size: g.snd.length() = len :=
             map_eq(λ (x: Loc) => x.length(), _, _, loc).trans(Linear::span_length(place, la + bv(k, 64), len));
-        have at: g.snd = List::map(place, Linear::span(la + bv(g.fst, 64), g.snd.length())) :=
-            loc.trans(map_eq(λ (x: ℕ) => List::map(place, Linear::span(la + bv(k, 64), x)), len, g.snd.length(), size).trans(map_eq(λ (x: ℕ) => List::map(place, Linear::span(la + bv(x, 64), g.snd.length())), k, g.fst, first)));
+        have at: g.snd = List::map(Linear::span(la + bv(g.fst, 64), g.snd.length()), place) :=
+            loc.trans(map_eq(λ (x: ℕ) => List::map(Linear::span(la + bv(k, 64), x), place), len, g.snd.length(), size).trans(map_eq(λ (x: ℕ) => List::map(Linear::span(la + bv(x, 64), g.snd.length()), place), k, g.fst, first)));
         Slice(loc = at, fits = eq_subst_r(λ (x: ℕ) => Le(x + g.snd.length(), e), first, eq_subst_r(λ (x: ℕ) => Le(k + x, e), size, fits)))
     }
 
@@ -152,7 +151,7 @@ namespace Parts {
         place: Placement, la: Linear, k, e: ℕ, gs: List<ℕ × Loc>,
         h: Parts(place, la, k, e, gs),
         p: Piece,
-        i: Member<_>(p, List::map(Piece::of, gs)),
+        i: Member<_>(p, List::map(gs, Piece::of)),
     ): Slice(place, la, e, p) {
         match gs {
             [] => Member::none(i),
@@ -170,7 +169,7 @@ namespace Parts {
         j: ℕ,
         low: Le(k, j),
         high: Lt(j, e),
-    ): Piece::In(List::map(Piece::of, gs), j) {
+    ): Piece::In(List::map(gs, Piece::of), j) {
         match gs {
             [] => false_elim(lt_irrefl(j, lt_of_lt_of_le(j, e, j, high, le_cast(k, e, j, j, h, Refl(), low)))),
             [g, ..rest] => {
@@ -178,11 +177,11 @@ namespace Parts {
                     map_eq(λ (x: Loc) => x.length(), _, _, h.snd.snd.fst).trans(Linear::span_length(place, la + bv(k, 64), h.snd.fst));
                 match lt_or_ge(sub(j, k), h.snd.fst) {
                     Inl(d) =>
-                        (Piece::of(g), (Member::head(List::map(Piece::of, rest)), (sub(j, k), (map_eq(λ (x: ℕ) => x + sub(j, k), _, _, h.fst).trans(split_at(k, j, low)), eq_subst_r(λ (l: ℕ) => Lt(sub(j, k), l), size, d))))),
+                        (Piece::of(g), (Member::head(List::map(rest, Piece::of)), (sub(j, k), (map_eq(λ (x: ℕ) => x + sub(j, k), _, _, h.fst).trans(split_at(k, j, low)), eq_subst_r(λ (l: ℕ) => Lt(sub(j, k), l), size, d))))),
                     Inr(d) => {
-                        have r: Piece::In(List::map(Piece::of, rest), j) :=
+                        have r: Piece::In(List::map(rest, Piece::of), j) :=
                             all(place, la, h.snd.snd.snd.fst, e, rest, h.snd.snd.snd.snd.snd, j, next_or_here(k, h.snd.fst, _, j, h.snd.snd.snd.snd.fst, sub(j, k), split_at(k, j, low), d), high);
-                        (r.fst, (Member::tail(Piece::of(g), List::map(Piece::of, rest), r.snd.fst), r.snd.snd))
+                        (r.fst, (Member::tail(Piece::of(g), List::map(rest, Piece::of), r.snd.fst), r.snd.snd))
                     },
                 }
             },
@@ -192,25 +191,25 @@ namespace Parts {
 
 namespace Cover {
     theorem of_cut(place: Placement, la: Linear, n: ℕ, starts: ℕ → Bool):
-        Cover(place, la, n, Physical::cut(starts, Piece(offset = 0, loc = List::map(place, la.span(n)))))
+        Cover(place, la, n, Physical::cut(starts, Piece(offset = 0, loc = List::map(la.span(n), place))))
     {
-        have parts: Parts(place, la, 0, n, Physical::groups(λ k => starts(k - 0), 0, List::map(place, la.span(n)))) :=
-            eq_subst_r(λ (a: Linear) => Parts(place, la, 0, n, Physical::groups(λ k => starts(k - 0), 0, List::map(place, a.span(n)))), Linear::plus_zero(la), Parts::groups(place, la, λ k => starts(k - 0), 0, n));
+        have parts: Parts(place, la, 0, n, Physical::groups(λ k => starts(k - 0), 0, List::map(la.span(n), place))) :=
+            eq_subst_r(λ (a: Linear) => Parts(place, la, 0, n, Physical::groups(λ k => starts(k - 0), 0, List::map(a.span(n), place))), Linear::plus_zero(la), Parts::groups(place, la, λ k => starts(k - 0), 0, n));
         Cover(each = λ p i => Parts::each(place, la, 0, n, _, parts, p, i), all = λ j h => Parts::all(place, la, 0, n, _, parts, j, nonneg(j), h))
     }
 
     theorem whole(place: Placement, la: Linear, n: ℕ):
-        Cover(place, la, n, [Piece(offset = 0, loc = List::map(place, la.span(n)))])
+        Cover(place, la, n, [Piece(offset = 0, loc = List::map(la.span(n), place))])
     {
-        have size: List::map(place, la.span(n)).length() = n := Linear::span_length(place, la, n);
-        have one: Slice(place, la, n, Piece(offset = 0, loc = List::map(place, la.span(n)))) :=
-            Slice(loc = map_eq(λ (a: Linear) => List::map(place, a.span(n)), la, la + bv(0, 64), Linear::plus_zero(la)).trans(map_eq(λ (x: ℕ) => List::map(place, Linear::span(la + bv(0, 64), x)), n, _, size.symm)), fits = at_most_same(_, _, size));
+        have size: List::map(la.span(n), place).length() = n := Linear::span_length(place, la, n);
+        have one: Slice(place, la, n, Piece(offset = 0, loc = List::map(la.span(n), place))) :=
+            Slice(loc = map_eq(λ (a: Linear) => List::map(a.span(n), place), la, la + bv(0, 64), Linear::plus_zero(la)).trans(map_eq(λ (x: ℕ) => List::map(Linear::span(la + bv(0, 64), x), place), n, _, size.symm)), fits = at_most_same(_, _, size));
         Cover(
             each = λ p i => match Member::cases(i) {
                 Inl(s) => eq_subst_r(λ (q: Piece) => Slice(place, la, n, q), s, one),
                 Inr(i) => Member::none(i),
             },
-            all = λ j h => (Piece(offset = 0, loc = List::map(place, la.span(n))), (Member::head([]), (j, (Refl(), eq_subst_r(λ (l: ℕ) => Lt(j, l), size, h))))),
+            all = λ j h => (Piece(offset = 0, loc = List::map(la.span(n), place)), (Member::head([]), (j, (Refl(), eq_subst_r(λ (l: ℕ) => Lt(j, l), size, h))))),
         )
     }
 
@@ -226,23 +225,23 @@ namespace Cover {
     }
 }
 
-theorem member_map<A, B>(f: A → B, x: A, xs: List<A>, h: Member<_>(x, xs)): Member<_>(f(x), List::map(f, xs)) {
+theorem member_map<A, B>(f: A → B, x: A, xs: List<A>, h: Member<_>(x, xs)): Member<_>(f(x), List::map(xs, f)) {
     match xs {
         [] => Member::none(h),
         [y, ..rest] => match Member::cases(h) {
-            Inl(e) => Member::here(List::map(f, rest), map_eq(f, x, y, e)),
-            Inr(h) => Member::tail(f(y), List::map(f, rest), member_map(f, x, rest, h)),
+            Inl(e) => Member::here(List::map(rest, f), map_eq(f, x, y, e)),
+            Inr(h) => Member::tail(f(y), List::map(rest, f), member_map(f, x, rest, h)),
         },
     }
 }
 
 namespace Bytewise {
     // The word of `n` bytes and `w` bits at `la`.
-    fn word(m: Bytewise, w, n: ℕ, la: Linear) → Bits(w) { Bits::ofBytes(w, List::map(m, la.span(n))) }
+    fn word(m: Bytewise, w, n: ℕ, la: Linear) → Bits(w) { Bits::ofBytes(w, List::map(la.span(n), m)) }
 
     // What the load of one piece adds to the result.
     fn part(m: Bytewise, w: ℕ, la: Linear, p: Piece) → Bits(w) {
-        Bits::placed(w, List::map(m, Linear::span(la + bv(p.offset, 64), p.loc.length())), p.offset, p.loc.length())
+        Bits::placed(w, List::map(Linear::span(la + bv(p.offset, 64), p.loc.length()), m), p.offset, p.loc.length())
     }
 
     theorem part_in(
@@ -251,7 +250,7 @@ namespace Bytewise {
         fits: Lt(8 * (p.offset + d) + b, w),
         g: Lt(d, p.loc.length()),
     ): m.part(w, la, p).bit(8 * (p.offset + d) + b) = m(la + bv(p.offset + d, 64)).bit(b) {
-        Bits::placed_in(w, List::map(m, Linear::span(la + bv(p.offset, 64), p.loc.length())), p.offset, p.loc.length(), d, b, h, fits, g).trans(map_eq(λ (x: Byte) => x.bit(b), _, _, Linear::span_get(m, bv(0, 8), la + bv(p.offset, 64), p.loc.length(), d, g).trans(map_eq(m, _, _, Linear::plus_plus(la, p.offset, d)))))
+        Bits::placed_in(w, List::map(Linear::span(la + bv(p.offset, 64), p.loc.length()), m), p.offset, p.loc.length(), d, b, h, fits, g).trans(map_eq(λ (x: Byte) => x.bit(b), _, _, Linear::span_get(m, bv(0, 8), la + bv(p.offset, 64), p.loc.length(), d, g).trans(map_eq(m, _, _, Linear::plus_plus(la, p.offset, d)))))
     }
 
     // A piece has only bits of the whole word.
@@ -263,7 +262,7 @@ namespace Bytewise {
     ): m(la + bv(j, 64)).bit(b) {
         match lt_or_ge(j, p.offset) {
             Inl(g) =>
-                impossible_tf(Eq::trans(on, Bits::placed_below(w, List::map(m, Linear::span(la + bv(p.offset, 64), p.loc.length())), p.offset, p.loc.length(), j, b, h, fits, g))),
+                impossible_tf(Eq::trans(on, Bits::placed_below(w, List::map(Linear::span(la + bv(p.offset, 64), p.loc.length()), m), p.offset, p.loc.length(), j, b, h, fits, g))),
             Inr(g) => {
                 have at: p.offset + sub(j, p.offset) = j := split_at(p.offset, j, g);
                 have fits': Lt(8 * (p.offset + sub(j, p.offset)) + b, w) :=
@@ -274,7 +273,7 @@ namespace Bytewise {
                     Inl(d) =>
                         eq_subst_r(λ (i: ℕ) => m(la + bv(i, 64)).bit(b), at, Eq::trans(part_in(m, w, la, p, sub(j, p.offset), b, h, fits', d), on')),
                     Inr(d) =>
-                        impossible_tf(Eq::trans(on', Bits::placed_above(w, List::map(m, Linear::span(la + bv(p.offset, 64), p.loc.length())), p.offset, p.loc.length(), sub(j, p.offset), b, fits', d))),
+                        impossible_tf(Eq::trans(on', Bits::placed_above(w, List::map(Linear::span(la + bv(p.offset, 64), p.loc.length()), m), p.offset, p.loc.length(), sub(j, p.offset), b, fits', d))),
                 }
             },
         }
@@ -286,18 +285,18 @@ namespace Bytewise {
         wide: w = 8 * n,
         ps: List<Piece>,
         h: Cover(place, la, n, ps),
-    ): List::foldl(List::map(m.part(w, la), ps), λ a b => a | b, bv(0, w)) = m.word(w, n, la) {
+    ): List::foldl(List::map(ps, m.part(w, la)), λ a b => a | b, bv(0, w)) = m.word(w, n, la) {
         BitVec::ext_bit_at(w, _, m.word(w, n, la), λ i lt => {
             let c := in_byte(i);
             have fits: Lt(8 * c.byte + c.bit, w) := eq_subst_r(λ (i: ℕ) => Lt(i, w), c.is, lt);
             have inside: Lt(c.byte, n) :=
                 byte_in(c.byte, c.bit, n, eq_subst_r(λ (x: ℕ) => Lt(8 * c.byte + c.bit, x), wide, fits));
             have whole: m.word(w, n, la).bit(8 * c.byte + c.bit) = m(la + bv(c.byte, 64)).bit(c.bit) :=
-                Bits::ofBytes_bit(w, List::map(m, la.span(n)), c.byte, c.bit, c.small, fits).trans(map_eq(λ (x: Byte) => x.bit(c.bit), _, _, Linear::span_get(m, bv(0, 8), la, n, c.byte, inside)));
-            have union: Bits::bit(List::foldl(List::map(m.part(w, la), ps), λ a b => a | b, bv(0, w)), 8 * c.byte + c.bit) = m(la + bv(c.byte, 64)).bit(c.bit) := Bits::union_bit(
+                Bits::ofBytes_bit(w, List::map(la.span(n), m), c.byte, c.bit, c.small, fits).trans(map_eq(λ (x: Byte) => x.bit(c.bit), _, _, Linear::span_get(m, bv(0, 8), la, n, c.byte, inside)));
+            have union: Bits::bit(List::foldl(List::map(ps, m.part(w, la)), λ a b => a | b, bv(0, w)), 8 * c.byte + c.bit) = m(la + bv(c.byte, 64)).bit(c.bit) := Bits::union_bit(
                 8 * c.byte + c.bit,
                 m(la + bv(c.byte, 64)).bit(c.bit),
-                List::map(m.part(w, la), ps),
+                List::map(ps, m.part(w, la)),
                 bv(0, w),
                 λ z => impossible_ft(Eq::trans(BitVec::bit_at_ofNat_zero(w, 8 * c.byte + c.bit), z)),
                 λ x i on => {
@@ -316,7 +315,7 @@ namespace Bytewise {
                     Inr((m.part(w, la, p), (member_map(m.part(w, la), p, ps, r.snd.fst), here')))
                 },
             );
-            eq_subst_r(λ (i: ℕ) => List::foldl(List::map(m.part(w, la), ps), λ a b => a | b, bv(0, w)).bit_at(i) = m.word(w, n, la).bit_at(i), c.is, Eq::trans(union, whole))
+            eq_subst_r(λ (i: ℕ) => List::foldl(List::map(ps, m.part(w, la)), λ a b => a | b, bv(0, w)).bit_at(i) = m.word(w, n, la).bit_at(i), c.is, Eq::trans(union, whole))
         })
     }
 }

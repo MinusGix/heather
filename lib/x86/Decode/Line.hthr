@@ -18,7 +18,6 @@ import x86::Std::List;
 import x86::Std::Nat;
 import x86::Syntax::Instr;
 import x86::Syntax::Operand;
-import x86::Init::Basic::{ List::map };
 
 inductive WBit {
     wig,
@@ -136,7 +135,7 @@ namespace When {
             memory => { DecodeM::pure(! (<- DecodeM::isRegister)) },
             only64 => DecodeM::in64BitMode,
             not64 => { DecodeM::pure(! (<- DecodeM::in64BitMode)) },
-            lengthIn(lengths) => { DecodeM::pure(List::map(Length::code, lengths).contains((<- DecodeM::lengthCode))) },
+            lengthIn(lengths) => { DecodeM::pure(List::map(lengths, Length::code).contains((<- DecodeM::lengthCode))) },
             has(f) => DecodeM::has(f),
             hasUnless512(f) => { DecodeM::pure(beq((<- DecodeM::lengthCode), 2) || (<- DecodeM::has(f))) },
             avx10v2 => { DecodeM::pure(ble(2, (<- DecodeM::dialect).cpu.avx10Version())) },
@@ -167,7 +166,7 @@ record Line {
 
 namespace Line {
     fn given(conditions: List<When>, l: Line) → Line {
-        l with { variants = List::map(λ (v: Variant) => v with { conditions = conditions ++ v.conditions }, l.variants) }
+        l with { variants = List::map(l.variants, λ (v: Variant) => v with { conditions = conditions ++ v.conditions }) }
     }
 
     // A line that only some processors accept, or that the manuals leave open.
@@ -217,7 +216,7 @@ namespace Line {
     fn vector(p: MandatoryPrefix, code: ℕ) → List<Encodings> → DecodeM(Instr) → Line { vectors(p, code, 1) }
 
     fn variant(e: Encoding, lengths: List<Length>, needs: List<Feature>, bit: WBit, t: TupleType) → Encodings {
-        λ p => [Variant(encoding = e, conditions = [When::mandatory(p), When::w(bit), When::lengthIn(lengths)] ++ List::map(When::has, needs), tuple = t)]
+        λ p => [Variant(encoding = e, conditions = [When::mandatory(p), When::w(bit), When::lengthIn(lengths)] ++ List::map(needs, When::has), tuple = t)]
     }
 
     fn sse(needs: List<Feature>) → Encodings {
@@ -246,7 +245,7 @@ namespace Line {
     fn vexInt(bit: WBit) → Encodings { λ p => vex128([Feature::avx], bit, p) ++ vex256([Feature::avx2], bit, p) }
 
     fn needing(c: When, e: Encodings) → Encodings {
-        λ p => List::map(λ (v: Variant) => v with { conditions = v.conditions ++ [c] }, e(p))
+        λ p => List::map(e(p), λ (v: Variant) => v with { conditions = v.conditions ++ [c] })
     }
 
     // A VEX instruction that APX also encodes with EVEX.

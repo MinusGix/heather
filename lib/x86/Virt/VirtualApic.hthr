@@ -14,7 +14,6 @@ import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Virt::ControlMemory;
-import x86::Init::Basic::{ List::map };
 
 // The address of the page. Registers have 32 bits and lie 16 bytes apart.
 fn VirtualApic → Sort { PAddr }
@@ -73,7 +72,7 @@ namespace VirtualApic {
 
     // The set held in eight registers.
     fn vectors(p: VirtualApic, first: ℕ) → Sem(VectorSet) {
-        let words <- Sem::parAll(List::map(λ k => p.read(first + (16 * k)), List::range(8)));
+        let words <- Sem::parAll(List::map(List::range(8), λ k => p.read(first + (16 * k))));
         Sem::pure(List::foldl(words.zipIdx(), λ x w => Bits::splice(x, 32 * w.snd, w.fst), bv(0, 256)))
     }
 

@@ -26,7 +26,6 @@ import x86::State::Translation;
 import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
-import x86::Init::Basic::{ List::map };
 
 record Breakpoint {
     index: ℕ,
@@ -69,20 +68,17 @@ namespace Breakpoint {
         let d <- comparedSlots;
         let tag := tagBits((<- Sem::regs), w);
         let split <- Sem::quirkIf(Quirk::longBreakpointSplit, (! (<- Sem::regs).efer.lma) && d.watching(w).any(λ i => beq(d.dr7.length(i), 8)));
-        Sem::pure(List::map(
-            λ i => {
-                let low := if split && beq(d.dr7.length(i), 8) { 2 } else { d.dr7.length(i) - 1 };
-                {
-                    let mask := Bits::zext(64, Bits::zext(maskBits(c, i, w), d.mask.get(Bits::ofNat(2, i))));
-                    Breakpoint(index = i, address = d.address.get(Bits::ofNat(2, i)), ignored = tag | mask | Bits::ofNat(64, low))
-                }
-            },
-            d.watching(w),
-        ))
+        Sem::pure(List::map(d.watching(w), λ i => {
+            let low := if split && beq(d.dr7.length(i), 8) { 2 } else { d.dr7.length(i) - 1 };
+            {
+                let mask := Bits::zext(64, Bits::zext(maskBits(c, i, w), d.mask.get(Bits::ofNat(2, i))));
+                Breakpoint(index = i, address = d.address.get(Bits::ofNat(2, i)), ignored = tag | mask | Bits::ofNat(64, low))
+            }
+        }))
     }
 
     fn hitsAt(bs: List<Breakpoint>, addresses: List<Bits(64)>) → Bits(4) {
-        Bits::ofFlags(4, List::map(λ b => (b.index, addresses.any(b.covers())), bs))
+        Bits::ofFlags(4, List::map(bs, λ b => (b.index, addresses.any(b.covers()))))
     }
 }
 
@@ -112,7 +108,7 @@ namespace AccessLog {
     // Each byte is compared at every address that was translated to its page.
     fn access(w: AccessLog, bs: List<Breakpoint>, loc: Loc) → AccessLog {
         let linear :=
-            List::flatMap(λ x => List::map(λ a => x.fst.splice(0, Bits::ofNat(12, a)), List::filter(loc, λ a => beq(a / Address::pageBytes, x.snd / Address::pageBytes))), w.translated);
+            List::flatMap(λ x => List::map(List::filter(loc, λ a => beq(a / Address::pageBytes, x.snd / Address::pageBytes)), λ a => x.fst.splice(0, Bits::ofNat(12, a))), w.translated);
         w with { hits = w.hits | Breakpoint::hitsAt(bs, linear) }
     }
 
@@ -122,7 +118,7 @@ namespace AccessLog {
     }
 
     fn usePort(w: AccessLog, bs: List<Breakpoint>, p: Port) → AccessLog {
-        let numbers := List::map(Bits::ofNat(64), List::range'(p.number.toNat(), p.width.size().bits() / 8));
+        let numbers := List::map(List::range'(p.number.toNat(), p.width.size().bits() / 8), Bits::ofNat(64));
         w with { hits = w.hits | Breakpoint::hitsAt(bs, numbers), near = w.near || (! bs.isEmpty()) }
     }
 
@@ -196,7 +192,7 @@ namespace Breakpoint {
         let ports := if r.cr4.de { [] } else { r.debug.watching(BreakpointKind::port) };
         <- Sem::whenShownIf(Choice::longCodeBreakpoint, ! long.isEmpty(), Sem::stuck(Unmodelled::system));
         <- Sem::whenShownIf(Choice::disabledPortBreakpoint, ! ports.isEmpty(), Sem::stuck(Unmodelled::system));
-        let doubtful := hits & Bits::ofFlags(4, List::map(λ i => (i, true), long ++ ports));
+        let doubtful := hits & Bits::ofFlags(4, List::map(long ++ ports, λ i => (i, true)));
         if beq(doubtful, bv(0, 4)) { Sem::pure(hits) } else { Sem::pure(hits & (BitVec::complement(doubtful & (<- Sem::anyBits(4))))) }
     }
 
@@ -217,7 +213,7 @@ namespace Breakpoint {
         let all <- activeBreakpoints;
         let width := Regs::addressWidth((<- Sem::regs));
         let start := Segmentation::untag((<- Sem::regs), la);
-        Sem::pure(hitsAt(if beq(kind, AccessKind::write) { all.stores } else { all.loads }, List::map(λ i => width.wrap(start + Bits::ofNat(64, i)), List::range(bytes))))
+        Sem::pure(hitsAt(if beq(kind, AccessKind::write) { all.stores } else { all.loads }, List::map(List::range(bytes), λ i => width.wrap(start + Bits::ofNat(64, i)))))
     }
 
     // Bytes that are not accessed match too, if they are `watched`.

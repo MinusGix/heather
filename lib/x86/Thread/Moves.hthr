@@ -35,7 +35,6 @@ import x86::Thread::Quiet;
 import x86::Thread::Tree;
 import x86::Thread::Wide;
 import x86::Thread::WideArith;
-import x86::Init::Basic::{ List::map };
 
 // What each of several moves does. Move `i` puts `word(i)` in the `bytes` bytes at `to(i)`. If it loads
 // that word, it does so at `from(i)`.
@@ -90,14 +89,14 @@ namespace Job {
     fn Source({ w: ℕ }, job: Job(w), own: Rights, place: Placement, see: Seen, i: ℕ, src: MoveSource(w)) → Sort {
         match src {
             value(v) => v = job.word(i),
-            memory(loc) => (loc = List::map(place, job.from(i).span(job.bytes))) × Reads(_, job, own, see, i),
+            memory(loc) => (loc = List::map(job.from(i).span(job.bytes), place)) × Reads(_, job, own, see, i),
         }
     }
 
     // The model's move `m` is move `i`.
     record Move(w: ℕ, job: Job(w), own: Rights, place: Placement, see: Seen, i: ℕ, m: DataMove(w)) {
         src: job.Source(own, place, see, i, m.src),
-        dst: m.dst = List::map(place, job.to(i).span(job.bytes)),
+        dst: m.dst = List::map(job.to(i).span(job.bytes), place),
     }
 
     // `ms` are the moves from number `i` on.
@@ -143,7 +142,7 @@ namespace Touching {
         h: Cover(place, la, n, ps),
         j: ℕ,
         l: Lt(j, n),
-    ): Touching(isStore, i, j, List::map(λ (x: Piece) => MovePart(move = i, isStore = isStore, piece = x), ps)) {
+    ): Touching(isStore, i, j, List::map(ps, λ (x: Piece) => MovePart(move = i, isStore = isStore, piece = x))) {
         let o := h.all(j, l);
         Touching(part = MovePart(move = i, isStore = isStore, piece = o.fst), held = member_map(λ (x: Piece) => MovePart(move = i, isStore = isStore, piece = x), o.fst, ps, o.snd.fst), move = Refl(), kind = Refl(), at = o.snd.snd.fst, here = o.snd.snd.snd.fst, inside = o.snd.snd.snd.snd)
     }
@@ -239,9 +238,9 @@ namespace Prog {
         { own: Rights }, { place: Placement }, { see: Seen }, { fault: Exception → Sort }, cpu: CpuModel,
         atomicity: Atomicity, isStore: Bool, la: Linear, n: ℕ,
     ):
-        Looks(own, place, see, fault, λ ps => Cover(place, la, n, ps), Physical::split(cpu, atomicity, isStore, Piece(offset = 0, loc = List::map(place, la.span(n)))))
+        Looks(own, place, see, fault, λ ps => Cover(place, la, n, ps), Physical::split(cpu, atomicity, isStore, Piece(offset = 0, loc = List::map(la.span(n), place))))
     {
-        let p: Piece := Piece(offset = 0, loc = List::map(place, la.span(n)));
+        let p: Piece := Piece(offset = 0, loc = List::map(la.span(n), place));
         let start := p.loc.headD(0);
         looks_then(_, Physical::tears(cpu, atomicity, start, p.loc.length()), looks_tears(cpu, atomicity, start, p.loc.length()), λ torn _ => match torn {
             false => Cover::whole(place, la, n),
@@ -269,7 +268,7 @@ namespace Prog {
         wide: w = 8 * n,
         may: (j: ℕ) → Lt(j, n) → own.Readable(la + bv(j, 64)) × see.sure(la + bv(j, 64)),
     ):
-        Looks(own, place, see, fault, λ x => x = see.mem.word(w, n, la), Physical::load(cpu, atomicity, w, List::map(place, la.span(n))))
+        Looks(own, place, see, fault, λ x => x = see.mem.word(w, n, la), Physical::load(cpu, atomicity, w, List::map(la.span(n), place)))
     {
         looks_then(_, _, looks_cut(cpu, atomicity, false, la, n), λ ps cover => looks_then(_, mapM(Physical::loadPiece(w), ps), looks_mapM(Physical::loadPiece(w), see.mem.part(w, la), ps, λ p i => looks_piece(w, n, la, p, cover.each(p, i), may)), λ xs hxs => by rw(hxs, Bytewise::parts_whole(see.mem, w, n, la, wide, ps, cover))))
     }
@@ -292,12 +291,12 @@ record Planned(w: ℕ, job: Job(w), own: Rights, place: Placement, see: Seen, i:
     parts: (q: MovePart) → Member<_>(q, qs) → (Le(i, q.move) × Lt(q.move, i + ms.length())) × job.Part(own, place, see, q),
     ordered: Ordered(qs),
     stored: (k: ℕ) → Lt(k, ms.length()) → (j: ℕ) → Lt(j, job.bytes) → Touching(true, i + k, j, qs),
-    loaded: (k: ℕ) → Lt(k, ms.length()) → (j: ℕ) → Lt(j, job.bytes) → List::map(λ (m: DataMove(w)) => Physical::known(m.src), ms).getD(k, bv(0, w)) = job.word(i + k) ∨ (List::map(λ (m: DataMove(w)) => Physical::known(m.src), ms).getD(k, bv(0, w)) = bv(0, w)) × Touching(false, i + k, j, qs),
+    loaded: (k: ℕ) → Lt(k, ms.length()) → (j: ℕ) → Lt(j, job.bytes) → List::map(ms, λ (m: DataMove(w)) => Physical::known(m.src)).getD(k, bv(0, w)) = job.word(i + k) ∨ (List::map(ms, λ (m: DataMove(w)) => Physical::known(m.src)).getD(k, bv(0, w)) = bv(0, w)) × Touching(false, i + k, j, qs),
 }
 
 namespace Planned {
     fn mark(i: ℕ, isStore: Bool, ps: List<Piece>) → List<MovePart> {
-        List::map(λ x => MovePart(move = i, isStore = isStore, piece = x), ps)
+        List::map(ps, λ x => MovePart(move = i, isStore = isStore, piece = x))
     }
 
     theorem marked(
@@ -548,7 +547,7 @@ namespace Loading {
                     have both: Bits::bit(old | part, at) = (Bits::bit(old, at) || part.bit(at)) :=
                         BitVec::bit_at_bor(w, old, part, at);
                     have byte: job.word(q.move).bit(at) = m(job.from(q.move) + bv(j, 64)).bit(b) :=
-                        by rw(-same, Bits::ofBytes_bit(w, List::map(m, job.from(q.move).span(job.bytes)), j, b, l'', here), Linear::span_get(m, bv(0, 8), job.from(q.move), job.bytes, j, l'));
+                        by rw(-same, Bits::ofBytes_bit(w, List::map(job.from(q.move).span(job.bytes), m), j, b, l'', here), Linear::span_get(m, bv(0, 8), job.from(q.move), job.bytes, j, l'));
                     have mine: Bits::bit(old, at) = job.word(q.move).bit(at) ∨ (Bits::bit(old, at) = false) × Touching(false, q.move, j, [q, ..rest]) := {
                         rw(-is);
                         h(i, l, j, l', b, l'')
@@ -698,7 +697,7 @@ namespace Prog {
     ):
         Fills(f, fault, λ _ wrote => (i: ℕ) → Lt(i, ms.length()) → Written(job.to(i), job.bytes, wrote), Physical::transfer(cpu, atomicity, kind, order, ms), wrote)
     {
-        let known := List::map(λ (m: DataMove(w)) => Physical::known(m.src), ms);
+        let known := List::map(ms, λ (m: DataMove(w)) => Physical::known(m.src));
         have planned: Looks(f.own, f.place, f.see, fault, λ ys => Sigma(λ (qs: List<MovePart>) => Planned(_, job, f.own, f.place, f.see, 0, ms, qs) × SameMembers(ys, qs) × Ordered(ys)), Physical::schedule(cpu, atomicity, order, ms)) :=
             looks_then(λ (qss: List<List<MovePart>>) => reorder(Physical::passes(order), qss.flatten()), mapM(λ (x: DataMove(w) × ℕ) => Physical::parts(cpu, atomicity, x.fst, x.snd), ms.zipIdx()), looks_allParts(cpu, atomicity, job, 0, ms, moves), λ qss plan => looks_mono(λ ys h => (qss.flatten(), (plan, h)), _, looks_schedule(Physical::passes(order), unlike_moves(order), qss.flatten(), plan.ordered)));
         fills_look(λ (ys: List<MovePart>) => Physical::perform(kind, known, ys), Physical::schedule(cpu, atomicity, order, ms), wrote, planned, λ ys h => {

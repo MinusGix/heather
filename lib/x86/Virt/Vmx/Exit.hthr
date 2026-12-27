@@ -46,12 +46,11 @@ import x86::Virt::Vmx::Format;
 import x86::Virt::Vmx::Save;
 import x86::Virt::Vmx::Space;
 import x86::Virt::Vmx::Swap;
-import x86::Init::Basic::{ List::map };
 
 namespace VmxRoot {
     // The lease is on a VMXON region or an active VMCS, and so outlasts the guest's run.
     fn makes(x: VmxRoot, y: Lease) → Bool {
-        [x.region, ..List::map(λ z => z.fst, x.active)].any(λ a => ble(a, y.start) && ble(y.start, a + 8))
+        [x.region, ..List::map(x.active, λ z => z.fst)].any(λ a => ble(a, y.start) && ble(y.start, a + 8))
     }
 }
 
@@ -152,7 +151,7 @@ namespace VmxGuest {
     // general registers hold any value. SDM 3C 30.2.1.
     fn loseGuest(fields: VmcsFields) → Sem(VmcsFields) {
         <- Sem::forM(λ k => { Registers::setGpr(Gpr::ofNumber(k), (<- Sem::anyBits(64))) }, List::range(32));
-        VmxGuest::anyFields(List::filter(List::map(λ x => x.fst, fields), Vmcs::holdsGuest))
+        VmxGuest::anyFields(List::filter(List::map(fields, λ x => x.fst), Vmcs::holdsGuest))
     }
 
     // An instruction that exits clears RF. A delivery or #MF ends the delay after STI or MOV SS.
@@ -169,7 +168,7 @@ namespace VmxGuest {
         let kept := (<- Sem::cpu).vmx.kept;
         let fields := ((<- g.report(x, during)) ++ (<- g.guestState(x, during))) ++ x.details;
         let lost <- if g.vmcs.setAll(fields).lostGuest() { loseGuest(fields) } else { Sem::pure([]) };
-        let v := g.vmcs.setAll(List::map(λ f => (f.fst, f.snd & kept(f.fst)), fields ++ lost));
+        let v := g.vmcs.setAll(List::map(fields ++ lost, λ f => (f.fst, f.snd & kept(f.fst))));
         <- Sem::forM(λ a => v.storeMsr(a).onFault(λ _ => g.abort(VmxAbort::storingMsrs)), (<- v.msrEntries(Vmcs::exitMsrStore, Vmcs::exitMsrStoreCount)));
         <- Sem::when((<- Sem::regs).efer.lma && (! v.has(VmxControl::host64)), { g.abort((<- Sem::anyOf(VmxAbort::pdptes, [VmxAbort::leavingLongMode]))) });
         <- Sem::modifyRegs(λ r => r with { nmiBlocked = x.byVector(VectorOf::nmi) || (r.nmiBlocked && (! v.has(VmxControl::virtualNmis))) });

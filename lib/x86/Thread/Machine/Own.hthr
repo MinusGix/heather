@@ -29,7 +29,6 @@ import x86::Thread::Machine::Words;
 import x86::Thread::Shows;
 import x86::Thread::Tree;
 import x86::Thread::View;
-import x86::Init::Basic::{ List::map };
 
 theorem same_key<A>({ n: ℕ }, t: Table<Agent<Fin(n)>, A>, a: Agent<Fin(n)>, q: A): t.set(a, q).get(a) = q {
     eq_subst_l(λ (b: Bool) => (if b { q } else { t.get(a) }) = q, Agent::self(a), Refl())
@@ -152,7 +151,7 @@ namespace Holding {
     theorem through_store(m: Contents, q: List<BufferEntry>, e: BufferEntry, a: PAddr):
         through(m, q ++ [e], a) = Address::byteAfter(a, through(m, q, a), e.bytes())
     {
-        same_image(λ q => List::foldl(q, Address::byteAfter(a), m.get(a)), List::map_append(BufferEntry::bytes, q, [e])).trans(List::foldl_append(Address::byteAfter(a), m.get(a), List::map(BufferEntry::bytes, q), [e.bytes()]))
+        same_image(λ q => List::foldl(q, Address::byteAfter(a), m.get(a)), List::map_append(BufferEntry::bytes, q, [e])).trans(List::foldl_append(Address::byteAfter(a), m.get(a), List::map(q, BufferEntry::bytes), [e.bytes()]))
     }
 
     theorem fewer_below(
@@ -176,7 +175,7 @@ namespace Holding {
         { own: Rights }, { f: Frames }, { xs: List<Prefetched> },
         h: RightCopies(own, f, xs),
         kind: StoreKind, loc: Loc,
-    ): RightCopies(own, f, List::map(λ x => x.note(kind, loc), xs)) {
+    ): RightCopies(own, f, List::map(xs, λ x => x.note(kind, loc))) {
         λ x a b la c held byte code here => {
             let w := Member::of_map(λ x => x.note(kind, loc), xs, held);
             have before: Member<_>((a, b), w.from.bytes()) :=
@@ -257,6 +256,6 @@ namespace Holding {
         let bytes := Stored::at(f.place(), s);
         let e := BufferEntry::write(kind, bytes);
         let w := waits(placed, h, s, may, e, Refl());
-        make(own, f, t, j, m.enqueue(me, e).noteWrites(me, kind, bytes.loc()), s.after(mem), w.entries, w.data, w.code, w.others, w.pending, eq_subst_l(RightCopies(own, f), same_key(m.prefetched, me, List::map(λ x => x.note(kind, bytes.loc()), m.prefetched.get(me))), noted(h.copies, kind, bytes.loc())))
+        make(own, f, t, j, m.enqueue(me, e).noteWrites(me, kind, bytes.loc()), s.after(mem), w.entries, w.data, w.code, w.others, w.pending, eq_subst_l(RightCopies(own, f), same_key(m.prefetched, me, List::map(m.prefetched.get(me), λ x => x.note(kind, bytes.loc()))), noted(h.copies, kind, bytes.loc())))
     }
 }

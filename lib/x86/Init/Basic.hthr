@@ -76,16 +76,8 @@ instance<A>(inst d: DecidableEq<A>) DecidableEq<List<A>> {
     beq := DecidableEq::list,
 }
 
-// Functions that upstream takes from its own standard library, with the
-// arguments in upstream's order.
+// Functions that upstream takes from its own standard library.
 namespace List {
-    fn map<A, B>(f: A → B, xs: List<A>) → List<B> {
-        match xs {
-            [] => [],
-            [x, ..rest] => [f(x), ..map(f, rest)],
-        }
-    }
-
     fn reverse_onto<A>(xs, done: List<A>) → List<A> {
         match xs {
             [] => done,

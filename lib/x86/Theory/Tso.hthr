@@ -14,7 +14,6 @@ import x86::Std::List;
 import x86::Std::Nat;
 import x86::Std::Option;
 import x86::Theory::Ex86;
-import x86::Init::Basic::{ List::map };
 
 inductive TsoEvent {
     read(a, v: ℕ),
@@ -135,7 +134,7 @@ fn Performs<π>(
     h: List<Agent<π> × MemEvent>,
     accesses: Agent<π> → List<CellAccess(cells)>,
 ) → Sort {
-    (i: Agent<π>) → List::filter(Ex86::eventsOf(i, h), λ x => ! x.idle()) = List::map(CellAccess::toMemory, accesses(i))
+    (i: Agent<π>) → List::filter(Ex86::eventsOf(i, h), λ x => ! x.idle()) = List::map(accesses(i), CellAccess::toMemory)
 }
 
 // The machine can make these accesses, taking memory from `initial` to `final`.

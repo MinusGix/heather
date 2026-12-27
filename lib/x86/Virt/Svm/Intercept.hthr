@@ -52,7 +52,6 @@ import x86::Virt::Svm::Insn;
 import x86::Virt::Svm::Slot;
 import x86::Virt::Svm::Swap;
 import x86::Virt::VirtualApic;
-import x86::Init::Basic::{ List::map };
 
 namespace SvmOp {
     fn checks(op: SvmOp) → Sem(Unit) { Virt::faultsOf(Req::isCheck, op.exec()) }
@@ -136,7 +135,7 @@ namespace SvmGuest {
         Sem::when(g.vmcb.intercepts(SvmExit::msr) && (! exempt), {
             <- Fault::requireCpl0;
             let place := Virt::msrPlace([0, 0xC0000000, 0xC0010000], index);
-            Sem::when(place.isNone() || (<- Virt::anyMapBit(g.page(Vmcb::msrpmBase), List::map(λ x => (2 * x) + write, List::ofOption(place)))), exitWith(SvmExit::msr, Some(Bits::ofNat(64, write)), None))
+            Sem::when(place.isNone() || (<- Virt::anyMapBit(g.page(Vmcb::msrpmBase), List::map(List::ofOption(place), λ x => (2 * x) + write))), exitWith(SvmExit::msr, Some(Bits::ofNat(64, write)), None))
         })
     }
 

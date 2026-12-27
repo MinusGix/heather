@@ -62,7 +62,6 @@ import x86::Thread::Insn::Common;
 import x86::Machine::Request;
 import x86::State::Cet;
 import x86::Thread::Insn::StackWords;
-import x86::Init::Basic::{ List::map };
 
 namespace Follows {
     // ## The stack
@@ -128,8 +127,8 @@ namespace Follows {
             let rest := λ (loc: Loc) => Access::store(loc, x).bind(λ _ => Stack::moveStack(delta));
             let does := Act::store(sz, la, x).bind(λ _ => Act::moveStack(delta));
             let long := find.bind(λ _ => does);
-            have next: From(cx, false, true, v, rest(List::map(cx.frames.place(), Linear::span(la, n))), λ _ => does) :=
-                then(cx := cx, a := false, b := true, c := true, Access::store(List::map(cx.frames.place(), Linear::span(la, n)), x), λ _ => Stack::moveStack(delta), Act::store(sz, la, x), λ _ _ => Act::moveStack(delta), stored(cx, b := false, sz, la, x), λ _ => move_stack(cx, b := true, delta))(v);
+            have next: From(cx, false, true, v, rest(List::map(Linear::span(la, n), cx.frames.place())), λ _ => does) :=
+                then(cx := cx, a := false, b := true, c := true, Access::store(List::map(Linear::span(la, n), cx.frames.place()), x), λ _ => Stack::moveStack(delta), Act::store(sz, la, x), λ _ _ => Act::moveStack(delta), stored(cx, b := false, sz, la, x), λ _ => move_stack(cx, b := true, delta))(v);
             covered_from(cx := cx, a := false, b := true, v, pushAt(n, n, sz.bits(), x), λ _ => long, λ _ => Act::push(sz, x), λ _ => covers(long(v), Act::push(sz, x)(v), Refl(), Refl(), λ met => (met.fst, met)), step(cx := cx, a := false, b := false, c := true, Stack::stackOffset(delta).bind(λ la => Access::locate(Seg::ss, la, n, AccessKind::write)), rest, find, λ _ _ => does, v, slot(cx, AccessKind::write, delta, sz)(v), next))
         }
     }
@@ -162,8 +161,8 @@ namespace Follows {
             let rest := λ (loc: Loc) => Access::load(sz.bits(), loc).bind(up);
             let does := λ (la: Linear) => Act::load(sz, la).bind(does_up);
             let long := find.bind(λ _ => does(v.gpr.rsp + bv(0, 64)));
-            have at: (la: Linear) → From(cx, false, false, v, rest(List::map(cx.frames.place(), la.span(n))), λ _ => does(la)) :=
-                λ la => then(cx := cx, a := false, b := false, c := false, Access::load(sz.bits(), List::map(cx.frames.place(), la.span(n))), up, Act::load(sz, la), λ x _ => does_up(x), loaded(cx, sz, la), λ x => then(cx := cx, a := false, b := false, c := false, Stack::moveStack(delta), λ _ => Sem::pure(x), Act::moveStack(delta), λ _ _ => Act::pure(x), move_stack(cx, b := false, delta), λ _ => pure(cx := cx, b := false, x)))(v);
+            have at: (la: Linear) → From(cx, false, false, v, rest(List::map(la.span(n), cx.frames.place())), λ _ => does(la)) :=
+                λ la => then(cx := cx, a := false, b := false, c := false, Access::load(sz.bits(), List::map(la.span(n), cx.frames.place())), up, Act::load(sz, la), λ x _ => does_up(x), loaded(cx, sz, la), λ x => then(cx := cx, a := false, b := false, c := false, Stack::moveStack(delta), λ _ => Sem::pure(x), Act::moveStack(delta), λ _ _ => Act::pure(x), move_stack(cx, b := false, delta), λ _ => pure(cx := cx, b := false, x)))(v);
             have h: From(cx, false, false, v, popAt(n, sz.bits()), λ _ => long) :=
                 step(cx := cx, a := false, b := false, c := false, Stack::stackOffset(bv(0, 64)).bind(λ la => Access::locate(Seg::ss, la, n, AccessKind::read)), rest, find, λ _ _ => does(v.gpr.rsp + bv(0, 64)), v, slot(cx, AccessKind::read, bv(0, 64), sz)(v), at(v.gpr.rsp + bv(0, 64)));
             have there: v.gpr.rsp + bv(0, 64) = v.gpr.rsp := Linear::plus_zero(v.gpr.rsp);

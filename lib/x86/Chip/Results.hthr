@@ -20,7 +20,6 @@ import x86::Std::List;
 import x86::Std::Nat;
 import x86::Syntax::General;
 import x86::Syntax::Operand;
-import x86::Init::Basic::{ List::map };
 
 namespace Results {
     fn cleared(f: Flags) → Flags { Flags::ofBits(bv(0, 64)) with { df = f.df } }
@@ -153,7 +152,7 @@ namespace Results {
         {
             let order :=
                 if beq(width, 64) { [lane, lane.xor(1), 2 + lane] } else { [lane.xor(1), lane, 4 + lane, lane.xor(3), lane.xor(2), 4 + lane.xor(2)] };
-            List::find_opt(λ x => Ieee::isNan(Ieee::unpack(t, Mxcsr::initial, Bits::ofNat(t.width(), x))), List::map(term, order))
+            List::find_opt(λ x => Ieee::isNan(Ieee::unpack(t, Mxcsr::initial, Bits::ofNat(t.width(), x))), List::map(order, term))
         }
     }
 

@@ -32,7 +32,6 @@ import x86::Std::Nat;
 import x86::Std::Sum;
 import x86::Syntax::Operand;
 import x86::Syntax::VecShape;
-import x86::Init::Basic::{ List::map };
 
 namespace VecMemory {
     fn readMask(k: KReg) → Sem(Bits(64)) { Sem::pure((<- Sem::regs).mask.get(k)) }
@@ -103,7 +102,7 @@ namespace VecMemory {
 
     // The two end bytes of the given lanes.
     fn laneEnds(lane: Size, lanes: List<ℕ>) → List<ℕ> {
-        List::map(λ x => x * lane.bytes(), List::take(lanes, 1)) ++ List::map(λ i => ((i + 1) * lane.bytes()) - 1, List::take(lanes.reverse(), 1))
+        List::map(List::take(lanes, 1), λ x => x * lane.bytes()) ++ List::map(List::take(lanes.reverse(), 1), λ i => ((i + 1) * lane.bytes()) - 1)
     }
 
     // Check the first and last byte of the lanes against the segment. One past the end of the address
@@ -259,12 +258,12 @@ namespace VecMemory {
                 <- checkElementRange(lane, a, masking);
                 let loc <- ReadWrite::locateMem(a, lane.bytes(), AccessKind::read);
                 if (<- Sem::shows(Choice::repeatedLoads)) {
-                    let pieces := List::map(λ j => Piece(offset = j * lane.bytes(), loc = loc), [i, ..rest]);
+                    let pieces := List::map([i, ..rest], λ j => Piece(offset = j * lane.bytes(), loc = loc));
                     let shuffled <- Sem::lift(Physical::unordered((<- Sem::cpu), Atomicity::ordinary, false, Choice::repeatedLoads, pieces));
                     Sem::lift(Physical::loadPieces(n, shuffled))
                 } else {
                     let x <- Access::load(lane.bits(), loc);
-                    Sem::pure(Lanes::setLanes(bv(0, n), List::map(λ j => (j, x), [i, ..rest])))
+                    Sem::pure(Lanes::setLanes(bv(0, n), List::map([i, ..rest], λ j => (j, x))))
                 }
             },
         }
@@ -319,7 +318,7 @@ namespace VecMemory {
         let count := n / 2 / s.lane.bits();
         let lanes <- activeAmong(List::range'(count * i, count), s.masking);
         let half <- unwrapped(a.half(n, i));
-        storeLanes(s.lane, half, List::map(λ y => y - (count * i), lanes), x.lane(n / 2, i))
+        storeLanes(s.lane, half, List::map(lanes, λ y => y - (count * i)), x.lane(n / 2, i))
     }
 
     // A 512-bit store of bytes may check its upper half again after it has stored the lower.

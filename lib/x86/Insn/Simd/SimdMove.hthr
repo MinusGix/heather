@@ -33,7 +33,6 @@ import x86::Syntax::LaneSize;
 import x86::Syntax::Operand;
 import x86::Syntax::Simd;
 import x86::Syntax::VecShape;
-import x86::Init::Basic::{ List::map };
 
 namespace Merged {
     fn withLane<Mask, Source>({ w: ℕ }, v: Merged<Mask, Source>, i: ℕ, x: Bits(w)) → Sem(Bits(128)) {
@@ -224,7 +223,7 @@ namespace SimdMove {
                 { GprMem::write(Size::b32, dst, Lanes::laneAt(32, index.toNat(), (<- VecOperand::readVec(128, src)))) },
             insertps(v, srcIndex, dstIndex, zeroed) => {
                 let x <- v.withLane(dstIndex.toNat(), (<- VecMem::readLane(Size::b32, srcIndex.toNat(), v.src())));
-                VecOperand::writeLanes(shape, v.dst(), Lanes::setLanes(x, List::map(λ i => (i, bv(0, 32)), zeroed.onePositions())))
+                VecOperand::writeLanes(shape, v.dst(), Lanes::setLanes(x, List::map(zeroed.onePositions(), λ i => (i, bv(0, 32)))))
             },
             vinsert(lane, block, v, index) =>
                 Operands::run(Packed::operands(VecMem::source, lane.size(), v), λ (s: VecShape::Shape) => Shape::noFaultSuppression(s) with { length = block.length() }, λ _ _ left x => Lanes::setLaneAt(index.toNat(), left, Bits::zext(block.length().bits(), x))),

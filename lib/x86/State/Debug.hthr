@@ -10,7 +10,6 @@ import x86::Init::Basic;
 import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
-import x86::Init::Basic::{ List::map };
 
 record Dr6 {
     hits: Bits(4),
@@ -62,7 +61,7 @@ namespace Dr7 {
 
     // The low bit of each pair holds for one task. Clear it in the first `pairs`.
     fn clearLocal(d: Dr7, pairs: ℕ) → Dr7 {
-        ofBits(d.toBits() & (Bits::ofFlags(64, List::map(λ x => (2 * x, true), List::range(pairs))).complement()))
+        ofBits(d.toBits() & (Bits::ofFlags(64, List::map(List::range(pairs), λ x => (2 * x, true))).complement()))
     }
 }
 
@@ -95,7 +94,7 @@ namespace Dr7 {
     }
 
     fn enabled(d: Dr7) → Bits(4) {
-        Bits::ofFlags(4, List::map(λ i => (i, bne(d.kind(i), BreakpointKind::off)), List::range(4)))
+        Bits::ofFlags(4, List::map(List::range(4), λ i => (i, bne(d.kind(i), BreakpointKind::off))))
     }
 
     // The watched bytes, by the two length bits.

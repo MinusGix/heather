@@ -23,7 +23,6 @@ import x86::Std::List;
 import x86::Config::Feature;
 import x86::Thread::Features;
 import std::num;
-import x86::Init::Basic::{ List::map };
 
 fn Linear → Sort { Bits(64) }
 
@@ -84,7 +83,7 @@ namespace Frames {
 fn Stored → Sort { List<Linear × Byte> }
 
 namespace Stored {
-    fn at(place: Placement, s: Stored) → Bytes { List::map(λ x => (place(x.fst), x.snd), s) }
+    fn at(place: Placement, s: Stored) → Bytes { List::map(s, λ x => (place(x.fst), x.snd)) }
 
     // The memory after the store.
     fn after(s: Stored, m: Bytewise) → Bytewise {
@@ -123,9 +122,9 @@ namespace Prog {
                 translate(la, acc) =>
                     ((acc = Access(kind = acc.kind, privilege = Privilege::user, width = Size32Up::b64)) × own.Permits(acc.kind, la)) × rec(Translation::ok(place(la)), r, m) × (c: PageFaultCause) → rec(Translation::pageFault(c), r, m),
                 fetch(loc) =>
-                    Sigma(λ (bytes: Stored) => ((loc = Stored::at(place, bytes).loc()) × Each(λ x => own.code(x.fst) = Some(x.snd), bytes)) × rec(Some(List::map(λ x => x.snd, bytes)), r, m)),
+                    Sigma(λ (bytes: Stored) => ((loc = Stored::at(place, bytes).loc()) × Each(λ x => own.code(x.fst) = Some(x.snd), bytes)) × rec(Some(List::map(bytes, λ x => x.snd)), r, m)),
                 load(loc) =>
-                    Sigma(λ (las: List<Linear>) => ((loc = List::map(place, las)) × Each(own.Readable(), las)) × rec(Bits::ofBytes(8 * loc.length(), List::map(m, las)), r, m)),
+                    Sigma(λ (las: List<Linear>) => ((loc = List::map(las, place)) × Each(own.Readable(), las)) × rec(Bits::ofBytes(8 * loc.length(), List::map(las, m)), r, m)),
                 // The thread sees its own stores in the order in which it made them, whatever their kind.
                 store(kind, bytes) =>
                     Sigma(λ (s: Stored) => ((bytes = Stored::at(place, s)) × Each(λ x => own.writes(x.fst), s)) × rec((), r, s.after(m))),

@@ -34,7 +34,6 @@ import x86::State::Segment;
 import x86::State::Translation;
 import x86::Std::BitVec;
 import x86::Std::Nat;
-import x86::Init::Basic::{ List::map };
 
 namespace Tss {
     // A map of 256 bits ends where the port map starts. A clear bit keeps INT n in this mode.
@@ -132,7 +131,7 @@ namespace Virtual8086 {
         let segments: List<Seg × ℕ> := [(Seg::ss, 4), (Seg::es, 5), (Seg::ds, 6), (Seg::fs, 7), (Seg::gs, 8)];
         let reader := if (<- Sem::anyBool) { old with { systemFlags = flags with { vm = false } } } else { old };
         let frame :=
-            Order::allInTurn(Choice::frameFaultsReorder, [virtualSegment(Seg::cs, 1), virtualTarget] ++ List::map(Sem::withRegs(reader), [stack, ..List::map(λ x => virtualSegment(x.fst, x.snd), segments)]));
+            Order::allInTurn(Choice::frameFaultsReorder, [virtualSegment(Seg::cs, 1), virtualTarget] ++ List::map([stack, ..List::map(segments, λ x => virtualSegment(x.fst, x.snd))], Sem::withRegs(reader)));
         <- Sem::forM(Sem::modifyRegs, (<- allowed.par(frame)).snd);
         <- Sem::raiseIf(Regs::shadowActive(old) && bne(old.ssp.toNat() % 8, 0), Exception::controlProtection(ControlFault::farReturn));
         <- Sem::when(Regs::shadowActive(old), ShadowFrame::freeToken(old, old.ssp));

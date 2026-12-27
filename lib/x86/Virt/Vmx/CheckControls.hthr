@@ -25,7 +25,6 @@ import x86::Virt::ControlMemory;
 import x86::Virt::Vmx::Check;
 import x86::Virt::Vmx::Format;
 import x86::Virt::Vmx::Swap;
-import x86::Init::Basic::{ List::map };
 
 namespace Vmcs {
     fn settingsAllowed(v: Vmcs, c: CpuModel) → Bool {
@@ -51,11 +50,11 @@ namespace Vmcs {
     }
 
     fn msrListRules(v: Vmcs, c: CpuModel) → EntryRules {
-        List::map(λ x => (bne(v.get(x.snd), bv(0, 64)), [v.reaches(c, 4, x.fst, (16 * v.get(x.snd).toNat()) - 1)]), msrLists)
+        List::map(msrLists, λ x => (bne(v.get(x.snd), bv(0, 64)), [v.reaches(c, 4, x.fst, (16 * v.get(x.snd).toNat()) - 1)]))
     }
 
     fn controlRules(v: Vmcs, c: CpuModel) → EntryRules {
-        [(true, [v.settingsAllowed(c), ble(v.get(Vmcs::cr3TargetCount).toNat(), c.vmx.cr3TargetLimit()), v.select(pages).all(λ f => c.aligned(12, v.get(f))), ! v.has(VmxControl::enterSmm), ! v.has(VmxControl::endDualMonitor)]), (v.has(VmxControl::tprShadow) && (! v.has(VmxControl::interruptDelivery)), [v.fits(4, Vmcs::tprThreshold)]), (v.has(VmxControl::x2apicMode), [! v.has(VmxControl::apicAccesses)]), (v.has(VmxControl::postedInterrupts), [v.fits(8, Vmcs::notificationVector), c.aligned(6, v.get(Vmcs::postedDescriptor))]), (v.has(VmxControl::ipiVirtualization), [v.reaches(c, 3, Vmcs::pidPointerTable, 8 * v.get(Vmcs::lastPidPointer).toNat())]), (v.has(VmxControl::enableVpid), [bne(v.get(Vmcs::vpid), bv(0, 64))]), (v.has(VmxControl::ept), [c.acceptsEptPointer(v.get(Vmcs::eptPointer))]), (v.has(VmxControl::tscScaling), [bne(v.get(Vmcs::tscMultiplier), bv(0, 64))]), (v.has(VmxControl::hlat), [c.aligned(12, v.get(Vmcs::hlatPointer) & (Masks::bitsAt([3, 4]).complement()))]), (v.has(VmxControl::apicTimer), [! v.has(VmxControl::rdtscExiting), v.fits(8, Vmcs::timerVector)])] ++ List::map(λ x => (x.fst.any(v.has()), List::map(v.has(), x.snd)), needed)
+        [(true, [v.settingsAllowed(c), ble(v.get(Vmcs::cr3TargetCount).toNat(), c.vmx.cr3TargetLimit()), v.select(pages).all(λ f => c.aligned(12, v.get(f))), ! v.has(VmxControl::enterSmm), ! v.has(VmxControl::endDualMonitor)]), (v.has(VmxControl::tprShadow) && (! v.has(VmxControl::interruptDelivery)), [v.fits(4, Vmcs::tprThreshold)]), (v.has(VmxControl::x2apicMode), [! v.has(VmxControl::apicAccesses)]), (v.has(VmxControl::postedInterrupts), [v.fits(8, Vmcs::notificationVector), c.aligned(6, v.get(Vmcs::postedDescriptor))]), (v.has(VmxControl::ipiVirtualization), [v.reaches(c, 3, Vmcs::pidPointerTable, 8 * v.get(Vmcs::lastPidPointer).toNat())]), (v.has(VmxControl::enableVpid), [bne(v.get(Vmcs::vpid), bv(0, 64))]), (v.has(VmxControl::ept), [c.acceptsEptPointer(v.get(Vmcs::eptPointer))]), (v.has(VmxControl::tscScaling), [bne(v.get(Vmcs::tscMultiplier), bv(0, 64))]), (v.has(VmxControl::hlat), [c.aligned(12, v.get(Vmcs::hlatPointer) & (Masks::bitsAt([3, 4]).complement()))]), (v.has(VmxControl::apicTimer), [! v.has(VmxControl::rdtscExiting), v.fits(8, Vmcs::timerVector)])] ++ List::map(needed, λ x => (x.fst.any(v.has()), List::map(x.snd, v.has())))
     }
 
     fn injectionRules(v: Vmcs, c: CpuModel) → EntryRules {

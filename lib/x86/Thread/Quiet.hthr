@@ -20,7 +20,6 @@ import x86::Std::List;
 import x86::Std::Nat;
 import x86::Thread::Machine::Lists;
 import x86::Thread::Tree;
-import x86::Init::Basic::{ List::map };
 
 // The memory that a program may look at, and the addresses that it may load from. A program that is
 // known to load only from some of them can run while the others change.
@@ -59,7 +58,7 @@ namespace Prog {
                 translate(la, acc) =>
                     ((acc = Access(kind = acc.kind, privilege = Privilege::user, width = Size32Up::b64)) × own.Permits(acc.kind, la)) × rec(Translation::ok(place(la))) × (c: PageFaultCause) → rec(Translation::pageFault(c)),
                 load(loc) =>
-                    Sigma(λ (las: List<Linear>) => ((loc = List::map(place, las)) × Each(λ la => own.Readable(la) × see.sure(la), las)) × rec(Bits::ofBytes(8 * loc.length(), List::map(see.mem, las)))),
+                    Sigma(λ (las: List<Linear>) => ((loc = List::map(las, place)) × Each(λ la => own.Readable(la) × see.sure(la), las)) × rec(Bits::ofBytes(8 * loc.length(), List::map(las, see.mem)))),
                 _ => Empty,
             },
         }
@@ -89,7 +88,7 @@ namespace Prog {
     theorem each_same(
         m, m': Bytewise, xs: List<Linear>,
         h: Each(λ la => m(la) = m'(la), xs),
-    ): List::map(m, xs) = List::map(m', xs) {
+    ): List::map(xs, m) = List::map(xs, m') {
         match xs {
             [] => Refl(),
             [x, ..rest] => cons_eq(h.fst, each_same(m, m', rest, h.snd)),
@@ -139,7 +138,7 @@ namespace Prog {
                 translate(la, acc) => (h.fst, (rec(_, h.snd.fst), λ c => rec(_, h.snd.snd(c)))),
                 load(loc) => {
                     let las := h.fst;
-                    have same: List::map(see.mem, las) = List::map(see'.mem, las) :=
+                    have same: List::map(las, see.mem) = List::map(las, see'.mem) :=
                         each_same(see.mem, see'.mem, las, each_mono(λ la k => more(la, k.snd).snd, _, h.snd.fst.snd));
                     (las, ((h.snd.fst.fst, each_mono(λ la k => (k.fst, more(la, k.snd).fst), _, h.snd.fst.snd)), eq_subst_r(λ (bs: List<Byte>) => Looks(own, place, see', fault, done, k(Bits::ofBytes(8 * loc.length(), bs))), same, rec(_, h.snd.snd))))
                 },
@@ -223,7 +222,7 @@ namespace Prog {
         { own: Rights }, { place: Placement }, { see: Seen }, { fault: Exception → Sort }, f: α → Prog<β>, value: α → β,
         xs: List<α>,
         each: (x: α) → Member<_>(x, xs) → Looks(own, place, see, fault, λ b => b = value(x), f(x)),
-    ): Looks(own, place, see, fault, λ ys => ys = List::map(value, xs), mapM(f, xs)) {
+    ): Looks(own, place, see, fault, λ ys => ys = List::map(xs, value), mapM(f, xs)) {
         match xs {
             [] => Refl(),
             [x, ..rest] =>

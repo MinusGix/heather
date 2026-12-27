@@ -22,7 +22,6 @@ import x86::Syntax::VecShape;
 import x86::Thread::Made;
 import x86::Thread::Spans;
 import x86::Thread::View;
-import x86::Init::Basic::{ List::map };
 
 // Where the operand comes from that the step reads itself.
 inductive FloatRead {
@@ -82,7 +81,7 @@ namespace FloatLanes {
         each: Words(widths) → Bits(k) → Mxcsr → ℕ → FloatResult(w),
         c: Mxcsr,
     ) → Words([k, ..widths]) → Bits(n) {
-        λ t => Lanes::setLanes(rest(t.snd), lanes.zip(List::map(λ i => each(t.snd, t.fst, c, i).value, lanes)))
+        λ t => Lanes::setLanes(rest(t.snd), lanes.zip(List::map(lanes, λ i => each(t.snd, t.fst, c, i).value)))
     }
 }
 

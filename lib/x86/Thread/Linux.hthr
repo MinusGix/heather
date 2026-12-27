@@ -23,7 +23,6 @@ import x86::Thread::SysCall;
 import x86::Thread::Talks;
 import x86::Thread::Tree;
 import x86::Thread::View;
-import x86::Init::Basic::{ List::map };
 
 namespace Linux {
     // Which bytes of the thread a call may fill: `size` bytes from an address, or as many as a word says.
@@ -252,7 +251,7 @@ namespace Linux {
     }
 
     fn asked(number: Bits(64), word: Gpr → Bits(64), mem: Bytewise) → Request {
-        said(number, word(Gpr::rdi), word(Gpr::rsi), word(Gpr::rdx), word(Gpr::r10), word(Gpr::r8), word(Gpr::r9), List::map(λ look => look.text(word, mem), looks(number)))
+        said(number, word(Gpr::rdi), word(Gpr::rsi), word(Gpr::rdx), word(Gpr::r10), word(Gpr::r8), word(Gpr::r9), List::map(looks(number), λ look => look.text(word, mem)))
     }
 
     // The request for more memory, if the registers say this.

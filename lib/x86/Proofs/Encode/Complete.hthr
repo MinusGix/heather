@@ -41,7 +41,6 @@ import x86::Std::Nat;
 import x86::Std::Option;
 import x86::Syntax::Instr;
 import x86::Syntax::Operand;
-import x86::Init::Basic::{ List::map };
 
 namespace Complete {
     fn isBytes(a: TupleType) → Bool {
@@ -238,13 +237,13 @@ namespace Complete {
     }
 
     // By hand.
-    theorem mem_map<α, β>(g: α → β, { x: α }, { xs: List<α> }, y: Member<_>(x, xs)): Member<_>(g(x), List::map(g, xs)) {
+    theorem mem_map<α, β>(g: α → β, { x: α }, { xs: List<α> }, y: Member<_>(x, xs)): Member<_>(g(x), List::map(xs, g)) {
         Members::map(g, y)
     }
 
     theorem of_map<α, β>(
         g: α → β, xs: List<α>, { y: β },
-        m: Member<_>(y, List::map(g, xs)),
+        m: Member<_>(y, List::map(xs, g)),
     ): Sigma(λ (x: α) => Member<_>(x, xs) × (y = g(x))) {
         match xs {
             [] => by ground(m),
@@ -1764,7 +1763,7 @@ namespace Fits {
         by ground(e, Select::lengthOf)
     }
 
-    theorem scale_eq_one(l: Length, n: ℕ, h: List::map(Length::code, [l]).contains(n)): l.code() = n {
+    theorem scale_eq_one(l: Length, n: ℕ, h: List::map([l], Length::code).contains(n)): l.code() = n {
         by ground(h, List::map, List::contains, List::any)
     }
 
@@ -2203,7 +2202,7 @@ namespace Done {
 
 namespace Complete {
     fn entry(rows: List<Row>, o: Operands) → List<Form> {
-        List::map(λ r => Form(opcode = r.fst, variant = r.snd, operands = o), rows)
+        List::map(rows, λ r => Form(opcode = r.fst, variant = r.snd, operands = o))
     }
 }
 
@@ -2227,14 +2226,14 @@ namespace Done {
 namespace Complete {
     // Among the lines for the opcode, one with conditions `cs` comes before any with those of `u`.
     fn precedes(cs: List<When>, key: ℕ, u: Variant) → Bool {
-        List::takeWhile(λ x => bne(x, u.conditions), List::map(λ x1 => x1.fst.conditions, Select::linesAt(key, u.encoding))).contains(cs)
+        List::takeWhile(λ x => bne(x, u.conditions), List::map(Select::linesAt(key, u.encoding), λ x1 => x1.fst.conditions)).contains(cs)
     }
 
     theorem not_before<α, β>(
         inst i: DecidableEq<β>, inst i_law: LawfulEq<β>,
         p: β → Bool, g: α → β, l: List<α>, { x: α }, { b: β },
         e: List::find_opt(λ a => p(g(a)), l) = Some(x),
-        m: Member<_>(b, List::takeWhile(λ x1 => bne(x1, g(x)), List::map(g, l))),
+        m: Member<_>(b, List::takeWhile(λ x1 => bne(x1, g(x)), List::map(l, g))),
     ): p(b) = false {
         match l {
             [] => Feed::none_ne(e),
@@ -2858,7 +2857,7 @@ namespace Complete {
         Sigma(λ (l: Line) => Member<_>(l, Decoder::lines) × Member<_>(x.fst, l.variants) × (x.fst.encoding = e) × (x.snd = l.read) × Le(l.first, key) × Lt(key, l.first + l.count))
     {
         let at: Line → List<Variant × DecodeM(Instr)> :=
-            λ l => List::map(λ v => (v, l.read), List::filter(l.variants, λ x => beq(x.encoding, e)));
+            λ l => List::map(List::filter(l.variants, λ x => beq(x.encoding, e)), λ v => (v, l.read));
         let pair :=
             of_flatMap(at, List::filter(Decoder::lines, Select::spans(key)), Path::carry(λ (ls: List<Line>) => Member<_>(x, List::flatMap(at, ls)), Select::rowsAt_eq(key), m));
         let l := pair.fst;

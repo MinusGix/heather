@@ -21,12 +21,11 @@ import x86::Std::BitVec;
 import x86::Std::Bool;
 import x86::Std::List;
 import x86::Std::Nat;
-import x86::Init::Basic::{ List::map };
 
 namespace Cpuid {
     // The leaves that ignore ECX, which are read at subleaf 0. SDM 1 21.3, APM 3 Appendix E.
     fn wholeLeaves → List<ℕ> {
-        [0, 1, 2, 3, 5, 6, 9, 0xA, 0x15, 0x16, 0x19, 0x1C] ++ List::map(λ i => 0x80000000 + i, [0, 1, 2, 3, 4, 5, 6, 7, 8, 0xA, 0x19, 0x1A, 0x1B, 0x1C, 0x1E, 0x1F, 0x21, 0x22, 0x23, 0x25])
+        [0, 1, 2, 3, 5, 6, 9, 0xA, 0x15, 0x16, 0x19, 0x1C] ++ List::map([0, 1, 2, 3, 4, 5, 6, 7, 8, 0xA, 0x19, 0x1A, 0x1B, 0x1C, 0x1E, 0x1F, 0x21, 0x22, 0x23, 0x25], λ i => 0x80000000 + i)
     }
 
     fn subleafFor(leaf, ecx: ℕ) → ℕ { if wholeLeaves.contains(leaf) { 0 } else { ecx } }

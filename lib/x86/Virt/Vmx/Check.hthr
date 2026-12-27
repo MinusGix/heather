@@ -33,13 +33,12 @@ import x86::Std::List;
 import x86::Std::Nat;
 import x86::Std::Option;
 import x86::Virt::Vmx::Swap;
-import x86::Init::Basic::{ List::map };
 
 // Where the first part holds, so must all the rest.
 fn EntryRules → Sort { List<Bool × List<Bool>> }
 
 namespace EntryRules {
-    fn results(rules: EntryRules) → List<Bool> { List::flatMap(λ x => List::map(λ y => (! x.fst) || y, x.snd), rules) }
+    fn results(rules: EntryRules) → List<Bool> { List::flatMap(λ x => List::map(x.snd, λ y => (! x.fst) || y), rules) }
 
     fn hold(rules: EntryRules) → Bool { rules.results().all(λ x => x) }
 
@@ -145,7 +144,7 @@ namespace Vmcs {
             let usual :=
                 Option::getD(Option::map(List::find_opt(λ y => beq(y.field, x.fst), Default1Field::all), λ y => y.default1), bv(0, 64));
             {
-                let named := Masks::bitsAt(List::map(λ y => y.bit, List::filter(known, λ y => beq(y.field, x.fst))));
+                let named := Masks::bitsAt(List::map(List::filter(known, λ y => beq(y.field, x.fst)), λ y => y.bit));
                 (! Vmcs::counts(v, x.fst)) || Bits::subsetOf((Vmcs::get(v, x.fst) ⊕ usual) & x.snd.allowed & (BitVec::complement(x.snd.required)), named)
             }
         })

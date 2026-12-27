@@ -27,7 +27,6 @@ import x86::Config::Config;
 import x86::Decode::Encodable;
 import x86::State::Mode;
 import x86::Thread::Placed;
-import x86::Init::Basic::{ List::map };
 
 namespace AsmLine {
     // What a processor from `v` reads in the bytes of the line.
@@ -58,9 +57,9 @@ namespace Code {
     // Every processor reads the lines as they are meant. For a given program each part is `Refl`.
     theorem decoded(
         lines: List<AsmLine>,
-        some: List::map(AsmLine::someBytes, lines) = List::map(λ _ => true, lines),
-        intel: (cpu: CpuModel, apx: Bool) → List::map(AsmLine::read(Vendor::intel, cpu, apx), lines) = List::map(AsmLine::meant, lines),
-        amd: (cpu: CpuModel, apx: Bool) → List::map(AsmLine::read(Vendor::amd, cpu, apx), lines) = List::map(AsmLine::meant, lines),
+        some: List::map(lines, AsmLine::someBytes) = List::map(lines, λ _ => true),
+        intel: (cpu: CpuModel, apx: Bool) → List::map(lines, AsmLine::read(Vendor::intel, cpu, apx)) = List::map(lines, AsmLine::meant),
+        amd: (cpu: CpuModel, apx: Bool) → List::map(lines, AsmLine::read(Vendor::amd, cpu, apx)) = List::map(lines, AsmLine::meant),
     ): AllRight(lines) {
         match lines {
             [] => (),

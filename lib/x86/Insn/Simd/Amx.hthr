@@ -34,7 +34,6 @@ import x86::Std::Nat;
 import x86::Std::Sum;
 import x86::Syntax::Operand;
 import x86::Syntax::Simd;
-import x86::Init::Basic::{ List::map };
 
 namespace TileProduct {
     // How a product reads the old result.
@@ -156,7 +155,7 @@ namespace Amx {
                 let b <- readTile(right);
                 let repeated := beq(dst, left) || beq(dst, right) || beq(left, right);
                 <- useTileData(Fault::udIf(repeated || (! Matrix::multipliable(old, a, b))));
-                <- writeRows(dst, 0, List::map(product.row((<- product.control()), old, a, b), List::range(old.rowCount.toNat())));
+                <- writeRows(dst, 0, List::map(List::range(old.rowCount.toNat()), product.row((<- product.control()), old, a, b)));
                 setStartRow(0)
             },
             rowToVector(conversion, dst, src, row) => { // TILEMOVROW TCVTROW

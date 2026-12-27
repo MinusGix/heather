@@ -17,7 +17,6 @@ import x86::Std::List;
 import x86::Thread::LaneBits;
 import std::data::list::list;
 import std::data::list::pointwise;
-import std::data::list::core::{ List::map };
 
 namespace ByteTotals {
     // The byte `i` of a lane, as a number.

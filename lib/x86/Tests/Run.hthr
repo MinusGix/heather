@@ -5,7 +5,6 @@ import x86::Decode::Encodable;
 import x86::Encode::Portable;
 import x86::Init::Basic;
 import x86::Insn::General::Arithmetic;
-import x86::Init::Basic::{ List::map };
 
 fn chip → CpuModel { Portable::baseline(Mode::long64, []).cpu with { features = λ _ => true } }
 
@@ -55,11 +54,11 @@ inductive Outcome {
 // Decode the bytes and run them on these registers and flags. The rest of the state is `r`.
 fn go(r: Regs, bs, vs: List<ℕ>, f: ℕ) → Outcome {
     let start := r with { gpr = load(r.gpr, names, vs), flags = flagsOf(f) };
-    match Encodable::decodeBytes(everything, List::map(λ x => bv(x, 8), bs)) {
+    match Encodable::decodeBytes(everything, List::map(bs, λ x => bv(x, 8))) {
         None => undecoded,
         Some(i) => match i {
             arithmetic(a) => match drive(40, f * 77 + 5, a.run(Env(cpu = chip, start = start), start)) {
-                ret(x) => done(List::map(λ g => x.snd.gpr.get(g).toNat(), names), x.snd.flags.toBits().toNat()),
+                ret(x) => done(List::map(names, λ g => x.snd.gpr.get(g).toNat()), x.snd.flags.toBits().toNat()),
                 exit(_) => exits,
                 ask(_, _) => asks,
             },

@@ -46,7 +46,6 @@ import x86::Virt::Rights;
 import x86::Virt::Space;
 import x86::Virt::Svm::Slot;
 import x86::Virt::Svm::Swap;
-import x86::Init::Basic::{ List::map };
 
 namespace SvmGuest {
     // INT1, INT3 and INTO count as exceptions.
@@ -90,7 +89,7 @@ namespace SvmGuest {
     fn codeSlots(bytes: List<Byte>) → Sem(List<Vmcb::Slot>) {
         let spare <- if (<- Sem::shows(Choice::svmReportsFree)) { Sem::pure((<- Sem::anyBits(120)).toBytes()) } else { Sem::pure([]) };
         let all := [Bits::ofNat(8, bytes.length()), ..bytes] ++ List::drop(spare, bytes.length());
-        Sem::pure(List::map(λ x => Vmcb::Slot(offset = Vmcb::instructionBytes + x.snd, bytes = 1, value = Bits::zext(64, x.fst)), all.zipIdx()))
+        Sem::pure(List::map(all.zipIdx(), λ x => Vmcb::Slot(offset = Vmcb::instructionBytes + x.snd, bytes = 1, value = Bits::zext(64, x.fst))))
     }
 
     // An undefined value and `reserved` bits are usually clear.
@@ -124,7 +123,7 @@ namespace SvmGuest {
         let c <- Sem::cpu;
         let kept := g.vmcb.word(Save::debugExtnCtl).setBit(6, true);
         let records <- Vmcb::scrambled(Vmcb::slotsIf(g.vmcb.swapsBranches(), Vmcb::branchStackSlots(c)));
-        Sem::pure(List::map(λ x => if c.has(Feature::lbrStack) && beq(x.offset, Save::debugExtnCtl) { Vmcb::Slot(offset = x.offset, bytes = 8, value = x.value & kept) } else { x }, records))
+        Sem::pure(List::map(records, λ x => if c.has(Feature::lbrStack) && beq(x.offset, Save::debugExtnCtl) { Vmcb::Slot(offset = x.offset, bytes = 8, value = x.value & kept) } else { x }))
     }
 
     // Unusually CS keeps more of its attributes or has any A, AVL and G, and the interrupt mask of

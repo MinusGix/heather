@@ -43,7 +43,6 @@ import x86::Syntax::General;
 import x86::Syntax::Instr;
 import x86::Syntax::Operand;
 import x86::Syntax::System;
-import x86::Init::Basic::{ List::map };
 
 namespace Sound {
     fn shapeOf(E: Slots, v: Variant) → Select::Shape {
@@ -75,23 +74,23 @@ namespace Sound {
 
     // What holds whatever the prefixes.
     fn plainFacts(E: Slots, v: Variant) → Select::Facts {
-        (((((List::map(λ x => (x, true), List::filter(v.conditions, λ x1 => ! Complete::isPrefix(x1))) ++ factIf((! E.contains(Slots::Slot::w)) && (! v.conditions.any(Form::setsW)), When::w(WBit::w0), true)) ++ factIf(! E.contains(Slots::Slot::lock), When::locked, false)) ++ factIf(! E.contains(Slots::Slot::rm), When::rexB, false)) ++ factIf(! E.contains(Slots::Slot::memory), When::register, true)) ++ factIf(E.contains(Slots::Slot::notReg), When::memory, true)) ++ factIf(! E.contains(Slots::Slot::reg), When::digit(Complete::digitOf(v) % 8), true)
+        (((((List::map(List::filter(v.conditions, λ x1 => ! Complete::isPrefix(x1)), λ x => (x, true)) ++ factIf((! E.contains(Slots::Slot::w)) && (! v.conditions.any(Form::setsW)), When::w(WBit::w0), true)) ++ factIf(! E.contains(Slots::Slot::lock), When::locked, false)) ++ factIf(! E.contains(Slots::Slot::rm), When::rexB, false)) ++ factIf(! E.contains(Slots::Slot::memory), When::register, true)) ++ factIf(E.contains(Slots::Slot::notReg), When::memory, true)) ++ factIf(! E.contains(Slots::Slot::reg), When::digit(Complete::digitOf(v) % 8), true)
     }
 
     fn factsOf(E: Slots, v: Variant) → Select::Facts {
-        ((List::map(λ x => (x, true), v.conditions) ++ plainFacts(E, v)) ++ factIf((! E.contains(Slots::Slot::rep)) && (! E.contains(Slots::Slot::size)), When::mandatory(Form::prefixIn(v.conditions)), true)) ++ factIf((! E.contains(Slots::Slot::rep)) && beq(Form::prefixIn(v.conditions).rep(), Rep::none), When::noRep, true)
+        ((List::map(v.conditions, λ x => (x, true)) ++ plainFacts(E, v)) ++ factIf((! E.contains(Slots::Slot::rep)) && (! E.contains(Slots::Slot::size)), When::mandatory(Form::prefixIn(v.conditions)), true)) ++ factIf((! E.contains(Slots::Slot::rep)) && beq(Form::prefixIn(v.conditions).rep(), Rep::none), When::noRep, true)
     }
 
     fn select(E: Slots, extra: ℕ → Select::Facts, r: Row, low: ℕ) → Option<List<TupleType × DecodeM(Instr)>> {
         if opcodeOk(E, r.fst + low, r.snd) && suits(E, r.fst, low, r.snd) { Select::possible(factsOf(E, r.snd) ++ extra(low), bne(r.snd.encoding, Encoding::legacy) && bne(Form::mapOf(r.fst + low), 4), E.contains(Slots::Slot::size), shapeOf(E, r.snd), Select::linesAt(r.fst + low, r.snd.encoding)) } else { None }
     }
 
-    fn fill<α>(x: α, xs: Option<List<α>>) → Option<List<α>> { Some(List::map(λ _ => x, xs.getD([]))) }
+    fn fill<α>(x: α, xs: Option<List<α>>) → Option<List<α>> { Some(List::map(xs.getD([]), λ _ => x)) }
 }
 
 // Every line that can fit has this reader. Proved by evaluation.
 record Selects(E: Slots, extra: ℕ → Select::Facts, read: DecodeM(Instr), rows: List<Row>) {
-    eq: List::map(λ r => List::map(Sound::select(E, extra, r), E.lows()), rows) = List::map(λ r1 => List::map(λ low => Sound::fill((r1.snd.tuple, read), Sound::select(E, extra, r1, low)), E.lows()), rows),
+    eq: List::map(rows, λ r => List::map(E.lows(), Sound::select(E, extra, r))) = List::map(rows, λ r1 => List::map(E.lows(), λ low => Sound::fill((r1.snd.tuple, read), Sound::select(E, extra, r1, low)))),
 }
 
 namespace Sound {
@@ -111,7 +110,7 @@ namespace Sound {
 
     // Whatever the length, no other line fits.
     fn alone(r: Row) → Bool {
-        Select::linesAt(r.fst, r.snd.encoding).all(λ x => beq(x.fst.conditions, r.snd.conditions) || x.fst.conditions.any(Select::never(true, List::map(λ c => (c, true), List::filter(r.snd.conditions, λ c => ! aboutLength(c))))))
+        Select::linesAt(r.fst, r.snd.encoding).all(λ x => beq(x.fst.conditions, r.snd.conditions) || x.fst.conditions.any(Select::never(true, List::map(List::filter(r.snd.conditions, λ c => ! aboutLength(c)), λ c => (c, true)))))
     }
 
     // Such a processor reads the relaxed form, or finds no line.
@@ -128,7 +127,7 @@ namespace Sound {
     theorem map_mem<α, β>(
         f, g: α → β, { x: α }, { xs: List<α> },
         z: Member<_>(x, xs),
-        e: List::map(f, xs) = List::map(g, xs),
+        e: List::map(xs, f) = List::map(xs, g),
     ): f(x) = g(x) {
         Members::same_maps(f, g, z, e)
     }
@@ -290,7 +289,7 @@ namespace Ctx {
 
 namespace Sound {
     theorem contains_code(ls: List<Length>, l: Length):
-        List::map(Length::code, ls).contains(l.code()) = ls.contains(l)
+        List::map(ls, Length::code).contains(l.code()) = ls.contains(l)
     {
         match ls {
             [] => Refl(),
@@ -853,13 +852,13 @@ namespace Sound {
     }
 }
 
-fn Same<α>(x: α, o: Option<List<α>>) → Sort { Sigma(λ (zs: List<α>) => o = Some(List::map(λ _ => x, zs))) }
+fn Same<α>(x: α, o: Option<List<α>>) → Sort { Sigma(λ (zs: List<α>) => o = Some(List::map(zs, λ _ => x))) }
 
 namespace Sound {
     // By hand.
     theorem same_cons_some<α>(
         x, y: α, ys, zs: List<α>,
-        e: Some([y, ..ys]) = Some(List::map(λ _ => x, zs)),
+        e: Some([y, ..ys]) = Some(List::map(zs, λ _ => x)),
     ): (y = x) × Same(x, Some(ys)) {
         match zs generalizing (e) {
             [] => by ground(e, List::map),
@@ -1082,7 +1081,7 @@ namespace Sound {
     }
 
     theorem all_held(p, q: When → Bool, cs: List<When>, e: cs.all(p)):
-        List::all(A = When × Bool, List::map(λ x => (x, true), List::filter(cs, q)), λ x => q(x.fst) && beq(p(x.fst), x.snd))
+        List::all(A = When × Bool, List::map(List::filter(cs, q), λ x => (x, true)), λ x => q(x.fst) && beq(p(x.fst), x.snd))
     {
         match cs generalizing (e) {
             [] => Refl(),
@@ -1091,7 +1090,7 @@ namespace Sound {
     }
 
     theorem all_true(p: When → Bool, cs: List<When>, e: cs.all(p)):
-        List::all(A = When × Bool, List::map(λ x => (x, true), cs), λ x => beq(p(x.fst), x.snd))
+        List::all(A = When × Bool, List::map(cs, λ x => (x, true)), λ x => beq(p(x.fst), x.snd))
     {
         match cs generalizing (e) {
             [] => Refl(),
@@ -1688,11 +1687,11 @@ namespace Sound {
     theorem registers_join(
         s: DecodeState, v: Variant, read: DecodeM(Instr), rest: List<Variant × DecodeM(Instr)>, cs: List<When>,
         a, r: Bool,
-        ih: Decoder::firstFit(List::map(Decoder::onRegister, rest), s) = (if r { Decoder::firstFit(rest, s) } else { Parser::invalid }),
+        ih: Decoder::firstFit(List::map(rest, Decoder::onRegister), s) = (if r { Decoder::firstFit(rest, s) } else { Parser::invalid }),
         plain: Decoder::firstFit([(v, read), ..rest], s) = registers_go(v, read, rest, a, s),
-        full: Decoder::firstFit([(v with { conditions = cs }, read), ..List::map(Decoder::onRegister, rest)], s) = registers_go(v with { conditions = cs }, read, List::map(Decoder::onRegister, rest), a && r, s),
+        full: Decoder::firstFit([(v with { conditions = cs }, read), ..List::map(rest, Decoder::onRegister)], s) = registers_go(v with { conditions = cs }, read, List::map(rest, Decoder::onRegister), a && r, s),
     ):
-        Decoder::firstFit([(v with { conditions = cs }, read), ..List::map(Decoder::onRegister, rest)], s) = (if r { Decoder::firstFit([(v, read), ..rest], s) } else { Parser::invalid })
+        Decoder::firstFit([(v with { conditions = cs }, read), ..List::map(rest, Decoder::onRegister)], s) = (if r { Decoder::firstFit([(v, read), ..rest], s) } else { Parser::invalid })
     {
         match a generalizing (plain, full) {
             true => match r generalizing (ih, full) {
@@ -1713,7 +1712,7 @@ namespace Sound {
         k: beq(m.field(6, 2), 3) = r,
         cands: List<Variant × DecodeM(Instr)>,
     ):
-        Decoder::firstFit(List::map(Decoder::onRegister, cands), s) = (if r { Decoder::firstFit(cands, s) } else { Parser::invalid })
+        Decoder::firstFit(List::map(cands, Decoder::onRegister), s) = (if r { Decoder::firstFit(cands, s) } else { Parser::invalid })
     {
         match cands {
             [] => match r {
@@ -1725,7 +1724,7 @@ namespace Sound {
                 let cs := v.conditions ++ [When::register];
                 let a := v.conditions.all(T);
                 let plain := registers_fit(s, v, read, rest, a, ret_of_feed(_, allHold_read(s, m, e, v.conditions)));
-                let full := registers_fit(s, v with { conditions = cs }, read, List::map(Decoder::onRegister, rest), a && r,
+                let full := registers_fit(s, v with { conditions = cs }, read, List::map(rest, Decoder::onRegister), a && r,
                     Path::then(ret_of_feed(_, allHold_read(s, m, e, cs)), Path::along(λ (b: Bool) => Parser::ret((b, s)), registers_held(s, m, r, k, v.conditions))));
                 registers_join(s, v, read, rest, cs, a, r, ih, plain, full)
             },
@@ -1987,12 +1986,12 @@ namespace Sound {
     }
 
     theorem registers_fresh(s: DecodeState, b: s.head.evexB = false, cands: List<Variant × DecodeM(Instr)>):
-        Sum::<Decoder::firstFit(List::map(Decoder::onRegister, cands), Complete::withModrm(s, None)) = Parser::invalid, Decoder::firstFit(List::map(Decoder::onRegister, cands), Complete::withModrm(s, None)) = Parser::next(λ m => Decoder::firstFit(List::map(Decoder::onRegister, cands), Complete::withModrm(s, Some(m))))>
+        Sum::<Decoder::firstFit(List::map(cands, Decoder::onRegister), Complete::withModrm(s, None)) = Parser::invalid, Decoder::firstFit(List::map(cands, Decoder::onRegister), Complete::withModrm(s, None)) = Parser::next(λ m => Decoder::firstFit(List::map(cands, Decoder::onRegister), Complete::withModrm(s, Some(m))))>
     {
         match cands {
             [] => Sum::inl(Refl()),
             [(v, read), ..rest] with (ih) => {
-                let more := List::map(Decoder::onRegister, rest);
+                let more := List::map(rest, Decoder::onRegister);
                 let cs := v.conditions ++ [When::register];
                 let K := λ (y: Bool × DecodeState) => registers_fresh_go(v, read, more, y.fst, y.snd);
                 match registers_fresh_lines(s, b, cs) {
@@ -3168,7 +3167,7 @@ namespace Sound {
         let h := seen(c, l, w, read, t, sel, r);
         let s := opening(c.d, h, Some(c.m));
         let facts: Select::Facts :=
-            List::map(λ y => (y, true), List::filter(f.variant.conditions, λ y => ! aboutLength(y)));
+            List::map(List::filter(f.variant.conditions, λ y => ! aboutLength(y)), λ y => (y, true));
         let held :=
             Basics::all_mono(facts, _, _, unmoved(c, l, w, read, t, sel, r), all_held(Select::test(c.d, c.h(), c.m), λ y => ! aboutLength(y), f.variant.conditions, Basics::all_mono(f.variant.conditions, _, _, meets_test(c), valid(c).meets)));
         let plain: f.opcodeKey() = f.opcode := by ground(low, Form::opcodeKey);
@@ -3442,7 +3441,7 @@ namespace Selects {
         low: ℕ,
         k: Member<_>(low, E.lows()),
     ): Sound::select(E, extra, r, low) = Sound::fill((r.snd.tuple, read), Sound::select(E, extra, r, low)) {
-        Sound::map_mem(Sound::select(E, extra, r), _, k, Sound::map_mem(λ x => List::map(Sound::select(E, extra, x), E.lows()), λ x => List::map(λ n => Sound::fill((x.snd.tuple, read), Sound::select(E, extra, x, n)), E.lows()), m, s.eq))
+        Sound::map_mem(Sound::select(E, extra, r), _, k, Sound::map_mem(λ x => List::map(E.lows(), Sound::select(E, extra, x)), λ x => List::map(E.lows(), λ n => Sound::fill((x.snd.tuple, read), Sound::select(E, extra, x, n))), m, s.eq))
     }
 }
 
@@ -3490,6 +3489,6 @@ namespace Sound {
     }
 
     fn vectorRows(cs: List<When>, p: MandatoryPrefix, code: ℕ, es: List<Encodings>) → List<Row> {
-        List::map(λ (v: Variant) => (code, v with { conditions = cs ++ v.conditions }), List::flatMap(λ e => e(p), es))
+        List::map(List::flatMap(λ e => e(p), es), λ (v: Variant) => (code, v with { conditions = cs ++ v.conditions }))
     }
 }

@@ -10,7 +10,6 @@ import x86::Thread::Arith;
 import x86::Thread::Bytes;
 import x86::Thread::Pieces;
 import x86::Thread::Tree;
-import x86::Init::Basic::{ List::map };
 
 namespace Bytewise {
     // Byte `j` of a word is the byte at its place.
@@ -22,7 +21,7 @@ namespace Bytewise {
     ): m.word(w, n, la).lane(8, j) = m(la + bv(j, 64)) {
         BitVec::ext_bit_at(8, _, _, λ b g => {
             have fits: Lt(8 * j + b, w) := eq_subst_r(λ (x: ℕ) => Lt(8 * j + b, x), wide, byte_before(j, n, b, h, g));
-            Bits::lane_bit(m.word(w, n, la), j, b, g).trans(Bits::ofBytes_bit(w, List::map(m, la.span(n)), j, b, g, fits).trans(map_eq(λ (x: Byte) => x.bit(b), _, _, Linear::span_get(m, bv(0, 8), la, n, j, h))))
+            Bits::lane_bit(m.word(w, n, la), j, b, g).trans(Bits::ofBytes_bit(w, List::map(la.span(n), m), j, b, g, fits).trans(map_eq(λ (x: Byte) => x.bit(b), _, _, Linear::span_get(m, bv(0, 8), la, n, j, h))))
         })
     }
 

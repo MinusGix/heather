@@ -41,7 +41,6 @@ import x86::Thread::Pieces;
 import x86::Thread::Quiet;
 import x86::Thread::Tree;
 import x86::Thread::View::{ View };
-import x86::Init::Basic::{ List::map };
 
 theorem and_false(b: Bool): (b && false) = false {
     match b {
@@ -198,7 +197,7 @@ theorem bytes_same(
     m, m': Bytewise,
     h: SameBytes(m, m'),
     la: Linear, n: ℕ,
-): List::map(m, la.span(n)) = List::map(m', la.span(n)) {
+): List::map(la.span(n), m) = List::map(la.span(n), m') {
     match n {
         0 => Refl(),
         k + 1 => Prog::cons_eq(h(la), bytes_same(m, m', h, la + bv(1, 64), k)),
@@ -208,7 +207,7 @@ theorem bytes_same(
 namespace Act {
     // Where the `n` bytes at `la` are, for an access of this kind.
     fn find(f: Frames, kind: AccessKind, la: Linear, n: ℕ) → Act(Loc) {
-        λ v => Outcome(value = List::map(f.place(), la.span(n)), view = v, needs = [match kind {
+        λ v => Outcome(value = List::map(la.span(n), f.place()), view = v, needs = [match kind {
             read => Need::reads(la, n),
             write => Need::writes(la, n),
             _ => Need::never,
@@ -269,11 +268,11 @@ namespace Follows {
     }
 
     theorem loaded(cx: Running, sz: Size, la: Linear):
-        Follows(cx, false, false, Access::load(sz.bits(), List::map(cx.frames.place(), la.span(sz.bytes()))), λ _ => Act::load(sz, la))
+        Follows(cx, false, false, Access::load(sz.bits(), List::map(la.span(sz.bytes()), cx.frames.place())), λ _ => Act::load(sz, la))
     {
         λ v p s m w same clean met => {
             let place := cx.frames.place();
-            let loc := List::map(place, la.span(sz.bytes()));
+            let loc := List::map(la.span(sz.bytes()), place);
             have quiet: Prog::Quiet(cx.own, place, m, λ _ => Empty, λ x => x = m.word(sz.bits(), sz.bytes(), la), Physical::load(cx.env.cpu, Atomicity::ordinary, sz.bits(), loc)) :=
                 Prog::quiet_load(own := cx.own, place := place, m := m, fault := λ _ => Empty, cx.env.cpu, sz.bits(), sz.bytes(), la, eight_bytes(sz), met(Undefined::some).fst);
             Prog::runs_bind(λ (x: Bits(sz.bits())) => Prog::ret((x, p)), Physical::load(cx.env.cpu, Atomicity::ordinary, sz.bits(), loc), s, m, Prog::quiet_runs(own := cx.own, place := place, m := m, s, λ x e => (Undefined::some, Good(value = e.trans(word_same(m, v.mem, same, _, _, la)), regs = w, mem = same, clean = clean)), λ _ h => false_elim(h), Physical::load(cx.env.cpu, Atomicity::ordinary, sz.bits(), loc), quiet))
@@ -289,11 +288,11 @@ namespace Follows {
     }
 
     theorem stored(cx: Running, { b: Bool }, sz: Size, la: Linear, x: Bits(sz.bits())):
-        Follows(cx, b, true, Access::store(List::map(cx.frames.place(), la.span(sz.bytes())), x), λ _ => Act::store(sz, la, x))
+        Follows(cx, b, true, Access::store(List::map(la.span(sz.bytes()), cx.frames.place()), x), λ _ => Act::store(sz, la, x))
     {
         λ v p s m w same _ met => {
             let place := cx.frames.place();
-            let loc := List::map(place, la.span(sz.bytes()));
+            let loc := List::map(la.span(sz.bytes()), place);
             Prog::runs_bind(λ (x: Unit) => Prog::ret((x, p)), Physical::store(cx.env.cpu, Atomicity::ordinary, StoreKind::plain, loc, x), s, m, Prog::runs_store(own := cx.own, place := place, cx.env.cpu, sz.bytes(), la, x, met(Undefined::some).fst, le_trans(_, 4096, _, few_bytes(sz), le_of_leb(4096, pow(2, 64), Refl())), s, m, λ m' e => (Undefined::some, Good(value = Refl(), regs = working_mem(cx, v, p, w, v.mem.write(sz.bytes(), la, x)), mem = λ a => e(a).trans(map_eq(λ (old: Byte) => if blt(Bits::toNat(a - la), sz.bytes()) { x.lane(8, Bits::toNat(a - la)) } else { old }, _, _, same(a))), clean = λ e => impossible_tf(e)))))
         }
     }
@@ -304,12 +303,12 @@ namespace Follows {
     theorem at_operand_from<β>(
         { cx: Running }, { c: Bool }, v: View, a: Address, sz: Size, kind: AccessKind, f: Loc → Sem(β),
         y: Linear → Act(β),
-        next: (la: Linear) → la = Act::address(a)(v).value → From(cx, false, c, Act::address(a)(v).view, f(List::map(cx.frames.place(), la.span(sz.bytes()))), λ _ => y(la)),
+        next: (la: Linear) → la = Act::address(a)(v).value → From(cx, false, c, Act::address(a)(v).view, f(List::map(la.span(sz.bytes()), cx.frames.place())), λ _ => y(la)),
     ):
         From(cx, false, c, v, ReadWrite::locateMem(a, sz.bytes(), kind).bind(f), λ _ => Act::address(a).bind(λ la => Act::find(cx.frames, kind, la, sz.bytes()).bind(λ _ => y(la))))
     {
         let n := sz.bytes();
-        have by_segment: (flat: Bool) → Act::flat(a.seg) = flat → ((la: Linear) → la = Act::addressOf(flat, a)(v).value → From(cx, false, c, Act::addressOf(flat, a)(v).view, f(List::map(cx.frames.place(), la.span(n))), λ _ => y(la))) → From(cx, false, c, v, ReadWrite::effectiveAddress(a).bind(λ la => Access::locate(a.seg, la, n, kind).bind(f)), λ _ => Act::addressOf(flat, a).bind(λ la => Act::find(cx.frames, kind, la, n).bind(λ _ => y(la)))) := λ flat => match flat {
+        have by_segment: (flat: Bool) → Act::flat(a.seg) = flat → ((la: Linear) → la = Act::addressOf(flat, a)(v).value → From(cx, false, c, Act::addressOf(flat, a)(v).view, f(List::map(la.span(n), cx.frames.place())), λ _ => y(la))) → From(cx, false, c, v, ReadWrite::effectiveAddress(a).bind(λ la => Access::locate(a.seg, la, n, kind).bind(f)), λ _ => Act::addressOf(flat, a).bind(λ la => Act::find(cx.frames, kind, la, n).bind(λ _ => y(la)))) := λ flat => match flat {
             true =>
                 λ zero next => then_from(cx := cx, a := false, b := false, c := c, ReadWrite::effectiveAddress(a), λ la => Access::locate(a.seg, la, n, kind).bind(f), Act::offset(a), λ la _ => Act::find(cx.frames, kind, la, n).bind(λ _ => y(la)), v, offset(cx := cx, b := false, a)(v), λ la here => then_from(cx := cx, a := false, b := false, c := c, Access::locate(a.seg, la, n, kind), f, Act::find(cx.frames, kind, la, n), λ _ _ => y(la), Act::offset(a)(v).view, located(cx, a.seg, zero, la, n, kind, some_bytes(sz), few_bytes(sz))(Act::offset(a)(v).view), λ l e => eq_subst_r(λ (l: Loc) => From(cx, false, c, Act::offset(a)(v).view, f(l), λ _ => y(la)), e, next(la, here)))),
             false => λ _ _ => λ p s m w same clean met => false_elim(met(Undefined::some).fst),
@@ -319,7 +318,7 @@ namespace Follows {
 
     theorem at_operand<β>(
         { cx: Running }, { c: Bool }, a: Address, sz: Size, kind: AccessKind, f: Loc → Sem(β), y: Linear → Act(β),
-        next: (la: Linear) → Follows(cx, false, c, f(List::map(cx.frames.place(), la.span(sz.bytes()))), λ _ => y(la)),
+        next: (la: Linear) → Follows(cx, false, c, f(List::map(la.span(sz.bytes()), cx.frames.place())), λ _ => y(la)),
     ):
         Follows(cx, false, c, ReadWrite::locateMem(a, sz.bytes(), kind).bind(f), λ _ => Act::address(a).bind(λ la => Act::find(cx.frames, kind, la, sz.bytes()).bind(λ _ => y(la))))
     {

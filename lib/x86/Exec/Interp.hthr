@@ -41,7 +41,6 @@ import x86::Std::Option;
 import x86::Exec::Paging::{ Tlb::setDirty };
 import x86::Machine::Processor::{ Processor::changeTlb };
 import x86::Machine::Shootdown::{ Machine::shootdown, Machine::splitShootdown };
-import x86::Init::Basic::{ List::map };
 
 // An answer for each kind of request.
 record Oracle {
@@ -110,7 +109,7 @@ namespace Interp {
                 let held := m.prefetched.get(i);
                 let x <- held.get_opt(k);
                 let bytes := List::take(x.bytes(), loc.length());
-                Paging::guardThen((! x.rewritten) && beq(loc, Bytes::loc(bytes)) && beq(b, Some(List::map(λ y => y.snd, bytes))), m.afterFetch(i, List::take(held, k), List::drop(held, k + 1)))
+                Paging::guardThen((! x.rewritten) && beq(loc, Bytes::loc(bytes)) && beq(b, Some(List::map(bytes, λ y => y.snd))), m.afterFetch(i, List::take(held, k), List::drop(held, k + 1)))
             },
         }
     }
@@ -127,7 +126,7 @@ namespace Interp {
             load(bytes) => Paging::guardThen(Memory::canLoad(p, m, i, bytes.loc()) && m.view(i).holds(bytes), m),
             store(kind, bytes) => Some(m.enqueue(i, BufferEntry::write(kind, bytes)).noteWrites(i, kind, bytes.loc())),
             rmw(who, changes) =>
-                Paging::guardThen(Memory::canRmw(p, m, i, List::map(λ x => x.addr, changes), who) && m.contents.holds(Address::oldBytes(changes)), m.land(i.isProcessor() && beq(who, RmwKind::lock), Address::newBytes(changes)).noteWrites(i, StoreKind::plain, RmwKind::noticed(changes, who))),
+                Paging::guardThen(Memory::canRmw(p, m, i, List::map(changes, λ x => x.addr), who) && m.contents.holds(Address::oldBytes(changes)), m.land(i.isProcessor() && beq(who, RmwKind::lock), Address::newBytes(changes)).noteWrites(i, StoreKind::plain, RmwKind::noticed(changes, who))),
             fence(buffered(k')) => Some(m.enqueue(i, BufferEntry::fence(k'))),
             fence(lfence) => Paging::guardThen(! m.fenced(i), m),
             fence(drain) => Paging::guardThen(m.drained(i), m),
@@ -138,7 +137,7 @@ namespace Interp {
             walkRead(faults, bytes) =>
                 Paging::guardThen(m.view(i).holds(bytes) || (p.allows(Memory::skipChoice(faults)) && m.contents.holds(bytes)), m),
             walkUpdate(changes) =>
-                Paging::guardThen(Memory::canWalkUpdate(p, m, i, List::map(λ x => x.addr, changes)) && m.contents.holds(Address::oldBytes(changes)), m.land(false, Address::newBytes(changes))),
+                Paging::guardThen(Memory::canWalkUpdate(p, m, i, List::map(changes, λ x => x.addr)) && m.contents.holds(Address::oldBytes(changes)), m.land(false, Address::newBytes(changes))),
         }
     }
 

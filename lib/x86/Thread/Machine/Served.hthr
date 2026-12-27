@@ -31,7 +31,6 @@ import x86::Thread::Machine::Words;
 import x86::Thread::Shows;
 import x86::Thread::Tree;
 import x86::Thread::View;
-import x86::Init::Basic::{ List::map };
 
 theorem same_key<A>({ n: ℕ }, t: Table<Agent<Fin(n)>, A>, a: Agent<Fin(n)>, q: A): t.set(a, q).get(a) = q {
     eq_subst_l(λ (b: Bool) => (if b { q } else { t.get(a) }) = q, Agent::self(a), Refl())
@@ -47,7 +46,7 @@ namespace Holding {
         after: Holding(_, own, f, t, j, m', mem),
         loc: Loc,
     ): Fetched(_, own, f, t, j, m', mem, loc, m.fetched(Agent::processor(j), loc)) {
-        Fetched(after = after, told = λ s at code => eq_subst_l(λ (loc: Loc) => m.fetched(Agent::processor(j), loc) = Some(List::map(λ x => x.snd, s)), at, fetched_code(h, s, code)), right = λ bs at v => fetched_right(h, bs, eq_subst_r(λ (loc: Loc) => m.fetched(Agent::processor(j), loc) = Some(List::map(λ y => y.snd, bs)), at, v)))
+        Fetched(after = after, told = λ s at code => eq_subst_l(λ (loc: Loc) => m.fetched(Agent::processor(j), loc) = Some(List::map(s, λ x => x.snd)), at, fetched_code(h, s, code)), right = λ bs at v => fetched_right(h, bs, eq_subst_r(λ (loc: Loc) => m.fetched(Agent::processor(j), loc) = Some(List::map(bs, λ y => y.snd)), at, v)))
     }
 
     theorem in_take<A>({ x: A }, k: ℕ, xs: List<A>, h: Member<_>(x, List::take(xs, k))): Member<_>(x, xs) {
@@ -79,7 +78,7 @@ namespace Holding {
         held: m.prefetched.get(Agent::processor(j)) = newer ++ [x, ..older],
         first: bytes = List::take(x.bytes(), bytes.length()),
     ):
-        Fetched(_, own, f, t, j, m.afterFetch(Agent::processor(j), newer, older), mem, bytes.loc(), Some(List::map(λ y => y.snd, bytes)))
+        Fetched(_, own, f, t, j, m.afterFetch(Agent::processor(j), newer, older), mem, bytes.loc(), Some(List::map(bytes, λ y => y.snd)))
     {
         have all: RightCopies(own, f, newer ++ [x, ..older]) := eq_subst_r(RightCopies(own, f), held, h.copies);
         have right: RightCode(own, f, bytes) :=

@@ -22,7 +22,6 @@ import x86::Thread::Features;
 import x86::Thread::Fetch;
 import x86::Thread::Path;
 import x86::Thread::Placed;
-import x86::Init::Basic::{ List::map };
 
 theorem List::member_of<A>(
     inst d: DecidableEq<A>, inst l: LawfulEq<A>,
@@ -87,7 +86,7 @@ namespace Code {
     // For a given program, `h` is `Refl`.
     theorem encoded(
         features: List<Feature>, lines: List<AsmLine>,
-        h: List::map(AsmLine::encoded(features), lines) = List::map(λ _ => true, lines),
+        h: List::map(lines, AsmLine::encoded(features)) = List::map(lines, λ _ => true),
     ): RightWith(features, lines) {
         match lines {
             [] => (),

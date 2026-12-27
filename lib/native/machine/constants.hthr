@@ -22,7 +22,6 @@ import native::op;
 import self::laid;
 import self::facts;
 import self::ins::{ Native::and_then, Native::both_true };
-import x86::Init::Basic::{ List::map };
 
 namespace Native {
     // ## The bytes of a table
@@ -147,7 +146,7 @@ namespace Native {
             have inside: c.byte < n :=
                 byte_in(c.byte, c.bit, n, eq_subst_r(λ (k: ℕ) => 8 * c.byte + c.bit < k, wide, fits));
             have read: m.word(w, n, la).bit(8 * c.byte + c.bit) = m(la.add(BitVec::ofNat(c.byte))).bit(c.bit) :=
-                Bits::ofBytes_bit(w, List::map(m, la.span(n)), c.byte, c.bit, c.small, fits).trans(map_eq(λ (b: Byte) => b.bit(c.bit), _, _, Linear::span_get(m, bv(0, 8), la, n, c.byte, inside)));
+                Bits::ofBytes_bit(w, List::map(la.span(n), m), c.byte, c.bit, c.small, fits).trans(map_eq(λ (b: Byte) => b.bit(c.bit), _, _, Linear::span_get(m, bv(0, 8), la, n, c.byte, inside)));
             have is_: m(la.add(BitVec::ofNat(c.byte))).bit(c.bit) = Bits::bit(x, 8 * c.byte + c.bit) :=
                 map_eq(λ (b: Byte) => b.bit(c.bit), _, _, h(c.byte, inside)).trans(Bits::lane_bit(x, c.byte, c.bit, c.small));
             eq_subst_r(λ (k: ℕ) => m.word(w, n, la).bit(k) = Bits::bit(x, k), c.is, read.trans(is_))

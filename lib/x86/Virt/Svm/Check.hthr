@@ -38,7 +38,6 @@ import x86::Virt::Common;
 import x86::Virt::Svm::Slot;
 import x86::Virt::Svm::Space;
 import x86::Virt::Svm::Swap;
-import x86::Init::Basic::{ List::map };
 
 namespace Vmcb {
     fn bitsIf(b: Bool, bits: Bits(64)) → Bits(64) { if b { bits } else { bv(0, 64) } }
@@ -63,11 +62,11 @@ namespace Vmcb {
 
     // The reserved words of Table B-1.
     fn unusedWords → List<ℕ> {
-        [0x18, 0x20, 0x28, 0x30, 0xE8, 0x100, 0x128, 0x148] ++ List::map(λ x => 0x180 + (8 * x), List::range(9)) ++ List::map(λ x => 0x1D8 + (8 * x), List::range(65))
+        [0x18, 0x20, 0x28, 0x30, 0xE8, 0x100, 0x128, 0x148] ++ List::map(List::range(9), λ x => 0x180 + (8 * x)) ++ List::map(List::range(65), λ x => 0x1D8 + (8 * x))
     }
 
     fn defined(c: CpuModel) → Vmcb {
-        Vmcb::setWords(Bits::allOnes(16384), partlyDefined(c) ++ List::map(λ x => (x, bv(0, 64)), unusedWords))
+        Vmcb::setWords(Bits::allOnes(16384), partlyDefined(c) ++ List::map(unusedWords, λ x => (x, bv(0, 64))))
     }
 
     fn knownFlushes(v: Vmcb, c: CpuModel) → Option<List<TlbFlush>> {
@@ -93,7 +92,7 @@ namespace Vmcb {
 
     // The byte ranges behind each clean bit, then those that no defined bit covers.
     fn cleanGroups → List<List<ℕ × ℕ>> {
-        [[(0, 0x18), (Vmcb::pauseFilter + 6, 2), (Vmcb::tscOffset, 8)], [(Vmcb::iopmBase, 16)], [(Vmcb::asid, 4)], [(Vmcb::intControl, 8)], [(Vmcb::nestedControl, 8), (Vmcb::nestedCr3, 8), (Save::pat, 8)], [(Save::efer, 8), (Save::cr4, 24)], [(Save::dr7, 16)], [(Save::gdtr, 16), (Save::idtr, 16)], [(Save::es, 64), (Save::cpl, 1)], [(Save::cr2, 8)], [(Save::debugCtl, 40)], List::map(λ x => (x, 8), [Vmcb::apicBar, Vmcb::backingPage, Vmcb::logicalTable, Vmcb::physicalTable]), [(Save::sCet, 24)], [(Vmcb::pauseFilter, 6), (Vmcb::virtEnables, 8), (Vmcb::busLocks, 2), (Vmcb::pmlBase, 16), (Save::debugExtnCtl, 8), (Save::specCtrl, 8)]]
+        [[(0, 0x18), (Vmcb::pauseFilter + 6, 2), (Vmcb::tscOffset, 8)], [(Vmcb::iopmBase, 16)], [(Vmcb::asid, 4)], [(Vmcb::intControl, 8)], [(Vmcb::nestedControl, 8), (Vmcb::nestedCr3, 8), (Save::pat, 8)], [(Save::efer, 8), (Save::cr4, 24)], [(Save::dr7, 16)], [(Save::gdtr, 16), (Save::idtr, 16)], [(Save::es, 64), (Save::cpl, 1)], [(Save::cr2, 8)], [(Save::debugCtl, 40)], List::map([Vmcb::apicBar, Vmcb::backingPage, Vmcb::logicalTable, Vmcb::physicalTable], λ x => (x, 8)), [(Save::sCet, 24)], [(Vmcb::pauseFilter, 6), (Vmcb::virtEnables, 8), (Vmcb::busLocks, 2), (Vmcb::pmlBase, 16), (Save::debugExtnCtl, 8), (Save::specCtrl, 8)]]
     }
 
     // An undefined bit, up to bit 30, is set.
@@ -118,7 +117,7 @@ namespace Vmcb {
 
     // Where the maps of ports and MSRs end.
     fn mapEnds(v: Vmcb) → List<ℕ> {
-        List::map(A = ℕ × ℕ, λ x => (v.frame(x.fst) + x.snd) * Address::pageBytes, [(Vmcb::iopmBase, 3), (Vmcb::msrpmBase, 2)])
+        List::map(A = ℕ × ℕ, [(Vmcb::iopmBase, 3), (Vmcb::msrpmBase, 2)], λ x => (v.frame(x.fst) + x.snd) * Address::pageBytes)
     }
 
     fn injectsException(v: Vmcb, test: ℕ → Bool) → Bool {
@@ -150,7 +149,7 @@ namespace Vmcb {
     // The pointers that AVIC uses, or all four.
     fn apicPointers(v: Vmcb, all: Bool) → List<Bits(64)> {
         let more := if all || v.xAvic() { [Vmcb::apicBar, Vmcb::logicalTable] } else { [] };
-        if v.flag(Vmcb::avicEnable) { List::map(v.word(), [Vmcb::backingPage, Vmcb::physicalTable, ..more]) } else { [] }
+        if v.flag(Vmcb::avicEnable) { List::map([Vmcb::backingPage, Vmcb::physicalTable, ..more], v.word()) } else { [] }
     }
 
     fn avicRunnable(v: Vmcb) → Bool {
@@ -172,7 +171,7 @@ namespace Vmcb {
 
     // `r` holds the guest's registers.
     fn illegal(v: Vmcb, c: CpuModel, host, r: Regs) → Bool {
-        [! r.efer.svme, r.cr0.nw && (! r.cr0.cd), [Save::cr0, Save::dr6, Save::dr7].any(λ x => bne(v.word(x) >> 32, bv(0, 64))), v.lacksBitsBut(c, List::map(λ x => x.fst, Efer::optional)), r.efer.lma && bne(v.word(Save::cr3) >> 52, bv(0, 64)), r.efer.lme && r.cr0.pg && ((! r.cr4.pae) || (! r.cr0.pe) || beq(r.cs.codeSize(), reserved)), ! v.intercepts(SvmExit::vmrun), v.mapEnds().any(λ x => blt(pow(2, c.physBits()), x)), beq(v.guestAsid(), bv(0, 32)), v.injected().isOneOf([EventKind::reserved, EventKind::privilegedException, EventKind::softwareException, EventKind::other]), v.injectsException(λ x => ! injectable(r, x)), r.cr4.cet && (! r.cr0.wp), v.flag(Vmcb::vNmiEnable) && (! v.intercepts(SvmExit::nmi)), if v.flag(Vmcb::avicEnable) { blt(v.apicLimit(c), v.lastApic()) } else { v.flag(Vmcb::x2AvicEnable) }, v.apicPointers(false).any(λ x => bne(x.field(c.physBits(), 52 - c.physBits()), 0)), v.control(Vmcb::sssEnable) && (! v.nests()) && host.cr4.pae && host.efer.nxe, v.nests() && ((! host.cr0.pg) || (! PagingMsr::validPat(r.pat)))].contains(true)
+        [! r.efer.svme, r.cr0.nw && (! r.cr0.cd), [Save::cr0, Save::dr6, Save::dr7].any(λ x => bne(v.word(x) >> 32, bv(0, 64))), v.lacksBitsBut(c, List::map(Efer::optional, λ x => x.fst)), r.efer.lma && bne(v.word(Save::cr3) >> 52, bv(0, 64)), r.efer.lme && r.cr0.pg && ((! r.cr4.pae) || (! r.cr0.pe) || beq(r.cs.codeSize(), reserved)), ! v.intercepts(SvmExit::vmrun), v.mapEnds().any(λ x => blt(pow(2, c.physBits()), x)), beq(v.guestAsid(), bv(0, 32)), v.injected().isOneOf([EventKind::reserved, EventKind::privilegedException, EventKind::softwareException, EventKind::other]), v.injectsException(λ x => ! injectable(r, x)), r.cr4.cet && (! r.cr0.wp), v.flag(Vmcb::vNmiEnable) && (! v.intercepts(SvmExit::nmi)), if v.flag(Vmcb::avicEnable) { blt(v.apicLimit(c), v.lastApic()) } else { v.flag(Vmcb::x2AvicEnable) }, v.apicPointers(false).any(λ x => bne(x.field(c.physBits(), 52 - c.physBits()), 0)), v.control(Vmcb::sssEnable) && (! v.nests()) && host.cr4.pae && host.efer.nxe, v.nests() && ((! host.cr0.pg) || (! PagingMsr::validPat(r.pat)))].contains(true)
     }
 
     // Usually refused, among them the exceptions of encrypted guests. EFER.MCOMMIT is accepted

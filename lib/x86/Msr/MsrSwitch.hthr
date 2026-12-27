@@ -15,7 +15,6 @@ import x86::Sem::Sem;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Std::Option;
-import x86::Init::Basic::{ List::map };
 
 // Applies when the bit has the given value.
 record MsrSwitch {
@@ -46,11 +45,11 @@ namespace MsrSwitch {
     fn transactionControls → List<ℕ> { [IntelMsr::tsxForceAbort, IntelMsr::tsxCtrl] }
 
     fn transactionsAbort → List<MsrSwitch> {
-        List::map(λ reg => MsrSwitch(reg = reg, bit = 0, value = true), transactionControls)
+        List::map(transactionControls, λ reg => MsrSwitch(reg = reg, bit = 0, value = true))
     }
 
     fn hiddenTransactions → List<MsrSwitch> {
-        List::map(λ reg => MsrSwitch(reg = reg, bit = 1, value = true), transactionControls)
+        List::map(transactionControls, λ reg => MsrSwitch(reg = reg, bit = 1, value = true))
     }
 
     // Intel's bit is in application note 323850, not the SDM.
@@ -60,7 +59,7 @@ namespace MsrSwitch {
 
     // The features that CPUID stops reporting.
     fn hidden → List<MsrSwitch × List<Feature>> {
-        [(noSpeedStep, [Feature::speedStep]), (noMonitor, [Feature::monitor, Feature::mwait]), (noExecuteOff, [Feature::nx]), (noTurbo, [Feature::turbo]), (hiddenRdseed, [Feature::rdseed])] ++ List::map(λ x => (x, [Feature::hle, Feature::rtm]), hiddenTransactions)
+        [(noSpeedStep, [Feature::speedStep]), (noMonitor, [Feature::monitor, Feature::mwait]), (noExecuteOff, [Feature::nx]), (noTurbo, [Feature::turbo]), (hiddenRdseed, [Feature::rdseed])] ++ List::map(hiddenTransactions, λ x => (x, [Feature::hle, Feature::rtm]))
     }
 
     // Chosen again at each check if the platform does not hold the register.

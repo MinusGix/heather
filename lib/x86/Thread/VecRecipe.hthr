@@ -32,7 +32,6 @@ import x86::Thread::Made;
 import x86::Thread::Recipe;
 import x86::Thread::Spans;
 import x86::Thread::VecSteps;
-import x86::Init::Basic::{ List::map };
 
 namespace Recipe {
     fn part(
@@ -448,7 +447,7 @@ namespace SimdMove {
             extractps(_, dst, src, index) => extracted(Size::b32, dst, src, index),
             insertps(v, srcIndex, dstIndex, zeroed) => {
                 let make: (w: ℕ) → (Bits(w) → Bits(32)) → Words([w, 128]) → Bits(128) :=
-                    λ w pick x => Lanes::setLanes(Lanes::setLaneAt(dstIndex.toNat(), x.snd.fst, pick(x.fst)), List::map(λ i => (i, bv(0, 32)), zeroed.onePositions()));
+                    λ w pick x => Lanes::setLanes(Lanes::setLaneAt(dstIndex.toNat(), x.snd.fst, pick(x.fst)), List::map(zeroed.onePositions(), λ i => (i, bv(0, 32))));
                 match v.src() {
                     reg(r) =>
                         Recipe::part(Span::vec(Length::v128), r, λ x => Recipe::part(Span::vec(Length::v128), v.left(), λ left => Recipe::made(make(128, λ x => x.lane(32, srcIndex.toNat())), (x, (left, ())), λ x => Recipe::lanes(low, v.dst(), x)))).told(),

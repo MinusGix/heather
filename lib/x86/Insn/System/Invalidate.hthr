@@ -32,7 +32,6 @@ import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Syntax::Operand;
-import x86::Init::Basic::{ List::map };
 
 namespace CpuModel {
     fn asidCount(c: CpuModel) → Bits(32) { c.cpuid(0x8000000A, 0).ebx }
@@ -124,8 +123,8 @@ namespace Invlpgb {
         {
             let more := if blt(x.rax.toNat() % stride, Address::pageBytes) { x.extraPages() } else { 0 };
             {
-                let all := List::map(λ k => x.rax.toNat() + (k * stride), List::range(more + 1));
-                List::map(Bits::ofNat(64), List::filter(all, λ y => blt(y, pow(2, size.bits()))))
+                let all := List::map(List::range(more + 1), λ k => x.rax.toNat() + (k * stride));
+                List::map(List::filter(all, λ y => blt(y, pow(2, size.bits()))), Bits::ofNat(64))
             }
         }
     }

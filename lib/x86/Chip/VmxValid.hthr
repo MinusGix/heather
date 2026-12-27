@@ -22,19 +22,18 @@ import x86::State::VmxControl;
 import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
-import x86::Init::Basic::{ List::map };
 
 namespace CpuModel {
     // The fields that the manual lists, and whether the processor has them.
     fn listedFields(c: CpuModel) → List<ℕ × Bool> {
         let moreTargets: Vmcs::Run :=
             Vmcs::Run(first = Vmcs::cr3Targets + 8, count = c.vmx.cr3TargetLimit() - 4, needs = []);
-        (List::map(λ x => (x, true), List::flatMap(Vmcs::Run_fields, [moreTargets, ..Vmcs::basicRuns])) ++ List::flatMap(λ x => List::map(λ y => (y, x.needs.any(c.vmx.allows())), Vmcs::Run_fields(x)), Vmcs::optionalRuns)) ++ [(Vmcs::injectedData, c.has(Feature::fred)), (Vmcs::originalData, c.has(Feature::fred)), (Vmcs::extendedInfo, c.has(Feature::apx))]
+        (List::map(List::flatMap(Vmcs::Run_fields, [moreTargets, ..Vmcs::basicRuns]), λ x => (x, true)) ++ List::flatMap(λ x => List::map(Vmcs::Run_fields(x), λ y => (y, x.needs.any(c.vmx.allows()))), Vmcs::optionalRuns)) ++ [(Vmcs::injectedData, c.has(Feature::fred)), (Vmcs::originalData, c.has(Feature::fred)), (Vmcs::extendedInfo, c.has(Feature::apx))]
     }
 
     // Fields for system management mode and unused CR3 targets, which a hypervisor may omit.
     fn mayOmit(c: CpuModel, field: ℕ) → Bool {
-        let targets := List::map(λ x => Vmcs::cr3Targets + (2 * x), List::drop(List::range(4), c.vmx.cr3TargetLimit()));
+        let targets := List::map(List::drop(List::range(4), c.vmx.cr3TargetLimit()), λ x => Vmcs::cr3Targets + (2 * x));
         c.has(Feature::hypervisor) && ([Vmcs::executiveVmcs, Vmcs::guestSmbase, Vmcs::ioRcx, Vmcs::ioRsi, Vmcs::ioRdi, Vmcs::ioRip] ++ targets).contains(field)
     }
 
@@ -58,7 +57,7 @@ namespace CpuModel {
         let x := c.vmx;
         {
             let cr0 := Cr0::ofBits(x.cr0().required);
-            [beq(x.basic().slice(0, 32), Bits::zext(32, x.revision())), blt(8, x.regionBytes()), ble(x.regionBytes(), Address::pageBytes), ! x.narrowAddresses(), beq(x.memoryType(), Walk::writeBackType.toNat()), ble(x.cr3TargetLimit(), 256), [x.cr0(), x.cr4(), ..List::map(λ y => y.snd, x.controls())].all(λ s => s.required.subsetOf(s.allowed)), Default1Field::all.all(λ f => beq(x.capability(f.msr), x.capability(if x.hasTrueMsrs() { f.trueMsr } else { f.msr }) | f.default1)), Default1Field::all.all(λ f => x.capability(f.msr).subsetOf(f.default1 | Masks::high32)), x.capability(VmxMsr::secondary).subsetOf(Masks::high32), x.allows(VmxControl::host64), x.allows(VmxControl::guest64), VmxValid::swappedFeatures.all(λ y => (! y.fst.any(x.allows())) || y.snd.any(c.has())), cr0.pe, cr0.pg, x.cr0().allowed.subsetOf(Masks::bitsBelow(32)), Cr4::ofBits(x.cr4().required).vmxe, x.cr4().allowed.subsetOf(Cr4::implemented(c)), (! x.allows(VmxControl::unrestricted)) || x.savesLongMode(), (! c.has(Feature::fred)) || (x.freeErrorCodes() && x.nestedExceptions()), c.keepsListedFields()].all(λ x => x)
+            [beq(x.basic().slice(0, 32), Bits::zext(32, x.revision())), blt(8, x.regionBytes()), ble(x.regionBytes(), Address::pageBytes), ! x.narrowAddresses(), beq(x.memoryType(), Walk::writeBackType.toNat()), ble(x.cr3TargetLimit(), 256), [x.cr0(), x.cr4(), ..List::map(x.controls(), λ y => y.snd)].all(λ s => s.required.subsetOf(s.allowed)), Default1Field::all.all(λ f => beq(x.capability(f.msr), x.capability(if x.hasTrueMsrs() { f.trueMsr } else { f.msr }) | f.default1)), Default1Field::all.all(λ f => x.capability(f.msr).subsetOf(f.default1 | Masks::high32)), x.capability(VmxMsr::secondary).subsetOf(Masks::high32), x.allows(VmxControl::host64), x.allows(VmxControl::guest64), VmxValid::swappedFeatures.all(λ y => (! y.fst.any(x.allows())) || y.snd.any(c.has())), cr0.pe, cr0.pg, x.cr0().allowed.subsetOf(Masks::bitsBelow(32)), Cr4::ofBits(x.cr4().required).vmxe, x.cr4().allowed.subsetOf(Cr4::implemented(c)), (! x.allows(VmxControl::unrestricted)) || x.savesLongMode(), (! c.has(Feature::fred)) || (x.freeErrorCodes() && x.nestedExceptions()), c.keepsListedFields()].all(λ x => x)
         }
     }
 }

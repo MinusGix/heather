@@ -4,7 +4,6 @@ import self::blocks_print;
 import self::whole;
 import native::owning::program_in_memory;
 import native::whole;
-import std::data::list::core::{ List::map };
 
 namespace Native::Owning::Primes {
     fn E → Ty { Ty::thing(Lent::errors) }

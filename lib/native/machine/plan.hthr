@@ -28,7 +28,6 @@ import self::know;
 import self::know::{ Native::either };
 import self::calling;
 import self::assign;
-import std::data::list::core::{ List::map };
 
 namespace Native {
     // ## Where an operand can be

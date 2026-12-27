@@ -14,7 +14,6 @@ import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Syntax::Simd;
-import x86::Init::Basic::{ List::map };
 
 namespace FloatLane {
     // The number nearest to `a / b`.
@@ -280,7 +279,7 @@ namespace FloatLane {
 
     fn fixUp(t: FloatFormat, c: Mxcsr, raises: Byte, old, x, table: Bits(t.width())) → FloatResult(t.width()) {
         let entry := fixupClass(t, Ieee::unpack(t, c, x));
-        FloatResult(value = fixupResults(t, old, Ieee::asRead(t, c, x)).getD(table.field(4 * entry.fst, 4), old), raised = List::map(λ e => e.snd, List::filter(entry.snd, λ e => raises.bit(e.fst))))
+        FloatResult(value = fixupResults(t, old, Ieee::asRead(t, c, x)).getD(table.field(4 * entry.fst, 4), old), raised = List::map(List::filter(entry.snd, λ e => raises.bit(e.fst)), λ e => e.snd))
     }
 }
 

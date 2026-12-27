@@ -22,7 +22,6 @@ import x86::State::Translation;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Std::Option;
-import x86::Init::Basic::{ List::map };
 
 fn Tlb → Sort { List<Walk> }
 
@@ -30,7 +29,7 @@ namespace Tlb {
     // A failed lookup is noted in the walks that it concerns. Only `afterFault` drops them for it.
     fn noteFault(t: Tlb, r: Paging, la: Bits(64), acc: Access) → Tlb {
         let x := Walk::part(r, la, acc);
-        List::map(λ w => if w.faultedBy(r, la, acc) { w with { failures = [x, ..w.failures.erase(x)] } } else { w }, t)
+        List::map(t, λ w => if w.faultedBy(r, la, acc) { w with { failures = [x, ..w.failures.erase(x)] } } else { w })
     }
 
     // A page fault that is raised drops the walks that noted it (SDM 3A 5.10.4.1, APM 2 5.5.3). Chips
@@ -43,7 +42,7 @@ namespace Tlb {
     fn change(t: Tlb, r: Paging, v: TlbOp) → Tlb {
         match v {
             newControls => t ++ List::filterMap(λ x => x.reread(r), t),
-            addPdptes(top) => t ++ List::map(λ x => Walk::ofPdpte(r, x.fst, x.snd), top.zipIdx()),
+            addPdptes(top) => t ++ List::map(top.zipIdx(), λ x => Walk::ofPdpte(r, x.fst, x.snd)),
             faulted(la, acc) => t.afterFault(r, la, acc),
             _ => List::filter(t, λ w => ! w.droppedBy(r, v)),
         }

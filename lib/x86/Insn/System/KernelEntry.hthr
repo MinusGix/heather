@@ -43,7 +43,6 @@ import x86::State::Segment;
 import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
-import x86::Init::Basic::{ List::map };
 
 namespace KernelEntry {
     // A fault on the way to the handler is a fault of the instruction itself.
@@ -248,7 +247,7 @@ namespace KernelEntry {
         let r <- Sem::regs;
         // A 64-bit frame is read in any order already.
         let early :=
-            FarTransfer::readingFrames(size, if Regs::in64BitMode(r) { [] } else { List::map(λ x => x * size.bytes(), [1, 3, 4]) });
+            FarTransfer::readingFrames(size, if Regs::in64BitMode(r) { [] } else { List::map([1, 3, 4], λ x => x * size.bytes()) });
         <- if Regs::in8086Mode(r) { iret8086(size) } else if r.systemFlags.nt { iretTask } else if beq(r.cpl, Segment::ring0) && (! r.efer.lma) { early(iretFromCpl0(size)) } else { early(iretProtected(size)) };
         Access::serialize
     }

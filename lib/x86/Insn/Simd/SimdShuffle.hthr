@@ -28,7 +28,6 @@ import x86::Syntax::LaneSize;
 import x86::Syntax::Operand;
 import x86::Syntax::Simd;
 import x86::Syntax::VecShape;
-import x86::Init::Basic::{ List::map };
 
 namespace SimdShuffle {
     fn readBroadcast(s: VecShape::Shape, y: VecSource) → Sem(Bits(Shape::bits(s))) {
@@ -47,7 +46,7 @@ namespace SimdShuffle {
             none => VecMemory::loadUnmasked(Atomicity::ordinary, m, a),
             _ => {
                 let count := m / s.lane.bits();
-                let used := List::map(λ x => x % count, (<- VecMemory::activeLanes(s)));
+                let used := List::map((<- VecMemory::activeLanes(s)), λ x => x % count);
                 let lanes := List::filter(List::range(count), used.contains());
                 <- VecMemory::touchEnds(m, a, AccessKind::read);
                 let a <- VecMemory::opmaskBase(a);
@@ -71,7 +70,7 @@ namespace SimdShuffle {
                 <- touchGroup(m, a, s.masking);
                 if (<- Sem::shows(Choice::repeatedLoads)) {
                     let once <- loadGroup(s, m, a).detach();
-                    let copies <- Sem::lift(Prog::interleaveAll(List::map(λ _ => once, List::range(Shape::bits(s) / m))));
+                    let copies <- Sem::lift(Prog::interleaveAll(List::map(List::range(Shape::bits(s) / m), λ _ => once)));
                     Sem::pure(Bits::ofList(Shape::bits(s), copies))
                 } else {
                     Sem::pure(Shuffle::replicate(Shape::bits(s), (<- loadGroup(s, m, a))))

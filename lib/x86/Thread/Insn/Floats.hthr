@@ -48,7 +48,6 @@ import x86::Thread::Update;
 import x86::Thread::VecRegs;
 import x86::Thread::Vecs;
 import x86::Thread::View;
-import x86::Init::Basic::{ List::map };
 
 // ## Exceptions
 
@@ -137,7 +136,7 @@ namespace FloatEnv {
         f: Mxcsr → ℕ → FloatResult(w),
     ) → Sem(Bits(n)) {
         let c := Rounding::apply((<- Sem::regs).mxcsr, rounding);
-        let results := List::map(f(c), lanes);
+        let results := List::map(lanes, f(c));
         let raised := List::flatMap(λ y => y.raised, results);
         let asMasked: ℕ → Sem(List<ℕ>) := λ i => {
             let own := f(c, i).raised;
@@ -147,19 +146,19 @@ namespace FloatEnv {
             Sem::pure(if (<- Sem::usuallyIf(Choice::halfFaultFlagsFree, usual, outOfRange)) { [i] } else { [] })
         };
         let doubtful := if half && (! raised.contains(FloatException::inexact)) { lanes } else { [] };
-        let more := List::map(f(c.allMasked()), (<- Sem::mapM(asMasked, doubtful)).flatten());
+        let more := List::map((<- Sem::mapM(asMasked, doubtful)).flatten(), f(c.allMasked()));
         <- raiseSimdExceptions(raised ++ List::flatMap(λ y => y.raised, more), rounding);
-        Sem::pure(Lanes::setLanes(x, lanes.zip(List::map(λ y => y.value, results))))
+        Sem::pure(Lanes::setLanes(x, lanes.zip(List::map(results, λ y => y.value))))
     }
 
     theorem computes(
         { n, w: ℕ }, env: Env, p: Regs, rounding: Rounding, lanes: List<ℕ>, x: Bits(n), f: Mxcsr → ℕ → FloatResult(w),
         wide: beq(w, 16) = false, all: p.mxcsr.masksAll(),
     ):
-        Flags::Only(env, p, computeLanes(rounding, lanes, x, f), Lanes::setLanes(x, lanes.zip(List::map(λ y => y.value, List::map(f(Rounding::apply(p.mxcsr, rounding)), lanes)))))
+        Flags::Only(env, p, computeLanes(rounding, lanes, x, f), Lanes::setLanes(x, lanes.zip(List::map(List::map(lanes, f(Rounding::apply(p.mxcsr, rounding))), λ y => y.value))))
     {
-        let results := List::map(f(Rounding::apply(p.mxcsr, rounding)), lanes);
-        let y := Lanes::setLanes(x, lanes.zip(List::map(λ y => y.value, results)));
+        let results := List::map(lanes, f(Rounding::apply(p.mxcsr, rounding)));
+        let y := Lanes::setLanes(x, lanes.zip(List::map(results, λ y => y.value)));
         let r := raises(env, p, List::flatMap(λ y => y.raised, results) ++ [], rounding, all);
         have at: stage(beq(w, 16), rounding, lanes, x, f)(env, p) = stage(false, rounding, lanes, x, f)(env, p) :=
             map_eq(λ (half: Bool) => stage(half, rounding, lanes, x, f)(env, p), _, _, wide);
@@ -170,12 +169,12 @@ namespace FloatEnv {
 namespace Lanes {
     // What the lanes hold, computed with the settings alone.
     theorem values({ w: ℕ }, f, g: ℕ → FloatResult(w), same: (i: ℕ) → f(i).value = g(i).value, lanes: List<ℕ>):
-        List::map(λ (y: FloatResult(w)) => y.value, List::map(f, lanes)) = List::map(λ i => g(i).value, lanes)
+        List::map(List::map(lanes, f), λ (y: FloatResult(w)) => y.value) = List::map(lanes, λ i => g(i).value)
     {
         match lanes {
             [] => Refl(),
             [i, ..rest] with (rec) =>
-                map_eq(λ (y: Bits(w)) => [y, ..List::map(λ (y: FloatResult(w)) => y.value, List::map(f, rest))], _, _, same(i)).trans(map_eq(λ (ys: List<Bits(w)>) => [g(i).value, ..ys], _, _, rec)),
+                map_eq(λ (y: Bits(w)) => [y, ..List::map(List::map(rest, f), λ (y: FloatResult(w)) => y.value)], _, _, same(i)).trans(map_eq(λ (ys: List<Bits(w)>) => [g(i).value, ..ys], _, _, rec)),
         }
     }
 }
@@ -267,7 +266,7 @@ namespace Follows {
                 Rounding::steady(p.mxcsr, a.rounding).trans(map_eq(λ (c: Mxcsr) => Rounding::apply(c, a.rounding), _, _, kept));
             have each: (i: ℕ) → f(now, i).value = a.each(t, y, known, i).value :=
                 λ i => same(now, i).trans(map_eq(λ (r: FloatResult(a.w)) => r.value, _, _, a.steady(t, y, now, i).symm).trans(map_eq(λ (c: Mxcsr) => a.each(t, y, c, i).value, _, _, controls)));
-            have result: Lanes::setLanes(a.rest(t), a.lanes.zip(List::map(λ y => y.value, List::map(f(now), a.lanes)))) = a.value(settings, y, t) :=
+            have result: Lanes::setLanes(a.rest(t), a.lanes.zip(List::map(List::map(a.lanes, f(now)), λ y => y.value))) = a.value(settings, y, t) :=
                 map_eq(λ (ys: List<Bits(a.w)>) => Lanes::setLanes(a.rest(t), a.lanes.zip(ys)), _, _, Lanes::values(f(now), a.each(t, y, known), each, a.lanes)).trans(Made::is(widths := [a.from.bits(), ..a.widths], FloatLanes::result(a.lanes, a.rest, a.each, known), (y, t)).symm);
             eq_subst_r(λ (x: Bits(a.n)) => Flags::Only(cx.env, p, code, x), result, FloatEnv::computes(cx.env, p, a.rounding, a.lanes, a.rest(t), f, a.wide, all))
         }))

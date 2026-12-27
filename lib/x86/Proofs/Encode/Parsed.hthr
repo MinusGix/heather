@@ -26,7 +26,6 @@ import x86::Std::List;
 import x86::Std::Nat;
 import x86::Std::Option;
 import x86::Syntax::Operand;
-import x86::Init::Basic::{ List::map };
 
 namespace Parsed {
     fn prefixCount(h: Head) → ℕ {
@@ -127,7 +126,7 @@ namespace Parsed {
     theorem flag_false: Prefixes::flag(false) = 0 { Refl() }
 
     theorem always_lookup(P: Head → Sort, c: Byte, l: List<Byte × Sigma(λ (h: Head) => P(h))>):
-        Basics::Always<_>(P, List::lookup(c, List::map(λ p => (p.fst, p.snd.fst), l)))
+        Basics::Always<_>(P, List::lookup(c, List::map(l, λ p => (p.fst, p.snd.fst))))
     {
         match l {
             [] => Basics::always_none,

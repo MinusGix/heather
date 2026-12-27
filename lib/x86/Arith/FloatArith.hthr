@@ -13,7 +13,6 @@ import x86::Std::List;
 import x86::Std::Nat;
 import x86::Syntax::Operand;
 import x86::Syntax::Simd;
-import x86::Init::Basic::{ List::map };
 
 namespace Rounding {
     // MXCSR as one instruction sees it.
@@ -167,8 +166,8 @@ namespace ComplexOp {
     fn apply(op: ComplexOp) → LaneFn(Precision::single) {
         λ c old x y => {
             let parts: List<FloatResult(16)> :=
-                List::map(op.part(Precision::control(c, Precision::half), old, x, y), [0, 1]);
-            FloatResult(value = Bits::ofList(32, List::map(λ z => z.value, parts)), raised = List::flatMap(λ z => z.raised, parts))
+                List::map([0, 1], op.part(Precision::control(c, Precision::half), old, x, y));
+            FloatResult(value = Bits::ofList(32, List::map(parts, λ z => z.value)), raised = List::flatMap(λ z => z.raised, parts))
         }
     }
 }

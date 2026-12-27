@@ -24,7 +24,6 @@ import x86::Thread::Machine::Lists;
 import x86::Thread::Pieces;
 import x86::Thread::Quiet;
 import x86::Thread::Tree;
-import x86::Init::Basic::{ List::map };
 
 // What a program fills in: whose memory it is and where, what it may load, and the memory that it
 // wants.
@@ -57,7 +56,7 @@ namespace Among {
 }
 
 namespace Stored {
-    fn addresses(s: Stored) → List<Linear> { List::map(λ x => x.fst, s) }
+    fn addresses(s: Stored) → List<Linear> { List::map(s, λ x => x.fst) }
 
     theorem has_byte(s: Stored, a: Linear, h: Member<_>(a, s.addresses())): Sigma(λ (y: Byte) => Member<_>((a, y), s)) {
         match s {
@@ -96,7 +95,7 @@ namespace Prog {
                 translate(la, acc) =>
                     ((acc = Access(kind = acc.kind, privilege = Privilege::user, width = Size32Up::b64)) × f.own.Permits(acc.kind, la)) × rec(Translation::ok(f.place(la)), wrote) × (c: PageFaultCause) → rec(Translation::pageFault(c), wrote),
                 load(loc) =>
-                    Sigma(λ (las: List<Linear>) => ((loc = List::map(f.place, las)) × Each(λ la => f.own.Readable(la) × f.see.sure(la), las)) × rec(Bits::ofBytes(8 * loc.length(), List::map(f.see.mem, las)), wrote)),
+                    Sigma(λ (las: List<Linear>) => ((loc = List::map(las, f.place)) × Each(λ la => f.own.Readable(la) × f.see.sure(la), las)) × rec(Bits::ofBytes(8 * loc.length(), List::map(las, f.see.mem)), wrote)),
                 store(kind, bytes) =>
                     Sigma(λ (s: Stored) => ((bytes = Stored::at(f.place, s)) × Each(λ x => f.own.writes(x.fst), s) × Stored::Agrees(f.want, s)) × rec((), s.addresses() ++ wrote)),
                 _ => Empty,
@@ -477,7 +476,7 @@ namespace Prog {
                     (h.fst, (rec(_, wrote, m, now, h.snd.fst), λ c => rec(_, wrote, m, now, h.snd.snd(c)))),
                 load(loc) => {
                     let las := h.fst;
-                    have same: List::map(see.mem, las) = List::map(m, las) :=
+                    have same: List::map(las, see.mem) = List::map(las, m) :=
                         each_same(see.mem, m, las, each_mono(λ la k => Filling::seen(steady, now, la, k.snd), _, h.snd.fst.snd));
                     (las, ((h.snd.fst.fst, each_mono(λ _ k => k.fst, _, h.snd.fst.snd)), eq_subst_r(λ (bs: List<Byte>) => Runs(own, place, done', fault', k(Bits::ofBytes(8 * loc.length(), bs)), r, m), same, rec(_, wrote, m, now, h.snd.snd))))
                 },

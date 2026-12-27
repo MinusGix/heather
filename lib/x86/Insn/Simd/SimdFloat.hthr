@@ -30,7 +30,6 @@ import x86::Syntax::LaneSize;
 import x86::Syntax::Operand;
 import x86::Syntax::Simd;
 import x86::Syntax::VecShape;
-import x86::Init::Basic::{ List::map };
 
 namespace SimdFloat {
     // One lanewise operation that reports its own exceptions.
@@ -55,14 +54,14 @@ namespace SimdFloat {
             let count := 128 / t.width();
             {
                 let block :=
-                    List::flatMap(λ x => List::map(x.lane(t.width()), List::range'((i / count) * count, count)), terms);
+                    List::flatMap(λ x => List::map(List::range'((i / count) * count, count), x.lane(t.width())), terms);
                 {
                     let sum := sums.lane(t.width(), i);
                     if ! isNan(sum) {
                         Sem::pure(sum)
                     } else {
                         let x :=
-                            (<- Sem::undefinedResult(ChipResult::dotNan, t.width()))([i % count, ..List::map(Bits::toNat, block)]);
+                            (<- Sem::undefinedResult(ChipResult::dotNan, t.width()))([i % count, ..List::map(block, Bits::toNat)]);
                         Sem::pure(if isNan(x) && block.contains(x) { x } else { sum })
                     }
                 }

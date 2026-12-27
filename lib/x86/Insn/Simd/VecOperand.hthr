@@ -28,7 +28,6 @@ import x86::Std::List;
 import x86::Std::Nat;
 import x86::Syntax::Operand;
 import x86::Syntax::VecShape;
-import x86::Init::Basic::{ List::map };
 
 namespace VecOperand {
     // The operating system must have enabled the register state. SDM 2A 2.5, 2.8.
@@ -155,7 +154,7 @@ namespace VecOperand {
     fn writeLanes({ n: ℕ }, s: VecShape::Shape, dst: VReg, x: Bits(n)) → Sem(Unit) {
         let rest <- inactiveLanes(n, dst, s.masking);
         let lanes <- VecMemory::activeWithin(s, n);
-        let merged := Lanes::setLanes(rest, List::map(λ i => (i, x.lane(s.lane.bits(), i)), lanes));
+        let merged := Lanes::setLanes(rest, List::map(lanes, λ i => (i, x.lane(s.lane.bits(), i))));
         writeVec(s.encoding, dst, Bits::zext(max(n, 128), merged))
     }
 
@@ -178,7 +177,7 @@ namespace VecDest {
 
 namespace VecOperand {
     fn writeBits(s: VecShape::Shape, dst: KReg, bit: ℕ → Bool) → Sem(Unit) {
-        VecMemory::writeMask(dst, Bits::ofFlags(64, List::map(λ i => (i, bit(i)), (<- VecMemory::activeLanes(s)))))
+        VecMemory::writeMask(dst, Bits::ofFlags(64, List::map((<- VecMemory::activeLanes(s)), λ i => (i, bit(i)))))
     }
 }
 

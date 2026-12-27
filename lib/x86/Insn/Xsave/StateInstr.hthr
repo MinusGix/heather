@@ -37,7 +37,6 @@ import x86::Std::List;
 import x86::Std::Nat;
 import x86::Syntax::Operand;
 import x86::Syntax::System;
-import x86::Init::Basic::{ List::map };
 
 namespace XrstorInfo {
     // Forget the components that are no longer as the restore left them. AMD does not count MXCSR
@@ -212,13 +211,10 @@ namespace XsaveComponent {
     // state is clear, since tracing is off.
     fn anyWrites(view: XsaveView, k: XsaveComponent) → Sem(List<AreaWrite>) {
         let start := XsaveComponent::start(view, k);
-        Area::dropAny(λ x => bne(x.offset, start), List::map(
-            λ i => AreaWrite(offset = start + (8 * i), bytes = 8, perform = λ loc => {
-                let x <- Sem::anyBits(64);
-                Access::storeAs(Atomicity::bytewise, StoreKind::plain, loc, if beq(k, XsaveComponent::pt) && beq(i, 0) { x.setBit(0, false) } else { x })
-            }),
-            List::range(view.cpu.componentSize(k.number()) / 8),
-        ))
+        Area::dropAny(λ x => bne(x.offset, start), List::map(List::range(view.cpu.componentSize(k.number()) / 8), λ i => AreaWrite(offset = start + (8 * i), bytes = 8, perform = λ loc => {
+            let x <- Sem::anyBits(64);
+            Access::storeAs(Atomicity::bytewise, StoreKind::plain, loc, if beq(k, XsaveComponent::pt) && beq(i, 0) { x.setBit(0, false) } else { x })
+        })))
     }
 }
 
@@ -346,13 +342,10 @@ namespace StateInstr {
         <- Area::probeArea(doubt, a, AccessKind::read, size, 1, [], [size - 1, firstUsed(requested & present, view.format)]);
         let whole :=
             compacted || (<- Sem::shows(Choice::headerTailChecked)) || (<- Sem::usually(doubt, (<- Sem::quirk(Quirk::headerReadWhole))));
-        let check := Sem::parAll(List::map(
-            λ x => {
-                let word <- Order::loadLate((<- Order::orLoad(headerWord(a), x)), headerWord(a, x.fst));
-                checkHeader(op, enabled, header | word, view.format)
-            },
-            List::take(pair.fst, if whole { 6 } else { 1 }),
-        ));
+        let check := Sem::parAll(List::map(List::take(pair.fst, if whole { 6 } else { 1 }), λ x => {
+            let word <- Order::loadLate((<- Order::orLoad(headerWord(a), x)), headerWord(a, x.fst));
+            checkHeader(op, enabled, header | word, view.format)
+        }));
         let moved := movesMxcsr(compacted, read);
         let load: ℕ → Sem(RegUpdate) := λ _ => XsaveField::load(a, XsaveField::mxcsr(view.cpu));
         let kept <- Sem::parUnder(Choice::loadsReorder, check, Order::loadAhead(Choice::loadsReorder, load, if moved { [0] } else { [] }));
@@ -364,8 +357,8 @@ namespace StateInstr {
         <- Sem::when((<- Sem::usuallyIf(late, early, moved)), mxcsr.void());
         let ks := XsaveComponent::among(requested);
         let sources :=
-            List::flatMap(λ k => List::map(λ c => (c, if moved && beq(c.offset, XsaveOffsets::mxcsrStart) { mxcsr } else { k.source(a, header.bit(k.number()), c) }), XsaveComponent::fields(view, k)), ks);
-        <- Area::restoreFields(ks.contains(XsaveComponent::tiledata), Sem::pure(()), sources ++ List::map(λ x => (x, mxcsr), view.looseFields(ks)));
+            List::flatMap(λ k => List::map(XsaveComponent::fields(view, k), λ c => (c, if moved && beq(c.offset, XsaveOffsets::mxcsrStart) { mxcsr } else { k.source(a, header.bit(k.number()), c) })), ks);
+        <- Area::restoreFields(ks.contains(XsaveComponent::tiledata), Sem::pure(()), sources ++ List::map(view.looseFields(ks), λ x => (x, mxcsr)));
         noteRestore(view, a, requested, loaded)
     }
 
@@ -384,7 +377,7 @@ namespace StateInstr {
 
     // Clear all but the low `n` bits of the registers that VEX can name.
     fn vzero(n: ℕ) → Sem(Unit) {
-        Sem::forM(VecOperand::keepLowBits(n), List::map(Bits::ofNat(5), List::range(Regs::mode((<- Sem::regs)).lowVectors())))
+        Sem::forM(VecOperand::keepLowBits(n), List::map(List::range(Regs::mode((<- Sem::regs)).lowVectors()), Bits::ofNat(5)))
     }
 
     // Upper halves that are enabled again may have been cleared meanwhile. APM 4 1.2.2.

@@ -49,7 +49,6 @@ import x86::Virt::Svm::Exit;
 import x86::Virt::Svm::Slot;
 import x86::Virt::Svm::Space;
 import x86::Virt::Svm::Swap;
-import x86::Init::Basic::{ List::map };
 
 namespace Insn {
     // A startup signal that came while INIT was held back may be lost.
@@ -90,7 +89,7 @@ namespace Vmcb {
     }
 
     fn adjustments(raw: Vmcb, loaded: List<Vmcb::Slot>) → List<ℕ × Bits(64)> {
-        List::map(λ x => (x.offset, x.value), List::filter(loaded, λ x => bne(raw.fill([x]), raw) && (! alwaysWritten.contains(x.offset))))
+        List::map(List::filter(loaded, λ x => bne(raw.fill([x]), raw) && (! alwaysWritten.contains(x.offset))), λ x => (x.offset, x.value))
     }
 
     // Compares with the last exit of a guest with this ASID, if it ran.

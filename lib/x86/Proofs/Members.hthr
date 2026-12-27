@@ -6,7 +6,6 @@ import std::tactic::ground;
 import x86::Init::Basic;
 import x86::Proofs::Laws;
 import x86::Std::List;
-import x86::Init::Basic::{ List::map };
 
 namespace Members {
     // The entries from `n` on.
@@ -106,11 +105,11 @@ namespace Members {
         }
     }
 
-    theorem map<A, B>(f: A → B, { x: A }, { xs: List<A> }, m: Member<_>(x, xs)): Member<_>(f(x), List::map(f, xs)) {
+    theorem map<A, B>(f: A → B, { x: A }, { xs: List<A> }, m: Member<_>(x, xs)): Member<_>(f(x), List::map(xs, f)) {
         match xs {
             [] => match parts(m) {},
             [y, ..ys] with (ih) => match parts(m) {
-                inl(e) => Path::carry(λ y => Member<_>(f(x), [f(y), ..List::map(f, ys)]), e, Member::head(_)),
+                inl(e) => Path::carry(λ y => Member<_>(f(x), [f(y), ..List::map(ys, f)]), e, Member::head(_)),
                 inr(k) => Member::tail(_, _, ih(k)),
             },
         }
@@ -133,7 +132,7 @@ namespace Members {
     theorem same_maps<A, B>(
         f, g: A → B, { x: A }, { xs: List<A> },
         m: Member<_>(x, xs),
-        h: List::map(f, xs) = List::map(g, xs),
+        h: List::map(xs, f) = List::map(xs, g),
     ): f(x) = g(x) {
         match xs {
             [] => match parts(m) {},

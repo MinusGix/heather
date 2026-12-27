@@ -40,7 +40,6 @@ import x86::Std::Nat;
 import x86::Std::Option;
 import x86::Syntax::Instr;
 import x86::Syntax::Operand;
-import x86::Init::Basic::{ List::map };
 
 namespace Select {
     fn lengthOf(h: Head, m: Byte) → ℕ { if h.evexB && beq(m.field(6, 2), 3) { 2 } else { h.ll.toNat() } }
@@ -62,7 +61,7 @@ namespace Select {
             memory => ! beq(m.field(6, 2), 3),
             only64 => d.is64Bit(),
             not64 => ! d.is64Bit(),
-            lengthIn(lengths) => List::map(Length::code, lengths).contains(lengthOf(h, m)),
+            lengthIn(lengths) => List::map(lengths, Length::code).contains(lengthOf(h, m)),
             has(feature) => d.cpu.has(feature),
             hasUnless512(feature) => beq(lengthOf(h, m), 2) || d.cpu.has(feature),
             avx10v2 => ble(2, d.cpu.avx10Version()),
@@ -137,7 +136,7 @@ namespace Select {
             (modrm(n), digit(k)) => bne((n / 8) % 8, k),
             (modrm(n), memory) => beq((n / 64) % 4, 3),
             (lengthIn(a), lengthIn(b)) =>
-                List::map(Length::code, a).all(λ x => ! List::map(Length::code, b).contains(x)),
+                List::map(a, Length::code).all(λ x => ! List::map(b, Length::code).contains(x)),
             (register, memory) => true,
             (only64, not64) => true,
             (amd, intel) => true,
@@ -169,7 +168,7 @@ namespace Select {
     ): Void {
         match (a, b) {
             (lengthIn(a), lengthIn(b)) =>
-                apart(List::map(Length::code, a), List::map(Length::code, b), lengthOf(h, m), e, x.fst, x.snd),
+                apart(List::map(a, Length::code), List::map(b, Length::code), lengthOf(h, m), e, x.fst, x.snd),
             (_, _) =>
                 by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, excludes, test, Form::wAllows, Head::mandatory, MandatoryPrefix::rep, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Bits::ofNat, Bits::toNat, List::contains, Length::code, List::any, List::all),
         }
@@ -440,7 +439,7 @@ namespace Select {
     }
 
     fn linesAt(key: ℕ, e: Encoding) → List<Variant × DecodeM(Instr)> {
-        List::flatMap(λ l => List::map(λ v => (v, l.read), List::filter(l.variants, λ x => beq(x.encoding, e))), List::filter(rowsAt(key / 16, opcodeRows), spans(key)))
+        List::flatMap(λ l => List::map(List::filter(l.variants, λ x => beq(x.encoding, e)), λ v => (v, l.read)), List::filter(rowsAt(key / 16, opcodeRows), spans(key)))
     }
 
     theorem rowsAt_eq(key: ℕ):
@@ -460,7 +459,7 @@ namespace Select {
     }
 
     theorem getD_range<α>(f: ℕ → α, x: α, n, a, k: ℕ, h: Lt(k, n)):
-        List::map(f, List::range'(a, n)).getD(k, x) = f(a + k)
+        List::map(List::range'(a, n), f).getD(k, x) = f(a + k)
     {
         match (n, k) {
             (0, _) => by ground(List::range'),
@@ -497,7 +496,7 @@ namespace Select {
                     let near := λ (l: Line) => beq(l.first / 256, key / 256);
                     {
                         let holds := λ (b: ℕ, l: Line) => ble(l.first % 256, b) && blt(b, (l.first % 256) + l.count);
-                        Path::along(List::flatMap(λ (l: Line) => List::map(λ v => (v, l.read), List::filter(l.variants, λ x => beq(x.encoding, h.encoding)))), Path::then(Path::along((λ _x => List::filter(_x, near)), getD_range(λ b => List::filter(Decoder::lines, holds(b)), [], 256, 0, c, Native::toNat_lt(h.opcode))), Path::then(filter_swap(near, holds(0 + c), spans(key), Decoder::lines, λ l => within(l.first, l.count, key, c, k)), Path::then(filter_less(spans(key), near, Decoder::lines, same_map(key)), Path::back(rowsAt_eq(key))))))
+                        Path::along(List::flatMap(λ (l: Line) => List::map(List::filter(l.variants, λ x => beq(x.encoding, h.encoding)), λ v => (v, l.read))), Path::then(Path::along((λ _x => List::filter(_x, near)), getD_range(λ b => List::filter(Decoder::lines, holds(b)), [], 256, 0, c, Native::toNat_lt(h.opcode))), Path::then(filter_swap(near, holds(0 + c), spans(key), Decoder::lines, λ l => within(l.first, l.count, key, c, k)), Path::then(filter_less(spans(key), near, Decoder::lines, same_map(key)), Path::back(rowsAt_eq(key))))))
                     }
                 }
             }

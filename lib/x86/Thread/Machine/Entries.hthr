@@ -16,7 +16,6 @@ import x86::Thread::Machine::Arith;
 import x86::Thread::Machine::Bytes;
 import x86::Thread::Machine::Lists;
 import x86::Thread::Machine::Words;
-import x86::Init::Basic::{ List::map };
 
 theorem same_word({ n: ℕ }, { x, y: Bits(n) }, h: beq(x, y)): x = y {
     BitVec::toNat_inj(x, y, same_sound(BitVec::toNat(x), BitVec::toNat(y), h))
@@ -59,7 +58,7 @@ namespace Bytes {
     }
 
     theorem run_written(m: Contents, a: PAddr, vs: List<Byte>):
-        List::map(m.write(run(a, vs)).get(), List::range'(a, vs.length())) = vs
+        List::map(List::range'(a, vs.length()), m.write(run(a, vs)).get()) = vs
     {
         match vs {
             [] => Refl(),
@@ -75,7 +74,7 @@ namespace Bytes {
     theorem run_held(
         m: Contents, a: PAddr, vs: List<Byte>,
         h: m.holds(run(a, vs)),
-    ): List::map(m.get(), List::range'(a, vs.length())) = vs {
+    ): List::map(List::range'(a, vs.length()), m.get()) = vs {
         match vs {
             [] => Refl(),
             [v, ..rest] => {
@@ -89,12 +88,12 @@ namespace Bytes {
 theorem same_reads(
     m, m': Contents, a: PAddr, n: ℕ,
     h: (x: PAddr) → Le(a, x) → Lt(x, a + n) → m'.get(x) = m.get(x),
-): List::map(m'.get(), List::range'(a, n)) = List::map(m.get(), List::range'(a, n)) {
+): List::map(List::range'(a, n), m'.get()) = List::map(List::range'(a, n), m.get()) {
     match n {
         0 => Refl(),
         n + 1 => {
             have first: m'.get(a) = m.get(a) := h(a, le_refl(a), run_first(a, n));
-            have rest: List::map(m'.get(), List::range'(Succ(a), n)) = List::map(m.get(), List::range'(Succ(a), n)) :=
+            have rest: List::map(List::range'(Succ(a), n), m'.get()) = List::map(List::range'(Succ(a), n), m.get()) :=
                 same_reads(m, m', Succ(a), n, λ x low high => h(x, after_one(low), run_later(high)));
             same_cons(first, rest)
         },
@@ -103,7 +102,7 @@ theorem same_reads(
 
 // The bytes of an access to an entry, and of the event that marks one, are a run.
 theorem placed_run(f: ℕ → Byte, a, k, n: ℕ):
-    List::map(λ x => (x.fst, f(x.snd)), List::range'(a, n).zipIdxFrom(k)) = Bytes::run(a, List::map(f, List::range'(k, n)))
+    List::map(List::range'(a, n).zipIdxFrom(k), λ x => (x.fst, f(x.snd))) = Bytes::run(a, List::map(List::range'(k, n), f))
 {
     match n {
         0 => Refl(),
@@ -112,7 +111,7 @@ theorem placed_run(f: ℕ → Byte, a, k, n: ℕ):
 }
 
 theorem marked_run(f, g: ℕ → Byte, a, k, n: ℕ):
-    Address::newBytes(List::map(λ x => ByteUpdate(addr = x.fst, old = f(x.snd), new = g(x.snd)), List::range'(a, n).zipIdxFrom(k))) = Bytes::run(a, List::map(g, List::range'(k, n)))
+    Address::newBytes(List::map(List::range'(a, n).zipIdxFrom(k), λ x => ByteUpdate(addr = x.fst, old = f(x.snd), new = g(x.snd)))) = Bytes::run(a, List::map(List::range'(k, n), g))
 {
     match n {
         0 => Refl(),
@@ -121,7 +120,7 @@ theorem marked_run(f, g: ℕ → Byte, a, k, n: ℕ):
 }
 
 theorem unmarked_run(f, g: ℕ → Byte, a, k, n: ℕ):
-    Address::oldBytes(List::map(λ x => ByteUpdate(addr = x.fst, old = f(x.snd), new = g(x.snd)), List::range'(a, n).zipIdxFrom(k))) = Bytes::run(a, List::map(f, List::range'(k, n)))
+    Address::oldBytes(List::map(List::range'(a, n).zipIdxFrom(k), λ x => ByteUpdate(addr = x.fst, old = f(x.snd), new = g(x.snd)))) = Bytes::run(a, List::map(List::range'(k, n), f))
 {
     match n {
         0 => Refl(),

@@ -55,7 +55,6 @@ import x86::Thread::Shows;
 import x86::Thread::Tree;
 import x86::Thread::View;
 import x86::Machine::Step;
-import x86::Init::Basic::{ List::map };
 
 // Paging is on, and no guest runs.
 record Plain(r: Paging) {
@@ -217,12 +216,12 @@ namespace Replied {
             translatePhysical(_, _, _, _, _, _) => false_elim(runs),
             fetch(loc, v) => {
                 let at := runs.snd.fst;
-                have is: v = Some(List::map(λ x => x.snd, runs.fst)) := served.told(runs.fst, at.fst, at.snd);
+                have is: v = Some(List::map(runs.fst, λ x => x.snd)) := served.told(runs.fst, at.fst, at.snd);
                 Replied(mem = mem, holding = served.after, cached = b.cached, early = EarlyRight::replied(c.readAhead, b.early, r, false, Req::fetch(loc), Refl()), switches = Refl(), runs = eq_subst_l(λ (v: Option<List<Byte>>) => Prog::Runs(own, f.place(), done, fault, k(v), c.regs, mem), is, runs.snd.snd))
             },
             load(loc, v) => {
                 let at := runs.snd.fst;
-                have is: v = Bits::ofBytes(8 * loc.length(), List::map(mem, runs.fst)) :=
+                have is: v = Bits::ofBytes(8 * loc.length(), List::map(runs.fst, mem)) :=
                     Holding::loaded(b.holding, loc, v, runs.fst, at.fst, at.snd, served.snd);
                 Replied(mem = mem, holding = served.fst, cached = b.cached, early = EarlyRight::replied(c.readAhead, b.early, r, false, Req::load(loc), Refl()), switches = Refl(), runs = eq_subst_l(λ (v: loc.Value()) => Prog::Runs(own, f.place(), done, fault, k(v), c.regs, mem), is, runs.snd.snd))
             },

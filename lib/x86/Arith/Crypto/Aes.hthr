@@ -13,7 +13,6 @@ import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Syntax::Simd;
-import x86::Init::Basic::{ List::map };
 
 namespace Aes {
     // Bytes are polynomials modulo `x ^ 8 + x ^ 4 + x ^ 3 + x + 1`.
@@ -43,7 +42,7 @@ namespace Aes {
 
     // Multiply by the circulant matrix with the given first row.
     fn circulant(row: List<Byte>, column: Bits(32)) → Bits(32) {
-        Words::xorAll(List::map(λ c => Lanes::mapLanes(8, mul(c.fst), Words::rotateRight(8 * c.snd, column)), row.zipIdx()))
+        Words::xorAll(List::map(row.zipIdx(), λ c => Lanes::mapLanes(8, mul(c.fst), Words::rotateRight(8 * c.snd, column))))
     }
 
     fn mixColumns(x: Bits(128)) → Bits(128) {

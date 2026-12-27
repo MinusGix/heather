@@ -21,7 +21,6 @@ import x86::State::Segment;
 import x86::State::Virt;
 import x86::Std::BitVec;
 import x86::Std::Nat;
-import x86::Init::Basic::{ List::map };
 
 namespace BusLock {
     fn crossesLine(start, size: ℕ) → Bool { ! Physical::within(Address::lineBytes, start, size) }
@@ -65,7 +64,7 @@ namespace BusLock {
 
     // As `parLocking`, for `parModify`.
     fn parModifyLocking(changes: List<Sem(Regs → Regs)>) → Sem(Unit) {
-        Sem::forM(λ x => Sem::modifyRegs(λ r => x.fst(r) with { busLockDue = r.busLockDue || x.snd }), (<- Sem::parAll(List::map(withLock, changes))))
+        Sem::forM(λ x => Sem::modifyRegs(λ r => x.fst(r) with { busLockDue = r.busLockDue || x.snd }), (<- Sem::parAll(List::map(changes, withLock))))
     }
 
     fn memoryControl → Bits(32) { bv(0x33, 32) }

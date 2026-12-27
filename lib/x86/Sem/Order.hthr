@@ -18,7 +18,6 @@ import x86::Std::List;
 import x86::Std::Nat;
 import x86::Std::Option;
 import x86::Std::Sum;
-import x86::Init::Basic::{ List::map };
 
 // Bytes loaded early, newest first: `none` until memory that is not plain user memory is met.
 fn Early → Sort { Option<List<Bytes>> }
@@ -51,7 +50,7 @@ namespace Prog {
         match t {
             ask(load(loc), k) => advance(x, ahead, λ y rest => match Option::filter(λ z => loc.all(z.loc().contains()), y.bind(List::find_opt(λ z => Address::overlap(loc, z.loc())))) {
                 Some(b) =>
-                    reusing(y, rest, k(Bits::ofBytes(_, List::map(λ z => Address::byteAfter(z, bv(0, 8), b), loc)))),
+                    reusing(y, rest, k(Bits::ofBytes(_, List::map(loc, λ z => Address::byteAfter(z, bv(0, 8), b))))),
                 None =>
                     Prog::ask(Req::load(loc), λ v => reusing(Option::map(y, (λ _x => List::filter(_x, λ z => ! Address::overlap(loc, z.loc())))), rest, k(v))),
             }),
@@ -72,7 +71,7 @@ namespace Order {
     // Each of `reads`, whose addresses are known already, may be begun once before any load of `m`,
     // also if `m` never needs it. In a VMX guest such a read could exit, so none is made.
     fn readingAhead(reads: List<Sem(Unit)>, m: Sem(Unit)) → Sem(Unit) {
-        if (<- Sem::showsIf(Choice::loadsReorder, bne(reads.length(), 0) && (! (<- Sem::regs).virt.inVmxGuest()))) { reusing(Sem::parAllUnder(Choice::loadsReorder, List::map(Sem::toOption, reads)).void(), m) } else { m }
+        if (<- Sem::showsIf(Choice::loadsReorder, bne(reads.length(), 0) && (! (<- Sem::regs).virt.inVmxGuest()))) { reusing(Sem::parAllUnder(Choice::loadsReorder, List::map(reads, Sem::toOption)).void(), m) } else { m }
     }
 
     // As `parUnder`, but a fault of `y` waits for `x` except under `d`.
@@ -113,7 +112,7 @@ namespace Order {
 
     // Under `d`, loads may be made before their turn. One that faults is made again in its turn.
     fn loadAhead<α>(d: Choice, f: ℕ → Sem(α), ks: List<ℕ>) → Sem(List<ℕ × Option<α>>) {
-        if ! (<- Sem::showsIf(d, ! ks.isEmpty())) { Sem::pure(List::map(λ k => (k, None), ks)) } else { Sem::parAllUnder(Choice::loadsReorder, List::map(λ k => { Sem::pure((k, (<- f(k).attempt()).getRight_opt())) }, ks)) }
+        if ! (<- Sem::showsIf(d, ! ks.isEmpty())) { Sem::pure(List::map(ks, λ k => (k, None))) } else { Sem::parAllUnder(Choice::loadsReorder, List::map(ks, λ k => { Sem::pure((k, (<- f(k).attempt()).getRight_opt())) })) }
     }
 
     // A load on which no address depends may come after its turn. `m` repeats it.

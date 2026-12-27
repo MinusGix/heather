@@ -40,7 +40,6 @@ import self::flow;
 import self::laid;
 import self::direction;
 import self::frame;
-import x86::Init::Basic::{ List::map };
 
 namespace Native {
     fn Does<α>(own: Rights, x: Act(α), v: View, Q: α → View → Sort) → Sort {
@@ -212,7 +211,7 @@ namespace Native {
         inside: b < n,
         fits: 8 * b + c < w,
     ): m.word(w, n, la).bit(8 * b + c) = m(la.add(BitVec::ofNat(b))).bit(c) {
-        Bits::ofBytes_bit(w, List::map(m, la.span(n)), b, c, small, fits).trans(map_eq(λ (x: Byte) => x.bit(c), _, _, Linear::span_get(m, BitVec::ofNat(0), la, n, b, inside)))
+        Bits::ofBytes_bit(w, List::map(la.span(n), m), b, c, small, fits).trans(map_eq(λ (x: Byte) => x.bit(c), _, _, Linear::span_get(m, BitVec::ofNat(0), la, n, b, inside)))
     }
 
     theorem byte_inside(i, b, c, w, n: ℕ, is_: i = 8 * b + c, g: i < w, wide: w = 8 * n): b < n { by omega }

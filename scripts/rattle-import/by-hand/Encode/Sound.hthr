@@ -267,7 +267,7 @@ theorem refuted(d: Dialect, h: Head, m: Byte, facts: Select::Facts, vex: Bool, c
 }) }
 
 // X86.Proofs.Encode.Sound.same_cons
-theorem same_cons_some<α>(x, y: α, ys, zs: List<α>, e: Some(Cons(y, ys)) == Some(List::map(|_| x, zs))): Pair::<y == x, Same(x, Some(ys))> {
+theorem same_cons_some<α>(x, y: α, ys, zs: List<α>, e: Some(Cons(y, ys)) == Some(List::map(zs, |_| x))): Pair::<y == x, Same(x, Some(ys))> {
     match zs generalizing (e) {
         Nil => by ground(e, List::map),
         Cons(z, rest) => (by ground(e, List::map), (rest, by ground(e, List::map)))
@@ -555,10 +555,10 @@ theorem registers_held(s: DecodeState, m: Byte, r: Bool, k: beq(Bits::field(m, 6
 }
 
 theorem registers_join(s: DecodeState, v: Variant, read: DecodeM(Instr), rest: List<Pair::<Variant, DecodeM(Instr)>>, cs: List<When>, a, r: Bool,
-    ih: Decoder::firstFit(List::map(Decoder::onRegister, rest), s) == (if r { Decoder::firstFit(rest, s) } else { Parser::invalid }),
+    ih: Decoder::firstFit(List::map(rest, Decoder::onRegister), s) == (if r { Decoder::firstFit(rest, s) } else { Parser::invalid }),
     plain: Decoder::firstFit(Cons((v, read), rest), s) == registers_go(v, read, rest, a, s),
-    full: Decoder::firstFit(Cons((v with { conditions = cs }, read), List::map(Decoder::onRegister, rest)), s) == registers_go(v with { conditions = cs }, read, List::map(Decoder::onRegister, rest), a && r, s)):
-    Decoder::firstFit(Cons((v with { conditions = cs }, read), List::map(Decoder::onRegister, rest)), s) == (if r { Decoder::firstFit(Cons((v, read), rest), s) } else { Parser::invalid }) {
+    full: Decoder::firstFit(Cons((v with { conditions = cs }, read), List::map(rest, Decoder::onRegister)), s) == registers_go(v with { conditions = cs }, read, List::map(rest, Decoder::onRegister), a && r, s)):
+    Decoder::firstFit(Cons((v with { conditions = cs }, read), List::map(rest, Decoder::onRegister)), s) == (if r { Decoder::firstFit(Cons((v, read), rest), s) } else { Parser::invalid }) {
     match a generalizing (plain, full) {
         true => match r generalizing (ih, full) {
             true => Path::then(full, Path::back(plain)),
@@ -571,7 +571,7 @@ theorem registers_join(s: DecodeState, v: Variant, read: DecodeM(Instr), rest: L
     }
 }
 
-theorem registers(s: DecodeState, m: Byte, e: s.head.modrm == Some(m), r: Bool, k: beq(Bits::field(m, 6, 2), 3) == r, cands: List<Pair::<Variant, DecodeM(Instr)>>): Decoder::firstFit(List::map(Decoder::onRegister, cands), s) == (if r { Decoder::firstFit(cands, s) } else { Parser::invalid }) {
+theorem registers(s: DecodeState, m: Byte, e: s.head.modrm == Some(m), r: Bool, k: beq(Bits::field(m, 6, 2), 3) == r, cands: List<Pair::<Variant, DecodeM(Instr)>>): Decoder::firstFit(List::map(cands, Decoder::onRegister), s) == (if r { Decoder::firstFit(cands, s) } else { Parser::invalid }) {
     match cands {
         Nil => match r { true => Refl(), false => Refl() },
         Cons((v, read), rest) with (ih) => {
@@ -579,7 +579,7 @@ theorem registers(s: DecodeState, m: Byte, e: s.head.modrm == Some(m), r: Bool, 
             let cs = append(v.conditions, [When::register]);
             let a = List::all(v.conditions, T);
             let plain = registers_fit(s, v, read, rest, a, ret_of_feed(_, allHold_read(s, m, e, v.conditions)));
-            let full = registers_fit(s, v with { conditions = cs }, read, List::map(Decoder::onRegister, rest), a && r,
+            let full = registers_fit(s, v with { conditions = cs }, read, List::map(rest, Decoder::onRegister), a && r,
                 Path::then(ret_of_feed(_, allHold_read(s, m, e, cs)), Path::along(|b: Bool| Parser::ret((b, s)), registers_held(s, m, r, k, v.conditions))));
             registers_join(s, v, read, rest, cs, a, r, ih, plain, full)
         }
@@ -714,11 +714,11 @@ fn registers_fresh_Goal(g: Option<Byte> → Parser<Pair::<Instr, DecodeState>>) 
     Sum::<g(None) == Parser::invalid, g(None) == Parser::next(|m| g(Some(m)))>
 }
 
-theorem registers_fresh(s: DecodeState, b: s.head.evexB == false, cands: List<Pair::<Variant, DecodeM(Instr)>>): Sum::<Decoder::firstFit(List::map(Decoder::onRegister, cands), Complete::withModrm(s, None)) == Parser::invalid, Decoder::firstFit(List::map(Decoder::onRegister, cands), Complete::withModrm(s, None)) == Parser::next(|m| Decoder::firstFit(List::map(Decoder::onRegister, cands), Complete::withModrm(s, Some(m))))> {
+theorem registers_fresh(s: DecodeState, b: s.head.evexB == false, cands: List<Pair::<Variant, DecodeM(Instr)>>): Sum::<Decoder::firstFit(List::map(cands, Decoder::onRegister), Complete::withModrm(s, None)) == Parser::invalid, Decoder::firstFit(List::map(cands, Decoder::onRegister), Complete::withModrm(s, None)) == Parser::next(|m| Decoder::firstFit(List::map(cands, Decoder::onRegister), Complete::withModrm(s, Some(m))))> {
     match cands {
         Nil => Sum::inl(Refl()),
         Cons((v, read), rest) with (ih) => {
-            let more = List::map(Decoder::onRegister, rest);
+            let more = List::map(rest, Decoder::onRegister);
             let cs = append(v.conditions, [When::register]);
             let K = |y: Pair::<Bool, DecodeState>| registers_fresh_go(v, read, more, y.fst, y.snd);
             match registers_fresh_lines(s, b, cs) {
@@ -1211,7 +1211,7 @@ theorem no_line_or(a, b: Bool, h: a == false, e: (a || b) == true): b == true { 
 theorem no_line({ E: Slots }, { f: Form }, c: Ctx(f), l: Only(E, f.operands), w: Ctx::Written(c), read: DecodeM(Instr), t: Twin<_>(E, read, f.operands), sel: Selected(E, |_| Nil, read, (f.opcode, f.variant)), r: Option::isSome(f.operands.rounding) == true, ok: KeyOk(E, f), low: f.operands.low == 0, k: alone((f.opcode, f.variant)) == true, fits: List::all(f.variant.conditions, Select::test(c.d, seen(c, l, w, read, t, sel, r), c.m)) == false): Decoder::byLine(opening(c.d, seen(c, l, w, read, t, sel, r), Some(c.m))) == Parser::invalid {
     let h = seen(c, l, w, read, t, sel, r);
     let s = opening(c.d, h, Some(c.m));
-    let facts: Select::Facts = List::map(|y| (y, true), List::filter(f.variant.conditions, |y| !aboutLength(y)));
+    let facts: Select::Facts = List::map(List::filter(f.variant.conditions, |y| !aboutLength(y)), |y| (y, true));
     let held = Basics::all_mono(facts, _, _, unmoved(c, l, w, read, t, sel, r), all_held(Select::test(c.d, Ctx::h(c), c.m), |y| !aboutLength(y), f.variant.conditions, Basics::all_mono(f.variant.conditions, _, _, meets_test(c), valid(c).meets)));
     let plain: Form::opcodeKey(f) == f.opcode = by ground(low, Form::opcodeKey);
     let key: Head::opcodeKey(s.head) == f.opcode = Path::then(key_head(c.d, f, ok), plain);

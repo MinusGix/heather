@@ -48,7 +48,6 @@ import x86::Thread::Machine::Words;
 import x86::Thread::Shows;
 import x86::Thread::Tree;
 import x86::Thread::View;
-import x86::Init::Basic::{ List::map };
 
 namespace Contents {
     theorem held(
@@ -189,8 +188,8 @@ namespace EarlyRight {
         h: EarlyRight(own, f, mem, x),
         g: EarlyRead → EarlyRead,
         same: (y: EarlyRead) → (g(y).code = y.code) × (g(y).bytes = y.bytes),
-    ): EarlyRight(own, f, mem, x with { reads = List::map(g, x.reads) }) {
-        of_reads(x with { reads = List::map(g, x.reads) }, h.marks, λ z held => {
+    ): EarlyRight(own, f, mem, x with { reads = List::map(x.reads, g) }) {
+        of_reads(x with { reads = List::map(x.reads, g) }, h.marks, λ z held => {
             let w := Member::of_map(g, x.reads, held);
             eq_subst_l(λ (z: EarlyRead) => RightRead(own, f, mem, z.code, z.bytes), w.is, eq_subst_l(λ (code: Bool) => RightRead(own, f, mem, code, g(w.from).bytes), same(w.from).fst, eq_subst_l(λ (bytes: Bytes) => RightRead(own, f, mem, w.from.code, bytes), same(w.from).snd, read(h, w.from, w.held))))
         })
@@ -233,14 +232,14 @@ namespace EarlyRight {
         s: Stored,
         may: Each(λ x => own.writes(x.fst), s),
     ):
-        EarlyRight(own, f, s.after(mem), x.wrote(Stored::at(f.place(), s).loc()) with { reads = List::map(λ y => y.forward(Stored::at(f.place(), s)), x.reads) })
+        EarlyRight(own, f, s.after(mem), x.wrote(Stored::at(f.place(), s).loc()) with { reads = List::map(x.reads, λ y => y.forward(Stored::at(f.place(), s))) })
     {
         let bytes := Stored::at(f.place(), s);
         let g := λ (y: PAddr × Byte) => (y.fst, Address::byteAfter(y.fst, y.snd, bytes));
-        of_reads(x.wrote(bytes.loc()) with { reads = List::map(λ y => y.forward(bytes), x.reads) }, wrote(h, bytes.loc()).marks, λ z held => {
+        of_reads(x.wrote(bytes.loc()) with { reads = List::map(x.reads, λ y => y.forward(bytes)) }, wrote(h, bytes.loc()).marks, λ z held => {
             let w := Member::of_map(λ (y: EarlyRead) => y.forward(bytes), x.reads, held);
             let was := read(h, w.from, w.held);
-            have now: RightRead(own, f, s.after(mem), w.from.code, List::map(g, w.from.bytes)) := RightRead(
+            have now: RightRead(own, f, s.after(mem), w.from.code, List::map(w.from.bytes, g)) := RightRead(
                 data = λ data a b la held may' at => {
                     let v := Member::of_map(g, w.from.bytes, held);
                     have there: a = v.from.fst := same_image(λ (z: PAddr × Byte) => z.fst, v.is);

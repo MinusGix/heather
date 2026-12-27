@@ -13,12 +13,11 @@ import x86::State::Virt;
 import x86::State::VmxState;
 import x86::Std::List;
 import x86::Std::Nat;
-import x86::Init::Basic::{ List::map };
 
 namespace Lease {
     // The lease, with all its bytes seen as `memory` holds them.
     fn seeing(x: Lease, memory: Contents) → Lease {
-        x with { seen = List::map(λ a => (a, memory.get(a)), List::range'(x.start, x.size)) }
+        x with { seen = List::map(List::range'(x.start, x.size), λ a => (a, memory.get(a))) }
     }
 }
 
@@ -32,6 +31,6 @@ namespace VmxRoot {
 namespace Virt {
     // A processor that is in root operation when the run starts, with no record of earlier exits.
     fn ofRoot(x: VmxRoot, c: CpuModel, memory: Contents) → Virt {
-        Virt::initial with { mode = VirtMode::vmxRoot(x with { left = [] }), leases = List::map(λ y => y.seeing(memory), x.leases(c.vmx.regionBytes())) }
+        Virt::initial with { mode = VirtMode::vmxRoot(x with { left = [] }), leases = List::map(x.leases(c.vmx.regionBytes()), λ y => y.seeing(memory)) }
     }
 }

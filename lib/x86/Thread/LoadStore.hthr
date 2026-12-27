@@ -28,7 +28,6 @@ import x86::Thread::Machine::Lists;
 import x86::Thread::Pieces;
 import x86::Thread::Quiet;
 import x86::Thread::Tree;
-import x86::Init::Basic::{ List::map };
 
 theorem each_span(P: Linear → Sort, la: Linear, n: ℕ, h: (j: ℕ) → Lt(j, n) → P(la + bv(j, 64))): Each(P, la.span(n)) {
     match n {
@@ -63,7 +62,7 @@ theorem member_zip(la: Linear, n, i, d: ℕ, h: Lt(d, n)): Member<_>((la + bv(d,
     }
 }
 
-theorem each_map<A, B>(f: A → B, P: B → Sort, xs: List<A>, h: Each(λ x => P(f(x)), xs)): Each(P, List::map(f, xs)) {
+theorem each_map<A, B>(f: A → B, P: B → Sort, xs: List<A>, h: Each(λ x => P(f(x)), xs)): Each(P, List::map(xs, f)) {
     match xs {
         [] => (),
         [x, ..rest] => (h.fst, each_map(f, P, rest, h.snd)),
@@ -79,11 +78,11 @@ namespace Linear {
 namespace Stored {
     // The bytes of a piece: those of `v` from `k` on, at the addresses from `la` on.
     fn from({ w: ℕ }, v: Bits(w), la: Linear, k, n: ℕ) → Stored {
-        List::map(λ x => (x.fst, (v >>(8 * k)).lane(8, x.snd)), la.span(n).zipIdx())
+        List::map(la.span(n).zipIdx(), λ x => (x.fst, (v >>(8 * k)).lane(8, x.snd)))
     }
 
     theorem placed({ w: ℕ }, place: Placement, v: Bits(w), las: List<Linear>, i: ℕ):
-        List::map(λ x => (x.fst, v.lane(8, x.snd)), List::map(place, las).zipIdxFrom(i)) = at(place, List::map(λ x => (x.fst, v.lane(8, x.snd)), las.zipIdxFrom(i)))
+        List::map(List::map(las, place).zipIdxFrom(i), λ x => (x.fst, v.lane(8, x.snd))) = at(place, List::map(las.zipIdxFrom(i), λ x => (x.fst, v.lane(8, x.snd))))
     {
         match las {
             [] => Refl(),
@@ -168,9 +167,9 @@ namespace Prog {
         { own: Rights }, { place: Placement }, { see: Seen }, { fault: Exception → Sort }, cpu: CpuModel, isStore: Bool,
         la: Linear, n: ℕ,
     ):
-        Looks(own, place, see, fault, λ ps => Cover(place, la, n, ps), Physical::split(cpu, Atomicity::ordinary, isStore, Piece(offset = 0, loc = List::map(place, la.span(n)))))
+        Looks(own, place, see, fault, λ ps => Cover(place, la, n, ps), Physical::split(cpu, Atomicity::ordinary, isStore, Piece(offset = 0, loc = List::map(la.span(n), place))))
     {
-        let p: Piece := Piece(offset = 0, loc = List::map(place, la.span(n)));
+        let p: Piece := Piece(offset = 0, loc = List::map(la.span(n), place));
         have asks: (d: Option<Choice>) → Looks(own, place, see, fault, λ _ => Unit, match d {
             None => Prog::pure(false),
             Some(d) => Prog::shows(d),
@@ -199,7 +198,7 @@ namespace Prog {
         wide: w = 8 * n,
         may: (j: ℕ) → Lt(j, n) → own.Readable(la + bv(j, 64)) × see.sure(la + bv(j, 64)),
     ):
-        Looks(own, place, see, fault, λ x => x = see.mem.word(w, n, la), Physical::load(cpu, Atomicity::ordinary, w, List::map(place, la.span(n))))
+        Looks(own, place, see, fault, λ x => x = see.mem.word(w, n, la), Physical::load(cpu, Atomicity::ordinary, w, List::map(la.span(n), place)))
     {
         looks_then(_, _, looks_split(cpu, false, la, n), λ ps cover => looks_then(
             _,
@@ -218,7 +217,7 @@ namespace Prog {
         wide: w = 8 * n,
         may: (j: ℕ) → Lt(j, n) → own.Readable(la + bv(j, 64)),
     ):
-        Quiet(own, place, m, fault, λ x => x = m.word(w, n, la), Physical::load(cpu, Atomicity::ordinary, w, List::map(place, la.span(n))))
+        Quiet(own, place, m, fault, λ x => x = m.word(w, n, la), Physical::load(cpu, Atomicity::ordinary, w, List::map(la.span(n), place)))
     {
         looks_load(own := own, place := place, see := Seen::all(m), fault := fault, cpu, w, n, la, wide, λ j l => (may(j, l), ()))
     }
@@ -325,7 +324,7 @@ namespace Prog {
         r: Regs, m: Bytewise,
         then: (m': Bytewise) → ((a: Linear) → m'(a) = m.write(n, la, v)(a)) → done((), r, m'),
     ):
-        Runs(own, place, done, fault, Physical::store(cpu, Atomicity::ordinary, StoreKind::plain, List::map(place, la.span(n)), v), r, m)
+        Runs(own, place, done, fault, Physical::store(cpu, Atomicity::ordinary, StoreKind::plain, List::map(la.span(n), place), v), r, m)
     {
         runs_look(r, _, _, looks_split(cpu, true, la, n), λ ps cover => runs_look(r, _, _, looks_mayRepeat(w, ps), λ qs same => {
             let all := Cover::reordered(ps, qs, same, cover);

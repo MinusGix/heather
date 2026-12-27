@@ -2,7 +2,7 @@
 // docs/native/compiler-design.md explains both, in sections 9 and 10.
 import std::core;
 import std::num::nat;
-import std::data::list::list::{ List::map, len_map };
+import std::data::list::list::{ len_map };
 import self::table;
 import self::value;
 import self::scope;

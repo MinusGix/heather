@@ -44,7 +44,6 @@ import x86::Thread::Tree;
 import x86::Thread::Turns;
 import x86::Thread::Wide;
 import x86::Thread::WideArith;
-import x86::Init::Basic::{ List::map };
 
 // ## Halves of a word
 
@@ -97,7 +96,7 @@ namespace Bytewise {
         fits: Lt(8 * j + b, w),
         inside: Lt(j, n),
     ): m.word(w, n, la).bit(8 * j + b) = m(la + bv(j, 64)).bit(b) {
-        by rw(Bits::ofBytes_bit(w, List::map(m, la.span(n)), j, b, small, fits), Linear::span_get(m, bv(0, 8), la, n, j, inside))
+        by rw(Bits::ofBytes_bit(w, List::map(la.span(n), m), j, b, small, fits), Linear::span_get(m, bv(0, 8), la, n, j, inside))
     }
 
     // Two halves of `h` bytes each make the whole word.

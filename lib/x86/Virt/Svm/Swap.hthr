@@ -42,7 +42,6 @@ import x86::Virt::Common;
 import x86::Virt::Rights;
 import x86::Virt::Svm::Branch;
 import x86::Virt::Svm::Slot;
-import x86::Init::Basic::{ List::map };
 
 namespace Vmcb {
     fn slotsIf(b: Bool, xs: List<Vmcb::Slot>) → List<Vmcb::Slot> { if b { xs } else { [] } }
@@ -51,7 +50,7 @@ namespace Vmcb {
         if ! (<- Sem::cpu).has(Feature::specCtrlVirt) { Sem::pure([]) } else { Sem::pure(Vmcb::words([(Save::specCtrl, (<- Virt::orAny((<- PlatformMsr::setting(MsrRule::specCtrl)))))])) }
     }
 
-    fn branchFields → List<ℕ> { List::map(λ x => Save::brFrom + (8 * x), List::range(4)) }
+    fn branchFields → List<ℕ> { List::map(List::range(4), λ x => Save::brFrom + (8 * x)) }
 
     fn branchSlots(v: Vmcb) → Sem(List<Vmcb::Slot>) {
         if ! v.swapsBranches() {
@@ -72,7 +71,7 @@ namespace Vmcb {
     // later word but SPEC_CTRL. Neither is modelled, so an exit scrambles them.
     fn branchStackSlots(c: CpuModel) → List<Vmcb::Slot> {
         let places: ℕ → ℕ → List<Vmcb::Slot> :=
-            λ first count => Vmcb::words(List::map(λ x => (first + (8 * x), bv(0, 64)), List::range(count)));
+            λ first count => Vmcb::words(List::map(List::range(count), λ x => (first + (8 * x), bv(0, 64))));
         {
             let later := places(Save::debugExtnCtl, (Address::pageBytes - Save::debugExtnCtl) / 8);
             if c.has(Feature::lbrStack) { places(Save::debugExtnCtl, 1) ++ places(Save::branchStack, 33) } else { List::filter(later, λ x => bne(x.offset, Save::specCtrl)) }
@@ -166,7 +165,7 @@ namespace Vmcb {
     }
 
     fn vmsaveSlots(r: Regs) → List<Vmcb::Slot> {
-        ((List::flatMap(Vmcb::dataSlots, [(Save::fs, r.fs), (Save::gs, r.gs)]) ++ Vmcb::segmentSlots(Save::ldtr, r.ldtr, Vmcb::pack(r.ldtr.accessRights))) ++ Vmcb::segmentSlots(Save::tr, r.tr.toSystemSegment, Vmcb::pack(r.tr.accessRights))) ++ Vmcb::words(List::map(λ x => (Save::star + (8 * x.snd), SyscallMsr::read(r, x.fst)), syscallMsrs))
+        ((List::flatMap(Vmcb::dataSlots, [(Save::fs, r.fs), (Save::gs, r.gs)]) ++ Vmcb::segmentSlots(Save::ldtr, r.ldtr, Vmcb::pack(r.ldtr.accessRights))) ++ Vmcb::segmentSlots(Save::tr, r.tr.toSystemSegment, Vmcb::pack(r.tr.accessRights))) ++ Vmcb::words(List::map(syscallMsrs, λ x => (Save::star + (8 * x.snd), SyscallMsr::read(r, x.fst))))
     }
 
     fn execVmsave(a: PAddr) → Sem(Unit) {

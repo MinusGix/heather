@@ -11,11 +11,10 @@ import x86::Init::Basic;
 import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
-import x86::Init::Basic::{ List::map };
 
 namespace Polynomial {
     fn mul({ n: ℕ }, a, b: Bits(n)) → Bits(2 * n) {
-        Words::xorAll(List::map(λ i => Bits::zext(2 * n, a) << i, b.onePositions()))
+        Words::xorAll(List::map(b.onePositions(), λ i => Bits::zext(2 * n, a) << i))
     }
 
     fn timesX({ d: ℕ }, low, a: Bits(d)) → Bits(d) { (a << 1) ⊕ (if a.msb() { low } else { bv(0, d) }) }

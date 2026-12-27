@@ -11,7 +11,6 @@ import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Syntax::General;
-import x86::Init::Basic::{ List::map };
 
 namespace Words {
     fn rotateLeft({ n: ℕ }, k: ℕ, x: Bits(n)) → Bits(n) { ShiftOp::apply(x, k, ShiftOp::rol) }
@@ -20,10 +19,10 @@ namespace Words {
 
     fn xorAll({ n: ℕ }, xs: List<Bits(n)>) → Bits(n) { List::foldl(xs, λ x y => x ⊕ y, bv(0, n)) }
 
-    fn xorLeftRotations({ n: ℕ }, ks: List<ℕ>, x: Bits(n)) → Bits(n) { xorAll(List::map(λ k => rotateLeft(k, x), ks)) }
+    fn xorLeftRotations({ n: ℕ }, ks: List<ℕ>, x: Bits(n)) → Bits(n) { xorAll(List::map(ks, λ k => rotateLeft(k, x))) }
 
     fn xorRightRotations({ n: ℕ }, ks: List<ℕ>, x: Bits(n)) → Bits(n) {
-        xorAll(List::map(λ k => rotateRight(k, x), ks))
+        xorAll(List::map(ks, λ k => rotateRight(k, x)))
     }
 
     // The bits of `y` where `x` is set and of `z` elsewhere.

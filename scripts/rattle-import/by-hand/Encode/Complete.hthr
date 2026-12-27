@@ -573,7 +573,7 @@ theorem scale_eq_bytes(t: TupleType, h: Complete::isBytes(t) == true, a, b: Nat)
 
 theorem scale_eq_plain(h: Head, m: Byte, e: true == (!beq(Bits::field(m, 6, 2), 3))): Select::lengthOf(h, m) == Bits::toNat(h.ll) { by ground(e, Select::lengthOf) }
 
-theorem scale_eq_one(l: Length, n: Nat, h: List::contains(List::map(Length::code, [l]), n) == true): Length::code(l) == n { by ground(h, List::map, List::contains, List::any) }
+theorem scale_eq_one(l: Length, n: Nat, h: List::contains(List::map([l], Length::code), n) == true): Length::code(l) == n { by ground(h, List::map, List::contains, List::any) }
 
 theorem scale_eq_choose<A>(o: Option<A>, x, e, h, i: Bool, a, b: A, whole: a == b, i': i == true, n: Sum::<h == true, o == None>, k: h == true → x == (i && (e && Option::isSome(o)))): (if x { Option::getD(o, a) } else { a }) == (if e { Option::getD(o, b) } else { b }) {
     by ground(whole, i', n, k, Option::isSome, Option::getD)
@@ -1064,7 +1064,7 @@ unused = Head::setFields(h)
 theorem mem_linesAt_within(a, b, n: Nat, h: (Nat::ble(a, b) && Nat::blt(b, a + n)) == true): Pair::<Le(a, b), Lt(b, a + n)> { by ground(h) }
 
 theorem mem_linesAt(key: Nat, { e: Encoding }, { x: Pair::<Variant, DecodeM(Instr)> }, m: Member<_>(x, Select::linesAt(key, e))): Sigma(|l: Line| Pair::<Member<_>(l, Decoder::lines), Pair::<Member<_>(x.fst, l.variants), Pair::<x.fst.encoding == e, Pair::<x.snd == l.read, Pair::<Le(l.first, key), Lt(key, l.first + l.count)>>>>>) {
-    let at: Line → List<Pair::<Variant, DecodeM(Instr)>> = |l| List::map(|v| (v, l.read), List::filter(l.variants, |x| beq(x.encoding, e)));
+    let at: Line → List<Pair::<Variant, DecodeM(Instr)>> = |l| List::map(List::filter(l.variants, |x| beq(x.encoding, e)), |v| (v, l.read));
     let pair = of_flatMap(at, List::filter(Decoder::lines, Select::spans(key)), Path::carry(|ls: List<Line>| Member<_>(x, List::flatMap(at, ls)), Select::rowsAt_eq(key), m));
     let l = pair.fst;
     let v = of_map(|v| (v, l.read), List::filter(l.variants, |x: Variant| beq(x.encoding, e)), pair.snd.snd);

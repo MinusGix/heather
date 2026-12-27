@@ -553,7 +553,7 @@ class Emitter:
                 return self.type_call(text, [TYPES[plain][1]] * len(args), args, env)
             if (path, plain) == ("X86.Std.BitVec", "ofNat") and len(args) == 2:
                 return f"bv({self.expr(args[1][2], env)}, {self.expr(args[0][2], env)})"
-            if (path, plain) in {("std.Option", "map"), ("X86.Std.List", "take"), ("X86.Std.List", "drop"), ("X86.Std.List", "filter")} and len(args) == 2:
+            if (path, plain) in {("std.Option", "map"), ("std.List", "map"), ("X86.Std.List", "take"), ("X86.Std.List", "drop"), ("X86.Std.List", "filter")} and len(args) == 2:
                 return self.call(text, [args[1], args[0]], env, wants=[want])
             if (path, plain) in {("std.List", "foldr"), ("X86.Std.List", "foldl")} and len(args) == 3:
                 return self.call(text, [args[2], args[0], args[1]], env, wants=[want])
@@ -1639,11 +1639,6 @@ class Emitter:
             header.append(f"// What says \"{OURS}\" isn't upstream's proof. It comes from the script's folder `by-hand`.")
         me = "x86::" + "::".join(self.module.split(".")[1:])
         imports = [f"import {m};" for m in sorted(self.imports) if m != me]
-        # These take the list first in std (`List::map(xs, f)`).
-        for home, names in (("x86::Init::Basic", ("map",)),):
-            for name in names:
-                if me != home and home in self.imports and any(re.search(rf"(?<![\w:])List::{name}\b", text) for _, text in blocks):
-                    self.chosen[f"List::{name}"] = home
         for home in sorted(set(self.chosen.values())):
             names = ", ".join(sorted(p for p, h in self.chosen.items() if h == home))
             imports.append(f"import {home}::{{{names}}};")

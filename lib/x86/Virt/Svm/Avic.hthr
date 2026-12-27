@@ -33,7 +33,6 @@ import x86::Virt::ControlMemory;
 import x86::Virt::Svm::Check;
 import x86::Virt::Svm::Swap;
 import x86::Virt::VirtualApic;
-import x86::Init::Basic::{ List::map };
 
 namespace SvmGuest {
     fn apic(g: SvmGuest) → VirtualApic { g.page(Vmcb::backingPage).toNat() }
@@ -241,13 +240,13 @@ namespace SvmGuest {
             let first := 16 * x.field(16, 16);
             let whole <- Sem::showsIf(Choice::ipiIndexCountsCluster, bne(first, 0));
             let quarterCluster := first / 64;
-            Sem::pure(List::map(λ k => named(k + (if whole { first } else { quarterCluster }), first + k), members(16)))
+            Sem::pure(List::map(members(16), λ k => named(k + (if whole { first } else { quarterCluster }), first + k)))
         } else {
             let format := (<- g.apic().read(VirtualApic::dfr)).field(28, 4);
             let flat := beq(format % 2, 1);
             <- asMeasured((! flat) && beq(x.field(4, 4), 15));
             <- asMeasured(bne(format, 15) && bne(format, 0));
-            Sem::mapM(g.logicalTarget(), if flat { members(8) } else { List::map(λ y => (4 * x.field(4, 4)) + y, members(4)) })
+            Sem::mapM(g.logicalTarget(), if flat { members(8) } else { List::map(members(4), λ y => (4 * x.field(4, 4)) + y) })
         }
     }
 
@@ -268,7 +267,7 @@ namespace SvmGuest {
     // The sender is known by its ID register. xAVIC reserves entry FFH.
     fn everyone(g: SvmGuest, sender: Bool) → Sem(List<IpiTarget>) {
         let all :=
-            List::map(λ k => IpiTarget(index = k, id = Some(k), optional = true), List::range(g.vmcb.lastApic() + 1));
+            List::map(List::range(g.vmcb.lastApic() + 1), λ k => IpiTarget(index = k, id = Some(k), optional = true));
         let entries <- Sem::mapM(g.physicalEntry(), all);
         let own := (<- g.apic().read(VirtualApic::apicId)).toNat() / (if g.vmcb.xAvic() { pow(2, 24) } else { 1 });
         <- Fault::stuckIf(g.vmcb.xAvic() && isValid(entries.getD(255, bv(0, 64))));
@@ -339,7 +338,7 @@ namespace SvmGuest {
         } else {
             let all <- Sem::lift(Prog::shuffle(Choice::avicFree, (<- g.targets(command))));
             <- Sem::unlessShown(Choice::avicFree, Sem::forM(λ x => g.targetEntry(command, x).void(), all));
-            let asleep := (<- Sem::parAll(List::map(g.sendTo(command), all))).flatten();
+            let asleep := (<- Sem::parAll(List::map(all, g.sendTo(command)))).flatten();
             Sem::forM(g.incomplete(command, IpiFailure::notRunning), List::take(asleep, 1))
         }
     }

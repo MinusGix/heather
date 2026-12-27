@@ -30,7 +30,6 @@ import x86::Thread::Machine::Words;
 import x86::Thread::Shows;
 import x86::Thread::Tree;
 import x86::Thread::View;
-import x86::Init::Basic::{ List::map };
 
 theorem same_key<A>({ n: ℕ }, t: Table<Agent<Fin(n)>, A>, a: Agent<Fin(n)>, q: A): t.set(a, q).get(a) = q {
     eq_subst_l(λ (b: Bool) => (if b { q } else { t.get(a) }) = q, Agent::self(a), Refl())
@@ -45,7 +44,7 @@ namespace Bytes {
     theorem same_parts(
         xs, ys: Bytes,
         l: xs.loc() = ys.loc(),
-        v: List::map(λ y => y.snd, xs) = List::map(λ y => y.snd, ys),
+        v: List::map(xs, λ y => y.snd) = List::map(ys, λ y => y.snd),
     ): xs = ys {
         match xs {
             [] => match ys {
@@ -66,7 +65,7 @@ namespace Bytes {
         l: xs.loc() = Stored::at(f.place(), s).loc(),
         code: Each(λ x => own.code(x.fst) = Some(x.snd), s),
         right: RightCode(own, f, xs),
-    ): List::map(λ x => x.snd, xs) = List::map(λ x => x.snd, s) {
+    ): List::map(xs, λ x => x.snd) = List::map(s, λ x => x.snd) {
         match xs {
             [] => match s {
                 [] => Refl(),
@@ -134,7 +133,7 @@ namespace Holding {
         h: Holding(_, own, f, t, j, m, mem),
         s: Stored,
         code: Each(λ x => own.code(x.fst) = Some(x.snd), s),
-    ): List::map(m.view(Agent::processor(j)).get(), Stored::at(f.place(), s).loc()) = List::map(λ x => x.snd, s) {
+    ): List::map(Stored::at(f.place(), s).loc(), m.view(Agent::processor(j)).get()) = List::map(s, λ x => x.snd) {
         match s {
             [] => Refl(),
             [x, ..s] => same_cons(h.code(x.fst, x.snd, code.fst), seen_code(h, s, code.snd)),
@@ -144,8 +143,8 @@ namespace Holding {
     // What the thread is told when it fetches its code, and what holds after any fetch.
     record Fetched(n: ℕ, own: Rights, f: Frames, t: Tables, j: Fin(n), m': Memory<Fin(n)>, mem: Bytewise, loc: Loc, v: Option<List<Byte>>) {
         after: Holding(_, own, f, t, j, m', mem),
-        told: (s: Stored) → loc = Stored::at(f.place(), s).loc() → Each(λ x => own.code(x.fst) = Some(x.snd), s) → v = Some(List::map(λ x => x.snd, s)),
-        right: (bs: Bytes) → loc = bs.loc() → v = Some(List::map(λ y => y.snd, bs)) → RightCode(own, f, bs),
+        told: (s: Stored) → loc = Stored::at(f.place(), s).loc() → Each(λ x => own.code(x.fst) = Some(x.snd), s) → v = Some(List::map(s, λ x => x.snd)),
+        right: (bs: Bytes) → loc = bs.loc() → v = Some(List::map(bs, λ y => y.snd)) → RightCode(own, f, bs),
     }
 
     // The memory after somebody drops some of the copies of processor `j`.
@@ -166,11 +165,11 @@ namespace Holding {
         h: Holding(_, own, f, t, j, m, mem),
         s: Stored,
         code: Each(λ x => own.code(x.fst) = Some(x.snd), s),
-    ): m.fetched(Agent::processor(j), Stored::at(f.place(), s).loc()) = Some(List::map(λ x => x.snd, s)) {
+    ): m.fetched(Agent::processor(j), Stored::at(f.place(), s).loc()) = Some(List::map(s, λ x => x.snd)) {
         let loc := Stored::at(f.place(), s).loc();
         have fresh: List::flatMap(m.stale(Agent::processor(j)), loc).any(λ x => x.missed) = false :=
             eq_subst_l(λ (xs: List<Prefetched>) => xs.any(λ x => x.missed) = false, none_stale(h, s, code), Refl());
-        Eq::trans(same_image(λ (b: Bool) => if b { None } else { Some(List::map(m.view(Agent::processor(j)).get(), loc)) }, fresh), same_image(λ (v: List<Byte>) => Some(v), seen_code(h, s, code)))
+        Eq::trans(same_image(λ (b: Bool) => if b { None } else { Some(List::map(loc, m.view(Agent::processor(j)).get())) }, fresh), same_image(λ (v: List<Byte>) => Some(v), seen_code(h, s, code)))
     }
 
     theorem if_some<A>(b: Bool, { x, y: A }, h: (if b { None } else { Some(x) }) = Some(y)): x = y {
@@ -182,7 +181,7 @@ namespace Holding {
 
     theorem seen_at(
         view: PAddr → Byte, bs: Bytes,
-        h: List::map(view, bs.loc()) = List::map(λ y => y.snd, bs),
+        h: List::map(bs.loc(), view) = List::map(bs, λ y => y.snd),
         a: PAddr, b: Byte,
         held: Member<_>((a, b), bs),
     ): view(a) = b {
@@ -202,10 +201,10 @@ namespace Holding {
         { mem: Bytewise },
         h: Holding(_, own, f, t, j, m, mem),
         bs: Bytes,
-        v: m.fetched(Agent::processor(j), bs.loc()) = Some(List::map(λ y => y.snd, bs)),
+        v: m.fetched(Agent::processor(j), bs.loc()) = Some(List::map(bs, λ y => y.snd)),
     ): RightCode(own, f, bs) {
         let view := m.view(Agent::processor(j)).get();
-        have values: List::map(view, bs.loc()) = List::map(λ y => y.snd, bs) :=
+        have values: List::map(bs.loc(), view) = List::map(bs, λ y => y.snd) :=
             if_some(List::flatMap(m.stale(Agent::processor(j)), bs.loc()).any(λ x => x.missed), v);
         λ a b la c held code here => Eq::trans(seen_at(view, bs, values, a, b, held), eq_subst_r(λ (a: PAddr) => view(a) = c, here, h.code(la, c, code)))
     }

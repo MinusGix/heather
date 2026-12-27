@@ -55,7 +55,6 @@ import x86::Machine::Request;
 import x86::Syntax::Instr;
 import x86::Thread::Insn::Branches;
 import x86::Thread::Memory;
-import x86::Init::Basic::{ List::map };
 
 // The program has these bytes from `la` on, in the lower half of the addresses.
 fn Rights::Holds(own: Rights, la: Linear, bytes: List<Byte>) → Sort {
@@ -139,7 +138,7 @@ namespace Follows {
     }
 
     theorem fetch_code(cx: Running, hs: Stored, coded: Coded(cx.own, hs)):
-        Follows(cx, false, false, Access::fetchCode(Stored::at(cx.frames.place(), hs).loc()), λ _ => Act::pure(List::map(λ x => x.snd, hs)))
+        Follows(cx, false, false, Access::fetchCode(Stored::at(cx.frames.place(), hs).loc()), λ _ => Act::pure(List::map(hs, λ x => x.snd)))
     {
         λ v p s m w same clean _ => (hs, ((Refl(), coded), (Undefined::some, Good(value = Refl(), regs = w, mem = same, clean = clean))))
     }
@@ -162,11 +161,11 @@ namespace Follows {
         let bytes <- Access::fetchCode([a, ..block.loc()]);
         <- Sem::modifyRegs(λ r => r with { rip = r.rip + bv(1, 64) });
         let b := bytes.headD(bv(0, 8));
-        Sem::pure(if beq(List::drop(bytes, 1), List::map(λ x => x.snd, block)) { Some((b, [(a, b), ..block])) } else { None })
+        Sem::pure(if beq(List::drop(bytes, 1), List::map(block, λ x => x.snd)) { Some((b, [(a, b), ..block])) } else { None })
     }
 
     theorem values_at(place: Placement, hs: Stored):
-        List::map(λ x => x.snd, Stored::at(place, hs)) = List::map(λ x => x.snd, hs)
+        List::map(Stored::at(place, hs), λ x => x.snd) = List::map(hs, λ x => x.snd)
     {
         match hs {
             [] => Refl(),
@@ -184,15 +183,15 @@ namespace Follows {
     {
         let place := cx.frames.place();
         let block := Stored::at(place, hs);
-        let values := List::map(λ (x: Linear × Byte) => x.snd, hs);
+        let values := List::map(hs, λ (x: Linear × Byte) => x.snd);
         let last :=
-            λ (bytes: List<Byte>) => Sem::pure(if beq(List::drop(bytes, 1), List::map(λ x => x.snd, block)) { Some((bytes.headD(bv(0, 8)), [(place(la), bytes.headD(bv(0, 8))), ..block])) } else { None });
+            λ (bytes: List<Byte>) => Sem::pure(if beq(List::drop(bytes, 1), List::map(block, λ x => x.snd)) { Some((bytes.headD(bv(0, 8)), [(place(la), bytes.headD(bv(0, 8))), ..block])) } else { None });
         let rest :=
             λ (bytes: List<Byte>) => Sem::modifyRegs(λ r => r with { rip = r.rip + bv(1, 64) }).bind(λ _ => last(bytes));
         let y :=
             λ (bs: List<Byte>, u: Undefined) => setRip(v.rip + bv(1, 64)).bind(λ _ => Act::pure(answer(place, la, b, hs)));
-        have same: beq(List::drop([b, ..values], 1), List::map(λ (x: PAddr × Byte) => x.snd, block)) :=
-            map_eq(λ (xs: List<Byte>) => beq(xs, List::map(λ (x: PAddr × Byte) => x.snd, block)), _, _, drop_zero(values)).trans(map_eq(λ (xs: List<Byte>) => beq(values, xs), _, _, values_at(place, hs)).trans(self_bytes(values)));
+        have same: beq(List::drop([b, ..values], 1), List::map(block, λ (x: PAddr × Byte) => x.snd)) :=
+            map_eq(λ (xs: List<Byte>) => beq(xs, List::map(block, λ (x: PAddr × Byte) => x.snd)), _, _, drop_zero(values)).trans(map_eq(λ (xs: List<Byte>) => beq(values, xs), _, _, values_at(place, hs)).trans(self_bytes(values)));
         have ends: Follows(cx, false, false, last([b, ..values]), λ _ => Act::pure(answer(place, la, b, hs))) :=
             eq_subst_r(λ (c: Bool) => Follows(cx, false, false, Sem::pure(if c { answer(place, la, b, hs) } else { None }), λ _ => Act::pure(answer(place, la, b, hs))), same.symm, pure(cx := cx, b := false, answer(place, la, b, hs)));
         step(cx := cx, a := false, b := false, c := false, Access::fetchCode([place(la), ..block.loc()]), rest, Act::pure([b, ..values]), y, v, fetch_code(cx, onward(la, b, hs), (code, coded))(v), step(cx := cx, a := false, b := false, c := false, Sem::modifyRegs(λ r => r with { rip = r.rip + bv(1, 64) }), λ _ => last([b, ..values]), setRip(v.rip + bv(1, 64)), λ _ _ => Act::pure(answer(place, la, b, hs)), v, set_rip_from(cx, la, v), ends(v with { rip = v.rip + bv(1, 64) })))

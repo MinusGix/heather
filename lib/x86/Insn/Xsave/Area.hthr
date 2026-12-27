@@ -34,7 +34,6 @@ import x86::Std::List;
 import x86::Std::Nat;
 import x86::Std::Sum;
 import x86::Syntax::Operand;
-import x86::Init::Basic::{ List::map };
 
 namespace Area {
     // The list without some of the elements that are `optional`.
@@ -85,7 +84,7 @@ namespace Area {
         <- Sem::when(! Regs::in64BitMode((<- Sem::regs)), ReadWrite::linearPart(a, 0, size, kind).void().maybe());
         let before := (<- ReadWrite::linearStart(a)).toNat() % Address::pageBytes;
         let pages := List::range((((before + size) - 1) / Address::pageBytes) + 1);
-        Sem::parAll(List::map(λ p => touchPage(a, kind, (p * Address::pageBytes) - before, min(size, ((p + 1) * Address::pageBytes) - before) - 1).maybe(), pages)).void()
+        Sem::parAll(List::map(pages, λ p => touchPage(a, kind, (p * Address::pageBytes) - before, min(size, ((p + 1) * Address::pageBytes) - before) - 1).maybe())).void()
     }
 
     // Bytes past the end of the address range may also be checked where they wrap to.
@@ -137,7 +136,7 @@ record AreaWrite {
 
 namespace Area {
     fn valueWrites(offset, bytes: ℕ, v: Bits(512)) → Sem(List<AreaWrite>) {
-        Sem::pure(List::map(λ p => AreaWrite(offset = offset + p.fst, bytes = p.snd, perform = λ loc => Access::storeAs(Atomicity::bytewise, StoreKind::plain, loc, v >>(8 * p.fst))), (<- valueParts(bytes))))
+        Sem::pure(List::map((<- valueParts(bytes)), λ p => AreaWrite(offset = offset + p.fst, bytes = p.snd, perform = λ loc => Access::storeAs(Atomicity::bytewise, StoreKind::plain, loc, v >>(8 * p.fst)))))
     }
 }
 
@@ -171,10 +170,10 @@ namespace Area {
     // Either each write is checked just before it is made, or all are checked first.
     fn writeArea(order: Choice, a: Address, writes: List<AreaWrite>) → Sem(Unit) {
         if (<- Sem::shows(Choice::partialStoreOnFault)) {
-            Sem::parAllUnder(order, List::map(λ w => AreaWrite::run(a, w), writes)).void()
+            Sem::parAllUnder(order, List::map(writes, λ w => AreaWrite::run(a, w))).void()
         } else {
             let locs <- Sem::mapM(AreaWrite::locate(a), writes);
-            Sem::parAllUnder(order, List::map(λ x => x.fst.perform(x.snd), writes.zip(locs))).void()
+            Sem::parAllUnder(order, List::map(writes.zip(locs), λ x => x.fst.perform(x.snd))).void()
         }
     }
 
@@ -201,14 +200,14 @@ namespace XsaveField {
     // The mask stored after MXCSR is not read.
     fn load(a: Address, c: XsaveField) → Sem(RegUpdate) {
         let bytes := if beq(c.offset, XsaveOffsets::mxcsrStart) && beq(c.bytes, 8) { 4 } else { c.bytes };
-        let values <- Sem::parAll(List::map(λ p => { Sem::pure((<- Area::loadPart(a, c.offset + p.fst, p.snd)) << (8 * p.fst)) }, (<- Area::valueParts(bytes))));
+        let values <- Sem::parAll(List::map((<- Area::valueParts(bytes)), λ p => { Sem::pure((<- Area::loadPart(a, c.offset + p.fst, p.snd)) << (8 * p.fst)) }));
         c.parse(List::foldl(values, λ a' b => a' | b, bv(0, 512)))
     }
 }
 
 namespace Area {
     fn loadedFrom(a: Address, fields: List<XsaveField>) → List<XsaveField × Sem(RegUpdate)> {
-        List::map(λ c => (c, XsaveField::load(a, c)), fields)
+        List::map(fields, λ c => (c, XsaveField::load(a, c)))
     }
 }
 
@@ -223,7 +222,7 @@ namespace Area {
     // its initial one, but PKRU is kept. Notifications stay off; if on, their component changes only
     // where a source was accepted. `probe` runs beside the loads, and its fault changes nothing.
     fn restoreFields(tiles: Bool, probe: Sem(Unit), sources: List<XsaveField × Sem(RegUpdate)>) → Sem(Unit) {
-        let results := (<- probe.par(Sem::parAll(List::map(λ s => s.snd.attempt(), sources)))).snd;
+        let results := (<- probe.par(Sem::parAll(List::map(sources, λ s => s.snd.attempt())))).snd;
         let updates := List::filterMap(Sum::getRight_opt, results);
         match List::filterMap(Sum::getLeft_opt, results) {
             [] => Sem::forM(Sem::modifyRegs, updates),

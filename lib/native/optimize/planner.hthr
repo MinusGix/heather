@@ -4,7 +4,7 @@
 import std::core;
 import std::core::loop;
 import std::num::nat;
-import std::data::list::list::{ rev_acc, List::map };
+import std::data::list::list::{ rev_acc };
 import native::table;
 import native::value;
 import native::scope;

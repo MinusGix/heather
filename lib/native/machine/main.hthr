@@ -89,7 +89,6 @@ import self::last_text;
 import self::main_reserve;
 import self::waits;
 import self::x86;
-import std::data::list::core::{ List::map };
 
 namespace Native {
     // ## What the routine is lent

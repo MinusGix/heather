@@ -34,7 +34,6 @@ import x86::Virt::Vmx::Apic;
 import x86::Virt::Vmx::Exit;
 import x86::Virt::Vmx::Format;
 import x86::Virt::Vmx::Report;
-import x86::Init::Basic::{ List::map };
 
 namespace ControlReg {
     // SDM 3C 26.8.
@@ -76,7 +75,7 @@ namespace VmxGuest {
     }
 
     fn cr3TargetValues(g: VmxGuest) → List<Bits(64)> {
-        List::map(λ k => g.vmcs.get(Vmcs::cr3Targets + (2 * k)), List::range(g.vmcs.get(Vmcs::cr3TargetCount).toNat()))
+        List::map(List::range(g.vmcs.get(Vmcs::cr3TargetCount).toNat()), λ k => g.vmcs.get(Vmcs::cr3Targets + (2 * k)))
     }
 
     fn writeExits(g: VmxGuest, v: Bits(64), cr: ControlReg) → Bool {
