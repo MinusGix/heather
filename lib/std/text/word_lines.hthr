@@ -36,7 +36,7 @@ namespace Text {
                 have sum: start + (p + j) = k + j := by omega;
                 have letter := nth_window(xs, there);
                 rw(sum) in letter;
-                std::data::list::window::nth_from(t, p, j).trans(letter.trans(stands(j, less)))
+                std::data::list::facts::nth_from(t, p, j).trans(letter.trans(stands(j, less)))
             });
             same.trans(take_len(word))
         };

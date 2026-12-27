@@ -108,10 +108,10 @@ theorem to_front_is(page: Text, from, to: u64, low: from.toNat() <= to.toNat(), 
         let count := to.toNat() - from.toNat();
         have length := so_far.length;
         have behind: page.drop(from.toNat()).len() = page.len() - from.toNat() :=
-            len_drop(page, from.toNat()).trans(std::data::list::window::index_sub_is(_, _));
+            len_drop(page, from.toNat()).trans(index_sub_is(_, _));
         have taken :=
             take_same(now.page, page.drop(from.toNat()), count, by omega, by omega, λ k low => so_far.moved(k, by omega).trans(nth_from(page, from.toNat(), k).symm));
-        rw(all, List::window, std::data::list::window::index_sub_is(to.toNat(), from.toNat()));
+        rw(all, List::window, index_sub_is(to.toNat(), from.toNat()));
         ⟨length, taken⟩
     };
 }

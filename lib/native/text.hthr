@@ -210,7 +210,7 @@ namespace InLoops {
 
     // A part of a text from one place to another. `window` counts its length down.
     theorem window_is(xs: Text, start, stop: ℕ): xs.window(start, stop) = xs.drop(start).take(stop - start) {
-        by rw(List::window, std::data::list::window::index_sub_is(stop, start))
+        by rw(List::window, index_sub_is(stop, start))
     }
 
     register native window_is;

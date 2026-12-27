@@ -206,8 +206,11 @@ namespace Native {
         Refines::trans(
             placed_none_refines(r, c),
             Refines::trans(
-                summed_refines(r, _),
-                Refines::trans(looped_refines(r, _), walked_refines(Optimize::usual_tools(rules), r, _)),
+                placed_none_refines(r, _),
+                Refines::trans(
+                    summed_refines(r, _),
+                    Refines::trans(looped_refines(r, _), walked_refines(Optimize::usual_tools(rules), r, _)),
+                ),
             ),
         )
     }

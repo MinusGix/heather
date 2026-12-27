@@ -5,7 +5,7 @@ import self::search;
 import self::utf8;
 import std::data::list::loop;
 import std::data::list::window;
-import std::data::list::window::{ index_sub_is };
+import std::data::list::facts::{ index_sub_is };
 import std::tactic::ground;
 
 // # The automaton
@@ -383,7 +383,7 @@ theorem window_last(
     have one: (i + 1) - from = (i - from) + 1 := by omega;
     have place: from + (i - from) = i := by omega;
     have letter: xs.drop(from).get(i - from) = Some(xs[i]) := {
-        rw(std::data::list::window::nth_from(xs, from, i - from), place);
+        rw(std::data::list::facts::nth_from(xs, from, i - from), place);
         at_nth(xs, i, there)
     };
     rw(List::window, index_sub_is(i + 1, from), index_sub_is(i, from), one);

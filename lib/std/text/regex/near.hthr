@@ -179,7 +179,7 @@ theorem side_of_line(b: u8, rest: List<ℕ>): Side::seen(first(this_line([b.toNa
 
 theorem drop_window<A>(xs: List<A>, from, n, k: ℕ): xs.window(from, n).drop(k) = xs.window(from + k, n) {
     have less: n - from - k = n - (from + k) := by omega;
-    rw(List::window, std::data::list::window::index_sub_is(n, from), drop_take(xs.drop(from), n - from, k), std::data::list::window::index_sub_is(n - from, k), drop_drop(xs, from, k), less, std::data::list::window::index_sub_is(n, from + k));
+    rw(List::window, index_sub_is(n, from), drop_take(xs.drop(from), n - from, k), index_sub_is(n - from, k), drop_drop(xs, from, k), less, index_sub_is(n, from + k));
     Refl()
 }
 
@@ -277,7 +277,7 @@ theorem ahead_there(
     have same: text.drop(q).get(j) = xs.get(from + q + j) := {
         have here := nth_window(xs, within);
         rw(sum) in here;
-        std::data::list::window::nth_from(text, q, j).trans(here)
+        std::data::list::facts::nth_from(text, q, j).trans(here)
     };
     have letter: map_option(λ (b: u8) => b.toNat(), text.drop(q).get(j)) = Some(c) :=
         nth_map(text.drop(q), λ (b: u8) => b.toNat(), j).symm.trans(letter);
@@ -645,7 +645,7 @@ theorem FirstNear::no_line(
     } else {
         have none: n.toNat() - from.toNat() = 0 := by omega;
         have empty: xs.window(from.toNat(), n.toNat()) = [] :=
-            cong_fn(λ k => xs.drop(from.toNat()).take(k), std::data::list::window::index_sub_is(n.toNat(), from.toNat()).trans(none)).trans(take_zero(_));
+            cong_fn(λ k => xs.drop(from.toNat()).take(k), index_sub_is(n.toNat(), from.toNat()).trans(none)).trans(take_zero(_));
         rw(empty);
         Refl()
     }
