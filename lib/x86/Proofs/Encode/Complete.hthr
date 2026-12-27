@@ -395,7 +395,7 @@ namespace Complete {
     theorem recorded_fields_number({ n: ℕ }, x: Bits(n), lo, len: ℕ):
         x.field(lo, len) = (BitVec::toNat(x) / pow(2, lo)) % pow(2, len)
     {
-        Path::then(Native::toNat_ofNat(len, x.shr(lo).toNat()), Path::along(λ z => z % pow(2, len), Native::shr_number(x, lo)))
+        Path::then(Native::toNat_ofNat(len, (x >> lo).toNat()), Path::along(λ z => z % pow(2, len), Native::shift_number(x, lo)))
     }
 
     theorem recorded_fields_high(a, m: ℕ): ((a * 256 + m) / 64) % 4 = (m / 64) % 4 { by ground() }

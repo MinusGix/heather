@@ -177,7 +177,7 @@ namespace Address {
     theorem feed_value<α>(f: List<Byte> → α, n: ℕ, x: Bits(n), bs: List<Byte>):
         Parser::bytes(n / 8).bind(λ a => Parser::ret(f(a))).feed(x.toBytes() ++ bs) = Some((f(x.toBytes()), bs))
     {
-        by ground(Parser::feed_bind, -length_toBytes(n, x), Parser::feed_bytes, then = Parser::feed_ret(_, _))
+        eq_subst_r(λ k => Parser::bytes(k).bind(λ a => Parser::ret(f(a))).feed(x.toBytes() ++ bs) = Some((f(x.toBytes()), bs)), length_toBytes(n, x), by ground(Parser::feed_bind, Parser::feed_bytes, then = Parser::feed_ret(_, _)))
     }
 
     theorem of_value<α>(

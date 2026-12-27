@@ -1106,8 +1106,8 @@ namespace Keeps {
         let a := high.append(low);
         let dividend := sign.magnitude((2 * sz.bits()) + 1, a);
         let divisor := sign.magnitude((2 * sz.bits()) + 1, b);
-        let quotient := Scalar::negateIf(bne(Sign::negative(a, sign), Sign::negative(b, sign)), dividend / divisor);
-        let remainder := Scalar::negateIf(Sign::negative(a, sign), dividend % divisor);
+        let quotient := Scalar::negateIf(bne(Sign::negative(a, sign), Sign::negative(b, sign)), dividend.div_nat(divisor));
+        let remainder := Scalar::negateIf(Sign::negative(a, sign), dividend.mod_nat(divisor));
         Act::need(Need::holds(! (beq(b.toNat(), 0) || sign.overflows(sz.bits(), quotient)))).bind(λ _ => Act::writeGpr(sz, Gpr::rax, Bits::zext(sz.bits(), quotient)).bind(λ _ => Act::writeReg(Arithmetic::upperHalf(sz), Bits::zext(sz.bits(), remainder)).bind(λ _ => Act::effect(u.flags, FlagChange::undefinedFlags(Sign::pick(ChipResult::div, ChipResult::idiv, sign), [a, Bits::zext(sz.bits() + sz.bits(), b)]), e))))
     }
 
@@ -1120,8 +1120,8 @@ namespace Keeps {
         let a := high.append(low);
         let dividend := sign.magnitude((2 * sz.bits()) + 1, a);
         let divisor := sign.magnitude((2 * sz.bits()) + 1, b);
-        let quotient := Scalar::negateIf(bne(Sign::negative(a, sign), Sign::negative(b, sign)), dividend / divisor);
-        let remainder := Scalar::negateIf(Sign::negative(a, sign), dividend % divisor);
+        let quotient := Scalar::negateIf(bne(Sign::negative(a, sign), Sign::negative(b, sign)), dividend.div_nat(divisor));
+        let remainder := Scalar::negateIf(Sign::negative(a, sign), dividend.mod_nat(divisor));
         λ v => writeBoth(sz, Bits::zext(sz.bits(), quotient), Bits::zext(sz.bits(), remainder), u.flags, FlagChange::undefinedFlags(Sign::pick(ChipResult::div, ChipResult::idiv, sign), [a, Bits::zext(sz.bits() + sz.bits(), b)]), e, h, h', k)(v)
     }
 

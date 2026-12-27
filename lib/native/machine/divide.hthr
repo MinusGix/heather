@@ -169,10 +169,7 @@ namespace Native {
     }
 
     theorem upper_half({ n: ℕ }, x, y: Bits(n)): long_product(x, y).slice(n, n) = high_half(x, y) {
-        have within_: min(n, 2 * n) = n := min_eq_l(n, 2 * n, by omega);
-        let shifted :=
-            map_eq(λ (k: ℕ) => long_product(x, y).shift_right(k).toNat(), _, _, within_).trans(BitVec::toNat_shift_right(2 * n, long_product(x, y), n));
-        map_eq(λ (k: ℕ) => BitVec::ofNat(k, n := n), _, _, shifted.trans(map_eq(λ (k: ℕ) => div(k, pow(2, n)), _, _, product_whole(x, y))))
+        map_eq(λ (k: ℕ) => BitVec::ofNat(k, n := n), _, _, BitVec::toNat_shift_right(2 * n, long_product(x, y), n).trans(map_eq(λ (k: ℕ) => div(k, pow(2, n)), _, _, product_whole(x, y))))
     }
 
     theorem product_high(size: Size, x, y: Bits(size.bits())):

@@ -1,4 +1,5 @@
 import self::nat;
+import self::operators;
 import std::core::bool;
 import std::core::condition;
 import std::core::equality;
@@ -1487,3 +1488,16 @@ inst fn Int::le_decide({ x, y: Int }) → Decide<iLe(x, y)> {
     let test := ileb_reflects(x, y);
     Decide::mk(ile_dec(x, y), ileb(x, y), ⟨test.yes, test.no⟩)
 }
+
+instance Operator::Add<Int> { add := iadd }
+
+instance Operator::Sub<Int> { sub := isub }
+
+instance Operator::Mul<Int> { mul := imul }
+
+instance Operator::Neg<Int> { neg := int_neg }
+
+// `a % b` is never negative, and `b * (a / b) + a % b = a`.
+instance Operator::Div<Int> { div := idiv }
+
+instance Operator::Rem<Int> { rem := imod }

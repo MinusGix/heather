@@ -1,78 +1,13 @@
-// The operators and small types the x86 model is written with. This file is
-// ours. It gives the names that upstream's X86/Init/Basic.antt gives, over
-// Heather's own numbers, words, lists and pairs.
+// The small types the x86 model is written with. This file is ours. It gives
+// the names that upstream's X86/Init/Basic.antt gives, over Heather's own
+// numbers, words, lists and pairs.
 // docs/native/rattle-x86-port.md lists every difference.
 import std::core::bool;
+import std::core::condition;
 import std::core::option;
 import std::core::pair;
 import std::data::list::list;
 import std::num::nat;
-
-class Add<A> {
-    add: A → A → A,
-}
-
-class Sub<A> {
-    sub: A → A → A,
-}
-
-class Mul<A> {
-    mul: A → A → A,
-}
-
-class Div<A> {
-    div: A → A → A,
-}
-
-class Mod<A> {
-    rem: A → A → A,
-}
-
-class Bitwise<A> {
-    and: A → A → A,
-    or: A → A → A,
-    xor: A → A → A,
-    shl: A → ℕ → A,
-    shr: A → ℕ → A,
-}
-
-class Logic<A> {
-    and: A → A → A,
-    or: A → A → A,
-    not: A → A,
-}
-
-designation + := Add::add;
-
-designation - := Sub::sub;
-
-designation * := Mul::mul;
-
-designation / := Div::div;
-
-designation % := Mod::rem;
-
-designation & := Bitwise::and;
-
-designation | := Bitwise::or;
-
-designation ⊕ := Bitwise::xor;
-
-designation << := Bitwise::shl;
-
-designation >> := Bitwise::shr;
-
-designation && := Logic::and;
-
-designation || := Logic::or;
-
-designation ! := Logic::not;
-
-instance Logic<Bool> {
-    and := Bool::and,
-    or := Bool::or,
-    not := Bool::not,
-}
 
 // A test for equality. Upstream also asks for a proof that it is right.
 class DecidableEq<A> {
@@ -94,8 +29,6 @@ inductive Bottom {}
 namespace Bottom {
     fn elim<A>(x: Bottom) → A { match x {} }
 }
-
-fn id<A>(x: A) → A { x }
 
 namespace DecidableEq {
     fn bool(a, b: Bool) → Bool {

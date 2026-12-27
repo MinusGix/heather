@@ -70,4 +70,5 @@ The first file is refused, and the two others check.
 
 ## Log
 
+- 2026-12-27: All 13 `designation`s and duplicate arithmetic/bitwise/logic operator classes and instances were removed from `lib/x86/Init/Basic.hthr` and `lib/x86/Std/{Nat,Int,BitVec}.hthr`; `lib/x86` now uses `std`'s `Operator::*` directly, so importing `x86::Init::Basic` or `x86::Std::BitVec` no longer hijacks `+`, `-`, `*`, `/`, `%`, bitwise, or boolean operators. What remains in this issue is checking duplicate instances in one file/module and inherited-field overrides.
 - 2026-12-24: It happens without any import in the program too: what `heather build` loads for itself counts. `lib/x86/Thread/Proceeds.hthr` had one import more, five modules away from an instance of `DecEq` for lists, and then a precondition `xs == [1, 2]` in a compiled program could be decided, where the program had never imported that. `preconditions_are_tested_before_anything_else` noticed, since the message was another one. The import is gone, and nothing keeps the next one out.

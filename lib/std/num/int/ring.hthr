@@ -62,15 +62,6 @@ inst fn Int::ordered_ring → OrderedRing<Int> {
     }
 }
 
-// `a % b` is never negative, and `b * (a / b) + a % b = a`.
-instance Operator::Div<Int> {
-    div := idiv,
-}
-
-instance Operator::Rem<Int> {
-    rem := imod,
-}
-
 inst fn Int::short → Short<Int> { Short { short: λ x => ⟨x, Refl()⟩ } }
 
 instance Discrete<Int> { eq_of_same := λ x y h => h }

@@ -281,13 +281,11 @@ namespace Native {
         }
     }
 
-    // The model rotates by `c % n`, and takes at most `n` for each of the two shifts.
+    // The model rotates by `c % n`.
     theorem rotated({ n: ℕ }, a: Bits(n), c: ℕ, h: c < n): ShiftOp::apply(a, c, ShiftOp::ror) = a.rotr(c) {
-        have few: min(c, n) = c := min_eq_l(c, n, by omega);
-        have rest: min(sub(n, c), n) = sub(n, c) := min_eq_l(_, _, by omega);
         have m: mod(c, n) = c := mod_of_lt(c, n, h);
-        have eq: a.shift_right(min(mod(c, n), n)).bor(a.shift_left(min(sub(n, mod(c, n)), n))) = a.shift_right(c).bor(a.shift_left(sub(n, c))) := {
-            rw(m, few, rest);
+        have eq: a.shift_right(mod(c, n)).bor(a.shift_left(sub(n, mod(c, n)))) = a.shift_right(c).bor(a.shift_left(sub(n, c))) := {
+            rw(m);
             Refl()
         };
         eq
@@ -299,7 +297,7 @@ namespace Native {
         have few: min(c, n) = c := min_eq_l(c, n, by omega);
         match k {
             left => {
-                have eq: a.shift_left(min(min(c, n), n)) = a.shift_left(c) := by rw(few, few);
+                have eq: a.shift_left(min(c, n)) = a.shift_left(c) := by rw(few);
                 eq
             },
             right => {

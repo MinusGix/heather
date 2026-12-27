@@ -24,7 +24,7 @@ theorem find_mem<α>(p: α → Bool, xs: List<α>, { x: α }, e: List::find_opt(
 
 // X86.Proofs.Encode.Complete.recorded_fields
 theorem recorded_fields_number({ n: Nat }, x: Bits(n), lo, len: Nat): Bits::field(x, lo, len) == (BitVec::toNat(x) / pow(2, lo)) % pow(2, len) {
-    Path::then(Native::toNat_ofNat(len, BitVec::toNat(BitVec::shr(x, lo))), Path::along(|z| z % pow(2, len), Native::shr_number(x, lo)))
+    Path::then(Native::toNat_ofNat(len, BitVec::toNat(x >> lo)), Path::along(|z| z % pow(2, len), Native::shift_number(x, lo)))
 }
 
 theorem recorded_fields_high(a, m: Nat): ((a * 256 + m) / 64) % 4 == (m / 64) % 4 { by ground() }

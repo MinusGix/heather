@@ -296,22 +296,15 @@ namespace Native::Spread {
         }
     }
 
-    // The model shifts by the width at most.
     theorem word_down(w: Width, x: Bits(64), k: ℕ, less: k < half_lanes(w)):
         low_part(w, x.shift_right(bits(w) * k)) = x.lane(bits(w), k)
     {
-        have near: min(bits(w) * k, 64) = bits(w) * k := {
-            have inside: bits(w) * k < 64 := in_half(w, k, less);
-            min_eq_l(bits(w) * k, 64, by omega)
-        };
-        cong_fn(λ (c: ℕ) => low_part(w, x.shift_right(c)), near.symm).trans({
-            match w {
-                w8 => Refl(),
-                w16 => Refl(),
-                w32 => Refl(),
-                w64 => whole_word(x >>(64 * k)),
-            }
-        })
+        match w {
+            w8 => Refl(),
+            w16 => Refl(),
+            w32 => Refl(),
+            w64 => whole_word(x >>(64 * k)),
+        }
     }
 
     theorem shifted_down(c: ℕ, small: c < 64, d: ℕ, s: Mach):

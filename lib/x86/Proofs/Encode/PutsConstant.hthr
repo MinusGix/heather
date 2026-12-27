@@ -404,11 +404,11 @@ namespace PutsConstant {
     ): bne(b >>(if s { 8 } else { 4 }), bv(0, 8)) = false {
         match s {
             true =>
-                grid_back_zero(b >> 8, Path::then(Native::shr_number(b, 8), div_of_lt(BitVec::toNat(b), 256, Native::toNat_lt(b)))),
+                grid_back_zero(b >> 8, Path::then(Native::shift_number(b, 8), div_of_lt(BitVec::toNat(b), 256, Native::toNat_lt(b)))),
             false => {
                 let z: BitVec::toNat(p) = 0 :=
                     Path::along(λ (q: Bits(4)) => BitVec::toNat(q), Basics::eq_of_beq(p, bv(0, 4), by ground(k)));
-                grid_back_zero(b >> 4, Path::then(Native::shr_number(b, 4), div_of_lt(BitVec::toNat(b), 16, grid_back_small(_, _, _, e, h, z))))
+                grid_back_zero(b >> 4, Path::then(Native::shift_number(b, 4), div_of_lt(BitVec::toNat(b), 16, grid_back_small(_, _, _, e, h, z))))
             },
         }
     }
@@ -421,7 +421,7 @@ namespace PutsConstant {
     ): (if s { b.slice(4, 4) } else { bv(0, 4) }) = p {
         match s {
             true =>
-                Native::word_ext(b.slice(4, 4), p, Path::then(Native::toNat_ofNat(4, BitVec::toNat(b >> 4)), Path::then(Path::along(λ (q: ℕ) => q % 16, Native::shr_number(b, 4)), grid_back_digit(_, _, r, e, h, Native::toNat_lt(p))))),
+                Native::word_ext(b.slice(4, 4), p, Path::then(Native::toNat_ofNat(4, BitVec::toNat(b >> 4)), Path::then(Path::along(λ (q: ℕ) => q % 16, Native::shift_number(b, 4)), grid_back_digit(_, _, r, e, h, Native::toNat_lt(p))))),
             false => Path::back(Basics::eq_of_beq(p, bv(0, 4), by ground(k))),
         }
     }
@@ -440,7 +440,7 @@ namespace PutsConstant {
         let t := grid_back_low(_, _, _, e);
         let u := grid_back_low(16 * n + r, n, r, Refl());
         (grid_back_bit(b, 2, n, r, e, u.fst), (grid_back_bit(b, 3, n, r, e, u.snd.fst),
-            Path::then(Native::toNat_ofNat(2, BitVec::toNat(b >> 0)), Path::then(Path::along(λ (q: ℕ) => q % 4, Native::shr_number(b, 0)), t.snd.snd))))
+            Path::then(Native::toNat_ofNat(2, BitVec::toNat(b >> 0)), Path::then(Path::along(λ (q: ℕ) => q % 4, Native::shift_number(b, 0)), t.snd.snd))))
     }
 
     theorem grid_back_mode(

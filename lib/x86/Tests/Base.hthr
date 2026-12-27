@@ -65,7 +65,7 @@ theorem base5: {
     let l: ℕ := 6;
     let i := OfNat(7);
     let j := OfNat(7);
-    BitVec::toNat(n = 7, a / b)
+    BitVec::toNat(n = 7, a.div_nat(b))
 } = 2 { Refl() }
 
 theorem base6: {
@@ -95,7 +95,7 @@ theorem base8: {
     let l: ℕ := 80;
     let i := NegSucc(0);
     let j := NegSucc(0);
-    BitVec::toNat(n = 80, a % b)
+    BitVec::toNat(n = 80, a.mod_nat(b))
 } = 425303096980639121234933 { Refl() }
 
 theorem base9: {
@@ -465,7 +465,7 @@ theorem base45: {
     let l: ℕ := 40;
     let i := OfNat(623399824814460044757);
     let j := OfNat(0);
-    BitVec::toNat(n = 13, a / b)
+    BitVec::toNat(n = 13, a.div_nat(b))
 } = 0 { Refl() }
 
 theorem base46: {
@@ -495,7 +495,7 @@ theorem base48: {
     let l: ℕ := 1;
     let i := OfNat(191);
     let j := OfNat(0);
-    BitVec::toNat(n = 1, a % b)
+    BitVec::toNat(n = 1, a.mod_nat(b))
 } = 0 { Refl() }
 
 theorem base49: {
@@ -865,7 +865,7 @@ theorem base85: {
     let l: ℕ := 64;
     let i := OfNat(0);
     let j := OfNat(7);
-    BitVec::toNat(n = 64, a / b)
+    BitVec::toNat(n = 64, a.div_nat(b))
 } = 0 { Refl() }
 
 theorem base86: {
@@ -895,7 +895,7 @@ theorem base88: {
     let l: ℕ := 0;
     let i := NegSucc(6);
     let j := OfNat(0);
-    BitVec::toNat(n = 80, a % b)
+    BitVec::toNat(n = 80, a.mod_nat(b))
 } = 596089784820915475047615 { Refl() }
 
 theorem base89: {
@@ -1265,7 +1265,7 @@ theorem base125: {
     let l: ℕ := 0;
     let i := NegSucc(233);
     let j := NegSucc(6);
-    BitVec::toNat(n = 13, a / b)
+    BitVec::toNat(n = 13, a.div_nat(b))
 } = 0 { Refl() }
 
 theorem base126: {
@@ -1295,7 +1295,7 @@ theorem base128: {
     let l: ℕ := 64;
     let i := OfNat(7);
     let j := NegSucc(6);
-    BitVec::toNat(n = 64, a % b)
+    BitVec::toNat(n = 64, a.mod_nat(b))
 } = 0 { Refl() }
 
 theorem base129: {
@@ -1665,7 +1665,7 @@ theorem base165: {
     let l: ℕ := 64;
     let i := OfNat(7);
     let j := NegSucc(6);
-    BitVec::toNat(n = 64, a / b)
+    BitVec::toNat(n = 64, a.div_nat(b))
 } = 0 { Refl() }
 
 theorem base166: {
@@ -1695,7 +1695,7 @@ theorem base168: {
     let l: ℕ := 3;
     let i := NegSucc(6);
     let j := OfNat(1);
-    BitVec::toNat(n = 0, a % b)
+    BitVec::toNat(n = 0, a.mod_nat(b))
 } = 0 { Refl() }
 
 theorem base169: {

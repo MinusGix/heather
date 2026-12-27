@@ -167,15 +167,15 @@ namespace SumLanes {
 
     // The loop with eight in a round, from a state on.
     fn rounds(v: View, x: Lanes<u32, 8>, i: u64) → (wide: Lanes<u32, 8>, i: u64) {
-        Lanes::rounds::loop(8, words(v).len(), some, fits(v), λ i there totals => Lanes::both(λ total x => total + x, totals, Lanes::each(λ x => x, Lanes::load(words(v), i, 8, there)))).run((x, i))
+        Lanes::rounds::loop(8, words(v).len(), some, fits(v), λ i there totals => Lanes::both(λ (total, x: u32) => total + x, totals, Lanes::each(λ x => x, Lanes::load(words(v), i, 8, there)))).run((x, i))
     }
 
     // The loop after it.
     fn others(v: View, i: u64, total: u32) → u32 {
-        Lanes::rounds::loop2(words(v).len(), fits(v), λ i total h => total + at(words(v), i, h)).run((i, total)).snd
+        Lanes::rounds::loop2(words(v).len(), fits(v), λ i (total: u32) h => total + at(words(v), i, h)).run((i, total)).snd
     }
 
-    fn together(x: Lanes<u32, 8>) → u32 { 0 + Lanes::together(λ total x => total + x, 0, x) }
+    fn together(x: Lanes<u32, 8>) → u32 { 0 + Lanes::together(λ (total, x: u32) => total + x, 0, x) }
 
     theorem in_lanes_is(v: View):
         in_lanes(words(v), fits(v)) = others(v, rounds(v, none, 0).i, together(rounds(v, none, 0).wide))
@@ -370,8 +370,8 @@ namespace SumLanes {
                 have rest: Bits::toNat(next) + sub(k, 8) = count(v) := by omega;
                 (Rights::reading(first, 16, reading(v, g, first, _, 16, first_is, by omega)), (Rights::reading(second, 16, reading(v, g, second, _, 16, second_is, by omega)),
                     Eventually::Around::turned(sub(k, 8), fewer, Rounds(x = _, s = _, left = rest, same = round_on(v, h.x, s.rcx, there).symm.trans(h.same), held = Totals(
-                        low = InLanes::same(InLanes::packed_is(32, PackedOp::padd, s.low0, _), InLanes::both(λ total x => total + x, h.held.low, loaded(v, s.rcx, there, first, 0, _, by omega, Refl(), first_is), le_of_leb(4, 4, Refl()))),
-                        high = InLanes::same(InLanes::packed_is(32, PackedOp::padd, s.low1, _), InLanes::both(λ total x => total + x, h.held.high, loaded(v, s.rcx, there, second, 4, _, by omega, Refl(), second_is), le_of_leb(4, 4, Refl()))),
+                        low = InLanes::same(InLanes::packed_is(32, PackedOp::padd, s.low0, _), InLanes::both(λ (total, x: u32) => total + x, h.held.low, loaded(v, s.rcx, there, first, 0, _, by omega, Refl(), first_is), le_of_leb(4, 4, Refl()))),
+                        high = InLanes::same(InLanes::packed_is(32, PackedOp::padd, s.low1, _), InLanes::both(λ (total, x: u32) => total + x, h.held.high, loaded(v, s.rcx, there, second, 4, _, by omega, Refl(), second_is), le_of_leb(4, 4, Refl()))),
                     ), at = Refl(), up = Eq::trans(Refl(), h.up)))))
             },
         ))

@@ -99,7 +99,7 @@ namespace Product {
     theorem shifted({ m: ℕ }, p: BitVec(m), lo: ℕ, h: Le(lo, m)):
         Bits::toNat(p >> lo) = div(Bits::toNat(p), pow(2, lo))
     {
-        map_eq(λ (k: ℕ) => Bits::toNat(p.shift_right(k)), _, _, min_eq_l(lo, m, h)).trans(BitVec::toNat_shift_right(m, p, lo))
+        BitVec::toNat_shift_right(m, p, lo)
     }
 
     theorem slice_is({ m: ℕ }, p: BitVec(m), lo, len: ℕ, h: Le(lo, m)):

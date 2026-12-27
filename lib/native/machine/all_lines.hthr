@@ -350,9 +350,9 @@ namespace Native::Bytes {
     ): (k: ℕ) → k + piece_size(z.size, is_, e, next) <= top → Lines_good(piece_lines(z, is_, e)(k, at_, next)) {
         match is_ {
             [] => λ k ends => last_good(z, P, T, top, r, codes, e, h, k, at_, next, ends, goes),
-            [i, .._] with (ih) => λ k ends => {
-                have rest: k + z.size.ins(i) + _ <= top :=
-                    eq_subst_r(λ (n: ℕ) => n <= top, add_assoc_r(k, z.size.ins(i), _), ends);
+            [i, ..is'] with (ih) => λ k ends => {
+                have rest: k + z.size.ins(i) + piece_size(z.size, is', e, next) <= top :=
+                    eq_subst_r(λ (n: ℕ) => n <= top, add_assoc_r(k, z.size.ins(i), piece_size(z.size, is', e, next)), ends);
                 good_append(_, _, codes.ins(k, i, all.fst, past_start(_, _, _, rest)), ih(all.snd, _, rest))
             },
         }

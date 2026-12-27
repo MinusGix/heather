@@ -109,8 +109,8 @@ namespace Shuffle {
 namespace Direction {
     fn shift({ n: ℕ }, x: Bits(n), k: ℕ, z: Direction) → Bits(n) {
         match z {
-            left => x << k,
-            right => x >> k,
+            left => x << min(k, n),
+            right => x >> min(k, n),
         }
     }
 }

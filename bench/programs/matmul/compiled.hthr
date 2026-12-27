@@ -31,8 +31,7 @@ namespace Matmul {
     // `a` or `b`.
     struct Computes(own: Rights, facts: Native::Facts, tables: List<u8>, stack: Option<ℕ>, home, start: Linear, to, a, b: Matrix<u32, 32, 32>) {
         out: Matrix<u32, 32, 32>,
-        // workaround: [[designation-hides-the-product-of-two-types]]. This is `a * b`.
-        product: out = a.mul(b),
+        product: out = a * b,
         returned: Elf::WithStack(stack, λ words => Native::Handles(own, facts.layout(tables), words, home, start, native.routine, (items(to), (items(a), (items(b), ()))), Inl((items(out), ())))),
     }
 

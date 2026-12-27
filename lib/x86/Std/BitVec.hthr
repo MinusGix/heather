@@ -1,22 +1,10 @@
-// The operators on words, over Heather's own `BitVec`. This file is ours.
+// Word helpers over Heather's own `BitVec`. This file is ours.
 // Upstream stores a word as a number below 2^n, Heather as n bits.
 import x86::Std::Int;
 // Importers mean this model's `Option::map`, which takes the function first.
 import x86::Init::Basic::{ Option::map };
 import std::data::bitvec::core;
 import std::data::bitvec::div;
-
-instance({ n: ℕ }) Add<BitVec(n)> {
-    add := BitVec::add,
-}
-
-instance({ n: ℕ }) Sub<BitVec(n)> {
-    sub := BitVec::sub,
-}
-
-instance({ n: ℕ }) Mul<BitVec(n)> {
-    mul := BitVec::mul,
-}
 
 instance({ n: ℕ }) DecidableEq<BitVec(n)> {
     beq := BitVec::eq_bit,
@@ -29,8 +17,6 @@ namespace BitVec {
     fn div_nat({ n: ℕ }, x, y: BitVec(n)) → BitVec(n) { bv(x.toNat() / y.toNat(), n) }
 
     fn mod_nat({ n: ℕ }, x, y: BitVec(n)) → BitVec(n) { bv(x.toNat() % y.toNat(), n) }
-
-    fn of_nat(n, x: ℕ) → BitVec(n) { bv(x, n) }
 
     // The low bits of a negative number are those of its two's complement.
     fn of_int(n: ℕ, x: Int) → BitVec(n) { bv((x % OfNat(std::num::nat::pow(2, n))).natAbs(), n) }
@@ -54,20 +40,4 @@ namespace BitVec {
     fn append({ n, m: ℕ }, x: BitVec(n), y: BitVec(m)) → BitVec(n + m) {
         bv(x.toNat() * std::num::nat::pow(2, m) + y.toNat(), n + m)
     }
-}
-
-instance({ n: ℕ }) Bitwise<BitVec(n)> {
-    and := BitVec::band,
-    or := BitVec::bor,
-    xor := BitVec::bxor,
-    shl := BitVec::shl,
-    shr := BitVec::shr,
-}
-
-instance({ n: ℕ }) Div<BitVec(n)> {
-    div := BitVec::div_nat,
-}
-
-instance({ n: ℕ }) Mod<BitVec(n)> {
-    rem := BitVec::mod_nat,
 }

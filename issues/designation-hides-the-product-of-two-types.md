@@ -1,11 +1,11 @@
 ---
 title: `designation *` takes `A * B` away from a function that is written `*`
-status: open
+status: closed
 labels: [operators]
 area: language
 milestone: [math-finite]
 created: 2026-12-24
-updated: 2026-12-24
+updated: 2026-12-27
 ---
 
 ```heather
@@ -28,3 +28,5 @@ Without the line `designation * := Mul::mul;` it checks, since `Matrix::mul` is 
 [compiled.hthr](../bench/programs/matmul/compiled.hthr), which says that the machine code of `matmul_32` computes `a.matrix * b.matrix`.
 
 **Done when** the example checks, and `compiled.hthr` writes `*`. Either the function comes before a linked operator too, or `lib/x86` says `mul as *`.
+
+**Closed 2026-12-27:** All 13 `designation`s were removed from `lib/x86/Init/Basic.hthr` (adopting `std`'s `Operator::*` directly), and `bench/programs/matmul/compiled.hthr` now writes `a.matrix * b.matrix`.

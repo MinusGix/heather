@@ -37,10 +37,7 @@ theorem digits_value(v, m: ℕ): digits(v, m) = v % pow(256, m) {
 theorem lane_digit({ n: ℕ }, x: Bits(n), k: ℕ, h: Le(8 * k, n)):
     x.lane(8, k).toNat() = div(x.toNat(), pow(2, 8 * k)) % 256
 {
-    have count: min(8 * k, n) = 8 * k := min_eq_l(8 * k, n, h);
-    have shifted: x.shift_right(min(8 * k, n)).toNat() = div(BitVec::toNat(x), pow(2, 8 * k)) :=
-        same_image(λ c => x.shift_right(c).toNat(), count).trans(BitVec::toNat_shift_right(n, x, 8 * k));
-    BitVec::toNat_ofNat_mod(8, x.shift_right(min(8 * k, n)).toNat()).trans(same_image(λ v => mod(v, 256), shifted))
+    BitVec::toNat_ofNat_mod(8, x.shift_right(8 * k).toNat()).trans(same_image(λ v => mod(v, 256), BitVec::toNat_shift_right(n, x, 8 * k)))
 }
 
 fn bytesOf(x: Bits(64)) → List<Byte> { List::map(λ k => x.lane(8, k), List::range(8)) }

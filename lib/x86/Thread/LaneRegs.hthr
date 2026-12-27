@@ -184,9 +184,29 @@ namespace InLanes {
         Made::by (Operands::applied(dropped(count), 128, 128), (old, (old, (x, ()))))
     }
 
+    theorem shift_right_min(n: ℕ, x: Bits(n), k: ℕ): x >> min(k, n) = x >> k {
+        BitVec::ext_bit_at(n, x >> min(k, n), x >> k, λ i _ => {
+            have lhs := BitVec::bit_at_shift_right(n, x, min(k, n), i);
+            have rhs := BitVec::bit_at_shift_right(n, x, k, i);
+            if h: k <= n {
+                lhs.trans(cong_fn(λ c => x.bit_at(c + i), min_eq_l(k, n, h)).trans(rhs.symm))
+            } else {
+                have a: x.bit_at(min(k, n) + i) = false :=
+                    BitVec::bit_at_ge(n, x, min(k, n) + i, {
+                        have e := min_eq_r(k, n, by omega);
+                        rw(e);
+                        by omega
+                    });
+                have b: x.bit_at(k + i) = false := BitVec::bit_at_ge(n, x, k + i, by omega);
+                lhs.trans(a.trans(b.symm.trans(rhs.symm)))
+            }
+        })
+    }
+
     theorem down_is(count: ℕ, old, x: Bits(128)): down(count, old, x) = x >>(8 * Bits::toNat(bv(count, 8))) {
-        let shifted: Bits(128) → Bits(128) := λ x => x >>(8 * Bits::toNat(bv(count, 8)));
-        Operands::applied_is(dropped(count), old, old, x).trans(Lanes::only(Lanes::mapLanes(128, shifted, x)).symm.trans(Lanes::map(128, shifted, x, 0, le_of_leb(1, 1, Refl())).trans(cong_fn(shifted, Lanes::only(x)))))
+        let c := 8 * Bits::toNat(bv(count, 8));
+        let shifted: Bits(128) → Bits(128) := λ x => x >> min(c, 128);
+        Operands::applied_is(dropped(count), old, old, x).trans(Lanes::only(Lanes::mapLanes(128, shifted, x)).symm.trans(Lanes::map(128, shifted, x, 0, le_of_leb(1, 1, Refl())).trans(cong_fn(shifted, Lanes::only(x)).trans(shift_right_min(128, x, c)))))
     }
 
     // PXOR of a register with itself.

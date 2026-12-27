@@ -644,8 +644,8 @@ namespace Act {
                 let dividend := sign.magnitude((2 * size.bits()) + 1, a);
                 let divisor := sign.magnitude((2 * size.bits()) + 1, b);
                 let quotient :=
-                    Scalar::negateIf(bne(Sign::negative(a, sign), Sign::negative(b, sign)), dividend / divisor);
-                let remainder := Scalar::negateIf(Sign::negative(a, sign), dividend % divisor);
+                    Scalar::negateIf(bne(Sign::negative(a, sign), Sign::negative(b, sign)), dividend.div_nat(divisor));
+                let remainder := Scalar::negateIf(Sign::negative(a, sign), dividend.mod_nat(divisor));
                 need(Need::holds(! (beq(b.toNat(), 0) || sign.overflows(size.bits(), quotient)))).bind(λ _ => writeGpr(size, Gpr::rax, Bits::zext(size.bits(), quotient)).bind(λ _ => writeReg(Arithmetic::upperHalf(size), Bits::zext(size.bits(), remainder)).bind(λ _ => effect(u.flags, FlagChange::undefinedFlags(Sign::pick(ChipResult::div, ChipResult::idiv, sign), [a, Bits::zext(size.bits() + size.bits(), b)]), e))))
             }))),
             _ => described(u, i.recipe()),

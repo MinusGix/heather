@@ -72,7 +72,7 @@ namespace ShiftOp {
     fn apply({ n: ℕ }, a: Bits(n), k: ℕ, z: ShiftOp) → Bits(n) {
         match z {
             shl => a << min(k, n),
-            shr => a >> k,
+            shr => a >> min(k, n),
             sar => a.sshiftRight(k),
             rol => (a << (k % n)) | (a >>(n - (k % n))),
             ror => (a >>(k % n)) | (a << (n - (k % n))),

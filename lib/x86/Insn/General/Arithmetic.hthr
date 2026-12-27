@@ -132,8 +132,8 @@ namespace Arithmetic {
                 let dividend := sign.magnitude((2 * size.bits()) + 1, a);
                 let divisor := sign.magnitude((2 * size.bits()) + 1, b);
                 let quotient :=
-                    Scalar::negateIf(bne(Sign::negative(a, sign), Sign::negative(b, sign)), dividend / divisor);
-                let remainder := Scalar::negateIf(Sign::negative(a, sign), dividend % divisor);
+                    Scalar::negateIf(bne(Sign::negative(a, sign), Sign::negative(b, sign)), dividend.div_nat(divisor));
+                let remainder := Scalar::negateIf(Sign::negative(a, sign), dividend.mod_nat(divisor));
                 <- Sem::raiseIf(beq(b.toNat(), 0) || sign.overflows(size.bits(), quotient), Exception::divideError);
                 <- ReadWrite::writeGpr(size, Gpr::rax, Bits::zext(size.bits(), quotient));
                 <- ReadWrite::writeReg(upperHalf(size), Bits::zext(size.bits(), remainder));
@@ -160,7 +160,7 @@ namespace Arithmetic {
             aam(base) => {
                 let a <- ReadWrite::readGpr(Size::b8, Gpr::rax);
                 <- Sem::raiseIf(beq(base, bv(0, 8)), Exception::divideError);
-                Decimal::setDigits(ChipResult::aam, base, a / base, a % base)
+                Decimal::setDigits(ChipResult::aam, base, a.div_nat(base), a.mod_nat(base))
             },
             aad(base) =>
                 { Decimal::setDigits(ChipResult::aad, base, bv(0, 8), ((<- ReadWrite::readReg(Reg::high(HighByte::ah))) * base) + (<- ReadWrite::readGpr(Size::b8, Gpr::rax))) },

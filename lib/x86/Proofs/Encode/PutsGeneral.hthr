@@ -200,13 +200,13 @@ namespace Puts {
     theorem bitIndex({ sz: Size }, { x: RegImm(sz) }):
         Puts<_>(Slots::immSlots, GeneralField::bitIndex(sz = sz), x, x86::Encode::GeneralField::GeneralField::bitIndex(sz = sz, x))
     {
-        immSource(Field::narrowed(8), λ x1 => narrowed(8, x1, id(A = Bits(sz.bits())), Refl()))
+        immSource(Field::narrowed(8), λ x1 => narrowed(8, x1, λ (v: Bits(sz.bits())) => v, Refl()))
     }
 
     theorem rowInImm({ x: RegImm(Size::b32) }):
         Puts<_>(Slots::immSlots, SimdField::rowInImm, x, x86::Encode::SimdField::SimdField::rowInImm(x))
     {
-        immSource(Field::narrowed(8), λ x1 => narrowed(8, x1, id(A = Bits(Size::b32.bits())), Refl()))
+        immSource(Field::narrowed(8), λ x1 => narrowed(8, x1, λ (v: Bits(Size::b32.bits())) => v, Refl()))
     }
 
     theorem rmwDest({ sz: Size }, { x: RmwDest(sz) }):
