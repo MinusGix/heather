@@ -168,6 +168,103 @@ pub(crate) fn respelled(ast: &Ast<'_>, source: &str, rules: &Rules) -> Vec<(Span
             edits.push((Span { start: ast.tokens[inner_close].span.start, end: ast.tokens[outer_close].span.start }, String::new()));
         }
     }
+    if rules.mends {
+        // Canonicalize `|x: T| e` / `|x| e` pipe lambdas to `λ (x: T) => e` / `λ x => e`.
+        let signs: HashSet<ExprId> = ast.syntax.iter().filter_map(|s| match s {
+            Surface::Sign(id) => Some(*id),
+            _ => None,
+        }).collect();
+        for (n, expr) in ast.exprs.iter().enumerate() {
+            let Expr::Lambda(ps, _) = &expr.kind else { continue };
+            if ps.is_empty() || signs.contains(&ExprId(n as u32)) { continue }
+            let open = places.at(expr.span.start);
+            if ast.tokens[open].kind != Pipe { continue }
+            let mut depth = 0usize;
+            let mut close = None;
+            for i in open + 1..ast.tokens.len() {
+                match ast.tokens[i].kind {
+                    LParen | LBracket | LBrace | LAngle => depth += 1,
+                    RParen | RBracket | RBrace | RAngle => depth = depth.saturating_sub(1),
+                    Pipe if depth == 0 => { close = Some(i); break }
+                    _ => {}
+                }
+            }
+            let Some(close) = close else { continue };
+            let annotated = |p: &Node<Param>| ast[p.kind.ty].span != p.kind.name.span || p.kind.mode != Mode::Explicit;
+            let all_annotated = ps.iter().all(annotated);
+            let none_annotated = ps.iter().all(|p| !annotated(p));
+            if ast.tokens[close - 1].kind == Comma {
+                edits.push((ast.tokens[close - 1].span, String::new()));
+            }
+            if all_annotated {
+                edits.push((ast.tokens[open].span, "λ (".into()));
+                edits.push((ast.tokens[close].span, ") => ".into()));
+            } else if none_annotated {
+                edits.push((ast.tokens[open].span, "λ ".into()));
+                let mut d = 0usize;
+                for i in open + 1..close {
+                    match ast.tokens[i].kind {
+                        LParen | LBracket | LBrace | LAngle => d += 1,
+                        RParen | RBracket | RBrace | RAngle => d = d.saturating_sub(1),
+                        Comma if d == 0 && i != close - 1 => edits.push((ast.tokens[i].span, " ".into())),
+                        _ => {}
+                    }
+                }
+                edits.push((ast.tokens[close].span, " => ".into()));
+            } else {
+                edits.push((ast.tokens[open].span, "λ ".into()));
+                edits.push((ast.tokens[close].span, " => ".into()));
+                let mut groups: Vec<(&Node<Param>, &Node<Param>, bool)> = vec![];
+                for p in ps {
+                    match groups.last_mut() {
+                        Some(g) if g.1.kind.ty == p.kind.ty => g.1 = p,
+                        _ => groups.push((p, p, annotated(p))),
+                    }
+                }
+                for (first, last, is_typed) in groups {
+                    let start = places.at(first.span.start);
+                    let end = if is_typed {
+                        places.at(ast[last.kind.ty].span.end) - 1 + usize::from(first.kind.braced)
+                    } else {
+                        places.at(last.kind.name.span.start)
+                    };
+                    if is_typed {
+                        let s = ast.tokens[start].span.start;
+                        let e = ast.tokens[end].span.end;
+                        edits.push((Span { start: s, end: s }, "(".into()));
+                        edits.push((Span { start: e, end: e }, ")".into()));
+                    } else {
+                        for i in start..=end {
+                            if ast.tokens[i].kind == Comma {
+                                edits.push((ast.tokens[i].span, " ".into()));
+                            }
+                        }
+                    }
+                    if end + 1 < close && ast.tokens[end + 1].kind == Comma && end + 1 != close - 1 {
+                        edits.push((ast.tokens[end + 1].span, " ".into()));
+                    }
+                }
+            }
+        }
+        // Canonicalize `theorem t(...): P = proof;` / `:= proof;` to `theorem t(...): P { proof }`.
+        for decl in &ast.decls {
+            let Item::Theorem(_, _, proof) = decl.kind.item else { continue };
+            let decl_start = places.at(decl.span.start);
+            let proof_start = places.at(ast[proof].span.start);
+            let decl_end = places.at(decl.span.end);
+            if proof_start <= decl_start || decl_end <= proof_start { continue }
+            let sep = proof_start - 1;
+            if !matches!(ast.tokens[sep].kind, Assign | Define) || ast.tokens[decl_end - 1].kind != Semi { continue }
+            let already_block = matches!(ast[proof].kind, Expr::Block(..)) && ast.tokens[proof_start].kind == LBrace;
+            if already_block {
+                edits.push((ast.tokens[sep].span, String::new()));
+                edits.push((ast.tokens[decl_end - 1].span, String::new()));
+            } else {
+                edits.push((ast.tokens[sep].span, "{ ".into()));
+                edits.push((ast.tokens[decl_end - 1].span, " }".into()));
+            }
+        }
+    }
     edits
 }
 
@@ -343,6 +440,50 @@ pub(crate) fn join_heads(ast: &Ast<'_>, source: &str, layout: &mut [Layout]) {
             (layout[open].indent, layout[close].dedent) = (false, false);
         }
         for i in joined { (layout[i].lines, layout[i].steps) = (0, 0); }
+    }
+}
+
+/// Collapse short multi-line `{ rw(...); expr }` / `{ rw(...) in h; expr }` blocks onto one line
+/// when they have no comments or internal breaks and the resulting line fits within `lengths.limit`.
+pub(crate) fn join_short_rw(
+    ast: &Ast<'_>,
+    source: &str,
+    inline: &HashMap<usize, usize>,
+    layout: &mut [Layout],
+    lengths: &Lengths<'_>,
+) {
+    let places = Places { tokens: &ast.tokens };
+    let tokens = &ast.tokens;
+    for expr in &ast.exprs {
+        let Expr::Block(stmts, Some(tail)) = &expr.kind else { continue };
+        let (open, end) = places.of(expr.span);
+        let Some(&semi) = inline.get(&open) else { continue };
+        let close = end - 1;
+        let is_rw = match stmts.as_slice() {
+            [] => matches!(&ast[*tail].kind, Expr::Call(f, _)
+                if matches!(&ast[*f].kind, Expr::Path(p) if ast[p[0].kind] == ":rw")),
+            [s] => matches!(ast[*s].kind, Stmt::Bind { value, .. }
+                if matches!(&ast[value].kind, Expr::Call(f, _)
+                    if matches!(&ast[*f].kind, Expr::Path(p) if ast[p[0].kind] == ":rw_in"))),
+            _ => false,
+        };
+        if !is_rw { continue }
+        if !layout[open].indent && layout[open + 1].lines == 0 && layout[semi + 1].lines == 0 && layout[close].lines == 0 {
+            continue
+        }
+        let slice = &source[tokens[open].span.start as usize..tokens[close].span.end as usize];
+        if slice.contains("//") || slice.contains("\n\n") { continue }
+        let clean = (open + 1..close).all(|k| {
+            !layout[k].indent && (k == open + 1 || k == semi + 1 || layout[k].lines == 0)
+        });
+        if !clean { continue }
+        let line_start = (0..=open).rev().find(|&i| i == 0 || layout[i].lines > 0).unwrap();
+        let end_tok = line_end(layout, close, tokens.len() - 1);
+        if lengths.longer(lengths.at[line_start], line_start, end_tok) { continue }
+        layout[open].indent = false;
+        (layout[open + 1].lines, layout[open + 1].steps) = (0, 0);
+        (layout[semi + 1].lines, layout[semi + 1].steps) = (0, 0);
+        (layout[close].lines, layout[close].dedent, layout[close].steps) = (0, false, 0);
     }
 }
 

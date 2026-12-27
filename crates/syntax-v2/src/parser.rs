@@ -1469,9 +1469,9 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                     if t.kind == RBracket { brackets -= 1; }
                     level -= 1;
                 }
-                FatArrow | Define if level > 0 => {}
+                Define if level > 0 => {}
                 // A lambda or existential can bind at the top of a type argument.
-                Colon | Pipe => {}
+                Colon | Pipe | FatArrow => {}
                 Semi if brackets > 0 => {}
                 Ident | Nat | Str | Format | FormatStart | FormatMiddle | FormatEnd | Sort | Hole | Scope | Dot | Comma | Arrow | Question | Plus | Exists | Star | Minus | Slash | Percent |
                 Not | Squash | Assign | Eq | Then | Compose | Approx | Divides | Concat | Ge | Le | Ne | And | Or | Conj | Disj | Iff => {}
@@ -2017,7 +2017,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 }
                 self.lambda_binders(true, &mut params)?;
                 self.need(FatArrow, "=> after lambda parameters")?;
-                if matches!(stack.last(), Some(Frame::Angles(..))) {
+                if matches!(stack.last(), Some(Frame::Angles(..))) || self.kind() == LBrace && matches!(stack.last(), Some(Frame::Call(..))) {
                     stack.push(Frame::Binder(start, params, None));
                     return Ok(Operand::More);
                 }

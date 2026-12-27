@@ -987,15 +987,21 @@ fn logical_sugar(source: &str, ast: &Ast<'_>) -> Option<String> {
         } else if word == "Exists" {
             let Expr::Lambda(ps, body) = &ast[x].kind else { continue };
             let [p] = ps.as_slice() else { continue };
-            if p.kind.mode != Mode::Explicit || ts[open+1].kind != Pipe
-                || ts[open+3].kind != Colon { continue }
+            if p.kind.mode != Mode::Explicit { continue }
             let bar = index(ast[*body].span.start) - 1;
-            if ts[bar].kind != Pipe { continue }
+            let (drop_to, drop_close_paren) = if ts[open+1].kind == Pipe && ts[open+3].kind == Colon && ts[bar].kind == Pipe {
+                (open + 1, None)
+            } else if &source[ts[open+1].span] == "λ" && ts[open+2].kind == LParen
+                && ts[open+4].kind == Colon && ts[bar].kind == FatArrow && ts[bar-1].kind == RParen
+            {
+                (open + 2, Some(bar - 1))
+            } else { continue };
             // Dropping a different explicit type would change the program.
             if let Some(t) = domain && !ts[range(t)].iter().map(|t| &source[t.span])
                 .eq(ts[range(p.kind.ty)].iter().map(|t| &source[t.span])) { continue }
             edits.insert(start, if wrap { "(∃ " } else { "∃ " });
-            for j in start+1..=open+1 { edits.insert(j, ""); }
+            for j in start+1..=drop_to { edits.insert(j, ""); }
+            if let Some(rp) = drop_close_paren { edits.insert(rp, ""); }
             edits.insert(bar, ", ");
             edits.insert(close, if wrap { ")" } else { "" });
         } else { continue }
@@ -1030,7 +1036,7 @@ pub fn format_by(source: &str, rules: &Rules) -> Result<String, Error> {
     if let Some(error) = ast.errors.first() { return Err(error.clone()) }
     let mut edits = next::respelled(&ast, source, rules);
     let respelled = (!edits.is_empty()).then(|| {
-        edits.sort_by_key(|(span, _)| span.start);
+        edits.sort_by_key(|(span, _)| (span.start, span.end));
         let mut out = String::with_capacity(source.len());
         let mut end = 0;
         for (span, s) in edits {
@@ -1044,7 +1050,8 @@ pub fn format_by(source: &str, rules: &Rules) -> Result<String, Error> {
     let source = respelled.as_deref().unwrap_or(source);
     let ast = if respelled.is_some() { parse_file(source) } else { ast };
     if let Some(error) = ast.errors.first() { return Err(error.clone()) }
-    let mut layout = source_layout(source, &ast, rules);
+    let inline = inline_blocks(&ast);
+    let mut layout = source_layout(source, &ast, &inline, rules);
     let tokens = &ast.tokens;
     let gap = |i: usize| &source[if i == 0 { 0 } else { tokens[i-1].span.end as usize }..tokens[i].span.start as usize];
     let text = |t: Token| if t.kind == Kind::Arrow { "→" } else { &source[t.span] };
@@ -1065,16 +1072,22 @@ pub fn format_by(source: &str, rules: &Rules) -> Result<String, Error> {
     if *rules != Rules::NOW {
         if rules.joins { next::join_heads(&ast, source, &mut layout); }
         // How long the line of a head is depends on what is open in it.
-        spread(source, tokens, &mut layout, rules);
-        while next::open_more(&ast, source, rules, &mut layout) { spread(source, tokens, &mut layout, rules); }
+        spread(source, tokens, &inline, &mut layout, rules);
+        if rules.joins && let Some(limit) = rules.width {
+            at = indentation(tokens, &layout, rules);
+            let f = flat(&layout);
+            next::join_short_rw(&ast, source, &inline, &mut layout, &next::Lengths { flat: &f, at: &at, limit });
+        }
+        while next::open_more(&ast, source, rules, &mut layout) { spread(source, tokens, &inline, &mut layout, rules); }
         if rules.chains { next::break_chains(&ast, &mut layout); }
         if rules.bodies || rules.heads.is_some() || rules.claims.is_some() || rules.width.is_some() {
+            at = indentation(tokens, &layout, rules);
             let flat = flat(&layout);
             next::break_heads(&ast, source, rules, &mut layout, &flat, &at);
         }
         // What one rule opens can make a line too long for another.
         loop {
-            spread(source, tokens, &mut layout, rules);
+            spread(source, tokens, &inline, &mut layout, rules);
             if next::open_more(&ast, source, rules, &mut layout) { continue }
             let Some(limit) = rules.tails else { break };
             at = indentation(tokens, &layout, rules);
@@ -1171,7 +1184,47 @@ fn indentation(tokens: &[Token], layout: &[Layout], rules: &Rules) -> Vec<usize>
     at
 }
 
-fn source_layout(source: &str, ast: &Ast<'_>, rules: &Rules) -> Vec<Layout> {
+/// Single-statement `{ stmt; expr }` blocks that may stay on one line,
+/// mapped from their opening `{` token index to their single `;` token index.
+fn inline_blocks(ast: &Ast<'_>) -> HashMap<usize, usize> {
+    use Kind::*;
+    let tokens = &ast.tokens;
+    let index = |start| tokens.partition_point(|t| t.span.start < start);
+    let fills: HashSet<ExprId> = ast.syntax.iter().filter_map(|s| match s {
+        Surface::Fills(id, fs) if !fs.is_empty() => Some(*id),
+        _ => None,
+    }).collect();
+    let mut blocks = HashMap::default();
+    for (n, expr) in ast.exprs.iter().enumerate() {
+        let Expr::Block(stmts, Some(_)) = &expr.kind else { continue };
+        if stmts.len() > 1 || fills.contains(&ExprId(n as u32)) { continue }
+        if let [s] = stmts.as_slice() && matches!(ast[*s].kind, Stmt::While(..) | Stmt::For { .. }) { continue }
+        let open = index(expr.span.start);
+        let end = index(expr.span.end);
+        if end < open + 4 || tokens[open].kind != LBrace || tokens[end - 1].kind != RBrace { continue }
+        let close = end - 1;
+        let mut depth = 0usize;
+        let mut semi = None;
+        let mut ok = true;
+        for (i, t) in tokens.iter().enumerate().take(close).skip(open + 1) {
+            match t.kind {
+                LParen | LBracket | LBrace | LAngle => depth += 1,
+                RParen | RBracket | RBrace | RAngle => depth = depth.saturating_sub(1),
+                Semi if depth == 0 => {
+                    if semi.is_some() { ok = false; break }
+                    semi = Some(i);
+                }
+                _ => {}
+            }
+        }
+        if ok && let Some(s) = semi && s + 1 < close {
+            blocks.insert(open, s);
+        }
+    }
+    blocks
+}
+
+fn source_layout(source: &str, ast: &Ast<'_>, inline: &HashMap<usize, usize>, rules: &Rules) -> Vec<Layout> {
     use Kind::*;
     let tokens = &ast.tokens;
     let mut layout = vec![Layout::default(); tokens.len()];
@@ -1226,10 +1279,12 @@ fn source_layout(source: &str, ast: &Ast<'_>, rules: &Rules) -> Vec<Layout> {
         if matches!(stmt.kind, Stmt::Bind { name, .. } if ast[name.kind] == PART) { continue }
         // `(e: T)` is a `let` with a colon for a name. It begins a line only
         // where the author made it.
+        let i = index(stmt.span.start);
         if matches!(stmt.kind, Stmt::Bind { name, .. } if ast[name.kind] == ":") {
-            let i = index(stmt.span.start);
             if rules.mends || i == 0 || !source[tokens[i-1].span.end as usize..tokens[i].span.start as usize].contains('\n') { continue }
         }
+        // A single-statement `{ stmt; expr }` block may stay on one line if authored so.
+        if i > 0 && inline.contains_key(&(i - 1)) { continue }
         mark(stmt.span, 1);
     }
     // A loop ends without a semicolon, so nothing else begins a line after it.
@@ -1288,37 +1343,44 @@ fn source_layout(source: &str, ast: &Ast<'_>, rules: &Rules) -> Vec<Layout> {
     }
 
     keep_breaks(source, ast, &mut layout, rules);
-    spread(source, tokens, &mut layout, rules);
+    spread(source, tokens, inline, &mut layout, rules);
     layout
 }
 
 /// A nested match or a comment also opens the enclosing block. Semicolons in array types stay
-/// inline.
-fn spread(source: &str, tokens: &[Token], layout: &mut [Layout], rules: &Rules) {
+/// inline, as does a single-statement `{ stmt; expr }` block until something opens it.
+fn spread(source: &str, tokens: &[Token], inline: &HashMap<usize, usize>, layout: &mut [Layout], rules: &Rules) {
     use Kind::*;
     let counts = |kind| rules.mends || !matches!(kind, LAngle | RAngle);
-    let mut stack: Vec<(usize, bool)> = Vec::new();
+    let mut stack: Vec<(usize, bool, Option<usize>)> = Vec::new();
     let mut multiline = false;
     for (i, token) in tokens.iter().enumerate() {
         if i > 0 {
             let prev = tokens[i-1];
-            if prev.kind == Semi && stack.last().is_some_and(|&(open, _)| tokens[open].kind == LBrace) {
-                layout[i].lines = layout[i].lines.max(1);
+            if prev.kind == Semi && let Some(&mut (open, _, ref mut deferred)) = stack.last_mut()
+                && tokens[open].kind == LBrace
+            {
+                if inline.get(&open) == Some(&(i - 1)) {
+                    *deferred = Some(i);
+                } else {
+                    layout[i].lines = layout[i].lines.max(1);
+                }
             }
             if source[prev.span.end as usize..token.span.start as usize].contains('/') {
-                if let Some(&(open, _)) = stack.last() { layout[open].indent = true; }
+                if let Some(&(open, _, _)) = stack.last() { layout[open].indent = true; }
                 multiline = true;
             }
             multiline |= layout[i].lines > 0;
         }
         if opens(token.kind) && counts(token.kind) {
-            stack.push((i, multiline));
+            stack.push((i, multiline, None));
             multiline = false;
         } else if closes(token.kind) && counts(token.kind) {
-            let (open, outer) = stack.pop().unwrap();
+            let (open, outer, deferred) = stack.pop().unwrap();
             if layout[open].indent || multiline && token.kind == RBrace {
                 layout[open].indent = true;
                 layout[open+1].lines = 1;
+                if let Some(after) = deferred { layout[after].lines = layout[after].lines.max(1); }
                 layout[i].dedent = true;
                 layout[i].lines = 1;
             }

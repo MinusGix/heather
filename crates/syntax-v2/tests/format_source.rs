@@ -184,7 +184,7 @@ fn a_result_after_a_loop_begins_a_line() {
 #[test]
 fn gaps_and_literals() {
     for (src, expected) in [
-        ("fn f<T>()->F<T>{g(| x:T |x-1)}", "fn f<T>() → F<T> { g(|x: T| x - 1) }\n"),
+        ("fn f<T>()->F<T>{g(| x:T |x-1)}", "fn f<T>() → F<T> { g(λ (x: T) => x - 1) }\n"),
         ("class C<A> { p: (0: A) < 1, q: ∀ x: A, (x: A) = x, }", "class C<A> {\n    p: (0: A) < 1,\n    q: ∀ x: A, (x: A) = x,\n}\n"),
         (" // only  \r\n// last", "// only\n// last\n"),
         ("def s=\"// ->\";// ->", "def s = \"// ->\"; // ->\n"),
@@ -206,6 +206,8 @@ fn normalized(ast: &Ast<'_>) -> Vec<String> {
     for i in 0..a.exprs.len() {
         if let Expr::Group(x) = a.exprs[i].kind {
             a.exprs[i].kind = a[x].kind.clone();
+        } else if let Expr::Block(ref stmts, Some(x)) = a.exprs[i].kind && stmts.is_empty() {
+            a.exprs[i].kind = a[x].kind.clone();
         }
     }
     shape::snapshot(&a)
@@ -219,7 +221,10 @@ fn logical_calls() {
         ("Not(P → Q)", "¬(P → Q)"), ("N::Not(P)", "N::Not(P)"),
         ("Exists<T>(|x: T| P(x))", "∃ x: T, P(x)"),
         ("Exists(|x: T| P(x))", "∃ x: T, P(x)"),
-        ("Exists<U>(|x: T| P(x))", "Exists<U>(|x: T| P(x))"),
+        ("Exists<U>(|x: T| P(x))", "Exists<U>(λ (x: T) => P(x))"),
+        ("Exists<T>(λ (x: T) => P(x))", "∃ x: T, P(x)"),
+        ("Exists(λ (x: T) => P(x))", "∃ x: T, P(x)"),
+        ("Exists<U>(λ (x: T) => P(x))", "Exists<U>(λ (x: T) => P(x))"),
         ("a≫b∘c", "a ≫ b ∘ c"),
         ("Not(P) ≈ Q", "(¬P) ≈ Q"),
         ("a == Not(b) == c", "a == (¬b) == c"),
@@ -482,7 +487,11 @@ fn library_round_trip() {
         };
         let sugar = |ast: &Ast<'_>| ast.tokens.iter().filter(|t| matches!(t.kind, Kind::Not | Kind::Exists)).count();
         let spaces = |ast: &Ast<'_>| ast.tokens.iter().filter(|t| t.kind == Kind::Namespace).count();
-        if sugar(&a) == sugar(&b) && spaces(&a) == spaces(&b) { assert_eq!(words(source, &a), words(&once, &b), "{path:?}"); }
+        let pipes = |ast: &Ast<'_>| ast.tokens.iter().filter(|t| t.kind == Kind::Pipe).count();
+        let braces = |ast: &Ast<'_>| ast.tokens.iter().filter(|t| t.kind == Kind::LBrace).count();
+        if sugar(&a) == sugar(&b) && spaces(&a) == spaces(&b) && pipes(&a) == pipes(&b) && braces(&a) == braces(&b) {
+            assert_eq!(words(source, &a), words(&once, &b), "{path:?}");
+        }
         assert_eq!(a.roots, b.roots, "{path:?}");
         assert_eq!(normalized(&a), normalized(&b), "{path:?}");
         assert_eq!(comments(source, &a.tokens), comments(&once, &b.tokens), "{path:?}");
@@ -686,7 +695,7 @@ fn space_after_lambda() {
         ("f(λ(b: Bool) => b)", "f(λ (b: Bool) => b)"),
         ("g::<λ(a: A) => G(a)>(x)", "g::<λ (a: A) => G(a)>(x)"),
         ("fun(x: T) => x", "fun (x: T) => x"),
-        ("|x: T| x", "|x: T| x"),
+        ("|x: T| x", "λ (x: T) => x"),
         ("λ(a, b)", "λ(a, b)"),
         ("f((<- a), b)", "f((<- a), b)"),
         ("Option<(x: A) → B>", "Option<(x: A) → B>"),
@@ -701,5 +710,66 @@ fn space_after_lambda() {
         assert_eq!(once, want, "{written}");
         assert_eq!(format_source(&once).unwrap(), once, "idempotency: {written}");
         assert_eq!(normalized(&parse_file(&src)), normalized(&parse_file(&once)), "round-trip: {written}");
+    }
+}
+
+#[test]
+fn single_statement_blocks_stay_inline() {
+    for (src, expected) in [
+        ("theorem t(h: a = b): P(b) { rw(h); e }\n", "theorem t(h: a = b): P(b) { rw(h); e }\n"),
+        ("theorem t(a, b: x = y): P { rw(a, b); Refl() }\n", "theorem t(a, b: x = y): P { rw(a, b); Refl() }\n"),
+        ("theorem t(h: a = b, q: P(a)): P(b) { rw(h) in q; q }\n", "theorem t(h: a = b, q: P(a)): P(b) { rw(h) in q; q }\n"),
+        ("fn f(x: Nat) → Nat { let y := x; y }\n", "fn f(x: Nat) → Nat { let y := x; y }\n"),
+        // Short multi-line `{ rw(...); expr }` collapses cleanly when it fits within 120 chars.
+        ("theorem t(h: a = b): P(b) {\n    rw(-h);\n    e\n}\n", "theorem t(h: a = b): P(b) { rw(-h); e }\n"),
+        ("theorem t(h: a = b, q: P(a)): P(b) {\n    rw(h) in q;\n    q\n}\n", "theorem t(h: a = b, q: P(a)): P(b) { rw(h) in q; q }\n"),
+        // Comments, multi-statement blocks, and multi-line `let` blocks stay multi-line.
+        ("theorem t(h: a = b): P(b) {\n    // step\n    rw(-h);\n    e\n}\n", "theorem t(h: a = b): P(b) {\n    // step\n    rw(-h);\n    e\n}\n"),
+        ("theorem t(h, g: a = b): P { rw(h); rw(g); e }\n", "theorem t(h, g: a = b): P {\n    rw(h);\n    rw(g);\n    e\n}\n"),
+        ("fn f(x: Nat) → Nat {\n    let y := x;\n    y\n}\n", "fn f(x: Nat) → Nat {\n    let y := x;\n    y\n}\n"),
+        // A broken head still opens its `{ rw(h); e }` body.
+        (
+            "theorem t(\n    // comment\n    h: a = b,\n): P(b) { rw(h); e }\n",
+            "theorem t(\n    // comment\n    h: a = b,\n): P(b) {\n    rw(h);\n    e\n}\n",
+        ),
+    ] {
+        let once = format_source(src).unwrap_or_else(|e| panic!("{src}: {e:?}"));
+        assert_eq!(once, expected, "input:\n{src}");
+        assert_eq!(format_source(&once).unwrap(), once, "idempotent:\n{once}");
+        assert_eq!(normalized(&parse_file(src)), normalized(&parse_file(&once)), "AST:\n{src}");
+    }
+}
+
+#[test]
+fn pipe_lambdas_and_theorem_eq_canonicalize() {
+    for (src, expected) in [
+        ("fn f → T { |x: Nat| x + 1 }\n", "fn f → T { λ (x: Nat) => x + 1 }\n"),
+        ("fn f → T { |x| x + 1 }\n", "fn f → T { λ x => x + 1 }\n"),
+        ("fn f → T { |x, y| x + y }\n", "fn f → T { λ x y => x + y }\n"),
+        ("fn f → T { |x, y: Nat| x + y }\n", "fn f → T { λ (x, y: Nat) => x + y }\n"),
+        ("fn f → T { |x: A, y: B| f(x, y) }\n", "fn f → T { λ (x: A, y: B) => f(x, y) }\n"),
+        ("fn f → T { |x: A, y| f(x, y) }\n", "fn f → T { λ (x: A) y => f(x, y) }\n"),
+        ("fn f → T { |{x: A}| x }\n", "fn f → T { λ ({ x: A }) => x }\n"),
+        ("fn f → T { |x: A| |y: B| f(x, y) }\n", "fn f → T { λ (x: A) => λ (y: B) => f(x, y) }\n"),
+        ("instance Bind<|A: Type| Result<A, E>> { bind := λ x f => x }\n", "instance Bind<λ (A: Type) => Result<A, E>> { bind := λ x f => x }\n"),
+        // Pipe operators and absolute values are untouched.
+        ("fn f(x: ℕ) → ℕ { any((|), x, 3) }\n", "fn f(x: ℕ) → ℕ { any((|), x, 3) }\n"),
+        ("axiom q<K: OrderedRing>(x, e: K, h: |x - 1| <= e): |x| <= e + 1;\n", "axiom q<K: OrderedRing>(x, e: K, h: |x - 1| <= e): |x| <= e + 1;\n"),
+    ] {
+        let once = format_source(src).unwrap_or_else(|e| panic!("{src}: {e:?}"));
+        assert_eq!(once, expected, "input:\n{src}");
+        assert_eq!(format_source(&once).unwrap(), once, "idempotent:\n{once}");
+        assert_eq!(normalized(&parse_file(src)), normalized(&parse_file(&once)), "AST:\n{src}");
+    }
+    for (src, expected) in [
+        ("theorem t(x: Nat): x = x = Refl();\n", "theorem t(x: Nat): x = x { Refl() }\n"),
+        ("theorem t(x: Nat): x < x + 1 = by omega;\n", "theorem t(x: Nat): x < x + 1 { by omega }\n"),
+        ("theorem t: a = b := calc { a = b := h };\n", "theorem t: a = b {\n    calc {\n        a = b := h\n    }\n}\n"),
+        ("theorem t: a = b := calc { a = b := h, };\n", "theorem t: a = b {\n    calc {\n        a = b := h,\n    }\n}\n"),
+        ("theorem t(x: Nat): x = x = {\n    let y := x;\n    Refl()\n};\n", "theorem t(x: Nat): x = x {\n    let y := x;\n    Refl()\n}\n"),
+    ] {
+        let once = format_source(src).unwrap_or_else(|e| panic!("{src}: {e:?}"));
+        assert_eq!(once, expected, "input:\n{src}");
+        assert_eq!(format_source(&once).unwrap(), once, "idempotent:\n{once}");
     }
 }
