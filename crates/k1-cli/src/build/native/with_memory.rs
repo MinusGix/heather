@@ -218,8 +218,20 @@ namespace Proof {{
 {links}{source}
     // # What the program does
     // Each routine is there, with the memory if it needs it.
-{each_step}    theorem tests: {HERE}::On_linux(there, plans, olds, Native::routines(all)) {{
-        {HERE}::On_linux::mk({}, {}, {}, {}, {}, {stepped}, Refl(), {}, Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), called_{last_words}, Refl())
+{each_step}    theorem link_cert: {HERE}::LinkCert(uses, plans, olds, Native::routines(all)) {{
+        {HERE}::LinkCert::mk({}, {}, {}, {}, {}, {stepped})
+    }}
+
+    theorem program_wf: {HERE}::ProgramWF(plans, olds, Native::routines(all)) {{
+        {HERE}::ProgramWF::mk(Refl(), Refl(), Refl(), Refl(), Refl())
+    }}
+
+    theorem entry_config: {HERE}::EntryConfig(there, plans, olds, Native::routines(all)) {{
+        {HERE}::EntryConfig::mk(Refl(), {}, Refl(), Refl(), Refl(), called_{last_words}, Refl())
+    }}
+
+    theorem tests: {HERE}::On_linux(there, plans, olds, Native::routines(all)) {{
+        {HERE}::On_linux::mk(link_cert, program_wf, entry_config)
     }}
 
     // **It does what the source says, or Linux gave no more memory.** Then it stopped early: what it had written is a beginning of that,

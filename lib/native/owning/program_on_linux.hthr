@@ -3,7 +3,10 @@
 // one, routine by routine and in the order that it likes.
 //
 //     new_part_of     what a routine becomes: it gets the memory, if it needs one
-//     On_linux        what is tested of a program, one line for each routine
+//     LinkCert        where the heap, sub-word item, and stepped source routines lie in `parts`
+//     ProgramWF       name-disjointness and plan well-formedness for `olds` and `parts`
+//     EntryConfig     entry-point wrapper, lent errors slot, `main`'s plan, and out-of-memory handler
+//     On_linux        the full certificate composing `LinkCert`, `ProgramWF`, and `EntryConfig`
 //     keeps_on_linux  then the new program does what `main` says, or Linux refused, and it says `out of memory`
 //
 // `program_in_memory` is the same for a room of a fixed size.
@@ -46,12 +49,14 @@ namespace Native::Owning::InHeap {
         ∀ can: can_step(u, G, x, plan), part_by(growing_code_of(u), G, x, plan) = Some(new_part_by(u, G, x, plan, can))
     {
         match plan {
-            None => λ can => match e: changes(G, x.f.ways, Table::of_list(x.f.params), x.code) {
+            None => λ can => match changes(G, x.f.ways, Table::of_list(x.f.params), x.code) {
                 true => impossible_tf(can.symm),
                 false => Refl(),
             },
-            Some(takes) =>
-                λ can => mapped(λ (o: Option<Code(routine_with(growing_code_of(u), x.f).ways, Table::of_list(routine_with(growing_code_of(u), x.f).params))>) => o.bind(λ c => Some(Part::mk(routine_with(growing_code_of(u), x.f), c))), Option::unwrap_is(in_memory(growing_code_of(u), G, x.f, takes, x.code), can)),
+            Some(takes) => λ can => {
+                rw(part_by, Option::unwrap_is(in_memory(growing_code_of(u), G, x.f, takes, x.code), can));
+                Refl()
+            },
         }
     }
 
@@ -158,23 +163,30 @@ namespace Native::Owning::InHeap {
 
     // # The tests
 
-    // `olds` is the old program and `parts` the new one. `heap_at`, `at_` and `start_at` say where in it the routines of the heap are,
-    // what has become of the old ones, and the start.
-    struct On_linux(m: Main_on, G: Plans, olds, parts: List<Part>) {
+    // Placement witnesses: where the heap routines, sub-word item routines, and stepped source routines lie in `parts`.
+    struct LinkCert(u: Uses, G: Plans, olds, parts: List<Part>) {
         heap_at: List<ℕ>,
         heap: All_there(parts, growing_parts)(heap_at),
         items_at: List<ℕ>,
-        items: All_there(parts, growing_items_of(m.uses))(items_at),
+        items: All_there(parts, growing_items_of(u))(items_at),
         at_: List<ℕ>,
-        stepped: All_stepped(m.uses, G, parts, olds)(at_),
-        can_start: m.code().is_some(),
-        start_at: ℕ,
-        start: parts.get(start_at) = Some(m.part(can_start)),
+        stepped: All_stepped(u, G, parts, olds)(at_),
+    }
+
+    // Name-disjointness and plan well-formedness for the source (`olds`) and compiled (`parts`) programs.
+    struct ProgramWF(G: Plans, olds, parts: List<Part>) {
         own: own_names(parts),
         doors: none_named(parts, entered),
         outside: stay_outside(G, parts, asked_numbers),
         small: below_doors(olds),
         plans: G = plans_of(olds),
+    }
+
+    // Entry-point startup wrapper, lent errors slot, `main`'s plan, and the out-of-memory handler.
+    struct EntryConfig(m: Main_on, G: Plans, olds, parts: List<Part>) {
+        can_start: m.code().is_some(),
+        start_at: ℕ,
+        start: parts.get(start_at) = Some(m.part(can_start)),
         errors: m.ks.get(m.at_) = Some(Lent::errors),
         plan: G(m.main) = Some([]),
         // The old program can say that there is no memory left, and needs none for it.
@@ -182,35 +194,101 @@ namespace Native::Owning::InHeap {
         stays: G(Errors::out_of_memory::native.routine.name) = None,
     }
 
-    theorem step_on_linux(
+    // `olds` is the old program and `parts` the new one, certified by its placement witnesses,
+    // well-formedness invariants, and entry-point configuration.
+    struct On_linux(m: Main_on, G: Plans, olds, parts: List<Part>) {
+        links: LinkCert(m.uses, G, olds, parts),
+        wf: ProgramWF(G, olds, parts),
+        entry: EntryConfig(m, G, olds, parts),
+    }
+
+    theorem ProgramWF::small_names(
+        { G: Plans }, { olds, parts: List<Part> },
+        wf: ProgramWF(G, olds, parts),
+    ): Small_names(G) {
+        rw(wf.plans);
+        plans_small(olds, wf.small)
+    }
+
+    theorem LinkCert::has_growing(
+        { u: Uses }, { G: Plans }, { olds, parts: List<Part> },
+        links: LinkCert(u, G, olds, parts),
+        wf: ProgramWF(G, olds, parts),
+    ): Has_growing(parts) {
+        Has_growing::mk(all_found(parts, wf.own, growing_parts)(links.heap_at, links.heap), wf.doors)
+    }
+
+    theorem LinkCert::has_items(
+        { u: Uses }, { G: Plans }, { olds, parts: List<Part> },
+        links: LinkCert(u, G, olds, parts),
+        wf: ProgramWF(G, olds, parts),
+    ): Has_parts(parts, growing_items_of(u)) {
+        all_found(parts, wf.own, growing_items_of(u))(links.items_at, links.items)
+    }
+
+    theorem EntryConfig::start_found(
+        { m: Main_on }, { G: Plans }, { olds, parts: List<Part> }, entry: EntryConfig(m, G, olds, parts),
+        own: own_names(parts),
+    ): program_of(parts)(m.routine()) = Some(m.code().unwrap(entry.can_start)) {
+        found_part(parts, m.part(entry.can_start))(own, entry.start_at, entry.start)
+    }
+
+    theorem EntryConfig::is_part(
         { m: Main_on }, { G: Plans }, { olds, parts: List<Part> },
-        t: On_linux(m, G, olds, parts),
-    ): Step_of(growing_code_of(m.uses), program_of(olds), program_of(parts), G) {
+        entry: EntryConfig(m, G, olds, parts),
+        own: own_names(parts),
+    ): IsPart(parts, m.routine()) {
+        ⟨m.code().unwrap(entry.can_start), entry.start_found(own)⟩
+    }
+
+    theorem EntryConfig::last_words_returns(
+        { m: Main_on }, { G: Plans }, { olds, parts: List<Part> },
+        entry: EntryConfig(m, G, olds, parts),
+        step_: Step_of(growing_code_of(m.uses), program_of(olds), program_of(parts), G),
+        e: Lent::errors.Val(),
+    ):
+        Returns(program_of(parts))(Errors::out_of_memory::native.routine, (e, ()), Inl((71, (Errors::out_of_memory(Errors::mk(e)).snd.thing, ()))))
+    {
+        let old := runs(Errors::out_of_memory::native, program_of(olds), entry.last_words)(Errors::mk(e), ((), ()));
+        same_there(growing_code_of(m.uses), program_of(olds), program_of(parts), G, step_, old.witness).same_(Errors::out_of_memory::native.routine, entry.stays, Refl(), _, _, old.proof)
+    }
+
+    theorem step_on_linux(
+        { u: Uses }, { G: Plans }, { olds, parts: List<Part> },
+        links: LinkCert(u, G, olds, parts),
+        wf: ProgramWF(G, olds, parts),
+    ): Step_of(growing_code_of(u), program_of(olds), program_of(parts), G) {
         Step_of::mk(
             λ f c is => {
                 have ⟨i, can, there⟩ :=
-                    stepped_there(m.uses, G, parts, olds)(t.at_, t.stepped, _, Part::mk(f, c), part_right(olds, f, c, is));
-                let y := new_part_of(m.uses, G, Part::mk(f, c), can);
-                new_code_of(growing_code_of(m.uses), G, program_of(parts), f, c, y, found_part(parts, y)(t.own, i, there), G(f.name))(new_part_by_is(m.uses, G, Part::mk(f, c), G(f.name))(can))
+                    stepped_there(u, G, parts, olds)(links.at_, links.stepped, _, Part::mk(f, c), part_right(olds, f, c, is));
+                let y := new_part_of(u, G, Part::mk(f, c), can);
+                new_code_of(growing_code_of(u), G, program_of(parts), f, c, y, found_part(parts, y)(wf.own, i, there), G(f.name))(new_part_by_is(u, G, Part::mk(f, c), G(f.name))(can))
             },
             λ f _ some => {
-                let o := outside_there(G, parts, f.name, asked_numbers)(t.outside, asked_outside(f)(some));
+                let o := outside_there(G, parts, f.name, asked_numbers)(wf.outside, asked_outside(f)(some));
                 (o.fst, not_there(parts, f)(o.snd))
             },
-            carry(λ (G: Plans) => Small_names(G), _, _, t.plans.symm, plans_small(olds, t.small)),
+            wf.small_names,
         )
     }
 
     theorem has_start(
         { m: Main_on }, { G: Plans }, { olds, parts: List<Part> },
-        t: On_linux(m, G, olds, parts),
+        links: LinkCert(m.uses, G, olds, parts),
+        wf: ProgramWF(G, olds, parts),
+        entry: EntryConfig(m, G, olds, parts),
+        step_: Step_of(growing_code_of(m.uses), program_of(olds), program_of(parts), G),
     ): Starts_on(m.uses, parts, m.main, m.name, m.front(), m.ks, m.at_) {
-        have last_words: (e: Lent::errors.Val()) → Returns(program_of(parts))(Errors::out_of_memory::native.routine, (e, ()), Inl((71, (Errors::out_of_memory(Errors::mk(e)).snd.thing, ())))) := λ e => {
-            let old :=
-                runs(Errors::out_of_memory::native, program_of(olds), t.last_words)(Errors::mk(e), ((), ()));
-            same_there(growing_code_of(m.uses), program_of(olds), program_of(parts), G, step_on_linux(t), old.witness).same_(Errors::out_of_memory::native.routine, t.stays, Refl(), _, _, old.proof)
-        };
-        Starts_on::mk(t.errors, Has_growing::mk(all_found(parts, t.own, growing_parts)(t.heap_at, t.heap), t.doors), all_found(parts, t.own, growing_items_of(m.uses))(t.items_at, t.items), last_words, m.code().unwrap(t.can_start), m.code().unwrap_is(t.can_start), found_part(parts, m.part(t.can_start))(t.own, t.start_at, t.start))
+        Starts_on::mk(
+            entry.errors,
+            links.has_growing(wf),
+            links.has_items(wf),
+            λ e => entry.last_words_returns(step_, e),
+            m.code().unwrap(entry.can_start),
+            m.code().unwrap_is(entry.can_start),
+            entry.start_found(wf.own),
+        )
     }
 
     // **What it does, whatever `main` gets.**
@@ -223,7 +301,8 @@ namespace Native::Owning::InHeap {
     ):
         ∃ r: Back_on(m.ks), Returns(program_of(parts))(m.routine(), given_on(m.front(), m.ks, linux, before, lent), Inl(r)) ∧ Ends_with(m.ks, m.at_, x, r, Ran_out_on(program_of(olds), main_behind(m.main, m.front(), m.ks), mine(m.front(), m.ks, before, lent), linux, linux_on(r)))
     {
-        start_on_right(program_of(olds), parts, G, step_on_linux(t), m.main, m.name, m.front(), m.ks, m.at_, has_start(t), t.plan, bare_front(m.room), linux, before, lent, x, ran)
+        have step_ := step_on_linux(t.links, t.wf);
+        start_on_right(program_of(olds), parts, G, step_, m.main, m.name, m.front(), m.ks, m.at_, has_start(t.links, t.wf, t.entry, step_), t.entry.plan, bare_front(m.room), linux, before, lent, x, ran)
     }
 
     // # The program that Linux starts
@@ -320,9 +399,7 @@ namespace Native::Owning::InHeap {
         main: m.old(olds, code).Main(),
         does: m.old(olds, code).Does(main),
     ): m.program(parts, code).Keeps(m.promise(code, main)) {
-        let there: IsPart(parts, m.routine()) :=
-            ⟨m.code().unwrap(t.can_start), found_part(parts, m.part(t.can_start))(t.own, t.start_at, t.start)⟩;
-        Standalone::Keeps::mk(same_part(m.room, m.name, m.ks, parts, there), λ o words filled => {
+        Standalone::Keeps::mk(same_part(m.room, m.name, m.ks, parts, t.entry.is_part(t.wf.own)), λ o words filled => {
             have ⟨y, ret, ends⟩ :=
                 in_room(Returns(program_of(olds)), λ linux after f v _ => Ran_out_on(program_of(olds), f, v, linux, after), program_of(parts), m.main, m.name, m.ks, m.at_, m.room, λ linux before lent x ran => runs_on_linux(t, linux, before, lent, x, ran), filled, o, Inl(main(words, o)), does.returns(o, words, filled));
             ⟨y, ret, ends.weaken(λ why => ⟨filled, why⟩)⟩
@@ -339,7 +416,7 @@ namespace Native::Owning::InHeap {
         h: Ends_with([Lent::output, Lent::errors], 1, Inl(x), r, Why),
     ): AllOrOutOfMemory(told(x), told_on(r), Why) {
         match h {
-            Inl(same_) => Inl(mapped(told, Or::inl_inj(_, _, same_)).symm),
+            Inl(same_) => Inl(by rw(Or::inl_inj(_, _, same_))),
             Inr(early) => ends_as_told(x, without_memory(r), Why, early),
         }
     }
