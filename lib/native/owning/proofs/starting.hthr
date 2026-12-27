@@ -24,7 +24,8 @@ namespace Native::Owning::InHeap {
         z: Value, zs: List<Value>, takes: List<Bool>, blocks: List<Option<ℕ>>,
         plain: is_block(z.ty) = false,
     ): masked([z, ..zs])(takes, blocks) = masked(zs)(Places::Short::tail(takes), blocks) {
-        mapped(λ (b: Bool) => on_side(b, masked([Value::mk(block_ty(Width::w64), []), ..zs])(takes, blocks), masked(zs)(Places::Short::tail(takes), blocks)), plain)
+        rw(masked, plain);
+        Refl()
     }
 
     theorem masked_sent(
@@ -33,23 +34,30 @@ namespace Native::Owning::InHeap {
     ): (takes: List<Bool>) → there_are(masked(zs)(takes, blocks)) = sent_blocks(true, types(zs))(takes, blocks) {
         match k {
             none => λ _ => Refl(),
-            same_value(z, old, _, blocks, plain, _) with (ih) =>
-                λ takes => mapped(there_are, masked_plain(z, old, takes, blocks, plain)).trans(ih(Places::Short::tail(takes)).trans(sent_plain(true, z.ty, types(old), takes, blocks, plain).symm)),
+            same_value(z, old, _, blocks, plain, _) with (ih) => λ takes => {
+                rw(masked_plain(z, old, takes, blocks, plain), ih(Places::Short::tail(takes)), sent_plain(true, z.ty, types(old), takes, blocks, plain));
+                Refl()
+            },
             block(_, _, at_, _, old, _, blocks, _, _, _, _) with (ih) => λ takes => {
                 let more := ih(Places::Short::tail(takes));
-                have by_side: (k: Bool) → there_are([on_side(k, Some(at_.toNat()), None), ..masked(old)(Places::Short::tail(takes), blocks)]) = on_side(same_bit(true, k), [at_.toNat(), ..sent_blocks(true, types(old))(Places::Short::tail(takes), blocks)], sent_blocks(true, types(old))(Places::Short::tail(takes), blocks)) := λ k => match k {
-                    true => mapped(λ (cs: List<ℕ>) => [at_.toNat(), ..cs], more),
+                rw(masked, types, List::map, sent_blocks);
+                match Places::at_or(takes, false)(0) {
+                    true => {
+                        have eq: there_are([Some(at_.toNat()), ..masked(old)(Places::Short::tail(takes), blocks)]) = [at_.toNat(), ..sent_blocks(true, types(old))(Places::Short::tail(takes), blocks)] := {
+                            rw(there_are, more);
+                            Refl()
+                        };
+                        eq
+                    },
                     false => more,
-                };
-                by_side(Places::at_or(takes, false)(0))
+                }
             },
             no_places(_, _, old, _, blocks, _) with (ih) => λ takes => {
-                let more := ih(Places::Short::tail(takes));
-                have by_side: (k: Bool) → there_are([on_side(k, None, None), ..masked(old)(Places::Short::tail(takes), blocks)]) = sent_blocks(true, types(old))(Places::Short::tail(takes), blocks) := λ k => match k {
-                    true => more,
-                    false => more,
-                };
-                by_side(Places::at_or(takes, false)(0))
+                rw(masked, types, List::map, sent_blocks);
+                match Places::at_or(takes, false)(0) {
+                    true => ih(Places::Short::tail(takes)),
+                    false => ih(Places::Short::tail(takes)),
+                }
             },
         }
     }
@@ -65,32 +73,46 @@ namespace Native::Owning::InHeap {
     {
         match k {
             none => λ _ _ _ no => impossible_tf(no.symm),
-            same_value(z, old, _, blocks, plain, _) with (ih) => λ takes n c => {
+            same_value(z, old, _, blocks, plain, _) with (ih) => λ takes n c in_ => {
                 let takes2 := Places::Short::tail(takes);
-                carry(λ (bl: List<Option<ℕ>>) => Places::has(there_are(bl), c) → There(new_names([z, ..old])(bl, n)(c)), _, _, masked_plain(z, old, takes, blocks, plain).symm, λ in_ => carry(There::<ℕ>, _, _, names_plain(z, old, masked(old)(takes2, blocks), n, c, plain).symm, ih(takes2, Succ(n), c, in_)))
+                rw(masked_plain(z, old, takes, blocks, plain)) in in_;
+                rw(masked_plain(z, old, takes, blocks, plain), names_plain(z, old, masked(old)(takes2, blocks), n, c, plain));
+                ih(takes2, Succ(n), c, in_)
             },
-            block(wide, slots, at_, _, old, _, blocks, _, _, _, _) with (ih) => λ takes n c => {
+            block(wide, slots, at_, _, old, _, blocks, _, _, _, _) with (ih) => λ takes n c in_ => {
                 let more := ih(Places::Short::tail(takes), Succ(n), c);
-                let bl := masked(old)(Places::Short::tail(takes), blocks);
-                have by_side: (k: Bool) → Places::has(there_are([on_side(k, Some(at_.toNat()), None), ..bl]), c) → There(new_names([Value::mk(block_ty(wide), slots), ..old])([on_side(k, Some(at_.toNat()), None), ..bl], n)(c)) := λ k => match k {
-                    true => λ in_ => match is_or_not(c, at_.toNat()) {
-                        Inl(here) =>
-                            some_there(mapped(put_in(_, at_.toNat(), Some(n)), here).trans(put_here(_, _, _))),
-                        Inr(other) =>
-                            carry(There::<ℕ>, _, _, put_else(_, _, _, c, other).symm, more(has_cons_else(_, _, c, other).symm.trans(in_))),
+                rw(masked) in in_;
+                rw(masked);
+                match Places::at_or(takes, false)(0) {
+                    true => match is_or_not(c, at_.toNat()) {
+                        Inl(here) => {
+                            have eq: new_names([Value::mk(block_ty(wide), slots), ..old])([Some(at_.toNat()), ..masked(old)(Places::Short::tail(takes), blocks)], n)(c) = Some(n) := {
+                                rw(new_names, here);
+                                put_here(_, _, _)
+                            };
+                            some_there(eq)
+                        },
+                        Inr(other) => {
+                            have in2: Places::has([at_.toNat(), ..there_are(masked(old)(Places::Short::tail(takes), blocks))], c) :=
+                                in_;
+                            rw(has_cons_else(_, _, c, other)) in in2;
+                            have res: There(put_in(new_names(old)(masked(old)(Places::Short::tail(takes), blocks), Succ(n)), at_.toNat(), Some(n))(c)) := {
+                                rw(put_else(_, _, _, c, other));
+                                more(in2)
+                            };
+                            res
+                        },
                     },
-                    false => more,
-                };
-                by_side(Places::at_or(takes, false)(0))
+                    false => more(in_),
+                }
             },
-            no_places(wide, _, old, _, blocks, _) with (ih) => λ takes n c => {
-                let more := ih(Places::Short::tail(takes), Succ(n), c);
-                let bl := masked(old)(Places::Short::tail(takes), blocks);
-                have by_side: (k: Bool) → Places::has(there_are([on_side(k, None, None), ..bl]), c) → There(new_names([Value::mk(block_ty(wide), []), ..old])([on_side(k, None, None), ..bl], n)(c)) := λ k => match k {
-                    true => more,
-                    false => more,
-                };
-                by_side(Places::at_or(takes, false)(0))
+            no_places(wide, _, old, _, blocks, _) with (ih) => λ takes n c in_ => {
+                rw(masked) in in_;
+                rw(masked);
+                match Places::at_or(takes, false)(0) {
+                    true => ih(Places::Short::tail(takes), Succ(n), c, in_),
+                    false => ih(Places::Short::tail(takes), Succ(n), c, in_),
+                }
             },
         }
     }
@@ -113,17 +135,22 @@ namespace Native::Owning::InHeap {
         let n := vals.size;
         let w := Where::block(now.size, now.size + 1, width_of(block_ty(wide)));
         let next := come_lent(block_ty(wide), n, now);
-        have here: next.places(n) = Where::block(now.size, now.size + 1, wide) :=
-            place_new(now.places, n, w).trans(mapped(λ (k: Width) => Where::block(now.size, now.size + 1, k), width_is(wide)));
+        have here: next.places(n) = Where::block(now.size, now.size + 1, wide) := {
+            rw(come_lent, place_new(now.places, n, w), width_is(wide));
+            Refl()
+        };
         let first := vals_split(s.there);
         let eq := cons_inj(_, _, _, _, first.is_);
-        let second := vals_split(first.more.trans(mapped(λ (xs: List<Value>) => Some(xs), eq.snd)));
+        have sm := first.more;
+        rw(eq.snd) in sm;
+        let second := vals_split(sm);
         let eq2 := cons_inj(_, _, _, _, second.is_);
-        have begins: t.get(now.size) = Some(word_value(at_)) :=
-            first.one.trans(mapped(λ (x: Value) => Some(x), eq.fst));
-        have places: t.get(now.size + 1) = Some(word_value(k)) :=
-            mapped(t.get(), next_is(now.size)).trans(second.one.trans(mapped(λ (x: Value) => Some(x), eq2.fst)));
-        have same_: (v: ℕ) → (v = n → Empty) → Same_for(now, next, v) :=
+        have begins: t.get(now.size) = Some(word_value(at_)) := { rw(first.one, eq.fst); Refl() };
+        have places: t.get(now.size + 1) = Some(word_value(k)) := {
+            rw(next_is(now.size), second.one, eq2.fst);
+            Refl()
+        };
+        have same_: (v: ℕ) → (v = n → False) → Same_for(now, next, v) :=
             λ v other => Same_for::mk(place_else(now.places, n, w, v, other), λ free => free, Refl(), has_cons_else(n, now.lent, v, other));
         have not_ours: Places::has(now.ours, n) = false := not_so(_, λ yes => lt_irrefl(n, s.ours_old(n, yes)));
         Coming::mk(
@@ -133,25 +160,38 @@ namespace Native::Owning::InHeap {
             s.steady,
             s.heap,
             s.heap_long,
-            mapped(λ (i: ℕ) => vals_at(t, Outline::from_on(i, new.len())), two_next(now.size)).trans(second.more.trans(mapped(λ (xs: List<Value>) => Some(xs), eq2.snd))),
+            { rw(come_lent, two_next(now.size), second.more, eq2.snd); Refl() },
             λ v y is => match newest_or_old(vals, z, v, y, is) {
                 Inl(new_) =>
                     new_stands(here, ⟨slots, (Refl(), λ _ => Block_here::mk(at_, k, begins, places, lies, Inr((not_ours, Lent_block::mk(λ some => (not_given(some), lies.there(some)))))))⟩, new_),
                 Inr(before) => {
-                    let same2 := same_(v, λ is => lt_irrefl(n, carry(λ (v: ℕ) => v < n, _, _, is, before.fst)));
-                    carry(λ (w: Where) => Stands_at(next, t, was, given, who, was, v, y, w), _, _, same2.place.symm, stands_on(λ _ _ is => is, same2, λ c has_ => (has_, Refl()), s.tidy, now.places(v))(s.values(v, y, before.snd)))
+                    let same2 := same_(v, λ is => {
+                        have bf := before.fst;
+                        rw(is) in bf;
+                        lt_irrefl(n, bf)
+                    });
+                    rw(same2.place);
+                    stands_on(λ _ _ is => is, same2, λ c has_ => (has_, Refl()), s.tidy, now.places(v))(s.values(v, y, before.snd))
                 },
             },
             λ c v has_ => match s.owned(c, v, has_) {
                 Inl(o) => Inl(own_same(z, same_(v, older_one(vals, v, some_there(o.value))), o)),
-                Inr(comes) => Inr(mapped(λ (n: ℕ) => new_names(zs)(blocks, n)(c), next_is(n)).trans(comes)),
+                Inr(comes) => Inr({
+                    have sz: vals.push(z).size = Succ(n) := next_is(n);
+                    rw(sz);
+                    comes
+                }),
             },
-            λ c v is => s.named(c, v, mapped(λ (n: ℕ) => new_names(zs)(blocks, n)(c), next_is(n)).symm.trans(is)),
+            λ c v is => s.named(c, v, {
+                have sz: vals.push(z).size = Succ(n) := next_is(n);
+                have ib: is_block(block_ty(wide)) = true := Refl();
+                rw(new_names, ib, one_name, -sz);
+                is
+            }),
             s.apart,
             things_same(now, next, vals, z, Refl(), λ _ => Refl(), s.things),
             λ v in_ => match in_cons(n, now.lent, v, in_) {
-                Inl(is) =>
-                    (mapped(Places::has(now.ours), is).trans(not_ours), carry(λ (v: ℕ) => v < n + 1, _, _, is.symm, new_lt(n))),
+                Inl(is) => ({ rw(is); not_ours }, { rw(is); by omega }),
                 Inr(old) => {
                     let l := s.lent(v, old);
                     (l.fst, never_newer(vals, v, l.snd))
@@ -170,12 +210,12 @@ namespace Native::Owning::InHeap {
         c: ℕ,
         in_: Places::has(sent_blocks(false, types(zs))(Places::Short::tail(takes), blocks), c),
     ): Places::has(given, c) = false {
-        let cs := sent_blocks(false, types(zs))(Places::Short::tail(takes), blocks);
-        have more: (k: Bool) → (b: Option<ℕ>) → Places::has(also_at(false, k, b, cs), c) := λ k b => match b {
+        have okc := ok_(c);
+        rw(sent_block(false, z.ty, types(zs), takes, b, blocks, yes)) in okc;
+        okc(match b {
             None => in_,
-            Some(at_) => also_in(same_bit(false, k), at_, cs, c, in_),
-        };
-        ok_(c, mapped(λ (xs: List<ℕ>) => Places::has(xs, c), sent_block(false, z.ty, types(zs), takes, b, blocks, yes)).trans(more(Places::at_or(takes, false)(0), b)))
+            Some(at_) => also_in(same_bit(false, Places::at_or(takes, false)(0)), at_, _, c, in_),
+        })
     }
 
     // The first is a block, given or lent.
@@ -212,33 +252,36 @@ namespace Native::Owning::InHeap {
             none => λ takes now vals s _ => come_right(Kept::none)(now, vals, s),
             same_value(z, old, new, blocks, plain, _) with (ih) => λ takes now vals s reads => {
                 let takes2 := Places::Short::tail(takes);
-                let s2 :=
-                    carry(λ (bl: List<Option<ℕ>>) => Coming(C, H, was, given, now, vals, t, m, who, was, [z, ..old], [z, ..new], bl), _, _, masked_plain(z, old, takes, blocks, plain), s);
-                let r :=
-                    ih(takes2, come_one(z.ty, vals.size, now), vals.push(z), next_plain(z, s2, plain), λ c in_ => reads(c, mapped(λ (xs: List<ℕ>) => Places::has(xs, c), sent_plain(false, z.ty, types(old), takes, blocks, plain)).trans(in_)));
-                let r2 :=
-                    carry(λ (n: ℕ) => In_step_with(C, H, was, given, come_in(types(old))(takes2, n, come_one(z.ty, vals.size, now)), Table::push_all(old)(vals.push(z)), t, m, who, was), _, _, next_is(vals.size), r);
-                carry(λ (next: Now) => In_step_with(C, H, was, given, come_in(types(old))(takes2, Succ(vals.size), next), Table::push_all(old)(vals.push(z)), t, m, who, was), _, _, mapped(λ (b: Bool) => on_side(b && ! Places::at_or(takes, false)(0), come_lent(z.ty, vals.size, now), come_one(z.ty, vals.size, now)), plain).symm, r2)
+                rw(masked_plain(z, old, takes, blocks, plain)) in s;
+                let r := ih(takes2, come_one(z.ty, vals.size, now), vals.push(z), next_plain(z, s, plain), λ c in_ => reads(c, {
+                    rw(sent_plain(false, z.ty, types(old), takes, blocks, plain));
+                    in_
+                }));
+                rw(types, List::map, come_in, plain, -next_is(vals.size));
+                r
             },
             block(wide, slots, at_, n, old, new, blocks, size, some, lies, _) with (ih) => λ takes now vals s reads => {
                 let takes2 := Places::Short::tail(takes);
                 let z := Value::mk(block_ty(wide), slots);
                 let k := Places::at_or(takes, false)(0);
-                let s2 :=
-                    carry(λ (b: Option<ℕ>) => Coming(C, H, was, given, now, vals, t, m, who, was, [z, ..old], [word_value(at_), word_value(n), ..new], [on_side(k, b, None), ..masked(old)(takes2, blocks)]), _, _, spot_some(wide, at_, slots, some).symm, s);
-                have not_given: k = false → 0 < slots.len() → Places::has(given, at_.toNat()) = false :=
-                    λ lent _ => reads(at_.toNat(), mapped(λ (k: Bool) => Places::has(also(same_bit(false, k), at_.toNat(), sent_blocks(false, types(old))(takes2, blocks)), at_.toNat()), lent).trans(has_cons_here(_, _)));
+                rw(masked, -spot_some(wide, at_, slots, some)) in s;
+                have not_given: k = false → 0 < slots.len() → Places::has(given, at_.toNat()) = false := λ lent _ => reads(at_.toNat(), {
+                    rw(types, List::map, sent_blocks, lent);
+                    has_cons_here(_, _)
+                });
                 let r :=
-                    ih(takes2, on_side(true && ! k, come_lent(block_ty(wide), vals.size, now), come_one(block_ty(wide), vals.size, now)), vals.push(z), come_block(at_, n, wide, slots, Lies::mk(size, λ _ => lies), k, not_given, s2), reads_later(z, old, takes, Some(at_.toNat()), blocks, given, Refl(), reads));
-                carry(λ (i: ℕ) => In_step_with(C, H, was, given, come_in(types(old))(takes2, i, on_side(true && ! k, come_lent(block_ty(wide), vals.size, now), come_one(block_ty(wide), vals.size, now))), Table::push_all(old)(vals.push(z)), t, m, who, was), _, _, next_is(vals.size), r)
+                    ih(takes2, on_side(true && ! k, come_lent(block_ty(wide), vals.size, now), come_one(block_ty(wide), vals.size, now)), vals.push(z), come_block(at_, n, wide, slots, Lies::mk(size, λ _ => lies), k, not_given, s), reads_later(z, old, takes, Some(at_.toNat()), blocks, given, Refl(), reads));
+                rw(types, List::map, come_in, -next_is(vals.size));
+                r
             },
             no_places(wide, at_, old, new, blocks, _) with (ih) => λ takes now vals s reads => {
                 let takes2 := Places::Short::tail(takes);
                 let z := Value::mk(block_ty(wide), []);
                 let k := Places::at_or(takes, false)(0);
                 let r :=
-                    ih(takes2, on_side(true && ! k, come_lent(block_ty(wide), vals.size, now), come_one(block_ty(wide), vals.size, now)), vals.push(z), come_block(at_, BitVec::ofNat(0), wide, [], Lies::mk(Refl(), λ no => false_elim(lt_irrefl(0, no))), k, λ _ no => false_elim(lt_irrefl(0, no)), s), reads_later(z, old, takes, None, blocks, given, Refl(), reads));
-                carry(λ (i: ℕ) => In_step_with(C, H, was, given, come_in(types(old))(takes2, i, on_side(true && ! k, come_lent(block_ty(wide), vals.size, now), come_one(block_ty(wide), vals.size, now))), Table::push_all(old)(vals.push(z)), t, m, who, was), _, _, next_is(vals.size), r)
+                    ih(takes2, on_side(true && ! k, come_lent(block_ty(wide), vals.size, now), come_one(block_ty(wide), vals.size, now)), vals.push(z), come_block(at_, BitVec::ofNat(0), wide, [], Lies::mk(Refl(), λ no => match (by omega: False) {}), k, λ _ no => match (by omega: False) {}, s), reads_later(z, old, takes, None, blocks, given, Refl(), reads));
+                rw(types, List::map, come_in, -next_is(vals.size));
+                r
             },
         }
     }

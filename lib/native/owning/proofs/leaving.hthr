@@ -31,20 +31,19 @@ namespace Native::Owning::InHeap {
     {
         match xs {
             [] => λ no => impossible_tf(no.symm),
-            [x, ..xs] with (ih) => {
-                let later := λ (is: Places::has(without(xs, ys), u)) => {
+            [x, ..xs] with (ih) => λ is => {
+                let later: Places::has(without(xs, ys), u) → Places::has([x, ..xs], u) × (Places::has(ys, u) = false) := λ is => {
                     let p := ih(is);
-                    (mapped(λ (b: Bool) => same(x, u) || b, p.fst).trans(or_true_(_)), p.snd)
+                    ({ rw(Places::has, p.fst); or_true_(_) }, p.snd)
                 };
-                have by_side: (b: Bool) → Places::has(ys, x) = b → Places::has(keep_if(b, x, without(xs, ys)), u) → Places::has([x, ..xs], u) × (Places::has(ys, u) = false) := λ b => match b {
-                    true => λ _ is => later(is),
-                    false => λ e is => match in_cons(x, without(xs, ys), u, is) {
-                        Inl(here) =>
-                            (mapped(Places::has([x, ..xs]), here).trans(has_cons_here(x, xs)), mapped(Places::has(ys), here).trans(e)),
+                rw(without) in is;
+                match e: Places::has(ys, x) {
+                    true => later(is),
+                    false => match in_cons(x, without(xs, ys), u, is) {
+                        Inl(here) => ({ rw(here); has_cons_here(x, xs) }, { rw(here); e }),
                         Inr(more) => later(more),
                     },
-                };
-                by_side(Places::has(ys, x), Refl())
+                }
             },
         }
     }
@@ -57,7 +56,7 @@ namespace Native::Owning::InHeap {
             [k, ..keeps] with (ih) => match e: Places::has(ours, k) {
                 false => λ no _ => Option::none_ne_some(k, no.symm, _),
                 true => λ is in_ => match in_cons(k, keeps, v, in_) {
-                    Inl(here) => mapped(Places::has(ours), here).trans(e),
+                    Inl(here) => { rw(here); e },
                     Inr(later) => ih(is, later),
                 },
             },
@@ -81,7 +80,8 @@ namespace Native::Owning::InHeap {
                 [] => λ no => impossible_tf(no.symm),
                 [y, ..ys] => λ is => {
                     let both := and_both(same(x, y), same_numbers(xs)(ys), is);
-                    mapped(λ (x: ℕ) => [x, ..xs], same_sound(x, y, both.fst)).trans(mapped(λ (ys: List<ℕ>) => [y, ..ys], ih(ys, both.snd)))
+                    rw(same_sound(x, y, both.fst), ih(ys, both.snd));
+                    Refl()
                 },
             },
         }
@@ -106,7 +106,10 @@ namespace Native::Owning::InHeap {
             same_value(v, old, new, bs, plain, _) with (ih) =>
                 λ same_ => Kept::same_value(v, old, new, bs, plain, ih(same_)),
             block(wide, slots, at_, n, old, new, bs, size, some, lies, _) with (ih) =>
-                λ same_ => Kept::block(wide, slots, at_, n, old, new, bs, size, some, lies_too(lies, same_(_, has_cons_here(_, _))), ih(λ c in_ => same_(c, mapped(λ (b: Bool) => same(at_.toNat(), c) || b, in_).trans(or_true_(_))))),
+                λ same_ => Kept::block(wide, slots, at_, n, old, new, bs, size, some, lies_too(lies, same_(_, has_cons_here(_, _))), ih(λ c in_ => same_(c, {
+                    rw(there_are, Places::has, in_);
+                    or_true_(_)
+                }))),
             no_places(wide, at_, old, new, bs, _) with (ih) =>
                 λ same_ => Kept::no_places(wide, at_, old, new, bs, ih(same_)),
         }
@@ -120,18 +123,17 @@ namespace Native::Owning::InHeap {
         match xs {
             [] => λ none => none,
             [x, ..xs] with (ih) => λ in_ => {
-                have by_side: (b: Bool) → Places::has(ys, x) = b → Places::has(keep_if(b, x, without(xs, ys)), u) := λ b => match b {
-                    true => λ e => match in_cons(x, xs, u, in_) {
-                        Inl(here) => impossible_tf(e.symm.trans(mapped(Places::has(ys), here).symm.trans(no))),
+                rw(without);
+                match e: Places::has(ys, x) {
+                    true => match in_cons(x, xs, u, in_) {
+                        Inl(here) => { rw(-here, no) in e; impossible_ft(e) },
                         Inr(later) => ih(later),
                     },
-                    false => λ _ => match in_cons(x, xs, u, in_) {
-                        Inl(here) =>
-                            mapped(Places::has([x, ..without(xs, ys)]), here).trans(has_cons_here(x, _)),
-                        Inr(later) => mapped(λ (b: Bool) => same(x, u) || b, ih(later)).trans(or_true_(_)),
+                    false => match in_cons(x, xs, u, in_) {
+                        Inl(here) => { rw(here); has_cons_here(x, _) },
+                        Inr(later) => { rw(Places::has, ih(later)); or_true_(_) },
                     },
-                };
-                by_side(Places::has(ys, x), Refl())
+                }
             },
         }
     }
@@ -156,7 +158,8 @@ namespace Native::Owning::InHeap {
         has_: who(c) = Some(v),
         in_: Places::has(keeps, v),
     ): kept_names(keeps, who)(c) = Some(v) {
-        mapped(λ (o: Option<ℕ>) => o.bind(λ v => on_side(Places::has(keeps, v), Some(v), None)), has_).trans(mapped(λ (b: Bool) => on_side(b, Some(v), None), in_))
+        rw(kept_names, has_, Option::bind, in_);
+        Refl()
     }
 
     theorem not_kept(
@@ -164,11 +167,13 @@ namespace Native::Owning::InHeap {
         has_: who(c) = Some(v),
         no: Places::has(keeps, v) = false,
     ): kept_names(keeps, who)(c) = None {
-        mapped(λ (o: Option<ℕ>) => o.bind(λ v => on_side(Places::has(keeps, v), Some(v), None)), has_).trans(mapped(λ (b: Bool) => on_side(b, Some(v), None), no))
+        rw(kept_names, has_, Option::bind, no);
+        Refl()
     }
 
     theorem no_name(keeps: List<ℕ>, who: Names, c: ℕ, none: who(c) = None): kept_names(keeps, who)(c) = None {
-        mapped(λ (o: Option<ℕ>) => o.bind(λ v => on_side(Places::has(keeps, v), Some(v), None)), none)
+        rw(kept_names, none);
+        Refl()
     }
 
     theorem of_kept(
@@ -176,14 +181,14 @@ namespace Native::Owning::InHeap {
         is: kept_names(keeps, who)(c) = Some(v),
     ): Places::has(keeps, v) × (who(c) = Some(v)) {
         let u := Option::bind_split(_, _, _, is);
-        have by_side: (b: Bool) → Places::has(keeps, u.witness) = b → on_side(b, Some(u.witness), None) = Some(v) → Places::has(keeps, v) × (who(c) = Some(v)) := λ b => match b {
-            true => λ in_ same_ => {
-                let eq := Option::some_inj(_, _, same_);
-                (mapped(Places::has(keeps), eq).symm.trans(in_), u.proof.left.trans(mapped(λ (u: ℕ) => Some(u), eq)))
+        have ur := u.proof.right;
+        match in_: Places::has(keeps, u.witness) {
+            true => {
+                let eq := Option::some_inj(_, _, ur);
+                ({ rw(-eq); in_ }, { rw(-eq); u.proof.left })
             },
-            false => λ _ no => Option::none_ne_some(v, no, _),
-        };
-        by_side(Places::has(keeps, u.witness), Refl(), u.proof.right)
+            false => Option::none_ne_some(v, ur, _),
+        }
     }
 
     // What the parts of a jump say together. `now` is before it, and in `all` everything that nobody needs is given back, but
@@ -212,7 +217,9 @@ namespace Native::Owning::InHeap {
                 true => Inl(Refl()),
                 false => {
                     have mine: Places::has(after.ours, v) := b.on.others(v, e).trans(b.gave.fewer(v, o.ours));
-                    impossible_tf(o.ours.symm.trans(b.gave.gone(v, in_without(after.ours, keeps, v, mine, k), o.start, o.size, o.wide, mapped(λ (f: ℕ → Where) => f(v), b.gave.places).symm.trans(o.placed))))
+                    have op := o.placed;
+                    rw(b.gave.places) in op;
+                    impossible_tf(o.ours.symm.trans(b.gave.gone(v, in_without(after.ours, keeps, v, mine, k), o.start, o.size, o.wide, op)))
                 },
             },
         }
@@ -286,7 +293,7 @@ namespace Native::Owning::InHeap {
             λ c there => match s2.tidy.no_more(c, there) {
                 Inr(theirs) => Inr(Inr(theirs)),
                 Inl(named) => match e: s2.who(c) {
-                    None => false_elim(named(e)),
+                    None => match named(e) {},
                     Some(v) => match kept_or_goes(b, c, v, e) {
                         Inl(in_) => Inl(some_there(kept_name(keeps, s2.who, c, v, e, in_))),
                         Inr(goes_) =>
@@ -313,19 +320,25 @@ namespace Native::Owning::InHeap {
         c: Raw, { Q: End },
         on: (ys: List<Value>) → Heap_comes(C, H, t, heap, m2, new, ys) → Q(l, ys),
     ): jump_with(heap, l, ns)(after) = Out::ok(c) → Ends(D, c, u, Q) {
-        have now_: vals_at(u, after.heap) = Some(H.moving(m2)) := mapped(vals_at(u), same_heap).trans(s2.heap);
+        have now_: vals_at(u, after.heap) = Some(H.moving(m2)) := { rw(same_heap); s2.heap };
         match heap {
-            None =>
-                λ is => carry(λ (c: Raw) => Ends(D, c, u, Q), _, _, out_ok(_, _, is), ends_jump(D, l, _, H.moving(m2) ++ new, vals_append(after.heap, ns, new, vals_grow(g, ns)(new, there))(_, now_), on(_, Refl()))),
-            Some(h) => λ is => match e: same_numbers(after.heap, h) {
-                false => out_no(is, _),
-                true => {
-                    let vs := fits(h, Refl());
-                    let eq := same_numbers_is(after.heap)(h, e);
-                    let same_ :=
-                        vals_grow(g, h)(vs.witness, vs.proof).symm.trans(mapped(vals_at(u), eq).symm.trans(now_));
-                    carry(λ (c: Raw) => Ends(D, c, u, Q), _, _, out_ok(_, _, is), ends_jump(D, l, ns, new, vals_grow(g, ns)(new, there), on(new, (Refl(), vs.proof.trans(same_)))))
-                },
+            None => λ is => {
+                rw(jump_with) in is;
+                rw(-out_ok(_, _, is));
+                ends_jump(D, l, _, H.moving(m2) ++ new, vals_append(after.heap, ns, new, vals_grow(g, ns)(new, there))(_, now_), on(_, Refl()))
+            },
+            Some(h) => λ is => {
+                rw(jump_with) in is;
+                match e: same_numbers(after.heap, h) {
+                    false => out_no(is, _),
+                    true => {
+                        let vs := fits(h, Refl());
+                        let eq := same_numbers_is(after.heap)(h, e);
+                        have same_: vals_at(u, h) = Some(H.moving(m2)) := { rw(-eq); now_ };
+                        rw(-out_ok(_, _, is));
+                        ends_jump(D, l, ns, new, vals_grow(g, ns)(new, there), on(new, (Refl(), vs.proof.trans(vals_grow(g, h)(vs.witness, vs.proof).symm.trans(same_)))))
+                    },
+                }
             },
         }
     }
@@ -345,15 +358,12 @@ namespace Native::Owning::InHeap {
         lands: ((v: ℕ) → Places::has(label_at(ls, l).keeps, v) → Places::has(h.ours, v)) → (all: Now) → (u: Table<Value>) → (m2: X) → (s2: In_step(C, K.is_, was, given, all, vals, u, m2)) → Gave(now, all, without(h.ours, label_at(ls, l).keeps)) → Stayed(now, all, s.who, s2.who, s.bs, s2.bs, vals.size) → (ys: List<Value>) → Heap_comes(C, K.is_, t, label_at(ls, l).heap, m2, new, ys) → Q(up + l, ys),
     ): Ends(D, c, t, Q) {
         let to := label_at(ls, l);
-        have by_side: (o: Option<ℕ>) → first_gone(to.keeps, h.ours) = o → (match o {
-            Some(v) => Out::no(gone_(h, v)),
-            None => give_back(C, without(h.ours, to.keeps))(h, jump_with(to.heap, up + l, ns)),
-        }) = Out::ok(c) → Ends(D, c, t, Q) := λ o => match o {
-            Some(v) => λ _ no => out_no(no, _),
+        rw(leave_to) in is;
+        match all_: first_gone(to.keeps, h.ours) {
+            Some(v) => out_no(is, _),
             None =>
-                λ all_ is => give_back_ends(C, D, K, was, given, vals, Q, without(h.ours, to.keeps))(h, now, like, jump_with(to.heap, up + l, ns), c, is, t, m, s, λ after all g1 g2 like2 c2 is2 u m2 grows s2 stayed _ => jump_ends(D, s2, to.heap, fits.heap, grows, like2.heap, up + l, ns, new, there, c2, λ ys heap => lands(λ v in_ => all_kept(to.keeps, h.ours, v, all_, in_), all, u, m2, s2, g2, stayed, ys, heap), is2)),
-        };
-        by_side(first_gone(to.keeps, h.ours), Refl(), is)
+                give_back_ends(C, D, K, was, given, vals, Q, without(h.ours, to.keeps))(h, now, like, jump_with(to.heap, up + l, ns), c, is, t, m, s, λ after all g1 g2 like2 c2 is2 u m2 grows s2 stayed _ => jump_ends(D, s2, to.heap, fits.heap, grows, like2.heap, up + l, ns, new, there, c2, λ ys heap => lands(λ v in_ => all_kept(to.keeps, h.ours, v, all_, in_), all, u, m2, s2, g2, stayed, ys, heap), is2)),
+        }
     }
 
     // **Leaving to a label.** `h` is what the step knows after the values were handed on.
