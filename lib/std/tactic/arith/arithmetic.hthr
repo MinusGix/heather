@@ -426,12 +426,11 @@ theorem sameDiff(p, n, u, v: ℕ, h: p + v = n + u): diff(p, n) = diff(u, v) {
     let r := diffPrefix(n, u, v);
     let step: diff(v + p, v + n) = diff(n + u, n + v) := by rw(a, h, b);
     let t := step.trans(r);
-    Eq::trans(l, t)
+    l.symm.trans(t)
 }
 
 theorem engine_recover(x: Int, p, n: ℕ, h: Represents(x, p, n)): x = diff(p, n) {
-    let d := diff(positivePart(x), negativePart(x));
-    Eq::trans(diffCanonical(x), sameDiff(positivePart(x), negativePart(x), p, n, h))
+    diffCanonical(x).symm.trans(sameDiff(positivePart(x), negativePart(x), p, n, h))
 }
 
 theorem equalRep(x, y: Int, p, n, u, v: ℕ, h: Represents(x, p, n), g: Represents(y, u, v), k: p + v = n + u): x = y {
@@ -453,8 +452,7 @@ theorem productBalance(p, n, a, b, u, v: ℕ, h: p + b = n + a):
 {
     let l: (p * u + n * v) + (a * v + b * u) = (p + b) * u + (n + a) * v := ring();
     let r: (p * v + n * u) + (a * u + b * v) = (n + a) * u + (p + b) * v := ring();
-    let t: (p + b) * u + (n + a) * v = (n + a) * u + (p + b) * v :=
-        J(λ (q: ℕ, e: p + b = q) => (p + b) * u + q * v = q * u + (p + b) * v, Refl(), h);
+    let t: (p + b) * u + (n + a) * v = (n + a) * u + (p + b) * v := by rw(-h);
     l.trans(t.trans(r.symm))
 }
 

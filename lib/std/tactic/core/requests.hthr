@@ -66,7 +66,7 @@ fn Resp(r: Req) → Sort {
         Constructors(_) => List<Constructor>,
         Whnf(_) => Option<ℕ>,
         AsType(_) => Option<ℕ>,
-        Fail(_) => Empty,
+        Fail(_) => False,
     }
 }
 
@@ -82,4 +82,4 @@ fn bind<A, B>(t: Tac<A>, f: A → Tac<B>) → Tac<B> {
     }
 }
 
-fn fail<A>(reason: Failure) → Tac<A> { Ask<A>(Fail(reason), λ (e: Empty) => ElimEmpty(λ (u: Empty) => Tac<A>, e)) }
+fn fail<A>(reason: Failure) → Tac<A> { Ask<A>(Fail(reason), λ (e: False) => ElimEmpty(λ (u: False) => Tac<A>, e)) }

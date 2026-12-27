@@ -104,7 +104,7 @@ fn live_shape(host: QuoteHost, h: ℕ) → QuoteShape {
 
 fn frozen_args(s: SnapInfo, ids: List<ℕ>) → Option<List<QuoteSubject>> {
     match ids {
-        [] => Some(Nil<QuoteSubject>),
+        [] => Some([]),
         [i, ..t] with (ih) => match node(s, i) {
             None => None,
             Some(n) => match ih {
@@ -199,7 +199,7 @@ fn q_nat(n: ℕ) → QuotedPattern {
 
 fn q_sequence<A>(xs: List<Checked<A>>) → Checked<List<A>> {
     match xs {
-        [] => Accepted(Nil<A>),
+        [] => Accepted([]),
         [x, ..t] with (ih) => then_checked(x, λ (a: A) => then_checked(ih, λ (more: List<A>) => Accepted([a, ..more]))),
     }
 }

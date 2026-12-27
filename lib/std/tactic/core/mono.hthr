@@ -33,7 +33,7 @@ struct MonoHost {
     cast_order: GoalInfo → PushLaws → Bool → List<Given> → (GoalInfo → Option<Expr>) → Option<Expr>,
 }
 
-fn mono_key_same(a, b: OpKey) → Bool {
+fn OpKey::eq(a, b: OpKey) → Bool {
     match a {
         KGlobal(x) => match b {
             KGlobal(y) => same(x, y),
@@ -49,23 +49,6 @@ fn mono_key_same(a, b: OpKey) → Bool {
             KGlobal(_) => false,
             KLocal(_) => false,
             KField(y) => same(x, y),
-        },
-    }
-}
-
-fn mono_or<A>(a, b: Option<A>) → Option<A> {
-    match a {
-        None => b,
-        Some(x) => Some(x),
-    }
-}
-
-fn mono_matches<A, B>(xs: List<A>, f: A → Option<B>) → List<B> {
-    match xs {
-        [] => [],
-        [x, ..t] with (ih) => match f(x) {
-            None => ih,
-            Some(y) => [y, ..ih],
         },
     }
 }
@@ -93,430 +76,453 @@ struct Mono {
     pushes: Option<PushLaws>,
 }
 
-fn mono_laws(ls: List<MonoLaw>) → List<Law> {
-    ls.map(λ (l: MonoLaw) => Law::mk(l.strict, KGlobal(l.op), l.moves, l.lemma))
-}
-
-fn mono_signs(ls: List<SignLaw>) → List<Sign> { ls.map(λ (l: SignLaw) => Sign::mk(l.strict, KGlobal(l.op), l.lemma)) }
-
-fn mono_index_key(h: MonoHost, args: List<ℕ>, i: ℕ) → Option<OpKey> {
-    match args.get(i) {
-        None => None,
-        Some(a) => match h.call(a) {
-            None => None,
-            Some(c) => Some(c.op),
-        },
+namespace Mono {
+    fn or_else<A>(a, b: Option<A>) → Option<A> {
+        match a {
+            None => b,
+            Some(x) => Some(x),
+        }
     }
-}
 
-fn mono_class_key(h: MonoHost, args: List<ℕ>, op: ClassOp) → Option<OpKey> {
-    match op {
-        MonoIndex(i) => mono_index_key(h, args, i),
-        MonoField(i) => Some(KField(i)),
-        MonoNamed(i) => Some(KGlobal(i)),
-    }
-}
-
-fn mono_class_laws(h: MonoHost, args: List<ℕ>, ls: List<ClassLaw>) → List<Law> {
-    mono_matches(ls, λ (l: ClassLaw) => match mono_class_key(h, args, l.op) {
-        None => None<Law>,
-        Some(k) => Some(Law::mk(l.strict, k, l.moves, l.lemma)),
-    })
-}
-
-fn mono_class_signs(h: MonoHost, args: List<ℕ>, ls: List<ClassSign>) → List<Sign> {
-    mono_matches(ls, λ (l: ClassSign) => match mono_class_key(h, args, l.op) {
-        None => None<Sign>,
-        Some(k) => Some(Sign::mk(l.strict, k, l.lemma)),
-    })
-}
-
-// Collect all matching entries in registry order. A dictionary supplies
-// the operation arguments used to interpret its class rules.
-fn mono_rules_laws(k: ℕ, es: List<MonoEntry>) → List<Law> {
-    match es {
-        [] => [],
-        [e, ..t] with (ih) => match e {
-            MonoOrder(_, _, _, _, _) => ih,
-            MonoRules(id, ls, ss) => choose(same(k, id), mono_laws(ls) ++ ih, ih),
-            MonoClass(_, _, _, _, _, _) => ih,
-            MonoClassRules(_, _, _) => ih,
-            MonoUnsub(_, _, _) => ih,
-        },
-    }
-}
-
-fn mono_rules_signs(k: ℕ, es: List<MonoEntry>) → List<Sign> {
-    match es {
-        [] => [],
-        [e, ..t] with (ih) => match e {
-            MonoOrder(_, _, _, _, _) => ih,
-            MonoRules(id, ls, ss) => choose(same(k, id), mono_signs(ss) ++ ih, ih),
-            MonoClass(_, _, _, _, _, _) => ih,
-            MonoClassRules(_, _, _) => ih,
-            MonoUnsub(_, _, _) => ih,
-        },
-    }
-}
-
-fn mono_class_rules_laws(h: MonoHost, args: List<ℕ>, k: ℕ, es: List<MonoEntry>) → List<Law> {
-    match es {
-        [] => [],
-        [e, ..t] with (ih) => match e {
-            MonoOrder(_, _, _, _, _) => ih,
-            MonoRules(_, _, _) => ih,
-            MonoClass(_, _, _, _, _, _) => ih,
-            MonoClassRules(id, ls, ss) => choose(same(k, id), mono_class_laws(h, args, ls) ++ ih, ih),
-            MonoUnsub(_, _, _) => ih,
-        },
-    }
-}
-
-fn mono_class_rules_signs(h: MonoHost, args: List<ℕ>, k: ℕ, es: List<MonoEntry>) → List<Sign> {
-    match es {
-        [] => [],
-        [e, ..t] with (ih) => match e {
-            MonoOrder(_, _, _, _, _) => ih,
-            MonoRules(_, _, _) => ih,
-            MonoClass(_, _, _, _, _, _) => ih,
-            MonoClassRules(id, ls, ss) => choose(same(k, id), mono_class_signs(h, args, ss) ++ ih, ih),
-            MonoUnsub(_, _, _) => ih,
-        },
-    }
-}
-
-fn mono_carrier(es: List<MonoEntry>, rel: OpKey) → Option<Mono> {
-    let all := es;
-    match es {
-        [] => None,
-        [e, ..t] with (ih) => match e {
-            MonoOrder(le, lt, rf, w, p) =>
-                choose(either(mono_key_same(KGlobal(le), rel), mono_key_same(KGlobal(lt), rel)), Some(Mono::mk(KGlobal(le), KGlobal(lt), rf, w, mono_rules_laws(le, all), mono_rules_signs(le, all), p)), ih),
-            MonoRules(_, _, _) => ih,
-            MonoClass(_, _, _, _, _, _) => ih,
-            MonoClassRules(_, _, _) => ih,
-            MonoUnsub(_, _, _) => ih,
-        },
-    }
-}
-
-fn mono_dictionary(h: MonoHost, es: List<MonoEntry>, d: MonoCall, rel: OpKey) → Option<Mono> {
-    let all := es;
-    match es {
-        [] => None,
-        [e, ..t] with (ih) => match e {
-            MonoOrder(_, _, _, _, _) => ih,
-            MonoRules(_, _, _) => ih,
-            MonoClass(id, lt, le, rf, w, p) => match mono_key_same(d.op, KGlobal(id)) {
-                false => ih,
-                true => match mono_index_key(h, d.args, le) {
-                    None => ih,
-                    Some(l) => match mono_index_key(h, d.args, lt) {
-                        None => ih,
-                        Some(s) =>
-                            choose(either(mono_key_same(l, rel), mono_key_same(s, rel)), Some(Mono::mk(l, s, rf, w, mono_class_rules_laws(h, d.args, id, all), mono_class_rules_signs(h, d.args, id, all), Some(p))), ih),
-                    },
-                },
-            },
-            MonoClassRules(_, _, _) => ih,
-            MonoUnsub(_, _, _) => ih,
-        },
-    }
-}
-
-fn mono_class_carrier(h: MonoHost, es: List<MonoEntry>, ls: List<LocalInfo>, rel: OpKey) → Option<Mono> {
-    match ls {
-        [] => None,
-        [l, ..t] with (ih) => match h.call(l.ty) {
-            None => ih,
-            Some(d) => mono_or(mono_dictionary(h, es, d, rel), ih),
-        },
-    }
-}
-
-fn mono_find(h: MonoHost, es: List<MonoEntry>, g: GoalInfo, rel: OpKey) → Option<Mono> {
-    mono_or(mono_carrier(es, rel), mono_class_carrier(h, es, g.locals, rel))
-}
-
-// Compare calls structurally, using conversion for opaque pairs.
-// Exhausting the comparison budget conservatively adds a premise.
-fn mono_same(h: MonoHost, fuel: ℕ, xs, ys: List<ℕ>) → Bool {
-    match fuel generalizing (xs, ys) {
-        0 => false,
-        f + 1 with (ih) => match xs {
-            [] => match ys {
-                [] => true,
-                [_, .._] => false,
-            },
-            [x, ..xt] => match ys {
-                [] => false,
-                [y, ..yt] => match same(x, y) {
-                    true => ih(xt, yt),
-                    false => match h.call(x) {
-                        None => both(h.defeq(x, y), ih(xt, yt)),
-                        Some(a) => match h.call(y) {
-                            None => both(h.defeq(x, y), ih(xt, yt)),
-                            Some(b) =>
-                                both(both(mono_key_same(a.op, b.op), same(a.args.len(), b.args.len())), ih(a.args ++ xt, b.args ++ yt)),
-                        },
-                    },
-                },
-            },
-        },
-    }
-}
-
-fn mono_diffs(h: MonoHost, i: ℕ, xs, ys: List<ℕ>) → List<ℕ> {
-    match xs generalizing (i, ys) {
-        [] => [],
-        [a, ..t] with (ih) => match ys {
+    fn filter_map<A, B>(xs: List<A>, f: A → Option<B>) → List<B> {
+        match xs {
             [] => [],
-            [b, ..u] => {
-                let rest := ih(Succ(i), u);
-                choose(mono_same(h, 4096, [a], [b]), rest, [i, ..rest])
+            [x, ..t] with (ih) => match f(x) {
+                None => ih,
+                Some(y) => [y, ..ih],
             },
-        },
+        }
     }
-}
 
-fn mono_covers(moves, diffs: List<ℕ>) → Bool {
-    match diffs {
-        [] => true,
-        [d, ..t] with (ih) => both(member(moves, d), ih),
+    fn from_laws(ls: List<MonoLaw>) → List<Law> {
+        ls.map(λ (l: MonoLaw) => Law::mk(l.strict, KGlobal(l.op), l.moves, l.lemma))
     }
-}
 
-fn mono_law_for(ls: List<Law>, strict: Bool, op: OpKey, diffs: List<ℕ>) → Option<Law> {
-    ls.find(λ (l: Law) => both(equal(l.strict, strict), both(mono_key_same(l.op, op), mono_covers(l.moves, diffs))))
-}
+    fn from_signs(ls: List<SignLaw>) → List<Sign> {
+        ls.map(λ (l: SignLaw) => Sign::mk(l.strict, KGlobal(l.op), l.lemma))
+    }
 
-fn mono_signs_for(ss: List<Sign>, strict: Bool, op: OpKey) → List<Sign> {
-    ss.filter(λ (s: Sign) => both(equal(s.strict, strict), mono_key_same(s.op, op)))
-}
-
-fn mono_given(h: MonoHost, hs: List<Expr>) → Option<List<Given>> {
-    match hs {
-        [] => Some(Nil<Given>),
-        [e, ..t] with (ih) => match h.infer(e) {
-            None => None,
-            Some(ty) => match ih {
-                None => None,
-                Some(gs) => Some([Given::mk(e, ty), ..gs]),
+    // Collect all matching entries in registry order. A dictionary supplies
+    // the operation arguments used to interpret its class rules.
+    fn rules_laws(k: ℕ, es: List<MonoEntry>) → List<Law> {
+        match es {
+            [] => [],
+            [e, ..t] with (ih) => match e {
+                MonoOrder(_, _, _, _, _) => ih,
+                MonoRules(id, ls, ss) => choose(same(k, id), from_laws(ls) ++ ih, ih),
+                MonoClass(_, _, _, _, _, _) => ih,
+                MonoClassRules(_, _, _) => ih,
+                MonoUnsub(_, _, _) => ih,
             },
-        },
+        }
     }
-}
 
-fn mono_exact(h: MonoHost, gs: List<Given>, g: GoalInfo) → Option<Expr> {
-    match gs.find(λ (f: Given) => h.defeq(f.ty, g.target)) {
-        Some(f) => Some(f.e),
-        None => match g.locals.find(λ (l: LocalInfo) => h.defeq(l.ty, g.target)) {
-            Some(l) => Some(h.local_expr(l.id)),
-            None => None,
-        },
+    fn rules_signs(k: ℕ, es: List<MonoEntry>) → List<Sign> {
+        match es {
+            [] => [],
+            [e, ..t] with (ih) => match e {
+                MonoOrder(_, _, _, _, _) => ih,
+                MonoRules(id, ls, ss) => choose(same(k, id), from_signs(ss) ++ ih, ih),
+                MonoClass(_, _, _, _, _, _) => ih,
+                MonoClassRules(_, _, _) => ih,
+                MonoUnsub(_, _, _) => ih,
+            },
+        }
     }
-}
 
-// Read x - y as x + (-y) only against an addition. In every other
-// context this would spend depth without exposing a law.
-fn mono_unsub_named(es: List<MonoEntry>, a, b: MonoCall, x, y: ℕ) → Option<Expr> {
-    match es {
-        [] => None,
-        [e, ..t] with (ih) => match e {
-            MonoOrder(_, _, _, _, _) => ih,
-            MonoRules(_, _, _) => ih,
-            MonoClass(_, _, _, _, _, _) => ih,
-            MonoClassRules(_, _, _) => ih,
-            MonoUnsub(sub, plus, inv) =>
-                choose(both(mono_key_same(a.op, KGlobal(sub)), mono_key_same(b.op, KGlobal(plus))), Some(App(App(Global(plus), Hd(x)), App(Global(inv), Hd(y)))), ih),
-        },
-    }
-}
-
-fn mono_unsub_side(es: List<MonoEntry>, a, b: MonoCall) → Option<Expr> {
-    match a.args {
-        [] => None,
-        [x, ..t] => match t {
+    fn carrier(es: List<MonoEntry>, rel: OpKey) → Option<Mono> {
+        let all := es;
+        match es {
             [] => None,
-            [y, ..u] => match u {
-                [] => mono_unsub_named(es, a, b, x, y),
-                [_, .._] => None,
+            [e, ..t] with (ih) => match e {
+                MonoOrder(le, lt, rf, w, p) =>
+                    choose(either(KGlobal(le).eq(rel), KGlobal(lt).eq(rel)), Some(Mono::mk(KGlobal(le), KGlobal(lt), rf, w, rules_laws(le, all), rules_signs(le, all), p)), ih),
+                MonoRules(_, _, _) => ih,
+                MonoClass(_, _, _, _, _, _) => ih,
+                MonoClassRules(_, _, _) => ih,
+                MonoUnsub(_, _, _) => ih,
             },
-        },
+        }
+    }
+
+    fn covers(moves, diffs: List<ℕ>) → Bool {
+        match diffs {
+            [] => true,
+            [d, ..t] with (ih) => both(member(moves, d), ih),
+        }
+    }
+
+    fn law_for(ls: List<Law>, strict: Bool, op: OpKey, diffs: List<ℕ>) → Option<Law> {
+        ls.find(λ (l: Law) => both(equal(l.strict, strict), both(l.op.eq(op), covers(l.moves, diffs))))
+    }
+
+    fn signs_for(ss: List<Sign>, strict: Bool, op: OpKey) → List<Sign> {
+        ss.filter(λ (s: Sign) => both(equal(s.strict, strict), s.op.eq(op)))
+    }
+
+    // Read x - y as x + (-y) only against an addition. In every other
+    // context this would spend depth without exposing a law.
+    fn unsub_named(es: List<MonoEntry>, a, b: MonoCall, x, y: ℕ) → Option<Expr> {
+        match es {
+            [] => None,
+            [e, ..t] with (ih) => match e {
+                MonoOrder(_, _, _, _, _) => ih,
+                MonoRules(_, _, _) => ih,
+                MonoClass(_, _, _, _, _, _) => ih,
+                MonoClassRules(_, _, _) => ih,
+                MonoUnsub(sub, plus, inv) =>
+                    choose(both(a.op.eq(KGlobal(sub)), b.op.eq(KGlobal(plus))), Some(App(App(Global(plus), Hd(x)), App(Global(inv), Hd(y)))), ih),
+            },
+        }
+    }
+
+    fn unsub_side(es: List<MonoEntry>, a, b: MonoCall) → Option<Expr> {
+        match a.args {
+            [] => None,
+            [x, ..t] => match t {
+                [] => None,
+                [y, ..u] => match u {
+                    [] => unsub_named(es, a, b, x, y),
+                    [_, .._] => None,
+                },
+            },
+        }
     }
 }
 
-fn mono_unsub(h: MonoHost, es: List<MonoEntry>, rel: OpKey, a, b: MonoCall, l, r: ℕ) → Option<ℕ> {
-    match rel {
-        KGlobal(k) => match mono_unsub_side(es, a, b) {
-            Some(x) => h.as_type(App(App(Global(k), x), Hd(r))),
-            None => match mono_unsub_side(es, b, a) {
-                Some(y) => h.as_type(App(App(Global(k), Hd(l)), y)),
+namespace MonoHost {
+    fn index_key(h: MonoHost, args: List<ℕ>, i: ℕ) → Option<OpKey> {
+        match args.get(i) {
+            None => None,
+            Some(a) => match h.call(a) {
                 None => None,
+                Some(c) => Some(c.op),
             },
-        },
-        KLocal(_) => None,
-        KField(_) => None,
+        }
     }
-}
 
-fn mono_first(h: MonoHost, g: GoalInfo, prove: GoalInfo → Option<Expr>, xs: List<Expr>) → Option<Expr> {
-    match xs {
-        [] => None,
-        [x, ..t] with (ih) => mono_or(h.apply_to(g, x, prove), ih),
+    fn class_key(h: MonoHost, args: List<ℕ>, op: ClassOp) → Option<OpKey> {
+        match op {
+            MonoIndex(i) => h.index_key(args, i),
+            MonoField(i) => Some(KField(i)),
+            MonoNamed(i) => Some(KGlobal(i)),
+        }
     }
-}
 
-fn mono_leaf(
-    h: MonoHost,
-    m: Mono,
-    gs: List<Given>,
-    g: GoalInfo,
-    prove: GoalInfo → Option<Expr>,
-    strict: Bool,
-    r: ℕ,
-) → Option<Expr> {
-    let signs: List<Sign> := match h.call(r) {
-        Some(c) => mono_signs_for(m.signs, strict, c.op),
-        None => [],
-    };
-    let reflexive: List<Expr> := choose(strict, Nil<Expr>, [Global(m.reflexive)]);
-    let facts := gs.map(λ (f: Given) => f.e) ++ g.locals.map(λ (l: LocalInfo) => h.local_expr(l.id));
-    let candidates := reflexive ++ signs.map(λ (s: Sign) => Global(s.lemma)) ++ facts;
-    mono_or(mono_first(h, g, prove, candidates), mono_or(h.compute(g), choose(strict, None<Expr>, h.apply_to(g, Global(m.weaken), prove))))
-}
-
-fn mono_cast_or_leaf(
-    h: MonoHost,
-    m: Mono,
-    gs: List<Given>,
-    g: GoalInfo,
-    prove: GoalInfo → Option<Expr>,
-    strict: Bool,
-    r: ℕ,
-) → Option<Expr> {
-    let leaf := mono_leaf(h, m, gs, g, prove, strict, r);
-    match m.pushes {
-        None => leaf,
-        Some(p) => mono_or(h.cast_order(g, p, strict, gs, prove), leaf),
+    fn class_laws(h: MonoHost, args: List<ℕ>, ls: List<ClassLaw>) → List<Law> {
+        Mono::filter_map(ls, λ (l: ClassLaw) => match h.class_key(args, l.op) {
+            None => None<Law>,
+            Some(k) => Some(Law::mk(l.strict, k, l.moves, l.lemma)),
+        })
     }
-}
 
-fn mono_split(
-    h: MonoHost,
-    m: Mono,
-    es: List<MonoEntry>,
-    gs: List<Given>,
-    g: GoalInfo,
-    prove: GoalInfo → Option<Expr>,
-    strict: Bool,
-    l, r: ℕ,
-) → Option<Expr> {
-    let fallback := mono_cast_or_leaf(h, m, gs, g, prove, strict, r);
-    match h.call(l) {
-        None => fallback,
-        Some(a) => match h.call(r) {
-            None => fallback,
-            Some(b) => match both(mono_key_same(a.op, b.op), same(a.args.len(), b.args.len())) {
-                false => match mono_unsub(h, es, choose(strict, m.lt, m.le), a, b, l, r) {
-                    None => fallback,
-                    Some(t) => mono_or(prove(GoalInfo::mk(t, g.locals)), fallback),
-                },
-                true => {
-                    let diffs := mono_diffs(h, 0, a.args, b.args);
-                    match diffs {
-                        [] => mono_leaf(h, m, gs, g, prove, strict, r),
-                        [_, .._] => match mono_law_for(m.laws, strict, a.op, diffs) {
-                            None => fallback,
-                            Some(law) => h.apply_to(g, Global(law.lemma), prove),
+    fn class_signs(h: MonoHost, args: List<ℕ>, ls: List<ClassSign>) → List<Sign> {
+        Mono::filter_map(ls, λ (l: ClassSign) => match h.class_key(args, l.op) {
+            None => None<Sign>,
+            Some(k) => Some(Sign::mk(l.strict, k, l.lemma)),
+        })
+    }
+
+    fn class_rules_laws(h: MonoHost, args: List<ℕ>, k: ℕ, es: List<MonoEntry>) → List<Law> {
+        match es {
+            [] => [],
+            [e, ..t] with (ih) => match e {
+                MonoOrder(_, _, _, _, _) => ih,
+                MonoRules(_, _, _) => ih,
+                MonoClass(_, _, _, _, _, _) => ih,
+                MonoClassRules(id, ls, ss) => choose(same(k, id), h.class_laws(args, ls) ++ ih, ih),
+                MonoUnsub(_, _, _) => ih,
+            },
+        }
+    }
+
+    fn class_rules_signs(h: MonoHost, args: List<ℕ>, k: ℕ, es: List<MonoEntry>) → List<Sign> {
+        match es {
+            [] => [],
+            [e, ..t] with (ih) => match e {
+                MonoOrder(_, _, _, _, _) => ih,
+                MonoRules(_, _, _) => ih,
+                MonoClass(_, _, _, _, _, _) => ih,
+                MonoClassRules(id, ls, ss) => choose(same(k, id), h.class_signs(args, ss) ++ ih, ih),
+                MonoUnsub(_, _, _) => ih,
+            },
+        }
+    }
+
+    fn dictionary(h: MonoHost, es: List<MonoEntry>, d: MonoCall, rel: OpKey) → Option<Mono> {
+        let all := es;
+        match es {
+            [] => None,
+            [e, ..t] with (ih) => match e {
+                MonoOrder(_, _, _, _, _) => ih,
+                MonoRules(_, _, _) => ih,
+                MonoClass(id, lt, le, rf, w, p) => match d.op.eq(KGlobal(id)) {
+                    false => ih,
+                    true => match h.index_key(d.args, le) {
+                        None => ih,
+                        Some(l) => match h.index_key(d.args, lt) {
+                            None => ih,
+                            Some(s) =>
+                                choose(either(l.eq(rel), s.eq(rel)), Some(Mono::mk(l, s, rf, w, h.class_rules_laws(d.args, id, all), h.class_rules_signs(d.args, id, all), Some(p))), ih),
                         },
-                    }
+                    },
                 },
+                MonoClassRules(_, _, _) => ih,
+                MonoUnsub(_, _, _) => ih,
             },
-        },
+        }
     }
-}
 
-fn mono_prove(h: MonoHost, m: Mono, es: List<MonoEntry>, gs: List<Given>, fuel: ℕ, g: GoalInfo) → Option<Expr> {
-    match fuel generalizing (g) {
-        0 => None,
-        f + 1 with (ih) => match mono_exact(h, gs, g) {
-            Some(e) => Some(e),
-            None => match h.open_goal(g) {
-                Some(o) => match ih(GoalInfo::mk(o.body, [o.local, ..g.locals])) {
-                    None => None,
-                    Some(e) => Some(LamExpr(o.local.id, e)),
+    fn class_carrier(h: MonoHost, es: List<MonoEntry>, ls: List<LocalInfo>, rel: OpKey) → Option<Mono> {
+        match ls {
+            [] => None,
+            [l, ..t] with (ih) => match h.call(l.ty) {
+                None => ih,
+                Some(d) => Mono::or_else(h.dictionary(es, d, rel), ih),
+            },
+        }
+    }
+
+    fn find(h: MonoHost, es: List<MonoEntry>, g: GoalInfo, rel: OpKey) → Option<Mono> {
+        Mono::or_else(Mono::carrier(es, rel), h.class_carrier(es, g.locals, rel))
+    }
+
+    // Compare calls structurally, using conversion for opaque pairs.
+    // Exhausting the comparison budget conservatively adds a premise.
+    fn same_args(h: MonoHost, fuel: ℕ, xs, ys: List<ℕ>) → Bool {
+        match fuel generalizing (xs, ys) {
+            0 => false,
+            f + 1 with (ih) => match xs {
+                [] => match ys {
+                    [] => true,
+                    [_, .._] => false,
                 },
-                None => match h.call(g.target) {
-                    None => None,
-                    Some(c) => match c.args {
-                        [] => None,
-                        [l, ..t] => match t {
-                            [] => None,
-                            [r, ..u] => match either(mono_key_same(c.op, m.le), mono_key_same(c.op, m.lt)) {
-                                false => None,
-                                true => mono_split(h, m, es, gs, g, ih, mono_key_same(c.op, m.lt), l, r),
+                [x, ..xt] => match ys {
+                    [] => false,
+                    [y, ..yt] => match same(x, y) {
+                        true => ih(xt, yt),
+                        false => match h.call(x) {
+                            None => both(h.defeq(x, y), ih(xt, yt)),
+                            Some(a) => match h.call(y) {
+                                None => both(h.defeq(x, y), ih(xt, yt)),
+                                Some(b) =>
+                                    both(both(a.op.eq(b.op), same(a.args.len(), b.args.len())), ih(a.args ++ xt, b.args ++ yt)),
                             },
                         },
                     },
                 },
             },
-        },
+        }
     }
-}
 
-fn mono_with(h: MonoHost, g: GoalInfo, hs: List<Expr>, depth: ℕ, es: List<MonoEntry>) → Option<Expr> {
-    match h.call(g.target) {
-        None => None,
-        Some(c) => match mono_find(h, es, g, c.op) {
-            None => None,
-            Some(m) => match mono_given(h, hs) {
-                None => None,
-                Some(gs) => mono_prove(h, m, es, gs, depth, g),
+    fn diffs(h: MonoHost, i: ℕ, xs, ys: List<ℕ>) → List<ℕ> {
+        match xs generalizing (i, ys) {
+            [] => [],
+            [a, ..t] with (ih) => match ys {
+                [] => [],
+                [b, ..u] => {
+                    let rest := ih(1 + i, u);
+                    choose(h.same_args(4096, [a], [b]), rest, [i, ..rest])
+                },
             },
-        },
+        }
     }
+
+    fn given(h: MonoHost, hs: List<Expr>) → Option<List<Given>> {
+        match hs {
+            [] => Some([]),
+            [e, ..t] with (ih) => match h.infer(e) {
+                None => None,
+                Some(ty) => match ih {
+                    None => None,
+                    Some(gs) => Some([Given::mk(e, ty), ..gs]),
+                },
+            },
+        }
+    }
+
+    fn exact(h: MonoHost, gs: List<Given>, g: GoalInfo) → Option<Expr> {
+        match gs.find(λ (f: Given) => h.defeq(f.ty, g.target)) {
+            Some(f) => Some(f.e),
+            None => match g.locals.find(λ (l: LocalInfo) => h.defeq(l.ty, g.target)) {
+                Some(l) => Some(h.local_expr(l.id)),
+                None => None,
+            },
+        }
+    }
+
+    fn unsub(h: MonoHost, es: List<MonoEntry>, rel: OpKey, a, b: MonoCall, l, r: ℕ) → Option<ℕ> {
+        match rel {
+            KGlobal(k) => match Mono::unsub_side(es, a, b) {
+                Some(x) => h.as_type(App(App(Global(k), x), Hd(r))),
+                None => match Mono::unsub_side(es, b, a) {
+                    Some(y) => h.as_type(App(App(Global(k), Hd(l)), y)),
+                    None => None,
+                },
+            },
+            KLocal(_) => None,
+            KField(_) => None,
+        }
+    }
+
+    fn first(h: MonoHost, g: GoalInfo, prove: GoalInfo → Option<Expr>, xs: List<Expr>) → Option<Expr> {
+        match xs {
+            [] => None,
+            [x, ..t] with (ih) => Mono::or_else(h.apply_to(g, x, prove), ih),
+        }
+    }
+
+    fn leaf(
+        h: MonoHost,
+        m: Mono,
+        gs: List<Given>,
+        g: GoalInfo,
+        prove: GoalInfo → Option<Expr>,
+        strict: Bool,
+        r: ℕ,
+    ) → Option<Expr> {
+        let signs: List<Sign> := match h.call(r) {
+            Some(c) => Mono::signs_for(m.signs, strict, c.op),
+            None => [],
+        };
+        let reflexive: List<Expr> := choose(strict, ([]: List<Expr>), [Global(m.reflexive)]);
+        let facts := gs.map(λ (f: Given) => f.e) ++ g.locals.map(λ (l: LocalInfo) => h.local_expr(l.id));
+        let candidates := reflexive ++ signs.map(λ (s: Sign) => Global(s.lemma)) ++ facts;
+        Mono::or_else(h.first(g, prove, candidates), Mono::or_else(h.compute(g), choose(strict, None<Expr>, h.apply_to(g, Global(m.weaken), prove))))
+    }
+
+    fn cast_or_leaf(
+        h: MonoHost,
+        m: Mono,
+        gs: List<Given>,
+        g: GoalInfo,
+        prove: GoalInfo → Option<Expr>,
+        strict: Bool,
+        r: ℕ,
+    ) → Option<Expr> {
+        let leaf := h.leaf(m, gs, g, prove, strict, r);
+        match m.pushes {
+            None => leaf,
+            Some(p) => Mono::or_else(h.cast_order(g, p, strict, gs, prove), leaf),
+        }
+    }
+
+    fn split(
+        h: MonoHost,
+        m: Mono,
+        es: List<MonoEntry>,
+        gs: List<Given>,
+        g: GoalInfo,
+        prove: GoalInfo → Option<Expr>,
+        strict: Bool,
+        l, r: ℕ,
+    ) → Option<Expr> {
+        let fallback := h.cast_or_leaf(m, gs, g, prove, strict, r);
+        match h.call(l) {
+            None => fallback,
+            Some(a) => match h.call(r) {
+                None => fallback,
+                Some(b) => match both(a.op.eq(b.op), same(a.args.len(), b.args.len())) {
+                    false => match h.unsub(es, choose(strict, m.lt, m.le), a, b, l, r) {
+                        None => fallback,
+                        Some(t) => Mono::or_else(prove(GoalInfo::mk(t, g.locals)), fallback),
+                    },
+                    true => {
+                        let ds := h.diffs(0, a.args, b.args);
+                        match ds {
+                            [] => h.leaf(m, gs, g, prove, strict, r),
+                            [_, .._] => match Mono::law_for(m.laws, strict, a.op, ds) {
+                                None => fallback,
+                                Some(law) => h.apply_to(g, Global(law.lemma), prove),
+                            },
+                        }
+                    },
+                },
+            },
+        }
+    }
+
+    fn prove(h: MonoHost, m: Mono, es: List<MonoEntry>, gs: List<Given>, fuel: ℕ, g: GoalInfo) → Option<Expr> {
+        match fuel generalizing (g) {
+            0 => None,
+            f + 1 with (ih) => match h.exact(gs, g) {
+                Some(e) => Some(e),
+                None => match h.open_goal(g) {
+                    Some(o) => match ih(GoalInfo::mk(o.body, [o.local, ..g.locals])) {
+                        None => None,
+                        Some(e) => Some(LamExpr(o.local.id, e)),
+                    },
+                    None => match h.call(g.target) {
+                        None => None,
+                        Some(c) => match c.args {
+                            [] => None,
+                            [l, ..t] => match t {
+                                [] => None,
+                                [r, ..u] => match either(c.op.eq(m.le), c.op.eq(m.lt)) {
+                                    false => None,
+                                    true => h.split(m, es, gs, g, ih, c.op.eq(m.lt), l, r),
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+        }
+    }
+
+    fn prove_with(h: MonoHost, g: GoalInfo, hs: List<Expr>, depth: ℕ, es: List<MonoEntry>) → Option<Expr> {
+        match h.call(g.target) {
+            None => None,
+            Some(c) => match h.find(es, g, c.op) {
+                None => None,
+                Some(m) => match h.given(hs) {
+                    None => None,
+                    Some(gs) => h.prove(m, es, gs, depth, g),
+                },
+            },
+        }
+    }
+
+    fn tactic(h: MonoHost, g: GoalInfo, depth: ℕ, es: List<MonoEntry>) → Option<Expr> { h.prove_with(g, [], depth, es) }
 }
 
 // The name mono is already used by tactic_engines::ring.
-fn mono_tactic(h: MonoHost, g: GoalInfo, depth: ℕ, es: List<MonoEntry>) → Option<Expr> {
-    mono_with(h, g, [], depth, es)
-}
+fn mono_tactic(h: MonoHost, g: GoalInfo, depth: ℕ, es: List<MonoEntry>) → Option<Expr> { h.tactic(g, depth, es) }
 
-// The first law moves only argument one. The later law covers a
-// difference at argument zero, provided the goal is non-strict.
-fn mono_sample_laws → List<Law> { [Law::mk(false, KGlobal(2), [1], 3), Law::mk(false, KGlobal(2), [0, 1], 4)] }
+namespace Mono {
+    // The first law moves only argument one. The later law covers a
+    // difference at argument zero, provided the goal is non-strict.
+    fn sample_laws → List<Law> { [Law::mk(false, KGlobal(2), [1], 3), Law::mk(false, KGlobal(2), [0, 1], 4)] }
 
-theorem mono_law_priority:
-    mono_law_for(mono_sample_laws, false, KGlobal(2), [0]) = Some(Law::mk(false, KGlobal(2), [0, 1], 4))
-{
-    Refl()
-}
-
-theorem mono_law_strict: mono_law_for(mono_sample_laws, true, KGlobal(2), [0]) = None<Law> { Refl() }
-
-// Goal 0 is f(x) <= f(y). The selected law opens premise 3 (x <= y),
-// which the local context supplies at handle 7. One step cannot close it.
-fn mono_sample_call(i: ℕ) → Option<MonoCall> {
-    choose(same(i, 0), Some(MonoCall::mk(KGlobal(0), [1, 2])), choose(same(i, 1), Some(MonoCall::mk(KGlobal(2), [4])), choose(same(i, 2), Some(MonoCall::mk(KGlobal(2), [5])), None<MonoCall>)))
-}
-
-fn mono_sample_apply(g: GoalInfo, e: Expr, prove: GoalInfo → Option<Expr>) → Option<Expr> {
-    match same(g.target, 0) {
-        false => None,
-        true => match prove(GoalInfo::mk(3, g.locals)) {
-            None => None,
-            Some(p) => Some(App(e, p)),
-        },
+    theorem law_priority: law_for(sample_laws, false, KGlobal(2), [0]) = Some(Law::mk(false, KGlobal(2), [0, 1], 4)) {
+        Refl()
     }
+
+    theorem law_strict: law_for(sample_laws, true, KGlobal(2), [0]) = None<Law> { Refl() }
+
+    // Goal 0 is f(x) <= f(y). The selected law opens premise 3 (x <= y),
+    // which the local context supplies at handle 7. One step cannot close it.
+    fn sample_call(i: ℕ) → Option<MonoCall> {
+        choose(same(i, 0), Some(MonoCall::mk(KGlobal(0), [1, 2])), choose(same(i, 1), Some(MonoCall::mk(KGlobal(2), [4])), choose(same(i, 2), Some(MonoCall::mk(KGlobal(2), [5])), None<MonoCall>)))
+    }
+
+    fn sample_apply(g: GoalInfo, e: Expr, prove: GoalInfo → Option<Expr>) → Option<Expr> {
+        match same(g.target, 0) {
+            false => None,
+            true => match prove(GoalInfo::mk(3, g.locals)) {
+                None => None,
+                Some(p) => Some(App(e, p)),
+            },
+        }
+    }
+
+    fn sample(depth: ℕ) → Option<Expr> {
+        let host :=
+            MonoHost::mk(sample_call, same, λ (x: Expr) => None<ℕ>, λ (x: Expr) => None<ℕ>, λ (i: ℕ) => Hd(i), λ (g: GoalInfo) => None<Opened>, sample_apply, λ (g: GoalInfo) => None<Expr>, λ (g: GoalInfo, p: PushLaws, b: Bool, fs: List<Given>, prove: GoalInfo → Option<Expr>) => None<Expr>);
+        host.tactic(GoalInfo::mk(0, [LocalInfo::mk(7, 3)]), depth, [MonoOrder(0, 1, 2, 3, None), MonoRules(0, [mono_law(false, 2, [0], 4)], [])])
+    }
+
+    theorem recursive: sample(2) = Some(App(Global(4), Hd(7))) { Refl() }
+
+    theorem depth_limit: sample(1) = None<Expr> { Refl() }
 }
-
-fn mono_sample(depth: ℕ) → Option<Expr> {
-    let host :=
-        MonoHost::mk(mono_sample_call, same, λ (x: Expr) => None<ℕ>, λ (x: Expr) => None<ℕ>, λ (i: ℕ) => Hd(i), λ (g: GoalInfo) => None<Opened>, mono_sample_apply, λ (g: GoalInfo) => None<Expr>, λ (g: GoalInfo, p: PushLaws, b: Bool, fs: List<Given>, prove: GoalInfo → Option<Expr>) => None<Expr>);
-    mono_tactic(host, GoalInfo::mk(0, [LocalInfo::mk(7, 3)]), depth, [MonoOrder(0, 1, 2, 3, None), MonoRules(0, [mono_law(false, 2, [0], 4)], [])])
-}
-
-theorem mono_recursive: mono_sample(2) = Some(App(Global(4), Hd(7))) { Refl() }
-
-theorem mono_depth_limit: mono_sample(1) = None<Expr> { Refl() }

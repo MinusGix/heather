@@ -89,7 +89,7 @@ theorem check_pick(
 ): eval(l, env) = eval(r, env) {
     let f := set_bit(env, m, b);
     let agree := λ (i: ℕ) => set_agree(env, m, b, hb, i);
-    Eq::trans(eval_ext(l, f, env, agree), ih.trans(eval_ext(r, f, env, agree)))
+    eval_ext(l, f, env, agree).symm.trans(ih.trans(eval_ext(r, f, env, agree)))
 }
 
 theorem pick_branch(
@@ -107,7 +107,7 @@ theorem pick_branch(
 theorem bool_check_sound(n: ℕ, env: ℕ → Bool, l, r: BExpr): bool_check(n, env, l, r) → eval(l, env) = eval(r, env) {
     match n generalizing (env) {
         0 => equal_sound(eval(l, env), eval(r, env)),
-        m + 1 with (ih) => λ (ok: bool_check(Succ(m), env, l, r)) => {
+        m + 1 with (ih) => λ (ok: bool_check(1 + m, env, l, r)) => {
             let a := set_bit(env, m, true);
             let b := set_bit(env, m, false);
             let x := bool_check(m, a, l, r);

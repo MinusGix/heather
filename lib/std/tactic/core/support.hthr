@@ -20,7 +20,7 @@ theorem equal_sound(a, b: Bool): equal(a, b) → a = b {
 fn count_from(i, n: ℕ) → List<ℕ> {
     match n generalizing (i) {
         0 => [],
-        k + 1 with (ih) => [i, ..ih(Succ(i))],
+        k + 1 with (ih) => [i, ..ih(1 + i)],
     }
 }
 
@@ -51,7 +51,7 @@ priv theorem put_case<A>(
 ): same(i, k) = b → Valid(p, i, choose(b, Some(x), m(i))) {
     match b {
         false => λ (h: same(i, k) = false) => old(i),
-        true => λ (h: same(i, k)) => J(λ (j: ℕ, e: k = j) => p(j, x), ok, same_sound(i, k, h).symm),
+        true => λ (h: same(i, k)) => { rw(same_sound(i, k, h)); ok },
     }
 }
 

@@ -27,7 +27,7 @@ theorem same_bind<A, B>(
     next: (a: A) → TacSame(f(a), g(a)),
 ): TacSame(t, u) → TacSame(bind(t, f), bind(u, g)) {
     match t generalizing (u) {
-        Pure(a) => λ (h: u = Pure(a)) => J(λ (x: Tac<A>, e: Pure(a) = x) => TacSame(f(a), bind(x, g)), next(a), h.symm),
+        Pure(a) => λ (h: u = Pure(a)) => { rw(h); next(a) },
         Ask(r, k) with (ih) =>
             λ (p: TacSame(Ask<A>(r, k), u)) => SameAsk::mk<B>(λ (x: Resp(r)) => bind(p.next(x), g), cong(λ (v: Tac<A>) => bind(v, g), u, Ask<A>(r, p.next), p.at), λ (x: Resp(r)) => ih(x, p.next(x), p.sub(x))),
     }
@@ -92,16 +92,13 @@ theorem reply_iff(
     Iff::mk::<Reply(r, allow, p), Reply(r, allow, q)>(λ (d: Reply(r, allow, p)) => Reply::mk(d.witness, d.ok, sub(d.witness).mp(d.sub)), λ (d: Reply(r, allow, q)) => Reply::mk(d.witness, d.ok, sub(d.witness).mpr(d.sub)))
 }
 
-theorem move_iff<A>(p: A → Sort, x, y, z: A, eq: z = y, h: TacIff<p(x), p(y)>()): TacIff<p(x), p(z)>() {
-    J(λ (w: A, e: y = w) => TacIff<p(x), p(w)>(), h, eq.symm)
-}
+theorem move_iff<A>(p: A → Sort, x, y, z: A, eq: z = y, h: TacIff<p(x), p(y)>()): TacIff<p(x), p(z)>() { rw(eq); h }
 
 theorem same_under<A>(t, u: Tac<A>, allow: (q: Req) → Resp(q) → Sort, a: A):
     TacSame(t, u) → TacIff<Under(t, allow, a), Under(u, allow, a)>()
 {
     match t generalizing (u) {
-        Pure(x) =>
-            λ (h: u = Pure(x)) => J(λ (v: Tac<A>, e: Pure(x) = v) => TacIff<Under(Pure(x), allow, a), Under(v, allow, a)>(), ⟨λ (p: a = x) => p, λ (p: a = x) => p⟩, h.symm),
+        Pure(x) => λ (h: u = Pure(x)) => { rw(h); ⟨λ (p: a = x) => p, λ (p: a = x) => p⟩ },
         Ask(r, k) with (ih) => λ (p: TacSame(Ask<A>(r, k), u)) => {
             let l := Ask<A>(r, k);
             let v := Ask<A>(r, p.next);

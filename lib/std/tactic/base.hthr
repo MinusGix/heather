@@ -136,7 +136,7 @@ fn different_captures() → Bool {
 
 theorem no_requests_left(h: ℕ): within_requests(0, statement_view(0, h)) = fail<StatementView>(RequestLimit) { Refl() }
 
-theorem ordered_facts(): collect_facts([1, 2], λ (x: ℕ) => Pure([x, Succ(x)])) = Pure([1, 2, 2, 3]) { Refl() }
+theorem ordered_facts(): collect_facts([1, 2], λ (x: ℕ) => Pure([x, 1 + x])) = Pure([1, 2, 2, 3]) { Refl() }
 
 theorem stop_early():
     any_matches([0, 1], λ (i: ℕ) => choose(same(i, 0), Pure(true), fail<Bool>(InvalidProof))) = Pure(true)
@@ -157,12 +157,12 @@ theorem staged_refutation(v: ℕ → Bool): all_true([[0], [1, 2], [3]], v) = fa
     reaches_refutes(cs, reaches_build(1, cert_map_empty(), cs, f, [], Refl(), proof), v)
 }
 
-theorem failed_program_never_returns<A>(reason: Failure, a: A, h: Returns(fail<A>(reason), a)): Empty { h.witness }
+theorem failed_program_never_returns<A>(reason: Failure, a: A, h: Returns(fail<A>(reason), a)): False { h.witness }
 
 theorem bounded_query_never_returns(
     ty: ℕ, result: StatementView,
     h: Returns(within_requests(0, statement_view(0, ty)), result),
-): Empty {
+): False {
     failed_program_never_returns(RequestLimit, result, h)
 }
 

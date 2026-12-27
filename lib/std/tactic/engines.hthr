@@ -16,11 +16,11 @@ fn test_host() → Host {
 }
 
 fn defaults() → List<SimpSet> {
-    [simp_nat_arith(), simp_list_shape(), simp_list_windows(), simp_vector_entries(), simp_bitvec_nat()]
+    [SimpSet::nat_arith(), SimpSet::list_shape(), SimpSet::list_windows(), SimpSet::vector_entries(), SimpSet::bitvec_nat()]
 }
 
 fn default_selected() → Bool {
-    match simp(test_host(), 0, [9], true, defaults()) {
+    match test_host().simp(0, [9], true, defaults()) {
         EngineAccepted(n) => same(n, 27),
         EngineRefused(_, _) => false,
         Unresolved(_, _, _) => false,
@@ -28,7 +28,7 @@ fn default_selected() → Bool {
 }
 
 fn disabled() → Bool {
-    match simp(test_host(), 0, [], false, defaults()) {
+    match test_host().simp(0, [], false, defaults()) {
         EngineAccepted(n) => same(n, 0),
         EngineRefused(_, _) => false,
         Unresolved(_, _, _) => false,
@@ -82,7 +82,7 @@ fn solver_clash() → Bool {
     }
 }
 
-fn width_check(n: ℕ) → Bool { cs_model_fits_bv([AtomEntry::mk(0, Some(0), None, 2)], 0, [(0, OfNat(n))]) }
+fn width_check(n: ℕ) → Bool { CutSatDiag::model_fits_bv([AtomEntry::mk(0, Some(0), None, 2)], 0, [(0, OfNat(n))]) }
 
 fn engine_fits() → Bool { width_check(3) }
 
@@ -91,7 +91,7 @@ fn overflows() → Bool { width_check(4) }
 fn relaxed() → Bool {
     let p := CPoly::mk([], OfNat(1));
     let hs := [HypEntry::mk(CDvd(4, p), [154], [0]), HypEntry::mk(CLe(p), [81], [0])];
-    let rows := cs_relax_bv_hyps_go(hs, [0], [0], 0, []);
+    let rows := CutSatDiag::relax_bv_hyps_go(hs, [0], [0], 0, []);
     let db := db_of_list(rows.map(λ (r: Row) => r.atom), 0, vacant());
     both(same(rows.len(), 1), check_proof(db, PFalseEq(0)))
 }
@@ -124,7 +124,7 @@ fn render_model() → Bool {
     let s := EngineSnapInfo::mk([SnapLocal::mk(0, [120])], λ (i: ℕ) => Local(i), λ (i: ℕ) => []);
     let x := AtomEntry::mk(0, None, Some(0), 0);
     // "x = -2"
-    nat_list_eq(cs_format_model(s, [x], [(0, NegSucc(1))]), [120, 32, 61, 32, 45, 50])
+    nat_list_eq(CutSatDiag::format_model(s, [x], [(0, NegSucc(1))]), [120, 32, 61, 32, 45, 50])
 }
 
 // An untrusted native response is checked even on the direct path.
@@ -167,7 +167,7 @@ fn diagnose_wrap() → Bool {
 fn resolution_error() → Bool {
     let h := test_host();
     let bad := h with { resolve = λ (law: ℕ) => choose(same(law, 18), EngineRefused(1, []), EngineAccepted(law)) };
-    match simp_check(bad, [simp_nat_arith(), simp_list_shape()]) {
+    match bad.simp_check([SimpSet::nat_arith(), SimpSet::list_shape()]) {
         Unresolved(s, l, w) => both(same(s, 5), same(l, 18)),
         EngineRefused(_, _) => false,
         EngineAccepted(_) => false,
@@ -269,7 +269,7 @@ fn checkGiven(x: Option<HGExpr>) → Bool {
 
 // No host elaboration is needed for a path consisting of given equalities.
 fn givenPath(depth: ℕ) → Bool {
-    let r := hg_refs(λ (i: ℕ) => Some(i));
+    let r := HGRefs::of(λ (i: ℕ) => Some(i));
     let h :=
         ReplayHost::mk(λ (i: ℕ) => HandleRef(i), λ (x, y: HGExpr) => false, λ (x: HGExpr) => None, λ (rs: HGRefs, t: ℕ) => None, λ (i: ℕ) => None, λ (i: ℕ, x: HGExpr) => EngineBlank, λ (i: ℕ) => None, λ (i: ℕ) => None, λ (p: HGExpr, i: ℕ) => None, None, λ (i: ℕ) => None, λ (i: ℕ) => None, λ (i, j: ℕ) => None, λ (ws: List<ℕ>) => None);
     let edges := [ProofEdge::mk(0, 1, 1, 0, 0, 0), ProofEdge::mk(2, 1, 1, 1, 0, 0)];

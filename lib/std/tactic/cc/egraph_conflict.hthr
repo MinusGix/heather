@@ -27,7 +27,7 @@ fn encoded_head<Op>(hs: List<EHead<Op>>, eq: Op → Op → Bool, op: Op, arity: 
 
 fn encoding_emit<Op>(t: EEncoding<Op>, kind, a, b: ℕ) → EEncoding<Op> {
     let n := HGNode::mk(kind, a, b, 0, 0, 0, None, None, false, [], false, false, [], 0);
-    t with { rev = [n, ..t.rev], count = Succ(t.count) }
+    t with { rev = [n, ..t.rev], count = 1 + t.count }
 }
 
 fn encode_args<Op>(kids: List<ℕ>, t: EEncoding<Op>, f: ℕ) → Option<EEncoding<Op>> {
@@ -106,7 +106,7 @@ fn egraph_problem<Op, R, D>(g: EGraph<Op, R>, h: UfEdge<D>, enc: EEncoding<Op>) 
                 None => None,
                 Some(b) => {
                     let apart := HGNeq::mk(a, b, None);
-                    let graph := CCGraph::mk(hg_rev(enc.rev), enc.ids, es, [apart], [], [], []);
+                    let graph := CCGraph::mk(HG::rev(enc.rev), enc.ids, es, [apart], [], [], []);
                     Some(EProblem::mk(graph, facts, h, apart))
                 },
             },
@@ -135,7 +135,7 @@ fn ecore_replay<R, D>(p: EProblem<R, D>, fs: List<UfEdge<R>>) → Option<Increme
     let g := p.graph;
     match encode_facts(fs, g.snap_to_cc) {
         None => None,
-        Some(es) => incremental(g with { eqs = es, neqs = [p.apart] }),
+        Some(es) => IncGrind::build(g with { eqs = es, neqs = [p.apart] }),
     }
 }
 

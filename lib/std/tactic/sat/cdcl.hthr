@@ -40,51 +40,6 @@ struct CDState<T, E> {
     jumps: ℕ,
 }
 
-fn cd_insert<T, E>(s: CDState<T, E>, c: List<ℕ>, e: CDEntry<E>) → CDState<T, E> {
-    s with { watch = watch_insert(s.watch, s.next, c), next = Succ(s.next), log = [e, ..s.log] }
-}
-
-fn set_watch<T, E>(s: CDState<T, E>, w: CDWatch) → CDState<T, E> { s with { watch = w } }
-
-// Duplicated literals would break the two-watch invariant. Derive a
-// separate deduplicated row with the original clause as its sole hint.
-fn cd_load<T, E>(cs: List<List<ℕ>>, i: ℕ, s: CDState<T, E>) → CDState<T, E> {
-    match cs generalizing (i, s) {
-        [] => s,
-        [c, ..t] with (ih) => {
-            let d := cd_unique(c, vacant<Bool>);
-            let next :=
-                choose(same(c.len(), d.len()), set_watch(s, watch_insert(s.watch, i, c)), cd_insert(s, d, CDAddition<E>(s.next, d, [i])));
-            ih(Succ(i), next)
-        },
-    }
-}
-
-fn cd_start<T, E>(cs: List<List<ℕ>>, data: T) → CDState<T, E> {
-    let frame := CDFrame::mk(data, vacant<Bool>, vacant<ℕ>, Nil<CDPoint>);
-    cd_load<T, E>(cs, 1, CDState::mk<T, E>(frame, [], 0, empty_watch(), Succ(cs.len()), [], 0))
-}
-
-fn cd_assign<T, E>(s: CDState<T, E>, th: CDTheory<T, E>, lit, reason: ℕ) → Option<CDState<T, E>> {
-    let f := s.now;
-    let i := lit_var(lit);
-    match f.values(i) {
-        Some(_) => None,
-        None => match th.assign(f.data, lit) {
-            None => None,
-            Some(data) => {
-                let a := make_true(lit, f.values);
-                let decision := same(reason, 0);
-                let depth := choose(decision, Succ(s.depth), s.depth);
-                let trail := [CDPoint::mk(lit, reason), ..choose(decision, Nil<CDPoint>, f.trail)];
-                let saved := choose(decision, [CDMark::mk(f, lit), ..s.saved], s.saved);
-                let now := CDFrame::mk(data, a, put(f.levels, i, depth), trail);
-                Some(CDState::mk(now, saved, depth, wake(s.watch, a, lit), s.next, s.log, s.jumps))
-            },
-        },
-    }
-}
-
 inductive CDResult<T, E> {
     CDContinue(state: CDState<T, E>),
     CDModel(state: CDState<T, E>),
@@ -93,22 +48,10 @@ inductive CDResult<T, E> {
     CDError,
 }
 
-fn cd_advance<T, E>(next: Option<CDState<T, E>>) → CDResult<T, E> {
+fn CDResult::advance<T, E>(next: Option<CDState<T, E>>) → CDResult<T, E> {
     match next {
         None => CDError,
         Some(t) => CDContinue(t),
-    }
-}
-
-// Roll back the theory and assignment together. Learned clauses and
-// watch moves survive, while pending notifications are now stale.
-fn cd_restore<T, E>(s: CDState<T, E>, level: ℕ) → Option<CDState<T, E>> {
-    match leb(Succ(level), s.depth) {
-        false => None,
-        true => match s.saved.drop(sub(s.depth, Succ(level))) {
-            [] => None,
-            [m, ..t] => Some(CDState::mk(m.before, t, level, with_pending(s.watch, []), s.next, s.log, Succ(s.jumps))),
-        },
     }
 }
 
@@ -122,99 +65,159 @@ fn singleton<A>(xs: List<A>) → Bool {
     }
 }
 
-fn assert_uip<T, E>(t: CDState<T, E>, th: CDTheory<T, E>, u: CDUip, source, l: ℕ) → CDResult<T, E> {
-    match same(l, u.lit) {
-        false => CDError,
-        true => match singleton(u.hints) {
-            true => cd_advance(cd_assign(t, th, l, source)),
-            false => {
-                let c := uip_clause(u);
-                let b := cd_insert(t, c, CDAddition<E>(t.next, c, u.hints));
-                cd_advance(cd_assign(b, th, l, t.next))
+namespace CDState {
+    fn insert<T, E>(s: CDState<T, E>, c: List<ℕ>, e: CDEntry<E>) → CDState<T, E> {
+        s with { watch = watch_insert(s.watch, s.next, c), next = 1 + s.next, log = [e, ..s.log] }
+    }
+
+    fn set_watch<T, E>(s: CDState<T, E>, w: CDWatch) → CDState<T, E> { s with { watch = w } }
+
+    // Duplicated literals would break the two-watch invariant. Derive a
+    // separate deduplicated row with the original clause as its sole hint.
+    fn load<T, E>(cs: List<List<ℕ>>, i: ℕ, s: CDState<T, E>) → CDState<T, E> {
+        match cs generalizing (i, s) {
+            [] => s,
+            [c, ..t] with (ih) => {
+                let d := cd_unique(c, vacant<Bool>);
+                let next :=
+                    choose(same(c.len(), d.len()), s.set_watch(watch_insert(s.watch, i, c)), s.insert(d, CDAddition<E>(s.next, d, [i])));
+                ih(1 + i, next)
             },
-        },
+        }
     }
-}
 
-fn cd_jump<T, E>(s: CDState<T, E>, th: CDTheory<T, E>, u: CDUip, source: ℕ) → CDResult<T, E> {
-    let c := uip_clause(u);
-    match hinted(c, s.now.values, None) {
-        HWrong => CDError,
-        HUnit(_) => CDError,
-        HConflict => match cd_restore(s, u.level) {
-            None => CDError,
-            Some(t) => match hinted(c, t.now.values, None) {
-                HUnit(l) => assert_uip(t, th, u, source, l),
-                HConflict => CDError,
-                HWrong => CDError,
-            },
-        },
+    fn start<T, E>(cs: List<List<ℕ>>, data: T) → CDState<T, E> {
+        let frame := CDFrame::mk(data, vacant<Bool>, vacant<ℕ>, ([]: List<CDPoint>));
+        load<T, E>(cs, 1, CDState::mk<T, E>(frame, [], 0, empty_watch(), 1 + cs.len(), [], 0))
     }
-}
 
-fn cd_analyze<T, E>(s: CDState<T, E>, th: CDTheory<T, E>, id: ℕ) → CDResult<T, E> {
-    let root: List<CDPoint> := match s.saved.last() {
-        None => [],
-        Some(m) => m.before.trail,
-    };
-    match cd_first_uip(s.watch, s.now.levels, s.depth, s.now.trail, root, id) {
-        CDBadCut => CDError,
-        CDEmpty(hs) => CDUnsat<T, E>([CDAddition<E>(s.next, [], hs), ..s.log]),
-        CDAsserting(u) => cd_jump(s, th, u, id),
-    }
-}
-
-fn cd_unset(ids: List<ℕ>, a: NatMap<Bool>) → Option<ℕ> {
-    match ids {
-        [] => None,
-        [i, ..t] with (ih) => match a(i) {
-            None => Some(i),
-            Some(_) => ih,
-        },
-    }
-}
-
-fn cd_step<T, E>(s: CDState<T, E>, th: CDTheory<T, E>, vars: List<ℕ>) → CDResult<T, E> {
-    match th.clash(s.now.data) {
-        CDReject => CDError,
-        CDLemma(c, e) => {
-            let ordered := cd_order(cd_unique(c, vacant<Bool>), s.now.levels);
-            cd_analyze(cd_insert(s, ordered, CDTheoryEntry(e)), th, s.next)
-        },
-        CDConsistent => match cd_notice(s.watch.pending, s.now.values) {
-            CDConflict(i) => cd_analyze(s, th, i),
-            CDPropagate(i, l, rest) => {
-                let t := set_watch(s, with_pending(s.watch, rest));
-                cd_advance(cd_assign(t, th, l, i))
-            },
-            CDQuiet => match cd_unset(vars, s.now.values) {
-                None => CDModel(s),
-                Some(i) => {
-                    let t := set_watch(s, with_pending(s.watch, []));
-                    cd_advance(cd_assign(t, th, i + i, 0))
+    fn assign<T, E>(s: CDState<T, E>, th: CDTheory<T, E>, lit, reason: ℕ) → Option<CDState<T, E>> {
+        let f := s.now;
+        let i := lit_var(lit);
+        match f.values(i) {
+            Some(_) => None,
+            None => match th.assign(f.data, lit) {
+                None => None,
+                Some(data) => {
+                    let a := make_true(lit, f.values);
+                    let decision := same(reason, 0);
+                    let depth := choose(decision, 1 + s.depth, s.depth);
+                    let trail := [CDPoint::mk(lit, reason), ..choose(decision, ([]: List<CDPoint>), f.trail)];
+                    let saved := choose(decision, [CDMark::mk(f, lit), ..s.saved], s.saved);
+                    let now := CDFrame::mk(data, a, put(f.levels, i, depth), trail);
+                    Some(CDState::mk(now, saved, depth, wake(s.watch, a, lit), s.next, s.log, s.jumps))
                 },
             },
-        },
+        }
     }
-}
 
-fn cd_run<T, E>(fuel: ℕ, s: CDState<T, E>, th: CDTheory<T, E>, vars: List<ℕ>) → CDResult<T, E> {
-    match fuel generalizing (s) {
-        0 => CDLimit(s),
-        k + 1 with (ih) => match cd_step(s, th, vars) {
-            CDContinue(t) => ih(t),
-            CDModel(t) => CDModel(t),
-            CDUnsat(log) => CDUnsat(log),
-            CDLimit(t) => CDLimit(t),
-            CDError => CDError,
-        },
+    // Roll back the theory and assignment together. Learned clauses and
+    // watch moves survive, while pending notifications are now stale.
+    fn restore<T, E>(s: CDState<T, E>, level: ℕ) → Option<CDState<T, E>> {
+        match leb(1 + level, s.depth) {
+            false => None,
+            true => match s.saved.drop(sub(s.depth, 1 + level)) {
+                [] => None,
+                [m, ..t] =>
+                    Some(CDState::mk(m.before, t, level, with_pending(s.watch, []), s.next, s.log, 1 + s.jumps)),
+            },
+        }
     }
+
+    fn assert_uip<T, E>(t: CDState<T, E>, th: CDTheory<T, E>, u: CDUip, source, l: ℕ) → CDResult<T, E> {
+        match same(l, u.lit) {
+            false => CDError,
+            true => match singleton(u.hints) {
+                true => CDResult::advance(t.assign(th, l, source)),
+                false => {
+                    let c := u.clause();
+                    let b := t.insert(c, CDAddition<E>(t.next, c, u.hints));
+                    CDResult::advance(b.assign(th, l, t.next))
+                },
+            },
+        }
+    }
+
+    fn jump<T, E>(s: CDState<T, E>, th: CDTheory<T, E>, u: CDUip, source: ℕ) → CDResult<T, E> {
+        let c := u.clause();
+        match hinted(c, s.now.values, None) {
+            HWrong => CDError,
+            HUnit(_) => CDError,
+            HConflict => match s.restore(u.level) {
+                None => CDError,
+                Some(t) => match hinted(c, t.now.values, None) {
+                    HUnit(l) => t.assert_uip(th, u, source, l),
+                    HConflict => CDError,
+                    HWrong => CDError,
+                },
+            },
+        }
+    }
+
+    fn analyze<T, E>(s: CDState<T, E>, th: CDTheory<T, E>, id: ℕ) → CDResult<T, E> {
+        let root: List<CDPoint> := match s.saved.last() {
+            None => [],
+            Some(m) => m.before.trail,
+        };
+        match CDUip::first_uip(s.watch, s.now.levels, s.depth, s.now.trail, root, id) {
+            CDBadCut => CDError,
+            CDEmpty(hs) => CDUnsat<T, E>([CDAddition<E>(s.next, [], hs), ..s.log]),
+            CDAsserting(u) => s.jump(th, u, id),
+        }
+    }
+
+    fn unset(ids: List<ℕ>, a: NatMap<Bool>) → Option<ℕ> {
+        match ids {
+            [] => None,
+            [i, ..t] with (ih) => match a(i) {
+                None => Some(i),
+                Some(_) => ih,
+            },
+        }
+    }
+
+    fn step<T, E>(s: CDState<T, E>, th: CDTheory<T, E>, vars: List<ℕ>) → CDResult<T, E> {
+        match th.clash(s.now.data) {
+            CDReject => CDError,
+            CDLemma(c, e) => {
+                let ordered := CDUip::order(cd_unique(c, vacant<Bool>), s.now.levels);
+                s.insert(ordered, CDTheoryEntry(e)).analyze(th, s.next)
+            },
+            CDConsistent => match cd_notice(s.watch.pending, s.now.values) {
+                CDConflict(i) => s.analyze(th, i),
+                CDPropagate(i, l, rest) => {
+                    let t := s.set_watch(with_pending(s.watch, rest));
+                    CDResult::advance(t.assign(th, l, i))
+                },
+                CDQuiet => match unset(vars, s.now.values) {
+                    None => CDModel(s),
+                    Some(i) => {
+                        let t := s.set_watch(with_pending(s.watch, []));
+                        CDResult::advance(t.assign(th, i + i, 0))
+                    },
+                },
+            },
+        }
+    }
+
+    fn run<T, E>(fuel: ℕ, s: CDState<T, E>, th: CDTheory<T, E>, vars: List<ℕ>) → CDResult<T, E> {
+        match fuel generalizing (s) {
+            0 => CDLimit(s),
+            k + 1 with (ih) => match s.step(th, vars) {
+                CDContinue(t) => ih(t),
+                CDModel(t) => CDModel(t),
+                CDUnsat(log) => CDUnsat(log),
+                CDLimit(t) => CDLimit(t),
+                CDError => CDError,
+            },
+        }
+    }
+
+    theorem exhausted<T, E>(s: CDState<T, E>, th: CDTheory<T, E>, vars: List<ℕ>): run(0, s, th, vars) = CDLimit(s) {
+        Refl()
+    }
+
+    theorem preserve_log<T, E>(s: CDState<T, E>, w: CDWatch): s.set_watch(w).log = s.log { Refl() }
+
+    theorem learn_id<T, E>(s: CDState<T, E>, c: List<ℕ>, e: CDEntry<E>): s.insert(c, e).next = 1 + s.next { Refl() }
 }
-
-theorem exhausted<T, E>(s: CDState<T, E>, th: CDTheory<T, E>, vars: List<ℕ>): cd_run(0, s, th, vars) = CDLimit(s) {
-    Refl()
-}
-
-theorem preserve_log<T, E>(s: CDState<T, E>, w: CDWatch): set_watch(s, w).log = s.log { Refl() }
-
-theorem learn_id<T, E>(s: CDState<T, E>, c: List<ℕ>, e: CDEntry<E>): cd_insert(s, c, e).next = Succ(s.next) { Refl() }

@@ -177,7 +177,7 @@ fn atom_index_of(xs: List<ℕ>, x: ℕ) → Option<ℕ> {
         [y, ..t] with (ih) => match same(y, x) {
             true => Some(0),
             false => match ih {
-                Some(i) => Some(Succ(i)),
+                Some(i) => Some(1 + i),
                 None => None,
             },
         },
@@ -187,23 +187,24 @@ fn atom_index_of(xs: List<ℕ>, x: ℕ) → Option<ℕ> {
 fn intern_at(t: AtomTable, s: SnapInfo, i: ℕ, index: Option<ℕ>) → Interned {
     match index {
         Some(k) => Interned::mk(t, k),
-        None => Interned::mk(AtomTable::mk(t.nodes ++ [i], t.handles ++ [handle_of(s, i)], Succ(t.count)), t.count),
+        None => Interned::mk(AtomTable::mk(t.nodes ++ [i], t.handles ++ [handle_of(s, i)], 1 + t.count), t.count),
     }
 }
 
 fn intern(t: AtomTable, s: SnapInfo, i: ℕ) → Interned { intern_at(t, s, i, atom_index_of(t.nodes, i)) }
 
 theorem index_head(i: ℕ, t: List<ℕ>): atom_index_of([i, ..t], i) = Some(0) {
-    J(
-        λ (b: Bool, e: true = b) => (match b {
+    cong(
+        λ (b: Bool) => match b {
             true => Some(0),
             false => match atom_index_of(t, i) {
-                Some(k) => Some(Succ(k)),
+                Some(k) => Some(1 + k),
                 None => None<ℕ>,
             },
-        }) = Some(0),
-        Refl(),
-        same_self(i).symm,
+        },
+        same(i, i),
+        true,
+        same_self(i),
     )
 }
 

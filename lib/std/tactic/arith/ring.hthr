@@ -754,7 +754,7 @@ namespace NatExpr {
 
     // `by ring` on ℕ. The two lists stand for the same atoms.
     theorem same_of_int(xs: List<ℕ>, a, b: NatExpr, h: a.int_value(xs) = b.int_value(xs)): a.value(xs) = b.value(xs) {
-        ofnat_inj(_, _, Eq::trans(value_to_int(a, xs), h.trans(value_to_int(b, xs))))
+        ofnat_inj(_, _, value_to_int(a, xs).symm.trans(h.trans(value_to_int(b, xs))))
     }
 
     theorem int_of_same(xs: List<ℕ>, a, b: NatExpr, h: a.value(xs) = b.value(xs)): a.int_value(xs) = b.int_value(xs) {
@@ -834,6 +834,6 @@ namespace NatExpr {
         h: d.value(xs) = e.value(xs),
     ): x = y {
         have back: a.expr.value(xs) = b.expr.value(xs) := { rw(ha, hb); h };
-        Eq::trans(a.means, back.trans(b.means))
+        a.means.symm.trans(back.trans(b.means))
     }
 }

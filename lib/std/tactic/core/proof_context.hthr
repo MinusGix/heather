@@ -46,7 +46,7 @@ struct TypedProof {
 
 fn prepare_proofs(es: List<Expr>) → Tac<List<TypedProof>> {
     match es {
-        [] => Pure(Nil<TypedProof>),
+        [] => Pure([]),
         [e, ..t] with (ih) => Ask<List<TypedProof>>(Infer(e), λ (o: Option<ℕ>) => match o {
             None => fail<List<TypedProof>>(InvalidProof),
             Some(ty) => bind(ih, λ (more: List<TypedProof>) => Pure([TypedProof::mk(e, ty), ..more])),
@@ -87,7 +87,7 @@ fn within_requests<A>(n: ℕ, t: Tac<A>) → Tac<A> {
 
 fn collect_facts<A, B>(xs: List<A>, inspect: A → Tac<List<B>>) → Tac<List<B>> {
     match xs {
-        [] => Pure(Nil<B>),
+        [] => Pure([]),
         [x, ..t] with (ih) =>
             bind(inspect(x), λ (here: List<B>) => bind(ih, λ (more: List<B>) => Pure(here ++ more))),
     }

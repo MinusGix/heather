@@ -1,24 +1,27 @@
 import self::cdcl;
 
-fn cd_boolean() → CDTheory<Bool, Bool> {
-    CDTheory::mk<Bool, Bool>(λ (b: Bool, l: ℕ) => Some(b), λ (b: Bool) => CDConsistent<Bool>)
-}
+namespace CDCL {
+    fn boolean() → CDTheory<Bool, Bool> {
+        CDTheory::mk<Bool, Bool>(λ (b: Bool, l: ℕ) => Some(b), λ (b: Bool) => CDConsistent<Bool>)
+    }
 
-fn cd_valuation(s: CDState<Bool, Bool>, i: ℕ) → Bool { s.now.values(i).unwrap_or(false) }
-
-// The caller supplies the variable count. Validate even if it was too small.
-fn cd_validate_model(cs: List<List<ℕ>>, r: CDResult<Bool, Bool>) → CDResult<Bool, Bool> {
-    match r {
-        CDModel(s) => choose(all_true(cs, cd_valuation(s)), r, CDError<Bool, Bool>),
-        CDContinue(_) => r,
-        CDLimit(_) => r,
-        CDUnsat(_) => r,
-        CDError => r,
+    // The caller supplies the variable count. Validate even if it was too small.
+    fn validate_model(cs: List<List<ℕ>>, r: CDResult<Bool, Bool>) → CDResult<Bool, Bool> {
+        match r {
+            CDModel(s) => choose(all_true(cs, λ (i: ℕ) => s.now.values(i).unwrap_or(false)), r, CDError<Bool, Bool>),
+            CDContinue(_) => r,
+            CDLimit(_) => r,
+            CDUnsat(_) => r,
+            CDError => r,
+        }
     }
 }
 
+// Public entry points referenced by name by the live CDCL tactic bridge.
+fn cd_valuation(s: CDState<Bool, Bool>, i: ℕ) → Bool { s.now.values(i).unwrap_or(false) }
+
 fn cd_search(cs: List<List<ℕ>>, vars, fuel: ℕ) → CDResult<Bool, Bool> {
-    cd_validate_model(cs, cd_run(fuel, cd_start<Bool, Bool>(cs, false), cd_boolean(), count_from(0, vars)))
+    CDCL::validate_model(cs, CDState::run(fuel, CDState::start<Bool, Bool>(cs, false), CDCL::boolean(), count_from(0, vars)))
 }
 
 // Reverse the learned log into checker order. A theory entry cannot be

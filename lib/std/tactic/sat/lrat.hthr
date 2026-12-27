@@ -247,8 +247,10 @@ theorem unset_sound(
     match h {
         HUnit(k) => λ (ok: either(lit_true(l, v), b)) => Refl(),
         HWrong => λ (ok: either(lit_true(l, v), b)) => Refl(),
-        HConflict =>
-            λ (ok: either(lit_true(l, v), b)) => force_true(lit_true(l, v), λ (no: lit_true(l, v) = false) => impossible(tail(J(λ (x: Bool, e: lit_true(l, v) = x) => either(x, b), ok, no)))),
+        HConflict => λ (ok: either(lit_true(l, v), b)) => force_true(lit_true(l, v), λ (no: lit_true(l, v) = false) => {
+            rw(no) in ok;
+            impossible(tail(ok))
+        }),
     }
 }
 
@@ -267,8 +269,7 @@ theorem hint_head_sound(l: ℕ, o: Option<Bool>, h: Hinted, v: ℕ → Bool, b: 
 {
     match o {
         None => λ (ag: Unit) => unset_sound(l, h, v, b, tail),
-        Some(x) =>
-            λ (ag: v(lit_var(l)) = x) => J(λ (y: Bool, e: v(lit_var(l)) = y) => either(lit_true(l, v), b) → explains(choose(xor(y, lit_negative(l)), HWrong, h), v), assigned_sound(lit_true(l, v), b, h, v, tail), ag),
+        Some(x) => λ (ag: v(lit_var(l)) = x) => { rw(-ag); assigned_sound(lit_true(l, v), b, h, v, tail) },
     }
 }
 
@@ -283,14 +284,14 @@ theorem classify_sound(
     }
 }
 
-fn Rejects(next: NatMap<Bool> → Bool, v: ℕ → Bool) → Sort { (a: NatMap<Bool>) → Agrees(a, v) → next(a) → Empty }
+fn Rejects(next: NatMap<Bool> → Bool, v: ℕ → Bool) → Sort { (a: NatMap<Bool>) → Agrees(a, v) → next(a) → False }
 
 theorem propagate_sound(
     h: Hinted, a: NatMap<Bool>, v: ℕ → Bool,
     ag: Agrees(a, v),
     next: NatMap<Bool> → Bool,
     ih: Rejects(next, v),
-): explains(h, v) → propagate(h, a, next) → Empty {
+): explains(h, v) → propagate(h, a, next) → False {
     match h {
         HWrong => λ (e: true = true, bad: false = true) => impossible(bad),
         HConflict => λ (bad: false = true, ok: true = true) => impossible(bad),
@@ -303,7 +304,7 @@ theorem read_hint_sound(
     ag: Agrees(a, v),
     next: NatMap<Bool> → Bool,
     ih: Rejects(next, v),
-): Valid(row_ok(v), i, o) → read_hint(o, a, next) → Empty {
+): Valid(row_ok(v), i, o) → read_hint(o, a, next) → False {
     match o {
         None => λ (u: Unit, bad: false = true) => impossible(bad),
         Some(c) =>
@@ -315,7 +316,7 @@ theorem rup_sound(
     f: NatMap<List<ℕ>>, v: ℕ → Bool,
     hf: Holds(f, v),
     hints: List<ℕ>, a: NatMap<Bool>,
-): Agrees(a, v) → rup(f, a, hints) → Empty {
+): Agrees(a, v) → rup(f, a, hints) → False {
     match hints generalizing (a) {
         [] => λ (ag: Agrees(a, v), bad: false = true) => impossible(bad),
         [i, ..t] with (ih) =>
@@ -339,7 +340,7 @@ theorem finish_sound(c: List<ℕ>, v: ℕ → Bool, b: Bool): clause_true(c, v) 
     }
 }
 
-theorem check_sound(f: NatMap<List<ℕ>>, v: ℕ → Bool, steps: List<Step>): Holds(f, v) → check(f, steps) → Empty {
+theorem check_sound(f: NatMap<List<ℕ>>, v: ℕ → Bool, steps: List<Step>): Holds(f, v) → check(f, steps) → False {
     match steps generalizing (f) {
         [] => λ (hf: Holds(f, v), bad: false = true) => impossible(bad),
         [s, ..t] with (ih) => λ (hf: Holds(f, v), ok: check(f, [s, ..t])) => {
@@ -357,7 +358,7 @@ theorem holds_formula_from(cs: List<List<ℕ>>, v: ℕ → Bool, k: ℕ, f: NatM
     match cs generalizing (k, f) {
         [] => λ (hf: Holds(f, v), ok: true = true) => hf,
         [c, ..t] with (ih) =>
-            λ (hf: Holds(f, v), ok: all_true([c, ..t], v)) => ih(Succ(k), put(f, k, c), holds_set(f, v, hf, k, c, both_left(clause_true(c, v), all_true(t, v), ok)), both_right(clause_true(c, v), all_true(t, v), ok)),
+            λ (hf: Holds(f, v), ok: all_true([c, ..t], v)) => ih(1 + k, put(f, k, c), holds_set(f, v, hf, k, c, both_left(clause_true(c, v), all_true(t, v), ok)), both_right(clause_true(c, v), all_true(t, v), ok)),
     }
 }
 
@@ -399,7 +400,7 @@ theorem adds_sound(f: NatMap<List<ℕ>>, v: ℕ → Bool, steps: List<Step>):
 
 fn cert_append(cs, ds: List<List<ℕ>>) → List<List<ℕ>> { cs ++ ds }
 
-fn Reaches(f: NatMap<List<ℕ>>, cs: List<List<ℕ>>) → Sort { (v: ℕ → Bool) → Holds(f, v) → all_true(cs, v) → Empty }
+fn Reaches(f: NatMap<List<ℕ>>, cs: List<List<ℕ>>) → Sort { (v: ℕ → Bool) → Holds(f, v) → all_true(cs, v) → False }
 
 theorem both_assoc(a, b, c: Bool): both(a, both(b, c)) = both(both(a, b), c) {
     match a {
@@ -436,7 +437,9 @@ theorem reaches_build(
         let y := all_true(rest, v);
         let z := all_true(cert_append(chunk, rest), v);
         let ok := all_true_append(chunk, rest, v).symm.trans(all);
-        r(v, J(λ (m: NatMap<List<ℕ>>, e: formula_from(chunk, k, f) = m) => Holds(m, v), holds_formula_from(chunk, v, k, f, hf, both_left(x, y, ok)), built), both_right(x, y, ok))
+        have hg: Holds(formula_from(chunk, k, f), v) := holds_formula_from(chunk, v, k, f, hf, both_left(x, y, ok));
+        rw(built) in hg;
+        r(v, hg, both_right(x, y, ok))
     }
 }
 
@@ -470,8 +473,9 @@ theorem reaches_piece(
     let b := cert_join(chunks, []);
     let c := cert_append(cs.take(n), d);
     let split := cong(λ (l: List<List<ℕ>>) => cert_append(l, d), cs.take(n), b, took);
-    let whole := cert_join_append(chunks, d).trans(Eq::trans(split, take_append_drop(cs, n)));
-    J(λ (l: List<List<ℕ>>, e: a = l) => Reaches(f, l), r, whole)
+    let whole := cert_join_append(chunks, d).trans(split.symm.trans(take_append_drop(cs, n)));
+    rw(-whole);
+    r
 }
 
 theorem reaches_drop(
@@ -482,7 +486,7 @@ theorem reaches_drop(
         let x := all_true(chunk, v);
         let y := all_true(rest, v);
         let z := all_true(cert_append(chunk, rest), v);
-        r(v, hf, both_right(x, y, Eq::trans(all_true_append(chunk, rest, v), all)))
+        r(v, hf, both_right(x, y, all_true_append(chunk, rest, v).symm.trans(all)))
     }
 }
 
@@ -500,7 +504,8 @@ theorem reaches_add_at(
     eq: add_all(f, steps) = g,
     r: Reaches(g, cs),
 ): Reaches(f, cs) {
-    reaches_add(f, steps, cs, ok, J(λ (m: NatMap<List<ℕ>>, e: g = m) => Reaches(m, cs), r, eq.symm))
+    rw(-eq) in r;
+    reaches_add(f, steps, cs, ok, r)
 }
 
 fn keep_one(o: Option<List<ℕ>>, k: ℕ, acc: NatMap<List<ℕ>>) → NatMap<List<ℕ>> {
@@ -545,7 +550,12 @@ theorem reaches_trim(
     eq: keep(f, keys, vacant<List<ℕ>>) = g,
     r: Reaches(g, cs),
 ): Reaches(f, cs) {
-    λ (v: ℕ → Bool, hf: Holds(f, v), all: all_true(cs, v)) => r(v, J(λ (m: NatMap<List<ℕ>>, e: keep(f, keys, vacant<List<ℕ>>) = m) => Holds(m, v), holds_keep(f, v, hf, keys, vacant<List<ℕ>>, holds_empty(v)), eq), all)
+    λ (v: ℕ → Bool, hf: Holds(f, v), all: all_true(cs, v)) => {
+        have hg: Holds(keep(f, keys, vacant<List<ℕ>>), v) :=
+            holds_keep(f, v, hf, keys, vacant<List<ℕ>>, holds_empty(v));
+        rw(eq) in hg;
+        r(v, hg, all)
+    }
 }
 
 theorem reaches_keep(
@@ -631,11 +641,14 @@ theorem under_agrees(
     t: Bool,
     got: lit_under(l, a) = Some(t),
 ): lit_true(l, v) = t {
-    J(λ (o: Option<Bool>, e: lit_under(l, a) = o) => Valid(λ (i: ℕ, b: Bool) => lit_true(l, v) = b, 0, o), under_valid(l, v, a(lit_var(l)), ag(lit_var(l))), got)
+    have hv: Valid(λ (i: ℕ, b: Bool) => lit_true(l, v) = b, 0, lit_under(l, a)) :=
+        under_valid(l, v, a(lit_var(l)), ag(lit_var(l)));
+    rw(got) in hv;
+    hv
 }
 
 theorem or_drop_false_head(x, y, z: Bool, hx: x = false): either(either(x, y), z) → either(y, z) {
-    λ (t: either(either(x, y), z)) => J(λ (u: Bool, e: x = u) => either(either(u, y), z), t, hx)
+    λ (t: either(either(x, y), z)) => { rw(hx) in t; t }
 }
 
 theorem or_rotate(x, y: Bool): either(either(x, y), false) → either(y, x) {
@@ -667,15 +680,19 @@ theorem unset_no_conflict(k: ℕ, h: Hinted): conflict_bit(add_unset(k, h)) = fa
     }
 }
 
-theorem hinted_found_not_conflict(d: List<ℕ>, a: NatMap<Bool>, k: ℕ): hinted(d, a, Some(k)) = HConflict → Empty {
-    λ (bad: hinted(d, a, Some(k)) = HConflict) => impossible(Eq::trans(unset_no_conflict(k, classify(d, a)), cong(conflict_bit, hinted(d, a, Some(k)), HConflict, bad)))
+theorem hinted_found_not_conflict(d: List<ℕ>, a: NatMap<Bool>, k: ℕ): hinted(d, a, Some(k)) = HConflict → False {
+    λ (bad: hinted(d, a, Some(k)) = HConflict) => impossible(unset_no_conflict(k, classify(d, a)).symm.trans(cong(conflict_bit, hinted(d, a, Some(k)), HConflict, bad)))
 }
 
 theorem hinted_conflict_sound(
     d: List<ℕ>, a: NatMap<Bool>, v: ℕ → Bool,
     ag: Agrees(a, v),
 ): hinted(d, a, None) = HConflict → clause_true(d, v) = false {
-    λ (eq: hinted(d, a, None) = HConflict) => force_false(clause_true(d, v), λ (yes: clause_true(d, v)) => impossible(J(λ (h: Hinted, e: classify(d, a) = h) => explains(h, v), classify_sound(d, a, v, ag, yes), eq)))
+    λ (eq: hinted(d, a, None) = HConflict) => force_false(clause_true(d, v), λ (yes: clause_true(d, v)) => {
+        have hs: explains(hinted(d, a, None), v) := classify_sound(d, a, v, ag, yes);
+        rw(eq) in hs;
+        impossible(hs)
+    })
 }
 
 theorem extend_explains(
@@ -683,8 +700,7 @@ theorem extend_explains(
     tail: b = true → explains(h, v),
 ): either(b, lit_true(k, v)) → explains(add_unset(k, h), v) {
     match b {
-        false =>
-            λ (t: lit_true(k, v)) => unset_sound(k, h, v, false, tail, J(λ (x: Bool, e: true = x) => either(x, false), Refl(), t.symm)),
+        false => λ (t: lit_true(k, v)) => unset_sound(k, h, v, false, tail, { rw(t); Refl() }),
         true => λ (t: true = true) => unset_sound(k, h, v, true, tail, or_rotate(true, lit_true(k, v), Refl())),
     }
 }
@@ -693,8 +709,10 @@ theorem hinted_explains(d: List<ℕ>, a: NatMap<Bool>, v: ℕ → Bool, ag: Agre
     either(clause_true(d, v), found_true(found, v)) → explains(hinted(d, a, found), v)
 {
     match found {
-        None =>
-            λ (ok: either(clause_true(d, v), false)) => classify_sound(d, a, v, ag, force_true(clause_true(d, v), λ (no: clause_true(d, v) = false) => impossible(J(λ (b: Bool, e: clause_true(d, v) = b) => either(b, false), ok, no)))),
+        None => λ (ok: either(clause_true(d, v), false)) => classify_sound(d, a, v, ag, force_true(clause_true(d, v), λ (no: clause_true(d, v) = false) => {
+            rw(no) in ok;
+            impossible(ok)
+        })),
         Some(k) => extend_explains(k, classify(d, a), v, clause_true(d, v), classify_sound(d, a, v, ag)),
     }
 }
@@ -702,5 +720,9 @@ theorem hinted_explains(d: List<ℕ>, a: NatMap<Bool>, v: ℕ → Bool, ag: Agre
 theorem hinted_unit_sound(d: List<ℕ>, a: NatMap<Bool>, v: ℕ → Bool, ag: Agrees(a, v), found: Option<ℕ>, l: ℕ):
     hinted(d, a, found) = HUnit(l) → either(clause_true(d, v), found_true(found, v)) → lit_true(l, v)
 {
-    λ (eq: hinted(d, a, found) = HUnit(l), ok: either(clause_true(d, v), found_true(found, v))) => J(λ (h: Hinted, e: hinted(d, a, found) = h) => explains(h, v), hinted_explains(d, a, v, ag, found, ok), eq)
+    λ (eq: hinted(d, a, found) = HUnit(l), ok: either(clause_true(d, v), found_true(found, v))) => {
+        have he: explains(hinted(d, a, found), v) := hinted_explains(d, a, v, ag, found, ok);
+        rw(eq) in he;
+        he
+    }
 }
