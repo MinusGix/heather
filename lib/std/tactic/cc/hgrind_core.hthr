@@ -258,21 +258,21 @@ fn intern_ctor_ty(b: CCBuild, ty_gid: ℕ) → ℕ × CCBuild {
         Some(idx) => (Succ(idx), b),
         None => {
             let idx := b.ctor_tys.len();
-            (Succ(idx), b with { ctor_tys = engine_append(b.ctor_tys, [ty_gid]) })
+            (Succ(idx), b with { ctor_tys = b.ctor_tys ++ [ty_gid] })
         },
     }
 }
 
 fn snap_cc_at(snap_to_cc_rev: List<ℕ>, total_done, sn: ℕ) → ℕ {
     // `snap_to_cc_rev` has length `total_done`, stored newest-first (`total_done - 1` at head).
-    match snap_to_cc_rev.get(minus(total_done, Succ(sn))) {
+    match snap_to_cc_rev.get(sub(total_done, Succ(sn))) {
         Some(cid) => cid,
         None => 0,
     }
 }
 
 fn cc_node_expr_rev(nodes_rev: List<HGNode>, count, cid: ℕ) → Option<ℕ> {
-    match nodes_rev.get(minus(count, Succ(cid))) {
+    match nodes_rev.get(sub(count, Succ(cid))) {
         Some(n) => n.expr,
         None => None,
     }
@@ -509,17 +509,17 @@ theorem hg_bool_match_true<A>(c: Bool, t, e, r: A, h: c = true, p: t = r): choos
 
 theorem hg_bool_match_false<A>(c: Bool, t, e, r: A, h: c = false, p: e = r): choose(c, t, e) = r { by rw(h, p) }
 
-theorem hg_bool_dec(b: Bool): Choice<(b = true), (b = false)> {
+theorem hg_bool_dec(b: Bool): (b = true) ∨ (b = false) {
     match b {
-        true => Left<(true = true), (true = false)>(Refl()),
-        false => Right<(false = true), (false = false)>(Refl()),
+        true => Inl<(true = true), (true = false)>(Refl()),
+        false => Inr<(false = true), (false = false)>(Refl()),
     }
 }
 
-theorem hg_nat_eq_dec(a, b: ℕ): Choice<(a = b), (a = b → Empty)> {
+theorem hg_nat_eq_dec(a, b: ℕ): (a = b) ∨ (a = b → Empty) {
     match hg_bool_dec(same(a, b)) {
-        Left(h) => Left(same_sound(a, b, h)),
-        Right(h) => Right(λ (p: a = b) => impossible(Eq::trans(h, hg_same_true(a, b, p)))),
+        Inl(h) => Inl(same_sound(a, b, h)),
+        Inr(h) => Inr(λ (p: a = b) => impossible(Eq::trans(h, hg_same_true(a, b, p)))),
     }
 }
 
@@ -724,7 +724,7 @@ fn norm_hidden_snap(s: ℕ → EngineSHead, has_args: Bool, hid: List<ℕ>) → 
 }
 
 fn norm_hidden_rev_elem(nodes_rev: List<EngineSNode>, total_len, idx: ℕ) → ℕ {
-    match nodes_rev.get(minus(minus(total_len, 1), idx)) {
+    match nodes_rev.get(sub(sub(total_len, 1), idx)) {
         Some(sn) => norm_hidden_elem(sn.head),
         None => 0,
     }
@@ -751,7 +751,7 @@ fn find_snap_by_hid(nodes: List<EngineSNode>, hid, idx: ℕ) → Option<ℕ> {
 }
 
 fn lookup_remap(rm_rev: List<ℕ>, len_rm, idx: ℕ) → ℕ {
-    match rm_rev.get(minus(minus(len_rm, 1), idx)) {
+    match rm_rev.get(sub(sub(len_rm, 1), idx)) {
         Some(v) => v,
         None => 0,
     }
@@ -777,7 +777,7 @@ fn find_snap_by_hid_rev(nodes_rev: List<EngineSNode>, hid, rev_idx: ℕ) → Opt
         [] => None,
         [sn, ..rest] with (ih) => match same(sn.handle, hid) {
             true => Some(rev_idx),
-            false => ih(minus(rev_idx, 1)),
+            false => ih(sub(rev_idx, 1)),
         },
     }
 }
@@ -824,12 +824,12 @@ fn find_snap_structural_scan(
     match scan generalizing (rev_idx) {
         [] => None,
         [sn, ..rest] with (ih) => match both(shead_struct_eq(sn.head, hd), nat_list_eq(sn.args, args)) {
-            false => ih(minus(rev_idx, 1)),
+            false => ih(sub(rev_idx, 1)),
             true => match nat_list_eq(sn.hidden, hid) {
                 true => Some(rev_idx),
                 false => match both(has_args, nat_list_eq(norm_hidden_rev(all_rev, total_len, true, sn.hidden), norm_hid)) {
                     true => Some(rev_idx),
-                    false => ih(minus(rev_idx, 1)),
+                    false => ih(sub(rev_idx, 1)),
                 },
             },
         },
@@ -878,7 +878,7 @@ fn merge_snap_go(new_nodes: List<EngineSNode>, acc: MergeAcc) → MergeAcc {
     }
 }
 
-fn drop_snode_prefix(n: ℕ, xs: List<EngineSNode>) → List<EngineSNode> { engine_drop(xs, n) }
+fn drop_snode_prefix(n: ℕ, xs: List<EngineSNode>) → List<EngineSNode> { xs.drop(n) }
 
 // Squash elimination is restricted to contradiction.
 theorem hg_unsquash_false<A>(q: Squash(A), k: A → Empty): Empty {
@@ -911,7 +911,7 @@ fn hg_op_name_digits(fuel, n: ℕ, acc: List<ℕ>) → List<ℕ> {
         0 => acc,
         f + 1 with (ih) => {
             let qr := engine_divmod(n, 10);
-            let next := engine_append(hg_op_digit_str(qr.snd), acc);
+            let next := hg_op_digit_str(qr.snd) ++ acc;
             match qr.fst {
                 0 => next,
                 _ + 1 => ih(qr.fst, next),
@@ -1343,12 +1343,12 @@ fn hg_whnf_non_order(
             EngineSGlobal(g, name) => {
                 let sn := hg_short_suffix(name);
                 match str_in_list([[78, 111, 116], [78, 101, 113]], sn) {
-                    true => unwrap(whnf(h), h),
+                    true => whnf(h).unwrap_or(h),
                     false => match known(sn) {
                         true => h,
                         false => match spelling(h) {
                             None => h,
-                            Some(w) => unwrap(hg_as_type(HandleRef(w), asType), h),
+                            Some(w) => hg_as_type(HandleRef(w), asType).unwrap_or(h),
                         },
                     },
                 }
@@ -1550,9 +1550,9 @@ fn ensure_cut_ctx<K>(
         None => ctx,
         Some(n) => {
             let a := choose(n.eqBit, [176, 177, 180, 181], []);
-            let b := choose(n.ltBit, engine_append([178, 179], a), a);
-            let c := choose(n.leBit, engine_append([158, 159], b), b);
-            let cache := lookup(n.cache, engine_append([6, 7, 11, 12, 18, 75, 82, 135], c));
+            let b := choose(n.ltBit, [178, 179] ++ a, a);
+            let c := choose(n.leBit, [158, 159] ++ b, b);
+            let cache := lookup(n.cache, [6, 7, 11, 12, 18, 75, 82, 135] ++ c);
             let bv := either(n.bvTy, either(n.unsignedTy, n.toNat));
             CutCtx::mk(cache, load(cache, bv), true, ctx.omega_cert, ctx.omega_facts)
         },
@@ -1636,7 +1636,7 @@ fn append_op_nodes_go(
             Some(p) => {
                 let i := s.len();
                 let n := EngineSNode::mk(it.orig_h, SField(it.op_name), p.fst, []);
-                let all := engine_append(s, [n]);
+                let all := s ++ [n];
                 let start :=
                     CCBuild::mk(hg_rev(g.nodes), g.nodes.len(), hg_rev(g.snap_to_cc), g.heads, g.apps, g.ctor_tys);
                 let b := build_one_snap_node_gen(host, all, start, i, n, gen);
@@ -1685,13 +1685,13 @@ theorem plusNext(i, j: ℕ): plus(i, Succ(j)) = Succ(plus(i, j)) {
     }
 }
 
-theorem hg_sub_add_cancel_of_nle_succ(s, b: ℕ): (leb(Succ(s), b) → Empty) → plus(minus(s, b), b) = s {
+theorem hg_sub_add_cancel_of_nle_succ(s, b: ℕ): (leb(Succ(s), b) → Empty) → plus(sub(s, b), b) = s {
     match b generalizing (s) {
         0 => λ (h: false = true → Empty) => engine_plus_zero(s),
         j + 1 with (ih) => match s {
             0 => λ (h: true = true → Empty) => hg_false_elim(h(Refl())),
             i + 1 => λ (h: leb(Succ(i), j) → Empty) => {
-                let d := minus(i, j);
+                let d := sub(i, j);
                 plusNext(d, j).trans(cong(λ (x: ℕ) => Succ(x), plus(d, j), i, ih(i, h)))
             },
         },
@@ -1836,7 +1836,7 @@ fn replay_cong_spine_args(
     eq: HGExpr → HGExpr → Bool,
 ) → Option<HGExpr> {
     match us generalizing (vs, f, p) {
-        [] => Some(unwrap(p, mk_hg_refl(r, f))),
+        [] => Some(p.unwrap_or(mk_hg_refl(r, f))),
         [a, ..t] with (ih) => match vs {
             [] => None,
             [b, ..w] => match eq(HandleRef(a), HandleRef(b)) {
@@ -1866,7 +1866,7 @@ fn replay_ctor_args(
     p: Option<HGExpr>,
 ) → Option<HGExpr> {
     match xs generalizing (ys, f, p) {
-        [] => Some(unwrap(p, mk_hg_refl(r, f))),
+        [] => Some(p.unwrap_or(mk_hg_refl(r, f))),
         [a, ..t] with (ih) => match ys {
             [] => None,
             [b, ..w] => {
@@ -1901,7 +1901,7 @@ fn replay_ctor_cong(
                 None => None,
                 Some(ty) => match ctors(ty) {
                     None => None,
-                    Some(cs) => match unwrap(cs.get(tag), None) {
+                    Some(cs) => match cs.get(tag).unwrap_or(None) {
                         None => None,
                         Some(k) => replay_ctor_args(r, s, g, step, a.args, b.args, HandleRef(k), None),
                     },
@@ -1956,7 +1956,7 @@ fn scanOneOp(h: OpHost, n: EngineSNode, i: ℕ, b: ScanOps) → ScanOps {
         Some(sp) => match sp.args {
             [] => skip,
             [_, .._] => {
-                let args := engine_append(hg_rev(sp.args), b.args);
+                let args := hg_rev(sp.args) ++ b.args;
                 match identify_applied_field(h, sp) {
                     Some(name) =>
                         ScanOps::mk(seen, b.heads, [OpAppItem::mk(i, n.handle, name, sp.args), ..b.items], args, b.unresolved),
@@ -2001,7 +2001,7 @@ fn mergeUnexpanded(
                     false => g,
                     true => {
                         let es := merge_opaque_all_go(host, r, s, g, ops, gs, [], eq);
-                        g with { eqs = engine_append(es, g.eqs) }
+                        g with { eqs = es ++ g.eqs }
                     },
                 }
             },
@@ -2030,7 +2030,7 @@ fn expand_opaque_spines(
                     None => finish(state.s, state.g),
                     Some(fresh) => {
                         let m := merge_snapshot_into(host, state.s, state.g, fresh.fst, gen);
-                        let roots := fresh.snd.map(λ (i: ℕ) => unwrap(m.idx_map.get(i), 0));
+                        let roots := fresh.snd.map(λ (i: ℕ) => m.idx_map.get(i).unwrap_or(0));
                         let ap := append_op_nodes_go(host, r, b.items, roots, m.s, m.g, gen);
                         ih(finish(ap.fst, ap.snd))
                     },
@@ -2134,7 +2134,7 @@ fn collect_local_facts(
             None => ih(b),
             Some(n) => {
                 let x := host.local(l.fst);
-                let cc := λ (i: ℕ) => unwrap(ids.get(i), 0);
+                let cc := λ (i: ℕ) => ids.get(i).unwrap_or(0);
                 let contradiction := match n.head {
                     EngineSGlobal(j, _) => sameGlobal(Some(j), r.false_ty),
                     _ => false,

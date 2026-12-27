@@ -35,7 +35,7 @@ struct CDWatch {
 
 fn empty_watch() → CDWatch { CDWatch::mk(vacant<CDRow>, vacant<List<ℕ>>, [], 0, 0) }
 
-fn bucket(w: CDWatch, l: ℕ) → List<ℕ> { unwrap(w.buckets(l), []) }
+fn bucket(w: CDWatch, l: ℕ) → List<ℕ> { w.buckets(l).unwrap_or([]) }
 
 fn tactic_attach(w: CDWatch, l, id: ℕ) → CDWatch {
     let bs := put(w.buckets, l, [id, ..bucket(w, l)]);
@@ -67,7 +67,7 @@ fn visit(w: CDWatch, a: NatMap<Bool>, dead, id: ℕ) → CDWatch {
         None => w,
         Some(r) => {
             let other := choose(same(r.left, dead), r.right, r.left);
-            match unwrap(lit_under(other, a), false) {
+            match lit_under(other, a).unwrap_or(false) {
                 true => tactic_attach(w, dead, id),
                 false => match replacement(r, other, a) {
                     None => queue(tactic_attach(w, dead, id), id, Some(other)),

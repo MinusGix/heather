@@ -92,7 +92,7 @@ fn wlog_by(host: WlogHost, g: GoalInfo, shape: WlogShape, points, cases, over: L
                 Some(p) => match host.lemma(first, shape) {
                     None => None,
                     Some(k) =>
-                        Some(wlog_applied(App(Global(k), Hd(p)), tactic_append(cases, tactic_append(points, over)))),
+                        Some(wlog_applied(App(Global(k), Hd(p)), cases ++ points ++ over)),
                 },
             },
         },

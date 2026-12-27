@@ -9,7 +9,6 @@
 import std::cost::run;
 import std::cost::union_find;
 import std::data::uf::union_find;
-import std::tactic::core::support;
 import std::tactic::ground;
 
 namespace UnionFind {

@@ -40,7 +40,6 @@ import std::num::facts;
 import std::data::list::list;
 import std::data::list::facts;
 import std::data::uf::union_find;
-import std::tactic::core::support;
 import std::tactic::ground;
 
 namespace UnionFind {

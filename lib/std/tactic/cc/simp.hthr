@@ -1,4 +1,5 @@
 import self::simp_laws;
+import std::tactic::core::support;
 
 // Snapshot handles, global IDs and interned names occupy separate host tables.
 struct SimpType {
@@ -114,7 +115,7 @@ fn simp_below(h: Host, i: ℕ, v: EngineHead) → List<ℕ> {
         },
         HMatch(s) => match h.arms(i) {
             None => [s],
-            Some(a) => [s, ..engine_append(a.args, a.bodies)],
+            Some(a) => [s, ..a.args ++ a.bodies],
         },
         HEq(_, _) => [],
         EngineHGlobal(_, _, _) => [],
@@ -133,9 +134,9 @@ fn simp_types(h: Host, fuel: ℕ, todo: List<ℕ>, seen: List<SimpType>) → Lis
             [i, ..rest] => {
                 let v := h.view(i);
                 let below := simp_below(h, i, v);
-                let front := engine_append(simp_children(v), engine_append(below, rest));
+                let front := simp_children(v) ++ below ++ rest;
                 let next := match v {
-                    HMatch(_) => engine_append(rest, below),
+                    HMatch(_) => rest ++ below,
                     HEq(_, _) => front,
                     EngineHGlobal(_, _, _) => front,
                     HLocal(_) => front,
@@ -188,7 +189,7 @@ fn simp_named(sets: List<SimpSet>) → List<SimpChoice> { sets.map(λ (s: SimpSe
 
 fn prepend_laws(xs: List<ℕ>, tailReply: EngineReply<List<ℕ>>) → EngineReply<List<ℕ>> {
     match tailReply {
-        EngineAccepted(ys) => EngineAccepted(engine_append(xs, ys)),
+        EngineAccepted(ys) => EngineAccepted(xs ++ ys),
         EngineRefused(w, ns) => EngineRefused(w, ns),
         Unresolved(s, l, w) => Unresolved(s, l, w),
     }
@@ -244,12 +245,12 @@ fn simp_with(
     entries: List<SimpSet>,
 ) → EngineReply<ℕ> {
     let picked := choose(defaults, simp_pick(h, entries, simp_types(h, 256, [target], [])), []);
-    let chosen := engine_append(simp_named(sets), picked);
+    let chosen := simp_named(sets) ++ picked;
     let notes := match chosen {
         [] => [NoDefaults(defaults)],
         [_, .._] => simp_notes(chosen),
     };
-    run_laws(h, chosen, λ (ls: List<ℕ>) => h.simplify(engine_append(extra, ls), target), notes)
+    run_laws(h, chosen, λ (ls: List<ℕ>) => h.simplify(extra ++ ls, target), notes)
 }
 
 fn simp(h: Host, target: ℕ, extra: List<ℕ>, defaults: Bool, entries: List<SimpSet>) → EngineReply<ℕ> {
@@ -276,37 +277,37 @@ fn checkReply(reply: EngineReply<ℕ>, sets: List<ℕ>) → EngineReply<ℕ> {
 }
 
 theorem simp_nat_arith_checked(h: Host, handle: ℕ → ℕ):
-    simp_check(checkedHost(h, handle), [simp_nat_arith()]) = checkReply(h.check(engine_count_from(10, 7).map(handle)), [4])
+    simp_check(checkedHost(h, handle), [simp_nat_arith()]) = checkReply(h.check(count_from(10, 7).map(handle)), [4])
 {
     Refl()
 }
 
 theorem simp_list_shape_checked(h: Host, handle: ℕ → ℕ):
-    simp_check(checkedHost(h, handle), [simp_list_shape()]) = checkReply(h.check(engine_count_from(17, 9).map(handle)), [5])
+    simp_check(checkedHost(h, handle), [simp_list_shape()]) = checkReply(h.check(count_from(17, 9).map(handle)), [5])
 {
     Refl()
 }
 
 theorem simp_core_defaults_checked(h: Host, handle: ℕ → ℕ):
-    simp_check(checkedHost(h, handle), [simp_nat_arith(), simp_list_shape()]) = checkReply(h.check(engine_count_from(10, 16).map(handle)), [4, 5])
+    simp_check(checkedHost(h, handle), [simp_nat_arith(), simp_list_shape()]) = checkReply(h.check(count_from(10, 16).map(handle)), [4, 5])
 {
     Refl()
 }
 
 theorem simp_list_windows_checked(h: Host, handle: ℕ → ℕ):
-    simp_check(checkedHost(h, handle), [simp_nat_arith(), simp_list_shape(), simp_list_windows()]) = checkReply(h.check(engine_count_from(10, 26).map(handle)), [4, 5, 6])
+    simp_check(checkedHost(h, handle), [simp_nat_arith(), simp_list_shape(), simp_list_windows()]) = checkReply(h.check(count_from(10, 26).map(handle)), [4, 5, 6])
 {
     Refl()
 }
 
 theorem simp_vector_entries_checked(h: Host, handle: ℕ → ℕ):
-    simp_check(checkedHost(h, handle), [simp_list_shape(), simp_list_windows(), simp_vector_entries()]) = checkReply(h.check(engine_count_from(17, 22).map(handle)), [5, 6, 7])
+    simp_check(checkedHost(h, handle), [simp_list_shape(), simp_list_windows(), simp_vector_entries()]) = checkReply(h.check(count_from(17, 22).map(handle)), [5, 6, 7])
 {
     Refl()
 }
 
 theorem simp_bitvec_nat_checked(h: Host, handle: ℕ → ℕ):
-    simp_check(checkedHost(h, handle), [simp_nat_arith(), simp_bitvec_nat()]) = checkReply(h.check(engine_append(engine_count_from(10, 7), engine_count_from(39, 6)).map(handle)), [4, 8])
+    simp_check(checkedHost(h, handle), [simp_nat_arith(), simp_bitvec_nat()]) = checkReply(h.check((count_from(10, 7) ++ count_from(39, 6)).map(handle)), [4, 8])
 {
     Refl()
 }

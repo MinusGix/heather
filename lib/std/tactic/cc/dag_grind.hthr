@@ -270,8 +270,8 @@ fn dag_line(
 fn dag_shared(uses: DagTable<Bool>, p: DagLine) → Bool {
     match p.rule {
         DagGiven(_) => false,
-        DagTrans(_) => unwrap(uses(p.a, p.b), false),
-        DagApp => unwrap(uses(p.a, p.b), false),
+        DagTrans(_) => uses(p.a, p.b).unwrap_or(false),
+        DagApp => uses(p.a, p.b).unwrap_or(false),
     }
 }
 

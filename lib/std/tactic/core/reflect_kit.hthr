@@ -14,7 +14,7 @@ theorem close<S, T>(
     d.sound(env, s, ok)
 }
 
-fn env_at<T>(xs: List<T>, d: T, i: ℕ) → T { unwrap(xs.get(i), d) }
+fn env_at<T>(xs: List<T>, d: T, i: ℕ) → T { xs.get(i).unwrap_or(d) }
 
 fn env_cons<T>(x: T, xs: List<T>) → List<T> { [x, ..xs] }
 
@@ -154,7 +154,7 @@ fn two_args(xs: List<ℕ>) → Option<ℕ × ℕ> {
 
 fn lookup_refs(lookup: NatMap<ℕ>, names: List<ℕ>) → List<Option<ℕ>> { names.map(lookup) }
 
-fn ref_at(rs: List<Option<ℕ>>, i: ℕ) → Option<ℕ> { unwrap(rs.get(i), None) }
+fn ref_at(rs: List<Option<ℕ>>, i: ℕ) → Option<ℕ> { rs.get(i).unwrap_or(None) }
 
 // Stable numbering is by node identity, not by the order of global ids.
 // A second visit returns the original table, including all earlier handles.
@@ -187,8 +187,7 @@ fn atom_index_of(xs: List<ℕ>, x: ℕ) → Option<ℕ> {
 fn intern_at(t: AtomTable, s: SnapInfo, i: ℕ, index: Option<ℕ>) → Interned {
     match index {
         Some(k) => Interned::mk(t, k),
-        None =>
-            Interned::mk(AtomTable::mk(tactic_append(t.nodes, [i]), tactic_append(t.handles, [handle_of(s, i)]), Succ(t.count)), t.count),
+        None => Interned::mk(AtomTable::mk(t.nodes ++ [i], t.handles ++ [handle_of(s, i)], Succ(t.count)), t.count),
     }
 }
 

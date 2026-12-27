@@ -91,3 +91,17 @@ theorem force_false(b: Bool): (b == true → Empty) → b == false {
         true => λ (bad: true == true → Empty) => ElimEmpty(λ (e: Empty) => true == false, bad(Refl())),
     }
 }
+
+theorem both_left(a, b: Bool): both(a, b) == true → a == true {
+    match a {
+        false => λ (h: false == true) => h,
+        true => λ (h: b == true) => Refl(),
+    }
+}
+
+theorem both_right(a, b: Bool): both(a, b) == true → b == true {
+    match a {
+        false => λ (h: false == true) => impossible(h),
+        true => λ (h: b == true) => h,
+    }
+}

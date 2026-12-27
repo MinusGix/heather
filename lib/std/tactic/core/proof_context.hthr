@@ -89,7 +89,7 @@ fn collect_facts<A, B>(xs: List<A>, inspect: A → Tac<List<B>>) → Tac<List<B>
     match xs {
         [] => Pure(Nil<B>),
         [x, ..t] with (ih) =>
-            bind(inspect(x), λ (here: List<B>) => bind(ih, λ (more: List<B>) => Pure(tactic_append(here, more)))),
+            bind(inspect(x), λ (here: List<B>) => bind(ih, λ (more: List<B>) => Pure(here ++ more))),
     }
 }
 

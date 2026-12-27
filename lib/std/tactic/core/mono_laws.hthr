@@ -1,4 +1,4 @@
-import self::support;
+import std::data::list::core;
 
 // Names are interned ids as in reflect_kit. A law applies when its
 // moves cover every argument where the two sides differ. List one-sided

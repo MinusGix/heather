@@ -108,7 +108,7 @@ fn quotient(a: Int, dm: ℕ) → Int {
 fn residue(a: Int, dm: ℕ) → ℕ {
     match a {
         OfNat(n) => engine_divmod(n, Succ(dm)).snd,
-        NegSucc(i) => minus(dm, engine_divmod(i, Succ(dm)).snd),
+        NegSucc(i) => sub(dm, engine_divmod(i, Succ(dm)).snd),
     }
 }
 
@@ -117,7 +117,7 @@ fn divides(dm: ℕ, a: Int) → Bool { same(residue(a, dm), 0) }
 fn engine_reverse<A>(xs: List<A>) → List<A> {
     match xs {
         [] => [],
-        [x, ..rest] with (ih) => engine_append(ih, [x]),
+        [x, ..rest] with (ih) => ih ++ [x],
     }
 }
 

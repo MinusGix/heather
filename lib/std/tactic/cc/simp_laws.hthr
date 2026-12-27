@@ -1,4 +1,4 @@
-import std::tactic::core::support;
+import std::data::list::core;
 
 // Names are interned. The host supplies the corresponding resolution table.
 struct SimpSet {

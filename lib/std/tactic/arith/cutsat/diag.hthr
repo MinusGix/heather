@@ -216,7 +216,7 @@ struct HypEntry {
 fn concat(xs: List<List<ℕ>>) → List<ℕ> {
     match xs {
         [] => [],
-        [x, ..rest] with (ih) => engine_append(x, ih),
+        [x, ..rest] with (ih) => x ++ ih,
     }
 }
 
@@ -320,13 +320,13 @@ fn literal(h: SnapHead) → Bool {
 // 21 toInt, 22 bv.neg, 23 int.neg, 24 all-ones/max, 25 wordOfNat.
 fn pp_global(s: EngineSnapInfo, t: ℕ, name: List<ℕ>, args: List<ℕ>, pp, arg: ℕ → List<ℕ>) → List<ℕ> {
     let short := cs_short_name(name);
-    let a := unwrap(args.get(0), 0);
-    let b := unwrap(args.get(1), 0);
+    let a := args.get(0).unwrap_or(0);
+    let b := args.get(1).unwrap_or(0);
     let one := same(args.len(), 1);
     match engine_binary(t) {
         Some(op) => choose(same(args.len(), 2), concat([arg(a), op, arg(b)]), short),
         None =>
-            choose(same(t, 16), text_zero(), choose(same(t, 17), text_one(), choose(same(t, 18), choose(one, choose(literal(s.headOf(a)), pp(a), concat([text_of_nat_open(), pp(a), text_close()])), text_of_nat()), choose(same(t, 19), choose(one, pp(a), text_int_of_nat()), choose(same(t, 20), choose(one, engine_append(arg(a), text_dot_nat()), text_to_nat()), choose(same(t, 21), choose(one, engine_append(arg(a), text_dot_int()), text_to_int()), choose(member([22, 23], t), choose(one, [45, ..arg(a)], text_minus()), pp_call(short, args, pp)))))))),
+            choose(same(t, 16), text_zero(), choose(same(t, 17), text_one(), choose(same(t, 18), choose(one, choose(literal(s.headOf(a)), pp(a), concat([text_of_nat_open(), pp(a), text_close()])), text_of_nat()), choose(same(t, 19), choose(one, pp(a), text_int_of_nat()), choose(same(t, 20), choose(one, arg(a) ++ text_dot_nat(), text_to_nat()), choose(same(t, 21), choose(one, arg(a) ++ text_dot_int(), text_to_int()), choose(member([22, 23], t), choose(one, [45, ..arg(a)], text_minus()), pp_call(short, args, pp)))))))),
     }
 }
 
@@ -337,7 +337,7 @@ fn cs_pp_node(s: EngineSnapInfo, fuel, node: ℕ) → List<ℕ> {
             let arg := λ (n: ℕ) => choose(cs_is_compound_node(s, n), concat([text_open(), pp(n), text_close()]), pp(n));
             let args := s.argsOf(node);
             match s.headOf(node) {
-                Local(i) => unwrap(cs_lookup_local_name(s.locals, i), [118, ..cs_nat_dec_str(i)]),
+                Local(i) => cs_lookup_local_name(s.locals, i).unwrap_or([118, ..cs_nat_dec_str(i)]),
                 Literal(n) => cs_nat_dec_str(n),
                 Field(name) => match args {
                     [] => name,
@@ -360,7 +360,7 @@ fn cs_is_const_atom(s: EngineSnapInfo, a: AtomEntry) → Bool {
         Some(i) => {
             let t := tag_of(s.headOf(i));
             let args := s.argsOf(i);
-            either(member([16, 17, 24], t), both(same(t, 18), both(same(args.len(), 1), literal(s.headOf(unwrap(args.get(0), 0))))))
+            either(member([16, 17, 24], t), both(same(t, 18), both(same(args.len(), 1), literal(s.headOf(args.get(0).unwrap_or(0))))))
         },
     }
 }
@@ -389,7 +389,7 @@ fn cs_is_input_var_atom(s: EngineSnapInfo, a: AtomEntry) → Bool {
 fn cs_pp_atom(s: EngineSnapInfo, a: AtomEntry, idx: ℕ) → List<ℕ> {
     match atom_node(a) {
         Some(i) => cs_pp_node(s, 8, i),
-        None => engine_append(text_atom(), cs_nat_dec_str(idx)),
+        None => text_atom() ++ cs_nat_dec_str(idx),
     }
 }
 
@@ -406,7 +406,7 @@ fn cs_collect_model_entries(
 ) → List<List<ℕ>> {
     match xs generalizing (i, vars, exprs, consts) {
         [] => {
-            let entries := engine_append(engine_reverse(vars), engine_reverse(exprs));
+            let entries := engine_reverse(vars) ++ engine_reverse(exprs);
             match entries {
                 [] => engine_reverse(consts),
                 [_, .._] => entries,
@@ -621,7 +621,7 @@ fn cs_diagnose_sat(
             diagnosis(concat([prefix, why, counter, witness, text_close()]), label, witness, notes)
         },
         true => {
-            let rows := cs_relax_bv_hyps_go(hs, engine_append(info.unsigned, info.signed), info.signed, 0, []);
+            let rows := cs_relax_bv_hyps_go(hs, info.unsigned ++ info.signed, info.signed, 0, []);
             match cs_check_int_relaxation(k, xs.len(), rows) {
                 CsRelaxUnsat => {
                     let culprit := cs_wrap_culprit(hs, m, w);

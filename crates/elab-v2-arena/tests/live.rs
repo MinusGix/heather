@@ -450,7 +450,7 @@ fn scoped_protocol() {
             ("Unfold(2)", "u: Option<Nat>"),
             ("Unfold(3)", "opaque: Option<Nat>"),
             ("Infer(Hd(1))", "ty: Option<Nat>"),
-            ("Defeq(Hd(0),Hd(unwrap(ty,1)))", "eq: Bool"),
+            ("Defeq(Hd(0),Hd(Option::unwrap_or(ty,1)))", "eq: Bool"),
         ],
         "match opaque { Some(_) => Blank, None => match v {
         HGlobal(n, xs) => match two_args(args_of(s,s.target)) {
@@ -466,7 +466,7 @@ fn scoped_protocol() {
             ("Whnf(2)", "w: Option<Nat>"),
             ("Unfold(2)", "u: Option<Nat>"),
             ("Spine(2)", "sp: SpineInfo"),
-            ("Defeq(Hd(unwrap(w,1)),Hd(unwrap(u,1)))", "eq: Bool"),
+            ("Defeq(Hd(Option::unwrap_or(w,1)),Hd(Option::unwrap_or(u,1)))", "eq: Bool"),
         ],
         "match w { None => Blank, Some(i) => choose(both(eq,same(List::len(sp.args),2)),Hd(1),Blank) }",
     );
@@ -509,7 +509,7 @@ fn scoped_protocol() {
         "equation_quote",
         &[
             ("AsType(Equation(Hd(1),Hd(1)))", "v: Option<Nat>"),
-            ("Defeq(Hd(unwrap(v,1)),Hd(0))", "ok: Bool"),
+            ("Defeq(Hd(Option::unwrap_or(v,1)),Hd(0))", "ok: Bool"),
         ],
         "choose(ok,Hd(2),Blank)",
     );

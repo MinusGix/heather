@@ -138,7 +138,7 @@ fn mono_rules_laws(k: ℕ, es: List<MonoEntry>) → List<Law> {
         [] => [],
         [e, ..t] with (ih) => match e {
             MonoOrder(_, _, _, _, _) => ih,
-            MonoRules(id, ls, ss) => choose(same(k, id), tactic_append(mono_laws(ls), ih), ih),
+            MonoRules(id, ls, ss) => choose(same(k, id), mono_laws(ls) ++ ih, ih),
             MonoClass(_, _, _, _, _, _) => ih,
             MonoClassRules(_, _, _) => ih,
             MonoUnsub(_, _, _) => ih,
@@ -151,7 +151,7 @@ fn mono_rules_signs(k: ℕ, es: List<MonoEntry>) → List<Sign> {
         [] => [],
         [e, ..t] with (ih) => match e {
             MonoOrder(_, _, _, _, _) => ih,
-            MonoRules(id, ls, ss) => choose(same(k, id), tactic_append(mono_signs(ss), ih), ih),
+            MonoRules(id, ls, ss) => choose(same(k, id), mono_signs(ss) ++ ih, ih),
             MonoClass(_, _, _, _, _, _) => ih,
             MonoClassRules(_, _, _) => ih,
             MonoUnsub(_, _, _) => ih,
@@ -166,7 +166,7 @@ fn mono_class_rules_laws(h: MonoHost, args: List<ℕ>, k: ℕ, es: List<MonoEntr
             MonoOrder(_, _, _, _, _) => ih,
             MonoRules(_, _, _) => ih,
             MonoClass(_, _, _, _, _, _) => ih,
-            MonoClassRules(id, ls, ss) => choose(same(k, id), tactic_append(mono_class_laws(h, args, ls), ih), ih),
+            MonoClassRules(id, ls, ss) => choose(same(k, id), mono_class_laws(h, args, ls) ++ ih, ih),
             MonoUnsub(_, _, _) => ih,
         },
     }
@@ -179,7 +179,7 @@ fn mono_class_rules_signs(h: MonoHost, args: List<ℕ>, k: ℕ, es: List<MonoEnt
             MonoOrder(_, _, _, _, _) => ih,
             MonoRules(_, _, _) => ih,
             MonoClass(_, _, _, _, _, _) => ih,
-            MonoClassRules(id, ls, ss) => choose(same(k, id), tactic_append(mono_class_signs(h, args, ss), ih), ih),
+            MonoClassRules(id, ls, ss) => choose(same(k, id), mono_class_signs(h, args, ss) ++ ih, ih),
             MonoUnsub(_, _, _) => ih,
         },
     }
@@ -257,7 +257,7 @@ fn mono_same(h: MonoHost, fuel: ℕ, xs, ys: List<ℕ>) → Bool {
                         Some(a) => match h.call(y) {
                             None => both(h.defeq(x, y), ih(xt, yt)),
                             Some(b) =>
-                                both(both(mono_key_same(a.op, b.op), same(a.args.len(), b.args.len())), ih(tactic_append(a.args, xt), tactic_append(b.args, yt))),
+                                both(both(mono_key_same(a.op, b.op), same(a.args.len(), b.args.len())), ih(a.args ++ xt, b.args ++ yt)),
                         },
                     },
                 },
@@ -381,8 +381,8 @@ fn mono_leaf(
         None => [],
     };
     let reflexive: List<Expr> := choose(strict, Nil<Expr>, [Global(m.reflexive)]);
-    let facts := tactic_append(gs.map(λ (f: Given) => f.e), g.locals.map(λ (l: LocalInfo) => h.local_expr(l.id)));
-    let candidates := tactic_append(reflexive, tactic_append(signs.map(λ (s: Sign) => Global(s.lemma)), facts));
+    let facts := gs.map(λ (f: Given) => f.e) ++ g.locals.map(λ (l: LocalInfo) => h.local_expr(l.id));
+    let candidates := reflexive ++ signs.map(λ (s: Sign) => Global(s.lemma)) ++ facts;
     mono_or(mono_first(h, g, prove, candidates), mono_or(h.compute(g), choose(strict, None<Expr>, h.apply_to(g, Global(m.weaken), prove))))
 }
 

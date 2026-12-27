@@ -10,7 +10,7 @@ struct CDCut {
     hints: List<ℕ>,
 }
 
-fn cd_level(levels: NatMap<ℕ>, l: ℕ) → ℕ { unwrap(levels(lit_var(l)), 0) }
+fn cd_level(levels: NatMap<ℕ>, l: ℕ) → ℕ { levels(lit_var(l)).unwrap_or(0) }
 
 fn cd_highest(xs: List<ℕ>, levels: NatMap<ℕ>, best: ℕ) → ℕ {
     match xs generalizing (best) {
@@ -52,7 +52,7 @@ fn resolve_cut(q: CDCut, point: CDPoint, w: CDWatch) → Option<CDCut> {
                 true => {
                     let left := q.lits.filter(λ (l: ℕ) => neg(same(l, pivot)));
                     let right := r.lits.filter(λ (l: ℕ) => neg(same(l, point.lit)));
-                    Some(CDCut::mk(cd_unique(tactic_append(left, right), vacant<Bool>), [point.reason, ..q.hints]))
+                    Some(CDCut::mk(cd_unique(left ++ right, vacant<Bool>), [point.reason, ..q.hints]))
                 },
             },
         },

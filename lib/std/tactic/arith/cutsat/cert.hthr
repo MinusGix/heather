@@ -864,18 +864,18 @@ theorem bool_split_goal<G>(b: Bool): (b = true → G) → (b = false → G) → 
     }
 }
 
-theorem or_elim_goal<P, Q, G>(h: Choice<P, Q>, l: P → G, r: Q → G): G {
+theorem or_elim_goal<P, Q, G>(h: P ∨ Q, l: P → G, r: Q → G): G {
     match h {
-        Left(p) => l(p),
-        Right(q) => r(q),
+        Inl(p) => l(p),
+        Inr(q) => r(q),
     }
 }
 
 theorem and_intro_goal<P, Q>(p: P, q: Q): P × Q { (p, q) }
 
-theorem or_inl_goal<P, Q>(p: P): Choice<P, Q> { Left(p) }
+theorem or_inl_goal<P, Q>(p: P): P ∨ Q { Inl(p) }
 
-theorem or_inr_goal<P, Q>(q: Q): Choice<P, Q> { Right(q) }
+theorem or_inr_goal<P, Q>(q: Q): P ∨ Q { Inr(q) }
 
 theorem eq_sym<A>(x, y: A, h: x = y): y = x { h }
 
@@ -1033,12 +1033,12 @@ theorem certSubZero(a: ℕ): a <= a + 0 { omega() }
 
 theorem certZeroLe(a: ℕ): 0 <= a { omega() }
 
-theorem nat_le_sub_add(a, b: ℕ): a <= minus(a, b) + b {
+theorem nat_le_sub_add(a, b: ℕ): a <= sub(a, b) + b {
     match b generalizing (a) {
         0 => certSubZero(a),
         j + 1 with (ih) => match a {
-            0 => certZeroLe(minus(0, Succ(j)) + Succ(j)),
-            i + 1 => certSubStep(i, j, minus(i, j), ih(i)),
+            0 => certZeroLe(sub(0, Succ(j)) + Succ(j)),
+            i + 1 => certSubStep(i, j, sub(i, j), ih(i)),
         },
     }
 }
@@ -1090,7 +1090,7 @@ theorem cutsat_by_contra_nat_dvd(
 }
 
 theorem cutsat_by_contra_int_dvd(dm: ℕ, x: Int, f: (divides(dm, x) → Empty) → Empty): divides(dm, x) {
-    engine_force_true(divides(dm, x), λ (h: divides(dm, x) = false) => f(λ (g: divides(dm, x)) => impossible(Eq::trans(h, g))))
+    force_true(divides(dm, x), λ (h: divides(dm, x) = false) => f(λ (g: divides(dm, x)) => impossible(Eq::trans(h, g))))
 }
 
 theorem cutsat_by_contra_nat_modeq(
@@ -1144,7 +1144,7 @@ fn wordOnes(w: ℕ) → ℕ {
 theorem lebConflict(i, j: ℕ, h: i <= j, g: j < i): Empty { omega() }
 
 theorem lebIntro(i, j: ℕ, h: i <= j): leb(i, j) {
-    engine_force_true(leb(i, j), λ (g: leb(i, j) = false) => lebConflict(i, j, h, nat_lt_of_leb_false(i, j, g)))
+    force_true(leb(i, j), λ (g: leb(i, j) = false) => lebConflict(i, j, h, nat_lt_of_leb_false(i, j, g)))
 }
 
 theorem lebReject(i, j: ℕ, h: j < i): leb(i, j) = false {
@@ -1259,14 +1259,14 @@ theorem bv_word_of_nat_small(w, c: ℕ, h: leb(c + 1, wordModulus(w))): wordOfNa
     bv_toNat_ofNat_small(w, c, h)
 }
 
-theorem bv_sym_ofNat_or(w, c: ℕ): Choice::<wordModulus(w) <= c, wordOfNat(w, c) = c> {
+theorem bv_sym_ofNat_or(w, c: ℕ): (wordModulus(w) <= c) ∨ (wordOfNat(w, c) = c) {
     let m := wordModulus(w);
-    bool_split_goal::<Choice::<m <= c, wordOfNat(w, c) = c>>(leb(m, c), λ (h: leb(m, c)) => Left(nat_le_of_leb_true(m, c, h)), λ (h: leb(m, c) = false) => Right(modSmall(c, m, nat_lt_of_leb_false(m, c, h))))
+    bool_split_goal::<(m <= c) ∨ (wordOfNat(w, c) = c)>(leb(m, c), λ (h: leb(m, c)) => Inl(nat_le_of_leb_true(m, c, h)), λ (h: leb(m, c) = false) => Inr(modSmall(c, m, nat_lt_of_leb_false(m, c, h))))
 }
 
-theorem bv_sym_word_of_nat_or(w, c: ℕ): Choice::<wordModulus(w) <= c, wordOfNat(w, c) = c> { bv_sym_ofNat_or(w, c) }
+theorem bv_sym_word_of_nat_or(w, c: ℕ): (wordModulus(w) <= c) ∨ (wordOfNat(w, c) = c) { bv_sym_ofNat_or(w, c) }
 
-theorem bv_sym_add_or(w, a, b: ℕ): Choice::<wordModulus(w) <= a + b, wordAdd(w, a, b) = a + b> {
+theorem bv_sym_add_or(w, a, b: ℕ): (wordModulus(w) <= a + b) ∨ (wordAdd(w, a, b) = a + b) {
     bv_sym_ofNat_or(w, a + b)
 }
 
@@ -1503,7 +1503,7 @@ theorem int_neg_eq_of_add_zero(x, y: Int, h: engine_iadd(x, y) = OfNat(0)): ineg
     int_sub_eq_of_add(y, x, OfNat(0), g).trans(int_zero_add(ineg(x)))
 }
 
-fn atomEnv(atoms: List<Int>, i: ℕ) → Int { unwrap(atoms.get(i), OfNat(0)) }
+fn atomEnv(atoms: List<Int>, i: ℕ) → Int { atoms.get(i).unwrap_or(OfNat(0)) }
 
 theorem catom_eq(
     atoms: List<Int>, a, b: IExpr,
@@ -1603,7 +1603,7 @@ theorem int_lt_of_leb_false(a, b: Int, h: ile(a, b) = false): Truth(ile(a, b)) �
 }
 
 theorem int_leb_true_of_le(a, b: Int, h: Truth(ile(a, b))): ile(a, b) {
-    engine_force_true(ile(a, b), λ (g: ile(a, b) = false) => int_lt_of_leb_false(a, b, g, h))
+    force_true(ile(a, b), λ (g: ile(a, b) = false) => int_lt_of_leb_false(a, b, g, h))
 }
 
 theorem int_leb_false_of_lt(a, b: Int, h: Truth(ile(a, b)) → Empty): ile(a, b) = false {
@@ -1711,7 +1711,7 @@ theorem catom_not_lt(
     atoms: List<Int>, a, b: IExpr,
     h: ile(int_eval(b, atomEnv(atoms)), int_eval(a, atomEnv(atoms))) = false → Empty,
 ): engine_denote(CLe(to_poly(ISub(b, a))), atomEnv(atoms)) {
-    catom_le(atoms, b, a, engine_force_true(ile(int_eval(b, atomEnv(atoms)), int_eval(a, atomEnv(atoms))), h))
+    catom_le(atoms, b, a, force_true(ile(int_eval(b, atomEnv(atoms)), int_eval(a, atomEnv(atoms))), h))
 }
 
 // Relate expression values to the two arms of a reflected disjunction.
@@ -1747,11 +1747,11 @@ theorem catom_nat_le_or_le(
     hb: int_eval(eb, atomEnv(atoms)) = OfNat(b),
     hc: int_eval(ec, atomEnv(atoms)) = OfNat(c),
     hd: int_eval(ed, atomEnv(atoms)) = OfNat(d),
-    h: Choice::<a <= b, c <= d>,
+    h: (a <= b) ∨ (c <= d),
 ): engine_denote(COrLe(to_poly(ISub(ea, eb)), to_poly(ISub(ec, ed))), atomEnv(atoms)) {
     match h {
-        Left(p) => First(leValues(atoms, ea, eb, OfNat(a), OfNat(b), ha, hb, lebIntro(a, b, p))),
-        Right(q) => Second(leValues(atoms, ec, ed, OfNat(c), OfNat(d), hc, hd, lebIntro(c, d, q))),
+        Inl(p) => First(leValues(atoms, ea, eb, OfNat(a), OfNat(b), ha, hb, lebIntro(a, b, p))),
+        Inr(q) => Second(leValues(atoms, ec, ed, OfNat(c), OfNat(d), hc, hd, lebIntro(c, d, q))),
     }
 }
 
@@ -1761,11 +1761,11 @@ theorem catom_nat_le_or_lt(
     hb: int_eval(eb, atomEnv(atoms)) = OfNat(b),
     hc: int_eval(ec, atomEnv(atoms)) = OfNat(c),
     hd: int_eval(ed, atomEnv(atoms)) = OfNat(d),
-    h: Choice::<a <= b, c < d>,
+    h: (a <= b) ∨ (c < d),
 ): engine_denote(COrLe(to_poly(ISub(ea, eb)), to_poly(ISub(IAdd(ec, IConst(OfNat(1))), ed))), atomEnv(atoms)) {
     match h {
-        Left(p) => First(leValues(atoms, ea, eb, OfNat(a), OfNat(b), ha, hb, lebIntro(a, b, p))),
-        Right(q) => Second(ltValues(atoms, ec, ed, c, d, hc, hd, q)),
+        Inl(p) => First(leValues(atoms, ea, eb, OfNat(a), OfNat(b), ha, hb, lebIntro(a, b, p))),
+        Inr(q) => Second(ltValues(atoms, ec, ed, c, d, hc, hd, q)),
     }
 }
 
@@ -1775,11 +1775,11 @@ theorem catom_nat_le_or_ge_of_eq(
     hb: int_eval(eb, atomEnv(atoms)) = OfNat(b),
     hc: int_eval(ec, atomEnv(atoms)) = OfNat(c),
     hd: int_eval(ed, atomEnv(atoms)) = OfNat(d),
-    h: Choice::<a <= b, (c = d)>,
+    h: (a <= b) ∨ (c = d),
 ): engine_denote(COrLe(to_poly(ISub(ea, eb)), to_poly(ISub(ed, ec))), atomEnv(atoms)) {
     match h {
-        Left(p) => First(leValues(atoms, ea, eb, OfNat(a), OfNat(b), ha, hb, lebIntro(a, b, p))),
-        Right(q) => Second(leValues(atoms, ed, ec, OfNat(d), OfNat(c), hd, hc, lebIntro(d, c, certEqLe(d, c, q)))),
+        Inl(p) => First(leValues(atoms, ea, eb, OfNat(a), OfNat(b), ha, hb, lebIntro(a, b, p))),
+        Inr(q) => Second(leValues(atoms, ed, ec, OfNat(d), OfNat(c), hd, hc, lebIntro(d, c, certEqLe(d, c, q)))),
     }
 }
 
@@ -1789,11 +1789,11 @@ theorem catom_nat_lt_or_le_of_eq(
     hb: int_eval(eb, atomEnv(atoms)) = OfNat(b),
     hc: int_eval(ec, atomEnv(atoms)) = OfNat(c),
     hd: int_eval(ed, atomEnv(atoms)) = OfNat(d),
-    h: Choice::<a < b, (c = d)>,
+    h: (a < b) ∨ (c = d),
 ): engine_denote(COrLe(to_poly(ISub(IAdd(ea, IConst(OfNat(1))), eb)), to_poly(ISub(ec, ed))), atomEnv(atoms)) {
     match h {
-        Left(p) => First(ltValues(atoms, ea, eb, a, b, ha, hb, p)),
-        Right(q) => Second(leValues(atoms, ec, ed, OfNat(c), OfNat(d), hc, hd, lebIntro(c, d, certEqLe(c, d, q)))),
+        Inl(p) => First(ltValues(atoms, ea, eb, a, b, ha, hb, p)),
+        Inr(q) => Second(leValues(atoms, ec, ed, OfNat(c), OfNat(d), hc, hd, lebIntro(c, d, certEqLe(c, d, q)))),
     }
 }
 
@@ -1907,12 +1907,12 @@ theorem certNext(i: ℕ): i < Succ(i) { omega() }
 
 theorem minusBoundStep(i, j: ℕ, h: i < Succ(j)): i < Succ(Succ(j)) { omega() }
 
-theorem minusBound(d, r: ℕ): minus(d, r) < Succ(d) {
+theorem minusBound(d, r: ℕ): sub(d, r) < Succ(d) {
     match r generalizing (d) {
         0 => certNext(d),
         k + 1 with (ih) => match d {
             0 => remainderZero(0),
-            i + 1 => minusBoundStep(minus(i, k), i, ih(i)),
+            i + 1 => minusBoundStep(sub(i, k), i, ih(i)),
         },
     }
 }
@@ -1972,32 +1972,32 @@ theorem subBase(i: ℕ): i + 0 = i { omega() }
 
 theorem subAdvance(i, j, k: ℕ, h: k + j = i): k + Succ(j) = Succ(i) { omega() }
 
-theorem subCancel(a, b: ℕ): leb(b, a) → minus(a, b) + b = a {
+theorem subCancel(a, b: ℕ): leb(b, a) → sub(a, b) + b = a {
     match b generalizing (a) {
         0 => λ (h: true = true) => subBase(a),
         j + 1 with (ih) => match a {
             0 => λ (h: false = true) => impossible(h),
-            i + 1 => λ (h: leb(j, i)) => subAdvance(i, j, minus(i, j), ih(i, h)),
+            i + 1 => λ (h: leb(j, i)) => subAdvance(i, j, sub(i, j), ih(i, h)),
         },
     }
 }
 
-fn wordSub(w, a, b: ℕ) → ℕ { choose(leb(b, a), minus(a, b), minus(wordModulus(w) + a, b)) }
+fn wordSub(w, a, b: ℕ) → ℕ { choose(leb(b, a), sub(a, b), sub(wordModulus(w) + a, b)) }
 
-theorem bv_sym_sub_or(w, a, b: ℕ): Choice::<a < b, wordSub(w, a, b) + b = a> {
-    bool_split_goal::<Choice::<a < b, wordSub(w, a, b) + b = a>>(leb(b, a), λ (h: leb(b, a)) => Right(J(λ (z: Bool, p: true = z) => choose(z, minus(a, b), minus(wordModulus(w) + a, b)) + b = a, subCancel(a, b, h), h.symm)), λ (h: leb(b, a) = false) => Left(nat_lt_of_leb_false(b, a, h)))
+theorem bv_sym_sub_or(w, a, b: ℕ): (a < b) ∨ (wordSub(w, a, b) + b = a) {
+    bool_split_goal::<(a < b) ∨ (wordSub(w, a, b) + b = a)>(leb(b, a), λ (h: leb(b, a)) => Inr(J(λ (z: Bool, p: true = z) => choose(z, sub(a, b), sub(wordModulus(w) + a, b)) + b = a, subCancel(a, b, h), h.symm)), λ (h: leb(b, a) = false) => Inl(nat_lt_of_leb_false(b, a, h)))
 }
 
 theorem subWrap(a, b, c: ℕ, h: a < b): a <= c + b { omega() }
 
 theorem bv_sub_le_add(w, a, b: ℕ): a <= wordSub(w, a, b) + b {
     match bv_sym_sub_or(w, a, b) {
-        Left(h) => subWrap(a, b, wordSub(w, a, b), h),
-        Right(g) => certEqLe(a, wordSub(w, a, b) + b, g),
+        Inl(h) => subWrap(a, b, wordSub(w, a, b), h),
+        Inr(g) => certEqLe(a, wordSub(w, a, b) + b, g),
     }
 }
 
-theorem minusUnder(a, b: ℕ): leb(b, a) = false → minus(a, b) = 0 {
+theorem minusUnder(a, b: ℕ): leb(b, a) = false → sub(a, b) = 0 {
     match b generalizing (a) {
         0 => λ (h: true = false) => impossible(h),
         j + 1 with (ih) => match a {
@@ -2007,24 +2007,24 @@ theorem minusUnder(a, b: ℕ): leb(b, a) = false → minus(a, b) = 0 {
     }
 }
 
-theorem subCases(a, b: ℕ): Choice::<minus(a, b) = 0, plus(minus(a, b), b) = a> {
-    let c := minus(a, b);
-    bool_split_goal::<Choice::<(c = 0), plus(c, b) = a>>(leb(b, a), λ (h: leb(b, a)) => Right(natSum(c, b).trans(subCancel(a, b, h))), λ (h: leb(b, a) = false) => Left(minusUnder(a, b, h)))
+theorem subCases(a, b: ℕ): (sub(a, b) = 0) ∨ (plus(sub(a, b), b) = a) {
+    let c := sub(a, b);
+    bool_split_goal::<(c = 0) ∨ (plus(c, b) = a)>(leb(b, a), λ (h: leb(b, a)) => Inr(natSum(c, b).trans(subCancel(a, b, h))), λ (h: leb(b, a) = false) => Inl(minusUnder(a, b, h)))
 }
 
 theorem catom_nat_sub_or(
     atoms: List<Int>, a, b: ℕ, es, ea, eb: IExpr,
-    hs: int_eval(es, atomEnv(atoms)) = OfNat(minus(a, b)),
+    hs: int_eval(es, atomEnv(atoms)) = OfNat(sub(a, b)),
     ha: int_eval(ea, atomEnv(atoms)) = OfNat(a),
     hb: int_eval(eb, atomEnv(atoms)) = OfNat(b),
 ): engine_denote(COrLe(to_poly(es), to_poly(ISub(IAdd(es, eb), ea))), atomEnv(atoms)) {
     let env := atomEnv(atoms);
-    let c := minus(a, b);
+    let c := sub(a, b);
     let inj := λ (i: ℕ) => OfNat(i);
     match subCases(a, b) {
-        Left(h) =>
+        Inl(h) =>
             First(transportLe(linear_eval(to_poly(es), env), OfNat(0), eval_to_poly(es, env).trans(hs.trans(cong(inj, c, 0, h))), Refl())),
-        Right(g) => {
+        Inr(g) => {
             let p := int_cong(engine_iadd, int_eval(es, env), int_eval(eb, env), OfNat(c), OfNat(b), hs, hb);
             let q := p.trans(cong(inj, plus(c, b), a, g));
             Second(leValues(atoms, IAdd(es, eb), ea, OfNat(a), OfNat(a), q, ha, leSelf(OfNat(a))))
@@ -2109,8 +2109,8 @@ theorem remLe(r, d: ℕ, h: r < Succ(d)): r <= d { omega() }
 
 theorem negBudget(i, r, t, d, s: ℕ, h: r + t = i, g: s + r = d): s + Succ(i) = Succ(d) + t { omega() }
 
-theorem negRestore(i, r, t, d: ℕ, h: plus(r, t) = i, g: r < Succ(d)): plus(minus(d, r), Succ(i)) = plus(Succ(d), t) {
-    let s := minus(d, r);
+theorem negRestore(i, r, t, d: ℕ, h: plus(r, t) = i, g: r < Succ(d)): plus(sub(d, r), Succ(i)) = plus(Succ(d), t) {
+    let s := sub(d, r);
     let a := natSum(r, t).trans(h);
     let b := subCancel(d, r, lebIntro(r, d, remLe(r, d, g)));
     natSum(s, Succ(i)).trans(negBudget(i, r, t, d, s, a, b).trans(natSum(Succ(d), t)))
@@ -2127,7 +2127,7 @@ fn negDivide(i, d: ℕ) → ModWitness(Succ(d), NegSucc(i), OfNat(residue(NegSuc
     let m := Succ(d);
     let p := engine_divmod(i, m);
     let t := times(p.fst, m);
-    let s := minus(d, p.snd);
+    let s := sub(d, p.snd);
     let h := negRestore(i, p.snd, t, d, restoreNat(i, m), remainderLt(i, d));
     ModWitness::mk(NegSucc(p.fst), Eq::trans(negOffset(s, i), cong(diff(s), plus(s, Succ(i)), plus(m, t), h)))
 }
@@ -2532,44 +2532,44 @@ theorem int_mod_mul_zero(dm: ℕ, k: Int): residue(engine_imul(OfNat(Succ(dm)), 
 theorem roomForBorrow(m, a, b: ℕ, h: b < m): b <= m + a { omega() }
 
 theorem balanceSub(m, a, b: ℕ, t: Bool, h: b < m):
-    leb(b, a) = t
-        → Choice::<choose(t, minus(a, b), minus(m + a, b)) + b = a, choose(t, minus(a, b), minus(m + a, b)) + b = m + a>
+    leb(b, a) = t → (choose(t, sub(a, b), sub(m + a, b)) + b = a) ∨ (choose(t, sub(a, b), sub(m + a, b)) + b = m + a)
 {
     match t {
-        true => λ (e: leb(b, a)) => Left(subCancel(a, b, e)),
-        false => λ (e: leb(b, a) = false) => Right(subCancel(m + a, b, lebIntro(b, m + a, roomForBorrow(m, a, b, h)))),
+        true => λ (e: leb(b, a)) => Inl(subCancel(a, b, e)),
+        false => λ (e: leb(b, a) = false) => Inr(subCancel(m + a, b, lebIntro(b, m + a, roomForBorrow(m, a, b, h)))),
     }
 }
 
 theorem wordBalance(w, dm, a, b: ℕ, hd: Succ(dm) = wordModulus(w), hb: b < wordModulus(w)):
-    Choice::<engine_iadd(OfNat(b), OfNat(wordSub(w, a, b))) = OfNat(a), engine_iadd(OfNat(b), OfNat(wordSub(w, a, b))) = engine_iadd(OfNat(Succ(dm)), OfNat(a))>
+    (engine_iadd(OfNat(b), OfNat(wordSub(w, a, b))) = OfNat(a))
+        ∨ (engine_iadd(OfNat(b), OfNat(wordSub(w, a, b))) = engine_iadd(OfNat(Succ(dm)), OfNat(a)))
 {
     let m := wordModulus(w);
     let s := wordSub(w, a, b);
     let inj := λ (n: ℕ) => OfNat(n);
     let p := natSum(b, s).trans(naturalComm(b, s));
     match balanceSub(m, a, b, leb(b, a), hb, Refl()) {
-        Left(g) => Left(cong(inj, plus(b, s), a, p.trans(g))),
-        Right(g) => {
+        Inl(g) => Inl(cong(inj, plus(b, s), a, p.trans(g))),
+        Inr(g) => {
             let k := natSum(Succ(dm), a).trans(cong(λ (n: ℕ) => n + a, Succ(dm), m, hd));
-            Right(cong(inj, plus(b, s), plus(Succ(dm), a), p.trans(g).trans(k.symm)))
+            Inr(cong(inj, plus(b, s), plus(Succ(dm), a), p.trans(g).trans(k.symm)))
         },
     }
 }
 
 theorem wrapWitness(
     m: ℕ, a, b, r: Int,
-    h: Choice::<engine_iadd(b, r) = a, engine_iadd(b, r) = engine_iadd(OfNat(m), a)>,
+    h: (engine_iadd(b, r) = a) ∨ (engine_iadd(b, r) = engine_iadd(OfNat(m), a)),
 ): ModWitness(m, engine_iadd(a, ineg(b)), r) {
     let d := OfNat(m);
     let x := engine_iadd(a, ineg(b));
     match h {
-        Left(g) => {
+        Inl(g) => {
             let y := engine_iadd(r, engine_imul(OfNat(0), d));
             let z := cong(engine_iadd(r), engine_imul(OfNat(0), d), OfNat(0), int_zero_mul(d)).trans(intRightZero(r));
             ModWitness::mk(OfNat(0), Eq::trans(differenceEq(a, b, r, g), z.symm))
         },
-        Right(g) => {
+        Inr(g) => {
             let t := engine_imul(NegSucc(0), d);
             let y := engine_iadd(r, t);
             let p :=
@@ -2613,8 +2613,8 @@ theorem catom_bv_neg_dvd(
     let g :=
         eval_to_poly(e, env).trans(int_cong(engine_iadd, int_eval(ea, env), int_eval(er, env), OfNat(a), r, ha, hr));
     match wordBalance(w, dm, 0, a, hd, bound) {
-        Left(h) => dvdEvidence(dm, x, OfNat(0), g.trans(h).trans(int_mul_zero(d).symm)),
-        Right(h) => dvdEvidence(dm, x, OfNat(1), g.trans(h.trans(intRightZero(d))).trans(int_mul_one(d).symm)),
+        Inl(h) => dvdEvidence(dm, x, OfNat(0), g.trans(h).trans(int_mul_zero(d).symm)),
+        Inr(h) => dvdEvidence(dm, x, OfNat(1), g.trans(h.trans(intRightZero(d))).trans(int_mul_one(d).symm)),
     }
 }
 
@@ -2872,12 +2872,13 @@ theorem shiftedSum(k: ℕ, a, b: List<Bool>):
 
 // In an e+k bit word the top k input bits fall off during the shift.
 theorem bv_shl_bor_or_comm(k, e: ℕ, input, b: List<Bool>):
-    Choice::<wordModulus(k) <= bitsN(b), bitsN(bitOr(b, shlBits(k, bitAnd(input, maskBits(e))))) = bitsN(b) + bitsN(shlBits(k, bitAnd(input, maskBits(e))))>
+    (wordModulus(k) <= bitsN(b))
+        ∨ (bitsN(bitOr(b, shlBits(k, bitAnd(input, maskBits(e))))) = bitsN(b) + bitsN(shlBits(k, bitAnd(input, maskBits(e)))))
 {
     let a := bitAnd(input, maskBits(e));
     let m := wordModulus(k);
     let n := bitsN(b);
-    bool_split_goal::<Choice::<m <= n, bitsN(bitOr(b, shlBits(k, a))) = n + bitsN(shlBits(k, a))>>(leb(m, n), λ (h: leb(m, n)) => Left(nat_le_of_leb_true(m, n, h)), λ (h: leb(m, n) = false) => Right(shiftedSum(k, a, b, nat_lt_of_leb_false(m, n, h))))
+    bool_split_goal::<(m <= n) ∨ (bitsN(bitOr(b, shlBits(k, a))) = n + bitsN(shlBits(k, a)))>(leb(m, n), λ (h: leb(m, n)) => Inl(nat_le_of_leb_true(m, n, h)), λ (h: leb(m, n) = false) => Inr(shiftedSum(k, a, b, nat_lt_of_leb_false(m, n, h))))
 }
 
 // Arithmetic used by certificate steps.
