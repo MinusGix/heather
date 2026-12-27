@@ -620,7 +620,20 @@ impl Questions {
         let routines: Vec<_> = these.iter().map(|&k| &code.routines[k]).collect();
         let mut declarations = format!("{}{}", self.rules, code.front());
         for (i, r) in routines.iter().enumerate() {
-            let before: Vec<_> = r.calls.iter().filter_map(|&c| code.called(c)).zip((CALLED..).step_by(APART as usize)).map(|(c, start)| c.written_at("Nil", 0, start as usize)).collect();
+            // Include depth-2 callees after direct callees so two-pass bottom-up inlining sees
+            // the same `bodies2` in `Native::outcome` as in the whole-program `made_k` proof.
+            // Direct callees stay at indices `0..` so `Code::link`'s `CALLED + i * APART` mapping is unchanged.
+            let mut seen: Vec<usize> = r.calls.clone();
+            for &c in &r.calls {
+                if let Some(callee) = code.called(c) {
+                    for &d in &callee.calls {
+                        if !seen.contains(&d) && code.called(d).is_some_and(|cc| cc.part != r.part) {
+                            seen.push(d);
+                        }
+                    }
+                }
+            }
+            let before: Vec<_> = seen.iter().filter_map(|&c| code.called(c)).zip((CALLED..).step_by(APART as usize)).map(|(c, start)| c.written_at("Nil", 0, start as usize)).collect();
             // A question says no more than what the code depends on. Then its answer is still
             // known after other parts of the program have changed, and in other programs.
             let tables = if r.whole { "Some(tables)" } else { "None" };

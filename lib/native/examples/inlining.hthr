@@ -121,3 +121,21 @@ fn loop_calls_loop(n: u64) → u64 {
 }
 
 fn loop_calls_loop::native → Native(loop_calls_loop) { by read }
+
+// Two-level call chain (`caller -> wrapper -> leaf`): pass 1 inlines `leaf` into `wrapper`,
+// turning `wrapper` into a leaf so pass 2 inlines `wrapper` into `caller`.
+fn two_level_leaf(x: u64) → u64 { (x * 3) + 1 }
+
+fn two_level_leaf::native → Native(two_level_leaf) { by read }
+
+register native two_level_leaf::native;
+
+fn two_level_wrapper(x: u64) → u64 { two_level_leaf(x) + two_level_leaf(x + 1) }
+
+fn two_level_wrapper::native → Native(two_level_wrapper) { by read }
+
+register native two_level_wrapper::native;
+
+fn two_level_caller(x: u64) → u64 { two_level_wrapper(x) + 3 }
+
+fn two_level_caller::native → Native(two_level_caller) { by read }

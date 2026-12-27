@@ -144,6 +144,13 @@ namespace Native::Examples {
 
     theorem loop_callee_not_inlined: calls_with_callee(loop_calls_loop::native, loop_helper::native) = 1 { Refl() }
 
+    // Two bottom-up inlining passes collapse `caller -> wrapper -> leaf` to zero calls.
+    theorem two_level_inlines:
+        calls_in(Optimize::improved_part(Optimize::in_program(usual_rules, [part(two_level_caller::native), part(two_level_wrapper::native), part(two_level_leaf::native)]), part(two_level_caller::native)).code) = []
+    {
+        Refl()
+    }
+
     // A word of the memory from Linux is read and written in place: the memory's own routines for it are tiny.
     fn calls_with_memory({ A: Sort }, { f: A }, n: NativeCode(A, f)) → ℕ {
         calls_in(Optimize::improved_part(Optimize::in_program(usual_rules, [part(n), part(growing_at::native), part(growing_put::native)]), part(n)).code).len()

@@ -34,18 +34,24 @@ namespace Native::Optimize {
         improved(facts(), t, usual_rounds, f.ways, f.params)
     }
 
-    // What a routine is improved with. A call of one of the bodies becomes its code.
+    // What a routine is improved with. Two bottom-up inlining stages let `caller -> wrapper -> leaf`
+    // collapse when `wrapper` becomes an inlineable leaf after pass 1 inlines `leaf` into it.
     struct Improver {
         tools: Tools(facts()),
         bodies: Program,
+        bodies2: Program,
     }
 
     // For one routine alone.
-    fn by_rules(rules: Rules) → Improver { Improver::mk(usual_tools(rules), λ _ => None) }
+    fn by_rules(rules: Rules) → Improver { Improver::mk(usual_tools(rules), λ _ => None, λ _ => None) }
 
-    // For the routines of a program: the bodies are its inlineable leaf ones.
+    // For the routines of a program: pass 1 uses leaf bodies, pass 2 uses bodies that became leaves
+    // after pass 1 inlined into them.
     fn in_program(rules: Rules, parts: List<Part>) → Improver {
-        Improver::mk(usual_tools(rules), inlineable(program_of(parts)))
+        let p := program_of(parts);
+        let b1 := inlineable(p);
+        let b2 := inlineable(placed_by_cost_all(b1, p));
+        Improver::mk(usual_tools(rules), b1, b2)
     }
 
     // ## Mapping transforms across parts
@@ -143,6 +149,32 @@ namespace Native::Optimize {
         }
     }
 
+    // Soundness precondition for two bottom-up inlining passes.
+    fn TwoOurs(b1, b2, p: Program) → Sort {
+        Ours(b1, p) ∧ Ours(b2, placed_by_cost_all(b1, p))
+    }
+
+    theorem in_program_ours(rules: Rules, parts: List<Part>):
+        TwoOurs(in_program(rules, parts).bodies, in_program(rules, parts).bodies2, program_of(parts))
+    {
+        ⟨inlineable_ours(_), inlineable_ours(_)⟩
+    }
+
+    // Two bottom-up cost-guided inlining passes.
+    fn inline_two_pass(b1, b2: Program) → GuardedPass(TwoOurs(b1, b2)) {
+        GuardedPass {
+            run: λ f c => placed_by_cost(b2, f.ways, Table::of_list(f.params), placed_by_cost(b1, f.ways, Table::of_list(f.params), c)),
+            sound: λ p ok depth => runs_then(
+                λ f c => placed_by_cost(b1, f.ways, Table::of_list(f.params), c),
+                λ f c => placed_by_cost(b2, f.ways, Table::of_list(f.params), c),
+                p,
+                depth,
+                placed_by_cost_runs(b1, p, ok.left, depth),
+                placed_by_cost_runs(b2, placed_by_cost_all(b1, p), ok.right, depth),
+            ),
+        }
+    }
+
     // Turn associative self-recursion into an accumulating loop.
     fn sum_pass → ProgramPass {
         ProgramPass {
@@ -164,10 +196,10 @@ namespace Native::Optimize {
         ProgramPass::local(improved_pass(facts(), t, usual_rounds))
     }
 
-    // The whole-program pipeline: inline tiny bodies, convert associative and tail
+    // The whole-program pipeline: run two bottom-up inlining passes, convert associative and tail
     // self-calls into loops, then run the routine optimizer on each routine.
-    fn program_pass(i: Improver) → GuardedPass(Ours(i.bodies)) {
-        inline_pass(i.bodies).then(ProgramPass::sequence([sum_pass, loop_pass, walk_pass(i.tools)]))
+    fn program_pass(i: Improver) → GuardedPass(TwoOurs(i.bodies, i.bodies2)) {
+        inline_two_pass(i.bodies, i.bodies2).then(ProgramPass::sequence([sum_pass, loop_pass, walk_pass(i.tools)]))
     }
 
     // ## Public entry points
@@ -196,15 +228,17 @@ namespace Native::Optimize {
 
     // With calls that go as deep as before, the improved routines return what the routines
     // return.
-    theorem improved_runs(i: Improver, parts: List<Part>, ours: Ours(i.bodies, program_of(parts)), depth: ℕ):
-        Native::Within(RunsTo(program_of(parts), depth), RunsTo(program_of(parts.map(improved_part(i))), depth))
-    {
+    theorem improved_runs(
+        i: Improver, parts: List<Part>,
+        ours: TwoOurs(i.bodies, i.bodies2, program_of(parts)),
+        depth: ℕ,
+    ): Native::Within(RunsTo(program_of(parts), depth), RunsTo(program_of(parts.map(improved_part(i))), depth)) {
         runs_of_parts(improved_code(i), parts, depth, program_pass(i).sound(program_of(parts), ours, depth))
     }
 
     theorem improved_returns(rules: Rules, parts: List<Part>):
         Native::Within(Returns(program_of(parts)), Returns(program_of(improved_parts(rules, parts))))
     {
-        returns_of_runs(program_of(parts), program_of(improved_parts(rules, parts)), improved_runs(in_program(rules, parts), parts, inlineable_ours(_)))
+        returns_of_runs(program_of(parts), program_of(improved_parts(rules, parts)), improved_runs(in_program(rules, parts), parts, in_program_ours(rules, parts)))
     }
 }
