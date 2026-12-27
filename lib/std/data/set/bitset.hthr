@@ -19,7 +19,7 @@ fn BitSet::empty() → BitSet { BitSet::mk(λ (i: ℕ) => false) }
 
 fn BitSet::clear(s: BitSet) → BitSet { BitSet::empty() }
 
-fn BitSet::has(s: BitSet, x: ℕ) → Bool { s.bits(x) }
+fn BitSet::has as ∈(s: BitSet, x: ℕ) → Bool { s.bits(x) }
 
 fn BitSet::Has(s: BitSet, x: ℕ) → Sort { s.has(x) }
 
@@ -40,11 +40,13 @@ fn BitSet::adjoin(x: ℕ, s: BitSet) → BitSet { s.insert(x) }
 
 fn BitSet::remove(s: BitSet, x: ℕ) → BitSet { BitSet::mk(override(s.bits, x, false)) }
 
-fn BitSet::union(s, t: BitSet) → BitSet { BitSet::mk(λ (i: ℕ) => either(s.bits(i), t.bits(i))) }
+fn BitSet::union as ∪(s, t: BitSet) → BitSet { BitSet::mk(λ (i: ℕ) => either(s.bits(i), t.bits(i))) }
 
-fn BitSet::inter(s, t: BitSet) → BitSet { BitSet::mk(λ (i: ℕ) => both(s.bits(i), t.bits(i))) }
+fn BitSet::inter as ∩(s, t: BitSet) → BitSet { BitSet::mk(λ (i: ℕ) => both(s.bits(i), t.bits(i))) }
 
-fn BitSet::minus(s, t: BitSet) → BitSet { BitSet::mk(λ (i: ℕ) => both(s.bits(i), neg(t.bits(i)))) }
+fn BitSet::minus as ∖(s, t: BitSet) → BitSet { BitSet::mk(λ (i: ℕ) => both(s.bits(i), neg(t.bits(i)))) }
+
+fn BitSet::diff(s, t: BitSet) → BitSet { s.minus(t) }
 
 theorem BitSet::has_empty(x: ℕ): BitSet::empty().has(x) = false { Refl() }
 

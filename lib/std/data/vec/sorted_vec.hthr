@@ -145,12 +145,16 @@ namespace SortedVec<A: Compare> {
         })
     }
 
-    fn has(s: SortedVec<A>, x: A) → Bool {
+    fn has as ∈(s: SortedVec<A>, x: A) → Bool {
         match s.search(x) {
             Here(_, _) => true,
             Missing(_, _, _) => false,
         }
     }
+
+    fn size(s: SortedVec<A>) → ℕ { s.items.len() }
+
+    fn is_empty(s: SortedVec<A>) → Bool { s.items.is_nil() }
 
     fn insert(s: SortedVec<A>, x: A) → SortedVec<A> {
         match s.search(x) {
@@ -169,6 +173,10 @@ namespace SortedVec<A: Compare> {
 }
 
 fn SortedVec::of<A: Compare>(xs: List<A>) → SortedVec<A> { xs.foldr(λ x s => s.insert(x), SortedVec::empty) }
+
+instance<A: Compare> Operator::FromList<SortedVec<A>, A> {
+    from_list := λ xs _ => SortedVec::of(xs),
+}
 
 // # What is in it
 

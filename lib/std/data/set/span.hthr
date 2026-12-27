@@ -10,7 +10,7 @@ fn Span::end(s: Span) → ℕ { s.base + s.len }
 
 fn Span::covers(base, len, x: ℕ) → Bool { both(leb(base, x), leb(Succ(x), base + len)) }
 
-fn Span::has(s: Span, x: ℕ) → Bool { Span::covers(s.base, s.len, x) }
+fn Span::has as ∈(s: Span, x: ℕ) → Bool { Span::covers(s.base, s.len, x) }
 
 fn SpanWithin(s, t: Span) → Sort { ∀ x: ℕ, s.has(x) → t.has(x) }
 
@@ -59,13 +59,13 @@ struct SpanSet {
     spans: List<Span>,
 }
 
-fn SpanSet::has(a: SpanSet, x: ℕ) → Bool { a.spans.any(λ (s: Span) => s.has(x)) }
+fn SpanSet::has as ∈(a: SpanSet, x: ℕ) → Bool { a.spans.any(λ (s: Span) => s.has(x)) }
 
 fn SpanSet::empty → SpanSet { SpanSet::mk([]) }
 
 fn SpanSet::of(s: Span) → SpanSet { SpanSet::mk([s]) }
 
-fn SpanSet::union(a, b: SpanSet) → SpanSet { SpanSet::mk(a.spans ++ b.spans) }
+fn SpanSet::union as ∪(a, b: SpanSet) → SpanSet { SpanSet::mk(a.spans ++ b.spans) }
 
 fn Span::inter_spans(ss, ts: List<Span>) → List<Span> {
     match ss {
@@ -74,7 +74,7 @@ fn Span::inter_spans(ss, ts: List<Span>) → List<Span> {
     }
 }
 
-fn SpanSet::inter(a, b: SpanSet) → SpanSet { SpanSet::mk(Span::inter_spans(a.spans, b.spans)) }
+fn SpanSet::inter as ∩(a, b: SpanSet) → SpanSet { SpanSet::mk(Span::inter_spans(a.spans, b.spans)) }
 
 fn Span::cut_all(ss: List<Span>, t: Span) → List<Span> {
     match ss {
@@ -90,7 +90,9 @@ fn Span::minus_spans(ss, ts: List<Span>) → List<Span> {
     }
 }
 
-fn SpanSet::minus(a, b: SpanSet) → SpanSet { SpanSet::mk(Span::minus_spans(a.spans, b.spans)) }
+fn SpanSet::minus as ∖(a, b: SpanSet) → SpanSet { SpanSet::mk(Span::minus_spans(a.spans, b.spans)) }
+
+fn SpanSet::diff(a, b: SpanSet) → SpanSet { a.minus(b) }
 
 fn SpanSet::is_empty(a: SpanSet) → Bool { a.spans.all(λ (s: Span) => leb(s.len, 0)) }
 

@@ -4,7 +4,6 @@ export import self::uf::backtrack;
 export import self::tree::bit_tree;
 export import self::list::bounded;
 export import self::map::prefix;
-export import self::store::collection_api;
 export import self::heap::deque;
 export import self::egraph::core;
 export import self::egraph::analysis;
@@ -44,7 +43,6 @@ export import self::set::dec;
 export import self::set::finite;
 export import self::set::list_finite;
 export import self::set::list_setoid;
-export import self::set::ops;
 export import self::set::solve;
 export import self::set::span;
 export import self::set::tree_finite;
@@ -54,7 +52,6 @@ export import self::store::store;
 export import self::hash::triangular_probe;
 export import self::uf::equalities;
 export import self::uf::union_find;
-export import self::vec::view;
 export import self::hash::xor_filter;
 
 // Closed computations exercise the shared representations across modules.

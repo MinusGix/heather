@@ -5,6 +5,7 @@
 // one slot too, since at most one of them is of its present generation. So parts of values
 // are apart if the keys differ, or if the parts do (`parts_apart`, `Apart::under`).
 import self::access_frame;
+import std::data::store::graph::{ Key };
 import std::data::store::store;
 import std::tactic::ground;
 

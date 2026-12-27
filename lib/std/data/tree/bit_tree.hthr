@@ -101,7 +101,7 @@ namespace BitTree {
     // Numbers from here on can't be in the set. For `empty(n)` it is `n` or a bit more.
     fn room(t: BitTree) → ℕ { t.levels.room() }
 
-    fn has(t: BitTree, x: ℕ) → Bool { t.levels.has(x) }
+    fn has as ∈(t: BitTree, x: ℕ) → Bool { t.levels.has(x) }
 
     fn insert(t: BitTree, x: ℕ, inside: x < t.room() := by omega) → BitTree {
         BitTree { levels: t.levels.insert(x), sums: squash_map(t.sums, λ h => BitLevels::sums_insert(t.levels, x, h, inside)) }
@@ -118,6 +118,8 @@ namespace BitTree {
     fn prev_le(t: BitTree, x: ℕ) → Option<ℕ> { t.levels.prev_le(x) }
 
     fn min(t: BitTree) → Option<ℕ> { t.next_ge(0) }
+
+    fn is_empty(t: BitTree) → Bool { t.min().is_none() }
 
     fn max(t: BitTree) → Option<ℕ> { t.prev_le(t.room() - 1) }
 

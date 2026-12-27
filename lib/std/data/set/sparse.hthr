@@ -1,4 +1,4 @@
-import std::data::store::collection_api;
+import std::data::list::list;
 
 // Pure Briggs–Torczon model. The dense and sparse arrays are functions
 // on Nat. Only the active prefix and its inverse entries are constrained.
@@ -17,11 +17,15 @@ struct SparseValid(s: SparseSet) {
 
 fn SparseSet::from_uninit(cap: ℕ, dense, sparse: ℕ → ℕ) → SparseSet { SparseSet::mk(cap, 0, dense, sparse) }
 
-fn SparseSet::init(cap: ℕ) → SparseSet { SparseSet::from_uninit(cap, λ (i: ℕ) => 0, λ (i: ℕ) => 0) }
+fn SparseSet::empty(cap: ℕ) → SparseSet { SparseSet::from_uninit(cap, λ (i: ℕ) => 0, λ (i: ℕ) => 0) }
 
-fn SparseSet::has(s: SparseSet, x: ℕ) → Bool {
+fn SparseSet::has as ∈(s: SparseSet, x: ℕ) → Bool {
     both(leb(Succ(x), s.cap), both(leb(Succ(s.sparse(x)), s.n), same(s.dense(s.sparse(x)), x)))
 }
+
+fn SparseSet::size(s: SparseSet) → ℕ { s.n }
+
+fn SparseSet::is_empty(s: SparseSet) → Bool { same(s.n, 0) }
 
 fn SparseSet::clear(s: SparseSet) → SparseSet { SparseSet::from_uninit(s.cap, s.dense, s.sparse) }
 
@@ -39,12 +43,6 @@ fn SparseSet::remove(s: SparseSet, x: ℕ) → SparseSet {
     let i := s.sparse(x);
     let y := s.dense(s.n.pred());
     choose(s.has(x), SparseSet::mk(s.cap, s.n.pred(), SparseSet::write(s.dense, i, y), SparseSet::write(s.sparse, y, i)), s)
-}
-
-fn SparseSet::size() → CollectionLen<SparseSet> { CollectionLen::mk(λ (s: SparseSet) => s.n) }
-
-fn SparseSet::read() → SeqRead<SparseSet, ℕ>(SparseSet::size()) {
-    SeqRead::mk(λ (s: SparseSet, i: ℕ, h: i < s.n) => s.dense(i))
 }
 
 theorem SparseSet::both_false(b: Bool): both(b, false) = false {
@@ -71,11 +69,11 @@ theorem SparseSet::add_hit(s: SparseSet, x: ℕ, h: x < s.cap): s.add(x).has(x) 
     cong_fn(λ (i: ℕ) => both(leb(Succ(x), s.cap), both(leb(Succ(i), Succ(s.n)), same(d(i), x))), SparseSet::write_hit(s.sparse, x, s.n)).trans(binary(both, leb(Succ(x), s.cap), true, both(leb(Succ(s.n), Succ(s.n)), same(d(s.n), x)), true, leb_true(Succ(x), s.cap, h), binary(both, leb(Succ(s.n), Succ(s.n)), true, same(d(s.n), x), true, leb_refl(Succ(s.n)), cong_fn(λ (y: ℕ) => same(y, x), SparseSet::write_hit(s.dense, s.n, x)).trans(same_self(x)))))
 }
 
-theorem SparseSet::swap_example(): SparseSet::init(4).insert(3).insert(1).remove(3).has(1) {
+theorem SparseSet::swap_example(): SparseSet::empty(4).insert(3).insert(1).remove(3).has(1) {
     Refl()
 }
 
-theorem SparseSet::stale_example(): SparseSet::init(4).insert(3).insert(1).remove(3).has(3) = false {
+theorem SparseSet::stale_example(): SparseSet::empty(4).insert(3).insert(1).remove(3).has(3) = false {
     Refl()
 }
 

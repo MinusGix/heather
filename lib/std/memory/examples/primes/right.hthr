@@ -3,7 +3,6 @@ import std::std;
 import std::word;
 import std::num;
 import std::core::condition;
-import std::data::set::dec;
 import std::memory::vec;
 import std::memory::lists;
 import std::memory::rounds;

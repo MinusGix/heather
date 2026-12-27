@@ -1,4 +1,4 @@
-import std::data::store::collection_api;
+import std::data::list::list;
 
 // Construction checks the capacity once. The stack top is at the front.
 struct BoundedList<A> {
@@ -57,20 +57,6 @@ theorem BoundedList::pop_push<A>(s: BoundedList<A>, x: A, h: s.len() < s.capacit
     Refl()
 }
 
-fn BoundedList::size_api<A>() → CollectionLen<BoundedList<A>> { CollectionLen::mk(BoundedList::len<A>) }
-
-fn BoundedList::cap_api<A>() → CollectionCap<BoundedList<A>>(BoundedList::size_api<A>()) {
-    CollectionCap::mk(λ (s: BoundedList<A>) => s.capacity, BoundedList::len_le_cap<A>)
-}
-
-fn BoundedList::read_api<A>() → SeqRead<BoundedList<A>, A>(BoundedList::size_api<A>()) {
-    SeqRead::mk(λ (s: BoundedList<A>, i: ℕ, h: i < s.len()) => at(s.contents, i, h))
-}
-
 fn BoundedList::replace<A>(s: BoundedList<A>, i: ℕ, x: A) → BoundedList<A> {
     BoundedList::mk(s.capacity, s.contents.update(i, λ (a: A) => x), J(λ (n: ℕ, e: s.contents.len() = n) => n <= s.capacity, s.fit, len_update(s.contents, i, λ (a: A) => x).symm))
-}
-
-fn BoundedList::put_api<A>() → SeqPut<BoundedList<A>, A>(BoundedList::size_api<A>(), BoundedList::read_api<A>()) {
-    SeqPut::mk(λ (s: BoundedList<A>, i: ℕ, v: A, p: i < s.len()) => s.replace(i, v), λ (s: BoundedList<A>, i: ℕ, v: A, p: i < s.len()) => len_update(s.contents, i, λ (a: A) => v), λ (s: BoundedList<A>, i: ℕ, v: A, p: i < s.len(), q: i < s.replace(i, v).len()) => at_update_same(s.contents, i, λ (a: A) => v, q, p), λ (s: BoundedList<A>, i, j: ℕ, v: A, p: i < s.len(), q: j < s.replace(i, v).len(), r: j < s.len(), ne: (j = i) → Empty) => at_update_other(s.contents, i, λ (a: A) => v, j, q, r, ne))
 }
