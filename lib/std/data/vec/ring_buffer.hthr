@@ -1,119 +1,5 @@
-// Bounded FIFO operations and circular indexing laws.
+// Bounded FIFO ring buffer backed by a fixed-length list and circular indexing.
 import std::data::set::bitset;
-
-// Logical indexing. Popping shifts the origin of the read function.
-struct RingBuffer<A> {
-    read: ℕ → A,
-    capacity: ℕ,
-    size: ℕ,
-    bound: size <= capacity,
-}
-
-namespace RingBuffer {
-    theorem zero_bound(c: ℕ): 0 <= c { by omega }
-
-    fn new<A>(v: A, c: ℕ) → RingBuffer<A> {
-        RingBuffer { read: λ (i: ℕ) => v, capacity: c, size: 0, bound: zero_bound(c) }
-    }
-
-    fn len<A>(r: RingBuffer<A>) → ℕ { r.size }
-
-    fn cap<A>(r: RingBuffer<A>) → ℕ { r.capacity }
-
-    theorem len_le_cap<A>(r: RingBuffer<A>): r.len() <= r.cap() { r.bound }
-
-    fn at<A>(r: RingBuffer<A>, i: ℕ, p: i < r.size) → A { r.read(i) }
-
-    fn push_back<A>(r: RingBuffer<A>, v: A, h: r.size < r.capacity) → RingBuffer<A> {
-        RingBuffer { read: override(r.read, r.size, v), capacity: r.capacity, size: Succ(r.size), bound: h }
-    }
-
-    theorem pop_bound(n, c: ℕ, h: n <= c): n.pred() <= c { le_trans(n.pred(), n, c, pred_le(n), h) }
-
-    fn pop_front<A>(r: RingBuffer<A>, h: 0 < r.size) → RingBuffer<A> {
-        RingBuffer { read: λ (i: ℕ) => r.read(Succ(i)), capacity: r.capacity, size: r.size.pred(), bound: pop_bound(r.size, r.capacity, r.bound) }
-    }
-
-    fn put<A>(r: RingBuffer<A>, i: ℕ, v: A, h: i < r.size) → RingBuffer<A> {
-        RingBuffer { read: override(r.read, i, v), capacity: r.capacity, size: r.size, bound: r.bound }
-    }
-
-    fn clear<A>(r: RingBuffer<A>) → RingBuffer<A> {
-        RingBuffer { read: r.read, capacity: r.capacity, size: 0, bound: zero_bound(r.capacity) }
-    }
-
-    fn mem<A>(r: RingBuffer<A>, v: A) → Sort { ∃ i: ℕ, (i < r.size) × (r.read(i) = v) }
-
-    theorem len_new<A>(v: A, c: ℕ): new(v, c).len() = 0 { Refl() }
-
-    theorem cap_new<A>(v: A, c: ℕ): new(v, c).cap() = c { Refl() }
-
-    theorem len_clear<A>(r: RingBuffer<A>): r.clear().len() = 0 { Refl() }
-
-    theorem cap_clear<A>(r: RingBuffer<A>): r.clear().cap() = r.capacity { Refl() }
-
-    theorem len_push_back<A>(r: RingBuffer<A>, v: A, h: r.size < r.capacity): r.push_back(v, h).len() = Succ(r.size) {
-        Refl()
-    }
-
-    theorem cap_push_back<A>(r: RingBuffer<A>, v: A, h: r.size < r.capacity): r.push_back(v, h).cap() = r.capacity {
-        Refl()
-    }
-
-    theorem at_push_back_last<A>(r: RingBuffer<A>, v: A, h: r.size < r.capacity):
-        r.push_back(v, h).at(r.size, last_index(r.size)) = v
-    {
-        override_same(r.read, r.size, v)
-    }
-
-    theorem below_ne(i, n: ℕ, h: i < n, e: i = n): False { by omega }
-
-    theorem at_push_back_prior<A>(
-        r: RingBuffer<A>, v: A, i: ℕ, h: r.size < r.capacity, p: i < r.size,
-    ): r.push_back(v, h).at(i, data_smaller(i, r.size, p)) = r.at(i, p) {
-        override_other(r.read, r.size, v, i, below_ne(i, r.size, p))
-    }
-
-    theorem len_pop_front<A>(r: RingBuffer<A>, h: 0 < r.size): r.pop_front(h).len() = r.size.pred() { Refl() }
-
-    theorem cap_pop_front<A>(r: RingBuffer<A>, h: 0 < r.size): r.pop_front(h).cap() = r.capacity { Refl() }
-
-    theorem zero_bad(c: ℕ, h: 0 < 0): 0 < c { by omega }
-
-    theorem lt_bound(k, c: ℕ, p: Succ(k) <= c): k < c { by omega }
-
-    theorem strict_pop(n, c: ℕ): 0 < n → n <= c → n.pred() < c {
-        match n {
-            0 => λ (h: 0 < 0, p: 0 <= c) => zero_bad(c, h),
-            k + 1 => λ (h: 0 < Succ(k), p: Succ(k) <= c) => lt_bound(k, c, p),
-        }
-    }
-
-    theorem len_pop_lt_cap<A>(r: RingBuffer<A>, h: 0 < r.size): r.pop_front(h).len() < r.capacity {
-        strict_pop(r.size, r.capacity, h, r.bound)
-    }
-
-    theorem at_pop_front<A>(
-        r: RingBuffer<A>, i: ℕ, h: 0 < r.size, p: i < r.size.pred(), q: Succ(i) < r.size,
-    ): r.pop_front(h).at(i, p) = r.at(Succ(i), q) {
-        Refl()
-    }
-
-    theorem len_put<A>(r: RingBuffer<A>, i: ℕ, v: A, h: i < r.size): r.put(i, v, h).len() = r.size { Refl() }
-
-    theorem cap_put<A>(r: RingBuffer<A>, i: ℕ, v: A, h: i < r.size): r.put(i, v, h).cap() = r.capacity { Refl() }
-
-    theorem at_put_same<A>(r: RingBuffer<A>, i: ℕ, v: A, h: i < r.size): r.put(i, v, h).at(i, h) = v {
-        override_same(r.read, i, v)
-    }
-
-    theorem at_put_other<A>(
-        r: RingBuffer<A>, i, j: ℕ, v: A, h: i < r.size, p: j < r.size,
-        ne: (j = i) → False,
-    ): r.put(i, v, h).at(j, p) = r.read(j) {
-        override_other(r.read, i, v, j, ne)
-    }
-}
 
 // Subtraction returns either an underflow or the exact remainder.
 fn Difference(n, c: ℕ) → Sort { n < c ∨ ∃ r: ℕ, r + c = n }
@@ -184,19 +70,23 @@ theorem Wrap::fact(n, c: ℕ, d: Difference(n, c)): WrapFact(n, c, residual(n, c
 
 theorem wrapped(h, i, c: ℕ): WrapFact(h + i, c, Wrap::add(h, i, c)) { Wrap::fact(h + i, c, data_difference(h + i, c)) }
 
-theorem Wrap::bound_0(h, i, c, r: ℕ, a: h < c, b: i < c, l0: h + i < c, e0: r = h + i): r < c { by omega }
+theorem Wrap::bound_0(h, i, c, r: ℕ, a: h < c, b: i <= c, l0: h + i < c, e0: r = h + i): r < c { by omega }
 
-theorem Wrap::bound_1(h, i, c, r: ℕ, a: h < c, b: i < c, e0: r + c = h + i): r < c { by omega }
+theorem Wrap::bound_1(h, i, c, r: ℕ, a: h < c, b: i <= c, e0: r + c = h + i): r < c { by omega }
 
-theorem Wrap::bound(h, i, c, r: ℕ, a: h < c, b: i < c, w0: WrapFact(h + i, c, r)): r < c {
+theorem Wrap::bound(h, i, c, r: ℕ, a: h < c, b: i <= c, w0: WrapFact(h + i, c, r)): r < c {
     match w0 {
         Inl(p0) => Wrap::bound_0(h, i, c, r, a, b, p0.fst, p0.snd),
         Inr(p0) => Wrap::bound_1(h, i, c, r, a, b, p0),
     }
 }
 
-theorem Wrap::add_lt(h, i, c: ℕ, a: h < c, b: i < c): Wrap::add(h, i, c) < c {
+theorem Wrap::add_lt_le(h, i, c: ℕ, a: h < c, b: i <= c): Wrap::add(h, i, c) < c {
     Wrap::bound(h, i, c, Wrap::add(h, i, c), a, b, wrapped(h, i, c))
+}
+
+theorem Wrap::add_lt(h, i, c: ℕ, a: h < c, b: i < c): Wrap::add(h, i, c) < c {
+    Wrap::add_lt_le(h, i, c, a, by omega)
 }
 
 theorem Wrap::unique_00(
@@ -427,3 +317,217 @@ theorem Wrap::add_step(h, i, c: ℕ, a: h < c, b: i + 1 < c):
 }
 
 fn RingValid(c, h, n: ℕ) → Sort { ((0 < c) → h < c) × ((c = 0) → h = 0) × (n <= c) }
+
+// Concrete circular buffer: elements live at `(head + i) mod buf.len()`.
+struct RingBuffer<A> {
+    buf: List<A>,
+    head: ℕ,
+    size: ℕ,
+    valid: RingValid(buf.len(), head, size),
+}
+
+namespace RingBuffer {
+    theorem zero_bound(c: ℕ): 0 <= c { by omega }
+
+    fn new<A>(v: A, c: ℕ) → RingBuffer<A> {
+        let buf := List::replicate(c, v);
+        RingBuffer { buf: buf, head: 0, size: 0, valid: (λ h => h, λ _ => Refl(), zero_bound(buf.len())) }
+    }
+
+    fn len<A>(r: RingBuffer<A>) → ℕ { r.size }
+
+    fn cap<A>(r: RingBuffer<A>) → ℕ { r.buf.len() }
+
+    theorem len_le_cap<A>(r: RingBuffer<A>): r.len() <= r.cap() { r.valid.snd.snd }
+
+    theorem head_lt<A>(r: RingBuffer<A>, pos: 0 < r.cap()): r.head < r.cap() { r.valid.fst(pos) }
+
+    theorem slot_lt<A>(r: RingBuffer<A>, i: ℕ, p: i < r.cap()): Wrap::add(r.head, i, r.cap()) < r.cap() {
+        Wrap::add_lt(r.head, i, r.cap(), r.head_lt(by omega), p)
+    }
+
+    fn at<A>(r: RingBuffer<A>, i: ℕ, p: i < r.size) → A {
+        have bound := r.len_le_cap;
+        std::data::list::words::at(r.buf, Wrap::add(r.head, i, r.buf.len()), Squash::mk(r.slot_lt(i, by omega)))
+    }
+
+    theorem valid_same_len(c1, c2, h, n: ℕ, e: c1 = c2, v: RingValid(c2, h, n)): RingValid(c1, h, n) { rw(e); v }
+
+    fn push_back<A>(r: RingBuffer<A>, v: A, h: r.size < r.cap()) → RingBuffer<A> {
+        let idx := Wrap::add(r.head, r.size, r.buf.len());
+        let buf := r.buf.update(idx, λ _ => v);
+        have same_len: buf.len() = r.buf.len() := len_update(r.buf, idx, λ _ => v);
+        RingBuffer {
+            buf: buf,
+            head: r.head,
+            size: Succ(r.size),
+            valid: valid_same_len(buf.len(), r.buf.len(), r.head, Succ(r.size), same_len, (r.valid.fst, r.valid.snd.fst, h)),
+        }
+    }
+
+    theorem pop_bound(n, c: ℕ, h: n <= c): n.pred() <= c { le_trans(n.pred(), n, c, pred_le(n), h) }
+
+    fn pop_front<A>(r: RingBuffer<A>, h: 0 < r.size) → RingBuffer<A> {
+        have bound := r.len_le_cap;
+        have pos: 0 < r.buf.len() := by omega;
+        let head := Wrap::add(r.head, 1, r.buf.len());
+        RingBuffer {
+            buf: r.buf,
+            head: head,
+            size: r.size.pred(),
+            valid: (
+                λ _ => Wrap::add_lt_le(r.head, 1, r.buf.len(), r.head_lt(pos), by omega),
+                λ z => false_elim(by omega),
+                pop_bound(r.size, r.buf.len(), bound),
+            ),
+        }
+    }
+
+    fn put<A>(r: RingBuffer<A>, i: ℕ, v: A, h: i < r.size) → RingBuffer<A> {
+        let idx := Wrap::add(r.head, i, r.buf.len());
+        let buf := r.buf.update(idx, λ _ => v);
+        have same_len: buf.len() = r.buf.len() := len_update(r.buf, idx, λ _ => v);
+        RingBuffer {
+            buf: buf,
+            head: r.head,
+            size: r.size,
+            valid: valid_same_len(buf.len(), r.buf.len(), r.head, r.size, same_len, r.valid),
+        }
+    }
+
+    fn clear<A>(r: RingBuffer<A>) → RingBuffer<A> {
+        RingBuffer {
+            buf: r.buf,
+            head: r.head,
+            size: 0,
+            valid: (r.valid.fst, r.valid.snd.fst, zero_bound(r.buf.len())),
+        }
+    }
+
+    fn mem<A>(r: RingBuffer<A>, v: A) → Sort { ∃ i: ℕ, ∃ p: i < r.size, r.at(i, p) = v }
+
+    theorem len_new<A>(v: A, c: ℕ): new(v, c).len() = 0 { Refl() }
+
+    theorem cap_new<A>(v: A, c: ℕ): new(v, c).cap() = c { len_replicate(c, v) }
+
+    theorem len_clear<A>(r: RingBuffer<A>): r.clear().len() = 0 { Refl() }
+
+    theorem cap_clear<A>(r: RingBuffer<A>): r.clear().cap() = r.cap() { Refl() }
+
+    theorem len_push_back<A>(r: RingBuffer<A>, v: A, h: r.size < r.cap()): r.push_back(v, h).len() = Succ(r.size) {
+        Refl()
+    }
+
+    theorem cap_push_back<A>(r: RingBuffer<A>, v: A, h: r.size < r.cap()): r.push_back(v, h).cap() = r.cap() {
+        len_update(r.buf, Wrap::add(r.head, r.size, r.buf.len()), λ _ => v)
+    }
+
+    theorem at_push_back_last<A>(r: RingBuffer<A>, v: A, h: r.size < r.cap()):
+        r.push_back(v, h).at(r.size, last_index(r.size)) = v
+    {
+        let idx := Wrap::add(r.head, r.size, r.buf.len());
+        let buf := r.buf.update(idx, λ _ => v);
+        have same_len: buf.len() = r.buf.len() := len_update(r.buf, idx, λ _ => v);
+        have idx_lt: idx < r.buf.len() := r.slot_lt(r.size, h);
+        have idx_eq: Wrap::add(r.head, r.size, buf.len()) = idx :=
+            cong_fn(λ c => Wrap::add(r.head, r.size, c), same_len);
+        have old_get: r.buf.get(idx) = Some(std::data::list::words::at(r.buf, idx, Squash::mk(idx_lt))) :=
+            at_nth(r.buf, idx, Squash::mk(idx_lt));
+        have new_get: buf.get(Wrap::add(r.head, r.size, buf.len())) = Some(v) := {
+            rw(idx_eq);
+            nth_update_here(r.buf, idx, λ _ => v, std::data::list::words::at(r.buf, idx, Squash::mk(idx_lt)), old_get)
+        };
+        at_of_nth(buf, Wrap::add(r.head, r.size, buf.len()), _, v, new_get)
+    }
+
+    theorem below_ne(i, n: ℕ, h: i < n, e: i = n): False { by omega }
+
+    theorem at_push_back_prior<A>(
+        r: RingBuffer<A>, v: A, i: ℕ, h: r.size < r.cap(), p: i < r.size,
+    ): r.push_back(v, h).at(i, data_smaller(i, r.size, p)) = r.at(i, p) {
+        let idx := Wrap::add(r.head, r.size, r.buf.len());
+        let slot := Wrap::add(r.head, i, r.buf.len());
+        let buf := r.buf.update(idx, λ _ => v);
+        have same_len: buf.len() = r.buf.len() := len_update(r.buf, idx, λ _ => v);
+        have slot_eq: Wrap::add(r.head, i, buf.len()) = slot := cong_fn(λ c => Wrap::add(r.head, i, c), same_len);
+        have ne: (slot = idx) → False :=
+            Wrap::add_ne(r.head, i, r.size, r.buf.len(), r.head_lt(by omega), by omega, h, below_ne(i, r.size, p));
+        have get_eq: buf.get(Wrap::add(r.head, i, buf.len())) = r.buf.get(slot) := {
+            rw(slot_eq);
+            nth_update_other(r.buf, idx, λ _ => v, slot, ne)
+        };
+        at_of_nth_eq(buf, r.buf, Wrap::add(r.head, i, buf.len()), slot, _, _, get_eq)
+    }
+
+    theorem len_pop_front<A>(r: RingBuffer<A>, h: 0 < r.size): r.pop_front(h).len() = r.size.pred() { Refl() }
+
+    theorem cap_pop_front<A>(r: RingBuffer<A>, h: 0 < r.size): r.pop_front(h).cap() = r.cap() { Refl() }
+
+    theorem zero_bad(c: ℕ, h: 0 < 0): 0 < c { by omega }
+
+    theorem lt_bound(k, c: ℕ, p: Succ(k) <= c): k < c { by omega }
+
+    theorem strict_pop(n, c: ℕ): 0 < n → n <= c → n.pred() < c {
+        match n {
+            0 => λ (h: 0 < 0, p: 0 <= c) => zero_bad(c, h),
+            k + 1 => λ (h: 0 < Succ(k), p: Succ(k) <= c) => lt_bound(k, c, p),
+        }
+    }
+
+    theorem len_pop_lt_cap<A>(r: RingBuffer<A>, h: 0 < r.size): r.pop_front(h).len() < r.cap() {
+        strict_pop(r.size, r.cap(), h, r.len_le_cap)
+    }
+
+    theorem at_pop_front<A>(
+        r: RingBuffer<A>, i: ℕ, h: 0 < r.size, p: i < r.size.pred(), q: Succ(i) < r.size,
+    ): r.pop_front(h).at(i, p) = r.at(Succ(i), q) {
+        have bound := r.len_le_cap;
+        have step: Wrap::add(Wrap::add(r.head, 1, r.buf.len()), i, r.buf.len()) = Wrap::add(r.head, Succ(i), r.buf.len()) := {
+            have s1 := Wrap::add_step(r.head, i, r.buf.len(), r.head_lt(by omega), by omega);
+            have s2: i + 1 = Succ(i) := by omega;
+            by rw(s1, s2)
+        };
+        at_of_nth_eq(r.buf, r.buf, Wrap::add(Wrap::add(r.head, 1, r.buf.len()), i, r.buf.len()), Wrap::add(r.head, Succ(i), r.buf.len()), _, _, cong_fn(r.buf.get(), step))
+    }
+
+    theorem len_put<A>(r: RingBuffer<A>, i: ℕ, v: A, h: i < r.size): r.put(i, v, h).len() = r.size { Refl() }
+
+    theorem cap_put<A>(r: RingBuffer<A>, i: ℕ, v: A, h: i < r.size): r.put(i, v, h).cap() = r.cap() {
+        len_update(r.buf, Wrap::add(r.head, i, r.buf.len()), λ _ => v)
+    }
+
+    theorem at_put_same<A>(r: RingBuffer<A>, i: ℕ, v: A, h: i < r.size): r.put(i, v, h).at(i, h) = v {
+        have bound := r.len_le_cap;
+        let idx := Wrap::add(r.head, i, r.buf.len());
+        let buf := r.buf.update(idx, λ _ => v);
+        have same_len: buf.len() = r.buf.len() := len_update(r.buf, idx, λ _ => v);
+        have idx_lt: idx < r.buf.len() := r.slot_lt(i, by omega);
+        have idx_eq: Wrap::add(r.head, i, buf.len()) = idx := cong_fn(λ c => Wrap::add(r.head, i, c), same_len);
+        have old_get: r.buf.get(idx) = Some(std::data::list::words::at(r.buf, idx, Squash::mk(idx_lt))) :=
+            at_nth(r.buf, idx, Squash::mk(idx_lt));
+        have new_get: buf.get(Wrap::add(r.head, i, buf.len())) = Some(v) := {
+            rw(idx_eq);
+            nth_update_here(r.buf, idx, λ _ => v, std::data::list::words::at(r.buf, idx, Squash::mk(idx_lt)), old_get)
+        };
+        at_of_nth(buf, Wrap::add(r.head, i, buf.len()), _, v, new_get)
+    }
+
+    theorem at_put_other<A>(
+        r: RingBuffer<A>, i, j: ℕ, v: A, h: i < r.size, p: j < r.size,
+        ne: (j = i) → False,
+    ): r.put(i, v, h).at(j, p) = r.at(j, p) {
+        have bound := r.len_le_cap;
+        let idx := Wrap::add(r.head, i, r.buf.len());
+        let slot := Wrap::add(r.head, j, r.buf.len());
+        let buf := r.buf.update(idx, λ _ => v);
+        have same_len: buf.len() = r.buf.len() := len_update(r.buf, idx, λ _ => v);
+        have slot_eq: Wrap::add(r.head, j, buf.len()) = slot := cong_fn(λ c => Wrap::add(r.head, j, c), same_len);
+        have slot_ne: (slot = idx) → False :=
+            Wrap::add_ne(r.head, j, i, r.buf.len(), r.head_lt(by omega), by omega, by omega, ne);
+        have get_eq: buf.get(Wrap::add(r.head, j, buf.len())) = r.buf.get(slot) := {
+            rw(slot_eq);
+            nth_update_other(r.buf, idx, λ _ => v, slot, slot_ne)
+        };
+        at_of_nth_eq(buf, r.buf, Wrap::add(r.head, j, buf.len()), slot, _, _, get_eq)
+    }
+}
