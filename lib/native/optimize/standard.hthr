@@ -12,6 +12,7 @@ import std::data::bitvec::count;
 import std::data::bitvec::bits;
 import std::data::bitvec::shift_nat;
 import std::data::bitvec::resize;
+import std::data::bitvec::div_resize;
 import std::tactic::bv_decide;
 import native::native;
 import native::forms;
@@ -28,13 +29,9 @@ namespace Native::Optimize::Standard {
 
     // ## Adding
 
-    rule theorem add_zero(w: Width, x: BitVec(bits(w))): x + 0 = x { BitVec::add_zero(x) }
+    register rule BitVec::add_zero;
 
-    rule theorem sub_zero(w: Width, x: BitVec(bits(w))): x - 0 = x {
-        match w {
-            _ => by bv_decide,
-        }
-    }
+    register rule BitVec::sub_zero;
 
     rule theorem sub_self(w: Width, x: BitVec(bits(w))): x - x = 0 {
         match w {
@@ -42,9 +39,9 @@ namespace Native::Optimize::Standard {
         }
     }
 
-    rule theorem add_sub(w: Width, x, y: BitVec(bits(w))): (x + y) - y = x { BitVec::add_sub_cancel(x, y) }
+    register rule BitVec::add_sub_cancel;
 
-    rule theorem sub_add(w: Width, x, y: BitVec(bits(w))): (x - y) + y = x { BitVec::sub_add_cancel(x, y) }
+    register rule BitVec::sub_add_cancel;
 
     rule theorem add_add(
         w: Width, x, b, c: BitVec(bits(w)),
@@ -79,9 +76,9 @@ namespace Native::Optimize::Standard {
 
     // ## Multiplying and dividing
 
-    rule theorem mul_zero(w: Width, x: BitVec(bits(w))): x * 0 = 0 { BitVec::mul_zero(x) }
+    register rule BitVec::mul_zero;
 
-    rule theorem mul_one(w: Width, x: BitVec(bits(w))): x * 1 = x { BitVec::mul_one(x) }
+    register rule BitVec::mul_one;
 
     rule theorem mul_mul(
         w: Width, x, b, c: BitVec(bits(w)),
@@ -139,53 +136,21 @@ namespace Native::Optimize::Standard {
 
     // ## Bits
 
-    rule theorem and_self(w: Width, x: BitVec(bits(w))): x & x = x {
-        match w {
-            _ => by bv_decide,
-        }
-    }
+    register rule BitVec::band_self;
 
-    rule theorem or_self(w: Width, x: BitVec(bits(w))): x | x = x {
-        match w {
-            _ => by bv_decide,
-        }
-    }
+    register rule BitVec::bor_self;
 
-    rule theorem xor_self(w: Width, x: BitVec(bits(w))): x ⊕ x = 0 {
-        match w {
-            _ => by bv_decide,
-        }
-    }
+    register rule BitVec::xor_self;
 
-    rule theorem and_zero(w: Width, x: BitVec(bits(w))): x & 0 = 0 {
-        match w {
-            _ => by bv_decide,
-        }
-    }
+    register rule BitVec::band_zero_r;
 
-    rule theorem or_zero(w: Width, x: BitVec(bits(w))): x | 0 = x {
-        match w {
-            _ => by bv_decide,
-        }
-    }
+    register rule BitVec::bor_zero_r;
 
-    rule theorem xor_zero(w: Width, x: BitVec(bits(w))): x ⊕ 0 = x {
-        match w {
-            _ => by bv_decide,
-        }
-    }
+    register rule BitVec::bxor_zero_r;
 
-    rule theorem and_ones(w: Width, x: BitVec(bits(w))): x & BitVec::all_ones = x {
-        match w {
-            _ => by bv_decide,
-        }
-    }
+    register rule BitVec::band_all_ones_r;
 
-    rule theorem or_ones(w: Width, x: BitVec(bits(w))): x | BitVec::all_ones = BitVec::all_ones {
-        match w generalizing (x) {
-            _ => by bv_decide,
-        }
-    }
+    register rule BitVec::bor_all_ones_r;
 
     rule theorem and_and(
         w: Width, x, b, c: BitVec(bits(w)),
@@ -209,7 +174,7 @@ namespace Native::Optimize::Standard {
     }
 
     rule theorem xor_back(w: Width, x, y: BitVec(bits(w))): (x ⊕ y) ⊕ y = x {
-        BitVec::bxor_assoc(bits(w), x, y, y).trans(mapped(x.bxor(), xor_self(w, y)).trans(xor_zero(w, x)))
+        BitVec::bxor_assoc(bits(w), x, y, y).trans(mapped(x.bxor(), BitVec::xor_self(bits(w), y)).trans(BitVec::bxor_zero_r(bits(w), x)))
     }
 
     rule theorem and_or(w: Width, x, y: BitVec(bits(w))): x & (x | y) = x {
@@ -402,7 +367,8 @@ namespace Native::Optimize::Standard {
     }
 
     rule theorem xor_is_zero(w: Width, x, y: BitVec(bits(w))): (x ⊕ y).eq_bit(0) = x.eq_bit(y) {
-        same_answer(_, _, x, y, λ h => Eq::trans(xor_back(w, x, y), mapped(λ (a: BitVec(bits(w))) => a ⊕ y, h.trans(xor_self(w, y).symm)).trans(xor_back(w, y, y))), λ h => mapped(λ (a: BitVec(bits(w))) => a ⊕ y, h).trans(xor_self(w, y)))
+        let z := BitVec::xor_self(bits(w), y).trans(BitVec::ofNat_zero(bits(w)).symm);
+        same_answer(_, _, x, y, λ h => Eq::trans(xor_back(w, x, y), mapped(λ (a: BitVec(bits(w))) => a ⊕ y, h.trans(z.symm)).trans(xor_back(w, y, y))), λ h => mapped(λ (a: BitVec(bits(w))) => a ⊕ y, h).trans(z))
     }
 
     rule theorem add_is(
@@ -450,17 +416,9 @@ namespace Native::Optimize::Standard {
 
     // ## Tests with tests
 
-    rule theorem and_true(a: Bool): (a && true) = a {
-        match a {
-            _ => Refl(),
-        }
-    }
+    register rule Bool::and_true_r;
 
-    rule theorem and_false(a: Bool): (a && false) = false {
-        match a {
-            _ => Refl(),
-        }
-    }
+    register rule Bool::and_false_r;
 
     rule theorem or_true(a: Bool): (a || true) = true {
         match a {
@@ -468,17 +426,9 @@ namespace Native::Optimize::Standard {
         }
     }
 
-    rule theorem or_false(a: Bool): (a || false) = a {
-        match a {
-            _ => Refl(),
-        }
-    }
+    register rule Bool::or_false_r;
 
-    rule theorem not_not(a: Bool): ! ! a = a {
-        match a {
-            _ => Refl(),
-        }
-    }
+    register rule Bool::not_not;
 
     // What is left of `if a { b } else { c }` if `b` is true, or `c`.
     rule theorem or_else(a, b: Bool): (a || ! a && b) = (a || b) {

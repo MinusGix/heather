@@ -739,7 +739,7 @@ fn const_stream(n: Nat) -> Stream(Nat) {
     }
 }
 theorem tr(x: Nat): x == x { Refl() }
-register rule tr;
+register native tr;
 ";
         let (module, items) = check_with_info(src);
 
@@ -761,8 +761,8 @@ register rule tr;
         assert_eq!(name, "Stream");
         assert_eq!(&src[sp], "head");
 
-        // `register rule tr;`
-        let reg_off = nth_offset(src, "register rule tr", 0) + "register rule ".len() as u32;
+        // `register native tr;`
+        let reg_off = nth_offset(src, "register native tr", 0) + "register native ".len() as u32;
         let (_, name, _) = global_at(&items, reg_off).expect("global at register target tr");
         assert_eq!(name, "tr");
     }

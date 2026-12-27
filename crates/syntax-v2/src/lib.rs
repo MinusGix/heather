@@ -98,6 +98,8 @@ pub struct Ast<'s> {
     /// Source positions of the constructors whose name is also declared
     /// elsewhere in their namespace, in order. See [Ast::shares_name].
     pub shared: Vec<u32>,
+    /// Whether `add_rules` has already expanded `rule theorem` and `register rule`.
+    pub(crate) rules_added: bool,
 }
 
 impl Ast<'_> {

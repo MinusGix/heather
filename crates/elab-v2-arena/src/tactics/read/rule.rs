@@ -10,7 +10,7 @@ use super::*;
 const PLACES: terms::Listed = &[
     ("native::native", &["Program::empty"]),
     ("native::read", &["small_start"]),
-    ("native::optimize::pieces", &["Equation", "Sides", "Checked", "AllRight", "checked_right", "tests", "AllTrue"]),
+    ("native::optimize::pieces", &["Equation", "Sides", "Checked", "AllRight", "checked_right", "tests", "AllTrue", "Rules", "rules_with"]),
     ("native::optimize::rules", &["Refusal", "stated", "Stated::mk", "not_true", "same_false", "named", "all_rules"]),
 ];
 
@@ -38,12 +38,57 @@ struct Claim { theorem: Local, params: Vec<(Local, Part)>, known: Vec<bool>, ty:
 const BEFORE: usize = 2;
 
 impl Elab<'_, '_> {
+    /// Whether `ty` is `Native::Optimize::Rules` (i.e. `List<Equation>`).
+    fn is_rules_list(&mut self, ty: Local, d: usize) -> Result<bool> {
+        let ty = self.a.zonk(ty)?;
+        let rules = self.module.known("native::optimize::pieces::Native::Optimize::Rules");
+        if matches!(self.a.get(ty), N::Global(id, _) if Some(id) == rules) { return Ok(true) }
+        let ty = self.a.whnf(self.module, ty, d)?;
+        if matches!(self.a.get(ty), N::Global(id, _) if Some(id) == rules) { return Ok(true) }
+        let (list, eq) = (self.module.known("List"), self.module.known("native::optimize::pieces::Native::Optimize::Equation"));
+        if let (N::Global(id, _), args) = self.a.head_args(ty) && Some(id) == list && let [elem] = args.as_slice() {
+            let elem = self.a.whnf(self.module, *elem, d)?;
+            return Ok(matches!(self.a.get(elem), N::Global(id, _) if Some(id) == eq))
+        }
+        Ok(false)
+    }
+
     pub(crate) fn optimizer_rules(&mut self, args: &[Node<Arg>], goal: Local, d: usize) -> Result<Local> {
-        let [arg] = args else { return Err(err("`rule` takes the name of a theorem")) };
+        let (arg, rest) = match args {
+            [arg] => (arg, None),
+            [arg, sides, right] => (arg, Some((sides, right))),
+            _ => return Err(err("`rule` takes the name of a theorem")),
+        };
         self.resolve()?;
         self.a.fuel = crate::CERTIFICATE_GAS;
-        let (theorem, ty) = self.infer(arg.kind.value, d)?;
+        // Clear `naming` while resolving `@T` so `register rule rules;` or `rule theorem sides`
+        // resolves to the existing declaration rather than the generated `…::rules` / `…::sides`.
+        let naming = self.naming.take();
+        let inferred = self.infer(arg.kind.value, d);
+        self.naming = naming;
+        let (theorem, ty) = inferred?;
         let N::Global(id, _) = self.a.get(theorem) else { return Err(err("`rule` takes the name of a theorem")) };
+        let ty = self.a.zonk(ty)?;
+        if self.is_rules_list(ty, d)? {
+            if rest.is_some() { return Ok(theorem) }
+            let all_right = self.module.known("native::optimize::pieces::Native::Optimize::AllRight");
+            if let (N::Global(gid, _), _) = self.a.head_args(goal) && Some(gid) == all_right {
+                return self.a.put(N::Triv(0))
+            }
+            let list = self.module.known("List").ok_or_else(|| err("`rule` needs `List`"))?;
+            let nil = self.module.families.get(&list).and_then(|f| f.named_constructor("Nil")).ok_or_else(|| err("`rule` needs `List::Nil`"))?;
+            let sides = self.module.known(s::rules::SIDES).ok_or_else(|| err("`register rule` needs `import native::optimize::rules;`"))?;
+            let (nil, _) = self.global(nil, Some(vec![0; self.module.arity(nil).into()]))?;
+            let (sides, _) = self.global(sides, Some(vec![0; self.module.arity(sides).into()]))?;
+            return self.a.apply(nil, &[sides])
+        }
+        if let Some((sides_arg, right_arg)) = rest {
+            let (sides, _) = self.infer(sides_arg.kind.value, d)?;
+            let (right, _) = self.infer(right_arg.kind.value, d)?;
+            let with = self.module.known("native::optimize::pieces::Native::Optimize::rules_with").ok_or_else(|| err("`register rule` needs `import native::optimize::rules;`"))?;
+            let (with, _) = self.global(with, Some(vec![0; self.module.arity(with).into()]))?;
+            return self.a.apply(with, &[sides, right])
+        }
         // The theorem is in this file, unless someone wrote the call by hand.
         let span = self.ast[arg.kind.value].span;
         let written = self.ast.decls.iter().find_map(|n| match &n.kind.item { s::Item::Theorem(h, ..) if h.name.span == span => Some(h), _ => None });
@@ -51,7 +96,6 @@ impl Elab<'_, '_> {
             Some(h) => h.params.iter().map(|p| self.ast[p.kind.name.kind].to_owned()).collect(),
             None => self.module.modes.get(&id).into_iter().flatten().map(|p| p.label().unwrap_or("_").to_owned()).collect(),
         };
-        let ty = self.a.zonk(ty)?;
         let mut rules = vec![];
         self.rules_of(theorem, ty, &names, &mut rules, d)?;
         if rules.is_empty() { return Err(err("no widths fulfill the conditions of this rule")) }

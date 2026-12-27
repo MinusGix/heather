@@ -574,7 +574,7 @@ impl Elab<'_, '_> {
                     // For a name that nothing has, as in `Lst<Nat>`, the name is wrong and not what it is given.
                     let known = primitive::is_builtin(&name) || matches!(&*name, "Refl" | "SRefl");
                     ensure(!known || !named && types.is_empty(), "unexpected primitive arguments")?;
-                    return self.primitive(&name, args, levels, d)
+                    return self.primitive(&name, args, levels, head_span, d)
                         .map_err(|e| e.at(head_span));
                 }
             }

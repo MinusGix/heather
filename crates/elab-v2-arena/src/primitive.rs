@@ -15,7 +15,7 @@ const LATER: &str = ". It is declared further down, and only what is above can b
 pub(super) fn is_builtin(name: &str) -> bool { ARITIES.iter().any(|p| p.0 == name) }
 
 #[cold]
-fn unresolved(name: &str, got: usize) -> Box<Error> {
+fn unresolved(name: &str, got: usize, from_register: bool) -> Box<Error> {
     let plural = |n: usize| if n == 1 { "" } else { "s" };
     // Refl and SRefl also accept no argument when the goal is known.
     if matches!(name, "Refl" | "SRefl") {
@@ -25,7 +25,10 @@ fn unresolved(name: &str, got: usize) -> Box<Error> {
     if let Some(&(_, want)) = ARITIES.iter().find(|p| p.0 == name) {
         return tactics::err(format!("`{name}` takes {want} argument{}, got {got}", plural(want)))
     }
-    if name == s::rules::SIDES { return tactics::err("a `rule theorem` needs `import native::optimize::rules;`") }
+    if name == s::rules::SIDES {
+        return tactics::err(if from_register { "`register rule` needs `import native::optimize::rules;`" }
+            else { "a `rule theorem` needs `import native::optimize::rules;`" })
+    }
     if name == declared::DIAMOND { return tactics::err(format!("`{name}` has no meaning here. It is the symbol of a parameter, as in `op as {name}: A → A → A`")) }
     let mut message = format!("unknown name `{name}`");
     if let Some((home, owner)) = name.rfind("Mk").map(|i| (&name[..i], &name[i + 2..]))
@@ -58,7 +61,7 @@ impl Elab<'_, '_> {
     }
 
     #[inline(never)]
-    pub(super) fn primitive(&mut self, name: &str, args: &[s::Node<s::Arg>], levels: Option<Vec<u32>>, d: usize) -> Result<(E, E)> {
+    pub(super) fn primitive(&mut self, name: &str, args: &[s::Node<s::Arg>], levels: Option<Vec<u32>>, span: s::Span, d: usize) -> Result<(E, E)> {
         let l = match (name, levels.as_deref()) {
             (_, None) => 0,
             ("Empty" | "SEmpty" | "Unit" | "Triv", Some([l])) => *l,
@@ -196,7 +199,10 @@ impl Elab<'_, '_> {
                 return Ok((t, self.a.put(Sort(level))?));
             }
             _ => {
-                let mut e = self.module.unknown_sign(name).map_or_else(|| unresolved(name, args.len()), tactics::err);
+                let from_register = name == s::rules::SIDES
+                    && self.ast.decls.iter().any(|d| d.span == span
+                        && matches!(&d.kind.item, s::Item::Fn(h, _, body) if self.ast[h.name.kind] == "rules" && matches!(self.ast[*body].kind, s::Expr::By(_))));
+                let mut e = self.module.unknown_sign(name).map_or_else(|| unresolved(name, args.len(), from_register), tactics::err);
                 if self.comes_later(name) {
                     e.message.push_str(LATER);
                 }

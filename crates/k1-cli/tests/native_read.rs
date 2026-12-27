@@ -490,3 +490,51 @@ fn what_can_not_be_a_rule_is_refused_where_it_is_stated() {
         .map(|((source, why), (_, text))| format!("{source}\nexpected `{why}` in\n{text}")).collect();
     assert!(wrong.is_empty(), "{} of {}:\n\n{}", wrong.len(), sources.len(), wrong.join("\n\n"));
 }
+
+/// `register rule <path>;` accepts generic-width stdlib theorems, local theorems, `priv` rules,
+/// and hand-built `Rules` lists, and refuses non-rule-shaped targets with clear errors.
+#[test]
+fn register_rule_registers_theorems_and_refuses_bad_shapes() {
+    let ok_src = r#"import std::data::bitvec::ring;
+import std::data::bitvec::bits;
+import std::tactic::bv_decide;
+import native::optimize::rules;
+
+register rule BitVec::add_zero;
+register rule BitVec::add_sub_cancel;
+register rule BitVec::band_self;
+register rule Bool::and_true_r;
+priv register rule BitVec::mul_one;
+
+theorem local_sub(x: BitVec(64)): x - 0 = x { by bv_decide }
+register rule local_sub;
+
+fn empty_rules → Native::Optimize::Rules { [] }
+register rule empty_rules;
+
+fn collected → Native::Optimize::Rules { by rules }
+
+// 4 widths each for add_zero, add_sub_cancel, band_self, mul_one (16) + 1 Bool + 1 local_sub + 0 empty_rules = 18.
+theorem collected_count: collected.len() = 18 { Refl() }
+"#;
+
+    let refused: &[(&str, &str)] = &[
+        ("import std::data::bitvec::ring;\nregister rule BitVec::add_zero;", "`register rule` needs `import native::optimize::rules;`"),
+        ("import std::tactic::bv_decide;\nimport native::optimize::rules;\ntheorem bad(x: BitVec(64)): x & 255 < 256 { by bv_decide }\nregister rule bad;", "a rule is a theorem that ends in `l == r`"),
+        ("import native::optimize::rules;\nfn bad(x: u64) → u64 { x + 1 }\nregister rule bad;", "a rule is a theorem that ends in `l == r`"),
+        ("import std::tactic::bv_decide;\nimport native::optimize::rules;\ntheorem bad(x: BitVec(64)): x == x + 0 { by bv_decide }\nregister rule bad;", "the left side of a rule is an operation on something"),
+        ("import std::tactic::bv_decide;\nimport native::optimize::rules;\ntheorem bad(x, y: BitVec(64)): x - x == y - y { by bv_decide }\nregister rule bad;", "the left side of this rule doesn't mention `y`"),
+        ("import native::optimize::rules;\ntheorem bad(xs: List<u8>): xs.len() == xs.len() { Refl() }\nregister rule bad;", "a variable of a rule is a word or a bit"),
+        ("import native::optimize::rules;\ntheorem bad({ n: Nat }, x: BitVec(n), h: n < 8): x + x == x + x { Refl() }\nregister rule bad;", "no widths fulfill the conditions of this rule"),
+    ];
+
+    let mut sources = vec![ok_src.to_owned()];
+    sources.extend(refused.iter().map(|(s, _)| (*s).to_owned()));
+    let results = check("register_rule", &sources);
+    assert!(results[0].0, "valid register rule failed:\n{}", results[0].1);
+    let wrong: Vec<_> = refused.iter().zip(&results[1..])
+        .filter(|((_, why), (ok, text))| *ok || !text.contains(why))
+        .map(|((source, why), (_, text))| format!("{source}\nexpected `{why}` in\n{text}"))
+        .collect();
+    assert!(wrong.is_empty(), "{} of {}:\n\n{}", wrong.len(), refused.len(), wrong.join("\n\n"));
+}

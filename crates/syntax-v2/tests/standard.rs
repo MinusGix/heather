@@ -82,6 +82,36 @@ fn imports_and_designations() {
 }
 
 #[test]
+fn register_rule_round_trips_and_expands_idempotently() {
+    let mut a = round_trip("
+        namespace N {
+            register rule BitVec::add_zero;
+            priv register rule BitVec::mul_one;
+        }
+        register rule rules;
+    ");
+    let text = format_ast(&a);
+    assert!(text.contains("register rule BitVec::add_zero;"), "{text}");
+    assert!(text.contains("priv register rule BitVec::mul_one;"), "{text}");
+    assert!(text.contains("register rule rules;"), "{text}");
+    assert!(a.has_rules());
+    a.add_rules();
+    assert!(!a.has_rules(), "add_rules must be idempotent");
+    let count = a.decls.len();
+    a.add_rules();
+    assert_eq!(a.decls.len(), count);
+    // Namespace `N` gets 4 decls for `BitVec::add_zero` and 4 for `BitVec::mul_one`;
+    // top-level `register rule rules;` becomes 4 roots after `N`.
+    let Item::Namespace(_, members) = &a[a.roots[0]].kind.item else { panic!() };
+    assert_eq!(members.len(), 8);
+    assert_eq!(a.roots.len(), 5);
+    // `priv` propagates to all 4 generated decls of `BitVec::mul_one`, and not to `BitVec::add_zero`.
+    let is_priv = |id| a.syntax.iter().any(|s| matches!(s, Surface::Modifier(d, w) if *d == id && a[w.kind] == "priv"));
+    assert!(members[..4].iter().all(|&id| !is_priv(id)));
+    assert!(members[4..].iter().all(|&id| is_priv(id)));
+}
+
+#[test]
 fn actions_inside_expressions_print_where_they_stand() {
     let a = round_trip("
         fn f -> M { let x = g((<- a), (<- b(<- c))); <- d(x); if (<- e).on { h(<- i) } else { j }; k(λ y => l((<- m(y)))) }
