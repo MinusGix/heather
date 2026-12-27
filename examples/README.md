@@ -62,21 +62,8 @@ vector registers, binary search and the walk of union-find. The folder [`countin
 [`index-sketch`](index-sketch/find.hthr) uses `Index(xs)`, a number that is known to be inside `xs`: [find and change](index-sketch/find.hthr) and [a graph](index-sketch/graph.hthr). [One type for lists, arrays, matrices and maps](index-sketch/every_container.hthr) is a sketch.
 [The design](../docs/library/index-design.md) says what happens to a place when the list changes.
 
-## Needing the previous toolchain
+## Previous toolchain (`legacy-final-2026-12`)
 
-These need the tag `legacy-final-2026-12`. None of them checks or builds with
-the current `heather`. They are kept as the record of what compiled code
-looked like, until native compilation is designed for K1.
-
-| Directory | Files | Depends on |
-|---|---:|---|
-| [`x86-native`](x86-native) | 40 | `runtime fn` and `compile-x86` |
-| [`owned-native`](owned-native) | 32 | `owned fn` and `compile-owned`, or proofs about their output. Some use `bv_decide` and `bv_omega` |
-| [`utf8`](utf8) | 2 | `runtime fn`, `bv_decide`, `bv_omega` |
-| [`sort`](sort) | 1 | `runtime fn`, `bv_omega` |
-| [`binary-search`](binary-search) | 1 | `runtime fn`, `bv_omega` |
-| [`function-ir`](function-ir) | 1 | The old `function_ir` library |
-| [`readme`](readme) | 3 | `lines` and `words`: `runtime fn`, `bv_omega`. `sums` is ported as [`first-steps/sums.hthr`](first-steps/sums.hthr) |
-
-Four of the five [web worlds](../web/worlds) use the old proof syntax, and the
-page itself needs the removed `crates/web`.
+The pre-K1 examples (`x86-native`, `owned-native`, `utf8`, `sort`, `binary-search`,
+`function-ir`, `readme`, and the four older proof-syntax web worlds) are preserved
+under the git tag `legacy-final-2026-12`.
