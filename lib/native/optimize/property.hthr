@@ -1,0 +1,250 @@
+// Generic combinators for e-graph abstract domains (`Property`) and their transfer
+// functions (`Derivation`): trivial unit domain, direct product (`Property::pair`),
+// and reduced product (`Reduction`, `Property::refine`, `Property::reduced_pair`).
+import std::core;
+import std::core::bool::{ Bool::or_true_split };
+import native::value;
+import native::op;
+import self::terms;
+import self::pieces;
+
+namespace Native::Optimize {
+    // ## Option preference helper
+
+    fn first_some<A>(a, b: Option<A>) → Option<A> {
+        match a {
+            None => b,
+            Some(_) => a,
+        }
+    }
+
+    theorem first_some_right<A>(a, b: Option<A>, v: A, i: Agrees(a, v), j: Agrees(b, v)): Agrees(first_some(a, b), v) {
+        match a {
+            None => j,
+            Some(_) => i,
+        }
+    }
+
+    // ## Sound domain reductions (for reduced products)
+
+    // A sound refinement step on an abstract domain `p`: sharpens a fact without losing
+    // any concrete value that satisfied it.
+    record Reduction(p: Property) {
+        step: (t: Ty) → p.About(t) → p.About(t),
+        right: (t: Ty) → (a: p.About(t)) → (v: Val(t)) → p.Is(t, a, v) → p.Is(t, step(t, a), v),
+    }
+
+    namespace Reduction {
+        fn id(p: Property) → Reduction(p) {
+            Reduction {
+                step: λ _ a => a,
+                right: λ _ _ _ h => h,
+            }
+        }
+
+        fn then(p: Property, a, b: Reduction(p)) → Reduction(p) {
+            Reduction {
+                step: λ t x => b.step(t, a.step(t, x)),
+                right: λ t x v h => b.right(t, a.step(t, x), v, a.right(t, x, v, h)),
+            }
+        }
+    }
+
+    // ## Property combinators
+
+    namespace Property {
+        // The trivial abstract domain: knows nothing about any value.
+        fn unit → Property {
+            Property {
+                About: λ _ => Unit,
+                Is: λ _ _ _ => Unit,
+                unknown: λ _ => (),
+                unknown_right: λ _ _ => (),
+                both: λ _ _ _ => (),
+                both_right: λ _ _ _ _ _ _ => (),
+                only: λ _ _ => None,
+                only_right: λ _ _ _ _ => (),
+                exactly: λ _ _ => (),
+                exactly_right: λ _ _ => (),
+                more: λ _ _ _ => false,
+            }
+        }
+
+        // The direct product of two abstract domains: tracks both facts on every value,
+        // prefers `p1.only` falling back to `p2.only`, and reports progress when either improves.
+        fn pair(p1, p2: Property) → Property {
+            Property {
+                About: λ t => p1.About(t) × p2.About(t),
+                Is: λ t ab v => p1.Is(t, ab.fst, v) × p2.Is(t, ab.snd, v),
+                unknown: λ t => (p1.unknown(t), p2.unknown(t)),
+                unknown_right: λ t v => (p1.unknown_right(t, v), p2.unknown_right(t, v)),
+                both: λ t a b => (p1.both(t, a.fst, b.fst), p2.both(t, a.snd, b.snd)),
+                both_right: λ t a b v i j => (p1.both_right(t, a.fst, b.fst, v, i.fst, j.fst), p2.both_right(t, a.snd, b.snd, v, i.snd, j.snd)),
+                only: λ t ab => first_some(p1.only(t, ab.fst), p2.only(t, ab.snd)),
+                only_right: λ t ab v i =>
+                    first_some_right(p1.only(t, ab.fst), p2.only(t, ab.snd), v, p1.only_right(t, ab.fst, v, i.fst), p2.only_right(t, ab.snd, v, i.snd)),
+                exactly: λ t v => (p1.exactly(t, v), p2.exactly(t, v)),
+                exactly_right: λ t v => (p1.exactly_right(t, v), p2.exactly_right(t, v)),
+                more: λ t a b => p1.more(t, a.fst, b.fst) || p2.more(t, a.snd, b.snd),
+            }
+        }
+
+        // Apply a sound reduction step whenever facts are combined, injected, or queried
+        // for a singleton value.
+        fn refine(p: Property, r: Reduction(p)) → Property {
+            Property {
+                About: p.About,
+                Is: p.Is,
+                unknown: p.unknown,
+                unknown_right: p.unknown_right,
+                both: λ t a b => r.step(t, p.both(t, a, b)),
+                both_right: λ t a b v i j => r.right(t, p.both(t, a, b), v, p.both_right(t, a, b, v, i, j)),
+                only: λ t a => p.only(t, r.step(t, a)),
+                only_right: λ t a v i => p.only_right(t, r.step(t, a), v, r.right(t, a, v, i)),
+                exactly: λ t v => r.step(t, p.exactly(t, v)),
+                exactly_right: λ t v => r.right(t, p.exactly(t, v), v, p.exactly_right(t, v)),
+                more: p.more,
+            }
+        }
+
+        // Reduced product of two abstract domains: pairs `p1` and `p2` and applies a
+        // cross-domain reduction `r` to sharpen each component using the other.
+        fn reduced_pair(p1, p2: Property, r: Reduction(pair(p1, p2))) → Property {
+            refine(pair(p1, p2), r)
+        }
+    }
+
+    // ## Product and refinement helpers on `Each`
+
+    fn each_fst(p1, p2: Property, us: List<Ty>) → Each(Property::pair(p1, p2), us) → Each(p1, us) {
+        match us {
+            [] => λ _ => (),
+            [_, .._] with (ih) => λ k => (k.fst.fst, ih(k.snd)),
+        }
+    }
+
+    fn each_snd(p1, p2: Property, us: List<Ty>) → Each(Property::pair(p1, p2), us) → Each(p2, us) {
+        match us {
+            [] => λ _ => (),
+            [_, .._] with (ih) => λ k => (k.fst.snd, ih(k.snd)),
+        }
+    }
+
+    fn each_pair(p1, p2: Property, us: List<Ty>) → Each(p1, us) → Each(p2, us) → Each(Property::pair(p1, p2), us) {
+        match us {
+            [] => λ _ _ => (),
+            [_, .._] with (ih) => λ a b => ((a.fst, b.fst), ih(a.snd, b.snd)),
+        }
+    }
+
+    theorem each_fst_is(p1, p2: Property, us: List<Ty>):
+        (k: Each(Property::pair(p1, p2), us))
+            → (v: Vals(us))
+            → EachIs(Property::pair(p1, p2), us, k, v)
+            → EachIs(p1, us, each_fst(p1, p2, us)(k), v)
+    {
+        match us {
+            [] => λ _ _ _ => (),
+            [_, .._] with (ih) => λ k v i => (i.fst.fst, ih(k.snd, v.snd, i.snd)),
+        }
+    }
+
+    theorem each_snd_is(p1, p2: Property, us: List<Ty>):
+        (k: Each(Property::pair(p1, p2), us))
+            → (v: Vals(us))
+            → EachIs(Property::pair(p1, p2), us, k, v)
+            → EachIs(p2, us, each_snd(p1, p2, us)(k), v)
+    {
+        match us {
+            [] => λ _ _ _ => (),
+            [_, .._] with (ih) => λ k v i => (i.fst.snd, ih(k.snd, v.snd, i.snd)),
+        }
+    }
+
+    theorem each_pair_is(p1, p2: Property, us: List<Ty>):
+        (a: Each(p1, us))
+            → (b: Each(p2, us))
+            → (v: Vals(us))
+            → EachIs(p1, us, a, v)
+            → EachIs(p2, us, b, v)
+            → EachIs(Property::pair(p1, p2), us, each_pair(p1, p2, us)(a, b), v)
+    {
+        match us {
+            [] => λ _ _ _ _ _ => (),
+            [_, .._] with (ih) => λ a b v i j => ((i.fst, j.fst), ih(a.snd, b.snd, v.snd, i.snd, j.snd)),
+        }
+    }
+
+    fn each_reduce(p: Property, r: Reduction(p), us: List<Ty>) → Each(p, us) → Each(p, us) {
+        match us {
+            [] => λ _ => (),
+            [u, .._] with (ih) => λ k => (r.step(u, k.fst), ih(k.snd)),
+        }
+    }
+
+    theorem each_reduce_is(p: Property, r: Reduction(p), us: List<Ty>):
+        (k: Each(p, us)) → (v: Vals(us)) → EachIs(p, us, k, v) → EachIs(p, us, each_reduce(p, r, us)(k), v)
+    {
+        match us {
+            [] => λ _ _ _ => (),
+            [u, .._] with (ih) => λ k v i => (r.right(u, k.fst, v.fst, i.fst), ih(k.snd, v.snd, i.snd)),
+        }
+    }
+
+    // ## Derivation combinators
+
+    namespace Derivation {
+        // The trivial derivation for `Property::unit`.
+        fn unit → Derivation(Property::unit) {
+            Derivation {
+                result: λ _ _ => (),
+                result_right: λ _ _ _ _ _ => (),
+                tells: λ _ k _ => k,
+                tells_right: λ _ _ _ _ i _ => i,
+                allows: λ _ _ => false,
+                allows_right: λ _ _ _ _ no => impossible_ft(no),
+                needs: λ _ k => k,
+                needs_right: λ _ _ _ i _ => i,
+            }
+        }
+
+        // The direct product of two derivations: runs both forward/backward transfer functions
+        // independently and discharges an operation's precondition whenever either domain proves it.
+        fn pair(p1, p2: Property, d1: Derivation(p1), d2: Derivation(p2)) → Derivation(Property::pair(p1, p2)) {
+            Derivation {
+                result: λ o k => (d1.result(o, each_fst(p1, p2, takes(o))(k)), d2.result(o, each_snd(p1, p2, takes(o))(k))),
+                result_right: λ o k v i f =>
+                    (d1.result_right(o, each_fst(p1, p2, takes(o))(k), v, each_fst_is(p1, p2, takes(o))(k, v, i), f), d2.result_right(o, each_snd(p1, p2, takes(o))(k), v, each_snd_is(p1, p2, takes(o))(k, v, i), f)),
+                tells: λ o k r =>
+                    each_pair(p1, p2, takes(o))(d1.tells(o, each_fst(p1, p2, takes(o))(k), r.fst), d2.tells(o, each_snd(p1, p2, takes(o))(k), r.snd)),
+                tells_right: λ o k r v i j =>
+                    each_pair_is(p1, p2, takes(o))(d1.tells(o, each_fst(p1, p2, takes(o))(k), r.fst), d2.tells(o, each_snd(p1, p2, takes(o))(k), r.snd), v, d1.tells_right(o, each_fst(p1, p2, takes(o))(k), r.fst, v, each_fst_is(p1, p2, takes(o))(k, v, i), j.fst), d2.tells_right(o, each_snd(p1, p2, takes(o))(k), r.snd, v, each_snd_is(p1, p2, takes(o))(k, v, i), j.snd)),
+                allows: λ o k => d1.allows(o, each_fst(p1, p2, takes(o))(k)) || d2.allows(o, each_snd(p1, p2, takes(o))(k)),
+                allows_right: λ o k v i ok => match Bool::or_true_split(_, _, ok) {
+                    Inl(h1) =>
+                        d1.allows_right(o, each_fst(p1, p2, takes(o))(k), v, each_fst_is(p1, p2, takes(o))(k, v, i), h1),
+                    Inr(h2) =>
+                        d2.allows_right(o, each_snd(p1, p2, takes(o))(k), v, each_snd_is(p1, p2, takes(o))(k, v, i), h2),
+                },
+                needs: λ o k =>
+                    each_pair(p1, p2, takes(o))(d1.needs(o, each_fst(p1, p2, takes(o))(k)), d2.needs(o, each_snd(p1, p2, takes(o))(k))),
+                needs_right: λ o k v i f =>
+                    each_pair_is(p1, p2, takes(o))(d1.needs(o, each_fst(p1, p2, takes(o))(k)), d2.needs(o, each_snd(p1, p2, takes(o))(k)), v, d1.needs_right(o, each_fst(p1, p2, takes(o))(k), v, each_fst_is(p1, p2, takes(o))(k, v, i), f), d2.needs_right(o, each_snd(p1, p2, takes(o))(k), v, each_snd_is(p1, p2, takes(o))(k, v, i), f)),
+            }
+        }
+
+        // Lift a derivation through a reduced product so reduction fires after every transfer.
+        fn refine(p: Property, r: Reduction(p), d: Derivation(p)) → Derivation(Property::refine(p, r)) {
+            Derivation {
+                result: λ o k => r.step(gives(o), d.result(o, k)),
+                result_right: λ o k v i f => r.right(gives(o), d.result(o, k), compute(o)(v), d.result_right(o, k, v, i, f)),
+                tells: λ o k res => each_reduce(p, r, takes(o))(d.tells(o, k, res)),
+                tells_right: λ o k res v i j => each_reduce_is(p, r, takes(o))(d.tells(o, k, res), v, d.tells_right(o, k, res, v, i, j)),
+                allows: d.allows,
+                allows_right: d.allows_right,
+                needs: λ o k => each_reduce(p, r, takes(o))(d.needs(o, k)),
+                needs_right: λ o k v i f => each_reduce_is(p, r, takes(o))(d.needs(o, k), v, d.needs_right(o, k, v, i, f)),
+            }
+        }
+    }
+}

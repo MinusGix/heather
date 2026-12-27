@@ -23,7 +23,12 @@ namespace Native::Optimize {
         }
     }
 
+    // Build optimizer tools for any abstract domain `p` and derivation `d`.
+    fn tools_for(p: Property, d: Derivation(p), rules: Rules) → Tools(p) {
+        Tools::mk(d, usual_price, by_top(p, rules))
+    }
+
     fn usual_tools(rules: Rules) → Tools(facts()) {
-        Tools::mk(deriving(), usual_price, by_top(facts(), rules))
+        tools_for(facts(), deriving(), rules)
     }
 }

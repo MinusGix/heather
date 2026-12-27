@@ -1,0 +1,593 @@
+// Composed abstract-analysis example: a standalone word-parity `Property` + `Derivation`,
+// combined with `facts()` via `Property::reduced_pair` and `Derivation::pair` / `Derivation::refine`,
+// and plugged straight into `Graph`, `Tools`, `one_round`, `RoutinePass`, and `ProgramPass`.
+//
+// Demonstrates genuine cross-domain synergy: on `(2 * x) & 1`, neither `facts()` (Range `[0, 1]`)
+// nor `parity_property()` (`even`) alone determines a constant, yet their reduced product
+// tightens `[0, 1] ∧ even` to `[0, 0]` and folds `(2 * x) & 1` to `0` with zero rewrite rules.
+import std::core;
+import std::core::bool::{ impossible_ft, impossible_tf };
+import std::num::nat;
+import std::data::bitvec::core;
+import std::data::bitvec::nat;
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import native::code;
+import self::pieces;
+import self::property;
+import self::range;
+import self::range::{ Native::Optimize::Within };
+import self::join;
+import self::graph;
+import self::grow;
+import self::facts;
+import self::derive;
+import self::tools;
+import self::pass;
+import self::rounds;
+
+namespace Native::Optimize {
+    // ## Word-parity domain (`Some(false)` = even, `Some(true)` = odd, `None` = unknown)
+
+    fn parity_of(n: ℕ) → Bool { BitVec::odd_bit(n) }
+
+    fn parity_property() → Property {
+        let About: Ty → Sort := λ t => match t {
+            word(_) => Option<Bool>,
+            _ => Unit,
+        };
+        let Is: (t: Ty) → About(t) → Val(t) → Sort := λ t => match t {
+            word(_) => λ k x => Agrees(k, parity_of(x.toNat())),
+            _ => λ _ _ => Unit,
+        };
+        let unknown: (t: Ty) → About(t) := λ t => match t {
+            word(_) => None,
+            _ => (),
+        };
+        let both: (t: Ty) → About(t) → About(t) → About(t) := λ t => match t {
+            word(_) => first_some,
+            _ => λ _ _ => (),
+        };
+        let exactly: (t: Ty) → Val(t) → About(t) := λ t => match t {
+            word(_) => λ x => Some(parity_of(x.toNat())),
+            _ => λ _ => (),
+        };
+        Property {
+            About: About,
+            Is: Is,
+            unknown: unknown,
+            unknown_right: λ t => match t {
+                word(_) => λ _ => (),
+                _ => λ _ => (),
+            },
+            both: both,
+            both_right: λ t => match t {
+                word(_) => λ a b x i j => first_some_right(a, b, parity_of(x.toNat()), i, j),
+                _ => λ _ _ _ _ _ => (),
+            },
+            only: λ _ _ => None,
+            only_right: λ _ _ _ _ => (),
+            exactly: exactly,
+            exactly_right: λ t => match t {
+                word(_) => λ _ => Refl(),
+                _ => λ _ => (),
+            },
+            more: λ t => match t {
+                word(_) => new_some,
+                _ => λ _ _ => false,
+            },
+        }
+    }
+
+    // ## Parity transfer functions
+
+    fn parity_and(a, b: Option<Bool>) → Option<Bool> {
+        match a {
+            Some(false) => Some(false),
+            Some(true) => b,
+            None => match b {
+                Some(false) => Some(false),
+                _ => None,
+            },
+        }
+    }
+
+    fn parity_or(a, b: Option<Bool>) → Option<Bool> {
+        match a {
+            Some(true) => Some(true),
+            Some(false) => b,
+            None => match b {
+                Some(true) => Some(true),
+                _ => None,
+            },
+        }
+    }
+
+    fn parity_xor(a, b: Option<Bool>) → Option<Bool> {
+        match a {
+            None => None,
+            Some(x) => match b {
+                None => None,
+                Some(y) => Some(x.xor(y)),
+            },
+        }
+    }
+
+    fn parity_arith(k: Arith, a, b: Option<Bool>) → Option<Bool> {
+        match k {
+            plus => parity_xor(a, b),
+            minus => parity_xor(a, b),
+            times => parity_and(a, b),
+            both => parity_and(a, b),
+            either => parity_or(a, b),
+            differ => parity_xor(a, b),
+        }
+    }
+
+    theorem parity_and_right(
+        a, b: Option<Bool>, x, y: Bool,
+        i: Agrees(a, x),
+        j: Agrees(b, y),
+    ): Agrees(parity_and(a, b), x && y) {
+        match a {
+            None => match b {
+                None => (),
+                Some(true) => (),
+                Some(false) => {
+                    rw(j);
+                    match x {
+                        false => Refl(),
+                        true => Refl(),
+                    }
+                },
+            },
+            Some(false) => { rw(i); Refl() },
+            Some(true) => {
+                rw(i);
+                match b {
+                    None => (),
+                    Some(_) => j,
+                }
+            },
+        }
+    }
+
+    theorem parity_or_right(
+        a, b: Option<Bool>, x, y: Bool,
+        i: Agrees(a, x),
+        j: Agrees(b, y),
+    ): Agrees(parity_or(a, b), x || y) {
+        match a {
+            None => match b {
+                None => (),
+                Some(false) => (),
+                Some(true) => {
+                    rw(j);
+                    match x {
+                        false => Refl(),
+                        true => Refl(),
+                    }
+                },
+            },
+            Some(true) => { rw(i); Refl() },
+            Some(false) => {
+                rw(i);
+                match b {
+                    None => (),
+                    Some(_) => j,
+                }
+            },
+        }
+    }
+
+    theorem parity_xor_right(
+        a, b: Option<Bool>, x, y: Bool,
+        i: Agrees(a, x),
+        j: Agrees(b, y),
+    ): Agrees(parity_xor(a, b), x.xor(y)) {
+        match a {
+            None => (),
+            Some(_) => match b {
+                None => (),
+                Some(_) => { rw(i, j); Refl() },
+            },
+        }
+    }
+
+    theorem parity_of_bcons(k: ℕ, b: Bool, t: BitVec(k)): parity_of(BCons(k, b, t).toNat()) = b {
+        BitVec::odd_bit_cons(t.toNat(), b)
+    }
+
+    theorem sum_bit_false(a, b: Bool): BitVec::sum_bit(a, b, false) = a.xor(b) {
+        match a {
+            false => match b {
+                false => Refl(),
+                true => Refl(),
+            },
+            true => match b {
+                false => Refl(),
+                true => Refl(),
+            },
+        }
+    }
+
+    theorem parity_mul_nat(a, b: ℕ): parity_of(mul(a, b)) = (parity_of(a) && parity_of(b)) {
+        let qa := BitVec::high_bits(a);
+        let ba := BitVec::odd_bit(a);
+        let qb := BitVec::high_bits(b);
+        let bb := BitVec::odd_bit(b);
+        have eq_a: qa + qa + of_bit(ba) = a := BitVec::digit_parts(a);
+        have eq_b: qb + qb + of_bit(bb) = b := BitVec::digit_parts(b);
+        have prod: mul(a, b) = (mul(qa, qb) + mul(qa, qb) + mul(qa, of_bit(bb)) + mul(qb, of_bit(ba))) + (mul(qa, qb) + mul(qa, qb) + mul(qa, of_bit(bb)) + mul(qb, of_bit(ba))) + mul(of_bit(ba), of_bit(bb)) :=
+            by ring(eq_a, eq_b);
+        have bits_prod: mul(of_bit(ba), of_bit(bb)) = of_bit(ba && bb) := match ba {
+            false => match bb {
+                false => Refl(),
+                true => Refl(),
+            },
+            true => match bb {
+                false => Refl(),
+                true => Refl(),
+            },
+        };
+        rw(prod, bits_prod);
+        BitVec::odd_bit_cons(_, ba && bb)
+    }
+
+    theorem parity_of_arith_bcons(k: Arith, m: ℕ, a, b: Bool, tx, ty: BitVec(m)):
+        parity_of(arith_of(k, BCons(m, a, tx), BCons(m, b, ty)).toNat()) = match k {
+            plus => a.xor(b),
+            minus => a.xor(b),
+            times => a && b,
+            both => a && b,
+            either => a || b,
+            differ => a.xor(b),
+        }
+    {
+        match k {
+            plus => {
+                rw(arith_of, BitVec::add, BitVec::ripple_add, BitVec::add_bits, parity_of_bcons, sum_bit_false);
+                Refl()
+            },
+            minus => {
+                rw(arith_of, BitVec::sub, BitVec::ripple_sub, BitVec::sub_bits, parity_of_bcons, sum_bit_false);
+                Refl()
+            },
+            times => {
+                rw(arith_of, BitVec::mul, BitVec::ofNat, parity_of_bcons);
+                parity_mul_nat(BCons(m, a, tx).toNat(), BCons(m, b, ty).toNat()).trans(
+                    cong_args(Bool::and, parity_of_bcons(m, a, tx), parity_of_bcons(m, b, ty)),
+                )
+            },
+            both => { rw(arith_of, BitVec::band, BitVec::zip_with, parity_of_bcons); Refl() },
+            either => { rw(arith_of, BitVec::bor, BitVec::zip_with, parity_of_bcons); Refl() },
+            differ => { rw(arith_of, BitVec::bxor, BitVec::zip_with, parity_of_bcons); Refl() },
+        }
+    }
+
+    theorem parity_of_arith_succ(k: Arith, m: ℕ, x, y: BitVec(Succ(m))):
+        parity_of(arith_of(k, x, y).toNat()) = match k {
+            plus => parity_of(x.toNat()).xor(parity_of(y.toNat())),
+            minus => parity_of(x.toNat()).xor(parity_of(y.toNat())),
+            times => parity_of(x.toNat()) && parity_of(y.toNat()),
+            both => parity_of(x.toNat()) && parity_of(y.toNat()),
+            either => parity_of(x.toNat()) || parity_of(y.toNat()),
+            differ => parity_of(x.toNat()).xor(parity_of(y.toNat())),
+        }
+    {
+        have hx: x = BitVec::ofNat(x.toNat(), n := Succ(m)) := BitVec::ofNat_toNat(x).symm;
+        have hy: y = BitVec::ofNat(y.toNat(), n := Succ(m)) := BitVec::ofNat_toNat(y).symm;
+        mapped(λ (p: BitVec(Succ(m)) × BitVec(Succ(m))) => parity_of(arith_of(k, p.fst, p.snd).toNat()), both_same(hx, hy)).trans(
+            parity_of_arith_bcons(k, m, parity_of(x.toNat()), parity_of(y.toNat()), BitVec::ofNat(BitVec::high_bits(x.toNat()), n := m), BitVec::ofNat(BitVec::high_bits(y.toNat()), n := m)),
+        )
+    }
+
+    theorem parity_of_arith_width(k: Arith, w: Width):
+        (x, y: BitVec(bits(w)))
+        → parity_of(arith_of(k, x, y).toNat()) = match k {
+            plus => parity_of(x.toNat()).xor(parity_of(y.toNat())),
+            minus => parity_of(x.toNat()).xor(parity_of(y.toNat())),
+            times => parity_of(x.toNat()) && parity_of(y.toNat()),
+            both => parity_of(x.toNat()) && parity_of(y.toNat()),
+            either => parity_of(x.toNat()) || parity_of(y.toNat()),
+            differ => parity_of(x.toNat()).xor(parity_of(y.toNat())),
+        }
+    {
+        match w {
+            w8 => parity_of_arith_succ(k, 7),
+            w16 => parity_of_arith_succ(k, 15),
+            w32 => parity_of_arith_succ(k, 31),
+            w64 => parity_of_arith_succ(k, 63),
+        }
+    }
+
+    theorem parity_arith_width(
+        k: Arith, w: Width, a, b: Option<Bool>, x, y: BitVec(bits(w)),
+        i: Agrees(a, parity_of(x.toNat())),
+        j: Agrees(b, parity_of(y.toNat())),
+    ): Agrees(parity_arith(k, a, b), parity_of(arith_of(k, x, y).toNat())) {
+        rw(parity_of_arith_width(k, w, x, y));
+        match k {
+            plus => parity_xor_right(a, b, _, _, i, j),
+            minus => parity_xor_right(a, b, _, _, i, j),
+            times => parity_and_right(a, b, _, _, i, j),
+            both => parity_and_right(a, b, _, _, i, j),
+            either => parity_or_right(a, b, _, _, i, j),
+            differ => parity_xor_right(a, b, _, _, i, j),
+        }
+    }
+
+    fn parity_derived(o: Op) → Each(parity_property(), takes(o)) → parity_property().About(gives(o)) {
+        match o {
+            word(_, v) => λ _ => Some(parity_of(v.toNat())),
+            arith(k, _) => λ a => parity_arith(k, a.fst, a.snd.fst),
+            _ => λ _ => parity_property().unknown(gives(o)),
+        }
+    }
+
+    theorem parity_derived_right(o: Op):
+        (k: Each(parity_property(), takes(o)))
+            → (v: Vals(takes(o)))
+            → EachIs(parity_property(), takes(o), k, v)
+            → Fine(o)(v)
+            → parity_property().Is(gives(o), parity_derived(o)(k), compute(o)(v))
+    {
+        match o {
+            word(_, _) => λ _ _ _ _ => Refl(),
+            arith(k, w) => λ a v i _ => parity_arith_width(k, w, a.fst, a.snd.fst, v.fst, v.snd.fst, i.fst, i.snd.fst),
+            _ => λ _ v _ _ => parity_property().unknown_right(gives(o), compute(o)(v)),
+        }
+    }
+
+    fn parity_derivation() → Derivation(parity_property()) {
+        Derivation {
+            result: λ o k => parity_derived(o)(k),
+            result_right: λ o k v i f => parity_derived_right(o)(k, v, i, f),
+            tells: λ _ k _ => k,
+            tells_right: λ _ _ _ _ i _ => i,
+            allows: λ _ _ => false,
+            allows_right: λ _ _ _ _ no => impossible_ft(no),
+            needs: λ _ k => k,
+            needs_right: λ _ _ _ i _ => i,
+        }
+    }
+
+    // ## Reduced product: sharpening `Range` with `Parity` (and vice versa)
+
+    fn same_bool(a, b: Bool) → Bool {
+        match a {
+            false => ! b,
+            true => b,
+        }
+    }
+
+    theorem same_bool_false(a, b: Bool, h: same_bool(a, b) = false): a = b → Empty {
+        match a {
+            false => match b {
+                false => λ _ => impossible_tf(h),
+                true => λ e => impossible_ft(e),
+            },
+            true => match b {
+                false => λ e => impossible_tf(e),
+                true => λ _ => impossible_tf(h),
+            },
+        }
+    }
+
+    fn tighten_range(r: Range, k: Option<Bool>) → Range {
+        match k {
+            None => r,
+            Some(b) => Range::mk(
+                one_of(same_bool(parity_of(r.lo), b), r.lo, Succ(r.lo)),
+                one_of(same_bool(parity_of(r.hi), b), r.hi, sub(r.hi, 1)),
+            ),
+        }
+    }
+
+    theorem tighten_range_right(
+        r: Range, k: Option<Bool>, x: ℕ,
+        w: Within(r, x),
+        p: Agrees(k, parity_of(x)),
+    ): Within(tighten_range(r, k), x) {
+        match k {
+            None => w,
+            Some(b) => {
+                let lo_ok: one_of(same_bool(parity_of(r.lo), b), r.lo, Succ(r.lo)) <= x :=
+                    either_way(
+                        λ (m: ℕ) => m <= x,
+                        same_bool(parity_of(r.lo), b),
+                        r.lo,
+                        Succ(r.lo),
+                        λ _ => w.fst,
+                        λ no => {
+                            have neq: r.lo = x → Empty :=
+                                λ e => same_bool_false(parity_of(r.lo), b, no, mapped(parity_of, e).trans(p));
+                            have lo_le: r.lo <= x := w.fst;
+                            match eq_dec(r.lo, x) {
+                                Inl(e) => false_elim(neq(e)),
+                                Inr(ne) => by omega,
+                            }
+                        },
+                    );
+                let hi_ok: x <= one_of(same_bool(parity_of(r.hi), b), r.hi, sub(r.hi, 1)) :=
+                    either_way(
+                        λ (m: ℕ) => x <= m,
+                        same_bool(parity_of(r.hi), b),
+                        r.hi,
+                        sub(r.hi, 1),
+                        λ _ => w.snd,
+                        λ no => {
+                            have neq: r.hi = x → Empty :=
+                                λ e => same_bool_false(parity_of(r.hi), b, no, mapped(parity_of, e).trans(p));
+                            have hi_ge: x <= r.hi := w.snd;
+                            match eq_dec(r.hi, x) {
+                                Inl(e) => false_elim(neq(e)),
+                                Inr(ne) => by omega,
+                            }
+                        },
+                    );
+                (lo_ok, hi_ok)
+            },
+        }
+    }
+
+    fn refine_parity(r: Range, k: Option<Bool>) → Option<Bool> {
+        match k {
+            Some(b) => Some(b),
+            None => one_of(r.single(), Some(parity_of(r.lo)), None),
+        }
+    }
+
+    theorem refine_parity_right(
+        r: Range, k: Option<Bool>, x: ℕ,
+        w: Within(r, x),
+        p: Agrees(k, parity_of(x)),
+    ): Agrees(refine_parity(r, k), parity_of(x)) {
+        match k {
+            Some(_) => p,
+            None =>
+                either_way(
+                    λ (o: Option<Bool>) => Agrees(o, parity_of(x)),
+                    r.single(),
+                    Some(parity_of(r.lo)),
+                    None,
+                    λ t => {
+                        have hi_eq: r.lo = r.hi := same_sound(r.lo, r.hi, t);
+                        have lo_le: r.lo <= x := w.fst;
+                        have hi_ge: x <= r.hi := w.snd;
+                        have x_eq: x = r.lo := by omega;
+                        mapped(parity_of, x_eq)
+                    },
+                    λ _ => (),
+                ),
+        }
+    }
+
+    fn range_parity_reduction() → Reduction(Property::pair(facts(), parity_property())) {
+        Reduction {
+            step: λ t => match t {
+                word(_) => λ ab => (tighten_range(ab.fst, ab.snd), refine_parity(ab.fst, ab.snd)),
+                _ => λ ab => ab,
+            },
+            right: λ t => match t {
+                word(_) => λ ab x i =>
+                    (tighten_range_right(ab.fst, ab.snd, x.toNat(), i.fst, i.snd), refine_parity_right(ab.fst, ab.snd, x.toNat(), i.fst, i.snd)),
+                _ => λ _ _ i => i,
+            },
+        }
+    }
+
+    // ## End-to-end optimizer wiring with `Property::pair` and `Property::reduced_pair`
+
+    fn facts_with_parity() → Property {
+        Property::reduced_pair(facts(), parity_property(), range_parity_reduction())
+    }
+
+    fn facts_with_parity_derivation() → Derivation(facts_with_parity()) {
+        Derivation::refine(
+            Property::pair(facts(), parity_property()),
+            range_parity_reduction(),
+            Derivation::pair(facts(), parity_property(), deriving(), parity_derivation()),
+        )
+    }
+
+    fn facts_with_parity_tools(rules: Rules) → Tools(facts_with_parity()) {
+        tools_for(facts_with_parity(), facts_with_parity_derivation(), rules)
+    }
+
+    // Plug the reduced product straight into `RoutinePass` and `ProgramPass`.
+    fn facts_with_parity_pass(rules: Rules, rounds: ℕ) → RoutinePass {
+        improved_pass(facts_with_parity(), facts_with_parity_tools(rules), rounds)
+    }
+
+    fn facts_with_parity_program_pass(rules: Rules, rounds: ℕ) → ProgramPass {
+        ProgramPass::local(facts_with_parity_pass(rules, rounds))
+    }
+
+    // Also verify `Property::unit` + `Derivation::unit` and `facts_product()` (3-way
+    // `Property::pair` of the modular domains) plug straight into `Graph`, `Tools`, and `RoutinePass`.
+    fn unit_tools(rules: Rules) → Tools(Property::unit) {
+        tools_for(Property::unit, Derivation::unit, rules)
+    }
+
+    fn unit_round_pass(rules: Rules) → RoutinePass {
+        one_round_pass(Property::unit, unit_tools(rules))
+    }
+
+    fn empty_product_graph() → Graph(facts_product()) { Graph::empty(facts_product()) }
+
+    theorem empty_product_holds(vals: Table<Value>): Holds(facts_product(), Table::empty, vals, empty_product_graph()) {
+        empty_holds(facts_product(), vals)
+    }
+
+    // ## Computational checks (all proved by `Refl()`, 0 axioms)
+
+    // `Property::pair` extracts constants from `p1` when present, falling back to `p2`.
+    theorem product_only_checks:
+        facts_product().only(Ty::word(Width::w64), (Range::just(42), ((), ()))) = Some(BitVec::ofNat(42))
+            ∧ facts_product().only(Ty::bit, ((), (Some(true), ()))) = Some(true)
+    {
+        ⟨Refl(), Refl()⟩
+    }
+
+    // Neither `facts()` nor `parity_property()` alone finds a constant for `[2, 3] ∧ odd`,
+    // whereas their reduced product narrows `[2, 3]` to `[3, 3]` and returns `Some(3)`.
+    theorem reduced_product_discovers_constant:
+        facts().only(Ty::word(Width::w64), Range::mk(2, 3)) = None
+            ∧ parity_property().only(Ty::word(Width::w64), Some(true)) = None
+            ∧ facts_with_parity().only(Ty::word(Width::w64), (Range::mk(2, 3), Some(true))) = Some(BitVec::ofNat(3))
+    {
+        ⟨Refl(), Refl(), Refl()⟩
+    }
+
+    // A tiny routine computing `(2 * x) & 1` on `u64`:
+    //   p0 = x, p1 = 2, p2 = p1 * p0, p3 = 1, p4 = p2 & p3, return p4
+    fn twice_and_one() → Code([[Ty::word(Width::w64)]], Table::of_list([Ty::word(Width::w64)])) {
+        let w := Width::w64;
+        let t := Ty::word(w);
+        let s0 := Table::of_list([t]);
+        let s1 := s0.push(t);
+        let s2 := s1.push(t);
+        let s3 := s2.push(t);
+        let s4 := s3.push(t);
+        let x0: Place(s0, t) := newest;
+        let two1: Place(s1, t) := newest;
+        let x1: Place(s1, t) := older(x0);
+        let prod2: Place(s2, t) := newest;
+        let one3: Place(s3, t) := newest;
+        let prod3: Place(s3, t) := older(prod2);
+        let res4: Place(s4, t) := newest;
+        Code::set(
+            [[t]], s0, Op::word(w, BitVec::ofNat(2)), (),
+            Code::set(
+                [[t]], s1, Op::arith(Arith::times, w), (two1, (x1, ())),
+                Code::set(
+                    [[t]], s2, Op::word(w, BitVec::ofNat(1)), (),
+                    Code::set(
+                        [[t]], s3, Op::arith(Arith::both, w), (prod3, (one3, ())),
+                        Code::jump([[t]], s4, [t], In::here([], [t]), (res4, ())),
+                    ),
+                ),
+            ),
+        )
+    }
+
+    // The constant routine returning `0 : u64`.
+    fn just_zero() → Code([[Ty::word(Width::w64)]], Table::of_list([Ty::word(Width::w64)])) {
+        let w := Width::w64;
+        let t := Ty::word(w);
+        let s0 := Table::of_list([t]);
+        let s1 := s0.push(t);
+        let z1: Place(s1, t) := newest;
+        Code::set([[t]], s0, Op::word(w, BitVec::ofNat(0)), (), Code::jump([[t]], s1, [t], In::here([], [t]), (z1, ())))
+    }
+
+    // Running `improved` with `facts_with_parity()` and ZERO rewrite rules folds `(2 * x) & 1` to `0`!
+    theorem reduced_product_folds_twice_and_one:
+        improved(facts_with_parity(), facts_with_parity_tools([]), 1, [[Ty::word(Width::w64)]], [Ty::word(Width::w64)])(twice_and_one()) = just_zero()
+    {
+        Refl()
+    }
+}

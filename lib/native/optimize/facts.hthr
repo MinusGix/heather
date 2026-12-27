@@ -1,5 +1,7 @@
-// What the optimizer knows about a value: which numbers a word can be, which bit a bit is,
-// and how long a buffer is.
+// What the optimizer knows about a value: modular single-kind `Property` domains for
+// word ranges (`word_range_property`), known bits (`bit_property`), and buffer lengths
+// (`buffer_length_property`), together with the combined `facts()` property used by
+// `derive.hthr` and the generic product `facts_product()`.
 import std::core;
 import std::core::bool::{ impossible_ft };
 import std::core::loop;
@@ -15,10 +17,158 @@ import native::scope;
 import native::op;
 import self::terms;
 import self::pieces;
+import self::property;
 import self::join;
 import self::range;
 
 namespace Native::Optimize {
+    // ## Shared option progress test
+
+    fn new_some<A>(a, b: Option<A>) → Bool {
+        match a {
+            None => false,
+            Some(_) => match b {
+                None => true,
+                Some(_) => false,
+            },
+        }
+    }
+
+    // ## Domain 1: word ranges
+
+    fn only_word_value({ n: ℕ }, r: Range) → Option<BitVec(n)> {
+        one_of(r.single(), Some(BitVec::ofNat(r.lo)), None)
+    }
+
+    theorem only_word({ n: ℕ }, r: Range, x: BitVec(n), i: Within(r, x.toNat())):
+        Agrees(one_of(r.single(), Some(BitVec::ofNat(r.lo)), None), x)
+    {
+        either_way(
+            λ (o: Option<BitVec(n)>) => Agrees(o, x),
+            _,
+            _,
+            _,
+            λ t => BitVec::ofNat_toNat(x).symm.trans(mapped(λ (m: ℕ) => BitVec::ofNat(m, n := n), le_antisym(_, _, carry(λ (m: ℕ) => x.toNat() <= m, _, _, same_sound(r.lo, r.hi, t), i.snd), i.fst))),
+            λ _ => (),
+        )
+    }
+
+    fn range_more(a, b: Range) → Bool { leb(Succ(b.lo), a.lo) || leb(Succ(a.hi), b.hi) }
+
+    fn word_range_property() → Property {
+        let About: Ty → Sort := λ t => match t {
+            word(_) => Range,
+            _ => Unit,
+        };
+        let Is: (t: Ty) → About(t) → Val(t) → Sort := λ t => match t {
+            word(_) => λ r x => Within(r, x.toNat()),
+            _ => λ _ _ => Unit,
+        };
+        let unknown: (t: Ty) → About(t) := λ t => match t {
+            word(w) => Range::all(bits(w)),
+            _ => (),
+        };
+        let both: (t: Ty) → About(t) → About(t) → About(t) := λ t => match t {
+            word(_) => λ a b => a.meet(b),
+            _ => λ _ _ => (),
+        };
+        let only: (t: Ty) → About(t) → Option<Val(t)> := λ t => match t {
+            word(_) => λ r => only_word_value(r),
+            _ => λ _ => None,
+        };
+        let exactly: (t: Ty) → Val(t) → About(t) := λ t => match t {
+            word(_) => λ x => Range::just(x.toNat()),
+            _ => λ _ => (),
+        };
+        Property {
+            About: About,
+            Is: Is,
+            unknown: unknown,
+            unknown_right: λ t => match t {
+                word(w) => λ x => all_right(bits(w), x),
+                _ => λ _ => (),
+            },
+            both: both,
+            both_right: λ t => match t {
+                word(_) => λ a b _ i j => meet_right(a, b, _, i, j),
+                _ => λ _ _ _ _ _ => (),
+            },
+            only: only,
+            only_right: λ t => match t {
+                word(_) => λ r x i => only_word(r, x, i),
+                _ => λ _ _ _ => (),
+            },
+            exactly: exactly,
+            exactly_right: λ t => match t {
+                word(_) => λ _ => just_right(_),
+                _ => λ _ => (),
+            },
+            more: λ t => match t {
+                word(_) => range_more,
+                _ => λ _ _ => false,
+            },
+        }
+    }
+
+    // ## Domain 2: known bits
+
+    fn bit_property() → Property {
+        let About: Ty → Sort := λ t => match t {
+            bit => Option<Bool>,
+            _ => Unit,
+        };
+        let Is: (t: Ty) → About(t) → Val(t) → Sort := λ t => match t {
+            bit => λ k b => Agrees(k, b),
+            _ => λ _ _ => Unit,
+        };
+        let unknown: (t: Ty) → About(t) := λ t => match t {
+            bit => None,
+            _ => (),
+        };
+        let both: (t: Ty) → About(t) → About(t) → About(t) := λ t => match t {
+            bit => first_some,
+            _ => λ _ _ => (),
+        };
+        let only: (t: Ty) → About(t) → Option<Val(t)> := λ t => match t {
+            bit => λ k => k,
+            _ => λ _ => None,
+        };
+        let exactly: (t: Ty) → Val(t) → About(t) := λ t => match t {
+            bit => Some,
+            _ => λ _ => (),
+        };
+        Property {
+            About: About,
+            Is: Is,
+            unknown: unknown,
+            unknown_right: λ t => match t {
+                bit => λ _ => (),
+                _ => λ _ => (),
+            },
+            both: both,
+            both_right: λ t => match t {
+                bit => λ a b v i j => first_some_right(a, b, v, i, j),
+                _ => λ _ _ _ _ _ => (),
+            },
+            only: only,
+            only_right: λ t => match t {
+                bit => λ _ _ i => i,
+                _ => λ _ _ _ => (),
+            },
+            exactly: exactly,
+            exactly_right: λ t => match t {
+                bit => λ _ => Refl(),
+                _ => λ _ => (),
+            },
+            more: λ t => match t {
+                bit => new_some,
+                _ => λ _ _ => false,
+            },
+        }
+    }
+
+    // ## Domain 3: buffer lengths
+
     // A length. Nothing is said about how large it may be unless `most` does.
     struct Length {
         least: ℕ,
@@ -29,66 +179,6 @@ namespace Native::Optimize {
         match m {
             None => Unit,
             Some(m) => x <= m,
-        }
-    }
-
-    fn Fact(t: Ty) → Sort {
-        match t {
-            word(_) => Range,
-            bit => Option<Bool>,
-            owning(_) => Unit,
-            buffer(_) => Length,
-            thing(_) => Unit,
-            lanes(_, _) => Unit,
-        }
-    }
-
-    fn FactIs(t: Ty) → Fact(t) → Val(t) → Sort {
-        match t {
-            word(w) => λ r x => Within(r, x.toNat()),
-            bit => λ k b => Agrees(k, b),
-            owning(_) => λ _ _ => Unit,
-            buffer(_) => λ l xs => (l.least <= xs.len()) × at_most_some(xs.len(), l.most),
-            thing(_) => λ _ _ => Unit,
-            lanes(_, _) => λ _ _ => Unit,
-        }
-    }
-
-    fn no_fact(t: Ty) → Fact(t) {
-        match t {
-            word(w) => Range::all(bits(w)),
-            bit => None,
-            owning(_) => (),
-            buffer(_) => Length::mk(0, None),
-            thing(_) => (),
-            lanes(_, _) => (),
-        }
-    }
-
-    theorem no_fact_right(t: Ty): (v: Val(t)) → FactIs(t)(no_fact(t), v) {
-        match t {
-            word(w) => λ x => all_right(bits(w), x),
-            bit => λ _ => (),
-            owning(_) => λ _ => (),
-            buffer(_) => λ _ => (nonneg(_), ()),
-            thing(_) => λ _ => (),
-            lanes(_, _) => λ _ => (),
-        }
-    }
-
-    // ## Two facts
-
-    fn first_some<A>(a, b: Option<A>) → Option<A> {
-        match a {
-            None => b,
-            Some(_) => a,
-        }
-    }
-
-    theorem first_some_right<A>(a, b: Option<A>, v: A, i: Agrees(a, v), j: Agrees(b, v)): Agrees(first_some(a, b), v) {
-        match a {
-            None => j,
-            Some(_) => i,
         }
     }
 
@@ -114,12 +204,132 @@ namespace Native::Optimize {
         }
     }
 
+    namespace Length {
+        fn Holds(l: Length, n: ℕ) → Sort { (l.least <= n) × at_most_some(n, l.most) }
+
+        fn unknown → Length { Length::mk(0, None) }
+
+        theorem unknown_right(n: ℕ): Holds(unknown, n) { (nonneg(n), ()) }
+
+        fn both(a, b: Length) → Length { Length::mk(max(a.least, b.least), least_some(a.most, b.most)) }
+
+        theorem both_right(a, b: Length, n: ℕ, i: Holds(a, n), j: Holds(b, n)): Holds(both(a, b), n) {
+            (max_le(a.least, b.least, n, i.fst, j.fst), least_some_right(a.most, b.most, n)(i.snd, j.snd))
+        }
+
+        fn exact(n: ℕ) → Length { Length::mk(n, Some(n)) }
+
+        theorem exact_right(n: ℕ): Holds(exact(n), n) { (le_refl(n), le_refl(n)) }
+
+        fn more(a, b: Length) → Bool { leb(Succ(b.least), a.least) || new_some(a.most, b.most) }
+    }
+
+    fn buffer_length_property() → Property {
+        let About: Ty → Sort := λ t => match t {
+            buffer(_) => Length,
+            _ => Unit,
+        };
+        let Is: (t: Ty) → About(t) → Val(t) → Sort := λ t => match t {
+            buffer(_) => λ l xs => Length::Holds(l, xs.len()),
+            _ => λ _ _ => Unit,
+        };
+        let unknown: (t: Ty) → About(t) := λ t => match t {
+            buffer(_) => Length::unknown,
+            _ => (),
+        };
+        let both: (t: Ty) → About(t) → About(t) → About(t) := λ t => match t {
+            buffer(_) => Length::both,
+            _ => λ _ _ => (),
+        };
+        let exactly: (t: Ty) → Val(t) → About(t) := λ t => match t {
+            buffer(_) => λ xs => Length::exact(xs.len()),
+            _ => λ _ => (),
+        };
+        Property {
+            About: About,
+            Is: Is,
+            unknown: unknown,
+            unknown_right: λ t => match t {
+                buffer(_) => λ xs => Length::unknown_right(xs.len()),
+                _ => λ _ => (),
+            },
+            both: both,
+            both_right: λ t => match t {
+                buffer(_) => λ a b xs i j => Length::both_right(a, b, xs.len(), i, j),
+                _ => λ _ _ _ _ _ => (),
+            },
+            only: λ _ _ => None,
+            only_right: λ _ _ _ _ => (),
+            exactly: exactly,
+            exactly_right: λ t => match t {
+                buffer(_) => λ xs => Length::exact_right(xs.len()),
+                _ => λ _ => (),
+            },
+            more: λ t => match t {
+                buffer(_) => Length::more,
+                _ => λ _ _ => false,
+            },
+        }
+    }
+
+    // ## Modular product composition of the three single-kind domains
+
+    fn facts_product() → Property {
+        Property::pair(word_range_property(), Property::pair(bit_property(), buffer_length_property()))
+    }
+
+    // ## Flat type-dispatched `facts()` (zero-overhead representation for `derive.hthr`)
+
+    fn Fact(t: Ty) → Sort {
+        match t {
+            word(_) => Range,
+            bit => Option<Bool>,
+            owning(_) => Unit,
+            buffer(_) => Length,
+            thing(_) => Unit,
+            lanes(_, _) => Unit,
+        }
+    }
+
+    fn FactIs(t: Ty) → Fact(t) → Val(t) → Sort {
+        match t {
+            word(_) => λ r x => Within(r, x.toNat()),
+            bit => λ k b => Agrees(k, b),
+            owning(_) => λ _ _ => Unit,
+            buffer(_) => λ l xs => Length::Holds(l, xs.len()),
+            thing(_) => λ _ _ => Unit,
+            lanes(_, _) => λ _ _ => Unit,
+        }
+    }
+
+    fn no_fact(t: Ty) → Fact(t) {
+        match t {
+            word(w) => Range::all(bits(w)),
+            bit => None,
+            owning(_) => (),
+            buffer(_) => Length::unknown,
+            thing(_) => (),
+            lanes(_, _) => (),
+        }
+    }
+
+    theorem no_fact_right(t: Ty): (v: Val(t)) → FactIs(t)(no_fact(t), v) {
+        match t {
+            word(w) => λ x => all_right(bits(w), x),
+            bit => λ _ => (),
+            owning(_) => λ _ => (),
+            buffer(_) => λ xs => Length::unknown_right(xs.len()),
+            thing(_) => λ _ => (),
+            lanes(_, _) => λ _ => (),
+        }
+    }
+
     fn both_facts(t: Ty) → Fact(t) → Fact(t) → Fact(t) {
         match t {
             word(_) => λ a b => a.meet(b),
-            bit => λ a b => first_some(a, b),
+            bit => first_some,
             owning(_) => λ _ _ => (),
-            buffer(_) => λ a b => Length::mk(max(a.least, b.least), least_some(a.most, b.most)),
+            buffer(_) => Length::both,
             thing(_) => λ _ _ => (),
             lanes(_, _) => λ _ _ => (),
         }
@@ -132,30 +342,21 @@ namespace Native::Optimize {
             word(_) => λ a b _ i j => meet_right(a, b, _, i, j),
             bit => λ a b v i j => first_some_right(a, b, v, i, j),
             owning(_) => λ _ _ _ _ _ => (),
-            buffer(_) =>
-                λ a b _ i j => (max_le(a.least, b.least, _, i.fst, j.fst), least_some_right(a.most, b.most, _)(i.snd, j.snd)),
+            buffer(_) => λ a b xs i j => Length::both_right(a, b, xs.len(), i, j),
             thing(_) => λ _ _ _ _ _ => (),
             lanes(_, _) => λ _ _ _ _ _ => (),
         }
     }
 
-    // ## One value left
-
     fn only_value(t: Ty) → Fact(t) → Option<Val(t)> {
         match t {
-            word(_) => λ r => one_of(r.single(), Some(BitVec::ofNat(r.lo)), None),
+            word(_) => λ r => only_word_value(r),
             bit => λ k => k,
             owning(_) => λ _ => None,
             buffer(_) => λ _ => None,
             thing(_) => λ _ => None,
             lanes(_, _) => λ _ => None,
         }
-    }
-
-    theorem only_word({ n: ℕ }, r: Range, x: BitVec(n), i: Within(r, x.toNat())):
-        Agrees(one_of(r.single(), Some(BitVec::ofNat(r.lo)), None), x)
-    {
-        either_way(λ (o: Option<BitVec(n)>) => Agrees(o, x), _, _, _, λ t => Eq::trans(BitVec::ofNat_toNat(x), mapped(λ (m: ℕ) => BitVec::ofNat(m, n := n), le_antisym(_, _, carry(λ (m: ℕ) => x.toNat() <= m, _, _, same_sound(r.lo, r.hi, t), i.snd), i.fst))), λ _ => ())
     }
 
     theorem only_value_right(t: Ty): (a: Fact(t)) → (v: Val(t)) → FactIs(t)(a, v) → Agrees(only_value(t)(a), v) {
@@ -172,9 +373,9 @@ namespace Native::Optimize {
     fn exact(t: Ty) → Val(t) → Fact(t) {
         match t {
             word(_) => λ x => Range::just(x.toNat()),
-            bit => λ b => Some(b),
+            bit => Some,
             owning(_) => λ _ => (),
-            buffer(_) => λ xs => Length::mk(xs.len(), Some(xs.len())),
+            buffer(_) => λ xs => Length::exact(xs.len()),
             thing(_) => λ _ => (),
             lanes(_, _) => λ _ => (),
         }
@@ -185,36 +386,36 @@ namespace Native::Optimize {
             word(_) => λ _ => just_right(_),
             bit => λ _ => Refl(),
             owning(_) => λ _ => (),
-            buffer(_) => λ _ => (le_refl(_), le_refl(_)),
+            buffer(_) => λ xs => Length::exact_right(xs.len()),
             thing(_) => λ _ => (),
             lanes(_, _) => λ _ => (),
         }
     }
 
-    // ## Which says more
-
-    fn new_some<A>(a, b: Option<A>) → Bool {
-        match a {
-            None => false,
-            Some(_) => match b {
-                None => true,
-                Some(_) => false,
-            },
-        }
-    }
-
     fn says_more(t: Ty) → Fact(t) → Fact(t) → Bool {
         match t {
-            word(_) => λ a b => leb(Succ(b.lo), a.lo) || leb(Succ(a.hi), b.hi),
-            bit => λ a b => new_some(a, b),
+            word(_) => range_more,
+            bit => new_some,
             owning(_) => λ _ _ => false,
-            buffer(_) => λ a b => leb(Succ(b.least), a.least) || new_some(a.most, b.most),
+            buffer(_) => Length::more,
             thing(_) => λ _ _ => false,
             lanes(_, _) => λ _ _ => false,
         }
     }
 
     fn facts() → Property {
-        Property::mk(Fact, λ t a v => FactIs(t)(a, v), no_fact, λ t v => no_fact_right(t)(v), λ t a b => both_facts(t)(a, b), λ t a b v i j => both_facts_right(t)(a, b, v, i, j), λ t a => only_value(t)(a), λ t a v i => only_value_right(t)(a, v, i), λ t v => exact(t)(v), λ t v => exact_right(t)(v), λ t a b => says_more(t)(a, b))
+        Property {
+            About: Fact,
+            Is: λ t a v => FactIs(t)(a, v),
+            unknown: no_fact,
+            unknown_right: λ t v => no_fact_right(t)(v),
+            both: λ t a b => both_facts(t)(a, b),
+            both_right: λ t a b v i j => both_facts_right(t)(a, b, v, i, j),
+            only: λ t a => only_value(t)(a),
+            only_right: λ t a v i => only_value_right(t)(a, v, i),
+            exactly: λ t v => exact(t)(v),
+            exactly_right: λ t v => exact_right(t)(v),
+            more: λ t a b => says_more(t)(a, b),
+        }
     }
 }
