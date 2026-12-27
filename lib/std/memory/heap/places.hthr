@@ -86,7 +86,7 @@ theorem places_low(n, j: ℕ): row_has(n, j) <= n {
 
 theorem sizes_grow({ i, j: ℕ }): i < j → pages_in(i) + pages_in(i) <= pages_in(j) {
     match j {
-        0 => λ no => false_elim(nat_succ_not_le_zero(_, no)),
+        0 => λ no => match nat_succ_not_le_zero(_, no) {},
         j + 1 with (ih) => λ less => match eq_dec(i, j) {
             Inl(is) => { rw(is); le_refl(_) },
             Inr(not) => {
@@ -100,7 +100,7 @@ theorem sizes_grow({ i, j: ℕ }): i < j → pages_in(i) + pages_in(i) <= pages_
 
 theorem places_shrink(n: ℕ, { i, j: ℕ }): i < j → 2 * row_has(n, j) <= row_has(n, i) {
     match j {
-        0 => λ no => false_elim(nat_succ_not_le_zero(_, no)),
+        0 => λ no => match nat_succ_not_le_zero(_, no) {},
         j + 1 with (ih) => λ less => match eq_dec(i, j) {
             Inl(is) => {
                 rw(is);
@@ -118,7 +118,7 @@ theorem places_shrink(n: ℕ, { i, j: ℕ }): i < j → 2 * row_has(n, j) <= row
 
 theorem rows_apart(n: ℕ, { i, j: ℕ }): i < j → row_of(n, i) + 2 * n <= row_of(n, j) {
     match j {
-        0 => λ no => false_elim(nat_succ_not_le_zero(_, no)),
+        0 => λ no => match nat_succ_not_le_zero(_, no) {},
         j + 1 with (ih) => λ less => match eq_dec(i, j) {
             Inl(is) => { rw(is); le_refl(_) },
             Inr(not) => {
@@ -165,7 +165,8 @@ theorem next_number(i, i2, s: ℕ, less: i < i2): i * s + s <= i2 * s {
 // # Two places have nothing in common
 
 theorem Spot::same({ s, t: Spot }, size: s.size = t.size, number: s.number = t.number): s = t {
-    cong(λ (j: ℕ) => Spot::mk(j, s.number), _, _, size).trans(cong(Spot::mk(t.size), _, _, number))
+    have eq: Spot::mk(s.size, s.number) = Spot::mk(t.size, t.number) := by rw(size, number);
+    eq
 }
 
 namespace Spot {
@@ -213,17 +214,13 @@ namespace Spot {
                 Inl(same) => match lt_or_ge(s.number, t.number) {
                     Inl(less) => {
                         have next := next_number(s.number, t.number, pages_in(s.size), less);
-                        have all: (row_of(n, s.size) + s.number * pages_in(s.size)) + pages_in(s.size) <= row_of(n, s.size) + t.number * pages_in(s.size) :=
-                            by omega;
-                        Inl(eq_subst_r(λ (j: ℕ) => s.page(n) + pages_in(s.size) <= row_of(n, j) + t.number * pages_in(j), same, all))
+                        Inl({ rw(Spot::page, same); by omega })
                     },
                     Inr(more) => match eq_dec(t.number, s.number) {
-                        Inl(is) => false_elim(other(Spot::same(same, is))),
+                        Inl(is) => match other(Spot::same(same, is)) {},
                         Inr(not) => {
                             have next := next_number(t.number, s.number, pages_in(s.size), by omega);
-                            have all: (row_of(n, s.size) + t.number * pages_in(s.size)) + pages_in(s.size) <= row_of(n, s.size) + s.number * pages_in(s.size) :=
-                                by omega;
-                            Inr(eq_subst_r(λ (j: ℕ) => (row_of(n, j) + t.number * pages_in(j)) + pages_in(j) <= s.page(n), same, all))
+                            Inr({ rw(Spot::page, same); by omega })
                         },
                     },
                 },
@@ -235,8 +232,8 @@ namespace Spot {
 fn Spot::is_or_not(s, t: Spot) → s = t ∨ ¬(s = t) {
     match (eq_dec(s.size, t.size), eq_dec(s.number, t.number)) {
         (Inl(size), Inl(number)) => Inl(Spot::same(size, number)),
-        (Inr(not), _) => Inr(λ is => not(cong(λ (s: Spot) => s.size, _, _, is))),
-        (_, Inr(not)) => Inr(λ is => not(cong(λ (s: Spot) => s.number, _, _, is))),
+        (Inr(not), _) => Inr(λ is => not(by rw(is))),
+        (_, Inr(not)) => Inr(λ is => not(by rw(is))),
     }
 }
 
@@ -257,8 +254,8 @@ namespace Spot {
                 have some := pages_some(s.size);
                 have more := pages_some(t.size);
                 match s.apart(t, here, there, not) {
-                    Inl(before) => false_elim(by omega),
-                    Inr(after) => false_elim(by omega),
+                    Inl(before) => match (by omega: False) {},
+                    Inr(after) => match (by omega: False) {},
                 }
             },
         }
@@ -279,12 +276,12 @@ namespace Spot {
         match lt_or_ge(s.size, t.size) {
             Inl(less) => {
                 have no := before(s, t, there, less);
-                false_elim(by omega)
+                match (by omega: False) {}
             },
             Inr(more) => match eq_dec(s.size, t.size) {
                 Inr(not) => {
                     have no := before(t, s, here, by omega);
-                    false_elim(by omega)
+                    match (by omega: False) {}
                 },
                 Inl(size) => {
                     have all: row_has(n, s.size) + s.number = row_has(n, t.size) + t.number := same;
@@ -312,18 +309,13 @@ fn pick<A>(n: ℕ, f: ℕ → Option<A>) → Option<A> {
 theorem pick_some<A>(f: ℕ → Option<A>, a: A): ∀ n: ℕ, pick(n, f) = Some(a) → ∃ i < n, f(i) = Some(a) {
     λ n => match n {
         0 => λ no => none_or_some(no),
-        m + 1 with (ih) => {
-            have at: (∀ o: Option<A>, f(m) = o → (match o {
-                None => pick(m, f),
-                Some(a) => Some(a),
-            }) = Some(a) → ∃ i < Succ(m), f(i) = Some(a)) := λ o => match o {
-                None => λ _ found => {
-                    have ⟨i, low, is⟩ := ih(found);
-                    ⟨i, by omega, is⟩
-                },
-                Some(b) => λ is found => ⟨m, by omega, is.trans(found)⟩,
-            };
-            at(_, Refl())
+        m + 1 with (ih) => λ found => match is: f(m) {
+            None => {
+                rw(pick, is) in found;
+                have ⟨i, low, h⟩ := ih(found);
+                ⟨i, by omega, h⟩
+            },
+            Some(b) => { rw(pick, is) in found; ⟨m, by omega, is.trans(found)⟩ },
         },
     }
 }
@@ -332,19 +324,15 @@ theorem pick_is<A>(f: ℕ → Option<A>, a: A, i: ℕ, is: f(i) = Some(a)):
     ∀ n: ℕ, i < n → (∀ k: ℕ, ∀ b: A, k < n → f(k) = Some(b) → b = a) → pick(n, f) = Some(a)
 {
     λ n => match n {
-        0 => λ no => false_elim(nat_succ_not_le_zero(_, no)),
-        m + 1 with (ih) => λ low only => {
-            have at: (∀ o: Option<A>, f(m) = o → (match o {
-                None => pick(m, f),
-                Some(a) => Some(a),
-            }) = Some(a)) := λ o => match o {
-                None => λ none => match eq_dec(i, m) {
-                    Inl(here) => none_or_some(Eq::trans(none, cong(f, _, _, here.symm).trans(is))),
-                    Inr(not) => ih(by omega, λ k b under => only(k, b, by omega)),
-                },
-                Some(b) => λ found => cong(λ (a: A) => Some(a), _, _, only(m, b, by omega, found)),
-            };
-            at(_, Refl())
+        0 => λ no => match nat_succ_not_le_zero(_, no) {},
+        m + 1 with (ih) => λ low only => match here: f(m) {
+            None => if eq: i = m {
+                rw(eq) in is;
+                none_or_some(here.symm.trans(is))
+            } else {
+                ih(by omega, λ k b under => only(k, b, by omega))
+            },
+            Some(b) => by rw(only(m, b, by omega, here)),
         },
     }
 }
@@ -356,15 +344,16 @@ fn spot_in(n, x, j: ℕ) → Option<Spot> { pick(row_has(n, j), λ i => spot_if(
 fn spot_at(n, last, x: ℕ) → Option<Spot> { pick(Succ(last), λ j => spot_in(n, x, j)) }
 
 theorem spot_if_here(n, x: ℕ, s: Spot, is: x = s.word(n)): spot_if(n, x, s) = Some(s) {
-    rw(is);
-    cong(λ (b: Bool) => if b { Some(s) } else { None }, _, _, same_self(_))
+    by rw(spot_if, is, same_self(_))
 }
 
 theorem spot_if_some(n, x: ℕ, s, t: Spot, found: spot_if(n, x, s) = Some(t)): s = t ∧ x = s.word(n) {
-    match eq_dec(x, s.word(n)) {
-        Inl(is) => ⟨Option::some_inj(_, _, Eq::trans(spot_if_here(n, x, s, is), found)), is⟩,
-        Inr(not) =>
-            none_or_some(cong(λ (b: Bool) => if b { Some(s) } else { None }, _, _, not_true(_, λ e => not(same_sound(_, _, e)))).symm.trans(found)),
+    if is: x = s.word(n) {
+        rw(spot_if_here(n, x, s, is)) in found;
+        ⟨Option::some_inj(_, _, found), is⟩
+    } else {
+        rw(spot_if, not_true(_, λ e => is(same_sound(_, _, e)))) in found;
+        none_or_some(found)
     }
 }
 
@@ -422,9 +411,15 @@ theorem in_places_change(
 ): in_places(n, last, f) + g(s.index(n)) = in_places(n, last, g) + f(s.index(n)) {
     have ⟨size, number⟩ := there;
     have inner :=
-        sum_change(row_has(n, s.size), λ i => f(Spot::mk(s.size, i).index(n)), λ i => g(Spot::mk(s.size, i).index(n)), s.number, number, λ i low not => same(Spot::mk(s.size, i), ⟨size, low⟩, λ is => not(cong(λ (t: Spot) => t.number, _, _, is))));
+        sum_change(row_has(n, s.size), λ i => f(Spot::mk(s.size, i).index(n)), λ i => g(Spot::mk(s.size, i).index(n)), s.number, number, λ i low not => same(Spot::mk(s.size, i), ⟨size, low⟩, λ is => {
+            have eq: Spot::mk(s.size, i).number = s.number := by rw(is);
+            not(eq)
+        }));
     have outer :=
-        sum_change(Succ(last), λ j => sum(row_has(n, j), λ i => f(Spot::mk(j, i).index(n))), λ j => sum(row_has(n, j), λ i => g(Spot::mk(j, i).index(n))), s.size, by omega, λ j low not => sum_same(_, _, _, λ i number => same(Spot::mk(j, i), ⟨by omega, number⟩, λ is => not(cong(λ (t: Spot) => t.size, _, _, is)))));
+        sum_change(Succ(last), λ j => sum(row_has(n, j), λ i => f(Spot::mk(j, i).index(n))), λ j => sum(row_has(n, j), λ i => g(Spot::mk(j, i).index(n))), s.size, by omega, λ j low not => sum_same(_, _, _, λ i number => same(Spot::mk(j, i), ⟨by omega, number⟩, λ is => {
+            have eq: Spot::mk(j, i).size = s.size := by rw(is);
+            not(eq)
+        })));
     carry_change(outer, inner)
 }
 
@@ -450,7 +445,7 @@ theorem never_full(
     k: ℕ,
     large: pages_in(j) <= 2 * k,
     room: in_places(n, last, f) + k <= n,
-): Empty {
+): False {
     have row: row_has(n, j) * pages_in(j) <= 2 * sum(row_has(n, j), λ i => f(Spot::mk(j, i).index(n))) :=
         sum_at_least(_, _, _, each);
     have part: sum(row_has(n, j), λ i => f(Spot::mk(j, i).index(n))) <= in_places(n, last, f) :=

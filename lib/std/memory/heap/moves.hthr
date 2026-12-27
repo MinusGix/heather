@@ -33,7 +33,9 @@ theorem how_many_more(
     is: now(p),
     others: ∀ q: ℕ, ¬(q = p) → now(q) = ask(q),
 ): how_many(n, now) = how_many(n, ask) + 1 {
-    one_step(sum_change(n, λ j => one(ask(j)), λ j => one(now(j)), p, low, λ q _ not => cong(one, _, _, others(q, not))), cong(one, _, _, was), cong(one, _, _, is))
+    have was_one: one(ask(p)) = 0 := by rw(was);
+    have is_one: one(now(p)) = 1 := by rw(is);
+    one_step(sum_change(n, λ j => one(ask(j)), λ j => one(now(j)), p, low, λ q _ not => (by rw(others(q, not)): one(ask(q)) = one(now(q)))), was_one, is_one)
 }
 
 theorem one_after({ x, y: ℕ }, is: x = y + 1): 1 <= x { by omega }
@@ -50,7 +52,8 @@ theorem Added::whole_page(
         Inr(had) => {
             have closed: is_open(live, 16, b / 512) = false := no_open(count, first, live, l)(b / 512, a.page.right);
             have room: 1 <= places(live, 16, b / 512) := one_after(a.places_before);
-            false_elim(clash(Eq::trans(closed, cong(λ (o: Option<ℕ>) => is_class(o, 16) && leb(1, places(live, 16, b / 512)), _, _, had).trans(leb_true(1, _, room)))))
+            have open: is_open(live, 16, b / 512) = true := by rw(is_open, had, leb_true(1, _, room));
+            match clash(closed.symm.trans(open)) {}
         },
     };
     ⟨at_zero(some, more), none, a.opened(none).room⟩
@@ -85,7 +88,7 @@ theorem SameSize::both(
     SameSize::mk(Besides::mk(two.besides.begin.trans(one.besides.begin), λ x not => two.besides.held(x, not).trans(one.besides.held(x, not)), λ x not => two.besides.words(x, not).trans(one.besides.words(x, not))), two.here.trans(one.here))
 }
 
-theorem none_taken({ n, m, i, k: ℕ }, all: n = m + i, enough: k <= n, low: i < k, none: m = 0): Empty { by omega }
+theorem none_taken({ n, m, i, k: ℕ }, all: n = m + i, enough: k <= n, low: i < k, none: m = 0): False { by omega }
 
 theorem next_away({ a, b, c, i: ℕ }, one: c = b + 1, so_far: b = a + i): c = a + Succ(i) { by omega }
 
@@ -96,10 +99,11 @@ theorem page_of_word(at: u64): (at >> 9).toNat() = at.toNat() / 512 { by omega }
 fn NotAway({ count: u64 }, s: Pages(count), b: ℕ) → Type { b % 512 = 0 → s.away(b / 512) = false }
 
 theorem over_at({ count: u64 }, s: Pages(count), live: Blocks, b: ℕ, not: NotAway(s, b)): over(s, live)(b) = live(b) {
-    match eq_dec(b % 512, 0) {
-        Inl(start) => { rw(word_of_page(b, start)); over_none(s, live, b / 512, not(start)) },
-        Inr(other) =>
-            cong(λ (t: Bool) => if t && s.away(b / 512) { Some(512) } else { live(b) }, _, _, not_true(begins_page(b), λ e => other(same_sound(_, _, e)))),
+    if start: b % 512 = 0 {
+        rw(word_of_page(b, start));
+        over_none(s, live, b / 512, not(start))
+    } else {
+        by rw(over, begins_page, not_true(_, λ e => start(same_sound(_, _, e))))
     }
 }
 
@@ -110,8 +114,8 @@ namespace Tidy({ count: u64 }, { s: Pages(count) }, { live, mine: Blocks }) {
         p: ℕ,
         free: over(s, live)(512 * p) = None,
     ): s.away(p) = false ∧ live(512 * p) = None ∧ mine(512 * p) = None {
-        have off: s.away(p) = false := not_true(_, λ on => none_or_some(Eq::trans(free, over_here(s, live, p, on))));
-        ⟨off, Eq::trans(over_none(s, live, p, off), free), Eq::trans(over_none(s, mine, p, off), t.fits.nothing_at(_, free))⟩
+        have off: s.away(p) = false := not_true(_, λ on => none_or_some(free.symm.trans(over_here(s, live, p, on))));
+        ⟨off, over_none(s, live, p, off).symm.trans(free), over_none(s, mine, p, off).symm.trans(t.fits.nothing_at(_, free))⟩
     }
 }
 
@@ -122,9 +126,11 @@ theorem hidden_more(
     none: blocks(512 * p) = None,
     others: ∀ q: ℕ, ¬(q = p) → after.away(q) = s.away(q),
 ): Hidden(count, after, blocks) {
-    λ q small on => match eq_dec(q, p) {
-        Inl(is) => { rw(is); ⟨low, none⟩ },
-        Inr(not) => h(q, small, Eq::trans(others(q, not), on)),
+    λ q small on => if is: q = p {
+        rw(is);
+        ⟨low, none⟩
+    } else {
+        h(q, small, others(q, is).symm.trans(on))
     }
 }
 
@@ -145,11 +151,11 @@ theorem with_alike(
     same: Alike(live, after),
     here: b = c,
 ): Alike(with (live, b, o), with (after, c, o)) {
-    λ x => match eq_dec(x, b) {
-        Inl(is) =>
-            cong(with (after, c, o), _, _, is.trans(here)).trans(with_here(after, c, o)).trans(cong(with (live, b, o), _, _, is).trans(with_here(live, b, o)).symm),
-        Inr(not) =>
-            with_other(after, c, o, x, λ is => not(is.trans(here.symm))).trans(same(x).trans(with_other(live, b, o, x, not).symm)),
+    λ x => if is: x = b {
+        rw(is, here);
+        with_here(after, c, o)
+    } else {
+        with_other(after, c, o, x, λ eq => is(eq.trans(here.symm))).trans(same(x).trans(with_other(live, b, o, x, is).symm))
     }
 }
 
@@ -178,7 +184,9 @@ namespace Tidy({ count: u64 }, { s: Pages(count) }, { live, mine: Blocks }) {
         λ start => not_true(_, λ on => {
             have ⟨_, high⟩ := t.fits.inside(512 * (b / 512), 512, over_here(s, mine, b / 512, on));
             have small: b / 512 < 64 * rows(count).toNat() := s.region.in_rows(b / 512, by omega);
-            none_or_some(t.no_mine(b / 512, small, on).right.symm.trans(Eq::trans(cong(mine, _, _, word_of_page(b, start)), had)))
+            have h := had;
+            rw(word_of_page(b, start)) in h;
+            none_or_some(t.no_mine(b / 512, small, on).right.symm.trans(h))
         })
     }
 
@@ -225,8 +233,8 @@ theorem same_counts({ live, after: Blocks }, same: Alike(live, after), count, fi
     have at: (∀ p: ℕ, kind(after, p) = kind(live, p) ∧ (∀ c: ℕ, places(after, c, p) = places(live, c, p))) :=
         λ p => same_page(live, after, p, λ x _ => same(x));
     ⟨
-        sum_same(count, _, _, λ p _ => cong(λ (o: Option<ℕ>) => one(leb(first, p) && o.is_none()), _, _, at(p).left)),
-        λ c => sum_same(count, _, _, λ p _ => cong(λ (o: Option<ℕ>) => one(is_class(o, c)), _, _, at(p).left)),
+        sum_same(count, _, _, λ p _ => (by rw(is_free, at(p).left): one(is_free(first, after, p)) = one(is_free(first, live, p)))),
+        λ c => sum_same(count, _, _, λ p _ => (by rw(at(p).left): one(is_class(kind(after, p), c)) = one(is_class(kind(live, p), c)))),
         λ c => sum_same(count, _, _, λ p _ => places_same(c, p, at(p).left, at(p).right)),
     ⟩
 }
@@ -240,7 +248,7 @@ theorem Tally::alike(
     Tally {
         blocks: λ c => { rw(pages(c), free(c)); t.blocks(c) },
         most: λ c h => { rw(pages(c)); t.most(c, h) },
-        all: cong(λ (n: ℕ) => n + sum(17, pages_of(count, after)), _, _, room).trans(cong(λ (n: ℕ) => free_pages(count, first, live) + n, _, _, sum_same(17, _, _, λ c _ => pages(c)))).trans(t.all)
+        all: { rw(room, sum_same(17, _, _, λ c _ => pages(c))); t.all }
     }
 }
 
@@ -266,10 +274,10 @@ namespace Pages({ count: u64 }) {
         front: ∀ i, k: ℕ, i < table_size(count.toNat()) → after.has(i, k) = s.has(i, k),
         p: ℕ,
     ): after.away(p) = s.away(p) {
-        match lt_or_ge(p, 64 * rows(count).toNat()) {
-            Inl(low) =>
-                cong(λ (b: Bool) => leb(Succ(p), 64 * rows(count).toNat()) && b, _, _, front(_, _, away_in_table(p, _, count.toNat(), s.region.rows_is, low))),
-            Inr(past) => after.away_past(p, past).trans(s.away_past(p, past).symm),
+        if low: p < 64 * rows(count).toNat() {
+            front(_, _, away_in_table(p, _, count.toNat(), s.region.rows_is, low))
+        } else {
+            after.away_past(p, by omega).trans(s.away_past(p, by omega).symm)
         }
     }
 }
@@ -308,26 +316,20 @@ theorem Tidy::changed(
 ): Changed(count, s, after, live, mine) {
     have there: over(s, mine)(512 * p) = Some(512) := over_here(s, mine, p, on);
     have ⟨page, _⟩ := t.fits.inside(512 * p, 512, there);
-    have front: (∀ i, k: ℕ, i < table_size(count.toNat()) → after.has(i, k) = s.has(i, k)) := λ i k low => cong(
-        λ (o: Option<u64>) => match o {
-            None => false,
-            Some(w) => w.bit_at(k),
-        },
-        _,
-        _,
-        only.others(i, Inl(before_page(low, table_in_pages(count.toNat()), page))),
-    );
+    have front: (∀ i, k: ℕ, i < table_size(count.toNat()) → after.has(i, k) = s.has(i, k)) :=
+        λ i k low => by rw(Pages::has, bit, only.others(i, Inl(before_page(low, table_in_pages(count.toNat()), page))));
     have away := s.same_away(after, front);
     Changed {
-        tidy: Tidy::mk(t.fits.moves_on(after, t.fits.right.stays(after, λ i k low => front(i, k, lt_of_lt_of_le(_, _, _, low, end_before(count.toNat()))))).alike(λ x => over_same(s, after, live, x, λ _ => away(_)), λ x => over_same(s, after, mine, x, λ _ => away(_))), λ q low is => t.no_live(q, low, Eq::trans(away(q), is)), λ q low is => t.no_mine(q, low, Eq::trans(away(q), is))),
+        tidy: Tidy::mk(t.fits.moves_on(after, t.fits.right.stays(after, λ i k low => front(i, k, lt_of_lt_of_le(_, _, _, low, end_before(count.toNat()))))).alike(λ x => over_same(s, after, live, x, λ _ => away(_)), λ x => over_same(s, after, mine, x, λ _ => away(_))), λ q low is => t.no_live(q, low, away(q).symm.trans(is)), λ q low is => t.no_mine(q, low, away(q).symm.trans(is))),
         kept: λ b n had i from to => {
             have full: over(s, mine)(b) = Some(n) := t.marked_too(b, n, had);
             only.others(i, match lt_or_ge(b, 512 * p) {
                 Inl(before) => Inl(in_front_of_page(to, t.fits.apart(b, 512 * p, n, 512, full, there, before))),
-                Inr(past) => match eq_dec(b, 512 * p) {
-                    Inl(is) =>
-                        none_or_some(Eq::trans(t.no_mine(p, small, on).right, cong(mine, _, _, is.symm).trans(had))),
-                    Inr(not) => Inr(behind_page(t.fits.apart(512 * p, b, 512, n, there, full, by omega), from)),
+                Inr(past) => if is: b = 512 * p {
+                    rw(is) in had;
+                    none_or_some(t.no_mine(p, small, on).right.symm.trans(had))
+                } else {
+                    Inr(behind_page(t.fits.apart(512 * p, b, 512, n, there, full, by omega), from))
                 },
             })
         },
@@ -340,7 +342,7 @@ theorem Changed::as_many(
     { count: u64 }, { s, after: Pages(count) }, { live, mine: Blocks },
     c: Changed(count, s, after, live, mine),
 ): how_many_away(after) = how_many_away(s) ∧ unused(after, live) = unused(s, live) {
-    ⟨sum_same(_, _, _, λ p _ => cong(one, _, _, c.away(p))), same_counts(c.same, count.toNat(), table_pages(count.toNat())).left⟩
+    ⟨sum_same(_, _, _, λ p _ => (by rw(c.away(p)): one(after.away(p)) = one(s.away(p)))), same_counts(c.same, count.toNat(), table_pages(count.toNat())).left⟩
 }
 
 // Page `p` was free, and has its mark now.
@@ -366,10 +368,12 @@ theorem Pages::marked(
     have place: at.toNat() = 512 * p := word_of_page(at.toNat(), start);
     have page: (at >> 9).toNat() = p := page_of_word(at);
     have low: p < count.toNat() := r.added.page.right;
-    have bit: AwayBit(count, taken, Pages::put_away(taken, at >> 9, true), p, true) :=
-        eq_subst_r(λ (p: ℕ) => AwayBit(count, taken, Pages::put_away(taken, at >> 9, true), p, true), page, taken.put_away_is(at >> 9, true, by omega));
+    have bit: AwayBit(count, taken, Pages::put_away(taken, at >> 9, true), p, true) := {
+        rw(-page);
+        taken.put_away_is(at >> 9, true, by omega)
+    };
     have same: (∀ q: ℕ, taken.away(q) = s.away(q)) := away_kept(kept);
-    have was: over(s, live)(512 * p) = None := Eq::trans(cong(over(s, live), _, _, place), r.added.was);
+    have was: over(s, live)(512 * p) = None := { rw(-place); r.added.was };
     have ⟨off, no_live, no_mine⟩ := t.here(p, was);
     let after := Pages::put_away(taken, at >> 9, true);
     have gone: (∀ blocks: Blocks, Alike(with (over(s, blocks), at.toNat(), Some(512)), over(after, blocks))) :=
@@ -413,7 +417,7 @@ theorem Marked::then(
         kept: still_both(m.kept, c.kept),
         counts: counts_alike(m.counts, c.same),
         away: away.trans(m.away),
-        free: Eq::trans(m.free, cong(λ (n: ℕ) => n + 1, _, _, free))
+        free: { rw(free); m.free }
     }
 }
 
@@ -454,18 +458,18 @@ namespace Room<M: Moves, count: u64> {
         match o {
             None => λ no => {
                 have full: Full(count.toNat(), table_pages(count.toNat()), over(now.pages, live), 512) := match no.right {
-                    Inl(large) => false_elim(by omega),
+                    Inl(large) => match (by omega: False) {},
                     Inr(full) => full,
                 };
-                false_elim(none_taken(so_far.free, enough, low, nothing_free(full.pages)))
+                match none_taken(so_far.free, enough, low, nothing_free(full.pages)) {}
             },
             Some(at) => λ r => {
                 have first := Pages::marked(now.pages, taken, so_far.tidy, at, r, kept);
                 have page: (at >> 9).toNat() = at.toNat() / 512 := page_of_word(at);
                 have ⟨went, only⟩ :=
-                    M.went(now.mover, Pages::put_away(taken, at >> 9, true).words, at >> 9, b, i, eq_subst_l(λ (p: ℕ) => 512 * p < elsewhere(now).begin, page, in_begin(first.low, room, so_far.outside.besides.begin)), still_low(so_far.outside.here, held, low));
+                    M.went(now.mover, Pages::put_away(taken, at >> 9, true).words, at >> 9, b, i, { rw(page); in_begin(first.low, room, so_far.outside.besides.begin) }, still_low(so_far.outside.here, held, low));
                 have m :=
-                    first.then(first.tidy.changed(at.toNat() / 512, now.pages.region.in_rows(_, first.low), first.on, Pages::become(Pages::put_away(taken, at >> 9, true), _, M.long_out(_, _, _, _, _)), eq_subst_r(λ (p: ℕ) => OnlyPages(Pages::put_away(taken, at >> 9, true).words, M.out(now.mover, Pages::put_away(taken, at >> 9, true).words, at >> 9, b, i).snd, p, 1), page, only)));
+                    first.then(first.tidy.changed(at.toNat() / 512, now.pages.region.in_rows(_, first.low), first.on, Pages::become(Pages::put_away(taken, at >> 9, true), _, M.long_out(_, _, _, _, _)), { rw(-page); only }));
                 Sent {
                     tidy: m.tidy,
                     kept: still_both(so_far.kept, m.kept),
@@ -519,9 +523,11 @@ theorem hidden_less(
     off: after.away(p) = false,
     others: ∀ q: ℕ, ¬(q = p) → after.away(q) = s.away(q),
 ): Hidden(count, after, blocks) {
-    λ q small on => match eq_dec(q, p) {
-        Inl(is) => false_elim(clash(Eq::trans(off, cong(after.away, _, _, is.symm).trans(on)))),
-        Inr(not) => h(q, small, Eq::trans(others(q, not), on)),
+    λ q small on => if is: q = p {
+        rw(is) in on;
+        match clash(off.symm.trans(on)) {}
+    } else {
+        h(q, small, others(q, is).symm.trans(on))
     }
 }
 
@@ -551,7 +557,7 @@ theorem Pages::unmarked(
     have back: (∀ blocks: Blocks, blocks(512 * p.toNat()) = None → Alike(with (over(s, blocks), (512 * p).toNat(), None), over(after, blocks))) :=
         λ blocks none => alike_both(with_alike(λ _ => Refl(), place), alike_both(bit.over_back(blocks, none), λ x => over_same(bare, after, blocks, x, λ _ => same(_))));
     have there: (∀ blocks: Blocks, over(s, blocks)((512 * p).toNat()) = Some(512)) :=
-        λ blocks => cong(over(s, blocks), _, _, place).trans(over_here(s, blocks, p.toNat(), on));
+        λ blocks => by rw(place, over_here(s, blocks, p.toNat(), on));
     have front: Fits(count, bare, over(s, live), over(s, mine)) :=
         t.fits.moves_on(bare, t.fits.right.stays(bare, bit.front));
     have given: Fits(count, after, over(after, live), over(after, mine)) :=
@@ -584,11 +590,11 @@ theorem Changed::then(
         tidy: u.tidy,
         kept: still_both(c.kept, u.kept),
         counts: counts_after(c.same, u.counts),
-        away: Eq::trans(away, u.away)
+        away: away.symm.trans(u.away)
     }
 }
 
-theorem none_away({ n, m, i, k: ℕ }, all: n = m + i, enough: k <= n, low: i < k, none: m = 0): Empty { by omega }
+theorem none_away({ n, m, i, k: ℕ }, all: n = m + i, enough: k <= n, low: i < k, none: m = 0): False { by omega }
 
 namespace Room<M: Moves, count: u64> {
     theorem fetch_right(
@@ -605,7 +611,7 @@ namespace Room<M: Moves, count: u64> {
     {
         match o {
             None =>
-                λ none => false_elim(none_away(so_far.away, enough, low, sum_none(_, _, λ q small => cong(one, _, _, none(q, small))))),
+                λ none => match none_away(so_far.away, enough, low, sum_none(_, _, λ q small => (by rw(none(q, small)): one(now.pages.away(q)) = 0))) {},
             Some(p) => λ found => {
                 have ⟨small, on⟩ := found;
                 have ⟨came, only⟩ :=

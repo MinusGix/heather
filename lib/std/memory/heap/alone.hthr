@@ -8,9 +8,9 @@ import self::state;
 
 struct Alone(count: u64) {}
 
-theorem none_asked({ k: ℕ }, some: 1 <= k, no: 0 + k <= 0): Empty { by omega }
+theorem none_asked({ k: ℕ }, some: 1 <= k, no: 0 + k <= 0): False { by omega }
 
-theorem none_held(i: ℕ, no: i < 0): Empty { by omega }
+theorem none_held(i: ℕ, no: i < 0): False { by omega }
 
 theorem no_words: 0 = 512 * 0 { by omega }
 
@@ -29,7 +29,7 @@ instance({ count: u64 }) Mover<Alone(count)> {
 theorem nothing_fits(xs: List<u64>, none: xs.len() = 0): xs = [] {
     match xs {
         [] => Refl(),
-        [_, .._] => false_elim(succ_ne_zero(_, none)),
+        [_, .._] => match succ_ne_zero(_, none) {},
     }
 }
 
@@ -44,9 +44,9 @@ instance({ count: u64 }) Moves<Alone(count)> {
     long := λ _ _ => no_words,
     part := λ _ _ => le_refl(0),
     same := λ _ _ _ => Refl(),
-    placed := λ _ _ some room => false_elim(none_asked(some, room)),
-    went := λ _ _ _ _ i _ no => false_elim(none_held(i.toNat(), no)),
-    came := λ _ _ _ i _ _ no => false_elim(none_held(i.toNat(), no)),
+    placed := λ _ _ some room => match none_asked(some, room) {},
+    went := λ _ _ _ _ i _ no => match none_held(i.toNat(), no) {},
+    came := λ _ _ _ i _ _ no => match none_held(i.toNat(), no) {},
     left := λ _ b k _ none => { rw(-none); NoPlace::mk(Alone::unchanged(count, b.toNat()).besides, Refl(), Refl()) },
     write := λ m _ _ => m,
     wrote := λ _ b xs room => {

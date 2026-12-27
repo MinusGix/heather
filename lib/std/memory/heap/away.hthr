@@ -27,7 +27,7 @@ theorem away_word_is(
     by omega
 }
 
-theorem past_end({ i, n, r: ℕ }, low: i < n, same: i = n + r): Empty { by omega }
+theorem past_end({ i, n, r: ℕ }, low: i < n, same: i = n + r): False { by omega }
 
 theorem same_place({ n, a, b: ℕ }, same: n + a = n + b): a = b { by omega }
 
@@ -42,11 +42,11 @@ namespace Pages({ count: u64 }) {
     theorem away_bit(s: Pages(count), p: ℕ, low: p < 64 * rows(count).toNat()):
         s.away(p) = s.has(table_end(count.toNat()) + p / 64, p % 64)
     {
-        cong(λ (b: Bool) => b && s.has(table_end(count.toNat()) + p / 64, p % 64), _, _, leb_true(_, _, low))
+        by rw(Pages::away, leb_true(_, _, low))
     }
 
     theorem away_past(s: Pages(count), p: ℕ, past: 64 * rows(count).toNat() <= p): s.away(p) = false {
-        cong(λ (b: Bool) => b && s.has(table_end(count.toNat()) + p / 64, p % 64), _, _, leb_false(_, _, le_refl_next(past)))
+        by rw(Pages::away, leb_false(_, _, le_refl_next(past)))
     }
 
     theorem away_place(s: Pages(count), p: u64, low: p < count):
@@ -73,32 +73,24 @@ namespace Pages({ count: u64 }) {
         if k: p < count {
             AwayBit {
                 here: Pages::away_bit(_, p.toNat(), s.region.in_rows(p.toNat(), low)).trans(Pages::put_same(s, _, p, on, _, _, _, at, Refl())),
-                others: λ q not => cong(λ (b: Bool) => leb(Succ(q), 64 * rows(count).toNat()) && b, _, _, Pages::put_other(s, _, p, on, _, _, _, split_64(q).right, λ same => not(same_number(q, p.toNat(), same_place(same.left.trans(at)), same.right)))),
+                others: λ q not => by rw(Pages::away, Pages::put_other(s, _, p, on, _, _, _, split_64(q).right, λ same => not(same_number(q, p.toNat(), same_place(same.left.trans(at)), same.right)))),
                 front: λ i k under => bit_put_other(s.words, _, _, s.in_words(_), i, k, λ same => past_end(under, same.trans(at))),
                 kept: Pages::put_kept(s, _, p, on, _, _, _, Refl(), s.region.away_before(p >> 6, s.region.row_of(p, low)))
             }
         } else {
-            false_elim(k(low))
+            match k(low) {}
         }
     }
 
     theorem away_kept({ s, after: Pages(count) }, kept: s.KeptBehind(after), p: ℕ): after.away(p) = s.away(p) {
-        cong(λ (b: Bool) => leb(Succ(p), 64 * rows(count).toNat()) && b, _, _, cong(
-            λ (o: Option<u64>) => match o {
-                None => false,
-                Some(w) => w.bit_at(p % 64),
-            },
-            _,
-            _,
-            kept.words(_, or_more(_, _)),
-        ))
+        by rw(Pages::away, Pages::has, bit, kept.words(_, or_more(_, _)))
     }
 
     theorem word_away(
         s: Pages(count), r: u64, low: r < rows(count), p: ℕ,
         at: p / 64 = r.toNat(),
     ): s.away_word(r, low).bit_at(p % 64) = s.away(p) {
-        Eq::trans(s.has_word(away_at(count, r), _, _, p % 64, Eq::trans(s.region.away_is(r, le_of_lt(_, _, low)), cong(λ (x: ℕ) => table_end(count.toNat()) + x, _, _, at))), s.away_bit(p, word_below(p, r.toNat(), rows(count).toNat(), at, low)).symm)
+        s.has_word(away_at(count, r), _, table_end(count.toNat()) + p / 64, p % 64, by rw(s.region.away_is(r, le_of_lt(_, _, low)), at)).trans(s.away_bit(p, word_below(p, r.toNat(), rows(count).toNat(), at, low)).symm)
     }
 
     theorem some_away_is(s: Pages(count)): OneYes(64 * rows(count).toNat(), s.away, s.some_away()) {
@@ -143,7 +135,7 @@ theorem Added::alike_before(
         was: same(b).trans(a.was),
         now: a.now,
         others: λ x not => a.others(x, not).trans(same(x).symm),
-        alike: λ x m page there => a.alike(x, m, page, Eq::trans(same(x), there))
+        alike: λ x m page there => a.alike(x, m, page, same(x).symm.trans(there))
     }
 }
 
@@ -152,7 +144,7 @@ theorem Lie::alike_blocks(
     l: Lie(count, first, live),
     same: Alike(live, after),
 ): Lie(count, first, after) {
-    Lie::mk(λ x n there => l.placed(x, n, Eq::trans(same(x), there)), λ x y m n page here there => l.alike(x, y, m, n, page, Eq::trans(same(x), here), Eq::trans(same(y), there)))
+    Lie::mk(λ x n there => l.placed(x, n, same(x).symm.trans(there)), λ x y m n page here there => l.alike(x, y, m, n, page, same(x).symm.trans(here), same(y).symm.trans(there)))
 }
 
 theorem Right::alike(
@@ -163,11 +155,11 @@ theorem Right::alike(
     have at: (∀ p: ℕ, kind(after, p) = kind(live, p) ∧ (∀ c: ℕ, places(after, c, p) = places(live, c, p))) :=
         λ p => same_page(live, after, p, λ x _ => same(x));
     Right {
-        used: λ x low => Eq::trans(r.used(x, low), cong(λ (o: Option<u64>) => o.is_some(), _, _, same(x))),
-        free: λ p low => Eq::trans(r.free(p, low), cong(λ (o: Option<ℕ>) => leb(first, p) && o.is_none(), _, _, at(p).left)),
+        used: λ x low => by rw(r.used(x, low), same(x)),
+        free: λ p low => by rw(r.free(p, low), is_free, at(p).left),
         open: λ c p small low => {
             have ⟨kinds, all⟩ := at(p);
-            Eq::trans(r.open(c, p, small, low), Eq::trans(cong(λ (o: Option<ℕ>) => is_class(o, c) && leb(1, places(live, c, p)), _, _, kinds.symm), cong(λ (n: ℕ) => is_class(kind(after, p), c) && leb(1, n), _, _, all(c))))
+            by rw(r.open(c, p, small, low), is_open, kinds, all(c))
         },
         past: r.past,
         starts: r.starts,
@@ -182,12 +174,12 @@ theorem Fits::alike(
     blocks: Alike(live, now),
     out: Alike(mine, own),
 ): Fits(count, s, now, own) {
-    have old: (∀ b: ℕ, ∀ n: u64, own(b) = Some(n) → mine(b) = Some(n)) := λ b n there => Eq::trans(out(b), there);
+    have old: (∀ b: ℕ, ∀ n: u64, own(b) = Some(n) → mine(b) = Some(n)) := λ b n there => out(b).symm.trans(there);
     Fits {
         right: f.right.alike(blocks),
         holds: λ b n there => holds_grows(f.holds(b, n, old(b, n, there)), λ x m here => blocks(x).trans(here)),
         inner: λ b n i there large some low => out(_).trans(f.inner(b, n, i, old(b, n, there), large, some, low)),
-        all: λ x m there => match f.all(x, m, Eq::trans(blocks(x), there)) {
+        all: λ x m there => match f.all(x, m, blocks(x).symm.trans(there)) {
             Inl(own) => Inl(out(x).trans(own)),
             Inr(part) => Inr(part_grows(part, λ x m here => out(x).trans(here))),
         }
@@ -227,34 +219,32 @@ theorem over_page({ count: u64 }, s: Pages(count), live: Blocks, p: ℕ):
     over(s, live)(512 * p) = (if s.away(p) { Some(512) } else { live(512 * p) })
 {
     have ⟨page, start⟩ := page_begin(p);
-    have yes: begins_page(512 * p) := cong(λ (n: ℕ) => same(n, 0), _, _, start).trans(Refl());
-    Eq::trans(cong(λ (b: Bool) => if b && s.away((512 * p) / 512) { Some(512) } else { live(512 * p) }, _, _, yes), cong(λ (q: ℕ) => if s.away(q) { Some(512) } else { live(512 * p) }, _, _, page))
+    by rw(over, begins_page, start, page)
 }
 
 theorem over_here(
     { count: u64 }, s: Pages(count), live: Blocks, p: ℕ,
     on: s.away(p),
 ): over(s, live)(512 * p) = Some(512) {
-    over_page(s, live, p).trans(cong(λ (b: Bool) => if b { Some(512) } else { live(512 * p) }, _, _, on))
+    by rw(over_page(s, live, p), on)
 }
 
 theorem over_none(
     { count: u64 }, s: Pages(count), live: Blocks, p: ℕ,
     off: s.away(p) = false,
 ): over(s, live)(512 * p) = live(512 * p) {
-    over_page(s, live, p).trans(cong(λ (b: Bool) => if b { Some(512) } else { live(512 * p) }, _, _, off))
+    by rw(over_page(s, live, p), off)
 }
 
 theorem over_same(
     { count: u64 }, s, after: Pages(count), live: Blocks, x: ℕ,
     bits: x % 512 = 0 → after.away(x / 512) = s.away(x / 512),
 ): over(after, live)(x) = over(s, live)(x) {
-    match eq_dec(x % 512, 0) {
-        Inl(is) => cong(λ (b: Bool) => if begins_page(x) && b { Some(512) } else { live(x) }, _, _, bits(is)),
-        Inr(not) => {
-            have no: begins_page(x) = false := not_true(_, λ e => not(same_sound(_, _, e)));
-            Eq::trans(cong(λ (b: Bool) => if b && after.away(x / 512) { Some(512) } else { live(x) }, _, _, no), Eq::symm(cong(λ (b: Bool) => if b && s.away(x / 512) { Some(512) } else { live(x) }, _, _, no)))
-        },
+    if is: x % 512 = 0 {
+        by rw(over, bits(is))
+    } else {
+        have no: begins_page(x) = false := not_true(_, λ e => is(same_sound(_, _, e)));
+        by rw(over, no)
     }
 }
 
@@ -268,13 +258,11 @@ namespace AwayBit({ count: u64 }, { s, after: Pages(count) }, { p: Nat }) {
     theorem over_gone(a: AwayBit(count, s, after, p, true), live: Blocks):
         Alike(with (over(s, live), 512 * p, Some(512)), over(after, live))
     {
-        λ x => match eq_dec(x, 512 * p) {
-            Inl(is) => {
-                rw(is);
-                over_here(after, live, p, a.here).trans(with_here(over(s, live), 512 * p, Some(512)).symm)
-            },
-            Inr(not) =>
-                over_same(s, after, live, x, λ start => a.others(x / 512, λ page => not(word_of_page(x, start).trans(cong(λ (p: ℕ) => 512 * p, _, _, page))))).trans(with_other(over(s, live), 512 * p, Some(512), x, not).symm),
+        λ x => if is: x = 512 * p {
+            rw(is);
+            over_here(after, live, p, a.here)
+        } else {
+            over_same(s, after, live, x, λ start => a.others(x / 512, λ page => is(by rw(word_of_page(x, start), page)))).trans(with_other(over(s, live), 512 * p, Some(512), x, is).symm)
         }
     }
 
@@ -284,13 +272,11 @@ namespace AwayBit({ count: u64 }, { s, after: Pages(count) }, { p: Nat }) {
         live: Blocks,
         none: live(512 * p) = None,
     ): Alike(with (over(s, live), 512 * p, None), over(after, live)) {
-        λ x => match eq_dec(x, 512 * p) {
-            Inl(is) => {
-                rw(is);
-                over_none(after, live, p, a.here).trans(none.trans(with_here(over(s, live), 512 * p, None).symm))
-            },
-            Inr(not) =>
-                over_same(s, after, live, x, λ start => a.others(x / 512, λ page => not(word_of_page(x, start).trans(cong(λ (p: ℕ) => 512 * p, _, _, page))))).trans(with_other(over(s, live), 512 * p, None, x, not).symm),
+        λ x => if is: x = 512 * p {
+            rw(is);
+            over_none(after, live, p, a.here).trans(none)
+        } else {
+            over_same(s, after, live, x, λ start => a.others(x / 512, λ page => is(by rw(word_of_page(x, start), page)))).trans(with_other(over(s, live), 512 * p, None, x, is).symm)
         }
     }
 }
