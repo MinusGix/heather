@@ -44,7 +44,7 @@ namespace Places::Short {
             [x, ..xs] with (ih) => λ p h => {
                 let ⟨node, first, rest⟩ := h;
                 let row := l.row(p, 1, node);
-                ⟨at_([0, ..p]).block, (chain(l.points(p, 1, node), mapped(λ (a: Adr) => Word::adr(a), row(0))), (along(λ (a: Adr) => m.at(a) = Word::num(x), row(0), l.number(_, x, first)), along(Chain(m, xs), row(1), ih(_, rest))))⟩
+                ⟨at_([0, ..p]).block, (chain(l.points(p, 1, node), cong_fn(λ (a: Adr) => Word::adr(a), row(0))), (along(λ (a: Adr) => m.at(a) = Word::num(x), row(0), l.number(_, x, first)), along(Chain(m, xs), row(1), ih(_, rest))))⟩
             },
         }
     }
@@ -67,7 +67,7 @@ namespace Places::Short {
     theorem too_deep(a, b: ℕ, h: a + (1 + b) = b): False { by omega }
 
     theorem not_under_child(p: Path, h: Under(p, [1, ..p])): False {
-        too_deep(h.witness.len(), p.len(), chain(flip(len_append(h.witness, [1, ..p])), mapped(λ (p: Path) => p.len(), h.proof)))
+        too_deep(h.witness.len(), p.len(), chain(flip(len_append(h.witness, [1, ..p])), cong_fn(λ (p: Path) => p.len(), h.proof)))
     }
 
     // What the insertion does to a tree: a new node at `q`, and the rest as it was.
@@ -213,9 +213,9 @@ namespace Places::Short {
         Lent::mk(
             λ i c edge => match c {
                 [] =>
-                    along(λ (i: ℕ) => There(w.tree, place_of(ps(i))), flip(only_zero(i, in_single(i, ours_in(edge.in_)))), along(There(w.tree), flip(mapped(place_of, at_)), there_(w.tree, q, _, empty, ()))),
+                    along(λ (i: ℕ) => There(w.tree, place_of(ps(i))), flip(only_zero(i, in_single(i, ours_in(edge.in_)))), along(There(w.tree), flip(cong_fn(place_of, at_)), there_(w.tree, q, _, empty, ()))),
                 [j, ..c] =>
-                    false_elim(edge.alone(one_ours(ps, mapped(is_ref, at_), [j, ..c], in_tail(i, j, c, ours_in(edge.in_))))),
+                    false_elim(edge.alone(one_ours(ps, cong_fn(is_ref, at_), [j, ..c], in_tail(i, j, c, ours_in(edge.in_))))),
             },
             λ i j a b no => false_elim(no(chain(only_zero(i, a), flip(only_zero(j, b))))),
         )
@@ -238,7 +238,7 @@ namespace Places::Short {
             λ c _ => bare_covered(1, ps, _, bare(outer(ps)(c))),
         );
         let plain: Plain(Places::enter(grow_(), w).tree([0])) :=
-            along(Plain, flip(chain(side_true(_, _, _, mapped(is_ref, at_)), mapped(into(1, ps), chain(mapped(λ (v: Cell) => w.tree(place_of(v)), at_), empty)))), ());
+            along(Plain, flip(chain(side_true(_, _, _, cong_fn(is_ref, at_)), cong_fn(into(1, ps), chain(cong_fn(λ (v: Cell) => w.tree(place_of(v)), at_), empty)))), ());
         (Refl(), (fit, ⟨State::mk(Places::enter(grow_(), w).regs, built(1)), ((plain, Refl()), Refl())⟩))
     }
 
@@ -250,7 +250,7 @@ namespace Places::Short {
     ): grafted(n, ps, t, u)(outer(ps)(c)) = outward(ps, u(c)) {
         match Places::view(n, ps, t, u, λ _ => Adr::mk(0, 0), λ _ => Adr::mk(0, 0), outer(ps)(c)) {
             mine(d, in_, is_, tree, _) =>
-                chain(tree, mapped(λ (c: Path) => outward(ps, u(c)), outer_loose(l, d, c, in_, h, Refl(), is_))),
+                chain(tree, cong_fn(λ (c: Path) => outward(ps, u(c)), outer_loose(l, d, c, in_, h, Refl(), is_))),
             theirs(no, _, _) => false_elim(no(c, h, Refl())),
         }
     }
@@ -262,15 +262,15 @@ namespace Places::Short {
     ): Grew(w.tree, grown(w).tree, q, 0) {
         let ps := spots(w, grow_());
         let a := lent_one(w, q, at_, empty);
-        let is_q := mapped(place_of, at_);
-        let in_ := one_ours(ps, mapped(is_ref, at_), [0], in_one(1, 0, first_low(0)));
+        let is_q := cong_fn(place_of, at_);
+        let in_ := one_ours(ps, cong_fn(is_ref, at_), [0], in_one(1, 0, first_low(0)));
         let at_child: (i: ℕ) → built(1)([i, 0]) = Cell::num(0) → grown(w).tree([i, ..q]) = Cell::num(0) :=
-            λ i h => chain(mapped(λ (q: Path) => grown(w).tree([i, ..q]), flip(is_q)), chain(graft_in(a, built(1), [i, 0], ours_child([0], i, in_)), mapped(outward(ps), h)));
-        Grew::mk(chain(mapped(grown(w).tree, flip(is_q)), graft_in(a, built(1), [0], in_)), at_child(0, Refl()), at_child(1, Refl()), λ c no => match Places::view(1, ps, w.tree, built(1), λ _ => Adr::mk(0, 0), λ _ => Adr::mk(0, 0), c) {
+            λ i h => chain(cong_fn(λ (q: Path) => grown(w).tree([i, ..q]), flip(is_q)), chain(graft_in(a, built(1), [i, 0], ours_child([0], i, in_)), cong_fn(outward(ps), h)));
+        Grew::mk(chain(cong_fn(grown(w).tree, flip(is_q)), graft_in(a, built(1), [0], in_)), at_child(0, Refl()), at_child(1, Refl()), λ c no => match Places::view(1, ps, w.tree, built(1), λ _ => Adr::mk(0, 0), λ _ => Adr::mk(0, 0), c) {
             mine(z, i, is_, _, _) => {
                 let ⟨p, holds, under⟩ := point_of(z, i, i.j, under_ours(i));
                 let is_p: q = p :=
-                    along(λ (v: Cell) => Points(v, p), chain(mapped(ps, only_zero(i.j, i.low)), at_), holds);
+                    along(λ (v: Cell) => Points(v, p), chain(cong_fn(ps, only_zero(i.j, i.low)), at_), holds);
                 false_elim(no(along(λ (c: Path) => Under(c, q), is_, along(Under(outer(ps)(z)), flip(is_p), under))))
             },
             theirs(_, tree, _) => tree,
@@ -322,7 +322,7 @@ namespace Places::Short {
         let q := end_of(xs)([0]);
         let one := State::mk(set(s.regs, 1, Cell::ref([0])), s.tree);
         let ⟨w, run, at_, x_, tree⟩ := walks(x, xs, one, [0], Refl(), x_, h);
-        let empty := chain(mapped(λ (t: Tree) => t(q), tree), end_empty(s.tree, xs, [0], h));
+        let empty := chain(cong_fn(λ (t: Tree) => t(q), tree), end_empty(s.tree, xs, [0], h));
         let v := grown(w);
         let g := grown_tree(w, q, at_, empty);
         let two := State::mk(set(v.regs, 4, Cell::num(0)), v.tree);
@@ -356,7 +356,7 @@ namespace Places::Short {
         }
     }
 
-    theorem bare_own(b: Bool, v: Cell, h: Bare(v)): Bare(on_side(b, Cell::num(0), v)) {
+    theorem bare_own(b: Bool, v: Cell, h: Bare(v)): Bare(Bool::select(b, Cell::num(0), v)) {
         match b {
             true => (),
             false => h,

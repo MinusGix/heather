@@ -82,7 +82,7 @@ namespace Places::Windows {
     theorem same_cell(p: Path, i, j: ℕ, q, r: Path, h: q ++ [i, ..p] = r ++ [j, ..p]): i = j {
         have ends :=
             append_same(q ++ [i], r ++ [j], p, chain(append_assoc(q, [i], p), chain(h, flip(append_assoc(r, [j], p)))));
-        chain(flip(last_is(q, i)), chain(mapped(last_of, ends), last_is(r, j)))
+        chain(flip(last_is(q, i)), chain(cong_fn(last_of, ends), last_is(r, j)))
     }
 
     // Two elements with different numbers are apart, with all that they lead to.
@@ -92,7 +92,7 @@ namespace Places::Windows {
         b: InElement(p, size, k, r),
         no: j = k → False,
     ): Apart(q, r) {
-        Apart::mk(λ h => same_element(j, k, size, a.cell, b.cell, no, a.small, b.small, same_cell(p, _, _, a.rest, h.witness ++ b.rest, chain(a.path, chain(flip(h.proof), chain(mapped(h.witness.append(), flip(b.path)), flip(append_assoc(h.witness, b.rest, _))))))), λ h => same_element(k, j, size, b.cell, a.cell, λ e => no(flip(e)), b.small, a.small, same_cell(p, _, _, b.rest, h.witness ++ a.rest, chain(b.path, chain(flip(h.proof), chain(mapped(h.witness.append(), flip(a.path)), flip(append_assoc(h.witness, a.rest, _))))))))
+        Apart::mk(λ h => same_element(j, k, size, a.cell, b.cell, no, a.small, b.small, same_cell(p, _, _, a.rest, h.witness ++ b.rest, chain(a.path, chain(flip(h.proof), chain(cong_fn(h.witness.append(), flip(b.path)), flip(append_assoc(h.witness, b.rest, _))))))), λ h => same_element(k, j, size, b.cell, a.cell, λ e => no(flip(e)), b.small, a.small, same_cell(p, _, _, b.rest, h.witness ++ a.rest, chain(b.path, chain(flip(h.proof), chain(cong_fn(h.witness.append(), flip(a.path)), flip(append_assoc(h.witness, a.rest, _))))))))
     }
 
     // Two windows are apart if one ends before the other begins. That is a question about numbers.
