@@ -601,16 +601,16 @@ namespace Places::Short {
     // What is known at its start. `holds` says for some of the owners what the places in them
     // have to do with the others, and `sent` the same for each place that is passed. Without that
     // they have nothing to do with each other.
-    fn owners_hold(holds: List<ℕ × List<Near>>, t: Rows) → Rows {
+    fn owners_hold(holds: List<ℕ × NearMap>, t: Rows) → Rows {
         match holds {
             [] => t,
             [h, .._] with (ih) =>
-                set_row(ih, h.fst, true, true, Kind::writes, [Near::mk(h.fst, Says::mk(Know::apart, Know::apart, true, false, false)), ..h.snd], [Source::name(Name::root(h.fst))]),
+                set_row(ih, h.fst, true, true, Kind::writes, near_cons(h.fst, Says::mk(Know::apart, Know::apart, true, false, false), h.snd), [Source::name(Name::root(h.fst))]),
         }
     }
 
-    fn begins(k: ℕ, holds: List<ℕ × List<Near>>, sent: List<List<Near>>) → Known {
-        let go: (sent: List<List<Near>>) → ℕ → Known → Known := λ sent => match sent {
+    fn begins(k: ℕ, holds: List<ℕ × NearMap>, sent: List<NearMap>) → Known {
+        let go: (sent: List<NearMap>) → ℕ → Known → Known := λ sent => match sent {
             [] => λ _ t => t,
             [near, .._] with (ih) =>
                 λ r t => ih(Succ(r), Known::mk(enter(k, t.rows, Use::none, true, true, Kind::writes, near, [Source::name(Name::reg(r))]), t.now ++ [Succ(r)])),
@@ -623,12 +623,13 @@ namespace Places::Short {
     // They are the owners behind those that it is lent. So every number from there on moves up.
     fn moved_up(n, own, i: ℕ) → ℕ { Bool::select(leb(Succ(i), n), i, i + own) }
 
-    fn moved_near(n, own: ℕ, e: Near) → Near { Near::mk(moved_up(n, own, e.who), e.says) }
+    fn moved_near(n, own: ℕ, e: Rev<ℕ> × Says) → Rev<ℕ> × Says { near_entry(moved_up(n, own, e.fst.val), e.snd) }
 
     fn moved_row(n, own: ℕ, r: Row) → Row {
         match r {
             gone(by) => Row::gone(moved_up(n, own, by)),
-            here(use_, mine, a, near, from) => Row::here(use_, mine, a, each(moved_near(n, own), near), from),
+            here(use_, mine, a, near, from) =>
+                Row::here(use_, mine, a, SortedMap::mk(each(moved_near(n, own), near.entries)), from),
         }
     }
 
@@ -767,12 +768,14 @@ namespace Places::Short {
         know_same(s.to, r.to) && (know_same(s.back, r.back) && (bit_same(s.up, r.up) && (bit_same(s.down, r.down) && bit_same(s.both, r.both))))
     }
 
-    fn all_below(n: ℕ, xs: List<Near>) → Bool {
+    fn all_below_entries(n: ℕ, xs: List<Rev<ℕ> × Says>) → Bool {
         match xs {
             [] => true,
-            [e, .._] with (ih) => leb(Succ(e.who), n) && ih,
+            [(who, _), .._] with (ih) => leb(Succ(who.val), n) && ih,
         }
     }
+
+    fn all_below(n: ℕ, xs: NearMap) → Bool { all_below_entries(n, xs.entries) }
 
     // `r` is the row number `i`.
     fn row_test(k: ℕ, t: Rows, i: ℕ, r: Row) → Bool {

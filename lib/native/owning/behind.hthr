@@ -15,12 +15,15 @@ import self::table;
 namespace Places::Short {
     // The owners in which something may be stored that is, or lies over or under, the place with
     // the row `xs`. If it is the row of the owner `i`, that place is `i` itself.
-    fn holders(k: ℕ, xs: List<Near>) → List<ℕ> {
+    fn holders_entries(k: ℕ, xs: List<Rev<ℕ> × Says>) → List<ℕ> {
         match xs {
             [] => [],
-            [e, .._] with (ih) => Bool::select(leb(k, e.who) || is_apart(e.says.back), ih, put_number(e.who, ih)),
+            [(who, says), .._] with (ih) =>
+                Bool::select(leb(k, who.val) || is_apart(says.back), ih, put_number(who.val, ih)),
         }
     }
+
+    fn holders(k: ℕ, xs: NearMap) → List<ℕ> { holders_entries(k, xs.entries) }
 
     fn all_numbers(xs: List<ℕ>) → List<ℕ> → List<ℕ> {
         match xs {
@@ -73,12 +76,15 @@ namespace Places::Short {
     }
 
     // `xs` is the row of an owner. Whatever may lie in it looks into it.
-    fn blind_each(t: Rows, xs: List<Near>) → Rows {
+    fn blind_entries(t: Rows, xs: List<Rev<ℕ> × Says>) → Rows {
         match xs {
             [] => t,
-            [e, .._] with (ih) => Bool::select(is_apart(e.says.back), ih, blind(ih, e.who, row_at(ih, e.who))),
+            [(who, says), .._] with (ih) =>
+                Bool::select(is_apart(says.back), ih, blind(ih, who.val, row_at(ih, who.val))),
         }
     }
+
+    fn blind_each(t: Rows, xs: NearMap) → Rows { blind_entries(t, xs.entries) }
 
     fn blind_all(t: Rows, js: List<ℕ>) → Rows {
         match js {

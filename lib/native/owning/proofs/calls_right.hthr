@@ -5,6 +5,7 @@ import std::core::bool::{ impossible_ft, impossible_tf };
 import std::num::nat;
 import std::num::nat::{ same };
 import std::data::list::list;
+import std::data::map::sorted;
 import native::table;
 import native::owning::rules;
 import self::rules_right;
@@ -141,25 +142,29 @@ namespace Places::Short {
         }
     }
 
-    struct Dimmed(k: ℕ, t: Rows, xs: List<Near>, v: Rows) {
+    struct Dimmed(k: ℕ, t: Rows, xs: NearMap, v: Rows) {
         fewer: Fewer(k, t, v),
         safe_: (i: ℕ) → usable(row_at(v, i)) → is_nothing(about(xs, i).back) = false,
     }
 
-    theorem dimmed(k: ℕ, t: Rows, G: Good(k, t), xs: List<Near>): Dimmed(k, t, xs, dim(t, xs)) {
+    theorem dimmed_entries(
+        k: ℕ, t: Rows,
+        G: Good(k, t),
+        xs: List<Rev<ℕ> × Says>,
+    ): Dimmed(k, t, SortedMap::mk(xs), dim_entries(t, xs)) {
         match xs {
             [] => Dimmed::mk(fewer_self(G), λ _ _ => Refl()),
-            [e, ..xs] with (ih) => {
-                let v := dim(t, xs);
+            [(who, says), ..xs] with (ih) => {
+                let v := dim_entries(t, xs);
                 // Another name, or the entry isn't about one that may have moved.
-                let one: (i: ℕ) → (e.who = i → is_nothing(e.says.back) = false) → is_nothing(of_name(e, i).back) = false := λ i h => match eq_dec(e.who, i) {
-                    Inl(p) => { rw(of_same(e, i, p)); h(p) },
-                    Inr(no) => { rw(of_other(e, i, not_same(_, _, no))); Refl() },
+                let one: (i: ℕ) → (who.val = i → is_nothing(says.back) = false) → is_nothing(of_name(who, says, i).back) = false := λ i h => match eq_dec(who.val, i) {
+                    Inl(p) => { rw(of_same(who, says, i, p)); h(p) },
+                    Inr(no) => { rw(of_other(who, says, i, not_same(_, _, no))); Refl() },
                 };
-                rw(dim);
-                match no: is_nothing(e.says.back) {
+                rw(dim_entries);
+                match no: is_nothing(says.back) {
                     true => {
-                        let D := dimmed_row(k, v, e.who, ih.fewer.good, row_at(v, e.who))(Refl());
+                        let D := dimmed_row(k, v, who.val, ih.fewer.good, row_at(v, who.val))(Refl());
                         Dimmed::mk(fewer_past(ih.fewer, D.fewer), λ i u => some_meets(_, _)(one(i, λ p => {
                             rw(-p) in u;
                             rw(D.dark) in u;
@@ -170,6 +175,10 @@ namespace Places::Short {
                 }
             },
         }
+    }
+
+    theorem dimmed(k: ℕ, t: Rows, G: Good(k, t), xs: NearMap): Dimmed(k, t, xs, dim(t, xs)) {
+        dimmed_entries(k, t, G, xs.entries)
     }
 
     // `x` isn't below a place that was lent and isn't steady.
@@ -222,7 +231,7 @@ namespace Places::Short {
     // ## What is put back
 
     theorem about_merged<A>(
-        f: A → List<Near>, n: ℕ, xs: List<A>,
+        f: A → NearMap, n: ℕ, xs: List<A>,
         h: (x: A) → about(f(x), n) = quiet(),
     ): about(merged(f, xs), n) = quiet() {
         match xs {
@@ -232,7 +241,7 @@ namespace Places::Short {
     }
 
     theorem about_merge_all(
-        f: ℕ → List<Near>, n: ℕ, js: List<ℕ>,
+        f: ℕ → NearMap, n: ℕ, js: List<ℕ>,
         h: (j: ℕ) → about(f(j), n) = quiet(),
     ): about(merge_all(f, js), n) = quiet() {
         match js {
@@ -250,12 +259,12 @@ namespace Places::Short {
     }
 
     theorem each_low(k, n: ℕ, says: Says, over: k <= n, js: List<ℕ>):
-        ((i: ℕ) → Listed(js, i) → i < k) → about(each(λ (i: ℕ) => Near::mk(i, says), js), n) = quiet()
+        ((i: ℕ) → Listed(js, i) → i < k) → about(SortedMap::mk(each(λ (i: ℕ) => near_entry(i, says), js)), n) = quiet()
     {
         match js {
             [] => λ _ => Refl(),
             [j, ..js] with (ih) => λ low => {
-                rw(each, about, of_other(Near::mk(j, says), n, not_same(_, _, λ p => {
+                rw(each, about, about_entries, of_other(Rev::mk(j), says, n, not_same(_, _, λ p => {
                     have lj := low(j, Inl(Refl()));
                     by omega
                 })));
@@ -272,18 +281,15 @@ namespace Places::Short {
         match m {
             0 => Refl(),
             j + 1 with (ih) => {
-                rw(of_lent, about_append(each(λ (i: ℕ) => Near::mk(i, says(j)), homes_of(k, t, c, j)), of_lent(k, t, c, says)(j), n), each_low(k, n, says(j), over, homes_of(k, t, c, j), homes_low(k, t, c, j)));
+                rw(of_lent, about_append(SortedMap::mk(each(λ (i: ℕ) => near_entry(i, says(j)), homes_of(k, t, c, j))), of_lent(k, t, c, says)(j), n), each_low(k, n, says(j), over, homes_of(k, t, c, j), homes_low(k, t, c, j)));
                 ih
             },
         }
     }
 
-    theorem below_nothing(
-        k: ℕ, t: Rows,
-        G: Good(k, t),
-        i, n: ℕ,
-        over: t.size <= n,
-    ): about(each(below, near_of(row_at(t, i))), n) = quiet() {
+    theorem below_nothing(k: ℕ, t: Rows, G: Good(k, t), i, n: ℕ, over: t.size <= n):
+        about(near_of(row_at(t, i)).map_values(λ _ => below), n) = quiet()
+    {
         rw(about_below(near_of(row_at(t, i)), n), G.fresh(i, n, over));
         Refl()
     }
@@ -303,7 +309,7 @@ namespace Places::Short {
         over: t.size <= n,
         z: Source,
     ): about(sent(k, t, c, z), n) = quiet() {
-        let reg_: (o: Option<ℕ>) → about(from_arg(o, [], below_reg(k, t)), n) = quiet() := λ o => match o {
+        let reg_: (o: Option<ℕ>) → about(from_arg(o, SortedMap::empty, below_reg(k, t)), n) = quiet() := λ o => match o {
             None => Refl(),
             Some(a) => below_nothing(k, t, G, up(k, a), n, over),
         };
@@ -312,7 +318,7 @@ namespace Places::Short {
             name(x) => match x {
                 reg(r) => reg_(arg(c.passed, r)),
                 root(j) => about_merge_all(below_stored(k, t), n, homes_of(k, t, c, j), λ i => {
-                    rw(below_stored, about_below(each(stored_in(k), near_of(row_at(t, i))), n), about_stored_in(k, near_of(row_at(t, i)), n), G.fresh(i, n, over), stored_nothing(k, n));
+                    rw(below_stored, about_below(near_of(row_at(t, i)).map_values(stored_in(k)), n), about_stored_in(k, near_of(row_at(t, i)), n), G.fresh(i, n, over), stored_nothing(k, n));
                     Refl()
                 }),
             },
@@ -538,44 +544,46 @@ namespace Places::Short {
         }
     }
 
-    theorem given_quiet(near: List<Near>, i: ℕ, gave: List<ℕ × ℕ>):
+    theorem given_quiet(near: NearMap, i: ℕ, gave: List<ℕ × ℕ>):
         (Listed(each(λ (e: ℕ × ℕ) => e.fst, gave), i) → False)
-            → about(each(λ (e: ℕ × ℕ) => Near::mk(e.fst, about(near, e.snd)), gave), i) = quiet()
+            → about(SortedMap::mk(each(λ (e: ℕ × ℕ) => near_entry(e.fst, about(near, e.snd)), gave)), i) = quiet()
     {
         match gave {
             [] => λ _ => Refl(),
             [e, ..gave] with (ih) => λ no => {
-                rw(each, about, of_other(Near::mk(e.fst, about(near, e.snd)), i, not_same(_, _, λ p => no(Inl(p)))));
+                rw(each, about, about_entries, of_other(Rev::mk(e.fst), about(near, e.snd), i, not_same(_, _, λ p => no(Inl(p)))));
                 ih(λ h => no(Inr(h)))
             },
         }
     }
 
-    theorem given_exact(near: List<Near>, i: ℕ, gave: List<ℕ × ℕ>):
+    theorem given_exact(near: NearMap, i: ℕ, gave: List<ℕ × ℕ>):
         (size: ℕ)
             → Falls(gave)(size)
             → Listed(each(λ (e: ℕ × ℕ) => e.fst, gave), i)
-            → about(each(λ (e: ℕ × ℕ) => Near::mk(e.fst, about(near, e.snd)), gave), i) = about(near, called(gave, i))
+            → about(SortedMap::mk(each(λ (e: ℕ × ℕ) => near_entry(e.fst, about(near, e.snd)), gave)), i) = about(near, called(gave, i))
     {
         match gave {
             [] => λ _ _ h => match h {},
             [e, ..gave] with (ih) => λ _ f h => {
-                rw(each, about, called);
+                rw(each, about, about_entries, called);
                 match eq_dec(e.fst, i) {
                     Inl(p) => {
-                        rw(
-                            of_same(Near::mk(e.fst, about(near, e.snd)), i, p),
+                        have gq: about_entries(each(λ (e: ℕ × ℕ) => near_entry(e.fst, about(near, e.snd)), gave), i) = quiet() :=
                             given_quiet(near, i, gave)(λ l => {
                                 have fl := falls_low(gave, i)(e.fst, f.snd, l);
                                 by omega
-                            }),
+                            });
+                        rw(
+                            of_same(Rev::mk(e.fst), about(near, e.snd), i, p),
+                            gq,
                             quiet_last(_),
                             same_yes(_, _, p),
                         );
                         Refl()
                     },
                     Inr(no) => {
-                        rw(of_other(Near::mk(e.fst, about(near, e.snd)), i, not_same(_, _, no)), not_same(_, _, no));
+                        rw(of_other(Rev::mk(e.fst), about(near, e.snd), i, not_same(_, _, no)), not_same(_, _, no));
                         ih(e.fst, f.snd, match h {
                             Inl(p) => match no(p) {},
                             Inr(h) => h,
@@ -652,8 +660,8 @@ namespace Places::Short {
             [b, ..back] with (ih) => λ d v gave fresh size G S R all over falls X => {
                 let l := up(m, b.snd);
                 let near := near_of(row_at(end, l));
-                let news := each(λ (e: ℕ × ℕ) => Near::mk(e.fst, about(near, e.snd)), gave);
-                let xs := news ++ near_of(x(l));
+                let news := SortedMap::mk(each(λ (e: ℕ × ℕ) => near_entry(e.fst, about(near, e.snd)), gave));
+                let xs := near_append(news, near_of(x(l)));
                 let I :=
                     entered_right(k, v, Use::none, usable(x(l)), is_mine(x(l)), kind_in(x(l)), xs, from_of(x(l)), G);
                 let there_ := fresh.fst.snd;
@@ -872,7 +880,7 @@ namespace Places::Short {
     theorem below_stored_says(k: ℕ, t: Rows, i, n: ℕ):
         about(below_stored(k, t, i), n) = below_says(stored_says(k, n, pair_of(t, i, n)))
     {
-        rw(below_stored, about_below(each(stored_in(k), near_of(row_at(t, i))), n), about_stored_in(k, near_of(row_at(t, i)), n));
+        rw(below_stored, about_below(near_of(row_at(t, i)).map_values(stored_in(k)), n), about_stored_in(k, near_of(row_at(t, i)), n));
         Refl()
     }
 
@@ -992,10 +1000,10 @@ namespace Places::Short {
     ): sent_as(c, z) = Some(a) → Sent_right(k, t, c, z, a) {
         match z {
             own(j) =>
-                λ is_ => sent_reg(k, t, c, Source::own(j), a, G, T.lent(j, a, is_), from_some(_, [], below_reg(k, t), a, is_), from_some(_, [], λ a => from_of(row_at(t, up(k, a))), a, is_), λ _ => Refl(), λ _ => Refl(), λ _ => Refl()),
+                λ is_ => sent_reg(k, t, c, Source::own(j), a, G, T.lent(j, a, is_), from_some(_, SortedMap::empty, below_reg(k, t), a, is_), from_some(_, [], λ a => from_of(row_at(t, up(k, a))), a, is_), λ _ => Refl(), λ _ => Refl(), λ _ => Refl()),
             name(x) => match x {
                 reg(r) =>
-                    λ is_ => sent_reg(k, t, c, Source::name(Name::reg(r)), a, G, T.passed(r, a, is_), from_some(_, [], below_reg(k, t), a, is_), from_some(_, [], λ a => from_of(row_at(t, up(k, a))), a, is_), λ _ => Refl(), λ _ => Refl(), λ _ => Refl()),
+                    λ is_ => sent_reg(k, t, c, Source::name(Name::reg(r)), a, G, T.passed(r, a, is_), from_some(_, SortedMap::empty, below_reg(k, t), a, is_), from_some(_, [], λ a => from_of(row_at(t, up(k, a))), a, is_), λ _ => Refl(), λ _ => Refl(), λ _ => Refl()),
                 root(j) => λ is_ => sent_root(k, t, c, j, a, G, is_, T.lent(j, a, is_)),
             },
         }
@@ -1029,7 +1037,7 @@ namespace Places::Short {
 
     // ## A row of the routine, as the rules say it
 
-    theorem merged_one(f: Source → List<Near>, n: ℕ, z: Source, xs: List<Source>):
+    theorem merged_one(f: Source → NearMap, n: ℕ, z: Source, xs: List<Source>):
         missing(xs, z) = false → Less(about(merged(f, xs), n), about(f(z), n))
     {
         match xs {
@@ -1065,12 +1073,12 @@ namespace Places::Short {
     }
 
     theorem listed_says(says: Says, i: ℕ, js: List<ℕ>):
-        Listed(js, i) → Allowed(about(each(λ (i: ℕ) => Near::mk(i, says), js), i), says)
+        Listed(js, i) → Allowed(about(SortedMap::mk(each(λ (i: ℕ) => near_entry(i, says), js)), i), says)
     {
         match js {
             [] => λ h => match h {},
             [j, ..js] with (ih) => λ h => match h {
-                Inl(p) => { rw(each, about, of_same(Near::mk(j, says), i, p)); allowed_left(_, _) },
+                Inl(p) => { rw(each, about, about_entries, of_same(Rev::mk(j), says, i, p)); allowed_left(_, _) },
                 Inr(h) => allowed_more(_, ih(h)),
             },
         }
@@ -1084,7 +1092,7 @@ namespace Places::Short {
         match m {
             0 => λ low => match (by omega: False) {},
             l + 1 with (ih) => λ low => {
-                let first := each(λ (i: ℕ) => Near::mk(i, says(l)), homes_of(k, t, c, l));
+                let first := SortedMap::mk(each(λ (i: ℕ) => near_entry(i, says(l)), homes_of(k, t, c, l)));
                 rw(of_lent, about_append(first, of_lent(k, t, c, says)(l), i));
                 match same_or_less(j, l, low) {
                     Inl(less) => allowed_more(_, ih(less)),
@@ -1179,7 +1187,7 @@ namespace Places::Short {
     theorem said_over(f: ℕ → Says, j, n: ℕ, h: n <= j): about(said(f)(n), j) = quiet() {
         match n {
             0 => Refl(),
-            n + 1 with (ih) => about_other(Near::mk(n, f(n)), said(f)(n), j, by omega).trans(ih(by omega)),
+            n + 1 with (ih) => about_other(Rev::mk(n), f(n), said_entries(f)(n), j, by omega).trans(ih(by omega)),
         }
     }
 
@@ -1187,9 +1195,10 @@ namespace Places::Short {
         match n {
             0 => λ h => match (by omega: False) {},
             n + 1 with (ih) => λ h => match same_or_less(j, n, h) {
-                Inl(less) => about_other(Near::mk(n, f(n)), said(f)(n), j, by omega).trans(ih(less)),
+                Inl(less) => about_other(Rev::mk(n), f(n), said_entries(f)(n), j, by omega).trans(ih(less)),
                 Inr(p) => {
-                    rw(p, said, about, said_over(f, n, n, by omega), quiet_last(_), of_same(Near::mk(n, f(n)), n, Refl()));
+                    have so: about_entries(said_entries(f)(n), n) = quiet() := said_over(f, n, n, by omega);
+                    rw(p, said, said_entries, about, about_entries, so, quiet_last(_), of_same(Rev::mk(n), f(n), n, Refl()));
                     Refl()
                 },
             },

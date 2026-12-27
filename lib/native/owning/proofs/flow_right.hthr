@@ -7,6 +7,7 @@ import std::core::bool::{ impossible_ft, impossible_tf };
 import std::num::nat;
 import std::num::nat::{ same };
 import std::data::list::list;
+import std::data::map::sorted;
 import native::table;
 import native::owning::rules;
 import self::rules_right;
@@ -237,7 +238,7 @@ namespace Places::Short {
     theorem more_by_one(t, v, w: ℕ, e: v = t, h: w = v + 1): t < w { by omega }
 
     theorem op_grows(k: ℕ, t: Rows, o: Op, G: Good(k, t), fits: Fits(k, t, o)): Grows(t, o, after_op(k, t, o)) {
-        let new_: (v: Rows) → Good(k, v) → v.size = t.size → (uses: Use) → (use_, mine: Bool) → (a: Kind) → (xs: List<Near>) → (from: List<Source>) → Bigger(t, enter(k, v, uses, use_, mine, a, xs, from)) :=
+        let new_: (v: Rows) → Good(k, v) → v.size = t.size → (uses: Use) → (use_, mine: Bool) → (a: Kind) → (xs: NearMap) → (from: List<Source>) → Bigger(t, enter(k, v, uses, use_, mine, a, xs, from)) :=
             λ v G e uses use_ mine a xs from => Bigger::mk(more_by_one(_, _, _, e, entered_right(k, v, uses, use_, mine, a, xs, from, G).size));
         match o {
             word(_, _, _) => λ _ _ => new_(_, G, Refl(), _, _, _, _, _, _),
@@ -545,7 +546,7 @@ namespace Places::Short {
     }
 
     theorem enter_size(
-        k: ℕ, t: Rows, uses: Use, use_, mine: Bool, a: Kind, xs: List<Near>, from: List<Source>,
+        k: ℕ, t: Rows, uses: Use, use_, mine: Bool, a: Kind, xs: NearMap, from: List<Source>,
     ): enter(k, t, uses, use_, mine, a, xs, from).size = t.size + 1 {
         let M: Met(k, t, t.size, uses, true, tidy(xs), meet_each(k, t, t.size, uses, true, tidy(xs))) :=
             met_each(tidy(xs))(once_tidy(xs));
@@ -565,7 +566,7 @@ namespace Places::Short {
                 let l := up(count(c), b.snd);
                 let x := result(k, t, c, end, l);
                 let near := near_of(row_at(end, l));
-                next_size(_, _, _, v.size, ih(_, [(v.size, l), ..gave]), enter_size(k, v, Use::none, usable(x), is_mine(x), kind_in(x), each(λ (e: ℕ × ℕ) => Near::mk(e.fst, about(near, e.snd)), gave) ++ near_of(x), from_of(x)))
+                next_size(_, _, _, v.size, ih(_, [(v.size, l), ..gave]), enter_size(k, v, Use::none, usable(x), is_mine(x), kind_in(x), near_append(SortedMap::mk(each(λ (e: ℕ × ℕ) => near_entry(e.fst, about(near, e.snd)), gave)), near_of(x)), from_of(x)))
             },
         }
     }

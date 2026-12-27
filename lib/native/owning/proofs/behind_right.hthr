@@ -5,6 +5,7 @@ import std::core::bool::{ impossible_ft, impossible_tf };
 import std::num::nat;
 import std::num::nat::{ same };
 import std::data::list::list;
+import std::data::map::sorted;
 import native::table;
 import native::owning::rules;
 import self::rules_right;
@@ -80,27 +81,31 @@ namespace Places::Short {
     // # The owners
 
     // They are the `homes` in the row read the other way round.
-    fn turn_over(e: Near) → Near { Near::mk(e.who, flipped(e.says)) }
-
-    theorem about_over(xs: List<Near>, i: ℕ): about(each(turn_over, xs), i) = flipped(about(xs, i)) {
-        about_each(turn_over, flipped, i, Refl(), λ _ _ => Refl(), λ _ => Refl(), λ _ _ => Refl(), xs)
+    theorem about_over(xs: NearMap, i: ℕ): about(xs.map_values(λ _ => flipped), i) = flipped(about(xs, i)) {
+        about_map_values(λ _ => flipped, flipped, i, Refl(), λ _ _ => Refl(), λ _ _ _ => Refl(), xs)
     }
 
-    theorem holders_homes(k: ℕ, xs: List<Near>): homes(k, each(turn_over, xs)) = holders(k, xs) {
+    theorem holders_homes_entries(k: ℕ, xs: List<Rev<ℕ> × Says>):
+        homes_entries(k, xs.map(λ p => (p.fst, flipped(p.snd)))) = holders_entries(k, xs)
+    {
         match xs {
             [] => Refl(),
-            [e, .._] with (ih) =>
-                cong_fn(λ (js: List<ℕ>) => Bool::select(leb(k, e.who) || is_apart(e.says.back), js, put_number(e.who, js)), ih),
+            [(who, says), .._] with (ih) =>
+                cong_fn(λ (js: List<ℕ>) => Bool::select(leb(k, who.val) || is_apart(says.back), js, put_number(who.val, js)), ih),
         }
+    }
+
+    theorem holders_homes(k: ℕ, xs: NearMap): homes(k, xs.map_values(λ _ => flipped)) = holders(k, xs) {
+        holders_homes_entries(k, xs.entries)
     }
 
     theorem holder(
         k, i: ℕ,
         low: i < k,
-        xs: List<Near>,
+        xs: NearMap,
         no: is_apart(about(xs, i).back) = false,
     ): Listed(holders(k, xs), i) {
-        along(λ (js: List<ℕ>) => Listed(js, i), holders_homes(k, xs), homes_all(k, i, low, each(turn_over, xs))(cong_fn(λ (s: Says) => is_apart(s.to), about_over(xs, i)).trans(no)))
+        along(λ (js: List<ℕ>) => Listed(js, i), holders_homes(k, xs), homes_all(k, i, low, xs.map_values(λ _ => flipped))(cong_fn(λ (s: Says) => is_apart(s.to), about_over(xs, i)).trans(no)))
     }
 
     theorem holder_all(
@@ -223,37 +228,43 @@ namespace Places::Short {
         }
     }
 
-    theorem blinded_each(t: Rows, xs: List<Near>):
-        Blinded(t, blind_each(t, xs), λ n => is_apart(about(xs, n).back) == false)
+    theorem blinded_entries(t: Rows, xs: List<Rev<ℕ> × Says>):
+        Blinded(t, blind_entries(t, xs), λ n => is_apart(about_entries(xs, n).back) == false)
     {
         match xs {
             [] => Blinded::mk(Refl(), λ _ => shut_self(_), λ _ h _ => impossible_tf(h)),
-            [e, ..xs] with (ih) => {
-                let v := blind_each(t, xs);
+            [(who, says), ..xs] with (ih) => {
+                let v := blind_entries(t, xs);
                 // It is about this entry or about the rest.
-                let or_: (n: ℕ) → is_apart(about([e, ..xs], n).back) = false → (e.who = n) × (is_apart(e.says.back) = false) ∨ is_apart(about(xs, n).back) = false := λ n h => match eq_dec(e.who, n) {
-                    Inl(p) => match told_bool(is_apart(e.says.back)) {
+                let or_: (n: ℕ) → is_apart(about_entries([(who, says), ..xs], n).back) = false → (who.val = n) × (is_apart(says.back) = false) ∨ is_apart(about_entries(xs, n).back) = false := λ n h => match eq_dec(who.val, n) {
+                    Inl(p) => match told_bool(is_apart(says.back)) {
                         Inl(far) =>
-                            Inr(not_apart_right(_, _, cong_fn(λ (s: Says) => is_apart(s.back), of_same(e, n, p)).trans(far), h)),
+                            Inr(not_apart_right(_, _, cong_fn(λ (s: Says) => is_apart(s.back), of_same(who, says, n, p)).trans(far), h)),
                         Inr(no) => Inl((p, no)),
                     },
                     Inr(no) =>
-                        Inr(not_apart_right(_, _, cong_fn(λ (s: Says) => is_apart(s.back), of_other(e, n, not_same(_, _, no))), h)),
+                        Inr(not_apart_right(_, _, cong_fn(λ (s: Says) => is_apart(s.back), of_other(who, says, n, not_same(_, _, no))), h)),
                 };
                 side_when(
-                    is_apart(e.says.back),
-                    λ (w: Rows) => Blinded(t, w, λ n => is_apart(about([e, ..xs], n).back) == false),
+                    is_apart(says.back),
+                    λ (w: Rows) => Blinded(t, w, λ n => is_apart(about_entries([(who, says), ..xs], n).back) == false),
                     λ far => Blinded::mk(ih.size, ih.rows, λ n h reads => match or_(n, h) {
                         Inl(two) => impossible_tf(Eq::trans(far, two.snd)),
                         Inr(h) => ih.over(n, h, reads),
                     }),
-                    λ _ => blinded_past(ih, blinded_one(v, e.who, row_at(v, e.who))(Refl()), λ n h => match or_(n, h) {
+                    λ _ => blinded_past(ih, blinded_one(v, who.val, row_at(v, who.val))(Refl()), λ n h => match or_(n, h) {
                         Inl(two) => Inr(two.fst),
                         Inr(h) => Inl(h),
                     }),
                 )
             },
         }
+    }
+
+    theorem blinded_each(t: Rows, xs: NearMap):
+        Blinded(t, blind_each(t, xs), λ n => is_apart(about(xs, n).back) == false)
+    {
+        blinded_entries(t, xs.entries)
     }
 
     // `n` may lie in one of the owners `js`.

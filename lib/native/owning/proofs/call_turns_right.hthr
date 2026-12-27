@@ -5,6 +5,7 @@ import std::core::bool::{ impossible_ft, impossible_tf };
 import std::num::nat;
 import std::num::nat::{ same };
 import std::data::list::list;
+import std::data::map::sorted;
 import native::table;
 import native::owning::rules;
 import self::rules_right;
@@ -464,19 +465,19 @@ namespace Places::Short {
     }
 
     theorem home_bit({ p: Says → Bool }, B: Bit(p), says: Says, n: ℕ, js: List<ℕ>):
-        p(about(each(λ (i: ℕ) => Near::mk(i, says), js), n)) = (has(js, n) && p(says))
+        p(about(SortedMap::mk(each(λ (i: ℕ) => near_entry(i, says), js)), n)) = (has(js, n) && p(says))
     {
         match js {
             [] => B.none,
             [j, ..js] with (ih) => {
-                rw(each, about, has, B.both);
+                rw(each, about, about_entries, has, B.both);
                 match eq_dec(j, n) {
                     Inl(q) => {
-                        rw(of_same(Near::mk(j, says), n, q), ih, same_yes(j, n, q), or_and(p(says), has(js, n)));
+                        rw(of_same(Rev::mk(j), says, n, q), ih, same_yes(j, n, q), or_and(p(says), has(js, n)));
                         Refl()
                     },
                     Inr(no) => {
-                        rw(of_other(Near::mk(j, says), n, not_same(_, _, no)), B.none, ih, not_same(j, n, no));
+                        rw(of_other(Rev::mk(j), says, n, not_same(_, _, no)), B.none, ih, not_same(j, n, no));
                         Refl()
                     },
                 }
@@ -497,7 +498,7 @@ namespace Places::Short {
         match m {
             0 => { rw(of_lent, about, B.none); Refl() },
             j + 1 with (ih) => {
-                rw(of_lent, about_append(each(λ (i: ℕ) => Near::mk(i, says(j)), homes_of(k, t, c, j)), of_lent(k, t, c, says)(j), n), B.both, -not_two, and_swaps, ih, home_bit(B, says(j), n, homes_of(k, t, c, j)), not_both);
+                rw(of_lent, about_append(SortedMap::mk(each(λ (i: ℕ) => near_entry(i, says(j)), homes_of(k, t, c, j))), of_lent(k, t, c, says)(j), n), B.both, -not_two, and_swaps, ih, home_bit(B, says(j), n, homes_of(k, t, c, j)), not_both);
                 Refl()
             },
         }
@@ -510,7 +511,7 @@ namespace Places::Short {
         }
     }
 
-    theorem merged_none({ p: Says → Bool }, B: Bit(p), f: Source → List<Near>, n: ℕ, xs: List<Source>):
+    theorem merged_none({ p: Says → Bool }, B: Bit(p), f: Source → NearMap, n: ℕ, xs: List<Source>):
         ((z: Source) → missing(xs, z) = false → p(about(f(z), n)) = false) → p(about(merged(f, xs), n)) = false
     {
         match xs {
@@ -528,11 +529,9 @@ namespace Places::Short {
         }
     }
 
-    theorem merged_has(
-        { p: Says → Bool },
-        B: Bit(p),
-        f: Source → List<Near>, n: ℕ, z: Source, xs: List<Source>,
-    ): missing(xs, z) = false → p(about(merged(f, xs), n)) = false → p(about(f(z), n)) = false {
+    theorem merged_has({ p: Says → Bool }, B: Bit(p), f: Source → NearMap, n: ℕ, z: Source, xs: List<Source>):
+        missing(xs, z) = false → p(about(merged(f, xs), n)) = false → p(about(f(z), n)) = false
+    {
         match xs {
             [] => λ h => impossible_tf(h),
             [x, ..xs] with (ih) => λ h g => {
@@ -588,7 +587,7 @@ namespace Places::Short {
         z: Source, a: ℕ,
     ): sent_as(c, z) = Some(a) → sent_free(k, facts(k, t), S, z, a, name(k, n)) = ! about(sent(k, t, c, z), n).up {
         let y := name(k, n);
-        let one: (xs: List<Near>) → xs = below_reg(k, t, a) → Here(row_at(t, up(k, a))) → free_from(S, Name::reg(a), y) = ! about(xs, n).up :=
+        let one: (xs: NearMap) → xs = below_reg(k, t, a) → Here(row_at(t, up(k, a))) → free_from(S, Name::reg(a), y) = ! about(xs, n).up :=
             λ xs e g => {
                 have fr := from_right(G, R, up(k, a), n, g, h);
                 rw(name_reg(k, a)) in fr;
@@ -596,9 +595,9 @@ namespace Places::Short {
                 Refl()
             };
         match z {
-            own(j) => λ is_ => one(_, from_some(_, [], below_reg(k, t), a, is_), F.lent(j, a, is_)),
+            own(j) => λ is_ => one(_, from_some(_, SortedMap::empty, below_reg(k, t), a, is_), F.lent(j, a, is_)),
             name(x) => match x {
-                reg(r) => λ is_ => one(_, from_some(_, [], below_reg(k, t), a, is_), F.passed(r, a, is_)),
+                reg(r) => λ is_ => one(_, from_some(_, SortedMap::empty, below_reg(k, t), a, is_), F.passed(r, a, is_)),
                 root(j) => λ is_ => {
                     let f := facts(k, t);
                     let js := homes_of(k, t, c, j);
@@ -666,7 +665,9 @@ namespace Places::Short {
         }
     }
 
-    theorem sent_nothing(k: ℕ, t: Rows, c: Call, z: Source): sent_as(c, z) = None → sent(k, t, c, z) = [] {
+    theorem sent_nothing(k: ℕ, t: Rows, c: Call, z: Source):
+        sent_as(c, z) = None → sent(k, t, c, z) = SortedMap::empty
+    {
         match z {
             own(j) => λ e => {
                 have ar: arg(c.lent, j) = None := e;

@@ -624,7 +624,7 @@ namespace Places::Short {
         B: Blinded(t, v, Hit),
         i, j: ℕ,
     ): pair_of(v, i, j) = pair_of(t, i, j) {
-        cong_fn(λ (xs: List<Near>) => about(xs, j), B.rows(i).dim.near)
+        cong_fn(λ (xs: NearMap) => about(xs, j), B.rows(i).dim.near)
     }
 
     theorem same_facts({ t, v: Rows }, { Hit: ℕ → Sort }, B: Blinded(t, v, Hit), k, a, b: ℕ):

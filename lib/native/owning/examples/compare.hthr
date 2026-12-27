@@ -212,7 +212,8 @@ namespace Places::Short {
     fn starts_with(m: ℕ) → ℕ → Rows {
         λ n => match n {
             0 => start_rows(m),
-            r + 1 with (ih) => enter(m, ih, Use::none, true, true, Kind::writes, [], [Source::name(Name::reg(r))]),
+            r + 1 with (ih) =>
+                enter(m, ih, Use::none, true, true, Kind::writes, SortedMap::empty, [Source::name(Name::reg(r))]),
         }
     }
 
@@ -325,7 +326,7 @@ namespace Places::Short {
     // The same with an owner that goes along, as the whole check wants it: `x` lies in the owner 1.
     // fn set(r: &mut &mut{ys} Node, x: &mut{ys} Node) { *r = x }
     theorem agree_along(): {
-        let x := [Near::mk(1, Says::mk(Know::nothing, Know::apart, false, false, false))];
+        let x := near_one(1, Says::mk(Know::nothing, Know::apart, false, false, false));
         let start := enter(2, start_rows(2), Use::none, true, true, Kind::writes, x, [Source::name(Name::reg(0))]);
         let one :=
             λ (way: Way) => agree_call(2, [Op::lend(0, 1, Way::write), Op::step(1, 0, 3, one_cell(), []), Op::lend(2, 0, Way::write), Op::lend(3, 1, Way::along)], Call::mk(0, [2, 3], [], [1], []), λ j => Bool::select(same(j, 0), Way::write, way), λ _ => true, start, [Op::lend(1, 0, Way::write), Op::store_ref(1, 0)], [Op::lend(4, 0, Way::write), Op::load_ref(5, 4, []), Op::store_word(5, 5)]);

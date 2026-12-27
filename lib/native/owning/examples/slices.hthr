@@ -109,13 +109,13 @@ namespace Places {
 
         // A slice goes in twice: as the owner 0, whose cells are the slice's, and as a reference that
         // was taken from it.
-        fn the_slice() → List<Near> { [Near::mk(0, Says::mk(Know::nothing, Know::apart, true, false, false))] }
+        fn the_slice() → NearMap { near_one(0, Says::mk(Know::nothing, Know::apart, true, false, false)) }
 
         // A call that lends a slice and a place.
         fn add_call(xs, x: ℕ) → Code { Code::call(Call::mk(9, [xs, x], [0], [xs, 21], [])) }
 
         // fn f(xs: &mut [u64]): the slice is in register 0, and its length in register 1.
-        fn of_slice() → Known { begins(1, [], [the_slice(), []]) }
+        fn of_slice() → Known { begins(1, [], [the_slice(), SortedMap::empty]) }
 
         // if i != j { swap(&mut xs[i], &mut xs[j]); }
         // The test is the proof that the two are apart.
@@ -163,7 +163,7 @@ namespace Places {
 
         // fn add_to(xs: &mut [u64], x: &mut u64)    Two things that are apart, of which one is a slice.
         fn add_to() → Program {
-            routine(library0(), 2, [], [], begins(2, [], [the_slice(), []]), one_after([lend(2, 1), load(3, 2), let_(4, 0), cell_(5, 0, 4, []), store(5, 3), store(2, 1)]))
+            routine(library0(), 2, [], [], begins(2, [], [the_slice(), SortedMap::empty]), one_after([lend(2, 1), load(3, 2), let_(4, 0), cell_(5, 0, 4, []), store(5, 3), store(2, 1)]))
         }
 
         fn sorting() → List<Program> { library() ++ [partition(), sort(), rest_from(), add_to()] }
@@ -371,7 +371,7 @@ namespace Places {
         // The owner 2 is `xs`, in the registers 0 and 1. What is stored in `it` has to lie in something that
         // is lent whole, and nothing says that a slice is all of its owner. As a value, `it` is fine.
         theorem in_memory_over_slice():
-            check(valued(), 3, begins(3, [], [[Near::mk(2, Says::mk(Know::nothing, Know::apart, true, false, false))], []]), one_after([let_(20, 0), lend(2, 0), lend(3, 1), part_(4, 0, 20, 1, []), store_ref(2, 4), store(3, 1), Code::call(Call::mk(10, [2, 3, 0], [2], [], [(5, 4)]))])) = Answer::no(Why::escapes(Call::mk(10, [2, 3, 0], [2], [], [(5, 4)])))
+            check(valued(), 3, begins(3, [], [near_one(2, Says::mk(Know::nothing, Know::apart, true, false, false)), SortedMap::empty]), one_after([let_(20, 0), lend(2, 0), lend(3, 1), part_(4, 0, 20, 1, []), store_ref(2, 4), store(3, 1), Code::call(Call::mk(10, [2, 3, 0], [2], [], [(5, 4)]))])) = Answer::no(Why::escapes(Call::mk(10, [2, 3, 0], [2], [], [(5, 4)])))
         {
             Refl()
         }

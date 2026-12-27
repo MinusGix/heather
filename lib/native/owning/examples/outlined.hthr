@@ -28,7 +28,7 @@ namespace Native::Owning::Outlined {
         self_: Native::Routine,
         hows: List<Places::Way>,
         steady: List<Bool>,
-        holds: List<ℕ × List<Places::Short::Near>>,
+        holds: List<ℕ × Places::Short::NearMap>,
         code: Raw,
     }
 
@@ -46,7 +46,9 @@ namespace Native::Owning::Outlined {
         λ i => Places::at_or(ws.map(λ (w: Written) => w.hows), [])(i)
     }
 
-    fn nothing_near(count: ℕ) → List<List<Places::Short::Near>> { Outline::from_on(0, count).map(λ _ => []) }
+    fn nothing_near(count: ℕ) → List<Places::Short::NearMap> {
+        Outline::from_on(0, count).map(λ _ => SortedMap::empty)
+    }
 
     struct Library {
         routines: List<Places::Short::Program>,

@@ -123,13 +123,15 @@ namespace Places::Short {
         }
     }
 
-    fn near_closed(n, own: ℕ, near: List<Near>) → List<Near> {
+    fn near_closed_entries(n, own: ℕ, near: List<Rev<ℕ> × Says>) → List<Rev<ℕ> × Says> {
         match near {
             [] => [],
-            [e, .._] with (ih) =>
-                Bool::select(leb(Succ(e.who), n), [e, ..ih], Bool::select(leb(Succ(e.who), n + own), ih, [Near::mk(e.who - own, e.says), ..ih])),
+            [(who, says), .._] with (ih) =>
+                Bool::select(leb(Succ(who.val), n), [(who, says), ..ih], Bool::select(leb(Succ(who.val), n + own), ih, [near_entry(who.val - own, says), ..ih])),
         }
     }
+
+    fn near_closed(n, own: ℕ, near: NearMap) → NearMap { SortedMap::mk(near_closed_entries(n, own, near.entries)) }
 
     // What is left at the end for the caller: not the routine's own variables, and no reference to one
     // of them. Those in `returns` stay, whatever they are, and then the check says what is wrong.
@@ -154,10 +156,10 @@ namespace Places::Short {
         Program::mk(Signature::mk(count, [], [], start, at_its_end(count, own, returns, end_of(end, opened(count, own, start))), false), Body::code(own, c))
     }
 
-    fn nils(n: ℕ) → List<List<Near>> {
+    fn nils(n: ℕ) → List<NearMap> {
         match n {
             0 => [],
-            _ + 1 with (ih) => [[], ..ih],
+            _ + 1 with (ih) => [SortedMap::empty, ..ih],
         }
     }
 
@@ -232,7 +234,7 @@ namespace Places::Short {
     // fn next(it: &mut Iter) → Option<&mut{it.at} u64>
     // Owner 0 is the field `it.at`, and owner 1 the list that it points into. That one only goes
     // along, so `next` can't take a reference to it.
-    fn may_lie_in(j: ℕ) → List<Near> { [Near::mk(j, Says::mk(Know::nothing, Know::apart, false, false, false))] }
+    fn may_lie_in(j: ℕ) → NearMap { near_one(j, Says::mk(Know::nothing, Know::apart, false, false, false)) }
 
     fn iter_starts() → Known { begins(2, [(0, may_lie_in(1))], []) }
 
@@ -1251,11 +1253,11 @@ namespace Places::Short {
 
     // Two `&` may be the same place. So the caller needn't know that they are apart.
     fn maybe_shared(p: Known, j: ℕ) → Known {
-        let twice := λ (i: ℕ) => Near::mk(i, Says::mk(Know::apart, Know::apart, same(i, j), false, true));
+        let twice := λ (i: ℕ) => near_entry(i, Says::mk(Know::apart, Know::apart, same(i, j), false, true));
         match row_at(p.rows, j) {
             gone(_) => p,
             here(use_, mine, a, near, from) =>
-                Known::mk(p.rows.put(j, Row::here(use_, mine, a, [Near::mk(2, about(near, 2)), twice(1), twice(0)], from)), p.now),
+                Known::mk(p.rows.put(j, Row::here(use_, mine, a, SortedMap::mk([near_entry(2, about(near, 2)), twice(1), twice(0)]), from)), p.now),
         }
     }
 
@@ -1502,7 +1504,7 @@ namespace Places::Short {
     }
 
     // `it` holds a place in `xs`, and only `it` is lent. The routine couldn't say what that place is.
-    fn one_iter() → Program { routine(library0(), 1, [], [], begins(1, [(0, [])], []), Code::skip) }
+    fn one_iter() → Program { routine(library0(), 1, [], [], begins(1, [(0, SortedMap::empty)], []), Code::skip) }
 
     theorem list_not_lent():
         check(library() ++ [one_iter()], 2, plain(2, 1), one_after(iter_start() ++ [call(6, [0], [], [])])) = Answer::no(Why::escapes(Call::mk(6, [0], [], [], [])))

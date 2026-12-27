@@ -75,16 +75,22 @@ namespace Places::Short {
         }
     }
 
-    theorem below_quiet(n: ℕ, xs: List<Near>): all_below(n, xs) → (m: ℕ) → n <= m → about(xs, m) = quiet() {
+    theorem below_quiet_entries(n: ℕ, xs: List<Rev<ℕ> × Says>):
+        all_below_entries(n, xs) → (m: ℕ) → n <= m → about_entries(xs, m) = quiet()
+    {
         match xs {
             [] => λ _ _ _ => Refl(),
-            [e, ..xs] with (ih) => λ h m over => {
+            [(who, says), ..xs] with (ih) => λ h m over => {
                 let two := and_parts_(_, _, h);
-                let not_: of_name(e, m) = quiet() :=
+                let not_: of_name(who, says, m) = quiet() :=
                     side_false(_, _, _, not_same(_, _, λ p => not_over(_, _, less_now(_, _, two.fst), along(λ (m: ℕ) => n <= m, p.symm, over))));
-                cong_fn(λ (s: Says) => Places::Short::either(s, about(xs, m)), not_).trans(cong_fn(Places::Short::either(quiet()), ih(two.snd, m, over)).trans(Refl()))
+                cong_fn(λ (s: Says) => Places::Short::either(s, about_entries(xs, m)), not_).trans(cong_fn(Places::Short::either(quiet()), ih(two.snd, m, over)).trans(Refl()))
             },
         }
+    }
+
+    theorem below_quiet(n: ℕ, xs: NearMap): all_below(n, xs) → (m: ℕ) → n <= m → about(xs, m) = quiet() {
+        below_quiet_entries(n, xs.entries)
     }
 
     // What `row_good` says of a row that is there.
@@ -106,13 +112,13 @@ namespace Places::Short {
                 let three := and_parts_(_, _, two.snd);
                 let near_is: near = near_of(row_at(t, i)) := cong_fn(near_of, e);
                 Good_row::mk(
-                    λ m over => along(λ (xs: List<Near>) => about(xs, m) = quiet(), near_is, below_quiet(t.size, near)(one.fst, m, over)),
-                    along(λ (xs: List<Near>) => OfItself(about(xs, i)), near_is, OfItself::mk(own.fst, not_true(_, λ yes => impossible_tf(more.fst.symm.trans(cong_fn(Bool::not, yes)))), know_same_is(_, _, more.snd))),
-                    λ over => along(λ (xs: List<Near>) => about(xs, i) = itself(), near_is, match Places::either(_, _, three.fst) {
+                    λ m over => along(λ (xs: NearMap) => about(xs, m) = quiet(), near_is, below_quiet(t.size, near)(one.fst, m, over)),
+                    along(λ (xs: NearMap) => OfItself(about(xs, i)), near_is, OfItself::mk(own.fst, not_true(_, λ yes => impossible_tf(more.fst.symm.trans(cong_fn(Bool::not, yes)))), know_same_is(_, _, more.snd))),
+                    λ over => along(λ (xs: NearMap) => about(xs, i) = itself(), near_is, match Places::either(_, _, three.fst) {
                         Inl(low) => false_elim(not_over(_, _, less_now(_, _, low), over)),
                         Inr(yes) => says_same_is(_, _, yes),
                     }),
-                    λ j low no b => along(λ (xs: List<Near>) => about(xs, j) = flipped(pair_of(t, j, i)), near_is, match Places::either(_, _, every_one(t.size, _, three.snd, j, low)) {
+                    λ j low no b => along(λ (xs: NearMap) => about(xs, j) = flipped(pair_of(t, j, i)), near_is, match Places::either(_, _, every_one(t.size, _, three.snd, j, low)) {
                         Inl(e) => false_elim(no(same_eq(_, _, e))),
                         Inr(yes) => match Places::either(_, _, yes) {
                             Inl(gone_) => impossible_ft(cong_fn(Bool::not, here_there(_, b)).symm.trans(gone_)),

@@ -6,6 +6,7 @@ import std::core::bool::{ impossible_ft, impossible_tf };
 import std::num::nat;
 import std::num::nat::{ same };
 import std::data::list::list;
+import std::data::map::sorted;
 import native::table;
 import native::owning::rules;
 import self::rules_right;
@@ -272,7 +273,7 @@ namespace Places::Short {
     // ## A new name
 
     theorem turn_new(
-        { k: ℕ }, { t: Rows }, { uses: Use }, { use_, mine: Bool }, { of_: Kind }, { xs: List<Near> },
+        { k: ℕ }, { t: Rows }, { uses: Use }, { use_, mine: Bool }, { of_: Kind }, { xs: NearMap },
         { from: List<Source> }, { v: Rows }, { T: Turn },
         E: Entered(k, t, uses, use_, mine, of_, xs, from, v),
         R: Turns(k, t, T),
@@ -310,7 +311,7 @@ namespace Places::Short {
 
     // ... which is used as it is made.
     theorem turn_taken(
-        { k: ℕ }, { t: Rows }, { uses: Use }, { use_, mine: Bool }, { of_: Kind }, { xs: List<Near> },
+        { k: ℕ }, { t: Rows }, { uses: Use }, { use_, mine: Bool }, { of_: Kind }, { xs: NearMap },
         { from: List<Source> }, { v: Rows },
         E: Entered(k, t, uses, use_, mine, of_, xs, from, v),
         { N: Turn },
@@ -442,15 +443,14 @@ namespace Places::Short {
     }
 
     // What a list says after `except`, if the rule says as much as the list.
-    theorem except_up(
-        k: ℕ, far: List<Name>, xs: List<Near>, n: ℕ, b: Bool,
-        h: b = ! about(xs, n).up,
-    ): (shown(far, name(k, n)) || b) = ! about(except(k, numbers(k, far), xs), n).up {
+    theorem except_up(k: ℕ, far: List<Name>, xs: NearMap, n: ℕ, b: Bool, h: b = ! about(xs, n).up):
+        (shown(far, name(k, n)) || b) = ! about(except(k, numbers(k, far), xs), n).up
+    {
         Eq::trans(cong_fn(λ (c: Bool) => c || b, shown_has(k, n, far)), Eq::trans(cong_fn((leb(k, n) && has(numbers(k, far), n)).or(), h), Eq::trans(aside_up(leb(k, n), has(numbers(k, far), n), about(xs, n)), cong_fn(λ (s: Says) => ! s.up, about_except(k, numbers(k, far), down_numbers(k, far), xs, n)))))
     }
 
     theorem except_down(
-        k: ℕ, far: List<Name>, xs: List<Near>, n: ℕ,
+        k: ℕ, far: List<Name>, xs: NearMap, n: ℕ,
         h: about(xs, n).down = false,
     ): about(except(k, numbers(k, far), xs), n).down = false {
         cong_fn(λ (s: Says) => s.down, about_except(k, numbers(k, far), down_numbers(k, far), xs, n)).trans(aside_down(leb(k, n), has(numbers(k, far), n), about(xs, n), h))
@@ -459,16 +459,16 @@ namespace Places::Short {
     // ## Each operation
 
     theorem turn_plain(k: ℕ, t: Rows, T: Turn, d: ℕ, G: Good(k, t), R: Turns(k, t, T), size: t.size = up(k, d)):
-        Turns(k, enter(k, t, Use::none, true, true, Kind::none, [], []), new_name(T, d, true, λ _ => true))
+        Turns(k, enter(k, t, Use::none, true, true, Kind::none, SortedMap::empty, []), new_name(T, d, true, λ _ => true))
     {
-        turn_new(entered_right(k, t, Use::none, true, true, Kind::none, [], [], G), R, d, size, true, λ _ => true, λ _ => Refl(), λ _ _ _ => Refl(), λ _ => Refl())
+        turn_new(entered_right(k, t, Use::none, true, true, Kind::none, SortedMap::empty, [], G), R, d, size, true, λ _ => true, λ _ => Refl(), λ _ _ _ => Refl(), λ _ => Refl())
     }
 
-    theorem cells_silent(k, j: ℕ, xs: List<Near>, n: ℕ):
+    theorem cells_silent(k, j: ℕ, xs: NearMap, n: ℕ):
         (about(cells(k, j, xs), n).up = false) × (about(cells(k, j, xs), n).down = false)
     {
-        let first := Near::mk(j, Says::mk(Know::beside, Know::apart, false, false, false));
-        along(λ (s: Says) => (s.up = false) × (s.down = false), cong_fn(either(of_name(first, n)), about_cell(k, xs, n)).symm, on_either(same(j, n), λ (s: Says) => (either(s, cell_says(k, n, about(xs, n))).up = false) × (either(s, cell_says(k, n, about(xs, n))).down = false), (Refl(), Refl()), (Refl(), Refl())))
+        let first_s := Says::mk(Know::beside, Know::apart, false, false, false);
+        along(λ (s: Says) => (s.up = false) × (s.down = false), cong_fn(either(of_name(Rev::mk(j), first_s, n)), about_cell(k, xs, n)).symm, on_either(same(j, n), λ (s: Says) => (either(s, cell_says(k, n, about(xs, n))).up = false) × (either(s, cell_says(k, n, about(xs, n))).down = false), (Refl(), Refl()), (Refl(), Refl())))
     }
 
     theorem turn_lend(
@@ -507,8 +507,8 @@ namespace Places::Short {
     {
         let xs := near_of(row_at(t, up(k, r)));
         let E :=
-            entered_right(k, t, use_of(a), usable(row_at(t, up(k, r))), true, a, except(k, numbers(k, far), each(below, xs)), from_of(row_at(t, up(k, r))), G);
-        turn_taken(E, turn_new(E, R, d, size, true, λ y => shown(far, y) || free_from(T, Name::reg(r), y), λ h => h, λ n _ l => except_up(k, far, each(below, xs), n, _, Eq::trans(along(λ (x: Name) => free_from(T, x, name(k, n)) = ! pair_of(t, up(k, r), n).up, name_reg(k, r), from_right(G, R.free, up(k, r), n, h, l)), cong_fn(λ (s: Says) => ! s.up, about_below(xs, n)))), λ n => except_down(k, far, each(below, xs), n, cong_fn(λ (s: Says) => s.down, about_below(xs, n)))), d, size, _, below_right_(k, t, d, r, a, far, G, size, h), Refl())
+            entered_right(k, t, use_of(a), usable(row_at(t, up(k, r))), true, a, except(k, numbers(k, far), xs.map_values(λ _ => below)), from_of(row_at(t, up(k, r))), G);
+        turn_taken(E, turn_new(E, R, d, size, true, λ y => shown(far, y) || free_from(T, Name::reg(r), y), λ h => h, λ n _ l => except_up(k, far, xs.map_values(λ _ => below), n, _, Eq::trans(along(λ (x: Name) => free_from(T, x, name(k, n)) = ! pair_of(t, up(k, r), n).up, name_reg(k, r), from_right(G, R.free, up(k, r), n, h, l)), cong_fn(λ (s: Says) => ! s.up, about_below(xs, n)))), λ n => except_down(k, far, xs.map_values(λ _ => below), n, cong_fn(λ (s: Says) => s.down, about_below(xs, n)))), d, size, _, below_right_(k, t, d, r, a, far, G, size, h), Refl())
     }
 
     theorem turn_use_reg(
@@ -567,7 +567,7 @@ namespace Places::Short {
         }
     }
 
-    theorem merged_up(f: ℕ → List<Near>, n: ℕ, js: List<ℕ>):
+    theorem merged_up(f: ℕ → NearMap, n: ℕ, js: List<ℕ>):
         all_homes(λ j => ! about(f(j), n).up, js) = ! about(merge_all(f, js), n).up
     {
         match js {
@@ -578,7 +578,7 @@ namespace Places::Short {
     }
 
     theorem merged_down(
-        f: ℕ → List<Near>, n: ℕ, js: List<ℕ>,
+        f: ℕ → NearMap, n: ℕ, js: List<ℕ>,
         h: (j: ℕ) → about(f(j), n).down = false,
     ): about(merge_all(f, js), n).down = false {
         match js {
@@ -589,20 +589,20 @@ namespace Places::Short {
     }
 
     // One entry that says so is enough.
-    theorem none_both(j: ℕ, xs: List<Near>):
-        every_near(λ (e: Near) => ! (same(j, e.who) && e.says.both), xs) → about(xs, j).both = false
+    theorem none_both_entries(j: ℕ, xs: List<Rev<ℕ> × Says>):
+        xs.all(λ e => ! (same(j, e.fst.val) && e.snd.both)) → about_entries(xs, j).both = false
     {
         match xs {
             [] => λ _ => Refl(),
-            [e, ..xs] with (ih) => λ h => {
+            [(who, says), ..xs] with (ih) => λ h => {
                 let two := and_parts_(_, _, h);
                 or_false(
                     _,
                     _,
-                    match eq_dec(e.who, j) {
+                    match eq_dec(who.val, j) {
                         Inl(p) =>
-                            cong_fn(λ (s: Says) => s.both, of_same(e, j, p)).trans(along(λ (b: Bool) => (b && e.says.both) = false, same_yes(j, e.who, p), not_not(_)(two.fst))),
-                        Inr(no) => cong_fn(λ (s: Says) => s.both, of_other(e, j, not_same(_, _, no))),
+                            cong_fn(λ (s: Says) => s.both, of_same(who, says, j, p)).trans(along(λ (b: Bool) => (b && says.both) = false, same_yes(j, who.val, p), not_not(_)(two.fst))),
+                        Inr(no) => cong_fn(λ (s: Says) => s.both, of_other(who, says, j, not_same(_, _, no))),
                     },
                     ih(two.snd),
                 )
@@ -610,18 +610,26 @@ namespace Places::Short {
         }
     }
 
+    theorem none_both(j: ℕ, xs: NearMap):
+        every_near(λ k s => ! (same(j, k.val) && s.both), xs) → about(xs, j).both = false
+    {
+        none_both_entries(j, xs.entries)
+    }
+
     theorem stored_up(
-        k, j: ℕ, xs: List<Near>, n: ℕ,
+        k, j: ℕ, xs: NearMap, n: ℕ,
         own: j = n → about(xs, n).up,
     ): about(stored(k, j, xs), n).up = about(xs, n).up {
-        let first := Near::mk(j, Says::mk(Know::apart, Know::beside, true, false, false));
+        let first_s := Says::mk(Know::apart, Know::beside, true, false, false);
         cong_fn(λ (s: Says) => s.up, about_stored(k, j, xs, n)).trans(match eq_dec(j, n) {
-            Inl(p) => cong_fn(λ (s: Says) => s.up || about(xs, n).up, of_same(first, n, p)).trans(own(p).symm),
-            Inr(no) => cong_fn(λ (s: Says) => s.up || about(xs, n).up, of_other(first, n, not_same(_, _, no))),
+            Inl(p) =>
+                cong_fn(λ (s: Says) => s.up || about(xs, n).up, of_same(Rev::mk(j), first_s, n, p)).trans(own(p).symm),
+            Inr(no) =>
+                cong_fn(λ (s: Says) => s.up || about(xs, n).up, of_other(Rev::mk(j), first_s, n, not_same(_, _, no))),
         })
     }
 
-    theorem stored_down(k, j: ℕ, xs: List<Near>, n: ℕ): about(stored(k, j, xs), n).down = false {
+    theorem stored_down(k, j: ℕ, xs: NearMap, n: ℕ): about(stored(k, j, xs), n).down = false {
         cong_fn(λ (s: Says) => s.down, about_stored(k, j, xs, n)).trans(on_either(same(j, n), λ (s: Says) => (s.down || false) = false, Refl(), Refl()))
     }
 

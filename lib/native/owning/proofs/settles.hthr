@@ -9,6 +9,7 @@ import std::core::bool::{ impossible_ft, impossible_tf };
 import std::num::nat;
 import std::num::nat::{ same };
 import std::data::list::list;
+import std::data::map::sorted;
 import native::table;
 import native::owning::every;
 import native::owning::rules;
@@ -136,7 +137,7 @@ namespace Places::Short {
         { P: Source → Sort }, { t: Rows },
         W: Within(P, t),
         n: ℕ, f: Row → Rows,
-        h: (u, m: Bool) → (a: Kind) → (near: List<Near>) → (from: List<Source>) → From_all(P, from) → Within(P, f(Row::here(u, m, a, near, from))),
+        h: (u, m: Bool) → (a: Kind) → (near: NearMap) → (from: List<Source>) → From_all(P, from) → Within(P, f(Row::here(u, m, a, near, from))),
         g: (b: ℕ) → Within(P, f(Row::gone(b))),
     ): Within(P, f(row_at(t, n))) {
         let go: (r: Row) → From_all(P, from_of(r)) → Within(P, f(r)) := λ r => match r {
@@ -146,22 +147,22 @@ namespace Places::Short {
         go(row_at(t, n))(W(n))
     }
 
-    theorem within_meet(
+    theorem within_meet_entries(
         { P: Source → Sort }, { t: Rows },
         W: Within(P, t),
-        k, y: ℕ, uses: Use, new: Bool, xs: List<Near>,
-    ): Within(P, meet_each(k, t, y, uses, new, xs).rows) {
+        k, y: ℕ, uses: Use, new: Bool, xs: List<Rev<ℕ> × Says>,
+    ): Within(P, meet_entries(k, t, y, uses, new, xs).rows) {
         match xs {
             [] => W,
-            [e, ..xs] with (ih) => {
-                let u := meet_each(k, t, y, uses, new, xs);
+            [(who, says), ..xs] with (ih) => {
+                let u := meet_entries(k, t, y, uses, new, xs);
                 within_same(
                     ih,
-                    e.who,
-                    λ (r: Row) => meet_one(k, y, uses, new, u, e, r).rows,
+                    who.val,
+                    λ (r: Row) => meet_one(k, y, uses, new, u, who, says, r).rows,
                     λ v m q near from a => {
-                        let ends := hits(uses, q) && ! remains(k, y, e.who, q, e.says);
-                        on_either(ends && (leb(k, e.who) && m), λ (s: Seen) => Within(P, s.rows), within_put(ih, _, _, from_none(P)), on_either(ends || new, Within(P), within_put(ih, _, _, a), ih))
+                        let ends := hits(uses, q) && ! remains(k, y, who.val, q, says);
+                        on_either(ends && (leb(k, who.val) && m), λ (s: Seen) => Within(P, s.rows), within_put(ih, _, _, from_none(P)), on_either(ends || new, Within(P), within_put(ih, _, _, a), ih))
                     },
                     λ _ => ih,
                 )
@@ -169,10 +170,18 @@ namespace Places::Short {
         }
     }
 
+    theorem within_meet(
+        { P: Source → Sort }, { t: Rows },
+        W: Within(P, t),
+        k, y: ℕ, uses: Use, new: Bool, xs: NearMap,
+    ): Within(P, meet_each(k, t, y, uses, new, xs).rows) {
+        within_meet_entries(W, k, y, uses, new, xs.entries)
+    }
+
     theorem within_enter(
         { P: Source → Sort }, { t: Rows },
         W: Within(P, t),
-        k: ℕ, uses: Use, use_, mine: Bool, a: Kind, xs: List<Near>, from: List<Source>,
+        k: ℕ, uses: Use, use_, mine: Bool, a: Kind, xs: NearMap, from: List<Source>,
         h: From_all(P, from),
     ): Within(P, enter(k, t, uses, use_, mine, a, xs, from)) {
         within_push(within_meet(W, k, t.size, uses, true, tidy(xs)), _, h)
@@ -196,22 +205,22 @@ namespace Places::Short {
         )
     }
 
-    theorem within_tell(
+    theorem within_tell_entries(
         { P: Source → Sort }, { t: Rows },
         W: Within(P, t),
-        j: ℕ, xs: List<Near>,
-    ): Within(P, tell_each(j, t, xs)) {
+        j: ℕ, xs: List<Rev<ℕ> × Says>,
+    ): Within(P, tell_entries(j, t, xs)) {
         match xs {
             [] => W,
-            [e, ..xs] with (ih) => on_either(same(j, e.who), Within(P), ih, {
-                let u := tell_each(j, t, xs);
+            [(who, says), ..xs] with (ih) => on_either(same(j, who.val), Within(P), ih, {
+                let u := tell_entries(j, t, xs);
                 within_same(
                     ih,
-                    e.who,
+                    who.val,
                     λ (r: Row) => match r {
                         gone(_) => u,
                         here(v, m, a, near, from) =>
-                            u.put(e.who, Row::here(v, m, a, renew(j, flipped(e.says), near), from)),
+                            u.put(who.val, Row::here(v, m, a, renew(j, flipped(says), near), from)),
                     },
                     λ _ _ _ _ _ a => within_put(ih, _, _, a),
                     λ _ => ih,
@@ -220,10 +229,18 @@ namespace Places::Short {
         }
     }
 
+    theorem within_tell(
+        { P: Source → Sort }, { t: Rows },
+        W: Within(P, t),
+        j: ℕ, xs: NearMap,
+    ): Within(P, tell_each(j, t, xs)) {
+        within_tell_entries(W, j, xs.entries)
+    }
+
     theorem within_row(
         { P: Source → Sort }, { t: Rows },
         W: Within(P, t),
-        j: ℕ, use_, mine: Bool, a: Kind, xs: List<Near>, from: List<Source>,
+        j: ℕ, use_, mine: Bool, a: Kind, xs: NearMap, from: List<Source>,
         h: From_all(P, from),
     ): Within(P, set_row(t, j, use_, mine, a, xs, from)) {
         within_put(within_tell(W, j, _), _, _, h)
@@ -331,24 +348,40 @@ namespace Places::Short {
         }
     }
 
-    theorem within_dim({ P: Source → Sort }, { t: Rows }, W: Within(P, t), xs: List<Near>): Within(P, dim(t, xs)) {
+    theorem within_dim_entries(
+        { P: Source → Sort }, { t: Rows },
+        W: Within(P, t),
+        xs: List<Rev<ℕ> × Says>,
+    ): Within(P, dim_entries(t, xs)) {
         match xs {
             [] => W,
-            [e, ..xs] with (ih) =>
-                on_either(is_nothing(e.says.back), Within(P), within_same(ih, e.who, dim_row(dim(t, xs), e.who), λ _ _ _ _ _ a => within_put(ih, _, _, a), λ _ => ih), ih),
+            [(who, says), ..xs] with (ih) =>
+                on_either(is_nothing(says.back), Within(P), within_same(ih, who.val, dim_row(dim_entries(t, xs), who.val), λ _ _ _ _ _ a => within_put(ih, _, _, a), λ _ => ih), ih),
+        }
+    }
+
+    theorem within_dim({ P: Source → Sort }, { t: Rows }, W: Within(P, t), xs: NearMap): Within(P, dim(t, xs)) {
+        within_dim_entries(W, xs.entries)
+    }
+
+    theorem within_blinds_entries(
+        { P: Source → Sort }, { t: Rows },
+        W: Within(P, t),
+        xs: List<Rev<ℕ> × Says>,
+    ): Within(P, blind_entries(t, xs)) {
+        match xs {
+            [] => W,
+            [(who, says), ..xs] with (ih) =>
+                on_either(is_apart(says.back), Within(P), ih, within_same(ih, who.val, blind(blind_entries(t, xs), who.val), λ _ _ _ _ _ a => on_either(_, Within(P), within_put(ih, _, _, a), ih), λ _ => ih)),
         }
     }
 
     theorem within_blinds(
         { P: Source → Sort }, { t: Rows },
         W: Within(P, t),
-        xs: List<Near>,
+        xs: NearMap,
     ): Within(P, blind_each(t, xs)) {
-        match xs {
-            [] => W,
-            [e, ..xs] with (ih) =>
-                on_either(is_apart(e.says.back), Within(P), ih, within_same(ih, e.who, blind(blind_each(t, xs), e.who), λ _ _ _ _ _ a => on_either(_, Within(P), within_put(ih, _, _, a), ih), λ _ => ih)),
-        }
+        within_blinds_entries(W, xs.entries)
     }
 
     theorem within_ahead(
@@ -692,16 +725,19 @@ namespace Places::Short {
         }
     }
 
-    theorem allows_yes(e, g: Near, h: Allowed(e.says, g.says)): allows(e, g) {
+    theorem allows_yes(e, g: Says, h: Allowed(e, g)): allows(e, g) {
         and_true(_, _, h.to, and_true(_, _, h.back, and_true(_, _, bit_yes(_, _)(h.up), and_true(_, _, bit_yes(_, _)(h.down), bit_yes(_, _)(h.both)))))
     }
 
-    theorem says_nothing(g: Near, h: Allowed(quiet(), g.says)): nothing_in(g) {
+    theorem says_nothing(g: Says, h: Allowed(quiet(), g)): nothing_in(g) {
         and_true(_, _, apart_le(_, _, h.to, Refl()), and_true(_, _, apart_le(_, _, h.back, Refl()), cong_fn(Bool::not, or_false(_, _, not_true(_, λ q => impossible_ft(h.up(q))), or_false(_, _, not_true(_, λ q => impossible_ft(h.down(q))), not_true(_, λ q => impossible_ft(h.both(q))))))))
     }
 
-    theorem about_first(g: Near, ys: List<Near>, old: Older(g.who, ys)): about([g, ..ys], g.who) = g.says {
-        cong_fn(λ (s: Says) => either(of_name(g, g.who), s), older_quiet(g.who, ys)(old)).trans(quiet_last(_).trans(of_same(g, g.who, Refl())))
+    theorem about_first(
+        gk: Rev<ℕ>, gs: Says, ys: List<Rev<ℕ> × Says>,
+        old: Older(gk.val, ys),
+    ): about_entries([(gk, gs), ..ys], gk.val) = gs {
+        cong_fn(λ (s: Says) => either(of_name(gk, gs, gk.val), s), older_quiet(gk.val, ys)(old)).trans(quiet_last(_).trans(of_same(gk, gs, gk.val, Refl())))
     }
 
     theorem last_or_less(a, b: ℕ, h: a < Succ(b), no: a = b → Empty): a < b { by omega }
@@ -711,63 +747,67 @@ namespace Places::Short {
     theorem below_next(k, i: ℕ, h: k <= i): k < Succ(i) { by omega }
 
     // What is said of the names below `n`.
-    fn Tells(n: ℕ, xs, ys: List<Near>) → Sort { ∀ m < n, Allowed(about(xs, m), about(ys, m)) }
+    fn Tells_entries(n: ℕ, xs, ys: List<Rev<ℕ> × Says>) → Sort {
+        ∀ m < n, Allowed(about_entries(xs, m), about_entries(ys, m))
+    }
+
+    fn Tells(n: ℕ, xs, ys: NearMap) → Sort { ∀ m < n, Allowed(about(xs, m), about(ys, m)) }
 
     theorem first_yes(
-        n: ℕ, g: Near, ys: List<Near>,
-        low: g.who < n,
-        old: Older(g.who, ys),
-        rest: (xs: List<Near>) → Once(xs) → Tells(n, xs, ys) → allows_all(n, ys)(xs) = true,
-        xs: List<Near>,
-    ): Once(xs) → Tells(n, xs, [g, ..ys]) → allows_first(g, allows_all(n, ys), xs) {
+        n: ℕ, gk: Rev<ℕ>, gs: Says, ys: List<Rev<ℕ> × Says>,
+        low: gk.val < n,
+        old: Older(gk.val, ys),
+        rest: (xs: List<Rev<ℕ> × Says>) → Once(xs) → Tells_entries(n, xs, ys) → allows_all(n, ys)(xs) = true,
+        xs: List<Rev<ℕ> × Says>,
+    ): Once(xs) → Tells_entries(n, xs, [(gk, gs), ..ys]) → allows_first((gk, gs), allows_all(n, ys), xs) {
         // Nothing in the row speaks of this name.
-        let silent: (xs: List<Near>) → Once(xs) → about(xs, g.who) = quiet() → Tells(n, xs, [g, ..ys]) → Bool::select(nothing_in(g), allows_all(n, ys)(xs), false) := λ xs O q T => {
+        let silent: (xs: List<Rev<ℕ> × Says>) → Once(xs) → about_entries(xs, gk.val) = quiet() → Tells_entries(n, xs, [(gk, gs), ..ys]) → Bool::select(nothing_in(gs), allows_all(n, ys)(xs), false) := λ xs O q T => {
             let none :=
-                says_nothing(g, along(λ (s: Says) => Allowed(s, g.says), q, along(Allowed(about(xs, g.who)), about_first(g, ys, old), T(g.who, low))));
-            side_true(_, _, _, none).trans(rest(xs, O, λ m h => along(Allowed(about(xs, m)), about_silent(g, ys, m, none), T(m, h))))
+                says_nothing(gs, along(λ (s: Says) => Allowed(s, gs), q, along(Allowed(about_entries(xs, gk.val)), about_first(gk, gs, ys, old), T(gk.val, low))));
+            side_true(_, _, _, none).trans(rest(xs, O, λ m h => along(Allowed(about_entries(xs, m)), about_silent((gk, gs), ys, m, none), T(m, h))))
         };
         match xs {
             [] => λ O T => silent([], O, Refl(), T),
-            [e, ..xs] with (ih) => λ O T => side_when(
-                leb(Succ(g.who), e.who),
+            [(ek, es), ..xs] with (ih) => λ O T => side_when(
+                leb(Succ(gk.val), ek.val),
                 λ (b: Bool) => b = true,
-                λ more => ih(O.snd, λ m h => match eq_dec(e.who, m) {
+                λ more => ih(O.snd, λ m h => match eq_dec(ek.val, m) {
                     Inl(p) =>
-                        along(Allowed(about(xs, m)), older_quiet(m, [g, ..ys])((along(λ (m: ℕ) => g.who < m, p, le_of_leb(_, _, more)), older_still(g.who, m, along(λ (m: ℕ) => g.who < m, p, le_of_leb(_, _, more)), ys)(old))), allowed_quiet(_)),
+                        along(Allowed(about_entries(xs, m)), older_quiet(m, [(gk, gs), ..ys])((along(λ (m: ℕ) => gk.val < m, p, le_of_leb(_, _, more)), older_still(gk.val, m, along(λ (m: ℕ) => gk.val < m, p, le_of_leb(_, _, more)), ys)(old))), allowed_quiet(_)),
                     Inr(no) =>
-                        along(λ (s: Says) => Allowed(s, about([g, ..ys], m)), about_other(e, xs, m, no), T(m, h)),
+                        along(λ (s: Says) => Allowed(s, about_entries([(gk, gs), ..ys], m)), about_other(ek, es, xs, m, no), T(m, h)),
                 }),
                 λ less => side_when(
-                    same(e.who, g.who),
+                    same(ek.val, gk.val),
                     λ (b: Bool) => b = true,
                     λ is_ => {
                         let e_ := same_sound(_, _, is_);
-                        let one: Allowed(e.says, g.says) :=
-                            along(λ (s: Says) => Allowed(s, g.says), about_first(e, xs, O.fst), along(Allowed(about([e, ..xs], e.who)), about_first(g, ys, old), along(λ (m: ℕ) => Allowed(about([e, ..xs], m), about([g, ..ys], g.who)), e_, T(g.who, low))));
-                        side_true(_, _, _, allows_yes(e, g, one)).trans(rest(xs, O.snd, λ m h => match eq_dec(g.who, m) {
+                        let one: Allowed(es, gs) :=
+                            along(λ (s: Says) => Allowed(s, gs), about_first(ek, es, xs, O.fst), along(Allowed(about_entries([(ek, es), ..xs], ek.val)), about_first(gk, gs, ys, old), along(λ (m: ℕ) => Allowed(about_entries([(ek, es), ..xs], m), about_entries([(gk, gs), ..ys], gk.val)), e_, T(gk.val, low))));
+                        side_true(_, _, _, allows_yes(es, gs, one)).trans(rest(xs, O.snd, λ m h => match eq_dec(gk.val, m) {
                             Inl(p) =>
-                                along(Allowed(about(xs, m)), older_quiet(m, ys)(along(λ (m: ℕ) => Older(m, ys), p, old)), allowed_quiet(_)),
+                                along(Allowed(about_entries(xs, m)), older_quiet(m, ys)(along(λ (m: ℕ) => Older(m, ys), p, old)), allowed_quiet(_)),
                             Inr(no) =>
-                                along(λ (s: Says) => Allowed(s, about(ys, m)), about_other(e, xs, m, λ p => no(Eq::trans(e_, p))), along(Allowed(about([e, ..xs], m)), about_other(g, ys, m, no), T(m, h))),
+                                along(λ (s: Says) => Allowed(s, about_entries(ys, m)), about_other(ek, es, xs, m, λ p => no(Eq::trans(e_, p))), along(Allowed(about_entries([(ek, es), ..xs], m)), about_other(gk, gs, ys, m, no), T(m, h))),
                         }))
                     },
                     λ no => {
                         let below_ :=
-                            last_or_less(e.who, g.who, not_over_less(_, _, less), λ p => ne_of_same(_, _, no)(p));
-                        silent([e, ..xs], O, older_quiet(g.who, [e, ..xs])((below_, older_still(e.who, g.who, below_, xs)(O.fst))), T)
+                            last_or_less(ek.val, gk.val, not_over_less(_, _, less), λ p => ne_of_same(_, _, no)(p));
+                        silent([(ek, es), ..xs], O, older_quiet(gk.val, [(ek, es), ..xs])((below_, older_still(ek.val, gk.val, below_, xs)(O.fst))), T)
                     },
                 ),
             ),
         }
     }
 
-    theorem all_yes(n: ℕ, ys: List<Near>):
-        Once(ys) → (xs: List<Near>) → Once(xs) → Tells(n, xs, ys) → allows_all(n, ys)(xs) = true
+    theorem all_yes(n: ℕ, ys: List<Rev<ℕ> × Says>):
+        Once(ys) → (xs: List<Rev<ℕ> × Says>) → Once(xs) → Tells_entries(n, xs, ys) → allows_all(n, ys)(xs) = true
     {
         match ys {
             [] => λ _ _ _ _ => Refl(),
-            [g, ..ys] with (ih) =>
-                λ Q xs O T => side_when(leb(n, g.who), λ (b: List<Near> → Bool) => b(xs), λ over => ih(Q.snd, xs, O, λ m h => along(Allowed(about(xs, m)), about_other(g, ys, m, λ p => not_over(_, _, h, along(λ (m: ℕ) => n <= m, p, le_of_leb(_, _, over)))), T(m, h))), λ low => first_yes(n, g, ys, not_over_less(_, _, low), Q.fst, ih(Q.snd), xs)(O, T)),
+            [(gk, gs), ..ys] with (ih) =>
+                λ Q xs O T => side_when(leb(n, gk.val), λ (b: List<Rev<ℕ> × Says> → Bool) => b(xs), λ over => ih(Q.snd, xs, O, λ m h => along(Allowed(about_entries(xs, m)), about_other(gk, gs, ys, m, λ p => not_over(_, _, h, along(λ (m: ℕ) => n <= m, p, le_of_leb(_, _, over)))), T(m, h))), λ low => first_yes(n, gk, gs, ys, not_over_less(_, _, low), Q.fst, ih(Q.snd), xs)(O, T)),
         }
     }
 
@@ -795,7 +835,7 @@ namespace Places::Short {
             here(u, m, _, xs, more) => match b {
                 gone(_) => false_elim(here_(())),
                 here(v, w, _, ys, rest) =>
-                    side_true(_, _, _, bit_yes(u, v)(use_)).trans(side_true(_, _, _, and_true(_, _, bit_yes(m, w)(mine), kind(()))).trans(side_when(near, λ (b: Bool) => b = true, λ yes => side_true(_, _, _, all_from_yes(more, rest)(from(yes, ()))).trans(all_yes(n, tidy(ys))(once_tidy(ys), tidy(xs), once_tidy(xs), λ m h => along(λ (s: Says) => Allowed(s, about(tidy(ys), m)), about_tidy(xs, m), along(Allowed(about(xs, m)), about_tidy(ys, m), says(yes, (), m, h))))), λ _ => Refl()))),
+                    side_true(_, _, _, bit_yes(u, v)(use_)).trans(side_true(_, _, _, and_true(_, _, bit_yes(m, w)(mine), kind(()))).trans(side_when(near, λ (b: Bool) => b = true, λ yes => side_true(_, _, _, all_from_yes(more, rest)(from(yes, ()))).trans(all_yes(n, tidy(ys).entries)(once_tidy(ys), tidy(xs).entries, once_tidy(xs), λ m h => along(λ (s: Says) => Allowed(s, about(tidy(ys), m)), about_tidy(xs, m), along(Allowed(about(xs, m)), about_tidy(ys, m), says(yes, (), m, h))))), λ _ => Refl()))),
             },
         }
     }
@@ -1168,11 +1208,11 @@ namespace Places::Short {
     }
 
     theorem entered_too(
-        k: ℕ, t: Rows, use_, mine: Bool, of_: Kind, xs: List<Near>, from: List<Source>,
+        k: ℕ, t: Rows, use_, mine: Bool, of_: Kind, xs: NearMap, from: List<Source>,
     ): Entered_too(t, enter(k, t, Use::none, use_, mine, of_, xs, from)) {
         let u := meet_each(k, t, t.size, Use::none, true, tidy(xs));
         let M: Met(k, t, t.size, Use::none, true, tidy(xs), u) := met_each(tidy(xs))(once_tidy(xs));
-        let R := Row::here(use_, mine, of_, [Near::mk(t.size, itself()), ..u.near], from);
+        let R := Row::here(use_, mine, of_, near_cons(t.size, itself(), u.near), from);
         let v := u.rows.push(R);
         let new_: row_at(v, t.size) = R := along(λ (n: ℕ) => row_at(v, n) = R, M.size, push_new(u.rows, R));
         let old_: ∀ i < t.size, row_at(v, i) = row_at(u.rows, i) :=
@@ -1180,7 +1220,7 @@ namespace Places::Short {
         let stays: (i: ℕ) → Here(row_at(t, i)) → Here(row_at(v, i)) :=
             λ i h => along(Here, old_(i, here_below(t, i, h)), M.rows(i).stays(λ e => impossible_ft(e), h));
         let newest: Here(row_at(v, t.size)) := along(Here, new_.symm, ());
-        Entered_too::mk(stays, newest, λ i j a b h => cong_fn(λ (r: Row) => about(near_of(r), j), old_(i, a)).trans(after_old(M, i, j, along(Here, old_(i, a), h), λ p => less_ne(j, t.size, b, p))), λ j no => cong_fn(λ (r: Row) => about(near_of(r), j), new_).trans(cong_fn(λ (s: Says) => either(s, about(u.near, j)), of_other(Near::mk(t.size, itself()), j, not_same(_, _, λ p => no(along(λ (j: ℕ) => Here(row_at(v, j)), p, newest))))).trans(M.gone(j, λ h => no(stays(j, h))))))
+        Entered_too::mk(stays, newest, λ i j a b h => cong_fn(λ (r: Row) => about(near_of(r), j), old_(i, a)).trans(after_old(M, i, j, along(Here, old_(i, a), h), λ p => less_ne(j, t.size, b, p))), λ j no => cong_fn(λ (r: Row) => about(near_of(r), j), new_).trans(cong_fn(λ (s: Says) => either(s, about(u.near, j)), of_other(Rev::mk(t.size), itself(), j, not_same(_, _, λ p => no(along(λ (j: ℕ) => Here(row_at(v, j)), p, newest))))).trans(M.gone(j, λ h => no(stays(j, h))))))
     }
 
     // `v` is the table while the new names are given out, and `a` the one at the end of a way.
@@ -1196,7 +1236,7 @@ namespace Places::Short {
         { k, old: ℕ }, { a, v: Rows },
         G: Giving(k, old, a, v),
         big: k <= old,
-        use_, mine: Bool, of_: Kind, xs: List<Near>, from: List<Source>,
+        use_, mine: Bool, of_: Kind, xs: NearMap, from: List<Source>,
     ): Giving(k, old, a, enter(k, v, Use::none, use_, mine, of_, xs, from)) {
         let w := enter(k, v, Use::none, use_, mine, of_, xs, from);
         let E := entered_right(k, v, Use::none, use_, mine, of_, xs, from, G.good);
