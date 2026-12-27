@@ -107,6 +107,7 @@ if [[ $scope == full || $scope == checks || $scope == library ]]; then
   python3 scripts/test-sentinel.py
   python3 scripts/test-run-test-binaries.py
   python3 scripts/test-arm64-cases.py
+  python3 scripts/test-prefixes.py
   python3 scripts/issue-queue.test.py
   step='release build'
   cargo build --release -p heather-k1-cli --bin heather
