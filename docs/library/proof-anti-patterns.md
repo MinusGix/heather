@@ -32,8 +32,9 @@ in the same file).
 families atomically with `heather rename --prefix old_=Type:: --in <file> --to-method`.
 
 **Known hotspots (do not imitate):**
-- [lib/native/owning/fixed_code.hthr](../../lib/native/owning/fixed_code.hthr) (`fixed_*`, blocked on runtime-indexed `Fixed(count)` in [issues/read-generic-over-dependent-family.md](../../issues/read-generic-over-dependent-family.md))
-- Remaining `lib/std/data/` multi-prefix files: [list/list.hthr](../../lib/std/data/list/list.hthr) (`list_*`), [uf/cc/core.hthr](../../lib/std/data/uf/cc/core.hthr) (`cc_*`), [set/bitset.hthr](../../lib/std/data/set/bitset.hthr) (`bit_*`, `word_*`), [hash/swiss_table.hthr](../../lib/std/data/hash/swiss_table.hthr) (`swiss_*`, `slot_*`)
+- Remaining `lib/std/float/` prefixed files: [p3109/codes.hthr](../../lib/std/float/p3109/codes.hthr) (`code_`, `p3109_`), [eft.hthr](../../lib/std/float/eft.hthr) (`eft_`), [round/at.hthr](../../lib/std/float/round/at.hthr) (`round_`, `cell_`, `quot_`), [p3109/ops.hthr](../../lib/std/float/p3109/ops.hthr) (`op_`, `quot_`, `xreal_`)
+- Remaining `lib/std/data/` files: [map/nat_map.hthr](../../lib/std/data/map/nat_map.hthr) (`route_`, `nat_`), [tree/tree.hthr](../../lib/std/data/tree/tree.hthr) (`tree_`), [store/graph.hthr](../../lib/std/data/store/graph.hthr) (`bump_`), [set/finite.hthr](../../lib/std/data/set/finite.hthr) (`finite_`)
+- *(Retired in Waves 3–6: `list/list.hthr`, `uf/cc/{core,sound,apart,index,complete}.hthr`, `uf/backtrack.hthr`, `set/{bitset,sparse,tree_finite}.hthr`, `list/bounded.hthr`, `store/store.hthr`, `vec/ring_buffer.hthr`, `hash/{swiss_table,slot_map,robin_hood}.hthr`, `egraph/*`, `float/{interval,series,pade,creal_interval,arith,window,float_real}.hthr`, `tactic/{norm_num,mono,wlog,cdcl,simp,hgrind_core,...}`, `x86/Proofs/Encode/{Head,Sound}.hthr`.)*
 
 ---
 
@@ -53,13 +54,11 @@ a parallel set of free-function names (`growing_take_in`) that duplicate the rea
 
 **Do this instead:** Compile/register the method directly (`Native(Growing::take_in)`, `Native(@Pages::mark)`
 for leading implicit value parameters, `Native(Growing.word)` for class ops, `Native(block_take<Growing>)`
-for closed generics). Only when specializing a generic over a runtime-indexed type family (`Fixed(count)`)
-is a thin wrapper still needed (tracked in [issues/read-generic-over-dependent-family.md](../../issues/read-generic-over-dependent-family.md)).
-
-**Known hotspots (do not imitate):**
-- [lib/native/owning/fixed_code.hthr](../../lib/native/owning/fixed_code.hthr) and 3 dependent-family wrappers in
-  [lib/native/heap.hthr](../../lib/native/heap.hthr) (blocked on `issues/read-generic-over-dependent-family.md`;
-  `growing.hthr`, `growing_code.hthr`, and the `Pages::*` / `Fixed::new` wrappers in `heap.hthr` are retired)
+for closed generics, or `Native(λ (count: u64) => block_take<Fixed(count)>(...))` for runtime-indexed
+dependent families). For native optimizer rewrite rules, register existing generic-width theorems directly
+with `register rule BitVec::add_zero;` instead of writing forwarding `rule theorem` wrappers.
+*(All known forwarding-wrapper hotspots in `growing.hthr`, `growing_code.hthr`, `fixed_code.hthr`, `heap.hthr`,
+`routines.hthr`, `paged.hthr`, `lines.hthr`, and `in_bytes.hthr` have been retired.)*
 
 ---
 
@@ -116,13 +115,8 @@ and proofs stay long because they never abstract over the shared descriptor (`Li
 for forwarding wrappers and `ByWidth<F>` / `WidthMap<A>` / `WordMode`
 ([lib/std/data/bitvec/width.hthr](../../lib/std/data/bitvec/width.hthr),
 [widths-design.md](../native/widths-design.md)) for hardware-width-indexed tables and proofs.
-
-**Known hotspots (do not imitate):**
-- Width-specialized helpers (`8`/`16`/`32`/`64`) in
-  [lib/native/owning/packed.hthr](../../lib/native/owning/packed.hthr),
-  [lib/native/owning/item_places.hthr](../../lib/native/owning/item_places.hthr), and
-  [lib/native/machine/facts.hthr](../../lib/native/machine/facts.hthr), plus runtime-indexed `Fixed(count)` entry-point
-  wrappers in [fixed_code.hthr](../../lib/native/owning/fixed_code.hthr)
+*(All known `lib/native/` width-monomorphization hotspots in `packed.hthr`, `item_places.hthr`, `facts.hthr`,
+and `fixed_code.hthr` have been retired.)*
 
 ---
 
@@ -134,8 +128,8 @@ for forwarding wrappers and `ByWidth<F>` / `WidthMap<A>` / `WordMode`
 - Re-defining `Option::get` + `Option::get_is` locally instead of using [std::core::option_result](../../lib/std/core/option_result.hthr).
 - Re-writing `List::all` / `List::any` / `Mem` by hand (`all_plain`, `is_named`, `none_named`, `below_doors`,
   `all_bit`/`any_bit`, `Is_in`).
-- Maintaining a shadow prelude ([lib/std/data/store/support.hthr](../../lib/std/data/store/support.hthr) or
-  [lib/std/tactic/core/support.hthr](../../lib/std/tactic/core/support.hthr))
+- Maintaining a shadow prelude (such as the now-deleted `lib/std/data/store/support.hthr` or old `tactic_*`
+  wrappers in [lib/std/tactic/core/support.hthr](../../lib/std/tactic/core/support.hthr))
   with `choose`, `neg`, `both`, `tactic_len`, `tactic_map`, or local equality combinators
   (`on_side`, `mapped`, `carry`, `along`).
 
@@ -144,13 +138,18 @@ bridge lemmas between identical concepts.
 
 **Do this instead:** Check [option.hthr](../../lib/std/core/option.hthr),
 [option_result.hthr](../../lib/std/core/option_result.hthr),
+[list/core.hthr](../../lib/std/data/list/core.hthr),
 [mem.hthr](../../lib/std/data/list/mem.hthr), and `std::core` first. If a small combinator genuinely does
-not exist yet (e.g. `Option::map2`, `List::Forall2`), add it to `lib/std/` instead of defining a private one.
+not exist yet (e.g. `Option::map2`, `Option::or_none`, `List::Forall2`), add it to `lib/std/` instead of
+defining a private one.
 
 **Known hotspots (do not imitate):**
-- [lib/std/data/store/support.hthr](../../lib/std/data/store/support.hthr) (`List::{len,map,filter,find,get}` still live here instead of `std::data::list::core`)
-- [lib/std/tactic/core/support.hthr](../../lib/std/tactic/core/support.hthr) (331-line `tactic_*` shadow prelude wrapping `store/support.hthr`)
-- [lib/std/data/map/certified_lookup.hthr](../../lib/std/data/map/certified_lookup.hthr) (`lookup_option_payload`, `LookupOptionNonempty`, ...)
+- Legacy compatibility helpers (`choose`, `neg`, `both`, `either`, `cong`, `binary`, `impossible`, `force_false`)
+  that remain in [lib/std/data/list/core.hthr](../../lib/std/data/list/core.hthr) only for older callers — use
+  `if`/`match`, `Bool::*`, `¬`, and `rw(...)` in new code.
+- *(Retired in Wave 6: `lib/std/data/store/support.hthr` deleted; `lib/std/tactic/core/support.hthr` stripped to
+  11 tactic-bridge declarations; `lookup_option_payload`/`lookup_some_injective`/`lookup_none_ne_some` retired from
+  `certified_lookup.hthr`; duplicate `Option::or`/`Option::or_none` consolidated into `std::core::option_result`.)*
 
 ---
 
@@ -162,6 +161,7 @@ not exist yet (e.g. `Option::map2`, `List::Forall2`), add it to `lib/std/` inste
   [program_on_linux.hthr](../../lib/native/owning/program_on_linux.hthr)).
 - Indexing list literals by magic constants `0, 1, ..., 31` (`h.all(_, 7, Refl())`) instead of structural
   membership bundles (see `GrowingLinked` in [growing_in_program.hthr](../../lib/native/owning/growing_in_program.hthr)
+  and `FixedLinked` / `Has_in_program` in [fixed_in_program.hthr](../../lib/native/owning/fixed_in_program.hthr)
   for the refactored pattern).
 
 **Why it is a trap:** Every theorem over the struct drags in unrelated obligations, and reordering a list
@@ -194,10 +194,13 @@ and proofs unreadable.
 - Use `False` / `⊥` / `¬` instead of `Empty` and `h.trans(g)` / `h.symm` instead of `Eq::trans`.
 
 **Known hotspots (do not imitate):**
-- Explicit `J(` chains: [swiss_table.hthr](../../lib/std/data/hash/swiss_table.hthr) (43), [union_find.hthr](../../lib/std/data/uf/union_find.hthr) (26)
-- `eq_subst_l` / `eq_subst_r` chains: `lib/native/machine/{agrees,main,place,given_right}.hthr`
-- `cong` + `Eq::trans` chains: `lib/std/memory/heap/{right,blocks,whole,limit,runs}.hthr`
-- Raw `Empty` / legacy `Nil`/`Cons` / `|x|` lambdas: [list/list.hthr](../../lib/std/data/list/list.hthr), [owning/proofs/table_right.hthr](../../lib/native/owning/proofs/table_right.hthr)
+- Remaining `lib/std/tactic/bv/` and `lib/std/tactic/ground.hthr` files still carry a small number of legacy `J(`/
+  `Eq::trans`/`Empty` proofs left untouched to preserve `bv_decide` replay stability.
+- *(Retired in Wave 6: `swiss_table.hthr`, `union_find.hthr`, `list/list.hthr`, `std/memory/heap/*`,
+  `native/machine/{agrees,main,place,given_right,renamed,finds,landed}.hthr`,
+  `native/owning/proofs/{table_right,calls_right,built_in_right,call_turns_right,asks_in_order,leaving,starting,step_right}.hthr`,
+  `x86/Thread/{WideMemory,Wide,Moves,SendAll,Compare,Insn/Repeats}.hthr`, and `lib/c0/*`; `|x|` pipe lambdas and
+  `theorem ... =/:= proof;` were removed from syntax in Stage 1A.)*
 
 ---
 
@@ -232,7 +235,7 @@ actually standard data structures in disguise.
 
 | If you are writing… | Use what already exists |
 | --- | --- |
-| `is_there`, `present`, `or_none`, `got` / `got_is`, option pair matching | [std::core::option](../../lib/std/core/option.hthr) & [std::core::option_result](../../lib/std/core/option_result.hthr) (`is_some`, `unwrap_or`, `get`/`get_is`, `unwrap`/`unwrap_is`, `map2`, `zip`, `some_inj`, `none_ne_some`) |
+| `is_there`, `present`, `or`, `or_none`, `got` / `got_is`, option pair matching | [std::core::option](../../lib/std/core/option.hthr) & [std::core::option_result](../../lib/std/core/option_result.hthr) (`is_some`, `unwrap_or`, `or`, `or_none`, `get`/`get_is`, `unwrap`/`unwrap_is`, `map2`, `zip`, `some_inj`, `none_ne_some`) |
 | Computational `Refl`-reducing equality or 2-index nested `J` transport | [std::core::comp_eq](../../lib/std/core/comp_eq.hthr) (`CompEq`, `lift1`, `lift2`, `lift_list`, `transport2`, `transport2_opt`, `transport2_or`, `eq2_elim`) |
 | `Is_in`, `all_plain`, `none_named`, `all_bit` / `any_bit` | [std::data::list::mem](../../lib/std/data/list/mem.hthr) (`∈`, `Mem::left`/`right`, `List::all`, `List::any`, `all_iff`, `any_iff`, `all_ext`, `any_ext`) |
 | Two-list positional correspondence (`All_there`, `All_stepped`) | [std::data::list::forall2](../../lib/std/data/list/forall2.hthr) (`List::Forall2`, `Forall2::get`, `Forall2::of_get`) |
@@ -246,6 +249,7 @@ actually standard data structures in disguise.
 | Identity-arg native forwarding & `Given` syscall wrappers | [native::forward](../../lib/native/forward.hthr) (`Places::identity`, `Routes::identity`, `Code::forward`, `NativeCode::forward`, `NativeCode::forward_given`) |
 | Point-updated `ℕ → Option<V>` (`with_block`, `plans_after`) | `MapModel` / `override` ([std::data::vec::view](../../lib/std/data/vec/view.hthr)) |
 | Squashed in-bounds list index | [std::data::list::index](../../lib/std/data/list/index.hthr) (`Index(xs)`) |
+| Native optimizer pass composition & abstract-domain combinators | [native::optimize::pass](../../lib/native/optimize/pass.hthr) (`RoutinePass`, `ProgramPass`, `GuardedPass`), [native::optimize::property](../../lib/native/optimize/property.hthr) (`Property::unit`, `Property::pair`, `Reduction`, `Property::reduced_pair`), and `register rule <thm>;` |
 
 ---
 
