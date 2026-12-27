@@ -46,7 +46,7 @@ namespace Native {
                 0 => Refl(),
                 _ + 1 => Refl(),
             },
-            Some(m) => mapped(λ x => x * n, added_is(m, once)),
+            Some(m) => cong_fn(λ x => x * n, added_is(m, once)),
         }
     }
 

@@ -96,7 +96,7 @@ namespace Places {
     fn building(at_: Path → Adr, b: ℕ) → Path → Adr {
         λ c => match c {
             [] => at_([]),
-            [i, ..c] => on_side(eq_path(c, [0]), Adr::mk(b, i), at_([i, ..c])),
+            [i, ..c] => Bool::select(eq_path(c, [0]), Adr::mk(b, i), at_([i, ..c])),
         }
     }
 

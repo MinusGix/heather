@@ -18,7 +18,7 @@ namespace Places {
         b: Bool, P: A → Sort, { x, y: A },
         yes: b = true → P(x),
         no: b = false → P(y),
-    ): P(on_side(b, x, y)) {
+    ): P(Bool::select(b, x, y)) {
         match h: b {
             true => yes(h),
             false => no(h),
@@ -35,7 +35,7 @@ namespace Places {
     theorem eq_path_self(xs: Path): eq_path(xs, xs) {
         match xs {
             [] => Refl(),
-            [x, ..xs] with (ih) => mapped(λ (b: Bool) => b && eq_path(xs, xs), same_self(x)).trans(ih),
+            [x, ..xs] with (ih) => cong_fn(λ (b: Bool) => b && eq_path(xs, xs), same_self(x)).trans(ih),
         }
     }
 
@@ -65,7 +65,7 @@ namespace Places {
         match h: eq_path(p, q) {
             true => Compared::equal(eq_path_sound(p, q, h)),
             false =>
-                Compared::different(λ e => impossible_tf(Eq::trans(eq_path_self(p), mapped(eq_path(p), e).trans(h)))),
+                Compared::different(λ e => impossible_tf(Eq::trans(eq_path_self(p), cong_fn(eq_path(p), e).trans(h)))),
         }
     }
 
@@ -83,16 +83,16 @@ namespace Places {
         }
     }
 
-    theorem same_head({ i, j: ℕ }, { c, d: Path }, h: [i, ..c] = [j, ..d]): i = j { mapped(head_of(0), h) }
+    theorem same_head({ i, j: ℕ }, { c, d: Path }, h: [i, ..c] = [j, ..d]): i = j { cong_fn(head_of(0), h) }
 
-    theorem same_tail({ i, j: ℕ }, { c, d: Path }, h: [i, ..c] = [j, ..d]): c = d { mapped(tail_of, h) }
+    theorem same_tail({ i, j: ℕ }, { c, d: Path }, h: [i, ..c] = [j, ..d]): c = d { cong_fn(tail_of, h) }
 
     theorem too_long(a, b: ℕ, h: Succ(a + b) = b): False { by omega }
 
     theorem succ_right(a, b: ℕ): Succ(a + b) = a + Succ(b) { by omega }
 
     theorem longer(i: ℕ, rest, p: Path, h: [i, ..rest ++ p] = p): False {
-        too_long(rest.len(), p.len(), mapped(λ (n: ℕ) => Succ(n), len_append(rest, p).symm).trans(mapped(λ (xs: Path) => xs.len(), h)))
+        too_long(rest.len(), p.len(), cong_fn(λ (n: ℕ) => Succ(n), len_append(rest, p).symm).trans(cong_fn(λ (xs: Path) => xs.len(), h)))
     }
 
     theorem append_same(xs, ys, p: Path): xs ++ p = ys ++ p → xs = ys {
@@ -111,11 +111,11 @@ namespace Places {
     theorem under_self(p: Path): Under(p, p) { ⟨[], Refl()⟩ }
 
     theorem under_child(c, p: Path, i: ℕ, h: Under(c, p)): Under([i, ..c], p) {
-        ⟨[i, ..h.witness], mapped(λ (c: Path) => [i, ..c], h.proof)⟩
+        ⟨[i, ..h.witness], cong_fn(λ (c: Path) => [i, ..c], h.proof)⟩
     }
 
     theorem under_trans(a, b, c: Path, h: Under(a, b), g: Under(b, c)): Under(a, c) {
-        ⟨h.witness ++ g.witness, append_assoc(h.witness, g.witness, c).trans(mapped(h.witness.append(), g.proof).trans(h.proof))⟩
+        ⟨h.witness ++ g.witness, append_assoc(h.witness, g.witness, c).trans(cong_fn(h.witness.append(), g.proof).trans(h.proof))⟩
     }
 
     theorem below_under(c, p: Path, h: Below(c, p)): Under(c, p) { ⟨[h.witness, ..h.proof.witness], h.proof.proof⟩ }
@@ -156,7 +156,7 @@ namespace Places {
         p, c: Path, b: Bool, or_: Option<Path>,
         h: Compared(c, p, b),
         no: (c ≠ p) → Stripped(p, c, or_),
-    ): Stripped(p, c, on_side(b, Some([]), or_)) {
+    ): Stripped(p, c, Bool::select(b, Some([]), or_)) {
         match h {
             equal(e) => Stripped::within([], e.symm),
             different(n) => no(n),
@@ -170,7 +170,7 @@ namespace Places {
         h: Stripped(p, c, o),
     ): Stripped(p, [i, ..c], one_further(i, o)) {
         match h {
-            within(rest, e) => Stripped::within([i, ..rest], mapped(λ (c: Path) => [i, ..c], e)),
+            within(rest, e) => Stripped::within([i, ..rest], cong_fn(λ (c: Path) => [i, ..c], e)),
             outside(nothing) => Stripped::outside(λ h => match under_cases(i, c, p, h) {
                 Inl(e) => no(e),
                 Inr(h) => nothing(h),
@@ -225,9 +225,9 @@ namespace Places {
         }
     }
 
-    theorem same_place({ p, q: Path }, h: Cell::ref(p) = Cell::ref(q)): p = q { mapped(place_of, h) }
+    theorem same_place({ p, q: Path }, h: Cell::ref(p) = Cell::ref(q)): p = q { cong_fn(place_of, h) }
 
-    theorem same_num({ n, m: ℕ }, h: Cell::num(n) = Cell::num(m)): n = m { mapped(num_of, h) }
+    theorem same_num({ n, m: ℕ }, h: Cell::num(n) = Cell::num(m)): n = m { cong_fn(num_of, h) }
 
     priv theorem some_ne_none({ v: Cell }, some: IsSome(v), e: v = Cell::none): False { rw(e) in some; some }
 
@@ -261,7 +261,7 @@ namespace Places {
     }
 
     theorem not_nil(t: Tree, top: t([]) = Cell::none, c: Path, h: There(t, c)): c = [] → False {
-        λ e => h(mapped(t, e).trans(top))
+        λ e => h(cong_fn(t, e).trans(top))
     }
 
     // ## Facts
@@ -324,7 +324,7 @@ namespace Places {
 
     theorem below_trans(p, c, q: Path, h: Below(p, c), u: Under(c, q)): Below(p, q) {
         let ⟨i, rest, e⟩ := h;
-        ⟨i, rest ++ u.witness, mapped(λ (c: Path) => [i, ..c], append_assoc(rest, u.witness, q).trans(mapped(rest.append(), u.proof))).trans(e)⟩
+        ⟨i, rest ++ u.witness, cong_fn(λ (c: Path) => [i, ..c], append_assoc(rest, u.witness, q).trans(cong_fn(rest.append(), u.proof))).trans(e)⟩
     }
 
     theorem right_under(k: Know, p, q, c: Path, u: Under(c, q)): Fact(k, p, q) → Fact(k, p, c) {
@@ -363,7 +363,7 @@ namespace Places {
                 have two := Bool::and_true_split(_, _, g);
                 match same_or_less(j, n, h) {
                     Inl(low) => ih(two.left, j, low),
-                    Inr(e) => mapped(f, e).trans(two.right),
+                    Inr(e) => cong_fn(f, e).trans(two.right),
                 }
             },
         }
@@ -412,12 +412,12 @@ namespace Places {
 
     // ## Each operation is right
 
-    theorem side_true<B>(b: Bool, x, y: B, p: b = true): on_side(b, x, y) = x {
-        mapped(λ (b: Bool) => on_side(b, x, y), p)
+    theorem side_true<B>(b: Bool, x, y: B, p: b = true): Bool::select(b, x, y) = x {
+        cong_fn(λ (b: Bool) => Bool::select(b, x, y), p)
     }
 
-    theorem side_false<B>(b: Bool, x, y: B, p: b = false): on_side(b, x, y) = y {
-        mapped(λ (b: Bool) => on_side(b, x, y), p)
+    theorem side_false<B>(b: Bool, x, y: B, p: b = false): Bool::select(b, x, y) = y {
+        cong_fn(λ (b: Bool) => Bool::select(b, x, y), p)
     }
 
     fn New(b: Bool, New_, Old: Sort) → Sort {
@@ -491,7 +491,7 @@ namespace Places {
     }
 
     theorem longer_by_one(i: ℕ, rest, q: Path, h: rest ++ [i, ..q] = q): False {
-        too_long(rest.len(), q.len(), succ_right(rest.len(), q.len()).trans(len_append(rest, [i, ..q]).symm.trans(mapped(λ (xs: Path) => xs.len(), h))))
+        too_long(rest.len(), q.len(), succ_right(rest.len(), q.len()).trans(len_append(rest, [i, ..q]).symm.trans(cong_fn(λ (xs: Path) => xs.len(), h))))
     }
 
     // No cell of a slice lies below another one.
@@ -502,7 +502,7 @@ namespace Places {
                 let ⟨i, _, one⟩ := h;
                 let ⟨j, _, two⟩ := g;
                 let ⟨l, rest, e⟩ := b;
-                longer_by_one(a + j, rest, c, same_tail(mapped(λ (q: Path) => [l, ..rest ++ q], two).trans(e.trans(one.symm))))
+                longer_by_one(a + j, rest, c, same_tail(cong_fn(λ (q: Path) => [l, ..rest ++ q], two).trans(e.trans(one.symm))))
             },
             _ => λ h => match h {},
         }
@@ -515,7 +515,7 @@ namespace Places {
         in_row: Points(v, p) → Spot_ → Fact(row, p, q),
         in_col: Hold → Points(v, q) → Fact(col, p, q),
         as_was: Hold → Spot_ → Fact(old, p, q),
-    ): Fact(on_side(a, on_side(b, Know::beside, row), on_side(b, col, old)), p, q) {
+    ): Fact(Bool::select(a, Bool::select(b, Know::beside, row), Bool::select(b, col, old)), p, q) {
         match a {
             true => match b {
                 true => side_by_side(v, p, q, h, g),
@@ -536,7 +536,7 @@ namespace Places {
     }
 
     theorem part_long({ p, q: Path }, { a, b, n, m: ℕ }, h: Cell::part(p, a, n) = Cell::part(q, b, m)): n = m {
-        mapped(
+        cong_fn(
             λ (v: Cell) => match v {
                 part(_, _, n) => n,
                 _ => 0,
@@ -621,13 +621,13 @@ namespace Places {
                     match e: same(r, d) {
                         true => {
                             have eqf: with_reg(f, d, u, row, col, src).not_from(Name::reg(r)) = src :=
-                                mapped(λ (b: Bool) (z: Source) => on_side(b, src(z), f.not_from(Name::reg(r), z)), e);
+                                cong_fn(λ (b: Bool) (z: Source) => Bool::select(b, src(z), f.not_from(Name::reg(r), z)), e);
                             rw(eqf);
                             born(p, h)
                         },
                         false => {
                             have eqf: with_reg(f, d, u, row, col, src).not_from(Name::reg(r)) = f.not_from(Name::reg(r)) :=
-                                mapped(λ (b: Bool) (z: Source) => on_side(b, src(z), f.not_from(Name::reg(r), z)), e);
+                                cong_fn(λ (b: Bool) (z: Source) => Bool::select(b, src(z), f.not_from(Name::reg(r), z)), e);
                             rw(eqf);
                             w.born(Name::reg(r), p, h)
                         },
@@ -692,7 +692,7 @@ namespace Places {
     ):
         World(k, s0, word_facts(f, d), State::mk(set(s.regs, d, Cell::num(n)), s.tree), Machine::mk(set(m.regs, d, Word::num(n)), m.roots, m.mem), at_)
     {
-        new_reg(w, d, Cell::num(n), Word::num(n), true, _, _, λ i h => mapped(λ (n: ℕ) => Word::num(n), same_num(h)), no_part(()), λ _ => (), λ _ _ _ h _ => match h {}, λ _ _ _ _ h => match h {}, _, λ _ h => match h {}, λ _ e => some_ne_none((), e))
+        new_reg(w, d, Cell::num(n), Word::num(n), true, _, _, λ i h => cong_fn(λ (n: ℕ) => Word::num(n), same_num(h)), no_part(()), λ _ => (), λ _ _ _ h _ => match h {}, λ _ _ _ _ h => match h {}, _, λ _ h => match h {}, λ _ e => some_ne_none((), e))
     }
 
     theorem live_at(
@@ -782,7 +782,7 @@ namespace Places {
             true,
             _,
             _,
-            λ _ => (there, mapped(λ (a: Adr) => Word::adr(a), w.roots(j, there))),
+            λ _ => (there, cong_fn(λ (a: Adr) => Word::adr(a), w.roots(j, there))),
             λ y q g => match y {
                 root(i) => {
                     rw(g);
@@ -798,7 +798,7 @@ namespace Places {
             },
             λ y a h => w.known(y, Name::root(j), a, [j], h, Refl()),
             _,
-            Born::mk(Source::own(j), [j], mapped(Bool::not, same_self(j)), ((w.lies.no_more(j, there), w.still(j, there)), Refl()), under_self([j])),
+            Born::mk(Source::own(j), [j], cong_fn(Bool::not, same_self(j)), ((w.lies.no_more(j, there), w.still(j, there)), Refl()), under_self([j])),
         )
     }
 
@@ -869,7 +869,7 @@ namespace Places {
         c: Bool, a, b: Know, p, q: Path,
         h: Fact(a, p, q),
         g: Fact(b, p, q),
-    ): Fact(on_side(c, a, b), p, q) {
+    ): Fact(Bool::select(c, a, b), p, q) {
         match c {
             true => h,
             false => g,
@@ -916,9 +916,9 @@ namespace Places {
         }
     }
 
-    theorem no_and(a, b: Bool, no: a = false): (a && b) = false { mapped(λ (a: Bool) => a && b, no) }
+    theorem no_and(a, b: Bool, no: a = false): (a && b) = false { cong_fn(λ (a: Bool) => a && b, no) }
 
-    theorem side_both(b, x, y: Bool, one: x = false, two: y = false): on_side(b, x, y) = false {
+    theorem side_both(b, x, y: Bool, one: x = false, two: y = false): Bool::select(b, x, y) = false {
         match b {
             true => one,
             false => two,
@@ -940,7 +940,7 @@ namespace Places {
     }
 
     theorem adr_self(a: Adr): eq_adr(a, a) {
-        mapped(λ (b: Bool) => b && same(a.index, a.index), same_self(a.block)).trans(same_self(a.index))
+        cong_fn(λ (b: Bool) => b && same(a.index, a.index), same_self(a.block)).trans(same_self(a.index))
     }
 
     theorem not_true(b: Bool): (b ≠ true) → b = false {
@@ -959,7 +959,7 @@ namespace Places {
     theorem by_path(c, p: Path, P: Bool → Sort, yes: c = p → P(true), no: (c ≠ p) → P(false)): P(eq_path(c, p)) {
         match h: eq_path(c, p) {
             true => yes(eq_path_sound(c, p, h)),
-            false => no(λ e => impossible_tf(Eq::trans(eq_path_self(c), mapped(eq_path(c), e).trans(h)))),
+            false => no(λ e => impossible_tf(Eq::trans(eq_path_self(c), cong_fn(eq_path(c), e).trans(h)))),
         }
     }
 
@@ -972,11 +972,11 @@ namespace Places {
     }
 
     theorem put_there(t: Tree, p: Path, v: Cell, a: Plain(t(p)), c: Path, h: There(put(t, p, v), c)): There(t, c) {
-        by_path(c, p, λ b => (on_side(b, v, t(c)) = Cell::none → False) → There(t, c), λ e _ g => plain_there(_, a, Eq::trans(mapped(t, e), g)), λ _ h => h)(h)
+        by_path(c, p, λ b => (Bool::select(b, v, t(c)) = Cell::none → False) → There(t, c), λ e _ g => plain_there(_, a, Eq::trans(cong_fn(t, e), g)), λ _ h => h)(h)
     }
 
     theorem there_put(t: Tree, p: Path, v: Cell, a: Plain(v), c: Path, h: There(t, c)): There(put(t, p, v), c) {
-        by_path(c, p, λ b => on_side(b, v, t(c)) = Cell::none → False, λ _ => plain_there(v, a), λ _ => h)
+        by_path(c, p, λ b => Bool::select(b, v, t(c)) = Cell::none → False, λ _ => plain_there(v, a), λ _ => h)
     }
 
     theorem put_node(
@@ -985,7 +985,7 @@ namespace Places {
         c: Path, n: ℕ,
         h: put(t, p, v)(c) = Cell::node(n),
     ): (t(c) = Cell::node(n)) × (c ≠ p) {
-        by_path(c, p, λ b => on_side(b, v, t(c)) = Cell::node(n) → (t(c) = Cell::node(n)) × (c ≠ p), λ _ h => match plain_node(v, a, n, h) {}, λ no h => (h, no))(h)
+        by_path(c, p, λ b => Bool::select(b, v, t(c)) = Cell::node(n) → (t(c) = Cell::node(n)) × (c ≠ p), λ _ h => match plain_node(v, a, n, h) {}, λ no h => (h, no))(h)
     }
 
     theorem node_put(
@@ -994,7 +994,7 @@ namespace Places {
         c: Path, n: ℕ,
         h: t(c) = Cell::node(n),
     ): put(t, p, v)(c) = Cell::node(n) {
-        by_path(c, p, λ b => on_side(b, v, t(c)) = Cell::node(n), λ e => match plain_node(_, a, n, Eq::trans(mapped(t, e), h)) {}, λ _ => h)
+        by_path(c, p, λ b => Bool::select(b, v, t(c)) = Cell::node(n), λ e => match plain_node(_, a, n, Eq::trans(cong_fn(t, e), h)) {}, λ _ => h)
     }
 
     // Where nothing was, nothing is stored.
@@ -1004,7 +1004,7 @@ namespace Places {
         c: Path,
         h: t(c) = Cell::none,
     ): put(t, p, v)(c) = Cell::none {
-        by_path(c, p, λ b => on_side(b, v, t(c)) = Cell::none, λ e => match plain_there(_, a, Eq::trans(mapped(t, e), h)) {}, λ _ => h)
+        by_path(c, p, λ b => Bool::select(b, v, t(c)) = Cell::none, λ e => match plain_there(_, a, Eq::trans(cong_fn(t, e), h)) {}, λ _ => h)
     }
 
     theorem not_both<A, X, Y>(h: A ∨ X × Y, loose: ¬Y): A {
@@ -1039,7 +1039,7 @@ namespace Places {
             λ c n => by_path(
                 c,
                 p,
-                λ b => on_side(b, v, t(c)) = Cell::num(n) → write(m, at_(p), x).at(at_(c)) = Word::num(n),
+                λ b => Bool::select(b, v, t(c)) = Cell::num(n) → write(m, at_(p), x).at(at_(c)) = Word::num(n),
                 λ e h => { rw(e); write_here(m, at_(p), x).trans(number(n, h)) },
                 λ no h => else_(c, there_(t, c, _, h, ()), no).trans(l.number(c, n, h)),
             ),
@@ -1051,7 +1051,7 @@ namespace Places {
             λ c h => l.used(c, back(c, h)),
             λ c d h g => l.apart(c, d, back(c, h), back(d, g)),
             λ c n h d g => l.own(c, n, node_(c, n, h).fst, d, back(d, g)),
-            by_path([], p, λ b => on_side(b, v, t([])) = Cell::none, λ e => match there_p(mapped(t, e.symm).trans(l.top)) {}, λ _ => l.top),
+            by_path([], p, λ b => Bool::select(b, v, t([])) = Cell::none, λ e => match there_p(cong_fn(t, e.symm).trans(l.top)) {}, λ _ => l.top),
             λ j h => l.no_more(j, back([j], h)),
             λ i j c h => match l.up(i, j, c, back(_, h)) {
                 Inl(up) => {
@@ -1060,7 +1060,7 @@ namespace Places {
                 },
                 Inr(slice) => Inr(((slice.fst.fst, put_none(t, p, v, old, _, slice.fst.snd)), slice.snd)),
             },
-            λ c => by_path(c, p, λ b => Sits(on_side(b, v, t(c))), λ _ => sits, λ _ => l.seated(c)),
+            λ c => by_path(c, p, λ b => Sits(Bool::select(b, v, t(c))), λ _ => sits, λ _ => l.seated(c)),
             λ c n h i g => there_put(t, p, v, new, _, l.down(c, n, node_(c, n, h).fst, i, g)),
         )
     }
@@ -1088,13 +1088,13 @@ namespace Places {
         two: Under(e, [j]),
         h: Points(s.tree(c), p),
         g: Points(s.tree(e), q),
-    ): Fact(on_side(f.split(i, j), on_side(same(i, j), Know::beside, Know::apart), Know::nothing), p, q) {
+    ): Fact(Bool::select(f.split(i, j), Bool::select(same(i, j), Know::beside, Know::apart), Know::nothing), p, q) {
         match yes: f.split(i, j) {
             false => (),
             true => by_path(
                 c,
                 e,
-                λ _ => Fact(on_side(same(i, j), Know::beside, Know::apart), p, q),
+                λ _ => Fact(Bool::select(same(i, j), Know::beside, Know::apart), p, q),
                 λ here => {
                     let i_j := root_of(c, i, j, one, { rw(here); two });
                     rw(-i_j, same_self(i));
@@ -1136,18 +1136,18 @@ namespace Places {
                 rw(-is_);
                 w.stored(j, p, or_right(_, _, in_, every_one(k, λ j => not_in(f, r, j) || f.use_(Name::root(j)), may, j, low)), u)
             },
-            λ y q c h g => meet_all_one(k, λ j => on_side(not_in(f, r, j), Know::apart, f.know(Name::root(j), y)), q, c, j, low, {
+            λ y q c h g => meet_all_one(k, λ j => Bool::select(not_in(f, r, j), Know::apart, f.know(Name::root(j), y)), q, c, j, low, {
                 rw(-(side_false(_, Know::apart, f.know(Name::root(j), y), in_).symm));
                 w.known(Name::root(j), y, q, c, held(q, h), g)
             }),
             λ y a q h is_q => match y {
                 root(i) =>
-                    meet_all_one(k, λ j => on_side(not_in(f, r, j), Know::apart, on_side(f.split(i, j), on_side(same(i, j), Know::beside, Know::apart), Know::nothing)), a, q, j, low, {
+                    meet_all_one(k, λ j => Bool::select(not_in(f, r, j), Know::apart, Bool::select(f.split(i, j), Bool::select(same(i, j), Know::beside, Know::apart), Know::nothing)), a, q, j, low, {
                         rw(in_);
                         loaded_among(w, i, j, h.witness, p, a, q, h.proof.fst, u, h.proof.snd, held(q, is_q).proof.snd)
                     }),
                 reg(x) =>
-                    meet_all_one(k, λ j => on_side(not_in(f, r, j), Know::apart, through(f.know(Name::root(j), Name::reg(x)))), a, q, j, low, {
+                    meet_all_one(k, λ j => Bool::select(not_in(f, r, j), Know::apart, through(f.know(Name::root(j), Name::reg(x)))), a, q, j, low, {
                         rw(-(side_false(_, Know::apart, through(f.know(Name::root(j), Name::reg(x))), in_).symm));
                         through_flip(_, q, a, w.known(Name::root(j), Name::reg(x), q, a, held(q, is_q), h))
                     }),
@@ -1233,7 +1233,7 @@ namespace Places {
             λ j c h u => by_path(
                 c,
                 p,
-                λ b => Leads(put(s.tree, p, v), at_, on_side(b, v, s.tree(c)), write(m.mem, at_(p), x).at(at_(c))),
+                λ b => Leads(put(s.tree, p, v), at_, Bool::select(b, v, s.tree(c)), write(m.mem, at_(p), x).at(at_(c))),
                 λ e => later(_, _, { rw(e, write_here(m.mem, at_(p), x)); stored(j, h, { rw(-e); u }) }),
                 λ no => leads_if(_, at_, _, _, λ there => later(_, _, {
                     rw(write_else(m.mem, at_(p), x, at_(c), λ e => no(not_both(w.lies.apart(c, p, there, plain_there(_, old), e), loose))));
@@ -1251,7 +1251,7 @@ namespace Places {
                         by_path(
                             h.witness,
                             p,
-                            λ y => Points(on_side(y, v, s.tree(h.witness)), q) → Fact(g.know(Name::root(j), b), q, c),
+                            λ y => Points(Bool::select(y, v, s.tree(h.witness)), q) → Fact(g.know(Name::root(j), b), q, c),
                             λ i is_ => known(
                                 j,
                                 b,
@@ -1272,7 +1272,7 @@ namespace Places {
                     by_path(
                         h.witness,
                         p,
-                        λ y => Points(on_side(y, v, s.tree(h.witness)), q) → Born(k, s0.state, g.not_from(Name::root(j)), q),
+                        λ y => Points(Bool::select(y, v, s.tree(h.witness)), q) → Born(k, s0.state, g.not_from(Name::root(j)), q),
                         λ i is_ => new_from(
                             j,
                             q,
@@ -1355,7 +1355,7 @@ namespace Places {
         b: Bool, old: Know, p, q: Path,
         told_: b = true → Apart(p, q),
         h: Fact(old, p, q),
-    ): Fact(on_side(b, Know::apart, old), p, q) {
+    ): Fact(Bool::select(b, Know::apart, old), p, q) {
         match b {
             true => told_(Refl()),
             false => h,
@@ -1365,12 +1365,12 @@ namespace Places {
     theorem name_eq(x, y: Name): same_name(x, y) → x = y {
         match x {
             reg(r) => match y {
-                reg(q) => λ h => mapped(λ (r: ℕ) => Name::reg(r), same_eq(q, r, h)),
+                reg(q) => λ h => cong_fn(λ (r: ℕ) => Name::reg(r), same_eq(q, r, h)),
                 root(_) => λ h => impossible_ft(h),
             },
             root(i) => match y {
                 reg(_) => λ h => impossible_ft(h),
-                root(j) => λ h => mapped(λ (j: ℕ) => Name::root(j), same_eq(i, j, h)),
+                root(j) => λ h => cong_fn(λ (j: ℕ) => Name::root(j), same_eq(i, j, h)),
             },
         }
     }
@@ -1453,7 +1453,7 @@ namespace Places {
     {
         match far {
             [] =>
-                new_reg(w, d, Cell::num(n), x, u, row, col, λ _ h => is_.trans(mapped(λ (n: ℕ) => Word::num(n), same_num(h))), no_part(()), λ _ => (), λ _ _ _ h _ => match h {}, λ _ _ _ _ h => match h {}, src, λ _ h => match h {}, λ _ e => some_ne_none((), e)),
+                new_reg(w, d, Cell::num(n), x, u, row, col, λ _ h => is_.trans(cong_fn(λ (n: ℕ) => Word::num(n), same_num(h))), no_part(()), λ _ => (), λ _ _ _ h _ => match h {}, λ _ _ _ _ h => match h {}, src, λ _ h => match h {}, λ _ e => some_ne_none((), e)),
             [y, .._] with (ih) =>
                 known_right(ih, d, y, λ p _ h _ => match no_points(n, side_true(_, _, _, same_self(d)), p, h) {}),
         }
@@ -1496,8 +1496,8 @@ namespace Places {
             [j, ..c] => match l.up(i, j, c, h) {
                 Inl(up) => Inl(up),
                 Inr(slice) => {
-                    let e := mapped(λ (c: Path) => [j, ..c], slice.fst.fst);
-                    Inr(⟨j, ((e, slice.snd), mapped(t, e).trans(slice.fst.snd))⟩)
+                    let e := cong_fn(λ (c: Path) => [j, ..c], slice.fst.fst);
+                    Inr(⟨j, ((e, slice.snd), cong_fn(t, e).trans(slice.fst.snd))⟩)
                 },
             },
         }
@@ -1517,12 +1517,12 @@ namespace Places {
             [j, ..rest] with (ih) => λ there => match lies_in(l, j, rest ++ [i], λ no => one_some(i, append_nil_parts(rest, [i], no).snd), there) {
                 Inl(up) => {
                     let ⟨n, node, _⟩ := up;
-                    match plain_node(_, plain, n, Eq::trans(mapped(t, ih(there_(t, _, _, node, ()))), node)) {}
+                    match plain_node(_, plain, n, Eq::trans(cong_fn(t, ih(there_(t, _, _, node, ()))), node)) {}
                 },
                 Inr(slice) => {
                     let ⟨x, is_, none_⟩ := slice;
                     let e := single(i, x, ⟨rest, is_.fst⟩);
-                    match plain_there(_, plain, Eq::trans(mapped(λ (i: ℕ) => t([i]), e), mapped(t, is_.fst.symm).trans(none_))) {}
+                    match plain_there(_, plain, Eq::trans(cong_fn(λ (i: ℕ) => t([i]), e), cong_fn(t, is_.fst.symm).trans(none_))) {}
                 },
             },
         };
@@ -1604,7 +1604,7 @@ namespace Places {
             },
             λ j b c d u e g => {
                 let fact := w.known(Name::reg(x), b, c, d, in_x(c, e), g);
-                on_either(is_all_of(k, f, r, j), f.know(Name::reg(x), b), on_side(not_in(f, r, j), f.know(Name::root(j), b), meet(f.know(Name::root(j), b), f.know(Name::reg(x), b))), c, d, fact, {
+                on_either(is_all_of(k, f, r, j), f.know(Name::reg(x), b), Bool::select(not_in(f, r, j), f.know(Name::root(j), b), meet(f.know(Name::root(j), b), f.know(Name::reg(x), b))), c, d, fact, {
                     rw(-(side_false(_, _, _, is_in(w, r, p, points(at_r), j, u)).symm));
                     meet_right(_, _, c, d, fact)
                 })
@@ -1615,8 +1615,8 @@ namespace Places {
                 by_path(
                     c,
                     p,
-                    λ y => Points(on_side(y, v, s.tree(c)), a) → Points(put(s.tree, p, v)(e), b) → Apart(a, b),
-                    λ here h => by_path(e, p, λ y => Points(on_side(y, v, s.tree(e)), b) → Apart(a, b), λ too _ => match no(Eq::trans(here, too)) {}, λ else_ g => apart_flip(new_old(
+                    λ y => Points(Bool::select(y, v, s.tree(c)), a) → Points(put(s.tree, p, v)(e), b) → Apart(a, b),
+                    λ here h => by_path(e, p, λ y => Points(Bool::select(y, v, s.tree(e)), b) → Apart(a, b), λ too _ => match no(Eq::trans(here, too)) {}, λ else_ g => apart_flip(new_old(
                         i,
                         j,
                         e,
@@ -1632,7 +1632,7 @@ namespace Places {
                     λ else_ h => by_path(
                         e,
                         p,
-                        λ y => Points(on_side(y, v, s.tree(e)), b) → Apart(a, b),
+                        λ y => Points(Bool::select(y, v, s.tree(e)), b) → Apart(a, b),
                         λ here g => new_old(
                             j,
                             i,
@@ -1668,7 +1668,7 @@ namespace Places {
     }
 
     theorem num_stays(t: Tree, p: Path, n: ℕ, c, q: Path, h: Points(put(t, p, Cell::num(n))(c), q)): Points(t(c), q) {
-        by_path(c, p, λ y => Points(on_side(y, Cell::num(n), t(c)), q) → Points(t(c), q), λ _ h => match h {}, λ _ h => h)(h)
+        by_path(c, p, λ y => Points(Bool::select(y, Cell::num(n), t(c)), q) → Points(t(c), q), λ _ h => match h {}, λ _ h => h)(h)
     }
 
     // The place that is written lies in no owner that is only for reading.
@@ -1720,8 +1720,8 @@ namespace Places {
                 let live := live_at(w, r, p, may, is_);
                 let l := w.lies;
                 let x := at_([0, ..p]);
-                let index := mapped(λ (a: Adr) => a.index, l.row(p, last, node, 0));
-                Cells_at::mk(x, ⟨at_(p), (live.snd, l.points(p, last, node))⟩, λ i low => (l.down(p, last, node, i, in_node(i, last, low)), Eq::trans(l.row(p, last, node, i), mapped(λ (n: ℕ) => Adr::mk(x.block, n + i), index))), λ i _ => ⟨p, (points(is_), under_child(p, p, i, under_self(p)))⟩)
+                let index := cong_fn(λ (a: Adr) => a.index, l.row(p, last, node, 0));
+                Cells_at::mk(x, ⟨at_(p), (live.snd, l.points(p, last, node))⟩, λ i low => (l.down(p, last, node, i, in_node(i, last, low)), Eq::trans(l.row(p, last, node, i), cong_fn(λ (n: ℕ) => Adr::mk(x.block, n + i), index))), λ i _ => ⟨p, (points(is_), under_child(p, p, i, under_self(p)))⟩)
             },
             part(q, a, n) => {
                 have lv := w.live(r, may);
@@ -1744,7 +1744,7 @@ namespace Places {
         some: 0 < len,
     ): q ≠ [] {
         match of generalizing (is_, some) {
-            node(p, last, node) => λ e => some_ne_none((), node.symm.trans(mapped(s.tree, e).trans(w.lies.top))),
+            node(p, last, node) => λ e => some_ne_none((), node.symm.trans(cong_fn(s.tree, e).trans(w.lies.top))),
             part(q, a, n) => w.sits(r, q, a, n, is_, some),
         }
     }
@@ -1774,7 +1774,7 @@ namespace Places {
                     (),
                     no_part(()),
                     λ _ h => { rw(-h); c.under(n, low) },
-                    λ _ => (here.fst, mapped(λ (a: Adr) => Word::adr(a), here.snd)),
+                    λ _ => (here.fst, cong_fn(λ (a: Adr) => Word::adr(a), here.snd)),
                 )
             },
             Some(_) => below_right(
@@ -1792,7 +1792,7 @@ namespace Places {
                         { rw(-part_long(e).symm); some },
                         fits,
                     ),
-                    mapped(place_of, e).trans(none_),
+                    cong_fn(place_of, e).trans(none_),
                 ),
                 λ _ h => {
                     let ⟨i, low, e⟩ := h;
@@ -1801,10 +1801,10 @@ namespace Places {
                 },
                 λ _ => ⟨_, (Refl(), λ i low => {
                     let here := c.lie(n + i, in_sum(i, n, l, len, low, fits));
-                    let e := mapped(λ (i: ℕ) => [i, ..q], sum_again(a, n, i));
+                    let e := cong_fn(λ (i: ℕ) => [i, ..q], sum_again(a, n, i));
                     (
                         { rw(-sum_again(a, n, i)); here.fst },
-                        Eq::trans(mapped(at_, e), here.snd.trans(mapped(λ (i: ℕ) => Adr::mk(c.x.block, i), sum_again(c.x.index, n, i)))),
+                        Eq::trans(cong_fn(at_, e), here.snd.trans(cong_fn(λ (i: ℕ) => Adr::mk(c.x.block, i), sum_again(c.x.index, n, i)))),
                     )
                 })⟩,
             ),
@@ -1906,7 +1906,7 @@ namespace Places {
             load_none(d, r, p, s, at_r, is_, far) =>
                 Went::mk(_, at_, Acts::load_ref(d, r, at_(p), m, live_at(w, r, p, may.fst, at_r).snd, far), none_right(w, d, 0, m.mem.at(at_(p)), w.lies.number(p, 0, is_), _, _, _, _, far), kept_regs(s0.fixed, firm, s, m, at_, _, _)),
             store_word(r, x, n, p, s, at_r, is_, over) =>
-                Went::mk(_, at_, Acts::store_word(r, x, at_(p), m, live_at(w, r, p, may.fst, at_r).snd), store_right(w, f, p, Cell::num(n), m.regs(x), over, (), no_part(()), λ i h => w.words(x, n, is_).trans(mapped(λ (n: ℕ) => Word::num(n), same_num(h))), λ _ _ h => h, λ _ _ _ _ _ h => h, λ _ _ _ => (), λ _ _ _ _ _ h => match h {}, λ i j c e a b ok no one two h g => w.split(i, j, c, e, a, b, ok, no, one, two, num_stays(s.tree, p, n, c, a, h), num_stays(s.tree, p, n, e, b, g)), λ _ _ _ b => b, λ _ _ _ h => match h {}, loose_at(w, r, p, at_r, plain_there(_, over), writes)), store_kept(s0.fixed, firm, s, m, at_, w.lies, p, Cell::num(n), m.regs(x), over, (), loose_at(w, r, p, at_r, plain_there(_, over), writes))),
+                Went::mk(_, at_, Acts::store_word(r, x, at_(p), m, live_at(w, r, p, may.fst, at_r).snd), store_right(w, f, p, Cell::num(n), m.regs(x), over, (), no_part(()), λ i h => w.words(x, n, is_).trans(cong_fn(λ (n: ℕ) => Word::num(n), same_num(h))), λ _ _ h => h, λ _ _ _ _ _ h => h, λ _ _ _ => (), λ _ _ _ _ _ h => match h {}, λ i j c e a b ok no one two h g => w.split(i, j, c, e, a, b, ok, no, one, two, num_stays(s.tree, p, n, c, a, h), num_stays(s.tree, p, n, e, b, g)), λ _ _ _ b => b, λ _ _ _ h => match h {}, loose_at(w, r, p, at_r, plain_there(_, over), writes)), store_kept(s0.fixed, firm, s, m, at_, w.lies, p, Cell::num(n), m.regs(x), over, (), loose_at(w, r, p, at_r, plain_there(_, over), writes))),
             store_ref(r, x, p, v, s, at_r, is_, place, over) =>
                 Went::mk(_, at_, Acts::store_ref(r, x, at_(p), m, live_at(w, r, p, may.fst, at_r).snd), store_ref_right(w, r, x, p, v, at_r, is_, over, place_plain(v, place), loose_at(w, r, p, at_r, plain_there(_, over), writes)), store_kept(s0.fixed, firm, s, m, at_, w.lies, p, v, m.regs(x), over, place_plain(v, place), loose_at(w, r, p, at_r, plain_there(_, over), writes))),
             store_none(r, x, p, s, at_r, is_, over) =>
@@ -1921,7 +1921,7 @@ namespace Places {
     theorem up_is(k, r: ℕ): up(k, r) = r + k {
         match k {
             0 => none_added(r),
-            k + 1 with (ih) => mapped(λ (n: ℕ) => Succ(n), ih).trans(succ_right(r, k)),
+            k + 1 with (ih) => cong_fn(λ (n: ℕ) => Succ(n), ih).trans(succ_right(r, k)),
         }
     }
 
@@ -1942,11 +1942,11 @@ namespace Places {
                 let e: up(k, r) = i := Option::some_inj(_, _, h);
                 {
                     rw(-e);
-                    side_false(_, _, _, leb_false(Succ(up(k, r)), k, last_over(r, k))).trans(mapped(λ (r: ℕ) => Name::reg(r), down_up(r, k)))
+                    side_false(_, _, _, leb_false(Succ(up(k, r)), k, last_over(r, k))).trans(cong_fn(λ (r: ℕ) => Name::reg(r), down_up(r, k)))
                 }
             },
             root(j) => {
-                let go: (b: Bool) → leb(Succ(j), k) = b → on_side(b, Some(j), None) = Some(i) → name(k, i) = Name::root(j) := λ b => match b {
+                let go: (b: Bool) → leb(Succ(j), k) = b → Bool::select(b, Some(j), None) = Some(i) → name(k, i) = Name::root(j) := λ b => match b {
                     true =>
                         λ t h => { rw(-(Option::some_inj(_, _, h))); side_true(_, _, _, t) },
                     false => λ _ h => Option::none_ne_some(i, h, _),
@@ -1957,7 +1957,7 @@ namespace Places {
     }
 
     theorem source_name(k, i: ℕ, x: Name, h: number(k, x) = Some(i)): source(k, up(k, i)) = Source::name(x) {
-        side_false(_, _, _, leb_false(Succ(up(k, i)), k, last_over(i, k))).trans(mapped(λ (x: Name) => Source::name(x), mapped(name(k), down_up(i, k)).trans(name_number(k, x, i, h))))
+        side_false(_, _, _, leb_false(Succ(up(k, i)), k, last_over(i, k))).trans(cong_fn(λ (x: Name) => Source::name(x), cong_fn(name(k), down_up(i, k)).trans(name_number(k, x, i, h))))
     }
 
     theorem source_own(k, j: ℕ, h: j < k): source(k, j) = Source::own(j) { side_true(_, _, _, leb_true(Succ(j), k, h)) }
@@ -1981,7 +1981,7 @@ namespace Places {
         match rest {
             [] => Refl(),
             [i, ..rest] with (ih) =>
-                outer_step(ps, i, rest ++ c, append_some(rest, c, no)).trans(mapped(λ (c: Path) => [i, ..c], ih)),
+                outer_step(ps, i, rest ++ c, append_some(rest, c, no)).trans(cong_fn(λ (c: Path) => [i, ..c], ih)),
         }
     }
 
@@ -1994,11 +1994,11 @@ namespace Places {
     }
 
     theorem outer_at(ps: ℕ → Cell, { n: ℕ }, { c: Path }, h: In(n, c)): outer(ps)(c) = h.rest ++ place_of(ps(h.j)) {
-        Eq::trans(mapped(outer(ps), h.is_), outer_in(ps, h.rest, h.j))
+        Eq::trans(cong_fn(outer(ps), h.is_), outer_in(ps, h.rest, h.j))
     }
 
     theorem in_child({ n: ℕ }, c: Path, i: ℕ, h: In(n, c)): In(n, [i, ..c]) {
-        In::mk(h.j, [i, ..h.rest], h.low, mapped(λ (c: Path) => [i, ..c], h.is_))
+        In::mk(h.j, [i, ..h.rest], h.low, cong_fn(λ (c: Path) => [i, ..c], h.is_))
     }
 
     theorem in_one(n, j: ℕ, low: j < n): In(n, [j]) { In::mk(j, [], low, Refl()) }
@@ -2011,7 +2011,7 @@ namespace Places {
 
     theorem same_root({ fixed: ℕ → Bool }, { n: ℕ }, { c: Path }, h: In(n, c), g: Fixed(fixed, c)): fixed(h.j) {
         let ⟨j, yes, u⟩ := g;
-        mapped(fixed, root_of(c, h.j, j, under_in(h), u)).trans(yes)
+        cong_fn(fixed, root_of(c, h.j, j, under_in(h), u)).trans(yes)
     }
 
     theorem not_fixed(
@@ -2033,7 +2033,7 @@ namespace Places {
         In::mk(h.j, h.rest, h.low, h.is_)
     }
 
-    theorem or_left(a, b: Bool, h: a = true): (a || b) = true { mapped(λ (a: Bool) => a || b, h) }
+    theorem or_left(a, b: Bool, h: a = true): (a || b) = true { cong_fn(λ (a: Bool) => a || b, h) }
 
     // With a place, all that lies below it was lent.
     theorem lent_child(ps: ℕ → Cell, i: ℕ, c: Path): was_lent(ps)(c) = true → was_lent(ps)([i, ..c]) = true {
@@ -2047,7 +2047,7 @@ namespace Places {
     }
 
     fn ours_child({ n: ℕ }, { ps: ℕ → Cell }, c: Path, i: ℕ, h: Ours(n, ps, c)) → Ours(n, ps, [i, ..c]) {
-        Ours::mk(h.j, [i, ..h.rest], h.low, mapped(λ (c: Path) => [i, ..c], h.is_), lent_child(ps, i, c, h.lent))
+        Ours::mk(h.j, [i, ..h.rest], h.low, cong_fn(λ (c: Path) => [i, ..c], h.is_), lent_child(ps, i, c, h.lent))
     }
 
     theorem lent_over(ps: ℕ → Cell, rest, c: Path, h: was_lent(ps)(c) = true): was_lent(ps)(rest ++ c) = true {
@@ -2058,7 +2058,7 @@ namespace Places {
     }
 
     fn ours_over({ n: ℕ }, { ps: ℕ → Cell }, rest, c: Path, h: Ours(n, ps, c)) → Ours(n, ps, rest ++ c) {
-        Ours::mk(h.j, rest ++ h.rest, h.low, append_assoc(rest, h.rest, [h.j]).trans(mapped(rest.append(), h.is_)), lent_over(ps, rest, c, h.lent))
+        Ours::mk(h.j, rest ++ h.rest, h.low, append_assoc(rest, h.rest, [h.j]).trans(cong_fn(rest.append(), h.is_)), lent_over(ps, rest, c, h.lent))
     }
 
     theorem ours_root({ n: ℕ }, { ps: ℕ → Cell }, { c: Path }, h: Ours(n, ps, c), j: ℕ, u: Under(c, [j])): h.j = j {
@@ -2113,7 +2113,7 @@ namespace Places {
         { fixed: ℕ → Bool }, { n: ℕ }, { ps: ℕ → Cell }, { c: Path }, h: Ours(n, ps, c),
         g: Fixed(fixed, c),
     ): fixed(h.j) {
-        mapped(fixed, ours_root(h, g.witness, g.proof.snd)).trans(g.proof.fst)
+        cong_fn(fixed, ours_root(h, g.witness, g.proof.snd)).trans(g.proof.fst)
     }
 
     theorem not_fixed_in(
@@ -2159,7 +2159,7 @@ namespace Places {
         match one {
             Inl(i) => {
                 let two := outer_ours(ps, h).symm.trans(e.trans(outer_ours(ps, g)));
-                Eq::trans(h.is_, mapped(λ (r: Path) => r ++ [h.j], append_same(h.rest, g.rest, place_of(ps(h.j)), Eq::trans(two, mapped(λ (j: ℕ) => g.rest ++ place_of(ps(j)), i)))).trans(mapped(λ (j: ℕ) => g.rest ++ [j], i)).trans(g.is_))
+                Eq::trans(h.is_, cong_fn(λ (r: Path) => r ++ [h.j], append_same(h.rest, g.rest, place_of(ps(h.j)), Eq::trans(two, cong_fn(λ (j: ℕ) => g.rest ++ place_of(ps(j)), i)))).trans(cong_fn(λ (j: ℕ) => g.rest ++ [j], i)).trans(g.is_))
             },
             Inr(apart) =>
                 match apart(c, d, h, g, under_ours(h), under_ours(g)).left({ rw(-e); under_self(_) }) {},
@@ -2216,7 +2216,7 @@ namespace Places {
             elsewhere(nowhere) => Inner::elsewhere(λ c h e => match same_or_less(h.j, n, h.low) {
                 Inl(low) => nowhere(c, Ours::mk(h.j, h.rest, low, h.is_, h.lent), e),
                 Inr(last) =>
-                    no(h.rest, Eq::trans(mapped(λ (j: ℕ) => h.rest ++ place_of(ps(j)), last), outer_ours(ps, h).symm.trans(e)), {
+                    no(h.rest, Eq::trans(cong_fn(λ (j: ℕ) => h.rest ++ place_of(ps(j)), last), outer_ours(ps, h).symm.trans(e)), {
                         have lt := h.lent;
                         rw(-h.is_, last) in lt;
                         lt
@@ -2232,16 +2232,16 @@ namespace Places {
         ih: Inner(n, ps, q, r),
     ): Inner(Succ(n), ps, q, match o {
         None => r,
-        Some(rest) => on_side(was_lent(ps)(rest ++ [n]), Some(rest ++ [n]), r),
+        Some(rest) => Bool::select(was_lent(ps)(rest ++ [n]), Some(rest ++ [n]), r),
     }) {
         match h {
             within(rest, e) => {
-                let go: (b: Bool) → was_lent(ps)(rest ++ [n]) = b → Inner(Succ(n), ps, q, on_side(b, Some(rest ++ [n]), r)) := λ b => match b {
+                let go: (b: Bool) → was_lent(ps)(rest ++ [n]) = b → Inner(Succ(n), ps, q, Bool::select(b, Some(rest ++ [n]), r)) := λ b => match b {
                     true =>
                         λ yes => Inner::lent(_, Ours::mk(n, rest, last_low(n), Refl(), yes), outer_in(ps, rest, n).trans(e)),
                     false => λ no => inner_before(n, ps, q, r, ih, λ rest2 e2 yes => {
                         let same_ := append_same(rest2, rest, place_of(ps(n)), e2.trans(e.symm));
-                        impossible_tf(Eq::trans(yes, mapped(λ (rest: Path) => was_lent(ps)(rest ++ [n]), same_).trans(no)))
+                        impossible_tf(Eq::trans(yes, cong_fn(λ (rest: Path) => was_lent(ps)(rest ++ [n]), same_).trans(no)))
                     }),
                 };
                 go(_, Refl())
@@ -2260,11 +2260,11 @@ namespace Places {
     // Facts say the same on both sides.
     theorem below_outer(ps: ℕ → Cell, c, d: Path, no: d ≠ [], h: Below(c, d)): Below(outer(ps)(c), outer(ps)(d)) {
         let ⟨i, rest, e⟩ := h;
-        ⟨i, rest, Eq::trans(outer_over(ps, [i, ..rest], d, no), mapped(outer(ps), e))⟩
+        ⟨i, rest, Eq::trans(outer_over(ps, [i, ..rest], d, no), cong_fn(outer(ps), e))⟩
     }
 
     theorem under_outer(ps: ℕ → Cell, c, d: Path, no: d ≠ [], h: Under(c, d)): Under(outer(ps)(c), outer(ps)(d)) {
-        ⟨h.witness, Eq::trans(outer_over(ps, h.witness, d, no), mapped(outer(ps), h.proof))⟩
+        ⟨h.witness, Eq::trans(outer_over(ps, h.witness, d, no), cong_fn(outer(ps), h.proof))⟩
     }
 
     theorem outer_back(
@@ -2362,7 +2362,7 @@ namespace Places {
         { n: ℕ }, ps: ℕ → Cell, t: Tree, { c: Path },
         h: Ours(n, ps, c),
     ): inside(n, ps, t)(c) = into(n, ps, t(outer(ps)(c))) {
-        let go: (b: Bool) → Is_ours(n, ps, c, b) → on_side(b, into(n, ps, t(outer(ps)(c))), Cell::none) = into(n, ps, t(outer(ps)(c))) := λ _ i => match i {
+        let go: (b: Bool) → Is_ours(n, ps, c, b) → Bool::select(b, into(n, ps, t(outer(ps)(c))), Cell::none) = into(n, ps, t(outer(ps)(c))) := λ _ i => match i {
             yes(_) => Refl(),
             no(not_) => match not_(h) {},
         };
@@ -2370,7 +2370,7 @@ namespace Places {
     }
 
     theorem inside_out(n: ℕ, ps: ℕ → Cell, t: Tree, c: Path, no: ¬Ours(n, ps, c)): inside(n, ps, t)(c) = Cell::none {
-        let go: (b: Bool) → Is_ours(n, ps, c, b) → on_side(b, into(n, ps, t(outer(ps)(c))), Cell::none) = Cell::none := λ _ i => match i {
+        let go: (b: Bool) → Is_ours(n, ps, c, b) → Bool::select(b, into(n, ps, t(outer(ps)(c))), Cell::none) = Cell::none := λ _ i => match i {
             yes(in_) => match no(in_) {},
             no(_) => Refl(),
         };
@@ -2378,7 +2378,7 @@ namespace Places {
     }
 
     theorem inside_there({ n: ℕ }, ps: ℕ → Cell, t: Tree, c: Path, h: There(inside(n, ps, t), c)): Ours(n, ps, c) {
-        let go: (b: Bool) → Is_ours(n, ps, c, b) → (on_side(b, into(n, ps, t(outer(ps)(c))), Cell::none) = Cell::none → False) → Ours(n, ps, c) := λ _ i => match i {
+        let go: (b: Bool) → Is_ours(n, ps, c, b) → (Bool::select(b, into(n, ps, t(outer(ps)(c))), Cell::none) = Cell::none → False) → Ours(n, ps, c) := λ _ i => match i {
             yes(in_) => λ _ => in_,
             no(_) => λ h => match h(Refl()) {},
         };
@@ -2396,7 +2396,7 @@ namespace Places {
                 let h := Option::some_inj(_, _, h);
                 (
                     { rw(-h); in_ },
-                    Eq::trans(mapped(outer(ps), h), e),
+                    Eq::trans(cong_fn(outer(ps), h), e),
                 )
             },
             elsewhere(_) => λ h => Option::none_ne_some(c, h, _),
@@ -2424,7 +2424,7 @@ namespace Places {
         is_: v = Cell::part(c, a, m),
         cells: (i: ℕ) → i < m → Ours(n, ps, [a + i, ..c]) × (outer(ps)([a + i, ..c]) = [a + i, ..q]),
         seated: 0 < m → c ≠ [],
-        back: on_side(same(m, 0), c, outer(ps)(c)) = q,
+        back: Bool::select(same(m, 0), c, outer(ps)(c)) = q,
     }
 
     theorem is_part_(v: Cell, q: Path, a, m: ℕ):
@@ -2434,7 +2434,7 @@ namespace Places {
             part(p, b, l) => λ h => {
                 let ⟨one, two⟩ := Bool::and_true_split(_, _, h);
                 let ⟨two, three⟩ := Bool::and_true_split(_, _, two);
-                ⟨b, ⟨l, (mapped(λ (p: Path) => Cell::part(p, b, l), eq_path_sound(p, q, one)), (std::num::nat::le_of_leb(_, _, two), std::num::nat::le_of_leb(_, _, three)))⟩⟩
+                ⟨b, ⟨l, (cong_fn(λ (p: Path) => Cell::part(p, b, l), eq_path_sound(p, q, one)), (std::num::nat::le_of_leb(_, _, two), std::num::nat::le_of_leb(_, _, three)))⟩⟩
             },
             _ => λ h => impossible_ft(h),
         }
@@ -2457,7 +2457,7 @@ namespace Places {
         h: is_part(ps(j), q, a, m),
     ): Part_in(n, ps, q, a, m, Cell::part([j], a, m)) {
         let ⟨b, l, is_, from_, to⟩ := is_part_(_, q, a, m, h);
-        let spot: place_of(ps(j)) = q := mapped(place_of, is_);
+        let spot: place_of(ps(j)) = q := cong_fn(place_of, is_);
         Part_in::mk(
             [j],
             Refl(),
@@ -2466,7 +2466,7 @@ namespace Places {
                     rw(is_);
                     in_window(a, m, b, l, i, from_, to, here)
                 })),
-                mapped(λ (q: Path) => [a + i, ..q], spot),
+                cong_fn(λ (q: Path) => [a + i, ..q], spot),
             ),
             λ _ => one_some(j),
             side_false(_, _, _, some).trans(spot),
@@ -2479,7 +2479,7 @@ namespace Places {
         match n {
             0 => Inl(Refl()),
             j + 1 with (ih) => {
-                let go: (b: Bool) → is_part(ps(j), q, a, m) = b → on_side(b, Cell::part([j], a, m), inner_part(j, ps, q, a, m)) = Cell::none ∨ Part_in(Succ(j), ps, q, a, m, on_side(b, Cell::part([j], a, m), inner_part(j, ps, q, a, m))) := λ b => match b {
+                let go: (b: Bool) → is_part(ps(j), q, a, m) = b → Bool::select(b, Cell::part([j], a, m), inner_part(j, ps, q, a, m)) = Cell::none ∨ Part_in(Succ(j), ps, q, a, m, Bool::select(b, Cell::part([j], a, m), inner_part(j, ps, q, a, m))) := λ b => match b {
                     true => λ yes => Inr(piece(ps, q, a, m, j, some, last_low(j), yes)),
                     false => λ _ => match ih {
                         Inl(no) => Inl(no),
@@ -2507,13 +2507,13 @@ namespace Places {
             None => λ _ => Inl(Refl()),
             Some(c) => λ is_ => {
                 let two := inner_some(q, c, is_);
-                Inr(Part_in::mk(c, Refl(), λ i _ => (ours_child(c, a + i, two.fst), outer_step(ps, a + i, c, ours_some(two.fst)).trans(mapped(λ (q: Path) => [a + i, ..q], two.snd))), λ _ => ours_some(two.fst), side_false(_, _, _, some).trans(two.snd)))
+                Inr(Part_in::mk(c, Refl(), λ i _ => (ours_child(c, a + i, two.fst), outer_step(ps, a + i, c, ours_some(two.fst)).trans(cong_fn(λ (q: Path) => [a + i, ..q], two.snd))), λ _ => ours_some(two.fst), side_false(_, _, _, some).trans(two.snd)))
             },
         };
         go(_, Refl())
     }
 
-    theorem on_both(b: Bool, v, w: Cell, P: Cell → Sort, one: P(v), two: P(w)): P(on_side(b, v, w)) {
+    theorem on_both(b: Bool, v, w: Cell, P: Cell → Sort, one: P(v), two: P(w)): P(Bool::select(b, v, w)) {
         match b {
             true => one,
             false => two,
@@ -2540,7 +2540,7 @@ namespace Places {
         into_part(n, ps, q, a, m) = Cell::none ∨ Part_in(n, ps, q, a, m, into_part(n, ps, q, a, m))
     {
         let w := or_else(inner_part(n, ps, q, a, m), node_part(inner(n, ps, q), a, m));
-        let go: (b: Bool) → same(m, 0) = b → on_side(b, Cell::part(q, a, m), w) = Cell::none ∨ Part_in(n, ps, q, a, m, on_side(b, Cell::part(q, a, m), w)) := λ b => match b {
+        let go: (b: Bool) → same(m, 0) = b → Bool::select(b, Cell::part(q, a, m), w) = Cell::none ∨ Part_in(n, ps, q, a, m, Bool::select(b, Cell::part(q, a, m), w)) := λ b => match b {
             true =>
                 λ none_ => Inr(Part_in::mk(q, Refl(), λ i h => match no_cells(m, i, none_, h) {}, λ h => match no_cells(m, 0, none_, h) {}, side_true(_, _, _, none_))),
             false =>
@@ -2566,7 +2566,7 @@ namespace Places {
     theorem inner_ref_ref(o: Option<Path>, c: Path): inner_ref(o) = Cell::ref(c) → o = Some(c) {
         match o {
             None => λ h => match some_ne_none((), h.symm) {},
-            Some(_) => λ h => mapped(λ (c: Path) => Some(c), same_place(h)),
+            Some(_) => λ h => cong_fn(λ (c: Path) => Some(c), same_place(h)),
         }
     }
 
@@ -2615,7 +2615,7 @@ namespace Places {
         match v {
             ref(p) => λ h => {
                 let two := inner_some(p, c, inner_ref_ref(_, c, h));
-                Outside::mk(two.fst, mapped(λ (p: Path) => Cell::ref(p), two.snd))
+                Outside::mk(two.fst, cong_fn(λ (p: Path) => Cell::ref(p), two.snd))
             },
             part(q, a, m) => λ h => match not_in_part(n, ps, q, a, m, _, IsRef, (), λ h => h, λ _ h => h, h) {},
             none => λ h => match some_ne_none((), h.symm) {},
@@ -2642,7 +2642,7 @@ namespace Places {
                 let go: (o: Option<Path>) → inner(n, ps, p) = o → Points(inner_ref(o), c) → Ours(n, ps, c) × (p = outer(ps)(c)) := λ o => match o {
                     None => λ _ h => match h {},
                     Some(d) => λ is_ h => {
-                        let two := inner_some(p, c, is_.trans(mapped(λ (c: Path) => Some(c), h)));
+                        let two := inner_some(p, c, is_.trans(cong_fn(λ (c: Path) => Some(c), h)));
                         (two.fst, two.snd)
                     },
                 };
@@ -2668,7 +2668,7 @@ namespace Places {
         h: v ≠ Cell::none,
     ): into(n, ps, v) = Cell::none → False {
         match v {
-            ref(p) => λ g => some_ne_none((), mapped(inner_ref, covered.proof).symm.trans(g)),
+            ref(p) => λ g => some_ne_none((), cong_fn(inner_ref, covered.proof).symm.trans(g)),
             part(_, _, _) => covered,
             none => h,
             num(_) => h,
@@ -2687,7 +2687,7 @@ namespace Places {
     }
 
     theorem into_none({ n: ℕ }, { ps: ℕ → Cell }, v: Cell): v = Cell::none → into(n, ps, v) = Cell::none {
-        λ h => mapped(into(n, ps), h)
+        λ h => cong_fn(into(n, ps), h)
     }
 
     // What is there for the routine, and what it is for the caller.
@@ -2714,7 +2714,7 @@ namespace Places {
             [] => λ h => match ours_some(h, Refl()) {},
             [i, ..c] => λ h e => match at_edge(i, c, h) {
                 Inl(up) => cons_ne_nil(i, outer(ps)(c), Eq::trans(outer_step(ps, i, c, ours_some(up)), e)),
-                Inr(edge) => a.there(i, c, edge, mapped(t, e).trans(top)),
+                Inr(edge) => a.there(i, c, edge, cong_fn(t, e).trans(top)),
             },
         }
     }
@@ -2725,7 +2725,7 @@ namespace Places {
         h: Fixed(fixed, [j, ..c]),
     ): Fixed(fixed, c) {
         let ⟨i, yes, u⟩ := h;
-        ⟨in_.j, (mapped(fixed, root_of([j, ..c], in_.j, i, under_child(c, [in_.j], j, under_ours(in_)), u)).trans(yes), under_ours(in_))⟩
+        ⟨in_.j, (cong_fn(fixed, root_of([j, ..c], in_.j, i, under_child(c, [in_.j], j, under_ours(in_)), u)).trans(yes), under_ours(in_))⟩
     }
 
     // What lies above a cell of the routine: a node, or nothing, if it is a cell of a slice.
@@ -2748,7 +2748,7 @@ namespace Places {
                 match lies_in(l, i, _, lent_some(a, l.top, _, up), there) {
                     Inl(node) => {
                         let ⟨last, is_, fits⟩ := node;
-                        Inl(⟨last, (inside_in(ps, t, up).trans(mapped(into(n, ps), is_)), fits)⟩)
+                        Inl(⟨last, (inside_in(ps, t, up).trans(cong_fn(into(n, ps), is_)), fits)⟩)
                     },
                     Inr(slice) => {
                         let ⟨x, is_, none_⟩ := slice;
@@ -2780,7 +2780,7 @@ namespace Places {
                     rw(into, p.is_);
                     λ _ _ _ h some e => p.seated(
                         { rw(-part_long(h).symm); some },
-                        mapped(place_of, h).trans(e),
+                        cong_fn(place_of, h).trans(e),
                     )
                 },
             },
@@ -2810,7 +2810,7 @@ namespace Places {
             (s.in_, into_node(n, ps, _, i, s.is_.symm.trans(h)))
         };
         let step: (c: Path) → Ours(n, ps, c) → (i: ℕ) → at_(outer(ps)([i, ..c])) = at_([i, ..outer(ps)(c)]) :=
-            λ c h i => mapped(at_, outer_step(ps, i, c, ours_some(h)));
+            λ c h i => cong_fn(at_, outer_step(ps, i, c, ours_some(h)));
         Lies::mk(
             λ c i h => {
                 let s := seen(t, c, there_(inside(n, ps, t), c, _, h, ()));
@@ -2818,11 +2818,11 @@ namespace Places {
             },
             λ c i h => {
                 let two := node_(c, i, h);
-                Eq::trans(l.points(_, i, two.snd), mapped(λ (a: Adr) => Word::adr(a), step(c, two.fst, 0)))
+                Eq::trans(l.points(_, i, two.snd), cong_fn(λ (a: Adr) => Word::adr(a), step(c, two.fst, 0)))
             },
             λ c i h j => {
                 let two := node_(c, i, h);
-                Eq::trans(step(c, two.fst, j), Eq::trans(l.row(_, i, two.snd, j), mapped(λ (a: Adr) => Adr::mk(a.block, j), step(c, two.fst, 0))))
+                Eq::trans(step(c, two.fst, j), Eq::trans(l.row(_, i, two.snd, j), cong_fn(λ (a: Adr) => Adr::mk(a.block, j), step(c, two.fst, 0))))
             },
             λ c h => l.used(_, seen(t, c, h).there),
             λ c d h g e => {
@@ -2836,7 +2836,7 @@ namespace Places {
             λ c i h d g e => {
                 let two := node_(c, i, h);
                 let s := seen(t, d, g);
-                match l.own(_, i, two.snd, _, s.there, e.trans(mapped(λ (a: Adr) => a.block, step(c, two.fst, 0)))) {
+                match l.own(_, i, two.snd, _, s.there, e.trans(cong_fn(λ (a: Adr) => a.block, step(c, two.fst, 0)))) {
                     Inl(own) => {
                         let ⟨j, is_⟩ := own;
                         match outer_inj(a, d, [j, ..c], s.in_, ours_child(c, j, two.fst), is_.trans(outer_step(ps, j, c, ours_some(two.fst)).symm)) {
@@ -2897,7 +2897,7 @@ namespace Places {
             part(q, a, m) => λ h => {
                 let ⟨low, high⟩ := Bool::and_true_split(_, _, h);
                 let is_ := le_add(a, i, le_of_leb(a, i, low));
-                ⟨sub(i, a), (rest_low(a, sub(i, a), i, m, is_, le_of_leb(_, _, high)), mapped(λ (i: ℕ) => [i, ..q], is_))⟩
+                ⟨sub(i, a), (rest_low(a, sub(i, a), i, m, is_, le_of_leb(_, _, high)), cong_fn(λ (i: ℕ) => [i, ..q], is_))⟩
             },
             _ => λ h => impossible_ft(h),
         }
@@ -2975,7 +2975,7 @@ namespace Places {
         low: j < count(c),
     ): Place_at(f, s, m, at_, c, j) {
         let ⟨a, is_⟩ := arg_there(c.lent, j, low);
-        let holds: s.regs(a) = spots(s, c)(j) := mapped(lent_value(s.regs), is_);
+        let holds: s.regs(a) = spots(s, c)(j) := cong_fn(lent_value(s.regs), is_);
         Place_at::mk(a, is_, holds, { rw(-holds); w.live(a, ok.use_(j, a, is_)) })
     }
 
@@ -3067,7 +3067,7 @@ namespace Places {
     }
 
     theorem from_some<A>(o: Option<ℕ>, d: A, f: ℕ → A, a: ℕ, h: o = Some(a)): from_arg(o, d, f) = f(a) {
-        mapped(λ (o: Option<ℕ>) => from_arg(o, d, f), h)
+        cong_fn(λ (o: Option<ℕ>) => from_arg(o, d, f), h)
     }
 
     // Either there is no such argument, or it is this one.
@@ -3100,7 +3100,7 @@ namespace Places {
         let ⟨j, low, root⟩ := under_root(w.lies, p, there);
         let in_ := is_in(w, a, p, holds, j, root);
         let u := under_trans(c, p, [j], u, root);
-        (λ may => w.stored(j, c, or_right(_, _, in_, every_one(k, λ j => not_in(f, a, j) || f.use_(Name::root(j)), may, j, low)), u), λ y q d is_ h => meet_all_one(k, λ j => on_side(not_in(f, a, j), Know::apart, f.know(Name::root(j), y)), q, d, j, low, {
+        (λ may => w.stored(j, c, or_right(_, _, in_, every_one(k, λ j => not_in(f, a, j) || f.use_(Name::root(j)), may, j, low)), u), λ y q d is_ h => meet_all_one(k, λ j => Bool::select(not_in(f, a, j), Know::apart, f.know(Name::root(j), y)), q, d, j, low, {
             rw(-(side_false(_, Know::apart, f.know(Name::root(j), y), in_).symm));
             w.known(Name::root(j), y, q, d, ⟨c, (u, is_)⟩, h)
         }))
@@ -3129,7 +3129,7 @@ namespace Places {
         λ h => {
             rw(Lent_as, yes) in h;
             let ⟨q, a, n, e⟩ := h;
-            mapped(is_ref, e)
+            cong_fn(is_ref, e)
         }
     }
 
@@ -3137,7 +3137,7 @@ namespace Places {
         λ h => {
             rw(Lent_as, no) in h;
             let ⟨p, e⟩ := h;
-            mapped(is_ref, e)
+            cong_fn(is_ref, e)
         }
     }
 
@@ -3164,7 +3164,7 @@ namespace Places {
             root(j) => {
                 let at := place_at(w, c, ok, j, arg_low(c.lent, j, b, is_));
                 let same_ := Option::some_inj(_, _, at.is_.symm.trans(is_));
-                let holds: s.regs(b) = ps(j) := Eq::trans(mapped(s.regs, same_), at.holds);
+                let holds: s.regs(b) = ps(j) := Eq::trans(cong_fn(s.regs, same_), at.holds);
                 have as_ := fit.places(j, b, is_);
                 rw(holds) in as_;
                 rw(h, seen_from);
@@ -3256,7 +3256,7 @@ namespace Places {
         match v {
             ref(_) => λ e => {
                 let ⟨_, is_⟩ := h;
-                match some_ne_none((), mapped(inner_ref, is_).symm.trans(e)) {}
+                match some_ne_none((), cong_fn(inner_ref, is_).symm.trans(e)) {}
             },
             part(_, _, _) => λ e => match h(e) {},
             _ => λ e => e,
@@ -3265,9 +3265,9 @@ namespace Places {
 
     // A slice comes back as a slice of the same cells.
     theorem out_part(ps: ℕ → Cell, c: Path, a, m: ℕ):
-        outward(ps, Cell::part(c, a, m)) = Cell::part(on_side(same(m, 0), c, outer(ps)(c)), a, m)
+        outward(ps, Cell::part(c, a, m)) = Cell::part(Bool::select(same(m, 0), c, outer(ps)(c)), a, m)
     {
-        let go: (b: Bool) → on_side(b, Cell::part(c, a, m), Cell::part(outer(ps)(c), a, m)) = Cell::part(on_side(b, c, outer(ps)(c)), a, m) := λ b => match b {
+        let go: (b: Bool) → Bool::select(b, Cell::part(c, a, m), Cell::part(outer(ps)(c), a, m)) = Cell::part(Bool::select(b, c, outer(ps)(c)), a, m) := λ b => match b {
             true => Refl(),
             false => Refl(),
         };
@@ -3381,7 +3381,7 @@ namespace Places {
                         let two := inner_some(p, c, is_);
                         (
                             there_inside(t, stored, c, two.fst, { rw(two.snd); h.fst }),
-                            Eq::trans(h.snd, mapped(λ (q: Path) => Word::adr(at_(q)), two.snd)),
+                            Eq::trans(h.snd, cong_fn(λ (q: Path) => Word::adr(at_(q)), two.snd)),
                         )
                     },
                 };
@@ -3397,7 +3397,7 @@ namespace Places {
                         let here := lie(i, low);
                         (
                             there_inside(t, stored, _, two.fst, { rw(two.snd); here.fst }),
-                            mapped(at_, two.snd).trans(here.snd),
+                            cong_fn(at_, two.snd).trans(here.snd),
                         )
                     })⟩
                 },
@@ -3442,7 +3442,7 @@ namespace Places {
                     };
                     go(_, in_.lent, at.live)
                 };
-                from_some(_, Adr::mk(0, 0), λ a => address_of(m.regs(a)), at.a, at.is_).trans(mapped(address_of, live.snd))
+                from_some(_, Adr::mk(0, 0), λ a => address_of(m.regs(a)), at.a, at.is_).trans(cong_fn(address_of, live.snd))
             },
             λ _ there => there,
             λ r => from_passed(Sits, arg(c.passed, r), Cell::none, λ a => into(n, ps, s.regs(a)), no_part(()), λ a _ => sits_in(n, ps, s.regs(a))),
@@ -3507,7 +3507,7 @@ namespace Places {
                     or_right(_, _, b.maybe, every_one(k, λ j => not_in(f, b.a, j) || f.split(a.i, j), ok, b.i, b.low));
                 fact_in(ps, Know::apart, p, q, ours_some(a.in_), ours_some(b.in_), w.split(a.i, b.i, outer(ps)(y), outer(ps)(z), outer(ps)(p), outer(ps)(q), ok, λ e => no(outer_one(y, z, a.cell, b.cell, lent_one(w, c, ok_, i, j, y, z, p, q, a, b, one, two, one_), e)), a.under, b.under, a.is_, b.is_))
             },
-            λ x p h => Born::mk(Source::name(x), p, mapped(Bool::not, self_source(x)), h, under_self(p)),
+            λ x p h => Born::mk(Source::name(x), p, cong_fn(Bool::not, self_source(x)), h, under_self(p)),
             λ r may h => {
                 let go: (o: Option<ℕ>) → arg(c.passed, r) = o → from_arg(o, false, λ a => f.use_(Name::reg(a))) → from_arg(o, Cell::none, λ a => into(n, ps, s.regs(a))) = Cell::none → False := λ o => match o {
                     None => λ _ may _ => impossible_ft(may),
@@ -3532,9 +3532,9 @@ namespace Places {
     theorem view(n: ℕ, ps: ℕ → Cell, t, u: Tree, at_, to: Path → Adr, q: Path): View(n, ps, t, u, at_, to, q) {
         let go: (o: Option<Path>) → Inner(n, ps, q, o) → inner(n, ps, q) = o → View(n, ps, t, u, at_, to, q) := λ _ i => match i {
             lent(c, in_, e) =>
-                λ h => View::mine(c, in_, e, mapped(λ (o: Option<Path>) => from_path(o, t(q), λ c => outward(ps, u(c))), h), mapped(λ (o: Option<Path>) => from_path(o, at_(q), to), h)),
+                λ h => View::mine(c, in_, e, cong_fn(λ (o: Option<Path>) => from_path(o, t(q), λ c => outward(ps, u(c))), h), cong_fn(λ (o: Option<Path>) => from_path(o, at_(q), to), h)),
             elsewhere(no) =>
-                λ h => View::theirs(no, mapped(λ (o: Option<Path>) => from_path(o, t(q), λ c => outward(ps, u(c))), h), mapped(λ (o: Option<Path>) => from_path(o, at_(q), to), h)),
+                λ h => View::theirs(no, cong_fn(λ (o: Option<Path>) => from_path(o, t(q), λ c => outward(ps, u(c))), h), cong_fn(λ (o: Option<Path>) => from_path(o, at_(q), to), h)),
         };
         go(_, inner_right(n, ps, q), Refl())
     }
@@ -3608,7 +3608,7 @@ namespace Places {
             [x, ..e] => match at_edge(x, e, h) {
                 Inl(up) => {
                     let root := ours_root(h, up.j, under_child(_, _, x, under_ours(up)));
-                    match no(e, up, Eq::trans(mapped(fixed, root), loose), same_tail(outer_step(ps, x, e, ours_some(up)).symm.trans(is_))) {}
+                    match no(e, up, Eq::trans(cong_fn(fixed, root), loose), same_tail(outer_step(ps, x, e, ours_some(up)).symm.trans(is_))) {}
                 },
                 Inr(edge) => Mouth::mk(x, e, Refl(), edge),
             },
@@ -3629,7 +3629,7 @@ namespace Places {
         λ c no g => {
             let see := seen(t, c, g);
             let two := h(c, see.in_, no, see.there);
-            (two.fst, λ i is_ e => two.snd(i, into_node(n, ps, _, i, Eq::trans(see.is_, is_)), Eq::trans(mapped(λ (q: Path) => at_(q).block, outer_step(ps, 0, c, ours_some(see.in_))), e)))
+            (two.fst, λ i is_ e => two.snd(i, into_node(n, ps, _, i, Eq::trans(see.is_, is_)), Eq::trans(cong_fn(λ (q: Path) => at_(q).block, outer_step(ps, 0, c, ours_some(see.in_))), e)))
         }
     }
 
@@ -3764,7 +3764,7 @@ namespace Places {
         tree: Grafted(d)(q) = outward(spots(s, c), u.tree(z)),
         h: There(Grafted(d), q),
     ): There(u.tree, z) {
-        λ e => h(tree.trans(mapped(outward(spots(s, c)), e)))
+        λ e => h(tree.trans(cong_fn(outward(spots(s, c)), e)))
     }
 
     theorem theirs_there(
@@ -3781,11 +3781,11 @@ namespace Places {
     theorem out_into(n: ℕ, ps: ℕ → Cell, v: Cell, h: Covered(n, ps, v)): outward(ps, into(n, ps, v)) = v {
         match v {
             ref(p) =>
-                mapped(λ (o: Option<Path>) => outward(ps, inner_ref(o)), h.proof).trans(mapped(λ (p: Path) => Cell::ref(p), inner_some(p, h.witness, h.proof).snd)),
+                cong_fn(λ (o: Option<Path>) => outward(ps, inner_ref(o)), h.proof).trans(cong_fn(λ (p: Path) => Cell::ref(p), inner_some(p, h.witness, h.proof).snd)),
             part(q, a, m) => match into_part_is(n, ps, q, a, m) {
                 Inl(no) => match h(no) {},
                 Inr(p) =>
-                    mapped(outward(ps), p.is_).trans(out_part(ps, p.c, a, m).trans(mapped(λ (q: Path) => Cell::part(q, a, m), p.back))),
+                    cong_fn(outward(ps), p.is_).trans(out_part(ps, p.c, a, m).trans(cong_fn(λ (q: Path) => Cell::part(q, a, m), p.back))),
             },
             none => Refl(),
             num(_) => Refl(),
@@ -3832,7 +3832,7 @@ namespace Places {
         z: Path, in_: Ours(count(c), spots(s, c), z),
         yes: fixed(in_.j),
     ): (outward(spots(s, c), u.tree(z)) = s.tree(outer(spots(s, c))(z))) × (to(z) = at_(outer(spots(s, c))(z))) {
-        (mapped(outward(spots(s, c)), d.world.same_(in_.j, z, yes, under_ours(in_)).trans(inside_in(spots(s, c), s.tree, in_))).trans(out_into(_, _, _, d.fit.stored(z, in_))), steady_at(d, z, in_, d.firm_(in_.j, yes)).snd)
+        (cong_fn(outward(spots(s, c)), d.world.same_(in_.j, z, yes, under_ours(in_)).trans(inside_in(spots(s, c), s.tree, in_))).trans(out_into(_, _, _, d.fit.stored(z, in_))), steady_at(d, z, in_, d.firm_(in_.j, yes)).snd)
     }
 
     inductive Whose(n: ℕ, fixed: ℕ → Bool, ps: ℕ → Cell, t, u: Tree, at_, to: Path → Adr, q: Path) {
@@ -3857,10 +3857,10 @@ namespace Places {
                             let e := outer_loose(lent_(d), z, y, in_, h, loose, is_.trans(e.symm));
                             let hj := h.j;
                             have uh: Under(z, [hj]) := { rw(e); under_ours(h) };
-                            impossible_tf(Eq::trans(yes, mapped(fixed, ours_root(in_, hj, uh)).trans(loose)))
+                            impossible_tf(Eq::trans(yes, cong_fn(fixed, ours_root(in_, hj, uh)).trans(loose)))
                         },
-                        tree.trans(two.fst.trans(mapped(s.tree, is_))),
-                        adr.trans(two.snd.trans(mapped(at_, is_))),
+                        tree.trans(two.fst.trans(cong_fn(s.tree, is_))),
+                        adr.trans(two.snd.trans(cong_fn(at_, is_))),
                     )
                 },
             },
@@ -3880,11 +3880,11 @@ namespace Places {
             theirs(no, _, _) => match no(z, h, Refl()) {},
             mine(y, in_, is_, tree, adr) => match outer_inj(lent_(d), y, z, in_, h, is_) {
                 Inl(e) =>
-                    (tree.trans(mapped(λ (z: Path) => outward(spots(s, c), u.tree(z)), e)), adr.trans(mapped(to, e))),
+                    (tree.trans(cong_fn(λ (z: Path) => outward(spots(s, c), u.tree(z)), e)), adr.trans(cong_fn(to, e))),
                 Inr(both) => {
                     let one := frozen(d, y, in_, same_root_(in_, both.fst));
                     let two := frozen(d, z, h, same_root_(h, both.snd));
-                    (tree.trans(one.fst.trans(mapped(s.tree, is_).trans(two.fst.symm))), adr.trans(one.snd.trans(mapped(at_, is_).trans(two.snd.symm))))
+                    (tree.trans(one.fst.trans(cong_fn(s.tree, is_).trans(two.fst.symm))), adr.trans(one.snd.trans(cong_fn(at_, is_).trans(two.snd.symm))))
                 },
             },
         }
@@ -3910,7 +3910,7 @@ namespace Places {
         match whose(d, [i, ..q]) {
             mine(z, in_, loose, is_, _, adr) => {
                 let o := mouth(i, q, no, z, in_, loose, is_);
-                adr.trans(mapped(to, o.is_).trans(same_cell(d, o.i, o.e, o.edge).same_.trans(mapped(at_, Eq::trans(mapped(outer(spots(s, c)), o.is_), is_)))))
+                adr.trans(cong_fn(to, o.is_).trans(same_cell(d, o.i, o.e, o.edge).same_.trans(cong_fn(at_, Eq::trans(cong_fn(outer(spots(s, c)), o.is_), is_)))))
             },
             theirs(_, _, adr) => adr,
         }
@@ -3924,7 +3924,7 @@ namespace Places {
         is_: outer(spots(s, c))(z) = q,
     ): Layout(d)([i, ..q]) = to([i, ..z]) {
         rw(-is_);
-        Eq::trans(mapped(Layout(d), outer_step(spots(s, c), i, z, ours_some(in_))), place_in(d, [i, ..z], ours_child(z, i, in_)).snd)
+        Eq::trans(cong_fn(Layout(d), outer_step(spots(s, c), i, z, ours_some(in_))), place_in(d, [i, ..z], ours_child(z, i, in_)).snd)
     }
 
     // An owner's own cell is still there after the call.
@@ -3939,7 +3939,7 @@ namespace Places {
         none_: u.tree(e) = Cell::none,
     ): False {
         rw(is_) in h;
-        same_cell(d, j, [], Edge::mk(h, λ g => ours_some(g, Refl()))).there(Eq::trans(mapped(u.tree, is_), none_))
+        same_cell(d, j, [], Edge::mk(h, λ g => ours_some(g, Refl()))).there(Eq::trans(cong_fn(u.tree, is_), none_))
     }
 
     // A cell of ours is still below the node of ours that it was below.
@@ -3962,13 +3962,13 @@ namespace Places {
             [] => match ours_some(in_, Refl()) {},
             [i, ..e] => match at_edge(i, e, in_) {
                 Inr(edge) =>
-                    not_both(l.own(q, n, node, outer(ps)([i, ..e]), lent_(d).there(i, e, edge), mapped(λ (a: Adr) => a.block, same_cell(d, i, e, edge).same_.symm).trans(block)), λ g => loose(stays_(d, _, in_, g))),
+                    not_both(l.own(q, n, node, outer(ps)([i, ..e]), lent_(d).there(i, e, edge), cong_fn(λ (a: Adr) => a.block, same_cell(d, i, e, edge).same_.symm).trans(block)), λ g => loose(stays_(d, _, in_, g))),
                 Inl(up_) => match lies_in(d.world.lies, i, e, ours_some(up_), there) {
                     Inr(slice) =>
                         match edge_there(d, e, up_, slice.witness, slice.proof.fst.fst, slice.proof.snd) {},
                     Inl(node_) => {
                         let ⟨last, up, _⟩ := node_;
-                        let row := mapped(λ (a: Adr) => a.block, d.world.lies.row(_, last, up, i)).symm.trans(block);
+                        let row := cong_fn(λ (a: Adr) => a.block, d.world.lies.row(_, last, up, i)).symm.trans(block);
                         let first := l.down(q, n, node, 0, by omega);
                         let loose2: ¬Fixed(fixed, e) :=
                             λ g => loose(⟨g.witness, (g.proof.fst, under_child(_, _, i, g.proof.snd))⟩);
@@ -3978,7 +3978,7 @@ namespace Places {
                             mine(z, in2, loose3, is2, _, _) => {
                                 let o := mouth(0, q, no, z, in2, loose3, is2);
                                 let stays := same_cell(d, o.i, o.e, o.edge);
-                                let ⟨y, bad⟩ := not_both_(d.world.lies.own(_, last, up, [o.i, ..o.e], stays.there, Eq::trans(mapped(λ (a: Adr) => a.block, stays.same_.trans(mapped(at_, Eq::trans(mapped(outer(ps), o.is_), is2)))), row)), loose2);
+                                let ⟨y, bad⟩ := not_both_(d.world.lies.own(_, last, up, [o.i, ..o.e], stays.there, Eq::trans(cong_fn(λ (a: Adr) => a.block, stays.same_.trans(cong_fn(at_, Eq::trans(cong_fn(outer(ps), o.is_), is2)))), row)), loose2);
                                 match o.edge.alone({ rw(-same_tail(bad).symm); up_ }) {}
                             },
                         }
@@ -4041,7 +4041,7 @@ namespace Places {
     theorem low_held(j, n, p: ℕ, h: j < n): j + n < p + n + n { by omega }
 
     theorem up_twice(n, r: ℕ): up(n, up(n, r)) = r + n + n {
-        up_is(n, up(n, r)).trans(mapped(λ (i: ℕ) => i + n, up_is(n, r)))
+        up_is(n, up(n, r)).trans(cong_fn(λ (i: ℕ) => i + n, up_is(n, r)))
     }
 
     theorem low_reg(r, n, p: ℕ, h: r < p): r + n + n < p + n + n { by omega }
@@ -4197,7 +4197,7 @@ namespace Places {
             root(i) => λ h => {
                 let ⟨z, no, under, is_⟩ := h;
                 let q2 := outer(spots(s, c))(q);
-                meet_all_one(k, λ j => on_side(not_in(f, t.a, j) || f.split(i, j), Know::apart, Know::nothing), p, q2, t.i, t.low, match b: not_in(f, t.a, t.i) || f.split(i, t.i) {
+                meet_all_one(k, λ j => Bool::select(not_in(f, t.a, j) || f.split(i, j), Know::apart, Know::nothing), p, q2, t.i, t.low, match b: not_in(f, t.a, t.i) || f.split(i, t.i) {
                     false => (),
                     true =>
                         w.split(i, t.i, z, outer(spots(s, c))(y), p, q2, or_right(_, _, t.maybe, b), λ e => no(y, t.cell, e), under, t.under, is_, t.is_),
@@ -4311,7 +4311,9 @@ namespace Places {
 
     theorem some_in(i, n: ℕ, low: i < n): 0 < n { by omega }
 
-    theorem out_spot(ps: ℕ → Cell, e: Path, n, i: ℕ, low: i < n): on_side(same(n, 0), e, outer(ps)(e)) = outer(ps)(e) {
+    theorem out_spot(ps: ℕ → Cell, e: Path, n, i: ℕ, low: i < n):
+        Bool::select(same(n, 0), e, outer(ps)(e)) = outer(ps)(e)
+    {
         side_false(_, _, _, not_true(_, λ none_ => no_cells(n, i, none_, low)))
     }
 
@@ -4327,7 +4329,7 @@ namespace Places {
             part(e, a, n) => λ sits h => {
                 rw(out_part(spots(s, c), e, a, n)) in h;
                 let ⟨i, low, is_⟩ := h;
-                ⟨[a + i, ..e], (⟨i, (low, Refl())⟩, outer_step(spots(s, c), a + i, e, sits(e, a, n, Refl(), some_in(i, n, low))).trans(Eq::trans(mapped(λ (e: Path) => [a + i, ..e], out_spot(spots(s, c), e, n, i, low)), is_)))⟩
+                ⟨[a + i, ..e], (⟨i, (low, Refl())⟩, outer_step(spots(s, c), a + i, e, sits(e, a, n, Refl(), some_in(i, n, low))).trans(Eq::trans(cong_fn(λ (e: Path) => [a + i, ..e], out_spot(spots(s, c), e, n, i, low)), is_)))⟩
             },
             _ => λ _ h => match h {},
         }
@@ -4583,7 +4585,7 @@ namespace Places {
                     let one := in_held(d, Name::root(in_.j), r, ⟨b, (under_ours(in_), holds)⟩);
                     let two := in_held(d, Name::root(in2.j), r2, ⟨b2, (under_ours(in2), holds2)⟩);
                     let far :=
-                        d.world.split(in_.j, in2.j, b, b2, r, r2, ok, λ e => no(Eq::trans(cell, mapped(outer(spots(s, c)), e).trans(cell2))), under_ours(in_), under_ours(in2), holds, holds2);
+                        d.world.split(in_.j, in2.j, b, b2, r, r2, ok, λ e => no(Eq::trans(cell, cong_fn(outer(spots(s, c)), e).trans(cell2))), under_ours(in_), under_ours(in2), holds, holds2);
                     rw(-is_, -is2);
                     fact_out(Know::apart, r, r2, one, two, parted_right(d, parted_, one.j, two.j, one.low, two.low), far)
                 },
@@ -4660,7 +4662,7 @@ namespace Places {
                     let beside :=
                         something_beside(_, p, at.p, from_some(_, true, λ a => something(f.know(x, Name::reg(a))), at.a, at.is_).symm.trans(or_right(_, _, loose, every_one(count(c), λ j => steady(j) || from_arg(arg(c.lent, j), true, λ a => something(f.know(x, Name::reg(a)))), ok, in_.j, in_.low))), was(Name::reg(at.a), _, at.holds));
                     match beside({
-                        rw(-(mapped(λ (q: Path) => [i, ..q], at.under.proof).trans(Eq::trans(outer_step(spots(s, c), i, e, ours_some(up)), is_))));
+                        rw(-(cong_fn(λ (q: Path) => [i, ..q], at.under.proof).trans(Eq::trans(outer_step(spots(s, c), i, e, ours_some(up)), is_))));
                         below_of(at.under.witness, at.p, i)
                     }) {}
                 },
@@ -4691,7 +4693,7 @@ namespace Places {
                 };
                 (
                     { rw(-is_); graft_there(d, z, in_, now.fst) },
-                    adr.trans(now.snd.trans(mapped(at_, is_))),
+                    adr.trans(now.snd.trans(cong_fn(at_, is_))),
                 )
             },
         }
@@ -4719,7 +4721,7 @@ namespace Places {
         match v {
             ref(p) => λ h => {
                 let now := move(p, Refl(), h.fst);
-                (now.fst, Eq::trans(h.snd, mapped(λ (a: Adr) => Word::adr(a), now.snd)))
+                (now.fst, Eq::trans(h.snd, cong_fn(λ (a: Adr) => Word::adr(a), now.snd)))
             },
             part(q, a, n) =>
                 cells_lead(t, t2, at_, to, q, q, a, n, x, λ i low there => move(_, ⟨i, (low, Refl())⟩, there)),
@@ -4735,7 +4737,7 @@ namespace Places {
         x: Word,
         h: Live(u.tree, to, e, x),
     ): Live(Grafted(d), Layout(d), outer(spots(s, c))(e), x) {
-        (graft_there(d, e, in_, h.fst), Eq::trans(h.snd, mapped(λ (a: Adr) => Word::adr(a), place_in(d, e, in_).snd)))
+        (graft_there(d, e, in_, h.fst), Eq::trans(h.snd, cong_fn(λ (a: Adr) => Word::adr(a), place_in(d, e, in_).snd)))
     }
 
     theorem leads_out(
@@ -4810,7 +4812,7 @@ namespace Places {
                     rw(root) in low;
                     let at := place_at(d.w, c, d.ok, j, low);
                     let go: (v: Cell) → ps(j) = v → Points(v, outer(ps)([x, j])) → place_of(v) ≠ [] := λ v => match v {
-                        ref(_) => λ is_ _ _ => edge.alone(Ours::mk(j, [], low, Refl(), mapped(is_ref, is_))),
+                        ref(_) => λ is_ _ _ => edge.alone(Ours::mk(j, [], low, Refl(), cong_fn(is_ref, is_))),
                         part(q, a, n) =>
                             λ is_ h => d.w.sits(at.a, q, a, n, at.holds.trans(is_), some_in(h.witness, n, h.proof.fst)),
                         _ => λ _ h _ => match h {},
@@ -4823,7 +4825,7 @@ namespace Places {
             part(e, a, n) => λ q b m h some none_ => {
                 let h := out_part(ps, e, a, n).symm.trans(h);
                 rw(-part_long(h)) in some;
-                up(e, a + 0, sits(e, a, n, Refl(), some), ours(_, ⟨0, (some, Refl())⟩), Eq::trans(out_spot(ps, e, n, 0, some), mapped(place_of, h).trans(none_)))
+                up(e, a + 0, sits(e, a, n, Refl(), some), ours(_, ⟨0, (some, Refl())⟩), Eq::trans(out_spot(ps, e, n, 0, some), cong_fn(place_of, h).trans(none_)))
             },
             ref(_) => no_part(()),
             none => no_part(()),
@@ -4844,36 +4846,36 @@ namespace Places {
         Lies::mk(
             λ q i h => match whose(d, q) {
                 mine(z, _, loose, _, tree, adr) =>
-                    mapped(mu.mem.at, adr).trans(r.number(z, i, out_num(ps, _, i, Eq::trans(tree, h)))),
+                    cong_fn(mu.mem.at, adr).trans(r.number(z, i, out_num(ps, _, i, Eq::trans(tree, h)))),
                 theirs(no, tree, adr) => {
                     let h := tree.symm.trans(h);
-                    mapped(mu.mem.at, adr).trans(theirs_kept(d, q, there_(s.tree, q, _, h, ()), no).same_.trans(l.number(q, i, h)))
+                    cong_fn(mu.mem.at, adr).trans(theirs_kept(d, q, there_(s.tree, q, _, h, ()), no).same_.trans(l.number(q, i, h)))
                 },
             },
             λ q i h => match whose(d, q) {
                 mine(z, in_, loose, is_, tree, adr) =>
-                    mapped(mu.mem.at, adr).trans(r.points(z, i, out_node(ps, _, i, Eq::trans(tree, h))).trans(mapped(λ (a: Adr) => Word::adr(a), edge_in(d, 0, q, z, in_, is_).symm))),
+                    cong_fn(mu.mem.at, adr).trans(r.points(z, i, out_node(ps, _, i, Eq::trans(tree, h))).trans(cong_fn(λ (a: Adr) => Word::adr(a), edge_in(d, 0, q, z, in_, is_).symm))),
                 theirs(no, tree, adr) => {
                     let h := tree.symm.trans(h);
-                    mapped(mu.mem.at, adr).trans(theirs_kept(d, q, there_(s.tree, q, _, h, ()), no).same_.trans(l.points(q, i, h).trans(mapped(λ (a: Adr) => Word::adr(a), edge(d, 0, q, no).symm))))
+                    cong_fn(mu.mem.at, adr).trans(theirs_kept(d, q, there_(s.tree, q, _, h, ()), no).same_.trans(l.points(q, i, h).trans(cong_fn(λ (a: Adr) => Word::adr(a), edge(d, 0, q, no).symm))))
                 },
             },
             λ q i h j => match whose(d, q) {
                 mine(z, in_, loose, is_, tree, _) =>
-                    edge_in(d, j, q, z, in_, is_).trans(r.row(z, i, out_node(ps, _, i, Eq::trans(tree, h)), j).trans(mapped(λ (a: Adr) => Adr::mk(a.block, j), edge_in(d, 0, q, z, in_, is_).symm))),
+                    edge_in(d, j, q, z, in_, is_).trans(r.row(z, i, out_node(ps, _, i, Eq::trans(tree, h)), j).trans(cong_fn(λ (a: Adr) => Adr::mk(a.block, j), edge_in(d, 0, q, z, in_, is_).symm))),
                 theirs(no, tree, _) =>
-                    edge(d, j, q, no).trans(l.row(q, i, Eq::trans(tree, h), j).trans(mapped(λ (a: Adr) => Adr::mk(a.block, j), edge(d, 0, q, no).symm))),
+                    edge(d, j, q, no).trans(l.row(q, i, Eq::trans(tree, h), j).trans(cong_fn(λ (a: Adr) => Adr::mk(a.block, j), edge(d, 0, q, no).symm))),
             },
             λ q h => match whose(d, q) {
                 mine(z, _, loose, _, tree, adr) =>
-                    mapped(λ (a: Adr) => mu.mem.used(a.block), adr).trans(r.used(z, mine_there(d, q, z, tree, h))),
+                    cong_fn(λ (a: Adr) => mu.mem.used(a.block), adr).trans(r.used(z, mine_there(d, q, z, tree, h))),
                 theirs(no, tree, adr) =>
-                    mapped(λ (a: Adr) => mu.mem.used(a.block), adr).trans(theirs_kept(d, q, theirs_there(d, q, tree, h), no).used),
+                    cong_fn(λ (a: Adr) => mu.mem.used(a.block), adr).trans(theirs_kept(d, q, theirs_there(d, q, tree, h), no).used),
             },
             λ q p h i e => match whose(d, q) {
                 mine(z, in_, loose, is_, tree, adr) => match whose(d, p) {
                     mine(y, _, _, is2, tree2, adr2) =>
-                        Inl(is_.symm.trans(mapped(outer(ps), not_both_(r.apart(z, y, mine_there(d, q, z, tree, h), mine_there(d, p, y, tree2, i), Eq::trans(adr, e.trans(adr2))), not_fixed_in(in_, loose))).trans(is2))),
+                        Inl(is_.symm.trans(cong_fn(outer(ps), not_both_(r.apart(z, y, mine_there(d, q, z, tree, h), mine_there(d, p, y, tree2, i), Eq::trans(adr, e.trans(adr2))), not_fixed_in(in_, loose))).trans(is2))),
                     theirs(no, tree2, adr2) =>
                         match theirs_kept(d, p, theirs_there(d, p, tree2, i), no).foreign(z, not_fixed_in(in_, loose), mine_there(d, q, z, tree, h)).fst(Eq::trans(adr, Eq::trans(e, adr2))) {},
                 },
@@ -4887,26 +4889,26 @@ namespace Places {
             λ q i h p there e => match whose(d, q) {
                 mine(z, in_, loose, is_, tree, _) => {
                     let node := out_node(ps, _, i, Eq::trans(tree.symm, h));
-                    let e := Eq::trans(e, mapped(λ (a: Adr) => a.block, edge_in(d, 0, q, z, in_, is_)));
+                    let e := Eq::trans(e, cong_fn(λ (a: Adr) => a.block, edge_in(d, 0, q, z, in_, is_)));
                     match whose(d, p) {
                         mine(y, _, loose2, is2, tree2, adr2) => {
-                            let ⟨j, own⟩ := not_both_(r.own(z, i, node, y, mine_there(d, p, y, tree2, there), Eq::trans(mapped(λ (a: Adr) => a.block, adr2.symm), e)), not_fixed_in(in_, loose));
-                            Inl(⟨j, Eq::trans(is2.symm, Eq::trans(mapped(outer(ps), own), Eq::trans(outer_step(ps, j, z, ours_some(in_)), mapped(λ (q: Path) => [j, ..q], is_))))⟩)
+                            let ⟨j, own⟩ := not_both_(r.own(z, i, node, y, mine_there(d, p, y, tree2, there), Eq::trans(cong_fn(λ (a: Adr) => a.block, adr2.symm), e)), not_fixed_in(in_, loose));
+                            Inl(⟨j, Eq::trans(is2.symm, Eq::trans(cong_fn(outer(ps), own), Eq::trans(outer_step(ps, j, z, ours_some(in_)), cong_fn(λ (q: Path) => [j, ..q], is_))))⟩)
                         },
                         theirs(no, tree2, adr2) =>
-                            match theirs_kept(d, p, theirs_there(d, p, tree2, there), no).foreign(z, not_fixed_in(in_, loose), there_(u.tree, z, _, node, ())).snd(i, node, Eq::trans(e.symm, mapped(λ (a: Adr) => a.block, adr2))) {},
+                            match theirs_kept(d, p, theirs_there(d, p, tree2, there), no).foreign(z, not_fixed_in(in_, loose), there_(u.tree, z, _, node, ())).snd(i, node, Eq::trans(e.symm, cong_fn(λ (a: Adr) => a.block, adr2))) {},
                     }
                 },
                 theirs(no, tree, _) => {
                     let node := Eq::trans(tree.symm, h);
-                    let e := Eq::trans(e, mapped(λ (a: Adr) => a.block, edge(d, 0, q, no)));
+                    let e := Eq::trans(e, cong_fn(λ (a: Adr) => a.block, edge(d, 0, q, no)));
                     match whose(d, p) {
                         mine(y, in2, loose2, is2, tree2, adr2) => {
-                            let ⟨j, own⟩ := own_back(d, q, i, node, no, y, in2, not_fixed_in(in2, loose2), mine_there(d, p, y, tree2, there), Eq::trans(mapped(λ (a: Adr) => a.block, adr2.symm), e));
+                            let ⟨j, own⟩ := own_back(d, q, i, node, no, y, in2, not_fixed_in(in2, loose2), mine_there(d, p, y, tree2, there), Eq::trans(cong_fn(λ (a: Adr) => a.block, adr2.symm), e));
                             Inl(⟨j, Eq::trans(is2.symm, own)⟩)
                         },
                         theirs(_, tree2, adr2) =>
-                            l.own(q, i, node, p, theirs_there(d, p, tree2, there), Eq::trans(mapped(λ (a: Adr) => a.block, adr2.symm), e)),
+                            l.own(q, i, node, p, theirs_there(d, p, tree2, there), Eq::trans(cong_fn(λ (a: Adr) => a.block, adr2.symm), e)),
                     }
                 },
             },
@@ -4922,13 +4924,13 @@ namespace Places {
                 mine(z, in_, loose, is_, tree, _) => {
                     let below: There(Grafted(d), outer(ps)([i, ..z])) :=
                         {
-                            rw(-(Eq::trans(outer_step(ps, i, z, ours_some(in_)), mapped(λ (q: Path) => [i, ..q], is_)).symm));
+                            rw(-(Eq::trans(outer_step(ps, i, z, ours_some(in_)), cong_fn(λ (q: Path) => [i, ..q], is_)).symm));
                             h
                         };
                     match lies_in(r, i, z, ours_some(in_), mine_there(d, _, [i, ..z], place_in(d, [i, ..z], ours_child(z, i, in_)).fst, below)) {
                         Inl(node) => {
                             let ⟨last, up, fits⟩ := node;
-                            Inl(⟨last, (Eq::trans(tree, mapped(outward(ps), up)), fits)⟩)
+                            Inl(⟨last, (Eq::trans(tree, cong_fn(outward(ps), up)), fits)⟩)
                         },
                         Inr(slice) =>
                             match edge_there(d, z, in_, slice.witness, slice.proof.fst.fst, slice.proof.snd) {},
@@ -4937,7 +4939,7 @@ namespace Places {
                 theirs(no, tree, _) => match l.up(i, j, q, match whose(d, [i, j, ..q]) {
                     mine(z, in_, loose, is_, _, _) => {
                         let o := mouth(i, [j, ..q], no, z, in_, loose, is_);
-                        { rw(-(Eq::trans(mapped(outer(ps), o.is_).symm, is_))); a.there(o.i, o.e, o.edge) }
+                        { rw(-(Eq::trans(cong_fn(outer(ps), o.is_).symm, is_))); a.there(o.i, o.e, o.edge) }
                     },
                     theirs(_, tree2, _) => theirs_there(d, _, tree2, h),
                 }) {
@@ -4946,7 +4948,7 @@ namespace Places {
                         Inl(⟨last, (Eq::trans(tree, up), fits)⟩)
                     },
                     Inr(slice) =>
-                        Inr(((slice.fst.fst, Eq::trans(mapped(λ (q: Path) => Grafted(d)([j, ..q]), slice.fst.fst.symm), Eq::trans(tree, Eq::trans(mapped(λ (q: Path) => s.tree([j, ..q]), slice.fst.fst), slice.fst.snd)))), slice.snd)),
+                        Inr(((slice.fst.fst, Eq::trans(cong_fn(λ (q: Path) => Grafted(d)([j, ..q]), slice.fst.fst.symm), Eq::trans(tree, Eq::trans(cong_fn(λ (q: Path) => s.tree([j, ..q]), slice.fst.fst), slice.fst.snd)))), slice.snd)),
                 },
             },
             λ q => match whose(d, q) {
@@ -4959,13 +4961,13 @@ namespace Places {
             λ q i h j fits => match whose(d, q) {
                 mine(z, in_, loose, is_, tree, _) =>
                     {
-                        rw(-(Eq::trans(outer_step(ps, j, z, ours_some(in_)), mapped(λ (q: Path) => [j, ..q], is_))));
+                        rw(-(Eq::trans(outer_step(ps, j, z, ours_some(in_)), cong_fn(λ (q: Path) => [j, ..q], is_))));
                         graft_there(d, [j, ..z], ours_child(z, j, in_), r.down(z, i, out_node(ps, _, i, Eq::trans(tree.symm, h)), j, fits))
                     },
                 theirs(no, tree, _) => match whose(d, [j, ..q]) {
                     mine(z, in_, loose, is_, tree2, _) => λ e => {
                         let o := mouth(j, q, no, z, in_, loose, is_);
-                        same_cell(d, o.i, o.e, o.edge).there(Eq::trans(mapped(u.tree, o.is_.symm), out_some(ps, _, Eq::trans(tree2.symm, e))))
+                        same_cell(d, o.i, o.e, o.edge).there(Eq::trans(cong_fn(u.tree, o.is_.symm), out_some(ps, _, Eq::trans(tree2.symm, e))))
                     },
                     theirs(_, tree2, _) =>
                         λ e => l.down(q, i, Eq::trans(tree.symm, h), j, fits, Eq::trans(tree2.symm, e)),
@@ -4984,7 +4986,7 @@ namespace Places {
         match look(d, [j]) {
             mine(z, in_, is_, _, adr) => {
                 let two := whole(d, j, z, in_, is_);
-                (two.fst, adr.trans(two.snd.trans(mapped(at_, is_))))
+                (two.fst, adr.trans(two.snd.trans(cong_fn(at_, is_))))
             },
             theirs(_, tree, adr) => (theirs_there(d, [j], tree, there), adr),
         }
@@ -5037,7 +5039,7 @@ namespace Places {
                 e,
                 h,
                 { rw(is_); there },
-                mapped(s.tree, is_).trans(none_),
+                cong_fn(s.tree, is_).trans(none_),
             );
         let alone: Grafted(d)(q) = Cell::none := match look(d, q) {
             mine(e, h, is_, _, _) => match not_ours(e, h, is_) {},
@@ -5055,7 +5057,7 @@ namespace Places {
                         Stays::mk(
                             { rw(-is_); graft_there(d, _, in_, stays.there) },
                             alone,
-                            adr.trans(stays.same_.trans(mapped(at_, is_))),
+                            adr.trans(stays.same_.trans(cong_fn(at_, is_))),
                         )
                     },
                 },
@@ -5156,11 +5158,11 @@ namespace Places {
                 (two.fst, λ q free_ h => match whose(d, q) {
                     mine(z, in_, loose, is_, tree, adr) => {
                         let f := two.snd(z, not_fixed_in(in_, loose), mine_there(d, q, z, tree, h));
-                        (λ e => f.fst(Eq::trans(adr, e)), λ n node e => f.snd(n, out_node(ps, _, n, Eq::trans(tree, node)), mapped(λ (a: Adr) => a.block, edge_in(d, 0, q, z, in_, is_).symm).trans(e)))
+                        (λ e => f.fst(Eq::trans(adr, e)), λ n node e => f.snd(n, out_node(ps, _, n, Eq::trans(tree, node)), cong_fn(λ (a: Adr) => a.block, edge_in(d, 0, q, z, in_, is_).symm).trans(e)))
                     },
                     theirs(no, tree, adr) => {
                         let f := foreign(q, free_, theirs_there(d, q, tree, h));
-                        (λ e => f.fst(Eq::trans(adr, e)), λ n node e => f.snd(n, Eq::trans(tree, node), mapped(λ (a: Adr) => a.block, edge(d, 0, q, no).symm).trans(e)))
+                        (λ e => f.fst(Eq::trans(adr, e)), λ n node e => f.snd(n, Eq::trans(tree, node), cong_fn(λ (a: Adr) => a.block, edge(d, 0, q, no).symm).trans(e)))
                     },
                 })
             },
@@ -5176,7 +5178,7 @@ namespace Places {
                             let under2: Under(outer(ps)(z), [i]) := { rw(is_); under };
                             rw(root_of(_, n, i, under_trans(_, _, [n], at.under, u2), under2)) in low;
                             let all :=
-                                or_right(_, _, mapped(Bool::not, yes).trans(Refl()), every_one(k, λ i => ! firm(i) || every(count(c), λ j => steady(j) || lent_not_in(f, c, j, i)), ok, i, low));
+                                or_right(_, _, cong_fn(Bool::not, yes).trans(Refl()), every_one(k, λ i => ! firm(i) || every(count(c), λ j => steady(j) || lent_not_in(f, c, j, i)), ok, i, low));
                             let one :=
                                 every_one(count(c), λ j => steady(j) || lent_not_in(f, c, j, i), all, in_.j, in_.low);
                             impossible_ft(out_of(d.w, c, d.ok, i, z, in_, under2).symm.trans(or_right(_, _, st, one)))
@@ -5191,7 +5193,7 @@ namespace Places {
                                 there
                             })))
                         },
-                        adr.trans(now.snd.trans(mapped(at_, is_))),
+                        adr.trans(now.snd.trans(cong_fn(at_, is_))),
                     )
                 },
             },
@@ -5240,7 +5242,7 @@ namespace Places {
                         p,
                         q,
                         h,
-                        λ e => impossible_tf(Eq::trans(same_self(i), mapped(same(i), root_of(
+                        λ e => impossible_tf(Eq::trans(same_self(i), cong_fn(same(i), root_of(
                             two.witness,
                             i,
                             j,
@@ -5339,13 +5341,13 @@ namespace Places {
         h: used(f, kind, T, z, u).mine(y),
     ): T.mine(y) × Stays_by(f, kind, T, y, z, u) {
         have two := Bool::and_true_split(_, _, h);
-        (two.left, λ hit => or_right(_, _, mapped(Bool::not, hit), two.right))
+        (two.left, λ hit => or_right(_, _, cong_fn(Bool::not, hit), two.right))
     }
 
     theorem new_keeps(
         d: ℕ, y: Name, { a, b: Bool },
         other: is_reg(d, y) = false,
-        h: on_side(is_reg(d, y), a, b),
+        h: Bool::select(is_reg(d, y), a, b),
     ): b = true {
         side_false(_, _, _, other).symm.trans(h)
     }
@@ -5738,7 +5740,7 @@ namespace Places {
                     let ⟨j, is_, yes⟩ := ih(on2, n, a, h);
                     ⟨Succ(j), (is_, yes)⟩
                 };
-                let go: (b: Bool) → on(0) = b → arg(on_side(b, [x, ..lent_open(xs)(on2)], lent_open(xs)(on2)), n) = Some(a) → ∃ j: ℕ, (arg([x, ..xs], j) = Some(a)) × on(j) := λ b => match b {
+                let go: (b: Bool) → on(0) = b → arg(Bool::select(b, [x, ..lent_open(xs)(on2)], lent_open(xs)(on2)), n) = Some(a) → ∃ j: ℕ, (arg([x, ..xs], j) = Some(a)) × on(j) := λ b => match b {
                     true => λ yes => match n {
                         0 => λ h => ⟨0, (h, yes)⟩,
                         n + 1 => λ h => more(n, h),
@@ -5754,7 +5756,7 @@ namespace Places {
         match xs {
             [] => λ h => impossible_ft(h),
             [x, ..xs] with (ih) => λ h => match Bool::or_true_split(_, _, h) {
-                Inl(yes) => ⟨0, mapped(λ (x: ℕ) => Some(x), same_sound(x, r, yes))⟩,
+                Inl(yes) => ⟨0, cong_fn(λ (x: ℕ) => Some(x), same_sound(x, r, yes))⟩,
                 Inr(more) => {
                     let ⟨j, is_⟩ := ih(more);
                     ⟨Succ(j), is_⟩
@@ -5801,13 +5803,13 @@ namespace Places {
         under: Under(p, q),
     ): Covered(count(c), spots(s, c), Cell::ref(p)) {
         let ps := spots(s, c);
-        let here: ps(j) = s.regs(a) := mapped(lent_value(s.regs), is_);
+        let here: ps(j) = s.regs(a) := cong_fn(lent_value(s.regs), is_);
         let ref_ := lent_ref(c, j, _, whole, places(j, a, is_));
         let in_: Ours(count(c), ps, [j]) :=
-            Ours::mk(j, [], arg_low(c.lent, j, a, is_), Refl(), mapped(is_ref, here).trans(ref_));
+            Ours::mk(j, [], arg_low(c.lent, j, a, is_), Refl(), cong_fn(is_ref, here).trans(ref_));
         have at_a_eq: place_of(s.regs(a)) = q := { rw(is_ref_of(_, ref_)) in at_a; at_a };
-        let spot: place_of(ps(j)) = q := mapped(place_of, here).trans(at_a_eq);
-        inner_there(p, under.witness ++ [j], ours_over(under.witness, [j], in_), outer_over(ps, under.witness, [j], one_some(j)).trans(mapped(under.witness.append(), spot).trans(under.proof)))
+        let spot: place_of(ps(j)) = q := cong_fn(place_of, here).trans(at_a_eq);
+        inner_there(p, under.witness ++ [j], ours_over(under.witness, [j], in_), outer_over(ps, under.witness, [j], one_some(j)).trans(cong_fn(under.witness.append(), spot).trans(under.proof)))
     }
 
     theorem part_self(q: Path, a, m: ℕ): is_part(Cell::part(q, a, m), q, a, m) {
@@ -5820,12 +5822,12 @@ namespace Places {
         match n {
             0 => λ h _ _ => below_zero(j, h),
             n + 1 with (ih) => λ h is_ no => {
-                let go: (b: Bool) → is_part(ps(n), q, a, m) = b → on_side(b, Cell::part([n], a, m), inner_part(n, ps, q, a, m)) = Cell::none → False := λ b => match b {
+                let go: (b: Bool) → is_part(ps(n), q, a, m) = b → Bool::select(b, Cell::part([n], a, m), inner_part(n, ps, q, a, m)) = Cell::none → False := λ b => match b {
                     true => λ _ e => some_ne_none((), e),
                     false => λ not_ e => match same_or_less(j, n, h) {
                         Inl(low) => ih(low, is_, e),
                         Inr(last) =>
-                            impossible_tf(part_self(q, a, m).symm.trans(Eq::trans(mapped(λ (v: Cell) => is_part(v, q, a, m), Eq::trans(is_, mapped(ps, last))), not_))),
+                            impossible_tf(part_self(q, a, m).symm.trans(Eq::trans(cong_fn(λ (v: Cell) => is_part(v, q, a, m), Eq::trans(is_, cong_fn(ps, last))), not_))),
                     },
                 };
                 go(_, Refl(), no)
@@ -5855,7 +5857,7 @@ namespace Places {
         (same(m, 0) = false) × (inner_part(n, ps, q, a, m) = Cell::none) × (node_part(inner(n, ps, q), a, m) = Cell::none)
     {
         let w := or_else(inner_part(n, ps, q, a, m), node_part(inner(n, ps, q), a, m));
-        let go: (b: Bool) → on_side(b, Cell::part(q, a, m), w) = Cell::none → (b = false) × (w = Cell::none) := λ b => match b {
+        let go: (b: Bool) → Bool::select(b, Cell::part(q, a, m), w) = Cell::none → (b = false) × (w = Cell::none) := λ b => match b {
             true => λ h => match some_ne_none((), h) {},
             false => λ h => (Refl(), h),
         };
@@ -5895,7 +5897,7 @@ namespace Places {
             Inl(e) => some(same_tail(e)),
             Inr(u) => {
                 let ⟨c, is_⟩ := lent_covers(c, s, places, q, In_lent::mk(h.j, h.a, h.is_, h.whole, h.i, h.at_a, u));
-                some_ne_none((), mapped(λ (o: Option<Path>) => node_part(o, a, m), is_).symm.trans(part_lost(_, _, q, a, m, lost).snd.snd))
+                some_ne_none((), cong_fn(λ (o: Option<Path>) => node_part(o, a, m), is_).symm.trans(part_lost(_, _, q, a, m, lost).snd.snd))
             },
         }
     }
@@ -5951,10 +5953,10 @@ namespace Places {
         let ps := spots(s, c);
         let lent_: (j, a: ℕ) → arg(c.lent, j) = Some(a) → Covered(n, ps, s.regs(a)) := λ j a is_ => {
             let low := arg_low(c.lent, j, a, is_);
-            let is_: ps(j) = s.regs(a) := mapped(lent_value(s.regs), is_);
+            let is_: ps(j) = s.regs(a) := cong_fn(lent_value(s.regs), is_);
             let go: (v: Cell) → ps(j) = v → Covered(n, ps, v) := λ v => match v {
                 ref(p) =>
-                    λ e => inner_there(p, [j], Ours::mk(j, [], low, Refl(), mapped(is_ref, e)), mapped(place_of, e)),
+                    λ e => inner_there(p, [j], Ours::mk(j, [], low, Refl(), cong_fn(is_ref, e)), cong_fn(place_of, e)),
                 part(q, x, m) =>
                     λ e lost => inner_part_some(n, ps, q, x, m, j, low, e, part_lost(n, ps, q, x, m, lost).snd.fst),
                 none => λ _ => (),
@@ -5994,7 +5996,7 @@ namespace Places {
                 let good := use_at(f, c.lent, use_, in_.j, a, is_);
                 let ⟨q, holds, below_⟩ := point_of(z, in_, in_.j, under_ours(in_));
                 have at_a := holds;
-                rw(mapped(lent_value(s.regs), is_)) in at_a;
+                rw(cong_fn(lent_value(s.regs), is_)) in at_a;
                 let ⟨j, low, under⟩ := under_root(w.lies, q, leads_points(_, q, w.live(a, good), at_a));
                 let below_: Under(outer(ps)(z), [j]) := under_trans(_, q, _, below_, under);
                 let test :=

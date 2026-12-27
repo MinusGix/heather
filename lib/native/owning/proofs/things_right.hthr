@@ -35,7 +35,7 @@ namespace Native::Owning {
                 },
                 i + 1 => match j {
                     0 => λ _ => Refl(),
-                    j + 1 => λ no => ih(i, j, y, λ e => no(Places::mapped(λ (n: ℕ) => Succ(n), e))),
+                    j + 1 => λ no => ih(i, j, y, λ e => no(cong_fn(λ (n: ℕ) => Succ(n), e))),
                 },
             },
             _ => λ _ _ _ _ => Refl(),
@@ -64,7 +64,7 @@ namespace Native::Owning {
     ): find(rest ++ c)(o) = find(rest)(t) {
         match rest {
             [] => h,
-            [i, .._] with (ih) => Places::mapped(λ (x: Option<Thing>) => x.bind(λ t => go(t, i)), ih),
+            [i, .._] with (ih) => cong_fn(λ (x: Option<Thing>) => x.bind(λ t => go(t, i)), ih),
         }
     }
 
@@ -85,7 +85,7 @@ namespace Native::Owning {
                 [] =>
                     go_else(t, i, j, v, λ e => no(Places::along(λ (j: ℕ) => Places::Under([j, ..c], [i, ..c]), e, Places::under_self([i, ..c])))),
                 [k, ..rest] =>
-                    Places::mapped(λ (x: Option<Thing>) => x.bind(λ t => go(t, j)), ih(λ e => Places::along(Goes_on, e, ()), λ h => no(Places::under_child(_, _, j, h)))),
+                    cong_fn(λ (x: Option<Thing>) => x.bind(λ t => go(t, j)), ih(λ e => Places::along(Goes_on, e, ()), λ h => no(Places::under_child(_, _, j, h)))),
             },
         }
     }
@@ -99,7 +99,7 @@ namespace Native::Owning {
                 let on: (m: Option<Thing>) → find(c)(o) = m → m.bind(λ t => go(t, i)) = Some(x) → find([i, ..c])(changed(o, i, v, m, put(c))) = Some(v) := λ m => match m {
                     None => λ _ h => Option::none_ne_some(x, h, _),
                     Some(t) =>
-                        λ e h => Places::mapped(λ (m: Option<Thing>) => m.bind(λ t => go(t, i)), ih(change(t, i, v), o, t, e)).trans(go_there(t, i, x, v)(h)),
+                        λ e h => cong_fn(λ (m: Option<Thing>) => m.bind(λ t => go(t, i)), ih(change(t, i, v), o, t, e)).trans(go_there(t, i, x, v)(h)),
                 };
                 on(_, Refl())
             },
@@ -116,7 +116,7 @@ namespace Native::Owning {
                         // `q` begins at the same node, and goes on another way.
                         within(rest, is_) => {
                             let some :=
-                                λ (n: rest = []) => no.left(Places::along(λ (q: Places::Path) => Places::Under([i, ..c], q), Places::mapped(λ (r: Places::Path) => r ++ c, n).symm.trans(is_), Places::under_child(c, c, i, Places::under_self(c))));
+                                λ (n: rest = []) => no.left(Places::along(λ (q: Places::Path) => Places::Under([i, ..c], q), cong_fn(λ (r: Places::Path) => r ++ c, n).symm.trans(is_), Places::under_child(c, c, i, Places::under_self(c))));
                             rw(-is_);
                             rw(find_further(rest, c, _, _, read_same(c)(change(t, i, v), o, t, e)));
                             rw(find_further(rest, c, _, _, e));
@@ -211,9 +211,9 @@ namespace Native::Owning {
             [] => map_nothing(_),
             [i, ..rest] with (ih) => match rest {
                 [] =>
-                    Places::mapped(λ (p: Place) => p.map(λ c => [i, ..c]), map_nothing(_)).trans(map_one_more(_, i, [])),
+                    cong_fn(λ (p: Place) => p.map(λ c => [i, ..c]), map_nothing(_)).trans(map_one_more(_, i, [])),
                 [k, ..rest] =>
-                    Places::mapped(λ (p: Place) => p.map(λ c => [i, ..c]), ih).trans(map_one_more(_, i, [k, ..rest])),
+                    cong_fn(λ (p: Place) => p.map(λ c => [i, ..c]), ih).trans(map_one_more(_, i, [k, ..rest])),
             },
         }
     }
@@ -229,7 +229,7 @@ namespace Native::Owning {
         match ps {
             [] => λ _ r _ h => Option::none_ne_some(r, h, _),
             [p, ..ps] with (ih) => λ j r here => {
-                have after := ih(Succ(j), r, λ i => Eq::trans(Places::mapped(all.get(), by omega), here(Succ(i))));
+                have after := ih(Succ(j), r, λ i => Eq::trans(cong_fn(all.get(), by omega), here(Succ(i))));
                 let last: (at: Place) → p.at = at → at.bind(λ at => Places::strip(at, c).map(λ further => further ++ [j])) = Some(r) → outward(all)(r) = Some(c) := λ at => match at {
                     None => λ _ h => Option::none_ne_some(r, h, _),
                     Some(at) => λ a => {
@@ -239,7 +239,7 @@ namespace Native::Owning {
                                 rw(out_end(all, j, rest));
                                 rw(here(0));
                                 rw(-is_);
-                                Places::mapped(λ (p: Place) => p.map(λ p => rest ++ p), a)
+                                cong_fn(λ (p: Place) => p.map(λ p => rest ++ p), a)
                             },
                             outside(_) => λ h => Option::none_ne_some(r, h, _),
                         };
@@ -256,6 +256,6 @@ namespace Native::Owning {
     }
 
     theorem out_into(ps: List<Loan>, c, r: Places::Path, h: inward(ps, c) = Some(r)): outward(ps)(r) = Some(c) {
-        out_into_from(ps, ps, c)(0, r, λ i => Places::mapped(ps.get(), by omega), h)
+        out_into_from(ps, ps, c)(0, r, λ i => cong_fn(ps.get(), by omega), h)
     }
 }

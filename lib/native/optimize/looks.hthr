@@ -221,7 +221,7 @@ namespace Native::Optimize {
                         λ x i => {
                             let e := same_sound(l.n, old.size, q);
                             let is: w = x :=
-                                Option::some_inj(w, x, Eq::trans(Table::get_newest(old, w), mapped(g.get(), e.symm).trans(i)));
+                                Option::some_inj(w, x, Eq::trans(Table::get_newest(old, w), cong_fn(g.get(), e.symm).trans(i)));
                             let r :=
                                 serves_less(new, m, Sees(s, old), Sees(l.s, g), λ j => below_sees(old, w, j, l.s), w, c.fst);
                             carry(λ (n: ℕ) => Serves(new, n, Sees(l.s, g), x), _, _, number_newest(to, m, l.n, Eq::trans(e, size)), carry(Serves(new, m, Sees(l.s, g)), w, x, is, r))
@@ -236,7 +236,7 @@ namespace Native::Optimize {
                                 carry(λ (n: ℕ) => Serves(new, n, Sees(l.s, g), x), _, _, number_older(to, m, l.n, carry(λ (k: ℕ) => l.n < k, _, _, size, low)), r)
                             },
                             last(e) =>
-                                impossible_ft(Eq::trans(q, mapped(same(l.n), e.symm).trans(same_self(l.n)))),
+                                impossible_ft(Eq::trans(q, cong_fn(same(l.n), e.symm).trans(same_self(l.n)))),
                         },
                         ih(a.snd, c),
                     ),
@@ -358,7 +358,7 @@ namespace Native::Optimize {
     ): Sees(s, g, m) → Sees(Seen::hide(i, s), g, m) {
         match s {
             but(ls) =>
-                λ a => (λ x => no(Eq::trans(x.proof.snd, mapped(λ (x: BitVec(64)) => x.toNat(), line_is(g, i, x.witness, v)(x.proof.fst, h)))), few_too(g, m, ls)(hidden_enough, a)),
+                λ a => (λ x => no(Eq::trans(x.proof.snd, cong_fn(λ (x: BitVec(64)) => x.toNat(), line_is(g, i, x.witness, v)(x.proof.fst, h)))), few_too(g, m, ls)(hidden_enough, a)),
             only(_) => λ a => a,
             none => λ a => a,
         }
@@ -389,7 +389,7 @@ namespace Native::Optimize {
     }
 
     theorem one_value(t: Ty, u, v: Val(t), h: Some(Value::mk(t, u)) = Some(Value::mk(t, v))): u = v {
-        Option::some_inj(u, v, Eq::trans(Value::as_own(t, u), mapped(λ (o: Option<Value>) => val_of(o, t), h).trans(Value::as_own(t, v))))
+        Option::some_inj(u, v, Eq::trans(Value::as_own(t, u), cong_fn(λ (o: Option<Value>) => val_of(o, t), h).trans(Value::as_own(t, v))))
     }
 
     theorem hidden_nears(
@@ -446,7 +446,7 @@ namespace Native::Optimize {
                     let there := a.each(j, same_first(j), _, held.snd.fst);
                     let us: Vals(takes(Op::load(w))) := (r.witness, (vs.snd.fst, ()));
                     let same_: compute(Op::load(w))(us) = compute(Op::load(w))(vs) :=
-                        mapped(native::op::Native::or_zero::<bits(w)>, r.proof.snd.snd(_, ⟨vs.snd.fst, (line_at_right(cs, g, are, j, vs.snd.fst, held.snd.fst), Refl())⟩));
+                        cong_fn(native::op::Native::or_zero::<bits(w)>, r.proof.snd.snd(_, ⟨vs.snd.fst, (line_at_right(cs, g, are, j, vs.snd.fst, held.snd.fst), Refl())⟩));
                     ⟨us, AsGood::mk((r.proof.fst, (there, ())), carry(λ (n: ℕ) => vs.snd.fst.toNat() < n, _, _, r.proof.snd.fst, fine), carry(λ (x: BitVec(bits(w))) => NearAll(Ty::word(w), g, x, compute(Op::load(w))(vs), ss), _, _, same_, near_all_same(Ty::word(w), g, _, ss)))⟩
                 },
                 _ => λ a _ => all_asked(Op::load(w), _, ss, to, g, h, vs, held, fine, a),
@@ -469,7 +469,7 @@ namespace Native::Optimize {
                     let r := l.fst(_, held.fst);
                     let us: Vals(takes(Op::size(w))) := (r.witness, ());
                     let same_: compute(Op::size(w))(us) = compute(Op::size(w))(vs) :=
-                        mapped(λ (n: ℕ) => BitVec::ofNat(n, n := 64), r.proof.snd.fst);
+                        cong_fn(λ (n: ℕ) => BitVec::ofNat(n, n := 64), r.proof.snd.fst);
                     ⟨us, AsGood::mk((r.proof.fst, ()), carry(λ (n: ℕ) => n < pow(2, 64), _, _, r.proof.snd.fst, fine), carry(λ (x: BitVec(64)) => NearAll(index, g, x, compute(Op::size(w))(vs), ss), _, _, same_, near_all_same(index, g, _, ss)))⟩
                 },
                 _ => λ a _ => all_asked(Op::size(w), _, ss, to, g, h, vs, held, fine, a),
@@ -641,7 +641,7 @@ namespace Native::Optimize {
     }
 
     theorem serves_whole(new: Table<Value>, n: ℕ, w: Value, a: Serves(new, n, λ _ => Unit, w)): new.get(n) = Some(w) {
-        a.proof.fst.trans(mapped(λ (v: Val(w.ty)) => Some(Value::mk(w.ty, v)), near_whole(w.ty)(_, _, a.proof.snd)))
+        a.proof.fst.trans(cong_fn(λ (v: Val(w.ty)) => Some(Value::mk(w.ty, v)), near_whole(w.ty)(_, _, a.proof.snd)))
     }
 
     // One more old value, at place `m`, where it serves everyone.

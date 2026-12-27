@@ -31,7 +31,7 @@ namespace Native::Owning::InHeap {
     theorem types_listed(us: List<Ty>): (v: Vals(us)) → types(listed(us)(v)) = us {
         match us {
             [] => λ _ => Refl(),
-            [u, ..us] with (ih) => λ v => mapped(λ (us: List<Ty>) => [u, ..us], ih(v.snd)),
+            [u, ..us] with (ih) => λ v => cong_fn(λ (us: List<Ty>) => [u, ..us], ih(v.snd)),
         }
     }
 
@@ -148,7 +148,7 @@ namespace Native::Owning::InHeap {
             let Q := Good_end(A, now, t, s.who, s.bs, ls, outs, goes, asks);
             let size := env_size(e);
             have fits1: Labels_fit([l, ..ls], e.vals, t) :=
-                more_labels(l, ls, e.vals, t, Label_fits::mk(λ v in_ => s.ours_old(v, without_in(now.ours, used, v, without_in(without(now.ours, used), over_, v, in_).fst).fst), λ h is => ⟨_, mapped(vals_at(t), own_heap(_, now, h, is)).trans(s.heap)⟩), fits);
+                more_labels(l, ls, e.vals, t, Label_fits::mk(λ v in_ => s.ours_old(v, without_in(now.ours, used, v, without_in(without(now.ours, used), over_, v, in_).fst).fst), λ h is => ⟨_, cong_fn(vals_at(t), own_heap(_, now, h, is)).trans(s.heap)⟩), fits);
             have gets1: Gets_there([us, ..outs], goes1, asks1) := match gets {
                 Inl(left) => Inl(⟨left.proof.witness, left.proof.proof.fst⟩),
                 Inr(out) => match out.proof.proof.snd {
@@ -169,7 +169,7 @@ namespace Native::Owning::InHeap {
                 },
             };
             let run1 :=
-                a([l, ..ls], mapped(λ (n: ℕ) => Succ(n), long), now, two.first, two.one, e, t, m, s, fits1, gets1);
+                a([l, ..ls], cong_fn(λ (n: ℕ) => Succ(n), long), now, two.first, two.one, e, t, m, s, fits1, gets1);
             // It went on behind the label.
             have on: (x: Left([us, ..outs])) → goes1(x) → (zs, ys: List<Value>) → returned([us, ..outs])(x) = (0, zs) → Handed(C, A.K.is_, A.was, A.given, now, t, s.who, s.bs, l, zs, ys) → Ends(D, two.second, Table::push_all(ys)(t), Q) := λ x went zs ys ret handed => {
                 let v := way_first(x, zs, ret);

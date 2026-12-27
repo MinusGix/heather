@@ -107,7 +107,7 @@ namespace Native {
             [us, ..rest] with (ih) => λ x => match x {
                 Inl(v) => Refl(),
                 Inr(y) =>
-                    route_inner(us, rest, rest)(own(rest), y).trans(mapped(λ (y: Left(rest)) => Inr::<Vals(us), Left(rest)>(y), ih(y))),
+                    route_inner(us, rest, rest)(own(rest), y).trans(cong_fn(λ (y: Left(rest)) => Inr::<Vals(us), Left(rest)>(y), ih(y))),
             },
         }
     }
@@ -153,7 +153,7 @@ namespace Native {
     ): After(x, a, r) → After(past(g, x), b, g(r)) {
         match x {
             Inl(v) => f(v),
-            Inr(_) => λ h => mapped(g, h),
+            Inr(_) => λ h => cong_fn(g, h),
         }
     }
 
@@ -196,12 +196,12 @@ namespace Native {
     {
         match c {
             jump(os, us, vs, l, xs) =>
-                λ outs ts ls m e d p r h => mapped(leave(outs, vs, pick(outs, os, vs, l)(ls)), same_read(m, e, d, p, vs)(xs)).trans(route_leave(outs, os, vs, l)(ls, _).trans(mapped(route(outs, os)(ls), h))),
+                λ outs ts ls m e d p r h => cong_fn(leave(outs, vs, pick(outs, os, vs, l)(ls)), same_read(m, e, d, p, vs)(xs)).trans(route_leave(outs, os, vs, l)(ls, _).trans(cong_fn(route(outs, os)(ls), h))),
             set(os, us, o, xs, _) with (rest) => λ outs ts ls m e d p r h => {
                 let q := same_read(m, e, d, p, takes(o))(xs);
                 let v := compute(o)(read(takes(o), e)(move_places(m, takes(o))(xs)));
                 let w := compute(o)(read(takes(o), d)(xs));
-                let same: v = w := mapped(compute(o), q);
+                let same: v = w := cong_fn(compute(o), q);
                 (along(Fine(o), q, h.fst), rest(outs, ts.push(gives(o)), ls, lift(m), push(e, v), push(d, w), along(λ w => Alike(lift::<us, ts, gives(o)>(m), push(e, v), push(d, w)), same, same_lift(m, e, d, p, v)), r, h.snd))
             },
             branch(os, us, c, _, _) with (yes, no) =>
@@ -214,7 +214,7 @@ namespace Native {
                 along(λ s => Rounds<Vals(vs), Left(outs)>(λ s x => Goes(D, [vs, ..outs], Table::push_all(vs)(ts), new)(push_vals(vs)(ts, e, s), x), s, route(outs, os)(ls, r)), same_read(m, e, d, p, vs)(begin_).symm, rounds_map(route(outs, os)(ls), _, _, λ s x h => along(Goes(D, [vs, ..outs], Table::push_all(vs)(ts), new)(push_vals(vs)(ts, e, s)), route_under(vs, outs, os, ls, x), body([vs, ..outs], Table::push_all(vs)(ts), under_label(vs, outs, os, ls), lift_all(vs)(us, ts, m), push_vals(vs)(ts, e, s), push_vals(vs)(us, d, s), same_lift_all(vs)(us, ts, m, e, d, p, s), x, h)), _, r, h))
             },
             call(os, us, f, xs, ks) =>
-                λ outs ts ls m e d p r h => ⟨h.witness, (along(λ v => D(f, v, h.witness), same_read(m, e, d, p, f.params)(xs).symm, h.proof.fst), route_both(outs, os, ls, f.ways)(ks, h.witness).trans(mapped(route(outs, os)(ls), h.proof.snd)))⟩,
+                λ outs ts ls m e d p r h => ⟨h.witness, (along(λ v => D(f, v, h.witness), same_read(m, e, d, p, f.params)(xs).symm, h.proof.fst), route_both(outs, os, ls, f.ways)(ks, h.witness).trans(cong_fn(route(outs, os)(ls), h.proof.snd)))⟩,
         }
     }
 
@@ -297,7 +297,7 @@ namespace Native {
         let new := move(_, _, rest)(_, _, own([us, ..outs]), exchange(us, ts, gives(o)));
         let old :=
             λ (s: Vals(us)) => compute(o)(read(takes(o), push_vals(us)(ts, e, s))(all_over(us, ts, takes(o))(xs)));
-        (fine, along(λ s => Rounds<Vals(us), Left(outs)>(λ s x => Goes(D, [us, ..outs], Table::push_all(us)(ts.push(gives(o))), new)(push_vals(us)(ts.push(gives(o)), push(e, v), s), x), s, r), same_read(weaken::<ts, ts, gives(o)>(stay(ts)), push(e, v), e, same_weaken::<ts, ts, gives(o)>(stay(ts), e, e, same_stay(e), v), us)(start).symm, rounds_same(_, _, λ s x g => along(Goes(D, [us, ..outs], Table::push_all(us)(ts.push(gives(o))), new)(push_vals(us)(ts.push(gives(o)), push(e, v), s)), route_own([us, ..outs])(x), move_goes(D, _, _, rest)(_, _, own([us, ..outs]), exchange(us, ts, gives(o)), push_vals(us)(ts.push(gives(o)), push(e, v), s), push(push_vals(us)(ts, e, s), old(s)), along(λ w => Alike(exchange(us, ts, gives(o)), push_vals(us)(ts.push(gives(o)), push(e, v), s), push(push_vals(us)(ts, e, s), w)), mapped(compute(o), same(s).symm), exchange_same(us, ts, gives(o), e, v, s)), x, g.snd)), _, r, h)))
+        (fine, along(λ s => Rounds<Vals(us), Left(outs)>(λ s x => Goes(D, [us, ..outs], Table::push_all(us)(ts.push(gives(o))), new)(push_vals(us)(ts.push(gives(o)), push(e, v), s), x), s, r), same_read(weaken::<ts, ts, gives(o)>(stay(ts)), push(e, v), e, same_weaken::<ts, ts, gives(o)>(stay(ts), e, e, same_stay(e), v), us)(start).symm, rounds_same(_, _, λ s x g => along(Goes(D, [us, ..outs], Table::push_all(us)(ts.push(gives(o))), new)(push_vals(us)(ts.push(gives(o)), push(e, v), s)), route_own([us, ..outs])(x), move_goes(D, _, _, rest)(_, _, own([us, ..outs]), exchange(us, ts, gives(o)), push_vals(us)(ts.push(gives(o)), push(e, v), s), push(push_vals(us)(ts, e, s), old(s)), along(λ w => Alike(exchange(us, ts, gives(o)), push_vals(us)(ts.push(gives(o)), push(e, v), s), push(push_vals(us)(ts, e, s), w)), cong_fn(compute(o), same(s).symm), exchange_same(us, ts, gives(o), e, v, s)), x, g.snd)), _, r, h)))
     }
 
     theorem after_same<V, R>(x: V ∨ R, a, b: V → Sort, r: R, f: (v: V) → a(v) → b(v)): After(x, a, r) → After(x, b, r) {

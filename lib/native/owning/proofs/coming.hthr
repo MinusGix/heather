@@ -65,7 +65,7 @@ namespace Native::Owning::InHeap {
         spent: next.spent = now.spent,
         ours: (v: ℕ) → (v = n → Empty) → Places::has(next.ours, v) = Places::has(now.ours, v),
         things: (k: Lent) → newest(next.things, k) = (match u {
-            thing(l) => on_side(l.same_(k).is_some(), Some(n), newest(now.things, k)),
+            thing(l) => Bool::select(l.same_(k).is_some(), Some(n), newest(now.things, k)),
             _ => newest(now.things, k),
         }),
     }
@@ -115,7 +115,7 @@ namespace Native::Owning::InHeap {
         z: Value, zs: List<Value>, blocks: List<Option<ℕ>>, n, c: ℕ,
         plain: is_block(z.ty) = false,
     ): new_names([z, ..zs])(blocks, n)(c) = new_names(zs)(blocks, Succ(n))(c) {
-        mapped(λ (b: Bool) => one_name(b, new_names(zs))(blocks, n)(c), plain)
+        cong_fn(λ (b: Bool) => one_name(b, new_names(zs))(blocks, n)(c), plain)
     }
 
     // A new name is that of a block that comes.
@@ -136,9 +136,9 @@ namespace Native::Owning::InHeap {
                             None => λ n c v is => ih(blocks, Succ(n), c, v, is),
                             Some(at_) => λ n c v is => match is_or_not(c, at_) {
                                 Inl(here) =>
-                                    mapped(Places::has([at_, ..there_are(blocks)]), here).trans(has_cons_here(_, _)),
+                                    cong_fn(Places::has([at_, ..there_are(blocks)]), here).trans(has_cons_here(_, _)),
                                 Inr(other) =>
-                                    mapped(λ (b: Bool) => same(at_, c) || b, ih(blocks, Succ(n), c, v, put_else(_, at_, Some(n), c, other).symm.trans(is))).trans(or_true_(_)),
+                                    cong_fn(λ (b: Bool) => same(at_, c) || b, ih(blocks, Succ(n), c, v, put_else(_, at_, Some(n), c, other).symm.trans(is))).trans(or_true_(_)),
                             },
                         },
                     },
@@ -161,7 +161,7 @@ namespace Native::Owning::InHeap {
     // The newest thing of a kind is the new value, or it is the one from before.
     fn thing_case(u: Ty, k: Lent, n: ℕ, old: Option<ℕ>) → Option<ℕ> {
         match u {
-            thing(l) => on_side(l.same_(k).is_some(), Some(n), old),
+            thing(l) => Bool::select(l.same_(k).is_some(), Some(n), old),
             _ => old,
         }
     }
@@ -174,9 +174,9 @@ namespace Native::Owning::InHeap {
             mk(u, x) => match u {
                 thing(l) => match e: l.same_(k).is_some() {
                     true =>
-                        λ is => Inl((Option::some_inj(_, _, is).symm, mapped(λ (b: Bool) => on_side(b, Some(Value::mk(Ty::thing(l), x)), None), e))),
+                        λ is => Inl((Option::some_inj(_, _, is).symm, cong_fn(λ (b: Bool) => Bool::select(b, Some(Value::mk(Ty::thing(l), x)), None), e))),
                     false =>
-                        λ is => Inr((is, mapped(λ (b: Bool) => on_side(b, Some(Value::mk(Ty::thing(l), x)), None), e))),
+                        λ is => Inr((is, cong_fn(λ (b: Bool) => Bool::select(b, Some(Value::mk(Ty::thing(l), x)), None), e))),
                 },
                 _ => λ is => Inr((is, Refl())),
             },
@@ -193,10 +193,10 @@ namespace Native::Owning::InHeap {
                 newest_on_top(vals, z, k);
             match which_thing(z, k, vals.size, n, newest(now.things, k), one.things(k).symm.trans(is)) {
                 Inl(new_) =>
-                    ⟨z, (mapped(vals.push(z).get(), new_.fst).trans(Table::get_newest(vals, z)), top.trans(mapped(λ (o: Option<Value>) => or_older(o, newest_in(vals, k, vals.size)), new_.snd)))⟩,
+                    ⟨z, (cong_fn(vals.push(z).get(), new_.fst).trans(Table::get_newest(vals, z)), top.trans(cong_fn(λ (o: Option<Value>) => or_older(o, newest_in(vals, k, vals.size)), new_.snd)))⟩,
                 Inr(old) => {
                     let y := t(k, n, old.fst);
-                    ⟨y.witness, (grows_one(vals, z)(_, _, y.proof.fst), top.trans(mapped(λ (o: Option<Value>) => or_older(o, newest_in(vals, k, vals.size)), old.snd).trans(y.proof.snd)))⟩
+                    ⟨y.witness, (grows_one(vals, z)(_, _, y.proof.fst), top.trans(cong_fn(λ (o: Option<Value>) => or_older(o, newest_in(vals, k, vals.size)), old.snd).trans(y.proof.snd)))⟩
                 },
             }
         }
@@ -207,7 +207,7 @@ namespace Native::Owning::InHeap {
         same_: next.spent = now.spent,
         free: is_spent(next, v) = false,
     ): is_spent(now, v) = false {
-        mapped(λ (xs: List<ℕ × ℕ>) => Places::has(xs.map(λ (x: ℕ × ℕ) => x.fst), v), same_).symm.trans(free)
+        cong_fn(λ (xs: List<ℕ × ℕ>) => Places::has(xs.map(λ (x: ℕ × ℕ) => x.fst), v), same_).symm.trans(free)
     }
 
     theorem next_plain<X>(
@@ -220,22 +220,22 @@ namespace Native::Owning::InHeap {
         let next := come_one(z.ty, vals.size, now);
         let one := came_plain(z.ty, vals.size, now, plain);
         have same_: (v: ℕ) → (v = vals.size → Empty) → Same_for(now, next, v) :=
-            λ v other => Same_for::mk(one.places(v, other), λ free => free_too(now, next, v, one.spent, free), one.ours(v, other), mapped(λ (xs: List<ℕ>) => Places::has(xs, v), one.lent));
+            λ v other => Same_for::mk(one.places(v, other), λ free => free_too(now, next, v, one.spent, free), one.ours(v, other), cong_fn(λ (xs: List<ℕ>) => Places::has(xs, v), one.lent));
         have names: (c: ℕ) → new_names([z, ..zs])(blocks, vals.size)(c) = new_names(zs)(blocks, vals.size + 1)(c) :=
-            λ c => names_plain(z, zs, blocks, vals.size, c, plain).trans(mapped(λ (n: ℕ) => new_names(zs)(blocks, n)(c), next_is(vals.size).symm));
+            λ c => names_plain(z, zs, blocks, vals.size, c, plain).trans(cong_fn(λ (n: ℕ) => new_names(zs)(blocks, n)(c), next_is(vals.size).symm));
         let split := vals_split(s.there);
         let eq := cons_inj(_, _, _, _, split.is_);
         Coming::mk(
             s.holds,
             s.tidy,
-            s.size.trans(one_further(now.size, new.len()).symm.trans(mapped(λ (n: ℕ) => n + new.len(), one.size.symm))),
+            s.size.trans(one_further(now.size, new.len()).symm.trans(cong_fn(λ (n: ℕ) => n + new.len(), one.size.symm))),
             s.steady,
-            mapped(vals_at(t), one.heap).trans(s.heap),
-            mapped(λ (xs: List<ℕ>) => xs.len(), one.heap).trans(s.heap_long),
-            mapped(λ (n: ℕ) => vals_at(t, Outline::from_on(n, new.len())), one.size.trans(next_is(now.size))).trans(split.more.trans(mapped(λ (xs: List<Value>) => Some(xs), eq.snd))),
+            cong_fn(vals_at(t), one.heap).trans(s.heap),
+            cong_fn(λ (xs: List<ℕ>) => xs.len(), one.heap).trans(s.heap_long),
+            cong_fn(λ (n: ℕ) => vals_at(t, Outline::from_on(n, new.len())), one.size.trans(next_is(now.size))).trans(split.more.trans(cong_fn(λ (xs: List<Value>) => Some(xs), eq.snd))),
             λ v y is => match newest_or_old(vals, z, v, y, is) {
                 Inl(here) =>
-                    new_stands(one.place, (plain, λ _ => split.one.trans(mapped(λ (x: Value) => Some(x), eq.fst))), here),
+                    new_stands(one.place, (plain, λ _ => split.one.trans(cong_fn(λ (x: Value) => Some(x), eq.fst))), here),
                 Inr(before) => {
                     let same2 :=
                         same_(v, λ is => lt_irrefl(vals.size, carry(λ (v: ℕ) => v < vals.size, _, _, is, before.fst)));
@@ -250,7 +250,7 @@ namespace Native::Owning::InHeap {
             s.apart,
             things_one(now, next, vals, z, one, s.things),
             λ v in_ => {
-                let l := s.lent(v, mapped(λ (xs: List<ℕ>) => Places::has(xs, v), one.lent).symm.trans(in_));
+                let l := s.lent(v, cong_fn(λ (xs: List<ℕ>) => Places::has(xs, v), one.lent).symm.trans(in_));
                 (one.ours(v, λ is => lt_irrefl(vals.size, carry(λ (v: ℕ) => v < vals.size, _, _, is, l.snd))).trans(l.fst), never_newer(vals, v, l.snd))
             },
             λ v mine => match is_or_not(v, vals.size) {
@@ -280,7 +280,7 @@ namespace Native::Owning::InHeap {
             [] => λ is => Inr(is),
             [_, .._] => λ is => match is_or_not(c, at_.toNat()) {
                 Inl(here) =>
-                    Inl((Option::some_inj(_, _, mapped(put_in(new_names(zs)(blocks, Succ(n)), at_.toNat(), Some(n)), here).trans(put_here(_, _, _)).symm.trans(is)).symm, (some_more(_), here))),
+                    Inl((Option::some_inj(_, _, cong_fn(put_in(new_names(zs)(blocks, Succ(n)), at_.toNat(), Some(n)), here).trans(put_here(_, _, _)).symm.trans(is)).symm, (some_more(_), here))),
                 Inr(other) => Inr(put_else(_, _, _, c, other).symm.trans(is)),
             },
         }
@@ -309,7 +309,7 @@ namespace Native::Owning::InHeap {
         match slots {
             [] => λ _ is => is,
             [_, .._] =>
-                λ d is => put_else(_, _, _, c, λ here => impossible_tf(names_in(zs)(blocks, Succ(n), c, v, is).symm.trans(mapped(Places::has(there_are(blocks)), here).trans(in_mem(_, _, d.fst))))).trans(is),
+                λ d is => put_else(_, _, _, c, λ here => impossible_tf(names_in(zs)(blocks, Succ(n), c, v, is).symm.trans(cong_fn(Places::has(there_are(blocks)), here).trans(in_mem(_, _, d.fst))))).trans(is),
         }
     }
 
@@ -337,18 +337,18 @@ namespace Native::Owning::InHeap {
         let w := Where::block(now.size, now.size + 1, width_of(block_ty(wide)));
         let next := come_one(block_ty(wide), n, now);
         have here: next.places(n) = Where::block(now.size, now.size + 1, wide) :=
-            place_new(now.places, n, w).trans(mapped(λ (k: Width) => Where::block(now.size, now.size + 1, k), width_is(wide)));
+            place_new(now.places, n, w).trans(cong_fn(λ (k: Width) => Where::block(now.size, now.size + 1, k), width_is(wide)));
         let ours := has_cons_here(n, now.ours);
         let first := vals_split(s.there);
         let eq := cons_inj(_, _, _, _, first.is_);
-        let second := vals_split(first.more.trans(mapped(λ (xs: List<Value>) => Some(xs), eq.snd)));
+        let second := vals_split(first.more.trans(cong_fn(λ (xs: List<Value>) => Some(xs), eq.snd)));
         let eq2 := cons_inj(_, _, _, _, second.is_);
         have begins: t.get(now.size) = Some(word_value(at_)) :=
-            first.one.trans(mapped(λ (x: Value) => Some(x), eq.fst));
+            first.one.trans(cong_fn(λ (x: Value) => Some(x), eq.fst));
         have places: t.get(now.size + 1) = Some(word_value(k)) :=
-            mapped(t.get(), next_is(now.size)).trans(second.one.trans(mapped(λ (x: Value) => Some(x), eq2.fst)));
+            cong_fn(t.get(), next_is(now.size)).trans(second.one.trans(cong_fn(λ (x: Value) => Some(x), eq2.fst)));
         have names: (c, v: ℕ) → new_names(zs)(blocks, n + 1)(c) = Some(v) → new_names(zs)(blocks, Succ(n))(c) = Some(v) :=
-            λ c v is => mapped(λ (n: ℕ) => new_names(zs)(blocks, n)(c), next_is(n)).symm.trans(is);
+            λ c v is => cong_fn(λ (n: ℕ) => new_names(zs)(blocks, n)(c), next_is(n)).symm.trans(is);
         have same_: (v: ℕ) → (v = n → Empty) → Same_for(now, next, v) :=
             λ v other => Same_for::mk(place_else(now.places, n, w, v, other), λ free => free, has_cons_else(n, now.ours, v, other), Refl());
         Coming::mk(
@@ -358,7 +358,7 @@ namespace Native::Owning::InHeap {
             s.steady,
             s.heap,
             s.heap_long,
-            mapped(λ (i: ℕ) => vals_at(t, Outline::from_on(i, new.len())), two_next(now.size)).trans(second.more.trans(mapped(λ (xs: List<Value>) => Some(xs), eq2.snd))),
+            cong_fn(λ (i: ℕ) => vals_at(t, Outline::from_on(i, new.len())), two_next(now.size)).trans(second.more.trans(cong_fn(λ (xs: List<Value>) => Some(xs), eq2.snd))),
             λ v y is => match newest_or_old(vals, z, v, y, is) {
                 Inl(new_) =>
                     new_stands(here, ⟨slots, (Refl(), λ _ => Block_here::mk(at_, k, begins, places, lies, Inl((ours, λ some => s.named(_, _, named_first(wide, at_, slots, zs, blocks, n, some))))))⟩, new_),
@@ -372,7 +372,7 @@ namespace Native::Owning::InHeap {
                 Inr(comes) => match name_of(wide, at_, slots, zs, blocks, n, c, v, comes) {
                     Inl(this) =>
                         Inl(carry(λ (v: ℕ) => Owned(next, vals.push(z), t, c, v), _, _, this.fst.symm, Owned::mk(now.size, now.size + 1, wide, slots, at_, here, ours, Table::get_newest(vals, z), this.snd.fst, begins, this.snd.snd))),
-                    Inr(later) => Inr(mapped(λ (n: ℕ) => new_names(zs)(blocks, n)(c), next_is(n)).trans(later)),
+                    Inr(later) => Inr(cong_fn(λ (n: ℕ) => new_names(zs)(blocks, n)(c), next_is(n)).trans(later)),
                 },
             },
             λ c v is => s.named(c, v, named_later(wide, at_, slots, zs, blocks, n, c, v, s.apart, names(c, v, is))),
@@ -477,7 +477,7 @@ namespace Native::Owning::InHeap {
                             None => λ n c v is => one_less(n, v, ih(blocks, Succ(n), c, v, is)),
                             Some(at_) => λ n c v is => match is_or_not(c, at_) {
                                 Inl(here) =>
-                                    carry(λ (v: ℕ) => n <= v, _, _, Option::some_inj(_, _, mapped(put_in(new_names(zs)(blocks, Succ(n)), at_, Some(n)), here).trans(put_here(_, _, _)).symm.trans(is)), le_refl(n)),
+                                    carry(λ (v: ℕ) => n <= v, _, _, Option::some_inj(_, _, cong_fn(put_in(new_names(zs)(blocks, Succ(n)), at_, Some(n)), here).trans(put_here(_, _, _)).symm.trans(is)), le_refl(n)),
                                 Inr(other) =>
                                     one_less(n, v, ih(blocks, Succ(n), c, v, put_else(_, at_, Some(n), c, other).symm.trans(is))),
                             },

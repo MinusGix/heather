@@ -71,7 +71,7 @@ namespace Native::Owning::InHeap {
     fn plan_for(G: Plans, x: Part) → Option<List<Bool>> {
         let ts := Table::of_list(x.f.params);
         let needs := has_no_blocks(x.f).not().or(changes(G, x.f.ways, ts, x.code));
-        on_side(needs, Some(on_side(some_block(x.f.params), takes_of(x.f.params, uses_up(G, x.f.ways, ts, x.code))(0), [])), None)
+        Bool::select(needs, Some(Bool::select(some_block(x.f.params), takes_of(x.f.params, uses_up(G, x.f.ways, ts, x.code))(0), [])), None)
     }
 
     // For routines in this order: each after those that it calls. This is only a proposal. If it isn't right, the program doesn't
@@ -81,7 +81,7 @@ namespace Native::Owning::InHeap {
             [] => λ G => G,
             [x, .._] with (rest) => λ G => {
                 let plan := plan_for(G, x);
-                rest(λ n => on_side(same(n, x.f.name), plan, G(n)))
+                rest(λ n => Bool::select(same(n, x.f.name), plan, G(n)))
             },
         }
     }
@@ -98,7 +98,7 @@ namespace Native::Owning::InHeap {
             [] => λ _ _ small => small,
             [x, .._] with (ih) => λ all G small => {
                 have ⟨head, rest⟩ := Bool::and_true_split(_, _, all);
-                ih(rest, λ n => on_side(same(n, x.f.name), plan_for(G, x), G(n)), λ n takes has => match e: same(n, x.f.name) {
+                ih(rest, λ n => Bool::select(same(n, x.f.name), plan_for(G, x), G(n)), λ n takes has => match e: same(n, x.f.name) {
                     true => { rw(same_sound(n, x.f.name, e)); Bool::not_true_split(_, head) },
                     false => small(n, takes, has),
                 })
@@ -393,7 +393,7 @@ namespace Native::Owning::InHeap {
                 [b, ..more] => {
                     let one := cons_inj(_, _, _, _, is);
                     let two := cons_inj(_, _, _, _, one.snd);
-                    Two_there::mk(mapped(λ (v: Value) => Some(v), one.fst.symm), there, Value::inj(Ty::thing(Lent::errors), now, new, two.fst))
+                    Two_there::mk(cong_fn(λ (v: Value) => Some(v), one.fst.symm), there, Value::inj(Ty::thing(Lent::errors), now, new, two.fst))
                 },
             },
         }
@@ -410,7 +410,7 @@ namespace Native::Owning::InHeap {
         let two := two_there(h.ts, r.snd.fst, h.e, new, r.snd.snd.fst, h.there, both_.snd);
         let out := h.begins(0, _, out_value(x.snd.fst), two.first, Refl());
         let err := h.begins(1, _, err_value(x.snd.snd.fst), two.second, Refl());
-        Inr(⟨Output::mk(r.snd.fst), ⟨e, ⟨⟨out.witness, out.proof.symm⟩, ⟨err.witness, err.proof.symm⟩, ⟨mapped(λ (b: u8) => (b, (Output::mk(r.snd.fst), Errors::mk(r.snd.snd.fst))), status).trans(mapped(λ (t: std::world::thing::Thing) => ((71: u8), (Output::mk(r.snd.fst), Errors::mk(t))), two.same_)), h.why⟩⟩⟩⟩)
+        Inr(⟨Output::mk(r.snd.fst), ⟨e, ⟨⟨out.witness, out.proof.symm⟩, ⟨err.witness, err.proof.symm⟩, ⟨cong_fn(λ (b: u8) => (b, (Output::mk(r.snd.fst), Errors::mk(r.snd.snd.fst))), status).trans(cong_fn(λ (t: std::world::thing::Thing) => ((71: u8), (Output::mk(r.snd.fst), Errors::mk(t))), two.same_)), h.why⟩⟩⟩⟩)
     }
 
     theorem all_or_out_of_memory(
@@ -420,7 +420,7 @@ namespace Native::Owning::InHeap {
     ): AllOrOutOfMemory(told(x), told(r), Why) {
         match h {
             Inl(same_) =>
-                Inl(mapped(told, Or::inl_inj<Vals(back_types(true, [Lent::output, Lent::errors])), Empty>(x, r, same_)).symm),
+                Inl(cong_fn(told, Or::inl_inj<Vals(back_types(true, [Lent::output, Lent::errors])), Empty>(x, r, same_)).symm),
             Inr(early) => ends_as_told(x, r, Why, early),
         }
     }

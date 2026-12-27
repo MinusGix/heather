@@ -25,7 +25,7 @@ namespace Places {
     {
         match long {
             None =>
-                λ one h => ⟨0, (along(λ (m: ℕ) => 0 < m, one, first_low(0)), mapped(λ (i: ℕ) => [i, ..q], std::num::nat::plus_zero_right(x)).trans(h))⟩,
+                λ one h => ⟨0, (along(λ (m: ℕ) => 0 < m, one, first_low(0)), cong_fn(λ (i: ℕ) => [i, ..q], std::num::nat::plus_zero_right(x)).trans(h))⟩,
             Some(_) => λ _ h => h,
         }
     }
@@ -96,9 +96,9 @@ namespace Places {
             Code::op(Op::word(d, λ xs => f(at_or(xs, 0)(0), at_or(xs, 0)(1)), [x, y]))
         }
 
-        fn less(d, x, y: ℕ) → Code { on_two(λ a b => on_side(leb(Succ(a), b), 1, 0), d, x, y) }
+        fn less(d, x, y: ℕ) → Code { on_two(λ a b => Bool::select(leb(Succ(a), b), 1, 0), d, x, y) }
 
-        fn differ_(d, x, y: ℕ) → Code { on_two(λ a b => on_side(same(a, b), 0, 1), d, x, y) }
+        fn differ_(d, x, y: ℕ) → Code { on_two(λ a b => Bool::select(same(a, b), 0, 1), d, x, y) }
 
         fn plus_(d, x: ℕ) → Code { Code::op(Op::word(d, λ xs => at_or(xs, 0)(0), [x])) }
 

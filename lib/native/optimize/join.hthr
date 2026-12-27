@@ -261,7 +261,7 @@ namespace Native::Optimize {
         h: Holds(p, g, vals, G),
         w: Value,
     ): g.push(w).get(G.classes.size) = Some(w) {
-        mapped(g.push(w).get(), h.size).trans(get_next(g, w))
+        cong_fn(g.push(w).get(), h.size).trans(get_next(g, w))
     }
 
     // ## Joining two classes

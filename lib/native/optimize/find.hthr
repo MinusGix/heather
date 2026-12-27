@@ -145,7 +145,7 @@ namespace Native::Optimize {
         vs: Vals(takes(o)),
         a: HeldAll(g, takes(o))(ns, vs),
     ): w = Value::mk(gives(o), compute(o)(vs)) {
-        i.is.trans(mapped(λ (v: Vals(takes(o))) => Value::mk(gives(o), compute(o)(v)), all_same(g, takes(o))(ns, i.vs, vs, i.args, a)))
+        i.is.trans(cong_fn(λ (v: Vals(takes(o))) => Value::mk(gives(o), compute(o)(v)), all_same(g, takes(o))(ns, i.vs, vs, i.args, a)))
     }
 
     fn same_numbers(xs: List<ℕ>) → (ys: List<ℕ>) → Option<(xs = ys)> {

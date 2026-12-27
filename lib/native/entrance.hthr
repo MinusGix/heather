@@ -428,7 +428,7 @@ namespace Native {
             λ f v x => (y: Left(f.ways)) → Opens(D, f, v, y) → x = y,
             λ e name is_ v x h y g => {
                 rw(opens_through_eq(D, e, name, is_, v, y)) in g;
-                h.proof.is_.symm.trans(mapped(outcome_out(v.fst, v.snd.fst, e.ways), one(e.inside(), _, h.witness, g.witness, h.proof.runs, g.proof.runs))).trans(g.proof.is_)
+                h.proof.is_.symm.trans(cong_fn(outcome_out(v.fst, v.snd.fst, e.ways), one(e.inside(), _, h.witness, g.witness, h.proof.runs, g.proof.runs))).trans(g.proof.is_)
             },
             f,
         )(v, x, h, y)

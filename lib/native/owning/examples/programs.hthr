@@ -119,7 +119,7 @@ namespace Places::Short {
     fn only_old(n: ℕ, from: List<Source>) → List<Source> {
         match from {
             [] => [],
-            [z, .._] with (ih) => on_side(from_own(n, [z]), ih, [z, ..ih]),
+            [z, .._] with (ih) => Bool::select(from_own(n, [z]), ih, [z, ..ih]),
         }
     }
 
@@ -127,18 +127,18 @@ namespace Places::Short {
         match near {
             [] => [],
             [e, .._] with (ih) =>
-                on_side(leb(Succ(e.who), n), [e, ..ih], on_side(leb(Succ(e.who), n + own), ih, [Near::mk(e.who - own, e.says), ..ih])),
+                Bool::select(leb(Succ(e.who), n), [e, ..ih], Bool::select(leb(Succ(e.who), n + own), ih, [Near::mk(e.who - own, e.says), ..ih])),
         }
     }
 
     // What is left at the end for the caller: not the routine's own variables, and no reference to one
     // of them. Those in `returns` stay, whatever they are, and then the check says what is wrong.
     fn row_closed(n, own: ℕ, returns: List<ℕ>, t: Known, i: ℕ) → Row {
-        match row_at(t.rows, on_side(leb(Succ(i), n), i, i + own)) {
+        match row_at(t.rows, Bool::select(leb(Succ(i), n), i, i + own)) {
             gone(by) => Row::gone(by),
             here(use_, mine, a, near, from) => {
                 let asked := leb(Succ(i), n) || among(i, each(λ r => up(n, now(t)(r)), returns));
-                on_side(from_own(n, from) && ! asked, Row::gone(i), Row::here(use_, mine, a, near_closed(n, own, near), only_old(n, from)))
+                Bool::select(from_own(n, from) && ! asked, Row::gone(i), Row::here(use_, mine, a, near_closed(n, own, near), only_old(n, from)))
             },
         }
     }
@@ -322,7 +322,7 @@ namespace Places::Short {
                 one_after([step(3, 1, 7), load(4, 3), Code::op(Op::word(
                     5,
                     λ xs => match xs {
-                        [a, ..xs] => on_side(same(a, at_or(xs, 0)(0)), 1, 0),
+                        [a, ..xs] => Bool::select(same(a, at_or(xs, 0)(0)), 1, 0),
                         [] => 0,
                     },
                     [4, 0],
@@ -521,7 +521,7 @@ namespace Places::Short {
         Code::op(Op::word(
             d,
             λ xs => match xs {
-                [a, ..xs] => on_side(same(a, at_or(xs, 0)(0)), 1, 0),
+                [a, ..xs] => Bool::select(same(a, at_or(xs, 0)(0)), 1, 0),
                 [] => 0,
             },
             [x, key],
@@ -1402,14 +1402,14 @@ namespace Places::Short {
     fn fields_in(k: ℕ, xs: List<ℕ>) → List<ℕ> {
         match k {
             0 => [],
-            j + 1 with (ih) => ih ++ on_side(among(j, xs), [j], []),
+            j + 1 with (ih) => ih ++ Bool::select(among(j, xs), [j], []),
         }
     }
 
     fn place_in(xs: List<ℕ>, j: ℕ) → ℕ {
         match xs {
             [] => 0,
-            [x, .._] with (ih) => on_side(same(x, j), 0, Succ(ih)),
+            [x, .._] with (ih) => Bool::select(same(x, j), 0, Succ(ih)),
         }
     }
 

@@ -6,7 +6,7 @@ namespace Native::Owning::Outline {
 
     // The values that are in scope behind it: those before `base`, and the ones that it takes.
     fn entered(g: Values, base: ℕ, us: List<Ty>, vs: Vals(us)) → Values {
-        λ n => Places::on_side(leb(Succ(n), base), g(n), value_nth(us)(vs)(n - base))
+        λ n => Bool::select(leb(Succ(n), base), g(n), value_nth(us)(vs)(n - base))
     }
 
     theorem entered_low(
@@ -23,7 +23,7 @@ namespace Native::Owning::Outline {
     theorem entered_at(g: Values, base: ℕ, us: List<Ty>, vs: Vals(us), i: ℕ):
         entered(g, base, us, vs)(base + i) = value_nth(us)(vs)(i)
     {
-        Places::side_false(leb(Succ(base + i), base), _, _, leb_false(_, _, just_past(base, i))).trans(Places::mapped(value_nth(us)(vs), off_by(base, i)))
+        Places::side_false(leb(Succ(base + i), base), _, _, leb_false(_, _, just_past(base, i))).trans(cong_fn(value_nth(us)(vs), off_by(base, i)))
     }
 
     // The registers before `base` are as they were, and the new values are right.
@@ -39,7 +39,7 @@ namespace Native::Owning::Outline {
         match us {
             [] => λ _ => None,
             [u, .._] with (ih) =>
-                λ vs => Places::on_side(is_owners(u), Some(things_in(Value::mk(u, vs.fst))), ih(vs.snd)),
+                λ vs => Bool::select(is_owners(u), Some(things_in(Value::mk(u, vs.fst))), ih(vs.snd)),
         }
     }
 
@@ -313,7 +313,7 @@ namespace Native::Owning::Outline {
         match xs {
             [] => λ h => impossible_ft(h),
             [x, ..xs] with (ih) => {
-                let on: (b: Bool) → leb(Succ(x), size) = b → Places::has(Places::on_side(b, [x, ..below(size, xs)], below(size, xs)), n) → Places::has([x, ..xs], n) × (n < size) := λ b => match b {
+                let on: (b: Bool) → leb(Succ(x), size) = b → Places::has(Bool::select(b, [x, ..below(size, xs)], below(size, xs)), n) → Places::has([x, ..xs], n) × (n < size) := λ b => match b {
                     true => λ low => {
                         let go: (c: Bool) → same(x, n) = c → (c || Places::has(below(size, xs), n)) = true → ((c || Places::has(xs, n)) = true) × (n < size) := λ c => match c {
                             true =>
@@ -353,7 +353,7 @@ namespace Native::Owning::Outline {
                         let ⟨i, ⟨y, ⟨v, k⟩⟩⟩ := ih(Succ(to), xs, vs.snd, args.snd, n, h);
                         ⟨Succ(i), ⟨y, ⟨v, (Eq::trans(k.fst, one_on(to, i)), k.snd)⟩⟩⟩
                     };
-                    let on: (b: Bool) → (is_owners(u) && is_new(now, x)) = b → Places::has(Places::on_side(b, [to, ..sent_new(now, us)(Succ(to), xs)], sent_new(now, us)(Succ(to), xs)), n) → Sent_one(now, [u, ..us], g, vs, to, n) := λ b => match b {
+                    let on: (b: Bool) → (is_owners(u) && is_new(now, x)) = b → Places::has(Bool::select(b, [to, ..sent_new(now, us)(Succ(to), xs)], sent_new(now, us)(Succ(to), xs)), n) → Sent_one(now, [u, ..us], g, vs, to, n) := λ b => match b {
                         true => λ e => {
                             let go: (c: Bool) → same(to, n) = c → (c || Places::has(sent_new(now, us)(Succ(to), xs), n)) = true → Sent_one(now, [u, ..us], g, vs, to, n) := λ c => match c {
                                 true =>
@@ -400,7 +400,7 @@ namespace Native::Owning::Outline {
             Inl(h) => {
                 let ⟨i, ⟨x, ⟨v, k⟩⟩⟩ := sent_new_right(a.now, us, g)(base, xs, vs, args, n, h);
                 let ⟨o, there_⟩ := new_there(sh, x, k.snd.snd.snd);
-                ⟨o, (Places::mapped(entered(g, base, us, vs), k.fst).trans(entered_at(g, base, us, vs, i).trans(k.snd.fst.trans(Eq::trans(k.snd.snd.fst, there_.fst)))), there_.snd)⟩
+                ⟨o, (cong_fn(entered(g, base, us, vs), k.fst).trans(entered_at(g, base, us, vs, i).trans(k.snd.fst.trans(Eq::trans(k.snd.snd.fst, there_.fst)))), there_.snd)⟩
             },
             Inr(h) => {
                 let low := in_below(base, _, n, h);

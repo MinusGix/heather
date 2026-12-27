@@ -46,7 +46,7 @@ namespace Native::Owning::InHeap {
     {
         match l {
             here(_, _) => λ v => Refl(),
-            there(_, _, _, _) with (ih) => λ v => mapped(λ (r: ℕ × List<Value>) => (Succ(r.fst), r.snd), ih(v)),
+            there(_, _, _, _) with (ih) => λ v => cong_fn(λ (r: ℕ × List<Value>) => (Succ(r.fst), r.snd), ih(v)),
         }
     }
 
@@ -214,7 +214,7 @@ namespace Native::Owning::InHeap {
             true => {
                 have never: with_found(things_now(now, [], mine), λ _ => Out::no(Refused::not_yet)) = Out::ok(d) → Empty :=
                     λ no => out_no(with_found_ok(_, _, d, no).went, _);
-                have by_side: (b: Bool) → (x, y: Out) → (y = Out::ok(d) → Empty) → on_side(b, x, y) = Out::ok(d) → (x = Out::ok(d)) × (b = true) := λ b x y no => match b {
+                have by_side: (b: Bool) → (x, y: Out) → (y = Out::ok(d) → Empty) → Bool::select(b, x, y) = Out::ok(d) → (x = Out::ok(d)) × (b = true) := λ b x y no => match b {
                     true => λ is => (is, Refl()),
                     false => λ is => false_elim(no(is)),
                 };
@@ -356,7 +356,7 @@ namespace Native::Owning::InHeap {
                 false => λ is => ⟨m, (found_ok(_, _, is).symm, s.snd(e))⟩,
             },
             block(_, _, _) =>
-                λ s _ _ => impossible_tf(mapped(λ (x: Value) => is_block(x.ty), s.proof.fst).symm.trans(plain)),
+                λ s _ _ => impossible_tf(cong_fn(λ (x: Value) => is_block(x.ty), s.proof.fst).symm.trans(plain)),
         }
     }
 
@@ -379,15 +379,15 @@ namespace Native::Owning::InHeap {
             let bit_ := look_held(e, c);
             let p := find_plain(Refl(), now.places(c.n))(s1.values(c.n, _, bit_), f.ns, f.found);
             have at_: t.get(Places::at_or(f.ns, 0)(0)) = Some(bit_value(Native::look(e, c))) :=
-                mapped(λ (ns: List<ℕ>) => t.get(Places::at_or(ns, 0)(0)), p.proof.fst).trans(p.proof.snd);
+                cong_fn(λ (ns: List<ℕ>) => t.get(Places::at_or(ns, 0)(0)), p.proof.fst).trans(p.proof.snd);
             let goes := λ (q: Code(outs, ts)) => Native::Goes(A.does_, outs, ts, q)(e);
             let asks := λ (q: Code(outs, ts)) => Asks(A.does_, A.asks, outs, ts, q)(e);
             let q := Code::branch(outs, ts, c, yes, no);
             have by_side: (way: Bool) → Native::look(e, c) = way → Ends(D, Raw::branch(Places::at_or(f.ns, 0)(0), two.first, two.second), t, Good_end(A, now, t, s.who, s.bs, ls, outs, goes(q), asks(q))) := λ way => match way {
                 true =>
-                    λ look_ => ends_yes(D, _, at_.trans(mapped(λ (b: Bool) => Some(bit_value(b)), look_)), ends_as(a(ls, long, now, two.first, two.one, e, t, m, s, fits, gets_as(λ r h => taken_so(true, _, goes(yes, r), goes(no, r), look_.symm, h), λ n w h => taken_so(true, _, asks(yes, n, w), asks(no, n, w), look_.symm, h), gets)), good_as(λ r h => taken_so(_, true, goes(yes, r), goes(no, r), look_, h), λ n w h => taken_so(_, true, asks(yes, n, w), asks(no, n, w), look_, h)))),
+                    λ look_ => ends_yes(D, _, at_.trans(cong_fn(λ (b: Bool) => Some(bit_value(b)), look_)), ends_as(a(ls, long, now, two.first, two.one, e, t, m, s, fits, gets_as(λ r h => taken_so(true, _, goes(yes, r), goes(no, r), look_.symm, h), λ n w h => taken_so(true, _, asks(yes, n, w), asks(no, n, w), look_.symm, h), gets)), good_as(λ r h => taken_so(_, true, goes(yes, r), goes(no, r), look_, h), λ n w h => taken_so(_, true, asks(yes, n, w), asks(no, n, w), look_, h)))),
                 false =>
-                    λ look_ => ends_no(D, _, at_.trans(mapped(λ (b: Bool) => Some(bit_value(b)), look_)), ends_as(b(ls, long, now, two.second, two.two, e, t, m, s, fits, gets_as(λ r h => taken_so(false, _, goes(yes, r), goes(no, r), look_.symm, h), λ n w h => taken_so(false, _, asks(yes, n, w), asks(no, n, w), look_.symm, h), gets)), good_as(λ r h => taken_so(_, false, goes(yes, r), goes(no, r), look_, h), λ n w h => taken_so(_, false, asks(yes, n, w), asks(no, n, w), look_, h)))),
+                    λ look_ => ends_no(D, _, at_.trans(cong_fn(λ (b: Bool) => Some(bit_value(b)), look_)), ends_as(b(ls, long, now, two.second, two.two, e, t, m, s, fits, gets_as(λ r h => taken_so(false, _, goes(yes, r), goes(no, r), look_.symm, h), λ n w h => taken_so(false, _, asks(yes, n, w), asks(no, n, w), look_.symm, h), gets)), good_as(λ r h => taken_so(_, false, goes(yes, r), goes(no, r), look_, h), λ n w h => taken_so(_, false, asks(yes, n, w), asks(no, n, w), look_, h)))),
             };
             carry(λ (d: Raw) => Ends(D, d, t, Good_end(A, now, t, s.who, s.bs, ls, outs, goes(q), asks(q))), _, _, two.is_, by_side(Native::look(e, c), Refl()))
         }

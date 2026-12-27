@@ -95,7 +95,7 @@ namespace Native::Owning::InHeap {
     // The routine with a heap, or as it was if it has no plan. Then it must not change a heap.
     fn part_by(C: Heap_code, G: Plans, x: Part, plan: Option<List<Bool>>) → Option<Part> {
         match plan {
-            None => on_side(changes(G, x.f.ways, Table::of_list(x.f.params), x.code), None, Some(x)),
+            None => Bool::select(changes(G, x.f.ways, Table::of_list(x.f.params), x.code), None, Some(x)),
             Some(takes) =>
                 in_memory(C, G, x.f, takes, x.code).bind(λ c => Some(Part::mk(routine_with(C, x.f), c))),
         }
@@ -210,7 +210,7 @@ namespace Native::Owning::InHeap {
         }
     }
 
-    theorem plain_part(b: Bool, x, y: Part): on_side(b, None, Some(x)) = Some(y) → (b = false) × (x = y) {
+    theorem plain_part(b: Bool, x, y: Part): Bool::select(b, None, Some(x)) = Some(y) → (b = false) × (x = y) {
         match b {
             true => λ no => Option::none_ne_some(y, no, _),
             false => λ is => (Refl(), Option::some_inj(_, _, is)),

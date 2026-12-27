@@ -58,7 +58,7 @@ namespace Native {
     theorem held_there(o: Option<Value>, t: Ty, v: Val(t)): val_of(o, t) = Some(v) → o = Some(Value::mk(t, v)) {
         match o {
             None => λ p => Option::none_ne_some(v, p)(_),
-            Some(w) => λ p => mapped(Some::<Value>, held_value(w, t, v, p)),
+            Some(w) => λ p => cong_fn(Some::<Value>, held_value(w, t, v, p)),
         }
     }
 
@@ -100,7 +100,7 @@ namespace Native {
         match split(n, vals.size, Table::get_below(vals.push(new), n, v, p)) {
             before(low) => h(n, v, Table::get_older(vals, new, n, low).symm.trans(p)),
             last(q) =>
-                along(small_value, Option::some_inj(new, v, Eq::trans(mapped(vals.push(new).get(), q).trans(Table::get_newest(vals, new)), p)), g),
+                along(small_value, Option::some_inj(new, v, Eq::trans(cong_fn(vals.push(new).get(), q).trans(Table::get_newest(vals, new)), p)), g),
         }
     }
 
@@ -519,7 +519,7 @@ namespace Native {
         has: Has_all(us, e)(xs, v),
         is: leave(outs, us, l)(v) = r,
     ): Reads(p, outs, ts, Code::jump(outs, ts, us, l, xs), e, r) {
-        λ _ => mapped(leave(outs, us, l), read_is(us, e)(xs, v, has)).trans(is)
+        λ _ => cong_fn(leave(outs, us, l), read_is(us, e)(xs, v, has)).trans(is)
     }
 
     // `let x = o(…); rest`.
@@ -795,7 +795,7 @@ namespace Native {
         match t generalizing (v, p, i) {
             leaf(a) => match v {
                 leaf(b) => match i {
-                    0 => mapped(Some::<Ty>, p),
+                    0 => cong_fn(Some::<Ty>, p),
                     _ + 1 => Refl(),
                 },
                 node(_, _, _, _) => false_elim(p),
@@ -803,7 +803,7 @@ namespace Native {
             node(a, h, s, u) => match v {
                 leaf(_) => false_elim(p),
                 node(b, k, l, r) => match i {
-                    0 => mapped(Some::<Ty>, p.fst),
+                    0 => cong_fn(Some::<Ty>, p.fst),
                     j + 1 => {
                         rw(p.snd.fst);
                         if low: j < h {

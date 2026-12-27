@@ -728,7 +728,7 @@ namespace Native::Optimize {
         let z := BitVec::toNat_zero(n);
         let e: y.eq_bit(BitVec::complement(BitVec::zero)) = false :=
             reflected_false(_, same_reflects(y.toNat(), BitVec::zero(n := n).complement().toNat()), by omega);
-        mapped(x.eq_bit(lowest).and(), e).trans(Bool::and_comm(_, false))
+        cong_fn(x.eq_bit(lowest).and(), e).trans(Bool::and_comm(_, false))
     }
 
     theorem may_divide_right(

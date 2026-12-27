@@ -115,7 +115,7 @@ namespace Places::Short {
         })
     }
 
-    theorem on_either<A>(b: Bool, P: A → Sort, { x, y: A }, yes: P(x), no: P(y)): P(on_side(b, x, y)) {
+    theorem on_either<A>(b: Bool, P: A → Sort, { x, y: A }, yes: P(x), no: P(y)): P(Bool::select(b, x, y)) {
         match b {
             true => yes,
             false => no,
@@ -257,7 +257,7 @@ namespace Places::Short {
         }
     }
 
-    theorem either_side(b: Bool): on_side(b, quiet(), quiet()) = quiet() {
+    theorem either_side(b: Bool): Bool::select(b, quiet(), quiet()) = quiet() {
         match b {
             true => Refl(),
             false => Refl(),
@@ -417,7 +417,7 @@ namespace Places::Short {
         mine: is_mine(r2) → is_mine(r) × Held_by(k, y, i, uses, s, r),
         kind: Here(r2) → kind_in(r2) = kind_in(r),
         from: Here(r2) → from_of(r2) = from_of(r),
-        near: Here(r2) → (n: ℕ) → about(near_of(r2), n) = either(on_side(new && same(y, n), flipped(s), quiet()), about(near_of(r), n)),
+        near: Here(r2) → (n: ℕ) → about(near_of(r2), n) = either(Bool::select(new && same(y, n), flipped(s), quiet()), about(near_of(r), n)),
         // An owner is never gone.
         owner: i < k → Here(r) → Here(r2),
         // ... and neither is any other name that stays.
@@ -449,7 +449,7 @@ namespace Places::Short {
     }
 
     theorem kept_near(new: Bool, y, n: ℕ, s: Says, near: List<Near>):
-        about(on_side(new, [Near::mk(y, flipped(s)), ..near], near), n) = either(on_side(new && same(y, n), flipped(s), quiet()), about(near, n))
+        about(Bool::select(new, [Near::mk(y, flipped(s)), ..near], near), n) = either(Bool::select(new && same(y, n), flipped(s), quiet()), about(near, n))
     {
         match new {
             true => Refl(),
@@ -479,7 +479,7 @@ namespace Places::Short {
         older: Older(e.who, xs),
         K: Keeps(k, y, uses, new, e.who, about(xs, e.who), r, Row::here(u, m, of_, near, from)),
     ):
-        Keeps(k, y, uses, new, e.who, about([e, ..xs], e.who), r, Row::here(u, m && ! (hits(uses, of_) && ! remains(k, y, e.who, of_, e.says)), of_, on_side(new, [Near::mk(y, flipped(e.says)), ..near], near), from))
+        Keeps(k, y, uses, new, e.who, about([e, ..xs], e.who), r, Row::here(u, m && ! (hits(uses, of_) && ! remains(k, y, e.who, of_, e.says)), of_, Bool::select(new, [Near::mk(y, flipped(e.says)), ..near], near), from))
     {
         rw(own_says(e, xs, older));
         Keeps::mk(
@@ -550,7 +550,7 @@ namespace Places::Short {
 
     theorem as_it_was(v, m, ends, new: Bool, of_: Kind, near, more: List<Near>, from: List<Source>):
         (ends || new) = false
-            → Row::here(v, m, of_, near, from) = Row::here(v, m && ! ends, of_, on_side(new, more, near), from)
+            → Row::here(v, m, of_, near, from) = Row::here(v, m && ! ends, of_, Bool::select(new, more, near), from)
     {
         match ends {
             true => λ h => impossible_tf(h),
@@ -601,7 +601,7 @@ namespace Places::Short {
                 rw(p) in K;
                 let ends := hits(uses, of_) && ! remains(k, y, e.who, of_, e.says);
                 let stays_ :=
-                    Row::here(v, m && ! ends, of_, on_side(new, [Near::mk(y, flipped(e.says)), ..near], near), from);
+                    Row::here(v, m && ! ends, of_, Bool::select(new, [Near::mk(y, flipped(e.says)), ..near], near), from);
                 let there := K.was(());
                 let quiet_ := M.near(e.who, here_);
                 let good: (w: Rows) → w.size = u.rows.size → ((i: ℕ) → (e.who = i → False) → row_at(w, i) = row_at(u.rows, i)) → row_at(w, e.who) = stays_ → Met(k, t, y, uses, new, [e, ..xs], Seen::mk(w, [e, ..u.near])) :=
@@ -761,7 +761,7 @@ namespace Places::Short {
         h: Here(row_at(u.rows, i)),
         no: y = n → False,
     ): about(near_of(row_at(u.rows, i)), n) = about(near_of(row_at(t, i)), n) {
-        have eq: on_side(new && false, flipped(about(xs, i)), quiet()) = quiet() := match new {
+        have eq: Bool::select(new && false, flipped(about(xs, i)), quiet()) = quiet() := match new {
             true => Refl(),
             false => Refl(),
         };
@@ -1150,7 +1150,7 @@ namespace Places::Short {
         h: Here(row_at(t, i)),
         f: Here(row_at(t, j)),
     ): facts(k, t).know(x, y) = pair_of(t, i, j).to {
-        have eq: from_arg(number(k, x), Know::nothing, λ i => from_arg(number(k, y), Know::nothing, λ j => on_side(two_there(t, i, j), pair_of(t, i, j).to, Know::nothing))) = pair_of(t, i, j).to := {
+        have eq: from_arg(number(k, x), Know::nothing, λ i => from_arg(number(k, y), Know::nothing, λ j => Bool::select(two_there(t, i, j), pair_of(t, i, j).to, Know::nothing))) = pair_of(t, i, j).to := {
             rw(e, g, from_arg, from_arg, two_there, here_there(_, h), here_there(_, f));
             Refl()
         };
@@ -1188,7 +1188,7 @@ namespace Places::Short {
         go: (i, j: ℕ) → number(k, x) = Some(i) → number(k, y) = Some(j) → Here(row_at(t, i)) → Here(row_at(t, j)) → Mild(pair_of(t, i, j).to, b),
     ): Mild(facts(k, t).know(x, y), b) {
         λ p q h => {
-            have goal: Fact(from_arg(number(k, x), Know::nothing, λ i => from_arg(number(k, y), Know::nothing, λ j => on_side(two_there(t, i, j), pair_of(t, i, j).to, Know::nothing))), p, q) :=
+            have goal: Fact(from_arg(number(k, x), Know::nothing, λ i => from_arg(number(k, y), Know::nothing, λ j => Bool::select(two_there(t, i, j), pair_of(t, i, j).to, Know::nothing))), p, q) :=
                 match e: number(k, x) {
                     None => (),
                     Some(i) => match f: number(k, y) {
@@ -1462,7 +1462,7 @@ namespace Places::Short {
     }
 
     fn aside_says(over, in_: Bool, s: Says) → Says {
-        on_side(in_, on_side(over, quiet(), Says::mk(s.to, Know::apart, s.up, s.down, s.both)), s)
+        Bool::select(in_, Bool::select(over, quiet(), Says::mk(s.to, Know::apart, s.up, s.down, s.both)), s)
     }
 
     // All of them are older than `w`.
@@ -1614,7 +1614,7 @@ namespace Places::Short {
         b: Bool, f: List<Near> → Says, { x, y: List<Near> }, { r: Says },
         one: f(x) = quiet(),
         two: f(y) = r,
-    ): f(on_side(b, x, y)) = on_side(b, quiet(), r) {
+    ): f(Bool::select(b, x, y)) = Bool::select(b, quiet(), r) {
         match b {
             true => one,
             false => two,
@@ -1879,7 +1879,7 @@ namespace Places::Short {
         match far {
             [] => h,
             [n, ..far] with (ih) => {
-                have goal: Mild(a, on_side(is_pair(d, n, x, y), Know::apart, far_facts(f, d, far).know(x, y))) := match is_pair(d, n, x, y) {
+                have goal: Mild(a, Bool::select(is_pair(d, n, x, y), Know::apart, far_facts(f, d, far).know(x, y))) := match is_pair(d, n, x, y) {
                     true => mild_apart(a),
                     false => ih,
                 };
@@ -1896,7 +1896,7 @@ namespace Places::Short {
         match far {
             [] => λ h => match h {},
             [n, ..far] with (ih) => λ h => {
-                have goal: Mild(a, on_side(is_pair(d, n, x, y), Know::apart, far_facts(f, d, far).know(x, y))) := match h {
+                have goal: Mild(a, Bool::select(is_pair(d, n, x, y), Know::apart, far_facts(f, d, far).know(x, y))) := match h {
                     Inl(p) => { rw(hit(n, p)); mild_apart(a) },
                     Inr(h) => match is_pair(d, n, x, y) {
                         true => mild_apart(a),
@@ -1913,7 +1913,7 @@ namespace Places::Short {
     theorem new_itself(f: Facts, d: ℕ, u: Bool, row, col: Name → Know, src: Source → Bool):
         with_reg(f, d, u, row, col, src).know(Name::reg(d), Name::reg(d)) = Know::beside
     {
-        have goal: on_side(is_reg(d, Name::reg(d)), on_side(is_reg(d, Name::reg(d)), Know::beside, row(Name::reg(d))), on_side(is_reg(d, Name::reg(d)), col(Name::reg(d)), f.know(Name::reg(d), Name::reg(d)))) = Know::beside := {
+        have goal: Bool::select(is_reg(d, Name::reg(d)), Bool::select(is_reg(d, Name::reg(d)), Know::beside, row(Name::reg(d))), Bool::select(is_reg(d, Name::reg(d)), col(Name::reg(d)), f.know(Name::reg(d), Name::reg(d)))) = Know::beside := {
             rw(is_reg, same_self(d));
             Refl()
         };
@@ -1924,7 +1924,7 @@ namespace Places::Short {
         f: Facts, d: ℕ, u: Bool, row, col: Name → Know, src: Source → Bool, y: Name,
         no: is_reg(d, y) = false,
     ): with_reg(f, d, u, row, col, src).know(Name::reg(d), y) = row(y) {
-        have goal: on_side(is_reg(d, Name::reg(d)), on_side(is_reg(d, y), Know::beside, row(y)), on_side(is_reg(d, y), col(Name::reg(d)), f.know(Name::reg(d), y))) = row(y) := {
+        have goal: Bool::select(is_reg(d, Name::reg(d)), Bool::select(is_reg(d, y), Know::beside, row(y)), Bool::select(is_reg(d, y), col(Name::reg(d)), f.know(Name::reg(d), y))) = row(y) := {
             rw(no, is_reg, same_self(d));
             Refl()
         };
@@ -1935,7 +1935,7 @@ namespace Places::Short {
         f: Facts, d: ℕ, u: Bool, row, col: Name → Know, src: Source → Bool, x: Name,
         no: is_reg(d, x) = false,
     ): with_reg(f, d, u, row, col, src).know(x, Name::reg(d)) = col(x) {
-        have goal: on_side(is_reg(d, x), on_side(is_reg(d, Name::reg(d)), Know::beside, row(Name::reg(d))), on_side(is_reg(d, Name::reg(d)), col(x), f.know(x, Name::reg(d)))) = col(x) := {
+        have goal: Bool::select(is_reg(d, x), Bool::select(is_reg(d, Name::reg(d)), Know::beside, row(Name::reg(d))), Bool::select(is_reg(d, Name::reg(d)), col(x), f.know(x, Name::reg(d)))) = col(x) := {
             rw(no, is_reg, same_self(d));
             Refl()
         };
@@ -1947,7 +1947,7 @@ namespace Places::Short {
         no: is_reg(d, x) = false,
         no2: is_reg(d, y) = false,
     ): with_reg(f, d, u, row, col, src).know(x, y) = f.know(x, y) {
-        have goal: on_side(is_reg(d, x), on_side(is_reg(d, y), Know::beside, row(y)), on_side(is_reg(d, y), col(x), f.know(x, y))) = f.know(x, y) := {
+        have goal: Bool::select(is_reg(d, x), Bool::select(is_reg(d, y), Know::beside, row(y)), Bool::select(is_reg(d, y), col(x), f.know(x, y))) = f.know(x, y) := {
             rw(no, no2);
             Refl()
         };
@@ -1979,7 +1979,7 @@ namespace Places::Short {
             far_facts(w, d, far),
             λ h => {
                 rw(far_use(w, d, far));
-                have eq: on_side(is_reg(d, Name::reg(d)), u, f.use_(Name::reg(d))) = true := {
+                have eq: Bool::select(is_reg(d, Name::reg(d)), u, f.use_(Name::reg(d))) = true := {
                     rw(is_reg, same_self(d));
                     a(h)
                 };
@@ -1987,7 +1987,7 @@ namespace Places::Short {
             },
             λ x no h => {
                 rw(far_use(w, d, far));
-                have eq: on_side(is_reg(d, x), u, f.use_(x)) = true := { rw(no); base.use_(x, h) };
+                have eq: Bool::select(is_reg(d, x), u, f.use_(x)) = true := { rw(no); base.use_(x, h) };
                 eq
             },
             far_more(w, d, _, _, _, mild_same(_, _, new_itself(f, d, u, row, col, src).symm), far),
@@ -2005,7 +2005,7 @@ namespace Places::Short {
             λ i j h => { rw(far_split(w, d, far)); base.split(i, j, h) },
             λ z h => {
                 rw(far_from(w, d, far));
-                have eq: on_side(is_reg(d, Name::reg(d)), src(z), f.not_from(Name::reg(d), z)) = true := {
+                have eq: Bool::select(is_reg(d, Name::reg(d)), src(z), f.not_from(Name::reg(d), z)) = true := {
                     rw(is_reg, same_self(d));
                     srcs(z, h)
                 };
@@ -2013,7 +2013,8 @@ namespace Places::Short {
             },
             λ x no z h => {
                 rw(far_from(w, d, far));
-                have eq: on_side(is_reg(d, x), src(z), f.not_from(x, z)) = true := { rw(no); base.not_from(x, z, h) };
+                have eq: Bool::select(is_reg(d, x), src(z), f.not_from(x, z)) = true :=
+                    { rw(no); base.not_from(x, z, h) };
                 eq
             },
         )
@@ -2214,7 +2215,7 @@ namespace Places::Short {
         )
     }
 
-    fn over_or(k, j: ℕ, a: Know) → Know { on_side(leb(k, j), a, Know::apart) }
+    fn over_or(k, j: ℕ, a: Know) → Know { Bool::select(leb(k, j), a, Know::apart) }
 
     fn cell_says(k, j: ℕ, s: Says) → Says { Says::mk(over_or(k, j, through(s.back)), s.back, false, false, false) }
 
@@ -2270,14 +2271,14 @@ namespace Places::Short {
         }
     }
 
-    theorem by_side(b: Bool, s: Says): on_side(b, s, quiet()).to = on_side(b, s.to, Know::apart) {
+    theorem by_side(b: Bool, s: Says): Bool::select(b, s, quiet()).to = Bool::select(b, s.to, Know::apart) {
         match b {
             true => Refl(),
             false => Refl(),
         }
     }
 
-    theorem by_side_back(b: Bool, s: Says, h: s.back = Know::apart): on_side(b, s, quiet()).back = Know::apart {
+    theorem by_side_back(b: Bool, s: Says, h: s.back = Know::apart): Bool::select(b, s, quiet()).back = Know::apart {
         match b {
             true => h,
             false => Refl(),
@@ -2303,7 +2304,7 @@ namespace Places::Short {
         let f := facts(k, t);
         let R := row_at(t, j);
         let row: Name → Know := λ y => match y {
-            root(i) => on_side(same(i, j), Know::beside, Know::apart),
+            root(i) => Bool::select(same(i, j), Know::beside, Know::apart),
             reg(r) => through(f.know(Name::reg(r), Name::root(j))),
         };
         let col := λ (x: Name) => f.know(x, Name::root(j));
@@ -2315,7 +2316,7 @@ namespace Places::Short {
             rw(cells, about, about_cell(k, near_of(R), n));
             Refl()
         };
-        let first_to: (n: ℕ) → of_name(first, n).to = on_side(same(j, n), Know::beside, Know::apart) :=
+        let first_to: (n: ℕ) → of_name(first, n).to = Bool::select(same(j, n), Know::beside, Know::apart) :=
             λ n => by_side(same(j, n), first.says);
         let first_back: (n: ℕ) → of_name(first, n).back = Know::apart :=
             λ n => by_side_back(same(j, n), first.says, Refl());
@@ -2596,13 +2597,13 @@ namespace Places::Short {
     // ## What an owner's row says of a place stored in it
 
     fn stored_back(k, j: ℕ, s: Says) → Know {
-        on_side(leb(k, j), through(s.to), on_side(s.both, Know::nothing, Know::apart))
+        Bool::select(leb(k, j), through(s.to), Bool::select(s.both, Know::nothing, Know::apart))
     }
 
     fn stored_says(k, j: ℕ, s: Says) → Says { Says::mk(s.to, stored_back(k, j, s), s.up, false, false) }
 
     theorem stored_meets(o: Bool, a, b: Know, c, d: Bool):
-        on_side(o, through(meet(a, b)), on_side(c || d, Know::nothing, Know::apart)) = meet(on_side(o, through(a), on_side(c, Know::nothing, Know::apart)), on_side(o, through(b), on_side(d, Know::nothing, Know::apart)))
+        Bool::select(o, through(meet(a, b)), Bool::select(c || d, Know::nothing, Know::apart)) = meet(Bool::select(o, through(a), Bool::select(c, Know::nothing, Know::apart)), Bool::select(o, through(b), Bool::select(d, Know::nothing, Know::apart)))
     {
         match o {
             true => through_meet(a, b),
@@ -2642,7 +2643,7 @@ namespace Places::Short {
         Refl()
     }
 
-    theorem first_apart(b: Bool, s: Says, h: s.to = Know::apart): on_side(b, s, quiet()).to = Know::apart {
+    theorem first_apart(b: Bool, s: Says, h: s.to = Know::apart): Bool::select(b, s, quiet()).to = Know::apart {
         match b {
             true => h,
             false => Refl(),
@@ -2663,7 +2664,7 @@ namespace Places::Short {
     }
 
     theorem back_side(a: Bool, s: Says, is_: s.back = Know::beside):
-        le_know(on_side(a, s, quiet()).back, on_side(a, Know::beside, Know::apart))
+        le_know(Bool::select(a, s, quiet()).back, Bool::select(a, Know::beside, Know::apart))
     {
         match a {
             true => { rw(is_); Refl() },
@@ -2678,7 +2679,7 @@ namespace Places::Short {
         p: a = b,
         h: both = false → split = true,
     ):
-        le_know(meet(on_side(a, s, quiet()).back, on_side(both, Know::nothing, Know::apart)), on_side(split, on_side(b, Know::beside, Know::apart), Know::nothing))
+        le_know(meet(Bool::select(a, s, quiet()).back, Bool::select(both, Know::nothing, Know::apart)), Bool::select(split, Bool::select(b, Know::beside, Know::apart), Know::nothing))
     {
         match both {
             true => le_past(_, Know::nothing, _, le_right(_, Know::nothing), Refl()),
@@ -2699,11 +2700,11 @@ namespace Places::Short {
         let U := used_right(k, t, up(k, r), Use::read, G, h);
         let u := every(k, λ j => not_in(f, r, j) || f.use_(Name::root(j)));
         let row :=
-            λ (y: Name) => meet_all(k, λ j => on_side(not_in(f, r, j), Know::apart, f.know(Name::root(j), y)));
+            λ (y: Name) => meet_all(k, λ j => Bool::select(not_in(f, r, j), Know::apart, f.know(Name::root(j), y)));
         let col: Name → Know := λ x => match x {
-            reg(_) => meet_all(k, λ j => on_side(not_in(f, r, j), Know::apart, through(f.know(Name::root(j), x)))),
+            reg(_) => meet_all(k, λ j => Bool::select(not_in(f, r, j), Know::apart, through(f.know(Name::root(j), x)))),
             root(i) =>
-                meet_all(k, λ j => on_side(not_in(f, r, j), Know::apart, on_side(f.split(i, j), on_side(same(i, j), Know::beside, Know::apart), Know::nothing))),
+                meet_all(k, λ j => Bool::select(not_in(f, r, j), Know::apart, Bool::select(f.split(i, j), Bool::select(same(i, j), Know::beside, Know::apart), Know::nothing))),
         };
         let src := λ (z: Source) => every(k, λ j => not_in(f, r, j) || f.not_from(Name::root(j), z));
         let w := with_reg(f, d, u, row, col, src);
@@ -2716,9 +2717,9 @@ namespace Places::Short {
             no
         });
         // One home at a time.
-        let split_: (j: ℕ) → (a, b: Know) → (not_in(f, r, j) = false → le_know(a, b)) → le_know(a, on_side(not_in(f, r, j), Know::apart, b)) :=
+        let split_: (j: ℕ) → (a, b: Know) → (not_in(f, r, j) = false → le_know(a, b)) → le_know(a, Bool::select(not_in(f, r, j), Know::apart, b)) :=
             λ j a b go => {
-                let step: (c: Bool) → not_in(f, r, j) = c → le_know(a, on_side(c, Know::apart, b)) := λ c => match c {
+                let step: (c: Bool) → not_in(f, r, j) = c → le_know(a, Bool::select(c, Know::apart, b)) := λ c => match c {
                     true => λ _ => le_apart(a),
                     false => λ q => go(q),
                 };
@@ -2764,7 +2765,7 @@ namespace Places::Short {
                     reg(q) => {
                         let p: up(k, q) = n := Option::some_inj(_, _, e);
                         let over: k <= n := le_of_leb(_, _, reg_over(k, q, n, p));
-                        le_all(about(ys, n).back, k, λ j => on_side(not_in(f, r, j), Know::apart, through(f.know(Name::root(j), Name::reg(q)))))(λ j low => split_(j, _, _, λ in_ => {
+                        le_all(about(ys, n).back, k, λ j => Bool::select(not_in(f, r, j), Know::apart, through(f.know(Name::root(j), Name::reg(q)))))(λ j low => split_(j, _, _, λ in_ => {
                             have eq: about(of_(j), n).back = through(f.know(Name::root(j), Name::reg(q))) := {
                                 rw(about_stored(k, j, near_of(row_at(v, j)), n), of_other(first(j), n, same_less(j, n, by omega)), stored_says, stored_back, reg_over(k, q, n, p), know_(j, low, Name::reg(q), n, e, g));
                                 Refl()
@@ -2776,7 +2777,7 @@ namespace Places::Short {
                     },
                     root(i) => {
                         let two := root_number(k, i, n)(e);
-                        le_all(about(ys, n).back, k, λ j => on_side(not_in(f, r, j), Know::apart, on_side(f.split(i, j), on_side(same(i, j), Know::beside, Know::apart), Know::nothing)))(λ j low => split_(j, _, _, λ in_ => le_past(_, _, _, merged_less(of_, n, j, js)(home(j, low, in_)).back, {
+                        le_all(about(ys, n).back, k, λ j => Bool::select(not_in(f, r, j), Know::apart, Bool::select(f.split(i, j), Bool::select(same(i, j), Know::beside, Know::apart), Know::nothing)))(λ j low => split_(j, _, _, λ in_ => le_past(_, _, _, merged_less(of_, n, j, js)(home(j, low, in_)).back, {
                             rw(about_stored(k, j, near_of(row_at(v, j)), n), either, stored_says, stored_back, -two.fst, leb_false(k, i, two.snd));
                             split_less(pair_of(v, j, i).both, f.split(i, j), same(j, i), same(i, j), first(j).says, Refl(), same_swaps_(j, i), λ no_b => {
                                 have sp: (two_owners(k, i, j) && (two_there(t, i, j) && ! pair_of(t, i, j).both)) = true := {
@@ -2806,7 +2807,7 @@ namespace Places::Short {
     // ## `set_row` does what it says
 
     theorem about_without(j: ℕ, xs: List<Near>, n: ℕ):
-        about(without(j, xs), n) = on_side(same(j, n), quiet(), about(xs, n))
+        about(without(j, xs), n) = Bool::select(same(j, n), quiet(), about(xs, n))
     {
         match xs {
             [] => either_side(same(j, n)).symm,
@@ -2834,7 +2835,7 @@ namespace Places::Short {
     }
 
     theorem about_renew(j: ℕ, s: Says, near: List<Near>, n: ℕ):
-        about(renew(j, s, near), n) = on_side(same(j, n), s, about(near, n))
+        about(renew(j, s, near), n) = Bool::select(same(j, n), s, about(near, n))
     {
         let e := Near::mk(j, s);
         have all: about(renew(j, s, near), n) = either(of_name(e, n), about(without(j, near), n)) := {
@@ -3141,15 +3142,15 @@ namespace Places::Short {
     // ## A place goes into an owner
 
     fn emptied_says(own: Bool, s: Says) → Says {
-        on_side(own, Says::mk(Know::apart, Know::apart, s.up, false, false), Says::mk(Know::apart, s.back, false, s.down, false))
+        Bool::select(own, Says::mk(Know::apart, Know::apart, s.up, false, false), Says::mk(Know::apart, s.back, false, s.down, false))
     }
 
     fn goes_says(over, own, whole: Bool, s: Says) → Says {
-        Says::mk(s.to, on_side(own, s.to, Know::apart), s.up, false, on_side(over, false, ! (whole && own) && ! is_apart(s.back)))
+        Says::mk(s.to, Bool::select(own, s.to, Know::apart), s.up, false, Bool::select(over, false, ! (whole && own) && ! is_apart(s.back)))
     }
 
     fn filled_says(over, own, whole: Bool, s, x: Says) → Says {
-        either(on_side(whole, emptied_says(own, s), s), goes_says(over, own, whole, x))
+        either(Bool::select(whole, emptied_says(own, s), s), goes_says(over, own, whole, x))
     }
 
     theorem about_emptied(j: ℕ, xs: List<Near>, n: ℕ):
@@ -3190,11 +3191,11 @@ namespace Places::Short {
     theorem goes_two(over, own, whole: Bool, a, b: Says):
         goes_says(over, own, whole, either(a, b)) = either(goes_says(over, own, whole, a), goes_says(over, own, whole, b))
     {
-        let back: on_side(own, meet(a.to, b.to), Know::apart) = meet(on_side(own, a.to, Know::apart), on_side(own, b.to, Know::apart)) := match own {
+        let back: Bool::select(own, meet(a.to, b.to), Know::apart) = meet(Bool::select(own, a.to, Know::apart), Bool::select(own, b.to, Know::apart)) := match own {
             true => Refl(),
             false => Refl(),
         };
-        let go: (over, c: Bool) → on_side(over, false, c && (! is_apart(a.back) || ! is_apart(b.back))) = (on_side(over, false, c && ! is_apart(a.back)) || on_side(over, false, c && ! is_apart(b.back))) := λ over c => match over {
+        let go: (over, c: Bool) → Bool::select(over, false, c && (! is_apart(a.back) || ! is_apart(b.back))) = (Bool::select(over, false, c && ! is_apart(a.back)) || Bool::select(over, false, c && ! is_apart(b.back))) := λ over c => match over {
             true => Refl(),
             false => match c {
                 true => Refl(),
@@ -3205,11 +3206,11 @@ namespace Places::Short {
     }
 
     theorem goes_quiet(over, own, whole: Bool): goes_says(over, own, whole, quiet()) = quiet() {
-        let back: on_side(own, Know::apart, Know::apart) = Know::apart := match own {
+        let back: Bool::select(own, Know::apart, Know::apart) = Know::apart := match own {
             true => Refl(),
             false => Refl(),
         };
-        let go: (over, c: Bool) → on_side(over, false, c && false) = false := λ over c => match over {
+        let go: (over, c: Bool) → Bool::select(over, false, c && false) = false := λ over c => match over {
             true => Refl(),
             false => match c {
                 true => Refl(),
@@ -3237,7 +3238,7 @@ namespace Places::Short {
     theorem about_filled(k, j: ℕ, whole: Bool, near, x: List<Near>, n: ℕ):
         about(filled(k, j, whole, near, x), n) = filled_says(leb(k, n), same(j, n), whole, about(near, n), about(x, n))
     {
-        have kept: about(on_side(whole, each(emptied(j), near), near), n) = on_side(whole, emptied_says(same(j, n), about(near, n)), about(near, n)) := match whole {
+        have kept: about(Bool::select(whole, each(emptied(j), near), near), n) = Bool::select(whole, emptied_says(same(j, n), about(near, n)), about(near, n)) := match whole {
             true => about_emptied(j, near, n),
             false => Refl(),
         };
@@ -3320,19 +3321,19 @@ namespace Places::Short {
         Into::mk(G, Refl(), λ _ h => h, λ _ h _ => match h {}, λ _ _ h => h, λ _ _ h _ => match h {}, λ _ _ _ h => h, λ _ _ h _ _ => match h {}, λ _ _ _ _ _ => le_same(_), λ _ _ h _ _ _ _ _ => match h {}, λ _ _ _ _ _ _ h => h, λ _ _ _ _ => Refl(), λ _ _ => Refl())
     }
 
-    theorem used_x(whole, u, x: Bool): on_side(whole, x, u && x) → x = true {
+    theorem used_x(whole, u, x: Bool): Bool::select(whole, x, u && x) → x = true {
         match whole {
             true => λ h => h,
             false => λ h => and_parts_(_, _, h).snd,
         }
     }
 
-    theorem used_too(whole, u, x: Bool, w: whole = false): on_side(whole, x, u && x) → u = true {
+    theorem used_too(whole, u, x: Bool, w: whole = false): Bool::select(whole, x, u && x) → u = true {
         λ h => { rw(w) in h; and_parts_(u, x, h).fst }
     }
 
     theorem from_two(whole: Bool, xs, ys: List<Source>, z: Source):
-        missing(on_side(whole, xs, also_from(xs, ys)), z) → missing(xs, z) × (whole = false → missing(ys, z))
+        missing(Bool::select(whole, xs, also_from(xs, ys)), z) → missing(xs, z) × (whole = false → missing(ys, z))
     {
         match whole {
             true => λ h => (h, λ w => impossible_tf(w)),
@@ -3401,11 +3402,11 @@ namespace Places::Short {
                 match ow {}
             },
             here(u, m, a, near, from) => {
-                let u2 := on_side(whole, usable(x), u && usable(x));
-                let a2 := on_side(whole, kind_in(x), kind_or(a, kind_in(x)));
+                let u2 := Bool::select(whole, usable(x), u && usable(x));
+                let a2 := Bool::select(whole, kind_in(x), kind_or(a, kind_in(x)));
                 let xs := filled(k, j, whole, near, near_of(x));
-                let from2 := on_side(whole, from_of(x), also_from(from_of(x), from));
-                let w := set_row(v, j, u2, is_mine(x) && on_side(whole, true, m), a2, xs, from2);
+                let from2 := Bool::select(whole, from_of(x), also_from(from_of(x), from));
+                let w := set_row(v, j, u2, is_mine(x) && Bool::select(whole, true, m), a2, xs, from2);
                 let N: (n: ℕ) → about(near, n) = pair_of(v, j, n) := λ n => { rw(pair_of, is_); Refl() };
                 let X := λ (n: ℕ) => about(near_of(x), n);
                 let j_in: Here(row_at(v, j)) := F.good.owners(j, low);
@@ -3429,7 +3430,7 @@ namespace Places::Short {
                     λ n big => new(n, { rw(-F.size); big }),
                     is_,
                     u2,
-                    is_mine(x) && on_side(whole, true, m),
+                    is_mine(x) && Bool::select(whole, true, m),
                     a2,
                     from2,
                 );
@@ -3910,7 +3911,7 @@ namespace Places::Short {
         only_: Listed(js, i) → P(a),
         one_: whole = false → Listed(js, i) → P(b),
         other_: (Listed(js, i) → False) → out = true → P(b),
-    ): P(on_side(all, a, b)) {
+    ): P(Bool::select(all, a, b)) {
         match H {
             only(l, _, all_) => {
                 rw(p) in l;
@@ -4169,7 +4170,7 @@ namespace Places::Short {
 
     // ## The start of a loop allows what is known at its end
 
-    theorem on_both(a, b: Bool): on_side(a, b, false) → (a = true) × (b = true) {
+    theorem on_both(a, b: Bool): Bool::select(a, b, false) → (a = true) × (b = true) {
         match a {
             true => λ h => (Refl(), h),
             false => λ h => impossible_ft(h),
@@ -4229,7 +4230,7 @@ namespace Places::Short {
     }
 
     theorem on_either_two(b: Bool, s, r: Says, h: Allowed(s, r)):
-        Allowed(on_side(b, s, quiet()), on_side(b, r, quiet()))
+        Allowed(Bool::select(b, s, quiet()), Bool::select(b, r, quiet()))
     {
         match b {
             true => h,
@@ -4262,7 +4263,7 @@ namespace Places::Short {
         rest: (xs: List<Near>) → allows_all(n, ys)(xs) = true → Allowed(about(xs, m), about(ys, m)),
         xs: List<Near>,
     ): allows_first(g, allows_all(n, ys), xs) → Allowed(about(xs, m), about([g, ..ys], m)) {
-        let silent: (xs: List<Near>) → on_side(nothing_in(g), allows_all(n, ys)(xs), false) → Allowed(about(xs, m), about([g, ..ys], m)) := λ xs h => {
+        let silent: (xs: List<Near>) → Bool::select(nothing_in(g), allows_all(n, ys)(xs), false) → Allowed(about(xs, m), about([g, ..ys], m)) := λ xs h => {
             let two := on_both(_, _)(h);
             rw(about_silent(g, ys, m, two.fst));
             rest(xs, two.snd)
@@ -4669,7 +4670,7 @@ namespace Places::Short {
 
     // ### The owners
 
-    theorem about_cut(n, i: ℕ, xs: List<Near>): about(cut(n, xs), i) = on_side(leb(n, i), quiet(), about(xs, i)) {
+    theorem about_cut(n, i: ℕ, xs: List<Near>): about(cut(n, xs), i) = Bool::select(leb(n, i), quiet(), about(xs, i)) {
         match xs {
             [] => either_side(leb(n, i)).symm,
             [e, ..xs] with (ih) => match eq_dec(e.who, i) {
@@ -4695,7 +4696,7 @@ namespace Places::Short {
                         rw(of_other(e, i, not_same(e.who, i, no)));
                         Refl()
                     };
-                    have last: about(cut(n, xs), i) = on_side(leb(n, i), quiet(), about([e, ..xs], i)) := {
+                    have last: about(cut(n, xs), i) = Bool::select(leb(n, i), quiet(), about([e, ..xs], i)) := {
                         rw(about, past(about(xs, i)));
                         ih
                     };
@@ -4982,7 +4983,7 @@ namespace Places::Short {
     }
 
     // The new name `n` is `x` there.
-    fn and_now(named: ℕ → ℕ, n, x: ℕ) → ℕ → ℕ { λ i => on_side(same(n, i), x, named(i)) }
+    fn and_now(named: ℕ → ℕ, n, x: ℕ) → ℕ → ℕ { λ i => Bool::select(same(n, i), x, named(i)) }
 
     fn Alone(k: ℕ, t: Rows) → Sort { (i: ℕ) → k <= i → Here(row_at(t, i)) → pair_of(t, i, i) = itself() }
 

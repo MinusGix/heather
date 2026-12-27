@@ -403,7 +403,7 @@ namespace Native {
                     Inl(yes) =>
                         eq_subst_r(λ (e: Entrance) => is_guard(find(all, e.inside())) = false, same_entrance_is(x, e, yes), not_so(_, two.fst)),
                     Inr(no) =>
-                        ih(two.snd, map_eq(λ (b: Bool) => native::machine::know::Native::either(b, has_entrance(e, es)), _, _, no).symm.trans(in_)),
+                        ih(two.snd, map_eq(λ (b: Bool) => b || has_entrance(e, es), _, _, no).symm.trans(in_)),
                 }
             },
         }

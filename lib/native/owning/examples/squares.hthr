@@ -57,8 +57,8 @@ namespace Native::Owning::Squares {
     theorem square_of_right(n, k: u64): square_of(n, k) = if k < n { Some(k * k) } else { None } {
         if low: k < n {
             have there := Slots::look_get(filled(n), k.toNat(), filled_written(n, k.toNat(), by omega));
-            have same: square(k.toNat()) = k * k := mapped(λ (x: u64) => x * x, BitVec::ofNat_toNat(k));
-            there.symm.trans(filled_look(n, k.toNat(), by omega)).trans(mapped(λ x => Some(x), same))
+            have same: square(k.toNat()) = k * k := cong_fn(λ (x: u64) => x * x, BitVec::ofNat_toNat(k));
+            there.symm.trans(filled_look(n, k.toNat(), by omega)).trans(cong_fn(λ x => Some(x), same))
         } else {
             Refl()
         }

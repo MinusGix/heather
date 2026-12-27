@@ -36,7 +36,7 @@ namespace Native::Owning::Blocks {
     // `change(b: gets it, c: reads it) → u64 { b[0] := 5; c[0] }`
     fn change_is → Native::Routine { Native::Routine::mk(106, [B, B, W], [[W]]) }
 
-    fn with_change → InHeap::Plans { λ n => on_side(same(n, 106), Some([true, false, false]), plans(n)) }
+    fn with_change → InHeap::Plans { λ n => Bool::select(same(n, 106), Some([true, false, false]), plans(n)) }
 
     fn step_says(f: Native::Routine, c: Raw) → Option<Option<InHeap::Refused>> {
         typed(c)(f.ways, Table::of_list(f.params)).map(λ c => why(InHeap::routine(H_, with_change, f, [], c)))

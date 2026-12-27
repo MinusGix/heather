@@ -244,10 +244,10 @@ namespace Native::Optimize {
             Some(b) => Verdict::skip(b),
             None => one_of(c, Verdict::write, Verdict::unused),
         } = Verdict::skip(b) → h = Some(b) := λ h c => match h {
-            Some(_) => λ e => mapped(skipped, e),
+            Some(_) => λ e => cong_fn(skipped, e),
             None => match c {
-                true => λ e => mapped(skipped, e),
-                false => λ e => mapped(skipped, e),
+                true => λ e => cong_fn(skipped, e),
+                false => λ e => cong_fn(skipped, e),
             },
         };
         go(hidden_store(cs, o, ns, ss), is_seen(ss) || keep && is_known(o))
@@ -488,7 +488,7 @@ namespace Native::Optimize {
                             λ q => {
                                 let on: (o: Option<Value>) → Has(o) → g.get(n) = o → g.get(n) = Some(w) := λ o => match o {
                                     None => λ h => false_elim(h),
-                                    Some(z) => λ _ q => q.trans(mapped(Some::<Value>, i(z, q))),
+                                    Some(z) => λ _ q => q.trans(cong_fn(Some::<Value>, i(z, q))),
                                 };
                                 on(_, Table::get_has(g, n, le_of_leb(Succ(n), g.size, q)), Refl())
                             },
@@ -670,9 +670,9 @@ namespace Native::Optimize {
                                 false => λ _ _ => (),
                                 true => λ q was => match Bool::or_true_split(same(m, k), _, q) {
                                     Inl(e) =>
-                                        Eq::trans(was, mapped(Some::<Value>, gives_(_, mapped(h.get(), same_sound(m, k, e)).trans(f.fst)))),
+                                        Eq::trans(was, cong_fn(Some::<Value>, gives_(_, cong_fn(h.get(), same_sound(m, k, e)).trans(f.fst)))),
                                     Inr(e) =>
-                                        b.fst.trans(mapped(Some::<Value>, gives_(_, mapped(h.get(), same_sound(m, n, e)).trans(more(n, _, b.fst))))),
+                                        b.fst.trans(cong_fn(Some::<Value>, gives_(_, cong_fn(h.get(), same_sound(m, n, e)).trans(more(n, _, b.fst))))),
                                 },
                             };
                             on(_, Refl())
@@ -1073,7 +1073,7 @@ namespace Native::Optimize {
     ): Goes(D, outs, us, thinned(keep, outs, us, c))(d, x) {
         let t := study(keep, outs, us, c).thin(first_lines(us))(all_chosen(outs));
         let stays: Shown(t.whole().live, count_up(us.size), d.vals, d.vals) :=
-            Shown::mk(count_size(us.size).trans(env_size(d).symm), λ n _ w q => mapped(d.vals.get(), count_at(us.size, n, carry(λ (k: ℕ) => n < k, _, _, env_size(d), Table::get_below(d.vals, n, w, q)))).trans(q));
+            Shown::mk(count_size(us.size).trans(env_size(d).symm), λ n _ w q => cong_fn(d.vals.get(), count_at(us.size, n, carry(λ (k: ℕ) => n < k, _, _, env_size(d), Table::get_below(d.vals, n, w, q)))).trans(q));
         let r :=
             whole_is(D, outs, us, _, _, t, study_is(keep, D, outs, us, c).thin(first_lines(us))(all_chosen(outs)))(_, outs, all_labels(outs, outs)(own(outs)), us, d, d, x, λ r => r == x, stays, (own_lines_right(us, d), was), all_arrive(outs, λ r => r = x, outs)(own(outs), x, route_own(outs)(x)));
         carry(Goes(D, outs, us, thinned(keep, outs, us, c))(d), r.witness, x, r.proof.snd, r.proof.fst)

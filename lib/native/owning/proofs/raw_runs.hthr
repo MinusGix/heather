@@ -91,7 +91,7 @@ namespace Native::Owning::InHeap {
             Some(u) => λ e => match same_ty(u, t) {
                 None => λ is => Option::none_ne_some(p, is, _),
                 Some(q) =>
-                    λ is => mapped(λ (p: Native::Place(ts, t)) => p.n, Option::some_inj(place_is(ts, t, u, n, e, q), p, is)),
+                    λ is => cong_fn(λ (p: Native::Place(ts, t)) => p.n, Option::some_inj(place_is(ts, t, u, n, e, q), p, is)),
             },
         }
     }
@@ -107,7 +107,7 @@ namespace Native::Owning::InHeap {
         { ts: Scope }, { t: Ty }, e: Env(ts), n: ℕ, p: Native::Place(ts, t),
         is: typed_place(ts, t, n) = Some(p),
     ): e.vals.get(n) = Some(Value::mk(t, Native::look(e, p))) {
-        Eq::trans(mapped(e.vals.get(), place_number(ts, t, n, p, is)), look_held(e, p))
+        Eq::trans(cong_fn(e.vals.get(), place_number(ts, t, n, p, is)), look_held(e, p))
     }
 
     theorem places_there({ ts: Scope }, e: Env(ts), us: List<Ty>):
@@ -129,8 +129,8 @@ namespace Native::Owning::InHeap {
                     let one := place_there(e, x, p.witness, p.proof.left);
                     let more := ih(xs, q.witness, q.proof.left);
                     let here: vals_at(e.vals, [x, ..xs]) = Some(listed([u, ..us])(Native::read([u, ..us], e)((p.witness, q.witness)))) :=
-                        mapped(λ (o: Option<Value>) => o.bind(λ v => vals_at(e.vals, xs).map(λ vs => [v, ..vs])), one).trans(mapped(λ (o: Option<List<Value>>) => o.map(λ vs => [Value::mk(u, Native::look(e, p.witness)), ..vs]), more));
-                    here.trans(mapped(λ (ps: Native::Places(ts, [u, ..us])) => Some(listed([u, ..us])(Native::read([u, ..us], e)(ps))), q.proof.right))
+                        cong_fn(λ (o: Option<Value>) => o.bind(λ v => vals_at(e.vals, xs).map(λ vs => [v, ..vs])), one).trans(cong_fn(λ (o: Option<List<Value>>) => o.map(λ vs => [Value::mk(u, Native::look(e, p.witness)), ..vs]), more));
+                    here.trans(cong_fn(λ (ps: Native::Places(ts, [u, ..us])) => Some(listed([u, ..us])(Native::read([u, ..us], e)(ps))), q.proof.right))
                 },
             },
         }
@@ -152,7 +152,7 @@ namespace Native::Owning::InHeap {
                     λ f is => carry(λ (f: Found_label([us, ..outs])) => (v: Vals(f.us)) → returned([us, ..outs])(leave([us, ..outs], f.us, f.at)(v)) = (0, listed(f.us)(v)), _, _, Option::some_inj(_, _, is), λ v => Refl()),
                 l + 1 => λ f is => {
                     let g := Option::map_split(_, _, _, is);
-                    carry(λ (f: Found_label([us, ..outs])) => (v: Vals(f.us)) → returned([us, ..outs])(leave([us, ..outs], f.us, f.at)(v)) = (Succ(l), listed(f.us)(v)), _, _, g.proof.right, λ v => mapped(λ (r: ℕ × List<Value>) => (Succ(r.fst), r.snd), ih(l, g.witness, g.proof.left, v)))
+                    carry(λ (f: Found_label([us, ..outs])) => (v: Vals(f.us)) → returned([us, ..outs])(leave([us, ..outs], f.us, f.at)(v)) = (Succ(l), listed(f.us)(v)), _, _, g.proof.right, λ v => cong_fn(λ (r: ℕ × List<Value>) => (Succ(r.fst), r.snd), ih(l, g.witness, g.proof.left, v)))
                 },
             },
         }
@@ -174,8 +174,8 @@ namespace Native::Owning::InHeap {
         is: returned([us, ..outs])(x) = (0, zs),
     ): ∃ v: Vals(us), (x = Inl(v)) × (listed(us)(v) = zs) {
         match x {
-            Inl(v) => ⟨v, (Refl(), mapped(λ (r: ℕ × List<Value>) => r.snd, is))⟩,
-            Inr(_) => false_elim(succ_ne_zero(_, mapped(λ (r: ℕ × List<Value>) => r.fst, is))),
+            Inl(v) => ⟨v, (Refl(), cong_fn(λ (r: ℕ × List<Value>) => r.snd, is))⟩,
+            Inr(_) => false_elim(succ_ne_zero(_, cong_fn(λ (r: ℕ × List<Value>) => r.fst, is))),
         }
     }
 
@@ -184,9 +184,9 @@ namespace Native::Owning::InHeap {
         is: returned([us, ..outs])(x) = (Succ(j), zs),
     ): ∃ y: Left(outs), (x = Inr(y)) × (returned(outs)(y) = (j, zs)) {
         match x {
-            Inl(v) => false_elim(succ_ne_zero(_, mapped(λ (r: ℕ × List<Value>) => r.fst, is).symm)),
+            Inl(v) => false_elim(succ_ne_zero(_, cong_fn(λ (r: ℕ × List<Value>) => r.fst, is).symm)),
             Inr(y) =>
-                ⟨y, (Refl(), Pair::ext(_, _, succ_inj(_, _, mapped(λ (r: ℕ × List<Value>) => r.fst, is)), mapped(λ (r: ℕ × List<Value>) => r.snd, is)))⟩,
+                ⟨y, (Refl(), Pair::ext(_, _, succ_inj(_, _, cong_fn(λ (r: ℕ × List<Value>) => r.fst, is)), cong_fn(λ (r: ℕ × List<Value>) => r.snd, is)))⟩,
         }
     }
 
@@ -217,11 +217,11 @@ namespace Native::Owning::InHeap {
                         0 => λ way at_ => {
                             let v := way_first(x, ys, way);
                             let same_ := both_same(Option::some_inj(_, _, at_), v.proof.snd);
-                            mapped(λ (x: Left([o, ..os])) => returned(outs)(route(outs, [o, ..os])(ls2, x)), v.proof.fst).trans(first(v.witness).trans(same_))
+                            cong_fn(λ (x: Left([o, ..os])) => returned(outs)(route(outs, [o, ..os])(ls2, x)), v.proof.fst).trans(first(v.witness).trans(same_))
                         },
                         j + 1 => λ way at_ => {
                             let y := way_later(x, j, ys, way);
-                            mapped(λ (x: Left([o, ..os])) => returned(outs)(route(outs, [o, ..os])(ls2, x)), y.proof.fst).trans(ih(to, more.witness, more.proof.left, y.witness, j, k, ys, y.proof.snd, at_))
+                            cong_fn(λ (x: Left([o, ..os])) => returned(outs)(route(outs, [o, ..os])(ls2, x)), y.proof.fst).trans(ih(to, more.witness, more.proof.left, y.witness, j, k, ys, y.proof.snd, at_))
                         },
                     })
                 },
@@ -316,7 +316,7 @@ namespace Native::Owning::InHeap {
             0 => λ x on => {
                 let v := way_first(x.witness, zs, x.proof.fst);
                 let more :=
-                    then(v.witness, carry(On, _, _, pushed_vals(us)(ts, e, v.witness).trans(mapped(λ (zs: List<Value>) => Table::push_all(zs)(e.vals), v.proof.snd)), on));
+                    then(v.witness, carry(On, _, _, pushed_vals(us)(ts, e, v.witness).trans(cong_fn(λ (zs: List<Value>) => Table::push_all(zs)(e.vals), v.proof.snd)), on));
                 ⟨more.witness, (more.proof.fst, ⟨Inl(v.witness), (carry(Native::Goes(D, [us, ..outs], ts, a)(e), _, _, v.proof.fst, x.proof.snd), more.proof.snd)⟩)⟩
             },
             j + 1 => λ x on => {

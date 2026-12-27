@@ -66,19 +66,19 @@ namespace Native::Owning::InHeap {
         let u := Table::push_all(ys)(t);
         let g := grows_all(ys)(t);
         let l :=
-            landed(C, H, h, t, s.size.trans(on.size.symm), mapped(λ (xs: List<ℕ>) => xs.len(), on.heap).trans(s.heap_long), ro.after, moving_long(H, ro.after), h.ours, None, λ x no => Option::none_ne_some(x, no, _), ro.things, ys)(Refl());
+            landed(C, H, h, t, s.size.trans(on.size.symm), cong_fn(λ (xs: List<ℕ>) => xs.len(), on.heap).trans(s.heap_long), ro.after, moving_long(H, ro.after), h.ours, None, λ x no => Option::none_ne_some(x, no, _), ro.things, ys)(Refl());
         let w := over(ks, ro.w, outside(e));
         let f_ := with_found_ok(_, _, d, is);
         have each: (k: Lent) → (ns: List<ℕ>) → thing_now(next, back, k) = Found::ok(ns) → Found_thing(u, k, w, ns) := λ k ns => match n: newest(back, k) {
             Some(at_) => λ is => {
                 let x :=
                     thing_back(u, ro.w, k, at_, ks)(h.size + C.moving.len(), ro.things, ro.then, l.there, n);
-                Found_thing::mk(at_, x.x, found_ok(_, _, is).symm, x.there, mapped(λ (b: Bool) => on_side(b, ro.w(k), outside(e)(k)), x.kind).trans(x.then))
+                Found_thing::mk(at_, x.x, found_ok(_, _, is).symm, x.there, cong_fn(λ (b: Bool) => Bool::select(b, ro.w(k), outside(e)(k)), x.kind).trans(x.then))
             },
             None => λ is => {
                 let x :=
-                    own_thing(e, s, next, u, g, on.things, λ v _ => mapped(λ (p: ℕ → Where) => p(v), on.places), λ v free => still_free(on, v, free), k, ns)(is);
-                Found_thing::mk(x.m, x.x, x.is_, x.there, mapped(λ (b: Bool) => on_side(b, ro.w(k), outside(e)(k)), none_of(k, ks)(h.size + C.moving.len(), n)).trans(x.then))
+                    own_thing(e, s, next, u, g, on.things, λ v _ => cong_fn(λ (p: ℕ → Where) => p(v), on.places), λ v free => still_free(on, v, free), k, ns)(is);
+                Found_thing::mk(x.m, x.x, x.is_, x.there, cong_fn(λ (b: Bool) => Bool::select(b, ro.w(k), outside(e)(k)), none_of(k, ks)(h.size + C.moving.len(), n)).trans(x.then))
             },
         };
         let found := things_found(next, back, u, w, each, A.mine)(f_.ns, f_.found);
@@ -118,9 +118,9 @@ namespace Native::Owning::InHeap {
         match xs {
             [] => λ is => Inr(is),
             [x, ..xs] with (ih) => λ is => match in_cons(x, xs ++ ys, u, is) {
-                Inl(here) => Inl(mapped(Places::has([x, ..xs]), here).trans(has_cons_here(x, xs))),
+                Inl(here) => Inl(cong_fn(Places::has([x, ..xs]), here).trans(has_cons_here(x, xs))),
                 Inr(later) => match ih(later) {
-                    Inl(in_) => Inl(mapped(λ (b: Bool) => same(x, u) || b, in_).trans(or_true_(_))),
+                    Inl(in_) => Inl(cong_fn(λ (b: Bool) => same(x, u) || b, in_).trans(or_true_(_))),
                     Inr(in_) => Inr(in_),
                 },
             },
@@ -145,11 +145,11 @@ namespace Native::Owning::InHeap {
                     have same_: u.witness = v.witness :=
                         Option::some_inj(_, _, u.proof.snd.symm.trans(v.proof.snd));
                     have there: Places::has(h.ours ++ h.lent, v.witness) :=
-                        mapped(Places::has(h.ours ++ h.lent), same_).symm.trans(all_kept(reads, h.ours ++ h.lent, u.witness, still, u.proof.fst));
+                        cong_fn(Places::has(h.ours ++ h.lent), same_).symm.trans(all_kept(reads, h.ours ++ h.lent, u.witness, still, u.proof.fst));
                     match in_append(h.ours, h.lent, v.witness, there) {
                         Inl(mine) => impossible_tf(mine.symm.trans(gone.fst)),
                         Inr(lent) =>
-                            impossible_tf(gone.snd.symm.trans(s.lent(v.witness, mapped(λ (xs: List<ℕ>) => Places::has(xs, v.witness), on.lent).symm.trans(lent)).fst)),
+                            impossible_tf(gone.snd.symm.trans(s.lent(v.witness, cong_fn(λ (xs: List<ℕ>) => Places::has(xs, v.witness), on.lent).symm.trans(lent)).fst)),
                     }
                 },
             }
@@ -174,7 +174,7 @@ namespace Native::Owning::InHeap {
             let QT :=
                 Good_end(A, now1, t, s1.who, s1.bs, ls, outs, Native::Goes(A.does_, outs, ts, q)(e), Asks(A.does_, A.asks, outs, ts, q)(e));
             have is1: call_with(C, ls, A.mine, f, ns, tos, now1, Some(takes)) = Out::ok(d) :=
-                mapped(call_with(C, ls, A.mine, f, ns, tos, now1), plan).symm.trans(asked_ok(_, _, _, _, d)(is).fst);
+                cong_fn(call_with(C, ls, A.mine, f, ns, tos, now1), plan).symm.trans(asked_ok(_, _, _, _, d)(is).fst);
             let w1 := with_found_ok(_, _, d, is1);
             let h1 := hand_on_ok(goes)(_, _, d, w1.went);
             let h := h1.after;
@@ -189,7 +189,7 @@ namespace Native::Owning::InHeap {
                     let call_ :=
                         Raw::call(routine_with(C, f), heap_and(C, h, w1.ns), Outline::from_on(0, Succ(f.ways.len())));
                     let args :=
-                        mapped(λ (x: List<ℕ>) => vals_at(t, Outline::from_on(0, C.steady.len()) ++ x ++ w1.ns), on.heap).trans(heap_args(s1, w1.ns, a.new, a.there));
+                        cong_fn(λ (x: List<ℕ>) => vals_at(t, Outline::from_on(0, C.steady.len()) ++ x ++ w1.ns), on.heap).trans(heap_args(s1, w1.ns, a.new, a.there));
                     let Q := Behind(D, two.second, t, QT);
                     have inner: Ends(D, two.first, t, Q) := match A.calls(f, takes, plan, v, call_gets(A.does_, A.asks, outs, ts, f, xs, to, e, gets), m, s1.bs, s1.holds, a.new, a.blocks, a.kept, sent_apart(s1, a, on, still)) {
                         Inl(back) => {
@@ -224,7 +224,7 @@ namespace Native::Owning::InHeap {
         match k {
             none => λ _ => Refl(),
             same_value(z, old, _, _, plain, _) with (ih) =>
-                λ no => mapped(λ (zs: List<Value>) => [z, ..zs], ih(mapped(λ (b: Bool) => b || some_block(types(old)), plain).symm.trans(no))),
+                λ no => cong_fn(λ (zs: List<Value>) => [z, ..zs], ih(cong_fn(λ (b: Bool) => b || some_block(types(old)), plain).symm.trans(no))),
             block(_, _, _, _, _, _, _, _, _, _, _) => λ no => impossible_tf(no),
             no_places(_, _, _, _, _, _) => λ no => impossible_tf(no),
         }
@@ -270,7 +270,7 @@ namespace Native::Owning::InHeap {
             [u, ..ways] with (ih) => λ i us no => {
                 let b := both_false(some_block(u), any_way(ways), no);
                 match i {
-                    0 => λ is => mapped(some_block, Option::some_inj(_, _, is)).symm.trans(b.fst),
+                    0 => λ is => cong_fn(some_block, Option::some_inj(_, _, is)).symm.trans(b.fst),
                     i + 1 => λ is => ih(i, us, b.snd, is),
                 }
             },
@@ -304,9 +304,9 @@ namespace Native::Owning::InHeap {
                 Good_end(A, now1, t, s1.who, s1.bs, ls, outs, Native::Goes(A.does_, outs, ts, q)(e), Asks(A.does_, A.asks, outs, ts, q)(e));
             let more :=
                 with_found(find_all(now1, ns), λ ns => hand_on(goes)(now1, λ now => ways_back(C, ls, false, f.ways)(tos, f.ways.len() - 1, now, Out::ok(Raw::call(f, ns, Outline::from_on(0, f.ways.len()))))));
-            have is1: on_side(is_as_it_was(f), more, Out::no(Refused::not_yet)) = Out::ok(d) :=
-                mapped(call_with(C, ls, A.mine, f, ns, tos, now1), plan).symm.trans(asked_ok(_, _, _, _, d)(is).fst);
-            have by_side: (b: Bool) → is_as_it_was(f) = b → on_side(b, more, Out::no(Refused::not_yet)) = Out::ok(d) → Ends(D, d, t, QT) := λ b => match b {
+            have is1: Bool::select(is_as_it_was(f), more, Out::no(Refused::not_yet)) = Out::ok(d) :=
+                cong_fn(call_with(C, ls, A.mine, f, ns, tos, now1), plan).symm.trans(asked_ok(_, _, _, _, d)(is).fst);
+            have by_side: (b: Bool) → is_as_it_was(f) = b → Bool::select(b, more, Out::no(Refused::not_yet)) = Out::ok(d) → Ends(D, d, t, QT) := λ b => match b {
                 false => λ _ no => out_no(no, _),
                 true => λ plain is2 => {
                     let was := and_both(! is_door(f), has_no_blocks(f), plain);
@@ -322,7 +322,7 @@ namespace Native::Owning::InHeap {
                     let sent := sent_blocks(true, us)([], a.blocks);
                     have none_sent: sent = [] := nothing_sent(true, us)([], a.blocks, no_args);
                     let args :=
-                        a.there.trans(mapped(λ (xs: List<Value>) => Some(xs), plain_new_same(a.kept)(mapped(some_block, types_listed(us)(v)).trans(no_args))));
+                        a.there.trans(cong_fn(λ (xs: List<Value>) => Some(xs), plain_new_same(a.kept)(cong_fn(some_block, types_listed(us)(v)).trans(no_args))));
                     have came: ∃ x: Left(f.ways), A.does_(f, v, x) := match call_gets(A.does_, A.asks, outs, ts, f, xs, to, e, gets) {
                         Inl(x) => x,
                         Inr(no) => false_elim(A.quiet(f, plan, v, _, _, no.proof.proof.snd)),
@@ -333,11 +333,11 @@ namespace Native::Owning::InHeap {
                     let ty := way_types(f.ways)(x, j, zs, Refl());
                     let kept := plain_kept(s1.bs, zs)(way_plain(f.ways)(j, types(zs), no_ways, ty.fst));
                     let w :=
-                        Went::mk(on, a.named, a.all_, Rest_stays::mk(λ c _ _ => (Refl(), Refl()), λ c there => Inr((mapped(λ (xs: List<ℕ>) => Places::has(xs, c), none_sent), there))), λ c no => impossible_tf(no.symm));
+                        Went::mk(on, a.named, a.all_, Rest_stays::mk(λ c _ _ => (Refl(), Refl()), λ c there => Inr((cong_fn(λ (xs: List<ℕ>) => Places::has(xs, c), none_sent), there))), λ c no => impossible_tf(no.symm));
                     let call_ := Raw::call(f, w1.ns, Outline::from_on(0, f.ways.len()));
                     have does_: Does_so(D, f, listed(us)(v), j, zs) :=
                         ⟨v, ⟨x, ((Refl(), Refl()), A.same_(f, plan, not_true(_)(was.fst), v, x, came.proof))⟩⟩;
-                    back_right(A, outs, ts, f, xs, to, e, now1, h, t, m, s1, ls, fits, goes, sent, s1.bs, [], w, false, m, s1.holds, x, came.proof, zs, zs, kept, (), (Refl(), mapped(vals_at(t), on.heap).trans(s1.heap)), 0, f.ways.len() - 1, last_up(f.ways.len()), QT, λ _ _ good => good, call_, d, h1.went, λ R r => ends_call(D, f, _, _, _, args, j, j, zs, does_, nth_from(f.ways.len())(0, _, ty.snd), r))
+                    back_right(A, outs, ts, f, xs, to, e, now1, h, t, m, s1, ls, fits, goes, sent, s1.bs, [], w, false, m, s1.holds, x, came.proof, zs, zs, kept, (), (Refl(), cong_fn(vals_at(t), on.heap).trans(s1.heap)), 0, f.ways.len() - 1, last_up(f.ways.len()), QT, λ _ _ good => good, call_, d, h1.went, λ R r => ends_call(D, f, _, _, _, args, j, j, zs, does_, nth_from(f.ways.len())(0, _, ty.snd), r))
                 },
             };
             ends_as(by_side(is_as_it_was(f), Refl(), is1), loop_from_value(ts.size, fits))

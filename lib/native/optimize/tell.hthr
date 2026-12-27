@@ -104,7 +104,7 @@ namespace Native::Optimize {
                         [b, ..ns] => λ q => {
                             let e: i.vs.fst = i.vs.snd.fst :=
                                 BitVec::eq_of_eq_bit(bits(u), i.vs.fst, i.vs.snd.fst, Value::inj(Ty::bit, _, true, Eq::trans(i.is, q)));
-                            ⟨_, (i.args.fst, Eq::trans(i.args.snd.fst, mapped(λ (x: BitVec(bits(u))) => Some(Value::mk(Ty::word(u), x)), e)))⟩
+                            ⟨_, (i.args.fst, Eq::trans(i.args.snd.fst, cong_fn(λ (x: BitVec(bits(u))) => Some(Value::mk(Ty::word(u), x)), e)))⟩
                         },
                     },
                 },
@@ -266,7 +266,7 @@ namespace Native::Optimize {
             → Value::mk(t, v) = Value::mk(Ty::bit, true)
     {
         match t {
-            bit => λ k v i q => mapped(Value::mk(Ty::bit), is_true_right(_, v)(q, p.only_right(Ty::bit, k, v, i))),
+            bit => λ k v i q => cong_fn(Value::mk(Ty::bit), is_true_right(_, v)(q, p.only_right(Ty::bit, k, v, i))),
             _ => λ _ _ _ q => impossible_ft(q),
         }
     }
@@ -297,7 +297,7 @@ namespace Native::Optimize {
         λ n f w g G h x i => {
             let k := Graph::known_of(p, gives(f.op), G.classes.get(Graph::root(p, G, n)));
             let y: g.get(Graph::root(p, G, n)) = Some(Value::mk(gives(f.op), compute(f.op)(i.vs))) :=
-                root_is(p, g, vals, G, h, n, w, x).trans(mapped(Some::<Value>, i.is));
+                root_is(p, g, vals, G, h, n, w, x).trans(cong_fn(Some::<Value>, i.is));
             let known: p.Is(gives(f.op), k, compute(f.op)(i.vs)) :=
                 known_of_is(p, g, vals, G, h, gives(f.op), _, _, y, _)(Refl());
             let l :=

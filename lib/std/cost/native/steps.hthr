@@ -516,7 +516,7 @@ namespace Native {
                     let ⟨x, ⟨is, ⟨is_n, more⟩⟩⟩ := first_top_is(_, n, xs, t, above);
                     let fact := all(x, is);
                     let ⟨b, there⟩ := held_there(e, x.high, fact.left.right);
-                    let less := fact.right(a, b, mapped(held(e), is_n).trans(at), there);
+                    let less := fact.right(a, b, cong_fn(held(e), is_n).trans(at), there);
                     le_trans(_, _, _, (by omega: a.fst <= b.fst), ih(x.high, b, t, there, more))
                 },
             },
@@ -559,7 +559,7 @@ namespace Native {
                     let ⟨i, ⟨known, large⟩⟩ := at_least_is(_, _, _, some);
                     let fact := in_front(all);
                     let ⟨low, there⟩ := held_there(e, x.low, fact.left.left);
-                    let less := fact.right(low, a, there, mapped(held(e), same_sound(_, _, is_n)).trans(at));
+                    let less := fact.right(low, a, there, cong_fn(held(e), same_sound(_, _, is_n)).trans(at));
                     have number: low.fst = i := note_at_holds(e, h, x.low, low, there).known(i, known);
                     by omega
                 },
@@ -630,7 +630,7 @@ namespace Native {
                     let ⟨is_n, top⟩ := if_some_is(_, _, t, here);
                     let fact := in_front(these);
                     let ⟨b, there⟩ := held_there(e, x.high, fact.left.right);
-                    let ⟨less, small⟩ := fact.right(a, b, mapped(held(e), same_sound(_, _, is_n)).trans(at), there);
+                    let ⟨less, small⟩ := fact.right(a, b, cong_fn(held(e), same_sound(_, _, is_n)).trans(at), there);
                     rw(word) in small;
                     top_after_right(e, h, whole, all, bits, d, x.high, x.gap, b, there, a.fst, less, small, t, top)
                 },

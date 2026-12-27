@@ -10,8 +10,6 @@ import std::data::list::skew;
 import std::num::nat;
 
 namespace Native {
-    theorem mapped<A, B>(f: A → B, { x, y: A }, p: x = y): f(x) = f(y) { by rw(p) }
-
     // Two numbers compared, with an answer that computes.
     fn same_count(n: ℕ) → (m: ℕ) → Option<(n = m)> {
         match n {
@@ -30,13 +28,6 @@ namespace Native {
         match n {
             0 => Refl(),
             n + 1 with (ih) => CompEq::lift1_refl(λ k => Succ(k), ih),
-        }
-    }
-
-    fn on_side<B>(near: Bool, x, y: B) → B {
-        match near {
-            true => x,
-            false => y,
         }
     }
 

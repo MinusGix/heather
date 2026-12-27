@@ -26,7 +26,7 @@ namespace Native::Owning::InHeap {
         match us {
             [] => Refl(),
             [u, .._] with (ih) => match u {
-                thing(k) => mapped(λ (ks: List<Lent>) => [k, ..ks], ih),
+                thing(k) => cong_fn(λ (ks: List<Lent>) => [k, ..ks], ih),
                 _ => ih,
             },
         }
@@ -39,7 +39,7 @@ namespace Native::Owning::InHeap {
             [] => λ _ => none,
             [u, .._] with (ih) => λ no => {
                 let b := both_false(_, _, no);
-                mapped(λ (b: Bool) => is_block(u).or(b), ih(b.snd)).trans(mapped(λ (b: Bool) => b.or(false), b.fst))
+                cong_fn(λ (b: Bool) => is_block(u).or(b), ih(b.snd)).trans(cong_fn(λ (b: Bool) => b.or(false), b.fst))
             },
         }
     }
@@ -49,7 +49,7 @@ namespace Native::Owning::InHeap {
     {
         match us {
             [] => λ _ => Refl(),
-            [u, .._] with (ih) => λ v => mapped(λ (vs: List<Value>) => [Value::mk(u, v.fst), ..vs], ih(v.snd)),
+            [u, .._] with (ih) => λ v => cong_fn(λ (vs: List<Value>) => [Value::mk(u, v.fst), ..vs], ih(v.snd)),
         }
     }
 
@@ -84,7 +84,7 @@ namespace Native::Owning::InHeap {
     ): vals_at(t.push(no_words_yet), [p, n, ..ins]) = Some([mem, no_words_yet, ..vs]) {
         let g := grows_one(t, no_words_yet);
         have zero: t.push(no_words_yet).get(n) = Some(no_words_yet) :=
-            mapped(t.push(no_words_yet).get(), h.size.symm).trans(Table::get_newest(t, no_words_yet));
+            cong_fn(t.push(no_words_yet).get(), h.size.symm).trans(Table::get_newest(t, no_words_yet));
         vals_cons(g(p, _, h.memory), vals_cons(zero, vals_grow(g, ins)(vs, h.others)))
     }
 
@@ -108,17 +108,17 @@ namespace Native::Owning::InHeap {
         let t2 := t1.push(after);
         let t3 := t2.push(long);
         let t4 := t3.push(status);
-        have s1: t1.size = n + 1 := mapped(λ (a: ℕ) => a + 1, h.size);
+        have s1: t1.size = n + 1 := cong_fn(λ (a: ℕ) => a + 1, h.size);
         have s2: t2.size = n + 2 := and_one(1, s1);
         have s3: t3.size = n + 3 := and_one(2, s2);
         have s4: t4.size = n + 4 := and_one(3, s3);
         let u := Table::push_all(ts)(t4);
         have status_there: u.get(n + 3) = Some(status) :=
-            grows_all(ts)(t4)(n + 3, _, mapped(t4.get(), s3.symm).trans(Table::get_newest(t3, status)));
+            grows_all(ts)(t4)(n + 3, _, cong_fn(t4.get(), s3.symm).trans(Table::get_newest(t3, status)));
         have after_there: u.get(n + 1) = Some(after) :=
-            grows_all(ts)(t4)(n + 1, _, grows_one(t3, status)(n + 1, _, grows_one(t2, long)(n + 1, _, mapped(t2.get(), s1.symm).trans(Table::get_newest(t1, after)))));
+            grows_all(ts)(t4)(n + 1, _, grows_one(t3, status)(n + 1, _, grows_one(t2, long)(n + 1, _, cong_fn(t2.get(), s1.symm).trans(Table::get_newest(t1, after)))));
         have things: vals_at(u, Outline::from_on(n + 4, ts.len())) = Some(ts) :=
-            mapped(λ (a: ℕ) => vals_at(u, Outline::from_on(a, ts.len())), s4.symm).trans(newest_all(ts)(t4));
+            cong_fn(λ (a: ℕ) => vals_at(u, Outline::from_on(a, ts.len())), s4.symm).trans(newest_all(ts)(t4));
         ends_set(D, Native::Op::word(Width::w64, 0), [], (), Refl(), (), ends_block(D, us, ends_block(D, ws, ends_call(D, f, _, [0, 1], _, on_linux_args(h), 0, 0, _, does_, Refl(), ends_jump(D, 1, _, _, vals_cons(status_there, vals_cons(after_there, things)), (Refl(), Refl()))))))
     }
 
@@ -147,25 +147,25 @@ namespace Native::Owning::InHeap {
         let t1 := t.push(no_words_yet);
         let t2 := t1.push(after);
         let t3 := t2.push(long);
-        have s1: t1.size = n + 1 := mapped(λ (a: ℕ) => a + 1, h.size);
+        have s1: t1.size = n + 1 := cong_fn(λ (a: ℕ) => a + 1, h.size);
         have s2: t2.size = n + 2 := and_one(1, s1);
         have s3: t3.size = n + 3 := and_one(2, s2);
         let u := Table::push_all(ts)(t3);
         let u4 := u.push(bad);
         let u5 := u4.push(e2);
         let xs := Outline::from_on(n + 3, k);
-        have su: u.size = m := size_all(ts)(t3).trans(mapped(λ (a: ℕ) => a + k, s3));
-        have s4: u4.size = m + 1 := mapped(λ (k: ℕ) => k + 1, su);
+        have su: u.size = m := size_all(ts)(t3).trans(cong_fn(λ (a: ℕ) => a + k, s3));
+        have s4: u4.size = m + 1 := cong_fn(λ (k: ℕ) => k + 1, su);
         have after_there: u.get(n + 1) = Some(after) :=
-            grows_all(ts)(t3)(n + 1, _, grows_one(t2, long)(n + 1, _, mapped(t2.get(), s1.symm).trans(Table::get_newest(t1, after))));
+            grows_all(ts)(t3)(n + 1, _, grows_one(t2, long)(n + 1, _, cong_fn(t2.get(), s1.symm).trans(Table::get_newest(t1, after))));
         have things: vals_at(u, xs) = Some(ts) :=
-            mapped(λ (a: ℕ) => vals_at(u, Outline::from_on(a, k)), s3.symm).trans(newest_all(ts)(t3));
+            cong_fn(λ (a: ℕ) => vals_at(u, Outline::from_on(a, k)), s3.symm).trans(newest_all(ts)(t3));
         have low: at_ < k := nth_some_below(ts, at_, e, there);
         have e_there: u.get(n + 3 + at_) = Some(e) :=
             value_at(u, xs)(ts, things, at_, e, n + 3 + at_, there, nth_from(k)(n + 3, at_, low));
-        have e2_there: u5.get(m + 1) = Some(e2) := mapped(u5.get(), s4.symm).trans(Table::get_newest(u4, e2));
+        have e2_there: u5.get(m + 1) = Some(e2) := cong_fn(u5.get(), s4.symm).trans(Table::get_newest(u4, e2));
         have bad_there: u5.get(m) = Some(bad) :=
-            grows_one(u4, e2)(m, bad, mapped(u4.get(), su.symm).trans(Table::get_newest(u, bad)));
+            grows_one(u4, e2)(m, bad, cong_fn(u4.get(), su.symm).trans(Table::get_newest(u, bad)));
         have later: Grows(u, u5) := λ x y is => grows_one(u4, e2)(x, y, grows_one(u, bad)(x, y, is));
         have back: vals_at(u5, xs.replace(at_, m + 1)) = Some(ts.replace(at_, e2)) :=
             values_replaced(u5, m + 1, e2, e2_there, xs)(ts, at_, vals_grow(later, xs)(ts, things));

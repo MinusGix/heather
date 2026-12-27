@@ -43,7 +43,7 @@ namespace Native::Optimize::Reciprocal {
     theorem high_shifted({ n: ℕ }, x, m: BitVec(n), j: ℕ):
         (high_half(x, m) >> j).toNat() = div(mul(x.toNat(), m.toNat()), 2 ^ (n + j))
     {
-        BitVec::toNat_shift_right(n, _, j).trans(mapped(λ (v: ℕ) => div(v, pow(2, j)), high_value(x, m)).trans(div_div(_, pow(2, n), pow(2, j), pow_two_pos(n), pow_two_pos(j)).trans(mapped(div(mul(x.toNat(), m.toNat())), pow_add(2, n, j).symm))))
+        BitVec::toNat_shift_right(n, _, j).trans(cong_fn(λ (v: ℕ) => div(v, pow(2, j)), high_value(x, m)).trans(div_div(_, pow(2, n), pow(2, j), pow_two_pos(n), pow_two_pos(j)).trans(cong_fn(div(mul(x.toNat(), m.toNat())), pow_add(2, n, j).symm))))
     }
 
     // `d` is `2^z * c`. After a shift by `z`, a word has only `l` bits left, and then a factor
@@ -58,11 +58,11 @@ namespace Native::Optimize::Reciprocal {
         let X := x.toNat();
         have low: (x >> z).toNat() = div(X, pow(2, z)) := BitVec::toNat_shift_right(n, x, z);
         have inside: X < mul(pow(2, z), pow(2, l)) :=
-            carry(λ (v: ℕ) => X < v, _, _, mapped(pow(2), whole.symm).trans(pow_add(2, z, l)), BitVec::toNat_lt_pow(x));
+            carry(λ (v: ℕ) => X < v, _, _, cong_fn(pow(2), whole.symm).trans(pow_add(2, z, l)), BitVec::toNat_lt_pow(x));
         have small: (x >> z).toNat() < pow(2, l) :=
             carry(λ (v: ℕ) => v < pow(2, l), _, _, low.symm, div_lt_of_lt_mul(X, pow(2, z), pow(2, l), inside));
         have right: (high_half(x >> z, m) >> j).toNat() = div(X, d.toNat()) :=
-            high_shifted(x >> z, m, j).trans(quotient_by(_, c, _, l, _, g, small).trans(mapped(λ (v: ℕ) => div(v, c), low).trans(div_div(X, pow(2, z), c, pow_two_pos(z), g.some).trans(mapped(div(X), two.symm)))));
+            high_shifted(x >> z, m, j).trans(quotient_by(_, c, _, l, _, g, small).trans(cong_fn(λ (v: ℕ) => div(v, c), low).trans(div_div(X, pow(2, z), c, pow_two_pos(z), g.some).trans(cong_fn(div(X), two.symm)))));
         BitVec::toNat_inj(_, _, BitVec::toNat_udiv(x, d, some).trans(right.symm))
     }
 
@@ -88,22 +88,22 @@ namespace Native::Optimize::Reciprocal {
         // Twice the half, without the bit that is lost.
         have left: (x - t).toNat() + t.toNat() = X := by omega;
         have half: ((x - t) >> one.toNat()).toNat() = div((x - t).toNat(), 2) :=
-            BitVec::toNat_shift_right(n, x - t, _).trans(mapped(λ (k: ℕ) => div((x - t).toNat(), pow(2, k)), is_one));
+            BitVec::toNat_shift_right(n, x - t, _).trans(cong_fn(λ (k: ℕ) => div((x - t).toNat(), pow(2, k)), is_one));
         have both: div((x - t).toNat(), 2) + t.toNat() = div(t.toNat() + X, 2) :=
-            Eq::trans(and_more((x - t).toNat(), t.toNat(), 2, { by omega }).symm, mapped(λ (v: ℕ) => div(v, 2), { by omega }));
+            Eq::trans(and_more((x - t).toNat(), t.toNat(), 2, { by omega }).symm, cong_fn(λ (v: ℕ) => div(v, 2), { by omega }));
         have product: t.toNat() + X = div(mul(X, M), pow(2, n)) :=
-            mapped(λ (v: ℕ) => v + X, is_t).trans(parts(X, M, r.toNat(), n, Refl()));
+            cong_fn(λ (v: ℕ) => v + X, is_t).trans(parts(X, M, r.toNat(), n, Refl()));
         have short: div(t.toNat() + X, 2) < pow(2, n) := {
             let small := BitVec::toNat_lt_pow(x);
             lt_of_lt_of_le(_, Succ(X), _, div_lt_of_lt_mul(_, 2, Succ(X), { by omega }), small)
         };
         have sum: (((x - t) >> one.toNat()) + t).toNat() = div(mul(X, M), pow(2, n + 1)) := {
             let whole := cong_args(λ (a, b: ℕ) => a + b, half, Refl()).trans(both);
-            let fits := mapped(λ (v: ℕ) => mod(v, pow(2, n)), whole).trans(mod_of_lt(_, _, short));
-            BitVec::toNat_add_mod((x - t) >> one.toNat(), t).trans(fits).trans(mapped(λ (v: ℕ) => div(v, 2), product).trans(div_div(_, pow(2, n), 2, pow_two_pos(n), { by omega }).trans(mapped(div(mul(X, M)), pow_add(2, n, 1).symm))))
+            let fits := cong_fn(λ (v: ℕ) => mod(v, pow(2, n)), whole).trans(mod_of_lt(_, _, short));
+            BitVec::toNat_add_mod((x - t) >> one.toNat(), t).trans(fits).trans(cong_fn(λ (v: ℕ) => div(v, 2), product).trans(div_div(_, pow(2, n), 2, pow_two_pos(n), { by omega }).trans(cong_fn(div(mul(X, M)), pow_add(2, n, 1).symm))))
         };
         have right: ((((x - t) >> one.toNat()) + t) >> j).toNat() = div(X, d.toNat()) :=
-            BitVec::toNat_shift_right(n, _, j).trans(mapped(λ (v: ℕ) => div(v, pow(2, j)), sum).trans(div_div(_, pow(2, n + 1), pow(2, j), pow_two_pos(n + 1), pow_two_pos(j)).trans(mapped(div(mul(X, M)), pow_add(2, n + 1, j).symm).trans(quotient_by(X, d.toNat(), M, n, n + 1 + j, g, BitVec::toNat_lt_pow(x))))));
+            BitVec::toNat_shift_right(n, _, j).trans(cong_fn(λ (v: ℕ) => div(v, pow(2, j)), sum).trans(div_div(_, pow(2, n + 1), pow(2, j), pow_two_pos(n + 1), pow_two_pos(j)).trans(cong_fn(div(mul(X, M)), pow_add(2, n + 1, j).symm).trans(quotient_by(X, d.toNat(), M, n, n + 1 + j, g, BitVec::toNat_lt_pow(x))))));
         BitVec::toNat_inj(_, _, BitVec::toNat_udiv(x, d, g.some).trans(right.symm))
     }
 

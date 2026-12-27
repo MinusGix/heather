@@ -26,14 +26,14 @@ namespace Native::Owning::Outline {
         match below_or_ge(y, size) {
             Inl(low) => low,
             Inr(high) => {
-                have none_: is_at(a, y) = Is::other := Places::mapped(
+                have none_: is_at(a, y) = Is::other := cong_fn(
                     λ (o: Option<Is>) => match o {
                         None => Is::other,
                         Some(x) => x,
                     },
                     Table::get_above(a.is_, y, eq_subst_l(λ (m: ℕ) => m <= y, sh.as_many, high)),
                 );
-                have no := Places::mapped(
+                have no := cong_fn(
                     λ (i: Is) => match i {
                         good => None,
                         own(_) => None,
@@ -52,7 +52,7 @@ namespace Native::Owning::Outline {
     theorem points_ref(q: Place, z: Places::Path, h: Places::Points(as_cell(q), z)): q = Some(z) {
         match q {
             None => false_elim(h),
-            Some(c) => Places::mapped(Some::<Places::Path>, h),
+            Some(c) => cong_fn(Some::<Places::Path>, h),
         }
     }
 
@@ -84,7 +84,7 @@ namespace Native::Owning::Outline {
                         let ⟨q, two⟩ := f.fst(low);
                         let ⟨r, ⟨w, at_⟩⟩ := two.fst;
                         have reg: t.regs(y) = as_cell(q) :=
-                            kept(y, low).trans(ref_there(sh, r, y, w, Eq::trans(x.older(y, low), at_.fst), ok).trans(Places::mapped(as_cell, at_.snd)));
+                            kept(y, low).trans(ref_there(sh, r, y, w, Eq::trans(x.older(y, low), at_.fst), ok).trans(cong_fn(as_cell, at_.snd)));
                         (λ z holds => apart_any(p, q, z, points_ref(q, z, Places::along(λ (c: Places::Cell) => Places::Points(c, z), reg, holds)), two.snd), ih(f.snd))
                     },
                     Some(_) => ih(f.snd),
@@ -185,9 +185,9 @@ namespace Native::Owning::Outline {
         let at_ :=
             lies_at(s, vs.snd.fst, p, at_ref(r)(vs.fst), Pointer, fine, ref_there(sh, r, p, vs.fst, args.fst, ok), the_tree(sh, o, vs.snd.fst, args.snd.fst, now));
         have found: there(vs.snd.fst, at_ref(r)(vs.fst)) = at_.thing :=
-            Places::mapped(there(vs.snd.fst), at_.is_).trans(Places::mapped(or_gap, at_.there));
+            cong_fn(there(vs.snd.fst), at_.is_).trans(cong_fn(or_gap, at_.there));
         let b := number(Ty::bit)(is_node(at_.thing));
-        sets_one(S, sh, _, x, _, Places::Cell::num(b), Places::Does::full(size, p, b, at_.c, s, at_.reg, Places::along(λ (c: Places::Cell) => Places::Fullness(c)(b), at_.cell, full_so(at_.thing, at_.holds))), Places::mapped(λ (t: Thing) => Places::Cell::num(number(Ty::bit)(is_node(t))), found))
+        sets_one(S, sh, _, x, _, Places::Cell::num(b), Places::Does::full(size, p, b, at_.c, s, at_.reg, Places::along(λ (c: Places::Cell) => Places::Fullness(c)(b), at_.cell, full_so(at_.thing, at_.holds))), cong_fn(λ (t: Thing) => Places::Cell::num(number(Ty::bit)(is_node(t))), found))
     }
 
     // ## References in memory
@@ -214,9 +214,9 @@ namespace Native::Owning::Outline {
         let at_ :=
             lies_at(s, vs.snd.fst, p, at_ref(r)(vs.fst), Holds(Cell::ref(k)), fine, ref_there(sh, r, p, vs.fst, args.fst, ok), the_tree(sh, o, vs.snd.fst, args.snd.fst, now));
         let ⟨q, is_⟩ := at_.holds;
-        have cell: s.tree(at_.c) = as_cell(q) := at_.cell.trans(Places::mapped(cell_of, is_));
+        have cell: s.tree(at_.c) = as_cell(q) := at_.cell.trans(cong_fn(cell_of, is_));
         have found: ref_in(there(vs.snd.fst, at_ref(r)(vs.fst))) = q :=
-            Places::mapped(ref_in, Places::mapped(there(vs.snd.fst), at_.is_).trans(Places::mapped(or_gap, at_.there).trans(is_)));
+            cong_fn(ref_in, cong_fn(there(vs.snd.fst), at_.is_).trans(cong_fn(or_gap, at_.there).trans(is_)));
         rw(found) in far_;
         let does_: Places::Does(Places::Op::load_ref(size, p, far_names(a, far)))(s)(Places::State::mk(Places::set(s.regs, size, as_cell(q)), s.tree)) := match q {
             None => Places::Does::load_none(size, p, at_.c, s, at_.reg, cell, _),
@@ -225,7 +225,7 @@ namespace Native::Owning::Outline {
                 Places::Does::load_ref(size, p, at_.c, Places::Cell::ref(c), s, at_.reg, cell, (), _, λ z e => Places::along(Places::Far(t, far_names(a, far)), e, far_there(sh, x, t, λ n low => set_above(s.regs, size, _, n, low), c, far, far_)))
             },
         };
-        sets_one(S, sh, _, x, _, as_cell(q), does_, ref_kept(r || k, _, _, Places::mapped(as_cell, found.symm)))
+        sets_one(S, sh, _, x, _, as_cell(q), does_, ref_kept(r || k, _, _, cong_fn(as_cell, found.symm)))
     }
 
     theorem ref_thing(k: Bool, v: Val(ref_ty(k))): cell_of(as_thing(Cell::ref(k))(v)) = as_cell(at_ref(k)(v)) {
@@ -263,7 +263,7 @@ namespace Native::Owning::Outline {
         let o_ := over(Cell::ref(k), _, at_.holds);
         let new := as_thing(Cell::ref(k))(vs.snd.fst);
         have result: compute(Op::put(Cell::ref(k)))(vs) = put(at_.c)(new, vs.snd.snd.fst) :=
-            Places::mapped(λ (p: Place) => with_thing(vs.snd.snd.fst, p, new), at_.is_);
+            cong_fn(λ (p: Place) => with_thing(vs.snd.snd.fst, p, new), at_.is_);
         writes_one(S, sh, vs.snd.snd.fst, at_.thing, new, at_.c, Places::along(λ (o: Thing) => Next(g, h, size, Value::mk(all(), o)), result, x), tree, at_.some, at_.there, o_.leaf, λ _ => Refl(), Places::Op::store_ref(p, y), store_does(p, y, at_.c, at_ref(k)(vs.snd.fst), s, at_.reg, ref_there(sh, k, y, vs.snd.fst, args.snd.fst, ok2), Places::along(Places::Plain, at_.cell, o_.plain)))
     }
 
@@ -314,7 +314,7 @@ namespace Native::Owning::Outline {
         let kept :=
             λ (m: ℕ, low: m < size) => set_above(s1.regs, size, new, m, low).trans(set_above(s.regs, size, _, m, low));
         have place: stepped(at_ref(r)(vs.fst), n) = Some([n, ..at_.c]) :=
-            Places::mapped(λ (p: Place) => stepped(p, n), at_.is_);
+            cong_fn(λ (p: Place) => stepped(p, n), at_.is_);
         rw(place) in far_;
         have reg: s1.regs(p) = Places::Cell::ref(at_.c) :=
             set_above(s.regs, size, _, p, is_low_(sh, p, ok)).trans(at_.reg);
@@ -326,7 +326,7 @@ namespace Native::Owning::Outline {
             Places::Does::step(size, p, size, n, 0, Succ(last), 1, Places::one_cell(), at_.c, s1, row, set_here(s.regs, size, _), Refl(), two.snd, far_names(a, far), λ z e => Places::along(Places::Far(t, far_names(a, far)), e, far_there(sh, x, t, kept, [n, ..at_.c], far, far_)));
         let runs :=
             through_both(L, [does(Places::Op::word(size, cell_number(cells, cell), [i]))], [does(Places::Op::step(size, p, size, Places::one_cell(), far_names(a, far)))])(s, s1, t, one_op(S, _, s, s1, first), one_op(S, _, s1, t, second));
-        Follows::mk(t, runs, shown_next(sh, _, x, a.now, Is::good, t, kept, ref_kept(r, _, _, Eq::trans(set_here(s1.regs, size, new), Places::mapped(as_cell, place))), more_owned(next_more(sh, x), a.now, s.tree, sh.owners)), kept)
+        Follows::mk(t, runs, shown_next(sh, _, x, a.now, Is::good, t, kept, ref_kept(r, _, _, Eq::trans(set_here(s1.regs, size, new), cong_fn(as_cell, place))), more_owned(next_more(sh, x), a.now, s.tree, sh.owners)), kept)
     }
 
     // # Around a call
@@ -358,7 +358,7 @@ namespace Native::Owning::Outline {
         match ways {
             [] => λ _ => Refl(),
             [w, .._] with (ih) =>
-                λ vs => Places::mapped(λ (ps: List<Loan>) => [Loan::mk(stays(w), at_ref(is_look(w))(vs.fst)), ..ps], ih(vs.snd)),
+                λ vs => cong_fn(λ (ps: List<Loan>) => [Loan::mk(stays(w), at_ref(is_look(w))(vs.fst)), ..ps], ih(vs.snd)),
         }
     }
 
@@ -398,7 +398,7 @@ namespace Native::Owning::Outline {
             [] => Refl(),
             [i, ..c] with (ih) => match c {
                 [] => same_out(ps, ways, i),
-                [_, .._] => Places::mapped(λ (p: Place) => p.map(λ c => [i, ..c]), ih),
+                [_, .._] => cong_fn(λ (p: Place) => p.map(λ c => [i, ..c]), ih),
             },
         }
     }
@@ -415,7 +415,7 @@ namespace Native::Owning::Outline {
         have same_ := loans_are(ways)(vs.snd);
         have fine2: Lendable(loans(ways)(vs.snd), vs.fst) := fine;
         rw(same_) in fine2;
-        silent(sh, _, x, Is::seen(refs, ways, o), a.now, more_right(next_more(sh, x), Is::seen(refs, ways, o), _, s.regs(size), ⟨ps, ⟨vs.fst, (places_there(g, ways)(refs, vs.snd, args.snd), (args.fst, (Places::mapped(λ (ps: List<Loan>) => Value::mk(all(), lent(ps, vs.fst)), same_), fine2)))⟩⟩), more_owned(next_more(sh, x), a.now, s.tree, sh.owners))
+        silent(sh, _, x, Is::seen(refs, ways, o), a.now, more_right(next_more(sh, x), Is::seen(refs, ways, o), _, s.regs(size), ⟨ps, ⟨vs.fst, (places_there(g, ways)(refs, vs.snd, args.snd), (args.fst, (cong_fn(λ (ps: List<Loan>) => Value::mk(all(), lent(ps, vs.fst)), same_), fine2)))⟩⟩), more_owned(next_more(sh, x), a.now, s.tree, sh.owners))
     }
 
     theorem ref_back_(r: Bool, p: Place): at_ref(r)(as_ref(r)(p)) = p {
@@ -496,10 +496,10 @@ namespace Native::Owning::Outline {
         have o_: o = vs.fst := owners_inj(one_value(g, w, one.fst, args.fst));
         have l_: left = vs.snd.fst := owners_inj(one_value(g, l, all_.snd.fst, args.snd.fst));
         have loans_: loans_of(ps)(ways) = loans(ways)(vs.snd.snd) :=
-            Places::mapped(λ (ps: List<Place>) => loans_of(ps)(ways), ps_).trans(loans_are(ways)(vs.snd.snd).symm);
+            cong_fn(λ (ps: List<Place>) => loans_of(ps)(ways), ps_).trans(loans_are(ways)(vs.snd.snd).symm);
         have tree := one.snd;
         rw(loans_, o_, l_) in tree;
-        silent(sh, _, x, Is::good, Now::these([size]), (), λ n h2 => ⟨_, (Eq::trans(Places::mapped(h, only_one(size, n, h2)), x.newest), tree(fine))⟩)
+        silent(sh, _, x, Is::good, Now::these([size]), (), λ n h2 => ⟨_, (Eq::trans(cong_fn(h, only_one(size, n, h2)), x.newest), tree(fine))⟩)
     }
 
     theorem out_of_right(
@@ -523,7 +523,7 @@ namespace Native::Owning::Outline {
         let new := here.bind(outward(loans(ways)(vs.snd)));
         have names: (c: Places::Path) → outward(loans(ways)(vs.snd))(c) = outward(loans_of(ps)([]))(c) := λ c => {
             rw(ps_);
-            Places::mapped(λ (l: List<Loan>) => outward(l)(c), loans_are(ways)(vs.snd)).trans(same_outward(_, ways, c))
+            cong_fn(λ (l: List<Loan>) => outward(l)(c), loans_are(ways)(vs.snd)).trans(same_outward(_, ways, c))
         };
         have place: place_in(Value::mk(ref_ty(r), vs.fst)) = here := place_in_ref(r, vs.fst);
         have reg_ := two.snd;
@@ -533,7 +533,7 @@ namespace Native::Owning::Outline {
             match here {
                 None => reg_(()),
                 Some(c) =>
-                    Eq::trans(reg_(Places::along(λ (o: Place) => o.IsSome(), names(c), fine2)), Places::mapped(as_cell, names(c))),
+                    Eq::trans(reg_(Places::along(λ (o: Place) => o.IsSome(), names(c), fine2)), cong_fn(as_cell, names(c))),
             }
         };
         sets_one(S, sh, _, x, _, as_cell(new), same_does(size, p, r, new, s, reg), ref_kept(r, new, _, Refl()))

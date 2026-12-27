@@ -66,7 +66,7 @@ namespace Native::Form::lanes(n: Nat, w: Width) {
         xs: List<BitVec(bits(w))>, i: BitVec(64), k: ℕ, there: k + n <= xs.len(),
         p: i.toNat() = k,
     ): Computes(Op::lanes(n, LaneOp::load_lanes(w)), (xs, (i, ())), Lanes::load(xs, k, n, there)) {
-        (along(λ (k: ℕ) => k + n <= xs.len(), p.symm, there), mapped(λ (k: ℕ) => neighbours(n, xs, k), p).trans(neighbours_are(n, xs, k, there)))
+        (along(λ (k: ℕ) => k + n <= xs.len(), p.symm, there), cong_fn(λ (k: ℕ) => neighbours(n, xs, k), p).trans(neighbours_are(n, xs, k, there)))
     }
 
     // They take the places from `k` on.
@@ -74,7 +74,7 @@ namespace Native::Form::lanes(n: Nat, w: Width) {
         xs: List<BitVec(bits(w))>, i: BitVec(64), x: Lanes<BitVec(bits(w)), n>, k: ℕ, there: k + n <= xs.len(),
         p: i.toNat() = k,
     ): Computes(Op::lanes(n, LaneOp::store_lanes(w)), (xs, (i, (x, ()))), Lanes::put(xs, k, x, there)) {
-        (along(λ (k: ℕ) => k + n <= xs.len(), p.symm, there), mapped(λ (k: ℕ) => stored(xs, k, x.items), p))
+        (along(λ (k: ℕ) => k + n <= xs.len(), p.symm, there), cong_fn(λ (k: ℕ) => stored(xs, k, x.items), p))
     }
 
     // All lanes together, for the operations that may take them in any order.

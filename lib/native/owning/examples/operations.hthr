@@ -44,7 +44,7 @@ namespace Native::Owning::Tried {
         (
             λ h => Option::none_ne_some(
                 (),
-                Places::mapped(
+                cong_fn(
                     λ (p: Place) => match p {
                         None => None<Unit>,
                         Some(c) => match c {

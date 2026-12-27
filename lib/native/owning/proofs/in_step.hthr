@@ -43,7 +43,7 @@ namespace Native::Owning::InHeap {
         one: t.get(x) = Some(v),
         more: vals_at(t, xs) = Some(vs),
     ): vals_at(t, [x, ..xs]) = Some([v, ..vs]) {
-        mapped(λ (o: Option<Value>) => o.bind(λ v => vals_at(t, xs).map(λ vs => [v, ..vs])), one).trans(mapped(λ (o: Option<List<Value>>) => o.map(λ vs => [v, ..vs]), more))
+        cong_fn(λ (o: Option<Value>) => o.bind(λ v => vals_at(t, xs).map(λ vs => [v, ..vs])), one).trans(cong_fn(λ (o: Option<List<Value>>) => o.map(λ vs => [v, ..vs]), more))
     }
 
     struct Split_vals(t: Table<Value>, x: ℕ, xs: List<ℕ>, vs: List<Value>) {
@@ -70,7 +70,7 @@ namespace Native::Owning::InHeap {
             [] => λ vs is => is,
             [x, ..xs] with (ih) => λ vs is => {
                 let s := vals_split(is);
-                vals_cons(g(x, s.v, s.one), ih(s.rest, s.more)).trans(mapped(λ (vs: List<Value>) => Some(vs), s.is_))
+                vals_cons(g(x, s.v, s.one), ih(s.rest, s.more)).trans(cong_fn(λ (vs: List<Value>) => Some(vs), s.is_))
             },
         }
     }
@@ -81,10 +81,10 @@ namespace Native::Owning::InHeap {
     ): (vs: List<Value>) → vals_at(t, xs) = Some(vs) → vals_at(t, xs ++ ys) = Some(vs ++ ws) {
         match xs {
             [] =>
-                λ vs is => more.trans(mapped(λ (vs: List<Value>) => Some(vs ++ ws), Option::some_inj(_, _, is))),
+                λ vs is => more.trans(cong_fn(λ (vs: List<Value>) => Some(vs ++ ws), Option::some_inj(_, _, is))),
             [x, ..xs] with (ih) => λ vs is => {
                 let s := vals_split(is);
-                vals_cons(s.one, ih(s.rest, s.more)).trans(mapped(λ (vs: List<Value>) => Some(vs ++ ws), s.is_))
+                vals_cons(s.one, ih(s.rest, s.more)).trans(cong_fn(λ (vs: List<Value>) => Some(vs ++ ws), s.is_))
             },
         }
     }
@@ -103,7 +103,7 @@ namespace Native::Owning::InHeap {
     theorem from_on_long(n, k: ℕ): Outline::from_on(n, k).len() = k {
         match k {
             0 => Refl(),
-            k + 1 => mapped(λ (k: ℕ) => Succ(k), from_on_long(Succ(n), k)),
+            k + 1 => cong_fn(λ (k: ℕ) => Succ(k), from_on_long(Succ(n), k)),
         }
     }
 
@@ -111,10 +111,10 @@ namespace Native::Owning::InHeap {
         (vs: List<Value>) → vals_at(t, xs) = Some(vs) → xs.len() = vs.len()
     {
         match xs {
-            [] => λ vs is => mapped(λ (vs: List<Value>) => vs.len(), Option::some_inj(_, _, is)),
+            [] => λ vs is => cong_fn(λ (vs: List<Value>) => vs.len(), Option::some_inj(_, _, is)),
             [x, ..xs] with (ih) => λ vs is => {
                 let s := vals_split(is);
-                mapped(λ (n: ℕ) => Succ(n), ih(s.rest, s.more)).trans(mapped(λ (vs: List<Value>) => vs.len(), s.is_))
+                cong_fn(λ (n: ℕ) => Succ(n), ih(s.rest, s.more)).trans(cong_fn(λ (vs: List<Value>) => vs.len(), s.is_))
             },
         }
     }
@@ -135,13 +135,13 @@ namespace Native::Owning::InHeap {
     theorem types_long(vs: List<Value>): types(vs).len() = vs.len() {
         match vs {
             [] => Refl(),
-            [_, .._] with (ih) => mapped(λ (n: ℕ) => Succ(n), ih),
+            [_, .._] with (ih) => cong_fn(λ (n: ℕ) => Succ(n), ih),
         }
     }
 
     // As many values of the heap as the code has registers for.
     theorem moving_long<X>({ C: Heap_code }, H: Heap_is::<X>(C), m: X): H.moving(m).len() = C.moving.len() {
-        types_long(H.moving(m)).symm.trans(mapped(λ (us: List<Ty>) => us.len(), H.moving_types(m)))
+        types_long(H.moving(m)).symm.trans(cong_fn(λ (us: List<Ty>) => us.len(), H.moving_types(m)))
     }
 
     // # The values
@@ -241,7 +241,7 @@ namespace Native::Owning::InHeap {
     }
 
     theorem found_ok(a, b: List<ℕ>, is: Found::ok(a) = Found::ok(b)): a = b {
-        mapped(
+        cong_fn(
             λ (f: Found) => match f {
                 no(_) => [],
                 ok(ns) => ns,
@@ -275,7 +275,7 @@ namespace Native::Owning::InHeap {
         match slots {
             [] => {
                 let none: n = BitVec::ofNat(0) :=
-                    BitVec::ofNat_toNat(n).symm.trans(mapped(λ (k: ℕ) => (BitVec::ofNat(k): u64), l.size.symm));
+                    BitVec::ofNat_toNat(n).symm.trans(cong_fn(λ (k: ℕ) => (BitVec::ofNat(k): u64), l.size.symm));
                 ⟨[None, ..blocks], carry(λ (n: u64) => Kept(bs, [Value::mk(block_ty(wide), []), ..old], [word_value(at_), word_value(n), ..new], [None, ..blocks]), _, _, none.symm, Kept::no_places(wide, at_, old, new, blocks, rest))⟩
             },
             [_, .._] =>
@@ -286,9 +286,9 @@ namespace Native::Owning::InHeap {
     // `find_one`, where the value is at `w`.
     fn find_at(now: Now, v: ℕ, w: Where) → Found {
         match w {
-            here(m) => on_side(is_spent(now, v), Found::no(gone_(now, v)), Found::ok([m])),
+            here(m) => Bool::select(is_spent(now, v), Found::no(gone_(now, v)), Found::ok([m])),
             block(start, size, wide) =>
-                on_side(readable(now, v), Found::ok([start, size]), Found::no(gone_(now, v))),
+                Bool::select(readable(now, v), Found::ok([start, size]), Found::no(gone_(now, v))),
         }
     }
 
@@ -370,7 +370,7 @@ namespace Native::Owning::InHeap {
         { now, next: Now }, { v: ℕ },
         s: Same_for(now, next, v),
     ): readable(next, v) = readable(now, v) {
-        mapped(λ (b: Bool) => b || Places::has(next.lent, v), s.ours).trans(mapped(λ (b: Bool) => Places::has(now.ours, v) || b, s.lent))
+        cong_fn(λ (b: Bool) => b || Places::has(next.lent, v), s.ours).trans(cong_fn(λ (b: Bool) => Places::has(now.ours, v) || b, s.lent))
     }
 
     // So it still stands, if its block is as it was.

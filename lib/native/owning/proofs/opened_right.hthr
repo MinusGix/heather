@@ -51,7 +51,7 @@ namespace Places::Short {
 
     theorem same_moved(n, own, i, j: ℕ): same(moved_up(n, own, i), moved_up(n, own, j)) = same(i, j) {
         match told_bool(same(i, j)) {
-            Inl(yes) => same_yes(_, _, mapped(moved_up(n, own), same_eq(_, _, yes))).trans(yes.symm),
+            Inl(yes) => same_yes(_, _, cong_fn(moved_up(n, own), same_eq(_, _, yes))).trans(yes.symm),
             Inr(no) =>
                 Eq::trans(not_same(_, _, λ e => impossible_tf(Eq::trans(same_yes(_, _, moved_one(n, own, i, j, e)), no))), no),
         }
@@ -80,7 +80,7 @@ namespace Places::Short {
     theorem all_rows_(f: ℕ → Row, m: ℕ): All_rows(f, m) {
         match m {
             0 => All_rows::mk(Refl(), λ i h => false_elim(below_zero(i, h))),
-            n + 1 with (ih) => All_rows::mk(mapped(λ (m: ℕ) => m + 1, ih.size).trans(one_more(n)), λ i h => match same_or_less(i, n, h) {
+            n + 1 with (ih) => All_rows::mk(cong_fn(λ (m: ℕ) => m + 1, ih.size).trans(one_more(n)), λ i h => match same_or_less(i, n, h) {
                 Inl(low) =>
                     push_old(all_rows(f, n), f(n), i, along(λ (m: ℕ) => i < m, ih.size, low)).trans(ih.rows(i, low)),
                 Inr(e) =>
@@ -110,9 +110,9 @@ namespace Places::Short {
     {
         all_rows_(row_opened(n, own, t), t.size + own).rows(_, moved_below(n, own, i, t.size, h)).trans(match below_or_ge(i, n) {
             Inl(a) =>
-                mapped(row_opened(n, own, t), moved_old(n, own, i, a)).trans(side_true(_, _, _, leb_true(_, _, a))),
+                cong_fn(row_opened(n, own, t), moved_old(n, own, i, a)).trans(side_true(_, _, _, leb_true(_, _, a))),
             Inr(a) =>
-                mapped(row_opened(n, own, t), moved_past(n, own, i, a)).trans(side_false(_, _, _, not_low(n, _, past_first(n, own, i, a))).trans(side_false(_, _, _, not_low(n + own, _, past_both_(n, own, i, a))).trans(mapped(λ (i: ℕ) => moved_row(n, own, row_at(t, i)), plus_back(i, own))))),
+                cong_fn(row_opened(n, own, t), moved_past(n, own, i, a)).trans(side_false(_, _, _, not_low(n, _, past_first(n, own, i, a))).trans(side_false(_, _, _, not_low(n + own, _, past_both_(n, own, i, a))).trans(cong_fn(λ (i: ℕ) => moved_row(n, own, row_at(t, i)), plus_back(i, own))))),
         })
     }
 
@@ -194,7 +194,7 @@ namespace Places::Short {
         match xs {
             [] => Refl(),
             [e, ..xs] with (ih) =>
-                mapped(λ (b: Bool) => either(on_side(b, e.says, quiet()), about(each(moved_near(n, own), xs), moved_up(n, own, j))), same_moved(n, own, e.who, j)).trans(mapped(either(of_name(e, j)), ih)),
+                cong_fn(λ (b: Bool) => either(Bool::select(b, e.says, quiet()), about(each(moved_near(n, own), xs), moved_up(n, own, j))), same_moved(n, own, e.who, j)).trans(cong_fn(either(of_name(e, j)), ih)),
         }
     }
 
@@ -214,7 +214,7 @@ namespace Places::Short {
     }
 
     theorem owner_self(j: ℕ): about(near_of(owner_row(j)), j) = Says::mk(Know::apart, Know::apart, true, false, false) {
-        mapped(λ (b: Bool) => either(on_side(b, Says::mk(Know::apart, Know::apart, true, false, false), quiet()), quiet()), same_self(j))
+        cong_fn(λ (b: Bool) => either(Bool::select(b, Says::mk(Know::apart, Know::apart, true, false, false), quiet()), quiet()), same_self(j))
     }
 
     // ## A table that is in order
@@ -231,8 +231,8 @@ namespace Places::Short {
     theorem opened_(n, own: ℕ, t: Rows, big: n <= t.size): Opened(n, own, t) {
         let W := Opened_rows(n, own, t);
         let near_: ∀ i < t.size, near_of(row_at(W, moved_up(n, own, i))) = each(moved_near(n, own), near_of(row_at(t, i))) :=
-            λ i h => mapped(near_of, opened_old(n, own, t, i, h)).trans(near_moved(n, own, _));
-        Opened::mk(all_rows_(row_opened(n, own, t), t.size + own).size, λ i h a => there_here(_)(Eq::trans(there_moved(n, own, _).symm, Eq::trans(mapped(there, opened_old(n, own, t, i, h)), here_there(_, a)))), λ i j h => mapped(λ (xs: List<Near>) => about(xs, moved_up(n, own, j)), near_(i, h)).trans(about_moved(n, own, _, j)), λ i j h N => mapped(λ (xs: List<Near>) => about(xs, j), near_(i, h)).trans(about_moved_new(n, own, _, j, N)), λ j m N no => mapped(λ (r: Row) => about(near_of(r), m), opened_new(n, own, t, j, N, big)).trans(owner_other(j, m, no)))
+            λ i h => cong_fn(near_of, opened_old(n, own, t, i, h)).trans(near_moved(n, own, _));
+        Opened::mk(all_rows_(row_opened(n, own, t), t.size + own).size, λ i h a => there_here(_)(Eq::trans(there_moved(n, own, _).symm, Eq::trans(cong_fn(there, opened_old(n, own, t, i, h)), here_there(_, a)))), λ i j h => cong_fn(λ (xs: List<Near>) => about(xs, moved_up(n, own, j)), near_(i, h)).trans(about_moved(n, own, _, j)), λ i j h N => cong_fn(λ (xs: List<Near>) => about(xs, j), near_(i, h)).trans(about_moved_new(n, own, _, j, N)), λ j m N no => cong_fn(λ (r: Row) => about(near_of(r), m), opened_new(n, own, t, j, N, big)).trans(owner_other(j, m, no)))
     }
 
     theorem back_size(m, own, i: ℕ, h: m + own <= i): m <= i - own { by omega }
@@ -242,7 +242,7 @@ namespace Places::Short {
     theorem plus_three(r, n, own: ℕ): r + (n + own) = r + n + own { by omega }
 
     theorem up_moved(n, own, r: ℕ): up(n + own, r) = moved_up(n, own, up(n, r)) {
-        up_is(n + own, r).trans(plus_three(r, n, own).trans(Eq::trans(mapped(λ (i: ℕ) => i + own, up_is(n, r)), moved_past(n, own, _, owners_first(n, r)).symm)))
+        up_is(n + own, r).trans(plus_three(r, n, own).trans(Eq::trans(cong_fn(λ (i: ℕ) => i + own, up_is(n, r)), moved_past(n, own, _, owners_first(n, r)).symm)))
     }
 
     theorem past_low(n, own, i: ℕ, a: i < n, over: n + own <= i): Empty { by omega }
@@ -269,21 +269,21 @@ namespace Places::Short {
                 λ j low => match below_or_ge(j, n) {
                     Inl(a) => {
                         let small := less_le_(j, n, t.size, a, big);
-                        along(λ (i: ℕ) => Here(row_at(W, i)), moved_old(n, own, j, a), there_here(_)(mapped(there, opened_old(n, own, t, j, small)).trans(there_moved(n, own, _).trans(here_there(_, F.good.owners(j, a))))))
+                        along(λ (i: ℕ) => Here(row_at(W, i)), moved_old(n, own, j, a), there_here(_)(cong_fn(there, opened_old(n, own, t, j, small)).trans(there_moved(n, own, _).trans(here_there(_, F.good.owners(j, a))))))
                     },
                     Inr(a) => along(Here, opened_new(n, own, t, j, New_owner::mk(a, low), big).symm, ()),
                 },
                 λ i j no a b => match which_(i, a) {
                     old(i2, low, is_) => match which_(j, b) {
                         old(j2, low2, is2) =>
-                            along(λ (i: ℕ) => pair_of(W, i, j) = flipped(pair_of(W, j, i)), is_, along(λ (j: ℕ) => pair_of(W, moved_up(n, own, i2), j) = flipped(pair_of(W, j, moved_up(n, own, i2))), is2, Eq::trans(O.pair(i2, j2, low), Eq::trans(F.good.paired(i2, j2, λ e => no(Eq::trans(is_, mapped(moved_up(n, own), e).trans(is2))), O.here_(i2, low, along(λ (i: ℕ) => Here(row_at(W, i)), is_, a)), O.here_(j2, low2, along(λ (j: ℕ) => Here(row_at(W, j)), is2, b))), mapped(flipped, O.pair(j2, i2, low2)))))),
+                            along(λ (i: ℕ) => pair_of(W, i, j) = flipped(pair_of(W, j, i)), is_, along(λ (j: ℕ) => pair_of(W, moved_up(n, own, i2), j) = flipped(pair_of(W, j, moved_up(n, own, i2))), is2, Eq::trans(O.pair(i2, j2, low), Eq::trans(F.good.paired(i2, j2, λ e => no(Eq::trans(is_, cong_fn(moved_up(n, own), e).trans(is2))), O.here_(i2, low, along(λ (i: ℕ) => Here(row_at(W, i)), is_, a)), O.here_(j2, low2, along(λ (j: ℕ) => Here(row_at(W, j)), is2, b))), cong_fn(flipped, O.pair(j2, i2, low2)))))),
                         new(N) =>
-                            along(λ (i: ℕ) => pair_of(W, i, j) = flipped(pair_of(W, j, i)), is_, Eq::trans(O.pair_new(i2, j, low, N), mapped(flipped, O.new_(j, _, N, λ e => moved_not_new(n, own, i2, j, N, e))))),
+                            along(λ (i: ℕ) => pair_of(W, i, j) = flipped(pair_of(W, j, i)), is_, Eq::trans(O.pair_new(i2, j, low, N), cong_fn(flipped, O.new_(j, _, N, λ e => moved_not_new(n, own, i2, j, N, e))))),
                     },
                     new(N) => match which_(j, b) {
                         old(j2, low2, is2) =>
-                            along(λ (j: ℕ) => pair_of(W, i, j) = flipped(pair_of(W, j, i)), is2, Eq::trans(O.new_(i, _, N, λ e => moved_not_new(n, own, j2, i, N, e)), mapped(flipped, O.pair_new(j2, i, low2, N)))),
-                        new(M) => Eq::trans(O.new_(i, j, N, no), mapped(flipped, O.new_(j, i, M, λ e => no(e)))),
+                            along(λ (j: ℕ) => pair_of(W, i, j) = flipped(pair_of(W, j, i)), is2, Eq::trans(O.new_(i, _, N, λ e => moved_not_new(n, own, j2, i, N, e)), cong_fn(flipped, O.pair_new(j2, i, low2, N)))),
+                        new(M) => Eq::trans(O.new_(i, j, N, no), cong_fn(flipped, O.new_(j, i, M, λ e => no(e)))),
                     },
                 },
                 λ i m over => nothing_said(W, i, m, λ a => {
@@ -303,7 +303,7 @@ namespace Places::Short {
                     old(i2, low, is_) =>
                         along(λ (i: ℕ) => OfItself(pair_of(W, i, i)), is_, along(OfItself, O.pair(i2, i2, low), F.good.self_(i2, O.here_(i2, low, along(λ (i: ℕ) => Here(row_at(W, i)), is_, a))))),
                     new(N) =>
-                        along(OfItself, mapped(λ (r: Row) => about(near_of(r), i), opened_new(n, own, t, i, N, big)).trans(owner_self(i)).symm, OfItself::mk(Refl(), Refl(), Refl())),
+                        along(OfItself, cong_fn(λ (r: Row) => about(near_of(r), i), opened_new(n, own, t, i, N, big)).trans(owner_self(i)).symm, OfItself::mk(Refl(), Refl(), Refl())),
                 },
             ),
             λ i over a => match which_(i, a) {
@@ -336,18 +336,16 @@ namespace Places::Short {
     ): Old_number(n, own, p, x) {
         match x {
             reg(r) =>
-                Old_number::mk(up(n, now(p)(r)), F.below(r), Refl(), mapped(λ (i: ℕ) => Some(i), up_moved(n, own, _))),
+                Old_number::mk(up(n, now(p)(r)), F.below(r), Refl(), cong_fn(λ (i: ℕ) => Some(i), up_moved(n, own, _))),
             root(j) =>
-                Old_number::mk(j, less_le_(j, n, _, old, lt_weak(_, _, big_(F))), owner_number(n, j, old), Eq::trans(owner_number(n + own, j, lt_plus_(j, n, own, old)), mapped(λ (i: ℕ) => Some(i), moved_old(n, own, j, old)))),
+                Old_number::mk(j, less_le_(j, n, _, old, lt_weak(_, _, big_(F))), owner_number(n, j, old), Eq::trans(owner_number(n + own, j, lt_plus_(j, n, own, old)), cong_fn(λ (i: ℕ) => Some(i), moved_old(n, own, j, old)))),
         }
     }
 
-    theorem know_read(
-        k: ℕ, t: Rows, x, y: Name, i, j: ℕ,
-        e: number(k, x) = Some(i),
-        g: number(k, y) = Some(j),
-    ): facts(k, t).know(x, y) = on_side(two_there(t, i, j), pair_of(t, i, j).to, Know::nothing) {
-        mapped(λ (o: Option<ℕ>) => from_arg(o, Know::nothing, λ i => from_arg(number(k, y), Know::nothing, λ j => on_side(two_there(t, i, j), pair_of(t, i, j).to, Know::nothing))), e).trans(mapped(λ (o: Option<ℕ>) => from_arg(o, Know::nothing, λ j => on_side(two_there(t, i, j), pair_of(t, i, j).to, Know::nothing)), g))
+    theorem know_read(k: ℕ, t: Rows, x, y: Name, i, j: ℕ, e: number(k, x) = Some(i), g: number(k, y) = Some(j)):
+        facts(k, t).know(x, y) = Bool::select(two_there(t, i, j), pair_of(t, i, j).to, Know::nothing)
+    {
+        cong_fn(λ (o: Option<ℕ>) => from_arg(o, Know::nothing, λ i => from_arg(number(k, y), Know::nothing, λ j => Bool::select(two_there(t, i, j), pair_of(t, i, j).to, Know::nothing))), e).trans(cong_fn(λ (o: Option<ℕ>) => from_arg(o, Know::nothing, λ j => Bool::select(two_there(t, i, j), pair_of(t, i, j).to, Know::nothing)), g))
     }
 
     theorem know_moved(
@@ -355,7 +353,7 @@ namespace Places::Short {
         two: two_there(Opened_rows(n, own, p.rows), moved_up(n, own, a.i), moved_up(n, own, b.i)) = two_there(p.rows, a.i, b.i),
         pair: pair_of(Opened_rows(n, own, p.rows), moved_up(n, own, a.i), moved_up(n, own, b.i)) = pair_of(p.rows, a.i, b.i),
     ): what(n, p).know(x, y) = what(n + own, opened(n, own, p)).know(x, y) {
-        Eq::trans(know_read(n, p.rows, _, _, a.i, b.i, a.was, b.was), Eq::trans(Eq::trans(mapped(λ (c: Bool) => on_side(c, pair_of(p.rows, a.i, b.i).to, Know::nothing), two.symm), mapped(λ (s: Says) => on_side(two_there(Opened_rows(n, own, p.rows), moved_up(n, own, a.i), moved_up(n, own, b.i)), s.to, Know::nothing), pair.symm)), know_read(n + own, Opened_rows(n, own, p.rows), _, _, _, _, a.is_, b.is_)))
+        Eq::trans(know_read(n, p.rows, _, _, a.i, b.i, a.was, b.was), Eq::trans(Eq::trans(cong_fn(λ (c: Bool) => Bool::select(c, pair_of(p.rows, a.i, b.i).to, Know::nothing), two.symm), cong_fn(λ (s: Says) => Bool::select(two_there(Opened_rows(n, own, p.rows), moved_up(n, own, a.i), moved_up(n, own, b.i)), s.to, Know::nothing), pair.symm)), know_read(n + own, Opened_rows(n, own, p.rows), _, _, _, _, a.is_, b.is_)))
     }
 
     theorem split_moved(
@@ -370,7 +368,7 @@ namespace Places::Short {
         let W := Opened_rows(n, own, t);
         let was_ := two_there(t, i, j) && ! pair_of(t, i, j).both;
         let now_ := λ (x: ℕ, y: ℕ) => two_there(W, x, y) && ! pair_of(W, x, y).both;
-        along(λ (x: ℕ) => was_ = now_(x, j), a, along(λ (y: ℕ) => was_ = now_(moved_up(n, own, i), y), b, Eq::trans(mapped(λ (c: Bool) => c && ! pair_of(t, i, j).both, two.symm), mapped(λ (s: Says) => two_there(W, moved_up(n, own, i), moved_up(n, own, j)) && ! s.both, pair))))
+        along(λ (x: ℕ) => was_ = now_(x, j), a, along(λ (y: ℕ) => was_ = now_(moved_up(n, own, i), y), b, Eq::trans(cong_fn(λ (c: Bool) => c && ! pair_of(t, i, j).both, two.symm), cong_fn(λ (s: Says) => two_there(W, moved_up(n, own, i), moved_up(n, own, j)) && ! s.both, pair))))
     }
 
     theorem opened_says({ n: ℕ }, own: ℕ, { p: Known }, F: Fine(n, p)):
@@ -382,13 +380,13 @@ namespace Places::Short {
         let W := Opened_rows(n, own, t);
         let N := old_number(own, F);
         let there_: ∀ i < t.size, there(row_at(W, moved_up(n, own, i))) = there(row_at(t, i)) :=
-            λ i h => mapped(there, opened_old(n, own, t, i, h)).trans(there_moved(n, own, _));
+            λ i h => cong_fn(there, opened_old(n, own, t, i, h)).trans(there_moved(n, own, _));
         let two: (i, j: ℕ) → i < t.size → j < t.size → two_there(W, moved_up(n, own, i), moved_up(n, own, j)) = two_there(t, i, j) :=
-            λ i j h g => mapped(λ (b: Bool) => b && there(row_at(W, moved_up(n, own, j))), there_(i, h)).trans(mapped(there(row_at(t, i)).and(), there_(j, g)));
+            λ i j h g => cong_fn(λ (b: Bool) => b && there(row_at(W, moved_up(n, own, j))), there_(i, h)).trans(cong_fn(there(row_at(t, i)).and(), there_(j, g)));
         Opens::mk(
             λ x old u => {
                 let a := N(x, old);
-                read_use(n, t, _, a.i, a.was).trans(Eq::trans(mapped(usable, opened_old(n, own, t, a.i, a.low)).trans(usable_moved(n, own, _)), read_use(n + own, W, _, _, a.is_).symm.trans(u)))
+                read_use(n, t, _, a.i, a.was).trans(Eq::trans(cong_fn(usable, opened_old(n, own, t, a.i, a.low)).trans(usable_moved(n, own, _)), read_use(n + own, W, _, _, a.is_).symm.trans(u)))
             },
             λ x y q r old old2 h => {
                 let a := N(x, old);
@@ -402,7 +400,7 @@ namespace Places::Short {
             },
             λ x z old u => {
                 let a := N(x, old);
-                read_from(n, t, _, a.i, a.was, z).trans(Eq::trans(mapped(λ (b: Bool) => b && missing(from_of(row_at(W, moved_up(n, own, a.i))), z), there_(a.i, a.low)).trans(mapped(λ (xs: List<Source>) => there(row_at(t, a.i)) && missing(xs, z), mapped(from_of, opened_old(n, own, t, a.i, a.low)).trans(from_moved(n, own, _)))), read_from(n + own, W, _, _, a.is_, z).symm.trans(u)))
+                read_from(n, t, _, a.i, a.was, z).trans(Eq::trans(cong_fn(λ (b: Bool) => b && missing(from_of(row_at(W, moved_up(n, own, a.i))), z), there_(a.i, a.low)).trans(cong_fn(λ (xs: List<Source>) => there(row_at(t, a.i)) && missing(xs, z), cong_fn(from_of, opened_old(n, own, t, a.i, a.low)).trans(from_moved(n, own, _)))), read_from(n + own, W, _, _, a.is_, z).symm.trans(u)))
             },
         )
     }

@@ -287,7 +287,7 @@ namespace Native {
                 0 => Refl(),
                 _ + 1 => Refl(),
             },
-            Some(m) => mapped(λ k => Some(k * n.worth(args)), added_top_is(args, m, once)),
+            Some(m) => cong_fn(λ k => Some(k * n.worth(args)), added_top_is(args, m, once)),
         }
     }
 
@@ -322,12 +322,12 @@ namespace Native {
             set(_, _, _, _, _) with (rest) => λ K k notes facts x => rest(K, k, _, _, x),
             branch(outs, ts, _, a, b) with (yes, no) => λ K k notes facts x => {
                 let second :=
-                    mapped(λ m => worth(outs, ts, b)(K, m, x.snd), others_says(args, outs, ts, a)(_, _, _, _)).trans(no(K, k, _, _, x.snd));
+                    cong_fn(λ m => worth(outs, ts, b)(K, m, x.snd), others_says(args, outs, ts, a)(_, _, _, _)).trans(no(K, k, _, _, x.snd));
                 cong_args(sum_of, yes(_, _, _, _, x.fst), second).trans(sum_top_is(args, _, _).symm)
             },
             block(outs, ts, us, a, b) with (first, then) => λ K k notes facts x => {
                 let second :=
-                    mapped(λ m => worth(_, _, b)(K, m, x.snd), others_says(args, _, _, a)(_, _, _, _)).trans(then(K, k, _, _, x.snd));
+                    cong_fn(λ m => worth(_, _, b)(K, m, x.snd), others_says(args, _, _, a)(_, _, _, _)).trans(then(K, k, _, _, x.snd));
                 cong_args(sum_of, first(_, _, _, _, x.fst), second).trans(sum_top_is(args, _, _).symm)
             },
             repeat(outs, ts, us, start, b) with (body) => λ K k notes facts x => {
@@ -373,7 +373,7 @@ namespace Native {
                     Some(x) => {
                         rw(-(Option::some_inj(_, _, is)));
                         let bill := bill_top_is(args, outs, ts, c)(End, done, notes, no_facts, x.loops);
-                        mapped(λ w => total(x.once, w), bill).trans(total_top_is(args, x.once, _).symm.trans(simple_is(args, _).symm))
+                        cong_fn(λ w => total(x.once, w), bill).trans(total_top_is(args, x.once, _).symm.trans(simple_is(args, _).symm))
                     },
                 }
             }⟩,

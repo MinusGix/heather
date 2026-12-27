@@ -135,12 +135,12 @@ namespace Native::Owning::Outline {
             [x, ..xs] with (ih) => {
                 let more :=
                     λ (h: Places::has(both(xs, ys), n)) => (or_right(same(x, n), _, ih(h).fst), ih(h).snd);
-                let on: (b: Bool) → Places::has(ys, x) = b → Places::has(Places::on_side(b, [x, ..both(xs, ys)], both(xs, ys)), n) → ((same(x, n) || Places::has(xs, n)) = true) × Places::has(ys, n) := λ b => match b {
+                let on: (b: Bool) → Places::has(ys, x) = b → Places::has(Bool::select(b, [x, ..both(xs, ys)], both(xs, ys)), n) → ((same(x, n) || Places::has(xs, n)) = true) × Places::has(ys, n) := λ b => match b {
                     false => λ _ h => more(h),
                     true => λ there_ h => {
                         match e: same(x, n) {
                             true =>
-                                (Places::mapped(λ (c: Bool) => c || Places::has(xs, n), e), Places::along(λ (n: ℕ) => Places::has(ys, n), same_sound(x, n, e), there_)),
+                                (cong_fn(λ (c: Bool) => c || Places::has(xs, n), e), Places::along(λ (n: ℕ) => Places::has(ys, n), same_sound(x, n, e), there_)),
                             false => more(h),
                         }
                     },
@@ -157,7 +157,7 @@ namespace Native::Owning::Outline {
                 _ => λ h => impossible_ft(h),
             },
             back(xs) => match b {
-                back(ys) => λ h => Places::mapped(Is::back, same_all_so(xs)(ys, h)),
+                back(ys) => λ h => cong_fn(Is::back, same_all_so(xs)(ys, h)),
                 _ => λ h => impossible_ft(h),
             },
             _ => λ h => impossible_ft(h),
@@ -198,7 +198,7 @@ namespace Native::Owning::Outline {
             away(refs, ways, was, left) => match b {
                 these(_) => λ _ => no_owned(g, t),
                 away(refs2, ways2, was2, left2) => λ w => {
-                    let on: (c: Bool) → Owned(Places::on_side(c, Now::away(refs, ways, both(was, was2), left), Now::these([])), g, t) := λ c => match c {
+                    let on: (c: Bool) → Owned(Bool::select(c, Now::away(refs, ways, both(was, was2), left), Now::these([])), g, t) := λ c => match c {
                         true =>
                             ⟨w.witness, ⟨w.proof.witness, (w.proof.proof.fst, (w.proof.proof.snd.fst, λ n h => w.proof.proof.snd.snd(n, in_first_of(was, was2, n, h).fst)))⟩⟩,
                         false => no_owned(g, t),
@@ -367,7 +367,7 @@ namespace Native::Owning::Outline {
             block(_, _) => λ A => ⟨k, (A.fst, (Refl(), A.snd))⟩,
             round(_, _, _) => λ A => ⟨k, (A.fst, (Refl(), A.snd))⟩,
             way(w, _, _, _, _) =>
-                λ A => ⟨k - w, (A.fst.trans(Places::mapped(Some::<ℕ>, one_less_out(k, w, fit.snd.snd.snd.snd))), (Refl(), A.snd))⟩,
+                λ A => ⟨k - w, (A.fst.trans(cong_fn(Some::<ℕ>, one_less_out(k, w, fit.snd.snd.snd.snd))), (Refl(), A.snd))⟩,
         }
     }
 

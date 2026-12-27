@@ -417,7 +417,7 @@ namespace Places::Short {
     // `x(l)` is its row for our names.
     fn beside_results(w, end: Rows, x: ℕ → Row) → View {
         let n := w.size;
-        View::mk(λ a => on_side(leb(n, a), there(row_at(end, a - n)), there(row_at(w, a))), λ a => on_side(leb(n, a), usable(row_at(end, a - n)), usable(row_at(w, a))), λ a => on_side(leb(n, a), is_mine(row_at(end, a - n)), is_mine(row_at(w, a))), λ a => on_side(leb(n, a), kind_in(x(a - n)), kind_in(row_at(w, a))), λ a b => on_side(leb(n, a), on_side(leb(n, b), pair_of(end, a - n, b - n), about(near_of(x(a - n)), b)), on_side(leb(n, b), flipped(about(near_of(x(b - n)), a)), pair_of(w, a, b))), λ a => on_side(leb(n, a), from_of(x(a - n)), from_of(row_at(w, a))))
+        View::mk(λ a => Bool::select(leb(n, a), there(row_at(end, a - n)), there(row_at(w, a))), λ a => Bool::select(leb(n, a), usable(row_at(end, a - n)), usable(row_at(w, a))), λ a => Bool::select(leb(n, a), is_mine(row_at(end, a - n)), is_mine(row_at(w, a))), λ a => Bool::select(leb(n, a), kind_in(x(a - n)), kind_in(row_at(w, a))), λ a b => Bool::select(leb(n, a), Bool::select(leb(n, b), pair_of(end, a - n, b - n), about(near_of(x(a - n)), b)), Bool::select(leb(n, b), flipped(about(near_of(x(b - n)), a)), pair_of(w, a, b))), λ a => Bool::select(leb(n, a), from_of(x(a - n)), from_of(row_at(w, a))))
     }
 
     fn out_as(n: ℕ, gave: List<ℕ × ℕ>) → ℕ → ℕ {
@@ -467,18 +467,21 @@ namespace Places::Short {
     theorem back_over(n, a: ℕ, h: n <= a): n + (a - n) = a { by omega }
 
     // Side by side with `n + l`, whatever is chosen there.
-    theorem at_new<A>(n, l: ℕ, f: ℕ → A, d: A): on_side(leb(n, n + l), f(n + l - n), d) = f(l) {
+    theorem at_new<A>(n, l: ℕ, f: ℕ → A, d: A): Bool::select(leb(n, n + l), f(n + l - n), d) = f(l) {
         rw(leb_true(n, n + l, by omega), back_down(n, l));
         Refl()
     }
 
-    theorem at_old<A>(n, a: ℕ, low: a < n, x, d: A): on_side(leb(n, a), x, d) = d { rw(leb_false(n, a, low)); Refl() }
+    theorem at_old<A>(n, a: ℕ, low: a < n, x, d: A): Bool::select(leb(n, a), x, d) = d {
+        rw(leb_false(n, a, low));
+        Refl()
+    }
 
     theorem says_new(w, end: Rows, x: ℕ → Row, l, a: ℕ, low: a < w.size):
         beside_results(w, end, x).says(w.size + l)(a) = about(near_of(x(l)), a)
     {
         let n := w.size;
-        at_new(n, l, λ j => on_side(leb(n, a), pair_of(end, j, a - n), about(near_of(x(j)), a)), _).trans(at_old(n, a, low, _, _))
+        at_new(n, l, λ j => Bool::select(leb(n, a), pair_of(end, j, a - n), about(near_of(x(j)), a)), _).trans(at_old(n, a, low, _, _))
     }
 
     theorem says_old(w, end: Rows, x: ℕ → Row, l, a: ℕ, low: a < w.size):
@@ -492,7 +495,7 @@ namespace Places::Short {
         beside_results(w, end, x).says(w.size + l)(w.size + h) = pair_of(end, l, h)
     {
         let n := w.size;
-        at_new(n, l, λ j => on_side(leb(n, n + h), pair_of(end, j, n + h - n), about(near_of(x(j)), n + h)), _).trans(at_new(n, h, λ j => pair_of(end, l, j), _))
+        at_new(n, l, λ j => Bool::select(leb(n, n + h), pair_of(end, j, n + h - n), about(near_of(x(j)), n + h)), _).trans(at_new(n, h, λ j => pair_of(end, l, j), _))
     }
 
     // The results are new registers, one after the other from `d` on, and each is still there at the
@@ -685,9 +688,9 @@ namespace Places::Short {
                     λ u => at_new(n, l, λ j => usable(row_at(end, j)), _).trans(u),
                     λ u => at_new(n, l, λ j => is_mine(row_at(end, j)), _).trans(u),
                     {
-                        have eq: on_side(leb(n, n + l), kind_in(x(n + l - n)), kind_in(row_at(w, n + l))) = kind_in(x(l)) :=
+                        have eq: Bool::select(leb(n, n + l), kind_in(x(n + l - n)), kind_in(row_at(w, n + l))) = kind_in(x(l)) :=
                             at_new(n, l, λ j => kind_in(x(j)), _);
-                        have goal: le_kind(on_side(leb(n, n + l), kind_in(x(n + l - n)), kind_in(row_at(w, n + l))), kind_in(x(l))) := {
+                        have goal: le_kind(Bool::select(leb(n, n + l), kind_in(x(n + l - n)), kind_in(row_at(w, n + l))), kind_in(x(l))) := {
                             rw(eq);
                             le_kind_self(_)
                         };
@@ -708,9 +711,9 @@ namespace Places::Short {
                         }
                     },
                     λ z h => {
-                        have eq: on_side(leb(n, n + l), from_of(x(n + l - n)), from_of(row_at(w, n + l))) = from_of(x(l)) :=
+                        have eq: Bool::select(leb(n, n + l), from_of(x(n + l - n)), from_of(row_at(w, n + l))) = from_of(x(l)) :=
                             at_new(n, l, λ j => from_of(x(j)), _);
-                        have goal: missing(on_side(leb(n, n + l), from_of(x(n + l - n)), from_of(row_at(w, n + l))), z) := {
+                        have goal: missing(Bool::select(leb(n, n + l), from_of(x(n + l - n)), from_of(row_at(w, n + l))), z) := {
                             rw(eq);
                             h
                         };
@@ -919,21 +922,21 @@ namespace Places::Short {
         let know_: ∀ i < k, (y: Name) → (n: ℕ) → number(k, y) = Some(n) → Here(row_at(t, n)) → pair_of(t, i, n).to = f.know(Name::root(i), y) :=
             λ i low y n e g => read_pair(k, t, Name::root(i), y, i, n, owner_number(k, i, low), e, G.owners(i, low), g).symm;
         // One owner at a time. The others have nothing to do with it.
-        let each_: (i: ℕ) → (x, b: Know) → (not_in(f, a, i) = false → le_know(x, through(b))) → le_know(x, through(on_side(not_in(f, a, i), Know::apart, b))) :=
+        let each_: (i: ℕ) → (x, b: Know) → (not_in(f, a, i) = false → le_know(x, through(b))) → le_know(x, through(Bool::select(not_in(f, a, i), Know::apart, b))) :=
             λ i x b go => match no: not_in(f, a, i) {
                 true => le_apart(x),
                 false => go(no),
             };
         let S := about(merge_all(below_stored(k, t), js));
         Sent_right::mk(
-            λ y n e g => le_through(_, k, λ i => on_side(not_in(f, a, i), Know::apart, f.know(Name::root(i), y)))(λ i low => each_(i, _, _, λ no => {
+            λ y n e g => le_through(_, k, λ i => Bool::select(not_in(f, a, i), Know::apart, f.know(Name::root(i), y)))(λ i low => each_(i, _, _, λ no => {
                 rw(-know_(i, low, y, n, e, g));
                 less(i, n, in_(i, low, no)).to
             })),
             λ y => match y {
                 reg(b) => λ n e g => {
                     let over: k <= n := le_of_leb(_, _, reg_over(k, b, n, Option::some_inj(_, _, e)));
-                    le_through(_, k, λ i => on_side(not_in(f, a, i), Know::apart, f.know(Name::root(i), Name::reg(b))))(λ i low => each_(i, _, _, λ no => {
+                    le_through(_, k, λ i => Bool::select(not_in(f, a, i), Know::apart, f.know(Name::root(i), Name::reg(b))))(λ i low => each_(i, _, _, λ no => {
                         have lb := less(i, n, in_(i, low, no)).back;
                         rw(below_says, stored_says, stored_back, leb_true(k, n, over), know_(i, low, Name::reg(b), n, e, g)) in lb;
                         lb
@@ -1827,7 +1830,7 @@ namespace Places::Short {
                 rs
             };
             let is_ :=
-                at_old(n0, i, old_low(i, low), on_side(leb(n0, j), pair_of(end, i - n0, j - n0), about(near_of(y_(i - n0)), j)), _).trans(at_old(n0, j, old_low(j, less), _, _));
+                at_old(n0, i, old_low(i, low), Bool::select(leb(n0, j), pair_of(end, i - n0, j - n0), about(near_of(y_(i - n0)), j)), _).trans(at_old(n0, j, old_low(j, less), _, _));
             let not_w: pair_of(w, i, j).both = false := not_true(_, λ yes => {
                 have eq: V.says(i)(j) = pair_of(w, i, j) := is_;
                 have sb := S.both({ rw(eq); yes });

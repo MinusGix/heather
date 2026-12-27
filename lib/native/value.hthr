@@ -179,11 +179,11 @@ namespace Native {
         fn as_ty(v: Value, t: Ty) → Option<Val(t)> { carried(t, v, same_ty(v.ty, t)) }
 
         theorem as_own(t: Ty, x: Val(t)): Value::mk(t, x).as_ty(t) = Some(x) {
-            mapped(carried(t, Value::mk(t, x)), same_ty_self(t))
+            cong_fn(carried(t, Value::mk(t, x)), same_ty_self(t))
         }
 
         theorem inj(t: Ty, x, y: Val(t), p: Value::mk(t, x) = Value::mk(t, y)): x = y {
-            Option::some_inj(x, y, as_own(t, x).symm.trans(mapped(λ (v: Value) => v.as_ty(t), p)).trans(as_own(t, y)))
+            Option::some_inj(x, y, as_own(t, x).symm.trans(cong_fn(λ (v: Value) => v.as_ty(t), p)).trans(as_own(t, y)))
         }
     }
 
@@ -223,7 +223,7 @@ namespace Native {
     fn found_some(o: Option<Ty>, t: Ty) → Squash(o == Some(t)) → o = Some(t) {
         match o {
             None => λ q => false_elim(UnsquashEmpty(squash_map(q, has_some(None, t)))),
-            Some(u) => λ q => mapped(Some, found_ty(u, t, squash_map(q, Option::some_inj(u, t)))),
+            Some(u) => λ q => cong_fn(Some, found_ty(u, t, squash_map(q, Option::some_inj(u, t)))),
         }
     }
 
@@ -231,7 +231,7 @@ namespace Native {
         (v: Val(u)) → Value::mk(t, x).as_ty(u) = Some(v) → Value::mk(t, x) = Value::mk(u, v)
     {
         rw(-q);
-        λ v p => mapped(Value::mk(t), Option::some_inj(x, v, Value::as_own(t, x).symm.trans(p)))
+        λ v p => cong_fn(Value::mk(t), Option::some_inj(x, v, Value::as_own(t, x).symm.trans(p)))
     }
 
     theorem held_typed(w: Value, u: Ty, q: w.ty = u): (v: Val(u)) → w.as_ty(u) = Some(v) → w = Value::mk(u, v) {

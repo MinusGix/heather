@@ -84,7 +84,7 @@ namespace Native {
         { ts, us: Scope }, { t: Ty }, e: Env(ts), d: Env(us), x: Place(ts, t), y: Place(us, t),
         p: e.vals.get(x.n) = d.vals.get(y.n),
     ): look(e, x) = look(d, y) {
-        known_same(_, _, mapped(λ (v: Option<Value>) => val_of(v, t), p))
+        known_same(_, _, cong_fn(λ (v: Option<Value>) => val_of(v, t), p))
     }
 
     // ## One more value
@@ -105,7 +105,7 @@ namespace Native {
     }
 
     theorem newest_ty(ts: Scope, t: Ty, n: ℕ, p: n = ts.size): ts.push(t).get(n) = Some(t) {
-        mapped(ts.push(t).get(), p).trans(Table::get_newest(ts, t))
+        cong_fn(ts.push(t).get(), p).trans(Table::get_newest(ts, t))
     }
 
     theorem older_ty(ts: Scope, a, t: Ty, n: ℕ, p: ts.get(n) = Some(t)): ts.push(a).get(n) = Some(t) {
@@ -121,7 +121,7 @@ namespace Native {
     }
 
     theorem outside(ts: Scope, vals: Table<Value>, h: Fits(ts, vals), n: ℕ): vals.get(n) = None → ts.get(n) = None {
-        λ p => Eq::trans(h.types(n), mapped(ty_of, p))
+        λ p => Eq::trans(h.types(n), cong_fn(ty_of, p))
     }
 
     theorem push_fits(
@@ -130,14 +130,14 @@ namespace Native {
     ): Fits(ts.push(t), vals.push(Value::mk(t, v))) {
         let sizes := h.size;
         let new := Value::mk(t, v);
-        Fits::mk(mapped(λ (n: ℕ) => n + 1, sizes), λ n => match below_or_ge(n, ts.size + 1) {
+        Fits::mk(cong_fn(λ (n: ℕ) => n + 1, sizes), λ n => match below_or_ge(n, ts.size + 1) {
             Inr(over) =>
-                Eq::trans(mapped(ty_of, Table::get_above(vals.push(new), n, carry(λ (k: ℕ) => k + 1 <= n, ts.size, vals.size, sizes, over))), Table::get_above(ts.push(t), n, over)),
+                Eq::trans(cong_fn(ty_of, Table::get_above(vals.push(new), n, carry(λ (k: ℕ) => k + 1 <= n, ts.size, vals.size, sizes, over))), Table::get_above(ts.push(t), n, over)),
             Inl(low) => match split(n, ts.size, low) {
                 before(low) =>
-                    Eq::trans(mapped(ty_of, Table::get_older(vals, new, n, carry(λ (k: ℕ) => n < k, ts.size, vals.size, sizes, low))), Eq::trans(h.types(n), Table::get_older(ts, t, n, low))),
+                    Eq::trans(cong_fn(ty_of, Table::get_older(vals, new, n, carry(λ (k: ℕ) => n < k, ts.size, vals.size, sizes, low))), Eq::trans(h.types(n), Table::get_older(ts, t, n, low))),
                 last(p) =>
-                    Eq::trans(mapped(ty_of, Eq::trans(mapped(vals.push(new).get(), Eq::trans(p, sizes)), Table::get_newest(vals, new))), newest_ty(ts, t, n, p)),
+                    Eq::trans(cong_fn(ty_of, Eq::trans(cong_fn(vals.push(new).get(), Eq::trans(p, sizes)), Table::get_newest(vals, new))), newest_ty(ts, t, n, p)),
             },
         })
     }
@@ -147,7 +147,7 @@ namespace Native {
     }
 
     fn no_values → Env(Table::empty) {
-        Env::mk(Table::empty, Squash::mk(Fits::mk(Refl(), λ n => mapped(ty_of, Table::get_empty(n)).trans(Table::get_empty(n).symm))))
+        Env::mk(Table::empty, Squash::mk(Fits::mk(Refl(), λ n => cong_fn(ty_of, Table::get_empty(n)).trans(Table::get_empty(n).symm))))
     }
 
     fn found_nat(n, m: ℕ, q: Squash(n == m)) → n = m { Squash::recover_with(q, eq_dec(n, m)) }
@@ -163,7 +163,7 @@ namespace Native {
     theorem get_pushed({ ts: Scope }, { t: Ty }, e: Env(ts), v: Val(t)):
         push(e, v).vals.get(ts.size) = Some(Value::mk(t, v))
     {
-        mapped(push(e, v).vals.get(), env_size(e).symm).trans(Table::get_newest(e.vals, Value::mk(t, v)))
+        cong_fn(push(e, v).vals.get(), env_size(e).symm).trans(Table::get_newest(e.vals, Value::mk(t, v)))
     }
 
     theorem look_newest({ ts: Scope }, { t: Ty }, e: Env(ts), v: Val(t)): look(push(e, v), newest) = v {
@@ -222,7 +222,7 @@ namespace Native {
     }
 
     theorem number_of(to: Table<ℕ>, n, k: ℕ, p: to.get(n) = Some(k)): number_in(to, n) = k {
-        mapped(
+        cong_fn(
             λ (o: Option<ℕ>) => match o {
                 None => 0,
                 Some(m) => m,
@@ -232,7 +232,7 @@ namespace Native {
     }
 
     theorem number_older(to: Table<ℕ>, k, n: ℕ, h: n < to.size): number_in(to.push(k), n) = number_in(to, n) {
-        mapped(
+        cong_fn(
             λ (o: Option<ℕ>) => match o {
                 None => 0,
                 Some(m) => m,
@@ -242,7 +242,7 @@ namespace Native {
     }
 
     theorem number_newest(to: Table<ℕ>, k, n: ℕ, p: n = to.size): number_in(to.push(k), n) = k {
-        number_of(to.push(k), n, k, mapped(to.push(k).get(), p).trans(Table::get_newest(to, k)))
+        number_of(to.push(k), n, k, cong_fn(to.push(k).get(), p).trans(Table::get_newest(to, k)))
     }
 
     theorem weaken_leads(us, ts: Scope, a: Ty, to: Table<ℕ>, h: Leads(us, ts, to)): Leads(us, ts.push(a), to) {
@@ -254,11 +254,11 @@ namespace Native {
         g: ts.get(k) = Some(a),
         h: Leads(us, ts, to),
     ): Leads(us.push(a), ts, to.push(k)) {
-        Leads::mk(mapped(λ (n: ℕ) => n + 1, h.size), λ n t p => match split(n, us.size, Table::get_below(us.push(a), n, t, p)) {
+        Leads::mk(cong_fn(λ (n: ℕ) => n + 1, h.size), λ n t p => match split(n, us.size, Table::get_below(us.push(a), n, t, p)) {
             before(low) =>
-                mapped(ts.get(), number_older(to, k, n, carry(λ (m: ℕ) => n < m, us.size, to.size, h.size, low))).trans(h.types(n, t, Table::get_older(us, a, n, low).symm.trans(p))),
+                cong_fn(ts.get(), number_older(to, k, n, carry(λ (m: ℕ) => n < m, us.size, to.size, h.size, low))).trans(h.types(n, t, Table::get_older(us, a, n, low).symm.trans(p))),
             last(q) =>
-                mapped(ts.get(), number_newest(to, k, n, Eq::trans(q, h.size))).trans(g.trans(Eq::trans(newest_ty(us, a, n, q), p))),
+                cong_fn(ts.get(), number_newest(to, k, n, Eq::trans(q, h.size))).trans(g.trans(Eq::trans(newest_ty(us, a, n, q), p))),
         })
     }
 
@@ -302,7 +302,7 @@ namespace Native {
         h: Alike(m, e, d),
         v: Val(a),
     ): Alike(weaken::<us, ts, a>(m), push(e, v), d) {
-        λ t x => mapped(look::<ts.push(a), t>(push(e, v)), move_weaken::<us, ts, a, t>(m, x)).trans(look_older(e, v, move_place(m, x)).trans(h(t, x)))
+        λ t x => cong_fn(look::<ts.push(a), t>(push(e, v)), move_weaken::<us, ts, a, t>(m, x)).trans(look_older(e, v, move_place(m, x)).trans(h(t, x)))
     }
 
     theorem move_size({ us, ts: Scope }, m: Moves(us, ts)): m.to.size = us.size {
@@ -323,7 +323,7 @@ namespace Native {
             → (yes: Squash(us.get(n) == Some(t)))
             → look(e, Place::mk(k, ok)) = look(d, Place::mk(n, yes))
     {
-        J(λ (t: Ty, _: a = t) => (ok: Squash(ts.get(k) == Some(t))) → (yes: Squash(us.get(n) == Some(t))) → look(e, Place::mk(k, ok)) = look(d, Place::mk(n, yes)), λ ok yes => look_same(e, e, Place::mk(k, ok), x, mapped(e.vals.get(), to)).trans(p.trans(look_is(d, Place::mk(n, yes), v, held).symm)), kind)
+        J(λ (t: Ty, _: a = t) => (ok: Squash(ts.get(k) == Some(t))) → (yes: Squash(us.get(n) == Some(t))) → look(e, Place::mk(k, ok)) = look(d, Place::mk(n, yes)), λ ok yes => look_same(e, e, Place::mk(k, ok), x, cong_fn(e.vals.get(), to)).trans(p.trans(look_is(d, Place::mk(n, yes), v, held).symm)), kind)
     }
 
     // A place that holds this value stands for the new one.
@@ -339,11 +339,11 @@ namespace Native {
                     Place::mk(y.n, squash_map(y.ok, λ g => Table::get_older(us, a, y.n, low).symm.trans(g)));
                 let to: move_place(extend(m, x), y).n = move_place(m, old).n :=
                     number_older(m.to, x.n, y.n, carry(λ (k: ℕ) => y.n < k, us.size, m.to.size, move_size(m), low));
-                look_same(e, e, move_place(extend(m, x), y), move_place(m, old), mapped(e.vals.get(), to)).trans(h(t, old).trans(look_same(d, push(d, v), old, y, Table::get_older(d.vals, Value::mk(a, v), y.n, carry(λ (k: ℕ) => y.n < k, us.size, d.vals.size, env_size(d), low)))))
+                look_same(e, e, move_place(extend(m, x), y), move_place(m, old), cong_fn(e.vals.get(), to)).trans(h(t, old).trans(look_same(d, push(d, v), old, y, Table::get_older(d.vals, Value::mk(a, v), y.n, carry(λ (k: ℕ) => y.n < k, us.size, d.vals.size, env_size(d), low)))))
             },
             last(q) => {
                 let held: push(d, v).vals.get(y.n) = Some(Value::mk(a, v)) :=
-                    mapped(push(d, v).vals.get(), q).trans(get_pushed(d, v));
+                    cong_fn(push(d, v).vals.get(), q).trans(get_pushed(d, v));
                 let to: move_place(extend(m, x), y).n = x.n :=
                     number_newest(m.to, x.n, y.n, q.trans(move_size(m).symm));
                 let kind: a = t := Option::some_inj(a, t, newest_ty(us, a, y.n, q).symm.trans(found_some(_, _, y.ok)));
@@ -450,7 +450,7 @@ namespace Native {
     theorem count_size(n: ℕ): count_up(n).size = n {
         match n {
             0 => Refl(),
-            k + 1 with (ih) => mapped(λ (m: ℕ) => m + 1, ih).trans(one_more(k)),
+            k + 1 with (ih) => cong_fn(λ (m: ℕ) => m + 1, ih).trans(one_more(k)),
         }
     }
 
@@ -468,11 +468,11 @@ namespace Native {
     }
 
     fn stay(ts: Scope) → Moves(ts, ts) {
-        Moves::mk(count_up(ts.size), Squash::mk(Leads::mk(count_size(ts.size), λ n t p => mapped(ts.get(), count_at(ts.size, n, Table::get_below(ts, n, t, p))).trans(p))))
+        Moves::mk(count_up(ts.size), Squash::mk(Leads::mk(count_size(ts.size), λ n t p => cong_fn(ts.get(), count_at(ts.size, n, Table::get_below(ts, n, t, p))).trans(p))))
     }
 
     theorem same_stay({ ts: Scope }, e: Env(ts)): Alike(stay(ts), e, e) {
-        λ t x => look_same(e, e, move_place(stay(ts), x), x, mapped(e.vals.get(), count_at(ts.size, x.n, place_below(x))))
+        λ t x => look_same(e, e, move_place(stay(ts), x), x, cong_fn(e.vals.get(), count_at(ts.size, x.n, place_below(x))))
     }
 
     // ## Past several new values

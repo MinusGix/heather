@@ -23,7 +23,7 @@ namespace Native::Owning {
     }
 
     fn place_is(ts: Scope, t, u: Ty, n: ℕ, e: ts.get(n) = Some(u), p: u = t) → Native::Place(ts, t) {
-        Native::Place::mk(n, Squash::mk(e.trans(mapped(Some::<Ty>, p))))
+        Native::Place::mk(n, Squash::mk(e.trans(cong_fn(Some::<Ty>, p))))
     }
 
     fn typed_place(ts: Scope, t: Ty, n: ℕ) → Option<Native::Place(ts, t)> {

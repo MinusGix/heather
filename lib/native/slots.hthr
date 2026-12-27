@@ -59,7 +59,7 @@ namespace Native {
         {
             have few: a.toNat() + b.toNat() < pow(2, 64) := by omega;
             have all: a.toNat() + b.toNat() = m := by omega;
-            (few, mapped(λ n => List::replicate(n, None<BitVec(bits(w))>), all))
+            (few, cong_fn(λ n => List::replicate(n, None<BitVec(bits(w))>), all))
         }
 
         theorem write_place(
@@ -69,7 +69,7 @@ namespace Native {
             Computes(Op::owning(Owning::write_block(w)), (xs, (k, (x, ()))), std::data::list::words::put_at(xs, i, Some(x), h))
         {
             have there: k.toNat() < xs.len() := by omega;
-            (there, mapped(λ i => xs.replace(i, Some(x)), p))
+            (there, cong_fn(λ i => xs.replace(i, Some(x)), p))
         }
 
         // A sum of numbers is a word too where it is a place, since a block has fewer places than words have numbers.
@@ -97,7 +97,7 @@ namespace Native {
         ):
             std::data::list::words::put_at(xs, n, x, h) = std::data::list::words::put_at(xs, BitVec::ofNat(n, n := 64).toNat(), x, word_is_place(w, xs, n, h, s))
         {
-            mapped(λ k => xs.replace(k, x), place_is_word(w, xs, n, by omega, s))
+            cong_fn(λ k => xs.replace(k, x), place_is_word(w, xs, n, by omega, s))
         }
 
         fn there_too<A>(
@@ -129,10 +129,10 @@ namespace Native {
             p: k.toNat() = i,
         ): Computes(Op::owning(Owning::read_block(w)), (xs, (k, ())), xs.slot(i).get(h)) {
             have same: Owning::place_at(xs, k.toNat()) = xs.slot(i) :=
-                slot_is_place(xs, _).trans(mapped(λ i => xs.slot(i), p));
+                slot_is_place(xs, _).trans(cong_fn(λ i => xs.slot(i), p));
             have there: Owning::place_at(xs, k.toNat()).IsSome() :=
                 eq_subst_r(λ (o: Option<BitVec(bits(w))>) => o.IsSome(), same, is_there(_, h));
-            (there, mapped(λ o => Owning::or_zero(o), same).trans(or_zero_get(_, h)))
+            (there, cong_fn(λ o => Owning::or_zero(o), same).trans(or_zero_get(_, h)))
         }
     }
 }

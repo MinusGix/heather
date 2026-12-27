@@ -137,7 +137,7 @@ namespace Native {
     theorem before(p, q: ℕ, h: p < q): p = q → Empty { λ e => no_less(q, eq_subst_r(λ (k: ℕ) => k < q, e, h)) }
 
     theorem untouched_by(p, q: ℕ, no: p = q → Empty, pos: p = 0 → Empty): untouched(p, q) {
-        both_hold(_, _, map_eq(Bool::not, _, _, chosen_not(p, q, no)), either_last(_, _, map_eq(Bool::not, _, _, chosen_not(p, 0, pos))))
+        both_hold(_, _, map_eq(Bool::not, _, _, chosen_not(p, q, no)), Bool::or_true_iff(_, _).mpr(Inr(map_eq(Bool::not, _, _, chosen_not(p, 0, pos)))))
     }
 
     theorem untouched_later(p: ℕ, pos: p = 0 → Empty, k: ℕ): (q: ℕ) → p < q → all_untouched(p, places_from(k)(q)) {
@@ -150,7 +150,7 @@ namespace Native {
 
     // The caller's first slots, for the arguments that don't come in registers.
     theorem args_usable(up, n, m, i: ℕ, h: i < up, le: up <= m): usable(up, n, m, 15 + i) {
-        either_last(_, _, both_hold(_, _, either_first(_, _, leb_true(Succ(15 + i), 15 + up, by omega)), leb_true(Succ(15 + i), 15 + m, by omega)))
+        Bool::or_true_iff(_, _).mpr(Inr(both_hold(_, _, Bool::or_true_iff(_, _).mpr(Inl(leb_true(Succ(15 + i), 15 + up, by omega))), leb_true(Succ(15 + i), 15 + m, by omega))))
     }
 
     theorem not_zero(i: ℕ): 0 = 15 + i → Empty { by omega }
@@ -200,7 +200,7 @@ namespace Native {
         match k {
             0 => λ _ _ => Refl(),
             k + 1 with (ih) =>
-                λ i ok => both_hold(_, _, eq_subst_r(λ (q: ℕ) => usable(up, n, m, 15 + q), no_step_(i), ok(0, zero_below_(k))), both_hold(_, _, either_last(_, _, eq_subst_l(λ (p: ℕ) => clear_of(0, places_from(k)(p)), one_later(i), slots_clear(k)(Succ(i)))), eq_subst_l(λ (p: ℕ) => can_take(up, n, m, places_from(k)(p)), one_later(i), ih(Succ(i), next_ok(up, n, m, k, i, ok))))),
+                λ i ok => both_hold(_, _, eq_subst_r(λ (q: ℕ) => usable(up, n, m, 15 + q), no_step_(i), ok(0, zero_below_(k))), both_hold(_, _, Bool::or_true_iff(_, _).mpr(Inr(eq_subst_l(λ (p: ℕ) => clear_of(0, places_from(k)(p)), one_later(i), slots_clear(k)(Succ(i))))), eq_subst_l(λ (p: ℕ) => can_take(up, n, m, places_from(k)(p)), one_later(i), ih(Succ(i), next_ok(up, n, m, k, i, ok))))),
         }
     }
 
@@ -291,7 +291,7 @@ namespace Native {
             [] => λ _ h => h,
             [_, .._] with (ih) => λ regs h => {
                 let b := both_true(_, _, regs);
-                both_hold(_, _, either_first(_, _, b.fst), both_hold(_, _, either_first(_, _, b.fst), ih(b.snd, h)))
+                both_hold(_, _, Bool::or_true_iff(_, _).mpr(Inl(b.fst)), both_hold(_, _, Bool::or_true_iff(_, _).mpr(Inl(b.fst)), ih(b.snd, h)))
             },
         }
     }
@@ -395,7 +395,7 @@ namespace Native {
 
     // From the return address on, the slots aren't its own.
     theorem above_usable(up, n, m, j: ℕ, h: up + n <= j, small: j < m): usable(up, n, m, 15 + j) {
-        either_last(_, _, both_hold(_, _, either_last(_, _, leb_true(15 + (up + n), 15 + j, by omega)), leb_true(Succ(15 + j), 15 + m, by omega)))
+        Bool::or_true_iff(_, _).mpr(Inr(both_hold(_, _, Bool::or_true_iff(_, _).mpr(Inr(leb_true(15 + (up + n), 15 + j, by omega))), leb_true(Succ(15 + j), 15 + m, by omega))))
     }
 
     theorem seen_later(own, i: ℕ): seen_inside(own, 15 + i) = 15 + (Succ(own) + i) {
@@ -530,12 +530,12 @@ namespace Native {
         have address_: usable(up, n, m, 15 + own) := above_usable(up, n, m, own, by omega, by omega);
         have few: k <= v.over := larger_right(_, _, v.over, le_refl(v.over)).fst;
         have takes: can_take(up, n, m, from_inside(own, v).kept ++ from_inside(own, v).args) :=
-            eq_subst_l(λ (ps: List<ℕ>) => can_take(up, n, m, [15 + own, ..[9, 10, 11, 12, 13, 14, 4, 3, 2, 1, 5, 6].append(ps)]), slots_inside(own, k)(0), both_hold(_, _, address_, both_hold(_, _, either_last(_, _, clear_after([9, 10, 11, 12, 13, 14, 4, 3, 2, 1, 5, 6], _, Refl(), slots_clear(k)(Succ(own) + 0))), taken_after(up, n, m, [9, 10, 11, 12, 13, 14, 4, 3, 2, 1, 5, 6], _, Refl(), slots_taken(up, n, m, k)(Succ(own) + 0, above_own(up, n, own, v.over, k, by omega, few))))));
+            eq_subst_l(λ (ps: List<ℕ>) => can_take(up, n, m, [15 + own, ..[9, 10, 11, 12, 13, 14, 4, 3, 2, 1, 5, 6].append(ps)]), slots_inside(own, k)(0), both_hold(_, _, address_, both_hold(_, _, Bool::or_true_iff(_, _).mpr(Inr(clear_after([9, 10, 11, 12, 13, 14, 4, 3, 2, 1, 5, 6], _, Refl(), slots_clear(k)(Succ(own) + 0)))), taken_after(up, n, m, [9, 10, 11, 12, 13, 14, 4, 3, 2, 1, 5, 6], _, Refl(), slots_taken(up, n, m, k)(Succ(own) + 0, above_own(up, n, own, v.over, k, by omega, few))))));
         have gives: places_apart(up, n, m, from_inside(own, v).kept ++ from_inside(own, v).results) :=
             gives_apart(up, n, own, words, ways, by omega);
         have places: has_places(v, params, ways) :=
             both_hold(_, _, leb_true(_, _, enough_places(words, ways)), both_hold(_, _, leb_true(_, _, enough_results(words, ways)), first_free(words, ways)));
-        both_hold(_, _, places, both_hold(_, _, chosen, either_last(_, _, both_hold(_, _, takes, both_hold(_, _, gives, calls_made(up, n, m, by omega, picked.code)(le_refl(_)))))))
+        both_hold(_, _, places, both_hold(_, _, chosen, Bool::or_true_iff(_, _).mpr(Inr(both_hold(_, _, takes, both_hold(_, _, gives, calls_made(up, n, m, by omega, picked.code)(le_refl(_))))))))
     }
 
     // ## What `system_v` says

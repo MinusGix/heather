@@ -5,15 +5,6 @@ import std::num::nat::{ same };
 import std::data::list::list;
 
 namespace Places {
-    theorem mapped<A, B>(f: A → B, { x, y: A }, p: x = y): f(x) = f(y) { by rw(p) }
-
-    fn on_side<B>(near: Bool, x, y: B) → B {
-        match near {
-            true => x,
-            false => y,
-        }
-    }
-
     // # Places
 
     // A place is a path in the owners' trees, innermost step first: `[2, 0]` is cell 2 of what
@@ -55,8 +46,8 @@ namespace Places {
     // `c` without the part `p` that it ends with.
     fn strip(p, c: Path) → Option<Path> {
         match c {
-            [] => on_side(eq_path([], p), Some([]), None),
-            [i, ..c] with (ih) => on_side(eq_path([i, ..c], p), Some([]), one_further(i, ih)),
+            [] => Bool::select(eq_path([], p), Some([]), None),
+            [i, ..c] with (ih) => Bool::select(eq_path([i, ..c], p), Some([]), one_further(i, ih)),
         }
     }
 }

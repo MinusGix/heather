@@ -84,8 +84,8 @@ namespace Native::Owning {
     }
 
     theorem lanes_back<A>(n: ℕ, other: A, x: Lanes<A, n>, ys: List<A>, e: ys = x.items): as_lanes(n, other, ys) = x {
-        let ⟨p, found⟩ := count_found(ys.len(), n, Places::mapped(λ (xs: List<A>) => xs.len(), e).trans(x.full));
-        Places::mapped(lanes_if(n, other, ys), found).trans(Lanes::same_items(x, e, p).symm)
+        let ⟨p, found⟩ := count_found(ys.len(), n, cong_fn(λ (xs: List<A>) => xs.len(), e).trans(x.full));
+        cong_fn(lanes_if(n, other, ys), found).trans(Lanes::same_items(x, e, p).symm)
     }
 
     theorem value_back(t: Ty, h: Numeric(t), v: Val(t)): valued(t)(number(t)(v)) = v {
@@ -96,7 +96,7 @@ namespace Native::Owning {
             },
             buffer(w) => digits_back(bits(w), v)(_, le_refl(_)),
             lanes(n, k) =>
-                lanes_back(n, _, v, _, Places::mapped(λ (xs: List<BitVec(lane_bits(k))>) => xs.map(to_lane(k)), digits_back(lane_bits(k), v.items.map(from_lane(k)))(_, le_refl(_))).trans(lanes_there(k, v.items))),
+                lanes_back(n, _, v, _, cong_fn(λ (xs: List<BitVec(lane_bits(k))>) => xs.map(to_lane(k)), digits_back(lane_bits(k), v.items.map(from_lane(k)))(_, le_refl(_))).trans(lanes_there(k, v.items))),
             thing(_) => false_elim(h),
             owning(_) => false_elim(h),
         }
@@ -121,7 +121,7 @@ namespace Native::Owning {
     theorem same_numbers(o: Native::Op, h: All_numeric(Native::takes(o)), vs: Vals(Native::takes(o))):
         on_numbers(o)(codes(Native::takes(o))(vs)) = number(Native::gives(o))(Native::compute(o)(vs))
     {
-        Places::mapped(λ (vs: Vals(Native::takes(o))) => number(Native::gives(o))(Native::compute(o)(vs)), values_back(Native::takes(o))(h, vs))
+        cong_fn(λ (vs: Vals(Native::takes(o))) => number(Native::gives(o))(Native::compute(o)(vs)), values_back(Native::takes(o))(h, vs))
     }
 
     // Lanes are made from as many words.

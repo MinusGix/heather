@@ -81,7 +81,7 @@ namespace Native {
         ): w + mul(k, mul(j, f)) = mul(k, n) + more {
             have whole: mul(mul(k, j), a) = mul(k, mul(j, a)) := mul_assoc(k, j, a);
             have constants: mul(mul(k, j), f) = mul(k, mul(j, f)) := mul_assoc(k, j, f);
-            have same_whole: mul(k, n) = mul(k, mul(j, a)) := mapped(mul(k), is);
+            have same_whole: mul(k, n) = mul(k, mul(j, a)) := cong_fn(mul(k), is);
             by omega
         }
 
@@ -91,7 +91,7 @@ namespace Native {
 
         theorem in_word(k, w, n, more: ℕ, h: w = n): (mul(k, w) + more) + mul(k, 0) = mul(k, n) + more {
             have none: mul(k, 0) = 0 := mul_zero(k);
-            have same: mul(k, w) = mul(k, n) := mapped(mul(k), h);
+            have same: mul(k, w) = mul(k, n) := cong_fn(mul(k), h);
             by omega
         }
 
@@ -289,7 +289,7 @@ namespace Native {
                         false => false,
                     }) = leb(x.toNat() + all(more), 0) := λ b => match b {
                         true =>
-                            λ e => Eq::trans(ih, mapped(λ (k: ℕ) => leb(k + all(more), 0), mapped(λ (x: u64) => x.toNat(), BitVec::eq_of_eq_bit(64, x, 0, e)))),
+                            λ e => Eq::trans(ih, cong_fn(λ (k: ℕ) => leb(k + all(more), 0), cong_fn(λ (x: u64) => x.toNat(), BitVec::eq_of_eq_bit(64, x, 0, e)))),
                         false => λ e => lt_zero(x, all(more), e),
                     };
                     on(_, Refl())
@@ -301,7 +301,7 @@ namespace Native {
             match ys {
                 empty => none_is,
                 put(y, more) with (ih) => λ xs => match more {
-                    empty => within_is(xs, y).trans(mapped(leb(all(xs)), plus_zero(y.toNat())).symm),
+                    empty => within_is(xs, y).trans(cong_fn(leb(all(xs)), plus_zero(y.toNat())).symm),
                     put(z, zs) => beyond_is(xs, y, at_most(Words::put(z, zs)), all(Words::put(z, zs)), ih),
                 },
             }
@@ -317,7 +317,7 @@ namespace Native {
         theorem all_with(k: ℕ, xs: Words, h: k < pow(2, 64)): all(with_number(k, xs)) = k + all(xs) {
             match k {
                 0 => Refl(),
-                m + 1 => mapped(λ (n: ℕ) => n + all(xs), BitVec::toNat_ofNat(64, Succ(m), h)),
+                m + 1 => cong_fn(λ (n: ℕ) => n + all(xs), BitVec::toNat_ofNat(64, Succ(m), h)),
             }
         }
 
@@ -434,7 +434,7 @@ namespace Native {
                                 Inl(no) => Or::Inl(no),
                                 Inr(stays) => Or::Inr(λ n big => stays(x.toNat() + n, by omega)),
                             }),
-                            mapped(f, in_front(x.toNat(), rest.worth())),
+                            cong_fn(f, in_front(x.toNat(), rest.worth())),
                         ),
                         i + 1 => λ large after f h end => {
                             let stays: (n: ℕ) → pow(2, 64) <= n → f(n) = large := match end {
@@ -447,7 +447,7 @@ namespace Native {
                                 false => large,
                             }) = f(mul(Succ(Succ(i)), x.toNat()) + rest.worth()) := λ b => match b {
                                 true =>
-                                    λ e => ih(large, λ xs => after(Words::put(y, xs)), λ n => f(y.toNat() + n), λ xs => h(Words::put(y, xs)), Or::Inr(λ n big => stays(y.toNat() + n, by omega))).trans(mapped(λ (n: ℕ) => f(n + rest.worth()), Terms::product_is(64, Succ(Succ(i)), x, fits(Succ(Succ(i)), x, e)))),
+                                    λ e => ih(large, λ xs => after(Words::put(y, xs)), λ n => f(y.toNat() + n), λ xs => h(Words::put(y, xs)), Or::Inr(λ n big => stays(y.toNat() + n, by omega))).trans(cong_fn(λ (n: ℕ) => f(n + rest.worth()), Terms::product_is(64, Succ(Succ(i)), x, fits(Succ(Succ(i)), x, e)))),
                                 false => λ e => {
                                     have big: pow(2, 64) <= mul(Succ(Succ(i)), x.toNat()) :=
                                         no_word(Succ(Succ(i)), x, by omega, e);
@@ -681,7 +681,7 @@ namespace Native {
             can: s.can_test(t, a, b),
         ): leb(s.total(), t.total()) = s.test(t, a, b) {
             let sides :=
-                cong_args(leb, mapped(λ (n: ℕ) => s.terms()(1)(Terms::empty).worth() + n, p), mapped(λ (n: ℕ) => t.terms()(1)(Terms::empty).worth() + n, q));
+                cong_args(leb, cong_fn(λ (n: ℕ) => s.terms()(1)(Terms::empty).worth() + n, p), cong_fn(λ (n: ℕ) => t.terms()(1)(Terms::empty).worth() + n, q));
             compare_is(_, _, a, b, le_of_leb(_, _, h), le_of_leb(_, _, g), can).trans(Eq::trans(sides, known_away(_, _, _, _, _, _, once(s), once(t))))
         }
 

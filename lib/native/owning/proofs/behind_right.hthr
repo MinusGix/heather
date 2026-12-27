@@ -90,7 +90,7 @@ namespace Places::Short {
         match xs {
             [] => Refl(),
             [e, .._] with (ih) =>
-                mapped(λ (js: List<ℕ>) => on_side(leb(k, e.who) || is_apart(e.says.back), js, put_number(e.who, js)), ih),
+                cong_fn(λ (js: List<ℕ>) => Bool::select(leb(k, e.who) || is_apart(e.says.back), js, put_number(e.who, js)), ih),
         }
     }
 
@@ -100,7 +100,7 @@ namespace Places::Short {
         xs: List<Near>,
         no: is_apart(about(xs, i).back) = false,
     ): Listed(holders(k, xs), i) {
-        along(λ (js: List<ℕ>) => Listed(js, i), holders_homes(k, xs), homes_all(k, i, low, each(turn_over, xs))(mapped(λ (s: Says) => is_apart(s.to), about_over(xs, i)).trans(no)))
+        along(λ (js: List<ℕ>) => Listed(js, i), holders_homes(k, xs), homes_all(k, i, low, each(turn_over, xs))(cong_fn(λ (s: Says) => is_apart(s.to), about_over(xs, i)).trans(no)))
     }
 
     theorem holder_all(
@@ -175,7 +175,7 @@ namespace Places::Short {
         let same_: is_mine(row_at(t, n)) = false → Blinded(t, t, λ i => n == i) :=
             λ no => Blinded::mk(Refl(), λ i => shut_self(_), λ i e _ => along(λ (i: ℕ) => is_mine(row_at(t, i)) = false, e, no));
         match r {
-            gone(_) => λ p => same_(mapped(is_mine, p)),
+            gone(_) => λ p => same_(cong_fn(is_mine, p)),
             here(u, m, a, near, from) => λ p => {
                 let R := Row::here(u, false, a, near, from);
                 let low := here_below(t, n, along(Here, p.symm, ()));
@@ -191,12 +191,12 @@ namespace Places::Short {
                                     along(λ (i: ℕ) => Shut(row_at(t, i), row_at(t.put(n, R), i)), e, along(Shut(row_at(t, n)), new_, along(λ (r: Row) => Shut(r, R), p.symm, Shut::mk(Dimmer::mk(λ _ => (), λ _ => (), λ h => h, Refl(), Refl(), λ h => impossible_ft(h), Refl()), Refl(), Refl())))),
                                 Inr(no) => along(Shut(row_at(t, i)), put_other(t, n, R, i, low, no), shut_self(_)),
                             },
-                            λ i e _ => along(λ (i: ℕ) => is_mine(row_at(t.put(n, R), i)) = false, e, mapped(is_mine, new_)),
+                            λ i e _ => along(λ (i: ℕ) => is_mine(row_at(t.put(n, R), i)) = false, e, cong_fn(is_mine, new_)),
                         )
                     },
                     λ no => Blinded::mk(Refl(), λ i => shut_self(_), λ i e reads => along(λ (i: ℕ) => is_mine(row_at(t, i)) = false, e, not_true(_, λ mine => {
-                        let is_ := mapped(is_mine, p);
-                        let kind_ := mapped(λ (r: Row) => only_reads(kind_in(r)), p);
+                        let is_ := cong_fn(is_mine, p);
+                        let kind_ := cong_fn(λ (r: Row) => only_reads(kind_in(r)), p);
                         impossible_tf(Eq::trans(and_true(_, _, is_.symm.trans(mine), kind_.symm.trans(along(λ (i: ℕ) => only_reads(kind_in(row_at(t, i))), e, reads))), no))
                     }))),
                 )
@@ -212,7 +212,7 @@ namespace Places::Short {
     ): Blinded(t, v, C) {
         Blinded::mk(b.size.trans(a.size), λ n => shut_past(a.rows(n), b.rows(n)), λ n h reads => match or_(n, h) {
             Inl(h) => still_over(b.rows(n), a.over(n, h, reads)),
-            Inr(h) => b.over(n, h, mapped(only_reads, a.rows(n).dim.kind).trans(reads)),
+            Inr(h) => b.over(n, h, cong_fn(only_reads, a.rows(n).dim.kind).trans(reads)),
         })
     }
 
@@ -234,11 +234,11 @@ namespace Places::Short {
                 let or_: (n: ℕ) → is_apart(about([e, ..xs], n).back) = false → (e.who = n) × (is_apart(e.says.back) = false) ∨ is_apart(about(xs, n).back) = false := λ n h => match eq_dec(e.who, n) {
                     Inl(p) => match told_bool(is_apart(e.says.back)) {
                         Inl(far) =>
-                            Inr(not_apart_right(_, _, mapped(λ (s: Says) => is_apart(s.back), of_same(e, n, p)).trans(far), h)),
+                            Inr(not_apart_right(_, _, cong_fn(λ (s: Says) => is_apart(s.back), of_same(e, n, p)).trans(far), h)),
                         Inr(no) => Inl((p, no)),
                     },
                     Inr(no) =>
-                        Inr(not_apart_right(_, _, mapped(λ (s: Says) => is_apart(s.back), of_other(e, n, not_same(_, _, no))), h)),
+                        Inr(not_apart_right(_, _, cong_fn(λ (s: Says) => is_apart(s.back), of_other(e, n, not_same(_, _, no))), h)),
                 };
                 side_when(
                     is_apart(e.says.back),

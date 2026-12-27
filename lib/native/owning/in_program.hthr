@@ -62,7 +62,7 @@ namespace Native::Owning::InHeap {
             d + 1 with (ih) => λ f there v x => {
                 have by_side: (b: Option<Code(f.ways, Table::of_list(f.params))>) → q(f) = b → RunsOnce(RunsTo(q, d), f, b, v, x) → RunsOnce(RunsTo(p, d), f, p(f), v, x) := λ b => match b {
                     None =>
-                        λ is _ => impossible_tf(there.symm.trans(mapped(λ (o: Option<Code(f.ways, Table::of_list(f.params))>) => o.is_some(), is))),
+                        λ is _ => impossible_tf(there.symm.trans(cong_fn(λ (o: Option<Code(f.ways, Table::of_list(f.params))>) => o.is_some(), is))),
                     Some(c) => λ is h => {
                         let a := all(f, c, is);
                         carry(λ (b: Option<Code(f.ways, Table::of_list(f.params))>) => RunsOnce(RunsTo(p, d), f, b, v, x), _, _, a.fst.symm, goes_in(q, RunsTo(q, d), RunsTo(p, d), ih, f.ways, Table::of_list(f.params), c)(a.snd, start(f.params, v), x, h))
@@ -79,14 +79,14 @@ namespace Native::Owning::InHeap {
             [us, ..outs] with (ih) => λ x y => match x {
                 Inl(v) => match y {
                     Inl(w) =>
-                        λ is => mapped(λ (v: Vals(us)) => Inl(v), listed_inj(us)(v, w, mapped(λ (p: ℕ × List<Value>) => p.snd, is))),
-                    Inr(_) => λ no => false_elim(zero_ne_succ(_, mapped(λ (p: ℕ × List<Value>) => p.fst, no))),
+                        λ is => cong_fn(λ (v: Vals(us)) => Inl(v), listed_inj(us)(v, w, cong_fn(λ (p: ℕ × List<Value>) => p.snd, is))),
+                    Inr(_) => λ no => false_elim(zero_ne_succ(_, cong_fn(λ (p: ℕ × List<Value>) => p.fst, no))),
                 },
                 Inr(x) => match y {
                     Inl(_) =>
-                        λ no => false_elim(zero_ne_succ(_, mapped(λ (p: ℕ × List<Value>) => p.fst, no).symm)),
+                        λ no => false_elim(zero_ne_succ(_, cong_fn(λ (p: ℕ × List<Value>) => p.fst, no).symm)),
                     Inr(y) =>
-                        λ is => mapped(λ (x: Left(outs)) => Inr(x), ih(x, y, Native::both_same(succ_inj(_, _, mapped(λ (p: ℕ × List<Value>) => p.fst, is)), mapped(λ (p: ℕ × List<Value>) => p.snd, is)))),
+                        λ is => cong_fn(λ (x: Left(outs)) => Inr(x), ih(x, y, Native::both_same(succ_inj(_, _, cong_fn(λ (p: ℕ × List<Value>) => p.fst, is)), cong_fn(λ (p: ℕ × List<Value>) => p.snd, is)))),
                 },
             },
         }

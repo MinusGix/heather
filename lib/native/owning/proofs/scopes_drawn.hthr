@@ -23,9 +23,9 @@ namespace Native::Owning::Outline {
     theorem seat(size, n: ℕ): Seat(size, n, n - size) {
         match below_or_ge(n, size) {
             Inl(low) => Seat::before(low),
-            Inr(high) => Places::by_reg(n, size, λ (_: Bool) => Seat(size, n, n - size), λ e => Places::along(Seat(size, n), Places::mapped(λ (n: ℕ) => n - size, e).trans(seat_here(size)), Seat::here(e)), λ no => {
+            Inr(high) => Places::by_reg(n, size, λ (_: Bool) => Seat(size, n, n - size), λ e => Places::along(Seat(size, n), cong_fn(λ (n: ℕ) => n - size, e).trans(seat_here(size)), Seat::here(e)), λ no => {
                 let e := behind_is(size, n, high, no);
-                Places::along(Seat(size, n), Places::mapped(λ (n: ℕ) => n - size, e).trans(seat_behind(size, _)), Seat::behind(_, e))
+                Places::along(Seat(size, n), cong_fn(λ (n: ℕ) => n - size, e).trans(seat_behind(size, _)), Seat::behind(_, e))
             }),
         }
     }
@@ -72,12 +72,12 @@ namespace Native::Owning::Outline {
                     here(is_) => {
                         rw(is_) in later;
                         rw(is_);
-                        Eq::trans(later, Eq::trans(entered_low(held(f), ts.size + 1, us, vs.snd, ts.size, same_low(ts.size)), Eq::trans(x.newest, Places::mapped(entered(held(e), ts.size, [u, ..us], vs), at_first(ts.size).symm).trans(entered_at(held(e), ts.size, [u, ..us], vs, 0)))))
+                        Eq::trans(later, Eq::trans(entered_low(held(f), ts.size + 1, us, vs.snd, ts.size, same_low(ts.size)), Eq::trans(x.newest, cong_fn(entered(held(e), ts.size, [u, ..us], vs), at_first(ts.size).symm).trans(entered_at(held(e), ts.size, [u, ..us], vs, 0)))))
                     },
                     behind(i, is_) => {
                         rw(is_) in later;
                         rw(is_);
-                        Eq::trans(later, Eq::trans(Places::mapped(entered(held(f), ts.size + 1, us, vs.snd), one_behind(ts.size, i)), Eq::trans(entered_at(held(f), ts.size + 1, us, vs.snd, i), entered_at(held(e), ts.size, [u, ..us], vs, Succ(i)))))
+                        Eq::trans(later, Eq::trans(cong_fn(entered(held(f), ts.size + 1, us, vs.snd), one_behind(ts.size, i)), Eq::trans(entered_at(held(f), ts.size + 1, us, vs.snd, i), entered_at(held(e), ts.size, [u, ..us], vs, Succ(i)))))
                     },
                 }
             },
@@ -94,7 +94,7 @@ namespace Native::Owning::Outline {
     }
 
     fn is_in(t: Table<Is>, xs: List<Is>, n: ℕ) → Is {
-        Places::on_side(leb(Succ(n), t.size), is_or_other(t.get(n)), Places::at_or(xs, Is::other)(n - t.size))
+        Bool::select(leb(Succ(n), t.size), is_or_other(t.get(n)), Places::at_or(xs, Is::other)(n - t.size))
     }
 
     theorem is_low(t: Table<Is>, xs: List<Is>, n: ℕ, low: n < t.size): is_in(t, xs, n) = is_or_other(t.get(n)) {
@@ -102,7 +102,7 @@ namespace Native::Owning::Outline {
     }
 
     theorem is_behind(t: Table<Is>, xs: List<Is>, i: ℕ): is_in(t, xs, t.size + i) = Places::at_or(xs, Is::other)(i) {
-        Places::side_false(leb(Succ(t.size + i), t.size), _, _, leb_false(_, _, just_past(t.size, i))).trans(Places::mapped(Places::at_or(xs, Is::other), off_by(t.size, i)))
+        Places::side_false(leb(Succ(t.size + i), t.size), _, _, leb_false(_, _, just_past(t.size, i))).trans(cong_fn(Places::at_or(xs, Is::other), off_by(t.size, i)))
     }
 
     theorem is_pushed(xs: List<Is>): (t: Table<Is>) → (n: ℕ) → is_or_other(push_is(t, xs).get(n)) = is_in(t, xs, n) {
@@ -110,22 +110,22 @@ namespace Native::Owning::Outline {
             [] => λ t n => match below_or_ge(n, t.size) {
                 Inl(low) => is_low(t, [], n, low),
                 Inr(high) =>
-                    Eq::trans(Places::mapped(is_or_other, Table::get_above(t, n, high)), Places::side_false(leb(Succ(n), t.size), _, _, leb_false(_, _, just_above(t.size, n, high)))),
+                    Eq::trans(cong_fn(is_or_other, Table::get_above(t, n, high)), Places::side_false(leb(Succ(n), t.size), _, _, leb_false(_, _, just_above(t.size, n, high)))),
             },
             [x, ..xs] with (ih) => λ t n => {
                 have later := ih(t.push(x), n);
                 match seat(t.size, n) {
                     before(low) =>
-                        Eq::trans(later, Eq::trans(is_low(t.push(x), xs, n, up_low(low)), Eq::trans(Places::mapped(is_or_other, Table::get_older(t, x, n, low)), is_low(t, [x, ..xs], n, low)))),
+                        Eq::trans(later, Eq::trans(is_low(t.push(x), xs, n, up_low(low)), Eq::trans(cong_fn(is_or_other, Table::get_older(t, x, n, low)), is_low(t, [x, ..xs], n, low)))),
                     here(is_) => {
                         rw(is_) in later;
                         rw(is_);
-                        Eq::trans(later, Eq::trans(is_low(t.push(x), xs, t.size, same_low(t.size)), Eq::trans(Places::mapped(is_or_other, Table::get_newest(t, x)), Places::mapped(is_in(t, [x, ..xs]), at_first(t.size).symm).trans(is_behind(t, [x, ..xs], 0)))))
+                        Eq::trans(later, Eq::trans(is_low(t.push(x), xs, t.size, same_low(t.size)), Eq::trans(cong_fn(is_or_other, Table::get_newest(t, x)), cong_fn(is_in(t, [x, ..xs]), at_first(t.size).symm).trans(is_behind(t, [x, ..xs], 0)))))
                     },
                     behind(i, is_) => {
                         rw(is_) in later;
                         rw(is_);
-                        Eq::trans(later, Eq::trans(Places::mapped(is_in(t.push(x), xs), one_behind(t.size, i)), Eq::trans(is_behind(t.push(x), xs, i), is_behind(t, [x, ..xs], Succ(i)))))
+                        Eq::trans(later, Eq::trans(cong_fn(is_in(t.push(x), xs), one_behind(t.size, i)), Eq::trans(is_behind(t.push(x), xs, i), is_behind(t, [x, ..xs], Succ(i)))))
                     },
                 }
             },

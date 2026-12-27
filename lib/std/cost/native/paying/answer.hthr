@@ -244,9 +244,9 @@ namespace Native {
     {
         match how {
             takes(T, us, put, _, ps, _, _) with (rest) => λ f g most same P right K then x small =>
-                rest(x)(f(x), λ v r => g(joined(us, ps)(put(x), v), r), most(x), mapped(λ h => h(x), same), λ v r => P(joined(us, ps)(put(x), v), r), right(x, small), λ v => K(joined(us, ps)(put(x), v)), λ v => then(joined(us, ps)(put(x), v))),
+                rest(x)(f(x), λ v r => g(joined(us, ps)(put(x), v), r), most(x), cong_fn(λ h => h(x), same), λ v r => P(joined(us, ps)(put(x), v), r), right(x, small), λ v => K(joined(us, ps)(put(x), v)), λ v => then(joined(us, ps)(put(x), v))),
             knows(T, _, _, _, _) with (rest) =>
-                λ f g most same P right K then x => rest(x)(f(x), g, most(x), mapped(λ h => h(x), same), P, right(x), K, then),
+                λ f g most same P right K then x => rest(x)(f(x), g, most(x), cong_fn(λ h => h(x), same), P, right(x), K, then),
             gives(_, _, out) => λ f g most same P right K then => then((), out(f), most, right, same),
         }
     }

@@ -138,7 +138,7 @@ namespace Native::Owning::Outline {
     theorem each_many(us: List<Ty>): (xs: List<Is>) → one_each(us, xs).len() = us.len() {
         match us {
             [] => λ _ => Refl(),
-            [_, .._] with (ih) => λ xs => Places::mapped(λ (n: ℕ) => Succ(n), ih(Places::Short::tail(xs))),
+            [_, .._] with (ih) => λ xs => cong_fn(λ (n: ℕ) => Succ(n), ih(Places::Short::tail(xs))),
         }
     }
 
@@ -183,7 +183,7 @@ namespace Native::Owning::Outline {
         have size: Table::push_all(us)(ts).size = ts.size + us.len() := scope_size(us)(ts);
         let from_entered: More(entered(held(e), ts.size, us, vs), g) := λ n w h => is_(n).trans(h);
         Shown::mk(
-            Eq::trans(pushed_size(xs)(a.is_), Eq::trans(Places::mapped(λ (n: ℕ) => n + xs.len(), sh.as_many), Eq::trans(Places::mapped(λ (n: ℕ) => ts.size + n, each_many(us)(m.is_)), size))),
+            Eq::trans(pushed_size(xs)(a.is_), Eq::trans(cong_fn(λ (n: ℕ) => n + xs.len(), sh.as_many), Eq::trans(cong_fn(λ (n: ℕ) => ts.size + n, each_many(us)(m.is_)), size))),
             λ n high => {
                 let up := far_up(ts.size, us.len(), n, eq_subst_l(λ (m: ℕ) => m <= n, size, high));
                 is_(n).trans(Places::side_false(leb(Succ(n), ts.size), _, _, leb_false(_, _, just_above(ts.size, n, up.fst))).trans(none_there(us)(vs, n - ts.size, up.snd)))
@@ -208,7 +208,7 @@ namespace Native::Owning::Outline {
                         have here: value_nth(us)(vs)(i) = Some(v) :=
                             Eq::trans(entered_at(held(e), ts.size, us, vs, i), in_);
                         have at_: is_in(a.is_, xs, n) = Places::at_or(m.is_, Is::other)(i) :=
-                            Eq::trans(Places::mapped(is_in(a.is_, xs), Eq::trans(n_, Places::mapped(λ (k: ℕ) => k + i, sh.as_many))), is_behind(a.is_, xs, i).trans(each_is(us)(m.is_, i, value_low(us)(vs, i, v, here))));
+                            Eq::trans(cong_fn(is_in(a.is_, xs), Eq::trans(n_, cong_fn(λ (k: ℕ) => k + i, sh.as_many))), is_behind(a.is_, xs, i).trans(each_is(us)(m.is_, i, value_low(us)(vs, i, v, here))));
                         rw(at_);
                         Places::along(λ (k: ℕ) => Right(Places::at_or(m.is_, Is::other)(i), v, g, t.regs(k)), n_, more_right(from_entered, _, v, _, E.values(i, v, here)))
                     },
@@ -403,13 +403,13 @@ namespace Native::Owning::Outline {
         match xs {
             [] => λ h => h,
             [x, ..xs] with (ih) => {
-                let on: (b: Bool) → same(x, n) = b → (b || Places::has(xs, n)) = true → Places::has(Places::on_side(leb(Succ(x), size), [x, ..below(size, xs)], below(size, xs)), n) := λ b => match b {
+                let on: (b: Bool) → same(x, n) = b → (b || Places::has(xs, n)) = true → Places::has(Bool::select(leb(Succ(x), size), [x, ..below(size, xs)], below(size, xs)), n) := λ b => match b {
                     true => λ e _ => {
                         rw(Places::side_true(leb(Succ(x), size), [x, ..below(size, xs)], below(size, xs), leb_true(_, _, Places::along(λ (n: ℕ) => n < size, same_sound(x, n, e), low))));
-                        Places::mapped(λ (b: Bool) => b || Places::has(below(size, xs), n), e)
+                        cong_fn(λ (b: Bool) => b || Places::has(below(size, xs), n), e)
                     },
                     false => λ _ h => {
-                        let on: (c: Bool) → Places::has(Places::on_side(c, [x, ..below(size, xs)], below(size, xs)), n) := λ c => match c {
+                        let on: (c: Bool) → Places::has(Bool::select(c, [x, ..below(size, xs)], below(size, xs)), n) := λ c => match c {
                             true => or_right(same(x, n), _, ih(h)),
                             false => ih(h),
                         };
@@ -425,7 +425,7 @@ namespace Native::Owning::Outline {
         { a: At }, { size: ℕ }, { g: Values }, { s: Places::State },
         sh: Shown(a, size, g, s),
         us: List<Ty>, xs: List<ℕ>, quiet: Bool, n: ℕ,
-        h: Places::has(sent_new(a.now, us)(size, xs) ++ Places::on_side(quiet, newest_in(a.now), []), n),
+        h: Places::has(sent_new(a.now, us)(size, xs) ++ Bool::select(quiet, newest_in(a.now), []), n),
     ): Places::has(sent(a, us, size, xs), n) {
         match in_both(_, _, n, h) {
             Inl(h) => has_first(_, _, n, h),
@@ -449,7 +449,7 @@ namespace Native::Owning::Outline {
             let size := ts.size;
             let xs := numbers(us)(start_);
             let now :=
-                sent_new(a.now, us)(size, xs) ++ Places::on_side(is_quiet(_, _, body), newest_in(a.now), []);
+                sent_new(a.now, us)(size, xs) ++ Bool::select(is_quiet(_, _, body), newest_in(a.now), []);
             let ls1 := [Label::round(size, us, now), ..ls];
             let U := said(_, _, _, _, d);
             let A := and_then(_, _, _, _, U.code);

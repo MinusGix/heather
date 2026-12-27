@@ -85,7 +85,7 @@ namespace Places::Short {
     }
 
     // `None` if `ok`.
-    fn or_why(ok: Bool, w: Why) → Option<Why> { on_side(ok, None, Some(w)) }
+    fn or_why(ok: Bool, w: Why) → Option<Why> { Bool::select(ok, None, Some(w)) }
 
     fn first_why(why: ℕ → Option<Why>, rs: List<ℕ>) → Option<Why> {
         match rs {
@@ -97,7 +97,7 @@ namespace Places::Short {
     // Not there, or not good any more.
     fn is_stale(k: ℕ, p: Known, r: ℕ) → Option<Why> {
         match reg_row(k, p, r) {
-            gone(_) => Some(on_side(same(now(p)(r), 0), Why::stale(r), Why::ended(r))),
+            gone(_) => Some(Bool::select(same(now(p)(r), 0), Why::stale(r), Why::ended(r))),
             here(use_, _, _, _, _) => or_why(use_, Why::stale(r)),
         }
     }
@@ -256,7 +256,7 @@ namespace Places::Short {
         match back {
             [] => λ _ => [],
             [b, .._] with (ih) =>
-                λ d => on_side(gives(g, b.snd), [(d, now(g.finish)(b.snd)), ..ih(Succ(d))], ih(d)),
+                λ d => Bool::select(gives(g, b.snd), [(d, now(g.finish)(b.snd)), ..ih(Succ(d))], ih(d)),
         }
     }
 
@@ -264,7 +264,7 @@ namespace Places::Short {
         match back {
             [] => λ _ => xs,
             [b, .._] with (ih) =>
-                λ d => on_side(gives(g, b.snd), set_at(d, b.fst)(ih(Succ(d))), set_at(0, b.fst)(ih(d))),
+                λ d => Bool::select(gives(g, b.snd), set_at(d, b.fst)(ih(Succ(d))), set_at(0, b.fst)(ih(d))),
         }
     }
 
@@ -389,7 +389,7 @@ namespace Places::Short {
             [x, .._] with (ih) => λ ys r => match ys {
                 [] => [],
                 [y, ..ys] =>
-                    on_side(differs(k, old, a, b, wants(r), x, y), [(up(k, x), up(k, y)), ..ih(ys, Succ(r))], ih(ys, Succ(r))),
+                    Bool::select(differs(k, old, a, b, wants(r), x, y), [(up(k, x), up(k, y)), ..ih(ys, Succ(r))], ih(ys, Succ(r))),
             },
         }
     }
@@ -408,8 +408,8 @@ namespace Places::Short {
                 [] => [],
                 [y, ..ys] => {
                     let new := differs(k, old, a, b, wants(r), x, y);
-                    let z := on_side(new, next, x);
-                    [on_side(stands_for(k, J, x, y, z), z, 0), ..ih(ys, Succ(r), on_side(new, Succ(next), next))]
+                    let z := Bool::select(new, next, x);
+                    [Bool::select(stands_for(k, J, x, y, z), z, 0), ..ih(ys, Succ(r), Bool::select(new, Succ(next), next))]
                 },
             },
         }
@@ -419,7 +419,7 @@ namespace Places::Short {
     fn live_names(k, n: ℕ, xs: List<ℕ>) → List<ℕ> {
         match xs {
             [] => [],
-            [x, .._] with (ih) => on_side(same(x, 0) || leb(n, up(k, x)), ih, [up(k, x), ..ih]),
+            [x, .._] with (ih) => Bool::select(same(x, 0) || leb(n, up(k, x)), ih, [up(k, x), ..ih]),
         }
     }
 
@@ -437,7 +437,7 @@ namespace Places::Short {
             [] => λ _ => [],
             [b, .._] with (ih) => λ xs => match xs {
                 [] => [],
-                [x, ..xs] => [on_side(b, x, 0), ..ih(xs)],
+                [x, ..xs] => [Bool::select(b, x, 0), ..ih(xs)],
             },
         }
     }
@@ -547,7 +547,7 @@ namespace Places::Short {
                 None => Found::ok(None, xs),
                 Some(u) => {
                     let v := join(k, wants, t, h, u);
-                    on_side(holds_again(k, t, h, v), Found::ok(None, xs), ih(v))
+                    Bool::select(holds_again(k, t, h, v), Found::ok(None, xs), ih(v))
                 },
             }),
         }
@@ -621,7 +621,7 @@ namespace Places::Short {
     // ## Variables of its own
 
     // They are the owners behind those that it is lent. So every number from there on moves up.
-    fn moved_up(n, own, i: ℕ) → ℕ { on_side(leb(Succ(i), n), i, i + own) }
+    fn moved_up(n, own, i: ℕ) → ℕ { Bool::select(leb(Succ(i), n), i, i + own) }
 
     fn moved_near(n, own: ℕ, e: Near) → Near { Near::mk(moved_up(n, own, e.who), e.says) }
 
@@ -633,7 +633,7 @@ namespace Places::Short {
     }
 
     fn row_opened(n, own: ℕ, t: Rows, i: ℕ) → Row {
-        on_side(leb(Succ(i), n), moved_row(n, own, row_at(t, i)), on_side(leb(Succ(i), n + own), owner_row(i), moved_row(n, own, row_at(t, i - own))))
+        Bool::select(leb(Succ(i), n), moved_row(n, own, row_at(t, i)), Bool::select(leb(Succ(i), n + own), owner_row(i), moved_row(n, own, row_at(t, i - own))))
     }
 
     fn all_rows(f: ℕ → Row, m: ℕ) → Rows {
@@ -701,7 +701,7 @@ namespace Places::Short {
         and_if(r, λ n xs => match n {
             None => Found::ok(None, xs),
             Some(t) =>
-                unless(left_behind(g, own, t), on_side(keeps_word(g, own, t), Found::ok(Some(t), xs), Found::refused(Why::promise))),
+                unless(left_behind(g, own, t), Bool::select(keeps_word(g, own, t), Found::ok(Some(t), xs), Found::refused(Why::promise))),
         })
     }
 

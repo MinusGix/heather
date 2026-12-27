@@ -92,7 +92,7 @@ namespace Native::Owning::InHeap {
         have two: newest(now.things, k) = Some(u) :=
             newest_number(e, now, u, x, is, k, kind, newest_one(ts, now, now.ours, u)(all, ours_before(on, u, mine)));
         have same_: s.u = u := Option::some_inj(_, _, one.symm.trans(two));
-        impossible_tf(mine.symm.trans(mapped(Places::has(after.ours), same_).symm.trans(g.fst)))
+        impossible_tf(mine.symm.trans(cong_fn(Places::has(after.ours), same_).symm.trans(g.fst)))
     }
 
     // # Any code
@@ -209,15 +209,15 @@ namespace Native::Owning::InHeap {
                     None => λ plan => false_elim(calls.quiet(f, plan, args, n, inner, asks.proof.fst)),
                     Some(takes) => λ plan => {
                         have all: all_newest(ts, now1, now1.ours) :=
-                            ok_.snd(mapped(λ (o: Option<List<Bool>>) => o.is_some(), plan)).fst;
+                            ok_.snd(cong_fn(λ (o: Option<List<Bool>>) => o.is_some(), plan)).fst;
                         match lent: is_kind(k, things_of(f.params)) {
                             false =>
-                                call_goes(H, G, mine, D, k, a, calls.since, outs, ts, f, xs, to)(ls, now, d, is, e, ours_newest(e, now1, right, all, k, a, mapped(λ (b: Bool) => on_side(b, inner(k), outside(e)(k)), lent).symm.trans(is_w)), r, go),
+                                call_goes(H, G, mine, D, k, a, calls.since, outs, ts, f, xs, to)(ls, now, d, is, e, ours_newest(e, now1, right, all, k, a, cong_fn(λ (b: Bool) => Bool::select(b, inner(k), outside(e)(k)), lent).symm.trans(is_w)), r, go),
                             true => {
                                 let c :=
                                     called(H, ls, mine, f, number_in(f.params, xs), Outline::routes(outs, f.ways)(to), now1, G(f.name), d, ok_.fst);
                                 let back :=
-                                    calls.asked(f, takes, plan, args, n, inner, asks.proof.fst, mapped(λ (b: Bool) => on_side(b, inner(k), outside(e)(k)), lent).symm.trans(is_w), go.witness, go.proof.fst);
+                                    calls.asked(f, takes, plan, args, n, inner, asks.proof.fst, cong_fn(λ (b: Bool) => Bool::select(b, inner(k), outside(e)(k)), lent).symm.trans(is_w), go.witness, go.proof.fst);
                                 carry(λ (r: Left(outs)) => On_since(k, a, ls, e.vals, returned(outs)(r)), _, _, go.proof.snd, call_since(D, f, xs, to, e, go.witness, back, λ j low v y there in_ => λ kind => false_elim(none_left(k, e, now1, c.after, all, f.params, _, _, args, numbers_there(e, f.params)(xs), c.on, lent, v, y, there, c.keeps(j, low, v, in_), kind))))
                             },
                         }
@@ -248,12 +248,12 @@ namespace Native::Owning::InHeap {
             [] => λ _ _ _ h => h,
             [z, ..zs] with (ih) => λ takes now vals h => {
                 let lent := is_block(z.ty) && ! Places::at_or(takes, false)(0);
-                let next := on_side(lent, come_lent(z.ty, vals.size, now), come_one(z.ty, vals.size, now));
+                let next := Bool::select(lent, come_lent(z.ty, vals.size, now), come_one(z.ty, vals.size, now));
                 have one: Things_right(next, vals.push(z)) := match b: lent {
                     true =>
-                        carry(λ (b: Bool) => Things_right(on_side(b, come_lent(z.ty, vals.size, now), come_one(z.ty, vals.size, now)), vals.push(z)), _, _, b.symm, things_same(now, come_lent(z.ty, vals.size, now), vals, z, Refl(), λ k => no_thing_in(z, k)(block_no_thing(z.ty)(and_both(is_block(z.ty), _, b).fst)), h)),
+                        carry(λ (b: Bool) => Things_right(Bool::select(b, come_lent(z.ty, vals.size, now), come_one(z.ty, vals.size, now)), vals.push(z)), _, _, b.symm, things_same(now, come_lent(z.ty, vals.size, now), vals, z, Refl(), λ k => no_thing_in(z, k)(block_no_thing(z.ty)(and_both(is_block(z.ty), _, b).fst)), h)),
                     false =>
-                        carry(λ (b: Bool) => Things_right(on_side(b, come_lent(z.ty, vals.size, now), come_one(z.ty, vals.size, now)), vals.push(z)), _, _, b.symm, one_comes(now, vals, z, h)),
+                        carry(λ (b: Bool) => Things_right(Bool::select(b, come_lent(z.ty, vals.size, now), come_one(z.ty, vals.size, now)), vals.push(z)), _, _, b.symm, one_comes(now, vals, z, h)),
                 };
                 carry(λ (n: ℕ) => Things_right(come_in(types(zs))(Places::Short::tail(takes), n, next), Table::push_all(zs)(vals.push(z))), _, _, next_is(vals.size), ih(Places::Short::tail(takes), next, vals.push(z), one))
             },
@@ -310,7 +310,7 @@ namespace Native::Owning::InHeap {
         match k {
             none => λ _ => Refl(),
             same_value(z, _, _, _, _, _) with (ih) =>
-                λ no => mapped(λ (xs: List<Value>) => [z, ..xs], ih(both_false(_, _, no).snd)),
+                λ no => cong_fn(λ (xs: List<Value>) => [z, ..xs], ih(both_false(_, _, no).snd)),
             block(_, _, _, _, _, _, _, _, _, _, _) => λ no => impossible_tf(no.symm),
             no_places(_, _, _, _, _, _) => λ no => impossible_tf(no.symm),
         }

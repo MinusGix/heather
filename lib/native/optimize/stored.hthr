@@ -60,7 +60,7 @@ namespace Native::Optimize::Stored {
 
     // The first word, if the test is known to be true.
     fn choose_first(w: Width) → Equation {
-        Equation::plain([], choice(w), Op::select(w), chosen(w), 1, one(choice(w), Ty::bit, first(Ty::bit, _)), one(choice(w), Ty::word(w), second(_, Ty::word(w), _)), λ v h _ => ((), mapped(λ (b: Bool) => (b.select(v.snd.fst, v.snd.snd.fst), ()), h.fst.symm)))
+        Equation::plain([], choice(w), Op::select(w), chosen(w), 1, one(choice(w), Ty::bit, first(Ty::bit, _)), one(choice(w), Ty::word(w), second(_, Ty::word(w), _)), λ v h _ => ((), cong_fn(λ (b: Bool) => (b.select(v.snd.fst, v.snd.snd.fst), ()), h.fst.symm)))
     }
 
     theorem is_false(b: Bool, h: ! b = true): b = false {
@@ -71,7 +71,7 @@ namespace Native::Optimize::Stored {
     }
 
     fn choose_second(w: Width) → Equation {
-        Equation::plain([], choice(w), Op::select(w), chosen(w), 1, only(choice(w), Op::invert, one(choice(w), Ty::bit, first(Ty::bit, _))), one(choice(w), Ty::word(w), third(_, _, Ty::word(w), _)), λ v h _ => ((), mapped(λ (b: Bool) => (b.select(v.snd.fst, v.snd.snd.fst), ()), is_false(v.fst, h.fst).symm)))
+        Equation::plain([], choice(w), Op::select(w), chosen(w), 1, only(choice(w), Op::invert, one(choice(w), Ty::bit, first(Ty::bit, _))), one(choice(w), Ty::word(w), third(_, _, Ty::word(w), _)), λ v h _ => ((), cong_fn(λ (b: Bool) => (b.select(v.snd.fst, v.snd.snd.fst), ()), is_false(v.fst, h.fst).symm)))
     }
 
     // ## Reading after a store
@@ -90,10 +90,10 @@ namespace Native::Optimize::Stored {
         let go: (b: Bool) → same(i, k) = b → word_at(xs.replace(i, v), k) = b.select(v, word_at(xs, k)) := λ b => match b {
             true => λ q => {
                 let e := same_sound(i, k, q);
-                J(λ (k: ℕ, _: i = k) => k < xs.len() → word_at(xs.replace(i, v), k) = v, λ h => mapped(or_zero::<n>, written(xs, i, v, h)), e)(h)
+                J(λ (k: ℕ, _: i = k) => k < xs.len() → word_at(xs.replace(i, v), k) = v, λ h => cong_fn(or_zero::<n>, written(xs, i, v, h)), e)(h)
             },
             false =>
-                λ q => mapped(or_zero::<n>, unchanged(xs, i, k, v, λ (e: k = i) => ne_of_same(i, k, q, e.symm))),
+                λ q => cong_fn(or_zero::<n>, unchanged(xs, i, k, v, λ (e: k = i) => ne_of_same(i, k, q, e.symm))),
         };
         go(_, Refl())
     }
@@ -120,7 +120,7 @@ namespace Native::Optimize::Stored {
         Equation::plain([], places(w), Op::load(w), old(w), 0, Terms::none, new(w), λ v _ a => {
             have inside: v.snd.snd.snd.fst.toNat() < v.fst.len() :=
                 along(λ (n: ℕ) => v.snd.snd.snd.fst.toNat() < n, length_replace(v.fst, _, _), a.fst.snd);
-            ((((((), ()), (((), inside), ())), ()), ()), mapped(λ (x: Val(Ty::word(w))) => (x, ()), read_replaced(v.fst, _, _, _, inside).symm))
+            ((((((), ()), (((), inside), ())), ()), ()), cong_fn(λ (x: Val(Ty::word(w))) => (x, ()), read_replaced(v.fst, _, _, _, inside).symm))
         })
     }
 
@@ -129,7 +129,7 @@ namespace Native::Optimize::Stored {
         let vars: List<Ty> := [Ty::buffer(w), Ty::word(Width::w64), Ty::word(w)];
         Equation::plain([], vars, Op::size(w), only(vars, Op::store(w), three(vars, Ty::buffer(w), Ty::word(Width::w64), Ty::word(w), first(Ty::buffer(w), _), second(_, Ty::word(Width::w64), _), third(_, _, Ty::word(w), _))), 0, Terms::none, only(vars, Op::size(w), one(vars, Ty::buffer(w), first(Ty::buffer(w), _))), λ v _ a => {
             let same_size := length_replace(v.fst, v.snd.fst.toNat(), v.snd.snd.fst);
-            ((((), along(λ (n: ℕ) => n < pow(2, 64), same_size, a.fst.snd)), ()), mapped(λ (n: ℕ) => (BitVec::ofNat(n, n := 64), ()), same_size.symm))
+            ((((), along(λ (n: ℕ) => n < pow(2, 64), same_size, a.fst.snd)), ()), cong_fn(λ (n: ℕ) => (BitVec::ofNat(n, n := 64), ()), same_size.symm))
         })
     }
 

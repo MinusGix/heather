@@ -136,13 +136,13 @@ namespace Native::Optimize {
     theorem none_waiting_size(n: ℕ): none_waiting(n).size = n {
         match n {
             0 => Refl(),
-            k + 1 with (ih) => mapped(λ (m: ℕ) => m + 1, ih).trans(one_more(k)),
+            k + 1 with (ih) => cong_fn(λ (m: ℕ) => m + 1, ih).trans(one_more(k)),
         }
     }
 
     theorem none_waiting_at(n, k: ℕ): flag_in(none_waiting(n), k) = false {
         match n {
-            0 => mapped(flag_of, Table::get_above(none_waiting(0), k, nonneg(k))),
+            0 => cong_fn(flag_of, Table::get_above(none_waiting(0), k, nonneg(k))),
             n + 1 with (ih) => {
                 let t := none_waiting(n);
                 match lt_or_ge(k, t.size + 1) {
@@ -150,7 +150,7 @@ namespace Native::Optimize {
                         before(low) => flag_older(t, false, k, low).trans(ih),
                         last(e) => flag_newest(t, false, k, e),
                     },
-                    Inr(high) => mapped(flag_of, Table::get_above(t.push(false), k, high)),
+                    Inr(high) => cong_fn(flag_of, Table::get_above(t.push(false), k, high)),
                 }
             },
         }
@@ -159,7 +159,7 @@ namespace Native::Optimize {
     fn first_state(n: ℕ) → State { State::mk(count_up(n), none_waiting(n), []) }
 
     theorem first_held(D: Does, us: Scope, d: Env(us)): Held(D, first_state(us.size), d.vals, d.vals) {
-        Held::mk(Eq::trans(count_size(us.size), env_size(d)), Eq::trans(none_waiting_size(us.size), env_size(d)), (), λ n w q => carry(λ (f: Bool) => Somewhere(f, number_in(count_up(us.size), n), [], d.vals, n, w), false, _, none_waiting_at(us.size, n), mapped(d.vals.get(), count_at(us.size, n, carry(λ (k: ℕ) => n < k, _, _, env_size(d), Table::get_below(d.vals, n, w, q)))).trans(q)))
+        Held::mk(Eq::trans(count_size(us.size), env_size(d)), Eq::trans(none_waiting_size(us.size), env_size(d)), (), λ n w q => carry(λ (f: Bool) => Somewhere(f, number_in(count_up(us.size), n), [], d.vals, n, w), false, _, none_waiting_at(us.size, n), cong_fn(d.vals.get(), count_at(us.size, n, carry(λ (k: ℕ) => n < k, _, _, env_size(d), Table::get_below(d.vals, n, w, q)))).trans(q)))
     }
 
     // ## Jumps and calls

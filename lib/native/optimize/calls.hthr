@@ -33,7 +33,7 @@ namespace Native::Optimize {
             Some(p) => match q {
                 None => None,
                 Some(q) =>
-                    Some(mapped(λ (b: List<Ty>) => Routine::mk(name, b, u), p).trans(mapped(λ (w: Ways) => Routine::mk(name, b, w), q))),
+                    Some(cong_fn(λ (b: List<Ty>) => Routine::mk(name, b, u), p).trans(cong_fn(λ (w: Ways) => Routine::mk(name, b, w), q))),
             },
         }
     }
@@ -45,7 +45,7 @@ namespace Native::Optimize {
                     let by_name: (z: Bool) → same(n, m) = z → Option<Routine::mk(n, a, u) = Routine::mk(m, b, w)> := λ z => match z {
                         false => λ _ => None,
                         true =>
-                            λ yes => as_routine(n, a, b, u, w, same_all(same_ty, a)(b), same_all(same_all(same_ty), u)(w)).map(λ (r: Routine::mk(n, a, u) = Routine::mk(n, b, w)) => r.trans(mapped(λ (n: ℕ) => Routine::mk(n, b, w), same_sound(n, m, yes)))),
+                            λ yes => as_routine(n, a, b, u, w, same_all(same_ty, a)(b), same_all(same_all(same_ty), u)(w)).map(λ (r: Routine::mk(n, a, u) = Routine::mk(n, b, w)) => r.trans(cong_fn(λ (n: ℕ) => Routine::mk(n, b, w), same_sound(n, m, yes)))),
                     };
                     by_name(same(n, m), Refl())
                 },

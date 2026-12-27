@@ -18,7 +18,7 @@ namespace Native::Owning::InHeap {
     fn Since(k: Lent, a: Value) → Value → Sort { λ x => x.ty = Ty::thing(k) → Earlier(a, x) }
 
     theorem since_other(k: Lent, a, x: Value, no: is_thing(x.ty) = false): Since(k, a)(x) {
-        λ is => impossible_tf(mapped(is_thing, is).symm.trans(no))
+        λ is => impossible_tf(cong_fn(is_thing, is).symm.trans(no))
     }
 
     fn All_since(k: Lent, a: Value, xs: List<Value>) → Sort {
@@ -222,7 +222,7 @@ namespace Native::Owning::InHeap {
     ): Since(k, a)(Value::mk(Ty::thing(l), y)) {
         λ is => {
             let e := h(is);
-            ⟨e.witness ++ more.witness, append_assoc(asked_of(a), e.witness, more.witness).symm.trans(mapped(λ (xs: List<Linux::Request>) => xs ++ more.witness, e.proof).trans(more.proof))⟩
+            ⟨e.witness ++ more.witness, append_assoc(asked_of(a), e.witness, more.witness).symm.trans(cong_fn(λ (xs: List<Linux::Request>) => xs ++ more.witness, e.proof).trans(more.proof))⟩
         }
     }
 
@@ -366,7 +366,7 @@ namespace Native::Owning::InHeap {
     ): (xs: List<BitVec(Native::bits(item))>) → Since(k, a)(Value::mk(the_memory, s.with_run(item, start)(xs))) {
         λ xs is => {
             have e := held(is);
-            ⟨e.witness, e.proof.trans(mapped(λ (t: std::world::thing::Thing) => t.asked, Space::with_run_linux(s, item, start, xs).symm))⟩
+            ⟨e.witness, e.proof.trans(cong_fn(λ (t: std::world::thing::Thing) => t.asked, Space::with_run_linux(s, item, start, xs).symm))⟩
         }
     }
 

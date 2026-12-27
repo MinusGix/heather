@@ -25,8 +25,8 @@ namespace Native::Owning {
     {
         have there_ := written_there(o, p, h.snd.witness, as_thing(c)(v), h.snd.proof.fst);
         match reads {
-            true => Places::mapped(λ (t: Option<Thing>) => read_cell(true, c, or_gap(t)), there_),
-            false => Places::mapped(λ (t: Option<Thing>) => read_cell(false, c, or_gap(t)), there_),
+            true => cong_fn(λ (t: Option<Thing>) => read_cell(true, c, or_gap(t)), there_),
+            false => cong_fn(λ (t: Option<Thing>) => read_cell(false, c, or_gap(t)), there_),
         }
     }
 
@@ -54,8 +54,8 @@ namespace Native::Owning {
     {
         have there_ := write_aside(o, p, q, as_thing(c)(v), aside);
         match reads {
-            true => Places::mapped(λ (t: Option<Thing>) => read_cell(true, d, or_gap(t)), there_),
-            false => Places::mapped(λ (t: Option<Thing>) => read_cell(false, d, or_gap(t)), there_),
+            true => cong_fn(λ (t: Option<Thing>) => read_cell(true, d, or_gap(t)), there_),
+            false => cong_fn(λ (t: Option<Thing>) => read_cell(false, d, or_gap(t)), there_),
         }
     }
 }

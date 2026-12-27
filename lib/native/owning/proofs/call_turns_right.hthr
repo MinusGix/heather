@@ -278,7 +278,7 @@ namespace Places::Short {
                 match yes: every(count(c), λ j => lent_not_in(f, c, j, i)) {
                     true => { rw(lent_owners, is_home, -same_); ih_ },
                     false => {
-                        have os: on_side(! false, [i, ..lent_owners(k, t, c, i)], lent_owners(k, t, c, i)) = [i, ..lent_owners(k, t, c, i)] :=
+                        have os: Bool::select(! false, [i, ..lent_owners(k, t, c, i)], lent_owners(k, t, c, i)) = [i, ..lent_owners(k, t, c, i)] :=
                             Refl();
                         rw(lent_owners, is_home, -same_, os, used_names, name, leb_true(_, _, low), ih_);
                         Refl()

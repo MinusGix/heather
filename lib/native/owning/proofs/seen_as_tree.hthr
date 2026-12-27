@@ -62,7 +62,7 @@ namespace Native::Owning {
     ): tree_of(o)(c) = cell_of(t) {
         match c {
             [] => false_elim(some(Refl())),
-            [_, .._] => Places::mapped(cell_if, h),
+            [_, .._] => cong_fn(cell_if, h),
         }
     }
 
@@ -72,7 +72,7 @@ namespace Native::Owning {
         match t {
             beside(_, _) with (_, ih) => λ i y => match i {
                 0 => Refl(),
-                i + 1 => Places::mapped(λ (n: ℕ) => Succ(n), ih(i, y)),
+                i + 1 => cong_fn(λ (n: ℕ) => Succ(n), ih(i, y)),
             },
             _ => λ _ _ => Refl(),
         }
@@ -80,7 +80,7 @@ namespace Native::Owning {
 
     theorem change_same(t: Thing, i: ℕ, y: Thing): cell_of(change(t, i, y)) = cell_of(t) {
         match t {
-            node(cells) => Places::mapped(block_of, count_same(cells)(i, y)),
+            node(cells) => cong_fn(block_of, count_same(cells)(i, y)),
             _ => Refl(),
         }
     }
@@ -110,7 +110,7 @@ namespace Native::Owning {
             [i, ..rest] with (ih) => λ _ => match rest {
                 [] => h(i),
                 [_, .._] =>
-                    Places::mapped(λ (o: Option<Thing>) => o.bind(λ t => go(t, i)), ih(λ e => Places::along(Goes_on, e, ()))),
+                    cong_fn(λ (o: Option<Thing>) => o.bind(λ t => go(t, i)), ih(λ e => Places::along(Goes_on, e, ()))),
             },
         }
     }
@@ -166,12 +166,12 @@ namespace Native::Owning {
             },
             [i, ..up] => {
                 let d := [i, ..up];
-                let on: (b: Bool) → Places::Compared(d, c, b) → cell_if(find(d)(put(c)(v, o))) = Places::on_side(b, cell_of(v), cell_if(find(d)(o))) := λ _ h => match h {
-                    equal(e) => { rw(e); Places::mapped(cell_if, read_same(c)(v, o, x, at_)) },
+                let on: (b: Bool) → Places::Compared(d, c, b) → cell_if(find(d)(put(c)(v, o))) = Bool::select(b, cell_of(v), cell_if(find(d)(o))) := λ _ h => match h {
+                    equal(e) => { rw(e); cong_fn(cell_if, read_same(c)(v, o, x, at_)) },
                     different(no) => match Places::strip_right(c, d) {
                         within(rest, is_) => {
                             let some :=
-                                λ (n: rest = []) => no(Places::mapped(λ (r: Places::Path) => r ++ c, n).symm.trans(is_));
+                                λ (n: rest = []) => no(cong_fn(λ (r: Places::Path) => r ++ c, n).symm.trans(is_));
                             rw(-is_);
                             rw(find_further(rest, c, _, _, read_same(c)(v, o, x, at_)));
                             rw(find_further(rest, c, _, _, at_));
@@ -181,9 +181,9 @@ namespace Native::Owning {
                         },
                         outside(out) => match Places::strip_right(d, c) {
                             within(rest, is_) =>
-                                above_same(c)(v, o, x, at_, rest, d, is_, λ n => no(Places::mapped(λ (r: Places::Path) => r ++ d, n).symm.trans(is_))),
+                                above_same(c)(v, o, x, at_, rest, d, is_, λ n => no(cong_fn(λ (r: Places::Path) => r ++ d, n).symm.trans(is_))),
                             outside(out2) =>
-                                Places::mapped(cell_if, read_apart(c, d)(v, o, Places::Apart::mk(out2, out))),
+                                cong_fn(cell_if, read_apart(c, d)(v, o, Places::Apart::mk(out2, out))),
                         },
                     },
                 };

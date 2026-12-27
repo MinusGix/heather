@@ -210,24 +210,24 @@ namespace Native::Owning::Whole {
             [] => Which::whole(Refl()),
             [i, ..c] with (ih) => {
                 let further: (d: Places::Path) → c = d → find([i, ..d])(lists()) = None → Which([i, ..c]) :=
-                    λ d e none_ => Which::gone(Places::mapped(λ (c: Places::Path) => find([i, ..c])(lists()), e).trans(none_));
+                    λ d e none_ => Which::gone(cong_fn(λ (c: Places::Path) => find([i, ..c])(lists()), e).trans(none_));
                 match ih {
                     whole(e) => match i {
-                        0 => Which::first(Places::mapped(λ (c: Places::Path) => [0, ..c], e)),
+                        0 => Which::first(cong_fn(λ (c: Places::Path) => [0, ..c], e)),
                         i + 1 => match i {
-                            0 => Which::second(Places::mapped(λ (c: Places::Path) => [1, ..c], e)),
+                            0 => Which::second(cong_fn(λ (c: Places::Path) => [1, ..c], e)),
                             i + 1 =>
-                                Which::gone(Places::mapped(λ (c: Places::Path) => find([Succ(Succ(i)), ..c])(lists()), e)),
+                                Which::gone(cong_fn(λ (c: Places::Path) => find([Succ(Succ(i)), ..c])(lists()), e)),
                         },
                     },
-                    gone(e) => Which::gone(Places::mapped(λ (m: Option<Thing>) => m.bind(λ t => go(t, i)), e)),
+                    gone(e) => Which::gone(cong_fn(λ (m: Option<Thing>) => m.bind(λ t => go(t, i)), e)),
                     first(e) => further([0], e, Refl()),
                     second(e) => match i {
-                        0 => Which::element(Places::mapped(λ (c: Places::Path) => [0, ..c], e)),
+                        0 => Which::element(cong_fn(λ (c: Places::Path) => [0, ..c], e)),
                         i + 1 => match i {
-                            0 => Which::rest(Places::mapped(λ (c: Places::Path) => [1, ..c], e)),
+                            0 => Which::rest(cong_fn(λ (c: Places::Path) => [1, ..c], e)),
                             i + 1 =>
-                                Which::gone(Places::mapped(λ (c: Places::Path) => find([Succ(Succ(i)), ..c])(lists()), e)),
+                                Which::gone(cong_fn(λ (c: Places::Path) => find([Succ(Succ(i)), ..c])(lists()), e)),
                         },
                     },
                     element(e) => further([0, 1], e, Refl()),
@@ -249,10 +249,10 @@ namespace Native::Owning::Whole {
         x: P([0]), y: P([1]), element: P([0, 1]), rest: P([1, 1]),
     ): (c: Places::Path) → Places::There(t(), c) → P(c) {
         λ c there_ => match which(c) {
-            whole(e) => false_elim(there_(Places::mapped(t(), e))),
+            whole(e) => false_elim(there_(cong_fn(t(), e))),
             gone(e) => false_elim(there_(match c {
                 [] => Refl(),
-                [_, .._] => Places::mapped(cell_if, e),
+                [_, .._] => cong_fn(cell_if, e),
             })),
             first(e) => Places::along(P, e, x),
             second(e) => Places::along(P, e, y),
@@ -262,7 +262,7 @@ namespace Native::Owning::Whole {
     }
 
     theorem there_as(v, w: Places::Cell, e: v = w, some: is_none(w) = false): v = Places::Cell::none → Empty {
-        λ no => impossible_ft(Eq::trans(some, Places::mapped(is_none, e).symm.trans(Places::mapped(is_none, no))))
+        λ no => impossible_ft(Eq::trans(some, cong_fn(is_none, e).symm.trans(cong_fn(is_none, no))))
     }
 
     // No cell holds a reference.
@@ -284,7 +284,7 @@ namespace Native::Owning::Whole {
                 on(_, e)
             },
             false =>
-                at_each(λ (c: Places::Path) => plain(t()(c)), Refl(), Refl(), Refl(), Refl())(c, λ no => impossible_ft(e.trans(Places::mapped(is_none, no)))),
+                at_each(λ (c: Places::Path) => plain(t()(c)), Refl(), Refl(), Refl(), Refl())(c, λ no => impossible_ft(e.trans(cong_fn(is_none, no)))),
         }
     }
 
@@ -307,7 +307,7 @@ namespace Native::Owning::Whole {
     }
 
     theorem plain_sits(v: Places::Cell, h: plain(v)): Places::Sits(v) {
-        λ _ _ _ e _ _ => impossible_ft(Places::mapped(plain, e).symm.trans(h))
+        λ _ _ _ e _ _ => impossible_ft(cong_fn(plain, e).symm.trans(h))
     }
 
     // The owners are blocks 0 and 1, and the node is block 2.
@@ -334,7 +334,7 @@ namespace Native::Owning::Whole {
                     },
                 },
             },
-            ⟨3, λ b le => Places::mapped(Bool::not, leb_true(3, b, le))⟩,
+            ⟨3, λ b le => cong_fn(Bool::not, leb_true(3, b, le))⟩,
         )
     }
 
@@ -369,7 +369,7 @@ namespace Native::Owning::Whole {
     fn number_of(a: Places::Adr) → ℕ { a.block + a.block + a.index }
 
     theorem differ(a, b: Places::Adr, no: same(number_of(a), number_of(b)) = false, e: a = b): Empty {
-        impossible_tf(same_self(number_of(b)).symm.trans(Eq::trans(Places::mapped(λ (x: Places::Adr) => same(number_of(x), number_of(b)), e), no)))
+        impossible_tf(same_self(number_of(b)).symm.trans(Eq::trans(cong_fn(λ (x: Places::Adr) => same(number_of(x), number_of(b)), e), no)))
     }
 
     // A place below another one: `up` of `Lies`, for each place.
@@ -401,8 +401,8 @@ namespace Native::Owning::Whole {
     {
         λ c n e => {
             let no: (d: Places::Path) → is_node(t()(d)) = false → t()(d) = Places::Cell::node(n) → P(d, n) :=
-                λ d leaf e => impossible_tf(Places::mapped(is_node, e).symm.trans(leaf));
-            at_each(λ (d: Places::Path) => t()(d) = Places::Cell::node(n) → P(d, n), no([0], Refl()), λ e => Places::along(P([1]), Places::mapped(last_in, e), y), no([0, 1], Refl()), no([1, 1], Refl()))(c, there_as(_, _, e, Refl()), e)
+                λ d leaf e => impossible_tf(cong_fn(is_node, e).symm.trans(leaf));
+            at_each(λ (d: Places::Path) => t()(d) = Places::Cell::node(n) → P(d, n), no([0], Refl()), λ e => Places::along(P([1]), cong_fn(last_in, e), y), no([0, 1], Refl()), no([1, 1], Refl()))(c, there_as(_, _, e, Refl()), e)
         }
     }
 
@@ -411,8 +411,8 @@ namespace Native::Owning::Whole {
         e: t()(c) = Places::Cell::num(n),
     ): memory().at(lies_at(c)) = Places::Word::num(n) {
         let word: (d: Places::Path) → memory().at(lies_at(d)) = number_in(t()(d)) → t()(d) = Places::Cell::num(n) → memory().at(lies_at(d)) = Places::Word::num(n) :=
-            λ d is_ e => is_.trans(Places::mapped(number_in, e));
-        at_each(λ (d: Places::Path) => t()(d) = Places::Cell::num(n) → memory().at(lies_at(d)) = Places::Word::num(n), word([0], Refl()), λ e => impossible_tf(Places::mapped(is_node, e)), word([0, 1], Refl()), word([1, 1], Refl()))(c, there_as(_, _, e, Refl()), e)
+            λ d is_ e => is_.trans(cong_fn(number_in, e));
+        at_each(λ (d: Places::Path) => t()(d) = Places::Cell::num(n) → memory().at(lies_at(d)) = Places::Word::num(n), word([0], Refl()), λ e => impossible_tf(cong_fn(is_node, e)), word([0, 1], Refl()), word([1, 1], Refl()))(c, there_as(_, _, e, Refl()), e)
     }
 
     fn Same_place(fixed: ℕ → Bool, c, d: Places::Path) → Sort {
@@ -435,7 +435,7 @@ namespace Native::Owning::Whole {
             → lies_at(d).block = 2
             → (∃ i: ℕ, d = [i, ..[1]]) ∨ Places::Both_fixed(fixed, [1], d)
     {
-        at_each(λ (d: Places::Path) => lies_at(d).block = 2 → (∃ i: ℕ, d = [i, ..[1]]) ∨ Places::Both_fixed(fixed, [1], d), λ e => impossible_ft(Places::mapped(λ (n: ℕ) => same(n, 2), e)), λ e => impossible_ft(Places::mapped(λ (n: ℕ) => same(n, 2), e)), λ _ => Inl(⟨0, Refl()⟩), λ _ => Inl(⟨1, Refl()⟩))
+        at_each(λ (d: Places::Path) => lies_at(d).block = 2 → (∃ i: ℕ, d = [i, ..[1]]) ∨ Places::Both_fixed(fixed, [1], d), λ e => impossible_ft(cong_fn(λ (n: ℕ) => same(n, 2), e)), λ e => impossible_ft(cong_fn(λ (n: ℕ) => same(n, 2), e)), λ _ => Inl(⟨0, Refl()⟩), λ _ => Inl(⟨1, Refl()⟩))
     }
 
     theorem two_cells(i: ℕ, le: i <= 1): Places::There(t(), [i, ..[1]]) {
@@ -465,7 +465,7 @@ namespace Native::Owning::Whole {
             reg(_) => λ no => no,
             root(_) => λ h => plain_points(_, p, all_plain(h.witness), h.proof.snd),
         };
-        Places::World::mk(they_lie(fixed), λ _ _ _ _ => Refl(), λ _ _ => Refl(), λ _ there_ => there_, λ _ => plain_sits(_, Refl()), λ _ _ e => Places::mapped(number_in, e), λ _ _ => (), λ _ c _ _ => plain_leads(lies_at, _, _, all_plain(c)), λ x _ p _ h _ => false_elim(nothing(x, p, h)), λ _ _ c _ p _ _ _ _ _ h _ => false_elim(plain_points(_, p, all_plain(c), h)), λ x p h => false_elim(nothing(x, p, h)), λ _ _ no => impossible_ft(Places::mapped(is_none, no)))
+        Places::World::mk(they_lie(fixed), λ _ _ _ _ => Refl(), λ _ _ => Refl(), λ _ there_ => there_, λ _ => plain_sits(_, Refl()), λ _ _ e => cong_fn(number_in, e), λ _ _ => (), λ _ c _ _ => plain_leads(lies_at, _, _, all_plain(c)), λ x _ p _ h _ => false_elim(nothing(x, p, h)), λ _ _ c _ p _ _ _ _ _ h _ => false_elim(plain_points(_, p, all_plain(c), h)), λ x p h => false_elim(nothing(x, p, h)), λ _ _ no => impossible_ft(cong_fn(is_none, no)))
     }
 
     theorem owns_all(n: ℕ): Places::Owned(n, begin()) {

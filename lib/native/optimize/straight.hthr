@@ -48,11 +48,11 @@ namespace Native::Optimize {
         }
 
         theorem at_same(to: Moved, n: ℕ, h: n < to.same): to.at(n) = n {
-            mapped(λ (b: Bool) => one_of(b, number_in(to.later, sub(n, to.same)), n), leb_false(to.same, n, h))
+            cong_fn(λ (b: Bool) => one_of(b, number_in(to.later, sub(n, to.same)), n), leb_false(to.same, n, h))
         }
 
         theorem at_later(to: Moved, n: ℕ, h: to.same <= n): to.at(n) = number_in(to.later, sub(n, to.same)) {
-            mapped(λ (b: Bool) => one_of(b, number_in(to.later, sub(n, to.same)), n), leb_true(to.same, n, h))
+            cong_fn(λ (b: Bool) => one_of(b, number_in(to.later, sub(n, to.same)), n), leb_true(to.same, n, h))
         }
 
         theorem one_more(to: Moved, m: ℕ): to.push(m).size() = to.size() + 1 { by omega }
@@ -62,7 +62,7 @@ namespace Native::Optimize {
         theorem newest(a, b: ℕ): sub(a + b, a) = b { by omega }
 
         theorem push_newest(to: Moved, m: ℕ): to.push(m).at(to.size()) = m {
-            at_later(to.push(m), to.size(), by omega).trans(mapped(number_in(to.later.push(m)), newest(to.same, to.later.size)).trans(number_of(to.later.push(m), to.later.size, m, Table::get_newest(to.later, m))))
+            at_later(to.push(m), to.size(), by omega).trans(cong_fn(number_in(to.later.push(m)), newest(to.same, to.later.size)).trans(number_of(to.later.push(m), to.later.size, m, Table::get_newest(to.later, m))))
         }
 
         theorem push_older(to: Moved, m, n: ℕ, h: n < to.size()): to.push(m).at(n) = to.at(n) {
@@ -71,7 +71,7 @@ namespace Native::Optimize {
                 Inr(high) => {
                     have small: sub(n, to.same) < to.later.size := by omega;
                     Eq::trans(at_later(to.push(m), n, high), Eq::trans(
-                        mapped(
+                        cong_fn(
                             λ (o: Option<ℕ>) => match o {
                                 None => 0,
                                 Some(m) => m,
@@ -104,13 +104,13 @@ namespace Native::Optimize {
         a: Found(to, old, new),
         i: new.get(m) = Some(w),
     ): Found(to.push(m), old.push(w), new) {
-        Found::mk(Moved::one_more(to, m).trans(mapped(λ (n: ℕ) => n + 1, a.size)), λ n u q => match split(n, old.size, Table::get_below(old.push(w), n, u, q)) {
+        Found::mk(Moved::one_more(to, m).trans(cong_fn(λ (n: ℕ) => n + 1, a.size)), λ n u q => match split(n, old.size, Table::get_below(old.push(w), n, u, q)) {
             before(low) =>
-                mapped(new.get(), Moved::push_older(to, m, n, carry(λ (k: ℕ) => n < k, old.size, to.size(), a.size, low))).trans(a.each(n, u, Table::get_older(old, w, n, low).symm.trans(q))),
+                cong_fn(new.get(), Moved::push_older(to, m, n, carry(λ (k: ℕ) => n < k, old.size, to.size(), a.size, low))).trans(a.each(n, u, Table::get_older(old, w, n, low).symm.trans(q))),
             last(e) => {
                 let is: w = u :=
-                    Option::some_inj(w, u, Eq::trans(Table::get_newest(old, w), mapped(old.push(w).get(), e.symm).trans(q)));
-                mapped(new.get(), Eq::trans(mapped(to.push(m).at(), Eq::trans(e, a.size)), Moved::push_newest(to, m))).trans(i.trans(mapped(Some::<Value>, is)))
+                    Option::some_inj(w, u, Eq::trans(Table::get_newest(old, w), cong_fn(old.push(w).get(), e.symm).trans(q)));
+                cong_fn(new.get(), Eq::trans(cong_fn(to.push(m).at(), Eq::trans(e, a.size)), Moved::push_newest(to, m))).trans(i.trans(cong_fn(Some::<Value>, is)))
             },
         })
     }
@@ -274,7 +274,7 @@ namespace Native::Optimize {
                     None => λ _ q => impossible_ft(q),
                     Some(m) => λ i q w => {
                         let r := ih(ws, m, q)(w);
-                        ⟨r.witness, (i(w).trans(mapped(λ (z: Left(ts)) => Or::Inr::<Vals(u), Left(ts)>(z), r.proof.fst)), r.proof.snd)⟩
+                        ⟨r.witness, (i(w).trans(cong_fn(λ (z: Left(ts)) => Or::Inr::<Vals(u), Left(ts)>(z), r.proof.fst)), r.proof.snd)⟩
                     },
                 };
                 go(_, onward_is([u, ..ts], ws, m))
@@ -591,7 +591,7 @@ namespace Native::Optimize {
         let go: (s: Bool) → same(a, b) = s → Ends(D, os, ts, one_of(s, then(ts, a), select_one(u, c, a, b, os, ts, then)))(e, Q) := λ s => match s {
             true => λ q => next(ts, e, a, grows_self(e.vals), match t {
                 true => ha,
-                false => mapped(e.vals.get(), same_sound(a, b, q)).trans(hb),
+                false => cong_fn(e.vals.get(), same_sound(a, b, q)).trans(hb),
             }),
             false => λ _ => select_one_ends(D, u, c, a, b, os, ts, then, e, r, t, x, y, hc, ha, hb, next),
         };
@@ -635,14 +635,14 @@ namespace Native::Optimize {
     theorem chosen_first(us: List<Ty>): (x, y: Vals(us)) → chosen_vals(us, true)(x, y) = x {
         match us {
             [] => λ _ _ => Refl(),
-            [u, .._] with (ih) => λ x y => mapped(λ v => (x.fst, v), ih(x.snd, y.snd)),
+            [u, .._] with (ih) => λ x y => cong_fn(λ v => (x.fst, v), ih(x.snd, y.snd)),
         }
     }
 
     theorem chosen_second(us: List<Ty>): (x, y: Vals(us)) → chosen_vals(us, false)(x, y) = y {
         match us {
             [] => λ _ _ => Refl(),
-            [u, .._] with (ih) => λ x y => mapped(λ v => (y.fst, v), ih(x.snd, y.snd)),
+            [u, .._] with (ih) => λ x y => cong_fn(λ v => (y.fst, v), ih(x.snd, y.snd)),
         }
     }
 
@@ -705,9 +705,9 @@ namespace Native::Optimize {
             let y := w.witness;
             let go: (t: Bool) → (z: Left(outs)) → Taken(t, yes(d, z), no(d, z)) → z = leave(outs, a.types, a.label)(chosen_vals(a.types, t)(x, y)) := λ t => match t {
                 true =>
-                    λ z was => Eq::trans(p.proof.fst(z, was), mapped(leave(outs, a.types, a.label), chosen_first(a.types)(x, y))),
+                    λ z was => Eq::trans(p.proof.fst(z, was), cong_fn(leave(outs, a.types, a.label), chosen_first(a.types)(x, y))),
                 false =>
-                    λ z was => Eq::trans(q.proof.fst(z, was), Eq::trans(w.proof.fst, mapped(leave(outs, a.types, a.label), chosen_second(a.types)(x, y)))),
+                    λ z was => Eq::trans(q.proof.fst(z, was), Eq::trans(w.proof.fst, cong_fn(leave(outs, a.types, a.label), chosen_second(a.types)(x, y)))),
             };
             ⟨chosen_vals(a.types, look(d, c))(x, y), (go(look(d, c)), λ to os ts then e z f next => p.proof.snd(to, os, ts, _, e, z, f, λ ts e1 xs m1 hx => q.proof.snd(to, os, ts, _, e1, z, found_later(to, d.vals, _, _, m1, f), λ ts e2 ys m2 hy => {
                 let more := grows_after(e.vals, e1.vals, e2.vals, m1, m2);
@@ -724,7 +724,7 @@ namespace Native::Optimize {
     }
 
     theorem found_self(us: Scope, d: Env(us)): Found(Moved::none(us.size), d.vals, d.vals) {
-        Found::mk(Moved::none_size(us.size).trans(env_size(d).symm), λ n w q => mapped(d.vals.get(), Moved::at_same(Moved::none(us.size), n, carry(λ (k: ℕ) => n < k, _, _, env_size(d), Table::get_below(d.vals, n, w, q)))).trans(q))
+        Found::mk(Moved::none_size(us.size).trans(env_size(d).symm), λ n w q => cong_fn(d.vals.get(), Moved::at_same(Moved::none(us.size), n, carry(λ (k: ℕ) => n < k, _, _, env_size(d), Table::get_below(d.vals, n, w, q)))).trans(q))
     }
 
     theorem straight_code_goes(

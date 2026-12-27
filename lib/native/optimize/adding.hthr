@@ -78,7 +78,7 @@ namespace Native::Optimize {
     theorem last_two_turned({ n: ℕ }, k: Arith, g: Regroups(n, k), a, x, y: BitVec(n)):
         arith_of(k, arith_of(k, a, x), y) = arith_of(k, arith_of(k, a, y), x)
     {
-        g.grouped(a, x, y).trans(mapped(arith_of(k, a), g.turned(x, y)).trans(g.grouped(a, y, x).symm))
+        g.grouped(a, x, y).trans(cong_fn(arith_of(k, a), g.turned(x, y)).trans(g.grouped(a, y, x).symm))
     }
 
     // One of them can go to the other side.
@@ -93,7 +93,7 @@ namespace Native::Optimize {
         match xs {
             [] => λ a => g.grouped(a, x, b),
             [y, ..xs] with (ih) =>
-                λ a => mapped(λ (s: BitVec(bits(w))) => arith_of(k, total(k, w, e, xs)(s), b), last_two_turned(k, g, a, x, look(e, y))).trans(ih(arith_of(k, a, look(e, y)))),
+                λ a => cong_fn(λ (s: BitVec(bits(w))) => arith_of(k, total(k, w, e, xs)(s), b), last_two_turned(k, g, a, x, look(e, y))).trans(ih(arith_of(k, a, look(e, y)))),
         }
     }
 
@@ -118,7 +118,7 @@ namespace Native::Optimize {
         match xs {
             [] => λ _ => Refl(),
             [x, ..xs] with (ih) =>
-                λ a => ih(arith_of(k, a, look(e, to(x)))).trans(mapped(λ (v: BitVec(bits(w))) => total(k, w, d, xs)(arith_of(k, a, v)), same(x))),
+                λ a => ih(arith_of(k, a, look(e, to(x)))).trans(cong_fn(λ (v: BitVec(bits(w))) => total(k, w, d, xs)(arith_of(k, a, v)), same(x))),
         }
     }
 
@@ -237,7 +237,7 @@ namespace Native::Optimize {
             Some(g) => λ h => {
                 let was: s = arith_of(k, total(k, w, e, moved_all(to, g.xs))(a), carry(Vals, o, [Ty::word(w)], g.only, v).fst) :=
                     h;
-                was.trans(mapped(λ (t: BitVec(bits(w))) => arith_of(k, t, carry(Vals, o, [Ty::word(w)], g.only, v).fst), total_moved(k, w, to, e, d, same, g.xs)(a)))
+                was.trans(cong_fn(λ (t: BitVec(bits(w))) => arith_of(k, t, carry(Vals, o, [Ty::word(w)], g.only, v).fst), total_moved(k, w, to, e, d, same, g.xs)(a)))
             },
         }
     }
@@ -441,7 +441,7 @@ namespace Native::Optimize {
         { ts: Scope }, { t: Ty }, e: Env(ts), v: Val(t), x: Place(ts.push(t), t),
         h: x.n = ts.size,
     ): look(push(e, v), x) = v {
-        look_is(push(e, v), x, v, mapped(push(e, v).vals.get(), h).trans(get_pushed(e, v)))
+        look_is(push(e, v), x, v, cong_fn(push(e, v).vals.get(), h).trans(get_pushed(e, v)))
     }
 
     theorem if_newest_is(
@@ -523,7 +523,7 @@ namespace Native::Optimize {
             Some(u) => match same_ty(u, t) {
                 None => None,
                 Some(p) =>
-                    Some(Older::mk(Place::mk(n, Squash::mk(found.trans(mapped(λ (u: Ty) => Some(u), p)))), Refl())),
+                    Some(Older::mk(Place::mk(n, Squash::mk(found.trans(cong_fn(λ (u: Ty) => Some(u), p)))), Refl())),
             },
         }
     }
@@ -569,7 +569,7 @@ namespace Native::Optimize {
         w: Width, us: Scope, d: Env(us), b: BitVec(bits(w)), x: Place(us.push(Ty::word(w)), Ty::word(w)),
         o: Older(us, Ty::word(w), x.n),
     ): look(push(d, b), x) = look(d, o.place) {
-        look_same(push(d, b), push(d, b), x, older(o.place), mapped(Table::get(push(d, b).vals), o.same.symm)).trans(look_older(d, b, o.place))
+        look_same(push(d, b), push(d, b), x, older(o.place), cong_fn(Table::get(push(d, b).vals), o.same.symm)).trans(look_older(d, b, o.place))
     }
 
     theorem one_result_is(
@@ -685,7 +685,7 @@ namespace Native::Optimize {
     theorem carried_word(
         w: Width, p: [Ty::word(w)] = [Ty::word(w)], v: Vals([Ty::word(w)]),
     ): carry(Vals, [Ty::word(w)], [Ty::word(w)], p, v).fst = v.fst {
-        mapped(λ (v: Vals([Ty::word(w)])) => v.fst, carried_same([Ty::word(w)], p, v))
+        cong_fn(λ (v: Vals([Ty::word(w)])) => v.fst, carried_same([Ty::word(w)], p, v))
     }
 
     theorem after_word_is(
@@ -739,8 +739,8 @@ namespace Native::Optimize {
                                     has;
                                 let one: sum = arith_of(k, look(d, z), b) := is_;
                                 let split :=
-                                    whole.trans(total_adds(k, w, g, d, look(d, z), b, h.xs)(a)).trans(mapped(arith_of(k, total(k, w, d, h.xs)(a)), one.symm));
-                                along(λ (r: Left(os)) => Reaches(k, w, d, a, s, os)(gs, r), leaves, reaches_label(k, w, d, a, s, os, [Ty::word(w)], f.to)(gs, (sum, ()), along(λ (h: Option<Adds(us, w, [Ty::word(w)])>) => IsSum(k, w, d, [Ty::word(w)], h, a, s, (sum, ())), found.symm, split.trans(mapped(arith_of(k, total(k, w, d, h.xs)(a)), carried_word(w, h.only, (sum, ())).symm)))))
+                                    whole.trans(total_adds(k, w, g, d, look(d, z), b, h.xs)(a)).trans(cong_fn(arith_of(k, total(k, w, d, h.xs)(a)), one.symm));
+                                along(λ (r: Left(os)) => Reaches(k, w, d, a, s, os)(gs, r), leaves, reaches_label(k, w, d, a, s, os, [Ty::word(w)], f.to)(gs, (sum, ()), along(λ (h: Option<Adds(us, w, [Ty::word(w)])>) => IsSum(k, w, d, [Ty::word(w)], h, a, s, (sum, ())), found.symm, split.trans(cong_fn(arith_of(k, total(k, w, d, h.xs)(a)), carried_word(w, h.only, (sum, ())).symm)))))
                             },
                         };
                         on(_, Refl())
@@ -872,7 +872,7 @@ namespace Native::Optimize {
                                 None => λ _ => (),
                                 Some(h) => λ found => ⟨v.fst, (did, λ a => {
                                     let s := arith_of(k, total(k, w, d, h.xs)(a), v.fst);
-                                    along(λ (r: Left(os)) => Reaches(k, w, d, a, s, os)(gs, r), leads, reaches_label(k, w, d, a, s, os, [Ty::word(w)], ls.fst)(gs, v, along(λ (h: Option<Adds(us, w, [Ty::word(w)])>) => IsSum(k, w, d, [Ty::word(w)], h, a, s, v), found.symm, mapped(arith_of(k, total(k, w, d, h.xs)(a)), carried_word(w, h.only, v).symm))))
+                                    along(λ (r: Left(os)) => Reaches(k, w, d, a, s, os)(gs, r), leads, reaches_label(k, w, d, a, s, os, [Ty::word(w)], ls.fst)(gs, v, along(λ (h: Option<Adds(us, w, [Ty::word(w)])>) => IsSum(k, w, d, [Ty::word(w)], h, a, s, v), found.symm, cong_fn(arith_of(k, total(k, w, d, h.xs)(a)), carried_word(w, h.only, v).symm))))
                                 })⟩,
                             },
                             Inr(no) => false_elim(no),
@@ -938,7 +938,7 @@ namespace Native::Optimize {
     {
         match xs {
             [] =>
-                λ ts e m alike sum args a is_ v are => mapped(leave(outs, [Ty::word(w), ..ps], again), both_same(is_, are)),
+                λ ts e m alike sum args a is_ v are => cong_fn(leave(outs, [Ty::word(w), ..ps], again), both_same(is_, are)),
             [x, ..xs] with (ih) => λ ts e m alike sum args a is_ v are => {
                 let b := arith_of(k, look(e, sum), look(e, move_place(m, x)));
                 let same: b = arith_of(k, a, look(d, x)) := cong_args(arith_of(k), is_, alike(Ty::word(w), x));
@@ -1086,12 +1086,12 @@ namespace Native::Optimize {
     {
         match c {
             jump(os, us, vs, l, xs) =>
-                λ gs outs ts ls m sum again e d p _ r h => ⟨route(outs, os)(ls, r), (mapped(leave(outs, vs, pick(outs, os, vs, l)(ls)), same_read(m, e, d, p, vs)(xs)).trans(route_leave(outs, os, vs, l)(ls, _).trans(mapped(route(outs, os)(ls), h))), Inl(Refl()))⟩,
+                λ gs outs ts ls m sum again e d p _ r h => ⟨route(outs, os)(ls, r), (cong_fn(leave(outs, vs, pick(outs, os, vs, l)(ls)), same_read(m, e, d, p, vs)(xs)).trans(route_leave(outs, os, vs, l)(ls, _).trans(cong_fn(route(outs, os)(ls), h))), Inl(Refl()))⟩,
             set(os, us, o, xs, _) with (rest) => λ gs outs ts ls m sum again e d p is_ r h => {
                 let q := same_read(m, e, d, p, takes(o))(xs);
                 let v := compute(o)(read(takes(o), e)(move_places(m, takes(o))(xs)));
                 let u := compute(o)(read(takes(o), d)(xs));
-                let same: v = u := mapped(compute(o), q);
+                let same: v = u := cong_fn(compute(o), q);
                 let more :=
                     rest(adds_moved(w, λ x => older(x), os)(gs), outs, ts.push(gives(o)), ls, lift(m), older(sum), again, push(e, v), push(d, u), along(λ u => Alike(lift::<us, ts, gives(o)>(m), push(e, v), push(d, u)), same, same_lift(m, e, d, p, v)), look_older(e, v, sum).trans(is_), r, h.snd);
                 ⟨more.witness, ((along(Fine(o), q, h.fst), more.proof.fst), match more.proof.snd {
@@ -1142,7 +1142,7 @@ namespace Native::Optimize {
                                 })⟩
                             },
                             Inr(y) =>
-                                λ q after => ⟨route(outs, os)(ls, y), (⟨Inr(route(outs, os)(ls, y)), (along(starts, q.trans(route_inner(vs, outs, os)(ls, y)), one.proof.fst), Refl())⟩, Inl(mapped(route(outs, os)(ls), after)))⟩,
+                                λ q after => ⟨route(outs, os)(ls, y), (⟨Inr(route(outs, os)(ls, y)), (along(starts, q.trans(route_inner(vs, outs, os)(ls, y)), one.proof.fst), Refl())⟩, Inl(cong_fn(route(outs, os)(ls), after)))⟩,
                         };
                         go(h.witness, q, h.proof.snd)
                     },
@@ -1186,7 +1186,7 @@ namespace Native::Optimize {
                 })(e, z);
                 let go: (o: Option<Summed(us, w, ps)>) → GivesSum(D, k, name, ps, w, us, os, gs, d, r, o) → ∃ z: Left(outs), leaves(o, z) × SumOr(D, k, name, ps, w, d, a, os, outs, gs, ls, again, r, z) := λ o => match o {
                     None =>
-                        λ _ => ⟨route(outs, os)(ls, r), (⟨h.witness, (within(f, _, h.witness, along(λ v => D(f, v, h.witness), same_read(m, e, d, p, f.params)(xs).symm, h.proof.fst)), route_both(outs, os, ls, f.ways)(ks, h.witness).trans(mapped(route(outs, os)(ls), h.proof.snd)))⟩, Inl(Refl()))⟩,
+                        λ _ => ⟨route(outs, os)(ls, r), (⟨h.witness, (within(f, _, h.witness, along(λ v => D(f, v, h.witness), same_read(m, e, d, p, f.params)(xs).symm, h.proof.fst)), route_both(outs, os, ls, f.ways)(ks, h.witness).trans(cong_fn(route(outs, os)(ls), h.proof.snd)))⟩, Inl(Refl()))⟩,
                     Some(o) =>
                         λ i => ⟨leave(outs, [Ty::word(w), ..ps], again)((total(k, w, d, o.xs)(a), read(ps, d)(o.args))), (next_round_goes(E, k, w, us, d, ps, outs, again, o.xs)(ts, e, m, p, sum, move_places(m, ps)(o.args), a, is_, _, same_read(m, e, d, p, ps)(o.args)), Inr(Onwards::mk(total(k, w, d, o.xs)(a), read(ps, d)(o.args), i.witness, Refl(), i.proof.fst, i.proof.snd(a))))⟩,
                 };
@@ -1282,7 +1282,7 @@ namespace Native::Optimize {
                 let sum: arith_of(k, look(push(e2, y), older::<in_loop(ps, w), Ty::word(w), Ty::word(w)>(sum_place(ps, w))), look(push(e2, y), newest)) = arith_of(k, a, y) :=
                     cong_args(arith_of(k), look_older(e2, y, sum_place(ps, w)).trans(there), look_newest(e2, y));
                 let out: SumRound(E, k, name, ps, w, c, e)((a, v), Inr(Inl((arith_of(k, a, y), ())))) :=
-                    ⟨Inl((y, ())), (along(inside, q, one.proof.fst), ((), mapped(λ (z: BitVec(bits(w))) => Or::Inr::<Vals([Ty::word(w), ..ps]), Left(ways)>(Inl((z, ()))), look_newest(push(e2, y), _).trans(sum))))⟩;
+                    ⟨Inl((y, ())), (along(inside, q, one.proof.fst), ((), cong_fn(λ (z: BitVec(bits(w))) => Or::Inr::<Vals([Ty::word(w), ..ps]), Left(ways)>(Inl((z, ()))), look_newest(push(e2, y), _).trans(sum))))⟩;
                 Rounds::last((a, v), Inl((arith_of(k, a, y), ())), out)
             },
             Inr(o) => {

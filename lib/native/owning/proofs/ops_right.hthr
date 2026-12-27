@@ -67,7 +67,7 @@ namespace Native::Owning::InHeap {
     }
 
     theorem none_cons(u: Ty, us: List<Ty>, one: used_once(u) = false, more: none_once(us)): none_once([u, ..us]) {
-        mapped(λ (b: Bool) => ! b && none_once(us), one).trans(more)
+        cong_fn(λ (b: Bool) => ! b && none_once(us), one).trans(more)
     }
 
     theorem cell_plain(c: Cell): used_once(cell_ty(c)) = false {
@@ -156,7 +156,7 @@ namespace Native::Owning::InHeap {
         match k {
             none => λ _ => Refl(),
             same_value(z, old, _, _, _, _) with (ih) =>
-                λ is => mapped(λ (zs: List<Value>) => [z, ..zs], ih(and_both(! used_once(z.ty), none_once(types(old)), is).snd)),
+                λ is => cong_fn(λ (zs: List<Value>) => [z, ..zs], ih(and_both(! used_once(z.ty), none_once(types(old)), is).snd)),
             block(_, _, _, _, _, _, _, _, _, _, _) => λ no => impossible_tf(no.symm),
             no_places(_, _, _, _, _, _) => λ no => impossible_tf(no.symm),
         }
@@ -253,7 +253,7 @@ namespace Native::Owning::InHeap {
         w: Width,
         is: o = Native::Op::owning(Op::take_block(w)),
     ): Empty {
-        impossible_tf(mapped(is_block_op, is).symm.trans(plain))
+        impossible_tf(cong_fn(is_block_op, is).symm.trans(plain))
     }
 
     theorem ordinary_right<X>(
@@ -281,12 +281,12 @@ namespace Native::Owning::InHeap {
             let c := on_code_ok(_, _, d, f.went);
             let g := find_right(s1, number_in(us, xs))(_, numbers_there(e, us)(xs), f.ns, f.found);
             let args :=
-                g.there.trans(mapped(λ (xs: List<Value>) => Some(xs), kept_same(g.kept)(mapped(none_once, types_listed(us)(v)).trans(p.fst))));
+                g.there.trans(cong_fn(λ (xs: List<Value>) => Some(xs), kept_same(g.kept)(cong_fn(none_once, types_listed(us)(v)).trans(p.fst))));
             let u := t.push(z);
             let next :=
                 λ (n: ℕ) => now_with(now1, now1.size + 1, now1.heap, now1.ours, put_at(now1.places, n, Where::here(now1.size)));
             let s2 :=
-                plain_new(s1, z, not_block(_)(p.snd), λ k => not_thing(z, k)(p.snd), u, grows_one(t, z), now1.size + 1, mapped(λ (n: ℕ) => n + 1, s1.size), now1.size, mapped(u.get(), s1.size).symm.trans(Table::get_newest(t, z)));
+                plain_new(s1, z, not_block(_)(p.snd), λ k => not_thing(z, k)(p.snd), u, grows_one(t, z), now1.size + 1, cong_fn(λ (n: ℕ) => n + 1, s1.size), now1.size, cong_fn(u.get(), s1.size).symm.trans(Table::get_newest(t, z)));
             let went := carry(λ (n: ℕ) => on(next(n)) = Out::ok(c.inner), _, _, env_size(e).symm, c.went);
             let run :=
                 after_op(A, outs, ts, o, xs, rest, b, ls, long, now1, e, t, m, s1, fits, gets, fine, λ n asks => false_elim(never(n, asks)), next(e.vals.size), c.inner, went, u, m, grows_one(t, z), s2, stayed_same(now1, next(e.vals.size), s1.who, s1.bs, e.vals.size, λ _ _ is => is));

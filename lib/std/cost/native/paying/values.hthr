@@ -62,7 +62,7 @@ namespace Native {
         new: k.means(env, as_number(t)(v)),
     ): Knows(ts.push(t), env, known.push(k), push(e, v)) {
         Knows {
-            size: mapped(λ n => n + 1, h.size),
+            size: cong_fn(λ n => n + 1, h.size),
             each: λ n a is => match split(n, ts.size, held_below(push(e, v), n, a, is)) {
                 before(old) => {
                     have there: n < known.size := { rw(h.size); old };

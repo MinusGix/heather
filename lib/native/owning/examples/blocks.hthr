@@ -180,9 +180,9 @@ namespace Native::Owning::Blocks {
             jump(outs, ts, us, l, xs) => λ e => Some(leave(outs, us, l)(Native::read(us, e)(xs))),
             set(outs, ts, o, xs, _) with (rest) => λ e => {
                 let v := Native::read(native::op::Native::takes(o), e)(xs);
-                on_side(! checks || fine_bit(o)(v), rest(push(e, native::op::Native::compute(o)(v))), None)
+                Bool::select(! checks || fine_bit(o)(v), rest(push(e, native::op::Native::compute(o)(v))), None)
             },
-            branch(outs, ts, c, _, _) with (yes, no) => λ e => on_side(Native::look(e, c), yes(e), no(e)),
+            branch(outs, ts, c, _, _) with (yes, no) => λ e => Bool::select(Native::look(e, c), yes(e), no(e)),
             block(outs, ts, us, _, _) with (first, then) => λ e => match first(e) {
                 None => None,
                 Some(x) => match x {
@@ -222,7 +222,7 @@ namespace Native::Owning::Blocks {
     // ## It is right
 
     theorem allowed_so({ A: Sort }, b: Bool, x: Option<A>, r: A):
-        on_side(! true || b, x, None) = Some(r) → (b = true) × (x = Some(r))
+        Bool::select(! true || b, x, None) = Some(r) → (b = true) × (x = Some(r))
     {
         match b {
             true => λ h => (Refl(), h),
@@ -252,7 +252,7 @@ namespace Native::Owning::Blocks {
         c: Bool, x, y: Option<A>, r: A, P, Q: Sort,
         one: x = Some(r) → P,
         two: y = Some(r) → Q,
-    ): on_side(c, x, y) = Some(r) → Taken(c, P, Q) {
+    ): Bool::select(c, x, y) = Some(r) → Taken(c, P, Q) {
         match c {
             true => one,
             false => two,
@@ -441,7 +441,7 @@ namespace Native::Owning::Blocks {
     fn plan_in(ps: List<Part>, n: ℕ) → Option<List<Bool>> {
         match ps {
             [] => None,
-            [q, .._] with (rest) => on_side(same(q.self_.name, n), Some(q.takes), rest),
+            [q, .._] with (rest) => Bool::select(same(q.self_.name, n), Some(q.takes), rest),
         }
     }
 
@@ -467,7 +467,7 @@ namespace Native::Owning::Blocks {
             [] => λ _ takes no => Option::none_ne_some(takes, no, _),
             [q, ..rest] with (ih) => λ n takes => {
                 let two := Bool::and_true_split(_, _, small);
-                have by_side: (b: Bool) → same(q.self_.name, n) = b → on_side(b, Some(q.takes), plan_in(rest, n)) = Some(takes) → leb(pow(2, 64), n) = false := λ b => match b {
+                have by_side: (b: Bool) → same(q.self_.name, n) = b → Bool::select(b, Some(q.takes), plan_in(rest, n)) = Some(takes) → leb(pow(2, 64), n) = false := λ b => match b {
                     true =>
                         λ is _ => carry(λ (n: ℕ) => leb(pow(2, 64), n) = false, _, _, same_sound(_, _, is), is_false(_)(two.left)),
                     false => λ _ => ih(two.right)(n, takes),

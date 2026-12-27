@@ -150,7 +150,7 @@ namespace Native::Owning::InHeap {
 
     // The names of the blocks that the label keeps.
     fn kept_names(keeps: List<ℕ>, who: Names) → Names {
-        λ c => who(c).bind(λ v => on_side(Places::has(keeps, v), Some(v), None))
+        λ c => who(c).bind(λ v => Bool::select(Places::has(keeps, v), Some(v), None))
     }
 
     theorem kept_name(

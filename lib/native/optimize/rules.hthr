@@ -178,8 +178,8 @@ namespace Native::Optimize {
             → Come(vars, v, [t, ..us], source_before(vars, t, s, us, rest), (source_worth(vars, t, s, v), xs))
     {
         match s {
-            given(t, x) => λ _ h => (mapped(λ (xs: Vals(us)) => (var_in(vars, t, x)(v), xs), h.fst), h.snd),
-            made(o, ys) => λ a h => (mapped(λ (xs: Vals(us)) => (compute(o)(worth(ys, v)), xs), h.fst), (a, h.snd)),
+            given(t, x) => λ _ h => (cong_fn(λ (xs: Vals(us)) => (var_in(vars, t, x)(v), xs), h.fst), h.snd),
+            made(o, ys) => λ a h => (cong_fn(λ (xs: Vals(us)) => (compute(o)(worth(ys, v)), xs), h.fst), (a, h.snd)),
         }
     }
 
@@ -360,9 +360,9 @@ namespace Native::Optimize {
             },
             last(e) => {
                 let same_: w = u :=
-                    Option::some_inj(w, u, Eq::trans(Table::get_newest(g, w), mapped(g.push(w).get(), e.symm).trans(q)));
+                    Option::some_inj(w, u, Eq::trans(Table::get_newest(g, w), cong_fn(g.push(w).get(), e.symm).trans(q)));
                 let w_ := Value::mk(w.t, source_worth(vars, w.t, w.from, v));
-                carry(λ (u: Written(vars)) => (vals.push(w_).get(n) = Some(Value::mk(u.t, source_worth(vars, u.t, u.from, v)))) × source_allowed(vars, u.t, u.from, v), w, u, same_, (mapped(vals.push(w_).get(), e.trans(size)).trans(Table::get_newest(vals, w_)), ok))
+                carry(λ (u: Written(vars)) => (vals.push(w_).get(n) = Some(Value::mk(u.t, source_worth(vars, u.t, u.from, v)))) × source_allowed(vars, u.t, u.from, v), w, u, same_, (cong_fn(vals.push(w_).get(), e.trans(size)).trans(Table::get_newest(vals, w_)), ok))
             },
         }
     }
@@ -409,7 +409,7 @@ namespace Native::Optimize {
                             let same_size: g.size = e.vals.size := size.trans(env_size(e).symm);
                             let more :=
                                 written_push(vars, v, g, e.vals, same_size, Written::mk(gives(o), Source::made(o, c)), are, (is.snd, carry(Fine(o), _, _, is.fst, h.fst)));
-                            ih(_, push(e, w), mapped(λ (n: ℕ) => n + 1, size), carry(λ (x: Val(gives(o))) => WrittenAre(vars, v, g.push(Written::mk(gives(o), Source::made(o, c))), e.vals.push(Value::mk(gives(o), x))), _, w, mapped(compute(o), is.fst), more), x, q, r, h.snd)
+                            ih(_, push(e, w), cong_fn(λ (n: ℕ) => n + 1, size), carry(λ (x: Val(gives(o))) => WrittenAre(vars, v, g.push(Written::mk(gives(o), Source::made(o, c))), e.vals.push(Value::mk(gives(o), x))), _, w, cong_fn(compute(o), is.fst), more), x, q, r, h.snd)
                         },
                     },
                 };
@@ -443,7 +443,7 @@ namespace Native::Optimize {
     {
         match us {
             [] => λ _ _ _ q => q,
-            [u, .._] with (ih) => λ _ _ ts q => ih(_, _, ts.push(u), mapped(λ (n: ℕ) => n + 1, q)),
+            [u, .._] with (ih) => λ _ _ ts q => ih(_, _, ts.push(u), cong_fn(λ (n: ℕ) => n + 1, q)),
         }
     }
 
@@ -464,7 +464,7 @@ namespace Native::Optimize {
                 let first := In::here(us, u);
                 let more :=
                     written_push(vars, v, g, e.vals, size.trans(env_size(e).symm), Written::mk(u, Source::given(u, put(u, first))), are, ());
-                ih(_, _, ts.push(u), push(e, w.fst), w.snd, mapped(λ (n: ℕ) => n + 1, size), λ t x => same_(t, In::there(us, t, u, x)), carry(λ (x: Val(u)) => WrittenAre(vars, v, g.push(Written::mk(u, Source::given(u, put(u, first)))), e.vals.push(Value::mk(u, x))), _, w.fst, same_(u, first), more))
+                ih(_, _, ts.push(u), push(e, w.fst), w.snd, cong_fn(λ (n: ℕ) => n + 1, size), λ t x => same_(t, In::there(us, t, u, x)), carry(λ (x: Val(u)) => WrittenAre(vars, v, g.push(Written::mk(u, Source::given(u, put(u, first)))), e.vals.push(Value::mk(u, x))), _, w.fst, same_(u, first), more))
             },
         }
     }
@@ -556,7 +556,7 @@ namespace Native::Optimize {
             let h := carry(AllTrue(n), _, _, asked.fst, h);
             let old := read_terms_come(vars, [t], s.does, left, a, p, v, _, s.old_goes(v, h));
             let new := read_terms_come(vars, [t], s.does, right, b, q, v, _, s.new_goes(v, h));
-            (new.snd, new.fst.trans(Eq::trans(mapped(λ (x: Val(t)) => (x, ()), s.same(v, h)), old.fst.symm)))
+            (new.snd, new.fst.trans(Eq::trans(cong_fn(λ (x: Val(t)) => (x, ()), s.same(v, h)), old.fst.symm)))
         }
     }
 

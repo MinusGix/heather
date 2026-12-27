@@ -33,7 +33,7 @@ namespace Native::Owning::InHeap {
     fn thing_in(v: Value, k: Lent) → Option<Value> {
         match v {
             mk(t, _) => match t {
-                thing(l) => on_side(l.same_(k).is_some(), Some(v), None),
+                thing(l) => Bool::select(l.same_(k).is_some(), Some(v), None),
                 _ => None,
             },
         }
@@ -54,7 +54,7 @@ namespace Native::Owning::InHeap {
 
     // What a routine that was called had by then, of the kinds `ks` that it was lent, and for all else what was there before
     // the call.
-    fn over(ks: List<Lent>, a, b: Outside) → Outside { λ k => on_side(is_kind(k, ks), a(k), b(k)) }
+    fn over(ks: List<Lent>, a, b: Outside) → Outside { λ k => Bool::select(is_kind(k, ks), a(k), b(k)) }
 
     fn Same_outside(a, b: Outside) → Sort { (k: Lent) → a(k) = b(k) }
 
@@ -178,7 +178,7 @@ namespace Native::Owning::InHeap {
     fn Contents → Sort { ℕ → Option<Items> }
 
     // The same, but at `b`.
-    fn with_block(bs: Contents, b: ℕ, now: Option<Items>) → Contents { λ c => on_side(same(c, b), now, bs(c)) }
+    fn with_block(bs: Contents, b: ℕ, now: Option<Items>) → Contents { λ c => Bool::select(same(c, b), now, bs(c)) }
 
     fn both_(a, b: u64) → ℕ { a.toNat() + b.toNat() }
 
@@ -271,14 +271,14 @@ namespace Native::Owning::InHeap {
             [] => λ _ _ => [],
             [u, .._] with (ih) => λ takes bs => {
                 let takes2 := Places::Short::tail(takes);
-                on_side(
+                Bool::select(
                     is_block(u),
                     match bs {
                         [] => [],
                         [b, ..bs] => match b {
                             None => ih(takes2, bs),
                             Some(b) =>
-                                on_side(same_bit(good, Places::at_or(takes, false)(0)), [b, ..ih(takes2, bs)], ih(takes2, bs)),
+                                Bool::select(same_bit(good, Places::at_or(takes, false)(0)), [b, ..ih(takes2, bs)], ih(takes2, bs)),
                         },
                     },
                     ih(takes2, bs),

@@ -279,7 +279,7 @@ namespace Native::Optimize {
     {
         have hx: x = BitVec::ofNat(x.toNat(), n := Succ(m)) := BitVec::ofNat_toNat(x).symm;
         have hy: y = BitVec::ofNat(y.toNat(), n := Succ(m)) := BitVec::ofNat_toNat(y).symm;
-        mapped(λ (p: BitVec(Succ(m)) × BitVec(Succ(m))) => parity_of(arith_of(k, p.fst, p.snd).toNat()), both_same(hx, hy)).trans(
+        cong_fn(λ (p: BitVec(Succ(m)) × BitVec(Succ(m))) => parity_of(arith_of(k, p.fst, p.snd).toNat()), both_same(hx, hy)).trans(
             parity_of_arith_bcons(k, m, parity_of(x.toNat()), parity_of(y.toNat()), BitVec::ofNat(BitVec::high_bits(x.toNat()), n := m), BitVec::ofNat(BitVec::high_bits(y.toNat()), n := m)),
         )
     }
@@ -403,7 +403,7 @@ namespace Native::Optimize {
                         λ _ => w.fst,
                         λ no => {
                             have neq: r.lo = x → Empty :=
-                                λ e => same_bool_false(parity_of(r.lo), b, no, mapped(parity_of, e).trans(p));
+                                λ e => same_bool_false(parity_of(r.lo), b, no, cong_fn(parity_of, e).trans(p));
                             have lo_le: r.lo <= x := w.fst;
                             match eq_dec(r.lo, x) {
                                 Inl(e) => false_elim(neq(e)),
@@ -420,7 +420,7 @@ namespace Native::Optimize {
                         λ _ => w.snd,
                         λ no => {
                             have neq: r.hi = x → Empty :=
-                                λ e => same_bool_false(parity_of(r.hi), b, no, mapped(parity_of, e).trans(p));
+                                λ e => same_bool_false(parity_of(r.hi), b, no, cong_fn(parity_of, e).trans(p));
                             have hi_ge: x <= r.hi := w.snd;
                             match eq_dec(r.hi, x) {
                                 Inl(e) => false_elim(neq(e)),
@@ -458,7 +458,7 @@ namespace Native::Optimize {
                         have lo_le: r.lo <= x := w.fst;
                         have hi_ge: x <= r.hi := w.snd;
                         have x_eq: x = r.lo := by omega;
-                        mapped(parity_of, x_eq)
+                        cong_fn(parity_of, x_eq)
                     },
                     λ _ => (),
                 ),

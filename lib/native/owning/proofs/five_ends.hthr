@@ -27,7 +27,7 @@ namespace Native::Owning::InHeap {
     theorem listed_long(us: List<Ty>): (v: Vals(us)) → listed(us)(v).len() = us.len() {
         match us {
             [] => λ _ => Refl(),
-            [u, ..us] with (ih) => λ v => mapped(λ (n: ℕ) => Succ(n), ih(v.snd)),
+            [u, ..us] with (ih) => λ v => cong_fn(λ (n: ℕ) => Succ(n), ih(v.snd)),
         }
     }
 
@@ -39,7 +39,7 @@ namespace Native::Owning::InHeap {
     ): ys.len() = us.len() {
         have is: (outs: Ways) → outs = [us] → (y: Left(outs)) → returned(outs)(y) = (0, ys) → ys.len() = us.len() := λ outs eq => carry(λ (outs: Ways) => (y: Left(outs)) → returned(outs)(y) = (0, ys) → ys.len() = us.len(), _, _, eq.symm, λ y is => {
             let v := way_first(y, ys, is);
-            mapped(λ (xs: List<Value>) => xs.len(), v.proof.snd).symm.trans(listed_long(us)(v.witness))
+            cong_fn(λ (xs: List<Value>) => xs.len(), v.proof.snd).symm.trans(listed_long(us)(v.witness))
         });
         is(f.ways, one, h.proof.witness, h.proof.proof.fst.snd)
     }
@@ -88,7 +88,7 @@ namespace Native::Owning::InHeap {
         C: Heap_code, H: Heap_is::<X>(C), t: Table<Value>, m: X,
         long: H.moving(m).len() = C.moving.len(),
     ): Heap_after(C, H, t, Table::push_all(H.moving(m))(t), m) {
-        Heap_after::mk(grows_all(H.moving(m))(t), size_all(H.moving(m))(t).trans(mapped(λ (n: ℕ) => t.size + n, long)), carry(λ (n: ℕ) => vals_at(Table::push_all(H.moving(m))(t), Outline::from_on(t.size, n)) = Some(H.moving(m)), _, _, long, newest_all(H.moving(m))(t)))
+        Heap_after::mk(grows_all(H.moving(m))(t), size_all(H.moving(m))(t).trans(cong_fn(λ (n: ℕ) => t.size + n, long)), carry(λ (n: ℕ) => vals_at(Table::push_all(H.moving(m))(t), Outline::from_on(t.size, n)) = Some(H.moving(m)), _, _, long, newest_all(H.moving(m))(t)))
     }
 
     // # Writing
@@ -120,13 +120,13 @@ namespace Native::Owning::InHeap {
         let h := heap_after(C, K.is_, t, w.after, returns_long(C.moving, Refl(), w.does_));
         let same_size := s.size.trans(sizes.symm);
         let next :=
-            block_new(s, mid, v, others, things_, lent_, less, lost, o.at_, o.n, wide, _, w.after, w.to, w.lies, w.named, w.from, Table::push_all(K.is_.moving(w.after))(t), h.grows, mid.size + C.moving.len(), h.size.trans(mapped(λ (n: ℕ) => n + C.moving.len(), same_size)), Outline::from_on(mid.size, C.moving.len()), carry(λ (n: ℕ) => vals_at(Table::push_all(K.is_.moving(w.after))(t), Outline::from_on(n, C.moving.len())) = Some(K.is_.moving(w.after)), _, _, same_size, h.heap), from_on_long(_, _), start, size, h.grows(_, _, o.begins), h.grows(_, _, o.places));
+            block_new(s, mid, v, others, things_, lent_, less, lost, o.at_, o.n, wide, _, w.after, w.to, w.lies, w.named, w.from, Table::push_all(K.is_.moving(w.after))(t), h.grows, mid.size + C.moving.len(), h.size.trans(cong_fn(λ (n: ℕ) => n + C.moving.len(), same_size)), Outline::from_on(mid.size, C.moving.len()), carry(λ (n: ℕ) => vals_at(Table::push_all(K.is_.moving(w.after))(t), Outline::from_on(n, C.moving.len())) = Some(K.is_.moving(w.after)), _, _, same_size, h.heap), from_on_long(_, _), start, size, h.grows(_, _, o.begins), h.grows(_, _, o.places));
         ends_call_then(D, write_routine(C, wide), _, C.moving, _, _, heap_args(s, [start, at_i, at_x], _, vals_cons(o.begins, vals_cons(index, vals_cons(word, Refl())))), w.does_, on(_, w.after, h.grows, next, stayed_changed(_, s, v, w.after, w.to, w.from, λ c u new_ below => not_new(vals.size, u, new_, below), λ u below mine => {
             let m1 := still_ours(vals.size, mid.ours, u, below, mine);
             (
                 λ is => {
                     let y := value_there(vals, v, carry(λ (u: ℕ) => u < vals.size, _, _, is, below));
-                    impossible_tf(m1.snd.symm.trans(mapped(Places::has(mid.ours), is).trans(lost(y.witness, y.proof).ours)))
+                    impossible_tf(m1.snd.symm.trans(cong_fn(Places::has(mid.ours), is).trans(lost(y.witness, y.proof).ours)))
                 },
                 less(u, m1.snd),
             )
@@ -149,7 +149,7 @@ namespace Native::Owning::InHeap {
             give_one(C, D, K, wide, there_is, was, given, v, s.who, s.bs, s.tidy, m, s.holds, o.at_, o.n, slots, o.lies, o.named, o.once);
         let h := heap_after(C, K.is_, t, w.after, returns_long(C.moving, Refl(), w.does_));
         let next :=
-            block_gone(s, v, lost, w.after, w.to, w.from, Table::push_all(K.is_.moving(w.after))(t), h.grows, now.size + C.moving.len(), h.size.trans(mapped(λ (n: ℕ) => n + C.moving.len(), s.size)), Outline::from_on(now.size, C.moving.len()), carry(λ (n: ℕ) => vals_at(Table::push_all(K.is_.moving(w.after))(t), Outline::from_on(n, C.moving.len())) = Some(K.is_.moving(w.after)), _, _, s.size, h.heap), from_on_long(_, _));
+            block_gone(s, v, lost, w.after, w.to, w.from, Table::push_all(K.is_.moving(w.after))(t), h.grows, now.size + C.moving.len(), h.size.trans(cong_fn(λ (n: ℕ) => n + C.moving.len(), s.size)), Outline::from_on(now.size, C.moving.len()), carry(λ (n: ℕ) => vals_at(Table::push_all(K.is_.moving(w.after))(t), Outline::from_on(n, C.moving.len())) = Some(K.is_.moving(w.after)), _, _, s.size, h.heap), from_on_long(_, _));
         ends_call_then(D, give_routine(C, wide), _, C.moving, _, _, heap_args(s, [start, size], _, vals_cons(o.begins, vals_cons(o.places, Refl()))), w.does_, on(_, w.after, h.grows, next, stayed_changed(_, s, v, w.after, w.to, w.from, λ _ _ no _ => no, λ u _ mine => ours_without(now.ours, v, u, mine))))
     }
 
@@ -192,7 +192,7 @@ namespace Native::Owning::InHeap {
             h.grows(_, _, grows_one(t2, _)(_, _, grows_one(t1, _)(_, _, Table::get_newest(t, word_value(sum))))),
             h.grows(_, _, grows_one(t2, _)(_, _, Table::get_newest(t1, bit_value(yes)))),
             carry(λ (n: ℕ) => Table::push_all(H.moving(m))(t3).get(n) = Some(word_value(at_)), _, _, second, h.grows(_, _, Table::get_newest(t2, word_value(at_)))),
-            h.size.trans(mapped(λ (n: ℕ) => n + C.moving.len(), three)), carry(λ (n: ℕ) => vals_at(Table::push_all(H.moving(m))(t3), Outline::from_on(n, C.moving.len())) = Some(H.moving(m)), _, _, three, h.heap))
+            h.size.trans(cong_fn(λ (n: ℕ) => n + C.moving.len(), three)), carry(λ (n: ℕ) => vals_at(Table::push_all(H.moving(m))(t3), Outline::from_on(n, C.moving.len())) = Some(H.moving(m)), _, _, three, h.heap))
     }
 
     // The step's `now` when `take` has returned. `n` is the number of the new block.
@@ -236,7 +236,7 @@ namespace Native::Owning::InHeap {
                     taken_vals(C, K.is_, t, w.after, a + b, true, w.at_, succ_inj(_, _, succ_inj(_, _, returns_long([Ty::bit, w64_, ..C.moving], Refl(), w.does_))));
                 let u := Table::push_all([bit_value(true), word_value(w.at_)] ++ K.is_.moving(w.after))(t1);
                 let next :=
-                    block_new(s, now, vals.size, λ _ _ => Same_for::mk(Refl(), λ free => free, Refl(), Refl()), Refl(), Refl(), λ _ is => is, λ y is => false_elim(older_one(vals, vals.size, some_there(is), Refl())), w.at_, a + b, wide, _, w.after, w.to, w.lies, w.named, w.from, u, v.grows, now.size + 3 + C.moving.len(), v.size.trans(mapped(λ (n: ℕ) => n + 3 + C.moving.len(), s.size)), Outline::from_on(now.size + 3, C.moving.len()), carry(λ (n: ℕ) => vals_at(u, Outline::from_on(n + 3, C.moving.len())) = Some(K.is_.moving(w.after)), _, _, s.size, v.heap), from_on_long(_, _), now.size + 2, now.size, carry(λ (n: ℕ) => u.get(n + 2) = Some(word_value(w.at_)), _, _, s.size, v.begins), carry(λ (n: ℕ) => u.get(n) = Some(word_value(a + b)), _, _, s.size, v.sum));
+                    block_new(s, now, vals.size, λ _ _ => Same_for::mk(Refl(), λ free => free, Refl(), Refl()), Refl(), Refl(), λ _ is => is, λ y is => false_elim(older_one(vals, vals.size, some_there(is), Refl())), w.at_, a + b, wide, _, w.after, w.to, w.lies, w.named, w.from, u, v.grows, now.size + 3 + C.moving.len(), v.size.trans(cong_fn(λ (n: ℕ) => n + 3 + C.moving.len(), s.size)), Outline::from_on(now.size + 3, C.moving.len()), carry(λ (n: ℕ) => vals_at(u, Outline::from_on(n + 3, C.moving.len())) = Some(K.is_.moving(w.after)), _, _, s.size, v.heap), from_on_long(_, _), now.size + 2, now.size, carry(λ (n: ℕ) => u.get(n + 2) = Some(word_value(w.at_)), _, _, s.size, v.begins), carry(λ (n: ℕ) => u.get(n) = Some(word_value(a + b)), _, _, s.size, v.sum));
                 ends_call_then(D, take_routine(C, wide), _, _, _, _, args, w.does_, ends_yes(D, now.size + 1, answer(u, true, v.answer), on(w.fits, u, w.after, v.grows, next, stayed_changed(_, s, vals.size, w.after, w.to, w.from, λ c u new_ below => not_new(vals.size, u, new_, below), λ u below mine => still_ours(vals.size, now.ours, u, below, mine)))))
             },
             Inr(no) => {

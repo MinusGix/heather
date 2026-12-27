@@ -161,11 +161,11 @@ namespace Native::Owning::InHeap {
         there: vals_at(t, ns) = Some(new),
         has_: vals_at(t, now_heap) = Some(H.moving(m)),
     ):
-        ∃ ys: List<Value>, (vals_at(t, on_side(takes_heap(Label::mk(keeps, heap)), now_heap ++ ns, ns)) = Some(ys)) × Heap_comes(C, H, t, heap, m, new, ys)
+        ∃ ys: List<Value>, (vals_at(t, Bool::select(takes_heap(Label::mk(keeps, heap)), now_heap ++ ns, ns)) = Some(ys)) × Heap_comes(C, H, t, heap, m, new, ys)
     {
         match heap {
             None => ⟨H.moving(m) ++ new, (vals_append(now_heap, ns, new, there)(_, has_), Refl())⟩,
-            Some(h) => ⟨new, (there, (Refl(), mapped(vals_at(t), own(h, Refl())).trans(has_)))⟩,
+            Some(h) => ⟨new, (there, (Refl(), cong_fn(vals_at(t), own(h, Refl())).trans(has_)))⟩,
         }
     }
 
@@ -205,15 +205,15 @@ namespace Native::Owning::InHeap {
             have own: (x: List<ℕ>) → heap = Some(x) → x = now1.heap :=
                 λ x is => own_heap(_, h.after, x, is).trans(on.heap);
             have now_heap: vals_at(t, h.after.heap) = Some(A.K.is_.moving(m)) :=
-                mapped(vals_at(t), on.heap).trans(s1.heap);
+                cong_fn(vals_at(t), on.heap).trans(s1.heap);
             have fits1: Labels_fit([l, ..ls], e.vals, t) :=
-                more_labels(l, ls, e.vals, t, Label_fits::mk(λ v in_ => s1.ours_old(v, ours_before(on, v, in_)), λ x is => ⟨_, mapped(vals_at(t), own(x, is)).trans(s1.heap)⟩), fits);
+                more_labels(l, ls, e.vals, t, Label_fits::mk(λ v in_ => s1.ours_old(v, ours_before(on, v, in_)), λ x is => ⟨_, cong_fn(vals_at(t), own(x, is)).trans(s1.heap)⟩), fits);
             // One round, from a state in which both are in step.
             have each: (v: Vals(us)) → (ys: List<Value>) → Same(v, ys) → Gets_there([us, ..outs], goes(v), asks(v)) → Ends(D, c.inner, Table::push_all(ys)(t), Round_end(A, now1, t, s1.who, s1.bs, l, ls, us, outs, goes, asks, v)) := λ v ys handed gets => {
                 let r :=
                     arrive_typed(C, A.K.is_, A.was, A.given, now1, e, t, m, s1, keeps, heap, own, h.after, on.size, on.heap, on.places, on.lent, on.things, λ x free => still_free(on, x, free), us, v, ys, handed);
                 let run :=
-                    a([l, ..ls], mapped(λ (n: ℕ) => Succ(n), long), behind(C, l, us, ts.size, h.after), c.inner, c.went, push_vals(us)(ts, e, v), Table::push_all(ys)(t), handed.m, r.s, labels_later(fits1, r.more, r.grows), gets);
+                    a([l, ..ls], cong_fn(λ (n: ℕ) => Succ(n), long), behind(C, l, us, ts.size, h.after), c.inner, c.went, push_vals(us)(ts, e, v), Table::push_all(ys)(t), handed.m, r.s, labels_later(fits1, r.more, r.grows), gets);
                 ends_as(run, λ k ys good => round_end(k, ys)(good_back(r.grows, fits1, r.stayed, k, ys, good)))
             };
             let Next := Next_round(us, outs, goes);
@@ -265,7 +265,7 @@ namespace Native::Owning::InHeap {
                 old,
             )(ys0, same0);
             let whole :=
-                ends_loop(D, with_heap(C, takes_heap(l), us), on_side(takes_heap(l), h.after.heap ++ f.ns, f.ns), ys0, start2.proof.fst, rounds);
+                ends_loop(D, with_heap(C, takes_heap(l), us), Bool::select(takes_heap(l), h.after.heap ++ f.ns, f.ns), ys0, start2.proof.fst, rounds);
             let q := Code::repeat(outs, ts, us, start_, body);
             carry(λ (d: Raw) => Ends(D, d, t, Good_end(A, now, t, s.who, s.bs, ls, outs, Native::Goes(A.does_, outs, ts, q)(e), Asks(A.does_, A.asks, outs, ts, q)(e))), _, _, c.is_, ends_as(whole, loop_from_value(ts.size, fits)))
         }

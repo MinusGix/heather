@@ -145,15 +145,15 @@ namespace Native::Owning {
 
     theorem same_item_self(i: Item): same_item(i)(i) = Some(Refl()) {
         match i {
-            word(n) => Places::mapped(at_bits(n, n), same_count_self(n)),
+            word(n) => cong_fn(at_bits(n, n), same_count_self(n)),
             beside(a, b) with (one, two) => { rw(same_item, one, two); Refl() },
-            block(i) with (ih) => Places::mapped(at_block(i, i), ih),
+            block(i) with (ih) => cong_fn(at_block(i, i), ih),
         }
     }
 
     theorem same_kind_self(a: Kind): same_kind(a, a) = Some(Refl()) {
         match a {
-            block(i) => Places::mapped(at_own(i, i), same_item_self(i)),
+            block(i) => cong_fn(at_own(i, i), same_item_self(i)),
             _ => Refl(),
         }
     }
@@ -341,7 +341,7 @@ namespace Native::Owning {
         match ps {
             [] => λ _ o => o,
             [p, .._] with (rest) =>
-                λ j o => rest(Succ(j), Places::on_side(p.reads, o, with_thing(o, p.at, renamed(f, there(now, Some([j])))))),
+                λ j o => rest(Succ(j), Bool::select(p.reads, o, with_thing(o, p.at, renamed(f, there(now, Some([j])))))),
         }
     }
 

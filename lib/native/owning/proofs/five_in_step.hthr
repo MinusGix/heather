@@ -30,7 +30,7 @@ namespace Native::Owning::InHeap {
         match split(v, vals.size, Table::get_below(vals.push(x), v, y, is)) {
             before(low) => Inr((low, Table::get_older(vals, x, v, low).symm.trans(is))),
             last(here) =>
-                Inl((here, Option::some_inj(_, _, Table::get_newest(vals, x).symm.trans(mapped(vals.push(x).get(), here).symm.trans(is))))),
+                Inl((here, Option::some_inj(_, _, Table::get_newest(vals, x).symm.trans(cong_fn(vals.push(x).get(), here).symm.trans(is))))),
         }
     }
 
@@ -46,11 +46,11 @@ namespace Native::Owning::InHeap {
         places: ℕ → Where, n: ℕ, w: Where, v: ℕ,
         other: v = n → Empty,
     ): put_at(places, n, w)(v) = places(v) {
-        mapped(λ (t: Bool) => on_side(t, w, places(v)), Places::Short::not_same(v, n, other))
+        cong_fn(λ (t: Bool) => Bool::select(t, w, places(v)), Places::Short::not_same(v, n, other))
     }
 
     theorem place_new(places: ℕ → Where, n: ℕ, w: Where): put_at(places, n, w)(n) = w {
-        mapped(λ (t: Bool) => on_side(t, w, places(n)), same_self(n))
+        cong_fn(λ (t: Bool) => Bool::select(t, w, places(n)), same_self(n))
     }
 
     // # The things from outside
@@ -70,7 +70,7 @@ namespace Native::Owning::InHeap {
         match n {
             0 => λ _ => Refl(),
             n + 1 with (ih) =>
-                λ low => mapped(λ (o: Option<Value>) => or_older(o.bind(λ v => thing_in(v, k)), newest_in(vals.push(x), k, n)), Table::get_older(vals, x, n, low)).trans(mapped(or_older(vals.get(n).bind(λ v => thing_in(v, k))), ih(below_le(n, vals.size, low)))),
+                λ low => cong_fn(λ (o: Option<Value>) => or_older(o.bind(λ v => thing_in(v, k)), newest_in(vals.push(x), k, n)), Table::get_older(vals, x, n, low)).trans(cong_fn(or_older(vals.get(n).bind(λ v => thing_in(v, k))), ih(below_le(n, vals.size, low)))),
         }
     }
 
@@ -78,7 +78,7 @@ namespace Native::Owning::InHeap {
         newest_in(vals.push(x), k, vals.size + 1) = or_older(thing_in(x, k), newest_in(vals, k, vals.size))
     {
         have at_: newest_in(vals.push(x), k, Succ(vals.size)) = or_older(thing_in(x, k), newest_in(vals, k, vals.size)) :=
-            mapped(λ (o: Option<Value>) => or_older(o.bind(λ v => thing_in(v, k)), newest_in(vals.push(x), k, vals.size)), Table::get_newest(vals, x)).trans(mapped(or_older(thing_in(x, k)), newest_below(vals, x, k, vals.size)(le_refl(_))));
+            cong_fn(λ (o: Option<Value>) => or_older(o.bind(λ v => thing_in(v, k)), newest_in(vals.push(x), k, vals.size)), Table::get_newest(vals, x)).trans(cong_fn(or_older(thing_in(x, k)), newest_below(vals, x, k, vals.size)(le_refl(_))));
         carry(λ (n: ℕ) => newest_in(vals.push(x), k, n) = or_older(thing_in(x, k), newest_in(vals, k, vals.size)), _, _, next_is(vals.size).symm, at_)
     }
 
@@ -89,8 +89,8 @@ namespace Native::Owning::InHeap {
         t: Things_right(now, vals),
     ): Things_right(next, vals.push(x)) {
         λ k n is => {
-            let y := t(k, n, mapped(λ (ts: List<Lent × ℕ>) => newest(ts, k), same_).symm.trans(is));
-            ⟨y.witness, (grows_one(vals, x)(_, _, y.proof.fst), newest_on_top(vals, x, k).trans(mapped(λ (o: Option<Value>) => or_older(o, newest_in(vals, k, vals.size)), quiet(k)).trans(y.proof.snd)))⟩
+            let y := t(k, n, cong_fn(λ (ts: List<Lent × ℕ>) => newest(ts, k), same_).symm.trans(is));
+            ⟨y.witness, (grows_one(vals, x)(_, _, y.proof.fst), newest_on_top(vals, x, k).trans(cong_fn(λ (o: Option<Value>) => or_older(o, newest_in(vals, k, vals.size)), quiet(k)).trans(y.proof.snd)))⟩
         }
     }
 
@@ -164,29 +164,29 @@ namespace Native::Owning::InHeap {
     theorem has_cons_else(x: ℕ, xs: List<ℕ>, u: ℕ, other: u = x → Empty):
         Places::has([x, ..xs], u) = Places::has(xs, u)
     {
-        mapped(λ (b: Bool) => b || Places::has(xs, u), Places::Short::not_same(x, u, λ is => other(is.symm)))
+        cong_fn(λ (b: Bool) => b || Places::has(xs, u), Places::Short::not_same(x, u, λ is => other(is.symm)))
     }
 
     theorem has_cons_here(x: ℕ, xs: List<ℕ>): Places::has([x, ..xs], x) {
-        mapped(λ (b: Bool) => b || Places::has(xs, x), same_self(x))
+        cong_fn(λ (b: Bool) => b || Places::has(xs, x), same_self(x))
     }
 
-    theorem one_here(v: ℕ): Places::has([v], v) { mapped(λ (b: Bool) => b || false, same_self(v)) }
+    theorem one_here(v: ℕ): Places::has([v], v) { cong_fn(λ (b: Bool) => b || false, same_self(v)) }
 
     theorem one_else(v, x: ℕ, other: x = v → Empty): Places::has([v], x) = false {
         has_cons_else(v, [], x, other)
     }
 
-    fn keep_if(gone: Bool, x: ℕ, xs: List<ℕ>) → List<ℕ> { on_side(gone, xs, [x, ..xs]) }
+    fn keep_if(gone: Bool, x: ℕ, xs: List<ℕ>) → List<ℕ> { Bool::select(gone, xs, [x, ..xs]) }
 
     theorem without_here(xs: List<ℕ>, v: ℕ): Places::has(without(xs, [v]), v) = false {
         match xs {
             [] => Refl(),
             [x, ..xs] with (ih) => match is_or_not(x, v) {
                 Inl(is) =>
-                    mapped(λ (b: Bool) => Places::has(keep_if(b, x, without(xs, [v])), v), mapped(Places::has([v]), is).trans(one_here(v))).trans(ih),
+                    cong_fn(λ (b: Bool) => Places::has(keep_if(b, x, without(xs, [v])), v), cong_fn(Places::has([v]), is).trans(one_here(v))).trans(ih),
                 Inr(other) =>
-                    mapped(λ (b: Bool) => Places::has(keep_if(b, x, without(xs, [v])), v), one_else(v, x, other)).trans(has_cons_else(x, without(xs, [v]), v, λ is => other(is.symm)).trans(ih)),
+                    cong_fn(λ (b: Bool) => Places::has(keep_if(b, x, without(xs, [v])), v), one_else(v, x, other)).trans(has_cons_else(x, without(xs, [v]), v, λ is => other(is.symm)).trans(ih)),
             },
         }
     }
@@ -198,9 +198,9 @@ namespace Native::Owning::InHeap {
             [] => Refl(),
             [x, ..xs] with (ih) => match is_or_not(x, v) {
                 Inl(is) =>
-                    mapped(λ (b: Bool) => Places::has(keep_if(b, x, without(xs, [v])), u), mapped(Places::has([v]), is).trans(one_here(v))).trans(ih.trans(has_cons_else(x, xs, u, λ has_ => other(has_.trans(is))).symm)),
+                    cong_fn(λ (b: Bool) => Places::has(keep_if(b, x, without(xs, [v])), u), cong_fn(Places::has([v]), is).trans(one_here(v))).trans(ih.trans(has_cons_else(x, xs, u, λ has_ => other(has_.trans(is))).symm)),
                 Inr(no) =>
-                    mapped(λ (b: Bool) => Places::has(keep_if(b, x, without(xs, [v])), u), one_else(v, x, no)).trans(mapped(λ (b: Bool) => same(x, u) || b, ih)),
+                    cong_fn(λ (b: Bool) => Places::has(keep_if(b, x, without(xs, [v])), u), one_else(v, x, no)).trans(cong_fn(λ (b: Bool) => same(x, u) || b, ih)),
             },
         }
     }
@@ -231,7 +231,7 @@ namespace Native::Owning::InHeap {
         l: Lost(next, v, y),
     ): Stands(next, u, was, given, names, after, v, y) {
         have no: readable(next, v) = false :=
-            mapped(λ (b: Bool) => b || Places::has(next.lent, v), l.ours).trans(l.lent);
+            cong_fn(λ (b: Bool) => b || Places::has(next.lent, v), l.ours).trans(l.lent);
         carry(λ (w: Where) => Stands_at(next, u, was, given, names, after, v, y, w), _, _, l.placed.symm, ⟨l.slots, (l.was_, λ yes => impossible_tf(yes.symm.trans(no)))⟩)
     }
 
@@ -315,14 +315,14 @@ namespace Native::Owning::InHeap {
             },
             things_same(now, next, vals, x, things_, λ _ => Refl(), s.things),
             λ v has_ => {
-                let l := s.lent(v, mapped(λ (xs: List<ℕ>) => Places::has(xs, v), lent_).symm.trans(has_));
+                let l := s.lent(v, cong_fn(λ (xs: List<ℕ>) => Places::has(xs, v), lent_).symm.trans(has_));
                 let new_: v = vals.size → Empty :=
                     λ is => lt_irrefl(vals.size, carry(λ (v: ℕ) => v < vals.size, _, _, is, l.snd));
                 (
                     has_cons_else(vals.size, mid.ours, v, new_).trans(match is_or_not(v, v0) {
                         Inl(is0) => {
                             let y := value_there(vals, v, l.snd);
-                            impossible_tf(has_.symm.trans(mapped(Places::has(mid.lent), is0).trans(lost(y.witness, carry(λ (v: ℕ) => vals.get(v) = Some(y.witness), _, _, is0, y.proof)).lent)))
+                            impossible_tf(has_.symm.trans(cong_fn(Places::has(mid.lent), is0).trans(lost(y.witness, carry(λ (v: ℕ) => vals.get(v) = Some(y.witness), _, _, is0, y.proof)).lent)))
                         },
                         Inr(other) => others(v, other).ours.trans(l.fst),
                     }),
@@ -392,7 +392,7 @@ namespace Native::Owning::InHeap {
                 (
                     match is_or_not(v, v0) {
                         Inl(is0) =>
-                            mapped(Places::has(without(now.ours, [v0])), is0).trans(without_here(now.ours, v0)),
+                            cong_fn(Places::has(without(now.ours, [v0])), is0).trans(without_here(now.ours, v0)),
                         Inr(other) => without_else(now.ours, v0, v, other).trans(l.fst),
                     },
                     l.snd,
@@ -400,7 +400,7 @@ namespace Native::Owning::InHeap {
             },
             λ v mine => match is_or_not(v, v0) {
                 Inl(is0) =>
-                    impossible_tf(mine.symm.trans(mapped(Places::has(without(now.ours, [v0])), is0).trans(without_here(now.ours, v0)))),
+                    impossible_tf(mine.symm.trans(cong_fn(Places::has(without(now.ours, [v0])), is0).trans(without_here(now.ours, v0)))),
                 Inr(other) => s.ours_old(v, without_else(now.ours, v0, v, other).symm.trans(mine)),
             },
         )
@@ -424,14 +424,14 @@ namespace Native::Owning::InHeap {
         is: Where::block(start, size, wide) = Where::block(start2, size2, wide2),
     ): (start = start2) × (size = size2) {
         (
-            mapped(
+            cong_fn(
                 λ (w: Where) => match w {
                     here(m) => m,
                     block(a, _, _) => a,
                 },
                 is,
             ),
-            mapped(
+            cong_fn(
                 λ (w: Where) => match w {
                     here(m) => m,
                     block(_, b, _) => b,
@@ -453,7 +453,7 @@ namespace Native::Owning::InHeap {
         { a, b: Width }, { xs: List<Option<BitVec(bits(a))>> }, { ys: List<Option<BitVec(bits(b))>> },
         is: Value::mk(block_ty(a), xs) = Value::mk(block_ty(b), ys),
     ): a = b {
-        width_is(a).symm.trans(mapped(λ (v: Value) => width_of(v.ty), is)).trans(width_is(b))
+        width_is(a).symm.trans(cong_fn(λ (v: Value) => width_of(v.ty), is)).trans(width_is(b))
     }
 
     // How many places a value has, if it is a block of words.
@@ -485,17 +485,17 @@ namespace Native::Owning::InHeap {
             carry(λ (w: Where) => Stands_at(now, t, was, given, s.who, s.bs, v, Value::mk(block_ty(wide), slots), w), _, _, placed, s.values(v, _, is));
         have h: Stands_at(now, t, was, given, s.who, s.bs, v, Value::mk(block_ty(wide), slots), Where::block(start, size, wide)) :=
             carry(λ (there: Width) => Stands_at(now, t, was, given, s.who, s.bs, v, Value::mk(block_ty(wide), slots), Where::block(start, size, there)), _, _, one_width(h0.proof.fst).symm, h0);
-        let b := h.proof.snd(mapped(λ (b: Bool) => b || Places::has(now.lent, v), mine));
+        let b := h.proof.snd(cong_fn(λ (b: Bool) => b || Places::has(now.lent, v), mine));
         let eq := slots_inj(wide, _, _, h.proof.fst);
         match b.whose {
             Inl(ours) => Ours::mk(b.at_, b.n, b.begins, b.places, carry(λ (slots: List<Option<BitVec(bits(wide))>>) => Lies(wide, s.bs, b.at_, b.n, slots), _, _, eq.symm, b.lies), carry(λ (slots: List<Option<BitVec(bits(wide))>>) => Has_name(wide, s.who, v, b.at_, slots), _, _, eq.symm, ours.snd), λ c has_ => {
                 let o := s.owned(c, v, has_);
                 let where_ := block_inj(_, _, _, _, _, _, placed.symm.trans(o.placed));
                 have many: slots.len() = o.slots.len() :=
-                    mapped(places_in, Option::some_inj(_, _, is.symm.trans(o.value)));
+                    cong_fn(places_in, Option::some_inj(_, _, is.symm.trans(o.value)));
                 have at2: word_value(b.at_) = word_value(o.at_) :=
-                    Option::some_inj(_, _, b.begins.symm.trans(mapped(t.get(), where_.fst).trans(o.begins)));
-                (carry(λ (n: ℕ) => 0 < n, _, _, many.symm, o.some), o.is_.trans(mapped(λ (x: u64) => x.toNat(), Value::inj(w64_, _, _, at2).symm)))
+                    Option::some_inj(_, _, b.begins.symm.trans(cong_fn(t.get(), where_.fst).trans(o.begins)));
+                (carry(λ (n: ℕ) => 0 < n, _, _, many.symm, o.some), o.is_.trans(cong_fn(λ (x: u64) => x.toNat(), Value::inj(w64_, _, _, at2).symm)))
             }),
             Inr(no) => impossible_tf(mine.symm.trans(no.fst)),
         }

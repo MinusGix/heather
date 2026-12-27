@@ -10,7 +10,7 @@ namespace Native::Owning::Outline {
         match us {
             [] => λ _ _ => Unit,
             [u, .._] with (ih) =>
-                λ j vs => Places::on_side(is_ref(u), ((place_in(Value::mk(u, vs.fst)) = Some([j])) × Places::There(t, [j])) × ih(Succ(j), vs.snd), ih(j, vs.snd)),
+                λ j vs => Bool::select(is_ref(u), ((place_in(Value::mk(u, vs.fst)) = Some([j])) × Places::There(t, [j])) × ih(Succ(j), vs.snd), ih(j, vs.snd)),
         }
     }
 
@@ -57,8 +57,8 @@ namespace Native::Owning::Outline {
     ): Kept(u)(v)(c) {
         match u {
             owning(k) => match k {
-                place => Eq::trans(e, Places::mapped(as_cell, is_)),
-                look => Eq::trans(e, Places::mapped(as_cell, is_)),
+                place => Eq::trans(e, cong_fn(as_cell, is_)),
+                look => Eq::trans(e, cong_fn(as_cell, is_)),
                 owners => impossible_ft(r),
                 block(_) => impossible_ft(r),
             },
@@ -95,7 +95,7 @@ namespace Native::Owning::Outline {
         g: Values,
         s: Places::State,
     ) → Sort {
-        Enters_so(L, Places::on_side(b, [does(Places::Op::lend(n, j, Places::at_or(ways, Places::Way::write)(0))), ..enters(us)(Places::Short::tail(ways), Succ(n), Succ(j))], enters(us)(ways, Succ(n), j)), Places::on_side(b, [Is::own(j), ..params_are(us)(Succ(j))], [Is::good, ..params_are(us)(j)]), n, [u, ..us], vs, g, s)
+        Enters_so(L, Bool::select(b, [does(Places::Op::lend(n, j, Places::at_or(ways, Places::Way::write)(0))), ..enters(us)(Places::Short::tail(ways), Succ(n), Succ(j))], enters(us)(ways, Succ(n), j)), Bool::select(b, [Is::own(j), ..params_are(us)(Succ(j))], [Is::good, ..params_are(us)(j)]), n, [u, ..us], vs, g, s)
     }
 
     theorem enters_right({ L: Places::Language(Places::State) }, S: Speaks(L), g: Values, us: List<Ty>):
@@ -111,7 +111,7 @@ namespace Native::Owning::Outline {
             [] =>
                 λ ways n j vs s _ _ => Enters_so::mk(s.regs, Refl(), λ _ v h => Option::none_ne_some(v, h, _), λ _ _ => Refl()),
             [u, ..us] with (ih) => λ ways n j vs s => {
-                let on: (b: Bool) → is_ref(u) = b → Places::on_side(b, ((place_in(Value::mk(u, vs.fst)) = Some([j])) × Places::There(s.tree, [j])) × Own_places(s.tree, us)(Succ(j), vs.snd), Own_places(s.tree, us)(j, vs.snd)) → Words_from(s.regs, n, [u, ..us], vs) → Enters_as(L, b, ways, n, j, u, us, vs, g, s) := λ b => match b {
+                let on: (b: Bool) → is_ref(u) = b → Bool::select(b, ((place_in(Value::mk(u, vs.fst)) = Some([j])) × Places::There(s.tree, [j])) × Own_places(s.tree, us)(Succ(j), vs.snd), Own_places(s.tree, us)(j, vs.snd)) → Words_from(s.regs, n, [u, ..us], vs) → Enters_as(L, b, ways, n, j, u, us, vs, g, s) := λ b => match b {
                     true => λ r places words => {
                         let way := Places::at_or(ways, Places::Way::write)(0);
                         let t := Places::State::mk(Places::set(s.regs, n, Places::Cell::ref([j])), s.tree);
@@ -164,7 +164,7 @@ namespace Native::Owning::Outline {
     theorem minus_none(n: ℕ): n - 0 = n { by omega }
 
     theorem start_is(us: List<Ty>, vs: Vals(us), n: ℕ): start_values(us, vs)(n) = value_nth(us)(vs)(n) {
-        held_pushed(us)(Table::empty, Native::no_values, vs, n).trans(Places::mapped(λ (m: ℕ) => value_nth(us)(vs)(m), minus_none(n)))
+        held_pushed(us)(Table::empty, Native::no_values, vs, n).trans(cong_fn(λ (m: ℕ) => value_nth(us)(vs)(m), minus_none(n)))
     }
 
     theorem args_from(g: Values, us: List<Ty>):
@@ -173,7 +173,7 @@ namespace Native::Owning::Outline {
         match us {
             [] => λ _ _ _ => Refl(),
             [u, ..us] with (ih) =>
-                λ n vs h => (Eq::trans(Places::mapped(g, at_first(n)), h(0)), ih(Succ(n), vs.snd, λ i => Eq::trans(Places::mapped(g, one_on(n, i)), h(Succ(i))))),
+                λ n vs h => (Eq::trans(cong_fn(g, at_first(n)), h(0)), ih(Succ(n), vs.snd, λ i => Eq::trans(cong_fn(g, one_on(n, i)), h(Succ(i))))),
         }
     }
 
@@ -185,7 +185,7 @@ namespace Native::Owning::Outline {
         match b generalizing (h) {
             none => λ _ no => impossible_ft(no),
             one(n, o, there_) =>
-                λ k in_ => ⟨o, (Eq::trans(Places::mapped(g, only_one(n, k, in_)), there_), h(o, Refl()))⟩,
+                λ k in_ => ⟨o, (Eq::trans(cong_fn(g, only_one(n, k, in_)), there_), h(o, Refl()))⟩,
         }
     }
 
@@ -236,13 +236,13 @@ namespace Native::Owning::Outline {
             [us, ..outs] with (ih) => λ w base ways r => match r {
                 Inl(vs) => λ h => {
                     have here: ls(w) = Label::way(w, base, us, all, o) :=
-                        Eq::trans(Places::mapped(ls, at_first(w)), ways(0));
+                        Eq::trans(cong_fn(ls, at_first(w)), ways(0));
                     have at_: At_label(ls(w), ends(w), w, us, vs, g, s, x, t) := h;
                     rw(here) in at_;
-                    (at_.fst.trans(Places::mapped(Some::<ℕ>, same_less(w))), at_.snd)
+                    (at_.fst.trans(cong_fn(Some::<ℕ>, same_less(w))), at_.snd)
                 },
                 Inr(r) =>
-                    ih(Succ(w), base + us.len(), λ i => Eq::trans(Places::mapped(ls, one_on(w, i)), ways(Succ(i))), r),
+                    ih(Succ(w), base + us.len(), λ i => Eq::trans(cong_fn(ls, one_on(w, i)), ways(Succ(i))), r),
             },
         }
     }
@@ -264,8 +264,8 @@ namespace Native::Owning::Outline {
             [] => λ _ _ _ _ _ => (),
             [us, ..outs] with (ih) => λ w base ways one fits => {
                 have here: ls(w) = Label::way(w, base, us, all, o) :=
-                    Eq::trans(Places::mapped(ls, at_first(w)), ways(0));
-                (Places::along(λ (l: Label) => Fits_label(l, size, w, us), here.symm, (Refl(), (one, (less_all(base, us.len(), total(outs), all, fits), (low, le_refl(w)))))), ih(Succ(w), base + us.len(), λ i => Eq::trans(Places::mapped(ls, one_on(w, i)), ways(Succ(i))), more_base(base, us.len(), one), sum_moved(base, us.len(), total(outs), all, fits)))
+                    Eq::trans(cong_fn(ls, at_first(w)), ways(0));
+                (Places::along(λ (l: Label) => Fits_label(l, size, w, us), here.symm, (Refl(), (one, (less_all(base, us.len(), total(outs), all, fits), (low, le_refl(w)))))), ih(Succ(w), base + us.len(), λ i => Eq::trans(cong_fn(ls, one_on(w, i)), ways(Succ(i))), more_base(base, us.len(), one), sum_moved(base, us.len(), total(outs), all, fits)))
             },
         }
     }
@@ -288,8 +288,8 @@ namespace Native::Owning::Outline {
         match us {
             [] => λ _ => Refl(),
             [u, .._] with (ih) => λ j => match is_ref(u) {
-                true => Places::mapped(λ (n: ℕ) => Succ(n), ih(Succ(j))),
-                false => Places::mapped(λ (n: ℕ) => Succ(n), ih(j)),
+                true => cong_fn(λ (n: ℕ) => Succ(n), ih(Succ(j))),
+                false => cong_fn(λ (n: ℕ) => Succ(n), ih(j)),
             },
         }
     }

@@ -134,7 +134,7 @@ namespace Places {
         lent: arg(c.lent, i) = Some(b),
         at_b: Points(s.regs(b), p),
     ): Untouched(s, Places::leave(c, s, u), p) {
-        call_leaves(d, p, λ j a q loose is_ at_a => match d.ok.apart(i, j, b, a, λ e => impossible_tf(Eq::trans(reads, mapped(fixed, e).trans(loose))), lent, is_) {
+        call_leaves(d, p, λ j a q loose is_ at_a => match d.ok.apart(i, j, b, a, λ e => impossible_tf(Eq::trans(reads, cong_fn(fixed, e).trans(loose))), lent, is_) {
             Inl(both) => impossible_tf(Eq::trans(both.snd, loose)),
             Inr(e) => along(λ (k: Know) => Fact(k, p, q), e, d.w.known(Name::reg(b), Name::reg(a), p, q, at_b, at_a)),
         })
@@ -155,8 +155,8 @@ namespace Places {
     ): Apart(p, q) {
         match either(_, _, stay) {
             Inl(yes) =>
-                clear_right(w, y, z, p, q, not_true(_, λ e => false_elim(impossible_tf(Eq::trans(reads, mapped(λ (x: Name) => only_reads(kind(x)), name_eq(y, z, e)).trans(writes))))), h, g, yes),
-            Inr(no) => impossible_ft(mapped(Bool::not, reads).symm.trans(and_parts_(_, _, no).fst)),
+                clear_right(w, y, z, p, q, not_true(_, λ e => false_elim(impossible_tf(Eq::trans(reads, cong_fn(λ (x: Name) => only_reads(kind(x)), name_eq(y, z, e)).trans(writes))))), h, g, yes),
+            Inr(no) => impossible_ft(cong_fn(Bool::not, reads).symm.trans(and_parts_(_, _, no).fst)),
         }
     }
 
@@ -176,7 +176,7 @@ namespace Places {
             match rs {
                 [] => λ h => h,
                 [_, .._] with (ih) => λ h => match h {
-                    Inl(e) => Inl(mapped(f, e)),
+                    Inl(e) => Inl(cong_fn(f, e)),
                     Inr(h) => Inr(ih(h)),
                 },
             }
@@ -214,7 +214,7 @@ namespace Places {
                     let i_ := F.good.owners(i, low);
                     let is_ :=
                         read_pair(k, t.rows, Name::reg(now(t)(y)), Name::root(i), up(k, now(t)(y)), i, Refl(), low_(i, low), y_, i_).trans(pair_back(F.good, i, up(k, now(t)(y)), i_, y_).symm);
-                    impossible_tf(Eq::trans(still, L.blinded.over(up(k, now(t)(y)), ⟨i, (h, Eq::trans(mapped(is_apart, is_), no))⟩, reads)))
+                    impossible_tf(Eq::trans(still, L.blinded.over(up(k, now(t)(y)), ⟨i, (h, Eq::trans(cong_fn(is_apart, is_), no))⟩, reads)))
                 },
             };
             let go: Apart(e, z) × Out(e) := match seen {
@@ -231,7 +231,7 @@ namespace Places {
                             Inr(no) => {
                                 let is_ :=
                                     read_pair(k, t.rows, Name::root(i), Name::reg(now(t)(r)), i, up(k, now(t)(r)), low_(i, low), Refl(), i_, there_).trans(pair_back(F.good, up(k, now(t)(r)), i, there_, i_).symm);
-                                false_elim(out(L.holds(up(k, now(t)(r)), i, low, listed_as(λ r => up(k, now(t)(r)), rs, r)(in_), Eq::trans(mapped(is_apart, is_), no))))
+                                false_elim(out(L.holds(up(k, now(t)(r)), i, low, listed_as(λ r => up(k, now(t)(r)), rs, r)(in_), Eq::trans(cong_fn(is_apart, is_), no))))
                             },
                         },
                         λ j c2 less one two h => match told_bool(is_apart(f.know(Name::root(i), Name::root(j)))) {
@@ -241,7 +241,7 @@ namespace Places {
                                 let j_ := F.good.owners(j, less);
                                 let is_ :=
                                     read_pair(k, t.rows, Name::root(i), Name::root(j), i, j, low_(i, low), low_(j, less), i_, j_).trans(pair_back(F.good, j, i, j_, i_).symm);
-                                out(L.closed(j, i, low, h, Eq::trans(mapped(is_apart, is_), no)))
+                                out(L.closed(j, i, low, h, Eq::trans(cong_fn(is_apart, is_), no)))
                             },
                         },
                     )
@@ -263,7 +263,7 @@ namespace Places {
         ): Apart(p, q) {
             match Places::either(_, _, stay) {
                 Inl(e) =>
-                    impossible_tf(Eq::trans(reads, mapped(λ (x: Name) => only_reads(kinds(k, t.rows)(x)), name_eq(Name::reg(now(t)(y)), Name::reg(now(t)(z)), e)).trans(writes))),
+                    impossible_tf(Eq::trans(reads, cong_fn(λ (x: Name) => only_reads(kinds(k, t.rows)(x)), name_eq(Name::reg(now(t)(y)), Name::reg(now(t)(z)), e)).trans(writes))),
                 Inr(stay) =>
                     far_from_reader(w, kinds_now(k, t), Name::reg(y), Name::reg(z), reads, writes, p, q, h, g, _, stay),
             }
@@ -400,7 +400,7 @@ namespace Places {
         ): Apart(e, z) {
             let rs := step_writes(G, c);
             let A := ahead_right(F, rs);
-            let writes := mapped(only_reads, kind_ahead(F, rs, r)).symm.trans(writes);
+            let writes := cong_fn(only_reads, kind_ahead(F, rs, r)).symm.trans(writes);
             behind_far(F, w, rs, y, r, reads, still.looks, in_, A.looks.blinded.rows(up(k, now(t)(r))).dim.here_(used_here(_)(ready)), p, z, at_y, at_r, reader_stays(w, y, r, reads, writes, p, z, at_y, at_r, still.there_.stays_(r, u, used_, hit)), e, seen)
         }
 
@@ -454,7 +454,7 @@ namespace Places {
                         let T := call_tests(k, firm, ways, u, g, c, ok);
                         along(λ (s2: State) => Same_to(s, s2, p), is_, λ e seen => call_leaves(R.done, e, λ j a z loose lent at_a => {
                             let writes := constant_at(k, u, c.lent)(fixed_in(g), T.constant, j, a, lent, loose);
-                            step_far(F, w, G, Code::call(c), y, reads, still, a, _, Inr(⟨j, (lent, Refl())⟩), sent_hits(way_in(g)(j), kind_now(k, t, a), kind_now(k, t, y), loose, Eq::trans(mapped(only_reads, kind_ahead(F, loose_lent(g, c), a)), writes), reads), writes, lent_loose(c.lent)(λ j => ! fixed_in(g)(j), j, a, lent, mapped(Bool::not, loose)), T.lent(j, a, lent), p, z, at_y, at_a, e, seen)
+                            step_far(F, w, G, Code::call(c), y, reads, still, a, _, Inr(⟨j, (lent, Refl())⟩), sent_hits(way_in(g)(j), kind_now(k, t, a), kind_now(k, t, y), loose, Eq::trans(cong_fn(only_reads, kind_ahead(F, loose_lent(g, c), a)), writes), reads), writes, lent_loose(c.lent)(λ j => ! fixed_in(g)(j), j, a, lent, cong_fn(Bool::not, loose)), T.lent(j, a, lent), p, z, at_y, at_a, e, seen)
                         }))
                     },
                 },
@@ -557,7 +557,7 @@ namespace Places {
     ): (z: Path) → Places::enter(c, s).tree(z) = Places::enter(e, t).tree(z) {
         λ z => {
             let same_: (rooted(count(c), z) && was_lent(spots(s, c))(z)) = (rooted(count(e), z) && was_lent(spots(t, e))(z)) :=
-                mapped(λ (n: ℕ) => rooted(n, z) && was_lent(spots(s, c))(z), many).trans(mapped(rooted(count(e), z).and(), was_lent_shape(λ j => same_shape(_, _, copy(j)), z)));
+                cong_fn(λ (n: ℕ) => rooted(n, z) && was_lent(spots(s, c))(z), many).trans(cong_fn(rooted(count(e), z).and(), was_lent_shape(λ j => same_shape(_, _, copy(j)), z)));
             match told_bool(rooted(count(c), z) && was_lent(spots(s, c))(z)) {
                 Inr(no) =>
                     Eq::trans(side_false(_, _, Cell::none, no), side_false(_, _, Cell::none, same_.symm.trans(no))),
@@ -596,10 +596,10 @@ namespace Places {
         was_lent(ps)(rest ++ [j]) = was_lent(qs)(rest ++ [j])
     {
         match rest {
-            [] => mapped(is_ref, e),
+            [] => cong_fn(is_ref, e),
             [i, ..rest] with (ih) => match rest {
                 [] =>
-                    mapped(λ (b: Bool) => b || has_cell(ps(j), i), ih).trans(mapped(λ (v: Cell) => was_lent(qs)([j]) || has_cell(v, i), e)),
+                    cong_fn(λ (b: Bool) => b || has_cell(ps(j), i), ih).trans(cong_fn(λ (v: Cell) => was_lent(qs)([j]) || has_cell(v, i), e)),
                 [_, ..rest] => match rest {
                     [] => ih,
                     [_, .._] => ih,
@@ -624,10 +624,10 @@ namespace Places {
         j: ℕ, ps: ℕ → Cell, r: Path,
         out: Under(r, place_of(ps(j))) → Empty,
     ): inner(Succ(j), ps, r) = inner(j, ps, r) {
-        mapped(
+        cong_fn(
             λ (o: Option<Path>) => match o {
                 None => inner(j, ps, r),
-                Some(rest) => on_side(was_lent(ps)(rest ++ [j]), Some(rest ++ [j]), inner(j, ps, r)),
+                Some(rest) => Bool::select(was_lent(ps)(rest ++ [j]), Some(rest ++ [j]), inner(j, ps, r)),
             },
             nothing_within(_, strip_right(place_of(ps(j)), r), out),
         )
@@ -650,19 +650,20 @@ namespace Places {
                     Inl(e) => {
                         let go: (o: Option<Path>) → (match o {
                             None => inner(j, ps, r),
-                            Some(rest) => on_side(was_lent(ps)(rest ++ [j]), Some(rest ++ [j]), inner(j, ps, r)),
+                            Some(rest) => Bool::select(was_lent(ps)(rest ++ [j]), Some(rest ++ [j]), inner(j, ps, r)),
                         }) = (match o {
                             None => inner(j, qs, r),
-                            Some(rest) => on_side(was_lent(qs)(rest ++ [j]), Some(rest ++ [j]), inner(j, qs, r)),
+                            Some(rest) => Bool::select(was_lent(qs)(rest ++ [j]), Some(rest ++ [j]), inner(j, qs, r)),
                         }) := λ o => match o {
                             None => rest_,
                             Some(rest) =>
-                                mapped(λ (b: Bool) => on_side(b, Some(rest ++ [j]), inner(j, ps, r)), lent_by_one(j, ps, qs, e, rest)).trans(mapped(λ (o: Option<Path>) => on_side(was_lent(qs)(rest ++ [j]), Some(rest ++ [j]), o), rest_)),
+                                cong_fn(λ (b: Bool) => Bool::select(b, Some(rest ++ [j]), inner(j, ps, r)), lent_by_one(j, ps, qs, e, rest)).trans(cong_fn(λ (o: Option<Path>) => Bool::select(was_lent(qs)(rest ++ [j]), Some(rest ++ [j]), o), rest_)),
                         };
                         along(
                             λ (v: Cell) => inner(Succ(j), ps, r) = (match strip(place_of(v), r) {
                                 None => inner(j, qs, r),
-                                Some(rest) => on_side(was_lent(qs)(rest ++ [j]), Some(rest ++ [j]), inner(j, qs, r)),
+                                Some(rest) =>
+                                    Bool::select(was_lent(qs)(rest ++ [j]), Some(rest ++ [j]), inner(j, qs, r)),
                             }),
                             e,
                             go(strip(place_of(ps(j)), r)),
@@ -683,10 +684,10 @@ namespace Places {
             0 => λ _ => Refl(),
             j + 1 with (ih) => λ h => {
                 let test: is_part(ps(j), q, a, m) = is_part(qs(j), q, a, m) := match h(j, lt_self(j)) {
-                    Inl(e) => mapped(λ (v: Cell) => is_part(v, q, a, m), e),
+                    Inl(e) => cong_fn(λ (v: Cell) => is_part(v, q, a, m), e),
                     Inr(no) => not_part(_, q, a, m, no.fst).trans(not_part(_, q, a, m, no.snd).symm),
                 };
-                mapped(λ (b: Bool) => on_side(b, Cell::part([j], a, m), inner_part(j, ps, q, a, m)), test).trans(mapped(λ (v: Cell) => on_side(is_part(qs(j), q, a, m), Cell::part([j], a, m), v), ih(λ i low => h(i, lt_step(i, j, low)))))
+                cong_fn(λ (b: Bool) => Bool::select(b, Cell::part([j], a, m), inner_part(j, ps, q, a, m)), test).trans(cong_fn(λ (v: Cell) => Bool::select(is_part(qs(j), q, a, m), Cell::part([j], a, m), v), ih(λ i low => h(i, lt_step(i, j, low)))))
             },
         }
     }
@@ -706,12 +707,12 @@ namespace Places {
         ((r: Path) → Points(v, r) → Beside(n, ps, qs, r)) → into(n, ps, v) = into(n, qs, v)
     {
         match v {
-            ref(p) => λ h => mapped(inner_ref, same_inner(n, ps, qs, p)(h(p, Refl()))),
+            ref(p) => λ h => cong_fn(inner_ref, same_inner(n, ps, qs, p)(h(p, Refl()))),
             part(q, a, m) => match m {
                 0 => λ _ => Refl(),
                 m + 1 => λ h => {
                     let out := beside_part(_, q, h([a + 0, ..q], ⟨0, (zero_less(m), Refl())⟩));
-                    mapped(λ (v: Cell) => or_else(v, node_part(inner(n, ps, q), a, Succ(m))), same_parts(n, ps, qs, q, a, Succ(m))(out)).trans(mapped(λ (o: Option<Path>) => or_else(inner_part(n, qs, q, a, Succ(m)), node_part(o, a, Succ(m))), same_inner(n, ps, qs, q)(out)))
+                    cong_fn(λ (v: Cell) => or_else(v, node_part(inner(n, ps, q), a, Succ(m))), same_parts(n, ps, qs, q, a, Succ(m))(out)).trans(cong_fn(λ (o: Option<Path>) => or_else(inner_part(n, qs, q, a, Succ(m)), node_part(o, a, Succ(m))), same_inner(n, ps, qs, q)(out)))
                 },
             },
             _ => λ _ => Refl(),
@@ -741,7 +742,7 @@ namespace Places {
         u: State,
         run: Routine_does(Meaning(G, d), f)(Places::enter(c, s))(u),
     ): Also(Routine_does(Meaning(G, d), f)(Places::enter(e, t)), u) {
-        as_with_copies(G, d, f, c, e, s, t, many, λ j => finer_lent(λ v w h => copy_seen(count(c), spots(s, c), spots(t, e), v)(h.snd).trans(mapped(λ (n: ℕ) => into(n, spots(t, e), v), many).trans(mapped(into(count(e), spots(t, e)), h.fst))), _, _, copy(j)), passed, u, run)
+        as_with_copies(G, d, f, c, e, s, t, many, λ j => finer_lent(λ v w h => copy_seen(count(c), spots(s, c), spots(t, e), v)(h.snd).trans(cong_fn(λ (n: ℕ) => into(n, spots(t, e), v), many).trans(cong_fn(into(count(e), spots(t, e)), h.fst))), _, _, copy(j)), passed, u, run)
     }
 
     // One case, to see that this asks for nothing impossible. `x` holds an `&` to the owner 2, `y` is a copy

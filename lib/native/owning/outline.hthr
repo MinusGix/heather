@@ -60,7 +60,7 @@ namespace Native::Owning {
     fn from_lane(k: LaneTy) → In_lane(k) → BitVec(lane_bits(k)) {
         match k {
             word(_) => λ v => v,
-            bit => λ b => BitVec::ofNat(Places::on_side(b, 1, 0)),
+            bit => λ b => BitVec::ofNat(Bool::select(b, 1, 0)),
         }
     }
 
@@ -83,7 +83,7 @@ namespace Native::Owning {
     fn number(t: Ty) → Val(t) → ℕ {
         match t {
             word(_) => λ v => v.toNat(),
-            bit => λ b => on_side(b, 1, 0),
+            bit => λ b => Bool::select(b, 1, 0),
             buffer(w) => digits(bits(w)),
             lanes(_, k) => λ x => digits(lane_bits(k))(x.items.map(from_lane(k))),
             _ => λ _ => 0,
@@ -242,7 +242,7 @@ namespace Native::Owning {
         fn below(size: ℕ, xs: List<ℕ>) → List<ℕ> {
             match xs {
                 [] => [],
-                [x, .._] with (ih) => on_side(leb(Succ(x), size), [x, ..ih], ih),
+                [x, .._] with (ih) => Bool::select(leb(Succ(x), size), [x, ..ih], ih),
             }
         }
 
@@ -251,7 +251,7 @@ namespace Native::Owning {
         fn both(xs, ys: List<ℕ>) → List<ℕ> {
             match xs {
                 [] => [],
-                [x, .._] with (ih) => on_side(Places::has(ys, x), [x, ..ih], ih),
+                [x, .._] with (ih) => Bool::select(Places::has(ys, x), [x, ..ih], ih),
             }
         }
 
@@ -293,7 +293,7 @@ namespace Native::Owning {
             }
         }
 
-        fn or_not(ok: Bool, why: Not) → Option<Not> { on_side(ok, None, Some(why)) }
+        fn or_not(ok: Bool, why: Not) → Option<Not> { Bool::select(ok, None, Some(why)) }
 
         fn first_not(a, b: Option<Not>) → Option<Not> {
             match a {
@@ -322,7 +322,7 @@ namespace Native::Owning {
                 [] => λ _ => [],
                 [a, .._] with (ih) => λ bs => match bs {
                     [] => [],
-                    [b, ..bs] => [on_side(same_is(a, b), a, Is::other), ..ih(bs)],
+                    [b, ..bs] => [Bool::select(same_is(a, b), a, Is::other), ..ih(bs)],
                 },
             }
         }
@@ -335,7 +335,7 @@ namespace Native::Owning {
                 },
                 away(refs, ways, was, left) => match b {
                     away(refs2, ways2, was2, left2) =>
-                        on_side(same_all(refs)(refs2) && same_hows(ways)(ways2) && same(left, left2), Now::away(refs, ways, both(was, was2), left), Now::these([])),
+                        Bool::select(same_all(refs)(refs2) && same_hows(ways)(ways2) && same(left, left2), Now::away(refs, ways, both(was, was2), left), Now::these([])),
                     _ => Now::these([]),
                 },
             }
@@ -464,7 +464,7 @@ namespace Native::Owning {
                 [] => λ _ => None,
                 [u, .._] with (ih) => λ xs => match xs {
                     [] => None,
-                    [x, ..xs] => on_side(is_owners(u), Some(x), ih(xs)),
+                    [x, ..xs] => Bool::select(is_owners(u), Some(x), ih(xs)),
                 },
             }
         }
@@ -496,7 +496,7 @@ namespace Native::Owning {
         }
 
         fn no_value_there(a: At, u: Ty, x: ℕ) → Option<Not> {
-            on_side(is_owners(u), None, on_side(is_thing(u), Some(Not::outside(x)), no_place(a, x)))
+            Bool::select(is_owners(u), None, Bool::select(is_thing(u), Some(Not::outside(x)), no_place(a, x)))
         }
 
         // Values that a label or an operation takes. The outline looks after `owners` elsewhere.
@@ -517,7 +517,7 @@ namespace Native::Owning {
                 [u, .._] with (ih) => λ to xs => match xs {
                     [] => [],
                     [x, ..xs] =>
-                        on_side(is_owners(u) && is_new(now, x), [to, ..ih(Succ(to), xs)], ih(Succ(to), xs)),
+                        Bool::select(is_owners(u) && is_new(now, x), [to, ..ih(Succ(to), xs)], ih(Succ(to), xs)),
                 },
             }
         }
@@ -737,7 +737,7 @@ namespace Native::Owning {
                 no(w) => Lending::no(w),
                 // Where the routine doesn't write, the code has to say so, and only there.
                 ok(l) =>
-                    on_side(same(on_side(stays(how), 1, 0), on_side(read_only(way), 1, 0)), one_more(x, l, taken_as(a, x, free, along_way(way))), Lending::no(Not::unpaired(x))),
+                    Bool::select(same(Bool::select(stays(how), 1, 0), Bool::select(read_only(way), 1, 0)), one_more(x, l, taken_as(a, x, free, along_way(way))), Lending::no(Not::unpaired(x))),
             }
         }
 
@@ -756,7 +756,7 @@ namespace Native::Owning {
                 [] => λ j _ => or_not(same(j, refs.len()), Not::unpaired(j)),
                 [u, .._] with (ih) => λ j xs => match xs {
                     [] => None,
-                    [x, ..xs] => on_side(
+                    [x, ..xs] => Bool::select(
                         is_ref(u),
                         first_not(
                             match is_at(a, x) {
@@ -780,7 +780,7 @@ namespace Native::Owning {
                 [u, .._] with (ih) => λ to xs => match xs {
                     [] => [],
                     [x, ..xs] =>
-                        [on_side(is_ref(u) || is_owners(u), let_(to, 0), does(Places::Op::word(to, first_number, [x]))), ..ih(Succ(to), xs)],
+                        [Bool::select(is_ref(u) || is_owners(u), let_(to, 0), does(Places::Op::word(to, first_number, [x]))), ..ih(Succ(to), xs)],
                 },
             }
         }
@@ -792,7 +792,7 @@ namespace Native::Owning {
             }
         }
 
-        fn is_back(refs: List<ℕ>, u: Ty) → Is { on_side(is_ref(u), Is::back(refs), Is::good) }
+        fn is_back(refs: List<ℕ>, u: Ty) → Is { Bool::select(is_ref(u), Is::back(refs), Is::good) }
 
         // `from` is the value of the owners that is lent from, and `was` are all the newest ones.
         struct Lended {
@@ -827,7 +827,7 @@ namespace Native::Owning {
             way_to(label_at(ls, l), K, us, l, from)
         }
 
-        fn is_way(w: ℕ) → List<ℕ> → ℕ { λ ns => on_side(same(first_number(ns), w), 1, 0) }
+        fn is_way(w: ℕ) → List<ℕ> → ℕ { λ ns => Bool::select(same(first_number(ns), w), 1, 0) }
 
         // A test for each way but the last one.
         fn ways_on(ls: List<Label>, L: Lended, os: Ways) → List<ℕ> → (w, from, free: ℕ) → Drawn {
@@ -850,7 +850,7 @@ namespace Native::Owning {
                 None => Some(Lended::mk([], [], [], newest_in(a.now))),
                 Some(o) => match is_at(a, o) {
                     seen(refs, ways, o) =>
-                        on_side(is_new(a.now, o), Some(Lended::mk(refs, ways, [o], newest_in(a.now))), None),
+                        Bool::select(is_new(a.now, o), Some(Lended::mk(refs, ways, [o], newest_in(a.now))), None),
                     _ => None,
                 },
             }
@@ -901,7 +901,7 @@ namespace Native::Owning {
 
         fn other_than(n: ℕ, xs: List<ℕ>) → Option<ℕ> {
             let x := Places::at_or(xs, 0);
-            on_side(same(x(0), n), Some(x(1)), on_side(same(x(1), n), Some(x(0)), None))
+            Bool::select(same(x(0), n), Some(x(1)), Bool::select(same(x(1), n), Some(x(0)), None))
         }
 
         // Is this a `surely_apart` about `n`?
@@ -975,7 +975,7 @@ namespace Native::Owning {
                 repeat(_, ts, us, start_, inner) with (body) => λ ls a => {
                     let xs := numbers(us)(start_);
                     let now :=
-                        sent_new(a.now, us)(ts.size, xs) ++ on_side(is_quiet(_, _, inner), newest_in(a.now), []);
+                        sent_new(a.now, us)(ts.size, xs) ++ Bool::select(is_quiet(_, _, inner), newest_in(a.now), []);
                     unless(first_not(is_home(a), no_values(a, us)(xs)), and_drawn(body([Label::round(ts.size, us, now), ..ls], At::mk(Now::these(now), push_is(a.is_, one_each(us, all_good(us))))), λ x ends => Drawn::ok(one_after(hand_over(us, ts.size, ts.size + us.len(), xs) ++ [Places::Code::repeat(Places::Code::block(x))]), Places::Short::tail(ends))))
                 },
                 call(outs, ts, f, xs, to) =>
@@ -990,14 +990,14 @@ namespace Native::Owning {
             match us {
                 [] => λ _ _ _ => [],
                 [u, .._] with (ih) =>
-                    λ ways n j => on_side(is_ref(u), [does(Places::Op::lend(n, j, Places::at_or(ways, Places::Way::write)(0))), ..ih(Places::Short::tail(ways), Succ(n), Succ(j))], ih(ways, Succ(n), j)),
+                    λ ways n j => Bool::select(is_ref(u), [does(Places::Op::lend(n, j, Places::at_or(ways, Places::Way::write)(0))), ..ih(Places::Short::tail(ways), Succ(n), Succ(j))], ih(ways, Succ(n), j)),
             }
         }
 
         fn params_are(us: List<Ty>) → (j: ℕ) → List<Is> {
             match us {
                 [] => λ _ => [],
-                [u, .._] with (ih) => λ j => on_side(is_ref(u), [Is::own(j), ..ih(Succ(j))], [Is::good, ..ih(j)]),
+                [u, .._] with (ih) => λ j => Bool::select(is_ref(u), [Is::own(j), ..ih(Succ(j))], [Is::good, ..ih(j)]),
             }
         }
 

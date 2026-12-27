@@ -63,7 +63,7 @@ namespace Native::Optimize {
     }
 
     theorem carried_same(us: List<Ty>, p: us = us, v: Vals(us)): carry(Vals, us, us, p, v) = v {
-        mapped(λ (p: us = us) => carry(Vals, us, us, p, v), same_types_once(us, p))
+        cong_fn(λ (p: us = us) => carry(Vals, us, us, p, v), same_types_once(us, p))
     }
 
     // ## The same label
@@ -97,7 +97,7 @@ namespace Native::Optimize {
             here(ts, t) => λ m => {
                 let go: (x: Option<In<List<Ty>>(ts, t)>) → LeadsOn([t, ..ts], t)(x, leave([t, ..ts], t, m)) → ! is_found(x) = true → (v: Vals(t)) → leave([t, ..ts], t, m)(v) = Inl(v) := λ x => match x {
                     None =>
-                        λ i _ v => i.proof(v).trans(mapped(λ (v: Vals(t)) => Or::Inl::<Vals(t), Left(ts)>(v), carried_same(t, i.witness, v))),
+                        λ i _ v => i.proof(v).trans(cong_fn(λ (v: Vals(t)) => Or::Inl::<Vals(t), Left(ts)>(v), carried_same(t, i.witness, v))),
                     Some(_) => λ _ q => impossible_ft(q),
                 };
                 go(_, leads_on([t, ..ts], t, m))
@@ -109,7 +109,7 @@ namespace Native::Optimize {
                 }) = true → (v: Vals(t)) → leave([u, ..ts], t, m)(v) = Inr(leave(ts, t, x)(v)) := λ y => match y {
                     None => λ _ q => impossible_ft(q),
                     Some(m) =>
-                        λ i q v => i(v).trans(mapped(λ (z: Left(ts)) => Or::Inr::<Vals(u), Left(ts)>(z), ih(m, q, v))),
+                        λ i q v => i(v).trans(cong_fn(λ (z: Left(ts)) => Or::Inr::<Vals(u), Left(ts)>(z), ih(m, q, v))),
                 };
                 go(_, leads_on([u, ..ts], t, m))
             },
@@ -389,12 +389,12 @@ namespace Native::Optimize {
     {
         match c {
             jump(os, us, vs, l, xs) =>
-                λ ups outs ts ls m again e d p r h => ⟨route(outs, os)(ls, r), (mapped(leave(outs, vs, pick(outs, os, vs, l)(ls)), same_read(m, e, d, p, vs)(xs)).trans(route_leave(outs, os, vs, l)(ls, _).trans(mapped(route(outs, os)(ls), h))), Inl(Refl()))⟩,
+                λ ups outs ts ls m again e d p r h => ⟨route(outs, os)(ls, r), (cong_fn(leave(outs, vs, pick(outs, os, vs, l)(ls)), same_read(m, e, d, p, vs)(xs)).trans(route_leave(outs, os, vs, l)(ls, _).trans(cong_fn(route(outs, os)(ls), h))), Inl(Refl()))⟩,
             set(os, us, o, xs, _) with (rest) => λ ups outs ts ls m again e d p r h => {
                 let q := same_read(m, e, d, p, takes(o))(xs);
                 let v := compute(o)(read(takes(o), e)(move_places(m, takes(o))(xs)));
                 let w := compute(o)(read(takes(o), d)(xs));
-                let same: v = w := mapped(compute(o), q);
+                let same: v = w := cong_fn(compute(o), q);
                 let more :=
                     rest(ups, outs, ts.push(gives(o)), ls, lift(m), again, push(e, v), push(d, w), along(λ w => Alike(lift::<us, ts, gives(o)>(m), push(e, v), push(d, w)), same, same_lift(m, e, d, p, v)), r, h.snd);
                 ⟨more.witness, ((along(Fine(o), q, h.fst), more.proof.fst), more.proof.snd)⟩
@@ -456,9 +456,9 @@ namespace Native::Optimize {
                     Some(args) => Code::jump(outs, ts, f.params, again, move_places(m, f.params)(args)),
                 })(e)) := λ o => match o {
                     None =>
-                        λ _ => ⟨route(outs, os)(ls, r), (⟨h.witness, (w(g, _, h.witness, along(λ v => D(g, v, h.witness), same_read(m, e, d, p, g.params)(xs).symm, h.proof.fst)), route_both(outs, os, ls, g.ways)(ks, h.witness).trans(mapped(route(outs, os)(ls), h.proof.snd)))⟩, Inl(Refl()))⟩,
+                        λ _ => ⟨route(outs, os)(ls, r), (⟨h.witness, (w(g, _, h.witness, along(λ v => D(g, v, h.witness), same_read(m, e, d, p, g.params)(xs).symm, h.proof.fst)), route_both(outs, os, ls, g.ways)(ks, h.witness).trans(cong_fn(route(outs, os)(ls), h.proof.snd)))⟩, Inl(Refl()))⟩,
                     Some(args) =>
-                        λ i => ⟨leave(outs, f.params, again)(read(f.params, d)(args)), (mapped(leave(outs, f.params, again), same_read(m, e, d, p, f.params)(args)), Inr(⟨read(f.params, d)(args), (Refl(), i)⟩))⟩,
+                        λ i => ⟨leave(outs, f.params, again)(read(f.params, d)(args)), (cong_fn(leave(outs, f.params, again), same_read(m, e, d, p, f.params)(args)), Inr(⟨read(f.params, d)(args), (Refl(), i)⟩))⟩,
                 };
                 go(_, last_instead(D, f, g, us, d, os, xs, ks, ups, r, h.witness, h.proof.fst, h.proof.snd))
             },
@@ -504,7 +504,7 @@ namespace Native::Optimize {
     }
 
     theorem route_round(f: Routine, x: Left(f.ways)): route([f.params, ..f.ways], f.ways)(round_ways(f), x) = Inr(x) {
-        route_inner(f.params, f.ways, f.ways)(own(f.ways), x).trans(mapped(λ (x: Left(f.ways)) => Or::Inr::<Vals(f.params), Left(f.ways)>(x), route_own(f.ways)(x)))
+        route_inner(f.params, f.ways, f.ways)(own(f.ways), x).trans(cong_fn(λ (x: Left(f.ways)) => Or::Inr::<Vals(f.params), Left(f.ways)>(x), route_own(f.ways)(x)))
     }
 
     theorem routine_rounds(

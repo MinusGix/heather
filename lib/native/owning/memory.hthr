@@ -59,7 +59,7 @@ namespace Native::Owning::InHeap {
             owning(k) => match k {
                 block(i) => match i {
                     word(n) =>
-                        on_side(same(n, 8), Width::w8, on_side(same(n, 16), Width::w16, on_side(same(n, 32), Width::w32, Width::w64))),
+                        Bool::select(same(n, 8), Width::w8, Bool::select(same(n, 16), Width::w16, Bool::select(same(n, 32), Width::w32, Width::w64))),
                     _ => Width::w64,
                 },
                 _ => Width::w64,
@@ -186,7 +186,7 @@ namespace Native::Owning::InHeap {
     fn flat(us: List<Ty>) → List<Ty> {
         match us {
             [] => [],
-            [u, .._] with (ih) => on_side(is_block(u), [w64_, w64_] ++ ih, [u, ..ih]),
+            [u, .._] with (ih) => Bool::select(is_block(u), [w64_, w64_] ++ ih, [u, ..ih]),
         }
     }
 
@@ -200,7 +200,7 @@ namespace Native::Owning::InHeap {
         }
     }
 
-    fn with_heap(C: Heap_code, b: Bool, us: List<Ty>) → List<Ty> { on_side(b, C.moving ++ flat(us), flat(us)) }
+    fn with_heap(C: Heap_code, b: Bool, us: List<Ty>) → List<Ty> { Bool::select(b, C.moving ++ flat(us), flat(us)) }
 
     // How a routine returns that has run out: with the heap, and what it was lent from outside.
     fn ran_out(C: Heap_code, params: List<Ty>) → List<Ty> {
@@ -214,12 +214,12 @@ namespace Native::Owning::InHeap {
 
     // # Numbers
 
-    fn same_bit(a, b: Bool) → Bool { on_side(a, b, ! b) }
+    fn same_bit(a, b: Bool) → Bool { Bool::select(a, b, ! b) }
 
     fn without(xs, ys: List<ℕ>) → List<ℕ> {
         match xs {
             [] => [],
-            [x, .._] with (ih) => on_side(Places::has(ys, x), ih, [x, ..ih]),
+            [x, .._] with (ih) => Bool::select(Places::has(ys, x), ih, [x, ..ih]),
         }
     }
 
@@ -229,7 +229,7 @@ namespace Native::Owning::InHeap {
             [] => λ _ => [],
             [u, .._] with (ih) => λ xs => match xs {
                 [] => [],
-                [x, ..xs] => on_side(used_once(u), [x, ..ih(xs)], ih(xs)),
+                [x, ..xs] => Bool::select(used_once(u), [x, ..ih(xs)], ih(xs)),
             },
         }
     }
@@ -242,7 +242,7 @@ namespace Native::Owning::InHeap {
                 [] => [],
                 [x, ..xs] => {
                     let more := ih(Places::Short::tail(takes), xs);
-                    on_side(used_once(u) && same_bit(good, ! is_block(u) || Places::at_or(takes, false)(0)), [x, ..more], more)
+                    Bool::select(used_once(u) && same_bit(good, ! is_block(u) || Places::at_or(takes, false)(0)), [x, ..more], more)
                 },
             },
         }
@@ -253,7 +253,7 @@ namespace Native::Owning::InHeap {
     fn older_than(n: ℕ, xs: List<ℕ>) → List<ℕ> {
         match xs {
             [] => [],
-            [x, .._] with (ih) => on_side(leb(n, x), ih, [x, ..ih]),
+            [x, .._] with (ih) => Bool::select(leb(n, x), ih, [x, ..ih]),
         }
     }
 
@@ -422,7 +422,7 @@ namespace Native::Owning::InHeap {
         }
     }
 
-    fn put_at(at_: ℕ → Where, n: ℕ, w: Where) → ℕ → Where { λ m => on_side(same(m, n), w, at_(m)) }
+    fn put_at(at_: ℕ → Where, n: ℕ, w: Where) → ℕ → Where { λ m => Bool::select(same(m, n), w, at_(m)) }
 
     // `f` with these arguments returns in one way. Its results are the newest values in `then`.
     fn call_then(f: Native::Routine, xs: List<ℕ>, us: List<Ty>, then: Raw) → Raw {
@@ -444,7 +444,7 @@ namespace Native::Owning::InHeap {
     fn spent_by(xs: List<ℕ × ℕ>, v: ℕ) → ℕ {
         match xs {
             [] => v,
-            [x, .._] with (ih) => on_side(same(x.fst, v), x.snd, ih),
+            [x, .._] with (ih) => Bool::select(same(x.fst, v), x.snd, ih),
         }
     }
 
@@ -457,9 +457,9 @@ namespace Native::Owning::InHeap {
     // The numbers of this value in the new code: one, or two for a block.
     fn find_one(now: Now, n: ℕ) → Found {
         match now.places(n) {
-            here(m) => on_side(is_spent(now, n), Found::no(gone_(now, n)), Found::ok([m])),
+            here(m) => Bool::select(is_spent(now, n), Found::no(gone_(now, n)), Found::ok([m])),
             block(start, size, _) =>
-                on_side(readable(now, n), Found::ok([start, size]), Found::no(gone_(now, n))),
+                Bool::select(readable(now, n), Found::ok([start, size]), Found::no(gone_(now, n))),
         }
     }
 
@@ -506,7 +506,7 @@ namespace Native::Owning::InHeap {
         match vs {
             [] => λ now more => more(now),
             [v, .._] with (ih) =>
-                λ now more => on_side(Places::has(now.ours, v), ih(Now::mk(now.size, now.heap, without(now.ours, [v]), now.lent, now.places, now.things, [(v, now.at), ..now.spent], now.at), more), Out::no(on_side(Places::has(now.lent, v), Refused::only_lent(v, now.at), gone_(now, v)))),
+                λ now more => Bool::select(Places::has(now.ours, v), ih(Now::mk(now.size, now.heap, without(now.ours, [v]), now.lent, now.places, now.things, [(v, now.at), ..now.spent], now.at), more), Out::no(Bool::select(Places::has(now.lent, v), Refused::only_lent(v, now.at), gone_(now, v)))),
         }
     }
 
@@ -521,7 +521,7 @@ namespace Native::Owning::InHeap {
             [] => λ now more => more(now),
             [v, .._] with (ih) => λ now more => match now.places(v) {
                 block(start, size, w) =>
-                    on_side(Places::has(now.ours, v), on_side(has_width(C, w), on_code(ih(now_given(C, now, v), more), call_then(give_routine(C, w), heap_and(C, now, [start, size]), C.moving)), Out::no(Refused::other_items(now.at))), ih(now, more)),
+                    Bool::select(Places::has(now.ours, v), Bool::select(has_width(C, w), on_code(ih(now_given(C, now, v), more), call_then(give_routine(C, w), heap_and(C, now, [start, size]), C.moving)), Out::no(Refused::other_items(now.at))), ih(now, more)),
                 here(_) => ih(now, more),
             },
         }
@@ -543,7 +543,7 @@ namespace Native::Owning::InHeap {
     fn first_gone(keeps, ours: List<ℕ>) → Option<ℕ> {
         match keeps {
             [] => None,
-            [k, .._] with (ih) => on_side(Places::has(ours, k), ih, Some(k)),
+            [k, .._] with (ih) => Bool::select(Places::has(ours, k), ih, Some(k)),
         }
     }
 
@@ -554,7 +554,7 @@ namespace Native::Owning::InHeap {
         match heap {
             None => λ now => Out::ok(Raw::jump(l, now.heap ++ ns)),
             Some(h) =>
-                λ now => on_side(same_numbers(now.heap, h), Out::ok(Raw::jump(l, ns)), Out::no(Refused::other_heap)),
+                λ now => Bool::select(same_numbers(now.heap, h), Out::ok(Raw::jump(l, ns)), Out::no(Refused::other_heap)),
         }
     }
 
@@ -570,7 +570,7 @@ namespace Native::Owning::InHeap {
     fn newest(things: List<Lent × ℕ>, k: Lent) → Option<ℕ> {
         match things {
             [] => None,
-            [t, .._] with (ih) => on_side(t.fst.same_(k).is_some(), Some(t.snd), ih),
+            [t, .._] with (ih) => Bool::select(t.fst.same_(k).is_some(), Some(t.snd), ih),
         }
     }
 
@@ -634,7 +634,7 @@ namespace Native::Owning::InHeap {
         match us {
             [] => λ _ _ now => now,
             [u, .._] with (ih) =>
-                λ takes n now => ih(Places::Short::tail(takes), Succ(n), on_side(is_block(u) && ! Places::at_or(takes, false)(0), come_lent(u, n, now), come_one(u, n, now))),
+                λ takes n now => ih(Places::Short::tail(takes), Succ(n), Bool::select(is_block(u) && ! Places::at_or(takes, false)(0), come_lent(u, n, now), come_one(u, n, now))),
         }
     }
 
@@ -650,12 +650,12 @@ namespace Native::Owning::InHeap {
         }
     }
 
-    fn heap_for(changes_: Bool, now: Now) → Option<List<ℕ>> { on_side(changes_, None, Some(now.heap)) }
+    fn heap_for(changes_: Bool, now: Now) → Option<List<ℕ>> { Bool::select(changes_, None, Some(now.heap)) }
 
     // Behind a label.
     fn behind(C: Heap_code, l: Label, us: List<Ty>, n: ℕ, now: Now) → Now {
         let now := now_with(now, now.size, now.heap, l.keeps, now.places);
-        come(us)(n, on_side(takes_heap(l), new_heap(C, now), now))
+        come(us)(n, Bool::select(takes_heap(l), new_heap(C, now), now))
     }
 
     // ## Operations
@@ -681,7 +681,7 @@ namespace Native::Owning::InHeap {
         more: Now → Out,
     ) → Out {
         let args :=
-            λ (w: Width, go: (ℕ → ℕ) → Out) => on_side(has_width(C, w), with_found(find_all(now, xs), λ ns => go(λ i => Places::at_or(ns, 0)(i))), Out::no(Refused::other_items(now.at)));
+            λ (w: Width, go: (ℕ → ℕ) → Out) => Bool::select(has_width(C, w), with_found(find_all(now, xs), λ ns => go(λ i => Places::at_or(ns, 0)(i))), Out::no(Refused::other_items(now.at)));
         match o {
             take_block(w) => args(w, λ x => {
                 // The size, the answer, where it begins, and then the heap.
@@ -734,7 +734,7 @@ namespace Native::Owning::InHeap {
         match ways {
             [] => λ _ _ _ c => c,
             [us, ..more] with (ih) => λ to up now c => {
-                let back := on_side(given, new_heap(C, now), now);
+                let back := Bool::select(given, new_heap(C, now), now);
                 let then :=
                     leave_to(C, ls, up, Places::at_or(to, 0)(0), Outline::from_on(back.size, flat(us).len()), now_with(back, back.size + flat(us).len(), back.heap, back.ours, back.places));
                 ih(Places::Short::tail(to), up - 1, now, both(c, then, Raw::block(with_heap(C, given, us))))
@@ -795,7 +795,7 @@ namespace Native::Owning::InHeap {
     ) → Out {
         match plan {
             None =>
-                on_side(is_as_it_was(f), with_found(find_all(now, xs), λ ns => hand_on(sent_in(true, f.params)([], xs))(now, λ now => ways_back(C, ls, false, f.ways)(to, f.ways.len() - 1, now, Out::ok(Raw::call(f, ns, Outline::from_on(0, f.ways.len())))))), Out::no(Refused::not_yet)),
+                Bool::select(is_as_it_was(f), with_found(find_all(now, xs), λ ns => hand_on(sent_in(true, f.params)([], xs))(now, λ now => ways_back(C, ls, false, f.ways)(to, f.ways.len() - 1, now, Out::ok(Raw::call(f, ns, Outline::from_on(0, f.ways.len())))))), Out::no(Refused::not_yet)),
             Some(takes) =>
                 with_found(find_all(now, xs), λ ns => hand_on(sent_in(true, f.params)(takes, xs))(now, λ now => planned(C, ls, mine, f, ns, to, now, first_gone(sent_in(false, f.params)(takes, xs), now.ours ++ now.lent)))),
         }
@@ -838,8 +838,8 @@ namespace Native::Owning::InHeap {
 
     fn only_newest(ts: Scope, mine: List<Lent>, now: Now, o: Out) → Out {
         let still :=
-            on_side(newest_ours(now, mine), o, with_found(things_now(now, [], mine), λ _ => Out::no(Refused::not_yet)));
-        on_side(all_newest(ts, now, now.ours), still, Out::no(Refused::two_of_a_kind))
+            Bool::select(newest_ours(now, mine), o, with_found(things_now(now, [], mine), λ _ => Out::no(Refused::not_yet)));
+        Bool::select(all_newest(ts, now, now.ours), still, Out::no(Refused::two_of_a_kind))
     }
 
     fn takes_memory(o: Native::Op) → Bool {
@@ -898,7 +898,7 @@ namespace Native::Owning::InHeap {
     fn done(ls: List<Label>, used: ℕ → Bool, now: Now, vs: List<ℕ>) → List<ℕ> {
         match vs {
             [] => [],
-            [v, .._] with (ih) => on_side(is_at_block(now, v) && ! (kept_by(ls, v) || used(v)), [v, ..ih], ih),
+            [v, .._] with (ih) => Bool::select(is_at_block(now, v) && ! (kept_by(ls, v) || used(v)), [v, ..ih], ih),
         }
     }
 
@@ -960,7 +960,7 @@ namespace Native::Owning::InHeap {
             let now := at_value(size, now);
             with_found(find_all(now, xs), λ ns => hand_on(once_in(us)(xs))(now, λ now => {
                 let l := Label::mk(now.ours, heap_for(some_block(us) || changes_, now));
-                on_code(body([l, ..ls], behind(C, l, us, size, now)), Raw::repeat(with_heap(C, takes_heap(l), us), on_side(takes_heap(l), now.heap ++ ns, ns)))
+                on_code(body([l, ..ls], behind(C, l, us, size, now)), Raw::repeat(with_heap(C, takes_heap(l), us), Bool::select(takes_heap(l), now.heap ++ ns, ns)))
             }))
         }
     }
@@ -1026,7 +1026,7 @@ namespace Native::Owning::InHeap {
         takes: List<Bool>,
         c: Code(f.ways, Table::of_list(f.params)),
     ) → Out {
-        on_side(one_of_each(things_of(C.moving) ++ things_of(f.params)), place(C, G, things_of(f.params), f.ways, Table::of_list(f.params), c)(f.ways.map(λ _ => Label::mk([], None)), at_start(C, f.params, takes)), Out::no(Refused::two_of_a_kind))
+        Bool::select(one_of_each(things_of(C.moving) ++ things_of(f.params)), place(C, G, things_of(f.params), f.ways, Table::of_list(f.params), c)(f.ways.map(λ _ => Label::mk([], None)), at_start(C, f.params, takes)), Out::no(Refused::two_of_a_kind))
     }
 
     fn code_in(o: Out) → Option<Raw> {

@@ -42,7 +42,7 @@ namespace Native::Owning::InHeap {
 
     // # Lists that get one more, or not
 
-    fn also(b: Bool, x: ℕ, xs: List<ℕ>) → List<ℕ> { on_side(b, [x, ..xs], xs) }
+    fn also(b: Bool, x: ℕ, xs: List<ℕ>) → List<ℕ> { Bool::select(b, [x, ..xs], xs) }
 
     theorem also_in(b: Bool, x: ℕ, xs: List<ℕ>, u: ℕ, in_: Places::has(xs, u)): Places::has(also(b, x, xs), u) {
         in_rest(b, x, xs, u, in_)
@@ -80,7 +80,7 @@ namespace Native::Owning::InHeap {
         good: Bool, u: Ty, us: List<Ty>, takes: List<Bool>, blocks: List<Option<ℕ>>,
         plain: is_block(u) = false,
     ): sent_blocks(good, [u, ..us])(takes, blocks) = sent_blocks(good, us)(Places::Short::tail(takes), blocks) {
-        mapped(λ (b: Bool) => on_side(b, sent_blocks(good, [block_ty(Width::w64), ..us])(takes, blocks), sent_blocks(good, us)(Places::Short::tail(takes), blocks)), plain)
+        cong_fn(λ (b: Bool) => Bool::select(b, sent_blocks(good, [block_ty(Width::w64), ..us])(takes, blocks), sent_blocks(good, us)(Places::Short::tail(takes), blocks)), plain)
     }
 
     theorem sent_block(
@@ -89,7 +89,7 @@ namespace Native::Owning::InHeap {
     ):
         sent_blocks(good, [u, ..us])(takes, [b, ..blocks]) = also_at(good, Places::at_or(takes, false)(0), b, sent_blocks(good, us)(Places::Short::tail(takes), blocks))
     {
-        mapped(λ (t: Bool) => on_side(t, sent_blocks(good, [block_ty(Width::w64), ..us])(takes, [b, ..blocks]), sent_blocks(good, us)(Places::Short::tail(takes), [b, ..blocks])), yes).trans(match b {
+        cong_fn(λ (t: Bool) => Bool::select(t, sent_blocks(good, [block_ty(Width::w64), ..us])(takes, [b, ..blocks]), sent_blocks(good, us)(Places::Short::tail(takes), [b, ..blocks])), yes).trans(match b {
             None => Refl(),
             Some(_) => Refl(),
         })
@@ -122,14 +122,14 @@ namespace Native::Owning::InHeap {
             g.blocks,
             vals_cons(there, g.there),
             Kept::same_value(y, zs, g.new, g.blocks, plain, g.kept),
-            λ c in_ => named_later_(who, goes, b1, x, c, g.named(c, mapped(λ (xs: List<ℕ>) => Places::has(xs, c), eq(true)).symm.trans(in_))),
+            λ c in_ => named_later_(who, goes, b1, x, c, g.named(c, cong_fn(λ (xs: List<ℕ>) => Places::has(xs, c), eq(true)).symm.trans(in_))),
             λ c v in_ has_ => match in_also(b1, x, goes, v, in_) {
-                Inl(here) => false_elim(none(c, has_.trans(mapped(λ (v: ℕ) => Some(v), here.snd)))),
+                Inl(here) => false_elim(none(c, has_.trans(cong_fn(λ (v: ℕ) => Some(v), here.snd)))),
                 Inr(later) =>
-                    mapped(λ (xs: List<ℕ>) => Places::has(xs, c), eq(true)).trans(g.all_(c, v, later, has_)),
+                    cong_fn(λ (xs: List<ℕ>) => Places::has(xs, c), eq(true)).trans(g.all_(c, v, later, has_)),
             },
             carry(λ (xs: List<ℕ>) => NoDup(xs), sent_blocks(true, us)(Places::Short::tail(takes), g.blocks), sent_blocks(true, [u, ..us])(takes, g.blocks), eq(true).symm, g.apart),
-            λ c in_ => match g.seen(c, mapped(λ (xs: List<ℕ>) => Places::has(xs, c), eq(false)).symm.trans(in_)) {
+            λ c in_ => match g.seen(c, cong_fn(λ (xs: List<ℕ>) => Places::has(xs, c), eq(false)).symm.trans(in_)) {
                 Inl(ours) => Inl(named_later_(who, reads, b2, x, c, ours)),
                 Inr(no) => Inr(no),
             },
@@ -168,7 +168,7 @@ namespace Native::Owning::InHeap {
                     λ c in_ => named_later_(who, goes, true, v, c, named(c, in_)),
                     λ c x in_ has_ => match in_cons(v, goes, x, in_) {
                         Inl(here) =>
-                            false_elim(lt_irrefl(0, a.good(Refl()).snd.snd(c, has_.trans(mapped(λ (x: ℕ) => Some(x), here))).fst)),
+                            false_elim(lt_irrefl(0, a.good(Refl()).snd.snd(c, has_.trans(cong_fn(λ (x: ℕ) => Some(x), here))).fst)),
                         Inr(later) => all_(c, x, later, has_),
                     },
                     apart,
@@ -179,18 +179,18 @@ namespace Native::Owning::InHeap {
                     let mine := good.snd.fst(some_more(_));
                     Args_block::mk(
                         λ c in_ => match in_cons(at2, sent, c, in_) {
-                            Inl(here) => ⟨v, (has_cons_here(v, goes), mapped(who, here).trans(mine))⟩,
+                            Inl(here) => ⟨v, (has_cons_here(v, goes), cong_fn(who, here).trans(mine))⟩,
                             Inr(later) => named_later_(who, goes, true, v, c, named(c, later)),
                         },
                         λ c x in_ has_ => match in_cons(v, goes, x, in_) {
                             Inl(here) =>
-                                mapped(Places::has([at2, ..sent]), good.snd.snd(c, has_.trans(mapped(λ (x: ℕ) => Some(x), here))).snd).trans(has_cons_here(at2, sent)),
+                                cong_fn(Places::has([at2, ..sent]), good.snd.snd(c, has_.trans(cong_fn(λ (x: ℕ) => Some(x), here))).snd).trans(has_cons_here(at2, sent)),
                             Inr(later) => also_in(true, at2, sent, c, all_(c, x, later, has_)),
                         },
                         (
                             λ m => {
                                 let x := named(at2, mem_has(at2, sent, m));
-                                impossible_tf(x.proof.fst.symm.trans(mapped(Places::has(goes), Option::some_inj(_, _, x.proof.snd.symm.trans(mine))).trans(good.fst)))
+                                impossible_tf(x.proof.fst.symm.trans(cong_fn(Places::has(goes), Option::some_inj(_, _, x.proof.snd.symm.trans(mine))).trans(good.fst)))
                             },
                             apart,
                         ),
@@ -206,8 +206,8 @@ namespace Native::Owning::InHeap {
                 [_, .._] => λ a => Args_block::mk(named, all_, apart, λ c in_ => match in_cons(at2, read_at, c, in_) {
                     Inl(here) => match a.read(Refl()) {
                         Inl(mine) =>
-                            Inl(⟨v, (has_cons_here(v, reads), mapped(who, here).trans(mine(some_more(_))))⟩),
-                        Inr(none) => Inr(mapped(who, here).trans(none(some_more(_)))),
+                            Inl(⟨v, (has_cons_here(v, reads), cong_fn(who, here).trans(mine(some_more(_))))⟩),
+                        Inr(none) => Inr(cong_fn(who, here).trans(none(some_more(_)))),
                     },
                     Inr(later) => match seen(c, later) {
                         Inl(x) => Inl(named_later_(who, reads, true, v, c, x)),
@@ -237,13 +237,13 @@ namespace Native::Owning::InHeap {
         let ws := λ (good: Bool) => sent_blocks(good, us)(Places::Short::tail(takes), g.blocks);
         let b := spot(wide, at_, slots);
         have eq: (good: Bool) → sent_blocks(good, [u, ..us])(takes, [b, ..g.blocks]) = also_at(good, k, b, ws(good)) :=
-            λ good => sent_block(good, u, us, takes, b, g.blocks, yes).trans(mapped(λ (k: Bool) => also_at(good, k, b, ws(good)), is_k));
+            λ good => sent_block(good, u, us, takes, b, g.blocks, yes).trans(cong_fn(λ (k: Bool) => also_at(good, k, b, ws(good)), is_k));
         have facts: Args_block(who, v, k, b, goes, reads, ws(true), ws(false)) :=
             block_facts(who, v, k, at_, goes, reads, ws(true), ws(false), g.named, g.all_, g.apart, g.seen, wide, slots)(a);
         Args::mk([word_value(at_), word_value(n), ..g.new], [b, ..g.blocks], vals_cons(begins, vals_cons(places, g.there)), kept_spot(lies, g.kept),
-            λ c in_ => facts.named(c, mapped(λ (xs: List<ℕ>) => Places::has(xs, c), eq(true)).symm.trans(in_)),
-            λ c x in_ has_ => mapped(λ (xs: List<ℕ>) => Places::has(xs, c), eq(true)).trans(facts.all_(c, x, in_, has_)), carry(λ (xs: List<ℕ>) => NoDup(xs), also_at(true, k, b, ws(true)), sent_blocks(true, [u, ..us])(takes, [b, ..g.blocks]), eq(true).symm, facts.apart),
-            λ c in_ => facts.seen(c, mapped(λ (xs: List<ℕ>) => Places::has(xs, c), eq(false)).symm.trans(in_)))
+            λ c in_ => facts.named(c, cong_fn(λ (xs: List<ℕ>) => Places::has(xs, c), eq(true)).symm.trans(in_)),
+            λ c x in_ has_ => cong_fn(λ (xs: List<ℕ>) => Places::has(xs, c), eq(true)).trans(facts.all_(c, x, in_, has_)), carry(λ (xs: List<ℕ>) => NoDup(xs), also_at(true, k, b, ws(true)), sent_blocks(true, [u, ..us])(takes, [b, ..g.blocks]), eq(true).symm, facts.apart),
+            λ c in_ => facts.seen(c, cong_fn(λ (xs: List<ℕ>) => Places::has(xs, c), eq(false)).symm.trans(in_)))
     }
 
     // # All of them
@@ -283,7 +283,7 @@ namespace Native::Owning::InHeap {
                     let z := Value::mk(block_ty(wide), slots);
                     have eq: y = z := st.proof.fst;
                     have goes_: goes_too(true, y.ty, k) = k :=
-                        mapped(λ (y: Value) => goes_too(true, y.ty, k), eq);
+                        cong_fn(λ (y: Value) => goes_too(true, y.ty, k), eq);
                     let d := carry(λ (b: Bool) => Distinct(also(b, x, goes)), _, _, goes_, distinct);
                     have a: Block_arg(wide, s.who, x, h.at_, slots, k, goes) := Block_arg::mk(
                         λ good => {
@@ -293,7 +293,7 @@ namespace Native::Owning::InHeap {
                                     Inl(name) => name.snd,
                                     Inr(no) => impossible_tf(mine.symm.trans(no.fst)),
                                 },
-                                same_once(s, x, wide, slots, is.trans(mapped(λ (y: Value) => Some(y), eq)), mine, start, size, placed, h.at_, h.begins),
+                                same_once(s, x, wide, slots, is.trans(cong_fn(λ (y: Value) => Some(y), eq)), mine, start, size, placed, h.at_, h.begins),
                             ))
                         },
                         λ _ => match h.whose {
@@ -343,10 +343,10 @@ namespace Native::Owning::InHeap {
                     let eq := cons_inj(_, _, _, _, p.is_);
                     let f := both_ok(find_one(now, x), find_all(now, xs), ns, ok_);
                     let more :=
-                        ih(xs, v.snd, p.more.trans(mapped(λ (vs: List<Value>) => Some(vs), eq.snd)), takes2, distinct_rest(b, x, goes, distinct), λ u in_ => ours(u, in_rest(b, x, goes, u, in_)), f.proof.witness, f.proof.proof.fst.snd);
-                    let one := p.one.trans(mapped(λ (v: Value) => Some(v), eq.fst));
+                        ih(xs, v.snd, p.more.trans(cong_fn(λ (vs: List<Value>) => Some(vs), eq.snd)), takes2, distinct_rest(b, x, goes, distinct), λ u in_ => ours(u, in_rest(b, x, goes, u, in_)), f.proof.witness, f.proof.proof.fst.snd);
+                    let one := p.one.trans(cong_fn(λ (v: Value) => Some(v), eq.fst));
                     let whole :=
-                        args_one(s, Value::mk(u, v.fst), x, one, f.proof.witness, listed(us)(v.snd), goes, sent_in(false, us)(takes2, xs), us, takes, more, distinct, λ yes => ours(x, mapped(λ (b: Bool) => Places::has(also(b, x, goes), x), yes).trans(has_cons_here(x, goes))), now.places(x))(Refl(), s.values(x, _, one), f.witness, f.proof.proof.fst.fst);
+                        args_one(s, Value::mk(u, v.fst), x, one, f.proof.witness, listed(us)(v.snd), goes, sent_in(false, us)(takes2, xs), us, takes, more, distinct, λ yes => ours(x, cong_fn(λ (b: Bool) => Places::has(also(b, x, goes), x), yes).trans(has_cons_here(x, goes))), now.places(x))(Refl(), s.values(x, _, one), f.witness, f.proof.proof.fst.fst);
                     carry(λ (ns: List<ℕ>) => Args(s.bs, t, s.who, ns, listed([u, ..us])(v), sent_in(true, [u, ..us])(takes, [x, ..xs]), sent_in(false, [u, ..us])(takes, [x, ..xs]), [u, ..us], takes), _, _, f.proof.proof.snd, whole)
                 },
             },

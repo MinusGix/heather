@@ -427,14 +427,14 @@ namespace Native {
 
     theorem named_right(n: ℕ, c: Given, h: Given::named(n) = Some(c)): c.name() = n {
         match n {
-            1 => mapped(Given::name, Option::some_inj(_, _, h).symm),
-            2 => mapped(Given::name, Option::some_inj(_, _, h).symm),
-            3 => mapped(Given::name, Option::some_inj(_, _, h).symm),
-            4 => mapped(Given::name, Option::some_inj(_, _, h).symm),
-            5 => mapped(Given::name, Option::some_inj(_, _, h).symm),
-            6 => mapped(Given::name, Option::some_inj(_, _, h).symm),
-            7 => mapped(Given::name, Option::some_inj(_, _, h).symm),
-            8 => mapped(Given::name, Option::some_inj(_, _, h).symm),
+            1 => cong_fn(Given::name, Option::some_inj(_, _, h).symm),
+            2 => cong_fn(Given::name, Option::some_inj(_, _, h).symm),
+            3 => cong_fn(Given::name, Option::some_inj(_, _, h).symm),
+            4 => cong_fn(Given::name, Option::some_inj(_, _, h).symm),
+            5 => cong_fn(Given::name, Option::some_inj(_, _, h).symm),
+            6 => cong_fn(Given::name, Option::some_inj(_, _, h).symm),
+            7 => cong_fn(Given::name, Option::some_inj(_, _, h).symm),
+            8 => cong_fn(Given::name, Option::some_inj(_, _, h).symm),
             _ => Option::none_ne_some(c, h, _),
         }
     }
@@ -449,7 +449,7 @@ namespace Native {
                 match p: Given::named(name) {
                     None => Option::none_ne_some(d, h, _),
                     Some(c) =>
-                        ⟨c, moved_meant(c.name(), _, b, _, w, _, _, c.does(), d, h).trans(mapped(λ (n: ℕ) => Meant::mk(Routine::mk(n, b, w), d), named_right(name, c, p)))⟩,
+                        ⟨c, moved_meant(c.name(), _, b, _, w, _, _, c.does(), d, h).trans(cong_fn(λ (n: ℕ) => Meant::mk(Routine::mk(n, b, w), d), named_right(name, c, p)))⟩,
                 }
             },
         }

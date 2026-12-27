@@ -15,7 +15,7 @@ namespace Native::Owning::Squares {
     // `square_of` calls nothing. So this is the whole program before.
     fn before_ → Program { Program::empty.with_native(square_of::native) }
 
-    fn plans_ → InHeap::Plans { λ n => on_side(same(n, square_is.name), Some([]), None) }
+    fn plans_ → InHeap::Plans { λ n => Bool::select(same(n, square_is.name), Some([]), None) }
 
     fn new_is → Native::Routine { InHeap::routine_with(C_, square_is) }
 
@@ -39,7 +39,7 @@ namespace Native::Owning::Squares {
     // Its number is no name of a second entrance.
     theorem small_plans_: (n: ℕ) → (takes: List<Bool>) → plans_(n) = Some(takes) → leb(pow(2, 64), n) = false {
         λ n takes => {
-            have by_side: (b: Bool) → same(n, square_is.name) = b → on_side(b, Some([]), None) = Some(takes) → leb(pow(2, 64), n) = false := λ b => match b {
+            have by_side: (b: Bool) → same(n, square_is.name) = b → Bool::select(b, Some([]), None) = Some(takes) → leb(pow(2, 64), n) = false := λ b => match b {
                 true =>
                     λ is _ => carry(λ (n: ℕ) => leb(pow(2, 64), n) = false, _, _, same_sound(_, _, is).symm, Refl()),
                 false => λ _ no => Option::none_ne_some(takes, no, _),
@@ -106,8 +106,8 @@ namespace Native::Owning::Squares {
             → InHeap::returned(new_is.ways)(put((says(o), after))) = (InHeap::returned(square_is.ways)(found(o)).fst, InHeap::FixedHeap::moving(after) ++ values)
     {
         match o {
-            None => λ is => mapped(λ (vs: List<Value>) => (0, InHeap::FixedHeap::moving(after) ++ vs), is.symm),
-            Some(x) => λ is => mapped(λ (vs: List<Value>) => (1, InHeap::FixedHeap::moving(after) ++ vs), is.symm),
+            None => λ is => cong_fn(λ (vs: List<Value>) => (0, InHeap::FixedHeap::moving(after) ++ vs), is.symm),
+            Some(x) => λ is => cong_fn(λ (vs: List<Value>) => (1, InHeap::FixedHeap::moving(after) ++ vs), is.symm),
         }
     }
 
@@ -136,7 +136,7 @@ namespace Native::Owning::Squares {
             Inr(out) => {
                 let o := out.out;
                 let does_ :=
-                    InHeap::does_this(Returns(after_), new_is, (count, (words_of(h), (n, (k, ())))), put((Answer::ran_out, o.after)), o.does_, Refl(), mapped(λ (vs: List<Value>) => (2, InHeap::FixedHeap::moving(o.after) ++ vs), Option::some_inj(_, _, o.then)));
+                    InHeap::does_this(Returns(after_), new_is, (count, (words_of(h), (n, (k, ())))), put((Answer::ran_out, o.after)), o.does_, Refl(), cong_fn(λ (vs: List<Value>) => (2, InHeap::FixedHeap::moving(o.after) ++ vs), Option::some_inj(_, _, o.then)));
                 ⟨(Answer::ran_out, o.after), (Inr(Refl()), does_)⟩
             },
         }

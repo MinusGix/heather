@@ -45,7 +45,7 @@ namespace Native::Optimize {
     }
 
     theorem index_is(g: Table<Value>, n: ℕ, v, w: BitVec(64), a: HoldsIndex(g, n, v), b: HoldsIndex(g, n, w)): v = w {
-        Option::some_inj(v, w, mapped(λ (o: Option<Value>) => val_of(o, index), Eq::symm(a).trans(b)))
+        Option::some_inj(v, w, cong_fn(λ (o: Option<Value>) => val_of(o, index), Eq::symm(a).trans(b)))
     }
 
     // ## Two of them
@@ -78,7 +78,7 @@ namespace Native::Optimize {
     ): Empty {
         let s := Bool::and_true_split(_, _, h);
         let no: l.step = m.step → Empty :=
-            λ e => impossible_ft(Eq::trans(Eq::symm(mapped(Bool::not, Eq::trans(mapped(l.step.eq_bit(), e), same_word_bit(l.step)))), s.right));
+            λ e => impossible_ft(Eq::trans(Eq::symm(cong_fn(Bool::not, Eq::trans(cong_fn(l.step.eq_bit(), e), same_word_bit(l.step)))), s.right));
         let go: (x, y: Option<ℕ>) → l.base = x → m.base = y → same_base(x, y) → Empty := λ x y => match x {
             None => match y {
                 None => λ p q _ => {
@@ -93,9 +93,9 @@ namespace Native::Optimize {
                 Some(j) => λ p q z => {
                     let one := carry(λ (o: Option<ℕ>) => Line::Gives(g, Line::mk(o, l.step), v), _, _, p, a);
                     let two :=
-                        carry(λ (o: Option<ℕ>) => Line::Gives(g, Line::mk(o, m.step), v), _, _, q.trans(mapped(Some::<ℕ>, same_sound(i, j, z).symm)), b);
+                        carry(λ (o: Option<ℕ>) => Line::Gives(g, Line::mk(o, m.step), v), _, _, q.trans(cong_fn(Some::<ℕ>, same_sound(i, j, z).symm)), b);
                     let u := index_is(g, i, one.witness, two.witness, one.proof.fst, two.proof.fst);
-                    no(same_step(one.witness, _, _, Eq::trans(one.proof.snd, Eq::trans(two.proof.snd, mapped(λ (u: BitVec(64)) => u + m.step, u)))))
+                    no(same_step(one.witness, _, _, Eq::trans(one.proof.snd, Eq::trans(two.proof.snd, cong_fn(λ (u: BitVec(64)) => u + m.step, u)))))
                 },
             },
         };
@@ -112,7 +112,7 @@ namespace Native::Optimize {
             },
             Some(m) => match b {
                 None => λ h => impossible_ft(h),
-                Some(n) => λ h => mapped(Some::<ℕ>, same_sound(m, n, h)),
+                Some(n) => λ h => cong_fn(Some::<ℕ>, same_sound(m, n, h)),
             },
         }
     }
@@ -128,7 +128,7 @@ namespace Native::Optimize {
             mk(base, step) => match base {
                 None => λ a b => Eq::trans(a, b),
                 Some(n) =>
-                    λ a b => a.proof.snd.trans(mapped(λ (u: BitVec(64)) => u + step, index_is(g, n, a.witness, b.witness, a.proof.fst, b.proof.fst)).trans(b.proof.snd.symm)),
+                    λ a b => a.proof.snd.trans(cong_fn(λ (u: BitVec(64)) => u + step, index_is(g, n, a.witness, b.witness, a.proof.fst, b.proof.fst)).trans(b.proof.snd.symm)),
             },
         }
     }
@@ -280,13 +280,13 @@ namespace Native::Optimize {
     ): Line::Gives(h, line_of(cs, n, o, ns), v) {
         match o {
             word(w, _) => match w {
-                w64 => Option::some_inj(_, _, mapped(λ (x: Value) => x.as_ty(index), is)).symm,
+                w64 => Option::some_inj(_, _, cong_fn(λ (x: Value) => x.as_ty(index), is)).symm,
                 _ => own,
             },
             arith(k, w) => match w {
                 w64 => match ns {
                     [a, b] => {
-                        let e := Option::some_inj(_, _, mapped(λ (x: Value) => x.as_ty(index), is));
+                        let e := Option::some_inj(_, _, cong_fn(λ (x: Value) => x.as_ty(index), is));
                         carry(Line::Gives(h, line_plus(k, own_line(n), line_at(cs, a), line_at(cs, b))), _, _, e, line_plus_right(h, k, own_line(n), line_at(cs, a), line_at(cs, b), vs.fst, vs.snd.fst, line_later(g, h, more, _, _)(line_at_right(cs, g, are, a, vs.fst, held.fst)), line_later(g, h, more, _, _)(line_at_right(cs, g, are, b, vs.snd.fst, held.snd.fst)), carry(Line::Gives(h, own_line(n)), _, _, e, own)))
                     },
                     _ => own,
@@ -303,14 +303,14 @@ namespace Native::Optimize {
         l: Line, w: Value,
         new: (v: BitVec(64)) → w = Value::mk(index, v) → Line::Gives(g.push(w), l, v),
     ): LinesAre(cs.push(l), g.push(w)) {
-        LinesAre::mk(mapped(λ (n: ℕ) => n + 1, are.size), λ n m q v h => match split(n, cs.size, Table::get_below(cs.push(l), n, m, q)) {
+        LinesAre::mk(cong_fn(λ (n: ℕ) => n + 1, are.size), λ n m q v h => match split(n, cs.size, Table::get_below(cs.push(l), n, m, q)) {
             before(low) =>
                 line_later(g, _, grows_push(g, w), m, v)(are.each(n, m, Table::get_older(cs, l, n, low).symm.trans(q), v, Table::get_older(g, w, n, carry(λ (k: ℕ) => n < k, _, _, are.size, low)).symm.trans(h))),
             last(e) => {
                 let one: l = m :=
-                    Option::some_inj(l, m, Eq::trans(Table::get_newest(cs, l), mapped(cs.push(l).get(), e.symm).trans(q)));
+                    Option::some_inj(l, m, Eq::trans(Table::get_newest(cs, l), cong_fn(cs.push(l).get(), e.symm).trans(q)));
                 let two: w = Value::mk(index, v) :=
-                    Option::some_inj(w, _, Eq::trans(Table::get_newest(g, w), mapped(g.push(w).get(), e.trans(are.size).symm).trans(h)));
+                    Option::some_inj(w, _, Eq::trans(Table::get_newest(g, w), cong_fn(g.push(w).get(), e.trans(are.size).symm).trans(h)));
                 carry(λ (l: Line) => Line::Gives(g.push(w), l, v), _, _, one, new(v, two))
             },
         })
@@ -335,7 +335,7 @@ namespace Native::Optimize {
         match us {
             [] => λ _ _ _ _ a => a,
             [u, .._] with (ih) =>
-                λ cs ts d v a => ih(_, _, push(d, v.fst), v.snd, lines_push(cs, d.vals, a, _, Value::mk(u, v.fst), λ x e => own_line_right(_, cs.size, x, mapped(d.vals.push(Value::mk(u, v.fst)).get(), a.size).trans(Table::get_newest(d.vals, _).trans(mapped(Some::<Value>, e)))))),
+                λ cs ts d v a => ih(_, _, push(d, v.fst), v.snd, lines_push(cs, d.vals, a, _, Value::mk(u, v.fst), λ x e => own_line_right(_, cs.size, x, cong_fn(d.vals.push(Value::mk(u, v.fst)).get(), a.size).trans(Table::get_newest(d.vals, _).trans(cong_fn(Some::<Value>, e)))))),
         }
     }
 
@@ -351,7 +351,7 @@ namespace Native::Optimize {
         let w := Value::mk(gives(o), compute(o)(vs));
         let h := g.push(w);
         let more := grows_push(g, w);
-        lines_push(cs, g, are, _, w, λ v e => line_of_right(cs, g, h, more, are, cs.size, o, ns, vs, held, v, e, own_line_right(h, cs.size, v, mapped(h.get(), are.size).trans(Table::get_newest(g, w).trans(mapped(Some::<Value>, e))))))
+        lines_push(cs, g, are, _, w, λ v e => line_of_right(cs, g, h, more, are, cs.size, o, ns, vs, held, v, e, own_line_right(h, cs.size, v, cong_fn(h.get(), are.size).trans(Table::get_newest(g, w).trans(cong_fn(Some::<Value>, e))))))
     }
 
     // Each place by itself.
@@ -369,10 +369,10 @@ namespace Native::Optimize {
             0 => (Refl(), λ m l q => false_elim(below_zero(m, Table::get_below(Table::empty::<Line>, m, l, q)))),
             n + 1 with (ih) => {
                 let cs := own_lines(n);
-                (mapped(λ (n: ℕ) => n + 1, ih.fst).trans(one_more(n)), λ m l q => match split(m, cs.size, Table::get_below(cs.push(own_line(n)), m, l, q)) {
+                (cong_fn(λ (n: ℕ) => n + 1, ih.fst).trans(one_more(n)), λ m l q => match split(m, cs.size, Table::get_below(cs.push(own_line(n)), m, l, q)) {
                     before(low) => ih.snd(m, l, Table::get_older(cs, _, m, low).symm.trans(q)),
                     last(e) =>
-                        Eq::trans(Option::some_inj(_, _, Eq::trans(q, mapped(cs.push(own_line(n)).get(), e).trans(Table::get_newest(cs, _)))), mapped(own_line, e.trans(ih.fst))),
+                        Eq::trans(Option::some_inj(_, _, Eq::trans(q, cong_fn(cs.push(own_line(n)).get(), e).trans(Table::get_newest(cs, _)))), cong_fn(own_line, e.trans(ih.fst))),
                 })
             },
         }

@@ -240,7 +240,7 @@ namespace Native::Owning::Blocks {
 
     theorem small_plans2: (n: ℕ) → (takes: List<Bool>) → plans2(n) = Some(takes) → leb(pow(2, 64), n) = false {
         λ n takes => {
-            have by_side: (b: Bool) → same(n, 107) = b → on_side(b, Some([]), plans(n)) = Some(takes) → leb(pow(2, 64), n) = false := λ b => match b {
+            have by_side: (b: Bool) → same(n, 107) = b → Bool::select(b, Some([]), plans(n)) = Some(takes) → leb(pow(2, 64), n) = false := λ b => match b {
                 true =>
                     λ is _ => carry(λ (n: ℕ) => leb(pow(2, 64), n) = false, _, _, same_sound(_, _, is).symm, Refl()),
                 false => λ _ => small_plans(parts, Refl())(n, takes),

@@ -197,7 +197,7 @@ namespace Native::Owning::InHeap {
         mine: Places::has(without(ours, [v0]), v),
     ): (v = v0 → Empty) × Places::has(ours, v) {
         have other: v = v0 → Empty :=
-            λ is => impossible_tf(mine.symm.trans(mapped(Places::has(without(ours, [v0])), is).trans(without_here(ours, v0))));
+            λ is => impossible_tf(mine.symm.trans(cong_fn(Places::has(without(ours, [v0])), is).trans(without_here(ours, v0))));
         (other, without_else(ours, v0, v, other).symm.trans(mine))
     }
 }

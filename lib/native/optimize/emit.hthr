@@ -245,7 +245,7 @@ namespace Native::Optimize {
         find_each_ends(p, D, os, g, Q, Low, f, finds, takes(c.op))(_, i.vs, low, i.args, ts, e, G, _, h, λ ts2 e2 G2 ms more h2 a => {
             let new := push(e2, compute(c.op)(i.vs));
             let here: new.vals.get(ts2.size) = Some(w) :=
-                Eq::trans(get_pushed(e2, compute(c.op)(i.vs)), mapped(Some::<Value>, i.is));
+                Eq::trans(get_pushed(e2, compute(c.op)(i.vs)), cong_fn(Some::<Value>, i.is));
             let grown := grows_with(e2, gives(c.op), compute(c.op)(i.vs));
             let later := holds_later(p, g, e2.vals, new.vals, grown, G2, h2);
             set_ends(D, os, ts2, c.op, ms, _, e2, Q, i.vs, a, i.fine, k(_, new, _, ts2.size, grows_after(e.vals, e2.vals, new.vals, more, grown), one_of_is(Holds(p, g, new.vals), is_written_again(c.op), G2, _, later, hold_holds(p, g, new.vals, G2, later, n, ts2.size, w, x, here)), here))

@@ -110,11 +110,11 @@ namespace Native::Optimize {
     {
         match o {
             arith(k, u) =>
-                λ q i => NodeIs::mk((i.vs.snd.fst, (i.vs.fst, ())), held_turned(g, Ty::word(u), ns, i.vs, i.args), (), i.is.trans(mapped(λ (x: BitVec(bits(u))) => Value::mk(Ty::word(u), x), arith_turned(k, i.vs.fst, i.vs.snd.fst)(q)))),
+                λ q i => NodeIs::mk((i.vs.snd.fst, (i.vs.fst, ())), held_turned(g, Ty::word(u), ns, i.vs, i.args), (), i.is.trans(cong_fn(λ (x: BitVec(bits(u))) => Value::mk(Ty::word(u), x), arith_turned(k, i.vs.fst, i.vs.snd.fst)(q)))),
             compare(k, u) =>
-                λ q i => NodeIs::mk((i.vs.snd.fst, (i.vs.fst, ())), held_turned(g, Ty::word(u), ns, i.vs, i.args), (), i.is.trans(mapped(λ (x: Bool) => Value::mk(Ty::bit, x), compare_turned(k, i.vs.fst, i.vs.snd.fst)(q)))),
+                λ q i => NodeIs::mk((i.vs.snd.fst, (i.vs.fst, ())), held_turned(g, Ty::word(u), ns, i.vs, i.args), (), i.is.trans(cong_fn(λ (x: Bool) => Value::mk(Ty::bit, x), compare_turned(k, i.vs.fst, i.vs.snd.fst)(q)))),
             logic(k) =>
-                λ q i => NodeIs::mk((i.vs.snd.fst, (i.vs.fst, ())), held_turned(g, Ty::bit, ns, i.vs, i.args), (), i.is.trans(mapped(λ (x: Bool) => Value::mk(Ty::bit, x), logic_turned(k, i.vs.fst, i.vs.snd.fst)))),
+                λ q i => NodeIs::mk((i.vs.snd.fst, (i.vs.fst, ())), held_turned(g, Ty::bit, ns, i.vs, i.args), (), i.is.trans(cong_fn(λ (x: Bool) => Value::mk(Ty::bit, x), logic_turned(k, i.vs.fst, i.vs.snd.fst)))),
             _ => λ q => impossible_ft(q),
         }
     }
@@ -420,7 +420,7 @@ namespace Native::Optimize {
                     λ args i => inside(args, i.vs, i.args, s, _, λ r f => rest(ns, w.snd, a.snd, r, then, λ e d => k(e, λ v j => {
                         let y := d(v, j);
                         let z := f(v, y.fst);
-                        (z.fst, (both_same(mapped(compute(o), z.snd.fst).trans(value_same(o, _, _, i.is).symm), y.snd.fst), ((z.snd.snd, carry(Fine(o), _, _, z.snd.fst, i.fine)), y.snd.snd)))
+                        (z.fst, (both_same(cong_fn(compute(o), z.snd.fst).trans(value_same(o, _, _, i.is).symm), y.snd.fst), ((z.snd.snd, carry(Fine(o), _, _, z.snd.fst, i.fine)), y.snd.snd)))
                     }))),
                     _,
                 )(forms_are(p, g, vals, G, h, Graph::root(p, G, n), _, root_is(p, g, vals, G, h, n, _, a.fst), _)(Refl())),

@@ -47,9 +47,9 @@ namespace Native::Owning::InHeap {
         match k {
             0 => λ n i no => false_elim(below_empty(i, no)),
             k + 1 with (ih) => λ n i => match i {
-                0 => λ _ => mapped(λ (n: ℕ) => Some(n), none_more(n)),
+                0 => λ _ => cong_fn(λ (n: ℕ) => Some(n), none_more(n)),
                 i + 1 =>
-                    λ low => ih(Succ(n), i, below_pred(i, k, low)).trans(mapped(λ (n: ℕ) => Some(n), next_one(n, i))),
+                    λ low => ih(Succ(n), i, below_pred(i, k, low)).trans(cong_fn(λ (n: ℕ) => Some(n), next_one(n, i))),
             },
         }
     }
@@ -65,13 +65,13 @@ namespace Native::Owning::InHeap {
 
     theorem same_kind(l, k: Lent, yes: l.same_(k).is_some()): l = k {
         match e: l.same_(k) {
-            None => impossible_tf(mapped(λ (o: Option<(l = k)>) => o.is_some(), e).symm.trans(yes).symm),
+            None => impossible_tf(cong_fn(λ (o: Option<(l = k)>) => o.is_some(), e).symm.trans(yes).symm),
             Some(p) => p,
         }
     }
 
     theorem own_kind(k: Lent): k.same_(k).is_some() {
-        mapped(λ (o: Option<(k = k)>) => o.is_some(), Lent::same_self(k))
+        cong_fn(λ (o: Option<(k = k)>) => o.is_some(), Lent::same_self(k))
     }
 
     theorem thing_back(u: Table<Value>, w: Outside, k: Lent, m: ℕ, ks: List<Lent>):
@@ -91,15 +91,15 @@ namespace Native::Owning::InHeap {
                     carry(λ (xs: List<Value>) => vals_at(u, Outline::from_on(n, xs.len())) = Some(xs), _, _, b.proof.right.symm, there);
                 let v := vals_split(there2);
                 let eq := cons_inj(_, _, _, _, v.is_);
-                have by_side: (b2: Bool) → l.same_(k).is_some() = b2 → on_side(b2, Some(n), newest(numbered(ks)(Succ(n)), k)) = Some(m) → Thing_back(u, [l, ..ks], w, k, m) := λ b2 => match b2 {
+                have by_side: (b2: Bool) → l.same_(k).is_some() = b2 → Bool::select(b2, Some(n), newest(numbered(ks)(Succ(n)), k)) = Some(m) → Thing_back(u, [l, ..ks], w, k, m) := λ b2 => match b2 {
                     true => λ yes is => {
                         let same_ := same_kind(l, k, yes);
-                        Thing_back::mk(a.witness, mapped(u.get(), Option::some_inj(_, _, is)).symm.trans(v.one.trans(mapped(λ (x: Value) => Some(x), eq.fst))), mapped(w, same_).symm.trans(a.proof.left), mapped(λ (l: Lent) => k.same_(l).is_some() || is_kind(k, ks), same_).trans(mapped(λ (b: Bool) => b || is_kind(k, ks), own_kind(k))))
+                        Thing_back::mk(a.witness, cong_fn(u.get(), Option::some_inj(_, _, is)).symm.trans(v.one.trans(cong_fn(λ (x: Value) => Some(x), eq.fst))), cong_fn(w, same_).symm.trans(a.proof.left), cong_fn(λ (l: Lent) => k.same_(l).is_some() || is_kind(k, ks), same_).trans(cong_fn(λ (b: Bool) => b || is_kind(k, ks), own_kind(k))))
                     },
                     false => λ _ is => {
                         let more :=
-                            ih(Succ(n), b.witness, b.proof.left, v.more.trans(mapped(λ (xs: List<Value>) => Some(xs), eq.snd)), is);
-                        Thing_back::mk(more.x, more.there, more.then, mapped(λ (b: Bool) => k.same_(l).is_some() || b, more.kind).trans(or_true_(_)))
+                            ih(Succ(n), b.witness, b.proof.left, v.more.trans(cong_fn(λ (xs: List<Value>) => Some(xs), eq.snd)), is);
+                        Thing_back::mk(more.x, more.there, more.then, cong_fn(λ (b: Bool) => k.same_(l).is_some() || b, more.kind).trans(or_true_(_)))
                     },
                 };
                 by_side(l.same_(k).is_some(), Refl(), is)
@@ -111,12 +111,12 @@ namespace Native::Owning::InHeap {
         match ks {
             [] => λ _ _ => Refl(),
             [l, ..ks] with (ih) => λ n is => {
-                have by_side: (b: Bool) → l.same_(k).is_some() = b → on_side(b, Some(n), newest(numbered(ks)(Succ(n)), k)) = None → (k.same_(l).is_some() || is_kind(k, ks)) = false := λ b => match b {
+                have by_side: (b: Bool) → l.same_(k).is_some() = b → Bool::select(b, Some(n), newest(numbered(ks)(Succ(n)), k)) = None → (k.same_(l).is_some() || is_kind(k, ks)) = false := λ b => match b {
                     true => λ _ no => Option::none_ne_some(n, no.symm, _),
                     false => λ other is => {
                         have no: k.same_(l).is_some() = false :=
-                            not_so(_, λ yes => impossible_tf(own_kind(k).symm.trans(mapped(λ (l: Lent) => l.same_(k).is_some(), same_kind(k, l, yes)).trans(other))));
-                        mapped(λ (b: Bool) => b || is_kind(k, ks), no).trans(ih(Succ(n), is))
+                            not_so(_, λ yes => impossible_tf(own_kind(k).symm.trans(cong_fn(λ (l: Lent) => l.same_(k).is_some(), same_kind(k, l, yes)).trans(other))));
+                        cong_fn(λ (b: Bool) => b || is_kind(k, ks), no).trans(ih(Succ(n), is))
                     },
                 };
                 by_side(l.same_(k).is_some(), Refl(), is)
@@ -194,10 +194,10 @@ namespace Native::Owning::InHeap {
             is,
             λ i us at_ ys2 this up2 a went R land => {
                 have types_: types(zs) = us :=
-                    Option::some_inj(_, _, ty.fst.symm.trans(mapped(λ (i: ℕ) => f.ways.get(i), this.fst).symm.trans(at_)));
+                    Option::some_inj(_, _, ty.fst.symm.trans(cong_fn(λ (i: ℕ) => f.ways.get(i), this.fst).symm.trans(at_)));
                 let l := Places::at_or(tos, 0)(i);
                 have way: returned(outs)(route(outs, f.ways)(to, x)) = (l, zs) :=
-                    routes_say(outs, f.ways)(to, x, j, zs, Refl()).trans(mapped(λ (i: ℕ) => (Places::at_or(tos, 0)(i), zs), this.fst.symm));
+                    routes_say(outs, f.ways)(to, x, j, zs, Refl()).trans(cong_fn(λ (i: ℕ) => (Places::at_or(tos, 0)(i), zs), this.fst.symm));
                 way_right(A, now, h, e.vals, t, m, s, vs, sent, after, blocks, w, given, m2, holds, us, zs, values, ys2, types_, kept, apart, comes_as(C, A.K.is_, t, heap_back_(given, h), m2, values, ys, ys2, this.snd, comes), ls, fits, up2, l, a, went, R, λ ys3 handed => land(ys3, due(l, ys3, Inl(⟨route(outs, f.ways)(to, x), (⟨x, (did, Refl())⟩, ⟨zs, (way, handed)⟩)⟩))))
             },
             inner,

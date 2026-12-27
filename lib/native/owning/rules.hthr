@@ -105,14 +105,14 @@ namespace Places {
         mem: Memory,
     }
 
-    fn set<A>(f: ℕ → A, d: ℕ, v: A) → ℕ → A { λ r => on_side(same(r, d), v, f(r)) }
+    fn set<A>(f: ℕ → A, d: ℕ, v: A) → ℕ → A { λ r => Bool::select(same(r, d), v, f(r)) }
 
-    fn put(t: Tree, p: Path, v: Cell) → Tree { λ c => on_side(eq_path(c, p), v, t(c)) }
+    fn put(t: Tree, p: Path, v: Cell) → Tree { λ c => Bool::select(eq_path(c, p), v, t(c)) }
 
     fn eq_adr(a, b: Adr) → Bool { same(a.block, b.block) && same(a.index, b.index) }
 
     fn write(m: Memory, a: Adr, w: Word) → Memory {
-        Memory::mk(m.used, λ b => on_side(eq_adr(b, a), w, m.at(b)), m.room)
+        Memory::mk(m.used, λ b => Bool::select(eq_adr(b, a), w, m.at(b)), m.room)
     }
 
     // # Operations
@@ -559,7 +559,7 @@ namespace Places {
     // A new value in the register `d`. `row` is what is known of it and each other name, and `col`
     // of each other name and it.
     fn with_reg(f: Facts, d: ℕ, u: Bool, row, col: Name → Know, src: Source → Bool) → Facts {
-        Facts::mk(λ x => on_side(is_reg(d, x), u, f.use_(x)), λ x y => on_side(is_reg(d, x), on_side(is_reg(d, y), Know::beside, row(y)), on_side(is_reg(d, y), col(x), f.know(x, y))), f.split, λ x z => on_side(is_reg(d, x), src(z), f.not_from(x, z)))
+        Facts::mk(λ x => Bool::select(is_reg(d, x), u, f.use_(x)), λ x y => Bool::select(is_reg(d, x), Bool::select(is_reg(d, y), Know::beside, row(y)), Bool::select(is_reg(d, y), col(x), f.know(x, y))), f.split, λ x z => Bool::select(is_reg(d, x), src(z), f.not_from(x, z)))
     }
 
     fn word_facts(f: Facts, d: ℕ) → Facts { with_reg(f, d, true, λ _ => Know::apart, λ _ => Know::apart, λ _ => true) }
@@ -582,7 +582,7 @@ namespace Places {
             d,
             true,
             λ y => match y {
-                root(i) => on_side(same(i, j), Know::beside, Know::apart),
+                root(i) => Bool::select(same(i, j), Know::beside, Know::apart),
                 reg(r) => through(f.know(Name::reg(r), Name::root(j))),
             },
             λ x => f.know(x, Name::root(j)),
@@ -602,12 +602,13 @@ namespace Places {
             f,
             d,
             every(k, λ j => not_in(f, r, j) || f.use_(Name::root(j))),
-            λ y => meet_all(k, λ j => on_side(not_in(f, r, j), Know::apart, f.know(Name::root(j), y))),
+            λ y => meet_all(k, λ j => Bool::select(not_in(f, r, j), Know::apart, f.know(Name::root(j), y))),
             λ x => match x {
-                reg(_) => meet_all(k, λ j => on_side(not_in(f, r, j), Know::apart, through(f.know(Name::root(j), x)))),
+                reg(_) =>
+                    meet_all(k, λ j => Bool::select(not_in(f, r, j), Know::apart, through(f.know(Name::root(j), x)))),
                 // The loaded place is one of those in `j`. The others are apart from it.
                 root(i) =>
-                    meet_all(k, λ j => on_side(not_in(f, r, j), Know::apart, on_side(f.split(i, j), on_side(same(i, j), Know::beside, Know::apart), Know::nothing))),
+                    meet_all(k, λ j => Bool::select(not_in(f, r, j), Know::apart, Bool::select(f.split(i, j), Bool::select(same(i, j), Know::beside, Know::apart), Know::nothing))),
             },
             λ z => every(k, λ j => not_in(f, r, j) || f.not_from(Name::root(j), z)),
         )
@@ -640,18 +641,18 @@ namespace Places {
             λ n => match n {
                 reg(_) => f.use_(n),
                 root(j) =>
-                    on_side(is_all_of(k, f, r, j), f.use_(Name::reg(x)), (not_in(f, r, j) || f.use_(Name::reg(x))) && f.use_(n)),
+                    Bool::select(is_all_of(k, f, r, j), f.use_(Name::reg(x)), (not_in(f, r, j) || f.use_(Name::reg(x))) && f.use_(n)),
             },
             λ n y => match n {
                 reg(_) => f.know(n, y),
                 root(j) =>
-                    on_side(is_all_of(k, f, r, j), f.know(Name::reg(x), y), on_side(not_in(f, r, j), f.know(n, y), meet(f.know(n, y), f.know(Name::reg(x), y)))),
+                    Bool::select(is_all_of(k, f, r, j), f.know(Name::reg(x), y), Bool::select(not_in(f, r, j), f.know(n, y), meet(f.know(n, y), f.know(Name::reg(x), y)))),
             },
             λ i j => (is_all_of(k, f, r, i) || is_all_of(k, f, r, j) || f.split(i, j)) && (beside_new(k, f, r, x, i, j) && beside_new(k, f, r, x, j, i)),
             λ n z => match n {
                 reg(_) => f.not_from(n, z),
                 root(j) =>
-                    on_side(is_all_of(k, f, r, j), f.not_from(Name::reg(x), z), (not_in(f, r, j) || f.not_from(Name::reg(x), z)) && f.not_from(n, z)),
+                    Bool::select(is_all_of(k, f, r, j), f.not_from(Name::reg(x), z), (not_in(f, r, j) || f.not_from(Name::reg(x), z)) && f.not_from(n, z)),
             },
         )
     }
@@ -669,7 +670,7 @@ namespace Places {
     }
 
     fn known_facts(f: Facts, d: ℕ, n: Name) → Facts {
-        Facts::mk(f.use_, λ x y => on_side(is_pair(d, n, x, y), Know::apart, f.know(x, y)), f.split, f.not_from)
+        Facts::mk(f.use_, λ x y => Bool::select(is_pair(d, n, x, y), Know::apart, f.know(x, y)), f.split, f.not_from)
     }
 
     fn far_facts(f: Facts, d: ℕ, far: List<Name>) → Facts {
@@ -730,21 +731,21 @@ namespace Places {
         }
     }
 
-    fn name(k, i: ℕ) → Name { on_side(leb(Succ(i), k), Name::root(i), Name::reg(down(k)(i))) }
+    fn name(k, i: ℕ) → Name { Bool::select(leb(Succ(i), k), Name::root(i), Name::reg(down(k)(i))) }
 
     // The number of a name. What has none may not be used.
     fn number(k: ℕ, x: Name) → Option<ℕ> {
         match x {
             reg(r) => Some(up(k, r)),
-            root(j) => on_side(leb(Succ(j), k), Some(j), None),
+            root(j) => Bool::select(leb(Succ(j), k), Some(j), None),
         }
     }
 
-    fn source(k, i: ℕ) → Source { on_side(leb(Succ(i), k), Source::own(i), Source::name(name(k, down(k)(i)))) }
+    fn source(k, i: ℕ) → Source { Bool::select(leb(Succ(i), k), Source::own(i), Source::name(name(k, down(k)(i)))) }
 
     fn source_number(k: ℕ, z: Source) → Option<ℕ> {
         match z {
-            own(j) => on_side(leb(Succ(j), k), Some(j), None),
+            own(j) => Bool::select(leb(Succ(j), k), Some(j), None),
             name(x) => match number(k, x) {
                 None => None,
                 Some(i) => Some(up(k, i)),
@@ -846,7 +847,7 @@ namespace Places {
             0 => None,
             j + 1 with (ih) => match strip(place_of(ps(j)), q) {
                 None => ih,
-                Some(rest) => on_side(was_lent(ps)(rest ++ [j]), Some(rest ++ [j]), ih),
+                Some(rest) => Bool::select(was_lent(ps)(rest ++ [j]), Some(rest ++ [j]), ih),
             },
         }
     }
@@ -890,7 +891,7 @@ namespace Places {
     fn inner_part(n: ℕ, ps: ℕ → Cell, q: Path, a, m: ℕ) → Cell {
         match n {
             0 => Cell::none,
-            j + 1 with (ih) => on_side(is_part(ps(j), q, a, m), Cell::part([j], a, m), ih),
+            j + 1 with (ih) => Bool::select(is_part(ps(j), q, a, m), Cell::part([j], a, m), ih),
         }
     }
 
@@ -909,7 +910,7 @@ namespace Places {
     }
 
     fn into_part(n: ℕ, ps: ℕ → Cell, q: Path, a, m: ℕ) → Cell {
-        on_side(same(m, 0), Cell::part(q, a, m), or_else(inner_part(n, ps, q, a, m), node_part(inner(n, ps, q), a, m)))
+        Bool::select(same(m, 0), Cell::part(q, a, m), or_else(inner_part(n, ps, q, a, m), node_part(inner(n, ps, q), a, m)))
     }
 
     fn into(n: ℕ, ps: ℕ → Cell, v: Cell) → Cell {
@@ -931,7 +932,7 @@ namespace Places {
     }
 
     fn inside(n: ℕ, ps: ℕ → Cell, t: Tree) → Tree {
-        λ c => on_side(rooted(n, c) && was_lent(ps)(c), into(n, ps, t(outer(ps)(c))), Cell::none)
+        λ c => Bool::select(rooted(n, c) && was_lent(ps)(c), into(n, ps, t(outer(ps)(c))), Cell::none)
     }
 
     // Places that go along with a call lie in what is lent.
@@ -978,7 +979,7 @@ namespace Places {
 
     // What the places stored around `*a` are known to be.
     fn row_around(k: ℕ, f: Facts, a: ℕ, y: Name) → Know {
-        meet_all(k, λ j => on_side(not_in(f, a, j), Know::apart, f.know(Name::root(j), y)))
+        meet_all(k, λ j => Bool::select(not_in(f, a, j), Know::apart, f.know(Name::root(j), y)))
     }
 
     fn use_around(k: ℕ, f: Facts, a: ℕ) → Bool { every(k, λ j => not_in(f, a, j) || f.use_(Name::root(j))) }
@@ -1012,7 +1013,7 @@ namespace Places {
     fn seen_from(c: Call, y: Name, k: Know) → Know {
         match y {
             reg(_) => k,
-            root(j) => on_side(is_slice(c, j), through(k), k),
+            root(j) => Bool::select(is_slice(c, j), through(k), k),
         }
     }
 
@@ -1092,7 +1093,7 @@ namespace Places {
     fn outward(ps: ℕ → Cell, v: Cell) → Cell {
         match v {
             ref(c) => Cell::ref(outer(ps)(c)),
-            part(c, a, m) => on_side(same(m, 0), v, Cell::part(outer(ps)(c), a, m)),
+            part(c, a, m) => Bool::select(same(m, 0), v, Cell::part(outer(ps)(c), a, m)),
             _ => v,
         }
     }
@@ -1100,7 +1101,7 @@ namespace Places {
     fn pick(back: List<ℕ × ℕ>, r: ℕ) → Option<ℕ> {
         match back {
             [] => None,
-            [b, .._] with (ih) => on_side(same(r, b.fst), Some(b.snd), ih),
+            [b, .._] with (ih) => Bool::select(same(r, b.fst), Some(b.snd), ih),
         }
     }
 
@@ -1179,7 +1180,7 @@ namespace Places {
                 root(_) => match x {
                     reg(b) => through(row_around(k, f, a, Name::reg(b))),
                     root(i) =>
-                        meet_all(k, λ j => on_side(not_in(f, a, j) || f.split(i, j), Know::apart, Know::nothing)),
+                        meet_all(k, λ j => Bool::select(not_in(f, a, j) || f.split(i, j), Know::apart, Know::nothing)),
                 },
             },
         }
@@ -1199,11 +1200,11 @@ namespace Places {
     // A place that the routine calls `v` comes from something that was sent. The routine says
     // from what it doesn't come. So what is known of all the others holds for it.
     fn into_old(k: ℕ, f: Facts, c: Call, g: Facts, v, y: Name) → Know {
-        meet_all(sources(c), λ n => on_side(g.not_from(v, source(count(c), n)), Know::apart, from_arg(sent_as(c, source(count(c), n)), Know::nothing, λ a => through(reach(k, f, source(count(c), n), a, y)))))
+        meet_all(sources(c), λ n => Bool::select(g.not_from(v, source(count(c), n)), Know::apart, from_arg(sent_as(c, source(count(c), n)), Know::nothing, λ a => through(reach(k, f, source(count(c), n), a, y)))))
     }
 
     fn old_into(k: ℕ, f: Facts, c: Call, g: Facts, x, v: Name) → Know {
-        meet_all(sources(c), λ n => on_side(g.not_from(v, source(count(c), n)), Know::apart, from_arg(sent_as(c, source(count(c), n)), Know::nothing, λ a => behind(k, f, source(count(c), n), a, x))))
+        meet_all(sources(c), λ n => Bool::select(g.not_from(v, source(count(c), n)), Know::apart, from_arg(sent_as(c, source(count(c), n)), Know::nothing, λ a => behind(k, f, source(count(c), n), a, x))))
     }
 
     fn moved(k: ℕ, f: Facts, c: Call, g: Facts, v: Name, y: Source) → Bool {
@@ -1221,7 +1222,7 @@ namespace Places {
     }
 
     fn still_known(f: Facts, c: Call, g: Facts, x, y: Name) → Know {
-        on_side(same_name(x, y) || parted(f, c), g.know(x, y), Know::nothing)
+        Bool::select(same_name(x, y) || parted(f, c), g.know(x, y), Know::nothing)
     }
 
     fn new_row(k: ℕ, f: Facts, c: Call, g: Facts, x, y: Name) → Know {
@@ -1264,7 +1265,7 @@ namespace Places {
                 reg(r) =>
                     from_arg(pick(c.back, r), old_row(k, f, c, g, x, y), λ l => new_row(k, f, c, g, Name::reg(l), y)),
                 root(i) =>
-                    meet(old_row(k, f, c, g, x, y), meet_all(count(c), λ j => on_side(lent_not_in(f, c, j, i), Know::apart, new_row(k, f, c, g, Name::root(j), y)))),
+                    meet(old_row(k, f, c, g, x, y), meet_all(count(c), λ j => Bool::select(lent_not_in(f, c, j, i), Know::apart, new_row(k, f, c, g, Name::root(j), y)))),
             },
             λ i j => f.split(i, j) && (both_lent(f, c, g, i, j) && (aside_new(k, f, c, g, i, j) && aside_new(k, f, c, g, j, i))),
             λ x z => match x {
@@ -1352,11 +1353,11 @@ namespace Places {
     }
 
     // Sending or taking something with a name uses it for all that it can do.
-    fn use_of(a: Kind) → Use { on_side(only_reads(a), Use::read, Use::write) }
+    fn use_of(a: Kind) → Use { Bool::select(only_reads(a), Use::read, Use::write) }
 
     // How a name is used that is lent only for going along. The routine may write there, but not if
     // the name only reads.
-    fn along_of(a: Kind) → Use { on_side(only_reads(a), Use::none, Use::along) }
+    fn along_of(a: Kind) → Use { Bool::select(only_reads(a), Use::none, Use::along) }
 
     // Can this use end a name of the kind `a`? Reading ends no `&`.
     fn hits(u: Use, a: Kind) → Bool {
@@ -1396,7 +1397,7 @@ namespace Places {
 
     // A new name in the register `d`.
     fn new_name(T: Turn, d: ℕ, mine: Bool, free: Name → Bool) → Turn {
-        Turn::mk(λ x => on_side(is_reg(d, x), mine, T.mine(x)), λ x y => on_side(is_reg(d, x), free(y), on_side(is_reg(d, y), true, T.free(x, y))), T.open)
+        Turn::mk(λ x => Bool::select(is_reg(d, x), mine, T.mine(x)), λ x y => Bool::select(is_reg(d, x), free(y), Bool::select(is_reg(d, y), true, T.free(x, y))), T.open)
     }
 
     // What is taken from `n` is taken from all that `n` was taken from.
@@ -1455,7 +1456,7 @@ namespace Places {
                     λ n y => match n {
                         reg(_) => T.free(n, y),
                         root(j) =>
-                            on_side(is_all_of(k, f, r, j), free_from(T, Name::reg(x), y), T.free(n, y) && (not_in(f, r, j) || free_from(T, Name::reg(x), y))),
+                            Bool::select(is_all_of(k, f, r, j), free_from(T, Name::reg(x), y), T.free(n, y) && (not_in(f, r, j) || free_from(T, Name::reg(x), y))),
                     },
                     T.open,
                 )
@@ -1471,7 +1472,7 @@ namespace Places {
             [] => λ _ => T,
             [a, .._] with (ih) => λ on => {
                 let T := ih(λ j => on(Succ(j)));
-                on_side(on(0), used(f, kind, T, Name::reg(a), u(kind(Name::reg(a)))), T)
+                Bool::select(on(0), used(f, kind, T, Name::reg(a), u(kind(Name::reg(a)))), T)
             },
         }
     }
@@ -1488,7 +1489,7 @@ namespace Places {
         match k {
             0 => T,
             i + 1 with (ih) =>
-                on_side(every(count(c), λ j => lent_not_in(f, c, j, i)), ih, used(f, kind, ih, Name::root(i), use_of(kind(Name::root(i))))),
+                Bool::select(every(count(c), λ j => lent_not_in(f, c, j, i)), ih, used(f, kind, ih, Name::root(i), use_of(kind(Name::root(i))))),
         }
     }
 
@@ -1576,7 +1577,7 @@ namespace Places {
         match xs {
             [] => λ _ => [],
             [a, .._] with (ih) =>
-                λ open => on_side(open(0), [a, ..ih(λ j => open(Succ(j)))], ih(λ j => open(Succ(j)))),
+                λ open => Bool::select(open(0), [a, ..ih(λ j => open(Succ(j)))], ih(λ j => open(Succ(j)))),
         }
     }
 
@@ -1690,21 +1691,21 @@ namespace Places {
     }
 
     fn with_own(n, own: ℕ, s: State) → State {
-        State::mk(s.regs, λ c => on_side(is_own_cell(n, own, c), Cell::num(0), s.tree(c)))
+        State::mk(s.regs, λ c => Bool::select(is_own_cell(n, own, c), Cell::num(0), s.tree(c)))
     }
 
     // When the routine is done, they are gone, and so is a reference to them.
     fn still_ours(n: ℕ, v: Cell) → Cell {
         match v {
-            ref(p) => on_side(rooted(n, p), v, Cell::none),
+            ref(p) => Bool::select(rooted(n, p), v, Cell::none),
             // A slice without cells leads nowhere, so it may be a slice of anything.
-            part(p, _, m) => on_side(same(m, 0) || rooted(n, p), v, Cell::none),
+            part(p, _, m) => Bool::select(same(m, 0) || rooted(n, p), v, Cell::none),
             _ => v,
         }
     }
 
     fn without_own(n: ℕ, s: State) → State {
-        State::mk(λ r => still_ours(n, s.regs(r)), λ c => on_side(rooted(n, c), s.tree(c), Cell::none))
+        State::mk(λ r => still_ours(n, s.regs(r)), λ c => Bool::select(rooted(n, c), s.tree(c), Cell::none))
     }
 
     // What `fresh` and `swap` mean.
@@ -1712,7 +1713,7 @@ namespace Places {
         λ c => match c {
             [] => Cell::none,
             [i, ..c] =>
-                on_side(eq_path(c, [0]), on_side(leb(i, last), Cell::num(0), Cell::none), on_side(eq_path([i, ..c], [0]), Cell::node(last), Cell::none)),
+                Bool::select(eq_path(c, [0]), Bool::select(leb(i, last), Cell::num(0), Cell::none), Bool::select(eq_path([i, ..c], [0]), Cell::node(last), Cell::none)),
         }
     }
 
@@ -1762,7 +1763,7 @@ namespace Places {
     }
 
     // On the machine: find a block that isn't in use, fill it with 0, and store its address.
-    fn cleared(m: Memory, b: ℕ) → Adr → Word { λ a => on_side(same(a.block, b), Word::num(0), m.at(a)) }
+    fn cleared(m: Memory, b: ℕ) → Adr → Word { λ a => Bool::select(same(a.block, b), Word::num(0), m.at(a)) }
 
     fn taken(m: Memory, b: ℕ) → ℕ → Bool { λ x => same(x, b) || m.used(x) }
 
@@ -1802,7 +1803,7 @@ namespace Places {
         let ⟨n, h⟩ := m.room;
         ⟨n + Succ(b), λ x le => {
             let two := above_both(n, b, x, le);
-            mapped(λ (y: Bool) => y || m.used(x), by_reg(x, b, λ y => y = false, λ e => false_elim(two.snd(e)), λ _ => Refl())).trans(h(x, two.fst))
+            cong_fn(λ (y: Bool) => y || m.used(x), by_reg(x, b, λ y => y = false, λ e => false_elim(two.snd(e)), λ _ => Refl())).trans(h(x, two.fst))
         }⟩
     }
 
@@ -1811,7 +1812,7 @@ namespace Places {
     // The routine's own variables lie in a block of memory, its frame. It is taken at the start, and
     // free again at the end. So a reference to one of them would lead to memory of somebody else.
     fn with_frame(n, b: ℕ, m: Machine) → Machine {
-        Machine::mk(m.regs, λ j => on_side(leb(Succ(j), n), m.roots(j), Adr::mk(b, j)), take(m.mem, b))
+        Machine::mk(m.regs, λ j => Bool::select(leb(Succ(j), n), m.roots(j), Adr::mk(b, j)), take(m.mem, b))
     }
 
     fn given_back(m: Memory, b: ℕ) → ℕ → Bool { λ x => ! same(x, b) && m.used(x) }
@@ -1822,7 +1823,7 @@ namespace Places {
             false => Refl(),
         };
         let ⟨n, h⟩ := m.room;
-        ⟨n, λ x le => mapped(Bool::and(! same(x, b)), h(x, le)).trans(none_(_))⟩
+        ⟨n, λ x le => cong_fn(Bool::and(! same(x, b)), h(x, le)).trans(none_(_))⟩
     }
 
     fn free(m: Memory, b: ℕ) → Memory { Memory::mk(given_back(m, b), m.at, room_again(m, b)) }

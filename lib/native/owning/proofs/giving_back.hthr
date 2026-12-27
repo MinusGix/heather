@@ -22,7 +22,7 @@ import self::five_ends;
 namespace Native::Owning::InHeap {
     // The step went on with this code.
     theorem out_ok(a, b: Raw, is: Out::ok(a) = Out::ok(b)): a = b {
-        mapped(
+        cong_fn(
             λ (o: Out) => match o {
                 no(_) => a,
                 ok(c) => c,
@@ -81,7 +81,7 @@ namespace Native::Owning::InHeap {
         no: Places::has([v, ..vs], u) = false,
     ): (u = v → Empty) × (Places::has(vs, u) = false) {
         have other: u = v → Empty :=
-            λ is => impossible_tf(has_cons_here(v, vs).symm.trans(mapped(Places::has([v, ..vs]), is).symm.trans(no)));
+            λ is => impossible_tf(has_cons_here(v, vs).symm.trans(cong_fn(Places::has([v, ..vs]), is).symm.trans(no)));
         (other, has_cons_else(v, vs, u, other).symm.trans(no))
     }
 
@@ -104,7 +104,7 @@ namespace Native::Owning::InHeap {
     ): Gave(now, after, [v, ..vs]) {
         Gave::mk(g.places, g.lent, g.things, g.spent, g.at_, g.fewer, λ u no => g.others(u, not_in_cons(v, vs, u, no).snd), λ u is start size wide placed => match in_cons(v, vs, u, is) {
             Inl(same_) =>
-                not_so(_, λ still => impossible_tf(g.fewer(u, still).symm.trans(mapped(Places::has(now.ours), same_).trans(skip(start, size, wide, mapped(now.places, same_).symm.trans(placed)))))),
+                not_so(_, λ still => impossible_tf(g.fewer(u, still).symm.trans(cong_fn(Places::has(now.ours), same_).trans(skip(start, size, wide, cong_fn(now.places, same_).symm.trans(placed)))))),
             Inr(in_) => g.gone(u, in_, start, size, wide, placed),
         })
     }
@@ -116,7 +116,7 @@ namespace Native::Owning::InHeap {
         have less: (u: ℕ) → Places::has(after.ours, u) → (u = v → Empty) × Places::has(now.ours, u) := λ u still => {
             have in_: Places::has(without(now.ours, [v]), u) := g.fewer(u, still);
             have other: u = v → Empty :=
-                λ is => impossible_tf(in_.symm.trans(mapped(Places::has(without(now.ours, [v])), is).trans(without_here(now.ours, v))));
+                λ is => impossible_tf(in_.symm.trans(cong_fn(Places::has(without(now.ours, [v])), is).trans(without_here(now.ours, v))));
             (other, without_else(now.ours, v, u, other).symm.trans(in_))
         };
         Gave::mk(
@@ -189,7 +189,7 @@ namespace Native::Owning::InHeap {
         let y := value_there(vals, v, s.ours_old(v, mine));
         have h: Stands_at(now, t, was, given, s.who, s.bs, v, y.witness, Where::block(start, size, wide)) :=
             carry(λ (w: Where) => Stands_at(now, t, was, given, s.who, s.bs, v, y.witness, w), _, _, placed, s.values(v, _, y.proof));
-        ⟨h.witness, ours_is(s, v, wide, h.witness, y.proof.trans(mapped(λ (y: Value) => Some(y), h.proof.fst)), mine, start, size, wide, placed)⟩
+        ⟨h.witness, ours_is(s, v, wide, h.witness, y.proof.trans(cong_fn(λ (y: Value) => Some(y), h.proof.fst)), mine, start, size, wide, placed)⟩
     }
 
     // Where control leaves, the step hands some blocks on first, and then gives the others back. The ones that were handed on
@@ -213,7 +213,7 @@ namespace Native::Owning::InHeap {
         { now, all: Now }, { v: ℕ }, { vs: List<ℕ> },
         l: Like(now, all, [v, ..vs]),
     ): Like(now, all, vs) {
-        Like::mk(l.size, l.heap, l.places, λ u in_ => l.ours(u, mapped(λ (b: Bool) => same(v, u) || b, in_).trans(or_true_(same(v, u)))))
+        Like::mk(l.size, l.heap, l.places, λ u in_ => l.ours(u, cong_fn(λ (b: Bool) => same(v, u) || b, in_).trans(or_true_(same(v, u)))))
     }
 
     theorem without_same(
@@ -222,7 +222,7 @@ namespace Native::Owning::InHeap {
     ): Places::has(without(xs, [v]), u) = Places::has(without(ys, [v]), u) {
         match is_or_not(u, v) {
             Inl(here) =>
-                mapped(Places::has(without(xs, [v])), here).trans(without_here(xs, v).trans(mapped(Places::has(without(ys, [v])), here).trans(without_here(ys, v)).symm)),
+                cong_fn(Places::has(without(xs, [v])), here).trans(without_here(xs, v).trans(cong_fn(Places::has(without(ys, [v])), here).trans(without_here(ys, v)).symm)),
             Inr(other) => without_else(xs, v, u, other).trans(is.trans(without_else(ys, v, u, other).symm)),
         }
     }
@@ -231,7 +231,7 @@ namespace Native::Owning::InHeap {
         C: Heap_code, { now, all: Now }, v: ℕ, { vs: List<ℕ> },
         l: Like(now, all, vs),
     ): Like(now_given(C, now, v), now_given(C, all, v), vs) {
-        Like::mk(mapped(λ (n: ℕ) => n + C.moving.len(), l.size), mapped(λ (n: ℕ) => Outline::from_on(n, C.moving.len()), l.size), l.places, λ u in_ => without_same(now.ours, all.ours, v, u, l.ours(u, in_)))
+        Like::mk(cong_fn(λ (n: ℕ) => n + C.moving.len(), l.size), cong_fn(λ (n: ℕ) => Outline::from_on(n, C.moving.len()), l.size), l.places, λ u in_ => without_same(now.ours, all.ours, v, u, l.ours(u, in_)))
     }
 
     // What comes after some blocks went back.
@@ -256,7 +256,7 @@ namespace Native::Owning::InHeap {
     // If something is only done where `b` holds, and it was done, then `b` holds.
     theorem if_done(
         { b: Bool }, { x: Out }, { why: Refused }, { c: Raw },
-        is: on_side(b, x, Out::no(why)) = Out::ok(c),
+        is: Bool::select(b, x, Out::no(why)) = Out::ok(c),
     ): (b = true) × (x = Out::ok(c)) {
         match b {
             true => (Refl(), is),
@@ -268,7 +268,7 @@ namespace Native::Owning::InHeap {
     fn give_at(C: Heap_code, now: Now, v: ℕ, rest: Now → Out, w: Where) → Out {
         match w {
             block(start, size, wide) =>
-                on_side(Places::has(now.ours, v), on_side(has_width(C, wide), on_code(rest(now_given(C, now, v)), call_then(give_routine(C, wide), heap_and(C, now, [start, size]), C.moving)), Out::no(Refused::other_items(now.at))), rest(now)),
+                Bool::select(Places::has(now.ours, v), Bool::select(has_width(C, wide), on_code(rest(now_given(C, now, v)), call_then(give_routine(C, wide), heap_and(C, now, [start, size]), C.moving)), Out::no(Refused::other_items(now.at))), rest(now)),
             here(_) => rest(now),
         }
     }
@@ -296,7 +296,7 @@ namespace Native::Owning::InHeap {
                 have same_: Places::has(now.ours, v) = Places::has(all.ours, v) :=
                     l.ours(v, has_cons_here(v, vs));
                 have skipped: ((start, size: ℕ) → (wide: Width) → now.places(v) = Where::block(start, size, wide) → Places::has(now.ours, v) = false) → give_back(C, vs)(now, more) = Out::ok(c) → Ends(D, c, t, Q) :=
-                    λ skip is => ih(now, all, like_fewer(l), more, c, is, t, m, s, λ after all2 g g2 => on(after, all2, gave_skipped(v, skip, g), gave_skipped(v, λ start size wide placed => same_.symm.trans(skip(start, size, wide, mapped(λ (f: ℕ → Where) => f(v), l.places).trans(placed))), g2)));
+                    λ skip is => ih(now, all, like_fewer(l), more, c, is, t, m, s, λ after all2 g g2 => on(after, all2, gave_skipped(v, skip, g), gave_skipped(v, λ start size wide placed => same_.symm.trans(skip(start, size, wide, cong_fn(λ (f: ℕ → Where) => f(v), l.places).trans(placed))), g2)));
                 have by_place: (w: Where) → now.places(v) = w → give_at(C, now, v, λ now => give_back(C, vs)(now, more), w) = Out::ok(c) → Ends(D, c, t, Q) := λ w => match w {
                     here(_) =>
                         λ placed is => skipped(λ start size wide block_ => no_place(_, start, size, wide, placed.symm.trans(block_)), is),
@@ -306,12 +306,12 @@ namespace Native::Owning::InHeap {
                             let can := if_done(is);
                             let o := on_code_ok(_, _, c, can.snd);
                             let mine := same_.symm.trans(e);
-                            let placed2 := mapped(λ (f: ℕ → Where) => f(v), l.places).symm.trans(placed);
+                            let placed2 := cong_fn(λ (f: ℕ → Where) => f(v), l.places).symm.trans(placed);
                             let one := ours_block(s, v, start, size, wide, placed2, mine);
                             let code :=
-                                give_ends(C, D, K, wide, can.fst, s, v, start, size, one.witness, one.proof, λ y has_ => lost_ours(s, v, start, size, wide, placed2, mine, now_with(all, all.size, all.heap, without(all.ours, [v]), all.places), placed2, without_here(all.ours, v), Refl(), y, has_), λ u m2 g1 s2 one_ => ih(now_given(C, now, v), now_given(C, all, v), like_given(C, v, like_fewer(l)), more, o.inner, o.went, u, m2, s2, λ after all2 g g2 l2 c2 is2 u2 m3 g3 s3 more_ same2 => on(after, all2, gave_one(C, v, g), gave_one(C, v, g2), l2, c2, is2, u2, m3, λ n x is => g3(n, x, g1(n, x, is)), s3, stayed_both(one_, more_), λ same1 => same2(mapped(λ (now: Now) => now_given(C, now, v), same1)))));
+                                give_ends(C, D, K, wide, can.fst, s, v, start, size, one.witness, one.proof, λ y has_ => lost_ours(s, v, start, size, wide, placed2, mine, now_with(all, all.size, all.heap, without(all.ours, [v]), all.places), placed2, without_here(all.ours, v), Refl(), y, has_), λ u m2 g1 s2 one_ => ih(now_given(C, now, v), now_given(C, all, v), like_given(C, v, like_fewer(l)), more, o.inner, o.went, u, m2, s2, λ after all2 g g2 l2 c2 is2 u2 m3 g3 s3 more_ same2 => on(after, all2, gave_one(C, v, g), gave_one(C, v, g2), l2, c2, is2, u2, m3, λ n x is => g3(n, x, g1(n, x, is)), s3, stayed_both(one_, more_), λ same1 => same2(cong_fn(λ (now: Now) => now_given(C, now, v), same1)))));
                             have is2: call_then(give_routine(C, wide), heap_and(C, all, [start, size]), C.moving, o.inner) = c :=
-                                mapped(λ (h: List<ℕ>) => call_then(give_routine(C, wide), Outline::from_on(0, C.steady.len()) ++ h ++ [start, size], C.moving, o.inner), l.heap.symm).trans(o.is_);
+                                cong_fn(λ (h: List<ℕ>) => call_then(give_routine(C, wide), Outline::from_on(0, C.steady.len()) ++ h ++ [start, size], C.moving, o.inner), l.heap.symm).trans(o.is_);
                             carry(λ (c: Raw) => Ends(D, c, t, Q), _, _, is2, code)
                         },
                     },

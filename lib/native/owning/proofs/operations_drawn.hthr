@@ -18,8 +18,8 @@ namespace Native::Owning::Outline {
 
     theorem went_on(why: Option<Not>, s, t: Step, e: if_none(why, s) = Stepped::ok(t)): Stepped_so(why, s, t) {
         match why {
-            None => Stepped_so::mk(Refl(), Option::some_inj(_, _, Places::mapped(step_in, e))),
-            Some(_) => Option::none_ne_some(t, Places::mapped(step_in, e), _),
+            None => Stepped_so::mk(Refl(), Option::some_inj(_, _, cong_fn(step_in, e))),
+            Some(_) => Option::none_ne_some(t, cong_fn(step_in, e), _),
         }
     }
 
@@ -64,7 +64,7 @@ namespace Native::Owning::Outline {
             [] => false_elim(h),
             [p, ..ns] => match ns {
                 [] => false_elim(h.snd),
-                [q, ..ns] => ⟨p, ⟨q, Places::mapped(λ (ns: List<ℕ>) => [p, q, ..ns], h.snd.snd)⟩⟩,
+                [q, ..ns] => ⟨p, ⟨q, cong_fn(λ (ns: List<ℕ>) => [p, q, ..ns], h.snd.snd)⟩⟩,
             },
         }
     }
@@ -77,7 +77,7 @@ namespace Native::Owning::Outline {
             [] => false_elim(h),
             [p, ..ns] => {
                 let ⟨q, ⟨r, e⟩⟩ := two_numbers(g, v, w, ns, vs.snd, h.snd);
-                ⟨p, ⟨q, ⟨r, Places::mapped(λ (ns: List<ℕ>) => [p, ..ns], e)⟩⟩⟩
+                ⟨p, ⟨q, ⟨r, cong_fn(λ (ns: List<ℕ>) => [p, ..ns], e)⟩⟩⟩
             },
         }
     }
@@ -108,7 +108,7 @@ namespace Native::Owning::Outline {
         is_: g(n) = Some(Value::mk(ref_ty(r), v)),
     ): at_ref(r)(v) = p {
         let ⟨r2, ⟨w, two⟩⟩ := h;
-        Eq::trans(place_in_ref(r, v), Places::mapped(place_in, one_value(g, n, is_, two.fst)).trans(place_in_ref(r2, w).trans(two.snd)))
+        Eq::trans(place_in_ref(r, v), cong_fn(place_in, one_value(g, n, is_, two.fst)).trans(place_in_ref(r2, w).trans(two.snd)))
     }
 
     theorem just_in(n, y: ℕ, h: y < n): y < n + 1 { by omega }
@@ -133,7 +133,7 @@ namespace Native::Owning::Outline {
                     rw(is_);
                     let old: (k: Bool) → (w: Val(ref_ty(k))) → (y: ℕ) → h(y) = Some(Value::mk(ref_ty(k), w)) → Apart_if_any(p, at_ref(k)(w)) → y < n → ∃ q: Place, Ref_at(g, y, q) × Apart_if_any(p, q) :=
                         λ k w y at_ apart low => ⟨at_ref(k)(w), (⟨k, ⟨w, (Eq::trans(same_(y, low), at_), Refl())⟩⟩, apart)⟩;
-                    let on: (i: Bool) → same(x, n) = i → (j: Bool) → same(y, n) = j → Far_all(n, g, p, match Places::on_side(i, Some(y), Places::on_side(j, Some(x), None)) {
+                    let on: (i: Bool) → same(x, n) = i → (j: Bool) → same(y, n) = j → Far_all(n, g, p, match Bool::select(i, Some(y), Bool::select(j, Some(x), None)) {
                         None => rest,
                         Some(y) => [y, ..rest],
                     }) := λ i => match i {
@@ -192,7 +192,7 @@ namespace Native::Owning::Outline {
     theorem one_number(g: Values, u: Ty, ns: List<ℕ>, vs: Vals([u]), h: Args(g, [u])(ns, vs)): ∃ p: ℕ, ns = [p] {
         match ns {
             [] => false_elim(h),
-            [p, ..ns] => ⟨p, Places::mapped(λ (ns: List<ℕ>) => [p, ..ns], h.snd)⟩,
+            [p, ..ns] => ⟨p, cong_fn(λ (ns: List<ℕ>) => [p, ..ns], h.snd)⟩,
         }
     }
 
@@ -237,7 +237,7 @@ namespace Native::Owning::Outline {
             away(refs2, ways2, was, left) =>
                 if_none(or_not(same_all(refs)(refs2) && same_hows(ways)(ways2) && (Places::has(was, w) && same(left, l)), Not::unpaired(size)), Step::mk([], Is::good, Now::these([size]))),
         }) = Stepped::ok(step_) → Follows(L, a, size, h, s, step_) := λ now => match now {
-            these(_) => λ _ e => Option::none_ne_some(step_, Places::mapped(step_in, e), _),
+            these(_) => λ _ e => Option::none_ne_some(step_, cong_fn(step_in, e), _),
             away(refs2, ways2, was, left) => λ now_ e => {
                 let E := went_on(_, _, _, e);
                 let all_ := Places::and_parts_(_, _, is_yes(_, _, E.none));
@@ -275,9 +275,9 @@ namespace Native::Owning::Outline {
             back(refs2) => λ is_ e => {
                 let E := went_on(_, _, _, e);
                 have same_ := same_all_so(refs2)(refs, is_yes(_, _, E.none));
-                Places::along(to, E.same_, out_of_right(S, sh, r, ways, p, refs, is_.trans(Places::mapped(Is::back, same_)), vs, args, fine, x))
+                Places::along(to, E.same_, out_of_right(S, sh, r, ways, p, refs, is_.trans(cong_fn(Is::back, same_)), vs, args, fine, x))
             },
-            _ => λ _ e => Option::none_ne_some(step_, Places::mapped(step_in, e), _),
+            _ => λ _ e => Option::none_ne_some(step_, cong_fn(step_in, e), _),
         };
         on(_, Refl(), e)
     }

@@ -206,7 +206,7 @@ namespace Native {
             repeat(outs, ts, us, begin_, b) with (body) =>
                 λ e r q h g => rounds_agree<Vals(us), Left(outs)>(λ s x => Goes(D, [us, ..outs], Table::push_all(us)(ts), b)(push_vals(us)(ts, e, s), x), λ s => body(push_vals(us)(ts, e, s)), read(us, e)(begin_), r, h, q, g),
             call(outs, ts, f, xs, ls) =>
-                λ e r q h g => Eq::trans(h.proof.snd, mapped(route(outs, f.ways)(ls), one(f, _, h.witness, g.witness, h.proof.fst, g.proof.fst)).trans(g.proof.snd)),
+                λ e r q h g => Eq::trans(h.proof.snd, cong_fn(route(outs, f.ways)(ls), one(f, _, h.witness, g.witness, h.proof.fst, g.proof.fst)).trans(g.proof.snd)),
         }
     }
 }

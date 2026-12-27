@@ -56,11 +56,11 @@ namespace Native::Optimize {
         n: ℕ, w: Value,
         x: g.get(n) = Some(w),
     ): Named(to.push(n), g, old.push(w)) {
-        Named::mk(mapped(λ (n: ℕ) => n + 1, a.size), λ m u q => match split(m, old.size, Table::get_below(old.push(w), m, u, q)) {
+        Named::mk(cong_fn(λ (n: ℕ) => n + 1, a.size), λ m u q => match split(m, old.size, Table::get_below(old.push(w), m, u, q)) {
             before(low) =>
-                mapped(g.get(), number_older(to, n, m, carry(λ (k: ℕ) => m < k, old.size, to.size, a.size, low))).trans(a.each(m, u, Table::get_older(old, w, m, low).symm.trans(q))),
+                cong_fn(g.get(), number_older(to, n, m, carry(λ (k: ℕ) => m < k, old.size, to.size, a.size, low))).trans(a.each(m, u, Table::get_older(old, w, m, low).symm.trans(q))),
             last(e) =>
-                mapped(g.get(), number_newest(to, n, m, Eq::trans(e, a.size))).trans(x.trans(Eq::trans(Table::get_newest(old, w), mapped(old.push(w).get(), e.symm).trans(q)))),
+                cong_fn(g.get(), number_newest(to, n, m, Eq::trans(e, a.size))).trans(x.trans(Eq::trans(Table::get_newest(old, w), cong_fn(old.push(w).get(), e.symm).trans(q)))),
         })
     }
 

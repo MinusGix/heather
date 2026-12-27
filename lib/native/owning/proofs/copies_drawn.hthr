@@ -69,7 +69,7 @@ namespace Native::Owning::Outline {
             [u, .._] with (ih) => λ k xs vs => match xs {
                 [] => λ _ h => h,
                 [x, ..xs] =>
-                    λ safe h => (Places::by_reg(x, to, λ (b: Bool) => Kept(u)(vs.fst)(Places::on_side(b, c, regs(x))), λ e => false_elim(safe_not(to, k, x, safe.fst, e)), λ _ => h.fst), ih(Succ(k), xs, vs.snd, safe.snd, h.snd)),
+                    λ safe h => (Places::by_reg(x, to, λ (b: Bool) => Kept(u)(vs.fst)(Bool::select(b, c, regs(x))), λ e => false_elim(safe_not(to, k, x, safe.fst, e)), λ _ => h.fst), ih(Succ(k), xs, vs.snd, safe.snd, h.snd)),
             },
         }
     }
@@ -153,9 +153,9 @@ namespace Native::Owning::Outline {
             Inl(h) => {
                 let ⟨c, e⟩ := h;
                 rw(e);
-                Places::by_reg(n, d, λ (b: Bool) => Places::on_side(b, c, old(n)) = old(n), λ e => false_elim(no(e)), λ _ => Refl())
+                Places::by_reg(n, d, λ (b: Bool) => Bool::select(b, c, old(n)) = old(n), λ e => false_elim(no(e)), λ _ => Refl())
             },
-            Inr(e) => Places::mapped(λ (f: ℕ → Places::Cell) => f(n), e),
+            Inr(e) => cong_fn(λ (f: ℕ → Places::Cell) => f(n), e),
         }
     }
 
@@ -213,10 +213,10 @@ namespace Native::Owning::Outline {
                         λ i v h => match i {
                             0 => {
                                 rw(-Option::some_inj(_, _, h));
-                                rw(Places::mapped(rest.regs, at_first(to)).trans(rest.low(to, one_less(to))));
+                                rw(cong_fn(rest.regs, at_first(to)).trans(rest.low(to, one_less(to))));
                                 one.kept
                             },
-                            i + 1 => { rw(Places::mapped(rest.regs, one_on(to, i))); rest.kept(i, v, h) },
+                            i + 1 => { rw(cong_fn(rest.regs, one_on(to, i))); rest.kept(i, v, h) },
                         },
                         λ n low => rest.low(n, still_less(n, to, low)).trans(elsewhere(one.regs, s.regs, to, one.others, n, λ e => not_here(n, to, low, e))),
                         λ n high => rest.high(n, less_after(n, to, us.len(), high)).trans(elsewhere(one.regs, s.regs, to, one.others, n, λ e => not_first(n, to, us.len(), high, e))),

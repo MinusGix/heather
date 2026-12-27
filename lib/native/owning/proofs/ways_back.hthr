@@ -75,7 +75,7 @@ namespace Native::Owning::InHeap {
 
     // What follows a way with values of the types `us`, which leads to the label `l`.
     fn way_code(C: Heap_code, ls: List<Label>, given: Bool, now: Now, us: List<Ty>, up, l: ℕ) → Out {
-        let back := on_side(given, new_heap(C, now), now);
+        let back := Bool::select(given, new_heap(C, now), now);
         leave_to(C, ls, up, l, Outline::from_on(back.size, flat(us).len()), now_with(back, back.size + flat(us).len(), back.heap, back.ours, back.places))
     }
 
@@ -136,7 +136,7 @@ namespace Native::Owning::InHeap {
                                 λ due => each(0, us, Refl(), ys, due, up, a, went, Ways_due(ways)(W2, Q), λ ys2 q => carry(λ (k: ℕ) => Ways_due(ways)(W2, Q)(k, ys2), _, _, same_place(up, ways.len(), g, l, long), due_behind(ways)(W2, Q, g + l, ys2, q))),
                             k + 1 => λ due => due,
                         }));
-                        ih(W2, Q, Places::Short::tail(to), up - 1, Raw::block(with_heap(C, given, us), c, a), d, λ some => still_long(up, ways.len(), g, long, some), is, λ i us at_ ys w up a went R land => each(Succ(i), us, at_, ys, w, up, a, mapped(λ (l: ℕ) => way_code(C, ls, given, now, us, up, l), next_label(to, i)).symm.trans(went), R, λ ys2 q => (carry(λ (l: ℕ) => Q(g + l, ys2) → R(up + l, ys2), _, _, next_label(to, i), land(ys2)))(q)), on)
+                        ih(W2, Q, Places::Short::tail(to), up - 1, Raw::block(with_heap(C, given, us), c, a), d, λ some => still_long(up, ways.len(), g, long, some), is, λ i us at_ ys w up a went R land => each(Succ(i), us, at_, ys, w, up, a, cong_fn(λ (l: ℕ) => way_code(C, ls, given, now, us, up, l), next_label(to, i)).symm.trans(went), R, λ ys2 q => (carry(λ (l: ℕ) => Q(g + l, ys2) → R(up + l, ys2), _, _, next_label(to, i), land(ys2)))(q)), on)
                     },
                 };
                 by_side(way_code(C, ls, given, now, us, up, l), Refl(), is)

@@ -213,7 +213,7 @@ namespace Native {
     }
 
     theorem knows_nothing(b: Open): Knows(Table::empty, b, Table::empty, no_values) {
-        Knows { size: Refl(), each: λ n a no => Option::none_ne_some(a, mapped(number_held, Table::get_empty::<Value>(n)).symm.trans(no), _) }
+        Knows { size: Refl(), each: λ n a no => Option::none_ne_some(a, cong_fn(number_held, Table::get_empty::<Value>(n)).symm.trans(no), _) }
     }
 
     // The arguments are the first open numbers.

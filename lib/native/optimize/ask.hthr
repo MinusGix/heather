@@ -276,7 +276,7 @@ namespace Native::Optimize {
                     None => λ _ => (),
                     Some(m) => λ q => match find_is(p, g, vals, G, h, o, Graph::roots(p, G, ns), m, q) {
                         ⟨u, (y, j)⟩ =>
-                            y.trans(mapped(Some::<Value>, node_gives(g, o, _, u, j, v, roots_are(p, g, vals, G, h, takes(o))(ns, v, a)))),
+                            y.trans(cong_fn(Some::<Value>, node_gives(g, o, _, u, j, v, roots_are(p, g, vals, G, h, takes(o))(ns, v, a)))),
                     },
                 };
                 go(_, Refl())

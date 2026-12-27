@@ -31,7 +31,7 @@ namespace Places {
 
     // # Operations
 
-    theorem on_sides<A>(b: Bool, { x, y, z, w: A }, e: x = y, g: z = w): on_side(b, x, z) = on_side(b, y, w) {
+    theorem on_sides<A>(b: Bool, { x, y, z, w: A }, e: x = y, g: z = w): Bool::select(b, x, z) = Bool::select(b, y, w) {
         match b {
             true => e,
             false => g,
@@ -245,8 +245,8 @@ namespace Places {
         match c {
             [] => Refl(),
             [i, ..c] with (ih) => match c {
-                [] => mapped(place_of, h(i)),
-                [_, .._] => mapped(λ (p: Path) => [i, ..p], ih),
+                [] => cong_fn(place_of, h(i)),
+                [_, .._] => cong_fn(λ (p: Path) => [i, ..p], ih),
             },
         }
     }
@@ -265,7 +265,7 @@ namespace Places {
                 [] => h(i).fst,
                 [j, ..c] => match c {
                     [] =>
-                        mapped(λ (b: Bool) => b || has_cell(ps(j), i), ih).trans(mapped(was_lent(qs)([j]).or(), h(j).snd(i))),
+                        cong_fn(λ (b: Bool) => b || has_cell(ps(j), i), ih).trans(cong_fn(was_lent(qs)([j]).or(), h(j).snd(i))),
                     [_, .._] => ih,
                 },
             },
@@ -273,7 +273,7 @@ namespace Places {
     }
 
     theorem was_lent_alike({ ps, qs: ℕ → Cell }, h: Same_places(ps, qs), c: Path): was_lent(ps)(c) = was_lent(qs)(c) {
-        was_lent_shape(λ j => (mapped(is_ref, h(j)), λ i => mapped(λ (v: Cell) => has_cell(v, i), h(j))), c)
+        was_lent_shape(λ j => (cong_fn(is_ref, h(j)), λ i => cong_fn(λ (v: Cell) => has_cell(v, i), h(j))), c)
     }
 
     theorem inner_alike(
@@ -286,20 +286,20 @@ namespace Places {
             j + 1 with (ih) => {
                 let step_: (ps: ℕ → Cell) → Cell → Option<Path> → Option<Path> := λ ps v o => match strip(place_of(v), q) {
                     None => o,
-                    Some(rest) => on_side(was_lent(ps)(rest ++ [j]), Some(rest ++ [j]), o),
+                    Some(rest) => Bool::select(was_lent(ps)(rest ++ [j]), Some(rest ++ [j]), o),
                 };
                 let lent_: (x: Option<Path>) → (match x {
                     None => inner(j, qs, q),
-                    Some(rest) => on_side(was_lent(ps)(rest ++ [j]), Some(rest ++ [j]), inner(j, qs, q)),
+                    Some(rest) => Bool::select(was_lent(ps)(rest ++ [j]), Some(rest ++ [j]), inner(j, qs, q)),
                 }) = match x {
                     None => inner(j, qs, q),
-                    Some(rest) => on_side(was_lent(qs)(rest ++ [j]), Some(rest ++ [j]), inner(j, qs, q)),
+                    Some(rest) => Bool::select(was_lent(qs)(rest ++ [j]), Some(rest ++ [j]), inner(j, qs, q)),
                 } := λ x => match x {
                     None => Refl(),
                     Some(rest) =>
-                        mapped(λ (b: Bool) => on_side(b, Some(rest ++ [j]), inner(j, qs, q)), was_lent_alike(h, rest ++ [j])),
+                        cong_fn(λ (b: Bool) => Bool::select(b, Some(rest ++ [j]), inner(j, qs, q)), was_lent_alike(h, rest ++ [j])),
                 };
-                mapped(λ (v: Cell) => step_(ps, v, inner(j, ps, q)), h(j)).trans(mapped(step_(ps, qs(j)), ih).trans(lent_(_)))
+                cong_fn(λ (v: Cell) => step_(ps, v, inner(j, ps, q)), h(j)).trans(cong_fn(step_(ps, qs(j)), ih).trans(lent_(_)))
             },
         }
     }
@@ -312,7 +312,7 @@ namespace Places {
         match n {
             0 => Refl(),
             j + 1 with (ih) =>
-                mapped(λ (v: Cell) => on_side(is_part(v, q, a, m), Cell::part([j], a, m), inner_part(j, ps, q, a, m)), h(j)).trans(mapped(on_side(is_part(qs(j), q, a, m), Cell::part([j], a, m)), ih)),
+                cong_fn(λ (v: Cell) => Bool::select(is_part(v, q, a, m), Cell::part([j], a, m), inner_part(j, ps, q, a, m)), h(j)).trans(cong_fn(Bool::select(is_part(qs(j), q, a, m), Cell::part([j], a, m)), ih)),
         }
     }
 
@@ -321,12 +321,12 @@ namespace Places {
         h: Same_places(ps, qs),
         n: ℕ, q: Path, a, m: ℕ,
     ): into_part(n, ps, q, a, m) = into_part(n, qs, q, a, m) {
-        mapped(on_side(same(m, 0), Cell::part(q, a, m)), mapped(λ (v: Cell) => or_else(v, node_part(inner(n, ps, q), a, m)), inner_part_alike(h, n, q, a, m)).trans(mapped(λ (o: Option<Path>) => or_else(inner_part(n, qs, q, a, m), node_part(o, a, m)), inner_alike(h, n, q))))
+        cong_fn(Bool::select(same(m, 0), Cell::part(q, a, m)), cong_fn(λ (v: Cell) => or_else(v, node_part(inner(n, ps, q), a, m)), inner_part_alike(h, n, q, a, m)).trans(cong_fn(λ (o: Option<Path>) => or_else(inner_part(n, qs, q, a, m), node_part(o, a, m)), inner_alike(h, n, q))))
     }
 
     theorem into_alike({ ps, qs: ℕ → Cell }, h: Same_places(ps, qs), n: ℕ, v: Cell): into(n, ps, v) = into(n, qs, v) {
         match v {
-            ref(p) => mapped(inner_ref, inner_alike(h, n, p)),
+            ref(p) => cong_fn(inner_ref, inner_alike(h, n, p)),
             part(q, a, m) => into_part_alike(h, n, q, a, m),
             _ => Refl(),
         }
@@ -334,9 +334,9 @@ namespace Places {
 
     theorem outward_alike({ ps, qs: ℕ → Cell }, h: Same_places(ps, qs), v: Cell): outward(ps, v) = outward(qs, v) {
         match v {
-            ref(p) => mapped(λ (p: Path) => Cell::ref(p), outer_alike(h, p)),
+            ref(p) => cong_fn(λ (p: Path) => Cell::ref(p), outer_alike(h, p)),
             part(q, a, m) =>
-                mapped(λ (p: Path) => on_side(same(m, 0), Cell::part(q, a, m), Cell::part(p, a, m)), outer_alike(h, q)),
+                cong_fn(λ (p: Path) => Bool::select(same(m, 0), Cell::part(q, a, m), Cell::part(p, a, m)), outer_alike(h, q)),
             _ => Refl(),
         }
     }
@@ -360,9 +360,9 @@ namespace Places {
         let n := count(c);
         let go: (o: Option<ℕ>) → from_arg(o, Cell::none, λ a => into(n, spots(s, c), s.regs(a))) = from_arg(o, Cell::none, λ a => into(n, spots(t, c), t.regs(a))) := λ o => match o {
             None => Refl(),
-            Some(r) => mapped(into(n, spots(s, c)), a.regs_(r)).trans(into_alike(h, n, _)),
+            Some(r) => cong_fn(into(n, spots(s, c)), a.regs_(r)).trans(into_alike(h, n, _)),
         };
-        Alike::mk(λ r => go(arg(c.passed, r)), λ z => on_sides(rooted(n, z) && was_lent(spots(s, c))(z), mapped(into(n, spots(s, c)), mapped(s.tree, outer_alike(h, z)).trans(a.tree_(_))).trans(into_alike(h, n, _)), Refl()).trans(mapped(λ (b: Bool) => on_side(rooted(n, z) && b, into(n, spots(t, c), t.tree(outer(spots(t, c))(z))), Cell::none), was_lent_alike(h, z))))
+        Alike::mk(λ r => go(arg(c.passed, r)), λ z => on_sides(rooted(n, z) && was_lent(spots(s, c))(z), cong_fn(into(n, spots(s, c)), cong_fn(s.tree, outer_alike(h, z)).trans(a.tree_(_))).trans(into_alike(h, n, _)), Refl()).trans(cong_fn(λ (b: Bool) => Bool::select(rooted(n, z) && b, into(n, spots(t, c), t.tree(outer(spots(t, c))(z))), Cell::none), was_lent_alike(h, z))))
     }
 
     theorem leave_alike(
@@ -374,7 +374,7 @@ namespace Places {
         let h := spots_alike(a, c);
         let n := count(c);
         let out: (x, y: Cell) → x = y → outward(spots(s, c), x) = outward(spots(t, c), y) :=
-            λ x y e => mapped(outward(spots(s, c)), e).trans(outward_alike(h, y));
+            λ x y e => cong_fn(outward(spots(s, c)), e).trans(outward_alike(h, y));
         let regs: (o: Option<ℕ>) → (r: ℕ) → from_arg(o, s.regs(r), λ l => outward(spots(s, c), u.regs(l))) = from_arg(o, t.regs(r), λ l => outward(spots(t, c), v.regs(l))) := λ o r => match o {
             None => a.regs_(r),
             Some(l) => out(_, _, b.regs_(l)),
@@ -383,7 +383,7 @@ namespace Places {
             None => a.tree_(z),
             Some(q) => out(_, _, b.tree_(q)),
         };
-        Alike::mk(λ r => regs(pick(c.back, r), r), λ z => mapped(λ (o: Option<Path>) => from_path(o, s.tree(z), λ c2 => outward(spots(s, c), u.tree(c2))), inner_alike(h, n, z)).trans(tree(_, z)))
+        Alike::mk(λ r => regs(pick(c.back, r), r), λ z => cong_fn(λ (o: Option<Path>) => from_path(o, s.tree(z), λ c2 => outward(spots(s, c), u.tree(c2))), inner_alike(h, n, z)).trans(tree(_, z)))
     }
 
     theorem sent_alike({ s, t: State }, a: Alike(s, t), c: Call, empty: Bool): Sent(empty, c, s) → Sent(empty, c, t) {
@@ -394,7 +394,7 @@ namespace Places {
         match empty {
             false => λ l => Lends::mk(places(l.places)),
             true =>
-                λ fit => Fit::mk(places(fit.places), λ r b is_ => covered_alike(h, n, _, along(Covered(n, spots(s, c)), a.regs_(b), fit.passed(r, b, is_))), λ q in_ => covered_alike(h, n, _, along(Covered(n, spots(s, c)), mapped(s.tree, outer_alike(h, q)).trans(a.tree_(_)), fit.stored(q, Ours::mk(in_.j, in_.rest, in_.low, in_.is_, was_lent_alike(h, q).trans(in_.lent)))))),
+                λ fit => Fit::mk(places(fit.places), λ r b is_ => covered_alike(h, n, _, along(Covered(n, spots(s, c)), a.regs_(b), fit.passed(r, b, is_))), λ q in_ => covered_alike(h, n, _, along(Covered(n, spots(s, c)), cong_fn(s.tree, outer_alike(h, q)).trans(a.tree_(_)), fit.stored(q, Ours::mk(in_.j, in_.rest, in_.low, in_.is_, was_lent_alike(h, q).trans(in_.lent)))))),
         }
     }
 
@@ -407,7 +407,7 @@ namespace Places {
                 let n := r.count;
                 let V :=
                     code_alike(L, S, c)(None, with_own(n, own, s), with_own(n, own, t), Alike::mk(a.regs_, λ c => on_sides(is_own_cell(n, own, c), Refl(), a.tree_(c))), v, run);
-                Also::mk(without_own(n, V.end), ⟨V.end, (V.does, Refl())⟩, along(λ (u: State) => Alike(u, without_own(n, V.end)), is_, Alike::mk(λ r => mapped(still_ours(n), V.alike.regs_(r)), λ c => on_sides(rooted(n, c), V.alike.tree_(c), Refl()))))
+                Also::mk(without_own(n, V.end), ⟨V.end, (V.does, Refl())⟩, along(λ (u: State) => Alike(u, without_own(n, V.end)), is_, Alike::mk(λ r => cong_fn(still_ours(n), V.alike.regs_(r)), λ c => on_sides(rooted(n, c), V.alike.tree_(c), Refl()))))
             },
             fresh(last) =>
                 λ s t a u h => Also::mk(State::mk(t.regs, built(last)), (along(Plain, a.tree_([0]), h.fst), Refl()), along(λ (u: State) => Alike(u, State::mk(t.regs, built(last))), h.snd.symm, Alike::mk(a.regs_, λ _ => Refl()))),
@@ -444,9 +444,9 @@ namespace Places {
     theorem empty_is(c: Cell, b: ℕ): Filled(c)(b) → same(b, 0) → c = Cell::num(0) {
         match c {
             none => λ h _ => false_elim(h),
-            part(_, _, _) => λ h e => impossible_ft(mapped(λ (b: ℕ) => same(b, 0), Eq::symm(h)).trans(e)),
-            num(_) => λ h _ => mapped(λ (n: ℕ) => Cell::num(n), h.fst),
-            ref(_) => λ h e => impossible_ft(mapped(λ (b: ℕ) => same(b, 0), Eq::symm(h)).trans(e)),
+            part(_, _, _) => λ h e => impossible_ft(cong_fn(λ (b: ℕ) => same(b, 0), Eq::symm(h)).trans(e)),
+            num(_) => λ h _ => cong_fn(λ (n: ℕ) => Cell::num(n), h.fst),
+            ref(_) => λ h e => impossible_ft(cong_fn(λ (b: ℕ) => same(b, 0), Eq::symm(h)).trans(e)),
             node(_) => λ h _ => false_elim(h),
         }
     }
@@ -456,6 +456,6 @@ namespace Places {
         tested: Filled(s.regs(x))(b),
         none: same(b, 0),
     ): Alike(s, State::mk(set(s.regs, x, Cell::num(0)), s.tree)) {
-        Alike::mk(λ r => by_reg(r, x, λ y => s.regs(r) = on_side(y, Cell::num(0), s.regs(r)), λ e => mapped(s.regs, e).trans(empty_is(s.regs(x), b, tested, none)), λ _ => Refl()), λ _ => Refl())
+        Alike::mk(λ r => by_reg(r, x, λ y => s.regs(r) = Bool::select(y, Cell::num(0), s.regs(r)), λ e => cong_fn(s.regs, e).trans(empty_is(s.regs(x), b, tested, none)), λ _ => Refl()), λ _ => Refl())
     }
 }

@@ -202,7 +202,7 @@ namespace Native::Optimize {
             None => λ _ => later_self(p, g, vals, _, write_holds(p, g, vals, G, h, n, f, w, x, i)),
             Some(m) => λ q => match find_is(p, g, vals, G, h, f.op, f.args, m, q) {
                 ⟨u, (y, j)⟩ =>
-                    unite_keeps(p, vals, again, k, g, G, h, m, n, w, y.trans(mapped(Some::<Value>, node_once(g, f, u, w, j, i))), x),
+                    unite_keeps(p, vals, again, k, g, G, h, m, n, w, y.trans(cong_fn(Some::<Value>, node_once(g, f, u, w, j, i))), x),
             },
         }
     }
@@ -547,7 +547,7 @@ namespace Native::Optimize {
                     Some(o) => {
                         let z :=
                             o.right(i.v, i.known, yes)(((y.snd.snd, carry(Fine(r.top), _, _, y.snd.fst, fine)), ()));
-                        (Gives::mk(i.v, i.held, z.fst, mapped(Value::mk(gives(r.top)), Eq::trans(mapped(compute(r.top), y.snd.fst), mapped(λ (v: Vals([gives(r.top)])) => v.fst, z.snd.symm)))), ())
+                        (Gives::mk(i.v, i.held, z.fst, cong_fn(Value::mk(gives(r.top)), Eq::trans(cong_fn(compute(r.top), y.snd.fst), cong_fn(λ (v: Vals([gives(r.top)])) => v.fst, z.snd.symm)))), ())
                     },
                 };
                 one_of_true(AllOf(Gives(g, Value::mk(gives(r.top), compute(r.top)(vs)))), _, _, [], λ q => go(all_known_right(p, g, r.n)(_, _, ask_is(p, d, g, vals, G, h, r.vars, tests(r.n), r.when, b.ns, i.v, i.held), q), _), ())
@@ -744,7 +744,7 @@ namespace Native::Optimize {
     ): Later(p, g, vals, Graph::accept(p, again, make, n, f, s)(G)) {
         let m := place_is(p, vals, make, makes, s.vars, [s.t], s.new)(s.ns, i.v, g, G, h, i.held, i.allowed);
         let l :=
-            unite_keeps(p, vals, again, k, m.later.now, _, aside_holds(p, _, vals, _, m.later.holds, _, _), n, _, w, m.later.more(n, w, x), Eq::trans(head_or_is(_, s.t, n, worth(s.new, i.v), _)(m.here), mapped(Some::<Value>, i.is)));
+            unite_keeps(p, vals, again, k, m.later.now, _, aside_holds(p, _, vals, _, m.later.holds, _, _), n, _, w, m.later.more(n, w, x), Eq::trans(head_or_is(_, s.t, n, worth(s.new, i.v), _)(m.here), cong_fn(Some::<Value>, i.is)));
         Later::mk(l.now, grows_after(g, _, _, m.later.more, l.more), l.holds)
     }
 
@@ -908,7 +908,7 @@ namespace Native::Optimize {
             let go: (m: Option<ℕ>) → Graph::find(p, G, o, ns) = m → MadeIs(p, g, vals, w, Graph::make_at(p, t, again, then, o, ns, m, G)) := λ m => match m {
                 Some(m) => λ q => match find_is(p, g, vals, G, h, o, ns, m, q) {
                     ⟨u, (y, j)⟩ =>
-                        MadeIs::mk(Later::mk(g, grows_self(g), priced_holds(p, g, vals, G, h, t.price, Node::mk(o, ns), Graph::root(p, G, m), u, root_is(p, g, vals, G, h, m, u, y), j)), y.trans(mapped(Some::<Value>, node_gives(g, o, ns, u, j, vs, a)))),
+                        MadeIs::mk(Later::mk(g, grows_self(g), priced_holds(p, g, vals, G, h, t.price, Node::mk(o, ns), Graph::root(p, G, m), u, root_is(p, g, vals, G, h, m, u, y), j)), y.trans(cong_fn(Some::<Value>, node_gives(g, o, ns, u, j, vs, a)))),
                 },
                 None => λ _ => {
                     let g1 := g.push(w);
@@ -1132,7 +1132,7 @@ namespace Native::Optimize {
                     let r := l(o, ns, vs, m.later.now, _, m.later.holds, now, fine);
                     let n: ℕ := Graph::head_or(0, Graph::place(p, make, s.vars, [s.t], s.new)(s.ns, G).ns);
                     let x: m.later.now.get(n) = Some(w) :=
-                        Eq::trans(head_or_is(_, s.t, 0, worth(s.new, i.v), _)(m.here), mapped(Some::<Value>, i.is));
+                        Eq::trans(head_or_is(_, s.t, 0, worth(s.new, i.v), _)(m.here), cong_fn(Some::<Value>, i.is));
                     let c :=
                         learn_result_keeps(p, t, vals, again, a, m.later.now, _, aside_holds(p, _, vals, _, m.later.holds, _, _), o, ns, vs, now, fine, n, x);
                     one_of_is(MadeIs(p, g, vals, w), _, _, _, MadeIs::mk(Later::mk(c.now, grows_after(g, _, _, m.later.more, c.more), c.holds), c.more(_, _, x)), MadeIs::mk(Later::mk(r.later.now, grows_after(g, _, _, m.later.more, r.later.more), r.later.holds), r.here))
@@ -1286,7 +1286,7 @@ namespace Native::Optimize {
         match m {
             None => λ _ => (),
             Some(m) => λ q => match find_is(p, g, vals, G, h, f.op, f.args, m, q) {
-                ⟨u, (y, j)⟩ => y.trans(mapped(Some::<Value>, node_once(g, f, u, w, j, i))),
+                ⟨u, (y, j)⟩ => y.trans(cong_fn(Some::<Value>, node_once(g, f, u, w, j, i))),
             },
         }
     }
@@ -1334,7 +1334,7 @@ namespace Native::Optimize {
         let j := node_grows(g, l.now, l.more, e, w, i);
         let y := l.more(n, w, x);
         let m :=
-            learn_keeps(p, vals, again, k, l.now, _, l.holds, n, gives(e.op), _, compute(e.op)(j.vs), y.trans(mapped(Some::<Value>, j.is)), t.derive.result_right(e.op, _, j.vs, knows_is(p, l.now, vals, _, l.holds, takes(e.op))(e.args, j.vs, j.args), j.fine));
+            learn_keeps(p, vals, again, k, l.now, _, l.holds, n, gives(e.op), _, compute(e.op)(j.vs), y.trans(cong_fn(Some::<Value>, j.is)), t.derive.result_right(e.op, _, j.vs, knows_is(p, l.now, vals, _, l.holds, takes(e.op))(e.args, j.vs, j.args), j.fine));
         let r := after(n, e, w, m.now, _, m.holds, m.more(n, w, y), node_grows(l.now, m.now, m.more, e, w, j));
         Later::mk(r.now, grows_after(g, _, _, l.more, grows_after(l.now, _, _, m.more, r.more)), r.holds)
     }

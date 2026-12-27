@@ -378,8 +378,8 @@ namespace Native {
     {
         match how {
             takes(T, us, put, _, ps, _, _) with (rest) =>
-                λ g most same x _ => rest(x)(λ v => g(joined(us, ps)(put(x), v)), most(x), mapped(λ f => f(x), same)),
-            knows(T, _, _, _, _) with (rest) => λ g most same x => rest(x)(g, most(x), mapped(λ f => f(x), same)),
+                λ g most same x _ => rest(x)(λ v => g(joined(us, ps)(put(x), v)), most(x), cong_fn(λ f => f(x), same)),
+            knows(T, _, _, _, _) with (rest) => λ g most same x => rest(x)(g, most(x), cong_fn(λ f => f(x), same)),
             gives(_, _, _) => λ g most same => same,
         }
     }

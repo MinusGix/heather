@@ -92,9 +92,9 @@ theorem one_changed(
 ): ∀ c: ℕ, Holds_items((Contents::with (cs, b, now))(c), (Native::Owning::InHeap::with_block(bs, b, items))(c)) {
     λ c => match on: same(c, b) {
         true =>
-            eq_subst_r(λ (t: Bool) => Holds_items(if t { now } else { cs(c) }, Native::on_side(t, items, bs(c))), on, new),
+            eq_subst_r(λ (t: Bool) => Holds_items(if t { now } else { cs(c) }, Bool::select(t, items, bs(c))), on, new),
         false =>
-            eq_subst_r(λ (t: Bool) => Holds_items(if t { now } else { cs(c) }, Native::on_side(t, items, bs(c))), on, same_(c)),
+            eq_subst_r(λ (t: Bool) => Holds_items(if t { now } else { cs(c) }, Bool::select(t, items, bs(c))), on, same_(c)),
     }
 }
 

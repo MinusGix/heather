@@ -26,7 +26,7 @@ namespace Native::Owning::Outline {
     // A register with this value. For a place it may also hold nothing. That is so if the place isn't
     // one of the caller's, and the check knows that it is.
     fn Kept_or(u: Ty, v: Val(u), c: Places::Cell) → Sort {
-        Places::on_side(is_ref(u), c == Places::Cell::none ∨ Kept(u)(v)(c), Kept(u)(v)(c))
+        Bool::select(is_ref(u), c == Places::Cell::none ∨ Kept(u)(v)(c), Kept(u)(v)(c))
     }
 
     theorem handed_ref(S: ℕ → Places::Cell, n: ℕ, p: Place):
@@ -35,7 +35,7 @@ namespace Native::Owning::Outline {
         match p {
             None => Inr(Refl()),
             Some(c) => {
-                let on: (b: Bool) → Places::outward(S, Places::on_side(b, Places::Cell::ref(c), Places::Cell::none)) = Places::Cell::none ∨ Places::outward(S, Places::on_side(b, Places::Cell::ref(c), Places::Cell::none)) = Places::Cell::ref(Places::outer(S)(c)) := λ b => match b {
+                let on: (b: Bool) → Places::outward(S, Bool::select(b, Places::Cell::ref(c), Places::Cell::none)) = Places::Cell::none ∨ Places::outward(S, Bool::select(b, Places::Cell::ref(c), Places::Cell::none)) = Places::Cell::ref(Places::outer(S)(c)) := λ b => match b {
                     true => Inr(Refl()),
                     false => Inl(Refl()),
                 };
@@ -49,10 +49,10 @@ namespace Native::Owning::Outline {
         h: Kept(u)(v)(c),
     ): Kept_or(u, out_val(S, u)(v), handed(S, n, c)) {
         match u {
-            word(_) => Places::mapped(handed(S, n), h),
-            bit => Places::mapped(handed(S, n), h),
-            buffer(_) => Places::mapped(handed(S, n), h),
-            lanes(_, _) => Places::mapped(handed(S, n), h),
+            word(_) => cong_fn(handed(S, n), h),
+            bit => cong_fn(handed(S, n), h),
+            buffer(_) => cong_fn(handed(S, n), h),
+            lanes(_, _) => cong_fn(handed(S, n), h),
             thing(_) => (),
             owning(k) => match k {
                 place => { rw(h); handed_ref(S, n, v) },
@@ -188,8 +188,8 @@ namespace Native::Owning::Outline {
             [] => λ _ _ _ _ _ => Refl(),
             [u, ..us] with (ih) => λ from base vs same_ h => {
                 have at_: regs(from) = handed(S, n, from_regs(base)) :=
-                    Eq::trans(Places::mapped(regs, first_sum(from)), same_(0, first_low(_)).trans(Places::mapped(λ (m: ℕ) => handed(S, n, from_regs(m)), first_sum(base))));
-                (Places::along(Kept_or(u, out_val(S, u)(vs.fst)), at_, handed_kept(S, n, u, vs.fst, _, Places::along(λ (m: ℕ) => Kept(u)(vs.fst)(from_regs(m)), first_sum(base), h(0, Value::mk(u, vs.fst), Refl())))), ih(Succ(from), Succ(base), vs.snd, λ i low => Eq::trans(Places::mapped(regs, next_sum(from, i)), same_(Succ(i), next_low(_, _, low)).trans(Places::mapped(λ (m: ℕ) => handed(S, n, from_regs(m)), next_sum(base, i)))), λ i v e => Places::along(λ (m: ℕ) => Kept(v.ty)(v.val)(from_regs(m)), next_sum(base, i), h(Succ(i), v, e))))
+                    Eq::trans(cong_fn(regs, first_sum(from)), same_(0, first_low(_)).trans(cong_fn(λ (m: ℕ) => handed(S, n, from_regs(m)), first_sum(base))));
+                (Places::along(Kept_or(u, out_val(S, u)(vs.fst)), at_, handed_kept(S, n, u, vs.fst, _, Places::along(λ (m: ℕ) => Kept(u)(vs.fst)(from_regs(m)), first_sum(base), h(0, Value::mk(u, vs.fst), Refl())))), ih(Succ(from), Succ(base), vs.snd, λ i low => Eq::trans(cong_fn(regs, next_sum(from, i)), same_(Succ(i), next_low(_, _, low)).trans(cong_fn(λ (m: ℕ) => handed(S, n, from_regs(m)), next_sum(base, i)))), λ i v e => Places::along(λ (m: ℕ) => Kept(v.ty)(v.val)(from_regs(m)), next_sum(base, i), h(Succ(i), v, e))))
             },
         }
     }
@@ -212,14 +212,14 @@ namespace Native::Owning::Outline {
                 let T := thing_lent(S, ps, h, o, fine, ours.j, ours.low);
                 let rest := ours.rest;
                 have seen: u(c) = cell_if(find(rest)(renamed(inward(ps), T.thing))) :=
-                    left(c, Places::rooted_in(Places::ours_in(ours))).trans(Eq::trans(Places::mapped(tree_of(lent(ps, o)), ours.is_), tree_is(_, _, λ e => one_path(rest, ours.j, e)).trans(Places::mapped(cell_if, find_further(rest, [ours.j], _, _, lent_find(ps, o, ours.j, T.one.loan, T.one.there).trans(Places::mapped(λ (x: Thing) => Some(renamed(inward(ps), x)), T.seen)))))));
+                    left(c, Places::rooted_in(Places::ours_in(ours))).trans(Eq::trans(cong_fn(tree_of(lent(ps, o)), ours.is_), tree_is(_, _, λ e => one_path(rest, ours.j, e)).trans(cong_fn(cell_if, find_further(rest, [ours.j], _, _, lent_find(ps, o, ours.j, T.one.loan, T.one.there).trans(cong_fn(λ (x: Thing) => Some(renamed(inward(ps), x)), T.seen)))))));
                 have back_ :=
-                    Places::mapped(Places::outward(S), seen).trans(out_cell(S, _).trans(Places::mapped(recell(Names_out(S)), cells_renamed(inward(ps), Names_in(S, ps), λ q some => in_same(S, ps, h, q, some), T.thing, T.along, rest)).trans(in_and_out(S, ps, h, T.thing, T.along, rest))));
+                    cong_fn(Places::outward(S), seen).trans(out_cell(S, _).trans(cong_fn(recell(Names_out(S)), cells_renamed(inward(ps), Names_in(S, ps), λ q some => in_same(S, ps, h, q, some), T.thing, T.along, rest)).trans(in_and_out(S, ps, h, T.thing, T.along, rest))));
                 have at_q: rest ++ T.one.at = q :=
-                    Eq::trans(way_known(ps, S, h, ours.j, T.one.loan, T.one.at, T.one.there, T.one.is_, rest).snd, Places::mapped(Places::outer(S), ours.is_).trans(is_));
+                    Eq::trans(way_known(ps, S, h, ours.j, T.one.loan, T.one.at, T.one.there, T.one.is_, rest).snd, cong_fn(Places::outer(S), ours.is_).trans(is_));
                 have was :=
-                    tree(rest ++ T.one.at).trans(tree_is(o, _, λ e => over_some(rest, T.one.at, T.some, e)).trans(Places::mapped(cell_if, find_further(rest, T.one.at, o, T.thing, T.there_))));
-                back_.trans(Eq::trans(was, Places::mapped(t, at_q)))
+                    tree(rest ++ T.one.at).trans(tree_is(o, _, λ e => over_some(rest, T.one.at, T.some, e)).trans(cong_fn(cell_if, find_further(rest, T.one.at, o, T.thing, T.there_))));
+                back_.trans(Eq::trans(was, cong_fn(t, at_q)))
             },
         };
         on(_, Places::inner_right(ps.len(), S, q))
@@ -237,7 +237,7 @@ namespace Native::Owning::Outline {
         match us {
             [] => λ _ _ v h => Option::none_ne_some(v, h, _),
             [u, .._] with (ih) => λ vs i v => match i {
-                0 => λ e => Places::mapped(λ (v: Value) => is_back(refs, v.ty), Option::some_inj(_, _, e)),
+                0 => λ e => cong_fn(λ (v: Value) => is_back(refs, v.ty), Option::some_inj(_, _, e)),
                 i + 1 => ih(vs.snd, i, v),
             },
         }
@@ -254,7 +254,7 @@ namespace Native::Owning::Outline {
             [] => λ _ _ v h => Option::none_ne_some(v, h, _),
             [u, .._] with (ih) => λ vs i v => match i {
                 0 =>
-                    λ e => Places::mapped(λ (v: Value) => Some(Value::mk(v.ty, out_val(S, v.ty)(v.val))), Option::some_inj(_, _, e)),
+                    λ e => cong_fn(λ (v: Value) => Some(Value::mk(v.ty, out_val(S, v.ty)(v.val))), Option::some_inj(_, _, e)),
                 i + 1 => ih(vs.snd, i, v),
             },
         }
@@ -270,7 +270,7 @@ namespace Native::Owning::Outline {
             None => Refl(),
             Some(c) => {
                 have same_ := same_outward(ps, ways, c);
-                out_same(S, loans_of(ps)(ways), spots, c, Places::along(λ (o: Place) => o.IsSome(), same_, some)).symm.trans(Places::mapped(as_cell, same_))
+                out_same(S, loans_of(ps)(ways), spots, c, Places::along(λ (o: Place) => o.IsSome(), same_, some)).symm.trans(cong_fn(as_cell, same_))
             },
         }
     }
@@ -380,7 +380,7 @@ namespace Native::Owning::Outline {
                 have left_: Leaves(us, vs, first_owners(params)(from_on(0, params.len())), start_values(params, args), v) :=
                     leaves_;
                 rw(some_) in left_;
-                ⟨k.was, (entered_low(g, base, us, vs, n, two.snd).trans(Eq::trans(Places::mapped(g, only_one(o, n, from_)), is_.snd)), λ fits q => tree(q).trans(comes_back(S, loans_of(k.ps)(K.ways), spots, k.was, l, k.fine, fits, apart, s.tree, u, h.fst, λ c yes => rooted_(c, yes).trans(left_(c)), q)))⟩
+                ⟨k.was, (entered_low(g, base, us, vs, n, two.snd).trans(Eq::trans(cong_fn(g, only_one(o, n, from_)), is_.snd)), λ fits q => tree(q).trans(comes_back(S, loans_of(k.ps)(K.ways), spots, k.was, l, k.fine, fits, apart, s.tree, u, h.fst, λ c yes => rooted_(c, yes).trans(left_(c)), q)))⟩
             },
         }
     }
@@ -473,7 +473,7 @@ namespace Native::Owning::Outline {
         match us {
             [] => λ _ _ _ => Refl(),
             [u, ..us] with (ih) => λ n vs => {
-                let on: (b: Bool) → Places::on_side(b, Some(n), first_owners(us)(from_on(Succ(n), us.len()))).is_some() = false → Places::on_side(b, Some(things_in(Value::mk(u, vs.fst))), left_owners(us)(vs.snd)) = None<Thing> := λ b => match b {
+                let on: (b: Bool) → Bool::select(b, Some(n), first_owners(us)(from_on(Succ(n), us.len()))).is_some() = false → Bool::select(b, Some(things_in(Value::mk(u, vs.fst))), left_owners(us)(vs.snd)) = None<Thing> := λ b => match b {
                     true => λ h => impossible_tf(h),
                     false => ih(Succ(n), vs.snd),
                 };
@@ -537,7 +537,7 @@ namespace Native::Owning::Outline {
                 let E: Entered(base, us, vs, Met::mk(now_back(K, base, first_owners(us)(from_on(base, us.len()))), us.map(is_back(K.refs))), g, s, t) :=
                     Entered::mk(λ n lt => M.low(n, lt).trans(low(n, lt_of_lt_of_le(n, base, size, lt, fit.snd))), λ i v at_ => Places::along(λ (j: Is) => Right(j, v, h, M.regs(base + i)), back_at(us, K.refs)(vs, i, v, at_), back_right(C.S, k.ps, K.ways, C.spots, K.refs, h, more_below(g, base, us, vs, K.refs)(k.ps, below_, k.places), v, _, M.kept(i, _, out_nth(C.S, us)(vs, i, v, at_)))), Places::along(λ (t: Places::Tree) => Owned(now_back(K, base, first_owners(us)(from_on(base, us.len()))), h, t), tree, behind_right(Z, f, cs, g, s, K, params, size, free, r, k, C, base, us, vs, below_, leaves_)));
                 let end_ :=
-                    Places::mapped(λ (m: List<Option<Met>>) => Places::at_or(m, None)(l), e.snd.symm).trans(ends_at(l, _));
+                    cong_fn(λ (m: List<Option<Met>>) => Places::at_or(m, None)(l), e.snd.symm).trans(ends_at(l, _));
                 Places::along(λ (c: Places::Code) => Lands(L, q, c, Label::block(base, ts), Places::at_or(ends, None)(l), l, us, vs, g, s), e.fst, Lands::mk(Some(l), t, through_then(L, _, Places::Code::leave(l))(q, t, t, Some(l), M.runs, (Refl(), Refl())), (Refl(), ⟨_, (end_, E)⟩)))
             },
             round(base, ts, now) => λ d => {
@@ -553,7 +553,7 @@ namespace Native::Owning::Outline {
                     Entered::mk(λ n lt => M.low(n, lt).trans(low(n, lt_of_lt_of_le(n, base, size, lt, fit.snd))), λ i v at_ => Places::along(λ (j: Is) => Right(j, v, h, M.regs(base + i)), good_at(us)(vs, i, v, at_), still_good(C.S, v, word_at(us)(vs, i, v, words.fst, at_), h, _, M.kept(i, _, out_nth(C.S, us)(vs, i, v, at_)))), λ n in_ => Places::along(λ (t: Places::Tree) => Owned(Now::these(below(base, K.was)), h, t), tree.symm, still_same(Z, f, cs, g, s, K, params, size, free, r, k, C, base, us, vs, leaves_, no_owners_left(us, g)(0, vs, words.snd)))(n, all_there(now, _, n)(two.snd, in_)));
                 Places::along(λ (c: Places::Code) => Lands(L, q, c, Label::round(base, ts, now), Places::at_or(ends, None)(l), l, us, vs, g, s), e.fst, Lands::mk(Some(l), t, through_then(L, _, Places::Code::leave(l))(q, t, t, Some(l), M.runs, (Refl(), Refl())), (Refl(), E)))
             },
-            way(_, _, _, _, _) => λ d => impossible_ft(Places::mapped(is_drawn, d)),
+            way(_, _, _, _, _) => λ d => impossible_ft(cong_fn(is_drawn, d)),
         }
     }
 
@@ -586,10 +586,10 @@ namespace Native::Owning::Outline {
         match os {
             [] => λ _ _ _ h => false_elim(h),
             [us, .._] with (ih) => λ w base r => match r {
-                Inl(_) => λ h => ⟨0, Eq::trans(h.which, Places::mapped(Places::Cell::num, first_sum(w)))⟩,
+                Inl(_) => λ h => ⟨0, Eq::trans(h.which, cong_fn(Places::Cell::num, first_sum(w)))⟩,
                 Inr(r) => λ h => {
                     let ⟨i, e⟩ := ih(Succ(w), base + us.len(), r, h);
-                    ⟨Succ(i), Eq::trans(e, Places::mapped(Places::Cell::num, next_sum(w, i)))⟩
+                    ⟨Succ(i), Eq::trans(e, cong_fn(Places::Cell::num, next_sum(w, i)))⟩
                 },
             },
         }
@@ -616,7 +616,7 @@ namespace Native::Owning::Outline {
     theorem sum_here(a, k, i: ℕ): Succ(a) + (k + i) = Succ(a + k) + i { by omega }
 
     theorem number_in(a, b: ℕ, e: Places::Cell::num(a) = Places::Cell::num(b)): a = b {
-        Places::mapped(
+        cong_fn(
             λ (c: Places::Cell) => match c {
                 num(n) => n,
                 _ => 0,
@@ -703,7 +703,7 @@ namespace Native::Owning::Outline {
                         // The number that says which way it was.
                         let ⟨i, number_⟩ := way_number(all, _, _, C.v, [us, o2, ..os])(w, Succ(pre), r, left);
                         have reg: q.regs(free) = Places::Cell::num(w + i) :=
-                            tag.trans(Places::mapped(handed(C.S, n), number_));
+                            tag.trans(cong_fn(handed(C.S, n), number_));
                         let bit_ := is_way(w)([w + i]);
                         let p :=
                             Places::State::mk(Places::set(q.regs, Succ(free), Places::Cell::num(bit_)), q.tree);
@@ -719,20 +719,20 @@ namespace Native::Owning::Outline {
                                 have same_: bit_ = 1 := {
                                     have w_: Places::Cell::num(w + i) = Places::Cell::num(w) :=
                                         Eq::trans(number_, left.which);
-                                    Places::mapped(λ (m: ℕ) => is_way(w)([m]), number_in(_, _, w_)).trans(Places::side_true(same(w, w), 1, 0, same_itself(w)))
+                                    cong_fn(λ (m: ℕ) => is_way(w)([m]), number_in(_, _, w_)).trans(Places::side_true(same(w, w), 1, 0, same_itself(w)))
                                 };
                                 let R :=
-                                    this(rs.fst)(vs, left, A.code, A.inner, p, tree, low2, λ i lt => res2(i, first_part(i, us.len(), _, lt)), later.fst(Places::mapped(λ (m: ℕ) => same(m, 0), same_)), A.first);
-                                Reaches_from::mk(R.x, R.t, Inl(⟨p, (step_, ⟨bit_, (Z.speaks.number(p, Succ(free), bit_, set_here(q.regs, Succ(free), _)), (λ _ => R.runs, λ no => impossible_ft(Places::mapped(λ (m: ℕ) => same(m, 0), same_).symm.trans(no))))⟩)⟩), arrives_first(ls, A.inner, B.inner, g, s, R.x, R.t, outs, _, R.arrives))
+                                    this(rs.fst)(vs, left, A.code, A.inner, p, tree, low2, λ i lt => res2(i, first_part(i, us.len(), _, lt)), later.fst(cong_fn(λ (m: ℕ) => same(m, 0), same_)), A.first);
+                                Reaches_from::mk(R.x, R.t, Inl(⟨p, (step_, ⟨bit_, (Z.speaks.number(p, Succ(free), bit_, set_here(q.regs, Succ(free), _)), (λ _ => R.runs, λ no => impossible_ft(cong_fn(λ (m: ℕ) => same(m, 0), same_).symm.trans(no))))⟩)⟩), arrives_first(ls, A.inner, B.inner, g, s, R.x, R.t, outs, _, R.arrives))
                             },
                             Inr(r2) => {
                                 have same_: bit_ = 0 := {
                                     let ⟨j, e⟩ := way_number(all, _, _, C.v, [o2, ..os])(Succ(w), Succ(pre) + us.len(), r2, left);
-                                    Eq::trans(Places::mapped(λ (m: ℕ) => is_way(w)([m]), number_in(_, _, Eq::trans(number_, e))), Places::side_false(same(Succ(w) + j, w), 1, 0, later_way(w, j)))
+                                    Eq::trans(cong_fn(λ (m: ℕ) => is_way(w)([m]), number_in(_, _, Eq::trans(number_, e))), Places::side_false(same(Succ(w) + j, w), 1, 0, later_way(w, j)))
                                 };
                                 let R :=
-                                    ih(rs.snd, Succ(w), pre + us.len(), p, tree, low2, set_other(q.regs, Succ(free), _, free, λ e => not_next(free, e)).trans(tag), λ i lt => Places::along(λ (m: ℕ) => p.regs(m) = handed(C.S, n, C.v.regs(Succ(pre + us.len()) + i)), sum_there(Succ(Succ(free)), pre, us.len(), i), Places::along(λ (m: ℕ) => p.regs(from + (us.len() + i)) = handed(C.S, n, C.v.regs(m)), sum_here(pre, us.len(), i), res2(us.len() + i, second_part(i, us.len(), _, lt)))), r2, left, B.code, B.inner, later.snd(Places::mapped(λ (m: ℕ) => same(m, 0), same_)), Places::along(λ (m: ℕ) => ways_on(ls, K, [o2, ..os])(routes(outs, [o2, ..os])(rs.snd), Succ(w), m, free) = Drawn::ok(B.code, B.inner), add_assoc(Succ(Succ(free)), pre, us.len()), B.first));
-                                Reaches_from::mk(R.x, R.t, Inl(⟨p, (step_, ⟨bit_, (Z.speaks.number(p, Succ(free), bit_, set_here(q.regs, Succ(free), _)), (λ no => impossible_tf(Places::mapped(λ (m: ℕ) => same(m, 0), same_).symm.trans(no)), λ _ => R.runs))⟩)⟩), arrives_second(ls, A.inner, B.inner, g, s, R.x, R.t, outs, _, R.arrives))
+                                    ih(rs.snd, Succ(w), pre + us.len(), p, tree, low2, set_other(q.regs, Succ(free), _, free, λ e => not_next(free, e)).trans(tag), λ i lt => Places::along(λ (m: ℕ) => p.regs(m) = handed(C.S, n, C.v.regs(Succ(pre + us.len()) + i)), sum_there(Succ(Succ(free)), pre, us.len(), i), Places::along(λ (m: ℕ) => p.regs(from + (us.len() + i)) = handed(C.S, n, C.v.regs(m)), sum_here(pre, us.len(), i), res2(us.len() + i, second_part(i, us.len(), _, lt)))), r2, left, B.code, B.inner, later.snd(cong_fn(λ (m: ℕ) => same(m, 0), same_)), Places::along(λ (m: ℕ) => ways_on(ls, K, [o2, ..os])(routes(outs, [o2, ..os])(rs.snd), Succ(w), m, free) = Drawn::ok(B.code, B.inner), add_assoc(Succ(Succ(free)), pre, us.len()), B.first));
+                                Reaches_from::mk(R.x, R.t, Inl(⟨p, (step_, ⟨bit_, (Z.speaks.number(p, Succ(free), bit_, set_here(q.regs, Succ(free), _)), (λ no => impossible_tf(cong_fn(λ (m: ℕ) => same(m, 0), same_).symm.trans(no)), λ _ => R.runs))⟩)⟩), arrives_second(ls, A.inner, B.inner, g, s, R.x, R.t, outs, _, R.arrives))
                             },
                         })
                     },

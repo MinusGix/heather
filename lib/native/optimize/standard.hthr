@@ -106,7 +106,7 @@ namespace Native::Optimize::Standard {
         kc: Constant(c), p: c.popcount() = 1,
         h: c.ctz().toNat() < bits(w),
     ): x * c = x << c.ctz().toNat() {
-        mapped(x.mul(), one_bit(c, has_bits(w), p).is).trans(mul_shifted(x, _))
+        cong_fn(x.mul(), one_bit(c, has_bits(w), p).is).trans(mul_shifted(x, _))
     }
 
     rule theorem div_power(
@@ -115,7 +115,7 @@ namespace Native::Optimize::Standard {
         h: c.ctz().toNat() < bits(w),
         nz: ¬c = 0,
     ): x.udiv(c) = x >> c.ctz().toNat() {
-        mapped(x.udiv(), one_bit(c, has_bits(w), p).is).trans(div_shifted(x, _, h))
+        cong_fn(x.udiv(), one_bit(c, has_bits(w), p).is).trans(div_shifted(x, _, h))
     }
 
     rule theorem rem_power(
@@ -123,7 +123,7 @@ namespace Native::Optimize::Standard {
         kc: Constant(c), p: c.popcount() = 1, nz: ¬c = 0,
     ): x.urem(c) = x & (c - 1) {
         let one := one_bit(c, has_bits(w), p);
-        Eq::trans(mapped(x.urem(), one.is), Eq::trans(rem_shifted(x, _, one.low), mapped(λ (c: BitVec(bits(w))) => x & (c - 1), one.is)))
+        Eq::trans(cong_fn(x.urem(), one.is), Eq::trans(rem_shifted(x, _, one.low), cong_fn(λ (c: BitVec(bits(w))) => x & (c - 1), one.is)))
     }
 
     // `x % 10` is `x - 10 * (x / 10)`, and `reciprocal.hthr` divides by a constant.
@@ -174,7 +174,7 @@ namespace Native::Optimize::Standard {
     }
 
     rule theorem xor_back(w: Width, x, y: BitVec(bits(w))): (x ⊕ y) ⊕ y = x {
-        BitVec::bxor_assoc(bits(w), x, y, y).trans(mapped(x.bxor(), BitVec::xor_self(bits(w), y)).trans(BitVec::bxor_zero_r(bits(w), x)))
+        BitVec::bxor_assoc(bits(w), x, y, y).trans(cong_fn(x.bxor(), BitVec::xor_self(bits(w), y)).trans(BitVec::bxor_zero_r(bits(w), x)))
     }
 
     rule theorem and_or(w: Width, x, y: BitVec(bits(w))): x & (x | y) = x {
@@ -212,8 +212,8 @@ namespace Native::Optimize::Standard {
     rule theorem shift_right_none(w: Width, x: BitVec(bits(w))): x >> 0 = x { Refl() }
 
     theorem shifted_sum(n: ℕ, x, y: BitVec(n), k: ℕ): (x + y) << k = (x << k) + (y << k) {
-        let a := mapped(λ (a: BitVec(n)) => a + y * (1 << k), mul_shifted(x, k));
-        let b := mapped(λ (b: BitVec(n)) => (x << k) + b, mul_shifted(y, k));
+        let a := cong_fn(λ (a: BitVec(n)) => a + y * (1 << k), mul_shifted(x, k));
+        let b := cong_fn(λ (b: BitVec(n)) => (x << k) + b, mul_shifted(y, k));
         Eq::trans(mul_shifted(x + y, k), BitVec::add_mul_distr(x, y, 1 << k).trans(a.trans(b)))
     }
 
@@ -243,7 +243,7 @@ namespace Native::Optimize::Standard {
         hk: k.toNat() < bits(w),
         h: (j + k).toNat() < bits(w),
     ): (x << j.toNat()) << k.toNat() = x << (j + k).toNat() {
-        Eq::trans(BitVec::shift_left_add(x, _, _).symm, mapped(x.shift_left(), added_shifts(w, j, k, hj, hk)))
+        Eq::trans(BitVec::shift_left_add(x, _, _).symm, cong_fn(x.shift_left(), added_shifts(w, j, k, hj, hk)))
     }
 
     rule theorem shift_right_shift(
@@ -253,13 +253,13 @@ namespace Native::Optimize::Standard {
         hk: k.toNat() < bits(w),
         h: (j + k).toNat() < bits(w),
     ): (x >> j.toNat()) >> k.toNat() = x >>(j + k).toNat() {
-        Eq::trans(BitVec::shift_right_add(x, _, _).symm, mapped(x.shift_right(), added_shifts(w, j, k, hj, hk)))
+        Eq::trans(BitVec::shift_right_add(x, _, _).symm, cong_fn(x.shift_right(), added_shifts(w, j, k, hj, hk)))
     }
 
     rule theorem down_and_up(w: Width, x, k: BitVec(bits(w)), kk: Constant(k), h: k.toNat() < bits(w)):
         (x >> k.toNat()) << k.toNat() = x & BitVec::complement((1 << k.toNat()) - 1)
     {
-        BitVec::shift_right_shift_left(_, _, x).trans(mapped(λ (m: BitVec(bits(w))) => x & m.complement(), low_bits(bits(w), _, h)))
+        BitVec::shift_right_shift_left(_, _, x).trans(cong_fn(λ (m: BitVec(bits(w))) => x & m.complement(), low_bits(bits(w), _, h)))
     }
 
     // One `&` for two.
@@ -326,7 +326,7 @@ namespace Native::Optimize::Standard {
     }
 
     theorem same_after({ n: ℕ }, x, y, z: BitVec(n), h: x + z = y + z): x = y {
-        BitVec::add_sub_cancel(x, z).symm.trans(mapped(λ (a: BitVec(n)) => a - z, h).trans(BitVec::add_sub_cancel(y, z)))
+        BitVec::add_sub_cancel(x, z).symm.trans(cong_fn(λ (a: BitVec(n)) => a - z, h).trans(BitVec::add_sub_cancel(y, z)))
     }
 
     theorem same_before({ n: ℕ }, x, y, z: BitVec(n), h: z + x = z + y): x = y {
@@ -349,11 +349,11 @@ namespace Native::Optimize::Standard {
         w: Width, x, b, c: BitVec(bits(w)),
         kb: Constant(b), kc: Constant(c),
     ): (x + b).eq_bit(x + c) = b.eq_bit(c) {
-        same_answer(_, _, b, c, same_before(b, c, x), λ h => mapped(λ (b: BitVec(bits(w))) => x + b, h))
+        same_answer(_, _, b, c, same_before(b, c, x), λ h => cong_fn(λ (b: BitVec(bits(w))) => x + b, h))
     }
 
     rule theorem equal_next(w: Width, x, c: BitVec(bits(w)), kc: Constant(c)): (x + c).eq_bit(x) = c.eq_bit(0) {
-        same_answer(_, _, c, 0, λ h => same_before(c, 0, x, h.trans(BitVec::add_zero(x).symm)), λ h => mapped(λ (c: BitVec(bits(w))) => x + c, h).trans(BitVec::add_zero(x)))
+        same_answer(_, _, c, 0, λ h => same_before(c, 0, x, h.trans(BitVec::add_zero(x).symm)), λ h => cong_fn(λ (c: BitVec(bits(w))) => x + c, h).trans(BitVec::add_zero(x)))
     }
 
     rule theorem below_differs(w: Width, x, y: BitVec(bits(w)), h: x < y): x.eq_bit(y) = false {
@@ -363,19 +363,19 @@ namespace Native::Optimize::Standard {
     }
 
     rule theorem sub_is_zero(w: Width, x, y: BitVec(bits(w))): (x - y).eq_bit(0) = x.eq_bit(y) {
-        same_answer(_, _, x, y, λ h => BitVec::sub_add_cancel(x, y).symm.trans(mapped(λ (a: BitVec(bits(w))) => a + y, h).trans(BitVec::zero_add(y))), λ h => mapped(λ (a: BitVec(bits(w))) => a - y, h.trans(BitVec::zero_add(y).symm)).trans(BitVec::add_sub_cancel(0, y)))
+        same_answer(_, _, x, y, λ h => BitVec::sub_add_cancel(x, y).symm.trans(cong_fn(λ (a: BitVec(bits(w))) => a + y, h).trans(BitVec::zero_add(y))), λ h => cong_fn(λ (a: BitVec(bits(w))) => a - y, h.trans(BitVec::zero_add(y).symm)).trans(BitVec::add_sub_cancel(0, y)))
     }
 
     rule theorem xor_is_zero(w: Width, x, y: BitVec(bits(w))): (x ⊕ y).eq_bit(0) = x.eq_bit(y) {
         let z := BitVec::xor_self(bits(w), y).trans(BitVec::ofNat_zero(bits(w)).symm);
-        same_answer(_, _, x, y, λ h => Eq::trans(xor_back(w, x, y), mapped(λ (a: BitVec(bits(w))) => a ⊕ y, h.trans(z.symm)).trans(xor_back(w, y, y))), λ h => mapped(λ (a: BitVec(bits(w))) => a ⊕ y, h).trans(z))
+        same_answer(_, _, x, y, λ h => Eq::trans(xor_back(w, x, y), cong_fn(λ (a: BitVec(bits(w))) => a ⊕ y, h.trans(z.symm)).trans(xor_back(w, y, y))), λ h => cong_fn(λ (a: BitVec(bits(w))) => a ⊕ y, h).trans(z))
     }
 
     rule theorem add_is(
         w: Width, x, b, c: BitVec(bits(w)),
         kb: Constant(b), kc: Constant(c),
     ): (x + b).eq_bit(c) = x.eq_bit(c - b) {
-        same_answer(_, _, x, c - b, λ h => BitVec::add_sub_cancel(x, b).symm.trans(mapped(λ (a: BitVec(bits(w))) => a - b, h)), λ h => mapped(λ (a: BitVec(bits(w))) => a + b, h).trans(BitVec::sub_add_cancel(c, b)))
+        same_answer(_, _, x, c - b, λ h => BitVec::add_sub_cancel(x, b).symm.trans(cong_fn(λ (a: BitVec(bits(w))) => a - b, h)), λ h => cong_fn(λ (a: BitVec(bits(w))) => a + b, h).trans(BitVec::sub_add_cancel(c, b)))
     }
 
     rule theorem below_one(w: Width, x: BitVec(bits(w))): x.unsigned_lt_bit(1) = x.eq_bit(0) {

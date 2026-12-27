@@ -24,18 +24,18 @@ namespace Native::Owning::InHeap {
     // # Something at one place
 
     fn put_in<A>(f: ℕ → Option<A>, b: ℕ, now: Option<A>) → ℕ → Option<A> {
-        λ c => on_side(same(c, b), now, f(c))
+        λ c => Bool::select(same(c, b), now, f(c))
     }
 
     theorem put_here<A>(f: ℕ → Option<A>, b: ℕ, now: Option<A>): put_in(f, b, now)(b) = now {
-        mapped(λ (t: Bool) => on_side(t, now, f(b)), same_self(b))
+        cong_fn(λ (t: Bool) => Bool::select(t, now, f(b)), same_self(b))
     }
 
     theorem put_else<A>(
         f: ℕ → Option<A>, b: ℕ, now: Option<A>, c: ℕ,
         other: c = b → Empty,
     ): put_in(f, b, now)(c) = f(c) {
-        mapped(λ (t: Bool) => on_side(t, now, f(c)), Places::Short::not_same(c, b, other))
+        cong_fn(λ (t: Bool) => Bool::select(t, now, f(c)), Places::Short::not_same(c, b, other))
     }
 
     fn There<A>(x: Option<A>) → Sort { x = None → Empty }
@@ -45,7 +45,7 @@ namespace Native::Owning::InHeap {
     }
 
     theorem no_name_(c, b: ℕ, is: c = b, no: same(c, b) = false): Empty {
-        impossible_tf(Eq::trans(same_self(b), mapped(λ (x: ℕ) => same(x, b), is.symm).trans(no)))
+        impossible_tf(Eq::trans(same_self(b), cong_fn(λ (x: ℕ) => same(x, b), is.symm).trans(no)))
     }
 
     // The place is `b`, or it is another one.
@@ -130,8 +130,8 @@ namespace Native::Owning::InHeap {
             λ c mine => match is_or_not(c, b) {
                 Inl(is) => {
                     let here :=
-                        λ (none: name = None) => mine(mapped(put_in(who, b, name), is).trans(put_here(who, b, name)).trans(none));
-                    λ none => named(here, Eq::trans(mapped(put_in(bs, b, ws), is).trans(put_here(bs, b, ws)), none))
+                        λ (none: name = None) => mine(cong_fn(put_in(who, b, name), is).trans(put_here(who, b, name)).trans(none));
+                    λ none => named(here, Eq::trans(cong_fn(put_in(bs, b, ws), is).trans(put_here(bs, b, ws)), none))
                 },
                 Inr(other) =>
                     λ none => t.ours(c, λ no => mine(put_else(who, b, name, c, other).trans(no)), Eq::trans(put_else(bs, b, ws, c, other), none)),
@@ -139,8 +139,8 @@ namespace Native::Owning::InHeap {
             λ c there => match is_or_not(c, b) {
                 Inl(is) => {
                     let here :=
-                        λ (none: ws = None) => there(mapped(put_in(bs, b, ws), is).trans(put_here(bs, b, ws)).trans(none));
-                    Inl(λ none => known(here, Eq::trans(mapped(put_in(who, b, name), is).trans(put_here(who, b, name)), none)))
+                        λ (none: ws = None) => there(cong_fn(put_in(bs, b, ws), is).trans(put_here(bs, b, ws)).trans(none));
+                    Inl(λ none => known(here, Eq::trans(cong_fn(put_in(who, b, name), is).trans(put_here(who, b, name)), none)))
                 },
                 Inr(other) => match t.no_more(c, λ none => there(put_else(bs, b, ws, c, other).trans(none))) {
                     Inl(mine) => Inl(λ none => mine(Eq::trans(put_else(who, b, name, c, other), none))),
@@ -161,7 +161,7 @@ namespace Native::Owning::InHeap {
         there: There(was(c)),
         is: c = b,
     ): Empty {
-        there(Eq::trans(t.theirs(c, no, there).snd, mapped(bs, is).trans(free)))
+        there(Eq::trans(t.theirs(c, no, there).snd, cong_fn(bs, is).trans(free)))
     }
 
     theorem ours_is_nobodys(
@@ -174,7 +174,7 @@ namespace Native::Owning::InHeap {
         there: There(was(c)),
         is: c = b,
     ): Empty {
-        some_there(mapped(who, is).trans(mine), t.theirs(c, no, there).fst)
+        some_there(cong_fn(who, is).trans(mine), t.theirs(c, no, there).fst)
     }
 
     // The others don't notice, if only `v` had something at `b`.
@@ -183,7 +183,7 @@ namespace Native::Owning::InHeap {
         only: (u: ℕ) → who(b) = Some(u) → u = v,
     ): Others_same(v, who, bs, put_in(who, b, name), with_block(bs, b, ws)) {
         λ c u has_ not_v => {
-            let other: c = b → Empty := λ is => not_v(only(u, Eq::trans(mapped(who, is), has_)));
+            let other: c = b → Empty := λ is => not_v(only(u, Eq::trans(cong_fn(who, is), has_)));
             (put_else(who, b, name, c, other).trans(has_), put_else(bs, b, ws, c, other))
         }
     }
@@ -197,10 +197,10 @@ namespace Native::Owning::InHeap {
     ): (who(c) = Some(u)) × (u = v → Empty) ∨ (name = Some(u)) × (c = b) {
         match is_or_not(c, b) {
             Inl(is) =>
-                Inr((mapped(put_in(who, b, name), is).trans(put_here(who, b, name)).symm.trans(has_), is)),
+                Inr((cong_fn(put_in(who, b, name), is).trans(put_here(who, b, name)).symm.trans(has_), is)),
             Inr(other) => {
                 have old: who(c) = Some(u) := put_else(who, b, name, c, other).symm.trans(has_);
-                Inl((old, λ is => other(once(c, old.trans(mapped(λ (u: ℕ) => Some(u), is))))))
+                Inl((old, λ is => other(once(c, old.trans(cong_fn(λ (u: ℕ) => Some(u), is))))))
             },
         }
     }
@@ -237,8 +237,8 @@ namespace Native::Owning::InHeap {
         (Eq::trans(length_replace(slots, i, Some(x)), Eq::trans(k.fst, length_replace(ws, i, x))), λ j y is => match is_or_not(j, i) {
             Inl(same_) => {
                 let what :=
-                    mapped(λ (j: ℕ) => slots.replace(i, Some(x)).get(j), same_).trans(std::data::list::words::written(slots, i, Some(x), low)).symm.trans(is);
-                mapped(λ (j: ℕ) => ws.replace(i, x).get(j), same_).trans(std::data::list::words::written(ws, i, x, carry(λ (n: ℕ) => i < n, _, _, k.fst, low))).trans(Option::some_inj(_, _, what))
+                    cong_fn(λ (j: ℕ) => slots.replace(i, Some(x)).get(j), same_).trans(std::data::list::words::written(slots, i, Some(x), low)).symm.trans(is);
+                cong_fn(λ (j: ℕ) => ws.replace(i, x).get(j), same_).trans(std::data::list::words::written(ws, i, x, carry(λ (n: ℕ) => i < n, _, _, k.fst, low))).trans(Option::some_inj(_, _, what))
             },
             Inr(other) =>
                 unchanged(ws, i, j, x, other).trans(k.snd(j, y, unchanged(slots, i, j, Some(x), other).symm.trans(is))),
@@ -320,7 +320,7 @@ namespace Native::Owning::InHeap {
         let r := K.takes_none(w, there_is, m, bs, holds, a, b, e);
         let fits := none_fits(_, e);
         let none := len_replicate(both_(a, b), None::<BitVec(bits(w))>).trans(e);
-        Taken_block::mk(r.at_, r.after, r.does_, fits, nothing_changed(C, K.is_, n, t, r.now), lies_none(w, none, len_replicate(_, _).trans(sum_is(a, b, fits))), λ some => false_elim(lt_irrefl(0, carry(λ (k: ℕ) => 0 < k, _, _, none, some))), λ c u has_ => Inl((has_, λ is => new_(c, has_.trans(mapped(λ (u: ℕ) => Some(u), is))))))
+        Taken_block::mk(r.at_, r.after, r.does_, fits, nothing_changed(C, K.is_, n, t, r.now), lies_none(w, none, len_replicate(_, _).trans(sum_is(a, b, fits))), λ some => false_elim(lt_irrefl(0, carry(λ (k: ℕ) => 0 < k, _, _, none, some))), λ c u has_ => Inl((has_, λ is => new_(c, has_.trans(cong_fn(λ (u: ℕ) => Some(u), is))))))
     }
 
     fn take_one<X>(
@@ -417,9 +417,9 @@ namespace Native::Owning::InHeap {
     ): slots.get(i) = Some(Some(x)) {
         match e: slots.get(i) {
             None =>
-                false_elim(Option::none_ne_some(x, mapped(λ (o: Option<Option<BitVec(bits(w))>>) => o.bind(λ y => y), e).trans(is), Empty)),
+                false_elim(Option::none_ne_some(x, cong_fn(λ (o: Option<Option<BitVec(bits(w))>>) => o.bind(λ y => y), e).trans(is), Empty)),
             Some(o) =>
-                mapped(λ (o: Option<BitVec(bits(w))>) => Some(o), mapped(λ (o: Option<Option<BitVec(bits(w))>>) => o.bind(λ y => y), e).trans(is)),
+                cong_fn(λ (o: Option<BitVec(bits(w))>) => Some(o), cong_fn(λ (o: Option<Option<BitVec(bits(w))>>) => o.bind(λ y => y), e).trans(is)),
         }
     }
 
@@ -447,7 +447,7 @@ namespace Native::Owning::InHeap {
         { w: Width }, { bs: Contents }, { at_, size: u64 }, { slots: List<Option<BitVec(bits(w))>> },
         lies: Lies(w, bs, at_, size, slots),
     ): BitVec::ofNat(slots.len()) = size {
-        mapped(λ (n: ℕ) => (BitVec::ofNat(n): u64), lies.size).trans(BitVec::ofNat_toNat(size))
+        cong_fn(λ (n: ℕ) => (BitVec::ofNat(n): u64), lies.size).trans(BitVec::ofNat_toNat(size))
     }
 
     // # Giving back
@@ -483,7 +483,7 @@ namespace Native::Owning::InHeap {
         match e: slots.len() {
             0 => {
                 let r := K.gives_none(w, there_is, m, bs, holds, at_, size, lies.size.symm.trans(e));
-                Given_back::mk(r.witness, r.proof.snd, nothing_changed(C, K.is_, v, t, r.proof.fst), λ c u has_ => Inl((has_, λ is => lt_irrefl(0, carry(λ (k: ℕ) => 0 < k, _, _, e, once(c, has_.trans(mapped(λ (u: ℕ) => Some(u), is))).fst)))))
+                Given_back::mk(r.witness, r.proof.snd, nothing_changed(C, K.is_, v, t, r.proof.fst), λ c u has_ => Inl((has_, λ is => lt_irrefl(0, carry(λ (k: ℕ) => 0 < k, _, _, e, once(c, has_.trans(cong_fn(λ (u: ℕ) => Some(u), is))).fst)))))
             },
             k + 1 => {
                 let some: 0 < slots.len() := carry(λ (k: ℕ) => 0 < k, _, _, e, some_more(k));

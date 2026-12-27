@@ -163,7 +163,7 @@ namespace Places::Short {
                     None => Found::ok(None, xs),
                     Some(u) => {
                         let v := join(k, wants, t, h, u);
-                        on_side(holds_again(k, t, h, v), Found::ok(None, xs), settle(k, wants, t, body, tries)(v))
+                        Bool::select(holds_again(k, t, h, v), Found::ok(None, xs), settle(k, wants, t, body, tries)(v))
                     },
                 });
                 let go: (r: Found) → Exits(k, h, r) → Both(k, s0, firm, L, A, a, h, r) → Sure(k, s0, L, In, a, h, r) → Sure(k, s0, L, In, Code::repeat(a), h, again(r)) := λ r => match r {
@@ -238,7 +238,7 @@ namespace Places::Short {
     {
         λ j p => {
             let on: (o: Option<ℕ>) → arg(xs, j) = o → lent_value(regs, o) = Cell::ref(p) → ∃ a: ℕ, (arg(xs, j) = Some(a)) × (regs(a) = Cell::ref(p)) := λ o => match o {
-                None => λ _ e => impossible_ft(mapped(is_ref, e)),
+                None => λ _ e => impossible_ft(cong_fn(is_ref, e)),
                 Some(a) => λ is_ e => ⟨a, (is_, e)⟩,
             };
             on(_, Refl())
@@ -267,7 +267,7 @@ namespace Places::Short {
             let ⟨a, one⟩ := spot_arg(s.regs, c.lent)(i, x, at_i);
             let ⟨b, two⟩ := spot_arg(s.regs, c.lent)(j, y, at_j);
             have loose: fixed_in(g)(i) = false :=
-                mapped(λ (ways: List<Way>) => is_fixed(at_or(ways, Way::write)(i)), ways_).trans(writes);
+                cong_fn(λ (ways: List<Way>) => is_fixed(at_or(ways, Way::write)(i)), ways_).trans(writes);
             match lent_apart(what(k, p), c.lent, fixed_in(g), T.apart_, i, j, a, b, no, one.fst, two.fst) {
                 Inl(both) => impossible_tf(Eq::trans(both.fst, loose)),
                 Inr(e) =>
@@ -286,7 +286,7 @@ namespace Places::Short {
             swap => true,
             _ => false,
         };
-        have is_ := mapped(λ (r: Routine) => is_swap(r.body), is_);
+        have is_ := cong_fn(λ (r: Routine) => is_swap(r.body), is_);
         match p {
             mk(g, b) => match b {
                 fresh(_) => impossible_ft(is_),
@@ -313,7 +313,7 @@ namespace Places::Short {
         Native::Owning::Outline::Swap_apart::mk(Places::sent_right(w, c, all_use(what(k, p), c.lent, T.lent), g.empty, along(λ (b: Bool) => Sent(b, c, s), full.symm, lends), T.along_), λ x y at_i at_j => {
             let ⟨a, one⟩ := spot_arg(s.regs, c.lent)(0, x, at_i);
             let ⟨b, two⟩ := spot_arg(s.regs, c.lent)(1, y, at_j);
-            match lent_apart(what(k, p), c.lent, fixed_in(g), T.apart_, 0, 1, a, b, λ e => impossible_tf(mapped(is_zero_, e)), one.fst, two.fst) {
+            match lent_apart(what(k, p), c.lent, fixed_in(g), T.apart_, 0, 1, a, b, λ e => impossible_tf(cong_fn(is_zero_, e)), one.fst, two.fst) {
                 Inl(both) => impossible_tf(Eq::trans(both.fst, loose)),
                 Inr(e) =>
                     along(λ (K: Know) => Fact(K, x, y), e, w.known(Name::reg(a), Name::reg(b), x, y, along(λ (v: Cell) => Points(v, x), one.snd.symm, Refl()), along(λ (v: Cell) => Points(v, y), two.snd.symm, Refl()))),
@@ -430,18 +430,18 @@ namespace Places::Short {
                     (
                         λ is_ lends => {
                             have loose: fixed_in(g)(0) = false :=
-                                mapped(λ (i: ℕ) => fixed_in(sigs(P)(i))(0), is_).trans(swap_loose(P, P(1), pass(1), swaps));
+                                cong_fn(λ (i: ℕ) => fixed_in(sigs(P)(i))(0), is_).trans(swap_loose(P, P(1), pass(1), swaps));
                             have full: g.empty = false :=
-                                mapped(λ (i: ℕ) => routines(P)(i).empty, is_).trans(mapped(λ (r: Routine) => r.empty, swaps));
+                                cong_fn(λ (i: ℕ) => routines(P)(i).empty, is_).trans(cong_fn(λ (r: Routine) => r.empty, swaps));
                             swap_known(w, g, c, T, loose, full, lends)
                         },
                         λ name is_ there_ => {
                             have ways_: g.ways = hows(name) :=
-                                mapped(λ (i: ℕ) => sigs(P)(i).ways, is_).trans(signed(name));
+                                cong_fn(λ (i: ℕ) => sigs(P)(i).ways, is_).trans(signed(name));
                             have many_: g.count = hows(name).len() :=
-                                mapped(λ (i: ℕ) => sigs(P)(i).count, is_).trans(there_.fst);
+                                cong_fn(λ (i: ℕ) => sigs(P)(i).count, is_).trans(there_.fst);
                             have full: g.empty = false :=
-                                mapped(λ (i: ℕ) => sigs(P)(i).empty, is_).trans(there_.snd);
+                                cong_fn(λ (i: ℕ) => sigs(P)(i).empty, is_).trans(there_.snd);
                             (lent_known(w, g, c, T, hows(name), ways_, many_), λ lends => {
                                 let S :=
                                     starts_in(A.goes.fine, firm, ways, w, c, g, O.starts_(c.routine), ok, along(λ (b: Bool) => Sent(b, c, s), full.symm, lends));
@@ -505,9 +505,9 @@ namespace Native::Owning::Outline {
                 let R :=
                     routine_right(setting(p, P, hows, O, d, program_answers(p, P, hows, O, d)), f, code, E.fst, b, ends, two.fst, vs, s0, begins_own(f.params, vs, g.count, s, B), fine0, r, goes);
                 have many: g.count = hows(f.name).len() :=
-                    Places::mapped(λ (r: Places::Routine) => r.count, two.snd);
+                    cong_fn(λ (r: Places::Routine) => r.count, two.snd);
                 let does_: Places::Routine_does(L, P(i))(s)(Places::without_own(g.count, R.t)) :=
-                    Places::along(λ (r: Places::Routine) => Places::Routine_does(L, r)(s)(Places::without_own(g.count, R.t)), two.snd.trans(Places::mapped(λ (n: ℕ) => Places::Routine::mk(n, false, Places::Body::code(0, b)), many.symm)).symm, ⟨R.t, (R.runs, Refl())⟩);
+                    Places::along(λ (r: Places::Routine) => Places::Routine_does(L, r)(s)(Places::without_own(g.count, R.t)), two.snd.trans(cong_fn(λ (n: ℕ) => Places::Routine::mk(n, false, Places::Body::code(0, b)), many.symm)).symm, ⟨R.t, (R.runs, Refl())⟩);
                 Runs_there::mk(R.t, R.left, Places::Short::references_right(Q, pass, Succ(d), i)(s, m, at_, w, owned, _, does_))
             },
         };

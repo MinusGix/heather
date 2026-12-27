@@ -36,7 +36,7 @@ namespace Native::Owning::Outline {
     ): Said(why, d, c, ends) {
         match why {
             None => Said::mk(Refl(), e),
-            Some(_) => impossible_ft(Places::mapped(is_drawn, e)),
+            Some(_) => impossible_ft(cong_fn(is_drawn, e)),
         }
     }
 
@@ -44,7 +44,7 @@ namespace Native::Owning::Outline {
         { c, d: Places::Code }, { x, y: List<Option<Met>> },
         e: Drawn::ok(c, x) = Drawn::ok(d, y),
     ): (c = d) × (x = y) {
-        (Places::mapped(code_in, e), Places::mapped(ends_in, e))
+        (cong_fn(code_in, e), cong_fn(ends_in, e))
     }
 
     struct And_then(d: Drawn, f: Places::Code → List<Option<Met>> → Drawn, c: Places::Code, ends: List<Option<Met>>) {
@@ -59,7 +59,7 @@ namespace Native::Owning::Outline {
         e: and_drawn(d, f) = Drawn::ok(c, ends),
     ): And_then(d, f, c, ends) {
         match d {
-            no(_) => impossible_ft(Places::mapped(is_drawn, e)),
+            no(_) => impossible_ft(cong_fn(is_drawn, e)),
             ok(x, y) => And_then::mk(x, y, Refl(), e),
         }
     }
@@ -184,7 +184,7 @@ namespace Native::Owning::Outline {
         regs: ℕ → Places::Cell, d: ℕ, c: Places::Cell, n: ℕ,
         no: n = d → Empty,
     ): Places::set(regs, d, c)(n) = regs(n) {
-        Places::by_reg(n, d, λ (b: Bool) => Places::on_side(b, c, regs(n)) = regs(n), λ e => false_elim(no(e)), λ _ => Refl())
+        Places::by_reg(n, d, λ (b: Bool) => Bool::select(b, c, regs(n)) = regs(n), λ e => false_elim(no(e)), λ _ => Refl())
     }
 
     theorem none_between(from, n: ℕ, a: from <= n, b: n < from + 0): Empty { by omega }
@@ -243,7 +243,7 @@ namespace Native::Owning::Outline {
                 [x, ..xs] => {
                     match e: is_owners(u) {
                         true =>
-                            Given_back::one(x, _, args.fst.trans(Places::mapped(Some::<Value>, owners_value(u, vs.fst, e)))),
+                            Given_back::one(x, _, args.fst.trans(cong_fn(Some::<Value>, owners_value(u, vs.fst, e)))),
                         false => ih(xs, vs.snd, args.snd),
                     }
                 },

@@ -224,7 +224,7 @@ namespace Native::Owning::InHeap {
                 let now1 := at_value(ts.size, now);
                 let args := Native::read(f.params, e)(xs);
                 let inner := asks.witness;
-                have at_: w(k) = on_side(is_kind(k, things_of(f.params)), inner(k), outside(e)(k)) :=
+                have at_: w(k) = Bool::select(is_kind(k, things_of(f.params)), inner(k), outside(e)(k)) :=
                     asks.proof.snd(k);
                 match plan: G(f.name) {
                     None => match calls.quiet(f, plan, args, n, inner, asks.proof.fst) {},
@@ -418,7 +418,7 @@ namespace Native::Owning::InHeap {
                 let inner2 := asks2.witness;
                 have is_w: over(things_of(f.params), inner, outside(e))(k) = Some(a) :=
                     asks.proof.snd(k).symm.trans(is_a);
-                have at2: u(k) = on_side(is_kind(k, things_of(f.params)), inner2(k), outside(e)(k)) :=
+                have at2: u(k) = Bool::select(is_kind(k, things_of(f.params)), inner2(k), outside(e)(k)) :=
                     asks2.proof.snd(k);
                 rw(over) in is_w;
                 match goes: is_kind(k, things_of(f.params)) {

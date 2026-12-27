@@ -60,9 +60,9 @@ namespace Native::Owning::InHeap {
         have things: vals_at(t0, Outline::from_on(1, n)) = Some(vs) :=
             newest_all(vs)(Table::push(Table::empty, words_value(mem)));
         have c: t2.get(n + 1) = Some(count_value(count)) :=
-            grows_one(t1, words_value(words))(n + 1, _, mapped(t1.get(), s0.symm).trans(Table::get_newest(t0, count_value(count))));
+            grows_one(t1, words_value(words))(n + 1, _, cong_fn(t1.get(), s0.symm).trans(Table::get_newest(t0, count_value(count))));
         have w: t2.get(n + 2) = Some(words_value(words)) :=
-            mapped(t2.get(), s1.symm).trans(Table::get_newest(t1, words_value(words)));
+            cong_fn(t2.get(), s1.symm).trans(Table::get_newest(t1, words_value(words)));
         Heap_table::mk(and_one(2, s1), vals_cons(c, vals_cons(w, vals_grow(λ x y is => grows_one(t1, words_value(words))(x, y, grows_one(t0, count_value(count))(x, y, is)), Outline::from_on(1, n))(vs, things))))
     }
 
@@ -83,14 +83,14 @@ namespace Native::Owning::InHeap {
         let t1 := t0.push(count_value(count));
         have s0: t0.size = n + 1 := size_all([words_value(mem), ..vs])(Table::empty).trans(one_first(n));
         have c: t1.get(n + 1) = Some(count_value(count)) :=
-            mapped(t1.get(), s0.symm).trans(Table::get_newest(t0, count_value(count)));
+            cong_fn(t1.get(), s0.symm).trans(Table::get_newest(t0, count_value(count)));
         have room: t1.get(0) = Some(words_value(mem)) :=
             grows_one(t0, count_value(count))(0, _, grows_all(vs)(Table::push(Table::empty, words_value(mem)))(0, _, Table::get_newest(Table::empty, words_value(mem))));
         ends_set(D, Native::Op::word(Width::w64, count), [], (), Refl(), (), ends_block(D, [Buf], ends_call(D, Fixed::new::native.routine, [n + 1, 0], [0], [count_value(count), words_value(mem)], vals_cons(c, vals_cons(room, Refl())), 0, 0, [words_value(words)], made, Refl(), on)))
     }
 
     theorem both_numbers<A>(f: ℕ → ℕ → A, { a, b, c, d: ℕ }, p: a = b, q: c = d): f(a, c) = f(b, d) {
-        mapped(λ (a: ℕ) => f(a, c), p).trans(mapped(f(b), q))
+        cong_fn(λ (a: ℕ) => f(a, c), p).trans(cong_fn(f(b), q))
     }
 
     // `main` came back.
@@ -133,10 +133,10 @@ namespace Native::Owning::InHeap {
             [y, ..xs] with (ih) => λ vs is i v x there => {
                 let s := vals_split(is);
                 have there2: Cons(s.v, s.rest).get(i) = Some(v) :=
-                    mapped(λ (vs: List<Value>) => vs.get(i), s.is_).trans(there);
+                    cong_fn(λ (vs: List<Value>) => vs.get(i), s.is_).trans(there);
                 match i {
                     0 =>
-                        λ here => mapped(t.get(), Option::some_inj(_, _, here).symm).trans(s.one.trans(there2)),
+                        λ here => cong_fn(t.get(), Option::some_inj(_, _, here).symm).trans(s.one.trans(there2)),
                     i + 1 => λ later => ih(s.rest, s.more, i, v, x, there2, later),
                 }
             },
@@ -155,7 +155,7 @@ namespace Native::Owning::InHeap {
                     0 => vals_cons(there, s.more),
                     i + 1 => vals_cons(s.one, ih(s.rest, i, s.more)),
                 };
-                one.trans(mapped(λ (vs: List<Value>) => Some(vs.replace(i, v)), s.is_))
+                one.trans(cong_fn(λ (vs: List<Value>) => Some(vs.replace(i, v)), s.is_))
             },
         }
     }
@@ -189,15 +189,15 @@ namespace Native::Owning::InHeap {
         let xs := Outline::from_on(n + 4, k);
         have sh: th.size = n + 4 := and_one(3, h.size);
         have s3: t3.size = m := size_all(ts)(th).trans(both_numbers(λ (a: ℕ, b: ℕ) => a + b, sh, long));
-        have s4: t4.size = m + 1 := mapped(λ (k: ℕ) => k + 1, s3);
+        have s4: t4.size = m + 1 := cong_fn(λ (k: ℕ) => k + 1, s3);
         have things: vals_at(t3, xs) = Some(ts) :=
             both_numbers(λ (a: ℕ, b: ℕ) => vals_at(t3, Outline::from_on(a, b)), sh.symm, long.symm).trans(newest_all(ts)(th));
         have low: at_ < k := carry(λ (k: ℕ) => at_ < k, _, _, long, nth_some_below(ts, at_, e, there));
         have e_there: t3.get(n + 4 + at_) = Some(e) :=
             value_at(t3, xs)(ts, things, at_, e, n + 4 + at_, there, nth_from(k)(n + 4, at_, low));
-        have e2_there: t5.get(m + 1) = Some(e2) := mapped(t5.get(), s4.symm).trans(Table::get_newest(t4, e2));
+        have e2_there: t5.get(m + 1) = Some(e2) := cong_fn(t5.get(), s4.symm).trans(Table::get_newest(t4, e2));
         have bad_there: t5.get(m) = Some(bad) :=
-            grows_one(t4, e2)(m, bad, mapped(t4.get(), s3.symm).trans(Table::get_newest(t3, bad)));
+            grows_one(t4, e2)(m, bad, cong_fn(t4.get(), s3.symm).trans(Table::get_newest(t3, bad)));
         have back: vals_at(t5, xs.replace(at_, m + 1)) = Some(ts.replace(at_, e2)) :=
             values_replaced(t5, m + 1, e2, e2_there, xs)(ts, at_, vals_grow(λ x y is => grows_one(t4, e2)(x, y, grows_one(t3, bad)(x, y, is)), xs)(ts, things));
         let Q := λ (k: ℕ, zs: List<Value>) => (k = 0) × (zs = [bad, ..ts.replace(at_, e2)]);

@@ -63,7 +63,7 @@ namespace Native::Owning::InHeap {
                     have same_: there = wide := one_width(s.proof.fst).symm;
                     have s2: Stands_at(now, t, was, given, who, bs, v, Value::mk(block_ty(wide), slots), Where::block(start, size, wide)) :=
                         carry(λ (there: Width) => Stands_at(now, t, was, given, who, bs, v, Value::mk(block_ty(wide), slots), Where::block(start, size, there)), _, _, same_, s);
-                    Found_block::mk(start, size, found_ok(_, _, is).symm, placed.trans(mapped(λ (k: Width) => Where::block(start, size, k), same_)), carry(λ (slots: List<Option<BitVec(bits(wide))>>) => Block_here(wide, now, t, was, given, who, bs, v, start, size, slots), _, _, slots_inj(wide, _, _, s2.proof.fst).symm, s2.proof.snd(e)))
+                    Found_block::mk(start, size, found_ok(_, _, is).symm, placed.trans(cong_fn(λ (k: Width) => Where::block(start, size, k), same_)), carry(λ (slots: List<Option<BitVec(bits(wide))>>) => Block_here(wide, now, t, was, given, who, bs, v, start, size, slots), _, _, slots_inj(wide, _, _, s2.proof.fst).symm, s2.proof.snd(e)))
                 },
             },
         }
@@ -91,7 +91,7 @@ namespace Native::Owning::InHeap {
         let f := both_ok(find_one(now, v), find_all(now, xs), ns, ok_);
         let b :=
             find_block(wide, slots, now.places(v))(Refl(), s.values(v, _, is), f.witness, f.proof.proof.fst.fst);
-        Found_first::mk(f.proof.witness, f.proof.proof.fst.snd, b.start, b.size, f.proof.proof.snd.symm.trans(mapped(λ (a: List<ℕ>) => a ++ f.proof.witness, b.is_)), b.placed, b.here)
+        Found_first::mk(f.proof.witness, f.proof.proof.fst.snd, b.start, b.size, f.proof.proof.snd.symm.trans(cong_fn(λ (a: List<ℕ>) => a ++ f.proof.witness, b.is_)), b.placed, b.here)
     }
 
     // One that is no block.
@@ -115,7 +115,7 @@ namespace Native::Owning::InHeap {
     ): Found_next(now, t, x, xs, ns) {
         let f := both_ok(find_one(now, v), find_all(now, xs), ns, ok_);
         let p := find_plain(plain, now.places(v))(s.values(v, x, is), f.witness, f.proof.proof.fst.fst);
-        Found_next::mk(p.witness, f.proof.witness, f.proof.proof.fst.snd, f.proof.proof.snd.symm.trans(mapped(λ (a: List<ℕ>) => a ++ f.proof.witness, p.proof.fst)), p.proof.snd)
+        Found_next::mk(p.witness, f.proof.witness, f.proof.proof.fst.snd, f.proof.proof.snd.symm.trans(cong_fn(λ (a: List<ℕ>) => a ++ f.proof.witness, p.proof.fst)), p.proof.snd)
     }
 
     // # Reading
@@ -149,18 +149,18 @@ namespace Native::Owning::InHeap {
             let second :=
                 find_next(s1, xs.snd.fst.n, _, look_held(e, xs.snd.fst), Refl(), [], first.rest, first.more);
             have ns: f.ns = [first.start, first.size, second.n, ..second.rest] :=
-                first.is_.trans(mapped(λ (r: List<ℕ>) => [first.start, first.size, ..r], second.is_));
+                first.is_.trans(cong_fn(λ (r: List<ℕ>) => [first.start, first.size, ..r], second.is_));
             let on := place(C, A.plans, A.mine, outs, ts.push(native::op::Native::gives(o)), rest)(ls);
             let next :=
                 λ (n: ℕ) => now_with(now1, now1.size + 1, now1.heap, now1.ours, put_at(now1.places, n, Where::here(now1.size)));
             let u := t.push(item_value(wide, x));
             let s2 :=
-                plain_new(s1, item_value(wide, x), Refl(), λ _ => Refl(), u, grows_one(t, item_value(wide, x)), now1.size + 1, mapped(λ (n: ℕ) => n + 1, s1.size), now1.size, mapped(u.get(), s1.size).symm.trans(Table::get_newest(t, item_value(wide, x))));
+                plain_new(s1, item_value(wide, x), Refl(), λ _ => Refl(), u, grows_one(t, item_value(wide, x)), now1.size + 1, cong_fn(λ (n: ℕ) => n + 1, s1.size), now1.size, cong_fn(u.get(), s1.size).symm.trans(Table::get_newest(t, item_value(wide, x))));
             let went := carry(λ (n: ℕ) => on(next(n)) = Out::ok(c.inner), _, _, env_size(e).symm, c.went);
             let run :=
                 after_op(A, outs, ts, o, xs, rest, b, ls, long, now1, e, t, m, s1, fits, gets, fine, λ _ no => false_elim(no), next(e.vals.size), c.inner, went, u, m, grows_one(t, item_value(wide, x)), s2, stayed_same(now1, next(e.vals.size), s1.who, s1.bs, e.vals.size, λ _ _ is => is));
             let code :=
-                mapped(λ (ns: List<ℕ>) => call_then(read_routine(C, wide), heap_and(C, now1, [Places::at_or(ns, 0)(0), Places::at_or(ns, 0)(2)]), [Ty::word(wide)], c.inner), ns).symm.trans(c.is_);
+                cong_fn(λ (ns: List<ℕ>) => call_then(read_routine(C, wide), heap_and(C, now1, [Places::at_or(ns, 0)(0), Places::at_or(ns, 0)(2)]), [Ty::word(wide)], c.inner), ns).symm.trans(c.is_);
             let q := Code::set(outs, ts, o, xs, rest);
             carry(λ (d: Raw) => Ends(D, d, t, Good_end(A, now, t, s.who, s.bs, ls, outs, Native::Goes(A.does_, outs, ts, q)(e), Asks(A.does_, A.asks, outs, ts, q)(e))), _, _, code, ends_as(read_ends(C, D, A.K, wide, can.fst, s1, first.start, second.n, first.here.at_, first.here.n, i, slots, first.here.begins, second.there, first.here.lies, x, was_written(_)(fine), run), loop_from_value(ts.size, fits)))
         }
@@ -188,7 +188,7 @@ namespace Native::Owning::InHeap {
             let next :=
                 λ (n, at_: ℕ) => now_with(now1, now1.size, now1.heap, now1.ours, put_at(now1.places, n, Where::here(at_)));
             let there :=
-                first.here.places.trans(mapped(λ (n: u64) => Some(word_value(n)), size_one(first.here.lies).symm));
+                first.here.places.trans(cong_fn(λ (n: u64) => Some(word_value(n)), size_one(first.here.lies).symm));
             let s2 :=
                 plain_new(s1, word_value(x), Refl(), λ _ => Refl(), t, λ _ _ is => is, now1.size, s1.size, first.size, there);
             let went1 :=
@@ -229,7 +229,7 @@ namespace Native::Owning::InHeap {
             let third :=
                 find_next(s1, xs.snd.snd.fst.n, _, look_held(e, xs.snd.snd.fst), Refl(), [], second.rest, second.more);
             have ns: f.ns = [first.start, first.size, second.n, third.n, ..third.rest] :=
-                first.is_.trans(mapped(λ (r: List<ℕ>) => [first.start, first.size, ..r], second.is_.trans(mapped(λ (r: List<ℕ>) => [second.n, ..r], third.is_))));
+                first.is_.trans(cong_fn(λ (r: List<ℕ>) => [first.start, first.size, ..r], second.is_.trans(cong_fn(λ (r: List<ℕ>) => [second.n, ..r], third.is_))));
             let gone := on1.gone(v, one_here(v));
             let on := place(C, A.plans, A.mine, outs, ts.push(native::op::Native::gives(o)), rest)(ls);
             let next :=
@@ -241,14 +241,14 @@ namespace Native::Owning::InHeap {
                 ours_is(s1, v, wide, slots, look_held(e, xs.fst), gone.snd, first.start, first.size, wide, first.placed);
             have others: (u: ℕ) → (u = v → Empty) → Same_for(now1, h.after, u) := λ u other => {
                 let no := one_else(v, u, other);
-                Same_for::mk(mapped(λ (p: ℕ → Where) => p(u), on1.places), λ free => on1.spent(u, no).symm.trans(free), on1.others(u, no), mapped(λ (xs: List<ℕ>) => Places::has(xs, u), on1.lent))
+                Same_for::mk(cong_fn(λ (p: ℕ → Where) => p(u), on1.places), λ free => on1.spent(u, no).symm.trans(free), on1.others(u, no), cong_fn(λ (xs: List<ℕ>) => Places::has(xs, u), on1.lent))
             };
-            let run := write_ends(C, D, A.K, wide, can.fst, s1, h.after, v, others, on1.things, on1.lent, λ u mine => ours_before(on1, u, mine), on1.size, on1.heap, λ y has_ => lost_ours(s1, v, first.start, first.size, wide, first.placed, gone.snd, h.after, mapped(λ (p: ℕ → Where) => p(v), on1.places).trans(first.placed), gone.fst, mapped(λ (xs: List<ℕ>) => Places::has(xs, v), on1.lent), y, has_),
+            let run := write_ends(C, D, A.K, wide, can.fst, s1, h.after, v, others, on1.things, on1.lent, λ u mine => ours_before(on1, u, mine), on1.size, on1.heap, λ y has_ => lost_ours(s1, v, first.start, first.size, wide, first.placed, gone.snd, h.after, cong_fn(λ (p: ℕ → Where) => p(v), on1.places).trans(first.placed), gone.fst, cong_fn(λ (xs: List<ℕ>) => Places::has(xs, v), on1.lent), y, has_),
                 first.start, first.size, second.n, third.n, slots, own, i, x, second.there, third.there, fine, λ u m2 g s2 stayed => after_op(A, outs, ts, o, xs, rest, b, ls, long, now1, e, t, m, s1, fits, gets, fine, λ _ no => false_elim(no), next(e.vals.size, [first.start, first.size]), c.inner, went, u, m2, g, s2, stayed));
             let code_of :=
                 λ (heap, ns: List<ℕ>) => call_then(write_routine(C, wide), Outline::from_on(0, C.steady.len()) ++ heap ++ [Places::at_or(ns, 0)(0), Places::at_or(ns, 0)(2), Places::at_or(ns, 0)(3)], C.moving, c.inner);
             let code :=
-                mapped(λ (heap: List<ℕ>) => code_of(heap, [first.start, first.size, second.n, third.n]), on1.heap).symm.trans(mapped(λ (ns: List<ℕ>) => code_of(h.after.heap, ns), ns).symm.trans(c.is_));
+                cong_fn(λ (heap: List<ℕ>) => code_of(heap, [first.start, first.size, second.n, third.n]), on1.heap).symm.trans(cong_fn(λ (ns: List<ℕ>) => code_of(h.after.heap, ns), ns).symm.trans(c.is_));
             let q := Code::set(outs, ts, o, xs, rest);
             carry(λ (d: Raw) => Ends(D, d, t, Good_end(A, now, t, s.who, s.bs, ls, outs, Native::Goes(A.does_, outs, ts, q)(e), Asks(A.does_, A.asks, outs, ts, q)(e))), _, _, code, ends_as(run, loop_from_value(ts.size, fits)))
         }

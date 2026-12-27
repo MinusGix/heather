@@ -27,7 +27,7 @@ namespace Native::Owning::Outline {
             let vs := Native::read(Native::takes(o), e)(xs);
             let f := push(e, Native::compute(o)(vs));
             match m: step_of(o, a, ts.size, far_from(ts.size, outs, _, next), ns) {
-                no(_) => impossible_ft(Places::mapped(is_drawn, d)),
+                no(_) => impossible_ft(cong_fn(is_drawn, d)),
                 ok(step) => {
                     let A := and_then(_, _, _, _, d);
                     let x := pushed_next(e, Native::compute(o)(vs));
@@ -45,7 +45,7 @@ namespace Native::Owning::Outline {
     }
 
     theorem three_lists(a, b: List<Places::Code>, c, d: Places::Code): a ++ b ++ [c, d] = (a ++ b ++ [c]) ++ [d] {
-        append_assoc(a, b ++ [c], [d]).trans(Places::mapped(a.append(), append_assoc(b, [c], [d])))
+        append_assoc(a, b ++ [c], [d]).trans(cong_fn(a.append(), append_assoc(b, [c], [d])))
     }
 
     theorem call_follows(
@@ -62,7 +62,7 @@ namespace Native::Owning::Outline {
             let args_ := read_args(e, us)(xs);
             let ⟨back_, did⟩ := goes;
             match K_: lended(a, first_owners(us)(ns)) {
-                None => impossible_ft(Places::mapped(is_drawn, d)),
+                None => impossible_ft(cong_fn(is_drawn, d)),
                 Some(K) => {
                     let U := said(_, _, _, _, d);
                     let ok := both_none(_, _, U.none);
@@ -74,7 +74,7 @@ namespace Native::Owning::Outline {
                         ok(l) =>
                             and_drawn(ways_on(ls, K, f.ways)(routes(outs, f.ways)(to), 0, Succ(Succ(free)), free), λ c ends => Drawn::ok(one_after(passed(us)(size, ns) ++ l.code ++ [Places::Code::call(call_of(f, l.regs, size, free)), c]), ends)),
                     }) = Drawn::ok(code, ends) → Reaches(L, code, ls, ends, held(e), s, outs, r) := λ m => match m {
-                        no(_) => λ _ d => impossible_ft(Places::mapped(is_drawn, d)),
+                        no(_) => λ _ d => impossible_ft(cong_fn(is_drawn, d)),
                         ok(l) => λ l_ d => {
                             let A := and_then(_, _, _, _, d);
                             let the_call := Places::Code::call(call_of(f, l.regs, size, free));
@@ -88,7 +88,7 @@ namespace Native::Owning::Outline {
                             let last := allowed_on(L, Z.at_calls, front, [A.code])(s, C.t, fine2, C.runs).fst;
                             let zero: (n: ℕ) → n + 0 = n := λ n => first_sum(n);
                             let W :=
-                                ways_right(Z, f, front, held(e), s, K, vs, size, free, back_, k, C, le_trans(_, _, _, first_le(size, us.len()), first_le(size + us.len(), K.refs.len())), Succ(total(f.ways)), outs, ls, fit, f.ways)(to, 0, 0, C.t, Refl(), C.low, C.which, λ i lt => Places::mapped(λ (m: ℕ) => C.t.regs(m + i), zero(Succ(Succ(free)))).trans(C.results(i, lt)), back_, C.left, A.code, A.inner, last, Places::along(λ (m: ℕ) => ways_on(ls, K, f.ways)(routes(outs, f.ways)(to), 0, m, free) = Drawn::ok(A.code, A.inner), zero(Succ(Succ(free))).symm, A.first));
+                                ways_right(Z, f, front, held(e), s, K, vs, size, free, back_, k, C, le_trans(_, _, _, first_le(size, us.len()), first_le(size + us.len(), K.refs.len())), Succ(total(f.ways)), outs, ls, fit, f.ways)(to, 0, 0, C.t, Refl(), C.low, C.which, λ i lt => cong_fn(λ (m: ℕ) => C.t.regs(m + i), zero(Succ(Succ(free)))).trans(C.results(i, lt)), back_, C.left, A.code, A.inner, last, Places::along(λ (m: ℕ) => ways_on(ls, K, f.ways)(routes(outs, f.ways)(to), 0, m, free) = Drawn::ok(A.code, A.inner), zero(Succ(Succ(free))).symm, A.first));
                             let run :=
                                 Places::along(λ (cs: List<Places::Code>) => Places::Runs(L, one_after(cs))(s, W.x, W.t), three_lists(passed(us)(size, ns), l.code, the_call, A.code).symm, through_then(L, front, A.code)(s, C.t, W.t, W.x, C.runs, W.runs));
                             reaches_as(A.then, Places::along(λ (r: Left(outs)) => Reaches(L, one_after(passed(us)(size, ns) ++ l.code ++ [the_call, A.code]), ls, A.inner, held(e), s, outs, r), did.snd, Reaches::mk(W.x, W.t, run, W.arrives)))
@@ -169,7 +169,7 @@ namespace Native::Owning::Outline {
             λ n high => Eq::trans(start_is(us, vs, n), no_more_there(us)(vs, n, eq_subst_l(λ (m: ℕ) => m <= n, size.symm, high))),
             λ n v e => {
                 have is_: is_at(a, n) = Places::at_or(params_are(us)(0), Is::other)(n) :=
-                    Eq::trans(is_pushed(params_are(us)(0))(Table::empty, n), Places::mapped(Places::at_or(params_are(us)(0), Is::other), minus_none(n)));
+                    Eq::trans(is_pushed(params_are(us)(0))(Table::empty, n), cong_fn(Places::at_or(params_are(us)(0), Is::other), minus_none(n)));
                 rw(is_);
                 E.right(n, v, Eq::trans(Eq::symm(start_is(us, vs, n)), e))
             },
@@ -265,7 +265,7 @@ namespace Native::Owning::Outline {
         match us {
             [] => λ _ _ _ => (),
             [u_, ..us] with (ih) => λ j vs => {
-                let on: (b: Bool) → Places::on_side(b, ((place_in(Value::mk(u_, vs.fst)) = Some([j])) × Places::There(t, [j])) × Own_places(t, us)(Succ(j), vs.snd), Own_places(t, us)(j, vs.snd)) → Places::on_side(b, ((place_in(Value::mk(u_, vs.fst)) = Some([j])) × Places::There(u, [j])) × Own_places(u, us)(Succ(j), vs.snd), Own_places(u, us)(j, vs.snd)) := λ b => match b {
+                let on: (b: Bool) → Bool::select(b, ((place_in(Value::mk(u_, vs.fst)) = Some([j])) × Places::There(t, [j])) × Own_places(t, us)(Succ(j), vs.snd), Own_places(t, us)(j, vs.snd)) → Bool::select(b, ((place_in(Value::mk(u_, vs.fst)) = Some([j])) × Places::There(u, [j])) × Own_places(u, us)(Succ(j), vs.snd), Own_places(u, us)(j, vs.snd)) := λ b => match b {
                     true =>
                         λ h => ((h.fst.fst, λ e => h.fst.snd(Eq::trans(same_([j]), e))), ih(Succ(j), vs.snd, h.snd)),
                     false => ih(j, vs.snd),
@@ -298,7 +298,7 @@ namespace Native::Owning::Outline {
             None => λ _ no => false_elim(no),
             Some(code) => λ some_ _ => {
                 let ⟨_, ⟨_, two⟩⟩ := O.each(f, code, some_).snd;
-                (Places::mapped(λ (r: Places::Routine) => r.count, two.snd), Places::mapped(λ (r: Places::Routine) => r.empty, two.snd))
+                (cong_fn(λ (r: Places::Routine) => r.count, two.snd), cong_fn(λ (r: Places::Routine) => r.empty, two.snd))
             },
         };
         on(_, Refl())
@@ -324,7 +324,7 @@ namespace Native::Owning::Outline {
             λ c s e lends h => (h.fst(e, lends), λ both => {
                 let t :=
                     Places::leave(c, s, Places::State::mk(Places::enter(c, s).regs, λ z => Places::enter(c, s).tree(Places::crossed(z))));
-                Places::along(λ (r: Places::Routine) => Places::Sent(r.empty, c, s) × ∃ u: Places::State, Places::Routine_does(Places::Meaning(P, d), r)(Places::enter(c, s))(u) × (t = Places::leave(c, s, u)), Places::mapped(P, e).trans(O.swaps).symm, (lends, ⟨_, ((both, Refl()), Refl())⟩))
+                Places::along(λ (r: Places::Routine) => Places::Sent(r.empty, c, s) × ∃ u: Places::State, Places::Routine_does(Places::Meaning(P, d), r)(Places::enter(c, s))(u) × (t = Places::leave(c, s, u)), cong_fn(P, e).trans(O.swaps).symm, (lends, ⟨_, ((both, Refl()), Refl())⟩))
             }),
             answers,
         )
@@ -346,7 +346,7 @@ namespace Native::Owning::Outline {
                         let E := O.each(f, code, some_);
                         let ⟨b, ⟨ends, two⟩⟩ := E.snd;
                         have here: P(c.routine) = Places::Routine::mk(hows(f.name).len(), false, Places::Body::code(0, b)) :=
-                            Eq::trans(Places::mapped(P, is_), two.snd);
+                            Eq::trans(cong_fn(P, is_), two.snd);
                         let known := fine.snd(f.name, is_, outline_there(p, P, hows, O, f, has));
                         have many: Places::count(c) = hows(f.name).len() := known.fst.many;
                         let s0 := Places::with_own(Places::count(c), 0, Places::enter(c, s));
@@ -355,7 +355,7 @@ namespace Native::Owning::Outline {
                         let R :=
                             routine_right(setting(p, P, hows, O, d, ih), f, code, E.fst, b, ends, two.fst, vs, s0, begins_own(f.params, vs, Places::count(c), _, B), allowed, r, goes);
                         let does_: Places::Meaning(P, Succ(Succ(d))).call(c)(s)(Places::leave(c, s, Places::without_own(Places::count(c), R.t))) :=
-                            Places::along(λ (r: Places::Routine) => Places::Sent(r.empty, c, s) × ∃ u: Places::State, Places::Routine_does(L, r)(Places::enter(c, s))(u) × (Places::leave(c, s, Places::without_own(Places::count(c), R.t)) = Places::leave(c, s, u)), Eq::symm(Eq::trans(here, Places::mapped(λ (n: ℕ) => Places::Routine::mk(n, false, Places::Body::code(0, b)), Eq::symm(many)))), (lends, ⟨Places::without_own(Places::count(c), R.t), (⟨R.t, (R.runs, Refl())⟩, Refl())⟩));
+                            Places::along(λ (r: Places::Routine) => Places::Sent(r.empty, c, s) × ∃ u: Places::State, Places::Routine_does(L, r)(Places::enter(c, s))(u) × (Places::leave(c, s, Places::without_own(Places::count(c), R.t)) = Places::leave(c, s, u)), Eq::symm(Eq::trans(here, cong_fn(λ (n: ℕ) => Places::Routine::mk(n, false, Places::Body::code(0, b)), Eq::symm(many)))), (lends, ⟨Places::without_own(Places::count(c), R.t), (⟨R.t, (R.runs, Refl())⟩, Refl())⟩));
                         ⟨R.t, (does_, R.left)⟩
                     },
                 };

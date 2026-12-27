@@ -90,15 +90,15 @@ namespace Native::Optimize {
             },
             None => λ _ => need_finds(p, D, os, g, Q)(ts, e, G, n, _, _, (), h, y, λ ts2 e2 G2 m _ h2 z => {
                 let told: (k: Bool) → v = k → Later(p, g, e2.vals, Graph::tell(p, t, w.again, deep)(n, Ty::bit, p.exactly(Ty::bit, k))(G2)) :=
-                    λ k q => tell_tells(p, t, e2.vals, w.again, works(e2.vals).again, deep)(n, Ty::bit, p.exactly(Ty::bit, k), k, p.exactly_right(Ty::bit, k), g, G2, h2, y.trans(mapped(λ (b: Bool) => Some(Value::mk(Ty::bit, b)), q)));
+                    λ k q => tell_tells(p, t, e2.vals, w.again, works(e2.vals).again, deep)(n, Ty::bit, p.exactly(Ty::bit, k), k, p.exactly_right(Ty::bit, k), g, G2, h2, y.trans(cong_fn(λ (b: Bool) => Some(Value::mk(Ty::bit, b)), q)));
                 let on: (k: Bool) → v = k → Ends(D, os, ts2, branch_at(os, ts2, m, yes(ts2, Graph::tell(p, t, w.again, deep)(n, Ty::bit, p.exactly(Ty::bit, true))(G2)), no(ts2, Graph::tell(p, t, w.again, deep)(n, Ty::bit, p.exactly(Ty::bit, false))(G2))))(e2, Q) := λ k => match k {
                     true => λ q => {
                         let l := told(true, q);
-                        branch_ends(D, os, ts2, m, _, _, e2, Q, true, z.trans(mapped(λ (b: Bool) => Some(Value::mk(Ty::bit, b)), q)), side(true, q, ts2, e2, _, l.now, l.more, l.holds))
+                        branch_ends(D, os, ts2, m, _, _, e2, Q, true, z.trans(cong_fn(λ (b: Bool) => Some(Value::mk(Ty::bit, b)), q)), side(true, q, ts2, e2, _, l.now, l.more, l.holds))
                     },
                     false => λ q => {
                         let l := told(false, q);
-                        branch_ends(D, os, ts2, m, _, _, e2, Q, false, z.trans(mapped(λ (b: Bool) => Some(Value::mk(Ty::bit, b)), q)), side(false, q, ts2, e2, _, l.now, l.more, l.holds))
+                        branch_ends(D, os, ts2, m, _, _, e2, Q, false, z.trans(cong_fn(λ (b: Bool) => Some(Value::mk(Ty::bit, b)), q)), side(false, q, ts2, e2, _, l.now, l.more, l.holds))
                     },
                 };
                 on(v, Refl())
@@ -229,8 +229,8 @@ namespace Native::Optimize {
     {
         λ f => match f {
             mk(o, ns) => match o {
-                logic(k) => λ i => two_parts_are(g, k, i.vs.fst, i.vs.snd.fst, v, mapped(bit_in, i.is), ns, i.args),
-                invert => λ i => one_part_is(g, i.vs.fst, v, mapped(bit_in, i.is), ns, i.args),
+                logic(k) => λ i => two_parts_are(g, k, i.vs.fst, i.vs.snd.fst, v, cong_fn(bit_in, i.is), ns, i.args),
+                invert => λ i => one_part_is(g, i.vs.fst, v, cong_fn(bit_in, i.is), ns, i.args),
                 _ => λ _ => (),
             },
         }
@@ -373,8 +373,8 @@ namespace Native::Optimize {
                         i.witness,
                         i.proof.fst,
                         λ k => match k {
-                            true => λ r => side(false, i.proof.snd.trans(mapped(Bool::not, r))),
-                            false => λ r => side(true, i.proof.snd.trans(mapped(Bool::not, r))),
+                            true => λ r => side(false, i.proof.snd.trans(cong_fn(Bool::not, r))),
+                            false => λ r => side(true, i.proof.snd.trans(cong_fn(Bool::not, r))),
                         },
                         ts,
                         e,
@@ -396,8 +396,8 @@ namespace Native::Optimize {
                                 i.first,
                                 λ k => match k {
                                     true =>
-                                        λ r ts2 e2 G2 g2 more h2 => ih(_)(b, yes, no, g2, i.y, more(b, _, i.second), λ j z => sides_later(p, D, os, g, g2, Q, j, yes, no, more, side(j, i.is.trans(mapped(λ (x: Bool) => x && i.y, r).trans(z)))), ts2, e2, G2, h2),
-                                    false => λ r => side(false, i.is.trans(mapped(λ (x: Bool) => x && i.y, r))),
+                                        λ r ts2 e2 G2 g2 more h2 => ih(_)(b, yes, no, g2, i.y, more(b, _, i.second), λ j z => sides_later(p, D, os, g, g2, Q, j, yes, no, more, side(j, i.is.trans(cong_fn(λ (x: Bool) => x && i.y, r).trans(z)))), ts2, e2, G2, h2),
+                                    false => λ r => side(false, i.is.trans(cong_fn(λ (x: Bool) => x && i.y, r))),
                                 },
                                 ts,
                                 e,
@@ -421,9 +421,9 @@ namespace Native::Optimize {
                                 i.x,
                                 i.first,
                                 λ k => match k {
-                                    true => λ r => side(true, i.is.trans(mapped(λ (x: Bool) => x || i.y, r))),
+                                    true => λ r => side(true, i.is.trans(cong_fn(λ (x: Bool) => x || i.y, r))),
                                     false =>
-                                        λ r ts2 e2 G2 g2 more h2 => ih(_)(b, yes, no, g2, i.y, more(b, _, i.second), λ j z => sides_later(p, D, os, g, g2, Q, j, yes, no, more, side(j, i.is.trans(mapped(λ (x: Bool) => x || i.y, r).trans(z)))), ts2, e2, G2, h2),
+                                        λ r ts2 e2 G2 g2 more h2 => ih(_)(b, yes, no, g2, i.y, more(b, _, i.second), λ j z => sides_later(p, D, os, g, g2, Q, j, yes, no, more, side(j, i.is.trans(cong_fn(λ (x: Bool) => x || i.y, r).trans(z)))), ts2, e2, G2, h2),
                                 },
                                 ts,
                                 e,

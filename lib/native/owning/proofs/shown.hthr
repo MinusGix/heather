@@ -164,7 +164,7 @@ namespace Native::Owning::Outline {
     }
 
     theorem same_value_place(v, w: Value, p, q: Place, e: v = w, a: place_in(v) = p, b: place_in(w) = q): p = q {
-        Eq::trans(a, Places::mapped(place_in, e).trans(b))
+        Eq::trans(a, cong_fn(place_in, e).trans(b))
     }
 
     theorem same_place(g: Values, n: ℕ, p, q: Place, a: Place_at(g, n, p), b: Place_at(g, n, q)): p = q {
@@ -233,7 +233,7 @@ namespace Native::Owning::Outline {
     theorem is_older(a: At, now: Now, i: Is, n: ℕ, low: n < a.is_.size):
         is_at(At::mk(now, a.is_.push(i)), n) = is_at(a, n)
     {
-        Places::mapped(
+        cong_fn(
             λ (o: Option<Is>) => match o {
                 None => Is::other,
                 Some(x) => x,
@@ -243,7 +243,7 @@ namespace Native::Owning::Outline {
     }
 
     theorem is_newest(a: At, now: Now, i: Is): is_at(At::mk(now, a.is_.push(i)), a.is_.size) = i {
-        Places::mapped(
+        cong_fn(
             λ (o: Option<Is>) => match o {
                 None => Is::other,
                 Some(x) => x,
@@ -265,7 +265,7 @@ namespace Native::Owning::Outline {
     ): Shown(At::mk(now, a.is_.push(i)), size + 1, h, t) {
         let more := next_more(sh, x);
         Shown::mk(
-            Places::mapped(λ (n: ℕ) => n + 1, sh.as_many),
+            cong_fn(λ (n: ℕ) => n + 1, sh.as_many),
             x.no_more,
             λ n w is_ => match below_or_ge(n, size) {
                 Inl(low) => {
