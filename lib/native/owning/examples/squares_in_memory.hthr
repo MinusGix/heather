@@ -27,7 +27,7 @@ namespace Native::Owning::Squares {
     fn after_ → Program { Program::with (Blocks::heap_program, new_is, new_code) }
 
     fn after_has → InHeap::Has_heap(after_) {
-        InHeap::Has_heap::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl())
+        InHeap::has_in_program_of(_, _, (Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), ()))
     }
 
     fn in_step → (f: Native::Routine) → Code(f.ways, Table::of_list(f.params)) → Sort {
@@ -54,7 +54,7 @@ namespace Native::Owning::Squares {
 
     // A heap of so many pages.
     fn heap_in(count: u64, s: Fixed(count)) → InHeap::In_code::<Fixed(count)>(C_, Returns(after_)) {
-        fixed_in_code(count, s, after_, InHeap::has_fixed_block_take(after_, after_has), InHeap::has_fixed_block_give(after_, after_has), InHeap::has_fixed_word(after_, after_has), InHeap::has_fixed_set_word(after_, after_has))
+        InHeap::fixed_heap(count, s, after_, after_has)
     }
 
     // It is new: no block is in it yet, and the code can say how large it is.
