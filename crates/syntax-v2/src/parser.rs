@@ -2663,7 +2663,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 let equation = if self.kind() == Ident && self.ast[TokId(self.pos.0+1)].kind == Colon {
                     let name = self.symbol();
                     self.bump();
-                    if self.kind() == Pipe { return self.error(RESULT) }
+                    if self.kind() == Pipe || self.lambda_start() { return self.error(RESULT) }
                     Some(name)
                 } else { None };
                 let scrutinee = if self.kind() == By && self.ast[TokId(self.pos.0+1)].kind == LBrace {

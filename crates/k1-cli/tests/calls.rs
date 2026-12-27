@@ -67,7 +67,7 @@ fn the_parts_of_a_loop_are_instances() {
         fn turned(m: Nat, out: Buffer(u64, m)) → Buffer(u64, m) { let mut out = out; for i in m { out[i] := out[m - 1 - i]; } out }\n";
     let found = |what: &str, ty: &str| format!("theorem t(xs: List<u64>, fits: xs.len() < pow(2, 64)): ∃ fast: {ty}, {what} = fast {{ ⟨_, each_rounds(4, by omega, xs, fits)⟩ }}");
     wrong_refusals("rounds-refused", &format!("{parts}{loops}"), &[
-        (&found("hash(xs)", "u64"), "error: there is no instance of `Lanes::Round<u64>(4, xs.len(), |n, x, h| mixed(x, xs[n]))`\n"),
+        (&found("hash(xs)", "u64"), "error: there is no instance of `Lanes::Round<u64>(4, xs.len(), λ n x h => mixed(x, xs[n]))`\n"),
         // The second total adds up the first.
         (&found("Loop::run(sums::loop, (xs, (0, 0)))", "(total: u64, sums: u64)"), "(x.total + xs[n], x.sums + (x.total + xs[n])))`\n"),
         // It looks at a place that the same round may have written.
@@ -109,7 +109,7 @@ fn goals_show_operators_on_functions() {
         (on("P(-(f - g) / c + 1)"), "\ngoal: P(-(f - g) / c + 1)\n"),
         (on("P(λ x => f(x) * (g(x) + c))"), "\ngoal: P(f * (g + c))\n"),
         // This uses its argument in another way.
-        (on("P(λ x => f(x) * x)"), "\ngoal: P(|x| f(x) * x)\n"),
+        (on("P(λ x => f(x) * x)"), "\ngoal: P(λ x => f(x) * x)\n"),
         (on("0 < (f * g - f)(y)"), "\ngoal: 0 < f(y) * g(y) - f(y)\n"),
     ];
     wrong_refusals("shown", "import std::algebra::field;\n", &refused.each_ref().map(|(source, why)| (source.as_str(), *why)));

@@ -880,7 +880,7 @@ fn linked_imports_track_reads_and_relocate_pure_hits() {
     });
     checked(&project(extra), &[]);
     checked(&project(""), &[]);
-    let changed = project("instance Pick(Nat) { pick := |x: Nat, y: Nat| y }");
+    let changed = project("instance Pick(Nat) { pick := λ (x: Nat, y: Nat) => y }");
     checked(&changed, &["base", "user", "app"]);
     assert_ne!(cold.modules["user"].interface(), changed.modules["user"].interface());
     changed.verify_project_k1(10_000_000).unwrap();
@@ -1380,7 +1380,7 @@ fn private_and_interface_diamond() {
     for src in [
         owner.replace("{ 0 }", "{ Zero }").replace("= Refl();", "= Refl(0);"),
         owner.replace("{ hidden }", "{ 0 }"),
-        owner.replace("{ 0 }", "{ (|n: Nat| n)(0) }"),
+        owner.replace("{ 0 }", "{ (λ (n: Nat) => n)(0) }"),
     ] {
         let b = run(&src, app).unwrap();
         checked(&b, &["base"]);
@@ -1646,7 +1646,7 @@ fn late_imports_keep_finished_work() {
         fn opaque(n: Nat) -> Nat {{ n }}
         fn over(n: Nat) -> Nat {{ opaque(n) }}");
     let calls: String = (0..40).map(|i| format!("fn use{i}(k: Key) -> Key {{ k.go{i}() }}
-        theorem same{i}(k: Key): use{i}(k).n == k.n = Refl();\n")).collect();
+        theorem same{i}(k: Key): use{i}(k).n == k.n {{ Refl() }}\n")).collect();
     let app = format!("import base; {calls}
         theorem chain(n: Nat): sized(tagged(n)) == n {{ Refl() }}
         theorem seen(n: Nat): over(n) == n {{ by decide }}");

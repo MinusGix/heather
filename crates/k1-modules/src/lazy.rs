@@ -968,7 +968,7 @@ mod tests {
             theorem narrow{i}<α>(x: α): x == x {{ kept(x) }}
             theorem law{i}: swap(color{i}) == Blue {{ Refl() }}
             theorem used{i}: (color{i} == color{i}) {{ narrow{i}(color{i}) }}
-            theorem leads{i}(a, b: Color, h: a == b): (b == Red) → (a == Red) {{ |r| h.trans(r) }}
+            theorem leads{i}(a, b: Color, h: a == b): (b == Red) → (a == Red) {{ λ r => h.trans(r) }}
             theorem named{i}(x, y: Color, h: x == y): (y == Red) → (x == Red) {{ leads{i}(a = x, b = y, h = h) }}
             theorem turned{i}(x, y: Color, h: y == x): (y == Red) → (x == Red) {{ leads{i}(_, _, h) }}
             namespace Shared{i}<α> {{
@@ -1029,7 +1029,7 @@ mod tests {
             inductive Color { Red, Blue }
             fn swap(x: Color) → Color { match x { Red => Blue, Blue => Red } }
             class Named<A> { name: A → Nat }
-            instance Named<Color> { name := |_| six }
+            instance Named<Color> { name := λ _ => six }
             theorem twice(x: Color): swap(swap(x)) == x { match x { Red => Refl(), Blue => Refl() } }";
         let questions = [
             "fn a → Nat { three }",

@@ -90,7 +90,7 @@ theorem past(x: [ℕ; 4], i: ℕ, low: i < 4): {0}(next(x))[i] = {0}(x[i] + 1) {
         join(n, ", ", |i| format!("b{i}")), join(n, " + ", |i| format!("(if b{i} {{ {} }} else {{ 0 }})", i + 1)))) },
     // The type of `s` is only known once the whole call is read.
     Case { import: "std/tactic/ground.hthr", ..case("ground, a hole around it", 4, |n| format!("record Has(m: Nat) {{ {} }}\ntheorem t(m: Nat, a: Has(m)): Has(m) {{ Has({}) }}",
-        join(n, ", ", |i| format!("f{i}: same(m, {i}) == true → {i} < {}", i + 1)), join(n, ", ", |i| format!("f{i} = |s| a.f{i}(by ground(s))")))) },
+        join(n, ", ", |i| format!("f{i}: same(m, {i}) == true → {i} < {}", i + 1)), join(n, ", ", |i| format!("f{i} = λ s => a.f{i}(by ground(s))")))) },
     case("ring", 2, |n| format!("theorem t({}: Nat): {} == {} {{ by ring }}",
         join(n + 1, ", ", |i| format!("x{i}")), join(n + 1, " + ", |i| format!("x{i}")), join(n + 1, " + ", |i| format!("x{}", n - i)))),
     Case { import: "std/tactic/arith/ring.hthr", ..case("ring, large numbers", 100, |n| format!("theorem t(k: Nat): (k + {n}) * (k + {n}) == k * k + {} * k + {} {{ by ring }}", 2 * n, n * n)) },
