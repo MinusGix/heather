@@ -1,207 +1,206 @@
 import std::data::vec::array_dense;
 
-fn route_next(p: List<Bool>) → List<Bool> {
-    match p {
-        [] => [false],
-        [b, ..t] with (ih) => choose(b, [false, ..ih], [true, ..t]),
+namespace DataNatMap {
+    fn empty<A> → DataNatMap<A> { MEmpty }
+
+    fn here<A>(m: DataNatMap<A>) → Option<A> {
+        match m {
+            MEmpty => None,
+            MNode(o, l, r) => o,
+        }
+    }
+
+    fn left<A>(m: DataNatMap<A>) → DataNatMap<A> {
+        match m {
+            MEmpty => MEmpty,
+            MNode(o, l, r) => l,
+        }
+    }
+
+    fn right<A>(m: DataNatMap<A>) → DataNatMap<A> {
+        match m {
+            MEmpty => MEmpty,
+            MNode(o, l, r) => r,
+        }
     }
 }
 
-fn nat_route(k: ℕ) → List<Bool> {
-    match k {
-        0 => [],
-        i + 1 with (ih) => route_next(ih),
+namespace DataNatMap::Route {
+    fn next(p: List<Bool>) → List<Bool> {
+        match p {
+            [] => [false],
+            [b, ..t] with (ih) => choose(b, [false, ..ih], [true, ..t]),
+        }
+    }
+
+    fn of_nat(k: ℕ) → List<Bool> {
+        match k {
+            0 => [],
+            i + 1 with (ih) => next(ih),
+        }
+    }
+
+    fn key(p: List<Bool>) → ℕ {
+        match p {
+            [] => 0,
+            [b, ..t] with (ih) => Succ(choose(b, Succ(twice(ih)), twice(ih))),
+        }
+    }
+
+    theorem step(b: Bool, t: List<Bool>, h: key(next(t)) = Succ(key(t))): key(next([b, ..t])) = Succ(key([b, ..t])) {
+        match b {
+            false => Refl(),
+            true => cong(λ (n: ℕ) => Succ(twice(n)), key(next(t)), Succ(key(t)), h),
+        }
+    }
+
+    theorem carry(p: List<Bool>): key(next(p)) = Succ(key(p)) {
+        match p {
+            [] => Refl(),
+            [b, ..t] with (ih) => step(b, t, ih),
+        }
+    }
+
+    theorem key_of_nat(k: ℕ): key(of_nat(k)) = k {
+        match k {
+            0 => Refl(),
+            i + 1 with (ih) => carry(of_nat(i)).trans(cong(λ (n: ℕ) => Succ(n), key(of_nat(i)), i, ih)),
+        }
+    }
+
+    fn get<A>(m: DataNatMap<A>, p: List<Bool>) → Option<A> {
+        match p generalizing (m) {
+            [] => m.here(),
+            [b, ..t] with (ih) => ih(choose(b, m.right(), m.left())),
+        }
+    }
+
+    fn set<A>(m: DataNatMap<A>, p: List<Bool>, v: Option<A>) → DataNatMap<A> {
+        match p generalizing (m) {
+            [] => MNode(v, m.left(), m.right()),
+            [b, ..t] with (ih) =>
+                choose(b, MNode(m.here(), m.left(), ih(m.right())), MNode(m.here(), ih(m.left()), m.right())),
+        }
+    }
+
+    theorem same_step<A>(
+        m: DataNatMap<A>, b: Bool, t: List<Bool>, v: Option<A>,
+        ih: ∀ n: DataNatMap<A>, get(set(n, t, v), t) = v,
+    ): get(set(m, [b, ..t], v), [b, ..t]) = v {
+        match b {
+            true => ih(m.right()),
+            false => ih(m.left()),
+        }
+    }
+
+    theorem same<A>(m: DataNatMap<A>, p: List<Bool>, v: Option<A>): get(set(m, p, v), p) = v {
+        match p generalizing (m) {
+            [] => Refl(),
+            [b, ..t] with (ih) => same_step(m, b, t, v, ih),
+        }
+    }
+
+    fn Other<A>(m: DataNatMap<A>, p, q: List<Bool>, v: Option<A>) → Sort {
+        ¬(p = q) → get(set(m, p, v), q) = get(m, q)
+    }
+
+    theorem other_step<A>(
+        m: DataNatMap<A>, b, c: Bool, t, u: List<Bool>, v: Option<A>,
+        ih: ∀ n: DataNatMap<A>, ∀ r: List<Bool>, Other(n, t, r, v),
+    ): Other(m, [b, ..t], [c, ..u], v) {
+        match b {
+            true => match c {
+                true =>
+                    λ h => ih(m.right(), u, λ (e: t = u) => h(cong(λ (r: List<Bool>) => [true, ..r], t, u, e))),
+                false => λ _ => Refl(),
+            },
+            false => match c {
+                true => λ _ => Refl(),
+                false =>
+                    λ h => ih(m.left(), u, λ (e: t = u) => h(cong(λ (r: List<Bool>) => [false, ..r], t, u, e))),
+            },
+        }
+    }
+
+    theorem root<A>(m: DataNatMap<A>, b: Bool, t: List<Bool>, v: Option<A>): Other(m, [b, ..t], [], v) {
+        match b {
+            true => λ _ => Refl(),
+            false => λ _ => Refl(),
+        }
+    }
+
+    theorem other<A>(m: DataNatMap<A>, p, q: List<Bool>, v: Option<A>): Other(m, p, q, v) {
+        match p generalizing (m, q) {
+            [] => match q {
+                [] => λ h => false_elim(h(Refl())),
+                [c, ..u] => λ _ => Refl(),
+            },
+            [b, ..t] with (ih) => match q {
+                [] => root(m, b, t, v),
+                [c, ..u] => other_step(m, b, c, t, u, v, ih),
+            },
+        }
+    }
+
+    theorem inj(k, i: ℕ, e: of_nat(k) = of_nat(i)): k = i {
+        key_of_nat(k).symm.trans(cong(key, of_nat(k), of_nat(i), e).trans(key_of_nat(i)))
+    }
+
+    theorem read_step<A>(
+        m: DataNatMap<A>, b: Bool, t: List<Bool>,
+        ih: ∀ n: DataNatMap<A>, get(n, t) = at_key(n, key(t)),
+    ): get(m, [b, ..t]) = at_key(m, key([b, ..t])) {
+        match m {
+            MEmpty => match b {
+                true => ih(MEmpty),
+                false => ih(MEmpty),
+            },
+            MNode(o, l, r) => match b {
+                true =>
+                    ih(r).trans(cong(branch(at_key(l), at_key(r)), (1, key(t)), data_bits(Succ(twice(key(t)))), odd_bits(key(t)))),
+                false =>
+                    ih(l).trans(cong(branch(at_key(l), at_key(r)), (0, key(t)), data_bits(twice(key(t))), even_bits(key(t)))),
+            },
+        }
+    }
+
+    theorem read<A>(m: DataNatMap<A>, p: List<Bool>): get(m, p) = at_key(m, key(p)) {
+        match p generalizing (m) {
+            [] => match m {
+                MEmpty => Refl(),
+                MNode(o, l, r) => Refl(),
+            },
+            [b, ..t] with (ih) => read_step(m, b, t, ih),
+        }
     }
 }
 
-fn route_key(p: List<Bool>) → ℕ {
-    match p {
-        [] => 0,
-        [b, ..t] with (ih) => Succ(choose(b, Succ(twice(ih)), twice(ih))),
+namespace DataNatMap {
+    fn get<A>(m: DataNatMap<A>, k: ℕ) → Option<A> { Route::get(m, Route::of_nat(k)) }
+
+    fn set<A>(m: DataNatMap<A>, k: ℕ, x: A) → DataNatMap<A> { Route::set(m, Route::of_nat(k), Some(x)) }
+
+    fn remove<A>(m: DataNatMap<A>, k: ℕ) → DataNatMap<A> { Route::set(m, Route::of_nat(k), None) }
+
+    theorem get_set_same<A>(m: DataNatMap<A>, k: ℕ, x: A): m.set(k, x).get(k) = Some(x) {
+        Route::same(m, Route::of_nat(k), Some(x))
     }
-}
 
-theorem route_step(
-    b: Bool, t: List<Bool>,
-    h: route_key(route_next(t)) = Succ(route_key(t)),
-): route_key(route_next([b, ..t])) = Succ(route_key([b, ..t])) {
-    match b {
-        false => Refl(),
-        true => cong(λ (n: ℕ) => Succ(twice(n)), route_key(route_next(t)), Succ(route_key(t)), h),
+    theorem get_remove_same<A>(m: DataNatMap<A>, k: ℕ): m.remove(k).get(k) = None<A> {
+        Route::same(m, Route::of_nat(k), None)
     }
-}
 
-theorem route_carry(p: List<Bool>): route_key(route_next(p)) = Succ(route_key(p)) {
-    match p {
-        [] => Refl(),
-        [b, ..t] with (ih) => route_step(b, t, ih),
+    theorem get_set_other<A>(m: DataNatMap<A>, k: ℕ, x: A, i: ℕ, ne: ¬(k = i)): m.set(k, x).get(i) = m.get(i) {
+        Route::other(m, Route::of_nat(k), Route::of_nat(i), Some(x), λ (e: Route::of_nat(k) = Route::of_nat(i)) => ne(Route::inj(k, i, e)))
     }
-}
 
-theorem nat_route_key(k: ℕ): route_key(nat_route(k)) = k {
-    match k {
-        0 => Refl(),
-        i + 1 with (ih) => route_carry(nat_route(i)).trans(cong(λ (n: ℕ) => Succ(n), route_key(nat_route(i)), i, ih)),
+    theorem get_remove_other<A>(m: DataNatMap<A>, k, i: ℕ, ne: ¬(k = i)): m.remove(k).get(i) = m.get(i) {
+        Route::other(m, Route::of_nat(k), Route::of_nat(i), None, λ (e: Route::of_nat(k) = Route::of_nat(i)) => ne(Route::inj(k, i, e)))
     }
-}
 
-fn nat_map_empty<A> → DataNatMap<A> { MEmpty }
-
-fn map_here<A>(m: DataNatMap<A>) → Option<A> {
-    match m {
-        MEmpty => None,
-        MNode(o, l, r) => o,
+    theorem get_at_key<A>(m: DataNatMap<A>, k: ℕ): m.get(k) = at_key(m, k) {
+        Route::read(m, Route::of_nat(k)).trans(cong(at_key(m), Route::key(Route::of_nat(k)), k, Route::key_of_nat(k)))
     }
+
+    theorem get_empty<A>(k: ℕ): empty<A>.get(k) = None<A> { get_at_key(MEmpty<A>, k) }
 }
-
-fn map_left<A>(m: DataNatMap<A>) → DataNatMap<A> {
-    match m {
-        MEmpty => MEmpty,
-        MNode(o, l, r) => l,
-    }
-}
-
-fn map_right<A>(m: DataNatMap<A>) → DataNatMap<A> {
-    match m {
-        MEmpty => MEmpty,
-        MNode(o, l, r) => r,
-    }
-}
-
-fn route_get<A>(m: DataNatMap<A>, p: List<Bool>) → Option<A> {
-    match p generalizing (m) {
-        [] => map_here(m),
-        [b, ..t] with (ih) => ih(choose(b, map_right(m), map_left(m))),
-    }
-}
-
-fn route_set<A>(m: DataNatMap<A>, p: List<Bool>, v: Option<A>) → DataNatMap<A> {
-    match p generalizing (m) {
-        [] => MNode(v, map_left(m), map_right(m)),
-        [b, ..t] with (ih) =>
-            choose(b, MNode(map_here(m), map_left(m), ih(map_right(m))), MNode(map_here(m), ih(map_left(m)), map_right(m))),
-    }
-}
-
-fn nat_map_get<A>(m: DataNatMap<A>, k: ℕ) → Option<A> { route_get(m, nat_route(k)) }
-
-fn nat_map_set<A>(m: DataNatMap<A>, k: ℕ, x: A) → DataNatMap<A> { route_set(m, nat_route(k), Some(x)) }
-
-fn nat_map_remove<A>(m: DataNatMap<A>, k: ℕ) → DataNatMap<A> { route_set(m, nat_route(k), None) }
-
-theorem route_same_step<A>(
-    m: DataNatMap<A>, b: Bool, t: List<Bool>, v: Option<A>,
-    ih: ∀ n: DataNatMap<A>, route_get(route_set(n, t, v), t) = v,
-): route_get(route_set(m, [b, ..t], v), [b, ..t]) = v {
-    match b {
-        true => ih(map_right(m)),
-        false => ih(map_left(m)),
-    }
-}
-
-theorem route_same<A>(m: DataNatMap<A>, p: List<Bool>, v: Option<A>): route_get(route_set(m, p, v), p) = v {
-    match p generalizing (m) {
-        [] => Refl(),
-        [b, ..t] with (ih) => route_same_step(m, b, t, v, ih),
-    }
-}
-
-theorem nat_map_get_set_same<A>(m: DataNatMap<A>, k: ℕ, x: A): nat_map_get(nat_map_set(m, k, x), k) = Some(x) {
-    route_same(m, nat_route(k), Some(x))
-}
-
-theorem nat_map_get_remove_same<A>(m: DataNatMap<A>, k: ℕ): nat_map_get(nat_map_remove(m, k), k) = None<A> {
-    route_same(m, nat_route(k), None)
-}
-
-fn RouteOther<A>(m: DataNatMap<A>, p, q: List<Bool>, v: Option<A>) → Sort {
-    (p = q → Empty) → route_get(route_set(m, p, v), q) = route_get(m, q)
-}
-
-theorem route_other_step<A>(
-    m: DataNatMap<A>, b, c: Bool, t, u: List<Bool>, v: Option<A>,
-    ih: ∀ n: DataNatMap<A>, ∀ r: List<Bool>, RouteOther(n, t, r, v),
-): RouteOther(m, [b, ..t], [c, ..u], v) {
-    match b {
-        true => match c {
-            true =>
-                λ (h: [true, ..t] = [true, ..u] → Empty) => ih(map_right(m), u, λ (e: t = u) => h(cong(λ (r: List<Bool>) => [true, ..r], t, u, e))),
-            false => λ (h: [true, ..t] = [false, ..u] → Empty) => Refl(),
-        },
-        false => match c {
-            true => λ (h: [false, ..t] = [true, ..u] → Empty) => Refl(),
-            false =>
-                λ (h: [false, ..t] = [false, ..u] → Empty) => ih(map_left(m), u, λ (e: t = u) => h(cong(λ (r: List<Bool>) => [false, ..r], t, u, e))),
-        },
-    }
-}
-
-theorem route_root<A>(m: DataNatMap<A>, b: Bool, t: List<Bool>, v: Option<A>): RouteOther(m, [b, ..t], [], v) {
-    match b {
-        true => λ (h: [true, ..t] = Nil<Bool> → Empty) => Refl(),
-        false => λ (h: [false, ..t] = Nil<Bool> → Empty) => Refl(),
-    }
-}
-
-theorem route_other<A>(m: DataNatMap<A>, p, q: List<Bool>, v: Option<A>): RouteOther(m, p, q, v) {
-    match p generalizing (m, q) {
-        [] => match q {
-            [] => λ (h: Nil<Bool> = Nil<Bool> → Empty) => false_elim(h(Refl())),
-            [c, ..u] => λ (h: Nil<Bool> = [c, ..u] → Empty) => Refl(),
-        },
-        [b, ..t] with (ih) => match q {
-            [] => route_root(m, b, t, v),
-            [c, ..u] => route_other_step(m, b, c, t, u, v, ih),
-        },
-    }
-}
-
-theorem route_inj(k, i: ℕ, e: nat_route(k) = nat_route(i)): k = i {
-    Eq::trans(nat_route_key(k), cong(route_key, nat_route(k), nat_route(i), e).trans(nat_route_key(i)))
-}
-
-theorem nat_map_get_set_other<A>(m: DataNatMap<A>, k: ℕ, x: A, i: ℕ, ne: k = i → Empty):
-    nat_map_get(nat_map_set(m, k, x), i) = nat_map_get(m, i)
-{
-    route_other(m, nat_route(k), nat_route(i), Some(x), λ (e: nat_route(k) = nat_route(i)) => ne(route_inj(k, i, e)))
-}
-
-theorem nat_map_get_remove_other<A>(m: DataNatMap<A>, k, i: ℕ, ne: k = i → Empty):
-    nat_map_get(nat_map_remove(m, k), i) = nat_map_get(m, i)
-{
-    route_other(m, nat_route(k), nat_route(i), None, λ (e: nat_route(k) = nat_route(i)) => ne(route_inj(k, i, e)))
-}
-
-theorem route_read_step<A>(
-    m: DataNatMap<A>, b: Bool, t: List<Bool>,
-    ih: ∀ n: DataNatMap<A>, route_get(n, t) = at_key(n, route_key(t)),
-): route_get(m, [b, ..t]) = at_key(m, route_key([b, ..t])) {
-    match m {
-        MEmpty => match b {
-            true => ih(MEmpty),
-            false => ih(MEmpty),
-        },
-        MNode(o, l, r) => match b {
-            true =>
-                ih(r).trans(cong(branch(at_key(l), at_key(r)), (1, route_key(t)), data_bits(Succ(twice(route_key(t)))), odd_bits(route_key(t)))),
-            false =>
-                ih(l).trans(cong(branch(at_key(l), at_key(r)), (0, route_key(t)), data_bits(twice(route_key(t))), even_bits(route_key(t)))),
-        },
-    }
-}
-
-theorem route_read<A>(m: DataNatMap<A>, p: List<Bool>): route_get(m, p) = at_key(m, route_key(p)) {
-    match p generalizing (m) {
-        [] => match m {
-            MEmpty => Refl(),
-            MNode(o, l, r) => Refl(),
-        },
-        [b, ..t] with (ih) => route_read_step(m, b, t, ih),
-    }
-}
-
-theorem nat_map_at_key<A>(m: DataNatMap<A>, k: ℕ): nat_map_get(m, k) = at_key(m, k) {
-    route_read(m, nat_route(k)).trans(cong(at_key(m), route_key(nat_route(k)), k, nat_route_key(k)))
-}
-
-theorem nat_map_get_empty<A>(k: ℕ): nat_map_get(nat_map_empty<A>, k) = None<A> { nat_map_at_key(MEmpty<A>, k) }

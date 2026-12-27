@@ -5,10 +5,10 @@ theorem EGraph::other_if<Op>(
     t: DataNatMap<EChoice<Op>>, i: ℕ, x: EChoice<Op>, c: ℕ,
     ne: i = c → Empty,
     keep: Bool,
-): nat_map_get(choose(keep, t, nat_map_set(t, i, x)), c) = nat_map_get(t, c) {
+): choose(keep, t, t.set(i, x)).get(c) = t.get(c) {
     match keep {
         true => Refl(),
-        false => nat_map_get_set_other(t, i, x, c, ne),
+        false => t.get_set_other(i, x, c, ne),
     }
 }
 
@@ -16,9 +16,9 @@ theorem EGraph::offer_at_other<Op>(
     t: DataNatMap<EChoice<Op>>, i: ℕ, x: EChoice<Op>, c: ℕ,
     ne: i = c → Empty,
     o: Option<EChoice<Op>>,
-): nat_map_get(EGraph::offer_at(t, i, x, o), c) = nat_map_get(t, c) {
+): EGraph::offer_at(t, i, x, o).get(c) = t.get(c) {
     match o {
-        None => nat_map_get_set_other(t, i, x, c, ne),
+        None => t.get_set_other(i, x, c, ne),
         Some(old) => EGraph::other_if(t, i, x, c, ne, leb(old.cost, x.cost)),
     }
 }
@@ -26,8 +26,8 @@ theorem EGraph::offer_at_other<Op>(
 theorem EGraph::offer_other<Op>(
     t: DataNatMap<EChoice<Op>>, i: ℕ, x: EChoice<Op>, c: ℕ,
     ne: i = c → Empty,
-): nat_map_get(EGraph::offer(t, i, x), c) = nat_map_get(t, c) {
-    EGraph::offer_at_other(t, i, x, c, ne, nat_map_get(t, i))
+): EGraph::offer(t, i, x).get(c) = t.get(c) {
+    EGraph::offer_at_other(t, i, x, c, ne, t.get(i))
 }
 
 theorem EGraph::woken_uses_change<Op, R>(

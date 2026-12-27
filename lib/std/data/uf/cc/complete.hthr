@@ -1,14 +1,14 @@
 import self::index;
 
 fn CCTables::operation(t: CCTables, f: UnionFind, l, r: ℕ) → ℕ {
-    match nat_map_get(t.sig_row(l), r) {
+    match t.sig_row(l).get(r) {
         None => 0,
         Some(id) => f.find(id),
     }
 }
 
 fn CCModel<A>(t: CCTables, den: ℕ → A, op: A → A → A) → Sort {
-    ∀ id: ℕ, ∀ x: CCApp, nat_map_get(t.apps, id) = Some(x) → den(id) = CCApp::eval(op, den, x)
+    ∀ id: ℕ, ∀ x: CCApp, t.apps.get(id) = Some(x) → den(id) = CCApp::eval(op, den, x)
 }
 
 fn CCIndexed(t: CCTables, f: UnionFind) → Sort { CCModel<ℕ>(t, f.find(), t.operation(f)) }
@@ -24,7 +24,7 @@ theorem CCTables::index_complete(
 theorem CCTables::index_congruent(
     t: CCTables, f: UnionFind, c: CCCong,
     ok: CCIndexed(t, f),
-    lhs: nat_map_get(t.apps, c.a) = Some(c.lhs), rhs: nat_map_get(t.apps, c.b) = Some(c.rhs),
+    lhs: t.apps.get(c.a) = Some(c.lhs), rhs: t.apps.get(c.b) = Some(c.rhs),
     same_args: CCApp::matches(f, c.lhs, c.rhs),
 ): f.find(c.a) = f.find(c.b) {
     IncrementalCC::congruence_sound(f, c, same_args, f.find(), f.connected_sound, t.operation(f), ok(c.a, c.lhs, lhs), ok(c.b, c.rhs, rhs))

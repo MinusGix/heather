@@ -20,7 +20,7 @@ inductive Follows<R>(apps: DataNatMap<CCApp>, given: List<UfEdge<R>>): ℕ → �
     Same(a: ℕ): Follows(apps, given, a, a),
     Back(a, b: ℕ, h: Follows(apps, given, a, b)): Follows(apps, given, b, a),
     Then(a, b, c: ℕ, h: Follows(apps, given, a, b), more: Follows(apps, given, b, c)): Follows(apps, given, a, c),
-    Alike(a, b: ℕ, x, y: CCApp, is_x: nat_map_get(apps, a) = Some(x), is_y: nat_map_get(apps, b) = Some(y), fns: Follows(apps, given, x.fn_id, y.fn_id), args: Follows(apps, given, x.arg, y.arg)): Follows(apps, given, a, b),
+    Alike(a, b: ℕ, x, y: CCApp, is_x: apps.get(a) = Some(x), is_y: apps.get(b) = Some(y), fns: Follows(apps, given, x.fn_id, y.fn_id), args: Follows(apps, given, x.arg, y.arg)): Follows(apps, given, a, b),
 }
 
 namespace Follows {
@@ -28,7 +28,7 @@ namespace Follows {
     theorem values<R, A>(
         { apps: DataNatMap<CCApp> }, { given: List<UfEdge<R>> }, value: ℕ → A, op: A → A → A,
         all: ∀ e: UfEdge<R>, Mem(e, given) → value(e.a) = value(e.b),
-        model: ∀ i: ℕ, ∀ x: CCApp, nat_map_get(apps, i) = Some(x) → value(i) = op(value(x.fn_id), value(x.arg)),
+        model: ∀ i: ℕ, ∀ x: CCApp, apps.get(i) = Some(x) → value(i) = op(value(x.fn_id), value(x.arg)),
         { a, b: ℕ },
         h: Follows(apps, given, a, b),
     ): value(a) = value(b) {
@@ -78,7 +78,7 @@ namespace Follows {
     // More applications and more given equalities.
     theorem more<R>(
         { apps, wider: DataNatMap<CCApp> }, { given, larger: List<UfEdge<R>> },
-        all_apps: ∀ i: ℕ, ∀ x: CCApp, nat_map_get(apps, i) = Some(x) → nat_map_get(wider, i) = Some(x),
+        all_apps: ∀ i: ℕ, ∀ x: CCApp, apps.get(i) = Some(x) → wider.get(i) = Some(x),
         all_given: ∀ e: UfEdge<R>, Mem(e, given) → Mem(e, larger),
         { a, b: ℕ },
         h: Follows(apps, given, a, b),
@@ -504,9 +504,9 @@ namespace IncrementalCC {
 // Every step that builds a state keeps it right. So `close_iff` holds for all of them.
 namespace IncrementalCC {
     theorem right_new<R>(atoms: ℕ): Right(atoms, IncrementalCC::new<R>(atoms), [], []) {
-        have none: (∀ i: ℕ, nat_map_get(MEmpty<CCApp>, i) = None) := λ i => nat_map_get_empty<CCApp>(i);
+        have none: (∀ i: ℕ, MEmpty<CCApp>.get(i) = None) := λ i => DataNatMap::get_empty<CCApp>(i);
         have free: (∀ l, r: ℕ, IncrementalCC::new<R>(atoms).tables.lookup(l, r) = None) := λ l r => {
-            cong(λ (o: Option<DataNatMap<ℕ>>) => nat_map_get(o.unwrap_or(MEmpty), r), _, _, nat_map_get_empty<DataNatMap<ℕ>>(l)).trans(nat_map_get_empty<ℕ>(r))
+            cong(λ (o: Option<DataNatMap<ℕ>>) => o.unwrap_or(MEmpty).get(r), _, _, DataNatMap::get_empty<DataNatMap<ℕ>>(l)).trans(DataNatMap::get_empty<ℕ>(r))
         };
         have no_app: (∀ i: ℕ, ∀ x: CCApp, IncrementalCC::new<R>(atoms).tables.app(i) = Some(x) → Empty) :=
             λ i x is_x => Option::none_ne_some(x, Eq::trans(none(i), is_x), Empty);
@@ -600,7 +600,7 @@ namespace IncrementalCC {
             rw(kept(a, in_a), kept(b, in_b)) in made;
             made
         };
-        have wider: (∀ i: ℕ, ∀ x: CCApp, nat_map_get(s.tables.apps, i) = Some(x) → nat_map_get(tables.apps, i) = Some(x)) := λ i x is_x => nat_map_get_set_other(s.tables.apps, n, app, i, λ e => {
+        have wider: (∀ i: ℕ, ∀ x: CCApp, s.tables.apps.get(i) = Some(x) → tables.apps.get(i) = Some(x)) := λ i x is_x => s.tables.apps.get_set_other(n, app, i, λ e => {
             let ⟨in_i, _⟩ := right.tabled.inside(i, x, is_x);
             rw(-e) in in_i;
             lt_irrefl(n, in_i)
@@ -614,7 +614,7 @@ namespace IncrementalCC {
             rw(size) in pushed;
             pushed
         };
-        ⟨after, made, nat_map_get_set_same(s.tables.apps, n, app), Right::mk(atom.made, table, atom.holds, λ i j in_i in_j same => Follows::more(wider, λ e m => m, atom.sound(i, j, in_i, in_j, same)))⟩
+        ⟨after, made, s.tables.apps.get_set_same(n, app), Right::mk(atom.made, table, atom.holds, λ i j in_i in_j same => Follows::more(wider, λ e m => m, atom.sound(i, j, in_i, in_j, same)))⟩
     }
 
     theorem right_union<R>(

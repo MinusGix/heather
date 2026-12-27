@@ -41,7 +41,7 @@ theorem IncrementalCC::congruence_sound<A>(
 // Parent labels agree on every edge, including reads that default to 0.
 // Every registered application is interpreted by the same binary operation.
 fn CCSemantics<R, A>(s: IncrementalCC<R>, den: ℕ → A, op: A → A → A) → Sort {
-    UFParents<A>(s.forest.current.forest.parent, den) × (i: ℕ) → (x: CCApp) → nat_map_get(s.tables.apps, i) = Some(x) → den(i) = CCApp::eval(op, den, x)
+    UFParents<A>(s.forest.current.forest.parent, den) × (i: ℕ) → (x: CCApp) → s.tables.apps.get(i) = Some(x) → den(i) = CCApp::eval(op, den, x)
 }
 
 theorem IncrementalCC::connected_sound<A>(
@@ -102,8 +102,8 @@ theorem IncrementalCC::union_when<R, A>(
 // and both application entries in the current state.
 theorem IncrementalCC::matched_labels<R, A>(
     s: IncrementalCC<R>, c: CCCong, den: ℕ → A, op: A → A → A,
-    left: nat_map_get(s.tables.apps, c.a) = Some(c.lhs),
-    right: nat_map_get(s.tables.apps, c.b) = Some(c.rhs),
+    left: s.tables.apps.get(c.a) = Some(c.lhs),
+    right: s.tables.apps.get(c.b) = Some(c.rhs),
     hit: CCApp::matches(s.forest.current.forest, c.lhs, c.rhs),
     ok: CCSemantics<R, A>(s, den, op),
 ): den(c.a) = den(c.b) {

@@ -19,7 +19,7 @@ struct IncModel(g: CCGraph, den: ℕ → ℕ, op: ℕ → ℕ → ℕ) {
 
 struct IncClosed(g: CCGraph, u: IncrementalCC<ProofEdge>) {
     indexed: CCIndexed(u.tables, u.forest.current.forest),
-    nodes: ∀ i: ℕ, ∀ n: HGNode, node_at(g, i) = Some(n) → n.kind = 1 → nat_map_get(u.tables.apps, i) = Some(CCApp::mk(n.left, n.right)),
+    nodes: ∀ i: ℕ, ∀ n: HGNode, node_at(g, i) = Some(n) → n.kind = 1 → u.tables.apps.get(i) = Some(CCApp::mk(n.left, n.right)),
     given: IncEquations(g, u.forest.current.forest.find()),
     live: ∀ d: HGNeq, Mem(d, g.neqs) → both(u.forest.current.forest.inside(d.lhs), u.forest.current.forest.inside(d.rhs)),
 }

@@ -57,7 +57,7 @@ fn count_matches() → Bool { same(numbers().count_if(λ (i: ℕ) => neg(same(i,
 fn sample_graph() → Store<GraphNode> { Store::mk(λ (i: ℕ) => Some(2), λ (i: ℕ) => GraphNode::mk(i, [Key::mk(3, 2)])) }
 
 fn after_write(g: ℕ) → Bool {
-    match follow(bump_checked(sample_graph(), Key::mk(3, g)), Key::mk(1, 2), 0) {
+    match sample_graph().bump_checked(Key::mk(3, g)).follow(Key::mk(1, 2), 0) {
         None => false,
         Some(n) => same(n.value, 4),
     }
@@ -67,7 +67,7 @@ fn shared_write() → Bool { after_write(2) }
 
 fn stale_write() → Bool { after_write(1) }
 
-fn mirror_size() → Bool { same(tree_size(tree_mirror(Node(Leaf(0), Node(Leaf(1), Leaf(2))))), 5) }
+fn mirror_size() → Bool { same(Node(Leaf(0), Node(Leaf(1), Leaf(2))).mirror().size(), 5) }
 
 fn annotation() → Bool {
     match annotate(numbers(), λ (x: ℕ) => Some(Succ(x))) {

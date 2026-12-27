@@ -19,7 +19,7 @@ theorem ESession::extract_same<Op, R>(
     s: ESession<Op, R>, i, j: ℕ,
     h: s.g.find(i) = s.g.find(j),
 ): s.extract(i) = s.extract(j) {
-    cong(nat_map_get(s.table), s.g.find(i), s.g.find(j), h)
+    cong(DataNatMap::get(s.table), s.g.find(i), s.g.find(j), h)
 }
 
 // A report either has no offers or chooses an actual minimum. This lemma
@@ -95,7 +95,7 @@ theorem ESession::refreshed_exact<Op, R>(
     s: ESession<Op, R>,
     h: s.table = EGraph::extract_table(s.g.size(), s.g, s.weight),
 ): s.exact() {
-    λ (i: ℕ) => cong(λ (t: DataNatMap<EChoice<Op>>) => EChoice::price(nat_map_get(t, s.g.find(i))), s.table, EGraph::extract_table(s.g.size(), s.g, s.weight), h)
+    λ (i: ℕ) => cong(λ (t: DataNatMap<EChoice<Op>>) => EChoice::price(t.get(s.g.find(i))), s.table, EGraph::extract_table(s.g.size(), s.g, s.weight), h)
 }
 
 theorem ESession::advance_exact<Op, R>(

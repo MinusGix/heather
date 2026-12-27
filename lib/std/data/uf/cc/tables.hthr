@@ -10,9 +10,9 @@ import std::data::uf::classes;
 import std::tactic::ground;
 
 // The application that is known for a pair of roots.
-fn CCTables::lookup(t: CCTables, l, r: ℕ) → Option<ℕ> { nat_map_get(t.sig_row(l), r) }
+fn CCTables::lookup(t: CCTables, l, r: ℕ) → Option<ℕ> { t.sig_row(l).get(r) }
 
-fn CCTables::app(t: CCTables, i: ℕ) → Option<CCApp> { nat_map_get(t.apps, i) }
+fn CCTables::app(t: CCTables, i: ℕ) → Option<CCApp> { t.apps.get(i) }
 
 fn CCTables::users(t: CCTables, i: ℕ) → List<ℕ> { CCTables::row(t.uses, i) }
 
@@ -21,13 +21,13 @@ namespace CCTables {
         t: CCTables, l, r, id, k, q: ℕ,
         other: ¬(k = l ∧ q = r),
     ): t.index(l, r, id).lookup(k, q) = t.lookup(k, q) {
-        let row := nat_map_set(t.sig_row(l), r, id);
-        let read := λ (o: Option<DataNatMap<ℕ>>) => nat_map_get(o.unwrap_or(MEmpty), q);
+        let row := t.sig_row(l).set(r, id);
+        let read := λ (o: Option<DataNatMap<ℕ>>) => o.unwrap_or(MEmpty).get(q);
         if one: k = l {
             rw(one);
-            cong(read, _, _, nat_map_get_set_same(t.signatures, l, row)).trans(nat_map_get_set_other(t.sig_row(l), r, id, q, λ e => other(⟨one, e⟩)))
+            cong(read, _, _, t.signatures.get_set_same(l, row)).trans(t.sig_row(l).get_set_other(r, id, q, λ e => other(⟨one, e⟩)))
         } else {
-            cong(read, _, _, nat_map_get_set_other(t.signatures, l, row, k, λ e => one(e)))
+            cong(read, _, _, t.signatures.get_set_other(l, row, k, λ e => one(e)))
         }
     }
 
@@ -36,7 +36,7 @@ namespace CCTables {
         not_l: ¬(i = loser),
         not_w: ¬(i = winner),
     ): CCTables::row(CCTables::move_rows(m, loser, winner), i) = CCTables::row(m, i) {
-        cong(λ (o: Option<List<ℕ>>) => o.unwrap_or([]), _, _, nat_map_get_set_other(nat_map_set(m, loser, []), winner, _, i, λ e => not_w(e)).trans(nat_map_get_set_other(m, loser, [], i, λ e => not_l(e))))
+        cong(λ (o: Option<List<ℕ>>) => o.unwrap_or([]), _, _, m.set(loser, []).get_set_other(winner, _, i, λ e => not_w(e)).trans(m.get_set_other(loser, [], i, λ e => not_l(e))))
     }
 }
 
@@ -433,7 +433,7 @@ namespace Moved {
 namespace CCTables {
     theorem row_added(m: DataNatMap<List<ℕ>>, i, id: ℕ): Mem(id, CCTables::row(CCTables::add(m, i, id), i)) {
         have here: CCTables::row(CCTables::add(m, i, id), i) = [id, ..CCTables::row(m, i)] :=
-            cong(λ (o: Option<List<ℕ>>) => o.unwrap_or([]), _, _, nat_map_get_set_same(m, i, [id, ..CCTables::row(m, i)]));
+            cong(λ (o: Option<List<ℕ>>) => o.unwrap_or([]), _, _, m.get_set_same(i, [id, ..CCTables::row(m, i)]));
         rw(here);
         Inl(Refl())
     }
@@ -445,13 +445,13 @@ namespace CCTables {
         let read := λ (o: Option<List<ℕ>>) => o.unwrap_or([]);
         if one: i = k {
             have here: CCTables::row(CCTables::add(m, i, id), i) = [id, ..CCTables::row(m, i)] :=
-                cong(read, _, _, nat_map_get_set_same(m, i, [id, ..CCTables::row(m, i)]));
+                cong(read, _, _, m.get_set_same(i, [id, ..CCTables::row(m, i)]));
             rw(-one) in h;
             rw(-one, here);
             Inr(h)
         } else {
             have here: CCTables::row(CCTables::add(m, i, id), k) = CCTables::row(m, k) :=
-                cong(read, _, _, nat_map_get_set_other(m, i, [id, ..CCTables::row(m, i)], k, one));
+                cong(read, _, _, m.get_set_other(i, [id, ..CCTables::row(m, i)], k, one));
             rw(here);
             h
         }
@@ -541,9 +541,9 @@ namespace Tabled {
         new: t.app(i) = None,
     ): Tabled(n, find, t.register(i, x, find(x.fn_id), find(x.arg)), todo) {
         let after := t.register(i, x, find(x.fn_id), find(x.arg));
-        have is_x: after.app(i) = Some(x) := nat_map_get_set_same(t.apps, i, x);
+        have is_x: after.app(i) = Some(x) := t.apps.get_set_same(i, x);
         have others: (∀ k: ℕ, ¬(i = k) → after.app(k) = t.app(k)) :=
-            λ k ne => nat_map_get_set_other(t.apps, i, x, k, ne);
+            λ k ne => t.apps.get_set_other(i, x, k, ne);
         have still: (∀ k: ℕ, ∀ y: CCApp, t.app(k) = Some(y) → after.app(k) = Some(y)) := λ k y is_y => others(k, λ e => {
             rw(-e, new) in is_y;
             Option::none_ne_some(y, is_y, Empty)

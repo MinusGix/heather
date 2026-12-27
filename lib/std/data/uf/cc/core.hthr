@@ -58,10 +58,10 @@ fn IncrementalCC::push_atom<R>(s: IncrementalCC<R>) → IncrementalCC<R> × ℕ 
     (s with { forest = s.forest.push() }, s.forest.current.forest.n)
 }
 
-fn CCTables::row(m: DataNatMap<List<ℕ>>, i: ℕ) → List<ℕ> { nat_map_get(m, i).unwrap_or([]) }
+fn CCTables::row(m: DataNatMap<List<ℕ>>, i: ℕ) → List<ℕ> { m.get(i).unwrap_or([]) }
 
 fn CCTables::add(m: DataNatMap<List<ℕ>>, i, id: ℕ) → DataNatMap<List<ℕ>> {
-    nat_map_set(m, i, [id, ..CCTables::row(m, i)])
+    m.set(i, [id, ..CCTables::row(m, i)])
 }
 
 fn CCTables::watch(m: DataNatMap<List<ℕ>>, l, r, id: ℕ) → DataNatMap<List<ℕ>> {
@@ -70,7 +70,7 @@ fn CCTables::watch(m: DataNatMap<List<ℕ>>, l, r, id: ℕ) → DataNatMap<List<
 }
 
 fn CCTables::register(t: CCTables, id: ℕ, app: CCApp, l, r: ℕ) → CCTables {
-    CCTables::mk(nat_map_set(t.apps, id, app), CCTables::watch(t.uses, l, r, id), t.signatures, [id, ..t.pending], t.apart)
+    CCTables::mk(t.apps.set(id, app), CCTables::watch(t.uses, l, r, id), t.signatures, [id, ..t.pending], t.apart)
 }
 
 fn IncrementalCC::push_app<R>(s: IncrementalCC<R>, a, b: ℕ) → Option<IncrementalCC<R> × ℕ> {
@@ -85,7 +85,7 @@ fn IncrementalCC::push_app<R>(s: IncrementalCC<R>, a, b: ℕ) → Option<Increme
 }
 
 fn CCTables::move_rows(m: DataNatMap<List<ℕ>>, loser, winner: ℕ) → DataNatMap<List<ℕ>> {
-    nat_map_set(nat_map_set(m, loser, []), winner, CCTables::row(m, loser) ++ CCTables::row(m, winner))
+    m.set(loser, []).set(winner, CCTables::row(m, loser) ++ CCTables::row(m, winner))
 }
 
 fn CCApart::move_index(w: CCApart, loser, winner: ℕ) → CCApart {
@@ -135,9 +135,9 @@ fn CCApp::matches(f: UnionFind, x, y: CCApp) → Bool {
 }
 
 fn IncrementalCC::merge_apps<R>(s: IncrementalCC<R>, derive: CCCong → R, a, b: ℕ) → IncrementalCC<R> {
-    match nat_map_get(s.tables.apps, a) {
+    match s.tables.apps.get(a) {
         None => s,
-        Some(x) => match nat_map_get(s.tables.apps, b) {
+        Some(x) => match s.tables.apps.get(b) {
             None => s,
             Some(y) => match CCApp::matches(s.forest.current.forest, x, y) {
                 false => s,
@@ -147,22 +147,22 @@ fn IncrementalCC::merge_apps<R>(s: IncrementalCC<R>, derive: CCCong → R, a, b:
     }
 }
 
-fn CCTables::sig_row(t: CCTables, l: ℕ) → DataNatMap<ℕ> { nat_map_get(t.signatures, l).unwrap_or(MEmpty) }
+fn CCTables::sig_row(t: CCTables, l: ℕ) → DataNatMap<ℕ> { t.signatures.get(l).unwrap_or(MEmpty) }
 
 fn CCTables::index(t: CCTables, l, r, id: ℕ) → CCTables {
-    let sigs := nat_map_set(t.signatures, l, nat_map_set(t.sig_row(l), r, id));
+    let sigs := t.signatures.set(l, t.sig_row(l).set(r, id));
     t with { signatures = sigs }
 }
 
 fn IncrementalCC::visit<R>(s: IncrementalCC<R>, derive: CCCong → R, id: ℕ) → IncrementalCC<R> {
     let t := s.tables;
     let f := s.forest.current.forest;
-    match nat_map_get(t.apps, id) {
+    match t.apps.get(id) {
         None => s,
         Some(x) => {
             let l := f.find(x.fn_id);
             let r := f.find(x.arg);
-            match nat_map_get(t.sig_row(l), r) {
+            match t.sig_row(l).get(r) {
                 None => s with { tables = t.index(l, r, id) },
                 Some(i) => choose(same(id, i), s, s.merge_apps(derive, id, i)),
             }

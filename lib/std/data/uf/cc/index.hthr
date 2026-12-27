@@ -1,22 +1,22 @@
 import self::sound;
 
 theorem CCTables::register_app(t: CCTables, id: ℕ, app: CCApp, l, r: ℕ):
-    nat_map_get(t.register(id, app, l, r).apps, id) = Some(app)
+    t.register(id, app, l, r).apps.get(id) = Some(app)
 {
-    nat_map_get_set_same(t.apps, id, app)
+    t.apps.get_set_same(id, app)
 }
 
-theorem CCTables::index_hit(t: CCTables, l, r, id: ℕ): nat_map_get(t.index(l, r, id).sig_row(l), r) = Some(id) {
-    let row := nat_map_set(t.sig_row(l), r, id);
-    let sigs := nat_map_set(t.signatures, l, row);
-    cong(λ (o: Option<DataNatMap<ℕ>>) => nat_map_get(o.unwrap_or(MEmpty), r), nat_map_get(sigs, l), Some(row), nat_map_get_set_same(t.signatures, l, row)).trans(nat_map_get_set_same(t.sig_row(l), r, id))
+theorem CCTables::index_hit(t: CCTables, l, r, id: ℕ): t.index(l, r, id).sig_row(l).get(r) = Some(id) {
+    let row := t.sig_row(l).set(r, id);
+    let sigs := t.signatures.set(l, row);
+    cong(λ (o: Option<DataNatMap<ℕ>>) => o.unwrap_or(MEmpty).get(r), sigs.get(l), Some(row), t.signatures.get_set_same(l, row)).trans(t.sig_row(l).get_set_same(r, id))
 }
 
 theorem CCTables::moved_winner(m: DataNatMap<List<ℕ>>, loser, winner: ℕ):
     CCTables::row(CCTables::move_rows(m, loser, winner), winner) = CCTables::row(m, loser) ++ CCTables::row(m, winner)
 {
     let xs := CCTables::row(m, loser) ++ CCTables::row(m, winner);
-    cong(λ (o: Option<List<ℕ>>) => o.unwrap_or([]), nat_map_get(CCTables::move_rows(m, loser, winner), winner), Some(xs), nat_map_get_set_same(nat_map_set(m, loser, []), winner, xs))
+    cong(λ (o: Option<List<ℕ>>) => o.unwrap_or([]), CCTables::move_rows(m, loser, winner).get(winner), Some(xs), m.set(loser, []).get_set_same(winner, xs))
 }
 
 theorem CCTables::moved_loser(
@@ -24,6 +24,6 @@ theorem CCTables::moved_loser(
     ne: winner = loser → Empty,
 ): CCTables::row(CCTables::move_rows(m, loser, winner), loser) = Nil<ℕ> {
     let xs := CCTables::row(m, loser) ++ CCTables::row(m, winner);
-    let h := nat_map_get_set_other(nat_map_set(m, loser, []), winner, xs, loser, ne);
-    cong(λ (o: Option<List<ℕ>>) => o.unwrap_or([]), nat_map_get(CCTables::move_rows(m, loser, winner), loser), Some(Nil<ℕ>), h.trans(nat_map_get_set_same(m, loser, [])))
+    let h := m.set(loser, []).get_set_other(winner, xs, loser, ne);
+    cong(λ (o: Option<List<ℕ>>) => o.unwrap_or([]), CCTables::move_rows(m, loser, winner).get(loser), Some(Nil<ℕ>), h.trans(m.get_set_same(loser, [])))
 }

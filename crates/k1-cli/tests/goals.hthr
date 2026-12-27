@@ -202,19 +202,19 @@ theorem two_ors(a, b, c: Nat, h: a = 0 ∨ a = 1, g: b = 0 ∨ b = 1): a + b <= 
 // `rw` in a goal and in a hypothesis.
 theorem known_after_set(
     dist: DataNatMap<Nat>, P: Nat → Nat → Sort,
-    known: ∀ v, d: Nat, nat_map_get(dist, v) = Some(d) → P(v, d),
+    known: ∀ v, d: Nat, dist.get(v) = Some(d) → P(v, d),
     u, d: Nat,
     new: P(u, d),
     v, c: Nat,
-    h: nat_map_get(nat_map_set(dist, u, d), v) = Some(c),
+    h: dist.set(u, d).get(v) = Some(c),
 ): P(v, c) {
     match eq_dec(u, v) {
         Inl(eq) => {
-            rw(-eq, nat_map_get_set_same(dist, u, d)) in h;
+            rw(-eq, dist.get_set_same(u, d)) in h;
             rw(-eq, -Option::some_inj(d, c, h));
             new
         },
-        Inr(ne) => { rw(nat_map_get_set_other(dist, u, d, v, ne)) in h; known(v, c, h) },
+        Inr(ne) => { rw(dist.get_set_other(u, d, v, ne)) in h; known(v, c, h) },
     }
 }
 
@@ -545,7 +545,7 @@ theorem minus_steps(n, k: Nat, ih: ∀ k: Nat, minus(n, k) = n - k): minus(Succ(
 
 // The rule is about what is shown, after the steps that are plain to see.
 theorem inside_a_match(n: Nat, few: n < 3): {
-    let a: Pair<Option<Nat>, Nat> := (Some(n), 3);
+    let a: Option<Nat> × Nat := (Some(n), 3);
     let b := match a.fst {
         Some(n) => if n < a.snd { n } else { 3 },
         None => 0,
@@ -632,10 +632,7 @@ theorem parts_of_a_pair(P: Nat → Sort, h: P(1)): P(1) {
     x
 }
 
-theorem parts_of_a_call(
-    f: Nat → Pair<Nat, Pair<Nat, Nat>>, P: Nat → Sort,
-    h: ∀ n: Nat, P(f(n).snd.snd),
-): P(f(3).snd.snd) {
+theorem parts_of_a_call(f: Nat → Nat × Nat × Nat, P: Nat → Sort, h: ∀ n: Nat, P(f(n).snd.snd)): P(f(3).snd.snd) {
     let (_, (_, c)) := f(3);
     let (_, _, last) := f(3);
     have x: P(c) := h(3);
@@ -643,18 +640,18 @@ theorem parts_of_a_call(
     y
 }
 
-theorem parts_of_a_variable(p: Pair<Nat, Nat>, P: Nat → Sort, h: ∀ p: Pair<Nat, Nat>, P(p.fst)): P(p.fst) {
+theorem parts_of_a_variable(p: Nat × Nat, P: Nat → Sort, h: ∀ p: Nat × Nat, P(p.fst)): P(p.fst) {
     let (a, _) := p;
     have x: P(a) := h(p);
     x
 }
 
-fn swapped(p: Pair<Nat, Nat>) → Pair<Nat, Nat> {
+fn swapped(p: Nat × Nat) → Nat × Nat {
     let (a, b) := p;
     (b, a)
 }
 
-theorem parts_in_a_function(f: Nat → Pair<Nat, Nat>, h: f(3).fst = 0): swapped(f(3)) = (f(3).snd, 0) {
+theorem parts_in_a_function(f: Nat → Nat × Nat, h: f(3).fst = 0): swapped(f(3)) = (f(3).snd, 0) {
     let (a, _) := f(3);
     have zero: a = 0 := h;
     rw(swapped, zero);

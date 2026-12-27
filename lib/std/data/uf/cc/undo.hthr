@@ -38,9 +38,9 @@ namespace IncrementalCC {
     theorem history_merge<R>(s: IncrementalCC<R>, derive: CCCong → R, a, b: ℕ):
         s.merge_apps(derive, a, b).history() = s.history()
     {
-        match nat_map_get(s.tables.apps, a) {
+        match s.tables.apps.get(a) {
             None => Refl(),
-            Some(x) => match nat_map_get(s.tables.apps, b) {
+            Some(x) => match s.tables.apps.get(b) {
                 None => Refl(),
                 Some(y) => match CCApp::matches(s.forest.current.forest, x, y) {
                     false => Refl(),

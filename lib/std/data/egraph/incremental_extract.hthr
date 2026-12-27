@@ -13,7 +13,7 @@ struct EDelta<Op> {
 fn EGraph::carry<Op, R>(ids: List<ℕ>, g, b: EGraph<Op, R>, prev, t: DataNatMap<EChoice<Op>>) → DataNatMap<EChoice<Op>> {
     match ids generalizing (t) {
         [] => t,
-        [i, ..rest] with (ih) => match nat_map_get(prev, g.find(i)) {
+        [i, ..rest] with (ih) => match prev.get(g.find(i)) {
             None => ih(t),
             Some(x) => ih(EGraph::offer(t, b.find(i), x)),
         },
@@ -31,7 +31,7 @@ fn EGraph::cost_fell<Op>(old, next: Option<EChoice<Op>>) → Bool {
 }
 
 fn EGraph::changed<Op>(old, next: DataNatMap<EChoice<Op>>, c: ℕ) → Bool {
-    EGraph::cost_fell(nat_map_get(old, c), nat_map_get(next, c))
+    EGraph::cost_fell(old.get(c), next.get(c))
 }
 
 fn EGraph::wake<Op, R>(b: EGraph<Op, R>, ids: List<ℕ>, old, next: DataNatMap<EChoice<Op>>) → List<ℕ> {

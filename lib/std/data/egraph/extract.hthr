@@ -36,7 +36,7 @@ struct EChildren<Op> {
 fn EGraph::extract_kids<Op, R>(ids: List<ℕ>, g: EGraph<Op, R>, t: DataNatMap<EChoice<Op>>) → Option<EChildren<Op>> {
     match ids {
         [] => Some(EChildren::mk(NoTerms<Op>, 0)),
-        [i, ..rest] with (ih) => match nat_map_get(t, g.find(i)) {
+        [i, ..rest] with (ih) => match t.get(g.find(i)) {
             None => None,
             Some(x) => match ih {
                 None => None,
@@ -53,13 +53,13 @@ fn EGraph::offer_at<Op>(
     o: Option<EChoice<Op>>,
 ) → DataNatMap<EChoice<Op>> {
     match o {
-        None => nat_map_set(t, i, x),
-        Some(old) => choose(leb(old.cost, x.cost), t, nat_map_set(t, i, x)),
+        None => t.set(i, x),
+        Some(old) => choose(leb(old.cost, x.cost), t, t.set(i, x)),
     }
 }
 
 fn EGraph::offer<Op>(t: DataNatMap<EChoice<Op>>, c: ℕ, x: EChoice<Op>) → DataNatMap<EChoice<Op>> {
-    EGraph::offer_at(t, c, x, nat_map_get(t, c))
+    EGraph::offer_at(t, c, x, t.get(c))
 }
 
 fn EGraph::extract_step<Op, R>(
@@ -91,20 +91,20 @@ fn EGraph::extract_round<Op, R>(
 
 fn EGraph::extract_table<Op, R>(depth: ℕ, g: EGraph<Op, R>, w: Op → ℕ) → DataNatMap<EChoice<Op>> {
     match depth {
-        0 => nat_map_empty<EChoice<Op>>,
+        0 => DataNatMap::empty<EChoice<Op>>,
         k + 1 with (ih) => EGraph::extract_round(g.node_ids(), g, w, ih, ih),
     }
 }
 
 fn EGraph::extract<Op, R>(g: EGraph<Op, R>, w: Op → ℕ, root: ℕ) → Option<EChoice<Op>> {
-    nat_map_get(EGraph::extract_table(g.size(), g, w), g.find(root))
+    EGraph::extract_table(g.size(), g, w).get(g.find(root))
 }
 
 theorem EGraph::extract_same<Op, R>(
     g: EGraph<Op, R>, w: Op → ℕ, u, v: ℕ,
     h: g.find(u) = g.find(v),
 ): g.extract(w, u) = g.extract(w, v) {
-    cong(nat_map_get(EGraph::extract_table(g.size(), g, w)), g.find(u), g.find(v), h)
+    cong(DataNatMap::get(EGraph::extract_table(g.size(), g, w)), g.find(u), g.find(v), h)
 }
 
 fn EChoice::price<Op>(x: Option<EChoice<Op>>) → Option<ℕ> { x.map(λ (y: EChoice<Op>) => y.cost) }

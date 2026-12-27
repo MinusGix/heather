@@ -11,7 +11,7 @@ fn ESession::start<Op, R>(g: EGraph<Op, R>, w: Op → ℕ) → ESession<Op, R> {
     ESession::mk(g, w, EGraph::extract_table(g.size(), g, w))
 }
 
-fn ESession::extract<Op, R>(s: ESession<Op, R>, i: ℕ) → Option<EChoice<Op>> { nat_map_get(s.table, s.g.find(i)) }
+fn ESession::extract<Op, R>(s: ESession<Op, R>, i: ℕ) → Option<EChoice<Op>> { s.table.get(s.g.find(i)) }
 
 fn ESession::advance<Op, R>(s: ESession<Op, R>, b: EGraph<Op, R>) → ESession<Op, R> {
     ESession::mk(b, s.weight, s.g.update_costs(b, s.weight, s.table).table)
